@@ -8,7 +8,7 @@ const browser=await launchWebGPUHardwareBrowser();
 try {
   const page=await browser.newPage();
   await page.route('**/placement-fixture',route=>route.fulfill({contentType:'text/html',
-    body:'<script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>'}));
+    body:'<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>'}));
   await page.goto(`http://127.0.0.1:${port}/placement-fixture`);
   const result=await page.evaluate(async()=>{
     const T=await import('three');
@@ -53,6 +53,12 @@ try {
     const entries=buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
     const depth=device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     entries.push({binding:9,resource:depth.createView()});
+    // The charts of the canopy: none at first. Then one texel, a closed wood everywhere.
+    const wood=make(new Float32Array(20),GPUBufferUsage.UNIFORM); let roofed=0;
+    const closed=device.createTexture({size:[1,1],format:'r8unorm',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    device.queue.writeTexture({texture:closed},new Uint8Array([255]),{},[1,1]);
+    entries.push({binding:10,resource:{buffer:wood}},{binding:11,resource:closed.createView()},
+      {binding:12,resource:device.createSampler()},{binding:13,resource:closed.createView()});
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
     let partial = 0, grassColors;
     async function readMatrices() {
@@ -71,8 +77,9 @@ try {
         const colors=new Float32Array(raw,2*out.size+4,drawn*4);
         grassColors=colors.slice();
         for (let i=0;i<drawn;i++) {
-          const fade=colors[i*4+3];
+          const roof=Math.floor(colors[i*4+3]), fade=colors[i*4+3]-roof;
           if (!(fade>=0 && fade<1)) throw Error('Invalid grass fade');
+          if (roof!==roofed) throw Error('Grass lost the roof over it');
           if (fade>0) partial++;
           for (let axis=0;axis<3;axis++) {
             const j=i*16+12+axis;
@@ -143,6 +150,9 @@ try {
           if (matrix[i*16+3]!==Math.fround(plant.variation) || matrix[i*16+7]!==birth) {
             throw Error('Tree variation or reveal lost during compaction');
           }
+          // its own crown, and as much of a wood as it stands in
+          const roof=matrix[i*16+11], crowd=-100-birth;
+          if (!(roof>=crowd && roof<=1 && roof>0.3)) throw Error('Tree lost the roof over it');
           const stage=horizon ? stageOf(plant) : 0;
           const tall=horizon && stage ? horizonScale[1+stage] : 1;
           maxError=Math.max(maxError,root.distanceTo(plant.root),Math.abs(matrix[i*16+5]-plant.height*tall));
@@ -285,6 +295,9 @@ try {
     await readMatrices();
     if (!(open>0 && Math.abs(red()/open-0.41)<1e-5)) throw Error('Missing packed shelter on grass');
     device.queue.writeBuffer(buffers[6],0,axes.fill(0));
+    device.queue.writeBuffer(wood,64,new Float32Array([1])); roofed=63;
+    await readMatrices();
+    device.queue.writeBuffer(wood,64,new Float32Array([0])); roofed=0;
     // Both grass fields rebase independently. Compare the same stems and
     // their colours by world position, not by the atomic compaction order.
     const {VegetationFrame}=await import('/src/vegetation-frame.js');

@@ -2,6 +2,7 @@
 // Use three.core directly because module workers have no document import map.
 import * as THREE from '../../vendor/three.core.js';
 import { direction, mixBits } from './cell-grid.js';
+import { riverBank } from './river-bank.js';
 import { blowdown } from './woodland-pattern.js';
 
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
@@ -70,6 +71,40 @@ function rainShare(p,centre,h,moisture) {
   return ramp(0.3,0.7,rain+2.4*stand*rain*(1-rain));
 }
 
+// What a place on a solved landform can carry: the rule the ground is painted
+// by (land-cover-wgsl.js), short of its smallest patches. `grow` is the share of
+// it that holds soil and `stock` how thick that soil is stocked; the rest is
+// whose country it is. Each from 0 to 1.
+const country={grow:1,stock:1,dry:0,wet:0,high:0};
+function countryAt(p,dir,h) {
+  const g=p.groundAt(dir), moist=p.landMoisture(dir)-0.1*g.crease, tilt=Math.hypot(g.gx,g.gy,g.gz);
+  const high=h/p.snowLineAt(Math.abs(dir.y)), cold=ramp(0.74,1.04,high), bald=ramp(0.42,0.90,high-0.25*moist);
+  const rooted=(1-bald)*ramp(-0.2,0.2,moist), hold=0.84-0.28*bald+0.22*rooted;
+  const rock=Math.max(ramp(hold,hold+0.36,tilt),ramp(0.44,0.78,g.rock*(0.44+0.70*bald-0.28*rooted)));
+  const scree=Math.max(ramp(0.40,0.62,tilt)*(0.35+0.65*Math.max(cold,ramp(0.1,0.5,g.rock))),cold*0.6);
+  const {bar,bank}=riverBank(p,dir,g.river,tilt);
+  // hollows and rises a stone's throw across, and the sand behind a beach
+  const x=dir.x*p.R, y=dir.y*p.R, z=dir.z*p.R, sway=p.fieldAt(x*0.013+3.7,y*0.013+3.7,z*0.013+3.7)-0.5;
+  const shore=h-p.seaLevel;
+  const strand=shore<8 ? (1-ramp(1.8,6.0,shore+4*sway))*Math.max(ramp(30,190,g.river),1-ramp(0,0.9,shore)) : 0;
+  country.high=ramp(0.50,0.80,high);
+  country.wet=(1-country.high)*(1-strand)*Math.max(ramp(0.62,0.98,moist+0.7*sway)*(1-ramp(0.05,0.20,tilt)),0.85*bank);
+  country.dry=Math.max((1-ramp(-0.30,0.24,moist+0.4*sway))*(1-0.8*bank),0.5*ramp(0.16,0.46,tilt)*(1-country.high),0.85*strand);
+  country.grow=(1-rock)*(1-0.85*scree)*(1-0.5*cold)*(1-0.93*bar)*(1-0.6*strand);
+  country.stock=(1-0.45*country.dry*country.dry-0.18*country.high)*(1-0.88*(1-ramp(-0.74,-0.42,moist)));
+  return country;
+}
+// A grass cell packs its country above its density, in sixteenths. Whose it
+// is decides which sorts of grass share it (SWARDS in procgen/meadow.js).
+const sixteen=v=>Math.round(15*Math.min(1,Math.max(0,v)));
+export const packCountry=(density,c)=>Math.min(0.999,density)+2*(sixteen(c.dry)+16*sixteen(c.wet)+256*sixteen(c.high));
+export const cellDensity=v=>v%2;
+// which country a cell has any of: 1 dry, 2 wet, 4 high
+export const cellCountry=v=>{ const code=Math.floor(v/2); return Number((code&15)>0)|2*Number((code>>4&15)>0)|4*Number((code>>8&15)>0); };
+// How far the ground is from being covered; 0 where a sward closes. The same
+// line is in vegetation-placement-wgsl.js and in the terrain's shader.
+export const cellPoverty=v=>{ const code=Math.floor(v/2); return Math.max(0.62*(code&15)/15*(1-(code>>4&15)/15),0.80*(code>>8&15)/15); };
+
 export const CELL_FLOATS = 24;
 
 export function plantSeed(cell,lane,kind) {
@@ -82,6 +117,10 @@ export function groveBit(words, base, lane) {
 
 // Trees and shrubs are few and stand where the ground may be rough: each gets
 // the height under its own root. Grass reads a grid laid over its cell.
+// A tree whose place turns out to lie in a river or below the tide is struck out
+// with DROWNED: it was sown by the cover of a cell, and streams and shores run
+// through those.
+export const DROWNED=-96;
 export function cellPoint(cell,s,t) {
   const d=cell.data;
   for (let k=0;k<3;k++) {
@@ -109,8 +148,11 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
     const t=exact ? (Math.floor(lane/stride)+randomLane(seed,2))/stride : Math.floor(lane/n)/GRASS_GRID;
     cellPoint(cell,s,t);
     const r=soilPoint.length();
-    const h=planet.height(soilDirection.copy(soilPoint).multiplyScalar(1/r),planet.fullMaxFreq);
-    contact[lane]=planet.R+h-r-(wood ? 0.25 : 0);
+    let h=planet.height(soilDirection.copy(soilPoint).multiplyScalar(1/r),planet.fullMaxFreq);
+    // nothing here grows out of water: its root goes under the bed
+    const bank=planet.landform ? planet.groundAt(soilDirection).river : 9, beach=planet.hasLiquid ? h-planet.seaLevel : 9;
+    if (!wood) h-=4*(1-ramp(-0.2,0.7,bank)*ramp(0,0.5,beach));
+    contact[lane]=wood && (bank<1.4 || beach<0.9) ? DROWNED : planet.R+h-r-(wood ? 0.25 : 0);
   }
   return contact;
 }
@@ -156,7 +198,10 @@ export function describe(p,cell,field) {
   direction(face,x+0.5,y+0.5,n,centre);
   if (wood || shrub) h=p.height(centre,p.fullMaxFreq);
   const biome=p.biomeAt(centre,h);
-  if ((!grass[biome] && !trees[biome]) || (p.hasLiquid && h < p.seaLevel+0.6)) return null;
+  // On a solved landform grass goes by the soil, not by the plants' own
+  // elevation bands: it thins out up a mountain instead of stopping at a line.
+  const solved=!wood && !shrub && Boolean(p.landform) && (p.type==='lush' || p.type==='ocean');
+  if ((!grass[biome] && !trees[biome] && !(solved && biome!=='snow' && biome!=='stream')) || (p.hasLiquid && h < p.seaLevel+0.6)) return null;
   if (shrub && !shrubs[biome]) return null;
   let cover=biome === 'forest' ? 1 : 0;
   const temperate=p.type==='lush' || p.type==='ocean';
@@ -230,8 +275,9 @@ export function describe(p,cell,field) {
   if (wood) {
     // The ground shader turns steep ground to bare rock; trees leave it too.
     const steep=1-Math.abs(dir.normalize().dot(centre));
-    const lo=p.pal.slopeLo, hi=p.pal.slopeHi;
-    const t=Math.min(1,Math.max(0,(steep-lo*0.5)/(hi*0.7-lo*0.5)));
+    // (a solved landform is painted as wood nearly up to where its soil lets go)
+    const lo=p.pal.slopeLo*(p.landform?0.85:0.5), hi=p.pal.slopeHi*(p.landform?0.95:0.7);
+    const t=Math.min(1,Math.max(0,(steep-lo)/(hi-lo)));
     const rooted=1-t*t*(3-2*t);
     if (rooted<0.02) return null;
     treeDensity*=rooted; openDensity*=rooted;
@@ -244,6 +290,23 @@ export function describe(p,cell,field) {
   // Rainforest floor (0..1): little grass grows under it, and what does is deep green.
   const rain=!wood && !shrub && temperate ? p.rainforestAt(centre,h) : 0;
   data[7]=Math.min(1,(grass[biome]||0)/400*area)*(1-0.6*rain);
+  // the four corners' ground, which neighbouring cells share
+  const land=solved ? {dry:0,wet:0,high:0,grow:0,stock:0} : null;
+  if (solved) for (let j=0;j<4;j++) {
+    const key=(face*2097152+y+(j>>1))*2097152+x+(j&1), lands=field.lands??=new Map();
+    let at=lands.get(key);
+    if (!at) {
+      direction(face,x+(j&1),y+(j>>1),n,dir);
+      at={...countryAt(p,dir,cornerHeight(field,p,face,x+(j&1),y+(j>>1),n,soilPoint))};
+      lands.set(key,at);
+    }
+    for (const k in land) land[k]+=at[k]/4;
+  }
+  if (solved) {
+    if (land.grow<0.03) return null;
+    const rate=(biome==='forest' ? 0.68 : 0.92)*land.stock;
+    data[7]=packCountry(Math.min(1,rate*area)*(1-0.6*rain)*ramp(0,0.55,land.grow),land);
+  }
   data[11]=(shrubs[biome]||0)*area;
   if (shrub) {
     // Scrub grows in thickets with open ground between, not evenly.
@@ -267,7 +330,16 @@ export function describe(p,cell,field) {
   // A tree cell has no grass or shrubs: those two slots hold the grove bits.
   if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=openDensity*area; }
   if (!wood && !shrub) {
-    p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
+    p.colorAt(centre,h,0.08,64,tint);
+    if (solved) {
+      // the leaves are those of the soil that carries them, not of the stones between
+      const heath=p._land[2], k=0.85*land.high;
+      tint.r+=(heath[0]*1.12-tint.r)*k; tint.g+=(heath[1]*1.16-tint.g)*k; tint.b+=(heath[2]*0.98-tint.b)*k;
+    }
+    tint.lerp(p.flora.grassTint,solved ? 0.20*(1-0.9*land.dry)*(1-0.82*land.high) : 0.44);
+    // (blue in the ground's colour is its stones': in a live blade the sun would wash it to mint)
+    if (solved) tint.b+=(Math.min(tint.b,0.23*tint.g)-tint.b)*ramp(1.1,1.5,tint.g/Math.max(1e-4,tint.r));
+    tint.toArray(data,20);
     data[20]*=1-0.36*rain; data[21]*=1-0.10*rain; data[22]*=1-0.38*rain;
   }
   data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
@@ -289,6 +361,13 @@ export function describe(p,cell,field) {
     let dry=depths.get(key);
     if (dry===undefined) {
       dry=p.swardDepth(dir);
+      // and it shortens to nothing at the edge of a river, below zero past it
+      if (p.landform) dry=Math.max(-1,Math.min(dry,0.11*(p.groundAt(dir).river-0.3)));
+      if (solved) {
+        // shorter on high and on dry ground, and down to nothing where the soil ends
+        const at=field.lands.get(key);
+        dry=dry<0 ? dry : dry*(1-0.35*at.high)*(1-0.25*at.dry)-0.9*(1-ramp(0.04,0.34,at.grow));
+      }
       depths.set(key,dry);
     }
     const depth=dry*(biome==='forest' ? 0.55 : 1);

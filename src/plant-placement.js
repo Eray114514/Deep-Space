@@ -2,6 +2,7 @@
 // the synchronous path. No meshes, renderer or live scene state here.
 import { Vector3 } from '../vendor/three.core.js';
 import { direction, mixBits } from './vegetation/cell-grid.js';
+import { riverBank } from './vegetation/river-bank.js';
 import { TerrainHeightField } from './terrain-height-field.js';
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -16,8 +17,6 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //                    the field a drift's edge thickens to its middle
 //   fine             clumps inside a drift, the same three numbers
 //   stray            share of that density found anywhere the ground suits
-//   tint             what its leaves are multiplied by: the green of a rainforest
-//                    is deeper than the green of the grass the plants are lit to
 //   vary             how far one plant's green may lean from the next one's, toward
 //                    the yellow of a new leaf or the blue of an old one
 //   keep             share of its plants still drawn as pictures in the distance.
@@ -30,16 +29,17 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //                    peak). e: wood (cover of the trees above), moist (-0.5 dry ..
 //                    0.5 wet), t (height of the land, 0 shore .. 1 summit), slope
 //                    (rise over run), snow, rain (0 temperate .. 1 rainforest),
-//                    bank (1 at the water's edge, 0 a few metres above it)
+//                    bank (1 at the water's edge, 0 a few metres above it),
+//                    bar (1 on the gravel a river has laid)
 const open = (e) => 1 - smooth(0.03, 0.14, e.wood);
 // The belt's edge: the temperate plants thin out as the rainforest's thicken.
 const jungle = (e) => smooth(0.12, 0.8, e.rain);
 const temperate = (e) => 1 - smooth(0.1, 0.7, e.rain);
+const parched = (e) => temperate(e) * (1 - smooth(-0.3, -0.06, e.moist));
 // Under the canopy the floor is full; where the trees stand apart it thins, and
 // where one has fallen the light brings up everything tall.
 const under = (e) => 0.3 + 0.7 * smooth(0.08, 0.5, e.wood);
 const gap = (e) => smooth(0.04, 0.2, e.wood) * (1 - smooth(0.55, 0.9, e.wood));
-const DEEP = [0.6, 0.82, 0.48];
 const GROWN = [
   { plant: 'lady_fern', size: [0.75, 1.25], peak: 0.4, drift: [17, 0.44, 0.62], stray: 0.05,
     suit: (e) => temperate(e) * smooth(0.28, 0.6, e.wood) * smooth(-0.08, 0.2, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
@@ -50,9 +50,11 @@ const GROWN = [
   { plant: 'leafy_weeds', size: [0.8, 1.5], peak: 0.9, drift: [6.5, 0.5, 0.68], stray: 0.03,
     suit: (e) => temperate(e) * (0.22 + 0.78 * smooth(0.1, 0.4, e.wood)) * smooth(-0.3, -0.05, e.moist) * (1 - smooth(0.44, 0.54, e.t)) },
   { plant: 'grass_clumps', size: [0.9, 1.7], peak: 0.6, drift: [23, 0.47, 0.62], stray: 0.04,
-    suit: (e) => (1 - 0.7 * jungle(e)) * (1 - smooth(0.25, 0.55, e.wood)) * (1 - smooth(0.5, 0.6, e.t)) * (0.5 + 0.5 * smooth(0.06, 0.2, e.slope)) },
+    suit: (e) => (1 - 0.7 * jungle(e)) * (1 - smooth(0.25, 0.55, e.wood)) * (1 - smooth(0.5, 0.6, e.t)) * (0.5 + 0.5 * smooth(0.06, 0.2, e.slope)) * (1 - parched(e)) },
   { plant: 'tundra_grass', size: [0.9, 1.6], peak: 0.9, drift: [13, 0.4, 0.58], stray: 0.1,
-    suit: (e) => temperate(e) * Math.max(smooth(0.47, 0.58, e.t), smooth(0.02, 0.12, e.snow)) * (1 - smooth(0.34, 0.6, e.snow)) },
+    // (and in dry country, where those above would be the one dark green thing)
+    suit: (e) => temperate(e) * Math.max(smooth(0.47, 0.58, e.t), smooth(0.02, 0.12, e.snow), 0.62 * parched(e) * (1 - smooth(0.25, 0.55, e.wood)))
+      * (1 - smooth(0.34, 0.6, e.snow)) },
   { plant: 'field_poppy', size: [0.8, 1.2], peak: 1.2, drift: [64, 0.6, 0.72], fine: [8, 0.3, 0.62], stray: 0.004,
     suit: (e) => temperate(e) * open(e) * smooth(-0.34, -0.12, e.moist) * (1 - smooth(0.16, 0.34, e.moist)) * smooth(0.03, 0.07, e.t)
       * (1 - smooth(0.34, 0.44, e.t)) * (1 - smooth(0.1, 0.22, e.slope)) },
@@ -60,27 +62,35 @@ const GROWN = [
     suit: (e) => temperate(e) * Math.max(smooth(0.03, 0.12, e.wood) * (1 - smooth(0.42, 0.7, e.wood)), 0.5 * smooth(0.12, 0.3, e.moist))
       * smooth(-0.02, 0.16, e.moist) * (1 - smooth(0.4, 0.5, e.t)) },
 
+  // Along a temperate river: broad leaves in the damp behind the gravel, tall
+  // clumps leaning over the water, and higher up the coarse grass of the fells.
+  { name: 'bank:weeds', plant: 'leafy_weeds', size: [1.2, 2.2], peak: 1.5, drift: [7, 0.36, 0.56], stray: 0.08, vary: 0.3,
+    suit: (e) => temperate(e) * smooth(0.25, 0.7, e.bank) * (1 - e.bar) * (1 - smooth(0.36, 0.5, e.t)) },
+  { name: 'bank:clumps', plant: 'grass_clumps', size: [1.2, 2.3], peak: 0.7, drift: [11, 0.42, 0.6], stray: 0.06, vary: 0.3,
+    suit: (e) => temperate(e) * smooth(0.3, 0.8, e.bank) * (1 - 0.9 * e.bar) * (1 - smooth(0.4, 0.56, e.t)) },
+  { name: 'bank:tundra', plant: 'tundra_grass', size: [1.0, 1.9], peak: 1.1, drift: [9, 0.4, 0.58], stray: 0.1,
+    suit: (e) => temperate(e) * smooth(0.25, 0.7, e.bank) * (1 - 0.9 * e.bar) * smooth(0.26, 0.42, e.t) * (1 - smooth(0.3, 0.6, e.snow)) },
+
   // The rainforest floor, from the ankle up.
   // a carpet of heart-shaped leaves, and broad weeds through it
-  { name: 'rain:carpet', plant: 'money_plant', size: [1.4, 2.6], peak: 3, drift: [9, 0.3, 0.5], stray: 0.25, tint: DEEP, vary: 0.5, keep: 0.6,
+  { name: 'rain:carpet', plant: 'money_plant', size: [1.4, 2.6], peak: 3, drift: [9, 0.3, 0.5], stray: 0.25, vary: 0.5, keep: 0.6,
     suit: (e) => jungle(e) * under(e) },
-  { name: 'rain:weeds', plant: 'leafy_weeds', size: [1.5, 2.8], peak: 1.2, drift: [5.5, 0.36, 0.56], stray: 0.2, tint: DEEP, vary: 0.5, keep: 0.6,
+  { name: 'rain:weeds', plant: 'leafy_weeds', size: [1.5, 2.8], peak: 1.2, drift: [5.5, 0.36, 0.56], stray: 0.2, vary: 0.5, keep: 0.6,
     suit: (e) => jungle(e) * (0.45 + 0.55 * under(e)) },
-  { name: 'rain:low_fern', plant: 'leather_fern', size: [1.1, 1.9], peak: 0.65, drift: [8, 0.34, 0.54], stray: 0.12, tint: DEEP, vary: 0.4, keep: 0.8, light: 0.5,
+  { name: 'rain:low_fern', plant: 'leather_fern', size: [1.1, 1.9], peak: 0.65, drift: [8, 0.34, 0.54], stray: 0.12, vary: 0.4, keep: 0.8, light: 0.5,
     suit: (e) => jungle(e) * (0.25 + 0.75 * smooth(0.3, 0.75, e.wood)) },
   // to the knee and the waist
-  { name: 'rain:fern', plant: 'lady_fern', size: [1.0, 1.9], peak: 0.7, drift: [14, 0.32, 0.52], stray: 0.15, tint: DEEP, vary: 0.4, light: 0.5,
+  { name: 'rain:fern', plant: 'lady_fern', size: [1.0, 1.9], peak: 0.7, drift: [14, 0.32, 0.52], stray: 0.15, vary: 0.4, light: 0.5,
     suit: (e) => jungle(e) * under(e) },
-  { name: 'rain:philodendron', plant: 'xanadu', size: [1.3, 2.6], peak: 0.34, drift: [11, 0.32, 0.52], stray: 0.12, tint: DEEP, vary: 0.5, light: 0.4,
+  { name: 'rain:philodendron', plant: 'xanadu', size: [1.3, 2.6], peak: 0.34, drift: [11, 0.32, 0.52], stray: 0.12, vary: 0.5, light: 0.4,
     suit: (e) => jungle(e) * under(e) * (1 + 0.5 * e.bank) },
   // to the chest and over the head: in the gaps, and along the water
-  { name: 'rain:frond', plant: 'bracken_fern', size: [1.6, 2.5], peak: 0.22, drift: [26, 0.38, 0.56], stray: 0.06, tint: DEEP, vary: 0.4,
+  { name: 'rain:frond', plant: 'bracken_fern', size: [1.6, 2.5], peak: 0.22, drift: [26, 0.38, 0.56], stray: 0.06, vary: 0.4,
     suit: (e) => jungle(e) * (0.45 + 0.55 * gap(e)) },
-  { name: 'rain:canna', plant: 'canna_lily', size: [0.8, 1.25], peak: 0.34, drift: [24, 0.3, 0.5], fine: [4.2, 0.44, 0.62], stray: 0.015, tint: DEEP, vary: 0.5,
+  { name: 'rain:canna', plant: 'canna_lily', size: [0.8, 1.25], peak: 0.34, drift: [24, 0.3, 0.5], fine: [4.2, 0.44, 0.62], stray: 0.015, vary: 0.5,
     suit: (e) => jungle(e) * (0.5 + 0.5 * gap(e) + 0.9 * e.bank) },
 ];
 export const SETS = { lush: GROWN, ocean: GROWN };
-const WHITE = [1, 1, 1];
 
 export const CELL = 16;             // metres across a cell of plants
 const GRID = 4;              // the ground under a cell is sampled on a grid this many squares across
@@ -102,7 +112,8 @@ export function plantAxes(out, at, east, north, up, yaw, size, height, spread, l
 const _v = new Vector3(), _up = new Vector3();
 const _east = new Vector3(), _north = new Vector3();
 const _nodes = new Float64Array((GRID + 1) * (GRID + 1) * 4);
-const _climate = new Float64Array((GRID + 1) * (GRID + 1) * 7);
+const _climate = new Float64Array((GRID + 1) * (GRID + 1) * 8);
+const _river = new Float64Array((GRID + 1) * (GRID + 1));
 const _thick = new Float64Array((GRID + 1) * (GRID + 1));
 const _corner = new Float64Array(16);
 const unit = (seed, k) => (mixBits((seed + Math.imul(k, 0x9e3779b9)) >>> 0) >>> 8) / 16777216;
@@ -136,7 +147,7 @@ export function plantRules(planet, kinds) {
   const rules = [];
   SETS[planet.type].forEach((rule, index) => {
     const kind = kinds.find(each => each.id === rule.plant);
-    if (kind) rules.push({ ...rule, kind, name: rule.name ?? rule.plant, tint: rule.tint ?? WHITE,
+    if (kind) rules.push({ ...rule, kind, name: rule.name ?? rule.plant,
       salt: mixBits((planet.intSeed ^ Math.imul(index + 1, 0x3c6ef372)) >>> 0) });
   });
   return rules;
@@ -155,7 +166,9 @@ export function buildPlantCell(p, rules, cell, exclusions) {
       direction(cell.face, cell.x + i / G, cell.y + j / G, cell.n, _v);
       const h = p.height(_v, full), o = (j * W + i) * 4;
       nodes[o] = _v.x * (p.R + h); nodes[o + 1] = _v.y * (p.R + h); nodes[o + 2] = _v.z * (p.R + h); nodes[o + 3] = h;
-      if (p.hasLiquid && h < p.seaLevel + 1.2) wet++;
+      // metres to running water, below zero in it
+      const river = _river[j * W + i] = p.landform ? p.groundAt(_v, full).river : 1e3;
+      if ((p.hasLiquid && h < p.seaLevel + 1.2) || river < -3) wet++;
     }
   }
   // every cell knows where it is, the empty ones too: one still about the eye is not made twice
@@ -173,7 +186,7 @@ export function buildPlantCell(p, rules, cell, exclusions) {
   }
   const side = Math.hypot(nodes[G * 4] - nodes[0], nodes[G * 4 + 1] - nodes[1], nodes[G * 4 + 2] - nodes[2]);
   const step = side / G, area = side * side;
-  // and at every node: cover, wet, snow, rainforest, height of the land, slope, the water's edge
+  // and at every node: cover, wet, snow, rainforest, height of the land, slope, the water's edge, its gravel
   for (let j = 0; j <= G; j++) {
     for (let i = 0; i <= G; i++) {
       const n = j * W + i, s = i / G, t = j / G;
@@ -184,7 +197,12 @@ export function buildPlantCell(p, rules, cell, exclusions) {
       _climate[4 * W * W + n] = p.landT(nodes[n * 4 + 3]);
       _climate[5 * W * W + n] = Math.hypot((nodes[(j * W + i1) * 4 + 3] - nodes[(j * W + i0) * 4 + 3]) / ((i1 - i0) * step),
         (nodes[(j1 * W + i) * 4 + 3] - nodes[(j0 * W + i) * 4 + 3]) / ((j1 - j0) * step));
-      _climate[6 * W * W + n] = p.hasLiquid ? 1 - smooth(2.5, 9, nodes[n * 4 + 3] - p.seaLevel) : 0;
+      direction(cell.face, cell.x + s, cell.y + t, cell.n, _v);
+      const beside = riverBank(p, _v, _river[n], _climate[5 * W * W + n]);
+      // (low ground by the sea is as lush as a river's bank only where it is rainforest)
+      const tide = smooth(0.12, 0.8, _climate[3 * W * W + n]) * (1 - smooth(2.5, 9, nodes[n * 4 + 3] - p.seaLevel));
+      _climate[6 * W * W + n] = p.hasLiquid ? Math.max(tide, beside.bank) : 0;
+      _climate[7 * W * W + n] = beside.bar;
     }
   }
   direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _up);
@@ -196,16 +214,16 @@ export function buildPlantCell(p, rules, cell, exclusions) {
   // camps, pads and buildings keep their ground clear
   const blocked = exclusions?.(plants.centre);
   const cellSeed = mixBits((Math.imul(cell.face + 1, 0x9e3779b1) ^ Math.imul(cell.x, 0x85ebca77) ^ Math.imul(cell.y, 0xc2b2ae3d) ^ p.intSeed) >>> 0);
-  const env = { wood: 0, moist: 0, snow: 0, rain: 0, t: 0, slope: 0, bank: 0 };
+  const env = { wood: 0, moist: 0, snow: 0, rain: 0, t: 0, slope: 0, bank: 0, bar: 0 };
   const list = [], spans = [];
   for (const rule of rules) {
-    const kind = rule.kind, tint = rule.tint;
+    const kind = rule.kind;
     // how thick it stands at each node: nothing of it grows in a cell where that is nowhere
     let most = 0;
     for (let n = 0; n < W * W; n++) {
       env.wood = _climate[n]; env.moist = _climate[W * W + n]; env.snow = _climate[2 * W * W + n]; env.rain = _climate[3 * W * W + n];
-      env.t = _climate[4 * W * W + n]; env.slope = _climate[5 * W * W + n]; env.bank = _climate[6 * W * W + n];
-      const suited = rule.suit(env);
+      env.t = _climate[4 * W * W + n]; env.slope = _climate[5 * W * W + n]; env.bank = _climate[6 * W * W + n]; env.bar = _climate[7 * W * W + n];
+      const suited = rule.suit(env) * (1 - 0.94 * env.bar);
       _thick[n] = suited > 0.01 ? suited * thickness(rule, nodes[n * 4], nodes[n * 4 + 1], nodes[n * 4 + 2]) : 0;
       if (_thick[n] > most) most = _thick[n];
     }
@@ -227,21 +245,25 @@ export function buildPlantCell(p, rules, cell, exclusions) {
       const n00 = c00 * 4, n10 = n00 + 4, n01 = c01 * 4, n11 = n01 + 4;
       const h = (nodes[n00 + 3] * (1 - a) + nodes[n10 + 3] * a) * (1 - b) + (nodes[n01 + 3] * (1 - a) + nodes[n11 + 3] * a) * b;
       if (p.hasLiquid && h < p.seaLevel + 1.6) continue;
+      if ((_river[c00] * (1 - a) + _river[c00 + 1] * a) * (1 - b) + (_river[c01] * (1 - a) + _river[c01 + 1] * a) * b < 0.6) continue;
       // no plant of these holds to a face
       if (Math.hypot((nodes[n10 + 3] - nodes[n00 + 3]) * (1 - b) + (nodes[n11 + 3] - nodes[n01 + 3]) * b,
         (nodes[n01 + 3] - nodes[n00 + 3]) * (1 - a) + (nodes[n11 + 3] - nodes[n10 + 3]) * a) / step > 0.55) continue;
       const mixed = (k) => (nodes[n00 + k] * (1 - a) + nodes[n10 + k] * a) * (1 - b) + (nodes[n01 + k] * (1 - a) + nodes[n11 + k] * a) * b;
       const x = mixed(0), y = mixed(1), z = mixed(2);
       if (blocked?.(x, y, z)) continue;
-      const u = unit(seed, 3), shade = 0.86 + 0.26 * unit(seed, 6), lean = rule.vary ? (unit(seed, 7) - 0.5) * rule.vary : 0;
+      const u = unit(seed, 3), lean = rule.vary ? (unit(seed, 7) - 0.5) * rule.vary : 0;
+      const local = (k) => (_climate[k * W * W + c00] * (1 - a) + _climate[k * W * W + c00 + 1] * a) * (1 - b)
+        + (_climate[k * W * W + c01] * (1 - a) + _climate[k * W * W + c01 + 1] * a) * b;
+      let shade = 0.86 + 0.26 * unit(seed, 6);
+      if (kind.roofLoss) shade *= 1 - kind.roofLoss * smooth(0.1, 0.6, local(0));
       // Fronds stand upright in damp pockets. Older, spreading crowns
       // acquire olive and rust tones, shared with their distant pictures.
-      const m0 = W * W + c00, m1 = W * W + c01;
-      const moist = fern ? smooth(-0.15, 0.45,
-        (_climate[m0] * (1 - a) + _climate[m0 + 1] * a) * (1 - b) +
-        (_climate[m1] * (1 - a) + _climate[m1 + 1] * a) * b) : 0;
+      const moist = fern ? smooth(-0.15, 0.45, local(1)) : 0;
       const age = fern ? unit(seed, 10) : 0;
       const dry = fern ? smooth(0.59, 0.98, age) * (1 - 0.58 * moist) : 0;
+      // the coarse grass of dry and of high ground is bleached, as the sward about it is
+      const bleached = kind.id.includes('grass') ? Math.max(1 - smooth(-0.32, 0.04, local(1)), 0.85 * smooth(0.36, 0.52, local(4))) : 0;
       // A newly unfurled vase, a mature fan and a low, weathered crown.
       // Growth form is independent of the chosen scanned specimen.
       const young = fern ? 1 - smooth(0.08, 0.46, age) : 0;
@@ -250,9 +272,9 @@ export function buildPlantCell(p, rules, cell, exclusions) {
       const tilt = fern ? (unit(seed, 13) - 0.5) * (0.55 - 0.24 * young - 0.14 * dry) : 0;
       list.push(x, y, z, unit(seed, 4) * Math.PI * 2, rule.size[0] + (rule.size[1] - rule.size[0]) * u * u,
         kind.index, Math.floor(unit(seed, 5) * kind.variants.length) % kind.variants.length,
-        shade * tint[0] * (1 + lean + dry * 0.85 - moist * 0.27),
-        shade * tint[1] * (1 + lean * 0.25 - dry * 0.28),
-        shade * tint[2] * (1 - lean * 0.6 + moist * 0.26),
+        shade * (1 + lean + dry * 0.85 - moist * 0.27 - bleached * 0.22),
+        shade * (1 + lean * 0.25 - dry * 0.28 - bleached * 0.30),
+        shade * (1 - lean * 0.6 + moist * 0.26 + bleached * 0.30),
         (rule.keep === undefined || unit(seed, 8) < rule.keep ? 1 : 0) | (rule.light && unit(seed, 9) < rule.light ? 2 : 0),
         height, spread, tilt);
     }
@@ -290,8 +312,8 @@ export function plantSnapshot(planet, kinds) {
     terrain: planet.createTerrainSnapshot(),
     climate: { type: planet.type, landTCurve: planet.landTCurve, palU: { t0: planet.palU.t0 },
       pal: { snow: !!snow, snowLine, capLat, forest: !!forest } },
-    kinds: kinds.map(({ id, index, variants, close, exact }) =>
-      ({ id, index, variants: { length: variants.length }, close, exact })),
+    kinds: kinds.map(({ id, index, variants, close, exact, roofLoss }) =>
+      ({ id, index, variants: { length: variants.length }, close, exact, roofLoss })),
   };
 }
 

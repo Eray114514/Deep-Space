@@ -151,7 +151,7 @@ try {
               }
               const configuration = { uniforms:{},vertexShader:'',fragmentShader:'' };
               source.material.onBeforeCompile(configuration);
-              const amount = configuration.uniforms.uSway.value, leaf = kind.startsWith('grass') || kind === 'shrub';
+              const amount = configuration.uniforms.uSway.value, leaf = kind.startsWith('grass') || kind.startsWith('shrub');
               const variants = [['visible',source.material],['depth',source.customDepthMaterial],['distance',source.customDistanceMaterial]];
               for (const renderOrigin of [origin,origin.clone().add(new T.Vector3(83.25,-47.125,61.875))]) {
                 scatter.frame.setOrigin(renderOrigin);

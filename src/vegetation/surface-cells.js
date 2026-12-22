@@ -8,7 +8,7 @@ import { TreePrefetch } from './tree-prefetch.js';
 import { entryFor, familyRoll, GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, treeKind, treeStage } from './tree-lanes.js';
 export { GROVE_GROWTH, GROVE_SPREAD, treeStage };
 import {
-  CELL_FLOATS, GRASS_GRID, RAIN_STEPS, TREE_LANES, cellPoint, contactSamples,
+  CELL_FLOATS, DROWNED, GRASS_GRID, RAIN_STEPS, TREE_LANES, cellDensity, cellPoint, contactSamples,
   describe, groveBit, plantSeed, randomLane,
 } from './cell-sampling.js';
 export { CELL_FLOATS, GRASS_GRID, RAIN_STEPS, plantSeed, randomLane };
@@ -18,7 +18,9 @@ const dir = new THREE.Vector3();
 const soilPoint=new THREE.Vector3();
 const motion=new THREE.Vector3();
 const soilDirection=new THREE.Vector3();
-const TREE_CONTACT_FULL=500, TREE_CONTACT_END=700;
+// A tree stands on its own ground this far out, and only beyond on the plane
+// of its cell, which can pass tens of metres over the flank of a ridge.
+export const TREE_CONTACT_FULL=1500, TREE_CONTACT_END=1900;
 // Collision samples are the fallback while the display mesh streams in.
 const GRASS_CONTACT=90;
 // Full contact past the largest blade radius (120 m). Fade only the outer
@@ -69,6 +71,7 @@ function groundOffset(field,c,lane,s,t,distance) {
   if (!contact) return 0;
   if (field.shrub) return contact[lane];
   if (field.wood) {
+    if (contact[lane]<DROWNED/2) return DROWNED;
     const f=Math.max(0,Math.min(1,(distance-TREE_CONTACT_FULL)/(TREE_CONTACT_END-TREE_CONTACT_FULL)));
     return contact[lane]*(1-f*f*(3-2*f));
   }
@@ -158,13 +161,19 @@ export class SurfaceCells {
     this.soilRevision=0;
   }
 
+  // How far round the eye every plant of the field stands by now.
+  get standing() {
+    if (!this.publishedAnchor || !this.ground) return 0;
+    return Math.max(0,this.stood-this.publishedAnchor.distanceTo(this.ground));
+  }
+
   update(planet,camera,budget,warming=false) {
     (this.camera??=new THREE.Vector3()).copy(camera);
     if (this.planet !== planet) {
       this.baseContact=null;
       this.prefetch?.stop();
       this.prefetch=null;
-      this.planet=planet; this.cache.clear(); this.heights.clear(); this.depths?.clear(); this.cells=[]; this.distances=[]; this.job=null;
+      this.planet=planet; this.cache.clear(); this.heights.clear(); this.depths?.clear(); this.lands?.clear(); this.cells=[]; this.distances=[]; this.job=null; this.publishedAnchor=null;
       this.anchor.x=Infinity; this.lastGround=null; this.velocity.set(0,0,0); this.revision++;
     }
     const margin=this.margin ?? (this.wood ? 280 : this.shrub ? 90 : 18);
@@ -174,7 +183,7 @@ export class SurfaceCells {
     // trees. Resume incremental publication at the destination immediately.
     if (this.wood && this.lastGround && ground.distanceTo(this.anchor)>2*(this.radius+2*margin+this.size)) {
       this.job=null;
-      this.cells=[]; this.distances=[];
+      this.cells=[]; this.distances=[]; this.publishedAnchor=null;
       this.lastGround=null;
       this.velocity.set(0,0,0);
       this.revision++;
@@ -195,7 +204,11 @@ export class SurfaceCells {
     if (speed>12) ground.addScaledVector(this.velocity,Math.min(0.45,this.radius*0.4/speed)).normalize().multiplyScalar(planet.R);
     // A pass that lays cells out is short and is never abandoned: restarting
     // it whenever the ship outran it left a fast flight with no grass at all.
-    if (ground.distanceTo(this.anchor)>margin && (!this.job || this.job.settling)) {
+    // A wood takes seconds, but once the trees near the eye are out nothing is
+    // lost by going on from another place: every cell made so far is kept.
+    if (ground.distanceTo(this.anchor)>margin && (!this.job || this.job.settling
+      || (this.job.nearby && ground.distanceTo(this.anchor)>3*margin))) {
+      if (this.job?.nearby) this.initial=false;
       this.anchor.copy(ground);
       const up=ground.clone().normalize(), radius=this.radius+2*margin;
       const large=this.wood || this.shrub || this.radius>24*this.size;
@@ -243,6 +256,21 @@ export class SurfaceCells {
         }
       } while (job.index<job.plan.length && performance.now()<deadline);
       if (job.index<job.plan.length) {
+        if (this.wood && !job.nearby && job.plan[job.index].distance>contactReach) {
+          job.nearby=true;
+          // A ship on its way down comes to ground the last field never sampled,
+          // where a wood on a cape stood with its crowns in the soil. Set the
+          // trees there on it now, and leave those further out as they are known.
+          if (!this.initial && this.publishedAnchor && ground.distanceTo(this.publishedAnchor)>contactReach-TREE_CONTACT_END) {
+            const cells=job.cells.slice(), distances=job.distances.slice(); let stood=this.radius;
+            for (let i=job.index;i<job.plan.length;i++) {
+              const {key,distance}=job.plan[i], saved=this.cache.get(key);
+              if (saved) { cells.push(saved); distances.push(distance); }
+              else if (saved===undefined) stood=Math.min(stood,distance);
+            }
+            this.publish({cells,distances,contactCells:job.contactCells,stood});
+          }
+        }
         // a cold start shows what it has as it goes, rather than bare ground
         const advance=this.wood ? Math.min(640,Math.ceil(this.cells.length*0.6)) : this.cells.length;
         if ((!this.cells.length && job.cells.length) || (this.initial && job.cells.length>=this.cells.length+advance)) {
@@ -256,6 +284,7 @@ export class SurfaceCells {
       if (this.heights.size>job.plan.length*8) {
         this.heights.clear();
         this.depths?.clear();
+        this.lands?.clear();
       }
       job.contactLimit=job.contactCells;
       if (grass) {
@@ -292,6 +321,7 @@ export class SurfaceCells {
       this.origin.copy(this.anchor).normalize();
       this.origin.multiplyScalar(planet.R+planet.height(this.origin,planet.fullMaxFreq));
       (this.publishedAnchor??=new THREE.Vector3()).copy(this.anchor);
+      this.stood=job.stood ?? (this.initial ? this.distances[this.distances.length-1] ?? 0 : this.radius);
       this.data=new Float32Array(Math.max(1,this.cells.length)*CELL_FLOATS);
       this.words=new Uint32Array(this.data.buffer);
       this.revision++;
@@ -560,7 +590,7 @@ export class SurfaceCells {
         const seed=plantSeed(this.cells[c].seed,lane,kind);
         const sample=k=>randomLane(seed,k);
         const grove=!this.wood || kind!==1 || groveBit(words,base,lane);
-        if (sample(0)>=Math.fround(d[base+(kind===1 ? grove ? 15 : 20 : kind===2 ? 11 : 7)]*density)) continue;
+        if (sample(0)>=Math.fround((kind===0 ? cellDensity(d[base+7]) : d[base+(kind===1 ? grove ? 15 : 20 : 11)])*density)) continue;
         const s=Math.fround((lane%stride+sample(1))/stride), t=Math.fround((Math.floor(lane/stride)+sample(2))/stride);
         const root=new THREE.Vector3();
         for (let k=0;k<3;k++) {
@@ -571,7 +601,9 @@ export class SurfaceCells {
         const up=new THREE.Vector3().fromArray(d,base+16);
         if (c<(this.contact?.[0]||0)) {
           const eye=soilPoint.copy(this.camera).sub(this.origin);
-          root.addScaledVector(up,groundOffset(this,c,lane,s,t,root.distanceTo(eye)));
+          const offset=groundOffset(this,c,lane,s,t,root.distanceTo(eye));
+          if (kind===1 && offset<DROWNED/2) continue;
+          root.addScaledVector(up,offset);
         }
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
@@ -580,6 +612,8 @@ export class SurfaceCells {
         const scale=kind===1 ? (jungle ? RAIN_TREES.scale[0]+(RAIN_TREES.scale[1]-RAIN_TREES.scale[0])*variation : 0.74+0.46*variation)
             *(1+GROVE_GROWTH*(grove ? d[base+19] : 0))
           : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
+        // no grass stands in running water
+        if (kind===0 && (d[base+11]*(1-s)+d[base+15]*s)*(1-t)+(d[base+19]*(1-s)+d[base+23]*s)*t<0) continue;
         const sward=kind===0 ? swardScale(d,base,s,t,sample(10)) : null;
         const width=kind===0 ? scale*sward.width : scale;
         if (excludedRoot(this.boxData,this.boxCount,root,kind===1 ? scale : width*(kind===2 ? 1.1 : 0.75))) continue;

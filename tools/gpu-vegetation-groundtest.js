@@ -12,6 +12,16 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
 const {spec,tuning}=canonicalHomeBody();
 const planet=new Planet({...spec,tuning,posUniv:new Vector3(),deferRoots:true});
 planet.flora={grassTint:new Color(1,1,1)};
+// The height of a place is a sum over the streams and ridges round it, and which
+// of them comes first depends on where was asked before: the last bit may differ.
+function sameNumbers(a,b) {
+  assert.equal(a.length,b.length);
+  for (let i=0;i<a.length;i++) assert.ok(Object.is(a[i],b[i]) || Math.abs(a[i]-b[i])<1e-4,`value ${i}: ${a[i]} against ${b[i]}`);
+}
+function sameCells(a,b) {
+  assert.deepEqual(a.cells.map(c=>c.seed),b.cells.map(c=>c.seed));
+  sameNumbers(a.data,b.data);
+}
 // Two cells directly under the camera. The farther cell has a tall
 // opposite corner and a root correction. Its trees must survive even
 // when the ship is well above the near tier's range over the first cell.
@@ -110,8 +120,8 @@ const data=[];
   while (replies.length) worker.onmessage({data:replies.shift()});
   assert.ok(streamed.cache.size>100 && sync.contact.length>1);
   streamed.update(planet,eye,Infinity);
-  assert.deepEqual(streamed.words,sync.words);
-  assert.deepEqual(streamed.contact,sync.contact);
+  sameCells(streamed,sync);
+  sameNumbers(streamed.contact,sync.contact);
   pool.stop();
 }
 // An incremental wide meadow must finish in exactly the same order as
@@ -126,7 +136,7 @@ const data=[];
   staged.update(planet,eye,0,true);
   assert.ok(staged.job.scan && !staged.cells.length);
   staged.update(planet,eye,Infinity,true);
-  assert.deepEqual(staged.words,wide.words);
+  sameCells(staged,wide);
   const records = new Set(staged.grassPlan);
   const old = staged.cache;
   for (let i=1;i<=wide.cache.size;i++) old.set(-i,null);
@@ -148,10 +158,10 @@ const data=[];
   wide.job.scan=null;
   wide.job.plan=plan;
   wide.update(planet,eye,Infinity);
-  assert.deepEqual(staged.words,wide.words);
+  sameCells(staged,wide);
 }
 for (const wood of [false,true]) {
-  const normal=(wood ? new Vector3(0.7340454700367439,-0.2613807969566355,0.6267833173440799)
+  const normal=(wood ? new Vector3(0.642321,0.336336,0.688696)
     : new Vector3(853474.9674566303,-197711.81489069137,820468.3361982373)).normalize();
   const point=normal.clone().multiplyScalar(planet.R+planet.height(normal,planet.fullMaxFreq));
   const radius=wood ? 140 : 20;
@@ -199,7 +209,7 @@ for (const wood of [false,true]) {
     assert.equal(streamed.cache.size,plan.length-8);
     streamed.update(planet,point,Infinity);
     fieldFootprints(streamed);
-    assert.deepEqual(streamed.words,field.words);
+    sameCells(streamed,field);
     for (const density of [1,streamed.rootDensity]) {
       assert.deepEqual(streamed.nearby(point,500,1,density),field.nearby(point,500,1,density));
     }

@@ -57,6 +57,62 @@ const BREEDS = {
   },
 };
 
+// The other sorts of grass of a temperate world. One mesh of each; a cell says
+// how much of whose country it is (packCountry in cell-sampling.js), and the
+// placement shader shares its plants out. `tone` is the sort's colour and
+// `rise` its height beside the first, which is the planet's own breed: what a
+// broad patch in the distance, standing for all of them, takes the mean of.
+// `needs` is the country it keeps to: 1 dry, 2 wet, 4 high.
+Object.assign(BREEDS, {
+  // (Where the tint is brown itself a dead leaf is only paler, not redder.)
+  // fine-leaved fescue on thin soil: soft hassocks, last year's leaves still in them
+  fescue: {
+    height: [0.11, 0.28], lean: [0.3, 0.96], under: [0.03, 0.1], dry: 0.3, slim: 0.6, blades: [9, 11], thatch: 1, straw: [1.95, 1.52, 1.3],
+    variants: [0.35, 0.35, 0.3],
+    colors: [[0.07, 0.1, 0.034], [0.1, 0.12, 0.042], [0.06, 0.092, 0.05], [0.2, 0.18, 0.088]],
+    rosette: { leaves: [5, 8], length: [0.04, 0.09], width: 0.4, leaf: [0.06, 0.09, 0.034] },
+    clover: null,
+  },
+  // bunchgrass of dry country: stiff fans of straw standing apart
+  bunch: {
+    height: [0.24, 0.64], lean: [0.06, 0.7], under: [0.03, 0.09], dry: 0.74, slim: 0.66, blades: [8, 11], thatch: 2, crown: 0.7, straw: [1.42, 1.32, 1.24],
+    variants: [0.3, 0.45, 0.25],
+    colors: [[0.12, 0.12, 0.05], [0.16, 0.145, 0.062], [0.1, 0.105, 0.05], [0.25, 0.222, 0.112]],
+    rosette: null, clover: null,
+  },
+  // sedge in the wet: broad keeled leaves, stiff and dark
+  sedge: {
+    height: [0.3, 0.7], lean: [0.04, 0.62], under: [0.06, 0.2], dry: 0.12, slim: 1.1, thatch: 1, crown: 0.8, straw: [1.9, 1.4, 1.2],
+    variants: [0.45, 0.15, 0.4],
+    colors: [[0.04, 0.085, 0.022], [0.062, 0.1, 0.022], [0.034, 0.074, 0.032], [0.2, 0.15, 0.075]],
+    rosette: { leaves: [5, 8], length: [0.09, 0.18], width: 0.34, leaf: [0.036, 0.08, 0.024] },
+    clover: null,
+  },
+  // matgrass on poor high ground: wiry, bleached, half of it dead
+  moor: {
+    height: [0.14, 0.34], lean: [0.08, 0.80], under: [0.04, 0.11], dry: 0.45, slim: 0.62, blades: [10, 13], thatch: 2, straw: [1.38, 1.28, 1.26],
+    variants: [0.4, 0.4, 0.2],
+    colors: [[0.075, 0.08, 0.034], [0.1, 0.1, 0.042], [0.062, 0.072, 0.036], [0.18, 0.166, 0.085]],
+    rosette: null, clover: null,
+  },
+  // heather: bristling upright sprigs on dark wood, some of them in flower
+  heather: {
+    height: [0.20, 0.44], lean: [0.05, 0.62], under: [0.05, 0.12], dry: 0.16, slim: 0.6, blades: [9, 11], sprigs: 6, thatch: 1, crown: 1.8, straw: [1.15, 1.05, 1.1],
+    variants: [0.5, 0.3, 0.2],
+    colors: [[0.05, 0.055, 0.026], [0.066, 0.06, 0.03], [0.046, 0.05, 0.03], [0.1, 0.088, 0.05]],
+    bloom: [1.55, 1.0, 2.4],
+    rosette: null, clover: null,
+  },
+});
+export const SWARDS = [
+  { breed: null, tone: [1, 1, 1], rise: 1 },
+  { breed: 'fescue', tone: [1.06, 1.0, 1.04], rise: 0.52 },
+  { breed: 'bunch', tone: [1.18, 1.07, 0.94], rise: 1.12, needs: 1 },
+  { breed: 'sedge', tone: [0.80, 0.90, 0.82], rise: 1.28, needs: 2 },
+  { breed: 'moor', tone: [1.0, 1.04, 1.16], rise: 0.62, needs: 4 },
+  { breed: 'heather', tone: [0.76, 0.70, 0.92], rise: 0.8, needs: 4 },
+];
+
 // Flowers (linear albedo of petals and centre), from Solstice's meadow, verge and lawn.
 const FLOWERS = {
   dandelion: { petals: [0.6, 0.42, 0.01], centre: [0.55, 0.32, 0.0], size: 0.016, height: [0.12, 0.3], dome: 0.25 },
@@ -281,7 +337,7 @@ function meadowFloor(b, rng, breed, spread) {
     const a = i % 4 ? grain + (rng() - 0.5) * 1.6 : turn();
     const axis = [Math.cos(a), 0, Math.sin(a)];
     const edge = scale(cross(axis, Y), 0.0014 + rng() * 0.0022);
-    const tone = scale([3.2, 1.68, 1.44], 0.47 + rng() * 0.68);
+    const tone = scale(breed.straw || [3.2, 1.68, 1.44], 0.47 + rng() * 0.68);
     const middle = add(root, [0, 0.012 + rng() * 0.035, 0]);
     const end = add(root, scale(axis, 0.055 + rng() * 0.086));
     const base = sub(root, scale(axis, 0.038 + rng() * 0.043));
@@ -293,7 +349,8 @@ function meadowFloor(b, rng, breed, spread) {
     b.idx.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
     b.details.push({ start, end: b.count, root, cover: -(0.10 + 0.42 * rng()) });
   }
-  for (let i = 0; i < 4; i++) {
+  // Leaves off the trees: the sorts of open country have none among them.
+  for (let i = 0; i < (breed.straw ? 0 : 4); i++) {
     const start = b.count, root = point();
     const size = 0.071 + rng() * 0.091;
     floorLeaf(b, root, turn(), size, size * (0.27 + rng() * 0.25), 0.018 + rng() * 0.032,
@@ -312,7 +369,7 @@ function meadowFloor(b, rng, breed, spread) {
       for (const sign of [-1, 1]) {
         const young = i && j % 2;
         const size = (0.046 + rng() * 0.049) * (young ? 0.74 : 1);
-        const tone = scale(young ? [1.32, 1.78, 1.16] : i ? [0.85, 1.38, 1.94] : [1.15, 1.36, 1.04],
+        const tone = scale(young ? [1.32, 1.70, 1.16] : i ? [0.92, 1.30, 1.30] : [1.12, 1.32, 1.04],
           0.86 + rng() * 0.49);
         const angle = a + (i ? j * 1.62 : Math.sin(j * 2.2) * 0.34) + sign * (1.1 + rng() * 0.75);
         floorLeaf(b, node, angle, size, size * (i ? 0.78 : 0.46),
@@ -331,8 +388,9 @@ function meadowFloor(b, rng, breed, spread) {
  * @param {{ flower: string | null, accent: THREE.Color | null, tint: number[] }} look
  *   flower kind for this planet, an alien flower colour, and the estimated
  *   instance tint the flower colours are divided by
+ * @param {number[]} [target] mean blade colour the patch is graded to
  */
-export function buildMeadowPatch(rng, breedName, levelName, look) {
+export function buildMeadowPatch(rng, breedName, levelName, look, target) {
   const breed = BREEDS[breedName] || BREEDS.meadow;
   const level = LEVELS[levelName];
   const range = (r) => r[0] + (r[1] - r[0]) * rng();
@@ -400,25 +458,30 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
   // tuft heights are stratified over the breed's range, so every level of
   // detail has the same mean height (a lone far tuft stands at the middle)
   const order = Array.from({ length: level.tufts }, (_, i) => i);
-  const crowns = [];
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  // The crowns are drawn first, so that every sort grown from one seed stands
+  // on the same feet: the soil's shade is stamped once for all of them.
+  const crowns = [], blooms = [];
   for (let ti = 0; ti < level.tufts; ti++) {
     const r = level.tufts === 1 ? 0.04 * rng() : Math.sqrt((ti + rng()) / level.tufts) * spread * 0.8;
     // Stratify the broad field in angle as well as radius. Each patch
     // still receives its own continuous rotation at placement.
     const a = levelName !== 'near' ? ti * 2.39996323 + (rng() - 0.5) * 0.48 : rng() * Math.PI * 2;
-    const centre = [Math.cos(a) * r, 0, Math.sin(a) * r];
-    crowns.push(centre[0], centre[2]);
+    crowns.push(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  for (let ti = 0; ti < level.tufts; ti++) {
+    const centre = [crowns[ti * 2], 0, crowns[ti * 2 + 1]];
     const q = (order[ti] + 0.5 + (rng() - 0.5) * 0.3) / level.tufts;
     const height = breed.height[0] + (breed.height[1] - breed.height[0]) * q;
-    const width = range(level.width);
+    const width = range(level.width) * (levelName === 'near' ? breed.slim || 1 : 1);
     const variant = pickVariant();
-    const count = Math.round(range(level.blades));
+    const count = Math.round(range(levelName === 'near' && breed.blades || level.blades));
+    const flowering = breed.bloom && rng() < 0.45;
     for (let i = 0; i < count; i++) {
       const angle = rng() * Math.PI * 2;
       const reach = Math.sqrt(rng());
       const out = [Math.cos(angle), 0, Math.sin(angle)];
-      const root = add(add(centre, scale(out, reach * 0.06 * spread / 0.42)), [0, -0.02, 0]);
+      const root = add(add(centre, scale(out, reach * 0.06 * (breed.crown || 1) * spread / 0.42)), [0, -0.02, 0]);
       const swing = (rng() * 2 - 1) * 0.7;
       const bend = [Math.cos(angle + swing), 0, Math.sin(angle + swing)];
       const lean = Math.min(0.9, breed.lean[0] + (breed.lean[1] - breed.lean[0]) * (reach * 0.6 + rng() * 0.4));
@@ -426,8 +489,23 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
       const keep = i === 0 || (i === 1 && ti % 2 === 0) ? 2 : i < 3 ? 1 : 0;
       const length = height * (0.65 + rng() * 0.5);
       if (levelName === 'crest') root[1] -= 0.22;
+      const tone = bladeTone(variant);
       blade(root, bend, levelName === 'crest' ? length * 1.25 + 0.22 : length, width * (0.8 + rng() * 0.4), lean,
-        lean > level.arch ? level.archRows : level.rows, bladeTone(variant), keep);
+        lean > level.arch ? level.archRows : level.rows, tone, keep);
+      // a woody stem carries short sprigs all the way up, the top ones in flower
+      if (levelName === 'near' && breed.sprigs && i < 5) for (let s = 0; s < breed.sprigs; s++) {
+        const t = 0.3 + 0.62 * (s + rng() * 0.6) / breed.sprigs, way = angle + s * 2.4 + rng();
+        const at = add(root, scale(add(scale(bend, lean * t * (0.18 + 0.82 * t)), scale(Y, t * (0.97 * Math.sqrt(1 - lean * lean) + (1 - t) * 0.19))), length));
+        const bloom = flowering && t > 0.58 && rng() < 0.75, colour = bloom ? scale([1, 1, 1], 0.7 + rng() * 0.5) : bladeTone(variant);
+        if (bloom) blooms.push(b.count);
+        blade(at, [Math.cos(way), 0, Math.sin(way)], length * (0.18 + 0.14 * rng()), 0.008 + rng() * 0.005, 0.45 + rng() * 0.35, level.rows, colour, 0);
+      }
+    }
+    // Last year's leaves hang round the foot of a tuft and hide the soil there.
+    if (levelName === 'near') for (let i = 0; i < (breed.thatch || 0) * 2; i++) {
+      const angle = rng() * Math.PI * 2, out = [Math.cos(angle), 0, Math.sin(angle)];
+      blade(add(add(centre, scale(out, 0.02)), [0, -0.004, 0]), out, height * (0.42 + rng() * 0.4), width * 1.2, 0.9 + rng() * 0.07,
+        level.rows, scale(mult[3], 0.62 + rng() * 0.4), 0);
     }
   }
   // short shoots and thatch between the tufts, reaching past them so the edge frays
@@ -545,6 +623,16 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
     shelterPatch(b);
   }
   const grass = b.geometry(bladeEnd);
+  if (target) {
+    const own = grass.userData.meadowColor;
+    matchMeadowColor(grass, target);
+    // flowers keep a colour of their own, over the tint their country has
+    for (const first of blooms) for (let i = first; i <= first + 2 * level.rows.length; i++) for (let k = 0; k < 3; k++) {
+      grass.attributes.color.array[i * 3 + k] *= breed.bloom[k] * own[k] / target[k];
+    }
+    // (what is too far off to show a flower still has its colour)
+    if (blooms.length) grass.userData.meadowColor = meanColor({ pos: b.pos, col: grass.attributes.color.array, idx: b.idx }, bladeEnd);
+  }
   if (levelName !== 'near') return grass;
   grass.userData.crowns = crowns;
   const mid = reducePatch(b, grass, 1);

@@ -7,6 +7,8 @@ import { woodlandView } from './woodland-view.js';
 import { RootBanks } from './forest-details.js';
 import { Grove, forestFields } from './grove.js';
 import { vegetationDisturbance } from './disturbance.js';
+import { standStrength } from './stand-tone.js';
+import { woodCharts } from './understorey-light.js';
 
 export const SHELTER_SIZE = 512;
 const SIZE = SHELTER_SIZE, STEP = 2, SPAN = SIZE * STEP;
@@ -104,7 +106,17 @@ export class ScrubContact {
     }
   }
 
+  // The last of the plants' owners to run in a frame: both charts of the
+  // canopy are up to date, for all that is about to be lit by them.
   update(scatter, rocks, camera, altitude) {
+    this.refresh(scatter, rocks, camera, altitude);
+    // (cells lie nearest first: the first is the one overhead, or there is no
+    // wood here; a world whose woods are never charted has nothing to bridge)
+    const planet = scatter.planet, wood = planet && standStrength(planet) ? forestFields.get(planet)?.field : null;
+    woodCharts.update(planet, camera, wood?.distances[0] < wood?.size ? wood.cells[0].data[19] : 0);
+  }
+
+  refresh(scatter, rocks, camera, altitude) {
     const { planet, shrubField: field } = scatter;
     const desc = planet?.terrainMaterial?.userData?.wgslWorld;
     if (!desc || altitude > 620 || field.planet !== planet) {

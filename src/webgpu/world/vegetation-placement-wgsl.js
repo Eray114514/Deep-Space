@@ -14,9 +14,15 @@
 // from its own by u.stage (width then height, half grown then young).
 import { RAIN_KIND, RAIN_TREES, STAGE_SHARE } from '../../vegetation/tree-species.js';
 import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
-import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_GROWTH, GROVE_SPREAD, RAIN_STEPS } from '../../vegetation/surface-cells.js';
+import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_GROWTH, GROVE_SPREAD, RAIN_STEPS, TREE_CONTACT_FULL, TREE_CONTACT_END } from '../../vegetation/surface-cells.js';
+import { DROWNED } from '../../vegetation/cell-sampling.js';
+import { SWARDS } from '../../vegetation/procgen/meadow.js';
+import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, woodChartBindings, woodChartWGSL } from '../../vegetation/understorey-light.js';
 
 export const placementBindings = /* wgsl */`
+struct WoodCharts { ${WOOD_CHART_LAYOUT.map(([name, type]) => name + ':' + type).join(', ')} }
+@group(0) @binding(10) var<uniform> wood:WoodCharts;
+${woodChartBindings(0, 11)}${WOOD_LIGHT_WGSL}${woodChartWGSL('wood')}
 struct Cell { corner:vec4f, dx:vec4f, dy:vec4f, twist:vec4f, up:vec4f, tint:vec4f }
 struct Box { centre:vec4f, x:vec4f, z:vec4f }
 struct Shelter { axisU:vec4f, axisV:vec4f, pixels:array<u32> }
@@ -54,12 +60,31 @@ fn grassShelter(delta:vec3f)->f32 {
 fn groundOffset(cell:u32,lane:u32,s:f32,t:f32,d:f32,tree:bool,shrub:bool,lanes:u32)->f32 {
   if (cell>=u32(soil[0])) { return 0.0; }
   if (shrub) { return soil[1u+cell*lanes+lane]; }
-  if (tree) { return soil[1u+cell*lanes+lane]*(1.0-smoothstep(500.0,700.0,d)); }
+  if (tree) {
+    let own=soil[1u+cell*lanes+lane];
+    return own*(1.0-select(smoothstep(${TREE_CONTACT_FULL}.0,${TREE_CONTACT_END}.0,d),0.0,own<${(DROWNED/2).toFixed(1)}));
+  }
   if (d>=${GRASS_FIT_END}.0) { return 0.0; }
   let uv=vec2f(s,t)*6.0; let grid=min(vec2u(uv),vec2u(5));
   let f=uv-vec2f(grid); let j=1u+cell*49u+grid.y*7u+grid.x;
   let offset=mix(mix(soil[j],soil[j+1u],f.x),mix(soil[j+7u],soil[j+8u],f.x),f.y);
   return offset*(1.0-smoothstep(${GRASS_FIT_FULL}.0,${GRASS_FIT_END}.0,d));
+}
+// Which sorts of grass share a cell (SWARDS in procgen/meadow.js), as upper
+// bounds on one roll: by how dry, how wet and how high its country is.
+const SORTS=${SWARDS.length}u;
+const SWARD_TONE=array<vec3f,SORTS>(${SWARDS.map((s)=>`vec3f(${s.tone.join(',')})`).join(',')});
+const SWARD_RISE=array<f32,SORTS>(${SWARDS.map((s)=>s.rise.toFixed(3)).join(',')});
+fn swardBounds(c:vec3f)->array<f32,SORTS> {
+  let heather=0.50*c.z*c.z; let moor=heather+0.42*c.z;
+  let sedge=moor+(1.0-moor)*0.70*c.y; let bunch=sedge+(1.0-sedge)*0.74*c.x*(1.0-c.y);
+  let fescue=bunch+(1.0-bunch)*(0.26+0.30*c.x);
+  return array<f32,SORTS>(1.0,fescue,bunch,sedge,moor,heather);
+}
+fn swardMean(c:vec3f)->vec4f {
+  let bounds=swardBounds(c); var sum=vec4f(0.0); var below=0.0;
+  for (var k=SORTS;k>1u;k--) { let share=bounds[k-1u]-below; sum+=share*vec4f(SWARD_TONE[k-1u],SWARD_RISE[k-1u]); below=bounds[k-1u]; }
+  return sum+(1.0-below)*vec4f(SWARD_TONE[0],SWARD_RISE[0]);
 }
 fn mixBits(input:u32)->u32 {
   var x=(input^(input>>16u))*0x7feb352du;
@@ -85,6 +110,12 @@ export const generatePlant = /* wgsl */`
   let tree=u.config.y==1u; let shrub=u.config.y==2u;
   let seed=mixBits(bitcast<u32>(cell.corner.w) ^ ((lane+1u)*0x85ebca6bu) ^ (u.config.y*0xc2b2ae35u));
   var density=select(select(cell.dx.w,cell.twist.w,tree),cell.dy.w,shrub);
+  // a grass cell carries its country above its density (packCountry)
+  var country=vec3f(0.0);
+  if (!tree && !shrub) {
+    let code=u32(cell.dx.w*0.5); density=cell.dx.w-2.0*f32(code);
+    country=vec3f(vec3u(code,code>>4u,code>>8u)&vec3u(15u))/15.0;
+  }
   var crowd=cell.up.w;
   var stage=0u;
   var grove=true;
@@ -97,6 +128,16 @@ export const generatePlant = /* wgsl */`
     if (((bits>>bit)&1u)==0u) { density=cell.tint.x; crowd=0.0; grove=false; }
   }
   if (randomLane(seed,0u)>=density*u.range.z) { return; }
+  if (u.config.y==0u && u.config.w>=16u) {
+    // One mesh to each sort of grass. Most plants are of the sort that holds
+    // the pace of ground about them, so each sort stands in clumps.
+    let ground=((lane%stride)>>2u)+((lane/stride)>>2u)*16u;
+    let near=f32(mixBits(bitcast<u32>(cell.corner.w)^((ground+1u)*0x7f4a7c15u))>>8u)/16777216.0;
+    let roll=select(randomLane(seed,20u),near,randomLane(seed,21u)<0.72);
+    let bounds=swardBounds(country); var sort=0u;
+    for (var k=1u;k<SORTS;k++) { if (roll<bounds[k]) { sort=k; } }
+    if (sort!=u.config.w-16u) { return; }
+  }
   if (tree) {
     let pick=u.config.w;
     let family=((lane%stride)>>1u)+((lane/stride)>>1u)*4u;
@@ -133,7 +174,10 @@ export const generatePlant = /* wgsl */`
   let s=(f32(lane%stride)+randomLane(seed,1u))/f32(stride);
   let t=(f32(lane/stride)+randomLane(seed,2u))/f32(stride);
   let plane=cell.corner.xyz+cell.dx.xyz*s+cell.dy.xyz*t+cell.twist.xyz*(s*t);
-  let root=plane+cell.up.xyz*groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree,shrub,lanes);
+  let settle=groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree,shrub,lanes);
+  // (in the water: DROWNED in cell-sampling.js)
+  if (tree && settle<${(DROWNED/2).toFixed(1)}) { return; }
+  let root=plane+cell.up.xyz*settle;
   let variation=randomLane(seed,3u);
   var scale=mix(0.78,0.92,variation);
   var sward=0.5;
@@ -156,9 +200,17 @@ export const generatePlant = /* wgsl */`
   } else {
     // Cropped turf, an ordinary meadow, or a prairie to the waist: the depth
     // runs smoothly across cells, and every plant differs a little from it.
-    let depth=clamp(mix(mix(cell.dy.w,cell.twist.w,s),mix(cell.up.w,cell.tint.w,s),t)+(randomLane(seed,10u)-0.5)*0.16,0.0,1.0);
+    let bank=mix(mix(cell.dy.w,cell.twist.w,s),mix(cell.up.w,cell.tint.w,s),t);
+    if (bank<0.0) { return; }
+    // Poor ground is never covered: the plants stand apart round the same
+    // bare places the soil shows (groundWear in the terrain's shader).
+    let poor=max(0.62*country.x*(1.0-country.y),0.80*country.z);
+    if (poor>0.01 && groundWear(root,u.coverPhase)+0.22*(randomLane(seed,22u)-0.5)>1.02-0.62*poor) { return; }
+    let depth=clamp(bank+(randomLane(seed,10u)-0.5)*0.16,0.0,1.0);
     let tall=max(depth-0.5,0.0);
     height*=select(1.0+2.9*tall,0.42+1.16*depth,depth<0.5);
+    // a broad patch far off stands for all the sorts that share its cell
+    if (u.stage.y>0.0) { height*=swardMean(country).w; }
     // Cropped turf spreads sideways into the gaps between crowns.
     width*=select(1.0+0.7*tall,1.24-0.48*depth,depth<0.5);
     sward=depth;
@@ -175,7 +227,8 @@ export const plantTransform = /* wgsl */`
   let rotation=vec2f(cos(angle),sin(angle));
   var axis=tangent*rotation.x+bitangent*rotation.y;
   var side=cross(axis,up);
-  if (!tree && !shrub && i/lanes<u32(soil[0]) && distanceToEye<24.0) {
+  let fitted=!tree && !shrub && i/lanes<u32(soil[0]) && distanceToEye<24.0;
+  if (fitted) {
     // Fit the patch's base to the same bilinear soil as its centre, keeping
     // the stems upright. The corners otherwise float on the downhill side.
     let uv=vec2f(s,t)*6.0;
@@ -195,7 +248,7 @@ export const plantTransform = /* wgsl */`
   var stem=up;
   // Deep grass has gone to seed and pales toward straw at a distance; turf stays green.
   let seeded=smoothstep(0.55,1.0,sward);
-  let tone=mix(vec3f(0.73,0.86,0.99),vec3f(1.33,1.20,1.07),randomLane(seed,7u));
+  let tone=mix(vec3f(0.75,0.87,0.88),vec3f(1.33,1.20,1.02),randomLane(seed,7u));
   var attr=vec3f(0.94+0.12*variation);
   var meadowUV=vec4f(0.0);
   var wave=0.0;
@@ -206,7 +259,6 @@ export const plantTransform = /* wgsl */`
     if (bush < 0.09) { return; }
     width *= bush;
     height *= bush;
-    attr *= mix(vec3f(1.0),vec3f(0.68,0.83,0.57),bed.w);
   }
   if (!tree && !shrub) {
     let wide=u.stage.y>0.0;
@@ -218,15 +270,16 @@ export const plantTransform = /* wgsl */`
     stem=normalize(up+cross(up,vec3f(0.31,0.91,0.27))*stand.w);
     // Broad patches average the colour of many crowns. Leave individual
     // blade variation in the mesh, but suppress patch-sized dark dots.
-    let average=select(tone,mix(tone,vec3f(1.18,1.12,1.12),0.78),wide);
+    let average=select(tone,mix(tone,vec3f(1.10,1.12,1.22),0.78),wide);
     attr=cell.tint.rgb*average*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded);
+    if (wide) { attr*=swardMean(country).rgb; }
     attr*=mix(vec3f(1.0),stand.rgb,0.32+0.68*smoothstep(3.0,14.0,distanceToEye));
     attr*=1.0+0.105*wave*clamp(u.lod.x-1.0,0.0,1.0);
     // Sample once per accepted tuft, not once per blade vertex. The crown
     // and the soil underneath it then carry the same broken shelter edge.
     if (distanceToEye<480.0) {
       let shade=grassShelter(root-u.eye.xyz)*(1.0-smoothstep(360.0,480.0,distanceToEye));
-      attr*=1.0-vec3f(0.59,0.40,0.26)*shade;
+      attr*=1.0-vec3f(0.55,0.40,0.47)*shade; // (dark and green: the light there is blue enough)
       if (distanceToEye < 82.0) {
         let bed = forestBed(root-u.eye.xyz) * (1.0-smoothstep(44.0,78.0,distanceToEye));
         let retreat = smoothstep(0.27,0.99,bed.x);
@@ -240,17 +293,18 @@ export const plantTransform = /* wgsl */`
         height *= vitality;
         width *= sqrt(vitality);
         attr *= mix(vec3f(1.0),vec3f(1.24,0.94,0.63),max(retreat*0.68,bed.z));
-        attr *= 1.0-vec3f(0.35,0.29,0.22)*bed.w;
       }
     }
-    if (wide) {
-      // The broad crown spans metres. Follow its cell's tangent plane
-      // instead of burying the uphill half and lifting the downhill tips.
+    {
+      // Beyond the soil that is fitted, follow the cell's tangent plane instead
+      // of burying the uphill half and lifting the downhill tips: the light
+      // on a far slope is read off these axes too (scatter-wgsl.js).
+      let held=select(1.0,smoothstep(14.0,24.0,distanceToEye),fitted);
       let n=cross(cell.dx.xyz+cell.twist.xyz*t,cell.dy.xyz+cell.twist.xyz*s);
       let slope=dot(n,up);
       if (abs(slope)>0.001) {
-        axis-=up*clamp(dot(n,axis)/slope,-0.65,0.65);
-        side-=up*clamp(dot(n,side)/slope,-0.65,0.65);
+        axis-=up*(clamp(dot(n,axis)/slope,-0.65,0.65)*held);
+        side-=up*(clamp(dot(n,side)/slope,-0.65,0.65)*held);
       }
     }
   }

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { Quaternion, Vector3, Vector4 } from 'three';
 import { ScrubContact } from '../src/vegetation/scrub-contact.js';
+import { woodCharts } from '../src/vegetation/understorey-light.js';
 
-const desc = {}, planet = { terrainMaterial: { userData: { wgslWorld: desc } } };
+const desc = {}, planet = { terrainMaterial: { userData: { wgslWorld: desc } }, group: { quaternion: new Quaternion() } };
 const eye = new Vector3(0, 1200000, 0);
 const offset = x => eye.clone().add(new Vector3(x, 0, 0));
 const data = new Float32Array(24);
@@ -61,4 +62,16 @@ assert.equal(debris(-35),0);
 chart.update(scatter, rocks, eye, 800);
 assert.equal(desc.scrub, null);
 assert.equal(chart.map, null);
+// The light under a wood is looked up by place, from the eye: in the planet's
+// axes for what is planted in them, in the scene's for what only knows those.
+desc.stands = { map: {}, u: new Vector4(1e-4, 0, 2e-5, 0.5), v: new Vector4(0, 3e-7, 1e-4, 0.5), range: new Vector4(1, 4200, 1e-4, 0) };
+planet.group.quaternion.setFromAxisAngle(new Vector3(1, 2, -1).normalize(), 1.1);
+woodCharts.update(planet, eye);
+const place = new Vector3(31, -4, 57), turned = place.clone().applyQuaternion(planet.group.quaternion);
+const on = (axis, p) => p.dot(axis) + axis.w;
+for (const [axis, from] of [['uWoodStandU', desc.stands.u], ['uWoodStandV', desc.stands.v]]) {
+  const truth = on(from, eye.clone().add(place));
+  assert.ok(Math.abs(on(woodCharts.uniforms[axis].value, place) - truth) < 1e-9);
+  assert.ok(Math.abs(on(woodCharts.world[axis].value, turned) - truth) < 1e-9);
+}
 console.log('PASS: scrub and stone footprints survive rebasing and respect exclusions');

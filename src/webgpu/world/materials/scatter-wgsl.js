@@ -38,7 +38,11 @@ import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { DISTURBANCE_CAP, SCAR_CAP, scarSpan } from '../../../vegetation/disturbance.js';
 import { GUST_WGSL } from '../grass-wind.js';
 import { SURFACE_INTERACTION_CAP } from '../../../surface-interaction.js';
+import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, woodChartTextures, woodChartWGSL, woodCharts } from '../../../vegetation/understorey-light.js';
+import { SLOT_SHRUB, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
 import { LAMBERT_PARS_WGSL, DISTURBANCE_WGSL } from './farflora-wgsl.js';
+
+const LEAF_SKIN = 0.03;
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -65,9 +69,13 @@ const SCATTER_LAYOUT = [
   ['uTuftFill', 'vec4f'],
   ['uFoliageSunDir', 'vec3f'],
   ['uFernEnd', 'f32'],
+  ['uCoarse', 'f32'],
+  // 1 until the pictures of the shrub's sprigs are on the graphics card (tree-atlas.js)
+  ['uLeafWait', 'f32'],
   ['uFoliageSunRadiance', 'vec3f'],
   ['uFoliageSkyFill', 'vec3f'],
   ['uScarCount', 'i32'],
+  ...WOOD_CHART_LAYOUT,
   ['uBendPos', `array<vec4f, ${SURFACE_INTERACTION_CAP}>`],
   ['uPressure', `array<vec4f, ${Math.ceil(SURFACE_INTERACTION_CAP / 4)}>`],
   ['uDistPos', `array<vec4f, ${DISTURBANCE_CAP}>`],
@@ -85,8 +93,8 @@ const PATCH_UNIFORM_KEYS = [
 const codeCache = new Map();
 
 /** card: shrub (atlas map, alpha test, shadow caster); leaf: grass. */
-export function buildScatterWGSL(card, morph = false, fern = false, patchWind = false) {
-  const key = patchWind ? (morph ? 'patchMorph' : 'patch') : fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
+export function buildScatterWGSL(card, morph = false, fern = false, patchWind = false, sprig = false) {
+  const key = sprig ? 'sprig' : patchWind ? (morph ? 'patchMorph' : 'patch') : fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
   const cached = codeCache.get(key);
   if (cached) return cached;
 
@@ -130,7 +138,7 @@ ${matrixInputs}
 
 @fragment fn fs_shadow(in: ShadowVOut) {
   var diffuseColor = vec4f(1.0);
-  let sampledDiffuseColor = textureSample(mapTex, mapSampler, in.vMapUv);
+  let sampledDiffuseColor = ${sprig ? 'sprigTexel' : 'textureSample'}(${sprig ? '' : 'mapTex, mapSampler, '}in.vMapUv);
   diffuseColor *= sampledDiffuseColor;
   if (diffuseColor.a < U.alphaTest) { discard; }
 }
@@ -140,9 +148,9 @@ ${matrixInputs}
 ${struct('ScatterUniforms', SCATTER_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: ScatterUniforms;
 ${card ? `@group(2) @binding(1) var mapTex: texture_2d<f32>;
-@group(2) @binding(2) var mapSampler: sampler;` : ''}
+@group(2) @binding(2) var mapSampler: sampler;` : ''}${sprig ? '\n@group(2) @binding(15) var leafDetail: texture_2d<f32>;' : ''}
 @group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
-
+${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${patchWind ? '' : woodChartBindings(2, 4) + woodChartWGSL('U')}
 ${DISTURBANCE_WGSL}
 
 struct ScatterDist {
@@ -205,7 +213,7 @@ fn evalScatterDist(ip: vec3f, upW: vec3f, r: f32, baseFall: f32, isCard: bool) -
     }
     let scarA = targetA * prog;
     let blastK = blast * (1.0 - smoothstep(0.0, outerReach + 16.0, max(shipDist, 0.0)));
-    let ripple = 0.82 + 0.18 * sin(max(shipDist, 0.0) * 0.45 - U.uTime * 8.5 + r * 6.283);
+    let ripple = distWave(max(shipDist, 0.0), r);
     let blastA = blastK * ripple * select(0.95, 0.85, isCard);
     let a = max(scarA, blastA);
     if (a > res.angle) {
@@ -237,7 +245,7 @@ fn evalScatterDist(ip: vec3f, upW: vec3f, r: f32, baseFall: f32, isCard: bool) -
     let w = dwPush * (1.0 - smoothstep(0.0, rad, d));
     if (w > 1e-4) {
       let dDir = select(vec3f(1.0, 0.0, 0.0), dOff / max(d, 1e-4), d > 1e-3);
-      let ripple = 0.78 + 0.22 * sin(d * 0.42 - U.uTime * 9.0 + r * 6.283);
+      let ripple = distWave(d, r);
       let washA = select(1.05, 0.95, isCard) * w * ripple;
       if (washA > res.angle) {
         res.angle = washA;
@@ -247,6 +255,12 @@ fn evalScatterDist(ip: vec3f, upW: vec3f, r: f32, baseFall: f32, isCard: bool) -
     }
   }
   return res;
+}
+
+// Gusts leave the ship in rings. Neighbours bow nearly together, or no wave
+// would be seen running through the meadow.
+fn distWave(d: f32, r: f32) -> f32 {
+  return 0.70 + 0.19 * sin(d * 0.95 - U.uTime * 13.0 + r * 1.3) + 0.11 * sin(d * 0.37 - U.uTime * 7.0 + r * 2.1);
 }
 
 // Apply progressive, non-vanishing disturbance bend to shrubs, scanned plants and grass.
@@ -298,7 +312,8 @@ ${card ? `  // Shrubs and scanned ground plants: progressive height-curved bend 
 //   x: come in, 0 not yet .. 1 wholly. The band it comes in over is the
 //      instance's own (the bottom row of its matrix, which a rigid placement
 //      leaves at zero: no band, wholly in).
-//   y: still here, 1 wholly .. 0 gone, over the material's uScatterBlend.
+//   y: still here, 1 wholly .. 0 gone, over the material's uScatterBlend,
+//      over which the coarser of two materials (uCoarse) comes in.
 //   z: arriving, 1 just set down in plain sight .. 0 settled.
 fn scatterKeep(instanceMatrix: mat4x4f, own: vec3f) -> vec3f {
   let ip = instanceMatrix[3].xyz;
@@ -309,7 +324,8 @@ fn scatterKeep(instanceMatrix: mat4x4f, own: vec3f) -> vec3f {
   var keep = vec3f(1.0, 1.0, clamp(own.z, 0.0, 1.0));
   if (own.y > 0.0) { keep.x = smoothstep(own.x, own.y, sDist + grain * (own.y - own.x) * 0.48); }
   if (U.uScatterBlend.y > 0.0) {
-    keep.y = 1.0 - smoothstep(U.uScatterBlend.x, U.uScatterBlend.y, sDist + grain * (U.uScatterBlend.y - U.uScatterBlend.x) * 0.48);
+    let over = smoothstep(U.uScatterBlend.x, U.uScatterBlend.y, sDist + grain * (U.uScatterBlend.y - U.uScatterBlend.x) * 0.48);
+    if (U.uCoarse > 0.5) { keep.x = over; } else { keep.y = 1.0 - over; }
   }
   return keep;
 }
@@ -422,6 +438,8 @@ struct VOut {
   @location(6) vFoliageViewDir: vec3f,
 ${card || morph ? '  @location(7) vMapUv: vec2f,' : ''}
   @location(8) vScatterKeep: vec3f,
+  // the roof of the wood over the plant, and the share of its leaves' light this side of a leaf sees
+  @location(9) vWood: vec2f,
 }
 
 ${morph ? `// im1.w carries the local wear of this patch. A runner grows in
@@ -446,7 +464,7 @@ fn meadowPosition(p: vec3f, endpoint: vec4f, morph: f32, up: vec4f) -> vec3f {
 fn scatterVertex(position: vec3f, normal: vec3f, ${uvParam}color: vec3f, placed: mat4x4f, instanceColor: vec3f${patchWind ? ', fade: f32' : ''}) -> VOut {
   var out: VOut;
   let instanceMatrix = mat4x4f(vec4f(placed[0].xyz, 0.0), vec4f(placed[1].xyz, 0.0), vec4f(placed[2].xyz, 0.0), ${patchWind ? 'vec4f(placed[3].xyz, 1.0)' : 'placed[3]'});
-  out.vScatterKeep = ${card ? 'scatterKeep(instanceMatrix, vec3f(placed[0].w, placed[1].w, placed[2].w))' : patchWind ? 'vec3f(1.0, 1.0, fade)' : 'vec3f(1.0, 1.0, placed[2].w)'};
+  out.vScatterKeep = ${card ? 'scatterKeep(instanceMatrix, vec3f(placed[0].w, placed[1].w, placed[2].w))' : patchWind ? 'vec3f(1.0, 1.0, fract(fade))' : 'vec3f(1.0, 1.0, placed[2].w)'};
 ${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
 ${morph ? `  let row = floor(leafCode / 256.0);
   out.vMapUv = (vec2f(leafCode - row * 256.0, row) - vec2f(127.0, 1.0)) / 127.0;` : ''}
@@ -465,10 +483,16 @@ ${patchWind ? `  // Inverse transpose of the local wind shear. Keep the root
     * U.uSway * U.uWind.z * (1.41 * smoothstep(0.0,0.37,position.y));
   transformedNormal.y -= dot(lean,objectNormal.xz);` : ''}
   let im = mat3x3f(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz);
-  transformedNormal /= vec3f(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2]));
-  transformedNormal = im * transformedNormal;
+${patchWind ? `  // A patch lies along its slope by leaning its sides, not by turning: its
+  // tops face the way the ground does, and a hill keeps its light and dark.
+  transformedNormal = mat3x3f(cross(im[1], im[2]), cross(im[2], im[0]), cross(im[0], im[1])) * transformedNormal;` : `  transformedNormal /= vec3f(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2]));
+  transformedNormal = im * transformedNormal;`}
   transformedNormal = object.normalMatrix * transformedNormal;
   out.vNormal = normalize(transformedNormal);
+  // (planted by the GPU, a tuft brings the roof along: vegetation-cull-wgsl.js)
+  let up = normalize(object.normalMatrix * instanceMatrix[1].xyz);
+  out.vWood = vec2f(${patchWind ? 'floor(fade) / 63.0' : 'woodRoofAt(instanceMatrix[3].xyz - U.uScatterCam, U.uWoodStand.w)'},
+    leafGlowToward(dot(out.vNormal, up), dot(up, lights.directionalLights[0].direction), dot(out.vNormal, lights.directionalLights[0].direction)));
   var transformed = ${fern ? 'frond.p' : 'vec3f(position)'};
   out.vFoliageTip = clamp(transformed.y * 2.2, 0.0, 1.0);
 ${!card ? `  // A low runner can emerge into the sun only a few cm above
@@ -480,7 +504,11 @@ ${!card ? `  // A low runner can emerge into the sun only a few cm above
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = instanceMatrix * mvPosition;
   mvPosition = object.modelViewMatrix * mvPosition;
-  out.position = frame.projectionMatrix * mvPosition;
+  // Far off the terrain is a mesh of wide triangles, and what is rooted on the
+  // ground they stand for may lie under one. Bring it forward along the line
+  // of sight by what that mesh may be out: it keeps its place on the screen.
+  let ahead = 1.0 - 0.02 * smoothstep(70.0, 220.0, -mvPosition.z);
+  out.position = frame.projectionMatrix * vec4f(mvPosition.xyz * ahead, 1.0);
   out.vFoliageViewDir = inverseTransformDirection(normalize(-mvPosition.xyz), frame.viewMatrix);
   out.vViewPosition = -mvPosition.xyz;
   var worldPosition = vec4f(transformed, 1.0);
@@ -514,7 +542,28 @@ ${matrixInputs}
   return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), ${patchWind ? 'instanceColor.rgb, instanceColor.a' : 'instanceColor'});
 }
 
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
+${sprig ? `// The sprig's own picture, or, until that has come, the coarse one that does
+// duty for it, frayed (leafTexel in farflora-wgsl.js).
+fn sprigNoise(p: vec2f) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(scatterGrain(i), scatterGrain(i + vec2f(1.0, 0.0)), u.x), mix(scatterGrain(i + vec2f(0.0, 1.0)), scatterGrain(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+fn sprigTexel(uv: vec2f) -> vec4f {
+  if (U.uLeafWait > 0.5) {
+    let rough = textureSampleLevel(mapTex, mapSampler, uv, ${STAND_IN_LEVEL}.0);
+    let fray = sprigNoise(uv * 137.0) * 0.65 + sprigNoise(uv * 311.0) * 0.35;
+    return vec4f(rough.rgb * (0.62 + 0.76 * fray), rough.a * smoothstep(0.24, 0.56, fray + 0.3 * rough.a));
+  }
+  return textureSample(mapTex, mapSampler, uv);
+}
+@diagnostic(off, derivative_uniformity)
+` : ''}@fragment fn fs(in: VOut) -> @location(0) vec4f {
+${sprig ? `  // (derivatives come before the first discard)
+  let sprigUv = vec2f(2.0 * in.vMapUv.x - 1.0, in.vMapUv.y);
+  let sprigX = dpdx(sprigUv);
+  let sprigY = dpdy(sprigUv);
+  let sprigPx = dpdx(-in.vViewPosition);
+  let sprigPy = dpdy(-in.vViewPosition);` : ''}
 ${fern ? `  let uvX = dpdx(in.vMapUv);
   let uvY = dpdy(in.vMapUv);` : ''}
   if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.y < 1.0 || in.vScatterKeep.z > 0.0) {
@@ -525,7 +574,7 @@ ${fern ? `  let uvX = dpdx(in.vMapUv);
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
-${card ? `  let sampledDiffuseColor = textureSample(mapTex, mapSampler, in.vMapUv);
+${card ? `  let sampledDiffuseColor = ${sprig ? 'sprigTexel(' : 'textureSample(mapTex, mapSampler, '}in.vMapUv);
   diffuseColor *= vec4f(mix(sampledDiffuseColor.rgb, U.uTuftFill.rgb, U.uTuftFill.a), sampledDiffuseColor.a);` : ''}
   diffuseColor *= in.vColor;
 ${morph ? `  // Evaluate fine venation only while resolvable. Measure the footprint
@@ -553,14 +602,27 @@ ${fern ? `  // Local contrast follows the actual pinnae and ribs in the scan.
     let wide = textureSampleGrad(mapTex, mapSampler, in.vMapUv, uvX * 4.0, uvY * 4.0);
     let delta = (sampledDiffuseColor.g - wide.g) / max(0.038, wide.g);
     ridge = clamp(delta, -0.55, 0.64) * smoothstep(0.45, 0.9, wide.a) * resolved;
-    diffuseColor = vec4f(diffuseColor.rgb * (1.0 + ridge * 0.71)
-      * mix(vec3f(1.0), vec3f(0.91, 1.0, 1.24), resolved), diffuseColor.a);
+    diffuseColor = vec4f(diffuseColor.rgb * (1.0 + ridge * 0.71), diffuseColor.a);
   }` : ''}
   var specularStrength: f32;
   specularStrength = 1.0;
   // Both sides use the same bent normal for the broad diffuse lobe. A
   // frond turning edge-on must not switch which side sees the sky.
-  let normal = normalize(in.vNormal);
+  ${sprig ? 'var' : 'let'} normal = normalize(in.vNormal);
+${sprig ? `  // Each leaf of the scan turns its own way and lets its own share through,
+  // as on the trees (fs in farflora-wgsl.js).
+  var translucent = 1.0;
+  let focus = (1.0 - smoothstep(8.0, 29.0, in.vFogDepth)) * (1.0 - smoothstep(0.005, 0.023, max(length(sprigX), length(sprigY)))) * step(0.5, in.vMapUv.x);
+  if (focus > 0.0) {
+    let leaf = textureSampleGrad(leafDetail, mapSampler, sprigUv, sprigX, sprigY);
+    let tx = sprigPx * sprigY.y - sprigPy * sprigX.y;
+    let ty = sprigPy * sprigX.x - sprigPx * sprigY.x;
+    let hand = sign(sprigX.x * sprigY.y - sprigX.y * sprigY.x);
+    let slope = 2.0 * leaf.rg - vec2f(leaf.a);
+    let tilt = tx * (slope.x * inverseSqrt(max(1e-22, dot(tx, tx)))) + ty * (slope.y * inverseSqrt(max(1e-22, dot(ty, ty))));
+    normal = normalize(normal + hand * focus * (tilt - normal * dot(tilt, normal)));
+    translucent += focus * (1.52 * leaf.b - leaf.a);
+  }` : ''}
   var material: LambertMaterial;
   let moisture = U.uFilm.x * (1.0 - smoothstep(22.0,180.0,in.vFogDepth));
   material.diffuseColor = diffuseColor.rgb * (1.0 - 0.28 * moisture);
@@ -570,6 +632,7 @@ ${fern ? `  // Local contrast follows the actual pinnae and ribs in the scan.
   let geometryNormal = normal;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = vec3f(0.0);
+  let wood = woodLight(in.vWood.x, in.vWood.y);
   var directLight: IncidentLight;
   var sunShadow = 1.0;
   for (var i = 0u; i < lights.numPointLights; i++) {
@@ -584,7 +647,7 @@ ${fern ? `  // Local contrast follows the actual pinnae and ribs in the scan.
       let directionalLightShadow = lights.directionalLightShadows[0];
       let visibility = select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
         directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position)),
-        directLight.visible && object.receiveShadow > 0.5);
+        directLight.visible && object.receiveShadow > 0.5) * woodSun(in.vWood.x, flecksRun(in.vFogDepth));
       directLight.color *= visibility;
       if (i == 0u) { sunShadow = visibility; }
     }
@@ -595,31 +658,36 @@ ${fern ? `  // Local contrast follows the actual pinnae and ribs in the scan.
   for (var i = 0u; i < lights.numHemisphereLights; i++) {
     irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
   }
-  irradiance += iblIrradiance;
+  irradiance = (irradiance + iblIrradiance) * wood.sky;
+  if (in.vWood.x > 0.01 && lights.numDirectionalLights > 0u) {
+    irradiance += lights.directionalLights[0].color * sunOnRoof(in.vDirectionalShadowCoord0) * wood.leaves;
+  }
   RE_IndirectDiffuse_Lambert(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+${card ? `  // A scan is the colour inside a leaf. Its skin turns back a few hundredths of
+  // whatever light there is, uncoloured: without that, shade is raw pigment.
+  reflectedLight.indirectDiffuse += irradiance * (RECIPROCAL_PI * ${LEAF_SKIN});` : ''}
   {
     let fView = normalize(in.vFoliageViewDir);
     let backScatter = pow(clamp(dot(fView, -U.uFoliageSunDir), 0.0, 1.0), 2.4);
     let tipW = mix(0.32, 1.0, in.vFoliageTip);
+    let skyFill = U.uFoliageSkyFill * wood.sky;
     // Match terrain sky-dome indirect fill smoothly across day, twilight, and night
-    reflectedLight.indirectDiffuse += diffuseColor.rgb * U.uFoliageSkyFill * (0.30 * tipW);
-${card && !fern ? `    // Above the shadow map's reach, catch the broad sky on unresolved crowns.
-    let remote = smoothstep(40.0, 260.0, in.vFogDepth);
-    reflectedLight.indirectDiffuse += U.uFoliageSkyFill * remote
-      * (diffuseColor.rgb * vec3f(0.54, 0.52, 0.32) + vec3f(0.025, 0.021, 0.012));` : ''}
+    reflectedLight.indirectDiffuse += ${card ? `(diffuseColor.rgb + ${LEAF_SKIN})` : 'diffuseColor.rgb'} * skyFill * (0.30 * tipW);
     // Shadow-respecting threshold tuned for grazing 4-deg golden hour sunlight
     let directLuma = dot(reflectedLight.directDiffuse, vec3f(0.2126, 0.7152, 0.0722));
     let sunVis = smoothstep(0.0003, 0.010, directLuma);
 ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight follows
     // canopy visibility even when the viewer is facing into the light.
     let sssTint = diffuseColor.rgb * vec3f(1.27, 1.22, 0.68);
-    let through = (0.13 + 1.08 * backScatter) * tipW * mix(0.6, 1.0, sunVis)${fern ? ' * (1.0 - 0.72 * ridge)' : ''};
+    let through = (0.13 + 1.08 * backScatter) * tipW * mix(0.6, 1.0, sunVis)${fern ? ' * (1.0 - 0.72 * ridge)' : sprig ? ' * translucent' : ''};
     let localSun = (frame.viewMatrix * vec4f(U.uFoliageSunDir, 0.0)).xyz;
     let h = normalize(geometryViewDir + localSun + vec3f(0.00001));
     let sheen = pow(saturate(dot(normal, h)), 22.0) * saturate(dot(normal, localSun));
     let film = sheen * tipW * (0.018 + 0.104 * moisture + 0.029 * (1.0 - abs(dot(geometryViewDir, normal))));
     reflectedLight.directDiffuse += (sssTint * through + vec3f(film)) * U.uFoliageSunRadiance * sunShadow;` :
-    `    let sssTint = diffuseColor.rgb * vec3f(1.55, 1.32, 0.44);
+    `    // a dead blade lets less through than a live one, and does not turn it gold
+    let live = smoothstep(0.90, 1.32, diffuseColor.g / max(diffuseColor.r, 1e-4));
+    let sssTint = diffuseColor.rgb * mix(vec3f(0.72, 0.66, 0.44), vec3f(1.55, 1.32, 0.44), live);
     reflectedLight.directDiffuse += sssTint * U.uFoliageSunRadiance
       * (0.17 + 1.38 * backScatter) * tipW * mix(0.56, 1.0, sunVis) * sunShadow;`}
 ${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
@@ -632,7 +700,7 @@ ${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
     let edge = 1.0 - abs(dot(geometryViewDir, normal));
     let surface = in.vFoliageTip * (1.0 - smoothstep(6.0, 16.0, length(in.vViewPosition)));
     reflectedLight.directDiffuse += U.uFoliageSunRadiance * ((0.009 + 0.084 * moisture) * surface * glint * sunShadow);
-    reflectedLight.indirectDiffuse += U.uFoliageSkyFill * (0.007 * surface * edge * edge);` : ''}
+    reflectedLight.indirectDiffuse += skyFill * (0.007 * surface * edge * edge);` : ''}
   }
   ${lightIsolation}
   let outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
@@ -661,6 +729,8 @@ export function portScatter(material, beforeBind = null) {
   if (!material?.isMeshLambertMaterial) return material;
   const card = Boolean(material.map);
   const morph = !card && material.userData.meadowMorph;
+  // (a shrub wears the scanned sprigs of the trees: tree-atlas.js)
+  const sprig = card && Boolean(material.map.userData.leafDetail);
   const emissive = new THREE.Color();
   const pressure = new Float32Array(4 * Math.ceil(SURFACE_INTERACTION_CAP / 4));
   const uniforms = {
@@ -682,6 +752,8 @@ export function portScatter(material, beforeBind = null) {
     alphaTest: { get value() { return material.alphaTest; } },
     uTuftFill: { value: material.userData.tuftFill || new THREE.Vector4(0, 0, 0, 0) },
     uFernEnd: { value: material.userData.fernEnd || 0 },
+    uCoarse: { value: material.userData.coarse ? 1 : 0 },
+    ...woodCharts.uniforms,
     fog: { get value() { return material.fog ? 1 : 0; } },
     mapTransform: {
       get value() {
@@ -692,11 +764,13 @@ export function portScatter(material, beforeBind = null) {
       },
     },
     map: { get value() { return material.map; } },
+    leafDetail: { get value() { return material.map?.userData.leafDetail; } },
+    uLeafWait: { get value() { return material.map?.userData.waiting?.[SLOT_SHRUB] ?? 0; } },
   };
 
   material.userData.wgslWorld = {
     patchWind: material.userData.patchWind,
-    code: buildScatterWGSL(card, morph, Boolean(material.userData.fernEnd), material.userData.patchWind),
+    code: buildScatterWGSL(card, morph, Boolean(material.userData.fernEnd), material.userData.patchWind, sprig),
     // Scanned understory uses one plant frame throughout a synchronous
     // cascade draw. Each slice still culls and binds its own instances.
     cascadeInvariant: card && Boolean(beforeBind),
@@ -713,9 +787,12 @@ export function portScatter(material, beforeBind = null) {
       ? [
           { binding: 1, uniform: 'map', kind: '2d', sampler: { binding: 2 } },
           { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
+          ...woodChartTextures(4),
+          ...(sprig ? [{ binding: 15, uniform: 'leafDetail', kind: '2d' }] : []),
         ]
       : [
           { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
+          ...(material.userData.patchWind ? [] : woodChartTextures(4)),
         ],
     phase: 'opaque',
     // Grass meshes set castShadow = false themselves; the shrub casts with
