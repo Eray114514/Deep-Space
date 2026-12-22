@@ -424,6 +424,12 @@ export class WebGPUFramePipeline {
     }
   }
 
+  /** From outside, above the air: the print of the sunlit world below, for it alone; null anywhere else. */
+  worldPrint(options) {
+    const pane = this.post?.window;
+    if (pane && !pane.active) pane.overlook(options ?? { exposure: 1, orbit: 0, reach: 1 });
+  }
+
   /* ---- world binding */
   setActiveAtmosphere(planet, nav) {
     this.activePlanet = planet || null;

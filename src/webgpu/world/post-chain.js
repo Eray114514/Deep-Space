@@ -47,7 +47,7 @@ export class WebGPUPostChain {
     // spread by one PSF, so a large white disc does not also grow the scene
     // bloom's wide veil.
     this.glare = options.starGlare && STAR_GLARE_ENABLED ? new GlarePassWebGPU(renderer) : null;
-    this.window = this.glare ? new WindowExposure(renderer) : null;
+    this.window = this.glare ? new WindowExposure(renderer, camera) : null;
     this.bloom = new BloomPassWebGPU(renderer, this.glare ? { ...options, bloomHandoff: GLARE_THRESHOLD } : options);
     // The WebGPU Off (SMAA) option resolves the tone-mapped frame before grade.
     this.smaa = new SMAAPassWebGPU(renderer);
@@ -146,7 +146,7 @@ export class WebGPUPostChain {
     }
     // A pass chain that drew nothing leaves the world in sceneTarget: its
     // depth is the scene's, which the foreground clears anyway.
-    if (present && this.window?.render(read, write)) {
+    if (present && this.window?.render(read, write, sceneDepth)) {
       read = write;
       write = read === this.a ? this.b : this.a;
     }

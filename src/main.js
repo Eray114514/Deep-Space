@@ -7775,17 +7775,23 @@ function ambience(dt = 1 / 60) {
       ? clamp(environmentState.atmosphere * 1.6, 0, 1) * day : 0;
     const daylight = seated ? 0 : openAir;
     // Above the air the film is exposed for the lit side of the world below:
-    // dark seas, white cloud, few stars beside it.
-    const overWorld = outside === 'planet' && !envUnderwater ? sunlitWorldBelow() * (1 - clamp(environmentState.atmosphere * 1.6, 0, 1)) : 0;
-    const print = Math.max(overWorld, openAir * smoothstep(0.95, 0.995, lightingFrame.proximity) * (1 - 0.7 * lightingFrame.sunset));
+    // dark seas, white cloud, few stars beside it. That is for the world alone.
+    // A ship, a station and its halls keep their own tones, except down on
+    // ground without air, where all stands in the one light.
+    const orbitPrint = outside === 'planet' && !envUnderwater ? sunlitWorldBelow() * (1 - clamp(environmentState.atmosphere * 1.6, 0, 1)) : 0;
+    const dayPrint = Math.max(0, openAir * smoothstep(0.95, 0.995, lightingFrame.proximity) * (1 - 0.7 * lightingFrame.sunset) - orbitPrint);
+    const grounded = 1 - smoothstep(200, 3000, nearestAlt);
     if (gradePass_?.uniforms.uDaylight) {
-      gradePass_.uniforms.uDaylight.value = seated ? 0 : print;
-      gradePass_.uniforms.uOrbit.value = seated ? 0 : overWorld;
+      gradePass_.uniforms.uDaylight.value = seated ? 0 : dayPrint + orbitPrint * grounded;
+      gradePass_.uniforms.uOrbit.value = seated ? 0 : orbitPrint * grounded;
     }
     const film = seated ? sceneRadiance.exposure : reference;
-    nodePipeline.windowExposure?.(dt, seated ? { reference, cabin: film, daylight: openAir, print, orbit: overWorld } : null);
+    nodePipeline.windowExposure?.(dt, seated ? { reference, cabin: film, daylight: openAir,
+      day: dayPrint, orbit: orbitPrint, reach: nearestAlt, near: grounded } : null);
     renderer.toneMappingExposure = film
       * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight }) ?? 1);
+    nodePipeline.worldPrint?.(gradePass_?.enabled && orbitPrint > 0
+      ? { exposure: renderer.toneMappingExposure, orbit: orbitPrint * (1 - grounded), reach: nearestAlt } : null);
     const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
     surfaceWeapons.updateLighting(sceneRadiance, environmentState,
       nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
