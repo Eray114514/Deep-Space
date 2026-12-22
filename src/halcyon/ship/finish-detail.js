@@ -2,7 +2,7 @@
 // so the wear on a pivoting control travels with the control.
 const zones = {
   skin: ['basalt-lacquer', 'graphite-satin', 'entry-ablator', 'hot-ceramic'],
-  alloy: ['blasted-titanium', 'machined-nickel', 'heat-shield', 'thermal-bronze', 'service-graphite', 'spine-cooler'],
+  alloy: ['blasted-titanium', 'machined-nickel', 'heat-shield', 'thermal-bronze', 'service-graphite'],
   console: ['panelGrey', 'panelDark', 'metal', 'metalDark', 'trim', 'equipment-enamel', 'habFrame', 'habCabinet'],
   tread: ['deckTread', 'deckRunner', 'deckPlate', 'habDeck'],
   counter: ['habSteel', 'habWood'],
@@ -55,8 +55,8 @@ export function finishDetail(spec, wgsl) {
     ${f} contact = (${contact}) * (0.48 + 0.52 * fine) * (1.0 - 0.7 * vShipPaint.b);
     ${f} closeUp = 1.0 - smoothstep(${large ? '0.014, 0.095' : '0.006, 0.034'}, footprint);
     ${f} rub = closeUp * contact;
-    ${f} satin = (grain.r - 0.5) * closeUp${zone === 'counter' ? ' * 0.46' : zone === 'console' ? ' * 0.62' : ''};
-    ${f} scuff = grain.g * closeUp * (${skin ? '0.11' : '0.16'} + contact)${enamel ? ' * smoothstep(0.15, 0.64, broad)' : ''};
+    ${f} satin = (grain.r - 0.5) * closeUp${zone === 'counter' ? ' * 0.46' : zone === 'console' ? ' * 0.62' : skin ? ' * 0.5' : ''};
+    ${f} scuff = grain.g * closeUp * (${skin ? '0.045' : '0.16'} + contact)${enamel ? ' * smoothstep(0.15, 0.64, broad)' : ''};
     c *= 1.0 + satin * ${metal ? '0.42' : '0.28'} + rub * 0.10;
     c += ${v3}(1.0, 0.97, 0.92) * scuff * ${zone === 'counter' ? '0.036' : '0.079'};
     finishRough = satin * 0.34 - rub * ${zone === 'tread' ? '0.21' : '0.135'} + scuff * 0.22;

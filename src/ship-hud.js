@@ -858,21 +858,12 @@ export class ShipHUD {
   }
 
   layoutControlLabels() {
-    const lowerKeys = [
-      this.controlKeyBox('ship-hud-speed', 'ship-hud-key-ws'),
-      this.controlKeyBox('ship-hud-pulse', 'ship-hud-key-space'),
-    ].filter(Boolean);
-    if (lowerKeys.length !== 2) return;
-    const lowerClearances = lowerKeys.map((box) => this.circleClearance(box));
-    const referenceClearance = (lowerClearances[0] + lowerClearances[1]) / 2;
+    const clearance = 9.3; // between a key cap and the inner ring
     // The top gaps span 116°–133° and 47°–64°. Their exact mid-angles keep
     // each key cap visually locked between the grey crown and cream side arc.
-    const lmb = this.placeControlKey('ship-hud-gun', 'ship-hud-key-lmb', 124.5, lowerClearances[0]);
-    const rmb = this.placeControlKey('ship-hud-boost', 'ship-hud-key-rmb', 55.5, lowerClearances[1]);
+    const lmb = this.placeControlKey('ship-hud-gun', 'ship-hud-key-lmb', 124.5, clearance);
+    const rmb = this.placeControlKey('ship-hud-boost', 'ship-hud-key-rmb', 55.5, clearance);
     this.controlLayout = {
-      referenceClearance,
-      wsClearance: lowerClearances[0],
-      spaceClearance: lowerClearances[1],
       lmbClearance: lmb?.clearance ?? null,
       rmbClearance: rmb?.clearance ?? null,
       lmbAngle: lmb?.angle ?? null,

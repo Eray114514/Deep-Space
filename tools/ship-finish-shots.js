@@ -104,36 +104,6 @@ try {
     sv.freeYaw = sv.freePitch = 0;
     sv.chaseZoom = 1;
   });
-  // Inspection views only. As in ship-shots-isobath, move the model relative
-  // to the chase camera without changing the game's surface or lighting code.
-  if (want('cooler') || want('rail')) {
-    const hideHud = await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
-    await page.evaluate(() => {
-      const { ship, camera } = NMS._internals;
-      const { group } = ship;
-      const original = ship.update;
-      const offset = group.position.clone();
-      const rotation = group.quaternion.clone();
-      window.inspectHull = (eye, target) => {
-        offset.fromArray(eye);
-        const view = group.matrix.clone().lookAt(offset, offset.clone().fromArray(target), group.up);
-        rotation.setFromRotationMatrix(view).invert();
-        ship.update = function (...args) {
-          original.apply(this, args);
-          group.quaternion.copy(camera.quaternion).multiply(rotation);
-          group.position.copy(offset).applyQuaternion(group.quaternion).negate().add(camera.position);
-          group.updateMatrixWorld(true);
-        };
-      };
-      window.releaseHull = () => { ship.update = original; };
-    });
-    await page.evaluate(() => window.inspectHull([1.54, 6.12, 14.56], [0, 3.35, 11.35]));
-    await shot('cooler');
-    await page.evaluate(() => window.inspectHull([5.75, 4.18, 14.44], [4.23, 2.45, 12.35]));
-    await shot('rail');
-    await page.evaluate(() => window.releaseHull());
-    await hideHud.evaluate(sheet => sheet.remove());
-  }
   await page.keyboard.press('KeyV');
   await wait(() => NMS.shipViewState().viewMode === 'cockpit' && NMS.shipViewState().viewBlend >= .999);
   if (want('orbit')) await shot('orbit');
@@ -153,25 +123,13 @@ try {
       }
       return [min, max];
     };
-    let folds, cooler;
-    ship.ext.hull.traverse(m => {
-      if (m.material?.name !== 'spine-cooler') return;
-      folds = range(m, 1);
-      const { map, normalMap } = m.material;
-      cooler = {
-        triangles: m.geometry.index.count / 3,
-        filtered: [map, normalMap].every(t => t?.image?.width && t.generateMipmaps && t.anisotropy > 1),
-      };
-    });
     return { eye: u.uEye.value.toArray(), sun: u.uSun.value.toArray(), face: u.uCorner.value.toArray(),
       bounds: pane.geometry.boundingBox, vertices: pane.geometry.attributes.position.count,
-      seal: range(pane, 0), folds, cooler };
+      seal: range(pane, 0) };
   });
   console.log('glass', JSON.stringify(state));
   assert.ok(Math.abs(state.eye[1] - 2.54) < .02, 'Pilot eye height');
   assert.ok(state.seal[0] < .05 && state.seal[1] > .8, 'Canopy clearance in metres');
-  assert.ok(state.folds?.[0] < .01 && state.folds[1] > .99, 'Spine cooler UV coverage');
-  assert.ok(state.cooler.triangles > 500 && state.cooler.filtered, 'Cooler relief and filtered surface maps');
   await look('shoulder', -.87, .04);
   await look('beam', 1.41, -.08);
   await look('stars', 0, .46);

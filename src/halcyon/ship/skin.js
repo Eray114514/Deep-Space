@@ -40,7 +40,7 @@ export function skinColor(spec, wgsl) {
       vec2 lean = fract(vec2(tint * 61.7, tint * 37.3 + 0.41)) - vec2(0.5, 0.5);
       vec2 draw = vec2(shipNoise(vec3((vShipPos.x + vShipPos.y) * 1.1, 7.3, vShipPos.z * 0.72)),
         shipNoise(vec3((vShipPos.x - vShipPos.y) * 0.83, 1.9, vShipPos.z * 0.94))) - vec2(0.5, 0.5);
-      vec2 cant = (lean * 0.034 + draw * 0.030) * ${Number(spec.lean).toFixed(3)} * (1.0 - smoothstep(0.10, 0.40, footprint));
+      vec2 cant = (lean * 0.034 + draw * 0.014) * ${Number(spec.lean).toFixed(3)} * (1.0 - smoothstep(0.10, 0.40, footprint));
       shipSlope = vec3(cant.x, cant.x * 0.8, cant.y);` : ''}
       ${spec.entry ? `// Entry heat bakes the leading skin brown and matt. Behind it the
       // airflow draws ash aft in long soft runs, never across.
