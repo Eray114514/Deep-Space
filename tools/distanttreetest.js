@@ -18,15 +18,15 @@ await page.route('**/__lab', (r) => r.fulfill({ contentType: 'text/html', body: 
 await page.goto(`http://127.0.0.1:${port}/__lab`);
 const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
   const THREE = await import('three'), { Planet } = await import('/src/planet.js'), { GroundPages } = await import('/src/webgpu/world/ground-pages.js');
-  const { DistantTrees } = await import('/src/webgpu/world/distant-trees.js'), { HOLD } = await import('/src/webgpu/world/distant-trees-wgsl.js'), { WORDS } = await import('/src/webgpu/world/distant-plants-wgsl.js');
+  const { BATCH } = await import('/src/webgpu/world/ground-pages.js'), { DistantTrees } = await import('/src/webgpu/world/distant-trees.js'), { HOLD } = await import('/src/webgpu/world/distant-trees-wgsl.js'), { WORDS } = await import('/src/webgpu/world/distant-plants-wgsl.js');
   const { DistantScrub } = await import('/src/webgpu/world/distant-scrub.js'), { SCRUB_CELL, SCRUB_DENSITY, SCRUB_LANES } = await import('/src/vegetation/scrub-country.js');
   const { CELL_FLOATS, contactSamples, cellPoint, describe, groveBit, plantSeed, randomLane } = await import('/src/vegetation/cell-sampling.js');
-  const { familyRoll, treeKind, treeStage, RAIN_KIND } = await import('/src/vegetation/tree-lanes.js');
+  const { treeAge, treeKind, treeStage } = await import('/src/vegetation/tree-lanes.js'), { KINDS, RAIN_KIND, WOOD_KINDS } = await import('/src/vegetation/tree-country.js');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }), stamps = timed && adapter.features.has('timestamp-query');
   const device = await adapter.requestDevice({ requiredFeatures: stamps ? ['timestamp-query'] : [] }); device.addEventListener('uncapturederror', (e) => console.log('GPU error ' + e.error.message));
   const planet = new Planet({ ...spec, tuning, posUniv: new THREE.Vector3(), deferRoots: true });
-  // (the shares of tree-species.js, without growing the trees)
-  planet.flora = { trees: { rain: true, kinds: [[0.46, 0.26, 0.16], [0.30, 0.14, 0.14], [0.12, 0.44, 0.20], [0.12, 0.16, 0.50]].map((share) => ({ share })) } };
+  // (every kind that a temperate world can have, without growing them)
+  planet.flora = { trees: { rain: true, kinds: KINDS.map((name, k) => (k < WOOD_KINDS || k >= RAIN_KIND ? { name, rain: k >= RAIN_KIND } : undefined)) } };
   const ground = new GroundPages(planet); ground.attach(device); await ground.atlas.ready;
   const density = 1, trees = new DistantTrees(planet, { density }), scrub = new DistantScrub(planet, { density: SCRUB_DENSITY }); for (let i = 0; i < 400 && !(trees.open(ground) && scrub.open(ground)); i++) await new Promise((r) => setTimeout(r, 25));
   if (!trees.device || !scrub.device) throw Error('the passes did not compile');
@@ -67,9 +67,9 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
     for (const slot of slots) {
       const count = slot.parts.at(-1), raw = await read(trees.pool, slot.start * WORDS * 4, HOLD * WORDS * 4), U = new Uint32Array(raw), F = new Float32Array(raw), sown = new Map(), { page } = slot;
       const middle = new V(page.ux, page.uy, page.uz).multiplyScalar(planet.R);
-      for (let i = 0; i < count; i++) { const o = i * WORDS, what = U[o + 4]; sown.set(U[o + 3], { root: new V(F[o], F[o + 1], F[o + 2]).add(middle), kind: (what & 63) >> 2, stage: what >> 6 & 3, crowd: (what >> 16) / 255 }); }
-      const I = new Int32Array(trees.scratch), k = slots.indexOf(slot) * 64, [x0, y0, w, h] = [I[k + 8], I[k + 9], I[k + 10], I[k + 11]], field = { wood: true, shrub: false, size: 96, stride: 7, heights: new Map() };
-      let planted = 0, same = 0, kinds = 0, ages = 0, apart = 0, worst = 0, high = 0, crowds = 0; const lost = { density: 0, water: 0 }, seen = new Set();
+      for (let i = 0; i < count; i++) { const o = i * WORDS, what = U[o + 4]; sown.set(U[o + 3], { root: new V(F[o], F[o + 1], F[o + 2]).add(middle), kind: (what & 127) >> 2, stage: what >> 7 & 3, crowd: (what >> 16) / 255 }); }
+      const I = new Int32Array(trees.scratch), k = slots.indexOf(slot) * trees.scratch.byteLength / 4 / BATCH, [x0, y0, w, h] = [I[k + 8], I[k + 9], I[k + 10], I[k + 11]], field = { wood: true, shrub: false, size: 96, stride: 7, heights: new Map() };
+      let planted = 0, same = 0, kinds = 0, ages = 0, apart = 0, worst = 0, high = 0, crowds = 0; const lost = { density: 0, water: 0 }, seen = new Set(), sorts = {};
       for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
         const cell = describe(planet, { face: page.face, x, y, n: trees.lattice }, field); if (!cell) continue;
         const bits = new Uint32Array(cell.data.buffer, cell.data.byteOffset, CELL_FLOATS), settle = contactSamples(planet, cell, true, 7, false, undefined, density);
@@ -78,12 +78,12 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
           planted++; seen.add(seed); const s = (lane % 7 + randomLane(seed, 1)) / 7, t = (Math.floor(lane / 7) + randomLane(seed, 2)) / 7, root = cellPoint(cell, s, t).clone(); root.addScaledVector(new V().fromArray(cell.data, 16), settle[lane]);
           const other = sown.get(seed); if (!other) { lost.density++; continue; }
           same++; const gap = root.distanceTo(other.root); apart += gap; worst = Math.max(worst, gap); high = Math.max(high, Math.abs(root.length() - other.root.length()));
-          const kind = treeKind(cell.data, 0, cell.seed, lane, 7, grove, randomLane(seed, 4)), age = kind >= RAIN_KIND ? randomLane(seed, 8) : familyRoll(cell.seed, lane, 7, randomLane(seed, 8), true);
+          const kind = treeKind(cell.data, 0, cell.seed, lane, 7, grove, seed), age = treeAge(kind, cell.seed, lane, 7, seed); sorts[KINDS[kind]] = (sorts[KINDS[kind]] || 0) + 1;
           if (kind === other.kind) kinds++; if (treeStage(age, grove ? cell.data[19] : 0) === other.stage) ages++; crowds = Math.max(crowds, Math.abs((grove ? cell.data[19] : 0) - other.crowd));
         }
       }
       let extra = 0; for (const seed of sown.keys()) if (!seen.has(seed)) extra++;
-      out.push({ site: name, planted, sown: count, same, extra, kinds, ages, apart: apart / Math.max(1, same), worst, crowds });
+      out.push({ site: name, planted, sown: count, same, extra, kinds, ages, apart: apart / Math.max(1, same), worst, crowds, sorts });
     }
   }
   if (stamps) {
@@ -102,7 +102,7 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
   }
   return { out, shrubs };
 }, { spec, tuning, timed, detail });
-let planted = 0, same = 0, union = 0, scrubPlanted = 0, scrubSame = 0, scrubAll = 0;
+let planted = 0, same = 0, union = 0, kinds = 0, scrubPlanted = 0, scrubSame = 0, scrubAll = 0;
 for (const r of results.shrubs) {
   scrubPlanted += r.planted; scrubSame += r.same; scrubAll += r.planted + r.extra;
   console.log(`scrub ${r.site.padEnd(7)} planted ${String(r.planted).padStart(4)}, sown ${String(r.sown).padStart(4)}, the same ${(100 * r.same / Math.max(1, r.planted + r.extra)).toFixed(1)}% (missing ${r.planted - r.same}, extra ${r.extra}); ${r.apart.toFixed(2)} m apart, at worst ${r.worst.toFixed(1)}`);
@@ -110,11 +110,12 @@ for (const r of results.shrubs) {
 console.log(`all the scrub together ${(100 * scrubSame / Math.max(1, scrubAll)).toFixed(1)}% of ${scrubAll}`);
 for (const r of results.out) {
   planted += r.planted; same += r.same; union += r.planted + r.extra;
-  console.log(`${r.site.padEnd(7)} planted ${String(r.planted).padStart(4)}, sown ${String(r.sown).padStart(4)}, the same ${(100 * r.same / Math.max(1, r.planted + r.extra)).toFixed(1)}% (missing ${r.planted - r.same}, extra ${r.extra}); kind ${(100 * r.kinds / Math.max(1, r.same)).toFixed(1)}%, age ${(100 * r.ages / Math.max(1, r.same)).toFixed(1)}%; ${r.apart.toFixed(2)} m apart, at worst ${r.worst.toFixed(1)}`);
+  console.log(`${r.site.padEnd(7)} planted ${String(r.planted).padStart(4)}, sown ${String(r.sown).padStart(4)}, the same ${(100 * r.same / Math.max(1, r.planted + r.extra)).toFixed(1)}% (missing ${r.planted - r.same}, extra ${r.extra}); kind ${(100 * r.kinds / Math.max(1, r.same)).toFixed(1)}%, age ${(100 * r.ages / Math.max(1, r.same)).toFixed(1)}%; ${r.apart.toFixed(2)} m apart, at worst ${r.worst.toFixed(1)}${detail ? '; ' + Object.entries(r.sorts).sort((a, b) => b[1] - a[1]).map(([k, n]) => k + ' ' + n).join(', ') : ''}`);
+  kinds += r.kinds;
 }
 console.log(`all together ${(100 * same / Math.max(1, union)).toFixed(1)}% of ${union}`);
 await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]); server.close();
 assert.equal(errors.length, 0, errors.join('\n'));
 assert.ok(planted > 2000, 'woods to compare: ' + planted);
-assert.ok(same > 0.97 * union, 'the same trees'); assert.ok(scrubPlanted > 2000 && scrubSame > 0.93 * scrubAll, 'the same scrub');
+assert.ok(same > 0.97 * union, 'the same trees'); assert.ok(kinds > 0.97 * same, 'of the same kinds: ' + kinds / same); assert.ok(scrubPlanted > 2000 && scrubSame > 0.93 * scrubAll, 'the same scrub');
 process.exit(0);

@@ -8,19 +8,27 @@
 // canopy's workers) and the graphics card (vegetation-placement-wgsl.js,
 // distant-trees-wgsl.js) get the same tree. No renderer imports.
 import { GROVE_GROWTH } from './tree-lanes.js';
+import { KINDS } from './tree-country.js';
 
 // Of each kind: the least and the most of its size over the tree as it was grown,
 // how much rarer the large are than the slight, how much of the size goes into its
 // height; then how far its breadth and its height stray from that either way, and
 // how much of what a closed wood adds (GROVE_GROWTH) it gets.
 const BROAD = [0.60, 1.46, 1.5, 0.52, 0.17, 0.08, 1], CONIFER = [0.66, 1.34, 1.2, 0.95, 0.16, 0.06, 1];
-const FORMS = [BROAD, BROAD, BROAD, CONIFER,
-  [1.12, 1.66, 1.2, 0.90, 0.12, 0.05, 0.25],   // the emergent
-  [0.58, 1.62, 1.6, 0.44, 0.20, 0.08, 1],      // the canopy
-  [0.74, 1.26, 1.0, 1.25, 0.10, 0.10, 1]];     // the palm
+const EMERGENT = [1.12, 1.66, 1.2, 0.90, 0.12, 0.05, 0.25], CANOPY = [0.58, 1.62, 1.6, 0.44, 0.20, 0.08, 1];
+const SLENDER = [0.74, 1.26, 1.0, 1.25, 0.10, 0.10, 1];
+// (a spire keeps its shape whatever its size, a tree of open country keeps its room)
+const FORM_OF = {
+  poplar: SLENDER, cypress: SLENDER, spruce: CONIFER, scots: CONIFER, larch: CONIFER,
+  acacia: [0.62, 1.40, 1.2, 0.60, 0.16, 0.08, 0.4], holm: [0.62, 1.40, 1.2, 0.60, 0.16, 0.08, 0.4], stonepine: [0.70, 1.34, 1.1, 0.70, 0.14, 0.07, 0.5],
+  snag: [0.60, 1.40, 1.3, 1.00, 0.10, 0.16, 0.6],
+  kapok: EMERGENT, hopea: EMERGENT, fig: CANOPY, tier: CANOPY, lobed: CANOPY,
+  palm: SLENDER, treefern: [0.70, 1.30, 1.0, 0.90, 0.12, 0.12, 0.6], bamboo: [0.72, 1.30, 1.0, 0.70, 0.14, 0.08, 0.6],
+};
+const FORMS = KINDS.map((name) => FORM_OF[name] ?? BROAD);
 
 /**
- * @param kind   its species, as treeKind has it
+ * @param kind   which it is, by number (tree-country.js)
  * @param crowd  how closed the wood is where it stands
  * @param lane   the tree's own rolls, 0 to 1, by number
  * @returns its width and height over those of its species

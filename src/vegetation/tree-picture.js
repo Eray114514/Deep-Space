@@ -160,7 +160,7 @@ function bakeSet(mesh, sprigs, color, detail, width, light, x0, y0) {
         let bl = wa * tint[a * 3 + 2] + wb * tint[b * 3 + 2] + wc * tint[c * 3 + 2];
         if (leaf) {
           const u = wa * uv[a * 2] + wb * uv[b * 2] + wc * uv[c * 2], v = wa * uv[a * 2 + 1] + wb * uv[b * 2 + 1] + wc * uv[c * 2 + 1];
-          const o = (Math.min(sprigs.n - 1, Math.max(0, Math.floor(v * sprigs.n))) * sprigs.n
+          const o = (Math.min(sprigs.m - 1, Math.max(0, Math.floor(v * sprigs.m))) * sprigs.n
             + Math.min(sprigs.n - 1, Math.max(0, Math.floor(u * sprigs.n)))) * 4;
           // a card is cut to its sprig
           if (sprigs.data[o + 3] < LEAFY) continue;

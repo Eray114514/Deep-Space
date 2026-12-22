@@ -59,7 +59,7 @@ function pictureFromAbove({ position, normal, uv, color, index }, small, turn) {
       let gain = [0.8, 0.8, 0.8];
       if (leaf) {
         const u = wa * uv[a * 2] + wb * uv[b * 2] + wd * uv[d * 2], v = wa * uv[a * 2 + 1] + wb * uv[b * 2 + 1] + wd * uv[d * 2 + 1];
-        const o = (Math.min(small.n - 1, Math.max(0, Math.floor(v * small.n))) * small.n + Math.min(small.n - 1, Math.max(0, Math.floor(u * small.n)))) * 4;
+        const o = (Math.min(small.m - 1, Math.max(0, Math.floor(v * small.m))) * small.n + Math.min(small.n - 1, Math.max(0, Math.floor(u * small.n)))) * 4;
         if (small.data[o + 3] < LEAFY) continue;
         gain = [small.data[o], small.data[o + 1], small.data[o + 2]];
       }

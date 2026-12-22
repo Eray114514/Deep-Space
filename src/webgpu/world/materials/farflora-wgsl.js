@@ -46,7 +46,7 @@ import { STANDS } from '../../../vegetation/tree-impostor.js';
 import { CROWN_FAR, CROWN_NEAR, STAND_TONE_WGSL } from '../../../vegetation/stand-tone.js';
 import { EARTH, TORN } from '../../../vegetation/procgen/root-plate.js';
 import { EARTH_SCAN } from '../../../vegetation/bark-catalog.js';
-import { ATLAS_SIZE, LEAF_SLOTS, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
+import { ATLAS_SIZE, ATLAS_TALL, LEAF_SLOTS, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -1048,7 +1048,7 @@ ${DITHER_WGSL}
 fn leafTexel(uv: vec2f) -> vec4f {
   if (U.uLeafWait > 0.5) {
     let rough = textureSampleLevel(mapTex, mapSampler, uv, ${STAND_IN_LEVEL}.0);
-    let at = uv * ${ATLAS_SIZE / 30} + 11.0 * barkNoise(uv * ${ATLAS_SIZE / 90});
+    let texel = uv * vec2f(${ATLAS_SIZE}.0, ${ATLAS_TALL}.0); let at = texel / 30.0 + 11.0 * barkNoise(texel / 90.0);
     let fray = barkNoise(at) * 0.65 + barkNoise(at * 2.3) * 0.35;
     return vec4f(rough.rgb * (0.62 + 0.76 * fray), rough.a * smoothstep(0.24, 0.56, fray + 0.3 * rough.a));
   }
@@ -1268,13 +1268,14 @@ fn sprigAt(uv: vec2f, place: vec3f) -> vec3f {
   // the plane of the card, from how place and picture change across the screen
   let across = (atX * uvY.y - atY * uvX.y) / det;
   let along = (atY * uvX.x - atX * uvY.x) / det;
-  let foot = (floor(uv * ${LEAF_SLOTS}.0) + vec2f(0.5, 0.0)) / ${LEAF_SLOTS}.0;
+  let cells = vec2f(${ATLAS_SIZE * LEAF_SLOTS / ATLAS_TALL}.0, ${LEAF_SLOTS}.0);
+  let foot = (floor(uv * cells) + vec2f(0.5, 0.0)) / cells;
   let stalk = place + across * (foot.x - uv.x) + along * (foot.y - uv.y);
-  let half = along * (0.5 / ${LEAF_SLOTS}.0);
+  let half = along * (0.5 / cells.y);
   let size = smoothstep(0.1, 0.75, length(stalk + half) - 0.8 * length(half));
   if (size < 0.08) { return vec3f(uv, 0.0); }
   let at = (uv - foot) / size;
-  return vec3f(foot + at, select(0.0, 1.0, abs(at.x) < ${0.5 / LEAF_SLOTS} && at.y < ${1 / LEAF_SLOTS}));
+  return vec3f(foot + at, select(0.0, 1.0, abs(at.x) * cells.x < 0.5 && at.y * cells.y < 1.0));
 }
 
 // Keep the same mip-dependent silhouette in both passes. Gently lower the

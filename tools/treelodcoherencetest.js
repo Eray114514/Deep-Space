@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildTreeSpecies, disposeTreeSpecies, entryFor, treeEntries } from '../src/vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, entryFor, growOrder, packTree, treeEntries } from '../src/vegetation/tree-species.js';
+import { nursery, raiseTrees, treesGrown } from '../src/vegetation/tree-nursery.js';
 import { FarFlora } from '../src/farflora.js';
 import { SurfaceCells, CELL_FLOATS } from '../src/vegetation/surface-cells.js';
 import { crownExposure } from '../src/vegetation/procgen/crown-light.js';
 import { makeRng } from '../src/rng.js';
+import { treePick } from '../src/vegetation/tree-lanes.js';
 import { speciesByName } from '../src/vegetation/procgen/species.js';
 import { growPlant } from '../src/vegetation/procgen/tree-grower.js';
 import { MeshBuilder, meshWood } from '../src/vegetation/procgen/tree-mesh.js';
 import { LEAF_SLOTS, boughCells, createTreeAtlas, sprigCells } from '../src/vegetation/tree-atlas.js';
 import { LEAVES, LEAF_BLOCK, LEAF_CELL, LEAF_INSET, LEAF_SPRIGS } from '../src/vegetation/leaf-catalog.js';
 import { treeCylinder } from '../src/vegetation/tree-lod.js';
+import { KINDS } from '../src/vegetation/tree-country.js';
 
 // Changing the shoot density during fitting must not change the path of
 // the leader or move the branch collars.
@@ -108,13 +111,13 @@ for (const name of ['oak', 'ash', 'birch', 'willow', 'veil', 'fig', 'kapok', 'pi
 // The filter must distinguish prefix, camera travel and soil correction.
 {
   const field = new SurfaceCells(true, 700);
-  const pick = 7 << 4;
+  const pick = treePick(0, 7);
   field.origin.set(0, 1200000, 0);
   field.data = new Float32Array(2 * CELL_FLOATS);
   field.cells = [0, 100].map((x, i) => {
     const data = field.data.subarray(i * CELL_FLOATS, (i + 1) * CELL_FLOATS);
     data[20] = i;
-    data[21] = data[22] = data[23] = 1;
+    data[21] = 0xffffff;   // all of them of its first kind, which is 0
     return { data, seed: i + 37, origin: field.origin.clone().add(new THREE.Vector3(x, 0, 0)) };
   });
   field.contact = new Float32Array(1 + 2 * field.stride ** 2).fill(-7);
@@ -122,7 +125,7 @@ for (const name of ['oak', 'ash', 'birch', 'willow', 'veil', 'fig', 'kapok', 'pi
   assert.equal(field.hasTreeGroup(pick, 1, 1), false);
   assert.equal(field.hasTreeGroup(pick, 2, 1, 90), false);
   assert.equal(field.hasTreeGroup(pick, 2, 1, 94), true);
-  assert.equal(field.hasTreeGroup(pick | 1, 2, 1), false);
+  assert.equal(field.hasTreeGroup(treePick(1, 7), 2, 1), false);
   assert.equal(field.hasTreeGroup(pick, 2, 0), false);
   assert.equal(field.hasTreeGroup(pick, 2, 1), true);
   field.cells[0].data[20] = 1;
@@ -241,8 +244,16 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
       assert.ok(sp.crown.color.length === 3 && sp.crown.color.every((v) => v > 0 && v < 1), `${sp.name}: crown colour`);
     }
 
-    // The same seed grows the same trees, vertex for vertex.
-    const again = buildTreeSpecies(planet, palette);
+    // The same seed grows the same trees, vertex for vertex, and so do threads.
+    const world = { ...planet, floraPal: palette };
+    nursery.detail = 'full';
+    nursery.spawn = () => ({ terminate() {}, postMessage(order) { queueMicrotask(() => this.onmessage({ data: structuredClone(packTree(growOrder(order)).tree) })); } });
+    assert.equal(treesGrown(world), false);
+    await raiseTrees(world);
+    assert.equal(treesGrown(world), true);
+    const again = buildTreeSpecies(planet, palette, { nursery: world.nursery });
+    assert.equal(again.raised.size, roster.length + 1, 'every tree, and the shrub');
+    nursery.spawn = null;
     try {
       const second = treeEntries(again);
       assert.equal(second.length, roster.length);
@@ -252,6 +263,8 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
           const b = second[slot].geometries[level].getAttribute('position').array;
           assert.ok(a.length === b.length && a.every((v, i) => v === b[i]), `${sp.name} ${sp.stage} ${sp.variant} ${level} is not deterministic`);
         }
+        const { geometries, atlas, ...own } = sp, { geometries: theirs, atlas: other, ...sent } = second[slot];
+        assert.deepEqual(sent, own); assert.deepEqual(Object.keys(theirs), Object.keys(geometries));
       });
     } finally {
       disposeTreeSpecies(again);
@@ -260,8 +273,11 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
     // A wood is several species, each at three stages of growth and the
     // commonest in more than one individual; every tree the field can plant
     // has an entry, and a species has one horizon level for all its trees.
-    assert.ok(trees.kinds.length >= 2 && new Set(trees.kinds.map((kind) => kind.name)).size === trees.kinds.length);
-    for (const kind of trees.kinds) {
+    const kinds = trees.kinds.filter(Boolean);
+    assert.ok(kinds.length >= 2 && new Set(kinds.map((kind) => kind.name)).size === kinds.length);
+    assert.ok(kinds.every((kind) => KINDS[kind.index] === kind.name && trees.kinds[kind.index] === kind));
+    if (type === 'lush' || type === 'ocean') assert.ok(kinds.length > 6, 'a temperate world has a kind for every country');
+    for (const kind of kinds) {
       const own = roster.filter((sp) => sp.kind === kind.index);
       assert.equal(own.filter((sp) => sp.geometries.horizon).length, 1, `${kind.name}: one horizon level`);
       assert.ok(own.find((sp) => sp.geometries.horizon).stageScale.every((v) => v > 0.1 && v <= 1.05), `${kind.name}: stage scale`);
@@ -277,11 +293,11 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
         }
       }
     }
-    assert.ok(roster.filter((sp) => sp.kind === 0 && sp.stage === 'tall').length >= 2, 'the commonest species needs more than one mature individual');
+    assert.ok(roster.filter((sp) => sp.kind === trees.species[0].kind && sp.stage === 'tall').length >= 2, 'the commonest species needs more than one mature individual');
     // the short list for a low-end machine covers the same trees with fewer models
     const lean = treeEntries(trees, 'lean');
-    assert.ok(lean.length < roster.length && lean.length <= 2 * trees.kinds.length, `lean roster of ${lean.length}`);
-    for (const kind of trees.kinds) {
+    assert.ok(lean.length < roster.length && lean.length <= 2 * kinds.length, `lean roster of ${lean.length}`);
+    for (const kind of kinds) {
       for (const stage of [0, 1, 2]) {
         const sp = lean[entryFor(trees, kind.index, stage, 0.7)];
         assert.ok(sp.kind === kind.index && (sp.stages >> stage & 1), `lean ${kind.name}: stage ${stage} has no entry`);

@@ -2,19 +2,15 @@
 // The six vec4s are four bilinear ground coefficients, up/cover and biome tint.
 // The four w slots a kind of plant does not need carry something else for it:
 // grove bits for trees, and for grass the depth of the sward at the corners.
-// A tree cell has no tint either: tint.yzw are the thresholds that sort its
-// trees into species, and tint.y carries above its threshold, two a step, how
-// much of the cell's wood is rainforest (RAIN_STEPS in surface-cells.js). A
-// rainforest tree is one of three species of its own, from RAIN_KIND up.
+// A tree cell has no tint either: tint.yzw say which kinds of tree it has and
+// how its wood is shared out among them (treeCountry in tree-country.js).
 //
-// Each tree mesh draws some of the trees: u.config.w says which. Bits 0-3 the
-// species, 4-6 the stages of growth (tall, half grown, young), 8-11 the
-// individual and 12-15 how many individuals share those trees (0: all of them
-// are this mesh's). A mesh that stands for several stages scales the others
-// from its own by u.stage (width then height, half grown then young).
-import { RAIN_KIND, RAIN_TREES, STAGE_SHARE } from '../../vegetation/tree-species.js';
+// Each tree mesh draws some of the trees: u.config.w says which (treePick in
+// tree-lanes.js). A mesh that stands for several stages of growth scales the
+// others from its own by u.stage (width then height, half grown then young).
+import { TREE_LANES_WGSL } from '../../vegetation/tree-lanes.js';
 import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
-import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_SPREAD, RAIN_STEPS, TREE_CONTACT_FULL, TREE_CONTACT_END } from '../../vegetation/surface-cells.js';
+import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_SPREAD, TREE_CONTACT_FULL, TREE_CONTACT_END } from '../../vegetation/surface-cells.js';
 import { TREE_FORM_WGSL } from '../../vegetation/tree-form.js';
 import { DROWNED } from '../../vegetation/cell-sampling.js';
 import { STAND_TONE_WGSL } from '../../vegetation/stand-tone.js';
@@ -96,6 +92,7 @@ fn mixBits(input:u32)->u32 {
 fn randomLane(seed:u32,lane:u32)->f32 {
   return f32(mixBits(seed+lane*0x9e3779b9u)>>8u)/16777216.0;
 }
+${TREE_LANES_WGSL}
 ${TREE_FORM_WGSL}
 ${STAND_TONE_WGSL}
 fn excluded(root:vec3f,padding:f32)->bool {
@@ -123,7 +120,6 @@ export const generatePlant = /* wgsl */`
   var crowd=cell.up.w;
   var stage=0u; var species=0u;
   var grove=true;
-  var jungle=false;
   if (tree) {
     // One bit a tree: whether its own root is inside a grove. A tree cell has
     // no grass or shrubs, and those two density slots hold the bits.
@@ -143,37 +139,11 @@ export const generatePlant = /* wgsl */`
     if (sort!=u.config.w-16u) { return; }
   }
   if (tree) {
-    let pick=u.config.w;
-    let family=((lane%stride)>>1u)+((lane/stride)>>1u)*4u;
-    let kin=mixBits(bitcast<u32>(cell.corner.w)^((family+1u)*0x7f4a7c15u));
-    let related=(kin&7u)<=2u;
-    let own=randomLane(seed,4u);
-    let sort=select(own,f32(kin>>8u)/16777216.0,related);
-    let rainSteps=floor(cell.tint.y*0.5);
-    species=u32(sort>=cell.tint.y-2.0*rainSteps)+u32(sort>=cell.tint.z)+u32(sort>=cell.tint.w);
-    if (rainSteps>0.0) {
-      // the cell's trees go over to rainforest four places at a time
-      let clump=((lane%stride)>>1u)+((lane/stride)>>1u)*4u;
-      let turn=f32(mixBits(bitcast<u32>(cell.corner.w)^((clump+1u)*0x27d4eb2fu)^0x51ed270bu)>>8u)/16777216.0;
-      if (turn*${RAIN_STEPS}.0<rainSteps) {
-        jungle=true;
-        // emergent, canopy or palm: palms keep to the gaps and the edges
-        let shares=select(vec2f(${RAIN_TREES.sort[1].join(',')}),vec2f(${RAIN_TREES.sort[0].join(',')}),grove);
-        species=${RAIN_KIND}u+u32(own>=shares.x)+u32(own>=shares.y);
-      }
-    }
-    if (species!=(pick&15u)) { return; }
-    // more young trees come up under a closed wood than in open country (treeStage)
-    var age=randomLane(seed,8u);
-    if (!jungle && related && (((lane%stride)|(lane/stride))&1u)!=0u) {
-      age=select(0.62*age,0.65+0.35*age,(kin&8u)!=0u);
-    }
-    let tall=mix(${STAGE_SHARE.open[0]},${STAGE_SHARE.wood[0]},crowd);
-    let half=tall+mix(${STAGE_SHARE.open[1]},${STAGE_SHARE.wood[1]},crowd);
-    stage=u32(age>=tall)+u32(age>=half);
-    if ((((pick>>4u)>>stage)&1u)==0u) { return; }
-    let individuals=(pick>>12u)&15u;
-    if (individuals>0u && min(u32(randomLane(seed,11u)*f32(individuals)),individuals-1u)!=((pick>>8u)&15u)) { return; }
+    let own=bitcast<u32>(cell.corner.w);
+    species=treeKind(vec3u(cell.tint.yzw),own,lane,stride,grove,seed);
+    if (species!=(u.config.w&63u)) { return; }
+    stage=treeStage(species,own,lane,stride,crowd,seed);
+    if (!treePicked(u.config.w,stage,seed)) { return; }
   }
   let s=(f32(lane%stride)+randomLane(seed,1u))/f32(stride);
   let t=(f32(lane/stride)+randomLane(seed,2u))/f32(stride);

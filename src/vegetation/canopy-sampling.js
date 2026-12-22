@@ -1,6 +1,6 @@
 import { Vector3 } from '../../vendor/three.core.js';
 import { CELL_FLOATS, TREE_LANES, groveBit, plantSeed, randomLane } from './cell-sampling.js';
-import { GROVE_SPREAD, RAIN_KIND, entryFor, familyRoll, treeKind, treeStage } from './tree-lanes.js';
+import { GROVE_SPREAD, RAIN_KIND, entryFor, treeAge, treeKind, treeStage } from './tree-lanes.js';
 import { treeForm } from './tree-form.js';
 import { excludedRoot } from './plant-footprints.js';
 
@@ -31,10 +31,10 @@ export function aggregateCanopy({ cells, entries, density, u, v, size, pitch, bo
         root.setComponent(k-b,d[k] + d[k+4]*s + d[k+8]*t + d[k+12]*s*t);
       }
       const crowd = grove ? d[b+19] : 0;
-      const kind = treeKind(d,b,id,lane,TREE_LANES,grove,randomLane(seed,4));
+      const kind = treeKind(d,b,id,lane,TREE_LANES,grove,seed);
       const rain = kind >= RAIN_KIND, form = treeForm(kind,crowd,(k) => randomLane(seed,k));
       if (count && excludedRoot(boxes,count,root,form.width)) continue;
-      const stage = treeStage(rain ? randomLane(seed,8) : familyRoll(id,lane,TREE_LANES,randomLane(seed,8),true),crowd);
+      const stage = treeStage(treeAge(kind,id,lane,TREE_LANES,seed),crowd);
       const e = entries[entryFor(trees,kind,stage,randomLane(seed,11))];
       const height = e.height * form.height;
       // The billboard bounds include the tips of the longest branches.

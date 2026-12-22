@@ -7,13 +7,14 @@
 // plants near the eye and the one sown here are the same tree in the same
 // place, and handing it over from the one to the other shows nothing.
 import { LANE, SOW_HEAD, f, showPass, sowPasses } from './distant-plants-wgsl.js';
-import { GROVE_COVER, GROVE_EDGE, OPEN_LEAST, OUTLOOK, RAIN_STAND_M, RAIN_STEPS, STAND_GAIN, STAND_M, TREE_LANES, UPLAND, WOOD } from '../../vegetation/cell-sampling.js';
-import { GROVE_SPREAD, RAIN_KIND, RAIN_TREES, STAGE_SHARE } from '../../vegetation/tree-lanes.js';
+import { GROVE_COVER, GROVE_EDGE, OPEN_LEAST, OUTLOOK, RAIN_STAND_M, RAIN_STEPS, TREE_LANES, WOOD } from '../../vegetation/cell-sampling.js';
+import { KINDS as KIND_NAMES, TREE_COUNTRY_WGSL, WOOD_KINDS } from '../../vegetation/tree-country.js';
+import { GROVE_SPREAD, TREE_LANES_WGSL } from '../../vegetation/tree-lanes.js';
 import { TREE_FORM_WGSL } from '../../vegetation/tree-form.js';
 
 // Cells of the trees' lattice to a side of a page, kinds of tree, and the parts of
 // a kind that are sorted by how early in thinning out they go
-export const TILE = 10, KINDS = RAIN_KIND + RAIN_TREES.names.length, PARTS = 4;
+export const TILE = 10, KINDS = KIND_NAMES.length, PARTS = 4;
 export const HOLD = Math.ceil((TILE * TREE_LANES) ** 2 / 64) * 64;   // no page has more places than this
 // Every tree stands out to `full` metres. Past it fewer and fewer do, each grown
 // wider for those that went, and at `end` the last is less than two pixels tall.
@@ -22,19 +23,20 @@ export const DISTANT = { full: 4000, end: 17000, power: 2.6, fade: 0.72, widest:
 export const SOW_PASSES = sowPasses(KINDS * PARTS, /* wgsl */`
 struct Sow {${SOW_HEAD}
   land: vec4f,                    // the datum, the span and the bend of the height that species go by; the sea
-  slope: vec4f,                   // where steep ground lets go of its trees; whether rainforest grows here; metres to a cell
+  slope: vec4f,                   // where steep ground lets go of its trees; which kinds this world has (growsOf); metres to a cell
   waves: array<vec4f, 5>,         // of bays and of old windthrow, by the metre from the page's middle; w the phase there
-  kinds: array<vec4f, ${RAIN_KIND}>,           // the share of each species inside a wood, at its edge and on high ground; whether there is one
 }
 const LANES: i32 = ${TREE_LANES};
 const PLACES: i32 = ${TREE_LANES ** 2};
+${TREE_COUNTRY_WGSL}
+${TREE_LANES_WGSL}
 
 fn landOf(h: f32) -> f32 { return pow(saturate((h - sow.land.x) / sow.land.y), sow.land.z); }
 fn swell(i: u32, p: vec3f) -> f32 { let turns = (dot(sow.waves[i].xyz, p) + sow.waves[i].w) / TAU; return sin(TAU * fract(turns)); }
 
 // how much of a cell's wood is rainforest (rainShare in cell-sampling.js, rainforestAt in terrain-height-field.js)
 fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
-  if (sow.slope.z < 0.5 || abs(d.y) > 0.38) { return 0.0; }
+  if ((bitcast<u32>(sow.slope.z) >> ${WOOD_KINDS}u) == 0u || abs(d.y) > 0.38) { return 0.0; }
   let land = landOf(h); if (land >= 0.34) { return 0.0; }
   let lat = abs(d.y) + noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0)) * 0.07;
   let rain = (1.0 - smoothstep(0.2, 0.3, lat)) * smoothstep(0.2, 0.3, moist) * (1.0 - smoothstep(0.24, 0.34, land));
@@ -49,7 +51,7 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   let ij = vec2i(k % sow.cells.x, k / sow.cells.x); let at = sow.first + ij; let corner = vec2f(ij);
   let own = cellSeed(at);
   let middle = texelOf(corner + 0.5); let centre = normalize(page.centre.xyz + placeOf(middle)); let here = soilAt(middle); let land = landOf(here.h);
-  let jungle = rainShare(centre, here.h, here.moist); let steps = round(${f(RAIN_STEPS)} * jungle);
+  let jungle = rainShare(centre, here.h, here.moist); let steps = u32(floor(${f(RAIN_STEPS)} * jungle + 0.5));
   // the lie of the cell, by its corners
   var corners: array<vec3f, 4>;
   for (var j = 0; j < 4; j++) { let t = texelOf(corner + vec2f(f32(j & 1), f32(j >> 1))); let p = placeOf(t); corners[j] = p * world.R + (page.centre.xyz + p) * soilAt(t).h; }
@@ -88,36 +90,24 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   var open = select(0.0, 0.35 * openCover / f32(max(PLACES - inside, 1)), inside < PLACES);
   if (open < ${f(OPEN_LEAST)}) { open = select(0.0, ${f(OPEN_LEAST)}, f32(mixBits(own ^ 0x9a42d4c3u)) / 4294967296.0 < open / ${f(OPEN_LEAST)}); }
   if (inside == 0 && open == 0.0) { return; }
-  // whose country it is (speciesThresholds)
-  let within = ramp(0.3, 0.75, cover); let high = ramp(${f(UPLAND[0])}, ${f(UPLAND[1])}, land); let often = world.R / ${f(STAND_M)}; var share: array<f32, ${RAIN_KIND}>; var all = 0.0;
-  for (var s = 0u; s < ${RAIN_KIND}u; s++) {
-    let kind = sow.kinds[s]; share[s] = 0.0; if (kind.w < 0.5) { continue; }
-    let stand = noise(1u, centre * often + vec3f(17.3 * f32(s) + 5.0, -9.1 * f32(s), 3.7 * f32(s)));
-    share[s] = ((kind.y + (kind.x - kind.y) * within) * (1.0 - high) + kind.z * high) * exp(${f(STAND_GAIN)} * stand); all += share[s];
-  }
-  var bounds: array<f32, 3>; var run = 0.0; for (var s = 0u; s < 3u; s++) { run += share[s] / max(all, 1e-9); bounds[s] = select(1.0, run, sow.kinds[s + 1u].w > 0.5); }
+  let lat = abs(centre.y); let last = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
+  let sorts = treeCountry(centre, coldAt(here.h / last, lat), wetAt(here.moist), ramp(0.3, 0.75, cover), here.river, here.h - sow.land.w, steps, bitcast<u32>(sow.slope.z));
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ 0xc2b2ae35u); let rank = randomLane(seed, 9u); if (rank >= sow.most) { continue; }
     let grove = ((select(groves.x >> u32(lane & 31), groves.y >> u32(lane & 31), lane >= 32)) & 1u) == 1u; let crowd = select(0.0, cover, grove);
     if (randomLane(seed, 0u) >= select(open, closed, grove) * rooted * area * sow.density) { continue; }
     let t = roots[lane]; let soil = soilAt(t); if (${LANE > 2 ? 'soil.river < 0.5 || soil.rel < 0.8' : 'soil.river < 1.4'} || soil.h - sow.land.w < 0.9) { continue; }
     // from here on as in vegetation-placement-wgsl.js
-    let family = u32(((lane % LANES) >> 1u) + ((lane / LANES) >> 1u) * 4); let kin = mixBits(own ^ ((family + 1u) * 0x7f4a7c15u)); let related = (kin & 7u) <= 2u;
-    let lot = randomLane(seed, 4u); let sort = select(lot, f32(kin >> 8u) / 16777216.0, related); var kind = u32(sort >= bounds[0]) + u32(sort >= bounds[1]) + u32(sort >= bounds[2]); var rain = false;
-    if (steps > 0.0 && f32(mixBits(own ^ ((family + 1u) * 0x27d4eb2fu) ^ 0x51ed270bu) >> 8u) / 16777216.0 * ${f(RAIN_STEPS)} < steps) {
-      rain = true; let shares = select(vec2f(${RAIN_TREES.sort[1].map(f).join(',')}), vec2f(${RAIN_TREES.sort[0].map(f).join(',')}), grove); kind = ${RAIN_KIND}u + u32(lot >= shares.x) + u32(lot >= shares.y);
-    }
-    var age = randomLane(seed, 8u); if (!rain && related && (((lane % LANES) | (lane / LANES)) & 1) != 0) { age = select(0.62 * age, 0.65 + 0.35 * age, (kin & 8u) != 0u); }
-    let grown = mix(${f(STAGE_SHARE.open[0])}, ${f(STAGE_SHARE.wood[0])}, crowd); let half_ = grown + mix(${f(STAGE_SHARE.open[1])}, ${f(STAGE_SHARE.wood[1])}, crowd); let stage = u32(age >= grown) + u32(age >= half_);
+    let kind = treeKind(sorts, own, u32(lane), u32(LANES), grove, seed); let stage = treeStage(kind, own, u32(lane), u32(LANES), crowd, seed);
     let part = min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u);
-    putDown(seed, kind * ${PARTS}u + part, t, soil.h, 0.25, (stage << 6u) | (u32(rain) << 8u) | (u32(round(crowd * 255.0)) << 16u));
+    putDown(seed, kind * ${PARTS}u + part, t, soil.h, 0.25, (stage << 7u) | (u32(round(crowd * 255.0)) << 16u));
   }
 }
 `);
 
 export const SHOW_PASS = showPass(DISTANT, /* wgsl */`${TREE_FORM_WGSL}
 fn sizeOf(what: u32, seed: u32, wider: f32) -> Size {
-  let stage = (what >> 6u) & 3u; let crowd = f32(what >> 16u) / 255.0; let form = treeForm(seed, (what & 63u) >> 2u, crowd);
+  let stage = (what >> 7u) & 3u; let crowd = f32(what >> 16u) / 255.0; let form = treeForm(seed, (what & 127u) >> 2u, crowd);
   let width = form.x * select(1.0, select(u.stage.x, u.stage.y, stage == 2u), stage > 0u) * wider;
   let height = form.y * select(1.0, select(u.stage.z, u.stage.w, stage == 2u), stage > 0u) * mix(1.0, ${f(DISTANT.tall)}, saturate(wider - 1.0));
   return Size(width, height, ${f(1 + GROVE_SPREAD)}, form.x, f32(stage), crowd, woodRoof(crowd, 1.0, 1.0));

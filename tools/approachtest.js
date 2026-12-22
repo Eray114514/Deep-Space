@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { GpuFarFlora } from '../src/vegetation/gpu-field.js';
+import { RAIN_KIND } from '../src/vegetation/tree-country.js';
 import { packVertexSlots } from '../src/webgpu/world/pack-vertex-slots.js';
 
 // Sparse summit with the first trees beyond the exact occupancy prefix.
-const meshes = [0, 1, 4].map(treePick => ({ visible: false, userData: { treePick } }));
+const meshes = [0, 1, RAIN_KIND].map(treePick => ({ visible: false, userData: { treePick } }));
 const trees = {
   stageTier: GpuFarFlora.prototype.stageTier,
   planet: {}, tiers: [{ tier: { name: 'far' }, meshes }], density: 1.38,

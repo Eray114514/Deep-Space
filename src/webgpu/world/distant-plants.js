@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { BATCH, PAGE_BYTES, axes } from './ground-pages.js';
 import { PAGE } from './ground-pages-wgsl.js';
-import { ROW, RUN, SOW_BYTES, SOW_HEAD_WORDS, SOW_STEPS, WORDS } from './distant-plants-wgsl.js';
+import { RUN, SOW_BYTES, SOW_HEAD_WORDS, SOW_STEPS, WORDS, rowOf, tallyOf } from './distant-plants-wgsl.js';
 
 const HALF_PI = Math.PI / 2;
 const COME = 700;   // milliseconds in which a page that nothing stood for comes in
@@ -63,7 +63,7 @@ export class DistantPlants {
     const size = recipe.cell * recipe.tile; this.corner = 0.719 * size; this.pace = 0.094 * size;
     this.pages = new Map(); this.missing = []; this.shown = []; this.flights = 0; this.stamp = 0;
     this.standing = 0; this.sown = 0; this.revision = 0;
-    const { whole, thin, hold } = recipe, groups = this.groups = recipe.kinds * recipe.parts; this.thinHold = Math.ceil(hold * recipe.share * 1.1 / 64) * 64;
+    const { whole, thin, hold } = recipe, groups = this.groups = recipe.kinds * recipe.parts; this.row = rowOf(groups); this.thinHold = Math.ceil(hold * recipe.share * 1.1 / 64) * 64;
     this.slots = Array.from({ length: whole + thin }, (_, i) => ({ index: i, whole: i < whole, start: i < whole ? i * hold : whole * hold + (i - whole) * this.thinHold, page: null, used: -1, ready: false, turn: 0, parts: new Uint32Array(groups + 1) }));
     this.places = new Float32Array(4 * this.slots.length); this.runs = new Uint32Array(4 * 4096);
   }
@@ -79,8 +79,8 @@ export class DistantPlants {
     this.device = device; this.ground = ground; this.kit = kit;
     const { STORAGE, UNIFORM, COPY_DST, COPY_SRC } = GPUBufferUsage, make = (label, size, usage) => device.createBuffer({ label, size, usage });
     const { name, whole, thin, hold } = this.recipe; this.pool = make(name, (whole * hold + thin * this.thinHold) * WORDS * 4, STORAGE | COPY_SRC);
-    this.rows = make(name + ' by kind', this.slots.length * ROW * 4, STORAGE | COPY_SRC);
-    this.found = make(name + ' found', hold * WORDS * 4, STORAGE); this.tally = make(name + ' counted', 256, STORAGE);
+    this.rows = make(name + ' by kind', this.slots.length * this.row * 4, STORAGE | COPY_SRC);
+    this.found = make(name + ' found', hold * WORDS * 4, STORAGE); this.tally = make(name + ' counted', 4 * tallyOf(this.groups), STORAGE);
     this.orders = make(name + ' to sow', BATCH * SOW_BYTES, UNIFORM | COPY_DST);
     this.placed = make(name + ' placed', this.places.byteLength, STORAGE | COPY_DST);
     const buffer = (binding, buffer, size) => ({ binding, resource: size ? { buffer, size } : { buffer } });
@@ -165,15 +165,15 @@ export class DistantPlants {
     device.queue.writeBuffer(this.orders, 0, this.scratch, 0, batch.length * SOW_BYTES);
     const encoder = this.ground.survey(batch.map((slot) => slot.page), this.across, (pass, i) => {
       pass.setBindGroup(0, this.land, [i * PAGE_BYTES]); pass.setBindGroup(1, this.seed, [i * SOW_BYTES]);
-      const hold = batch[i].whole ? HOLD : thinHold, groups = { fresh: 1, plant: Math.ceil(I[i * SOW_BYTES / 4 + 19] / 16), order: 1, sort: Math.ceil(hold / 64) };
+      const hold = batch[i].whole ? HOLD : thinHold, groups = { fresh: Math.ceil(tallyOf(this.groups) / 64), plant: Math.ceil(I[i * SOW_BYTES / 4 + 19] / 16), order: 1, sort: Math.ceil(hold / 64) };
       for (const step of SOW_STEPS) { pass.setPipeline(kit[step]); pass.dispatchWorkgroups(groups[step]); }
     });
-    const bytes = ROW * 4, staging = device.createBuffer({ label: name + ' read', size: batch.length * bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const { row } = this, bytes = row * 4, staging = device.createBuffer({ label: name + ' read', size: batch.length * bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     batch.forEach((slot, i) => encoder.copyBufferToBuffer(this.rows, slot.index * bytes, staging, i * bytes, bytes));
     device.queue.submit([encoder.finish()]); this.flights++; this.sown += batch.length;
     const turns = batch.map((slot) => slot.turn);
     staging.mapAsync(GPUMapMode.READ).then(() => {
-      if (this.device) { const read = new Uint32Array(staging.getMappedRange()); batch.forEach((slot, i) => { if (slot.turn === turns[i]) this.settle(slot, read.subarray(i * ROW, (i + 1) * ROW)); }); }
+      if (this.device) { const read = new Uint32Array(staging.getMappedRange()); batch.forEach((slot, i) => { if (slot.turn === turns[i]) this.settle(slot, read.subarray(i * row, (i + 1) * row)); }); }
       staging.destroy(); this.flights--;
     }, () => { this.flights--; });
   }

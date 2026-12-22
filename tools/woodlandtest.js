@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Grove, START, WIDTH, SIDE, grassStand, undergrowth } from '../src/vegetation/grove.js';
 import { RootBanks, Drift } from '../src/vegetation/forest-details.js';
 import { blowdown, forestRelief } from '../src/vegetation/woodland-pattern.js';
+import { KINDS } from '../src/vegetation/tree-country.js';
 import { vistaAxis } from '../src/vegetation/cell-sampling.js';
 import { logSupport } from '../src/rock-placement.js';
 import { weatherFilm } from '../src/weather/precipitation.js';
@@ -17,7 +18,7 @@ const collar = [-1.5,0,.45,.6,1].map(y => Array.from({ length:24 }, (_,i) => {
 const tree = { root:eye.clone().addScaledVector(up,-.25), up, species:0, variation:.8, height:1, width:1, yaw:1.73 };
 const planet = {
   group:new THREE.Group(), R:eye.y, seaLevel:-20, intSeed:12904, fullMaxFreq:1,
-  flora:{ trees:{ entries:[{ collar, kind:3, height:32, width:10, trunkRadius:.47, bark:'pine', barkLayer:4 }] } },
+  flora:{ trees:{ entries:[{ collar, kind:KINDS.indexOf('spruce'), height:32, width:10, trunkRadius:.47, bark:'pine', barkLayer:4 }] } },
   height:()=>0, landT:()=>.1, woodlandCover:()=>.83, landMoisture:()=>.51,
   lod:{ renderedRadiusAt(q,hit) { hit.normal.copy(q); hit.cellSize = 1; return eye.y; } },
 };
