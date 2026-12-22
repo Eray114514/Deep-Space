@@ -1,0 +1,44 @@
+// For as long as a page holds a shader module the browser keeps all that it has
+// worked out about its text: some five megabytes for each of the world's, two
+// gigabytes for a landing. A pipeline that has been made has no more use for it.
+// So whoever asks for a module is given a stand-in that holds the text, and the
+// module itself is let go of a while after the last pipeline was made from it.
+const LINGER = 6000;
+
+export function leaseShaders(device) {
+  const native = {};
+  for (const name of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) {
+    native[name] = device[name].bind(device);
+  }
+  const held = new Map(); // stand-in -> the module and when it was last wanted
+  let watch = 0;
+  const sweep = () => {
+    const now = performance.now();
+    for (const [program, lease] of held) if (now - lease.at > LINGER) held.delete(program);
+    watch = held.size ? setTimeout(sweep, LINGER) : 0;
+  };
+  const moduleOf = (program) => {
+    let lease = held.get(program);
+    if (!lease) held.set(program, lease = { module: native.createShaderModule(program.descriptor), at: 0 });
+    lease.at = performance.now();
+    if (!watch) watch = setTimeout(sweep, LINGER);
+    return lease.module;
+  };
+  class ShaderText {
+    constructor(descriptor) {
+      this.descriptor = { ...descriptor }; // (some callers use one object for all of theirs)
+      this.label = descriptor.label ?? '';
+      moduleOf(this);
+    }
+    getCompilationInfo() { return moduleOf(this).getCompilationInfo(); }
+  }
+  const stage = (part) => (part?.module instanceof ShaderText ? { ...part, module: moduleOf(part.module) } : part);
+  const render = (descriptor) => ({ ...descriptor, vertex: stage(descriptor.vertex), fragment: stage(descriptor.fragment) });
+  const compute = (descriptor) => ({ ...descriptor, compute: stage(descriptor.compute) });
+  device.createShaderModule = (descriptor) => new ShaderText(descriptor);
+  device.createRenderPipeline = (descriptor) => native.createRenderPipeline(render(descriptor));
+  device.createRenderPipelineAsync = (descriptor) => native.createRenderPipelineAsync(render(descriptor));
+  device.createComputePipeline = (descriptor) => native.createComputePipeline(compute(descriptor));
+  device.createComputePipelineAsync = (descriptor) => native.createComputePipelineAsync(compute(descriptor));
+  return held;
+}
