@@ -38,10 +38,14 @@ import { VOLUME_LAYER } from './volumetric-pass.js';
 import { WORLD_LAYER } from './render-layers.js';
 import { floraPalette } from './flora.js';
 import { crustFor } from './crust.js';
+import { bareSpec } from './landform/bare.js';
+import { landformMap, landformSpec } from './landform/world.js';
+import { landColourAt } from './landform/palette.js';
 import { VolcanicPlumes } from './volcanic-plumes.js';
 import { surfaceTemperatureK } from './surface-climate.js';
-import { makeAtmosphereMaterialWebGL } from './atmosphere-webgl.js';
+import { makeAtmosphereMaterialWebGL, setShellRecipe } from './atmosphere-webgl.js';
 import { atmosphereAppearance, resolveAtmosphereModel } from './atmosphere-chemistry.js';
+import { planetMeanAlbedo, STARLIGHT } from './atmosphere-radiometry.js';
 import {
   LCL_MAX_METERS, LCL_MIN_METERS,
   advanceWeatherField, createWeatherField, sampleWeatherField,
@@ -82,10 +86,14 @@ export const TYPES = {
   ice:    { label: '冰封', weight: 2.0, relief: 0.030, liquid: 'ice',   seaQ: 0.05,  atmo: 0xbfdfff, sky: 0xcfe5ff, atmoDensity: 0.9, clouds: 0.3 },
   lava:   { label: '火山', weight: 1.4, relief: 0.038, liquid: 'lava',  seaQ: -0.42, atmo: 0xff8a50, sky: 0xb96a4a, atmoDensity: 0.7, clouds: 0 },
   barren: { label: '荒芜', weight: 1.8, relief: 0.042, liquid: null,    seaQ: null,  atmo: 0x9aa3a8, sky: 0x6f7a80, atmoDensity: 0.25, clouds: 0 },
-  toxic:  { label: '剧毒', weight: 1.4, relief: 0.032, liquid: 'toxic', seaQ: 0.02,  atmo: 0xa9e84e, sky: 0x9fd455, atmoDensity: 0.95, clouds: 0.3 },
+  toxic:  { label: '剧毒', weight: 1.4, relief: 0.032, liquid: 'toxic', seaQ: 0.02,  atmo: 0xcfcda6, sky: 0xc9c7a8, atmoDensity: 0.95, clouds: 0.3 },
   exotic: { label: '异相', weight: 1.0, relief: 0.046, liquid: null,    seaQ: null,  atmo: 0xe87ae8, sky: 0xd98ae0, atmoDensity: 0.8, clouds: 0.12 },
 };
 
+// High cloud hardly shows from far away, in the volume pass as well.
+const HIGH_CLOUD_OPACITY = 0.1;
+// One life of a cloud cell in weather hours, EVOLVE_HOURS of the cloud pass.
+const CLOUD_EVOLVE_HOURS = 14;
 const _c = new THREE.Color();
 
 function col(hex) { return new THREE.Color(hex); }
@@ -136,6 +144,13 @@ export class Planet extends TerrainHeightField {
     this.sunDirLocal = this.sunDirWorld.clone();
     this.frameOrientation = new THREE.Quaternion();
     this._invFrame = new THREE.Quaternion();
+    // Lit by its own stars, unless the main loop says it is underfoot.
+    this.ownSun = true;
+    this.aloft = 1;
+    this.starFade = 1;
+    this.regolith = 0;
+    this.meanAlbedo = new THREE.Color(0.18, 0.2, 0.16);
+    this.planetshine = { color: new THREE.Color(0, 0, 0), directionLocal: new THREE.Vector3(0, 1, 0) };
     this.seed = seed;
     this.name = name;
     this.isMoon = isMoon;
@@ -264,7 +279,9 @@ export class Planet extends TerrainHeightField {
     if (type === 'exotic') {
       this.blobAmp = this.hAmp * 0.35; this.blobFreq = 9 + rand() * 7;
       this.spikeAmp = this.hAmp * (1.1 + rand() * 0.9); this.spikeFreq = 22 + rand() * 16;
-      this.stripeFreq = 14 + rand() * 22;
+      // Few enough that the noise breaks them into dark and light provinces.
+      // From orbit a higher count winds round the world like yarn.
+      this.stripeFreq = 3.5 + rand() * 3;
       this.stripeAxis = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
     }
     // Formation history now modulates the existing world function instead of
@@ -339,8 +356,27 @@ export class Planet extends TerrainHeightField {
     this.canonicalFreqAtLevel = (lvl) => 0.4 * canonicalGridCells * Math.pow(2, lvl) / (Math.PI / 2);
     this.fullMaxFreq = this.canonicalFreqAtLevel(this.canonicalMaxLevel);
     if (formation?.orbit) this.crust = crustFor(this, formation);
-    if (this.canyonAmp) this.drainage = buildDrainage(this);
-    if (this.tuning.alpineSurvey && this.seed === region.seed && this.R >= 1200000) {
+    const land = landformSpec({ seed, R: this.R, type, formation, tuning: this.tuning });
+    const bare = land ? null : bareSpec({ seed, R: this.R, type, isMoon, gravity: this.gravity / 9.81, formation });
+    if (this.canyonAmp && !land && !bare) this.drainage = buildDrainage(this);
+    if (land) {
+      // heights are metres above this world's sea from here on
+      this.attachLandform(landformMap(land));
+      this.hAmp = 6000; this.contAmp = this.hAmp * 0.62;
+      this.naturalSeaLevel = this.seaLevel = this.landDatum = 0; this.seaRadius = this.R;
+      this.canyonAmp = this.alpineStrength = 0;
+      // weather only feels the great valleys and ranges
+      this.columnFrequency = 1.2 * this.landform.n;
+    }
+    if (bare) {
+      this.attachBare(bare);
+      this.hAmp = 3400; this.contAmp = this.hAmp * 0.62;
+      this.craterAmp = this.blobAmp = this.spikeAmp = 0;
+      this.columnFrequency = 40;
+      // melt lies on such ground in tongues and lakes, not as a sea
+      if (this.liquid === 'lava') { this.hasLiquid = false; this.naturalSeaLevel = this.seaLevel = -1e9; this.seaRadius = 0; }
+    }
+    if (!land && this.tuning.alpineSurvey && this.seed === region.seed && this.R >= 1200000) {
       this.reliefChart = { ...region, delta: new Int8Array(decodeChart(displacement).buffer) };
       // Even at 1:1 the surveyed catchment excludes the global crust
       // deformation. The same source bed drives the estuary and workers.
@@ -350,7 +386,7 @@ export class Planet extends TerrainHeightField {
       this.reliefLight.minFilter = this.reliefLight.magFilter = THREE.LinearFilter;
       this.reliefLight.needsUpdate = true;
     }
-    if (this.tidalCoast && this.tuning.estuarySite) {
+    if (!land && this.tidalCoast && this.tuning.estuarySite) {
       // Route the forks on the same metre-scale bed as the original survey.
       const source = this.surveyFrame?.field ?? this;
       this.coastalDrainage = buildCoastalDrainage(source, this.tuning.estuarySite);
@@ -565,6 +601,13 @@ export class Planet extends TerrainHeightField {
     const x = dir.x, y = dir.y, z = dir.z;
     const p = this.pal;
 
+    if (this.landform && h >= this.seaLevel) return landColourAt(this, dir, h, slope, out);
+    if (this.bare) {
+      const soil = this.soilAt(dir, maxFreq); this.bare.colour(soil, out);
+      // what breaks off a shell of ice is ice
+      const steep = smoothstep(p.slopeLo, p.slopeHi, slope);
+      return out.lerp(this.bare.spec.form === 'ice' && soil.rock < 0.3 ? p.ice : p.rock, steep);
+    }
     if (this.hasLiquid && h < this.seaLevel && this.liquid !== 'lava') {
       const depth = clamp((this.seaLevel - h) / (this.hAmp * 0.04), 0, 1);
       sampleStops(p.sea, 1 - depth, out);
@@ -678,9 +721,11 @@ export class Planet extends TerrainHeightField {
         p.rock = J('#57534d');
         break;
       case 'toxic':
-        p.sea = stops([[0, J('#274d11')], [0.6, J('#4d7a1c')], [1, J('#7fb52e')]]);
-        p.land = stops([[0, J('#5d7c30')], [0.28, J('#6f9437')], [0.52, J('#4e6f2a')], [0.78, J('#665a85')], [1, J('#7a6a9a')]]);
-        p.blotch = J('#825967'); p.rock = J('#46552f');
+        // the colours of its minerals are in landform/palette.js; the ramp is
+        // what they come to by height, for what cannot ask the ground itself
+        p.sea = stops([[0, J('#2e1a06')], [0.45, J('#5c380e')], [0.8, J('#8e5f1e')], [1, J('#c2923c')]]);
+        p.land = stops([[0, col('#cfc3ad')], [0.10, col('#b39a77')], [0.30, col('#a5784c')], [0.60, col('#93654a')], [1, col('#a8927a')]]);
+        p.rock = col('#6d5a4c'); p.mineral = [1 + (dh * 1.3), 1, 1 - dh * 1.3];
         break;
       case 'exotic': {
         const h1 = rand(), h2 = (h1 + 0.33 + rand() * 0.2) % 1;
@@ -698,6 +743,12 @@ export class Planet extends TerrainHeightField {
       const meanK = surfaceTemperatureK(this);
       p.snowLine = clamp(p.snowLine + (meanK - 295) * 62, .18 * this.hAmp, .72 * this.hAmp);
       p.capLat = clamp(.83 + .006 * (pole.summer - 274), .62, .97);
+      if (this.landform) {
+        // where the lapse rate brings an equatorial summer down to freezing
+        p.snowLine = clamp((meanK + 12 - 273) / .0061 * .78, 900, 4600);
+        // soil and trees hold on up to 40 degrees and are gone by 53
+        p.slopeLo = .24; p.slopeHi = .40;
+      }
     }
     // [2026-11-15] Vegetated land was authored as display colours and shaded
     // as albedo: the home world's land averaged (0.18, 0.23, 0.07), the
@@ -712,11 +763,12 @@ export class Planet extends TerrainHeightField {
     // Align seabed stops with the planet's actual ocean composition (after all
     // buildPalette RNG draws) so shallow transparent bays and orbital LODs never
     // flash blue beneath a copper-brine or mineral-violet ocean.
-    if (this.oceanClimate && this.liquid === 'water' && p.sea?.length >= 4) {
+    if (this.oceanClimate && p.sea?.length >= 4) {
       const oPal = oceanVisualPalette(this.oceanClimate);
       for (let i = 0; i < 4; i++) {
         p.sea[i].c.copy(col(oPal.seaHex[i]));
       }
+      if (p.mineral) p.water = new THREE.Color().setRGB(...this.oceanClimate.scatter);
     }
     // Colors are authored as sRGB hex and shaded in linear — and that
     // conversion has ALREADY happened. `col()` is `new THREE.Color(hex)`, and
@@ -729,6 +781,14 @@ export class Planet extends TerrainHeightField {
     // the "one flat cheap blue ocean" report: with the water body colour at
     // zero, the only thing left on screen was the shader's constant sky wash.
     // See docs/_archive/2026-11-28/optimization-roadmap.md 2.3.
+    if (this.bare) {
+      const { r, g, b } = this.bare.meanColour(), mean = new THREE.Color(r, g, b);
+      p.land = [{ t: 0, c: mean }, { t: 1, c: mean }];
+      p.rock = col(this.bare.look.rock);
+      p.ice = col(this.bare.look.ground).lerp(col(this.bare.look.second), 0.4);
+      p.forest = p.blotch = p.crevasse = p.stripes = p.strata = p.snow = null;
+      p.snowLine = 1e9;
+    }
     this.pal = p;
 
     // each world's species tint its forests: a planet covered in purple
@@ -775,7 +835,7 @@ export class Planet extends TerrainHeightField {
       stripeB: p.stripes ? p.stripes[p.stripes.length - 1].c : black,
       stripeK: p.stripes ? 0.55 : 0,
       extraC: this.liquid === 'lava' ? p.ember : (p.crevasse || black),
-      extraMode: this.type === 'barren' ? 2 : this.liquid === 'lava' ? -1 : p.crevasse ? 1 : (p.strata ? 3 : 0),
+      extraMode: this.bare || this.type === 'barren' ? 2 : this.liquid === 'lava' ? -1 : p.crevasse ? 1 : (p.strata ? 3 : 0),
     };
 
     // liquid & atmosphere colors
@@ -790,7 +850,7 @@ export class Planet extends TerrainHeightField {
         this.liquidOpacity = 0.66;
         break;
       }
-      case 'toxic': this.liquidColor = col('#6fcc22'); this.liquidOpacity = 0.82; break;
+      case 'toxic': this.liquidColor = col(oceanVisualPalette(this.oceanClimate).liquidHex); this.liquidOpacity = 0.82; break;
       case 'ice':   this.liquidColor = col('#6c94b5'); this.liquidOpacity = 1.0; break;
       case 'lava':  this.liquidColor = col('#3a1404'); this.liquidOpacity = 1.0; break;
     }
@@ -900,8 +960,10 @@ export class Planet extends TerrainHeightField {
         colorAt: (dir, h, slope, f, out) => out.setRGB(1, 1, 1),
         // water knows how deep the terrain lies beneath every vertex —
         // the shader turns that into Beer–Lambert absorption
-        // Every level samples the same full-frequency terrain. Coincident
-        // vertices may reuse the parent's signed depth exactly.
+        // Levels that read the bed equally finely share their coincident
+        // vertices: a child reuses its parent's signed depth exactly.
+        depthFreqAtLevel: (lvl) => this.depthFrequency(waterRootCell / 2 ** lvl),
+        sharesDepth: (lvl) => this.depthFrequency(waterRootCell / 2 ** lvl) === this.depthFrequency(waterRootCell / 2 ** (lvl - 1)),
         levelIndependentDepth: true,
         depthField: this,
         bakeDepth: (this.liquid === 'water' || this.liquid === 'toxic')
@@ -909,7 +971,7 @@ export class Planet extends TerrainHeightField {
           // triangle with one wet corner interpolate positive water across
           // most of the beach; the fragment shader now cuts the exact zero
           // contour and the opaque terrain owns every inland sample.
-          ? (dir) => this.seaLevel - this.height(dir, this.fullMaxFreq)
+          ? (dir, _, lvl) => this.seaLevel - this.height(dir, this.depthFrequency(waterRootCell / 2 ** lvl))
           : null,
         group: this.group,
         terrainMaterial: mat,
@@ -952,6 +1014,7 @@ export class Planet extends TerrainHeightField {
     // Cloud coverage is part of the astronomy dossier. It is derived from
     // pressure, temperature and condensates instead of being rerolled here.
     this.cloudBands = [];
+    this.deckEye = new THREE.Vector3(0, this.R * 3, 0);
     this.cloudCoverage = 0;
     // Consume the legacy cloud roll even when an astronomy profile or authored
     // override owns the result. Effects later in this constructor historically
@@ -965,7 +1028,12 @@ export class Planet extends TerrainHeightField {
     const tunedCloudCoverage = Number.isFinite(this.tuning.cloudCoverage)
       ? clamp(this.tuning.cloudCoverage, 0, 0.85)
       : null;
-    const coverage = tunedCloudCoverage ?? naturalCloudCoverage;
+    let coverage = tunedCloudCoverage ?? naturalCloudCoverage;
+    if (this.bare && coverage > 0.05) {
+      // the thin air over such ground carries haze, no banks of cloud; the draws stay
+      for (let i = coverage > 0.45 ? 7 : 3; i > 0; i--) rand();
+      coverage = 0;
+    }
     if (coverage > 0.05) {
       this.cloudCoverage = coverage;
       const o1 = [rand() * 7, rand() * 7, rand() * 7];
@@ -1068,14 +1136,15 @@ export class Planet extends TerrainHeightField {
         maxAltitudeMeters: cloudShellTopAlt,
       };
       const cmat = new THREE.MeshBasicMaterial({
-        color: this.type === 'toxic' ? 0xc8e890 : 0xffffff,
-        transparent: true, depthWrite: false, opacity: 0.88,
+        color: this.type === 'toxic' ? 0xf0e7cf : 0xffffff,
+        transparent: true, depthWrite: false,
         // The analytic deck is the low-GPU fallback both from orbit and from
         // beneath the cloud base. FrontSide alone disappears for a surface
         // camera because it is looking at the inside of the sphere.
         side: THREE.DoubleSide,
       });
       cmat.forceSinglePass = true;
+      cmat.fog = false;
       // The analytic deck is a distant/fallback silhouette, not the whole
       // vertical volume extruded at every vertex. Using ~100% of the layer
       // depth made an 80 km weather band become 80 km triangular spikes on
@@ -1111,7 +1180,7 @@ export class Planet extends TerrainHeightField {
           localWeather: !!this.weatherField.synoptic,
           cov0: 0.55 - coverage * 0.24, cov1: 0.86 - coverage * 0.14,
           ox: o1[0], oy: o1[1], oz: o1[2],
-          tint: this.type === 'toxic' ? 0xc8e890 : 0xffffff,
+          tint: this.type === 'toxic' ? 0xf0e7cf : 0xffffff,
         };
         this.volCloudMat = makeCloudVolumeMaterial(
           this, band, detailTexture(), this.cloudShadowTex,
@@ -1138,11 +1207,12 @@ export class Planet extends TerrainHeightField {
         // offset pattern and altitude make cloud edges parallax against the
         // lower weather layer instead of reading as one painted film.
         const cmat2 = new THREE.MeshBasicMaterial({
-          color: this.type === 'toxic' ? 0xd4efaa : 0xf4f8ff,
-          transparent: true, depthWrite: false, opacity: 0.28,
+          color: this.type === 'toxic' ? 0xf3ecd8 : 0xf4f8ff,
+          transparent: true, depthWrite: false, opacity: HIGH_CLOUD_OPACITY,
           side: THREE.DoubleSide,
         });
         cmat2.forceSinglePass = true;
+        cmat2.fog = false;
         const upperCloudMat = applyCloudField(cmat2, coverage * 0.42,
           o2[0], o2[1], o2[2], Math.min(thick * 0.08, R * 0.003),
           this.cloudWeatherHiTex, this.weatherField.synoptic ? {
@@ -1171,6 +1241,10 @@ export class Planet extends TerrainHeightField {
       // the shield shell seen around every cloudy planet. Keep the mesospheric
       // species in weather data, but do not instantiate render geometry until
       // it has a sparse, sun/terminator-gated WebGL implementation.
+      // A deck gets its shader in the frame it first shows, too late for update().
+      for (const band of this.cloudBands) {
+        band.mesh.material.userData.light = (uniforms) => this.lightDeck(band, uniforms, this.deckEye);
+      }
     }
 
     const ringTint = this.pal.land[Math.min(2, this.pal.land.length - 1)].c;
@@ -1295,7 +1369,95 @@ export class Planet extends TerrainHeightField {
     return this.stellarLightField;
   }
 
+  // The recipe of the air reads the body's identity and its weather. While the
+  // scene is being built it has neither, so the owner calls this at the end.
+  settleAir() {
+    const model = resolveAtmosphereModel(this), { profile } = model;
+    planetMeanAlbedo(this, this.meanAlbedo);
+    if (this.atmoMesh) {
+      setShellRecipe(this.atmoMesh, model);
+      this.atmoOpticalTopR = profile.topRadiusMeters;
+    }
+    // Dry ground under thin air scatters like lunar dust.
+    const air = this.atmoMesh
+      ? profile.rayleigh[1] * profile.rayleighScaleHeightMeters * model.densityScale : 0;
+    this.regolith = this.hasLiquid ? 0 : 1 - smoothstep(0.05, 0.2, air);
+    // Where the volume pass starts its clouds (setActive in lite-cloud-pass.js).
+    const troposphere = clamp(profile.topAltitudeMeters / 65000, 0.14, 1);
+    this.cloudShellBase = this.R + (this.hasLiquid && Number.isFinite(this.seaLevel) ? Math.max(this.seaLevel, 0) : 0)
+      + clamp((this.hAmp || 0) * 0.25, 1500 * troposphere, 3500 * troposphere);
+  }
+
+  // The scene's lamps, fill and fog are set up for the ground underfoot. Any
+  // other body answers to its own stars alone. `aloft` fades in what is only
+  // seen from outside: the flat full disc of bare dust, light from neighbours.
+  setOwnSun(own, aloft = 1) {
+    this.ownSun = own;
+    this.aloft = own ? aloft : 0;
+    // A uniform on WebGPU; the WebGL program reads uOwnSun for the same thing.
+    for (const material of [this.terrainMaterial, this.liquidMat]) {
+      if (material?.userData.wgslWorld) material.fog = !own;
+    }
+    // Seen from outside, the sea mirrors the air its shader works out for each
+    // point. Without air there is nothing up there.
+    if (own) this.setWaterEnvironment(NO_SKY, NO_SKY);
+  }
+
+  // A deck turns against the body, so everything that lights it is handed over
+  // in the deck's own frame.
+  lightDeck(band, uniforms, camLocal) {
+    const inverse = _q2.copy(band.mesh.quaternion).invert();
+    uniforms.uShellBase.value = this.cloudShellBase || band.r;
+    const hours = this.cloudShadowTex?.userData.weatherAtlas?.hours ?? this.weatherHours;
+    uniforms.uEvolve.value = (hours / CLOUD_EVOLVE_HOURS) % 1024;
+    uniforms.uClimate.value.set(+(this.type === 'ocean'), +(this.type === 'ice'), +(this.type === 'desert'));
+    uniforms.uCSun.value.copy(this.sunDirLocal).applyQuaternion(inverse);
+    const sources = this.stellarLightField?.sources || [];
+    const scale = (this.stellarLightField?.radianceScale ?? 3.2) * this.starFade;
+    for (let i = 0; i < 2; i++) {
+      const flux = uniforms['uDeckFlux' + i].value, source = sources[i];
+      if (source) flux.copy(source.colorValue).multiplyScalar(scale * (source.irradianceFraction ?? 1));
+      else flux.setScalar(i ? 0 : scale);
+    }
+    if (sources[1]) uniforms.uDeckStar1.value.copy(sources[1].localDirection).applyQuaternion(inverse);
+    const { r, g, b } = this.planetshine.color;
+    uniforms.uDeckNight.value = STARLIGHT + 0.5 * (r * 0.2126 + g * 0.7152 + b * 0.0722);
+    uniforms.uDeckEye.value.copy(camLocal).applyQuaternion(inverse);
+    uniforms.uDeckVeiled.value = this.atmosphereTransportUniforms || camLocal.length() < band.r ? 0 : 1;
+    const shade = this.eclipseOccluder;
+    if (shade) {
+      _deckShade.copy(shade.centerLocal).applyQuaternion(inverse);
+      uniforms.uDeckShade.value.set(_deckShade.x, _deckShade.y, _deckShade.z, shade.radius);
+      uniforms.uDeckShadeStar.value = shade.starAngularRadius;
+    } else uniforms.uDeckShade.value.w = 0;
+    const air = this.atmoMesh?.material.uniforms;
+    if (!air) return uniforms.uAirShape.value.set(this.R, 1, 1, 1);
+    const density = air.uDensityScale.value * air.density.value;
+    uniforms.uAirGas.value.copy(air.uBetaRayleigh.value).multiplyScalar(density);
+    uniforms.uAirDust.value.copy(air.uBetaMieScatter.value).multiplyScalar(density);
+    uniforms.uAirDustLoss.value.copy(air.uBetaMieExtinction.value).multiplyScalar(density);
+    uniforms.uAirOzone.value.copy(air.uBetaOzone.value).multiplyScalar(density);
+    uniforms.uAirGround.value.copy(this.meanAlbedo);
+    uniforms.uAirShape.value.set(air.uGroundR.value, air.uRayleighScaleHeight.value,
+      air.uMieScaleHeight.value, air.uOzoneHalfWidth.value);
+    uniforms.uAirForward.value = air.uMieAsymmetry.value;
+    uniforms.uAirLevel.value = air.uLevelPath.value;
+    return uniforms;
+  }
+
+  // Sunlight a neighbour hands on: `shine` as brightestNeighbour finds it.
+  setPlanetshine(shine) {
+    const { color, directionLocal } = this.planetshine;
+    if (!shine) return color.setRGB(0, 0, 0);
+    this.worldOffsetToLocal(shine.direction, directionLocal);
+    const sources = this.stellarLightField?.sources;
+    color.copy(sources?.[0]?.colorValue || shine.color).multiply(shine.color)
+      .multiplyScalar((this.stellarLightField?.radianceScale ?? 3.2) * this.starFade);
+    return color;
+  }
+
   setStellarOccluders(occluders) {
+    if (!occluders.length && this.stellarOccluders?.length === 0) return;
     this.stellarOccluders = occluders.map((b) => ({ ...b, centerLocal: b.centerLocal.clone() }));
     for (const uniforms of [this.volCloudMat?.uniforms, this.terrainMaterial?.userData?.shader?.uniforms,
       this.liquidMat?.userData?.shader?.uniforms]) bindStellarOcclusion(uniforms, this);
@@ -1771,6 +1933,7 @@ export class Planet extends TerrainHeightField {
       this.lod.motion.update(camLocal, this.R, performance.now());
     } else this.lod.motion?.reset();
     this.terrainMaterial.userData.wgslWorld?.pages?.update(focused ? camLocal : null, this.lod.motion);
+    this.terrainMaterial.userData.wgslWorld?.ground?.update(camLocal, this.lod, focused, this.lod.startupPriority ? 24 : 8);
     this.lod.focused = focused;
     this.lod.update(camLocal, dt);
     if (this.waterLod) {
@@ -1804,6 +1967,7 @@ export class Planet extends TerrainHeightField {
     // shells vanish near their own altitude so you fly through, not pop through;
     // each deck also gets the sun direction in its own rotating frame
     if (this.cloudBands.length) {
+      this.deckEye.copy(camLocal);
       const surfaceView = smoothstep(1.8, 1.08, camR / this.R);
       for (const b of this.cloudBands) {
         const sh = b.mesh.material.userData.shader;
@@ -1812,10 +1976,7 @@ export class Planet extends TerrainHeightField {
           const x = Math.min(1, Math.max(0, (Math.abs(camR - b.r) - 250) / fadeWidth));
           sh.uniforms.uCamProx.value = x * x * (3 - 2 * x);
           if (sh.uniforms.uSurfaceView) sh.uniforms.uSurfaceView.value = surfaceView;
-          if (this.sunDirLocal) {
-            sh.uniforms.uCSun.value.copy(this.sunDirLocal)
-              .applyQuaternion(_q2.copy(b.mesh.quaternion).invert());
-          }
+          this.lightDeck(b, sh.uniforms, camLocal);
         }
       }
     }
@@ -1899,11 +2060,10 @@ export class Planet extends TerrainHeightField {
         if (u.uCamProx) u.uCamProx.value = 1 - smoothstep(2.0, 5.0, camR / band.rOut);
         if (u.uWeatherTime) u.uWeatherTime.value = this.weatherHours;
         this.volCloudMesh.visible = meshGate && e > 0.01;
-        this.cloudMesh.material.opacity = 0.88 * (1 - e);
+        this.cloudMesh.material.opacity = 1 - e;
         if (this.cloudMesh.material.userData.opacityNodeUniform) {
           this.cloudMesh.material.userData.opacityNodeUniform.value = this.cloudMesh.material.opacity;
         }
-        this.cloudMesh.visible = this.cloudMesh.material.opacity > 0.005;
       }
     }
     if (this.cloudMesh2) {
@@ -1917,16 +2077,14 @@ export class Planet extends TerrainHeightField {
       }
       if (this.volCloudMesh) {
         const e = clamp(this.volumeBlend || 0, 0, 1);
-        this.cloudMesh2.material.opacity = 0.28 * (1 - e);
+        this.cloudMesh2.material.opacity = HIGH_CLOUD_OPACITY * (1 - e);
         if (this.cloudMesh2.material.userData.opacityNodeUniform) {
           this.cloudMesh2.material.userData.opacityNodeUniform.value = this.cloudMesh2.material.opacity;
         }
-        this.cloudMesh2.visible = this.cloudMesh2.material.opacity > 0.005;
       } else {
         // Headless generation and explicit ?vclouds=0 retain the analytic
         // deck; runtime high/low quality both construct the shared volume.
-        this.cloudMesh2.material.opacity = 0.28;
-        this.cloudMesh2.visible = true;
+        this.cloudMesh2.material.opacity = HIGH_CLOUD_OPACITY;
       }
     }
     if (this.cloudMeshNoctilucent) {
@@ -1938,13 +2096,13 @@ export class Planet extends TerrainHeightField {
           .applyQuaternion(_q2.copy(this.cloudMeshNoctilucent.quaternion).invert());
       }
     }
-    // The lite cloud pass draws the active planet's clouds itself.
-    if (this.cloudVisualEnabled === false || this.liteCloudActive) {
-      for (const mesh of [this.cloudMesh, this.cloudMesh2,
-        this.cloudMeshNoctilucent, this.volCloudMesh]) {
-        if (mesh) mesh.visible = false;
-      }
+    // The lite cloud pass draws the active planet's clouds itself. The decks
+    // have to come back once it has moved on to another world.
+    const decksShown = this.cloudVisualEnabled !== false && !this.liteCloudActive;
+    for (const mesh of [this.cloudMesh, this.cloudMesh2, this.cloudMeshNoctilucent]) {
+      if (mesh) mesh.visible = decksShown && mesh.material.opacity > 0.005;
     }
+    if (!decksShown && this.volCloudMesh) this.volCloudMesh.visible = false;
   }
 
   altitudeAt(camLocal) {
@@ -2021,6 +2179,7 @@ export class Planet extends TerrainHeightField {
     this.cloudResourceLease = null;
     this.cloudResource = null;
     this.terrainMaterial.userData.wgslWorld?.pages?.stop();
+    this.terrainMaterial.userData.wgslWorld?.ground?.dispose();
     this.lod.dispose();
     if (this.waterLod) this.waterLod.dispose();
     this.nearWaterPatch?.dispose();
@@ -2073,6 +2232,8 @@ const _mp = new THREE.Vector3();
 const _msp = new THREE.Vector3();
 const _msd = new THREE.Vector3();
 const _yAxis = new THREE.Vector3(0, 1, 0);
+const NO_SKY = new THREE.Color(0, 0, 0);
+const _deckShade = new THREE.Vector3();
 
 function makeAtmosphereMaterial(planet, color, density, groundR, atmoR, profileState = null) {
   return makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, profileState);

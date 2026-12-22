@@ -1,4 +1,5 @@
 import { lightIsolation } from '../../vegetation/woodland-view.js';
+import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, woodChartTextures, woodChartWGSL, woodCharts } from '../../vegetation/understorey-light.js';
 // WGSL port of Three.js r188's MeshStandardMaterial program
 // (meshphysical vert/frag with STANDARD and optional cubemap environment) for the
 // WGSL world renderer. Variants add alpha test (with its shadow cut-out),
@@ -40,6 +41,7 @@ const vertexBody = /* wgsl */`var out: VOut;
   out.vViewPosition = -mvPosition.xyz;
   var worldPosition = vec4f(transformed, 1.0);
   worldPosition = object.modelMatrix * worldPosition;
+  /* wood_vertex */
   let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
   if (lights.numDirectionalShadows > 0u) {
     let shadowWorldPosition = worldPosition + vec4f(shadowWorldNormal * lights.directionalLightShadows[0].shadowNormalBias, 0.0);
@@ -67,31 +69,36 @@ const TEXTURED_LAYOUT = [
 // alphaTest: ALPHATEST discard, plus fs_shadow for the depth material's cut-out.
 // fade: instances that come and go by a screen dither instead of by size. The
 // share still missing rides in the matrix lane an affine transform leaves at 0.
+// wood: lies on the ground of a planet, and is lit by what the roof of a wood
+// there lets down (understorey-light.js). The stones that fade in do too.
 const PHYSICAL_LAYOUT = [['ior', 'f32'], ['specularIntensity', 'f32'], ['specularColor', 'vec3f']];
 const SHEEN_LAYOUT = [['sheenColor', 'vec3f'], ['sheenRoughness', 'f32']];
 const BASE_LAYOUT = [
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
   ['metalness', 'f32'], ['fog', 'f32'], ['transparent', 'f32'], ['doubleSided', 'f32'],
 ];
-function variantLayout({ textured, environment, physical, sheen, alphaTest }) {
+function variantLayout({ textured, environment, physical, sheen, alphaTest, wood }) {
   return [...BASE_LAYOUT, ...(alphaTest ? [['alphaTest', 'f32']] : []),
+    ...(wood ? [...WOOD_CHART_LAYOUT, ['uWoodUp', 'vec3f']] : []),
     ...(physical ? PHYSICAL_LAYOUT : []), ...(sheen ? SHEEN_LAYOUT : []),
     ...(textured ? TEXTURED_LAYOUT : []), ...(environment ? PMREM_LAYOUT : [])];
 }
 
 function standardShader(vertexColors, environment = false, textured = false,
-  { colorAlpha = false, alphaTest = false, physical = false, sheen = false, fade = false } = {}) {
+  { colorAlpha = false, alphaTest = false, physical = false, sheen = false, fade = false, wood = false } = {}) {
   const first = 2 + Number(vertexColors) + Number(textured);
   const colorInput = vertexColors ? `, @location(2) tint: ${colorAlpha ? 'vec4f' : 'vec3f'}` : '';
   const uvInput = textured ? `, @location(${2 + Number(vertexColors)}) uv: vec2f` : '';
   const tint = vertexColors ? (colorAlpha ? 'tint' : 'vec4f(tint, 1.0)') : 'vec4f(1.0)';
   const uvArg = textured ? 'uv' : 'vec2f(0.0)';
   const envBinding = textured ? 1 + 2 * MAPS.length : 1;
+  const woodBinding = envBinding + (environment ? 2 : 0);
   const matrixInputs = [0, 1, 2, 3].map(i => `@location(${first + i}) c${i}: vec4f`).join(', ');
   const body = vertexBody.replace('/* uv_vertex */', textured ? 'out.vUv = vertexUv;' : '')
-    .replace('/* fade_vertex */', fade ? 'out.vFade = missing;' : '');
+    .replace('/* fade_vertex */', fade ? 'out.vFade = missing;' : '')
+    .replace('/* wood_vertex */', wood ? 'out.vRoof = woodRoofAt(worldPosition.xyz - frame.cameraPosition, U.uWoodStand.w);' : '');
   const mapUvs = MAPS.map(({ name, uv }) => `let ${uv} = (U.${name}Transform * vec3f(in.vUv, 1.0)).xy;`).join('\n  ');
-  const layout = variantLayout({ textured, environment, physical, sheen, alphaTest });
+  const layout = variantLayout({ textured, environment, physical, sheen, alphaTest, wood });
   const re = sheen ? {
     direct: 'RE_Direct_Sheen(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, matSheenColor, matSheenRoughness, &reflectedLight, &sheenSpecularDirect);',
     indirect: 'RE_Indirect_Sheen(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, material, matSheenColor, matSheenRoughness, &reflectedLight, &sheenSpecularIndirect);',
@@ -109,6 +116,7 @@ ${textured ? MAPS.map(({ name, binding }) => `@group(2) @binding(${binding}) var
 ${environment ? `@group(2) @binding(${envBinding}) var envMap: texture_cube<f32>;
 @group(2) @binding(${envBinding + 1}) var envMapSampler: sampler;
 ${PMREM_WGSL}` : ''}
+${wood ? woodChartBindings(2, woodBinding) + WOOD_LIGHT_WGSL + WOOD_SUN_WGSL + woodChartWGSL('U') : ''}
 ${textured ? `// getTangentFrame (normal_fragment_begin without USE_TANGENT); dFdy is -dpdy.
 ${TANGENT_FRAME_WGSL}` : ''}
 
@@ -119,7 +127,7 @@ struct VOut {
   @location(2) vFogDepth: f32,
   @location(3) vDirectionalShadowCoord0: vec4f,
   @location(4) vColor: vec4f,
-  @location(5) vUv: vec2f,${fade ? '\n  @location(6) @interpolate(flat) vFade: f32,' : ''}
+  @location(5) vUv: vec2f,${fade ? '\n  @location(6) @interpolate(flat) vFade: f32,' : ''}${wood ? '\n  @location(7) vRoof: f32,' : ''}
 }
 
 @vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f${colorInput}${uvInput}) -> VOut {
@@ -227,6 +235,8 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vert
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = vec3f(0.0);
   material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(geometryNormal, geometryViewDir))));
+  ${wood ? `let up = (frame.viewMatrix * vec4f(U.uWoodUp, 0.0)).xyz;
+  let wood = woodLight(in.vRoof, leafGlowToward(dot(normal, up), dot(up, lights.directionalLights[0].direction), dot(normal, lights.directionalLights[0].direction)));` : ''}
   var directLight: IncidentLight;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
@@ -240,7 +250,7 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vert
       let directionalLightShadow = lights.directionalLightShadows[0];
       directLight.color *= select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
         directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position)),
-        directLight.visible && object.receiveShadow > 0.5);
+        directLight.visible && object.receiveShadow > 0.5)${wood ? ' * woodSun(in.vRoof, flecksRun(in.vFogDepth))' : ''};
     }
     ${re.direct}
   }
@@ -253,6 +263,12 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vert
   ${environment ? `if (U.envMaxLod >= 0.0) {
     iblIrradiance = getIBLIrradiance(geometryNormal);
     radiance = getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
+  }` : ''}
+  ${wood ? `irradiance *= wood.sky;
+  iblIrradiance *= wood.sky;
+  radiance *= wood.sky;
+  if (in.vRoof > 0.01 && lights.numDirectionalLights > 0u) {
+    irradiance += lights.directionalLights[0].color * sunOnRoof(in.vDirectionalShadowCoord0) * wood.leaves;
   }` : ''}
   ${re.indirect}
   ${lightIsolation}
@@ -289,7 +305,7 @@ ${alphaTest ? `
 export const standardWGSL = standardShader(false);
 const shaderCache = new Map();
 function standardVariant(vertexColors, environment, textured, options) {
-  const key = [vertexColors, environment, textured, options.colorAlpha, options.alphaTest, options.physical, options.sheen, options.fade]
+  const key = [vertexColors, environment, textured, options.colorAlpha, options.alphaTest, options.physical, options.sheen, options.fade, options.wood]
     .map(Number).join('');
   if (!shaderCache.has(key)) shaderCache.set(key, standardShader(vertexColors, environment, textured, options));
   return shaderCache.get(key);
@@ -335,7 +351,7 @@ export function standardPortable(material) {
  * The uniforms read the material's properties each draw, as WebGL's
  * refreshUniformsStandard / refreshUniformsPhysical.
  */
-export const portStandardMaterial = worldMaterialPort(function (material, environment = false, { colorAlpha = false, fade = false } = {}) {
+export const portStandardMaterial = worldMaterialPort(function (material, environment = false, { colorAlpha = false, fade = false, wood = fade } = {}) {
   if (!material.isMeshStandardMaterial) throw new TypeError('portStandardMaterial expects a MeshStandardMaterial');
   // Creation sites may hand any library material here: leave what this
   // translation does not cover (physical, GLSL patches, other maps) to
@@ -349,7 +365,7 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
   const physical = Boolean(material.isMeshPhysicalMaterial);
   // USE_SHEEN and ALPHATEST follow the material like WebGL's program key.
   const options = () => ({ colorAlpha: Boolean(colorAlpha && material.vertexColors), alphaTest: material.alphaTest > 0,
-    physical, sheen: physical && material.sheen > 0, fade });
+    physical, sheen: physical && material.sheen > 0, fade, wood });
   const pmrem = () => material.envMap?.isPMREMTexture ? material.envMap : null;
   const sheenColor = new THREE.Color();
   const layouts = new Map();
@@ -364,6 +380,7 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
     return [
       ...(textured ? MAPS.map(({ name, binding }) => ({ binding, uniform: name, sampler: { binding: binding + 1 } })) : []),
       ...(environment ? [{ binding: envBinding, uniform: 'envMap', kind: 'cube', sampler: { binding: envBinding + 1 } }] : []),
+      ...(wood ? woodChartTextures(envBinding + (environment ? 2 : 0)) : []),
     ];
   });
   const mapUniforms = {};
@@ -395,6 +412,7 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
     uniforms: {
       ...(environment ? { envMap: { get value() { return pmrem(); } }, ...pmremUniforms(material, pmrem) } : {}),
       ...mapUniforms,
+      ...(wood ? woodCharts.world : {}),
       diffuse: { get value() { return material.color; } },
       opacity: { get value() { return material.opacity; } },
       emissive: { get value() { return emissive.copy(material.emissive).multiplyScalar(material.emissiveIntensity); } },

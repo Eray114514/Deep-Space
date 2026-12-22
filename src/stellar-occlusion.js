@@ -4,18 +4,20 @@ export const MAX_STELLAR_OCCLUDERS = 16;
 
 // Select for the whole optical/cloud envelope and BOTH stars, never the camera.
 // Exceeding the explicit shader capacity is an error, not silent loss of moons.
+const _offset = new THREE.Vector3(), _direction = new THREE.Vector3(), _across = new THREE.Vector3();
 export function selectStellarOccluders(planet, bodies, stars) {
   const envelope = Math.max(planet.R + 120000, planet.volCloudBand?.rOut || 0);
   const selected = [];
   for (const body of bodies) {
     if (body === planet) continue;
-    const offset = body.posUniv.clone().sub(planet.posUniv);
+    const offset = _offset.copy(body.posUniv).sub(planet.posUniv);
     const relevant = stars.some((star) => {
-      const delta = star.positionUniv.clone().sub(planet.posUniv);
-      const distance = delta.length(), direction = delta.multiplyScalar(1 / distance);
+      const direction = _direction.copy(star.positionUniv).sub(planet.posUniv);
+      const distance = direction.length();
+      direction.multiplyScalar(1 / distance);
       const along = offset.dot(direction);
       if (along + envelope + body.R <= 0 || along - envelope - body.R >= distance) return false;
-      const perpendicular = offset.clone().addScaledVector(direction, -along).length();
+      const perpendicular = _across.copy(offset).addScaledVector(direction, -along).length();
       return perpendicular <= envelope + body.R + Math.max(0, along) * star.spec.radiusRender / distance;
     });
     if (relevant) selected.push({ centerLocal: planet.worldOffsetToLocal(offset, new THREE.Vector3()), radius: body.R });

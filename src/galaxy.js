@@ -7,10 +7,11 @@ import * as THREE from 'three';
 import { makeRng } from './rng.js';
 import { clamp } from './noise.js';
 import { Planet } from './planet.js';
+import { landformReady, landformSpec, requestLandform } from './landform/world.js';
 import { GasGiant } from './gas-giant.js';
 import { BlackHole } from './black-hole.js';
 import { createStarVisual } from './star.js';
-import { BodyFrame, generateStellarSpec, generateSystemSpec, orbitalPosition, orbitalVelocity, orientationAt as bodyOrientationAt } from './astronomy.js';
+import { BodyFrame, generateStellarSpec, generateSystemSpec, orbitalPosition, orbitalVelocity, orientationAt as bodyOrientationAt, seenStarRadius } from './astronomy.js';
 import { buildGalaxyBackdrop, CELL, flightCatalog, GalaxyCatalog, HOME_SYSTEM_ID, SYSTEM_ENTRY } from './galaxy-layout.js';
 import { buildCivilizationSites, civilizationSitesForSystem } from './civilization.js';
 import { ArtificialHabitat, createCivilizationVisual, disposeCivilizationVisual } from './artificial-sites.js';
@@ -29,6 +30,8 @@ export { CELL } from './galaxy-layout.js';
 // while its planets are still sub-pixel; the system you leave lingers until
 // it is genuinely out of sight
 const CANDIDATE_STEP = 2e9;
+// the scale the shells round distant bodies are made with (atmosphere-webgl.js)
+const SHELL_RADIANCE = 3.2;
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -175,10 +178,14 @@ export class Universe {
     // Initial home-system bodies materialize behind the loading screen; keeping
     // fadeInPlanets false avoids compiling throwaway transparent terrain shaders.
     this.setSystem(this.homeStar, deferSecondaryHomeBodies, { fadeInPlanets: false });
-    if (deferSecondaryHomeBodies && this.system) {
-      const count = Math.max(1, Number(initialHomeBodies) || 1);
-      while (!this.system.built && this.system.planets.length < count) this.system.buildNext();
-    }
+    this.initialHomeBodies = deferSecondaryHomeBodies ? Math.max(1, Number(initialHomeBodies) || 1) : 0;
+  }
+
+  // The first bodies of the home system, once the land they stand on is solved.
+  async buildHome() {
+    const system = this.system;
+    await system.landSolved();
+    while (!system.built && system.planets.length < this.initialHomeBodies) system.buildNext();
   }
 
   // all live planets (current system + the one fading behind us)
@@ -450,8 +457,8 @@ export class Universe {
     const stellarField = sys.stellarLightFieldFrom(camPos);
     const totalLuminosity = sys.starViews.reduce(
       (sum, view) => sum + view.spec.luminositySolar, 0);
-    const systemIntensity = 3.2 * clamp(Math.sqrt(totalLuminosity), 0.7, 2.2)
-      * clamp((sys.fadeEnd - d) / LIGHT_FADE_WIDTH, 0, 1);
+    const starFade = clamp((sys.fadeEnd - d) / LIGHT_FADE_WIDTH, 0, 1);
+    const systemIntensity = 3.2 * clamp(Math.sqrt(totalLuminosity), 0.7, 2.2) * starFade;
     for (let index = 0; index < sys.starViews.length; index++) {
       const starView = sys.starViews[index];
       starView.group.position.copy(starView.positionUniv).sub(camPos);
@@ -461,6 +468,7 @@ export class Universe {
       starView.update(nowSec, fade, starView.eclipseVis ?? 1);
     }
     for (const p of [...sys.planets, ...sys.compactObjects]) {
+      p.starFade = starFade;
       p.group.position.copy(p.posUniv).sub(camPos);
       p.updateVisual?.(nowSec);
     }
@@ -502,9 +510,15 @@ export class Universe {
     if (this.fadingSystem) this.fadingSystem.setSunExtinction(0);
   }
 
-  setStarDimming(f) {
+  setStarDimming(f, within = null) {
     // f: 0 in deep space -> 1 inside a bright daytime atmosphere
     // (nebula/band opacity is applied per-frame in updateRelative)
+    // The air of a moon that stands near the sun glows all the way round it. By day
+    // our own sky outshines that: it drew a thin ring there, like a bubble.
+    for (const p of this.system?.planets || []) {
+      const radiance = (p.atmoUniforms || p.atmoMesh?.material.uniforms)?.uRadianceScale;
+      if (radiance) radiance.value = SHELL_RADIANCE * (p === within ? 1 : 1 - 0.88 * f);
+    }
     if (this.starMaterial) this.starMaterial.uniforms.uDim.value = f;
     if (this.backdropMaterial) this.backdropMaterial.uniforms.uDim.value = f;
     this.spaceRadiance?.setDimming(f);
@@ -623,11 +637,26 @@ export class StarSystem {
     this._deferred = deferred;
     this._fadeInPlanets = fadeInPlanets;
     this._deferRoots = Boolean(deferRoots);
+    // Land takes seconds to solve, so all of it is ordered here.
+    this._land = new Map(this._specs.map((s) => [s.bodyId, landformSpec({ seed: s.seed, R: s.radius, type: s.type,
+      formation: s.formation, tuning: universe.bodyTuning?.(star.id, s.bodyId) })]));
+    if (deferred) for (const land of this._land.values()) if (land) requestLandform(land);
     this.updateCelestial(timeHours);
     if (!deferred) while (this.buildNext());
   }
 
   get built() { return this.bodyById.size >= this._specs.length; }
+
+  // Whether a body, or whichever comes next, can be built without a long stop.
+  landReady(bodyId = null) {
+    this._advanceBuildIndex();
+    const id = bodyId ?? this._specs[this._buildIdx]?.bodyId;
+    return this.bodyById.has(id) || landformReady(this._land.get(id));
+  }
+
+  landSolved() {
+    return Promise.all([...this._land.values()].filter(Boolean).map(requestLandform));
+  }
 
   _advanceBuildIndex() {
     while (this._buildIdx < this._specs.length && this.bodyById.has(this._specs[this._buildIdx].bodyId)) {
@@ -660,6 +689,7 @@ export class StarSystem {
   stageNextWeather() {
     this._advanceBuildIndex();
     const s = this._specs[this._buildIdx];
+    if (!this.landReady()) return false;
     if (!s || s.type === 'gasGiant' || s.type === 'iceGiant' || s.type === 'blackHole'
         || !(s.clouds?.coverage > .05)) return true;
     if (this.draft?.spec !== s) {
@@ -724,6 +754,7 @@ export class StarSystem {
         irradianceFraction:source.irradianceFraction,
       }));
     };
+    planet.settleAir?.();
     planet.orbitIndex = s.orbitIndex;
     if (s.parentId) planet.parentPlanet = this.bodyById.get(s.parentId) || null;
     planet.setFrame(frame.orientation);
@@ -871,7 +902,7 @@ export class StarSystem {
     const field = buildStellarLightField(this.starViews.map((view, index) => ({
       id: view.spec.starId || `${this.catalogId}:star-${index}`,
       positionUniv: positions?.[index] || view.positionUniv,
-      radius: view.spec.radiusRender,
+      radius: seenStarRadius(view.spec, pos.distanceTo(positions?.[index] || view.positionUniv)),
       luminositySolar: view.spec.luminositySolar,
       temperatureK: view.spec.temperatureK,
       visibility: Array.isArray(visibility) ? visibility[index] ?? 1 : 1,

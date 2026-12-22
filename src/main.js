@@ -32,6 +32,7 @@ import { FarFlora } from './farflora.js';
 import { RockField } from './rock-field.js';
 import { PlantField } from './plant-field.js';
 import { GpuScatter, GpuFarFlora } from './vegetation/gpu-field.js';
+import { feedTextures } from './vegetation/texture-feed.js';
 import { updatePlantFootprints } from './vegetation/plant-footprints.js';
 import { createSurfaceWarmupScene } from './surface-warmup.js';
 import { compileRenderVariant, withSurfaceWarmupVariant } from './render-prewarm.js';
@@ -61,6 +62,8 @@ import {
   createAutoDepartSequence,
   createTakeoffSequence,
 } from './ship-landing.js';
+import { viewOfParked } from './landing-camera.js';
+import { LandingWash } from './landing-wash.js';
 import { ShipFloat, evaluateFloatPad, hasFloatableSea, hullSeaLift, seaLiftAt } from './ship-float.js';
 import { SkydiveController } from './skydive.js';
 import { WEAPON_FOREGROUND_LAYER, SKYDIVE_RIG_LAYER } from './render-layers.js';
@@ -80,7 +83,7 @@ import { arrivalOffset, resolveStorm } from './arrival-target.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
-import { CelestialClock, TIME_SCALE, eclipseFraction, generateSystemSpec, orbitalPosition, orientationAt } from './astronomy.js';
+import { CelestialClock, TIME_SCALE, eclipseFraction, generateSystemSpec, orbitalPosition, orientationAt, seenStarRadius } from './astronomy.js';
 import { VERSION } from './version.js';
 import { FlightAudio } from './audio.js';
 import { BackgroundMusic } from './music.js';
@@ -107,13 +110,16 @@ import { adaptationPlan, FSR_SCALES, FSR_SCALE_STEPS, initialScaleStage, graphic
   adaptiveFrameBudgetMs, resolveQualityProfile, resolveSunCascades, resolveIndirectLight, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
-  createLightingFrame, updateLightingFrame, planetMeanAlbedo, planetSelfShadowVisibility,
+  createLightingFrame, updateLightingFrame, planetMeanAlbedo, planetSelfShadowVisibility, brightestNeighbour,
 } from './atmosphere-radiometry.js';
 import { SceneRadianceState } from './scene-radiance.js';
 import { waterInteraction } from './water-interaction.js';
 import { oceanSeconds, oceanClockJumped } from './ocean-clock.js';
 import { surfaceInteraction } from './surface-interaction.js';
 import { vegetationDisturbance } from './vegetation/disturbance.js';
+import { TreeDebris } from './vegetation/tree-debris.js';
+import { TreesFelt } from './vegetation/trees-felt.js';
+import { woodCharts } from './vegetation/understorey-light.js';
 import { configureSurfaceMaterials, surfaceMaterialStatus } from './surface-materials.js';
 import { configureTerrainScans, terrainScans } from './terrain-scan-layers.js';
 import { restoreFilm, updateWeatherFilm, weatherFilm, wetBackdrop } from './weather/precipitation.js';
@@ -1510,6 +1516,10 @@ let celestialClock = new CelestialClock(SEED, {
   frozen: FREEZE || !!scenicVisit,
 });
 let universe = createUniverse(SEED, { deferSecondaryHomeBodies: true });
+// The ship is fetched while the land of the home system is being solved.
+const shipAssets = Promise.all([loadShipModel(), loadShipProbes(renderer)]);
+shipAssets.catch(() => {});
+await universe.buildHome();
 universe.timeHours = celestialClock.hours;
 universe.system.updateCelestial(celestialClock.hours);
 const sceneRadiance = new SceneRadianceState(renderer, scene, universe, {
@@ -1628,7 +1638,7 @@ function prepareRainFrame(dt, body) {
     .addScalar(RAIN_GAIN * 0.03);
   return rainFrame;
 }
-const [shipModel, shipProbes] = await Promise.all([loadShipModel(), loadShipProbes(renderer)]);
+const [shipModel, shipProbes] = await shipAssets;
 const ship = new Ship(scene, {
   model: shipModel,
   probes: shipProbes,
@@ -1982,7 +1992,7 @@ function updateShipFloat(dt) {
     return;
   }
   if (state === 'takeoff') return;
-  shipFloat.update(dt, ship, { heaveOnly: state === 'landing' || recallInFlight });
+  shipFloat.update(dt, ship, { heaveOnly: state === 'landing' || recallInFlight || Boolean(ship.landingPose) });
 }
 
 function shipWaterSplash(planet, shipLocal, strength = 1) {
@@ -2027,7 +2037,7 @@ function horizonQuat(up, fwdHint, out) {
 
 // ---- tweens -----------------------------------------------------------------
 const tweens = [];
-function addTween(dur, fn, onDone, { realTime = false, timeLimit = null } = {}) {
+function addTween(dur, fn, onDone, { realTime = false, timeLimit = null, rate = null } = {}) {
   const tween = {
     t: 0,
     dur,
@@ -2035,6 +2045,7 @@ function addTween(dur, fn, onDone, { realTime = false, timeLimit = null } = {}) 
     onDone,
     realTime,
     timeLimit,
+    rate,
     startedAt: realTime ? performance.now() : 0,
   };
   tweens.push(tween);
@@ -2049,13 +2060,13 @@ function stepTweens(dt) {
   const now = performance.now();
   for (let i = tweens.length - 1; i >= 0; i--) {
     const tw = tweens[i];
-    tw.t = tw.realTime ? (now - tw.startedAt) / 1000 : tw.t + dt;
+    tw.t = tw.realTime ? (now - tw.startedAt) / 1000 : tw.t + dt * (tw.rate ? tw.rate(dt) : 1);
     if (tw.timeLimit) tw.t = Math.min(tw.t, tw.timeLimit());
     const k = clamp(tw.t / tw.dur, 0, 1);
     tw.fn(k);
     if (k >= 1) {
       tweens.splice(i, 1);
-      if (tw.onDone) tw.onDone();
+      if (tw.onDone) tw.onDone(Math.max(0, tw.t - tw.dur));
     }
   }
 }
@@ -2559,7 +2570,8 @@ window.addEventListener('keydown', (e) => {
     beginSelectedRift();
     return;
   }
-  if (!e.repeat && e.code === 'KeyL') tryLand({ hover: e.shiftKey });
+  if (!e.repeat && state === 'landing' && !paused && (e.code === 'KeyL' || e.code === 'KeyV')) landingHurried = true;
+  else if (!e.repeat && e.code === 'KeyL') tryLand({ hover: e.shiftKey });
   if (!e.repeat && e.code === 'Space' && state === 'space') {
     e.preventDefault();
     triggerPulse({ hold: true });
@@ -2694,7 +2706,7 @@ const ui = new UI({
     });
     await lockAttempt;
   },
-  onLand: tryLand,
+  onLand: () => { if (state === 'landing') landingHurried = true; else tryLand(); },
   onStarMap: () => starMap?.isOpen ? closeStarMap() : openStarMap(),
   onRouteWarp: () => beginSelectedWarp(),
   onRouteRift: () => beginSelectedRift(),
@@ -3054,7 +3066,6 @@ function findNextEclipse(body, commit = false) {
   }
   const starViews = system.starViews;
   const starPositions = starViews.map(() => new THREE.Vector3());
-  const starRadii = starViews.map((view) => view.spec.radiusRender);
   const starMasses = starViews.map((view) => view.spec.massSolar);
   const totalStarMass = starMasses.reduce((sum, mass) => sum + mass, 0) || 1;
   const isBlackHoleSystem = !!system.spec.isBlackHoleSystem;
@@ -3090,7 +3101,7 @@ function findNextEclipse(body, commit = false) {
     let visibility = 1;
     for (let i = 0; i < starViews.length; i++) {
       visibility = Math.min(visibility, eclipseFraction(
-        observer, starPositions[i], starRadii[i], blockers));
+        observer, starPositions[i], seenStarRadius(starViews[i].spec, observer.distanceTo(starPositions[i])), blockers));
     }
     return visibility;
   };
@@ -4082,8 +4093,10 @@ function setState(s, keepView = false) {
   // flight physics / cinematic tweens can write it freely.
   if (s !== 'landing') {
     shipView.landingFovBlend = null;
+    shipView.landingLens = null;
     shipView.suppressCockpitSway = false;
   }
+  if (s !== 'landing' && s !== 'takeoff' && !recallInFlight) engineScript = null;
   if (s !== 'shipwalk' && shipView.shipwalk) {
     shipView.shipwalk = false;
     shipView.seatT = 1;
@@ -4362,6 +4375,26 @@ function landingClearanceMeters(planet, worldPos = nav.pos, terrainAlt = nearest
 }
 
 let scriptedFlightSpd = 0;
+// Pressing the key again plays the rest of a landing faster, without a cut.
+let landingHurried = false, landingPace = 1;
+const paceLanding = (dt) => landingPace += ((landingHurried ? 2.2 : 1) - landingPace) * (1 - Math.exp(-dt * 4));
+// What the ship's engines are doing in a scripted manoeuvre, for its drive,
+// the sound and the ground under it: { lift, drive, height } or null.
+let engineScript = null;
+// The rest of a touchdown once the player has the ship back: (dt) => goes on.
+let landingAfter = null;
+const landingWash = new LandingWash(scene, SHIP_FOREGROUND_LAYER);
+const washLight = { sun: new THREE.Vector3(), key: new THREE.Color(), sky: new THREE.Color(), bounce: new THREE.Color(), lamp: 0 };
+function updateLandingWash(dt, inFront) {
+  if (!landingWash.active) return;
+  // the very lights the ground around it is drawn with
+  washLight.sun.copy(RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : sunDirCam);
+  washLight.key.copy(sunShadow.color).multiplyScalar(sunShadow.intensity);
+  washLight.sky.copy(hemi.color).multiplyScalar(hemi.intensity); washLight.bounce.copy(hemi.groundColor).multiplyScalar(hemi.intensity);
+  _warmA.copy(ambient.color).multiplyScalar(ambient.intensity); washLight.sky.add(_warmA); washLight.bounce.add(_warmA);
+  washLight.lamp = ship.approachLight ?? 0;
+  landingWash.update(dt, engineScript, { nav, ship, light: washLight, inFront });
+}
 let _landingProbeAt = -1;
 let _landingProbeBody = null;
 let _landingProbeLandable = true;
@@ -4369,22 +4402,46 @@ let _landingProbeAfloat = false;
 const _landingProbePos = new THREE.Vector3(Infinity, Infinity, Infinity);
 
 function evaluateFlightLanding(planet) {
-  const chaseLead = (1 - (shipView.viewBlend ?? 1)) * 30;
-  const refWorld = _v4.copy(nav.pos);
-  if (chaseLead > 0.1) {
-    _v3.set(0, 0, -1).applyQuaternion(nav.quat);
-    refWorld.addScaledVector(_v3, chaseLead);
-  }
-  const shipLocal = planet.worldPositionToLocal(refWorld, new THREE.Vector3());
+  // The hull lands, not the camera forty metres behind it.
+  const shipLocal = planet.worldPositionToLocal(_v4.copy(nav.pos).add(ship.group.position), new THREE.Vector3());
   const shipLocalQuat = planet.frameOrientation.clone().invert()
     .multiply(nav.quat).normalize();
   return findLandingSite(planet, shipLocal, shipLocalQuat, {
     horizonQuat,
+    velocity: planet.worldOffsetToLocal(nav.vel, _v3),
     floatPad: hasFloatableSea(planet)
       ? (dir, fwd) => evaluateFloatPad(planet, dir, fwd, { horizonQuat }) : null,
     clearPad: local => rockField.clearPad(planet, local),
   });
 }
+
+// Standing trunks round a point, for the cameras that watch a landing; with the
+// `felled` ones too, as they lie.
+function treesNear(planet, centre, radius, felled = false) {
+  if (!planet.flora || farFlora.planet !== planet || !farFlora.field?.nearby) return [];
+  const species = farFlora.speciesForField(planet);
+  const found = [];
+  for (const { root, up, height, width, species: kind, id } of farFlora.field.nearby(centre, radius, 1, farFlora.density)) {
+    const tree = { root, axis: up, height: (species[kind]?.height ?? 16) * height, crown: (species[kind]?.width ?? 8) * width * 0.5, radius: (species[kind]?.trunkRadius ?? 0.3) * width };
+    const down = vegetationDisturbance.trees?.poseOf(id);
+    if (down) {
+      if (!felled) continue;
+      const rod = down.b || down.a, way = new THREE.Vector3().fromArray(rod.s);
+      // one still on its way over will lie the way it was struck
+      if (down.dir && way.dot(up) > 0.3) way.fromArray(down.dir);
+      tree.axis = way.normalize();
+      tree.root = new THREE.Vector3().fromArray(rod.p0).add(root).addScaledVector(way, -rod.foot);
+    }
+    found.push(tree);
+  }
+  return found;
+}
+
+shipView.pickParkedView = (from) => {
+  const planet = ship.parkedPlanet;
+  if (!planet || !ship.parkedLocal || state === 'takeoff' || ship.hoverMode || ship.afloat) return null;
+  return viewOfParked(planet, ship, treesNear(planet, ship.parkedLocal, 62, true), { zoom: shipView.chaseZoom, from });
+};
 
 function probeCanTripodLand(planet) {
   const now = performance.now();
@@ -4434,14 +4491,16 @@ function enterHighHover(planet, minClearance = 92) {
 
   const entrySpd = clamp(nav.vel.length(), 35, 220);
   scriptedFlightSpd = entrySpd;
+  landingHurried = false; landingPace = 1;
   seq.step(0);
   setState('landing');
   ui.showLand(false);
   nav.vel.set(0, 0, 0);
   addTween(seq.duration, (k) => {
-    seq.step(k);
+    engineScript = seq.step(k);
     scriptedFlightSpd = entrySpd * (1 - k);
   }, () => {
+    engineScript = null;
     scriptedFlightSpd = 0;
     ship.finishLanding();
     nodePipeline.cloudPass?.resetHistory();
@@ -4457,7 +4516,7 @@ function enterHighHover(planet, minClearance = 92) {
     setState('landed');
     if (standAfterHover && shipView.standUp(nav, { landed: true })) setState('shipwalk');
     standAfterHover = false;
-  });
+  }, { rate: paceLanding });
 }
 
 // Seamless landing or atmospheric hover entry (zero camera cuts):
@@ -4524,8 +4583,6 @@ function tryLand({ hover = false } = {}) {
     fwd: landingFwd,
     planet,
   });
-  const woodCover = afloat ? 0 : woodlandCoverAt(planet, padGround);
-  if (woodCover > 0.18) audio.cue('treefall', { density: clamp(woodCover, 0.25, 1), delay: 0.15 });
 
   const seq = createLandingSequence({
     planet,
@@ -4534,38 +4591,43 @@ function tryLand({ hover = false } = {}) {
     nav,
     camera,
     landing,
+    trees: (centre, radius) => treesNear(planet, centre, radius),
+    clearPad: local => rockField.clearPad(planet, local),
     onTouchdown: () => {
       if (!afloat) { audio.cue('touchdown'); return; }
       audio.cue('water-splash');
       shipWaterSplash(planet, landing.padLocal, 1);
     },
-    onCockpitReached: () => {
-      ui.setCockpitView(true);
-      ui.setHudMode('space');
-    },
+    onNoseDown: () => audio.cue('gear-load'),
   });
+  landingWash.begin(planet, padGround, landingFwd, { afloat });
 
   const entrySpd = clamp(nav.vel.length(), 45, 220);
   scriptedFlightSpd = entrySpd;
+  landingHurried = false; landingPace = 1;
   seq.step(0);
   setState('landing');
   ui.showLand(false);
   nav.vel.set(0, 0, 0);
   addTween(seq.duration, (k) => {
-    const { descent } = seq.step(k);
-    scriptedFlightSpd = entrySpd * (1 - descent);
+    engineScript = seq.step(k);
+    const { descent } = engineScript;
+    scriptedFlightSpd = entrySpd * (1 - k) * (1 - descent);
     if (!landingScar) return;
     vegetationDisturbance.setFell(landingScar, (descent - 0.05) / 0.80);
     vegetationDisturbance.setScarBlast(landingScar, smoothstep(0.02, 0.38, descent) * (1 - smoothstep(0.84, 1.0, k)));
     vegetationDisturbance.setDownwash(padGround, DOWNWASH_RADIUS, (0.35 + 0.65 * descent) * (1 - smoothstep(0.88, 1.0, k) * 0.75));
   }, () => {
     if (landingScar) vegetationDisturbance.setFell(landingScar, 1);
+    engineScript = null;
     scriptedFlightSpd = 0;
-    ship.finishLanding();
+    // Watched from outside, it stays outside: the camera walks back to its
+    // place behind the ship.
+    if (!seq.wasCockpit) shipView.returnFromObserver();
+    landingAfter = seq.after;
     nodePipeline.cloudPass?.resetHistory();
-    shipView.viewMode = 'cockpit';
     shipView.viewBlend = 1;
-    shipView.parkedCamBlend = 1;
+    if (seq.wasCockpit) shipView.parkedCamBlend = 1;
     shipView.freeYaw = 0;
     shipView.freePitch = 0;
     shipView.landingFovBlend = null;
@@ -4573,7 +4635,7 @@ function tryLand({ hover = false } = {}) {
     shipView.resetLookSway(nav.quat);
     landedRequireKeyRelease = Boolean(keys.KeyW || keys.Space);
     setState('landed');
-  });
+  }, { rate: paceLanding });
 }
 
 const BOARD_DISTANCE = 60;
@@ -4674,8 +4736,9 @@ function scheduleHoverShipAutoDepart(planet) {
     const autoSeq = createAutoDepartSequence({ planet, ship, shipView });
     addTween(autoSeq.duration, (k) => {
       if (ship.hoverMode !== 'high' || recallInFlight) return;
-      autoSeq.step(k);
+      engineScript = autoSeq.step(k);
     }, () => {
+      if (!recallInFlight) engineScript = null;
       if (ship.hoverMode !== 'high' || recallInFlight) return;
       ship.landingPose = null;
       ship.orbitalStandby = true;
@@ -4757,8 +4820,10 @@ function recallShip() {
     .addScaledVector(_v2, Math.sin(walkCtl.yaw))
     .normalize();
 
+  const trees = treesNear(planet, walkCtl.posLocal, 95);
   const target = findRecallSite(planet, walkCtl.posLocal, lookFwd, {
     horizonQuat,
+    trees,
     rampTipAt: (t) => shipView.rampTipAt(t),
     floatPad: walkCtl.swimming && hasFloatableSea(planet)
       ? (dir, fwd) => evaluateFloatPad(planet, dir, fwd, { horizonQuat }) : null,
@@ -4783,6 +4848,14 @@ function recallShip() {
     playerPosLocal: walkCtl.posLocal,
     playerLookFwd: lookFwd,
     target,
+    trees,
+    onTouchdown: () => {
+      if (target.afloat) {
+        audio.cue('water-splash');
+        shipWaterSplash(planet, target.padLocal, 1);
+      } else if (target.mode === 'landed') audio.cue('touchdown');
+    },
+    onNoseDown: () => audio.cue('gear-load'),
   });
   const recallFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(target.parkedLocalQuat);
   const padGround = groundPointUnder(planet, target.padLocal, new THREE.Vector3());
@@ -4790,11 +4863,8 @@ function recallShip() {
   const recallScar = target.mode === 'landed' && !target.afloat
     ? vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, { fwd: recallFwd, planet })
     : null;
-  if (recallScar) {
-    const woodCover = woodlandCoverAt(planet, padGround);
-    if (woodCover > 0.18) audio.cue('treefall', { density: clamp(woodCover, 0.25, 1), delay: flyIn.duration * 0.30 });
-  }
 
+  if (target.mode === 'landed') landingWash.begin(planet, padGround, recallFwd, { afloat: target.afloat });
   audio.cue('recall-flyin');
   ui.setHint(target.afloat
     ? '飞船正飞来降落在水面上，尾舱坡道将朝着你放入水中'
@@ -4802,30 +4872,32 @@ function recallShip() {
       ? '附近地形陡峭 · 飞船正飞来执行超低空悬停接应，尾舱门将自动打开'
       : '飞船正在进场着陆，尾舱门将朝着你自动打开', true);
 
+  // The trees it brings down fall past whoever called it.
+  const { trees: strikes } = vegetationDisturbance;
+  if (strikes) strikes.person = walkCtl.posLocal;
   flyIn.step(0);
   addTween(flyIn.duration, (k) => {
     if (!recallInFlight) return;
-    flyIn.step(k);
+    engineScript = flyIn.step(k);
+    const { descent } = engineScript;
     if (recallScar) {
-      vegetationDisturbance.setFell(recallScar, (k - 0.30) / 0.58);
-      vegetationDisturbance.setScarBlast(recallScar, smoothstep(0.28, 0.65, k) * (1 - smoothstep(0.92, 1.0, k)));
+      vegetationDisturbance.setFell(recallScar, (descent - 0.05) / 0.80);
+      vegetationDisturbance.setScarBlast(recallScar, smoothstep(0.02, 0.38, descent) * (1 - smoothstep(0.84, 1.0, k)));
     }
-    if (k > 0.30) {
-      vegetationDisturbance.setDownwash(padGround, DOWNWASH_RADIUS, smoothstep(0.30, 0.90, k) * 0.95);
+    if (descent > 0) {
+      vegetationDisturbance.setDownwash(padGround, DOWNWASH_RADIUS, (0.35 + 0.65 * descent) * (1 - smoothstep(0.88, 1.0, k) * 0.75));
     }
   }, () => {
+    if (strikes) strikes.person = null;
     if (!recallInFlight) return;
     if (recallScar) vegetationDisturbance.setFell(recallScar, 1);
     recallInFlight = false;
-    ship.finishLanding();
+    engineScript = null;
+    if (target.mode === 'landed') landingAfter = flyIn.after; else ship.finishLanding();
     nodePipeline.cloudPass?.resetHistory();
     shipView.openRamp();
     shipView.rampMax = shipView.groundClampedRampMax();
-    shipView.rampT = shipView.rampMax;
-    if (target.afloat) {
-      audio.cue('water-splash');
-      shipWaterSplash(planet, target.padLocal, 1);
-    } else if (target.mode === 'landed') audio.cue('touchdown');
+    shipView.rampT = Math.min(shipView.rampT, shipView.rampMax);
   });
   return true;
 }
@@ -4953,23 +5025,32 @@ function launchParkedShip() {
     audio.cue('water-splash');
     shipWaterSplash(planet, ship.parkedLocal, 0.8);
   }
+  landingAfter?.(Infinity); landingAfter = null;
   const fromWater = ship.afloat;
+  if (!highHover) landingWash.begin(planet, launchGround || groundPointUnder(planet, ship.parkedLocal, new THREE.Vector3()), new THREE.Vector3(0, 0, -1).applyQuaternion(ship.parkedLocalQuat), { afloat: fromWater });
   const seq = createTakeoffSequence({ planet, ship, shipView, nav });
   seq.step(0);
   takeoffEngineBoost = highHover ? 0 : 0.25;
   scriptedFlightSpd = highHover ? 0 : 4;
   setState('takeoff');
   addTween(seq.duration, (k) => {
-    seq.step(k);
+    engineScript = seq.step(k);
     if (launchGround || fromWater) {
-      takeoffEngineBoost = 0.35 + 0.65 * smoothstep(0, 0.6, k);
-      scriptedFlightSpd = lerp(4, 195, smoothstep(0.04, 1.0, k));
+      const { lift, drive } = engineScript;
+      takeoffEngineBoost = 0.05 + 0.04 * Math.min(1, lift) + 0.88 * drive;
+      scriptedFlightSpd = lerp(4, 130, smoothstep(0.45, 1.0, k));
     }
-    if (launchGround) vegetationDisturbance.setDownwash(launchGround, DOWNWASH_RADIUS, (1 - k) * 0.95);
-  }, () => {
+    if (launchGround) {
+      const { lift, height } = engineScript;
+      vegetationDisturbance.setDownwash(launchGround, DOWNWASH_RADIUS, Math.min(1, lift) * Math.exp(-Math.max(0, height) / 16) * 0.95);
+    }
+  }, (late) => {
     takeoffEngineBoost = 0;
+    engineScript = null;
     scriptedFlightSpd = 0;
     seq.finish();
+    // the rest of this frame is already flown, or the world stops for it
+    nav.pos.addScaledVector(nav.vel, late);
     clearShipAfloat();
     ship.landingPose = null;
     ship.hoverMode = null;
@@ -5755,6 +5836,7 @@ function prepareWarpDestination(route) {
   };
   const step = () => {
     if (!preparedDestinationIsActive(token, route, prepared)) return;
+    if (!prepared.landReady(route.bodyId)) { setTimeout(step, 40); return; }
     if (route.bodyId && typeof prepared.buildBody === 'function') {
       const beforeIds = new Set(prepared.bodyById.keys());
       prepared.buildBody(route.bodyId, { deferRoots: true });
@@ -6308,7 +6390,7 @@ function syncRiftDestination() {
   if (!riftRoute || !riftPreviewSystem || !riftRoute.arrival.bodyId) return;
   riftPreviewSystem.updateCelestial(celestialClock.hours);
   let body = riftPreviewSystem.bodyById.get(riftRoute.arrival.bodyId);
-  if (!body && !riftPreviewSystem.built && riftRoute.previewBuildFrame !== frameNo) {
+  if (!body && !riftPreviewSystem.built && riftRoute.previewBuildFrame !== frameNo && riftPreviewSystem.landReady()) {
     riftRoute.previewBuildFrame = frameNo;
     const previousBodyCount = riftPreviewSystem.planets.length
       + riftPreviewSystem.compactObjects.length;
@@ -7302,6 +7384,60 @@ function startHeroPullBack(onDone) {
 }
 
 // ---- ambience: atmosphere entry, sky color, fog, star dimming ------------------
+const _shine = { body: null, flux: 0, lit: 0, direction: new THREE.Vector3(), color: new THREE.Color() };
+
+// Which bodies of its system can stand between p and its stars.
+function shadeByNeighbours(p, system) {
+  if (!p.setEclipseOccluder) return;
+  const star = system.dominantStarFrom(p.posUniv);
+  const sunward = _v3.copy(star.positionUniv).sub(p.posUniv);
+  const starDistance = Math.max(1, sunward.length());
+  sunward.multiplyScalar(1 / starDistance);
+  const starAngle = Math.asin(clamp(seenStarRadius(star.spec, starDistance) / starDistance, 0, 0.999999));
+  let occluder = null, bestScore = Infinity;
+  for (const body of system.planets) {
+    if (body === p) continue;
+    const offset = _v2.copy(body.posUniv).sub(p.posUniv);
+    const along = offset.dot(sunward);
+    if (along <= body.R || along >= starDistance) continue;
+    const perpendicular = _v.copy(offset).addScaledVector(sunward, -along).length();
+    if (perpendicular > p.R + body.R + along * starAngle) continue;
+    const score = (perpendicular - body.R - along * starAngle) / p.R;
+    if (score >= bestScore) continue;
+    bestScore = score;
+    occluder = { centerLocal: p.worldOffsetToLocal(offset, _v4), radius: body.R, starAngularRadius: starAngle };
+  }
+  const fixture = DEV_SERVER && p.devEclipseFixture;
+  if (fixture) {
+    const tangent = _v.copy(sunward)
+      .cross(Math.abs(sunward.y) < 0.9 ? _v5.set(0, 1, 0) : _v5.set(1, 0, 0)).normalize();
+    const center = _v2.copy(sunward).multiplyScalar(fixture.distance).addScaledVector(tangent, fixture.offset || 0);
+    occluder = { centerLocal: p.worldOffsetToLocal(center, _v4), radius: fixture.radius,
+      starAngularRadius: fixture.starAngularRadius ?? starAngle };
+  }
+  p.setEclipseOccluder(occluder);
+  p.setStellarOccluders?.(fixture ? [occluder] : selectStellarOccluders(p, system.planets, system.starViews));
+}
+
+// Every world in view is lit by its own stars, can lose them to its own
+// eclipses, and gets light from its own neighbours. Only the ground underfoot
+// follows the scene's lamps, fill and fog, which are set up for where the
+// camera stands. The two agree at the height where one takes over.
+function lightWorlds(inAtmo, surfaceAlt) {
+  const grounded = shadowBlend > 0 || inAtmo > 1e-3 || scene.fog.density > 0;
+  const leaving = (1 - smoothstep(1e-4, 1e-3, inAtmo)) * smoothstep(7200, 14000, surfaceAlt);
+  const pixels = window.innerHeight * renderDpr / Math.tan(camera.fov * Math.PI / 360) * 0.5;
+  for (const system of [universe.system, universe.fadingSystem]) {
+    for (const p of system?.planets || []) {
+      const underfoot = p === nearest;
+      p.setOwnSun?.(!(underfoot && grounded), underfoot ? leaving : 1);
+      if (p.R * pixels < 0.4 * nav.pos.distanceTo(p.posUniv)) continue;
+      if (!underfoot) shadeByNeighbours(p, system);
+      if (p.ownSun) p.setPlanetshine(brightestNeighbour(p, system.planets, p.posUniv, p.sunDirWorld, _shine));
+    }
+  }
+}
+
 function ambience(dt = 1 / 60) {
   let inAtmo = 0, day = 1, skyStrength = 0;
   const prevUnderwaterPlanet = underwaterPlanetKey;
@@ -7325,7 +7461,8 @@ function ambience(dt = 1 / 60) {
       const delta = _v2.copy(view.positionUniv).sub(nav.pos);
       const flux = view.spec.luminositySolar / Math.max(1, delta.lengthSq());
       const directDay = smoothstep(-0.22, 0.28, _up.dot(delta.normalize()));
-      const visibility = eclipseFraction(nav.pos, view.positionUniv, view.spec.radiusRender, blockers);
+      const visibility = eclipseFraction(nav.pos, view.positionUniv,
+        seenStarRadius(view.spec, view.positionUniv.distanceTo(nav.pos)), blockers);
       view.eclipseVis = visibility;
       totalFlux += flux;
       clearLitFlux += flux * directDay;
@@ -7340,50 +7477,7 @@ function ambience(dt = 1 / 60) {
     // Planet-wide eclipse lighting is evaluated at each surface sample. The
     // camera scalar above remains useful for exposure, but must never darken
     // the whole globe or masquerade as a screen-space satellite decal.
-    const eclipseStar = universe.system.dominantStarFrom(p.posUniv);
-    const eclipseStarOffset = _v3.copy(eclipseStar.positionUniv).sub(p.posUniv);
-    const eclipseStarDistance = Math.max(1, eclipseStarOffset.length());
-    const eclipseStarDirection = eclipseStarOffset.multiplyScalar(1 / eclipseStarDistance);
-    const eclipseStarAngle = Math.asin(clamp(
-      eclipseStar.spec.radiusRender / eclipseStarDistance, 0, 0.999999));
-    let eclipseBody = null;
-    let eclipseScore = Infinity;
-    for (const body of universe.system.planets) {
-      if (body === p) continue;
-      const offset = _v2.copy(body.posUniv).sub(p.posUniv);
-      const along = offset.dot(eclipseStarDirection);
-      if (along <= body.R || along >= eclipseStarDistance) continue;
-      const perpendicular = _v.copy(offset)
-        .addScaledVector(eclipseStarDirection, -along).length();
-      const reach = p.R + body.R + along * eclipseStarAngle;
-      if (perpendicular > reach) continue;
-      const score = (perpendicular - body.R - along * eclipseStarAngle) / p.R;
-      if (score < eclipseScore) {
-        eclipseScore = score;
-        eclipseBody = {
-          centerLocal: p.worldOffsetToLocal(offset, _v4),
-          radius: body.R,
-          starAngularRadius: eclipseStarAngle,
-        };
-      }
-    }
-    if (DEV_SERVER && p.devEclipseFixture) {
-      const fixture = p.devEclipseFixture;
-      const tangent = _v.copy(eclipseStarDirection)
-        .cross(Math.abs(eclipseStarDirection.y) < 0.9
-          ? _v5.set(0, 1, 0) : _v5.set(1, 0, 0)).normalize();
-      const centerWorld = _v2.copy(eclipseStarDirection)
-        .multiplyScalar(fixture.distance)
-        .addScaledVector(tangent, fixture.offset || 0);
-      eclipseBody = {
-        centerLocal: p.worldOffsetToLocal(centerWorld, _v4),
-        radius: fixture.radius,
-        starAngularRadius: fixture.starAngularRadius ?? eclipseStarAngle,
-      };
-    }
-    p.setEclipseOccluder?.(eclipseBody);
-    p.setStellarOccluders?.(DEV_SERVER && p.devEclipseFixture ? [eclipseBody]
-      : selectStellarOccluders(p, universe.system.planets, universe.system.starViews));
+    shadeByNeighbours(p, universe.system);
     const sunElev = _up.dot(sunDir);
 
     const transitOffset = _v2.copy(nav.pos).sub(p.posUniv);
@@ -7503,6 +7597,8 @@ function ambience(dt = 1 / 60) {
       cameraAltitude: Math.max(0, cameraHeight),
     });
 
+    lightingFrame.deckCover = activeWeather?.coverage ?? 0;
+    lightingFrame.deckVeil = activeWeather?.highMask ?? 0;
     if (p.isGasGiant) p.environment.lightInterior(lightingFrame, p.air);
     orientSkyLight(hemi, lightingFrame);
     let underwaterEnv = null;
@@ -7552,6 +7648,8 @@ function ambience(dt = 1 / 60) {
       const spaceFill = (0.018 + (lightingFrame.inPlanetUmbra ? 0 : 0.012)) * clearSpace;
       hemi.intensity = spaceFill + atmoRoot * shadowMax * 0.72 + moonSkyFill;
       if (renderer.isWebGPURenderer) shapeDaylightFill(hemi, lightingFrame);
+      // where there is no haze, sunlit dust is all that lights a shaded side
+      if (p.bare) hemi.groundColor.multiplyScalar(lerp(2.6, 1, clamp(inAtmo, 0, 1)));
     } else {
       hemi.intensity = (0.055 + (1 - day) * 0.06) * clearSpace
         + Math.sqrt(Math.max(0, inAtmo)) * (0.018
@@ -7619,7 +7717,7 @@ function ambience(dt = 1 / 60) {
   // bright, and the galaxy band showed through it as a dotted streak.
   const skyDark = (1 - skyLit) * (1 - skyLit);
   const starsThrough = skyDark * skyDark;
-  universe.setStarDimming(clamp(skyVeil * (1 - starsThrough), 0, 1));
+  universe.setStarDimming(clamp(skyVeil * (1 - starsThrough), 0, 1), nearest);
   // a horizon sun seen through air dims and reddens — otherwise sunsets are
   // a white bloom explosion swallowing a third of the sky
   universe.setSunExtinction(nearest
@@ -7649,9 +7747,11 @@ function ambience(dt = 1 / 60) {
   if (nearest && shadowBlend > 0) {
     sunDirCam.copy(RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : nearest.sunDirWorld);
   }
+  lightWorlds(inAtmo, shadowSurfaceAlt);
   if (RENDER_LOOK_NEXT) {
+    // (the view keeps its seat while the pilot walks about outside)
     const radianceMode = state === 'shipwalk' || shipView.shipwalk ? 'interior'
-      : shipView.isCockpit() ? 'cockpit'
+      : shipView.isCockpit() && state !== 'walk' && state !== 'skydive' ? 'cockpit'
         : nearest ? 'planet' : 'space';
     const stellarField = nearest?.stellarLightField
       || universe.system.stellarLightFieldFrom(nav.pos);
@@ -7663,23 +7763,37 @@ function ambience(dt = 1 / 60) {
     });
     // The meter reads linear HDR before the display transform. Give it the
     // baseline only, never the adapted exposure from the previous frame.
-    const reference = sceneRadiance.exposure
-      * (renderer.isWebGPURenderer ? outdoorExposureGain(lightingFrame, radianceMode) : 1);
+    // (from the seat: for the world beyond the glass, not for the cabin)
+    const seated = radianceMode === 'cockpit' && Boolean(nearest) && !envUnderwater && Boolean(nodePipeline.windowExposure);
+    const outside = seated ? 'planet' : radianceMode;
+    const opened = Math.max(outdoorExposureGain(lightingFrame, outside), bareGroundGain(outside));
+    const reference = sceneRadiance.exposure * opened;
+    // Exposure opens for a dusk sky, not for the stars behind it.
+    universe.setStarDimming(clamp(1 - (1 - skyVeil * (1 - starsThrough)) / opened, 0, 1), nearest);
     const atmosphere = clamp(inAtmo * day, 0, 1);
-    const daylight = radianceMode === 'planet' && !envUnderwater
+    const openAir = outside === 'planet' && !envUnderwater
       ? clamp(environmentState.atmosphere * 1.6, 0, 1) * day : 0;
+    const daylight = seated ? 0 : openAir;
+    // Above the air the film is exposed for the lit side of the world below:
+    // dark seas, white cloud, few stars beside it.
+    const overWorld = outside === 'planet' && !envUnderwater ? sunlitWorldBelow() * (1 - clamp(environmentState.atmosphere * 1.6, 0, 1)) : 0;
+    const print = Math.max(overWorld, openAir * smoothstep(0.95, 0.995, lightingFrame.proximity) * (1 - 0.7 * lightingFrame.sunset));
     if (gradePass_?.uniforms.uDaylight) {
-      gradePass_.uniforms.uDaylight.value = daylight * smoothstep(0.95, 0.995, lightingFrame.proximity)
-        * (1 - 0.7 * lightingFrame.sunset);
+      gradePass_.uniforms.uDaylight.value = seated ? 0 : print;
+      gradePass_.uniforms.uOrbit.value = seated ? 0 : overWorld;
     }
-    renderer.toneMappingExposure = reference
-      * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference, daylight }) ?? 1);
+    const film = seated ? sceneRadiance.exposure : reference;
+    nodePipeline.windowExposure?.(dt, seated ? { reference, cabin: film, daylight: openAir, print, orbit: overWorld } : null);
+    renderer.toneMappingExposure = film
+      * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight }) ?? 1);
     const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
     surfaceWeapons.updateLighting(sceneRadiance, environmentState,
       nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
-      { keepProbeWarm });
+      { keepProbeWarm, opened, roof: state === 'walk' ? woodCharts.uniforms.uWoodStand.value.w : 0 });
     skydiveCtl.lightingFrame = lightingFrame;
-    atmospherePass.setLightingFrame?.(lightingFrame, {
+    // Moonlight and night sky of the ground underfoot, not of a world the
+    // pass draws for its size in the view.
+    atmospherePass.setLightingFrame?.(atmospherePass.activePlanet === nearest ? lightingFrame : null, {
       sunShadowPreTransmitted: shadowBlend > 0.02,
     });
     if (nodePipeline.gtaoPass) {
@@ -7709,6 +7823,30 @@ function ambience(dt = 1 / 60) {
   }
 }
 const shipSunDir = new THREE.Vector3();
+
+// How far a world, by its size in the view and its phase, sets the exposure:
+// of all in sight the one that does so most, or it would change at a stroke
+// where another becomes the nearest. Near the ground only that one counts.
+function sunlitWorldBelow() {
+  const aloft = smoothstep(0.1, 1, nearestAlt / nearest.R);
+  let most = 0;
+  for (const world of universe.system.planets) {
+    const share = world === nearest ? 1 : aloft;
+    const away = _v.copy(nav.pos).sub(world.posUniv), far = away.length();
+    const size = share * smoothstep(0.03, 0.2, world.R / far);
+    if (size > most) most = Math.max(most, size * smoothstep(-0.98, -0.6, away.dot(world.sunDirWorld) / far));
+  }
+  return most;
+}
+
+// Under a thin sky, or high over a small world, the eye goes by the ground: the
+// lower the sun over it, the wider it opens.
+function bareGroundGain(mode) {
+  if (!nearest?.bare || mode !== 'planet') return 1;
+  const sun = lightingFrame.sunDirectionWorld.dot(lightingFrame.worldUp);
+  const opened = clamp((0.72 / Math.max(0.05, sun)) ** 0.6, 1.12, 2.3) ** (1 - 0.6 * clamp(lightingFrame.atmosphere * 1.6, 0, 1));
+  return 1 + (opened - 1) * smoothstep(-0.12, 0.03, sun) * (1 - smoothstep(40000, 260000, nearestAlt));
+}
 
 let previousWaterSeconds = null;
 let footRippleTimer = 0;
@@ -7853,14 +7991,6 @@ function groundPointUnder(planet, local, out) {
   return out.copy(_up).multiplyScalar(planet.surfaceRadius(_up));
 }
 
-function woodlandCoverAt(planet, local) {
-  if (!planet?.woodlandCover) return 0;
-  const dir = _up.copy(local).normalize();
-  const h = planet.height(dir, planet.fullMaxFreq);
-  if (planet.hasLiquid && h < planet.seaLevel + 0.4) return 0;
-  return planet.woodlandCover(dir, planet.landT(h), planet.landMoisture(dir), planet.fullMaxFreq) || 0;
-}
-
 const downwashPoint = new THREE.Vector3();
 function updateSurfaceInteraction(dt) {
   surfaceInteraction.update(dt);
@@ -7891,6 +8021,36 @@ function updateSurfaceInteraction(dt) {
     surfacePressureTimer = 0.09;
     surfaceInteraction.inject(waterWakePoint, 8.5, 0.82, 0.72);
   }
+}
+
+// The hull against the trees, wherever it is and whatever flies it: all this
+// asks for is where the ship really is this frame.
+const hullLocal = new THREE.Vector3(), hullTurnLocal = new THREE.Quaternion(), eyeLocal = new THREE.Vector3();
+const treeDebris = new TreeDebris(scene), treesFelt = new TreesFelt(audio);
+function strikeTrees(dt) {
+  const { trees } = vegetationDisturbance, p = nearest;
+  const flying = p && !p.isGasGiant && p.type !== 'artificialHabitat' && ship.group.visible;
+  if (flying) {
+    p.worldPositionToLocal(_v.copy(nav.pos).add(ship.group.position), hullLocal);
+    hullTurnLocal.copy(p._invFrame).multiply(ship.group.quaternion).normalize();
+  }
+  const hit = trees.sweep(flying ? hullLocal : null, hullTurnLocal, paused ? 0 : dt, state === 'space');
+  // every stem takes a little of the ship's way, and a great one that holds throws it back
+  if (flying && state === 'space') {
+    if (hit.slow) nav.vel.multiplyScalar(1 - Math.min(0.04, hit.slow));
+    if (hit.held) {
+      nav.vel.add(_v.fromArray(hit.push).applyQuaternion(p.frameOrientation));
+      nav.pos.add(_v.fromArray(hit.shift).applyQuaternion(p.frameOrientation));
+    }
+  }
+  if (p) p.worldPositionToLocal(_v.copy(nav.pos).add(camera.position), eyeLocal);
+  const inside = shipView.isCockpit() && state !== 'walk';
+  if (p) treesFelt.update(paused ? 0 : dt, trees, eyeLocal, _v.setFromMatrixColumn(camera.matrixWorld, 0).applyQuaternion(p._invFrame), { inside, afoot: state === 'walk' });
+  if (flying && !inside && !ship.parkedPlanet) treesFelt.knock(ship.group);
+  treeDebris.update(paused ? 0 : dt, trees, vegetationDisturbance.downwash, p?.isGasGiant ? null : p, eyeLocal, (anchor, mesh) => {
+    p.localPositionToWorld(anchor, mesh.position).sub(nav.pos);
+    mesh.quaternion.copy(p.frameOrientation); mesh.updateMatrixWorld(true);
+  });
 }
 
 // ---- main loop --------------------------------------------------------------------
@@ -8176,6 +8336,7 @@ function updateFrame(rafTs) {
     ship.parkedPlanet.localPositionToWorld(ship.parkedLocal, ship.parkedPosUniv);
     ship.parkedQuat.copy(ship.parkedPlanet.frameOrientation).multiply(ship.parkedLocalQuat);
   }
+  if (landingAfter && !landingAfter(paused ? 0 : dt)) landingAfter = null;
   if (paused && state === 'walk' && walkCtl.planet && universe.planets().includes(walkCtl.planet)) {
     walkCtl.planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
     nav.quat.copy(walkCtl.planet.frameOrientation).multiply(walkCtl.quat);
@@ -8556,7 +8717,7 @@ function updateFrame(rafTs) {
     const riftFov = riftRoute && !riftRoute.arrived ? riftPortal.open.flash * 3.0 : 0;
     const fpLens = state === 'hangar' || shipView.shipwalk || shipView.isCockpit();
     let fovResponse = (pulseBurst || pulseEchoes.length) ? 30
-      : (state === 'landing' && shipView.landingFovBlend !== null) ? 18 : 6.2;
+      : (state === 'landing' && (shipView.landingFovBlend !== null || shipView.landingLens !== null)) ? 18 : 6.2;
     const fovSpeedLimit = DRIVE.boostLimit;
     const speedRatio = state === 'space'
       ? clamp(nav.vel.length() / Math.max(fovSpeedLimit, 1), 0, 1) : 0;
@@ -8710,6 +8871,7 @@ function updateFrame(rafTs) {
         for (const mesh of Object.values(scatter.meshes)) mesh.visible = false;
       }
     }
+    if (FARFLORA) feedTextures(renderer);
     if (FARFLORA) sceneBuildBudget.run('far', farFlora.streamBudgetMs, budget => {
       farFlora.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
         budget);
@@ -9087,6 +9249,13 @@ function updateFrame(rafTs) {
 
 
   const wasShipForeground = ship.foregroundOnly;
+  // Below zero: the main drive is shut down, not idling.
+  ship.scriptIdle = landingAfter || engineScript?.touched ? -1 : engineScript ? 0 : undefined;
+  ship.inWorld = Boolean(ship.landingPose) && !ship.hoverMode && (state === 'walk' || !shipView.isCockpit())
+    && (engineScript ? Boolean(engineScript.inWorld) : state !== 'landing' && state !== 'takeoff');
+  // Its own lights turn into those of the place before it is handed over to them.
+  ship.worldShare = engineScript?.worldShare ?? 0;
+  ship.cloudShade = 1 - 0.7 * smoothstep(0.3, 0.8, activeWeather?.coverage ?? 0);
   // Compute ship-local lateral/vertical velocity slip for natural IFCS chase camera inertia.
   let slipX = 0, slipY = 0;
   if (state === 'space' && flightSpd > 1e-3) {
@@ -9105,7 +9274,7 @@ function updateFrame(rafTs) {
     state==='hangar'?'boarding':state,
     flightSpd,
     warpIntensity,
-    Math.max(boostVisual, pulseVisual * 1.3, state === 'takeoff' ? takeoffEngineBoost : 0),
+    Math.max(boostVisual, pulseVisual * 1.3, state === 'takeoff' ? takeoffEngineBoost : engineScript ? 0.6 * engineScript.drive : 0),
     {
       field: spaceCtl.fieldLoad,
       heat: spaceCtl.heat,
@@ -9173,6 +9342,7 @@ function updateFrame(rafTs) {
       }
     }
   }
+  strikeTrees(dt);
   // Place the ship lights and their shadow camera from this frame's final
   // hull, including any scripted landing or flight formation offsets.
   if (RENDER_LOOK_NEXT) {
@@ -9205,6 +9375,7 @@ function updateFrame(rafTs) {
     throttle: spaceCtl.throttleInput,
     strafe: spaceCtl.strafeCommand,
   });
+  treesFelt.shake(camera, shipView.isCockpit());
   ui.setCrosshair((state === 'walk' || state === 'space') && !shipView.chaseLookActive());
   // Atmospheric buffeting is coherent, not per-frame random noise. Applied
   // additively after chase camera so it never overwrites orbit/elastic offsets.
@@ -9416,6 +9587,7 @@ function updateFrame(rafTs) {
     boosting: boostVisual > 0.12,
     field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat,
     warp: Math.max(warpIntensity, pulseVisual * 0.68),
+    jets: engineScript && { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() },
     rift: riftRoute ? riftPortal.openness * (riftRoute.arrived ? 0.35 : 1) : 0,
     water: waterContact,
     underwater: envUnderwater,
@@ -9710,16 +9882,24 @@ function updateFrame(rafTs) {
   // foreground layer. Walking parks the ship back in world space, but the gun
   // still owns this pass; tying it only to ship.foregroundOnly hid all four
   // weapon models after landing.
-  foregroundPass.enabled = ship.foregroundOnly || surfaceWeapons.rig.visible || !!skydiveCtl.rig?.root.visible;
+  // The dust of a landing goes there too, in front of the clouds.
+  const washInFront = landingWash.active && state !== 'space' && (state === 'walk' || !shipView.isCockpit());
+  // Its shadow is on the ground all the same, from low flight on: it must not pop up when a landing starts.
+  scene.userData.shadowLayers = ship.foregroundOnly && (state === 'walk' || !shipView.isCockpit())
+    && (ship.landingPose ? !ship.hoverMode : state === 'space' && nearestAlt < 160) ? ship.group.layers : null;
+  foregroundPass.enabled = ship.foregroundOnly || washInFront || surfaceWeapons.rig.visible || !!skydiveCtl.rig?.root.visible;
   // During scripted surface manoeuvres (recall fly-in, landing, liftoff, hover
   // departure) keep the ship on ForegroundPass AFTER LiteCloudPass so clouds
   // never paste over the moving hull, while retaining the opaque scene depth
   // buffer so mountains, ridges and trees still properly occlude the ship.
-  const keepSceneDepthForShip = (Boolean(ship.landingPose) || state==='hangar')
+  // Flying through a wood is the same: what stands before the hull or falls over it hides it.
+  const keepSceneDepthForShip = (Boolean(ship.landingPose) || state==='hangar' || (state === 'space' && vegetationDisturbance.trees.near.length > 0))
     && !nodePipeline.portalComposite.enabled
     && !nodePipeline.warp.enabled
     && (state === 'walk' || state === 'skydive' || !shipView.isCockpit());
-  foregroundPass.clearDepth = !keepSceneDepthForShip;
+  const keepSceneDepth = keepSceneDepthForShip || washInFront && !nodePipeline.portalComposite.enabled && !nodePipeline.warp.enabled;
+  foregroundPass.clearDepth = !keepSceneDepth;
+  updateLandingWash(paused ? 0 : dt, keepSceneDepth && foregroundPass.enabled);
   if (RENDER_LOOK_NEXT) {
     // The cabin is fully occluded by the hull in a settled chase view. Keeping
     // its independent light layer alive there paid for every cabin material
@@ -10331,6 +10511,7 @@ window.NMS = {
         grain: gradePass_.uniforms.uGrain.value,
       } : null,
       cabinBake,
+      meter: nodePipeline.post?.glare?.debugState?.() ?? null,
       ...sceneRadiance.debugState(),
     };
   },

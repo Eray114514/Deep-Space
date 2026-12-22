@@ -4,7 +4,8 @@
 // real GPU, so the swiftshader flags are mandatory for WebGL to work at all.
 
 import { chromium } from 'playwright';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 
 // Default SwiftShader args. Mirrors tools/screenshot.js and is shared by every
 // browser test. `--enable-unsafe-swiftshader` + `--use-angle=swiftshader-webgl`
@@ -87,7 +88,7 @@ export async function launchWebGPUHardwareBrowser(opts = {}) {
   const executablePath = resolveSystemChromePath();
   if (!executablePath) return null;
   const { args: extraArgs = [], adapterLuid = process.env.WEBGPU_ADAPTER_LUID, ...rest } = opts;
-  return chromium.launch({
+  const options = {
     executablePath,
     args: [
       '--no-sandbox', '--enable-webgpu', '--ignore-gpu-blocklist',
@@ -96,5 +97,42 @@ export async function launchWebGPUHardwareBrowser(opts = {}) {
       ...extraArgs,
     ],
     ...rest,
-  });
+  };
+  if (process.env.WEBGPU_PROFILE_DIR) {
+    try { return await launchKept(process.env.WEBGPU_PROFILE_DIR, options); } catch (error) {
+      console.error('kept profile unavailable:', String(error).split('\n')[0].slice(0, 160));
+    }
+  }
+  return chromium.launch(options);
+}
+
+// WEBGPU_PROFILE_DIR names a profile to keep between runs, for the compiled
+// pipelines in it: a cold start spends most of its time compiling them. What a
+// page may have stored there is thrown away, so every run still starts afresh.
+// One browser at a time can use a profile.
+async function launchKept(dir, options) {
+  for (const stored of ['Local Storage', 'Session Storage', 'IndexedDB', 'Service Worker', 'File System', 'WebStorage']) {
+    rmSync(join(dir, 'Default', stored), { recursive: true, force: true });
+  }
+  mkdirSync(dir, { recursive: true });
+  const context = await chromium.launchPersistentContext(dir, options);
+  // Pages with settings of their own need a context of their own, which only an ordinary browser gives.
+  let other = null;
+  const ordinary = () => other ??= chromium.launch(options);
+  return {
+    async newPage(settings = {}) {
+      const { viewport, ...more } = settings;
+      if (Object.keys(more).length) return (await ordinary()).newPage(settings);
+      const page = await context.newPage();
+      await page.setViewportSize(viewport ?? { width: 1280, height: 720 });
+      return page;
+    },
+    async newContext(settings) { return (await ordinary()).newContext(settings); },
+    async newBrowserCDPSession() { return (context.browser() ?? await ordinary()).newBrowserCDPSession(); },
+    contexts: () => [context],
+    version: () => context.browser()?.version() ?? 'kept profile',
+    isConnected: () => true,
+    on: (event, listener) => context.on(event === 'disconnected' ? 'close' : event, listener),
+    async close() { await Promise.all([context.close(), other?.then((browser) => browser.close())]); },
+  };
 }

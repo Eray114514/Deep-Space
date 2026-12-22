@@ -300,7 +300,10 @@ fn cascadeSample(layer: u32, position: vec4f, slope: f32, px: vec3f, py: vec3f) 
     }
     // no steeper than the slope the old bias allowed for, three texels of depth per texel
     let steepest = 3.0 * params.y * params.z * lights.cascadeResolution;
-    plane *= min(1.0, steepest / max(length(plane), 1e-12));
+    let fall = length(plane);
+    plane *= min(1.0, steepest / max(fall, 1e-12));
+    // where the light all but slides along a face, what that leaves out would stripe it
+    bias += clamp(fall - steepest, 0.0, 5.0 * steepest) * texel * 1.2;
     // a tap's four texels sit up to half a texel from it
     bias += (abs(plane.x) + abs(plane.y)) * texel * 0.75;
   } else {

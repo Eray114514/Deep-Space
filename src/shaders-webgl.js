@@ -1,6 +1,7 @@
 import { terrainDetailDomains, terrainDetailGLSL, bindTerrainDetailFrame } from './terrain-detail-frame.js';
 import { installSurfaceAtmosphere, prepareSurfaceAtmosphere } from './surface-atmosphere.js';
-import { weatherAtlasGLSL } from './cloud/weather-atlas.js';
+import { cloudDeckLightShader, cloudDeckLightUniforms, deckCloudShader } from './cloud-deck-light.js';
+import { COVERAGE_RAMP, weatherAtlasGLSL } from './cloud/weather-atlas.js';
 import { hasSurfaceCloudMedium } from './cloud/surface-clouds.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { regolithShader, terrainFieldShader } from './regolith-shader.js';
@@ -1011,7 +1012,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
         {
           // valley mist: haze pools in the low country and thickens with
           // distance — the depth cue that sells scale from altitude
-          float mist = uMistK
+          float mist = (1.0 - uOwnSun) * uMistK
             * smoothstep(uMistH, 0.0, vSurfaceHeight - uT0)
             * (1.0 - exp(-vFogDepth * 3.2e-4));
           gl_FragColor.rgb = mix(gl_FragColor.rgb, uMistColor, clamp(mist, 0.0, 0.6));
@@ -1677,7 +1678,7 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
         float waterCloud(vec3 localDirection) {
           vec3 cd = uCloudMat * normalize(localDirection);
           float cloudCover = weatherAtlasSample(uCloudTex, cd).r;
-          if (uCloudSynoptic > 0.5) cloudCover = synopticCoverage(cloudCover, 0.12);
+          if (uCloudSynoptic > 0.5) cloudCover = synopticCoverage(cloudCover, ${COVERAGE_RAMP});
           return cloudCover * uCloudK;
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -1994,7 +1995,8 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
             float lift = gWaterCrest * (0.18 + gWaterFacetLight * 0.82);
             vec3 tint = mix(uWaterSssColor, uShallowC, 0.24 + gWaterShallow * 0.34);
             totalEmissiveRadiance += tint * uWaterSssStrength * sunTrans * openFace
-              * (lift * (0.052 + backlight * 0.23) + gWaterShallow * 0.025) * waterDay;
+              * (lift * (1.0 - smoothstep(0.25, 1.6, max(length(dFdx(vViewPosition)), length(dFdy(vViewPosition)))))
+                * (0.02 + backlight * 0.23) + gWaterShallow * 0.025) * waterDay;
             totalEmissiveRadiance += vec3(0.38, 0.46, 0.52)
               * gWaterFoam * (0.01 + 0.11 * waterDay);
             // Aerated wake water remains bright even when it interrupts a dark
@@ -2057,7 +2059,9 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
     shader.uniforms.uSurfaceView = { value: 0 };
     // sun direction in the deck's own (rotating) frame, for self-shadowing
     shader.uniforms.uCSun = { value: new THREE.Vector3(0, 1, 0) };
+    Object.assign(shader.uniforms, cloudDeckLightUniforms());
     material.userData.shader = shader;
+    material.userData.light?.(shader.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D uCloudNoise;
@@ -2073,7 +2077,9 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
         uniform float uCloudRelief;
         varying vec3 vCDir;
         varying float vDeckSun;
+        varying vec3 vDeckLight, vDeckSeen, vDeckVeil;
         uniform vec3 uCSun;
+        ${cloudDeckLightShader(false)}
         float cloudVertexFbm(vec3 d) {
           float f = texture2D(uCloudNoise, d.xy * 0.55 + uCOff.xy).g * 0.5;
           f += texture2D(uCloudNoise, d.yz * 1.15 + uCOff.yz).r * 0.25;
@@ -2089,7 +2095,7 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
         float cloudVertexAmount(vec3 d) {
           if (uWeatherReady > 0.5) {
             float amount = weatherAtlasSample(uWeatherSystem, d).r;
-            return uLocalLayer > 0.5 ? synopticCoverage(amount, uLayerHigh > 0.5 ? 0.14 : 0.12) : amount;
+            return uLocalLayer > 0.5 ? synopticCoverage(amount, ${COVERAGE_RAMP}) : amount;
           }
           float fine = cloudVertexFbm(d);
           float base = smoothstep(uCov0, uCov1, fine);
@@ -2098,12 +2104,6 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
         }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vCDir = normalize(position);
-        // A remote moon uses this unlit fallback even on its night side.
-        // Fade in spherical illumination by distance in radii, independent of FSR.
-        float remote = smoothstep(4.0, 15.0, length(modelViewMatrix[3].xyz) /
-          length(mat3(modelViewMatrix) * position));
-        float mu = dot(vCDir, uCSun);
-        vDeckSun = mix(1.0, 0.008 + 0.68 * sqrt(max(mu, 0.0)) * smoothstep(0.0, 0.16, mu), remote);
         float vertexCloud = cloudVertexAmount(vCDir);
         float altitudeShift = uCloudRelief * pow(vertexCloud, 1.15);
         if (uLocalLayer > 0.5) {
@@ -2114,7 +2114,12 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
             : max(250.0, surface + 350.0 + layer.a * 3850.0 + 1100.0);
           altitudeShift += targetAltitude - uDeckBaseAltitude;
         }
-        transformed += vCDir * altitudeShift;`);
+        transformed += vCDir * altitudeShift;
+        DeckLight lit = deckLight(transformed);
+        vDeckSun = dot(vCDir, uCSun);
+        vDeckLight = lit.light;
+        vDeckSeen = lit.seen;
+        vDeckVeil = lit.veil;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D uCloudNoise;
@@ -2130,6 +2135,9 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
         uniform vec3 uCSun;
         varying vec3 vCDir;
         varying float vDeckSun;
+        varying vec3 vDeckLight, vDeckSeen, vDeckVeil;
+        uniform vec4 uAirShape;
+        ${deckCloudShader(false)}
         float cloudFbm(vec3 d) {
           float s = mix(1.0, 5.4, uSurfaceView);
           float f = texture2D(uCloudNoise, d.xy * (0.55 * s) + uCOff.xy).g * 0.5;
@@ -2147,7 +2155,7 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
         float cloudAmount(vec3 d) {
           if (uWeatherReady > 0.5) {
             float amount = weatherAtlasSample(uWeatherSystem, d).r;
-            return uLocalLayer > 0.5 ? synopticCoverage(amount, uLayerHigh > 0.5 ? 0.14 : 0.12) : amount;
+            return uLocalLayer > 0.5 ? deckShare(amount) : amount;
           }
           float fine = cloudFbm(d);
           float base = smoothstep(
@@ -2160,20 +2168,26 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
       .replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
         {
           vec3 nd = normalize(vCDir);
-          float a = cloudAmount(nd);
+          float a = cloudAmount(nd), rise = 0.0;
+          if (uWeatherReady > 0.5) {
+            float fine = deckResolved(nd);
+            vec3 sunward = normalize(nd + uCSun * (3.0e4 / uAirShape.x));
+            vec4 here = deckGrain(nd), ahead = deckGrain(sunward);
+            float cover = cloudAmount(normalize(nd + here.xyz * fine));
+            float body = here.w + cover - 1.0;
+            a = mix(cover, deckCover(body, cover), fine);
+            rise = (ahead.w + cloudAmount(normalize(sunward + ahead.xyz * fine)) - 1.0 - body) * fine;
+          } else {
+            rise = (cloudAmount(normalize(nd + uCSun * 0.05)) - a) * 2.0;
+          }
           // Dense orbital cores must read as kilometres of suspended water,
           // not translucent paint on the planet. A sub-linear response keeps
           // broad opaque bodies while retaining soft procedural edges.
           diffuseColor.a *= pow(a, mix(0.95, 0.72, uSurfaceView)) * uCamProx;
-          // volumetric look from one extra tap: density INCREASING toward
-          // the sun means we're in a cloud's shadowed core; decreasing
-          // means a sunlit edge. Thick cores also darken (their own bulk).
-          float aSun = cloudAmount(normalize(nd + uCSun * 0.05));
-          float self = clamp(1.0 - (aSun - a) * 1.9, 0.42, 1.18);
-          diffuseColor.rgb *= self * (1.0 - a * 0.3) * vDeckSun;
+          diffuseColor.rgb = diffuseColor.rgb * vDeckLight * deckRelief(rise, vDeckSun) * vDeckSeen + vDeckVeil;
         }`);
   };
-  material.customProgramCacheKey = () => `cloud-field-v6-local:${localLayer ? (localLayer.high ? 'high' : 'low') : 'legacy'}`;
+  material.customProgramCacheKey = () => `cloud-field-v8-local:${localLayer ? (localLayer.high ? 'high' : 'low') : 'legacy'}`;
   webgpuPort('cloud-field')?.(material);
   return material;
 }

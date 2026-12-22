@@ -46,7 +46,7 @@ function system(id, visible = true) {
     planets: [body, other], compactObjects: [], bodyById: new Map([[body.bodyId, body], [other.bodyId, other]]),
     artificialSites: [{ parentBody: null, group: orphan }, { parentBody: body, group: attached }],
     _specs: [spec], frames: new Map([[body.bodyId, { position: body.posUniv }]]), built: true,
-    updateCelestial() {}, body, other, orphan, attached, child,
+    updateCelestial() {}, landReady: () => true, body, other, orphan, attached, child,
   };
 }
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
-import { eclipseFraction } from './astronomy.js';
+import { eclipseFraction, seenStarRadius } from './astronomy.js';
 import { clamp, smoothstep } from './noise.js';
 import { buildStarflowGeometry } from './starflow.js';
 import { HOME_SYSTEM_ID } from './galaxy-layout.js';
@@ -129,10 +129,11 @@ export function skyTransmission(camera, origin, system) {
   occluders.length = count;
   for (const view of system.starViews) {
     delta.copy(view.positionUniv).sub(eye);
-    const angle = Math.asin(Math.min(1, view.spec.radiusRender / Math.max(1, delta.length())));
+    const radius = seenStarRadius(view.spec, delta.length());
+    const angle = Math.asin(Math.min(1, radius / Math.max(1, delta.length())));
     const weight = inLens(delta.normalize(), angle, Math.atan(tx), Math.atan(ty));
     if (!weight) continue;
-    const visibility = eclipseFraction(eye, view.positionUniv, view.spec.radiusRender, occluders);
+    const visibility = eclipseFraction(eye, view.positionUniv, radius, occluders);
     glare += 55 * smoothstep(.0004, .005, angle) * weight * visibility;
   }
   return 1 / (1 + glare);
