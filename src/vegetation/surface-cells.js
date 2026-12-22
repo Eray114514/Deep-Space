@@ -5,7 +5,7 @@ export { direction, mixBits };
 import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
 import { TreePrefetch } from './tree-prefetch.js';
-import { SCRUB_CELL, SCRUB_LANES, growsScrub } from './scrub-country.js';
+import { SCRUB_CELL, SCRUB_LANES, growsScrub, scrubDeep, scrubSize } from './scrub-country.js';
 import { entryFor, GROVE_GROWTH, GROVE_SPREAD, treeAge, treeKind, treeSorts, treeStage } from './tree-lanes.js';
 import { KINDS } from './tree-country.js';
 import { treeForm } from './tree-form.js';
@@ -613,10 +613,10 @@ export class SurfaceCells {
           root.setComponent(k,Math.fround(Math.fround(Math.fround(d[a]+Math.fround(d[a+4]*s))
             +Math.fround(d[a+8]*t))+Math.fround(d[a+12]*Math.fround(s*t))));
         }
-        const up=new THREE.Vector3().fromArray(d,base+16);
+        const up=new THREE.Vector3().fromArray(d,base+16); let offset=0;
         if (c<(this.contact?.[0]||0)) {
           const eye=soilPoint.copy(this.camera).sub(this.origin);
-          const offset=groundOffset(this,c,lane,s,t,root.distanceTo(eye));
+          offset=groundOffset(this,c,lane,s,t,root.distanceTo(eye));
           if (kind!==0 && offset<DROWNED/2) continue;
           root.addScaledVector(up,offset);
         }
@@ -624,7 +624,7 @@ export class SurfaceCells {
         const variation=sample(3);
         const sort=kind===1 ? treeKind(d,base,this.cells[c].seed,lane,stride,grove,seed) : 0;
         const form=kind===1 ? treeForm(sort,grove ? d[base+19] : 0,sample) : null;
-        const scale=form ? form.width : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
+        const scale=form ? form.width : kind===2 ? scrubSize(variation,scrubDeep(offset)) : 0.78+0.14*variation;
         // no grass stands in running water
         if (kind===0 && (d[base+11]*(1-s)+d[base+15]*s)*(1-t)+(d[base+19]*(1-s)+d[base+23]*s)*t<0) continue;
         const sward=kind===0 ? swardScale(d,base,s,t,sample(10)) : null;

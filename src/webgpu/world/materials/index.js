@@ -93,6 +93,8 @@ registerWebGPUPort('weapon-lens', portWeaponLens);
 registerWebGPUPort('weapon-heat', portWeaponHeat);
 import { portFarFlora } from './farflora-wgsl.js';
 registerWebGPUPort('farflora', portFarFlora, { bindingScope: 'pass' });
+import { portPlantShade } from './plant-shade-wgsl.js';
+registerWebGPUPort('plant-shade', portPlantShade, { bindingScope: 'pass' });
 import { portUnderwaterShaft, portUnderwaterSnow, portUnderwaterSpray } from './underwater-wgsl.js';
 registerWebGPUPort('underwater-shaft', portUnderwaterShaft);
 registerWebGPUPort('underwater-snow', portUnderwaterSnow);

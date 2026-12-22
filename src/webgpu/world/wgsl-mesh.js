@@ -81,7 +81,8 @@
 //   state       { depthTest, depthWrite, cullMode: 'none' | 'front' | 'back',
 //                 depthBias, depthBiasSlopeScale (native reversed-depth units),
 //                 blend: 'none' | 'alpha' | 'additive' | 'premultiplied' | GPUBlendState,
-//                 topology: 'triangle-list' | 'line-list' | 'point-list' }
+//                 topology: 'triangle-list' | 'line-list' | 'point-list',
+//                 decal: true for what only shades the surface behind it }
 //   firstDrawRequired  synchronously finish a cold pipeline if the geometry
 //               must remain visible during streaming (terrain and water).
 //   pendingCode  cheap colour shader with the same bindings and vertex ABI
@@ -922,7 +923,7 @@ export class WgslWorldRenderer {
       // replacing the physical surface behind their billboard.
       const keepReceiver = lighting && st.depthWrite === false && blend?.color.dstFactor === 'one'
         && (blend.color.operation ?? 'add') === 'add';
-      const receiverWrites = keepReceiver ? 0 : GPUColorWrite.ALL;
+      const receiverWrites = keepReceiver || st.decal ? 0 : GPUColorWrite.ALL;
       const halfLayout = halfRes ? (state.halfLayout ??= this.device.createPipelineLayout({
         bindGroupLayouts: [this.frameLayout, this.objectLayout, state.materialLayout,
           (this.halfRes ??= new HalfResTransparent(this.device, (c, l) => this.shaderModule(c, l))).depthBindLayout],
@@ -1292,7 +1293,9 @@ export class WgslWorldRenderer {
 
   #bindGeometry(pass, layout, mesh, instanced, group, entry, rigid) {
     const geometry = mesh.geometry;
-    const plants = mesh.userData.vegetationKind && this.vegetation?.meshes.get(mesh);
+    // (the shade of the plants is drawn from the list of those plants)
+    const listed = mesh.userData.shadeOf ?? mesh;
+    const plants = mesh.userData.vegetationKind && this.vegetation?.meshes.get(listed);
     for (const update of layout.updates) update();
     for (let slot = 0; slot < layout.sources.length; slot++) {
       let source = layout.sources[slot];
@@ -1340,7 +1343,7 @@ export class WgslWorldRenderer {
         index = wide;
       }
       pass.setIndexBuffer(this.gpuBuffer(index, GPUBufferUsage.INDEX), index.array instanceof Uint32Array ? 'uint32' : 'uint16');
-      if (this.vegetation && mesh.userData.vegetationKind) this.vegetation.draw(pass, mesh, start, end - start, instances);
+      if (this.vegetation && mesh.userData.vegetationKind) this.vegetation.draw(pass, listed, start, end - start, instances);
       else pass.drawIndexed(end - start, instances, start);
     } else {
       if (this.vegetation && mesh.userData.vegetationKind) this.vegetation.draw(pass, mesh, start, end - start, instances);
@@ -1404,8 +1407,8 @@ export class WgslWorldRenderer {
       if (this.rigid && !lists.rigid && clusterSources.has(object.geometry)) lists.rigid = true;
       if (this.vegetation && object.userData.vegetationKind) {
         if (!object.count) return;
-        this.vegetation.register(object);
-      }
+        if (!object.userData.shadeOf) this.vegetation.register(object);
+      } else if (object.userData.shadeOf) return;
       if ((object.castShadow || object.userData.cascadeCasterMin !== undefined) && object.isMesh) lists.shadowCandidates.push(object);
       if (object.isPoints && object.material?.userData?.wgslWorld?.pointSprites) this.maxPointSize ??= maxPointSize();
       collectColorDraws(lists, object, _frustum, this.stats);
@@ -1850,7 +1853,7 @@ export class WgslWorldRenderer {
         instanced, layout, depthTexture.sampleCount, clipDepth, DOUBLE_DRAW[1], frontFace) : null;
       const objectGroup = streamMask
         ? this.streams.objectGroup(objects, mesh, entry, camera, temporal.frame, streamMask,
-          plants && this.vegetation.meshes.get(mesh)?.prior)
+          (plants || mesh.userData.shadeOf) && this.vegetation.meshes.get(mesh.userData.shadeOf ?? mesh)?.prior)
         : objects.group;
       if (desc.chunkBundles && mesh.userData.lodMorph !== undefined && !group && !instanced && !mesh.isPoints
           && !geometry.isInstancedBufferGeometry && !state.deformationLayout && (!split || second)

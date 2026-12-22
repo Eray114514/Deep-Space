@@ -72,7 +72,7 @@ const FIELD_TIERS = TIERS.map((tier) => ({
 const DISTANT_TIER = { name: 'distant', geometry: 'horizon', lo: 1, hi: Infinity, cap: 1, shadow: false };
 // And the scrub past the reach of the shrubs that are planted near the eye
 // (webgpu/world/distant-scrub.js; those are the scatter's).
-const SCRUB_TIER = { ...DISTANT_TIER, name: 'scrub' };
+const SCRUB_TIER = { ...DISTANT_TIER, name: 'scrub', scrub: true };
 const BAND_JITTER = 0.15;
 const BAND_LO_FRAC = 0.76;     // wide 24% crossfade band eliminates abrupt morph perception
 const SHADOW_MID_FRAC = 0.88;  // single deterministic non-overlapping shadow handoff
@@ -565,11 +565,26 @@ export class FarFlora {
         }
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         planet.group.add(im);
+        if (picture && this.cascadeShadows) this.layShade(im, tier === SCRUB_TIER);
         if (this.field && tier.name === 'near' && species.geometries.plate) this.addPlate(species, speciesList.indexOf(species), foliage, uniforms, depthTier);
         return im;
       }),
     }));
     this.meshes = this.tiers.flatMap((entry) => entry.meshes);
+  }
+
+  // What the pictured plants take from the ground beside them, past the reach of the
+  // shadow maps (webgpu/world/materials/plant-shade-wgsl.js): drawn along with them,
+  // from the same list of those that are shown.
+  layShade(cards, scrub) {
+    const port = webgpuPort('plant-shade');
+    if (!port) return;
+    const shade = new THREE.InstancedMesh(cards.geometry, port(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), cards.material, scrub), 1);
+    shade.name = 'shade of ' + cards.name;
+    shade.renderOrder = -20;
+    shade.frustumCulled = shade.castShadow = shade.receiveShadow = false;
+    Object.assign(shade.userData, { vegetationKind: 'shade', shadeOf: cards });
+    cards.add(shade);
   }
 
   // The roots of trees that were blown over: a mesh beside the tree's own, told
@@ -596,6 +611,7 @@ export class FarFlora {
     this.distant = this.scrub = this.scrubs = null;
     if (this.planet && this.meshes) {
       for (const im of [...this.meshes, ...this.plates.values()]) {
+        for (const shade of im.children) { shade.material.dispose(); shade.dispose(); }
         this.planet.group.remove(im);
         im.material.dispose();
         im.customDepthMaterial?.dispose();

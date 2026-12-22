@@ -221,6 +221,39 @@ fn meadowRelief(chart: vec2f, view: vec3f, sun: vec3f, depth: f32, footprint: f3
 }
 
 fn terrainDetailPosition() -> vec3f { return U.uTerrainViewToLocal * -vViewPosition; }
+//#land
+// Open country past the planted blades: stands of one sort of grass, each as
+// tall as that grows, with a border (standAt in ground-cover-wgsl.js). Where two
+// meet, the taller one shows its side and hides or shades the foot of the other.
+// p: the place as seen from the eye; n: the ground's normal; c: how dry, wet and
+// high the country is; tall: metres that the first sort stands here.
+fn swardSeen(p: vec3f, n: vec3f, c: vec3f, tall: f32, dx: vec3f, dy: vec3f) -> vec3f {
+  let stand = standAt(meadowCoords(p, U.uCoverPhase, U.uMeadowTurns), c); let mean = swardMean(c).rgb;
+  let own = SWARD_TONE[stand.sort] / mean; let next = SWARD_TONE[stand.other] / mean;
+  let flat_ = stand.way - n * dot(stand.way, n); let level = max(length(flat_), 0.2);
+  let way = flat_ / level; let edge = stand.edge / level;                // metres along the ground
+  let wide = max(abs(dot(dx, way)) + abs(dot(dy, way)), 0.12);           // of it in one pixel
+  let up = (SWARD_RISE[stand.sort] - SWARD_RISE[stand.other]) * tall; let h = abs(up);
+  // metres a ray to the eye, and one to the sun, runs toward the border for each it climbs
+  let eye = -normalize(p); let sun = U.uCanopySun; let light = max(dot(n, sun), 0.0);
+  let see = -dot(eye, way) / max(dot(eye, n), 0.06); let shine = -dot(sun, way) / max(light, 0.10);
+  let apart = (1.0 - smoothstep(0.7 * h, 3.5 * h, 0.35 * wide)) * smoothstep(0.02, 0.10, h);
+  var seen = own;
+  if (up > 0.0) {
+    // among the taller: past its border the eye meets the side of it
+    let reach = max(see * h, 1e-3); let side = (1.0 - smoothstep(-0.5 * wide, 0.5 * wide, edge - reach)) * step(0.0, see) * apart;
+    let climb = saturate(edge / reach);
+    seen *= mix(1.0, mix(0.44 + 0.34 * climb, 0.84 + 0.42 * climb, smoothstep(-0.25, 0.75, shine * light)), side);
+  } else {
+    // among the lower: hidden behind the taller, or in its shade
+    let hid = (1.0 - smoothstep(-0.5 * wide, 0.5 * wide, edge - see * h)) * step(0.0, see) * apart;
+    let shade = (1.0 - smoothstep(-0.5 * wide, 0.5 * wide, edge - shine * h)) * step(0.0, shine) * smoothstep(0.02, 0.2, light);
+    seen = mix(own * (1.0 - (0.50 * shade + 0.16 * exp(-edge / (0.6 * h + 0.05))) * apart), next, hid);
+  }
+  return seen;
+}
+//#old
+//#end
 // Bend the repeated 26 m relief with a slower, independently phased
 // field. Mip 4 filters out sub-5 m wrinkles so the warp stays smooth.
 // Each axis uses both others, including on an axis-aligned plain.
@@ -906,6 +939,17 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       landDry = clamp(cover.dry * 0.8 + cover.heath * 0.35, 0.0, 1.0) * (1.0 - landRain);
       landHigh = smoothstep(0.62, 0.86, cover.high);
       gMeadow = open * smoothstep(0.05, 0.5, cover.green) * (1.0 - 0.7 * cover.heath) * (1.0 - cover.strand);
+      let grassy = U.uEarthLike * open * (1.0 - cover.strand) * (1.0 - cover.bar) * (1.0 - cover.snow) * (1.0 - smoothstep(0.15, 0.6, vExtra.w)) * (1.0 - landRain)
+        * smoothstep(-0.70, -0.40, ground.moist) * (1.0 - smoothstep(3.0, 11.0, pixelMetres));
+      if (grassy > 0.01) {
+        // whose country it is, as the planted cells have it (countryAt in cell-sampling.js)
+        let sway = terrainField(vLocalPos * 0.013 + 3.7) - 0.5; let damp = ground.moist - 0.1 * ground.crease; let high_ = smoothstep(0.50, 0.80, cover.high);
+        let c = clamp(vec3f(max(1.0 - smoothstep(-0.30, 0.24, damp + 0.4 * sway), 0.5 * smoothstep(0.16, 0.46, climb) * (1.0 - high_)),
+          (1.0 - high_) * smoothstep(0.62, 0.98, damp + 0.7 * sway) * (1.0 - smoothstep(0.05, 0.20, climb)), high_), vec3f(0.0), vec3f(1.0));
+        // (close by the blades themselves have the heights)
+        let depth = clamp(vExtra.z, 0.0, 1.0); let tall = 0.46 * select(1.0 + 2.9 * (depth - 0.5), 0.42 + 1.16 * depth, depth < 0.5) * smoothstep(60.0, 180.0, viewDist);
+        base *= mix(vec3f(1.0), swardSeen(terrainDetailPosition(), rise, c, tall, -(U.uTerrainViewToLocal * dpdx(vViewPosition)), -(U.uTerrainViewToLocal * dpdy(vViewPosition))), grassy);
+      }
 //#old
       let t = pow(clamp((hgt - U.uT0) / U.uTSpan, 0.0, 1.0), U.uTCurve);
       base = U.uLandC[0];

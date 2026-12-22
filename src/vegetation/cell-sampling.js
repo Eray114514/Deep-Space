@@ -4,7 +4,7 @@ import * as THREE from '../../vendor/three.core.js';
 import { direction, mixBits } from './cell-grid.js';
 import { riverBank } from './river-bank.js';
 import { blowdown } from './woodland-pattern.js';
-import { SCRUB_DENSITY, SCRUB_MOST, growsScrub, scrubChance } from './scrub-country.js';
+import { SCRUB_DENSITY, SCRUB_MOST, growsScrub, scrubChance, scrubDry, scrubFoot } from './scrub-country.js';
 import { coldAt, treeCountry, wetAt } from './tree-country.js';
 
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
@@ -135,7 +135,7 @@ function scrubRoots(p,cell,stride,density) {
     if (h<p.seaLevel+1) continue;
     const moist=p.solvedMoisture(soilDirection,freq,climate??=p.broadMoisture(soilDirection,freq));
     const cover=p.woodlandCover(soilDirection,p.landT(h),moist,freq);
-    if (roll<k*scrubChance(p,soilDirection,p.groundAt(soilDirection,freq),moist,cover,cell.steep)) contact[lane]=p.R+h-r;
+    if (roll<k*scrubChance(p,soilDirection,p.groundAt(soilDirection,freq),moist,cover,cell.steep)) contact[lane]=scrubFoot(p.R+h-r,scrubChance.deep);
   }
   return contact;
 }
@@ -164,7 +164,7 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
     // nothing here grows out of water: its root goes under the bed
     const bank=planet.landform ? planet.groundAt(soilDirection).river : 9, beach=planet.hasLiquid ? h-planet.seaLevel : 9;
     if (!wood) h-=4*(1-ramp(-0.2,0.7,bank)*ramp(0,0.5,beach));
-    contact[lane]=wood && (bank<1.4 || beach<0.9) ? DROWNED : planet.R+h-r-(wood ? 0.25 : 0);
+    contact[lane]=wood ? bank<1.4 || beach<0.9 ? DROWNED : planet.R+h-r-0.25 : shrub ? scrubFoot(planet.R+h-r,0.2) : planet.R+h-r;
   }
   return contact;
 }
@@ -239,6 +239,9 @@ function describeScrub(p,cell,field) {
   dx.toArray(data,4); dy.toArray(data,8);
   corners[3].sub(origin).sub(dx).sub(dy).toArray(data,12);
   data[11]=1; centre.toArray(data,16);
+  // no colour of the ground's, but how dry it is there
+  const mid=p.height(centre,p.fullMaxFreq);
+  data[20]=-1; data[21]=scrubDry(p.solvedMoisture(centre,p.fullMaxFreq),mid/p.snowLineAt(Math.abs(centre.y)),mid-p.seaLevel);
   return {origin,data,seed,steep};
 }
 

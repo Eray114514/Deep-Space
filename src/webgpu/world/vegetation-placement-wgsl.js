@@ -10,6 +10,7 @@
 // others from its own by u.stage (width then height, half grown then young).
 import { TREE_LANES_WGSL } from '../../vegetation/tree-lanes.js';
 import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
+import { SCRUB_DEEP_WGSL, SCRUB_SIZE_WGSL, SCRUB_TONE_WGSL } from '../../vegetation/scrub-country.js';
 import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_SPREAD, TREE_CONTACT_FULL, TREE_CONTACT_END } from '../../vegetation/surface-cells.js';
 import { TREE_FORM_WGSL } from '../../vegetation/tree-form.js';
 import { DROWNED } from '../../vegetation/cell-sampling.js';
@@ -68,22 +69,6 @@ fn groundOffset(cell:u32,lane:u32,s:f32,t:f32,d:f32,tree:bool,shrub:bool,lanes:u
   let offset=mix(mix(soil[j],soil[j+1u],f.x),mix(soil[j+7u],soil[j+8u],f.x),f.y);
   return offset*(1.0-smoothstep(${GRASS_FIT_FULL}.0,${GRASS_FIT_END}.0,d));
 }
-// Which sorts of grass share a cell (SWARDS in procgen/meadow.js), as upper
-// bounds on one roll: by how dry, how wet and how high its country is.
-const SORTS=${SWARDS.length}u;
-const SWARD_TONE=array<vec3f,SORTS>(${SWARDS.map((s)=>`vec3f(${s.tone.join(',')})`).join(',')});
-const SWARD_RISE=array<f32,SORTS>(${SWARDS.map((s)=>s.rise.toFixed(3)).join(',')});
-fn swardBounds(c:vec3f)->array<f32,SORTS> {
-  let heather=0.50*c.z*c.z; let moor=heather+0.42*c.z;
-  let sedge=moor+(1.0-moor)*0.70*c.y; let bunch=sedge+(1.0-sedge)*0.74*c.x*(1.0-c.y);
-  let fescue=bunch+(1.0-bunch)*(0.26+0.30*c.x);
-  return array<f32,SORTS>(1.0,fescue,bunch,sedge,moor,heather);
-}
-fn swardMean(c:vec3f)->vec4f {
-  let bounds=swardBounds(c); var sum=vec4f(0.0); var below=0.0;
-  for (var k=SORTS;k>1u;k--) { let share=bounds[k-1u]-below; sum+=share*vec4f(SWARD_TONE[k-1u],SWARD_RISE[k-1u]); below=bounds[k-1u]; }
-  return sum+(1.0-below)*vec4f(SWARD_TONE[0],SWARD_RISE[0]);
-}
 fn mixBits(input:u32)->u32 {
   var x=(input^(input>>16u))*0x7feb352du;
   x=(x^(x>>15u))*0x846ca68bu;
@@ -93,7 +78,7 @@ fn randomLane(seed:u32,lane:u32)->f32 {
   return f32(mixBits(seed+lane*0x9e3779b9u)>>8u)/16777216.0;
 }
 ${TREE_LANES_WGSL}
-${TREE_FORM_WGSL}
+${SCRUB_SIZE_WGSL}${SCRUB_DEEP_WGSL}${SCRUB_TONE_WGSL}${TREE_FORM_WGSL}
 ${STAND_TONE_WGSL}
 fn excluded(root:vec3f,padding:f32)->bool {
   for (var k=0u;k<u32(u.viewport.w);k++) {
@@ -128,16 +113,6 @@ export const generatePlant = /* wgsl */`
     if (((bits>>bit)&1u)==0u) { density=cell.tint.x; crowd=0.0; grove=false; }
   }
   if (randomLane(seed,0u)>=density*u.range.z) { return; }
-  if (u.config.y==0u && u.config.w>=16u) {
-    // One mesh to each sort of grass. Most plants are of the sort that holds
-    // the pace of ground about them, so each sort stands in clumps.
-    let ground=((lane%stride)>>2u)+((lane/stride)>>2u)*16u;
-    let near=f32(mixBits(bitcast<u32>(cell.corner.w)^((ground+1u)*0x7f4a7c15u))>>8u)/16777216.0;
-    let roll=select(randomLane(seed,20u),near,randomLane(seed,21u)<0.72);
-    let bounds=swardBounds(country); var sort=0u;
-    for (var k=1u;k<SORTS;k++) { if (roll<bounds[k]) { sort=k; } }
-    if (sort!=u.config.w-16u) { return; }
-  }
   if (tree) {
     let own=bitcast<u32>(cell.corner.w);
     species=treeKind(vec3u(cell.tint.yzw),own,lane,stride,grove,seed);
@@ -148,6 +123,15 @@ export const generatePlant = /* wgsl */`
   let s=(f32(lane%stride)+randomLane(seed,1u))/f32(stride);
   let t=(f32(lane/stride)+randomLane(seed,2u))/f32(stride);
   let plane=cell.corner.xyz+cell.dx.xyz*s+cell.dy.xyz*t+cell.twist.xyz*(s*t);
+  // One mesh to each sort of grass, and a broad patch far off is of one sort too.
+  // A plant is of the sort that holds the ground a pace from it, and one in
+  // twelve has strayed further: that is how two stands run into each other.
+  var sort=0u;
+  if (!tree && !shrub && (u.config.w>=16u || (u.stage.y>0.0 && dot(country,vec3f(1.0))>0.0))) {
+    let far_=select(0.8,7.0,randomLane(seed,21u)<0.083); let off=(vec3f(randomLane(seed,20u),randomLane(seed,24u),randomLane(seed,25u))-0.5)*far_;
+    sort=standAt(meadowCoords(plane+off,u.coverPhase,u.lod.w),country).sort;
+    if (u.config.w>=16u && sort!=u.config.w-16u) { return; }
+  }
   let settle=groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree,shrub,lanes);
   // (in the water, or where no shrub grows: DROWNED in cell-sampling.js)
   if ((tree || shrub) && settle<${(DROWNED/2).toFixed(1)}) { return; }
@@ -168,7 +152,7 @@ export const generatePlant = /* wgsl */`
     width=form.x*select(1.0,select(u.stage.x,u.stage.y,stage==2u),stage>0u);
     height=form.y*select(1.0,select(u.stage.z,u.stage.w,stage==2u),stage>0u);
   } else if (shrub) {
-    width=mix(0.45,1.15,variation); height=width;
+    width=scrubSize(variation,scrubDeep(settle)); height=width;
   } else {
     // Cropped turf, an ordinary meadow, or a prairie to the waist: the depth
     // runs smoothly across cells, and every plant differs a little from it.
@@ -181,8 +165,7 @@ export const generatePlant = /* wgsl */`
     let depth=clamp(bank+(randomLane(seed,10u)-0.5)*0.16,0.0,1.0);
     let tall=max(depth-0.5,0.0);
     height*=select(1.0+2.9*tall,0.42+1.16*depth,depth<0.5);
-    // a broad patch far off stands for all the sorts that share its cell
-    if (u.stage.y>0.0) { height*=swardMean(country).w; }
+    if (u.stage.y>0.0) { height*=SWARD_RISE[sort]; }   // (a near one has its height in its mesh)
     // Cropped turf spreads sideways into the gaps between crowns.
     width*=select(1.0+0.7*tall,1.24-0.48*depth,depth<0.5);
     sward=depth;
@@ -237,20 +220,26 @@ export const plantTransform = /* wgsl */`
     // (leafTone in farflora-wgsl.js): coverPhase the middle of the field, scars the heights
     let place=u.coverPhase.xyz+root;
     attr*=standTone(place,smoothstep(u.scars[0].y,u.scars[0].z,length(place)-u.scars[0].x),u.coverPhase.w)*treeTone(variation,u.coverPhase.w);
+    if (cell.tint.x<0.0) { attr*=scrubTone(cell.tint.y,variation); }
   }
   if (!tree && !shrub) {
     let wide=u.stage.y>0.0;
     meadowUV=meadowCoords(root,u.coverPhase,u.lod.w);
-    let stand=meadowStand(meadowUV,select(0.0,1.3,wide));
+    // The ground wears the same patches, each as fine as it can show from here (the
+    // terrain's meadowStand): a tuft that kept the finer ones would be a dot on it.
+    let above=max(-dot(root-u.eye.xyz,up),1.5);
+    let stand=meadowStand(meadowUV,max(select(0.0,1.3,wide),0.0009*distanceToEye*distanceToEye/above));
     wave=meadowWave(meadowUV,u.scars[2].x);
     // Keep roots fixed while nearby stems lean together. Body-local
     // directions and a shared phase keep the silhouette through LOD swaps.
     stem=normalize(up+cross(up,vec3f(0.31,0.91,0.27))*stand.w);
     // Broad patches average the colour of many crowns. Leave individual
     // blade variation in the mesh, but suppress patch-sized dark dots.
-    let average=select(tone,mix(tone,vec3f(1.10,1.12,1.22),0.78),wide);
+    // (what has dried out is one straw, with no blue of the living in it)
+    let average=mix(tone,mix(vec3f(1.10,1.12,1.22),vec3f(1.04,1.01,0.86),country.x),select(0.74*smoothstep(30.0,95.0,distanceToEye),0.84,wide));
     attr=cell.tint.rgb*average*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded);
-    if (wide) { attr*=swardMean(country).rgb; }
+    // (the tint is the ground's, which is painted as all its sorts together)
+    attr*=select(vec3f(1.0),SWARD_TONE[sort],wide)/swardMean(country).rgb;
     attr*=mix(vec3f(1.0),stand.rgb,0.32+0.68*smoothstep(3.0,14.0,distanceToEye));
     attr*=1.0+0.105*wave*clamp(u.lod.x-1.0,0.0,1.0);
     // Sample once per accepted tuft, not once per blade vertex. The crown

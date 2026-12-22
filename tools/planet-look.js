@@ -61,6 +61,18 @@ await page.addInitScript(() => {
   for (const type of [GPUBuffer, GPUTexture]) { const { destroy } = type.prototype; type.prototype.destroy = function () { held.delete(this.inventory); return destroy.call(this); }; }
   window.onTheCard = () => { const sums = new Map(); let all = 0; for (const [size, what] of held.values()) { const s = sums.get(what) ?? [0, 0]; s[0] += size; s[1]++; sums.set(what, s); all += size; } return { all, count: held.size, list: [...sums].map(([k, v]) => [k, ...v]).sort((a, b) => b[1] - a[1]).slice(0, 70) }; };
 });
+if (process.argv.includes('--uploads')) await page.addInitScript(() => {
+  // What is sent to the card, second by second: by queue writes, by buffers mapped when made, by pictures; and what is made and let go.
+  const rows = window.uploads = [], start = performance.now(), row = () => { const i = Math.floor((performance.now() - start) / 1000); return rows[i] ??= { write: 0, mapped: 0, picture: 0, made: 0, gone: 0, pipelines: 0, frame: 0 }; };
+  let frame = 0; const sent = (kind, n) => { const r = row(); r[kind] += n; frame += n; r.frame = Math.max(r.frame, frame); }, tick = () => { frame = 0; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+  const wrap = (type, name, before) => { const f = type.prototype[name]; type.prototype[name] = function (...a) { before.call(this, ...a); return f.apply(this, a); }; };
+  wrap(GPUQueue, 'writeBuffer', (b, o, data, from = 0, size) => sent('write', size != null ? size * (data.BYTES_PER_ELEMENT ?? 1) : data.byteLength - from * (data.BYTES_PER_ELEMENT ?? 1)));
+  wrap(GPUQueue, 'writeTexture', (t, data, l, size) => { const [w, h = 1, n = 1] = Symbol.iterator in size ? [...size] : [size.width, size.height, size.depthOrArrayLayers]; sent('write', (l.bytesPerRow ?? data.byteLength) * h * n); });
+  wrap(GPUQueue, 'copyExternalImageToTexture', (from, to, size) => { const [w, h = 1] = Symbol.iterator in size ? [...size] : [size.width, size.height]; sent('picture', 4 * w * h); });
+  wrap(GPUDevice, 'createBuffer', (d) => { if (d.mappedAtCreation) sent('mapped', d.size); });
+  for (const name of ['createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) wrap(GPUDevice, name, () => { row().pipelines++; });
+  window.uploadTable = () => rows.map((r, i) => r && [i, ...['write', 'mapped', 'picture', 'frame'].map((k) => (r[k] / 1048576).toFixed(1)), r.pipelines].join(' ')).filter(Boolean).join('\n');
+});
 if (gpu) await page.addInitScript(() => {
   // Times every pass of some frames on the GPU: the quickest of them, for others may be at work on it too.
   const request = GPUAdapter.prototype.requestDevice;
@@ -299,7 +311,7 @@ for (const set of sets) {
 if (arg('live', '')) {
   const dir = String(arg('live')); await mkdir(dir, { recursive: true });
   // modules whose shader text may be taken again: they import one another fresh
-  const fresh = /\/(materials\/[\w-]+|ground-pages-wgsl|standard-wgsl|landform-wgsl|palette|understorey-light|stand-tone|woodland-view|own-air-shader|surface-atmosphere-wgsl)\.js$/;
+  const fresh = /\/(materials\/[\w-]+|ground-pages-wgsl|ground-cover-wgsl|standard-wgsl|landform-wgsl|palette|understorey-light|stand-tone|woodland-view|own-air-shader|surface-atmosphere-wgsl)\.js$/;
   await page.route((u) => u.searchParams.has('live'), async (route) => {
     const url = new URL(route.request().url()), n = url.searchParams.get('live'); url.search = '';
     const res = await route.fetch({ url: url.href }), at = url.pathname;
@@ -353,10 +365,29 @@ if (arg('live', '')) {
       }
       if (job.routes) { await installRoute(page); for (const [name, route] of Object.entries(job.routes)) { await flyRoute(page, name, typeof route === 'string' ? await page.evaluate(route) : route, to); } }
       if (job.memory) await holdings();
+      if (job.dump) await ledger(to);
       if (cdp) { report((await cdp.send('Profiler.stop')).profile, Number(job.profile) || 30); await cdp.detach(); }
     } catch (e) { console.log('FAILED', String(e.stack || e).slice(0, 700)); }
     for (const e of errors.splice(0)) console.log('shader or page error', e);
     console.log('=== done', n); n++; idle = Date.now();
+  }
+}
+// What each of the browser's processes has put its memory to, by its own books.
+async function ledger(to) {
+  const cdp = await page.context().newCDPSession(page), events = [];
+  cdp.on('Tracing.dataCollected', ({ value }) => { for (const e of value) events.push(e); });
+  await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['disabled-by-default-memory-infra', '__metadata'], excludedCategories: ['*'], memoryDumpConfig: { triggers: [] } } });
+  console.log('dump', JSON.stringify(await cdp.send('Tracing.requestMemoryDump', { levelOfDetail: 'detailed' })));
+  const over = new Promise((ok) => cdp.once('Tracing.tracingComplete', ok)); await cdp.send('Tracing.end'); await over; await cdp.detach();
+  await writeFile(`${to}/memory.json`, JSON.stringify(events));
+  const names = new Map(events.filter((e) => e.name === 'process_name').map((e) => [e.pid, e.args.name])), mb = (n) => (n / 1048576).toFixed(0).padStart(6);
+  for (const pid of new Set(events.filter((e) => e.ph === 'v').map((e) => e.pid))) {
+    const sizes = new Map(); let totals = {};
+    for (const e of events) if (e.ph === 'v' && e.pid === pid) { const d = e.args.dumps ?? {}; Object.assign(totals, d.process_totals ?? {});
+      for (const [name, { attrs }] of Object.entries(d.allocators ?? {})) for (const key of ['effective_size', 'size']) { const v = attrs?.[key]; if (v) { sizes.set(name, parseInt(v.value, 16)); break; } } }
+    console.log(`-- ${names.get(pid) ?? pid}: ${Object.entries(totals).map(([k, v]) => k + (/^[0-9a-f]+$/.test(v) ? mb(parseInt(v, 16)) : ' ' + v)).join(', ')}`);
+    const shown = [...sizes].filter(([name, n]) => n > 12e6 && name.split('/').length <= 4 && !/0x[0-9a-f]{6,}$/.test(name)).sort((a, b) => b[1] - a[1]).slice(0, 34);
+    for (const [name, n] of shown) console.log('  ', mb(n), name);
   }
 }
 // Every array buffer and picture that is alive in the page, by owner, in megabytes.
@@ -368,10 +399,14 @@ async function holdings() {
     const { result } = await cdp.send('Runtime.evaluate', { expression }); return (await cdp.send('Runtime.queryObjects', { prototypeObjectId: result.objectId })).objects.objectId;
   };
   await cdp.send('HeapProfiler.enable'); await cdp.send('HeapProfiler.collectGarbage'); const use = await cdp.send('Runtime.getHeapUsage');
-  const [buffers, attributes, textures, bitmaps] = [await of('ArrayBuffer.prototype'), await of('NMS._THREE.BufferAttribute.prototype'), await of('NMS._THREE.Texture.prototype'), await of('ImageBitmap.prototype')];
+  const [buffers, attributes, textures, bitmaps] = [await of('Object.getPrototypeOf(Uint8Array.prototype)'), await of('NMS._THREE.BufferAttribute.prototype'), await of('NMS._THREE.Texture.prototype'), await of('ImageBitmap.prototype')];
   const { result, exceptionDetails } = await cdp.send('Runtime.callFunctionOn', { objectId: buffers, returnByValue: true, arguments: [attributes, textures, bitmaps].map((objectId) => ({ objectId })), functionDeclaration: `function (attributes, textures, bitmaps) {
-    const owner = new Map(), sums = new Map(), add = (k, n) => { const v = sums.get(k) ?? [0, 0]; v[0] += n; v[1]++; sums.set(k, v); };
+    const owner = new Map(), sums = new Map(), held = new Set(Array.from(this).filter((v) => ArrayBuffer.isView(v)).map((v) => v.buffer)), add = (k, n) => { const v = sums.get(k) ?? [0, 0]; v[0] += n; v[1]++; sums.set(k, v); };
     for (const t of textures) if (t.source) for (const m of [t.image, ...(t.mipmaps ?? []), ...(Array.isArray(t.image) ? t.image : [])]) if (m?.data?.buffer) owner.set(m.data.buffer, 'texture ' + (t.name || t.constructor.name + ' ' + m.width + 'x' + m.height + (m.depth > 1 ? 'x' + m.depth : '')));
+    const drawn = new Map(), scenes = [NMS._internals.scene]; for (const v of Object.values(NMS._internals)) if (v?.isObject3D && v !== scenes[0]) scenes.push(v);
+    for (const scene of scenes) scene.traverse((o) => { const g = o.geometry; if (!g?.attributes) return; let top = o; while (top.parent && top.parent !== scene) top = top.parent;
+      const name = (top.name || top.type) + ' / ' + (o.name || o.type).slice(0, 40); for (const a of [...Object.values(g.attributes), g.index]) { const b = (a?.data?.array ?? a?.array)?.buffer; if (b && !drawn.has(b)) drawn.set(b, name); } });
+    for (const [b, name] of drawn) if (!owner.has(b)) owner.set(b, 'mesh ' + name.replace(/\d{3,}|[0-9a-f]{8,}/g, '#'));
     for (const a of attributes) if (a.array?.buffer && !owner.has(a.array.buffer)) owner.set(a.array.buffer, 'attribute ' + (a.name || a.constructor.name + ' of ' + a.itemSize));
     const seen = new Set(), walk = (o, path, depth) => {
       if (!o || typeof o !== 'object' || seen.has(o) || depth > 7) return; seen.add(o);
@@ -381,9 +416,9 @@ async function holdings() {
       for (const k of Object.keys(o)) { let v; try { v = o[k]; } catch { continue; } walk(v, path + '.' + k, depth + 1); }
     };
     for (const p of LOOK.planets()) walk(p, 'planet', 0); walk(NMS._ff, 'trees', 0); walk(NMS._pipeline, 'pipeline', 0); walk(NMS._internals, 'game', 0);
-    let all = 0; for (const b of this) { all += b.byteLength; add(owner.get(b) ?? (b.byteLength > 4e6 ? 'unknown of ' + (b.byteLength / 1048576).toFixed(1) + ' MB' : 'unknown, small'), b.byteLength); }
+    let all = 0; for (const b of held) { all += b.byteLength; add(owner.get(b) ?? (b.byteLength > 4e6 ? 'unknown of ' + (b.byteLength / 1048576).toFixed(1) + ' MB' : 'unknown, small'), b.byteLength); }
     let pictures = 0; for (const b of bitmaps) pictures += b.width * b.height * 4;
-    return { all, pictures, count: [this.length, bitmaps.length], list: [...sums].map(([k, v]) => [k, ...v]).sort((a, b) => b[1] - a[1]).slice(0, 45) };
+    return { all, pictures, count: [held.size, bitmaps.length], list: [...sums].map(([k, v]) => [k, ...v]).sort((a, b) => b[1] - a[1]).slice(0, 45) };
   }` }), mb = (n) => (n / 1048576).toFixed(0);
   if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
   console.log(`memory: heap ${mb(use.usedSize)} MB of ${mb(use.totalSize)}, outside it ${mb(use.backingStorageSize ?? 0)}; ${result.value.count[0]} buffers ${mb(result.value.all)} MB, ${result.value.count[1]} bitmaps ${mb(result.value.pictures)} MB`);
