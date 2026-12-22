@@ -19,6 +19,7 @@ import { keys } from './controls.js';
 import { gamePrefs } from './game-prefs.js';
 import { movementIntent, stepDistance, PACE } from './locomotion.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './halcyon/ship/ships/halcyon.js';
+import { aroundParked, comeDown, liftOverGround, swingAround, turnTo } from './landing-camera.js';
 
 // Ship-local height the ramp of a floating hull lowers to (the gear plane).
 const FLOAT_RAMP_FLOOR_Y = -2.26;
@@ -320,6 +321,11 @@ export class ShipView {
     this.parkedCamFrom = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
     this.parkedOrbitYaw = 0;
     this.parkedOrbitPitch = 0;
+    /* share of the usual distance, and the place it rests at where the one
+       astern is among leaves: (from) => { yaw, pitch, reach } or null */
+    this.parkedReach = 1;
+    this.parkedHome = null;
+    this.pickParkedView = null;
 
     /* sit / stand camera move: seatT reaches 1 when it is over */
     this.seatT = 1;
@@ -368,6 +374,14 @@ export class ShipView {
     /* scripted landing / hover-entry camera handoff overrides */
     this.landingFovBlend = null;
     this.suppressCockpitSway = false;
+    /* lens of the camera watching from outside, degrees off the base field of
+       view, and its walk back to the chase position (landing-camera.js) */
+    this.landingLens = null;
+    this.returnLens = null;
+    this.returnSpan = 3.4;
+    this.returnDown = false;
+    this.returnHeld = false;       // the player has turned the view on its way back
+    this.turnedBy = 0;
 
     /* cargo ramp */
     this.rampT = 0;
@@ -419,8 +433,7 @@ export class ShipView {
         } else if (this.freeLookActive()) {
           this.applyFreeLookDelta(e.movementX, e.movementY);
         } else if (this.parkedSeated && this.viewMode === 'chase') {
-          this.parkedOrbitYaw = clamp(this.parkedOrbitYaw - e.movementX * 0.0024, -2.8, 2.8);
-          this.parkedOrbitPitch = clamp(this.parkedOrbitPitch + e.movementY * 0.0020, -0.24, 0.62);
+          this.turnParkedView(e.movementX, e.movementY);
         }
         return;
       }
@@ -681,12 +694,54 @@ export class ShipView {
     // the rear bulkhead before reaching the pilot's eye.
     this.viewBlend = 1;
     this.parkedCamBlend = 1;
+    this.returnLens = null;
+    this.returnHeld = false;
     this.viewMode = this.viewMode === 'cockpit' ? 'chase' : 'cockpit';
     this.clearFreeLook({ resetAngles: true, resetZoom: true });
-    if (this.viewMode !== 'cockpit' && (this.parkedSeated || scriptedHull)) {
-      this.parkedOrbitYaw = 0;
-      this.parkedOrbitPitch = 0;
+    if (this.viewMode !== 'cockpit' && (this.parkedSeated || scriptedHull)) this.restParkedView();
+  }
+
+  /** The parked hull from outside, before anybody turns the view: from astern, in a wood from where it can be seen. */
+  restParkedView(from = null) {
+    const home = this.parkedHome = this.pickParkedView?.(from) ?? null;
+    this.parkedOrbitYaw = home?.yaw ?? 0;
+    this.parkedOrbitPitch = home?.pitch ?? 0;
+    this.parkedReach = home?.reach ?? 1;
+    return home;
+  }
+
+  /** The player turns that view. One still on its way there stops where it is: from now on it is theirs. */
+  turnParkedView(dx, dy) {
+    if (this.returnLens !== null && !this.returnHeld && (this.turnedBy += Math.abs(dx) + Math.abs(dy)) > 24) {
+      this.returnLens = this.fovOffset();
+      const { yaw, pitch, zoom } = turnTo(this.captureShipLocalCamera(this.parkedCamFrom.p, this.parkedCamFrom.q).p);
+      this.parkedOrbitYaw = yaw;
+      this.parkedOrbitPitch = pitch;
+      this.parkedReach = zoom / this._chaseZoom;
+      this.returnHeld = true;
+      this.returnDown = false;
+      this.returnSpan = 0.6;
+      this.parkedCamBlend = 0;
     }
+    const was = this.parkedOrbitPitch, way = (this.parkedHome?.pitch ?? 0) - was;
+    this.parkedOrbitYaw = clamp(this.parkedOrbitYaw - dx * 0.0024, -2.8, 2.8);
+    this.parkedOrbitPitch = clamp(was + dy * 0.0020, Math.min(-0.24, was), Math.max(1.2, was));
+    // Turned back towards the resting height it comes back to that distance too.
+    const share = (this.parkedOrbitPitch - was) / way;
+    if (share > 0) this.parkedReach += ((this.parkedHome?.reach ?? 1) - this.parkedReach) * Math.min(1, share);
+  }
+
+  /** After a landing watched from outside: from there round to the chase position. */
+  returnFromObserver() {
+    const { p } = this.captureShipLocalCamera(this.parkedCamFrom.p, this.parkedCamFrom.q);
+    const home = this.restParkedView(p);
+    this.returnLens = this.landingLens ?? -10;
+    this.returnHeld = false;
+    this.turnedBy = 0;
+    // Down through the trees is a long way.
+    this.returnDown = Boolean(home) && home.pitch < 0 && p.y > 20;
+    this.returnSpan = this.returnDown ? 5.0 : 3.4;
+    this.parkedCamBlend = 0;
   }
 
   /** Cinematics like star-map fly-to own the camera: back to chase. */
@@ -895,22 +950,17 @@ export class ShipView {
   parkedChasePose(planet = null) {
     const yaw = this.parkedOrbitYaw;
     const pitch = this.parkedOrbitPitch;
-    const zoom = this._chaseZoom;
-    const pivotY = 1.2, pivotZ = -1.5;
-    let localP, localQ;
-    if (Math.abs(yaw) < 1e-4 && Math.abs(pitch) < 1e-4) {
-      localP = new THREE.Vector3(0, CHASE_MOUNT_Y, CHASE_MOUNT_Z).multiplyScalar(zoom);
-      localQ = new THREE.Quaternion();
-    } else {
-      const dist = 36.0 * zoom;
-      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
-      localP = new THREE.Vector3(
-        Math.sin(yaw) * cosP * dist,
-        pivotY + 5.8 * zoom + sinP * dist * 0.72,
-        pivotZ + Math.cos(yaw) * cosP * dist,
-      );
-      _m.lookAt(localP, _v2.set(0, pivotY, pivotZ - 4.0), _v.set(0, 1, 0));
-      localQ = new THREE.Quaternion().setFromRotationMatrix(_m);
+    // Low among the stems it must not be wound in as far as the tail.
+    const zoom = Math.max(this._chaseZoom * this.parkedReach, this.parkedHome ? Math.min(0.78, this.parkedReach) : 0);
+    const localP = new THREE.Vector3(0, CHASE_MOUNT_Y, CHASE_MOUNT_Z).multiplyScalar(zoom);
+    const localQ = new THREE.Quaternion();
+    // The chase position at rest is not on the circle it is turned along: over to that without a jump.
+    const turned = this.parkedHome || this.returnHeld ? 1 : smoothstep(Math.hypot(yaw, pitch), 0, 0.35);
+    if (turned > 0) {
+      aroundParked(yaw, pitch, zoom, _v3);
+      _m.lookAt(_v3, _v2.set(0, 1.2, -5.5), _v.set(0, 1, 0));
+      localQ.slerp(_q2.setFromRotationMatrix(_m), turned);
+      localP.lerp(_v3, turned);
     }
     if (planet && this.ship.parkedPosUniv) {
       _v2.copy(localP).applyQuaternion(this.ship.parkedQuat).add(this.ship.parkedPosUniv);
@@ -926,13 +976,15 @@ export class ShipView {
   /** Solve current ship-local camera pose during parked/takeoff view blends. */
   evalParkedCameraLocal(planet = null, outP = new THREE.Vector3(), outQ = new THREE.Quaternion()) {
     const target = this.viewMode === 'cockpit' ? this.seatedPose() : this.parkedChasePose(planet);
-    if (this.landingFovBlend !== null) {
-      return THREE.MathUtils.lerp(CHASE_FOV, COCKPIT_FOV, clamp(this.landingFovBlend, 0, 1));
-    }
     if (this.parkedCamBlend < 1) {
       const e = smootherstep01(this.parkedCamBlend);
-      outP.lerpVectors(this.parkedCamFrom.p, target.p, e);
-      outQ.slerpQuaternions(this.parkedCamFrom.q, target.q, e);
+      if (this.returnLens !== null) {
+        (this.returnDown ? comeDown : swingAround)(this.parkedCamFrom, target, e, outP, outQ);
+        if (planet) liftOverGround(planet, this.ship, outP, 2.0);
+      } else {
+        outP.lerpVectors(this.parkedCamFrom.p, target.p, e);
+        outQ.slerpQuaternions(this.parkedCamFrom.q, target.q, e);
+      }
     } else {
       outP.copy(target.p);
       outQ.copy(target.q);
@@ -1114,7 +1166,8 @@ export class ShipView {
     this.ship.rampT = swing;
 
     if (this.parkedCamBlend < 1) {
-      this.parkedCamBlend = Math.min(1, this.parkedCamBlend + dt / 0.70);
+      this.parkedCamBlend = Math.min(1, this.parkedCamBlend + dt / (this.returnLens === null ? 0.70 : this.returnSpan));
+      if (this.parkedCamBlend >= 1) this.returnLens = null;
     }
 
     if (!this.shipwalk) {
@@ -1521,8 +1574,10 @@ export class ShipView {
     if (this.landingFovBlend !== null) {
       return THREE.MathUtils.lerp(CHASE_FOV, COCKPIT_FOV, clamp(this.landingFovBlend, 0, 1));
     }
+    if (this.landingLens !== null) return this.landingLens;
     if (this.parkedCamBlend < 1) {
       const e = smootherstep01(this.parkedCamBlend);
+      if (this.returnLens !== null) return THREE.MathUtils.lerp(this.returnLens, CHASE_FOV, e);
       return this.viewMode === 'cockpit'
         ? THREE.MathUtils.lerp(CHASE_FOV, COCKPIT_FOV, e)
         : THREE.MathUtils.lerp(COCKPIT_FOV, CHASE_FOV, e);
