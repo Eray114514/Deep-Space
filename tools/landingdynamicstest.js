@@ -2,7 +2,7 @@
 // it sets the ship down, what the legs do, and that nothing jumps.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createLandingSequence, createRecallFlyInSequence, createTakeoffSequence, evaluateTripodPad, findRecallSite } from '../src/ship-landing.js';
+import { createHoverEntrySequence, createLandingSequence, createRecallFlyInSequence, createTakeoffSequence, evaluateTripodPad, findRecallSite } from '../src/ship-landing.js';
 import { aroundParked, chooseObserver, comeDown, hiddenShare, takes, turnTo, viewOfParked } from '../src/landing-camera.js';
 import { hullDistance } from '../src/vegetation/ship-hull-shape.js';
 
@@ -94,6 +94,20 @@ for (const [name, rise] of [['across', (x, z) => 0.21 * x], ['nose uphill', (x, 
   let least = Infinity, stood = 0;
   for (let t = 0; t <= seq.duration; t += DT) { seq.step(t / seq.duration); const c = clearance(planet, ship.landingPose); if (!t) stood = c; least = Math.min(least, c); }
   assert.ok(least > Math.min(0.1, stood - 0.06), `take-off ${name}: the hull stays off the ground (${least.toFixed(2)} m, parked ${stood.toFixed(2)} m)`);
+}
+
+// Nowhere to land: it stops in the air instead, and tells the engines what to
+// do all the way. The ship keeps a NaN for good, and goes black with it.
+for (const view of ['chase', 'cockpit']) {
+  const planet = world(() => 0), ship = parkedShip(), nav = { pos: new V(0, R + 100, 40), quat: new Q(), vel: new V(0, 0, -30) };
+  ship.group.position.set(0, -12.4, -40);
+  const seq = createHoverEntrySequence({ planet, ship, nav, camera: { position: new V(), quaternion: new Q() }, horizonQuat,
+    shipView: { isCockpit: () => view === 'cockpit', resetLookSway() {}, captureShipLocalCamera: () => ({ p: new V(0, 12, 38), q: new Q() }) } });
+  for (let t = 0; t <= seq.duration; t += DT) {
+    const { lift, drive, height } = seq.step(t / seq.duration);
+    assert.ok([lift, drive, height, ...nav.pos.toArray(), ...ship.landingPose.p.toArray()].every(Number.isFinite), `every order is a number (${lift}, ${drive}, ${height})`);
+  }
+  assert.ok(ship.landingPose.p.length() - R > 80, 'it hovers well up');
 }
 
 // A recall rather goes to a gap in the wood than into the trees, and not behind a rise.
