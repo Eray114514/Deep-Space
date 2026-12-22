@@ -189,6 +189,13 @@ def bake_occlusion(scene, objs, samples=96, distance=1.2):
         ao = _bake(obj, 'AO_tmp', 'AO')
         paint = _paint(me)
         paint[:, 2] = np.clip(_fair(me, 1.0 - _share(me, ao)[:, 0]), 0.0, 1.0)
+        # Fitted panels bring their own: sparse rays on wide triangles leave blotches.
+        known = me.attributes.get('Shade')
+        if known:
+            shade = np.zeros(len(me.loops), dtype=np.float32)
+            known.data.foreach_get('value', shade)
+            paint[:, 2] = np.where(shade > 0.5, np.clip(shade - 1.0, 0.0, 1.0), paint[:, 2])
+            me.attributes.remove(known)
         me.color_attributes['Color'].data.foreach_set('color', paint.ravel())
         me.color_attributes.remove(me.color_attributes['AO_tmp'])
         me.color_attributes.active_color = me.color_attributes['Color']

@@ -41,6 +41,18 @@ def mesh(n, vs, fs, m, bev=0, smooth=False):
     return o
 
 
+def tone(o, key):
+    """One paint value per fitted plate, from key(face). The finish leans and
+    shades a plate by it, so neighbours never reflect as a single sheet."""
+    paint = o.data.color_attributes.new('Color', 'FLOAT_COLOR', 'CORNER').data
+    for f in o.data.polygons:
+        a, b, c = key(f)
+        v = sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453
+        for i in f.loop_indices:
+            paint[i].color = (0.18 + 0.64 * (v % 1), 0, 0, 1)
+    return o
+
+
 def mat(n, h, r, metal=0, coat=0, emit=0):
     c = tuple(int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))
     c = tuple(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c)
@@ -528,6 +540,14 @@ def base_material(j, y, zone=0):
     return [main, main, main, graph, carbon, graph, main, tile, tile, tile, tile][j]
 
 
+# Butt joints of the skin: station, and the bands they cross. Long plates run
+# with the airflow and their ends are staggered from one band to the next.
+FLANK = (-13.46, -10.06, -6.36, -2.16, 2.24, 6.84, 10.64, 13.34)   # carried on by ventral.py
+JOINTS = [(NOSE_JOINT, (0, 10)), (-18, (0, 7)), (-14.75, (0, 7)), (-10.4, (4, 7)), (-6.1, (4, 7)),
+          (-3.3, (5, 7)), (-0.72, (2, 7)), (2.1, (5, 7)), (5.0, (2, 7)), (7.7, (5, 7)),
+          (10.38, (2, 7)), (12.9, (4, 7)), (15.5, (3, 7))] + [(y, (7, 9)) for y in FLANK]
+
+
 for s in [-1, 1]:
     # Sample the original station loft without moving its hard chines. Each
     # large ribbon ends at a metric tangent line. A separate three-segment
@@ -535,6 +555,7 @@ for s in [-1, 1]:
     rows = sorted(
         set(
             ys
+            + [y for y, _ in JOINTS]
             + [
                 a + (b - a) * i / ceil((b - a) / 0.18)
                 for a, b in zip(ys, ys[1:])
@@ -574,6 +595,8 @@ for s in [-1, 1]:
             for m in palette[1:]:
                 o.data.materials.append(m)
             o.data.polygons.foreach_set('material_index', ids)
+            ends = [y for y, (lo, hi) in JOINTS if lo <= j < hi]
+            tone(o, lambda f: (j, sum(e <= rows[min(f.vertices) // cols] + 1e-6 for e in ends), s))
 
     # Landing side lights / windows: glazing continues down under the forward knuckle.
     def stripe(y1, y2, u, rad, m):
@@ -583,22 +606,14 @@ for s in [-1, 1]:
     for u, start, end in [(1.98, -17.6, CANOPY_TOE + 0.42), (1.98, CANOPY_AFT + 0.08, 15.65), (3.98, -18.2, 16.5),
                           (5.98, -5.7, 16.5), (7.28, -20.5, 16.5)]:
         stripe(start, end, u, 0.014, seal)
-    # Selected sealed cross joints incl canopy perimeter. Drawn with survey-airframe spacing.
-    for y, js in [
-        (NOSE_JOINT, (0, 10)),
-        (-18, (0, 7)),
-        (-14.75, (0, 7)),
-        (-6.1, (4, 7)),
-        (-0.72, (2, 7)),
-        (5.0, (2, 7)),
-        (10.38, (2, 7)),
-        (15.5, (3, 7)),
-    ]:
-        lo, hi = js
+    # Sealed cross joints, on the rows where the plates part.
+    for y, (lo, hi) in JOINTS:
+        if y in FLANK:
+            continue
         line(
             'Scarf joint',
             [
-                P(s, y + 0.20 * sin(u * 0.87), u) + Vector((0, 0, 0.009))
+                Q(s, y, u) + Vector((0, 0, 0.004))
                 for u in [lo + (hi - lo) * q / 32 for q in range(33)]
             ],
             0.012 if y in (-6.1, NOSE_JOINT) else 0.005,
@@ -630,7 +645,7 @@ for s in [-1, 1]:
                  sides if s > 0 else [f[::-1] for f in sides], m)
         if s < 0:
             fs = [f[::-1] for f in fs]
-        return mesh(n, vs, fs, m, smooth=True)
+        return tone(mesh(n, vs, fs, m, smooth=True), lambda f: (y0, u0, s))
 
     # Foredeck fittings: a framed survey window behind the radome joint and an
     # air-data probe (the inspection covers follow once `slab` exists).
@@ -1270,21 +1285,34 @@ for side in (-1, 1):
         skin('Nozzle flank return', [fore, end, tail_section(side,7,b), tail_section(side,7,a)],
              tile, (side,0,0), 0.035, 0.012)
 # Moving foil. Thin higher aspect outer panels pivot around a vertical pin in the fixed glove.
+# Beam from the pin, leading edge, trailing edge, thickness.
+WING_PIN = Vector((8.15, 3.10, 0.12))
+WING = [
+    (-1.05, -5.24, 5.72, 0.68),
+    (0.62, -4.88, 7.62, 0.65),
+    (3.60, -1.84, 6.45, 0.50),
+    (6.10, 1.94, 6.39, 0.34),
+    (9.50, 6.26, 7.66, 0.15),
+    (10.02, 6.87, 7.09, 0.065),
+]
+
+
+def foil_plan(x):
+    """Leading edge, trailing edge and height of the lower face at beam x."""
+    u = x - WING_PIN.x
+    i = next((k for k in range(len(WING)-2) if u <= WING[k+1][0]), len(WING)-2)
+    a, b = WING[i], WING[i+1]
+    f = (u-a[0])/(b[0]-a[0])
+    le, te, th = (blend(a[k], b[k], f) for k in (1, 2, 3))
+    return le+WING_PIN.y, te+WING_PIN.y, WING_PIN.z+0.065*u+th*0.15-0.108+0.013*(i+f)
 
 
 def wing_span(s):
     global section
-    center = Vector((s * 8.15, 3.10, 0.12))
+    center = Vector((s * WING_PIN.x, WING_PIN.y, WING_PIN.z))
     moving('wing-' + ('stbd' if s > 0 else 'port'), center)
     # loft through airfoil sections with dog-leg leading and trailing edges
-    strips = [
-        (-1.05, -5.24, 5.72, 0.68),
-        (0.62, -4.88, 7.62, 0.65),
-        (3.60, -1.84, 6.45, 0.50),
-        (6.10, 1.94, 6.39, 0.34),
-        (9.50, 6.26, 7.66, 0.15),
-        (10.02, 6.87, 7.09, 0.065),
-    ]
+    strips = WING
 
     def wpoint(j, t, h=0):
         if j >= len(strips) - 1:
@@ -1314,25 +1342,21 @@ def wing_span(s):
             if s < 0:
                 faces = [f[::-1] for f in faces]
             mesh('Metered foil skin', vs, faces, m, smooth=True)
-        # A continuous underside, including both edges. The same foil stations
-        # drive the inlaid erosion bands and lower flap when the wing swings.
+        # A continuous underside, including both edges. ventral.wing_skin lays
+        # the fitted panels over it from the same stations.
         def underside(j,t,h=0):
             return wpoint(j,0).lerp(wpoint(j,1),t) - Vector((0,0,.108-.013*j+h))
-        for t0,t1,m in [(0,.082,tile),(.082,.13,gunmetal),(.13,.695,ablator),
-                        (.695,.73,seal),(.73,.915,graph),(.915,1,tile)]:
-            pts = [underside(a+j,t) for j,t in [(0,t0),(0,t1),(1,t1),(1,t0)]]
-            quad('Lower foil',pts[::s],m)
+        pts = [underside(a+j,t) for j,t in [(0,0),(0,1),(1,1),(1,0)]]
+        quad('Lower foil',pts[::s],seal)
         for t in (0,1):
             pts = [wpoint(a,t),wpoint(a+1,t),underside(a+1,t),underside(a,t)]
             quad('Wing edge',pts[::s if t else -s],tile)
     for j in (0,5):
         vs = [p for i in range(25) for p in (wpoint(j,i/24),underside(j,i/24))]
         mesh('Foil end cap',vs,[(i,i+1,i+3,i+2)[::s if j else -s] for i in range(0,48,2)],tile)
-    for j in (1.38,2.1,3.21,3.84):
-        line('Lower inspection joint',[underside(j,t,.01) for t in (.11,.70,.935)],.022,seal)
-    for j0,j1,m in [(3.65,3.85,ochre),(3.89,3.945,ink)]:
-        quad('Lower survey band',[underside(j,t,.016) for j,t in
-             [(j0,.13),(j0,.68),(j1,.68),(j1,.13)]][::s],m)
+    for j0,j1,m in [(3.65,3.83,ochre),(3.86,3.90,ink)]:
+        quad('Lower survey band',[underside(j,t,.0185) for j,t in
+             [(j0,.17),(j0,.68),(j1,.68),(j1,.17)]][::s],m)
     for t in [0.074, 0.72, 0.93]:
         line('Wing scarf', [wpoint(i / 8, t, 0.012) for i in range(41)], 0.014, seal)
     for j in [1.32, 2.78, 4.13]:
@@ -1625,19 +1649,17 @@ for side in (-1, 1):
             box('Lift throat', (x, y + (k - 2) * 0.28, z - 0.14), (0.95, 0.12, 0.038), hot, 0.024)
         for sign, label in [(-1, 'left'), (1, 'right')]:
             moving('cover-' + name + '-' + label, (x + sign * 0.37, y, z - 0.19))
-            # The entire leaf, including its wear strips, slides into the
-            # .251 m deep pocket in ventral.lift_bay.
-            box('Lift well door', (x + sign * .37, y, z - .19), (.729, 1.84, .065), carbon, .021)
-            for offset, length in [(-.354, 1.034), (.538, .683)]:
-                outline = landing_train.clipped(.58, length, .093)
-                skin('Shutter tile', [(x+sign*(.39+u),y+offset+v,z-.237) for u,v in outline],
-                     tile, (0,0,-1), .031, .009)
-            box('Shutter runner', (x+sign*.055,y,z-.229), (.044,1.58,.032), gunmetal, .009)
-            for end in (-1,1):
-                box('Runner latch', (x+sign*.187,y+end*.738,z-.239), (.085,.12,.016), ti, .007)
-                for u in (.29,.54):
-                    landing_train.cylinder('Keeper', (x+sign*u,y+end*.778,z-.236),
-                                           (x+sign*u,y+end*.778,z-.244), .028, gunmetal, 10)
+            # The leaf runs in behind the trunk skin, .02 m under its face. Its
+            # ends overlap the pointed opening cut in ventral.openings.
+            def leaf(name, u0, u1, fore, aft, depth, thick, m, bev=.008):
+                skin(name, [(x+sign*u, y+v-.27*u*(1 if v > 0 else -1), z-depth) for u, v in
+                            ((u0,fore),(u1,fore),(u1,aft),(u0,aft))], m, (0,0,-1), thick, bev)
+            leaf('Lift well door', .012, .79, -1.10, 1.10, .20, .045, carbon)
+            for a, b in [(-1.105,-.375),(-.363,.363),(.375,1.105)]:
+                leaf('Shutter slat', .005, .80, a, b, .243, .038, ablator)
+            for v in (-.62,0,.62):
+                landing_train.cylinder('Keeper', (x+sign*.075,y+v,z-.24),
+                                       (x+sign*.075,y+v,z-.2445), .02, ti, 10)
         section = 'exterior'
 
 landing_lights = []

@@ -147,8 +147,6 @@ ${paneWater}
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   if (U.hasMap > 0.5) { diffuseColor *= textureSample(mapTex, mapSampler, (U.mapTransform * vec3f(i.uv, 1)).xy); }
   var shipFootprint: f32;
-  var shipPanelSeam: f32;
-  var shipPanelTone: f32;
   var shipPanelBump: f32;
   var shipSlope: vec3f;
   var shipGroove: f32;

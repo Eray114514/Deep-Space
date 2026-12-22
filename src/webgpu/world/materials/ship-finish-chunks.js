@@ -55,41 +55,6 @@ fn shipBump(pos: vec3f, n: vec3f, h: f32) -> vec3f {
   var grad = sign(determinant) * (shipHeightDx(h) * r1 + -dpdyCoarse(h) * r2);
   return normalize(abs(determinant) * n - grad);
 }
-/* Object-space staggered aerospace fuselage skin plates, sub-panels & flush micro-rivets.
-   All height outputs are C0/C1 continuous across cell edges so dFdx/dFdy bumps never spike. */
-fn shipHullPanels(P: vec3f, N: vec3f, footprint: f32) -> vec4f {
-  var an = abs(N);
-  var p = select(select(P.xy, P.yz, an.x > an.z), P.xz, an.y > max(an.x, an.z));
-  var pitch = vec2f(0.84, 1.54);
-  var colId = floor(p.x / pitch.x);
-  var stagger = fract(sin(colId * 127.1 + 311.7) * 43758.5453) * 0.62;
-  var cellPos = vec2f(p.x / pitch.x, p.y / pitch.y + stagger);
-  var cellId = floor(cellPos);
-  var f = fract(cellPos);
-  var h0 = shipHash(vec3f(cellId, 1.37));
-  var split = step(0.42, h0);
-  var subY = mix(pitch.y, pitch.y * 0.5, split);
-  var fy = mix(f.y, fract(f.y * 2.0), split);
-  var finalId = cellId + vec2f(0.0, split * step(0.5, f.y) * 0.5);
-  var h1 = shipHash(vec3f(finalId, 5.91));
-  var dx = min(f.x, 1.0 - f.x) * pitch.x;
-  var dy = min(fy, 1.0 - fy) * subY;
-  var dSeam = min(dx, dy);
-  var fade = 1.0 - smoothstep(0.075, 0.28, footprint);
-  var cov = min(1.0, 0.014 / max(footprint, 0.0025));
-  let seam = (1.0 - smoothstep(0.0025, 0.0075 + footprint * 0.60, dSeam)) * fade * cov;
-  var bevelGroove = (1.0 - smoothstep(0.002, 0.018 + footprint * 0.50, dSeam)) * fade;
-  /* Countersunk micro-rivet lines inset 3.6 cm from seams, spaced 18 cm, strictly faded before aliasing */
-  var rivetFade = 1.0 - smoothstep(0.006, 0.022, footprint);
-  var rPitch = 0.18;
-  var rCellX = vec2f(dx - 0.036, (fract(p.y / rPitch) - 0.5) * rPitch);
-  var rCellY = vec2f((fract(p.x / rPitch) - 0.5) * rPitch, dy - 0.036);
-  var dRivet = min(length(rCellX), length(rCellY));
-  let rivet = (1.0 - smoothstep(0.004, 0.0095, dRivet)) * smoothstep(0.012, 0.024, dSeam) * rivetFade;
-  let tone = (h1 - 0.5) * fade;
-  let bumpH = -bevelGroove * 0.0018 - rivet * 0.00055;
-  return vec4f(seam, rivet, tone, bumpH);
-}
 /* Compact GGX specular microfacet lobe for live exterior window/planetshine
    metallic reflections without relying on internal Three.js BSDF signatures. */
 fn shipSpecGGX(N: vec3f, V: vec3f, L: vec3f, rough: f32, F0: vec3f) -> vec3f {
@@ -113,7 +78,6 @@ fn shipSpecGGX(N: vec3f, V: vec3f, L: vec3f, rough: f32, F0: vec3f) -> vec3f {
 
 export function shipFinish(spec) {
   const tile = spec.tile ? 2 / spec.tile : 0;   // uv is metres / 2
-  const panels = !spec.interior && spec.panels ? spec.panels : 0;
   const reliefKey = (spec.interior && spec.interiorRelief) ? spec.interiorRelief : spec.relief;
   const relief = reliefs[reliefKey];
   const wear = (spec.wear || 0) * (spec.interior ? 0.44 : 0.62);
@@ -125,8 +89,6 @@ export function shipFinish(spec) {
     /* detail fades out as it drops below a pixel, or it turns to sparkle */
     var footprint = length((abs(shipDx(vShipPos)) + abs(dpdyCoarse(vShipPos))));
     shipFootprint = footprint;
-    shipPanelSeam = 0.0;
-    shipPanelTone = 0.0;
     shipPanelBump = 0.0;
     shipSlope = vec3f(0.0);
     // The cut between plates is 10 mm wide. Limit the contrast of a hit
@@ -175,15 +137,6 @@ export function shipFinish(spec) {
       c *= mix(vec3f(1.0), vec3f(0.85, 0.78, 0.71), film);
       shipBreakup += (streak - 0.5) * 0.42 + film * 0.33;
     }` : ''}
-    ${panels ? `{
-      let panel = shipHullPanels(vShipPos, normalize(vShipNrm), footprint);
-      var pStr = ${num(panels)};
-      shipPanelSeam = panel.x * pStr;
-      shipPanelTone = panel.z * pStr;
-      shipPanelBump = panel.w * pStr;
-      c *= 1.0 + shipPanelTone * 0.12;
-      c *= 1.0 - shipPanelSeam * 0.44 - panel.y * pStr * 0.24;
-    }` : ''}
     ${tile ? `{
       var cell = vShipUv * ${num(tile)};
       var g = fract(cell);
@@ -225,7 +178,7 @@ export function shipFinish(spec) {
     ${relief?.smudge ? `{ var P = vShipPos; microRough += ${relief.smudge}; }` : ''}
     roughnessFactor = clamp(roughnessFactor + finishRough + (vShipPaint.r - 0.5) * ${num(spec.rough)}
       + (shipBreakup - 0.5) * ${num(spec.noise * 2)} + microRough + shipGroove * 0.30
-      + shipPanelSeam * 0.24 + shipPanelTone * 0.09 + vShipPaint.b * 0.22, 0.055, 0.96);
+      + vShipPaint.b * 0.22, 0.055, 0.96);
     roughnessFactor = mix(roughnessFactor, 0.24, shipChip * ${num(spec.bareMetal || 0)});
   }`,
     metalnessmap_fragment: `
@@ -236,7 +189,7 @@ export function shipFinish(spec) {
   normal = normalize(mix(normal, facet * inverseSqrt(max(dot(facet, facet), 1e-20)), shipGroove));
   nonPerturbedNormal = normal;` : `
   ${skinNormal(spec)}`,
-    normal_fragment_maps: (relief || panels || spec.contact) ? `
+    normal_fragment_maps: (relief || spec.contact) ? `
   {
     var an = abs(vShipNrm);
     var p = select(select(vShipPos.xy, vShipPos.xz, an.y > an.z), vShipPos.zy, an.x > an.y && an.x > an.z);
@@ -269,8 +222,8 @@ export function shipFinish(spec) {
     material.specularColor = vec3f(0.004);
     material.specularF90 = 0.08;
     material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
-    clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5) + 0.045 * shipPanelTone
-      + 0.28 * shipChip + 0.55 * finishRough + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : spec.tiles ? `
+    clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5)
+      + 0.28 * shipChip + 0.55 * finishRough + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : spec.entry ? `
     material.specularColor = vec3f(0.020);
     material.specularF90 = 0.62;
     material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);` : ''}

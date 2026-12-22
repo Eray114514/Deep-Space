@@ -34,18 +34,17 @@ for (const wing of [false, true]) {
   assert.match(fragmentShader, /clearcoatSpecularIndirect = hullBounce/);
 }
 
-// Plates and tiles tilt the normal before the clearcoat copies it, in both
-// languages. The generated WGSL must not keep any GLSL declarations.
+// Plates and fitted panels tilt the normal before the clearcoat copies it, in
+// both languages. The generated WGSL must not keep any GLSL declarations.
 THREE.TextureLoader.prototype.load = () => new THREE.Texture();   // no DOM here
-const belly = inject(resolve(new THREE.MeshStandardMaterial({ name: 'hot-ceramic' }))).fragmentShader;
-for (const code of [belly, Object.values(shipFinish({ tint: 0, grime: 0, rough: 0, noise: 0, panels: 1, plates: 1, tiles: true })).join('\n')]) {
-  assert.match(code, /laidTile = shipTiles\(vShipPos, skinN, footprint\) \* under/);
+const belly = inject(resolve(new THREE.MeshStandardMaterial({ name: 'entry-ablator' }))).fragmentShader;
+for (const code of [belly, Object.values(shipFinish({ tint: 0, grime: 0, rough: 0, noise: 0, entry: true, lean: true })).join('\n')]) {
+  assert.match(code, /shipSlope = vec3f?\(cant\.x, cant\.x \* 0\.8, cant\.y\)/);
+  assert.match(code, /ash = belly \* smoothstep/);
   assert.match(code, /normal = shipTilt\(-vViewPosition, normal, vShipPos, shipSlope\);\s*nonPerturbedNormal = normal;/);
 }
-for (const name of ['shipPlateSlope', 'shipTiles', 'shipTilt']) {
-  assert.match(skinFunctions(false), new RegExp('vec[34] ' + name + '\\('));
-  assert.match(skinFunctions(true), new RegExp('fn ' + name + '\\('));
-}
+assert.match(skinFunctions(false), /vec3 shipTilt\(/);
+assert.match(skinFunctions(true), /fn shipTilt\(/);
 assert.doesNotMatch(skinFunctions(true), /\b(float|vec[234]) \w+|\bvec[234]\(/);
 
 const panel = resolve(new THREE.MeshStandardMaterial({ name: 'service-ink' }));
