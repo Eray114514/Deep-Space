@@ -15,7 +15,7 @@ at the ring frame behind the pilot (z = -6.10).
 import bmesh
 from mathutils import Vector
 
-from . import prims
+from . import foredeck, prims
 from .common import G, sharp_by_angle
 from .surfacing import metric_uv
 
@@ -163,9 +163,10 @@ def headliner(k):
 
 # Inner frame sections (half width, depth) in metres. The glass is bonded to a
 # black band; each member is a flat chamfered capping with a retaining strip
-# let into its face. The ring frame is deep: it ends the headliner.
-FRAME = {'rail': (0.052, 0.058), 'sill': (0.040, 0.044), 'chin': (0.040, 0.044), 'spine': (0.085, 0.072),
-         'toe': (0.050, 0.048), 'post': (0.042, 0.052), 'bpost': (0.042, 0.052), 'aft': (0.055, 0.058),
+# let into its face. The two rails carry the bow: deep box beams on a wide
+# glazing flange. The ring frame is deep too: it ends the headliner.
+FRAME = {'rail': (0.098, 0.172), 'sill': (0.050, 0.056), 'chin': (0.046, 0.052), 'spine': (0.085, 0.072),
+         'toe': (0.070, 0.070), 'post': (0.062, 0.100), 'bpost': (0.052, 0.070), 'aft': (0.055, 0.058),
          'hoop': (0.075, 0.135)}
 
 
@@ -173,6 +174,27 @@ def _capping(w, d):
     c = min(0.014, w * 0.3)
     return [(-w, 0.003), (-w, d - 0.018), (-w + c, d), (-0.019, d), (-0.015, d - 0.006),
             (0.015, d - 0.006), (0.019, d), (w - c, d), (w, d - 0.018), (w, 0.003)]
+
+
+def _box_beam(w, d, grow=0.0):
+    """Rail section: glazing flange, web standing in from it, chamfered inner flange."""
+    half = [(w, 0.003), (w, 0.018), (w - 0.008, 0.026), (w - 0.030, 0.029), (w - 0.036, 0.038),
+            (w - 0.043 + grow, 0.046), (w - 0.043 + grow, d - 0.020 + grow), (w - 0.061 + grow, d + grow)]
+    return [(-a, h) for a, h in half] + half[::-1]
+
+
+def rail_sleeves(k, run):
+    """Splice sleeves on the rail: where two lengths of the beam are joined."""
+    from . import isobath as iso
+    w, d = FRAME['rail']
+    for eta in (-12.55, -11.30, -10.10, -8.05, -7.00):
+        us = min(run, key=lambda q: abs(q[0] - eta))[1]
+        vs, fs = iso.canopy_sweep([(eta - 0.075, us), (eta, us), (eta + 0.075, us)], 'long', _box_beam(w, d, 0.007)[4:-4],
+                                  inward=True, xf=_game)
+        _emit(k, 'metalDark', vs, fs, 'rail-sleeve')
+        for de in (-0.045, 0.045):
+            p, n = _inner(eta + de, us, d + 0.007)
+            k.rev('metal', [(0.0085, -0.002), (0.0085, 0.0030), (0.0060, 0.0048), (0.0, 0.0048)], p, n, 8, name='sleeve-bolt')
 
 
 def canopy_frames(k):
@@ -184,8 +206,11 @@ def canopy_frames(k):
         scale = iso._spine_taper if name == 'spine' else None
         runs = [path, [(e, -u) for e, u in path]] if mirrored else [path]
         for run in runs:
-            vs, fs = iso.canopy_sweep(run, kind, _capping(w, d), inward=True, xf=_game, scale=scale)
-            _emit(k, 'metalDark', vs, fs, 'canopy-frame-' + name)
+            section = _box_beam(w, d) if name == 'rail' else _capping(w, d)
+            vs, fs = iso.canopy_sweep(run, kind, section, inward=True, xf=_game, scale=scale)
+            _emit(k, 'panelGrey', vs, fs, 'canopy-frame-' + name)
+            if name == 'rail':
+                rail_sleeves(k, run)
             band = [(-w - 0.016, 0.0030), (w + 0.016, 0.0030), (w + 0.016, 0.0010), (-w - 0.016, 0.0010)]
             vs, fs = iso.canopy_sweep(run, kind, band, inward=True, xf=_game, scale=scale, closed=True)
             _emit(k, 'rubber', vs, fs, 'canopy-seal-' + name)
@@ -217,7 +242,7 @@ def canopy_frames(k):
     # behind the pilot's eye line (z -7.42) so it never crosses the forward view.
     w, d = FRAME['rail']
     for sign in (1, -1):
-        slot = [(-sign * (w - 0.0018), d - 0.0132), (-sign * (w - 0.0098), d - 0.0030)]
+        slot = [(-sign * (w - 0.0445), d - 0.0160), (-sign * (w - 0.0575), d - 0.0016)]
         run = [(e, sign * 2.0) for e in _rows(-7.25, Z_ROOF - 0.22, 0.2)]
         vs, fs = iso.canopy_sweep(run, 'long', slot, inward=True, xf=_game, caps=False)
         _emit(k, 'lampNeutral', vs, fs, 'rail-light')
@@ -255,18 +280,38 @@ def nose_shelves(k):
             (a, b), (c, d) = row
             q.append([a, b, d, c])
         k.quads('panelDark', q, toward=(0, 3, -11), name='nose-side-shelf')
-    # The flight deck's side liner starts at z -9.95: cap its open forward end
-    # down to the shelf so the step reads as a closed console end.
+    # The sidewall ends at z -9.95. Its own section carries on from there and sinks
+    # into the deck pan in one long fall, the padded window rail with it, so
+    # nothing stands up square against the glass.
+    from .expedition_assemblies import pan_point
+    from .flight_sidewall import KNEE, frame, sill_at, wall
+    z0, run, steps = -9.945, 1.25, 14
+    w, h = sill_at(z0)
+    gx = skin(z0, u_at_height(z0, h))[0]
+    section = [(1.92, 0.80), *KNEE[1:], (w - 0.16, h - 0.04), (w - 0.06, h + 0.005), (gx + 0.02, h + 0.02)]
+
+    def pan(x, z):
+        u = max(0.0, min(1.0, (x - 1.75) / 0.85))
+        p, q = pan_point(u, 0.0), pan_point(u, 1.0)
+        return p.y + (q.y - p.y) * max(0.0, min(1.0, (z - p.z) / (q.z - p.z)))
+
+    def fall(x, y, t):
+        z, e = z0 - run * t, t * t * (3 - 2 * t)
+        low = min(y, pan(x, z) - 0.035)
+        y = y + (low - y) * e
+        return min(x, skin(z, u_at_height(z, y))[0] + 0.02) if x > 2.5 else x, y, z
+
     for s in (-1, 1):
-        zc = -9.95
-        y_sill = sill_height(zc)
-        gx_sill = skin(zc, u_at_height(zc, y_sill))[0]
-        y_shelf = coaming_y(zc) - 0.03
-        gx_shelf = skin(zc, u_at_height(zc, y_shelf, 2.6, 4.0))[0]
-        z = zc + 0.004
-        k.quads('panelDark', [[(s * 1.92, y_shelf, z), (s * gx_shelf, y_shelf, z),
-                               (s * gx_sill, y_sill, z), (s * 1.92, y_sill, z)]],
-                toward=(0, 1.5, -8), name='sidewall-fwd-cap')
+        rows = [[fall(x, y, i / steps) for x, y in section] for i in range(steps + 1)]
+        rows = [[(s * x, y, z) for x, y, z in r] for r in rows]
+        q = [[a[j], a[j + 1], b[j + 1], b[j]] for a, b in zip(rows, rows[1:]) for j in range(len(section) - 1)]
+        o = k.quads('panelDark', q, toward=(0, 3.5, -10.4), name='ledge-fall')
+        for f in o.data.polygons:
+            f.use_smooth = True
+        sharp_by_angle(o, 24)
+        frame(k, s, z0 + 0.028)
+        rail = [fall(w - 0.06, h - 0.012, i / steps) for i in range(steps + 1)]
+        k.tube('rubber', [(s * x, y, z) for x, y, z in rail], 0.050, 14, name='ledge-rail')
 
 
 def foredeck_shelf(k):
@@ -364,6 +409,7 @@ def stair_closure(k):
 
 
 def build(k):
+    foredeck.build(k)
     headliner(k)
     canopy_frames(k)
     overhead_yoke(k)

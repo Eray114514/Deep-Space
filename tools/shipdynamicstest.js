@@ -46,9 +46,9 @@ const checkMount = async () => {
       });
     };
     return [-1,1].map(s => ({
-      side: s, bearing: hitSpan(fixed,s,2.053,-8.948,.62,.80),
-      lug: hitSpan(cassette,s,2.053,-8.948,.55,.64),
-      cheek: hitSpan(fixed,s,1.66,-9.02,.61,.77),
+      side: s, bearing: hitSpan(fixed,s,1.833,-8.948,.62,.80),
+      lug: hitSpan(cassette,s,1.833,-8.948,.55,.64),
+      cheek: hitSpan(fixed,s,1.50,-9.02,.61,.77),
       foot: hitSpan(fixed,s,1.108,-9.02,.74,.84),
     }));
   });

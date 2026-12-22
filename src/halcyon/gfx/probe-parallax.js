@@ -88,6 +88,9 @@ function chunk(zone) {
     vec3 sampleDir = normalize(mix(boxed, shipDir, roughness * roughness));
     vec3 room = textureLod(envMap, probeCubeDir(sampleDir), roughnessToMip(roughness)).rgb * envMapIntensity;
     float outside = probeOutside(sampleDir) * (1.0 - roughness * 0.6);
+    #ifdef SHIP_WINDOW_VIEW
+      outside *= SHIP_WINDOW_VIEW;
+    #endif
     return room * (1.0 - 0.85 * outside) + probeExterior(worldDir, roughness) * outside;
   }
 #endif
@@ -127,7 +130,7 @@ export function applyProbeParallax(material, zoneName) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <envmap_physical_pars_fragment>', chunk(zone));
   };
-  material.customProgramCacheKey = () => `${cacheKey?.() || material.type}|probe-parallax-3-${zoneName}`;
+  material.customProgramCacheKey = () => `${cacheKey?.() || material.type}|probe-parallax-4-${zoneName}`;
   material.userData.probeParallax = zoneName;
   material.needsUpdate = true;
   return material;

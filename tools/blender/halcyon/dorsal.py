@@ -626,8 +626,8 @@ def fin(s):
         if y < front(a):
             return ablator, .08+n*.4, 0
         if y > hinge(a) and low < a < high:
-            return graph, .34+n, 0
-        return (graph, .22+n, 0) if a > high else (main, .52+n, 0)
+            return main, .40+n, 0
+        return main, (.36 if a > high else .52)+n, 0
     for face in (1, -1):
         Skin(lambda a, y: fin_point(s, face, a, y), rim, seams, [], [], tint, gap=.008, lip=.006, depth=.013,
              spacing=.5, bed=.035, chart=True, flip=face*s > 0,

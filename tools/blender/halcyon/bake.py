@@ -5,6 +5,8 @@ any distance:
   interior  diffuse irradiance -> colour attribute `Light`, sqrt(E / RANGE)
             (direct + bounced light from every modelled lamp; the packer
             renames it to the custom attribute _IRRADIANCE)
+  flight deck  view of the outside through the glazing -> paint attribute B
+            (as its complement, 0 = nothing in the way)
 """
 import bmesh
 import bpy
@@ -175,6 +177,30 @@ def _fair(me, corner, passes=3, weight=0.6):
     return (corner + (value - mean)[vert]).astype(np.float32)
 
 
+def _settle(me, values, passes=3, weight=0.5):
+    """Take the sampling noise out of a light bake on curved skins, where one
+    vertex off its neighbours draws a crease. Only vertices inside a smooth
+    surface move: flat panels and hard edges keep the light they were given."""
+    smooth = np.zeros(len(me.polygons), dtype=bool)
+    me.polygons.foreach_get('use_smooth', smooth)
+    total = np.zeros(len(me.polygons), dtype=np.int64)
+    me.polygons.foreach_get('loop_total', total)
+    vert = np.zeros(len(me.loops), dtype=np.int64)
+    me.loops.foreach_get('vertex_index', vert)
+    edges = np.zeros(len(me.edges) * 2, dtype=np.int64)
+    me.edges.foreach_get('vertices', edges)
+    sharp = np.zeros(len(me.edges), dtype=bool)
+    me.edges.foreach_get('use_edge_sharp', sharp)
+    held = np.zeros(len(me.vertices), dtype=bool)
+    held[vert[~np.repeat(smooth, total)]] = True
+    held[edges.reshape(-1, 2)[sharp].ravel()] = True
+    out = values.copy()
+    for c in range(3):
+        fair = _fair(me, values[:, c], passes, weight)
+        out[:, c] = np.where(held[vert], values[:, c], np.maximum(0.0, fair))
+    return out
+
+
 def _paint(me):
     data = np.zeros(len(me.loops) * 4, dtype=np.float32)
     me.color_attributes['Color'].data.foreach_get('color', data)
@@ -229,6 +255,55 @@ def bake_soot(obj, sources, strength=0.9):
     print('  soot %-21s max %.2f' % (obj.name, float(soot.max())))
 
 
+def bake_daylight(scene, objs, samples=96):
+    """What the canopy lets in. An even white surround lights the flight deck
+    through clear glazing with every lamp out; the game multiplies the result
+    by the sky it is flying under, so a footwell stays dark at noon."""
+    setup(scene, samples)
+    background = scene.world.node_tree.nodes['Background']
+    background.inputs[0].default_value = (1, 1, 1, 1)
+    background.inputs[1].default_value = 1.0
+    lamps = [ob for ob in scene.objects if ob.type == 'LIGHT' and not ob.hide_render]
+    for ob in lamps:
+        ob.hide_render = True
+    undo = []
+    for m in bpy.data.materials:
+        if not m.use_nodes:
+            continue
+        tree = m.node_tree
+        for node in tree.nodes:
+            for key, value in (('Emission Strength', 0.0), ('Metallic', 0.0), ('Strength', 0.0)):
+                socket = node.inputs.get(key) if node.type in ('BSDF_PRINCIPLED', 'EMISSION') else None
+                if socket:
+                    undo.append((socket, socket.default_value))
+                    socket.default_value = value
+        if m.name in ('glass', 'hudGlass'):
+            out = next(n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL')
+            before = out.inputs['Surface'].links[0].from_socket
+            clear = tree.nodes.new('ShaderNodeBsdfTransparent')
+            tree.links.new(clear.outputs[0], out.inputs['Surface'])
+            undo.append((tree, out, before, clear))
+    for obj in objs:
+        me = obj.data
+        light = _settle(me, _share(me, _bake(obj, 'Sky_tmp', 'DIFFUSE', {'DIRECT', 'INDIRECT'})))[:, :3].mean(axis=1)
+        paint = _paint(me)
+        paint[:, 2] = 1.0 - np.clip(light, 0.0, 1.0)
+        me.color_attributes['Color'].data.foreach_set('color', paint.ravel())
+        me.color_attributes.remove(me.color_attributes['Sky_tmp'])
+        me.color_attributes.active_color = me.color_attributes['Color']
+        print('  daylight %-17s mean %.3f max %.3f' % (obj.name, float(light.mean()), float(light.max())))
+    for item in undo:
+        if len(item) == 2:
+            item[0].default_value = item[1]
+        else:
+            tree, out, before, clear = item
+            tree.links.new(before, out.inputs['Surface'])
+            tree.nodes.remove(clear)
+    for ob in lamps:
+        ob.hide_render = False
+    background.inputs[1].default_value = 0.0
+
+
 def bake_irradiance(scene, objs, samples=192):
     setup(scene, samples)
     # every surface must report the light ARRIVING on it, so metals get a
@@ -245,7 +320,7 @@ def bake_irradiance(scene, objs, samples=192):
     for obj in objs:
         me = obj.data
         e = _bake(obj, 'Light', 'DIFFUSE', {'DIRECT', 'INDIRECT'})
-        e = _share(me, e)
+        e = _settle(me, _share(me, e))
         e[:, :3] = np.sqrt(np.clip(e[:, :3] / RANGE, 0.0, 1.0))
         e[:, 3] = 1.0
         me.color_attributes['Light'].data.foreach_set('color', e.ravel())

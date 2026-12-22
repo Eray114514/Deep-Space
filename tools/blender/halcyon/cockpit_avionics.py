@@ -1,5 +1,6 @@
 """Flight-deck avionics: the tilting primary display, its trunnion mount, the
-rudder pedals beneath it and the two side consoles with their display units.
+rudder pedals beneath it and the two side consoles. The side displays sit in
+the wings of the coaming (binnacle.py).
 
 Every joint here answers two questions: what holds it, and how does it move.
 The primary display hangs in two trunnion brackets bolted to its bezel; their
@@ -26,7 +27,7 @@ from . import prims, habitation
 from .common import G, add_bevel, apply_modifiers, new_object
 
 TILT_PINION = -27.0                         # degrees above aft where the tilt pinion meets the quadrant
-PIVOT = Vector((0, 2.04, -8.95))
+PIVOT = Vector((0, 1.82, -8.95))
 DECK = 1.058
 
 
@@ -355,9 +356,8 @@ def console_plate(k, P, centre):
 # trunnion mount and avionics rack (fixed)
 # --------------------------------------------------------------------------
 def gauge_mount(k):
-    """Two cast cheeks on bolted feet carry the display's stub shafts. The rack
-    between them holds the flight director computer and breathes through a
-    louvred front; the display rests on two bumpers on the rack's shoulder."""
+    """Two cast cheeks on bolted feet carry the display's stub shafts; the
+    display rests on two bumpers on the shoulder of the rack between them."""
     for side in (-1, 1):
         x = side * 0.69
         k.box('metalDark', (0.26, 0.085, 0.59), (x, 1.091, -9.04), bevel=0.017, name='cheek-foot')
@@ -365,9 +365,9 @@ def gauge_mount(k):
             for dx in (-0.081, 0.081):
                 k.rev('metal', [(0.030, 0.0), (0.030, 0.003), (0.0, 0.003)], (x + dx, 1.1335, z), (0, 1, 0), 14, 'foot-washer')
                 k.bolt((x + dx, 1.1365, z), (0, 1, 0), 0.020)
-        outline = [(1.123, -9.30), (1.123, -8.78), (1.38, -8.84), (1.94, -8.83), (2.086, -8.855), (2.151, -8.925),
-                   (2.132, -9.033), (2.060, -9.090), (1.87, -9.112), (1.36, -9.210)]
-        slab(k, 'panelGrey', [[(x + dx, y, z) for y, z in outline] for dx in (-0.065, 0.065)], 0.014, 'trunnion-cheek')
+        outline = [(1.123, -9.30), (1.123, -8.78), (1.30, -8.84), (1.72, -8.83), (1.866, -8.855), (1.931, -8.925),
+                   (1.912, -9.033), (1.840, -9.090), (1.65, -9.112), (1.28, -9.210)]
+        slab(k, 'panelDark', [[(x + dx, y, z) for y, z in outline] for dx in (-0.065, 0.065)], 0.014, 'trunnion-cheek')
         axis = Vector((side, 0, 0))
         at = lambda dx: (side * dx, PIVOT.y, PIVOT.z)  # noqa: E731
         # flanged bronze bushing either side of the head, thrust washer inboard
@@ -376,7 +376,7 @@ def gauge_mount(k):
         k.rev('heat', [(0.030, 0.0), (0.047, 0.0), (0.047, 0.0045), (0.030, 0.0045)], at(0.7550), axis, 28, 'bushing-flange')
         # bearing cap: the head is split on the shaft centreline and clamped by two bolts
         k.box('rubber', (0.132, 0.0025, 0.262), (x, PIVOT.y, -8.966), bevel=0, name='cap-split')
-        for top, nrm in (((x, 2.1225, -8.895), (0, 0.733, 0.680)), ((x, 2.1395, -8.985), (0, 0.985, -0.173))):
+        for top, nrm in (((x, 1.9025, -8.895), (0, 0.733, 0.680)), ((x, 1.9195, -8.985), (0, 0.985, -0.173))):
             for dx in (-0.034, 0.034):
                 at_bolt = Vector(top) + Vector((dx, 0, 0))
                 k.rev('metal', [(0.012, 0.0), (0.012, 0.003), (0.0, 0.003)], at_bolt, nrm, 12, 'cap-washer')
@@ -419,54 +419,25 @@ def gauge_mount(k):
                   (side * 0.650, tail.y - 0.150, -8.826)], 0.0042)
         k.rev('rubber', [(0.011, 0.0), (0.011, 0.004), (0.0, 0.004)], (side * 0.650, tail.y - 0.150, -8.8315), (0, 0.02, 1), 10, 'motor-grommet')
         # aft face of the cheek: stiffening rib and the stow placard
-        k.box('metalDark', (0.084, 0.20, 0.022), (x, 1.56, -8.834), bevel=0.008, rot=pitch(1), name='cheek-rib')
-        k.box('metal', (0.030, 0.15, 0.018), (x, 1.56, -8.821), bevel=0.005, name='cheek-rib-cap')
-        back = Face((x, 1.79, -8.8315), pitch(-1.1))
+        k.box('metalDark', (0.084, 0.20, 0.022), (x, 1.43, -8.834), bevel=0.008, rot=pitch(1), name='cheek-rib')
+        k.box('metal', (0.030, 0.15, 0.018), (x, 1.43, -8.821), bevel=0.005, name='cheek-rib-cap')
+        back = Face((x, 1.60, -8.8315), pitch(-1.1))
         placard(k, back, 'stow' if side < 0 else 'pinch', 0, 0, 0.100, 0.0327)
     # hollow port shaft: the harness leaves here, takes one slack loop for the tilt and drops in clips
     connector(k, (-0.8005, PIVOT.y, PIVOT.z), (-1, 0, 0), 0.016)
     cable(k, [(-0.832, PIVOT.y, PIVOT.z), (-0.862, PIVOT.y - 0.005, PIVOT.z), (-0.878, PIVOT.y - 0.06, PIVOT.z - 0.03),
               (-0.850, PIVOT.y - 0.13, PIVOT.z - 0.07), (-0.790, PIVOT.y - 0.20, PIVOT.z - 0.09), (-0.766, PIVOT.y - 0.32, PIVOT.z - 0.08),
-              (-0.766, 1.50, -9.03), (-0.766, 1.30, -9.06), (-0.766, 1.19, -9.10), (-0.80, 1.14, -9.14)], 0.011)
-    for y in (1.62, 1.36):
+              (-0.766, 1.42, -9.04), (-0.766, 1.30, -9.06), (-0.766, 1.19, -9.10), (-0.80, 1.14, -9.14)], 0.011)
+    for y in (1.41, 1.31):
         p_clip(k, (-0.766, y, -9.03 - (1.62 - y) * 0.10), (1, 0, 0), 0.012)
 
     # ---- cross beam and rack
-    k.box('metalDark', (1.25, 0.16, 0.20), (0, 1.38, -9.04), bevel=0.016, name='pedal-beam')
-    k.box('panelDark', (1.16, 0.33, 0.30), (0, 1.435, -9.16), bevel=0.02, name='avionics-rack')
-    face = Face((0, 1.530, -9.0095), Matrix.Identity(3))
-    k.box('panelGrey', (1.09, 0.125, 0.012), face.p(0, 0, -0.004), bevel=0.004, name='rack-face')
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            hw_dzus(k, face, sx * 0.525, sy * 0.045)
-    # louvred intake with the fan it feeds standing behind it
-    lx, lw, lh = -0.255, 0.44, 0.092
-    k.box('rubber', (lw, lh, 0.004), face.p(lx, 0, 0.0005), bevel=0, name='intake-well')
-    for dx in (-0.11, 0.11):
-        k.rev('metalDark', [(0.040, 0.0), (0.040, 0.004), (0.036, 0.004)], face.p(lx + dx, 0, 0.0025), (0, 0, 1), 20, 'fan-ring')
-        k.rev('metal', [(0.0, 0.0), (0.012, 0.0), (0.012, 0.006), (0.0, 0.006)], face.p(lx + dx, 0, 0.0025), (0, 0, 1), 10, 'fan-hub')
-        for b in range(7):
-            R = spin(b * 360 / 7 + 12)
-            k.box('metalDark', (0.008, 0.026, 0.0012), face.p(lx + dx, 0, 0.0055) + R @ Vector((0, 0.023, 0)), bevel=0, rot=R @ yaw(24), name='fan-blade')
-    k.box('metalDark', (lw + 0.02, 0.010, 0.012), face.p(lx, lh / 2 + 0.005, 0.008), bevel=0.002, seg=1, name='louvre-frame')
-    k.box('metalDark', (lw + 0.02, 0.010, 0.012), face.p(lx, -lh / 2 - 0.005, 0.008), bevel=0.002, seg=1, name='louvre-frame')
-    for sx in (-1, 1):
-        k.box('metalDark', (0.010, lh, 0.012), face.p(lx + sx * (lw / 2 + 0.005), 0, 0.008), bevel=0.002, seg=1, name='louvre-frame')
-    for i in range(9):
-        k.box('panelGrey', (lw, 0.0014, 0.012), face.p(lx, -lh / 2 + lh * (i + 0.5) / 9, 0.009), bevel=0, rot=pitch(-32), name='louvre')
-    placard(k, face, 'rack', 0.115, 0.012, 0.150, 0.045, z=0.0026)
-    placard(k, face, 'esd', 0.245, 0.012, 0.050, 0.0383, z=0.0026)
-    placard(k, face, 'inspect', 0.305, 0.008, 0.042, 0.028, z=0.0026, turn=-7)
-    # pedal position and brake transducer leads: rack connectors to the pedal shaft, clipped to the beam
-    for j, cx in enumerate((0.40, 0.46)):
-        connector(k, face.p(cx, 0.0, 0.002), (0, 0, 1), 0.011)
-        cable(k, [face.p(cx, 0.0, 0.036), face.p(cx, -0.015, 0.060), (cx - 0.02, 1.468, -8.955), (cx - 0.07 - j * 0.03, 1.468, -8.95),
-                  (0.30 - j * 0.035, 1.468, -8.948), (0.27 - j * 0.035, 1.455, -8.915)], 0.0055)
-    p_clip(k, (0.345, 1.468, -8.95), (0, 1, 0), 0.008)
+    k.box('metalDark', (1.25, 0.16, 0.20), (0, 1.285, -9.04), bevel=0.016, name='pedal-beam')
+    k.box('panelDark', (1.16, 0.19, 0.30), (0, 1.270, -9.16), bevel=0.02, name='avionics-rack')
     # seated stop: the display's lower rear edge comes down on two rubber bumpers
     for sx in (-1, 1):
-        k.rev('metal', [(0.022, 0.0), (0.022, 0.004), (0.0, 0.004)], (sx * 0.40, 1.600, -9.052), (0, 1, 0), 14, 'stop-plate')
-        k.rev('rubber', [(0.017, 0.004), (0.017, 0.014), (0.013, 0.018), (0.0, 0.018)], (sx * 0.40, 1.600, -9.052), (0, 1, 0), 14, 'stop-bumper')
+        k.rev('metal', [(0.022, 0.0), (0.022, 0.004), (0.0, 0.004)], (sx * 0.40, 1.364, -9.100), (0, 1, 0), 14, 'stop-plate')
+        k.rev('rubber', [(0.017, 0.004), (0.017, 0.014), (0.013, 0.018), (0.0, 0.018)], (sx * 0.40, 1.364, -9.100), (0, 1, 0), 14, 'stop-bumper')
 
 
 # --------------------------------------------------------------------------
@@ -485,7 +456,7 @@ def rudder_pedals(k):
             k.box('metal', (0.28, 0.006, 0.012), (s * 0.25, 1.0725, -8.12 - ri * 0.058), bevel=0.002, seg=1, name='heel-strip')
         for cx, cz in ((0.44, -8.04), (0.44, -8.66), (0.06, -8.04), (0.06, -8.66)):
             cap_screw(k, (s * cx, 1.062, cz), (0, 1, 0), 0.006)
-    sy, sz = 1.42, -8.88
+    sy, sz = 1.325, -8.88
     # the shaft and its three pillow blocks, each split and bolted to the beam
     k.rev('chrome', [(0.0, 0.0), (0.021, 0.0), (0.021, 1.20), (0.0, 1.20)], (-0.60, sy, sz), (1, 0, 0), 20, 'pedal-shaft')
     for bx in (-0.565, 0.0, 0.565):
@@ -521,7 +492,7 @@ def rudder_pedals(k):
             k.rev('metal', [(0.0, -0.009), (0.011, -0.009), (0.011, 0.009), (0.0, 0.009)], at, (0, 1, 0), 10, 'rod-end')
             k.bolt(Vector(at) + Vector((0, 0.009, 0)), (0, 1, 0), 0.005)
         # hanger: two flat links down to the pedal pin, with a spacer tube
-        top, low = Vector((px, sy, sz)), Vector((px, 1.262, -8.505))
+        top, low = Vector((px, sy, sz)), Vector((px, 1.195, -8.505))
         along = (low - top).normalized()
         across = Vector((0, along.z, -along.y))
         for dx in (-0.058, 0.058):
@@ -557,9 +528,9 @@ def rudder_pedals(k):
         cable(k, [a + d * 0.03 + Vector((0, 0.013, 0)), a + Vector((s * 0.03, 0.05, -0.02)), (px + s * 0.07, sy + 0.02, sz - 0.03), (px + s * 0.08, sy - 0.03, sz - 0.07)],
               0.0045, 'rubber', 6)
     # pedal reach adjuster on the beam, with its placard
-    k.rev('metalDark', [(0.0, 0.0), (0.016, 0.0), (0.016, 0.022), (0.0, 0.022)], (0.16, 1.40, -8.94), (0, 0, 1), 12, 'adjust-boss')
-    fluted(k, 'crateOrange', (0.16, 1.40, -8.918), (0, 0, 1), 0.021, 0.014, 12, 0.14)
-    placard(k, Face((-0.20, 1.385, -8.9395), Matrix.Identity(3)), 'rudder', 0, 0, 0.090, 0.036)
+    k.rev('metalDark', [(0.0, 0.0), (0.016, 0.0), (0.016, 0.022), (0.0, 0.022)], (0.16, 1.305, -8.94), (0, 0, 1), 12, 'adjust-boss')
+    fluted(k, 'crateOrange', (0.16, 1.305, -8.918), (0, 0, 1), 0.021, 0.014, 12, 0.14)
+    placard(k, Face((-0.20, 1.290, -8.9395), Matrix.Identity(3)), 'rudder', 0, 0, 0.090, 0.036)
 
 
 # --------------------------------------------------------------------------
@@ -567,7 +538,7 @@ def rudder_pedals(k):
 # --------------------------------------------------------------------------
 def flight_cassette(k):
     tilt = pitch(-22)
-    F = Face((0, 1.906, -8.95), tilt)
+    F = Face((0, 1.686, -8.95), tilt)
     piv_y, piv_z = 0.1242, 0.0502                 # trunnion axis in face coordinates
     k.begin('flight-cassette', tuple(PIVOT))
     # ---- case: rear housing, parting flange, front bezel casting
@@ -636,10 +607,8 @@ def flight_cassette(k):
         k.tube('rubber', [F.p(x, -0.085, 0.040), F.p(x, -0.155, 0.040)], 0.0085, 10, 'handle-grip')
         for y in (-0.055, -0.185):
             k.rev('metalDark', [(0.013, 0.0), (0.013, 0.004), (0.008, 0.007)], F.p(x, y), F.v(0, 0, 1), 12, 'handle-ferrule')
-    # ---- glare brow: a shell with a stitched pad, bolted through two stand-offs
-    k.box('panelDark', (1.262, 0.026, 0.250), F.p(0, 0.264, -0.085), rot=tilt, bevel=0.010, name='brow-shell')
-    k.box('cushion', (1.226, 0.022, 0.206), F.p(0, 0.2855, -0.095), rot=tilt, bevel=0.010, seg=3, name='brow-pad')
-    k.box('metalDark', (1.264, 0.008, 0.010), F.p(0, 0.262, 0.041), rot=tilt, bevel=0.002, seg=1, name='brow-edge')
+    # ---- capping: a low lip in line with the desk's, so nothing stands above it
+    k.box('panelDark', (1.250, 0.020, 0.200), F.p(0, 0.259, -0.060), rot=tilt, bevel=0.007, seg=3, name='cassette-capping')
     # ---- trunnion brackets: bolted to the bezel, boss round the stub shaft, lock sector
     for s in (-1, 1):
         x0, x1 = s * 0.566, s * 0.616
@@ -684,70 +653,13 @@ def flight_cassette(k):
 # --------------------------------------------------------------------------
 # side consoles (fixed) and throttle (moving)
 # --------------------------------------------------------------------------
-def display_unit(k, s, idx, kind):
-    """Side display on a yoke: tilt trunnions with clamp knobs, a swivel base
-    bolted to the console, hood, soft keys, rear heat sink and its two leads."""
-    cx = s * 0.95
-    R = yaw(-s * 16) @ pitch(-49)
-    F = Face((cx, 2.050, -8.40), R)
-    w, h = 0.43, 0.255
-    k.box('panelDark', (0.500, 0.344, 0.052), F.p(0, -0.012, -0.030), rot=R, bevel=0.010, name='display-unit')
-    k.box('metalDark', (0.506, 0.350, 0.006), F.p(0, -0.012, -0.058), rot=R, bevel=0.002, seg=1, name='display-backplate')
-    glass_seat(k, F, w, h, 0.015, 0.006)
-    screen(k, idx, kind, F, w, h, 0.0024)
-    for i in range(6):
-        x = (i - 2.5) * (w - 0.015) / 6
-        k.box('metalDark', (0.038, 0.015, 0.003), F.p(x, -0.156, -0.0025), rot=R, bevel=0, name='softkey-seat')
-        k.box('panelGrey', (0.032, 0.0105, 0.006), F.p(x, -0.156, 0.0), rot=R, bevel=0.002, seg=1, name='softkey')
-    placard(k, F, 'bezel-l' if s < 0 else 'bezel-r', -0.068, -0.1745, 0.180, 0.0125, z=-0.0036)
-    k.rev('btnGreen', [(0.0, 0.0), (0.0026, 0.0), (0.0020, 0.0016), (0.0, 0.0018)], F.p(0.226, -0.1745, -0.004), F.v(0, 0, 1), 8, 'power-led')
-    hw_pot(k, Face(F.p(0.196, -0.1745, -0.004), R), 0, 0, 60)
-    for x, y in [(sx * 0.240, sy) for sx in (-1, 1) for sy in (0.150, -0.176)]:
-        cap_screw(k, F.p(x, y, -0.004), F.v(0, 0, 1), 0.0042)
-    # hood: visor and two cheeks, a thin sheet with a rolled front edge
-    k.box('panelDark', (0.510, 0.004, 0.092), F.p(0, 0.164, 0.016), rot=R, bevel=0.0015, seg=1, name='hood-visor')
-    k.tube('panelDark', [F.p(-0.255, 0.164, 0.062), F.p(0.255, 0.164, 0.062)], 0.004, 8, 'hood-roll')
-    for sx in (-1, 1):
-        profile(k, 'panelDark', F, [(0.166, -0.030), (0.166, 0.062), (0.060, 0.022), (-0.040, 0.0), (-0.040, -0.030)], sx * 0.253 - 0.002, sx * 0.253 + 0.002,
-                name='hood-cheek')
-    # rear: fins, connectors, dataplate
-    for i in range(11):
-        k.box('metalDark', (0.006, 0.20, 0.016), F.p(-0.15 + i * 0.030, 0.035, -0.069), rot=R, bevel=0, name='heat-fin')
-    placard(k, Face(F.p(0.0, -0.135, -0.0612), R @ yaw(180)), 'mfd-data', 0, 0, 0.090, 0.036)
-    # tilt yoke
-    ty, tz = -0.012, -0.036
-    for sx in (-1, 1):
-        ax = F.v(sx)
-        k.rev('metal', [(0.0, 0.0), (0.020, 0.0), (0.020, 0.004), (0.0, 0.004)], F.p(sx * 0.250, ty, tz), ax, 16, 'tilt-washer')
-        profile(k, 'metalDark', F, [(ty + 0.020, tz + 0.012), (ty + 0.020, tz - 0.014), (ty - 0.052, tz - 0.118), (ty - 0.080, tz - 0.118), (ty - 0.080, tz - 0.092), (ty - 0.020, tz + 0.012)],
-                sx * 0.2585 - 0.004, sx * 0.2585 + 0.004, 0.002, 'yoke-arm')
-        fluted(k, 'cap', F.p(sx * 0.2625, ty, tz), ax, 0.017, 0.016, 12, 0.13)
-        k.rev('crateOrange', [(0.0, 0.016), (0.008, 0.016), (0.008, 0.0175), (0.0, 0.0175)], F.p(sx * 0.2625, ty, tz), ax, 10, 'tilt-cap')
-    k.rev('metalDark', [(0.0, 0.0), (0.013, 0.0), (0.013, 0.525), (0.0, 0.525)], F.p(-0.2625, ty - 0.066, tz - 0.105), F.v(1), 12, 'yoke-tube')
-    hub = F.p(0, ty - 0.066, tz - 0.105)
-    top_y = 1.8505
-    k.rev('metalDark', [(0.024, 0.0), (0.024, 0.050), (0.0, 0.050)], (hub.x, hub.y - 0.025, hub.z), (0, 1, 0), 16, 'yoke-hub')
-    k.rev('metal', [(0.0, 0.0), (0.017, 0.0), (0.017, hub.y - top_y), (0.0, hub.y - top_y)], (hub.x, top_y, hub.z), (0, 1, 0), 16, 'swivel-post')
-    k.rev('metalDark', [(0.050, 0.0), (0.050, 0.006), (0.030, 0.012), (0.026, 0.030), (0.017, 0.030)], (hub.x, top_y, hub.z), (0, 1, 0), 24, 'swivel-base')
-    for i in range(4):
-        a = math.pi / 4 + i * math.pi / 2
-        k.bolt((hub.x + math.cos(a) * 0.040, top_y + 0.006, hub.z + math.sin(a) * 0.040), (0, 1, 0), 0.0055)
-    k.tube('chrome', [(hub.x + s * 0.026, top_y + 0.021, hub.z), (hub.x + s * 0.062, top_y + 0.021, hub.z + 0.012)], 0.004, 8, 'swivel-lock')
-    k.rev('rubber', [(0.0, 0.0), (0.007, 0.0), (0.007, 0.022), (0.0, 0.022)], (hub.x + s * 0.058, top_y + 0.021, hub.z + 0.0107), (s * 0.95, 0, 0.32), 8, 'swivel-lock-grip')
-    # two leads from the back of the unit into a grommet plate on the console
-    for j, dx in enumerate((-0.11, -0.065)):
-        at = F.p(dx * -s, -0.155, -0.061)
-        connector(k, at, F.v(0, 0, -1), 0.011)
-        end = Vector((cx + s * (0.11 - j * 0.045), top_y, -8.585))
-        cable(k, [at + F.v(0, 0, -0.034), at + F.v(0, -0.02, -0.065), end + Vector((0, 0.07, 0.01)), end + Vector((0, 0.012, 0)), end - Vector((0, 0.01, 0))], 0.0055)
-        k.rev('rubber', [(0.012, 0.0), (0.012, 0.004), (0.008, 0.012), (0.0058, 0.012)], end, (0, 1, 0), 10, 'grommet')
-    k.box('metalDark', (0.12, 0.004, 0.05), (cx + s * 0.0875, top_y - 0.001, -8.585), bevel=0.001, seg=1, name='grommet-plate')
-
-
 def side_console(k, s):
     cx = s * 0.95
     top = 1.8485
-    k.box('panelDark', (0.58, 0.68, 1.58), (cx, 1.44, -7.91), bevel=0.026, name='side-pedestal')
+    # The base runs forward under the desk; the control deck stops short of it, so
+    # its nose never stands between the pilot and the side display.
+    k.box('panelDark', (0.58, 0.55, 1.58), (cx, 1.375, -7.91), bevel=0.018, name='side-pedestal')
+    k.box('panelDark', (0.58, 0.30, 1.13), (cx, 1.63, -7.685), bevel=0.026, name='side-pedestal')
     # Replace the blank aft casting with the removable electronics intake.
     k.box('metalDark',(.494,.528,.016),(cx,1.46,-7.119),bevel=.007,name='pedestal-gasket')
     k.box('panelGrey',(.472,.506,.020),(cx,1.46,-7.11),bevel=.008,name='filter-access')
@@ -762,8 +674,8 @@ def side_console(k, s):
     k.box('crateOrange',(.038,.012,.003),(cx,1.606,-7.085),bevel=.001,name='lock-flag')
     k.label('AVIONICS   /   '+('01' if s < 0 else '02'),.015,(cx,1.55,-7.098),(1,0,0),(0,1,0),'decalLight')
     k.box('trim', (0.62, 0.082, 1.61), (cx, 1.099, -7.91), bevel=0.014, name='pedestal-kick')
-    k.box('metalDark', (0.60, 0.055, 1.60), (cx, 1.81, -7.91), bevel=0.012, name='pedestal-rim')
-    k.box('panelGrey', (0.55, 0.026, 1.52), (cx, 1.8355, -7.91), bevel=0.006, name='pedestal-deck')
+    k.box('metalDark', (0.60, 0.055, 1.15), (cx, 1.81, -7.685), bevel=0.012, name='pedestal-rim')
+    k.box('panelGrey', (0.55, 0.026, 1.11), (cx, 1.8355, -7.685), bevel=0.006, name='pedestal-deck')
     # finger rail along the inboard edge, on three stand-offs
     rail_x, rim = cx - s * 0.287, 1.8375
     k.tube('metal', smooth_path([(rail_x, rim, -8.20), (rail_x, rim + 0.034, -8.17), (rail_x, rim + 0.034, -7.30), (rail_x, rim, -7.27)], 3), 0.007, 10, 'finger-rail')
@@ -791,7 +703,6 @@ def side_console(k, s):
     F, at = console_plate(k, aft, (cx, top + 0.005, -7.530))
     k.box('cushion', (0.48, 0.038, 0.17), (cx, top + 0.015, -7.150), bevel=0.014, seg=3, name='wrist-rest')
     k.box('metalDark', (0.50, 0.010, 0.19), (cx, top + 0.001, -7.150), bevel=0.003, seg=1, name='wrist-rest-tray')
-    display_unit(k, s, 1 if s < 0 else 2, 'systems' if s < 0 else 'nav')
     return F, at, aft
 
 

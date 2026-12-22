@@ -265,9 +265,12 @@ def _along(path, y):
     return path[0][0] if y < path[0][1] else path[-1][0]
 
 
+STERN = [(0,14.52),(2.70,14.64),(4.44,16.98)]        # the belly ends along the door sill and the drive housings
+
+
 def outline():
     side = [(chine(y)-.05, y) for y in [-18.15+.5*i for i in range(70)] if y < 16.6]
-    aft = [(chine(16.75)-.05,16.75),(6.4,17.12),(4.9,16.92),(3.42,16.62),(3.30,15.25),(0,14.52)]
+    aft = [(chine(16.75)-.05,16.75),(6.4,17.12)]+STERN[::-1]
     half = side+aft
     return [(0,-18.75)] + half + [(-x,y) for x,y in reversed(half[:-1])]
 

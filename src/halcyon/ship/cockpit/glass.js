@@ -67,6 +67,12 @@ export function makeCanopyGlass(probes) {
         return fract((p.x + p.y) * p.x);
       }
 
+      // Keep the seat webbing and blank display cards in the same subdued
+      // range as the surrounding reflected console.
+      vec3 quiet(vec3 c) {
+        return mix(c, vec3(dot(c, vec3(0.24, 0.68, 0.08))), 0.58) / (1.0 + 3.8 * max(c.r, max(c.g, c.b)));
+      }
+
       vec3 screenAlong(vec3 origin, vec3 rayDir) {
         vec3 n = cross(uAcross, uDown);
         float incidence = dot(rayDir, n);
@@ -134,24 +140,28 @@ export function makeCanopyGlass(probes) {
           (mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), ray)) * max(abs(ray), vec3(0.0001)));
         float depth = min(distToWall.x, min(distToWall.y, distToWall.z));
         vec2 uv = equirectUv(normalize(vPosition + ray * depth - eye));
-        vec3 room = cockpit ? textureLod(uCockpitProbe, uv, 3.6).rgb : texture2D(uCabinProbe, uv).rgb;
+        vec3 room = cockpit ? textureLod(uCockpitProbe, uv, 5.6).rgb : texture2D(uCabinProbe, uv).rgb;
         vec3 reflected;
         if (cockpit) {
           float border = 1.0 - smoothstep(0.0, 0.21, vSeal);
           float edge = 1.0 - smoothstep(0.002, 0.064, vSeal);
           float rake = 1.0 - NdotV;
-          float energy = max(room.r, max(room.g, room.b));
-          // Keep the seat webbing and blank display cards in the same
-          // subdued range as the surrounding reflected console.
-          room = mix(room, vec3(dot(room, vec3(0.24, 0.68, 0.08))), 0.58);
-          room *= uCabinLight * uRoomGain / (1.0 + 3.8 * energy);
+          // The pane carries one even veil, the average of the whole deck, with
+          // only a trace of the shapes in it: the open bow bay and the footwell
+          // would otherwise stand in the windscreen as dark stains, over the
+          // stars and over a daylit sea alike. Clear shapes keep to the border.
+          vec3 veil = quiet(textureLod(uCockpitProbe, vec2(0.5, 0.42), 9.0).rgb);
+          room = quiet(room);
           float fresnel = min(reflectance, 0.18);
-          reflected = room * vec3(0.82, 0.96, 1.0) * (0.032 + fresnel * 0.68 + border * 0.045);
+          reflected = (veil * 0.030 + mix(veil, room, 0.2) * (fresnel - 0.0237) * 0.16 + room * border * 0.045)
+                    * vec3(0.82, 0.96, 1.0) * uCabinLight * uRoomGain;
           vec3 fill = vec3(0.053, 0.076, 0.09) * uCabinLight + min(uSky, vec3(0.38)) * 0.24;
           // A narrow return from the second ply, only along the gasket.
           float line = 1.0 - smoothstep(0.0, 0.016 + fwidth(vSeal), abs(vSeal - 0.032));
           reflected += fill * (0.009 + 0.021 * rake * rake + 0.026 * border + 0.057 * edge + 0.056 * line);
-          reflectance = fresnel + 0.016 + 0.085 * border + 0.25 * edge;
+          // The steep foot of the windscreen may only take away what it gives
+          // back, or it shades the sea ahead and swallows the stars.
+          reflectance = 0.012 + (fresnel - 0.0237) * 0.22 + 0.055 * border + 0.22 * edge;
           // Live attitude display: the inner-face image plus the fainter ghost
           // from the outer ply, offset by the pane thickness.
           vec3 shift = -normal * 0.028 + (view - normal * NdotV) * 0.012;

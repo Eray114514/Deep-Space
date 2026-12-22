@@ -30,7 +30,7 @@ const probe = /* wgsl */`
 fn hullBounce(c: vec3f, gain: f32, tint: f32) -> vec3f {
   let y = dot(c, vec3f(0.2126, 0.7152, 0.0722));
   let cool = smoothstep(0.0, 0.24 * y + 0.0001, max(c.b, c.g) - c.r);
-  return mix(c, mix(c, vec3f(y), tint * cool) * gain, U.uHullAir);
+  return mix(c, vec3f(y), tint * cool) * mix(1.0, gain, U.uHullAir);
 }
 fn probeLocalDir(world: vec3f) -> vec3f {
   return normalize((U.uWorldToShip * vec4f(world, 0)).xyz);
@@ -40,6 +40,8 @@ fn shipIrradiance(n: vec3f) -> vec3f {
   let dir = probeLocalDir(transformNormalByInverseViewMatrix(n, frame.viewMatrix));
   return PI * samplePMREM(envMap, envMapSampler, U.envMapRotation * dir, 1.0).rgb * U.envMapIntensity;
 }
+// Under the coaming nothing mirrors the sky: baked view through the glazing.
+var<private> windowView: f32 = 1.0;
 fn shipRadiance(view: vec3f, n: vec3f, rough: f32, worldPos: vec3f) -> vec3f {
   if (U.zone == 0) { return getIBLRadiance(view, n, rough); }
   let ray = normalize(mix(reflect(-view, n), n, pow4(rough)));
@@ -54,7 +56,7 @@ fn shipRadiance(view: vec3f, n: vec3f, rough: f32, worldPos: vec3f) -> vec3f {
   let sampleDir = normalize(mix(boxed, shipDir, rough * rough));
   let room = samplePMREM(envMap, envMapSampler, U.envMapRotation * sampleDir, rough).rgb * U.envMapIntensity;
   let escape = select(0.0, smoothstep(-0.34, -0.20, sampleDir.y) * (1.0 - smoothstep(0.10, 0.40, sampleDir.z)), U.zone == 2);
-  let outside = escape*(1.0 - rough * 0.6);
+  let outside = escape*(1.0 - rough * 0.6) * windowView;
   let soft = 0.006 + rough * rough * 0.5;
   let exterior = mix(U.uShipWinSky, U.uShipPlanetColor, smoothstep(U.uShipPlanetCos - soft, U.uShipPlanetCos + soft, dot(worldDir, U.uShipPlanetDirWorld)));
   return room * (1.0 - 0.85 * outside) + exterior * outside;
@@ -138,6 +140,7 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
 ${paneWater}
 @fragment fn fs(i: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   upperRow = (u32(i.clip.y) & 1u) == 0u;
+  if (U.zone == 2) { windowView = smoothstep(0.0, 0.30, 1.0 - i.paint.b); }
   let vShipPaint = i.paint.rgb;
   let vShipWear = i.paint.a;
   let vShipPos = i.pos;
@@ -231,10 +234,15 @@ ${paneWater}
   reflectedLight.indirectDiffuse += material.diffuseContribution * i.baked * U.uCabinIndirect;
   var glassOut = vec4f(0);
   ${chunks.lights_fragment_end || (glass ? GLASS_COAT : '')}
+  ${spec?.interior ? `
+  if (U.uShipCockpitWindow > 0.5) {
+    reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 1.0, 0.74);
+    reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 1.0, 0.66);
+  }` : ''}
   ${spec && !spec.interior ? `
-  reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 0.78, 0.57);
-  reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 0.56, 0.62);
-  clearcoatSpecularIndirect = hullBounce(clearcoatSpecularIndirect, 0.72, 0.43);
+  reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 0.78, 0.82);
+  reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 0.56, 0.80);
+  clearcoatSpecularIndirect = hullBounce(clearcoatSpecularIndirect, 0.72, 0.62);
   ${exteriorFinish(true, !!spec.coat)}` : ''}
   var outgoing = (reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)
     +(reflectedLight.directSpecular + reflectedLight.indirectSpecular) + totalEmissiveRadiance;
