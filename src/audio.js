@@ -86,7 +86,8 @@ export class FlightAudio {
     this.sfx.prewarm(['step_deck', 'step_hangar', 'step_metal', 'step_concrete',
       'step_grass', 'step_sand', 'step_snow', 'step_water',
       'rifle_shot', 'rifle_tail_out', 'rifle_dry', 'reload_magout', 'reload_magin',
-      'reload_bolt', 'shell_bounce', 'rain', 'rain_interior', 'thunder', 'wind', 'sea']);
+      'reload_bolt', 'shell_bounce', 'rain', 'rain_interior', 'thunder', 'wind', 'sea',
+      'tree_crack', 'tree_strain', 'tree_thud', 'tree_rustle', 'impact_wood']);
 
     // Menu foley bypasses the master so it still plays while the game (and
     // therefore the master gain) is paused.
@@ -369,10 +370,23 @@ export class FlightAudio {
       this.noiseBurst({ duration: 1.25, gain: 0.17, from: 3600, to: 720, q: 0.58 });
       this.tone({ from: 118, to: 64, duration: 0.9, gain: 0.08, lowpass: 900 });
     } else if (kind === 'landing') {
-      this.tone({ from: 148, to: 72, duration: 0.72, gain: 0.13, lowpass: 900 });
+      // the drive swings from pushing to holding back
+      this.tone({ from: 92, to: 47, duration: 1.1, gain: 0.12, type: 'sine', lowpass: 400 });
+      this.noiseBurst({ duration: 1.3, gain: 0.07, from: 640, to: 210, q: 0.6 });
     } else if (kind === 'touchdown') {
-      this.noiseBurst({ duration: 0.32, gain: 0.16, from: 190, to: 85, q: 1.3 });
-      this.tone({ from: 58, to: 38, duration: 0.4, gain: 0.2, lowpass: 260 });
+      // tonnes onto two legs: ground, then oil pushed through the struts, then the frame giving a little
+      this.noiseBurst({ duration: 0.5, gain: 0.22, from: 210, to: 58, q: 0.9 });
+      this.tone({ from: 54, to: 27, duration: 0.75, gain: 0.3, type: 'sine', lowpass: 200 });
+      this.noiseBurst({ duration: 0.09, gain: 0.07, from: 1500, to: 520, q: 1.6, delay: 0.02 });
+      this.noiseBurst({ duration: 0.62, gain: 0.05, from: 2600, to: 1150, q: 0.9, delay: 0.1 });
+      this.tone({ from: 101, to: 73, duration: 0.85, gain: 0.05, type: 'sawtooth', lowpass: 300, delay: 0.32 });
+      this.tone({ from: 163, to: 149, duration: 0.4, gain: 0.018, type: 'triangle', lowpass: 700, delay: 0.95 });
+    } else if (kind === 'gear-load') {
+      // the nose leg takes its share
+      this.noiseBurst({ duration: 0.34, gain: 0.12, from: 260, to: 80, q: 1 });
+      this.tone({ from: 66, to: 35, duration: 0.5, gain: 0.17, type: 'sine', lowpass: 220 });
+      this.noiseBurst({ duration: 0.5, gain: 0.04, from: 2900, to: 1400, q: 1, delay: 0.07 });
+      this.tone({ from: 124, to: 96, duration: 0.6, gain: 0.03, type: 'sawtooth', lowpass: 340, delay: 0.4 });
     } else if (kind === 'board') {
       this.tone({ from: 220, to: 330, duration: 0.25, gain: 0.1, lowpass: 1200 });
       this.tone({ from: 330, to: 495, duration: 0.34, gain: 0.08, delay: 0.16, lowpass: 1500 });
@@ -414,17 +428,6 @@ export class FlightAudio {
       this.tone({ from: 440, to: 660, duration: 0.18, gain: 0.06, lowpass: 1800 });
       this.noiseBurst({ duration: 2.2, gain: 0.14, from: 220, to: 1650, q: 0.55, delay: 0.18 });
       this.tone({ from: 44, to: 104, duration: 2.1, gain: 0.15, type: 'sawtooth', lowpass: 920, delay: 0.2 });
-    } else if (kind === 'treefall') {
-      const k = Math.max(0.25, Math.min(1, Number(options.density) || 0.7));
-      const d = Math.max(0, Number(options.delay) || 0);
-      // Timber strain, root snap, then staggered heavy bole impacts & canopy rustle
-      this.tone({ from: 138, to: 74, duration: 0.42, gain: 0.07 * k, type: 'sawtooth', lowpass: 480, delay: d + 0.18 });
-      this.noiseBurst({ duration: 0.11, gain: 0.11 * k, from: 1450, to: 520, q: 2.4, delay: d + 0.36 });
-      this.noiseBurst({ duration: 0.13, gain: 0.09 * k, from: 1180, to: 420, q: 2.1, delay: d + 0.72 });
-      this.tone({ from: 76, to: 34, duration: 0.36, gain: 0.16 * k, lowpass: 240, delay: d + 1.08 });
-      this.noiseBurst({ duration: 0.65, gain: 0.12 * k, from: 880, to: 260, q: 0.9, delay: d + 1.04 });
-      this.tone({ from: 66, to: 30, duration: 0.38, gain: 0.13 * k, lowpass: 210, delay: d + 1.56 });
-      this.noiseBurst({ duration: 0.72, gain: 0.10 * k, from: 720, to: 210, q: 0.85, delay: d + 1.50 });
     }
   }
 
@@ -570,7 +573,7 @@ export class FlightAudio {
   }
 
   update({ state, speed, atmosphere, boosting, warp, rift = 0, water = 0, underwater = false,
-    canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, paused }) {
+    canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, jets = null, paused }) {
     if (this.disposed) return;
     if (!this.ready || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -595,11 +598,16 @@ export class FlightAudio {
     } else this.jumpWind?.release();
     set(this.master.gain, active * 0.34, 0.05);
     const driveGain = flightGain(atmosphere);
-    set(this.engineBus.gain, active * driveGain * (flight ? 0.065 + speedK * 0.065 + boostK * 0.070 : 0),
-      boostK ? 0.22 : 0.38);
-    set(this.engineFilter.frequency, underwater ? 150 : 220 + speedK * 190 + boostK * 540, 0.32);
-    set(this.airGain.gain, jumping ? 0 : active * atmosphere * (flight ? driveGain : 1) * (0.02 + speedK * 0.25 + boostK * 0.12 + heat * .42), 0.1);
-    set(this.airFilter.frequency, 480 + speedK * 3200 + boostK * 1200, 0.08);
+    // Coming down or lifting off the engines are heard for the weight they carry,
+    // nearer the ground also for what they blow along it; they wind down slowly.
+    const near = jets ? 1 / (1 + (jets.distance / 70) ** 2) : 0;
+    const load = jets ? Math.min(1.5, jets.load) * near : 0, blow = jets ? load * Math.exp(-Math.max(0, jets.height) / 13) * atmosphere : 0;
+    set(this.engineBus.gain, active * driveGain * ((flight ? 0.065 + speedK * 0.065 + boostK * 0.070 : 0) * (jets ? 0.4 : 1) + load * 0.16),
+      boostK ? 0.22 : jets ? 0.16 : this.hadJets && !boosting ? 1.1 : 0.38);
+    if (jets) this.hadJets = true; else if (state === 'space') this.hadJets = false;
+    set(this.engineFilter.frequency, underwater ? 150 : 220 + speedK * 190 + boostK * 540 + load * 420 * (0.4 + 0.6 * near), jets ? 0.14 : 0.32);
+    set(this.airGain.gain, jumping ? 0 : active * (atmosphere * (flight ? driveGain : 1) * (0.02 + speedK * 0.25 + boostK * 0.12 + heat * .42) + blow * 0.2), 0.1);
+    set(this.airFilter.frequency, 480 + (speedK * 3200 + boostK * 1200) * (1 - 0.8 * Math.min(1, blow)) + blow * 260, 0.08);
     set(this.warpGain.gain, active * (warpK * .26 + field * .08), 0.05);
     set(this.warpFilter.frequency, 900 + warpK * 4800 + field * 640, 0.05);
     set(this.warpToneGain.gain, active * (warpK * .12 + field * .044 + spool * (1 - spool) * .31), .18);

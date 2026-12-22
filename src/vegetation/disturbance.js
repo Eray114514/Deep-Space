@@ -1,16 +1,17 @@
 // Vegetation disturbance: what the ship's downwash and landing footprint do to
-// trees, shrubs, grass and scanned ground plants.
+// grass, shrubs and scanned ground plants, and where the trees it strikes are kept.
 //
 // Two kinds of record, both anchored to the planet surface:
 //
 //   scar      an oriented landing site (center, ship forward axis, radius,
-//             deterministic seed). Trees inside its organic blast swath bend
-//             progressively, uproot or whip-bend by size/age, follow gravity
-//             with ground bounce and crown squash onto the CPU TerrainHeightField
-//             slope, and stay down. Scars persist per planet across reloads
-//             (canonical IDs + positions only; bounded cap).
+//             deterministic seed): the ground cover inside it is pressed flat
+//             and stays so. Scars persist per planet across reloads (canonical
+//             IDs + positions only; bounded cap). The WebGL 2 fallback also
+//             fells its trees by them.
 //   downwash  one transient disc under a hovering, landing or departing ship.
 //             Plants lean and ripple away from it and recover once it is gone.
+//
+// Trees themselves are struck one by one by the hull (`trees`, tree-strikes.js).
 //
 // Positions are planet-local doubles. Each consumer (tree field, scatter deck,
 // scanned plants, terrain far canopy) has its own render origin and asks for
@@ -25,6 +26,7 @@
 //                  tangent plane (includes curvature), g = dh/dsx, b = dh/dsz, a = valid.
 
 import * as THREE from 'three';
+import { TreeStrikes } from './tree-strikes.js';
 
 export const SCAR_CAP = 8;
 export const DISTURBANCE_CAP = SCAR_CAP + 1;
@@ -140,74 +142,6 @@ export function sampleScarPatch(patch, sx, sz) {
 
 // Halcyon VII oriented hull + wing + open rear ramp walkway half-width (metres).
 // Ship-local: -Z = nose (-20.75 m), +Z = aft/ramp (+15.15..+20.5 m + exit apron), +/-X = wings (±11.9 m).
-export function shipHalfWidth(sz) {
-  const noseToCabin = mix(3.8, 5.2, smoothstep(-22.0, -10.0, sz));
-  const mainBody = mix(noseToCabin, 9.2, smoothstep(-8.5, -3.5, sz));
-  const wingAdd = 4.6 * smoothstep(2.5, 6.0, sz) * (1.0 - smoothstep(14.0, 17.5, sz));
-  return mix(mainBody + wingAdd, 4.4, smoothstep(18.5, 21.5, sz));
-}
-
-// Signed distance & outward escape normal from the oriented ship hull + ramp footprint.
-// Returns { outX, outZ, dist } where dist < 0 means strictly inside the footprint.
-export function shipFootprint(sx, sz, r) {
-  const zMin = -22.2;
-  const zMax = 24.8;
-  const cz = clamp(sz, zMin, zMax);
-  const hw = shipHalfWidth(cz);
-  const signX = (sx > 0.08 || (Math.abs(sx) <= 0.08 && r >= 0.5)) ? 1.0 : -1.0;
-  const dx = Math.abs(sx) - hw;
-  const dzNose = zMin - sz;
-  const dzAft = sz - zMax;
-  const dz = Math.max(dzNose, dzAft);
-  if (dx < 0 && dz < 0) {
-    const penX = -dx;
-    const penZ = -dz;
-    if (penX <= penZ + 1.5) {
-      const tipZ = (sz > 0 ? 1.0 : -1.0) * smoothstep(5.0, 0.0, penZ);
-      const len = Math.hypot(signX, tipZ * 0.45) || 1;
-      return { outX: signX / len, outZ: (tipZ * 0.45) / len, dist: -penX };
-    }
-    const outZ = dzAft > dzNose ? 1.0 : -1.0;
-    const side = signX * 0.25 * smoothstep(4.5, 0.0, penX);
-    const len = Math.hypot(side, outZ) || 1;
-    return { outX: side / len, outZ: outZ / len, dist: -penZ };
-  }
-  const ox = Math.max(dx, 0) * signX;
-  const oz = dz > 0 ? (dzAft > dzNose ? 1.0 : -1.0) * dz : 0;
-  const dist = Math.hypot(ox, oz);
-  if (dist > 1e-3) return { outX: ox / dist, outZ: oz / dist, dist };
-  return { outX: signX, outZ: 0, dist: 0 };
-}
-
-export function scarRagged(sx, sz, seed, r) {
-  const phi = Math.atan2(sz, sx);
-  const s = seed * 6.2831853;
-  return 1.0
-    + 0.22 * Math.sin(phi * 2.0 + s * 1.3)
-    + 0.16 * Math.sin(phi * 3.0 - s * 2.7 + 1.1)
-    + 0.11 * Math.cos(phi * 5.0 + s * 4.1 - 0.6)
-    + 0.18 * (r - 0.5);
-}
-
-// Gravity-pendulum fall with two damped ground rebounds & post-impact branch shudder.
-export function pendulumCurve(u, r) {
-  if (u <= 0) return { fall: 0, bounce: 0, shudder: 0, settled: 0 };
-  if (u < 1) {
-    return { fall: u * u * (0.28 + 0.72 * u), bounce: 0, shudder: 0, settled: 0 };
-  }
-  const v = u - 1.0;
-  let rebound = 0;
-  if (v < 0.28) {
-    const b1 = v / 0.28;
-    rebound = (0.068 + 0.032 * r) * 4.0 * b1 * (1.0 - b1);
-  } else if (v < 0.46) {
-    const b2 = (v - 0.28) / 0.18;
-    rebound = (0.022 + 0.012 * r) * 4.0 * b2 * (1.0 - b2);
-  }
-  const shudder = Math.sin(v * 32.0 + r * 6.2831853) * Math.exp(-v * 5.8);
-  return { fall: 1.0 - rebound, bounce: rebound, shudder, settled: clamp(v / 0.46, 0, 1) };
-}
-
 function createTerrainDataTexture() {
   const data = new Float32Array(SCAR_PATCH_RES * SCAR_PATCH_RES * SCAR_CAP * 4);
   const tex = new THREE.DataTexture(data, SCAR_PATCH_RES, SCAR_PATCH_RES * SCAR_CAP, THREE.RGBAFormat, THREE.FloatType);
@@ -227,6 +161,8 @@ export class VegetationDisturbance {
     this.planet = null;
     this.scarsByPlanet = new Map();
     this.scars = [];
+    // what happens to the trees themselves, wherever the game places them on the graphics card
+    this.trees = new TreeStrikes();
     this.downwash = { center: new THREE.Vector3(), radius: 1, push: 0, refreshed: false };
     this.revision = 0;
     this.storage = storage;
@@ -266,10 +202,12 @@ export class VegetationDisturbance {
         h: s.hullClear ? 1 : 0,
       }));
     }
-    return { v: STORAGE_VERSION, planets };
+    return { v: STORAGE_VERSION, planets, trees: this.trees.serialize() };
   }
 
   savePersisted() {
+    this._sinceSave = 0;
+    this.trees.unsaved = false;
     if (!this.storage || !this.storageKey) return;
     try {
       this.storage.setItem(this.storageKey, JSON.stringify(this.serialize()));
@@ -283,6 +221,7 @@ export class VegetationDisturbance {
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (!parsed || parsed.v !== STORAGE_VERSION || typeof parsed.planets !== 'object') return;
+      this.trees.load(parsed.trees);
       for (const [planetId, entries] of Object.entries(parsed.planets)) {
         if (!Array.isArray(entries)) continue;
         const list = [];
@@ -368,6 +307,7 @@ export class VegetationDisturbance {
       this._terrainDirty = true;
       this.revision++;
     }
+    this.trees.setWorld(planetId, this.planet);
     if (planetId != null && this.planet) this.ensurePatches(this.planet);
   }
 
@@ -413,7 +353,12 @@ export class VegetationDisturbance {
     this._enforceGlobalCap();
     this._terrainDirty = true;
     this.revision++;
-    if (instant) this.savePersisted();
+    if (instant) {
+      // nobody saw this ship land: the trees went down under it all the same
+      if (scar.hullClear) this.trees.stand(grounded.clone().addScaledVector(basis.up, 2.4),
+        new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(basis.right, basis.up, basis.fwd.clone().negate())));
+      this.savePersisted();
+    }
     return scar;
   }
 
@@ -462,6 +407,9 @@ export class VegetationDisturbance {
       this.revision++;
     }
     this.downwash.refreshed = false;
+    // the trees that went down, once there is quiet to write them down in
+    this._sinceSave = (this._sinceSave || 0) + step;
+    if (this.trees.unsaved && this._sinceSave > (this.trees.live.length ? 20 : 3)) this.savePersisted();
 
     for (const scar of this.scars) {
       if (!scar.live) continue;
@@ -514,102 +462,6 @@ export class VegetationDisturbance {
     }
   }
 
-  // CPU mirror of the shader's tree fall evaluation for collision (resolveTrees) and unit tests.
-  // Returns { archetype, fallen, angle, restAngle, slideDist, basePos, tipPos, fallDir } in planet-local space.
-  evaluateTree(root, up, realHeight, realRadius, rand) {
-    let best = null;
-    for (let i = 0; i < this.scars.length; i++) {
-      const scar = this.scars[i];
-      if (scar.fell <= 1e-4 && scar.age <= 1e-4 && scar.blast <= 1e-4) continue;
-      const offX = root.x - scar.center.x, offY = root.y - scar.center.y, offZ = root.z - scar.center.z;
-      const sx = offX * scar.right.x + offY * scar.right.y + offZ * scar.right.z;
-      const sz = -(offX * scar.fwd.x + offY * scar.fwd.y + offZ * scar.fwd.z);
-      if (sx * sx + sz * sz > (scar.radius + 36) ** 2) continue;
-
-      const fp = scar.hullClear
-        ? shipFootprint(sx, sz, rand)
-        : (() => {
-            const d = Math.hypot(sx, sz);
-            return d > 1e-3 ? { outX: sx / d, outZ: sz / d, dist: d } : { outX: 1, outZ: 0, dist: 0 };
-          })();
-      const ragged = scarRagged(sx, sz, scar.seed, rand);
-      const outerReach = scar.radius * 0.66 * ragged;
-      if (fp.dist > outerReach + 12) continue;
-
-      const isSapling = realRadius < 0.21 || realHeight < 13.0;
-      const isVeteran = !isSapling && realRadius > 0.52 && fp.dist > 6.5;
-      const willFall = !isVeteran && (fp.dist < outerReach);
-      if (!willFall) {
-        if (!best) best = { archetype: isVeteran ? 'veteran' : 'rim', fallen: false, fall: 0, angle: 0, restAngle: 0, slideDist: 0, basePos: root.clone(), tipPos: root.clone().addScaledVector(up, realHeight), fallDir: up.clone() };
-        continue;
-      }
-
-      const clearMargin = scar.hullClear ? (2.2 + 1.4 * rand) : 0;
-      const slideDist = scar.hullClear && fp.dist < clearMargin ? (clearMargin - fp.dist) : 0;
-      const devScale = smoothstep(3.5, 10.0, fp.dist);
-      const yawDev = (rand * 2 - 1) * mix(0.10, 0.42, devScale);
-      const cs = Math.cos(yawDev), sn = Math.sin(yawDev);
-      const dx = fp.outX * cs - fp.outZ * sn;
-      const dz = fp.outX * sn + fp.outZ * cs;
-
-      const sx1 = sx + fp.outX * slideDist;
-      const sz1 = sz + fp.outZ * slideDist;
-      const h0 = sampleScarPatch(scar.patch, sx, sz).h;
-      const h1 = sampleScarPatch(scar.patch, sx1, sz1).h;
-      // Exact trunk centerline resting height after pivoting around (0.64*R, 0.18*R)
-      const baseH = isSapling ? 0.18 : clamp(realRadius * 0.82, 0.12, 0.44);
-      let restAngle = Math.PI * 0.5;
-      if (scar.patch) {
-        const probeD = Math.max(4.0, realHeight * 0.45);
-        const rawSlope = clamp((sampleScarPatch(scar.patch, sx1 + dx * probeD, sz1 + dz * probeD).h - h1) / probeD, -0.75, 0.75);
-        const cosA = 1 / Math.sqrt(1 + rawSlope * rawSlope);
-        let minTheta = 2.45;
-        for (const frac of [0.26, 0.52, 0.80]) {
-          const s = Math.max(2.0, realHeight * frac);
-          const dist = s * cosA;
-          const hs = sampleScarPatch(scar.patch, sx1 + dx * dist, sz1 + dz * dist).h;
-          const targetR = clamp(realRadius * (0.90 - frac * 0.45), 0.10, 0.42);
-          const dh = (hs - h1) + targetR - baseH;
-          const theta = Math.atan2(dist, dh);
-          if (theta < minTheta) minTheta = theta;
-        }
-        restAngle = clamp(minTheta, 0.85, 2.25);
-      }
-
-      const tFail = fp.dist < clearMargin
-        ? 0.12 + 0.16 * rand
-        : 0.35 + 0.036 * Math.max(0, fp.dist) + 0.42 * rand;
-      const hScale = clamp(realHeight / 28.0, 0.5, 1.3);
-      const fallDur = (fp.dist < clearMargin ? 0.85 : 1.05) + 0.28 * hScale;
-      const u = (scar.age - tFail) / fallDur;
-      const p = pendulumCurve(u, rand);
-      const slideT = smoothstep(0.0, 0.65, u);
-      const fallDir = scar.right.clone().multiplyScalar(dx).addScaledVector(scar.fwd, -dz).normalize();
-      const basePos = root.clone()
-        .addScaledVector(scar.right, fp.outX * slideDist * slideT)
-        .addScaledVector(scar.fwd, -fp.outZ * slideDist * slideT)
-        .addScaledVector(scar.up, (h1 - h0) * slideT + baseH * p.fall);
-      const angle = restAngle * p.fall;
-      const tipPos = basePos.clone()
-        .addScaledVector(fallDir, realHeight * Math.sin(angle))
-        .addScaledVector(scar.up, realHeight * Math.cos(angle));
-      const candidate = {
-        archetype: isSapling ? 'sapling' : 'uproot',
-        fallen: p.fall > 0.5,
-        fall: p.fall,
-        angle,
-        restAngle,
-        slideDist: slideDist * slideT,
-        basePos,
-        tipPos,
-        fallDir,
-        finalSx: sx1,
-        finalSz: sz1,
-      };
-      if (!best || candidate.fall > best.fall) best = candidate;
-    }
-    return best;
-  }
 }
 
 export const vegetationDisturbance = new VegetationDisturbance();
