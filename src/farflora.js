@@ -65,6 +65,9 @@ const FIELD_TIERS = TIERS.map((tier) => ({
   hi: tier.name === 'far' ? TREE_LOD.handover : tier.hi,
   cap: { horizon: 115000, far: 14000, mid: 3200, near: 800 }[tier.name],
 }));
+// Woods past the reach of the field, which the card has sown for itself
+// (webgpu/world/distant-trees.js): the same trees, from the same pictures.
+const DISTANT_TIER = { name: 'distant', geometry: 'horizon', lo: 1, hi: Infinity, cap: 1, shadow: false };
 const BAND_JITTER = 0.15;
 const BAND_LO_FRAC = 0.76;     // wide 24% crossfade band eliminates abrupt morph perception
 const SHADOW_MID_FRAC = 0.88;  // single deterministic non-overlapping shadow handoff
@@ -461,12 +464,13 @@ export class FarFlora {
     const mossLum = Math.max(1e-3, 0.2126 * canopy.r + 0.7152 * canopy.g + 0.0722 * canopy.b);
     this.uniforms.uTreeMoss.value.set(canopy.r / mossLum * 0.075 * 1.05, canopy.g / mossLum * 0.075,
       canopy.b / mossLum * 0.075 * 0.6, temperate ? 0.75 : 0.3);
-    this.tiers = (this.field ? FIELD_TIERS : TIERS).map((tier) => ({
+    this.distant = pictures && this.sowBeyond?.(planet) || null;
+    this.tiers = (!this.field ? TIERS : this.distant ? [...FIELD_TIERS, DISTANT_TIER] : FIELD_TIERS).map((tier) => ({
       tier,
       // the horizon level of a species stands for every tree of it
-      meshes: speciesList.filter((species) => (pictures && tier.name === 'horizon' ? pictures.kinds.has(species)
+      meshes: speciesList.filter((species) => (pictures && tier.geometry === 'horizon' ? pictures.kinds.has(species)
         : species.geometries[tier.geometry])).map((species,index) => {
-        const horizon = tier.name === 'horizon';
+        const horizon = tier.geometry === 'horizon', distant = tier === DISTANT_TIER;
         const picture = pictures && horizon ? pictures.kinds.get(species) : null;
         // the planet owns the species geometry; the per-instance attributes
         // live on this field's own shallow copy
@@ -506,9 +510,9 @@ export class FarFlora {
         // level so no tier flashes specular silver in sunlight.
         const crown = new THREE.MeshLambertMaterial(foliage);
         const material = applyTreeField(crown, uniforms, tier);
-        const depthTier = this.cascadeShadows && !tier.shadow ? { ...tier, shadow: true } : tier;
+        const depthTier = distant ? { ...tier, name: 'horizon' } : this.cascadeShadows && !tier.shadow ? { ...tier, shadow: true } : tier;
         // a tree's picture casts its shadow into the far cascades as its meshes do into the near
-        const casts = tier.shadow || Boolean(picture && this.cascadeShadows);
+        const casts = !distant && (tier.shadow || Boolean(picture && this.cascadeShadows));
         webgpuPort('farflora')?.(material, this.field ? {...depthTier, gpuOwner:true} : depthTier, uniforms);
         const im = new THREE.InstancedMesh(geometry, material, capacity);
         im.userData.plantCapacity=tier.cap;
@@ -527,13 +531,14 @@ export class FarFlora {
           im.name+=':'+(horizon ? 'all' : species.stage+species.variant);
         } else if (index>=2) im.name+=':'+index;
         im.userData.vegetationKind = tier.name;
+        if (distant) im.userData.distant = this.distant;
         im.count = 0;
         im.visible = false;
         im.frustumCulled = false;
         im.receiveShadow = true;
         im.castShadow = casts;
         im.userData.castsShadow = casts;
-        if (this.cascadeShadows) im.userData.cascadeCasterMin = tier.lo * (1 - BAND_JITTER)
+        if (this.cascadeShadows && !distant) im.userData.cascadeCasterMin = tier.lo * (1 - BAND_JITTER)
           * (this.field ? TREE_LOD.min * TREE_LOD.shadow : SHADOW_MID_FRAC);
         if (tier.shadow) {
           // Slightly firmer alphaTest (0.28 vs 0.40) keeps leafy shadow silhouettes
@@ -570,6 +575,8 @@ export class FarFlora {
   }
 
   clear() {
+    this.distant?.dispose();
+    this.distant = null;
     if (this.planet && this.meshes) {
       for (const im of [...this.meshes, ...this.plates.values()]) {
         this.planet.group.remove(im);

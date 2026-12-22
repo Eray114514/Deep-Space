@@ -69,7 +69,7 @@ export const TERRAIN_LAYOUT = [
   ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'], ['uMeadowReach', 'f32'], ['uMeadowWind', 'vec4f'],
   ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
   ['uScrubU', 'vec4f'], ['uScrubV', 'vec4f'],
-  ['uStandU', 'vec4f'], ['uStandV', 'vec4f'], ['uStandRange', 'vec4f'], ['uTreesOut', 'f32'], ...WOOD_CHART_LAYOUT,
+  ['uStandU', 'vec4f'], ['uStandV', 'vec4f'], ['uStandRange', 'vec4f'], ['uTreesOut', 'f32'], ['uWoodRise', 'vec4f'], ...WOOD_CHART_LAYOUT,
   ['uBed', 'vec4f'], ['uIceSurface', 'f32'],
   ['uBasinUp', 'vec4f'], ['uBasinU', 'vec4f'], ['uBasinV', 'vec4f'],
   ...LAND_LAYOUT, ['uEyeFar', 'vec3f'], ['uEyeNear', 'vec3f'], ['uSkyDust', 'vec4f'], ['uSkyHaze', 'f32'], ['air_uBetaMieScatter', 'vec3f'], ['air_uMieAsymmetry', 'f32'],
@@ -588,8 +588,7 @@ ${GRID_MORPH}
   // Never move the local ground coordinates used for material queries.
   if (U.uEarthLike > 0.5 && out.vExtra.w > 0.0) {
     let dist = length((object.modelViewMatrix * vec4f(transformed,1.0)).xyz);
-    let reach = mix(4200.0,U.uStandRange.y,U.uStandRange.x);
-    let envelope = smoothstep(0.60*reach,1.04*reach,dist)*(1.0-smoothstep(12000.0,26000.0,dist));
+    let envelope = smoothstep(U.uWoodRise.x,U.uWoodRise.y,dist)*(1.0-smoothstep(U.uWoodRise.z,U.uWoodRise.w,dist));
     if (envelope > 0.0) {
       let up = normalize(out.vLocalPos);
       let slope = 1.0 - saturate(dot(up,out.vLocalNrm));
@@ -1035,8 +1034,8 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         var tint = 1.0;
         var rainMix = smoothstep(0.3,0.7,vExtra.y);
         // how far the mesh of the ground has been raised to the tops of its trees (vs)
-        let envelope = smoothstep(0.60, 1.04, viewDist / mix(4200.0,U.uStandRange.y,U.uStandRange.x))
-          * (1.0-smoothstep(12000.0,26000.0,viewDist)) * (1.0-smoothstep(U.uSlopeLo,U.uSlopeHi,slope));
+        let envelope = smoothstep(U.uWoodRise.x,U.uWoodRise.y,viewDist)
+          * (1.0-smoothstep(U.uWoodRise.z,U.uWoodRise.w,viewDist)) * (1.0-smoothstep(U.uSlopeLo,U.uSlopeHi,slope));
         var raised = vExtra.w * 21.0;
         // The atlas stores projected crown area and premultiplied height,
         // colour and rainforest fraction.
@@ -2705,7 +2704,14 @@ export function portTerrainMaterial(material, planet) {
       uniforms.uStandU = { get value() { return desc.stands?.u ?? noStand; } };
       uniforms.uStandV = { get value() { return desc.stands?.v ?? noStand; } };
       uniforms.uStandRange = { get value() { return desc.stands?.range ?? noStand; } };
-      uniforms.uTreesOut = { get value() { return desc.woods?.standing ?? 1600; } };
+      uniforms.uTreesOut = { get value() { return desc.woods ? Math.max(desc.woods.standing,desc.woods.beyond) : 1600; } };
+      // The ground of a wood rises to its crowns where the trees thin out: from
+      // and to how far off it does, and where that is too fine to be seen again.
+      const woodRise = new THREE.Vector4();
+      uniforms.uWoodRise = { get value() {
+        const { range } = desc.stands || { range: noStand }, reach = 4200 + (range.y - 4200) * range.x, beyond = desc.woods?.beyond || 0;
+        return beyond ? woodRise.set(Math.max(0.32 * beyond, 2520), Math.max(0.88 * beyond, 4368), 18000, 34000) : woodRise.set(0.6 * reach, 1.04 * reach, 12000, 26000);
+      } };
       uniforms.uBeds = { get value() { return desc.pages?.map ?? emptyContact; } };
       uniforms.uBasin = { value: planet?.reliefLight ?? emptyContact };
       uniforms.uBasinUp = { value: chart ? new THREE.Vector4(...chart.up,chart.minDot) : new THREE.Vector4() };

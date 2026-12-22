@@ -179,12 +179,15 @@ export class TerrainHeightField {
     return climate + (0.28*flow.valley + 0.09*flow.fan) * (1-climate);
   }
 
+  broadMoisture({ x, y, z }, maxFreq) {
+    return this.landform.moisture(x, y, z) + 0.46 * this.nC.fbm(x + 11.3, y - 4.1, z + 7.7, this.R / 150000, 7, 0.72, 2.15, maxFreq);
+  }
+
   // The rain the winds bring, frayed below the size the climate was solved
   // at. Valley floors hold water, and slopes that face the pole keep theirs.
-  solvedMoisture(dir, maxFreq) {
-    const { x, y, z } = dir, f = this.R / 150000, g = this.groundAt(dir, maxFreq);
-    const climate = this.landform.moisture(x, y, z)
-      + 0.46 * this.nC.fbm(x + 11.3, y - 4.1, z + 7.7, f, 7, 0.72, 2.15, maxFreq);
+  // (`climate` is the first of the two, for places too close together to differ in it)
+  solvedMoisture(dir, maxFreq, climate = this.broadMoisture(dir, maxFreq)) {
+    const { y } = dir, g = this.groundAt(dir, maxFreq);
     const shade = clamp(-g.gy * Math.sign(y) * Math.sqrt(Math.max(0, 1 - y * y)) * smoothstep(0.1, 0.5, Math.abs(y)), -0.6, 0.6);
     // a quarter of any country lies low enough to be damp: from too far off to tell which, all of it is a little
     const told = frequencyBlend(this.R / 6000, maxFreq);
