@@ -5,7 +5,9 @@ export { direction, mixBits };
 import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
 import { TreePrefetch } from './tree-prefetch.js';
+import { SCRUB_CELL, SCRUB_LANES, growsScrub } from './scrub-country.js';
 import { entryFor, familyRoll, GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, treeKind, treeStage } from './tree-lanes.js';
+import { treeForm } from './tree-form.js';
 export { GROVE_GROWTH, GROVE_SPREAD, treeStage };
 import {
   CELL_FLOATS, DROWNED, GRASS_GRID, RAIN_STEPS, TREE_LANES, cellDensity, cellPoint, contactSamples,
@@ -149,7 +151,7 @@ export class SurfaceCells {
     this.wood=wood;
     this.shrub=shrub;
     this.radius=radius;
-    this.size=wood ? 96 : shrub ? 48 : 9;
+    this.size=wood ? 96 : shrub ? SCRUB_CELL : 9;
     this.stride=wood ? TREE_LANES : shrub ? 5 : 20;
     this.anchor=new THREE.Vector3(Infinity,0,0);
     this.origin=new THREE.Vector3();
@@ -173,6 +175,7 @@ export class SurfaceCells {
       this.baseContact=null;
       this.prefetch?.stop();
       this.prefetch=null;
+      if (this.shrub) this.stride=growsScrub(planet) ? SCRUB_LANES : 5;
       this.planet=planet; this.cache.clear(); this.heights.clear(); this.depths?.clear(); this.lands?.clear(); this.cells=[]; this.distances=[]; this.job=null; this.publishedAnchor=null;
       this.anchor.x=Infinity; this.lastGround=null; this.velocity.set(0,0,0); this.revision++;
     }
@@ -602,16 +605,15 @@ export class SurfaceCells {
         if (c<(this.contact?.[0]||0)) {
           const eye=soilPoint.copy(this.camera).sub(this.origin);
           const offset=groundOffset(this,c,lane,s,t,root.distanceTo(eye));
-          if (kind===1 && offset<DROWNED/2) continue;
+          if (kind!==0 && offset<DROWNED/2) continue;
           root.addScaledVector(up,offset);
         }
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
         const sort=kind===1 ? treeKind(d,base,this.cells[c].seed,lane,stride,grove,sample(4)) : 0;
         const jungle=sort>=RAIN_KIND;
-        const scale=kind===1 ? (jungle ? RAIN_TREES.scale[0]+(RAIN_TREES.scale[1]-RAIN_TREES.scale[0])*variation : 0.74+0.46*variation)
-            *(1+GROVE_GROWTH*(grove ? d[base+19] : 0))
-          : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
+        const form=kind===1 ? treeForm(sort,grove ? d[base+19] : 0,sample) : null;
+        const scale=form ? form.width : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
         // no grass stands in running water
         if (kind===0 && (d[base+11]*(1-s)+d[base+15]*s)*(1-t)+(d[base+19]*(1-s)+d[base+23]*s)*t<0) continue;
         const sward=kind===0 ? swardScale(d,base,s,t,sample(10)) : null;
@@ -620,7 +622,7 @@ export class SurfaceCells {
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
         const age = kind===1 && !jungle ? familyRoll(this.cells[c].seed,lane,stride,sample(8),true) : sample(8);
         const species=kind===1 ? entryFor(this.planet.flora?.trees,sort,treeStage(age,grove ? d[base+19] : 0),sample(11)) : 0;
-        const height=kind===1 ? scale*(0.92+0.2*sample(5)) : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
+        const height=form ? form.height : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
         result.push({id,species,root:root.add(this.origin),up,
           width,height,yaw:sample(6)*2*Math.PI,variation});
       }

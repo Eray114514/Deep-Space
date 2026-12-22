@@ -1,5 +1,6 @@
-// The trees that the GPU sows out to the horizon must be the very trees that the
-// processor plants when somebody comes near: the same places, kinds and ages.
+// The trees and the scrub that the GPU sows out to the horizon must be the very
+// plants that the processor sets when somebody comes near: the same places, kinds
+// and ages.
 //   node tools/distanttreetest.js [--time] [--detail]
 // Compares them page by page on the home world, in a page with no game in it.
 import assert from 'node:assert/strict';
@@ -10,14 +11,15 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
 
 const { spec, tuning } = canonicalHomeBody(), timed = process.argv.includes('--time'), detail = process.argv.includes('--detail');
 const { server, port } = await startServer(0), browser = await launchWebGPUHardwareBrowser(), page = await browser.newPage(), errors = [];
-page.on('console', (m) => { const text = m.text(); if (/^(distant|ground|GPU)/.test(text)) errors.push(text.slice(0, 600)); console.log('  ' + text.slice(0, 900)); });
+page.on('console', (m) => { const text = m.text(); if (/^(distant|land under|ground|GPU)/.test(text)) errors.push(text.slice(0, 600)); console.log('  ' + text.slice(0, 900)); });
 page.on('pageerror', (e) => { errors.push(String(e.stack || e).slice(0, 900)); console.log(errors.at(-1)); });
 const imports = readFileSync('index.html', 'utf8').match(/<script type="importmap">[\s\S]*?<\/script>/)[0];
 await page.route('**/__lab', (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html>${imports}<body></body>` }));
 await page.goto(`http://127.0.0.1:${port}/__lab`);
 const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
   const THREE = await import('three'), { Planet } = await import('/src/planet.js'), { GroundPages } = await import('/src/webgpu/world/ground-pages.js');
-  const { DistantTrees } = await import('/src/webgpu/world/distant-trees.js'), { HOLD, PARTS, SOW_STEPS, TILE, WORDS } = await import('/src/webgpu/world/distant-trees-wgsl.js');
+  const { DistantTrees } = await import('/src/webgpu/world/distant-trees.js'), { HOLD } = await import('/src/webgpu/world/distant-trees-wgsl.js'), { WORDS } = await import('/src/webgpu/world/distant-plants-wgsl.js');
+  const { DistantScrub } = await import('/src/webgpu/world/distant-scrub.js'), { SCRUB_CELL, SCRUB_DENSITY, SCRUB_LANES } = await import('/src/vegetation/scrub-country.js');
   const { CELL_FLOATS, contactSamples, cellPoint, describe, groveBit, plantSeed, randomLane } = await import('/src/vegetation/cell-sampling.js');
   const { familyRoll, treeKind, treeStage, RAIN_KIND } = await import('/src/vegetation/tree-lanes.js');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }), stamps = timed && adapter.features.has('timestamp-query');
@@ -26,8 +28,8 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
   // (the shares of tree-species.js, without growing the trees)
   planet.flora = { trees: { rain: true, kinds: [[0.46, 0.26, 0.16], [0.30, 0.14, 0.14], [0.12, 0.44, 0.20], [0.12, 0.16, 0.50]].map((share) => ({ share })) } };
   const ground = new GroundPages(planet); ground.attach(device); await ground.atlas.ready;
-  const density = 1, trees = new DistantTrees(planet, { density }); for (let i = 0; i < 400 && !trees.open(ground); i++) await new Promise((r) => setTimeout(r, 25));
-  if (!trees.device) throw Error('the passes did not compile');
+  const density = 1, trees = new DistantTrees(planet, { density }), scrub = new DistantScrub(planet, { density: SCRUB_DENSITY }); for (let i = 0; i < 400 && !(trees.open(ground) && scrub.open(ground)); i++) await new Promise((r) => setTimeout(r, 25));
+  if (!trees.device || !scrub.device) throw Error('the passes did not compile');
   const sites = { meadow: [0.7110618, -0.1647211, 0.6835628], forest: [0.7340455, -0.2613808, 0.6267833], north: [0.642321, 0.336336, 0.688696], river: [0.123912, 0.646946, 0.752401], bend: [0.772027, -0.12915, 0.62233] };
   // and a place in the rain, one in the high woods and one on a coast
   const V = THREE.Vector3, d = new V(), seek = (name, want) => { for (let k = 0; k < 40000; k++) { const y = ((k * 0.6180339887) % 1 * 2 - 1) * 0.8, a = k * 2.399963, r = Math.sqrt(1 - y * y); d.set(Math.cos(a) * r, y, Math.sin(a) * r); const h = planet.height(d, 512); if (h > planet.seaLevel + 3 && want(h, planet.landMoisture(d), d)) { sites[name] = d.toArray(); return; } } };
@@ -36,7 +38,28 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
   seek('high', (h, m, at) => h > 1500 && planet.woodlandCover(at, planet.landT(h), m, 512) > 0.5);
   seek('coast', (h, m, at) => h < planet.seaLevel + 12 && planet.woodlandCover(at, planet.landT(h), m, 512) > 0.5);
   const read = async (buffer, offset, size) => { const b = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), e = device.createCommandEncoder(); e.copyBufferToBuffer(buffer, offset, b, 0, size); device.queue.submit([e.finish()]); await b.mapAsync(GPUMapMode.READ); const out = b.getMappedRange().slice(0); b.destroy(); return out; };
-  const out = [];
+  const out = [], shrubs = [];
+  // the scrub, on open ground of every sort: the same shrubs, on the same ground
+  seek('dune', (h, m, at) => h > planet.seaLevel + 4 && h < planet.seaLevel + 9 && planet.groundAt(at).steep < 0.08 && planet.woodlandCover(at, planet.landT(h), m, 512) < 0.1);
+  seek('heath', (h, m, at) => h > 0.62 * planet.snowLineAt(Math.abs(at.y)) && h < 0.75 * planet.snowLineAt(Math.abs(at.y)) && planet.groundAt(at).steep < 0.2);
+  seek('dry', (h, m, at) => m < -0.25 && m > -0.42 && planet.groundAt(at).steep < 0.2); seek('desert', (h, m, at) => m < -0.8 && planet.groundAt(at).steep < 0.2);
+  for (const [name, at] of Object.entries(sites)) {
+    const dir = new V(...at).normalize(), eye = dir.clone().multiplyScalar(planet.R + planet.height(dir, planet.fullMaxFreq) + 2);
+    scrub.look(eye); const page = scrub.wanted.sort((a, b) => a.nearest - b.nearest)[0], slot = scrub.claim(true); if (slot.page) slot.page.whole = null; slot.page = page; slot.used = scrub.stamp; slot.turn++; page.whole = slot;
+    scrub.sow([slot]); for (let i = 0; i < 200 && !slot.ready; i++) await new Promise((r) => setTimeout(r, 10));
+    const count = slot.parts.at(-1), raw = await read(scrub.pool, slot.start * WORDS * 4, scrub.recipe.hold * WORDS * 4), U = new Uint32Array(raw), F = new Float32Array(raw), sown = new Map(), middle = new V(page.ux, page.uy, page.uz).multiplyScalar(planet.R);
+    for (let i = 0; i < count; i++) { const o = i * WORDS; sown.set(U[o + 3], new V(F[o], F[o + 1], F[o + 2]).add(middle)); }
+    const I = new Int32Array(scrub.scratch), [x0, y0, w, h] = I.subarray(8, 12), field = { wood: false, shrub: true, size: SCRUB_CELL, stride: SCRUB_LANES, heights: new Map() }; let planted = 0, same = 0, apart = 0, worst = 0;
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+      const cell = describe(planet, { face: page.face, x, y, n: scrub.lattice }, field); if (!cell) continue;
+      const settle = contactSamples(planet, cell, false, SCRUB_LANES, true, SCRUB_DENSITY);
+      for (let lane = 0; lane < SCRUB_LANES ** 2; lane++) {
+        if (settle[lane] < -48) continue; planted++; const seed = plantSeed(cell.seed, lane, 2), s = (lane % SCRUB_LANES + randomLane(seed, 1)) / SCRUB_LANES, t = (Math.floor(lane / SCRUB_LANES) + randomLane(seed, 2)) / SCRUB_LANES;
+        const root = cellPoint(cell, s, t).clone().addScaledVector(new V().fromArray(cell.data, 16), settle[lane]), other = sown.get(seed); if (!other) continue; same++; const gap = root.distanceTo(other); apart += gap; worst = Math.max(worst, gap);
+      }
+    }
+    shrubs.push({ site: name, planted, sown: count, same, extra: count - same, apart: apart / Math.max(1, same), worst });
+  }
   for (const [name, at] of Object.entries(sites)) {
     const dir = new V(...at).normalize(), eye = dir.clone().multiplyScalar(planet.R + planet.height(dir, planet.fullMaxFreq) + 2);
     trees.look(eye); const near = trees.wanted.sort((a, b) => a.nearest - b.nearest).slice(0, 2), slots = near.map((page) => { const s = trees.claim(true); if (s.page) s.page.whole = null; s.page = page; s.used = trees.stamp; s.turn++; page.whole = s; return s; });
@@ -77,10 +100,15 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
     }
     GPUCommandEncoder.prototype.beginComputePass = begin;
   }
-  return out;
+  return { out, shrubs };
 }, { spec, tuning, timed, detail });
-let planted = 0, same = 0, union = 0;
-for (const r of results) {
+let planted = 0, same = 0, union = 0, scrubPlanted = 0, scrubSame = 0, scrubAll = 0;
+for (const r of results.shrubs) {
+  scrubPlanted += r.planted; scrubSame += r.same; scrubAll += r.planted + r.extra;
+  console.log(`scrub ${r.site.padEnd(7)} planted ${String(r.planted).padStart(4)}, sown ${String(r.sown).padStart(4)}, the same ${(100 * r.same / Math.max(1, r.planted + r.extra)).toFixed(1)}% (missing ${r.planted - r.same}, extra ${r.extra}); ${r.apart.toFixed(2)} m apart, at worst ${r.worst.toFixed(1)}`);
+}
+console.log(`all the scrub together ${(100 * scrubSame / Math.max(1, scrubAll)).toFixed(1)}% of ${scrubAll}`);
+for (const r of results.out) {
   planted += r.planted; same += r.same; union += r.planted + r.extra;
   console.log(`${r.site.padEnd(7)} planted ${String(r.planted).padStart(4)}, sown ${String(r.sown).padStart(4)}, the same ${(100 * r.same / Math.max(1, r.planted + r.extra)).toFixed(1)}% (missing ${r.planted - r.same}, extra ${r.extra}); kind ${(100 * r.kinds / Math.max(1, r.same)).toFixed(1)}%, age ${(100 * r.ages / Math.max(1, r.same)).toFixed(1)}%; ${r.apart.toFixed(2)} m apart, at worst ${r.worst.toFixed(1)}`);
 }
@@ -88,4 +116,5 @@ console.log(`all together ${(100 * same / Math.max(1, union)).toFixed(1)}% of ${
 await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]); server.close();
 assert.equal(errors.length, 0, errors.join('\n'));
 assert.ok(planted > 2000, 'woods to compare: ' + planted);
+assert.ok(same > 0.97 * union, 'the same trees'); assert.ok(scrubPlanted > 2000 && scrubSame > 0.93 * scrubAll, 'the same scrub');
 process.exit(0);

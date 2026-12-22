@@ -1,7 +1,7 @@
 // Broad shelter and contact under actual scrub and stone footprints. The
 // walker has a separate centimetre-scale chart for individual grass roots.
 import * as THREE from 'three';
-import { plantSeed, randomLane } from './cell-sampling.js';
+import { DROWNED, plantSeed, randomLane } from './cell-sampling.js';
 import { excludedRoot } from './plant-footprints.js';
 import { woodlandView } from './woodland-view.js';
 import { RootBanks } from './forest-details.js';
@@ -24,7 +24,7 @@ function roots(cell, field) {
   const threshold = Math.fround(d[11] * Math.fround(field.shrubDensity));
   for (let lane = 0; lane < stride * stride; lane++) {
     const seed = plantSeed(cell.seed, lane, 2);
-    if (randomLane(seed, 0) >= threshold) continue;
+    if (randomLane(seed, 0) >= threshold || cell.contact[lane] < DROWNED / 2) continue;
     const s = (lane % stride + randomLane(seed, 1)) / stride;
     const t = (Math.floor(lane / stride) + randomLane(seed, 2)) / stride;
     for (let k = 0; k < 3; k++) {
@@ -195,7 +195,8 @@ export class ScrubContact {
         const d = root.distanceTo(camera);
         if (d >= field.radius || excludedRoot(field.boxData, field.boxCount, local.copy(root).sub(field.origin), 1.1*width)) continue;
         const fade = 1 - THREE.MathUtils.smoothstep(d / field.radius, 0.62, 1);
-        if (rank >= fade) continue;
+        // (where the card has the rest of them, none thins out)
+        if (field.handed ? fade <= 0 : rank >= fade) continue;
         this.stamp(root, 2.4 + width * 3.2, fade * 0.82);
         // A broken skirt of sheltered growth, following each crown's yaw.
         const reach = 2.2 + width * 2.6;

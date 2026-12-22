@@ -18,7 +18,8 @@
 // Runs in a worker (tree-picture-worker.js): nothing here needs the renderer.
 import { makeRng } from '../rng.js';
 import { treeTone } from './stand-tone.js';
-import { GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, STAGE_SHARE } from './tree-lanes.js';
+import { GROVE_SPREAD, RAIN_KIND, STAGE_SHARE } from './tree-lanes.js';
+import { treeForm } from './tree-form.js';
 
 export const CANOPY = { size: 512, metres: 768, tall: 56 };
 export const WOODS = ['lowland', 'upland', 'rain'];   // the mixtures, in the order of their layers
@@ -91,10 +92,10 @@ function plantWood(entries, pictures, pick, seed) {
   for (let k = 0; k < size * size; k++) for (let q = 0; q < 3; q++) data[k * 6 + q] = FLOOR[q] * (0.7 + 0.6 * rng());
   data.forEach((_, k) => { if (k % 6 === 5) data[k] = -1; });
   for (let row = 0; row < places; row++) for (let column = 0; column < places; column++) {
-    const there = rng(), x = (column + rng()) * step, y = (row + rng()) * step, which = rng(), size_ = rng(), stretch = rng(), rank = rng(), turn = Math.floor(rng() * TURNS), tone = treeTone(rng);
+    const there = rng(), x = (column + rng()) * step, y = (row + rng()) * step, which = rng(), size_ = rng(), stretch = rng(), rank = rng(), turn = Math.floor(rng() * TURNS), tone = treeTone(rng), breadth = rng();
     if (there > CLOSED) continue;
     const i = pick.find(([to]) => which <= to)[1], { half, n, tall, data: from } = pictures[i][turn];
-    const scale = (0.74 + 0.46 * size_) * (1 + GROVE_GROWTH), wide = scale * (1 + GROVE_SPREAD), up = scale * (0.92 + 0.2 * stretch);
+    const form = treeForm(entries[i].kind, 1, (k) => (k === 3 ? size_ : k === 5 ? stretch : breadth)), wide = form.width * (1 + GROVE_SPREAD), up = form.height;
     const reach = half * FINE * wide / texel, inverse = texel / (FINE * wide);
     for (let ty = Math.floor(y - reach); ty <= y + reach; ty++) for (let tx = Math.floor(x - reach); tx <= x + reach; tx++) {
       const sx = Math.floor((tx + 0.5 - x) * inverse + half), sy = Math.floor((ty + 0.5 - y) * inverse + half);

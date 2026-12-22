@@ -28,7 +28,7 @@ import { TIME, WIND, WIND_AXIS } from './shaders.js';
 import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
 import { BARKS } from './vegetation/bark-catalog.js';
 import { barkLibrary, configureBark } from './vegetation/bark-library.js';
-import { STANDS, treeImpostors } from './vegetation/tree-impostor.js';
+import { STANDS, disposeTreeImpostors, treeImpostors } from './vegetation/tree-impostor.js';
 import { growCanopy } from './vegetation/canopy-texture.js';
 import { TREE_LOD } from './vegetation/tree-lod.js';
 import { CROWN_DEPTH, CROWN_FAR, CROWN_NEAR, LEVEL_LIGHT, standHeights, standStrength } from './vegetation/stand-tone.js';
@@ -68,6 +68,9 @@ const FIELD_TIERS = TIERS.map((tier) => ({
 // Woods past the reach of the field, which the card has sown for itself
 // (webgpu/world/distant-trees.js): the same trees, from the same pictures.
 const DISTANT_TIER = { name: 'distant', geometry: 'horizon', lo: 1, hi: Infinity, cap: 1, shadow: false };
+// And the scrub past the reach of the shrubs that are planted near the eye
+// (webgpu/world/distant-scrub.js; those are the scatter's).
+const SCRUB_TIER = { ...DISTANT_TIER, name: 'scrub' };
 const BAND_JITTER = 0.15;
 const BAND_LO_FRAC = 0.76;     // wide 24% crossfade band eliminates abrupt morph perception
 const SHADOW_MID_FRAC = 0.88;  // single deterministic non-overlapping shadow handoff
@@ -452,7 +455,7 @@ export class FarFlora {
     const trees = flora.trees;
     const speciesList=this.speciesForField?.(planet) || trees.species;
     // a field the GPU plants draws its furthest trees from their pictures
-    const pictures = this.field ? treeImpostors(trees) : null;
+    const treePictures = this.field ? treeImpostors(trees) : null;
     if (this.field) growCanopy(planet);
     configureBark();
     this.uniforms.uStandTone.value.set(standStrength(planet), ...standHeights(planet));
@@ -464,13 +467,18 @@ export class FarFlora {
     const mossLum = Math.max(1e-3, 0.2126 * canopy.r + 0.7152 * canopy.g + 0.0722 * canopy.b);
     this.uniforms.uTreeMoss.value.set(canopy.r / mossLum * 0.075 * 1.05, canopy.g / mossLum * 0.075,
       canopy.b / mossLum * 0.075 * 0.6, temperate ? 0.75 : 0.3);
-    this.distant = pictures && this.sowBeyond?.(planet) || null;
-    this.tiers = (!this.field ? TIERS : this.distant ? [...FIELD_TIERS, DISTANT_TIER] : FIELD_TIERS).map((tier) => ({
+    this.distant = treePictures && this.sowBeyond?.(planet) || null;
+    this.scrub = treePictures && this.sowScrub?.(planet) || null;
+    // (a world's one shrub, as a roster of its own)
+    this.scrubs = this.scrub && { atlas: trees.atlas, entries: [{ ...trees.shrub, kind: 0, stages: 7, stageScale: [1, 1, 1, 1],
+      geometries: { ...trees.shrub.geometries, horizon: trees.shrub.geometries.far } }] };
+    const scrubPictures = this.scrubs && treeImpostors(this.scrubs);
+    this.tiers = [...(this.field ? FIELD_TIERS : TIERS), ...(this.distant ? [DISTANT_TIER] : []), ...(this.scrub ? [SCRUB_TIER] : [])].map((tier) => ({ tier, pictures: tier === SCRUB_TIER ? scrubPictures : treePictures })).map(({ tier, pictures }) => ({
       tier,
       // the horizon level of a species stands for every tree of it
-      meshes: speciesList.filter((species) => (pictures && tier.geometry === 'horizon' ? pictures.kinds.has(species)
+      meshes: (tier === SCRUB_TIER ? this.scrubs.entries : speciesList).filter((species) => (pictures && tier.geometry === 'horizon' ? pictures.kinds.has(species)
         : species.geometries[tier.geometry])).map((species,index) => {
-        const horizon = tier.geometry === 'horizon', distant = tier === DISTANT_TIER;
+        const horizon = tier.geometry === 'horizon', distant = tier === DISTANT_TIER ? this.distant : tier === SCRUB_TIER ? this.scrub : null;
         const picture = pictures && horizon ? pictures.kinds.get(species) : null;
         // the planet owns the species geometry; the per-instance attributes
         // live on this field's own shallow copy
@@ -531,7 +539,7 @@ export class FarFlora {
           im.name+=':'+(horizon ? 'all' : species.stage+species.variant);
         } else if (index>=2) im.name+=':'+index;
         im.userData.vegetationKind = tier.name;
-        if (distant) im.userData.distant = this.distant;
+        if (distant) im.userData.distant = distant;
         im.count = 0;
         im.visible = false;
         im.frustumCulled = false;
@@ -576,7 +584,9 @@ export class FarFlora {
 
   clear() {
     this.distant?.dispose();
-    this.distant = null;
+    this.scrub?.dispose();
+    disposeTreeImpostors(this.scrubs);
+    this.distant = this.scrub = this.scrubs = null;
     if (this.planet && this.meshes) {
       for (const im of [...this.meshes, ...this.plates.values()]) {
         this.planet.group.remove(im);

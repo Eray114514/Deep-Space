@@ -14,8 +14,10 @@
 // from its own by u.stage (width then height, half grown then young).
 import { RAIN_KIND, RAIN_TREES, STAGE_SHARE } from '../../vegetation/tree-species.js';
 import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
-import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_GROWTH, GROVE_SPREAD, RAIN_STEPS, TREE_CONTACT_FULL, TREE_CONTACT_END } from '../../vegetation/surface-cells.js';
+import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_SPREAD, RAIN_STEPS, TREE_CONTACT_FULL, TREE_CONTACT_END } from '../../vegetation/surface-cells.js';
+import { TREE_FORM_WGSL } from '../../vegetation/tree-form.js';
 import { DROWNED } from '../../vegetation/cell-sampling.js';
+import { STAND_TONE_WGSL } from '../../vegetation/stand-tone.js';
 import { SWARDS } from '../../vegetation/procgen/meadow.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, woodChartBindings, woodChartWGSL } from '../../vegetation/understorey-light.js';
 
@@ -94,6 +96,8 @@ fn mixBits(input:u32)->u32 {
 fn randomLane(seed:u32,lane:u32)->f32 {
   return f32(mixBits(seed+lane*0x9e3779b9u)>>8u)/16777216.0;
 }
+${TREE_FORM_WGSL}
+${STAND_TONE_WGSL}
 fn excluded(root:vec3f,padding:f32)->bool {
   for (var k=0u;k<u32(u.viewport.w);k++) {
     let b=boxes[k]; let delta=root-b.centre.xyz;
@@ -117,7 +121,7 @@ export const generatePlant = /* wgsl */`
     country=vec3f(vec3u(code,code>>4u,code>>8u)&vec3u(15u))/15.0;
   }
   var crowd=cell.up.w;
-  var stage=0u;
+  var stage=0u; var species=0u;
   var grove=true;
   var jungle=false;
   if (tree) {
@@ -146,7 +150,7 @@ export const generatePlant = /* wgsl */`
     let own=randomLane(seed,4u);
     let sort=select(own,f32(kin>>8u)/16777216.0,related);
     let rainSteps=floor(cell.tint.y*0.5);
-    var species=u32(sort>=cell.tint.y-2.0*rainSteps)+u32(sort>=cell.tint.z)+u32(sort>=cell.tint.w);
+    species=u32(sort>=cell.tint.y-2.0*rainSteps)+u32(sort>=cell.tint.z)+u32(sort>=cell.tint.w);
     if (rainSteps>0.0) {
       // the cell's trees go over to rainforest four places at a time
       let clump=((lane%stride)>>1u)+((lane/stride)>>1u)*4u;
@@ -175,26 +179,24 @@ export const generatePlant = /* wgsl */`
   let t=(f32(lane/stride)+randomLane(seed,2u))/f32(stride);
   let plane=cell.corner.xyz+cell.dx.xyz*s+cell.dy.xyz*t+cell.twist.xyz*(s*t);
   let settle=groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree,shrub,lanes);
-  // (in the water: DROWNED in cell-sampling.js)
-  if (tree && settle<${(DROWNED/2).toFixed(1)}) { return; }
+  // (in the water, or where no shrub grows: DROWNED in cell-sampling.js)
+  if ((tree || shrub) && settle<${(DROWNED/2).toFixed(1)}) { return; }
   let root=plane+cell.up.xyz*settle;
   let variation=randomLane(seed,3u);
-  var scale=mix(0.78,0.92,variation);
+  let scale=mix(0.78,0.92,variation);
   var sward=0.5;
   var width=scale; var height=scale*(0.97+0.16*randomLane(seed,5u));
   var girth=scale;
   // how far past its own width a plant reaches, for whoever bounds it
   var spread=1.0;
   if (tree) {
-    // A tree that grew up among others is drawn up toward the light: a
-    // little larger all round (GROVE_GROWTH). Its crown reaches for the gaps
-    // beside it (GROVE_SPREAD): the tree's material spreads the crown, the
-    // trunk keeps its girth.
-    scale=mix(select(0.74,${RAIN_TREES.scale[0]},jungle),select(1.2,${RAIN_TREES.scale[1]},jungle),variation)*(1.0+${GROVE_GROWTH}*crowd);
-    girth=scale;
+    // Its crown reaches for the gaps beside it (GROVE_SPREAD): the tree's
+    // material spreads the crown, the trunk keeps its girth.
+    let form=treeForm(seed,species,crowd);
+    girth=form.x;
     spread=1.0+${GROVE_SPREAD}*crowd;
-    width=scale*select(1.0,select(u.stage.x,u.stage.y,stage==2u),stage>0u);
-    height=scale*(0.92+0.2*randomLane(seed,5u))*select(1.0,select(u.stage.z,u.stage.w,stage==2u),stage>0u);
+    width=form.x*select(1.0,select(u.stage.x,u.stage.y,stage==2u),stage>0u);
+    height=form.y*select(1.0,select(u.stage.z,u.stage.w,stage==2u),stage>0u);
   } else if (shrub) {
     width=mix(0.45,1.15,variation); height=width;
   } else {
@@ -259,6 +261,12 @@ export const plantTransform = /* wgsl */`
     if (bush < 0.09) { return; }
     width *= bush;
     height *= bush;
+  }
+  if (shrub && u.coverPhase.w>0.0) {
+    // the green of its country, as the pictures of the scrub further off take it
+    // (leafTone in farflora-wgsl.js): coverPhase the middle of the field, scars the heights
+    let place=u.coverPhase.xyz+root;
+    attr*=standTone(place,smoothstep(u.scars[0].y,u.scars[0].z,length(place)-u.scars[0].x),u.coverPhase.w)*treeTone(variation,u.coverPhase.w);
   }
   if (!tree && !shrub) {
     let wide=u.stage.y>0.0;

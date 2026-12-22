@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { WoodlandFloor } from '../src/vegetation/woodland-floor.js';
 import { Grove } from '../src/vegetation/grove.js';
 import { discover, SurfaceCells } from '../src/vegetation/surface-cells.js';
+import { plantSeed, randomLane } from '../src/vegetation/cell-sampling.js';
+import { SCRUB_DENSITY, SCRUB_LANES, scrubChance } from '../src/vegetation/scrub-country.js';
 import { TexelData } from '../src/webgpu/world/texel-data.js';
 import { Planet } from '../src/planet.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
@@ -121,8 +123,9 @@ import { publishScanBatch } from '../src/vegetation/scan-batch.js';
   field.update(planet, cameraAt(1000), 32, 0);
   assert.ok(!field.cells.has(cells[0].key));
 
-  // Compare all visible shrub roots against sampling all 25 lanes. Count
-  // actual terrain queries so this cannot pass by silently doing full work.
+  // Every place of a cell must hold a shrub or none as the rule says, also those
+  // that were passed over without looking at their ground. Count actual terrain
+  // queries so this cannot pass by silently doing full work.
   const camera = up.clone().multiplyScalar(planet.R + planet.height(up, planet.fullMaxFreq));
   const shrubRoots = density => {
     let queries = 0;
@@ -131,14 +134,30 @@ import { publishScanBatch } from '../src/vegetation/scan-batch.js';
     const shrubs = new SurfaceCells(false, 260, true);
     shrubs.shrubDensity = density;
     shrubs.update(surface, camera, Infinity);
-    return { roots: shrubs.nearby(camera, 260, 2, 1.5), queries };
+    return { shrubs, roots: shrubs.nearby(camera, 260, 2, density), queries };
   };
-  const dense = shrubRoots(), sparse = shrubRoots(1.5);
-  assert.ok(dense.roots.length > 0);
-  // The ground sampled in another order may differ in its last digits.
-  const rounded = roots => JSON.parse(JSON.stringify(roots, (key, value) => typeof value === 'number' ? +value.toFixed(3) : value));
-  assert.deepEqual(rounded(sparse.roots), rounded(dense.roots));
-  assert.ok(sparse.queries < dense.queries * 0.6);
+  const dense = shrubRoots(SCRUB_DENSITY), sparse = shrubRoots(1.25), places = dense.shrubs.cells.length * SCRUB_LANES ** 2;
+  let standing = 0;
+  for (const cell of dense.shrubs.cells) for (let lane = 0; lane < SCRUB_LANES ** 2; lane++) {
+    const seed = plantSeed(cell.seed, lane, 2), d = cell.data;
+    const s = (lane % SCRUB_LANES + randomLane(seed, 1)) / SCRUB_LANES, t = (Math.floor(lane / SCRUB_LANES) + randomLane(seed, 2)) / SCRUB_LANES;
+    const at = new THREE.Vector3(...[0, 1, 2].map(k => cell.origin.getComponent(k) + d[k + 4] * s + d[k + 8] * t + d[k + 12] * s * t));
+    const flat = at.length(); at.normalize();
+    const h = planet.height(at, planet.fullMaxFreq), moist = planet.solvedMoisture(at, planet.fullMaxFreq);
+    const grows = h >= planet.seaLevel + 1 && randomLane(seed, 0) < scrubChance(planet, at, planet.groundAt(at, planet.fullMaxFreq), moist,
+      planet.woodlandCover(at, planet.landT(h), moist, planet.fullMaxFreq), cell.steep);
+    assert.equal(cell.contact[lane] > -48, grows, 'a shrub where the rule has one');
+    if (!grows) continue;
+    standing++;
+    assert.ok(Math.abs(flat + cell.contact[lane] - planet.R - h) < 1e-3, 'its foot on the ground');
+  }
+  assert.ok(standing > 0 && dense.roots.length > 0);
+  // Fewer of them are some of the same ones. The ground sampled in another order
+  // may differ in its last digits.
+  const all = new Map(dense.roots.map(root => [root.id, root]));
+  assert.ok(sparse.roots.length > 0 && sparse.roots.length < dense.roots.length);
+  for (const root of sparse.roots) assert.ok(root.root.distanceTo(all.get(root.id).root) < 1e-3);
+  assert.ok(dense.queries < places * 0.8 && sparse.queries < places * 0.6, `${dense.queries} and ${sparse.queries} of ${places}`);
   planet.dispose();
   console.log(`PASS: ${count} understory plants match worker placement, stale jobs, exclusions, vertical prefetch and fallback.`);
 }

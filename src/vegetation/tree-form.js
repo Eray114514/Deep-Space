@@ -1,0 +1,44 @@
+// How one tree differs from the next of its kind and its age: how large it has
+// grown, and how broad for its height. The trees of a wood are not of one size
+// with a little noise on it. Most are slight, drawn up thin between their
+// neighbours; a few have won the room that many have lost, and spread over them.
+// In a rainforest the emergents stand twice as high as the canopy round them.
+//
+// One rule in two tongues: whoever asks on the processor (surface-cells.js, the
+// canopy's workers) and the graphics card (vegetation-placement-wgsl.js,
+// distant-trees-wgsl.js) get the same tree. No renderer imports.
+import { GROVE_GROWTH } from './tree-lanes.js';
+
+// Of each kind: the least and the most of its size over the tree as it was grown,
+// how much rarer the large are than the slight, how much of the size goes into its
+// height; then how far its breadth and its height stray from that either way, and
+// how much of what a closed wood adds (GROVE_GROWTH) it gets.
+const BROAD = [0.60, 1.46, 1.5, 0.52, 0.17, 0.08, 1], CONIFER = [0.66, 1.34, 1.2, 0.95, 0.16, 0.06, 1];
+const FORMS = [BROAD, BROAD, BROAD, CONIFER,
+  [1.12, 1.66, 1.2, 0.90, 0.12, 0.05, 0.25],   // the emergent
+  [0.58, 1.62, 1.6, 0.44, 0.20, 0.08, 1],      // the canopy
+  [0.74, 1.26, 1.0, 1.25, 0.10, 0.10, 1]];     // the palm
+
+/**
+ * @param kind   its species, as treeKind has it
+ * @param crowd  how closed the wood is where it stands
+ * @param lane   the tree's own rolls, 0 to 1, by number
+ * @returns its width and height over those of its species
+ */
+export function treeForm(kind, crowd, lane) {
+  const [least, most, rare, tall, broad, high, drawn] = FORMS[kind], size = least + (most - least) * lane(3) ** rare;
+  const grown = 1 + GROVE_GROWTH * drawn * crowd;
+  return { width: grown * size * (1 + broad * (2 * lane(13) - 1)), height: grown * (1 + tall * (size - 1)) * (1.02 + high * (2 * lane(5) - 1)) };
+}
+// The tallest that one of a kind can be over its species
+export const tallestForm = (kind) => { const [, most, , tall, , high, drawn] = FORMS[kind]; return (1 + GROVE_GROWTH * drawn) * (1 + tall * (most - 1)) * (1.02 + high); };
+
+const row = (values) => `vec4f(${values.map((v) => v.toFixed(3)).join(',')})`;
+// (wants randomLane)
+export const TREE_FORM_WGSL = /* wgsl */`
+const TREE_FORMS = array<vec4f, ${2 * FORMS.length}>(${FORMS.map((r) => row(r.slice(0, 4)) + ',' + row([...r.slice(4), 0])).join(',')});
+fn treeForm(seed: u32, kind: u32, crowd: f32) -> vec2f {
+  let a = TREE_FORMS[2u * kind]; let b = TREE_FORMS[2u * kind + 1u];
+  let size = a.x + (a.y - a.x) * pow(randomLane(seed, 3u), a.z); let grown = 1.0 + ${GROVE_GROWTH.toFixed(3)} * b.z * crowd;
+  return grown * vec2f(size * (1.0 + b.x * (2.0 * randomLane(seed, 13u) - 1.0)), (1.0 + a.w * (size - 1.0)) * (1.02 + b.y * (2.0 * randomLane(seed, 5u) - 1.0)));
+}`;
