@@ -11,7 +11,8 @@
 //     { "views": ["land-alps-3km", ["name", "js"]], "out": "dir", "reload": true,
 //       "eval": "js", "sun": 20, "edits": [["shader text", "in its place"]] }
 //     `reload` takes the surface shaders from disk again without a new start;
-//     `profile` prints where the main thread spent its time during the job.
+//     `profile` prints where the main thread spent its time during the job, and
+//     `memory` what the page holds in its own memory afterwards, by who holds it.
 //     `routes`: { "name": { "body": 0, "keys": [{ "at": 0, "dir": [..], "alt": 9e6, "pitch": -1.4 }, ...], "frames": 900 } }
 //     flies them frame by frame and reports where the picture jumps (look-route.js).
 // Prints the console and shader errors it met and exits 1 when there were any.
@@ -42,6 +43,38 @@ const note = (text) => { if (errors.length < 12 && !errors.includes(text)) { err
 page.on('pageerror', (error) => note(String(error).split('\n')[0].slice(0, 300)));
 page.on('console', (m) => {
   if (/validation error|invalid shader|parsing WGSL|compilation failure|error while parsing/i.test(m.text())) note(m.text().slice(0, 600));
+});
+if (gpu) await page.addInitScript(() => {
+  // Times every pass of some frames on the GPU: the quickest of them, for others may be at work on it too.
+  const request = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = async function (options = {}) {
+    if (!this.features.has('timestamp-query')) return request.call(this, options);
+    const device = await request.call(this, { ...options, requiredFeatures: [...new Set([...(options.requiredFeatures || []), 'timestamp-query'])] });
+    const COUNT = 2048, set = device.createQuerySet({ type: 'timestamp', count: COUNT }); let labels = null;
+    for (const name of ['beginRenderPass', 'beginComputePass']) {
+      const begin = GPUCommandEncoder.prototype[name];
+      GPUCommandEncoder.prototype[name] = function (o = {}) {
+        if (labels && !o.timestampWrites && 2 * labels.length + 2 <= COUNT) { const i = 2 * labels.length; labels.push(o.label || name); o = { ...o, timestampWrites: { querySet: set, beginningOfPassWriteIndex: i, endOfPassWriteIndex: i + 1 } }; }
+        return begin.call(this, o);
+      };
+    }
+    window.gpuPassTimes = async (frames = 24) => {
+      const resolved = device.createBuffer({ size: 8 * COUNT, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }), all = [];
+      for (let f = 0; f < frames; f++) {
+        await new Promise((r) => requestAnimationFrame(r)); labels = [];
+        await new Promise((r) => requestAnimationFrame(r)); const mine = labels; labels = null; if (!mine.length) continue;
+        const read = device.createBuffer({ size: 16 * mine.length, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), e = device.createCommandEncoder();
+        e.resolveQuerySet(set, 0, 2 * mine.length, resolved, 0); e.copyBufferToBuffer(resolved, 0, read, 0, read.size); device.queue.submit([e.finish()]);
+        await read.mapAsync(GPUMapMode.READ); const t = new BigUint64Array(read.getMappedRange()), by = {};
+        mine.forEach((label, i) => { const ms = Number(t[2 * i + 1] - t[2 * i]) / 1e6; if (ms >= 0 && ms < 1000) { by[label] = (by[label] || 0) + ms; } }); all.push({ by }); read.destroy();
+      }
+      // each pass by itself: what else runs on the card holds up now this one, now that
+      resolved.destroy(); const calm = {}, names = new Set(all.flatMap(({ by }) => Object.keys(by)));
+      for (const k of names) { const v = all.map(({ by }) => by[k] || 0).sort((a, b) => a - b); calm[k] = v[v.length >> 2]; }
+      return { ms: +Object.values(calm).reduce((x, v) => x + v, 0).toFixed(2), ...Object.fromEntries(Object.entries(calm).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => [k, +v.toFixed(2)])) };
+    };
+    return device;
+  };
 });
 const query = `nohero=1&renderer=webgpu&time=0&freeze=1&quality=${arg('quality', 'ultra')}&fsr=native${arg('query', '') ? '&' + arg('query') : ''}`;
 await page.goto(`http://127.0.0.1:${port}/?${query}`);
@@ -239,7 +272,7 @@ async function shoot(name, js, out, wait) {
     await page.waitForTimeout(1600);
     await page.screenshot({ path: `${out}/${name}.png`, timeout: 180000 });
     seen[name] = await page.evaluate(() => { const s = NMS.stats(), m = NMS.renderLookState?.().meter; return { alt: Math.round(s.alt || 0), ...(m ? { scene: m.meteredScene, stops: m.sceneStops } : {}), ...(NMS.idle() ? {} : { waiting: { terrain: s.terrainPending, water: s.waterPending, shore: s.nearWater?.pending } }) }; });
-    if (gpu) seen[name].gpu = await page.evaluate(() => NMS.gpuPasses?.() ?? null);
+    if (gpu) seen[name].gpu = await page.evaluate(() => window.gpuPassTimes?.() ?? null);
     console.log('ok', name, JSON.stringify(seen[name]), ((Date.now() - t) / 1000).toFixed(1) + 's');
 }
 for (const set of sets) {
@@ -302,11 +335,40 @@ if (arg('live', '')) {
         await shoot(name, js, to, job.wait ? job.wait * 1000 : wait);
       }
       if (job.routes) { await installRoute(page); for (const [name, route] of Object.entries(job.routes)) { await flyRoute(page, name, typeof route === 'string' ? await page.evaluate(route) : route, to); } }
+      if (job.memory) await holdings();
       if (cdp) { report((await cdp.send('Profiler.stop')).profile, Number(job.profile) || 30); await cdp.detach(); }
     } catch (e) { console.log('FAILED', String(e.stack || e).slice(0, 700)); }
     for (const e of errors.splice(0)) console.log('shader or page error', e);
     console.log('=== done', n); n++; idle = Date.now();
   }
+}
+// Every array buffer and picture that is alive in the page, by owner, in megabytes.
+async function holdings() {
+  const cdp = await page.context().newCDPSession(page), of = async (expression) => {
+    const { result } = await cdp.send('Runtime.evaluate', { expression }); return (await cdp.send('Runtime.queryObjects', { prototypeObjectId: result.objectId })).objects.objectId;
+  };
+  await cdp.send('HeapProfiler.enable'); await cdp.send('HeapProfiler.collectGarbage'); const use = await cdp.send('Runtime.getHeapUsage');
+  const [buffers, attributes, textures, bitmaps] = [await of('ArrayBuffer.prototype'), await of('NMS._THREE.BufferAttribute.prototype'), await of('NMS._THREE.Texture.prototype'), await of('ImageBitmap.prototype')];
+  const { result, exceptionDetails } = await cdp.send('Runtime.callFunctionOn', { objectId: buffers, returnByValue: true, arguments: [attributes, textures, bitmaps].map((objectId) => ({ objectId })), functionDeclaration: `function (attributes, textures, bitmaps) {
+    const owner = new Map(), sums = new Map(), add = (k, n) => { const v = sums.get(k) ?? [0, 0]; v[0] += n; v[1]++; sums.set(k, v); };
+    for (const t of textures) if (t.source) for (const m of [t.image, ...(t.mipmaps ?? []), ...(Array.isArray(t.image) ? t.image : [])]) if (m?.data?.buffer) owner.set(m.data.buffer, 'texture ' + (t.name || t.constructor.name + ' ' + m.width + 'x' + m.height + (m.depth > 1 ? 'x' + m.depth : '')));
+    for (const a of attributes) if (a.array?.buffer && !owner.has(a.array.buffer)) owner.set(a.array.buffer, 'attribute ' + (a.name || a.constructor.name + ' of ' + a.itemSize));
+    const seen = new Set(), walk = (o, path, depth) => {
+      if (!o || typeof o !== 'object' || seen.has(o) || depth > 7) return; seen.add(o);
+      if (ArrayBuffer.isView(o)) { if (!owner.has(o.buffer)) owner.set(o.buffer, path); return; } if (o instanceof ArrayBuffer) { if (!owner.has(o)) owner.set(o, path); return; } if (o instanceof Node || o === window) return;
+      if (o instanceof Map || o instanceof Set) { let n = 0; for (const e of o.values()) { if (n++ > 4000) break; walk(e, path + '[]', depth + 1); } return; }
+      if (Array.isArray(o)) { for (let i = 0; i < Math.min(o.length, 4000); i++) walk(o[i], path + '[]', depth + 1); return; }
+      for (const k of Object.keys(o)) { let v; try { v = o[k]; } catch { continue; } walk(v, path + '.' + k, depth + 1); }
+    };
+    for (const p of LOOK.planets()) walk(p, 'planet', 0); walk(NMS._ff, 'trees', 0); walk(NMS._pipeline, 'pipeline', 0); walk(NMS._internals, 'game', 0);
+    let all = 0; for (const b of this) { all += b.byteLength; add(owner.get(b) ?? (b.byteLength > 4e6 ? 'unknown of ' + (b.byteLength / 1048576).toFixed(1) + ' MB' : 'unknown, small'), b.byteLength); }
+    let pictures = 0; for (const b of bitmaps) pictures += b.width * b.height * 4;
+    return { all, pictures, count: [this.length, bitmaps.length], list: [...sums].map(([k, v]) => [k, ...v]).sort((a, b) => b[1] - a[1]).slice(0, 45) };
+  }` }), mb = (n) => (n / 1048576).toFixed(0);
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+  console.log(`memory: heap ${mb(use.usedSize)} MB of ${mb(use.totalSize)}, outside it ${mb(use.backingStorageSize ?? 0)}; ${result.value.count[0]} buffers ${mb(result.value.all)} MB, ${result.value.count[1]} bitmaps ${mb(result.value.pictures)} MB`);
+  for (const [k, n, count] of result.value.list) console.log(`  ${mb(n).padStart(6)} MB  ${String(count).padStart(5)}  ${k}`);
+  await cdp.detach();
 }
 await writeFile(`${out}/report.json`, JSON.stringify({ query, sun, body, seen, errors }, null, 1));
 await browser.close();
