@@ -4,7 +4,8 @@
 import { InterleavedBuffer, InterleavedBufferAttribute } from 'three';
 import { panelMetrics } from '../../src/geometry-clusters.js';
 
-export function stationPanels(name, data, stride, index) {
+// `seals` admits long expansion seals on hulls that are not cut into sheets.
+export function stationPanels(name, data, stride, index, seals = true) {
   const position = new InterleavedBufferAttribute(new InterleavedBuffer(data, stride), 3, 0);
   const flags = new Int8Array(position.count);
   // Both locks already have authored ribs, recesses and seals.
@@ -35,7 +36,7 @@ export function stationPanels(name, data, stride, index) {
   for (const [panel, chart] of charts) {
     const width = area[panel] / Math.sqrt(chart.span);
     const box = (chart.right - chart.left) * (chart.top - chart.bottom);
-    chart.long = width > 28 && area[panel] > 4200;
+    chart.long = seals && width > 28 && area[panel] > 4200;
     chart.rect = width > 8 && Math.abs(box - area[panel]) < area[panel] * .001;
   }
   for (let i = 0; i < index.length; i += 3) {

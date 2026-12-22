@@ -89,7 +89,8 @@
  *   Second exterior layer, same rules. contact.js needs both layers before it
  *   sweeps triangles and falls back to the `reach` sphere until then.
  *   `gates[0]` focuses the near PortSun cascade.
- * @property {?object} districts  Optional instanced detail with along() / contacts() / batches / decks.
+ * @property {?object} districts  Optional instanced detail with along() / contacts() / batches.
+ * @property {?object} fittings  Same contract, for parts that repeat all over the hull.
  * @property {?THREE.Material} material  Shared surface. PortSun reads the
  *   uniforms sun, up, lightView, farSun/nearSun/midSun and farTile/nearTile/midTile.
  * @property {boolean} inBay      The camera is inside the hangar.

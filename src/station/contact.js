@@ -170,8 +170,9 @@ export function portPulseRange(port,nav,direction,distance,cockpit,mode = 'plan'
       inspect(obj,turnRate(port,layer,obj));
     }
   }
-  port.districts?.along(oldEye,newEye,port.seconds*port.spinRate,
-    (obj,rotor)=>inspect(obj,rotor ? port.spinRate : 0,obj.scale));
+  for (const layer of [port.districts,port.fittings]) {
+    layer?.along(oldEye,newEye,port.seconds*port.spinRate,(obj,rotor)=>inspect(obj,rotor ? port.spinRate : 0,obj.scale));
+  }
   if (fold.fraction===1) return distance;
   return Math.max(0,probe*fold.fraction-reserve);
 }
@@ -208,7 +209,7 @@ export function guardExterior(port, previous, nav, cockpit) {
       if (!cockpit) sweepAssembly(obj,camera,3,angle,step,hit);
     }
   }
-  port.districts?.contacts((obj,turning)=>{
+  for (const layer of [port.districts,port.fittings]) layer?.contacts((obj,turning)=>{
     const step=turning ? port.spinRate*port.elapsed : 0;
     sweepAssembly(obj,mount,cockpit?22:26,null,step,hit,obj.scale);
     if (!cockpit) sweepAssembly(obj,camera,3,null,step,hit,obj.scale);

@@ -11,6 +11,7 @@ import { A01, B01, OrbitalPort } from './port.js';
 import { PortSun, ShellSun } from './sun.js';
 import { guardExterior } from './contact.js';
 import { Districts } from './districts.js';
+import { Fittings } from './fittings.js';
 import { fitHangar, fitCargo } from './hangar.js';
 import { createOutpostProps } from '../surface/props.js';
 import { TIANQUE } from './sites.js';
@@ -27,11 +28,12 @@ const tmp = new THREE.Vector3();
 const bayPoint = new THREE.Vector3();
 const inverse = new THREE.Quaternion();
 const clip = new THREE.Matrix4(), localView = new THREE.Matrix4();
+const instanced = ['districts','fittings'];
 
 // Blender exports orbiting and fixed assemblies separately, in metres relative
 // to their pivots. The two entrances retain small coordinates for close flight.
 export const stationShell = ['crown','orbital'];
-export const stationTrim = ['interchange','commercial','residential','industrial','terminals','a01','b01','districts'];
+export const stationTrim = ['interchange','commercial','residential','industrial','terminals','a01','b01','districts','kit'];
 function prepareStationGeometry(g, door) {
   // Keep the four signed bytes. xyz is the chart tangent; w describes
   // the usable face width, decided before the mesh was split into pages.
@@ -72,17 +74,21 @@ export async function decodeStation(files, material) {
     root.name = 'Tianque / '+suffix;
     const templates=[];
     for (const mesh of objects) {
-      const prototype=suffix==='Trim' && mesh.name.startsWith('District');
-      if (!prototype && !mesh.name.endsWith(suffix)) continue;
+      const prototype=suffix==='Trim' && /^(District|Kit)/.test(mesh.name);
+      if (!prototype && (!mesh.name.endsWith(suffix) || mesh.name.startsWith('Kit'))) continue;
       const g = mesh.geometry;
       // The port's rigid shells and service structures use their original
-      // index buffers. Repeated district templates have a separate cut.
+      // index buffers. Repeated templates have a separate cut.
       if (!prototype) registerRigidMesh(mesh, true);
       prepareStationGeometry(g, mesh.name.startsWith('Leaf'));
       mesh.material.dispose();
       mesh.material = material;
       if (prototype) templates.push(mesh);
-      else root.add(mesh);
+      else {
+        // Everything outside the shells is relief on them.
+        mesh.userData.minor=suffix==='Trim' && !/^(Leaf|Train)/.test(mesh.name);
+        root.add(mesh);
+      }
     }
     const lookup = id => root.getObjectByName(id+'_'+suffix);
     const gates = [A01,B01].map(bay => {
@@ -150,12 +156,12 @@ export class HomePort extends OrbitalPort {
     const packages = trim ? stationTrim : stationShell;
     const images = new THREE.ImageLoader();
     this.surfaceImage ??= Promise.all([images.loadAsync('/assets/station/halcyon-plan.png'), loadEnvelope(images)]);
-    const names=trim ? [...packages,'districts.bin'] : packages;
+    const names=trim ? [...packages,'districts.bin','kit.bin'] : packages;
     const [[plan,finishImages],...files] = await Promise.all([this.surfaceImage,...names.map(name =>
       name.endsWith('.bin') ? binaryAsset('/assets/station/'+name) : geometryAsset('/assets/station/'+name+'.glb'))]);
     if (this.disposed) return;
     const finish = this.finish ??= stationFinish(plan,finishImages);
-    const mounts=trim && files.pop();
+    const [mounts,places]=trim ? files.splice(-2) : [];
     const surface = trim ? trimFinish(finish) : finish;
     const [structure,services] = await decodeStation(files,surface);
     if (this.disposed) {
@@ -177,13 +183,16 @@ export class HomePort extends OrbitalPort {
       // The detail request can finish first. Only place() publishes the pair.
       services.root.visible = false;
       this.districts=new Districts(services.templates,mounts);
-      this.districts.root.visible=false;
-      for (const root of [services.root,this.districts.root]) {
-        root.traverse(obj => { if (obj.isMesh) obj.renderOrder=1; });
+      this.fittings=new Fittings(services.templates,places,this.districts.parts);
+      for (const mesh of services.root.children) mesh.renderOrder=1;
+      for (const key of instanced) {
+        const layer=this[key];
+        layer.root.visible=false;
+        for (const batch of layer.batches) batch.renderOrder=1;
+        this.group.add(layer.root);
+        finish.addEventListener('dispose',()=>layer.dispose());
       }
       this.trimReadyAt = performance.now();
-      this.group.add(this.districts.root);
-      finish.addEventListener('dispose',()=>this.districts.dispose());
       this.services = services;
       this.trimMaterial = surface;
       this.group.add(services.root);
@@ -269,7 +278,7 @@ export class HomePort extends OrbitalPort {
     const range = centre.length();
     // Child visibility only. System publication and rift previews own the root.
     if (range > 14000000) {
-      if (this.districts) this.districts.root.visible=false;
+      for (const key of instanced) if (this[key]) this[key].root.visible=false;
       if (this.hall) this.hall.visible=false;
       if (this.structure) this.structure.root.visible = false;
       if (this.services) this.services.root.visible = false;
@@ -295,7 +304,7 @@ export class HomePort extends OrbitalPort {
     const apparent=range/zoom;
     // Orbital self-shadow belongs to the primary rings, independent of
     // trim residency. Never borrow the district map on a close approach.
-    this.orbitalShade=inView ? THREE.MathUtils.smoothstep(range,100000,160000)*
+    this.orbitalShade=inView ? THREE.MathUtils.smoothstep(range,80000,108000)*
       (1-THREE.MathUtils.smoothstep(apparent,505000,1100000)) : 0;
     if (!this.services && apparent<580000 &&
         (range<355000 || camPos.distanceToSquared(this.planet.posUniv)>(this.planet.R+60000)**2)) this.prepareExterior();
@@ -312,7 +321,7 @@ export class HomePort extends OrbitalPort {
       const elapsed = this.trimReadyAt == null ? 600 : now-this.trimReadyAt;
       const ready = 1-THREE.MathUtils.smoothstep(range,82000,142000)*
         (1-THREE.MathUtils.smoothstep(elapsed,0,560));
-      const coverage=ready*(1-THREE.MathUtils.smoothstep(apparent,320000,405000));
+      const coverage=ready*(1-THREE.MathUtils.smoothstep(apparent,110000,150000));
       this.services.root.visible = coverage>0;
       this.trimMaterial.uniforms.layerCoverage.value=coverage;
       this.material.uniforms.shadowWeight.value=coverage;
@@ -378,15 +387,17 @@ export class HomePort extends OrbitalPort {
         }
       }
       if (this.districts) {
-        this.districts.root.visible=!this.inBay && this.services.root.visible;
-        if (this.districts.root.visible) {
-          const focused=zoom>1 && camera;
-          if (focused) {
+        const visible=!this.inBay && this.services.root.visible;
+        for (const key of instanced) this[key].root.visible=visible;
+        if (visible) {
+          if (camera) {
             localView.makeRotationFromQuaternion(this.group.quaternion).setPosition(tmp.copy(centre).sub(camera.position));
             clip.makeRotationFromQuaternion(inverse.copy(camera.quaternion).invert())
               .multiply(localView).premultiply(camera.projectionMatrix);
           }
-          this.districts.update(this.localPoint(camPos,tmp),spin,zoom,focused ? clip : null);
+          this.localPoint(camPos,tmp);
+          this.districts.update(tmp,spin,zoom,zoom>1 && camera ? clip : null);
+          this.fittings.update(tmp,spin,zoom,camera && clip);
         }
       }
     }
