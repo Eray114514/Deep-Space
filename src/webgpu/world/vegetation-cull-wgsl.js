@@ -185,7 +185,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     placedMatrix[0].w=smoothstep(${GRASS_LOD.band}*end,end,lodDistance);
     if (u.range.x==0.0 && u.stage.y==0.0) {
       // Only the added floor details vary. No grass lane is dropped.
-      placedMatrix[1].w=clamp(groundWear(root,u.coverPhase)+(randomLane(seed,12u)-0.5)*0.34,0.0,1.0);
+      placedMatrix[1].w=clamp(groundWear(root,u.coverPhase,u.lod.w)+(randomLane(seed,12u)-0.5)*0.34,0.0,1.0);
     }
     placedMatrix=withGust(placedMatrix,u.scars[0],u.scars[2].x,u.scars[2].y,u.stage.z,wave);
   }` : ''}

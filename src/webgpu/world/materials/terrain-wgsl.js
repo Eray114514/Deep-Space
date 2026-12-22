@@ -1765,7 +1765,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         // (vegetation-placement-wgsl.js); there lie earth, grit and small stones.
         let poor = max(0.62 * landDry * (1.0 - landWet), 0.80 * landHigh);
         if (poor > 0.02) {
-          let open_ = groundWear(terrainDetailPosition(), U.uCoverPhase) - 1.02 + 0.62 * poor;
+          let open_ = groundWear(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns) - 1.02 + 0.62 * poor;
           let gap = 0.86 * mix(0.55 * poor, smoothstep(-0.34, 0.36, open_ + 0.40 * (fineGrain - 0.5)), close);
           let stones = mix(0.3, smoothstep(0.42, 0.78, 0.55 * patchGrain + 0.45 * terrainField(plot.yzx * 0.89 + 5.1) + 0.10 * landHigh), close);
           let freed = (lw[NEAR_TURF] + lw[NEAR_DRY] + 0.6 * lw[NEAR_ALPINE]) * gap;
@@ -1945,7 +1945,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       // tracing the relief so these tiny patches don't switch the parallax
       // surface. Only share the weight of live turf, never snow or beach.
       if ((sward + lw[NEAR_MOSS] + lw[NEAR_LITTER]) > 0.01 && viewDist < 18.0) {
-        let wear = groundWear(terrainDetailPosition(), U.uCoverPhase);
+        let wear = groundWear(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns);
         let grain = fineGrain;
         let bare = smoothstep(0.47, 0.73, wear + (grain - 0.5) * 0.54);
         let close = 1.0 - smoothstep(6.0, 18.0, viewDist);
