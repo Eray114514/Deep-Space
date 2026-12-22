@@ -248,8 +248,10 @@ export class GlarePassWebGPU {
     // A long frame (hitch, tab switch) advances at most 0.1 s of adaptation.
     const k = 1 - Math.exp(-Math.min(0.1, Math.max(0, dt)) * rate);
     this.logExposure += (targetLog - this.logExposure) * k;
-    const bias = exposureBias(this.meteredScene, reference, daylight);
-    this.sceneStops = approachExposure(this.sceneStops, bias, dt);
+    // (after a cut hold the iris until the first reading is in)
+    if (this.meteredScene > 0 || !(daylight > 0)) {
+      this.sceneStops = approachExposure(this.sceneStops, exposureBias(this.meteredScene, reference, daylight), dt);
+    }
     return Math.exp(this.logExposure) * 2 ** this.sceneStops;
   }
 

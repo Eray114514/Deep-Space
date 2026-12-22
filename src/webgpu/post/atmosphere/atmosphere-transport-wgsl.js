@@ -1,6 +1,7 @@
 // Shared transport for the atmosphere, clouds and scattering LUT. Integrals
 // follow src/atmosphere-quadrature.js in planet-local metres.
 import { ATMOSPHERE_VIEW_STEPS } from '../../../atmosphere-quadrature.js';
+import { veilShare } from '../../../own-air-shader.js';
 import { stellarOcclusionUniformLayout, stellarOcclusionWGSL } from '../common/stellar-occlusion-wgsl.js';
 
 export const atmosphereTransportUniformLayout = [
@@ -22,6 +23,7 @@ export const atmosphereTransportUniformLayout = [
   ['uOzoneHalfWidth', 'f32'],
   ['uMieAsymmetry', 'f32'],
   ['uDensityScale', 'f32'],
+  ['uLevelPath', 'f32'],
   ['uBetaRayleigh', 'vec3f'],
   ['uSunEnergy0', 'f32'],
   ['uBetaMieScatter', 'vec3f'],
@@ -45,6 +47,10 @@ export const atmosphereTransportUniformLayout = [
   ['uMoonColor', 'vec3f'],
 ];
 
+// Light scattered more than once, by altitude and height of the sun. A signed
+// square root packs texels at the horizon, where dusk halves every degree.
+export const SKY_LIGHT_GRID = Object.freeze({ width: 64, height: 32 });
+
 export const atmosphereQuadratureWGSL = /* wgsl */`
 fn atmosphereSampleBoundary(t0: f32, t1: f32, closest: f32, fraction: f32) -> f32 {
   let center = clamp(closest, t0, t1);
@@ -57,11 +63,12 @@ fn atmosphereSampleBoundary(t0: f32, t1: f32, closest: f32, fraction: f32) -> f3
 
 export function makeAtmosphereTransportWGSL({
   viewSteps = ATMOSPHERE_VIEW_STEPS,
-  boundaryLayer = false,
   opticalDepthTex = 'tOpticalDepth',
   opticalDepthSampler = 'sOpticalDepth',
-  multipleScatteringTex = 'tMultipleScattering',
-  multipleScatteringSampler = 'sMultipleScattering',
+  skyLightTex = 'tSkyLight',
+  skyLightSampler = 'sSkyLight',
+  // fn(t0, t1) -> f32: how much of the ray between two distances the first sun reaches
+  airLit = '',
 } = {}) {
   return /* wgsl */`
 ${stellarOcclusionWGSL}
@@ -80,6 +87,11 @@ fn sphereHits(origin: vec3f, radius: f32, direction: vec3f) -> vec2f {
   return vec2f(-b - root, -b + root);
 }
 
+// levelAir() of src/atmosphere-physics.js.
+fn levelAir(radialCosine: f32) -> f32 {
+  return 1.0 + (U.uLevelPath - 1.0) / (1.0 + 25.0 * radialCosine * radialCosine);
+}
+
 fn ozoneDensity(altitude: f32) -> f32 {
   return max(0.0, 1.0 - abs(altitude - U.uOzoneCenter) / U.uOzoneHalfWidth);
 }
@@ -96,8 +108,10 @@ fn sunlightOpticalDepth(altitude: f32, radialCosine: f32) -> vec4f {
 
 fn multipleRadiance(altitude: f32, mu: f32) -> vec3f {
   if (U.uMultipleEnabled < 0.5) { return vec3f(0.0); }
-  let uv = vec2f(mu * 0.5 + 0.5, sqrt(clamp(altitude / U.uTopAltitude, 0.0, 1.0)));
-  return textureSampleLevel(${multipleScatteringTex}, ${multipleScatteringSampler}, (uv * 31.0 + 0.5) / 32.0, 0.0).rgb;
+  let uv = vec2f(sign(mu) * sqrt(abs(mu)) * 0.5 + 0.5, sqrt(clamp(altitude / U.uTopAltitude, 0.0, 1.0)));
+  let size = vec2f(${SKY_LIGHT_GRID.width}.0, ${SKY_LIGHT_GRID.height}.0);
+  return textureSampleLevel(${skyLightTex}, ${skyLightSampler},
+    (clamp(uv, vec2f(0.0), vec2f(1.0)) * (size - 1.0) + 0.5) / size, 0.0).rgb;
 }
 
 fn eclipseVisibility(samplePosition: vec3f, sunDirection: vec3f) -> f32 {
@@ -118,6 +132,9 @@ fn solarHorizonClearance(position: vec3f, sunDirection: vec3f) -> f32 {
   let horizonMu = -sqrt(max(0.0, 1.0 - (U.uGroundR / radius) * (U.uGroundR / radius)));
   return dot(position / radius, sunDirection) - horizonMu;
 }
+
+// How much of the cell at hand the sun reaches past the hills.
+var<private> gAirLit: f32 = 1.0;
 
 fn starScatterWithPhase(
   position: vec3f, viewDirection: vec3f, segmentLength: f32,
@@ -161,10 +178,8 @@ fn starScatterWithPhase(
         + U.uBetaOzone * sunDepth.z;
       let transmission = exp(-min(opticalDepth, vec3f(50.0)));
       let coefficient = U.uBetaRayleigh * rayleighDensity * rayleighPhase
-        + U.uBetaMieScatter * mieDensity * ${boundaryLayer
-          ? 'mix(miePhase, rayleighPhase, 0.60 * gLowAerosol / (1.0 + gLowAerosol))'
-          : 'miePhase'};
-      direct = coefficient * transmission * (visibility * eclipse);
+        + U.uBetaMieScatter * mieDensity * miePhase;
+      direct = coefficient * transmission * (visibility * eclipse * gAirLit);
     }
   }
   var indirect = vec3f(0.0);
@@ -213,7 +228,20 @@ fn mediumStep(L: ptr<function, vec3f>, T: ptr<function, vec3f>, extinction: vec3
   *T *= transmission;
 }
 
-${boundaryLayer ? 'var<private> gLowAerosol: f32 = 0.0;' : ''}
+// Moon and stars come up only in nautical dusk. Any earlier and they grey the
+// colours that are left of the sunset.
+fn nightShare(sunMu: f32) -> f32 {
+  let dark = 1.0 - smoothstep(-0.26, -0.07, sunMu);
+  return dark * dark;
+}
+
+// The larger grains in the air bend light only a little: a tenth of what they
+// scatter stays within a few degrees of the sun and rings it with a glow. Only
+// open sky shows it: air in front of a hill or a cloud that hides the sun lies in
+// that hill's or cloud's shadow. The pass that draws the sky says which it is.
+var<private> gAirOpen: f32 = 0.0;
+fn aureole(mu: f32) -> f32 { return gAirOpen * 0.1 * 0.04937 / (4.0 * PI * pow(1.950625 - 1.95 * mu, 1.5)); }
+
 var<private> gAirPhasesReady: bool = false;
 var<private> gAirHasSun0: bool = false;
 var<private> gAirHasSun1: bool = false;
@@ -238,14 +266,11 @@ fn airSample(position: vec3f, direction: vec3f, distance: f32, extinction: ptr<f
   // contain air, including over a below-datum river or basin.
   let altitude = max(0.0, radius - U.uGroundR);
   if (U.uEnabled < 0.5 || altitude > U.uTopAltitude) { return; }
-  let rayleighDensity = exp(-altitude / U.uRayleighScaleHeight) * U.uDensityScale;
-  let mieProfile = exp(-altitude / U.uMieScaleHeight);
-  // The extra half-scale-height aerosol participates in the same extinction,
-  // stellar phase, eclipse and in-scattering as the clear atmosphere.
-  ${boundaryLayer ? 'gLowAerosol = mieProfile * U.uBoundaryLayer;' : ''}
-  let mieDensity = mieProfile * U.uDensityScale${boundaryLayer ? ' * (1.0 + gLowAerosol)' : ''};
+  let density = U.uDensityScale * levelAir(dot(position, direction) / max(radius, 1.0));
+  let rayleighDensity = exp(-altitude / U.uRayleighScaleHeight) * density;
+  let mieDensity = exp(-altitude / U.uMieScaleHeight) * density;
   *extinction = U.uBetaRayleigh * rayleighDensity + U.uBetaMieExtinction * mieDensity
-    + U.uBetaOzone * ozoneDensity(altitude) * U.uDensityScale;
+    + U.uBetaOzone * ozoneDensity(altitude) * density;
   if (gAirPhasesReady) {
     let radial = position / max(radius, 1.0);
     if (gAirHasSun0) {
@@ -253,12 +278,13 @@ fn airSample(position: vec3f, direction: vec3f, distance: f32, extinction: ptr<f
         rayleighDensity, mieDensity, gAirSunDir0, gAirRayleighPhase0, gAirMiePhase0, gAirSunRad0);
     }
     if (gAirHasSun1) {
+      gAirLit = 1.0;   // the map of the hills is the first sun's
       *source += starScatterWithPhase(position, direction, distance, radius, altitude, radial,
         rayleighDensity, mieDensity, gAirSunDir1, gAirRayleighPhase1, gAirMiePhase1, gAirSunRad1);
     }
     if (gAirHasNight) {
       let sunMuN = dot(radial, gAirSunDir0);
-      let nightMask = 1.0 - smoothstep(-0.16, 0.05, sunMuN);
+      let nightMask = nightShare(sunMuN);
       if (nightMask > 0.001) {
         // Moonlit Rayleigh + Mie atmospheric scatter (creates readable midnight sapphire
         // sky dome, silver-blue moon halo, and misty aerial depth over nocturnal ridges)
@@ -297,23 +323,20 @@ fn airIntegrateSteps(origin: vec3f, direction: vec3f, t0: f32, t1: f32, steps: i
   gAirHasNight = (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001);
   gAirSunDir0 = select(vec3f(0.0, 1.0, 0.0), normalize(U.uSunDirection0), gAirHasSun0);
   gAirSunDir1 = select(vec3f(0.0, 1.0, 0.0), normalize(U.uSunDirection1), gAirHasSun1);
-  // The day cone dot(p,sun) >= 0.05 * length(p) is convex. Both
-  // endpoints inside guarantee zero night contribution along the ray,
-  // even when a below-datum sample is projected back to sea level.
-  let a = origin + direction * t0;
-  let b = origin + direction * t1;
-  if (dot(a, gAirSunDir0) > 0.051 * length(a) && dot(b, gAirSunDir0) > 0.051 * length(b)) {
+  // The half space towards the sun is convex: with both ends in it no
+  // sample along the ray is dark.
+  if (dot(origin + direction * t0, gAirSunDir0) > 0.0 && dot(origin + direction * t1, gAirSunDir0) > 0.0) {
     gAirHasNight = false;
   }
   let g = clamp(U.uMieAsymmetry, -0.95, 0.95);
   let g2 = g * g;
   let mu0 = dot(direction, gAirSunDir0);
   gAirRayleighPhase0 = 3.0 / (16.0 * PI) * (1.0 + mu0 * mu0);
-  gAirMiePhase0 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu0), 1.5));
+  gAirMiePhase0 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu0), 1.5)) + aureole(mu0);
   gAirSunRad0 = U.uSunColor0 * (U.uSunEnergy0 * U.uRadianceScale);
   let mu1 = dot(direction, gAirSunDir1);
   gAirRayleighPhase1 = 3.0 / (16.0 * PI) * (1.0 + mu1 * mu1);
-  gAirMiePhase1 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu1), 1.5));
+  gAirMiePhase1 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu1), 1.5)) + aureole(mu1);
   gAirSunRad1 = U.uSunColor1 * (U.uSunEnergy1 * U.uRadianceScale);
   if (gAirHasNight) {
     gAirMoonDir = normalize(U.uMoonDirection);
@@ -345,15 +368,30 @@ fn airIntegrateSteps(origin: vec3f, direction: vec3f, t0: f32, t1: f32, steps: i
     }
     var extinction: vec3f;
     var source: vec3f;
-    airSample(position, direction, distance, &extinction, &source);
+${airLit ? `    gAirLit = ${airLit}(previous, next);\n` : ''}    airSample(position, direction, distance, &extinction, &source);
     mediumStep(L, T, extinction, source, distance);
     previous = next;
   }
   gAirPhasesReady = false;
+${airLit ? '  gAirLit = 1.0;\n' : ''}}
+
+// What of the light of the air in front of ground or cloud counts for an eye that
+// looks down on it from the height of an airliner or from space, through air that
+// lets this much by.
+fn veilSeen(origin: vec3f, through: vec3f) -> vec3f {
+  let out = smoothstep(2000.0, 14000.0, length(origin) - U.uGroundR);
+  if (out <= 0.0) { return vec3f(1.0); }
+  return mix(vec3f(1.0), ${veilShare('through.g', 'U.uBetaRayleigh.g * U.uRayleighScaleHeight * U.uDensityScale', 'vec3f')}, out);
 }
 
-fn airIntegrate(origin: vec3f, direction: vec3f, t0: f32, t1: f32, L: ptr<function, vec3f>, T: ptr<function, vec3f>) {
-  airIntegrateSteps(origin, direction, t0, t1, VIEW_STEPS, L, T);
+// Cells that hold a ray within one percent: the quadrature already puts them
+// where the air is dense. Clouds and the sky behind them share this count, or
+// the edge of a cloud would show the difference.
+fn airCells(span: f32, open: bool) -> i32 {
+  var cells = select(1.5 + 0.034 * sqrt(span), 18.0 + span / 40000.0, open);
+  // The edge of a moon's shadow is sharper than any density change.
+  if (U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5) { cells = 2.0 * cells + 8.0; }
+  return i32(min(cells, f32(VIEW_STEPS)) + 0.5);
 }
 `;
 }

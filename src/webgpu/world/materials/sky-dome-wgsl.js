@@ -8,6 +8,9 @@
 // - `depthTest` is false by default, but src/surface-weapons.js temporarily
 //   toggles `skyMat.depthTest = true` when rendering the sniper scope target,
 //   so `state` is exposed as a getter reflecting `material.depthTest`.
+// - The atmosphere pass draws the whole sky of the main view, so a colour
+//   behind it would only tint what the air really scatters. The dome is left
+//   to the scope, whose picture has no such pass.
 // - Placed in phase 'background' (renderOrder -7, after space-radiance -30).
 // - Lives on SKY_BACKDROP_LAYER (layer 4).
 
@@ -40,6 +43,7 @@ struct VOut {
   var out: VOut;
   out.vDir = normalize(position);
   out.position = frame.projectionMatrix * object.modelViewMatrix * vec4f(position, 1.0);
+  if (U.uAlpha <= 0.0) { out.position = vec4f(0.0, 0.0, 0.0, 1.0); }
   return out;
 }
 
@@ -72,7 +76,10 @@ export function portSkyDome(material) {
   material.userData.wgslWorld = {
     code: skyDomeWGSL,
     layout: LAYOUT,
-    uniforms: material.uniforms,
+    uniforms: {
+      ...material.uniforms,
+      uAlpha: { get value() { return material.depthTest ? material.uniforms.uAlpha.value : 0; } },
+    },
     attributes: [['position']],
     phase: 'background',
     get state() {

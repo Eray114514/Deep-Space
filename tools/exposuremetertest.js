@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { Color, DataUtils, HemisphereLight, Vector3 } from 'three';
-import { approachExposure, exposureBias, measureRadiance } from '../src/webgpu/post/glare/exposure-meter.js';
-import { orientSkyLight, shapeDaylightFill } from '../src/webgpu/world/daylight-fill.js';
+import { approachExposure, exposureBias, measureRadiance, METER } from '../src/webgpu/post/glare/exposure-meter.js';
+import {
+  DAYLIGHT_FILL, orientSkyLight, outdoorChroma, outdoorExposureGain, shapeDaylightFill,
+} from '../src/webgpu/world/daylight-fill.js';
+import { openSky } from '../src/atmosphere-sky-light.js';
 
 const h = DataUtils.toHalfFloat;
 const data = new Uint16Array(64).fill(0x7e00);
@@ -23,8 +26,10 @@ assert.ok(Math.abs(sample().scene - 0.125) < 1e-12);
 assert.equal(exposureBias(0.18, 1, 1), 0);
 assert.equal(exposureBias(0, 1, 1), 0);
 assert.equal(exposureBias(0.01, 1, 0), 0);
-assert.equal(exposureBias(0.01, 1, 1), 0.38);
-assert.ok(Math.abs(exposureBias(0.01, 1, 0.6) - 0.432) < 1e-8);
+// It opens for a dark frame, less under a low sun, whose own exposure is open already, and never all the way.
+assert.equal(exposureBias(0.01, 1, 1), METER.openMost);
+assert.ok(exposureBias(0.01, 1, 0.6) < METER.openMost && exposureBias(0.01, 1, 0.6) > METER.duskMost);
+assert.ok(exposureBias(0.01, 1, 0.02) < exposureBias(0.01, 1, 0.2));
 assert.equal(exposureBias(4, 1, 1), -0.42);
 assert.equal(exposureBias(0.09, 2, 1), 0);
 for (const target of [0.38, -0.42]) {
@@ -37,8 +42,8 @@ const hemi = new HemisphereLight();
 for (const up of [new Vector3(0, -1, 0), new Vector3(1, 0, 0), new Vector3(-1, 2, -3).normalize()]) {
   const frame = {
     day: 1, night: 0, atmosphere: 1, worldUp: up.clone().multiplyScalar(0.99),
-    skyHorizon: new Color(0.6, 0.6, 0.6), skyHorizonSun: new Color(1, 0.5, 0.3),
-    skyZenith: new Color(0.2, 0.3, 0.5), sunDirectionWorld: new Vector3(1, 0, 0),
+    openSky: { level: [0.2, 0.3, 0.5], facing: [0.5, 0.4, 0.4], away: [0.1, 0.2, 0.3] },
+    sunDirectionWorld: new Vector3(1, 0, 0),
   };
   orientSkyLight(hemi, frame);
   shapeDaylightFill(hemi, frame);
@@ -50,4 +55,38 @@ for (const up of [new Vector3(0, -1, 0), new Vector3(1, 0, 0), new Vector3(-1, 2
 orientSkyLight(hemi, null);
 assert.deepEqual(hemi.position.toArray(), [0, 1, 0]);
 assert.equal(hemi.skyMoments.active, false);
-console.log('Exposure response, frame-rate invariance and planetary sky direction passed');
+
+// A world like the home planet from noon into night: the sky it shows only ever
+// gets darker, however far the exposure opens, and the night keeps its own.
+const world = {
+  bodyId: 'test', seed: 1, type: 'lush', R: 2.5e6, hAmp: 8600, equilibriumK: 281,
+  atmosphere: { pressureBar: 0.49, greenhouseK: 21.7 }, stellarLightField: { radianceScale: 4.9, sources: [] },
+};
+const luminance = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+const seen = (degrees, gaze = null) => {
+  const a = degrees * Math.PI / 180, up = new Vector3(0, 1, 0);
+  world.stellarLightField.sources = [{
+    localDirection: new Vector3(Math.cos(a), Math.sin(a), 0), colorValue: new Color(1, 0.95, 0.92), irradianceFraction: 1,
+  }];
+  const sky = openSky(world, up.multiplyScalar(world.R + 60), undefined, gaze);
+  const frame = { openSky: sky, proximity: 1, atmosphere: 1, moonIntensity: 0.2 * (degrees < -12 ? 1 : 0) };
+  return { sky, gain: outdoorExposureGain(frame, 'planet'), chroma: outdoorChroma(frame) };
+};
+const dusk = [60, 38, 12, 4, 0, -2, -4, -6, -8, -14].map((degrees) => seen(degrees));
+for (let i = 1; i < dusk.length; i++) {
+  assert.ok(dusk[i].sky.glow * dusk[i].gain < dusk[i - 1].sky.glow * dusk[i - 1].gain, 'the sky darkens');
+}
+assert.ok(Math.abs(dusk[1].gain - DAYLIGHT_FILL.dayExposure) < 0.05 && dusk[3].gain < 3 && dusk[6].gain > 8 && dusk[9].gain < 2.6);
+assert.ok(dusk[1].chroma === 1 && dusk[4].chroma > 1.3 && dusk[9].chroma === 1);
+assert.ok(dusk[1].sky.level[2] > 2 * dusk[1].sky.level[0], 'the noon sky is blue');
+assert.ok(dusk[3].sky.facing[0] > 1.5 * dusk[3].sky.facing[2], 'a low sun warms the wall that faces it');
+// The sky opposite a low sun is darker: turning there opens the exposure, but
+// not so far that both sides look alike. At noon the way of the view is no matter.
+for (const [degrees, least] of [[38, 0], [-3, 1.5]]) {
+  const [towards, up, away] = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(-1, 0, 0)].map((gaze) => seen(degrees, gaze));
+  assert.ok(Math.abs(up.gain - seen(degrees).gain) < 1e-9);
+  assert.ok(away.gain >= up.gain && up.gain >= towards.gain && away.gain > least * towards.gain);
+  assert.ok(away.gain / towards.gain < (degrees > 0 ? 1.04 : luminance(away.sky.facing) / luminance(away.sky.away)));
+}
+assert.equal(outdoorExposureGain({ proximity: 1, atmosphere: 1 }, 'planet'), 1);
+console.log('Exposure response, frame-rate invariance, planetary sky direction and dusk passed');

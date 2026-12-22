@@ -1,6 +1,6 @@
 // Independent fine uniform integration, with direct Simpson solar columns.
 // No production LUT, view quadrature or GLSL imports.
-import { referenceColumn } from './atmosphere-reference.js';
+import { referenceColumn, referenceLevel } from './atmosphere-reference.js';
 
 export function referenceAir(profile, { origin, direction, distance, sun, densityScale = 1,
   radianceScale = 3.2, steps = 4096, sunSteps = 256 }) {
@@ -14,9 +14,10 @@ export function referenceAir(profile, { origin, direction, distance, sun, densit
     const p = origin.map((x, c) => x + direction[c] * (i + 0.5) * ds);
     const r = Math.hypot(...p), h = r - R;
     if (h < 0 || h > profile.topAltitudeMeters) continue;
-    const ray = Math.exp(-h / profile.rayleighScaleHeightMeters) * densityScale;
-    const mie = Math.exp(-h / profile.mieScaleHeightMeters) * densityScale;
-    const ozone = Math.max(0, 1 - Math.abs(h - profile.ozoneCenterMeters) / profile.ozoneHalfWidthMeters) * densityScale;
+    const density = densityScale * referenceLevel(profile, p.reduce((v, x, c) => v + x * direction[c], 0) / r);
+    const ray = Math.exp(-h / profile.rayleighScaleHeightMeters) * density;
+    const mie = Math.exp(-h / profile.mieScaleHeightMeters) * density;
+    const ozone = Math.max(0, 1 - Math.abs(h - profile.ozoneCenterMeters) / profile.ozoneHalfWidthMeters) * density;
     const sunMu = p.reduce((v, x, c) => v + x * sun[c], 0) / r;
     const groundDisc = (r * sunMu) ** 2 + R * R - r * r;
     const blocked = groundDisc >= 0 && -r * sunMu - Math.sqrt(groundDisc) > 0;

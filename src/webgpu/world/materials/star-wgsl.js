@@ -428,8 +428,6 @@ const NEAR_BAND = 'vec2f(2.6, 8.0)';
 // only develops in the last few radii.
 const CORONA_BAND = 'vec2f(1.4, 3.6)';
 const CORONA_SCALE = '0.4';
-// Radiance left at full sunset extinction (uExtinction = 1).
-const SUNSET_RADIANCE = '0.3';
 
 const fragmentStart = (code) => code.indexOf('@fragment fn fs(in: VOut)');
 const legacyFragment = (code, name, type, from, to) => {
@@ -475,20 +473,15 @@ ${legacyFragment(starPhotosphereWGSL, 'legacySurface', 'vec3f', 'return vec4f(co
   let band = ${NEAR_BAND};
   let detail = 1.0 - smoothstep(band.x, band.y, length(in.vCenterView) / U.uRadius);
 
-  // Far: a smooth disc with gentle chromatic limb darkening, no texture.
+  // Far: a smooth disc with gentle chromatic limb darkening, no texture. The
+  // atmosphere pass takes from it what the air in between takes.
   var col = U.uFarTint * (1.0 - 0.72 * U.uLimbU * (1.0 - sqrt(mu)));
-  let lum = dot(col, vec3f(0.2126, 0.7152, 0.0722));
-  col = mix(col, vec3f(1.35, 0.42, 0.12) * lum, U.uExtinction * 0.9);
 
   // Near: the legacy surface relative to its mean luminance. Evaluated in
   // uniform control flow (it takes fwidth for its detail LOD).
   let surface = legacySurface(in) * (1.0 / ${LEGACY_DISC_LUMA});
   col = mix(col, surface, detail);
-  // A low sun seen through a long air path loses most of its radiance, not
-  // only its blue: it drops out of the glare and reads as an ember-orange
-  // disc instead of a white lamp pasted over the sunset clouds.
-  let airDim = mix(1.0, ${SUNSET_RADIANCE}, U.uExtinction);
-  return vec4f(max(col, vec3f(0.0)) * (U.uRadiance * airDim), 1.0);
+  return vec4f(max(col, vec3f(0.0)) * U.uRadiance, 1.0);
 }
 `;
 
@@ -589,10 +582,8 @@ ${coronaHelpers}
   let edge = 1.0 - smoothstep(U.uExtent * 0.45, U.uExtent, b);
   let corona = (inner * 0.70 + mid * 0.06 * streamers * closeCalm + outer * 0.006 * closeCalm) * edge;
 
-  let cCol = mix(U.uCoronaColor, vec3f(1.0, 0.45, 0.18), U.uExtinction * 0.8);
-  let hCol = mix(U.uChromoColor, vec3f(1.0, 0.35, 0.10), U.uExtinction * 0.8);
-  let vis = U.uOpacity * clamp(U.uEclipse, 0.0, 1.0) * (1.0 - 0.72 * U.uExtinction);
-  var outCol = (cCol * corona + hCol * chromo * 0.35) * U.uGain * vis;
+  let vis = U.uOpacity * clamp(U.uEclipse, 0.0, 1.0);
+  var outCol = (U.uCoronaColor * corona + U.uChromoColor * chromo * 0.35) * U.uGain * vis;
   let oLum = dot(outCol, vec3f(0.2126, 0.7152, 0.0722));
   outCol = max(mix(vec3f(oLum), outCol, 1.3), vec3f(0.0));
   return vec4f(outCol * (near * near * ${CORONA_SCALE}) * U.uRadiance * (1.0 / ${LEGACY_DISC_LUMA}), 1.0);

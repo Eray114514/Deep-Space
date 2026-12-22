@@ -2,6 +2,8 @@
 // The caller supplies U, the two air LUTs and uMacroTerrainMap. Both materials
 // set vLocalPos and vViewPosition before evaluating the per-fragment medium.
 import * as THREE from 'three/webgpu';
+import { ownAirShader } from '../../../own-air-shader.js';
+import { SUN_HEIGHTS } from '../../../sky-on-land.js';
 
 export const SURFACE_LAYOUT = [
   ['air_uBetaRayleigh', 'vec3f'], ['air_uMultipleEnabled', 'f32'],
@@ -23,9 +25,16 @@ export const SURFACE_LAYOUT = [
   ['uRingGaps', 'vec3f'], ['uSurfaceCloudEnabled', 'f32'],
   ['uSurfaceViewToLocal', 'mat3x3f'],
   ['uSurfaceDepthOnly', 'f32'], ['uMacroTerrainRange', 'f32'], ['uMacroBodyR', 'f32'],
+  // A body seen from elsewhere: its own stars, light from its neighbour, fill.
+  ['uOwnStar0', 'vec3f'], ['uOwnSun', 'f32'],
+  ['uOwnStar1', 'vec3f'], ['uOwnRegolith', 'f32'],
+  ['uOwnShine', 'vec3f'], ['air_uTables', 'f32'],
+  ['uOwnShineDir', 'vec3f'], ['uOwnFill', 'f32'],
+  ['uOwnDust', 'vec3f'], ['uOwnForward', 'f32'], ['air_uLevelPath', 'f32'],
+  ['uSkyOnLand', `array<vec4f, ${SUN_HEIGHTS * 3}>`],
 ];
 
-export const SURFACE_ATMOSPHERE_WGSL = /* wgsl */`
+export const SURFACE_ATMOSPHERE_WGSL = ownAirShader(true) + /* wgsl */`
 var<private> vViewPosition: vec3f;
 var<private> vLocalPos: vec3f;
 var<private> surfaceCloudSunT: vec2f = vec2f(1.0);
@@ -39,6 +48,8 @@ var<private> gFallbackSunTrans: vec3f = vec3f(1.0);
 // How much of the sun the surface's own relief lets through at this pixel:
 // a material that marches its height map writes it, the rest leave it at 1.
 var<private> gSunContact: f32 = 1.0;
+// How far aside, in metres, moving water bends the sunlight that falls on this pixel.
+var<private> gSunBent: vec3f = vec3f(0.0);
 // x is the primary sun's regional visibility, y is residency. Oceans,
 // other suns and uncovered regions retain the planetary horizon.
 var<private> gRidgeSun: vec2f = vec2f(1.0,0.0);
@@ -81,8 +92,19 @@ fn weatherAtlasSample(atlas: texture_2d<f32>, direction: vec3f) -> vec4f {
 }
 
 // ---- atmosphere transport (air_ prefixed copy of atmosphere-transport-glsl)
+fn ownAir() -> Air {
+  return Air(U.air_uBetaRayleigh * U.air_uDensityScale, U.uOwnDust, U.air_uBetaMieExtinction * U.air_uDensityScale,
+    U.air_uBetaOzone * U.air_uDensityScale, U.air_uGroundAlbedo, vec4f(U.air_uGroundR, U.air_uRayleighScaleHeight,
+    U.air_uMieScaleHeight, U.air_uOzoneHalfWidth), U.uOwnForward, U.air_uLevelPath);
+}
 @diagnostic(off, derivative_uniformity)
 fn air_sunlightOpticalDepth(altitude: f32, radialCosine: f32) -> vec4f {
+  if (U.air_uTables < 0.5) {
+    // Every surface lies below the absorbing layer: the whole of it counts.
+    return vec4f(airColumn(altitude, radialCosine, U.air_uGroundR, U.air_uRayleighScaleHeight),
+      airColumn(altitude, radialCosine, U.air_uGroundR, U.air_uMieScaleHeight),
+      airLayer(U.air_uGroundR / U.air_uRayleighScaleHeight, radialCosine), 0.0) * airLevel(ownAir(), radialCosine);
+  }
   let uv = vec2f(sign(radialCosine) * sqrt(abs(radialCosine)) * 0.5 + 0.5,
     sqrt(max(altitude / U.air_uTopAltitude, 0.0)));
   let size = vec2f(256.0, 96.0);
@@ -91,6 +113,9 @@ fn air_sunlightOpticalDepth(altitude: f32, radialCosine: f32) -> vec4f {
 }
 @diagnostic(off, derivative_uniformity)
 fn air_multipleRadiance(altitude: f32, mu: f32) -> vec3f {
+  if (U.air_uTables < 0.5) {
+    return airGlow(ownAir(), mu, 0.565);
+  }
   if (U.air_uMultipleEnabled < 0.5) { return vec3f(0.0); }
   let uv = vec2f(mu * 0.5 + 0.5, sqrt(clamp(altitude / U.air_uTopAltitude, 0.0, 1.0)));
   return textureSample(air_tMultipleScattering, air_tMultipleScatteringSampler, (uv * 31.0 + 0.5) / 32.0).rgb;
@@ -101,7 +126,7 @@ fn air_solarHorizonClearance(position: vec3f, sunDirection: vec3f) -> f32 {
   return dot(position / radius, sunDirection) - horizonMu;
 }
 
-// ---- stellar occlusion (STELLAR_UNION_OCCLUSION 0)
+// ---- stellar occlusion
 fn stellarDiscVisibility(starRadius: f32, blockerRadius: f32, separation: f32) -> f32 {
   if (separation >= starRadius + blockerRadius) { return 1.0; }
   if (blockerRadius >= separation + starRadius) { return 0.0; }
@@ -123,17 +148,19 @@ fn localStellarVisibility(position: vec3f, direction: vec3f) -> f32 {
   let delta = U.uLocalStars[star].xyz - position;
   let distance = length(delta); let starAngle = asin(clamp(U.uLocalStars[star].w / distance, 0.0, 0.9999));
   let sun = delta / distance;
-  if (U.uLocalOccluderCount == 1) {
-    let v = U.uLocalOccluders[0].xyz - position;
-    let d = length(v); let along = dot(v, sun); let radius = U.uLocalOccluders[0].w;
+  // Two moons on one sun at once is rare enough to let the darker one win.
+  var visible = 1.0;
+  for (var i = 0; i < min(U.uLocalOccluderCount, 16); i++) {
+    let v = U.uLocalOccluders[i].xyz - position;
+    let d = length(v); let along = dot(v, sun); let radius = U.uLocalOccluders[i].w;
     if (d <= radius) { return 0.0; }
-    if (along <= 0.0 || along >= distance) { return 1.0; }
+    if (along <= 0.0 || along >= distance) { continue; }
     let angle = asin(clamp(radius / d, 0.0, 0.9999));
     let separation = acos(clamp(dot(v / d, sun), -1.0, 1.0));
-    if (starAngle < 1e-8) { return step(angle, separation); }
-    return stellarDiscVisibility(starAngle, angle, separation);
+    if (starAngle < 1e-8) { visible = min(visible, step(angle, separation)); continue; }
+    visible = min(visible, stellarDiscVisibility(starAngle, angle, separation));
   }
-  return 1.0;
+  return visible;
 }
 
 // ---- ring shadow
@@ -288,46 +315,41 @@ fn surfaceStellarTransmission(direction: vec3f) -> vec3f {
   return gFallbackSunTrans;
 }
 
-// Normal-aware directional hemispheric sky + Rayleigh colored-shadow fill
-// + ground-bounce + physical moonlit nocturnal sky irradiance.
-fn surfaceSkyIrradiance(localNormal: vec3f) -> vec3f {
+// What the clear sky and the sunlit land around send a surface, from the table
+// of its world (src/sky-on-land.js), and by night what moon and stars do.
+// Argument around: the colour of that land.
+fn surfaceSkyIrradiance(localNormal: vec3f, around: vec3f) -> vec3f {
   let h = max(length(vLocalPos) - U.air_uGroundR, 0.0);
   let radial = normalize(vLocalPos);
   let upDot = clamp(dot(localNormal, radial), -1.0, 1.0);
   let skyHemi = 0.5 + 0.5 * upDot;
-  let groundHemi = 0.5 - 0.5 * upDot;
+  let across = sqrt(max(0.0, 1.0 - upDot * upDot));
 
-  let betaMax = max(max(U.air_uBetaRayleigh.r, U.air_uBetaRayleigh.g), max(U.air_uBetaRayleigh.b, 1e-9));
-  let rayleighChroma = clamp(U.air_uBetaRayleigh / betaMax, vec3f(0.08), vec3f(1.0));
-  let coolSkyTint = mix(vec3f(0.55, 0.72, 1.0), rayleighChroma * vec3f(0.75, 0.92, 1.25), 0.75);
-
-  var totalSky = vec3f(0.0);
+  var litSky = vec3f(0.0);
   var maxSunMu = -1.0;
   for (var star = 0; star < 2; star++) {
     let sunDir = select(normalize(U.air_uSunDirection1), normalize(U.air_uSunDirection0), star == 0);
-    let sunColor = select(U.air_uSunColor1, U.air_uSunColor0, star == 0);
     let sunEnergy = select(U.air_uSunEnergy1, U.air_uSunEnergy0, star == 0);
     if (sunEnergy <= 0.0001) { continue; }
     let sunMu = dot(radial, sunDir);
     maxSunMu = max(maxSunMu, sunMu);
-    let multi = air_multipleRadiance(h, sunMu) * sunColor * sunEnergy;
+    let at = clamp((sign(sunMu) * sqrt(abs(sunMu)) + 0.6) * 10.0, 0.0, 15.999);
+    let i = i32(at) * 3; let t = fract(at);
+    let level = mix(U.uSkyOnLand[i], U.uSkyOnLand[i + 3], t);
+    let facing = mix(U.uSkyOnLand[i + 1], U.uSkyOnLand[i + 4], t);
+    let away = mix(U.uSkyOnLand[i + 2], U.uSkyOnLand[i + 5], t);
+    // A wall sees half of the sky, and more of its bright rim towards the sun.
+    let toward = dot(localNormal - radial * upDot, sunDir - radial * sunMu) / max(0.2, sqrt(max(0.0, 1.0 - sunMu * sunMu)));
+    let sky = level.rgb * skyHemi + (facing.rgb + away.rgb - level.rgb) * (0.5 * across) + (facing.rgb - away.rgb) * (0.5 * toward);
+    let land = around * (vec3f(level.a, facing.a, away.a) * 0.85 + level.rgb) * (1.0 - skyHemi);
     let starVis = select(1.0, select(gStarVis1, gStarVis0, star == 0), star < U.uLocalStarCount);
-    let daySkyW = smoothstep(-0.08, 0.28, sunMu) * starVis * clamp(U.air_uDensityScale, 0.0, 1.2);
-    let sunsetW = smoothstep(-0.14, 0.02, sunMu) * (1.0 - smoothstep(0.04, 0.28, sunMu)) * starVis;
-    let sunAlign = dot(localNormal, sunDir);
-    let skyDomeCol = mix(coolSkyTint * 0.095, vec3f(0.22, 0.10, 0.075), sunsetW * 0.62) * daySkyW;
-    let horizonBoost = 1.0 - clamp(abs(sunMu), 0.0, 1.0) * 0.55;
-    let dipole = 1.0 + 0.34 * sunAlign * horizonBoost * starVis;
-    let tint = mix(coolSkyTint * 1.15, vec3f(1.14, 0.98, 0.84), clamp(0.5 + 0.5 * sunAlign, 0.0, 1.0));
-    let skyPart = (multi + skyDomeCol * sunColor * sunEnergy) * skyHemi * dipole * tint;
-    let bouncePart = (multi + skyDomeCol * 0.5) * U.air_uGroundAlbedo * groundHemi * 0.38 * max(0.18, sunMu + 0.25);
-    totalSky += skyPart + bouncePart;
+    litSky += (max(sky, vec3f(0.0)) * exp(-h / U.air_uRayleighScaleHeight) + land)
+      * select(U.air_uSunColor1, U.air_uSunColor0, star == 0) * (sunEnergy * (0.1 + 0.9 * starVis));
   }
+  litSky *= U.air_uRadianceScale;
 
-  let cloudSkyFactor = 1.0;
-  var litSky = totalSky * U.air_uRadianceScale * 3.141592653589793 * cloudSkyFactor;
-
-  let nightMask = 1.0 - smoothstep(-0.15, 0.08, maxSunMu);
+  let dark = 1.0 - smoothstep(-0.26, -0.07, maxSunMu);
+  let nightMask = dark * dark;
   if (nightMask > 0.001 && (U.air_uMoonEnergy > 0.0001 || U.air_uNightSkyEnergy > 0.0001)) {
     let nearTerrain = 1.0 - smoothstep(28000.0, 220000.0, length(vViewPosition));
     let moonDir = normalize(U.air_uMoonDirection);
@@ -342,6 +364,21 @@ fn surfaceSkyIrradiance(localNormal: vec3f) -> vec3f {
 
   return litSky;
 }
+
+// The air in front of a body whose atmosphere no pass draws: what it adds, and
+// the share of the light of the ground that comes through it.
+fn surfaceVeil(view: vec3f, through: ptr<function, vec3f>) -> vec3f {
+  let air = ownAir();
+  let altitude = max(length(vLocalPos) - U.air_uGroundR, 0.0);
+  let up = normalize(vLocalPos);
+  let mu = max(dot(up, view), 0.0);
+  *through = exp(-airDepth(air, altitude, mu));
+  var veil = airVeil(air, altitude, mu, dot(up, gStarDir0), -dot(view, gStarDir0)) * U.uOwnStar0 * gStarVis0;
+  if (U.uLocalStarCount > 1) {
+    veil += airVeil(air, altitude, mu, dot(up, gStarDir1), -dot(view, gStarDir1)) * U.uOwnStar1 * gStarVis1;
+  }
+  return veil;
+}
 `;
 
 // lights_fragment_begin/maps/end with the surface transmission and sky edits.
@@ -352,7 +389,19 @@ export const SURFACE_LIGHTING_WGSL = /* wgsl */`
   let geometryClearcoatNormal = vec3f(0.0);
   material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(geometryNormal, geometryViewDir))));
   var directLight: IncidentLight;
+  // The lamps, fill and fog of the scene belong to the ground underfoot. A
+  // body in its sky has its own stars, wherever the camera's sun has gone.
+  let ownSun = U.uOwnSun > 0.5;
+  for (var star = 0; star < 2; star++) {
+    if (!ownSun || star >= U.uLocalStarCount) { break; }
+    directLight.direction = normalize(select(gStarDir1, gStarDir0, star == 0) * U.uSurfaceViewToLocal);
+    directLight.color = select(U.uOwnStar1 * gStarTrans1, U.uOwnStar0 * gStarTrans0, star == 0)
+      * (gSunContact * dustGain(U.uOwnRegolith, geometryNormal, directLight.direction, geometryViewDir));
+    directLight.visible = true;
+    RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  }
   for (var i = 0u; i < lights.numPointLights; i++) {
+    if (ownSun) { break; }
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
     if (directLight.visible) {
@@ -369,6 +418,7 @@ export const SURFACE_LIGHTING_WGSL = /* wgsl */`
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {
+    if (ownSun) { break; }
     let directionalLight = lights.directionalLights[i];
     // The orbital shadow sun stays in the light list with exactly zero
     // radiance. Its atmospheric transmission and PCF cannot contribute.
@@ -386,7 +436,7 @@ export const SURFACE_LIGHTING_WGSL = /* wgsl */`
     if (i < lights.numDirectionalShadows && directLight.visible && object.receiveShadow > 0.5) {
       let directionalLightShadow = lights.directionalLightShadows[0];
       directLight.color *= getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
-        directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position));
+        directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0 + vec4f(gSunBent, 0.0), fragCoordGL(in.position));
     }
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
@@ -396,10 +446,26 @@ export const SURFACE_LIGHTING_WGSL = /* wgsl */`
     irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
   }
   let radiance = vec3f(0.0);
-  if (U.air_uEnabled > 0.5 && U.air_uMultipleEnabled > 0.5) {
-    irradiance = surfaceSkyIrradiance(normalize(U.uSurfaceViewToLocal * geometryNormal));
+  let landAround = mix(U.air_uGroundAlbedo, material.diffuseContribution, 0.6);
+  if (ownSun) {
+    let localNormal = normalize(U.uSurfaceViewToLocal * geometryNormal);
+    irradiance = vec3f(U.uOwnFill) + U.uOwnShine * max(dot(localNormal, U.uOwnShineDir), 0.0);
+    if (U.air_uEnabled > 0.5) { irradiance += surfaceSkyIrradiance(localNormal, landAround); }
+  } else if (U.air_uEnabled > 0.5 && U.air_uMultipleEnabled > 0.5) {
+    irradiance = surfaceSkyIrradiance(normalize(U.uSurfaceViewToLocal * geometryNormal), landAround);
   }
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
+  // RE_Indirect mirrors the scene's sky, which is somebody else's.
+  if (ownSun) { reflectedLight.indirectSpecular = vec3f(0.0); }
+  // The land adds these parts up in its own way: put the air on each of them.
+  if (ownSun && U.air_uEnabled > 0.5 && U.air_uTables < 0.5) {
+    var through = vec3f(1.0);
+    let veil = surfaceVeil(normalize(U.uSurfaceViewToLocal * geometryViewDir), &through);
+    reflectedLight.directDiffuse *= through;
+    reflectedLight.directSpecular *= through;
+    reflectedLight.indirectDiffuse *= through;
+    totalEmissiveRadiance = totalEmissiveRadiance * through + veil;
+  }
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
   let outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;

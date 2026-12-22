@@ -71,10 +71,11 @@ function getBakeEntry(renderer, directions, steps) {
             float ds=next-previous;
             vec3 pos=origin+dir*(previous+next)*0.5;
             float h=max(0.0,length(pos)-uGroundR);
-            float r=exp(-h/uRayleighScaleHeight)*uDensityScale;
-            float m=exp(-h/uMieScaleHeight)*uDensityScale;
+            float density=uDensityScale*levelAir(dot(pos,dir)/length(pos));
+            float r=exp(-h/uRayleighScaleHeight)*density;
+            float m=exp(-h/uMieScaleHeight)*density;
             vec3 scatter=uBetaRayleigh*r+uBetaMieScatter*m;
-            vec3 ext=uBetaRayleigh*r+uBetaMieExtinction*m+uBetaOzone*ozoneDensity(h)*uDensityScale;
+            vec3 ext=uBetaRayleigh*r+uBetaMieExtinction*m+uBetaOzone*ozoneDensity(h)*density;
             vec3 source=starScatter(pos,dir,ds,r,m,sun,vec3(1),1.0);
             returned+=T*scatter*mediumIntegral(ext,ds);
             mediumStep(L,T,ext,source,ds);

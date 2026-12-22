@@ -5,6 +5,9 @@ import { Pass, FullScreenQuad } from '../vendor/jsm/postprocessing/Pass.js';
 import { atmosphereTransportGLSL, atmosphereUniformGLSL } from './atmosphere-transport-glsl.js';
 import { createMultipleScatteringLut } from './atmosphere-multiple-scattering.js';
 import { resolveAtmosphereModel } from './atmosphere-chemistry.js';
+import { levelAir } from './atmosphere-physics.js';
+import { openSky } from './atmosphere-sky-light.js';
+import { veilShare } from './own-air-shader.js';
 import {
   ATMOSPHERE_VIEW_STEPS, ATMOSPHERE_LUT_STEPS,
   atmosphereSampleBoundary, atmosphereQuadratureGLSL,
@@ -20,6 +23,7 @@ const _cameraOffset = new THREE.Vector3();
 const _eyeOffset = new THREE.Vector3();
 const _localCamera = new THREE.Vector3();
 const _rotation = new THREE.Matrix4();
+const _gaze = new THREE.Vector3();
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -61,6 +65,7 @@ export function opticalDepthCacheKey(profile) {
     profile.mieScaleHeightMeters,
     profile.ozoneCenterMeters,
     profile.ozoneHalfWidthMeters,
+    profile.levelPath,
   ]);
 }
 
@@ -98,9 +103,10 @@ function computeAtmosphereOpticalDepthRows(data, profile, yStart, yEnd,
         previous = next;
         const sampleRadius = Math.sqrt(radius * radius + t * t + 2 * radius * t * opticalMu);
         const sampleAltitude = Math.max(0, sampleRadius - profile.groundRadiusMeters);
-        rayleigh += Math.exp(-sampleAltitude / profile.rayleighScaleHeightMeters) * stepLength;
-        mie += Math.exp(-sampleAltitude / profile.mieScaleHeightMeters) * stepLength;
-        ozone += ozoneDensity(profile, sampleAltitude) * stepLength;
+        const path = stepLength * levelAir(profile.levelPath, (radius * opticalMu + t) / sampleRadius);
+        rayleigh += Math.exp(-sampleAltitude / profile.rayleighScaleHeightMeters) * path;
+        mie += Math.exp(-sampleAltitude / profile.mieScaleHeightMeters) * path;
+        ozone += ozoneDensity(profile, sampleAltitude) * path;
       }
       data[offset] = rayleigh / profile.rayleighScaleHeightMeters;
       data[offset + 1] = mie / profile.mieScaleHeightMeters;
@@ -182,7 +188,14 @@ export function prewarmOpticalDepth(pass, planet, { signal, sliceRows = 12 } = {
   });
 }
 
-function groundAlbedo(planet) {
+// Damp weather thickens the haze round a camera and dry air clears it. From
+// higher up the view takes in more than one weather.
+export function aerosolLoad(planet, altitude) {
+  const near = 1 - THREE.MathUtils.smoothstep(altitude, 6500, 24000);
+  return 1 + near * 0.5 * ((planet.surfaceAerosol ?? 0.9) - 0.9);
+}
+
+export function groundAlbedo(planet) {
   const palette = planet?.palU;
   if (!palette) return new THREE.Color(0.18, 0.2, 0.16);
   const average = (colors, count) => {
@@ -205,6 +218,24 @@ function groundAlbedo(planet) {
   return combined;
 }
 
+// What the sky is lit by from below: the ground, and the white of the clouds
+// over it. Half the cover is thin or full of gaps.
+const CLOUD_WHITE = new THREE.Color(0.6, 0.6, 0.6);
+export function floorAlbedo(planet) {
+  return groundAlbedo(planet).lerp(CLOUD_WHITE, 0.5 * clamp(planet.cloudCoverage || 0, 0, 1));
+}
+
+// The air as the planet has it, for tables that outlast today's weather.
+export function clearAir(uniforms, { activePlanet, profileState }) {
+  const { scattering, extinction } = profileState.profile.mie;
+  return {
+    ...uniforms,
+    uGroundAlbedo: { value: floorAlbedo(activePlanet) },
+    uBetaMieScatter: { value: new THREE.Vector3().fromArray(scattering) },
+    uBetaMieExtinction: { value: new THREE.Vector3().fromArray(extinction) },
+  };
+}
+
 export class AtmospherePass extends Pass {
   constructor(camera) {
     super();
@@ -212,6 +243,8 @@ export class AtmospherePass extends Pass {
     this.activePlanet = null;
     this.profileState = null;
     this.lutTexture = null;
+    this.lightingFrame = null;
+    this.openSky = undefined;
     // Bounded profile LRU: keys must not retain entire inactive planet graphs.
     // WeakMap planet keys alone did not release the former Set-held textures.
     // Four 256x96 RGBA32F LUTs occupy at most 1.5 MiB before driver overhead.
@@ -286,6 +319,10 @@ export class AtmospherePass extends Pass {
           }
           vec3 radiance, transmittance;
           airIntegrateSteps(uCameraLocal, direction, t0, t1, steps, radiance, transmittance);
+          if (sceneDepth < 0.999999 && t1 < outer.y) {
+            radiance *= mix(vec3(1.0), ${veilShare('transmittance.g', 'uBetaRayleigh.g * uRayleighScaleHeight * uDensityScale', 'vec3')},
+              smoothstep(2000.0, 14000.0, length(uCameraLocal) - uGroundR));
+          }
           gl_FragColor = vec4(radiance + base.rgb * transmittance, base.a);
         }`,
     });
@@ -321,7 +358,7 @@ export class AtmospherePass extends Pass {
       this.profileState.profile.mie.asymmetry,
       this.profileState.profile.ozoneAbsorption,
       this.profileState.densityScale,
-      groundAlbedo(this.activePlanet).toArray(),
+      floorAlbedo(this.activePlanet).toArray(),
     ]);
     let cached = this.profileCache.get(cacheKey);
     if (!cached) {
@@ -354,11 +391,10 @@ export class AtmospherePass extends Pass {
     uniforms.uOzoneCenter.value = profile.ozoneCenterMeters;
     uniforms.uOzoneHalfWidth.value = profile.ozoneHalfWidthMeters;
     uniforms.uBetaRayleigh.value.fromArray(profile.rayleigh);
-    uniforms.uBetaMieScatter.value.fromArray(profile.mie.scattering);
-    uniforms.uBetaMieExtinction.value.fromArray(profile.mie.extinction);
     uniforms.uBetaOzone.value.fromArray(profile.ozoneAbsorption);
     uniforms.uMieAsymmetry.value = profile.mie.asymmetry ?? 0.8;
     uniforms.uDensityScale.value = densityScale;
+    uniforms.uLevelPath.value = profile.levelPath;
     uniforms.uGroundAlbedo.value.copy(groundAlbedo(this.activePlanet));
     this.updatePlanetUniforms(this.activePlanet, nav);
   }
@@ -382,6 +418,12 @@ export class AtmospherePass extends Pass {
     _cameraOffset.add(_eyeOffset.setFromMatrixPosition(this.camera.matrixWorld));
     planet.worldOffsetToLocal?.(_cameraOffset, _localCamera);
     uniforms.uCameraLocal.value.copy(_localCamera);
+    _gaze.set(0, 0, -1).transformDirection(this.camera.matrixWorld).applyQuaternion(planet._invFrame);
+    this.openSky = openSky(planet, _localCamera, this.openSky, _gaze);
+    const { mie } = this.profileState.profile;
+    const load = aerosolLoad(planet, _localCamera.length() - planet.R);
+    uniforms.uBetaMieScatter.value.fromArray(mie.scattering).multiplyScalar(load);
+    uniforms.uBetaMieExtinction.value.fromArray(mie.extinction).multiplyScalar(load);
     _rotation.makeRotationFromQuaternion(planet._invFrame);
     uniforms.uWorldToLocal.value.copy(_rotation);
     uniforms.uRadianceScale.value = planet.stellarLightField?.radianceScale ?? 3.2;
@@ -406,6 +448,10 @@ export class AtmospherePass extends Pass {
 
   setLightingFrame(lightingFrame, { sunShadowPreTransmitted = false } = {}) {
     const uniforms = this.material.uniforms;
+    // Lamps and exposure of the next frame follow the sky this pass draws.
+    if (this.lightingFrame) this.lightingFrame.openSky = null;
+    this.lightingFrame = lightingFrame;
+    if (lightingFrame) lightingFrame.openSky = this.openSky;
     if (!lightingFrame) {
       uniforms.uMoonEnergy.value = 0;
       uniforms.uNightSkyEnergy.value = 0;
@@ -440,7 +486,7 @@ export class AtmospherePass extends Pass {
       renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     }
     if (!this.activeCache.multiple) {
-      const bake = () => createMultipleScatteringLut(renderer, uniforms);
+      const bake = () => createMultipleScatteringLut(renderer, clearAir(uniforms, this));
       this.activeCache.multiple = profiler ? profiler.run('air-transport', bake) : bake();
     }
     uniforms.tMultipleScattering.value = this.activeCache.multiple.texture;

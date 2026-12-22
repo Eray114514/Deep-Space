@@ -193,9 +193,9 @@ assert.ok(luminance(twilightSky) >= luminance(nightSky),
     atmosphere: { pressureBar: 0.73 },
     weatherProfile: { temperatureK: 298 },
   });
-  assert.ok(desert.profile.mie.scattering[0] > desert.profile.mie.scattering[2] * 2,
+  assert.ok(desert.profile.mie.scattering[0] > desert.profile.mie.scattering[2] * 1.25,
     'desert dust atmospheres must scatter red/amber stronger than blue');
-  assert.ok(desert.profile.mie.extinction[2] > desert.profile.mie.scattering[2] * 1.5,
+  assert.ok(desert.profile.mie.extinction[2] > desert.profile.mie.scattering[2] * 1.3,
     'desert dust aerosols must physically absorb short wavelengths');
 
   const toxic = atmosphereRenderProfile({

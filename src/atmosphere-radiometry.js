@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { resolveAtmosphereModel } from './atmosphere-chemistry.js';
+import { aerosolLoad } from './atmosphere-pass-webgl.js';
+import { levelAir } from './atmosphere-physics.js';
 import { clamp, smoothstep } from './noise.js';
 
 const _v = new THREE.Vector3();
@@ -53,6 +55,49 @@ export function planetMeanAlbedo(planet, out = new THREE.Color()) {
   );
 }
 
+// Irradiance where no sun, sky or neighbour reaches.
+export const STARLIGHT = 0.026;
+
+const _toBody = new THREE.Vector3();
+const _bodyColor = new THREE.Color();
+const _white = new THREE.Color(1, 1, 1);
+
+// Share of sunlight below which a body in the sky no longer lights the ground.
+const FAINTEST_MOON = 1e-5;
+
+// The body whose sunlit side sends most light to a point: where it stands, and
+// its light as a share of the sunlight that falls there. Lambert sphere, with
+// its cloud cover. With `up` only bodies over that horizon count.
+export function brightestNeighbour(planet, bodies, point, sunDirWorld, out, up = null) {
+  let best = FAINTEST_MOON;
+  out.body = null;
+  for (const body of bodies) {
+    if (body === planet || !body?.posUniv || body.type === 'artificialHabitat') continue;
+    _toBody.copy(body.posUniv).sub(point);
+    const distance = Math.max(body.R, _toBody.length());
+    const size = body.R / distance;
+    if (size * size < best) continue;
+    _toBody.multiplyScalar(1 / distance);
+    const risen = up ? smoothstep(0.05, 0.3, _toBody.dot(up)) : 1;
+    if (risen <= 0) continue;
+    const phaseAngle = Math.acos(clamp(-_toBody.dot(sunDirWorld), -1, 1));
+    const lit = (Math.sin(phaseAngle) + (Math.PI - phaseAngle) * Math.cos(phaseAngle)) / Math.PI;
+    if (body.isGasGiant) _bodyColor.copy(body.skyColorLin).multiplyScalar(0.55);
+    else planetMeanAlbedo(body, _bodyColor).lerp(_white, 0.55 * (body.cloudCoverage || 0));
+    _bodyColor.multiplyScalar(lit * risen * size * size * 2 / 3);
+    const flux = _bodyColor.r * 0.2126 + _bodyColor.g * 0.7152 + _bodyColor.b * 0.0722;
+    if (flux <= best) continue;
+    best = flux;
+    out.body = body;
+    out.flux = flux;
+    out.lit = lit;
+    out.direction.copy(_toBody);
+    out.color.copy(_bodyColor);
+  }
+  return out.body && out;
+}
+const _moon = { body: null, flux: 0, lit: 0, direction: new THREE.Vector3(), color: new THREE.Color() };
+
 function raySphereExit(radius, mu, topRadius) {
   const b = radius * mu;
   const disc = b * b + topRadius * topRadius - radius * radius;
@@ -66,7 +111,7 @@ function raySphereExit(radius, mu, topRadius) {
  * Exact 16-step atmospheric solar transmittance matching AtmospherePass &
  * surface-atmosphere.js (Rayleigh + Mie extinction + Ozone absorption).
  */
-export function computeSolarTransmittance(model, altitudeMeters, sunMu, out = new THREE.Color()) {
+export function computeSolarTransmittance(model, altitudeMeters, sunMu, out = new THREE.Color(), haze = 1) {
   if (!model || !model.hasSignificantAtmosphere || model.densityScale <= 1e-4) {
     return out.setRGB(1, 1, 1);
   }
@@ -104,12 +149,14 @@ export function computeSolarTransmittance(model, altitudeMeters, sunMu, out = ne
     prev = next;
     const sr = Math.sqrt(radius * radius + t * t + 2 * radius * t * opticalMu);
     const sh = Math.max(0, sr - profile.groundRadiusMeters);
-    tauR += Math.exp(-sh * invR) * ds;
-    tauM += Math.exp(-sh * invM) * ds;
+    const path = ds * levelAir(profile.levelPath, (radius * opticalMu + t) / sr);
+    tauR += Math.exp(-sh * invR) * path;
+    tauM += Math.exp(-sh * invM) * path;
     const oz = 1 - Math.abs(sh - oCenter) * invOHalf;
-    if (oz > 0) tauO += oz * ds;
+    if (oz > 0) tauO += oz * path;
   }
 
+  tauM *= haze;
   const od0 = (bR[0] * tauR + bM[0] * tauM + bO[0] * tauO) * densityScale;
   const od1 = (bR[1] * tauR + bM[1] * tauM + bO[1] * tauO) * densityScale;
   const od2 = (bR[2] * tauR + bM[2] * tauM + bO[2] * tauO) * densityScale;
@@ -126,43 +173,16 @@ export function computeSolarTransmittance(model, altitudeMeters, sunMu, out = ne
  * starlight/galactic-core night key direction so night relief is always sculpted.
  */
 function resolveMoonLight(planet, planets, camPosUniv, upWorld, sunDirWorld, frame) {
-  let bestScore = 0;
-  let bestBody = null;
-  let bestDir = _v;
-  let bestPhase = 0;
-
-  if (planet && Array.isArray(planets)) {
-    for (const body of planets) {
-      if (!body || body === planet || !body.posUniv) continue;
-      // Only consider nearby moons/parents within reasonable angular apparent size
-      _v2.copy(body.posUniv).sub(camPosUniv);
-      const dist = _v2.length();
-      if (dist <= body.R * 1.05 || dist > 1.2e9) continue;
-      _v2.multiplyScalar(1 / dist);
-      const elev = _v2.dot(upWorld);
-      if (elev < 0.08) continue;
-      // Phase: fraction of moon's camera-facing disk illuminated by the sun
-      const phase = clamp(0.5 - 0.5 * _v2.dot(sunDirWorld), 0, 1);
-      const angular = (body.R / dist);
-      const score = angular * (0.25 + 0.75 * phase) * smoothstep(0.08, 0.35, elev);
-      if (score > bestScore) {
-        bestScore = score;
-        bestBody = body;
-        bestDir.copy(_v2);
-        bestPhase = phase;
-      }
-    }
-  }
-
-  if (bestBody && bestScore > 0.0012) {
+  const moon = planet && Array.isArray(planets)
+    ? brightestNeighbour(planet, planets, camPosUniv, sunDirWorld, _moon, upWorld) : null;
+  frame.moonFlux = moon ? moon.flux : 0;
+  if (moon) {
     frame.hasRealMoon = true;
-    frame.moonPhase = bestPhase;
-    frame.moonDirectionWorld.copy(bestDir).normalize();
-    // Subtle lunar/parent albedo tint mixed into classic silver-blue moonlight
-    planetMeanAlbedo(bestBody, _c);
-    const luma = Math.max(0.05, _c.r * 0.2126 + _c.g * 0.7152 + _c.b * 0.0722);
-    _c.multiplyScalar(0.85 / luma);
-    frame.moonColor.setRGB(0.54, 0.72, 1.0).lerp(_c, 0.18);
+    frame.moonPhase = moon.lit;
+    frame.moonDirectionWorld.copy(moon.direction);
+    // The eye loses colour at night: silver-blue, with a hint of the body.
+    const luma = Math.max(1e-9, moon.color.r * 0.2126 + moon.color.g * 0.7152 + moon.color.b * 0.0722);
+    frame.moonColor.setRGB(0.54, 0.72, 1.0).lerp(_c.copy(moon.color).multiplyScalar(0.85 / luma), 0.18);
   } else {
     frame.hasRealMoon = false;
     frame.moonPhase = 0.72;
@@ -211,6 +231,7 @@ export function createLightingFrame() {
     moonColor: new THREE.Color(0.62, 0.77, 1.0),
     moonIntensity: 0,
     moonPhase: 0.72,
+    moonFlux: 0,
     hasRealMoon: false,
 
     // Active unified directional key (seamless handoff sun -> moon for shadows & foreground)
@@ -230,6 +251,8 @@ export function createLightingFrame() {
     nightSkyZenith: new THREE.Color(0.012, 0.022, 0.048),
     nightSkyHorizon: new THREE.Color(0.028, 0.048, 0.088),
     planetShine: new THREE.Color(0, 0, 0),
+    // The clear sky over the observer, from the pass that draws it (a frame old)
+    openSky: null,
 
     // Normalized lighting regime weights
     atmosphere: 0,
@@ -329,7 +352,7 @@ export function updateLightingFrame(frame, {
   const model = cachedAtmosphereModel(planet);
   const altitude = Number.isFinite(cameraAltitude) ? Math.max(0, cameraAltitude) : Infinity;
   if (planet && model && altitude < model.profile.topAltitudeMeters * 1.15) {
-    computeSolarTransmittance(model, altitude, sunElev, frame.sunTransmittance);
+    computeSolarTransmittance(model, altitude, sunElev, frame.sunTransmittance, aerosolLoad(planet, altitude));
   } else if (planet) {
     // Airless body or orbital space: geometric horizon cutoff near surface, umbra in orbit
     const hVis = altitude < planet.R * 0.08
@@ -364,9 +387,11 @@ export function updateLightingFrame(frame, {
   const twilight = planet
     ? smoothstep(-0.24, -0.04, sunElev) * (1 - smoothstep(0.02, 0.22, sunElev)) * combinedEclipseVis
     : 0;
-  const night = planet
-    ? clamp(1 - smoothstep(-0.18, 0.05, sunElev) * (0.08 + 0.92 * combinedEclipseVis), 0, 1)
-    : 0;
+  // Moon and stars take over in nautical dusk, as in the air (nightShare in
+  // atmosphere-transport-wgsl.js), and only once every sun is that low.
+  const highestSun = Math.max(sunElev, frame.openSky?.sunMu ?? -1);
+  const darkness = (1 - smoothstep(-0.26, -0.07, highestSun)) ** 2;
+  const night = planet ? clamp(1 - (1 - darkness) * (0.08 + 0.92 * eclipseVis), 0, 1) : 0;
   const sunset = planet
     ? atmoUnit * smoothstep(-0.14, -0.01, sunElev) * (1 - smoothstep(0.06, 0.30, sunElev)) * combinedEclipseVis
     : 0;
@@ -381,10 +406,13 @@ export function updateLightingFrame(frame, {
   resolveMoonLight(planet, planets, camPosUniv, frame.worldUp, frame.sunDirectionWorld, frame);
   // Moonlight acts near/on a planetary surface (smoothly fades out in deep space)
   const nearWorld = planet ? smoothstep(0.35, 0.88, frame.proximity) : 0;
-  const moonStrength = (frame.hasRealMoon ? 0.24 + 0.16 * frame.moonPhase : 0.22)
+  // Eyes adapted to the dark read light in ratios. Starlight alone sculpts the
+  // ground at 0.22; a full moon adds four fifths to that, and the planet over a
+  // moon, a hundred times its light, doubles it again.
+  const moonStrength = (0.22 + 0.135 * Math.max(0, Math.log10(Math.max(frame.moonFlux, 1e-9) / FAINTEST_MOON)))
     * (1 - frame.overcast * 0.42);
   // Moon/night key seamlessly takes over as direct sun falls below twilight threshold
-  const moonGate = smoothstep(-0.01, -0.11, sunElev) + (1 - combinedEclipseVis) * 0.55 * smoothstep(-0.02, 0.15, sunElev);
+  const moonGate = darkness + (1 - combinedEclipseVis) * 0.55 * smoothstep(-0.02, 0.15, sunElev);
   frame.moonIntensity = clamp(moonGate, 0, 1) * nearWorld * moonStrength;
 
   // Unified dominant directional key (for shadow map, ship exterior, weapons, skydive)
@@ -407,8 +435,12 @@ export function updateLightingFrame(frame, {
 
   // ---- Sky zenith, horizon, shadow tint, and ground bounce ----
   const planetSky = planet?.skyColorLin || planet?.skyColor || _c.setRGB(0.24, 0.50, 0.92);
-  const skyDayEnergy = atmoUnit * (0.04 + 0.96 * smoothstep(-0.10, 0.28, sunElev)) * (0.06 + 0.94 * combinedEclipseVis);
-  const nightSkyBoost = atmoUnit * (0.35 + 0.65 * nearWorld) * (0.55 + 0.45 * frame.night);
+  // At noon the colours are the planet's own. Towards dusk they change as the
+  // sky that is drawn does (src/atmosphere-sky-light.js), channel by channel.
+  const open = frame.openSky;
+  const left = open ? null : [0, 0, 0].fill(smoothstep(-0.10, 0.28, sunElev));
+  const skyDayEnergy = atmoUnit * (0.06 + 0.94 * (open ? eclipseVis : combinedEclipseVis));
+  const nightSkyBoost = atmoUnit * (0.35 + 0.65 * nearWorld) * frame.night;
 
   // Night sky colors: rich velvety midnight sapphire-indigo, subtly tinted by planet chemistry
   frame.nightSkyZenith.setRGB(0.010, 0.020, 0.046).lerp(
@@ -421,21 +453,18 @@ export function updateLightingFrame(frame, {
   // Daytime zenith (deeper saturated Rayleigh sapphire/planet sky)
   frame.skyZenith.copy(planetSky)
     .multiply(_c2.setRGB(0.32, 0.46, 0.78))
-    .lerp(_c2.setRGB(0.08, 0.07, 0.20), clamp(sunset * 0.65 + twilight * 0.78, 0, 0.85))
+    .multiply(_c2.fromArray(left ?? open.zenith))
     .multiplyScalar(skyDayEnergy);
   addScaledColor(frame.skyZenith, frame.nightSkyZenith, nightSkyBoost);
 
-  // Anti-solar / general horizon
+  // Horizon to the side of the sun, and towards it
   frame.skyHorizon.copy(planetSky)
     .lerp(_c2.setRGB(0.88, 0.91, 0.95), 0.28)
-    .lerp(_c2.setRGB(0.32, 0.16, 0.26), clamp(sunset * 0.58 + twilight * 0.72, 0, 0.85))
     .multiplyScalar(skyDayEnergy * 1.12);
+  frame.skyHorizonSun.copy(frame.skyHorizon).multiply(_c2.fromArray(left ?? open.sunward));
+  frame.skyHorizon.multiply(_c2.fromArray(left ?? open.horizon));
+  addScaledColor(frame.skyHorizonSun, frame.nightSkyHorizon, nightSkyBoost);
   addScaledColor(frame.skyHorizon, frame.nightSkyHorizon, nightSkyBoost);
-
-  // Solar-azimuth horizon (blazing warm gold-amber at golden hour, coral-crimson at twilight)
-  frame.skyHorizonSun.copy(frame.skyHorizon)
-    .lerp(_c2.setRGB(1.18, 0.36, 0.08).multiplyScalar(Math.max(skyDayEnergy, 0.24 * twilight + 0.12)),
-      clamp(sunset * 0.88 + twilight * 0.62, 0, 0.92));
 
   if (frame.overcast > 0.01) {
     const overcastLum = 0.03 + skyDayEnergy * 0.42;

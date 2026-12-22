@@ -1,6 +1,5 @@
-// WebGPU port of src/atmosphere-multiple-scattering.js.
-// Line-for-line WGSL translation of Hillaire's isotropic multiple-scattering LUT
-// bake pass (32x32 HalfFloat RenderTarget).
+// WebGPU port of src/atmosphere-multiple-scattering.js: Hillaire's isotropic
+// closure for light scattered more than once, over sun height and altitude.
 import * as THREE from 'three';
 import { atmosphereUniforms } from '../../../atmosphere-uniforms.js';
 import { WgslPass } from '../wgsl-pass.js';
@@ -18,11 +17,12 @@ export const multipleScatteringUniformLayout = [
   ...atmosphereTransportUniformLayout,
   ['uMultipleDirections', 'i32'],
   ['uMultipleSteps', 'i32'],
+  ['uGrid', 'vec3f'], // width, height, 1 where the sun axis is a signed square root
 ];
 
 export const multipleScatteringTextures = {
   1: { uniform: 'tOpticalDepth', kind: '2d', sampler: true },
-  3: { uniform: 'tMultipleScattering', kind: '2d', sampler: true },
+  3: { uniform: 'tSkyLight', kind: '2d', sampler: true },
 };
 
 export function makeMultipleScatteringWGSL({ directions = 128, steps = 48 } = {}) {
@@ -32,24 +32,19 @@ ${wgslStructFromLayout('MultipleScatteringUniforms', multipleScatteringUniformLa
 @group(0) @binding(0) var<uniform> U: MultipleScatteringUniforms;
 @group(0) @binding(1) var tOpticalDepth: texture_2d<f32>;
 @group(0) @binding(2) var sOpticalDepth: sampler;
-@group(0) @binding(3) var tMultipleScattering: texture_2d<f32>;
-@group(0) @binding(4) var sMultipleScattering: sampler;
+@group(0) @binding(3) var tSkyLight: texture_2d<f32>;
+@group(0) @binding(4) var sSkyLight: sampler;
 
 ${fullscreenVsWGSL}
-${makeAtmosphereTransportWGSL({
-    viewSteps: steps,
-    opticalDepthTex: 'tOpticalDepth',
-    opticalDepthSampler: 'sOpticalDepth',
-    multipleScatteringTex: 'tMultipleScattering',
-    multipleScatteringSampler: 'sMultipleScattering',
-  })}
+${makeAtmosphereTransportWGSL({ viewSteps: steps })}
 
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
-  // WebGPU pos.y goes 0.5..31.5 from row 0 (v=0, altitude=0) to row 31 (v=1, top),
-  // matching multipleRadiance() sampling v=sqrt(altitude/uTopAltitude) directly.
-  let altitude = pow((in.pos.y - 0.5) / 31.0, 2.0) * U.uTopAltitude;
+  // Row 0 is the ground and the last row the top, as multipleRadiance() reads it.
+  let cell = (in.pos.xy - 0.5) / (U.uGrid.xy - 1.0);
+  let altitude = cell.y * cell.y * U.uTopAltitude;
   let origin = vec3f(0.0, U.uGroundR + max(altitude, 1.0), 0.0);
-  let sunMu = (in.pos.x - 0.5) / 31.0 * 2.0 - 1.0;
+  let turn = cell.x * 2.0 - 1.0;
+  let sunMu = select(turn, turn * abs(turn), U.uGrid.z > 0.5);
   let sun = vec3f(sqrt(max(0.0, 1.0 - sunMu * sunMu)), sunMu, 0.0);
   var meanL = vec3f(0.0);
   var meanReturn = vec3f(0.0);
@@ -72,10 +67,11 @@ ${makeAtmosphereTransportWGSL({
       let ds = next - previous;
       let pos = origin + dir * (previous + next) * 0.5;
       let h = max(0.0, length(pos) - U.uGroundR);
-      let r = exp(-h / U.uRayleighScaleHeight) * U.uDensityScale;
-      let m = exp(-h / U.uMieScaleHeight) * U.uDensityScale;
+      let density = U.uDensityScale * levelAir(dot(pos, dir) / length(pos));
+      let r = exp(-h / U.uRayleighScaleHeight) * density;
+      let m = exp(-h / U.uMieScaleHeight) * density;
       let scatter = U.uBetaRayleigh * r + U.uBetaMieScatter * m;
-      let ext = U.uBetaRayleigh * r + U.uBetaMieExtinction * m + U.uBetaOzone * ozoneDensity(h) * U.uDensityScale;
+      let ext = U.uBetaRayleigh * r + U.uBetaMieExtinction * m + U.uBetaOzone * ozoneDensity(h) * density;
       let source = starScatter(pos, dir, ds, r, m, sun, vec3f(1.0), 1.0);
       returned += T * scatter * mediumIntegral(ext, ds);
       mediumStep(&L, &T, ext, source, ds);
@@ -121,6 +117,7 @@ function getBakeEntry(renderer, directions, steps) {
     uMultipleEnabled: { value: 0 },
     uMultipleDirections: { value: directions },
     uMultipleSteps: { value: steps },
+    uGrid: { value: new THREE.Vector3() },
     uLocalOccluderCount: { value: 0 },
     uEclipseEnabled: { value: 0 },
     uRadianceScale: { value: 1 },
@@ -142,12 +139,15 @@ function getBakeEntry(renderer, directions, steps) {
   return entry;
 }
 
+// Without a grid: the 32 by 32 table over a linear sun height that the
+// materials of ground and sea read.
 export function createMultipleScatteringLutWebGPU(
   renderer,
   uniforms,
-  { directions = 128, steps = 48, type = THREE.HalfFloatType } = {},
+  { directions = 128, steps = 48, type = THREE.HalfFloatType, grid = null } = {},
 ) {
-  const target = new THREE.RenderTarget(32, 32, {
+  const { width, height } = grid || { width: 32, height: 32 };
+  const target = new THREE.RenderTarget(width, height, {
     type,
     depthBuffer: false,
     minFilter: THREE.LinearFilter,
@@ -167,6 +167,7 @@ export function createMultipleScatteringLutWebGPU(
   }
   dst.uMultipleDirections.value = directions;
   dst.uMultipleSteps.value = steps;
+  dst.uGrid.value.set(width, height, grid ? 1 : 0);
   try {
     pass.render(target);
   } catch (error) {
@@ -174,7 +175,6 @@ export function createMultipleScatteringLutWebGPU(
     throw error;
   } finally {
     dst.tOpticalDepth.value = null;
-    dst.tMultipleScattering.value = null;
   }
   return target;
 }

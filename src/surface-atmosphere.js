@@ -3,6 +3,9 @@ import { cloudAtmosphereGLSL } from './atmosphere-transport-glsl.js';
 import { namespacedAtmosphereUniforms } from './atmosphere-uniforms.js';
 import { stellarOcclusionGLSL, stellarOcclusionUniforms, bindStellarOcclusion } from './stellar-occlusion.js';
 import { RING_SHADOW_GLSL, ringShadowUniforms, bindRingShadow } from './rings.js';
+import { ownAirShader } from './own-air-shader.js';
+import { STARLIGHT } from './atmosphere-radiometry.js';
+import { SUN_HEIGHTS, skyOnLand } from './sky-on-land.js';
 import { surfaceCloudGLSL, surfaceCloudLightingGLSL, surfaceCloudUniforms, bindSurfaceClouds,
   hasSurfaceCloudMedium, registerSurfaceCloudOwner } from './cloud/surface-clouds.js';
 const preparedSurfaces = new WeakSet();
@@ -31,6 +34,68 @@ function bindMacroTerrainUniforms(uniforms, planet) {
   }
 }
 
+// Light of a body seen from elsewhere. `planet.ownSun` is false only for the
+// one underfoot, which the scene's lamps, fill and fog are set up for.
+function ownLightUniforms() {
+  return {
+    uOwnSun: { value: 0 },
+    uOwnStar0: { value: new THREE.Color(0, 0, 0) },
+    uOwnStar1: { value: new THREE.Color(0, 0, 0) },
+    uOwnRegolith: { value: 0 },
+    uOwnShine: { value: new THREE.Color(0, 0, 0) },
+    uOwnShineDir: { value: new THREE.Vector3(0, 1, 0) },
+    uOwnFill: { value: 0 },
+    uOwnDust: { value: new THREE.Vector3() },
+    uOwnForward: { value: 0 },
+    air_uTables: { value: 0 },
+    uSkyOnLand: { value: Array.from({ length: SUN_HEIGHTS * 3 }, () => new THREE.Vector4()) },
+  };
+}
+
+function bindOwnLight(uniforms, planet) {
+  uniforms.uOwnSun.value = planet.ownSun ? 1 : 0;
+  if (!planet.ownSun) return;
+  const field = planet.stellarLightField;
+  const scale = (field?.radianceScale ?? 3.2) * planet.starFade;
+  for (let i = 0; i < 2; i++) {
+    const source = field?.sources[i], star = uniforms['uOwnStar' + i].value;
+    if (source) star.copy(source.colorValue).multiplyScalar(scale * (source.irradianceFraction ?? 1));
+    else star.setRGB(0, 0, 0);
+  }
+  uniforms.uOwnRegolith.value = planet.regolith * planet.aloft;
+  // With air the sky takes over from the fill on the way down.
+  uniforms.uOwnFill.value = STARLIGHT * (planet.atmoMesh ? planet.aloft : 1);
+  uniforms.uOwnShine.value.copy(planet.planetshine.color).multiplyScalar(planet.aloft);
+  uniforms.uOwnShineDir.value.copy(planet.planetshine.directionLocal);
+}
+
+// Air of a body the atmosphere pass is not drawing: the recipe of its shell,
+// evaluated in closed form instead of from the pass's tables. A body that gets
+// atmosphereTransportUniforms of its own leaves this path by itself.
+function bindOwnAir(uniforms, planet) {
+  const shell = planet.ownSun && planet.atmoMesh?.material.uniforms;
+  uniforms.air_uTables.value = 0;
+  uniforms.air_uEnabled.value = shell ? 1 : 0;
+  for (let i = 0; i < 2; i++) {
+    const source = planet.stellarLightField?.sources[i];
+    uniforms['air_uSunEnergy' + i].value = source?.irradianceFraction ?? 0;
+    if (!source) continue;
+    uniforms['air_uSunDirection' + i].value = source.localDirection;
+    uniforms['air_uSunColor' + i].value = source.colorValue;
+  }
+  if (!shell) return;
+  for (const [name, uniform] of Object.entries(shell)) {
+    if (uniforms['air_' + name]) uniforms['air_' + name].value = uniform.value;
+  }
+  const density = shell.uDensityScale.value * shell.density.value;
+  uniforms.air_uDensityScale.value = density;
+  uniforms.air_uMultipleEnabled.value = 0;
+  uniforms.air_uMoonEnergy.value = uniforms.air_uNightSkyEnergy.value = 0;
+  uniforms.air_uGroundAlbedo.value = planet.meanAlbedo;
+  uniforms.uOwnDust.value.copy(shell.uBetaMieScatter.value).multiplyScalar(density);
+  uniforms.uOwnForward.value = shell.uMieAsymmetry.value;
+}
+
 function surfaceMediumUniforms(material, planet) {
   if (!material.userData.surfaceMedium) {
     const uniforms = {
@@ -38,6 +103,7 @@ function surfaceMediumUniforms(material, planet) {
       ...stellarOcclusionUniforms(),
       ...ringShadowUniforms(),
       ...surfaceCloudUniforms(planet),
+      ...ownLightUniforms(),
       uSurfaceViewToLocal: { value: new THREE.Matrix3() },
       uMacroTerrainMap: { value: fallbackMacroTerrainTexture() },
       uMacroTerrainRange: { value: 0 },
@@ -93,7 +159,10 @@ export function prepareSurfaceAtmosphere(material, planet) {
         for (const [name, uniform] of Object.entries(air)) {
           if (uniforms['air_' + name]) uniforms['air_' + name].value = uniform.value;
         }
-      } else uniforms.air_uEnabled.value = 0;
+        uniforms.air_uTables.value = 1;
+      } else bindOwnAir(uniforms, planet);
+      bindOwnLight(uniforms, planet);
+      if (uniforms.air_uEnabled.value > 0.5) uniforms.uSkyOnLand.value = skyOnLand(planet, !planet.ownSun);
       if (renderInfo) {
         lastPassFrame = passFrame;
         lastPassCamera = camera;
@@ -121,6 +190,25 @@ export function installSurfaceAtmosphere(material, planet, shader) {
     ${surfaceCloudLightingGLSL}
     uniform mat3 uSurfaceViewToLocal;
     uniform float uSurfaceDepthOnly;
+    uniform vec4 uSkyOnLand[${SUN_HEIGHTS * 3}];
+    uniform float uOwnSun, uOwnRegolith, uOwnFill, uOwnForward, air_uTables;
+    uniform vec3 uOwnStar0, uOwnStar1, uOwnShine, uOwnShineDir, uOwnDust;
+    ${ownAirShader(false)}
+    Air ownAir() {
+      return Air(air_uBetaRayleigh * air_uDensityScale, uOwnDust, air_uBetaMieExtinction * air_uDensityScale,
+        air_uBetaOzone * air_uDensityScale, air_uGroundAlbedo, vec4(air_uGroundR, air_uRayleighScaleHeight,
+        air_uMieScaleHeight, air_uOzoneHalfWidth), uOwnForward, air_uLevelPath);
+    }
+    // Table of the atmosphere pass, or the closed form where none is baked.
+    vec3 surfaceSunColumn(float altitude, float mu) {
+      if (air_uTables > 0.5) return air_sunlightOpticalDepth(altitude, mu).rgb;
+      return vec3(airColumn(altitude, mu, air_uGroundR, air_uRayleighScaleHeight),
+        airColumn(altitude, mu, air_uGroundR, air_uMieScaleHeight),
+        airLayer(air_uGroundR / air_uRayleighScaleHeight, mu)) * airLevel(ownAir(), mu);
+    }
+    vec3 surfaceGlow(float altitude, float mu) {
+      return air_uTables > 0.5 ? air_multipleRadiance(altitude, mu) : airGlow(ownAir(), mu, 0.565);
+    }
     #if !SURFACE_CLOUD_MEDIUM
     uniform sampler2D uMacroTerrainMap;
     uniform float uMacroTerrainRange;
@@ -180,7 +268,7 @@ export function installSurfaceAtmosphere(material, planet, shader) {
       float mu = dot(normalize(vLocalPos), direction);
       float visible = step(0.0, air_solarHorizonClearance(vLocalPos, direction));
       if (visible <= 0.0) return vec3(0.0);
-      vec3 od = air_sunlightOpticalDepth(h, mu).rgb
+      vec3 od = surfaceSunColumn(h, mu)
         * vec3(air_uRayleighScaleHeight, air_uMieScaleHeight, air_uOzoneHalfWidth) * air_uDensityScale;
       return exp(-(air_uBetaRayleigh * od.r + air_uBetaMieExtinction * od.g + air_uBetaOzone * od.b))
         * (visible * cloud * macroTerrain * ringShadow);
@@ -256,19 +344,15 @@ export function installSurfaceAtmosphere(material, planet, shader) {
       return gFallbackSunTrans;
     }
 
-    // Normal-aware directional hemispheric sky + Rayleigh colored-shadow fill
-    // + ground-bounce + physical moonlit nocturnal sky irradiance.
-    vec3 surfaceSkyIrradiance(vec3 localNormal) {
+    // What the clear sky and the sunlit land around send a surface, from the
+    // table of its world (src/sky-on-land.js), and by night what moon and stars
+    // do. Argument around: the colour of that land.
+    vec3 surfaceSkyIrradiance(vec3 localNormal, vec3 around) {
       float h = max(length(vLocalPos) - air_uGroundR, 0.0);
       vec3 radial = normalize(vLocalPos);
       float upDot = clamp(dot(localNormal, radial), -1.0, 1.0);
       float skyHemi = 0.5 + 0.5 * upDot;
-      float groundHemi = 0.5 - 0.5 * upDot;
-
-      // Spectral Rayleigh sky chromaticity derived from this planet's actual atmosphere
-      float betaMax = max(max(air_uBetaRayleigh.r, air_uBetaRayleigh.g), max(air_uBetaRayleigh.b, 1e-9));
-      vec3 rayleighChroma = clamp(air_uBetaRayleigh / betaMax, vec3(0.08), vec3(1.0));
-      vec3 coolSkyTint = mix(vec3(0.55, 0.72, 1.0), rayleighChroma * vec3(0.75, 0.92, 1.25), 0.75);
+      float across = sqrt(max(0.0, 1.0 - upDot * upDot));
 
       vec3 totalSky = vec3(0.0);
       float maxSunMu = -1.0;
@@ -279,21 +363,17 @@ export function installSurfaceAtmosphere(material, planet, shader) {
         if (sunEnergy <= 0.0001) continue;
         float sunMu = dot(radial, sunDir);
         maxSunMu = max(maxSunMu, sunMu);
-        vec3 multi = air_multipleRadiance(h, sunMu) * sunColor * sunEnergy;
+        float at = clamp((sign(sunMu) * sqrt(abs(sunMu)) + 0.6) * 10.0, 0.0, 15.999);
+        int i = int(at) * 3; float t = fract(at);
+        vec4 level = mix(uSkyOnLand[i], uSkyOnLand[i + 3], t);
+        vec4 facing = mix(uSkyOnLand[i + 1], uSkyOnLand[i + 4], t);
+        vec4 away = mix(uSkyOnLand[i + 2], uSkyOnLand[i + 5], t);
+        // A wall sees half of the sky, and more of its bright rim towards the sun.
+        float toward = dot(localNormal - radial * upDot, sunDir - radial * sunMu) / max(0.2, sqrt(max(0.0, 1.0 - sunMu * sunMu)));
+        vec3 sky = level.rgb * skyHemi + (facing.rgb + away.rgb - level.rgb) * (0.5 * across) + (facing.rgb - away.rgb) * (0.5 * toward);
+        vec3 land = around * (vec3(level.a, facing.a, away.a) * 0.85 + level.rgb) * (1.0 - skyHemi);
         float starVis = star < uLocalStarCount ? (star == 0 ? gStarVis0 : gStarVis1) : 1.0;
-        // Single-scatter Rayleigh sky dome contribution: gives outdoor shadows authentic
-        // cool blue-sky color (warm golden-violet at sunset) instead of muddy grey!
-        float daySkyW = smoothstep(-0.08, 0.28, sunMu) * starVis * clamp(air_uDensityScale, 0.0, 1.2);
-        float sunsetW = smoothstep(-0.14, 0.02, sunMu) * (1.0 - smoothstep(0.04, 0.28, sunMu)) * starVis;
-        float sunAlign = dot(localNormal, sunDir);
-        vec3 skyDomeCol = mix(coolSkyTint * 0.095, vec3(0.22, 0.10, 0.075), sunsetW * 0.62) * daySkyW;
-        // Anti-solar cool sky vs solar-azimuth warm twilight/horizon dipole
-        float horizonBoost = 1.0 - clamp(abs(sunMu), 0.0, 1.0) * 0.55;
-        float dipole = 1.0 + 0.34 * sunAlign * horizonBoost * starVis;
-        vec3 tint = mix(coolSkyTint * 1.15, vec3(1.14, 0.98, 0.84), clamp(0.5 + 0.5 * sunAlign, 0.0, 1.0));
-        vec3 skyPart = (multi + skyDomeCol * sunColor * sunEnergy) * skyHemi * dipole * tint;
-        vec3 bouncePart = (multi + skyDomeCol * 0.5) * air_uGroundAlbedo * groundHemi * 0.38 * max(0.18, sunMu + 0.25);
-        totalSky += skyPart + bouncePart;
+        totalSky += (max(sky, vec3(0.0)) * exp(-h / air_uRayleighScaleHeight) + land) * sunColor * (sunEnergy * (0.1 + 0.9 * starVis));
       }
 
       // Attenuate diffuse sky subtly under thick local cloud cover using shared cloud sun transmission
@@ -305,11 +385,12 @@ export function installSurfaceAtmosphere(material, planet, shader) {
         cloudSkyFactor = mix(1.0, 0.64, localCover * 0.60);
       }
       #endif
-      vec3 litSky = totalSky * air_uRadianceScale * 3.141592653589793 * cloudSkyFactor;
+      vec3 litSky = totalSky * air_uRadianceScale * cloudSkyFactor;
 
       // Physical nocturnal sky + moonlit bounce (active on the night side near/at surface;
       // gently fades toward orbital distance so the night hemisphere stays clean and noise-free!)
-      float nightMask = 1.0 - smoothstep(-0.15, 0.08, maxSunMu);
+      float dark = 1.0 - smoothstep(-0.26, -0.07, maxSunMu);
+      float nightMask = dark * dark;
       if (nightMask > 0.001 && (air_uMoonEnergy > 0.0001 || air_uNightSkyEnergy > 0.0001)) {
         float nearTerrain = 1.0 - smoothstep(28000.0, 220000.0, length(vViewPosition));
         vec3 moonDir = normalize(air_uMoonDirection);
@@ -324,6 +405,20 @@ export function installSurfaceAtmosphere(material, planet, shader) {
       }
 
       return litSky;
+    }
+
+    // The air in front of a body whose atmosphere no pass draws: what it takes
+    // from the light of the ground and what it adds.
+    vec3 surfaceVeil(vec3 color, vec3 view) {
+      Air air = ownAir();
+      float altitude = max(length(vLocalPos) - air_uGroundR, 0.0);
+      vec3 up = normalize(vLocalPos);
+      float mu = max(dot(up, view), 0.0);
+      vec3 veil = airVeil(air, altitude, mu, dot(up, gStarDir0), -dot(view, gStarDir0)) * uOwnStar0 * gStarVis0;
+      if (uLocalStarCount > 1) {
+        veil += airVeil(air, altitude, mu, dot(up, gStarDir1), -dot(view, gStarDir1)) * uOwnStar1 * gStarVis1;
+      }
+      return color * exp(-airDepth(air, altitude, mu)) + veil;
     }
 
     // Shared physical atmosphere + ray-shell parallax cloud + coastal horizon water reflection
@@ -350,7 +445,7 @@ export function installSurfaceAtmosphere(material, planet, shader) {
         float sunEnergy = star == 0 ? air_uSunEnergy0 : air_uSunEnergy1;
         if (sunEnergy <= 0.0001) continue;
         float sunMu = dot(radial, sunDir);
-        vec3 sunOd = air_sunlightOpticalDepth(h, sunMu).rgb
+        vec3 sunOd = surfaceSunColumn(h, sunMu)
           * vec3(air_uRayleighScaleHeight, air_uMieScaleHeight, air_uOzoneHalfWidth) * air_uDensityScale;
         vec3 sunTrans = exp(-min(air_uBetaRayleigh * sunOd.r + air_uBetaMieExtinction * sunOd.g + air_uBetaOzone * sunOd.b, vec3(40.0)));
         float vis = smoothstep(-0.04, 0.02, sunMu) * (star < uLocalStarCount ? (star == 0 ? gStarVis0 : gStarVis1) : 1.0);
@@ -359,10 +454,10 @@ export function installSurfaceAtmosphere(material, planet, shader) {
         float g = 0.76 * (1.0 - roughness * 0.45);
         float phaseM = (1.0 - g * g) / (4.0 * 3.14159265 * pow(max(0.04, 1.0 + g * g - 2.0 * g * cosTheta), 1.5));
         vec3 single = (air_uBetaRayleigh * rayleighD * phaseR + air_uBetaMieScatter * mieD * phaseM) * sunTrans * vis;
-        vec3 multi = (air_uBetaRayleigh * rayleighD + air_uBetaMieScatter * mieD) * air_multipleRadiance(h, sunMu);
+        vec3 multi = (air_uBetaRayleigh * rayleighD + air_uBetaMieScatter * mieD) * surfaceGlow(h, sunMu);
         vec3 starRad = (single + multi) * sunColor * sunEnergy * air_uRadianceScale;
         skyRadiance += starRad * pathIntegral;
-        cloudBaseLit += (sunTrans * vis * max(0.08, sunMu * 0.55 + 0.18) + air_multipleRadiance(h + 1400.0, sunMu) * 2.2)
+        cloudBaseLit += (sunTrans * vis * (0.045 + 0.06 * max(sunMu, 0.0)) + surfaceGlow(h + 1400.0, sunMu) * 0.4)
           * sunColor * sunEnergy * air_uRadianceScale;
       }
 
@@ -378,13 +473,13 @@ export function installSurfaceAtmosphere(material, planet, shader) {
         if (disc > 0.0) {
           tCloud = max(200.0, -b + sqrt(disc));
           vec3 hitDir = normalize(localPos + rDir * min(tCloud, 45000.0));
-          reflCloud = clamp(weatherAtlasSample(cloud_uWeatherMapHi, cloud_uSpin * hitDir).r * 0.85, 0.0, 0.92);
+          reflCloud = clamp(weatherAtlasSample(cloud_uWeatherMapHi, cloud_uSpin * hitDir).r * 0.6, 0.0, 0.6);
         }
       }
       #endif
       if (reflCloud > 0.005) {
         vec3 airToCloudT = exp(-min(ext * min(tCloud, 32000.0), vec3(12.0)));
-        vec3 cloudRad = cloudBaseLit * 0.42;
+        vec3 cloudRad = cloudBaseLit;
         skyRadiance = mix(skyRadiance, skyRadiance * (1.0 - airToCloudT) + cloudRad * airToCloudT, reflCloud * (1.0 - roughness * 0.35));
       }
 
@@ -417,6 +512,7 @@ export function installSurfaceAtmosphere(material, planet, shader) {
       directLight.color *= air_uSunShadowPreTransmitted > 0.5
         ? surfaceLocalShadowOnly(localLightDirection)
         : surfaceStellarTransmission(localLightDirection);
+      directLight.color *= 1.0 - uOwnSun;
     }`).replace(
     'getPointLightInfo( pointLight, geometryPosition, directLight );', `getPointLightInfo( pointLight, geometryPosition, directLight );
     if (directLight.visible) {
@@ -429,12 +525,40 @@ export function installSurfaceAtmosphere(material, planet, shader) {
         if(abs(pointDistance-distanceToStar)<max(10.0,distanceToStar*0.001)) isStar=true;
       }
       if(isStar) directLight.color*=surfaceStellarTransmission(localPointDirection);
+      directLight.color *= 1.0 - uOwnSun;
     }`);
   shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', lights + `
     #if defined(RE_IndirectDiffuse)
     if(air_uEnabled>0.5 && air_uMultipleEnabled>0.5) {
-      irradiance = surfaceSkyIrradiance(normalize(uSurfaceViewToLocal * geometryNormal));
+      irradiance = surfaceSkyIrradiance(normalize(uSurfaceViewToLocal * geometryNormal), mix(air_uGroundAlbedo, diffuseColor.rgb, 0.6));
     }
     #endif
+    // The lamps, fill and fog of the scene belong to the ground underfoot. A
+    // body in its sky has its own stars, wherever the camera's sun has gone.
+    if (uOwnSun > 0.5) {
+      for (int star = 0; star < 2; star++) {
+        if (star >= uLocalStarCount) break;
+        IncidentLight own;
+        own.direction = normalize((star == 0 ? gStarDir0 : gStarDir1) * uSurfaceViewToLocal);
+        own.color = (star == 0 ? uOwnStar0 * gStarTrans0 : uOwnStar1 * gStarTrans1)
+          * dustGain(uOwnRegolith, geometryNormal, own.direction, geometryViewDir);
+        own.visible = true;
+        RE_Direct(own, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+      }
+      #if defined(RE_IndirectDiffuse)
+      vec3 ownNormal = normalize(uSurfaceViewToLocal * geometryNormal);
+      irradiance = vec3(uOwnFill) + uOwnShine * max(dot(ownNormal, uOwnShineDir), 0.0);
+      if (air_uEnabled > 0.5) irradiance += surfaceSkyIrradiance(ownNormal, mix(air_uGroundAlbedo, diffuseColor.rgb, 0.6));
+      #endif
+    }
   `);
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    if (uOwnSun > 0.5 && air_uEnabled > 0.5 && air_uTables < 0.5) {
+      outgoingLight = surfaceVeil(outgoingLight, normalize(uSurfaceViewToLocal * geometryViewDir));
+    }
+    #include <opaque_fragment>`);
+  // On WebGPU the switch is material.fog, a uniform there; here that would be
+  // a second program.
+  shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>',
+    'if (uOwnSun < 0.5) {\n#include <fog_fragment>\n}');
 }

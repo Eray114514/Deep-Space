@@ -17,6 +17,8 @@ export const gradeUniformLayout = [
   ['uContrast', 'f32'],
   ['uVibrance', 'f32'],
   ['uDaylight', 'f32'],
+  ['uNight', 'f32'],
+  ['uOrbit', 'f32'],
   ['uPhotoTemperature', 'f32'],
   ['uPhotoTint', 'f32'],
   ['uPhotoSaturation', 'f32'],
@@ -37,6 +39,8 @@ struct GradeUniforms {
   uContrast: f32,
   uVibrance: f32,
   uDaylight: f32,
+  uNight: f32,
+  uOrbit: f32,
   uPhotoTemperature: f32,
   uPhotoTint: f32,
   uPhotoSaturation: f32,
@@ -93,11 +97,28 @@ fn hash(p: vec2f) -> f32 {
     );
   }
 
+  // By moonlight the eye has shapes but hardly colours, least of all the green
+  // of leaves, and what is left leans to blue. What is lit keeps its own.
+  if (U.uNight > 0.0) {
+    let dim = dot(col, vec3f(0.2126, 0.7152, 0.0722));
+    let rods = U.uNight * (1.0 - smoothstep(0.17, 0.47, dim))
+      * mix(0.45, 0.92, smoothstep(0.0, 0.18, (col.g - col.b) / max(dim, 0.01)));
+    col = mix(col, dim * vec3f(0.84, 1.01, 1.27), rods);
+  }
+
+  // Film holds little colour in its shadows, and least the green that leaves lend
+  // to all the light under them: there it leans to olive and grey.
+  {
+    let dim = dot(col, vec3f(0.2126, 0.7152, 0.0722));
+    let leafy = saturate((col.g - max(col.r, col.b)) / max(col.g, 0.004) * 1.6);
+    col = mix(col, dim * vec3f(1.06, 1.0, 0.82), 0.5 * leafy * (1.0 - smoothstep(0.05, 0.33, dim)));
+  }
+
   // Gentle cinema S-curve micro-contrast in display luminance (preserves black point & highlights)
   var luma = dot(col, vec3f(0.2126, 0.7152, 0.0722));
-  if (U.uContrast > 0.0001 && luma > 0.001) {
+  if (U.uContrast + U.uOrbit > 0.0001 && luma > 0.001) {
     let sCurve = luma * luma * (3.0 - 2.0 * luma);
-    let targetLuma = mix(luma, sCurve, U.uContrast);
+    let targetLuma = mix(luma, sCurve, U.uContrast + 0.36 * U.uOrbit);
     col *= targetLuma / max(luma, 1e-4);
     luma = targetLuma;
   }

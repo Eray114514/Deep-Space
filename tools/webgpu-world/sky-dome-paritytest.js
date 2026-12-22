@@ -11,6 +11,7 @@ const SELECT = `(scene) => {
   const sky = scene.children.find((o) => o?.isMesh && o.renderOrder === -7 && o.material?.uniforms?.uAlpha);
   if (!sky) return [];
   sky.visible = true;
+  sky.material.depthTest = true; // as the sniper scope draws it: the WebGPU main view leaves the dome out
   camera.layers.mask |= sky.layers.mask;
   return [sky];
 }`;
