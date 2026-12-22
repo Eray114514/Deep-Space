@@ -28,9 +28,10 @@ import { TIME, WIND, WIND_AXIS } from './shaders.js';
 import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
 import { BARKS } from './vegetation/bark-catalog.js';
 import { barkLibrary, configureBark } from './vegetation/bark-library.js';
-import { treeImpostors } from './vegetation/tree-impostor.js';
+import { STANDS, treeImpostors } from './vegetation/tree-impostor.js';
+import { growCanopy } from './vegetation/canopy-texture.js';
 import { TREE_LOD } from './vegetation/tree-lod.js';
-import { CROWN_DEPTH, CROWN_FAR, CROWN_NEAR, standHeights, standStrength } from './vegetation/stand-tone.js';
+import { CROWN_DEPTH, CROWN_FAR, CROWN_NEAR, LEVEL_LIGHT, standHeights, standStrength } from './vegetation/stand-tone.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 export const FAR_FLORA_ENABLED = true;
@@ -73,6 +74,7 @@ function horizonKeep(d) {
   const t = Math.min(1, Math.max(0, (d - HORIZON_THIN_FROM) / (RIM_M - HORIZON_THIN_FROM)));
   return 1 + (HORIZON_KEEP_RIM - 1) * t * t * (3 - 2 * t);
 }
+const UPROOTED = 64;          // trees of one species over with their roots at a time, in reach
 const TIER_MARGIN_M = 64;     // slack so a level is resident well before its band begins
 const RECLASSIFY_M = 20;      // camera travel that re-sorts trees into levels
 
@@ -82,6 +84,9 @@ const FAR_DENSITY = {
   forest: [0.62, 0.7], grass: [0.035, 0.9], snow: [0.0, 0.0],
   slime: [0.16, 0.0], weird: [0.2, 0.0], dryland: [0.012, 0.9],
 };
+
+// what the levels that are no picture hand the shader in place of one (tree-impostor.js)
+const NO_PICTURE = { stages: new THREE.Vector3(), size: new THREE.Vector2(), stand: Array.from({ length: STANDS * 2 }, () => new THREE.Vector4()) };
 
 const _dir = new THREE.Vector3();
 const _anchor = new THREE.Vector3();
@@ -230,7 +235,8 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
               vec2 radialXZ = length(transformed.xz) > 1e-4 ? normalize(transformed.xz) : vec2(1.0, 0.0);
               transformed.xz += radialXZ * (0.48 * stemMask);
             }` : ''}
-            transformed = treeBend() * transformed + treeHullSlide(treeBase, mat3(instanceMatrix));
+            mat3 bent = treeBend();
+            transformed = bent * transformed + treeHullSlide(treeBase, mat3(instanceMatrix));
             ${depthOnly ? '' : `
             vec3 instUp = normalize(instanceMatrix[1].xyz);
             vec3 worldN = normalize(mat3(instanceMatrix) * objectNormal);
@@ -350,7 +356,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             #endif`);
     }
   };
-  material.customProgramCacheKey = () => 'tree-field-v7-bark-' + tier.name + (depthOnly ? '-depth' : '');
+  material.customProgramCacheKey = () => 'tree-field-v8-bark-' + tier.name + (depthOnly ? '-depth' : '');
   return material;
 }
 
@@ -444,8 +450,10 @@ export class FarFlora {
     const speciesList=this.speciesForField?.(planet) || trees.species;
     // a field the GPU plants draws its furthest trees from their pictures
     const pictures = this.field ? treeImpostors(trees) : null;
+    if (this.field) growCanopy(planet);
     configureBark();
     this.uniforms.uStandTone.value.set(standStrength(planet), ...standHeights(planet));
+    this.plates = new Map();
     const temperate = planet.type === 'lush' || planet.type === 'ocean';
     const floor = this.uniforms.uTreeFloor.value.setRGB(0.075, 0.058, 0.04);
     if (planet.pal?.forest) floor.lerp(planet.pal.forest, 0.3);
@@ -456,10 +464,10 @@ export class FarFlora {
     this.tiers = (this.field ? FIELD_TIERS : TIERS).map((tier) => ({
       tier,
       // the horizon level of a species stands for every tree of it
-      meshes: speciesList.filter((species) => (pictures && tier.name === 'horizon' ? pictures.entries.includes(species)
+      meshes: speciesList.filter((species) => (pictures && tier.name === 'horizon' ? pictures.kinds.has(species)
         : species.geometries[tier.geometry])).map((species,index) => {
         const horizon = tier.name === 'horizon';
-        const picture = pictures && horizon ? pictures.sets[pictures.entries.indexOf(species)] : null;
+        const picture = pictures && horizon ? pictures.kinds.get(species) : null;
         // the planet owns the species geometry; the per-instance attributes
         // live on this field's own shallow copy
         const geometry = picture ? cardGeometry(picture) : species.geometries[tier.geometry].clone();
@@ -478,11 +486,13 @@ export class FarFlora {
             species.trunkRadius || 0.3, species.width || species.height * 0.6) },
           // where this level begins and ends, and the lens (the GPU field keeps it up to date)
           uTreeLod: { value: new THREE.Vector4(tier.lo, Number.isFinite(tier.hi) ? tier.hi : 1e9, 1 / TREE_LOD.ref, 0) },
-          uImpostor: { value: new THREE.Vector4(...(picture ? picture.rect : [0, 0, 1, 1])) },
-          uImpostorBall: { value: new THREE.Vector4(...(picture ? picture.ball : [0, 1, 1, 1])) },
-          uCrownOffset: { value: picture?.crownOffset ?? 0 },
-          uImpostorColor: { value: pictures ? pictures.color : null },
-          uImpostorDetail: { value: pictures ? pictures.detail : null },
+          uLeafOpen: { value: species.leafOpen / (LEVEL_LIGHT[tier.geometry] ?? 1) },
+          uLeafWait: { get value() { return atlas.userData.waiting?.[species.slot] ?? 0; } },
+          uPictureStages: { value: picture?.stages ?? NO_PICTURE.stages },
+          uPictureStand: { value: picture?.stand ?? NO_PICTURE.stand },
+          uPictureSize: { value: picture?.size ?? NO_PICTURE.size },
+          uImpostorColor: { get value() { return pictures?.color ?? null; } },
+          uImpostorDetail: { get value() { return pictures?.detail ?? null; } },
         };
         const aRand = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
         aRand.setUsage(THREE.DynamicDrawUsage);
@@ -535,15 +545,33 @@ export class FarFlora {
         }
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         planet.group.add(im);
+        if (this.field && tier.name === 'near' && species.geometries.plate) this.addPlate(species, speciesList.indexOf(species), foliage, uniforms, depthTier);
         return im;
       }),
     }));
     this.meshes = this.tiers.flatMap((entry) => entry.meshes);
   }
 
+  // The roots of trees that were blown over: a mesh beside the tree's own, told
+  // which they are on the CPU (GpuFarFlora.raisePlates), and drawn at any distance.
+  addPlate(species, index, foliage, uniforms, tier) {
+    const geometry = species.geometries.plate.clone(), own = { ...uniforms, uTreeLod: { value: new THREE.Vector4(0, 1e9, 1 / TREE_LOD.ref, 0) } };
+    for (const [name, value] of [['aRand', 0.5], ['aBorn', -100]]) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(UPROOTED).fill(value), 1));
+    const material = applyTreeField(new THREE.MeshLambertMaterial(foliage), own, tier);
+    webgpuPort('farflora')?.(material, { ...tier, gpuOwner: true }, own);
+    const im = new THREE.InstancedMesh(geometry, material, UPROOTED);
+    im.name = 'roots:' + species.name + ':' + species.stage + species.variant;
+    im.count = 0;
+    im.visible = im.frustumCulled = false;
+    im.receiveShadow = im.castShadow = true;
+    im.userData.grown = species;
+    this.planet.group.add(im);
+    this.plates.set(index, im);
+  }
+
   clear() {
     if (this.planet && this.meshes) {
-      for (const im of this.meshes) {
+      for (const im of [...this.meshes, ...this.plates.values()]) {
         this.planet.group.remove(im);
         im.material.dispose();
         im.customDepthMaterial?.dispose();
@@ -553,6 +581,7 @@ export class FarFlora {
     }
     this.meshes = null;
     this.tiers = null;
+    this.plates = null;
     this.planet = null;
     this.tiles.clear();
     this.queue.length = 0;
@@ -1007,8 +1036,7 @@ function cardGeometry(picture) {
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(12).fill(1), 3));
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
-  // what culls the tree: the pictured sphere, about its own middle
-  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, picture.ball[0], 0), picture.ball[1]);
+  geometry.boundingSphere = picture.sphere.clone();
   return geometry;
 }
 

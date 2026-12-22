@@ -6,6 +6,7 @@ import { TREE_LOD } from '../../vegetation/tree-lod.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
 import { GROUND_COVER_WGSL } from './ground-cover-wgsl.js';
 import { GUST_WGSL } from './grass-wind.js';
+import { STRIKE_PROBES, STRIKE_SLOTS } from '../../vegetation/tree-strikes.js';
 
 export function buildVegetationCull(placed) { return /* wgsl */`
 struct View {
@@ -21,8 +22,8 @@ struct View {
   ${placed ? 'coverPhase: vec4f, scars: array<vec4f, 3>,' : ''}
 }
 ${placed ? GROUND_COVER_WGSL + GUST_WGSL + `
-// Grass reuses the twelve tree scar words for two phases, times and
-// flutter offsets. The last two stage lanes carry the gust amplitudes.
+// Grass has two phases, times and flutter offsets in these twelve words;
+// for trees the first says whether any has been struck. The last two stage lanes carry the gust amplitudes.
 fn withGust(m: mat4x4f, phase: vec4f, time: f32, flutter: f32, gust: f32,
             wave: f32) -> mat4x4f {
   let ip = m[3].xyz;
@@ -44,6 +45,21 @@ ${placed ? '' : '@group(0) @binding(6) var<storage, read_write> born: array<f32>
 @group(0) @binding(7) var<storage, read_write> args: array<atomic<u32>>;
 @group(0) @binding(8) var<storage, read_write> prior: array<mat4x4f>;
 @group(0) @binding(9) var pyramid: texture_2d<f32>;
+${placed ? `// The trees that were struck, by their own numbers (TreeStrikes.index): the
+// number, then the row it has + 1, bit 11 if it broke in two, and from bit 16
+// how many metres from its root it has come.
+@group(0) @binding(14) var<uniform> strikes: array<vec4u, ${STRIKE_SLOTS / 2}>;
+fn struckBy(seed: u32) -> u32 {
+  var slot = seed & ${STRIKE_SLOTS - 1}u;
+  for (var k = 0u; k < ${STRIKE_PROBES}u; k++) {
+    let pair = strikes[slot >> 1u];
+    let entry = select(pair.xy, pair.zw, (slot & 1u) == 1u);
+    if (entry.y == 0u) { return 0u; }
+    if (entry.x == seed) { return entry.y; }
+    slot = (slot + 1u) & ${STRIKE_SLOTS - 1}u;
+  }
+  return 0u;
+}` : ''}
 
 ${behindDepthWGSL}
 
@@ -110,18 +126,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     width*=mix(1.0,span,smoothstep(1.5,8.0,distanceToEye));
   }` : ''}
   var c = u.clip*vec4f(root,1.0);
-  let radius = u.eye.w * ${placed ? 'max(width*spread,height)' : 'max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz))'} + 0.2;
+  ${placed ? `var struck = 0u;
+  if (tree && u.scars[0].x > 0.0) { struck = struckBy(seed); }` : ''}
+  let radius = u.eye.w * ${placed ? 'max(width*spread,height) + f32(struck>>16u)' : 'max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz))'} + 0.2;
   var e = u.rowLengths*radius;
-  ${placed ? `var standing = tree && u.coverPhase.w > 0.0;
-  if (standing) {
-    for (var k = 0u; k < 3u; k++) {
-      let scar = u.scars[k];
-      if (scar.w == 0.0) { break; }
-      let offset = root - scar.xyz;
-      if (dot(offset, offset) <= scar.w) { standing = false; break; }
-    }
-  }
-  if (standing) {
+  ${placed ? `if (tree && struck == 0u && u.coverPhase.w > 0.0) {
     // Project the vertical span and the perpendicular disc separately.
     // The local azimuth is irrelevant. This works for perspective views
     // and orthographic shadow cascades before constructing the instance.
@@ -138,14 +147,37 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (max(pixels.x,pixels.y) < 0.25) { return; }
   }
   ${placed ? plantTransform : ''}
-  let slot = atomicAdd(&args[1],1u);
-  ${placed ? 'let capacity=u32(u.previousOriginDelta.w); if (slot>=capacity) { atomicMin(&args[1],capacity); return; }' : ''}
+  ${placed ? `// a tree that broke is drawn twice, for what stands and for what fell
+  let meshed=((u.config.w>>12u)&15u)!=0u;
+  let halves=select(1u,2u,meshed && (struck&2048u)!=0u);
+  let slot = atomicAdd(&args[1],halves);
+  let capacity=u32(u.previousOriginDelta.w);
+  if (slot+halves>capacity) { atomicMin(&args[1],capacity); if (slot>=capacity) { return; } }`
+    : 'let slot = atomicAdd(&args[1],1u);'}
   var placedMatrix = m;
   ${placed ? `if (tree) {
-    // Both tree vertex paths read xyz axes. Store the two scalar inputs in
-    // unused affine lanes so a compacted tree needs only one instance fetch.
+    // Both tree vertex paths read xyz axes. Store the scalar inputs in
+    // unused affine lanes so a compacted tree needs only one instance fetch:
+    // the last is the roof over its foot, which its own crown is part of.
     placedMatrix[0].w = variation;
     placedMatrix[1].w = birth;
+    placedMatrix[2].w = woodRoof(woodStandAt(root-u.eye.xyz,crowd),1.0,1.0);
+    let row=2.0*f32(struck&2047u)-1.0;
+    if (!meshed) {
+      // A mesh is one individual of one stage. The pictures of a species are
+      // drawn as one mesh, and need to be told which of its trees this is.
+      let kin=f32(stage)+min(randomLane(seed,11u),0.99999);
+      placedMatrix[3].w = select(kin,-4.0*(row+select(0.0,1.0,(struck&2048u)!=0u))-kin,struck!=0u);
+    } else if (struck!=0u) {
+      placedMatrix[3].w = -row;
+    } else {
+      // A mesh meets the hill it stands on: how the ground climbs along its
+      // own x and z, eleven bits each (groundClimb in farflora-wgsl.js).
+      let n=cross(cell.dx.xyz+cell.twist.xyz*t,cell.dy.xyz+cell.twist.xyz*s);
+      let climb=clamp(-vec2f(dot(n,axis),dot(n,side))/dot(n,up),vec2f(-${TREE_LOD.climb}),vec2f(${TREE_LOD.climb}));
+      let steps=round((climb/${(2*TREE_LOD.climb).toFixed(1)}+0.5)*2046.0);
+      placedMatrix[3].w = 4096.0+steps.x*2048.0+steps.y;
+    }
   } else if (u.config.y==0u) {
     // The affine bottom row is free. Morph before wind in the leaf shader.
     let end=u.range.y*jitter;
@@ -157,9 +189,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     placedMatrix=withGust(placedMatrix,u.scars[0],u.scars[2].x,u.scars[2].y,u.stage.z,wave);
   }` : ''}
   visible[slot] = placedMatrix;
+  ${placed ? `if (halves==2u && slot+1u<capacity) {
+    var top = placedMatrix; top[3].w -= 1.0;
+    visible[slot+1u] = top;
+    if (u.config.z != 0u) { top[3] = vec4f(root + u.previousOriginDelta.xyz,top[3].w); prior[slot+1u] = top; }
+  }` : ''}
   if (u.config.z != 0u) {
     var old = placedMatrix;
-    old[3] = vec4f(root + u.previousOriginDelta.xyz,1);
+    old[3] = vec4f(root + u.previousOriginDelta.xyz,placedMatrix[3].w);
     ${placed ? `if (u.config.y==0u) {
       old=withGust(old,u.scars[1],u.scars[2].z,u.scars[2].w,u.stage.w,
         meadowWave(meadowUV,u.scars[2].z));
@@ -167,7 +204,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     prior[slot] = old;
   }
   ${placed ? '' : 'if (tree) { attributes[slot] = variation; born[slot] = birth; }'}
-  ${placed ? 'if (u.config.y==0u) { attributes[slot*4u+3u] = 1.0-presence; }' : ''}
+  ${placed ? `if (u.config.y==0u) {
+    // how much of the tuft is missing and, in whole steps above that, the roof of the wood over it
+    attributes[slot*4u+3u] = floor(woodRoofAt(root-u.eye.xyz,wood.uWoodStand.w)*63.0+0.5) + min(1.0-presence,0.999);
+  }` : ''}
   if (!tree) {
     let stride = ${placed ? 'select(3u,4u,u.config.y==0u)' : '3u'};
     for (var j=0u;j<3u;j++) { attributes[slot*stride+j] = attr[j]; }

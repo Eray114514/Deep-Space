@@ -8,15 +8,15 @@ import { weatherFilm } from '../weather/precipitation.js';
 import { localAir } from './woodland-view.js';
 import { topAt } from '../rock-surface.js';
 
-const V = THREE.Vector3, C = THREE.Color;
+const V = THREE.Vector3, C = THREE.Color, WHITE = new C(1,1,1);
 const sample = { normal: new V() }, bed = new Float32Array(4);
 const positionNormal = new V(), forward = new V(), across = new V(), mat = new THREE.Matrix4();
 const position = new V(), radial = new V(), size = new V(), tint = new C();
 const smooth = THREE.MathUtils.smoothstep;
 const tau = Math.PI*2;
-function material() {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.94, side:THREE.DoubleSide });
-  webgpuPort('standard-material')?.(mat,true);
+function material(options) {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.94, side:THREE.DoubleSide, ...options });
+  webgpuPort('standard-material')?.(mat,true,{ wood:true });
   return mat;
 }
 
@@ -28,19 +28,41 @@ function wetSurface(mat, leaf = false) {
   mat.roughness = .94 * (1 - water * .59);
 }
 
+// Fallen leaves: single scanned ones (tools/bake-fallen-leaves.mjs), stalk down,
+// and the place of each in their picture: u0, v0, u1, v1. The picture is a
+// pattern of a mean of one half; what is laid down brings the colour.
+const FALLEN = [[.0645,.0137,.1865,.4863],[.2861,.0137,.4639,.4863],[.5381,.0137,.7129,.4863],[.8027,.0137,.9482,.4863],
+  [.0381,.5137,.2129,.9863],[.3115,.5137,.4395,.9863],[.5391,.5137,.7119,.9863],[.8242,.5137,.9268,.9863]];
+const LEAF_GAIN = 1.74;
+let leafPicture = null;
+function fallenLeaves() {
+  if (leafPicture || typeof document === 'undefined') return leafPicture;
+  leafPicture = new THREE.TextureLoader().load('/assets/surfaces/leaf/fallen.webp');
+  leafPicture.colorSpace = THREE.SRGBColorSpace;
+  leafPicture.flipY = false;
+  leafPicture.anisotropy = 4;
+  return leafPicture;
+}
+
 class Shell {
   positions = [];
   colors = [];
+  uvs = [];
   indices = [];
   vertex(p, tint, value) {
     this.positions.push(p.x,p.y,p.z);
     this.colors.push(tint.r*value,tint.g*value,tint.b*value);
     return this.positions.length/3-1;
   }
+  textured(p, value, u, v) {
+    this.uvs.push(u,v);
+    return this.vertex(p,WHITE,value);
+  }
   finish() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(this.positions,3));
     g.setAttribute('color',new THREE.Float32BufferAttribute(this.colors,3));
+    if (this.uvs.length) g.setAttribute('uv',new THREE.Float32BufferAttribute(this.uvs,2));
     g.setIndex(this.indices);
     g.computeVertexNormals();
     g.computeBoundingSphere();
@@ -48,22 +70,33 @@ class Shell {
   }
 }
 
-// A folded midrib with independently curled, tapered margins. The third
-// form is a spray of narrow pine needles pinned at the heel.
+// A leaf that has dried where it lies: folded along its rib, its margins and
+// its tip drawn up, each kind its own way.
 function leafShape(type) {
-  const shell = new Shell(), white = new C(1,1,1);
-  const needles = type === 2;
-  for (let k = 0; k < (needles ? 5 : 1); k++) {
+  const shell = new Shell(), [u0,v0,u1,v1] = FALLEN[type], half = (u1-u0)/(v1-v0), own = i => randomLane(type*97+13,i);
+  const across = 4, along = 5, cup = .10+.34*own(1), lift = .05+.20*own(2), heel = .02+.12*own(3), turn = (own(4)-.5)*.34, bow = (own(5)-.5)*.14;
+  for (let j = 0; j <= along; j++) {
+    const t = j/along, arch = Math.sin(t*Math.PI);
+    for (let i = 0; i <= across; i++) {
+      const s = i/across*2-1;
+      const a = shell.textured(position.set(t-.45, .009 + Math.abs(s)**1.6*half*cup*(.35+.65*arch) + lift*t**2.6 + heel*(1-t)**2.4 + turn*s*half*(t-.4),
+        s*half*(1-.16*cup*Math.abs(s)) + bow*arch), 1-.10*Math.abs(s), u0+(u1-u0)*i/across, v1-(v1-v0)*t);
+      if (j && i) shell.indices.push(a-across-2,a-across-1,a,a-across-2,a,a-1);
+    }
+  }
+  return shell.finish();
+}
+// a spray of narrow pine needles pinned at the heel
+function needleShape() {
+  const shell = new Shell();
+  for (let k = 0; k < 5; k++) {
     const angle = k*2.7;
-    const steps = needles ? 2 : 5;
-    for (let j = 0; j <= steps; j++) {
-      const t = j/steps, arch = Math.sin(t*Math.PI);
-      const half = needles ? .019 : .015+(.154+type*.083)*Math.pow(arch,.72);
+    for (let j = 0; j <= 2; j++) {
+      const t = j/2, arch = Math.sin(t*Math.PI);
       for (let i = -1; i <= 1; i++) {
-        const x = t-.45 + Math.abs(i)*.032, z = half*i + arch*.044;
-        const y = needles ? t*t*.08 : .009 + (type ? .136*(1-arch) : .124*t*t) + i*i*arch*(.068+.038*i);
-        const a = shell.vertex(position.set(x*Math.cos(angle)-z*Math.sin(angle),y,x*Math.sin(angle)+z*Math.cos(angle)),
-          white, i === 0 ? 1.12 : .73+.17*i);
+        const x = t-.45 + Math.abs(i)*.032, z = .019*i + arch*.044;
+        const a = shell.vertex(position.set(x*Math.cos(angle)-z*Math.sin(angle),t*t*.08,x*Math.sin(angle)+z*Math.cos(angle)),
+          WHITE, i === 0 ? 1.12 : .73+.17*i);
         if (j && i > -1) shell.indices.push(a-4,a-3,a,a-4,a,a-1);
       }
     }
@@ -73,9 +106,10 @@ function leafShape(type) {
 
 export class Drift {
   constructor(planet, origin) {
-    this.material = material();
-    this.meshes = [0,1,2].map(type => {
-      const mesh = new THREE.InstancedMesh(leafShape(type),this.material,6144);
+    this.materials = [material({ map:fallenLeaves(), alphaTest:.5 }),material()];
+    this.meshes = [...FALLEN.keys(),FALLEN.length].map(type => {
+      const needles = type === FALLEN.length;
+      const mesh = new THREE.InstancedMesh(needles ? needleShape() : leafShape(type),this.materials[Number(needles)],needles ? 6144 : 2048);
       mesh.name = 'forest litter '+type;
       mesh.frustumCulled = false;
       mesh.receiveShadow = mesh.castShadow = true;
@@ -88,7 +122,7 @@ export class Drift {
     });
   }
   clear() {
-    this.material.dispose();
+    for (const mat of this.materials) mat.dispose();
     for (const mesh of this.meshes) {
       mesh.removeFromParent();
       mesh.geometry.dispose();
@@ -96,7 +130,7 @@ export class Drift {
     }
   }
   draw(chart,grove,lod) {
-    wetSurface(this.material, true);
+    for (const mat of this.materials) wetSurface(mat, true);
     for (const mesh of this.meshes) mesh.count = 0;
     for (const tile of chart.tiles) if (tile) for (const mark of tile.leaves) {
       const { point,seed,bank } = mark;
@@ -117,7 +151,7 @@ export class Drift {
       const sprout = bank && randomLane(seed,71) < .48;
       for (let k = 0; k < bunch; k++) {
         const draw = i => randomLane(seed,80+k*7+i);
-        const mesh = this.meshes[needle ? 2 : Number(draw(0)>.54)], index = mesh.count;
+        const kind = draw(0)*FALLEN.length, mesh = this.meshes[needle ? FALLEN.length : Math.floor(kind)], index = mesh.count;
         if (index >= mesh.instanceMatrix.count) continue;
         forward.copy(chart.u).addScaledVector(n,-chart.u.dot(n)).normalize().applyAxisAngle(n,tau*draw(1));
         across.crossVectors(forward,n);
@@ -137,16 +171,18 @@ export class Drift {
         mesh.setMatrixAt(index,mat.scale(size).setPosition(position));
         const ochre = draw(6);
         tint.setRGB(.042+.173*ochre,.018+.070*ochre,.007+.025*ochre);
-        if (draw(0) < .24) tint.setRGB(.074,.064,.017);
-        else if (draw(0) > .84) tint.setRGB(.125,.038,.009);
+        if (kind%1 < .24) tint.setRGB(.074,.064,.017);
+        else if (kind%1 > .84) tint.setRGB(.125,.038,.009);
         if (moss > .38 || needle) tint.multiplyScalar(.63);
         if (sprout) tint.setRGB(.045+.062*ochre,.083+.097*ochre,.012+.009*ochre);
-        mesh.setColorAt(index,tint);
+        mesh.setColorAt(index,needle ? tint : tint.multiplyScalar(LEAF_GAIN));
         mesh.count++;
       }
     }
+    // (before their picture is here, a leaf is a plain square of brown)
+    const ready = Boolean(leafPicture?.image);
     for (const mesh of this.meshes) {
-      mesh.visible = mesh.count > 0;
+      mesh.visible = mesh.count > 0 && (ready || mesh.material === this.materials[1]);
       mesh.position.copy(chart.origin);
       if (mesh.count) {
         mesh.instanceMatrix.clearUpdateRanges();
@@ -317,7 +353,7 @@ export class Motes {
     }
     if (!this.mesh) {
       const mat = new THREE.MeshStandardMaterial({color:0xffe6ac,roughness:.72});
-      webgpuPort('standard-material')?.(mat,true);
+      webgpuPort('standard-material')?.(mat,true,{ wood:true });
       this.mesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1),mat,156);
       this.mesh.frustumCulled = false;
       this.mesh.name = 'windborne pollen';

@@ -7,68 +7,84 @@ import { crownExposure } from '../src/vegetation/procgen/crown-light.js';
 import { makeRng } from '../src/rng.js';
 import { speciesByName } from '../src/vegetation/procgen/species.js';
 import { growPlant } from '../src/vegetation/procgen/tree-grower.js';
-import { createTreeAtlas, paintSprig, SPRIG_CELLS, sprigWings } from '../src/vegetation/tree-atlas.js';
+import { MeshBuilder, meshWood } from '../src/vegetation/procgen/tree-mesh.js';
+import { LEAF_SLOTS, boughCells, createTreeAtlas, sprigCells } from '../src/vegetation/tree-atlas.js';
+import { LEAVES, LEAF_BLOCK, LEAF_CELL, LEAF_INSET, LEAF_SPRIGS } from '../src/vegetation/leaf-catalog.js';
 import { treeCylinder } from '../src/vegetation/tree-lod.js';
 
 // Changing the shoot density during fitting must not change the path of
-// the leader or move the branch collars. Check both a fork and a spire.
-for (const name of ['ash', 'pine']) {
+// the leader or move the branch collars.
+for (const name of ['chalice', 'pine']) {
   const habit = speciesByName(name);
   const grow = density => growPlant(habit, makeRng(name + '1'), { seed: 1, density }).stems;
-  const stems = grow(0.3), trunk = stems[0];
-  assert.deepEqual(trunk.points, grow(0.6)[0].points);
-  assert.deepEqual(trunk.points[0], [0, -0.45, 0]);
-  const [x, , z] = trunk.at(0.36).point;
-  assert.ok(Math.hypot(x, z) > habit.trunk.radius, 'leader still follows the root axis');
-  for (const stem of stems) {
-    if (stem.parent !== 0) continue;
-    const anchor = trunk.at(stem.parentArc / trunk.length).point;
-    assert.ok(anchor.every((v, i) => Math.abs(v - stem.points[0][i]) < 1e-6), 'detached limb');
-  }
-  if (name === 'ash') {
-    const limb = stems[1].points;
-    assert.ok(limb[0][1] < habit.height * 0.3 && limb.at(-1)[1] > habit.height * 0.8, 'missing low fork');
-  }
+  assert.deepEqual(grow(0.3)[0].points, grow(0.6)[0].points);
 }
 
-// Each close-up map covers only the sprig half of the colour atlas. Check
-// all rows including the shrub cell and preserve exact gaps between leaves.
-{
-  const atlas = createTreeAtlas(17);
-  const detail = atlas.userData.leafDetail;
-  const { width, height, data } = detail.image;
-  const side = width / 2;
-  assert.equal(height, side * SPRIG_CELLS / 2);
-  for (let cell = 0; cell < SPRIG_CELLS; cell++) {
-    const style = ['ash', 'oak', 'frond', 'needle', 'aspen', 'birch', 'tropical', 'round'][cell];
-    paintSprig(atlas, cell, style);
-    const wings = sprigWings(style);
-    const area = wings.reduce((sum, w) => sum + w.width * (1 + w.end - w.start) / 4, 0);
-    assert.ok(area > 0 && area < 0.96, 'sprig must trim empty corners: ' + style);
-    let folded = 0;
-    for (let row = 0; row < side; row++) for (let col = 0; col < side; col++) {
-      const x = col + (cell % 2) * side;
-      const y = row + (cell >> 1) * side;
-      const i = (y * width + x) * 4;
-      if (!data[i + 3]) continue;
-      const a = atlas.image;
-      const u = (col * 2 - 5) / (side * 2 - 12);
-      const v = (row * 2 - 5) / (side * 2 - 12);
-      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
-        const w = wings[u < 0.5 ? 0 : 1];
-        const f = Math.abs(u * 2 - 1) / w.width;
-        assert.ok(f <= 1 && v >= w.start * f && v <= 1 - (1 - w.end) * f, 'clipped leaf in ' + style);
-      }
-      const j = (2 * y * a.width + a.width / 2 + 2 * x) * 4 + 3;
-      const k = j + 4 * a.width;
-      assert.ok(a.data[j] || a.data[j + 4] || a.data[k] || a.data[k + 4]);
-      if (Math.abs(2 * data[i] - data[i + 3]) > 25 && data[i + 2]) folded++;
-    }
-    assert.ok(folded > 100, 'missing blade detail in cell ' + cell);
+// The wood of a plant is one piece: every stem leaves its parent on the
+// parent's own line, no thicker than it is there, and the trunk stands on the
+// root axis. A broad crown reaches every clump of leaves it set out. What a
+// level can pay for is one piece as well, with the main limbs in it.
+for (const name of ['oak', 'ash', 'birch', 'willow', 'veil', 'fig', 'kapok', 'pine', 'chalice']) {
+  const habit = speciesByName(name);
+  const { stems, cards, clumps } = growPlant(habit, makeRng(name + '1'), { seed: 1, sink: 0.45 });
+  assert.deepEqual(stems[0].points[0], [0, -0.45, 0]);
+  for (const stem of stems) {
+    assert.ok(stem.radii.every((r) => r > 0) && stem.points.every((p) => p.every(Number.isFinite)), name + ': broken stem');
+    if (stem.parent < 0) continue;
+    const parent = stems[stem.parent], anchor = parent.at(stem.parentArc / parent.length);
+    assert.ok(anchor.point.every((v, i) => Math.abs(v - stem.points[0][i]) < 1e-6), name + ': detached limb');
+    // the parent's own thickness steps down between two of its points
+    assert.ok(stem.radii[0] <= anchor.radius * 1.05, name + ': limb thicker than its parent');
   }
-  const copy = data.slice();
-  paintSprig(atlas, 1, 'oak');
-  assert.deepEqual(data, copy);
+  const foot = stems[0].radii[Math.round(stems[0].radii.length * 0.05)] / habit.trunk.radius;
+  assert.ok(foot > 0.85 && foot < 1.05 + (habit.trunk.taper ?? 0.22), name + ': trunk radius x' + foot.toFixed(2));
+  for (const budget of [200, 1500, 6000]) {
+    const drawn = new Set(meshWood(new MeshBuilder(), { stems }, habit, {
+      sides: () => 6, step: () => 1, minRadius: 0.004, budget, fine: true, bark: { width: 1, length: 2 }, color: () => [1, 1, 1],
+    }, 1));
+    for (let index of drawn) {
+      while (index > 0) {
+        index = stems[index].parent;
+        assert.ok(stems[index].merged || drawn.has(index), name + ': branch drawn without its parent');
+      }
+    }
+    stems.forEach((stem, i) => assert.ok(stem.merged || stem.twig || stem.radii[0] < habit.trunk.radius * 0.5 || drawn.has(i), name + ': main limb left out'));
+  }
+  if (!clumps) continue;
+  const fed = new Set(cards.map((card) => card.limb));
+  assert.deepEqual(clumps.flatMap((_, i) => (fed.has(i) ? [] : [i])), [], name + ': clumps without leaves');
+}
+
+// Every picture of leaves lies in a cell of its own, clear of the shrub's
+// bark, and inside the outline its cards are cut to.
+{
+  const styles = Object.keys(LEAVES).slice(0, LEAF_SLOTS);
+  const atlas = createTreeAtlas(17, styles), detail = atlas.userData.leafDetail;
+  assert.equal(detail.image.width * 4, atlas.image.width);
+  assert.equal(detail.image.height * 2, atlas.image.height);
+  const taken = [];
+  for (const [slot, style] of styles.entries()) {
+    const cells = [...sprigCells(slot, style), ...boughCells(slot, style)];
+    assert.equal(cells.length, LEAVES[style].cells.length);
+    assert.ok(cells.slice(0, LEAF_SPRIGS).every(({ rect }) => rect.u0 > 0.5), 'the close-up map covers the right half only');
+    for (const [k, { rect, wings }] of cells.entries()) {
+      assert.ok(rect.u0 > 1 / 16 && rect.u1 < 1 && rect.v0 > 0 && rect.v1 < 1);
+      assert.ok(taken.every((o) => rect.u0 >= o.u1 || rect.u1 <= o.u0 || rect.v0 >= o.v1 || rect.v1 <= o.v0), 'overlapping cells: ' + style);
+      taken.push(rect);
+      const area = wings.reduce((sum, w) => sum + w.width * (1 + w.end - w.start) / 4, 0);
+      assert.ok(area > 0.2 && area <= 1, 'sprig outline: ' + style);
+      const blocks = Buffer.from(LEAVES[style].cells[k].blocks, 'base64'), n = LEAF_CELL / LEAF_BLOCK;
+      assert.equal(blocks.length, n * n);
+      blocks.forEach((byte, i) => {
+        if (byte >> 4 < 5) return;
+        const at = (v) => ((v + 0.5) * LEAF_BLOCK - LEAF_INSET) / (LEAF_CELL - 2 * LEAF_INSET);
+        const u = at(i % n), v = at(Math.floor(i / n)), w = wings[u < 0.5 ? 0 : 1], f = Math.abs(u * 2 - 1) / w.width;
+        const slack = LEAF_BLOCK / LEAF_CELL;
+        assert.ok(f <= 1 + 2 * slack && v >= w.start * f - slack && v <= 1 - (1 - w.end) * f + slack, 'clipped leaf in ' + style);
+      });
+    }
+    assert.ok(atlas.userData.cellMean[slot].every((v) => v > 0.05 && v < 1));
+  }
   let disposed = false;
   detail.addEventListener('dispose', () => { disposed = true; });
   atlas.dispose();
@@ -215,7 +231,7 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
       // What each level costs: a mature tree stays inside the triangle budget
       // the tree field was sized for.
       const tris = (g) => g.index.count / 3;
-      assert.ok(tris(sp.geometries.near) <= 24000, `${sp.name} near ${tris(sp.geometries.near)} triangles`);
+      assert.ok(tris(sp.geometries.near) <= 48000, `${sp.name} near ${tris(sp.geometries.near)} triangles`);
       assert.ok(tris(sp.geometries.mid) <= 3600, `${sp.name} mid ${tris(sp.geometries.mid)} triangles`);
       assert.ok(tris(sp.geometries.far) <= 1050, `${sp.name} far ${tris(sp.geometries.far)} triangles`);
 

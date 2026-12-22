@@ -7,21 +7,24 @@
 // buffers of a level, sized for a view, always hold it.
 //
 // Two neighbouring levels draw the same tree across a band, the last `1 -
-// band` of the nearer one's reach, and share its pixels by an ordered dither:
-// no tree changes level in one frame. Shadow casters change at one distance,
-// `shadow` of the way.
+// band` of the nearer one's reach, and hand it over card by card: no tree
+// changes level in one frame, and none is seen through a screen of dots.
+// Shadow casters change at one distance, `shadow` of the way.
 //
 // Past `handover` (metres, for the reference tree) a tree is a picture of
 // itself (tree-impostor.js). Past `thin` of the field's reach the pictures
-// thin out one at a time, each fading over `thinBand` of the share kept, over
-// ground that is by then painted as the canopy they made.
+// thin out one at a time, each drawing in to its foot over `thinBand` of the
+// share kept, over ground that is by then painted as the canopy they made.
 export const TREE_LOD = {
-  ref: 30, min: 0.4, max: 2.0, band: 0.76, shadow: 0.88,
+  ref: 30, min: 0.4, max: 2.0, band: 0.88, shadow: 0.88,
   handover: 400, thin: 0.6, thinBand: 0.12,
   // Pictures cast shadows out to here (metres from the eye, a tree's own
   // share of the last `shadowFade` either way). Past it the ground under them
   // is painted as canopy, shade and all, and wants no shadow on top of that.
   shadowReach: 1500, shadowFade: 350,
+  // The steepest ground the foot of a trunk is fitted to, metres up to a metre
+  // along (vegetation-cull-wgsl.js writes how steep, farflora-wgsl.js reads it).
+  climb: 2.5,
 };
 
 // Each LOD has its own outline. Include splayed limbs and the sunk root,

@@ -1,6 +1,5 @@
-// Small deterministic noise kit for the plant generators: integer-lattice
-// value noise in 2D/3D, fbm, periodic variants for texture tiles, and
-// Worley cells. Pure functions of their seed; no Math.random().
+// Small deterministic noise kit for the plant generators: an integer-lattice
+// hash, value noise and its fbm. Pure functions of their seed; no Math.random().
 
 export function hash3(x, y, z, seed) {
   let h = (Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 2147483647) ^ (seed | 0)) | 0;
@@ -32,46 +31,6 @@ export function fbm3(x, y, z, octaves, seed) {
     norm += amp; amp *= 0.5; f *= 2.03;
   }
   return sum / norm;
-}
-
-// 2D value noise that repeats every `px` cells in x and `py` cells in y, -1..1
-export function pnoise2(x, y, px, py, seed) {
-  const xi = Math.floor(x), yi = Math.floor(y);
-  const ux = fade(x - xi), uy = fade(y - yi);
-  const x0 = ((xi % px) + px) % px, x1 = (x0 + 1) % px;
-  const y0 = ((yi % py) + py) % py, y1 = (y0 + 1) % py;
-  const a = hash3(x0, y0, 0, seed), b = hash3(x1, y0, 0, seed);
-  const c = hash3(x0, y1, 0, seed), d = hash3(x1, y1, 0, seed);
-  return ((a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy) * 2 - 1;
-}
-
-// periodic fbm on the unit square: `px`, `py` base cells across it
-export function pfbm2(u, v, px, py, octaves, seed) {
-  let sum = 0, amp = 0.5, norm = 0;
-  for (let o = 0; o < octaves; o++) {
-    const m = 1 << o;
-    sum += amp * pnoise2(u * px * m, v * py * m, px * m, py * m, seed + o * 977);
-    norm += amp; amp *= 0.5;
-  }
-  return sum / norm;
-}
-
-// periodic Worley cells on the unit square: px x py jittered points.
-// Returns { f1, f2, id } with distances in cell units.
-export function pcells2(u, v, px, py, seed) {
-  const x = u * px, y = v * py;
-  const xi = Math.floor(x), yi = Math.floor(y);
-  let f1 = 9, f2 = 9, id = 0;
-  for (let j = -1; j <= 1; j++) {
-    for (let i = -1; i <= 1; i++) {
-      const cx = xi + i, cy = yi + j;
-      const wx = ((cx % px) + px) % px, wy = ((cy % py) + py) % py;
-      const fx = cx + hash3(wx, wy, 1, seed), fy = cy + hash3(wx, wy, 2, seed);
-      const d = Math.hypot(fx - x, fy - y);
-      if (d < f1) { f2 = f1; f1 = d; id = hash3(wx, wy, 3, seed); } else if (d < f2) f2 = d;
-    }
-  }
-  return { f1, f2, id };
 }
 
 export function smoothstep(a, b, x) {

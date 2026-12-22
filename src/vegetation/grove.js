@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { hollow } from './woodland-pattern.js';
 import { vegetationDisturbance } from './disturbance.js';
+import { UPROOT } from './tree-strikes.js';
 
 export const SIDE = 256, WIDTH = SIDE * 2, START = WIDTH * WIDTH * 2;
 export const forestFields = new WeakMap();
@@ -307,10 +308,14 @@ export class Grove {
       if (!sp) continue;
       const h = sp.height * t.height, r = sp.trunkRadius * t.width;
       t.radius = r;
-      if (vegetationDisturbance.scars.length && vegetationDisturbance.evaluateTree(t.root, t.up, h, r, t.variation)?.fallen) continue;
+      const x = this.x(t.root), y = this.y(t.root);
+      if (vegetationDisturbance.trees.poseOf(t.id)?.kind === UPROOT) {
+        // where its plate of roots came up the ground is raw earth
+        this.stamp(0, x, y, 0.9 + r * 4.6, 1.7);
+        continue;
+      }
       t.entry = sp;
       this.trees.push(t);
-      const x = this.x(t.root), y = this.y(t.root);
       const evergreen = sp.kind === 3;
       const reach = Math.min(11.5, sp.width * t.width * 0.54);
       const k = smooth(2, 19, h);

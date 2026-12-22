@@ -1,9 +1,10 @@
 // Compare the projected area after bilinear filtering, not the number of
-// opaque texel centres. A tree can be seen from any of its 64 directions.
+// opaque texel centres. A tree can be seen from any of its directions.
 import assert from 'node:assert/strict';
 import { Color } from 'three';
 import { buildTreeSpecies, disposeTreeSpecies } from '../src/vegetation/tree-species.js';
-import { treeImpostors, IMPOSTOR_FRAME, IMPOSTOR_GRID } from '../src/vegetation/tree-impostor.js';
+import { treeImpostors } from '../src/vegetation/tree-impostor.js';
+import { IMPOSTOR_FRAME, IMPOSTOR_GRID } from '../src/vegetation/tree-picture.js';
 
 const trees = buildTreeSpecies({ seed: 'LOD-CHECK-lush', intSeed: 42421, type: 'lush' }, {
   canopy: new Color(.18,.34,.14), canopy2: new Color(.14,.28,.16), trunk: new Color(.24,.16,.11),

@@ -1,0 +1,16 @@
+{
+  "barks": {
+    "palm": {
+      "file": "palm.f5ac3c7e.bark",
+      "mean": [
+        0.3475,
+        0.2938,
+        0.2362
+      ],
+      "source": "palm_tree_bark",
+      "name": "Palm Tree Bark",
+      "url": "https://polyhaven.com/a/palm_tree_bark",
+      "converted": "2026-12-21"
+    }
+  }
+}
