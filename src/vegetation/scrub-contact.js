@@ -7,6 +7,7 @@ import { woodlandView } from './woodland-view.js';
 import { RootBanks } from './forest-details.js';
 import { Grove, forestFields } from './grove.js';
 import { vegetationDisturbance } from './disturbance.js';
+import { scrubDeep, scrubSize } from './scrub-country.js';
 import { standStrength } from './stand-tone.js';
 import { woodCharts } from './understorey-light.js';
 
@@ -31,7 +32,7 @@ function roots(cell, field) {
       point.setComponent(k, cell.origin.getComponent(k) + d[k+4]*s + d[k+8]*t + d[k+12]*s*t
         + d[k+16] * cell.contact[lane]);
     }
-    list.push({ root: point.clone(), width: 0.45 + 0.7 * randomLane(seed, 3),
+    list.push({ root: point.clone(), width: scrubSize(randomLane(seed, 3), scrubDeep(cell.contact[lane])),
       rank: randomLane(seed, 9), angle: randomLane(seed, 6) * Math.PI * 2 });
   }
   shrubs.set(cell, list);

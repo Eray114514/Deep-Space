@@ -2,7 +2,7 @@
 // a page of ground at a time, by the rule of scrub-country.js. Each shrub is
 // the one that the CPU plants there when somebody comes near.
 import { LANE, SOW_HEAD, f, showPass, sowPasses } from './distant-plants-wgsl.js';
-import { SCRUB_LANES, SCRUB_MOST, SCRUB_SIZE, SCRUB_WGSL } from '../../vegetation/scrub-country.js';
+import { SCRUB_DRY_WGSL, SCRUB_LANES, SCRUB_MOST, SCRUB_SIZE_WGSL, SCRUB_WGSL } from '../../vegetation/scrub-country.js';
 
 // Cells of the shrubs' lattice to a side of a page, their kinds, and the parts of
 // a kind that are sorted by how early in thinning out they go
@@ -18,7 +18,8 @@ struct Sow {${SOW_HEAD}
 }
 const LANES: i32 = ${SCRUB_LANES};
 const PLACES: i32 = ${SCRUB_LANES ** 2};
-${SCRUB_WGSL}
+${SCRUB_WGSL}${SCRUB_DRY_WGSL}
+fn highOf(d: vec3f, h: f32) -> f32 { return h / (world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(d.y)) - 0.33 * smoothstep(0.88, 0.99, abs(d.y)))); }
 @compute @workgroup_size(16) fn plant(@builtin(global_invocation_id) id: vec3u) {
   let k = i32(id.x); if (k >= sow.cells.x * sow.cells.y) { return; }
   let ij = vec2i(k % sow.cells.x, k / sow.cells.x); let corner = vec2f(ij); let own = cellSeed(sow.first + ij);
@@ -27,19 +28,22 @@ ${SCRUB_WGSL}
   var corners: array<vec3f, 4>;
   for (var j = 0; j < 4; j++) { let t = texelOf(corner + vec2f(f32(j & 1), f32(j >> 1))); let p = placeOf(t); corners[j] = p * world.R + (page.centre.xyz + p) * soilAt(t).h; }
   let steep = 1.0 - abs(dot(normalize(cross(corners[1] - corners[0], corners[2] - corners[0])), centre)); if (steep >= ${f(0.34)}) { return; }
+  let mid = soilAt(texelOf(corner + 0.5)); let dry = scrubDry(mid.moist, highOf(centre, mid.h), mid.h - sow.land.x);
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ ${(Math.imul(2, 0xc2b2ae35) >>> 0).toString()}u); let rank = randomLane(seed, 9u); if (rank >= sow.most) { continue; }
     let roll = randomLane(seed, 0u); if (roll >= sow.density * ${f(SCRUB_MOST)}) { continue; }
     let t = texelOf(corner + vec2f(f32(lane % LANES) + randomLane(seed, 1u), f32(lane / LANES) + randomLane(seed, 2u)) / f32(LANES));
-    let soil = soilAt(t); let d = normalize(page.centre.xyz + placeOf(t)); let high = soil.h / (world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(d.y)) - 0.33 * smoothstep(0.88, 0.99, abs(d.y))));
-    if (roll >= sow.density * scrubChance(d, vec4f(soil.h - sow.land.x, soil.river, soil.rock, soil.crease), soil.moist, soil.cover, steep, high)) { continue; }
-    putDown(seed, min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u), t, soil.h, 0.0, u32(round(saturate(soil.cover) * 255.0)) << 16u);
+    let soil = soilAt(t); let d = normalize(page.centre.xyz + placeOf(t));
+    let found = scrubChance(d, vec4f(soil.h - sow.land.x, soil.river, soil.rock, soil.crease), soil.moist, soil.cover, steep, highOf(d, soil.h)); if (roll >= sow.density * found.x) { continue; }
+    putDown(seed, min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u), t, soil.h, 0.0,
+      (u32(round(saturate(found.y) * 255.0)) << 24u) | (u32(round(saturate(soil.cover) * 255.0)) << 16u) | (u32(round(saturate(dry) * 255.0)) << 8u));
   }
 }
 `);
 
 export const SHOW_PASS = showPass(SCRUB, /* wgsl */`
-fn sizeOf(what: u32, seed: u32, wider: f32) -> Size {
-  let own = mix(${f(SCRUB_SIZE[0])}, ${f(SCRUB_SIZE[1])}, randomLane(seed, 3u));
-  return Size(own * wider, own * mix(1.0, ${f(SCRUB.tall)}, saturate(wider - 1.0)), 1.0, 1.1 * own, 0.0, 0.0, woodRoof(f32(what >> 16u) / 255.0, 1.0, 1.0));
+${SCRUB_SIZE_WGSL}fn sizeOf(what: u32, seed: u32, wider: f32) -> Size {
+  let own = scrubSize(randomLane(seed, 3u), f32(what >> 24u) / 255.0);
+  return Size(own * wider, own * mix(1.0, ${f(SCRUB.tall)}, saturate(wider - 1.0)), 1.0, 1.1 * own, 0.0,
+    min(f32((what >> 8u) & 255u) / 255.0, 0.996), woodRoof(f32((what >> 16u) & 255u) / 255.0, 1.0, 1.0));   // (how dry it is there, in place of how crowded)
 }`, false);

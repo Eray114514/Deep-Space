@@ -40,6 +40,7 @@ import { SCAR_CAP, SCAR_PATCH_RES, SCAR_PATCH_HALF, vegetationDisturbance } from
 import { SPLINTER_WGSL, STRIKE_LAYOUT, TREE_STRIKE_WGSL } from './tree-strike-wgsl.js';
 import './tree-debris-wgsl.js';
 import { GROVE_SPREAD } from '../../../vegetation/surface-cells.js';
+import { SCRUB_TONE_WGSL } from '../../../vegetation/scrub-country.js';
 import { TREE_LOD } from '../../../vegetation/tree-lod.js';
 import { IMPOSTOR_GRID, IMPOSTOR_SPAN } from '../../../vegetation/tree-picture.js';
 import { STANDS } from '../../../vegetation/tree-impostor.js';
@@ -56,7 +57,7 @@ const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  
 const SUN_GAP = 0.62;
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 
-const FARFLORA_LAYOUT = [
+export const FARFLORA_LAYOUT = [
   ['uFilm', 'vec4f'],
   ['diffuse', 'vec3f'],
   ['opacity', 'f32'],
@@ -500,7 +501,7 @@ fn treeDither(p: vec2f) -> f32 {
 // direction (../../../vegetation/tree-impostor.js) are laid on it, each
 // projected as it was taken, and mixed; their normals, turned into the tree's
 // place in the world, are lit exactly as a mesh's are.
-const PICTURE_WGSL = /* wgsl */`
+export const PICTURE_WGSL = /* wgsl */`
 const VIEWS = ${IMPOSTOR_GRID}.0;
 
 // where on the unfolded hemisphere a direction lies, and back (tree-impostor.js hemiDirection)
@@ -541,7 +542,8 @@ struct Card {
   sheet: vec3f,     // the corner of its views in the texture, and the share of a view a metre takes
   ball: vec2f,      // the middle and the radius of the pictured sphere, in metres of the world
   tall: f32,        // how tall it stands, in metres
-  cover: f32,
+  cover: f32,       // how crowded it grew up (a shrub, OF_SCRUB: how dry its country is)
+  crown: vec2f,     // how high the middle of its leaves is and how far they reach from the stem, in metres
 }
 fn treeCard(corner: vec2f, instanceMatrix: mat4x4f, aRand: f32, aBorn: f32) -> Card {
   var card: Card;
@@ -571,7 +573,7 @@ fn treeCard(corner: vec2f, instanceMatrix: mat4x4f, aRand: f32, aBorn: f32) -> C
   var ay = ayOrig;
   var az = normalize(instanceMatrix[2].xyz);
   // the crown's spread in a closed wood, taken as the whole tree's: nobody sees the trunk from here
-  let spread = width * (1.0 + ${(GROVE_SPREAD * 0.94).toFixed(3)} * card.cover);
+  let spread = width * (1.0 + ${(GROVE_SPREAD * 0.94).toFixed(3)} * select(card.cover, 0.0, OF_SCRUB));
   let treeBase = instanceMatrix[3].xyz;
   var basePos = treeBase;
   var fallenK = 0.0;
@@ -582,6 +584,7 @@ fn treeCard(corner: vec2f, instanceMatrix: mat4x4f, aRand: f32, aBorn: f32) -> C
     ay = turnBy(struck.turn, ay);
     az = turnBy(struck.turn, az);
   }
+  card.crown = vec2f((ball.x + ball.w) * height, ball.y * ball.z * spread);
   card.axisX = vec4f(ax, spread);
   card.axisY = vec4f(ay, height);
   let middle = basePos + ay * card.ball.x + ayOrig * (0.18 * card.ball.y * fallenK);
@@ -724,7 +727,7 @@ fn barkSun(view: BarkView, sun: vec3f, normal: vec3f, at: BarkHit) -> f32 {
 const pictureCodeCache = new Map();
 
 function buildTreePictureWGSL(tier) {
-  const key = tier.shadow ? 'shadow' : 'plain';
+  const key = (tier.shadow ? 'shadow' : 'plain') + (tier.scrub ? '|scrub' : '');
   const cached = pictureCodeCache.get(key);
   if (cached) return cached;
   const sample = (name, texture, sampler, view) => /* wgsl */`
@@ -793,13 +796,15 @@ fn glslMod2(x: vec2f, y: f32) -> vec2f {
 ${TREE_STRIKE_WGSL}
 ${LIGHT_WGSL}
 ${DITHER_WGSL}
+${SCRUB_TONE_WGSL}const OF_SCRUB = ${Boolean(tier.scrub)};
 ${PICTURE_WGSL}
 
 struct VOut {
   @builtin(position) position: vec4f,
   @location(0) vViewPosition: vec3f,
   @location(1) vLocal: vec3f,
-  @location(2) vFogDepth: vec3f,
+  // w: from how far up the trunk stands in the shade of its own crown, of the whole height
+  @location(2) vFogDepth: vec4f,
   @location(3) vDirectionalShadowCoord0: vec4f,
   @location(4) vViews: vec4f,
   // the third view, then the tree's own random number and the roof over its foot
@@ -837,10 +842,14 @@ struct VOut {
   let fold = sin(p + p.yzx*0.64 + sin(p.zxy*1.83));
   let district = dot(fold,vec3f(0.32,0.42,0.26));
   let sunlit = smoothstep(10.0,31.0,height + district*9.0);
-  let edge = smoothstep(400.0,990.0,length(mvPosition.xyz))*card.cover;
-  out.vFogDepth = vec3f(-mvPosition.z, length(root) - U.uTreeOrigin.w
-    + card.ball.x, edge*(0.32*sunlit - 0.22 + district*0.14));
+  let edge = smoothstep(400.0,990.0,length(mvPosition.xyz))*select(card.cover, 0.0, OF_SCRUB);
+  let sunRise = clamp(dot(lights.directionalLights[0].direction
+    * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz), normalize(root + vec3f(0.0, 1e-4, 0.0))), 0.0, 0.98);
+  let ownShade = 2.0 * card.crown.x - card.tall - card.crown.y * sunRise / sqrt(1.0 - sunRise * sunRise);
+  out.vFogDepth = vec4f(-mvPosition.z, length(root) - U.uTreeOrigin.w
+    + card.ball.x, edge*(0.32*sunlit - 0.22 + district*0.14), ownShade / card.tall);
   out.vLeafTone = leafTone(root, aRand);
+  if (OF_SCRUB) { out.vLeafTone *= scrubTone(card.cover, aRand); }
   out.vLocal = card.local;
   out.vSheet = vec4f(card.sheet, card.tall);
   out.vViews = card.views;
@@ -909,7 +918,9 @@ struct VOut {
     * (0.72 + 0.28 * smoothstep(0.0, 2.2, ht * in.vSheet.w));
   let geometryPosition = -in.vViewPosition;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
-  let outgoingLight = lightTree(TreeSurface(albedo, normal, 0.96, 1.0, detail.a, in.vThird.w, ht, upK, 1.0, 1.0),
+  // (under the leaves, where most of the sky is hidden too)
+  let shaded = (1.0 - detail.a) * smoothstep(in.vFogDepth.w, in.vFogDepth.w + 0.12, ht);
+  let outgoingLight = lightTree(TreeSurface(albedo, normal, 0.96, 1.0 - 0.38 * shaded, detail.a, in.vThird.w, ht, upK, 1.0, 1.0 - 0.74 * shaded),
     geometryPosition, geometryViewDir, in.vDirectionalShadowCoord0, fragCoordGL(in.position)) + U.emissive;
   var fragColor = vec4f(outgoingLight, 1.0);
   if (U.fog > 0.5) {

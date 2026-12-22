@@ -213,6 +213,7 @@ function reducePatch(src, geometry, level) {
     for (let i = start; i < end; i++) positions.set(root, i * 3);
   }
   const next = matchMeadowColor(dst.geometry(), geometry.userData.meadowColor);
+  if (level === 2) calmMeadow(next, 0.45);
   // Use the final, colour-matched attributes as endpoints (including normals
   // on rows folded into the tip). Wind and footsteps act after interpolation.
   for (const [name, attr] of [['position', 'lodPosition'], ['normal', 'lodNormal'], ['color', 'lodColor']]) {
@@ -633,7 +634,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
     // (what is too far off to show a flower still has its colour)
     if (blooms.length) grass.userData.meadowColor = meanColor({ pos: b.pos, col: grass.attributes.color.array, idx: b.idx }, bladeEnd);
   }
-  if (levelName !== 'near') return grass;
+  if (levelName !== 'near') return calmMeadow(grass, 0.6);
   grass.userData.crowns = crowns;
   const mid = reducePatch(b, grass, 1);
   const far = reducePatch(mid.builder, mid.geometry, 2);
@@ -655,6 +656,14 @@ function meanColor(b, end) {
     total += area;
   }
   return acc.map((v) => v / Math.max(total, 1e-9));
+}
+
+// Seen from so far that a blade is a pixel or less, light and dark ones side by
+// side are dots strewn on the ground: draw them in toward the colour they add up to.
+function calmMeadow(geometry, share) {
+  const { array } = geometry.attributes.color, mean = geometry.userData.meadowColor;
+  for (let i = 0; i < array.length; i++) array[i] += (mean[i % 3] - array[i]) * share;
+  return geometry;
 }
 
 // Scale a coarser level's blade colours so its mean matches the near level's:
