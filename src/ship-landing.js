@@ -720,7 +720,7 @@ export function createHoverEntrySequence({
     camLocalQuat.copy(shipLocalQuat).multiply(_q2).normalize();
     planet.localPositionToWorld(camLocal, nav.pos);
     nav.quat.copy(planet.frameOrientation).multiply(camLocalQuat).normalize();
-    return { k, lift: clamp(now[LIFT], 0, 1.6), height: 1e3 };
+    return { k, lift: clamp(now[LIFT], 0, 1.6), drive: now[DRIVE], height: 1e3 };
   }
 
   return {
