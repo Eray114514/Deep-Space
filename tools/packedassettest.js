@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { assetParts } from '../dist/src/asset-parts.js';
-import { binaryAsset } from '../dist/src/binary-asset.js';
+import { binaryAsset, releaseTable } from '../dist/src/binary-asset.js';
+import { VERSION } from '../dist/src/version.js';
 
 const paths = Object.keys(assetParts);
 const read = url => readFile('dist'+url);
@@ -18,4 +19,14 @@ for (const path of paths) {
 if (paths.length) {
   globalThis.fetch = async () => new Response('truncated');
   await assert.rejects(binaryAsset(paths[0]), /Incomplete asset part/);
+}
+{
+  // A table left in the browser by an older release must never be read.
+  const asked = [];
+  globalThis.fetch = async url => { asked.push(url); return new Response('table'); };
+  await releaseTable('/assets/station/kit.bin');
+  assert.deepEqual(asked, ['/assets/station/kit.bin?v='+VERSION]);
+  for (const port of ['tianque','zhenhai']) {
+    assert.doesNotMatch(await readFile(`src/station/${port}.js`,'utf8'), /binaryAsset\([^)]*\.bin/, port+' reads a table by its bare name');
+  }
 }

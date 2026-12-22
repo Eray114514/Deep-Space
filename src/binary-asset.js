@@ -1,10 +1,15 @@
 import { assetParts } from './asset-parts.js';
+import { VERSION } from './version.js';
 
 async function fetchBytes(path) {
   const response = await fetch(path);
   if (!response.ok) throw new Error(`Asset ${path} returned ${response.status}`);
   return response.arrayBuffer();
 }
+
+// Placement tables only fit the code of their own release, and the host lets a
+// browser keep a .bin for hours. Never read one left from the last release.
+export const releaseTable = path => fetchBytes(`${path}?v=${VERSION}`);
 
 export async function binaryAsset(path) {
   const parts = assetParts[path];

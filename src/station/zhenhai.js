@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { eclipseFraction, TIME_SCALE } from '../astronomy.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { binaryAsset } from '../binary-asset.js';
+import { binaryAsset, releaseTable } from '../binary-asset.js';
 import { D04, OrbitalPort } from './port.js';
 import { PortSun } from './sun.js';
 import { guardExterior } from './contact.js';
@@ -193,7 +193,7 @@ export class ZhenhaiYard extends OrbitalPort {
     const [finishImages, files, lamps, apronImage, deckImage] = await Promise.all([
       this.surfaceImage,
       Promise.all(names.map(name => binaryAsset('/assets/zhenhai/zhenhai-' + name + '.glb'))),
-      detail && binaryAsset('/assets/zhenhai/zhenhai-lights.bin'),
+      detail && releaseTable('/assets/zhenhai/zhenhai-lights.bin'),
       detail && images.loadAsync('/assets/zhenhai/apron.png'),
       detail && images.loadAsync('/assets/zhenhai/deck.jpg'),
     ]);
