@@ -11,7 +11,7 @@ from mathutils import Vector
 
 from . import isobath as h
 from .landing_train import cylinder, spindle
-from .panelling import Skin, inside
+from .panelling import Shelter, Skin, inside
 from .isobath import (P, blend, mesh, box, line, skin, slab, stencil,
                       ablator, carbon, graph, gunmetal, ti, bronze, main, tile,
                       seal, optic, lamp, ochre, ink)
@@ -502,40 +502,13 @@ def blend2(a, b, t):
 
 @lru_cache(maxsize=1)
 def _shelter():
-    """How much of the view below each spot the hull itself takes up. Worked
-    out from the mould line, so it is as smooth as the skin."""
-    import numpy as np
-    step, reach = .25, 2.2
-    xs, ys = np.arange(0, 9.2, step), np.arange(-19.4, 17.8, step)
-    z = np.array([[mould(x,y) if x < chine(y) else 6.0 for y in ys] for x in xs])
-    z = np.concatenate([z[:0:-1], z])                    # port half mirrors starboard
-    pad = int(reach/step)+1
-    big = np.pad(z, pad, constant_values=6.0)
-    total = np.zeros_like(z)
-    turns = 24
-    for i in range(turns):
-        dx, dy = cos(2*pi*i/turns), sin(2*pi*i/turns)
-        rise, first = np.zeros_like(z), None
-        for r in np.arange(step*1.5, reach, step):
-            a, b = pad+int(round(dx*r/step)), pad+int(round(dy*r/step))
-            slope = (z-big[a:a+z.shape[0], b:b+z.shape[1]])/r
-            if first is None:
-                first = np.clip(slope, -1, 1)            # its own tangent plane
-            rel = np.clip(slope-first, 0, None)
-            rise = np.maximum(rise, rel*rel/(1+rel*rel)*(1-(r/reach)**2))
-        total += rise/turns
-    for _ in range(2):
-        p = np.pad(total, 1, mode='edge')
-        total = (p[:-2,1:-1]+p[2:,1:-1]+p[1:-1,:-2]+p[1:-1,2:]+2*p[1:-1,1:-1])/6
-    return total, -xs[-1], ys[0], step
+    xs = [.25*i for i in range(37)]
+    ys = [-19.4+.25*i for i in range(149)]
+    return Shelter([[-mould(x,y) if x < chine(y) else -6.0 for y in ys] for x in xs], ys[0], .25)
 
 
 def shelter(x, y):
-    field, x0, y0, step = _shelter()
-    u, v = (x-x0)/step, (y-y0)/step
-    i, j = min(max(int(u),0),field.shape[0]-2), min(max(int(v),0),field.shape[1]-2)
-    u, v = u-i, v-j
-    return float((field[i,j]*(1-u)+field[i+1,j]*u)*(1-v)+(field[i,j+1]*(1-u)+field[i+1,j+1]*u)*v)*1.5
+    return _shelter()(x, y)
 
 
 def flank_joints():

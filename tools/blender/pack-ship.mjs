@@ -9,7 +9,6 @@ import { NodeIO, PropertyType } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
 import { dedup, prune, quantize, reorder, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
-import { packCooler } from './pack-spine-cooler.mjs';
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output) {
@@ -25,17 +24,15 @@ const document = await io.read(input);
 for (const mesh of document.getRoot().listMeshes()) {
   for (const primitive of mesh.listPrimitives()) {
     // Joining procedural parts can leave Blender's empty default UV layer
-    // ahead of Metric. These two surfaces use only the authored layer.
+    // ahead of Metric. The glazing uses only the authored layer.
     const name = primitive.getMaterial()?.getName();
-    if (mesh.getName() === 'exterior' && (name === 'glass' || name === 'spine-cooler')) {
-      const axis = name === 'glass' ? 0 : 1;
+    if (mesh.getName() === 'exterior' && name === 'glass') {
       const layers = primitive.listSemantics().filter(key => key.startsWith('TEXCOORD_'));
       const metric = layers.map(key => primitive.getAttribute(key))
-        .find(uv => uv.getMax([])[axis] - uv.getMin([])[axis] > 0.8);
+        .find(uv => uv.getMax([])[0] - uv.getMin([])[0] > 0.8);
       if (!metric) throw new Error('Missing Metric UVs on ' + name);
       primitive.setAttribute('TEXCOORD_0', metric);
       for (const key of layers) if (key !== 'TEXCOORD_0') primitive.setAttribute(key, null);
-      if (name === 'spine-cooler') await packCooler(document, primitive);
     }
     // Blender exports baked light as a second vertex colour. Three drops
     // COLOR_1, so the game reads it as a custom attribute.

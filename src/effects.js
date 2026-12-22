@@ -916,7 +916,8 @@ export class Ship {
     this.radiatorOpen = slew(this.radiatorOpen ?? opening, opening, 0.8);
     for (const shutter of this.ext.louvers) {
       const delay = shutter.userData.openDelay;
-      shutter.rotation.x = -0.82 * THREE.MathUtils.smoothstep(this.radiatorOpen, delay, 0.832 + delay);
+      // Ajar is enough to vent. Any wider and the chase camera sees a row of boxes.
+      shutter.rotation.x = -0.30 * THREE.MathUtils.smoothstep(this.radiatorOpen, delay, 0.832 + delay);
     }
     const approach = mode === 'hover' ? 1 : mode === 'parked' ? 0.24 : 0;
     this.approachLight = slew(this.approachLight ?? approach, approach, 1.4);

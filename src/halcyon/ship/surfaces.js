@@ -25,7 +25,6 @@ import { berthUniforms, berthGLSL, berthFunctions, exteriorFinish } from './exte
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
-  'spine-cooler': { planetDiffuse: true, tint: 0.025, rough: 0.07, grime: 0.045, noise: 0.05, environment: 0.76 },
   'basalt-lacquer': { environment: 0.46, diffuseEnvironment: 0.060, coated: true, side: THREE.DoubleSide, tint: 0.10, rough: 0.12, grime: 0.07, noise: 0.06, coat: 0.86, coatRough: 0.155, relief: 'airframe', roughOverride: 0.36, metalOverride: 0.80, wear: 0.12, bare: PRIMER, lean: 1.2, colorBoost: 4.6 },
   'graphite-satin': { environment: 0.32, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.17, rough: 0.12, grime: 0.09, noise: 0.07, coat: 0.47, coatRough: 0.215, roughOverride: 0.37, metalOverride: 0.86, wear: 0.14, bare: ALLOY, bareMetal: 0.85, lean: 1.2, relief: 'airframe', colorBoost: 5.5 },
   'carbon-laminate': { environment: 0.42, diffuseEnvironment: 0.055, coated: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.8, coatRough: 0.14, roughOverride: 0.50, metalOverride: 0.015, relief: 'weave', colorBoost: 1.6 },
@@ -75,7 +74,7 @@ const FINISH = {
    readable at mid-distance so large panels never devolve into flat clay. */
 const RELIEF = {
   // Shallow rolled sheet distortion and fine lengthwise finishing marks.
-  airframe: { span: 0.72, glsl: 'shipNoise(P * vec3(2.5, 2.5, 1.3)) * 0.0021', roughGrain: '(shipNoise(P * vec3(56.0, 56.0, 6.0)) - 0.5) * 0.16' },
+  airframe: { span: 0.72, glsl: 'shipNoise(P * vec3(2.5, 2.5, 1.3)) * 0.0012', roughGrain: '(shipNoise(P * vec3(56.0, 56.0, 6.0)) - 0.5) * 0.10' },
   peel:     { span: 0.018, glsl: '(shipNoise(P * 145.0) * 0.65 + shipNoise(P * 320.0) * 0.35) * 0.00024' },
   sheet:    { span: 0.55,  glsl: 'shipNoise(P * 2.15 + vec3(vShipPaint.r * 9.3, vShipPaint.r * 4.7, 1.9)) * 0.00175 + shipNoise(P * 140.0) * 0.00014 * (1.0 - smoothstep(0.003, 0.014, shipFootprint))' },
   anodized: { span: 0.022, glsl: '(shipNoise(P * 115.0) * 0.58 + shipNoise(P * 285.0) * 0.42) * 0.00040', roughGrain: '(shipNoise(P * 78.0) - 0.5) * 0.11 + (shipNoise(P * 19.0) - 0.5) * 0.06' },
@@ -420,9 +419,11 @@ ${spec.interior ? '' : skinFunctions(false)}`)
       // Dirt concentrates along lap joints and in the wake of raised fittings.
       // Use the baked occlusion, so the clean centres keep a continuous sheen.
       float film = smoothstep(0.15, 0.78, vShipPaint.b + 0.42 * (streak - 0.5));
-      c *= 1.0 + (streak - 0.5) * 0.17 + (broad - 0.5) * 0.13;
+      // Fitted panels carry the variety. Metre-wide noise on a hull this size
+      // reads as cloud, so only a trace of it stays, and the airflow leads.
+      c *= 1.0 + (streak - 0.5) * 0.12 + (broad - 0.5) * 0.03;
       c *= mix(vec3(1.0), vec3(0.85, 0.78, 0.71), film);
-      shipBreakup += (streak - 0.5) * 0.42 + film * 0.33;
+      shipBreakup += (streak - 0.5) * 0.30 - (broad - 0.5) * 0.48 + film * 0.33;
     }` : ''}
     ${tile ? `{
       vec2 cell = vShipUv * ${glsl(tile)};
@@ -619,7 +620,7 @@ ${spec.interior ? '' : skinFunctions(false)}`)
   #include <aomap_fragment>`);
     }
   };
-  material.customProgramCacheKey = () => `halcyon-surface-28|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-29|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;
@@ -715,9 +716,9 @@ export function createSurfaceLibrary() {
       installEmissive(material, name);
     } else {
       const finish = FINISH[source.name] || DEFAULT_FINISH;
-      // A low-gloss erosion coat covers the movable foil skins.
+      // The erosion coat on the movable foils is a shade flatter than the hull's.
       const spec = onFoil ? {
-        ...finish, coat: 0.10, coatRough: 0.52, roughOverride: 0.73, noise: finish.noise * 0.52,
+        ...finish, coat: finish.coat * 0.72, coatRough: 0.27, roughOverride: 0.45, noise: finish.noise * 0.52,
       } : finish;
       /* gloss paint is a clear lacquer over pigment: the coat is what gives
          a white hull a hard star highlight instead of a chalky one */
@@ -736,13 +737,6 @@ export function createSurfaceLibrary() {
       }
       material.normalMap = source.normalMap;
       if (source.normalMap) material.normalScale.copy(source.normalScale);
-      if (name === 'spine-cooler') {
-        // The chase angle foreshortens the fins along V. Average
-        // the metal and gaps along that axis while retaining narrow rails.
-        for (const map of [material.map, material.normalMap]) {
-          if (map) map.anisotropy = 8;
-        }
-      }
       material.roughness = spec.roughOverride ?? source.roughness;
       material.metalness = spec.metalOverride ?? source.metalness;
       // Isobath's own materials (hyphenated names) are single skins: render both

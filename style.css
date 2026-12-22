@@ -143,8 +143,9 @@ kbd {
 #ship-hud-pulse::before, #ship-hud-speed::before { inset: -16px -30px; }
 #ship-hud-gun { right: 954px; top: 203px; }
 #ship-hud-boost { left: 954px; top: 203px; }
-#ship-hud-speed { right: 1052px; top: 620px; }
-#ship-hud-pulse { left: 1052px; top: 620px; }
+/* Each reads off the top of its own scale, clear of the ship's tail fins. */
+#ship-hud-speed { right: 1114px; top: 426px; }
+#ship-hud-pulse { left: 1114px; top: 426px; }
 #ship-hud-pulse.is-low, #ship-hud-pulse-label.is-low { color: var(--ship-red); text-shadow: 0 0 8px rgba(226, 72, 61, .55); }
 
 .ship-hud-panel {

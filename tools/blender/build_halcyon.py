@@ -38,9 +38,10 @@ out = (args.export or args.preview).resolve()
 out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 from halcyon import expedition_decks as hull
-from halcyon import isobath, reaction, ventral
+from halcyon import dorsal, isobath, reaction, ventral
 
 ventral.build()
+dorsal.build()
 jet_anchors = reaction.build()
 
 scene = bpy.context.scene

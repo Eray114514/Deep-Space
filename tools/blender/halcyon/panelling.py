@@ -1,12 +1,12 @@
 """Cut one outer skin into fitted panels.
 
-The layout is drawn in plan. Seams part the skin, creases only fold it and
-holes leave an opening. Every panel is a solid-edged piece of the same surface:
+The layout is drawn flat: in plan, or on any chart of the surface. Seams part
+the skin, creases only fold it and holes leave an opening. Every panel is a solid-edged piece of the same surface:
 the joints are real gaps with a rolled lip and a bed underneath, so neighbours
 sit flush and share their edges instead of being laid on top of each other.
 """
 from collections import defaultdict
-from math import ceil, hypot
+from math import ceil, cos, hypot, pi, sin
 
 import bpy
 import numpy as np
@@ -32,14 +32,21 @@ def inside(polygon, x, y):
     return hit
 
 
-def _distance(points, segments):
-    """Distance from each point to the nearest segment."""
-    a, b = segments[:, :2], segments[:, 2:]
-    d = b-a
-    out = np.empty(len(points))
-    for i, p in enumerate(points):
-        t = np.clip(((p-a)*d).sum(1)/np.maximum((d*d).sum(1), 1e-12), 0, 1)
-        out[i] = np.sqrt((((a+d*t[:, None])-p)**2).sum(1).min())
+def _distance(points, segments, reach):
+    """Distance from each point to the nearest segment, no more than `reach`."""
+    out = np.full(len(points), reach)
+    order = np.argsort(points[:, 1])
+    low = np.minimum(segments[:, 1], segments[:, 3])-reach
+    high = np.maximum(segments[:, 1], segments[:, 3])+reach
+    for i in range(0, len(order), 64):
+        row = order[i:i+64]
+        p = points[row]
+        s = segments[(low < p[-1, 1]) & (high > p[0, 1])]
+        if len(s):
+            a, d = s[:, :2], s[:, 2:]-s[:, :2]
+            r = p[:, None]-a
+            t = np.clip((r*d).sum(2)/np.maximum((d*d).sum(1), 1e-12), 0, 1)
+            out[row] = np.minimum(reach, np.sqrt(((r-d*t[..., None])**2).sum(2).min(1)))
     return out
 
 
@@ -48,8 +55,45 @@ def _turn(a, b, c):
     return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
 
 
+class Shelter:
+    """How much of the view off each spot the hull itself takes up. Worked out
+    from the mould line, so it is as smooth as the skin. `rows` holds heights
+    from the centreline out, then aft; the port half mirrors starboard."""
+
+    def __init__(self, rows, y0, step, reach=2.2, turns=24):
+        z = np.array(rows)
+        z = np.concatenate([z[:0:-1], z])
+        pad = int(reach/step)+1
+        big = np.pad(z, pad, constant_values=-6.0)
+        total = np.zeros_like(z)
+        for i in range(turns):
+            dx, dy = cos(2*pi*i/turns), sin(2*pi*i/turns)
+            rise, first = np.zeros_like(z), None
+            for r in np.arange(step*1.5, reach, step):
+                a, b = pad+int(round(dx*r/step)), pad+int(round(dy*r/step))
+                slope = (big[a:a+z.shape[0], b:b+z.shape[1]]-z)/r
+                if first is None:
+                    first = np.clip(slope, -1, 1)            # its own tangent plane
+                rel = np.clip(slope-first, 0, None)
+                rise = np.maximum(rise, rel*rel/(1+rel*rel)*(1-(r/reach)**2))
+            total += rise/turns
+        for _ in range(2):
+            p = np.pad(total, 1, mode='edge')
+            total = (p[:-2,1:-1]+p[2:,1:-1]+p[1:-1,:-2]+p[1:-1,2:]+2*p[1:-1,1:-1])/6
+        self.field, self.x0, self.y0, self.step = total, -(len(rows)-1)*step, y0, step
+
+    def __call__(self, x, y):
+        f = self.field
+        u, v = (x-self.x0)/self.step, (y-self.y0)/self.step
+        i, j = min(max(int(u),0),f.shape[0]-2), min(max(int(v),0),f.shape[1]-2)
+        u, v = u-i, v-j
+        return float((f[i,j]*(1-u)+f[i+1,j]*u)*(1-v)+(f[i,j+1]*(1-u)+f[i+1,j+1]*u)*v)*1.5
+
+
 class Skin:
-    """`surface(x, y)` is the outer mould line, seen from below.
+    """`surface(x, y)` is the height of the outer mould line, seen from below.
+    With `chart` it returns the point itself, and the skin faces d/dx cross
+    d/dy (`flip` turns it over).
 
     outline, holes: closed polygons.  seams, creases: polylines.
     finish(x, y, area) -> (material, tone, lift): one call per panel, with a
@@ -57,8 +101,10 @@ class Skin:
     """
 
     def __init__(self, surface, outline, seams, creases, holes, finish,
-                 gap=.009, lip=.012, depth=.052, well=.20, spacing=.42, bed=.075, shade=None):
+                 gap=.009, lip=.012, depth=.052, well=.20, spacing=.42, bed=.075, shade=None,
+                 chart=False, flip=False):
         self.surface = surface
+        self.chart, self.facing = chart, -1 if flip else 1
         self.shade = shade or (lambda x, y: 0.0)
         self.gap, self.lip, self.depth, self.well, self.bed = gap, lip, depth, well, bed
         self.finish = finish
@@ -85,7 +131,7 @@ class Skin:
             add(path, 'seam', closed)
         for path in creases:
             add(path, 'crease', False)
-        self._join(verts, edges, kinds, ends)
+        self._join(verts, edges, kinds, ends, [tuple(p[:2]) for p in outline])
         lines = np.array([(*verts[a], *verts[b]) for a, b in edges])
         xs, ys = [v.x for v in verts], [v.y for v in verts]
         grid = []
@@ -100,9 +146,9 @@ class Skin:
             row += 1
         grid = np.array(grid)
         bent = self._bent(outline, spacing*.36)
-        keep = _distance(grid, lines) > spacing*.36
+        keep = _distance(grid, lines, spacing*.5) > spacing*.36
         if len(bent):
-            bent = bent[_distance(bent, lines) > spacing*.17]
+            bent = bent[_distance(bent, lines, spacing*.5) > spacing*.17]
             keep &= np.array([((bent-p)**2).sum(1).min() > (spacing*.3)**2 for p in grid])
             verts.extend(Vector(p) for p in bent)
         verts.extend(Vector(p) for p in grid[keep])
@@ -121,9 +167,10 @@ class Skin:
         a, b, c = (self.co[i] for i in t)
         return (b-a).cross(c-a)*.5
 
-    def _join(self, verts, edges, kinds, ends, reach=.09):
+    def _join(self, verts, edges, kinds, ends, ring, reach=.09):
         """A joint that stops a hair short of the one it runs into leaves the
-        two panels hanging together: move its end onto that line."""
+        two panels hanging together: move its end onto that line. It may also
+        run out over the rim."""
         cuts = [e for e, kind in zip(edges, kinds) if kind != 'crease']
         for v, first, last in ends:
             p, best, spot = verts[v], reach, None
@@ -134,6 +181,8 @@ class Skin:
                 q = a+d*max(0, min(1, (p-a).dot(d)/max(d.dot(d), 1e-12)))
                 if (q-p).length < best:
                     best, spot = (q-p).length, q
+            if spot is None and not inside(ring, *p):
+                continue
             if spot is None:
                 print('  open joint end at %.2f %.2f' % (p.x, p.y))
             else:
@@ -146,14 +195,15 @@ class Skin:
         x0, y0 = min(p[0] for p in ring), min(p[1] for p in ring)
         nx = ceil((max(p[0] for p in ring)-x0)/step)
         ny = ceil((max(p[1] for p in ring)-y0)/step)
-        z = np.full((nx+1, ny+1), np.nan)
+        z = np.full((nx+1, ny+1, 3 if self.chart else 1), np.nan)
         for i in range(nx+1):
             for j in range(ny+1):
                 if inside(ring, x0+i*step, y0+j*step):
                     z[i, j] = self.surface(x0+i*step, y0+j*step)
-        turn = np.zeros_like(z)
-        turn[1:-1] = np.abs(z[2:]+z[:-2]-2*z[1:-1])/step
-        turn[:, 1:-1] = np.fmax(turn[:, 1:-1], np.abs(z[:, 2:]+z[:, :-2]-2*z[:, 1:-1])/step)
+        turn = np.zeros(z.shape[:2])
+        bend = lambda a, b, c: np.linalg.norm(a+b-2*c, axis=-1)/step
+        turn[1:-1] = bend(z[2:], z[:-2], z[1:-1])
+        turn[:, 1:-1] = np.fmax(turn[:, 1:-1], bend(z[:, 2:], z[:, :-2], z[:, 1:-1]))
         i, j = np.nonzero(np.nan_to_num(turn) > .05)
         return np.stack([x0+i*step, y0+j*step], 1)
 
@@ -193,9 +243,21 @@ class Skin:
             if area > 2e-3 and inside(self.ring, *seed) and not any(inside(w, *seed) for w in self.wells):
                 self.faces.append((tris, seed, area))
 
+    def _point(self, x, y):
+        return self.surface(x, y) if self.chart else Vector((x, y, self.surface(x, y)))
+
+    def _along(self, x, y, d):
+        """The surface direction a step `d` in the layout moves in."""
+        if not self.chart:
+            return Vector((d.x, d.y, 0))
+        e = .012
+        return (self.surface(x+d.x*e, y+d.y*e)-self.surface(x-d.x*e, y-d.y*e)).normalized()
+
     def _normal(self, x, y):
         e = .012
         s = self.surface
+        if self.chart:
+            return (s(x+e, y)-s(x-e, y)).cross(s(x, y+e)-s(x, y-e)).normalized()*self.facing
         return Vector((s(x+e, y)-s(x-e, y), s(x, y+e)-s(x, y-e), -2*e)).normalized()
 
     def _offset(self, v, before, after, fold):
@@ -241,7 +303,7 @@ class Skin:
                         leave[cp] = arrive[cq] = (d, slack[kind])
                         cuts.append((cp, cq, kind))
             material, tone, lift = self.finish(seed.x, seed.y, area)
-            verts, normals, dark, index = [], [], [], {}
+            verts, flat, normals, dark, index = [], [], [], [], {}
 
             def place(key, xy, sink, out=None, roll=0, closed=0):
                 """Normals and occlusion follow from the shape: averaging them
@@ -249,10 +311,11 @@ class Skin:
                 if key not in index:
                     n = self._normal(xy.x, xy.y)
                     index[key] = len(verts)
-                    verts.append(Vector((xy.x, xy.y, self.surface(xy.x, xy.y))) + n*(lift-sink))
+                    verts.append(self._point(xy.x, xy.y) + n*(lift-sink))
+                    flat.append(Vector((xy.x, xy.y, 0)) if self.chart else verts[-1])
                     if out:        # a joint on a fold: each panel keeps its own side's slope
                         n = self._normal(xy.x-out.x*.06, xy.y-out.y*.06)
-                    normals.append((n*(1-roll)+out*roll).normalized() if out else n)
+                    normals.append((n*(1-roll)+self._along(xy.x, xy.y, out)*roll).normalized() if out else n)
                     dark.append(1-(1-closed)*(1-self.shade(xy.x, xy.y)))
                 return index[key]
 
@@ -278,10 +341,10 @@ class Skin:
             for a, b, _ in cuts:
                 p, q = self.co[spots[a]], self.co[spots[b]]
                 d = Vector((q.x-p.x, q.y-p.y, 0)).normalized()
-                if rings[a] is rings[b] or all((verts[j]-verts[i]).dot(d) > .001
+                if rings[a] is rings[b] or all((flat[j]-flat[i]).dot(d) > .001
                                                for i, j in zip(rings[a], rings[b])):
                     continue
-                pull = [(verts[rings[c][2]].xy-self.co[spots[c]].xy).length for c in (a, b)]
+                pull = [(flat[rings[c][2]].xy-self.co[spots[c]].xy).length for c in (a, b)]
                 keep, drop = (rings[a], rings[b]) if pull[0] > pull[1] else (rings[b], rings[a])
                 rings = {c: keep if r is drop else r for c, r in rings.items()}
             polys = []
@@ -289,11 +352,13 @@ class Skin:
                 tri = tuple(rings[c][0] for c in reversed(self.corner[i]))
                 # The bevel is drawn in from the cut. Along a nearly straight
                 # side that turns a sliver inside out: its neighbour covers it.
-                if _turn(*(verts[v] for v in tri)) < -1e-6:
+                if _turn(*(flat[v] for v in tri)) < -1e-6:
                     polys.append(tri)
             for a, b, _ in cuts:
                 for k in range(3 if rings[a] is not rings[b] else 0):
                     polys.append((rings[a][k], rings[b][k], rings[b][k+1], rings[a][k+1]))
+            if self.chart and self.facing > 0:
+                polys = [p[::-1] for p in polys]
             ob = mesh('Fitted panel', verts, polys, material)
             self._paint(ob, tone, normals, dark)
             self.panels.append((seed, area, [(self.co[spots[a]], self.co[spots[b]], kind)
@@ -360,13 +425,15 @@ class Skin:
         verts, faces = [], []
         half = self.bed
         def tuck(p, root):
-            """The surface turns away past the rim: strips end inside it."""
-            if inside(self.ring, *p):
+            """The surface ends at the rim and at each opening: so do the strips."""
+            def on(q):
+                return inside(self.ring, *q) and not any(inside(o, *q) for o in self.wells)
+            if on(p):
                 return p
             lo, hi = 0.0, 1.0
             for _ in range(9):
                 t = (lo+hi)/2
-                if inside(self.ring, *root.lerp(p, t)):
+                if on(root.lerp(p, t)):
                     lo = t
                 else:
                     hi = t
@@ -388,6 +455,8 @@ class Skin:
                 faces += [(first+k, first+(k+1) % 4, first+4) for k in range(4)]
             for p in spots:
                 n = self._normal(p.x, p.y)
-                verts.append(Vector((p.x, p.y, self.surface(p.x, p.y))) - n*(self.depth-.006))
+                verts.append(self._point(p.x, p.y) - n*(self.depth-.006))
+        if self.chart and self.facing > 0:
+            faces = [f[::-1] for f in faces]
         if faces:
             mesh('Joint bed', verts, faces, material)
