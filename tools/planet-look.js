@@ -1,0 +1,314 @@
+// Fixed views of a whole planet, from other worlds to the ground, for judging
+// how it looks. Every view sets its own state, so any subset repeats exactly.
+//   node tools/planet-look.js --set far,moon,bodies,sky,cloud,air,land,ground,dusk
+//     [--only name,name] [--out dir] [--sun 38] [--body 0] [--star system-id]
+//     [--quality ultra] [--width 1600] [--height 900] [--query a=b&c=d] [--gpu]
+//     [--wait 14] [--live dir] [--idle 600]
+//   --wait is the longest, in seconds, that a view may take to settle.
+//   --gpu also prints the GPU time of the heaviest passes in each view.
+//   --live keeps the game open afterwards and answers 1.json, 2.json ... as they
+//     turn up in that directory, until a file named quit or --idle seconds without one:
+//     { "views": ["land-alps-3km", ["name", "js"]], "out": "dir", "reload": true,
+//       "eval": "js", "sun": 20, "edits": [["shader text", "in its place"]] }
+//     `reload` takes the surface shaders from disk again without a new start;
+//     `profile` prints where the main thread spent its time during the job.
+//     `routes`: { "name": { "body": 0, "keys": [{ "at": 0, "dir": [..], "alt": 9e6, "pitch": -1.4 }, ...], "frames": 900 } }
+//     flies them frame by frame and reports where the picture jumps (look-route.js).
+// Prints the console and shader errors it met and exits 1 when there were any.
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { startServer } from './server.js';
+import { launchWebGPUHardwareBrowser } from './browser.js';
+import { flyRoute, installRoute } from './look-route.js';
+
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf('--' + name);
+  return i < 0 ? fallback : process.argv[i + 1]?.startsWith('--') || process.argv[i + 1] === undefined ? true : process.argv[i + 1];
+};
+const sets = String(arg('set', 'far')).split(',');
+const only = arg('only', '') ? String(arg('only')).split(',') : null;
+const out = String(arg('out', 'test-results/planet-look/shots'));
+let sun = Number(arg('sun', 38));
+const body = Number(arg('body', 0)), gpu = !!arg('gpu', false);
+const wait = Number(arg('wait', 14)) * 1000;
+const width = Number(arg('width', 1600)), height = Number(arg('height', 900));
+await mkdir(out, { recursive: true });
+
+const { server, port } = await startServer(0);
+const browser = await launchWebGPUHardwareBrowser();
+const page = await browser.newPage({ viewport: { width, height } });
+const errors = [];
+const note = (text) => { if (errors.length < 12 && !errors.includes(text)) { errors.push(text); console.error('ERROR', text); } };
+page.on('pageerror', (error) => note(String(error).split('\n')[0].slice(0, 300)));
+page.on('console', (m) => {
+  if (/validation error|invalid shader|parsing WGSL|compilation failure|error while parsing/i.test(m.text())) note(m.text().slice(0, 600));
+});
+const query = `nohero=1&renderer=webgpu&time=0&freeze=1&quality=${arg('quality', 'ultra')}&fsr=native${arg('query', '') ? '&' + arg('query') : ''}`;
+await page.goto(`http://127.0.0.1:${port}/?${query}`);
+await page.waitForFunction(() => window.NMS?.booted && NMS.startupGates().systemBuilt && NMS.frame() > 10, null, { timeout: 300000 });
+await page.addStyleTag({ content: 'body > *:not(#app){visibility:hidden!important}' });
+await page.waitForTimeout(1500);
+
+if (arg('star', '')) {
+  await page.evaluate((id) => NMS.warpToStar(id), String(arg('star')));
+  await page.waitForFunction((id) => NMS.system().id === id && NMS.stats().state === 'space' && NMS.idle(), String(arg('star')), { timeout: 90000 })
+    .catch(() => console.log('warp wait ran out', String(arg('star'))));
+}
+
+const bodies = await page.evaluate(() => {
+  NMS.setAdaptiveQualityLocked(true); NMS.setTimeFrozen(true); NMS.shipVisible(false);
+  const V = NMS._THREE.Vector3;
+  const planets = () => NMS._internals.universe.system.planets;
+  const L = window.LOOK = { V, planets };
+  L.top = (p, d) => p.isGasGiant ? 0 : Math.max(p.height(d, p.fullMaxFreq), p.hasLiquid ? p.seaLevel : -1e9);
+  L.local = (p, world) => (p.worldOffsetToLocal ? p.worldOffsetToLocal(world, new V())
+    : world.clone().applyQuaternion(p.frameOrientation.clone().invert())).normalize();
+  const eye = (pos, look) => { NMS.setPosition(pos.x, pos.y, pos.z, look.x, look.y, look.z); NMS.shipVisible(false); };
+  // from `radii` away, the sun `phase` degrees off the line of sight (0 = full)
+  L.orbit = (i, radii, phase = 35, lift = .18) => {
+    const p = planets()[i], s = p.sunDirWorld.clone().normalize();
+    const side = new V(0, 1, 0).cross(s).normalize(), a = phase * Math.PI / 180;
+    const d = s.multiplyScalar(Math.cos(a)).addScaledVector(side, Math.sin(a)); d.y += lift; d.normalize();
+    eye(p.posUniv.clone().addScaledVector(d, p.R * radii), p.posUniv);
+  };
+  // from `metres` above body i, with body j `elevation` degrees up the sky
+  L.from = (i, j, metres, elevation = 25) => {
+    const p = planets()[i], q = planets()[j], to = q.posUniv.clone().sub(p.posUniv).normalize();
+    const side = new V(0, 1, 0).cross(to).normalize(), a = (90 - elevation) * Math.PI / 180;
+    const up = to.clone().multiplyScalar(Math.cos(a)).addScaledVector(side, Math.sin(a)).normalize();
+    eye(p.posUniv.clone().addScaledVector(up, p.R + L.top(p, L.local(p, up)) + metres), q.posUniv);
+  };
+  // over a body-local direction: metres above the ground, heading, pitch in
+  // radians, solar altitude in degrees; `sunAt` turns the view that many
+  // degrees away from the sun instead of using `forward`
+  // `open` moves to a level spot nearby without trees; `seek` turns to the
+  // boldest skyline
+  L.over = (i, { dir, forward = null, metres, pitch = 0, sun = null, sunAt = null, above = 'ground', open = false, seek = false }) => {
+    const p = planets()[i], d = new V(...dir).normalize(), east = new V(-d.z, 0, d.x).normalize(), north = new V().crossVectors(d, east);
+    const off = (a, m) => d.clone().addScaledVector(east, Math.cos(a) * m / p.R).addScaledVector(north, Math.sin(a) * m / p.R).normalize(), h = (q) => p.height(q, p.fullMaxFreq);
+    if (open) {
+      let best = null;
+      for (let k = 0; k < 400; k++) {
+        const q = off(k * 2.399963, 90 * Math.sqrt(k)), y = h(q); if (p.hasLiquid && y < p.seaLevel + 4) continue;
+        const e = new V(-q.z, 0, q.x).normalize(), n = new V().crossVectors(q, e), at = (x, z) => h(q.clone().addScaledVector(e, x / p.R).addScaledVector(n, z / p.R).normalize());
+        const tilt = Math.hypot(at(8, 0) - at(-8, 0), at(0, 8) - at(0, -8)) / 16, wood = p.woodlandCover?.(q, p.landT(y), p.landMoisture(q), p.fullMaxFreq) ?? 0, score = wood * 3 + tilt * 2 + k * .001;
+        if (!best || score < best.score) best = { score, q };
+      }
+      if (best) { d.copy(best.q); east.set(-d.z, 0, d.x).normalize(); north.crossVectors(d, east); }
+    }
+    const base = above === 'sea' ? 0 : L.top(p, d);
+    if (seek) {
+      let best = -9;
+      for (let k = 0; k < 36; k++) {
+        const a = k * Math.PI / 18; let rise = -9;
+        for (const m of [900, 1800, 3500, 6000, 9000, 14000]) rise = Math.max(rise, (h(off(a, m)) - base - metres) / m);
+        if (rise > best) { best = rise; forward = off(a, 5000).sub(d).normalize().toArray(); }
+      }
+    }
+    const go = (f) => NMS.teleport(i, (base + metres) / p.R, { dir: d.toArray(), horizon: true, pitch, ...(f ? { forward: f } : {}) });
+    go(forward);
+    if (sun != null) NMS.setLocalSunAltitude(i, sun);
+    if (sunAt != null) {
+      const s = p.sunDirLocal.clone().addScaledVector(d, -p.sunDirLocal.dot(d)).normalize().applyAxisAngle(d, sunAt * Math.PI / 180);
+      forward = s.toArray();
+    }
+    go(forward);
+    NMS.setTimeFrozen(true); NMS.shipVisible(false);
+  };
+  // on foot at a body-local direction; `pitch` in radians, `sun` and `sunAt` as above
+  L.walk = (i, { dir, forward = null, pitch = 0, sun = null, sunAt = null, seek = false }) => {
+    const p = planets()[i], d = new V(...dir).normalize(), east = new V(-d.z, 0, d.x).normalize(), north = new V().crossVectors(d, east);
+    if (seek) {
+      const off = (a, m) => d.clone().addScaledVector(east, Math.cos(a) * m / p.R).addScaledVector(north, Math.sin(a) * m / p.R).normalize(), at = p.height(d, p.fullMaxFreq); let best = -9;
+      for (let k = 0; k < 36; k++) {
+        const a = k * Math.PI / 18; let rise = -9;
+        for (const m of [900, 1800, 3500, 6000, 9000, 14000]) rise = Math.max(rise, (p.height(off(a, m), p.fullMaxFreq) - at) / m);
+        if (rise > best) { best = rise; forward = off(a, 5000).sub(d).normalize().toArray(); }
+      }
+    }
+    if (!NMS.landAt(i, d.toArray(), forward)) throw new Error('nowhere to stand');
+    if (sun != null) NMS.setSunAltitude(i, sun);
+    if (sunAt != null) forward = p.sunDirLocal.clone().addScaledVector(d, -p.sunDirLocal.dot(d)).normalize().applyAxisAngle(d, sunAt * Math.PI / 180).toArray();
+    NMS.landAt(i, d.toArray(), forward);
+    NMS._internals.walkCtl.pitch = pitch; NMS._internals.walkCtl.updateQuat?.();
+    NMS.setTimeFrozen(true); NMS.shipVisible(false);
+  };
+  // a sunlit place on body i whose cloud cover, over water or not, fits best
+  L.cloudSite = (i, cover, { water = null, spread = 2, storm = null } = {}) => {
+    const p = planets()[i], field = p.weather || p.weatherField, hours = NMS.time().hours ?? NMS.time();
+    if (!field?.sample) return null;
+    let best = null;
+    for (let k = 0; k < 2600; k++) {
+      const y = 1 - 2 * (k + .5) / 2600, r = Math.sqrt(1 - y * y), a = k * 2.399963, d = new V(Math.cos(a) * r, y, Math.sin(a) * r);
+      if (d.dot(p.sunDirLocal) < .55 || Math.abs(y) > .8) continue;
+      const wet = p.hasLiquid && p.height(d, 8) < p.seaLevel;
+      if (water != null && wet !== water) continue;
+      const e = new V(-d.z, 0, d.x).normalize(), n = new V().crossVectors(d, e), at = [];
+      for (let j = 0; j < 6; j++) {
+        const q = d.clone().addScaledVector(e, Math.cos(j) * spread * 9000 / p.R).addScaledVector(n, Math.sin(j * 1.7) * spread * 9000 / p.R).normalize();
+        at.push(field.sample(q, hours));
+      }
+      const mean = at.reduce((s, w) => s + w.coverage, 0) / 6, off = Math.max(...at.map((w) => Math.abs(w.coverage - mean)));
+      const conv = at.reduce((s, w) => s + w.convective, 0) / 6;
+      const score = -Math.abs(mean - cover) - off * .4 + (storm == null ? 0 : storm ? conv : -conv) * .5;
+      if (!best || score > best.score) best = { score, dir: d.toArray(), cover: mean, convective: conv, base: at[0].cloudBaseMeters };
+    }
+    return best;
+  };
+  return planets().map((p, i) => ({ i, id: p.bodyId, type: p.type, moon: !!p.isMoon, giant: !!p.isGasGiant,
+    R: Math.round(p.R), away: +(p.posUniv.distanceTo(planets()[0].posUniv) / planets()[0].R).toFixed(1) }));
+});
+console.log('bodies', bodies.map((b) => `${b.i}:${b.id}:${b.type}${b.moon ? ':moon' : ''}`).join(' '));
+const moon = (bodies.find((b) => b.moon && b.id.startsWith(bodies[body]?.id)) || bodies.find((b) => b.moon))?.i;
+
+// Places on the home planet
+const SITES = {
+  meadow: { dir: [0.12398, -0.681896, -0.720865], seek: true },
+  forest: { dir: [0.642321, 0.336336, 0.688696], seek: true },
+  river: { dir: [0.123912, 0.646946, 0.752401], forward: [-0.4285, 0.7188, -0.5475] },
+  bend: { dir: [0.772027, -0.12915, 0.62233], forward: [0.632, 0.0519, -0.7732] },
+  cliff: { dir: [0.112009, 0.664845, 0.738536], seek: true },
+  coast: { dir: [-0.222016, 0.367213, 0.903252], seek: true },
+  beach: { dir: [-0.221916, 0.367178, 0.90329], seek: true },
+  heath: { dir: [-0.163464, -0.440999, 0.882496], seek: true },
+  desert: { dir: [0.294541, 0.504677, -0.811509], seek: true, forward: [0, 0, -1] },
+  alps: { dir: [0.84572, 0.41277, 0.33821], forward: [0, 0, -1] },
+  fjord: { dir: [0.60599, 0.49706, 0.62105], forward: [0, 0, -1] },
+  hills: { dir: [0.91438, -0.1014, -0.39196], forward: [0, 0, -1] },
+  plain: { dir: [0.19523, -0.53483, -0.82209], forward: [0, 0, -1] },
+  shore: { dir: [0.95011, 0.08182, 0.30099], forward: [0, 0, -1] },
+};
+const over = (site, metres, pitch, more = {}) => `LOOK.over(${body}, ${JSON.stringify({ ...(typeof site === 'string' ? SITES[site] : site), metres, pitch, sun, ...more })})`;
+const walk = (site, pitch, more = {}) => `LOOK.walk(${body}, ${JSON.stringify({ ...SITES[site], pitch, sun, ...more })})`;
+const VIEWS = {
+  far: () => [2.2, 4, 8, 14, 30, 90].map((k) => [`far-${k}R`, `LOOK.orbit(${body},${k})`])
+    .concat([['far-half-4R', `LOOK.orbit(${body},4,88)`], ['far-crescent-4R', `LOOK.orbit(${body},4,128)`], ['far-limb-1.25R', `LOOK.orbit(${body},1.25,60)`]]),
+  moon: () => [['moon-ground-home', `LOOK.from(${moon},${body},2,22)`], ['moon-2km-home', `LOOK.from(${moon},${body},2000,22)`],
+    ['moon-9km-home', `LOOK.from(${moon},${body},9000,20)`], ['moon-60km-home', `LOOK.from(${moon},${body},60000,18)`],
+    ['moon-1R-home', `LOOK.from(${moon},${body},LOOK.planets()[${moon}].R,10)`], ['moon-6R', `LOOK.orbit(${moon},6,50)`],
+    ['moon-3R', `LOOK.orbit(${moon},3,50)`], ['moon-crescent-4R', `LOOK.orbit(${moon},4,128)`]],
+  sky: () => [['sky-day-neighbour', `LOOK.from(${body},${moon},2,30)`], ['sky-2km-neighbour', `LOOK.from(${body},${moon},2000,20)`],
+    ['sky-orbit-neighbour', `LOOK.from(${body},${moon},600000,20)`]],
+  bodies: () => bodies.map((b) => [`body-${b.i}-${b.type}${b.moon ? '-moon' : ''}`, `LOOK.orbit(${b.i},2.6,48)`]),
+  air: () => [['air-meadow-30km', over('meadow', 30000, -.5)], ['air-meadow-18km', over('meadow', 18000, -.32)],
+    ['air-meadow-8km', over('meadow', 8000, -.16)], ['air-meadow-3km', over('meadow', 3000, -.1)],
+    ['air-river-500m', over('river', 500, -.12)], ['air-river-60m', over('river', 60, -.1)], ['air-bend-60m', over('bend', 60, -.18)], ['air-coast-500m', over('coast', 500, -.1)], ['air-beach-500m', over('beach', 500, -.16)], ['air-forest-3km', over('forest', 3000, -.22)], ['air-forest-400m', over('forest', 400, -.16)]],
+  land: () => ['alps', 'fjord', 'hills', 'plain', 'shore', 'desert'].flatMap((s) => [[60000, -.75], [12000, -.3], [3000, -.14], [400, -.06], [1.8, .04]]
+    .map(([m, pitch]) => [`land-${s}-${m >= 1000 ? m / 1000 + 'km' : m + 'm'}`, m < 10 ? walk(s, pitch, { seek: true }) : over(s, m, pitch, { seek: true })])),
+  ground: () => [['ground-meadow', walk('meadow', .02)], ['ground-meadow-down', walk('meadow', -.85)], ['ground-forest', walk('forest', .03)],
+    ['ground-forest-up', walk('forest', .5)], ['ground-river', walk('river', -.04)], ['ground-bend', walk('bend', -.04)], ['ground-cliff', walk('cliff', .1)], ['ground-coast', walk('coast', 0)], ['ground-beach', walk('beach', 0)], ['ground-heath', walk('heath', .02)], ['ground-desert', walk('desert', .0)]],
+  dusk: () => [[38, 0], [12, 0], [4, 0], [0, 0], [-4, 0], [-10, 0], [2, 180], [-3, 180]].map(([s, away]) =>
+    [`dusk-${s}${away ? '-antisolar' : ''}`, over('meadow', 60, .12, { sun: s, sunAt: away })]),
+  light: () => [['light-forest-noon', walk('forest', .03, { sun: 60 })], ['light-forest-low', walk('forest', .03, { sun: 9 })],
+    ['light-forest-backlit', walk('forest', .06, { sun: 16, sunAt: 12 })], ['light-forest-night', walk('forest', .05, { sun: -20 })],
+    ['light-meadow-low', walk('meadow', 0, { sun: 9, sunAt: 60 })], ['light-meadow-night', walk('meadow', .05, { sun: -20 })]],
+};
+// Cloud views hang over places the weather of the moment picks out
+VIEWS.cloud = async () => {
+  const sites = await page.evaluate((i) => ({ sea: LOOK.cloudSite(i, .92), deck: LOOK.cloudSite(i, .8, { storm: false }),
+    fair: LOOK.cloudSite(i, .38, { storm: true }), towers: LOOK.cloudSite(i, .62, { storm: true }) }), body);
+  console.log('cloud sites', JSON.stringify(sites, (k, v) => typeof v === 'number' ? +v.toFixed(3) : v));
+  if (!sites.sea) return [];
+  const at = (key, metres, pitch, more = {}) => over({ dir: sites[key].dir }, metres, pitch, { sun: null, above: 'sea', ...more });
+  return [['cloud-400km', at('towers', 400000, -.5)], ['cloud-120km', at('towers', 120000, -.4)], ['cloud-40km', at('towers', 40000, -.3)],
+    ['cloud-16km', at('towers', 16000, -.2)], ['cloud-sea-9km', at('sea', 9000, -.1)], ['cloud-sea-6km', at('sea', 6000, -.04)],
+    ['cloud-inside', at('sea', 2600, .02)], ['cloud-fair-below', at('fair', 500, .3)], ['cloud-towers-below', at('towers', 700, .22)],
+    ['cloud-towers-level', at('towers', 4200, .02)], ['cloud-sea-low-sun', at('sea', 7500, -.06, { sun: 6, sunAt: 25 })]];
+};
+
+// Longest first: time spent in each function itself, then with all it calls.
+function report({ nodes, samples, timeDeltas }, lines) {
+  const by = new Map(nodes.map((n) => [n.id, n])), self = new Map(), total = new Map(), up = new Map();
+  for (const n of nodes) for (const c of n.children || []) up.set(c, n.id);
+  const name = (n) => `${n.callFrame.functionName || '(anonymous)'} ${n.callFrame.url.replace(/^.*?\/src\//, '').replace(/[?].*/, '')}:${n.callFrame.lineNumber + 1}`;
+  samples.forEach((id, i) => {
+    const dt = timeDeltas[i] / 1000, met = new Set(); self.set(name(by.get(id)), (self.get(name(by.get(id))) || 0) + dt);
+    for (let k = id; k != null; k = up.get(k)) { const f = name(by.get(k)); if (!met.has(f)) { met.add(f); total.set(f, (total.get(f) || 0) + dt); } }
+  });
+  const top = (map) => [...map].sort((a, b) => b[1] - a[1]).slice(0, lines).map(([f, t]) => `${t.toFixed(0).padStart(7)} ${f}`).join('\n');
+  console.log('self ms\n' + top(self) + '\nwith callees ms\n' + top(total));
+}
+const seen = {};
+async function shoot(name, js, out, wait) {
+    const t = Date.now();
+    await page.evaluate(js);
+    await page.evaluate(() => { NMS.setBuildBudget(45); });
+    await page.waitForTimeout(400);
+    await page.waitForFunction(() => NMS.idle(), null, { timeout: wait }).catch(() => {});
+    await page.evaluate(() => { NMS.setBuildBudget(0); });
+    await page.waitForTimeout(1600);
+    await page.screenshot({ path: `${out}/${name}.png`, timeout: 180000 });
+    seen[name] = await page.evaluate(() => { const s = NMS.stats(), m = NMS.renderLookState?.().meter; return { alt: Math.round(s.alt || 0), ...(m ? { scene: m.meteredScene, stops: m.sceneStops } : {}), ...(NMS.idle() ? {} : { waiting: { terrain: s.terrainPending, water: s.waterPending, shore: s.nearWater?.pending } }) }; });
+    if (gpu) seen[name].gpu = await page.evaluate(() => NMS.gpuPasses?.() ?? null);
+    console.log('ok', name, JSON.stringify(seen[name]), ((Date.now() - t) / 1000).toFixed(1) + 's');
+}
+for (const set of sets) {
+  if (!VIEWS[set]) { if (set === 'none') continue; console.error('no such set', set); process.exit(2); }
+  for (const [name, js] of await VIEWS[set]()) if (!only || only.some((part) => name.includes(part))) await shoot(name, js, out, wait);
+}
+if (arg('live', '')) {
+  const dir = String(arg('live')); await mkdir(dir, { recursive: true });
+  // modules whose shader text may be taken again: they import one another fresh
+  const fresh = /\/(materials\/[\w-]+|ground-pages-wgsl|standard-wgsl|landform-wgsl|palette|understorey-light|stand-tone|woodland-view|own-air-shader|surface-atmosphere-wgsl)\.js$/;
+  await page.route((u) => u.searchParams.has('live'), async (route) => {
+    const url = new URL(route.request().url()), n = url.searchParams.get('live'); url.search = '';
+    const res = await route.fetch({ url: url.href }), at = url.pathname;
+    const body = (await res.text()).replace(/(from\s*')(\.[^']+)(')/g, (m, a, path, b) => fresh.test(new URL(path, 'http://x' + at).pathname) ? a + path + '?live=' + n + b : m);
+    await route.fulfill({ response: res, body });
+  });
+  await page.evaluate(() => {
+    const texts = async (n) => {
+      const out = {};
+      for (const m of ['materials/terrain-wgsl', 'materials/ocean-wgsl', 'materials/rock-wgsl', 'materials/scatter-wgsl', 'materials/farflora-wgsl', 'materials/surface-atmosphere-wgsl', 'materials/cloud-field-wgsl', 'materials/atmosphere-shell-wgsl']) {
+        const mod = await import('/src/webgpu/world/' + m + '.js' + (n ? '?live=' + n : ''));
+        for (const [k, v] of Object.entries(mod)) if (typeof v === 'string' && v.length > 200) out[m + k] = v;
+      }
+      return out;
+    };
+    const drawn = () => { const all = new Set(); NMS._internals.scene.traverse((o) => { for (const m of [o.material, o.customDepthMaterial].flat()) if (m?.userData?.wgslWorld?.code) all.add(m.userData.wgslWorld); });
+      for (const p of LOOK.planets()) for (const m of [p.terrainMaterial, p.liquidMat]) if (m?.userData?.wgslWorld?.code) all.add(m.userData.wgslWorld); return [...all]; };
+    LOOK.reload = async (n) => {
+      const old = LOOK.texts ?? await texts(0), now = LOOK.texts = await texts(n); let count = 0;
+      const pairs = Object.keys(now).filter((k) => old[k] && old[k] !== now[k]).sort((a, b) => old[b].length - old[a].length);
+      for (const d of drawn()) {
+        let code = d.whole ?? d.code; const was = code;
+        for (const k of pairs) if (code.includes(old[k])) code = code.split(old[k]).join(now[k]);
+        d.whole = code; if (code !== was || d.code !== code) { d.code = code; d.version = (d.version || 0) + 1; count++; }
+      }
+      return { changed: pairs, materials: count };
+    };
+    LOOK.edit = (edits) => {
+      const missing = new Set(edits.map((e) => e[0]));
+      for (const d of drawn()) { d.whole ??= d.code; let code = d.whole; for (const [from, to] of edits) if (code.includes(from)) { missing.delete(from); code = code.split(from).join(to); } if (code !== d.code) { d.code = code; d.version = (d.version || 0) + 1; } }
+      return [...missing];
+    };
+  });
+  console.log('live');
+  for (let n = 1, idle = Date.now(); !existsSync(dir + '/quit') && Date.now() - idle < Number(arg('idle', 600)) * 1000;) {
+    if (!existsSync(`${dir}/${n}.json`)) { await page.waitForTimeout(300); continue; }
+    await page.waitForTimeout(150);
+    try {
+      const job = JSON.parse(readFileSync(`${dir}/${n}.json`, 'utf8')), to = job.out || out; await mkdir(to, { recursive: true });
+      if (job.sun != null) sun = job.sun;
+      if (job.reload) { console.log('reload', JSON.stringify(await page.evaluate((k) => LOOK.reload(k), Date.now()))); await page.waitForTimeout(1500); }
+      if (job.edits) { for (const e of await page.evaluate((e) => LOOK.edit(e), job.edits)) console.log('NOT FOUND', e.slice(0, 90)); await page.waitForTimeout(1500); }
+      const cdp = job.profile ? await page.context().newCDPSession(page) : null;
+      if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 1000 }); await cdp.send('Profiler.start'); }
+      if (job.eval) console.log('eval', JSON.stringify(await page.evaluate(job.eval)));
+      const all = {}; for (const set of Object.keys(VIEWS)) if (set !== 'cloud' || job.views?.some((v) => String(v).startsWith('cloud'))) for (const [k, js] of await VIEWS[set]()) all[k] = js;
+      for (const v of job.views || []) {
+        const [name, js] = Array.isArray(v) ? v : [v, all[v]];
+        if (js == null) { console.log('no view', name); continue; }
+        await shoot(name, js, to, job.wait ? job.wait * 1000 : wait);
+      }
+      if (job.routes) { await installRoute(page); for (const [name, route] of Object.entries(job.routes)) { await flyRoute(page, name, typeof route === 'string' ? await page.evaluate(route) : route, to); } }
+      if (cdp) { report((await cdp.send('Profiler.stop')).profile, Number(job.profile) || 30); await cdp.detach(); }
+    } catch (e) { console.log('FAILED', String(e.stack || e).slice(0, 700)); }
+    for (const e of errors.splice(0)) console.log('shader or page error', e);
+    console.log('=== done', n); n++; idle = Date.now();
+  }
+}
+await writeFile(`${out}/report.json`, JSON.stringify({ query, sun, body, seen, errors }, null, 1));
+await browser.close();
+server.close();
+process.exit(errors.length ? 1 : 0);

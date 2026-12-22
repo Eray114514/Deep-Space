@@ -86,7 +86,7 @@ POSES.short = `NMS.landAt(0, [0.7111639051763997, -0.16372881189175806, 0.683694
   NMS.setLocalSunAltitude(0, 48)`;
 // The old clip coordinate now has only horizon trees. Use the same wood
 // as gpu-vegetation-groundtest.js and verify that it still contains trees.
-POSES['home-forest'] = `NMS.landAt(0, [0.7340454700370445, -0.2613807969558525, 0.6267833173440545], [0, 0, -1]);
+POSES['home-forest'] = `NMS.landAt(0, [0.598365, 0.488171, 0.635333], [0, 0, -1]);
   NMS.setLocalSunAltitude(0, 55)`;
 if (argv['home-forest'] && !poses.includes('home-forest')) poses.push('home-forest');
 
