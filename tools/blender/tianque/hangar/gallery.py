@@ -81,48 +81,42 @@ def transfer(f,u,id):
         f.wafer(u+s*8.9,1.44,.391,2.73,4.28,.661,D)
         f.fill(u+s*8.9,1.44,.14,2.63,4.303,FIRE)
 
-def hydraulic(f,u,id):
-    # Feed manifold. Larger cylinders are valve housings for two lines.
-    from fittings import cable, horizontal, lathe, IRON, STEEL, EDGE
+def cells(f,u,id):
+    # Launch charge bank: sealed cassettes racked in a deep bay, with one or
+    # two slots drawn so that the frame behind them shows.
     panel(f,u,7.76,1.72,18.41,15.47,D,2.81,.42)
     for i in range(7):
-        a=u-7.66+i*2.51
-        sz=1.89 if i%3==0 else .94
-        c=M if i in (0,6) else A
-        path=[(a,.44,3.73)]
-        for j in range(10):
-            theta=j*pi/18
-            path.append((a,12.97+1.63*sin(theta),2.1+1.63*cos(theta)))
-        path.append((a,14.6,1.1))
-        cable(f,path,sz*.5,c,24)
-        g=horizontal(f,a,3.73)
-        r=sz*.5
-        for y in (1.49,6.59,11.7):
-            lathe(g,0,0,[(r-.01,y),(r+.143,y,IRON),(r+.183,y+.04,EDGE),
-                  (r+.183,y+.443,S),(r+.166,y+.48,STEEL),(r-.01,y+.486,D)],24)
-        f.link((a,3.14,3.73),(a,6.28,3.73),sz+.16,T,24)
-        if sz>1:
-            f.link((a,3.14,3.73),(a,3.63,3.73),sz+.196,O,24)
-            for y in (1.51,6.51,11.67):
-                f.link((a,y,3.73),(a,y+.109,3.73),sz+.61,A,24)
-                for t in range(6):
-                    u0=a+sin(t*.571-1.429)*1.12
-                    z0=3.73+cos(t*.571-1.429)*1.12
-                    f.link((u0,y-.02,z0),(u0,y+.61,z0),.115,T,5)
-        f.link((a,6.92,4.44),(a,11.18,4.44),.17,D,6)
-        if i in (0,1,2,4,5,6):
-            lathe(f,a,4.75,[(.24,3.81),(.24,5.16,A),(.403,5.22,IRON),
-                 (.415,5.258,EDGE),(.415,5.483,S),(.388,5.51,STEEL)],24)
-            f.fill(a,4.75,.41,.42,5.54,D,.121)
-            f.fill(a,4.79,.23,.047,5.55,Y)
+        a=u+(i-3)*2.72
+        f.wafer(a,8.9,.34,12.2,4.55,2.9,S,.09)
+        f.fill(a,8.9,.09,11.6,4.565,A)
+    for j in range(3):
+        y=4.95+j*3.86
+        f.wafer(u,y-1.83,16.9,.24,4.7,3,S,.06)
+        for i in range(6):
+            a=u+(i-2.5)*2.72
+            if (i*5+j*3+id)%11==0:
+                for k in (-1,1):
+                    f.link((a+k*.62,y-1.6,2.6),(a+k*.62,y+1.6,2.6),.2,A,10)
+                f.wafer(a,y,1.9,.5,2.9,.8,T,.1)
+                f.fill(a,y,1.3,.09,2.92,FIRE)
+                continue
+            t=1 if (i+j)%2 else -1
+            pts=[(-1.1,-1.62),(1.1,-1.62),(1.1,1.1),(.6,1.62),(-1.1,1.62)]
+            pts=[(a+t*p,y+q) for p,q in pts]
+            f.slab(pts if t>0 else pts[::-1],4.36,2.2,(A,T,I)[(i+j*2+id)%3],.09,S)
+            f.wafer(a-t*.12,y-.35,1.34,1.9,4.44,.2,S,.17)
+            for k in range(4):
+                f.wafer(a-t*.12,y-1+k*.34,1.04,.15,4.5,.1,D,.03)
+            f.wafer(a-t*.12,y+.4,.92,.19,4.62,.2,STEEL,.05)
+            f.fill(a+t*.88,y-.2,.08,2.3,4.375,TEAL if (i+2*j+id)%7 else FIRE)
+            f.fill(a-t*.3,y+1.22,.9,.1,4.375,B)
+    f.wafer(u,15.04,17.6,.7,5.1,3.4,S,.2)
+    lamp(f,u,14.72,5.2,11.2,.14,LED)
     for s in (-1,1):
         panel(f,u+s*4.76,.91,6.41,8.26,1.82,S,6.77,.31)
         f.fill(u+s*4.76,1.08,7.23,.313,6.429,T)
-        f.wafer(u+s*4.88,8.87,8.69,.75,5.72,4.31,S)
-        lamp(f,u+s*4.87,8.79,5.92,5.33,.16,LIGHT)
     f.wafer(u,2.81,17.77,.38,7.84,3.73,S)
     rails(f,u,3.01,7.71,17.51)
-    f.plaque(u,5.34,5.81,4.13,1.67,'H  /  '+str(id).zfill(2),I,S)
 
 def counter(f,u,id):
     panel(f,u,7.94,4.06,18.88,15.85,T,4.57,.93)
@@ -144,8 +138,12 @@ def counter(f,u,id):
                 f.fill(b,6.03,.62,.34,5.45,TEAL)
     panel(f,u,4.27,6.49,15.41,.63,A,2.32,.24)
     lamp(f,u,4.17,6.64,4.27,.14,LED)
-    panel(f,u,11.68,5.08,15.34,5.24,T,.87,.31)
-    f.print(u,11.84,5.11,'D '+str(id).zfill(2),10.18,3.55,I)
+    f.slab([(u-7.7,9.1),(u+1.4,9.1),(u+2.7,10.4),(u+2.7,14.3),(u-7.7,14.3)],5.08,.87,T,.16,S)
+    f.slab([(u+1.86,9.1),(u+7.7,9.1),(u+7.7,14.3),(u+3.06,14.3),(u+3.06,10.27)],4.9,.7,S,.16,D)
+    for j in range(7):
+        f.wafer(u+5.4,9.96+j*.58,3.7,.28,5,.14,D,.05)
+    f.print(u-5.7,13.1,5.1,'D'+str(id).zfill(2),2.7,1.1,I)
+    f.fill(u-2.2,9.86,8.4,.08,5.1,LIGHT)
     for i in (-1,1):
         f.wafer(u+i*7.99,6.71,.41,12.42,5.74,1.31,D)
         f.fill(u+i*7.99,6.76,.13,10.63,5.767,Y)
@@ -154,10 +152,26 @@ def elevator(f,u,id):
     # A double height cheek and nameboard over the personnel lock.
     panel(f,u,7.68,5.3,18.7,15.34,S,5.94,.76)
     panel(f,u,9.34,5.66,17.23,10.67,T,.88,.62)
-    f.wafer(u,8.84,15.49,8.35,6.01,.71,D,.42)
-    f.print(u,10.67,6.036,'FREIGHT',13.28,2.18,W)
-    f.print(u,7.64,6.036,'ELEVATOR',13.28,2.18,W)
-    f.tape(u,5.56,6.039,13.11,.76,21)
+    # Two glazed shafts. The cars wait at different landings.
+    f.wafer(u,8.9,16.2,8.6,5.9,.6,D,.42)
+    for s in (-1,1):
+        a=u+s*3.9
+        f.wafer(a,8.9,6.3,7.9,6.05,.5,S,.5)
+        f.wafer(a,8.9,5.3,7.3,6.1,.3,B,.3)
+        f.fill(a,8.9,5.1,7.1,6.115,(.012,.03,.038,1))
+        for k in (-1,1):
+            f.fill(a+k*1.9,8.9,.07,6.9,6.125,(.1,.16,.17,1))
+        y=6.9 if s>0 else 9.7
+        f.fill(a,y,3.3,2.3,6.13,(.2,.25,.25,1))
+        f.fill(a,y+.95,3.1,.1,6.145,LIGHT)
+        f.fill(a,y-.86,3.3,.4,6.142,S)
+        f.fill(a,y+1.3,3.5,.24,6.142,D)
+        for k in range(4):
+            f.wafer(a+(k-1.5)*1.72,8.9,.12,7.3,6.24,.2,A)
+        for k in range(5):
+            f.wafer(a,5.34+k*1.78,5.3,.12,6.2,.16,S)
+    f.wafer(u,8.9,.9,8.3,6.2,.5,T,.14)
+    f.fill(u,8.9,.12,7.6,6.215,ICE)
     for x in (-5.91,-2,2,5.91):
         lamp(f,u+x,13.63,6.22,2.37,.132,ICE)
     for i in (-1,1):
@@ -229,8 +243,8 @@ def director(f,u,control):
         f.link((x,29.52,10.24),(x,37.14,10.24),.43,M,8)
 
 def galleries():
-    bays={1:[elevator,transfer,hydraulic,counter,transfer,hydraulic,counter],
-          -1:[hydraulic,counter,transfer,hydraulic,elevator,counter,transfer]}
+    bays={1:[elevator,transfer,cells,counter,transfer,cells,counter],
+          -1:[cells,counter,transfer,cells,elevator,counter,transfer]}
     for s in (-1,1):
         f=Plane((s*66.93,0,0),(0,0,s))
         area(('05 • Port' if s==1 else '06 • Starboard')+' equipment')
@@ -258,10 +272,9 @@ def galleries():
             x=u-4
             lamp(f,u,37.44,17.81,11.78,.214,ICE)
             f.wafer(u,46.24,20.98,7.06,5.43,6.04,S,.74)
-            if i%2==0:
-                f.print(u,46.62,5.455,'A   /   '+str(i+1).zfill(2),14.7,3.85,I)
-            else:
-                filterbank(f,u,46.46,5.54,17.12,5.43,8)
+            for t in (-1,1):
+                f.slab([(u+t*5.1-4.6,43.5),(u+t*5.1+4.6,43.5),(u+t*5.1+4.6,49.3),(u+t*5.1-4.6,49.3)],5.9,.5,T,.2,D)
+                filterbank(f,u+t*5.1,46.4,6.04,7.2,3.9,8)
             # Utility trench at deck level. Sockets repeat at human scale.
             f.wafer(u,.239,19.48,.478,10.47,5.5,D,.16)
             for j in (-1,1):
