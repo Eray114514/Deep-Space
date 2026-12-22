@@ -16,54 +16,60 @@ import { localRock, exposures, buildPrototype, BlockStream, disposeRockMaterial 
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROCKS_LOCAL, ROCKS_PUBLISHED } from './rock-catalog.js';
 import { groveAt } from './vegetation/grove.js';
+import { terrainScans } from './terrain-scan-layers.js';
 import { topAt } from './rock-surface.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { buildRockCell } from './rock-placement.js';
+import { layered } from './rock-geology.js';
 import { rockSnapshot } from './rock-stream.js';
 import { discover } from './vegetation/surface-cells.js';
 import { excludedRoot, fieldFootprints } from './vegetation/plant-footprints.js';
 import { publishScanBatch } from './vegetation/scan-batch.js';
+import { setRockCountry, groundColour, bedrockColour } from './rock-cover.js';
+import { CliffField } from './cliff-field.js';
+import { packSoil } from './rock-lanes.js';
 
 // Which rocks a kind of world has. A world's rocks are of one country: grey
 // granite under moss and lichen where it is green, sandstone in a desert,
-// lava on a dead or burning world. `tint` is how far they take the colour of
-// the world's own rock; `kin` how far they are drawn toward one another's.
+// lava on a dead or burning world. All take the colour of the bedrock where they lie.
 const TEMPERATE = {
-  cliff: ['coastal_cliff'],
+  wall: ['granite_wall', 'sharp_wall', 'sandstone_wall', 'coastal_wall'],
   stone: ['lichened_forest_boulder', 'granite_rock', 'sharp_granite'], woodStone: ['lichened_forest_boulder', 'forest_cluster_rock'],
   shoreStone: ['beach_rock', 'granite_rock'], boulder: ['mossy_forest_boulder', 'tundra_boulder'],
   shore: ['nordic_beach_boulder'], ledge: ['beach_shelf'], outcrop: ['beach_crag'],
-  snow: ['snowy_rocks', 'rocky_snow_pile'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'], tint: 0, kin: 0.55,
+  snow: ['snowy_rocks', 'rocky_snow_pile'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'],
   // a wood's dead: trunks where they fell, stumps and snags where they stood, branches everywhere
   log: ['mossy_log', 'fallen_trunk', 'uprooted_tree'], stump: ['mossy_stump'], snag: ['birch_snag'], stick: ['dead_branch'],
 };
 const SANDSTONE = {
-  cliff: ['sandstone_cliff'],
+  wall: ['layered_wall', 'sandstone_wall', 'sharp_wall'],
   stone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b'],
   boulder: ['sandstone_boulder_c', 'sandstone_boulder_a', 'sandstone_boulder_b'],
   ledge: ['desert_ledge', 'quarry_shelf'], outcrop: ['sandstone_butte', 'quarry_wall'],
-  pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'], tint: 0.6, kin: 0,
+  pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'],
 };
 const VOLCANIC = {
-  cliff: ['coastal_cliff'],
+  wall: ['sharp_wall', 'coastal_wall', 'granite_wall'],
   stone: ['dolerite_rock_a', 'dolerite_rock_b', 'porous_lava_rock'], boulder: ['icelandic_boulder', 'tundra_boulder'],
-  ledge: ['volcanic_rock_ledge', 'volcanic_slab'], outcrop: ['coastal_crag'], rubble: ['limestone_rubble'], tint: 0.8, kin: 0,
+  ledge: ['volcanic_rock_ledge', 'volcanic_slab'], outcrop: ['coastal_crag'], rubble: ['limestone_rubble'],
 };
-// stone is stone under any sky: a living world's vivid ground colours it only a little
 const ALIEN = {
+  wall: ['sharp_wall', 'granite_wall', 'coastal_wall'],
   stone: ['granite_rock', 'sharp_granite', 'dolerite_rock_b'], boulder: ['icelandic_boulder', 'tundra_boulder'],
-  ledge: ['quarry_shelf'], outcrop: ['beach_crag'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'], tint: 0.35, kin: 0.3,
+  ledge: ['quarry_shelf'], outcrop: ['beach_crag'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'],
 };
 const SETS = {
-  lush: TEMPERATE, ocean: TEMPERATE, desert: SANDSTONE, barren: VOLCANIC, lava: { ...VOLCANIC, tint: 0.9 },
+  lush: TEMPERATE, ocean: TEMPERATE, desert: SANDSTONE, barren: VOLCANIC, lava: VOLCANIC,
   // an ice world's rocks stand in snow
   ice: { ...VOLCANIC, stone: ['granite_rock', 'sharp_granite', 'dolerite_rock_b'],
-    boulder: ['snowy_rocks', 'rocky_snow_pile', 'icelandic_boulder'], tint: 0.55 },
+    boulder: ['snowy_rocks', 'rocky_snow_pile', 'icelandic_boulder'] },
   toxic: ALIEN, exotic: ALIEN,
 };
-const ROLES = ['cliff', 'stone', 'woodStone', 'shoreStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble',
+const ROLES = ['stone', 'woodStone', 'shoreStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble',
   'log', 'stump', 'snag', 'stick'];
 const WOOD = new Set(['log', 'stump', 'snag', 'stick']);
+// faces with beds one can see: these are never stood on their heads
+const BEDDED = new Set(['layered_wall', 'sandstone_wall', 'coastal_wall']);
 const TIERS = [
   { cell: 32, lanes: 6, radius: 340, batch: 48, salt: 0x51ed270b },
   { cell: 256, lanes: 2, radius: 3200, batch: 16, salt: 0x2f6b1d93 },
@@ -89,7 +95,7 @@ export function rockTiers(reach, barren) {
       pending: new Map(), local: [], wanted: new Set() };
   });
 }
-const CAPACITY = { cliff: 384, stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400,
+const CAPACITY = { stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400,
   log: 500, stump: 300, snag: 200, stick: 900 };
 const CAPACITY_FAR = { outcrop: 640, boulder: 4096, ledge: 2048, snow: 1536 };
 const SHOW_BELOW = 9000;
@@ -98,6 +104,7 @@ const BARREN_ORDER = [0, 1, 0, 3, 2, 4, 0, 2, 3, 4];
 const SEEN = 300;       // a rock is drawn out to this many times its own size
 const SEEN_FLAT = 110;  // and what lies flat on the ground less far
 const STEP = 0.5;      // a walker steps up this much without jumping
+const SETTLED = 700;   // what arrives late, already in sight, takes this many ms to come in
 
 const loader = new GLTFLoader();
 const _v = new THREE.Vector3(), _w = new THREE.Vector3();
@@ -122,9 +129,8 @@ function rockLevel(rock, ratio) {
 // Keep large silhouettes on the displayed terrain through a split,
 // merge or morph. Static tiles cost only a stamp check. Smaller gravel
 // keeps its staggered probes to bound work on a fast descent.
-function rockLift(rock, lod, distance, cliff, turn) {
-  const start = cliff ? 120 : 24;
-  if (distance <= start) return 0;
+function rockLift(rock, lod, distance, turn) {
+  if (distance <= 24) return 0;
   if (rock.reach >= 1 && !rock.asset.flat) {
     const hit = rock.hit ??= { track: true };
     const mesh = hit.node?.mesh;
@@ -138,7 +144,23 @@ function rockLift(rock, lod, distance, cliff, turn) {
     const shown = lod?.renderedRadiusAt?.(rock.up);
     rock.lift = shown != null ? shown - rock.ground : rock.lift ?? 0;
   }
-  return (rock.lift ?? 0) * smooth(start, cliff ? 310 : 110, distance);
+  return (rock.lift ?? 0) * smooth(24, 110, distance);
+}
+
+const BLEACHED = 0.17;   // stone that has lain in the sun is no darker than this
+const WASHED = 0.25;     // and small stones the rain keeps clean, paler still
+const luma = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+// What brings a scan to the colour of the local bedrock, bleached where that
+// is dark. Each keeps a little of its own: no two stones of one hillside are
+// quite alike.
+function stoneTint({ role, wood, flat, mean }, rock, out, bleached = BLEACHED) {
+  if (role === 'snow') return out.setRGB(1, 1, 1);
+  const have = luma(mean), bed = Math.max(0.05, luma(rock)), want = Math.max(bed, Math.min(bed * 1.7, bleached)), keep = flat ? 0.1 : 0.26;
+  // rotting wood is dark in a scan and darker in a wood's shade: a little of the way up
+  if (wood) return out.setScalar(1 + (Math.min(1.9, Math.max(1, 0.1 / have)) - 1) * 0.6);
+  const level = Math.min(5, Math.max(0.35, want / have)) ** (1 - keep * 0.6);
+  const hue = (k) => Math.min(2.2, Math.max(0.45, (0.7 * rock[k] / bed + 0.3) / (mean[k] / have))) ** (1 - keep);
+  return out.setRGB(hue('r'), hue('g'), hue('b')).multiplyScalar(level);
 }
 
 // How much of a rock is there: the share of its pixels drawn, by a screen
@@ -168,14 +190,12 @@ function directory() {
 const manifest = scanManifest('rocks', directory);
 
 function rockSet(planet) {
-  const g = planet.crust;
-  if (g && planet.type === 'barren' && g.sediment > .46 && g.resistant < .64) return SANDSTONE;
-  return SETS[planet.type];
+  return planet.type === 'barren' && layered(planet) ? SANDSTONE : SETS[planet.type];
 }
 
 function rockIds(set) {
   // During descent the large exposures are visible before the small stones.
-  return [...new Set(['outcrop', 'ledge', 'cliff', 'boulder', ...ROLES].flatMap(role => set[role] || []))];
+  return [...new Set(['outcrop', 'ledge', 'boulder', ...ROLES].flatMap(role => set[role] || []))];
 }
 
 // Private per landing. The cached scan owns its geometry and textures, never
@@ -188,6 +208,9 @@ function rockInfo(id, entry) {
     flat: role === 'scatter' || role === 'stick', wood: WOOD.has(role), mean: new THREE.Color(...mean) };
 }
 
+const finish = (role, [x, y, z]) => ({ height: role === 'wall' ? z : y, flat: role === 'scatter' || role === 'stick', wood: WOOD.has(role), cliff: role === 'wall',
+  span: role === 'scatter' || role === 'snow' ? [x / 2, z / 2] : null });
+
 function loadRock(lib, id) {
   if (!lib.rocks[id]) return Promise.resolve(null);
   if (!lib.loaded.has(id)) {
@@ -195,11 +218,14 @@ function loadRock(lib, id) {
       const levels = [];
       gltf.scene.traverse((node) => { if (node.isMesh) levels.push(node); });
       const material = levels[0].material;
+      const about = gltf.scene.userData;
       for (const map of [material.map, material.normalMap, material.roughnessMap]) if (map) map.anisotropy = 8;
       material.metalnessMap = null;
       material.metalness = 0;
-      webgpuPort('standard-material')?.(material, true, { fade: true });
-      const about = gltf.scene.userData;
+      const { role } = lib.rocks[id];
+      // half of the wall is laid mirrored, which turns its triangles about
+      if (role === 'wall') material.side = THREE.DoubleSide;
+      webgpuPort('rock')?.(material, { mean: about.mean, ...finish(role, about.size) });
       return { about, material, dryColor: material.color.clone(),
         dryRoughness: material.roughness, geometries: levels.map((mesh) => mesh.geometry) };
     }).catch(() => {
@@ -224,7 +250,10 @@ export class RockField {
     this.origin = new THREE.Vector3();
     this.assigned = new THREE.Vector3(Infinity, 0, 0);
     this.close = [];
-    this.cliffs = [];
+    this.walls = new CliffField(reach);
+    this.tint = new Map();
+    this.tintedAt = new THREE.Vector3();
+    this.stale = [];
     this.groundContacts = [];
     this.contactRevision = 0;
     this.dirty = false;
@@ -252,22 +281,24 @@ export class RockField {
     const set = planet && rockSet(planet);
     if (!set) return;
     this.set = set;
+    setRockCountry(planet);
     this.tiers = rockTiers(this.reach, planet.type === 'barren');
     const token = ++this.token;
     if (!directory()) return;
-    const natural = this.startBlocks();
-    withinLanding(manifest(), 950).then(lib => {
-      if (token !== this.token || this.planet !== planet) return;
-      this.beginScans(lib ?? { rocks: {} }, (library, id) => withinLanding(loadRock(library, id), 2200), natural);
+    // The scans are waited for: a stone that comes late fades in where it
+    // stands. Only what cannot be had at all is made here instead.
+    const library = manifest(), current = () => token === this.token && this.planet === planet;
+    withinLanding(library, 9000).then(lib => {
+      if (!current()) return;
+      this.beginScans(lib ?? { rocks: {} }, loadRock, lib ? [] : this.startBlocks());
+      // On a slow line that only stands in until the list does come.
+      if (!lib) library.then(late => { if (late && current()) this.setPlanet(planet); });
     });
   }
 
-  // Generate the local stone in parallel with manifest I/O. Never make
-  // placement depend on which source wins the race.
+  // The stone of a world without a library.
   startBlocks() {
-    const { crust } = this.planet;
-    const bedded = this.set === SANDSTONE || (this.set !== VOLCANIC && !crust?.molten
-      && crust?.sediment > .42 && crust?.resistant < .7);
+    const bedded = layered(this.planet);
     return exposures(this.planet, bedded).map(entry => {
       const block = rockInfo(entry.id, entry);
       this.pendingScans++;
@@ -279,7 +310,7 @@ export class RockField {
   async beginScans(lib, load, natural = []) {
     const { token, planet, set } = this;
     const ids = rockIds(set);
-    const bedded = natural[0]?.bedded ?? set === SANDSTONE;
+    const bedded = layered(planet);
     const byId = new Map(natural.map(block => [block.id, block]));
     // Older asset sites only published file and role. Keep those playable
     // while the game and asset site update independently. Reuse the same
@@ -307,10 +338,7 @@ export class RockField {
         if (token !== this.token) return;
         if (scan) this.decoded.push(Object.assign(asset, scan));
         else if (prototype) this.blocks.enqueue(asset, bedded);
-        else {
-          this.pendingScans--;
-          if (!this.pendingScans) this.blocks.close();
-        }
+        else this.arrived();
       };
       if (entry === prototype) deliver(null);
       else load(lib, id).then(deliver, () => deliver(null));
@@ -321,58 +349,14 @@ export class RockField {
       this.roles[role] = (set[role] || []).map((id) => byId.get(id)).filter(Boolean);
     }
     for (const asset of natural) this.roles[asset.role].push(asset);
+    // where the landform has bare cliffs of its own, scans laid over them would hide it
+    this.walls.begin(planet, (planet.landform ? [] : set.wall || []).filter((id) => entries[id]?.size && entries[id].mean)
+      .map((id) => ({ ...rockInfo(id, entries[id]), beds: BEDDED.has(id) })), (id) => loadRock(lib, id));
     if (!this.roles.shore.length) this.roles.shore = this.roles.boulder;
     if (!this.roles.woodStone.length) this.roles.woodStone = this.roles.stone;
     if (!this.roles.shoreStone.length) this.roles.shoreStone = this.roles.stone;
     // the smallest stones are the same stones, a hand or two across
     this.roles.cobble = this.roles.stone.filter((asset) => asset.longest < 1.6);
-    this.tint = new Map();
-    const rock = planet.pal?.rock;
-    const luma = (c) => Math.max(1e-3, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
-    // the colour the set's rocks have between them, each counted alike, and how light they are
-    const kin = new THREE.Color(0, 0, 0);
-    const bare = [...byId.values()].filter((asset) => asset.role !== 'snow' && !asset.wood);
-    let light = 0;
-    for (const asset of bare) {
-      const l = luma(asset.mean);
-      kin.r += asset.mean.r / l; kin.g += asset.mean.g / l; kin.b += asset.mean.b / l;
-      light += Math.log(l);
-    }
-    kin.multiplyScalar(1 / Math.max(1, bare.length));
-    light = Math.exp(light / Math.max(1, bare.length));
-    for (const asset of byId.values()) {
-      const tint = new THREE.Color(1, 1, 1);
-      const have = luma(asset.mean);
-      if (asset.role === 'snow') {
-        // snow is snow on any world
-      } else if (asset.wood) {
-        // rotting wood is dark in a scan and darker in a wood's shade: a little of the way up
-        tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.1 / have)) - 1) * 0.6);
-      } else if (set.tint > 0 && rock) {
-        // A world's own stone: its hue in full, its brightness part of the way.
-        const want = luma(rock);
-        // Dust on exposed regolith lifts dark basalt toward the local
-        // rock, preserving the scan's own variation and shadow response.
-        const limit = planet.type === 'barren' ? 4.2 : 1.7;
-        const level = 1 + (Math.min(limit, Math.max(0.45, want / have)) - 1) * 0.7;
-        const hue = (k) => Math.min(1.7, Math.max(0.55, rock[k] / want / (asset.mean[k] / have)));
-        tint.setRGB(hue('r'), hue('g'), hue('b'))
-          .multiplyScalar(level).lerp(_colour.setRGB(1, 1, 1), 1 - set.tint);
-      } else {
-        // Rocks of one country are of one stone: each is drawn toward the colour
-        // they share, and what they have shed, being the same stone, further.
-        const near = Math.min(1, (set.kin ?? 0) + (asset.flat ? 0.35 : 0));
-        const hue = (k) => Math.min(1.5, Math.max(0.66, kin[k] / (asset.mean[k] / have)));
-        const level = Math.min(2.5, Math.max(0.5, light / have)) ** (near * 0.8);
-        tint.setRGB(hue('r'), hue('g'), hue('b')).lerp(_colour.setRGB(1, 1, 1), 1 - near).multiplyScalar(level);
-        // Scans of wet northern rock are darker than stone lying in the sun: bring them part of the way up.
-        tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.15 / (have * level))) - 1) * 0.7);
-      }
-      // no stone in daylight is as black as the darkest scans come out
-      const shown = have * luma(tint);
-      if (asset.role !== 'snow' && !asset.wood && shown < 0.085) tint.multiplyScalar(Math.min(2.2, 0.085 / shown));
-      this.tint.set(asset, tint);
-    }
     this.startWorker(byId);
     this.ready = true;
     this.dirty = true;
@@ -382,9 +366,10 @@ export class RockField {
     const planet = this.planet;
     if (asset.procedural) {
       Object.assign(asset, buildPrototype(asset));
-      webgpuPort('standard-material')?.(asset.material, true, { fade: true });
+      webgpuPort('rock')?.(asset.material, { mean: asset.mean.toArray(), ...finish(asset.role, asset.about.size) });
     }
     asset.fades = Boolean(asset.material.userData?.wgslWorld);
+    asset.since = performance.now();
     asset.meshes = asset.geometries.map((geometry, level) => {
       // A dense impact apron or boulder field can fill the last LOD before
       // all cells arrive. Reserve extra slots only in those distant batches.
@@ -406,10 +391,16 @@ export class RockField {
       return mesh;
     });
     this.assets.push(asset);
-    this.pendingScans--;
-    if (!this.pendingScans) this.blocks.close();
-    this.wetAssets = null;
+    this.arrived();
     this.dirty = true;
+  }
+
+  // One model less to wait for. The woodland floor picks its chips out of the
+  // list when it is a new one: the finished list is.
+  arrived() {
+    if (--this.pendingScans) return;
+    this.blocks.close();
+    this.assets = this.assets.slice();
   }
 
   clear() {
@@ -428,14 +419,15 @@ export class RockField {
     }
     this.meshes = [];
     this.assets = [];
+    this.tint.clear();
+    this.stale.length = 0;
     this.decoded.length = 0;
     this.pendingScans = 0;
     this.roles = null;
-    this.tint = null;
     this.ready = false;
     this.planet = null;
     this.close = [];
-    this.cliffs.length = 0;
+    this.walls.clear();
     this.groundContacts.length = 0;
     this.contactRevision++;
     this.count = 0;
@@ -459,7 +451,8 @@ export class RockField {
       worker.onmessage = ({ data }) => {
         if (this.worker !== worker) return;
         this.busy = false;
-        this.accept(data, byId);
+        this.accept(data.stones, byId);
+        this.walls.accept(data.walls);
         // Keep a single batch in flight. One refill can overlap the
         // next render without waiting a whole display interval.
         if (this.followUp) {
@@ -467,7 +460,7 @@ export class RockField {
           this.dispatch(this.flightAltitude);
         }
       };
-      worker.postMessage(rockSnapshot(this.planet, this.roles, this.tiers));
+      worker.postMessage(rockSnapshot(this.planet, this.roles, this.tiers, this.walls.scans));
     } catch {
       this.stopWorker();
     }
@@ -483,13 +476,15 @@ export class RockField {
       tier.wanted.clear();
       tier.centre = null; // rediscover outstanding jobs on fallback
     }
+    this.walls.recall();
   }
 
   // One bounded batch in flight. Synchronous work keeps serving the closest
   // holes while the worker handles the incoming strip, including fine litter.
   dispatch(alt) {
     if (!this.worker || this.busy) return;
-    if (!this.tiers.some(tier => tier.queue.length && (alt <= 1800 || tier.cell > 100))) return;
+    const stones = this.tiers.some(tier => tier.queue.length && (alt <= 1800 || tier.cell > 100));
+    if (!stones && !this.walls.waiting) return;
     const jobs = this.tiers.map(tier => {
       if (tier.cell < 100 && alt > 1800) return [];
       // On a cold arrival keep the nearest cells available immediately
@@ -498,16 +493,18 @@ export class RockField {
       for (const cell of cells) tier.pending.set(cell.key, cell);
       return cells;
     });
-    if (!jobs.some(cells => cells.length)) return;
+    // the walls are the skyline: they wait for the ground underfoot, not for the rest
+    const walls = this.walls.take(stones && alt < 60 ? 5 : 12);
+    if (![...jobs, ...walls].some(cells => cells.length)) return;
     this.busy = true;
-    try { this.worker.postMessage(jobs); }
+    try { this.worker.postMessage({ stones: jobs, walls }); }
     catch { this.stopWorker(); }
   }
 
   accept(batch, byId) {
     for (const [i, cells] of batch.entries()) {
       const tier = this.tiers[i];
-      for (const { key, origin, rocks } of cells) {
+      for (const { key, origin, biome, rocks } of cells) {
         const job = tier.pending.get(key);
         if (!job) continue;
         if (!tier.wanted.has(key)) { tier.pending.delete(key); continue; }
@@ -531,7 +528,7 @@ export class RockField {
           rock.lift = null;
         }
         tier.pending.delete(key);
-        tier.cells.set(key, rocks);
+        tier.cells.set(key, this.bedded(rocks, biome));
         this.dirty = true;
       }
     }
@@ -539,12 +536,61 @@ export class RockField {
 
   build(tier, cell) {
     const planet = this.planet;
-    return buildRockCell(planet, this.roles, tier, cell, (up, height, radius) => {
+    let biome;
+    const rocks = buildRockCell(planet, this.roles, tier, cell, (up, height, radius) => {
       const cover = { planet, origin: up.clone().multiplyScalar(planet.R + height), radius, revision: 0 };
       fieldFootprints(cover);
       if (cover.boxCount) return (root, pad) =>
         excludedRoot(cover.boxData, cover.boxCount, _v.copy(root).sub(cover.origin), pad);
-    });
+    }, (kind) => { biome = kind; });
+    return this.bedded(rocks, biome);
+  }
+
+  // Stones are of the bedrock they broke from and lie in the soil that is
+  // there. Both colours are the render thread's to know; a group of stones
+  // shares one look at them.
+  bedded(rocks, biome) {
+    const { planet } = this;
+    let near = null, soil = 0;
+    if (rocks.length) rocks.biome = biome;
+    for (const rock of rocks) {
+      if (!near || near.distanceToSquared(rock.up) * planet.R ** 2 > 40 * 40) {
+        near = rock.up;
+        soil = packSoil(groundColour(planet, near, rock.ground - planet.R, biome, _colour));
+        bedrockColour(planet, near, rock.ground - planet.R, _colour);
+      }
+      rock.soil = soil;
+      stoneTint(rock.asset, _colour, rock.tint ??= new THREE.Color());
+    }
+    return rocks;
+  }
+
+  // The ground's scans may arrive after the first stones: match them then.
+  matchGround() {
+    if (this.matched !== terrainScans.nearReady.value) {
+      this.matched = terrainScans.nearReady.value;
+      this.stale = this.tiers.flatMap((tier) => [...tier.cells.values()].filter((rocks) => rocks.length));
+      this.walls.matchGround();
+      this.tintedAt.set(0, 0, 0);
+    }
+    const until = performance.now() + this.streamBudgetMs / 2;
+    while (this.stale.length && performance.now() < until) {
+      const rocks = this.stale.pop();
+      this.bedded(rocks, rocks.biome);
+      this.dirty = true;
+    }
+  }
+
+  // The chips of a woodland floor (vegetation/woodland-floor.js) are these same
+  // scans, coloured for wherever the walker is. It holds on to the colours.
+  tintLoose(camLocal) {
+    if (this.tint.size === this.assets.length && this.tintedAt.distanceToSquared(camLocal) < 30 * 30) return;
+    this.tintedAt.copy(camLocal);
+    bedrockColour(this.planet, _up, this.planet.height(_up, 1e4), _colour);
+    for (const asset of this.assets) {
+      if (!this.tint.has(asset)) this.tint.set(asset, new THREE.Color());
+      stoneTint(asset, _colour, this.tint.get(asset), WASHED);
+    }
   }
 
   // Measure travel in the rotating surface frame. A radial descent does
@@ -613,6 +659,10 @@ export class RockField {
     this.flightAltitude = alt;
     this.followUp = this.drift.lengthSq() > 80 ** 2;
     this.dispatch(alt);
+    this.matchGround();
+    this.tintLoose(camLocal);
+    if (!this.worker) this.walls.build();
+    this.walls.update(camLocal, start);
     // A long near queue must not starve crags and ground litter.
     let built = 0, empty = 0;
     const order = planet.type === 'barren' ? BARREN_ORDER : BUILD_ORDER;
@@ -622,7 +672,7 @@ export class RockField {
       if ((!tier.queue.length && !tier.local.length) || (tier.cell < 100 && alt > 1800)) { empty++; continue; }
       // On a fast flyover the near strip will move on before most of
       // its stones can be drawn. Keep generating it in the worker, but
-      // spend main-thread time on cliffs and the imminent landing zone.
+      // spend main-thread time on crags and the imminent landing zone.
       const ahead = this.worker && this.drift.lengthSq() > 80 ** 2 && !tier.local.length;
       if (ahead && (alt > tier.radius + 100 || performance.now() - start >= budgetMs)) {
         empty++;
@@ -661,14 +711,14 @@ export class RockField {
     }
     for (const mesh of this.meshes) mesh.count = 0;
     this.close.length = 0;
-    this.cliffs.length = 0;
     let contacts = 0, changed = false;
     let count = 0;
-    const lod = this.planet.lod, turn = this.turn = (this.turn + 1) & 7;
+    const lod = this.planet.lod, turn = this.turn = (this.turn + 1) & 7, now = performance.now();
     const clear = this.clearing?.planet === this.planet && this.clearing.amount > 0 ? this.clearing : null;
     for (const tier of this.tiers) {
       if (tier.cell < 100 && alt > 1800) continue;
       for (const rocks of tier.cells.values()) {
+        if (rocks.length) rocks.since ??= now;
         for (const rock of rocks) {
           if (!rock.asset.meshes) continue;
           const distance = rock.root.distanceTo(camLocal);
@@ -679,10 +729,14 @@ export class RockField {
           }
           // A ship comes down on its pad whatever lay there: rocks under the hull go into the ground as it settles.
           let raised = 1;
-          const cliff = rock.asset.role === 'cliff';
-          if (clear && !cliff && !rock.asset.flat) {
+          if (clear && !rock.asset.flat) {
             const from = rock.root.distanceTo(clear.at) - rock.footprint;
             if (from < clear.radius) raised = 1 - clear.amount * (1 - smooth(clear.radius * 0.7, clear.radius, from));
+          }
+          const age = now - Math.max(rocks.since, rock.asset.since);
+          if (age < SETTLED && rock.asset.fades) {
+            shown *= smooth(0, SETTLED, age);
+            this.dirty = true;
           }
           if (shown < 0.02 || raised < 0.02) continue;
           // Without the dither (WebGL) they come in whole, each at its own distance.
@@ -692,25 +746,28 @@ export class RockField {
           }
           // Far ground is drawn coarser than it is walked on. A distant rock
           // stands on the ground as drawn, or it would hang over it or sink.
-          const lift = rockLift(rock, lod, distance, cliff, turn);
-          const span = cliff ? rock.footprint : rock.reach;
-          const level = rockLevel(rock, distance / span);
+          const lift = rockLift(rock, lod, distance, turn);
+          const level = rockLevel(rock, distance / rock.reach);
           const mesh = rock.asset.meshes[level];
           const i = mesh.count;
           if (i >= mesh.instanceMatrix.count) continue;
           rock.level = level;
           _m.compose(_v.copy(rock.root).sub(this.origin).addScaledVector(rock.up, lift), rock.quaternion,
             _s.set(rock.scale * raised, rock.tall * raised, rock.scale * raised));
-          _m.elements[3] = 1 - shown;   // (standard-wgsl.js `fade`)
+          if (rock.asset.fades) {   // (rock-lanes.js)
+            _m.elements[3] = 1 - shown;
+            _m.elements[7] = rock.soil;
+            _m.elements[11] = rock.cover;
+            _m.elements[15] = rock.bed;
+          }
           _m.toArray(mesh.instanceMatrix.array, i * 16);
           // A few pixels of shadowed basalt otherwise read as black dots
           // against sunlit dust. Match the unresolved mineral tint gradually
           // across mesh levels, leaving close-up scan contrast untouched.
           const dust = tier.regolith ? smooth(36, 235, distance / rock.reach) : 0;
-          _colour.copy(this.tint.get(rock.asset)).multiplyScalar(rock.shade * (1 + .68 * dust))
+          _colour.copy(rock.tint).multiplyScalar(rock.shade * (1 + .68 * dust))
             .toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
-          if (cliff && distance < 800 && shown > .99) this.cliffs.push(rock);
           if (distance < 540 && !rock.asset.flat && rock.footprint * raised * shown > 0.45) {
             const r = rock.footprint * raised * shown;
             if (this.groundContacts[contacts] !== rock || Math.abs(rock.contactRadius - r) > 0.1) {
@@ -738,11 +795,13 @@ export class RockField {
   }
 
   setWetness(amount) {
-    if (this.wetness === amount && this.wetAssets === this.assets) return;
+    const drawn = this.meshes.length + this.walls.meshes.length;
+    if (this.wetness === amount && this.wetMeshes === drawn) return;
     this.wetness = amount;
-    this.wetAssets = this.assets;
-    for (const asset of this.assets) {
+    this.wetMeshes = drawn;
+    for (const asset of [...this.assets, ...this.walls.scans]) {
       const { material, dryColor, dryRoughness } = asset;
+      if (!material) continue;
       material.color.copy(dryColor).multiplyScalar(1 - amount * (asset.wood ? 0.33 : 0.24));
       material.roughness = dryRoughness * (1 - amount * (asset.wood ? 0.23 : 0.47));
     }
@@ -778,36 +837,17 @@ export class RockField {
     return active;
   }
 
-  // The scanned top grid is in asset metres. Large cliff blocks are
-  // upright, so a radial flight probe can use the same roof as a boot.
-  cliffHeight(planet, local) {
-    if (planet !== this.planet) return -Infinity;
-    let above = -Infinity;
-    for (const rock of this.cliffs) {
-      _v.copy(local).sub(rock.root);
-      if (_v.lengthSq() > (rock.reach + 5) ** 2) continue;
-      _v.applyQuaternion(rock.inverse);
-      const h = topAt(rock.asset.about.grid, _v.x / rock.scale, _v.z / rock.scale);
-      above = Math.max(above, h * rock.tall - _v.y);
-    }
-    return above;
-  }
-
-  clearPad(planet, local) {
-    if (planet !== this.planet) return true;
-    for (const rock of this.cliffs) {
-      _v.copy(local).sub(rock.root).applyQuaternion(rock.inverse);
-      const [x,y,z] = rock.asset.about.size;
-      if (_v.y > y * rock.tall + 5 || _v.y < -15) continue;
-      if (Math.abs(_v.x) < x * rock.scale * .5 + 15 && Math.abs(_v.z) < z * rock.scale * .5 + 15) return false;
-    }
-    return true;
-  }
+  // How far above a place in the air the walls over it reach, for a ship; and
+  // whether one stands in the way of its setting down.
+  cliffHeight(planet, local) { return this.walls.heightOver(planet, local); }
+  clearPad(planet, local) { return this.walls.clearPad(planet, local); }
 
   // A walker steps onto what is low enough, stands on what they land on, and
   // is turned aside by the rest.
   resolveWalk(walk) {
-    if (walk.planet !== this.planet || !this.close.length) return;
+    if (walk.planet !== this.planet) return;
+    this.walls.resolveWalk(walk);
+    if (!this.close.length) return;
     const up = _up.copy(walk.posLocal).normalize();
     const foot = _centre.copy(walk.posLocal).addScaledVector(up, -walk.eyeHeight);
     let lift = 0;
@@ -821,11 +861,7 @@ export class RockField {
         topAt(grid, x + dx, z + dz + r), topAt(grid, x + dx, z + dz - r)) - y) * rock.tall;
       const above = over(0, 0);
       if (!(above > 0)) continue;
-      // Catch a falling walker crossing the top in one long frame, but
-      // never snap someone approaching a vertical face up to its roof.
-      const falling = rock.asset.role === 'cliff' && walk.previousPosLocal && walk.vR < 0
-        && walk.previousPosLocal.length() - walk.posLocal.length() >= above;
-      if ((above <= STEP || falling) && walk.vR <= 0.5) { lift = Math.max(lift, above); continue; }
+      if (above <= STEP && walk.vR <= 0.5) { lift = Math.max(lift, above); continue; }
       // too high to step on: out by the shortest way, which is away from its middle
       const length = Math.hypot(x, z) || 1, ox = x / length, oz = z / length;
       let out = 0;

@@ -22,7 +22,6 @@ function set(family) {
     // The scan's longer axis is Z, while the crag's is X.
     ledge: [asset('shelf', 'ledge', 2, 1.3, 6)],
     boulder: [asset(family + '-block', 'boulder', 3, 2, 2)],
-    cliff: [asset('cliff', 'cliff', 23, 12, 10)],
     stone: [asset('stone', 'stone', .8, .65, .6)],
     cobble: [asset('pebble', 'stone', .6, .3, .5)],
     rubble: [asset('rubble', 'scatter', 2, .2, 1)],
@@ -36,7 +35,7 @@ const near = { cell: 32, lanes: 6, salt: 0x51ed270b };
 const crust = { sediment: .78, resistant: .45, extension: .4, strike: 16 };
 const hillside = (gx, gy) => ({
   R: 640000, type: 'barren', intSeed: 77231, fullMaxFreq: 1e6, crust,
-  biomeAt: () => 'regolith',
+  biomeAt: () => 'regolith', landMoisture: () => .2, snowWeightAt: () => 0,
   height(u, f, material) {
     if (material) material.ejecta = 1;
     return 1600 + (gx * u.x + gy * u.y) * this.R;
@@ -44,6 +43,8 @@ const hillside = (gx, gy) => ({
   nC: { noiseD: (x, y, z, out) => out.set(0, 0, 0) },
   nD: { noiseD: (x, y, z, out) => out.set(1, 0, 0) },
 });
+// a country of joints: too little of it was ever laid down in beds
+const jointed = p => ({ ...p, crust: { ...p.crust, sediment: .2 } });
 function sample(p, family, tier) {
   const roles = set(family), n = 2 * Math.round(p.R * Math.PI / (4 * tier.cell));
   return Array.from({ length: 64 }, (_, i) => buildRockCell(p, roles, tier,
@@ -60,7 +61,7 @@ function alignment(rocks, role, direction) {
 const east = hillside(.24, 0), north = hillside(0, .24);
 const original = sample({ ...east, crust: null }, 'strata', far);
 const bed = sample(east, 'strata', far), shelves = sample(east, 'strata', blocks);
-const joints = sample(east, 'joint', far);
+const joints = sample(jointed(east), 'joint', far);
 const before = alignment(original, 'outcrop', 'y'), after = alignment(bed, 'outcrop', 'y');
 assert.ok(after > .9 && after > before + .3);
 assert.ok(alignment(shelves, 'ledge', 'y') > .9);
@@ -69,7 +70,7 @@ const loose = alignment(bed, 'boulder', 'y');
 assert.ok(loose > .68 && loose < after - .05, 'Talus keeps a wider spread than the attached bed');
 const split = alignment(joints, 'outcrop', 'y');
 assert.ok(split > .6 && split < after - .08, 'A secondary joint family breaks the dominant trend');
-assert.ok(alignment(sample(north, 'joint', far), 'outcrop', 'y') > .6, 'The fault trend survives a change in slope');
+assert.ok(alignment(sample(jointed(north), 'joint', far), 'outcrop', 'y') > .6, 'The fault trend survives a change in slope');
 
 // Short ripples turn the slope beneath each fragment independently. Loose
 // blocks should still share a stronger heading with their own parent.
@@ -88,8 +89,8 @@ for (const rock of sample(ripples, 'strata', far)) {
 }
 assert.ok(pairs > 60 && inherited / pairs > .65, 'Crag and detached blocks lost their common orientation');
 
-// Keep the full seeded population and the support transform, including
-// cliffs and the small fragments placed after a rotated parent.
+// Keep the full seeded population and the support transform, including the
+// small fragments placed after a rotated parent.
 const forest = { ...hillside(.04, 0), type: 'lush', biomeAt: () => 'forest' };
 const steep = hillside(.85, 0);
 const normal = r => new Vector3(0, 1, 0).applyQuaternion(r.quaternion);
@@ -97,7 +98,6 @@ for (const [tier, p] of [[near, steep], [far, steep], [blocks, steep], [near, fo
   const plain = sample({ ...p, crust: null }, 'strata', tier);
   const placed = sample(p, 'strata', tier);
   assert.equal(placed.length, plain.length);
-  if (tier === far) assert.ok(plain.some(r => r.asset.role === 'cliff'));
   if (p === forest) assert.ok(plain.some(r => r.asset.role === 'log'));
   else if (tier === near) assert.ok(plain.some(r => r.asset.flat));
   for (const [i, rock] of placed.entries()) {
@@ -107,7 +107,7 @@ for (const [tier, p] of [[near, steep], [far, steep], [blocks, steep], [near, fo
     assert.equal(rock.ground, ref.ground);
     assert.equal(rock.scale, ref.scale);
     assert.ok(normal(rock).distanceTo(normal(ref)) < 1e-12);
-    if (['stone', 'scatter', 'cliff', 'log'].includes(rock.asset.role)) assert.deepEqual(rock.quaternion, ref.quaternion);
+    if (['stone', 'scatter', 'log'].includes(rock.asset.role)) assert.deepEqual(rock.quaternion, ref.quaternion);
   }
 }
 
@@ -120,6 +120,7 @@ const cells = discover(seam, moon, blocks.cell, 320);
 assert.ok(new Set(cells.map(c => c.face)).size > 1);
 for (const family of ['strata', 'joint']) {
   const roles = set(family);
+  Object.assign(moon.crust, { molten: false, resistant: .4, sediment: family === 'strata' ? .7 : .2 });
   const worker = createRockProducer(structuredClone(rockSnapshot(moon, roles, [blocks])));
   const results = worker([cells.slice().reverse()])[0].reverse();
   assert.ok(results.some(r => r.rocks.length));

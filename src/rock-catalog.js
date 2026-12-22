@@ -12,8 +12,9 @@
 //   boulder  stands alone or in a field of its kind
 //   ledge    a low shelf of bedrock breaking the surface
 //   outcrop  a crag
-//   cliff    a rock face tens of metres across, open at the back, to be set
-//            into a hillside (not placed yet)
+//   wall     a rock face five to fifty metres across, open at the back: many
+//            of them, laid over one another, clad a steep hillside
+//            (src/cliff-field.js)
 //   snow     rock under snow, with the snow about its foot
 //   scatter  a patch of pebbles or rubble lying on the ground, walked over
 // A wood has its dead wood on the ground too, and it goes the same way
@@ -42,10 +43,16 @@ export const ROCKS = [
     name: 'Tundra Icelandic Rock Ledge Volcanic Large 11', url: 'https://www.fab.com/listings/4865797e-cf21-4b56-b366-4cc969765237' },
   { id: 'coastal_crag', role: 'outcrop', texture: 2048, source: 'huge_nordic_coastal_cliff_venrdcgga',
     name: 'Huge Nordic Coastal Cliff', url: 'https://www.fab.com/listings/b8f36286-30a9-4ed9-a770-bf27023505c1' },
-  { id: 'coastal_cliff', role: 'cliff', texture: 2048, source: 'massive_nordic_coastal_cliff_veqnci0db_mid.glb',
+  { id: 'coastal_wall', role: 'wall', texture: 2048, source: 'massive_nordic_coastal_cliff_veqnci0db_mid.glb',
     name: 'Massive Nordic Coastal Cliff', url: 'https://www.fab.com/listings/fea6c4dd-7005-4ca1-89b3-6fff4e35c5e8' },
-  { id: 'sandstone_cliff', role: 'cliff', texture: 2048, source: 'massive_sandstone_cliff_vmilfhj_mid.glb',
+  { id: 'sandstone_wall', role: 'wall', texture: 2048, source: 'massive_sandstone_cliff_vmilfhj_mid.glb',
     name: 'Massive Sandstone Cliff', url: 'https://www.fab.com/listings/e56b6217-4706-4efd-9956-df8bb4645b11' },
+  { id: 'granite_wall', role: 'wall', texture: 2048, source: 'granite_cliff_rivav_mid.glb',
+    name: 'Granite Cliff', url: 'https://www.fab.com/listings/9253e224-5522-4052-82e2-2447e62ff80f' },
+  { id: 'sharp_wall', role: 'wall', texture: 2048, source: 'sharp_cliff_rcygn_mid.glb',
+    name: 'Sharp Cliff', url: 'https://www.fab.com/listings/975dd55b-a53f-4ce7-84f6-94a096250631' },
+  { id: 'layered_wall', role: 'wall', texture: 2048, source: 'quarry_cliff_uchoab3fa_mid.glb',
+    name: 'Quarry Cliff', url: 'https://www.fab.com/listings/b12a0295-8ce4-49fd-8d91-09cfc155a4f7' },
   // pale granite and beach stone
   { id: 'granite_rock', role: 'stone', texture: 1024, source: 'granite_rock_pkeem_mid.glb',
     name: 'Granite Rock', url: 'https://www.fab.com/listings/d1777536-668e-47c7-8506-e600d0900eed' },

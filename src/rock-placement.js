@@ -1,17 +1,22 @@
 // Exact cell producer, shared by the module worker and synchronous fallback.
 import { Vector3, Quaternion } from '../vendor/three.core.js';
-import { regolithCover, rockPatch } from './rock-geology.js';
+import { layered, regolithCover, rockPatch } from './rock-geology.js';
 import { blowdown } from './vegetation/woodland-pattern.js';
 import { direction, mixBits } from './vegetation/cell-grid.js';
+import { packCover, packGround } from './rock-lanes.js';
 
 const _v = new Vector3(), _east = new Vector3(), _north = new Vector3();
 const _normal = new Vector3(), _up = new Vector3(), _centre = new Vector3();
 const _yaw = new Quaternion();
 const Y = new Vector3(0, 1, 0);
 const _strike = new Vector3(), _contour = new Vector3(), _parent = new Vector3();
+const _run = new Vector3(), _across = new Vector3(), _at = new Vector3();
 const bedDip = new Vector3(.2, -.41, .32);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const unit = (seed, k) => (mixBits((seed + Math.imul(k, 0x9e3779b9)) >>> 0) >>> 8) / 16777216;
+// Rock breaks into a few large pieces and very many small ones: the number of
+// pieces longer than d falls as d to the minus `fall`. `u` picks one.
+const broken = (u, lo, hi, fall) => lo * (1 - u * (1 - (lo / hi) ** fall)) ** (-1 / fall);
 
 function tangents(up, east, north) {
   east.set(-up.y, up.x, 0);
@@ -77,13 +82,22 @@ const LITTER = {
   ice: 0.03, ember: 0.14, ash: 0.2, regolith: 0.22, slime: 0.05, weird: 0.05,
 };
 // how long a rock laid in each part is, along its longest side, in metres
-const SIZE = { stone: [0.45, 1.7], woodStone: [0.45, 1.7], shoreStone: [0.4, 1.3], boulder: [1.4, 4.8], shore: [1.6, 4.4],
-  ledge: [2.4, 7], outcrop: [7, 26], snow: [3, 9], cobble: [0.14, 0.42], pebbles: [0.7, 1.5], rubble: [1.3, 2.9],
+const SIZE = { stone: [0.45, 1.7], woodStone: [0.45, 1.7], shoreStone: [0.4, 1.3], boulder: [1.4, 6.2], shore: [1.6, 4.4],
+  ledge: [2.4, 8], outcrop: [6.5, 30], snow: [2.6, 9], cobble: [0.14, 0.42], pebbles: [0.7, 1.5], rubble: [1.3, 2.9],
   log: [1.5, 6.5], stump: [1.1, 2.2], snag: [1.8, 3.8], stick: [0.8, 2.4] };
-const BLOCK_SIZE = [2.4, 7.5];
+const BLOCK_SIZE = [2, 9];
+// How deep a stone sits in the ground, as a share of its height: what lies
+// there has been sinking, and been silted up, since it fell. Of a patch of
+// broken stone the soil has filled all but the heads.
+const BED = { stone: [.2, .26], woodStone: [.22, .28], shoreStone: [.2, .3], boulder: [.17, .24], shore: [.17, .24], ledge: [.14, .2],
+  outcrop: [.08, 0], snow: [.1, .12], cobble: [.24, .3], pebbles: [.4, .2], rubble: [.42, .22], log: [.05, 0], stump: [.05, 0], snag: [.05, 0], stick: [.14, 0] };
+// and how far, in radians, it has come to rest off the way it was scanned
+const TIP = { stone: .3, woodStone: .3, shoreStone: .26, cobble: .34, boulder: .17, shore: .15 };
+// Blown sand, dust, ash and firn, or in a wood the duff, on what stands in it.
+const DUST = { grass: .1, forest: .17, dryland: .34, rock: .24, shore: .3, snow: 0, sand: .72,
+  ice: .8, ember: .5, ash: .5, regolith: .56, slime: .35, weird: .3 };
 const STRETCH = [0.4, 3.2];   // no scan is laid smaller or larger than this many times its own size
 const TALLEST = 0.88 + 0.26;   // the most a rock is stretched upwards
-const sole = [[0, .5], [-.36, .41], [.36, .41], [-.5, 0], [.5, 0]];
 // how far a rock leans into the slope it lies on
 const SETTLE = { stone: 0.85, woodStone: 0.85, shoreStone: 0.85, boulder: 0.6, shore: 0.6, ledge: 0.9, outcrop: 0.3, snow: 0.9, cobble: 0.85, pebbles: 1, rubble: 1,
   log: 1, stump: 0.35, snag: 0.12, stick: 1 };
@@ -125,7 +139,8 @@ export function logSupport(heights, step, water = -Infinity) {
 }
 
 // Every rock of one cell. Heights come from the same field the walker stands on.
-export function buildRockCell(p, roles, tier, cell, exclusions) {
+// `ground` is told what kind of country the cell is.
+export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
   const full = p.fullMaxFreq, rocks = [];
   const far = tier.cell > 100, litter = !!tier.litter;
   direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _centre);
@@ -135,6 +150,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
   const biome = p.biomeAt(_centre, h0);
   const base = (litter ? LITTER : far ? FAR : NEAR)[biome];
   if (!base) return rocks;
+  ground?.(biome);
   tangents(_centre, _east, _north);
   const span = tier.cell * 0.3;
   const hx = p.height(_v.copy(_centre).addScaledVector(_east, span / p.R).normalize(), full);
@@ -143,18 +159,24 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
   const steep = smooth((p.pal?.slopeLo ?? 0.08) * 0.8, (p.pal?.slopeHi ?? 0.24) * 1.6, slope);
   const seed = mixBits((Math.imul(cell.face + 1, 0x9e3779b1) ^ Math.imul(cell.x, 0x85ebca77) ^ Math.imul(cell.y, 0xc2b2ae3d) ^ p.intSeed ^ tier.salt) >>> 0);
   const patch = impact ? regolithCover(p, _centre, impact.ejecta, Infinity, tier) : rockPatch(p, _centre, far, 0);
-  const chance = tier.blocks ? .035 + .23 * patch + .11 * steep
+  // Nothing rests where the hillside is a wall (src/cliff-placement.js): it has gone to the foot.
+  const rests = 1 - smooth(.78, 1.08, slope);
+  if (!rests) return rocks;
+  const chance = rests * (tier.blocks ? .035 + .23 * patch + .11 * steep
     : litter ? Math.min(0.6, base * (0.25 + 2.2 * patch + 1.5 * steep))
-    : Math.min(far ? 0.3 : 0.42, base * (far ? 0.04 + 0.55 * patch + 2.2 * steep : 0.07 + 2.6 * patch + 1.7 * steep));
+    : Math.min(far ? 0.3 : 0.42, base * (far ? 0.04 + 0.55 * patch + 2.2 * steep : 0.07 + 2.6 * patch + 1.7 * steep)));
   // camps, pads and buildings keep their ground clear
   const blocked = exclusions?.(_centre, h0, tier.cell);
-  // The local prototypes also identify the source of the scans mixed into
-  // their set. This selection is already frozen in the worker snapshot.
-  const bedded = p.crust && !litter && roles.outcrop?.some(a => a.id.startsWith('strata-'));
-  const orient = bedded || (p.crust && !litter && roles.outcrop?.some(a => a.id.startsWith('joint-')));
+  const orient = p.crust && !litter, bedded = orient && layered(p);
 
-  // `within` narrows the part's range of sizes to a share of it, from the small end
-  const place = (role, s, t, lane, within = 1, at = null, parent = null) => {
+  // The weather of the cell, for what lies on its stones.
+  const living = p.type === 'lush' || p.type === 'ocean';
+  const damp = living ? smooth(-.08, .42, p.landMoisture(_centre)) * (biome === 'forest' ? .85 : biome === 'grass' ? .44 : .2) : 0;
+  const dust = DUST[biome] ?? .2;
+
+  // `metres` is how long it is; without one it takes its size from its part's
+  // own range, the largest being rarest.
+  const place = (role, s, t, lane, { metres = 0, at = null, parent = null } = {}) => {
     const list = roles[role];
     if (!list?.length) return null;
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x27d4eb2f)) >>> 0);
@@ -163,32 +185,44 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     const asset = list[Math.floor(unit(laneSeed, 3) * list.length) % list.length];
     const u = unit(laneSeed, 4);
     const [sizeLo, sizeHi] = tier.blocks ? BLOCK_SIZE : SIZE[role];
-    const scale = Math.min(STRETCH[1], Math.max(role === 'cobble' ? 0.14 : STRETCH[0], sizeLo * (sizeHi / sizeLo) ** (u * u * within) / asset.longest));
+    const longest = metres || (asset.flat || asset.wood ? sizeLo * (sizeHi / sizeLo) ** (u * u) : broken(u, sizeLo, sizeHi, 1.7));
+    const scale = Math.min(STRETCH[1], Math.max(role === 'cobble' ? 0.14 : STRETCH[0], longest / asset.longest));
     // The wide ring keeps only boulders. Drop the rest before their ground is measured.
     if (tier.least && (asset.flat || asset.wood || asset.reach * scale * TALLEST <= tier.least)) return null;
     const h = p.height(_up, full, impact);
     if (p.hasLiquid && h < p.seaLevel - (role === 'log' ? 1.4 : 0.4)) return null;
+    // A river goes round its stones. What is light, or small, it has taken along.
+    if (p.landform && p.groundAt(_up).river < (asset.wood ? 1.2 : asset.flat || role === 'cobble' ? 0.2 : -1e9)) return null;
     const footprint = asset.footprint * scale;
     const root = new Vector3().copy(_up).multiplyScalar(p.R + h);
     if (blocked?.(root, footprint + 1.5)) return null;
     // the ground under it, over its own width
     tangents(_up, _east, _north);
     const reach = Math.max(0.5, footprint * 0.7);
-    const ex = p.height(_v.copy(_up).addScaledVector(_east, reach / p.R).normalize(), full) - h;
-    const ez = p.height(_v.copy(_up).addScaledVector(_north, reach / p.R).normalize(), full) - h;
+    // (a cobble lies as the hillside does: three samples each would be most of the work)
+    const small = role === 'cobble';
+    const ex = small ? (hx - h0) / span * reach : p.height(_v.copy(_up).addScaledVector(_east, reach / p.R).normalize(), full) - h;
+    const ez = small ? (hz - h0) / span * reach : p.height(_v.copy(_up).addScaledVector(_north, reach / p.R).normalize(), full) - h;
     _normal.copy(_up).multiplyScalar(reach).addScaledVector(_east, -ex).addScaledVector(_north, -ez).normalize();
     const lean = SETTLE[role];
     const axis = new Vector3().copy(_up).lerp(_normal, lean).normalize();
     const tilt = Math.hypot(ex, ez) / reach;
-    let sink = (1 - lean) * tilt * footprint + (asset.flat ? 0.02 + 0.12 : 0.05) * asset.about.size[1] * scale;
+    const [bed, deeper] = BED[role];
+    let sink = (1 - lean) * tilt * footprint + (bed + deeper * unit(laneSeed, 16)) * asset.about.size[1] * scale;
     // on level ground only the head of a crag stands out of the turf, a tor
     if (role === 'outcrop') sink += (0.18 + 0.3 * unit(laneSeed, 10)) * (1 - smooth(0.1, 0.4, tilt)) * asset.about.size[1] * scale;
-    root.addScaledVector(axis, -sink);
+    const tip = TIP[role];
+    if (tip) {
+      const heading = unit(laneSeed, 17) * Math.PI * 2, by = tip * (unit(laneSeed, 18) ** 1.5);
+      axis.addScaledVector(_east, Math.cos(heading) * by).addScaledVector(_north, Math.sin(heading) * by).normalize();
+      sink += footprint * by * .35;
+    }
     const quaternion = new Quaternion().setFromUnitVectors(Y, axis);
     const angle = orient && (role === 'outcrop' || role === 'ledge' || role === 'boulder')
       ? rockYaw(p, bedded, role, asset.about.size, quaternion, parent, laneSeed)
       : unit(laneSeed, 5) * Math.PI * 2;
     quaternion.multiply(_yaw.setFromAxisAngle(Y, angle));
+    root.addScaledVector(axis, -sink);
     if (role === 'log') {
       const alongX = asset.about.size[0] >= asset.about.size[2];
       const storm = blowdown(_up.x*p.R,_up.y*p.R,_up.z*p.R,p.intSeed);
@@ -217,136 +251,84 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
       }
     }
     const tall = scale * (asset.flat ? 1 : 0.88 + 0.26 * unit(laneSeed, 6));
-    const rock = { asset, root, quaternion, inverse: quaternion.clone().invert(), scale, tall,
+    const inverse = quaternion.clone().invert();
+    const rock = { asset, root, quaternion, inverse, scale, tall,
       up: _up.clone(), ground: p.R + h, lift: null, turn: laneSeed & 7, footprint,
-      reach: asset.reach * Math.max(scale, tall), shade: 0.84 + 0.24 * unit(laneSeed, 7) };
+      reach: asset.reach * Math.max(scale, tall), shade: 0.86 + 0.2 * unit(laneSeed, 7) };
+    // The ground where it lies, in its own frame, and what the weather lays on it there.
+    _run.copy(_up).multiplyScalar(p.R + h).sub(root).applyQuaternion(inverse);
+    _across.copy(_normal).applyQuaternion(inverse);
+    const slopeX = -_across.x / _across.y, slopeZ = -_across.z / _across.y;
+    rock.bed = packGround((_run.y - slopeX * _run.x - slopeZ * _run.z) / (asset.about.size[1] * tall), slopeX, slopeZ);
+    const snow = living ? p.snowWeightAt(_up, h) : 0;
+    rock.cover = packCover(snow, damp * (.55 + .9 * unit(laneSeed, 19)), dust * (asset.flat && !asset.wood ? 1.7 : 1) * (.6 + .8 * unit(laneSeed, 21)) * (1 - snow));
     if (impact) rock.shade *= 1 + .52 * impact.ejecta - .32 * impact.floor;
     rocks.push(rock);
     return rock;
   };
-  // What a rock has shed lies about its foot: pebbles and rubble, half under its edge.
   // Water-worn pebbles lie by water, rubble on open ground, and single small stones anywhere.
   const loose = (laneSeed) => biome === 'shore' && roles.pebbles?.length && unit(laneSeed, 30) < 0.6 ? 'pebbles'
-    : BARE.has(biome) && roles.rubble?.length && unit(laneSeed, 30) < 0.4 ? 'rubble' : 'cobble';
-  const shed = (rock, s, t, lane, most) => {
-    if (tier.least || !rock || rock.asset.flat || rock.asset.wood) return;
-    const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x7feb352d)) >>> 0);
-    const count = Math.floor(unit(laneSeed, 0) * (most + 1));
-    const fall = _normal.clone().addScaledVector(rock.up,-_normal.dot(rock.up));
-    const rake = smooth(.04,.31,fall.length());
-    fall.normalize();
-    const side = new Vector3().crossVectors(fall,rock.up);
-    for (let k = 0; k < count; k++) {
-      const angle = unit(laneSeed, 1 + k) * Math.PI * 2, out = rock.footprint * (0.75 + 0.4 * unit(laneSeed, 9 + k)) / tier.cell;
-      if (unit(laneSeed,20+k) < rake) {
-        const at = _v.copy(rock.up).addScaledVector(fall,out*tier.cell*(1.1 + unit(laneSeed,27+k)*1.3)/p.R)
-          .addScaledVector(side,Math.cos(angle)*rock.footprint*.92/p.R).normalize();
-        place(loose(laneSeed+k),0,0,1000+lane*8+k,1,at);
-        continue;
-      }
-      place(loose(laneSeed + k), s + Math.cos(angle) * out, t + Math.sin(angle) * out, 1000 + lane * 8 + k);
-    }
+    : BARE.has(biome) && roles.rubble?.length && unit(laneSeed, 30) < 0.12 ? 'rubble' : 'cobble';
+  const sized = (metres) => metres < .43 ? 'cobble'
+    : metres < 1.45 ? (biome === 'forest' ? 'woodStone' : biome === 'shore' ? 'shoreStone' : 'stone') : biome === 'shore' ? 'shore' : 'boulder';
+
+  const snowed = biome === 'snow';
+
+  // The way loose stone has gone from a place: down the slope, or on the level
+  // along some old joint. Gives the spot some metres along it and to the side.
+  const spread = (s, t, laneSeed) => {
+    const middle = direction(cell.face, cell.x + s, cell.y + t, cell.n, new Vector3());
+    tangents(middle, _east, _north);
+    const old = unit(laneSeed, 0) * Math.PI * 2;
+    const along = _east.clone().multiplyScalar(h0 - hx).addScaledVector(_north, h0 - hz).multiplyScalar(4 / span)
+      .addScaledVector(_east, Math.cos(old) * .35).addScaledVector(_north, Math.sin(old) * .35).normalize();
+    const side = new Vector3().crossVectors(middle, along);
+    return (a, b) => _at.copy(middle).addScaledVector(along, a / p.R).addScaledVector(side, b / p.R).normalize();
   };
 
-  // A resistant bed crops out along a contour, with lower detached
-  // blocks below it. Work in a tangent frame, never in cube-face axes.
-  // This is a separate seed lane, so small stones keep their positions.
-  const cliffs = roles.cliff;
-  if (far && cliffs?.length && slope > .38 && h0 > (p.landDatum ?? 0) + 180
-    && unit(seed, 600) < smooth(.38, .94, slope) * (.046 + .21 * patch)) {
-    const asset = cliffs[Math.floor(unit(seed, 601) * cliffs.length)];
-    const down = _east.clone().multiplyScalar(h0 - hx).addScaledVector(_north, h0 - hz).normalize();
-    const strike = new Vector3().crossVectors(_centre, down);
-    const anchor = _centre.clone().addScaledVector(strike, (unit(seed, 602) - .5) * 86 / p.R).normalize();
-    const size = .93 + 1.24 * unit(seed, 603);
-    const [sx, sy, sz] = asset.about.size;
-    // Continue the bed into the slope on both ends. The central faces
-    // keep their seed lanes, the two returns follow the local contour.
-    const pieces = 2 + Math.floor(unit(seed, 604) * 2);
-    const step = size * sx * .44;
-    const rake = (unit(seed, 605) - .5) * .68;
-    const origin = new Vector3();
-    for (let k = 0; k < pieces + 2; k++) {
-      const end = k >= pieces;
-      const t = end ? (k === pieces ? -1 : 1) * (pieces + .6) * .5 : k - (pieces - 1) * .5;
-      const lane = 630 + k * 8;
-      const core = k === (pieces >> 1);
-      const scale = size * (core ? 1 : (end ? .36 : .66) + .31 * unit(seed, lane));
-      const tall = scale * (core ? 1.07 : (end ? .66 : .83) + .20 * unit(seed, lane + 1));
-      const reach = Math.hypot(sx * scale * .5, sy * tall, sz * scale * .5);
-      const footprint = asset.footprint * scale;
-      const stagger = t*step*rake + (unit(seed, lane + 2) - .5) * sz * scale * .52;
-      const up = anchor.clone().addScaledVector(strike, t * step / p.R)
-        .addScaledVector(down, stagger / p.R).normalize();
-      // Project the ends onto a dipping bed instead of stamping an
-      // identical cliff at each sample of the hillside.
-      let h = p.height(up, full);
-      if (end) {
-        const dip = .16*strike.x - .13*strike.z + rake;
-        const slide = Math.max(-step, Math.min(step, (h - h0 + dip*t*step) / slope));
-        up.addScaledVector(down, slide / p.R).normalize();
-        h = p.height(up, full);
-      }
-      if (p.hasLiquid && h < p.seaLevel + reach) continue;
-      // A cliff scanned from the front is open at its back. Face +Z
-      // downhill and require a wall of actual terrain behind the crown.
-      const rise = p.height(_v.copy(up).addScaledVector(down, -sz * scale * .65 / p.R).normalize(), full) - h;
-      if (rise < sy * tall * .26) continue;
-      const quaternion = new Quaternion().setFromUnitVectors(Y, up);
-      // Follow the local bend in the contour, not just the slope
-      // measured at the cell centre. Keep the exposed face downhill.
-      const half = sx * scale * .40;
-      const east = p.height(_v.copy(up).addScaledVector(strike, half / p.R).normalize(), full);
-      const west = p.height(_v.copy(up).addScaledVector(strike, -half / p.R).normalize(), full);
-      const twist = (west-east) / (2 * half * slope);
-      origin.copy(down).addScaledVector(strike, Math.max(-.55, Math.min(.55, twist)))
-        .applyQuaternion(quaternion.clone().invert());
-      quaternion.multiply(_yaw.setFromAxisAngle(Y, Math.atan2(origin.x, origin.z) + (end ? 1.24 : core ? .38 : .87) * (unit(seed, lane + 3) - .5) + .08*t));
-      // Check the toe and both returns AFTER yaw. A centre-only probe
-      // leaves a horizontal lip in the air where the slope falls away.
-      let sink = Math.max((end ? .52 : .23) * sy * tall, .92 * sy * tall - rise * .7);
-      for (const [x, z] of sole) {
-        _v.set(x * sx, 0, z * sz).applyQuaternion(quaternion).multiplyScalar(scale / p.R).add(up).normalize();
-        sink = Math.max(sink, h - p.height(_v, full) + 1.4);
-      }
-      if (sink > sy * tall * .99) continue;
-      const root = up.clone().multiplyScalar(p.R + h - sink);
-      if (blocked?.(root, footprint + 3)) continue;
-      rocks.push({ asset, root, quaternion, inverse: quaternion.clone().invert(), scale, tall, up,
-        ground: p.R + h, lift: null, turn: seed & 7, footprint, reach, shade: .91 + .1 * unit(seed, lane + 4) });
-      // Break up the foot across the strike and down the runout. Place
-      // each fragment on its own ground, even across a cell boundary.
-      const face = new Vector3(0,0,1).applyQuaternion(quaternion);
-      const side = new Vector3(1,0,0).applyQuaternion(quaternion);
-      const skew = ((seed & 7) - 3.5)*.057;
-      // Step the returns back into the hill with independent lanes
-      // so the debris fan keeps the same positions and size distribution.
-      for (let j = 0; j < 2; j++) {
-        const sideSign = end ? Math.sign(t) : (j ? -1 : 1);
-        const along = sideSign*(end ? .29 + j*.24 : .43);
-        const at = _v.copy(up).addScaledVector(side, along*sx*scale/p.R)
-          .addScaledVector(face, (end ? .17 - j*.24 : -.08)*sz*scale/p.R).normalize();
-        place('outcrop', 0, 0, 1310+4*k+j, end ? .58 : .82, at, side);
-      }
-      if (end) continue;
-      for (let j = 0; j < 11; j++) {
-        const id = 710 + 32*k + j;
-        // A broken return on each side connects the exposed bed to
-        // smaller, more widely dispersed fragments on the debris fan.
-        const apron = j >= 3;
-        const length = apron ? .38 + .93*unit(seed,id) : .22 + .24*unit(seed,id);
-        const width = apron ? (unit(seed,id+12)-.5)*(.56+length*.39) + length*skew
-          : j === 2 ? .11 : (j ? -1 : 1)*(.32+.12*unit(seed,id+12));
-        const at = _v.copy(up).addScaledVector(side, width*sx*scale/p.R)
-          .addScaledVector(face, length*sz*scale/p.R).normalize();
-        // Keep the large detached blocks close to the scarp. Small
-        // pieces extend the footprint downhill instead of forming a ring.
-        const block = !apron || (j === 3 && length < .87);
-        place(block ? 'outcrop' : 'boulder', 0, 0, id, block ? 1 : .94, at, side);
-      }
+  // Stones lie where something broke: one large piece, or a shelf of the bed
+  // itself, and about it what came off it, most of it small, thick at the foot
+  // and thinning out down the slope. Between such places the ground is clear.
+  const strewn = (rock, s, t, lane, lead, count, run) => {
+    const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x7feb352d)) >>> 0), spot = spread(s, t, laneSeed);
+    const long = 1.25 + .9 * unit(laneSeed, 1) + .8 * steep;
+    const parent = rock && orient ? _parent.set(rock.asset.about.size[0] >= rock.asset.about.size[2] ? 1 : 0, 0,
+      rock.asset.about.size[0] >= rock.asset.about.size[2] ? 0 : 1).applyQuaternion(rock.quaternion).clone() : null;
+    const foot = lead * .42;
+    for (let k = 0; k < count; k++) {
+      const id = 40 + k * 6, u = unit(laneSeed, id);
+      const metres = broken(u, .15, Math.max(.3, lead * .52), 2);
+      // the small go furthest, but most of everything stays by the foot
+      const out = foot * (.55 + .3 * unit(laneSeed, id + 4)) + run * -Math.log(1 - .95 * unit(laneSeed, id + 1)) * .5 * (1.15 - .6 * Math.min(1, metres / lead));
+      const angle = unit(laneSeed, id + 2) * Math.PI * 2;
+      place(sized(metres), 0, 0, 1000 + lane * 32 + k,
+        { metres, at: spot(out * (Math.cos(angle) * long + .55 * steep), out * Math.sin(angle) / Math.sqrt(long)), parent });
     }
-  }
-
+    // chips and grit the foot has caught, half under its edge; turf hides most of it
+    if (tier.least || lead < 1.1 || snowed || (!BARE.has(biome) && biome !== 'shore' && unit(laneSeed, 8) < .7)) return;
+    const skirt = 1 + Math.floor(Math.min(3, lead) * unit(laneSeed, 2));
+    for (let k = 0; k < skirt; k++) {
+      const angle = unit(laneSeed, 10 + k) * Math.PI * 2, out = foot * (.62 + .4 * unit(laneSeed, 20 + k));
+      place(biome === 'shore' && roles.pebbles?.length ? 'pebbles' : 'rubble', 0, 0, 3000 + lane * 8 + k,
+        { metres: Math.min(2.9, .7 + lead * (.35 + .4 * unit(laneSeed, 30 + k))), at: spot(Math.cos(angle) * out + foot * .3 * steep, Math.sin(angle) * out) });
+    }
+  };
+  // Broken stone with nothing standing over it lies in a streak, not in a heap.
+  const streak = (s, t, lane) => {
+    const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x4cf5ad43)) >>> 0), spot = spread(s, t, laneSeed);
+    const count = 3 + Math.floor(4 * unit(laneSeed, 1)), wide = 1.3 + 1.2 * unit(laneSeed, 2);
+    for (let k = 0; k < count; k++) {
+      const a = k - (count - 1) / 2, metres = wide * (1 - .7 * Math.abs(a) / count) * (.8 + .4 * unit(laneSeed, 10 + k));
+      place('rubble', 0, 0, 1000 + lane * 8 + k, { metres, at: spot(a * wide * .5, (unit(laneSeed, 20 + k) - .5) * wide * .7) });
+    }
+    // and thins out to single stones all round
+    const stray = 5 + Math.floor(7 * unit(laneSeed, 3));
+    for (let k = 0; k < stray; k++) {
+      const angle = unit(laneSeed, 30 + k) * Math.PI * 2, out = .5 + .9 * -Math.log(1 - .93 * unit(laneSeed, 50 + k));
+      place('cobble', 0, 0, 2000 + lane * 16 + k, { metres: broken(unit(laneSeed, 70 + k), .14, .42, 1.6),
+        at: spot(Math.cos(angle) * out * wide * (.3 + .3 * count), Math.sin(angle) * out * wide * .9) });
+    }
+  };
   const n = tier.lanes;
   const deadwood = !far && !litter && !tier.least && roles.log?.length ? DEADWOOD[biome] ?? 0 : 0;
   for (let lane = 0; lane < n * n; lane++) {
@@ -366,33 +348,46 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
         }
       }
     }
-    if (unit(laneSeed, 0) >= chance) continue;
     const s = (lane % n + unit(laneSeed, 1)) / n, t = (Math.floor(lane / n) + unit(laneSeed, 2)) / n;
     const pick = unit(laneSeed, 8);
-    const snowy = biome === 'snow' && roles.snow?.length > 0;
+    if (unit(laneSeed, 0) >= chance * (far || litter || tier.blocks ? 1 : .2)) {
+      // a stray, a long way from any of its kind
+      if (!far && !litter && !tier.blocks && unit(laneSeed, 9) < base * .035) place(sized(broken(pick, .2, 1.3, 1.6)), s, t, lane);
+      continue;
+    }
+    const drifted = snowed && roles.snow?.length > 0 && pick < .3;
     if (tier.blocks) {
       place(pick < .29 ? 'ledge' : 'boulder', s, t, lane);
     } else if (litter) {
-      place(loose(laneSeed), s, t, lane);
+      const kind = loose(laneSeed);
+      if (kind === 'rubble') streak(s, t, lane);
+      else place(kind, s, t, lane);
     } else if (far) {
+      // a crag sheds: boulders lie about its foot and down the slope from it
       const crag = place('outcrop', s, t, lane);
-      // a crag sheds: boulders lie about its foot
-      const fallen = 2 + Math.floor(unit(laneSeed, 9) * 5);
-      const around = ((crag?.footprint ?? 6) + 8) * 2 / tier.cell;
+      const lead = crag ? crag.scale * crag.asset.longest : 9;
+      const fallen = 3 + Math.floor(unit(laneSeed, 9) * 8);
+      _run.copy(_east).multiplyScalar(h0 - hx).addScaledVector(_north, h0 - hz).multiplyScalar(1 / span);
       const alongX = crag && crag.asset.about.size[0] >= crag.asset.about.size[2];
-      const parent = crag && orient ? _parent.set(alongX ? 1 : 0, 0, alongX ? 0 : 1).applyQuaternion(crag.quaternion) : null;
+      const parent = crag && orient ? _parent.set(alongX ? 1 : 0, 0, alongX ? 0 : 1).applyQuaternion(crag.quaternion).clone() : null;
+      const down = _run.clone();
+      direction(cell.face, cell.x + s, cell.y + t, cell.n, _at);
+      const middle = _at.clone();
       for (let k = 0; k < fallen; k++) {
-        place(snowy ? 'snow' : 'boulder', s + (unit(laneSeed, 20 + k) - 0.5) * around,
-          t + (unit(laneSeed, 40 + k) - 0.5) * around, 100 + lane * 8 + k, 0.8, null, parent);
+        const metres = broken(unit(laneSeed, 20 + k), 1.2, Math.min(8, lead * .5), 1.6);
+        const out = (crag?.footprint ?? 4) * .7 + lead * -Math.log(1 - .93 * unit(laneSeed, 40 + k)) * .8;
+        const angle = unit(laneSeed, 60 + k) * Math.PI * 2;
+        tangents(middle, _east, _north);
+        const spot = _at.copy(middle).addScaledVector(_east, Math.cos(angle) * out / p.R).addScaledVector(_north, Math.sin(angle) * out / p.R)
+          .addScaledVector(down, 1.7 * out / p.R).normalize();
+        place(drifted ? 'snow' : 'boulder', 0, 0, 100 + lane * 16 + k, { metres, at: spot, parent });
       }
-    } else if (biome === 'shore') {
-      if (pick < 0.4) shed(place('shore', s, t, lane), s, t, lane, 2);
-      else shed(place('shoreStone', s, t, lane), s, t, lane, 0.6);
     } else {
-      const big = 0.14 + 0.2 * patch + 0.1 * steep, shelf = big + 0.03 + 0.1 * steep * patch;
-      if (pick < big) shed(place(snowy ? 'snow' : 'boulder', s, t, lane), s, t, lane, snowy ? 0 : 3.6);
-      else if (pick < shelf) shed(place(snowy ? 'snow' : 'ledge', s, t, lane), s, t, lane, snowy ? 0 : 3);
-      else shed(place(biome === 'forest' ? 'woodStone' : 'stone', s, t, lane), s, t, lane, snowy ? 0 : 0.8);
+      const shelf = pick > 1 - (.05 + .16 * steep + .1 * patch);
+      const lead = shelf ? broken(unit(laneSeed, 5), 2.4, 8, 1.7) : broken(unit(laneSeed, 5), .5, drifted ? 7 : 4.2 + 2 * steep, 1.45);
+      const rock = place(drifted && lead > 1.4 ? 'snow' : shelf ? 'ledge' : sized(lead), s, t, lane, { metres: lead });
+      strewn(rock, s, t, lane, lead, Math.round((3 + 11 * unit(laneSeed, 6)) * (.55 + .5 * Math.sqrt(lead))),
+        1.3 + .7 * lead + 4 * unit(laneSeed, 7));
     }
   }
   // The same cell serves two tiers: its stones near by, its boulders, which

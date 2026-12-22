@@ -23,7 +23,7 @@ function block(rand, bedded, role) {
   const chip = role === 'scatter';
   const ledge = role === 'ledge';
   const shelf = ledge && bedded;
-  const crag = role === 'cliff' || role === 'outcrop';
+  const crag = role === 'outcrop';
   const small = role === 'stone' || (bedded && role === 'ledge');
   const n = chip ? 1 : (crag ? 4 : 2) + Math.floor((small ? 1.4 : 2.4) * rand());
   const noise = new TerrainSimplex(rand);

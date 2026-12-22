@@ -54,6 +54,13 @@ export function rockPatch(p, dir, far, ejecta, cutoff = Infinity) {
   return scattered + (1 - scattered) * ejecta;
 }
 
+// Whether the stone of a world parts along its beds, or along its joints.
+export function layered({ type, crust }) {
+  if (!crust || crust.molten || type === 'lava') return type === 'desert';
+  return type === 'desert' || (type === 'barren' ? crust.sediment > .46 && crust.resistant < .64
+    : crust.sediment > .42 && crust.resistant < .7);
+}
+
 // Area occupied by exposed blocks and their broken apron. Use both
 // wavelengths in the surface and in the cell producer. A 96 m cell
 // straddles the two scales, while fine stones favour the local apron.

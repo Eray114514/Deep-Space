@@ -9,7 +9,7 @@ export { disposeRockMaterial } from './rock-grain.js';
 
 const sizes = {
   stone: [1.12, .78, .92], boulder: [3.7, 2.46, 3.13], ledge: [6.8, 1.65, 4.3],
-  cliff: [19, 13, 9.7], outcrop: [9, 6, 6.4], scatter: [1.3, .15, .95], snow: [3.4, 2.1, 3],
+  outcrop: [9, 6, 6.4], scatter: [1.3, .15, .95], snow: [3.4, 2.1, 3],
 };
 const registry = new Map(ROCKS.map(({ id, role }) => [id, role]));
 export function localRock(id) {
