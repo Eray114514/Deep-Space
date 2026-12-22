@@ -34,7 +34,7 @@ export const SCATTER_ENABLED = true;
 // wind strength per prop kind (0 = rigid)
 const SWAY = {
   grass: 0.08, grassNear: 0.08, grassMid: 0.08, grassFar: 0.08, grassWide: 0.05, grassCrest: 0.05,
-  shrub: 0.05,
+  shrub: 0.05, shrubFar: 0.05,
 };
 
 const CELL_M = 9;            // metres per scatter cell (approx)
@@ -44,7 +44,7 @@ const DEFAULT_RANGE = 5;     // overridden by the central quality profile
 // up as props sliding around while you walk
 const CAPS = {
   grassNear: 14000, grassMid: 30000, grassFar: 60000, grassWide: 60000, grassCrest: 48000,
-  shrub: 5000, default: 2000,
+  shrub: 5000, shrubFar: 5000, default: 2000,
 };
 export function capFor(kind) { return CAPS[kind] ?? CAPS.default; }
 const SHOW_BELOW_ALT = 600;  // metres
@@ -91,7 +91,7 @@ let _plantHeight = 0;
 // Legacy low-poly props (rocks, boulders, crystals, blobs, cactuses, glowing
 // pods) have been removed so only high-detail shrubs and grass remain until
 // T4c/T4d replacements land.
-const FLORA_KINDS = ['shrub'];
+const FLORA_KINDS = ['shrub', 'shrubFar'];
 const GRASS_LODS = [
   ['grassNear', 'grass', 0, 8],
   ['grassMid', 'grassMid', 8, 24],
@@ -144,15 +144,17 @@ export class Scatter {
     // The planet owns the geometries — the far tier shares them.
     this.flora = planet.flora || (planet.flora = buildFlora(planet));
     for (const kind of FLORA_KINDS) {
+      if (kind === 'shrubFar' && !this.field) continue; // the ring of the CPU ends before it
       // shrubs match the tree field's Lambert foliage lighting so they never
       // frost white under sky reflections or turn pitch-black in mipmaps
       let mat = new THREE.MeshLambertMaterial({
         color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
         map: this.flora.trees.atlas, alphaTest: 0.22,
       });
+      mat.userData.coarse = kind === 'shrubFar';
       const frame = this.shrubFrame || this.frame;
-      mat = applyWindSway(mat, SWAY[kind] || 0, true, frame);
-      const im = this.addMesh(planet, kind, this.flora[kind], mat, frame);
+      mat = applyWindSway(mat, SWAY[kind], true, frame);
+      const im = this.addMesh(planet, kind, this.flora[kind] || this.flora.trees.shrub.geometries.far, mat, frame);
       im.customDepthMaterial.side = THREE.DoubleSide;
       im.customDepthMaterial.map = this.flora.trees.atlas;
       im.customDepthMaterial.alphaTest = 0.22;
@@ -202,7 +204,7 @@ export class Scatter {
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     // Shadow casters must use the same grow/wind/pressure deformation as the
     // visible mesh. Native shadow materials do not inherit onBeforeCompile.
-    const foliage = kind === 'shrub' || kind.startsWith('grass');
+    const foliage = kind.startsWith('shrub') || kind.startsWith('grass');
     im.customDepthMaterial = applyWindSway(new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
     }), SWAY[kind] || 0, foliage, frame);

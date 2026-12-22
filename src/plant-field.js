@@ -46,22 +46,22 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //   near, mid, far   how far each level is drawn, in metres (no mid: two levels)
 //   sway             how far it moves in the wind
 //   shade            how many of its levels cast a shadow
-//   tone, pull       a scan's leaf is as dark as a leaf is; the grass it stands in is
-//                    the world's own green. The plant is lit up to `tone` times as
-//                    bright as that grass, and its green drawn `pull` of the way to
-//                    it. A flower keeps its own colours: `gain` alone brightens it.
+//   tone, gain       how bright: a scan's leaf is as dark as a leaf is, and the grass
+//                    it stands in is the world's own. The plant is made up to `tone`
+//                    times as bright as that grass, a flower `gain` times as bright
+//                    as its scan. The colours are the scan's.
 const DRAWN = [
-  { id: 'lady_fern', near: 13, mid: 30, far: 95, sway: 0.045, shade: 1, tone: 0.62, pull: 0.35 },
-  { id: 'bracken_fern', near: 13, far: 95, sway: 0.05, shade: 1, tone: 0.66, pull: 0.3 },
-  { id: 'leather_fern', near: 10, mid: 24, far: 60, sway: 0.04, shade: 0, tone: 0.6, pull: 0.3 },
-  { id: 'leafy_weeds', near: 9, far: 40, sway: 0.02, shade: 0, tone: 1.0, pull: 0.4 },
-  { id: 'grass_clumps', near: 10, far: 55, sway: 0.07, shade: 0, tone: 0.9, pull: 0.5, fill: 0.42 },
-  { id: 'tundra_grass', near: 9, far: 60, sway: 0.07, shade: 0, tone: 1.15, pull: 0, fill: 0.32 },
+  { id: 'lady_fern', near: 13, mid: 30, far: 95, sway: 0.045, shade: 1, tone: 0.62 },
+  { id: 'bracken_fern', near: 13, far: 95, sway: 0.05, shade: 1, tone: 0.66 },
+  { id: 'leather_fern', near: 10, mid: 24, far: 60, sway: 0.04, shade: 0, tone: 0.6 },
+  { id: 'leafy_weeds', near: 9, far: 40, sway: 0.02, shade: 0, tone: 1.0 },
+  { id: 'grass_clumps', near: 10, far: 55, sway: 0.07, shade: 0, tone: 0.9, fill: 0.42 },
+  { id: 'tundra_grass', near: 9, far: 60, sway: 0.07, shade: 0, tone: 1.15, fill: 0.32 },
   { id: 'field_poppy', near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1 },
   { id: 'white_windflower', near: 8, far: 100, sway: 0.07, shade: 0, gain: 2.0 },
-  { id: 'money_plant', near: 8, far: 40, sway: 0.02, shade: 0, tone: 0.74, pull: 0.3 },
-  { id: 'xanadu', near: 12, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72, pull: 0.3 },
-  { id: 'canna_lily', near: 15, mid: 40, far: 110, sway: 0.05, shade: 1, tone: 0.8, pull: 0.25 },
+  { id: 'money_plant', near: 8, far: 40, sway: 0.02, shade: 0, tone: 0.74 },
+  { id: 'xanadu', near: 12, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
+  { id: 'canna_lily', near: 15, mid: 40, far: 110, sway: 0.05, shade: 1, tone: 0.8 },
 ];
 
 const STEP = 1.5;            // the walker goes this far before the plants are handed out again
@@ -220,6 +220,8 @@ export class PlantField {
       const kind = { ...spec, near, mid, far, variants: new Array(count), materials: [], close: after(midBand ?? nearBand),
         nearEnd: after(nearBand), inner: before(nearBand), exact: Math.min(EXACT_WITHIN, after(nearBand) + 5),
         outer: midBand ? before(midBand) : 0, nearBand, midBand,
+        // under WebGL no shader knows the roof of a wood: what grows there is made darker
+        roofLoss: this.grain ? 0 : 0.5,
         index: this.kinds.length };
       this.kinds.push(kind);
       this.radius = Math.max(this.radius, far);
@@ -303,17 +305,15 @@ export class PlantField {
     this.toned = null;
   }
 
-  // Light the plants to the green of this world's grass.
+  // Set the plants' brightness by this world's grass.
   tone(grass) {
     this.toned = grass;
     const luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    const green = grass ? [grass.r, grass.g, grass.b] : [0.09, 0.14, 0.03];
+    const meadow = luma(grass ? [grass.r, grass.g, grass.b] : [0.09, 0.14, 0.03]);
     for (const kind of this.kinds) {
       for (const { material, mean } of kind.materials) {
         if (!mean || !(luma(mean) > 0)) continue;
-        const gain = kind.gain ?? Math.min(6, Math.max(1, kind.tone * luma(green) / luma(mean)));
-        const pull = kind.gain ? 0 : kind.pull, toward = kind.gain ? 0 : kind.tone * pull;
-        material.color.setRGB(...mean.map((value, k) => Math.min(9, (value * gain * (1 - pull) + green[k] * toward) / Math.max(value, 0.004))));
+        material.color.setScalar(kind.gain ?? Math.min(6, Math.max(1, kind.tone * meadow / luma(mean))));
       }
     }
   }

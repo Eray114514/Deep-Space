@@ -135,7 +135,9 @@ import { publishScanBatch } from '../src/vegetation/scan-batch.js';
   };
   const dense = shrubRoots(), sparse = shrubRoots(1.5);
   assert.ok(dense.roots.length > 0);
-  assert.deepEqual(sparse.roots, dense.roots);
+  // The ground sampled in another order may differ in its last digits.
+  const rounded = roots => JSON.parse(JSON.stringify(roots, (key, value) => typeof value === 'number' ? +value.toFixed(3) : value));
+  assert.deepEqual(rounded(sparse.roots), rounded(dense.roots));
   assert.ok(sparse.queries < dense.queries * 0.6);
   planet.dispose();
   console.log(`PASS: ${count} understory plants match worker placement, stale jobs, exclusions, vertical prefetch and fallback.`);

@@ -5,10 +5,13 @@
 import { Drift, Motes } from './forest-details.js';
 import { groveAt, undergrowth } from './grove.js';
 import * as THREE from 'three';
+import { cellDensity, cellPoverty } from './cell-sampling.js';
 import { plantSeed, randomLane, swardScale } from './surface-cells.js';
 import { excludedRoot } from './plant-footprints.js';
 import { publishScanBatch } from './scan-batch.js';
 import { COVER_WAVES } from '../terrain-detail-frame.js';
+import { groundColour } from '../rock-cover.js';
+import { packGround, packSoil } from '../rock-lanes.js';
 
 const TILE = 4, RES = 128, ROW = 5, SIZE = RES * ROW, PERIOD = TILE * ROW;
 const PX = RES / TILE;
@@ -20,8 +23,9 @@ const delta = new THREE.Vector3(), up = new THREE.Vector3(), right = new THREE.V
 const axis = new THREE.Vector3(), across = new THREE.Vector3(), point = new THREE.Vector3();
 const mat = new THREE.Matrix4(), scale = new THREE.Vector3();
 const Y = new THREE.Vector3(0, 1, 0), X = new THREE.Vector3(1, 0, 0);
-const sample = { normal: new THREE.Vector3() };
-const natural = ['dead_branch', 'granite_rock', 'sharp_granite'];
+const sample = { normal: new THREE.Vector3() }, soil = new THREE.Color();
+const natural = ['dead_branch', 'granite_rock', 'sharp_granite', 'beach_rock'];
+const SHADOWED = 0.09;   // metres: smaller chips cast less than a texel of shadow
 const smooth = THREE.MathUtils.smoothstep;
 
 function contactTexture(size) {
@@ -61,19 +65,21 @@ function wear(p) {
 // Cache the same stride, rank, jitter, width and azimuth used by GPU
 // placement. Tangential coordinates do not depend on the chunk's LOD lift.
 function projectCell(chart, cell, field) {
-  const d = cell.data, stride = field.stride, bins = new Map();
+  const d = cell.data, stride = field.stride, bins = new Map(), poor = cellPoverty(d[7]);
   up.fromArray(d, 16);
   axis.crossVectors(Math.abs(up.y) > 0.93 ? X : Y, up).normalize();
   across.crossVectors(axis, up);
   for (let lane = 0; lane < stride * stride; lane++) {
     const seed = plantSeed(cell.seed, lane, 0);
-    if (randomLane(seed, 0) >= Math.fround(d[7] * chart.density)) continue;
+    if (randomLane(seed, 0) >= Math.fround(cellDensity(d[7]) * chart.density)) continue;
     const s = (lane % stride + randomLane(seed, 1)) / stride;
     const t = (Math.floor(lane / stride) + randomLane(seed, 2)) / stride;
     const width = (0.78 + 0.14 * randomLane(seed, 3)) * swardScale(d, 0, s, t, randomLane(seed, 10)).width;
     for (let k = 0; k < 3; k++) point.setComponent(k,
       cell.origin.getComponent(k) + d[k + 4] * s + d[k + 8] * t + d[k + 12] * s * t);
     if (field.boxCount && excludedRoot(field.boxData, field.boxCount, delta.copy(point).sub(field.origin), width * 0.75)) continue;
+    // where poor ground stays bare no plant stands, but its stones lie there
+    const gap = poor > 0.01 && wear(point) + 0.22 * (randomLane(seed, 22) - 0.5) > 1.02 - 0.62 * poor;
     const turn = randomLane(seed, 6) * 2 * Math.PI;
     right.copy(axis).multiplyScalar(Math.cos(turn)).addScaledVector(across, Math.sin(turn));
     delta.copy(point).sub(chart.origin);
@@ -87,14 +93,14 @@ function projectCell(chart, cell, field) {
         const key = bin(tx, ty);
         let patches = bins.get(key);
         if (!patches) bins.set(key, patches = []);
-        patches.push(x, y, a, b, seed, point.x, point.y, point.z);
+        patches.push(x, y, a, b, seed, point.x, point.y, point.z, gap ? -1 - poor : poor);
       }
     }
   }
   return bins;
 }
 
-const STRIDE = 8;
+const STRIDE = 9;
 export class WoodlandFloor {
   constructor() {
     this.origin = new THREE.Vector3();
@@ -120,7 +126,7 @@ export class WoodlandFloor {
     this.batches.clear();
     this.assets = this.projected = this.rootBins = this.grove = null;
     this.planted = false;
-    this.camp = this.site = null;
+    this.planet = this.camp = this.site = null;
     this.tiles.length = 0;
   }
 
@@ -144,24 +150,28 @@ export class WoodlandFloor {
     this.assets = rocks.assets;
     for (const asset of rocks.assets) {
       if (!natural.includes(asset.id)) continue;
-      const geometry = asset.geometries[2];
-      if (!geometry) continue;
-      const mesh = new THREE.InstancedMesh(geometry, asset.material, 1536);
-      mesh.name = 'litter:' + asset.id;
-      mesh.frustumCulled = false;
-      mesh.receiveShadow = true;
-      mesh.count = 0;
-      mesh.visible = false;
-      mesh.setColorAt(0, rocks.tint.get(asset));
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-      rocks.planet.group.add(mesh);
-      this.batches.set(asset.id, { mesh, asset, tint: rocks.tint.get(asset) });
+      if (!asset.geometries[2]) continue;
+      for (const id of asset.id === natural[0] ? [asset.id] : [asset.id, asset.id + ':large']) {
+        // (what is a hand across and a pace away needs its corners)
+        const mesh = new THREE.InstancedMesh(asset.geometries[id === asset.id ? 2 : 1], asset.material, id === asset.id ? 1536 : 384);
+        mesh.name = 'litter:' + id;
+        mesh.frustumCulled = false;
+        mesh.receiveShadow = true;
+        mesh.castShadow = id !== asset.id;
+        mesh.count = 0;
+        mesh.visible = false;
+        mesh.setColorAt(0, rocks.tint.get(asset));
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        rocks.planet.group.add(mesh);
+        this.batches.set(id, { mesh, asset, tint: rocks.tint.get(asset) });
+      }
     }
   }
 
   reset(camera, field, density) {
     this.density = density;
+    this.planet = field.planet;
     this.camp = field.camp;
     this.site = field.site;
     this.origin.copy(camera);
@@ -176,32 +186,38 @@ export class WoodlandFloor {
     for (const { mesh } of this.batches.values()) mesh.position.copy(this.origin);
   }
 
-  litter(tile, x, y, seed, wood) {
+  litter(tile, x, y, seed, wood, poor, gap) {
     // Open ground gathers mineral fragments, while windrows of broken
-    // wood are much more common beneath trees. Keep a little of each.
-    const pick = randomLane(seed, 14);
-    if (pick > 0.36) return;
+    // wood are much more common beneath trees. Keep a little of each; ground
+    // too poor for trees has stones, the most where nothing covers it.
+    const pick = randomLane(seed, 14), strewn = poor * (gap ? 1 : 0.3);
+    if (pick > 0.36 + 0.25 * strewn) return;
     const bare = Math.max(smooth(wear(point), 0.30, 0.82), this.bed[2]);
-    const stick = (wood ? .12 : .024) * (.55 + bare) * (1-smooth(this.bed[2],.17,.82));
+    const stick = (wood ? .12 : .024) * (.55 + bare) * (1-smooth(this.bed[2],.17,.82)) * (1 - smooth(poor,.08,.3));
     const verge = smooth(this.bed[2],.09,.34)*(1-smooth(this.bed[2],.38,.67));
-    const stone = (wood ? 0.03 : 0.06) + 0.13 * bare + .16 * verge;
+    const stone = (wood ? 0.03 : 0.06) + 0.13 * bare + .16 * verge + 0.42 * strewn;
     if (pick >= stick + stone) return;
     const twig = pick < stick;
-    const batch = this.batches.get(natural[twig ? 0 : randomLane(seed, 15) < 0.38 ? 2 : 1]);
-    if (!batch) return;
+    // (what is larger than a hand is the rock library's: these end 8 m away)
     const fraction = randomLane(seed, 16);
-    const size = twig ? 0.13 + 0.39 * fraction ** 2 : 0.038 + 0.104 * fraction ** 2;
+    const size = twig ? 0.13 + 0.39 * fraction ** 2 : 0.038 + (0.104 + 0.07 * strewn) * fraction ** 2;
+    const batch = this.batches.get(twig ? natural[0] : natural[1 + Math.floor(randomLane(seed, 15) * 3)] + (size > SHADOWED ? ':large' : ''));
+    if (!batch) return;
     const factor = size / batch.asset.longest;
     up.copy(point).normalize();
+    if (batch.asset.fades && tile.soil === undefined) {
+      const height = point.length() - this.planet.R;
+      tile.soil = packSoil(groundColour(this.planet, up, height, gap ? 'rock' : wood ? 'forest' : height < 6 ? 'shore' : 'grass', soil));
+    }
     const turn = randomLane(seed, 17) * 2 * Math.PI;
     axis.crossVectors(Math.abs(up.y) > 0.93 ? X : Y, up).normalize().applyAxisAngle(up, turn);
     const height = batch.asset.about.size[1] * factor;
     // Both sides of a seam receive the shade. Only one owns the mesh.
     const owns = x >= -0.5 && x < RES - 0.5 && y >= -0.5 && y < RES - 0.5;
+    const flat = twig ? 1 : 0.6 + 0.35 * randomLane(seed, 18), sunk = twig ? 0.038 : 0.085, bed = packGround(sunk / flat, 0, 0);
     const piece = (dir, scale, shade) => {
-      if (owns) tile.pieces.push({ batch, axis:axis.clone(), up:dir.clone(), factor:factor * scale,
-        flat:twig ? 1 : 0.6 + 0.35 * randomLane(seed, 18),
-        offset:height * scale * (twig ? -0.038 : -0.085), shade,
+      if (owns) tile.pieces.push({ batch, axis:axis.clone(), up:dir.clone(), factor:factor * scale, flat, bed,
+        offset:-sunk * height * scale, shade,
         anchor:new THREE.Vector3(), rotation:new THREE.Quaternion() });
     };
     const tone = (twig ? 1.15 : 0.95) * (0.68 + 0.65 * randomLane(seed, 19));
@@ -277,7 +293,8 @@ export class WoodlandFloor {
         point.fromArray(patches, j + 5);
         if (grove) grove.sample(point,this.bed);
         else this.bed.fill(0);
-        const turf = 1-smooth(this.bed[0],.23,.98);
+        const poor = patches[j + 8], gap = poor < 0;
+        const turf = gap ? 0 : 1-smooth(this.bed[0],.23,.98);
         for (let k = 0; k < crowns.length && turf > .02; k += 2) {
           const s = crowns[k], t = crowns[k + 1];
           const r = 2.2 + 1.25 * (0.5 + s - t);
@@ -290,7 +307,7 @@ export class WoodlandFloor {
           }
         }
         if (this.batches.size) {
-          this.litter(tile, x, y, patches[j + 4], cell.woodland);
+          this.litter(tile, x, y, patches[j + 4], cell.woodland, gap ? -1 - poor : poor, gap);
         }
       }
     }
@@ -373,7 +390,12 @@ export class WoodlandFloor {
       if (d >= 7.8 || mesh.count === mesh.instanceMatrix.count) continue;
       const s = piece.factor * (1 - smooth(d, 5.2, 7.8));
       scale.set(s, s * piece.flat, s);
-      mesh.setMatrixAt(mesh.count, mat.compose(anchor, piece.rotation, scale));
+      mat.compose(anchor, piece.rotation, scale);
+      if (batch.asset.fades) {   // (rock-lanes.js)
+        mat.elements[7] = tile.soil;
+        mat.elements[15] = piece.bed;
+      }
+      mesh.setMatrixAt(mesh.count, mat);
       const colour = mesh.instanceColor.array, k = 3 * mesh.count++;
       colour[k] = tint.r * piece.shade;
       colour[k + 1] = tint.g * piece.shade;

@@ -4,17 +4,19 @@ import { FarFlora } from '../farflora.js';
 import { GROW } from '../shaders.js';
 import { GROVE_GROWTH, SurfaceCells } from './surface-cells.js';
 import { fieldFootprints } from './plant-footprints.js';
+import { cellCountry } from './cell-sampling.js';
 import { vegetationDisturbance } from './disturbance.js';
 import { fieldSpecies } from './field-species.js';
 import { RAIN_KIND, RAIN_TREES } from './tree-species.js';
 import { VegetationFrame } from '../vegetation-frame.js';
 import { makeRng } from '../rng.js';
-import { buildMeadowPatch, matchMeadowColor, meadowBreed } from './procgen/meadow.js';
+import { buildMeadowPatch, matchMeadowColor, meadowBreed, SWARDS } from './procgen/meadow.js';
 import { TREE_LOD } from './tree-lod.js';
 import { GRASS_LOD, grassReach } from './grass-lod.js';
 import { CanopyAtlas } from './canopy-atlas.js';
 import { WoodlandFloor } from './woodland-floor.js';
 import { forestFields } from './grove.js';
+import { SNAP, UPROOT, strikeLane } from './tree-strikes.js';
 import { ScrubContact } from './scrub-contact.js';
 
 const delta=new THREE.Vector3();
@@ -22,9 +24,12 @@ const _walkUp=new THREE.Vector3();
 const _walkFoot=new THREE.Vector3();
 const _segDir=new THREE.Vector3();
 const _segClosest=new THREE.Vector3();
+const _plateUp=new THREE.Vector3(), _plateSide=new THREE.Vector3(), _plateAxis=new THREE.Vector3();
 const easeScale=(value,target)=>value==null ? target : value+Math.max(-0.006,Math.min(0.006,target-value));
+// Shrubs hand over to their coarse mesh between these many metres (times the lens).
+const SHRUB_HANDOVER=[38,52];
 const reach={horizon:Infinity,
-  grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:Infinity,grassWide:Infinity,grassCrest:Infinity,shrub:Infinity};
+  grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:Infinity,grassWide:Infinity,grassCrest:Infinity,shrub:SHRUB_HANDOVER[1]*2.2,shrubFar:Infinity};
 const white=new THREE.Color(1,1,1);
 
 function publish(field,mesh,camera,kind,density,index=0) {
@@ -126,6 +131,25 @@ export class GpuScatter extends Scatter {
     flora.grassCrest??=matchMeadowColor(buildMeadowPatch(makeRng(planet.seed+':meadow-crest'),meadowBreed(planet),'crest',
       {flower:null,accent:null,tint:[1,1,1]}),flora.grass.userData.meadowColor);
     this.addGrass(planet,'grassCrest',flora.grassCrest,this.crestFrame).setColorAt(0,white);
+    // A temperate world's cells say whose country they are, and each sort of
+    // grass that has some is a mesh of its own at all three walking levels.
+    if (!planet.landform || (planet.type!=='lush' && planet.type!=='ocean')) return;
+    flora.swards??=SWARDS.map(({breed,tone})=>breed && buildMeadowPatch(makeRng(planet.seed+':meadow-v3'),breed,'near',
+      {flower:null,accent:null,tint:[1,1,1]},flora.grass.userData.meadowColor.map((v,k)=>v*tone[k])));
+    for (const [tier,level] of [['grassNear','grass'],['grassMid','grassMid'],['grassFar','grassFar']]) {
+      const first=this.meshes[tier];
+      first.userData.sward=16;
+      flora.swards.forEach((set,k)=>{
+        if (!set) return;
+        const mesh=this.addGrass(planet,tier,set[level]);
+        mesh.setColorAt(0,white);
+        mesh.userData.sward=16+k;
+        mesh.userData.needs=SWARDS[k].needs;
+        mesh.userData.plantCapacity*=0.5;
+        this.meshes[tier+':'+SWARDS[k].breed]=mesh;
+      });
+      this.meshes[tier]=first;
+    }
   }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
@@ -185,6 +209,11 @@ export class GpuScatter extends Scatter {
     this.shrubFrame.syncInteractions(planet.bodyId||planet.seed);
     this.shrubFrame.uniforms.uScatterCam.value.copy(camera).sub(s.origin);
     this.shrubFrame.uniforms.uScatterFade.value.set(0,0);
+    const [from,to]=SHRUB_HANDOVER.map((metres)=>metres*Math.min(2,Math.max(0.7,(s.lodScale||1)*(s.focalScale||1))));
+    this.shrubFrame.uniforms.uScatterBlend.value.set(from,to);
+    // (a plant's own grain moves its turn by up to a quarter of the band)
+    this.meshes.shrub.userData.lodRange=[0,to*1.25-from*0.25];
+    this.meshes.shrubFar.userData.lodRange=[from*1.25-to*0.25,1e15];
     const w=this.wideField;
     w.lodScale=f.lodScale; w.focalScale=f.focalScale;
     w.update(planet,camera,slice(0.67,0.12));
@@ -199,11 +228,14 @@ export class GpuScatter extends Scatter {
     fieldFootprints(c);
     if (!this.crestFrame.origin.equals(c.origin)) this.crestFrame.setOrigin(c.origin);
     this.crestFrame.uniforms.uScatterCam.value.copy(camera).sub(c.origin);
+    if (this.surveyed!==f.revision) { this.surveyed=f.revision; this.country=f.cells.reduce((all,cell)=>all|cellCountry(cell.data[7]),0); }
     for (const [kind,mesh] of Object.entries(this.meshes)) {
-      if (kind==='shrub') publish(s,mesh,camera,2,s.shrubDensity);
+      // a sort of grass that has no country about here is not looked for
+      if (mesh.userData.needs && !(mesh.userData.needs&this.country)) { mesh.count=0; mesh.visible=false; continue; }
+      if (kind.startsWith('shrub')) publish(s,mesh,camera,2,s.shrubDensity);
       else if (kind==='grassWide') publish(w,mesh,camera,0,this.grassDensity*this.profile.grass);
       else if (kind==='grassCrest') publish(c,mesh,camera,0,this.grassDensity*this.profile.grass,1);
-      else publish(f,mesh,camera,0,this.grassDensity*this.profile.grass);
+      else publish(f,mesh,camera,0,this.grassDensity*this.profile.grass,mesh.userData.sward);
     }
   }
 
@@ -247,11 +279,12 @@ export class GpuFarFlora extends FarFlora {
     if (planet!==this.planet) this.setPlanet(alt<26000 ? planet : null);
     if (!this.planet) return;
     this.suspended=alt>16000;
-    if (this.suspended) { for (const m of this.meshes) m.visible=false; return; }
+    if (this.suspended) { for (const m of [...this.meshes,...this.plates.values()]) m.visible=false; return; }
     const f=this.field;
     f.update(planet,camera,budget);
     fieldFootprints(f);
     forestFields.set(planet, this);
+    vegetationDisturbance.trees.attach(this);
     this.stands.update(f,this.density);
     this.origin.copy(f.origin); this.cameraLocal.copy(camera);
     this.uCamL.value.copy(camera).sub(f.origin); this.uAltK.value=1;
@@ -285,6 +318,37 @@ export class GpuFarFlora extends FarFlora {
       m.userData.treeLod.set(tier.lo*lodScale,Number.isFinite(tier.hi) ? tier.hi*lodScale : 1e9,lens,
         planet.flora?.trees?.kinds[m.userData.treePick&15]?.storey || 1);
       publish(f,m,camera,1,this.density,m.userData.treePick);
+    }
+    this.raisePlates(camera);
+  }
+
+  // The plates of roots of the trees that went over whole, each where its tree
+  // stood and turned as it was: how it lies the shader reads from its strike.
+  raisePlates(camera) {
+    const {trees}=vegetationDisturbance, known=this.platesFor??={revision:-1,origin:new THREE.Vector3(),camera:new THREE.Vector3()};
+    if (known.plates===this.plates && known.revision===trees.tableRevision && known.origin.equals(this.origin)
+      && known.camera.distanceToSquared(camera)<30*30) return;
+    known.plates=this.plates; known.revision=trees.tableRevision; known.origin.copy(this.origin); known.camera.copy(camera);
+    for (const im of this.plates.values()) im.count=0;
+    for (const s of trees.rows) {
+      const im=s?.kind===UPROOT && this.plates.get(s.tree.species);
+      if (!im || im.count===im.instanceMatrix.count || s.tree.root.distanceToSquared(camera)>380*380) continue;
+      const {tree}=s, {grown}=im.userData, at=16*im.count, m=im.instanceMatrix.array;
+      const width=tree.radius/grown.trunkRadius, height=tree.height/grown.height;
+      // (as plantTransform in vegetation-placement-wgsl.js)
+      const up=_plateUp.fromArray(tree.up), pole=Math.abs(up.y)>0.93 ? 'x' : 'y';
+      const tangent=_plateSide.set(0,0,0).setComponent(pole==='x' ? 0 : 1,1).cross(up).normalize();
+      const axis=_plateAxis.crossVectors(tangent,up).multiplyScalar(Math.sin(tree.yaw)).addScaledVector(tangent,Math.cos(tree.yaw));
+      const side=tangent.crossVectors(axis,up), root=tree.root, o=this.origin;
+      m.set([axis.x*width,axis.y*width,axis.z*width,tree.rand, up.x*height,up.y*height,up.z*height,1,
+        side.x*width,side.y*width,side.z*width,0.35, root.x-o.x,root.y-o.y,root.z-o.z,strikeLane(s,0)],at);
+      im.geometry.attributes.aRand.array[im.count++]=tree.rand;
+    }
+    for (const im of this.plates.values()) {
+      im.visible=im.count>0;
+      if (!im.count) continue;
+      im.position.copy(this.origin);
+      im.instanceMatrix.needsUpdate=true; im.geometry.attributes.aRand.needsUpdate=true;
     }
   }
 
@@ -331,58 +395,24 @@ export class GpuFarFlora extends FarFlora {
     const up=_walkUp.copy(walk.posLocal).normalize();
     const foot=_walkFoot.copy(walk.posLocal).addScaledVector(up,-walk.eyeHeight);
     const density=this.density;
-    const nearScar=vegetationDisturbance.scars.some(s=>s.center.distanceToSquared(foot)<72*72);
-    const searchRadius=nearScar ? 30 : 6;
-    if (!this.queryCentre || foot.distanceToSquared(this.queryCentre)>4 || this.queryRadius!==searchRadius ||
+    const { trees }=vegetationDisturbance;
+    if (!this.queryCentre || foot.distanceToSquared(this.queryCentre)>4 ||
         this.queryRevision!==this.field.revision || this.queryBoxes!==this.field.boxVersion || this.queryDensity!==density) {
       (this.queryCentre??=new THREE.Vector3()).copy(foot);
-      this.queryRadius=searchRadius;
       this.queryRevision=this.field.revision; this.queryBoxes=this.field.boxVersion; this.queryDensity=density;
-      this.trunks=this.field.nearby(foot,searchRadius,1,density);
+      this.trunks=this.field.nearby(foot,6,1,density);
       this.trunkSpecies=this.speciesForField(this.planet);
     }
     let lift=0;
     for (const plant of this.trunks) {
       const sp=this.trunkSpecies[plant.species];
-      const realHeight=(sp?.height ?? 16)*plant.height;
       const realRadius=(sp?.trunkRadius ?? 0.3)*plant.width;
-      const pose=nearScar
-        ? vegetationDisturbance.evaluateTree(plant.root,plant.up,realHeight,realRadius,plant.variation)
-        : null;
-      if (pose?.fallen) {
-        // Saplings whip-bend flat and are brushed past; thicker uprooted trunks
-        // form a real step-over / walk-around log collider along the resting bole.
-        if (pose.archetype==='sapling') continue;
-        _segDir.copy(pose.tipPos).sub(pose.basePos);
-        const totalLen=_segDir.length();
-        const boleLen=totalLen*0.64;
-        if (boleLen<1.0) continue;
-        _segDir.multiplyScalar(1/totalLen);
-        delta.copy(foot).sub(pose.basePos);
-        const along=Math.max(0,Math.min(boleLen,delta.dot(_segDir)));
-        _segClosest.copy(pose.basePos).addScaledVector(_segDir,along);
-        const frac=along/boleLen;
-        const logR=realRadius*(1.05-0.62*frac);
-        delta.copy(foot).sub(_segClosest);
-        const vert=delta.dot(up);
-        if (vert>logR+0.2 || vert<-walk.eyeHeight-logR) continue;
-        delta.addScaledVector(up,-vert);
-        const horiz=delta.length();
-        const reach=0.3+logR;
-        if (horiz>=reach) continue;
-        const above=logR-vert;
-        if (above>0 && above<=0.62 && walk.vR<=0.5) {
-          lift=Math.max(lift,above);
-        } else if (horiz>1e-4) {
-          const push=(reach-horiz)/horiz;
-          walk.posLocal.addScaledVector(delta,push);
-          foot.addScaledVector(delta,push);
-        }
-        continue;
-      }
+      // of a tree that went over nothing stands here, of one that broke the stump
+      const struck=trees.poseOf(plant.id);
+      if (struck && struck.kind!==SNAP) continue;
       delta.copy(walk.posLocal).sub(plant.root);
       const height=delta.dot(plant.up);
-      if (height<0 || height>8*plant.height) continue;
+      if (height<0 || height>(struck ? struck.broke+walk.eyeHeight : 8*plant.height)) continue;
       delta.addScaledVector(plant.up,-height);
       // the trunk as it was grown, and the walker's own shoulders: a sapling
       // is brushed past, an old ash is walked around
@@ -390,6 +420,29 @@ export class GpuFarFlora extends FarFlora {
       if (distance>0 && distance<r) {
         walk.posLocal.addScaledVector(delta,(r-distance)/distance);
         foot.addScaledVector(delta,(r-distance)/distance);
+      }
+    }
+    // The stems that lie: a log to step over or to walk round. Saplings that
+    // were trodden flat are brushed past.
+    for (const log of trees.logsNear(foot)) {
+      _segDir.copy(log.tipPos).sub(log.basePos).multiplyScalar(1/log.length);
+      const boleLen=log.length*(log.kind===SNAP ? 0.5 : 0.64);
+      if (boleLen<1) continue;
+      const along=Math.max(0,Math.min(boleLen,delta.copy(foot).sub(log.basePos).dot(_segDir)));
+      _segClosest.copy(log.basePos).addScaledVector(_segDir,along);
+      const logR=log.radius*(1.05-0.62*along/boleLen);
+      delta.copy(foot).sub(_segClosest);
+      const vert=delta.dot(up);
+      if (vert>logR+0.2 || vert<-walk.eyeHeight-logR) continue;
+      delta.addScaledVector(up,-vert);
+      const horiz=delta.length(), reach=0.3+logR;
+      if (horiz>=reach) continue;
+      const above=logR-vert;
+      if (above>0 && above<=0.62 && walk.vR<=0.5) lift=Math.max(lift,above);
+      else if (horiz>1e-4) {
+        const push=(reach-horiz)/horiz;
+        walk.posLocal.addScaledVector(delta,push);
+        foot.addScaledVector(delta,push);
       }
     }
     const banks = walk.planet.terrainMaterial?.userData?.wgslWorld?.scrub?.roots;
