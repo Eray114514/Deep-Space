@@ -3,16 +3,17 @@
 // variants, caps voices per sound, and pre-renders a warm list on a short-lived worker.
 import { renderSound, SOUND_TABLE } from './sfx-generators.js';
 import { renderWeaponSound, WEAPON_SOUND_TABLE } from '../weapons/weapon-sfx.js';
+import { renderTreeSound, TREE_SOUND_TABLE } from './tree-sfx.js';
 import { makeRng } from '../rng.js';
 
 function lookupSoundDef(name) {
-  return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || null;
+  return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || TREE_SOUND_TABLE[name] || null;
 }
 
 export function synthesizeSound(name, variant) {
   if (SOUND_TABLE[name]) return renderSound(name, variant);
   if (WEAPON_SOUND_TABLE[name]) return renderWeaponSound(name, variant);
-  return null;
+  return renderTreeSound(name, variant);
 }
 
 export class ProceduralSfx {

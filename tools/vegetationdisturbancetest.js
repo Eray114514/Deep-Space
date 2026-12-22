@@ -1,7 +1,7 @@
-// Landing scars and downwash records (pure Node): per-planet & global
-// persistence, non-replay on reload, CPU TerrainHeightField patch baking,
-// oriented hull/ramp clearance, uphill/downhill slope resting angles, tree
-// archetypes, gravity pendulum + bounce curve, and origin-relative copies.
+// Landing scars, downwash records and struck trees (pure Node): per-planet &
+// global persistence, non-replay on reload, CPU TerrainHeightField patch baking,
+// origin-relative copies; which trees the hull strikes, how long they take to
+// come down, where they may not go, and what is kept of them.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
@@ -11,14 +11,15 @@ import {
   SETTLED_AGE,
   TOTAL_PERSISTED_SCARS_CAP,
   VegetationDisturbance,
-  bakeScarTerrainPatch,
   disturbanceUniforms,
-  pendulumCurve,
   sampleScarPatch,
   scarSpan,
-  scarRagged,
-  shipFootprint,
 } from '../src/vegetation/disturbance.js';
+import {
+  BEND, SNAP, STAND, STRIKE_PROBES, STRIKE_ROWS, STRIKE_SLOTS, TreeStrikes, UPROOT, toppleTime,
+} from '../src/vegetation/tree-strikes.js';
+import { plantSeed, randomLane } from '../src/vegetation/cell-sampling.js';
+import { hullDistance } from '../src/vegetation/ship-hull-shape.js';
 
 // The downwash slot is processed separately. Holes cannot renumber the
 // terrain patches used by trees and grass, including after clearing a scar.
@@ -155,76 +156,181 @@ assert.ok(Math.abs(sCenter.h) < 0.05, `center height error small: ${sCenter.h}`)
 assert.ok(Math.abs(sUphill.h - expectedRise) < 0.25, `uphill height matches 25 deg slope: ${sUphill.h} vs ${expectedRise}`);
 assert.ok(Math.abs(sDownhill.h + expectedRise) < 0.25, `downhill height matches 25 deg slope: ${sDownhill.h} vs ${-expectedRise}`);
 
-// Trees falling uphill (+X), flat (+Z/-Z), and downhill (-X) conform to slope angle.
-const upVec = new THREE.Vector3(0, 1, 0);
-const makeRoot = (planet, x, z) => {
-  const dir = new THREE.Vector3(x, planet.R, z).normalize();
-  return dir.multiplyScalar(planet.surfaceRadius(dir));
-};
-const uphillPose = slopeField.evaluateTree(makeRoot(slopedPlanet, 15, 0), upVec, 20, 0.30, 0.5);
-const downhillPose = slopeField.evaluateTree(makeRoot(slopedPlanet, -15, 0), upVec, 20, 0.30, 0.5);
-assert.equal(uphillPose.fallen, true);
-assert.equal(downhillPose.fallen, true);
-assert.ok(uphillPose.restAngle < 1.25, `uphill tree stops near ~65 deg (${uphillPose.restAngle} rad)`);
-assert.ok(downhillPose.restAngle > 1.85, `downhill tree tips past horizontal near ~115 deg (${downhillPose.restAngle} rad)`);
+// 4. Struck trees. A made-up wood on rolling ground, asked for as the tree field is.
+const R = 3e6;
+const rolling = (x, z) => 0.03 * x + 1.2 * Math.sin(x * 0.05) * Math.cos(z * 0.04);
+const world = { gravity: 9.8, surfaceRadius: (d) => (R + rolling((d.x / d.y) * R, (d.z / d.y) * R)) / d.y };
+const SPECIES = [
+  { name: 'oak', height: 28, trunkRadius: 0.3, width: 9 }, { name: 'birch', height: 21, trunkRadius: 0.16, width: 6 },
+  { name: 'oak', height: 7, trunkRadius: 0.05, width: 3 },
+];
+function makeWood(places) {
+  const trees = places.map(([x, z, species], k) => ({
+    id: `${(k + 1).toString(16)}/1/0`, species, root: new THREE.Vector3(x, R + rolling(x, z), z), up: new THREE.Vector3(0, 1, 0),
+    width: 1, height: 1, yaw: randomLane(k, 3), variation: randomLane(k, 4),
+  }));
+  const field = { cells: [1], revision: 1, boxVersion: 0, job: null, nearby: (p, reach) => trees.filter((t) => t.root.distanceTo(p) < reach) };
+  return { planet: world, density: 1, field, speciesForField: () => SPECIES, trees };
+}
+const seedOf = (t) => plantSeed(parseInt(t.id, 16), 0, 1) >>> 0;
+const strikesIn = (wood, id = 'w') => { const s = new TreeStrikes(); s.setWorld(id, world); s.attach(wood); return s; };
+const level = new THREE.Quaternion();
+const at = new THREE.Vector3();
+// the hull's own way through it, nose toward -Z; `each` is called after every frame
+function fly(strikes, path, seconds, fps, each = null) {
+  for (let i = 0; i <= seconds * fps; i++) {
+    const p = path(i / fps);
+    strikes.sweep(p && at.set(p[0], R + p[1], p[2]), level, 1 / fps);
+    each?.(i / fps, p);
+  }
+}
+const dense = makeWood(Array.from({ length: 900 }, (_, k) => [(randomLane(9, 2 * k) - 0.5) * 90, (randomLane(9, 2 * k + 1) - 0.5) * 300, Math.floor(randomLane(8, k) * 3)]));
 
-const flatField = new VegetationDisturbance();
-flatField.setPlanet('flat', flatPlanet);
-const flatCenter = new THREE.Vector3(0, flatPlanet.R, 0);
-flatField.addScar(flatCenter, 30, { fwd: new THREE.Vector3(0, 0, -1), planet: flatPlanet, instant: true });
-const flatPose = flatField.evaluateTree(makeRoot(flatPlanet, 15, 0), upVec, 20, 0.30, 0.5);
-assert.ok(flatPose.restAngle > 1.45 && flatPose.restAngle < 1.65,
-  `flat-ground tree rests near horizontal (${flatPose.restAngle} rad)`);
-
-// 4. Oriented ship hull + wing + lowered ramp clearance (zero clipping, no scale-to-zero).
-for (const [label, sx, sz] of [
-  ['nose', 0, -18],
-  ['cockpit', 1.5, -10],
-  ['mid-hull', 0, 0],
-  ['stbd-wing', 10.5, 10],
-  ['port-wing', -10.5, 10],
-  ['ramp-deck', 0, 18.5],
-  ['ramp-exit', 1.5, 22.5],
-]) {
-  const fp0 = shipFootprint(sx, sz, 0.3);
-  assert.ok(fp0.dist < 0, `${label} (${sx},${sz}) lies inside oriented ship footprint`);
-  const pose = flatField.evaluateTree(makeRoot(flatPlanet, sx, sz), upVec, 20, 0.32, 0.3);
-  assert.equal(pose.fallen, true, `${label} tree must be felled`);
-  const fpAfter = shipFootprint(pose.finalSx, pose.finalSz, 0.3);
-  assert.ok(fpAfter.dist >= 1.9, `${label} trunk base clears hull/ramp footprint (dist=${fpAfter.dist.toFixed(2)} m)`);
+// 4a. The scale of time: a 28 m tree that has begun to lean needs about four seconds.
+{
+  const wood = makeWood([[0, 0, 0]]), strikes = strikesIn(wood);
+  strikes.gather(new THREE.Vector3(0, R, 0));
+  const s = strikes.strike(strikes.near[0]), lean = 4 * Math.PI / 180;
+  strikes.breakAt(s, 0, [1, 0, 0], 0);
+  assert.equal(s.kind, UPROOT);
+  const { a } = s;
+  a.v1.fill(0);
+  a.p1 = [a.p0[0] + Math.sin(lean) * a.l, a.p0[1] + Math.cos(lean) * a.l, a.p0[2]];
+  let time = 0;
+  while (!a.landed && time < 12) { strikes.sweep(null, null, 1 / 60); time += 1 / 60; }
+  const free = toppleTime(28, 9.8, lean);
+  assert.ok(free > 3.6 && free < 4.6, `the closed form gives ${free.toFixed(2)} s`);
+  assert.ok(time > 0.85 * free && time < 1.5 * free, `28 m tree is down after ${time.toFixed(2)} s, a free rod after ${free.toFixed(2)} s`);
 }
 
-// 5. Archetypes (sapling / medium uproot / standing veteran) & organic non-circular rim.
-const sapling = flatField.evaluateTree(makeRoot(flatPlanet, 14, 0), upVec, 9.5, 0.12, 0.4);
-const medium = flatField.evaluateTree(makeRoot(flatPlanet, 14, 0), upVec, 20, 0.30, 0.4);
-const veteran = flatField.evaluateTree(makeRoot(flatPlanet, 17, 0), upVec, 28, 0.58, 0.4);
-assert.equal(sapling.archetype, 'sapling', 'thin/short tree uses sapling whip-bend');
-assert.equal(medium.archetype, 'uproot', 'medium tree uproots');
-assert.equal(veteran.archetype, 'veteran', 'thick veteran outside core resists blowdown');
-assert.equal(veteran.fallen, false, 'thick veteran outside hull stays standing');
+// 4b. At 70 m/s no tree in the way is missed, whatever the frame rate, and a struck
+// one takes a second or more to come down.
+const through = (t) => [0, 11, 140 - 70 * t];
+const inTheWay = dense.trees.filter((t) => Math.abs(t.root.x) < 6 && t.root.z < 120 && t.root.z > -80 && t.species < 2);
+assert.ok(inTheWay.length > 40);
+for (const fps of [60, 20, 12]) {
+  const strikes = strikesIn(dense), started = new Map(), took = [];
+  fly(strikes, through, 7, fps, (t) => {
+    for (const e of strikes.events) {
+      if (e.kind === 'break') started.set(e.strike, t);
+      else if (e.kind === 'land' && started.has(e.strike) && e.tree.height > 15) took.push(t - started.get(e.strike));
+    }
+  });
+  const missed = inTheWay.filter((t) => !(strikes.bySeed.get(seedOf(t))?.kind > STAND));
+  assert.equal(missed.length, 0, `${fps} fps: ${missed.length} of ${inTheWay.length} trees in the way still stand`);
+  took.sort((a, b) => a - b);
+  assert.ok(took.length > 25 && took[took.length >> 1] > 0.9 && took[took.length >> 1] < 2.6, `${fps} fps: median ${took[took.length >> 1]?.toFixed(2)} s to the ground`);
+  // a whole wood does not stop the ship
+  assert.ok(strikes.way >= 0);
+}
 
-const rimSamples = [0, 1, 2, 3, 4, 5].map((k) => scarRagged(Math.cos(k), Math.sin(k), 0.37, 0.5));
-assert.ok(Math.max(...rimSamples) - Math.min(...rimSamples) > 0.35, 'clearing rim is organic, not a circle');
+// 4c. Coming down on a wood: one after the other, none through the ship, none through the ground.
+{
+  const strikes = strikesIn(dense), begun = [];
+  let deep = 0, inside = 0;
+  const foot = rolling(0, 0) + 2.3;
+  fly(strikes, (t) => [0, foot + 40 * Math.max(0, 1 - t / 11) ** 1.7, 0], 19, 30, (t, p) => {
+    for (const e of strikes.events) if (e.kind === 'break') begun.push(t);
+    for (const s of strikes.rows) if (s && s.kind !== STAND) for (const rod of [s.a, s.b]) if (rod && !rod.stand) for (const f of [0.35, 0.66, 0.94]) {
+      const k = (f * rod.length) / rod.l, [x, y, z] = [0, 1, 2].map((j) => rod.p0[j] + (rod.p1[j] - rod.p0[j]) * k + [s.tree.root.x, s.tree.root.y - R, s.tree.root.z][j]);
+      deep = Math.min(deep, y - rolling(x, z));
+      // the last thin metres of a top may bend against the belly: the shader keeps those out of the hull
+      if (f < 0.9) inside = Math.min(inside, hullDistance(x - p[0], y - p[1], z - p[2], null));
+    }
+  });
+  assert.ok(begun.length > 12 && begun.at(-1) - begun[0] > 2, `${begun.length} trees over ${(begun.at(-1) - begun[0]).toFixed(1)} s`);
+  assert.ok(deep > -0.5, `stems stay out of the ground (${deep.toFixed(2)} m)`);
+  assert.ok(inside > -2, `stems stay out of the hull (${inside.toFixed(2)} m)`);
+  assert.equal(strikes.live.filter((s) => s.kind > BEND).length, 0, 'all of it has come to rest');
+  // and they do not lie like the rays of a star
+  const lying = strikes.rows.filter((s) => s && s.kind > BEND).map((s) => {
+    const rod = s.b || s.a, l = Math.hypot(rod.s[0], rod.s[2]) || 1, far = Math.hypot(s.tree.root.x, s.tree.root.z) || 1;
+    return (rod.s[0] * s.tree.root.x + rod.s[2] * s.tree.root.z) / (l * far);
+  });
+  assert.ok(lying.filter((c) => c > 0.94).length < 0.65 * lying.length, 'not radial');
 
-// 6. Gravity pendulum acceleration + two damped ground rebounds + settle.
-const pEarly = pendulumCurve(0.4, 0.5);
-const pLate = pendulumCurve(0.8, 0.5);
-const pImpact = pendulumCurve(1.0, 0.5);
-const pBounce1 = pendulumCurve(1.14, 0.5);
-const pBounce2 = pendulumCurve(1.37, 0.5);
-const pSettled = pendulumCurve(1.6, 0.5);
-assert.ok(pEarly.fall < 0.15, `pendulum starts slow (fall@0.4=${pEarly.fall})`);
-assert.ok(pLate.fall - pEarly.fall > 0.45, 'pendulum accelerates into impact');
-assert.equal(pImpact.fall, 1, 'reaches ground at u=1');
-assert.ok(pBounce1.bounce > 0.05 && pBounce1.fall < 0.95, 'first ground rebound lifts tree slightly');
-assert.ok(pBounce2.bounce > 0.01 && pBounce2.bounce < pBounce1.bounce, 'second rebound is smaller than first');
-assert.equal(pSettled.fall, 1, 'settles flat after rebounds');
-assert.equal(pSettled.bounce, 0);
+  // 4d. What is kept of it comes back as it lay, at rest.
+  const kept = JSON.parse(JSON.stringify(strikes.serialize()));
+  const again = new TreeStrikes();
+  again.load(kept); again.setWorld('w', world);
+  const before = strikes.rows.filter((s) => s && s.kind !== STAND);
+  assert.equal(again.rows.filter(Boolean).length, before.length);
+  for (const s of before) {
+    const t = again.bySeed.get(s.tree.seed);
+    assert.equal(t.kind, s.kind);
+    for (const k of ['a', 'b']) {
+      if (!s[k]) { assert.equal(t[k], null); continue; }
+      for (const v of ['p0', 's', 'q']) s[k][v].forEach((x, i) => assert.ok(Math.abs(x - t[k][v][i]) < 0.002, `${v} of a kept tree`));
+    }
+  }
+  assert.equal(again.live.length, 0, 'at rest from the start');
+  for (const s of again.rows) if (s) again.wake(s);
+  for (let i = 0; i < 90; i++) again.sweep(null, null, 1 / 60);
+  let stirred = 0;
+  // (what leaned on the ship goes on down, now that it is not there)
+  for (const s of before) if (!s.leans) { const a = s.b || s.a, b = again.bySeed.get(s.tree.seed); stirred = Math.max(stirred, Math.hypot(...a.p1.map((v, i) => v - (b.b || b.a).p1[i]))); }
+  assert.ok(stirred < 0.6, `nothing falls a second time (${stirred.toFixed(2)} m)`);
+  assert.ok(JSON.stringify(kept).length / before.length < 420, 'a tree is a few hundred bytes');
+}
 
-// 7. Shared WebGL fallback GLSL sanity.
+// 4e. A wing through the leaves of a tree: it sways and stands.
+{
+  const strikes = strikesIn(makeWood([[0, 0, 0]]));
+  let far = 0;
+  fly(strikes, (t) => (t < 3 ? [-20.6, 19, 60 - 50 * t] : null), 30, 60, () => { const s = strikes.rows.find(Boolean); if (s) far = Math.max(far, Math.acos(s.a.s[1])); });
+  const s = strikes.rows.find(Boolean);
+  assert.equal(s?.kind, STAND, 'a tree that was brushed still stands');
+  assert.ok(far > 0.01 && far < 0.35, `it swayed (${far.toFixed(3)} rad)`);
+  assert.equal(strikes.live.length, 0, 'and is still again');
+  assert.equal(strikes.serialize().w, undefined, 'that is not worth keeping');
+}
+
+// 4f. A trunk nearly two metres thick, and a slow ship. Head-on it is stopped short
+// and thrown back a little, off the middle it is turned aside; it never cuts through
+// the stem, and under power it gets by all the same.
+for (const [thrust, aside] of [[0, 0], [30, 0], [30, 1.5], [30, 12]]) {
+  const wood = makeWood([[aside, 0, 0]]); wood.trees[0].width = 3;
+  const strikes = strikesIn(wood), p = new THREE.Vector3(0, 9, 45), v = new THREE.Vector3(0, 0, -14);
+  let slowest = -99, sideways = 0, inside = 9, time = 0;
+  for (; time < 9 && p.z > -50; time += 1 / 60) {
+    v.z -= Math.min(thrust / 60, Math.max(0, v.z + 14));
+    p.addScaledVector(v, 1 / 60);
+    const hit = strikes.sweep(at.set(p.x, R + p.y, p.z), level, 1 / 60, true), s = strikes.rows.find(Boolean);
+    v.multiplyScalar(1 - hit.slow).add(new THREE.Vector3(...hit.push)); p.add(new THREE.Vector3(...hit.shift));
+    slowest = Math.max(slowest, v.z); sideways = Math.max(sideways, Math.abs(v.x));
+    if (s?.kind === STAND || s?.kind === UPROOT) for (const k of [0.2, 0.4, 0.6, 0.8]) {
+      const [x, y, z] = [0, 1, 2].map((j) => s.a.p0[j] + (s.a.p1[j] - s.a.p0[j]) * k + [s.tree.root.x, s.tree.root.y - R, s.tree.root.z][j]);
+      inside = Math.min(inside, hullDistance(x - p.x, y - p.y, z - p.z, null));
+    }
+  }
+  const s = strikes.rows.find(Boolean);
+  assert.ok(inside > -0.7, `the stem is not in the hull (${inside.toFixed(2)} m)`);
+  assert.ok(slowest > (aside ? -10.5 : -1) || (aside && sideways > 3), `the ship feels it (${slowest.toFixed(1)} m/s on, ${sideways.toFixed(1)} aside)`);
+  if (thrust) assert.ok(p.z <= -50, `nothing holds it for good (${p.z.toFixed(0)} m after ${time.toFixed(1)} s)`);
+  else assert.ok(s.kind === STAND && p.z > 15 && v.z > -0.5, `the tree stands, the ship is off it (${p.z.toFixed(1)} m, ${v.z.toFixed(1)} m/s)`);
+}
+
+// 4g. Never more records than there are rows, and the newest are always found the way the shader looks for them.
+{
+  const strikes = strikesIn(makeWood([]));
+  const tree = (k) => ({ seed: plantSeed(k + 1, 5, 1) >>> 0, root: new THREE.Vector3(k, R, 0), up: [0, 1, 0], height: 20, radius: 0.2, crown: 3, base: 0.3, rand: 0.5, yaw: 0, species: 0 });
+  for (let k = 0; k < STRIKE_ROWS + 200; k++) { const s = strikes.strike(tree(k)); s.live = false; s.kind = k % 3 ? SNAP : UPROOT; }
+  strikes.live.length = 0; strikes.index();
+  assert.equal(strikes.count, STRIKE_ROWS);
+  let lost = 0;
+  for (let k = 200; k < STRIKE_ROWS + 200; k++) {
+    const { seed } = tree(k); let slot = seed & (STRIKE_SLOTS - 1), row = 0;
+    for (let i = 0; i < STRIKE_PROBES && strikes.table[2 * slot + 1]; i++, slot = (slot + 1) & (STRIKE_SLOTS - 1)) if (strikes.table[2 * slot] === seed) { row = strikes.table[2 * slot + 1] & 2047; break; }
+    if (!row || strikes.rows[row - 1].tree.seed !== seed) lost++;
+  }
+  assert.equal(lost, 0, `${lost} struck trees are not in the table`);
+  assert.ok(!strikes.bySeed.has(tree(0).seed), 'the oldest gave way');
+}
+
+// 5. Shared WebGL fallback GLSL sanity.
 assert.match(DISTURBANCE_GLSL, /float plantPadCrush\(vec3 base, vec3 upW, float r, float innerFrac, float outerFrac\)/,
   'shared disturbance GLSL exposes hull-pad clear helper');
 assert.match(DISTURBANCE_GLSL, /vec3 distShipFootprint\(/, 'GLSL exposes oriented ship footprint');
 assert.match(DISTURBANCE_GLSL, /vec4 distSampleTerrain\(/, 'GLSL exposes CPU terrain patch sampler');
 
-console.log(`PASS: vegetation disturbance (${SCAR_CAP} scars/planet, ${TOTAL_PERSISTED_SCARS_CAP} global persisted, non-replay reload, CPU slope patch, oriented hull/ramp clearance, archetypes, pendulum+bounce).`);
+console.log(`PASS: vegetation disturbance (${SCAR_CAP} scars/planet, ${TOTAL_PERSISTED_SCARS_CAP} global persisted, CPU slope patch; struck trees: time scale, none missed at 12-60 fps, clear of hull and ground, kept and restored, ${STRIKE_ROWS} rows)`);
