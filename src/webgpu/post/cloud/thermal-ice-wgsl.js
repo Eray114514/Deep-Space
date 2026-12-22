@@ -74,6 +74,17 @@ fn iceDensity(q: vec3f, h: f32, footprint: f32, potential: f32, ageStep: f32) ->
   let hazy = smoothstep(0.37, 0.76, 0.56 * shear.r + 0.24 * front.b + 0.20 * wind.a);
   let haze = veil * (0.10 + 0.41 * hazy) * (0.06 + wind.a) * (0.51 + 0.45 * twist.r)
     * smoothstep(0.04, 0.68, z);
+  let formation = smoothstep(0.26, 0.81, veil * 0.51 + 0.49 * shear.b);
+  let share = potential * humidity * vertical * (0.600 + 0.800 * formation);
+  // A veil spreads near the heads, across the wind that carried the
+  // older streamers down. Give it its own thin, lifting surface instead
+  // of extruding the tops of the generating cells to the base of the ice.
+  let brush = smoothstep(0.36, 0.81, 0.62 * shear.r + 0.38 * front.b);
+  let cap = z - (0.62 + 0.19 * (wind.b - 0.53) + 0.08 * (twist.g - 0.44));
+  let shield = 1.0 - smoothstep(0.012, 0.205 + 0.11 * veil, abs(cap));
+  let spread = brush * shield * smoothstep(0.29, 0.76, (wind.r + wind.b) * 0.5);
+  // Between the streamers there is nothing for the finer fibres to comb.
+  if (plume < 0.004 && spread < 0.004) { return share * 0.047 * haze; }
   let fibre = textureSampleLevel(uDetailNoise, sDetailNoise,
     cloudRotate2(location + 1430.0 * (wind.rgb - 0.5)) / 3420.0
       + 0.142 * (twist.rgb - 0.5), thermalLod(coarse, 3250.0));
@@ -94,19 +105,11 @@ fn iceDensity(q: vec3f, h: f32, footprint: f32, potential: f32, ageStep: f32) ->
   let bundle = 0.53 * fibres.g + 0.47 * fibres.r;
   let ribs = 0.398 + 1.540 * smoothstep(0.33, 0.71, bundle);
   let stems = mix(0.04, 1.19, edge) * (0.31 + 1.91 * strands) * ribs;
-  let brush = smoothstep(0.36, 0.81, 0.62 * shear.r + 0.38 * front.b);
   let wave = smoothstep(0.32, 0.79, 0.56 * wind.r + 0.33 * twist.g + 0.11 * fibre.r);
-  // A veil spreads near the heads, across the wind that carried the
-  // older streamers down. Give it its own thin, lifting surface instead
-  // of extruding the tops of the generating cells to the base of the ice.
-  let cap = z - (0.62 + 0.19 * (wind.b - 0.53) + 0.08 * (twist.g - 0.44));
-  let shield = 1.0 - smoothstep(0.012, 0.205 + 0.11 * veil, abs(cap));
-  let spread = smoothstep(0.29, 0.76, (wind.r + wind.b) * 0.5);
-  let spray = wave * brush * (0.08 + 1.09 * strands) * shield * spread;
+  let spray = wave * spread * (0.08 + 1.09 * strands);
   let vapour = 0.047 * haze + 0.262 * spray;
   let crystals = 1.241 * plume * (0.16 + 0.76 * shear.r) * stems;
-  let formation = smoothstep(0.26, 0.81, veil * 0.51 + 0.49 * shear.b);
-  return potential * humidity * vertical * (vapour + crystals) * (0.600 + 0.800 * formation);
+  return share * (vapour + crystals);
 }
 
 fn icePath(ro: vec3f, rd: vec3f, start: f32, end: f32, low: f32, depth: f32, rayPhase: f32) -> Ice {
@@ -136,6 +139,7 @@ fn icePath(ro: vec3f, rd: vec3f, start: f32, end: f32, low: f32, depth: f32, ray
     let tau = iceDensity(q, h, footprint, humid, 0.156 * stepH) * (dt / depth);
     optical += tau;
     moment += tau * t;
+    if (optical > 4.5) { break; }
   }
   if (optical < 0.00005) { return ice; }
   let distance = moment / optical;
@@ -144,19 +148,18 @@ fn icePath(ro: vec3f, rd: vec3f, start: f32, end: f32, low: f32, depth: f32, ray
   let sun = normalize(U.uSunDirection0);
   let sunMu = dot(sun, up);
   let attenuation = select(1.0, eclipseVisibility(p, sun), U.uLocalOccluderCount > 0 || U.uEclipseEnabled > 0.5);
-  let day = smoothstep(-0.15, 0.10, sunMu);
   let mu = dot(rd, sun);
   let phase = mix(hgPhase(mu, 0.75), 0.0796, 0.53);
   let beam = phase * 4.1 * sunAt(p, sun) * (1.0 - 0.38 * grazingLight(length(p), sunMu));
-  let fill = vec3f(0.054, 0.075, 0.113) * day;
-  var light = U.uSunColor0 * U.uSunEnergy0 * U.uRadianceScale * (beam + fill) * attenuation;
+  var light = (U.uSunColor0 * U.uSunEnergy0 * U.uRadianceScale * beam
+    + 0.65 * skyLight(length(p) - U.uGroundR, up)) * attenuation;
   if (U.uSunEnergy1 > 0.001) {
     let s = normalize(U.uSunDirection1);
     let scatter = mix(hgPhase(dot(rd, s), 0.75), 0.0796, 0.53);
     light += U.uSunColor1 * U.uSunEnergy1 * U.uRadianceScale * scatter * 4.7
       * sunAt(p, s) * eclipseVisibility(p, s);
   }
-  light += (vec3f(0.009, 0.015, 0.036) + 0.16 * U.uMoonColor * U.uMoonEnergy) * (1.0 - day);
+  light += (vec3f(0.009, 0.015, 0.036) + 0.16 * U.uMoonColor * U.uMoonEnergy) * nightShare(sunMu);
   return Ice(1.0 - exp(-1.28 * optical), distance, light * U.uCloudTint);
 }
 `;
@@ -169,7 +172,8 @@ export const thermalIceMarchWGSL = /* wgsl */`
   let cirrusFront = true;
   // The warm-cloud integral has already established whether any
   // light from the far side of the ice shell can reach the eye.
-  if (!hidden && U.uIsolated == 0.0 && (T > 0.0 || r0 > U.uShellTop)) {
+  // The far view brings its own ice.
+  if (!hidden && far < 1.0 && U.uIsolated == 0.0 && (T > 0.0 || r0 > U.uShellTop)) {
     let radius = U.uShellTop + U.uShellDepth * 0.085;
     let thickness = U.uShellDepth * 0.34;
     let top = shellHits(ro, rd, radius + thickness);
@@ -178,10 +182,11 @@ export const thermalIceMarchWGSL = /* wgsl */`
     if (top.y > 0.0) {
       let front = icePath(ro, rd, max(0.0, top.x), select(tangent, base.x, base.y > 0.0), radius, thickness, rayPhase);
       cirrusT = front.range;
-      cirrusA = front.opacity;
+      cirrusA = front.opacity * (1.0 - far);
       cirrusL = front.light;
       if (!ground && T > 0.0) {
         behindIce = icePath(ro, rd, max(0.0, max(tangent, base.y)), top.y, radius, thickness, rayPhase);
+        behindIce.opacity *= 1.0 - far;
       }
     }
   }

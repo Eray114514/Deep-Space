@@ -4,9 +4,11 @@ import { weatherFilm } from '../../../weather/precipitation.js';
 // composition. Ultra uses the world-space volume for the field and light.
 import * as THREE from 'three';
 import { ringShadowUniforms, bindRingShadow } from '../../../rings.js';
-import { sampleWeatherAtlas } from '../../../cloud/weather-atlas.js';
+import { decodeSynopticCoverage, sampleWeatherAtlas } from '../../../cloud/weather-atlas.js';
+import { unwindPacked } from '../../../cloud/weather-system.js';
 import { liteCloudNoiseTexture, liteCloudDetailNoiseTexture, liteCloudCellTexture } from '../../../cloud/lite-cloud-noise.js';
 import { WgslPass } from '../wgsl-pass.js';
+import { BREAKUP, FOLDS, setLows } from './cloud-field-wgsl.js';
 import { ThermalVolume } from './thermal-volume.js';
 import { ThermalMarchPass } from './thermal-march-pass.js';
 import { thermalLayout, thermalShadow, thermalFieldTextures } from './thermal-field-wgsl.js';
@@ -79,6 +81,29 @@ function sampleLiteNoise(noiseTex, channel, u, v, w) {
   return c0 * (1 - fz) + c1 * fz;
 }
 
+// The noise at its second mip, as the shaders read the largest eddies.
+const coarseNoise = new WeakMap();
+function coarse(noiseTex) {
+  const image = noiseTex?.image;
+  if (!image?.data || !(image.width >= 4)) return noiseTex;
+  let small = coarseNoise.get(image.data);
+  if (!small) {
+    let { data, width: n } = image;
+    for (let level = 0; level < 2; level++) {
+      const half = n >> 1, next = new Float32Array(half ** 3 * 4);
+      for (let k = 0, o = 0; k < half; k++) for (let j = 0; j < half; j++) for (let i = 0; i < half; i++, o += 4) {
+        for (let c = 0; c < 8; c++) {
+          const from = (((2 * k + (c >> 2)) * n + 2 * j + (c >> 1 & 1)) * n + 2 * i + (c & 1)) * 4;
+          for (let e = 0; e < 4; e++) next[o + e] += data[from + e] / 8;
+        }
+      }
+      data = next; n = half;
+    }
+    coarseNoise.set(image.data, small = { image: { data, width: n } });
+  }
+  return small;
+}
+
 const SHADOW_SIZE = 1024;
 const LAYER_DEPTH = 11000;
 const EVOLVE_HOURS = 14;
@@ -144,8 +169,8 @@ export function cloudShadowWedge(u, composite, left, right) {
       if (low >= high) return; // Sun or anti-sun in view, keep the full atlas.
     }
   }
-  // The wide reference for shafts uses up to mip 5. Keep its full
-  // bilinear footprint even for a sun just outside the frame.
+  // Shafts and distant ground read coarse mips. Keep their full bilinear
+  // footprint even for a sun just outside the frame.
   const padding = 48 * u.uShadowExtent.value / 512 + 32 + eye.length() * 1e-4;
   const cx = eye.dot(x), cy = eye.dot(y);
   for (const plane of [left, right]) {
@@ -256,6 +281,8 @@ export class LiteCloudPassWebGPU {
       uSynoptic: { value: 0 },
       uClimate: { value: new THREE.Vector3() },
       uHasHiAtlas: { value: 0 },
+      uLowsA: { value: new THREE.Matrix4() },
+      uLowsB: { value: new THREE.Matrix4() },
       uEvolve: { value: 0 },
       uWarp: { value: 11000 },
       uLightLod: { value: 1 },
@@ -341,6 +368,7 @@ export class LiteCloudPassWebGPU {
       uCameraFar: air.uCameraFar || { value: 1e7 },
       uShellTop: field.uShellTop,
       uShellBase: field.uShellBase,
+      uGroundR: air.uGroundR || { value: 1 },
       uInvProjection: cloudInverseProjection,
       uSceneJitterUv: sceneJitterUv,
       uCameraWorld: air.uCameraWorld || { value: new THREE.Matrix4() },
@@ -376,8 +404,11 @@ export class LiteCloudPassWebGPU {
       uWorldToLocal: air.uWorldToLocal || { value: new THREE.Matrix4() },
       uCameraLocal: air.uCameraLocal || { value: new THREE.Vector3() },
       uSunDirection0: air.uSunDirection0 || { value: new THREE.Vector3(0, 1, 0) },
+      uSunDirection1: air.uSunDirection1 || { value: new THREE.Vector3(0, 1, 0) },
+      uSunEnergy0: air.uSunEnergy0 || { value: 1 },
+      uSunEnergy1: air.uSunEnergy1 || { value: 0 },
       uCameraFar: air.uCameraFar || { value: 1e7 },
-      uShadowFloor: { value: 0.4 },
+      uGroundR: air.uGroundR || { value: 1 },
       uFullPixelAngle: { value: 0.001 },
       uCloudTexel: marchTexel,
       uHistTexel: { value: new THREE.Vector2(1, 1) },
@@ -440,7 +471,7 @@ export class LiteCloudPassWebGPU {
         STELLAR_UNION_OCCLUSION: this.marchUniforms.uLocalOccluderCount?.value > 1 ? 1 : 0,
       }),
     };
-    if (this.volume) return new ThermalMarchPass(this.renderer, options, steps);
+    if (this.volume) return new ThermalMarchPass(this.renderer, options, steps, this.volume);
     return new WgslPass(this.renderer, {
       ...options, code: makeCloudMarchWGSL({ steps }),
       layout: cloudMarchUniformLayout, textures: cloudMarchTextures,
@@ -570,7 +601,7 @@ export class LiteCloudPassWebGPU {
         u.uShellTop.value = next.R + base + shellDepth + maxLift + lclHeadroom;
         u.uExtinction.value = (this.volume ? 0.063 : 0.005) / Math.pow(tropoScale, 0.55);
         u.uCloudTint.value.set(
-          next.type === 'toxic' ? 0xc8e890
+          next.type === 'toxic' ? 0xf0e7cf
             : next.type === 'desert' ? 0xfff0dc
               : next.type === 'lava' ? 0xffd5be
                 : 0xffffff,
@@ -651,46 +682,60 @@ export class LiteCloudPassWebGPU {
     const qx = cs * px - sn * pz, qy = py, qz = sn * px + cs * pz;
     // Sample the weather at the local cloud base. Advect both forecasts
     // with the same tangential displacement as the volume. Terrain stays put.
-    const noiseTex = u.uNoise.value || liteCloudNoiseTexture();
+    const noiseTex = u.uDetailNoise.value || thermalNoise();
     const sx = 0.60 * qx + 0.48 * qy - 0.64 * qz;
     const sy = 0.80 * qy + 0.60 * qz;
     const sz = 0.80 * qx - 0.36 * qy + 0.48 * qz;
     const warp = channel => sampleLiteNoise(noiseTex, channel,
-      sx / 145000 + 0.17, sy / 145000 + 0.17, sz / 145000 + 0.17) - 0.5;
+      sx / 371000 + 0.17, sy / 371000 + 0.17, sz / 371000 + 0.17) - 0.5;
     const wx = warp(0), wy = warp(1), wz = warp(2);
     const along = (wx * qx + wy * qy + wz * qz) / (rBase * rBase);
-    const stretch = (planet.R + base) * 0.026;
+    const stretch = (planet.R + base) * 0.014;
     const weatherDir = {
       x: qx + (wx - qx * along) * stretch,
       y: qy + (wy - qy * along) * stretch,
       z: qz + (wz - qz * along) * stretch,
     };
-    const cloudAtlas = planet.cloudShadowTex?.userData?.weatherAtlas;
-    let c = cloudAtlas ? sampleWeatherAtlas(cloudAtlas, weatherDir)[0] : 0;
-    if (isSynoptic) c = smoothstep(-0.35, 0.35, (c - 0.5) * 4);
     const hiAtlas = planet.cloudWeatherHiTex?.userData?.weatherAtlas;
-    const lcl01 = hiAtlas ? sampleWeatherAtlas(hiAtlas, weatherDir)[3] : 0;
-    const lclShift = hiAtlas ? Math.max(0, Math.min(1, lcl01)) * 1600 * (u.uShellDepth.value / 11000) : 0;
+    const [, , rainband, lcl01] = hiAtlas ? sampleWeatherAtlas(hiAtlas, weatherDir) : [0, 0, 0, 0];
+    const lclShift = Math.max(0, Math.min(1, lcl01)) * 1600 * (u.uShellDepth.value / 11000);
     const cycles = ((planet.weatherHours || 0) / EVOLVE_HOURS) % 1024;
     const fa = Math.floor(cycles), fb = Math.floor(cycles + 0.5);
     const waRaw = 1 - Math.abs(2 * fract(cycles) - 1);
     const wa = waRaw * waRaw * (3 - 2 * waRaw);
-    const rx = 0.80 * qx - 0.48 * qy + 0.36 * qz;
-    const ry = 0.60 * qx + 0.64 * qy - 0.48 * qz;
-    const rz = 0.60 * qy + 0.80 * qz;
-    const bA = sampleLiteNoise(noiseTex, 2, rx / 135000 + fract(0.731 * fa),
-      ry / 135000 + fract(0.317 * fa), rz / 135000 + fract(0.547 * fa));
-    const bB = sampleLiteNoise(noiseTex, 2, rx / 135000 + fract(0.413 * fb) + 0.5,
-      ry / 135000 + fract(0.871 * fb) + 0.5, rz / 135000 + fract(0.229 * fb) + 0.5);
-    // Match weatherSampleAt in cloud-field-wgsl at all three scales.
-    const b1 = 0.5 + (bA * wa + bB * (1 - wa) - 0.5) / Math.hypot(wa, 1 - wa);
-    const b2 = sampleLiteNoise(noiseTex, 3, sx / 47000 + 0.27, sy / 47000 + 0.27, sz / 47000 + 0.27);
-    const b3 = sampleLiteNoise(noiseTex, 0, rx / 22000 + 0.53, ry / 22000 + 0.53, rz / 22000 + 0.53);
-    const breakup = b1 * 0.50 + b2 * 0.32 + b3 * 0.18;
-    const marginGate = smoothstep(0.01, 0.32, c);
-    const interiorCarve = (breakup - 0.52) * 0.42 * smoothstep(0.55, 0.95, c);
-    const cover = Math.max(0, Math.min(1, c * 1.04 + (breakup - 0.48) * 0.78 * (1 - 0.52 * c)
-      * marginGate + interiorCarve - 0.035 * marginGate));
+    const flow = unwindPacked(hiAtlas?.lows, { x: qx, y: qy, z: qz });
+    const rx = 0.80 * flow.x - 0.48 * flow.y + 0.36 * flow.z;
+    const ry = 0.60 * flow.x + 0.64 * flow.y - 0.48 * flow.z;
+    const rz = 0.60 * flow.y + 0.80 * flow.z;
+    const vx = 0.60 * flow.x + 0.48 * flow.y - 0.64 * flow.z;
+    const vy = 0.80 * flow.y + 0.60 * flow.z;
+    const vz = 0.80 * flow.x - 0.36 * flow.y + 0.48 * flow.z;
+    // Match weatherSampleAt in cloud-field-wgsl.
+    const oa = [0.731, 0.317, 0.547].map(k => fract(k * fa));
+    const ob = [0.413, 0.871, 0.229].map(k => fract(k * fb) + 0.5);
+    const calm = coarse(noiseTex), [carry, sweep] = FOLDS.carry;
+    const stir = [0, 1, 2].map(k => sampleLiteNoise(calm, k,
+      vx / FOLDS.stir + 0.61, vy / FOLDS.stir + 0.61, vz / FOLDS.stir + 0.61) - 0.496);
+    const eddies = [0, 1, 2].map(k => sampleLiteNoise(calm, k, (rx + FOLDS.bend * stir[0]) / FOLDS.eddies + 0.37,
+      (ry + FOLDS.bend * stir[1]) / FOLDS.eddies + 0.37, (rz + FOLDS.bend * stir[2]) / FOLDS.eddies + 0.37) - 0.496);
+    const fx = rx + carry * stir[0] + sweep * eddies[1];
+    const fy = ry + carry * stir[1] + sweep * eddies[2];
+    const fz = rz + carry * stir[2] + sweep * eddies[0];
+    const wide = (channel, o) => sampleLiteNoise(noiseTex, channel,
+      fx / 617000 + o[0], fy / 617000 + o[1], fz / 617000 + o[2]) - 0.496;
+    const banks = [0, 1, 2].map(k => wide(k, oa) * wa + wide(k, ob) * (1 - wa));
+    let breakup = 0;
+    BREAKUP.wide.forEach((share, k) => { breakup += share * banks[k]; });
+    breakup /= Math.hypot(wa, 1 - wa);
+    BREAKUP.eddies.forEach((share, k) => { breakup += share * eddies[k]; });
+    BREAKUP.close.forEach((share, k) => {
+      breakup += share * (sampleLiteNoise(noiseTex, k, (vx + FOLDS.drawn * banks[1]) / 143000 + 0.27,
+        (vy + FOLDS.drawn * banks[2]) / 143000 + 0.27, (vz + FOLDS.drawn * banks[0]) / 143000 + 0.27) - 0.496);
+    });
+    const cloudAtlas = planet.cloudShadowTex?.userData?.weatherAtlas;
+    const [potential, , strat] = cloudAtlas ? sampleWeatherAtlas(cloudAtlas, weatherDir) : [0, 0, 0, 0];
+    const hold = Math.max(smoothstep(0.12, 0.62, rainband), 0.55 * smoothstep(0.42, 0.85, strat));
+    const cover = isSynoptic ? decodeSynopticCoverage(potential + breakup * (0.62 - 0.36 * hold)) : potential;
     return { cloudBaseAlt: cloudBaseAlt + lclShift, cover };
   }
 
@@ -843,6 +888,7 @@ export class LiteCloudPassWebGPU {
     u.uSurfaceTex.value = planet.cloudWeatherHiTex || planet.cloudShadowTex;
     u.uSynoptic.value = isSynoptic ? 1 : 0;
     u.uHasHiAtlas.value = planet.cloudWeatherHiTex ? 1 : 0;
+    setLows(u.uLowsA.value, u.uLowsB.value, planet.cloudWeatherHiTex?.userData.weatherAtlas?.lows);
     u.uLiftOn.value = isSynoptic && this.terrainLift && Boolean(planet.cloudWeatherHiTex) ? 1 : 0;
     _matrix.makeRotationFromQuaternion(_quaternion.copy(planet.cloudMesh.quaternion).invert());
     u.uCloudMat.value.setFromMatrix4(_matrix);
@@ -866,6 +912,13 @@ export class LiteCloudPassWebGPU {
     this.marchUniforms.uInvProjection.value.copy(view?.inverseProjection || this.camera.projectionMatrixInverse);
     this.#prepareField(planet);
     this.#renderShadowMap(planet, encoder);
+    // the sea of the same world is shaded by them
+    const water = planet.liquidMat?.userData;
+    if (water !== this.shadedWater) {
+      if (this.shadedWater) this.shadedWater.cloudShade = null;
+      if (water) water.cloudShade = this.surfaceUniforms;
+      this.shadedWater = water;
+    }
     const c = this.compositeUniforms;
     c.uFullPixelAngle.value = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov || 60) / 2) / Math.max(1, height);
     return this.surfaceUniforms;

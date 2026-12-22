@@ -1,5 +1,5 @@
 import { createWeatherField } from '../weather-field.js';
-import { createWeatherSystem, samplePrecipitation, sampleWeather, sampleWeatherAtlasChannels } from './weather-system.js';
+import { createWeatherSystem, packLows, samplePrecipitation, sampleWeather, sampleWeatherAtlasChannels } from './weather-system.js';
 import { sampleCloudColumn } from './cloud-environment.js';
 import { sampleWeatherAtlas, decodeSynopticCoverage } from './weather-atlas.js';
 import { calibrateProductionCoverage } from './production-coverage.js';
@@ -8,6 +8,9 @@ import { stormStrength, surfaceWind } from '../weather/wind.js';
 
 // Real-time cloud drift relative to the physical wind speed (16 m/s -> ~40 m/s).
 const CLOUD_DRIFT_GAIN = 2.5;
+// Cloudiness counts every thin veil and scattered cumulus. The area where cloud
+// hides at least half of the ground is smaller.
+const CLOUDY_AREA = 0.8;
 
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -96,7 +99,7 @@ export function createPlanetWeatherField(body, options = {}) {
     terrain = result.value;
   }
   const system = createWeatherSystem(body.seed, {
-    radiusMeters: body.R, terrain: terrain.sample, targetCoverage: profile.cloudiness,
+    radiusMeters: body.R, terrain: terrain.sample, targetCoverage: profile.cloudiness * CLOUDY_AREA,
     temperatureK: profile.temperatureK, polarCoolingK: profile.polarCoolingK,
     windSpeed: profile.windSpeed, weatherSpeed: profile.weatherSpeed,
     diurnalRangeK: 0, calibrationSamples: 1024,
@@ -131,7 +134,7 @@ export function createPlanetWeatherField(body, options = {}) {
     synoptic: true, windRadiansPerHour: angularSpeed,
     streamDescriptor: { seed: body.seed, terrain: terrain.atlas,
       coverageBias: system.coverageBias, angularSpeed,
-      options: { radiusMeters: body.R, targetCoverage: profile.cloudiness,
+      options: { radiusMeters: body.R, targetCoverage: profile.cloudiness * CLOUDY_AREA,
         temperatureK: profile.temperatureK, polarCoolingK: profile.polarCoolingK,
         windSpeed: profile.windSpeed, weatherSpeed: profile.weatherSpeed, diurnalRangeK: 0 } },
     sampleRaw(direction, hours) { return sampleWeather(system, direction, hours); },
@@ -146,6 +149,7 @@ export function createPlanetWeatherField(body, options = {}) {
     bindAtlases(low, high) {
       lowAtlas = low;
       highAtlas = high;
+      high.lows = packLows(system, Number.isFinite(high.hours) ? high.hours : 0);
       cells = stormCells(low, windAtlas);
     },
     bindWind(atlas) { windAtlas = atlas; },
@@ -172,7 +176,7 @@ export function createPlanetWeatherField(body, options = {}) {
         [coverage, cloudType, stratusMask, humidity] = low;
         coverage = decodeSynopticCoverage(coverage);
         rainband = high[2];
-        highMask = decodeSynopticCoverage(high[0], 0.14); cloudBaseMeters = 350 + high[3] * 3850;
+        highMask = decodeSynopticCoverage(high[0]); cloudBaseMeters = 350 + high[3] * 3850;
       } else {
         raw = structure();
         coverage = raw.lowMask; cloudType = raw.convective;

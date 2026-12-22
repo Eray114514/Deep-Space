@@ -18,6 +18,7 @@
 
 import { makeRng, strHash32 } from '../rng.js';
 import { Simplex } from '../noise.js';
+import { COVERAGE_RAMP } from './weather-atlas.js';
 import {
   CLOUD_LCL_MAX_METERS, CLOUD_LCL_MIN_METERS, CLOUD_SPECIES,
 } from './cloud-species.js';
@@ -174,7 +175,9 @@ function terrainDerivatives(system, direction) {
   const a = Math.hypot(direction.x, direction.z) > 1e-8
     ? normalize({ x: direction.z, y: 0, z: -direction.x }) : { x: 1, y: 0, z: 0 };
   const b = normalize(cross(direction, a));
-  const step = 4e-4;                       // ~2.5 km on an Earth-sized body
+  // The regional relief is a coarse atlas. A step shorter than its cells finds
+  // their facets, and every facet would grow a square cloud.
+  const step = 0.03;
   const arc = step * system.radiusMeters;
   const sampleAt = (ua, ub) => system.terrain(normalize({
     x: direction.x + a.x * ua + b.x * ub,
@@ -205,14 +208,23 @@ function terrainDerivatives(system, direction) {
 // Synoptic systems
 // ---------------------------------------------------------------------------
 
+// How tightly the bands of a low wind up: they are logarithmic spirals.
+const WIND_UP = { extratropical: 1.9, tropical: 2.7 };
+// Bands reach this many radii out. Beyond it the air is not turned at all.
+const SPIRAL_REACH = 3.6;
+const SPIRAL_CORE = 0.12;
+
 function placeCyclones(rand, count) {
   const cyclones = [];
   for (let index = 0; index < count; index++) {
     // Alternate hemispheres so both storm tracks are populated; a one-sided
     // planet reads as a bug from orbit.
     const hemisphere = index % 2 === 0 ? 1 : -1;
-    const sinLat = hemisphere * (0.52 + rand() * 0.32);
-    const lon = rand() * TAU;
+    // Hurricanes are born over warm water near the equator and stay tight.
+    const tropical = rand() < 0.34;
+    const sinLat = hemisphere * (tropical ? 0.24 + rand() * 0.18 : 0.56 + rand() * 0.24);
+    // Shared out along the track: two lows on top of one another are one mess.
+    const lon = (index + 0.2 + rand() * 0.6) / count * TAU;
     const radius = Math.sqrt(Math.max(0, 1 - sinLat * sinLat));
     cyclones.push({
       center: {
@@ -220,15 +232,13 @@ function placeCyclones(rand, count) {
         y: sinLat,
         z: Math.sin(lon) * radius,
       },
-      // Angular radius of the cloud shield: 0.14-0.26 rad is 900-1650 km on an
-      // Earth-sized body, matching real mid-latitude lows.
-      reach: 0.14 + rand() * 0.12,
+      // Radius of the cloud head. The bands trail three to four times as far.
+      reach: tropical ? 0.075 + rand() * 0.035 : 0.13 + rand() * 0.07,
       // Storms track eastward, faster at higher latitude.
       drift: (0.0055 + rand() * 0.0075) * (hemisphere > 0 ? 1 : -1),
       phase: rand() * TAU,
-      strength: 0.68 + rand() * 0.42,
-      // Only the strongest lows are tight enough to have a resolvable eye.
-      tropical: rand() < 0.34,
+      strength: 0.78 + rand() * 0.34,
+      tropical,
     });
   }
   return cyclones;
@@ -259,84 +269,150 @@ function placeSubtropicalHighs(rand, count, terrain) {
   return highs;
 }
 
-// One cyclone's contribution at a direction: shield, eye, eyewall, spiral arms,
-// and the trailing cold/warm front pair.
-function cycloneAt(cyclone, direction, hours, evolutionSpeed) {
-  const center = rotateY(cyclone.center, hours * cyclone.drift);
-  const cosine = clamp(dot(direction, center), -1, 1);
-  const angular = Math.acos(cosine);
-  // The cold tail extends well past the cloud shield. Its taper must
-  // reach zero before the early exit, even for an oblique orbital view.
-  if (angular >= cyclone.reach * 5.2) return null;
+function wrapAngle(angle) {
+  return angle - TAU * Math.round(angle / TAU);
+}
 
+// A low where it is at some hour. The renderer gets the same list: it winds its
+// own smaller structure round these centres (see flowAt in thermal-field-wgsl).
+export function lowsAt(system, hours) {
+  return system.cyclones.map((cyclone) => {
+    const center = rotateY(cyclone.center, hours * cyclone.drift);
+    // A smooth seeded lifecycle, reconstructed from absolute time. No per-frame
+    // RNG or recalibration: individual lows develop and dissipate independently.
+    const age = hours * system.evolutionSpeed * 0.065 + cyclone.phase;
+    return { center, reach: cyclone.reach, tropical: cyclone.tropical,
+      wind: (cyclone.tropical ? WIND_UP.tropical : WIND_UP.extratropical) * (center.y < 0 ? -1 : 1),
+      heading: 0.35 * Math.sin(cyclone.phase * 3) + hours * 0.003,
+      strength: cyclone.strength * (0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.cos(age), 2)) };
+  });
+}
+
+// The same lows as shader uniforms, in the frame the atlases drift in: centre
+// scaled by reach, then the signed wind-up. An empty slot has no reach.
+export const LOW_SLOTS = 8;
+export function packLows(system, hours) {
+  const packed = new Float32Array(LOW_SLOTS * 4);
+  const lows = lowsAt(system, hours).sort((a, b) => b.reach * b.strength - a.reach * a.strength);
+  lows.slice(0, LOW_SLOTS).forEach((low, i) => {
+    const c = rotateY(low.center, -hours * system.advectionRadiansPerHour);
+    packed.set([c.x * low.reach, c.y * low.reach, c.z * low.reach, low.wind], i * 4);
+  });
+  return packed;
+}
+
+// Angle by which the air at `r` radii has been carried round the centre.
+function windUp(low, r) {
+  if (r >= SPIRAL_REACH) return 0;
+  const settle = 1 - smoothstep(SPIRAL_REACH * 0.55, SPIRAL_REACH, r);
+  return low.wind * Math.log((SPIRAL_REACH + SPIRAL_CORE) / (r + SPIRAL_CORE)) * settle;
+}
+
+// Where the air now at a place would lie had the lows not wound it up. Noise
+// read there comes out drawn into the spirals the real cloud bands follow.
+function unwindFlow(lows, direction) {
+  let flow = direction;
+  for (const low of lows) {
+    const cosine = dot(flow, low.center);
+    const r = Math.acos(clamp(cosine, -1, 1)) / low.reach;
+    if (r >= SPIRAL_REACH) continue;
+    const angle = -windUp(low, r), c = Math.cos(angle), s = Math.sin(angle);
+    const side = cross(low.center, flow), along = cosine * (1 - c);
+    flow = { x: flow.x * c + side.x * s + low.center.x * along,
+      y: flow.y * c + side.y * s + low.center.y * along,
+      z: flow.z * c + side.z * s + low.center.z * along };
+  }
+  return flow;
+}
+
+// The same for a point in the drifting frame, from packed lows: flowAt() of the shaders.
+export function unwindPacked(packed, point) {
+  let flow = point;
+  for (let i = 0; packed && i < packed.length; i += 4) {
+    const reach = Math.hypot(packed[i], packed[i + 1], packed[i + 2]);
+    if (!(reach > 0)) continue;
+    const axis = { x: packed[i] / reach, y: packed[i + 1] / reach, z: packed[i + 2] / reach };
+    const along = dot(flow, axis), length = Math.hypot(flow.x, flow.y, flow.z);
+    const r = Math.sqrt(Math.max(0, 2 - 2 * along / length)) / reach;
+    if (r >= SPIRAL_REACH) continue;
+    const angle = -0.5 * windUp({ wind: packed[i + 3] }, r), c = Math.cos(angle), s = Math.sin(angle);
+    const side = cross(axis, flow);
+    flow = { x: flow.x * c + side.x * s + axis.x * along * (1 - c),
+      y: flow.y * c + side.y * s + axis.y * along * (1 - c),
+      z: flow.z * c + side.z * s + axis.z * along * (1 - c) };
+  }
+  return flow;
+}
+
+// One cyclone's contribution at a direction. A mature low is a comma: the warm
+// conveyor climbs along the cold front, wraps round the pole side of the centre
+// and ends in the head, with a tongue of dry air wound in right behind it. A
+// tropical one has a round dense core with an eye, and rain bands outside.
+function cycloneAt(low, direction, bend) {
+  const { center, reach, strength } = low;
+  const angular = Math.acos(clamp(dot(direction, center), -1, 1));
+  const r = angular / reach;
+  if (r >= 5.2) return null;
   const { a, b } = tangentBasis(center);
   const azimuth = Math.atan2(dot(direction, b), dot(direction, a)) * (center.y < 0 ? -1 : 1);
-  const reach = cyclone.reach;
-  const phase = cyclone.phase + hours * 0.012;
+  const wind = Math.abs(low.wind), grade = Math.sqrt(1 + wind * wind);
+  // Zero along the main band, growing anticlockwise (north up).
+  const turn = wrapAngle(azimuth + wind * Math.log(r + SPIRAL_CORE) - low.heading + bend * smoothstep(0.6, 2.4, r));
+  // Distance from the centre line of the band, in radii of the head.
+  const across = r * turn / grade;
+  const outer = 1 - smoothstep(3.2, 5.0, r);
 
-  const age = hours * evolutionSpeed * 0.065 + cyclone.phase;
-  // A smooth seeded lifecycle, reconstructed from absolute time. No per-frame
-  // RNG or recalibration: individual lows develop and dissipate independently.
-  const strength = cyclone.strength * (0.20 + 0.80 * Math.pow(0.5 + 0.5 * Math.cos(age), 2));
-  const shield = smoothstep(reach * 1.55, reach * 0.28, angular) * strength;
-  const eyeRadius = cyclone.tropical ? reach * 0.07 : reach * 0.02;
-  const eye = cyclone.tropical
-    ? 1 - smoothstep(eyeRadius * 0.6, eyeRadius * 1.9, angular) : 0;
-  const eyewall = cyclone.tropical
-    ? smoothstep(eyeRadius * 0.9, eyeRadius * 1.7, angular)
-      * smoothstep(reach * 0.5, reach * 0.22, angular) * strength
-    : 0;
+  if (low.tropical) {
+    const eye = 1 - smoothstep(0.07, 0.17, r);
+    const eyewall = smoothstep(0.09, 0.17, r) * (1 - smoothstep(0.34, 0.6, r)) * strength;
+    const shield = (1 - smoothstep(0.7, 1.15, r)) * strength;
+    let arms = 0;
+    for (let k = 0; k < 3; k++) {
+      const s = r * wrapAngle(turn - k * TAU / 3) / grade;
+      const width = 0.13 + 0.05 * r;
+      arms = Math.max(arms, Math.exp(-(s * s) / (width * width)) * (k ? 0.75 : 1));
+    }
+    const spiral = arms * smoothstep(0.35, 0.8, r) * (1 - smoothstep(1.6, 3.3, r)) * strength * (1 - eye);
+    // Between its bands a hurricane is ringed by sinking, clear air.
+    const drySlot = (1 - arms) * smoothstep(0.75, 1.2, r) * (1 - smoothstep(1.8, 3.4, r)) * 0.75 * strength;
+    return { center, angular, reach, shield, eye, eyewall, spiral, drySlot, coldFront: 0, warmFront: 0,
+      front: 0, warmShield: 0, coldAir: 0, inner: r < 1.55 };
+  }
 
-  // Wrap the moist conveyor and a neighbouring tongue of descending dry
-  // air around the same low. The head winds faster than the tail. Using
-  // cosines keeps the lobes continuous across the longitude seam.
-  const r = angular / reach;
-  const heading = phase * 0.4;
-  const sweep = 3.8 * Math.log1p(r * 1.6);
-  const turn = azimuth - heading + sweep - 4.65;
-  const wet = smoothstep(0.12, 0.94, Math.cos(turn));
-  const secondary = smoothstep(0.57, 0.99, Math.cos(turn + 2.8));
-  const spiral = smoothstep(0.12, 0.54, r) * smoothstep(2.65, 1.18, r)
-    * (wet + secondary * (cyclone.tropical ? 0.79 : 0.29)) * strength * (1 - eye);
-  const drySlot = smoothstep(0.32, 0.73, r) * smoothstep(2.45, 1.2, r)
-    * smoothstep(0.08, 0.93, Math.cos(turn - 1.67)) * strength;
-
-  // Fronts are finite curved tails attached to the low, not great-circle belts.
-  const frontReach = smoothstep(0.9, 1.42, r) * smoothstep(5.2, 2.7, r);
-  const coldDelta = azimuth - heading + 0.58 * (r - 1.5);
-  const coldDistance = Math.abs(Math.sin(coldDelta)) * Math.sin(angular);
-  const coldFront = smoothstep(reach * 0.42, reach * 0.06, coldDistance)
-    * smoothstep(-0.05, 0.26, Math.cos(coldDelta)) * frontReach * (0.32 + 0.68 * strength);
-  const warmDelta = azimuth - heading + 1.74 + angular * 0.9;
-  const warmDistance = Math.abs(Math.sin(warmDelta)) * Math.sin(angular);
-  const warmFront = smoothstep(reach * 0.55, reach * 0.09, warmDistance)
-    * smoothstep(-0.04, 0.3, Math.cos(warmDelta))
-    * smoothstep(reach * 0.7, reach * 1.3, angular)
-    * smoothstep(reach * 4.4, reach * 2.4, angular) * 0.82;
-
-  return {
-    center,
-    angular,
-    reach,
-    shield,
-    eye,
-    eyewall,
-    spiral,
-    drySlot,
-    coldFront,
-    warmFront,
-    front: Math.max(coldFront, warmFront),
-    // Distance to the nearest front line, in radians, for frontDistance.
-    frontAngular: Math.min(
-      coldDistance / Math.max(Math.sin(angular), 1e-4) * angular + angular * 0.0,
-      Math.PI),
-    inner: angular < reach * 1.55,
-  };
+  // The rear edge of the band is a sharp wall of descending air, ahead of it
+  // the cloud thins out over the warm sector.
+  const width = 0.13 + 0.30 * Math.exp(-r * 1.1);
+  const edge = across / (width * (across < 0 ? 0.72 : 1.25));
+  const band = Math.exp(-edge * edge * (1 + 0.35 * edge * edge));
+  const tail = smoothstep(0.75, 1.35, r) * outer;
+  const coldFront = band * tail * (0.45 + 0.55 * strength);
+  const spiral = band * smoothstep(0.03, 0.22, r) * (1 - smoothstep(1.1, 1.9, r)) * strength;
+  const shield = (1 - smoothstep(0.25, 1.0, r)) * smoothstep(-0.1, 1.3, turn + 0.5) * strength;
+  const dryTurn = (turn + 0.95) / 0.62;
+  const drySlot = Math.exp(-dryTurn * dryTurn) * smoothstep(0.12, 0.45, r) * (1 - smoothstep(2.2, 3.8, r)) * strength;
+  const warmTurn = (turn - 0.85) / 0.75;
+  const warmShield = Math.exp(-warmTurn * warmTurn) * smoothstep(0.35, 0.8, r) * (1 - smoothstep(1.5, 2.5, r)) * strength;
+  const coldTurn = (turn + 2.15) / 0.75;
+  const coldAir = Math.exp(-coldTurn * coldTurn) * smoothstep(0.5, 1.1, r) * (1 - smoothstep(2.2, 3.6, r)) * strength;
+  const warmFront = warmShield * smoothstep(0.35, 0.8, warmShield) * 0.82;
+  return { center, angular, reach, shield, eye: 0, eyewall: 0, spiral, drySlot, coldFront, warmFront,
+    front: Math.max(coldFront, warmFront), warmShield, coldAir, inner: r < 1.55 };
 }
 
 // ---------------------------------------------------------------------------
 // Field evaluation
 // ---------------------------------------------------------------------------
+
+// The lows only depend on the hour, and a whole atlas is baked for one hour.
+const lowsCache = new WeakMap();
+function currentLows(system, hours) {
+  let cached = lowsCache.get(system.cyclones);
+  if (cached?.hours !== hours || cached.speed !== system.evolutionSpeed) {
+    cached = { hours, speed: system.evolutionSpeed, lows: lowsAt(system, hours) };
+    lowsCache.set(system.cyclones, cached);
+  }
+  return cached.lows;
+}
 
 function cloudObstruction(lowMask, midMask, highMask) {
   return 1
@@ -356,31 +432,46 @@ function evaluateField(system, directionValue, hours, full) {
   const terrain = terrainDerivatives(system, direction);
   const oceanic = clamp(terrain.oceanic);
 
+  // Everything smaller than a pressure system is read where the air came from,
+  // so it lies along the bands of the lows instead of across them.
+  const lows = currentLows(system, hours);
+  const parcel = rotateY(unwindFlow(lows, direction), -hours * system.advectionRadiansPerHour);
+
   // -- Circulation skeleton -------------------------------------------------
-  // The ITCZ meanders and breaks into tropical wave clusters rather than
-  // forming an unbroken 360-degree rain wall along the equator.
-  const itczShift = fbm(system.macroNoise, advected, 1.1, 2) * 0.17
+  // The rain belt meanders and is made of clusters of storms, with open water
+  // between them. It never closes into a wall round the equator.
+  const itczShift = fbm(system.macroNoise, advected, 1.1, 2) * 0.20
     + 0.058 * Math.sin(lonAngle * 3 - system.wavePhase);
-  const itczWave = smoothstep(-0.32, 0.42,
-    fbm(system.macroNoise, advected, 2.1, 3));
-  const itcz = (0.35 + 0.98 * itczWave) * gaussian(sinLat, itczShift, 0.095 + 0.052 * itczWave);
+  const itczWave = smoothstep(-0.20, 0.34,
+    fbm(system.macroNoise, advected, 4.3, 3, 0.55) + 0.24 * fbm(system.macroNoise, advected, 1.3, 1));
+  const itczBelt = gaussian(sinLat, itczShift, 0.085 + 0.05 * itczWave);
+  const itcz = (1.62 * itczWave - 0.22) * itczBelt;
 
   // Rossby waves displace the storm track in longitude, so mid latitudes are
   // alternately stormy and clear rather than banded.
   const rossby = Math.sin(lonAngle * 5 + system.wavePhase)
     * 0.55 + Math.sin(lonAngle * 3 - system.wavePhase * 1.7) * 0.45;
-  const trackCenter = 0.71 + rossby * 0.15;
-  const track = 0.76 * gaussian(absLatitude, trackCenter, 0.14);
+  const trackCenter = 0.71 + rossby * 0.13;
+  const track = (0.22 + 0.42 * rossby) * gaussian(absLatitude, trackCenter, 0.16);
 
-  const subsidenceBand = 0.62 * gaussian(absLatitude, 0.46, 0.185);
+  const subsidenceBand = 0.60 * gaussian(absLatitude, 0.40, 0.17);
   const polarDry = 0.34 * smoothstep(0.84, 1.0, absLatitude);
 
+  // Under the eastern, equatorward side of a high the sea is cold and a sheet
+  // of low cloud forms below the inversion, with a clean edge towards the west.
   let highCells = 0;
+  let marineDeck = 0;
   for (const high of system.highs) {
     const center = rotateY(high.center, hours * high.drift);
     const angular = Math.acos(clamp(dot(direction, center), -1, 1));
+    if (angular > high.reach * 2.1) continue;
     highCells += high.strength * smoothstep(high.reach * 1.6, 0, angular);
+    const { a: east, b: north } = tangentBasis(center);
+    const x = dot(direction, east) / high.reach - 0.62;
+    const y = dot(direction, north) * Math.sign(center.y) / high.reach + 0.42;
+    marineDeck = Math.max(marineDeck, Math.exp(-(x * x * 1.9 + y * y * 3.4)) * high.strength);
   }
+  marineDeck *= oceanic * smoothstep(0.08, 0.2, absLatitude);
 
   let shield = 0;
   let spiral = 0;
@@ -390,12 +481,16 @@ function evaluateField(system, directionValue, hours, full) {
   let front = 0;
   let coldFront = 0;
   let warmFront = 0;
+  let warmShield = 0;
+  let coldAir = 0;
   let nearestFront = Math.PI;
   let insideCyclone = 0;
   let cycloneEyeDistance = Math.PI;
   const circulation = { x: 0, y: 0, z: 0 };
-  for (const cyclone of system.cyclones) {
-    const c = cycloneAt(cyclone, direction, hours, system.evolutionSpeed);
+  // Fronts wander: a drawn spiral would be recognised at once.
+  const bend = 0.55 * fbm(system.windNoise, advected, 2.6, 3);
+  for (const low of lows) {
+    const c = cycloneAt(low, direction, bend);
     if (!c) continue;
     shield = Math.max(shield, c.shield);
     spiral = Math.max(spiral, c.spiral);
@@ -405,6 +500,8 @@ function evaluateField(system, directionValue, hours, full) {
     front = Math.max(front, c.front);
     coldFront = Math.max(coldFront, c.coldFront);
     warmFront = Math.max(warmFront, c.warmFront);
+    warmShield = Math.max(warmShield, c.warmShield);
+    coldAir = Math.max(coldAir, c.coldAir);
     if (c.front > 0) {
       // A front's angular half-width scales with the parent low's reach, so a
       // strong response means the sample sits close to the line.
@@ -423,6 +520,8 @@ function evaluateField(system, directionValue, hours, full) {
     }
     cycloneEyeDistance = Math.min(cycloneEyeDistance, c.angular);
   }
+  // Another low's dry air does not cut a front that is still being fed.
+  drySlot *= 1 - 0.85 * coldFront;
 
   // -- Orography ------------------------------------------------------------
   // Broad convergence belt between tropical easterlies and westerlies.
@@ -436,43 +535,44 @@ function evaluateField(system, directionValue, hours, full) {
   const windA = windLocal.x;
   const windB = windLocal.z;
   const upslope = (windA * terrain.gradient.a + windB * terrain.gradient.b) * flow;
-  const orographicLift = clamp(upslope * 42);
-  const leeDrying = clamp(-upslope * 42) * clamp(terrain.elevation01 * 2.4);
+  const orographicLift = clamp(upslope * 26);
+  const leeDrying = clamp(-upslope * 26) * clamp(terrain.elevation01 * 2.4);
 
   // -- Potentials -----------------------------------------------------------
-  const macroTexture = fbm(system.macroNoise, advected, 2.3, 5, 0.5) * 0.52;
-  const midAdvected = rotateY(direction, -hours * system.advectionRadiansPerHour * 1.25);
-  const highAdvected = rotateY(direction, -hours * system.advectionRadiansPerHour * 1.65);
+  // Inside a system the noise only frays it. In between it is all there is.
+  const organised = clamp(Math.max(front, spiral, shield, eyewall, marineDeck));
+  const macroTexture = fbm(system.macroNoise, parcel, 2.7, 5, 0.56) * (0.78 - 0.48 * organised);
+  const midAdvected = rotateY(parcel, -hours * system.advectionRadiansPerHour * 0.25);
+  const highAdvected = rotateY(parcel, -hours * system.advectionRadiansPerHour * 0.65);
   const midTexture = fbm(system.midNoise, midAdvected, 2.9, 4, 0.5) * 0.55;
-  const highTexture = fbm(system.highNoise, highAdvected, 2.0, 4, 0.5) * 0.6;
-
-  const marine = oceanic * gaussian(absLatitude, 0.42, 0.22) * 0.34;
+  // The jet draws ice cloud out along the parallels.
+  const highTexture = fbm(system.highNoise, { x: highAdvected.x, y: highAdvected.y * 2.6, z: highAdvected.z }, 2.0, 4, 0.52) * 0.6;
 
   const lowPotential = system.coverageBias
-    + itcz + track + marine + macroTexture
-    + shield * 0.77 + spiral * 1.24 + eyewall * 1.3 + front * 1.18 - drySlot * 1.1
-    + orographicLift * 0.8
-    - subsidenceBand - polarDry - highCells * 0.95
-    - leeDrying * 0.7 - eye * 1.6;
+    + itcz + track + macroTexture + marineDeck * 1.55
+    + shield * 0.75 + spiral * 1.35 + eyewall * 1.5 + front * 1.42 + coldAir * 0.38 - drySlot * 1.25
+    + orographicLift * 0.6
+    - subsidenceBand - polarDry - highCells * 0.62 * (1 - marineDeck)
+    - leeDrying * 0.5 - eye * 1.9;
 
   const midPotential = system.coverageBias * 0.85
-    + midTexture + front * 1.05 + shield * 0.65 + spiral * 0.86 + itcz * 0.42 - drySlot * 0.95
-    + orographicLift * 0.95
-    - subsidenceBand * 0.85 - highCells * 0.8 - leeDrying * 0.5
-    - polarDry * 0.5 - 0.18;
+    + midTexture + front * 1.15 + shield * 0.7 + spiral * 0.95 + warmShield * 0.75 + itcz * 0.42 - drySlot * 1.1
+    + orographicLift * 0.6
+    - subsidenceBand * 0.85 - highCells * 0.8 - leeDrying * 0.4
+    - polarDry * 0.5 - coldAir * 0.4 - 0.18;
 
   // Jet-stream shear band feeds cirrus; anvil outflow feeds the rest.
   const jet = gaussian(absLatitude, 0.66, 0.2);
   const anvilOutflow = clamp(eyewall * 1.4 + spiral * 0.5 + itcz * 0.55);
   const highPotential = system.coverageBias * 0.8
-    + highTexture + jet * 0.5 + front * 0.95 + anvilOutflow * 0.9 - drySlot * 0.45
-    + itcz * 0.35 - highCells * 0.55 - polarDry * 0.35 - 0.24;
+    + highTexture + jet * 0.35 + front * 0.95 + warmShield * 1.25 + anvilOutflow * 0.9 - drySlot * 0.7
+    + itcz * 0.35 - highCells * 0.55 - polarDry * 0.35 - coldAir * 0.3 - 0.24;
 
   // Thresholding a low-frequency potential is what makes coverage an AREA
   // property (C5): moving the threshold grows and shrinks whole systems.
-  const lowMask = smoothstep(-0.12, 0.12, lowPotential);
-  const midMask = smoothstep(-0.12, 0.12, midPotential);
-  const highMask = smoothstep(-0.14, 0.14, highPotential);
+  const lowMask = smoothstep(-COVERAGE_RAMP, COVERAGE_RAMP, lowPotential);
+  const midMask = smoothstep(-COVERAGE_RAMP, COVERAGE_RAMP, midPotential);
+  const highMask = smoothstep(-COVERAGE_RAMP, COVERAGE_RAMP, highPotential);
 
   const obstruction = cloudObstruction(lowMask, midMask, highMask);
 
@@ -500,7 +600,8 @@ function evaluateField(system, directionValue, hours, full) {
   const humidity = clamp(
     0.26
     + oceanic * 0.30
-    + itcz * 0.16
+    + Math.max(0, itcz) * 0.16
+    + marineDeck * 0.1
     + lowMask * 0.17
     + shield * 0.12
     + front * 0.14
@@ -527,13 +628,13 @@ function evaluateField(system, directionValue, hours, full) {
   const warmth = smoothstep(272, 302, temperatureK);
   const convective = clamp(
     warmth * (humidity - 0.34) * 1.9
-    + itcz * itczWave * 0.42 + eyewall * 0.62 + spiral * 0.2
-    + coldFront * 0.3
-    - subsidenceBand * 0.28 - highCells * 0.24);
+    + Math.max(0, itcz) * 0.42 + eyewall * 0.62 + (insideCyclone > 0 ? spiral * 0.2 : 0)
+    + coldFront * 0.3 + coldAir * 0.35
+    - subsidenceBand * 0.28 - highCells * 0.24 - marineDeck * 0.7);
   // Subsidence inversions are the strongest stabilizers; deep convection is the
   // strongest destabilizer. Stratus needs the former, cumulonimbus the latter.
   const stability = clamp(0.5
-    + subsidenceBand * 0.42 + highCells * 0.3 + polarDry * 0.35
+    + subsidenceBand * 0.42 + highCells * 0.3 + polarDry * 0.35 + marineDeck * 0.4
     + (1 - warmth) * 0.22
     - convective * 0.85 - eyewall * 0.4);
 
@@ -547,7 +648,7 @@ function evaluateField(system, directionValue, hours, full) {
 
   // Keep the moist conveyor distinct from general cloud cover. Potential
   // saturates across the whole low, including gaps between its arms.
-  const rainband = clamp(Math.max(front, spiral, eyewall, shield * 0.62, itcz * itczWave * 0.68)
+  const rainband = clamp(Math.max(front, spiral, eyewall, shield * 0.62, itcz * 0.5)
     - drySlot * 0.75 - eye);
   if (full === 'atlas') {
     return { lowPotential, highPotential, rainband, convective, stability, humidity, lclMeters };
@@ -599,7 +700,7 @@ function evaluateField(system, directionValue, hours, full) {
   };
 
   sample.regime = classifyRegime(sample, {
-    itcz, subsidenceBand, highCells, insideCyclone, polarDry,
+    itcz: itczBelt * itczWave, subsidenceBand, highCells, insideCyclone, polarDry,
   });
   const weights = speciesWeights(sample);
   sample.speciesWeights = weights.weights;
@@ -865,9 +966,9 @@ export function calibrateCoverage(system, targetCoverage, options = {}) {
     let occupied = 0;
     for (const field of fields) {
       const obstruction = step === 0 ? field.obstruction : cloudObstruction(
-        smoothstep(-0.12, 0.12, field.lowPotential + bias),
-        smoothstep(-0.12, 0.12, field.midPotential + bias * 0.85),
-        smoothstep(-0.14, 0.14, field.highPotential + bias * 0.8));
+        smoothstep(-COVERAGE_RAMP, COVERAGE_RAMP, field.lowPotential + bias),
+        smoothstep(-COVERAGE_RAMP, COVERAGE_RAMP, field.midPotential + bias * 0.85),
+        smoothstep(-COVERAGE_RAMP, COVERAGE_RAMP, field.highPotential + bias * 0.8));
       if (obstruction >= OCCUPANCY_THRESHOLD) occupied++;
     }
     measured = occupied / samples;

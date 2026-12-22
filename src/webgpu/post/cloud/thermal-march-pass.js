@@ -10,7 +10,7 @@ function bindings(indices) {
 }
 
 export class ThermalMarchPass extends WgslPass {
-  constructor(renderer, options, steps) {
+  constructor(renderer, options, steps, volume) {
     const shared = { ...options, layout: thermalMarchLayout };
     const source = stage => makeCloudMarchWGSL({ steps, thermal: true, stage });
     const data = { value: null };
@@ -23,6 +23,7 @@ export class ThermalMarchPass extends WgslPass {
       },
     });
     this.uniforms.tRayNodes = data;
+    this.volume = volume;
     this.trace = new WgslPass(renderer, {
       ...shared,
       label: 'Cloud trace',
@@ -46,25 +47,30 @@ export class ThermalMarchPass extends WgslPass {
     await Promise.all([super.checkCompilation(), this.trace.checkCompilation()]);
   }
 
+  // The rays of the last frame, before the next ones take their place. There are
+  // none yet in targets of a new size.
+  lastRays(width, height) {
+    const { tRayNodes } = this.uniforms;
+    if (tRayNodes.value?.width === width && tRayNodes.value?.height === height) return tRayNodes.value;
+    this.releaseTargets();
+    // The colour attachment writes the interval to slice zero. The
+    // storage view only spans the six disjoint scattering slices.
+    // Reading all seven as one leaves a binding free for sunlight.
+    tRayNodes.value = this.device.createTexture({
+      label: 'Cloud intervals and scattering', size: [width, height, 7], format: 'rgba32float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    return null;
+  }
+
   render(output, options) {
     if (this.uniforms.uReference.value > 0) {
       this.reference ??= this.createReference();
       this.reference.render(output, options);
       return;
     }
-    const { width, height } = output;
-    const { tRayNodes } = this.uniforms;
-    if (tRayNodes.value?.width !== width || tRayNodes.value?.height !== height) {
-      this.releaseTargets();
-      // The colour attachment writes the interval to slice zero. The
-      // storage view only spans the six disjoint scattering slices.
-      // Reading all seven as one leaves a binding free for sunlight.
-      tRayNodes.value = this.device.createTexture({
-        label: 'Cloud intervals and scattering', size: [width, height, 7], format: 'rgba32float',
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
-      });
-    }
-    this.trace.render(tRayNodes.value, options);
+    this.volume.recall(options.encoder, this.lastRays(output.width, output.height));
+    this.trace.render(this.uniforms.tRayNodes.value, options);
     super.render(output, options);
   }
 

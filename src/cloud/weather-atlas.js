@@ -41,7 +41,11 @@ vec4 weatherAtlasSample(sampler2D atlas, vec3 direction) {
 }
 `;
 
-export function decodeSynopticCoverage(encoded, transitionWidth = 0.12) {
+// Half-width of the ramp from clear to overcast, in potential. The shaders use
+// the same number, so a forecast of cloud and the cloud drawn there agree.
+export const COVERAGE_RAMP = 0.42;
+
+export function decodeSynopticCoverage(encoded, transitionWidth = COVERAGE_RAMP) {
   const t = Math.max(0, Math.min(1, ((encoded - 0.5) * 4 + transitionWidth) / (2 * transitionWidth)));
   return t * t * (3 - 2 * t);
 }

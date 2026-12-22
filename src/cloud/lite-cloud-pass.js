@@ -431,7 +431,7 @@ const shadowShader = /* glsl */`
 
 const marchShader = /* glsl */`
   precision highp float;
-  #define VIEW_STEPS 8
+  #define VIEW_STEPS 16
   #define CLOUD_DIFFUSE_GAIN ${shaderFloat(CLOUD_DIFFUSE_GAIN)}
   #define CLOUD_AMBIENT_GAIN ${shaderFloat(CLOUD_AMBIENT_GAIN)}
   uniform sampler2D tSceneDepth;
@@ -474,18 +474,15 @@ const marchShader = /* glsl */`
     return (1.0 - exp(-tau)) / (1.0 + 0.1125 * tau);
   }
 
-  // Sky light on a level surface per unit of sun irradiance: the air's
-  // multiple scattering (shared LUT) plus the single-scatter dome, as the
-  // terrain's surfaceSkyIrradiance, so a cloud and the ground under it are
-  // lit by the same sky. Blue by day, warm at dusk, nothing at night.
-  vec3 skyLight(float altitude, float sunMu) {
-    float betaMax = max(max(uBetaRayleigh.r, uBetaRayleigh.g), max(uBetaRayleigh.b, 1e-9));
-    vec3 rayleighChroma = clamp(uBetaRayleigh / betaMax, vec3(0.08), vec3(1.0));
-    vec3 coolSky = mix(vec3(0.55, 0.72, 1.0), rayleighChroma * vec3(0.75, 0.92, 1.25), 0.75);
-    float daySky = smoothstep(-0.08, 0.28, sunMu) * clamp(uDensityScale, 0.0, 1.2);
-    float dusk = smoothstep(-0.14, 0.02, sunMu) * (1.0 - smoothstep(0.04, 0.28, sunMu));
-    return multipleRadiance(altitude, sunMu)
-      + mix(coolSky * 0.095, vec3(0.22, 0.10, 0.075), dusk * 0.62) * daySky;
+  // Light of the whole sky on a cloud, from the air's own table of light
+  // scattered more than once, by both suns: blue by day, warm at dusk, none
+  // by night.
+  vec3 skyLight(float altitude, vec3 up) {
+    vec3 light = multipleRadiance(altitude, dot(up, normalize(uSunDirection0))) * uSunColor0 * uSunEnergy0;
+    if (uSunEnergy1 > 0.001) {
+      light += multipleRadiance(altitude, dot(up, normalize(uSunDirection1))) * uSunColor1 * uSunEnergy1;
+    }
+    return light * (2.4 * uRadianceScale);
   }
 
   void main() {
@@ -537,10 +534,11 @@ const marchShader = /* glsl */`
         float dt = t - previous; previous = t;
         vec3 p = ro + rd * t;
         float altitude = max(length(p) - uGroundR, 0.0);
-        float rayleigh = exp(-altitude / uRayleighScaleHeight) * uDensityScale;
-        float mie = exp(-altitude / uMieScaleHeight) * uDensityScale;
+        float density = uDensityScale * levelAir(dot(p, rd) / length(p));
+        float rayleigh = exp(-altitude / uRayleighScaleHeight) * density;
+        float mie = exp(-altitude / uMieScaleHeight) * density;
         vec3 ext = uBetaRayleigh * rayleigh + uBetaMieExtinction * mie
-          + uBetaOzone * ozoneDensity(altitude) * uDensityScale;
+          + uBetaOzone * ozoneDensity(altitude) * density;
         vec3 source = (uBetaRayleigh * rayleigh * phaseR + uBetaMieScatter * mie * phaseM) * sunAt(p, sunDirection) * irradiance;
         loss += through * source * (1.0 - cloudShadowAt(p)) * mediumIntegral(ext, dt);
         through *= exp(-ext * dt);
@@ -596,10 +594,8 @@ const marchShader = /* glsl */`
         float cellThick = cellular * smoothstep(0.62, 0.95, cell) * (1.0 - cellFade);
         cirrusA = 1.0 - pow(1.0 - sat(a), 1.0 / max(slant, 0.32));
         float sunMuC = dot(p / length(p), sunDirection);
-        float day = smoothstep(-0.12, 0.14, sunMuC);
         float ecl = eclipsing ? eclipseVisibility(p, sunDirection) : 1.0;
-        day *= mix(0.2, 1.0, ecl);
-        float nightC = 1.0 - smoothstep(-0.14, 0.08, sunMuC);
+        float nightC = nightShare(sunMuC);
         float orbitFadeC = mix(0.14, 1.0, 1.0 - smoothstep(45000.0, 190000.0, cirrusT));
         vec3 moonDirC = normalize(uMoonDirection);
         float muMoonC = dot(rd, moonDirC);
@@ -607,7 +603,7 @@ const marchShader = /* glsl */`
           * (mix(hgPhase(muMoonC, 0.65), 0.12, 0.58) * 1.85 + 0.16) * nightC * orbitFadeC;
         cirrusL = (irradiance * sunAt(p, sunDirection) * ecl * mix(hgPhase(mu, 0.72), 0.0796, 0.52) * uScatterGain * 0.92
           + irradiance1 * sunAt(p, sunDirection1) * (eclipsing ? eclipseVisibility(p, sunDirection1) : 1.0) * mix(hgPhase(mu1, 0.72), 0.0796, 0.52) * uScatterGain * 0.92
-          + irradiance * vec3(0.042, 0.060, 0.095) * day
+          + skyLight(length(p) - uGroundR, p / length(p)) * (0.55 * mix(0.2, 1.0, ecl))
           + moonCirrus) * uCloudTint;
         if (!cirrusFront) cirrusL *= 1.0 - 0.42 * cellThick * (1.0 - smoothstep(0.7, 0.97, mu));
       }
@@ -770,17 +766,17 @@ const marchShader = /* glsl */`
               * (scatter1 * powder * (eclipsing ? eclipseVisibility(p, sunDirection1) : 1.0));
           }
           float sunMuP = dot(p / rp, sunDirection);
-          float nightW = 1.0 - smoothstep(-0.14, 0.08, sunMuP);
+          float nightW = nightShare(sunMuP);
           float relH = sat(h / max(crown, 0.22));
           // Sky light from above and the lit ground's bounce from below. A
           // cloud's top sees the whole sky, its base only the sky's rim and
           // the ground, which is shaded where the weather's deck covers it.
           vec3 groundPoint = p / rp * (uGroundR + 50.0);
-          vec3 groundLight = uGroundAlbedo * (sunAt(groundPoint, sunDirection)
-            * (max(sunMuP, 0.0) * (1.0 - 0.75 * cov)) + skyLight(0.0, sunMuP));
+          vec3 groundLight = uGroundAlbedo * (irradiance * sunAt(groundPoint, sunDirection)
+            * (max(sunMuP, 0.0) * (1.0 - 0.75 * cov)) + skyLight(0.0, p / rp));
           float skyW = mix(0.3, 1.0, smoothstep(0.0, 0.78, h));
           float groundW = 1.0 - smoothstep(0.0, 0.6, h);
-          vec3 ambient = irradiance * (skyLight(max(rp - uGroundR, 0.0), sunMuP) * skyW + groundLight * groundW)
+          vec3 ambient = (skyLight(max(rp - uGroundR, 0.0), p / rp) * skyW + groundLight * groundW)
             * (CLOUD_AMBIENT_GAIN * mix(0.22, 1.0, ecl)) * (0.56 + 0.44 * exp(-d * 2.2)) * mix(0.76, 1.0, relH);
           // Physical moonlight & night-sky cloud illumination:
           // silver-rimmed crowns + soft midnight-indigo bellies when viewed from
@@ -834,10 +830,10 @@ const marchShader = /* glsl */`
 
     // Air between the camera and the clouds. The scene behind already carries
     // its own full-path air, so only the cloud-covered fraction adds this.
-    vec3 airRadiance, airTransmittance;
-    airIntegrate(ro, rd, 0.0, (weighted + cirrusWeight * cirrusT) / max(weight + cirrusWeight, 1e-5), airRadiance, airTransmittance);
-    gl_FragColor = vec4(airRadiance * (1.0 - T) + airTransmittance * L, T);
     float representative = (weighted + cirrusWeight * cirrusT) / max(weight + cirrusWeight, 1e-5);
+    vec3 airRadiance, airTransmittance;
+    airIntegrate(ro, rd, max(sphereHits(ro, uTopR, rd).x, 0.0), representative, airRadiance, airTransmittance);
+    gl_FragColor = vec4(airRadiance * (1.0 - T) + airTransmittance * L, T);
     gAux = vec4(tFront, max(tBack, tFront + 1.0), representative, 1000.0) * 0.001;   // km
   }`;
 
@@ -1358,7 +1354,7 @@ export class LiteCloudPass extends Pass {
         u.uShellTop.value = next.R + base + shellDepth + maxLift;
         u.uExtinction.value = 0.005 / Math.pow(tropoScale, 0.55);
         u.uCloudTint.value.set(
-          next.type === 'toxic' ? 0xc8e890
+          next.type === 'toxic' ? 0xf0e7cf
             : next.type === 'desert' ? 0xfff0dc
               : next.type === 'lava' ? 0xffd5be
                 : 0xffffff,

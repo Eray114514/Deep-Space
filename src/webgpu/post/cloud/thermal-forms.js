@@ -103,6 +103,36 @@ export function makeThermalForms(seed = null) {
     }
   }
 
+  // The small clouds of a fair day, a few hundred metres across. The sizes are
+  // those left when the shader has taken off what broken cover costs. A young one
+  // is a steep head, an old one broad and low.
+  function puff(x, y) {
+    const lost = 250, floor = 640;
+    const size = 250 + 520 * rand() ** 1.8;
+    const age = rand();
+    const depth = size * (0.55 + 1.25 * (1 - age) * rand() ** 0.5);
+    lobe(x, y, floor, size * (0.95 + 0.5 * age) + lost, size * (0.62 + 0.3 * rand()) + lost, 0.42 * depth + lost);
+    const heads = 2 + Math.floor(3.5 * rand() + 1.5 * (1 - age));
+    const angle = rand() * TAU;
+    for (let i = 0; i < heads; i++) {
+      const az = angle + 2.4 * i + (rand() - 0.5);
+      const away = size * 0.72 * Math.sqrt((i + 0.35) / heads);
+      const r = size * (0.24 + 0.3 * rand()) * (1 - 0.3 * i / heads);
+      const top = depth * (1 - 0.7 * (i / heads) ** 0.8) * (0.8 + 0.3 * rand());
+      lobe(x + away * Math.cos(az), y + 0.8 * away * Math.sin(az), floor + Math.max(0, top - r),
+        r + lost, r * (0.8 + 0.4 * rand()) + lost, r * (0.9 + 0.4 * rand()) + lost);
+    }
+  }
+
+  // They stand in rows along the wind, bunched and with gaps.
+  function street(y) {
+    const phase = TAU * rand(), bend = 350 + 750 * rand(), turns = 1 + Math.floor(2 * rand());
+    for (let x = 3000 * rand(); x < span;) {
+      puff(x, y + bend * Math.sin(phase + TAU * turns * x / span) + 1100 * (rand() - 0.5));
+      x += 900 + 1500 * rand() + (rand() < 0.22 ? 5200 * rand() : 0);
+    }
+  }
+
   if (single) {
     cluster(span / 2, span / 2, 4220, 1230);
   } else {
@@ -110,6 +140,7 @@ export function makeThermalForms(seed = null) {
       const lift = rand() ** 1.65;
       cluster(span * rand(), span * rand(), 1250 + 5070 * lift, 855 + 670 * rand() + 525 * lift);
     }
+    for (let i = 0; i < 9; i++) street((i + 0.5 + 0.5 * (rand() - 0.5)) * span / 9);
   }
   return { data, n, layers, span, height, band };
 }
