@@ -1,5 +1,5 @@
 // The pictures of a planet's trees (./tree-picture.js), as textures.
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.core.js';
 import { bakePictures, pictureFrame, pictureSheet } from './tree-picture.js';
 import { dropTexture, sendTexture } from './texture-feed.js';
 

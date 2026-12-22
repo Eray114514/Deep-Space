@@ -20,7 +20,7 @@
 // crates/solstice-procgen/src/foliage/bark.rs), MIT License, Copyright (c)
 // Sam G; they are re-derived here as luminance maps.
 
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.core.js';
 import { hash3 } from './procgen/noise.js';
 import { LEAVES, LEAF_BLOCK, LEAF_BOUGHS, LEAF_CELL, LEAF_INSET, LEAF_SPRIGS } from './leaf-catalog.js';
 import { leafPictures } from './leaf-library.js';

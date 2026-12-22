@@ -25,7 +25,7 @@
 // tree of the two commonest species, and the shrub. treeEntries grows the
 // rest for the tree field, when it is asked for.
 
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.core.js';
 import { makeRng } from '../rng.js';
 import {
   BARK_RECT, BARK_TILE_ALONG, BARK_TILE_AROUND, IMPOSTORS, SLOT_SHRUB,
