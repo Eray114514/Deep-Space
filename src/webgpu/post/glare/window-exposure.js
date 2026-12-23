@@ -37,8 +37,9 @@ const meterWGSL = triangle + /* wgsl */`
 // colours by moonlight, and the prints for daylight and for a world from orbit.
 // Where the picture outside is printed on the film (post/film), so is the land
 // here, and so is a world from orbit (u.above), a little lighter (u.lift), but not
-// where cloud fills the picture.
-const paneLayout = [['gain', 'f32'], ['day', 'f32'], ['orbit', 'f32'], ['reach', 'f32'], ['near', 'f32'], ['above', 'f32'], ['lift', 'f32'],
+// where cloud fills the picture. What the film prints later on, with all the rest of
+// a picture from outside (u.after), is only exposed for that here.
+const paneLayout = [['gain', 'f32'], ['day', 'f32'], ['orbit', 'f32'], ['reach', 'f32'], ['near', 'f32'], ['above', 'f32'], ['after', 'f32'], ['lift', 'f32'],
   ['unproject', 'mat4x4f'], ...filmLayout];
 const paneWGSL = triangle + stopsWGSL + /* wgsl */`
 struct Params { ${paneLayout.map(([name, type]) => name + ': ' + type).join(', ')} }
@@ -71,7 +72,7 @@ fn beyond(at: vec2f) -> f32 {
   }
   var orbit = 0.0;
   if (u.orbit > 0.0) { orbit = u.orbit * beyond(at.xy); }
-  let print = u.day + orbit;
+  let print = (u.day + orbit) * (1.0 - u.after);
   if (print > 0.0) {
     let day = 0.62 * tanh(0.33 * (stops + 0.24)) * smoothstep(-5.0, -2.2, stops);
     // (what is brighter than any cloud, a sun and its glare, is left alone)
@@ -80,8 +81,9 @@ fn beyond(at: vec2f) -> f32 {
     let leafy = smoothstep(0.02, 0.45, (c.g - max(c.r, c.b)) / l);
     let light = smoothstep(-2.9, 1.0, stops);
     c = mix(c, vec3f(l), 0.15 * leafy * print) * mix(vec3f(1.0), mix(vec3f(0.93, 1.0, 1.07), vec3f(1.08, 1.0, 0.935), light), print);
-    c *= exp2(day * u.day + space * orbit);
+    c *= exp2((day * u.day + space * orbit) * (1.0 - u.after));
   }
+  c *= exp2(u.lift * orbit * u.after * (1.0 - smoothstep(3.4, 5.6, stops)));
   let share = max(u.share, orbit * u.above);
   if (share > 0.0) {
     let lit = max(texel.rgb, vec3f(0.0)) * u.exposure;
@@ -151,7 +153,10 @@ export class WindowExposure {
   get printed() { return this.active && LOOK.film && this.film ? this.share : 0; }
 
   // (from outside, what is not printed so with all the rest)
-  get above() { return LOOK.film && this.film ? 1 - (this.active ? 0 : this.share) : 0; }
+  get above() { return LOOK.film && this.film ? 1 - this.after : 0; }
+
+  /** Of a picture from outside, how much the film prints after this. */
+  get after() { return LOOK.film && this.film && !this.active ? this.share : 0; }
 
   rest() { this.active = false; this.gain = 1; this.day = this.orbit = 0; }
 
@@ -198,6 +203,7 @@ export class WindowExposure {
       for (const name of ['gain', 'exposure', 'day', 'orbit', 'reach', 'near']) uniforms[name].value = this[name];
       uniforms.night.value = night;
       uniforms.above.value = above;
+      uniforms.after.value = this.after;
       uniforms.lift.value = ORBIT_LIFT + this.hold;
       uniforms.unproject.value = this.camera.projectionMatrixInverse;
       uniforms.source.value = world.texture;
