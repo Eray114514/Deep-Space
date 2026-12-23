@@ -184,7 +184,7 @@ export class GroundPages {
   // `read` is called, until the next one's. Leaves the pass to be sent off.
   survey(pages, n, read) {
     const { atlas, device } = this; atlas.ints.fill(0);
-    const jobs = pages.map((p, i) => this.lay({ ...p, n }, 0, i));
+    const jobs = pages.map((p, i) => this.lay(n ? { ...p, n } : p, 0, i));
     device.queue.writeBuffer(atlas.pages, 0, atlas.scratch, 0, jobs.length * PAGE_BYTES);
     const encoder = device.createCommandEncoder({ label: 'ground survey' }), pass = encoder.beginComputePass({ label: 'ground survey' });
     jobs.forEach((job, i) => {
@@ -195,12 +195,15 @@ export class GroundPages {
     pass.end(); return encoder;
   }
 
-  // Everything one page needs to know, and how much work each pass has.
-  lay({ level, face, x, y, n = 2 ** level }, slot, index) {
+  // Everything one page needs to know, and how much work each pass has. With `told`
+  // it shows nothing finer than that, at points and not over the width of a texel:
+  // so the corners of a mesh are taken (ground-tiles.js). None if that is so much
+  // finer than its texels that the tables have no room for what they gather from.
+  lay({ level, face, x, y, n = 2 ** level, told = 0 }, slot, index) {
     const { atlas, land, R } = this, F = atlas.floats, I = atlas.ints, o = index * PAGE_BYTES / 4, size = PAGE * n, step = HALF_PI / size, s = (x + 0.5) / n, t = (y + 0.5) / n;
-    const T = Math.tan((s - 0.5) * HALF_PI), U = Math.tan((t - 0.5) * HALF_PI), L = Math.sqrt(1 + T * T + U * U), [a, b, c] = axes[face], metres = HALF_PI * R / size, see = 0.4 * R / metres;
+    const T = Math.tan((s - 0.5) * HALF_PI), U = Math.tan((t - 0.5) * HALF_PI), L = Math.sqrt(1 + T * T + U * U), [a, b, c] = axes[face], metres = HALF_PI * R / size, see = told || 0.4 * R / metres;
     for (let k = 0; k < 3; k++) { F[o + k] = (c[k] + T * a[k] + U * b[k]) / L; F[o + 4 + k] = a[k]; F[o + 8 + k] = b[k]; F[o + 12 + k] = c[k]; }
-    F[o + 3] = L; F[o + 7] = T; F[o + 11] = U; F[o + 15] = metres;
+    F[o + 3] = L; F[o + 7] = T; F[o + 11] = U; F[o + 15] = told ? 0 : metres;
     // The cells that a texel may gather from, of the finest valleys it shows, and
     // the cells of the coarser ones that those in turn spring from.
     const wide = 0.30 * land.n, tier = see > wide * FINER * FINER * LATE ? 1 : see > wide * FINER * LATE ? 0 : see > wide ? -1 : -2, listed = see > 4 * wide, stray = 340 / (HALF_PI * R), grid = [null, null, null];
@@ -226,7 +229,8 @@ export class GroundPages {
       const at = (c[0] + T * a[0] + U * b[0]) / L * family[0] + (c[1] + T * a[1] + U * b[1]) / L * family[1] + (c[2] + T * a[2] + U * b[2]) / L * family[2], t = at * R / length, q = o + 40 + 12 * GULLIES + 4 * i + k;
       F[q] = t - Math.floor(t); I[q + 4 * JOINTS.length] = Math.floor(t);
     }));
-    I[o + 23] = points; if (points > MARKS) throw Error('ground points ' + points);
+    I[o + 23] = points; if (told && (points > MARKS || grid.some((g) => g && Math.max(g[2], g[3]) >= MOST))) return null;
+    if (points > MARKS) throw Error('ground points ' + points);
     const lines = (count) => [Math.ceil(count / 64)], square = (count) => [Math.ceil(count / 8), Math.ceil(count / 8)];
     const nodes = (k) => tier >= k && lines((grid[k + 1][2] + 2) * (grid[k + 1][3] + 2)), cells = (k) => tier >= k && lines(grid[k + 1][2] * grid[k + 1][3]);
     return { rivers: cells(-1), springs: nodes(0), tributaries: cells(0), confluences: step * R < 12 && cells(0), heads: nodes(1), ravines: cells(1), points: points > 0 && lines(points), gather: listed && [Math.ceil(TILES / 4), Math.ceil(TILES / 4)], lands: square(FIELD), mouths: step * R < 1500 && [1], plumes: step * R < 1500 && square(FIELD), finish: square(SLOT) };

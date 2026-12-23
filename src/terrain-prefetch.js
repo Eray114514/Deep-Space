@@ -5,6 +5,11 @@ import { vertexRequest } from './terrain-vertices.js';
 // Speculation only. The scheduler still selects and commits every node on
 // the main thread in priority order, even when a worker misses its deadline.
 const capacity = 48;
+// Tiles that the card may have told of, or been asked for, and that are still to be built
+const foretold = 480;
+// Meshes in a row that one worker is given of what the card has told, some three
+// milliseconds each, in one letter: a letter may lie for a frame before it is opened
+const row = 16;
 const reuseBytes = 48 * 1024 * 1024;
 
 // Grids are immutable after sampling. Cache just these arrays across a
@@ -62,12 +67,41 @@ export function gridEdges(node, n, jobs = null) {
   return edges;
 }
 
+// The card tells the samples of a world's ground, and of the bed under its sea,
+// by the square of four tiles that a coarser one is broken up into: a hundredth
+// of the time that a worker takes over them (ground-tiles.js, WebGPU alone).
+const cardOf = ({ depthField, terrainMaterial }) =>
+  (depthField ? depthField.terrainMaterial : terrainMaterial)?.userData?.wgslWorld?.tiles;
+// Cells to a tile's side, and the finest that is sampled
+const sampling = ({ level, lod: { planet } }) => [planet.gridCellsAtLevel(level),
+  planet.depthField ? planet.depthFreqAtLevel(level) : planet.freqAtLevel(level)];
+// It has no room for the bed of a sea as finely as the coarser levels ask of it
+const takes = (card, node) =>
+  (node.lod.cardTakes ??= [])[node.level] ??= card.takes(node.level, ...sampling(node));
+// Rows of heights along the four sides of the tiles it told of last. Squares come
+// out a centimetre or two apart where they meet: the later takes over the row.
+const joined = 1600;
+
 // Match the foreground builder's critical path. A tile that used to block a
 // split can be quite far behind the ship a few frames later.
 export function blocksGround(node) {
   return node.lod.focused && !node.lod.startupPriority
     && node.urgentFrame != null && node.urgentFrame === node.lod._frame;
 }
+
+// All lanes (including completion callbacks) share the same camera and split
+// priorities until the next traversal. Only cache that part: sibling, capacity
+// and job state change live.
+function rank(node, urgent) {
+  const frame = node.lod._frame;
+  if (frame == null || node.rankFrame !== frame || node.rankUrgent !== urgent) {
+    node.rankFrame = frame;
+    node.rankUrgent = urgent;
+    node.rankDistance = Math.min(100, streamDistance(node, urgent));
+  }
+  return node.rankDistance;
+}
+
 export class TerrainPrefetch {
   constructor({ spawn, threads } = {}) {
     this.spawn = spawn ?? (typeof Worker === 'undefined' ? null : url => new Worker(url, { type: 'module' }));
@@ -82,6 +116,14 @@ export class TerrainPrefetch {
     this.jobs = new Map();
     this.slots = [];
     this.failed = false;
+    this.behind = false; // the ground is far coarser than it should be under the eye
+  }
+
+  // Whether the workers are getting anywhere: while they are, a mesh that is theirs
+  // to make is sooner here from them than from the main thread
+  get working() {
+    const now = performance.now();
+    return this.slots.some(slot => slot.busy && now - slot.headSince < 500);
   }
 
   restore(node) {
@@ -107,8 +149,8 @@ export class TerrainPrefetch {
     if (node.face == null || !node.lod.focused || node.lod.startupPriority) return;
     // Parent-relative deltas and GPU buffers are not cacheable grid data.
     if (values.vertices) {
-      const { heights, lowland, extra, rim } = values;
-      values = { heights, lowland, extra, rim };
+      const { heights, lowland, extra, rim, middles = null } = values;
+      values = { heights, lowland, extra, rim, middles };
     }
     const cache = node.lod.recentGrids ??= new Map();
     const key = gridKey(node);
@@ -126,6 +168,113 @@ export class TerrainPrefetch {
     this.jobs.delete(node);
   }
 
+  // Tiles that the workers sample or have sampled. What the card has told lies in
+  // store until its parent is built, and takes nobody's place.
+  get held() {
+    let n = 0;
+    for (const job of this.jobs.values()) if (!job.square && !job.told) n++;
+    return n;
+  }
+
+  // Whether the card samples this tile, so that nobody else need
+  told(node) {
+    const card = node.parent && node.lod.focused && cardOf(node.lod.planet);
+    return !!card?.ready && takes(card, node);
+  }
+
+  // Whether it samples the four parts of this one, which it can before the tile is built
+  foretells({ level, lod }) {
+    const card = lod.focused && cardOf(lod.planet);
+    return !!card?.ready && takes(card, { level: level + 1, lod });
+  }
+
+  // Something to build the tile from at once. What the card has told still wants its
+  // mesh, made from its parent's. That is a worker's work as long as one is at hand.
+  ready(node) {
+    const job = this.jobs.get(node);
+    if (!job?.values) return false;
+    if (!job.told || job.values.vertices) return true;
+    if (node.parent && !node.parent.mesh) return false;
+    if (!this.slots.length) return true;
+    job.due ??= performance.now();
+    return performance.now() - job.due > 160 && !this.working;
+  }
+
+  // Tiles underway may be waited for this long before the frame samples them itself
+  waiting(node, urgent) {
+    const job = this.jobs.get(node);
+    if (!job) return false;
+    if (job.square) return performance.now() - job.square.sent < 900;
+    if (job.told && this.working) return true;
+    return performance.now() - (job.started ?? job.due ?? job.told ?? -Infinity) < (urgent ? 120 : 650);
+  }
+
+  // Once a frame: have the card sample the most pressing of the tiles that wait,
+  // no more than `squares` of them at a time.
+  survey(queue, squares) {
+    let card = null, held = 0;
+    const best = [];
+    for (const job of this.jobs.values()) if (job.square || job.told) held++;
+    for (const node of queue) {
+      const { lod, parent } = node;
+      if (!parent || !lod.focused || node.building || this.jobs.has(node)) continue;
+      const own = cardOf(lod.planet);
+      if (!own?.open || (card && own !== card) || !takes(own, node)) continue;
+      card = own;
+      const urgent = blocksGround(node);
+      if (held > foretold && !urgent) continue;
+      const cost = (urgent ? -1e6 + node.level * 1000 : node.level + (lod.planet.depthField ? 4 : 0)) + rank(node, urgent);
+      const twin = best.find(entry => entry.parent === parent);
+      if (twin) { twin.cost = Math.min(twin.cost, cost); continue; }
+      if (best.length < squares) best.push({ parent, cost });
+      else {
+        let worst = 0;
+        for (let i = 1; i < best.length; i++) if (best[i].cost > best[worst].cost) worst = i;
+        if (cost < best[worst].cost) best[worst] = { parent, cost };
+      }
+    }
+    if (!best.length) return;
+    best.sort((a, b) => a.cost - b.cost);
+    const sent = performance.now();
+    card.ask(best.map(({ parent }) => {
+      const { face, u0, v0, u1, v1, children } = parent, [cells, frequency] = sampling(children[0]);
+      const square = { face, u0, v0, u1, v1, cells, frequency, bed: children[0].lod.planet.depthField?.seaLevel ?? null,
+        nodes: children.slice(), sent };
+      for (const node of square.nodes) if (!node.mesh && !node.building && !this.jobs.has(node)) this.jobs.set(node, { node, square });
+      return square;
+    }), (square, tiles) => this.hear(square, tiles));
+  }
+
+  hear(square, tiles) {
+    const told = performance.now();
+    square.nodes.forEach((node, q) => {
+      const job = this.jobs.get(node), wanted = job?.square === square;
+      // The card has gone. The workers take over.
+      if (!tiles) { if (wanted) this.jobs.delete(node); return; }
+      const values = tiles[q];
+      this.join(node, values.heights, square.cells);
+      if (wanted) {
+        this.jobs.set(node, { node, values, told, reused: true });
+        node.lod.lastGridDelivery = told;
+      } else if (!node.mesh) this.remember(node, values);
+    });
+    if (this.queue) this.pump(this.queue, this.current);
+  }
+
+  join({ lod, face, level, u0, v0, u1, v1 }, heights, n) {
+    const rows = lod.toldRows ??= new Map(), key = (u, v) => [face, level, n, u, v].join('/');
+    const at = (side, k) => side === 0 ? k : side === 1 ? n * (n + 1) + k : k * (n + 1) + (side === 2 ? 0 : n);
+    const beside = [key(u0, v0 - (v1 - v0)), key(u0, v1), key(u0 - (u1 - u0), v0), key(u1, v0)];
+    for (let side = 0; side < 4; side++) {
+      const theirs = rows.get(beside[side]);
+      if (theirs) for (let k = 0; k <= n; k++) heights[at(side, k)] = theirs[(side ^ 1) * (n + 1) + k];
+    }
+    const own = new Float64Array(4 * (n + 1));
+    for (let side = 0; side < 4; side++) for (let k = 0; k <= n; k++) own[side * (n + 1) + k] = heights[at(side, k)];
+    rows.delete(key(u0, v0)); rows.set(key(u0, v0), own);
+    if (rows.size > joined) rows.delete(rows.keys().next().value);
+  }
+
   take(node) {
     const job = this.jobs.get(node);
     const values = job?.values;
@@ -134,7 +283,8 @@ export class TerrainPrefetch {
     if (values) {
       this.cancel(node);
       node.lod.sampleHits++;
-      if (job.reused) node.lod.sampleReuses++;
+      if (job.told) node.lod.sampleTold = (node.lod.sampleTold ?? 0) + 1;
+      else if (job.reused) node.lod.sampleReuses++;
       this.remember(node, values);
     }
     return values;
@@ -152,9 +302,10 @@ export class TerrainPrefetch {
     if (this.failed || !this.spawn || !this.limit) return;
     this.queue = queue;
     this.current = current;
-    if (queue.length < 4 && !this.slots.length) return;
+    if (queue.length < 4 && !this.slots.length && !this.jobs.size) return;
+    let held = this.held;
     let lanes = queue.length >= 12 ? this.limit : Math.min(this.limit, 3);
-    if (this.flightLimit > lanes && queue.length >= 48 && this.jobs.size < capacity - this.flightLimit
+    if (this.flightLimit > lanes && queue.length >= 48 && held < capacity - this.flightLimit
       && queue.some(({ lod }) => lod.focused && !lod.startupPriority && !lod.planet.depthField && rapidApproach(lod.motion))) {
       lanes = this.flightLimit;
     }
@@ -168,19 +319,25 @@ export class TerrainPrefetch {
       clearTimeout(this.timeout);
       this.timeout = null;
     }
+    this.lanes = lanes;
+    this.mesh(lanes);
+    // What the workers sample themselves takes ten times a mesh. It keeps to one lane
+    // while the ground waits for those.
+    const samplers = this.behind && [...this.jobs.values()].some(job => job.told || job.square) ? 1 : lanes;
     try {
       // Worker results can wait a full frame for the main thread. While the
       // queue is long keep one successor in the FIFO of each land lane,
       // leaving lane zero free to pivot to urgent splits or water.
-      const ahead = queue.length >= 24 && lanes >= 4 && this.jobs.size < capacity - lanes;
+      const ahead = queue.length >= 24 && lanes >= 4 && held < capacity - lanes;
       for (let k = 0; k < (ahead ? 2*lanes-1 : lanes); k++) {
         const second = k >= lanes;
         const i = second ? k-lanes+1 : k;
+        if (i >= samplers) continue;
         let slot = this.slots[i];
         if (second) {
           const lod = slot?.busy?.node.lod;
           if (!lod || slot.next || slot.slow || lod.startupPriority || lod.planet.depthField
-            || this.jobs.size >= capacity-lanes) continue;
+            || held >= capacity-lanes) continue;
         } else if (slot?.busy) continue;
         // The foreground builder prioritizes land. Let reserved lanes work
         // ahead on signed water depth even while the land ladder refines.
@@ -191,6 +348,8 @@ export class TerrainPrefetch {
           if (node === current || node.building || !node.lod.focused) continue;
           if (second && node.lod !== slot.busy.node.lod) continue;
           const cached = this.jobs.get(node);
+          // The card's, told already or about to be asked of it
+          if (cached ? cached.square || cached.told : this.told(node)) continue;
           // On reversal the samples are already here. Let a worker build
           // only the new parent's morph deltas and mesh, without sampling
           // noise again or retaining any geometry from a prior traversal.
@@ -206,18 +365,9 @@ export class TerrainPrefetch {
           // Keep two waves of land work free, even on a water-only pass
           // just before a new set of terrain children enters the queue.
           const limit = p.depthField ? capacity - 2 * Math.max(this.limit, lanes) : capacity;
-          if (!cached && !urgent && this.jobs.size >= limit) continue;
+          if (!cached && !urgent && held >= limit) continue;
           const sibling = current?.parent && node.parent === current.parent;
-          // All lanes (including completion callbacks) share the same
-          // camera and split priorities until the next traversal. Only
-          // cache that part: sibling, capacity and job state change live.
-          const frame = node.lod._frame;
-          if (frame == null || node.rankFrame !== frame || node.rankUrgent !== urgent) {
-            node.rankFrame = frame;
-            node.rankUrgent = urgent;
-            node.rankDistance = Math.min(100, streamDistance(node, urgent));
-          }
-          const distance = node.rankDistance;
+          const distance = rank(node, urgent);
           const cost = urgent
             ? -1e6 + node.level * 1000 - (sibling ? 400 : 0) + distance
             : Number(!!p.depthField !== (i < waterLanes)) * 1000
@@ -229,97 +379,145 @@ export class TerrainPrefetch {
         // the next set of children even exists. Reclaim only a completed,
         // non-blocking result, never a busy worker or a live dependency.
         const samples = this.jobs.get(next)?.values;
-        if (!samples && this.jobs.size >= capacity) {
+        if (!samples && held >= capacity) {
           for (const [node, job] of this.jobs) {
-            if (job.values && !blocksGround(node)) {
+            if (job.values && !job.told && !blocksGround(node)) {
               this.jobs.delete(node);
+              held--;
               break;
             }
           }
-          if (this.jobs.size >= capacity) return;
+          if (held >= capacity) return;
         }
-        if (!slot) {
-          const url = new URL('./terrain-grid-worker.js', import.meta.url);
-          url.search = new URL(import.meta.url).search;
-          const worker = this.spawn(url);
-          slot = { worker };
-          this.slots.push(slot);
-          worker.onerror = event => { event.preventDefault(); this.stop(true); };
-          worker.onmessageerror = () => this.stop(true);
-          worker.onmessage = ({ data }) => {
-            const job = slot.busy;
-            // A second queued tile can't be overtaken by an urgent ground
-            // split. Keep all workers busy, but stop speculating one job
-            // ahead on lanes slower than the foreground fallback window.
-            // Exclude the predecessor's service and never cancel a sent job.
-            const now = performance.now();
-            const service = now - slot.headSince;
-            if (service >= 120) slot.slow = true;
-            else if (service < 60) slot.slow = false;
-            slot.headSince = now;
-            slot.busy = slot.next ?? null;
-            slot.next = null;
-            // Keep measurement metadata out of the reusable typed arrays.
-            if (job && data?.computeMs != null) {
-              const elapsed = now - job.started;
-              job.node.lod.gridProfile?.push({ elapsed, compute: data.computeMs,
-                previousMs: Math.max(0, elapsed - service), slow: !!slot.slow,
-                edges: job.edges, reused: job.reused, accepted: this.jobs.get(job.node) === job });
-              delete data.computeMs;
-            }
-            if (!job || this.jobs.get(job.node) !== job) {
-              if (this.queue?.length >= 24) this.pump(this.queue, this.current);
-              return;
-            }
-            if (!(data?.heights instanceof Float64Array) || data.heights.length !== job.length
-              || (job.rim && (!(data.rim instanceof Float64Array) || data.rim.length !== job.rim))
-              || (job.lowland && (!(data.lowland instanceof Float32Array) || data.lowland.length !== job.length))
-              || (job.extra && (!(data.extra instanceof Float32Array) || data.extra.length !== job.length * 4))) {
-              return this.stop(true);
-            }
-            job.values = data;
-            job.node.lod.lastGridDelivery = performance.now();
-            if (this.queue?.length >= 24 && this.jobs.size < capacity) {
-              this.pump(this.queue, this.current);
-            }
-          };
-        }
-        const { lod, level, face, u0, v0, u1, v1 } = next;
-        const p = lod.planet;
-        const field = p.depthField || p;
-        const cells = p.gridCellsAtLevel(level);
-        const depth = !!p.depthField;
-        // Each worker owns its copy. Serialize immutable world inputs once
-        // per field instead of cloning drainage and uplift for every lane.
-        let snapshot = null;
-        if (slot.field?.deref() !== field) {
-          snapshot = this.snapshots.get(field);
-          if (!snapshot) {
-            snapshot = field.createGridSnapshot?.() ?? field.createTerrainSnapshot();
-            this.snapshots.set(field, snapshot);
-          }
-        }
-        slot.field = new WeakRef(field);
-        const job = { node: next, started: performance.now(), reused: !!samples,
-          rim: !depth && (field.pal || field.hAmp > 2) ? cells * 12 : 0, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth,
-          extra: !!field.pal && !!field.createGridSnapshot && !depth };
-        if (second) slot.next = job;
-        else {
-          slot.busy = job;
-          slot.headSince = job.started;
-        }
-        this.jobs.set(next, job);
-        const vertices = vertexRequest(next);
-        const transfer = vertices ? [vertices.parent.packed.buffer] : [];
-        if (samples) for (const array of Object.values(samples)) if (array) transfer.push(array.buffer);
-        const edges = samples ? null : gridEdges(next, cells, this.jobs);
-        if (edges) for (const edge of edges) if (edge) transfer.push(edge.buffer);
-        const measure = !!lod.gridProfile;
-        if (measure) job.edges = edges?.filter(Boolean).length ?? 0;
-        slot.worker.postMessage({ snapshot, level, samples, edges, measure, vertices, cells, face, u0, v0, u1, v1, depth,
-          frequency: depth ? p.depthFreqAtLevel(level) : p.freqAtLevel(level) }, transfer);
+        if (!samples) held++;
+        this.send(slot ?? this.enlist(), next, samples);
       }
     } catch { this.stop(true); }
+  }
+
+  // The meshes of what the card has told of, whose parents stand
+  mesh(lanes) {
+    let due = null;
+    for (const [node, job] of this.jobs) {
+      if (!job.told || job.started != null || job.values.vertices || node.building || !node.parent?.mesh || !node.parent.gridCells) continue;
+      const urgent = blocksGround(node);
+      (due ??= []).push({ node, job, urgent, cost: (urgent ? -1e6 + node.level * 1000 : node.level) + rank(node, urgent) });
+    }
+    if (!due) return;
+    due.sort((a, b) => a.cost - b.cost);
+    try {
+      // One lane is left to what the workers still sample themselves
+      const least = Number(lanes > 1), letters = new Map();
+      while (this.slots.length <= least) this.enlist();
+      for (const { node, job, urgent } of due) {
+        // Nothing that the ground under the eye waits for is to stand in line behind the rest
+        let best = null, waits = urgent || !this.behind ? row : row / 4;
+        for (let i = least; i < lanes; i++) {
+          const slot = this.slots[i] ?? this.enlist();
+          const n = slot.busy ? 1 + (slot.next ? 1 : 0) + slot.line.length : 0;
+          if (n < waits && (!n || slot.busy.told)) { best = slot; waits = n; }
+          if (!n) break;
+        }
+        if (!best) {
+          if (urgent) continue;
+          break;
+        }
+        if (!letters.has(best)) letters.set(best, { tiles: [], transfer: [] });
+        this.send(best, node, job.values, letters.get(best));
+      }
+      for (const [slot, { tiles, transfer }] of letters) slot.worker.postMessage(tiles.length > 1 ? tiles : tiles[0], transfer);
+    } catch { this.stop(true); }
+  }
+
+  enlist() {
+    const url = new URL('./terrain-grid-worker.js', import.meta.url);
+    url.search = new URL(import.meta.url).search;
+    const worker = this.spawn(url), slot = { worker, line: [] };
+    this.slots.push(slot);
+    worker.onerror = event => { event.preventDefault(); this.stop(true); };
+    worker.onmessageerror = () => this.stop(true);
+    worker.onmessage = ({ data }) => {
+      const now = performance.now(), told = Array.isArray(data) ? data : [data];
+      // A second queued tile can't be overtaken by an urgent ground
+      // split. Keep all workers busy, but stop speculating one job
+      // ahead on lanes slower than the foreground fallback window.
+      // Exclude the predecessor's service and never cancel a sent job.
+      const service = (now - slot.headSince) / told.length;
+      if (service >= 120) slot.slow = true;
+      else if (service < 60) slot.slow = false;
+      let sampled = false, meshed = false, kept = false;
+      for (const values of told) {
+        const job = slot.busy;
+        slot.headSince = now;
+        slot.busy = slot.next ?? null;
+        slot.next = slot.line.shift() ?? null;
+        // Keep measurement metadata out of the reusable typed arrays.
+        if (job && values?.computeMs != null) {
+          const elapsed = now - job.started;
+          job.node.lod.gridProfile?.push({ elapsed, compute: values.computeMs,
+            previousMs: Math.max(0, elapsed - service), slow: !!slot.slow,
+            edges: job.edges, reused: job.reused, accepted: this.jobs.get(job.node) === job });
+          delete values.computeMs;
+        }
+        if (job?.told) meshed = true;
+        else sampled = true;
+        if (!job || this.jobs.get(job.node) !== job) continue;
+        if (!(values?.heights instanceof Float64Array) || values.heights.length !== job.length
+          || (job.rim && (!(values.rim instanceof Float64Array) || values.rim.length !== job.rim))
+          || (job.lowland && (!(values.lowland instanceof Float32Array) || values.lowland.length !== job.length))
+          || (job.extra && (!(values.extra instanceof Float32Array) || values.extra.length !== job.length * 4))) {
+          return this.stop(true);
+        }
+        job.values = values;
+        job.node.lod.lastGridDelivery = now;
+        kept = true;
+      }
+      if (meshed && this.queue && slot.line.length < row / 2) this.mesh(this.lanes);
+      if (sampled && this.queue?.length >= 24 && (!kept || this.held < capacity)) this.pump(this.queue, this.current);
+    };
+    return slot;
+  }
+
+  // Give a worker a tile to sample and to mesh, or only to mesh what is sampled,
+  // at once or in a letter with others
+  send(slot, node, samples, letter = null) {
+    const { lod, level, face, u0, v0, u1, v1 } = node;
+    const p = lod.planet;
+    const field = p.depthField || p;
+    const cells = p.gridCellsAtLevel(level);
+    const depth = !!p.depthField;
+    // Each worker owns its copy. Serialize immutable world inputs once
+    // per field instead of cloning drainage and uplift for every lane.
+    let snapshot = null;
+    if (slot.field?.deref() !== field) {
+      snapshot = this.snapshots.get(field);
+      if (!snapshot) {
+        snapshot = field.createGridSnapshot?.() ?? field.createTerrainSnapshot();
+        this.snapshots.set(field, snapshot);
+      }
+    }
+    slot.field = new WeakRef(field);
+    const job = { node, started: performance.now(), reused: !!samples, told: this.jobs.get(node)?.told,
+      rim: !depth && (field.pal || field.hAmp > 2) ? cells * 12 : 0, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth,
+      extra: !!field.pal && !!field.createGridSnapshot && !depth };
+    if (!slot.busy) {
+      slot.busy = job;
+      slot.headSince = job.started;
+    } else if (!slot.next) slot.next = job;
+    else slot.line.push(job);
+    this.jobs.set(node, job);
+    const vertices = vertexRequest(node);
+    const transfer = letter?.transfer ?? [];
+    if (vertices) transfer.push(vertices.parent.packed.buffer);
+    if (samples) for (const array of Object.values(samples)) if (array) transfer.push(array.buffer);
+    const edges = samples ? null : gridEdges(node, cells, this.jobs);
+    if (edges) for (const edge of edges) if (edge) transfer.push(edge.buffer);
+    const measure = !!lod.gridProfile;
+    if (measure) job.edges = edges?.filter(Boolean).length ?? 0;
+    const tile = { snapshot, level, samples, edges, measure, vertices, cells, face, u0, v0, u1, v1, depth,
+      frequency: depth ? p.depthFreqAtLevel(level) : p.freqAtLevel(level) };
+    if (letter) letter.tiles.push(tile);
+    else slot.worker.postMessage(tile, transfer);
   }
 
   idle() {

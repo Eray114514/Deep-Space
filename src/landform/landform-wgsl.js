@@ -12,7 +12,7 @@ const packed = seams.map((s) => (s.face | s.alongT << 3 | s.far << 4 | s.flip <<
 // Gullies; vectors to a reach, which is three straight pieces, and to a node
 export const GULLIES = DEFAULTS.octaves, PIECE = 7, REACH = 3 * PIECE, NODE = 4;
 // Cells to the side of a page, of the map or of either kind of valley on it
-export const MOST = 80;
+export const MOST = 96;
 // Texels to the side of a tile that shares one list of reaches, and the words
 // that list takes
 export const TILE = 8, LIST = 96;

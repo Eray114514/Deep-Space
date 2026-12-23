@@ -2179,6 +2179,7 @@ export class Planet extends TerrainHeightField {
     this.cloudResourceLease = null;
     this.cloudResource = null;
     this.terrainMaterial.userData.wgslWorld?.pages?.stop();
+    this.terrainMaterial.userData.wgslWorld?.tiles?.dispose();
     this.terrainMaterial.userData.wgslWorld?.ground?.dispose();
     this.lod.dispose();
     if (this.waterLod) this.waterLod.dispose();

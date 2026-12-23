@@ -50,6 +50,7 @@ import { SWARD_GROUND_WGSL } from '../sward-band-wgsl.js';
 import { emptyContact } from '../../../vegetation/woodland-floor.js';
 import { TerrainPageCache, PAGE_WGSL } from '../terrain-page-cache.js';
 import { GroundPages } from '../ground-pages.js';
+import { GroundTiles } from '../ground-tiles.js';
 import { GROUND_LOOKUP } from '../ground-pages-wgsl.js';
 import { LAND_COVER_WGSL, LAND_LAYOUT, MINERAL_COVER_WGSL, landColours } from './land-cover-wgsl.js';
 import { clearSkyWGSL, hazeOver, skyDust } from './clear-sky-wgsl.js';
@@ -3009,6 +3010,7 @@ export function portTerrainMaterial(material, planet) {
   const scarRight = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1, 0, 0, 0));
   const desc = {
     pages: planet?.createGridSnapshot && !land ? new TerrainPageCache(planet) : null, ground: land,
+    tiles: land && GroundTiles.fits(planet) ? new GroundTiles(land) : null,
     landingPad, landingRadius,
     syncFloor(eye) {
       if (this.scrub) this.scrub.sync(eye, scrubU, scrubV);
@@ -3064,7 +3066,7 @@ export function portTerrainMaterial(material, planet) {
     shadowLocations: [0, 2, 6, 10],
     onCompile(mat, renderer) {
       const shader = runOnBeforeCompile(mat, renderer);
-      land?.attach(renderer.backend.device);
+      land?.attach(renderer.backend.device); desc.tiles?.attach();
       const uniforms = { ...shader.uniforms, ...wood, uFilm: weatherFilm.uFilm,
         uAwning: weatherFilm.uAwning, uViewToHull: weatherFilm.uViewToHull };
       uniforms.uLandingPad = { value: landingPad };

@@ -174,7 +174,7 @@ fn placeOf(texel: vec2f) -> vec3f {
   if (any(id.xy >= vec2u(TILES))) { return; }
   let list = (id.y * TILES + id.x) * ${LIST}u; let p0 = placeOf(vec2f(id.xy * ${TILE}u) + ${(TILE - 1) / 2} - LEAD); let p = strayed(page.centre.xyz + p0, p0, 1.0); let at = across(page.centre.xyz + p);
   // how far from its middle the tile may reach, once its texels have strayed
-  let half_ = ${(TILE - 1) / 2} * 1.4143 * 1.75 * page.out_.w; let hu = half_ / world.R; let span = hu / HALF_PI * 1.42; var lo = 9.0; var hi = 0.0; var wet = 0.0; var mixed = 0u;
+  let half_ = ${(TILE - 1) / 2} * 1.4143 * 1.75 * HALF_PI * world.R / page.size; let hu = half_ / world.R; let span = hu / HALF_PI * 1.42; var lo = 9.0; var hi = 0.0; var wet = 0.0; var mixed = 0u;
   for (var q = 0; q < 5; q++) { let s = steepness(at + select(vec2f(f32(q & 1), f32(q >> 1u)) * 2.0 - 1.0, vec2f(0.0), q == 4) * span); lo = min(lo, s.x); hi = max(hi, s.x); wet = max(wet, s.y); }
   let tier = page.tier; let base = min(tier, 0); let least = vec2f(footOf(tier, alpineOf(hi)), footOf(base, alpineOf(hi))); let most = vec2f(footOf(tier, alpineOf(lo)), footOf(base, alpineOf(lo))); let low_ = sheer(tier, lo); let high_ = sheer(tier, hi); let round_ = crestOf(tier, alpineOf(lo)); let shore = 0.12 * cellOfTier(0); var top = 1e9; var count = 0u;
   for (var pass_ = 0; pass_ < 2; pass_++) {
