@@ -19,6 +19,8 @@ struct Deck {
   base: f32,
   ice: f32,   // optical depth of the veil above
   folds: f32, // how far its face stands out or falls back here, in spreads of the noise
+  shield: f32, // how far all this is the shield of a great storm, miles above the rest
+  halo: f32,  // and the ice round its rim, as an optical depth
 }
 
 fn deckNoise(q: vec3f, period: f32, width: f32) -> vec4f {
@@ -173,7 +175,9 @@ fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
     deck.top = mix(deck.top, w.bounds.x + (9300.0 + 900.0 * smoothstep(0.5, 0.9, w.storm)) * tropo, solid);
     deck.tau = mix(deck.tau, 7.0 + 58.0 * pow(max(frayed, 0.0), 1.5), solid);
     deck.cover = mix(deck.cover, 1.0, solid);
-    deck.ice += 2.4 * smoothstep(0.0, 0.24, frayed) * (1.0 - smoothstep(0.3, 0.7, frayed));
+    deck.shield = solid;
+    deck.halo = 2.4 * smoothstep(0.0, 0.24, frayed) * (1.0 - smoothstep(0.3, 0.7, frayed));
+    deck.ice += deck.halo;
   }
   return deck;
 }
@@ -316,18 +320,37 @@ fn farView(rd: vec3f, t0: f32, t1: f32) -> FarView {
   let steep = smoothstep(1.4 * graze, 2.3 * graze, slant);
   var view = FarView(vec3f(0.0), 0.0, t0);
   if (steep > 0.0) {
-    // Looking down: the ray meets one cloud top. Twice, for its height.
     var t = shellHits(ro, rd, U.uShellBase + 1500.0).x;
-    var p = ro + rd * t;
-    var w = deckWeather(U.uCloudMat * p);
     // Successive frames jitter the ray inside its pixel, so half of one is enough.
     let width = 0.55 * t * U.uPixelAngle / sqrt(max(slant, 0.1));
-    var deck = deckAt(U.uCloudMat * p, w, width);
-    t = shellHits(ro, rd, U.uShellBase + deck.top).x;
-    p = ro + rd * t;
-    w = deckWeather(U.uCloudMat * p);
-    deck = deckAt(U.uCloudMat * p, w, width);
-    view = FarView(deckLit(p, w, deck, width), deckHides(deck, slant), t);
+    // The shield of a great storm floats miles above all other cloud. The ray meets it
+    // first, and by itself. Taken for one with what lies below, its near side would be
+    // looked for where it is not: a hole with a white line round it.
+    let high = shellHits(ro, rd, U.uShellBase + 9900.0 * U.uShellDepth / 11000.0).x;
+    var p = ro + rd * high;
+    var w = deckWeather(U.uCloudMat * p);
+    var over = FarView(vec3f(0.0), 0.0, high);
+    if (w.storm > 0.0) {
+      let deck = deckAt(U.uCloudMat * p, w, width);
+      over = FarView(deckLit(p, w, deck, width), mix(1.0 - exp(-0.55 * deck.halo / slant), deckHides(deck, slant), deck.shield), high);
+    }
+    if (over.opacity < 0.99) {
+      // Looking down on the rest: one cloud top. Twice, for its height.
+      p = ro + rd * t;
+      w = deckWeather(U.uCloudMat * p);
+      w.storm = min(w.storm, 0.0);
+      var deck = deckAt(U.uCloudMat * p, w, width);
+      t = shellHits(ro, rd, U.uShellBase + deck.top).x;
+      p = ro + rd * t;
+      w = deckWeather(U.uCloudMat * p);
+      w.storm = min(w.storm, 0.0);
+      deck = deckAt(U.uCloudMat * p, w, width);
+      view = FarView(deckLit(p, w, deck, width), deckHides(deck, slant), t);
+    }
+    let through = (1.0 - over.opacity) * view.opacity;
+    let whole = max(over.opacity + through, 0.00001);
+    view = FarView((over.opacity * over.light + through * view.light) / whole, over.opacity + through,
+      (over.opacity * over.range + through * view.range) / whole);
   }
   if (steep < 1.0) {
     // Along the limb: the ray passes over and through many columns.
