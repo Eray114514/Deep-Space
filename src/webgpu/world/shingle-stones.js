@@ -3,8 +3,14 @@
 // (shingle-bed.js): the picture that it shows further off and under the water is
 // of these very stones, so that one comes out of it in its place and goes back.
 //
-// Here the ground is looked at, tile by tile: how high it is drawn, and how it
-// lies to the river. The graphics card does the rest (shingle-stones-wgsl.js).
+// Here the ground is looked at, tile by tile: how high it is drawn and how it
+// leans, and how it lies to the river. The graphics card does the rest
+// (shingle-stones-wgsl.js).
+//
+// Both have to be of one mind on where there are stones: the ground leaves out
+// of its picture those that are to stand on it, and shows only the shade under
+// them. Whether a beach is of stones hangs on how steep it is, so that this is
+// read off the very mesh that is drawn, as its shader does.
 import * as THREE from 'three';
 import { domeOf, GRAVEL, SHINGLE_DIRECTORY, SHINGLE_SHOWN, SHINGLE_TILE, shingleBed, stonyBeach, unpackStones } from '../../shingle-bed.js';
 import { HEAD, NODES, PLACE, RUN, STONES_SHOWN } from './shingle-stones-wgsl.js';
@@ -13,8 +19,9 @@ import { landColours } from './materials/land-cover-wgsl.js';
 import { LAND } from '../../landform/palette.js';
 import { terrainScanChart, SCAN_SCALES } from '../../terrain-detail-frame.js';
 import { fieldFootprints } from '../../vegetation/plant-footprints.js';
+import { directionToCubeFaceUV } from '../../quadtree.js';
 
-const REACH = 30, SLOTS = 640, ABOVE = 45;    // metres about the eye; tiles with stones on them; metres over the ground
+const REACH = 30, SLOTS = 704, ABOVE = 45;    // metres about the eye; tiles with stones on them; metres over the ground
 const REBASE = 60, LOOK_AGAIN = 0.8;
 // From how wide on the retina a stone has the finer meshes: half its width over its distance
 const FINE = [0.030, 0.0095], DOMES = [[22, 6, 3], [12, 4, 2], [7, 2, 1]];
@@ -40,12 +47,29 @@ const _p = new THREE.Vector3(), _phases = SCAN_SCALES.map(() => new THREE.Vector
 // the first of a falling row that is no more than `least`
 function from(widths, least) { let a = 0, b = widths.length; while (a < b) { const m = (a + b) >> 1; if (widths[m] > least) a = m + 1; else b = m; } return a; }
 
+// The ground as it is drawn in a direction, after its height there has been
+// asked for with `_seen`: how steep, and how high by its own account, as the
+// shader has the two of the three points about it.
+const _seen = { track: true, node: null }, _face = {}, _lie = { tilt: 0, high: 0 };
+export function drawnLie(dir, node, out) {
+  const { ridgeDiagonals, attributes: { normal, aNormalDelta, aSurfaceHeight, aLodMorph } } = node.mesh.geometry, n = node.gridCells, { u, v } = directionToCubeFaceUV(dir, _face);
+  const x = Math.min(n, Math.max(0, (u - node.u0) / (node.u1 - node.u0) * n)), y = Math.min(n, Math.max(0, (v - node.v0) / (node.v1 - node.v0) * n)), i = Math.min(n - 1, Math.floor(x)), j = Math.min(n - 1, Math.floor(y)), s = x - i, t = y - j, a = j * (n + 1) + i, d = a + n + 2;
+  let X = 0, Y = 0, Z = 0; out.high = 0;
+  const point = (k, share) => {
+    const m = aLodMorph ? aLodMorph.getX(k) : 0, p = normal.getX(k) + (m && aNormalDelta ? aNormalDelta.getX(k) * m : 0), q = normal.getY(k) + (m && aNormalDelta ? aNormalDelta.getY(k) * m : 0), r = normal.getZ(k) + (m && aNormalDelta ? aNormalDelta.getZ(k) * m : 0), l = share / Math.hypot(p, q, r);
+    X += p * l; Y += q * l; Z += r * l; out.high += share * (aSurfaceHeight.getX(k) + aSurfaceHeight.getY(k) * m);
+  };
+  if (ridgeDiagonals?.[j * n + i]) { point(a, 1 - Math.max(s, t)); point(s > t ? a + 1 : d - 1, Math.abs(s - t)); point(d, Math.min(s, t)); }
+  else if (s + t <= 1) { point(a, 1 - s - t); point(a + 1, s); point(d - 1, t); } else { point(a + 1, 1 - t); point(d, s + t - 1); point(d - 1, 1 - s); }
+  const level = Math.max(0.05, (X * dir.x + Y * dir.y + Z * dir.z) / Math.hypot(X, Y, Z)); out.tilt = Math.sqrt(Math.max(0, 1 - level * level)) / level; return out;
+}
+
 export class ShingleStones {
   static suits(planet) { return Boolean(planet?.landform && planet.hasLiquid && !planet.pal?.mineral && (planet.type === 'lush' || planet.type === 'ocean')); }
 
   constructor(planet) {
-    this.planet = planet; this.tiles = new Map(); this.shown = []; this.missing = []; this.free = Array.from({ length: SLOTS }, (_, i) => SLOTS - 1 - i);
-    this.places = new Float32Array(4 * (HEAD + SLOTS * PLACE)); this.runs = new Uint32Array(4 * 1024); this.origin = null; this.turn = 0;
+    this.planet = planet; this.tiles = new Map(); this.shown = []; this.about = []; this.free = Array.from({ length: SLOTS }, (_, i) => SLOTS - 1 - i);
+    this.places = new Float32Array(4 * (HEAD + SLOTS * PLACE)); this.runs = new Uint32Array(4 * 1024); this.origin = null;
     // what vegetation-visibility.js asks of one who shows plants
     this.cut = 0; this.full = 1; this.power = 1; this.fade = 0; this.end = REACH; this.spans = DOMES.map(() => ({ first: 0, runs: 0, trees: 0 }));
     this.field = { planet, radius: REACH, origin: new THREE.Vector3(), revision: 0 };
@@ -80,10 +104,10 @@ export class ShingleStones {
     chart.uCamL.value.copy(eye).sub(this.origin);
     const [tx, ty, tz, bx, by, bz] = this.axes, u = eye.x * tx + eye.y * ty + eye.z * tz, v = eye.x * bx + eye.y * by + eye.z * bz;
     if (!this.at || Math.hypot(u - this.at[0], v - this.at[1]) > LOOK_AGAIN) this.look(u, v);
+    // What has not been looked at yet, or where the ground is drawn in another way
+    // since, finer or coarser as one goes: the nearest first
     const start = performance.now();
-    while (this.missing.length && performance.now() - start < budget) { const tile = this.missing.shift(); if (tiles.get(tile.key) === tile && !tile.known) this.build(tile); }
-    // the ground is drawn finer or coarser as one goes: it is asked again in turn
-    for (let k = 0; k < 2 && this.shown.length; k++) { const tile = this.shown[this.turn = (this.turn + 1) % this.shown.length]; if (this.lift(tile)) this.send(tile); }
+    for (const tile of this.about) if (!this.holds(tile) && (!this.build(tile) || performance.now() - start > budget)) break;
     this.field.origin.copy(this.origin); fieldFootprints(this.field);
     for (const mesh of this.meshes) { mesh.position.copy(this.origin); mesh.count = 1; mesh.visible = this.shown.length > 0; }
   }
@@ -98,48 +122,58 @@ export class ShingleStones {
 
   // Which tiles lie about the eye, the nearest first
   look(u, v) {
-    const { tiles } = this, S = SHINGLE_TILE, X = Math.floor(u / S), Y = Math.floor(v / S), n = Math.ceil(REACH / S), stamp = this.stamp = (this.stamp ?? 0) + 1; this.at = [u, v]; this.missing.length = 0;
+    const { tiles } = this, S = SHINGLE_TILE, X = Math.floor(u / S), Y = Math.floor(v / S), n = Math.ceil(REACH / S), stamp = this.stamp = (this.stamp ?? 0) + 1, about = this.about = []; this.at = [u, v];
     for (let y = Y - n; y <= Y + n; y++) for (let x = X - n; x <= X + n; x++) {
       const away = Math.hypot((x + 0.5) * S - u, (y + 0.5) * S - v); if (away > REACH) continue;
-      const key = x * 4194304 + y; let tile = tiles.get(key); if (!tile) tiles.set(key, tile = { key, x, y, bed: shingleBed(x, y), slot: -1, known: false, ground: null });
-      tile.away = away; tile.seen = stamp; if (!tile.known) this.missing.push(tile);
+      const key = x * 4194304 + y; let tile = tiles.get(key); if (!tile) tiles.set(key, tile = { key, x, y, bed: shingleBed(x, y), slot: -1, over: [], ground: null });
+      tile.away = away; tile.seen = stamp; about.push(tile);
     }
     for (const tile of tiles.values()) if (tile.seen !== stamp && Math.hypot((tile.x + 0.5) * S - u, (tile.y + 0.5) * S - v) > REACH + 2 * S) { this.drop(tile); tiles.delete(tile.key); }
-    this.missing.sort((a, b) => a.away - b.away);
+    about.sort((a, b) => a.away - b.away);
+  }
+
+  // Whether the ground it was looked at on is still the one that is drawn
+  holds({ over }) {
+    for (let k = 0; k < over.length; k += 2) { const { mesh } = over[k]; if (!mesh?.visible || mesh.geometry.attributes.aLodMorph?.version !== over[k + 1]) return false; }
+    return over.length > 0;
   }
 
   drop(tile) { if (tile.slot < 0) return; this.free.push(tile.slot); tile.slot = -1; this.shown.splice(this.shown.indexOf(tile), 1); }
 
-  // A place of the chart on the ground as it is drawn: how high along the chart's axis; _p becomes the way there
+  // A place of the chart on the ground as it is drawn: how high along the chart's axis; _p becomes the way there, _seen what is drawn
   high(u, v, w) {
     const { planet } = this, [tx, ty, tz, bx, by, bz, nx, ny, nz] = this.axes;
     for (let k = 0; k < 2; k++) {
       _p.set(u * tx + v * bx + w * nx, u * ty + v * by + w * ny, u * tz + v * bz + w * nz).normalize();
-      const r = planet.lod.renderedRadiusAt(_p) ?? planet.R + Math.max(planet.height(_p, planet.fullMaxFreq), planet.seaLevel); w = Math.sqrt(Math.max(0, r * r - u * u - v * v));
+      _seen.node = null; const r = planet.lod.renderedRadiusAt(_p, _seen) ?? planet.R + Math.max(planet.height(_p, planet.fullMaxFreq), planet.seaLevel); w = Math.sqrt(Math.max(0, r * r - u * u - v * v));
     }
     return w;
   }
 
+  // Whether there are stones on it, and how they stand. No answer where no ground is drawn yet.
   build(tile) {
-    tile.known = true; const { planet } = this, S = SHINGLE_TILE, last = NODES - 1, u = tile.x * S, v = tile.y * S;
-    // (one question tells that neither a river nor the sea is anywhere near)
-    let w = this.high(u + S / 2, v + S / 2, this.base[2]); const middle = planet.groundAt(_p), beach = middle.river > 62; if (beach && Math.abs(middle.h - planet.seaLevel - 2.5) > 4.5) return;
-    const ground = new Float64Array(4 * NODES * NODES); let some = false, sea = 0; const falls = [];
-    for (let j = 0, o = 0; j <= last; j++) for (let i = 0; i <= last; i++, o += 4) {
-      w = this.high(u + S * i / last, v + S * j / last, w); const g = planet.groundAt(_p), tilt = Math.hypot(g.gx, g.gy, g.gz);
-      const h = g.h - planet.seaLevel; ground[o] = w; ground[o + 1] = beach ? h : g.rel; ground[o + 2] = beach ? 0.5 * h / Math.max(tilt, 0.03) : g.river; ground[o + 3] = tilt; if (i % last === 0 && j % last === 0) falls.push(beach ? 0 : g.fall ?? 0); sea += (g.h - planet.seaLevel) / (NODES * NODES);
-      if (beach) some ||= h > -1.6 && tilt < 0.46 && stonyBeach(planet, _p.x * planet.R, _p.y * planet.R, _p.z * planet.R, h, tilt) > 0.06;
-      else if (g.river < 60 && g.rel > -0.16 && g.rel < 0.86 + 0.018 * Math.min(45, Math.max(0, g.river)) && tilt < 0.40) some = true;
+    const { planet } = this, { seaLevel } = planet, S = SHINGLE_TILE, last = NODES - 1, u = tile.x * S, v = tile.y * S, over = tile.over; over.length = 0;
+    const drawn = () => { const { node } = _seen; if (!node) { over.length = 0; return false; } if (!over.includes(node)) over.push(node, node.mesh.geometry.attributes.aLodMorph?.version); return true; };
+    let w = this.high(u + S / 2, v + S / 2, tile.w ?? this.base[2]); if (!drawn()) return false;
+    // (one question tells that neither a river nor the sea is anywhere near. While the
+    // ground is drawn far too high or too low, seen along the chart that is another place)
+    if (!(Math.abs(w - tile.w) < 0.25)) { const g = planet.groundAt(_p); tile.w = w; tile.beach = g.river > 62; tile.dry = tile.beach && Math.abs(g.h - seaLevel - 2.5) > 4.5; tile.ground = null; }
+    const { beach } = tile, asked = !beach && tile.ground, ground = tile.ground ?? new Float64Array(4 * NODES * NODES), falls = asked ? tile.falls : []; let some = false, sea = asked ? tile.sea : 0;
+    if (!tile.dry) for (let j = 0, o = 0; j <= last; j++) for (let i = 0; i <= last; i++, o += 4) {
+      w = this.high(u + S * i / last, v + S * j / last, w); if (!drawn()) return false;
+      const { tilt, high } = drawnLie(_p, _seen.node, _lie), corner = i % last === 0 && j % last === 0; ground[o] = w; ground[o + 3] = tilt;
+      if (beach) {
+        const h = high - seaLevel; ground[o + 1] = h; ground[o + 2] = 0.5 * h / Math.max(tilt, 0.03); sea += h / (NODES * NODES); if (corner) falls.push(0);
+        some ||= h > -1.6 && tilt < 0.46 && stonyBeach(planet, _p.x * planet.R, _p.y * planet.R, _p.z * planet.R, h, tilt) > 0.06;
+        continue;
+      }
+      if (!asked) { const g = planet.groundAt(_p); ground[o + 1] = g.rel; ground[o + 2] = g.river; sea += (g.h - seaLevel) / (NODES * NODES); if (corner) falls.push(g.fall ?? 0); }
+      const rel = ground[o + 1], river = ground[o + 2]; some ||= river < 60 && rel > -0.16 && rel < 0.86 + 0.018 * Math.min(45, Math.max(0, river)) && tilt < 0.40;
     }
-    if (!some || (!beach && sea < 0.3) || !this.free.length) return;
-    tile.ground = ground; tile.beach = beach; tile.falls = falls; tile.sea = sea; tile.slot = this.free.pop(); this.shown.push(tile); this.send(tile);
-  }
-
-  // Its nodes to where the ground is drawn now, and whether that is another place
-  lift(tile) {
-    const { ground } = tile, S = SHINGLE_TILE, last = NODES - 1; let moved = false;
-    for (let j = 0, o = 0; j <= last; j++) for (let i = 0; i <= last; i++, o += 4) { const w = this.high((tile.x + i / last) * S, (tile.y + j / last) * S, ground[o]); if (Math.abs(w - ground[o]) > 0.001) { ground[o] = w; moved = true; } }
-    return moved;
+    tile.ground = ground; tile.falls = falls; tile.sea = sea;
+    if (!some || (!beach && sea < 0.3)) { this.drop(tile); return true; }
+    if (tile.slot < 0) { if (!this.free.length) return true; tile.slot = this.free.pop(); this.shown.push(tile); }
+    this.send(tile); return true;
   }
 
   send(tile) {
