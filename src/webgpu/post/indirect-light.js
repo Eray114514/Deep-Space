@@ -32,14 +32,16 @@ export class IndirectLight {
     this.reflections = !!this.requested.reflections && traceSteps>0;
   }
 
-  beginView(camera, cameraMode, suspended) {
+  // ready: asked only when this view would be the first to be lit in full.
+  beginView(camera, cameraMode, suspended, ready = null) {
     this.mainCamera = camera;
     const proximity = this.lightingFrame?.proximity ?? 0;
     const t = Math.min(1,Math.max(0,(proximity-0.90)/0.08));
     const cabin = cameraMode?.startsWith('shipwalk/');
     const indoor = this.indoor = cabin || (cameraMode?.endsWith('/cockpit')
       && !cameraMode.startsWith('walk/') && !cameraMode.startsWith('skydive/'));
-    const target = suspended ? 0 : indoor ? 1 : t*t*(3-2*t);
+    let target = suspended ? 0 : indoor ? 1 : t*t*(3-2*t);
+    if (target > 0 && !this.active && ready && !ready()) target = this.fade = 0;
     const now = performance.now();
     const step = Math.min(1,(now-(this.lastTime ?? now-300))/220);
     this.fade += Math.sign(target-this.fade)*Math.min(step,Math.abs(target-this.fade));
