@@ -13,7 +13,7 @@ import { WgslPass } from '../wgsl-pass.js';
 import { bindSurfaceLight } from '../common/surface-light.js';
 import { landSkyUniforms } from '../../world/land-sky.js';
 import { LOOK } from '../common/look.js';
-import { surfaceLightingLayout } from '../cloud/cloud-field-wgsl.js';
+import { chartedLightingLayout } from '../cloud/cloud-field-wgsl.js';
 import {
   atmospherePassWGSL,
   atmospherePassUniformLayout,
@@ -25,7 +25,7 @@ import {
 } from './atmosphere-multiple-scattering.js';
 import { SKY_LIGHT_GRID } from './atmosphere-transport-wgsl.js';
 
-const surfaceInputs = [...surfaceLightingLayout.map(([name]) => name), 'tShadow', 'uSurfaceTex'];
+const surfaceInputs = [...chartedLightingLayout.map(([name]) => name), 'tShade', 'uSurfaceTex'];
 
 const LUT_CACHE_LIMIT = 4;
 const { smoothstep } = THREE.MathUtils;

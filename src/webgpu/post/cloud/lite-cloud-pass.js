@@ -15,6 +15,7 @@ import { thermalLayout, thermalShadow, thermalFieldTextures, thermalShadowTextur
 import { thermalNoise } from './thermal-noise.js';
 import { thermalTexture } from './thermal-forms.js';
 import { CloudLightVolume, gridSize } from './cloud-light-volume.js';
+import { CloudShade } from './cloud-shade.js';
 import { OcclusionDepth } from '../../world/occlusion-depth.js';
 import {
   cloudShadowWGSL,
@@ -415,7 +416,9 @@ export class LiteCloudPassWebGPU {
       uSubpixel: subpixel,
     };
 
-    this.surfaceUniforms = { ...this.compositeUniforms, uShadowOn: shadow.uShadowOn };
+    // The clouds' shadows on what lies below them, for the passes and materials there.
+    this.shade = new CloudShade(renderer);
+    this.surfaceUniforms = { ...this.compositeUniforms, ...this.shade.uniforms, uShadowOn: shadow.uShadowOn, shade: this.shade.lent };
 
     // Material-like aliases for callers/diagnostics inspecting `.marchMaterial.uniforms` etc.
     this.marchMaterial = { uniforms: this.marchUniforms, defines: { MARCH_STEPS: steps } };
@@ -482,6 +485,7 @@ export class LiteCloudPassWebGPU {
   async checkCompilation() {
     await Promise.all([
       this.shadowPass.checkCompilation(),
+      this.shade.checkCompilation(),
       ...this.lightVolume.passes.map(pass => pass.checkCompilation()),
       this.marchPass.checkCompilation(),
       this.resolvePass.checkCompilation(),
@@ -830,6 +834,7 @@ export class LiteCloudPassWebGPU {
       uClipRight.value.setScalar(0);
     }
     this.shadowPass.render(this.shadowTarget, { encoder });
+    if (this.volume) this.shade.keep(encoder, this.renderer.backend.get(this.shadowTarget.texture).texture, u);
   }
 
   #sampleListener(planet, u) {
@@ -914,6 +919,9 @@ export class LiteCloudPassWebGPU {
     this.marchUniforms.uInvProjection.value.copy(view?.inverseProjection || this.camera.projectionMatrixInverse);
     this.#prepareField(planet);
     this.#renderShadowMap(planet, encoder);
+    const u = this.marchUniforms;
+    this.shade.update(encoder, { eye: u.uCameraLocal.value, ground: planet.R, star: u.uSunDirection0.value, deck: u.uCloudMat.value,
+      key: this.volume.forecastKey, inputs: this.volume.inputs, uniforms: u });
     // the sea of the same world is shaded by them
     const water = planet.liquidMat?.userData;
     if (water !== this.shadedWater) {
@@ -1109,6 +1117,7 @@ export class LiteCloudPassWebGPU {
     this.target.dispose();
     this.shadowCache.age = Infinity;
     this.shadowTarget.dispose();
+    this.shade.releaseTargets();
     this.lightVolume.releaseTargets();
     this.marchPass.releaseTargets?.();
     for (const target of this.history) target.dispose();
@@ -1131,6 +1140,7 @@ export class LiteCloudPassWebGPU {
     this.activePlanet = null;
     this.releaseTargets();
     this.rainTexture?.dispose();
+    this.shade.dispose();
     this.shadowPass.dispose();
     this.lightVolume.dispose();
     this.marchPass.dispose();

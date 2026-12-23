@@ -16,7 +16,7 @@ import {
   cloudHelpersWGSL,
   cloudFieldWGSL,
   shadowLookupWGSL,
-  surfaceShadowWGSL,
+  surfaceShadow,
   frontCoverageWGSL,
 } from './cloud-field-wgsl.js';
 import { CLOUD_DIFFUSE_GAIN, CLOUD_AMBIENT_GAIN, shaderFloat } from '../../../cloud/cloud-light.js';
@@ -1902,7 +1902,7 @@ ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
 ${weatherAtlasWGSL}
 ${cloudHelpersWGSL}
-${surfaceShadowWGSL}
+${surfaceShadow(false)}
 
 // Clouds come on a coarser grid. A cell with a hill or a tree in it holds the
 // cloud before that only, one over low ground the open sky behind. Mixed into a

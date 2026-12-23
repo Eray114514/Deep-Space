@@ -30,7 +30,8 @@ export async function installRoute(page) {
     // `aside` sets out that many degrees round the first body.
     // `speed`: metres a second along the ground by the clock, not by the frame,
     // so that what has to load has the time a player gives it.
-    L.route = async ({ body = 0, to = null, alt: ends = [2000, 2e6], back = false, aside = 0, keys = null, frames = 900, sun = null, settle = 90, speed = 0 }) => {
+    // `clock`: the sun and the clouds move on as they do in the game.
+    L.route = async ({ body = 0, to = null, alt: ends = [2000, 2e6], back = false, aside = 0, keys = null, frames = 900, sun = null, settle = 90, speed = 0, clock = false }) => {
       const { nav, renderer } = NMS._internals, p = L.planets()[body];
       const small = new OffscreenCanvas(W, H), sc = small.getContext('2d', { willReadFrequently: true });
       const mid = new OffscreenCanvas(640, 360), mc = mid.getContext('2d');
@@ -70,7 +71,7 @@ export async function installRoute(page) {
       const step = between || place, first = between ? null : where(0);
       if (between) { step(0); const { x, y, z } = nav.pos, q = L.planets()[to].posUniv; NMS.setPosition(x, y, z, q.x, q.y, q.z); } else NMS.teleport(body, (first.alt + L.top(p, first.d)) / p.R, { dir: first.d.toArray(), horizon: true, pitch: first.pitch });
       if (sun != null) NMS.setLocalSunAltitude(body, sun);
-      NMS.setTimeFrozen(true); NMS.shipVisible(false);
+      NMS.setTimeFrozen(!clock); NMS.shipVisible(false);
       let shown = { eye: nav.pos.clone(), quat: nav.quat.clone(), up: new V(0, 1, 0) };
       const own = window.requestAnimationFrame, raf = own.bind(window), thumbs = [], alts = [], times = [], shots = [];
       let n = -settle, last = performance.now(), took = 0, end, s = 0, over = false; const long = speed && keys ? dirs.slice(1).reduce((sum, d, i) => sum + d.angleTo(dirs[i]) * p.R, 0) : 0; L.watch.begin(); const done = new Promise((r) => { end = r; });
