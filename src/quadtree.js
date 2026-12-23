@@ -1537,6 +1537,7 @@ export class ChunkedLOD {
     mesh.visible = false;
     node.gridCells = N;
     node.parentPeak = maxMorphHeightDelta;
+    if (!p.depthField) mesh.userData.lodPeak = maxMorphHeightDelta;
     node.crest = !!p.alpineStrength && maxHeight - p.landDatum > p.ridgeAmp*.32
       && maxHeight - minHeight > node.size*.33;
     node.rangeRidge = !!p.alpineStrength && node.size / N >= 85 && node.size / N <= 400

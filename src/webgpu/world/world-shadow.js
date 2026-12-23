@@ -50,6 +50,7 @@ class ShadowSlice {
     this.frustum = new THREE.Frustum();
     this.casters = [];
     this.terrainVersions = [];
+    this.ground = [];
     this.stats = { casters: 0, culled: 0 };
   }
 
@@ -113,6 +114,12 @@ class ShadowSlice {
       collectWorldDraws(casters, object, this.frustum, 'shadow', this.stats);
     }
     this.stats.casters = casters.length;
+    const { ground } = this;
+    ground.length = 0;
+    if (this.sampleMatrix && !this.terrainOnly) for (const caster of casters) {
+      const mesh = caster.mesh || caster;
+      if (mesh.userData.lodPeak !== undefined) ground.push(mesh, mesh.userData.lodMorph);
+    }
     if (this.terrainOnly) {
       const versions = this.terrainVersions;
       versions.length = casters.length;
@@ -137,6 +144,18 @@ class ShadowSlice {
     return false;
   }
 
+  // A tile takes most of a second to settle from its parent's shape into its own,
+  // by as much as metres. A map drawn before that has the ground standing where it
+  // no longer is, and puts whole hillsides, with all that grows on them, in shade
+  // until its turn comes again.
+  groundMoved() {
+    const { ground } = this, most = 0.4 * this.texel;
+    for (let i = 0; i < ground.length; i += 2) {
+      const mesh = ground[i], { lodMorph, lodPeak } = mesh.userData;
+      if (!mesh.visible || !mesh.parent || Math.abs(lodMorph - ground[i + 1]) * lodPeak > most) return true;
+    }
+    return false;
+  }
 }
 
 class Cascade extends ShadowSlice {
@@ -307,7 +326,7 @@ export class WorldShadow extends ShadowSlice {
       // approaches the old fixed phase often redrew the 12 km map again
       // one frame later. Stagger initial deadlines; never extend a period.
       const refresh = fresh || !slice.weight || this.frame >= slice.due ||
-        (slice.terrainOnly && slice.terrainChanged());
+        (slice.terrainOnly ? slice.terrainChanged() : slice.groundMoved());
       slice.weight = slice.terrainOnly ? context.terrainWeight : 1;
       if (slice.prepare(context, light, slice.terrainOnly ? context.terrainRange : splits[i], resolution, refresh)) {
         const phase = (i - this.frame % period + period) % period;
