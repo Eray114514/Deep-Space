@@ -17,7 +17,7 @@
 //     `routes`: { "name": { "body": 0, "keys": [{ "at": 0, "dir": [..], "alt": 9e6, "pitch": -1.4 }, ...], "frames": 900 } }
 //     flies them frame by frame and reports where the picture jumps (look-route.js).
 // Prints the console and shader errors it met and exits 1 when there were any.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
@@ -291,6 +291,17 @@ function report({ nodes, samples, timeDeltas }, lines) {
   console.log('self ms\n' + top(self) + '\nwith callees ms\n' + top(total));
 }
 const seen = {};
+// What every process of the browser was busy with (trace: [categories] or true), events of a millisecond and up.
+async function watchProcesses(categories) {
+  const cdp = await page.context().newCDPSession(page), events = [];
+  cdp.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.ph !== 'X' || e.dur >= 1000) events.push(e); });
+  await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { excludedCategories: ['*'],
+    includedCategories: Array.isArray(categories) ? categories : ['__metadata', 'toplevel', 'gpu', 'gpu.dawn', 'disabled-by-default-gpu.dawn', 'disabled-by-default-gpu.service', 'blink.user_timing'] } });
+  return async (path) => {
+    const over = new Promise((ok) => cdp.once('Tracing.tracingComplete', ok)); await cdp.send('Tracing.end'); await over; await cdp.detach();
+    writeFileSync(path, JSON.stringify(events)); console.log('trace', path, events.length, 'events');
+  };
+}
 async function shoot(name, js, out, wait) {
     const t = Date.now();
     await page.evaluate(js);
@@ -300,7 +311,7 @@ async function shoot(name, js, out, wait) {
     await page.evaluate(() => { NMS.setBuildBudget(0); });
     await page.waitForTimeout(1600);
     await page.screenshot({ path: `${out}/${name}.png`, timeout: 180000 });
-    seen[name] = await page.evaluate(() => { const s = NMS.stats(), m = NMS.renderLookState?.().meter; return { alt: Math.round(s.alt || 0), ...(m ? { scene: m.meteredScene, stops: m.sceneStops } : {}), ...(NMS.idle() ? {} : { waiting: { terrain: s.terrainPending, water: s.waterPending, shore: s.nearWater?.pending } }) }; });
+    seen[name] = await page.evaluate(() => { const s = NMS.stats(), m = NMS.renderLookState?.().meter; return { alt: Math.round(s.alt || 0), ...(m ? { scene: m.meteredScene, bright: m.meteredBright, stops: m.sceneStops, hold: +(NMS._pipeline?.post?.window?.hold ?? 0).toFixed(2) } : {}), ...(NMS.idle() ? {} : { waiting: { terrain: s.terrainPending, water: s.waterPending, shore: s.nearWater?.pending } }) }; });
     if (gpu) seen[name].gpu = await page.evaluate(() => window.gpuPassTimes?.() ?? null);
     console.log('ok', name, JSON.stringify(seen[name]), ((Date.now() - t) / 1000).toFixed(1) + 's');
 }
@@ -356,6 +367,7 @@ if (arg('live', '')) {
       if (job.edits) { for (const e of await page.evaluate((e) => LOOK.edit(e), job.edits)) console.log('NOT FOUND', e.slice(0, 90)); await page.waitForTimeout(1500); }
       const cdp = job.profile ? await page.context().newCDPSession(page) : null;
       if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 1000 }); await cdp.send('Profiler.start'); }
+      const watched = job.trace ? await watchProcesses(job.trace) : null;
       if (job.eval) console.log('eval', JSON.stringify(await page.evaluate(job.eval)));
       const all = {}; for (const set of Object.keys(VIEWS)) if (set !== 'cloud' || job.views?.some((v) => String(v).startsWith('cloud'))) for (const [k, js] of await VIEWS[set]()) all[k] = js;
       for (const v of job.views || []) {
@@ -364,9 +376,10 @@ if (arg('live', '')) {
         await shoot(name, js, to, job.wait ? job.wait * 1000 : wait);
       }
       if (job.routes) { await installRoute(page); for (const [name, route] of Object.entries(job.routes)) { await flyRoute(page, name, typeof route === 'string' ? await page.evaluate(route) : route, to); } }
+      if (watched) await watched(`${to}/trace-${n}.json`);
       if (job.memory) await holdings();
       if (job.dump) await ledger(to);
-      if (cdp) { report((await cdp.send('Profiler.stop')).profile, Number(job.profile) || 30); await cdp.detach(); }
+      if (cdp) { const { profile } = await cdp.send('Profiler.stop'); writeFileSync(`${to}/profile-${n}.json`, JSON.stringify(profile)); report(profile, Number(job.profile) || 30); await cdp.detach(); }
     } catch (e) { console.log('FAILED', String(e.stack || e).slice(0, 700)); }
     for (const e of errors.splice(0)) console.log('shader or page error', e);
     console.log('=== done', n); n++; idle = Date.now();
@@ -399,23 +412,26 @@ async function holdings() {
     const { result } = await cdp.send('Runtime.evaluate', { expression }); return (await cdp.send('Runtime.queryObjects', { prototypeObjectId: result.objectId })).objects.objectId;
   };
   await cdp.send('HeapProfiler.enable'); await cdp.send('HeapProfiler.collectGarbage'); const use = await cdp.send('Runtime.getHeapUsage');
-  const [buffers, attributes, textures, bitmaps] = [await of('Object.getPrototypeOf(Uint8Array.prototype)'), await of('NMS._THREE.BufferAttribute.prototype'), await of('NMS._THREE.Texture.prototype'), await of('ImageBitmap.prototype')];
-  const { result, exceptionDetails } = await cdp.send('Runtime.callFunctionOn', { objectId: buffers, returnByValue: true, arguments: [attributes, textures, bitmaps].map((objectId) => ({ objectId })), functionDeclaration: `function (attributes, textures, bitmaps) {
-    const owner = new Map(), sums = new Map(), held = new Set(Array.from(this).filter((v) => ArrayBuffer.isView(v)).map((v) => v.buffer)), add = (k, n) => { const v = sums.get(k) ?? [0, 0]; v[0] += n; v[1]++; sums.set(k, v); };
+  // (a query for what all the typed arrays descend from finds none of them)
+  const kinds = []; for (const k of ['ArrayBuffer', 'Uint8Array', 'Uint8ClampedArray', 'Int8Array', 'Uint16Array', 'Int16Array', 'Uint32Array', 'Int32Array', 'Float32Array', 'Float64Array', 'DataView']) kinds.push(await of(k + '.prototype'));
+  const [attributes, textures, bitmaps] = [await of('NMS._THREE.BufferAttribute.prototype'), await of('NMS._THREE.Texture.prototype'), await of('ImageBitmap.prototype')];
+  const { result, exceptionDetails } = await cdp.send('Runtime.callFunctionOn', { objectId: attributes, returnByValue: true, arguments: [attributes, textures, bitmaps, ...kinds].map((objectId) => ({ objectId })), functionDeclaration: `function (attributes, textures, bitmaps, ...kinds) {
+    const owner = new Map(), sums = new Map(), held = new Set(kinds.flatMap((list) => Array.from(list, (v) => ArrayBuffer.isView(v) ? v.buffer : v))), add = (k, n) => { const v = sums.get(k) ?? [0, 0]; v[0] += n; v[1]++; sums.set(k, v); };
     for (const t of textures) if (t.source) for (const m of [t.image, ...(t.mipmaps ?? []), ...(Array.isArray(t.image) ? t.image : [])]) if (m?.data?.buffer) owner.set(m.data.buffer, 'texture ' + (t.name || t.constructor.name + ' ' + m.width + 'x' + m.height + (m.depth > 1 ? 'x' + m.depth : '')));
     const drawn = new Map(), scenes = [NMS._internals.scene]; for (const v of Object.values(NMS._internals)) if (v?.isObject3D && v !== scenes[0]) scenes.push(v);
     for (const scene of scenes) scene.traverse((o) => { const g = o.geometry; if (!g?.attributes) return; let top = o; while (top.parent && top.parent !== scene) top = top.parent;
       const name = (top.name || top.type) + ' / ' + (o.name || o.type).slice(0, 40); for (const a of [...Object.values(g.attributes), g.index]) { const b = (a?.data?.array ?? a?.array)?.buffer; if (b && !drawn.has(b)) drawn.set(b, name); } });
     for (const [b, name] of drawn) if (!owner.has(b)) owner.set(b, 'mesh ' + name.replace(/\d{3,}|[0-9a-f]{8,}/g, '#'));
     for (const a of attributes) if (a.array?.buffer && !owner.has(a.array.buffer)) owner.set(a.array.buffer, 'attribute ' + (a.name || a.constructor.name + ' of ' + a.itemSize));
-    const seen = new Set(), walk = (o, path, depth) => {
-      if (!o || typeof o !== 'object' || seen.has(o) || depth > 7) return; seen.add(o);
+    const seen = new Set(), queue = [], walk = (o, path, depth) => { if (o && (typeof o === 'object' || typeof o === 'function') && depth < 13 && !seen.has(o)) { seen.add(o); queue.push([o, path, depth]); } };
+    const visit = ([o, path, depth]) => {
       if (ArrayBuffer.isView(o)) { if (!owner.has(o.buffer)) owner.set(o.buffer, path); return; } if (o instanceof ArrayBuffer) { if (!owner.has(o)) owner.set(o, path); return; } if (o instanceof Node || o === window) return;
-      if (o instanceof Map || o instanceof Set) { let n = 0; for (const e of o.values()) { if (n++ > 4000) break; walk(e, path + '[]', depth + 1); } return; }
-      if (Array.isArray(o)) { for (let i = 0; i < Math.min(o.length, 4000); i++) walk(o[i], path + '[]', depth + 1); return; }
-      for (const k of Object.keys(o)) { let v; try { v = o[k]; } catch { continue; } walk(v, path + '.' + k, depth + 1); }
+      if (o instanceof Map || o instanceof Set) { let n = 0; for (const [k, e] of o.entries()) { if (n++ > 20000) break; walk(e, path + '[]', depth + 1); walk(k, path + '{}', depth + 1); } return; }
+      if (Array.isArray(o)) { for (let i = 0; i < Math.min(o.length, 20000); i++) walk(o[i], path + '[]', depth + 1); return; }
+      for (const k of Object.getOwnPropertyNames(o)) { const d = Object.getOwnPropertyDescriptor(o, k); if (d && 'value' in d) walk(d.value, path + '.' + k.replace(/\d{2,}|[0-9a-f]{8,}/g, '#'), depth + 1); }
     };
-    for (const p of LOOK.planets()) walk(p, 'planet', 0); walk(NMS._ff, 'trees', 0); walk(NMS._pipeline, 'pipeline', 0); walk(NMS._internals, 'game', 0);
+    for (const p of LOOK.planets()) walk(p, 'planet', 0); walk(NMS._ff, 'trees', 0); walk(NMS._pipeline, 'pipeline', 0); walk(NMS._internals, 'game', 0); walk(NMS, 'NMS', 0);
+    for (let i = 0; i < queue.length; i++) visit(queue[i]);
     let all = 0; for (const b of held) { all += b.byteLength; add(owner.get(b) ?? (b.byteLength > 4e6 ? 'unknown of ' + (b.byteLength / 1048576).toFixed(1) + ' MB' : 'unknown, small'), b.byteLength); }
     let pictures = 0; for (const b of bitmaps) pictures += b.width * b.height * 4;
     return { all, pictures, count: [held.size, bitmaps.length], list: [...sums].map(([k, v]) => [k, ...v]).sort((a, b) => b[1] - a[1]).slice(0, 45) };
