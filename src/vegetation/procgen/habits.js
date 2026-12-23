@@ -7,6 +7,14 @@
 // `card` is the nearest there is.
 // (what the stages of ./species.js scale in a crown made of clumps, for those that are not)
 const NO_CLUMPS = { clumps: 1, size: [1, 1], flat: 1 };
+// What grows on the trees of a rainforest (./trunk-dress.js). `tone` is how much of its
+// bark's brightness a bole keeps, `pale` those that stay light, by the number of the
+// individual, `climbed` those a climber has got up (one in three; numbers, or a stage),
+// `leafy` its leaves to a metre of vine, `moss` how high the moss goes, in metres, `lichen`,
+// `ropes`, their `garland` of leaves and `ferns` how many there are, of a grown tree.
+// `hue` turns the red out of the oak's scan, which is the only furrowed bark there is.
+const BROWN = [0.84, 1.02, 1.62];
+const DAMP = { lichen: 0.55, moss: 5, leafy: 5.5, garland: 5, ropes: null, ferns: [3, 6] };
 
 export const HABITS = {
   // ---- the rainforest: what stands over its canopy ----
@@ -14,7 +22,8 @@ export const HABITS = {
   // eight limbs as thick as trees that go out level, each to a flat cloud of its own.
   kapok: {
     height: 35, width: 25.5, bark: 'smooth', cards: 3800, dead: 1, thin: 'heads',
-    trunk: { radius: 0.82, flare: 2.3, gnarl: 0.012, lean: 0.015, taper: 0.1, roots: { height: 6, swell: 0.07, sharp: 2.6, sides: 36 } },
+    trunk: { radius: 0.82, flare: 2.5, gnarl: 0.012, lean: 0.015, taper: 0.1, roots: { height: 7.2, swell: 0.07, thick: 0.17, bend: 2.1 } },
+    dress: { ...DAMP, lichen: 0.95, tone: [0.64, 0.84], pale: { 0: 1.12 }, climbed: [1], ropes: [3, 5], ferns: [5, 8] },
     bole: 0.68, trunkTop: 0.84,
     profile: [1],
     limbs: { count: [6, 8], angle: [82, 34], upturn: 0.1 },
@@ -27,8 +36,9 @@ export const HABITS = {
   // A dipterocarp: a mast without a branch to two thirds of its height, and on it a
   // small crown broken into round heads that climb over each other.
   hopea: {
-    height: 38, width: 16, bark: 'beech', cards: 3600, dead: 2, thin: 'heads',
-    trunk: { radius: 0.56, flare: 1.5, gnarl: 0.012, lean: 0.02, sway: 0.1, taper: 0.12, roots: { height: 3.4, swell: 0.09, sharp: 2.2 } },
+    height: 38, width: 16, bark: 'oak', cards: 3600, dead: 2, thin: 'heads',
+    trunk: { radius: 0.56, flare: 1.9, gnarl: 0.012, lean: 0.02, sway: 0.1, taper: 0.12, roots: { height: 4.6, swell: 0.09, thick: 0.14, bend: 1.5 } },
+    dress: { ...DAMP, hue: BROWN, tone: [0.76, 1], climbed: [2], ropes: [2, 4] },
     bole: 0.66, trunkTop: 0.86,
     profile: [1],
     limbs: { count: [7, 9], angle: [58, 18], upturn: 0.3 },
@@ -44,7 +54,8 @@ export const HABITS = {
   // deep round crown of big dark leaves so dense that little light comes through.
   fig: {
     height: 22, width: 17.6, bark: 'beech', cards: 3700,
-    trunk: { radius: 0.5, flare: 1.15, gnarl: 0.04, lean: 0.09, sway: 0.4, taper: 0.2, roots: { height: 2.8, swell: 0.12, sharp: 1.7 } },
+    trunk: { radius: 0.5, flare: 1.4, gnarl: 0.04, lean: 0.09, sway: 0.4, taper: 0.2, roots: { height: 3.6, swell: 0.12, thick: 0.19, bend: 1.9 } },
+    dress: { ...DAMP, lichen: 0.95, tone: [0.7, 0.92], climbed: [1], ropes: [3, 5], ferns: [4, 8] },
     bole: 0.4, trunkTop: 0.6,
     profile: [0.72, 0.96, 1, 0.97, 0.88, 0.7, 0.42],
     limbs: { count: [7, 9], angle: [68, 28], upturn: 0.2 },
@@ -55,7 +66,8 @@ export const HABITS = {
   // terminalia, an albizia): a star from overhead, a pagoda from the side.
   tier: {
     height: 26, width: 21, bark: 'ash', cards: 2900, dead: 1, thin: 'heads',
-    trunk: { radius: 0.38, flare: 1.1, gnarl: 0.02, lean: 0.04, sway: 0.12, taper: 0.2, roots: { height: 2.2, swell: 0.12, sharp: 1.7 } },
+    trunk: { radius: 0.38, flare: 1.8, gnarl: 0.02, lean: 0.04, sway: 0.12, taper: 0.2, roots: { height: 3.6, swell: 0.1, thick: 0.11, bend: 1.5 } },
+    dress: { ...DAMP, tone: [0.86, 1.1], climbed: [0] },
     bole: 0.46, trunkTop: 0.96,
     profile: [0.7, 0.94, 1, 0.94, 0.78, 0.52],
     limbs: { count: [20, 26], angle: [72, 34], upturn: 0.16, droop: 0.05 },
@@ -65,8 +77,9 @@ export const HABITS = {
   // Three to five great billows, one of them twice the others, with clefts between
   // them that go down to the fork (a mango, many a laurel).
   lobed: {
-    height: 28, width: 19, bark: 'beech', cards: 3700, dead: 2, thin: 'heads',
-    trunk: { radius: 0.5, flare: 1, gnarl: 0.04, lean: 0.08, sway: 0.3, taper: 0.2, roots: { height: 2.4, swell: 0.12, sharp: 1.7 } },
+    height: 28, width: 19, bark: 'willow', cards: 3700, dead: 2, thin: 'heads',
+    trunk: { radius: 0.5, flare: 1.15, gnarl: 0.04, lean: 0.08, sway: 0.3, taper: 0.2, roots: { height: 2.9, swell: 0.14, thick: 0.22, bend: 1.5 } },
+    dress: { ...DAMP, hue: BROWN, tone: [0.72, 0.98], pale: { 2: 1.4 }, climbed: [0, 'mid'], ropes: [2, 5] },
     bole: 0.34, trunkTop: 0.5,
     profile: [1],
     limbs: { count: [3, 5], angle: [52, 16], upturn: 0.3 },

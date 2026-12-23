@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildTreeSpecies, disposeTreeSpecies, entryFor, growOrder, packTree, rosterOf, treeEntries } from '../src/vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, entryFor, growOrder, packTree, rosterOf, shrubEntries, treeEntries } from '../src/vegetation/tree-species.js';
 import { nursery, raiseTrees, treesGrown } from '../src/vegetation/tree-nursery.js';
 import { FarFlora } from '../src/farflora.js';
 import { SurfaceCells, CELL_FLOATS } from '../src/vegetation/surface-cells.js';
@@ -271,7 +271,7 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
     await raiseTrees(world);
     assert.equal(treesGrown(world), true);
     const again = buildTreeSpecies(planet, palette, { nursery: world.nursery });
-    assert.equal(again.raised.size, roster.length + 1, 'every tree, and the shrub');
+    assert.equal(again.raised.size, roster.length + shrubEntries(trees).length, 'every tree, and the undergrowth');
     nursery.spawn = null;
     try {
       const second = treeEntries(again);
