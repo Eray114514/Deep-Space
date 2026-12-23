@@ -12,6 +12,7 @@
 // rock at each level of detail. That works on both renderers.
 import * as THREE from 'three';
 import { loadSurfaceScan, prepareScans, scanManifest, withinLanding } from './surface-scan-library.js';
+import { releaseAfterUpload } from './release-pixels.js';
 import { localRock, exposures, buildPrototype, BlockStream, disposeRockMaterial } from './rock-prototype.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROCKS_LOCAL, ROCKS_PUBLISHED } from './rock-catalog.js';
@@ -197,7 +198,10 @@ function loadRock(lib, id) {
       gltf.scene.traverse((node) => { if (node.isMesh) levels.push(node); });
       const material = levels[0].material;
       const about = gltf.scene.userData;
-      for (const map of [material.map, material.normalMap, material.roughnessMap]) if (map) map.anisotropy = 8;
+      for (const map of [material.map, material.normalMap, material.roughnessMap]) if (map) {
+        map.anisotropy = 8;
+        if (webgpuPort('world-renderer')) releaseAfterUpload(map, () => lib.loaded.delete(id));
+      }
       material.metalnessMap = null;
       material.metalness = 0;
       const { role } = lib.rocks[id];

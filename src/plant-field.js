@@ -33,6 +33,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLANTS_GROWN, PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
 import { loadSurfaceScan, prepareScans, scanManifest, withinLanding } from './surface-scan-library.js';
+import { releaseAfterUpload } from './release-pixels.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { applyWindSway } from './shaders.js';
 import { VegetationFrame } from './vegetation-frame.js';
@@ -130,7 +131,10 @@ function loadPlant({ plants }, id) {
         (variants[Number(match[1])] ??= [])[Number(match[2])] = node.geometry;
         if (node.material.name === 'far') far = node.material.map; else leaf = node.material.map;
       });
-      for (const map of [leaf, far]) if (map) map.anisotropy = 4;
+      for (const map of [leaf, far]) if (map) {
+        map.anisotropy = 4;
+        if (webgpuPort('world-renderer')) releaseAfterUpload(map, () => lib.loaded.delete(id));
+      }
       const about = gltf.scene.userData;
       return { id, about, variants: variants.filter(Boolean), leaf, far };
     }).catch(() => {
