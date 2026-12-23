@@ -335,7 +335,7 @@ export class LiteCloudPassWebGPU {
       tThermalFar: { value: null },
       tThermalBounds: { value: null },
       tThermalFill: { value: null },
-      uShaftStrength: { value: 0.9 },
+      uShaftStrength: { value: 1 },
       uPrecipitation: { value: null },
       uFilm: weatherFilm.uFilm,
       uSquall: weatherFilm.uSquall,
