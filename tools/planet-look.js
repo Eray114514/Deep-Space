@@ -117,7 +117,9 @@ if (arg('star', '')) {
     .catch(() => console.log('warp wait ran out', String(arg('star'))));
 }
 
-const bodies = await page.evaluate(() => {
+const bodies = await page.evaluate(async () => {
+  const loaded = performance.getEntriesByType('resource').map((e) => e.name).find((u) => /\/src\/vegetation\/disturbance\.js/.test(u)) || '/src/vegetation/disturbance.js';
+  const pressed = (await import(loaded)).vegetationDisturbance;
   NMS.setAdaptiveQualityLocked(true); NMS.setTimeFrozen(true); NMS.shipVisible(false);
   const V = NMS._THREE.Vector3;
   const planets = () => NMS._internals.universe.system.planets;
@@ -177,8 +179,18 @@ const bodies = await page.evaluate(() => {
     go(forward);
     NMS.setTimeFrozen(true); NMS.shipVisible(false);
   };
-  // on foot at a body-local direction; `pitch` in radians, `sun` and `sunAt` as above
-  L.walk = (i, { dir, forward = null, pitch = 0, sun = null, sunAt = null, seek = false }) => {
+  // The game sets whoever it lands beside the ship, which has pressed flat what grows there and thrown
+  // the trees over. For a picture of the ground it waits in orbit, as it does after a jump.
+  const alone = (i, dir, forward) => {
+    pressed.addScar = () => null;
+    try { if (!NMS.landAt(i, dir, forward)) return false; } finally { delete pressed.addScar; }
+    const { ship } = NMS._internals;
+    Object.assign(ship, { orbitalStandby: true, hoverMode: null, landingPose: null, parkedLocal: null, parkedLocalQuat: null, parkedPosUniv: null, parkAmt: 0 });
+    return true;
+  };
+  // on foot at a body-local direction; `pitch` in radians, `sun` and `sunAt` as above; `ship` to have it parked near
+  L.walk = (i, { dir, forward = null, pitch = 0, sun = null, sunAt = null, seek = false, ship = false }) => {
+    const land = ship ? NMS.landAt : alone;
     const p = planets()[i], d = new V(...dir).normalize(), east = new V(-d.z, 0, d.x).normalize(), north = new V().crossVectors(d, east);
     if (seek) {
       const off = (a, m) => d.clone().addScaledVector(east, Math.cos(a) * m / p.R).addScaledVector(north, Math.sin(a) * m / p.R).normalize(), at = p.height(d, p.fullMaxFreq); let best = -9;
@@ -188,10 +200,10 @@ const bodies = await page.evaluate(() => {
         if (rise > best) { best = rise; forward = off(a, 5000).sub(d).normalize().toArray(); }
       }
     }
-    if (!NMS.landAt(i, d.toArray(), forward)) throw new Error('nowhere to stand');
+    if (!land(i, d.toArray(), forward)) throw new Error('nowhere to stand');
     if (sun != null) NMS.setSunAltitude(i, sun);
     if (sunAt != null) forward = p.sunDirLocal.clone().addScaledVector(d, -p.sunDirLocal.dot(d)).normalize().applyAxisAngle(d, sunAt * Math.PI / 180).toArray();
-    NMS.landAt(i, d.toArray(), forward);
+    land(i, d.toArray(), forward);
     NMS._internals.walkCtl.pitch = pitch; NMS._internals.walkCtl.updateQuat?.();
     NMS.setTimeFrozen(true); NMS.shipVisible(false);
   };
