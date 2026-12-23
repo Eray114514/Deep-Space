@@ -36,6 +36,21 @@ function tryCreateWebGLRenderer(options) {
   }
 }
 
+// three asks for the features it knows of. Plants are drawn from voxels with one more
+// (src/webgpu/world/voxel-trees.js), and on a large screen from a buffer over the usual limit.
+const VOXEL_FEATURE = 'atomic-vec2u-min-max';
+async function withVoxelDevice(init) {
+  const { prototype } = globalThis.GPUAdapter ?? {}, ask = prototype?.requestDevice;
+  if (!ask) return init();
+  prototype.requestDevice = function requestDevice(descriptor = {}) {
+    const requiredFeatures = [...descriptor.requiredFeatures ?? []], requiredLimits = { ...descriptor.requiredLimits };
+    if (this.features.has(VOXEL_FEATURE)) requiredFeatures.push(VOXEL_FEATURE);
+    for (const name of ['maxBufferSize', 'maxStorageBufferBindingSize']) requiredLimits[name] ??= Math.min(this.limits[name], 2 ** 28);
+    return ask.call(this, { ...descriptor, requiredFeatures, requiredLimits });
+  };
+  try { return await init(); } finally { prototype.requestDevice = ask; }
+}
+
 // The WebGPU runtime (docs/engine-webgpu.md): reversed depth replaces the
 // logarithmic depth buffer, so no shader rewrites frag depth. Returns null
 // when three falls back to its own WebGL backend (no usable adapter) or the
@@ -50,7 +65,7 @@ async function createWebGPUGameRenderer(policy, options) {
     reversedDepthBuffer: true,
   });
   try {
-    await renderer.init();
+    await withVoxelDevice(() => renderer.init());
     // A software (fallback) adapter is slower than WebGL 2 on the same machine.
     const adapter = renderer.backend?.adapter;
     if (!renderer.backend?.isWebGPUBackend || adapter?.info?.isFallbackAdapter || adapter?.isFallbackAdapter) {

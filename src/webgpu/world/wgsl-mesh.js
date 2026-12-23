@@ -22,7 +22,8 @@
 //                   @binding(4) dfgLUT, @binding(5) dfgSampler
 //                 group 1, prepended: @binding(0) object: Object
 //                 group 2: @binding(0) U: <material uniforms, from layout>
-//                          @binding(1..) textures / samplers, see `textures`
+//                          @binding(1..) textures / samplers, see `textures`,
+//                          and storage buffers, see `buffers`
 //               Declare only what you use; the layouts are explicit, so unused
 //               bindings cost nothing.
 //   layout      ordered [name, wgslType] list for U (wgsl-pass.js packing rules)
@@ -76,6 +77,11 @@
 //               Depth comparison samplers accept a GPUCompareFunction or true
 //               for 'less-equal'. three owns ordinary texture versioning/mips;
 //               texelData uses the versioned mip-zero R8/RGBA8/RGBA32F table.
+//   adapt       optional (code, device) => code: what a device that lacks a
+//               feature is given instead.
+//   buffers     { binding, count(device), of(world) }: the first binding of the
+//               fragment stage's read-only storage buffers and how many there are.
+//               `of` gives them for the pass; without them nothing is drawn.
 //   phase       'background' (before everything) | 'opaque' (before three's
 //               scene) | 'transparent' (after it, sorted back to front)
 //   state       { depthTest, depthWrite, cullMode: 'none' | 'front' | 'back',
@@ -201,7 +207,7 @@ const SINGLE_DRAW = [undefined];
 const DOUBLE_DRAW = ['front', 'back']; // WebGLRenderer.renderObject: back faces first
 // Populate near crown depth before shading the understory behind the
 // trunks. The actual crown colour still waits for the grass depth.
-const TREE_ORDER = { near: 0, mid: 1, far: 3, horizon: 4, distant: 5 };
+const TREE_ORDER = { near: 0, mid: 1, voxels: 1.5, far: 3, horizon: 4, distant: 5 };
 const plantRank = item => TREE_ORDER[(item.mesh || item).userData.vegetationKind] ?? 2;
 const plantOrder = (a, b) => a.renderOrder - b.renderOrder || plantRank(a) - plantRank(b);
 const FRAME_BYTES = 176;
@@ -689,7 +695,8 @@ export class WgslWorldRenderer {
       return t.sampleType || (texture ? this.sampleType(texture) : state?.sampleTypes[i] || 'float');
     }).join(',');
     const layout = computeUniformLayout(desc.layout || []);
-    const module = this.shaderModule(FRAME_WGSL + (desc.pointSprites ? POINT_SPRITE_WGSL : '') + desc.code, material.name);
+    const code = desc.adapt ? desc.adapt(desc.code, this.device) : desc.code;
+    const module = this.shaderModule(FRAME_WGSL + (desc.pointSprites ? POINT_SPRITE_WGSL : '') + code, material.name);
     const entries = [];
     if (layout.byteSize) entries.push({ binding: 0, visibility: STAGES, buffer: { type: 'uniform' } });
     const sampleTypes = types ? types.split(',') : [];
@@ -701,6 +708,9 @@ export class WgslWorldRenderer {
         entries.push({ binding: t.sampler.binding, visibility: STAGES, sampler: { type } });
       }
     });
+    for (let i = 0; i < (desc.buffers?.count(this.device) ?? 0); i++) {
+      entries.push({ binding: desc.buffers.binding + i, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } });
+    }
     const materialLayout = this.device.createBindGroupLayout({ label: `wgsl-world:${material.name || 'material'}`, entries });
     const signature = JSON.stringify(entries);
     state = {
@@ -1017,7 +1027,7 @@ export class WgslWorldRenderer {
     for (const layer of foreground?.layers || []) foregroundLayers.enable(layer);
     for (const layer of foreground?.layerCameras?.keys() || []) foregroundLayers.enable(layer);
     scene.traverse(mesh => {
-      if (!(mesh.isMesh || mesh.isPoints || mesh.isSprite)) return;
+      if (!(mesh.isMesh || mesh.isPoints || mesh.isSprite) || mesh.userData.voxels) return;
       const inWorld = mesh.layers.test(camera.layers);
       const inForeground = mesh.layers.test(foregroundLayers);
       const inParked = parked?.layers.some(layer => mesh.layers.isEnabled(layer));
@@ -1163,6 +1173,11 @@ export class WgslWorldRenderer {
         resources[cursor++] = sampler;
       }
     }
+    const buffers = desc.buffers?.of(this);
+    if (buffers) for (const buffer of buffers) {
+      if (resources[cursor] !== buffer) binding.materialGroup = null;
+      resources[cursor++] = buffer;
+    }
     if (!binding.materialGroup) {
       const entries = [];
       if (binding.uniformBuffer) entries.push({ binding: 0, resource: { buffer: binding.uniformBuffer } });
@@ -1173,6 +1188,7 @@ export class WgslWorldRenderer {
         entries.push({ binding: slot.binding, resource: resources[index++].createView({ dimension: viewDimension(slot), aspect }) });
         if (slot.sampler) entries.push({ binding: slot.sampler.binding, resource: resources[index++] });
       }
+      buffers?.forEach((buffer, i) => entries.push({ binding: desc.buffers.binding + i, resource: { buffer } }));
       binding.materialGroup = this.device.createBindGroup({ layout: state.materialLayout, entries });
     }
     entry.materialGroup = binding.materialGroup;
@@ -1343,10 +1359,10 @@ export class WgslWorldRenderer {
         index = wide;
       }
       pass.setIndexBuffer(this.gpuBuffer(index, GPUBufferUsage.INDEX), index.array instanceof Uint32Array ? 'uint32' : 'uint16');
-      if (this.vegetation && mesh.userData.vegetationKind) this.vegetation.draw(pass, listed, start, end - start, instances);
+      if (plants) this.vegetation.draw(pass, listed, start, end - start, instances);
       else pass.drawIndexed(end - start, instances, start);
     } else {
-      if (this.vegetation && mesh.userData.vegetationKind) this.vegetation.draw(pass, mesh, start, end - start, instances);
+      if (plants) this.vegetation.draw(pass, mesh, start, end - start, instances);
       else pass.draw(end - start, instances, start);
     }
   }
@@ -1407,7 +1423,8 @@ export class WgslWorldRenderer {
       if (this.rigid && !lists.rigid && clusterSources.has(object.geometry)) lists.rigid = true;
       if (this.vegetation && object.userData.vegetationKind) {
         if (!object.count) return;
-        if (!object.userData.shadeOf) this.vegetation.register(object);
+        // (the shade of plants and the draw of those made of voxels have no list of their own)
+        if (!object.userData.shadeOf && object.userData.vegetationKind !== 'voxels') this.vegetation.register(object);
       } else if (object.userData.shadeOf) return;
       if ((object.castShadow || object.userData.cascadeCasterMin !== undefined) && object.isMesh) lists.shadowCandidates.push(object);
       if (object.isPoints && object.material?.userData?.wgslWorld?.pointSprites) this.maxPointSize ??= maxPointSize();
@@ -1516,6 +1533,7 @@ export class WgslWorldRenderer {
       colorAttachments: [],
       depthStencilAttachment: { view: target, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
     });
+    this.vegetation?.visibility?.voxels?.cast(pass);
     this.passId++;
     const objects = this.#acquireObjects(casters.length);
     const slots = cascadeDraws && chunkSlots(shadow, objects, casters);
@@ -1525,6 +1543,7 @@ export class WgslWorldRenderer {
       const item = casters[i];
       const mesh = item.isMesh ? item : item.mesh;
       const material = item.material, group = item.isMesh ? null : item.group;
+      if (mesh.userData.voxels) continue;
       if (this.hooks) mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, group);
       const instanced = Boolean(mesh.isInstancedMesh);
       const depth = shadowMaterial(material, instanced);
@@ -1823,6 +1842,7 @@ export class WgslWorldRenderer {
       const mesh = item.mesh || item;
       const material = item.material, group = item.group ?? null;
       const desc = material.userData.wgslWorld, geometry = mesh.geometry;
+      if (mesh.userData.voxels || (desc.buffers && !desc.buffers.of(this))) continue;
       // three's per-draw hooks keep driving the uniforms, as on WebGL.
       if (this.hooks) {
         mesh.onBeforeRender?.(this.renderer, scene, camera, geometry, material, group);

@@ -54,7 +54,7 @@ export const CROWN_DEPTH = 0.67;
 // A tree must be as bright at one level of detail as at the next. A crown of
 // fewer, larger cards is made of its outer leaves and closes over the dark
 // between them: left alone, every level comes out brighter than the one before.
-export const LEVEL_LIGHT = { near: 1.2, mid: 0.93, far: 0.8 };
+export const LEVEL_LIGHT = { near: 1.2, mid: 1.13, far: 0.8 };
 export const CROWN_NEAR = 40, CROWN_FAR = 420;   // metres over which leaves run together into a crown
 
 // The heights between which a world's woods turn grey: where the height scale
