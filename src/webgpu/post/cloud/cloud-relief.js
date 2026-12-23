@@ -8,7 +8,7 @@ import { cloudFieldBindingsWGSL, cloudFieldUniformLayout } from './cloud-field-w
 import { thermalFieldWGSL, thermalLayout } from './thermal-field-wgsl.js';
 import { iceFieldWGSL } from './thermal-ice-wgsl.js';
 import {
-  reachBlock, reachLevels, reliefCell, reliefEdge, reliefFrameWGSL, reliefRings, reliefSide,
+  reachBlock, reachLevels, reliefCeiling, reliefCell, reliefEdge, reliefFrameWGSL, reliefRings, reliefSide,
 } from './cloud-relief-wgsl.js';
 import { dispatch, kernel, print, printer } from './cloud-kernel.js';
 
@@ -131,6 +131,8 @@ ${iceFieldWGSL}
 }
 `;
 
+// How far round a block of cells the clouds are that may still lean over it, in cells.
+const lean = 6;
 // The highest cloud of each block of cells, with all that touches it. Folds too
 // fine for a cell may stand out from what the chart shows.
 const reachCode = first => /* wgsl */`
@@ -139,8 +141,8 @@ ${fullscreenVsWGSL}
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let size = vec2i(textureDimensions(source));
   var most = -10000.0;
-  for (var i = 0; i < ${first ? (reachBlock + 4) ** 2 : 4}; i++) {
-    let part = ${first ? `vec2i(i % ${reachBlock + 4}, i / ${reachBlock + 4}) - 2` : 'vec2i(i & 1, i >> 1u)'};
+  for (var i = 0; i < ${first ? (reachBlock + 2 * lean) ** 2 : 4}; i++) {
+    let part = ${first ? `vec2i(i % ${reachBlock + 2 * lean}, i / ${reachBlock + 2 * lean}) - ${lean}` : 'vec2i(i & 1, i >> 1u)'};
     let there = textureLoad(source, (vec2i(in.pos.xy) * ${first ? reachBlock : 2} + part + size) % size, 0);
     most = max(most, ${first ? `select(-10000.0, there.x, there.y > -${reliefEdge - 1}.0)` : 'there.x'});
   }
@@ -151,7 +153,7 @@ ${fullscreenVsWGSL}
 // Which blocks of a side need to be looked at again after a run of cells has
 // changed. A chart goes on at its other edge.
 function touched(from, count, side) {
-  const first = Math.floor((from - 2) / reachBlock), last = Math.ceil((from + count + 2) / reachBlock);
+  const first = Math.floor((from - lean) / reachBlock), last = Math.ceil((from + count + lean) / reachBlock);
   if (last - first >= side) return [[0, side]];
   const runs = [[Math.max(0, first), Math.min(side, last)]];
   if (first < 0) runs.push([side + first, side]);
@@ -253,7 +255,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 const layers = reliefRings + 1;
 const frameBytes = 64;
 const paramBytes = 256 * Math.ceil(packedSun.byteSize / 256);
-const paramSlots = 24;
+const paramSlots = 32; // all four charts can be lit in one frame: 8 + 7 + 6 + 5 rounds and a join each
 const fieldBytes = 256 * Math.ceil(packed.byteSize / 256);
 const fieldSlots = 8;
 // Cells by which a chart scrolls at a time. Whole blocks of the coarsest reach
@@ -429,7 +431,11 @@ export class CloudRelief {
   update(encoder, { eye, key, inputs, uniforms }) {
     this.open(uniforms);
     const base = uniforms.uShellBase.value;
-    if (eye.length() - base > 1.1 * base) return;
+    // From this high up they are not looked at.
+    if (eye.length() - base > Math.min(reliefCeiling, 1.1 * base)) { this.#putAway(); return; }
+    // After a jump the old charts show some other place. New ones are drawn faster
+    // where there are none.
+    if (this.charts.some(({ now }) => now && eye.angleTo(now.up) * base > 2 * leash)) this.#putAway();
     Object.assign(this, { inputs, uniforms, slot: 0, field: 0 });
     const star = this.star = new THREE.Vector3().copy(uniforms.uSunDirection0.value).applyMatrix3(uniforms.uCloudMat.value).normalize();
     const star1 = this.star1 = new THREE.Vector3().copy(uniforms.uSunDirection1.value).applyMatrix3(uniforms.uCloudMat.value).normalize();
@@ -481,6 +487,16 @@ export class CloudRelief {
     }
     const due = this.charts.filter(chart => chart.due > 0);
     return due.length ? due[this.turn++ % due.length] : null;
+  }
+
+  #putAway() {
+    if (!this.charts.some(chart => chart.now || chart.next)) return;
+    for (const chart of this.charts) {
+      for (const part of [chart.now, chart.next]) if (part) this.spare.push(part.sheet);
+      chart.now = chart.next = null;
+    }
+    this.edition++;
+    this.#writeFrames();
   }
 
   releaseTargets(uniforms) {

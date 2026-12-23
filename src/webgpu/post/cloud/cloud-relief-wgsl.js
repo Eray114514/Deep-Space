@@ -11,6 +11,12 @@ export const reachBlock = 4;
 export const reachLevels = 7;
 // How far inside the outline of a cloud, or outside, its cells tell apart, metres.
 export const reliefEdge = 400;
+// Metres above the shell between which the clouds go over from their charts to whole
+// columns, and from where on no chart is kept.
+export const reliefHeights = [1.4e5, 3.2e5];
+export const reliefCeiling = 4.2e5;
+// Metres above their base, in the air of the home world, over which only towers are left.
+const towerFoot = ['4200.0', '6400.0'];
 
 // A chart is the stereographic view of the sphere from the point opposite its
 // middle: true to shape, and neither way needs an angle.
@@ -130,10 +136,15 @@ fn reliefAt(q: vec3f, width: f32) -> ReliefPlace {
   place.texel = reliefShared(tRelief, place.spot, u, vec3f(0.0));
   // A chart knows one outline for the whole height of a cloud. Below its head the
   // sides are worn into billows, or they would hang down like curtains.
+  // Up where only towers reach, the air beside them has to be worn in the same way, or
+  // each cell of the chart would stand there as a pillar of its own.
   let under = place.texel.x - place.height;
-  if (under > 250.0 && place.texel.y > -300.0) {
+  let tall = smoothstep(${towerFoot[0]}, ${towerFoot[1]}, place.height * 11000.0 / U.uShellDepth);
+  let side = max(tall, smoothstep(100.0, 900.0, under) * step(-300.0, place.texel.y));
+  if (side > 0.0) {
     let billow = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate2(q) / 16800.0, thermalLod(width, 8400.0));
-    let push = (billow.gbr - 0.495) * (2900.0 * smoothstep(250.0, 2400.0, under));
+    let lump = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate1(q) / 6100.0, thermalLod(width, 3000.0));
+    let push = (billow.gbr - 0.495) * (2900.0 * max(tall, smoothstep(250.0, 2400.0, under))) + (lump.brg - 0.495) * (1700.0 * side);
     place.texel = reliefShared(tRelief, place.spot, u, push - u * dot(push, u));
   }
   place.field = min(place.texel.y, 0.75 * (place.texel.x - place.height));
@@ -247,7 +258,9 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   let lean = reliefLean(q, lamps.sunward, here, reach, filtered);
   var turned = 0.86 * (0.24 + 0.82 * sat(lean + 0.08));
   if (floats > 0.0) { turned = mix(turned, 0.78 * sheetTurn(q, lamps.sunward, w, filtered), floats); }
+  let open = lamps.solar;
   lamps.solar *= mix(1.0, turned, far);
+  let faced = turned;
   if (lamps.apart) {
     turned = 0.86 * (0.24 + 0.82 * sat(reliefLean(q, lamps.other, here, reach, filtered) + 0.08));
     if (floats > 0.0) { turned = mix(turned, 0.78 * sheetTurn(q, lamps.other, w, filtered), floats); }
@@ -286,8 +299,26 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   var whole = mix(1.0, 1.06 * slab / (slab + 420.0 * compact), smoothstep(15000.0, 90000.0, ts));
   // All that is out of the shade of the towers has only the glow of the shield, or a
   // bright line would run round each of them.
-  if (raised > 0.01) { whole *= mix(1.0, raisedGlow(deep * sheetLumps(folds), w), sat(2.5 * raised) * (1.0 - below)); }
-  return whole * litCloud(rd, p, filtered, d, w, lamps, way);
+  let slant = abs(dot(U.uCloudMat * rd, zenith)) + max(dot(lamps.sunward, zenith), 0.0);
+  if (raised > 0.01) { whole *= mix(1.0, raisedGlow(deep * sheetLumps(folds), w, slant), sat(2.5 * raised) * (1.0 - below)); }
+  // From afar a sheet shows where it is deep and where it is shallow, more than its shape.
+  let afar = smoothstep(40000.0, 140000.0, ts) * (1.0 - floats);
+  if (afar > 0.0) { whole *= mix(1.0, deckShine(q, filtered), afar); }
+  // Where clouds stand close together their sunny sides light the shady ones, and the
+  // gaps between them are pale, not dark.
+  // One that stands alone has only the sky to light its lee, and so has every one under
+  // a low sun, which the clouds in front keep from the gaps.
+  let crowd = smoothstep(0.3, 0.95, min(1.0, w.bounds.w)) * (1.0 - floats) * smoothstep(40000.0, 170000.0, ts)
+    * smoothstep(0.12, 0.6, dot(lamps.sunward, zenith));
+  let lent = open * (LENT * crowd * (1.0 - sun * sat(1.1 * faced)));
+  return whole * (litCloud(rd, p, filtered, d, w, lamps, way) + lent * U.uCloudTint);
+}
+const LENT: f32 = 0.13;
+// How bright a cloud is for its depth, against the deepest. More than deckLit() makes of
+// it: that one has the light of the faces in its cover as well.
+fn deckShine(q: vec3f, width: f32) -> f32 {
+  let deck = deckAt(q, deckWeather(q), width);
+  return clamp(pow(1.16 * deckAlbedo(deck.tau, 0.6) * deckFolds(deck), 1.8), 0.36, 1.35);
 }
 
 // Thin layers above the clouds, as the ray crosses them: a raised sheet and the ice.
@@ -329,7 +360,7 @@ fn sheetVeil(rd: vec3f, t0: f32) -> Veil {
   let sun = reliefLit(q + normalize(q) * (400.0 * shield), lamps.sunward, 0.0, width, past).x;
   var way = Way(0.9 + 0.5 * body + 26.0 * (1.0 - sun), 0.0, 0.9, 0.9, 0.0, 0.0);
   way.tau2 = way.tau;
-  let glow = mix(0.6 + 0.44 * body, raisedGlow(deep * lumps, w), shield);
+  let glow = mix(0.6 + 0.44 * body, raisedGlow(deep * lumps, w, slant + max(dot(lamps.sunward, normalize(q)), 0.0)), shield);
   return Veil(glow * litCloud(rd, p, width, 0.6, w, lamps, way), 1.0 - exp(-optical), t);
 }
 
@@ -353,7 +384,10 @@ fn reliefView(rd: vec3f, t0: f32, t1: f32) -> FarView {
 // The clouds of the charts, or from still farther away whole columns.
 fn remoteView(rd: vec3f, t0: f32, t1: f32) -> FarView {
   let ro = U.uCameraLocal;
-  var share = smoothstep(1.0e6, 2.0e6, length(ro) - U.uShellBase);
+  let high = length(ro) - U.uShellBase;
+  var share = smoothstep(${reliefHeights.map(h => h.toFixed(1)).join(', ')}, high);
+  // Their heads still stand out against the sky for one who is hardly over them.
+  share = max(share, smoothstep(2.4e5, 4.4e5, t0) * smoothstep(5.0e4, 1.3e5, high));
   if (reliefSpot(normalize(U.uCloudMat * (ro + rd * t0)), t0 * U.uPixelAngle).ring < 0) { share = 1.0; }
   if (share <= 0.0) { return reliefView(rd, t0, t1); }
   let deck = farView(rd, t0, t1);
