@@ -168,12 +168,22 @@ fn daylightOrders(tau: f32, mu: f32, beam: f32, aperture: f32) -> vec2f {
 
 // Sunlight after dozens of collisions. It came in at the top of the cloud, where a
 // low sun is paler, and mixed with the light of the sky on its way: under a thick
-// cloud the evening is grey. Only towards the sun some of the glow is left.
+// cloud the evening is grey. Only towards the sun some of the glow is left. By day the
+// two make the white of its top, and that is what comes through.
 fn throughCloud(sunlight: vec3f, light: vec3f, sunMu: f32, mu: f32) -> vec3f {
   let luma = vec3f(0.2126, 0.7152, 0.0722);
   let grey = mix(vec3f(1.0), light / max(dot(light, luma), 1e-7), 0.5);
   let low = 1.0 - smoothstep(0.17, 0.45, sunMu);
-  return mix(sunlight, dot(sunlight, luma) * grey, low * (1.0 - 0.85 * smoothstep(0.55, 0.985, mu)));
+  let both = 0.65 * sunlight + light;
+  let day = both * (dot(sunlight, luma) / max(dot(both, luma), 1e-7));
+  return mix(day, dot(sunlight, luma) * grey, low * (1.0 - 0.85 * smoothstep(0.55, 0.985, mu)));
+}
+
+// Light goes through a thin cloud and is gone. Only what lies behind a place turns it
+// round again: how much of it, against a cloud without end.
+fn slabShare(behind: f32) -> f32 {
+  let depth = 0.1125 * min(behind, 30.0);
+  return 1.29 * (0.08 + depth) / (1.08 + depth);
 }
 
 // What a level sheet takes of the light of a star, against a cloud that faces it.
@@ -237,8 +247,10 @@ fn lampsAt(p: vec3f, w: Column) -> Lamps {
 }
 
 // What light has to pass to a place in the clouds: the optical depths towards the
-// stars, the share of the sky that is open, and what comes from the clouds around.
-struct Way { tau: f32, tau2: f32, sky: f32, open: f32, bounce: f32, diffusion: f32 }
+// stars, the share of the sky that is open, what comes from the clouds around, and how
+// much cloud lies behind it as the light goes.
+struct Way { tau: f32, tau2: f32, sky: f32, open: f32, bounce: f32, diffusion: f32, behind: f32 }
+const BOTTOMLESS: f32 = 400.0;
 
 // Only the amount of scattered light depends on how the column was
 // integrated. Surface positions and the illumination model are shared.
@@ -250,6 +262,9 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
   var tau = 0.0;
   var tau2 = 0.0;
   var sky = 0.0;
+  var behind = BOTTOMLESS;
+  // (1 where the grids no longer reach)
+  let beyond = select(1.0, smoothstep(9000.0, 11400.0, ts / max(scale, 0.01)), scale > 0.0);
   if (scale > 0.0) {
     sky = probe.a;
     let zenith = normalize(q);
@@ -285,6 +300,10 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
       if (lamps.apart) {
         tau2 = localShadow(q, lamps.other, ts, d, scale, filtered, base - probe.r, w).y;
       }
+      let u = ts / scale;
+      let past = max(1000.0, 2.2 * scale * mix(mix(20.0, 100.0, smoothstep(700.0, 1120.0, u)), 288.0, smoothstep(6500.0, 9040.0, u)));
+      let there = tauFromGrid(lookup(q - lamps.sunward * past, ts, scale).b);
+      behind = mix(max(there - tauFromGrid(probe.b), 0.0), BOTTOMLESS, beyond);
     }
   }
   if (TRACE_CLOUD_SHADOW) {
@@ -308,12 +327,12 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
   // some of the light away.
   var glow = 1.0 - 0.1 * smoothstep(15000.0, 60000.0, ts);
   let above = (length(p) - U.uShellBase - w.bounds.x) * 11000.0 / U.uShellDepth;
-  let raised = sheetShare(above, w) * shieldShare(w) * smoothstep(-0.05, 0.04, -dot(rd, p) / length(p));
-  if (raised > 0.01) {
+  let raised = sheetShare(above, w) * smoothstep(-0.05, 0.04, -dot(rd, p) / length(p));
+  if (raised * beyond > 0.01) {
     let slant = abs(dot(rd, p) / length(p)) + max(dot(lamps.sunward, normalize(q)), 0.0);
-    glow *= mix(1.0, raisedGlow(U.uExtinction * raisedDepth(q, w, filtered), w, slant), raised);
+    glow *= mix(1.0, raisedGlow(U.uExtinction * raisedDepth(q, w, filtered), w, smoothstep(0.2, 0.95, w.bounds.w), slant), raised * beyond);
   }
-  return glow * litCloud(rd, p, filtered, d, w, lamps, Way(tau, tau2, sky, open, bounce, diffusion));
+  return glow * litCloud(rd, p, filtered, d, w, lamps, Way(tau, tau2, sky, open, bounce, diffusion, behind));
 }
 
 // Light from a place in the clouds towards the eye. d: how much water is there.
@@ -334,7 +353,10 @@ fn litCloud(rd: vec3f, p: vec3f, filtered: f32, d: f32, w: Column, lamps: Lamps,
   let tau = way.tau;
   let tau2 = way.tau2;
   let sky = way.sky;
-  let primary = daylightOrders(tau, mu, beam, sky);
+  var primary = daylightOrders(tau, mu, beam, sky);
+  // Against the light it is the thin parts that are bright.
+  let slab = slabShare(way.behind);
+  primary.y *= 1.0 - (1.0 - slab) * exp(-0.05 * tau) * (1.0 - smoothstep(-0.2, 0.9, mu));
   let light = skyLight(max(0.0, r - U.uGroundR), up) * mix(0.18, 1.0, lamps.ecl);
   var diffuseSun = throughCloud(solar, light, sunMu, mu);
   var direct = solar * primary.x;
@@ -342,9 +364,10 @@ fn litCloud(rd: vec3f, p: vec3f, filtered: f32, d: f32, w: Column, lamps: Lamps,
   // By day the diffuse orders of the sun light the base of a thick cloud. After
   // sunset there is only the sky, and a good part of it still comes through.
   let after = 1.0 - smoothstep(-0.03, 0.10, sunMu);
-  indirect += light * (0.098 + 0.78 * sky + 0.16 * h + 0.28 * way.open + 0.42 * after * (1.0 - sky));
+  indirect += light * (0.098 + (0.78 * sky + 0.28 * way.open) * mix(1.0, slab, 0.5) + 0.16 * h + 0.42 * after * (1.0 - sky));
   if (binary) {
-    let orders = daylightOrders(tau2, mu1, beam2, sky);
+    var orders = daylightOrders(tau2, mu1, beam2, sky);
+    orders.y *= 1.0 - (1.0 - slab) * exp(-0.05 * tau2) * (1.0 - smoothstep(-0.2, 0.9, mu1));
     let softened = throughCloud(extra, light, dot(up, sunDirection1), mu1);
     direct += extra * orders.x;
     indirect += mix(softened, extra, exp(-0.05 * tau2)) * orders.y;
