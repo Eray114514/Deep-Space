@@ -51,9 +51,17 @@ const [TURF, STRAW, HEATH, EARTH, DESERT, PALE, DARK, RUST, BEACH] = LAND.keys()
 const a = [0, 0, 0], b = [0, 0, 0], LEAN = [0.48, 0.35, 0.16], SAND = [0.16, 0.12, 0.04], RED = [0.08, -0.14, -0.30];
 const mix = (out, p, q, t) => { for (let i = 0; i < 3; i++) out[i] = p[i] + (q[i] - p[i]) * t; return out; };
 
+// How much of the ground is beach: all of a low shore, but up a river, whose
+// plain lies as low a long way inland, only the very edge of the water.
+function strandAt(field, x, y, z, h, tilt, river) {
+  const top = 6 - 4.3 * field.fieldAt(x * 0.00071 + 13.6, y * 0.00071 + 13.6, z * 0.00071 + 13.6);
+  return (1 - smoothstep(top * 0.5, top, h)) * (1 - smoothstep(0.22, 0.46, tilt)) * Math.max(smoothstep(30, 190, river), 1 - smoothstep(0, 0.9, h));
+}
+
 // The ground without its snow and its patches. `slope` is one less the cosine
-// of the lie, and may be asked for apart from the slope that is there.
-export function landColourAt(field, dir, h, slope, out) {
+// of the lie, and may be asked for apart from the slope that is there. As
+// `leaves` have it that grow there, no sand is in it and no stones of a river.
+export function landColourAt(field, dir, h, slope, out, leaves = false) {
   if (field.pal.mineral) return mineralColourAt(field, dir, h, slope, out);
   const x = dir.x * field.R, y = dir.y * field.R, z = dir.z * field.R, shield = field.fieldAt(x * 0.0000031 + 2.1, y * 0.0000031 + 2.1, z * 0.0000031 + 2.1);
   const w = shield - 0.5, province = field.fieldAt(y * 0.0000078 + w * 3.4 + 5, z * 0.0000078 - w * 2.6 + 5, x * 0.0000078 + w * 1.9 + 5);
@@ -78,8 +86,8 @@ export function landColourAt(field, dir, h, slope, out) {
   mix(b, p[DARK], p[PALE], 0.5);
   for (let i = 0; i < 3; i++) a[i] += (b[i] + (p[PALE][i] - b[i]) * 0.35 - a[i]) * scree;
   mix(a, a, b, rock);
-  if (h < 6) mix(a, a, p[BEACH], 1 - smoothstep(2.5, 5.5, h));
-  if (river < 60) { const top = floodLine(river); mix(a, a, p[PALE], 0.5 * (1 - smoothstep(top - 0.1, top + 0.16, g.rel))); }
+  if (h < 6) mix(a, a, p[leaves ? STRAW : BEACH], (leaves ? 0.8 : 1) * strandAt(field, x, y, z, h, tilt, river));
+  if (river < 60 && !leaves) { const top = floodLine(river); mix(a, a, p[PALE], 0.5 * (1 - smoothstep(top - 0.1, top + 0.16, g.rel))); }
   return out.setRGB(a[0], a[1], a[2]);
 }
 
