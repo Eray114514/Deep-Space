@@ -87,19 +87,19 @@ export const SHRUBS = {
         storeys: [{ at: 0.24, limbs: [2, 3], reach: 0.9, rise: 12, sag: 0.4, sprigs: 7 }, { at: 0.42, limbs: [3, 3], reach: 1, rise: 18, sag: 0.4, sprigs: 7 }, { at: 0.6, limbs: [3, 4], reach: 1, rise: 26, sag: 0.4, sprigs: 7 }, { at: 0.78, limbs: [3, 4], reach: 0.84, rise: 34, sag: 0.36, sprigs: 6 }, { at: 0.92, limbs: [2, 3], reach: 0.54, rise: 42, sag: 0.3, sprigs: 5 }, { at: 1, whorl: 5 }],
       },
     },
-    leaves: { card: 'fig', wants: 'hopea', size: 0.7, width: 0.96, fold: 0.3, normals: 0.3, roll: 0.6, deep: 0.4, variants: [0.3, 0.38, 0.24, 0.08] },
+    leaves: { card: 'hopea', sprig: 'hopea', size: 0.7, width: 0.96, fold: 0.3, normals: 0.3, roll: 0.6, deep: 0.4, variants: [0.3, 0.38, 0.24, 0.08] },
     levels: { near: { wood: 0.2 }, far: { keep: 0.228, grow: 1.94, wood: 0.1, minRadius: 0.018, upright: 0.3 } },
     individuals: [
       {},
       // poles never branched, each with parasols of hands on it
       {
-        height: 4.4, width: 2.2, leaves: { card: 'kapok', wants: 'schefflera', size: 0.98, fold: 0.2 }, cards: 330,
+        height: 4.4, width: 2.2, leaves: { card: 'schefflera', sprig: 'schefflera', size: 0.98, fold: 0.2 }, cards: 330,
         crown: { sapling: { stems: [12, 12], apart: [0.4, 2.1], tall: [0.26, 0.9], splay: 12, lean: 6, sway: 0.1, hang: 0.7, storeys: [{ at: 0.32, whorl: 7 }, { at: 0.66, whorl: 9 }, { at: 1, whorl: 13 }] } },
         levels: { far: { keep: 0.34, grow: 1.55 } },
       },
       // leaning out to a gap, with long feathers
       {
-        height: 4.9, width: 3.2, leaves: { card: 'ash', wants: 'legume', size: 0.84, fold: 0.16 }, cards: 480,
+        height: 4.9, width: 3.2, leaves: { card: 'ash', sprig: null, wants: 'legume', size: 0.84, fold: 0.16 }, cards: 480,
         crown: { sapling: { stems: [8, 8], apart: [0.6, 2.1], tall: [0.3, 0.84], splay: 20, lean: 14, sway: 0.3, hang: 0.7, storeys: [{ at: 0.26, limbs: [3, 3], reach: 0.8, rise: 8, sag: 0.5, sprigs: 7 }, { at: 0.46, limbs: [3, 3], reach: 0.9, rise: 14, sag: 0.5, sprigs: 7 }, { at: 0.66, limbs: [3, 3], reach: 0.85, rise: 20, sag: 0.5, sprigs: 7 }, { at: 0.86, limbs: [3, 3], reach: 0.8, rise: 28, sag: 0.5, sprigs: 7 }, { at: 1, whorl: 6 }] } },
         levels: { far: { keep: 0.268, grow: 1.9 } },
       },

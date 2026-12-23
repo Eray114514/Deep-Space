@@ -430,6 +430,10 @@ function drawBough(canvas, S, rng) {
 const STYLES = {
   hazel: { grown: 'hazel', span: LEAF_SPRIGS.hazel.span, wide: 0.94, bright: 0.348, boughs: 12 },
   robur: { grown: 'oak', span: LEAF_SPRIGS.oak.span, wide: 0.94, bright: 0.405, boughs: 9 },
+  fagus: { grown: 'beech', span: LEAF_SPRIGS.beech.span, wide: 0.94, bright: 0.348, boughs: 10 },
+  betula: { grown: 'birch', span: LEAF_SPRIGS.birch.span, wide: 0.9, bright: 0.374, boughs: 8 },
+  hopea: { grown: 'hopea', span: LEAF_SPRIGS.hopea.span, wide: 0.96, bright: 0.413, boughs: 8 },
+  schefflera: { grown: 'schefflera', span: LEAF_SPRIGS.schefflera.span, wide: 0.96, bright: 0.371, boughs: 8 },
   oak: { scans: ['oak'], span: 0.68, wide: 0.94, leaf: 0.115, petiole: 0.008, gap: 0.018, set: 'spiral', bunch: 0.45, shoots: 8, reach: 0.44, angle: 0.85, open: 0.95, tilt: 0.5, droop: 0.5, fold: 0.16, r: 0.0032, bright: 0.405, boughs: 9 },
   ash: { scans: ['serrate'], span: 0.7, wide: 0.94, leaf: 0.092, petiole: 0.05, gap: 0.08, set: 'pinnate', leaflets: 4, bunch: 0.2, shoots: 5, reach: 0.4, angle: 0.8, open: 0.85, tilt: 0.36, droop: 0.4, fold: 0.2, squash: 0.74, r: 0.0036, bright: 0.369, boughs: 8 },
   beech: { scans: ['beech'], span: 0.7, wide: 0.94, leaf: 0.086, petiole: 0.008, gap: 0.026, set: 'alternate', bunch: 0.08, shoots: 11, reach: 0.48, angle: 0.88, open: 0.82, tilt: 0.3, droop: 0.35, fold: 0.18, r: 0.0026, bright: 0.348, boughs: 10 },

@@ -178,11 +178,13 @@ const BROAD = [[0.040, 0.085, 0.016], [0.056, 0.106, 0.020], [0.080, 0.130, 0.02
 const ROUND = [[0.070, 0.120, 0.020], [0.091, 0.142, 0.022], [0.116, 0.162, 0.028], [0.172, 0.200, 0.030]];
 const LANCE = [[0.062, 0.115, 0.024], [0.083, 0.138, 0.028], [0.110, 0.164, 0.034], [0.158, 0.194, 0.042]];
 const VARIANTS = {
-  beech: BROAD, ash: BROAD, oak: BROAD, robur: BROAD, hazel: BROAD, aspen: ROUND, birch: ROUND, willow: LANCE, palm: LANCE,
+  beech: BROAD, ash: BROAD, oak: BROAD, robur: BROAD, fagus: BROAD, hazel: BROAD, aspen: ROUND, birch: ROUND, betula: ROUND, willow: LANCE, palm: LANCE,
   spruce: [[0.022, 0.050, 0.020], [0.030, 0.062, 0.030], [0.040, 0.075, 0.045], [0.060, 0.085, 0.030]],
   // evergreen: deep greens and the paler green of a new flush, no autumn in it
   fig: [[0.034, 0.080, 0.018], [0.048, 0.100, 0.021], [0.066, 0.122, 0.025], [0.110, 0.160, 0.034]],
+  hopea: [[0.034, 0.080, 0.018], [0.048, 0.100, 0.021], [0.066, 0.122, 0.025], [0.110, 0.160, 0.034]],
   kapok: [[0.045, 0.092, 0.019], [0.062, 0.114, 0.022], [0.084, 0.136, 0.027], [0.130, 0.170, 0.036]],
+  schefflera: [[0.045, 0.092, 0.019], [0.062, 0.114, 0.022], [0.084, 0.136, 0.027], [0.130, 0.170, 0.036]],
 };
 function variantMultipliers(kind, weights) {
   const set = VARIANTS[kind] ?? BROAD;
