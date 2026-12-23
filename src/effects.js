@@ -1132,6 +1132,7 @@ export class Ship {
     const foregroundOnly = this.onFlightDeck || ['space', 'flyto', 'warp', 'takeoff'].includes(state)
       || (this.hoverMode === 'high' && ['landing', 'landed', 'shipwalk'].includes(state))
       || (state === 'shipwalk' && !this.parkedPosUniv)
+      || this.eyeAboard
       || scriptedHull;
     // Watched from the ground it is part of the world: under its hills and
     // clouds, and with its own shadow beneath it.
