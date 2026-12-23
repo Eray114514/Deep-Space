@@ -651,8 +651,10 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
       let regime = smoothstep(-30.0, 695.0, bank + 0.36 * pocket);
       let circulation = (1.0 - 0.90 * broad) * mix(openCell, closed, regime);
       let ridge = 0.81 * pocket + circulation;
+      // Its top is a crowd of round heaps, each a kilometre or so across.
+      let heaps = 640.0 * (billow.b - 0.493) + 360.0 * (billow.a - 0.494);
       let ceiling = 750.0 + 0.48 * clamp(bank, -620.0, 2100.0) + lid * 277.0
-        + ridge + 351.0 * (billow.r - 0.5);
+        + ridge + 351.0 * (billow.r - 0.5) + heaps;
       let clearance = bank + pocket + 0.06 * base + circulation;
       // The moist layer tapers away from the rising centre towards a
       // drier periphery, leaving a broad cap and a flatter ragged base.
@@ -765,7 +767,9 @@ fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
     head = smoothstep(0.23, 0.91, loft * 0.71 + 0.97 * (fold.r - 0.31) + 0.29 * (fold.a - 0.5));
     if (veil.y > 0.0 && width < 400.0) {
       // Each puff of a tufted sheet rises by itself, and the air sinks between them.
-      let gap = veil.y * (1.0 - smoothstep(0.0, 0.11, abs(fold.r - 0.5))) * (1.0 - smoothstep(130.0, 400.0, width));
+      // (From close by, or from inside, that air would be a bright film in the mist.)
+      let gap = veil.y * (1.0 - smoothstep(0.0, 0.11, abs(fold.r - 0.5)))
+        * smoothstep(14.0, 50.0, width) * (1.0 - smoothstep(130.0, 400.0, width));
       d -= 420.0 * gap;
       veil.x *= 1.0 - 0.75 * gap;
     }
@@ -794,7 +798,7 @@ fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
       (n1 + cloudRotate2(0.52 * shear - deflect * 99.0)) / 875.0, thermalLod(width, 522.0));
     let curled = smoothstep(0.24, 0.80, 0.72 * small.r + 0.28 * turn.g);
     wet = mix(wet, curled, 0.66 * (1.0 - smoothstep(280.0, 510.0, abs(d))));
-    let relief = turnover * mix(0.25 + 0.45 * calm, 1.0, rise) * mix(1.06, 0.91, age) * (1.0 - 0.43 * head) * (1.0 - smoothstep(165.0, 360.0, width));
+    let relief = turnover * (1.0 - 0.5 * still) * mix(0.25 + 0.45 * calm, 1.0, rise) * mix(1.06, 0.91, age) * (1.0 - 0.43 * head) * (1.0 - smoothstep(165.0, 360.0, width));
     let bead = 386.0 * churn(small) + 145.0 * (small.r - 0.5)
       + mix(1.27, 0.61, curled) * (175.0 * churn(turn) + 66.0 * (turn.r - 0.5));
     d += relief * bead * select(1.0, mix(smoothstep(-230.0, -30.0, d), 1.0, calm), bead > 0.0);
