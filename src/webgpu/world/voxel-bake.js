@@ -42,7 +42,7 @@ const STRIDE = 11;                // of what is summed up in a cell: area, norma
  *                lot: all in the middles of their cells they stand in rows, and a crown seen along a row is a comb
  * @returns { size, origin, box, height, levels: [{ size, count, batches, first }], records, bounds }, the batches of all levels in one row
  */
-export function bakeVoxels({ position, normal, uv, color, index }, { data: texels, n: across, m: down = across }, { size = 0.25, levels = 6, step = 0.18 * size, fine = 6, scatter = 0.35 } = {}) {
+export function bakeVoxels({ position, normal, uv, color, index }, { data: texels, n: across, m: down = across }, { size = 0.25, levels = 6, step = 0.18 * size, fine = 6, scatter = 1 } = {}) {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], FACE = fine * fine;
   for (let i = 0; i < position.length; i++) { const k = i % 3; if (position[i] < lo[k]) lo[k] = position[i]; if (position[i] > hi[k]) hi[k] = position[i]; }
   const round = 1 << levels - 1, dims = lo.map((v, k) => Math.ceil((hi[k] - v) / (size * round) + 1e-6) * round), origin = lo.map((v, k) => (v + hi[k] - dims[k] * size) / 2);
