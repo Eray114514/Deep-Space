@@ -24,7 +24,7 @@ const turn = (v, k, angle) => {
 };
 const LIGHT = [0, 0, 1];
 
-// Lengths in metres on a card `span` metres long.
+// Lengths in metres on a card `span` metres long. `sound`: the share of its old leaves that nothing has eaten.
 export const LEAF_SPRIGS = {
   hazel: {
     span: 0.36, card: { fold: 0.5, twist: 0.16 },
@@ -45,6 +45,47 @@ export const LEAF_SPRIGS = {
     bend: { fold: [0.02, 0.38], curl: [0.15, 0.95], arch: [0.05, 0.75], ripple: [0.008, 0.032], waves: [1.4, 2.8], twist: [-0.4, 0.4] },
     wood: [0.72, 0.6, 0.5], stalkColour: [1.35, 1.15, 0.7],
   },
+  beech: {
+    span: 0.7, card: { fold: -0.24, twist: 0.16 },
+    // a flat spray: a shoot that turns at every node, side shoots to both hands of it, all in leaf and laid to the light
+    nodes: [15, 17], gap: [0.033, 0.042], zigzag: 0.2, bow: 0.22, radius: [0.0027, 0.0009],
+    spray: { shoots: [12, 14], from: 0.02, to: 0.84, leaves: [8, 3], angle: [0.84, 1.14] },
+    sound: 0.7, blade: [0.052, 0.1], half: 0.31, stalk: [0.006, 0.011], stalkRadius: 0.0007,
+    leave: [0.75, 1.05], face: 0.95, roll: 0.24, sag: [0.02, 0.42],
+    bend: { fold: [0.04, 0.3], curl: [0.05, 0.55], arch: [0.08, 0.7], ripple: [0.008, 0.026], waves: [2.4, 4.2], twist: [-0.28, 0.28] },
+    wood: [0.78, 0.6, 0.46], stalkColour: [1.4, 1.1, 0.7], forks: 0,
+  },
+  birch: {
+    span: 0.56, card: { fold: -0.3, twist: 0.16 },
+    // thin whips with small leaves that hang from long stalks, each its own way
+    nodes: [18, 21], gap: [0.022, 0.029], zigzag: 0.12, bow: 0.3, radius: [0.0017, 0.0006],
+    spray: { shoots: [13, 15], from: 0.02, to: 0.82, leaves: [10, 4], angle: [0.5, 0.95] },
+    sound: 0.7, blade: [0.036, 0.07], half: 0.36, stalk: [0.01, 0.018], stalkRadius: 0.0005,
+    leave: [0.55, 1.25], face: 0.45, roll: 0.55, sag: [0.2, 1.0],
+    bend: { fold: [0.02, 0.3], curl: [0.1, 0.7], arch: [0.05, 0.65], ripple: [0.004, 0.018], waves: [1.4, 2.6], twist: [-0.4, 0.4] },
+    wood: [0.62, 0.42, 0.34], stalkColour: [1.3, 1.1, 0.7], forks: 0,
+  },
+  hopea: {
+    span: 0.7, card: { fold: 0.3, twist: 0.16 },
+    // few leaves, far too large for their twigs, hanging a little from two sides of them
+    nodes: [13, 15], gap: [0.04, 0.05], zigzag: 0.16, bow: 0.3, radius: [0.0026, 0.0011],
+    spray: { shoots: [8, 10], from: 0.02, to: 0.76, leaves: [8, 4], angle: [0.7, 1.1] },
+    sound: 0.75, blade: [0.115, 0.19], half: 0.21, stalk: [0.008, 0.014], stalkRadius: 0.0009,
+    leave: [0.7, 1.1], face: 0.75, roll: 0.32, sag: [0.15, 0.8],
+    bend: { fold: [0.08, 0.4], curl: [0.1, 0.6], arch: [0.15, 0.85], ripple: [0.004, 0.02], waves: [1.6, 3.2], twist: [-0.3, 0.3] },
+    wood: [0.66, 0.6, 0.42], stalkColour: [1.2, 1.1, 0.7], forks: 0,
+  },
+  schefflera: {
+    span: 0.98, card: { fold: 0.2, twist: 0.16 },
+    // a few stout shoots, a crown of open hands at the end of each, every hand on a stalk as long as itself
+    shoots: [4, 5], angle: [0.7, 1.2], reach: [0.2, 0.36], radius: [0.0058, 0.0036],
+    rosette: [3, 4], below: [1, 1], gap: [0.02, 0.06], spread: [0.7, 1.3],
+    fingers: { count: [7, 8], open: 4.7, least: 0.62 },
+    sound: 0.8, blade: [0.16, 0.235], half: 0.14, stalk: [0.12, 0.23], stalkRadius: 0.0017,
+    face: 0.95, roll: 0.3, sag: [0.05, 0.5],
+    bend: { fold: [0.1, 0.45], curl: [0.05, 0.45], arch: [0.15, 0.85], ripple: [0.003, 0.014], waves: [1.5, 3], twist: [-0.2, 0.2] },
+    wood: [0.6, 0.62, 0.46], stalkColour: [1.1, 1.15, 0.6], forks: 0,
+  },
 };
 
 const memo = new Map();
@@ -64,15 +105,29 @@ export function growLeafSprig(kind, variant) {
     let face = norm(add(scale(norm(add(LIGHT, up, 0.35)), S.face), [swing(1), swing(1), swing(0.7)], S.roll));
     const sag = between(S.sag), side = norm(cross(dir, face)), way = turn(dir, side, -sag);
     face = norm(sub(face, scale(way, dot(face, way))));
+    // a hand of leaflets: the middle one goes on where the stalk points, the others lie round the end of it
+    const hand = S.fingers ? Math.round(between(S.fingers.count)) : 1, along = way, middle = (hand - 1) >> 1;
+    for (let f = 0; f < hand; f++) setBlade(node, hinge, stalk, along, face, length, age, f === middle ? 0 : (f - (hand - 1) / 2) / ((hand - 1) / 2), f === middle);
+  };
+  const setBlade = (node, hinge, stalk, along, face, whole, age, aside, stalked) => {
+    const F = S.fingers, length = F ? whole * mix(1, F.least, Math.abs(aside) ** 1.4) * (0.94 + rng() * 0.12) : whole;
+    let way = along;
+    if (F) {
+      way = turn(along, face, aside * F.open / 2 + swing(0.08));
+      // (each of them hangs a little from the end of the stalk)
+      const side = norm(cross(way, face)), drop = -0.12 - 0.3 * rng(); way = turn(way, side, drop); face = norm(sub(face, scale(way, dot(face, way))));
+      if (!stalked) { node = hinge; stalk = 0.004 * unit; hinge = add(node, way, stalk); }
+    }
     const B = S.bend, young = 1 - age;
     leaves.push({
-      kind, node, hinge, stalk, way, face, length, age, shape: shape % LEAF_SHAPES, seed: rng(),
+      kind, node, hinge, stalk, held: stalked, way, face, length, age, shape: shape % LEAF_SHAPES, seed: rng(),
       // a young leaf is still folded; an old one has opened, arched and rippled
       bend: { fold: between(B.fold) + 0.5 * young ** 2, curl: between(B.curl) * mix(0.5, 1, age), arch: between(B.arch) * mix(0.7, 1, age), sag: 0.12, ripple: between(B.ripple) * mix(0.5, 1, age), waves: between(B.waves), phase: rng() * 6.283, twist: between(B.twist) },
     });
     // the worn individuals are the last of a kind: young leaves stay clear of them
     shape += 1 + Math.floor(rng() * 3);
     if (age < 0.5) leaves.at(-1).shape = Math.floor(rng() * 2);
+    else if (S.sound && rng() < S.sound) leaves.at(-1).shape %= 3;
   };
 
   if (S.nodes) {
@@ -99,6 +154,14 @@ export function growLeafSprig(kind, variant) {
     if (rng() < S.forks) {
       const from = points[2], way = norm([-side * 0.75, 0.75, 0.15]);
       shoot(from, way, 3, side, 3);
+    }
+    if (S.spray) {
+      const P = S.spray, count = Math.round(between(P.shoots));
+      for (let i = 0; i < count; i++) {
+        const u = i / (count - 1), k = mix(P.from, P.to, u) * (points.length - 1), j = Math.min(points.length - 2, Math.floor(k));
+        const way = norm(sub(points[j + 1], points[j])), hand = i % 2 ? side : -side;
+        shoot(blend(points[j], points[j + 1], k - j), norm(add(turn(way, LIGHT, hand * between(P.angle) * mix(1.05, 0.72, u)), LIGHT, swing(0.2))), Math.max(2, Math.round(mix(P.leaves[0], P.leaves[1], u) + swing(0.8))), hand, 1);
+      }
     }
   } else {
     const count = Math.round(between(S.shoots)), points = [[0, 0, 0]];
@@ -237,7 +300,7 @@ export function sprigMesh(sprig, level, { fold = 0, twist = 0 } = {}) {
     const way = yaw(leaf.way, held.angle), face = yaw(leaf.face, held.angle), across = cross(way, face);
     const age = Math.round(leaf.age * 255), light = (x, t) => [0, 1].map((face) => Math.round(255 * openAt(leaf, face, x, t))), foot = light(0, 0);
     // the stalk runs on into the midrib
-    if (level < 3) tube(level ? [node, hinge] : [node, add(blend(node, hinge, 0.55), face, leaf.stalk * 0.08), hinge], S.stalkRadius / S.span * 1.25, S.stalkRadius / S.span * 0.85, level ? 3 : 5, [254, age, ...foot], leaf.seed, hinge);
+    if (level < 3 && leaf.held) tube(level ? [node, hinge] : [node, add(blend(node, hinge, 0.55), face, leaf.stalk * 0.08), hinge], S.stalkRadius / S.span * 1.25, S.stalkRadius / S.span * 0.85, level ? 3 : 5, [254, age, ...foot], leaf.seed, hinge);
     const blade = bladeMesh(sprig.kind, leaf.shape, leaf.bend, level), base = out.position.length / 3;
     const place = (p) => add(add(add(hinge, across, p[0] * leaf.length), way, p[1] * leaf.length), face, p[2] * leaf.length);
     const lay = (v) => add(add(scale(across, v[0]), way, v[1]), face, v[2]);

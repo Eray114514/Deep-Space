@@ -93,7 +93,7 @@ export const SPECIES = {
     profile: [0.62, 0.9, 1, 0.98, 0.86, 0.64, 0.36],
     limbs: { count: [10, 13], angle: [60, 28], upturn: 0.2 },
     crown: { clumps: 148, size: [0.85, 1.6], inner: 0.22, flat: 0.64, tufts: 6, crook: 0.24, rise: 0.18, acute: 0.95, lift: 0.04 },
-    leaves: { card: 'beech', size: 0.7, width: 0.94, fold: -0.24, normals: 0.68, roll: 0.45, variants: [0.3, 0.38, 0.24, 0.08] },
+    leaves: { card: 'fagus', sprig: 'beech', size: 0.7, width: 0.94, fold: -0.24, normals: 0.68, roll: 0.45, variants: [0.3, 0.38, 0.24, 0.08] },
   },
   // A birch: a thin white stem, often leaning, that keeps its leader; a light
   // open crown of climbing limbs whose long twigs hang.
@@ -104,7 +104,7 @@ export const SPECIES = {
     profile: [0.5, 0.86, 1, 0.94, 0.78, 0.54, 0.24],
     limbs: { count: [20, 25], angle: [58, 30], upturn: 0.4 },
     crown: { clumps: 104, size: [0.5, 0.95], inner: 0.3, flat: 1.1, tufts: 5, crook: 0.34, rise: 0.22, acute: 1.1, lift: 0.04, hang: 0.62, fill: 1.7, along: 0.7 },
-    leaves: { card: 'birch', size: 0.56, width: 0.9, fold: -0.3, normals: 0.68, roll: 0.9, variants: [0.3, 0.36, 0.24, 0.1] },
+    leaves: { card: 'betula', sprig: 'birch', size: 0.56, width: 0.9, fold: -0.3, normals: 0.68, roll: 0.9, variants: [0.3, 0.36, 0.24, 0.1] },
   },
   // Aspen: a slender white stem that keeps its leader, short limbs climbing
   // steeply, fine twigs that hang; a narrow crown high off the ground.

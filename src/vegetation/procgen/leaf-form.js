@@ -42,6 +42,62 @@ export const LEAF_FORMS = {
     rough: 0.42,
     lit: 0.34,
   },
+  // Thin and even, its edge waved more than toothed, straight side veins that run out to it like combed hair.
+  beech: {
+    frame: [-0.39, -0.05, 0.78, 1.1],
+    outline: [[0, 0.004], [0.06, 0.012], [0.15, 0.062], [0.24, 0.17], [0.3, 0.31], [0.318, 0.46], [0.3, 0.61], [0.24, 0.76], [0.15, 0.885], [0.07, 0.96], [0.022, 1.005], [0, 1.035]],
+    wander: 0.035,
+    teeth: { depth: 0.009, minor: 1, lean: 0.35, share: 0.3 },
+    veins: { pairs: 8, first: 0.055, last: 0.84, rise: 0.17, arc: 0.03, forks: 0 },
+    ladder: { step: 0.036, bow: 0.01, even: 0.5, wave: 0.002 },
+    net: 0.0125,
+    width: { rib: 0.0115, side: 0.0055, rung: 0.0016 },
+    swell: { side: 0.0092, sideOver: 0.034, rung: 0.0008, rungOver: 0.0075, net: 0.0002, groove: 0.0015 },
+    rough: 0.4,
+    lit: 0.3,
+  },
+  // Small, cut straight across at the foot and drawn out to a long point, saw-toothed twice over.
+  birch: {
+    frame: [-0.43, -0.05, 0.86, 1.12],
+    outline: [[0, 0.012], [0.1, 0.004], [0.235, 0.05], [0.34, 0.16], [0.37, 0.27], [0.335, 0.41], [0.25, 0.56], [0.16, 0.7], [0.088, 0.82], [0.04, 0.925], [0.014, 1], [0, 1.05]],
+    wander: 0.04,
+    teeth: { depth: 0.03, minor: 2, lean: 0.55, share: 0.5 },
+    veins: { pairs: 6, first: 0.045, last: 0.72, rise: 0.22, arc: 0.03, forks: 1 },
+    ladder: { step: 0.045, bow: 0.012, even: 0.3, wave: 0.003 },
+    net: 0.0165,
+    width: { rib: 0.0145, side: 0.0066, rung: 0.002 },
+    swell: { side: 0.0072, sideOver: 0.036, rung: 0.0009, rungOver: 0.009, net: 0.0003, groove: 0.0014 },
+    rough: 0.46,
+    lit: 0.32,
+  },
+  // Long, leathery and whole-edged, drawn out to a tip that sheds the rain: the young trees of a rainforest.
+  hopea: {
+    frame: [-0.27, -0.05, 0.54, 1.2],
+    outline: [[0, 0.004], [0.045, 0.02], [0.115, 0.085], [0.175, 0.19], [0.208, 0.32], [0.211, 0.46], [0.186, 0.61], [0.135, 0.755], [0.078, 0.88], [0.036, 0.97], [0.014, 1.045], [0, 1.1]],
+    wander: 0.045,
+    teeth: { depth: 0.003, minor: 1, lean: 0.1, share: 0.2 },
+    veins: { pairs: 11, first: 0.05, last: 0.86, rise: 0.14, arc: 0.055, forks: 0 },
+    ladder: { step: 0.034, bow: 0.008, even: 0.5, wave: 0.002 },
+    net: 0.0125,
+    width: { rib: 0.0125, side: 0.0046, rung: 0.0012 },
+    swell: { side: 0.0084, sideOver: 0.03, rung: 0.0006, rungOver: 0.0075, net: 0.0001, groove: 0.0024 },
+    rough: 0.28,
+    lit: 0.24,
+  },
+  // One finger of a hand of seven: narrow, widest past its middle, whole and smooth, with a short point: an umbrella tree.
+  schefflera: {
+    frame: [-0.2, -0.04, 0.4, 1.12],
+    outline: [[0, 0.004], [0.02, 0.012], [0.05, 0.09], [0.088, 0.21], [0.122, 0.36], [0.142, 0.52], [0.138, 0.67], [0.106, 0.81], [0.062, 0.915], [0.026, 0.985], [0.01, 1.03], [0, 1.065]],
+    wander: 0.04,
+    teeth: { depth: 0.002, minor: 1, lean: 0.1, share: 0.2 },
+    veins: { pairs: 12, first: 0.06, last: 0.9, rise: 0.08, arc: 0.03, forks: 0 },
+    ladder: { step: 0.04, bow: 0.006, even: 0.3, wave: 0.002 },
+    net: 0.0135,
+    width: { rib: 0.0125, side: 0.0036, rung: 0.001 },
+    swell: { side: 0.0058, sideOver: 0.024, rung: 0.0004, rungOver: 0.007, net: 0.0001, groove: 0.0026 },
+    rough: 0.34,
+    lit: 0.27,
+  },
 };
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));

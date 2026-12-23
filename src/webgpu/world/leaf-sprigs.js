@@ -17,7 +17,7 @@ import { LEAF_PLANTS, LEAF_VIEW_BYTES, leafChooseWGSL, leafGatherWGSL } from './
 // sprig of full size is drawn with all of its triangles, a third, an eighth.
 export const leafSprigs = {
   on: new URLSearchParams(globalThis.location?.search).get('leaves') !== 'cards',
-  reach: { hazel: 14, oak: 18 },
+  reach: { hazel: 14, oak: 18, beech: 18, birch: 15, hopea: 15, schefflera: 15 },
   levels: [1.6, 4, 9],
   shadowSlice: 60,          // a shadow map wider than this many metres shows cards' shadows
 };
