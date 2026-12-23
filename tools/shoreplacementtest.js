@@ -11,7 +11,7 @@ import { Planet } from '../src/planet.js';
 import { RockHorizon, squaresAbout } from '../src/rock-horizon.js';
 import { LOST } from '../src/rock-reach.js';
 import { topAt } from '../src/rock-surface.js';
-import { hasShore, SHORE_FORMS, SHORE_RINGS, ShoreSower } from '../src/vegetation/shore-country.js';
+import { hasShore, LIES, SHORE_FORMS, SHORE_RINGS, ShoreSower } from '../src/vegetation/shore-country.js';
 import { buildShoreForms, topOf } from '../src/vegetation/shore-forms.js';
 
 const galaxyId = ACTIVE_GALAXY_ID, seed = getGalaxyConfig(galaxyId).seed, star = new GalaxyCatalog(seed).getSystem(HOME_SYSTEM_ID);
@@ -22,7 +22,7 @@ assert.ok(hasShore(planet) && !hasShore(world('planet-1-moon-0')) && !hasShore(w
 
 // a bay with a belt of dunes, sands behind the coast, and a wood that stands in water
 for (const at of [[-0.22193539, 0.3671588, 0.90329347], [-0.37060716, 0.279994064, 0.885580971], [0.569671318, 0.281096517, -0.7723078]]) {
-  const eye = new THREE.Vector3(...at).normalize(), origin = eye.clone().multiplyScalar(planet.R).toArray(), root = new THREE.Vector3(), seen = new Set();
+  const eye = new THREE.Vector3(...at).normalize(), origin = eye.clone().multiplyScalar(planet.R).toArray(), root = new THREE.Vector3(), seen = new Set(), wood = [], green = [];
   for (const ring of SHORE_RINGS) {
     const r = { ...ring, n: Math.ceil(planet.R * Math.PI / (2 * ring.cell)) }, lay = () => {
       const out = { kinds: [], lanes: [], tints: [] }, sower = new ShoreSower(planet, 0, () => null);
@@ -39,6 +39,10 @@ for (const at of [[-0.22193539, 0.3671588, 0.90329347], [-0.37060716, 0.27999406
       const g = planet.groundAt(root.fromArray(e, 12).add(_origin.fromArray(origin)).clone().normalize()), swamp = g.marsh > 0.5;
       assert.ok(swamp ? e[3] < 0 && e[3] >= -ring.reach / LOST : e[3] === -ring.reach / LOST, `${form}: it would not go when its ring ends`);
       root.set(e[12] + origin[0], e[13] + origin[1], e[14] + origin[2]); const key = root.toArray().map((v) => v.toFixed(3)).join(); assert.ok(!seen.has(key), `${form}: two of them in one place`); seen.add(key);
+      if (swamp) {
+        const v = (o) => new THREE.Vector3().fromArray(e, o), it = { form, at: v(12), run: v(0).normalize(), across: v(8).normalize(), scale: v(0).length(), lies: LIES[kind] };
+        if (it.lies) wood.push(it); else if (form !== 'knees') green.push(it);
+      }
       const up = root.length() - planet.R, h = planet.height(root.normalize(), planet.fullMaxFreq); worst = Math.max(worst, Math.abs(up - h));
       // (in a swamp it is the water beside it that counts, and that lies as high as its river)
       const over = swamp ? planet.groundAt(root).rel : h - planet.seaLevel, [least, most] = swamp ? [-1.6, 1.2] : ring.shore === 'grass' ? [0.3, 8.5] : ring.shore === 'weed' ? [-0.1, 3.6] : [0, 5];
@@ -46,6 +50,16 @@ for (const at of [[-0.22193539, 0.3671588, 0.90329347], [-0.37060716, 0.27999406
     });
     console.log(`${ring.shore.padEnd(6)}${String(kinds.length).padStart(6)}, the worst of them ${worst.toFixed(2)} m from the ground`);
     assert.ok(worst < (ring.shore === 'drift' ? 0.6 : 0.36), `${ring.shore}: ${worst.toFixed(2)} m from the ground`);
+  }
+  // in a swamp nothing grows out of a log, and no two logs run through one another
+  const beside = (log, at) => {
+    const d = at.clone().sub(log.at), u = d.dot(log.run), [from, to, half] = log.lies;
+    return Math.hypot(Math.max(from * log.scale - u, u - to * log.scale, 0), d.dot(log.across)) - half * log.scale;
+  };
+  for (const log of wood) {
+    for (const plant of green) assert.ok(plant.at.distanceTo(log.at) > 9 || beside(log, plant.at) > 0.05, `${plant.form} grows out of ${log.form}`);
+    for (const other of wood) if (other !== log && other.at.distanceTo(log.at) < 14) for (let k = 0; k <= 20; k++)
+      assert.ok(beside(log, other.at.clone().addScaledVector(other.run, (other.lies[0] + (other.lies[1] - other.lies[0]) * k / 20) * other.scale)) > 0, `${other.form} runs through ${log.form}`);
   }
 }
 

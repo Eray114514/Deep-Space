@@ -200,10 +200,13 @@ const DRIFT = {
   fallen: (random) => {
     const bow = 0.15 + 0.35 * random(), sway = random() * 6.283, limbs = [], high = 0.30 + 0.35 * random();
     const heart = (t) => [7.6 * (t - 0.5), 0.05 + high * (1 - t) ** 1.6 + 0.05 * Math.sin(5 * t + sway), bow * Math.sin(Math.PI * t) + 0.08 * Math.sin(7 * t + sway)];
-    limbs.push({ at: heart, thick: (t) => mix(0.33, 0.17, t ** 0.8) * (1 + 0.05 * Math.sin(17 * t + sway) + 0.10 * Math.exp(-(((t - 0.61) / 0.03) ** 2))), long: 7.6, lobes: 0.07, torn: 0.50 });
+    const girth = (t) => mix(0.33, 0.17, t ** 0.8) * (1 + 0.05 * Math.sin(17 * t + sway) + 0.10 * Math.exp(-(((t - 0.61) / 0.03) ** 2)));
+    limbs.push({ at: heart, thick: girth, long: 7.6, lobes: 0.07, torn: 0.50 });
     for (let k = 0; k < 6; k++) {   // stubs, and a bough or two that it lies on
       const t0 = 0.28 + 0.12 * k + 0.05 * random(), a = k * 2.4 + 0.8 * random(), from = heart(t0), long = k % 3 === 1 ? 0.9 + 0.8 * random() : 0.16 + 0.34 * random(), r = 0.055 + 0.030 * random(), crook = (random() - 0.5) * 0.9;
-      limbs.push({ at: (t) => [from[0] + 0.55 * long * t, from[1] + Math.cos(a + crook * t) * (0.06 + long * t), from[2] + Math.sin(a + crook * t) * (0.06 + long * t)], thick: (t) => r * (1.45 - 0.80 * t ** 0.6), long, lobes: 0.07, torn: 0.13, small: true });
+      // (out of the bark and not out of the heart, from the swelling that a bough has at its foot)
+      const skin = girth(t0), span = long + 0.45 * skin, out = (t) => 0.50 * skin + span * t, way = (t) => a + crook * t;
+      limbs.push({ at: (t) => [from[0] + 0.55 * long * t, from[1] + Math.cos(way(t)) * out(t), from[2] + Math.sin(way(t)) * out(t)], thick: (t) => r * (1.30 - 0.65 * t ** 0.6) * (1 + 0.95 * Math.exp(-Math.max(0, span * t - 0.33 * skin) / 0.07)), long: span, lobes: 0.07, torn: 0.13, small: true });
     }
     return limbs;
   },
