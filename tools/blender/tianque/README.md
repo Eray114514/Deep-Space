@@ -2,13 +2,21 @@
 
 ## 尺度从哪里来
 
-大形和细节要同时成立。只有大形，百米宽的外壳看上去就像桌面模型；只有零件，体量又会散掉。天阙港按三层铺：
+远看像巨构，靠的是每一档尺寸都有东西，中间不断档。从几公里的大形，到几百米的板块和设备段，再到几十米的机器和几米的栏杆，一档接一档。缺了哪一档，看起来就像能摆在桌上的模型。天阙港按四档铺：
 
-1. **大形**：少数几块连贯的凸体，轮廓远看就认得出。门口层层收进去，左右不对称。
-2. **装甲**：每个面按横向板列切开，板缝是真实的沟。相邻板列有高低、深浅和漆色差别。
-3. **小件**：几米到几十米的设备、管线、舱室、栏杆、桅杆，沿板列之间的设备沟、屋脊平台和侧墙走廊成行排列，靠近后还有更细的一层。
+1. **骨架**：塔、环、连接臂、航站楼，用长构件搭出来，一眼看得出怎么受力、怎么连。塔芯是管束、立柱和环箍，太阳能板是一根横梁挑着两片平板。
+2. **设备段和外皮**：一公里长的重复段，沿骨架成排铺。设备段是机器、街道和桁架，外皮是装甲板、散热井和管沟。**它们最大的面从轨道上就一直画着**，标题画面的层次全靠这一档。
+3. **近处的分段**：板缝、舱盖、管线、百叶，几公里内出现。
+4. **小件**：几米到几十米的设备、舱室、栏杆、桅杆，只铺在泊位周围，玩家会贴近的地方。
 
-不要做“巨大却长得像小零件”的东西：直径几十米的圆盘配一圈螺栓，会让整座港口缩成桌上的机器。塔端也一样，所有面收到一个尖就成了小锥子，要分级后退，露出楼层，最后落在细桅杆上。小件和外壳用同一种漆，靠光影读出来，颜色只留给灯。
+几条踩过坑的结论：
+
+- 先看标题画面和 20 公里外，再看几公里，最后才贴近。小件在标题画面里一件都不会画，靠它补不出远景的细节。
+- 每次都看白天。夜里有灯光拉开层次，什么都好看。
+- 船壳、机器、暗槽用三种明度。机器和船壳同色，白天就像一整块浇出来的混凝土。
+- 灯窗只放在有人住、有人工作的地方。拿灯代替结构，会显得又空又重复。
+- 不要做“巨大却长得像小零件”的东西，比如直径几十米的圆盘配一圈螺栓。也不要把塔端的所有面收到一个尖。
+- 外皮相邻板的深浅要靠近，反差留给机器，否则船壳会变成棋盘格。
 
 ## 从下一座站开始
 
@@ -20,22 +28,33 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| [armour.py](armour.py) | 凸体、倒角、板列、开口（楼层、设备沟、小泊位）、灯和字 |
+| [layout.py](layout.py) | 环、连接臂、航站楼、码头塔的骨架 |
+| [spine.js](spine.js)、[fabrication.js](fabrication.js) | 中央塔 |
+| [causeway.py](causeway.py)、[transfer.py](transfer.py)、[cladding.py](cladding.py) | 干线、接驳轨道、骨架上的护板 |
+| [districts.py](districts.py) | 设备段，一段约一公里 |
+| [plating.py](plating.py) | 外皮，1000 × 500 米一段，五档漆色 |
+| [mounts.py](mounts.py) | 设备段、外皮和小件各放在哪里，剔除看不见的 |
 | [gatehouse.py](gatehouse.py) | A01、B01 的门楼 |
-| [terminal.py](terminal.py) | 三座航站楼和码头塔 |
-| [spindle.py](spindle.py) | 中央塔、三道环的固定部分、列车 |
-| [rings.py](rings.py) | 环体的标准段，运行时按 `districts.bin` 摆放 |
+| [armour.py](armour.py) | 门楼用的凸体、倒角、板列、开口、灯和字 |
 | [kit.py](kit.py) | 小件库。每件画在自己的安装面上，X 沿行，Y 跨行，Z 朝外 |
-| [dressing.py](dressing.py) | 小件铺在哪里：设备沟、平台、侧墙、屋脊 |
-| [rays.py](rays.py) | 烘焙遮蔽和灯光 |
+| [dressing.py](dressing.py) | 门楼和泊位的小件怎么成行 |
+| [rays.py](rays.py) | 烘焙遮蔽和灯光，也用来找船壳上的空位 |
 | [apron.js](apron.js)、[lock-equipment.js](lock-equipment.js) | 可动门叶和门框里的传动件 |
 | [hangar/](hangar/) | A01 机库和相连的仓库 |
 
+外皮不手工摆。`mounts.py` 从船壳上方打射线，找出没有设备段的空位，再在每块空位里放下最大的矩形。所以改过船壳后要重新落座，旧的位置会悬空或埋进去。
+
+航站楼泊位剩下的空面由 `mounts.py` 的 `sheathe` 补装甲板片：先用一张 8 米的射线网格一次找出所有空位，再放整张板，最后放错开半格的短板。逐件打射线会慢几十倍，不要改回去。
+
 加一种小件时，在 `kit.py` 写函数并登记到 `PARTS`（名字、函数、参数、长、宽、安装方式），再在 `dressing.py` 选它出现的场合。`body` 层放远处也要看见的体块，`trim` 层放中距离的分段，`fine` 层放人手能碰到的东西。
+
+门楼的浅色墙板用 `armour.py` 的 `lapped` 铺：每条板列拆成 4～18 米高的长条，长短错缝、前后叠压，同一高度的条带绕过转角保持连续。整张同色大板看着像塑料件，在大板上撒小方块看着像贴瓷砖，两种都试过。抬高的板必须有侧壁，否则从侧面能看穿。有字的墙和跑道保持平整。
 
 设备沟的位置默认随机。门楼这类近处要看的面用 `channels` 给出每条沟的高度范围，同一组高度写给相邻的面，沟就会绕过转角连成一线。孤零零贴在大平板上的零件像贴纸，要么成行，要么收进沟里。长件放不下的地方由 `FILL` 里的短件补齐，加新的长件时也给它配一个短的。
 
-`fittings` 包把所有小件的位置合成 `kit.bin`：先是数量 n（Uint32），再是位置 Float32×3n、朝向 Int16×4n，最后每件 4 字节：类型、坐标系、明暗、工作灯照度。坐标系 0 固定不动，1 随居住环旋转，2+k 属于第 k 种环段。游戏端由 [fittings.js](../../../src/station/fittings.js) 分格、按距离分层显示。
+`fittings` 包把所有小件的位置合成 `kit.bin`：先是数量 n（Uint32），再是位置 Float32×3n、朝向 Int16×4n，最后每件 4 字节：类型、坐标系（0 固定，1 随居住环旋转）、明暗、工作灯照度。由 [fittings.js](../../../src/station/fittings.js) 分格、按距离分层显示。
+
+设备段和外皮共用 `districts.bin`：每行 14 个 Float32，依次是类型、坐标系、三条轴、位置。由 [districts.js](../../../src/station/districts.js) 显示，里面的 `skin` 和 `types` 必须等于 `districts.py` 的 `SKIN` 和 `BAYS`。每帧要扫过十几万段，改循环后量一下耗时。
 
 ## 容易出错的地方
 
@@ -55,17 +74,23 @@ blender -b -t 10 --python-exit-code 1 -P tools/blender/tianque/build.py
 node tools/blender/tianque/pack.mjs
 ```
 
-只改一部分时用 `-- --only=A01,Passenger`，然后打包受影响的包和 `fittings`。环段叫 `Spans`，小件库叫 `Kit`，`Kit0/3`、`Kit1/3`、`Kit2/3` 可以同时跑。
+只改一部分时用 `-- --only=A01,Passenger`，几组可以同时跑，然后打包受影响的包。改过船壳要按顺序往下走，后一步读前一步的结果：
+
+1. 重建那几件，比如 `Passenger`。
+2. `SeatPassenger`：设备段和外皮在这件上重新落座。
+3. `Mounts`：汇总所有落座，剔除看不见的，写出 `districts.bin`。
+4. `SmallPassenger`：在泊位上重铺小件。
+5. 打包，最后总要带上 `fittings`。
 
 | 总成 | 要打的包 |
 | --- | --- |
-| A01、B01 | a01、b01，以及 orbital |
-| Passenger、Capital、Freight、Train | terminals、orbital |
+| A01、B01 | a01、b01、orbital、fittings |
+| Passenger、Capital、Freight、Train | terminals、orbital、fittings |
 | Spindle | interchange、crown |
 | Equator | commercial、crown |
-| Residence、Works | residential、industrial，以及 orbital |
-| Spans | districts |
-| Kit | kit |
+| Residence、Works | residential、industrial、orbital |
+| Bays（单段是 `District5`） | districts |
+| Kit（可拆成 `Kit0/3` 等） | kit |
 
 机库和仓库分别运行 [hangar/build.py](hangar/build.py) 及其 `-- --store` 模式。检查：
 
@@ -76,4 +101,4 @@ node tools/station-shots.js
 node tools/station-departuretest.js
 ```
 
-截图脚本接受 WIDTH、SHOT_OUT、TEST_RENDERER。离港测试设置 LAP=2 可以从外、内两条路径检查高速显隐。发布前运行 `npm run build:pages` 和 `node tools/packedassettest.js`，确认分片能还原原始模型。
+截图脚本接受 WIDTH、SHOT_OUT、TEST_RENDERER。离港测试设置 LAP=2 可以从外、内两条路径检查高速显隐。发布前运行 `npm run build:pages` 和 `node tools/packedassettest.js`：构建会把模型压缩、切片，这个测试确认能还原，并列出实际要下载多少。

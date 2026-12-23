@@ -32,8 +32,8 @@ class Bench(Shop):
         self.f = f
 
     def paint(self):
-        """Mostly the hull's own paint, a shade up or down."""
-        return self.rng.choice((HULL, HULL, HULL, tint(HULL, .86), tint(HULL, 1.12), tint(HULL, .74), SOOT, LIGHT))
+        """Machine greys, some bare metal and now and then a white tank."""
+        return self.rng.choice((HULL, HULL, HULL, tint(HULL, .8), tint(HULL, 1.2), tint(HULL, .6), SOOT, LIGHT, LIGHT, tint(HULL, 2.3), 'copper'))
 
     def put(self, x, y, w, d, z, h, coat, lip=.25, side=None):
         """Box standing on the plane. Large ones carry from afar."""
@@ -281,7 +281,7 @@ def conduit(s, L=120, W=14, heavy=False):
     """Trunk mains that carry straight on into the next length."""
     r = s.rng
     s.put(0, 0, L, W, -1, 1.5, SOOT, .2)
-    lanes = ((-4, 4.6, HULL), (.8, 2.8, 'alloy'), (3.8, 1.7, HULL), (5.8, 1, 'steel')) if heavy else ((-4.6, 2.8, HULL), (-1.5, 2, 'alloy'), (.9, 1.5, 'steel'), (3.2, 2.4, tint(HULL, .8)), (5.7, 1, 'alloy'))
+    lanes = ((-4, 4.6, HULL), (.8, 2.8, 'copper'), (3.8, 1.7, LIGHT), (5.8, 1, 'steel')) if heavy else ((-4.6, 2.8, LIGHT), (-1.5, 2, 'copper'), (.9, 1.5, 'steel'), (3.2, 2.4, tint(HULL, .8)), (5.7, 1, 'alloy'))
     for i, (y, d, c) in enumerate(lanes):
         with s.on('trim' if i else 'shell'): s.line([(-L/2, y, 1.2+d/2), (L/2, y, 1.2+d/2)], d, c, 8 if d > 2 else 6)
     for i in range(3):

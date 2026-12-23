@@ -21,6 +21,7 @@ STOREY = 4.8
 FAR = 2e5
 # Hull paints.
 HULL = (.156, .170, .178, 0)
+SHELL = (.445, .448, .430, 0)
 PALE = (.41, .394, .354, 0)
 ASH = (.235, .238, .232, 0)
 MID = (.077, .087, .096, 0)
@@ -134,6 +135,13 @@ def turn(poly, c, s):
 def bright(coat):
     """Shade of a sheet against the paint the kit is drawn in."""
     return min(2.3, max(.5, sum(coat[:3])/.504))
+
+
+def plant(coat, r):
+    """Paint of the machinery on a sheet. It is dark on the white shells and
+    light on the dark beds. In one shade the two read as a single casting."""
+    k = sum(coat[:3])
+    return r.choice((.42, .5, .6, .6, .75, 1.05)) if k > .8 else r.choice((1, 1.3, 1.7, 2.1)) if k < .36 else r.choice((.55, .7, 1, 1.5))
 
 
 class Shop:
@@ -412,12 +420,43 @@ class Shop:
             return
         for row, cells, coat, rise, sunk in self.strakes(f, poly, style):
             if sunk: self.channel(f, row, style)
+            elif style.get('lapped') and self.lapped(f, row, style, coat): continue
             for q in cells:
                 self.sheet(f, q, style, coat, rise, self.rng.choice((.88, .94, .97, 1, 1, 1.03, 1.07)))
             if style.get('works') and not sunk:
                 import dressing
                 g, field = self.along(f, row, style['gap']/2)
-                dressing.dress(self, g, field, rise, bright(self.tone(coat)), style, '%s/works/%.0f/%.0f/%.0f' % (self.seed, *f.at(*row[0][:2])))
+                dressing.dress(self, g, field, rise, plant(self.tone(coat), self.rng), style, '%s/works/%.0f/%.0f/%.0f' % (self.seed, *f.at(*row[0][:2])))
+
+    def lapped(self, f, row, style, coat):
+        """Most strakes are built up of long plates that lap and stagger, as
+        on the hull behind. The lanes keep their height, shade and overlap
+        around a corner. Whole sheets in one paint look like a casting."""
+        a, b = self.course(f)
+        base, m = (f.o.y, f.y.y) if f.y.y > .3 else (f.o.x, 1)
+        side = [a*x+b*y for x, y, g in row]
+        run = [b*x-a*y for x, y, g in row]
+        lo, hi, s0, s1 = min(side), max(side), min(run), max(run)
+        lane = random.Random('%s/lapped/%.0f' % (self.seed, (lo*m+base)/4))
+        if lane.random() < .24: return False
+        r, y = self.rng, lo
+        while y < hi-1:
+            h = lane.choice((4.2, 6, 6, 9, 9, 13, 18))/m
+            if hi-y-h < 4: h = hi-y
+            shade, rise, k = lane.choice((1.04, 1, 1, .94, .88, .72, .52)), lane.choice((0, 0, .8, 1.5, 2.4, 3.2)), lane.random()
+            strip = clip(clip(row, -a, -b, -y, .22), a, b, y+h, .22)
+            y += h
+            # Now and then a groove is left open down to the bed.
+            if len(strip) < 3 or h < 7 and k < .16: continue
+            look = dict(style, open=style.get('open', 0) if h > 12 else 0, rise=0)
+            s = s0-r.uniform(0, 90)
+            while s < s1 and len(strip) > 2:
+                s += r.choice((26, 44, 70, 70, 110, 170))
+                if s1-s < 12: s = s1+1
+                plate, strip = clip(strip, b, -a, s, .16), clip(strip, -b, a, -s, .16)
+                if len(plate) < 3 or r.random() < .035: continue
+                self.sheet(f, plate, look, coat, rise+r.choice((0, 0, 0, .5, -.4)), shade*r.choice((.8, .92, .97, 1, 1, 1.03, 1.06)))
+        return True
 
     def along(self, f, poly, rim=-1):
         """A strake in its own frame, x along the run. Edges that are not
@@ -439,12 +478,25 @@ class Shop:
         self.face('steel', floor)
         self.mass('steel', [p-f.n*depth*.08 for p in floor])
         g, field = self.along(f, row)
-        dressing.trench(self, g, field, depth, bright(self.tone(style['coat'])), style, '%s/trench/%.0f/%.0f/%.0f' % (self.seed, *f.at(*row[0][:2])))
+        dressing.trench(self, g, field, depth, 1.25*plant((.5, .5, .5), self.rng), style, '%s/trench/%.0f/%.0f/%.0f' % (self.seed, *f.at(*row[0][:2])))
 
     def levels(self, pitch, lo, hi, channels=None):
         """Strake boundaries shared by every face of a hull, or those of
         channels at given heights."""
-        if channels: return [y for row in sorted(channels) for y in row if lo+4 < y < hi-4]
+        if channels:
+            rows = sorted(channels)
+            cuts = [y for row in rows for y in row]
+            # Joints in the armour between two channels.
+            r = random.Random('%s/joints/%s' % (self.seed, rows))
+            ends = [(lo, rows[0][0])]+[(a[1], b[0]) for a, b in zip(rows, rows[1:])]+[(rows[-1][1], hi)]
+            for i, (a, b) in enumerate(ends):
+                y = a if i else b
+                while b-a > 34:
+                    step = r.choice((9, 17, 24, 31))
+                    y += step if i else -step
+                    if not a+7 < y < b-7: break
+                    cuts.append(y)
+            return sorted(y for y in cuts if lo+4 < y < hi-4)
         if pitch not in self.runs:
             r = random.Random('%s/strakes/%.1f' % (self.seed, pitch))
             rows, y = [], -70*pitch
@@ -495,15 +547,17 @@ class Shop:
         """One heavy sheet, split again by shallow seams that resolve up close."""
         if self.buried(f, q): return
         r, fine = self.rng, style.get('fine', 0)
-        # A joint is narrower than it is deep: its walls are never seen.
+        # A joint is narrower than it is deep: its walls are never seen. A
+        # plate that stands over its neighbours shows them.
         depth, lip = style['depth'], style['lip']
+        wall = self.tone(coat, gain*.7) if rise > .9 else None
         for q in self.cutout(f, q, style, rise) if r.random() < style.get('open', 0) else [q]:
             x0, x1, y0, y1 = bounds(q)
             if not fine or min(x1-x0, y1-y0) < fine*1.3:
-                self.plate(f, q, rise, depth, lip, self.tone(coat, gain), None, style.get('grid', 0), far=True)
+                self.plate(f, q, rise, depth, lip, self.tone(coat, gain), wall, style.get('grid', 0), far=True)
                 continue
             step = style.get('step', min(.5, .16+fine*.011))
-            core = self.plate(f, q, rise-step, depth, lip, self.tone(coat, gain*.86), None)
+            core = self.plate(f, q, rise-step, depth, lip, self.tone(coat, gain*.86), wall)
             if not core: continue
             self.mass(self.tone(coat, gain), [f.at(x, y, rise-step*1.5) for x, y, g in core])
             field = [(x, y, .02) for x, y, g in core]

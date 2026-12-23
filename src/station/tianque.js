@@ -85,8 +85,8 @@ export async function decodeStation(files, material) {
       mesh.material = material;
       if (prototype) templates.push(mesh);
       else {
-        // Everything outside the shells is relief on them.
-        mesh.userData.minor=suffix==='Trim' && !/^(Leaf|Train)/.test(mesh.name);
+        // What stands on the shells of the two locks is relief on them.
+        mesh.userData.minor=/^[AB]01_Trim/.test(mesh.name);
         root.add(mesh);
       }
     }
@@ -183,12 +183,12 @@ export class HomePort extends OrbitalPort {
       // The detail request can finish first. Only place() publishes the pair.
       services.root.visible = false;
       this.districts=new Districts(services.templates,mounts);
-      this.fittings=new Fittings(services.templates,places,this.districts.parts);
+      this.fittings=new Fittings(services.templates,places);
       for (const mesh of services.root.children) mesh.renderOrder=1;
       for (const key of instanced) {
         const layer=this[key];
         layer.root.visible=false;
-        for (const batch of layer.batches) batch.renderOrder=1;
+        for (const mesh of layer.root.children) mesh.renderOrder=1;
         this.group.add(layer.root);
         finish.addEventListener('dispose',()=>layer.dispose());
       }
@@ -304,7 +304,7 @@ export class HomePort extends OrbitalPort {
     const apparent=range/zoom;
     // Orbital self-shadow belongs to the primary rings, independent of
     // trim residency. Never borrow the district map on a close approach.
-    this.orbitalShade=inView ? THREE.MathUtils.smoothstep(range,80000,108000)*
+    this.orbitalShade=inView ? THREE.MathUtils.smoothstep(range,100000,160000)*
       (1-THREE.MathUtils.smoothstep(apparent,505000,1100000)) : 0;
     if (!this.services && apparent<580000 &&
         (range<355000 || camPos.distanceToSquared(this.planet.posUniv)>(this.planet.R+60000)**2)) this.prepareExterior();
@@ -321,7 +321,7 @@ export class HomePort extends OrbitalPort {
       const elapsed = this.trimReadyAt == null ? 600 : now-this.trimReadyAt;
       const ready = 1-THREE.MathUtils.smoothstep(range,82000,142000)*
         (1-THREE.MathUtils.smoothstep(elapsed,0,560));
-      const coverage=ready*(1-THREE.MathUtils.smoothstep(apparent,110000,150000));
+      const coverage=ready*(1-THREE.MathUtils.smoothstep(apparent,320000,405000));
       this.services.root.visible = coverage>0;
       this.trimMaterial.uniforms.layerCoverage.value=coverage;
       this.material.uniforms.shadowWeight.value=coverage;
@@ -396,7 +396,7 @@ export class HomePort extends OrbitalPort {
               .multiply(localView).premultiply(camera.projectionMatrix);
           }
           this.localPoint(camPos,tmp);
-          this.districts.update(tmp,spin,zoom,zoom>1 && camera ? clip : null);
+          this.districts.update(tmp,spin,zoom,camera && clip);
           this.fittings.update(tmp,spin,zoom,camera && clip);
         }
       }
