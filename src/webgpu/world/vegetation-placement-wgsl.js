@@ -10,13 +10,16 @@
 // others from its own by u.stage (width then height, half grown then young).
 import { TREE_LANES_WGSL } from '../../vegetation/tree-lanes.js';
 import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
-import { SCRUB_DEEP_WGSL, SCRUB_SIZE_WGSL, SCRUB_TONE_WGSL } from '../../vegetation/scrub-country.js';
+import { REED_APART } from '../../vegetation/reed-bed.js';
+import { SCRUB_DEEP_WGSL, SCRUB_KINDS, SCRUB_SIZE_WGSL, SCRUB_TONE_WGSL } from '../../vegetation/scrub-country.js';
 import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_SPREAD, TREE_CONTACT_FULL, TREE_CONTACT_END } from '../../vegetation/surface-cells.js';
 import { TREE_FORM_WGSL } from '../../vegetation/tree-form.js';
 import { DROWNED } from '../../vegetation/cell-sampling.js';
 import { STAND_TONE_WGSL } from '../../vegetation/stand-tone.js';
 import { SWARDS } from '../../vegetation/procgen/meadow.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, woodChartBindings, woodChartWGSL } from '../../vegetation/understorey-light.js';
+
+const REED=SCRUB_KINDS.indexOf('reed');
 
 export const placementBindings = /* wgsl */`
 struct WoodCharts { ${WOOD_CHART_LAYOUT.map(([name, type]) => name + ':' + type).join(', ')} }
@@ -143,13 +146,20 @@ export const generatePlant = /* wgsl */`
   let settle=groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree,shrub,lanes);
   // (in the water, or where no shrub grows: DROWNED in cell-sampling.js)
   if ((tree || shrub) && settle<${(DROWNED/2).toFixed(1)}) { return; }
+  let clump=(u.config.w>>3u)&3u;
   if (shrub) {
     // One mesh to each individual of each kind of scrub (scrub-country.js).
     species=scrubKindOf(settle);
     let many=u.config.w>>5u;
-    if (species!=(u.config.w&7u) || min(u32(randomLane(seed,11u)*f32(many)),many-1u)!=((u.config.w>>3u)&3u)) { return; }
+    if (species!=(u.config.w&7u)) { return; }
+    // (all three of the reeds stand at a place that has any: reed-bed.js)
+    if (species!=${REED}u && min(u32(randomLane(seed,11u)*f32(many)),many-1u)!=clump) { return; }
   }
-  let root=plane+cell.up.xyz*settle;
+  var root=plane+cell.up.xyz*settle;
+  if (shrub && species==${REED}u && u.config.w>63u) {
+    let a=normalize(cross(vec3f(0.31,0.91,0.27),cell.up.xyz)); let way=6.28318530718*(randomLane(seed,13u)+f32(clump)/3.0+0.10*randomLane(seed,14u+clump));
+    root+=(a*cos(way)+cross(cell.up.xyz,a)*sin(way))*(${REED_APART}*(0.8+0.4*randomLane(seed,17u+clump)));
+  }
   let variation=randomLane(seed,3u);
   let scale=mix(0.78,0.92,variation);
   var sward=0.5;
@@ -241,7 +251,7 @@ export const plantTransform = /* wgsl */`
     // (leafTone in farflora-wgsl.js): coverPhase the middle of the field, scars the heights
     let place=u.coverPhase.xyz+root;
     var leaves=standTone(place,smoothstep(u.scars[0].y,u.scars[0].z,length(place)-u.scars[0].x),u.coverPhase.w)*treeTone(variation,u.coverPhase.w);
-    if (cell.tint.x<0.0) { leaves=scrubTone(leaves,select(-1.0,cell.tint.y,species==0u),variation); }
+    if (cell.tint.x<0.0) { leaves=scrubTone(leaves,select(select(-1.0,-2.0,species==${REED}u),cell.tint.y,species==0u),variation); }
     attr*=leaves;
   }
   if (!tree && !shrub) {

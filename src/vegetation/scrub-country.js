@@ -1,3 +1,5 @@
+import { REED_WGSL, reedChance } from './reed-bed.js';
+
 // Where scrub grows on a living world with a solved landform. One rule in two
 // tongues: the processor plants the shrubs about the eye by the first of them
 // (cell-sampling.js) and the graphics card those beyond by the second
@@ -21,23 +23,24 @@ export const SCRUB_MOST = 0.62, SCRUB_WALL = 0.92;
 // What the rule was tuned at, of the settings for how much scrub there is
 export const SCRUB_DENSITY = 1.75;
 // The kinds there are of it, as they are named in tree-species.js: hazel in mild wet
-// country, and the undergrowth of procgen/shrubs.js.
-export const SCRUB_KINDS = ['bush', 'maquis', 'thorn', 'heath', 'dune', 'sapling', 'broadleaf'];
-// How wide each was grown, over the hazel
-export const SCRUB_SPAN = [1, 0.66, 0.63, 0.74, 0.94, 0.86, 1.26];
+// country, and the undergrowth of procgen/shrubs.js. (Eight are all there is room for.)
+export const SCRUB_KINDS = ['bush', 'maquis', 'thorn', 'heath', 'dune', 'sapling', 'broadleaf', 'reed'];
+// How wide each was grown, over the hazel (of reeds, three clumps: reed-bed.js)
+export const SCRUB_SPAN = [1, 0.66, 0.63, 0.74, 0.94, 0.86, 1.26, 1.70];
 // How large one is, over the shrub as it was grown: by its own throw of the dice, for
 // many are small and a few are old (the least, what comes evenly, what the old have
 // more), and by how deep in a thicket it stands (0 to 1), where they have grown into
 // each other.
-const SIZES = [[0.40, 0.30, 0.50, 0.64], [0.56, 0.30, 0.22, 0.30], [0.70, 0.24, 0.18, 0.16], [0.54, 0.30, 0.16, 0.30], [0.46, 0.28, 0.20, 0.36], [0.70, 0.30, 0.18, 0.16], [0.74, 0.34, 0.24, 0.16]];
+const SIZES = [[0.40, 0.30, 0.50, 0.64], [0.56, 0.30, 0.22, 0.30], [0.70, 0.24, 0.18, 0.16], [0.54, 0.30, 0.16, 0.30], [0.46, 0.28, 0.20, 0.36], [0.70, 0.30, 0.18, 0.16], [0.74, 0.34, 0.24, 0.16], [0.82, 0.16, 0.06, 0.20]];
 export const SCRUB_SIZE_WGSL = /* wgsl */`
 const SCRUB_SIZES = array<vec4f, ${SIZES.length}>(${SIZES.map((v) => `vec4f(${v.map((x) => x.toFixed(2)).join(', ')})`).join(', ')});
 const SCRUB_SPAN = array<f32, ${SCRUB_SPAN.length}>(${SCRUB_SPAN.map((x) => x.toFixed(2)).join(', ')});
 fn scrubSize(kind: u32, r: f32, deep: f32) -> f32 { let v = SCRUB_SIZES[min(kind, ${SIZES.length - 1}u)]; return (v.x + v.y * r + v.z * r * r * r * r) * (1.0 + v.w * (deep - 0.22)); }
 // The angle that one is turned by, of its throw: any at all, but behind a beach they
-// have grown before the wind, which goes one way there and lays the grass over too.
+// have grown before the wind, which goes one way there and lays the grass over too,
+// and reeds have every leaf blown to the one side.
 fn scrubTurn(kind: u32, r: f32, up: vec3f, tangent: vec3f, bitangent: vec3f) -> f32 {
-  if (kind != ${SCRUB_KINDS.indexOf('dune')}u) { return r * 6.28318530718; }
+  if (kind != ${SCRUB_KINDS.indexOf('dune')}u && kind != ${SCRUB_KINDS.indexOf('reed')}u) { return r * 6.28318530718; }
   let lee = cross(up, vec3f(0.31, 0.91, 0.27)); return atan2(dot(lee, bitangent), dot(lee, tangent)) + 0.9 * (r - 0.5);
 }
 `;
@@ -63,8 +66,10 @@ fn scrubDry(moist: f32, high: f32, sea: f32) -> f32 { return max(max(1.0 - ramp(
 // ...and what that makes of the colour of a hazel's leaves, over what the
 // woods of the place are toned by. The other kinds (`dry` below nothing) have the
 // grey and the olive of dry country of their own: all of that hue made rust of them.
+// And reeds (further below it) are green to straw whatever the woods about them are.
 export const SCRUB_TONE_WGSL = /* wgsl */`
 fn scrubTone(stand: vec3f, dry: f32, r: f32) -> vec3f {
+  if (dry < -1.5) { return mix(vec3f(0.90, 1.0, 0.92), vec3f(1.34, 1.10, 0.80), r * r); }
   if (dry < 0.0) { return mix(vec3f(dot(stand, vec3f(0.30, 0.59, 0.11))), stand, 0.4); }
   let own = fract(r * 7.31);
   return stand * mix(mix(vec3f(0.94, 1.0, 0.92), vec3f(1.12, 1.02, 0.84), own), mix(vec3f(1.42, 0.98, 1.62), vec3f(1.98, 1.14, 1.50), own), dry);
@@ -80,12 +85,15 @@ const mix = (a, b, t) => a + (b - a) * t;
  * @param ground  the sample of the landform there (h, river, rel, rock, crease)
  * @param steep   how far its cell lies off the level, 0 flat to 1 upright
  * @returns the chance that a place holds a shrub; how deep in a thicket it lies and how much of a rainforest it
- *   is are left in scrubChance.deep and scrubChance.jungle
+ *   is (below zero: a bed of reeds) are left in scrubChance.deep and scrubChance.jungle
  */
 export function scrubChance(p, dir, ground, moist, cover, steep) {
   const sea = ground.h - p.seaLevel, high = ground.h / p.snowLineAt(Math.abs(dir.y));
   const holds = (1 - ramp(0.17, 0.34, steep)) * (1 - ramp(0.45, 0.85, ground.rock)) * ramp(0.3, 1.4, ground.river) * ramp(0.35, 1.0, ground.rel) * (1 - ramp(0.80, 0.94, high));
   scrubChance.deep = 0;
+  // the edge of slow water is the reeds', and nothing else grows among them
+  const reeds = sea > 0.1 ? reedChance(p, dir, ground, moist, high) : 0;
+  if (reeds > 0) { scrubChance.deep = reedChance.heart; scrubChance.jungle = -1; return reeds; }
   if (holds <= 0 || sea < 1) return 0;
   const [a, b, c] = SCRUB_WAVES.map((metres) => p.R / metres);
   const few = p.nC.noise(dir.x * c + 23.1, dir.y * c - 7.7, dir.z * c + 41.9);
@@ -121,6 +129,7 @@ scrubChance.deep = scrubChance.jungle = 0;
  * @param roll  the shrub's own throw
  */
 export function scrubKind(p, dir, ground, moist, jungle, roll) {
+  if (jungle < 0) return 7;
   const sea = ground.h - p.seaLevel, high = ground.h / p.snowLineAt(Math.abs(dir.y)), k = p.R / SCRUB_WAVES[2] * 0.6;
   const kin = p.nC.noise(dir.x * k - 61.7, dir.y * k + 17.3, dir.z * k + 5.9);
   const rain = ramp(0.24, 0.56, jungle), wet = ramp(-0.10, 0.20, moist + 0.30 * (1 - ramp(6, 40, ground.river)));
@@ -135,19 +144,19 @@ export function scrubKind(p, dir, ground, moist, jungle, roll) {
   return at - (0.84 * grey + 0.08 * arid + 0.14 * green + 0.12 * dune) < 0 ? 1 : 0;
 }
 
-export const SCRUB_WGSL = /* wgsl */`
-// rainforestAt in terrain-height-field.js; land: how high it is, 0 to 1 (landT)
+export const SCRUB_WGSL = /* wgsl */`${REED_WGSL}// rainforestAt in terrain-height-field.js; land: how high it is, 0 to 1 (landT)
 fn rainforest(d: vec3f, land: f32, moist: f32) -> f32 {
   if (abs(d.y) > 0.38 || land >= 0.34) { return 0.0; }
   let lat = abs(d.y) + noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0)) * 0.07;
   return (1.0 - smoothstep(0.2, 0.3, lat)) * smoothstep(0.2, 0.3, moist) * (1.0 - smoothstep(0.24, 0.34, land));
 }
 // ground: the height over the sea, the metres from a river, how rocky and how hollow it is;
-// above: the metres over the water of that river, whose floods keep its bars bare
+// above: the metres over the water of that river, whose floods keep its bars bare; fall: how fast it runs
 struct Scrub { chance: f32, deep: f32, jungle: f32 }
-fn scrubChance(d: vec3f, ground: vec4f, above: f32, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> Scrub {
+fn scrubChance(d: vec3f, ground: vec4f, above: f32, fall: f32, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> Scrub {
   let sea = ground.x;
   let holds = (1.0 - ramp(0.17, 0.34, steep)) * (1.0 - ramp(0.45, 0.85, ground.z)) * ramp(0.3, 1.4, ground.y) * ramp(0.35, 1.0, above) * (1.0 - ramp(0.80, 0.94, high));
+  if (sea > 0.1) { let reeds = reedChance(d, ground.y, above, fall, ground.z, moist, high); if (reeds.x > 0.0) { return Scrub(reeds.x, reeds.y, -1.0); } }
   if (holds <= 0.0 || sea < 1.0) { return Scrub(0.0, 0.0, 0.0); }
   let a = world.R / ${SCRUB_WAVES[0]}.0; let b = world.R / ${SCRUB_WAVES[1]}.0; let c = world.R / ${SCRUB_WAVES[2]}.0;
   let few = noise(1u, d * c + vec3f(23.1, -7.7, 41.9));
@@ -174,6 +183,7 @@ fn scrubChance(d: vec3f, ground: vec4f, above: f32, moist: f32, cover: f32, stee
 }
 // (scrubKind above; ground as for scrubChance)
 fn scrubKind(d: vec3f, ground: vec4f, moist: f32, high: f32, jungle: f32, roll: f32) -> u32 {
+  if (jungle < 0.0) { return 7u; }
   let kin = noise(1u, d * (world.R / ${SCRUB_WAVES[2]}.0 * 0.6) + vec3f(-61.7, 17.3, 5.9));
   let rain = ramp(0.24, 0.56, jungle); let wet = ramp(-0.10, 0.20, moist + 0.30 * (1.0 - ramp(6.0, 40.0, ground.y)));
   let dune = (1.0 - rain) * (1.0 - ramp(6.0, 12.0, ground.x + 3.0 * kin)) * (1.0 - 0.5 * wet); let up = (1.0 - rain - dune) * ramp(0.42, 0.56, high + 0.06 * kin); let low = 1.0 - rain - dune - up;

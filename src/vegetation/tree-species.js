@@ -53,7 +53,7 @@ const TYPE_TREES = {
   exotic: { chalice: [.94, .46, .88], veil: [.06, .54, .12] },
 };
 // What grows under and between them beside hazel (./procgen/shrubs.js), and in the shade of a rainforest
-const UNDERGROWTH = ['maquis', 'thorn', 'heath', 'dune'], RAIN_UNDERGROWTH = ['sapling', 'broadleaf'];
+const UNDERGROWTH = ['maquis', 'thorn', 'heath', 'dune', 'reed'], RAIN_UNDERGROWTH = ['sapling', 'broadleaf'];
 // what climbs its trees wears the leaf of its commonest
 const CLIMBER = 'fig';
 const DEFAULT_TREES = { oak: [0.6, 0.5, 0.3], spruce: [0.4, 0.5, 0.7] };
@@ -169,6 +169,7 @@ const LEAF_TONE = {
   // brown in it on a mountain, silver by the sea; in a rainforest's shade a full green.
   maquis: [0.5, -0.034, -0.54, 0.112], thorn: [0.7, -0.060, -0.42, 0.126], heath: [0.4, -0.040, -0.44, 0.072], dune: [0.3, 0.006, -0.56, 0.146],
   sapling: [0.5, -0.012, -0.12, 0.120], broadleaf: [0.4, 0.014, -0.16, 0.112], climber: [0.4, 0.004, -0.14, 0.104],
+  reed: [0.6, -0.022, -0.34, 0.150],
 };
 
 // Leaf colour variants (linear albedo) after Solstice's, from the deep green of
@@ -585,6 +586,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     // New growth reads in coherent sprays, even on the reduced silhouettes.
     const hue = (leafHash(seed, ci, 37) - 0.5) * 0.09 * own + (leafHash(seed, cloudOf(card), 59) - 0.5) * 0.24
       + (exposure[ci] - 0.5) * 0.18;
+    if (card.hue) return card.hue.map((v) => v * k);   // (what is no leaf has a colour of its own: the head of a reed)
     const [r, g, b] = card.dry ? [leafColor.r, leafColor.g, leafColor.b].map((v, i) => v + (DRY_LEAF[i] - v) * card.dry) : [leafColor.r, leafColor.g, leafColor.b];
     return [r * m[0] * k * (1 + hue), g * m[1] * k, b * m[2] * k * (1 - hue)];
   };

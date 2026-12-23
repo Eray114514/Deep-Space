@@ -138,6 +138,29 @@ export const SHRUBS = {
       },
     ],
   },
+
+  // The edge of still or slow water: common reed. Dozens of canes to a clump, their
+  // feet drowned, all their leaves blown to one side and a nodding head on each.
+  // The wind comes from -x, as for the dune. Where it stands: reedChance in ../reed-bed.js.
+  reed: {
+    ...ANY, height: 2.7, width: 2.4, cards: 600, sink: 0.6,
+    trunk: { radius: 0.05, flare: 0, gnarl: 0, lean: 0 },
+    crown: {
+      ...STILL, form: 'reeds', reeds: {
+        count: [78, 84], apart: 1.05, tall: [0.62, 0.92], lean: 5, splay: 9, nod: 15, girth: 0.0105, leaves: [5, 7], bare: 0.2, swing: 58, stand: [24, 52], arch: [34, 92], flower: 0.62, head: [0.26, 0.38], straw: 0.12,
+        cane: [1.35, 1.15, 0.92], dryCane: [2.5, 1.62, 1.15], silk: [[0.205, 0.150, 0.128], [0.470, 0.415, 0.345]],
+      },
+    },
+    leaves: { card: 'spruce', wants: 'reed', size: 0.6, width: 0.08, fold: 0, normals: 0.25, roll: 0.5, deep: 0.45, variants: [0.24, 0.42, 0.28, 0.06] },
+    levels: { near: { budget: 1150 }, far: { keep: 0.24, grow: 1.95, budget: 190, minRadius: 0.002, upright: 0 } },
+    individuals: [
+      {},
+      // the rim of a bed: young and low, few in flower, leaning out over the water
+      { height: 2.1, width: 2.6, crown: { reeds: { count: [66, 72], apart: 1.2, tall: [0.5, 0.94], lean: 9, splay: 17, leaves: [6, 8], flower: 0.26, straw: 0.04 } } },
+      // the heart of it: old and tall, last year's straw among the green, and all of it in head
+      { height: 3.1, width: 2.4, crown: { reeds: { count: [78, 84], tall: [0.7, 0.94], leaves: [4, 6], bare: 0.3, flower: 0.86, head: [0.3, 0.42], straw: 0.34 } } },
+    ],
+  },
 };
 
 const merged = (a, b) => (b && typeof b === 'object' && !Array.isArray(b) && a && typeof a === 'object' ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, k in b ? merged(a[k], b[k]) : a[k]])) : b);

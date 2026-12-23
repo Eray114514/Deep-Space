@@ -582,7 +582,7 @@ struct Card {
   sheet: vec3f,     // the corner of its views in the texture, and the share of a view a metre takes
   ball: vec2f,      // the middle and the radius of the pictured sphere, in metres of the world
   tall: f32,        // how tall it stands, in metres
-  cover: f32,       // how crowded it grew up (a shrub, OF_SCRUB: how dry its country is)
+  cover: f32,       // how crowded it grew up (a shrub, OF_SCRUB: how dry its country is; 1: a reed)
   crown: vec2f,     // how high the middle of its leaves is and how far they reach from the stem, in metres
 }
 fn treeCard(corner: vec2f, instanceMatrix: mat4x4f, aRand: f32, aBorn: f32) -> Card {
@@ -899,7 +899,7 @@ struct VOut {
   out.vFogDepth = vec4f(-mvPosition.z, length(root) - U.uTreeOrigin.w
     + card.ball.x, districtShare(root, card.tall, select(card.cover, 0.0, OF_SCRUB), length(mvPosition.xyz)), ownShade / card.tall);
   out.vLeafTone = leafTone(root, aRand);
-  if (OF_SCRUB) { out.vLeafTone = scrubTone(out.vLeafTone, select(card.cover, -1.0, card.cover < 0.002), aRand); }
+  if (OF_SCRUB) { out.vLeafTone = scrubTone(out.vLeafTone, select(select(card.cover, -1.0, card.cover < 0.002), -2.0, card.cover > 0.998), aRand); }
   out.vLocal = card.local;
   out.vSheet = vec4f(card.sheet, card.tall);
   out.vViews = card.views;

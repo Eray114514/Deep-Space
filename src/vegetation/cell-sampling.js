@@ -134,7 +134,7 @@ function scrubRoots(p,cell,stride,density) {
     if (roll>=most) continue;
     cellPoint(cell,(lane%stride+randomLane(seed,1))/stride,(Math.floor(lane/stride)+randomLane(seed,2))/stride);
     const r=soilPoint.length(), h=p.height(soilDirection.copy(soilPoint).multiplyScalar(1/r),freq);
-    if (h<p.seaLevel+1) continue;
+    if (h<p.seaLevel+0.1) continue;   // (reeds grow right down to the water)
     const moist=p.solvedMoisture(soilDirection,freq,climate??=p.broadMoisture(soilDirection,freq));
     const cover=p.woodlandCover(soilDirection,p.landT(h),moist,freq);
     const ground=p.groundAt(soilDirection,freq);
@@ -233,7 +233,7 @@ function describeScrub(p,cell,field) {
     const height=cornerHeight(field,p,face,x+(j&1),y+(j>>1),n,corners[j]);
     corners[j].multiplyScalar(p.R+height); highest=Math.max(highest,height);
   }
-  if (highest<p.seaLevel+1) return null;
+  if (highest<p.seaLevel+0.1) return null;
   const origin=corners[0].clone(), dx=corners[1].sub(origin), dy=corners[2].sub(origin);
   direction(face,x+0.5,y+0.5,n,centre);
   const steep=1-Math.abs(dir.crossVectors(dx,dy).normalize().dot(centre));
@@ -247,8 +247,8 @@ function describeScrub(p,cell,field) {
   // no colour of the ground's, but how dry it is there
   const mid=p.height(centre,p.fullMaxFreq), moist=p.solvedMoisture(centre,p.fullMaxFreq);
   data[20]=-1; data[21]=scrubDry(moist,mid/p.snowLineAt(Math.abs(centre.y)),mid-p.seaLevel);
-  // (and the most that a place in it may hold: more only where a rainforest can be)
-  data[22]=Math.abs(centre.y)<0.39 && moist>-0.3 && p.landT(mid)<0.40 ? SCRUB_WALL : SCRUB_MOST;
+  // (and the most that a place in it may hold: more only where a rainforest can be, or reeds)
+  data[22]=(Math.abs(centre.y)<0.39 && moist>-0.3 && p.landT(mid)<0.40) || p.groundAt(centre,p.fullMaxFreq).river<44 ? SCRUB_WALL : SCRUB_MOST;
   return {origin,data,seed,steep};
 }
 
