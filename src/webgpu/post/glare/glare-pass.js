@@ -114,6 +114,7 @@ export class GlarePassWebGPU {
     this.readbacks = Array.from({ length: READBACK_SLOTS }, () => ({ buffer: null, size: 0, state: 'idle' }));
     this.meteredStellar = 0;
     this.meteredScene = 0;
+    this.meteredBright = 0;
     this.sceneStops = 0;
     this.sequence = 0;
     this.lastSample = 0;
@@ -220,9 +221,10 @@ export class GlarePassWebGPU {
       try {
         if (slot.sequence <= this.lastSample) return;
         const data = new Uint16Array(buffer.getMappedRange(0, slot.bytesPerRow * slot.height));
-        const { stellar, scene } = measureRadiance(data, slot.width, slot.height, slot.bytesPerRow / 2);
+        const { stellar, scene, bright } = measureRadiance(data, slot.width, slot.height, slot.bytesPerRow / 2);
         this.meteredStellar = stellar;
         this.meteredScene = scene;
+        this.meteredBright = bright;
         this.lastSample = slot.sequence;
         this.meterFrames++;
       } finally {
@@ -259,7 +261,7 @@ export class GlarePassWebGPU {
     this.logExposure += (targetLog - this.logExposure) * k;
     // (after a cut hold the iris until the first reading is in)
     if (this.meteredScene > 0 || !(daylight > 0)) {
-      this.sceneStops = approachExposure(this.sceneStops, printBias(this.meteredScene, reference, daylight, film, sun), dt);
+      this.sceneStops = approachExposure(this.sceneStops, printBias(this.meteredScene, reference, daylight, film, sun, this.meteredBright), dt);
     }
     return Math.exp(this.logExposure) * 2 ** this.sceneStops;
   }
@@ -277,6 +279,7 @@ export class GlarePassWebGPU {
       enabled: this.enabled,
       meteredStellar: +this.meteredStellar.toFixed(4),
       meteredScene: +this.meteredScene.toFixed(5),
+      meteredBright: +this.meteredBright.toFixed(4),
       sceneStops: +this.sceneStops.toFixed(4),
       exposureFactor: +Math.exp(this.logExposure).toFixed(4),
       tailScale: +this.tailScale.toFixed(3),

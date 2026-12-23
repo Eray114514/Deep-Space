@@ -7813,7 +7813,7 @@ function ambience(dt = 1 / 60) {
     renderer.toneMappingExposure = film
       * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight }) ?? 1);
     nodePipeline.worldPrint?.(gradePass_?.enabled && orbitPrint > 0
-      ? { exposure: renderer.toneMappingExposure, orbit: orbitPrint * (1 - grounded), reach: nearestAlt } : null);
+      ? { dt, exposure: renderer.toneMappingExposure, orbit: orbitPrint * (1 - grounded), reach: nearestAlt } : null);
     const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
     surfaceWeapons.updateLighting(sceneRadiance, environmentState,
       nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,

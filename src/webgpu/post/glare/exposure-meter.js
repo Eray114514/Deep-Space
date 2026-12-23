@@ -6,25 +6,38 @@ import { smoothstep } from '../../../noise.js';
 
 const decode = DataUtils.fromHalfFloat;
 
+// How the light of a frame is spread, in eighths of a stop up from 2^-10.
+const FLOOR = -10, STEPS = 8, spread = new Float64Array(14 * STEPS);
+// The share of a frame that its highlights take, black space counted in.
+const HIGHLIGHTS = 0.12;
+
+/** stellar: the mean radiance of stars; scene: the mean of the rest; bright: what the lightest parts of it are brighter than. */
 export function measureRadiance(data, width, height, stride) {
-  let stellar = 0, logSum = 0, weights = 0;
+  let stellar = 0, logSum = 0, weights = 0, all = 0;
+  spread.fill(0);
   for (let y = 0; y < height; y++) {
     const dy = (y + 0.5) * 2 / height - 1;
     for (let x = 0; x < width; x++) {
       const i = y * stride + x * 4;
       const glare = 0.2126 * decode(data[i]) + 0.7152 * decode(data[i + 1]) + 0.0722 * decode(data[i + 2]);
       if (Number.isFinite(glare)) stellar += glare;
-      const luminance = decode(data[i + 3]);
-      if (!(luminance > 0) || !Number.isFinite(luminance)) continue;
       // A soft centre bias favours where the player looks without switching
       // metering regions on a turn. Use geometric mean across metering tiles.
       const dx = (x + 0.5) * 2 / width - 1;
       const weight = 0.2 + (1 - dx * dx) * (1 - dy * dy);
-      logSum += weight * Math.log2(luminance);
+      all += weight;
+      const luminance = decode(data[i + 3]);
+      if (!(luminance > 0) || !Number.isFinite(luminance)) continue;
+      const stops = Math.log2(luminance);
+      logSum += weight * stops;
       weights += weight;
+      spread[Math.min(spread.length - 1, Math.max(0, Math.floor((stops - FLOOR) * STEPS)))] += weight;
     }
   }
-  return { stellar: stellar / Math.max(1, width * height), scene: weights ? 2 ** (logSum / weights) : 0 };
+  let left = HIGHLIGHTS * all, k = spread.length;
+  while (k > 0 && left > 0) left -= spread[--k];
+  return { stellar: stellar / Math.max(1, width * height), scene: weights ? 2 ** (logSum / weights) : 0,
+    bright: weights && left <= 0 ? 2 ** (FLOOR + (k - left / spread[k]) / STEPS) : 0 };
 }
 
 // What the meter does about a frame that is not middle grey, in stops: how far
@@ -62,10 +75,25 @@ export function exposureBias(luminance, reference, daylight, meter = METER, sun 
   return some * Math.min(mix(meter.openMost, meter.duskMost), Math.max(0, stops - mix(meter.slack, meter.duskSlack)) * mix(meter.open, meter.duskOpen));
 }
 
+// A deck of cloud in the sun or a field of snow is exposed for its lit side, as a
+// photographer would, or nothing of its form is left: in stops, never up.
+// (above: the same for a world from orbit, where cloud is most of what is lit)
+export const HOLD = { white: 0.62, above: 0.48, share: 0.85, most: 1.2 };
+export function highlightBias(bright, reference, white = HOLD.white) {
+  if (!(bright > 0 && reference > 0)) return 0;
+  return -Math.min(HOLD.most, Math.max(0, HOLD.share * Math.log2(reference * bright / white))) || 0;
+}
+
 /** The same for a picture of which so much (film, 0..1) is printed on the film and the rest by AgX. */
-export function printBias(luminance, reference, daylight, film, sun) {
+export function printBias(luminance, reference, daylight, film, sun, bright = 0) {
   const plain = exposureBias(luminance, reference, daylight);
-  return film > 0 ? plain + (exposureBias(luminance, reference, daylight, FILM_METER, sun) - plain) * film : plain;
+  if (!(film > 0)) return plain;
+  let print = exposureBias(luminance, reference, daylight, FILM_METER, sun);
+  // (where the land lies in shade, what is bright is the sky, and may be white)
+  const light = smoothstep(-0.8, 0.2, Math.log2(reference * luminance / 0.18));
+  const held = highlightBias(bright, reference * 2 ** Math.max(0, print));
+  print += light * Math.min(1, daylight * 5) * Math.min(0, held - Math.min(0, print));
+  return plain + (print - plain) * film;
 }
 
 export function approachExposure(current, target, dt) {

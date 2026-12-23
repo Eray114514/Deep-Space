@@ -6,12 +6,13 @@
 // Likewise from above the air: a sunlit world is printed by itself, and the
 // station, the ship or the hall before it keep the tones they were made with.
 import { HalfFloatType, RenderTarget } from 'three';
-import { approachExposure, measureRadiance, printBias } from './exposure-meter.js';
+import { approachExposure, highlightBias, HOLD, measureRadiance, printBias } from './exposure-meter.js';
 import { WgslPass } from '../wgsl-pass.js';
 import { LOOK } from '../common/look.js';
 import { developWGSL, filmLayout, forAgxWGSL, stopsWGSL } from '../film/film-wgsl.js';
 
 const WIDTH = 48, HEIGHT = 27;
+const ORBIT_LIFT = 0.3; // stops: a small cloud in the sun is white
 
 const triangle = /* wgsl */`
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -35,9 +36,9 @@ const meterWGSL = triangle + /* wgsl */`
 // land alone and on the other side of the film curve: the eye that loses its
 // colours by moonlight, and the prints for daylight and for a world from orbit.
 // Where the picture outside is printed on the film (post/film), so is the land
-// here, and so is a world from orbit (u.above), a little lighter: a cloud in the
-// sun is white.
-const paneLayout = [['gain', 'f32'], ['day', 'f32'], ['orbit', 'f32'], ['reach', 'f32'], ['near', 'f32'], ['above', 'f32'],
+// here, and so is a world from orbit (u.above), a little lighter (u.lift), but not
+// where cloud fills the picture.
+const paneLayout = [['gain', 'f32'], ['day', 'f32'], ['orbit', 'f32'], ['reach', 'f32'], ['near', 'f32'], ['above', 'f32'], ['lift', 'f32'],
   ['unproject', 'mat4x4f'], ...filmLayout];
 const paneWGSL = triangle + stopsWGSL + /* wgsl */`
 struct Params { ${paneLayout.map(([name, type]) => name + ': ' + type).join(', ')} }
@@ -84,7 +85,7 @@ fn beyond(at: vec2f) -> f32 {
   let share = max(u.share, orbit * u.above);
   if (share > 0.0) {
     let lit = max(texel.rgb, vec3f(0.0)) * u.exposure;
-    let print = forAgx(developed(lit * exp2(0.3 * orbit), at.xy / vec2f(textureDimensions(source, 0))));
+    let print = forAgx(developed(lit * exp2(u.lift * orbit), at.xy / vec2f(textureDimensions(source, 0))));
     // (a sun keeps the light its glare is made of)
     c = mix(c, mix(print, lit, smoothstep(3.4, 5.6, stops)) / u.exposure, share);
   }
@@ -100,6 +101,8 @@ export class WindowExposure {
     this.gain = 1;
     this.stops = 0;
     this.scene = 0;
+    this.bright = 0;
+    this.hold = 0;        // stops by which a world from orbit is held back for its cloud
     this.exposure = 1;
     this.active = false;
     this.night = 0; // how far the dark has taken the colours of the land
@@ -132,10 +135,11 @@ export class WindowExposure {
    * sun: how far the sun is up, for the film's meter.
    */
   follow(dt, { reference, cabin, daylight, sun, day = 0, orbit = 0, reach = 1, near = 0 }) {
-    if (!this.active) this.scene = 0;
+    if (!this.active) this.scene = this.bright = 0;
     this.active = true;
-    if (this.scene > 0) this.stops = approachExposure(this.stops, printBias(this.scene, reference, daylight, this.printed, sun), dt);
+    if (this.scene > 0) this.stops = approachExposure(this.stops, printBias(this.scene, reference, daylight, this.printed, sun, this.bright), dt);
     this.exposure = reference * 2 ** this.stops;
+    this.#holdBack(dt, orbit);
     this.gain = this.exposure / Math.max(cabin, 1e-6);
     this.day = day;
     this.orbit = orbit;
@@ -151,9 +155,16 @@ export class WindowExposure {
 
   rest() { this.active = false; this.gain = 1; this.day = this.orbit = 0; }
 
+  #holdBack(dt, orbit) {
+    if (!(orbit > 0)) this.hold = 0;
+    else if (this.bright > 0) this.hold = approachExposure(this.hold, highlightBias(this.bright, this.exposure * 2 ** ORBIT_LIFT, HOLD.above), dt);
+  }
+
   /** The next frame seen from outside, where the grade does all but this. */
-  overlook({ exposure, orbit, reach }) {
+  overlook({ exposure, orbit, reach, dt = 0 }) {
+    if (!(orbit > 0)) this.bright = 0; // (nothing is metered here then)
     this.exposure = exposure;
+    this.#holdBack(dt, orbit);
     this.orbit = orbit;
     this.reach = Math.max(reach, 1);
     this.near = 0;
@@ -168,7 +179,7 @@ export class WindowExposure {
     const changed = Math.abs(this.gain - 1) > 0.004 || night > 0.004 || this.day + this.orbit + share > 0.004;
     if (!this.active && !changed) return false;
     const encoder = this.device.createCommandEncoder({ label: 'window' });
-    const slot = this.active && this.slots.find((s) => !s.busy);
+    const slot = (this.active || this.orbit > 0) && this.slots.find((s) => !s.busy);
     if (slot) {
       this.meter.uniforms.source.value = world.texture;
       this.meter.render(this.target, { encoder });
@@ -187,6 +198,7 @@ export class WindowExposure {
       for (const name of ['gain', 'exposure', 'day', 'orbit', 'reach', 'near']) uniforms[name].value = this[name];
       uniforms.night.value = night;
       uniforms.above.value = above;
+      uniforms.lift.value = ORBIT_LIFT + this.hold;
       uniforms.unproject.value = this.camera.projectionMatrixInverse;
       uniforms.source.value = world.texture;
       uniforms.depth.value = depth;
@@ -196,7 +208,8 @@ export class WindowExposure {
     if (!slot) return changed;
     slot.busy = true;
     slot.buffer.mapAsync(GPUMapMode.READ).then(() => {
-      this.scene = measureRadiance(new Uint16Array(slot.buffer.getMappedRange()), WIDTH, HEIGHT, this.bytesPerRow / 2).scene;
+      const { scene, bright } = measureRadiance(new Uint16Array(slot.buffer.getMappedRange()), WIDTH, HEIGHT, this.bytesPerRow / 2);
+      this.scene = scene; this.bright = bright;
       slot.buffer.unmap();
       slot.busy = false;
     }).catch(() => {});
