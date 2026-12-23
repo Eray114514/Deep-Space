@@ -3,7 +3,7 @@
 // the cards and the leaves have to tell the same plant.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildTreeSpecies, disposeTreeSpecies, treeEntries } from '../src/vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, packTree, treeEntries, unpackTree } from '../src/vegetation/tree-species.js';
 import { LEAF_FORMS, LEAF_SHAPES, drawLeafForm } from '../src/vegetation/procgen/leaf-form.js';
 import { LEAF_SPRIGS, growLeafSprig, sprigMesh } from '../src/vegetation/procgen/leaf-sprig.js';
 
@@ -55,5 +55,12 @@ for (const kind of Object.keys(LEAF_FORMS)) {
   const first = sum(drawLeafForm(kind, 0, 96));
   assert.equal(sum(drawLeafForm(kind, 0, 96)), first);
   assert.notEqual(sum(drawLeafForm(kind, 1, 96)), first);
+}
+// A plant grown in a thread (src/vegetation/tree-nursery.js) comes back with its leaves.
+{
+  const { sprigs } = trees.shrub.geometries.near.userData, own = { ...sprigs, texture: null, data: [...sprigs.texture.image.data], places: [...sprigs.places] };
+  const { tree, buffers } = packTree(trees.shrub), back = unpackTree(structuredClone(tree, { transfer: buffers })).geometries.near.userData.sprigs;
+  assert.ok(back?.texture.isDataTexture, 'the leaves were lost on the way');
+  assert.deepEqual({ ...back, texture: null, data: [...back.texture.image.data], places: [...back.places] }, own);
 }
 console.log('PASS: real leaves stand where the cards say, at four levels, drawn the same every time');
