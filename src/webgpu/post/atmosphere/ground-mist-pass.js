@@ -57,6 +57,27 @@ export class GroundMistPassWebGPU {
       uShift: { value: new THREE.Vector3() }, uSunHeight: { value: 0 },
     };
     this.last = null;
+    this.draw = new WgslPass(renderer, { label: 'ground mist', code: mistDrawWGSL, layout: mistDrawLayout, textures: mistDrawTextures, loadOp: 'load',
+      targets: [{ blend: { color: { srcFactor: 'one', dstFactor: 'src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } } }],
+      uniforms: { tSceneDepth: { value: null }, tAir: { value: null }, uInvProjection: { value: new THREE.Matrix4() },
+        uCameraFar: { value: 0 }, uTurn: { value: 0 }, uShow: { value: 0 } } });
+  }
+
+  #program(label, code) {
+    const module = this.renderer.backend.device.createShaderModule({ label, code });
+    return { label, layout: 'auto', compute: { module, entryPoint: 'main' } };
+  }
+
+  /** Compile ahead, while the game loads. Otherwise the first fall into the haze stops for it. */
+  async prewarm() {
+    const { device } = this.renderer.backend;
+    const [inject, gather] = await Promise.all([
+      device.createComputePipelineAsync(this.#program('mist cells', mistInjectWGSL)),
+      device.createComputePipelineAsync(this.#program('mist gathered', mistGatherWGSL)),
+      this.draw.prewarmAsync('rgba16float'),
+    ]);
+    this.inject ??= inject;
+    this.gather ??= gather;
   }
 
   #allocate() {
@@ -73,13 +94,9 @@ export class GroundMistPassWebGPU {
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
     this.layout = computeUniformLayout(mistLayout);
     this.buffer = device.createBuffer({ label: 'mist', size: this.layout.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const pipe = (label, code) => device.createComputePipeline({ label, layout: 'auto', compute: { module: device.createShaderModule({ label, code }), entryPoint: 'main' } });
-    this.inject = pipe('mist cells', mistInjectWGSL);
-    this.gather = pipe('mist gathered', mistGatherWGSL);
-    this.draw = new WgslPass(this.renderer, { label: 'ground mist', code: mistDrawWGSL, layout: mistDrawLayout, textures: mistDrawTextures, loadOp: 'load',
-      targets: [{ blend: { color: { srcFactor: 'one', dstFactor: 'src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } } }],
-      uniforms: { tSceneDepth: { value: null }, tAir: { value: this.air }, uInvProjection: { value: new THREE.Matrix4() },
-        uCameraFar: { value: 0 }, uTurn: { value: 0 }, uShow: { value: 0 } } });
+    this.inject ??= device.createComputePipeline(this.#program('mist cells', mistInjectWGSL));
+    this.gather ??= device.createComputePipeline(this.#program('mist gathered', mistGatherWGSL));
+    this.draw.uniforms.tAir.value = this.air;
   }
 
   // How far the eye stands among trees.

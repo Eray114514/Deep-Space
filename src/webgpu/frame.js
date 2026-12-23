@@ -19,6 +19,7 @@ import { IndirectLight } from './post/indirect-light.js';
 import { WebGPUFramePacer } from './frame-pacer.js';
 import { renderWithStableCulling, WorldForegroundPass } from './world/foreground.js';
 import { makeSubmergedBackground } from './world/submerged-background.js';
+import { prewarmLandSky } from './world/land-sky.js';
 
 /* ------------------------------------------------------------ inert passes */
 
@@ -509,7 +510,9 @@ export class WebGPUFramePipeline {
     this.world ||= webgpuPort('world-renderer')?.(this.renderer);
     this.world?.vegetation?.prewarm();
     this.post?.gtao?.prewarm();
-    await this.indirectLight?.prewarm?.();
+    await Promise.all([this.indirectLight?.prewarm?.(),
+      LOOK.mist && this.post?.mist?.prewarm(),
+      (LOOK.landsky || LOOK.mist) && prewarmLandSky(this.renderer.backend.device)]);
   }
 
   submitFrame(work) {
