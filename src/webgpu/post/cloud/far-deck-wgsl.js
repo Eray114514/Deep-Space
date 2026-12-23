@@ -53,6 +53,7 @@ struct DeckAir {
   bands: vec4f,
   at: vec3f,   // where the wind has carried it from
   flow: vec3f,
+  shield: f32, // of a great storm (stormLevel())
 }
 fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
   // How much of the column thermalShape() fills with towers, with the bank
@@ -81,7 +82,9 @@ fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
     deckKept(41000.0, width).z, deckKept(8300.0, width).y);
   // Under an inversion the air turns over in cells that touch, bright in the
   // middle with dark clefts between them.
-  let sheet = max(smoothstep(300.0, 1500.0, w.layers.x - w.bounds.z), max(deep, shelf)) * smoothstep(0.3, 0.75, share);
+  let shield = smoothstep(0.04, 0.4, w.storm);
+  let sinks = 1.0 - smoothstep(-0.75, 0.0, w.storm);
+  let sheet = max(smoothstep(300.0, 1500.0, w.layers.x - w.bounds.z), max(deep, shelf)) * smoothstep(0.3, 0.75, share) * (1.0 - sinks);
   // Ever smaller folds hold nearly as much of the water as the cells: what one
   // sees of the edge of a cloud depends on how closely one looks.
   let lumps = dot(vec4f(0.44, 0.3, 0.34, 0.3), small) + dot(vec4f(0.24, 0.2, 0.2, 0.16), grain);
@@ -111,10 +114,12 @@ fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
     }
     body += (1.0 - sheet) * free;
   }
+  // The shield of a great storm is whole. Between two of them the sky opens.
+  body = mix(body, 1.3 + 0.3 * body, shield) - 2.0 * sinks;
   // The noise of a sheet spreads less than that of broken cloud.
   let spread = 1.0 - 0.38 * sheet;
   let hidden = spread * spread * max(0.0, 1.0 - dot(mix(vec4f(0.09, 0.25, 0.46, 0.2), vec4f(0.28, 0.36, 0.26, 0.1), sheet), seen));
-  return DeckAir(body, hidden, spread, level, middle, bank, deep, shelf, lumps + 0.35 * cells.g, wide, bands, folds.at, flow);
+  return DeckAir(body, hidden, spread, level, middle, bank, deep, shelf, (lumps + 0.35 * cells.g) * (1.0 - 0.6 * shield), wide, bands, folds.at, flow, shield);
 }
 
 fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
@@ -157,6 +162,15 @@ fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
   let veil = smoothstep(-1.1, 2.3, 0.7 * strands.r + 0.3 * strands.g + 0.5 * wide.r + 0.25 * bands.r);
   deck.ice = 2.4 * w.layers.y * w.layers.y * veil * exp(0.3 * fibres.r + 0.28 * fibres.g + 0.2 * fibres.b - 0.1);
   deck.folds = air.lumps;
+  // The shield of a great storm: thick round the core, frayed and thin at the rim.
+  if (w.storm > 0.0) {
+    let frayed = w.storm * (1.0 + 0.2 * bands.b + 0.16 * bands.a + 0.12 * strands.g + 0.05 * fibres.r + 0.04 * fibres.g);
+    let solid = smoothstep(0.06, 0.32, frayed);
+    deck.top = mix(deck.top, w.bounds.x + (9300.0 + 900.0 * smoothstep(0.5, 0.9, w.storm)) * tropo, solid);
+    deck.tau = mix(deck.tau, 7.0 + 58.0 * pow(max(frayed, 0.0), 1.5), solid);
+    deck.cover = mix(deck.cover, 1.0, solid);
+    deck.ice += 2.4 * smoothstep(0.0, 0.24, frayed) * (1.0 - smoothstep(0.3, 0.7, frayed));
+  }
   return deck;
 }
 
@@ -211,8 +225,9 @@ fn deckFacing(q: vec3f, star: vec3f, w: Column, deck: Deck, width: f32) -> f32 {
     let there = deckWeather(q + along * d);
     let cover = min(1.0, there.bounds.w);
     let deep = smoothstep(0.95, 1.65, there.bounds.y);
-    let top = there.bounds.x + mix(1500.0, 7600.0 * there.bounds.y, deep) * (U.uShellDepth / 11000.0);
-    shade = max(shade, cover * smoothstep(-400.0, 1300.0, top - height));
+    let shield = smoothstep(0.04, 0.3, there.storm);
+    let top = there.bounds.x + mix(mix(1500.0, 7600.0 * there.bounds.y, deep), 9300.0, shield) * (U.uShellDepth / 11000.0);
+    shade = max(shade, max(cover * (1.0 - smoothstep(0.0, 0.5, -there.storm)), shield) * smoothstep(-400.0, 1300.0, top - height));
   }
   // Billows and towers stand in each other's light: a field of them sends back
   // less than a flat sheet would.
@@ -224,8 +239,28 @@ fn deckFacing(q: vec3f, star: vec3f, w: Column, deck: Deck, width: f32) -> f32 {
 // The columns of the forecast before the clouds gathered in them: the deck brings
 // the same gatherings itself, down to those too small for the forecast.
 export const deckWeatherWGSL = /* wgsl */`
+// The storms differ so much from one texel of the forecast to the next that a straight
+// line between two of them would show. This is a cubic through sixteen, in four looks.
+fn stormAt(uv: vec2f) -> f32 {
+  let size = vec2f(textureDimensions(tForecast, 0));
+  let at = uv * size - 0.5;
+  let f = fract(at);
+  let e = 1.0 - f;
+  let w0 = e * e * e / 6.0;
+  let w3 = f * f * f / 6.0;
+  let w1 = 0.6666667 - f * f * (1.0 - 0.5 * f);
+  let low = w0 + w1;
+  let high = 1.0 - low;
+  let here = floor(at) + 0.5;
+  let a = (here - 1.0 + w1 / low) / size;
+  let b = (here + 1.0 + w3 / high) / size;
+  let below = mix(textureSampleLevel(tForecast, sNoise, vec2f(b.x, a.y), 5, 0).w, textureSampleLevel(tForecast, sNoise, a, 5, 0).w, low.x);
+  let above = mix(textureSampleLevel(tForecast, sNoise, b, 5, 0).w, textureSampleLevel(tForecast, sNoise, vec2f(a.x, b.y), 5, 0).w, low.x);
+  return mix(above, below, low.y);
+}
 fn deckWeather(q: vec3f) -> Column {
   var w = thermalWeather(q);
+  w.storm = stormAt(forecastUV(q));
   let whole = textureSampleLevel(tForecast, sNoise, forecastUV(q), 4, 0);
   w.bounds = vec4f(w.bounds.x, whole.xyz);
   w.layers.x = whole.w;

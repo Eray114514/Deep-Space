@@ -61,7 +61,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   textureStore(result, index, 1, column.drift);
   textureStore(result, index, 2, column.layers);
   textureStore(result, index, 4, vec4f(whole.bounds.yzw, whole.layers.x));
-  textureStore(result, index, 5, vec4f(column.carried / 64.0, 0.0));
+  textureStore(result, index, 5, vec4f(column.carried / 64.0, whole.storm));
 }
 `;
 
@@ -79,7 +79,7 @@ ${thermalFieldWGSL}
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2i(U.uGrid.xy);
   if (any(vec2i(id.xy) >= size)) { return; }
-  var most = Column(vec4f(-100000.0), vec4f(0.0), vec4f(-100000.0), vec3f(0.0));
+  var most = Column(vec4f(-100000.0), vec4f(0.0), vec4f(-100000.0), vec3f(0.0), 0.0, 0.0);
   var least = 100000.0;
   var clearest = 1.0;
   for (var i = 0; i < 16; i++) {
