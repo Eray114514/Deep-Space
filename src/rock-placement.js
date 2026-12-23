@@ -98,6 +98,13 @@ const BLOCK_SIZE = [2, 9];
 // broken stone the soil has filled all but the heads.
 const BED = { stone: [.2, .26], woodStone: [.22, .28], shoreStone: [.2, .3], barStone: [.30, .22], drift: [.10, .08], boulder: [.17, .24], shore: [.17, .24], ledge: [.14, .2],
   outcrop: [.08, 0], snow: [.1, .12], cobble: [.24, .3], pebbles: [.4, .2], rubble: [.42, .22], log: [.05, 0], stump: [.05, 0], snag: [.05, 0], stick: [.14, 0] };
+// For a stone that was scanned, the depths at which most of its edge is steep where
+// the ground cuts it. Any shallower and its sides draw in below, so that it hangs
+// over a gap; any deeper and they lean in above, and what is left is a flat cap
+// with a thin edge. tools/rock-seats.mjs works them out from the shapes.
+export const SEAT = { granite_rock: [.09, .13], beach_rock: [.11, .17], volcanic_slab: [.05, .11], forest_cluster_rock: [.06, .18], dolerite_rock_a: [.33, .40],
+  sandstone_boulder_a: [.10, .17], sandstone_boulder_b: [.12, .18], sandstone_boulder_c: [.34, .46], canyon_sandstone_boulder: [.10, .18], nordic_beach_boulder: [.17, .26], porous_lava_rock: [.29, .35], mossy_forest_boulder: [.18, .40],
+  icelandic_boulder: [.22, .36], lichened_forest_boulder: [.27, .37], tundra_boulder: [.32, .40], sharp_granite: [.28, .46], dolerite_rock_b: [.42, .55] };
 // and how far, in radians, it has come to rest off the way it was scanned
 const TIP = { stone: .3, woodStone: .3, shoreStone: .26, barStone: .22, cobble: .34, boulder: .17, shore: .15 };
 // Blown sand, dust, ash and firn, or in a wood the duff, on what stands in it.
@@ -283,7 +290,8 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     const axis = new Vector3().copy(_up).lerp(_normal, lean).normalize();
     const tilt = Math.hypot(ex, ez) / reach;
     const [bed, deeper] = BED[role];
-    let sink = (1 - lean) * tilt * footprint + (bed + deeper * unit(laneSeed, 16)) * asset.about.size[1] * scale;
+    const [least, most] = TIP[role] && role !== 'cobble' && SEAT[asset.id] || [bed, bed + deeper];
+    let sink = (1 - lean) * tilt * footprint + (least + (most - least) * unit(laneSeed, 16)) * asset.about.size[1] * scale;
     // on level ground only the head of a crag stands out of the turf, a tor
     if (role === 'outcrop') sink += (0.18 + 0.3 * unit(laneSeed, 10)) * (1 - smooth(0.1, 0.4, tilt)) * asset.about.size[1] * scale;
     const tip = TIP[role];

@@ -11,6 +11,7 @@ import { BarePages } from '../bare-pages.js';
 import { GRID_MORPH } from '../grid-morph.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
+import { FOOT_SHADE_WGSL, HEAP_FULL, HEAP_GONE } from '../../../ground-feet.js';
 import { SURFACE_ATMOSPHERE_WGSL, SURFACE_LAYOUT, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 
 const LAYERS = NEAR_SCANS.length, layerOf = (id) => NEAR_SCANS.findIndex((scan) => scan.id === id);
@@ -55,6 +56,9 @@ struct VOut {
   @location(3) vDirectionalShadowCoord0: vec4f,
   @location(4) vLocalNrm: vec3f,
   @location(5) vExtra: vec4f,
+  @location(6) vLean: vec3f,   // of a heap, on top of how the plain ground under it leans
+  @location(7) vFoot: vec2f,   // how far off its stone is, and its share of small stones, or under 0 of blown snow (looseAt in src/ground-heaps.js)
+  @location(8) vAside: vec3f,  // which way that stone is not
 }
 @vertex fn vs(
   @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aLocal: vec3f,
@@ -62,10 +66,18 @@ struct VOut {
   @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec3f,
   @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
 ) -> VOut {
-  let morph = gridMorphValue(gridBand); var out: VOut;
+  let band = gridMorphValue(gridBand); let morph = max(band, 0.0); var out: VOut;
   out.vLocalNrm = normalize(normal + aNormalDelta * morph); out.vLocalPos = aLocal + aPositionDelta * morph; out.vExtra = aExtra + aExtraDelta * morph;
-  let transformed = position + aPositionDelta * morph + landingOffset(out.vLocalPos); let view = object.modelViewMatrix * vec4f(transformed, 1.0);
-  out.position = frame.projectionMatrix * view; out.vViewPosition = -view.xyz; out.vFogDepth = -view.z;
+  var transformed = position + aPositionDelta * morph + landingOffset(out.vLocalPos);
+  // what the ground has piled against a stone (src/ground-heaps.js), as in terrain-wgsl.js
+  out.vFoot = vec2f(9.0, 0.0);
+  if (band < 0.0) {
+    let stands = 1.0 - smoothstep(${HEAP_FULL}.0, ${HEAP_GONE}.0, length((object.modelViewMatrix * vec4f(transformed, 1.0)).xyz)); let up = normalize(aLocal);
+    transformed -= up * ((aPositionDelta.x + 0.03) * (1.0 - stands)); out.vLocalNrm = aNormalDelta; out.vAside = aMatDelta; out.vFoot = vec2f(aPositionDelta.y + 9.0 * (1.0 - stands), select(max(aPositionDelta.z - 2.0, 0.0), aPositionDelta.z, aPositionDelta.z < 0.0) * stands);
+    out.vLean = (aNormalDelta / max(dot(aNormalDelta, up), 0.2) - normal / max(dot(normal, up), 0.2)) * stands;
+  }
+  let view = object.modelViewMatrix * vec4f(transformed, 1.0);
+  out.position = frame.projectionMatrix * vec4f(view.xyz * select(1.0, 0.9995, band < 0.0), 1.0); out.vViewPosition = -view.xyz; out.vFogDepth = -view.z;
   if (lights.numDirectionalShadows > 0u) {
     let facing = transformNormalByInverseViewMatrix(normalize(object.normalMatrix * out.vLocalNrm), frame.viewMatrix);
     out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0] * (object.modelMatrix * vec4f(transformed, 1.0) + vec4f(facing * lights.directionalLightShadows[0].shadowNormalBias, 0.0));
@@ -79,6 +91,8 @@ struct VOut {
 
 const LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 struct Scan { shade: vec3f, height: f32, slope: vec2f, rough: f32, open: f32 }
+
+${FOOT_SHADE_WGSL}
 
 // A scan without its repeat: each cell of a hexagonal grid takes it from its
 // own place, and the nearest three are blended by what stands proud in them.
@@ -211,6 +225,18 @@ fn ripples(g: BareGround, turns: vec2f, steep: f32, wander: f32) -> vec3f {
   let rise = mix(1.0, -2.1, smoothstep(0.60, 0.74, t)) * (1.0 - smoothstep(0.95, 1.0, t) * 0.6); return vec3f(normalize(turns) * (rise * steep), smoothstep(0.35, 0.66, t) * (1.0 - smoothstep(0.66, 0.86, t)));
 }
 
+// What was blown against a stone thins out over the ground in tongues, that lie as the
+// frost about them does: how much of it there is where the heap has that share, and in xyz
+// how its edges stand up.
+fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
+  if (share <= 0.0 || share >= 1.0 || g.weight <= 0.0) { return vec4f(0.0, 0.0, 0.0, saturate(share)); }
+  let key = g.face * 64 + 20; let bent = vec2f(0.0, 0.3 * grain(spot(g, vec2i(0), vec2f(0.0)), key).x); let near = 1.0 - smoothstep(0.012, 0.05, footprint);
+  let a = grain(spot(g, vec2i(0, -2), bent), key + 1) - vec3f(0.5, 0.0, 0.0); let b = grain(spot(g, vec2i(-1, -3), bent), key + 2) - vec3f(0.5, 0.0, 0.0); let c = (grain(spot(g, vec2i(-3, -5), bent), key + 3) - vec3f(0.5, 0.0, 0.0)) * near;
+  let texel = 1.5707963 * U.uBarePage.y / (${PAGE}.0 * f32(1u << u32(U.uBarePage.x - 1.0))); let t = saturate((share - 0.75 * saturate(0.5 + 0.85 * a.x + 0.5 * b.x + 0.35 * c.x)) / 0.25);
+  let lean = 0.85 * a.yz * vec2f(1.0, 4.0) + 0.5 * b.yz * vec2f(2.0, 8.0) + 0.35 * c.yz * vec2f(8.0, 32.0);
+  return vec4f(-(g.du * lean.x + g.dv * lean.y) * (6.0 * t * (1.0 - t) * 3.0 * 0.007 / texel), t * t * (3.0 - 2.0 * t) * mix(0.6, 1.0, smoothstep(0.1, 0.55, share)));
+}
+
 @diagnostic(off, derivative_uniformity)
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
   vViewPosition = in.vViewPosition; vLocalPos = in.vLocalPos;
@@ -220,7 +246,7 @@ fn ripples(g: BareGround, turns: vec2f, steep: f32, wander: f32) -> vec3f {
   let viewDist = length(vViewPosition); let offset = U.uTerrainViewToLocal * -vViewPosition; let px = dpdx(offset); let py = dpdy(offset); let footprint = max(length(px), length(py));
   let up = normalize(vLocalPos); let ground = bareGround(offset, vLocalPos, px, py);
   let meshN = normalize(in.vLocalNrm); var slope = mix(up - meshN / max(dot(meshN, up), 0.2), ground.slope, ground.weight);
-  let tone = mix(vec4f(in.vExtra.z * 2.0, in.vExtra.w, in.vExtra.x, in.vExtra.y), ground.tone, ground.weight); let steep = length(slope); let ice = select(0.0, 1.0, U.uBareMake.x == 1.0); let hot = select(0.0, tone.w, U.uBareMake.x == 2.0);
+  let blown = blownSnow(ground, -in.vFoot.y, footprint); let drift = blown.w; let own = mix(vec4f(in.vExtra.z * 2.0, in.vExtra.w, in.vExtra.x, in.vExtra.y), ground.tone, ground.weight); let tone = own * vec4f(1.0, vec3f(1.0 - drift)); let steep = length(slope); let ice = select(0.0, 1.0, U.uBareMake.x == 1.0); let hot = select(0.0, tone.w, U.uBareMake.x == 2.0);
 
   // ---- what lies here
   var rock = saturate(tone.y + smoothstep(0.62, 0.95, steep) * 0.7 * (1.0 - ice)); let light = tone.x;
@@ -235,15 +261,15 @@ fn ripples(g: BareGround, turns: vec2f, steep: f32, wander: f32) -> vec3f {
     let here = ground.weight * (1.0 - smoothstep(8.0, 24.0, seenAs)); let mid = 1.0 - smoothstep(2.0, 6.0, seenAs); let fine = 1.0 - smoothstep(0.5, 1.6, seenAs);
     let a = grain(spot(ground, vec2i(6), vec2f(0.0)), key + 1) - vec3f(0.5, 0.0, 0.0); let b = (grain(spot(ground, vec2i(4), a.yz * 9.0), key + 2) - vec3f(0.5, 0.0, 0.0)) * mid; let c = (grain(spot(ground, vec2i(3, 1), b.yz * 3.0), key + 3) - vec3f(0.5, 0.0, 0.0)) * fine;
     let d = (grain(spot(ground, vec2i(1, -1), c.yz * 2.0), key + 12) - vec3f(0.5, 0.0, 0.0)) * fine;
-    let bar = 0.05 + 0.35 * tone.z - 0.28 * tone.w - 0.3 * smoothstep(0.1, 0.7, steep) + 0.5 * rock; let t = saturate((0.5 * a.x + 0.34 * b.x + 0.2 * c.x + 0.1 * d.x - bar) / 0.05); hard = t * t * (3.0 - 2.0 * t) * here;
-    let lean = 0.5 * a.yz / 64.0 + 0.34 * b.yz / 16.0 + 0.2 * c.yz / vec2f(8.0, 2.0) + 0.1 * d.yz / vec2f(2.0, 0.5); loose -= (ground.du * lean.x + ground.dv * lean.y) * (6.0 * t * (1.0 - t) / 0.05 * 0.11 / texel * here);
+    let bar = 0.05 + 0.35 * own.z - 0.28 * own.w - 0.3 * smoothstep(0.1, 0.7, steep) + 0.5 * rock; let t = saturate((0.5 * a.x + 0.34 * b.x + 0.2 * c.x + 0.1 * d.x - bar) / 0.05); hard = t * t * (3.0 - 2.0 * t) * here * (1.0 - drift);
+    let lean = 0.5 * a.yz / 64.0 + 0.34 * b.yz / 16.0 + 0.2 * c.yz / vec2f(8.0, 2.0) + 0.1 * d.yz / vec2f(2.0, 0.5); loose -= (ground.du * lean.x + ground.dv * lean.y) * (6.0 * t * (1.0 - t) / 0.05 * 0.11 / texel * here * (1.0 - drift));
     // no seam runs ruler-straight
     let wander = (vec2f(grain(spot(ground, vec2i(1), vec2f(0.0)), key + 4).x, grain(spot(ground, vec2i(1), vec2f(0.0)), key + 7).x) - 0.5) * (0.9 * fine); var open_ = 0.0; var vein = 0.0;
     for (var i = 0; i < 2; i++) {
       let k = 5 - 2 * i; let show = here * select(fine, mid, i == 0); if (show < 0.02) { continue; }
       let s = seam(spot(ground, vec2i(k), b.yz * 2.0 + wander), key + 8 + i, select(0.02, 0.026, i == 0)); let r = s.z;
       let fall = 0.25 * smoothstep(0.9, 1.5, r) * (1.0 - smoothstep(1.5, 3.2, r)) - 1.2 * smoothstep(0.3, 0.6, r) * (1.0 - smoothstep(0.7, 1.1, r));
-      let held = show * mix(0.25, 1.0, hard) * smoothstep(-0.2, 0.14, a.x + 0.3 * b.x); loose += (ground.du * s.x + ground.dv * s.y) * fall * held; open_ = max(open_, (1.0 - smoothstep(0.5, 1.0, r)) * held);
+      let held = show * (1.0 - drift) * mix(0.25, 1.0, hard) * smoothstep(-0.2, 0.14, a.x + 0.3 * b.x); loose += (ground.du * s.x + ground.dv * s.y) * fall * held; open_ = max(open_, (1.0 - smoothstep(0.5, 1.0, r)) * held);
     }
     var cloudy = 1.0; let close_ = 1.0 - smoothstep(0.03, 0.16, seenAs);
     if (hard > 0.02 && fine > 0.02) {
@@ -299,7 +325,7 @@ fn ripples(g: BareGround, turns: vec2f, steep: f32, wander: f32) -> vec3f {
     let chart = offset * U.uScanFrame; let cx = px * U.uScanFrame; let cy = py * U.uScanFrame; let scale = U.uScanPhase[0].w; let wideScale = U.uScanPhase[1].w; let wideK = smoothstep(7.0, 34.0, viewDist);
     let q = chart * scale + U.uScanPhase[0].xyz; let w = chart * wideScale + U.uScanPhase[1].xyz; let lit = viewDist < 90.0;
     let axes = abs(meshN * U.uScanFrame); let side = smoothstep(0.55, 1.1, steep); let flank = axes.x > axes.y;
-    let rubble = saturate(max(smoothstep(0.12, 0.5, tone.y + 0.5 * steep) * 1.2 * (1.0 - sand), stones) - rock); let share = vec3f(max(0.0, 1.0 - rock - rubble), rubble, rock); let layers = vec3i(U.uBareMake.yzw);
+    let rubble = saturate(max(max(smoothstep(0.12, 0.5, tone.y + 0.5 * steep) * 1.2 * (1.0 - sand), stones), 0.8 * in.vFoot.y) - rock); let share = vec3f(max(0.0, 1.0 - rock - rubble), rubble, rock); let layers = vec3i(U.uBareMake.yzw);
     var shade = vec3f(0.0); var tilt = vec2f(0.0); var total = 0.0; var rough = 0.0; var hollow = 0.0; var stand = 0.0;
     for (var i = 0; i < 3; i++) {
       if (share[i] < 0.02) { continue; }
@@ -321,7 +347,7 @@ fn ripples(g: BareGround, turns: vec2f, steep: f32, wander: f32) -> vec3f {
     loose -= (U.uScanFrame[0] * tilt.x + U.uScanFrame[1] * tilt.y) * depth;
   }
   base = mix(base, U.uBareColour[1] * mix(light, 1.0, 0.6) * mix(1.0, dot(base, LUMA) / max(dot(U.uBareColour[0], LUMA) * light, 0.01), near * 0.8), rock);
-  slope += loose; let localN = normalize(up - slope);
+  slope += loose + in.vLean + blown.xyz; let localN = normalize(up - slope); let beside = exp(-max(in.vFoot.x, 0.0) * vec2f(1.0, 6.0)) * (1.0 - 0.85 * max(-in.vFoot.y - 1.0, 0.0)); open *= (1.0 - 0.25 * beside.x) * (1.0 - 0.4 * beside.y); base *= 1.0 - 0.3 * beside.y;
 
   // ---- light
   var diffuseColor = vec4f(base * U.diffuse, 1.0); var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0)); var totalEmissiveRadiance = vec3f(0.0); var cold = 1.0;
@@ -344,6 +370,7 @@ fn ripples(g: BareGround, turns: vec2f, steep: f32, wander: f32) -> vec3f {
       if (U.uLocalStarCount > 1) { gStarTrans1 *= mix(1.0, bareSun(ground, up, gStarDir1, soft.y), ground.weight); }
     } else { gSunContact = mix(1.0, bareSun(ground, up, gStarDir0, soft.x), ground.weight); }
   }
+  gSunContact *= (1.0 - 0.75 * beside.y) * (1.0 - footShade(in.vFoot.x, in.vAside, gStarDir0));   // (the shadow map does not reach into the crack along a stone)
   let normal = normalize(localN * U.uTerrainViewToLocal);
   var material: PhysicalMaterial; material.diffuseColor = diffuseColor.rgb; material.diffuseContribution = diffuseColor.rgb; material.metalness = 0.0;
   let dn = max(abs(dpdx(normal)), abs(dpdy(normal))); material.roughness = min(max(roughness, 0.2) + max(max(dn.x, dn.y), dn.z), 1.0);

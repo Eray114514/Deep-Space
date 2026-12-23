@@ -13,7 +13,9 @@
 // read off the very mesh that is drawn, as its shader does.
 import * as THREE from 'three';
 import { domeOf, GRAVEL, SHINGLE_DIRECTORY, SHINGLE_SHOWN, SHINGLE_TILE, shingleBed, stonyBeach, unpackStones } from '../../shingle-bed.js';
-import { HEAD, NODES, PLACE, RUN, STONES_SHOWN } from './shingle-stones-wgsl.js';
+import { HEAD, HEAP, HEAP_SIDE, heapWord, HEAPS, NODES, PLACE, RUN, STONES_SHOWN, TILES as SLOTS } from './shingle-stones-wgsl.js';
+import { barHeaps } from '../../ground-feet.js';
+import { looseAt } from '../../ground-heaps.js';
 import { shingleMaterial } from './materials/shingle-wgsl.js';
 import { landColours } from './materials/land-cover-wgsl.js';
 import { LAND } from '../../landform/palette.js';
@@ -21,7 +23,7 @@ import { terrainScanChart, SCAN_SCALES } from '../../terrain-detail-frame.js';
 import { fieldFootprints } from '../../vegetation/plant-footprints.js';
 import { directionToCubeFaceUV } from '../../quadtree.js';
 
-const REACH = 30, SLOTS = 704, ABOVE = 45;    // metres about the eye; tiles with stones on them; metres over the ground
+const REACH = 30, ABOVE = 45;    // metres about the eye; tiles with stones on them; metres over the ground
 const REBASE = 60, LOOK_AGAIN = 0.8;
 // From how wide on the retina a stone has the finer meshes: half its width over its distance
 const FINE = [0.030, 0.0095], DOMES = [[22, 6, 3], [12, 4, 2], [7, 2, 1]];
@@ -69,10 +71,11 @@ export class ShingleStones {
 
   constructor(planet) {
     this.planet = planet; this.tiles = new Map(); this.shown = []; this.about = []; this.free = Array.from({ length: SLOTS }, (_, i) => SLOTS - 1 - i);
-    this.places = new Float32Array(4 * (HEAD + SLOTS * PLACE)); this.runs = new Uint32Array(4 * 1024); this.origin = null;
+    this.heaps = new Map(); this.heapSlots = Array.from({ length: HEAPS }, (_, i) => HEAPS - 1 - i); this.heaped = 0;
+    this.places = new Float32Array(4 * (HEAD + SLOTS * PLACE + HEAPS * HEAP)); this.runs = new Uint32Array(4 * 1024); this.origin = null;
     // what vegetation-visibility.js asks of one who shows plants
     this.cut = 0; this.full = 1; this.power = 1; this.fade = 0; this.end = REACH; this.spans = DOMES.map(() => ({ first: 0, runs: 0, trees: 0 }));
-    this.field = { planet, radius: REACH, origin: new THREE.Vector3(), revision: 0 };
+    this.field = { planet, radius: REACH, origin: new THREE.Vector3(), revision: 0, contactReach: 0 };
     const land = landColours(planet.pal ?? {}), of = (name) => land[LAND.findIndex(([n]) => n === name)], tone = of('dark').clone().lerp(of('pale'), 0.6), light = Math.max(0.01, 0.2126 * tone.x + 0.7152 * tone.y + 0.0722 * tone.z);
     this.chart = { uFrame: { value: new THREE.Matrix3() }, uPlot: { value: new THREE.Vector3() }, uCamL: { value: new THREE.Vector3() }, uTint: { value: tone.multiplyScalar(0.35 / light).addScalar(0.65) } };
     const material = this.material = shingleMaterial(this.chart);
@@ -106,6 +109,7 @@ export class ShingleStones {
     if (!this.at || Math.hypot(u - this.at[0], v - this.at[1]) > LOOK_AGAIN) this.look(u, v);
     // What has not been looked at yet, or where the ground is drawn in another way
     // since, finer or coarser as one goes: the nearest first
+    if (this.heaped !== barHeaps.version) this.heapUp();
     const start = performance.now();
     for (const tile of this.about) if (!this.holds(tile) && (!this.build(tile) || performance.now() - start > budget)) break;
     this.field.origin.copy(this.origin); fieldFootprints(this.field);
@@ -117,7 +121,35 @@ export class ShingleStones {
     this.base = [o.x * tx + o.y * ty + o.z * tz, o.x * bx + o.y * by + o.z * bz, o.x * nx + o.y * ny + o.z * nz];
     const wrap = (metres) => { const t = metres / SHINGLE_TILE; return t - 1024 * Math.floor(t / 1024); }, plot = this.base.map(wrap);
     places.set([tx, ty, tz, this.planet.R, bx, by, bz, 0, nx, ny, nz, 0, ...plot, 0]); chart.uFrame.value.fromArray(this.axes); chart.uPlot.value.fromArray(plot);
-    this.device.queue.writeBuffer(this.placed, 0, places, 0, 4 * HEAD); for (const tile of this.shown) this.send(tile);
+    this.device.queue.writeBuffer(this.placed, 0, places, 0, 4 * HEAD); for (const [heap, slot] of this.heaps) this.sendHeap(heap, slot); for (const tile of this.shown) this.send(tile);
+  }
+
+  // What is heaped against the great stones (ground-heaps.js), for those that lie on it
+  heapUp() {
+    const { heaps, heapSlots } = this; this.heaped = barHeaps.version;
+    for (const [heap, slot] of heaps) if (barHeaps.held.get(heap.rock) !== heap) { heapSlots.push(slot); heaps.delete(heap); }
+    for (const heap of barHeaps.held.values()) if (!heaps.has(heap) && heapSlots.length) { const slot = heapSlots.pop(); heaps.set(heap, slot); this.sendHeap(heap, slot); }
+    for (const tile of this.tiles.values()) { const { on } = tile; if (tile.slot < 0) { tile.on = null; continue; } this.heapsOn(tile); if (on?.some((slot, k) => slot !== tile.on[k])) this.send(tile); }
+  }
+
+  // The heaps that a tile has a part of, the four nearest to it
+  heapsOn(tile) {
+    const { axes: [tx, ty, tz, bx, by, bz] } = this, S = SHINGLE_TILE, near = [];
+    for (const [{ foot, u, v, from, cell, na, nb }, slot] of this.heaps) {
+      _p.copy(foot).addScaledVector(u, from[0] + (na - 1) * cell / 2).addScaledVector(v, from[1] + (nb - 1) * cell / 2); const s = _p.x * tx + _p.y * ty + _p.z * tz - tile.x * S, t = _p.x * bx + _p.y * by + _p.z * bz - tile.y * S;
+      const gap = Math.hypot(Math.max(0, -s, s - S), Math.max(0, -t, t - S)); if (gap < Math.hypot(na - 1, nb - 1) * cell / 2) near.push([gap, slot + 1]);
+    }
+    near.sort((a, b) => a[0] - b[0]); tile.on = [0, 1, 2, 3].map((k) => near[k]?.[1] ?? 0);
+  }
+
+  sendHeap(heap, slot) {
+    const { places, origin } = this, first = 4 * (HEAD + SLOTS * PLACE + slot * HEAP), { foot, u, v, from, cell, na, nb, high } = heap, last = HEAP_SIDE - 1; _p.copy(foot).addScaledVector(u, from[0]).addScaledVector(v, from[1]).sub(origin);
+    places.set([_p.x, _p.y, _p.z, last / (na - 1) / cell, u.x, u.y, u.z, last / (nb - 1) / cell, v.x, v.y, v.z, 0], first);
+    for (let j = 0, k = first + 12; j <= last; j++) for (let i = 0; i <= last; i++, k++) {
+      const x = i / last * (na - 1), y = j / last * (nb - 1), p = Math.min(na - 2, Math.floor(x)), q = Math.min(nb - 2, Math.floor(y)), s = x - p, t = y - q, n = q * na + p;
+      places[k] = heapWord((high[n] * (1 - s) + high[n + 1] * s) * (1 - t) + (high[n + na] * (1 - s) + high[n + na + 1] * s) * t, looseAt(heap, n) - 5);
+    }
+    this.device.queue.writeBuffer(this.placed, 4 * first, places, first, 4 * HEAP);
   }
 
   // Which tiles lie about the eye, the nearest first
@@ -177,8 +209,9 @@ export class ShingleStones {
   }
 
   send(tile) {
-    const { places, base } = this, S = SHINGLE_TILE, first = 4 * (HEAD + tile.slot * PLACE), nodes = first + 12, { ground } = tile, wrap = (t) => ((t % 1024) + 1024) % 1024;
-    places.set([tile.x * S - base[0], tile.y * S - base[1], wrap(tile.x), wrap(tile.y), 0, tile.sea, tile.beach ? 1 : 0, 0, ...tile.falls], first); let low = Infinity, high = -Infinity;
+    if (!tile.on) this.heapsOn(tile);
+    const { places, base } = this, S = SHINGLE_TILE, first = 4 * (HEAD + tile.slot * PLACE), nodes = first + 16, { ground } = tile, wrap = (t) => ((t % 1024) + 1024) % 1024;
+    places.set([tile.x * S - base[0], tile.y * S - base[1], wrap(tile.x), wrap(tile.y), 0, tile.sea, tile.beach ? 1 : 0, 0, ...tile.falls, ...tile.on], first); let low = Infinity, high = -Infinity;
     for (let o = 0; o < ground.length; o += 4) { const w = ground[o] - base[2]; places[nodes + o] = w; for (let k = 1; k < 4; k++) places[nodes + o + k] = ground[o + k]; low = Math.min(low, w); high = Math.max(high, w); }
     tile.middle = (low + high) / 2; tile.radius = Math.hypot(CORNER, (high - low) / 2 + 0.1);
     this.device.queue.writeBuffer(this.placed, 4 * first, places, first, 4 * PLACE);

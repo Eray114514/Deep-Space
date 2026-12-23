@@ -207,8 +207,10 @@ export function configureTerrainScans(renderer) {
   overrideDirectory = choice === 'cc0' ? null
     : globalThis.__NMS_DEV_SERVER__ && choice !== 'published' ? SCAN_OVERRIDES_LOCAL : SCAN_OVERRIDES_PUBLISHED;
   status.source = overrideDirectory;
-  const probe = !overrideDirectory ? Promise.resolve(null)
-    : fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache', signal: AbortSignal.timeout(2500) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  // (asked twice: a page that is busy starting up can miss an answer that has long
+  // arrived, and would then stand on the stand-ins for as long as it is open)
+  const ask = (ms) => fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache', signal: AbortSignal.timeout(ms) }).then((r) => (r.ok ? r.json() : null));
+  const probe = !overrideDirectory ? Promise.resolve(null) : ask(2500).catch(() => ask(6000)).catch(() => null);
   probe.then((manifest) => {
     terrainScans.overrideLayers = manifest?.layers || {};
     loadSet(webgpuPort('world-renderer') ? [...NEAR_SCANS, ...BEDS] : NEAR_SCANS, NEAR_SIZE, true, terrainScans.nearColor, terrainScans.nearDetail, terrainScans.nearMean, anisotropy)

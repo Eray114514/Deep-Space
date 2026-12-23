@@ -43,6 +43,7 @@ import { regolithShader, terrainFieldShader } from '../../../regolith-shader.js'
 import { GRID_MORPH } from '../grid-morph.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
+import { FOOT_SHADE_WGSL, HEAP_FULL, HEAP_GONE } from '../../../ground-feet.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { GROUND_COVER_WGSL } from '../ground-cover-wgsl.js';
@@ -56,7 +57,7 @@ import { LAND_COVER_WGSL, LAND_LAYOUT, MINERAL_COVER_WGSL, landColours } from '.
 import { clearSkyWGSL, hazeOver, skyDust } from './clear-sky-wgsl.js';
 import { SCAN_SCALES } from '../../../terrain-detail-frame.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
-import { GRAVEL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
+import { GRAVEL, PLOT_WGSL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
 
 const NEAR_LAYERS = NEAR_SCANS.length;
@@ -202,6 +203,8 @@ var<private> gPatch: f32 = 0.0;
 var<private> gShoreWet: f32 = 0.0;
 var<private> gBankWet: f32 = 0.0;        // the same beside a river, laid over the finished ground
 var<private> gSand: f32 = 0.0;
+var<private> gLeaves: f32 = 0.0;         // fallen leaves, as far as they are what is seen here
+var<private> gHeaped: vec2f = vec2f(0.0);  // how high the ground is heaped against a stone here, and how coarse that is on a bar (shingleHeaped)
 var<private> gStrand: f32 = 0.0;         // on a beach, whatever it is made of
 var<private> gShoreStony: f32 = 0.0;     // share of that beach that is stones, not sand
 var<private> gSurfaceRoughness: f32 = 0.82;
@@ -429,7 +432,8 @@ fn shingleLaid(ground: GroundSample, dx: vec3f, dy: vec3f) -> Shingle {
   let near = U.uScanPhase[0].w; let at = gPlot.xy + (gSink * U.uScanFrame).xy * near; let gx = dx.xy * near; let gy = dy.xy * near;
   let tile = floor(at); let uv = at - tile; let layer = NEAR_LAYERS + shingleBed(tile); let foot = max(length(dx.xy), length(dy.xy));
   // (a pixel that spans several has some of them above the sand and some below)
-  let soft = 0.003 + 0.045 * smoothstep(0.02, 0.20, foot); let lie = shingleLie(gPlot.xy, ground.rel, ground.river, ground.fall, gShingle);
+  let soft = 0.003 + 0.045 * smoothstep(0.02, 0.20, foot); var lie = shingleLie(gPlot.xy, ground.rel, ground.river, ground.fall, gShingle);
+  lie = shingleHeaped(lie, gPlot.xy, gHeaped);
   var c = textureSampleGrad(uNearColor, uNearColorSampler, uv, layer, gx, gy); var d = textureSampleGrad(uNearDetail, uNearDetailSampler, uv, layer, gx, gy);
   var tall = mix(${SHINGLE_LOW}, ${SHINGLE_HIGH}, c.a); var share = 1.0;
   if (lie.x > -0.075) {
@@ -441,12 +445,12 @@ fn shingleLaid(ground: GroundSample, dx: vec3f, dy: vec3f) -> Shingle {
     // coarse sand and grit: the same gravel, a fifth as large
     let g = textureSampleGrad(uNearColor, uNearColorSampler, uv * 5.0, NEAR_LAYERS + ${GRAVEL}, gx * 5.0, gy * 5.0); let e = textureSampleGrad(uNearDetail, uNearDetailSampler, uv * 5.0, NEAR_LAYERS + ${GRAVEL}, gx * 5.0, gy * 5.0);
     // (gritty here and washed fine there; a hollow keeps the darker, damper grains)
-    let swell = shingleSwell(gPlot.xy); let gritty = mix(0.22, 0.70, smoothstep(0.35, 0.65, terrainField(vec3f(gPlot.xy * 1.3, 61.0)))); let slopes = swell.xy * ${(1 / SHINGLE_TILE).toFixed(4)} * (1.0 - smoothstep(0.02, 0.15, foot));
+    let swell = shingleSwell(gPlot.xy); let gritty = mix(0.22, 0.70, smoothstep(0.35, 0.65, plotWaves(gPlot.xy, 1331.0, 61.0))); let slopes = swell.xy * ${(1 / SHINGLE_TILE).toFixed(4)} * (1.0 - smoothstep(0.02, 0.15, foot));
     let grains = mix(textureSampleLevel(uNearColor, uNearColorSampler, uv, NEAR_LAYERS + ${GRAVEL}, 10.0).rgb, g.rgb, 0.45 + 0.75 * gritty) * vec3f(1.25, 1.18, 1.05) * (1.0 + 3.6 * swell.z);
     c = mix(c, vec4f(grains, c.a), sandy); d = mix(d, vec4f(mix(vec2f(0.5), e.rg, gritty) + vec2f(-0.5, 0.5) * slopes, e.b, 0.0), sandy); tall = mix(tall, lie.y, sandy); share = mix(1.0, 0.72 * smoothstep(0.1, 0.9, gShingle), sandy);
   }
   let base = max(max(lie.x, lie.y), 0.0); let stands = tall - base;
-  let wet = max(gStream, shingleWet(shingleDamp(gPlot.xy, max(ground.rel, 0.0), ground.river), stands, 0.012 + 0.4 * foot) * ground.weight);
+  let wet = max(gStream, shingleWet(shingleDamp(gPlot.xy, max(ground.rel, 0.0) + gHeaped.x, ground.river), stands, 0.012 + 0.4 * foot) * ground.weight);
   let tone = mix(U.uLand[LAND_DARK], U.uLand[LAND_PALE], 0.6); let tint = mix(vec3f(1.0), tone / max(dot(tone, SCAN_LUMA), 0.01), 0.35) * shingleTone(terrainField(vLocalPos * 0.00041 + 5.3));
   var colour = shingleSoaked(c.rgb * tint, wet) * d.b; let slant = vec2f(d.r * 2.0 - 1.0, 1.0 - d.g * 2.0); let rise = sqrt(max(1.0 - dot(slant, slant), 0.10));
   // (where a stone itself stands on its picture, all that is seen of that is the shade under it;
@@ -470,6 +474,7 @@ fn shingleLaid(ground: GroundSample, dx: vec3f, dy: vec3f) -> Shingle {
   return Shingle(colour, rough, U.uScanFrame * vec3f(slant / rise, 0.0), open, 0.45 + stands / 0.11, share);
 }
 //#old
+${PLOT_WGSL}
 //#end
 @diagnostic(off, derivative_uniformity)
 fn triChannels(p: vec3f, w: vec3f, domain: vec4f) -> vec2f {
@@ -670,13 +675,14 @@ struct VOut {
   @invariant @builtin(position) position: vec4f,
   @location(0) vViewPosition: vec3f,
   @location(1) vNormal: vec3f,
-  @location(2) vFogDepth: f32,
+  @location(2) vFoot: vec4f,   // how deep in the air; then, for a heap, how far off its stone is, its share of small stones, and its height
   @location(3) vDirectionalShadowCoord0: vec4f,
   @location(4) vSurfaceHeight: f32,
   @location(5) vLocalPos: vec3f,
   @location(6) vLocalNrm: vec3f,
   @location(7) vMat: vec3f,
   @location(8) vExtra: vec4f,
+  @location(9) vAside: vec3f,   // of a heap: which way its stone is not
 }
 
 ${GRID_MORPH}
@@ -686,7 +692,8 @@ ${GRID_MORPH}
   @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec3f,
   @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
 ) -> VOut {
-  let aLodMorph = gridMorphValue(gridBand);
+  let band = gridMorphValue(gridBand);
+  let aLodMorph = max(band, 0.0);
   var out: VOut;
   var objectNormal = vec3f(normal);
   objectNormal = normalize(objectNormal + aNormalDelta * aLodMorph);
@@ -702,6 +709,18 @@ ${GRID_MORPH}
   // vRadialView is written by the GLSL vertex stage but never read: not carried.
   out.vMat = aMat + aMatDelta * aLodMorph;
   out.vExtra = aExtra + aExtraDelta * aLodMorph;
+  // What the ground has piled against a stone (src/ground-heaps.js). It is of the
+  // stuff the plain ground under it is, whichever way it leans itself, and goes
+  // down into that as it gets too far off to be made out.
+  if (band < 0.0) {
+    let stands = 1.0 - smoothstep(${HEAP_FULL}.0, ${HEAP_GONE}.0, length((object.modelViewMatrix * vec4f(transformed, 1.0)).xyz));
+    transformed -= normalize(aLocal) * ((aPositionDelta.x + 0.03) * (1.0 - stands));
+    transformedNormal = object.normalMatrix * mix(aNormalDelta, normal, stands);
+    out.vNormal = normalize(transformedNormal);
+    out.vLocalNrm = aNormalDelta; out.vAside = aMatDelta;
+    let loose = select(select(0.0, 2.0, aPositionDelta.z > 1.5), 5.0, aPositionDelta.z > 3.5);   // (earth, small stones, or the bed of a bar: looseAt in ground-heaps.js)
+    out.vFoot = vec4f(0.0, aPositionDelta.y + 9.0 * (1.0 - stands), loose + (aPositionDelta.z - loose) * stands, 0.001 + max(aPositionDelta.x, 0.0) * stands);
+  }
   // Beyond the fading impostors the forest has its own skyline. Use the
   // same linearly morphed woodland channel on both sides of tile seams.
   // Never move the local ground coordinates used for material queries.
@@ -725,7 +744,8 @@ ${GRID_MORPH}
   }
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = object.modelViewMatrix * mvPosition;
-  out.position = frame.projectionMatrix * mvPosition;
+  // (a heap covers the ground it was reckoned from also where it is no higher)
+  out.position = frame.projectionMatrix * vec4f(mvPosition.xyz * select(1.0, 0.9995, band < 0.0), 1.0);
   out.vViewPosition = -mvPosition.xyz;
   var worldPosition = vec4f(transformed, 1.0);
   worldPosition = object.modelMatrix * worldPosition;
@@ -734,11 +754,12 @@ ${GRID_MORPH}
     let shadowWorldPosition = worldPosition + vec4f(shadowWorldNormal * lights.directionalLightShadows[0].shadowNormalBias, 0.0);
     out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0] * shadowWorldPosition;
   }
-  out.vFogDepth = -mvPosition.z;
+  out.vFoot.x = -mvPosition.z;
   return out;
 }
 
 @fragment fn groundDepth() {}
+${FOOT_SHADE_WGSL}
 
 // customDepthMaterial (terrainDepthMaterial): MeshDepthMaterial + LOD morph.
 @vertex fn vs_shadow(@location(0) position: vec3f, @location(2) aLocal: vec3f, @location(6) aPositionDelta: vec3f, @location(10) gridBand: f32) -> @builtin(position) vec4f {
@@ -994,7 +1015,7 @@ fn cragLaid(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f, drift: f32) -> vec3f {
 // How one place of a scan gives way to the next. The blocks of the least size
 // stay whole for some metres, and what is marched must be told to a hair.
 fn cragDrift(i: i32, k: f32) -> f32 {
-  if (i == 0) { return terrainField(gPlot * 0.078 + 3.7) * 3.5; }
+  if (i == 0) { return plotField(gPlot, 80.0, 3.7) * 3.5; }
   return terrainField(vLocalPos * (0.55 * k) + f32(i) * 3.7) * 9.0;
 }
 fn cragChart() -> mat3x3f {
@@ -1068,7 +1089,9 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   let vMat = in.vMat;
   let vExtra = in.vExtra;
 //#end
-  let vFogDepth = in.vFogDepth;
+  let vFogDepth = in.vFoot.x; gHeaped = vec2f(max(in.vFoot.w - 0.001, 0.0), in.vFoot.z - 5.0);
+  // (a stone beside it: over a hand's breadth or two, and in the crack along its foot)
+  var beside = select(vec2f(0.0), exp(-max(in.vFoot.y, 0.0) * vec2f(1.0, 6.0)) * (1.0 - 0.85 * max(-in.vFoot.z - 1.0, 0.0)), in.vFoot.w > 0.0);   // (none where snow is packed against it)
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var blockedSky = 0.0;
   var bedCover = vec3f(0.0);
@@ -1694,7 +1717,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     if (gStream > 0.003 || (gBrink > 0.0 && ground.rel < 0.08)) { streamSurface(ground, plot, pixelMetres, placeDx, placeDy); }
     if (ground.river < 12.0 && ground.weight > 0.0 && shoreHeight > 0.0) {
       // wet as far as the stones draw the water up, and it laps
-      let lap = 0.07 + 0.34 * terrainField(plot * 0.89 + 3.3);
+      let lap = 0.07 + 0.34 * plotField(plot, 911.0, 3.3);
       gBankWet = (1.0 - smoothstep(0.3 * lap, lap, ground.rel)) * ground.weight * (1.0 - smoothstep(4.0, 16.0, pixelMetres));
       // (between stones as they are)
       if (cover.bar > 0.0) { gBankWet = mix(gBankWet, shingleWet(shingleDamp(plot.xy, max(ground.rel, 0.0), ground.river), 0.0, 0.03 + 0.4 * pixelMetres) * ground.weight, cover.bar * U.uNearReady); }
@@ -1846,7 +1869,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     }
 
 //#land
-    gSnowW = cover.snow;
+    gSnowW = max(cover.snow, min(-in.vFoot.z, 1.0));   // (blown in against a stone: ground-heaps.js)
     diffuseColor = vec4f(mix(diffuseColor.rgb, U.uLand[LAND_SNOW], gSnowW), diffuseColor.a);
 
 //#old
@@ -1938,7 +1961,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         let drift = sw + (rill * 0.53 + grit) * rim - smoothstep(0.06, 0.32, scarp) * 0.27;
         sw = mix(sw, smoothstep(0.27, 0.69, drift), driftK);
       }
-      sw *= 1.0 - smoothstep(0.2, 0.42, scarp) * 0.96;
+      sw = max(sw * (1.0 - smoothstep(0.2, 0.42, scarp) * 0.96), min(-in.vFoot.z, 1.0));
       diffuseColor = vec4f(mix(diffuseColor.rgb, U.uSnowColor, sw), diffuseColor.a);
       gSnowW = sw;
     }
@@ -2089,9 +2112,9 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         // where the wet keeps, and between them grit and stones.
         let close = 1.0 - smoothstep(90.0, 260.0, viewDist);
         if (high > 0.004) {
-          let damp = mix(0.5, terrainField(plot.zxy * 0.45 + 7.7), close) + 0.30 * (patchNoise - 0.5) + 0.16 * (landWet - 0.5);
+          let damp = mix(0.5, plotField(plot.zxy, 461.0, 7.7), close) + 0.30 * (patchNoise - 0.5) + 0.16 * (landWet - 0.5);
           let cushions = high * smoothstep(0.45, 0.70, damp + 0.16 * (fineGrain - 0.5)) * 0.92;
-          let mat = (high - cushions) * mix(0.42, smoothstep(0.32, 0.62, patchField * 0.6 + 0.4 * terrainField(plot * 0.20 + 1.9)), close);
+          let mat = (high - cushions) * mix(0.42, smoothstep(0.32, 0.62, patchField * 0.6 + 0.4 * plotField(plot, 205.0, 1.9)), close);
           lw[NEAR_DRY] += mat - high * 0.32;
           lw[NEAR_MOSS] += cushions;
           lw[NEAR_ALPINE] = high - cushions - mat;
@@ -2104,7 +2127,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         if (poor > 0.02) {
           let open_ = groundWear(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns) - 1.02 + 0.62 * poor;
           let gap = 0.86 * mix(0.55 * poor, smoothstep(-0.50, 0.36, open_ + 0.40 * (fineGrain - 0.5)), close);
-          let stones = mix(0.3, smoothstep(0.42, 0.78, 0.55 * patchGrain + 0.45 * terrainField(plot.yzx * 0.89 + 5.1) + 0.10 * landHigh), close);
+          let stones = mix(0.3, smoothstep(0.42, 0.78, 0.55 * patchGrain + 0.45 * plotField(plot.yzx, 911.0, 5.1) + 0.10 * landHigh), close);
           let freed = (lw[NEAR_TURF] + lw[NEAR_DRY] + 0.6 * lw[NEAR_ALPINE]) * gap;
           lw[NEAR_TURF] *= 1.0 - gap; lw[NEAR_DRY] *= 1.0 - gap; lw[NEAR_ALPINE] *= 1.0 - 0.6 * gap;
           lw[NEAR_SAND] += freed * (1.0 - stones); lw[NEAR_SCREE] += freed * stones;
@@ -2113,7 +2136,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         // The scan of earth is a wood's, full of bark and twigs. In the open
         // earth has dried smooth, or there is grit on it.
         let open_soil = lw[NEAR_SOIL] * (1.0 - smoothstep(0.02, 0.30, max(landForest, landRain)));
-        let grit = 0.75 * smoothstep(0.40, 0.70, 0.5 * patchGrain + 0.5 * terrainField(plot.zxy * 0.73 + 3.9));
+        let grit = 0.75 * smoothstep(0.40, 0.70, 0.5 * patchGrain + 0.5 * plotField(plot.zxy, 748.0, 3.9));
         lw[NEAR_SOIL] -= open_soil; lw[NEAR_WET_SAND] += open_soil * (1.0 - grit); lw[NEAR_SCREE] += open_soil * grit;
         // What a river lays beside itself: stones, and silt in the slack of them.
         if (cover.bar > 0.003) {
@@ -2138,6 +2161,21 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         lw[NEAR_SOIL] = ground * (1.0 - stony);
 //#end
       }
+      // Wind and rain leave the coarse behind, and what rolls comes to rest against
+      // a stone; in a meadow it is bare soil that lies there.
+      if (in.vFoot.z > 0.004 && in.vFoot.z < 3.5) {
+        let loose = in.vFoot.z > 1.5; let grit = 0.9 * smoothstep(0.16, 0.62, in.vFoot.z - select(0.0, 2.0, loose) + 0.5 * (fineGrain - 0.5));
+        let fresh = select(select(select(NEAR_WET_SAND, NEAR_SAND, landDry > 0.35), NEAR_SOIL, landForest > 0.3), NEAR_SHINGLE, loose && gStrand > 0.5);
+        for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= 1.0 - grit; }
+        lw[fresh] += grit; sward *= 1.0 - grit;
+      }
+      // (damp, and in the shade of it most of the day)
+//#land
+      beside *= 1.0 - vec2f(1.0, 0.5) * gShingle;   // (what lies between pebbles is dark enough)
+      diffuseColor = vec4f(diffuseColor.rgb * (1.0 - 0.06 * beside.x), diffuseColor.a);
+//#old
+      diffuseColor = vec4f(diffuseColor.rgb * (1.0 - 0.06 * beside.x), diffuseColor.a);
+//#end
       // Snow does not end at a line: below the unbroken snow lies a belt where
       // it has thawed to patches and the grass shows through.
       let snowLies = smoothstep(0.04, 0.34, gSnowW);
@@ -2185,13 +2223,13 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       let near = U.uScanPhase[0].w;
       let seenAt = scanChart + gSink * U.uScanFrame;
       let at = seenAt * near + U.uScanPhase[0].xyz;
-      let drift = terrainField(plot * 0.50 + 9.1) * 6.0;
+      let drift = plotField(plot, 512.0, 9.1) * 6.0;
       let nearLay = layAt(drift);
       // A second, wider lay of the same scan takes over with distance, so the
       // 2.4 m repeat never reads as a grid.
       let wide = U.uScanPhase[1].w;
       let wideAt = seenAt * wide + U.uScanPhase[1].xyz;
-      let wideLay = layAt(terrainField(plot * 0.113 + 2.6) * 7.0);
+      let wideLay = layAt(plotField(plot, 116.0, 2.6) * 7.0);
       let stoneK = stone * smoothstep(9.0, 74.0, viewDist);
       let wideK = smoothstep(5.0, 26.0, viewDist) * (0.7 + 0.24 * stoneK);
       var planes = scanPlanes(faceN * U.uScanFrame);
@@ -2215,7 +2253,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         // paces and then the other, not both at once. Along the line where they
         // meet the taller stone of either stands: a mean of both is a blur.
         var tops = vec3f(-9.0);
-        for (var j = 0; j < 3; j++) { if (planes[j].k > 0.0) { tops[j] = planes[j].k + 0.7 * (terrainField(plot * 0.62 + f32(j) * 11.3) - 0.5); } }
+        for (var j = 0; j < 3; j++) { if (planes[j].k > 0.0) { tops[j] = planes[j].k + 0.7 * (plotField(plot, 635.0, f32(j) * 11.3) - 0.5); } }
         front = select(select(2, 1, tops.y >= tops.z), 0, tops.x >= tops.y && tops.x >= tops.z);
         settled *= smoothstep(0.14, 0.50, tops[front] - max(tops[(front + 1) % 3], tops[(front + 2) % 3]));
         let r = U.uNearLay[lead].x; let reach = tops[front] - 0.30;
@@ -2247,7 +2285,9 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         let leadX = ux[front] * toUv;
         let leadY = uy[front] * toUv;
         let toEye = normalize(-scanChart);
-        let eye = vec3f(dot(toEye, p.t), dot(toEye, p.b), dot(toEye, p.m));
+        var eye = vec3f(dot(toEye, p.t), dot(toEye, p.b), dot(toEye, p.m));
+        // (one looks less along the side of a heap than along the ground about it)
+        if (in.vFoot.w > 0.0) { let side = (U.uTerrainViewToLocal * in.vNormal) * U.uScanFrame; eye.z += dot(vec2f(dot(side, p.t), dot(side, p.b)), eye.xy) / max(dot(side, p.m), 0.3); }
         let depth = lay.y * reliefK * (1.0 - 0.35 * stoneLayer(lead)) * smoothstep(0.03, 0.40, eye.z);
         let run = eye.xy / max(eye.z, 0.24) * depth * toUv;
         // The flatter the look the longer the way through the relief.
@@ -2327,6 +2367,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       var col: array<vec4f, NEAR_LAYERS>;
       var place: array<vec2f, NEAR_LAYERS>;    // which of the two lays each is seen in
       var best = 0.0;
+      var fallen = 0.0; for (var i = 0; i < NEAR_LAYERS; i++) { fallen += lw[i]; } fallen = lw[NEAR_LITTER] / max(fallen, 1e-4);
       for (var i = 0; i < NEAR_LAYERS; i++) {
         if (lw[i] < 0.004) { lw[i] = 0.0; continue; }
         let repeats = U.uNearLay[i].x;
@@ -2344,14 +2385,23 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         }
         col[i] = c;
         lw[i] *= 0.55 + c.a;
-        best = max(best, lw[i]);
+        if (i != NEAR_LITTER || fallen > 0.98) { best = max(best, lw[i]); }
       }
-      var total = 0.0;
+      var total = 0.0; let strewn = lw[NEAR_LITTER] > 0.0 && fallen <= 0.98; var rim = 0.0;
       for (var i = 0; i < NEAR_LAYERS; i++) {
+        if (strewn && i == NEAR_LITTER) { continue; }
         lw[i] = max(lw[i] - (best - 0.16), 0.0);
         total += lw[i];
       }
-      let palette = diffuseColor.rgb;
+      // Leaves do not thin out as a mist does. Each of them lies there or not, and
+      // towards their edge there are fewer, what stands up most of them to the last.
+      if (strewn) {
+        let lies = col[NEAR_LITTER].a + 0.55 * (fineGrain - 0.5) - 0.94 * (1.0 - fallen); let soft = 0.03 + 0.25 * smoothstep(4.0, 30.0, viewDist);
+        let on = smoothstep(-soft, soft, lies); rim = smoothstep(-0.12, 0.0, lies) * (1.0 - on) * (1.0 - smoothstep(4.0, 16.0, viewDist));
+        for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= (1.0 - on) / max(total, 1e-4); }
+        lw[NEAR_LITTER] = on; total = 1.0;
+      }
+      let palette = diffuseColor.rgb; gLeaves = lw[NEAR_LITTER] / max(total, 1e-4);
       var taken = 0.0;
       for (var i = 0; i < NEAR_LAYERS; i++) { taken += lumaOf[i] * lw[i] / total; }
       let brightness = clamp(dot(palette, SCAN_LUMA) / max(taken, 0.02), 0.6, 1.5);
@@ -2409,7 +2459,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       // shade; the scan's own occlusion map is too gentle to say so. (Stone
       // is measured dry and whole: its cracks are not in the palette.)
       let hollow = mix(1.0, mix(mix(0.60, 0.48, stony), 1.10, smoothstep(0.12, 0.72, stand)), 1.0 - smoothstep(10.0, 40.0, viewDist));
-      var scanned = body * mix(1.0, detail.a, 0.7) * hollow * (1.0 + 0.40 * stony);
+      var scanned = body * mix(1.0, detail.a, 0.7) * hollow * (1.0 + 0.40 * stony) * (1.0 - 0.35 * rim);
 //#land
       gStand = mix(0.5, stand, nearK);
       // (water goes round a stone in one line, whatever grain is on that: where it
@@ -2422,8 +2472,8 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       // and moss takes the cracks that stay wet.
       let crusted = stony * cover.rock * U.uEarthLike * (1.0 - smoothstep(22.0, 60.0, viewDist)) * (1.0 - landHigh * 0.4);
       if (crusted > 0.02) {
-        let colony = terrainField(plot.yzx * 2.3 + 5.0);
-        let crust = smoothstep(0.55, 0.68, 0.46 * terrainField(plot * 173.0) + 0.24 * terrainField(plot.zxy * 61.0) + 0.30 * colony + 0.14 * (stand - 0.5));
+        let colony = plotField(plot.yzx, 2355.0, 5.0);
+        let crust = smoothstep(0.55, 0.68, 0.46 * plotField(plot, 177152.0, 0.0) + 0.24 * plotField(plot.zxy, 62464.0, 0.0) + 0.30 * colony + 0.14 * (stand - 0.5));
         scanned *= 1.0 + vec3f(0.42, 0.46, 0.40) * crust * crusted * (1.0 - smoothstep(3.0, 9.0, viewDist));
         let damp = smoothstep(0.46, 0.70, colony + 0.34 * landWet - 0.10) * (1.0 - smoothstep(0.22, 0.52, stand));
         scanned = mix(scanned, vec3f(0.046, 0.052, 0.020) * (0.7 + stand), 0.65 * damp * crusted);
@@ -2708,17 +2758,20 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   if (gShingle > 0.003) {
     var lies = ground;
     if (gShingleSea.x > 0.003) { lies.rel = gShingleSea.y; lies.river = gShingleSea.z; lies.fall = 0.0; lies.weight = 1.0; }
-    let bed = shingleLaid(lies, scanDx, scanDy); let k = bed.share * (1.0 - gCanopyFar) * (1.0 - gSnowW);
+    let bed = shingleLaid(lies, scanDx, scanDy); let k = bed.share * (1.0 - gCanopyFar) * (1.0 - gSnowW) * (1.0 - gLeaves);   // (a leaf lies on the sand or it does not)
     diffuseColor = vec4f(mix(diffuseColor.rgb, bed.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, bed.rough, k);
     gScanTilt = mix(gScanTilt, bed.lean, k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, bed.sun, k); gStand = mix(gStand, bed.stand, max(gShingle, k));
   }
 //#old
 //#end
+  // (the shadow map does not reach into that crack)
+  diffuseColor = vec4f(diffuseColor.rgb * (1.0 - 0.35 * beside.y), diffuseColor.a); gSunContact *= (1.0 - 0.75 * beside.y) * (1.0 - footShade(in.vFoot.y, in.vAside, U.uCanopySun));
   roughnessFactor = mix(roughnessFactor, max(roughnessFactor,0.96), max(gGrassCanopy, gSilver));
   roughnessFactor = mix(roughnessFactor, bedRoughness, bedWeight);
   let metalnessFactor = U.metalness;
 //#land
   var normal = normalize(normalize(vLocalNrm) * U.uTerrainViewToLocal);
+  if (in.vFoot.w > 0.0) { normal = normalize(normal + in.vNormal - normalize(normalize(in.vLocalNrm) * U.uTerrainViewToLocal)); }
 //#old
   var normal = normalize(in.vNormal);
 //#end
@@ -2939,6 +2992,8 @@ ${SURFACE_LIGHTING_WGSL}
     basinBounce += diffuseColor.rgb * vec3f(.082,.077,.071) * wall * smoothstep(-.018,.26,up)
       * (1.0 - .46*vExtra.x);
   }
+  // (half the sky is stone to what lies at its foot)
+  blockedSky = max(blockedSky, 0.2 * beside.x + 0.35 * beside.y);
   fragColor = vec4f(fragColor.rgb - blockedSky * min(fragColor.rgb,reflectedLight.indirectDiffuse)
     + basinBounce * U.air_uSunColor0 * U.air_uSunEnergy0 * gStarVis0,fragColor.a);
   ${localAir ? `
