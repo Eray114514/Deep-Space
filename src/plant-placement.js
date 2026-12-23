@@ -111,7 +111,7 @@ const _v = new Vector3(), _up = new Vector3();
 const _east = new Vector3(), _north = new Vector3();
 const _nodes = new Float64Array((GRID + 1) * (GRID + 1) * 4);
 const _climate = new Float64Array((GRID + 1) * (GRID + 1) * 8);
-const _river = new Float64Array((GRID + 1) * (GRID + 1));
+const _river = new Float64Array((GRID + 1) * (GRID + 1)), _above = new Float64Array((GRID + 1) * (GRID + 1));
 const _thick = new Float64Array((GRID + 1) * (GRID + 1));
 const _corner = new Float64Array(16);
 const unit = (seed, k) => (mixBits((seed + Math.imul(k, 0x9e3779b9)) >>> 0) >>> 8) / 16777216;
@@ -165,7 +165,7 @@ export function buildPlantCell(p, rules, cell, exclusions) {
       const h = p.height(_v, full), o = (j * W + i) * 4;
       nodes[o] = _v.x * (p.R + h); nodes[o + 1] = _v.y * (p.R + h); nodes[o + 2] = _v.z * (p.R + h); nodes[o + 3] = h;
       // metres to running water, below zero in it
-      const river = _river[j * W + i] = p.landform ? p.groundAt(_v, full).river : 1e3;
+      const at = p.landform ? p.groundAt(_v, full) : null, river = _river[j * W + i] = at ? at.river : 1e3; _above[j * W + i] = at ? at.rel : 1e3;
       if ((p.hasLiquid && h < p.seaLevel + 1.2) || river < -3) wet++;
     }
   }
@@ -196,7 +196,7 @@ export function buildPlantCell(p, rules, cell, exclusions) {
       _climate[5 * W * W + n] = Math.hypot((nodes[(j * W + i1) * 4 + 3] - nodes[(j * W + i0) * 4 + 3]) / ((i1 - i0) * step),
         (nodes[(j1 * W + i) * 4 + 3] - nodes[(j0 * W + i) * 4 + 3]) / ((j1 - j0) * step));
       direction(cell.face, cell.x + s, cell.y + t, cell.n, _v);
-      const beside = riverBank(p, _v, _river[n], _climate[5 * W * W + n]);
+      const beside = riverBank(_river[n], _above[n]);
       // (low ground by the sea is as lush as a river's bank only where it is rainforest)
       const tide = smooth(0.12, 0.8, _climate[3 * W * W + n]) * (1 - smooth(2.5, 9, nodes[n * 4 + 3] - p.seaLevel));
       _climate[6 * W * W + n] = p.hasLiquid ? Math.max(tide, beside.bank) : 0;

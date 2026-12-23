@@ -17,7 +17,7 @@ struct LandCover {
   strand: f32, stony: f32,              // on a beach, and how much of that is stones
   high: f32,                            // height over the local snow line
   pale: f32,                            // how pale the bed of rock here is
-  bar: f32,                             // gravel and silt a river has laid here
+  bar: f32,                             // stones and silt of a river: its bed, and the bars beside it
   rubble: vec3f,                        // the colour of a loose stone here
   earth: vec3f,                         // and of bare soil
 }
@@ -113,16 +113,22 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   if (h < 16.0) {
     let sheltered = terrainField(p * 0.00071 + 13.6); let top = mix(1.7, 6.0, 1.0 - sheltered);
     out.strand = (1.0 - smoothstep(top * 0.5, top, h + broken * 1.6)) * (1.0 - smoothstep(0.22, 0.46, tilt)) * min(1.0, 120.0 / metres)
-      * max(smoothstep(30.0, 190.0, g.river), 1.0 - smoothstep(0.0, 0.9, h));
+      * max(smoothstep(30.0, 190.0, g.river * (1.0 + 1.1 * broken)), 1.0 - smoothstep(0.0, 0.9, h));
     out.stony = saturate(smoothstep(0.10, 0.26, tilt + 0.10 * (sheltered - 0.5)) + 0.8 * smoothstep(top * 0.3, top * 0.55, h) * smoothstep(0.5, 0.7, c));
     out.colour = mix(out.colour, mix(U.uLand[LAND_BEACH] * (0.86 + 0.28 * c), rubble * 1.05, out.stony), out.strand);
   }
-  // Gravel beside the rivers: a strip of a pace or two nearly everywhere, here
-  // and there a whole bar (countryAt in cell-sampling.js keeps the grass off it).
-  if (g.river < 60.0 && h > 3.0) {
-    let reach = (1.5 + 22.5 * smoothstep(0.40, 0.66, b)) * (1.0 - smoothstep(0.12, 0.45, tilt));
-    out.bar = (1.0 - smoothstep(0.5 * reach, reach + 0.8, g.river + 0.5 * min(reach, 7.0) * (c + d - 1.0))) * (1.0 - smoothstep(12.0, 55.0, metres));
-    out.colour = mix(out.colour, mix(U.uLand[LAND_PALE], U.uLand[LAND_BEACH], 0.12) * (0.58 + 0.34 * d), 0.92 * out.bar);
+  // What a river keeps bare with its floods: its bed, and beside it all that
+  // stands low over the water. On the inside of a bend that is a whole beach
+  // of stones, under a steep bank not a step (washed in river-bank.js).
+  if (g.river < 60.0 && h > 0.3) {
+    let top = 0.30 + 0.018 * clamp(g.river, 0.0, 45.0) + 0.5 * (c - 0.5) + 0.3 * (d - 0.5); let far_ = 1.0 - smoothstep(30.0, 120.0, metres);
+    // where it has cut into its bank bare earth hangs over it, not stones
+    let bank_ = (g.rel + 0.018) / (max(g.river, 0.0) + 0.15) + 0.22 * (d - 0.5); let near_ = 1.0 - smoothstep(4.0, 12.0, metres);
+    // (the edge itself is too narrow for the page, which has how steep it is there)
+    let edge_ = smoothstep(-0.45, -0.10, g.rel); let torn_ = max(smoothstep(0.50, 0.95, bank_), smoothstep(0.26, 0.42, tilt) * edge_) * (1.0 - smoothstep(0.9, 2.2, g.rel)) * near_;
+    out.colour = mix(out.colour, U.uLand[LAND_EARTH] * (0.62 + 0.4 * d), 0.8 * torn_);
+    out.bar = (1.0 - smoothstep(top - 0.10, top + 0.16, g.rel)) * far_ * (1.0 - max(smoothstep(0.15, 0.31, bank_), smoothstep(0.17, 0.32, tilt) * edge_) * near_);
+    out.colour = mix(out.colour, mix(U.uLand[LAND_PALE], U.uLand[LAND_BEACH], 0.12) * (0.50 + 0.34 * d), 0.94 * out.bar);
     out.rock *= 1.0 - out.bar; out.scree *= 1.0 - out.bar;
   }
   return out;
@@ -131,7 +137,14 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
 // What lies between stones where there is no turf, and the look of running
 // water: of a world of minerals only (MINERAL_COVER_WGSL).
 fn looseGround(cover: LandCover, ground: f32, grain: f32, lw: ptr<function, array<f32, NEAR_LAYERS>>) { (*lw)[NEAR_SCREE] += ground; }
-fn runningWater(bed: vec3f, deep: f32) -> vec3f { return mix(bed * vec3f(0.50, 0.56, 0.50), vec3f(0.013, 0.031, 0.029), deep); }
+// path: metres of water the light has come through, down to the bed and back.
+// It runs clear out of the mountains and has the soil of the lowlands in it.
+fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32) -> vec3f {
+  let murk = smoothstep(0.42, 0.95, terrainField(up * U.uPlanetR * 0.0000137 + 3.3) + 0.36 * (1.0 - smoothstep(80.0, 1100.0, h)));
+  let left = exp(-mix(vec3f(0.42, 0.17, 0.22), vec3f(0.80, 0.74, 1.10), murk) * path);
+  // (stones under water are as dark as wet ones)
+  return bed * vec3f(0.57, 0.58, 0.51) * left + mix(vec3f(0.005, 0.016, 0.014), vec3f(0.028, 0.028, 0.015), murk) * (1.0 - left);
+}
 fn seenFromAbove(scan: vec3f, slope: f32) -> vec3f { return scan; }
 
 // The floor of the sea: sand in the bays, weed and dark stone off the rocky
@@ -258,7 +271,8 @@ fn seenFromAbove(scan: vec3f, slope: f32) -> vec3f {
 
 // Acid water keeps the iron and the sulphur it has taken from the rock: clear
 // over the stones of a shallow, and soon as dark as wine or oil.
-fn runningWater(bed: vec3f, deep: f32) -> vec3f {
+fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32) -> vec3f {
+  let deep = 1.0 - exp(-0.3 * path);
   return mix(bed * 0.72 * exp(-U.uSeaAbsorption * (2.0 + 9.0 * deep)), U.uLand[BROOK] * 0.62, smoothstep(0.15, 0.95, deep));
 }
 

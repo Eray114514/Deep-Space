@@ -1,5 +1,6 @@
 // Exact, renderer-independent terrain authority. Snapshot copies own their
 // parameters and permutations; reconstruction consumes no RNG or renderer state.
+import { treesBeside } from './vegetation/river-bank.js';
 import { forestRelief } from './vegetation/woodland-pattern.js';
 import { clamp, frequencyBlend, lerp, smoothstep } from './noise.js';
 import { hash3i, hashFloat } from './rng.js';
@@ -12,6 +13,7 @@ import { carveCoastalDrainage } from './coastal-drainage.js';
 import { erodedFlank, regionalHeight } from './regional-relief.js';
 import { carveDrainage, channelAt } from './terrain-drainage.js';
 import { Bare } from './landform/bare.js';
+import { floodLine } from './landform/channel.js';
 import { Landform } from './landform/landform.js';
 
 // terrainField of the terrain shader (terrain-wgsl.js), in single precision as
@@ -266,7 +268,7 @@ export class TerrainHeightField {
       // frost and slides take the steep and the rocky from them sooner.
       const pitch = Math.sqrt(g.gx * g.gx + g.gy * g.gy + g.gz * g.gz), upper = smoothstep(0.34, 0.62, g.h / this.snowLineAt(Math.abs(dir.y)));
       const holds = lerp(0.98, 0.72, upper);
-      return cover * lerp(smoothstep(-20, 14, g.h), smoothstep(3, 14, g.h) * smoothstep(1, 9, g.river), told) * (1 - upper * smoothstep(0.45, 0.95, g.rock)) * (1 - smoothstep(holds - 0.10, holds + 0.34, pitch))
+      return cover * lerp(smoothstep(-20, 14, g.h), smoothstep(3, 14, g.h) * treesBeside(g.river, g.rel), told) * (1 - upper * smoothstep(0.45, 0.95, g.rock)) * (1 - smoothstep(holds - 0.10, holds + 0.34, pitch))
         * (1 - smoothstep(-0.4, 0.4, (g.h - 0.70 * this.snowLineAt(Math.abs(dir.y))) / 300 - district));
     }
     // Broken belts of trees follow the banks in otherwise open country.
@@ -312,7 +314,7 @@ export class TerrainHeightField {
       // running water, and the gravel a river of some size leaves beside it
       const g = this.groundAt(dir);
       if (g.river < -1) return 'stream';
-      if (g.half > 3 && g.river < 2 + 0.3 * g.half) return 'shore';
+      if (g.river < 60 && g.rel < floodLine(g.river)) return 'shore';
     }
     switch (this.type) {
       case 'lush': case 'ocean': {

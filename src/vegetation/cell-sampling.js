@@ -75,11 +75,11 @@ function countryAt(p,dir,h) {
   const rooted=(1-bald)*ramp(-0.2,0.2,moist), hold=0.84-0.28*bald+0.22*rooted;
   const rock=Math.max(ramp(hold,hold+0.36,tilt),ramp(0.44,0.78,g.rock*(0.44+0.70*bald-0.28*rooted)));
   const scree=Math.max(ramp(0.40,0.62,tilt)*(0.35+0.65*Math.max(cold,ramp(0.1,0.5,g.rock))),cold*0.6);
-  const {bar,bank}=riverBank(p,dir,g.river,tilt);
+  const {bar,bank}=riverBank(g.river,g.rel);
   // hollows and rises a stone's throw across, and the sand behind a beach
   const x=dir.x*p.R, y=dir.y*p.R, z=dir.z*p.R, sway=p.fieldAt(x*0.013+3.7,y*0.013+3.7,z*0.013+3.7)-0.5;
   const shore=h-p.seaLevel;
-  const strand=shore<8 ? (1-ramp(1.8,6.0,shore+4*sway))*Math.max(ramp(30,190,g.river),1-ramp(0,0.9,shore)) : 0;
+  const strand=shore<8 ? (1-ramp(1.8,6.0,shore+4*sway))*Math.max(ramp(30,190,g.river*(1+1.1*sway)),1-ramp(0,0.9,shore)) : 0;
   country.high=ramp(0.50,0.80,high);
   country.wet=(1-country.high)*(1-strand)*Math.max(ramp(0.62,0.98,moist+0.7*sway)*(1-ramp(0.05,0.20,tilt)),0.85*bank);
   country.dry=Math.max((1-ramp(-0.30,0.24,moist+0.4*sway))*(1-0.8*bank),0.5*ramp(0.16,0.46,tilt)*(1-country.high),0.85*strand);
@@ -162,9 +162,10 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
     const r=soilPoint.length();
     let h=planet.height(soilDirection.copy(soilPoint).multiplyScalar(1/r),planet.fullMaxFreq);
     // nothing here grows out of water: its root goes under the bed
-    const bank=planet.landform ? planet.groundAt(soilDirection).river : 9, beach=planet.hasLiquid ? h-planet.seaLevel : 9;
+    // (a trunk stands clear of what a river floods, but close to the edge of a bank)
+    const beside=planet.landform ? planet.groundAt(soilDirection) : null, bank=beside ? beside.river : 9, beach=planet.hasLiquid ? h-planet.seaLevel : 9;
     if (!wood) h-=4*(1-ramp(-0.2,0.7,bank)*ramp(0,0.5,beach));
-    contact[lane]=wood ? bank<1.4 || beach<0.9 ? DROWNED : planet.R+h-r-0.25 : shrub ? scrubFoot(planet.R+h-r,0.2) : planet.R+h-r;
+    contact[lane]=wood ? bank<0.5 || beside?.rel<0.8 || beach<0.9 ? DROWNED : planet.R+h-r-0.25 : shrub ? scrubFoot(planet.R+h-r,0.2) : planet.R+h-r;
   }
   return contact;
 }
@@ -423,8 +424,8 @@ export function describe(p,cell,field) {
     let dry=depths.get(key);
     if (dry===undefined) {
       dry=p.swardDepth(dir);
-      // and it shortens to nothing at the edge of a river, below zero past it
-      if (p.landform) dry=Math.max(-1,Math.min(dry,0.11*(p.groundAt(dir).river-0.3)));
+      // and it shortens to nothing where a river floods, below zero in the water
+      if (p.landform) dry=Math.max(-1,Math.min(dry,0.5*(p.groundAt(dir).rel-0.3)));
       if (solved) {
         // shorter on high and on dry ground, and down to nothing where the soil ends
         const at=field.lands.get(key);
