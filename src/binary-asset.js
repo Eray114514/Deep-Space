@@ -7,16 +7,24 @@ async function fetchBytes(path) {
   return response.arrayBuffer();
 }
 
+// The host sends models as they are. A build packs the ones that shrink.
+async function unpack(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).arrayBuffer();
+}
+
 // Placement tables only fit the code of their own release, and the host lets a
 // browser keep a .bin for hours. Never read one left from the last release.
-export const releaseTable = path => fetchBytes(`${path}?v=${VERSION}`);
+// The parts of a build are named after their content.
+export const releaseTable = path => assetParts[path] ? binaryAsset(path) : fetchBytes(`${path}?v=${VERSION}`);
 
 export async function binaryAsset(path) {
   const parts = assetParts[path];
   if (!parts) return fetchBytes(path);
   const result = new Uint8Array(parts.reduce((sum, part) => sum + part.size, 0));
-  await Promise.all(parts.map(async ({ url, offset, size }) => {
-    const bytes = await fetchBytes(url);
+  await Promise.all(parts.map(async ({ url, offset, size, gzip }) => {
+    let bytes = await fetchBytes(url);
+    if (gzip) bytes = await unpack(bytes).catch(() => new ArrayBuffer(0));
     if (bytes.byteLength !== size) throw new Error(`Incomplete asset part ${url}`);
     result.set(new Uint8Array(bytes), offset);
   }));
