@@ -50,12 +50,12 @@ import { EARTH_SCAN } from '../../../vegetation/bark-catalog.js';
 import { ATLAS_SIZE, ATLAS_TALL, LEAF_SLOTS, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
 import { LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
 
-const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
+export const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
 // How much of a crown, seen along the light, lets the sun straight through:
 // the level of a smooth noise above which a leaf casts no shadow (0.62 is
 // a little over a quarter of the crown).
-const SUN_GAP = 0.62;
+export const SUN_GAP = 0.62;
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 
 export const FARFLORA_LAYOUT = [
@@ -247,19 +247,26 @@ fn distAxisAngle(axis: vec3f, angle: f32) -> mat3x3f {
 // its length. On that, each limb rides its own slower swing, and (outside the
 // shadow pass, where it would make the shade crawl) the leaves flutter.
 // `local` is the vertex in the tree's own metres, `leaf` 1 on foliage.
-const WIND_WGSL = /* wgsl */`
+export const LEAN_WGSL = /* wgsl */`
+// how far the wind takes the top of a tree of that height, in its own metres; bends: how readily (uTreeSize)
+fn windLean(height: f32, bends: f32, treeBase: vec3f, aRand: f32, crush: f32, flutter: f32) -> f32 {
+  let basePhase = treeBase.x * 0.37 + treeBase.z * 0.29;
+  let p1 = basePhase + U.uTreeWindPhase.x + aRand * 6.283185;
+  let p2 = basePhase * 1.67 + U.uTreeWindPhase.y + aRand * 10.4929;
+  let sway = (0.62 * sin(U.uTreeTime * 0.85 + p1) + 0.26 * sin(U.uTreeTime * 1.95 + p2) * flutter) * (0.35 + U.uTreeWind.w) + 0.36;
+  let strength = U.uTreeWind.z * (1.0 - crush);
+  return height * (0.006 * smoothstep(0.0, 0.28, strength) + 0.021 * strength) * bends * sway;
+}
+`;
+const WIND_WGSL = LEAN_WGSL + /* wgsl */`
 fn treeWind(local: vec3f, treeBase: vec3f, aRand: f32, crush: f32, leaf: f32, flutter: f32, flow: vec2f) -> vec3f {
   let height = max(U.uTreeSize.x, 1.0);
   let lift = max(local.y, 0.0);
   let t = min(lift / height, 1.25);
-  let basePhase = treeBase.x * 0.37 + treeBase.z * 0.29;
-  let p1 = basePhase + U.uTreeWindPhase.x + aRand * 6.283185;
-  let p2 = basePhase * 1.67 + U.uTreeWindPhase.y + aRand * 10.4929;
   let gust = 0.35 + U.uTreeWind.w;
-  let sway = (0.62 * sin(U.uTreeTime * 0.85 + p1) + 0.26 * sin(U.uTreeTime * 1.95 + p2) * flutter) * gust + 0.36;
   let strength = U.uTreeWind.z * (1.0 - crush);
   let breeze = smoothstep(0.0, 0.28, strength);
-  let reach = height * (0.006 * breeze + 0.021 * strength) * U.uTreeSize.y * sway * pow(t, 2.2);
+  let reach = windLean(height, U.uTreeSize.y, treeBase, aRand, crush, flutter) * pow(t, 2.2);
   var out = local;
   out.x += flow.x * reach;
   out.z += flow.y * reach;
@@ -320,16 +327,46 @@ fn crownSpread(local: vec3f, cover: f32) -> vec3f {
 }
 `;
 
-// How a tree is lit, whether it is drawn as a mesh or as a picture of one.
-const LIGHT_WGSL = /* wgsl */`
-${woodlandLight}
-${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}
+export const TONE_WGSL = /* wgsl */`
 ${STAND_TONE_WGSL}
 // the leaves of the tree rooted there (planet frame), beside the colour of its species
 fn leafTone(root: vec3f, rand: f32) -> vec3f {
   let high = smoothstep(U.uStandTone.y, U.uStandTone.z, length(root) - U.uTreeOrigin.w);
   return standTone(root, high, U.uStandTone.x) * treeTone(rand, U.uStandTone.x);
 }
+// and beside those of its stand
+fn ownTone(rand: f32) -> vec3f {
+  let rA = rand - 0.5;
+  let rB = fract(rand * 13.73) - 0.5;
+  return vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10);
+}
+// Height and exposure in a stand vary together. Across a valley the difference
+// shows between the warmer emergent tops and cool crowns tucked underneath: how
+// much of DISTRICT the colour of a tree that tall and that far off has.
+const DISTRICT = vec3f(1.12, 1.0, 0.76);
+fn districtShare(root: vec3f, tall: f32, cover: f32, far: f32) -> f32 {
+  let p = root * 0.0071;
+  let fold = sin(p + p.yzx*0.64 + sin(p.zxy*1.83));
+  let district = dot(fold,vec3f(0.32,0.42,0.26));
+  let sunlit = smoothstep(10.0,31.0,tall + district*9.0);
+  return smoothstep(400.0,990.0,far)*cover * (0.32*sunlit - 0.22 + district*0.14);
+}
+`;
+
+// How much of the sun the shadow maps leave to a surface of a tree.
+const MAP_SHADE_WGSL = /* wgsl */`
+@diagnostic(off, derivative_uniformity)
+fn treeShadow(shadowCoord: vec4f, fragCoord: vec2f) -> f32 {
+  let map = lights.directionalLightShadows[0];
+  return getShadow(map.shadowMapSize, map.shadowIntensity, map.shadowBias, map.shadowRadius, shadowCoord, fragCoord);
+}
+`;
+
+// How a tree is lit, whether it is drawn as a mesh, as a picture of one or from
+// voxels (plant-voxels-wgsl.js, which has a treeShadow of its own).
+export const LIGHT_WGSL = /* wgsl */`
+${woodlandLight}
+${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${TONE_WGSL}
 struct TreeSurface {
   albedo: vec3f,
   normal: vec3f,      // in view space
@@ -387,10 +424,7 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
     directLight = getDirectionalLightInfo(directionalLight);
     var shade = 1.0;
     if (i < lights.numDirectionalShadows) {
-      let directionalLightShadow = lights.directionalLightShadows[0];
-      shade = select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
-        directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, shadowCoord, fragCoord),
-        directLight.visible && object.receiveShadow > 0.5);
+      shade = select(1.0, treeShadow(shadowCoord, fragCoord), directLight.visible && object.receiveShadow > 0.5);
       // Past the reach of the shadow maps, and past where trees cast into
       // them at all, the canopy still stands over the lower wood: there its
       // shade is a share of the sun, not a pattern. The lower the sun, the
@@ -800,7 +834,7 @@ fn glslMod2(x: vec2f, y: f32) -> vec2f {
 }
 
 ${TREE_STRIKE_WGSL}
-${LIGHT_WGSL}
+${MAP_SHADE_WGSL}${LIGHT_WGSL}
 ${DITHER_WGSL}
 ${SCRUB_TONE_WGSL}const OF_SCRUB = ${Boolean(tier.scrub)};
 ${PICTURE_WGSL}
@@ -841,19 +875,11 @@ struct VOut {
   out.vViewPosition = -mvPosition.xyz;
   // how far off, and how high the middle of the tree stands above the planet's datum
   let root = U.uTreeOrigin.xyz + instanceMatrix[3].xyz;
-  // Height and exposure in a stand vary together. Preserve the difference
-  // between the warmer emergent tops and cool crowns tucked underneath.
-  let height = card.tall;
-  let p = root * 0.0071;
-  let fold = sin(p + p.yzx*0.64 + sin(p.zxy*1.83));
-  let district = dot(fold,vec3f(0.32,0.42,0.26));
-  let sunlit = smoothstep(10.0,31.0,height + district*9.0);
-  let edge = smoothstep(400.0,990.0,length(mvPosition.xyz))*select(card.cover, 0.0, OF_SCRUB);
   let sunRise = clamp(dot(lights.directionalLights[0].direction
     * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz), normalize(root + vec3f(0.0, 1e-4, 0.0))), 0.0, 0.98);
   let ownShade = 2.0 * card.crown.x - card.tall - card.crown.y * sunRise / sqrt(1.0 - sunRise * sunRise);
   out.vFogDepth = vec4f(-mvPosition.z, length(root) - U.uTreeOrigin.w
-    + card.ball.x, edge*(0.32*sunlit - 0.22 + district*0.14), ownShade / card.tall);
+    + card.ball.x, districtShare(root, card.tall, select(card.cover, 0.0, OF_SCRUB), length(mvPosition.xyz)), ownShade / card.tall);
   out.vLeafTone = leafTone(root, aRand);
   if (OF_SCRUB) { out.vLeafTone = scrubTone(out.vLeafTone, select(card.cover, -1.0, card.cover < 0.002), aRand); }
   out.vLocal = card.local;
@@ -897,8 +923,6 @@ struct VOut {
   let detailA = textureSampleGrad(pictureDetail, pictureDetailSampler, aAt.xy, pictureStep(in.vSheet.xyz, viewA, qx), pictureStep(in.vSheet.xyz, viewA, qy));
   let detailB = textureSampleGrad(pictureDetail, pictureDetailSampler, bAt.xy, pictureStep(in.vSheet.xyz, viewB, qx), pictureStep(in.vSheet.xyz, viewB, qy));
   let detailC = textureSampleGrad(pictureDetail, pictureDetailSampler, cAt.xy, pictureStep(in.vSheet.xyz, viewC, qx), pictureStep(in.vSheet.xyz, viewC, qy));
-  let rA = in.vThird.z - 0.5;
-  let rB = fract(in.vThird.z * 13.73) - 0.5;
   let detail = detailA * share.x + detailB * share.y + detailC * share.z;
   // The pictures hold wood as the mesh's vertex colours do, a near neutral
   // reflectance: the hue of the bark, and what its cracks take from the
@@ -906,8 +930,7 @@ struct VOut {
   let bark = U.uBarkMean / max(dot(U.uBarkMean, vec3f(0.2126, 0.7152, 0.0722)), 1e-3) * 0.8;
   let albedo = (a.rgb * share.x + b.rgb * share.y + c.rgb * share.z) * U.diffuse
     * mix(bark, in.vLeafTone, detail.a)
-    * (vec3f(1.0) + in.vFogDepth.z*vec3f(1.12,1.0,0.76))
-    * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10);
+    * (vec3f(1.0) + in.vFogDepth.z*DISTRICT) * ownTone(in.vThird.z);
   // Octahedral decoding leaves a direction with L1 length one. Normalize
   // before blending so diagonal leaf normals get the same vote as axial ones.
   let own = normalize(pictureNormal(detailA.xy)) * share.x + normalize(pictureNormal(detailB.xy)) * share.y
@@ -958,7 +981,7 @@ const treeLeafWGSL = (vertexCode) => buildLeafWGSL({
 ${struct('FarFloraUniforms', FARFLORA_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: FarFloraUniforms;
 @group(2) @binding(7) var uStrikes: texture_2d<f32>;
-${TREE_STRIKE_WGSL}${WIND_WGSL}${SPREAD_WGSL}${SLOPE_WGSL}${ROOT_PLATE_WGSL}${LIGHT_WGSL}
+${TREE_STRIKE_WGSL}${WIND_WGSL}${SPREAD_WGSL}${SLOPE_WGSL}${ROOT_PLATE_WGSL}${MAP_SHADE_WGSL}${LIGHT_WGSL}
 ${vertexCode}`,
   host: /* wgsl */`
 fn leafPlace(at: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> vec4f {
@@ -1273,7 +1296,7 @@ ${TREE_STRIKE_WGSL}
 ${SPLINTER_WGSL}
 ${WIND_WGSL}
 ${SPREAD_WGSL}${SLOPE_WGSL}${tier.name === 'near' ? ROOT_PLATE_WGSL : ''}
-${LIGHT_WGSL}
+${MAP_SHADE_WGSL}${LIGHT_WGSL}
 
 ${DITHER_WGSL}
 // The sprig's own picture. Until that has come the coarse one that does duty
@@ -1433,7 +1456,6 @@ fn leafCoverage(alpha: f32, dist: f32, edge: f32) {
   var open = saturate(in.vTreeStand.x);
   let geometryPosition = -in.vViewPosition;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
-  let rA = in.vTreeSeed - 0.5;
   let rB = fract(in.vTreeSeed * 13.73) - 0.5;
   if (isLeaf) {
 ${tier.name === 'near' ? `    // Derivatives must be taken before the alpha test discards
@@ -1448,8 +1470,7 @@ ${tier.name === 'near' ? `    // Derivatives must be taken before the alpha test
     let focus = close * (1.0 - smoothstep(0.005, 0.023, max(length(dx), length(dy))));` : ''}
     diffuseColor *= leafTexel(sprig.xy);
     diffuseColor *= vec4f(in.vColor, sprig.z);
-    diffuseColor = vec4f(diffuseColor.rgb
-      * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10), diffuseColor.a);
+    diffuseColor = vec4f(diffuseColor.rgb * ownTone(in.vTreeSeed), diffuseColor.a);
     leafCoverage(diffuseColor.a, in.vTreeDist, edge);
 ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, including mirrored sides.
     if (focus > 0.0) {
@@ -1586,13 +1607,9 @@ ${shadowCode}`;
 
 const identityMat3 = new THREE.Matrix3();
 
-/**
- * Route a FarFlora tree-field MeshLambertMaterial (applyTreeField in
- * src/farflora.js) through the WGSL world renderer. `fieldUniforms` are the
- * field's shared uniforms and this tree's own (its bark, its size).
- */
-export function portFarFlora(material, tier, fieldUniforms) {
-  if (!material?.isMeshLambertMaterial || !tier) return material;
+// What FARFLORA_LAYOUT is filled from: a material's own settings, the field's
+// uniforms and what the wind and the ship do to its trees.
+export function farFloraUniforms(material, fieldUniforms) {
   const emissive = new THREE.Color();
   const { trees } = vegetationDisturbance;
   const uniforms = {
@@ -1623,7 +1640,17 @@ export function portFarFlora(material, tier, fieldUniforms) {
     uDownwash: { get value() { return uniforms.uDistPos.value[SCAR_CAP]; } },
     uDownwashPush: { get value() { return uniforms.uDistData.value[SCAR_CAP].y; } },
   };
+  return uniforms;
+}
 
+/**
+ * Route a FarFlora tree-field MeshLambertMaterial (applyTreeField in
+ * src/farflora.js) through the WGSL world renderer. `fieldUniforms` are the
+ * field's shared uniforms and this tree's own (its bark, its size).
+ */
+export function portFarFlora(material, tier, fieldUniforms) {
+  if (!material?.isMeshLambertMaterial || !tier) return material;
+  const uniforms = farFloraUniforms(material, fieldUniforms);
   material.userData.wgslWorld = {
     code: buildFarFloraWGSL(tier),
     // Only close crowns have enough overlapping foliage to repay another draw.

@@ -305,6 +305,8 @@ export class GpuFarFlora extends FarFlora {
     this.field=new SurfaceCells(true,this.treeReach);
     this.field.lodScale=options.profile.lodScale;
     this.field.variants=options.profile.variants;
+    // how many pixels a voxel of a plant may be wide
+    this.voxelSize=options.profile.lodScale<0.85 ? 1.5 : options.profile.lodScale<0.95 ? 1.25 : 1;
     nursery.detail=this.field.variants>2 ? 'full' : 'lean';
     this.density*=options.profile.tree;
     // The governor changes LOD scale only. This is the upper bound used
@@ -337,10 +339,14 @@ export class GpuFarFlora extends FarFlora {
   pending() { return Number(Boolean(this.planet && !this.suspended && (this.field.job || this.distant?.pending || this.scrub?.pending))); }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
+    // (a graphics card that cannot do voxels has the pictures instead)
+    if (this.voxels?.failed) { this.pictured=true; this.setPlanet(null); }
     if (planet!==this.planet) this.setPlanet(alt<26000 && treesGrown(planet) ? planet : null);
     if (!this.planet) return;
+    const {voxels}=this, screen=voxels?.screen;
+    voxels?.start();
     this.suspended=alt>16000;
-    if (this.suspended) { for (const m of [...this.meshes,...this.plates.values()]) m.visible=false; return; }
+    if (this.suspended) { for (const m of [...this.meshes,...this.plates.values(),...(screen ? [screen] : [])]) m.visible=false; return; }
     const f=this.field;
     f.update(planet,camera,budget);
     fieldFootprints(f);
@@ -372,6 +378,7 @@ export class GpuFarFlora extends FarFlora {
       ? Math.min(1,Math.max(0,1-(f.origin.x*sun.x+f.origin.y*sun.y+f.origin.z*sun.z)/far)) : 0;
     this.uniforms.uTreeOrigin.value.set(f.origin.x,f.origin.y,f.origin.z,planet.R);
     const lodScale=f.treeLodScale, lens=f.treeFocalScale/TREE_LOD.ref;
+    if (screen) { screen.visible=true; screen.position.copy(f.origin); screen.userData.treeLod.z=lens; }
     f.pictureShadowCells=f.shadowPrefix(camera,TREE_LOD.shadowReach);
     // Which of the two draws a tree goes by one line about the eye. The field
     // leaves those past it to the card only when it has every one of them.
@@ -395,6 +402,7 @@ export class GpuFarFlora extends FarFlora {
       m.userData.treeLod.set(tier.lo*lodScale,Number.isFinite(tier.hi) ? tier.hi*lodScale : 1e9,lens,
         planet.flora?.trees?.kinds[pickedKind(m.userData.treePick)]?.storey || 1);
       publish(f,m,camera,1,this.density,m.userData.treePick);
+      if (m.userData.voxels) m.userData.plants.near=m.visible;
     }
     this.raisePlates(camera);
   }

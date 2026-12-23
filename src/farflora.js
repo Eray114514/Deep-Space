@@ -17,9 +17,9 @@
 // That is the field this file plants on the CPU, for the WebGL renderer. The
 // field the GPU plants (vegetation/gpu-field.js) draws the same meshes, but
 // changes level by how tall a tree stands on the screen (vegetation/tree-lod.js),
-// gives the far level up sooner, and past it draws every tree as a picture of
-// itself from the direction it is seen (vegetation/tree-impostor.js) instead
-// of the crossed silhouettes: those are a closed canopy from overhead too.
+// and past its middle level draws every tree from voxels (vegetation/tree-voxels.js).
+// Where the graphics card cannot do that it has the far level, and past it a
+// picture of the tree from the direction it is seen (vegetation/tree-impostor.js).
 
 import * as THREE from 'three';
 import { hash3i, hashFloat } from './rng.js';
@@ -32,6 +32,7 @@ import { SCRUB_KINDS } from './vegetation/scrub-country.js';
 import { shrubEntries } from './vegetation/tree-species.js';
 import { barkLibrary, configureBark } from './vegetation/bark-library.js';
 import { STANDS, disposeTreeImpostors, treeImpostors } from './vegetation/tree-impostor.js';
+import { VOXELS_FROM, treeVoxels } from './vegetation/tree-voxels.js';
 import { growCanopy } from './vegetation/canopy-texture.js';
 import { TREE_LOD } from './vegetation/tree-lod.js';
 import { treePick } from './vegetation/tree-lanes.js';
@@ -75,6 +76,10 @@ const DISTANT_TIER = { name: 'distant', geometry: 'horizon', lo: 1, hi: Infinity
 // And the scrub past the reach of the shrubs that are planted near the eye
 // (webgpu/world/distant-scrub.js; those are the scatter's).
 const SCRUB_TIER = { ...DISTANT_TIER, name: 'scrub', scrub: true };
+// The levels where voxels take over from the middle mesh.
+const VOXEL_TIERS = FIELD_TIERS.filter((tier) => tier.name !== 'far').map((tier) => ({ ...tier,
+  lo: tier.name === 'horizon' ? VOXELS_FROM : tier.lo, hi: tier.name === 'mid' ? VOXELS_FROM : tier.hi }));
+const wantsVoxels = () => new URLSearchParams(globalThis.location?.search).get('voxels') !== '0';
 const BAND_JITTER = 0.15;
 const BAND_LO_FRAC = 0.76;     // wide 24% crossfade band eliminates abrupt morph perception
 const SHADOW_MID_FRAC = 0.88;  // single deterministic non-overlapping shadow handoff
@@ -469,8 +474,6 @@ export class FarFlora {
     const flora = planet.flora || (planet.flora = buildFlora(planet));
     const trees = flora.trees;
     const speciesList=this.speciesForField?.(planet) || trees.species;
-    // a field the GPU plants draws its furthest trees from their pictures
-    const treePictures = this.field ? treeImpostors(trees) : null;
     if (this.field) growCanopy(planet);
     configureBark();
     this.uniforms.uStandTone.value.set(standStrength(planet), ...standHeights(planet));
@@ -482,14 +485,22 @@ export class FarFlora {
     const mossLum = Math.max(1e-3, 0.2126 * canopy.r + 0.7152 * canopy.g + 0.0722 * canopy.b);
     this.uniforms.uTreeMoss.value.set(canopy.r / mossLum * 0.075 * 1.05, canopy.g / mossLum * 0.075,
       canopy.b / mossLum * 0.075 * 0.6, temperate ? 0.75 : 0.3);
-    this.distant = treePictures && this.sowBeyond?.(planet) || null;
-    this.scrub = treePictures && this.sowScrub?.(planet) || null;
+    this.distant = this.field && this.sowBeyond?.(planet) || null;
+    this.scrub = this.field && this.sowScrub?.(planet) || null;
     // (a world's shrubs, as a roster of their own: the individuals of a kind are what the
     // stages of a tree are to it, and the first stands for all of them)
     this.scrubs = this.scrub && { atlas: trees.atlas, entries: shrubEntries(trees, trees.detail ?? nursery.detail).map((entry) => ({ ...entry, kind: SCRUB_KINDS.indexOf(entry.name),
       stages: 7, stageScale: [1, 1, 1, 1], geometries: { ...entry.geometries, horizon: entry.variant ? undefined : entry.geometries.far } })) };
-    const scrubPictures = this.scrubs && treeImpostors(this.scrubs);
-    this.tiers = [...(this.field ? FIELD_TIERS : TIERS), ...(this.distant ? [DISTANT_TIER] : []), ...(this.scrub ? [SCRUB_TIER] : [])].map((tier) => ({ tier, pictures: tier === SCRUB_TIER ? scrubPictures : treePictures })).map(({ tier, pictures }) => ({
+    // A field the GPU plants draws its furthest plants from voxels, or from their pictures
+    const portScreen = this.field && !this.pictured && wantsVoxels() && webgpuPort('plant-voxels');
+    if (portScreen) {
+      this.voxels = treeVoxels([{ entries: speciesList, atlas: trees.atlas, storey: (kind) => trees.kinds?.[kind]?.storey || 1 },
+        ...(this.scrubs ? [{ ...this.scrubs, shrub: true }] : [])], { fine: this.voxelSize });
+      this.addScreen(portScreen);
+    }
+    const treePictures = this.voxels ?? (this.field ? treeImpostors(trees) : null);
+    const scrubPictures = this.scrubs && (this.voxels ?? treeImpostors(this.scrubs));
+    this.tiers = [...(this.voxels ? VOXEL_TIERS : this.field ? FIELD_TIERS : TIERS), ...(this.distant ? [DISTANT_TIER] : []), ...(this.scrub ? [SCRUB_TIER] : [])].map((tier) => ({ tier, pictures: tier === SCRUB_TIER ? scrubPictures : treePictures })).map(({ tier, pictures }) => ({
       tier,
       // the horizon level of a species stands for every tree of it
       meshes: (tier === SCRUB_TIER ? this.scrubs.entries : speciesList).filter((species) => (pictures && tier.geometry === 'horizon' ? pictures.kinds.has(species)
@@ -550,6 +561,8 @@ export class FarFlora {
         } else if (index>=2) im.name+=':'+index;
         im.userData.vegetationKind = tier.name;
         if (distant) im.userData.distant = distant;
+        // of these only the list is used (webgpu/world/plant-voxels.js)
+        if (picture && this.voxels) Object.assign(im.userData, { voxels: this.voxels, plants: picture });
         im.count = 0;
         im.visible = false;
         im.frustumCulled = false;
@@ -574,6 +587,19 @@ export class FarFlora {
       }),
     }));
     this.meshes = this.tiers.flatMap((entry) => entry.meshes);
+  }
+
+  // One draw over the whole screen shades every plant that is made of voxels.
+  addScreen(port) {
+    const uniforms = { ...this.uniforms, uTreeLod: { value: new THREE.Vector4(1, 1e9, 1 / TREE_LOD.ref, 0) }, uTreeSize: { value: new THREE.Vector4(1, 1, 1, 1) } };
+    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    const screen = this.voxels.screen = new THREE.Mesh(geometry, port(new THREE.MeshLambertMaterial(), uniforms));
+    screen.name = 'plants of voxels';
+    screen.count = 1;
+    screen.visible = screen.frustumCulled = screen.castShadow = false;
+    screen.receiveShadow = true;
+    Object.assign(screen.userData, { vegetationKind: 'voxels', treeLod: uniforms.uTreeLod.value });
+    this.planet.group.add(screen);
   }
 
   // What the pictured plants take from the ground beside them, past the reach of the
@@ -611,7 +637,14 @@ export class FarFlora {
     this.distant?.dispose();
     this.scrub?.dispose();
     disposeTreeImpostors(this.scrubs);
-    this.distant = this.scrub = this.scrubs = null;
+    if (this.voxels) {
+      const { screen } = this.voxels;
+      this.voxels.dispose();
+      screen.removeFromParent();
+      screen.material.dispose();
+      screen.geometry.dispose();
+    }
+    this.distant = this.scrub = this.scrubs = this.voxels = null;
     if (this.planet && this.meshes) {
       for (const im of [...this.meshes, ...this.plates.values()]) {
         for (const shade of im.children) { shade.material.dispose(); shade.dispose(); }

@@ -11,6 +11,7 @@ import { WOOD_CHART_LAYOUT, woodCharts } from '../../vegetation/understorey-ligh
 import { SHOW_BYTES } from './distant-plants-wgsl.js';
 import { pickedKind } from '../../vegetation/tree-lanes.js';
 import { standHeights, standStrength } from '../../vegetation/stand-tone.js';
+import { PlantVoxels } from './plant-voxels.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
@@ -193,7 +194,9 @@ export class VegetationVisibility {
     if (!trees.listed) return;
     pass.setPipeline(kit.show);
     for (const mesh of meshes) {
-      const span = spans[pickedKind(mesh.userData.treePick)], record = world.vegetation.meshes.get(mesh); if (!span?.runs) continue;
+      const span = spans[pickedKind(mesh.userData.treePick)], record = world.vegetation.meshes.get(mesh);
+      mesh.userData.voxels?.see(mesh.userData.plants, span?.trees ?? 0);
+      if (!span?.runs) continue;
       this.allocate(record, mesh, Math.min(span.trees, 131072), true);
       record.show ??= this.device.createBuffer({ label: mesh.name + ' view', size: SHOW_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
@@ -217,14 +220,14 @@ export class VegetationVisibility {
     let pass, pyramid, activePipeline, wooded = false, distant = null;
     const reads = [];
     for (const item of items) {
-      const mesh=item.mesh||item;
-      if (mesh.count && mesh.userData.vegetationKind) encoder.clearBuffer(world.vegetation.meshes.get(mesh).args,4,4);
+      const mesh=item.mesh||item, record=mesh.count && mesh.userData.vegetationKind && world.vegetation.meshes.get(mesh);
+      if (record) encoder.clearBuffer(record.args,4,4);
     }
     for (const item of items) {
       const mesh = item.mesh || item;
       const kind = mesh.userData.vegetationKind;
-      if (!kind || !mesh.count) continue;
-      const record = world.vegetation.meshes.get(mesh);
+      const record = kind && mesh.count && world.vegetation.meshes.get(mesh);
+      if (!record) continue;
       if (mesh.userData.distant) { if (!shadow) { distant ??= new Map(); const { distant: plants } = mesh.userData; if (distant.has(plants)) distant.get(plants).push(mesh); else distant.set(plants, [mesh]); } continue; }
       const tree = Boolean(mesh.geometry.attributes.aRand);
       const source = mesh.plantField;
@@ -332,6 +335,8 @@ export class VegetationVisibility {
         } else {
           scratch.set(mesh.userData.stageScale||[1,1,1,1],44);
           if (tree && kind !== 'horizon') standingBounds(mesh, uniforms, scratch);
+          // (the voxels begin near enough for the trees that were struck to be seen)
+          else if (tree) scratch[52]=vegetationDisturbance.trees.count;
           if (source.kind===2 && source.field.planet) { const [k,lo,hi]=toneOf(source.field.planet); mesh.position.toArray(scratch,48); scratch.set([k,source.field.planet.R,lo,hi],51); }
         }
       }
@@ -373,6 +378,7 @@ export class VegetationVisibility {
       }
     }
     pass?.end();
+    (this.voxels ??= new PlantVoxels(this.device)).encode(world,encoder,items,camera,projection,viewport,shadow,pyramid ? depth : null);
     for (const p of this.pages) if (p.last>=p.first) {
       const offset=p.first*p.stride;
       this.device.queue.writeBuffer(p.buffer,offset,p.data.buffer,offset,(p.last-p.first+1)*p.stride);
@@ -411,6 +417,7 @@ export class VegetationVisibility {
     this.fields.clear();
     for (const page of this.pages) page.buffer.destroy();
     this.pages.length=0;
+    this.voxels?.dispose();
     this.depth.dispose();
     this.shelter.destroy();
     this.wood.destroy();
