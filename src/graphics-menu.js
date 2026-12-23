@@ -541,8 +541,9 @@ export class GraphicsMenu {
     const tier = QUALITY_PROFILES[previewTier];
     const field = tier.gpuVegetation;
     const tips = {
-      treeReach: '树木覆盖半径   /   ' + field.treeReach.toLocaleString('zh-CN') + ' m',
-      reach: this.webgpu ? '草叶 ' + field.grassReach + ' m   /   草甸 ' + field.grassWideReach + ' m   /   灌丛 ' + field.shrubReach + ' m' : '',
+      // (a full wood to four kilometres and thinning from there: DISTANT in distant-trees-wgsl.js, SCRUB in distant-scrub-wgsl.js)
+      treeReach: this.webgpu ? '茂密 ' + (field.treeReach / 1100).toFixed(1) + ' km   /   最远 ' + Math.round(field.treeReach / 4400 * 17) + ' km' : '树木覆盖半径   /   ' + field.treeReach.toLocaleString('zh-CN') + ' m',
+      reach: this.webgpu ? '草叶 ' + field.grassReach + ' m   /   草甸 ' + Math.round(field.grassWideReach * 2.08) + ' m   /   灌丛 ' + (field.shrubReach / 520 * 2.2).toFixed(1) + ' km' : '',
       shadowRange: this.webgpu ? '树影 ' + tier.sunCascades.splits.at(-1) + ' m   /   山影 ' + tier.sunCascades.terrainRange / 1000 + ' km' : '',
       shadows: this.webgpu ? '日光阴影   /   ' + tier.sunCascades.splits.length + ' 级 · ' + tier.sunCascades.resolution + ' px' : '',
       target: '目标帧率只在自适应画质开启时生效。',
