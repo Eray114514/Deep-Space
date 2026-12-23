@@ -25,9 +25,13 @@ import { rockSnapshot } from './rock-stream.js';
 import { discover } from './vegetation/surface-cells.js';
 import { excludedRoot, fieldFootprints } from './vegetation/plant-footprints.js';
 import { publishScanBatch } from './vegetation/scan-batch.js';
-import { setRockCountry, groundColour, bedrockColour } from './rock-cover.js';
+import { setRockCountry, bedrockColour, groundScans, rockCountry } from './rock-cover.js';
 import { CliffField } from './cliff-field.js';
-import { packSoil } from './rock-lanes.js';
+import { farForm, FarStones } from './rock-distance.js';
+import { paintCell, stoneTint, WASHED } from './rock-paint.js';
+import { BOULDERS, EJECTA, farRings, handAt, LOST, SEEN, SEEN_FLAT, sightOf, splitAt, TIERS } from './rock-reach.js';
+import { direction } from './vegetation/cell-grid.js';
+import { clearShore, shoreForms, spreadShore, woodAbout } from './vegetation/shore-field.js';
 
 // Which rocks a kind of world has. A world's rocks are of one country: grey
 // granite under moss and lichen where it is green, sandstone in a desert,
@@ -70,41 +74,27 @@ const ROLES = ['stone', 'woodStone', 'shoreStone', 'boulder', 'shore', 'ledge', 
 const WOOD = new Set(['log', 'stump', 'snag', 'stick']);
 // faces with beds one can see: these are never stood on their heads
 const BEDDED = new Set(['layered_wall', 'sandstone_wall', 'coastal_wall']);
-const TIERS = [
-  { cell: 32, lanes: 6, radius: 340, batch: 48, salt: 0x51ed270b },
-  { cell: 256, lanes: 2, radius: 3200, batch: 16, salt: 0x2f6b1d93 },
-  { cell: 16, lanes: 3, radius: 110, batch: 40, salt: 0x6d2b79f5, litter: true },
-];
-// Stable detached blocks between individual stones and the sparse crags.
-// The last tier owns separate seeds and is appended after the near tiers.
-const EJECTA = { cell: 96, lanes: 4, radius: 1150, batch: 24, salt: 0x7f6a1539, blocks: true };
-// The boulders of the first tier's own cells. A stone is lost to the eye at
-// the edge of that tier; a boulder is still a dozen pixels tall there, and has
-// to have been standing long before. It keeps to its cell, seed and place.
-const BOULDERS = { ...TIERS[0], radius: 700, batch: 224, least: true };
-
 export function rockTiers(reach, barren) {
-  // the largest rock that is still as small as any should be when it appears
-  const split = TIERS[0].radius * reach / SEEN;
+  const split = splitAt(reach);
   return [...TIERS, ...(barren ? [EJECTA] : []), BOULDERS].map((tier, i) => {
     const radius = tier.radius * reach;
     const regolith = barren && !tier.litter;
     const padding = tier.litter ? tier.cell : !regolith ? 0
       : tier.cell > 100 ? Math.min(480, radius * .15) : Math.min(160, radius * .46);
-    return { ...tier, least: tier.least ? split : 0, most: i ? 0 : split, radius, regolith, padding, cells: new Map(), queue: [], centre: null,
+    return { ...tier, least: tier.least ? split : 0, most: i ? 0 : split, radius, regolith, padding, cells: new Map(), fresh: [], queue: [], centre: null,
       pending: new Map(), local: [], wanted: new Set() };
   });
 }
 const CAPACITY = { stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400,
   log: 500, stump: 300, snag: 200, stick: 900 };
 const CAPACITY_FAR = { outcrop: 640, boulder: 4096, ledge: 2048, snow: 1536 };
-const SHOW_BELOW = 9000;
+const SHOW_BELOW = 14000;
 const BUILD_ORDER = [0, 1, 0, 3, 2, 0, 2, 3];
 const BARREN_ORDER = [0, 1, 0, 3, 2, 4, 0, 2, 3, 4];
-const SEEN = 300;       // a rock is drawn out to this many times its own size
-const SEEN_FLAT = 110;  // and what lies flat on the ground less far
 const STEP = 0.5;      // a walker steps up this much without jumping
+const DUST = 0.68;     // how much lighter regolith makes a stone too far off to show its grain
 const SETTLED = 700;   // what arrives late, already in sight, takes this many ms to come in
+const AHEAD = 1.5, FURTHEST_AHEAD = 1500;   // seconds of the flight, and metres, that the worker lays stones ahead of the eye
 
 const loader = new GLTFLoader();
 const _v = new THREE.Vector3(), _w = new THREE.Vector3();
@@ -147,22 +137,6 @@ function rockLift(rock, lod, distance, turn) {
   return (rock.lift ?? 0) * smooth(24, 110, distance);
 }
 
-const BLEACHED = 0.17;   // stone that has lain in the sun is no darker than this
-const WASHED = 0.25;     // and small stones the rain keeps clean, paler still
-const luma = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-// What brings a scan to the colour of the local bedrock, bleached where that
-// is dark. Each keeps a little of its own: no two stones of one hillside are
-// quite alike.
-function stoneTint({ role, wood, flat, mean }, rock, out, bleached = BLEACHED) {
-  if (role === 'snow') return out.setRGB(1, 1, 1);
-  const have = luma(mean), bed = Math.max(0.05, luma(rock)), want = Math.max(bed, Math.min(bed * 1.7, bleached)), keep = flat ? 0.1 : 0.26;
-  // rotting wood is dark in a scan and darker in a wood's shade: a little of the way up
-  if (wood) return out.setScalar(1 + (Math.min(1.9, Math.max(1, 0.1 / have)) - 1) * 0.6);
-  const level = Math.min(5, Math.max(0.35, want / have)) ** (1 - keep * 0.6);
-  const hue = (k) => Math.min(2.2, Math.max(0.45, (0.7 * rock[k] / bed + 0.3) / (mean[k] / have))) ** (1 - keep);
-  return out.setRGB(hue('r'), hue('g'), hue('b')).multiplyScalar(level);
-}
-
 // How much of a rock is there: the share of its pixels drawn, by a screen
 // dither, over the last stretch of the distance it is drawn to. It stands at
 // its full size from the first of them. (It used to grow out of the ground
@@ -170,6 +144,8 @@ function stoneTint({ role, wood, flat, mean }, rock, out, bleached = BLEACHED) {
 // During a steep approach the camera can cross a small stone's entire
 // fade band in one frame. Extend only the outer edge so the full
 // distance and walk collision stay fixed. Limit extra subpixel debris.
+// (Of what has a far one to take over from it, only the dark it leaves on the
+// ground goes by this.)
 export function rockPresence(distance, reach, flat, radius, padding = 0, regolith = false) {
   const rim = Math.min(radius, reach * (flat ? SEEN_FLAT : SEEN));
   const full = rim * 0.78;
@@ -205,7 +181,7 @@ function rockInfo(id, entry) {
   const [sx, sy, sz] = size;
   return { id, role, about: { size }, meshes: null,
     reach: Math.hypot(sx, sy, sz) / 2, footprint: Math.max(sx, sz) / 2, longest: Math.max(sx, sy, sz),
-    flat: role === 'scatter' || role === 'stick', wood: WOOD.has(role), mean: new THREE.Color(...mean) };
+    sight: sightOf(role), flat: role === 'scatter' || role === 'stick', wood: WOOD.has(role), mean: new THREE.Color(...mean) };
 }
 
 const finish = (role, [x, y, z]) => ({ height: role === 'wall' ? z : y, flat: role === 'scatter' || role === 'stick', wood: WOOD.has(role), cliff: role === 'wall',
@@ -226,8 +202,9 @@ function loadRock(lib, id) {
       // half of the wall is laid mirrored, which turns its triangles about
       if (role === 'wall') material.side = THREE.DoubleSide;
       webgpuPort('rock')?.(material, { mean: about.mean, ...finish(role, about.size) });
-      return { about, material, dryColor: material.color.clone(),
-        dryRoughness: material.roughness, geometries: levels.map((mesh) => mesh.geometry) };
+      const geometries = levels.map((mesh) => mesh.geometry);
+      if (role !== 'wall' && role !== 'scatter' && !WOOD.has(role)) geometries.push(farForm(geometries.pop()));
+      return { about, material, dryColor: material.color.clone(), dryRoughness: material.roughness, geometries };
     }).catch(() => {
       lib.loaded.delete(id);
       return null;
@@ -251,12 +228,17 @@ export class RockField {
     this.assigned = new THREE.Vector3(Infinity, 0, 0);
     this.close = [];
     this.walls = new CliffField(reach);
+    this.far = new FarStones();
+    this.looked = new THREE.Vector3(Infinity, 0, 0);
+    this.hurry = 0;              // metres a second when the worker was last told where the eye is
     this.tint = new Map();
     this.tintedAt = new THREE.Vector3();
     this.stale = [];
     this.groundContacts = [];
     this.contactRevision = 0;
     this.dirty = false;
+    this.beyond = false;         // a worker brings the far stones, and the shader knows them
+    this.began = performance.now();
     this.token = 0;
     this.count = 0;
     this.turn = 0;
@@ -268,6 +250,8 @@ export class RockField {
     // { planet, at, radius, amount }: ground a ship has set down on. What stood there is under it.
     this.clearing = null;
   }
+
+  seconds(ms) { return (ms - this.began) * 0.001; }
 
   // Start the optional downloads on approach. Publication, instances
   // and collision remain owned by setPlanet, including on a reversal.
@@ -357,6 +341,10 @@ export class RockField {
     if (!this.roles.shoreStone.length) this.roles.shoreStone = this.roles.stone;
     // the smallest stones are the same stones, a hand or two across
     this.roles.cobble = this.roles.stone.filter((asset) => asset.longest < 1.6);
+    const shore = shoreForms(planet);
+    this.shore = shore.length > 0;
+    this.far.begin(planet, [...byId.values(), ...shore]);
+    for (const form of shore) this.far.publish(form, 0);
     this.startWorker(byId);
     this.ready = true;
     this.dirty = true;
@@ -366,10 +354,11 @@ export class RockField {
     const planet = this.planet;
     if (asset.procedural) {
       Object.assign(asset, buildPrototype(asset));
+      if (!asset.flat) asset.geometries.push(farForm(asset.geometries.pop()));
       webgpuPort('rock')?.(asset.material, { mean: asset.mean.toArray(), ...finish(asset.role, asset.about.size) });
     }
     asset.fades = Boolean(asset.material.userData?.wgslWorld);
-    asset.since = performance.now();
+    asset.since = this.publishedAt = performance.now();
     asset.meshes = asset.geometries.map((geometry, level) => {
       // A dense impact apron or boulder field can fill the last LOD before
       // all cells arrive. Reserve extra slots only in those distant batches.
@@ -379,8 +368,8 @@ export class RockField {
       mesh.count = 0;
       mesh.visible = false;
       mesh.frustumCulled = false;
-      // a far rock's shadow is smaller than the shadow map can hold
-      mesh.castShadow = !asset.flat && (level < 2 || (level === 2 && asset.role === 'outcrop'));
+      // (the furthest have a shadow of their own: rock-distance.js farForm)
+      mesh.castShadow = !asset.flat && level < 3;
       mesh.receiveShadow = true;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.setColorAt(0, _colour.setRGB(1, 1, 1));
@@ -391,6 +380,7 @@ export class RockField {
       return mesh;
     });
     this.assets.push(asset);
+    if (asset.fades) this.far.publish(asset, this.seconds(asset.since));
     this.arrived();
     this.dirty = true;
   }
@@ -428,6 +418,8 @@ export class RockField {
     this.planet = null;
     this.close = [];
     this.walls.clear();
+    this.far.clear();
+    this.looked.set(Infinity, 0, 0);
     this.groundContacts.length = 0;
     this.contactRevision++;
     this.count = 0;
@@ -435,7 +427,7 @@ export class RockField {
     this.drift.set(0, 0, 0);
     this.buildTurn = 0;
     this.followUp = false;
-    for (const tier of this.tiers) { tier.cells.clear(); tier.queue = []; tier.centre = null; }
+    for (const tier of this.tiers) { tier.cells.clear(); tier.fresh.length = 0; tier.queue = []; tier.centre = null; }
     this.assigned.set(Infinity, 0, 0);
   }
 
@@ -450,6 +442,10 @@ export class RockField {
       };
       worker.onmessage = ({ data }) => {
         if (this.worker !== worker) return;
+        if (data.far) {
+          this.far.receive(data.far, () => { if (this.worker === worker) worker.postMessage({ took: 1 }); });
+          return;
+        }
         this.busy = false;
         this.accept(data.stones, byId);
         this.walls.accept(data.walls);
@@ -460,7 +456,14 @@ export class RockField {
           this.dispatch(this.flightAltitude);
         }
       };
-      worker.postMessage(rockSnapshot(this.planet, this.roles, this.tiers, this.walls.scans));
+      const scans = groundScans(this.planet);
+      const snapshot = rockSnapshot(this.planet, this.roles, this.tiers, this.walls.scans, scans);
+      // Only this renderer's shader can tell a far stone from a near one.
+      this.beyond = Boolean(webgpuPort('rock') && snapshot.paint);
+      this.lost = rockCountry.uLost.value = LOST * Math.min(1, 0.4 + 0.6 * this.reach);
+      rockCountry.uDust.value = this.planet.type === 'barren' ? DUST : 0;
+      if (this.beyond) snapshot.far = { rings: farRings(this.planet.type === 'barren'), assets: [...byId.keys()], split: splitAt(this.reach), lost: this.lost, shore: this.shore };
+      worker.postMessage(snapshot);
     } catch {
       this.stopWorker();
     }
@@ -469,13 +472,14 @@ export class RockField {
   stopWorker() {
     this.worker?.terminate();
     this.worker = null;
-    this.busy = false;
+    this.busy = this.beyond = false;
     for (const tier of this.tiers) {
       tier.pending.clear();
       tier.local.length = 0;
       tier.wanted.clear();
       tier.centre = null; // rediscover outstanding jobs on fallback
     }
+    this.far.clear();
     this.walls.recall();
   }
 
@@ -504,7 +508,7 @@ export class RockField {
   accept(batch, byId) {
     for (const [i, cells] of batch.entries()) {
       const tier = this.tiers[i];
-      for (const { key, origin, biome, rocks } of cells) {
+      for (const { key, origin, biome, middle, rocks } of cells) {
         const job = tier.pending.get(key);
         if (!job) continue;
         if (!tier.wanted.has(key)) { tier.pending.delete(key); continue; }
@@ -526,49 +530,45 @@ export class RockField {
           rock.quaternion = new THREE.Quaternion().fromArray(rock.quaternion);
           rock.inverse = rock.quaternion.clone().invert();
           rock.lift = null;
+          if (rock.tint) rock.tint = new THREE.Color().fromArray(rock.tint);
         }
+        rocks.biome = biome;
+        if (middle) rocks.middle = { up: new THREE.Vector3().fromArray(middle.up), height: middle.height };
         tier.pending.delete(key);
-        tier.cells.set(key, this.bedded(rocks, biome));
-        this.dirty = true;
+        this.settle(tier, job, rocks[0]?.tint ? rocks : this.bedded(rocks));
       }
     }
+  }
+
+  // A cell is here. Its stones take a moment to come in.
+  settle(tier, cell, rocks) {
+    this.dirty = true;
+    if (!rocks.length) { tier.cells.set(cell.key, []); return; }
+    tier.cells.set(cell.key, rocks);
+    tier.fresh.push({ cell, rocks });
   }
 
   build(tier, cell) {
     const planet = this.planet;
-    let biome;
-    const rocks = buildRockCell(planet, this.roles, tier, cell, (up, height, radius) => {
+    return this.bedded(buildRockCell(planet, this.roles, tier, cell, (up, height, radius) => {
       const cover = { planet, origin: up.clone().multiplyScalar(planet.R + height), radius, revision: 0 };
       fieldFootprints(cover);
       if (cover.boxCount) return (root, pad) =>
         excludedRoot(cover.boxData, cover.boxCount, _v.copy(root).sub(cover.origin), pad);
-    }, (kind) => { biome = kind; });
-    return this.bedded(rocks, biome);
+    }));
   }
 
-  // Stones are of the bedrock they broke from and lie in the soil that is
-  // there. Both colours are the render thread's to know; a group of stones
-  // shares one look at them.
-  bedded(rocks, biome) {
-    const { planet } = this;
-    let near = null, soil = 0;
-    if (rocks.length) rocks.biome = biome;
-    for (const rock of rocks) {
-      if (!near || near.distanceToSquared(rock.up) * planet.R ** 2 > 40 * 40) {
-        near = rock.up;
-        soil = packSoil(groundColour(planet, near, rock.ground - planet.R, biome, _colour));
-        bedrockColour(planet, near, rock.ground - planet.R, _colour);
-      }
-      rock.soil = soil;
-      stoneTint(rock.asset, _colour, rock.tint ??= new THREE.Color());
-    }
-    return rocks;
+  // Stones are of the bedrock they broke from and lie in the soil that is there.
+  bedded(rocks) {
+    const scans = groundScans(this.planet);
+    return paintCell(this.planet, rocks, (biome) => scans && (scans[biome] ?? scans.other));
   }
 
   // The ground's scans may arrive after the first stones: match them then.
   matchGround() {
     if (this.matched !== terrainScans.nearReady.value) {
       this.matched = terrainScans.nearReady.value;
+      if (this.beyond) this.worker.postMessage({ scans: groundScans(this.planet) });
       this.stale = this.tiers.flatMap((tier) => [...tier.cells.values()].filter((rocks) => rocks.length));
       this.walls.matchGround();
       this.tintedAt.set(0, 0, 0);
@@ -576,7 +576,7 @@ export class RockField {
     const until = performance.now() + this.streamBudgetMs / 2;
     while (this.stale.length && performance.now() < until) {
       const rocks = this.stale.pop();
-      this.bedded(rocks, rocks.biome);
+      this.bedded(rocks);
       this.dirty = true;
     }
   }
@@ -682,9 +682,23 @@ export class RockField {
       tier.pending.delete(cell.key);
       if (!tier.wanted.has(cell.key)) continue;
       empty = 0;
-      tier.cells.set(cell.key, this.build(tier, cell));
+      this.settle(tier, cell, this.build(tier, cell));
       built++;
-      this.dirty = true;
+    }
+    if (this.beyond) {
+      rockCountry.uNow.value = this.seconds(start);
+      const stride = Math.max(48, alt * 0.05), speed = this.drift.length();
+      // (one that has slowed down has time again for what it was too fast for)
+      if (this.looked.distanceTo(camLocal) > stride || speed < 0.5 * this.hurry) {
+        this.looked.copy(camLocal);
+        this.hurry = speed > 60 ? speed : 0;
+        const run = _v.copy(this.drift).setLength(speed > 1 ? stride + Math.min(AHEAD * speed, FURTHEST_AHEAD) : 0);
+        this.worker.postMessage({ look: { up: _up.toArray(), alt, at: camLocal.toArray(), run: run.toArray(), speed } });
+      }
+      this.far.update(camLocal, rockCountry.uNow.value);
+      if (this.shore) spreadShore(this.far, camLocal, rockCountry.uNow.value);
+      rockCountry.uScatterCam.value.copy(camLocal).sub(this.far.origin ?? camLocal);
+      if (this.shore) clearShore(this.clearing?.planet === planet ? this.clearing : null, this.far.origin);
     }
     const moved = this.assigned.distanceTo(camLocal), now = performance.now();
     // The ground goes on being drawn finer after the walker has stopped, so
@@ -697,6 +711,27 @@ export class RockField {
         (settle || this.dirty || moved > Math.max(3, alt * 0.05)))) {
       this.assignedAt = now;
       this.assign(camLocal, alt);
+    }
+  }
+
+  // A far stone goes when the walker's own has come in at its place, and not
+  // before: tell the shader how near to the eye the first gap in each tier is.
+  handOver(camLocal, now, slack) {
+    const { uHand, uHandBlocks } = rockCountry, { R } = this.planet;
+    _up.copy(camLocal).normalize();
+    for (const tier of this.tiers) {
+      let clear = tier.centre && !(now - this.publishedAt < SETTLED) ? 0.9 * tier.radius : 0;
+      const gap = ({ face, x, y, n }) => {
+        clear = Math.min(clear, direction(face, x + 0.5, y + 0.5, n, _w).distanceTo(_up) * R - tier.cell - slack);
+      };
+      tier.queue.forEach(gap);
+      tier.local.forEach(gap);
+      for (const cell of tier.pending.values()) gap(cell);
+      tier.fresh = tier.fresh.filter(({ cell, rocks }) => tier.cells.get(cell.key) === rocks && !(now - rocks.since >= SETTLED));
+      for (const { cell } of tier.fresh) gap(cell);
+      clear = Math.max(0, clear);
+      if (tier.kin < 4) uHand.value.setComponent(tier.kin, clear);
+      else uHandBlocks.value = clear;
     }
   }
 
@@ -714,6 +749,8 @@ export class RockField {
     let contacts = 0, changed = false;
     let count = 0;
     const lod = this.planet.lod, turn = this.turn = (this.turn + 1) & 7, now = performance.now();
+    const slack = this.slack = Math.max(6, alt * 0.025) + 4;     // what the eye may move before the next time
+    if (this.beyond) this.handOver(camLocal, now, slack);
     const clear = this.clearing?.planet === this.planet && this.clearing.amount > 0 ? this.clearing : null;
     for (const tier of this.tiers) {
       if (tier.cell < 100 && alt > 1800) continue;
@@ -721,7 +758,7 @@ export class RockField {
         if (rocks.length) rocks.since ??= now;
         for (const rock of rocks) {
           if (!rock.asset.meshes) continue;
-          const distance = rock.root.distanceTo(camLocal);
+          const distance = rock.root.distanceTo(camLocal), twin = this.beyond && rock.asset.fades && !rock.asset.wood;
           // A rock is drawn as far as it can be made out, and comes in over the last stretch.
           let shown = rockPresence(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith);
           if (grove && rock.asset.role === 'log' && distance < 76 && grove.intersectsTrunk(rock)) {
@@ -734,10 +771,23 @@ export class RockField {
             if (from < clear.radius) raised = 1 - clear.amount * (1 - smooth(clear.radius * 0.7, clear.radius, from));
           }
           const age = now - Math.max(rocks.since, rock.asset.since);
+          let come = 1;
           if (age < SETTLED && rock.asset.fades) {
-            shown *= smooth(0, SETTLED, age);
+            come = smooth(0, SETTLED, age);
             this.dirty = true;
           }
+          shown *= come;
+          if (distance < 540 && !rock.asset.flat && rock.footprint * raised * shown > 0.45) {
+            const r = rock.footprint * raised * shown;
+            if (this.groundContacts[contacts] !== rock || Math.abs(rock.contactRadius - r) > 0.1) {
+              changed = true;
+              rock.contactRadius = r;
+            }
+            this.groundContacts[contacts++] = rock;
+          }
+          // Its far one has taken over from it out there.
+          const hand = twin ? handAt(rock.sight, tier.radius) : Infinity;
+          if (twin) shown = distance < hand * 1.05 + slack ? come : 0;
           if (shown < 0.02 || raised < 0.02) continue;
           // Without the dither (WebGL) they come in whole, each at its own distance.
           if (shown < 1 && !rock.asset.fades) {
@@ -746,7 +796,8 @@ export class RockField {
           }
           // Far ground is drawn coarser than it is walked on. A distant rock
           // stands on the ground as drawn, or it would hang over it or sink.
-          const lift = rockLift(rock, lod, distance, turn);
+          // (Further out all of them are drawn a little toward the eye instead: rock-wgsl.js.)
+          const lift = rockLift(rock, lod, distance, turn) * (twin ? 1 - smooth(hand * 0.6, hand * 0.95, distance) : 1);
           const level = rockLevel(rock, distance / rock.reach);
           const mesh = rock.asset.meshes[level];
           const i = mesh.count;
@@ -764,18 +815,10 @@ export class RockField {
           // A few pixels of shadowed basalt otherwise read as black dots
           // against sunlit dust. Match the unresolved mineral tint gradually
           // across mesh levels, leaving close-up scan contrast untouched.
-          const dust = tier.regolith ? smooth(36, 235, distance / rock.reach) : 0;
-          _colour.copy(rock.tint).multiplyScalar(rock.shade * (1 + .68 * dust))
+          const dust = tier.regolith ? smooth(36, 235, distance / (rock.sight ?? rock.reach)) : 0;
+          _colour.copy(rock.tint).multiplyScalar(rock.shade * (1 + DUST * dust))
             .toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
-          if (distance < 540 && !rock.asset.flat && rock.footprint * raised * shown > 0.45) {
-            const r = rock.footprint * raised * shown;
-            if (this.groundContacts[contacts] !== rock || Math.abs(rock.contactRadius - r) > 0.1) {
-              changed = true;
-              rock.contactRadius = r;
-            }
-            this.groundContacts[contacts++] = rock;
-          }
           count++;
           if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35 && raised * shown > 0.6) {
             rock.renderScale = raised;
@@ -785,6 +828,7 @@ export class RockField {
         }
       }
     }
+    if (this.shore && alt < 40) woodAbout(this.far, camLocal, this.close);
     if (changed || contacts !== this.groundContacts.length) this.contactRevision++;
     this.groundContacts.length = contacts;
     this.count = count;

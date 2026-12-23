@@ -15,6 +15,8 @@ import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { TANGENT_FRAME_WGSL } from '../standard-wgsl.js';
 import { lightIsolation } from '../../../vegetation/woodland-view.js';
 import { rockCountry, GRAIN_LAYER, SOIL_LAYER, SNOW_LAYER, MOSS_LAYER } from '../../../rock-cover.js';
+import { FAR_TINT_WGSL } from '../../../rock-lanes.js';
+import { FURTHEST, HAND, LOST } from '../../../rock-reach.js';
 
 const LAYOUT = [
   ['diffuse', 'vec3f'], ['roughness', 'f32'],
@@ -25,7 +27,8 @@ const LAYOUT = [
   ['uSoilMean', 'vec3f'], ['uCliff', 'f32'],
   ['uSnowMean', 'vec3f'], ['uMossMean', 'vec3f'],
   ['normalScale', 'vec2f'], ['uvScale', 'vec2f'],
-  ['uSpan', 'vec2f'],
+  ['uSpan', 'vec2f'], ['uHandBlocks', 'f32'], ['uLost', 'f32'],
+  ['uHand', 'vec4f'], ['uNow', 'f32'], ['uDust', 'f32'],
 ];
 const TEXTURES = [
   { binding: 1, uniform: 'map', sampler: { binding: 2 } },
@@ -70,7 +73,8 @@ struct VOut {
   @location(13) vBeside: vec4f,                      // the ground this side looks at, in the light's frame
 }
 
-// src/rock-cover.js packs these: whole numbers a float32 holds exactly.
+// src/rock-lanes.js packs these: whole numbers a float32 holds exactly.
+${FAR_TINT_WGSL}
 fn soilOf(lane: f32) -> vec3f {
   let bits = u32(lane);
   let c = vec3f(f32(bits >> 16u), f32((bits >> 8u) & 255u), f32(bits & 255u)) / 255.0;
@@ -85,11 +89,80 @@ fn groundOf(lane: f32) -> vec3f {
   return vec3f(f32(bits >> 14u) / 1023.0, (f32((bits >> 7u) & 127u) - 63.0) * 0.02, (f32(bits & 127u) - 63.0) * 0.02);
 }
 
-fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, uv: vec2f) -> VOut {
+// The ground far off is drawn too coarsely to hold a small thing on it. It is
+// drawn a little nearer to the eye, as much smaller (as the shrubs are).
+fn nearer(away: f32) -> f32 {
+  return 1.0 - 0.02 * smoothstep(70.0, 220.0, away) * f32(U.uCliff < 0.5 && frame.isOrthographic < 0.5);
+}
+
+// Out of the picture, but at the place in it where it would have been: in the
+// frame a stone comes in, its motion is measured from there (temporal-material.js).
+fn absent(at: vec4f) -> vec4f {
+  let clip = frame.projectionMatrix * (object.modelViewMatrix * at);
+  return vec4f(clip.xy, -clip.w, clip.w);
+}
+
+// Where a point of the ring about a stone comes to lie on the ground, in the
+// stone's own frame: the shadow of the ellipsoid that fills its box. For the
+// stones that are too small on the screen for the shadow map (farForm in
+// src/rock-distance.js). Its last number is nothing where there is none.
+fn stoneShadow(reach: vec3f, middle: vec3f, turn: f32, axes: mat3x3f, ground: vec3f, tall: f32) -> vec4f {
+  if (lights.numDirectionalLights == 0u) { return vec4f(0.0); }
+  let view = object.modelViewMatrix;
+  let sunward = lights.directionalLights[0].direction * mat3x3f(view[0].xyz, view[1].xyz, view[2].xyz) * axes;
+  let climb = sunward.y - dot(ground.yz, sunward.xz);
+  if (climb < 0.05) { return vec4f(0.0); }
+  let through = normalize(sunward / reach);
+  let a = normalize(cross(through, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(through.y) > 0.9)));
+  let rim = (cos(turn) * a + sin(turn) * cross(through, a)) * reach + middle;
+  let above = max(rim.y - ground.x * tall - dot(ground.yz, rim.xz), 0.0);
+  var foot = rim - sunward * min(above / climb, 7.0 * tall);
+  foot.y = ground.x * tall + dot(ground.yz, foot.xz) + 0.03 * tall;
+  return vec4f(foot, 1.0);
+}
+
+fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, own: vec3f, uv: vec2f) -> VOut {
   var out: VOut;
+  let away = length((object.modelViewMatrix * vec4f(m[3].xyz, 1.0)).xyz);
+  var tint = color;
+  var missing = m[0].w;
+  var gone = false;
+  // A stone beyond the walker's own (src/rock-horizon.js). It goes when one of
+  // those has come in at its place, and at the far edge as it falls under a pixel.
+  if (m[0].w < 0.0) {
+    let sight = -m[0].w;
+    let kin = u32(color.z) & 7u;
+    let hand = min(${HAND}.0 * sight, select(U.uHandBlocks, U.uHand[min(kin, 3u)], kin < 4u));
+    var furthest = array<f32, ${FURTHEST.length}>(${FURTHEST.map((v) => (0.96 * v).toFixed(1)).join(', ')});
+    let rim = U.uLost * min(sight, furthest[min(kin, ${FURTHEST.length - 1}u)] / ${LOST}.0);
+    tint = farTint(color.x, color.z);
+    // (on open regolith, as the walker's own do: rock-field.js)
+    if (kin != 2u) { tint *= 1.0 + U.uDust * smoothstep(36.0, 235.0, away / sight); }
+    missing = max(smoothstep(0.72 * rim, rim, away), 1.0 - smoothstep(0.0, 0.7, U.uNow - color.y));
+    gone = away < hand || missing > 0.98;
+    if (gone && uv.x > -50.0) { out.position = absent(vec4f((m * vec4f(position, 1.0)).xyz, 1.0)); return out; }
+  }
+  if (m[3].w == 0.0) { out.position = vec4f(0.0, 0.0, -1.0, 1.0); return out; }
   let im = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz);
   let size = vec3f(length(im[0]), length(im[1]), length(im[2]));
   let axes = mat3x3f(im[0] / size.x, im[1] / size.y, im[2] / size.z);
+  if (uv.x < -50.0) {
+    let tall = U.uHeight * size.y;
+    let foot = stoneShadow(position * size, normal * size, uv.y, axes, groundOf(m[3].w), tall);
+    if (foot.w == 0.0) { out.position = vec4f(0.0, 0.0, -1.0, 1.0); return out; }
+    let place = vec4f(m[3].xyz + axes * foot.xyz, 1.0);
+    if (gone) { out.position = absent(place); return out; }
+    let seen = object.modelViewMatrix * place;
+    out.position = frame.projectionMatrix * vec4f(seen.xyz * nearer(away), 1.0);
+    out.vViewPosition = -seen.xyz;
+    out.vFogDepth = -seen.z;
+    out.vUv = vec2f(-100.0);
+    out.vAxisY = normalize(object.normalMatrix * axes[1]);
+    out.vNormal = out.vAxisY;
+    out.vSoil = vec4f(soilOf(m[1].w), tall);
+    out.vCover = vec4f(0.0, 0.0, 0.0, missing);
+    return out;
+  }
   let facet = normalize(normal / size);
   let objectNormal = axes * facet;
   let metres = position * size;
@@ -112,7 +185,7 @@ fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, uv: vec
     under = smoothstep(mix(0.62, 0.3, U.uFlat), 1.0, length(position.xz / U.uSpan) + ragged * mix(0.3, 0.9, U.uFlat)) * tall * mix(0.45, 1.1, U.uFlat);
   }
   let transformed = (m * vec4f(position, 1.0)).xyz + axes[1] * (lies - under);
-  out.vColor = vec4f(color, above + lies - under);
+  out.vColor = vec4f(tint * own, above + lies - under);
   out.vUv = uv * U.uvScale;
   out.vMetres = metres;
   out.vFacet = facet;
@@ -120,11 +193,11 @@ fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, uv: vec
   out.vAxisY = normalize(object.normalMatrix * axes[1]);
   out.vAxisZ = normalize(object.normalMatrix * axes[2]);
   out.vSoil = vec4f(soilOf(m[1].w), tall);
-  out.vCover = vec4f(cover, m[0].w);
+  out.vCover = vec4f(cover, missing);
   let transformedNormal = object.normalMatrix * objectNormal;
   out.vNormal = normalize(transformedNormal);
   let mvPosition = object.modelViewMatrix * vec4f(transformed, 1.0);
-  out.position = frame.projectionMatrix * mvPosition;
+  out.position = frame.projectionMatrix * vec4f(mvPosition.xyz * nearer(away), 1.0);
   out.vViewPosition = -mvPosition.xyz;
   let worldPosition = object.modelMatrix * vec4f(transformed, 1.0);
   let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
@@ -150,10 +223,10 @@ ${(() => {
     const inputs = `@location(0) p: vec3f, @location(1) n: vec3f${tint}, @location(${first}) uv: vec2f`;
     const matrix = [0, 1, 2, 3].map((i) => `@location(${first + 1 + i}) c${i}: vec4f`).join(', ');
     const own = vertexColors ? 'tint' : 'vec3f(1.0)';
-    return `@vertex fn vs(${inputs}) -> VOut { return stoneVertex(p, n, STILL, ${own}, uv); }
-@vertex fn vsInstanced(${inputs}, ${matrix}) -> VOut { return stoneVertex(p, n, mat4x4f(c0, c1, c2, c3), ${own}, uv); }
+    return `@vertex fn vs(${inputs}) -> VOut { return stoneVertex(p, n, STILL, vec3f(1.0), ${own}, uv); }
+@vertex fn vsInstanced(${inputs}, ${matrix}) -> VOut { return stoneVertex(p, n, mat4x4f(c0, c1, c2, c3), vec3f(1.0), ${own}, uv); }
 @vertex fn vsInstancedColor(${inputs}, ${matrix}, @location(${first + 5}) color: vec3f) -> VOut {
-  return stoneVertex(p, n, mat4x4f(c0, c1, c2, c3), color * ${own}, uv);
+  return stoneVertex(p, n, mat4x4f(c0, c1, c2, c3), color, ${own}, uv);
 }`;
   })()}
 
@@ -396,8 +469,16 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
   RE_Indirect(irradiance, vec3f(0.0), vec3f(0.0), geometryPosition, normal, view, normal, material, 1.0, &reflectedLight);
   reflectedLight.indirectSpecular *= gloss;
   ${lightIsolation}
-  let outgoing = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse
+  var outgoing = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse
     + reflectedLight.directSpecular + reflectedLight.indirectSpecular;
+  // On a sliver of a triangle seen from its edge the pixel beside this one lies
+  // beyond the eye, and nothing measured between the two is a number.
+  let broken = (bitcast<u32>(outgoing.x + outgoing.y + outgoing.z) & 0x7f800000u) == 0x7f800000u;
+  if (broken || in.vUv.x < -50.0) {   // (or it is the ground in the shadow of the stone)
+    outgoing = getAmbientLightIrradiance(lights.ambientLightColor);
+    for (var i = 0u; i < lights.numHemisphereLights; i++) { outgoing += getHemisphereLightIrradiance(lights.hemisphereLights[i], in.vAxisY); }
+    outgoing *= BRDF_Lambert(select(U.uMean * in.vColor.rgb, in.vSoil.rgb, in.vUv.x < -50.0));
+  }
   return vec4f(applyFog(outgoing, in.vFogDepth), 1.0);
 }
 `;

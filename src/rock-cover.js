@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { terrainScans } from './terrain-scan-layers.js';
 import { NEAR_SCANS } from './terrain-scan-manifest.js';
+import { bedColour, soilColour } from './rock-paint.js';
+import { LOST } from './rock-reach.js';
 
 const layer = (id) => NEAR_SCANS.findIndex((scan) => scan.id === id);
 export const GRAIN_LAYER = layer('rock_face_03');
@@ -28,9 +30,16 @@ export const rockCountry = {
   uSoilMean: { get value() { return terrainScans.nearMean.value[SOIL_LAYER]; } },
   uSnowMean: { get value() { return terrainScans.nearMean.value[SNOW_LAYER]; } },
   uMossMean: { get value() { return terrainScans.nearMean.value[MOSS_LAYER]; } },
+  // Within how many metres each of the walker's tiers has all of its stones: a
+  // far one nearer than that is drawn there (rock-field.js handOver).
+  uHand: { value: new THREE.Vector4() },
+  uHandBlocks: { value: 0 },
+  uLost: { value: LOST },
+  uScatterCam: { value: new THREE.Vector3() },   // the eye, from the origin of the far ones (vegetation-visibility.js culls them by it)
+  uNow: { value: 0 },            // seconds, for what comes in late
+  uDust: { value: 0 },           // how much lighter a stone on open regolith is, once its grain is lost (rock-field.js)
 };
 
-const luma = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 const _mean = new THREE.Color();
 const earthlike = (planet) => planet.type === 'lush' || planet.type === 'ocean';
 
@@ -41,21 +50,18 @@ export function setRockCountry(planet) {
   if (floraPal?.canopy) rockCountry.uMoss.value.copy(floraPal.canopy).lerp(_mean.setRGB(0.064, 0.068, 0.022), earthlike(planet) ? 0.85 : 0.2);
 }
 
-/**
- * The colour of the ground a cell of stones lies on, as the terrain draws it
- * up close: on a living world the scan's own colour at the palette's
- * brightness (terrain-wgsl.js `truth`), elsewhere the palette.
- */
+/** The mean colour of the scan that covers each kind of ground of this planet, or null while there is none. */
+export function groundScans(planet) {
+  if (!earthlike(planet) || !terrainScans.nearReady.value) return null;
+  const mean = (index) => { const { x, y, z } = terrainScans.nearMean.value[index]; return [x, y, z]; };
+  return { ...Object.fromEntries(Object.entries(GROUND).map(([biome, index]) => [biome, mean(index)])), other: mean(SOIL_LAYER) };
+}
+
+/** The colour of the soil at a place (rock-paint.js). */
 export function groundColour(planet, up, height, biome, out) {
-  planet.colorAt(up, height, 0, 60, out);
   const scan = earthlike(planet) && terrainScans.nearReady.value ? terrainScans.nearMean.value[GROUND[biome] ?? SOIL_LAYER] : null;
-  if (scan) {
-    _mean.setRGB(scan.x, scan.y, scan.z);
-    const level = Math.min(1.5, Math.max(0.6, luma(out) / Math.max(0.02, luma(_mean))));
-    out.copy(_mean).multiplyScalar(level);
-  }
-  return out;
+  return soilColour(planet, up, height, scan && [scan.x, scan.y, scan.z], out);
 }
 
 /** The colour of the bedrock there, as the terrain draws it on a hillside too steep for soil. */
-export const bedrockColour = (planet, up, height, out) => (planet.colorAt(up, height, 0.6, 60, out), out);
+export const bedrockColour = bedColour;

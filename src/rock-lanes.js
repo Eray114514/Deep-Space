@@ -29,3 +29,29 @@ export function unpackGround(lane) {
   const bits = lane - 1;
   return [Math.floor(bits / 16384) / 1023, (Math.floor(bits / 128) % 128 - 63) * 0.02, (bits % 128 - 63) * 0.02];
 }
+
+// A far stone (rock-horizon.js) carries more: in the first lane its sight, less
+// than nothing to tell it from the walker's own, and in the colour of its
+// instance the tint, twelve bits to a channel, when it arrived, and `kin`,
+// which of the walker's tiers draws it from near by.
+const BRIGHTEST = 16;
+const deep = (v) => Math.round(4095 * Math.sqrt(Math.min(1, Math.max(0, v / BRIGHTEST))));
+
+export function packTint(r, g, b, kin, out, at) {
+  out[at] = deep(r) * 4096 + deep(g);
+  out[at + 1] = 0;
+  out[at + 2] = deep(b) * 8 + kin;
+}
+
+/** The tint and the kin back again, as the shader reads them. */
+export function unpackTint(x, z) {
+  const c = (bits) => (bits / 4095) ** 2 * BRIGHTEST;
+  return [c(Math.floor(x / 4096)), c(x % 4096), c(Math.floor(z / 8)), z % 8];
+}
+
+export const FAR_TINT_WGSL = /* wgsl */`
+fn farTint(x: f32, z: f32) -> vec3f {
+  let a = u32(x);
+  let c = vec3f(f32(a >> 12u), f32(a & 4095u), f32(u32(z) >> 3u)) / 4095.0;
+  return c * c * ${BRIGHTEST}.0;
+}`;

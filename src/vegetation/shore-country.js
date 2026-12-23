@@ -1,0 +1,274 @@
+// What grows and lies between the sea and the turf of a living world.
+//
+// Going up a beach: sand that every wave washes; dry sand with the lines of
+// weed the last high waters left on it, each at a height of its own; a few
+// shoots; and then, all at once and along a ragged edge, the grass of the
+// dunes. It stands in tufts on mounds with bare sand between them, thins out
+// among the first shrubs (scrub-country.js), and leaves the turf to itself.
+// Nothing is strewn evenly: the sea sorts by height, and grass catches the sand
+// that more grass grows in.
+//
+// This runs in the worker that lays the stones (src/rock-horizon.js), a square
+// of country at a time. What it lays is drawn from arm's length to a kilometre
+// off by one list (shore-forms.js, materials/shore-wgsl.js): there is no near
+// kind and no far kind to change over between, only fewer and broader blades.
+import { Color, Matrix4, Quaternion, Vector3 } from '../../vendor/three.core.js';
+import { packGround, packSoil, packTint } from '../rock-lanes.js';
+import { soilColour } from '../rock-paint.js';
+import { LOST } from '../rock-reach.js';
+import { direction, mixBits } from './cell-grid.js';
+
+export const SHORE_FORMS = ['marram', 'marram_seed', 'shoot', 'creeper', 'weed_mat', 'weed', 'trunk', 'log', 'bough'];
+const [MARRAM, SEED, SHOOT, CREEPER, MAT, WEED, TRUNK, LOG, BOUGH] = SHORE_FORMS.keys();
+
+const CELL = 32, STEPS = 8, SIDE = STEPS + 3;
+// Few and large tufts stand out to where they are a pixel tall, and more and
+// more between them nearer by: each ring is a lattice of its own with `lanes`
+// places to the side of a cell, `reach` metres about the eye.
+export const SHORE_RINGS = [
+  { shore: 'grass', cell: CELL, chunk: 4, lanes: 7, large: 1.18, reach: 1250, salt: 0x2c1b3c6d },
+  { shore: 'grass', cell: CELL, chunk: 2, lanes: 14, large: 1, reach: 520, salt: 0x297a2d39 },
+  { shore: 'grass', cell: CELL, chunk: 1, lanes: 28, large: 0.84, reach: 210, salt: 0x4cf5ad43 },
+  { shore: 'weed', cell: CELL, chunk: 2, form: MAT, every: 1.15, reach: 680, salt: 0x38495ab5 },
+  { shore: 'weed', cell: CELL, chunk: 1, form: WEED, every: 0.42, reach: 130, salt: 0x5a7d1c3b },
+  { shore: 'drift', cell: CELL, chunk: 4, every: 6.5, reach: 1500, salt: 0x71e3a94f },
+].map((ring) => ({ ...ring, kin: 7, radius: ring.reach }));
+
+/** The worlds whose shores are dressed. */
+export const hasShore = (planet) => Boolean(planet?.landform && planet.hasLiquid && !planet.pal?.mineral && (planet.type === 'lush' || planet.type === 'ocean'));
+
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const ramp = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a + (b - a) * t;
+const unit = (seed, k) => (mixBits((seed + Math.imul(k, 0x9e3779b9)) >>> 0) >>> 8) / 16777216;
+
+// Metres over the sea at which weed is left by an ordinary high water, by the
+// highest of a month and by the last storm, how wide each line wanders, and how
+// much there is in it
+const LINES = [[0.42, 0.10, 0.62], [0.86, 0.14, 0.85], [1.55, 0.24, 1.0]];
+// ... and at which the highest seas have thrown up wood
+const STRAND = [[1.0, 0.25, 0.30], [1.85, 0.40, 1]];
+
+const lattice = () => new Float64Array(SIDE * SIDE);
+const X = lattice(), Y = lattice(), Z = lattice(), H = lattice(), TILT = lattice(), SAND = lattice(), HELD = lattice(), RISE = lattice(), LINE = lattice(), BLOWN = lattice(), RIVER = lattice();
+const at = (i, j) => (j + 1) * SIDE + i + 1;
+const _d = new Vector3(), _up = new Vector3(), _root = new Vector3(), _along = new Vector3(), _side = new Vector3(), _size = new Vector3();
+const _n = new Vector3(), _colour = new Color(), CREEPING = [0.090, 0.132, 0.048];
+const _m = new Matrix4(), _q = new Quaternion(), _turn = new Quaternion(), _y = new Vector3(0, 1, 0), _axes = new Matrix4();
+
+const QUICK = [[0.5, 0.5], [0, 0], [1, 0], [0, 1], [1, 1]];
+
+// The ground of a cell on a lattice of four metres, and how much of it is sand,
+// term by term as it is painted (land-cover-wgsl.js, the beaches). Nothing where
+// the shore has nothing to say: `most` is as high over the sea as it may, for
+// what is left by the water.
+function survey(p, { face, x, y, n }, most = Infinity) {
+  const sea = p.seaLevel, { R } = p, field = (u, v, w) => p.fieldAt(u, v, w);
+  let low = Infinity, high = -Infinity;
+  for (const [s, t] of QUICK) {
+    const h = p.height(direction(face, x + s, y + t, n, _d), p.fullMaxFreq) - sea;
+    if (h < low) low = h;
+    if (h > high) high = h;
+    if (h > 30 || h < -16) return null;
+  }
+  const slack = (high - low) * 0.3;
+  if (high + slack < 0.2 || low - slack > Math.min(most, 7.4)) return null;
+  direction(face, x + 0.5, y + 0.5, n, _d);
+  const mx = _d.x * R, my = _d.y * R, mz = _d.z * R, sheltered = field(mx * 0.00071 + 13.6, my * 0.00071 + 13.6, mz * 0.00071 + 13.6), top = mix(1.7, 6.0, 1 - sheltered);
+  if (low - slack > top + 1.3 || low - slack > 0.9 && p.groundAt(_d).river < 14) return null;
+  const a = field(mx * 0.00041 + 5.3, my * 0.00041 + 5.3, mz * 0.00041 + 5.3), step = CELL / STEPS;
+  for (let j = -1; j <= STEPS + 1; j++) for (let i = -1; i <= STEPS + 1; i++) {
+    const o = at(i, j);
+    direction(face, x + i / STEPS, y + j / STEPS, n, _d);
+    const g = p.groundAt(_d);
+    X[o] = _d.x; Y[o] = _d.y; Z[o] = _d.z; H[o] = g.h - sea; RIVER[o] = g.river;
+  }
+  const wave = (o, metres, k) => { const f = R / metres; return p.nC.noise(X[o] * f + k, Y[o] * f - 0.7 * k, Z[o] * f + 1.9 * k); };
+  let any = 0;
+  for (let j = 0; j <= STEPS; j++) for (let i = 0; i <= STEPS; i++) {
+    const o = at(i, j), h = H[o], tilt = TILT[o] = Math.hypot(H[o + 1] - H[o - 1], H[o + SIDE] - H[o - SIDE]) / (2 * step);
+    RISE[o] = SAND[o] = HELD[o] = 0; LINE[o] = 1;
+    if (h > top + 1.3 || h < -1) { RISE[o] = h > 0 ? 9 : -1; continue; }
+    const px = X[o] * R, py = Y[o] * R, pz = Z[o] * R, b = field(py * 0.0027 + a * 1.6, pz * 0.0027 + a * 1.6, px * 0.0027 + a * 1.6);
+    const c = field(pz * 0.017 + b * 1.3, px * 0.017 + b * 1.3, py * 0.017 + b * 1.3), d = field(px * 0.094 + c * 1.1, py * 0.094 + c * 1.1, pz * 0.094 + c * 1.1);
+    const broken = (b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (d - 0.5) * 0.45, river = RIVER[o];
+    const s = RISE[o] = (h + broken * 1.6) / top, wet = Math.max(ramp(30, 190, river), 1 - ramp(0, 0.9, h));
+    const sand = SAND[o] = (1 - ramp(0.5, 1, s)) * (1 - ramp(0.22, 0.46, tilt)) * wet;
+    const stony = clamp(ramp(0.10, 0.26, tilt + 0.10 * (sheltered - 0.5)) + 0.8 * ramp(top * 0.3, top * 0.55, h) * ramp(0.5, 0.7, c), 0, 1);
+    HELD[o] = (1 - ramp(0.34, 0.60, tilt)) * (1 - 0.72 * stony * sand) * wet * ramp(0.75, 1.15, h);
+    LINE[o] = 0.36 + 0.24 * wave(o, 37, 11.3);
+    BLOWN[o] = 1 - 0.9 * ramp(0.20, 0.46, wave(o, 26, 41.9) - 0.25 * (1 - sand));
+    if (h > 0) any = Math.max(any, sand);
+  }
+  return any > 0.01 ? { top, sheltered } : null;
+}
+
+// Between the nodes about a place, `s` and `t` of a cell across and up
+let o0 = 0, u0 = 0, v0 = 0;
+function stand(s, t) {
+  const i = Math.min(STEPS - 1, Math.floor(s * STEPS)), j = Math.min(STEPS - 1, Math.floor(t * STEPS));
+  o0 = at(i, j); u0 = s * STEPS - i; v0 = t * STEPS - j;
+}
+const here = (list) => (list[o0] * (1 - u0) + list[o0 + 1] * u0) * (1 - v0) + (list[o0 + SIDE] * (1 - u0) + list[o0 + SIDE + 1] * u0) * v0;
+
+/**
+ * How likely dune grass is to stand at the place last asked about: `deep`, how
+ * far into a mound of it that lies, and `young` where only a shoot would be.
+ */
+const grown = { deep: 0, young: 0 };
+function duneGrass(p, dir) {
+  const s = here(RISE), held = here(HELD), sand = here(SAND);
+  if (held < 0.02 || sand < 0.04 || s < 0.08) return 0;
+  const f = p.R / 10.5, g = p.R / 3.6, mound = p.nC.noise(dir.x * f + 3.1, dir.y * f - 2.2, dir.z * f + 5.9) + 0.5 * p.nC.noise(dir.x * g + 27.7, dir.y * g - 19.4, dir.z * g + 52.6);
+  // From where it first stands, in shares of the height the sand comes to, up to
+  // where that gives way to turf, which is not its country
+  const line = here(LINE), ends = ramp(0.04, 0.42, sand), dune = ramp(line, line + 0.13, s) * ends, clump = ramp(-0.42, 0.20, mound);
+  grown.young = ramp(line - 0.30, line - 0.04, s) * (1 - dune) * ends;
+  grown.deep = dune * clump;
+  return held * Math.max(dune * here(BLOWN) * (0.10 + 0.90 * clump), 0.6 * grown.young * ramp(0.16, 0.52, mound));
+}
+
+// The way the ground faces in the square of the lattice last asked about
+function lie(p, dir) {
+  const r = p.R + p.seaLevel, from = (o, out) => out.set(X[o] * (r + H[o]) - X[o0] * (r + H[o0]), Y[o] * (r + H[o]) - Y[o0] * (r + H[o0]), Z[o] * (r + H[o]) - Z[o0] * (r + H[o0]));
+  _n.crossVectors(from(o0 + 1, _d), from(o0 + SIDE, _side)).normalize();
+  return _n.dot(dir) < 0 ? _n.negate() : _n;
+}
+
+// Fresh and long dried, the three sorts of weed there are
+const WEEDS = [[[0.052, 0.043, 0.016], [0.120, 0.082, 0.050]], [[0.088, 0.036, 0.018], [0.135, 0.078, 0.048]], [[0.062, 0.078, 0.022], [0.215, 0.172, 0.112]]];
+
+/** Lays the cells of one ring. `origin` is where the instances are counted from, `out` the lists of rock-horizon.js. */
+export class ShoreSower {
+  /** `first`: the number the scene knows the first of the forms by. `scanOf`: the mean colour of the scan on a kind of ground. */
+  constructor(planet, first, scanOf) {
+    this.planet = planet;
+    this.first = first;
+    this.scanOf = scanOf;
+  }
+
+  build(ring, cell, origin, out) {
+    const { planet: p } = this, shore = survey(p, cell, { weed: 2.3, drift: 3.0 }[ring.shore] ?? Infinity);
+    if (!shore) return;
+    const { face, x, y } = cell, middle = at(STEPS / 2, STEPS / 2), h = Math.max(0.3, H[middle]) + p.seaLevel;
+    this.seed = mixBits((Math.imul(face + 1, 0x9e3779b1) ^ Math.imul(x, 0x85ebca77) ^ Math.imul(y, 0xc2b2ae3d) ^ p.intSeed ^ ring.salt) >>> 0);
+    _up.set(X[middle], Y[middle], Z[middle]).normalize();
+    this.moist = p.landMoisture(_up);
+    this.snow = p.snowWeightAt(_up, h);
+    if (this.snow > 0.5) return;
+    this.soil = packSoil(soilColour(p, _up, h, this.scanOf('shore'), _colour));
+    this[ring.shore](ring, cell, shore, origin, out);
+  }
+
+  // `up`: which way it stands; `along`: a direction its long side lies in, if it has to
+  place(form, ring, root, { up, along = null, turn, scale, tall, tint, bright, dry }, origin, out) {
+    if (along) _along.copy(along); else _along.set(-up.y, up.x, 0.001);
+    _along.addScaledVector(up, -_along.dot(up)).normalize();
+    _side.crossVectors(up, _along);
+    _q.setFromRotationMatrix(_axes.makeBasis(_side, up, _along)).multiply(_turn.setFromAxisAngle(_y, turn));
+    // how the ground climbs along its own two sides
+    const climb = (v) => -_n.dot(v.applyQuaternion(_q)) / _n.dot(up), sx = climb(_side.set(1, 0, 0)), sz = climb(_along.set(0, 0, 1));
+    _m.compose(_d.set(root.x - origin[0], root.y - origin[1], root.z - origin[2]), _q, _size.set(scale, tall, scale));
+    const e = _m.elements;
+    e[3] = -ring.reach / LOST; e[7] = this.soil; e[11] = dry; e[15] = packGround(0, sx, sz);
+    for (let i = 0; i < 16; i++) out.lanes.push(e[i]);
+    packTint(tint[0] * bright, tint[1] * bright, tint[2] * bright, ring.kin, out.tints, out.tints.length);
+    out.kinds.push(this.first + form);
+  }
+
+  grass(ring, { face, x, y, n }, shore, origin, out) {
+    const { planet: p, seed, moist, snow } = this, { lanes, large } = ring, f = p.R / 41;
+    const country = 0.93 * (1 - ramp(0.15, 0.5, snow)) * mix(0.4, 1, ramp(-0.75, -0.35, moist)), warm = 1 - ramp(0.62, 0.74, Math.abs(_up.y));
+    const parched = 1 - ramp(-0.45, 0.2, moist);
+    for (let lane = 0; lane < lanes * lanes; lane++) {
+      const own = mixBits((seed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0), roll = unit(own, 0);
+      if (roll >= country) continue;
+      const s = (lane % lanes + unit(own, 1)) / lanes, t = (Math.floor(lane / lanes) + unit(own, 2)) / lanes;
+      stand(s, t);
+      if (here(HELD) * country <= roll) continue;
+      direction(face, x + s, y + t, n, _up);
+      if (roll >= country * duneGrass(p, _up)) continue;
+      const { deep } = grown, young = grown.young > 0.5 && lanes > 7, creeps = lanes > 7 && deep < 0.5 && unit(own, 3) < 0.34 * warm;
+      const form = creeps ? CREEPER : young ? SHOOT : unit(own, 4) < 0.16 + 0.34 * ramp(-0.1, 0.4, p.nD.noise(_up.x * f, _up.y * f, _up.z * f)) ? SEED : MARRAM;
+      const tall = large * (creeps ? 0.8 + 0.5 * unit(own, 5) : young ? 0.6 + 0.4 * unit(own, 5) : (0.56 + 0.44 * deep) * (0.78 + 0.5 * unit(own, 5)));
+      const dry = clamp(0.30 + 0.45 * parched + 0.5 * (unit(own, 6) - 0.5), 0, 1);
+      lie(p, _up);
+      // (set a finger's breadth into the sand it has gathered)
+      this.place(form, ring, _root.copy(_up).multiplyScalar(p.R + p.seaLevel + here(H) - 0.03), { up: _up, turn: unit(own, 9) * 2 * Math.PI,
+        scale: tall * (0.9 + 0.35 * unit(own, 8)), tall, bright: 0.82 + 0.36 * unit(own, 7), dry, tint: creeps ? CREEPING : [mix(0.082, 0.138, dry), mix(0.124, 0.156, dry), mix(0.042, 0.062, dry)] }, origin, out);
+    }
+  }
+
+  // Along each line that the water has left, piece by piece, from one side of a
+  // square of the lattice to another. `lay` hears of every place: where it is, how
+  // high, which way is up the beach and which along it, and how steep it is there.
+  along(ring, lines, { sheltered }, lay) {
+    const { planet: p, seed } = this, { R, seaLevel: sea } = p, a = new Vector3(), b = new Vector3(), dir = new Vector3(), up = new Vector3(), run = new Vector3();
+    const level = [0, 0, 0, 0], exposed = 1.25 - 0.6 * sheltered, high = lines.at(-1)[0] * exposed + 0.75;
+    const wave = this.wave = (d, metres, k) => { const f = R / metres; return p.nD.noise(d.x * f + k, d.y * f + 1.3 * k, d.z * f - 0.6 * k); };
+    lines.forEach(([height, wander, much], line) => {
+      const over = (o) => { dir.set(X[o], Y[o], Z[o]); return H[o] - height * exposed - wander * (wave(dir, 13, 5 + line * 17) + 0.5 * wave(dir, 4.3, 9 + line * 17)); };
+      for (let j = 0; j < STEPS; j++) for (let i = 0; i < STEPS; i++) {
+        const o = at(i, j), corners = [o, o + 1, o + SIDE + 1, o + SIDE];
+        if (TILT[o] > 0.4 || Math.min(H[o], H[o + 1], H[o + SIDE], H[o + SIDE + 1]) > high || Math.max(H[o], H[o + 1], H[o + SIDE], H[o + SIDE + 1]) < 0.1) continue;
+        corners.forEach((c, k) => { level[k] = over(c); });
+        const ends = [];
+        for (let k = 0; k < 4 && ends.length < 2; k++) {
+          const f = level[k], g = level[(k + 1) & 3];
+          if ((f < 0) === (g < 0)) continue;
+          const w = f / (f - g), c = corners[k], e = corners[(k + 1) & 3];
+          ends.push([mix(X[c], X[e], w), mix(Y[c], Y[e], w), mix(Z[c], Z[e], w), mix(H[c], H[e], w)]);
+        }
+        if (ends.length < 2) continue;
+        a.fromArray(ends[0]).normalize(); b.fromArray(ends[1]).normalize();
+        stand((i + 0.5) / STEPS, (j + 0.5) / STEPS);
+        dir.copy(a).add(b).normalize();
+        // uphill, along the level; and whether the sea has come here: it lies
+        // at the foot of the slope, as far off as that is gentle
+        const lean = lie(p, dir).dot(dir), tilt = Math.max(0.012, Math.sqrt(1 - lean * lean) / lean);
+        up.copy(dir).multiplyScalar(lean).sub(_n).normalize();
+        const down = Math.min(60, 1.5 * height * exposed / tilt);
+        if (p.height(_d.copy(dir).addScaledVector(up, -down / R).normalize(), p.fullMaxFreq) - sea > 0.12) continue;
+        const own = mixBits((seed ^ Math.imul(o * 4 + line + 1, 0x165667b1)) >>> 0), many = Math.floor(a.distanceTo(b) * R / ring.every + unit(own, 0));
+        run.copy(b).sub(a).normalize();
+        for (let k = 0; k < many; k++) {
+          const dice = (q) => unit(own, 10 + k * 40 + q), s = dice(0), h = mix(ends[0][3], ends[1][3], s);
+          if (h < 0.12) continue;
+          dir.copy(a).lerp(b, s).normalize();
+          lay({ dir, h, up, run, tilt, line, wander, much, dice });
+        }
+      }
+    });
+  }
+
+  weed(ring, cell, shore, origin, out) {
+    const base = this.planet.R + this.planet.seaLevel, mat = ring.form === MAT;
+    this.along(ring, LINES, shore, ({ dir, h, up, run, tilt, line, wander, much, dice }) => {
+      if (dice(1) >= ramp(-0.26, 0.20, this.wave(dir, 58, 71 + line * 9) + 0.55 * this.wave(dir, 9, 33 + line * 9)) * much) return;
+      // off the line by a little, more of it above than below: it was thrown there
+      const off = (dice(2) + dice(3) - 0.86) * (mat ? 0.5 : 1.1) * (0.6 + wander * 3), dry = clamp(line * 0.42 + 0.5 * (dice(4) - 0.5), 0, 1);
+      const [fresh, old] = WEEDS[dice(5) < 0.55 ? 0 : dice(5) < 0.8 ? 1 : 2], scale = mat ? 0.75 + 0.6 * dice(6) : 0.6 + 0.8 * dice(6);
+      this.place(ring.form, ring, _root.copy(dir).multiplyScalar(base + h + off * tilt).addScaledVector(up, off), { up: _n, along: run, turn: Math.PI / 2 + (mat ? 0.5 : 2.4) * (dice(4) - 0.5),
+        scale, tall: scale * (0.7 + 0.6 * much), bright: 0.75 + 0.5 * dice(7), dry, tint: fresh.map((v, q) => mix(v, old[q], dry)) }, origin, out);
+    });
+  }
+
+  // Wood floats in together and lies together: long stretches with next to
+  // none, and then heaps of it, the large pieces along the beach as the waves
+  // turned them and the small ones against them
+  drift(ring, cell, shore, origin, out) {
+    const base = this.planet.R + this.planet.seaLevel;
+    this.along(ring, STRAND, shore, ({ dir, h, up, run, tilt, much, dice }) => {
+      const heap = ramp(0.02, 0.42, this.wave(dir, 230, 131) + 0.45 * this.wave(dir, 47, 97));
+      if (dice(1) >= (0.07 + 0.75 * heap) * much) return;
+      const many = 1 + Math.floor(3.4 * heap * dice(2) + 0.3), lead = dice(3) < 0.42 ? TRUNK : LOG;
+      for (let i = 0; i < many; i++) {
+        const own = (q) => dice(8 + i * 8 + q), form = i ? (own(0) < 0.45 ? LOG : BOUGH) : lead, old = own(1);
+        const off = i ? (own(2) - 0.4) * 2.2 : (own(2) - 0.5) * 0.8, by = i ? (own(3) - 0.5) * 5.5 : 0, scale = form === TRUNK ? 0.72 + 0.62 * own(4) : 0.70 + 0.75 * own(4);
+        this.place(form, ring, _root.copy(dir).multiplyScalar(base + h + off * tilt - 0.02).addScaledVector(up, off).addScaledVector(run, by), { up: _n, along: run,
+          turn: Math.PI / 2 + (own(5) < 0.5 ? Math.PI : 0) + (i ? 2.2 : 0.75) * (own(6) - 0.5), scale, tall: scale, bright: 0.80 + 0.42 * own(7), dry: old,
+          tint: [mix(0.235, 0.420, old), mix(0.200, 0.392, old), mix(0.160, 0.345, old)] }, origin, out);
+      }
+    });
+  }
+}
