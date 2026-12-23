@@ -78,8 +78,28 @@ export const RISES = 8;
 // Where the sea comes in over a river, over so many metres of the way down its
 // surface gives way to its bed, and that to the floor of the bay
 export const DROWNS = [-0.15, 0.35, 0.6, 3.5];
-// What stands in the place of its direction at the start of a dry piece
+// A brook never ends in a lake: in the place of one stands DRY for a piece that has
+// no water any more, and for its last one with any which river that ends in
+// (`confluences`).
 export const DRY = 9;
+const brook = (a, o) => a[o + 9] === 0 && a[o + 10] === 0, dry = (a, o) => a[o + 26] === DRY && brook(a, o), meets = (a, o) => Math.abs(a[o + 28]) >= 2 && brook(a, o) ? a[o + 28] : 0;
+// A piece of a valley bends as it goes, to set out at either end the way the next
+// one does: so far to the left of the straight line it runs once it has come so
+// far, both as shares of its length.
+const bow = (a, o, t) => { const u = 1 - t; return t * u * (a[o + 22] * u - a[o + 23] * t); };
+// Where on it a place comes nearest, which lies at (x, y, z) from its start and
+// with (X, Y, Z) for up, and how it lies to that: into `_by`. It is one step from
+// the foot on the straight line, and a shorter one the further off the place is,
+// for from there each of its bends is nearer from two sides.
+const _by = { t: 0, x: 0, y: 0, z: 0 };
+function beside(a, o, x, y, z, X, Y, Z) {
+  const ex = a[o + 3], ey = a[o + 4], ez = a[o + 5], l2 = a[o + 6], k0 = a[o + 22], k1 = a[o + 23], s = (x * ex + y * ey + z * ez) * l2; let t = s < 0 ? 0 : s > 1 ? 1 : s;
+  if (k0 || k1) {
+    const lx = Y * ez - Z * ey, ly = Z * ex - X * ez, lz = X * ey - Y * ex, u = 1 - t, turn = k0 * u * (1 - 3 * t) - k1 * t * (2 - 3 * t), off = (x * lx + y * ly + z * lz) * l2 - t * u * (k0 * u - k1 * t), far = 11 * off * off;
+    t = clamp(t + (s - t + off * turn) / ((1 + turn * turn) * (1 + far * far))); const left = bow(a, o, t); x -= lx * left; y -= ly * left; z -= lz * left;
+  }
+  _by.t = t; _by.x = x - ex * t; _by.y = y - ey * t; _by.z = z - ez * t; return _by;
+}
 const NODES = 8192, NODE = 16;
 // A valley shows once a grid has this much more than two points to it
 export const LATE = 1.69;
@@ -202,8 +222,8 @@ export class Landform {
       _s[o + 11] = a.fx + vx * t0; _s[o + 12] = a.fy + vy * t0; _s[o + 13] = a.fz + vz * t0; _s[o + 14] = vx / 3; _s[o + 15] = vy / 3; _s[o + 16] = vz / 3; _s[o + 17] = wa + (wb - wa) * t0; _s[o + 18] = (wb - wa) / 3; _s[o + 19] = sa + (sb - sa) * t0; _s[o + 20] = (sb - sa) / 3; _s[o + 21] = q < 3 ? 1 : on; _s[o + 24] = (Math.imul(h ^ h >>> 13, 40503 + 2 * q) >>> 16 & 1023) / 1023;
       px = X; py = Y; pz = Z;
     }
-    // the river takes the corners smoothly: at the ends it runs as the land
-    // falls there, whichever way it has come
+    // it takes the corners smoothly: at the ends it runs as the land falls there,
+    // whichever way it has come
     const first = o - 3 * STRIDE;
     for (let q = 0; q < 3; q++) {
       const e = first + q * STRIDE, g = Math.sqrt(_s[e + 6]);
@@ -211,9 +231,10 @@ export class Landform {
         const c = end ? b : a, inner = end ? q < 2 : q > 0, n = e + (end ? STRIDE : -STRIDE), k = inner ? Math.sqrt(_s[n + 6]) : 0;
         const tx = inner ? _s[e + 3] * g + _s[n + 3] * k : -c.fx, ty = inner ? _s[e + 4] * g + _s[n + 4] * k : -c.fy, tz = inner ? _s[e + 5] * g + _s[n + 5] * k : -c.fz;
         const x = _s[e], y = _s[e + 1], z = _s[e + 2], dx = _s[e + 3] * g, dy = _s[e + 4] * g, dz = _s[e + 5] * g, size = Math.sqrt(tx * tx + ty * ty + tz * tz), ahead = tx * dx + ty * dy + tz * dz, left = tx * (y * dz - z * dy) + ty * (z * dx - x * dz) + tz * (x * dy - y * dx);
-        _s[e + 22 + end] = join !== null && end && !inner ? join : size < 1e-9 ? 0 : clamp(left / Math.max(ahead, 0.45 * size), -1.1, 1.1);
+        _s[e + 22 + end] = join !== null && end && !inner || size < 1e-9 ? 0 : clamp(left / Math.max(ahead, 0.45 * size), -1.1, 1.1);
       }
     }
+    if (join !== null) _s[o - STRIDE + 28] = join;
     return o;
   }
 
@@ -257,8 +278,7 @@ export class Landform {
       place(f, (I + (q === 4 ? 0.5 : q & 1)) / N, (J + (q === 4 ? 0.5 : q >> 1)) / N, _c);
       const cx = _c.x, cy = _c.y, cz = _c.z, steep = q < 4 ? corner[k4 + q] : (corner[k4] + corner[k4 + 1] + corner[k4 + 2] + corner[k4 + 3]) / 4, sharp = tier < 0 ? this.sheer(0, steep) : steep, bank = this.bank(cx, cy, cz), full = Math.min(1.24, bank + sway), scant = Math.max(0.76, bank - sway); let least = 1e9, under = 1e9;
       for (let e = 0, o = 0; e < m; e++, o += STRIDE) {
-        const px = cx - _s[o], py = cy - _s[o + 1], pz = cz - _s[o + 2], ex = _s[o + 3], ey = _s[o + 4], ez = _s[o + 5], t = clamp((px * ex + py * ey + pz * ez) * _s[o + 6]);
-        const w = _s[o + 9] + _s[o + 10] * t, off = Math.sqrt((px - ex * t) ** 2 + (py - ey * t) ** 2 + (pz - ez * t) ** 2) * R, d = Math.max(0, off - w * full), foot_ = _s[o + 17] > 0 ? hollow : foot, a = foot_ + apron(w * full), low = _s[o + 7] + _s[o + 8] * t, sides = _s[o + 19] + _s[o + 20] * t; let run = sides * (Math.sqrt(d * d + a * a) - a);
+        const by = beside(_s, o, cx - _s[o], cy - _s[o + 1], cz - _s[o + 2], cx, cy, cz), t = by.t, w = _s[o + 9] + _s[o + 10] * t, off = Math.sqrt(by.x * by.x + by.y * by.y + by.z * by.z) * R, d = Math.max(0, off - w * full), foot_ = _s[o + 17] > 0 ? hollow : foot, a = foot_ + apron(w * full), low = _s[o + 7] + _s[o + 8] * t, sides = _s[o + 19] + _s[o + 20] * t; let run = sides * (Math.sqrt(d * d + a * a) - a);
         _at[e * 5 + q] = low + steep * run; _at2[e * 5 + q] = low + sharp * run; if (!q || d < _off[e]) _off[e] = d;
         if (w > 0) { const far = Math.max(0, off - w * scant), b = foot_ + apron(w * scant); run = sides * (Math.sqrt(far * far + b * b) - b); }
         const z = low + steep * run, z2 = low + sharp * run; if (z < least) least = z; if (z2 < under) under = z2;
@@ -271,7 +291,7 @@ export class Landform {
     const shore = tier > 0 ? 0.12 * this.tiers[0].cell + 0.75 * size : 0; list.start[slot] = at; list.centre[c3] = _c.x; list.centre[c3 + 1] = _c.y; list.centre[c3 + 2] = _c.z;
     for (let q = 0; q < m && kept < MOST; q++) {
       const e = q * 5; if (_at[e] > _least[0] && _at[e + 1] > _least[1] && _at[e + 2] > _least[2] && _at[e + 3] > _least[3] && _at[e + 4] > _least[4]
-        && !(tier < 0 && (_at2[e] <= _least2[0] || _at2[e + 1] <= _least2[1] || _at2[e + 2] <= _least2[2] || _at2[e + 3] <= _least2[3] || _at2[e + 4] <= _least2[4])) && !(tier > 0 && _s[q * STRIDE + 17] > 0 && _off[q] < shore + (Math.abs(_s[q * STRIDE + 23]) >= 2 ? SEEKS : 0))) continue;
+        && !(tier < 0 && (_at2[e] <= _least2[0] || _at2[e + 1] <= _least2[1] || _at2[e + 2] <= _least2[2] || _at2[e + 3] <= _least2[3] || _at2[e + 4] <= _least2[4])) && !(tier > 0 && _s[q * STRIDE + 17] > 0 && _off[q] < shore + (meets(_s, q * STRIDE) ? SEEKS : 0))) continue;
       const o = q * STRIDE, w = (at % RING + kept) * STRIDE; for (let k = 3; k < STRIDE; k++) reaches[w + k] = _s[o + k];
       reaches[w] = _s[o] - _c.x; reaches[w + 1] = _s[o + 1] - _c.y; reaches[w + 2] = _s[o + 2] - _c.z; kept++;
     }
@@ -280,17 +300,16 @@ export class Landform {
 
   // `over` for the kept list of one block.
   overKept(list, slot, q, x, y, z, steep, foot, bank) {
-    const c = list.centre, k = slot * 3; return this.over(list.reaches, list.start[slot] % RING * STRIDE, list.counts[slot], q, x - c[k], y - c[k + 1], z - c[k + 2], steep, foot, bank);
+    const c = list.centre, k = slot * 3; return this.over(list.reaches, list.start[slot] % RING * STRIDE, list.counts[slot], q, x - c[k], y - c[k + 1], z - c[k + 2], steep, foot, bank, x, y, z);
   }
 
   // How high the ground stands over each reach of a list, into scratch. A
   // valley with water in it keeps its own round floor among ravines, so that
   // a face does not move as they are added to it.
-  over(a, o, count, q, x, y, z, steep, foot, bank) {
+  over(a, o, count, q, x, y, z, steep, foot, bank, X = x, Y = y, Z = z) {
     const R = this.R, hollow = _low.foot;
     for (const end = q + count; q < end; q++, o += STRIDE) {
-      const px = x - a[o], py = y - a[o + 1], pz = z - a[o + 2], ex = a[o + 3], ey = a[o + 4], ez = a[o + 5]; let t = (px * ex + py * ey + pz * ez) * a[o + 6]; t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const dx = px - ex * t, dy = py - ey * t, dz = pz - ez * t, d = Math.sqrt(dx * dx + dy * dy + dz * dz) * R, w = (a[o + 9] + a[o + 10] * t) * bank, e = d > w ? d - w : 0, g = (a[o + 17] > 0 ? hollow : foot) + apron(w), r = Math.sqrt(e * e + g * g);
+      const by = beside(a, o, x - a[o], y - a[o + 1], z - a[o + 2], X, Y, Z), t = by.t, dx = by.x, dy = by.y, dz = by.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz) * R, w = (a[o + 9] + a[o + 10] * t) * bank, e = d > w ? d - w : 0, g = (a[o + 17] > 0 ? hollow : foot) + apron(w), r = Math.sqrt(e * e + g * g);
       const low = a[o + 7] + a[o + 8] * t, sides = steep * (a[o + 19] + a[o + 20] * t), h = low + sides * (r - g); _z[q] = h; _b[q] = low; _d[q] = d - w; _o[q] = o; _t[q] = t;
       _g[q] = sides * e / r; _k[q] = d > 0 ? _g[q] / d * R : 0; _x[q] = dx; _y[q] = dy; _w[q] = dz;
       // where one reach ends the next begins, at the same height: the next one it is
@@ -311,10 +330,10 @@ export class Landform {
       const l = q < split ? a : b, o = _o[q], t = _t[q], s = _k[q], dx = _x[q] * s, dy = _y[q] * s, dz = _w[q] * s, g = t > 0 && t < 1 ? (l[o + 8] + (l[o + 20] ? (_z[q] - _b[q]) * l[o + 20] / (l[o + 19] + l[o + 20] * t) : 0)) * l[o + 6] / R : 0;
       const own_ = l[o + 9] + l[o + 10] * t > 0 ? 0 : this.tiers[l[o + 17] > 0 ? 0 : 1].cell, there = own_ ? 1 - smooth(0.4, 1.4, e) * smooth(WANES[0], WANES[1], _d[q] / own_) : 1; if (!there) continue;
       const x1 = dx + l[o + 11] + l[o + 14] * t, y1 = dy + l[o + 12] + l[o + 15] * t, z1 = dz + l[o + 13] + l[o + 16] * t, w = (Math.exp(-e) - LAST) * there, c = (1 - e / CUT) ** 2 * there;
-      const u = 1 - t, qx = _x[q] - l[o + 3] * u, qy = _y[q] - l[o + 4] * u, qz = _w[q] - l[o + 5] * u, d1 = Math.sqrt(qx * qx + qy * qy + qz * qz) * R, w1 = (l[o + 9] + l[o + 10]) * bank, e1 = d1 > w1 ? d1 - w1 : 0, f1 = (l[o + 17] > 0 ? _low.foot : foot) + apron(w1), r1 = Math.sqrt(e1 * e1 + f1 * f1), low1 = l[o + 7] + l[o + 8], sides = steep * (l[o + 19] + l[o + 20]), h1 = low1 + sides * (r1 - f1);
+      const u = 1 - t, v = bow(l, o, t), ex = l[o + 3], ey = l[o + 4], ez = l[o + 5], qx = _x[q] - ex * u + (y * ez - z * ey) * v, qy = _y[q] - ey * u + (z * ex - x * ez) * v, qz = _w[q] - ez * u + (x * ey - y * ex) * v, d1 = Math.sqrt(qx * qx + qy * qy + qz * qz) * R, w1 = (l[o + 9] + l[o + 10]) * bank, e1 = d1 > w1 ? d1 - w1 : 0, f1 = (l[o + 17] > 0 ? _low.foot : foot) + apron(w1), r1 = Math.sqrt(e1 * e1 + f1 * f1), low1 = l[o + 7] + l[o + 8], sides = steep * (l[o + 19] + l[o + 20]), h1 = low1 + sides * (r1 - f1);
       const on = l[o + 6] ? l[o + 21] : 0;
       if (h1 > _z[q] || !on) {
-        const ax = w * (dx + g * l[o + 3]), ay = w * (dy + g * l[o + 4]), az = w * (dz + g * l[o + 5]); sum += w; rise += w * e; gx += ax; gy += ay; gz += az; tx += e * ax; ty += e * ay; tz += e * az; let own = w;
+        const ax = w * (dx + g * ex), ay = w * (dy + g * ey), az = w * (dz + g * ez); sum += w; rise += w * e; gx += ax; gy += ay; gz += az; tx += e * ax; ty += e * ay; tz += e * az; let own = w;
         const last = (h1 - low) / k;
         if (last < CUT && on) { const v = (LAST - Math.exp(-last)) * there, f = d1 > 0 ? v * sides * e1 / r1 / d1 * R : 0; own += v; sum += v; rise += v * last; gx += f * qx; gy += f * qy; gz += f * qz; tx += last * f * qx; ty += last * f * qy; tz += last * f * qz; }
         beds += own * _b[q]; lean += own * _g[q];
@@ -389,12 +408,12 @@ export class Landform {
       const cut = k ? Math.max(low + (high - low) * 0.3, high - dig * deep * cell * this.sheer(k, v.steep)) : mix(low, high, up), share = high - low > 1 ? clamp((cut - low) / (high - low)) : 1, lean = k ? 1 : up;
       c[o] = index; c[o + 1] = x; c[o + 2] = y; c[o + 3] = z; c[o + 4] = low + (high - low) * share; c[o + 5] = r.sx * lean; c[o + 6] = r.sy * lean; c[o + 7] = r.sz * lean;
       // where it would join the river below, a little downstream
-      const a = r.from, e = r.reach, qx = a[e] + r.ox, qy = a[e + 1] + r.oy, qz = a[e + 2] + r.oz, px = x - qx, py = y - qy, pz = z - qz, t0 = clamp((px * a[e + 3] + py * a[e + 4] + pz * a[e + 5]) * a[e + 6]);
-      const d = Math.sqrt((px - a[e + 3] * t0) ** 2 + (py - a[e + 4] * t0) ** 2 + (pz - a[e + 5] * t0) ** 2), t = clamp(t0 + 0.45 * d * Math.sqrt(a[e + 6]));
-      const jx = qx + a[e + 3] * t - x, jy = qy + a[e + 4] * t - y, jz = qz + a[e + 5] * t - z, part = Math.min(1, RUNS * cell / (Math.sqrt(jx * jx + jy * jy + jz * jz) * this.R + 1e-9));
+      const a = r.from, e = r.reach, qx = a[e] + r.ox, qy = a[e + 1] + r.oy, qz = a[e + 2] + r.oz, ex = a[e + 3], ey = a[e + 4], ez = a[e + 5], lx = y * ez - z * ey, ly = z * ex - x * ez, lz = x * ey - y * ex, { t: t0, x: px, y: py, z: pz } = beside(a, e, x - qx, y - qy, z - qz, x, y, z);
+      const d = Math.sqrt(px * px + py * py + pz * pz), t = clamp(t0 + 0.45 * d * Math.sqrt(a[e + 6])), left = bow(a, e, t);
+      const jx = qx + ex * t + lx * left - x, jy = qy + ey * t + ly * left - y, jz = qz + ez * t + lz * left - z, part = Math.min(1, RUNS * cell / (Math.sqrt(jx * jx + jy * jy + jz * jz) * this.R + 1e-9));
       c[o + 8] = d * this.R - (a[e + 9] + a[e + 10] * t0) * v.bank; c[o + 9] = x + jx * part; c[o + 10] = y + jy * part; c[o + 11] = z + jz * part; c[o + 12] = a[e + 7] + a[e + 8] * (t0 + (t - t0) * part); c[o + 13] = v.wet;
       // which river that is and on which side of it this one comes down, or nothing where it ends short of it
-      c[o + 15] = k || part < 1 ? 0 : ((y * a[e + 5] - z * a[e + 4]) * px + (z * a[e + 3] - x * a[e + 5]) * py + (x * a[e + 4] - y * a[e + 3]) * pz > 0 ? 1 : -1) * (1002 + (Math.round(a[e + 24] * 1023) + 0.5) / 1024);
+      c[o + 15] = k || part < 1 ? 0 : (lx * px + ly * py + lz * pz > 0 ? 1 : -1) * (1002 + (Math.round(a[e + 24] * 1023) + 0.5) / 1024);
       // how steep the sides of a ravine stand here, next to its fellows: always
       // steeper than the face, or it would undercut all of that above it
       c[o + 14] = k ? 1.1 + 0.6 * (hash3(index, 131, this.salt) >>> 24) / 255 : 1;
@@ -432,11 +451,11 @@ export class Landform {
 
   // Where a brook would run on across a river, or across another brook whose
   // bed lies lower there, it ends in it, and the rest of its valley is a dry
-  // one. Kept in the place of its direction at that end: how far along it
-  // that is, which river it meets, and from which side of that it comes.
+  // one. Kept is how far along it that is, which river it meets, and from
+  // which side of that it comes.
   confluences(slot) {
     // only those are compared whose balls touch: each is about where the second of its three pieces begins
-    const T = this.tiers[0], s = T.reaches, from = slot * LOCAL * STRIDE, m = T.counts[slot], n = this.n, all = this.reachData, span = (r, e) => r[e + 6] > 0 ? 1.05 / Math.sqrt(r[e + 6]) : 0, ball = (r, e) => Math.max(span(r, e), span(r, e + STRIDE) + span(r, e + 2 * STRIDE)); let cells = 0;
+    const T = this.tiers[0], s = T.reaches, from = slot * LOCAL * STRIDE, m = T.counts[slot], n = this.n, all = this.reachData, span = (r, e) => r[e + 6] > 0 ? 1.2 / Math.sqrt(r[e + 6]) : 0, ball = (r, e) => Math.max(span(r, e), span(r, e + STRIDE) + span(r, e + 2 * STRIDE)); let cells = 0;
     for (let b = 0; b < m; b += 3) _ball[b / 3] = ball(s, from + b * STRIDE);
     for (let first = 0; first < m; first += 3) {
       const o1 = from + first * STRIDE, X = s[o1 + STRIDE], Y = s[o1 + STRIDE + 1], Z = s[o1 + STRIDE + 2], reach = _ball[first / 3]; if (!(s[o1 + 17] > 0) || !(s[o1 + 6] > 0)) continue;
@@ -452,8 +471,8 @@ export class Landform {
         for (let k = 0; k < brooks; k++) for (let b = 0, e = _brooks[k]; b < 3; b++, e += STRIDE) meeting(s, o, s, e, false);
         for (let k = 0; k < rivers; k++) for (let b = 0, e = _rivers[k]; b < 3; b++, e += STRIDE) meeting(s, o, all, e, true);
         if (_meet.at > 1) continue;
-        s[o + 23] = _meet.side * (2 + Math.round(_meet.at * 1000) + (Math.round(_meet.seed * 1023) + 0.5) / 1024);
-        for (let e = a + 1; e < 3; e++) s[o1 + e * STRIDE + 22] = DRY;
+        s[o + 28] = _meet.side * (2 + Math.round(_meet.at * 1000) + (Math.round(_meet.seed * 1023) + 0.5) / 1024);
+        for (let e = a + 1; e < 3; e++) s[o1 + e * STRIDE + 26] = DRY;
         break;
       }
     }
@@ -574,14 +593,14 @@ export class Landform {
   river(x, y, z, see, stray, bank, low) {
     const N = this.noise, R = this.R, { a, b, split, m } = _from, n = _drift, F = _flow; let known = false, close = false, rain = 1, count = 0, far = 1e5;
     for (let q = 0; q < m && count < NEAR; q++) {
-      const l = q < split ? a : b, o = _o[q], t0 = _t[q], floor = l[o + 9] + l[o + 10] * t0; if (!(l[o + 17] > 0) || !(l[o + 6] > 0) || l[o + 22] === DRY) continue;
-      const code = l[o + 23], met = Math.abs(code) >= 2, wide = 14 + floor + WINDS * stray, reach = FAR + 3 * l[o + 17] + 1.4 * Math.max(l[o + 25], l[o + 27]), told = apart(FAR + 2 * l[o + 17], l[o + 17], low), away = _d[q] + floor * bank - reach, give = GIVE * wide, most = give + 1.9 * Math.max(1, LOOP[2] * (floor * bank + WINDS * stray)) + (met ? SEEKS : 0); if (away > most) { far = Math.min(far, told + away); continue; }
+      const l = q < split ? a : b, o = _o[q], t0 = _t[q], floor = l[o + 9] + l[o + 10] * t0; if (!(l[o + 17] > 0) || !(l[o + 6] > 0) || dry(l, o)) continue;
+      const code = meets(l, o), met = code !== 0, wide = 14 + floor + WINDS * stray, reach = FAR + 3 * l[o + 17] + 1.4 * Math.max(l[o + 25], l[o + 27]), told = apart(FAR + 2 * l[o + 17], l[o + 17], low), away = _d[q] + floor * bank - reach, give = GIVE * wide, most = give + 1.9 * Math.max(1, LOOP[2] * (floor * bank + WINDS * stray)) + (met ? SEEKS : 0); if (away > most) { far = Math.min(far, told + away); continue; }
       // into the frame of this piece: along it, and to its left
       const one = Math.sqrt(l[o + 6]), len = R / one, stop = met ? (Math.floor(Math.abs(code)) - 2) / 1000 * len : len, last = Math.min(len, stop + PAST), ux = l[o + 3] * one, uy = l[o + 4] * one, uz = l[o + 5] * one, ax = y * uz - z * uy, ay = z * ux - x * uz, az = x * uy - y * ux;
       const fall = (t) => { const fx = l[o + 11] + l[o + 14] * t, fy = l[o + 12] + l[o + 15] * t, fz = l[o + 13] + l[o + 16] * t; _down.x = fx; _down.y = fy; _down.z = fz; return fx * fx + fy * fy + fz * fz; }, all = smooth(TORRENT[0], TORRENT[1], Math.sqrt(fall(0.5)));
-      const C = windings(_wind, len, (l[o + 17] + 0.5 * l[o + 18]) * (1 - 0.4 * all), (l[o + 9] + 0.5 * l[o + 10]) * bank + WINDS * stray, all, l[o + 22], met ? 0 : code, l[o + 24]), swing = C.amp + 0.15 * (Math.abs(C.k0) * C.t0 + Math.abs(C.k1) * C.t1), share_ = smooth(0.75, 1, away / most); if (met) C.end = stop + SEEKS;
+      const C = windings(_wind, len, (l[o + 17] + 0.5 * l[o + 18]) * (1 - 0.4 * all), (l[o + 9] + 0.5 * l[o + 10]) * bank + WINDS * stray, all, l[o + 22], l[o + 23], l[o + 24]), swing = C.amp + 0.15 * (Math.abs(C.k0) + Math.abs(C.k1)) * len, share_ = smooth(0.75, 1, away / most); if (met) C.end = stop + SEEKS;
       const beyond = (along, side, end) => { const e = Math.max(0, -along, along - end), f = Math.max(0, Math.abs(side) - swing); return Math.sqrt(e * e + f * f) - reach; };
-      let px = _x[q] + l[o + 3] * t0, py = _y[q] + l[o + 4] * t0, pz = _w[q] + l[o + 5] * t0;
+      const left = bow(l, o, t0) / one; let px = _x[q] + l[o + 3] * t0 + ax * left, py = _y[q] + l[o + 4] * t0 + ay * left, pz = _w[q] + l[o + 5] * t0 + az * left;
       const s0 = (px * ux + py * uy + pz * uz) * R, y0 = (px * ax + py * ay + pz * az) * R, off = beyond(s0, y0, last); if (beyond(s0, y0, C.end) > give) { far = Math.min(far, told + mix(off, away, share_)); continue; }
       if (!known) {
         known = true;
@@ -727,11 +746,24 @@ const _from = { a: null, b: null, split: 0, m: 0 }, _down = { x: 0, y: 0, z: 0 }
 export const NEAR = 8, FAR = 60;
 const flow = () => ({ edge: 0, near: 0, half: 0, own: 0, still: 0, calm: 0, level: 0, rel: 0, fall: 0, white: 0, x: 0, y: 0, z: 0, side: 0, seed: 0, meets: -1, from: 0, ends: 0, far: 0, out: 0 }), _flow = flow(), _reach = Array.from({ length: NEAR }, flow), _meet = { at: 2, side: 0, seed: 0 }, _ball = new Float64Array(LOCAL / 3), _brooks = new Int32Array(LOCAL / 3), _rivers = new Int32Array(9), _cells = new Int32Array(LOCAL / 3), _about = new Int32Array(LOCAL / 3 * 10);
 // Whether one piece of a brook crosses a piece of another, or of a river
-// (`sure`): the first of them along it is kept. As seen from its start.
+// (`sure`): the first of them along it is kept. Looked for in so many parts of
+// that, as no two cross twice within one.
+export const CUTS = 3;
 function meeting(s, o, r, e, sure) {
-  const X = s[o], Y = s[o + 1], Z = s[o + 2], dx = s[o + 3], dy = s[o + 4], dz = s[o + 5], lx = Y * dz - Z * dy, ly = Z * dx - X * dz, lz = X * dy - Y * dx, px = r[e] - X, py = r[e + 1] - Y, pz = r[e + 2] - Z, ex = r[e + 3], ey = r[e + 4], ez = r[e + 5];
-  const over = ex * lx + ey * ly + ez * lz, t = -(px * lx + py * ly + pz * lz) / over; if (!(t >= 0 && t <= 1)) return;
-  const at = ((px + ex * t) * dx + (py + ey * t) * dy + (pz + ez * t) * dz) * s[o + 6]; if (!(at >= 0 && at < Math.min(1, _meet.at)) || !sure && s[o + 7] + s[o + 8] * at <= r[e + 7] + r[e + 8] * t) return;
-  _meet.at = at; _meet.side = over > 0 ? 1 : -1; _meet.seed = r[e + 24];
+  const X = s[o], Y = s[o + 1], Z = s[o + 2], dx = s[o + 3], dy = s[o + 4], dz = s[o + 5], l2 = s[o + 6], lx = Y * dz - Z * dy, ly = Z * dx - X * dz, lz = X * dy - Y * dx, px = r[e] - X, py = r[e + 1] - Y, pz = r[e + 2] - Z, ex = r[e + 3], ey = r[e + 4], ez = r[e + 5];
+  // the straight line of the other as this one sees it: along its own, and to the left
+  const a0 = (px * dx + py * dy + pz * dz) * l2, b0 = (px * lx + py * ly + pz * lz) * l2, a1 = (ex * dx + ey * dy + ez * dz) * l2, b1 = (ex * lx + ey * ly + ez * lz) * l2;
+  const most = 0.15 * (Math.abs(s[o + 22]) + Math.abs(s[o + 23]) + (Math.abs(r[e + 22]) + Math.abs(r[e + 23])) * (Math.abs(a1) + Math.abs(b1)));
+  if (Math.min(b0, b0 + b1) > most || Math.max(b0, b0 + b1) < -most || Math.min(a0, a0 + a1) > 1 + most || Math.max(a0, a0 + a1) < -most) return;
+  // how far to the left of this one it is, once it has come to t: where that changes sign they cross
+  const along = (t) => a0 + a1 * t - b1 * bow(r, e, t), off = (t) => b0 + b1 * t + a1 * bow(r, e, t) - bow(s, o, clamp(along(t)));
+  for (let q = 0, f0 = off(0); q < CUTS; q++) {
+    let t0 = q / CUTS, t1 = (q + 1) / CUTS, f1 = off(t1); const next = f1, side = f1 > f0 ? 1 : -1;
+    if (f0 * f1 < 0 || f1 === 0) {
+      let t = t1; for (let k = 0; k < 3 && f1 !== f0; k++) { t = t0 + (t1 - t0) * f0 / (f0 - f1); const f = off(t); if (f * f0 > 0) { t0 = t; f0 = f; } else { t1 = t; f1 = f; } }
+      const at = along(t); if (at >= 0 && at < Math.min(1, _meet.at) && (sure || s[o + 7] + s[o + 8] * at > r[e + 7] + r[e + 8] * t)) { _meet.at = at; _meet.side = side; _meet.seed = r[e + 24]; }
+    }
+    f0 = next;
+  }
 }
 const _z = scratch(), _b = scratch(), _t = scratch(), _d = scratch(), _g = scratch(), _k = scratch(), _x = scratch(), _y = scratch(), _w = scratch(), _o = new Int32Array(PIECES);

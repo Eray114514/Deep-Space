@@ -1,7 +1,7 @@
 // The compute passes that fill one page of ground (ground-pages.js), and the
 // lookup that the terrain and the sea read it back with.
 import { LAKES } from '../../landform/channel.js';
-import { DEFAULTS, DRY, RUNS, SEEKS, SHOAL } from '../../landform/landform.js';
+import { CUTS, DEFAULTS, DRY, RUNS, SEEKS, SHOAL } from '../../landform/landform.js';
 import { JITTER } from '../../landform/lattice.js';
 import { GULLIES, LANDFORM_WGSL, LIST, NODE, PAGE_STRUCT, PIECE, REACH, TILE } from '../../landform/landform-wgsl.js';
 
@@ -84,16 +84,16 @@ fn spring(tier: i32, k: i32) {
   let up = mix(${DEFAULTS.sag}, ${DEFAULTS.climb}, steepen * steepen * steepen) + ${1 - DEFAULTS.climb} * smoothstep(${1 - DEFAULTS.spare}, ${1.15 - DEFAULTS.spare}, f32(hash3(index, 53u, world.salt) >> 16u) / 65536.0);
   let odd = f32(hash3(index, 53u, world.salt) >> 16u) / 65536.0; let deep = (1.0 - ${DEFAULTS.calm} * smoothstep(-0.15, 0.4, noise(0u, X * (world.R / 5200.0) + vec3f(61.0, 0.0, 0.0)))) * (0.3 + 1.6 * odd * odd);
   let bed = select(mix(v.bed, v.h, up), max(v.bed + rise * 0.3, v.h - ${DEFAULTS.dig} * deep * cellOfTier(tier) * sheer(tier, ls.x)), tier > 0); let share = select(1.0, saturate((bed - v.bed) / rise), rise > 1.0);
-  let a = reaches[v.reach]; let b = reaches[v.reach + 1u]; let w = reaches[v.reach + 2u]; let q = p - a.xyz; let t0 = saturate(dot(q, b.xyz) * a.w); let d = length(q - b.xyz * t0); let t = saturate(t0 + 0.45 * d * sqrt(a.w));
+  let a = reaches[v.reach]; let b = reaches[v.reach + 1u]; let w = reaches[v.reach + 2u]; let by = beside(v.reach, p - a.xyz, X); let t0 = by.t; let d = length(by.away); let t = saturate(t0 + 0.45 * d * sqrt(a.w));
   nodes[o] = vec4f(p, v.bed + rise * share); nodes[o + 1u] = vec4f(v.lie * select(up, 1.0, tier > 0), d * world.R - (w.y + w.z * t0) * bank);
   // where it would join the river below, a little downstream, or come to an end
   // on the floor of a great one short of that; how steep the
   // sides of a ravine stand here, next to its fellows: always steeper than the
   // face, or it would undercut all of that above it; and which river it is that
   // it joins, from which side (as confluences keeps it), or nothing if none
-  let join = a.xyz + b.xyz * t - p; let part = min(1.0, ${RUNS.toFixed(1)} * cellOfTier(tier) / (length(join) * world.R + 1e-3));
+  let join = a.xyz + b.xyz * t + by.left * bow(reaches[v.reach + 5u].zw, t) - p; let part = min(1.0, ${RUNS.toFixed(1)} * cellOfTier(tier) / (length(join) * world.R + 1e-3));
   nodes[o + 2u] = vec4f(p + join * part, b.w + w.x * mix(t0, t, part)); nodes[o + 3u] = vec4f(ls.y, 1.0, select(1.0, 1.1 + 0.6 * f32(hash3(index, 131u, world.salt) >> 24u) / 255.0, tier > 0),
-    select(select(-1.0, 1.0, dot(cross(X, b.xyz), q) > 0.0) * (1002.0 + (round(fract(w.w) / 0.4 * 1023.0) + 0.5) / 1024.0), 0.0, tier > 0 || part < 1.0));
+    select(select(-1.0, 1.0, dot(by.left, by.away) > 0.0) * (1002.0 + (round(fract(w.w) / 0.4 * 1023.0) + 0.5) / 1024.0), 0.0, tier > 0 || part < 1.0));
 }
 @compute @workgroup_size(64) fn springs(@builtin(global_invocation_id) id: vec3u) { spring(0, i32(id.x)); }
 @compute @workgroup_size(64) fn heads(@builtin(global_invocation_id) id: vec3u) { spring(1, i32(id.x)); }
@@ -120,15 +120,28 @@ fn runOff(tier: i32, k: i32) {
 // Where a brook would run on across a river, or across another brook whose bed
 // lies lower there, it ends in it (confluence in landform.js).
 struct Meeting { at: f32, side: f32, seed: f32 }
+struct Pair { a: vec2f, b: vec2f, own: vec2f, other: vec2f }
+fn alongAt(p: Pair, t: f32) -> f32 { return p.a.x + p.a.y * t - p.b.y * bow(p.other, t); }
+fn offAt(p: Pair, t: f32) -> f32 { return p.b.x + p.b.y * t + p.a.y * bow(p.other, t) - bow(p.own, saturate(alongAt(p, t))); }
 fn meeting(o: u32, e: u32, sure: bool, first: Meeting) -> Meeting {
   if (!(reaches[e + 2u].w > 0.0)) { return first; }
-  let p = reaches[o]; let d = reaches[o + 1u]; let q = reaches[e].xyz - p.xyz; let r = reaches[e + 1u]; let left = cross(p.xyz + page.centre.xyz, d.xyz);
-  let over = dot(r.xyz, left); let t = -dot(q, left) / over; if (!(t >= 0.0 && t <= 1.0)) { return first; }
-  let at = dot(q + r.xyz * t, d.xyz) * p.w; if (!(at >= 0.0 && at < min(1.0, first.at)) || (!sure && d.w + reaches[o + 2u].x * at <= r.w + reaches[e + 2u].x * t)) { return first; }
-  return Meeting(at, sign(over), fract(reaches[e + 2u].w) / 0.4);
+  let p = reaches[o]; let d = reaches[o + 1u]; let q = reaches[e].xyz - p.xyz; let r = reaches[e + 1u]; let left = cross(p.xyz + page.centre.xyz, d.xyz); var found = first;
+  let pair = Pair(vec2f(dot(q, d.xyz), dot(r.xyz, d.xyz)) * p.w, vec2f(dot(q, left), dot(r.xyz, left)) * p.w, reaches[o + 5u].zw, reaches[e + 5u].zw); let A = vec2f(pair.a.x, pair.a.x + pair.a.y); let B = vec2f(pair.b.x, pair.b.x + pair.b.y);
+  let most = 0.15 * (abs(pair.own.x) + abs(pair.own.y) + (abs(pair.other.x) + abs(pair.other.y)) * (abs(pair.a.y) + abs(pair.b.y)));
+  if (min(B.x, B.y) > most || max(B.x, B.y) < -most || min(A.x, A.y) > 1.0 + most || max(A.x, A.y) < -most) { return first; }
+  var f0 = offAt(pair, 0.0);
+  for (var k = 0; k < ${CUTS}; k++) {
+    var t0 = f32(k) / ${CUTS}.0; var t1 = f32(k + 1) / ${CUTS}.0; var f1 = offAt(pair, t1); let next = f1; let side = select(-1.0, 1.0, f1 > f0);
+    if (f0 * f1 < 0.0 || f1 == 0.0) {
+      var t = t1; for (var i = 0; i < 3 && f1 != f0; i++) { t = t0 + (t1 - t0) * f0 / (f0 - f1); let f = offAt(pair, t); if (f * f0 > 0.0) { t0 = t; f0 = f; } else { t1 = t; f1 = f; } }
+      let at = alongAt(pair, t); if (at >= 0.0 && at < min(1.0, found.at) && (sure || d.w + reaches[o + 2u].x * at > r.w + reaches[e + 2u].x * t)) { found = Meeting(at, side, fract(reaches[e + 2u].w) / 0.4); }
+    }
+    f0 = next;
+  }
+  return found;
 }
 // whether all three pieces from the one at q on may come as near to p as that
-fn comesNear(p: vec3f, own: f32, q: vec4f) -> bool { let d = q.xyz - p; let far = own + 3.6 / sqrt(max(q.w, 1e-20)); return dot(d, d) < far * far; }
+fn comesNear(p: vec3f, own: f32, q: vec4f) -> bool { let d = q.xyz - p; let far = 1.2 * own + 4.2 / sqrt(max(q.w, 1e-20)); return dot(d, d) < far * far; }
 @compute @workgroup_size(64) fn confluences(@builtin(global_invocation_id) id: vec3u) {
   let G = page.grid[1]; let B = page.grid[0]; let k = i32(id.x); if (k >= G.z * G.w) { return; }
   let ij = cellOf(k, G.zw); let at = u32(HELD + k) * ${REACH}u; let up_ = vec2i(floor(vec2f(G.xy + ij) / f32(FINER)));
@@ -145,8 +158,8 @@ fn comesNear(p: vec3f, own: f32, q: vec4f) -> bool { let d = q.xyz - p; let far 
       let w = wrapCell(world.n, page.face, i.x, i.y); if (w.x < 0 || (site(w).code & 16u) != 0u) { continue; } for (var b = 0u; b < 3u; b++) { m = meeting(o, e + b * ${REACH / 3}u, true, m); }
     }
     if (m.at > 1.0) { continue; }
-    reaches[o + 5u].w = m.side * (2.0 + round(m.at * 1000.0) + (round(m.seed * 1023.0) + 0.5) / 1024.0);
-    for (var r = q + 1u; r < 3u; r++) { reaches[at + r * ${REACH / 3}u + 5u].z = ${DRY}.0; }
+    reaches[o + 6u].w = m.side * (2.0 + round(m.at * 1000.0) + (round(m.seed * 1023.0) + 0.5) / 1024.0);
+    for (var r = q + 1u; r < 3u; r++) { reaches[at + r * ${REACH / 3}u + 6u].y = ${DRY}.0; }
     return;
   }
 }
@@ -185,13 +198,13 @@ fn placeOf(texel: vec2f) -> vec3f {
         for (var e = 0; e < 3; e++) {
           let c = reaches[o + 2u];
           if (c.w > 0.0) {
-            let a = reaches[o]; let b = reaches[o + 1u]; let s = reaches[o + 5u].xy; let q = p - a.xyz; let t = saturate(dot(q, b.xyz) * a.w); let d = length(q - b.xyz * t) * world.R; let slack = min(1.0, hu * sqrt(a.w));
+            let a = reaches[o]; let b = reaches[o + 1u]; let s = reaches[o + 5u].xy; let by = beside(o, p - a.xyz, page.centre.xyz + p); let t = by.t; let d = length(by.away) * world.R; let bent = abs(reaches[o + 5u].z) + abs(reaches[o + 5u].w); let reach_ = half_ * (1.0 + 0.4 * min(bent, 1.5)); let slack = min(1.0, hu * sqrt(a.w) * (1.0 + 0.8 * bent));
             let low = b.w + c.x * t; let give = abs(c.x) * slack; let sides = s.x + s.y * t; let vary = abs(s.y) * slack; let thin = 0.76 * min(c.y, c.y + c.z); let wide = 1.24 * max(c.y, c.y + c.z);
-            if (pass_ == 0) { let far = max(0.0, d + half_ - thin); let r = select(least.x, least.y, reaches[o + 3u].w > 0.0) + apron(thin); top = min(top, low + give + high_ * (sides + vary) * (sqrt(far * far + r * r) - r)); }
+            if (pass_ == 0) { let far = max(0.0, d + reach_ - thin); let r = select(least.x, least.y, reaches[o + 3u].w > 0.0) + apron(thin); top = min(top, low + give + high_ * (sides + vary) * (sqrt(far * far + r * r) - r)); }
             else {
-              let near = max(0.0, d - half_ - wide); let r = select(most.x, most.y, reaches[o + 3u].w > 0.0) + apron(wide);
+              let near = max(0.0, d - reach_ - wide); let r = select(most.x, most.y, reaches[o + 3u].w > 0.0) + apron(wide);
               // a river that lies too high to shape the tile may still be near enough to ask how far off it is
-              if (low - give + low_ * (sides - vary) * (sqrt(near * near + r * r) - r) < top || (tier > 0 && reaches[o + 3u].w > 0.0 && near < shore + select(0.0, ${SEEKS}.0, abs(reaches[o + 5u].w) >= 2.0))) { if (count < ${LIST - 1}u) { tiles[list + 1u + count] = o; } count++; }
+              if (low - give + low_ * (sides - vary) * (sqrt(near * near + r * r) - r) < top || (tier > 0 && reaches[o + 3u].w > 0.0 && near < shore + select(0.0, ${SEEKS}.0, meetsAt(o) != 0.0))) { if (count < ${LIST - 1}u) { tiles[list + 1u + count] = o; } count++; }
             }
           }
           o += ${PIECE}u;
@@ -285,7 +298,7 @@ var<workgroup> opened: atomic<u32>;
     if (at <= 0.0) { continue; }
     let e = min(u32(at), 2u); let t = at - f32(e); let o = o0 + e * ${PIECE}u; let last = o0 + ${2 * PIECE}u;
     let half_ = reaches[o + 3u].w + reaches[o + 4u].w * t; let far = 200.0 + 70.0 * half_; let counts = smoothstep(1.5, 4.0, half_) * (1.0 - smoothstep(0.25, 0.8, page.out_.w / far)); if (counts <= 0.0) { continue; }
-    let m = reaches[o].xyz + reaches[o + 1u].xyz * t; let on = (reaches[last].xyz + reaches[last + 1u].xyz - m) * world.R + 0.3 * far * normalize(reaches[o + 1u].xyz);
+    let m = reaches[o].xyz + reaches[o + 1u].xyz * t + cross(page.centre.xyz + reaches[o].xyz, reaches[o + 1u].xyz) * bow(reaches[o + 5u].zw, t); let on = (reaches[last].xyz + reaches[last + 1u].xyz - m) * world.R + 0.3 * far * normalize(reaches[o + 1u].xyz);
     let to = atomicAdd(&opened, 1u); if (to >= 64u) { break; }
     nodes[1u + 3u * to] = vec4f(m, half_); nodes[2u + 3u * to] = vec4f(normalize(on), far); nodes[3u + 3u * to] = vec4f(counts, fract(reaches[o + 2u].w) / 0.2 - 1.0, 0.0, 0.0);
   }

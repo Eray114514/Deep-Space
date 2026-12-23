@@ -192,9 +192,9 @@ fn apron(w: f32) -> f32 { return 0.4 * min(w, 600.0); }
 // start, one over the square of the run | run, bed | drop, half the width and
 // its change, 1 or if another goes on from its end 2, and a random number up
 // to 0.4 | fall, half the water | change of both | how much steeper than usual
-// its sides stand, change of that, how far off its direction the river itself
-// runs at either end, or where it ends in another (confluence in landform.js) |
-// half the width of the lake at either end, and how high that stands
+// its sides stand, change of that, how far off its direction it sets out at
+// either end | half the width of the lake at either end, and how high that stands,
+// or for a brook if it is a dry one, and where it ends in another (DRY in landform.js)
 fn fallOf(a: vec3f, b: vec3f, drop: f32) -> vec3f { let d = b - a; return select(d * (drop / (max(dot(d, d), 1e-20) * world.R)), vec3f(0.0), drop == 0.0); }
 fn waterWidth(w: f32) -> f32 { let more = max(0.0, w - 50.0); return 1.5 + 0.13 * more / (1.0 + more / 9000.0); }
 fn unit(d: vec3f) -> vec3f { let l = length(d); return select(vec3f(0.0), d / l, l > 0.0); }
@@ -211,8 +211,8 @@ fn lay(at: u32, a: vec3f, b: vec3f, high: vec2f, wide: vec2f, fa: vec3f, fb: vec
     reaches[o] = vec4f(ends[q], select(0.0, 1.0 / l2, l2 > 0.0)); reaches[o + 1u] = vec4f(d, high.x + (high.y - high.x) * t0);
     reaches[o + 2u] = vec4f((high.y - high.x) / 3.0, wide.x + (wide.y - wide.x) * t0, (wide.y - wide.x) / 3.0, select(1.0, 2.0, (q < 2u || on) && l2 > 0.0) + 0.4 * odd);
     reaches[o + 3u] = vec4f(fa + v * t0, wa + (wb - wa) * t0); reaches[o + 4u] = vec4f(v / 3.0, (wb - wa) / 3.0);
-    reaches[o + 5u] = vec4f(sides.x + (sides.y - sides.x) * t0, (sides.y - sides.x) / 3.0, leanTo(first, way, left), select(leanTo(last, way, left), meets, join && q == 2u));
-    reaches[o + 6u] = vec4f(select(vec2f(0.0), lakes.xy, q == 0u), select(vec2f(0.0), lakes.zw, q == 2u));
+    reaches[o + 5u] = vec4f(sides.x + (sides.y - sides.x) * t0, (sides.y - sides.x) / 3.0, leanTo(first, way, left), leanTo(last, way, left));
+    reaches[o + 6u] = vec4f(select(vec2f(0.0), lakes.xy, q == 0u), select(vec2f(0.0), select(lakes.zw, vec2f(0.0, meets), join), q == 2u));
   }
 }
 fn noReach(at: u32) { for (var q = 0u; q < 3u; q++) { reaches[at + q * ${PIECE}u + 2u] = vec4f(0.0); } }
@@ -220,14 +220,28 @@ fn noReach(at: u32) { for (var q = 0u; q < 3u; q++) { reaches[at + q * ${PIECE}u
 const NONE: u32 = 0xffffffffu;
 fn listOf(texel: vec2f) -> u32 { if (page.listed == 0) { return NONE; } let t = vec2u(texel + LEAD) / ${TILE}u; return (t.y * TILES + t.x) * ${LIST}u; }
 struct Valley { h: f32, bed: f32, tilt: f32, dell: f32, grad: vec3f, apart: f32, lie: vec3f, floor_: f32, reach: u32 }
-struct Rise { h: f32, low: f32, d: f32, t: f32, away: vec3f, side: f32 }
+struct Rise { h: f32, low: f32, d: f32, t: f32, away: vec3f, side: f32, rest: vec3f }
+fn isBrook(o: u32) -> bool { let c = reaches[o + 2u]; return c.y == 0.0 && c.z == 0.0; }
+fn isDry(o: u32) -> bool { return reaches[o + 6u].y == ${DRY}.0 && isBrook(o); }
+fn meetsAt(o: u32) -> f32 { let code = reaches[o + 6u].w; return select(0.0, code, abs(code) >= 2.0 && isBrook(o)); }
+// How a piece of a valley bends, and where on it a place comes nearest, which
+// lies at q from its start: how far along, and how it lies to that (bow and
+// beside in landform.js)
+fn bow(k: vec2f, t: f32) -> f32 { let u = 1.0 - t; return t * u * (k.x * u - k.y * t); }
+struct Beside { t: f32, away: vec3f, left: vec3f, bend: f32 }
+fn beside(o: u32, q: vec3f, up: vec3f) -> Beside {
+  let l2 = reaches[o].w; let b = reaches[o + 1u].xyz; let k = reaches[o + 5u].zw; let left = cross(up, b); let s = dot(q, b) * l2; var t = saturate(s); let u = 1.0 - t;
+  let turn = k.x * u * (1.0 - 3.0 * t) - k.y * t * (2.0 - 3.0 * t); let off = dot(q, left) * l2 - bow(k, t); let far = 11.0 * off * off;
+  t = saturate(t + (s - t + off * turn) / ((1.0 + turn * turn) * (1.0 + far * far))); let bend = bow(k, t);
+  return Beside(t, q - b * t - left * bend, left, bend);
+}
 // The first foot is for a ravine, the second for a valley with water in it,
 // which keeps its own round floor among ravines
-fn riseOver(o: u32, p: vec3f, steep: f32, foot: vec2f, bank: f32) -> Rise {
-  let c = reaches[o + 2u]; if (c.w == 0.0) { return Rise(1e9, 0.0, 1e9, 1.0, vec3f(0.0), 0.0); }
-  let a = reaches[o]; let b = reaches[o + 1u]; let s = reaches[o + 5u].xy; let q = p - a.xyz; let t = saturate(dot(q, b.xyz) * a.w); let away = q - b.xyz * t; let d = length(away) * world.R; let w = (c.y + c.z * t) * bank;
+fn riseOver(o: u32, p: vec3f, up: vec3f, steep: f32, foot: vec2f, bank: f32) -> Rise {
+  let c = reaches[o + 2u]; if (c.w == 0.0) { return Rise(1e9, 0.0, 1e9, 1.0, vec3f(0.0), 0.0, vec3f(0.0)); }
+  let b = reaches[o + 1u]; let s = reaches[o + 5u].xy; let by = beside(o, p - reaches[o].xyz, up); let t = by.t; let away = by.away; let d = length(away) * world.R; let w = (c.y + c.z * t) * bank;
   let e = max(d - w, 0.0); let g = select(foot.x, foot.y, reaches[o + 3u].w > 0.0) + apron(w); let r = sqrt(e * e + g * g); let low = b.w + c.x * t; let k = steep * (s.x + s.y * t);
-  return Rise(low + k * (r - g), low, d - w, t, away, k * e / r);
+  return Rise(low + k * (r - g), low, d - w, t, away, k * e / r, b.xyz * (1.0 - t) - by.left * by.bend);
 }
 // The reaches of 5 x 5 cells around a place, of the map and of every kind of
 // valley up to a tier; or, where a tile has a list, those that matter in it.
@@ -258,20 +272,20 @@ fn valley(tier: i32, p: vec3f, up: vec3f, n: Near, ls: vec2f, bank: f32) -> Vall
   let foot0 = footOf(0, alpine); let steep0 = sheer(0, ls.x); let k0 = crestOf(0, alpine) * steep0 + 0.3 + 3.0 * ls.y; let rim0 = 0.12 * cellOfTier(0);
   var low = 1e9; var low0 = 1e9; var first = 2.0; var nearest = 0u;
   for (var i = 0; i < n.count; i++) {
-    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, steep, foot, bank); if (r.h > 1e8) { continue; }
+    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, up, steep, foot, bank); if (r.h > 1e8) { continue; }
     if (r.h < low - 0.01 || (r.h < low + 0.01 && r.t < first)) { nearest = o; first = r.t; } low = min(low, r.h);
     if (tier > 0 && reaches[o + 3u].w > 0.0) { let e = max(r.d, 0.0); low0 = min(low0, r.low + steep0 * (sqrt(e * e + foot0 * foot0) - foot0)); }
   }
   var sum = 0.0; var rise = 0.0; var grad = vec3f(0.0); var turn = vec3f(0.0); var lie = vec3f(0.0); var share = 0.0; var all = 0.0; var beds = 0.0; var tilt = 0.0; var near = rim; var near0 = rim0;
   for (var i = 0; i < n.count; i++) {
-    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, steep, foot, bank); if (r.h > 1e8) { continue; } let fall = reaches[o + 3u];
+    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, up, steep, foot, bank); if (r.h > 1e8) { continue; } let fall = reaches[o + 3u];
     if (tier > 0 && fall.w > 0.0) { let d = max(r.d, 0.0); let e = (r.low + steep0 * (sqrt(d * d + foot0 * foot0) - foot0) - low0) / (k0 * CUT); if (e < 1.0) { near0 = min(near0, r.d + rim0 * e * e); } }
     let e = (r.h - low) / k_; if (e >= CUT) { continue; }
     // one that lies well above the lowest and far off is let go before a page, or the list of a tile, loses sight of it
     let c = reaches[o + 2u]; let there = select(1.0 - smoothstep(0.4, 1.4, e) * smoothstep(${f(WANES[0])}, ${f(WANES[1])}, r.d / cellOfTier(select(1, 0, fall.w > 0.0))), 1.0, c.y + c.z * r.t > 0.0); if (there <= 0.0) { continue; }
     let a = reaches[o]; let b = reaches[o + 1u]; let s = reaches[o + 5u].xy; let d = length(r.away) * world.R; let away = r.away * select(0.0, r.side / d * world.R, d > 0.0);
     let run = select(0.0, (c.x + (r.h - r.low) * s.y / (s.x + s.y * r.t)) * a.w / world.R, r.t > 0.0 && r.t < 1.0); let x1 = away + fall.xyz + reaches[o + 4u].xyz * r.t; let w = (exp(-e) - LAST) * there; let c1 = (1.0 - e / CUT) * (1.0 - e / CUT) * there;
-    let u = r.away - b.xyz * (1.0 - r.t); let d1 = length(u) * world.R; let w1 = (c.y + c.z) * bank; let e1 = max(d1 - w1, 0.0); let f1 = select(foot.x, foot.y, fall.w > 0.0) + apron(w1); let r1 = sqrt(e1 * e1 + f1 * f1); let sides = steep * (s.x + s.y); let h1 = b.w + c.x + sides * (r1 - f1); let on = c.w > 1.5;
+    let u = r.away - r.rest; let d1 = length(u) * world.R; let w1 = (c.y + c.z) * bank; let e1 = max(d1 - w1, 0.0); let f1 = select(foot.x, foot.y, fall.w > 0.0) + apron(w1); let r1 = sqrt(e1 * e1 + f1 * f1); let sides = steep * (s.x + s.y); let h1 = b.w + c.x + sides * (r1 - f1); let on = c.w > 1.5;
     if (h1 > r.h || !on) {
       let x = w * (away + run * b.xyz); sum += w; rise += w * e; grad += x; turn += e * x; var own = w; let last = (h1 - low) / k_;
       if (last < CUT && on) { let v = (LAST - exp(-last)) * there; let y = v * select(0.0, sides * e1 / r1 / d1 * world.R, d1 > 0.0) * u; own += v; sum += v; rise += v * last; grad += y; turn += last * y; }
@@ -310,15 +324,15 @@ fn riverAt(n: Near, raw: vec3f, p: vec3f, up: vec3f, at: vec2f, bank: f32, stray
   const EDGES = array<f32, ${EDGES.length}>(${EDGES.map(f).join(', ')});
   let R = world.R; let wide = page.out_.w; var found: array<Water, ${NEAR}>; var count = 0; var own = 0; var known = false; var rain = 1.0; var drift: array<vec3f, ${DRIFT.length}>; var edges: array<f32, ${EDGES.length}>; var far = 1e5; var close = false; var sounded = false; var rag = 0.0;
   for (var i = 0; i < n.count && count < ${NEAR}; i++) {
-    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let c = reaches[o + 2u]; let water = reaches[o + 3u].w; if (c.w == 0.0 || !(water > 0.0) || reaches[o + 5u].z == ${DRY}.0) { continue; } let a = reaches[o]; if (!(a.w > 0.0)) { continue; }
-    let b = reaches[o + 1u]; var q = p - a.xyz; let t0 = saturate(dot(q, b.xyz) * a.w); let floor_ = c.y + c.z * t0; let lakes = reaches[o + 6u]; let reach_ = ${f(FAR)} + 3.0 * water + 1.4 * max(lakes.x, lakes.z); let told = apart(${f(FAR)} + 2.0 * water, water, low); let away = length(q - b.xyz * t0) * R - reach_;
+    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let c = reaches[o + 2u]; let water = reaches[o + 3u].w; if (c.w == 0.0 || !(water > 0.0) || isDry(o)) { continue; } let a = reaches[o]; if (!(a.w > 0.0)) { continue; }
+    let b = reaches[o + 1u]; var q = p - a.xyz; let by = beside(o, q, up); let t0 = by.t; let floor_ = c.y + c.z * t0; let lakes = reaches[o + 6u]; let reach_ = ${f(FAR)} + 3.0 * water + 1.4 * max(lakes.x, lakes.z); let told = apart(${f(FAR)} + 2.0 * water, water, low); let away = length(by.away) * R - reach_;
     let w = 14.0 + floor_ + ${f(WINDS)} * stray; let give = ${f(GIVE)} * w;
-    let code = reaches[o + 5u].w; let met = abs(code) >= 2.0; let most = give + 1.9 * max(1.0, ${f(LOOP[2])} * (floor_ * bank + ${f(WINDS)} * stray)) + select(0.0, ${f(SEEKS)}, met); if (away > most) { far = min(far, told + away); continue; }
+    let code = meetsAt(o); let met = code != 0.0; let most = give + 1.9 * max(1.0, ${f(LOOP[2])} * (floor_ * bank + ${f(WINDS)} * stray)) + select(0.0, ${f(SEEKS)}, met); if (away > most) { far = min(far, told + away); continue; }
     // into the frame of this piece: along it, and to its left
     let fall0 = reaches[o + 3u].xyz; let fall1 = reaches[o + 4u].xyz;
-    let len = R / sqrt(a.w); let along = b.xyz * sqrt(a.w); let left = cross(up, along); let all = wildness(fall0 + 0.5 * fall1); var lean_ = reaches[o + 5u].zw; let change = reaches[o + 4u].w; if (met) { lean_.y = 0.0; }
+    let len = R / sqrt(a.w); let along = b.xyz * sqrt(a.w); let left = cross(up, along); let all = wildness(fall0 + 0.5 * fall1); let change = reaches[o + 4u].w;
     let stop = select(len, (floor(abs(code)) - 2.0) / 1000.0 * len, met); let last = min(len, stop + ${f(PAST)});
-    var W = windings(len, (water + 0.5 * change) * (1.0 - 0.4 * all), (c.y + 0.5 * c.z) * bank + ${f(WINDS)} * stray, all, lean_, fract(c.w) / 0.4); let swing = W.amp + 0.15 * (abs(W.k0) * W.t0 + abs(W.k1) * W.t1); if (met) { W.end = stop + ${f(SEEKS)}; }
+    var W = windings(len, (water + 0.5 * change) * (1.0 - 0.4 * all), (c.y + 0.5 * c.z) * bank + ${f(WINDS)} * stray, all, reaches[o + 5u].zw, fract(c.w) / 0.4); let swing = W.amp + 0.15 * (abs(W.k0) + abs(W.k1)) * len; if (met) { W.end = stop + ${f(SEEKS)}; }
     let blend = smoothstep(0.75, 1.0, away / most); let s0 = vec2f(dot(q, along), dot(q, left)) * R; let off0 = beyond(s0, last, swing) - reach_; if (beyond(s0, W.end, swing) > reach_ + give) { far = min(far, told + mix(off0, away, blend)); continue; }
     if (!known) {
       known = true;

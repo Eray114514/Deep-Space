@@ -49,7 +49,7 @@ console.log(`beds of ${beds.map((b) => b.many).join(', ')} stones, ${(bytes.leng
 // a bar on the inside of a bend, in a wood
 const galaxyId = ACTIVE_GALAXY_ID, seed = getGalaxyConfig(galaxyId).seed, star = new GalaxyCatalog(seed).getSystem(HOME_SYSTEM_ID), tuningOf = (bodyId) => resolveBodyTuning({ galaxyId, seed, systemId: star.id, bodyId });
 const system = applySystemBodyTuning(generateSystemSpec(seed, star), tuningOf), planet = new Planet({ ...system.bodies.find((b) => b.bodyId === 'planet-0'), tuning: tuningOf('planet-0'), posUniv: new THREE.Vector3(), deferRoots: true });
-const eye = new THREE.Vector3(0.77192333, -0.12926106, 0.6224355).normalize(), origin = eye.clone().multiplyScalar(planet.R).toArray(), root = new THREE.Vector3(), _o = new THREE.Vector3(), sown = {};
+const eye = new THREE.Vector3(0.7712894, -0.13249696, 0.62254094).normalize(), origin = eye.clone().multiplyScalar(planet.R).toArray(), root = new THREE.Vector3(), _o = new THREE.Vector3(), sown = {};
 for (const ring of SHORE_RINGS.filter(({ shore }) => shore === 'flood')) {
   const r = { ...ring, n: Math.ceil(planet.R * Math.PI / (2 * ring.cell)) }, lay = () => {
     const out = { kinds: [], lanes: [], tints: [] }, sower = new ShoreSower(planet, 0, () => null);
