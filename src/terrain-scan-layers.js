@@ -23,6 +23,7 @@ import {
 } from './terrain-scan-manifest.js';
 import { SHINGLE_BEDS, SHINGLE_DIRECTORY } from './shingle-bed.js';
 import { webgpuPort } from './webgpu/registry.js';
+import { releaseAfterUpload } from './release-pixels.js';
 
 let overrideDirectory = null;
 const BEDS = SHINGLE_BEDS.map((file) => ({ id: 'bed of ' + file, fallback: file, directory: SHINGLE_DIRECTORY }));
@@ -177,6 +178,7 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
     texture.generateMipmaps = true;
     texture.anisotropy = maxAnisotropy;
     texture.needsUpdate = true;
+    if (webgpuPort('world-renderer')) releaseAfterUpload(texture);
     return texture;
   };
   const previous = [colorSlot.value, detailSlot.value];

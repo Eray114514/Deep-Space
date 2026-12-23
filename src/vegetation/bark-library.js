@@ -12,6 +12,8 @@
 import * as THREE from 'three';
 import { BARKS, BARK_SIZE, BARK_LOCAL, BARK_OPEN, BARK_PUBLISHED, EARTH_SCAN } from './bark-catalog.js';
 import { paintBark } from './tree-atlas.js';
+import { webgpuPort } from '../webgpu/registry.js';
+import { releaseAfterUpload } from '../release-pixels.js';
 
 const NEUTRAL = 124;                       // sRGB byte of the placeholder albedo
 const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -29,6 +31,7 @@ function arrayTexture(data, width, height, colorSpace, anisotropy = 1) {
     texture.minFilter = THREE.LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
     texture.anisotropy = anisotropy;
+    if (webgpuPort('world-renderer')) releaseAfterUpload(texture);
   }
   texture.needsUpdate = true;
   return texture;
