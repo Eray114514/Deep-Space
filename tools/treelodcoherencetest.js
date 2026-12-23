@@ -254,7 +254,7 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
       // the tree field was sized for.
       const tris = (g) => g.index.count / 3;
       assert.ok(tris(sp.geometries.near) <= 48000, `${sp.name} near ${tris(sp.geometries.near)} triangles`);
-      assert.ok(tris(sp.geometries.mid) <= 3600, `${sp.name} mid ${tris(sp.geometries.mid)} triangles`);
+      assert.ok(tris(sp.geometries.mid) <= 9600, `${sp.name} mid ${tris(sp.geometries.mid)} triangles`);
       assert.ok(tris(sp.geometries.far) <= 1050, `${sp.name} far ${tris(sp.geometries.far)} triangles`);
 
       // The crown as seen from overhead, for whoever paints woodland.

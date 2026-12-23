@@ -251,6 +251,11 @@ const THINNING = {
   bare: { near: { wood: 0.97 }, mid: { keep: 1, grow: 1, wood: 0.94, minRadius: 0.008 }, far: { keep: 0.7, grow: 1.2, wood: 0.85, minRadius: 0.03 } },
   forks: { near: { wood: 0.46 }, mid: { keep: 0.36, grow: 1.58, wood: 0.48 }, far: { keep: 0.2, grow: 1.95, wood: 0.32 } },
 };
+// From 85 to 160 m a sprig is ten pixels across: a bough in the place of four of them is a ball of
+// leaves by itself, whichever way it is drawn. So the middle level has the sprigs of the near one, laid
+// flat, as many of them as it can pay for. (What the boughs would have been is in the silhouettes still.)
+const SPRIGS = 0.6, COVER = 1.08;
+const sprigged = (mid) => { const keep = Math.max(mid.keep, SPRIGS); return { ...mid, keep, grow: Math.max(1, mid.grow * Math.sqrt(COVER * mid.keep / keep)), sprigs: true }; };
 const woodBudget = (lod, cards) => Math.round(cards * (lod.folded ? 4 : 2) * lod.wood / (1 - lod.wood));
 
 // The shrub's scatter material does not lift bark as the old tree material
@@ -614,7 +619,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     if (lod.fine) collar = b.collar;
     const cardsFrom = b.count;
     meshCards(b, cards, {
-      cells: lod.folded ? sprigCells(slot, kind) : boughCells(slot, kind), boughs: boughCells(slot, kind), folded: lod.folded, grow: lod.grow * nearGrow,
+      cells: lod.folded || lod.sprigs ? sprigCells(slot, kind) : boughCells(slot, kind), boughs: boughCells(slot, kind), folded: lod.folded, grow: lod.grow * nearGrow,
       normals: 1 - (1 - habit.leaves.normals) / lod.grow, lift: habit.leaves.lift, color: cardColor(light, lod.grow), upright: lod.upright || 0, blade: BLADE,
     }, keepSubset);
     if (plant.dress && climber) meshDress(b, plant.dress, { level: lod.level, sprigs: sprigCells(climber.slot, climber.card), boughs: boughCells(climber.slot, climber.card), leaf: climber.leaf.map((v) => v * light), blade: BLADE, wood: woodColor, bark: BARKS[layer] });
@@ -624,7 +629,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
   };
 
   const thin = THINNING[habit.thin ?? (stage === 'tall' ? 'crown' : 'small')];
-  const near = { ...LOD.near, ...thin.near, grow: 1, level: 0 }, mid = { ...LOD.mid, ...thin.mid, level: 1 }, distant = { ...LOD.far, ...thin.far, level: 2 };
+  const near = { ...LOD.near, ...thin.near, grow: 1, level: 0 }, mid = { ...LOD.mid, ...sprigged(thin.mid), level: 1 }, distant = { ...LOD.far, ...thin.far, level: 2 };
   const geometries = {};
   let midSubset;
   if (bush) {
@@ -669,8 +674,8 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
   // Project a spread of the cards into both side views and overhead so the
   // horizon impostors match far crowns.
   const far = bush ? LOD.bushFar : distant;
-  const impostorGrow = (bush ? LOD.bushFar.grow : mid.grow) * nearGrow * 1.5;
-  const clumps = subset(Math.max(far.keep, mid.keep * 0.42)).map((ci) => {
+  const impostorGrow = (bush ? LOD.bushFar.grow : thin.mid.grow) * nearGrow * 1.5;
+  const clumps = subset(Math.max(far.keep, thin.mid.keep * 0.42)).map((ci) => {
     const c = cards[ci];
     const [x, y, z] = c.centre;
     return {

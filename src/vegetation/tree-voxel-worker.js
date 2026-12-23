@@ -2,7 +2,7 @@
 // they were baked from: whoever comes back to a world finds its woods ready.
 import { bakeVoxels } from '../webgpu/world/voxel-bake.js';
 
-const BAKER = 2;       // counts up when bakeVoxels makes something else of the same mesh
+const BAKER = 3;       // counts up when bakeVoxels makes something else of the same mesh
 const KEPT = 200;      // plants, the newest: some 200 MB
 
 const opened = new Promise((resolve) => {
