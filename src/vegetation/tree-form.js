@@ -14,8 +14,8 @@ import { KINDS } from './tree-country.js';
 // how much rarer the large are than the slight, how much of the size goes into its
 // height; then how far its breadth and its height stray from that either way, and
 // how much of what a closed wood adds (GROVE_GROWTH) it gets.
-const BROAD = [0.60, 1.46, 1.5, 0.52, 0.17, 0.08, 1], CONIFER = [0.66, 1.34, 1.2, 0.95, 0.16, 0.06, 1];
-const EMERGENT = [1.12, 1.66, 1.2, 0.90, 0.12, 0.05, 0.25], CANOPY = [0.58, 1.62, 1.6, 0.44, 0.20, 0.08, 1];
+const BROAD = [0.66, 1.72, 2.4, 0.64, 0.17, 0.08, 1], CONIFER = [0.78, 1.52, 1.5, 0.95, 0.16, 0.06, 1];
+const EMERGENT = [1.12, 1.66, 1.2, 0.90, 0.12, 0.05, 0.25], CANOPY = [0.60, 1.80, 2.2, 0.60, 0.20, 0.08, 1];
 const SLENDER = [0.74, 1.26, 1.0, 1.25, 0.10, 0.10, 1];
 // (a spire keeps its shape whatever its size, a tree of open country keeps its room)
 const FORM_OF = {

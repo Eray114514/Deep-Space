@@ -10,8 +10,9 @@
 // forest seen from the air is one flat sheet, like water.
 //
 // Within a stand no two trees are the same green (treeTone): one is darker
-// than the next, one yellower. A few have turned, or stand dead.
-const SHADE = 0.42, WARMTH = [0.34, 0.08, -0.36], TURNED = [1.62, 0.84, 0.70], DEAD = [1.38, 0.84, 1.25], FEW = 0.016;
+// than the next, one yellower. A few have turned, or stand dead. (A cool one is
+// bluer, but keeps its red: with less of that a leaf is no plant's green.)
+const SHADE = 0.50, WARMTH = [0.44, 0.10, -0.46], COOL = [0.24, 0.06, -0.46], BRONZE = [0.26, -0.10, 0.20], TURNED = [1.62, 0.84, 0.70], DEAD = [1.38, 0.84, 1.25], FEW = 0.016;
 // Its waves run three ways at each size, and each size is bent by the one above
 // it, or the stands line up in rows. [metres, share, directions]
 const WAVES = [
@@ -36,15 +37,16 @@ fn standTone(p: vec3f, high: f32, k: f32) -> vec3f {
 }
 fn treeTone(rand: f32, k: f32) -> vec3f {
   let lot = fract(rand * 61.7);
-  let own = vec3f(1.0 + ${SHADE} * (fract(rand * 23.9) - 0.5)) + vec3f(${WARMTH.join(', ')}) * (fract(rand * 8.31) - 0.5);
+  let warmth = fract(rand * 8.31) - 0.5;
+  let own = (1.0 + ${SHADE} * (fract(rand * 23.9) - 0.5)) * (1.0 + select(vec3f(${COOL.join(', ')}), vec3f(${WARMTH.join(', ')}), warmth > 0.0) * warmth) * (1.0 + vec3f(${BRONZE.join(', ')}) * (fract(rand * 97.3) - 0.5));
   let turned = select(own, vec3f(${TURNED.join(', ')}), lot < ${FEW});
   return mix(vec3f(1.0), select(turned, vec3f(${DEAD.join(', ')}), lot > 1.0 - ${FEW}), k);
 }
 `;
 // The same for whoever paints trees rather than draws them (canopy-tile.js).
 export function treeTone(rng) {
-  const lot = rng(), shade = rng() - 0.5, warmth = rng() - 0.5;
-  return lot < FEW ? TURNED : lot > 1 - FEW ? DEAD : WARMTH.map((v) => 1 + SHADE * shade + v * warmth);
+  const lot = rng(), shade = rng() - 0.5, warmth = rng() - 0.5, bronze = rng() - 0.5;
+  return lot < FEW ? TURNED : lot > 1 - FEW ? DEAD : (warmth > 0 ? WARMTH : COOL).map((v, k) => (1 + SHADE * shade) * (1 + v * warmth) * (1 + BRONZE[k] * bronze));
 }
 
 // What a crown seen whole keeps of its leaves' brightness, which stand in each

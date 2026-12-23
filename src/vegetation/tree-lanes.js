@@ -10,7 +10,7 @@ const STOREY_ENDS = [0, 1].map((where) => [STOREYS[0].share[where], STOREYS[0].s
 
 // The share of trees at each stage of life: in open country, and in a closed
 // wood. vegetation-placement-wgsl.js and surface-cells.js draw from the same.
-export const STAGE_SHARE = { open: [0.66, 0.2, 0.14], wood: [0.74, 0.16, 0.10] };
+export const STAGE_SHARE = { open: [0.66, 0.2, 0.14], wood: [0.60, 0.24, 0.16] };
 
 // A tree that grew up among others is drawn up toward the light: a little
 // larger all round, never stretched sideways.
