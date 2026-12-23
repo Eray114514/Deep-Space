@@ -218,8 +218,8 @@ fn deckWeather(q: vec3f) -> Column { return forecastAt(q); }
 
 fn gathered(place: vec3f, whole: Column) -> Column {
   let air = deckAir(place, whole, 5000.0);
-  // Between great storms the sky opens. Small heaps are left there, in arcs and lines
-  // and some of them in a taller cluster.
+  // Between great storms the sky opens. Small heaps are left there, in arcs and lines.
+  // Towers so starved would be tatters without a foot.
   let cover = mix(min(whole.bounds.w, 1.0), min(whole.bounds.w, CLEARING), air.clear);
   let level = coverLevel(cover) * air.spread + 1.4 * air.body;
   let here = 1.0 / (1.0 + exp(-1.7 * level / sqrt(air.hidden + 0.22)));
@@ -228,7 +228,8 @@ fn gathered(place: vec3f, whole: Column) -> Column {
   let rich = max(0.0, whole.bounds.w - 1.0) * (1.0 - air.clear);
   var column = whole;
   column.carried = air.at - cloudRotate1(place);
-  column.bounds = vec4f(whole.bounds.x, whole.bounds.y * (0.52 + 0.35 * min(thick, 2.2)) * mix(1.0, 0.68, air.clear), supply.y, here + rich);
+  column.bounds = vec4f(whole.bounds.x, whole.bounds.y * (0.52 + 0.35 * min(thick, 2.2)), supply.y, here + rich);
+  column.bounds.y = mix(column.bounds.y, min(0.68 * column.bounds.y, 0.8), air.clear);
   column.layers.x = supply.x;
   // What has risen in the heart of a gathering has to go somewhere. It spreads out in
   // a wide shield: over deep towers where they end, else along a front. From region to
@@ -513,12 +514,12 @@ fn raisedAt(q: vec3f, height: f32, w: Column, warp: vec3f, billow: f32, width: f
 }
 // How dense it is so many metres inside, compared with a tower. It thins out towards
 // its edge, a shield only close to it. Where it breaks up, what is left are small
-// thicker tufts.
+// thicker tufts. The outermost miles of a shield are hardly more than a haze of ice.
 fn raisedWater(margin: f32, w: Column) -> f32 {
   let whole = smoothstep(-640.0, 127.0, w.layers.z);
   let shield = shieldShare(w);
-  return mix(mix(0.3, 0.135, whole), 0.6, shield)
-    * (0.06 + 0.04 * whole + 0.9 * smoothstep(-40.0, 420.0 + 140.0 * whole, margin));
+  return mix(mix(0.3, 0.135, whole), 0.6 * (0.1 + 0.9 * smoothstep(300.0, 1800.0, w.layers.z)), shield)
+    * (mix(0.06 + 0.04 * whole, 0.012, shield) + 0.9 * smoothstep(-40.0, 420.0 + 140.0 * whole + 300.0 * shield, margin));
 }
 // How much dense cloud it is worth over a place, in metres straight down.
 fn raisedDepth(q: vec3f, w: Column, width: f32) -> f32 {
@@ -532,13 +533,14 @@ fn raisedDepth(q: vec3f, w: Column, width: f32) -> f32 {
   return 0.25 * water * (1.0 - 0.45 * ice) * 1.9 * sheet.half * (U.uShellDepth / 11000.0);
 }
 // What it sends back of the light, compared with a deep cloud: little where it is
-// thin, unless there is cloud below that does so. slant: the cosines to the zenith of
-// the view and of the way to the star, taken together. Along a thin sheet one sees
-// far more of it than from straight above.
-fn raisedGlow(optical: f32, w: Column, slant: f32) -> f32 {
+// thin, unless there is cloud below that does so. lower: how much of that there is right
+// below, w tells of the country round it. slant: the cosines to the zenith of the view
+// and of the way to the star, taken together. Along a thin sheet one sees far more of
+// it than from straight above.
+fn raisedGlow(optical: f32, w: Column, lower: f32, slant: f32) -> f32 {
   let own = 0.15 * optical / (clamp(slant, 0.35, 2.0) + 0.15 * optical);
-  let below = 0.08 + 0.31 * smoothstep(0.2, 0.95, w.bounds.w);
-  return mix(1.0, (own + (1.0 - own) * (1.0 - own) * below / (1.0 - own * below)) / 0.72, shieldShare(w));
+  let below = 0.08 + 0.52 * mix(smoothstep(0.2, 0.95, w.bounds.w), lower, 0.6);
+  return (own + (1.0 - own) * (1.0 - own) * below / (1.0 - own * below)) / 0.72;
 }
 
 // The field of the last thermalShape() before dry air cut into it. That one falls
@@ -546,6 +548,8 @@ fn raisedGlow(optical: f32, w: Column, slant: f32) -> f32 {
 var<private> gParent: f32 = 0.0;
 // And how many metres it is to the raised sheet at least, which is not in that field.
 var<private> gRaised: f32 = 0.0;
+// How much of the cloud there is of that sheet, not of what rises from below. 0 to 1.
+var<private> gAfloat: f32 = 0.0;
 
 // Signed metres to the shared, warped updraft (positive inside).
 fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
@@ -555,6 +559,7 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
   if (height < 0.0 || height > 10950.0 || (w.bounds.z - deficit < -1410.0 &&
       w.layers.x - deficit < -1150.0 && w.layers.z < RAISED_LEAST)) {
     gParent = -1200.0;
+    gAfloat = 0.0;
     gRaised = 1.0e6;
     return -1200.0;
   }
@@ -577,6 +582,7 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
   var root: f32;
   var layer = -4200.0;
   var parent = -4200.0;
+  var lifted = -4200.0;
   gRaised = 1.0e6;
   if (U.uIsolated > 0.0) {
     let delta = q - U.uStudyAxis * U.uShellBase;
@@ -616,7 +622,10 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
       let moisture = w.bounds.z - 460.0 * (1.0 - smoothstep(-605.0, 135.0, w.bounds.z)) * (1.0 - smoothstep(0.53, 1.18, w.bounds.y));
       let feed = mix(moisture, min(65.0, moisture) + 0.28 * max(0.0, moisture - 65.0),
         smoothstep(1220.0, 3530.0, v));
-      let tower = base + feed - 24.0 + 625.0 * w.drift.w * (1.0 - w.drift.w)
+      // Dry air wears a tower down from its head. Its foot, where the moist air rises, is
+      // the last to go, or it would be left hanging in the sky in lumps.
+      let short = max(0.0, deficit - moisture);
+      let tower = base + feed + short * (0.4 - 0.7 * smoothstep(700.0, 3800.0, v)) - 24.0 + 625.0 * w.drift.w * (1.0 - w.drift.w)
         + 190.0 * spread + 211.0 * head - lid * 155.0;
       d = max(d, min(tower, min((7460.0 - v) * 0.86, 10020.0 - height + 1.3 * dot(warp, up))));
     }
@@ -677,7 +686,7 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
         let sheet = raisedAt(q, height, w, warp, billow.r, width);
         let band = min(1.44 * (0.68 * sheet.half + height - sheet.middle),
           1.42 * (1.22 * sheet.half - height + sheet.middle));
-        layer = max(layer, 1.45 * min(sheet.air, band) + sheet.lump);
+        lifted = 1.45 * min(sheet.air, band) + sheet.lump;
         // It needs both its level and moist air, and that changes slowly on the way.
         gRaised = max(0.0, max(3.0 * (-290.0 - 0.7 * max(sheet.lump, 0.0) - sheet.air), -0.56 * band - 160.0));
       } else {
@@ -704,7 +713,8 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
   d += 250.0 * (roll.a - 0.48);
   d = min(d, 1.6 * (height - root) + (roll.a - 0.46) * 70.0);
   let water = d - deficit;
-  let stratus = layer + 101.0 * (roll.a - 0.46);
+  gAfloat = smoothstep(-160.0, 160.0, lifted - max(layer, water));
+  let stratus = max(layer, lifted) + 101.0 * (roll.a - 0.46);
   let link = max(0.0, 193.0 - abs(water - stratus));
   d = max(water, stratus) + link * link / 772.0;
   // Nothing condenses this far outside a free cloud. Fall off faster from there on,
@@ -721,6 +731,7 @@ fn encodeParcel(metres: f32) -> f32 {
 // their actual world position, even on the short ray towards the star.
 fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
   var d = (field - 0.5) * 1344.0;
+  let unfolded = d;
   // Eddies carry a calm sheet farther than free clouds, which they only fold.
   let sheeted = 1.0 - fairShare(column);
   let calm = sheeted * smoothstep(-300.0, 900.0, column.layers.x - column.bounds.z);
@@ -882,8 +893,11 @@ fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
   let outer = smoothstep(-63.0 - blur + bias, limit + blur + bias + 99.0, margin);
   water = mix(water, amount, 0.36 * edge);
   let cloudy = mix(core, outer, 0.32 * edge);
+  // Where a shield gives out it is a haze with lumps in it. They would else be cut from
+  // full cloud, like holes in paper.
+  let depth = mix(margin, min(margin, unfolded + 130.0), even);
   let body = min(1.0, water) * (1.0 - 0.45 * ice)
-    * mix(1.0, raisedWater(margin, column) * veil.x, shelf);
+    * mix(1.0, raisedWater(depth, column) * veil.x, shelf);
   return body * cloudy * mix(mix(0.38, 1.04, 0.50 * wet + 0.50 * age), 0.75, 0.85 * even);
 }
 
