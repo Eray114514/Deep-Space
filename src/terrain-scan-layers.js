@@ -13,13 +13,19 @@
 // one bundle file per layer (see tools/import-megascans-scan.mjs). Those are
 // what the game is meant to look like; the shipped CC0 scans are what it falls
 // back to when the asset site cannot be reached.
+//
+// Behind the near scans lie the pictures of the beds of a river's bar
+// (shingle-bed.js), for the renderer that draws their stones as things too.
 import * as THREE from 'three';
 import {
   NEAR_SCANS, AERIAL_SCANS, SCAN_DIRECTORY, NEAR_SIZE, AERIAL_SIZE,
   SCAN_OVERRIDES_PUBLISHED, SCAN_OVERRIDES_LOCAL,
 } from './terrain-scan-manifest.js';
+import { SHINGLE_BEDS, SHINGLE_DIRECTORY } from './shingle-bed.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 let overrideDirectory = null;
+const BEDS = SHINGLE_BEDS.map((file) => ({ id: 'bed of ' + file, fallback: file, directory: SHINGLE_DIRECTORY }));
 
 function placeholder(layers, texel, colorSpace) {
   const data = new Uint8Array(layers * 4);
@@ -105,7 +111,7 @@ async function scanMaps(scan, size, withHeight) {
       terrainScans.status.errors.push(String(error?.message || error));   // and use the shipped scan
     }
   }
-  return read(SCAN_DIRECTORY);
+  return read(scan.directory ?? SCAN_DIRECTORY);
 }
 
 const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -142,7 +148,7 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
         detail[i + 2] = 210;
         detail[i + 3] = 255;
       }
-      meanSlot.value[layer].setScalar(toLinear(128/255));
+      meanSlot.value[layer]?.setScalar(toLinear(128/255));
       return;
     }
     if (scan.tone) graded(maps.color, scan.tone);
@@ -160,7 +166,7 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
         r += toLinear(maps.color[i] / 255); g += toLinear(maps.color[i + 1] / 255); b += toLinear(maps.color[i + 2] / 255); n++;
       }
     }
-    meanSlot.value[layer].set(r / n, g / n, b / n);
+    meanSlot.value[layer]?.set(r / n, g / n, b / n);
   }));
   const build = (data, colorSpace) => {
     const texture = new THREE.DataArrayTexture(data, size, size, scans.length);
@@ -203,7 +209,7 @@ export function configureTerrainScans(renderer) {
     : fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache', signal: AbortSignal.timeout(2500) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   probe.then((manifest) => {
     terrainScans.overrideLayers = manifest?.layers || {};
-    loadSet(NEAR_SCANS, NEAR_SIZE, true, terrainScans.nearColor, terrainScans.nearDetail, terrainScans.nearMean, anisotropy)
+    loadSet(webgpuPort('world-renderer') ? [...NEAR_SCANS, ...BEDS] : NEAR_SCANS, NEAR_SIZE, true, terrainScans.nearColor, terrainScans.nearDetail, terrainScans.nearMean, anisotropy)
       .then(() => { terrainScans.nearReady.value = 1; status.near = 'ready'; }, fail('near'));
     loadSet(AERIAL_SCANS, AERIAL_SIZE, false, terrainScans.aerialColor, terrainScans.aerialDetail, terrainScans.aerialMean, anisotropy)
       .then(() => { terrainScans.aerialReady.value = 1; status.aerial = 'ready'; }, fail('aerial'));

@@ -6,7 +6,8 @@
 // dunes. It stands in tufts on mounds with bare sand between them, thins out
 // among the first shrubs (scrub-country.js), and leaves the turf to itself.
 // Nothing is strewn evenly: the sea sorts by height, and grass catches the sand
-// that more grass grows in.
+// that more grass grows in. The bars of a river have a line of their own, of
+// leaves and twigs, where its last flood stood.
 //
 // This runs in the worker that lays the stones (src/rock-horizon.js), a square
 // of country at a time. What it lays is drawn from arm's length to a kilometre
@@ -32,6 +33,7 @@ export const SHORE_RINGS = [
   { shore: 'weed', cell: CELL, chunk: 2, form: MAT, every: 1.15, reach: 680, salt: 0x38495ab5 },
   { shore: 'weed', cell: CELL, chunk: 1, form: WEED, every: 0.42, reach: 130, salt: 0x5a7d1c3b },
   { shore: 'drift', cell: CELL, chunk: 4, every: 6.5, reach: 1500, salt: 0x71e3a94f },
+  { shore: 'flood', cell: CELL, chunk: 1, form: MAT, every: 0.62, reach: 210, salt: 0x1f83d9ab },
 ].map((ring) => ({ ...ring, kin: 7, radius: ring.reach }));
 
 /** The worlds whose shores are dressed. */
@@ -49,8 +51,11 @@ const LINES = [[0.42, 0.10, 0.62], [0.86, 0.14, 0.85], [1.55, 0.24, 1.0]];
 // ... and at which the highest seas have thrown up wood
 const STRAND = [[1.0, 0.25, 0.30], [1.85, 0.40, 1]];
 
+// Metres over a river at which its last flood left what it carried, and the greatest of the year
+const FLOOD = [[0.20, 0.07, 0.55], [0.40, 0.10, 1]];
+
 const lattice = () => new Float64Array(SIDE * SIDE);
-const X = lattice(), Y = lattice(), Z = lattice(), H = lattice(), TILT = lattice(), SAND = lattice(), HELD = lattice(), RISE = lattice(), LINE = lattice(), BLOWN = lattice(), RIVER = lattice();
+const X = lattice(), Y = lattice(), Z = lattice(), H = lattice(), TILT = lattice(), SAND = lattice(), HELD = lattice(), RISE = lattice(), LINE = lattice(), BLOWN = lattice(), RIVER = lattice(), REL = lattice();
 const at = (i, j) => (j + 1) * SIDE + i + 1;
 const _d = new Vector3(), _up = new Vector3(), _root = new Vector3(), _along = new Vector3(), _side = new Vector3(), _size = new Vector3();
 const _n = new Vector3(), _colour = new Color(), CREEPING = [0.090, 0.132, 0.048];
@@ -103,6 +108,21 @@ function survey(p, { face, x, y, n }, most = Infinity) {
   return any > 0.01 ? { top, sheltered } : null;
 }
 
+// The same lattice for a cell with a river in it, or nothing
+function surveyRiver(p, { face, x, y, n }) {
+  const sea = p.seaLevel;
+  if (p.groundAt(direction(face, x + 0.5, y + 0.5, n, _d)).river > CELL) return null;
+  let low = Infinity, high = -Infinity;
+  for (let j = -1; j <= STEPS + 1; j++) for (let i = -1; i <= STEPS + 1; i++) {
+    const o = at(i, j), g = p.groundAt(direction(face, x + i / STEPS, y + j / STEPS, n, _d));
+    X[o] = _d.x; Y[o] = _d.y; Z[o] = _d.z; H[o] = g.h - sea; RIVER[o] = g.river; REL[o] = g.river < 45 ? g.rel : 9;
+    low = Math.min(low, REL[o]); high = Math.max(high, REL[o]);
+  }
+  if (low > 0.6 || high < 0.1) return null;
+  for (let j = 0; j <= STEPS; j++) for (let i = 0; i <= STEPS; i++) { const o = at(i, j); TILT[o] = Math.hypot(H[o + 1] - H[o - 1], H[o + SIDE] - H[o - SIDE]) / (2 * CELL / STEPS); }
+  return { river: true };
+}
+
 // Between the nodes about a place, `s` and `t` of a cell across and up
 let o0 = 0, u0 = 0, v0 = 0;
 function stand(s, t) {
@@ -148,7 +168,7 @@ export class ShoreSower {
   }
 
   build(ring, cell, origin, out) {
-    const { planet: p } = this, shore = survey(p, cell, { weed: 2.3, drift: 3.0 }[ring.shore] ?? Infinity);
+    const { planet: p } = this, shore = ring.shore === 'flood' ? surveyRiver(p, cell) : survey(p, cell, { weed: 2.3, drift: 3.0 }[ring.shore] ?? Infinity);
     if (!shore) return;
     const { face, x, y } = cell, middle = at(STEPS / 2, STEPS / 2), h = Math.max(0.3, H[middle]) + p.seaLevel;
     this.seed = mixBits((Math.imul(face + 1, 0x9e3779b1) ^ Math.imul(x, 0x85ebca77) ^ Math.imul(y, 0xc2b2ae3d) ^ p.intSeed ^ ring.salt) >>> 0);
@@ -202,15 +222,17 @@ export class ShoreSower {
   // Along each line that the water has left, piece by piece, from one side of a
   // square of the lattice to another. `lay` hears of every place: where it is, how
   // high, which way is up the beach and which along it, and how steep it is there.
-  along(ring, lines, { sheltered }, lay) {
+  // By a `river` the lines run by the height over its water, not over the sea.
+  along(ring, lines, { sheltered, river = false }, lay) {
+    const RISEN = river ? REL : H;
     const { planet: p, seed } = this, { R, seaLevel: sea } = p, a = new Vector3(), b = new Vector3(), dir = new Vector3(), up = new Vector3(), run = new Vector3();
-    const level = [0, 0, 0, 0], exposed = 1.25 - 0.6 * sheltered, high = lines.at(-1)[0] * exposed + 0.75;
+    const level = [0, 0, 0, 0], exposed = river ? 1 : 1.25 - 0.6 * sheltered, high = lines.at(-1)[0] * exposed + 0.75;
     const wave = this.wave = (d, metres, k) => { const f = R / metres; return p.nD.noise(d.x * f + k, d.y * f + 1.3 * k, d.z * f - 0.6 * k); };
     lines.forEach(([height, wander, much], line) => {
-      const over = (o) => { dir.set(X[o], Y[o], Z[o]); return H[o] - height * exposed - wander * (wave(dir, 13, 5 + line * 17) + 0.5 * wave(dir, 4.3, 9 + line * 17)); };
+      const over = (o) => { dir.set(X[o], Y[o], Z[o]); return RISEN[o] - height * exposed - wander * (wave(dir, 13, 5 + line * 17) + 0.5 * wave(dir, 4.3, 9 + line * 17)); };
       for (let j = 0; j < STEPS; j++) for (let i = 0; i < STEPS; i++) {
         const o = at(i, j), corners = [o, o + 1, o + SIDE + 1, o + SIDE];
-        if (TILT[o] > 0.4 || Math.min(H[o], H[o + 1], H[o + SIDE], H[o + SIDE + 1]) > high || Math.max(H[o], H[o + 1], H[o + SIDE], H[o + SIDE + 1]) < 0.1) continue;
+        if (TILT[o] > (river ? 0.2 : 0.4) || Math.min(RISEN[o], RISEN[o + 1], RISEN[o + SIDE], RISEN[o + SIDE + 1]) > high || Math.max(RISEN[o], RISEN[o + 1], RISEN[o + SIDE], RISEN[o + SIDE + 1]) < 0.1) continue;
         corners.forEach((c, k) => { level[k] = over(c); });
         const ends = [];
         for (let k = 0; k < 4 && ends.length < 2; k++) {
@@ -228,7 +250,7 @@ export class ShoreSower {
         const lean = lie(p, dir).dot(dir), tilt = Math.max(0.012, Math.sqrt(1 - lean * lean) / lean);
         up.copy(dir).multiplyScalar(lean).sub(_n).normalize();
         const down = Math.min(60, 1.5 * height * exposed / tilt);
-        if (p.height(_d.copy(dir).addScaledVector(up, -down / R).normalize(), p.fullMaxFreq) - sea > 0.12) continue;
+        if (river ? here(RIVER) > 34 : p.height(_d.copy(dir).addScaledVector(up, -down / R).normalize(), p.fullMaxFreq) - sea > 0.12) continue;
         const own = mixBits((seed ^ Math.imul(o * 4 + line + 1, 0x165667b1)) >>> 0), many = Math.floor(a.distanceTo(b) * R / ring.every + unit(own, 0));
         run.copy(b).sub(a).normalize();
         for (let k = 0; k < many; k++) {
@@ -250,6 +272,20 @@ export class ShoreSower {
       const [fresh, old] = WEEDS[dice(5) < 0.55 ? 0 : dice(5) < 0.8 ? 1 : 2], scale = mat ? 0.75 + 0.6 * dice(6) : 0.6 + 0.8 * dice(6);
       this.place(ring.form, ring, _root.copy(dir).multiplyScalar(base + h + off * tilt).addScaledVector(up, off), { up: _n, along: run, turn: Math.PI / 2 + (mat ? 0.5 : 2.4) * (dice(4) - 0.5),
         scale, tall: scale * (0.7 + 0.6 * much), bright: 0.75 + 0.5 * dice(7), dry, tint: fresh.map((v, q) => mix(v, old[q], dry)) }, origin, out);
+    });
+  }
+
+  // (the lattice is too wide for a narrow bank)
+  dry(dir) { const g = this.planet.groundAt(dir); return g.rel > 0.10 && g.rel < 0.75; }
+
+  // Leaves, twigs and bark, felted together where the water stood longest
+  flood(ring, cell, shore, origin, out) {
+    const base = this.planet.R + this.planet.seaLevel;
+    this.along(ring, FLOOD, shore, ({ dir, h, up, run, tilt, much, dice }) => {
+      if (dice(1) >= ramp(-0.30, 0.22, this.wave(dir, 31, 23) + 0.6 * this.wave(dir, 6.5, 57)) * much || !this.dry(dir)) return;
+      const off = (dice(2) + dice(3) - 1) * 0.55, old = dice(4), scale = 0.40 + 0.45 * dice(6);
+      this.place(ring.form, ring, _root.copy(dir).multiplyScalar(base + h + off * tilt + 0.015).addScaledVector(up, off), { up: _n, along: run, turn: Math.PI / 2 + 0.7 * (dice(5) - 0.5),
+        scale, tall: scale * 0.8, bright: 0.75 + 0.5 * dice(7), dry: 0.4 + 0.6 * old, tint: [mix(0.100, 0.185, old), mix(0.072, 0.155, old), mix(0.043, 0.112, old)] }, origin, out);
     });
   }
 

@@ -7,13 +7,13 @@ import { applyPaint, paintCell, paintSnapshot } from './rock-paint.js';
 
 /** `scans`: the mean colour of the scan on each kind of ground (rock-cover.js groundScans). */
 export function rockSnapshot(planet, roles, tiers, walls = [], scans = null) {
-  const { snow, snowLine, capLat, slopeLo, slopeHi } = planet.pal;
+  const { snow, snowLine, capLat, slopeLo, slopeHi, forest } = planet.pal;
   return {
     terrain: planet.createTerrainSnapshot(),
     biome: {
       type: planet.type, landTCurve: planet.landTCurve,
       palU: planet.palU && { t0: planet.palU.t0 },
-      pal: { snow: !!snow, snowLine, capLat, slopeLo, slopeHi },
+      pal: { snow: !!snow, snowLine, capLat, slopeLo, slopeHi, forest: !!forest },
     },
     roles: Object.fromEntries(Object.entries(roles).map(([role, assets]) => [role,
       assets.map(({ id, role: own, flat, wood, longest, footprint, reach, sight, mean, about }) =>

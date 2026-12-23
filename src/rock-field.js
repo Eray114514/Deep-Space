@@ -40,6 +40,8 @@ const TEMPERATE = {
   wall: ['granite_wall', 'sharp_wall', 'sandstone_wall', 'coastal_wall'],
   stone: ['lichened_forest_boulder', 'granite_rock', 'sharp_granite'], woodStone: ['lichened_forest_boulder', 'forest_cluster_rock'],
   shoreStone: ['beach_rock', 'granite_rock'], boulder: ['mossy_forest_boulder', 'tundra_boulder'],
+  // (what lies on a river's bar the floods keep clean: none that was scanned with moss on it)
+  barStone: ['nordic_beach_boulder', 'tundra_boulder'],
   shore: ['nordic_beach_boulder'], ledge: ['beach_shelf'], outcrop: ['beach_crag'],
   snow: ['snowy_rocks', 'rocky_snow_pile'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'],
   // a wood's dead: trunks where they fell, stumps and snags where they stood, branches everywhere
@@ -69,7 +71,7 @@ const SETS = {
     boulder: ['snowy_rocks', 'rocky_snow_pile', 'icelandic_boulder'] },
   toxic: ALIEN, exotic: ALIEN,
 };
-const ROLES = ['stone', 'woodStone', 'shoreStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble',
+const ROLES = ['stone', 'woodStone', 'shoreStone', 'barStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble',
   'log', 'stump', 'snag', 'stick'];
 const WOOD = new Set(['log', 'stump', 'snag', 'stick']);
 // faces with beds one can see: these are never stood on their heads
@@ -212,6 +214,10 @@ function loadRock(lib, id) {
   }
   return lib.loaded.get(id);
 }
+
+// The stones of a river's bars, which the graphics card lays (webgpu/world/shingle-stones.js).
+let shingle = null;
+const askShingle = () => { shingle = {}; import('./webgpu/world/shingle-stones.js').then((module) => { shingle = module; }, (error) => console.warn('shingle:', error)); };
 
 export class RockField {
   constructor({ reach = 1, streamBudgetMs = 1 } = {}) {
@@ -638,7 +644,16 @@ export class RockField {
     tier.queue.sort((a, b) => a.distance - b.distance);
   }
 
+  layShingle(planet, camLocal, alt) {
+    if (this.shingle && this.shingle.planet !== planet) { this.shingle.dispose(); this.shingle = null; }
+    if (!planet?.landform || alt > 90) { this.shingle?.hide(); return; }
+    if (!shingle && webgpuPort('world-renderer')) askShingle();
+    if (!this.shingle && shingle?.ShingleStones?.suits(planet)) this.shingle = new shingle.ShingleStones(planet);
+    this.shingle?.update(camLocal, alt);
+  }
+
   update(planet, camLocal, alt, budgetMs = this.streamBudgetMs) {
+    this.layShingle(planet, camLocal, alt);
     const wanted = planet && alt < SHOW_BELOW ? planet : null;
     if (wanted !== this.planet) { if (wanted) this.setPlanet(wanted); else this.clear(); }
     if (!this.planet || !this.ready) return;
