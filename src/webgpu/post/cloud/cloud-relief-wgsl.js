@@ -1,0 +1,455 @@
+// Reading the charts that CloudRelief keeps: how high the clouds stand round the
+// place below the eye. Square charts lie inside each other, each with cells twice
+// as wide as those of the one within. The cells are fixed in the frame of the wind,
+// so a cloud keeps its shape however the eye moves: the charts scroll over them.
+export const reliefSide = 2048;
+export const reliefRings = 4;
+// Metres across a cell of the innermost chart.
+export const reliefCell = 250;
+// The charts of the highest tops begin with blocks of so many cells.
+export const reachBlock = 4;
+export const reachLevels = 7;
+// How far inside the outline of a cloud, or outside, its cells tell apart, metres.
+export const reliefEdge = 400;
+
+// A chart is the stereographic view of the sphere from the point opposite its
+// middle: true to shape, and neither way needs an angle.
+export const reliefFrameWGSL = /* wgsl */`
+struct ReliefChart {
+  east: vec3f,
+  layer: f32,
+  north: vec3f,
+  cell: f32,
+  up: vec3f,
+  ready: f32,
+  first: vec2f, // the cell in the corner of the part that is in store
+  spare: vec2f,
+}
+
+const RELIEF_SIDE: f32 = ${reliefSide}.0;
+
+// Cells from the middle of a chart to where this direction meets it, and back.
+fn chartPlace(chart: ReliefChart, u: vec3f) -> vec2f {
+  return vec2f(dot(u, chart.east), dot(u, chart.north))
+    * (2.0 * U.uShellBase / (chart.cell * (1.0 + dot(u, chart.up))));
+}
+fn chartDirection(chart: ReliefChart, cells: vec2f) -> vec3f {
+  let xy = cells * (0.5 * chart.cell / U.uShellBase);
+  let s = dot(xy, xy);
+  return ((1.0 - s) * chart.up + 2.0 * (xy.x * chart.east + xy.y * chart.north)) / (1.0 + s);
+}
+// Cells passed per metre when moving along the tangent t at u.
+fn chartCourse(chart: ReliefChart, u: vec3f, t: vec3f) -> vec2f {
+  let k = 1.0 / (1.0 + dot(u, chart.up));
+  let along = vec2f(dot(t, chart.east), dot(t, chart.north));
+  let at = vec2f(dot(u, chart.east), dot(u, chart.north));
+  return (along - at * (dot(t, chart.up) * k)) * (2.0 * k / chart.cell);
+}
+// Cells from there to the nearest border of what is in store, below zero outside.
+fn chartRoom(chart: ReliefChart, cells: vec2f) -> f32 {
+  let room = min(cells - chart.first, chart.first + RELIEF_SIDE - cells);
+  return min(room.x, room.y);
+}
+// The cell in store at a texel of a texture with this many cells to the texel.
+fn chartCell(chart: ReliefChart, texel: vec2f, size: f32) -> vec2f {
+  let at = texel * size - chart.first;
+  return chart.first + at - RELIEF_SIDE * floor(at / RELIEF_SIDE);
+}
+`;
+
+// first: the binding of the charts of the tops. The light on them, the highest tops,
+// the frames of the charts and what floats above them follow.
+export const reliefLookupWGSL = first => /* wgsl */`
+${reliefFrameWGSL}
+@group(0) @binding(${first}) var tRelief: texture_2d_array<f32>;
+@group(0) @binding(${first + 1}) var tReliefSun: texture_2d_array<f32>;
+@group(0) @binding(${first + 2}) var tReliefReach: texture_2d_array<f32>;
+@group(0) @binding(${first + 3}) var<storage, read> reliefCharts: array<ReliefChart, ${reliefRings}>;
+@group(0) @binding(${first + 4}) var tReliefVeil: texture_2d_array<f32>;
+
+// The finest chart that shows a place this wide and holds it, its cells from the
+// middle there, and how far the next one has taken over, for a wider place or at
+// the border.
+struct ReliefSpot { ring: i32, share: f32, cells: vec2f }
+fn reliefSpot(u: vec3f, width: f32) -> ReliefSpot {
+  let fit = clamp(log2(max(width, 1.0) / ${reliefCell}.0) + 0.2, 0.0, ${reliefRings - 1}.0);
+  let first = i32(floor(fit));
+  for (var ring = first; ring < ${reliefRings}; ring++) {
+    let chart = reliefCharts[ring];
+    if (chart.ready == 0.0 || dot(u, chart.up) < 0.0) { continue; }
+    let cells = chartPlace(chart, u);
+    let room = chartRoom(chart, cells);
+    if (room > 4.0) {
+      return ReliefSpot(ring, max(1.0 - smoothstep(4.0, 0.06 * RELIEF_SIDE, room),
+        select(0.0, smoothstep(0.6, 1.0, fract(fit)), ring == first)), cells);
+    }
+  }
+  return ReliefSpot(-1, 0.0, vec2f(0.0));
+}
+fn reliefTexel(tex: texture_2d_array<f32>, ring: i32, cells: vec2f) -> vec4f {
+  return textureSampleLevel(tex, sNoise, cells / RELIEF_SIDE, i32(reliefCharts[ring].layer), 0.0);
+}
+// The same from both charts that share a spot at u, so many metres to the side.
+fn reliefShared(tex: texture_2d_array<f32>, spot: ReliefSpot, u: vec3f, push: vec3f) -> vec4f {
+  let here = reliefTexel(tex, spot.ring, spot.cells + chartCourse(reliefCharts[spot.ring], u, push));
+  if (spot.share <= 0.0 || spot.ring >= ${reliefRings - 1}) { return here; }
+  let wider = reliefCharts[spot.ring + 1];
+  return mix(here, reliefTexel(tex, spot.ring + 1, chartPlace(wider, u) + chartCourse(wider, u, push)), spot.share);
+}
+`;
+
+export const reliefTextures = {
+  26: { uniform: 'tRelief', kind: '2d' },
+  27: { uniform: 'tReliefSun', kind: '2d' },
+  28: { uniform: 'tReliefReach', kind: '2d' },
+  29: { uniform: 'tReliefCharts', kind: 'buffer' },
+  30: { uniform: 'tReliefVeil', kind: '2d' },
+};
+
+// The remote clouds as the cloud pass draws them: a ray goes down through the charts
+// until it meets one, and the charts say what stands between that place and a star.
+export const reliefViewWGSL = /* wgsl */`
+// The lumps that vapourInColumn() gives the skin of a cloud.
+fn reliefFolds(q: vec3f, width: f32) -> f32 {
+  if (width > 920.0) { return 0.0; }
+  let fold = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate2(q) / 4230.0, thermalLod(width, 3020.0));
+  return (500.0 * churn(fold) + 180.0 * (fold.r - 0.5) + 84.0 * (fold.a - 0.46)) * (1.0 - smoothstep(325.0, 920.0, width));
+}
+
+struct ReliefPlace {
+  field: f32,  // metres inside the cloud
+  height: f32, // above the shell base
+  texel: vec4f,
+  spot: ReliefSpot,
+}
+fn reliefAt(q: vec3f, width: f32) -> ReliefPlace {
+  let r = length(q);
+  let u = q / r;
+  var place = ReliefPlace(-1200.0, r - U.uShellBase, vec4f(0.0, -400.0, 0.0, 0.0), reliefSpot(u, width));
+  if (place.spot.ring < 0) { return place; }
+  place.texel = reliefShared(tRelief, place.spot, u, vec3f(0.0));
+  // A chart knows one outline for the whole height of a cloud. Below its head the
+  // sides are worn into billows, or they would hang down like curtains.
+  let under = place.texel.x - place.height;
+  if (under > 250.0 && place.texel.y > -300.0) {
+    let billow = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate2(q) / 16800.0, thermalLod(width, 8400.0));
+    let push = (billow.gbr - 0.495) * (2900.0 * smoothstep(250.0, 2400.0, under));
+    place.texel = reliefShared(tRelief, place.spot, u, push - u * dot(push, u));
+  }
+  place.field = min(place.texel.y, 0.75 * (place.texel.x - place.height));
+  return place;
+}
+
+// How much of the light of a star passes over the clouds to a place, and how much of
+// the sky the clouds round about leave open there.
+fn reliefLit(q: vec3f, star: vec3f, second: f32, width: f32, ahead: f32) -> vec2f {
+  let v = q + star * ahead;
+  let r = length(v);
+  let u = v / r;
+  let spot = reliefSpot(u, width);
+  if (spot.ring < 0) { return vec2f(1.0); }
+  let line = reliefShared(tReliefSun, spot, u, vec3f(0.0));
+  let soft = 90.0 + 0.22 * reliefCharts[spot.ring].cell;
+  let h = length(q) - U.uShellBase;
+  let over = max(0.0, line.z - line.w * h);
+  // Only a part of the light comes through a shield that floats above. A tower comes
+  // out of its shade little by little.
+  let high = dot(u, star);
+  let shield = reliefTexel(tReliefVeil, spot.ring, spot.cells);
+  let shaded = smoothstep(-150.0, 700.0, shield.y - h);
+  var thin = 0.0;
+  if (shaded > 0.0) {
+    let above = v + star * (max(shield.y - h, 0.0) / max(high, 0.14));
+    let place = reliefSpot(normalize(above), width);
+    if (place.ring >= 0) { thin = 0.3 * shaded * reliefTexel(tReliefVeil, place.ring, place.cells).x / max(high, 0.25); }
+  }
+  return vec2f(smoothstep(-soft, soft, r - U.uShellBase - mix(line.x, line.y, second)) * exp(-thin), exp(-over / 1900.0));
+}
+
+// Cosine between the face of a cloud and the way to a star. here: the field there.
+fn reliefLean(q: vec3f, star: vec3f, here: f32, reach: f32, width: f32) -> f32 {
+  let ahead = q + star * reach;
+  let there = reliefAt(ahead, width).field + reliefFolds(ahead, width);
+  return clamp((here - there) / (0.75 * reach), -1.0, 1.0);
+}
+
+// The raised sheet over a place: its optical depth and height, the ice above it.
+fn veilAt(q: vec3f, width: f32) -> vec4f {
+  let u = normalize(q);
+  let spot = reliefSpot(u, width);
+  if (spot.ring < 0) { return vec4f(0.0); }
+  return reliefShared(tReliefVeil, spot, u, vec3f(0.0));
+}
+// How much more light than the level sheet its swells and ripples take, or less.
+fn sheetTurn(q: vec3f, star: vec3f, w: Column, width: f32) -> f32 {
+  let up = normalize(q);
+  let high = max(dot(up, star), 0.0);
+  let level = star - up * dot(up, star);
+  let run = max(length(level), 0.05);
+  let pace = max(2600.0, 3.0 * width);
+  let step = max(420.0, 1.1 * width);
+  let swell = (veilAt(q + level * (pace / run), width).y - veilAt(q, width).y) / pace;
+  let ripple = (reliefFolds(q + level * (step / run), width) - reliefFolds(q, width)) / step;
+  // Under a high star the light goes round in the hollows more than the plain slope
+  // tells. Without that a wide shield would be one even white.
+  let depth = 1.0 + 2.0 * shieldShare(w) * smoothstep(0.25, 0.8, high);
+  let slope = clamp(depth * (swell + mix(0.55, 0.24, shieldShare(w)) * ripple), -0.6, 0.6);
+  return clamp(0.5 + 0.5 * (high - slope * run) / max(high, 0.14), 0.25, 1.6);
+}
+// Its lumps hold more water than the hollows between them. Under a high star that is
+// all there is to see of them.
+fn sheetLumps(folds: f32) -> f32 { return exp2(1.4 * clamp(folds / 170.0, -1.2, 1.2)); }
+
+// Light from a place in a remote cloud. d: how much water is there.
+fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
+  let p = U.uCameraLocal + rd * ts;
+  let q = U.uCloudMat * p;
+  let compact = min(1.0, U.uShellDepth / 7000.0);
+  let grain = momentWidth(ts);
+  let filtered = grain.y;
+  let w = thermalWeather(q);
+  var lamps = lampsAt(p, w);
+  let relief = reliefAt(q, filtered);
+  let cell = reliefCharts[max(relief.spot.ring, 0)].cell;
+  // The charts do not hold what floats over the clouds, nor the shield that lies on
+  // the highest of them. A tower that stands out of it shows its sides. Its crest is
+  // lit like the shield, or a line would run along it.
+  let above = (relief.height - w.bounds.x) * 11000.0 / U.uShellDepth;
+  let raised = sheetShare(above, w) * shieldShare(w)
+    * (1.0 - smoothstep(-300.0, 100.0, relief.texel.y) * smoothstep(0.0, 500.0, relief.texel.x - relief.height));
+  let aloft = smoothstep(150.0, 900.0, relief.height - relief.texel.x);
+  let floats = max(aloft, raised);
+  let sheet = max(aloft * (1.0 - smoothstep(855.0, 1870.0, abs(above - w.layers.w))), raised);
+  let clear = normalize(q) * (300.0 * floats);
+  // From below it is seen by the light that comes through all of its water.
+  let zenith = normalize(q);
+  let below = smoothstep(-0.04, 0.05, dot(U.uCloudMat * rd, zenith));
+  let under = raised * below;
+  var deep = 0.0;
+  if (raised > 0.01) { deep = veilAt(q, filtered).x; }
+  // Where a ray stops in the soft water of a sheet is chance. The light is taken at the
+  // same depth under its face for all of them, or it would boil.
+  var seat = q;
+  if (sheet > 0.01) {
+    let layer = raisedAt(q, w.layers.w, w, vec3f(0.0), 0.5, filtered);
+    let level = (layer.middle + mix(0.4, -0.5, below) * layer.half) * U.uShellDepth / 11000.0;
+    seat = mix(q, zenith * (U.uShellBase + w.bounds.x + level), sheet);
+  }
+  // Under a low sun a shield is dark a few steps below its face. Measured from where
+  // each ray happens to stop in that soft water, the light would draw their lattice.
+  let detail = (1.0 - smoothstep(75.0, 142.0, filtered)) * (1.0 - raised + under);
+  let reach = max(min(1150.0, 193.0 + 1.24 * filtered) * compact, 0.8 * cell);
+  let folds = reliefFolds(q, filtered);
+  let here = relief.field + folds;
+  // A thick cloud is as bright as its face is turned to the light. The folds that a
+  // wide pixel no longer shows take some of it away as well.
+  let far = smoothstep(15000.0, 60000.0, ts);
+  let lean = reliefLean(q, lamps.sunward, here, reach, filtered);
+  var turned = 0.86 * (0.24 + 0.82 * sat(lean + 0.08));
+  if (floats > 0.0) { turned = mix(turned, 0.78 * sheetTurn(q, lamps.sunward, w, filtered), floats); }
+  lamps.solar *= mix(1.0, turned, far);
+  if (lamps.apart) {
+    turned = 0.86 * (0.24 + 0.82 * sat(reliefLean(q, lamps.other, here, reach, filtered) + 0.08));
+    if (floats > 0.0) { turned = mix(turned, 0.78 * sheetTurn(q, lamps.other, w, filtered), floats); }
+  }
+  lamps.extra *= mix(1.0, turned, far);
+  var way = Way(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  let past = max(1100.0 * compact, 1.3 * cell);
+  let field = reliefLit(seat + clear, lamps.sunward, 0.0, filtered, past);
+  let sun = field.x;
+  var sun2 = sun;
+  if (lamps.apart) { sun2 = reliefLit(seat + clear, lamps.other, 1.0, filtered, past).x; }
+  if (detail < 1.0) {
+    let face = smoothstep(-0.49, 1.02, lean);
+    way.tau = mix(0.65 + 3.2 * (1.0 - face), 1.4 + under * deep / max(dot(lamps.sunward, zenith), 0.2), floats);
+    way.tau2 = way.tau;
+    way.sky = mix(0.5 + 0.5 * face, 0.9 * exp(-0.33 * under * deep), floats);
+  }
+  if (detail > 0.0) {
+    // Estimate where the view entered before probing towards the star.
+    let within = thermalShape(q, w, filtered);
+    let surface = mix(q - (U.uCloudMat * rd) * min(max(0.0, within - 35.0), 0.11 * grain.x), seat, sheet);
+    way.sky = mix(way.sky, exp(-0.33 * lightCone(surface, normalize(surface), w, d, filtered)), detail);
+    if (lamps.day) {
+      let cone = lightCone(surface, lamps.sunward, w, d, filtered);
+      way.tau = mix(way.tau, cone, detail);
+      way.tau2 = mix(way.tau2, cone, detail);
+      if (lamps.apart) { way.tau2 = mix(way.tau2, lightCone(surface, lamps.other, w, d, filtered), detail); }
+    }
+  }
+  way.tau += 26.0 * (1.0 - sun);
+  way.tau2 += 26.0 * (1.0 - sun2);
+  way.sky *= field.y;
+  way.open = way.sky;
+  // What shallow cloud does not give back goes on to the ground.
+  let slab = mix(max(0.0, relief.texel.x - w.bounds.x - 200.0 * compact) * sat(0.5 + relief.texel.y / 800.0), 4000.0 * compact, floats);
+  var whole = mix(1.0, 1.06 * slab / (slab + 420.0 * compact), smoothstep(15000.0, 90000.0, ts));
+  // All that is out of the shade of the towers has only the glow of the shield, or a
+  // bright line would run round each of them.
+  if (raised > 0.01) { whole *= mix(1.0, raisedGlow(deep * sheetLumps(folds), w), sat(2.5 * raised) * (1.0 - below)); }
+  return whole * litCloud(rd, p, filtered, d, w, lamps, way);
+}
+
+// Thin layers above the clouds, as the ray crosses them: a raised sheet and the ice.
+struct Veil { light: vec3f, opacity: f32, range: f32 }
+fn veilTexel(p: vec3f, t: f32) -> vec4f { return veilAt(U.uCloudMat * p, t * U.uPixelAngle); }
+fn iceVeil(rd: vec3f) -> Veil {
+  let t = shellHits(U.uCameraLocal, rd, U.uShellTop + 0.255 * U.uShellDepth).x;
+  if (t <= 0.0) { return Veil(vec3f(0.0), 0.0, 0.0); }
+  let p = U.uCameraLocal + rd * t;
+  let optical = veilTexel(p, t).z / max(abs(dot(rd, normalize(p))), 0.1);
+  if (optical < 0.001) { return Veil(vec3f(0.0), 0.0, t); }
+  return Veil(iceLight(rd, p), 1.0 - exp(-1.28 * optical), t);
+}
+fn sheetVeil(rd: vec3f, t0: f32) -> Veil {
+  let ro = U.uCameraLocal;
+  let height = veilTexel(ro + rd * t0, t0).y;
+  var t = shellHits(ro, rd, U.uShellBase + height).x;
+  var p = ro + rd * t;
+  let found = veilTexel(p, t);
+  t = shellHits(ro, rd, U.uShellBase + found.y).x;
+  if (t <= 0.0 || found.x < 0.002) { return Veil(vec3f(0.0), 0.0, t0); }
+  p = ro + rd * t;
+  let width = t * U.uPixelAngle;
+  let slant = max(abs(dot(rd, normalize(p))), 0.12);
+  let q = U.uCloudMat * p;
+  let w = thermalWeather(q);
+  let shield = shieldShare(w);
+  let deep = veilTexel(p, t).x;
+  let lumps = sheetLumps(reliefFolds(q, width));
+  let optical = deep * pow(lumps, 1.0 - 0.8 * shield)
+    / (slant * (1.0 + min(0.25 * width, 345.0) * U.uExtinction));
+  var lamps = lampsAt(p, w);
+  let past = 1.3 * reliefCharts[0].cell;
+  let turned = 0.78 * sheetTurn(q, lamps.sunward, w, width);
+  lamps.solar *= turned;
+  lamps.extra *= turned;
+  // Where it is thin it scatters less of the light than it lets through.
+  let body = deep / (deep + 3.5);
+  let sun = reliefLit(q + normalize(q) * (400.0 * shield), lamps.sunward, 0.0, width, past).x;
+  var way = Way(0.9 + 0.5 * body + 26.0 * (1.0 - sun), 0.0, 0.9, 0.9, 0.0, 0.0);
+  way.tau2 = way.tau;
+  let glow = mix(0.6 + 0.44 * body, raisedGlow(deep * lumps, w), shield);
+  return Veil(glow * litCloud(rd, p, width, 0.6, w, lamps, way), 1.0 - exp(-optical), t);
+}
+
+fn reliefView(rd: vec3f, t0: f32, t1: f32) -> FarView {
+  var view = cloudView(rd, t0, t1);
+  let sheet = sheetVeil(rd, t0);
+  // Towers that rise through the sheet stand before it.
+  let first = select(1.0, 1.0 - view.opacity, view.opacity > 0.0 && view.range < sheet.range);
+  let part = sheet.opacity * first;
+  let rest = view.opacity * select(1.0 - sheet.opacity, 1.0, first < 1.0);
+  let ice = iceVeil(rd);
+  let total = 1.0 - (1.0 - part - rest) * (1.0 - ice.opacity);
+  if (total < 0.0005) { return FarView(vec3f(0.0), 0.0, t0); }
+  let behind = 1.0 - ice.opacity;
+  view.light = (ice.opacity * ice.light + behind * (part * sheet.light + rest * view.light)) / total;
+  view.range = (ice.opacity * ice.range + behind * (part * sheet.range + rest * view.range)) / total;
+  view.opacity = total;
+  return view;
+}
+
+// The clouds of the charts, or from still farther away whole columns.
+fn remoteView(rd: vec3f, t0: f32, t1: f32) -> FarView {
+  let ro = U.uCameraLocal;
+  var share = smoothstep(1.0e6, 2.0e6, length(ro) - U.uShellBase);
+  if (reliefSpot(normalize(U.uCloudMat * (ro + rd * t0)), t0 * U.uPixelAngle).ring < 0) { share = 1.0; }
+  if (share <= 0.0) { return reliefView(rd, t0, t1); }
+  let deck = farView(rd, t0, t1);
+  if (share >= 1.0) { return deck; }
+  let view = reliefView(rd, t0, t1);
+  let a = (1.0 - share) * view.opacity;
+  let b = share * deck.opacity;
+  let total = max(a + b, 0.00001);
+  return FarView((a * view.light + b * deck.light) / total, a + b, (a * view.range + b * deck.range) / total + select(0.0, t0, a + b <= 0.00001));
+}
+
+fn cloudView(rd: vec3f, t0: f32, t1: f32) -> FarView {
+  let o = U.uCloudMat * U.uCameraLocal;
+  let c = U.uCloudMat * rd;
+  var t = t0;
+  var level = 3;
+  var through = 1.0;
+  // Where the ray was last in the clear, and the clouds that it has met.
+  var clear = t0;
+  var nodes = array<vec2f, 3>();
+  var node = -1;
+  var inside = false;
+  for (var i = 0; i < 160 && t < t1; i++) {
+    let q = o + c * t;
+    let r = length(q);
+    let u = q / r;
+    let h = r - U.uShellBase;
+    let width = t * U.uPixelAngle;
+    let spot = reliefSpot(u, width);
+    if (spot.ring < 0) { break; }
+    let chart = reliefCharts[spot.ring];
+    let course = chartCourse(chart, u, c);
+    let climb = dot(u, c);
+    let pace = max(max(abs(course.x), abs(course.y)), 1e-6);
+    if (!inside) {
+      let size = f32(${reachBlock} << u32(level));
+      let block = floor(spot.cells / size);
+      let many = f32(${reliefSide / reachBlock} >> u32(level));
+      let most = textureLoad(tReliefReach, vec2i(block - many * floor(block / many)), i32(chart.layer), level).x + 260.0;
+      if (h > most) {
+        let edge = (block + step(vec2f(0.0), course)) * size;
+        let away = (edge - spot.cells) / select(min(course, vec2f(-1e-9)), max(course, vec2f(1e-9)), course > vec2f(0.0));
+        let leave = min(away.x, away.y) + 0.03 / pace;
+        let bend = climb * climb - 2.0 * (h - most) / r;
+        var fall = 1.0e9;
+        if (climb < 0.0 && bend > 0.0) { fall = 2.0 * (h - most) / (sqrt(bend) - climb); }
+        level = clamp(level + select(-1, 1, leave < fall), 0, ${reachLevels - 1});
+        t += max(min(leave, fall), 1.0);
+        clear = t;
+        continue;
+      }
+      if (level > 0) { level--; continue; }
+    }
+    var place = reliefAt(q, width);
+    let d = place.field + select(0.0, reliefFolds(q, width), place.field > -330.0);
+    let blur = min(300.0, 0.4 * width);
+    let across = min(0.7 / pace, 260.0 / max(abs(climb), 0.001));
+    if (d < -0.5 * blur) {
+      inside = false;
+      t += max(across, -0.8 * d);
+      clear = t;
+      continue;
+    }
+    if (!inside) {
+      // Find where the ray went in.
+      var low = max(clear - across, t0);
+      var high = t;
+      for (var k = 0; k < 4; k++) {
+        let mid = 0.5 * (low + high);
+        let v = o + c * mid;
+        let there = reliefAt(v, width).field + reliefFolds(v, width);
+        if (there < -0.5 * blur) { low = mid; } else { high = mid; }
+      }
+      t = high;
+      node = min(node + 1, 2);
+      inside = true;
+    }
+    let ds = min(across, 340.0);
+    let water = smoothstep(-blur, 112.0 + blur, d);
+    let tau = water * U.uExtinction * ds / (1.0 + min(0.25 * width, 345.0) * U.uExtinction);
+    let share = through * (1.0 - exp(-tau));
+    nodes[node] += share * vec2f(1.0, t + 0.4 * ds);
+    through *= exp(-tau);
+    t += ds;
+    if (through < 0.02) { break; }
+  }
+  var view = FarView(vec3f(0.0), 1.0 - through, t0);
+  if (view.opacity < 0.0005) { return FarView(vec3f(0.0), 0.0, t0); }
+  var range = 0.0;
+  for (var k = 0; k <= node; k++) {
+    if (nodes[k].x <= 0.0) { continue; }
+    range += nodes[k].y;
+    view.light += nodes[k].x * remoteMoment(rd, nodes[k].y / nodes[k].x, 1.0);
+  }
+  view.light /= view.opacity;
+  view.range = range / view.opacity;
+  return view;
+}
+`;

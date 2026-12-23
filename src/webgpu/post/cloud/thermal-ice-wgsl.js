@@ -1,13 +1,7 @@
 // Thin high ice occupies a volume above the warm deck. Falling crystals
 // inherit the trajectory of a feeder aloft. Wind changes along that path
 // so a fan can curl away from its head and taper into separate fibres.
-export const thermalIceWGSL = /* wgsl */`
-struct Ice {
-  opacity: f32,
-  range: f32,
-  light: vec3f,
-}
-
+export const iceFieldWGSL = /* wgsl */`
 fn icePlumes(point: vec3f, h: f32, width: f32, radius: f32) -> f32 {
   let n = normalize(point);
   let edge = smoothstep(0.65, 0.90, abs(n.y));
@@ -111,6 +105,39 @@ fn iceDensity(q: vec3f, h: f32, footprint: f32, potential: f32, ageStep: f32) ->
   let crystals = 1.241 * plume * (0.16 + 0.76 * shear.r) * stems;
   return share * (vapour + crystals);
 }
+`;
+
+// The light of the crystals round a place towards the eye.
+export const iceLightWGSL = /* wgsl */`
+fn iceLight(rd: vec3f, p: vec3f) -> vec3f {
+  let up = normalize(p);
+  let sun = normalize(U.uSunDirection0);
+  let sunMu = dot(sun, up);
+  let attenuation = select(1.0, eclipseVisibility(p, sun), U.uLocalOccluderCount > 0 || U.uEclipseEnabled > 0.5);
+  let mu = dot(rd, sun);
+  let phase = mix(hgPhase(mu, 0.75), 0.0796, 0.53);
+  let beam = phase * 4.1 * sunAt(p, sun) * (1.0 - 0.38 * grazingLight(length(p), sunMu));
+  var light = (U.uSunColor0 * U.uSunEnergy0 * U.uRadianceScale * beam
+    + 0.65 * skyLight(length(p) - U.uGroundR, up)) * attenuation;
+  if (U.uSunEnergy1 > 0.001) {
+    let s = normalize(U.uSunDirection1);
+    let scatter = mix(hgPhase(dot(rd, s), 0.75), 0.0796, 0.53);
+    light += U.uSunColor1 * U.uSunEnergy1 * U.uRadianceScale * scatter * 4.7
+      * sunAt(p, s) * eclipseVisibility(p, s);
+  }
+  light += (vec3f(0.009, 0.015, 0.036) + 0.16 * U.uMoonColor * U.uMoonEnergy) * nightShare(sunMu);
+  return light * U.uCloudTint;
+}
+`;
+
+export const thermalIceWGSL = /* wgsl */`
+${iceFieldWGSL}
+${iceLightWGSL}
+struct Ice {
+  opacity: f32,
+  range: f32,
+  light: vec3f,
+}
 
 fn icePath(ro: vec3f, rd: vec3f, start: f32, end: f32, low: f32, depth: f32, rayPhase: f32) -> Ice {
   let span = end - start;
@@ -143,24 +170,7 @@ fn icePath(ro: vec3f, rd: vec3f, start: f32, end: f32, low: f32, depth: f32, ray
   }
   if (optical < 0.00005) { return ice; }
   let distance = moment / optical;
-  let p = ro + rd * distance;
-  let up = normalize(p);
-  let sun = normalize(U.uSunDirection0);
-  let sunMu = dot(sun, up);
-  let attenuation = select(1.0, eclipseVisibility(p, sun), U.uLocalOccluderCount > 0 || U.uEclipseEnabled > 0.5);
-  let mu = dot(rd, sun);
-  let phase = mix(hgPhase(mu, 0.75), 0.0796, 0.53);
-  let beam = phase * 4.1 * sunAt(p, sun) * (1.0 - 0.38 * grazingLight(length(p), sunMu));
-  var light = (U.uSunColor0 * U.uSunEnergy0 * U.uRadianceScale * beam
-    + 0.65 * skyLight(length(p) - U.uGroundR, up)) * attenuation;
-  if (U.uSunEnergy1 > 0.001) {
-    let s = normalize(U.uSunDirection1);
-    let scatter = mix(hgPhase(dot(rd, s), 0.75), 0.0796, 0.53);
-    light += U.uSunColor1 * U.uSunEnergy1 * U.uRadianceScale * scatter * 4.7
-      * sunAt(p, s) * eclipseVisibility(p, s);
-  }
-  light += (vec3f(0.009, 0.015, 0.036) + 0.16 * U.uMoonColor * U.uMoonEnergy) * nightShare(sunMu);
-  return Ice(1.0 - exp(-1.28 * optical), distance, light * U.uCloudTint);
+  return Ice(1.0 - exp(-1.28 * optical), distance, iceLight(rd, ro + rd * distance));
 }
 `;
 

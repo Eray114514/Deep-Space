@@ -22,10 +22,11 @@ import {
 import { CLOUD_DIFFUSE_GAIN, CLOUD_AMBIENT_GAIN, shaderFloat } from '../../../cloud/cloud-light.js';
 import { thermalFieldWGSL, thermalLayout } from './thermal-field-wgsl.js';
 import { farViewWGSL } from './far-deck-wgsl.js';
+import { reliefLookupWGSL, reliefViewWGSL } from './cloud-relief-wgsl.js';
 import { DROP_FALL_SPEED } from '../../../weather/wind.js';
-import { thermalIceWGSL, thermalIceMarchWGSL, thermalIceBackWGSL } from './thermal-ice-wgsl.js';
+import { iceLightWGSL, thermalIceWGSL, thermalIceMarchWGSL, thermalIceBackWGSL } from './thermal-ice-wgsl.js';
 import {
-  solarLookupWGSL, thermalResolveWGSL, thermalTraceWGSL, thermalMarchWGSL, thermalStoreWGSL, thermalShadeWGSL,
+  solarLookupWGSL, thermalFarWGSL, thermalResolveWGSL, thermalTraceWGSL, thermalMarchWGSL, thermalStoreWGSL, thermalShadeWGSL,
 } from './thermal-trace-wgsl.js';
 import { cloudLightLookupWGSL, gridSize } from './cloud-light-volume.js';
 
@@ -223,6 +224,7 @@ export const thermalMarchTextures = {
 export function makeCloudMarchWGSL({ steps = 96, thermal = false, stage = 'combined' } = {}) {
   const trace = thermal && stage === 'trace';
   const shade = thermal && stage === 'shade';
+  const remote = thermal && stage === 'far';
   const flightSteps = 46;
   // 10–62 m steps take up to 323 samples across the 13.44 km flight
   // grid. Leave room in the loop for the remaining horizon segment.
@@ -281,7 +283,7 @@ fn hgPhase(mu: f32, g: f32) -> f32 {
 }
 
 ${!thermal ? '' : !trace ? solarLookupWGSL : 'fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 { return cached; }'}
-${thermal ? thermalTraceWGSL + farViewWGSL : ''}
+${thermal ? thermalTraceWGSL : ''}
 
 fn cloudPhase(mu: f32, spread: f32) -> f32 {
   let broad = mix(hgPhase(mu, -0.26 * spread), hgPhase(mu, 0.74 * spread), 0.58);
@@ -569,8 +571,11 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
   return lost;
 }
 
-${thermal && !trace ? thermalIceWGSL : ''}
-${trace ? /* wgsl */`
+${thermal && !trace && !remote ? thermalIceWGSL : ''}
+${remote ? reliefLookupWGSL(26) + farViewWGSL + iceLightWGSL + reliefViewWGSL : ''}
+${remote ? /* wgsl */`
+@group(0) @binding(24) var rayNodes: texture_2d_array<f32>;
+@fragment fn fs(in: VsOut) -> @location(0) vec4f {` : trace ? /* wgsl */`
 @group(0) @binding(24) var rayNodes: texture_storage_2d_array<rgba32float, write>;
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   var nodes: array<vec3f, 6>;` : /* wgsl */`
@@ -585,7 +590,7 @@ ${shade ? /* wgsl */`
   let vUv = in.vUv;
   let sub = vec2f(U.uSubpixel.x, -U.uSubpixel.y);
   let rayUv = vUv + sub * U.uMarchTexel;
-  ${thermal && !trace ? /* wgsl */`
+  ${thermal && !trace && !remote ? /* wgsl */`
   if ((U.uInspect == 4 || U.uInspect == 5) && U.uIsolated > 0.0) {
     let up = U.uStudyAxis;
     let x = normalize(safeZonal(up));
@@ -632,7 +637,7 @@ ${shade ? /* wgsl */`
 
   // Preserve shafts in front of opaque surfaces even when the cloud
   // march behind them can be skipped.
-  ${shade ? /* wgsl */`
+  ${remote ? 'let hidden = textureLoad(rayNodes, vec2i(in.pos.xy), 0, 0).w < 0.0;' : shade ? /* wgsl */`
   let ray = textureLoad(rayNodes, vec2i(in.pos.xy), 0, 0);
   let hidden = ray.w < 0.0;` : /* wgsl */`
   let hidden = U.uOcclusionDepth > 0.0 && behindSurface(rayUv, rd, -directionView.z, r0);`}
@@ -1296,6 +1301,7 @@ ${thermal ? thermalMarchWGSL(trace) : /* wgsl */`
     }
 `}`;
   if (trace) return start + integrate + thermalStoreWGSL;
+  if (remote) return start + thermalFarWGSL;
   return start + (shade ? thermalShadeWGSL : integrate) + /* wgsl */`
   }
   // Use the actual contributing cloud depth so a beam ends at the
