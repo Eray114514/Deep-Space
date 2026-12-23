@@ -4,6 +4,8 @@
 // (https://github.com/SamG-Coder/solstice, MIT License, Copyright (c) Sam G).
 import { fbm3, smoothstep, vnoise3 } from './noise.js';
 import { UP, add, cross, dot, lerp3, len, madd, norm, perpendicular, rotate, scale, sub } from './vec3.js';
+import { meshBlade } from './blade-grower.js';
+import { barkRound, platesOf } from './buttress.js';
 import { meshRootPlate } from './root-plate.js';
 
 export class MeshBuilder {
@@ -50,7 +52,7 @@ const swing = (root, spread) => 0.17 * Math.sin(3 * root.at + spread * 2.4) * sp
 // they cost, and nothing without the stem it grows from. Returns the indices
 // of the stems drawn.
 // lod: { sides(r, trunk), step(r, trunk), minRadius, budget, flare (share of the habit's root flare this
-//   level can draw), color(p, stem), `fine` (the level seen from beside the tree), and either
+//   level can draw), color(p, stem), skin(p, outward, stem) a tint of it place by place, `fine` (the level seen from beside the tree), and either
 //   bark: { width, length }   metres one repeat of the bark covers around and along. A stem
 //         wraps it a whole number of times; u = -(1 + repeats around), v = repeats along,
 //         both free to tile (the tree material reads u < 0 as wood), or
@@ -64,8 +66,10 @@ const swing = (root, spread) => 0.17 * Math.sin(3 * root.at + spread * 2.4) * sp
 // surface as built.
 //
 // A habit may shape its buttresses (trunk.roots): `height` in metres they
-// climb the bole, `swell` how far the bole thickens between them, `sharp` how
-// thin a ridge is and `sides` the facets its near level needs to show that.
+// climb the bole, `swell` how far the bole thickens between them, and `sharp` how
+// thin a ridge is, with `sides` the facets its near level needs to show that, or
+// `thick` for plates with columns of their own (./buttress.js) and `bend` how far
+// those turn aside as they run out.
 export function meshWood(builder, plant, habit, lod, seed) {
   const { stems } = plant;
   const order = [];
@@ -117,7 +121,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
       for (let a = last; ;) {
         const here = stem.at(a / stem.length), r = here.radius, y = here.point[1];
         // the relief of the bark is lost to the eye some metres up
-        a += y < zone ? 0.15 : y < 3.4 ? 0.2 : Math.min(0.8, 0.3 + (y - 3.4) * 0.06);
+        a += y < zone ? (shape.thick && y > 1 ? 0.27 : 0.15) : y < 3.4 ? 0.2 : Math.min(0.8, 0.3 + (y - 3.4) * 0.06);
         if (a > stem.length - lod.step(r, trunk) * 0.35) break;
         arcs.push(a);
       }
@@ -146,12 +150,15 @@ export function meshWood(builder, plant, habit, lod, seed) {
     arcs.push(stem.length);
     let sides = lod.sides(r0, trunk);
     if (trunk && lod.fine) sides = Math.max(sides, shape.sides ?? 0, buttressed ? (r0 > 0.5 ? 52 : 40) : r0 > 0.24 ? 34 : r0 > 0.13 ? 22 : 12);
-    const around = 2 * Math.PI * r0;
+    // (the far level has no columns to spare for plates; their flanks take bark as well)
+    const plated = trunk && Boolean(shape.thick) && (lod.flare ?? 1) === 1;
+    if (plated) sides = Math.max(lod.fine ? 0 : sides, roots.length * (lod.fine ? 8 : 2));
+    const around = 2 * Math.PI * r0 * (plated ? 1.4 : 1);
     const tile = lod.bark ? lod.bark.width : lod.tileAround;
     const wraps = Math.max(1, Math.min(sides, Math.round(around / tile)));
     const perWrap = Math.max(1, Math.ceil(sides / wraps));
     sides = perWrap * wraps;
-    return { index, arcs, joint, sides, wraps, perWrap, cost: (arcs.length - 1 + (joint?.rings || 0)) * sides * 2 };
+    return { index, arcs, joint, sides, wraps, perWrap, plated, cost: (arcs.length - 1 + (joint?.rings || 0)) * sides * 2 };
   };
 
   // The bole of the fine level is what a walker sees most of: its limbs do not pay for it.
@@ -174,7 +181,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
   }
 
   for (const plan of drawn.values()) {
-    const { index, arcs, joint, sides, wraps, perWrap } = plan;
+    const { index, arcs, joint, sides, wraps, perWrap, plated } = plan;
     const stem = stems[index], trunk = index === 0;
     // A parent is drawn with fewer bends than it was grown with: start on the
     // wood that is there, and be back on the stem's own line a little further on.
@@ -192,6 +199,8 @@ export function meshWood(builder, plant, habit, lod, seed) {
     const bulge0 = (h % 1000) / 10, bulge1 = ((h >> 10) % 1000) / 10;
     const vOffset = ((h >> 6) % 997) / 997;
     const flare = trunk ? habit.trunk.flare * (lod.flare ?? 1) : 0;
+
+    const plates = plated ? platesOf(roots, sides, { thick: shape.thick, zone }) : null;
 
     // ---- the surface, ring by ring ----
     let normal = null, distance = 0, before = null;
@@ -223,12 +232,13 @@ export function meshWood(builder, plant, habit, lod, seed) {
       const spread = rooted ? spreadAt(p[1], zone) : 0;
       const splay = rooted ? Math.min(buttressed ? 1.9 : 0.62, flare * (buttressed ? 2.85 : 1.1)) * spread ** 2
         : flare * 0.9 * Math.exp(-Math.max(p[1], -0.2) / (0.2 * zone));
-      const points = [], outs = [], shades = [];
+      const points = [], outs = [], shades = [], tints = [];
+      const reach = fl * 0.83 + splay, feet = plates && p[1] < zone ? plates(p[1], (root) => swing(root, spread) * (shape.bend ?? 1), reach, radius) : null;
       for (let m = 0; m < sides; m++) {
-        const theta = (m / sides) * Math.PI * 2;
+        const theta = feet ? feet.angles[m] : (m / sides) * Math.PI * 2;
         const c = Math.cos(theta), sn = Math.sin(theta);
         const outward = add(scale(normal, c), scale(binormal, sn));
-        const root = fl > 0.004 || splay > 0.004 ? ridge(theta, spread) : 0;
+        const root = feet ? feet.shares[m] : fl > 0.004 || splay > 0.004 ? ridge(theta, spread) : 0;
         let r = radius * (1 + fl * (swell + (rooted ? 0.83 : 1.1) * root) + splay * root), dark = 1;
         if (thick > 0) {
           const lump = 0.085 * fbm3(c * 1.3, distance * 0.8 + bulge0, sn * 1.3, 2, 97)
@@ -248,13 +258,16 @@ export function meshWood(builder, plant, habit, lod, seed) {
             dark *= 1 - 0.62 * eye;
           }
         }
+        // little light comes down between two plates
+        if (feet) dark *= 1 - 0.5 * reach / (0.7 + reach) * (1 - Math.min(1, root * 2.2));
         const q = madd(p, outward, r);
         // The last rings are the roots themselves. Lift the ridge and
         // bury the trough so the junction is not a level cut across wood.
         if (rooted) q[1] += spread * Math.min(0.25, r0 * 0.6) * (root - 0.36 + 0.19 * Math.sin(theta * 5 + bulge1));
         points.push(q); outs.push(outward); shades.push(dark);
+        if (lod.skin) tints.push(lod.skin(q, outward, stem));
       }
-      return { p, arc, radius, normal, binormal, points, outs, shades, distance, color: lod.color(p, stem), given: Boolean(joint?.fork && k < 2) };
+      return { p, tints: lod.skin ? tints : null, round: feet && barkRound(points, feet.crests), arc, radius, normal, binormal, points, outs, shades, distance, color: lod.color(p, stem), given: Boolean(joint?.fork && k < 2) };
     });
     if (joint?.rings) rings.unshift(...collarOf(rings[0], r0, stem.at(arcs[0] / stem.length * 0.5).direction, foot, wood, joint.rings));
     plan.rings = rings;
@@ -375,10 +388,10 @@ function ringMesh(builder, rings, { sides, wraps, perWrap, along, vOffset, shape
           const surface = cross(sub(ring.points[next], ring.points[prev]), sub(above.points[m], below.points[m]));
           n = norm(dot(surface, n) < 0 ? scale(surface, -1) : surface, n);
         }
-        const u = lod.bark ? -(1 + (seg * perSegment + j) / sides * wraps)
+        const u = lod.bark ? -(1 + (ring.round ? ring.round[seg * perSegment + j] : (seg * perSegment + j) / sides) * wraps)
           : lod.barkRect.u0 + (j / perSegment) * (lod.barkRect.u1 - lod.barkRect.u0);
         normals[m] = n;
-        const shade = ring.shades[m], c = ring.color;
+        const shade = ring.shades[m], c = ring.tints ? ring.color.map((v, i) => v * ring.tints[m][i]) : ring.color;
         builder.vertex(ring.points[m], n, u, vOffset + (ring.grain?.[m] ?? ring.distance) / along, [c[0] * shade, c[1] * shade, c[2] * shade]);
       }
     }
@@ -548,6 +561,7 @@ export function meshCards(builder, cards, opts, subset = null) {
   const list = subset || cards.map((_, i) => i);
   for (const ci of list) {
     const card = cards[ci];
+    if (card.blade) { meshBlade(builder, card, ci, opts); continue; }
     const cells = card.bough ? opts.boughs : opts.cells, { rect, wings } = cells[card.cell % cells.length];
     const grow = opts.grow || 1;
     const length = card.length * grow, half = card.width * 0.5 * grow;

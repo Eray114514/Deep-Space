@@ -265,12 +265,15 @@ export function paintBark(style, seed, width, height) {
 // small and repeated down the atlas.
 function paintShrubBark(atlas, seed) {
   const height = ATLAS_TALL / 16, data = atlas.mipmaps[0].data;
-  const tile = paintBark('beech', seed, STRIP, height).data;
+  const { data: tile, mean } = paintBark('beech', seed, STRIP, height);
   for (let i = 3; i < tile.length; i += 4) tile[i] = 255;
   for (let y = 0; y < ATLAS_TALL; y++) {
     data.set(tile.subarray((y % height) * STRIP * 4, (y % height + 1) * STRIP * 4), y * ATLAS_SIZE * 4);
   }
   shrink(atlas, 0, 0, STRIP, ATLAS_TALL);
+  // (whole shrubs are pictured with it: ./tree-picture.js)
+  const { data: small, n, m } = atlas.userData.small;
+  for (let y = 0; y < m; y++) for (let x = 0; x < STRIP / LEAF_BLOCK; x++) small.set([...mean, 1], (y * n + x) * 4);
 }
 
 // ---- silhouettes ----

@@ -52,6 +52,7 @@
 
 import { grownOpen } from './fate.js';
 import { HABITS, openGrown } from './habits.js';
+import { SHRUBS, individualOf } from './shrubs.js';
 
 const BEND = { upturn: 0, droop: 0, gnarl: 0.25 };
 const DEFAULT_LEAVES = {
@@ -185,9 +186,12 @@ export const SPECIES = {
   },
   // the rainforest, the cold and the dry country, and stranger ones
   ...HABITS,
+  // and what grows under all of them
+  ...SHRUBS,
   // A hazel, the shrub under the trees: a sheaf of rods from the ground, open
   // at the foot, leaf on leaf above.
   bush: {
+    shrub: true,
     height: 1.45, width: 3.5, bark: 'beech', cards: 880,
     trunk: { radius: 0.05, flare: 0.2, gnarl: 0.1, lean: 0 },
     bole: 0, trunkTop: 0.12,
@@ -223,14 +227,16 @@ function complete(habit) {
 // The habit of a species at a stage of its life; `variant` is which of the individuals
 // a world grows of it (./fate.js): some have stood in the open.
 export function speciesByName(name, stage = 'tall', variant = undefined) {
-  const h = complete(openGrown(name, SPECIES[name], stage === 'tall' && grownOpen(variant)));
+  const h = complete(individualOf(openGrown(name, SPECIES[name], stage === 'tall' && grownOpen(variant)), variant));
   const s = STAGES[stage] || STAGES.tall;
   h.name = name; h.stage = stage;
-  if (s === STAGES.tall || name === 'bush') return h;
+  if (s === STAGES.tall || h.shrub) return h;
   const palm = !h.shoots.length && !h.crown;
   h.height *= s.height;
   h.trunk.radius *= palm ? Math.sqrt(s.radius) : s.radius;
   h.trunk.flare *= 0.5 + 0.5 * s.radius;
+  // (nor are its buttresses those of a grown one)
+  if (h.trunk.roots?.thick) { h.trunk.roots.height *= 0.25 + 0.75 * s.radius; h.trunk.roots.thick *= 0.4 + 0.6 * s.radius; }
   h.cards = Math.round(h.cards * (palm ? Math.sqrt(s.cards) : s.cards));
   if (palm) {
     // a young palm is its crown on a short stem
