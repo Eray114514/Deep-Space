@@ -569,7 +569,9 @@ export function meshCards(builder, cards, opts, subset = null) {
       }
     }
     const side = norm(cross(axis, face));
-    const lit = (n, at) => norm(add(add(scale(n, 1 - opts.normals), scale(cardOutward(card, at, n), opts.normals)), [0, 0.12, 0]));
+    // Leaves turn their faces up wherever they hang; `lift` lights a card as they are lit.
+    const massed = (n, at) => norm(add(add(scale(n, 1 - opts.normals), scale(cardOutward(card, at, n), opts.normals)), [0, 0.12, 0]));
+    const lit = opts.lift ? (n, at) => norm(add(massed(n, at), [0, opts.lift, 0])) : massed;
     const u0 = rect.u0, u1 = rect.u1, v0 = rect.v0, v1 = rect.v1;
     const uOf = (x) => u0 + (card.flip ? 1 - x : x) * (u1 - u0);
     const first = builder.count;

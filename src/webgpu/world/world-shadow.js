@@ -194,10 +194,14 @@ class Cascade extends ShadowSlice {
       body.localOffsetToWorld(this.upLocal, camera.up).normalize();
       body.localOffsetToWorld(this.lightLocal, _direction).normalize();
       const depth = Math.max(2200, radius + 18000);
-      camera.position.copy(_direction).multiplyScalar(depth);
+      // The slice at hand sees as far up the light as the others, from nearer
+      // by: 18 km from its eye places come in steps of two millimetres, as
+      // much as a leaf stands clear of the next one, and lit faces stripe.
+      const stand = split < 8 ? 1500 : depth;
+      camera.position.copy(_direction).multiplyScalar(stand);
       camera.lookAt(this.snapLight.target.position);
-      camera.near = 1;
-      camera.far = depth + radius + 80;
+      camera.near = 1 + stand - depth;
+      camera.far = stand + radius + 80;
       this.snapLight.shadow.mapSize.setScalar(resolution);
       this.grid.update(this.snapLight, origin, body.posUniv, radius, resolution, body);
       camera.updateProjectionMatrix();
@@ -273,7 +277,10 @@ export class WorldShadow extends ShadowSlice {
   }
 
   drawCascades(light, context, candidates, render) {
-    const { splits, resolution } = context;
+    const { resolution } = context, close = Number(context.close > 0);
+    // Within reach of a hand a leaf's shadow has an edge: one more slice, a few
+    // metres across, for what stands about the eye.
+    const splits = close ? [context.close, ...context.splits] : context.splits;
     const hasTerrain = context.terrainRange > 0;
     this.contactIndex = splits.length + Number(hasTerrain);
     const fresh = this.allocate(resolution, resolution, this.contactIndex + 1);
@@ -287,7 +294,7 @@ export class WorldShadow extends ShadowSlice {
       slice.terrainOnly = i === splits.length;
       slice.outer = i > 0;
       slice.treeReach = context.treeReach || 0;
-      const period = slice.terrainOnly ? 32 : i ? 2 << i : 1;
+      const period = slice.terrainOnly ? 32 : i > close ? 2 << i - close : 1;
       // A movement refresh also renews the periodic deadline. On fast
       // approaches the old fixed phase often redrew the 12 km map again
       // one frame later. Stagger initial deadlines; never extend a period.

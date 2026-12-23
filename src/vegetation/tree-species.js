@@ -32,13 +32,15 @@ import {
   boughCells, createTreeAtlas, crownTopRect, impostorRect, paintImpostors, releaseTreeAtlas, sprigCells,
 } from './tree-atlas.js';
 import { BARKS, barkLayer } from './bark-catalog.js';
+import { LEAVES, LEAF_SPRIGS } from './leaf-catalog.js';
 import { disposeTreeImpostors } from './tree-impostor.js';
 import { disposeCanopy } from './canopy-texture.js';
 import { CROWN_DEPTH, LEVEL_LIGHT } from './stand-tone.js';
 import { SPECIES, speciesByName } from './procgen/species.js';
 import { crownExposure } from './procgen/crown-light.js';
 import { growPlant } from './procgen/tree-grower.js';
-import { MeshBuilder, meshCards, meshWood } from './procgen/tree-mesh.js';
+import { MeshBuilder, cardOutward, meshCards, meshWood } from './procgen/tree-mesh.js';
+import { leafTable } from './procgen/leaf-table.js';
 
 // What the woods of a world are made of: how much of the trees each kind is in the
 // heart of a wood, at its edge and in open country, and high up. Of a temperate
@@ -166,7 +168,7 @@ const BROAD = [[0.040, 0.085, 0.016], [0.056, 0.106, 0.020], [0.080, 0.130, 0.02
 const ROUND = [[0.070, 0.120, 0.020], [0.091, 0.142, 0.022], [0.116, 0.162, 0.028], [0.172, 0.200, 0.030]];
 const LANCE = [[0.062, 0.115, 0.024], [0.083, 0.138, 0.028], [0.110, 0.164, 0.034], [0.158, 0.194, 0.042]];
 const VARIANTS = {
-  beech: BROAD, ash: BROAD, oak: BROAD, aspen: ROUND, birch: ROUND, willow: LANCE, palm: LANCE,
+  beech: BROAD, ash: BROAD, oak: BROAD, robur: BROAD, hazel: BROAD, aspen: ROUND, birch: ROUND, willow: LANCE, palm: LANCE,
   spruce: [[0.022, 0.050, 0.020], [0.030, 0.062, 0.030], [0.040, 0.075, 0.045], [0.060, 0.085, 0.030]],
   // evergreen: deep greens and the paler green of a new flush, no autumn in it
   fig: [[0.034, 0.080, 0.018], [0.048, 0.100, 0.021], [0.066, 0.122, 0.025], [0.110, 0.160, 0.034]],
@@ -425,6 +427,11 @@ function overheadMean(seen, value) {
 // The mean light of those leaves, where the leaf reflectances were calibrated:
 // a crown keeps its brightness from the air however dark it is inside.
 const OVERHEAD_LIGHT = 1.575;
+// What a bare leaf sends back of the light that falls on it, beside its colour
+// on a card, which stands for a thicket of leaves with their shade on each other.
+const BARE_LEAF = 0.6;
+// The light of a card that has the whole sky over it.
+const FULL_SKY = 1.7;
 
 // Grow one tree. `slot` is its leaves' row in the atlas; `impostor` its slot
 // among the whole-tree impostors, or -1 for an individual that shares the
@@ -479,7 +486,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     cloud.r2 += (c.centre[0] - cloud.centre[0]) ** 2 + (c.centre[1] - cloud.centre[1]) ** 2 + (c.centre[2] - cloud.centre[2]) ** 2;
     cloud.y2 = (cloud.y2 || 0) + (c.centre[1] - cloud.centre[1]) ** 2;
   }
-  const deep = habit.leaves.deep ?? 0.24;
+  const deep = habit.leaves.deep ?? 0.24, open = habit.leaves.open ?? deep;
   for (const [i, c] of cards.entries()) {
     const cloud = clouds.get(cloudOf(c));
     // a cloud of a few cards (a palm frond) is shaded as part of the crown
@@ -496,7 +503,9 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     const top = Math.min(1, Math.max(0, 0.5 + 0.5 * d[1] / radius));
     const turn = far / Math.max(1e-6, Math.hypot(d[0], d[1] * wide, d[2]));
     c.shade = { centre: wide > 1 ? [c.centre[0] - d[0] * turn, c.centre[1] - d[1] * wide * turn, c.centre[2] - d[2] * turn] : centre, crown: centreArr };
-    c.light = (deep + (1 - deep) * exposure[i]) * (0.56 + 0.22 * outer * outer + 0.22 * top);
+    const out = 0.56 + 0.22 * outer * outer + 0.22 * top;
+    c.light = (deep + (1 - deep) * exposure[i]) * out;
+    c.sky = (open + (1 - open) * exposure[i]) * out;
     cloud.light = (cloud.light || 0) + c.light / cloud.n;
   }
 
@@ -584,11 +593,14 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
         : { bark: BARKS[layer] }),
     }, seed);
     if (lod.fine) collar = b.collar;
+    const cardsFrom = b.count;
     meshCards(b, cards, {
       cells: lod.folded ? sprigCells(slot, kind) : boughCells(slot, kind), boughs: boughCells(slot, kind), folded: lod.folded, grow: lod.grow * nearGrow,
-      normals: 1 - (1 - habit.leaves.normals) / lod.grow, color: cardColor(light, lod.grow), upright: lod.upright || 0,
+      normals: 1 - (1 - habit.leaves.normals) / lod.grow, lift: habit.leaves.lift, color: cardColor(light, lod.grow), upright: lod.upright || 0,
     }, keepSubset);
-    return toGeometry(b);
+    const geometry = toGeometry(b);
+    geometry.userData.cardsFrom = cardsFrom;
+    return geometry;
   };
 
   const thin = THINNING[habit.thin ?? (stage === 'tall' ? 'crown' : 'small')];
@@ -608,6 +620,16 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
   }
 
   if (plate?.count) geometries.plate = toGeometry(plate);
+  // Close by, real leaves stand for the cards of the near level. A card wears
+  // the shade it stands in; a leaf has its colour bare, and how much of the
+  // sky reaches it beside that.
+  if (habit.leaves.sprig) {
+    const { cells } = LEAVES[kind], skyGain = OVERHEAD_LIGHT / overheadMean(seen, (ci) => cards[ci].sky);
+    geometries.near.userData.sprigs = leafTable(habit.leaves.sprig, geometries.near.userData.cardsFrom, cards, nearSubset, nearGrow, (card, ci) => {
+      const { mean } = cells[card.cell % LEAF_SPRIGS], bare = BARE_LEAF / (card.light * lightGain * (0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]));
+      return { tone: cardTone(card, ci).map((v, k) => v * mean[k] * bare), open: Math.min(1, card.sky * skyGain / FULL_SKY), out: cardOutward(card), lot: leafHash(seed, ci, 71) };
+    });
+  }
 
   geometries.near.computeBoundingBox();
   const box = geometries.near.boundingBox;
@@ -881,6 +903,7 @@ export function disposeTreeSpecies(trees) {
     for (const geometry of Object.values(entry.geometries)) {
       if (seen.has(geometry)) continue;
       seen.add(geometry);
+      geometry.userData.sprigs?.texture.dispose();
       geometry.dispose();
     }
   }

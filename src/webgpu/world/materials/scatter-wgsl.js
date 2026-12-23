@@ -41,6 +41,7 @@ import { SURFACE_INTERACTION_CAP } from '../../../surface-interaction.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, woodChartTextures, woodChartWGSL, woodCharts } from '../../../vegetation/understorey-light.js';
 import { SLOT_SHRUB, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
 import { LAMBERT_PARS_WGSL, DISTURBANCE_WGSL } from './farflora-wgsl.js';
+import { LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
 
 const LEAF_SKIN = 0.03;
 
@@ -75,6 +76,7 @@ const SCATTER_LAYOUT = [
   ['uFoliageSunRadiance', 'vec3f'],
   ['uFoliageSkyFill', 'vec3f'],
   ['uScarCount', 'i32'],
+  ['uLeafReach', 'vec4f'],
   ...WOOD_CHART_LAYOUT,
   ['uBendPos', `array<vec4f, ${SURFACE_INTERACTION_CAP}>`],
   ['uPressure', `array<vec4f, ${Math.ceil(SURFACE_INTERACTION_CAP / 4)}>`],
@@ -92,11 +94,65 @@ const PATCH_UNIFORM_KEYS = [
 
 const codeCache = new Map();
 
+// The shrub's sprigs as real leaves (leaf-wgsl.js): moved by the same wind and
+// the same feet as its cards, lit by the same sun, sky and wood.
+const leafShader = (motion) => buildLeafWGSL({
+  clock: { time: 'U.uTime', wind: 'U.uWind.z' },
+  head: THREE_LIGHTING_WGSL + LAMBERT_PARS_WGSL + /* wgsl */`
+${struct('ScatterUniforms', SCATTER_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: ScatterUniforms;
+@group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
+${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${woodChartBindings(2, 4)}${woodChartWGSL('U')}
+${DISTURBANCE_WGSL}
+${motion}`,
+  host: /* wgsl */`
+fn leafPlace(at: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> vec4f {
+  let m = mat4x4f(vec4f(im0.xyz, 0.0), vec4f(im1.xyz, 0.0), vec4f(im2.xyz, 0.0), vec4f(im3.xyz, 1.0));
+  return object.modelViewMatrix * (m * vec4f(windSway(at, m), 1.0));
+}
+fn leafStand(at: vec3f, n: vec3f, t: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> LeafStand {
+  var out: LeafStand;
+  out.place = leafPlace(at, s, im0, im1, im2, im3);
+  let size = vec3f(dot(im0.xyz, im0.xyz), dot(im1.xyz, im1.xyz), dot(im2.xyz, im2.xyz));
+  out.normal = normalize(object.normalMatrix * (mat3x3f(im0.xyz, im1.xyz, im2.xyz) * (n / size)));
+  out.along = normalize(object.normalMatrix * (mat3x3f(im0.xyz, im1.xyz, im2.xyz) * t));
+  out.tone = s.tone * vec3f(im1.w, im2.w, im3.w);      // (choose in leaf-sprigs-wgsl.js)
+  out.wood = vec2f(woodRoofAt(im3.xyz - U.uScatterCam, U.uWoodStand.w), saturate(at.y * 2.2));
+  out.up = normalize(object.normalMatrix * im1.xyz);
+  out.out = normalize(object.normalMatrix * (mat3x3f(im0.xyz, im1.xyz, im2.xyz) * s.out));
+  if (lights.numDirectionalShadows > 0u) {
+    // whichever face the sun is on, the leaf is not in its own shadow
+    let lit = out.normal * select(-1.0, 1.0, dot(out.normal, lights.directionalLights[0].direction) > 0.0);
+    let off = transformNormalByInverseViewMatrix(lit, frame.viewMatrix) * lights.directionalLightShadows[0].shadowNormalBias;
+    let inWorld = object.modelMatrix * vec4f(im3.xyz + mat3x3f(im0.xyz, im1.xyz, im2.xyz) * windSway(at, mat4x4f(im0, im1, im2, im3)), 1.0);
+    out.sunAt = lights.directionalShadowMatrix[0] * (inWorld + vec4f(off, 0.0));
+  }
+  return out;
+}
+fn leafLight(in: LeafVOut, n: vec3f, pixel: vec2f) -> BladeLight {
+  let sun = lights.directionalLights[0];
+  let roof = in.uv.z;
+  let wood = woodLight(roof, leafGlowToward(dot(n, skyUp), dot(skyUp, sun.direction), dot(n, sun.direction)));
+  let through = sun.color * sunOnRoof(in.sunAt) * RECIPROCAL_PI;
+  skyShare = wood.sky * RECIPROCAL_PI;
+  skyOver = U.uFoliageSkyFill * wood.sky * 0.30 + through * wood.leaves;
+  skyUnder = skyOver;
+  var light: BladeLight;
+  light.l = sun.direction;
+  let shade = select(1.0, getShadow(lights.directionalLightShadows[0].shadowMapSize, lights.directionalLightShadows[0].shadowIntensity,
+    lights.directionalLightShadows[0].shadowBias, lights.directionalLightShadows[0].shadowRadius, in.sunAt, pixel), object.receiveShadow > 0.5);
+  light.sun = sun.color * RECIPROCAL_PI * shade * woodSun(roof, flecksRun(in.place.z));
+  light.bounce = through * (1.0 - 0.8 * roof) * saturate(dot(skyUp, sun.direction)) * 0.5;
+  return light;
+}`,
+});
+
 /** card: shrub (atlas map, alpha test, shadow caster); leaf: grass. */
-export function buildScatterWGSL(card, morph = false, fern = false, patchWind = false, sprig = false) {
-  const key = sprig ? 'sprig' : patchWind ? (morph ? 'patchMorph' : 'patch') : fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
+export function buildScatterWGSL(card, morph = false, fern = false, patchWind = false, sprig = false, leaves = false) {
+  const key = leaves ? 'leaves' : sprig ? 'sprig' : patchWind ? (morph ? 'patchMorph' : 'patch') : fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
   const cached = codeCache.get(key);
   if (cached) return cached;
+  const keep = (code) => { codeCache.set(key, code); return code; };
 
   const uvInput = card ? '\n  @location(2) uv: vec2f,' : '';
   const colorLoc = card ? 3 : 2;
@@ -109,50 +165,13 @@ export function buildScatterWGSL(card, morph = false, fern = false, patchWind = 
     ? 'meadowPosition(position, lodPosition, im0.w, im1), mix(normal, lodNormal.xyz, im0.w), lodNormal.w, mix(color, lodColor, im0.w)'
     : card ? 'position, normal, uv, color' : 'position, normal, color';
   const matrixInputs = [0, 1, 2, 3].map((i) => `  @location(${m0 + i}) im${i}: vec4f,`).join('\n');
+  const vertexIndex = sprig ? '  @builtin(vertex_index) vertex: u32,\n' : '';
+  const returns = sprig ? 'var out = ' : 'return ';
+  const ends = sprig ? '\n  if (cardIsLeaves(vertex, mat4x4f(im0, im1, im2, vec4f(im3.xyz, 1.0)))) { out.position = vec4f(0.0); }\n  return out;' : '';
   const uvParam = card ? 'uv: vec2f, ' : morph ? 'leafCode: f32, ' : '';
 
-  const shadowCode = card ? /* wgsl */`
-struct ShadowVOut {
-  @builtin(position) position: vec4f,
-  @location(0) vMapUv: vec2f,
-}
-
-@vertex fn vs_shadow(
-  @location(0) position: vec3f,
-  @location(2) uv: vec2f,
-${matrixInputs}
-) -> ShadowVOut {
-  let instanceMatrix = mat4x4f(vec4f(im0.xyz, 0.0), vec4f(im1.xyz, 0.0), vec4f(im2.xyz, 0.0), im3);
-  var out: ShadowVOut;
-  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
-  var transformed = windSway(${fern ? 'fernPose(position, vec3f(0.0), instanceMatrix).p' : 'vec3f(position)'}, instanceMatrix);
-  // one level of a plant casts its shadow at a time: the one that is more than half there
-  let keep = scatterKeep(instanceMatrix, vec3f(im0.w, im1.w, im2.w));
-  if (keep.x < 0.5 || keep.y <= 0.5 || keep.z > 0.5) { transformed = vec3f(0.0); }
-  var mvPosition = vec4f(transformed, 1.0);
-  mvPosition = instanceMatrix * mvPosition;
-  mvPosition = object.modelViewMatrix * mvPosition;
-  out.position = frame.projectionMatrix * mvPosition;
-  return out;
-}
-
-@fragment fn fs_shadow(in: ShadowVOut) {
-  var diffuseColor = vec4f(1.0);
-  let sampledDiffuseColor = ${sprig ? 'sprigTexel' : 'textureSample'}(${sprig ? '' : 'mapTex, mapSampler, '}in.vMapUv);
-  diffuseColor *= sampledDiffuseColor;
-  if (diffuseColor.a < U.alphaTest) { discard; }
-}
-` : '';
-
-  const code = THREE_LIGHTING_WGSL + LAMBERT_PARS_WGSL + /* wgsl */`
-${struct('ScatterUniforms', SCATTER_LAYOUT)}
-@group(2) @binding(0) var<uniform> U: ScatterUniforms;
-${card ? `@group(2) @binding(1) var mapTex: texture_2d<f32>;
-@group(2) @binding(2) var mapSampler: sampler;` : ''}${sprig ? '\n@group(2) @binding(15) var leafDetail: texture_2d<f32>;' : ''}
-@group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
-${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${patchWind ? '' : woodChartBindings(2, 4) + woodChartWGSL('U')}
-${DISTURBANCE_WGSL}
-
+  // what the wind, a ship and passing feet do to a plant: its cards and its real leaves alike
+  const motionCode = /* wgsl */`
 struct ScatterDist {
   leanDir: vec3f,    // horizontal world bend direction
   angle: f32,        // bend angle (rad, slope-adjusted)
@@ -426,6 +445,51 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f
   }
   return transformed;
 }
+`;
+  if (leaves) return keep(leafShader(motionCode));
+  const shadowCode = card ? /* wgsl */`
+struct ShadowVOut {
+  @builtin(position) position: vec4f,
+  @location(0) vMapUv: vec2f,
+}
+
+@vertex fn vs_shadow(
+${vertexIndex}  @location(0) position: vec3f,
+  @location(2) uv: vec2f,
+${matrixInputs}
+) -> ShadowVOut {
+  let instanceMatrix = mat4x4f(vec4f(im0.xyz, 0.0), vec4f(im1.xyz, 0.0), vec4f(im2.xyz, 0.0), im3);
+  var out: ShadowVOut;
+  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
+  var transformed = windSway(${fern ? 'fernPose(position, vec3f(0.0), instanceMatrix).p' : 'vec3f(position)'}, instanceMatrix);
+  // one level of a plant casts its shadow at a time: the one that is more than half there
+  let keep = scatterKeep(instanceMatrix, vec3f(im0.w, im1.w, im2.w));
+  if (keep.x < 0.5 || keep.y <= 0.5 || keep.z > 0.5) { transformed = vec3f(0.0); }
+  var mvPosition = vec4f(transformed, 1.0);
+  mvPosition = instanceMatrix * mvPosition;
+  mvPosition = object.modelViewMatrix * mvPosition;
+  out.position = frame.projectionMatrix * mvPosition;
+${sprig ? '  if (2.0 < U.uLeafReach.y * frame.projectionMatrix[0][0] && cardIsLeaves(vertex, instanceMatrix)) { out.position = vec4f(0.0); }\n' : ''}  return out;
+}
+
+@fragment fn fs_shadow(in: ShadowVOut) {
+  var diffuseColor = vec4f(1.0);
+  let sampledDiffuseColor = ${sprig ? 'sprigTexel' : 'textureSample'}(${sprig ? '' : 'mapTex, mapSampler, '}in.vMapUv);
+  diffuseColor *= sampledDiffuseColor;
+  if (diffuseColor.a < U.alphaTest) { discard; }
+}
+` : '';
+
+  const code = THREE_LIGHTING_WGSL + LAMBERT_PARS_WGSL + /* wgsl */`
+${struct('ScatterUniforms', SCATTER_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: ScatterUniforms;
+${card ? `@group(2) @binding(1) var mapTex: texture_2d<f32>;
+@group(2) @binding(2) var mapSampler: sampler;` : ''}${sprig ? '\n@group(2) @binding(15) var leafDetail: texture_2d<f32>;\n@group(2) @binding(10) var leafTable: texture_2d<f32>;' : ''}
+@group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
+${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${patchWind ? '' : woodChartBindings(2, 4) + woodChartWGSL('U')}
+${DISTURBANCE_WGSL}
+
+${motionCode}
 
 struct VOut {
   @builtin(position) position: vec4f,
@@ -442,7 +506,15 @@ ${card || morph ? '  @location(7) vMapUv: vec2f,' : ''}
   @location(9) vWood: vec2f,
 }
 
-${morph ? `// im1.w carries the local wear of this patch. A runner grows in
+${sprig ? LEAF_TABLE_WGSL + /* wgsl */`
+// Whether the leaves this card is the picture of stand here themselves.
+fn cardIsLeaves(vertex: u32, m: mat4x4f) -> bool {
+  if (U.uLeafReach.x <= 0.0 || f32(vertex) < U.uLeafReach.z || f32(vertex) >= U.uLeafReach.w ||
+    distance(m[3].xyz, U.uScatterCam) > U.uLeafReach.x + 3.0 * length(m[1].xyz)) { return false; }
+  let s = leafSprig((i32(vertex) - i32(U.uLeafReach.z)) / 6);
+  return leafIsReal(distance((m * vec4f(s.base + s.axis * (0.5 * s.len), 1.0)).xyz, U.uScatterCam), s.lot, U.uLeafReach.x);
+}
+` : ''}${morph ? `// im1.w carries the local wear of this patch. A runner grows in
 // sheltered grass, dry stems collect in openings. Neither grows waist-high
 // with the main canopy. Their endpoint is always the same point at the root.
 fn meadowPosition(p: vec3f, endpoint: vec4f, morph: f32, up: vec4f) -> vec3f {
@@ -524,22 +596,22 @@ ${!card ? `  // A low runner can emerge into the sun only a few cm above
 }
 
 @vertex fn vs(
-  @location(0) position: vec3f,
+${vertexIndex}  @location(0) position: vec3f,
   @location(1) normal: vec3f,${uvInput}
   @location(${colorLoc}) color: vec3f,${targets}
 ${matrixInputs}
 ) -> VOut {
-  return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), vec3f(1.0)${patchWind ? ', 0.0' : ''});
+  ${returns}scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), vec3f(1.0)${patchWind ? ', 0.0' : ''});${ends}
 }
 
 @vertex fn vsColor(
-  @location(0) position: vec3f,
+${vertexIndex}  @location(0) position: vec3f,
   @location(1) normal: vec3f,${uvInput}
   @location(${colorLoc}) color: vec3f,${targets}
 ${matrixInputs}
   @location(${m0 + 4}) instanceColor: ${patchWind ? 'vec4f' : 'vec3f'},
 ) -> VOut {
-  return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), ${patchWind ? 'instanceColor.rgb, instanceColor.a' : 'instanceColor'});
+  ${returns}scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), ${patchWind ? 'instanceColor.rgb, instanceColor.a' : 'instanceColor'});${ends}
 }
 
 ${sprig ? `// The sprig's own picture, or, until that has come, the coarse one that does
@@ -679,7 +751,7 @@ ${card ? `  // A scan is the colour inside a leaf. Its skin turns back a few hun
 ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight follows
     // canopy visibility even when the viewer is facing into the light.
     let sssTint = diffuseColor.rgb * vec3f(1.27, 1.22, 0.68);
-    let through = (0.13 + 1.08 * backScatter) * tipW * mix(0.6, 1.0, sunVis)${fern ? ' * (1.0 - 0.72 * ridge)' : sprig ? ' * translucent' : ''};
+    let through = (${sprig ? '0.2' : '0.13'} + 1.08 * backScatter) * tipW * mix(0.6, 1.0, sunVis)${fern ? ' * (1.0 - 0.72 * ridge)' : sprig ? ' * translucent' : ''};
     let localSun = (frame.viewMatrix * vec4f(U.uFoliageSunDir, 0.0)).xyz;
     let h = normalize(geometryViewDir + localSun + vec3f(0.00001));
     let sheen = pow(saturate(dot(normal, h)), 22.0) * saturate(dot(normal, localSun));
@@ -714,8 +786,7 @@ ${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
 }
 ${shadowCode}`;
 
-  codeCache.set(key, code);
-  return code;
+  return keep(code);
 }
 
 const identityMat3 = new THREE.Matrix3();
@@ -766,6 +837,9 @@ export function portScatter(material, beforeBind = null) {
     map: { get value() { return material.map; } },
     leafDetail: { get value() { return material.map?.userData.leafDetail; } },
     uLeafWait: { get value() { return material.map?.userData.waiting?.[SLOT_SHRUB] ?? 0; } },
+    // (leaf-sprigs.js sets both when it has leaves for this plant)
+    uLeafReach: { value: new THREE.Vector4(0, 0, 0, 0) },
+    leafTable: { value: null },
   };
 
   material.userData.wgslWorld = {
@@ -788,12 +862,16 @@ export function portScatter(material, beforeBind = null) {
           { binding: 1, uniform: 'map', kind: '2d', sampler: { binding: 2 } },
           { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
           ...woodChartTextures(4),
-          ...(sprig ? [{ binding: 15, uniform: 'leafDetail', kind: '2d' }] : []),
+          ...(sprig ? [{ binding: 15, uniform: 'leafDetail', kind: '2d' },
+            { binding: 10, uniform: 'leafTable', kind: '2d', sampleType: 'unfilterable-float', texelData: true }] : []),
         ]
       : [
           { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
           ...(material.userData.patchWind ? [] : woodChartTextures(4)),
         ],
+    // the same plant with the real leaves of its sprigs, for leaf-sprigs.js
+    leaves: sprig ? () => leafMaterial(material, buildScatterWGSL(true, false, false, false, true, true), [
+      { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true }, ...woodChartTextures(4)]) : null,
     phase: 'opaque',
     // Grass meshes set castShadow = false themselves; the shrub casts with
     // its customDepthMaterial's deformation and alpha test.

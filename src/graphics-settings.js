@@ -33,7 +33,7 @@ export const QUALITY_PROFILES = Object.freeze({
   high: Object.freeze({
     id: 'high', liteClouds: Object.freeze({ scale: 0.46, steps: 88, maxPixels: 640000 }), label: '高', dprMin: 0.95, dprTarget: 1, dprMax: 1.4,
     volumeScale: 0.68, cloudSteps: 104, cloudStepsWebGPU: 48, shadowMap: 2048, shadowDistance: 500,
-    sunCascades: Object.freeze({ splits: Object.freeze([20, 160, 1920]), resolution: 1280, terrainRange: 10500 }),
+    sunCascades: Object.freeze({ close: 3.5, splits: Object.freeze([20, 160, 1920]), resolution: 1280, terrainRange: 10500 }),
     indirectLight: Object.freeze({ stride: 2, taps: 6, traceSteps: 40 }),
     terrainScreenError: 0.85, grassRadius: 58, grassDensity: 0.91,
     gpuVegetation: Object.freeze({grassWideReach:300,grassReach:102,shrubReach:450,treeReach:4100,lodScale:0.96,grass:1.16,shrub:1.62,tree:1.31,variants:4}),
@@ -45,7 +45,7 @@ export const QUALITY_PROFILES = Object.freeze({
   ultra: Object.freeze({
     id: 'ultra', liteClouds: Object.freeze({ scale: 0.5, steps: 96, maxPixels: 940000 }), label: '极致', dprMin: 0.9, dprTarget: 1.0, dprMax: 1.5,
     volumeScale: 0.75, cloudSteps: 124, cloudStepsWebGPU: 56, shadowMap: 2048, shadowDistance: 650,
-    sunCascades: Object.freeze({ splits: Object.freeze([16, 112, 520, 2304]), resolution: 1536, terrainRange: 12000 }),
+    sunCascades: Object.freeze({ close: 3.5, splits: Object.freeze([16, 112, 520, 2304]), resolution: 1536, terrainRange: 12000 }),
     indirectLight: Object.freeze({ stride: 2, taps: 8, traceSteps: 48 }),
     terrainScreenError: 0.72, grassRadius: 70, grassDensity: 1,
     gpuVegetation: Object.freeze({grassWideReach:340,grassReach:120,shrubReach:520,treeReach:4400,lodScale:1,grass:1.20,shrub:1.75,tree:1.38,variants:4}),
@@ -80,10 +80,11 @@ export function resolveIndirectLight(profile, detailStage = 0) {
 }
 
 export function resolveSunCascades(profile, distance = profile.shadowDistance) {
-  const { splits, resolution, terrainRange } = profile.sunCascades;
+  const { close = 0, splits, resolution, terrainRange } = profile.sunCascades;
   const scale = Math.min(1, distance / profile.shadowDistance);
   const reduced = splits.filter((_, i) => scale > 0.65 || splits.length <= 2 || i !== splits.length - 2);
   return {
+    close: scale > 0.65 ? close : 0,
     splits: reduced.map((r, i) => i === 0 ? r : Math.round(r * scale)),
     resolution: Math.max(512, Math.round(resolution * scale / 256) * 256),
     terrainRange: Math.round(terrainRange * scale),
@@ -298,7 +299,7 @@ export function resolveQualityProfile(settings, gpuName = '', display = {}) {
   const splits = shadows.sunCascades.splits;
   const ratio = range.sunCascades.splits.at(-1) / splits.at(-1);
   const sunCascades = Object.freeze({
-    resolution: shadows.sunCascades.resolution, terrainRange: range.sunCascades.terrainRange,
+    resolution: shadows.sunCascades.resolution, terrainRange: range.sunCascades.terrainRange, close: shadows.sunCascades.close,
     splits: Object.freeze(splits.map((r, i) => i ? Math.round(r * ratio) : r)),
   });
   const gpuVegetation = Object.freeze({
