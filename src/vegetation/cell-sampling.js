@@ -4,7 +4,7 @@ import * as THREE from '../../vendor/three.core.js';
 import { direction, mixBits } from './cell-grid.js';
 import { riverBank } from './river-bank.js';
 import { blowdown } from './woodland-pattern.js';
-import { SCRUB_DENSITY, SCRUB_MOST, growsScrub, scrubChance, scrubDry, scrubFoot } from './scrub-country.js';
+import { SCRUB_DENSITY, SCRUB_MOST, SCRUB_WALL, growsScrub, scrubChance, scrubDry, scrubFoot, scrubKind } from './scrub-country.js';
 import { coldAt, treeCountry, wetAt } from './tree-country.js';
 
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
@@ -123,19 +123,22 @@ export function cellPoint(cell,s,t) {
 }
 
 // The scrub of a cell by the rule of scrub-country.js: which of its places hold a
-// shrub is found out here, with the height of each, and the others are struck out.
+// shrub is found out here, with the height of each and its kind, and the others are struck out.
 function scrubRoots(p,cell,stride,density) {
   const contact=new Float32Array(stride*stride).fill(DROWNED), k=density/SCRUB_DENSITY, freq=p.fullMaxFreq;
+  const most=k*cell.data[22];
   let climate;
   for (let lane=0;lane<contact.length;lane++) {
     const seed=plantSeed(cell.seed,lane,2), roll=randomLane(seed,0);
-    if (roll>=k*SCRUB_MOST) continue;
+    if (roll>=most) continue;
     cellPoint(cell,(lane%stride+randomLane(seed,1))/stride,(Math.floor(lane/stride)+randomLane(seed,2))/stride);
     const r=soilPoint.length(), h=p.height(soilDirection.copy(soilPoint).multiplyScalar(1/r),freq);
     if (h<p.seaLevel+1) continue;
     const moist=p.solvedMoisture(soilDirection,freq,climate??=p.broadMoisture(soilDirection,freq));
     const cover=p.woodlandCover(soilDirection,p.landT(h),moist,freq);
-    if (roll<k*scrubChance(p,soilDirection,p.groundAt(soilDirection,freq),moist,cover,cell.steep)) contact[lane]=scrubFoot(p.R+h-r,scrubChance.deep);
+    const ground=p.groundAt(soilDirection,freq);
+    if (roll>=k*scrubChance(p,soilDirection,ground,moist,cover,cell.steep)) continue;
+    contact[lane]=scrubFoot(p.R+h-r,scrubChance.deep,scrubKind(p,soilDirection,ground,moist,scrubChance.jungle,randomLane(seed,12)));
   }
   return contact;
 }
@@ -241,8 +244,10 @@ function describeScrub(p,cell,field) {
   corners[3].sub(origin).sub(dx).sub(dy).toArray(data,12);
   data[11]=1; centre.toArray(data,16);
   // no colour of the ground's, but how dry it is there
-  const mid=p.height(centre,p.fullMaxFreq);
-  data[20]=-1; data[21]=scrubDry(p.solvedMoisture(centre,p.fullMaxFreq),mid/p.snowLineAt(Math.abs(centre.y)),mid-p.seaLevel);
+  const mid=p.height(centre,p.fullMaxFreq), moist=p.solvedMoisture(centre,p.fullMaxFreq);
+  data[20]=-1; data[21]=scrubDry(moist,mid/p.snowLineAt(Math.abs(centre.y)),mid-p.seaLevel);
+  // (and the most that a place in it may hold: more only where a rainforest can be)
+  data[22]=Math.abs(centre.y)<0.39 && moist>-0.3 && p.landT(mid)<0.40 ? SCRUB_WALL : SCRUB_MOST;
   return {origin,data,seed,steep};
 }
 

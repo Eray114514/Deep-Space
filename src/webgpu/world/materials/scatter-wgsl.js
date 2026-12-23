@@ -836,7 +836,7 @@ export function portScatter(material, beforeBind = null) {
     },
     map: { get value() { return material.map; } },
     leafDetail: { get value() { return material.map?.userData.leafDetail; } },
-    uLeafWait: { get value() { return material.map?.userData.waiting?.[SLOT_SHRUB] ?? 0; } },
+    uLeafWait: { get value() { return material.map?.userData.waiting?.[material.userData.leafSlot ?? SLOT_SHRUB] ?? 0; } },
     // (leaf-sprigs.js sets both when it has leaves for this plant)
     uLeafReach: { value: new THREE.Vector4(0, 0, 0, 0) },
     leafTable: { value: null },

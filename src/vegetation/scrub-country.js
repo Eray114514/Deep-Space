@@ -16,37 +16,58 @@
 // Metres to a cell of the lattice, places to its side, and the metres across of
 // a district of scrub, of a thicket and of the handful of shrubs it is made of
 export const SCRUB_CELL = 48, SCRUB_LANES = 8, SCRUB_WAVES = [210, 58, 19];
-// No place is likelier to hold one than this
-export const SCRUB_MOST = 0.62;
+// No place is likelier to hold one than this, nor in a rainforest beside a river
+export const SCRUB_MOST = 0.62, SCRUB_WALL = 0.92;
 // What the rule was tuned at, of the settings for how much scrub there is
 export const SCRUB_DENSITY = 1.75;
-// How large one is, over the shrub as it was grown (tree-species.js): by its own
-// throw of the dice, for many are small and a few are old, and by how deep in a
-// thicket it stands (0 to 1), where they have grown into each other.
+// The kinds there are of it, as they are named in tree-species.js: hazel in mild wet
+// country, and the undergrowth of procgen/shrubs.js.
+export const SCRUB_KINDS = ['bush', 'maquis', 'thorn', 'heath', 'dune', 'sapling', 'broadleaf'];
+// How wide each was grown, over the hazel
+export const SCRUB_SPAN = [1, 0.66, 0.63, 0.74, 0.94, 0.86, 1.26];
+// How large one is, over the shrub as it was grown: by its own throw of the dice, for
+// many are small and a few are old (the least, what comes evenly, what the old have
+// more), and by how deep in a thicket it stands (0 to 1), where they have grown into
+// each other.
+const SIZES = [[0.40, 0.30, 0.50, 0.64], [0.56, 0.30, 0.22, 0.30], [0.70, 0.24, 0.18, 0.16], [0.54, 0.30, 0.16, 0.30], [0.46, 0.28, 0.20, 0.36], [0.70, 0.30, 0.18, 0.16], [0.74, 0.34, 0.24, 0.16]];
 export const SCRUB_SIZE_WGSL = /* wgsl */`
-fn scrubSize(r: f32, deep: f32) -> f32 { return (0.40 + 0.30 * r + 0.50 * r * r * r * r) * (0.86 + 0.64 * deep); }
+const SCRUB_SIZES = array<vec4f, ${SIZES.length}>(${SIZES.map((v) => `vec4f(${v.map((x) => x.toFixed(2)).join(', ')})`).join(', ')});
+const SCRUB_SPAN = array<f32, ${SCRUB_SPAN.length}>(${SCRUB_SPAN.map((x) => x.toFixed(2)).join(', ')});
+fn scrubSize(kind: u32, r: f32, deep: f32) -> f32 { let v = SCRUB_SIZES[min(kind, ${SIZES.length - 1}u)]; return (v.x + v.y * r + v.z * r * r * r * r) * (1.0 + v.w * (deep - 0.22)); }
+// The angle that one is turned by, of its throw: any at all, but behind a beach they
+// have grown before the wind, which goes one way there and lays the grass over too.
+fn scrubTurn(kind: u32, r: f32, up: vec3f, tangent: vec3f, bitangent: vec3f) -> f32 {
+  if (kind != ${SCRUB_KINDS.indexOf('dune')}u) { return r * 6.28318530718; }
+  let lee = cross(up, vec3f(0.31, 0.91, 0.27)); return atan2(dot(lee, bitangent), dot(lee, tangent)) + 0.9 * (r - 0.5);
+}
 `;
-export const scrubSize = (r, deep) => (0.40 + 0.30 * r + 0.50 * r * r * r * r) * (0.86 + 0.64 * deep);
-// The height of a root that is found on the processor goes to the card with that
-// depth in it: whole steps of the one, and the other in between.
-const FOOT = 32;
-export const scrubFoot = (height, deep) => (Math.floor(height * FOOT) + Math.min(0.96, Math.max(0, deep))) / FOOT;
-export const scrubDeep = (foot) => { const x = foot * FOOT; return x - Math.floor(x); };
+export const scrubSize = (kind, r, deep) => { const [a, b, c, d] = SIZES[kind]; return (a + b * r + c * r * r * r * r) * (1 + d * (deep - 0.22)); };
+// The height of a root that is found on the processor goes to the card with its kind
+// and that depth in it: whole steps of the one, and the others in between.
+const FOOT = 32, SORTS = 8;
+export const scrubFoot = (height, deep, kind = 0) => (Math.floor(height * FOOT) + (kind + Math.min(0.96, Math.max(0.03, deep))) / SORTS) / FOOT;
+const between = (foot) => { const x = foot * FOOT; return (x - Math.floor(x)) * SORTS; };
+export const scrubDeep = (foot) => between(foot) % 1;
+export const scrubKindOf = (foot) => Math.floor(between(foot));
 export const SCRUB_DEEP_WGSL = /* wgsl */`
-fn scrubDeep(foot: f32) -> f32 { return fract(foot * ${FOOT}.0); }
+fn scrubDeep(foot: f32) -> f32 { return fract(fract(foot * ${FOOT}.0) * ${SORTS}.0); }
+fn scrubKindOf(foot: f32) -> u32 { return u32(fract(foot * ${FOOT}.0) * ${SORTS}.0); }
 `;
-// How far a shrub has gone from green to the grey olive of a hillside that sees no
+// How far a hazel has gone from green to the grey olive of a hillside that sees no
 // rain all summer: by the ground in the middle of its cell, for both halves of the
 // scrub. High up and behind a beach it is of that sort too, wet country or no.
 export const scrubDry = (moist, high, sea) => Math.max(1 - ramp(-0.42, 0.12, moist), 0.55 * ramp(0.46, 0.70, high), 0.5 * (1 - ramp(6, 16, sea)));
 export const SCRUB_DRY_WGSL = /* wgsl */`
 fn scrubDry(moist: f32, high: f32, sea: f32) -> f32 { return max(max(1.0 - ramp(-0.42, 0.12, moist), 0.55 * ramp(0.46, 0.70, high)), 0.5 * (1.0 - ramp(6.0, 16.0, sea))); }
 `;
-// ...and what that makes of the colour of its leaves
+// ...and what that makes of the colour of a hazel's leaves, over what the
+// woods of the place are toned by. The other kinds (`dry` below nothing) have the
+// grey and the olive of dry country of their own: all of that hue made rust of them.
 export const SCRUB_TONE_WGSL = /* wgsl */`
-fn scrubTone(dry: f32, r: f32) -> vec3f {
+fn scrubTone(stand: vec3f, dry: f32, r: f32) -> vec3f {
+  if (dry < 0.0) { return mix(vec3f(dot(stand, vec3f(0.30, 0.59, 0.11))), stand, 0.4); }
   let own = fract(r * 7.31);
-  return mix(mix(vec3f(0.94, 1.0, 0.92), vec3f(1.12, 1.02, 0.84), own), mix(vec3f(1.42, 0.98, 1.62), vec3f(1.98, 1.14, 1.50), own), dry);
+  return stand * mix(mix(vec3f(0.94, 1.0, 0.92), vec3f(1.12, 1.02, 0.84), own), mix(vec3f(1.42, 0.98, 1.62), vec3f(1.98, 1.14, 1.50), own), dry);
 }
 `;
 // Whose scrub this is: other worlds have theirs by the cell (cell-sampling.js).
@@ -58,7 +79,8 @@ const mix = (a, b, t) => a + (b - a) * t;
 /**
  * @param ground  the sample of the landform there (h, river, rel, rock, crease)
  * @param steep   how far its cell lies off the level, 0 flat to 1 upright
- * @returns the chance that a place holds a shrub; how deep in a thicket it lies is left in scrubChance.deep
+ * @returns the chance that a place holds a shrub; how deep in a thicket it lies and how much of a rainforest it
+ *   is are left in scrubChance.deep and scrubChance.jungle
  */
 export function scrubChance(p, dir, ground, moist, cover, steep) {
   const sea = ground.h - p.seaLevel, high = ground.h / p.snowLineAt(Math.abs(dir.y));
@@ -83,12 +105,32 @@ export function scrubChance(p, dir, ground, moist, cover, steep) {
   // behind a beach: none that the sea still reaches, then a belt of its own
   const dune = 1 - ramp(7, 15, sea);
   chance = Math.max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
-  const jungle = cover > 0.08 ? p.rainforestAt(dir, ground.h, moist) * ramp(0.08, 0.40, cover) : 0;
-  chance = Math.max(chance, jungle * (0.20 + 0.30 * ramp(-0.30, 0.30, lie) + 0.30 * (1 - ramp(8, 34, ground.river))));
-  scrubChance.deep = Math.max(ramp(0.10, 0.56, chance), jungle) * holds;
-  return Math.min(SCRUB_MOST, chance) * holds;
+  const jungle = cover > 0.08 ? p.rainforestAt(dir, ground.h, moist) * ramp(0.08, 0.40, cover) : 0, wall = jungle * (1 - ramp(12, 44, ground.river));
+  chance = Math.max(chance, jungle * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall);
+  scrubChance.deep = Math.max(ramp(0.10, 0.56, chance), jungle) * holds; scrubChance.jungle = jungle;
+  return Math.min(mix(SCRUB_MOST, SCRUB_WALL, wall), chance) * holds;
 }
-scrubChance.deep = 0;
+scrubChance.deep = scrubChance.jungle = 0;
+
+/**
+ * Which of SCRUB_KINDS stands at a place that holds one. Each has its share of the
+ * country there, and those that stand together are mostly of one.
+ * @param roll  the shrub's own throw
+ */
+export function scrubKind(p, dir, ground, moist, jungle, roll) {
+  const sea = ground.h - p.seaLevel, high = ground.h / p.snowLineAt(Math.abs(dir.y)), k = p.R / SCRUB_WAVES[2] * 0.6;
+  const kin = p.nC.noise(dir.x * k - 61.7, dir.y * k + 17.3, dir.z * k + 5.9);
+  const rain = ramp(0.24, 0.56, jungle), wet = ramp(-0.10, 0.20, moist + 0.30 * (1 - ramp(6, 40, ground.river)));
+  const dune = (1 - rain) * (1 - ramp(6, 12, sea + 3 * kin)) * (1 - 0.5 * wet), up = (1 - rain - dune) * ramp(0.42, 0.56, high + 0.06 * kin), low = 1 - rain - dune - up;
+  const arid = low * (1 - ramp(-0.56, -0.34, moist + 0.10 * kin)), green = (low - arid) * wet, grey = low - arid - green, leafy = rain * (0.32 + 0.34 * (1 - ramp(8, 40, ground.river)));
+  let at = Math.min(0.9999, Math.max(0, 0.5 + 0.85 * kin + 0.55 * (roll - 0.5)));
+  if ((at -= leafy) < 0) return 6;
+  if ((at -= rain - leafy) < 0) return 5;
+  if ((at -= 0.88 * dune) < 0) return 4;
+  if ((at -= 0.94 * up) < 0) return 3;
+  if ((at -= 0.92 * arid + 0.08 * grey) < 0) return 2;
+  return at - (0.84 * grey + 0.08 * arid + 0.14 * green + 0.12 * dune) < 0 ? 1 : 0;
+}
 
 export const SCRUB_WGSL = /* wgsl */`
 // rainforestAt in terrain-height-field.js; land: how high it is, 0 to 1 (landT)
@@ -99,11 +141,11 @@ fn rainforest(d: vec3f, land: f32, moist: f32) -> f32 {
 }
 // ground: the height over the sea, the metres from a river, how rocky and how hollow it is;
 // above: the metres over the water of that river, whose floods keep its bars bare
-// (x: the chance; y: how deep in a thicket the place lies)
-fn scrubChance(d: vec3f, ground: vec4f, above: f32, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> vec2f {
+struct Scrub { chance: f32, deep: f32, jungle: f32 }
+fn scrubChance(d: vec3f, ground: vec4f, above: f32, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> Scrub {
   let sea = ground.x;
   let holds = (1.0 - ramp(0.17, 0.34, steep)) * (1.0 - ramp(0.45, 0.85, ground.z)) * ramp(0.3, 1.4, ground.y) * ramp(0.35, 1.0, above) * (1.0 - ramp(0.80, 0.94, high));
-  if (holds <= 0.0 || sea < 1.0) { return vec2f(0.0); }
+  if (holds <= 0.0 || sea < 1.0) { return Scrub(0.0, 0.0, 0.0); }
   let a = world.R / ${SCRUB_WAVES[0]}.0; let b = world.R / ${SCRUB_WAVES[1]}.0; let c = world.R / ${SCRUB_WAVES[2]}.0;
   let few = noise(1u, d * c + vec3f(23.1, -7.7, 41.9));
   let thicket = noise(2u, d.yzx * b + vec3f(-19.0, 5.5, 31.0));
@@ -121,7 +163,22 @@ fn scrubChance(d: vec3f, ground: vec4f, above: f32, moist: f32, cover: f32, stee
   let dune = 1.0 - ramp(7.0, 15.0, sea);
   chance = max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
   var jungle = 0.0; if (cover > 0.08) { jungle = rainforest(d, land, moist) * ramp(0.08, 0.40, cover); }
-  chance = max(chance, jungle * (0.20 + 0.30 * ramp(-0.30, 0.30, lie) + 0.30 * (1.0 - ramp(8.0, 34.0, ground.y))));
-  return vec2f(min(${SCRUB_MOST}, chance), max(ramp(0.10, 0.56, chance), jungle)) * holds;
+  let wall = jungle * (1.0 - ramp(12.0, 44.0, ground.y));
+  chance = max(chance, jungle * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall);
+  return Scrub(min(mix(${SCRUB_MOST}, ${SCRUB_WALL}, wall), chance) * holds, max(ramp(0.10, 0.56, chance), jungle) * holds, jungle);
+}
+// (scrubKind above; ground as for scrubChance)
+fn scrubKind(d: vec3f, ground: vec4f, moist: f32, high: f32, jungle: f32, roll: f32) -> u32 {
+  let kin = noise(1u, d * (world.R / ${SCRUB_WAVES[2]}.0 * 0.6) + vec3f(-61.7, 17.3, 5.9));
+  let rain = ramp(0.24, 0.56, jungle); let wet = ramp(-0.10, 0.20, moist + 0.30 * (1.0 - ramp(6.0, 40.0, ground.y)));
+  let dune = (1.0 - rain) * (1.0 - ramp(6.0, 12.0, ground.x + 3.0 * kin)) * (1.0 - 0.5 * wet); let up = (1.0 - rain - dune) * ramp(0.42, 0.56, high + 0.06 * kin); let low = 1.0 - rain - dune - up;
+  let arid = low * (1.0 - ramp(-0.56, -0.34, moist + 0.10 * kin)); let green = (low - arid) * wet; let grey = low - arid - green; let leafy = rain * (0.32 + 0.34 * (1.0 - ramp(8.0, 40.0, ground.y)));
+  var at = clamp(0.5 + 0.85 * kin + 0.55 * (roll - 0.5), 0.0, 0.9999);
+  at -= leafy; if (at < 0.0) { return 6u; }
+  at -= rain - leafy; if (at < 0.0) { return 5u; }
+  at -= 0.88 * dune; if (at < 0.0) { return 4u; }
+  at -= 0.94 * up; if (at < 0.0) { return 3u; }
+  at -= 0.92 * arid + 0.08 * grey; if (at < 0.0) { return 2u; }
+  return select(0u, 1u, at < 0.84 * grey + 0.08 * arid + 0.14 * green + 0.12 * dune);
 }
 `;

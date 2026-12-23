@@ -146,19 +146,7 @@ export class Scatter {
     this.flora = planet.flora || (planet.flora = buildFlora(planet));
     for (const kind of FLORA_KINDS) {
       if (kind === 'shrubFar' && !this.field) continue; // the ring of the CPU ends before it
-      // shrubs match the tree field's Lambert foliage lighting so they never
-      // frost white under sky reflections or turn pitch-black in mipmaps
-      let mat = new THREE.MeshLambertMaterial({
-        color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
-        map: this.flora.trees.atlas, alphaTest: 0.22,
-      });
-      mat.userData.coarse = kind === 'shrubFar';
-      const frame = this.shrubFrame || this.frame;
-      mat = applyWindSway(mat, SWAY[kind], true, frame);
-      const im = this.addMesh(planet, kind, this.flora[kind] || this.flora.trees.shrub.geometries.far, mat, frame);
-      im.customDepthMaterial.side = THREE.DoubleSide;
-      im.customDepthMaterial.map = this.flora.trees.atlas;
-      im.customDepthMaterial.alphaTest = 0.22;
+      this.addShrub(planet, kind, this.flora[kind] || this.flora.trees.shrub.geometries.far, this.flora.trees.shrub);
     }
     for (const [kind, geometryKey] of GRASS_LODS) this.addGrass(planet, kind, this.flora[geometryKey]);
     for (const kind in this.meshes) {
@@ -172,6 +160,25 @@ export class Scatter {
       };
     }
     this.lastKey = '';
+  }
+
+  // One level of one shrub; `slot` is where its leaves are in the trees' atlas
+  addShrub(planet, kind, geometry, { slot }) {
+    // shrubs match the tree field's Lambert foliage lighting so they never
+    // frost white under sky reflections or turn pitch-black in mipmaps
+    let mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
+      map: this.flora.trees.atlas, alphaTest: 0.22,
+    });
+    mat.userData.coarse = kind === 'shrubFar';
+    mat.userData.leafSlot = slot;
+    const frame = this.shrubFrame || this.frame;
+    mat = applyWindSway(mat, SWAY[kind], true, frame);
+    const im = this.addMesh(planet, kind, geometry, mat, frame);
+    im.customDepthMaterial.side = THREE.DoubleSide;
+    im.customDepthMaterial.map = this.flora.trees.atlas;
+    im.customDepthMaterial.alphaTest = 0.22;
+    return im;
   }
 
   addGrass(planet, kind, geometry, frame = this.frame) {

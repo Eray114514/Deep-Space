@@ -84,8 +84,9 @@ export const RUN = 256, SHOW_BYTES = 192;
  * @param range  how they thin out: \`band\`, the share over which one comes in, and \`widest\`, the most it grows for those that went
  * @param size   WGSL of fn sizeOf(what: u32, seed: u32, wider: f32) -> Size
  * @param struck whether they can be struck, as trees can
+ * @param turn   WGSL of the angle one is turned by, of `what`, `seed`, `up`, `tangent` and `bitangent`
  */
-export const showPass = (range, size, struck) => /* wgsl */`
+export const showPass = (range, size, struck, turn = 'randomLane(seed, 6u) * 6.28318530718') => /* wgsl */`
 struct Show {
   clip: mat4x4f, rowLengths: vec4f,
   eye: vec4f,                     // w: how far past its foot the tallest reaches, over its size
@@ -143,7 +144,7 @@ ${size}
   let slot = atomicAdd(&args[1], 1u); let room = u32(u.moved.w); if (slot >= room) { atomicMin(&args[1], room); return; }
   // from here on as plantTransform in vegetation-placement-wgsl.js
   let up = normalize(u.origin.xyz + root); let pole = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(up.y) > 0.93); let tangent = normalize(cross(pole, up)); let bitangent = cross(tangent, up);
-  let angle = randomLane(seed, 6u) * 6.28318530718; let axis = tangent * cos(angle) + bitangent * sin(angle); let side = cross(axis, up);
+  let what = pool[o + 4u]; let angle = ${turn}; let axis = tangent * cos(angle) + bitangent * sin(angle); let side = cross(axis, up);
   let struck = ${struck ? 'select(0u, struckBy(seed), u.viewport.w > 0.5)' : 'min(strikes[0].x, 0u)'}; let kin = it.kin; let row = 2.0 * f32(struck & 2047u) - 1.0;
   let m = mat4x4f(vec4f(axis * it.width, randomLane(seed, 3u)), vec4f(up * it.height, -100.0 - (it.crowd + 2.0 * round((1.0 - presence) * 31.0))), vec4f(side * it.width, it.roof),
     vec4f(root, select(kin, -4.0 * (row + select(0.0, 1.0, (struck & 2048u) != 0u)) - kin, struck != 0u)));

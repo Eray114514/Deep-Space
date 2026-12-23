@@ -27,7 +27,9 @@ import { buildFlora } from './flora.js';
 import { TIME, WIND, WIND_AXIS } from './shaders.js';
 import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
 import { BARKS } from './vegetation/bark-catalog.js';
-import { treesGrown } from './vegetation/tree-nursery.js';
+import { nursery, treesGrown } from './vegetation/tree-nursery.js';
+import { SCRUB_KINDS } from './vegetation/scrub-country.js';
+import { shrubEntries } from './vegetation/tree-species.js';
 import { barkLibrary, configureBark } from './vegetation/bark-library.js';
 import { STANDS, disposeTreeImpostors, treeImpostors } from './vegetation/tree-impostor.js';
 import { growCanopy } from './vegetation/canopy-texture.js';
@@ -482,9 +484,10 @@ export class FarFlora {
       canopy.b / mossLum * 0.075 * 0.6, temperate ? 0.75 : 0.3);
     this.distant = treePictures && this.sowBeyond?.(planet) || null;
     this.scrub = treePictures && this.sowScrub?.(planet) || null;
-    // (a world's one shrub, as a roster of its own)
-    this.scrubs = this.scrub && { atlas: trees.atlas, entries: [{ ...trees.shrub, kind: 0, stages: 7, stageScale: [1, 1, 1, 1],
-      geometries: { ...trees.shrub.geometries, horizon: trees.shrub.geometries.far } }] };
+    // (a world's shrubs, as a roster of their own: the individuals of a kind are what the
+    // stages of a tree are to it, and the first stands for all of them)
+    this.scrubs = this.scrub && { atlas: trees.atlas, entries: shrubEntries(trees, trees.detail ?? nursery.detail).map((entry) => ({ ...entry, kind: SCRUB_KINDS.indexOf(entry.name),
+      stages: 7, stageScale: [1, 1, 1, 1], geometries: { ...entry.geometries, horizon: entry.variant ? undefined : entry.geometries.far } })) };
     const scrubPictures = this.scrubs && treeImpostors(this.scrubs);
     this.tiers = [...(this.field ? FIELD_TIERS : TIERS), ...(this.distant ? [DISTANT_TIER] : []), ...(this.scrub ? [SCRUB_TIER] : [])].map((tier) => ({ tier, pictures: tier === SCRUB_TIER ? scrubPictures : treePictures })).map(({ tier, pictures }) => ({
       tier,

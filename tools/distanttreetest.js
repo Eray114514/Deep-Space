@@ -19,7 +19,7 @@ await page.goto(`http://127.0.0.1:${port}/__lab`);
 const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
   const THREE = await import('three'), { Planet } = await import('/src/planet.js'), { GroundPages } = await import('/src/webgpu/world/ground-pages.js');
   const { BATCH } = await import('/src/webgpu/world/ground-pages.js'), { DistantTrees } = await import('/src/webgpu/world/distant-trees.js'), { HOLD } = await import('/src/webgpu/world/distant-trees-wgsl.js'), { WORDS } = await import('/src/webgpu/world/distant-plants-wgsl.js');
-  const { DistantScrub } = await import('/src/webgpu/world/distant-scrub.js'), { SCRUB_CELL, SCRUB_DENSITY, SCRUB_LANES } = await import('/src/vegetation/scrub-country.js');
+  const { DistantScrub } = await import('/src/webgpu/world/distant-scrub.js'), { SCRUB_CELL, SCRUB_DENSITY, SCRUB_KINDS, SCRUB_LANES, scrubKindOf } = await import('/src/vegetation/scrub-country.js');
   const { CELL_FLOATS, contactSamples, cellPoint, describe, groveBit, plantSeed, randomLane } = await import('/src/vegetation/cell-sampling.js');
   const { treeAge, treeKind, treeStage } = await import('/src/vegetation/tree-lanes.js'), { KINDS, RAIN_KIND, WOOD_KINDS } = await import('/src/vegetation/tree-country.js');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }), stamps = timed && adapter.features.has('timestamp-query');
@@ -48,17 +48,17 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
     scrub.look(eye); const page = scrub.wanted.sort((a, b) => a.nearest - b.nearest)[0], slot = scrub.claim(true); if (slot.page) slot.page.whole = null; slot.page = page; slot.used = scrub.stamp; slot.turn++; page.whole = slot;
     scrub.sow([slot]); for (let i = 0; i < 200 && !slot.ready; i++) await new Promise((r) => setTimeout(r, 10));
     const count = slot.parts.at(-1), raw = await read(scrub.pool, slot.start * WORDS * 4, scrub.recipe.hold * WORDS * 4), U = new Uint32Array(raw), F = new Float32Array(raw), sown = new Map(), middle = new V(page.ux, page.uy, page.uz).multiplyScalar(planet.R);
-    for (let i = 0; i < count; i++) { const o = i * WORDS; sown.set(U[o + 3], new V(F[o], F[o + 1], F[o + 2]).add(middle)); }
-    const I = new Int32Array(scrub.scratch), [x0, y0, w, h] = I.subarray(8, 12), field = { wood: false, shrub: true, size: SCRUB_CELL, stride: SCRUB_LANES, heights: new Map() }; let planted = 0, same = 0, apart = 0, worst = 0;
+    for (let i = 0; i < count; i++) { const o = i * WORDS; sown.set(U[o + 3], Object.assign(new V(F[o], F[o + 1], F[o + 2]).add(middle), { kind: Math.floor((U[o + 4] & 127) / scrub.recipe.parts) })); }
+    const I = new Int32Array(scrub.scratch), [x0, y0, w, h] = I.subarray(8, 12), field = { wood: false, shrub: true, size: SCRUB_CELL, stride: SCRUB_LANES, heights: new Map() }; let planted = 0, same = 0, alike = 0, apart = 0, worst = 0; const kinds = SCRUB_KINDS.map(() => 0);
     for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
       const cell = describe(planet, { face: page.face, x, y, n: scrub.lattice }, field); if (!cell) continue;
       const settle = contactSamples(planet, cell, false, SCRUB_LANES, true, SCRUB_DENSITY);
       for (let lane = 0; lane < SCRUB_LANES ** 2; lane++) {
         if (settle[lane] < -48) continue; planted++; const seed = plantSeed(cell.seed, lane, 2), s = (lane % SCRUB_LANES + randomLane(seed, 1)) / SCRUB_LANES, t = (Math.floor(lane / SCRUB_LANES) + randomLane(seed, 2)) / SCRUB_LANES;
-        const root = cellPoint(cell, s, t).clone().addScaledVector(new V().fromArray(cell.data, 16), settle[lane]), other = sown.get(seed); if (!other) continue; same++; const gap = root.distanceTo(other); apart += gap; worst = Math.max(worst, gap);
+        const root = cellPoint(cell, s, t).clone().addScaledVector(new V().fromArray(cell.data, 16), settle[lane]), other = sown.get(seed), kind = scrubKindOf(settle[lane]); kinds[kind]++; if (!other) continue; same++; if (other.kind === kind) alike++; const gap = root.distanceTo(other); apart += gap; worst = Math.max(worst, gap);
       }
     }
-    shrubs.push({ site: name, planted, sown: count, same, extra: count - same, apart: apart / Math.max(1, same), worst });
+    shrubs.push({ site: name, kinds: Object.fromEntries(SCRUB_KINDS.map((k, i) => [k, kinds[i]]).filter(([, n]) => n)), alike, planted, sown: count, same, extra: count - same, apart: apart / Math.max(1, same), worst });
   }
   for (const [name, at] of Object.entries(sites)) {
     const dir = new V(...at).normalize(), eye = dir.clone().multiplyScalar(planet.R + planet.height(dir, planet.fullMaxFreq) + 2);
@@ -102,10 +102,10 @@ const results = await page.evaluate(async ({ spec, tuning, timed, detail }) => {
   }
   return { out, shrubs };
 }, { spec, tuning, timed, detail });
-let planted = 0, same = 0, union = 0, kinds = 0, scrubPlanted = 0, scrubSame = 0, scrubAll = 0;
+let planted = 0, same = 0, union = 0, kinds = 0, scrubPlanted = 0, scrubSame = 0, scrubAll = 0, scrubAlike = 0;
 for (const r of results.shrubs) {
-  scrubPlanted += r.planted; scrubSame += r.same; scrubAll += r.planted + r.extra;
-  console.log(`scrub ${r.site.padEnd(7)} planted ${String(r.planted).padStart(4)}, sown ${String(r.sown).padStart(4)}, the same ${(100 * r.same / Math.max(1, r.planted + r.extra)).toFixed(1)}% (missing ${r.planted - r.same}, extra ${r.extra}); ${r.apart.toFixed(2)} m apart, at worst ${r.worst.toFixed(1)}`);
+  scrubPlanted += r.planted; scrubSame += r.same; scrubAlike += r.alike; scrubAll += r.planted + r.extra;
+  console.log(`scrub ${r.site.padEnd(7)} planted ${String(r.planted).padStart(4)}, sown ${String(r.sown).padStart(4)}, the same ${(100 * r.same / Math.max(1, r.planted + r.extra)).toFixed(1)}% (missing ${r.planted - r.same}, extra ${r.extra}), of one kind ${(100 * r.alike / Math.max(1, r.same)).toFixed(1)}%; ${r.apart.toFixed(2)} m apart, at worst ${r.worst.toFixed(1)}; ${Object.entries(r.kinds).map(([k, n]) => k + ' ' + n).join(', ')}`);
 }
 console.log(`all the scrub together ${(100 * scrubSame / Math.max(1, scrubAll)).toFixed(1)}% of ${scrubAll}`);
 for (const r of results.out) {
@@ -118,4 +118,5 @@ await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]); 
 assert.equal(errors.length, 0, errors.join('\n'));
 assert.ok(planted > 2000, 'woods to compare: ' + planted);
 assert.ok(same > 0.97 * union, 'the same trees'); assert.ok(kinds > 0.97 * same, 'of the same kinds: ' + kinds / same); assert.ok(scrubPlanted > 2000 && scrubSame > 0.93 * scrubAll, 'the same scrub');
+assert.ok(scrubAlike > 0.97 * scrubSame, 'of the same kinds: ' + scrubAlike / scrubSame);
 process.exit(0);
