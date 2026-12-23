@@ -611,7 +611,8 @@ export class Landform {
     this.ashore(out, here, land, land - laid * (1 - sunk) * use);
     if (out.rel < 1e3) {
       const part = (1 - sunk) * use, deep = above * part - out.h; out.level = -deep;
-      if (deep > DROWNS[0]) { const bed = out.h + Math.min(out.rel, 0) * smooth(DROWNS[0], DROWNS[1], deep); out.h = mix(bed, out.h + cut * part, smooth(DROWNS[2], DROWNS[3], deep)); }
+      // (filled, it lies as the ground beside it does, which the coast has lifted less than so deep a bed)
+      if (deep > DROWNS[0]) { const bed = out.h + Math.min(out.rel, 0) * smooth(DROWNS[0], DROWNS[1], deep); out.h = mix(bed, this.coastal(land + cut * part, here), smooth(DROWNS[2], DROWNS[3], deep)); }
     }
     out.wet = main.wet; out.crease = crease; out.steep = main.steep; out.floor = 1e3 + (r.floor - 1e3) * use;
     return out.h;
@@ -777,6 +778,12 @@ export class Landform {
     const by = reach(flat), over = flat + by * _raw.sum; if (over <= 0) return;
     const q = 1 / Math.sqrt(x * x + z * z + 1e-12), e = PACE / this.R, east = by * (this.rags(x - z * q * e, y, z + x * q * e, see) - _raw.sum) / PACE + (z * out.gx - x * out.gz) * -q, south = by * (this.rags(x + x * y * q * e, y - e / q, z + y * z * q * e, see) - _raw.sum) / PACE + (x * y * out.gx + y * z * out.gz) * q - out.gy / q;
     out.shore = Math.max(h, STRAND * over / (Math.sqrt(east * east + south * south) + 0.0015)) + ASHORE * far;
+  }
+
+  // The height alone of ground laid at `land`, as ashore() leaves it
+  coastal(land, here) {
+    const low = 1 - smooth(RAGGED_TO[0], RAGGED_TO[1], Math.abs(land)); if (low) this.fathom(); const h = low ? land + low * _raw.sum : land;
+    return h >= ASHORE ? h : mix(h, landlocked(h), smooth(COAST[0], COAST[1], this.seaward(here)));
   }
 
   rags(x, y, z, see, from = 0, to = RAGGED.length) {
