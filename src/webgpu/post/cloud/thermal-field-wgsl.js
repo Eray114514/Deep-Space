@@ -218,15 +218,17 @@ fn deckWeather(q: vec3f) -> Column { return forecastAt(q); }
 
 fn gathered(place: vec3f, whole: Column) -> Column {
   let air = deckAir(place, whole, 5000.0);
-  let cover = min(whole.bounds.w, 1.0);
+  // Between great storms the sky opens. Small heaps are left there, in arcs and lines
+  // and some of them in a taller cluster.
+  let cover = mix(min(whole.bounds.w, 1.0), min(whole.bounds.w, CLEARING), air.clear);
   let level = coverLevel(cover) * air.spread + 1.4 * air.body;
   let here = 1.0 / (1.0 + exp(-1.7 * level / sqrt(air.hidden + 0.22)));
   let supply = supplied(here, gSupply);
   let thick = max(0.0, level + 0.4 * sqrt(air.hidden));
-  let rich = max(0.0, whole.bounds.w - 1.0);
+  let rich = max(0.0, whole.bounds.w - 1.0) * (1.0 - air.clear);
   var column = whole;
   column.carried = air.at - cloudRotate1(place);
-  column.bounds = vec4f(whole.bounds.x, whole.bounds.y * (0.52 + 0.35 * min(thick, 2.2)), supply.y, here + rich);
+  column.bounds = vec4f(whole.bounds.x, whole.bounds.y * (0.52 + 0.35 * min(thick, 2.2)) * mix(1.0, 0.68, air.clear), supply.y, here + rich);
   column.layers.x = supply.x;
   // What has risen in the heart of a gathering has to go somewhere. It spreads out in
   // a wide shield: over deep towers where they end, else along a front. From region to
@@ -247,7 +249,7 @@ fn gathered(place: vec3f, whole: Column) -> Column {
   if (whole.stormy > 0.0) {
     let deepest = smoothstep(0.5, 0.86, whole.storm);
     column.bounds.y = mix(column.bounds.y, max(column.bounds.y, 1.6), deepest);
-    column.bounds.z = mix(column.bounds.z - 900.0 * whole.stormy * (1.0 - deepest), max(column.bounds.z, 700.0), deepest);
+    column.bounds.z = mix(column.bounds.z - 900.0 * whole.stormy * (1.0 - deepest) * (1.0 - 0.8 * air.clear), max(column.bounds.z, 700.0), deepest);
     column.layers.z = mix(column.layers.z, -1000.0 + 3500.0 * smoothstep(-0.12, 0.6, whole.storm), whole.stormy);
     column.layers.w = mix(column.layers.w, 8500.0 + 400.0 * air.wide.g, smoothstep(0.0, 0.5, whole.stormy));
     column.layers.y = max(column.layers.y, 0.62 * smoothstep(0.0, 0.2, whole.storm));
