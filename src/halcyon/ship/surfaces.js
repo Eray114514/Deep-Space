@@ -202,7 +202,7 @@ export function finishTexture() {
 
 /* display intensities: the file's values are tuned as Cycles light sources */
 const EMISSIVE = {
-  'boarding-strip': 0.06,
+  'boarding-strip': 0.06, 'ramp-beacon': 0.05,
   'ion-liner': 0.72,
   'position-port': 1.7, 'position-starboard': 1.7, 'drive-slit': 1.40, 'radiator-core': 0.65, lampWarm: 1.26, lampCool: 1.24, lampAmber: 2.6, lampCyan: 1.5, lampStrip: 2.2,
   lampNeutral: 1.5, lampHab: 1.6, lampGuide: 0.9, lampWhite: 4.0, lampRed: 5.0, lampGreen: 5.0, strobe: 0.05,

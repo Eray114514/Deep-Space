@@ -96,7 +96,7 @@ try {
   }, { shape: EXHAUST_SHAPE, facets: CHEVRON });
   assert.ok(injectors.hits.length === 24 && injectors.hits.every(d => d !== null && Math.abs(1 - d) < 0.01),
     'exhaust sheets meet all 24 injector windows ' + JSON.stringify(injectors.hits));
-  assert.deepEqual(injectors.lamps, [0, 0], 'boarding lights are dark in flight');
+  assert.ok(injectors.lamps.length >= 2 && injectors.lamps.every(v => v === 0), 'boarding lights are dark in flight');
   // An all-white default vertex colour makes every tile a fully masked groove.
   // Check the packed asset, and ray-test the actual doors against the hull.
   const underside = await page.evaluate(() => {

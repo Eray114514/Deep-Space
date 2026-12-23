@@ -32,6 +32,10 @@ fn hullBounce(c: vec3f, gain: f32, tint: f32) -> vec3f {
   let cool = smoothstep(0.0, 0.24 * y + 0.0001, max(c.b, c.g) - c.r);
   return mix(c, vec3f(y), tint * cool) * mix(1.0, gain, U.uHullAir);
 }
+// What hullBounce and exteriorFinish leave of the skylight at a baked occlusion.
+fn hullSky(shut: f32) -> f32 {
+  return mix(1.0, 0.78, U.uHullAir) * (1.0 - 0.40 * shut) * (1.0 - 0.72 * smoothstep(0.66, 0.94, shut));
+}
 fn probeLocalDir(world: vec3f) -> vec3f {
   return normalize((U.uWorldToShip * vec4f(world, 0)).xyz);
 }
@@ -240,10 +244,17 @@ ${paneWater}
     reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 1.0, 0.66);
   }` : ''}
   ${spec && !spec.interior ? `
+  let mirrored = max(reflectedLight.indirectSpecular, vec3f(1e-5));
   reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 0.78, 0.82);
   reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 0.56, 0.80);
   clearcoatSpecularIndirect = hullBounce(clearcoatSpecularIndirect, 0.72, 0.62);
-  ${exteriorFinish(true, !!spec.coat)}` : ''}
+  ${exteriorFinish(true, !!spec.coat)}
+  // Later passes take the skylight (sky-share.js) and the probe's reflection
+  // (reflection-wgsl.js) off again, to put what is near in their place. The paint
+  // greys both and the bake dims them: on record goes what is left. If more blue
+  // is taken off than there is, metal turns red.
+  // @lighting exportMaterial(normal, material.roughness, material.metalness, material.diffuseColor * hullSky(vShipPaint.b));
+  // @lighting lightingEnvironment = packRadiance(unpackRadiance(lightingEnvironment) * reflectedLight.indirectSpecular / mirrored * (1.0 - U.clearcoat * F_Schlick(vec3f(0.04), 1.0, saturate(dot(geometryClearcoatNormal, geometryViewDir))).x));` : ''}
   var outgoing = (reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)
     +(reflectedLight.directSpecular + reflectedLight.indirectSpecular) + totalEmissiveRadiance;
   if (U.clearcoat > 0) {

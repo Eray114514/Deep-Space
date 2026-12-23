@@ -1171,6 +1171,7 @@ export class ShipView {
     const swing = this.rampSwing();
     driveRamp(this.ship.ext, swing * RAMP_MAX_SWING);
     this.ship.rampT = swing;
+    this.ship.rampMoving = Math.abs(this.rampT - target) > 1e-4;
 
     if (this.parkedCamBlend < 1) {
       this.parkedCamBlend = Math.min(1, this.parkedCamBlend + dt / (this.returnLens === null ? 0.70 : this.returnSpan));

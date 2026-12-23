@@ -60,10 +60,11 @@ def plate_field(k, key, xs, zs, top=0.008, thick=0.02, hatch=None):
 
 
 def field_bay_floor(k):
-    zs = [5.50 + 0.98 * n for n in range(11)]                # 5.50 .. 15.30
+    zs = [5.50 + 0.98 * n for n in range(10)] + [14.96]      # up to the portal's threshold
     plate_field(k, 'deckTread', [-1.57, -0.523, 0.523, 1.57], zs)
     for s in (-1, 1):
-        plate_field(k, 'deckTread', sorted((s * 1.71, s * 2.84)), zs)
+        # Beside the portal the stern cuts in: these end at the bulkhead.
+        plate_field(k, 'deckTread', sorted((s * 1.71, s * 2.84)), zs[:-1] + [14.80])
 
 
 def build(k):

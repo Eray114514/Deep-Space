@@ -34,10 +34,11 @@ def spindle(name, a, b, profile, n=24):
         f.material_index = palette.index(m)
         if n>8 and abs(f.normal.dot(w))<.32:
             f.use_smooth = True
+    return ob
 
 
 def cylinder(name,a,b,r,m,n=24,r2=None):
-    spindle(name,a,b,[(0,r,m),((Vector(b)-Vector(a)).length,r2 or r,m)],n)
+    return spindle(name,a,b,[(0,r,m),((Vector(b)-Vector(a)).length,r2 or r,m)],n)
 
 
 def clipped(w,l,cut):
