@@ -4,6 +4,7 @@ import * as THREE from '../../vendor/three.core.js';
 import { direction, mixBits } from './cell-grid.js';
 import { riverBank } from './river-bank.js';
 import { blowdown } from './woodland-pattern.js';
+import { landColourAt } from '../landform/palette.js';
 import { SCRUB_DENSITY, SCRUB_MOST, SCRUB_WALL, growsScrub, scrubChance, scrubDry, scrubFoot, scrubKind } from './scrub-country.js';
 import { coldAt, treeCountry, wetAt } from './tree-country.js';
 
@@ -399,7 +400,7 @@ export function describe(p,cell,field) {
   // A tree cell has no grass or shrubs: those two slots hold the grove bits.
   if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=openDensity*area; }
   if (!wood && !shrub) {
-    p.colorAt(centre,h,0.08,64,tint);
+    if (solved) landColourAt(p,centre,h,0.08,tint,true); else p.colorAt(centre,h,0.08,64,tint);
     if (solved) {
       // the leaves are those of the soil that carries them, not of the stones between
       const heath=p._land[2], k=0.85*land.high;
