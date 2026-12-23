@@ -144,16 +144,18 @@ export function meadowBreed(planet) {
   return 'meadow';
 }
 
-class Builder {
+export class Builder {
   constructor() {
     this.pos = []; this.nrm = []; this.col = []; this.idx = [];
     this.blades = [];
     this.details = [];
     this.leafUV = [];
+    this.silk = [];   // 1 at a vertex of a plume (plume-grass.js)
   }
   get count() { return this.pos.length / 3; }
-  vertex(p, n, c) {
+  vertex(p, n, c, silk = 0) {
     this.pos.push(p[0], p[1], p[2]); this.nrm.push(n[0], n[1], n[2]); this.col.push(c[0], c[1], c[2]);
+    this.silk.push(silk);
     return this.count - 1;
   }
   strip(first, keep) {
@@ -180,7 +182,7 @@ class Builder {
 // Each surviving edge widens around its own centreline. Redundant rows meet
 // the tip, leaving exactly the triangles of the next mesh. Removed blades
 // close edge to edge, so even in tall grass their tips never slide sideways.
-function reducePatch(src, geometry, level) {
+export function reducePatch(src, geometry, level) {
   const dst = new Builder();
   const target = new Int32Array(src.count).fill(-1);
   const positions = geometry.attributes.position.array.slice();
@@ -194,25 +196,27 @@ function reducePatch(src, geometry, level) {
       }
       continue;
     }
-    const start = dst.count;
-    const rows = level === 1 && keep === 2 ? 2 : 1;
+    const start = dst.count, silk = src.silk[first];
+    // (the head of a plumed grass stays the spindle it is, a little fuller for those that went)
+    const rows = level === 1 && keep === 2 || silk && tip - first > 3 ? 2 : 1;
     // A single triangle has less area than a curved strip of the same width.
-    const width = level === 2 ? 1.95 : rows === 2 ? 1.95 : 2.85;
+    const width = silk ? 1.6 : level === 2 ? 1.95 : rows === 2 ? 1.95 : 2.85;
+    if (silk) dst.bladeEnd ??= dst.idx.length;
     for (let i = first; i < first + rows * 2; i += 2) {
       const centre = scale(add(xyz(src.pos, i), xyz(src.pos, i + 1)), 0.5);
       for (const j of [i, i + 1]) {
         const p = add(centre, scale(sub(xyz(src.pos, j), centre), width));
-        target[j] = dst.vertex(p, xyz(src.nrm, j), xyz(src.col, j));
+        target[j] = dst.vertex(p, xyz(src.nrm, j), xyz(src.col, j), silk);
       }
     }
-    const end = dst.vertex(xyz(src.pos, tip), xyz(src.nrm, tip), xyz(src.col, tip));
+    const end = dst.vertex(xyz(src.pos, tip), xyz(src.nrm, tip), xyz(src.col, tip), silk);
     target.fill(end, first + rows * 2, tip + 1);
     dst.strip(start, keep);
   }
   for (const { start, end, root } of src.details) {
     for (let i = start; i < end; i++) positions.set(root, i * 3);
   }
-  const next = matchMeadowColor(dst.geometry(), geometry.userData.meadowColor);
+  const next = matchMeadowColor(dst.geometry(dst.bladeEnd), geometry.userData.meadowColor);
   if (level === 2) calmMeadow(next, 0.45);
   // Use the final, colour-matched attributes as endpoints (including normals
   // on rows folded into the tip). Wind and footsteps act after interpolation.
@@ -248,13 +252,13 @@ function reducePatch(src, geometry, level) {
 
 // Normals lean far towards straight up so the sward shades with the field,
 // keeping a little of each surface's own facing for depth (as before).
-const upish = (n, keep = 0.32) => norm([n[0] * keep, Math.abs(n[1]) * keep + 1, n[2] * keep]);
+export const upish = (n, keep = 0.32) => norm([n[0] * keep, Math.abs(n[1]) * keep + 1, n[2] * keep]);
 
 // Bake the sky occluded by neighbouring blades once, on the full patch.
 // Each strip casts onto the vertices underneath it. Push the lighting normal
 // towards the open side, so light from a gap also reaches the shorter shoots.
 // Carry this same field through the reductions, including the morph targets.
-function shelterPatch(b) {
+export function shelterPatch(b) {
   const samples = [];
   for (const { first, tip } of b.blades) {
     const root = 3 * first;
@@ -660,7 +664,7 @@ function meanColor(b, end) {
 
 // Seen from so far that a blade is a pixel or less, light and dark ones side by
 // side are dots strewn on the ground: draw them in toward the colour they add up to.
-function calmMeadow(geometry, share) {
+export function calmMeadow(geometry, share) {
   const { array } = geometry.attributes.color, mean = geometry.userData.meadowColor;
   for (let i = 0; i < array.length; i++) array[i] += (mean[i % 3] - array[i]) * share;
   return geometry;

@@ -41,6 +41,7 @@ import { SURFACE_INTERACTION_CAP } from '../../../surface-interaction.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, woodChartTextures, woodChartWGSL, woodCharts } from '../../../vegetation/understorey-light.js';
 import { SLOT_SHRUB, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
 import { LAMBERT_PARS_WGSL, DISTURBANCE_WGSL } from './farflora-wgsl.js';
+import { SILK_WGSL } from '../plume-sward-wgsl.js';
 import { LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
 
 const LEAF_SKIN = 0.03;
@@ -487,7 +488,7 @@ ${card ? `@group(2) @binding(1) var mapTex: texture_2d<f32>;
 @group(2) @binding(2) var mapSampler: sampler;` : ''}${sprig ? '\n@group(2) @binding(15) var leafDetail: texture_2d<f32>;\n@group(2) @binding(10) var leafTable: texture_2d<f32>;' : ''}
 @group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
 ${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${patchWind ? '' : woodChartBindings(2, 4) + woodChartWGSL('U')}
-${DISTURBANCE_WGSL}
+${DISTURBANCE_WGSL}${patchWind ? SILK_WGSL : ''}
 
 ${motionCode}
 
@@ -541,8 +542,13 @@ ${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
 ${morph ? `  let row = floor(leafCode / 256.0);
   out.vMapUv = (vec2f(leafCode - row * 256.0, row) - vec2f(127.0, 1.0)) / 127.0;` : ''}
   out.vColor = vec4f(1.0);
-  out.vColor = vec4f(out.vColor.rgb * color, out.vColor.a);
-  out.vColor = vec4f(out.vColor.rgb * instanceColor.rgb, out.vColor.a);
+${patchWind ? `  // The heads of silver grass say by a colour below zero that they are silk
+  // (procgen/plume-grass.js). It is their own whatever the ground is, times what
+  // the plant brings along. In alpha, over 1: how squarely the sun meets their hairs.
+  let silk = color.r < 0.0;
+  out.vColor = vec4f(abs(color) * select(instanceColor.rgb, vec3f(placed[1].w), silk),
+    1.0 + select(0.0, fibreLight(normalize(placed[1].xyz), U.uFoliageSunDir), silk));` : `  out.vColor = vec4f(out.vColor.rgb * color, out.vColor.a);
+  out.vColor = vec4f(out.vColor.rgb * instanceColor.rgb, out.vColor.a);`}
 ${fern ? `  let frond = fernPose(position, normal, instanceMatrix);
   out.vColor *= vec4f(1.0 + vec3f(0.19, -0.14, -0.29) * max(frond.age, 0.0)
     + vec3f(0.15, 0.22, 0.08) * max(-frond.age, 0.0), 1.0);
@@ -572,7 +578,7 @@ ${!card ? `  // A low runner can emerge into the sun only a few cm above
   out.vFoliageTip = mix(out.vFoliageTip, smoothstep(0.012, 0.15, transformed.y), 0.43);` : ''}
   transformed = windSway(transformed, instanceMatrix${patchWind ? ', vec2f(placed[2].w, placed[3].w)' : ''});
   // a level with no pixel of the plant to show is not drawn at all
-  if (out.vScatterKeep.x <= 0.0 || out.vScatterKeep.y <= 0.0 || out.vScatterKeep.z >= 1.0) { transformed = vec3f(0.0); }
+  if (out.vScatterKeep.x <= 0.0 || out.vScatterKeep.y <= 0.0 || out.vScatterKeep.z >= 1.0${patchWind ? ' || (silk && placed[1].w <= 0.0)' : ''}) { transformed = vec3f(0.0); }
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = instanceMatrix * mvPosition;
   mvPosition = object.modelViewMatrix * mvPosition;
@@ -653,7 +659,13 @@ ${morph ? `  // Evaluate fine venation only while resolvable. Measure the footpr
   // before branching so derivatives stay uniform at the leaf silhouette.
   let uv = in.vMapUv;
   let footprint = fwidth(uv);
-  if (uv.y >= 0.0 && in.vFogDepth < 6.0) {
+  ${patchWind ? `if (uv.y > 1.2) {
+    // a strand of a head: hairs off a thread, which is the darker for being thick
+    let whole = smoothstep(7.0, 12.0, in.vFogDepth);
+    let hair = mix(silkHair(uv.x, (uv.y * 127.0 - 199.0) / 50.0, footprint * vec2f(1.0, 2.54)), 1.0, whole);
+    if (hair < scatterGrain(floor(in.position.xy) + vec2f(11.0, 43.0))) { discard; }
+    diffuseColor = vec4f(diffuseColor.rgb * mix(mix(0.62, 1.22, smoothstep(0.0, 0.6, abs(uv.x))), 1.0, whole), diffuseColor.a);
+  } else ` : ''}if (uv.y >= 0.0 && in.vFogDepth < 6.0) {
     let x = abs(uv.x);
     let rib = 1.0 - smoothstep(0.015, 0.052 + footprint.x, x);
     let run = uv.y * 6.8 - x * (1.43 - 0.52 * uv.y) - x * x * 0.26;
@@ -760,8 +772,9 @@ ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight fol
     `    // a dead blade lets less through than a live one, and does not turn it gold
     let live = smoothstep(0.90, 1.32, diffuseColor.g / max(diffuseColor.r, 1e-4));
     let sssTint = diffuseColor.rgb * mix(vec3f(0.72, 0.66, 0.44), vec3f(1.55, 1.32, 0.44), live);
-    reflectedLight.directDiffuse += sssTint * U.uFoliageSunRadiance
-      * (0.17 + 1.38 * backScatter) * tipW * mix(0.56, 1.0, sunVis) * sunShadow;`}
+    let through = sssTint * ((0.17 + 1.38 * backScatter) * tipW);
+    reflectedLight.directDiffuse += ${patchWind ? 'select(through, diffuseColor.rgb * silkThrough(dot(fView, -U.uFoliageSunDir)) * (in.vColor.a - 1.0), in.vColor.a > 1.01)' : 'through'} * U.uFoliageSunRadiance
+      * mix(0.56, 1.0, sunVis) * sunShadow;`}
 ${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
     // reflection on the side turned away from the sun.
     let sun = (frame.viewMatrix * vec4f(U.uFoliageSunDir, 0.0)).xyz;

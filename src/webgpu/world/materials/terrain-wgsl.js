@@ -187,6 +187,9 @@ var<private> gStrand: f32 = 0.0;         // on a beach, whatever it is made of
 var<private> gShoreStony: f32 = 0.0;     // share of that beach that is stones, not sand
 var<private> gSurfaceRoughness: f32 = 0.82;
 var<private> gGrassCanopy: f32 = 0.0;
+var<private> gSilver: f32 = 0.0;         // share of this pixel that is a stand of silver grass too far to be planted (plumeSeen)
+var<private> gSilverGlow: vec3f = vec3f(0.0); // what comes through its silk, over the sunlight there
+var<private> gSilverTilt: vec3f = vec3f(0.0); // of its top, in the planet's frame
 var<private> gNearK: f32 = 0.0;          // how much of the pixel is scanned ground
 var<private> gScanSlope: vec2f = vec2f(0.0);  // scan relief, along the chart's T and B
 var<private> gSink: vec3f = vec3f(0.0);  // how far along the wall the eye sees past this place
@@ -1015,6 +1018,17 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         // (close by the blades themselves have the heights)
         let depth = clamp(vExtra.z, 0.0, 1.0); let tall = 0.46 * select(1.0 + 2.9 * (depth - 0.5), 0.42 + 1.16 * depth, depth < 0.5) * smoothstep(60.0, 180.0, viewDist);
         base *= mix(vec3f(1.0), swardSeen(terrainDetailPosition(), rise, c, tall, -(U.uTerrainViewToLocal * dpdx(vViewPosition)), -(U.uTerrainViewToLocal * dpdy(vViewPosition))), grassy);
+        // Silver grass, by the same share as the planted cells have it, where what
+        // is planted thins out. Nearer, this under it would be a pale sand the
+        // blades are dark against, for what they glow with is theirs and not the soil's.
+        gSilver = grassy * smoothstep(170.0, 480.0, viewDist) * plumeShare(depth * (1.0 - 0.35 * c.z) * (1.0 - 0.25 * c.x), c);
+        if (gSilver > 0.002) {
+          let dx = dpdx(vViewPosition); let dy = dpdy(vViewPosition); let major = max(max(length(dx), length(dy)), 0.001); let minor = length(cross(dx, dy)) / major;
+          let q = meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns); let a = normalize(cross(vec3f(0.31, 0.91, 0.27), rise));
+          let seen = plumeSeen(q, plumeBank(q), -normalize(terrainDetailPosition()), U.uCanopySun, rise, a, cross(rise, a), base,
+            min(major, minor * 1.3 + 0.09 * major), meadowWave(q, U.uTime) * min(1.0, 2.0 * U.uMeadowWind.z));
+          base = mix(base, seen.colour, gSilver); gSilverGlow = seen.glow * gSilver; gSilverTilt = seen.tilt * gSilver;
+        }
       }
 //#old
       let t = pow(clamp((hgt - U.uT0) / U.uTSpan, 0.0, 1.0), U.uTCurve);
@@ -2231,7 +2245,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       // As individual stems run out of pixels, let the ground carry their
       // shade and the same groups of green and ripened shoots. Filter the
       // smaller groups first, particularly on slopes seen edge-on.
-      let blades = pastureCover * farK * smoothstep(8.0, 34.0, viewDist)
+      let blades = pastureCover * farK * smoothstep(8.0, 34.0, viewDist) * (1.0 - gSilver)
         * (1.0 - smoothstep(1400.0, 3800.0, viewDist));
       if (blades > 0.001) {
         // Use the short axis for grass silhouettes. The cross product
@@ -2462,7 +2476,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   roughnessFactor = mix(roughnessFactor, clamp(gSurfaceRoughness, 0.30, 1.0), gNearK * 0.8);
   roughnessFactor *= 1.0 - mix(0.52, 0.10, smoothstep(12.0, 60.0, length(vViewPosition))) * gBankWet;
   diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.40, 0.41, 0.39), gBankWet), diffuseColor.a);
-  roughnessFactor = mix(roughnessFactor, max(roughnessFactor,0.96), gGrassCanopy);
+  roughnessFactor = mix(roughnessFactor, max(roughnessFactor,0.96), max(gGrassCanopy, gSilver));
   roughnessFactor = mix(roughnessFactor, bedRoughness, bedWeight);
   let metalnessFactor = U.metalness;
 //#land
@@ -2525,7 +2539,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       normal = normalize(normal + localPerturb * U.uTerrainViewToLocal);
     }
     let scanPerturb = U.uScanFrame[0] * gScanSlope.x + U.uScanFrame[1] * gScanSlope.y;
-    normal = normalize(normal + (scanPerturb + gScanTilt + bedSlope + gCrag * (1.0 - 0.7 * gSnowW)) * U.uTerrainViewToLocal);
+    normal = normalize(normal + (scanPerturb + gScanTilt + gSilverTilt + bedSlope + gCrag * (1.0 - 0.7 * gSnowW)) * U.uTerrainViewToLocal);
     let toEye = normalize(vViewPosition); normal = normalize(normal + toEye * max(0.14 - dot(normal, toEye), 0.0));
     // (crowns stand upright, whatever the slope and its stones do)
     normal = normalize(mix(normal, normalize(vLocalPos) * U.uTerrainViewToLocal, gCanopyFar));
@@ -2618,6 +2632,11 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
 
 ${SURFACE_LIGHTING_WGSL}
   reflectedLight.directSpecular *= gSparks;
+//#land
+  // (directLight is the sun as it came through the air and the shadows to here)
+  if (gSilver > 0.002 && lights.numDirectionalLights > 0u) { reflectedLight.directDiffuse += gSilverGlow * directLight.color * RECIPROCAL_PI; }
+//#old
+//#end
 //#land
   // The slopes of running water are spread as a bell is: it has none of the wide
   // sheen about its glitter that a rough solid has.

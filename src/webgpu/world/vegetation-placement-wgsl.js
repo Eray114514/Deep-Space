@@ -126,11 +126,19 @@ export const generatePlant = /* wgsl */`
   // One mesh to each sort of grass, and a broad patch far off is of one sort too.
   // A plant is of the sort that holds the ground a pace from it, and one in
   // twelve has strayed further: that is how two stands run into each other.
-  var sort=0u;
-  if (!tree && !shrub && (u.config.w>=16u || (u.stage.y>0.0 && dot(country,vec3f(1.0))>0.0))) {
+  // Where the sward is deepest it is silver grass: a sort by itself (SILVER), of
+  // fewer plants and larger ones, and the ordinary meadow leaves it room.
+  var sort=0u; let mine=u.config.w&63u;
+  let bank=mix(mix(cell.dy.w,cell.twist.w,s),mix(cell.up.w,cell.tint.w,s),t);
+  let silver=!tree && !shrub && (u.config.w&64u)!=0u && plumeShare(bank,country)>randomLane(seed,26u);
+  if (!tree && !shrub && silver!=(mine==16u+SILVER)) { return; }
+  if (silver) {
+    if (randomLane(seed,29u)>select(0.88,0.72,u.stage.y==0.0)) { return; }
+    sort=SILVER;
+  } else if (!tree && !shrub && (mine>=16u || (u.stage.y>0.0 && dot(country,vec3f(1.0))>0.0))) {
     let far_=select(0.8,7.0,randomLane(seed,21u)<0.083); let off=(vec3f(randomLane(seed,20u),randomLane(seed,24u),randomLane(seed,25u))-0.5)*far_;
     sort=standAt(meadowCoords(plane+off,u.coverPhase,u.lod.w),country).sort;
-    if (u.config.w>=16u && sort!=u.config.w-16u) { return; }
+    if (mine>=16u && sort!=mine-16u) { return; }
   }
   let settle=groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree,shrub,lanes);
   // (in the water, or where no shrub grows: DROWNED in cell-sampling.js)
@@ -162,7 +170,6 @@ export const generatePlant = /* wgsl */`
   } else {
     // Cropped turf, an ordinary meadow, or a prairie to the waist: the depth
     // runs smoothly across cells, and every plant differs a little from it.
-    let bank=mix(mix(cell.dy.w,cell.twist.w,s),mix(cell.up.w,cell.tint.w,s),t);
     if (bank<0.0) { return; }
     // Poor ground is never covered: the plants stand apart round the same
     // bare places the soil shows (groundWear in the terrain's shader).
@@ -170,10 +177,14 @@ export const generatePlant = /* wgsl */`
     if (poor>0.01 && groundWear(root,u.coverPhase,u.lod.w)+0.22*(randomLane(seed,22u)-0.5)>1.02-0.62*poor) { return; }
     let depth=clamp(bank+(randomLane(seed,10u)-0.5)*0.16,0.0,1.0);
     let tall=max(depth-0.5,0.0);
-    height*=select(1.0+2.9*tall,0.42+1.16*depth,depth<0.5);
-    if (u.stage.y>0.0) { height*=SWARD_RISE[sort]; }   // (a near one has its height in its mesh)
-    // Cropped turf spreads sideways into the gaps between crowns.
-    width*=select(1.0+0.7*tall,1.24-0.48*depth,depth<0.5);
+    if (silver) {
+      height*=plumeRise(bank); spread=1.4*height/width;   // (its swells come on top of that: plumeBank)
+    } else {
+      height*=select(1.0+2.9*tall,0.42+1.16*depth,depth<0.5);
+      if (u.stage.y>0.0) { height*=SWARD_RISE[sort]; }   // (a near one has its height in its mesh)
+      // Cropped turf spreads sideways into the gaps between crowns.
+      width*=select(1.0+0.7*tall,1.24-0.48*depth,depth<0.5);
+    }
     sward=depth;
   }
   `;
@@ -215,6 +226,7 @@ export const plantTransform = /* wgsl */`
   var attr=vec3f(0.94+0.12*variation);
   var meadowUV=vec4f(0.0);
   var wave=0.0;
+  var silk=0.0;   // how bright the heads of silver grass are, 0 where it has none
   // (what grows in a rainforest is at home under its trees)
   if (shrub && species<5u && distanceToEye < 78.0) {
     let bed = forestBed(root-u.eye.xyz)*(1.0-smoothstep(42.0,78.0,distanceToEye));
@@ -243,13 +255,18 @@ export const plantTransform = /* wgsl */`
     // Keep roots fixed while nearby stems lean together. Body-local
     // directions and a shared phase keep the silhouette through LOD swaps.
     stem=normalize(up+cross(up,vec3f(0.31,0.91,0.27))*stand.w);
+    if (silver) {
+      let it=plumeBank(meadowUV); let a=normalize(cross(vec3f(0.31,0.91,0.27),up));
+      stem=normalize(up+(a*it.way.x+cross(up,a)*it.way.y)*it.lean); height*=it.swell;
+      silk=select(0.0,1.0+it.open*wave*clamp(2.0*(u.lod.x-1.0),0.0,1.0),randomLane(seed,28u)<it.bloom);
+    }
     // Broad patches average the colour of many crowns. Leave individual
     // blade variation in the mesh, but suppress patch-sized dark dots.
     // (what has dried out is one straw, with no blue of the living in it)
     let average=mix(tone,mix(vec3f(1.10,1.12,1.22),vec3f(1.04,1.01,0.86),country.x),select(0.74*smoothstep(30.0,95.0,distanceToEye),0.84,wide));
     attr=cell.tint.rgb*average*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded);
     // (the tint is the ground's, which is painted as all its sorts together)
-    attr*=select(vec3f(1.0),SWARD_TONE[sort],wide)/swardMean(country).rgb;
+    attr*=select(vec3f(1.0),SWARD_TONE[min(sort,SORTS-1u)],wide && !silver)/swardMean(country).rgb;
     attr*=mix(vec3f(1.0),stand.rgb,0.32+0.68*smoothstep(3.0,14.0,distanceToEye));
     attr*=1.0+0.105*wave*clamp(u.lod.x-1.0,0.0,1.0);
     // Sample once per accepted tuft, not once per blade vertex. The crown
@@ -257,6 +274,7 @@ export const plantTransform = /* wgsl */`
     if (distanceToEye<480.0) {
       let shade=grassShelter(root-u.eye.xyz)*(1.0-smoothstep(360.0,480.0,distanceToEye));
       attr*=1.0-vec3f(0.55,0.40,0.47)*shade; // (dark and green: the light there is blue enough)
+      silk*=1.0-0.47*shade;
       if (distanceToEye < 82.0) {
         let bed = forestBed(root-u.eye.xyz) * (1.0-smoothstep(44.0,78.0,distanceToEye));
         let retreat = smoothstep(0.27,0.99,bed.x);

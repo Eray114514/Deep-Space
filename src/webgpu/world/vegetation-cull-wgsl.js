@@ -108,14 +108,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       // distant patches. The broad field enters in world metres, even on zoom.
       var keep=1.0-smoothstep(0.62,1.0,rim);
       keep*=mix(1.0,u.stage.x,smoothstep(16.0,36.0,distanceToEye));
+      // (so tall, they hide one another from afar: fewer will do)
+      if (silver && u.stage.y==0.0) { keep*=mix(1.0,0.66,smoothstep(24.0,60.0,distanceToEye)); }
       if (u.stage.y>0.0) { keep*=smoothstep(0.8*u.stage.y,1.2*u.stage.y,distanceToEye); }
-      if (u.config.w==1u) {
+      if ((u.config.w&63u)==1u || (u.config.w&128u)!=0u) {
         // Above a field the terrain represents the crowns. Against the
         // skyline draw their actual profile, only on grass-bearing slopes.
         let n=cross(cell.dx.xyz+cell.twist.xyz*t,cell.dy.xyz+cell.twist.xyz*s);
         let normal=n*inverseSqrt(max(1e-8,dot(n,n)));
         let angle=abs(dot(normal,root-u.eye.xyz))/max(1.0,distanceToEye);
-        keep*= (1.0-smoothstep(0.12,0.42,angle))*smoothstep(0.89,0.98,abs(dot(normal,cell.up.xyz)));
+        keep*= (1.0-select(smoothstep(0.12,0.42,angle),smoothstep(0.18,0.48,angle),silver))*smoothstep(0.89,0.98,abs(dot(normal,cell.up.xyz)));
       }
       presence=clamp((keep*1.12-rank)/0.12,0.0,1.0);
       if (presence<=0.0) { return; }
@@ -186,7 +188,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // The affine bottom row is free. Morph before wind in the leaf shader.
     let end=u.range.y*jitter;
     placedMatrix[0].w=smoothstep(${GRASS_LOD.band}*end,end,lodDistance);
-    if (u.range.x==0.0 && u.stage.y==0.0) {
+    if (silver) { placedMatrix[1].w=silk; }
+    else if (u.range.x==0.0 && u.stage.y==0.0) {
       // Only the added floor details vary. No grass lane is dropped.
       placedMatrix[1].w=clamp(groundWear(root,u.coverPhase,u.lod.w)+(randomLane(seed,12u)-0.5)*0.34,0.0,1.0);
     }
