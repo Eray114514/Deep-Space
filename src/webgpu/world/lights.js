@@ -21,8 +21,8 @@ export const MAX_DIRECTIONAL = 4;
 export const MAX_DIRECTIONAL_SHADOWS = 1;
 export const MAX_POINT = 8;
 export const MAX_HEMISPHERE = 2;
-// Four object cascades, distant terrain and a first-person contact layer.
-export const MAX_CASCADES = 6;
+// A close slice, four object cascades, distant terrain and a first-person contact layer.
+export const MAX_CASCADES = 7;
 const identity = new THREE.Matrix4();
 
 export const LIGHTS_WGSL = /* wgsl */`

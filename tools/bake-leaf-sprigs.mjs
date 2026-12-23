@@ -1,5 +1,10 @@
-// Bakes the sprig cards of the trees from scanned leaves.
+// Bakes the sprig cards of the trees, from scanned leaves or from grown ones.
 //   node tools/bake-leaf-sprigs.mjs <directory of scans> [--only oak,birch]
+//   node tools/bake-leaf-sprigs.mjs - --only hazel,robur      (these need no scans)
+//
+// Grown leaves (styles with `grown`): the sprigs of src/vegetation/procgen/leaf-sprig.js,
+// the very ones that stand in the place of their cards close by, seen straight
+// on.
 //
 // Real leaves (CC0 scans from ambientCG and Poly Haven, listed in
 // assets/surfaces/leaf/SOURCES.md) are set on twigs grown in three
@@ -14,6 +19,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { makeRng } from '../src/rng.js';
+import { EDGE_REACH, LEAF_PX, LEAF_SHAPES, SLOPE_REACH, TINT_REACH, drawLeafForm } from '../src/vegetation/procgen/leaf-form.js';
+import { LEAF_SPRIGS, growLeafSprig, sprigMesh } from '../src/vegetation/procgen/leaf-sprig.js';
 
 const sharp = createRequire(import.meta.url)('sharp');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -272,6 +279,138 @@ function drawTwig(canvas, points, r0, r1, colour) {
   }
 }
 
+// ---- leaves that are grown ----
+// The maps of a kind of leaf, unpacked, with their mips.
+const forms = new Map();
+function formsOf(kind) {
+  if (forms.has(kind)) return forms.get(kind);
+  const all = Array.from({ length: LEAF_SHAPES }, (_, individual) => {
+    const { relief, tint } = drawLeafForm(kind, individual), px = new Float32Array(LEAF_PX * LEAF_PX * 8);
+    for (let k = 0; k < LEAF_PX * LEAF_PX; k++) {
+      const r = (c) => relief[k * 4 + c] / 255, t = (c) => tint[k * 4 + c] / 255;
+      px.set([(r(0) - 0.5) * 2 * SLOPE_REACH, (r(1) - 0.5) * 2 * SLOPE_REACH, r(2), (r(3) - 0.5) * 2 * EDGE_REACH,
+        ...[0, 1, 2].map((c) => t(c) ** 2 * TINT_REACH), t(3)], k * 8);
+    }
+    const mips = [{ px, n: LEAF_PX }];
+    while (mips.at(-1).n > 32) {
+      const from = mips.at(-1), n = from.n >> 1, out = new Float32Array(n * n * 8);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) for (let c = 0; c < 8; c++) {
+        let sum = 0;
+        for (let k = 0; k < 4; k++) sum += from.px[((y * 2 + (k >> 1)) * from.n + x * 2 + (k & 1)) * 8 + c];
+        out[(y * n + x) * 8 + c] = sum / 4;
+      }
+      mips.push({ px: out, n });
+    }
+    return { mips };
+  });
+  forms.set(kind, all);
+  return all;
+}
+const mixed = (a, b, t) => a + (b - a) * t;
+const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+// A usual leaf in the sun, against which the picture's colours are ratios. The
+// faces, ages and woods are those of the leaf shader (leaf-wgsl.js).
+const USUAL = [0.05, 0.087, 0.013], GREY = 0.2126 * USUAL[0] + 0.7152 * USUAL[1] + 0.0722 * USUAL[2];
+const UNDER = USUAL.map((v) => (mixed(GREY, v, 0.72) * 1.42 + 0.01) / v);
+const BARK = [1.05, 0.74, 0.5].map((v, i) => v * (0.45 * GREY + 0.045) / USUAL[i]), GROWN_STALK = [1.5, 1.12, 0.8];
+// A sprig set down in the picture: `put` takes its points to metres on the
+// card, `lay` its directions; `light` is how far forward it hangs.
+function drawGrown(canvas, kind, variant, level, metres, put, lay, light) {
+  const mesh = sprigMesh(growLeafSprig(kind, variant), level), all = formsOf(kind);
+  const texels = (LEAF_SPRIGS[kind].blade[1] * metres / LEAF_SPRIGS[kind].span) * canvas.sy;
+  const mip = clamp(Math.round(Math.log2(LEAF_PX * 0.9 / Math.max(1, texels))), 0, 4);
+  let map = null, tint = null, wooden = 0;
+  const got = new Float32Array(8);
+  const shade = (a, out) => {
+    let nx = a[2], ny = a[3], nz = a[4];
+    const back = nz < 0 ? -1 : 1;
+    if (wooden) {
+      const inv = back / Math.hypot(nx, ny, nz), grain = 0.94 + 0.12 * Math.sin(a[1] * 190 + a[0] * 6);
+      for (let c = 0; c < 3; c++) out[c] = tint[c] * grain;
+      out[3] = 0.05; out[4] = nx * inv; out[5] = ny * inv; out[6] = 0.85; out[7] = 2;
+      return true;
+    }
+    const u = clamp(a[0] * map.n - 0.5, 0, map.n - 1.001), v = clamp(a[1] * map.n - 0.5, 0, map.n - 1.001);
+    const x = Math.floor(u), y = Math.floor(v), fx = u - x, fy = v - y, o = (y * map.n + x) * 8, q = o + map.n * 8;
+    for (let c = 0; c < 8; c++) got[c] = (map.px[o + c] * (1 - fx) + map.px[o + 8 + c] * fx) * (1 - fy) + (map.px[q + c] * (1 - fx) + map.px[q + 8 + c] * fx) * fy;
+    if (got[3] < 0) return false;
+    // bladeNormal of the shader: along the midrib, and across it
+    const g = norm([nx, ny, nz]), t = [a[5], a[6], a[7]], along = norm(add(t, g, -dot(t, g))), across = cross(along, g);
+    [nx, ny, nz] = add(add(g, across, -got[0]), along, -got[1]);
+    const inv = back / Math.hypot(nx, ny, nz);
+    for (let c = 0; c < 3; c++) out[c] = tint[c] * (back > 0 ? got[4 + c] : UNDER[c] * mixed(1, got[4 + c], 0.8)) * light;
+    out[3] = clamp(got[2] * got[2] * 1.02); out[4] = nx * inv; out[5] = ny * inv; out[6] = clamp(back > 0 ? got[7] : Math.max(got[7], 0.78)); out[7] = 1;
+    return true;
+  };
+  const corner = (i) => {
+    const at = (list, n) => list.slice(i * n, i * n + n);
+    return [...put(at(mesh.position, 3)), ...at(mesh.uv, 2), ...lay(at(mesh.normal, 3)), ...lay(at(mesh.along, 3))];
+  };
+  const corners = Array.from({ length: mesh.position.length / 3 }, (_, i) => corner(i));
+  for (let k = 0; k < mesh.index.length; k += 3) {
+    const i = mesh.index[k], shape = mesh.kind[i * 4], age = mesh.kind[i * 4 + 1] / 255;
+    wooden = shape > 200;
+    if (shape === 255) tint = BARK;
+    else {
+      const seed = mesh.hinge[i * 4 + 3], hue = (seed + 0.31) % 1 - 0.5, old = smoothstep(0.1, 0.75, age);
+      tint = [1.75, 1.35, 1.05].map((v, c) => mixed(v, 1, old) * (1 + 0.34 * [0.7, 0.4, -0.6][c] * hue) * (wooden ? GROWN_STALK[c] : 1));
+      if (!wooden) map = all[shape].mips[mip];
+    }
+    canvas.triangle(corners[i], corners[mesh.index[k + 1]], corners[mesh.index[k + 2]], shade);
+  }
+  return mesh.leaves;
+}
+// A bough: sprigs along a crooked branch and its arms, turned about their own
+// wood and hung before and behind each other, small ones toward its end.
+function drawBough(canvas, S, rng) {
+  const signed = () => rng() * 2 - 1, half = S.span * S.wide, tall = S.span * 2, r = LEAF_SPRIGS[S.grown].radius[0] * 1.7;
+  const wood = [], hung = [];
+  let at = [0, 0, 0], way = norm([signed() * 0.1, 1, 0]), side = rng() < 0.5 ? 1 : -1;
+  const steps = 14, points = [at], bow = signed() * 0.03;
+  for (let i = 0; i < steps; i++) {
+    way = norm(add(turn(way, [0, 0, 1], bow + signed() * 0.11), [-at[0] * 0.5, 0.1, signed() * 0.04]));
+    at = add(at, way, tall * 0.66 / steps); points.push(at);
+  }
+  wood.push({ points, r0: r, r1: r * 0.4 });
+  hung.push({ base: at, way, size: 0.68 + 0.1 * rng(), z: 0 });
+  for (let k = 0; k < S.boughs; k++) {
+    const t = 0.1 + 0.84 * (k + 0.7 * rng()) / S.boughs, i = Math.min(steps - 1, Math.floor(t * steps)), from = points[i], axis = norm(add(points[i + 1], from, -1));
+    if (rng() > 0.16) side = -side;
+    const out = norm(add(turn(axis, [0, 0, 1], -side * (0.62 + 0.5 * rng())), [0, 0, signed() * 0.3])), z = signed() * 0.09;
+    const arm = S.span * (0.46 - 0.36 * t) * (0.4 + 0.8 * rng()), size = (1.06 - 0.3 * t) * (0.76 + 0.3 * rng());
+    const elbow = add(add(from, out, arm * 0.5), [0, arm * 0.03, z * 0.5]), end = add(add(from, out, arm), [0, arm * 0.1, z]);
+    wood.push({ points: [from, elbow, end], r0: r * 0.55, r1: r * 0.4 });
+    hung.push({ base: end, way: norm(add(end, elbow, -1)), size, z });
+    if (arm > S.span * 0.24) hung.push({ base: elbow, way: turn(out, [0, 0, 1], (rng() < 0.5 ? 1 : -1) * 0.8), size: size * 0.74, z: z * 0.5 });
+    // short shoots near the stem, behind the rest: a bough is not bare inside
+    if (rng() < 0.8) hung.push({ base: add(from, out, arm * 0.16), way: norm(add(out, axis, 0.2 + 0.9 * rng())), size: 0.5 + 0.2 * rng(), z: -0.12 - 0.05 * rng() });
+  }
+  for (const { points: p, r0, r1 } of wood) drawTwig(canvas, smooth(p), r0, r1, BARK);
+  let leaves = 0;
+  hung.forEach(({ base, way: along, size, z }, k) => {
+    const up = norm([along[0], along[1], 0]), across = [up[1], -up[0], 0], variant = Math.floor(rng() * NEAR), flip = rng() < 0.5 ? -1 : 1, roll = signed() * 0.6, tip = signed() * 0.35;
+    const lay = (v) => {
+      let [x, y, d] = [v[0] * flip, v[1], v[2]];
+      [x, d] = [x * Math.cos(roll) - d * Math.sin(roll), x * Math.sin(roll) + d * Math.cos(roll)];
+      [y, d] = [y * Math.cos(tip) - d * Math.sin(tip), y * Math.sin(tip) + d * Math.cos(tip)];
+      return [across[0] * x + up[0] * y, across[1] * x + up[1] * y, d];
+    };
+    const metres = S.span * size;
+    let fit = 1;
+    // what would hang over the edge of the card is drawn in
+    const reach = [[0, 1, 0], [0.44, 0.6, 0], [-0.44, 0.6, 0], [0.4, 0.3, 0], [-0.4, 0.3, 0]].map((p) => lay(p).map((v) => v * metres));
+    for (const p of reach) {
+      const x = base[0] + p[0], y = base[1] + p[1];
+      if (Math.abs(x) > half - 0.01) fit = Math.min(fit, (half - 0.01 - Math.abs(base[0])) / Math.max(1e-3, Math.abs(p[0])));
+      if (y > tall - 0.01) fit = Math.min(fit, (tall - 0.01 - base[1]) / Math.max(1e-3, p[1]));
+      if (y < 0.004) fit = Math.min(fit, (base[1] - 0.004) / Math.max(1e-3, -p[1]));
+    }
+    if (fit < 0.42) return;
+    leaves += drawGrown(canvas, S.grown, variant, 1, metres * fit, (p) => add(base, lay(p), metres * fit), lay, 1 + 1.3 * z + 0.12 * signed());
+  });
+  return leaves;
+}
+
 // ---- how each species sets its leaves ----
 // Lengths in metres. `span` is what the card covers along its twig (the
 // habit's leaves.size), `wide` its width as a share of that (leaves.width).
@@ -287,7 +426,10 @@ function drawTwig(canvas, points, r0, r1, colour) {
 //   bright   mean brightness of the pictures
 //   boughs   branches of a bough (none: a palm's frond stays as it is); `frond`
 //            for the flat ones of a conifer
+//   grown    a kind of src/vegetation/procgen/leaf-sprig.js, which has all the rest
 const STYLES = {
+  hazel: { grown: 'hazel', span: LEAF_SPRIGS.hazel.span, wide: 0.94, bright: 0.348, boughs: 12 },
+  robur: { grown: 'oak', span: LEAF_SPRIGS.oak.span, wide: 0.94, bright: 0.405, boughs: 9 },
   oak: { scans: ['oak'], span: 0.68, wide: 0.94, leaf: 0.115, petiole: 0.008, gap: 0.018, set: 'spiral', bunch: 0.45, shoots: 8, reach: 0.44, angle: 0.85, open: 0.95, tilt: 0.5, droop: 0.5, fold: 0.16, r: 0.0032, bright: 0.405, boughs: 9 },
   ash: { scans: ['serrate'], span: 0.7, wide: 0.94, leaf: 0.092, petiole: 0.05, gap: 0.08, set: 'pinnate', leaflets: 4, bunch: 0.2, shoots: 5, reach: 0.4, angle: 0.8, open: 0.85, tilt: 0.36, droop: 0.4, fold: 0.2, squash: 0.74, r: 0.0036, bright: 0.369, boughs: 8 },
   beech: { scans: ['beech'], span: 0.7, wide: 0.94, leaf: 0.086, petiole: 0.008, gap: 0.026, set: 'alternate', bunch: 0.08, shoots: 11, reach: 0.48, angle: 0.88, open: 0.82, tilt: 0.3, droop: 0.35, fold: 0.18, r: 0.0026, bright: 0.348, boughs: 10 },
@@ -428,7 +570,7 @@ function smooth(points) {
 // height field in sixteen directions. A sprig is drawn flatter than it grows,
 // so its heights count for more here.
 const DEEPEN = 2.3;
-function occlusion(height, n, texel) {
+function occlusion(height, n, texel, deepen = DEEPEN) {
   const out = new Float32Array(n * n).fill(1);
   const steps = [1.5, 3, 5, 8, 13, 20, 30, 44, 64];
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -441,7 +583,7 @@ function occlusion(height, n, texel) {
       for (const s of steps) {
         const px = Math.round(x + cx * s), py = Math.round(y + cy * s);
         if (px < 0 || py < 0 || px >= n || py >= n) break;
-        const d = (height[py * n + px] - h) * DEEPEN;
+        const d = (height[py * n + px] - h) * deepen;
         if (d > 0) horizon = Math.max(horizon, d / Math.hypot(d, s * texel));
       }
       sum += horizon;
@@ -493,13 +635,20 @@ const PATTERN = [0.94, 1, 0.55];
 async function bakeCell(style, index) {
   const S = STYLES[style], bough = index >= NEAR && S.boughs > 0, scale = bough ? 2 : 1;
   const rng = makeRng(`leaf-sprig-v1:${style}:${index}`);
-  let pool = [];
-  for (const name of S.scans) pool.push(...(await loadScan(name)).leaves);
-  if (S.pick) pool = S.pick.map((i) => pool[i]).filter(Boolean);
-  const { leaves, twigs } = growSprig(style, rng, (r) => pool[Math.floor(r() * pool.length)], scale);
   const canvas = new Canvas(S.span * scale * S.wide, S.span * scale);
-  for (const t of twigs) drawTwig(canvas, smooth(t.points), t.r0, t.r1, t.colour);
-  for (const leaf of leaves) drawLeaf(canvas, leaf.scan, leaf);
+  let count = 0;
+  if (S.grown) {
+    const lay = (v) => v, put = (p) => p.map((v) => v * S.span);
+    count = bough ? drawBough(canvas, S, rng) : drawGrown(canvas, S.grown, index, 0, S.span, put, lay, 1);
+  } else {
+    let pool = [];
+    for (const name of S.scans) pool.push(...(await loadScan(name)).leaves);
+    if (S.pick) pool = S.pick.map((i) => pool[i]).filter(Boolean);
+    const { leaves, twigs } = growSprig(style, rng, (r) => pool[Math.floor(r() * pool.length)], scale);
+    for (const t of twigs) drawTwig(canvas, smooth(t.points), t.r0, t.r1, t.colour);
+    for (const leaf of leaves) drawLeaf(canvas, leaf.scan, leaf);
+    count = leaves.length;
+  }
 
   const n = canvas.n, texel = S.span * scale / (CELL - 2 * INSET);
   const height = new Float32Array(CELL * CELL), planes = new Float32Array(CELL * CELL * 7), cover = new Float32Array(CELL * CELL);
@@ -519,7 +668,7 @@ async function bakeCell(style, index) {
     height[y * CELL + x] = a ? z / a : -1e9;
     if (a) for (let c = 0; c < 7; c++) planes[o + c] /= a;
   }
-  const ao = occlusion(height, CELL, texel);
+  const ao = occlusion(height, CELL, texel, S.grown ? 1.15 : DEEPEN);
   // The picture carries its own shade, for the material knows only the tree's:
   // between leaves, and on each leaf by how far it turns from the light. From
   // a distance that is what shows a card to be many leaves and not a large one.
@@ -539,7 +688,7 @@ async function bakeCell(style, index) {
   }
   const solid = Float32Array.from(cover);
   fill(packed, solid, CELL, 8);
-  return { packed, cover, leaves: leaves.length };
+  return { packed, cover, leaves: count };
 }
 
 // Fit two wings to the picture. Each runs from the base to the tip of the

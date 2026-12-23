@@ -39,9 +39,11 @@
 //                 light), how much of a twig is covered, roll (how far sprigs
 //                 turn at random), out (how far they face out of the crown
 //                 instead of up), normals (how far they are lit as one mass),
-//                 how light it still is where no sky gets in (deep), colour
-//                 variant weights; `limbTips` puts cards on the outer
-//                 part of the order before the twigs as well
+//                 how light it still is where no sky gets in (deep; open for
+//                 its real leaves close by), how far its cards are lit as
+//                 leaves that face up (lift), colour variant weights;
+//                 `limbTips` puts cards on the outer part of the order before
+//                 the twigs as well
 //   cards         how many cards a mature tree aims for at the near level
 //   thin          how the distant levels thin it out (../tree-species.js)
 //
@@ -78,7 +80,7 @@ export const SPECIES = {
     profile: [0.86, 1, 1, 0.96, 0.86, 0.66, 0.4],
     limbs: { count: [6, 8], angle: [80, 34], upturn: 0.15 },
     crown: { clumps: 118, size: [0.8, 1.6], inner: 0.22, flat: 0.8, tufts: 6, crook: 0.62, rise: 0.1, acute: 0.7, lift: 0.02, top: 0.5 },
-    leaves: { card: 'oak', size: 0.68, width: 0.94, fold: -0.34, normals: 0.68, variants: [0.4, 0.3, 0.2, 0.1] },
+    leaves: { card: 'robur', sprig: 'oak', size: 0.68, width: 0.94, fold: -0.34, normals: 0.68, variants: [0.4, 0.3, 0.2, 0.1] },
   },
   // A beech of the high forest: a smooth grey column of a bole carried far up,
   // limbs leaving it steeply and levelling out, their fine twigs in flat
@@ -196,7 +198,7 @@ export const SPECIES = {
       { every: 0.14, rest: 0.6, min: 0.2, max: 0.5, angle: [46, 40], plane: 0.2, flat: 0, bare: 0.05, upturn: 0.4, droop: 0.2, gnarl: 0.8 },
     ],
     clump: { scale: 0.7, cut: 0.12 },
-    leaves: { card: 'beech', size: 0.36, width: 0.94, fold: 0.5, normals: 0.62, roll: 0.9, variants: [0.32, 0.4, 0.24, 0.04] },
+    leaves: { card: 'hazel', sprig: 'hazel', size: 0.36, width: 0.94, fold: 0.5, normals: 0.62, roll: 0.9, deep: 0.7, open: 0.42, lift: 0.6, variants: [0.32, 0.4, 0.24, 0.04] },
   },
 };
 

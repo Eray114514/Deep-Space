@@ -1,6 +1,7 @@
 // The simulation publishes planet-local vegetation. Bind its original float32
 // streams directly, including tree random/reveal and linear scatter colours.
 import { VegetationVisibility } from './vegetation-visibility.js';
+import { LeafSprigs } from './leaf-sprigs.js';
 
 export class VegetationDraws {
   constructor(device) {
@@ -8,6 +9,7 @@ export class VegetationDraws {
     this.meshes = new WeakMap();
     this.sources = new WeakSet();
     this.disposals = new Set();
+    this.leaves = new LeafSprigs(device);
   }
 
   register(mesh) {
@@ -19,6 +21,7 @@ export class VegetationDraws {
       if (attr) this.sources.add(attr);
     }
     this.meshes.set(mesh, draw);
+    this.leaves.attach(mesh);
     const dispose = () => {
       this.disposals.delete(dispose);
       this.visibility?.release(draw);
@@ -47,7 +50,11 @@ export class VegetationDraws {
   }
 
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
-    this.visibilityPass().prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow);
+    // real leaves are chosen from the plants this view has just found visible
+    const plants = this.leaves.take(items, projection, shadow), visibility = this.visibilityPass();
+    visibility.prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow);
+    if (plants?.length) this.leaves.choose(world, encoder, items, plants, camera, projection, viewport,
+      depth && camera.reversedDepth ? visibility.depth.view : null, temporal, shadow);
   }
 
   get counts() { return this.visibility?.counts; }

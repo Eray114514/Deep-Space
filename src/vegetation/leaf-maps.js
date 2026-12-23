@@ -1,0 +1,54 @@
+// The blades of the real leaves (procgen/leaf-form.js draws them): six leaves of
+// a kind in two texture arrays, one for relief, translucency and outline, one
+// for colour and roughness. A kind is drawn when the first plant that bears it
+// comes near, a few seconds' work for two threads; until then, and wherever it
+// cannot be done, cards stay cards.
+import * as THREE from 'three';
+import { LEAF_PX, LEAF_SHAPES } from './procgen/leaf-form.js';
+
+const THREADS = 2;
+const kinds = new Map();
+const NONE = { relief: null, tint: null, ready: false };
+let threads = null, asked = 0;
+
+function layers(data, name) {
+  const texture = new THREE.DataArrayTexture(data, LEAF_PX, LEAF_PX, LEAF_SHAPES);
+  texture.name = name;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function take({ data: { kind, individual, relief, tint, error } }) {
+  const maps = kinds.get(kind);
+  if (error || !maps) { console.warn('Leaves stay pictures:', error); return; }
+  const one = LEAF_PX * LEAF_PX * 4;
+  maps.drawn.relief.set(relief, individual * one);
+  maps.drawn.tint.set(tint, individual * one);
+  if (--maps.drawn.left) return;
+  maps.relief = layers(maps.drawn.relief, `leaf relief ${kind}`);
+  maps.tint = layers(maps.drawn.tint, `leaf tint ${kind}`);
+  maps.drawn = null;
+  maps.ready = true;
+}
+
+/** The two arrays of a kind, as far as they are here. */
+export const leafMaps = (kind) => kinds.get(kind) || NONE;
+
+/** Have the maps of a kind drawn, once. */
+export function loadLeafMaps(kind) {
+  if (kinds.has(kind)) return;
+  const bytes = LEAF_PX * LEAF_PX * 4 * LEAF_SHAPES;
+  kinds.set(kind, { ...NONE, drawn: { relief: new Uint8Array(bytes), tint: new Uint8Array(bytes), left: LEAF_SHAPES } });
+  if (typeof Worker === 'undefined') return;
+  threads ??= Array.from({ length: THREADS }, () => {
+    const thread = new Worker(new URL('./leaf-maps-worker.js', import.meta.url), { type: 'module' });
+    thread.onmessage = take;
+    thread.onerror = (event) => console.warn('Leaves stay pictures:', event.message || 'worker failed');
+    return thread;
+  });
+  for (let individual = 0; individual < LEAF_SHAPES; individual++) threads[asked++ % THREADS].postMessage({ kind, individual });
+}
