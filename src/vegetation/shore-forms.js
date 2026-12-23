@@ -12,37 +12,75 @@ import * as THREE from 'three';
 import { mulberry32 } from '../rng.js';
 import { SHORE_FORMS } from './shore-country.js';
 
-// What a ribbon is. SHADE is the shadow of one on the sand; WOOD is no ribbon but the skin of a round thing.
-export const LIVE = 0, DEAD = 1, HEAD = 2, SHADE = 3, WOOD = 4;
+// What a ribbon is. SHADE is the shadow of one on the sand; WOOD is no ribbon but the skin of
+// a round thing; a LEAFLET goes with the stalk it is on, and is of its age.
+export const LIVE = 0, DEAD = 1, HEAD = 2, SHADE = 3, WOOD = 4, LEAFLET = 5;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
-/** Within so many metres every ribbon of a form is there at its own width. */
-export const FULL = 11;
+/** Within so many metres every ribbon of a form is there at its own width: for blades, for the leaflets of a fern, and for leaves as broad as a hand. */
+export const FULL = 11, FEATHERED = 14, BROAD = 30;
 /**
  * The shares of its ribbons that the meshes of a form have, and how far off
  * each begins. The last is for the five sixths of a dune's grass that are
  * further away than the shadows of clouds are wide.
  */
 export const SHARES = [1, 0.5, 0.25, 0.15], FROM = [0, 1.25 * FULL / SHARES[1], 1.25 * FULL / SHARES[2], 165];
+// (a broad leaf has fewer steps to it before there are fewer leaves)
+const SPREADS = {
+  arum: { full: BROAD, shares: [1, 1, 0.5, 0.25], from: [0, 20, 2.5 * BROAD, 5 * BROAD], steps: [10, 5, 4, 3] },
+  fern: { full: FEATHERED, shares: SHARES, from: [0, 2.5 * FEATHERED, 5 * FEATHERED, 8.4 * FEATHERED], steps: [2, 1, 1, 1] },
+};
 
 const mix = (a, b, t) => a + (b - a) * t;
 const corput = (i) => { let f = 0.5, v = 0; for (let k = i; k; k >>= 1, f /= 2) v += (k & 1) * f; return v; };
 
 /** One ribbon: where it stands, which way and how far it leans, and how it bends on the way up. */
-function stem(root, heading, { long, wide, lean, bend, up = 0, kind = LIVE, profile, power = 1.6, twist = 0 }) {
-  return { root, heading, long, wide, lean, bend, up, kind, profile, power, twist };
+// `at`: of a leaflet, how far along its stalk; `steps` it is drawn in at each distance, if it has its own.
+// `pace`: how far along each of its steps ends, if they are not all as long.
+function stem(root, heading, { long, wide, lean, bend, up = 0, kind = LIVE, profile, power = 1.6, twist = 0, at, steps, pace = EVEN }) {
+  return { root, heading, long, wide, lean, bend, up, kind, profile, power, twist, at, steps, pace };
 }
+const EVEN = (u) => u;
+// (a fifth of them for the stalk of a broad leaf, the rest for its blade)
+const STALKED = (u) => (u < 0.2 ? 2.75 * u : 0.55 + 0.45 * (u - 0.2) / 0.8);
 const blade = (t) => Math.min(1, 0.55 + 2.2 * t) * (1 - t ** 2.6);
 const straw = (t) => (t < 0.80 ? 0.32 : Math.sin(Math.PI * Math.min(1, (t - 0.78) / 0.22)) * 1.9);
 const leaf = (t) => Math.sin(Math.PI * Math.min(1, 0.10 + 0.90 * t)) ** 0.7;
 const strap = (t) => 0.75 + 0.25 * Math.sin(7 * t) - 0.55 * t ** 6;
-const surface = (profile, steps) => { let sum = 0; for (let k = 0; k < steps; k++) sum += (profile(k / steps) + profile((k + 1) / steps)) / (2 * steps); return sum; };
+const spoon = (t) => (t < 0.56 ? 0.055 : Math.max(0, Math.sin(Math.PI * Math.min(1, (t - 0.56) / 0.44) ** 0.8)) ** 0.85);
+const disc = (t) => Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 2));
+const surface = (profile, steps, pace) => { let sum = 0; for (let k = 0; k < steps; k++) { const a = pace(k / steps), b = pace((k + 1) / steps); sum += (profile(a) + profile(b)) * (b - a) / 2; } return sum; };
 
 const MAKE = {
   // Marram: narrow blades rolled up against the wind, from a foot as wide as a
   // hand, the outer ones lying over, with last year's still among them
   marram: (random) => tuft(random, 26, 0),
   marram_seed: (random) => tuft(random, 26, 7),
+  // Sedge: a hundred narrow blades out of one stool, the inner ones up and the outer ones
+  // arching over until their tips hang, some of last year's brown among them
+  sedge: (random) => Array.from({ length: 104 }, (_, i) => {
+    const a = i * GOLDEN + 0.6 * random(), r = Math.sqrt(corput(i + 1)), old = random() < 0.13 * (0.4 + r);
+    return stem([Math.cos(a) * 0.15 * r, Math.sin(a) * 0.15 * r], a + 0.9 * (random() - 0.5), { long: (1.18 - 0.22 * r) * (0.78 + 0.34 * random()), wide: 0.0090 + 0.0035 * random(), lean: 0.05 + 0.34 * r, bend: (old ? 1.5 : 0.65) + 1.25 * r * random(), power: 2.1, profile: blade, kind: old ? DEAD : LIVE });
+  }),
+  // Broad leaves, each held out flat at the end of a stalk of its own
+  arum: (random) => Array.from({ length: 30 }, (_, i) => {
+    const a = i * GOLDEN + 0.5 * random(), r = Math.sqrt(corput(i + 1)), size = 0.50 + 0.62 * Math.sqrt(random());
+    return stem([Math.cos(a) * 0.17 * r, Math.sin(a) * 0.17 * r], a + 1.1 * (random() - 0.5), { long: 0.92 * (0.35 + 0.65 * size), wide: 0.205 * size * (0.85 + 0.3 * random()), lean: 0.05 + 0.46 * r, bend: 0.95 + 0.95 * random(), power: 3.6, profile: spoon, twist: 1.1 * (random() - 0.5), pace: STALKED });
+  }),
+  // Fronds that arch out of one crown, leaflets in pairs along each, shorter toward both its ends
+  fern: (random) => {
+    const fronds = Array.from({ length: 9 }, (_, k) => ({ heading: k * GOLDEN + 0.6 * random(), long: 0.82 + 0.36 * random(), lean: 0.20 + 0.60 * corput(k + 1), bend: 0.95 + 0.45 * random() }));
+    const on = ({ heading, long, lean, bend }, t) => {
+      let r = 0.03, y = 0;
+      for (let i = 0; i / 16 < t; i++) { const s = Math.min(t, (i + 1) / 16) - i / 16, a = lean + bend * (i / 16 + s / 2) ** 1.5; r += Math.sin(a) * long * s; y += Math.cos(a) * long * s; }
+      return [Math.cos(heading) * r, Math.sin(heading) * r, y];
+    };
+    const stalks = fronds.map(({ heading, long, lean, bend }) => stem([Math.cos(heading) * 0.03, Math.sin(heading) * 0.03], heading, { long, wide: 0.011, lean, bend, power: 1.5, profile: (t) => 1 - 0.7 * t, kind: LEAFLET, steps: [8, 4, 2, 2] }));
+    return stalks.concat(Array.from({ length: 9 * 2 * 15 }, (_, i) => {
+      const frond = fronds[i % 9], t = 0.17 + 0.82 * corput(Math.floor(i / 18) + 1), side = Math.floor(i / 9) % 2 ? 1 : -1, [x, z, y] = on(frond, t);
+      return stem([x, z], frond.heading + side * (1.36 - 0.5 * t) + 0.12 * (random() - 0.5), { long: frond.long * 0.27 * Math.sin(Math.PI * (0.08 + 0.92 * t) ** 0.72), wide: 0.040, lean: 1.20 + 0.22 * random(), bend: 0.45, power: 1.2, up: y, profile: leaf, kind: LEAFLET, at: t });
+    }));
+  },
   // One runner's row of young shoots, two or three blades to each
   shoot: (random) => {
     const shoots = Array.from({ length: 11 }, (_, i) => [[(corput(i + 1) - 0.5) * 1.7, (random() - 0.5) * 0.22], random() * 6.283, 0.65 + 0.5 * random()]);
@@ -97,7 +135,7 @@ function tuft(random, shoots, heads) {
 }
 
 // `shade`: with the shadow of each ribbon on the sand, for what is too far off and too fine for the shadow map
-function mesh(ribbons, total, segments, shade) {
+function mesh(ribbons, total, fewest, shade, level) {
   const place = [], normal = [], uv = [], own = [], foot = [], index = [], box = new THREE.Box3(), p = new THREE.Vector3();
   const put = (x, y, z, n, t, half, rank, sx, sz, [rx, rz]) => {
     place.push(x, y, z); normal.push(...n); uv.push(t, half); own.push(rank, sx, sz); foot.push(rx, rz);
@@ -105,18 +143,19 @@ function mesh(ribbons, total, segments, shade) {
   };
   const draw = (r, i, kind) => {
     // (in fewer steps it is as broad, taken all in all)
-    const rank = kind + Math.min(0.999, i / total), wide = r.wide * surface(r.profile, 60) / surface(r.profile, segments);
+    const segments = r.steps?.[level] ?? fewest, rank = kind + Math.min(0.999, i / total), wide = r.wide * surface(r.profile, 60, EVEN) / surface(r.profile, segments, r.pace);
     let [x, z] = r.root, y = r.up, last = null;
-    for (let k = 0; k <= segments; k++) {
-      const t = k / segments, angle = r.lean + r.bend * t ** r.power, turn = r.twist * (t - 0.3), way = r.heading + (r.sweep ?? 0) * t, c = Math.cos(way), s = Math.sin(way);
+    for (let k = 0, past = 0; k <= segments; k++) {
+      const t = r.pace(k / segments), angle = r.lean + r.bend * t ** r.power, turn = r.twist * (t - 0.3), way = r.heading + (r.sweep ?? 0) * t, c = Math.cos(way), s = Math.sin(way);
       if (k) {   // half way between the two, for the step that led here
-        const before = r.lean + r.bend * ((k - 0.5) / segments) ** r.power, step = r.long / segments;
+        const before = r.lean + r.bend * ((past + t) / 2) ** r.power, step = r.long * (t - past);
         x += Math.sin(before) * c * step; z += Math.sin(before) * s * step; y += Math.cos(before) * step;
       }
+      past = t;
       const low = Math.max(y, 0.004), half = 0.5 * wide * r.profile(t), n = [-Math.cos(angle) * c, Math.sin(angle), -Math.cos(angle) * s];
       const sx = -s * Math.cos(turn) + c * Math.sin(turn), sz = c * Math.cos(turn) + s * Math.sin(turn);
       box.expandByPoint(p.set(x, low, z));
-      const end = k === segments && half < 1e-4, a = put(x, low, z, n, t, -half, rank, sx, sz, r.root), b = end ? a : put(x, low, z, n, t, half, rank, sx, sz, r.root);
+      const end = k === segments && half < 1e-4, along = r.at ?? t, a = put(x, low, z, n, along, -half, rank, sx, sz, r.root), b = end ? a : put(x, low, z, n, along, half, rank, sx, sz, r.root);
       if (last) { index.push(last[0], last[1], b); if (!end) index.push(last[0], b, a); }
       last = [a, b];
     }
@@ -156,6 +195,32 @@ const DRIFT = {
     return [{ at: (t) => [2.9 * (t - 0.5), 0.085 + 0.05 * Math.sin(5 * t), bow * Math.sin(Math.PI * t) + 0.10 * Math.abs(t - knee)], thick: (t) => 0.150 * (1 - 0.25 * t) * (1 - 0.7 * Math.abs(2 * t - 1) ** 9), long: 2.9, lobes: 0.12 },
       { at: (t) => [0.4 + 0.10 * t, 0.12 + 0.24 * t, 0.10 + 0.20 * t], thick: (t) => 0.045 * (1.3 - 0.7 * t), long: 0.36, lobes: 0.05, small: true }];
   },
+  // A tree that has come down in a swamp and lies on what is left of its boughs: its
+  // butt out of the water, both its ends torn
+  fallen: (random) => {
+    const bow = 0.15 + 0.35 * random(), sway = random() * 6.283, limbs = [], high = 0.30 + 0.35 * random();
+    const heart = (t) => [7.6 * (t - 0.5), 0.05 + high * (1 - t) ** 1.6 + 0.05 * Math.sin(5 * t + sway), bow * Math.sin(Math.PI * t) + 0.08 * Math.sin(7 * t + sway)];
+    limbs.push({ at: heart, thick: (t) => mix(0.33, 0.17, t ** 0.8) * (1 + 0.05 * Math.sin(17 * t + sway) + 0.10 * Math.exp(-(((t - 0.61) / 0.03) ** 2))), long: 7.6, lobes: 0.07, torn: 0.50 });
+    for (let k = 0; k < 6; k++) {   // stubs, and a bough or two that it lies on
+      const t0 = 0.28 + 0.12 * k + 0.05 * random(), a = k * 2.4 + 0.8 * random(), from = heart(t0), long = k % 3 === 1 ? 0.9 + 0.8 * random() : 0.16 + 0.34 * random(), r = 0.055 + 0.030 * random(), crook = (random() - 0.5) * 0.9;
+      limbs.push({ at: (t) => [from[0] + 0.55 * long * t, from[1] + Math.cos(a + crook * t) * (0.06 + long * t), from[2] + Math.sin(a + crook * t) * (0.06 + long * t)], thick: (t) => r * (1.45 - 0.80 * t ** 0.6), long, lobes: 0.07, torn: 0.13, small: true });
+    }
+    return limbs;
+  },
+  // What still stands of one: its foot in the water, wide and fluted, and its top torn off
+  stump: (random) => {
+    const tall = 0.75 + 0.9 * random(), lean = 0.10 + 0.16 * random(), limbs = [{ at: (t) => [lean * tall * t, (tall + 0.7) * t - 0.7, 0], thick: (t) => 0.20 + 0.42 * Math.exp(-3.4 * t), long: tall + 0.7, lobes: 0.17, torn: 0.42 }];
+    for (let k = 0; k < 7; k++) {
+      const a = k * 0.9 + 0.4 * random(), out = 0.7 + 0.7 * random(), r = 0.085 + 0.045 * random(), crook = (random() - 0.5) * 0.8, up = 0.16 + 0.30 * random();
+      limbs.push({ at: (t) => [Math.cos(a + crook * t) * (0.24 + out * t), up * (1 - t) ** 1.5 - 0.75 * t ** 1.8 - 0.02, Math.sin(a + crook * t) * (0.24 + out * t)], thick: (t) => r * (1.5 - 0.95 * t ** 0.7), long: out, lobes: 0.09, small: true });
+    }
+    return limbs;
+  },
+  // Blunt knees that the roots of standing trees send up through the water
+  knees: (random) => Array.from({ length: 9 }, (_, k) => {
+    const a = k * GOLDEN + 0.7 * random(), r = 0.16 + 0.95 * Math.sqrt((k + 0.3) / 9), x = Math.cos(a) * r, z = Math.sin(a) * r, tall = 0.10 + 0.36 * random() ** 1.6, lean = 0.5 * (random() - 0.5), wide = 0.042 + 0.040 * random();
+    return { at: (t) => [x + (lean + 0.02) * t * tall, (tall + 0.42) * t - 0.42, z + 0.3 * lean * t * tall], thick: (t) => wide * (0.42 + 2.3 * Math.exp(-3.4 * t)) * Math.sqrt(1 - 0.93 * t ** 9), long: tall + 0.42, lobes: 0.16, small: true };
+  }),
   // a bough that forks and forks again
   bough: (random) => {
     const limbs = [], grow = (from, a, long, r, order) => {
@@ -186,20 +251,24 @@ function driftwood(limbs, sides, rings, shade) {
   limbs.forEach((limb, which) => {
     const around = Math.max(3, limb.small ? sides >> 1 : sides), many = Math.max(2, limb.small ? rings >> 2 : rings), first = place.length / 3;
     for (let k = 0; k <= many; k++) {
-      const t = k / many, r = limb.thick(t); run(limb, t); p.fromArray(limb.at(t));
+      const t = k / many, r = limb.thick(t), rips = limb.torn && (k === 0 || k === many) ? limb.torn * (k ? 1 : -1) : 0; run(limb, t); p.fromArray(limb.at(t));
       a.set(0, 1, 0).addScaledVector(axis, -axis.y).normalize(); b.crossVectors(axis, a);
       if (a.lengthSq() < 0.5) { a.set(1, 0, 0); b.crossVectors(axis, a); }
       for (let s = 0; s <= around; s++) {
-        const turn = s / around * 2 * Math.PI, bump = r * (1 + limb.lobes * (Math.sin(3 * turn + 5 * t + which) + 0.6 * Math.sin(5 * turn - 9 * t)));
-        n.copy(a).multiplyScalar(Math.cos(turn)).addScaledVector(b, Math.sin(turn)); q.copy(p).addScaledVector(n, bump); box.expandByPoint(q);
-        put(q, n, WOOD, which * 3.7 + limb.long * t, turn * r, axis);
+        // (from below on, where nobody sees its bark begin and end)
+        const turn = s / around * 2 * Math.PI, on = turn + Math.PI, bump = r * (1 + limb.lobes * (Math.sin(3 * on + 5 * t + which) + 0.6 * Math.sin(5 * on - 9 * t)));
+        n.copy(a).multiplyScalar(Math.cos(on)).addScaledVector(b, Math.sin(on)); q.copy(p).addScaledVector(n, bump);
+        // (torn across, it ends in splinters, some of them long)
+        const rip = rips && rips * (0.12 + 0.88 * corput((s % around) * 5 + which * 3 + (k ? 7 : 1)) ** 2.2 * (0.55 + 0.45 * Math.sin(turn + which))); if (rip) q.addScaledVector(axis, rip); box.expandByPoint(q);
+        put(q, n, WOOD, which * 3.7 + limb.long * t + rip, turn * r, axis);
         if (k && s) { const o = first + k * (around + 1) + s, u = o - around - 1; index.push(u - 1, u, o, u - 1, o, o - 1); }
       }
     }
     for (const [k, way] of [[0, -1], [many, 1]]) {   // its two ends, where it is broken across
-      const t = k / many; run(limb, t); n.copy(axis).multiplyScalar(way); p.fromArray(limb.at(t)).addScaledVector(n, 0.2 * limb.thick(t));
-      const middle = put(p, n, WOOD, -1, 0, axis), rim = [];
-      for (let s = 0; s <= around; s++) { const o = (first + k * (around + 1) + s) * 3; rim.push(put(q.set(place[o], place[o + 1], place[o + 2]), n, WOOD, -1, limb.thick(t), axis)); }
+      const t = k / many; run(limb, t); n.copy(axis).multiplyScalar(way); p.fromArray(limb.at(t)).addScaledVector(n, limb.torn ? -0.35 * limb.torn : 0.2 * limb.thick(t));
+      // (a stub is not hollow)
+      const sound = limb.small ? 0.2 : 0, middle = put(p, n, WOOD, -1, sound, axis), rim = [];
+      for (let s = 0; s <= around; s++) { const o = (first + k * (around + 1) + s) * 3; rim.push(put(q.set(place[o], place[o + 1], place[o + 2]), n, WOOD, -1, sound + limb.thick(t), axis)); }
       for (let s = 0; s < around; s++) index.push(middle, rim[way > 0 ? s : s + 1], rim[way > 0 ? s + 1 : s]);
     }
   });
@@ -232,14 +301,14 @@ export function topOf({ index, attributes: { position } }, cell = 0.06) {
 export function buildShoreForms() {
   return SHORE_FORMS.map((id, i) => {
     if (DRIFT[id]) {
-      const limbs = DRIFT[id](mulberry32(0xd41f7 + i * 977)), geometries = [[14, 26, false], [8, 14, true], [5, 7, true]].map((detail) => driftwood(limbs, ...detail));
+      const limbs = DRIFT[id](mulberry32(0xd41f7 + i * 977)), geometries = (id === 'knees' ? [[14, 40, false], [8, 16, true], [6, 8, true]] : id === 'fallen' || id === 'stump' ? [[26, 44, false], [12, 18, true], [5, 7, true]] : [[24, 26, false], [10, 14, true], [5, 7, true]]).map((detail) => driftwood(limbs, ...detail));
       geometries[2].boundingSphere.radius += 2;
-      return { id, geometries, count: 1, footprint: 0.5, crowd: false, lift: 0, wood: true, from: [0, 45, 140] };
+      return { id, geometries, count: 1, footprint: 0.5, crowd: false, lift: 0, wood: true, from: [0, 45, 140], shares: SHARES, full: FULL };
     }
-    const ribbons = MAKE[id](mulberry32(0x5eed0 + i * 977)), weed = id.startsWith('weed'), fine = weed ? 4 : id === 'creeper' ? 3 : 6;
-    const geometries = SHARES.slice(0, weed ? 3 : 4).map((share, level) => mesh(ribbons.slice(0, Math.ceil(ribbons.length * share)), ribbons.length, [fine, Math.ceil(fine / 2), 2, id === 'creeper' ? 2 : 1][level], level > 0 && !weed && id !== 'creeper'));
+    const ribbons = MAKE[id](mulberry32(0x5eed0 + i * 977)), weed = id.startsWith('weed'), fine = weed ? 4 : id === 'creeper' ? 3 : 6, own = SPREADS[id], shares = own?.shares ?? SHARES;
+    const geometries = shares.slice(0, weed ? 3 : 4).map((share, level) => mesh(ribbons.slice(0, Math.ceil(ribbons.length * share)), ribbons.length, own?.steps[level] ?? [fine, Math.ceil(fine / 2), 2, id === 'creeper' ? 2 : 1][level], level > 0 && !weed && id !== 'creeper', level));
     // (spread out far off, where one stands for all that stood round it, and with a shadow as long as four times its height)
-    for (const { boundingSphere } of geometries.slice(1)) boundingSphere.radius += id.startsWith('marram') ? 3.4 : 0.6;
-    return { id, geometries, count: ribbons.length, footprint: 0.5, crowd: !weed, lift: weed || id === 'creeper' ? 0 : 1, wood: false, from: FROM };
+    for (const { boundingSphere } of geometries.slice(1)) boundingSphere.radius += id.startsWith('marram') || id === 'sedge' ? 3.4 : 0.6;
+    return { id, geometries, count: ribbons.length, footprint: 0.5, crowd: !weed && !own, lift: weed || id === 'creeper' ? 0 : 1, wood: false, broad: id === 'arum', from: own?.from ?? FROM, shares, full: own?.full ?? FULL };
   });
 }

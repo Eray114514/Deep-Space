@@ -198,6 +198,8 @@ export class WoodlandFloor {
     const stone = (wood ? 0.03 : 0.06) + 0.13 * bare + .16 * verge + 0.42 * strewn;
     if (pick >= stick + stone) return;
     const twig = pick < stick;
+    // (in a swamp whatever is heavier has long gone under)
+    if (tile.swamp && !twig) return;
     // (what is larger than a hand is the rock library's: these end 8 m away)
     const fraction = randomLane(seed, 16);
     const size = twig ? 0.13 + 0.39 * fraction ** 2 : 0.038 + (0.104 + 0.07 * strewn) * fraction ** 2;
@@ -220,7 +222,8 @@ export class WoodlandFloor {
         offset:-sunk * height * scale, shade,
         anchor:new THREE.Vector3(), rotation:new THREE.Quaternion() });
     };
-    const tone = (twig ? 1.15 : 0.95) * (0.68 + 0.65 * randomLane(seed, 19));
+    // (one that lies in a swamp is steeped through: brown, and as dark as the mud)
+    const tone = (twig ? (tile.swamp ? 0.075 : 1.15) : 0.95) * (0.68 + 0.65 * randomLane(seed, 19));
     piece(up, 1, tone);
     if (twig) {
       const dx = axis.dot(this.u) * size * PX, dy = axis.dot(this.v) * size * PX;
@@ -276,6 +279,7 @@ export class WoodlandFloor {
     // Select in the tangent plane: a steep hillside may lie many metres
     // above or below the chart origin even when directly underneath us.
     const cx = local.dot(this.u), cy = local.dot(this.v);
+    tile.swamp = (field.planet.groundAt?.(up.copy(local).normalize()).marsh ?? 0) > 0.2;
     for (let i = 0; i < this.limit; i++) {
       const cell = field.cells[i];
       if (Math.abs(cell.origin.dot(this.u) - cx) > 19 || Math.abs(cell.origin.dot(this.v) - cy) > 19) continue;
@@ -398,8 +402,8 @@ export class WoodlandFloor {
       mesh.setMatrixAt(mesh.count, mat);
       const colour = mesh.instanceColor.array, k = 3 * mesh.count++;
       colour[k] = tint.r * piece.shade;
-      colour[k + 1] = tint.g * piece.shade;
-      colour[k + 2] = tint.b * piece.shade;
+      colour[k + 1] = tint.g * piece.shade * (tile.swamp ? 0.80 : 1);
+      colour[k + 2] = tint.b * piece.shade * (tile.swamp ? 0.56 : 1);
     }
   }
 

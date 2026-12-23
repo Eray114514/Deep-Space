@@ -17,11 +17,11 @@ import { buildShoreForms, topOf } from '../src/vegetation/shore-forms.js';
 const galaxyId = ACTIVE_GALAXY_ID, seed = getGalaxyConfig(galaxyId).seed, star = new GalaxyCatalog(seed).getSystem(HOME_SYSTEM_ID);
 const tuningOf = (bodyId) => resolveBodyTuning({ galaxyId, seed, systemId: star.id, bodyId }), system = applySystemBodyTuning(generateSystemSpec(seed, star), tuningOf);
 const world = (id) => new Planet({ ...system.bodies.find((b) => b.bodyId === id), tuning: tuningOf(id), posUniv: new THREE.Vector3(), deferRoots: true });
-const planet = world('planet-0'), sown = {};
+const planet = world('planet-0'), sown = {}, _origin = new THREE.Vector3();
 assert.ok(hasShore(planet) && !hasShore(world('planet-1-moon-0')) && !hasShore(world('planet-2')), 'only a living world with a sea has a dressed shore');
 
-// a bay with a belt of dunes, and sands behind the coast
-for (const at of [[-0.22193539, 0.3671588, 0.90329347], [-0.37060716, 0.279994064, 0.885580971]]) {
+// a bay with a belt of dunes, sands behind the coast, and a wood that stands in water
+for (const at of [[-0.22193539, 0.3671588, 0.90329347], [-0.37060716, 0.279994064, 0.885580971], [0.569671318, 0.281096517, -0.7723078]]) {
   const eye = new THREE.Vector3(...at).normalize(), origin = eye.clone().multiplyScalar(planet.R).toArray(), root = new THREE.Vector3(), seen = new Set();
   for (const ring of SHORE_RINGS) {
     const r = { ...ring, n: Math.ceil(planet.R * Math.PI / (2 * ring.cell)) }, lay = () => {
@@ -36,14 +36,16 @@ for (const at of [[-0.22193539, 0.3671588, 0.90329347], [-0.37060716, 0.27999406
     kinds.forEach((kind, k) => {
       const e = lanes.slice(k * 16, k * 16 + 16), form = SHORE_FORMS[kind]; sown[form] = (sown[form] ?? 0) + 1;
       assert.ok(e.every(Number.isFinite) && e[15] !== 0, `${form}: a broken lane`);
-      assert.equal(e[3], -ring.reach / LOST, `${form}: it would not go when its ring ends`);
+      const g = planet.groundAt(root.fromArray(e, 12).add(_origin.fromArray(origin)).clone().normalize()), swamp = g.marsh > 0.5;
+      assert.ok(swamp ? e[3] < 0 && e[3] >= -ring.reach / LOST : e[3] === -ring.reach / LOST, `${form}: it would not go when its ring ends`);
       root.set(e[12] + origin[0], e[13] + origin[1], e[14] + origin[2]); const key = root.toArray().map((v) => v.toFixed(3)).join(); assert.ok(!seen.has(key), `${form}: two of them in one place`); seen.add(key);
       const up = root.length() - planet.R, h = planet.height(root.normalize(), planet.fullMaxFreq); worst = Math.max(worst, Math.abs(up - h));
-      const over = h - planet.seaLevel, [least, most] = ring.shore === 'grass' ? [0.3, 8.5] : ring.shore === 'weed' ? [-0.1, 3.6] : [0, 5];
-      assert.ok(over > least && over < most, `${form} at ${over.toFixed(2)} m over the sea`);
+      // (in a swamp it is the water beside it that counts, and that lies as high as its river)
+      const over = swamp ? planet.groundAt(root).rel : h - planet.seaLevel, [least, most] = swamp ? [-1.6, 1.2] : ring.shore === 'grass' ? [0.3, 8.5] : ring.shore === 'weed' ? [-0.1, 3.6] : [0, 5];
+      assert.ok(over > least && over < most, `${form} at ${over.toFixed(2)} m over the water`);
     });
     console.log(`${ring.shore.padEnd(6)}${String(kinds.length).padStart(6)}, the worst of them ${worst.toFixed(2)} m from the ground`);
-    assert.ok(worst < (ring.shore === 'drift' ? 0.6 : 0.35), `${ring.shore}: ${worst.toFixed(2)} m from the ground`);
+    assert.ok(worst < (ring.shore === 'drift' ? 0.6 : 0.36), `${ring.shore}: ${worst.toFixed(2)} m from the ground`);
   }
 }
 

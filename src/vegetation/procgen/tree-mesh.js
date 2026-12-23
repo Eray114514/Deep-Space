@@ -105,10 +105,12 @@ export function meshWood(builder, plant, habit, lod, seed) {
     if (lod.fine && parent && r0 > COLLAR_RADIUS) {
       const at = parent.at(stem.parentArc / Math.max(1e-6, parent.length));
       const rise = dot(stem.at(0.02).direction, at.direction), sine = Math.max(MIN_SINE, Math.sqrt(Math.max(0, 1 - rise * rise)));
-      if (stem.parentArc > parent.length - 1e-3 || (sine < 0.44 && r0 > at.radius * 0.6)) {
-        joint = { fork: true, rings: 0 };
-        arcs.push(0, Math.min(stem.length * 0.3, at.radius * 0.9), Math.min(stem.length * 0.5, at.radius * 1.9));
-        if (arcs[2] >= stem.length * 0.92) arcs.splice(1, 1);
+      const ends = stem.parentArc > parent.length - 1e-3;
+      if (ends || (sine < 0.44 && r0 > at.radius * 0.6)) {
+        // it takes over the skin of a stem that ends in it, and turns off in a curve
+        const turn = Math.min(stem.length * 0.5, at.radius * 2.2);
+        joint = { fork: true, rings: 0, turn, seam: ends && !parent.snapped && r0 * 2 >= at.radius * 0.97 ? drawn.get(whole(stem.parent).index) : null };
+        arcs.push(0, ...(r0 > 0.07 ? [turn * 0.3, turn * 0.64] : [turn * 0.45]), turn);
       } else {
         // the first round section stands clear of the parent all the way round
         joint = { fork: false, rings: r0 > 0.07 ? 3 : 2 };
@@ -127,10 +129,11 @@ export function meshWood(builder, plant, habit, lod, seed) {
       }
     } else if (lod.fine) {
       // a ring wherever the stem has turned enough to show at its thickness
-      const bend = r0 > 0.06 ? 0.29 : r0 > 0.025 ? 0.38 : 0.6;
+      // (roots that stand in the open are looked at from as near as the bole is)
+      const bend = stem.prop ? (r0 > 0.06 ? 0.10 : 0.17) : r0 > 0.06 ? 0.29 : r0 > 0.025 ? 0.38 : 0.6;
       let from = last, turned = 0;
       for (let i = 1; i < stem.points.length; i++) {
-        const a = stem.arc[i], step = lod.step(stem.radii[i], false), end = i === stem.points.length - 1;
+        const a = stem.arc[i], step = stem.prop ? 0.45 : lod.step(stem.radii[i], false), end = i === stem.points.length - 1;
         if (a < last + step * 0.25) continue;
         for (let k = 1, n = Math.ceil((a - from) / step - 0.2); k < n; k++) arcs.push(from + (a - from) * k / n);
         if (end) break;
@@ -149,16 +152,20 @@ export function meshWood(builder, plant, habit, lod, seed) {
     }
     arcs.push(stem.length);
     let sides = lod.sides(r0, trunk);
+    if (stem.prop && lod.fine) sides = Math.max(5, Math.min(22, Math.round(2 * Math.PI * r0 / 0.062)));
+    if (joint?.seam) sides = Math.max(sides, Math.min(20, Math.round(2 * Math.PI * r0 / 0.085)));
     if (trunk && lod.fine) sides = Math.max(sides, shape.sides ?? 0, buttressed ? (r0 > 0.5 ? 52 : 40) : r0 > 0.24 ? 34 : r0 > 0.13 ? 22 : 12);
     // (the far level has no columns to spare for plates; their flanks take bark as well)
     const plated = trunk && Boolean(shape.thick) && (lod.flare ?? 1) === 1;
     if (plated) sides = Math.max(lod.fine ? 0 : sides, roots.length * (lod.fine ? 8 : 2));
     const around = 2 * Math.PI * r0 * (plated ? 1.4 : 1);
     const tile = lod.bark ? lod.bark.width : lod.tileAround;
-    const wraps = Math.max(1, Math.min(sides, Math.round(around / tile)));
+    // (its bark goes on over a fork, as long as that does not squeeze it too much)
+    const grain = joint?.seam && around / joint.seam.wraps > 0.4 * tile ? joint.seam : null;
+    const wraps = grain?.wraps ?? Math.max(1, Math.min(sides, Math.round(around / tile)));
     const perWrap = Math.max(1, Math.ceil(sides / wraps));
     sides = perWrap * wraps;
-    return { index, arcs, joint, sides, wraps, perWrap, plated, cost: (arcs.length - 1 + (joint?.rings || 0)) * sides * 2 };
+    return { index, arcs, joint, sides, wraps, perWrap, plated, grain, cost: (arcs.length - 1 + (joint?.rings || 0) + (joint?.seam ? 1 : 0)) * sides * 2 };
   };
 
   // The bole of the fine level is what a walker sees most of: its limbs do not pay for it.
@@ -181,7 +188,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
   }
 
   for (const plan of drawn.values()) {
-    const { index, arcs, joint, sides, wraps, perWrap, plated } = plan;
+    const { index, arcs, joint, sides, wraps, perWrap, plated, grain } = plan;
     const stem = stems[index], trunk = index === 0;
     // A parent is drawn with fewer bends than it was grown with: start on the
     // wood that is there, and be back on the stem's own line a little further on.
@@ -197,15 +204,22 @@ export function meshWood(builder, plant, habit, lod, seed) {
     const thick = lod.fine ? smoothstep(0.05, 0.2, r0) : 0;
     const h = (index * 7919 + seed * 31) | 0;
     const bulge0 = (h % 1000) / 10, bulge1 = ((h >> 10) % 1000) / 10;
-    const vOffset = ((h >> 6) % 997) / 997;
+    // An arm of a fork starts as the last ring of what divides, point for point, lit and coloured as
+    // that is: a tree is bent and crushed point by point, and wood that all but met came apart.
+    const end = joint?.seam ? wood[wood.length - 1] : null, leave = joint?.fork ? stem.at(joint.turn / stem.length).point : null;
+    const heading = leave && norm(sub(stem.at((joint.turn * 1.1 + 0.02) / stem.length).point, stem.at((joint.turn * 0.9 - 0.02) / stem.length).point), foot.direction);
+    const vOffset = grain ? grain.vOffset + (end.grain?.[0] ?? end.distance) / grain.along : ((h >> 6) % 997) / 997;
+    Object.assign(plan, { vOffset, along });
     const flare = trunk ? habit.trunk.flare * (lod.flare ?? 1) : 0;
 
     const plates = plated ? platesOf(roots, sides, { thick: shape.thick, zone }) : null;
 
     // ---- the surface, ring by ring ----
-    let normal = null, distance = 0, before = null;
+    let normal = end?.normal ?? null, distance = 0, before = null;
     const rings = arcs.map((arc, k) => {
-      const here = stem.at(arc / stem.length), p = drift && k < 3 ? madd(here.point, drift, [1, joint ? 0.5 : 0, joint ? 0.2 : 0][k]) : here.point;
+      const here = stem.at(arc / stem.length), turned = leave && arc < joint.turn ? arc / joint.turn : 1;
+      const p = turned < 1 ? curveAt(foot.point, foot.direction, leave, heading, joint.turn, turned)
+        : drift && !leave && k < 3 ? madd(here.point, drift, [1, joint ? 0.5 : 0, joint ? 0.2 : 0][k]) : here.point;
       const ahead = stem.at(Math.min(1, (arc + 0.02 * stem.length + 0.02) / stem.length)).point;
       const behind = stem.at(Math.max(0, (arc - 0.02 * stem.length - 0.02) / stem.length)).point;
       let tangent = norm(sub(ahead, behind), here.direction);
@@ -215,11 +229,11 @@ export function meshWood(builder, plant, habit, lod, seed) {
         tangent = norm(add(scale(tangent, up), scale(UP, 1 - up)));
       }
       let radius = here.radius;
-      if (joint?.fork && k < 2) {
+      if (turned < 1) {
         // both arms of a fork start as the cross-section they divide
-        tangent = norm(lerp3(foot.direction, tangent, k ? 0.6 : 0));
-        radius = k ? Math.max(radius, foot.radius * 0.45 + radius * 0.62) : Math.min(foot.radius * 0.97, radius * 2);
-      }
+        tangent = curveAt(foot.point, foot.direction, leave, heading, joint.turn, turned, true);
+        radius += ((end ? foot.radius : Math.min(foot.radius * 0.97, r0 * 2)) - radius) * (1 - smoothstep(0, 1, turned));
+      } else if (leave && arc === joint.turn) tangent = heading;
       if (before) distance += len(sub(p, before));
       before = p;
       normal = normal ? norm(sub(normal, scale(tangent, dot(normal, tangent))), perpendicular(tangent, 0)) : perpendicular(tangent, 0);
@@ -232,6 +246,13 @@ export function meshWood(builder, plant, habit, lod, seed) {
       const spread = rooted ? spreadAt(p[1], zone) : 0;
       const splay = rooted ? Math.min(buttressed ? 1.9 : 0.62, flare * (buttressed ? 2.85 : 1.1)) * spread ** 2
         : flare * 0.9 * Math.exp(-Math.max(p[1], -0.2) / (0.2 * zone));
+      if (end && !k) {
+        const round = Array.from({ length: sides }, (_, m) => m / sides), n = end.points.length;
+        return { p: end.p, tints: end.tints && round.map((t) => onRing(end, 'tints', t)), arc, radius, normal: end.normal, binormal: end.binormal, points: round.map((t) => onRing(end, 'points', t)),
+          outs: round.map((t) => norm(onRing(end, 'normals', t))), shades: round.map((t) => end.shades[Math.round(t * n) % n]), distance, color: end.color, given: true };
+      }
+      // (a root in the open is a plank on edge where it leaves the bole, and full of knots)
+      const plank = stem.prop && lod.fine ? 0.24 * (1 - smoothstep(0.2, 1.9, arc)) : 0, knots = stem.prop ? 2 : 1;
       const points = [], outs = [], shades = [], tints = [];
       const reach = fl * 0.83 + splay, feet = plates && p[1] < zone ? plates(p[1], (root) => swing(root, spread) * (shape.bend ?? 1), reach, radius) : null;
       for (let m = 0; m < sides; m++) {
@@ -246,7 +267,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
           // ridges of the bark: sampled on the cylinder itself, so they close round it
           const cx = c * radius / cutAround, cz = sn * radius / cutAround;
           const groove = Math.abs(vnoise3(cx, distance / cutAlong + bulge0, cz, 211)) + 0.4 * Math.abs(vnoise3(cx * 2.1, distance / cutAlong * 2.3, cz * 2.1, 212));
-          r += thick * (radius * lump + cut * Math.min(1, radius * 3.2) * (Math.min(1, groove * 1.5) - 0.62));
+          r += thick * (radius * (lump * knots + plank * (2 * outward[1] * outward[1] - 0.7)) + cut * Math.min(1, radius * 3.2) * (Math.min(1, groove * 1.5) - 0.62));
           if (trunk) for (const scar of scars) {
             const dy = p[1] - scar.y;
             if (Math.abs(dy) > scar.size * 2) continue;
@@ -267,8 +288,10 @@ export function meshWood(builder, plant, habit, lod, seed) {
         points.push(q); outs.push(outward); shades.push(dark);
         if (lod.skin) tints.push(lod.skin(q, outward, stem));
       }
-      return { p, tints: lod.skin ? tints : null, round: feet && barkRound(points, feet.crests), arc, radius, normal, binormal, points, outs, shades, distance, color: lod.color(p, stem), given: Boolean(joint?.fork && k < 2) };
+      return { p, tints: lod.skin ? tints : null, round: feet && barkRound(points, feet.crests), arc, radius, normal, binormal, points, outs, shades, distance, color: lod.color(p, stem), given: Boolean(joint?.fork && !k) };
     });
+    // (and a cuff of it goes on inside, for the corners that the two do not share)
+    if (end) rings.unshift({ ...rings[0], p: madd(foot.point, foot.direction, -0.12 * foot.radius), arc: -0.001, points: rings[0].points.map((q) => madd(lerp3(foot.point, q, 0.94), foot.direction, -0.12 * foot.radius)) });
     if (joint?.rings) rings.unshift(...collarOf(rings[0], r0, stem.at(arcs[0] / stem.length * 0.5).direction, foot, wood, joint.rings));
     plan.rings = rings;
     if (stem.snapped && lod.fine) {
@@ -277,6 +300,8 @@ export function meshWood(builder, plant, habit, lod, seed) {
       end.points = end.points.map((q, m) => madd(q, direction, r0 * 1.3 * vnoise3(m * 1.7, index * 0.37, seed % 101, 419)));
       rings.push({ ...end, points: end.points.map((q) => madd(lerp3(end.p, q, 0.35), direction, -r0 * 0.5)), distance: distance + r0 * 0.5,
         shades: end.shades.map((v) => v * 0.4), outs: end.outs.map(() => direction), given: true });
+      const hollow = rings[rings.length - 1];
+      rings.push({ ...hollow, points: hollow.points.map((q) => lerp3(hollow.p, madd(q, direction, -r0 * 0.3), 0.02)), distance: distance + r0 * 0.8, shades: hollow.shades.map((v) => v * 0.5) });
     }
     if (flare > 0) {
       // The foot goes on down: on a slope the ground falls away from one side
@@ -297,7 +322,8 @@ export function meshWood(builder, plant, habit, lod, seed) {
     }
     ringMesh(builder, rings, { sides, wraps, perWrap, along, vOffset, shaped: flare > 0 || thick > 0, lod });
     if (trunk && rooted && lod.fine && !buttressed && !palm && habit.trunk.radius > 0.09) meshRoots(builder, roots, stem, habit, lod, zone, rings.filter((ring) => ring.arc >= 0));
-    if (trunk && lod.plate) {
+    // (what stands on legs in the water has no plate of earth to tear up)
+    if (trunk && lod.plate && !habit.trunk.props) {
       const spread = spreadAt(SOIL, zone), bole = lod.color([0, 1, 0], stem);
       meshRootPlate(lod.plate, {
         radius: habit.trunk.radius, palm, bark: lod.bark, seed, wood: (shade) => scale(bole, shade * 1.25),
@@ -314,6 +340,20 @@ function axisAt(rings, arc) {
   while (k < rings.length - 2 && !(rings[k + 1].arc > arc)) k++;
   const a = rings[k], b = rings[k + 1], t = Math.min(1, Math.max(0, (arc - a.arc) / Math.max(1e-6, b.arc - a.arc)));
   return { k, point: lerp3(a.p, b.p, t), direction: norm(sub(b.p, a.p)), radius: a.radius + (b.radius - a.radius) * t };
+}
+
+// What a ring has at `t` of the way round it.
+function onRing(ring, key, t) {
+  const n = ring[key].length, i = Math.floor(t * n);
+  return lerp3(ring[key][i % n], ring[key][(i + 1) % n], t * n - i);
+}
+
+// From one place and heading to another, `size` metres on; or the way it goes there.
+function curveAt(from, out, to, into, size, t, way = false) {
+  const t2 = t * t, t3 = t2 * t;
+  const w = way ? [6 * t2 - 6 * t, 3 * t2 - 4 * t + 1, 6 * t - 6 * t2, 3 * t2 - 2 * t] : [2 * t3 - 3 * t2 + 1, t3 - 2 * t2 + t, 3 * t2 - 2 * t3, t3 - t2];
+  const q = [0, 1, 2].map((k) => from[k] * w[0] + out[k] * size * w[1] + to[k] * w[2] + into[k] * size * w[3]);
+  return way ? norm(q, out) : q;
 }
 
 // The point of drawn wood beside q, looked for from ring `k` on, and its normal.

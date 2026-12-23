@@ -11,7 +11,7 @@ const NO_CLUMPS = { clumps: 1, size: [1, 1], flat: 1 };
 // bark's brightness a bole keeps, `pale` those that stay light, by the number of the
 // individual, `climbed` those a climber has got up (one in three; numbers, or a stage),
 // `leafy` its leaves to a metre of vine, `moss` how high the moss goes, in metres, `lichen`,
-// `ropes`, their `garland` of leaves and `ferns` how many there are, of a grown tree.
+// `ropes`, their `garland` of leaves, `ferns` and `beards` how many there are, of a grown tree.
 // `hue` turns the red out of the oak's scan, which is the only furrowed bark there is.
 const BROWN = [0.84, 1.02, 1.62];
 const DAMP = { lichen: 0.55, moss: 5, leafy: 5.5, garland: 5, ropes: null, ferns: [3, 6] };
@@ -246,6 +246,37 @@ export const HABITS = {
       spire: { every: 0.86, per: [3, 5], sag: -10, tip: [7, 4], uneven: 0.5, bare: 0.1, side: { every: 0.5, wide: 0.24, angle: 34 }, flat: 0, hang: -0.25, dead: [1, 4] },
     },
     leaves: { card: 'aspen', wants: 'poplar', size: 0.6, width: 0.92, fold: -0.28, normals: 0.62, roll: 0.7, deep: 0.26, variants: [0.32, 0.38, 0.22, 0.08] },
+  },
+
+  // ---- shallow water ----
+  // What stands in a swamp: a short thick bole held up out of the flood by a few great legs
+  // that arch into the water, bare crooked arms fanning out of it, and on them one flat dark
+  // roof or two. No two stand alike: perched upright; leaning far out with a hoop let down
+  // before it; parted low into two or three boles; broad and low, with an arm all but in the water.
+  stilt: {
+    height: 12.5, width: 14.5, bark: 'willow', cards: 4600, dead: 4, thin: 'heads',
+    dress: { hue: [0.94, 0.95, 0.90], tone: [0.42, 0.60], lichen: 0.5, moss: 2.6, ropes: null, ferns: [2, 5], fern: [0.62, 0.58], beards: [9, 14] },
+    trunk: {
+      radius: 0.46, flare: 0.3, gnarl: 0.07, lean: 0.12, sway: 0.3, taper: 0, roots: { height: 1.5, swell: 0.25, sharp: 1.2 },
+      props: {
+        perch: 0.55, legs: { count: [4, 5], girth: [0.42, 0.68], from: [1.2, 2.3], reach: [1.5, 2.9], lift: 0.16, toes: [0, 2] },
+        thin: { count: [8, 12], radius: [0.03, 0.085], from: [1.1, 3.1], reach: [1.5, 3.9], lift: 0.2, toes: [0, 1] }, drops: [2, 5],
+      },
+    },
+    bole: 0.34, trunkTop: 0.46,
+    profile: [1],
+    limbs: { count: [4, 6], angle: [66, 28], upturn: 0.16 },
+    crown: {
+      heads: { count: [10, 13], size: [0.2, 0.42], rare: 1.2, flat: 0.34, gap: 0.2, nest: 1.1, aside: 0.2, drop: 3.0, stagger: 1.1, under: 0.04, loose: 0.06, arms: [4, 6] },
+      clumps: 112, size: [0.4, 1.15], flat: 0.56, tufts: 6, crook: 0.66, rise: 0.06, acute: 0.65, lift: 0, along: 4, fill: 0.9, supple: 40,
+    },
+    leaves: { card: 'hopea', sprig: 'hopea', size: 0.46, width: 0.96, fold: 0.3, normals: 0.72, roll: 0.5, deep: 0.26, dome: 2.4, variants: [0.42, 0.34, 0.18, 0.06] },
+    individuals: [
+      {},
+      { height: 10.5, trunk: { lean: 0.42, sway: 0.55, props: { hoops: { count: [1, 2], girth: [0.36, 0.52], from: [3.2, 4.2], reach: [4.6, 6.6], lift: 0.2 } } } },
+      { height: 13.5, bole: 0.2, trunkTop: 0.3, trunk: { radius: 0.56, props: { legs: { count: [3, 4], girth: [0.62, 0.8], from: [1.0, 1.7], reach: [1.7, 3.1] } } }, limbs: { count: [2, 3], angle: [38, 22] }, crown: { heads: { arms: [2, 3], drop: 3.8 } } },
+      { height: 9.5, width: 16.5, bole: 0.24, trunkTop: 0.36, limbs: { angle: [84, 34] }, crown: { heads: { count: [12, 15], drop: 3.6, stagger: 1.5 } } },
+    ],
   },
 
   // ---- stranger worlds ----

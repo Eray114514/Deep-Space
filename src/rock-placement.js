@@ -264,7 +264,8 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     const h = p.height(_up, full, impact);
     if (p.hasLiquid && h < p.seaLevel - (role === 'log' ? 1.4 : 0.4)) return null;
     // A river goes round its stones. What is light, or small, it has taken along.
-    if (p.landform && p.groundAt(_up).river < (asset.wood ? 1.2 : asset.flat || role === 'cobble' ? 0.2 : -1e9)) return null;
+    // (And there are none in a swamp, which is mud all the way down.)
+    if (p.landform) { const { river, marsh, rel } = p.groundAt(_up); if (river < (asset.wood ? 1.2 : asset.flat || role === 'cobble' ? 0.2 : -1e9) || (marsh > 0.2 && (!asset.wood || rel < 0.05))) return null; }
     let washed = false;
     if (living && p.landform) {
       const { river, rel, gx, gy, gz } = p.groundAt(_up), tilt = Math.hypot(gx, gy, gz), over = h - p.seaLevel; washed = river < 45 && rel < .24 + .018 * Math.max(0, river);

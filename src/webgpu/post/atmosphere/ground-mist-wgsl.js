@@ -4,8 +4,9 @@
 // What lies there is of three kinds. On a still, damp night cold air runs down
 // into the hollows and mist gathers in it, to be gone when the sun has climbed a
 // hand above the horizon. Under trees and over wet ground the air is a little
-// thicker than elsewhere at any hour, which is what a shaft of light shows. And a
-// bank of fog is a matter of the weather.
+// thicker than elsewhere at any hour, which is what a shaft of light shows. A bank
+// of fog is a matter of the weather. And over the still water of a swamp there lies a
+// veil no higher than a man or two, most of the morning and again toward evening.
 import { LIGHT_STRUCTS_WGSL } from '../../world/light-layout.js';
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
 
@@ -27,6 +28,7 @@ export const mistLayout = [
   ['uGrainY', 'vec3f'], ['uBank', 'f32'],
   ['uGrainZ', 'vec3f'], ['uTurn', 'f32'],
   ['uShift', 'vec3f'], ['uSunHeight', 'f32'],
+  ['uMere', 'f32'],
 ];
 
 const common = /* wgsl */`
@@ -143,12 +145,17 @@ fn skyAround() -> vec3f {
   }
   let haze = U.uHaze * exp(-above / 45.0) * (0.6 + 0.8 * billows);
   let bank = U.uBank * exp(-pow(above / 130.0, 2.0)) * (0.55 + 0.9 * billows);
-  let thick = (pool + haze + bank) * ground.known;
+  var mere = 0.0;
+  if (U.uMere > 0.0 && above < 16.0) {
+    let shreds = 0.55 * grainAt(p, ${GRAIN.wisps}.0, size) + 0.45 * grainAt(p, ${GRAIN.shreds}.0, size); let high = 1.5 + 5.0 * smoothstep(0.35, 0.70, billows);
+    mere = U.uMere * exp(-pow(above / high, 1.6)) * (0.25 + 0.75 * smoothstep(0.36, 0.60, 0.5 * billows + 0.5 * shreds)) * exp(-dot(p, p) * 4e-7);
+  }
+  let thick = (pool + haze + bank + mere) * ground.known;
   var medium = vec4f(0.0);
   if (thick > 1e-7) {
     let mu = dot(normalize(ray), lights.directionalLights[0].direction);
     let slant = 1.0 / max(U.uSunHeight, 0.07);
-    let over = pool * tall * 0.8 + haze * 45.0 + bank * 100.0;   // of the air above this spot
+    let over = pool * tall * 0.8 + haze * 45.0 + bank * 100.0 + mere * 3.0;   // of the air above this spot
     let once = (0.74 * lobe(mu, 0.76) + 0.26 * lobe(mu, -0.12)) * exp(-over * slant);
     let again = 0.0795774715 * 0.6 * exp(-0.3 * over * slant) * (1.0 - exp(-2.0 * over));
     // (deckLight: the clouds take the sun from as much of the land as they cover)

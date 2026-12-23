@@ -32,8 +32,8 @@ fn projected(p: vec3f) -> vec3f {
   let c=u.projection*vec4f(p,1);
   return vec3f(c.xy/c.w*vec2f(0.5,-0.5)+0.5,c.z/c.w);
 }
-// The sky in a level water, and what share of its light woods and hills have
-// left (packMirror in terrain-wgsl.js).
+// The sky in a level water, and how much of it woods and hills have left
+// (packMirror in terrain-wgsl.js).
 fn unpackMirror(bits: u32) -> vec4f {
   let share=f32(bits>>24u)/255.0;
   return vec4f(vec3f(f32(bits&63u),f32((bits>>6u)&63u),f32((bits>>12u)&63u))/63.0*exp2((f32((bits>>18u)&63u)-48.0)*0.25),share*share);
@@ -45,13 +45,13 @@ fn unpackMirror(bits: u32) -> vec4f {
 // takes the place of the woods and the sky the water was given for a mirror
 // (terrain-wgsl.js), for as much as they counted there.
 // What a thing out there shows in the water, less what the water was given for
-// it. That was woods where little of the sky was left, and of a wood's colour,
-// not the sky's: taking blue away for it would leave the water yellow.
+// it: so much of the sky, and for the rest woods, which are dark, and of that
+// thing's own colour more likely than of the sky's. (Told by how bright both were
+// together, as it once was, a wood before the sky left the water a deep blue.)
 fn inPlaceOf(given: vec4f,incoming: vec3f,mirror: f32) -> vec3f {
   let light=vec3f(0.21,0.72,0.07);
-  let was=given.rgb*given.a;
-  let woods=incoming*(dot(was,light)/max(dot(incoming,light),1e-5));
-  return incoming*mirror-mix(woods,was,smoothstep(0.15,0.70,given.a));
+  let woods=incoming*(0.022*(1.0-given.a)*dot(given.rgb,light)/max(dot(incoming,light),1e-5));
+  return incoming*mirror-given.rgb*given.a-min(woods,0.6*incoming*mirror);
 }
 fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
   if (u.options.y<=0.0) { return vec3f(0); }

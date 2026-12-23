@@ -52,6 +52,8 @@ function from(widths, least) { let a = 0, b = widths.length; while (a < b) { con
 // The ground as it is drawn in a direction, after its height there has been
 // asked for with `_seen`: how steep, and how high by its own account, as the
 // shader has the two of the three points about it.
+// What is low and flat behind a coast counts as so high over the sea (land-cover-wgsl.js)
+const shoreOf = (g, seaLevel) => (g.h > seaLevel ? g.shore : -1e3);
 const _seen = { track: true, node: null }, _face = {}, _lie = { tilt: 0, high: 0 };
 export function drawnLie(dir, node, out) {
   const { ridgeDiagonals, attributes: { normal, aNormalDelta, aSurfaceHeight, aLodMorph } } = node.mesh.geometry, n = node.gridCells, { u, v } = directionToCubeFaceUV(dir, _face);
@@ -188,18 +190,19 @@ export class ShingleStones {
     const drawn = () => { const { node } = _seen; if (!node) { over.length = 0; return false; } if (!over.includes(node)) over.push(node, node.mesh.geometry.attributes.aLodMorph?.version); return true; };
     let w = this.high(u + S / 2, v + S / 2, tile.w ?? this.base[2]); if (!drawn()) return false;
     // (one question tells that neither a river nor the sea is anywhere near. While the
-    // ground is drawn far too high or too low, seen along the chart that is another place)
-    if (!(Math.abs(w - tile.w) < 0.25)) { const g = planet.groundAt(_p); tile.w = w; tile.beach = g.river > 62; tile.dry = tile.beach && Math.abs(g.h - seaLevel - 2.5) > 4.5; tile.ground = null; }
+    // ground is drawn far too high or too low, seen along the chart that is another place.)
+    if (!(Math.abs(w - tile.w) < 0.25)) { const g = planet.groundAt(_p); tile.w = w; tile.beach = g.river > 62; tile.dry = g.marsh > 0.2 || (tile.beach && Math.abs(Math.max(g.h - seaLevel, shoreOf(g, seaLevel)) - 2.5) > 4.5); tile.ground = tile.shores = null; }
     const { beach } = tile, asked = !beach && tile.ground, ground = tile.ground ?? new Float64Array(4 * NODES * NODES), falls = asked ? tile.falls : []; let some = false, sea = asked ? tile.sea : 0;
     if (!tile.dry) for (let j = 0, o = 0; j <= last; j++) for (let i = 0; i <= last; i++, o += 4) {
       w = this.high(u + S * i / last, v + S * j / last, w); if (!drawn()) return false;
       const { tilt, high } = drawnLie(_p, _seen.node, _lie), corner = i % last === 0 && j % last === 0; ground[o] = w; ground[o + 3] = tilt;
       if (beach) {
-        const h = high - seaLevel; ground[o + 1] = h; ground[o + 2] = 0.5 * h / Math.max(tilt, 0.03); sea += h / (NODES * NODES); if (corner) falls.push(0);
+        const shores = tile.shores ??= new Float64Array(NODES * NODES).fill(NaN); if (Number.isNaN(shores[o / 4])) shores[o / 4] = shoreOf(planet.groundAt(_p), seaLevel);
+        const h = Math.max(high - seaLevel, shores[o / 4]); ground[o + 1] = h; ground[o + 2] = 0.5 * h / Math.max(tilt, 0.03); sea += h / (NODES * NODES); if (corner) falls.push(0);
         some ||= h > -1.6 && tilt < 0.46 && stonyBeach(planet, _p.x * planet.R, _p.y * planet.R, _p.z * planet.R, h, tilt) > 0.06;
         continue;
       }
-      if (!asked) { const g = planet.groundAt(_p); ground[o + 1] = g.rel; ground[o + 2] = g.river; sea += (g.h - seaLevel) / (NODES * NODES); if (corner) falls.push(g.fall ?? 0); }
+      if (!asked) { const g = planet.groundAt(_p); ground[o + 1] = g.rel; ground[o + 2] = g.marsh > 0.2 ? 99 : g.river; sea += (g.h - seaLevel) / (NODES * NODES); if (corner) falls.push(g.fall ?? 0); }
       const rel = ground[o + 1], river = ground[o + 2]; some ||= river < 60 && rel > -0.16 && rel < 0.86 + 0.018 * Math.min(45, Math.max(0, river)) && tilt < 0.40;
     }
     tile.ground = ground; tile.falls = falls; tile.sea = sea;

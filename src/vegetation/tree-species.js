@@ -75,7 +75,8 @@ function rainShares() {
 }
 
 import { STAGE_SHARE, entryFor } from './tree-lanes.js';
-import { SNAG, SNAGS, KINDS, RAIN_KIND, SNAG_KIND, STOREY, STOREYS, countryOf } from './tree-country.js';
+import { WATERLINE } from './river-bank.js';
+import { SNAG, SNAGS, STILT, KINDS, RAIN_KIND, SNAG_KIND, STOREY, STOREYS, countryOf } from './tree-country.js';
 export { RAIN_KIND, STAGE_SHARE, entryFor };
 // The individuals of a rainforest species differ a little in the green of
 // their leaves (hue, saturation, lightness for each after the first): its
@@ -116,6 +117,8 @@ const ROSTER = {
     spruce: [['tall', 1, [0, 2, 3]], ['mid', 2, 1], ['young', 4, 1]], scots: [['tall', 1, [0, 4]], ['mid', 6, 1]], larch: [['tall', 1, [0, 2]], ['mid', 6, 1]],
     acacia: [['tall', 1, [0, 3]], ['mid', 6, 1]], holm: [['tall', 1, [0, 3]], ['mid', 6, 1]], stonepine: [['tall', 1, [0, 2]], ['mid', 6, 1]],
     snag: [['tall', 7, [0, 1, 3, 4]]],
+    // (a swamp has one tree more than all others together, and it is walked through under their roots)
+    stilt: [['tall', 1, [0, 1, 2, 3]], ['mid', 6, 1]],
     // (a strange world has two kinds and no more, and can have all their lives)
     veil: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]], chalice: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]],
     // (what stands over a rainforest is seen from all round, one by one; and its canopy is most of what is seen from the air)
@@ -128,6 +131,7 @@ const ROSTER = {
     oak: [['tall', 1, 1], ['mid', 6, 1]],
     birch: [['tall', 3, 1], ['young', 4, 1]],
     fig: [['tall', 1, 1], ['mid', 6, 1]],
+    stilt: [['tall', 1, 2], ['mid', 6, 1]],
   },
 };
 // Mean reflectance of each bark style, and how far it takes the planet's own
@@ -158,6 +162,8 @@ const LEAF_TONE = {
   // dry country, the yellow greens of limes and poplars; what hangs on a snag is lichen)
   larch: [0.8, -0.050, -0.16, 0.156], scots: [0.4, 0.034, -0.36, 0.098], cypress: [0.2, 0.020, -0.28, 0.062], stonepine: [0.6, -0.010, -0.28, 0.104],
   acacia: [0.6, -0.036, -0.34, 0.128], holm: [0.2, 0.016, -0.46, 0.088], lime: [0.5, -0.044, -0.12, 0.160], poplar: [0.9, -0.028, -0.24, 0.158], snag: [0, -0.150, -0.56, 0.070],
+  // (what stands in a swamp is a dark olive under a grey light)
+  stilt: [0.35, -0.022, -0.30, 0.100],
   willow: [0.7, -0.004, -0.50, 0.170], frond: [0, 0, 0, 0.144], veil: [0, 0, 0, 0.16], chalice: [0, 0, 0, 0.16],
   // A rainforest is a deeper, more saturated green than a temperate wood, and
   // no two of its kinds are the same: figs near black, dipterocarps toward blue,
@@ -665,7 +671,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
 
   const entry = {
     name, stage, slot, height, width, geometries, card: kind, bark: habit.bark, barkLayer: layer, barkColor, leafColor, cards: nearCount,
-    trunkRadius: habit.trunk.radius, collar,
+    trunkRadius: habit.trunk.radius, collar, waterline: name === STILT ? WATERLINE - 0.25 : 0,
     leafOpen: 1 / (lightGain * (0.2126 * leafColor.r + 0.7152 * leafColor.g + 0.0722 * leafColor.b)),
     crown,
   };
@@ -753,14 +759,14 @@ export function planTrees(planet, palette, { names: wanted = null, detail = null
   // the rainforest's own only where the world has one (a tool that chooses the species gets none)
   const rain = Boolean(!wanted && palette.crownRain && hasRainforest(planet));
   const shares = wanted ? Object.fromEntries(wanted.map((name) => [name, [1, 1, 1].map((v) => v / wanted.length)]))
-    : temperate ? { ...temperateShares(), [SNAG]: [SNAGS, SNAGS, SNAGS], ...(rain ? rainShares() : {}) } : TYPE_TREES[planet.type] || DEFAULT_TREES;
+    : temperate ? { ...temperateShares(), [SNAG]: [SNAGS, SNAGS, SNAGS], ...(rain ? rainShares() : {}), ...(planet.landform ? { [STILT]: [0, 0, 0] } : {}) } : TYPE_TREES[planet.type] || DEFAULT_TREES;
   const kinds = [], styles = [], weights = [];
   Object.entries(shares).forEach(([name, share], nth) => {
     const index = KINDS.indexOf(name), jungle = index >= RAIN_KIND, card = speciesByName(HABITS[name] ?? name).leaves.card;
     // kinds with the same sort of leaf have it from the same pictures
     let slot = styles.indexOf(card); if (slot < 0) { slot = styles.length; styles.push(card); weights.push(0); }
     if (slot >= SLOT_SHRUB) throw new Error('more kinds of leaf than the atlas holds');
-    weights[slot] += Math.max(...share) * (jungle ? 0.4 : 1);
+    weights[slot] += Math.max(...share, 0.02) * (jungle ? 0.4 : 1);
     kinds[index] = { index, nth, name, share, slot, rain: jungle, storey: STOREY[name] || 1,
       colors: { bark: palette.trunk.clone(), barkTint: alien ? 0.85 : 0.3, leaf: leafColorOf(name, nth, palette, alien) } };
   });
@@ -806,7 +812,7 @@ function orderOf(plan, kind, group, stage, variant) {
   if (kind.rain && variant > 0) leaf = leaf.clone().offsetHSL(...RAIN_VARIANT_TONE[(variant - 1) % RAIN_VARIANT_TONE.length]);
   return { key: `${kind.index}:${stage}:${variant}`, name: kind.name, stage, variant, seed: `${plan.seed}:tree-v3:${kind.name}:${stage}:${variant}`, slot: kind.slot,
     // one horizon level a species, drawn for every tree of it (treeEntries)
-    impostor: variant === 0 && group === 0 ? kind.nth : -1, bark: kind.colors.bark.toArray(), barkTint: kind.colors.barkTint, leaf: leaf.toArray(), climber: kind.rain ? plan.climber : null };
+    impostor: variant === 0 && group === 0 ? kind.nth : -1, bark: kind.colors.bark.toArray(), barkTint: kind.colors.barkTint, leaf: leaf.toArray(), climber: kind.rain || kind.name === 'stilt' ? plan.climber : null };
 }
 export const growOrder = ({ name, stage, variant, seed, slot, impostor, bark, barkTint, leaf, climber }) =>
   growSpecies(name, stage, makeRng(seed), { bark: new THREE.Color(...bark), barkTint, leaf: new THREE.Color(...leaf) }, slot, impostor, variant, climber);

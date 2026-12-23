@@ -7,7 +7,9 @@
 //   skin     the colour of the wood, place by place: no more than a tint, on every level
 //   climber  its leaves lie against the bole; large patches of them are left from afar
 //   ropes    lianas, from a limb to the ground, part of the way, or to another limb
-//   ferns    rosettes on the great limbs and here and there on the bole
+//   ferns    rosettes on the great limbs and here and there on the bole (`fern`: how large
+//            they are, and how light, beside a rainforest's)
+//   beards   grey moss that hangs from the limbs in strands
 //
 // All of it is grown after the tree and from numbers of its own, so the tree is the
 // same with and without it. `habit.dress` (./habits.js) says how much of each a kind has.
@@ -26,7 +28,7 @@ const KEEP = [[1, 1], [0.34, 1.75], [0.11, 3]];
 export function growDress(plant, habit, { seed, variant = 0 }) {
   const D = habit.dress, rng = makeRng('tree-dress:' + seed), range = (a, b) => a + (b - a) * rng(), signed = () => rng() * 2 - 1;
   const trunk = plant.stems[0], life = habit.stage === 'tall' ? variant : habit.stage, grown = habit.stage === 'tall', bole = habit.bole * habit.height, sunk = -trunk.points[0][1];
-  const dress = { cards: [], ropes: [], garlands: [], ferns: [], skin: skinOf(D, trunk, rng, seed, D.pale?.[life]) };
+  const dress = { cards: [], ropes: [], garlands: [], ferns: [], beards: [], skin: skinOf(D, trunk, rng, seed, D.pale?.[life]) };
   // the bole at height y: its middle, and how far from it the wood is towards `a`
   const at = (y) => trunk.at((y + sunk) / trunk.length), swell = (y) => 1 + habit.trunk.flare * (habit.trunk.roots?.swell ?? 0.2) * Math.pow(1 - smoothstep(-0.3, habit.trunk.roots?.height ?? 1.5, y), 2.4);
   const away = (a) => [Math.cos(a), 0, Math.sin(a)];
@@ -93,9 +95,27 @@ export function growDress(plant, habit, { seed, variant = 0 }) {
     for (let i = 0; i < count; i++) {
       const old = i / (count - 1), out = perpendicular(axis, start + i * GOLDEN_ANGLE), stand = (stiff ? 22 + 44 * old : 16 + 62 * old) * Math.PI / 180, path = [];
       let d = norm(add(scale(axis, Math.cos(stand)), scale(out, Math.sin(stand)))), p = base;
-      const length = size * range(0.8, 1.12), fall = (stiff ? 0.5 : 1.5) / 5;
+      const length = size * (D.fern?.[0] ?? 1) * range(0.8, 1.12), fall = (stiff ? 0.5 : 1.5) / 5;
       for (let q = 0; q <= 5; q++) { const across = norm(cross(d, UP), out); path.push({ p, d, side: across, up: cross(across, d) }); p = madd(p, d, length / 5); d = norm(add(d, scale(UP, -fall * (0.4 + 0.24 * q)))); }
-      dress.ferns.push({ length, width: length * (stiff ? 0.12 : 0.21), variant: pick(), centre: path[3].p, light: 0.72 + 0.3 * (1 - old), blade: { shape: stiff ? 'lance' : 'frond', path, gutter: 0.35, curl: 0.25, wave: stiff ? 0 : 0.09, phase: rng() * 9, torn: [[], []], drops: [0] } });
+      dress.ferns.push({ length, width: length * (stiff ? 0.12 : 0.21), variant: pick(), centre: path[3].p, light: (0.72 + 0.3 * (1 - old)) * (D.fern?.[1] ?? 1), blade: { shape: stiff ? 'lance' : 'frond', path, gutter: 0.35, curl: 0.25, wave: stiff ? 0 : 0.09, phase: rng() * 9, torn: [[], []], drops: [0] } });
+    }
+  }
+  // The longest strands in the middle of each. A strand is a thread, thicker here and
+  // thinner there, that never hangs straight: a few slivers, one below another.
+  if (grown && D.beards) for (let k = 0, n = Math.round(range(D.beards[0], D.beards[1])); k < n; k++) {
+    const here = spot(0.12, 0.96, 0.022); if (!here) break;
+    const run = norm([here.direction[0], 0, here.direction[2]], [1, 0, 0]), strands = 44 + Math.floor(rng() * 23), long = Math.min(range(0.55, 1.4) * (here.point[1] > 4.5 ? 1.4 : 0.9), (here.point[1] - 2.3) / 1.1), wide = range(0.08, 0.36);
+    // (none down where a man walks into them)
+    for (let i = 0; long > 0.3 && i < strands; i++) {
+      const s = 2 * (i + rng()) / strands - 1, length = long * (1 - 0.72 * s * s) * range(0.4, 1.1), a = rng() * TURN, light = range(0.6, 1.2), pieces = Math.max(1, Math.round(length / 0.32)), run_ = length / pieces;
+      let p = add(madd(here.point, run, s * wide), [signed() * 0.04, -here.radius * 0.6, signed() * 0.04]);
+      for (let k = 0; k < pieces; k++) {
+        const side = away(a + 2.1 * k), path = [], top = p;
+        for (let q = 0; q <= 3; q++) { const d = norm([0.24 * Math.sin(a * 3 + 1.1 * (3 * k + q)), -1, 0.24 * Math.cos(a * 5 + 0.9 * (3 * k + q))]); path.push({ p, d, side, up: norm(cross(side, d)) }); p = madd(p, d, 1.12 * run_ / 3); }
+        dress.beards.push({ length: 1.12 * run_, width: range(0.005, 0.014) * (1 - 0.35 * k / pieces), variant: 0, centre: path[1].p, light, blade: { shape: 'reed', path, gutter: 0.2, curl: 0.3, wave: 0.14, phase: rng() * 9, torn: [[], []], drops: [0] } });
+        // (each begins a little above where the last one ends)
+        p = madd(top, norm(sub(p, top)), run_);
+      }
     }
   }
   return dress;
@@ -110,6 +130,12 @@ function skinOf(D, trunk, rng, seed, pale) {
   const mix = (from, to, t) => from.map((v, k) => v + (to[k] * (D.hue?.[k] ?? 1) * (0.4 + 0.6 * bright) - v) * t);
   return (q, out, stem) => {
     const [x, y, z] = q;
+    if (stem.prop) {
+      // Roots that stand in water: bare and dark where the floods reach, and over
+      // that a rug of moss along whatever of them lies level
+      const rug = smoothstep(-0.05, 0.5, out[1] + 0.35 * vnoise3(x * 2.3, y * 2.3, z * 2.3, n + 5)) * smoothstep(0.35, 0.8, y + 0.3 * vnoise3(x * 1.1, 3, z * 1.1, n + 7)) * (1 - 0.6 * smoothstep(2.6, 6, y));
+      return mix(mix(own, STAIN, 0.45 + 0.4 * (1 - smoothstep(0.5, 1.6, y))), MOSS, 0.9 * rug);
+    }
     if (stem !== trunk) return mix(own, MOSS, 0.75 * smoothstep(0.1, 0.8, out[1]) * smoothstep(-0.2, 0.35, vnoise3(x * 0.7, y * 0.7, z * 0.7, n + 5) + 0.15));
     const facing = 0.5 + 0.5 * (out[0] * side[0] + out[2] * side[1]);
     const cover = 1 - y / (high * (0.45 + 0.9 * facing)) + 0.8 * fbm3(x * 0.8, y * 0.5, z * 0.8, 2, n + 11) + 0.6 * vnoise3(x * 3.3, y * 1.7, z * 3.3, n + 17);
@@ -134,6 +160,10 @@ export function meshDress(builder, dress, { level, sprigs, boughs, leaf, blade, 
   if (some.length) meshCards(builder, dress.cards, { cells: fine ? sprigs : boughs, boughs, folded: fine, grow, normals: fine ? 0.45 : 0.75, upright: 0, color: color(dress.cards) }, some);
   if (!fine) return;
   for (const list of [dress.garlands, dress.ferns]) meshCards(builder, list, { cells: sprigs, boughs, folded: true, grow: 1, normals: 0.5, color: color(list), blade });
+  if (dress.beards.length) {
+    const pale = 0.34 * leaf[0] + 0.52 * leaf[1] + 0.14 * leaf[2], grey = [0.80 * pale, 0.86 * pale, 0.84 * pale];
+    meshCards(builder, dress.beards, { cells: sprigs, boughs, folded: true, grow: 1, normals: 0.5, color: (card, ci, t) => grey.map((v) => v * dress.beards[ci].light * (0.72 + 0.42 * t)), blade });
+  }
   for (const rope of dress.ropes) tube(builder, rope, wood, bark);
 }
 

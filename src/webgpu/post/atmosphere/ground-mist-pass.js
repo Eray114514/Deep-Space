@@ -12,8 +12,8 @@ import {
 
 const { clamp, smoothstep } = THREE.MathUtils;
 // What a metre takes from a beam, at the densest: a hollow at dawn, damp air on
-// any day, a bank of fog.
-export const MIST = { pool: 1 / 170, haze: 1 / 3800, bank: 1 / 210 };
+// any day, a bank of fog, the veil over a swamp.
+export const MIST = { pool: 1 / 170, haze: 1 / 3800, bank: 1 / 210, mere: 1 / 150 };
 const WOOD = 2.4;   // how much more of the second there is among trees
 
 const _eye = new THREE.Vector3(), _up = new THREE.Vector3(), _axis = new THREE.Vector3(), _m = new THREE.Matrix4();
@@ -44,7 +44,7 @@ export class GroundMistPassWebGPU {
     this.renderer = renderer;
     this.camera = camera;
     this.active = false;
-    this.amount = { pool: 0, haze: 0, bank: 0 };
+    this.amount = { pool: 0, haze: 0, bank: 0, mere: 0 };
     this.step = 0;
     this.uniforms = {
       uView: { value: new THREE.Vector4() }, uBeforeView: { value: new THREE.Vector4() },
@@ -54,7 +54,7 @@ export class GroundMistPassWebGPU {
       uGrainX: { value: new THREE.Vector3() }, uHaze: { value: 0 },
       uGrainY: { value: new THREE.Vector3() }, uBank: { value: 0 },
       uGrainZ: { value: new THREE.Vector3() }, uTurn: { value: 0 },
-      uShift: { value: new THREE.Vector3() }, uSunHeight: { value: 0 },
+      uShift: { value: new THREE.Vector3() }, uSunHeight: { value: 0 }, uMere: { value: 0 },
     };
     this.last = null;
     this.draw = new WgslPass(renderer, { label: 'ground mist', code: mistDrawWGSL, layout: mistDrawLayout, textures: mistDrawTextures, loadOp: 'load',
@@ -106,24 +106,40 @@ export class GroundMistPassWebGPU {
     return over > 120 ? 0 : planet.woodlandCover(up, planet.landT(land), planet.landMoisture(up), planet.fullMaxFreq) * (1 - smoothstep(over, 25, 120));
   }
 
+  // How much of the land about the eye is a swamp.
+  #swampAt(planet, up, height) {
+    if (!planet.landform || height > 3000) return 0;
+    let sum = 0;
+    for (let k = 0; k < 5; k++) {
+      _axis.set(-up.z, 0, up.x).normalize();
+      if (k) _axis.applyAxisAngle(up, k * Math.PI / 2).multiplyScalar(160 / planet.R).add(up).normalize(); else _axis.copy(up);
+      sum += planet.groundAt(_axis).marsh ?? 0;
+    }
+    return sum / 5;
+  }
+
   // The hour and the weather decide. (The weather is asked now and then.)
   #weigh(planet, up, height, sunHeight, now) {
     const { amount } = this;
     if (this.planet !== planet || !(now < this.askAgain)) {
       const was = this.planet === planet ? this.wood : this.#woodAt(planet, up, height);
       this.wood = was + (this.#woodAt(planet, up, height) - was) * 0.2;
+      const bog = this.planet === planet ? this.swamp : this.#swampAt(planet, up, height);
+      this.swamp = bog + (this.#swampAt(planet, up, height) - bog) * 0.3;
       this.weather = planet.weatherAt?.(up) ?? null;
       this.planet = planet;
       this.askAgain = now + 0.5;
     }
     const w = this.weather, near = 1 - smoothstep(height, 2200, 4200);
-    if (!w || !planet.hasLiquid || !(near > 0)) { amount.pool = amount.haze = amount.bank = 0; return; }
+    if (!w || !planet.hasLiquid || !(near > 0)) { amount.pool = amount.haze = amount.bank = amount.mere = 0; return; }
     const damp = smoothstep(w.humidity ?? 0.5, 0.26, 0.6), wind = w.wind?.speed ?? w.windSpeed ?? 4;
     const still = (1 - 0.8 * smoothstep(wind, 9, 26)) * (1 - smoothstep(w.precipitation ?? 0, 0.05, 0.4));
     amount.pool = near * MIST.pool * damp * still * (1 - smoothstep(sunHeight, 0.1, 0.31));
     amount.haze = near * MIST.haze * (0.35 + 0.65 * damp) * (1 - 0.6 * smoothstep(sunHeight, 0.3, 0.75))
       * (1 + WOOD * this.wood);
     amount.bank = near * MIST.bank * smoothstep(w.fog ?? 0, 0.5, 0.98);
+    // (trees keep the wind off it)
+    amount.mere = near * MIST.mere * this.swamp * (0.5 + 0.5 * damp) * (0.5 + 0.5 * still) * (0.08 + 0.92 * (1 - smoothstep(sunHeight, 0.20, 0.52)));
   }
 
   /** Before the picture is composed. valid: the frame before was of the same view; time in seconds */
@@ -136,10 +152,10 @@ export class GroundMistPassWebGPU {
     _up.copy(_eye).normalize();
     const sunHeight = _up.dot(planet.sunDirLocal), height = _eye.length() - (planet.seaRadius || planet.R);
     this.#weigh(planet, _up, height, sunHeight, time);
-    const { pool, haze, bank } = this.amount;
-    if (!(pool + haze + bank > 1e-6) || !shadow.landSky?.bindHeights(context, camera, u)) { this.last = null; return; }
+    const { pool, haze, bank, mere } = this.amount;
+    if (!(pool + haze + bank + mere > 1e-6) || !shadow.landSky?.bindHeights(context, camera, u)) { this.last = null; return; }
     this.#allocate();
-    u.uPool.value = pool; u.uHaze.value = haze; u.uBank.value = bank;
+    u.uPool.value = pool; u.uHaze.value = haze; u.uBank.value = bank; u.uMere.value = mere;
     const { light } = shadow;   // (after dark it is a moon)
     _axis.setFromMatrixPosition(light.matrixWorld).sub(_light.setFromMatrixPosition(light.target.matrixWorld)).normalize();
     u.uSunHeight.value = planet.worldOffsetToLocal(_axis, _light).dot(_up);

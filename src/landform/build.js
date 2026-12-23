@@ -72,15 +72,22 @@ export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, 
 
 // Five bytes a node: bed to half a metre, slope finest where it is gentle,
 // width as a share of the grid, and the way the water leaves with a flag for
-// the sea. Threads each keep a copy, so it has to stay small.
+// the sea and, up to seven, how many nodes off that is. Threads each keep a
+// copy, so it has to stay small.
 export const STEEPEST = 0.5, NARROWEST = 0.004;
 function packMap({ n, R, salt, H, S, W, code, sea }) {
   const count = H.length, cell = Math.PI / 2 * R / n, bed = new Int16Array(count), steep = new Uint8Array(count), width = new Uint8Array(count), flow = new Uint8Array(count);
+  const off = new Uint8Array(count).fill(7), queue = new Int32Array(count); let to = 0;
+  for (let i = 0; i < count; i++) if (sea[i]) { off[i] = 0; queue[to++] = i; }
+  for (let from = 0; from < to && off[queue[from]] < 6; from++) {
+    const i = queue[from], f = Math.floor(i / (n * n)), rest = i - f * n * n, y = Math.floor(rest / n), x = rest - y * n;
+    for (let q = 0; q < 8; q++) { const j = cellIndex(n, f, x + STEP_I[q], y + STEP_J[q]); if (j >= 0 && off[j] === 7) { off[j] = off[i] + 1; queue[to++] = j; } }
+  }
   for (let i = 0; i < count; i++) {
     bed[i] = clamp(Math.round(H[i] * 2), -32767, 32767);
     steep[i] = Math.round(255 * Math.sqrt(clamp(S[i] / STEEPEST)));
     width[i] = Math.round(255 * clamp(1 - Math.log(W[i] / cell) / Math.log(NARROWEST)));
-    flow[i] = code[i] | (sea[i] ? 16 : 0);
+    flow[i] = code[i] | (sea[i] ? 16 : 0) | off[i] << 5;
   }
   return { version: 1, n, R, salt, bed, steep, width, flow };
 }

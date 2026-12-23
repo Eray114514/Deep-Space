@@ -33,8 +33,8 @@ fn growPlant(plant: ptr<function, Plant>, lane: f32, pack: u32) {
   let scale = length((*plant).y); let tall = scale * packs[pack].origin.w; let up = (*plant).y / max(scale, 1e-6);
   let stand = leafTone(root, rand); (*plant).tone = stand * ownTone(rand);
   if (scrub) {
-    // (in the place of how crowded it stands, how dry it is for a hazel, and nothing for the other kinds)
-    (*plant).tone = scrubTone(stand, select((*plant).cover, -1.0, (*plant).cover < 0.002), rand) * ownTone(rand); (*plant).cover = 0.0;
+    // (in the place of how crowded it stands, how dry it is for a hazel, all of that for a reed, and nothing for the other kinds)
+    (*plant).tone = scrubTone(stand, select(select((*plant).cover, -1.0, (*plant).cover < 0.002), -2.0, (*plant).cover > 0.998), rand) * ownTone(rand); (*plant).cover = 0.0;
   } else {
     (*plant).tone *= 1.0 + districtShare(root, tall, (*plant).cover, far) * DISTRICT;
     if (sun) {

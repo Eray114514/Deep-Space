@@ -48,7 +48,7 @@ fn highOf(d: vec3f, h: f32) -> f32 { return h / (world.cover.x * (1.0 - 0.65 * s
     let roll = randomLane(seed, 0u); if (roll >= sow.density * ${f(SCRUB_WALL)}) { continue; }
     let t = texelOf(corner + vec2f(f32(lane % LANES) + randomLane(seed, 1u), f32(lane / LANES) + randomLane(seed, 2u)) / f32(LANES));
     let soil = soilAt(t); let d = normalize(page.centre.xyz + placeOf(t));
-    let ground = vec4f(soil.h - sow.land.x, soil.river, soil.rock, soil.crease); let high = highOf(d, soil.h);
+    let ground = vec4f(soil.h - sow.land.x, soil.river, ${LANE > 2 ? 'soil.rock - soil.marsh' : 'soil.rock'}, soil.crease); let high = highOf(d, soil.h);
     askedAt = t; let found = scrubChance(d, ground, ${LANE > 2 ? 'soil.rel, select(0.0, fallAt(t), soil.river < 8.0)' : '9.0, 0.0'}, soil.moist, soil.cover, steep, high, landOf(soil.h)); if (roll >= sow.density * found.chance) { continue; }
     let kind = scrubKind(d, ground, soil.moist, high, found.jungle, randomLane(seed, 12u));
     putDown(seed, kind * ${PARTS}u + min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u), t, soil.h, 0.0,

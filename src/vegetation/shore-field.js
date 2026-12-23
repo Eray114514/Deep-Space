@@ -7,7 +7,7 @@ import { weatherFilm } from '../weather/precipitation.js';
 import { webgpuPort } from '../webgpu/registry.js';
 import { rockCountry } from '../rock-cover.js';
 import { hasShore, SHORE_RINGS } from './shore-country.js';
-import { buildShoreForms, SHARES, topOf } from './shore-forms.js';
+import { buildShoreForms, topOf } from './shore-forms.js';
 
 const { uScatterCam, uNow, uLost } = rockCountry;
 const shared = {
@@ -17,17 +17,17 @@ const shared = {
 };
 const GRASS = SHORE_RINGS.filter(({ shore }) => shore === 'grass').length, GROWS = 0.7;   // seconds for a lattice to fill in
 let spreadAt = 0;
-const STANDS = new Set(['shore:trunk', 'shore:log']), grids = new Map(), _m = new THREE.Matrix4(), _size = new THREE.Vector3();
+const STANDS = new Set(['shore:trunk', 'shore:log', 'shore:fallen', 'shore:stump']), grids = new Map(), _m = new THREE.Matrix4(), _size = new THREE.Vector3();
 let made = null;
 
 /** What the beaches of a world are dressed with, or nothing: only this renderer's shader can spread the ribbons. */
 export function shoreForms(planet) {
   const port = webgpuPort('shore');
   if (!port || !hasShore(planet)) return [];
-  return made ??= buildShoreForms().map(({ id, geometries, footprint, crowd, lift, wood, from }) => ({
+  return made ??= buildShoreForms().map(({ id, geometries, footprint, crowd, lift, wood, broad = false, from, shares, full }) => ({
     id: `shore:${id}`, footprint, fades: true,
     forms: geometries.map((geometry, level) => ({ geometry, kind: 'shore', shadow: level < 2,
-      material: port(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), { shared, share: SHARES[level], from: from[level], crowd, lift, wood }),
+      material: port(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), { shared, share: shares[level], full, from: from[level], crowd, lift, wood, broad }),
       // (the visibility pass begins a mesh at 0.88 of this for a shadow and at 0.76 for the eye: the shader waits for the rest)
       range: [from[level] / 0.88, from[level + 1] ?? 1e15] })),
   }));
