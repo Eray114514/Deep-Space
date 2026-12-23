@@ -15,6 +15,11 @@ import { buildRockCell } from '../src/rock-placement.js';
 import { TIERS } from '../src/rock-reach.js';
 import { createRockProducer, rockSnapshot } from '../src/rock-stream.js';
 import { SHORE_FORMS, SHORE_RINGS, ShoreSower } from '../src/vegetation/shore-country.js';
+import { directionToCubeFaceUV } from '../src/quadtree.js';
+import { terrainScanChart } from '../src/terrain-detail-frame.js';
+import { LAND_COVER_WGSL } from '../src/webgpu/world/materials/land-cover-wgsl.js';
+import { NODES } from '../src/webgpu/world/shingle-stones-wgsl.js';
+import { ShingleStones } from '../src/webgpu/world/shingle-stones.js';
 
 const T = SHINGLE_TILE, bytes = readFileSync(new URL('../assets/surfaces/shingle/stones.bin', import.meta.url)), file = new Uint16Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 const { beds, words } = unpackStones(file), F = new Float32Array(words.buffer);
@@ -78,4 +83,46 @@ assert.ok(ground[0] > 8 && ground[2] > 8 && each[0] < 0.25 * each[2] && each[0] 
 // no stones on the plain behind a beach
 const o = new THREE.Vector3(-0.221936947, 0.367162894, 0.903291426).normalize().multiplyScalar(planet.R);
 assert.equal(stonyBeach(planet, o.x, o.y, o.z, 9, 0.1), 0); assert.ok(stonyBeach(planet, o.x, o.y, o.z, 0.2, 0.2) > 0.5);
-console.log('PASS');
+
+// How much of a beach is stones hangs on how steep it is. The ground goes by the
+// mesh that is drawn, and leaves the stones that are to stand on it out of its
+// picture, all but the shade under them; so must the tiles that lay them (when they
+// had the slope from elsewhere, whole beaches were black holes). Held against each
+// other on that mesh, coarse and fine and on the way from one to the other: what
+// the shader's own line says for a place on it, and what the tile there says.
+const line = LAND_COVER_WGSL.match(/let sheltered = [^;]+; let top = ([^;]+);\s*out\.strand = ([^;]+);\s*out\.stony = ([^;]+);/), step3 = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); }; assert.ok(line, 'the shader tells a beach in another way');
+const shaded = new Function('h', 'tilt', 'sheltered', 'broken', 'c', 'smoothstep', `const metres = 0.01, g = { river: 1e5 }, { min, max } = Math, mix = (a, b, t) => a + (b - a) * t, saturate = (v) => min(1, max(0, v)), top = ${line[1]}; return (h < 0 ? 1 : ${line[2]}) * smoothstep(0.25, 0.75, ${line[3]}) * smoothstep(-6, -3, h);`);
+const live = new Planet({ ...system.bodies.find((b) => b.bodyId === 'planet-0'), tuning: tuningOf('planet-0'), posUniv: new THREE.Vector3() }), F1 = (x, y, z) => live.fieldAt(x, y, z), _ray = new THREE.Vector3(), _uv = {}, [_a, _b, _c, _n] = Array.from({ length: 4 }, () => new THREE.Vector3());
+const drawnThere = (node, dir) => {   // the triangle in that direction, by trying them all
+  const { attributes: { position, normal, aPositionDelta, aNormalDelta, aSurfaceHeight, aLodMorph }, index } = node.mesh.geometry, n = node.gridCells, o = node.mesh.position, corner = [_a, _b, _c];
+  for (let k = 0; k < 6 * n * n; k += 3) {
+    const at = [0, 1, 2].map((i) => index.getX(k + i)); at.forEach((i, q) => corner[q].fromBufferAttribute(position, i).addScaledVector(_ray.fromBufferAttribute(aPositionDelta, i), aLodMorph.getX(i)).add(o)); if (_a.distanceTo(_ray.copy(dir).multiplyScalar(_a.length())) > 3 * node.size / n) continue;
+    const face = _b.clone().sub(_a).cross(_c.clone().sub(_a)), hit = dir.clone().multiplyScalar(_a.dot(face) / dir.dot(face)), w = [0, 1, 2].map((q) => corner[(q + 1) % 3].clone().sub(hit).cross(corner[(q + 2) % 3].clone().sub(hit)).dot(face) / face.lengthSq()); if (w.some((v) => v < -1e-6)) continue;
+    const found = { h: 0, n: new THREE.Vector3() }; at.forEach((i, q) => { const m = aLodMorph.getX(i); found.h += w[q] * (aSurfaceHeight.getX(i) + aSurfaceHeight.getY(i) * m); found.n.addScaledVector(_ray.fromBufferAttribute(normal, i).addScaledVector(_n.fromBufferAttribute(aNormalDelta, i), m).normalize(), w[q]); }); found.n.normalize(); return found;
+  }
+  return null;
+};
+const BEACHES = { strand: [-0.221924291, 0.367172898, 0.90329047], cove: [-0.221936947, 0.367162894, 0.903291426], point: [-0.22193594, 0.367149748, 0.903297017], stony: [-0.221944706, 0.366980872, 0.903363486] };
+const spare = globalThis.fetch; globalThis.fetch = async (url) => new Response(readFileSync(new URL('..' + url, import.meta.url)));
+for (const [name, at] of Object.entries(BEACHES)) {
+  const d = new THREE.Vector3(...at).normalize(), here = d.clone().multiplyScalar(live.R + live.height(d, live.fullMaxFreq) + 1.7), field = new ShingleStones(live), frame = new THREE.Matrix3(); terrainScanChart(here, frame, Array.from({ length: 4 }, () => new THREE.Vector4()), null);
+  Object.assign(field, { device: { queue: { writeBuffer() {} } }, axes: [...frame.elements] }); field.rebase(here); const [tx, ty, tz, bx, by, bz, nx, ny, nz] = field.axes, u = here.x * tx + here.y * ty + here.z * tz, v = here.x * bx + here.y * by + here.z * bz; field.look(u, v);
+  let worst = 0, holes = 0, stood = 0, most = 0, rounds = 0, asked = 0, apart = 0, node = live.lod.roots[directionToCubeFaceUV(d, _uv).face];
+  for (const level of [live.maxLevel - 4, live.maxLevel - 2, live.maxLevel]) for (const morph of [1, 0.35, 0]) {
+    // (the one tile of the ground that the eye is over, at this level, is all that is drawn)
+    while (node.level < level) { if (!node.children) live.lod.createChildren(node); node.splitActive = true; if (node.mesh) node.mesh.visible = false; node = node.children.find((c) => _uv.u >= c.u0 && _uv.u <= c.u1 && _uv.v >= c.v0 && _uv.v <= c.v1); if (node.level >= level - 1) live.lod.buildNodeMesh(node); }
+    node.mesh.visible = true; live.lod.setMorph(node, morph); rounds++;
+    for (const tile of field.about) if (!field.holds(tile)) field.build(tile); assert.ok(field.about.every((tile) => !tile.over.length || field.holds(tile)), `${name}: one is still of the ground there was`);
+    for (const tile of field.about.slice(0, 60)) if (tile.over.length === 2 && tile.over[0] === node) for (const [part, q] of [[0.21, 0.67], [0.83, 0.42]]) {
+      const U = (tile.x + part) * T, V = (tile.y + q) * T, w = field.high(U, V, tile.w), way = new THREE.Vector3(U * tx + V * bx + w * nx, U * ty + V * by + w * ny, U * tz + V * bz + w * nz).normalize(), drawn = drawnThere(node, way); if (!drawn) continue;
+      const x = way.x * live.R, y = way.y * live.R, z = way.z * live.R, b = F1(y * 0.0027 + 1.6 * F1(x * 0.00041 + 5.3, y * 0.00041 + 5.3, z * 0.00041 + 5.3), z * 0.0027 + 1.6 * F1(x * 0.00041 + 5.3, y * 0.00041 + 5.3, z * 0.00041 + 5.3), x * 0.0027 + 1.6 * F1(x * 0.00041 + 5.3, y * 0.00041 + 5.3, z * 0.00041 + 5.3)), c = F1(z * 0.017 + b * 1.3, x * 0.017 + b * 1.3, y * 0.017 + b * 1.3), e = F1(x * 0.094 + c * 1.1, y * 0.094 + c * 1.1, z * 0.094 + c * 1.1), sheltered = F1(x * 0.00071 + 13.6, y * 0.00071 + 13.6, z * 0.00071 + 13.6);
+      const level = drawn.n.dot(way), shown = shaded(drawn.h - live.seaLevel, Math.sqrt(1 - level * level) / level, sheltered, (b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (e - 0.5) * 0.45, c, step3);
+      // (between the nodes of its tile, as shingle-stones-wgsl.js goes about it)
+      const g = tile.ground, X = part * (NODES - 1), Y = q * (NODES - 1), i = Math.floor(X), j = Math.floor(Y), s_ = X - i, t_ = Y - j, of = (k) => { const o = 4 * (j * NODES + i) + k, r = 4 * NODES; return (g[o] * (1 - s_) + g[o + 4] * s_) * (1 - t_) + (g[o + r] * (1 - s_) + g[o + r + 4] * s_) * t_; };
+      const laid = tile.slot < 0 ? 0 : stonyBeach(live, x, y, z, of(1), of(3)); most = Math.max(most, shown); const off = Math.abs(shown - laid); asked++; worst = Math.max(worst, off); if (off > 0.1) apart++; if (shown > 0.55) { stood++; if (laid < 0.08) holes++; }
+    }
+  }
+  console.log(`${name}: up to ${(100 * most).toFixed(0)} % of it stones, looked at ${rounds} times; at ${asked} places the tiles are off by ${(100 * worst).toFixed(1)} % at most; ${holes} holes of ${stood}`);
+  assert.equal(holes, 0, `${name}: the shade of stones that nobody laid`); assert.ok(asked > 300 && apart < 0.01 * asked && worst < 0.2, `${name}: the ground and the tiles are of two minds, at ${apart} places by more than a tenth`);
+}
+globalThis.fetch = spare; console.log('PASS');
