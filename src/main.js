@@ -453,6 +453,7 @@ let activeShadowOctave = 1;
 const sunDirCam = new THREE.Vector3(0, 1, 0);
 let warmedSurfacePlanet = null;
 const warmedApproaches = new WeakSet();
+const warmedGlobes = new WeakSet();
 let surfacePipelinesReady = true;
 const surfaceBootstrapMeshes = [];
 const surfaceBootstrapGroup = new THREE.Group();
@@ -8879,6 +8880,14 @@ function updateFrame(rafTs) {
     _v.copy(nav.pos).sub(nearest.posUniv);
     nearest.worldOffsetToLocal(_v, _v);
     nearest.terrainMaterial?.userData?.wgslWorld?.syncScars?.(_v, nearest.bodyId || nearest.seed);
+    // From a ninth of its radius down a world is lit in full, and its ground and sea have
+    // other programs for that. The frame that first draws with one waits for it, for
+    // seconds when it is new to the machine. Compile them while the world is far off.
+    if (loadingCleared && nodePipeline.prewarm && nearestAlt < 3 * nearest.R && !warmedGlobes.has(nearest)) {
+      warmedGlobes.add(nearest);
+      nodePipeline.prepare(() => nodePipeline.prewarm(nearest.group, camera, { programsOnly: true }))
+        .catch(error => console.warn('globe prewarm failed', error));
+    }
     if (loadingCleared && !arrival && state === 'space' && !paused) {
       if (nearestAlt < 98000) rockField.prepareApproach(nearest);
       if (nearestAlt < 38000) plantField.prepareApproach(nearest);

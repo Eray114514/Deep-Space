@@ -160,6 +160,20 @@ fn landSky(p: vec3f, n: vec3f, sun: vec3f) -> vec2f {
 }
 `;
 
+const PROGRAMS = { heights: ['land heights', heightWGSL], mip: ['land height mips', mipWGSL], horizons: ['land horizons', horizonWGSL] };
+const compiled = new WeakMap();
+const describe = (device, [label, code]) => ({ label, layout: 'auto', compute: { module: device.createShaderModule({ label, code }), entryPoint: 'main' } });
+
+/** Compile ahead, while the game loads. Otherwise the first fall towards a world stops for it. */
+export async function prewarmLandSky(device) {
+  if (compiled.has(device)) return;
+  const pipes = {};
+  await Promise.all(Object.entries(PROGRAMS).map(async ([name, program]) => {
+    pipes[name] = await device.createComputePipelineAsync(describe(device, program));
+  }));
+  compiled.set(device, pipes);
+}
+
 export class LandSky {
   /** slice(): a new shadow slice (world-shadow.js), which knows how to gather and place the land */
   constructor(device, slice) {
@@ -187,8 +201,8 @@ export class LandSky {
     this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
     this.eye = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.map = [0, 1].map(() => device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
-    const pipe = (label, code) => device.createComputePipeline({ label, layout: 'auto', compute: { module: device.createShaderModule({ label, code }), entryPoint: 'main' } });
-    this.pipes = { heights: pipe('land heights', heightWGSL), mip: pipe('land height mips', mipWGSL), horizons: pipe('land horizons', horizonWGSL) };
+    this.pipes = compiled.get(device)
+      ?? Object.fromEntries(Object.entries(PROGRAMS).map(([name, program]) => [name, device.createComputePipeline(describe(device, program))]));
   }
 
   #run(encoder, pipeline, entries, size) {
