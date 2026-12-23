@@ -105,6 +105,19 @@ fn sunThroughClouds(p: vec3f, share: f32) -> f32 {
   return saturate(1.0 - (1.0 - share) * (1.0 + sky / max(beam.x + beam.y, 1e-4)));
 }
 
+// A cloud gives a part of the light that it takes from a place back to it, from all of
+// its base: on level ground about this share of the sun. lights.deckLight holds what the
+// clouds of the whole region add; right under one there is more than that.
+const CLOUD_GLOW: f32 = 0.27;
+fn glowUnderCloud(taken: f32, n: vec3f) -> vec3f {
+  let up = lights.hemisphereLights[0].direction;
+  var level = vec3f(0.0);
+  for (var i = 0u; i < min(lights.numDirectionalLights, 2u); i++) {
+    level += lights.directionalLights[i].color * max(0.0, dot(up, lights.directionalLights[i].direction));
+  }
+  return taken * max(vec3f(0.0), CLOUD_GLOW * level - lights.deckLight.rgb) * (0.6 + 0.4 * dot(n, up));
+}
+
 // Over land hang grains of every size, more than the profile of the air tells of,
 // and take the deepest blue out of a far ridge. The air behind which nothing
 // shows any more is left alone: there the land ends in the sky.
@@ -150,12 +163,18 @@ fn whitened(air: vec3f, through: vec3f) -> vec3f {
     // onto the final colour would also darken all the sky light between
     // the camera and a distant ocean, revealing the edge of the atlas.
     var shade = 1.0;
+    var taken = 0.0;
     if (hasSurface && U.uShadowOn > 0.5) {
       let at = U.uCameraLocal + direction * distance;
       shade = cloudSurfaceLight(at, direction, distance, 0.20);
-      open.y *= sunThroughClouds(at, shade);
+      let through = sunThroughClouds(at, shade);
+      taken = 1.0 - through;
+      open.y *= through;
     }
     var lit = relight(base.rgb, part, open, -directionView);
+    if (taken > 0.0 && part.known > 0.0) {
+      lit += gtaoMultiBounce(open.x, part.albedo) * part.albedo * (0.3183098862 * glowUnderCloud(taken, part.normal));
+    }
     if (U.uLandSky > 0.0 && part.known > 0.0) {
       let sun = (transpose(U.uCameraWorld) * (transpose(U.uWorldToLocal) * vec4f(normalize(U.uSunDirection0), 0.0))).xyz;
       let land = mix(vec2f(1.0, 0.0), landSky(directionView * (forwardDistance / forwardCosine), part.normal, sun), U.uLandSky);
