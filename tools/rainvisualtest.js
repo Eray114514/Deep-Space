@@ -43,6 +43,9 @@ try {
   await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&buildms=25&rain=${rain}${timeParam}`);
   if (!process.env.TEST_RENDERER) check((await page.evaluate(() => NMS.stats().rendererBackend)) === 'webgpu', 'default WebGPU path');
   await page.evaluate('NMS.land(0)');
+  await page.waitForFunction(() => NMS.state === 'walk', null, { timeout: 60000 });
+  // A wet weapon in hand belongs to what this looks at.
+  await page.evaluate(() => NMS.surfaceWeapon(0));
   await page.waitForFunction(() => NMS.surfaceWeaponState().rendered, null, { timeout: 60000 });
   await page.waitForTimeout(gpu ? 5000 : 9000);
 

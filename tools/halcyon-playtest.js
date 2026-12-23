@@ -318,13 +318,14 @@ const localBeforeWalkout = await page.evaluate(() => {
 await page.keyboard.down('ShiftLeft');
 await page.keyboard.down('KeyW');
 await page.waitForFunction('NMS.state === "walk"', null, { timeout: 30000 });
-// Keep walking a moment off the ramp foot, then stop and let the PAC-9 finish drawing.
+// Keep walking a moment off the ramp foot, then stop. The hands stay empty until a weapon is asked for.
 await settle(350);
 await page.keyboard.up('KeyW');
 await page.keyboard.up('ShiftLeft');
-const drawDuringExit = await page.evaluate('NMS.surfaceWeaponState()');
-check(drawDuringExit.rendered && (drawDuringExit.equip === 'drawing' || drawDuringExit.equip === 'ready'),
-  `stepping off the ramp onto the planet triggers the PAC-9 draw animation ${JSON.stringify(drawDuringExit)}`);
+const handsAtExit = await page.evaluate('NMS.surfaceWeaponState()');
+check(!handsAtExit.rendered && handsAtExit.equip === 'holstered',
+  `stepping off the ramp onto the planet leaves the hands empty ${JSON.stringify(handsAtExit)}`);
+await page.keyboard.press('KeyG');
 await page.waitForFunction(() => {
   const w = NMS.surfaceWeaponState();
   return w.rendered && w.equip === 'ready';

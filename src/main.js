@@ -4136,7 +4136,7 @@ function setState(s, keepView = false) {
       : (shipView.isCockpit() ? '第一人称着陆程序中… <b>RMB</b> 自由环视' : '自动着陆程序中…'),
     landed: '',
     skydive: '',
-    walk: '<b>WASD</b> 移动 · <b>滚轮</b> 缩放视野 · <b>LMB</b> 射击 · <b>RMB</b> 瞄准 · <b>R</b> 换弹 · <b>G</b> 收枪 · <b>T</b> 召回飞船',
+    walk: '<b>WASD</b> 移动 · <b>滚轮</b> 缩放视野 · <b>G</b> 取出 / 收起武器 · <b>T</b> 召回飞船',
     shipwalk: '<b>WASD</b> 舱内移动 · <b>滚轮</b> 放大细看 · <b>中键</b> 复位 · <b>F</b> 坐入驾驶座 / 开关尾舱门' + jumpHint,
     boarding: '正在登船…',
     takeoff: '引擎点火升空中… <b>V</b> 切换视角',
@@ -9019,7 +9019,8 @@ function updateFrame(rafTs) {
       } else if (walkCtl.swimming) {
         ui.setHint(`<b>WASD</b> 游泳 · <b>Shift</b> 自由泳加速 · 飞船距离 ${Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : '未知'} · 按 <b>T</b> 呼叫飞船降落到水面`, true);
       } else {
-        ui.setHint(`飞船距离 ${Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : '未知'} · 面朝空地按 <b>T</b> 呼叫飞船`, true);
+        const arms = !surfaceWeapons.armed && !touchHints && tutorialHintsEnabled() ? ' · <b>G</b> 取出武器' : '';
+        ui.setHint(`飞船距离 ${Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : '未知'} · 面朝空地按 <b>T</b> 呼叫飞船${arms}`, true);
       }
     }
   }
@@ -9079,9 +9080,10 @@ function updateFrame(rafTs) {
       paused,
     });
   }
-  // Walking draws the rifle and leaving walk holsters it; pausing only freezes.
+  // A walk starts with empty hands and its end puts any weapon away; pausing only freezes.
   surfaceWeapons.update(dt, state === 'walk' && walkCtl.swimBlend < 0.25, surfaceShotDistance, {
     paused,
+    onFoot: state === 'walk',
     speed: walkCtl.hSpeed.length(),
     grounded: walkCtl.grounded,
     velY: walkCtl.vR,
@@ -12252,7 +12254,7 @@ window.NMS = {
     return true;
   },
   surfaceWeapon(index) {
-    surfaceWeapons.select(Number(index));
+    surfaceWeapons.take(Number(index));
     return true;
   },
   surfaceReload: () => surfaceWeapons.reload(),

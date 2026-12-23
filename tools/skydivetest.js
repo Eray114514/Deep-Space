@@ -343,10 +343,9 @@ try {
     runOut: NMS._internals.walkCtl.runOut,
     collapsing: NMS.skydiveState().collapsing,
   }));
-  check(postTouchdown.state === 'walk' && postTouchdown.weapon.rendered
-      && (postTouchdown.weapon.equip === 'drawing' || postTouchdown.weapon.equip === 'ready')
+  check(postTouchdown.state === 'walk' && !postTouchdown.weapon.rendered && postTouchdown.weapon.equip === 'holstered'
       && (postTouchdown.landDip > 0.05 || postTouchdown.runOut > 0.05 || postTouchdown.collapsing),
-    `parachute touchdown transitions seamlessly to walk with knee dip, run-out, canopy collapse and PAC-9 draw ${JSON.stringify(postTouchdown)}`);
+    `parachute touchdown transitions seamlessly to walk with knee dip, run-out, canopy collapse and empty hands ${JSON.stringify(postTouchdown)}`);
   await page.waitForFunction(() => !NMS.skydiveState().collapsing
       && !NMS._internals.skydiveCtl.rig.root.visible
       && Math.abs(NMS._internals.walkCtl.eyeHeight - NMS._internals.walkCtl.standEyeHeight) < 0.06,
@@ -361,6 +360,7 @@ try {
   //    fly-in Hot Extraction hover (`hoverMode === 'extract'`) -> sprint up
   //    open hovering ramp -> sit -> takeoff!
   // =========================================================================
+  await page.keyboard.press('KeyG');
   await page.waitForFunction('NMS.surfaceWeaponState().equip === "ready"', null, { timeout: 25000 });
   await page.evaluate((dirArr) => {
     const THREE = NMS._THREE;

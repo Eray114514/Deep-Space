@@ -97,7 +97,10 @@ export class SurfaceWeapons {
     this.reloadDuration = 0;
     this.wetness = 0;
     this.wasActive = false;
-    this.manualHolster = false;
+    // Nobody walks about with a gun up. One comes out when it is asked for (its number,
+    // the holster key, the controller's wheel) and stays out until it is put away or
+    // the walk is over.
+    this.armed = false;
     this.tracers = [];
     this.casings = [];
     this.lookDelta = { dx: 0, dy: 0 };
@@ -148,7 +151,7 @@ export class SurfaceWeapons {
     camera.add(this.rig);
 
     this.onMouseDown = (event) => {
-      if (!this.canUse()) return;
+      if (!this.canUse() || !this.armed) return;
       if (event.button === 0) {
         this.trigger = true;
         this.justPressed = true;
@@ -165,10 +168,11 @@ export class SurfaceWeapons {
     this.onBlur = () => this.releaseInput();
     this.onKey = (event) => {
       if (!this.canUse() || event.repeat) return;
-      const slot = Number(event.key) - 1;
+      // (by the key's place: with Shift held to run, "2" arrives as "@")
+      const slot = Number(/^(?:Digit|Numpad)(\d)$/.exec(event.code)?.[1] ?? event.key) - 1;
       if (slot >= 0 && slot < SURFACE_WEAPONS.length) {
         event.preventDefault();
-        this.select(slot);
+        this.take(slot);
       }
       if (event.code === 'KeyG') {
         event.preventDefault();
@@ -204,21 +208,34 @@ export class SurfaceWeapons {
         name: def.short || def.name, full: def.name,
         ammo: this.models[i]?.ammo ?? def.magSize ?? null, mag: def.magSize ?? null,
       })),
-      choose: (index) => this.padChoose(index),
-      swap: () => this.padChoose(this.lastIndex),
+      choose: (index) => { if (this.canUse()) this.take(index); },
+      swap: () => { if (this.canUse()) this.take(this.lastIndex); },
       holster: () => { if (this.canUse()) this.toggleHolster(); },
     });
   }
 
-  // Pick a weapon from the controller: draws it if holstered.
-  padChoose(index) {
-    if (!this.canUse() || index < 0 || index >= SURFACE_WEAPONS.length) return;
-    const vm = this.models[this.index]?.viewmodel;
-    if (vm && (vm.isHolstered() || vm.isHolstering())) {
-      if (index === this.index) { this.toggleHolster(); return; }
-      this.toggleHolster();
+  // Have this weapon in hand, whether the hands were empty or held another.
+  take(index) {
+    if (!SURFACE_WEAPONS[index]) return;
+    const current = this.ensureModel(this.index);
+    if (this.armed || this.switchT > 0 || !current.viewmodel.isHolstered()) {
+      this.armed = true;
+      if (index === this.index && this.pendingIndex < 0) current.viewmodel.draw();
+      else this.select(index);
+      return;
     }
-    this.select(index);
+    // Out of empty hands there is no other weapon to lower first.
+    this.armed = true;
+    if (index !== this.index) {
+      current.group.visible = false;
+      this.lastIndex = this.index;
+      this.index = index;
+    }
+    const next = this.ensureModel(index);
+    next.group.visible = true;
+    if (this.wasActive) next.viewmodel.draw();
+    this.syncViewmodelState(next);
+    this.syncHud();
   }
 
   ensureModel(index) {
@@ -472,15 +489,9 @@ export class SurfaceWeapons {
   toggleHolster() {
     const current = this.ensureModel(this.index);
     const vm = current.viewmodel;
-    let ok = false;
-    if (vm.isHolstered() || vm.isHolstering()) {
-      this.manualHolster = false;
-      ok = vm.draw();
-    } else {
-      this.manualHolster = true;
-      this.releaseInput();
-      ok = vm.holster();
-    }
+    this.armed = !this.armed;
+    if (!this.armed) this.releaseInput();
+    const ok = this.armed ? this.wasActive && vm.draw() : vm.holster();
     this.syncViewmodelState(current);
     return ok;
   }
@@ -496,12 +507,11 @@ export class SurfaceWeapons {
     }
     if (active !== this.wasActive) {
       this.wasActive = active;
-      if (active) { this.manualHolster = false; vm.draw(); } else vm.holster();
+      if (!active) vm.holster();
+      else if (this.armed) vm.draw();
     }
-    if (active && this.trigger && this.manualHolster && vm.isHolstered()) {
-      this.trigger = false;
-      this.toggleHolster();
-    }
+    // A swim only puts it away for as long as it lasts.
+    if (!active && !motion.onFoot) this.armed = false;
     // Keep rig visible during an active weapon switch even while the outgoing/incoming gun transitions
     const shown = active ? (!vm.isHolstered() || this.switchT > 0) : vm.isHolstering();
     this.rig.visible = shown;
@@ -530,7 +540,7 @@ export class SurfaceWeapons {
         current = this.ensureModel(this.index);
         current.group.visible = true;
         current.viewmodel.reset();
-        if (active && !this.manualHolster) current.viewmodel.draw();
+        if (active && this.armed) current.viewmodel.draw();
         this.syncHud();
       }
       if (this.switchT <= 0) this.switchT = 0;

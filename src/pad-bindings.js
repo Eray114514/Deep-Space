@@ -87,7 +87,7 @@ export const PAD_ACTIONS = {
     ['sprint', 'ShiftLeft', 'LS', '奔跑'],
     ['swap', SWAP, 'RS', '切回上一把武器'],
     ['recall', 'KeyT', 'UP', '召回飞船'],
-    ['holster', 'KeyG', 'DOWN', '收起武器'],
+    ['holster', 'KeyG', 'DOWN', '取出 / 收起武器'],
     ['door', 'KeyE', 'LEFT', '开关尾舱门'],
     ['hud', 'KeyH', 'RIGHT', '隐藏界面'],
     ['map', 'KeyM', 'VIEW', '银河星图（按住：镜头缩放）'],

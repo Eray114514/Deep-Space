@@ -51,7 +51,9 @@ try {
   await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&buildms=25&quality=performance`);
   if (out) await page.evaluate(() => document.body.classList.add('hide-hud'));
   await page.evaluate(() => NMS.land(0));
-  await until(() => NMS.state === 'walk' && NMS.surfaceWeaponState().equip === 'ready');
+  await until(() => NMS.state === 'walk');
+  await page.evaluate(() => NMS.surfaceWeapon(0));
+  await until(() => NMS.surfaceWeaponState().equip === 'ready');
   await pose('gloves', null);
   await pose('carry', { azimuth: 2.2, distance: 1.6, height: 1.12, rise: .08, side: 0 });
   await page.keyboard.press('KeyG');
