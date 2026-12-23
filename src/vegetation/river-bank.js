@@ -22,6 +22,14 @@ export function riverBank(river, rel) {
   return bank;
 }
 
+// Trees of a marsh stand in its water, up to so many metres of it. Whatever of them
+// does is rooted so far under its surface: so every one of a kind meets it at the
+// same height of its bole.
+export const WADES = [0.88, 0.70], WATERLINE = 0.55;
+/** How far below the ground, or the water, a tree is set that stands so high over the water. */
+export const rootedAt = (marsh, rel) => marsh > 0.5 ? WATERLINE + (0.25 - WATERLINE) * ramp(-0.15, 0.2, rel) : 0.25;
+
 // How thick trees may stand beside a river, 0 to 1: at the very edge where its
-// bank is high, and well back from it where it floods.
-export const treesBeside = (river, rel) => river > 60 ? 1 : ramp(0.3, 1.3, river) * ramp(0.7, 1.4, rel);
+// bank is high, and well back from it where it floods. `marshy` is how much of its
+// water is that of a marsh, which rises by inches: they come right down to that.
+export const treesBeside = (river, rel, marshy = 0) => { if (river > 60) return 1; const dry = ramp(0.7, 1.4, rel); return ramp(0.3, 1.3, river) * (marshy ? dry + (ramp(0, 0.3, rel) - dry) * marshy : dry); };

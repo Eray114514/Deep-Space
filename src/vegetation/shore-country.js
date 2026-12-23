@@ -10,7 +10,11 @@
 // leaves and twigs, where its last flood stood.
 //
 // This runs in the worker that lays the stones (src/rock-horizon.js), a square
-// of country at a time. What it lays is drawn from arm's length to a kilometre
+// of country at a time. The swamps, where nothing of this lies, have on the same
+// lattices what is theirs: sedge and broad leaves on stalks in water to the knee, ferns
+// on what stands out of it, the knees of the trees' roots, and the trees that have come down.
+//
+// What it lays is drawn from arm's length to a kilometre
 // off by one list (shore-forms.js, materials/shore-wgsl.js): there is no near
 // kind and no far kind to change over between, only fewer and broader blades.
 import { Color, Matrix4, Quaternion, Vector3 } from '../../vendor/three.core.js';
@@ -19,8 +23,8 @@ import { soilColour } from '../rock-paint.js';
 import { LOST } from '../rock-reach.js';
 import { direction, mixBits } from './cell-grid.js';
 
-export const SHORE_FORMS = ['marram', 'marram_seed', 'shoot', 'creeper', 'weed_mat', 'weed', 'trunk', 'log', 'bough'];
-const [MARRAM, SEED, SHOOT, CREEPER, MAT, WEED, TRUNK, LOG, BOUGH] = SHORE_FORMS.keys();
+export const SHORE_FORMS = ['marram', 'marram_seed', 'shoot', 'creeper', 'weed_mat', 'weed', 'trunk', 'log', 'bough', 'sedge', 'arum', 'fern', 'fallen', 'stump', 'knees'];
+const [MARRAM, SEED, SHOOT, CREEPER, MAT, WEED, TRUNK, LOG, BOUGH, SEDGE, ARUM, FERN, FALLEN, STUMP, KNEES] = SHORE_FORMS.keys();
 
 const CELL = 32, STEPS = 8, SIDE = STEPS + 3;
 // Few and large tufts stand out to where they are a pixel tall, and more and
@@ -55,7 +59,7 @@ const STRAND = [[1.0, 0.25, 0.30], [1.85, 0.40, 1]];
 const FLOOD = [[0.20, 0.07, 0.55], [0.40, 0.10, 1]];
 
 const lattice = () => new Float64Array(SIDE * SIDE);
-const X = lattice(), Y = lattice(), Z = lattice(), H = lattice(), TILT = lattice(), SAND = lattice(), HELD = lattice(), RISE = lattice(), LINE = lattice(), BLOWN = lattice(), RIVER = lattice(), REL = lattice();
+const X = lattice(), Y = lattice(), Z = lattice(), H = lattice(), TILT = lattice(), SAND = lattice(), HELD = lattice(), RISE = lattice(), LINE = lattice(), BLOWN = lattice(), RIVER = lattice(), REL = lattice(), WOOD = lattice();
 const at = (i, j) => (j + 1) * SIDE + i + 1;
 const _d = new Vector3(), _up = new Vector3(), _root = new Vector3(), _along = new Vector3(), _side = new Vector3(), _size = new Vector3();
 const _n = new Vector3(), _colour = new Color(), CREEPING = [0.090, 0.132, 0.048];
@@ -123,6 +127,17 @@ function surveyRiver(p, { face, x, y, n }) {
   return { river: true };
 }
 
+// The same lattice for a cell in a swamp, or nothing where no part of it is water to the knee or the bank of it
+function surveySwamp(p, { face, x, y, n }) {
+  let low = Infinity, high = -Infinity;
+  for (let j = -1; j <= STEPS + 1; j++) for (let i = -1; i <= STEPS + 1; i++) {
+    const o = at(i, j), g = p.groundAt(direction(face, x + i / STEPS, y + j / STEPS, n, _d));
+    X[o] = _d.x; Y[o] = _d.y; Z[o] = _d.z; H[o] = g.h - p.seaLevel; REL[o] = g.marsh > 0.3 ? g.rel : 9; WOOD[o] = g.carr;
+    low = Math.min(low, REL[o]); high = Math.max(high, REL[o]);
+  }
+  return low < 0.8 && high > -0.5;
+}
+
 // Between the nodes about a place, `s` and `t` of a cell across and up
 let o0 = 0, u0 = 0, v0 = 0;
 function stand(s, t) {
@@ -168,7 +183,9 @@ export class ShoreSower {
   }
 
   build(ring, cell, origin, out) {
-    const { planet: p } = this, shore = ring.shore === 'flood' ? surveyRiver(p, cell) : survey(p, cell, { weed: 2.3, drift: 3.0 }[ring.shore] ?? Infinity);
+    const { planet: p } = this, swamp = p.groundAt(direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _d)).marsh > 0.5;
+    if (swamp) { const own = { grass: 'reeds', drift: 'sunk' }[ring.shore]; if (own) this.swamp(own, ring, cell, origin, out); return; }
+    const shore = ring.shore === 'flood' ? surveyRiver(p, cell) : survey(p, cell, { weed: 2.3, drift: 3.0 }[ring.shore] ?? Infinity);
     if (!shore) return;
     const { face, x, y } = cell, middle = at(STEPS / 2, STEPS / 2), h = Math.max(0.3, H[middle]) + p.seaLevel;
     this.seed = mixBits((Math.imul(face + 1, 0x9e3779b1) ^ Math.imul(x, 0x85ebca77) ^ Math.imul(y, 0xc2b2ae3d) ^ p.intSeed ^ ring.salt) >>> 0);
@@ -181,7 +198,8 @@ export class ShoreSower {
   }
 
   // `up`: which way it stands; `along`: a direction its long side lies in, if it has to
-  place(form, ring, root, { up, along = null, turn, scale, tall, tint, bright, dry }, origin, out) {
+  // `reach`: how far off it is seen, if not as far as the ring goes
+  place(form, ring, root, { up, along = null, turn, scale, tall, tint, bright, dry, reach = ring.reach }, origin, out) {
     if (along) _along.copy(along); else _along.set(-up.y, up.x, 0.001);
     _along.addScaledVector(up, -_along.dot(up)).normalize();
     _side.crossVectors(up, _along);
@@ -190,10 +208,77 @@ export class ShoreSower {
     const climb = (v) => -_n.dot(v.applyQuaternion(_q)) / _n.dot(up), sx = climb(_side.set(1, 0, 0)), sz = climb(_along.set(0, 0, 1));
     _m.compose(_d.set(root.x - origin[0], root.y - origin[1], root.z - origin[2]), _q, _size.set(scale, tall, scale));
     const e = _m.elements;
-    e[3] = -ring.reach / LOST; e[7] = this.soil; e[11] = dry; e[15] = packGround(0, sx, sz);
+    e[3] = -reach / LOST; e[7] = this.soil; e[11] = dry; e[15] = packGround(0, sx, sz);
     for (let i = 0; i < 16; i++) out.lanes.push(e[i]);
     packTint(tint[0] * bright, tint[1] * bright, tint[2] * bright, ring.kin, out.tints, out.tints.length);
     out.kinds.push(this.first + form);
+  }
+
+  swamp(own, ring, cell, origin, out) {
+    const { planet: p } = this, { face, x, y, n } = cell;
+    // (from further off than the second lattice goes the ground is painted as what stands on it)
+    if (own === 'reeds' && (ring.lanes < 14 || !surveySwamp(p, cell))) return;
+    this.seed = mixBits((Math.imul(face + 1, 0x9e3779b1) ^ Math.imul(x, 0x85ebca77) ^ Math.imul(y, 0xc2b2ae3d) ^ p.intSeed ^ ring.salt) >>> 0);
+    direction(face, x + 0.5, y + 0.5, n, _up); this.moist = p.landMoisture(_up);
+    const h = p.seaLevel + 1; this.snow = p.snowWeightAt(_up, h); if (this.snow > 0.5) return;
+    this.soil = packSoil(soilColour(p, _up, h, this.scanOf('shore'), _colour)); _n.copy(_up);
+    this[own](ring, cell, origin, out);
+  }
+
+  // Sedge from the top of a bank out into water to the knee. Under the trees there is less of
+  // it: stands of broad dark leaves on stalks have the shallows, and ferns what is over them.
+  reeds(ring, { face, x, y, n }, origin, out) {
+    const { planet: p, seed, snow } = this, { lanes, large } = ring, { nC, nD, R } = p, cold = ramp(0.62, 0.86, Math.abs(_up.y)), country = 0.96 * (1 - ramp(0.15, 0.5, snow));
+    const wave = (N, metres, k) => { const f = R / metres; return N.noise(_up.x * f + k, _up.y * f - 0.7 * k, _up.z * f + 1.9 * k); };
+    for (let lane = 0; lane < lanes * lanes; lane++) {
+      const own = mixBits((seed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0), roll = unit(own, 0);
+      if (roll >= country) continue;
+      const s = (lane % lanes + unit(own, 1)) / lanes, t = (Math.floor(lane / lanes) + unit(own, 2)) / lanes;
+      stand(s, t);
+      const rel = here(REL), wood = here(WOOD);
+      if (rel < -0.45 || rel > 0.85) continue;
+      direction(face, x + s, y + t, n, _up);
+      const lot = wave(nD, 31, 4.1) + 0.55 * wave(nC, 9.5, 11.3), other = wave(nC, 26, 23.7) + 0.5 * wave(nD, 8.2, 37.1), third = wave(nC, 15, 51.3) + 0.6 * wave(nD, 4.6, 67.9);
+      if (lanes === 14 && unit(own, 11) < 0.045 * ramp(0.45, 0.75, wood) * ramp(-0.1, 0.4, third) * ramp(-0.70, -0.40, rel) * (1 - ramp(0.02, 0.20, rel))) {
+        const size = 0.85 + 0.75 * unit(own, 12), old = unit(own, 13); _n.copy(_up);
+        this.place(KNEES, ring, _root.copy(_up).multiplyScalar(R + p.seaLevel + here(H)), { up: _up, turn: unit(own, 9) * 2 * Math.PI, scale: size, tall: size * (0.8 + 0.5 * unit(own, 14)), bright: 0.8 + 0.4 * unit(own, 7), dry: rel < 0 ? -1 : -1.02,
+          tint: [mix(0.074, 0.110, old), mix(0.058, 0.090, old), mix(0.042, 0.068, old)] }, origin, out);
+        continue;
+      }
+      // (in tussocks and clumps, with black water between them)
+      const stools = ramp(-0.30, 0.12, wave(nD, 3.4, 81.7) + 0.5 * wave(nC, 1.5, 93.1));
+      const sedge = ramp(-0.34, -0.06, rel) * (1 - ramp(0.45, 0.85, rel)) * ramp(mix(-0.50, 0.04, wood), mix(-0.10, 0.46, wood), lot) * mix(1, stools, mix(0.55, 0.85, wood));
+      const arum = (1 - cold) * ramp(-0.45, -0.24, rel) * (1 - ramp(0.0, 0.16, rel)) * ramp(mix(0.46, 0.22, wood), mix(0.72, 0.54, wood), other) * stools;
+      const fern = (1 - 0.7 * cold) * ramp(0.03, 0.14, rel) * ramp(mix(0.46, -0.02, wood), mix(0.78, 0.36, wood), third) * mix(0.35, 1, stools), frond = fern > Math.max(sedge, arum);
+      if (roll >= country * Math.max(sedge, arum, fern)) continue;
+      // (the two grow in among one another)
+      const broad = !frond && unit(own, 16) * (arum + sedge) < arum, edge = frond ? fern : Math.max(arum, sedge), dry = clamp(0.10 + 0.25 * ramp(0.1, 0.5, rel) + 0.3 * (unit(own, 6) - 0.5) + 0.25 * cold, 0, 1);
+      const tall = large * (broad ? 0.52 + 0.74 * unit(own, 5) ** 1.3 : (0.62 + 0.38 * edge) * (0.78 + 0.46 * unit(own, 5))), tint = broad ? [mix(0.022, 0.044, unit(own, 15)), mix(0.054, 0.082, unit(own, 15)), 0.015] : frond ? [mix(0.058, 0.090, dry), mix(0.112, 0.118, dry), mix(0.026, 0.034, dry)] : [mix(0.088, 0.128, dry), mix(0.142, 0.150, dry), mix(0.034, 0.052, dry)];
+      lie(p, _up); if (rel < 0) _n.copy(_up);
+      this.place(frond ? FERN : broad ? ARUM : SEDGE, ring, _root.copy(_up).multiplyScalar(R + p.seaLevel + here(H) + clamp(rel, -0.30, 0) - 0.04), { up: _up, turn: unit(own, 9) * 2 * Math.PI,
+        scale: tall * (0.9 + 0.35 * unit(own, 8)), tall, bright: 0.78 + 0.42 * unit(own, 7), dry, tint, reach: Math.min(ring.reach, frond || broad ? 250 : 330) }, origin, out);
+    }
+  }
+
+  // The trees that have come down lie where they fell, half under, with their boughs beside them
+  sunk(ring, { face, x, y, n }, origin, out) {
+    const { planet: p, seed } = this, { R } = p, lanes = 3, along = new Vector3();
+    for (let lane = 0; lane < lanes * lanes; lane++) {
+      const own = mixBits((seed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0);
+      direction(face, x + (lane % lanes + unit(own, 1)) / lanes, y + (Math.floor(lane / lanes) + unit(own, 2)) / lanes, n, _up);
+      const g = p.groundAt(_up);
+      if (!(g.marsh > 0.5) || g.rel < -0.9 || g.rel > 0.35 || unit(own, 0) >= mix(0.05, 0.34, g.carr)) continue;
+      const lot = unit(own, 3), lead = lot < 0.46 ? FALLEN : lot < 0.62 ? TRUNK : lot < 0.88 ? STUMP : LOG, many = 1 + Math.floor(2.4 * unit(own, 4)), over = Math.max(0, -g.rel), root = _up.clone(), turn = unit(own, 5) * 2 * Math.PI;
+      for (let i = 0; i < many; i++) {
+        const die = (k) => unit(own, 20 + 9 * i + k), form = i ? (die(0) < 0.3 ? LOG : BOUGH) : lead, scale = form === TRUNK || form === FALLEN || form === STUMP ? 0.85 + 0.7 * die(1) : 0.9 + 0.8 * die(1), old = die(2);
+        along.set(-_up.y, _up.x, 0.001).normalize();
+        // (its base is on the bed where the water is shallow, and hangs from its own boughs where it is not)
+        _root.copy(root).multiplyScalar(R + g.h - Math.min(over, 0.30 * scale)); if (i) _root.addScaledVector(along, (die(3) - 0.5) * 5).addScaledVector(_side.crossVectors(root, along), (die(4) - 0.5) * 5);
+        _n.copy(root);
+        this.place(form, ring, _root, { up: root, turn: turn + (i ? 2.6 : 0) * (die(5) - 0.5), scale, tall: scale, bright: 0.75 + 0.5 * die(6), dry: -1 - Math.min(0.95, over ? Math.min(over, 0.30 * scale) : 0),
+          tint: [mix(0.066, 0.115, old), mix(0.054, 0.098, old), mix(0.040, 0.076, old)] }, origin, out);
+      }
+    }
   }
 
   grass(ring, { face, x, y, n }, shore, origin, out) {

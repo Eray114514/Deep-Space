@@ -51,11 +51,12 @@ const [TURF, STRAW, HEATH, EARTH, DESERT, PALE, DARK, RUST, BEACH] = LAND.keys()
 const a = [0, 0, 0], b = [0, 0, 0], LEAN = [0.48, 0.35, 0.16], SAND = [0.16, 0.12, 0.04], RED = [0.08, -0.14, -0.30];
 const mix = (out, p, q, t) => { for (let i = 0; i < 3; i++) out[i] = p[i] + (q[i] - p[i]) * t; return out; };
 
-// How much of the ground is beach: all of a low shore, but up a river, whose
-// plain lies as low a long way inland, only the very edge of the water.
-function strandAt(field, x, y, z, h, tilt, river) {
+// How much of the ground is beach: all of a low shore that the waves reach (`shore`
+// is the height that counts for that), but up a river, whose plain lies as low a
+// long way inland, only the very edge of the water.
+function strandAt(field, x, y, z, h, tilt, river, shore) {
   const top = 6 - 4.3 * field.fieldAt(x * 0.00071 + 13.6, y * 0.00071 + 13.6, z * 0.00071 + 13.6);
-  return (1 - smoothstep(top * 0.5, top, h)) * (1 - smoothstep(0.22, 0.46, tilt)) * Math.max(smoothstep(30, 190, river), 1 - smoothstep(0, 0.9, h));
+  return (1 - smoothstep(top * 0.5, top, Math.max(h, shore))) * (1 - smoothstep(0.22, 0.46, tilt)) * Math.max(smoothstep(30, 190, river), 1 - smoothstep(0, 0.9, h));
 }
 
 // The ground without its snow and its patches. `slope` is one less the cosine
@@ -86,7 +87,7 @@ export function landColourAt(field, dir, h, slope, out, leaves = false) {
   mix(b, p[DARK], p[PALE], 0.5);
   for (let i = 0; i < 3; i++) a[i] += (b[i] + (p[PALE][i] - b[i]) * 0.35 - a[i]) * scree;
   mix(a, a, b, rock);
-  if (h < 6) mix(a, a, p[leaves ? STRAW : BEACH], (leaves ? 0.8 : 1) * strandAt(field, x, y, z, h, tilt, river));
+  if (h < 6) mix(a, a, p[leaves ? STRAW : BEACH], (leaves ? 0.8 : 1) * strandAt(field, x, y, z, h, tilt, river, g.shore));
   if (river < 60 && !leaves) { const top = floodLine(river); mix(a, a, p[PALE], 0.5 * (1 - smoothstep(top - 0.1, top + 0.16, g.rel))); }
   return out.setRGB(a[0], a[1], a[2]);
 }

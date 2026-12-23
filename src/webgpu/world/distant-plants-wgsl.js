@@ -42,13 +42,13 @@ const GROUPS: u32 = ${groups}u;
 @group(1) @binding(3) var<storage, read_write> pool: array<u32>;
 @group(1) @binding(4) var<storage, read_write> rows: array<u32>;            // what the processor asks of each page: how many of each kind and part, the lowest root and the highest
 
-struct Soil { h: f32, crease: f32, rock: f32, river: f32, moist: f32, cover: f32${LANE > 2 ? ', rel: f32' : ''} }
+struct Soil { h: f32, crease: f32, rock: f32, river: f32, moist: f32, cover: f32${LANE > 2 ? ', rel: f32, marsh: f32' : ''} }
 fn soilAt(texel: vec2f) -> Soil {
   let q = clamp(texel + ${RIM + 1}.0, vec2f(0.0), vec2f(${FIELD - 1}.0 - 0.001)); let i = vec2u(q); let k = fract(q); let o = (i.y * ${FIELD}u + i.x) * ${LANE}u; let r = ${FIELD * LANE}u;
   let a = mix(mix(field[o], field[o + ${LANE}u], k.x), mix(field[o + r], field[o + r + ${LANE}u], k.x), k.y);
   let b = mix(mix(field[o + 1u], field[o + ${LANE + 1}u], k.x), mix(field[o + r + 1u], field[o + r + ${LANE + 1}u], k.x), k.y);${LANE > 2 ? `
   let c = mix(mix(field[o + 2u].w, field[o + ${LANE + 2}u].w, k.x), mix(field[o + r + 2u].w, field[o + r + ${LANE + 2}u].w, k.x), k.y);` : ''}
-  return Soil(a.x, a.y, a.z, a.w, b.x, b.y${LANE > 2 ? ', c' : ''});
+  return Soil(a.x, a.y, max(a.z, 0.0), a.w, b.x, b.y${LANE > 2 ? ', c, saturate(-a.z)' : ''});
 }
 fn ramp(a: f32, b: f32, x: f32) -> f32 { let t = saturate((x - a) / (b - a)); return t * t * (3.0 - 2.0 * t); }
 fn texelOf(cell: vec2f) -> vec2f { return sow.base + cell.x * sow.alongX + cell.y * sow.alongY; }

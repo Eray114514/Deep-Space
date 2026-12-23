@@ -2,7 +2,7 @@
 // Use three.core directly because module workers have no document import map.
 import * as THREE from '../../vendor/three.core.js';
 import { direction, mixBits } from './cell-grid.js';
-import { riverBank } from './river-bank.js';
+import { riverBank, rootedAt, WADES } from './river-bank.js';
 import { blowdown } from './woodland-pattern.js';
 import { landColourAt } from '../landform/palette.js';
 import { SCRUB_DENSITY, SCRUB_MOST, SCRUB_WALL, growsScrub, scrubChance, scrubDry, scrubFoot, scrubKind } from './scrub-country.js';
@@ -33,7 +33,9 @@ export const UPLAND=[0.22,0.38];
 const ramp=(a,b,x)=>{ const t=Math.min(1,Math.max(0,(x-a)/(b-a))); return t*t*(3-2*t); };
 
 // Which kinds of tree a cell has (tree-country.js), in data[21..23].
-const place={cold:undefined,wet:0,inside:0,high:0,river:0,sea:0};
+const place={cold:undefined,wet:0,inside:0,high:0,river:0,sea:0,marsh:0};
+/** How much of a marsh the middle of a cell lies in, as what grows there goes by it. */
+const swampAt=(p,at)=>p.landform ? ramp(0.3,0.7,p.groundAt(at).marsh) : 0;
 function woodOf(p,centre,h,cover,jungle,data) {
   const kinds=p.flora?.trees?.kinds;
   if (!kinds?.length) { data[21]=0xffffff; data[22]=data[23]=0; return; }
@@ -42,7 +44,7 @@ function woodOf(p,centre,h,cover,jungle,data) {
   place.cold=temperate ? coldAt(h/p.snowLineAt(lat),lat) : undefined;
   if (temperate) {
     place.wet=wetAt(p.landMoisture(centre));
-    place.river=p.landform ? p.groundAt(centre).river : 1e5; place.sea=p.hasLiquid ? h-p.seaLevel : 1e5;
+    place.river=p.landform ? p.groundAt(centre).river : 1e5; place.marsh=swampAt(p,centre); place.sea=p.hasLiquid ? h-p.seaLevel : 1e5;
   }
   treeCountry(p,kinds,centre,place,Math.round(RAIN_STEPS*jungle),data,21);
 }
@@ -79,7 +81,7 @@ function countryAt(p,dir,h) {
   const {bar,bank}=riverBank(g.river,g.rel);
   // hollows and rises a stone's throw across, and the sand behind a beach
   const x=dir.x*p.R, y=dir.y*p.R, z=dir.z*p.R, sway=p.fieldAt(x*0.013+3.7,y*0.013+3.7,z*0.013+3.7)-0.5;
-  const shore=h-p.seaLevel;
+  const shore=Math.max(h-p.seaLevel,g.shore);
   const strand=shore<8 ? (1-ramp(1.8,6.0,shore+4*sway))*Math.max(ramp(30,190,g.river*(1+1.1*sway)),1-ramp(0,0.9,shore)) : 0;
   country.high=ramp(0.50,0.80,high);
   country.wet=(1-country.high)*(1-strand)*Math.max(ramp(0.62,0.98,moist+0.7*sway)*(1-ramp(0.05,0.20,tilt)),0.85*bank);
@@ -169,7 +171,8 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
     // (a trunk stands clear of what a river floods, but close to the edge of a bank)
     const beside=planet.landform ? planet.groundAt(soilDirection) : null, bank=beside ? beside.river : 9, beach=planet.hasLiquid ? h-planet.seaLevel : 9;
     if (!wood) h-=4*(1-ramp(-0.2,0.7,bank)*ramp(0,0.5,beach));
-    contact[lane]=wood ? bank<0.5 || beside?.rel<0.8 || beach<0.9 ? DROWNED : planet.R+h-r-0.25 : shrub ? scrubFoot(planet.R+h-r,0.2) : planet.R+h-r;
+    const swamp=wood && beside?.marsh>0.5;
+    contact[lane]=wood ? (swamp ? beside.rel<-WADES[0] || beach<0.3 : beach<0.45 || (beside?.carr>0.5 ? beside.rel<0.15 : bank<0.5 || beside?.rel<0.8)) ? DROWNED : planet.R+h-r-(swamp ? rootedAt(beside.marsh,beside.rel) : 0.25) : shrub ? scrubFoot(planet.R+h-r,0.2) : planet.R+h-r;
   }
   return contact;
 }
@@ -282,7 +285,8 @@ export function describe(p,cell,field) {
     // own root is inside one, so groves keep their shape instead of filling
     // whole cells; the cell carries one density for each side of the edge.
     const land=p.landT(h), moisture=p.landMoisture(centre);
-    jungle=rainShare(p,centre,h,moisture);
+    // (its trees do not wade)
+    jungle=rainShare(p,centre,h,moisture)*(1-0.85*swampAt(p,centre));
     // Let the natural rise from water to high ground select viewpoints.
     // Shoreline coves and ridgelines open more often than broad flats.
     const bank = sown ? 0 : p.shelteredBank?.(centre,land,p.fullMaxFreq) ?? 0;

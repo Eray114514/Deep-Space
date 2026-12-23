@@ -26,9 +26,10 @@
 import { makeRng } from '../../rng.js';
 import { clumpHeads, setHeads } from './crown-heads.js';
 import { fateOf } from './fate.js';
+import { growProps } from './prop-roots.js';
 import { fbm3, smoothstep, vnoise3 } from './noise.js';
 import { crownProfile } from './species.js';
-import { GOLDEN_ANGLE, UP, add, across, len, lerp3, madd, norm, perpendicular, rotate, scale, sub } from './vec3.js';
+import { GOLDEN_ANGLE, UP, add, across, dot, len, lerp3, madd, norm, perpendicular, rotate, scale, sub } from './vec3.js';
 import { Stem, pipeRadii, taperBole } from './stem.js';
 
 // Leader or bole: it sways in long curves, and gives way a little on the far
@@ -328,8 +329,14 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
         if (value < best) { best = value; from = k; }
       }
       const a = P[from], span = len(sub(end, a));
-      const tip = C.weep ? madd(end, UP, -0.6 * span) : end;     // arches over under its withes
-      const lead = norm(add(D[from], scale(norm(sub(end, a)), 0.9)));
+      let tip = C.weep ? madd(end, UP, -0.6 * span) : end;     // arches over under its withes
+      let lead = norm(add(D[from], scale(norm(sub(end, a)), 0.9)));
+      if (C.supple && j === onward && up[from] >= 0) {
+        // bare wood shows its elbows: what goes on from the end of a limb goes on much as that did
+        const way = norm(sub(a, P[up[from]])), to = norm(sub(end, a)), least = Math.cos(C.supple * Math.PI / 180), cos = dot(way, to);
+        if (cos < least) tip = madd(a, norm(add(scale(way, least), scale(norm(add(sub(to, scale(way, cos)), scale(perpendicular(way, 0), 1e-4))), Math.sqrt(1 - least * least)))), span);
+        lead = norm(add(way, scale(norm(sub(tip, a)), 0.9)));
+      }
       const bend = add(madd(a, lead, span * 0.5), [signed() * 0.12 * span * crook * 2, signed() * 0.1 * span * crook * 2, signed() * 0.12 * span * crook * 2]);
       const segments = Math.max(2, Math.min(4, Math.round(span / 0.45)));
       const points = [a];
@@ -464,6 +471,7 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
   }
   taperBole(trunk, habit, first);
   deadWood(stems, push, habit, rng, first, sink, fate);
+  if (habit.trunk.props) growProps(stems, push, habit, makeRng('prop-roots:' + seed), sink);
   return { stems, cards, limbs, clumps };
 }
 

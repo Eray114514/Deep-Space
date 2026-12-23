@@ -58,6 +58,31 @@ export function pond(w, steep, bed, h) {
   const a = Math.min(LAKES.floor * w, LAKES.drop / (steep + 1e-5), LAKES.most) * (0.55 + 0.45 * (h >>> 10 & 1023) / 1023);
   return a > 36 ? a : 0;
 }
+
+// Low, flat and rainy country has regions that never drain, over so many metres
+// (`over`): there the floor of every valley is a marsh, up to `most` metres to either
+// side of its river and level with it. `wet` is from where to where the noise of those
+// lengths and the moisture add up to one; it lies `above` the sea and `below` so many
+// metres, where rivers fall no more than `steep`. How wide it is changes by `varies`,
+// as DRIFT has it. Lakes are few there: only `lakes` of them. Its water stands `least`
+// over the sea, and where all the country lies lower than that by `gives` metres the
+// sea has it. RIM metres from its edge there is nothing left of it.
+export const MARSH = { over: [260000, 71000], most: 2300, wet: [0.42, 0.72], above: [2.5, 6], below: [70, 140], steep: [0.0010, 0.0026], varies: [0.30, 0.26], lakes: 0.2, least: 0.45, gives: [0.5, 4] }, RIM = 300;
+const whole = (marsh) => smooth(0, 2 * RIM, marsh);
+// Half as wide as this is the floor of the valley then, whatever the banks do to it
+export const floorOf = (w, marsh) => Math.max(w, 1.25 * marsh + 1.33 * RIM * whole(marsh));
+// How far inside of it a place is, so many metres from its middle; `vary` is how much
+// wider or narrower it is there
+export const inside = (marsh, vary, off) => marsh * clamp(vary, 0.45, 1.25) - RIM * (1 - whole(marsh)) - off;
+// The water of a marsh stands in flat pools, one a STEP higher than the next, with a
+// low dam between that winds as noise of those lengths has it: over the last share of
+// a step it goes over into the next, and the dam is as high as that.
+export const STEPS = { step: 0.8, over: 0.92, dam: 0.62, from: 0.83, to: 0.05, winds: [[330, 0.24], [95, 0.12]] };
+// How high its ground stands over the water: waves of so many metres, so high. Then
+// leads that the water has kept open, which are where such a wave goes through zero:
+// so wide, as a share of its length, and so deep. A top is flat and so is the floor
+// of a pool: past `soft` metres each comes to an end, at `high` and at `deep`.
+export const HUMMOCKS = { over: -0.02, waves: [[840, 0.46], [310, 0.44], [112, 0.32], [41, 0.24], [15, 0.15], [5.5, 0.09]], leads: [[1250, 0.030, 1.15], [430, 0.042, 0.75]], soft: [0.45, 0.42], high: 0.55, deep: 0.95 };
 export const bankHeight = (half) => BANKS[0] + BANKS[1] * Math.sqrt(half);
 export const depthOf = (half) => DEEP[0] * Math.pow(half, DEEP[1]);
 

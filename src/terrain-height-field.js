@@ -1,6 +1,6 @@
 // Exact, renderer-independent terrain authority. Snapshot copies own their
 // parameters and permutations; reconstruction consumes no RNG or renderer state.
-import { treesBeside } from './vegetation/river-bank.js';
+import { treesBeside, WADES } from './vegetation/river-bank.js';
 import { forestRelief } from './vegetation/woodland-pattern.js';
 import { clamp, frequencyBlend, lerp, smoothstep } from './noise.js';
 import { hash3i, hashFloat } from './rng.js';
@@ -200,7 +200,7 @@ export class TerrainHeightField {
   // Match the canopy channel painted by Planet.extrasAt without sampling
   // unrelated grass and rock fields in the understory placement worker.
   treeCoverAt(dir, h, tl, moist, snow, maxFreq) {
-    if (!this.pal.forest || tl >= 0.6 || snow > 0.28 || (this.hasLiquid && h < this.seaLevel + 1.5)) return 0;
+    if (!this.pal.forest || tl >= 0.6 || snow > 0.28 || (this.hasLiquid && h < this.seaLevel + (this.landform ? 0 : 1.5))) return 0;
     return this.woodlandCover(dir, tl, moist, maxFreq);
   }
 
@@ -215,7 +215,7 @@ export class TerrainHeightField {
     const g = this.landform ? this.groundAt(dir, maxFreq) : null;
     // whether a valley, a bank or a beach can be told from the land beside it
     const told = g ? frequencyBlend(this.R / 6000, maxFreq) : 1;
-    const margin = g ? Math.min(lerp(1, (g.h - 6) / 9, told), (0.66 * this.snowLineAt(Math.abs(dir.y)) - g.h) / 300, (moisture - 0.09) / 0.24)
+    const margin = g ? Math.min(lerp(1, (g.shore - 6) / 9, told), (0.66 * this.snowLineAt(Math.abs(dir.y)) - g.h) / 300, (moisture - 0.09) / 0.24)
       : Math.min((landT - 0.05) / 0.03, (0.45 - landT) / 0.045, (moisture - 0.14) / 0.075);
     const broad = this.R / 1300, fine = this.R / 240;
     const broadWeight = frequencyBlend(broad, maxFreq), fineWeight = frequencyBlend(fine, maxFreq);
@@ -264,11 +264,15 @@ export class TerrainHeightField {
       const belt = smoothstep(18, 60, g.floor) * (1 - smoothstep(90, 200, g.floor + 90 * fray)) * smoothstep(-0.02, 0.29, patch + district * 0.22 + 0.45 * fray);
       // (they cover a twentieth of the land, which is all of them a coarse level can carry)
       cover = lerp(cover, Math.max(cover, 0.76 * lerp(1, belt, told) * smoothstep(-0.62, -0.2, moisture)), lerp(0.055, 1, told));
+      // In a marsh they stand in the water: a wood of them where it is one, here and
+      // there one elsewhere, and none where it is too deep.
+      const swamp = g.marsh > 0 ? told * smoothstep(0.3, 0.7, g.marsh) : 0; if (swamp) cover = lerp(cover, lerp(0.18, 0.96, smoothstep(0.35, 0.65, g.carr)), swamp);
       // Roots hold wet ground to half a right angle. Towards the last trees
       // frost and slides take the steep and the rocky from them sooner.
       const pitch = Math.sqrt(g.gx * g.gx + g.gy * g.gy + g.gz * g.gz), upper = smoothstep(0.34, 0.62, g.h / this.snowLineAt(Math.abs(dir.y)));
       const holds = lerp(0.98, 0.72, upper);
-      return cover * lerp(smoothstep(-20, 14, g.h), smoothstep(3, 14, g.h) * treesBeside(g.river, g.rel), told) * (1 - upper * smoothstep(0.45, 0.95, g.rock)) * (1 - smoothstep(holds - 0.10, holds + 0.34, pitch))
+      const dry = swamp < 1 ? smoothstep(3, 14, g.shore) * smoothstep(0.1, 0.9, g.h) * treesBeside(g.river, g.rel, told * smoothstep(0.1, 0.6, g.carr)) : 0;
+      return cover * lerp(smoothstep(-20, 14, g.h), swamp ? lerp(dry, smoothstep(-WADES[0], -WADES[1], g.rel), swamp) : dry, told) * (1 - upper * smoothstep(0.45, 0.95, g.rock)) * (1 - smoothstep(holds - 0.10, holds + 0.34, pitch))
         * (1 - smoothstep(-0.4, 0.4, (g.h - 0.70 * this.snowLineAt(Math.abs(dir.y))) / 300 - district));
     }
     // Broken belts of trees follow the banks in otherwise open country.

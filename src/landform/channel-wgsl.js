@@ -1,6 +1,6 @@
 // channel.js on the GPU: the same courses, pools, beds and banks. Needs
 // `world`, `noise` and `admit` of landform-wgsl.js.
-import { BANKS, BREAKS, CASCADE, DEEP, DROPS, LAKES, LOOP, MARGIN, MERGE, POOLS, RIFFLE, SLOPES, STAIR, VARIED } from './channel.js';
+import { BANKS, BREAKS, CASCADE, DEEP, DROPS, LAKES, LOOP, MARGIN, MARSH, MERGE, POOLS, RIFFLE, RIM, SLOPES, STAIR, VARIED } from './channel.js';
 
 const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
 
@@ -13,6 +13,16 @@ fn pond(w: f32, steep: f32, bed: f32, h: u32) -> f32 {
   let a = min(min(${f(LAKES.floor)} * w, ${f(LAKES.drop)} / (steep + 1e-5)), ${f(LAKES.most)}) * (0.55 + 0.45 * f32((h >> 10u) & 1023u) / 1023.0);
   return select(0.0, a, a > 36.0);
 }
+
+const RIM: f32 = ${f(RIM)};
+// How much of a marsh there may be at a node of the map that lies so high and whose
+// river falls so steeply
+fn boggy(bed: f32, steep: f32) -> f32 {
+  return smoothstep(${f(MARSH.above[0])}, ${f(MARSH.above[1])}, bed) * (1.0 - smoothstep(${f(MARSH.below[0])}, ${f(MARSH.below[1])}, bed)) * (1.0 - smoothstep(${f(MARSH.steep[0])}, ${f(MARSH.steep[1])}, steep));
+}
+fn whole(marsh: f32) -> f32 { return smoothstep(0.0, 2.0 * RIM, marsh); }
+fn floorOf(w: f32, marsh: f32) -> f32 { return max(w, 1.25 * marsh + 1.33 * RIM * whole(marsh)); }
+fn inside(marsh: f32, vary: f32, off: f32) -> f32 { return marsh * clamp(vary, 0.45, 1.25) - RIM * (1.0 - whole(marsh)) - off; }
 
 // The bends of one piece of a valley
 struct Wind { len: f32, end: f32, lam: f32, k: f32, amp: f32, back: f32, taper: f32, merge: f32, k0: f32, k1: f32, p1: f32, p2: f32, p3: f32 }

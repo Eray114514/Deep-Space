@@ -1,7 +1,8 @@
 // The compute passes that fill one page of ground (ground-pages.js), and the
 // lookup that the terrain and the sea read it back with.
-import { LAKES } from '../../landform/channel.js';
-import { CUTS, DEFAULTS, DRY, RUNS, SEEKS, SHOAL } from '../../landform/landform.js';
+import { LAKES, MARSH } from '../../landform/channel.js';
+import { WADES } from '../../vegetation/river-bank.js';
+import { ASHORE, CUTS, DEFAULTS, DRY, RUNS, SEEKS, SHOAL } from '../../landform/landform.js';
 import { JITTER } from '../../landform/lattice.js';
 import { GULLIES, LANDFORM_WGSL, LIST, NODE, PAGE_STRUCT, PIECE, REACH, TILE } from '../../landform/landform-wgsl.js';
 
@@ -57,13 +58,20 @@ fn indexOf(n: i32, c: vec3i) -> u32 { return (u32(c.x) * u32(n) + u32(c.z)) * u3
   let a = spot(world.n, c, world.salt, SPREAD) - mid; let b = spot(world.n, r, world.salt, SPREAD) - mid; let e = spot(world.n, s, world.salt, SPREAD) - mid;
   var wide = B.width; if ((A.code & 16u) == 0u && (B.code & 16u) != 0u) { wide = min(wide, A.width * 2.0 + 300.0); }
   let fa = fallOf(a, b, B.bed - A.bed); let fb = fallOf(b, e, C.bed - B.bed);
-  lay(at, a, b, vec2f(A.bed, B.bed), vec2f(A.width, wide), fa, fb, hash3(indexOf(world.n, c), 77u, world.salt), vec2f(BROOK), vec2f(1.0), true, false, 0.0, vec4f(lakeAt(c, A, fa, a + mid), lakeAt(r, B, fb, b + mid)));
+  var bogs = vec2f(marshAt(c, A, fa, a + mid), marshAt(r, B, fb, b + mid)); let lakes = vec4f(lakeAt(c, A, fa, a + mid, bogs.x), lakeAt(r, B, fb, b + mid, bogs.y)); bogs = select(bogs, vec2f(0.0), lakes.xz > vec2f(0.0));
+  lay(at, a, b, vec2f(A.bed, B.bed), vec2f(A.width, wide), fa, fb, hash3(indexOf(world.n, c), 77u, world.salt), vec2f(BROOK), vec2f(1.0), true, false, 0.0, lakes, bogs);
+}
+// Half the width of the marsh at a node of the map
+fn marshAt(c: vec3i, s: Site, fall: vec3f, at: vec3f) -> f32 {
+  let low = boggy(s.bed, length(fall)); if (low <= 0.0 || (s.code & 16u) != 0u) { return 0.0; }
+  let wet = noise(0u, at * (world.R / ${MARSH.over[0]}.0) + vec3f(17.0, 0.0, 0.0)) + 0.45 * noise(0u, at * (world.R / ${MARSH.over[1]}.0) + vec3f(0.0, 17.0, 0.0)) + 0.7 * min(0.5, climateAt(across(at)));
+  return ${MARSH.most}.0 * low * smoothstep(${MARSH.wet[0]}, ${MARSH.wet[1]}, wet) * (0.7 + 0.3 * f32(hash3(indexOf(world.n, c), 79u, world.salt) & 1023u) / 1023.0);
 }
 // Half the width of the lake at a node of the map, and how high it stands: as the
 // river does where it leaves it
-fn lakeAt(c: vec3i, s: Site, fall: vec3f, at: vec3f) -> vec2f {
-  let steep = length(fall);
-  let a = select(pond(s.width, steep, s.bed, hash3(indexOf(world.n, c), 78u, world.salt)), 0.0, (s.code & 16u) != 0u);
+fn lakeAt(c: vec3i, s: Site, fall: vec3f, at: vec3f, marsh: f32) -> vec2f {
+  let steep = length(fall); let h = hash3(indexOf(world.n, c), 78u, world.salt);
+  let a = select(pond(s.width, steep, s.bed, h), 0.0, (s.code & 16u) != 0u || (marsh > 0.0 && f32(h & 1023u) > ${(MARSH.lakes * LAKES.share * 1023).toFixed(4)}));
   let stands = ragged(normalize(at - fall * (${LAKES.long} * a / world.R / (steep + 1e-9))), 1e9, s.bed - ${LAKES.long} * a * steep - bankHeight(0.8 * waterWidth(s.width)));
   return vec2f(select(a, 0.0, stands < ${LAKES.least}.0), stands);
 }
@@ -114,7 +122,7 @@ fn runOff(tier: i32, k: i32) {
     // the sides of two that meet have to agree, and a river's are as they are
     if (to != o) { joins = false; mouth = BROOK; e = nodes[to]; let m = nodes[to + 1u]; fe = m.xyz; on = m.w >= 0.02 * cell && nodes[to + 3u].x <= 0.98; if (on) { sides = nodes[to + 3u].z; } }
   }
-  lay(at, a.xyz, e.xyz, vec2f(a.w, e.w), vec2f(0.0), f.xyz, fe, hash3(index, 77u, world.salt), select(vec2f(BROOK, mouth), vec2f(0.0), tier > 0), vec2f(g.z, sides), on, joins, g.w, vec4f(0.0));
+  lay(at, a.xyz, e.xyz, vec2f(a.w, e.w), vec2f(0.0), f.xyz, fe, hash3(index, 77u, world.salt), select(vec2f(BROOK, mouth), vec2f(0.0), tier > 0), vec2f(g.z, sides), on, joins, g.w, vec4f(0.0), vec2f(0.0));
 }
 @compute @workgroup_size(64) fn tributaries(@builtin(global_invocation_id) id: vec3u) { runOff(0, i32(id.x)); }
 // Where a brook would run on across a river, or across another brook whose bed
@@ -204,7 +212,7 @@ fn placeOf(texel: vec2f) -> vec3f {
             else {
               let near = max(0.0, d - reach_ - wide); let r = select(most.x, most.y, reaches[o + 3u].w > 0.0) + apron(wide);
               // a river that lies too high to shape the tile may still be near enough to ask how far off it is
-              if (low - give + low_ * (sides - vary) * (sqrt(near * near + r * r) - r) < top || (tier > 0 && reaches[o + 3u].w > 0.0 && near < shore + select(0.0, ${SEEKS}.0, meetsAt(o) != 0.0))) { if (count < ${LIST - 1}u) { tiles[list + 1u + count] = o; } count++; }
+              if (low - give + low_ * (sides - vary) * (sqrt(near * near + r * r) - r) < top || (tier > 0 && reaches[o + 3u].w > 0.0 && near < shore + select(0.0, ${SEEKS}.0, meetsAt(o) != 0.0)) || (near <= 0.0 && min(reaches[o + 6u].x, reaches[o + 6u].z) < 0.0)) { if (count < ${LIST - 1}u) { tiles[list + 1u + count] = o; } count++; }
             }
           }
           o += ${PIECE}u;
@@ -230,7 +238,7 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   if (world.cover.x > 1e8) { return 0.0; }   // (no snow line, no trees: a world of minerals)
   let R = world.R; let see = page.see; let snow = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(d.y)) - 0.33 * smoothstep(0.88, 0.99, abs(d.y)));
   let told = admit(R / 6000.0, see);   // whether a valley, a bank or a beach can be told from the land beside it
-  let margin = min(min(mix(1.0, (g.h - 6.0) / 9.0, told), (0.66 * snow - g.h) / 300.0), (moist - 0.09) / 0.24);
+  let margin = min(min(mix(1.0, (g.shore - 6.0) / 9.0, told), (0.66 * snow - g.h) / 300.0), (moist - 0.09) / 0.24);
   let large = R / 3600.0; let wide = R / 1300.0; let fine = R / 240.0; let wideK = admit(wide, see); let fineK = admit(fine, see); let largeK = admit(large, see); var drift = 0.0;
   if (largeK > 0.0) { drift = largeK * noise(1u, d.yzx * large + vec3f(3.0, -11.0, 47.0)); }
   var patch_ = drift * 0.34;
@@ -249,14 +257,18 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   let bank = smoothstep(18.0, 60.0, g.floor_) * (1.0 - smoothstep(90.0, 200.0, g.floor_ + 90.0 * fray)) * smoothstep(-0.02, 0.29, patch_ + district * 0.22 + 0.45 * fray);
   // (such belts cover a twentieth of the land, which is all of them a coarse page can carry)
   cover = mix(cover, max(cover, 0.76 * mix(1.0, bank, told) * smoothstep(-0.62, -0.2, moist)), mix(0.055, 1.0, told));
+  // In a marsh they stand in the water: a wood where it is one, here and there one
+  // elsewhere, and none where it is too deep.
+  let swamp = told * smoothstep(0.3, 0.7, g.marsh); cover = mix(cover, mix(0.18, 0.96, smoothstep(0.35, 0.65, g.carr)), swamp);
   // Roots hold wet ground to half a right angle; towards the last trees frost
   // and slides take the steep and the rocky from them sooner.
   let upper = smoothstep(0.34, 0.62, g.h / snow); let holds = mix(0.98, 0.72, upper);
   // They stand at the very edge of a high bank and not on what a river floods
   // (treesBeside in river-bank.js); a wide texel is thinned by its share of water.
-  let wide_ = page.out_.w; let dry_ = smoothstep(0.7, 1.4, g.rel);
+  // (a marsh rises by inches and sweeps nothing away: the woods about it come down to its water)
+  let wide_ = page.out_.w; let dry_ = mix(smoothstep(0.7, 1.4, g.rel), smoothstep(0.0, 0.3, g.rel), told * smoothstep(0.1, 0.6, g.carr));
   let beside = select(smoothstep(0.3, 1.3, g.river) * dry_, smoothstep(-0.55, 0.55, g.river / wide_) * select(dry_, 1.0, g.rel < 0.0), wide_ > 6.0);
-  return cover * mix(smoothstep(-20.0, 14.0, g.h), smoothstep(3.0, 14.0, g.h) * beside, told) * (1.0 - upper * smoothstep(0.45, 0.95, g.rock)) * (1.0 - smoothstep(holds - 0.10, holds + 0.34, length(g.grad)))
+  return cover * mix(smoothstep(-20.0, 14.0, g.h), mix(smoothstep(3.0, 14.0, g.shore) * smoothstep(0.1, 0.9, g.h) * beside, smoothstep(${-WADES[0]}, ${-WADES[1]}, g.rel), swamp), told) * (1.0 - upper * smoothstep(0.45, 0.95, g.rock)) * (1.0 - smoothstep(holds - 0.10, holds + 0.34, length(g.grad)))
     * (1.0 - smoothstep(-0.4, 0.4, (g.h - 0.70 * snow) / 300.0 - district));
 }
 
@@ -274,8 +286,10 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   // theirs where it rains and things grow, of the open sea nothing is until plumes has been.
   // (what runs at all runs by one step at least: only a lake lies still)
   let steps = 255.0 * sqrt(clamp(g.fall / ${FALLS}, 0.0, 1.0)); var told = max(floor(steps), ceil(min(steps, 1.0))); let runs = dot(g.way, g.way) > 0.25;
-  if (g.h < ${LOWS}.0) { told = floor(255.0 * (1.0 - select(0.9, 0.0, world.cover.x > 1e8) * smoothstep(3.0, 20.0, g.land) * smoothstep(0.02, 0.2, moist))); } else if (!runs) { told = 255.0; }
-  field[o] = vec4f(g.h, g.crease, max(g.rock, crags), g.river); field[o + 1u] = vec4f(moist, coverOf(d, g, moist) * (1.0 - crags), g.steep, g.wet); field[o + 2u] = vec4f(select(d, g.way, runs) * (1.0 + told + 0.98 * g.white), g.rel);
+  if (g.h < ${LOWS}.0) { told = floor(255.0 * (1.0 - select(0.9, 0.0, world.cover.x > 1e8) * max(smoothstep(3.0, 20.0, g.land), smoothstep(8.0, 16.0, g.shore - max(g.h, 0.0))) * smoothstep(0.02, 0.2, moist))); } else if (!runs) { told = select(255.0, 0.0, g.marsh > 0.0); }
+  // (its way is short where it runs out into a marsh, and what is short by a part would pass for white)
+  let onward = g.way / max(length(g.way), 1e-3);
+  let bare = max(g.rock, crags); field[o] = vec4f(g.h, g.crease, select(bare, -g.marsh, g.marsh > bare), g.river); field[o + 1u] = vec4f(moist, coverOf(d, g, moist) * (1.0 - crags), g.steep, g.shore); field[o + 2u] = vec4f(select(d, onward, runs) * (1.0 + told + 0.98 * g.white), g.rel);
 }
 
 // The mouths of the rivers about a page, three vectors to one behind their
@@ -340,10 +354,11 @@ fn grain(id: vec2u, salt: u32) -> vec4f {
   let b1 = normalize(page.along.xyz - up * dot(up, page.along.xyz)); let b2 = cross(up, b1); let A = vec2f(dot(e, b1), dot(e, b2)); let B = vec2f(dot(f, b1), dot(f, b2));
   let rise = vec2f(field[k + 3u].x - field[k - 3u].x, field[k + ${3 * FIELD}u].x - field[k - ${3 * FIELD}u].x); let slope = vec2f(rise.x * B.y - rise.y * A.y, rise.y * A.x - rise.x * B.x) / (A.x * B.y - A.y * B.x);
   let a = field[k]; let b = field[k + 1u]; let near = clamp(a.x / ${SHORE}.0, -1.0, 1.0); let at = page.slot + id.xy;
-  textureStore(atlas, at, 0, vec4f(0.5 + clamp(slope / ${2 * STEEP}, vec2f(-0.5), vec2f(0.5)), a.z, 0.5 + 0.5 * sign(near) * sqrt(abs(near))) + grain(id.xy, 3u));
+  textureStore(atlas, at, 0, vec4f(0.5 + clamp(slope / ${2 * STEEP}, vec2f(-0.5), vec2f(0.5)), select(0.1 + 0.9 * a.z, 0.1 + 0.1 * a.z, a.z < 0.0), 0.5 + 0.5 * sign(near) * sqrt(abs(near))) + grain(id.xy, 3u));
   textureStore(atlas, at, 1, vec4f(0.5 + 0.25 * a.y, b.y, 0.5 + 0.5 * b.x, 0.5 + 0.5 * a.w / (abs(a.w) + ${BANKS}.0)) + grain(id.xy, 4u));
-  let c = field[k + 2u]; let told = length(c.xyz) + 1e-4; let white = saturate(fract(told) / 0.98); let way = c.xyz / told * (0.5 + 0.5 * white);
-  textureStore(atlas, at, 2, vec4f(0.5 + 0.5 * vec2f(dot(way, b1), dot(way, b2)), 0.5 + 0.5 * c.w / (abs(c.w) + ${DEPTHS}), max(0.0, floor(told) - 1.0) / 255.0) + grain(id.xy, 5u) * vec4f(1.0, 1.0, 1.0, 0.0));
+  // (with no river near for the ground to be over, the place of that tells of the shore)
+  let c = field[k + 2u]; let told = length(c.xyz) + 1e-4; let over = select(0.5 + 0.5 * c.w / (abs(c.w) + ${DEPTHS}), 1.0 - 0.25 * saturate(b.w / ${ASHORE}.0), a.w > 60.0); let white = saturate(fract(told) / 0.98); let way = c.xyz / told * (0.5 + 0.5 * white);
+  textureStore(atlas, at, 2, vec4f(0.5 + 0.5 * vec2f(dot(way, b1), dot(way, b2)), over, max(0.0, floor(told) - 1.0) / 255.0) + grain(id.xy, 5u) * vec4f(1.0, 1.0, 1.0, 0.0));
 }
 `;
 
@@ -358,6 +373,8 @@ struct GroundSample {
   // near one: how high the ground stands over its water, or how deep that is
   // below zero; which way it runs, the metres it falls in one, and how white
   rel: f32, way: vec3f, fall: f32, white: f32,
+  marsh: f32,   // how far one is in a marsh, 0 to 1
+  shore: f32,   // how high over the sea its shore counts low ground (ashore in landform.js)
   weight: f32,
 }
 struct GroundTexels { a: vec4f, b: vec4f, age: f32, uv: vec2f, k: f32 }
@@ -418,18 +435,23 @@ fn groundBrook(uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
   let q = uv * size - 0.5; let c = floor(q); let f = q - c; let i = vec2i(c); let e = vec2i(1, 0);
   return mix(mix(textureLoad(uGround, i, 2, 0), textureLoad(uGround, i + e.xy, 2, 0), f.x), mix(textureLoad(uGround, i + e.yx, 2, 0), textureLoad(uGround, i + e.xx, 2, 0), f.x), f.y);
 }
+// How far the ground of a marsh lies above its water here and below it there, within
+// a pixel so many metres wide
+fn marshRough(metres: f32) -> f32 { return 0.002 + min(0.25 * metres, 0.045 + 0.086 * log2(1.0 + 0.22 * metres)); }
 fn groundOver(e: f32) -> f32 { let r = e * 2.0 - 1.0; return ${DEPTHS} * r / max(1.0 - abs(r), 0.004); }
 fn groundHeight(e: f32) -> f32 { return sign(e) * e * e * ${SHORE}.0; }
 fn groundAt(at: GroundPlace, d: vec3f) -> GroundSample {
-  var out: GroundSample; out.weight = 0.0; out.river = 1e5; out.rel = 1e3; if (U.uGroundPage.w < 0.5) { return out; }
+  var out: GroundSample; out.weight = 0.0; out.river = 1e5; out.rel = 1e3; out.shore = 1e3; if (U.uGroundPage.w < 0.5) { return out; }
   let along = at.along; var level = i32(floor(at.want)); var t = groundTexels(level, at); while (t.age < 0.0 && level > 0) { level--; t = groundTexels(level, at); }
   if (t.age < 0.0) { return out; }
   let ripe = t.age * select(1.0, smoothstep(0.0, 0.35, fract(at.want)), level == i32(floor(at.want))); var A0 = t.a; var B0 = t.b; var u: GroundTexels; u.age = -1.0;
   if (ripe < 0.999 && level > 0) { u = groundTexels(level - 1, at); if (u.age >= 0.0) { A0 = mix(u.a, A0, ripe); B0 = mix(u.b, B0, ripe); } }
   let up = normalize(d); let b1 = normalize(along - up * dot(up, along)); let b2 = cross(up, b1); let s = (A0.xy - 0.5) * ${2 * STEEP}; let e = A0.w * 2.0 - 1.0;
-  out.slope = b1 * s.x + b2 * s.y; out.rock = A0.z; out.height = groundHeight(e); out.crease = (B0.x - 0.5) * 4.0; out.trees = B0.y; out.moist = B0.z * 2.0 - 1.0; let r = B0.w * 2.0 - 1.0; out.river = ${BANKS}.0 * r / max(1.0 - abs(r), 0.004); out.weight = 1.0;
-  if (B0.w < ${(0.5 + 0.5 * 60 / (60 + 12)).toFixed(4)}) {
+  out.slope = b1 * s.x + b2 * s.y; out.rock = saturate((A0.z - 0.1) / 0.9); out.marsh = saturate(1.04 - 11.0 * A0.z); out.height = groundHeight(e); out.crease = (B0.x - 0.5) * 4.0; out.trees = B0.y; out.moist = B0.z * 2.0 - 1.0; let r = B0.w * 2.0 - 1.0; out.river = ${BANKS}.0 * r / max(1.0 - abs(r), 0.004); out.weight = 1.0;
+  let beside = B0.w < ${(0.5 + 0.5 * 60 / (60 + 12)).toFixed(4)}; if (beside || abs(out.height - 4.0) < 5.0) {
     var C0 = groundBrook(t.uv, at.dx * t.k, at.dy * t.k); if (u.age >= 0.0) { C0 = mix(groundBrook(u.uv, at.dx * u.k, at.dy * u.k), C0, ripe); }
+    // (beside a river it is only known how much the water is the sea's)
+    out.shore = select(4.0 * ${ASHORE}.0 * (1.0 - C0.z), max(out.height, 0.0) + ${ASHORE}.0 * (1.0 - smoothstep(0.3, 0.7, C0.w)), beside); if (!beside) { return out; }
     let way = C0.xy * 2.0 - 1.0; out.rel = groundOver(C0.z); out.way = b1 * way.x + b2 * way.y; out.fall = select(C0.w * C0.w * ${FALLS}, 0.0004, out.height < ${LOWS + 0.05}); out.white = saturate(2.0 * length(way) - 1.0);
   }
   return out;

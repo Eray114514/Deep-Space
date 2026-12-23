@@ -8,7 +8,8 @@
 // place, and handing it over from the one to the other shows nothing.
 import { LANE, SOW_HEAD, f, showPass, sowPasses } from './distant-plants-wgsl.js';
 import { GROVE_COVER, GROVE_EDGE, OPEN_LEAST, OUTLOOK, RAIN_STAND_M, RAIN_STEPS, TREE_LANES, WOOD } from '../../vegetation/cell-sampling.js';
-import { KINDS as KIND_NAMES, TREE_COUNTRY_WGSL, WOOD_KINDS } from '../../vegetation/tree-country.js';
+import { KINDS as KIND_NAMES, RAIN_BITS, TREE_COUNTRY_WGSL } from '../../vegetation/tree-country.js';
+import { WADES, WATERLINE } from '../../vegetation/river-bank.js';
 import { GROVE_SPREAD, INDIVIDUAL_WGSL, TREE_LANES_WGSL } from '../../vegetation/tree-lanes.js';
 import { TREE_FORM_WGSL } from '../../vegetation/tree-form.js';
 
@@ -36,7 +37,7 @@ fn swell(i: u32, p: vec3f) -> f32 { let turns = (dot(sow.waves[i].xyz, p) + sow.
 
 // how much of a cell's wood is rainforest (rainShare in cell-sampling.js, rainforestAt in terrain-height-field.js)
 fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
-  if ((bitcast<u32>(sow.slope.z) >> ${WOOD_KINDS}u) == 0u || abs(d.y) > 0.38) { return 0.0; }
+  if ((bitcast<u32>(sow.slope.z) & ${RAIN_BITS}u) == 0u || abs(d.y) > 0.38) { return 0.0; }
   let land = landOf(h); if (land >= 0.34) { return 0.0; }
   let lat = abs(d.y) + noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0)) * 0.07;
   let rain = (1.0 - smoothstep(0.2, 0.3, lat)) * smoothstep(0.2, 0.3, moist) * (1.0 - smoothstep(0.24, 0.34, land));
@@ -51,7 +52,7 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   let ij = vec2i(k % sow.cells.x, k / sow.cells.x); let at = sow.first + ij; let corner = vec2f(ij);
   let own = cellSeed(at);
   let middle = texelOf(corner + 0.5); let centre = normalize(page.centre.xyz + placeOf(middle)); let here = soilAt(middle); let land = landOf(here.h);
-  let jungle = rainShare(centre, here.h, here.moist); let steps = u32(floor(${f(RAIN_STEPS)} * jungle + 0.5));
+  let swamp = ramp(0.3, 0.7, here.marsh); let jungle = rainShare(centre, here.h, here.moist) * (1.0 - 0.85 * swamp); let steps = u32(floor(${f(RAIN_STEPS)} * jungle + 0.5));
   // the lie of the cell, by its corners
   var corners: array<vec3f, 4>;
   for (var j = 0; j < 4; j++) { let t = texelOf(corner + vec2f(f32(j & 1), f32(j >> 1))); let p = placeOf(t); corners[j] = p * world.R + (page.centre.xyz + p) * soilAt(t).h; }
@@ -91,16 +92,17 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   if (open < ${f(OPEN_LEAST)}) { open = select(0.0, ${f(OPEN_LEAST)}, f32(mixBits(own ^ 0x9a42d4c3u)) / 4294967296.0 < open / ${f(OPEN_LEAST)}); }
   if (inside == 0 && open == 0.0) { return; }
   let lat = abs(centre.y); let last = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
-  let sorts = treeCountry(centre, coldAt(here.h / last, lat), wetAt(here.moist), ramp(0.3, 0.75, cover), here.river, here.h - sow.land.w, steps, bitcast<u32>(sow.slope.z));
+  let sorts = treeCountry(centre, coldAt(here.h / last, lat), wetAt(here.moist), ramp(0.3, 0.75, cover), here.river, here.h - sow.land.w, swamp, steps, bitcast<u32>(sow.slope.z));
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ 0xc2b2ae35u); let rank = randomLane(seed, 9u); if (rank >= sow.most) { continue; }
     let grove = ((select(groves.x >> u32(lane & 31), groves.y >> u32(lane & 31), lane >= 32)) & 1u) == 1u; let crowd = select(0.0, cover, grove);
     if (randomLane(seed, 0u) >= select(open, closed, grove) * rooted * area * sow.density) { continue; }
-    let t = roots[lane]; let soil = soilAt(t); if (${LANE > 2 ? 'soil.river < 0.5 || soil.rel < 0.8' : 'soil.river < 1.4'} || soil.h - sow.land.w < 0.9) { continue; }
+    let t = roots[lane]; let soil = soilAt(t); let wades = soil.marsh > 0.5;
+    if (select(select((soil.river < 0.5) || (soil.rel < 0.8), (soil.rel < 0.15), (soil.cover > 0.5)) || soil.h - sow.land.w < 0.45, soil.rel < ${f(-WADES[0])} || soil.h - sow.land.w < 0.3, wades)) { continue; }
     // from here on as in vegetation-placement-wgsl.js
     let kind = treeKind(sorts, own, u32(lane), u32(LANES), grove, seed); let stage = treeStage(kind, own, u32(lane), u32(LANES), crowd, seed);
     let part = min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u);
-    putDown(seed, kind * ${PARTS}u + part, t, soil.h, 0.25, (stage << 7u) | (u32(round(crowd * 255.0)) << 16u));
+    putDown(seed, kind * ${PARTS}u + part, t, soil.h, select(0.25, mix(${f(WATERLINE)}, 0.25, ramp(-0.15, 0.2, soil.rel)), wades), (stage << 7u) | (u32(round(crowd * 255.0)) << 16u));
   }
 }
 `);

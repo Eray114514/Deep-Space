@@ -98,6 +98,8 @@ export const FARFLORA_LAYOUT = [
   ['uLeafOpen', 'f32'],
   // 1 until the picture of its leaves is on the graphics card (tree-atlas.js)
   ['uLeafWait', 'f32'],
+  // how far up its foot the water stands, metres, round a tree of the swamps; 0 for one of dry land
+  ['uTreeWater', 'f32'],
   // how much of the stand colours this world takes, and the heights between which its woods turn grey
   ['uStandTone', 'vec3f'],
   ['uTreeOrigin', 'vec4f'],
@@ -113,7 +115,7 @@ const PATCH_UNIFORM_KEYS = [
   'uTreeWind', 'uTreeWindAxis', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod',
-  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uStandTone', 'uTreeOrigin',
+  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uStandTone', 'uTreeOrigin',
 ];
 
 // three r185 lights_lambert_pars_fragment (candidate to lift to three-chunks-wgsl.js).
@@ -1616,7 +1618,7 @@ ${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
       let warp = vec2f(grain.a,colour.a)*.087+detail.xy*.045;
       let broad = barkNoise((barkUv+warp)*vec2f(1.7,2.3)+in.vTreeSeed*91.0);
       let patches = barkNoise((barkUv+warp)*vec2f(5.0,9.0)+in.vTreeSeed*37.0);
-      let soil = 1.0-smoothstep(-.05,.38,above+(flakes-.55)*.51+(patches-.5)*.24);
+      let soil = select(1.0-smoothstep(-.05,.38,above+(flakes-.55)*.51+(patches-.5)*.24), 0.0, U.uTreeWater > 0.0);
       let outward = transformNormalByInverseViewMatrix(normal,frame.viewMatrix);
       let aspect = outward.y*sign(U.uTreeOrigin.y);
       let damp = saturate(.47+.38*aspect+.21*U.uFilm.x+.22*(broad-.5));
@@ -1636,6 +1638,14 @@ ${tier.name === 'near' ? `      if (skinNear > 0.0) {
       albedo = mix(albedo,U.uTreeFloor*(.6+.81*flakes),soil*.66);
       occlusion *= mix(.78,1.0,smoothstep(.0,.32,above));
       roughness = mix(roughness, 0.97, max(colonies, max(soil, ${tier.name === 'near' ? 'max(moss, skinRough)' : 'moss'})));
+      if (U.uTreeWater > 0.0) {
+        // What stands in a swamp is soaked black a hand's breadth over the water,
+        // further up in its cracks, and wears the silt of the last flood over that.
+        let over = above - U.uTreeWater - (0.5 - flakes) * 0.13 - (patches - 0.5) * 0.10;
+        let soaked = 1.0 - smoothstep(0.015, 0.13, over); let silt = (1.0 - smoothstep(0.30, 0.62, over + 0.25 * (broad - 0.5))) * (1.0 - soaked);
+        albedo = mix(albedo, vec3f(0.066, 0.058, 0.042) * (0.35 + 1.1 * flakes), 0.50 * silt * close);
+        albedo *= 1.0 - 0.66 * soaked; roughness = mix(roughness, 0.30, 0.85 * soaked);
+      }
     }
     // fresh wood, pale and stringy, at a break and just inside it
     let raw = max(select(0.0, 1.0, heart), 1.0 - smoothstep(0.02, 0.16, in.vCut - splinter(in.vTreeUv.x)));

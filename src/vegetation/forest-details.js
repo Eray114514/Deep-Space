@@ -139,7 +139,7 @@ export class Drift {
       if (d > 8.4) continue;
       const [matte,moss,wear,shade] = grove.sample(point,bed);
       const load = Math.max(0,matte*.9+shade*.5-moss*.54)*(1-wear);
-      const bunch = bank ? 5 : Math.min(6,Math.floor(load*4.4+randomLane(seed,70)));
+      const bunch = bank ? 5 : Math.min(tile.swamp ? 1 : 6,Math.floor(load*(tile.swamp ? .4 : 4.4)+randomLane(seed,70)*(tile.swamp ? .95 : 1)));
       if (!bunch) continue;
       radial.copy(point).normalize();
       const r = lod.renderedRadiusAt(radial,sample);
@@ -174,7 +174,9 @@ export class Drift {
         tint.setRGB(.042+.173*ochre,.018+.070*ochre,.007+.025*ochre);
         if (kind%1 < .24) tint.setRGB(.074,.064,.017);
         else if (kind%1 > .84) tint.setRGB(.125,.038,.009);
-        if (moss > .38 || needle) tint.multiplyScalar(.63);
+        // (steeped in black water they are brown, and most of the red is gone)
+        if (tile.swamp) tint.setRGB(.050+.075*ochre,.027+.034*ochre+(kind%1 < .2 ? .018 : 0),.006+.005*ochre);
+        else if (moss > .38 || needle) tint.multiplyScalar(.63);
         if (sprout) tint.setRGB(.045+.062*ochre,.083+.097*ochre,.012+.009*ochre);
         mesh.setColorAt(index,needle ? tint : tint.multiplyScalar(LEAF_GAIN));
         mesh.count++;

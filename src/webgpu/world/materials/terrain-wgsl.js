@@ -217,6 +217,8 @@ var<private> gScanSlope: vec2f = vec2f(0.0);  // scan relief, along the chart's 
 var<private> gSink: vec3f = vec3f(0.0);  // how far along the wall the eye sees past this place
 var<private> gPlot: vec3f = vec3f(0.0);
 var<private> gScanTilt: vec3f = vec3f(0.0);  // the same of what is under one's feet, in the planet's frame
+var<private> gParted: f32 = 0.0;         // whether a pixel is water or shore, and nothing between them
+var<private> gMudTilt: vec3f = vec3f(0.0);   // and of the mud of a marsh
 var<private> gSparks: f32 = 1.0;             // how a river breaks up the sun it throws back
 var<private> gCrag: vec3f = vec3f(0.0);  // that of bare rock, in the planet's frame
 ${SURFACE_ATMOSPHERE_WGSL}
@@ -915,6 +917,95 @@ fn drawnLines(at: vec2f, salt: f32) -> f32 {
   let c = fract(vec4f(cell, cell + 1.0) * 0.1031); let r = y.xyxy; let s = c * (r + 33.33) + r * (z + 33.33) + z * (c + 33.33); let h = fract((c + r + 2.0 * s) * (z + s));
   let along = mix(h.xy, h.zw, w.xy); return mix(along.x, along.y, w.z) - 0.5;
 }
+// chartField, on one sheet of it
+fn chartSheet(p: vec2f, salt: f32, round: f32) -> f32 {
+  let cell = floor(p); let f = p - cell; let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); let next = cell + 1.0; let a = cell - round * floor(cell / round); let b = next - round * floor(next / round);
+  return mix(mix(terrainHash(vec3f(a, salt)), terrainHash(vec3f(b.x, a.y, salt)), w.x), mix(terrainHash(vec3f(a.x, b.y, salt)), terrainHash(vec3f(b, salt)), w.x), w.y);
+}
+// What lies on the still water of a marsh: duckweed, and the leaves of water lilies,
+// each a disc with a cut to its middle. at: in tiles of the chart. lean: the way a
+// leaf is tilted; lift: how near to one, below its edge.
+struct Afloat { cover: f32, colour: vec3f, lean: vec2f, rough: f32, near: f32 }
+fn lilies(at: vec2f, cells: f32, grow: f32, salt: f32, px: f32, out: ptr<function, Afloat>) {
+  let q = at * cells; let cell = floor(q); let size = 2.4 / cells; var top = -1.0;
+  for (var i = 0; i < 9; i++) {
+    let o = vec2f(f32(i % 3) - 1.0, f32(i / 3) - 1.0); let c = cell + o; let id = vec3f(c - 1024.0 * cells * floor(c / (1024.0 * cells)), salt); let h = terrainHash(id); if (h > grow || h <= top) { continue; }
+    let r = fract(vec4f(h * 91.7, h * 353.3, h * 1571.1, h * 7919.7)); let d = (q - c - 0.5 - 0.62 * (r.xy - 0.5)) * size; let wide = size * (0.30 + 0.24 * r.z) * (0.6 + 0.4 * saturate(3.0 * (grow - h) / max(grow, 0.05)));
+    let away = length(d); if (away > wide + 0.05) { continue; }
+    let n = vec2f(cos(6.2832 * r.w), sin(6.2832 * r.w)); let along = dot(d, n); var edge = wide * (1.0 + 0.03 * sin(9.0 * atan2(d.y, d.x) + 6.2832 * r.x)) - away; if (along > 0.0) { edge = min(edge, abs(d.x * n.y - d.y * n.x) - 0.20 * along - 0.002); }
+    let k = smoothstep(-px, px, edge); (*out).near = max((*out).near, 1.0 - smoothstep(0.0, 0.035, -edge)); if (k <= 0.0) { continue; }
+    top = select(top, h, k > 0.5); let turn = atan2(d.y, d.x) * 2.069; let vein = smoothstep(0.30, 0.02, abs(fract(turn) - 0.5)) * smoothstep(0.0, 0.3 * wide, away) * (1.0 - smoothstep(0.004, 0.02, px));
+    let old = smoothstep(0.70, 0.95, fract(h * 211.3)); var colour = mix(mix(vec3f(0.040, 0.088, 0.018), vec3f(0.076, 0.126, 0.022), r.z), vec3f(0.150, 0.098, 0.022), old) * (0.86 + 0.34 * vein); colour = mix(vec3f(0.085, 0.045, 0.022), colour, smoothstep(0.0, 0.012, edge));
+    (*out).colour = mix((*out).colour, colour, k); (*out).lean = mix((*out).lean, 0.16 * (r.xy - 0.5) - d / wide * 0.10 * smoothstep(0.5, 1.0, away / wide), k); (*out).rough = mix((*out).rough, 0.34, k); (*out).cover = max((*out).cover, k);
+  }
+}
+// Duckweed is no film but grains. The wind drives them into streaks and against each
+// other, what swims or drifts leaves a lane through them, and they end nowhere: they lie
+// further and further apart. So one field says how much of the water they have there, and
+// which of it is a matter of tufts, clots and single fronds, each for as long as a pixel
+// is no wider than that; what it is wider than is a share of the pixel.
+fn afloat(at: vec2f, depth: f32, span: f32) -> Afloat {
+  var out = Afloat(0.0, vec3f(0.0), vec2f(0.0), 0.5, 0.0);
+  let broad = 0.5 + vec2f(0.86, 0.94) * (vec2f(chartSheet(at * ${31 / 1024}, 71.0, 31.0), chartSheet(at * ${31 / 1024}, 78.0, 31.0)) - 0.5); let wide = vec2f(chartSheet(at * ${149 / 1024}, 84.0, 149.0), 0.5 + 0.94 * (chartSheet(at * ${149 / 1024}, 88.0, 149.0) - 0.5));
+  // (one way across the chart it is drawn out to three times as long)
+  let slant = vec2f(at.x + at.y, 3.0 * (at.y - at.x)); var mid = 0.5; var small = 0.5;
+  // lilies stand in beds of their own, where it is a foot deep and more
+  let grow = smoothstep(0.54, 0.68, 0.45 * broad.y + 0.55 * wide.y) * smoothstep(0.26, 0.42, depth) * (1.0 - smoothstep(1.3, 2.2, depth));
+  let kept = vec4f(0.38, 0.38, 0.34, 0.20) * (1.0 - smoothstep(vec4f(30.0, 6.0, 1.6, 0.4), vec4f(90.0, 18.0, 5.0, 1.3), vec4f(span))); let lapped = 0.10 * (1.0 - smoothstep(0.03, 0.30, depth)) - 0.16 * smoothstep(0.35, 0.70, depth);
+  var lies = 0.5 + dot(kept.xy, vec2f(broad.x, wide.x) - 0.5) + lapped;
+  // (open water, whatever the lesser of them say, is done with)
+  if (grow <= 0.02 && lies + 0.36 * (kept.z + kept.w) < 0.42) { return out; }
+  if (kept.z > 0.0 || grow > 0.02) { mid = 0.5 + 0.75 * (chartSheet(slant * ${233 / 1024}, 91.0, 233.0) - 0.5); } if (kept.w > 0.0 || grow > 0.02) { small = 0.5 + 0.94 * (chartSheet(slant * ${911 / 1024}, 61.0, 911.0) - 0.5); }
+  lies += dot(kept.zw, vec2f(mid, small) - 0.5);
+  var much = smoothstep(0.42, 0.80, lies) * (1.0 - 0.92 * grow);
+  // the lanes: narrow, winding, as long as they please
+  if (much > 0.004 && span < 0.5) {
+    let lane = 0.75 * abs(chartSheet(at * ${431 / 1024}, 23.0, 431.0) - 0.5) + 0.35 * max(0.52 - wide.y, 0.0) + 0.04 * small;
+    much *= mix(1.0, smoothstep(0.018, 0.060, lane), 1.0 - smoothstep(0.05, 0.25, span));
+  }
+  if (much > 0.004) {
+    let fine = 1.0 - smoothstep(vec3f(0.12, 0.032, 0.009), vec3f(0.36, 0.100, 0.028), vec3f(span)); let share = vec3f(0.40, 0.33, 0.27) * fine; var clots = vec3f(0.5);
+    // (each turned its own way and pulled about by the next smaller, or their squares are seen)
+    var pull = vec2f(0.0); if (fine.z > 0.0) { let f = levelField(vec2f(0.92 * at.x - 0.39 * at.y, 0.39 * at.x + 0.92 * at.y) * 59.0, 7.0); clots.z = f.z; pull = 0.25 * fine.z * f.xy; }
+    if (fine.y > 0.0) { let f = levelField(vec2f(0.53 * at.x + 0.85 * at.y, 0.53 * at.y - 0.85 * at.x) * 17.0 + pull, 5.0); clots.y = f.z; pull = 0.40 * fine.y * f.xy; } if (fine.x > 0.0) { clots.x = levelField(vec2f(0.80 * at.x - 0.60 * at.y, 0.60 * at.x + 0.80 * at.y) * 5.1 + pull, 3.0).z; }
+    let left = vec3f(0.40, 0.33, 0.27) * (1.0 - fine); let soft = 0.075 * sqrt(0.10 + dot(left, left) / 0.3418);
+    var film = 1.0 / (1.0 + exp((dot(share, clots - 0.5) - 0.075 * log(much / (1.001 - much))) / soft));
+    // light and dark of it lie in patches too, and where it is thick it is pale
+    var tone = 0.55 * mid + 0.45 * wide.y; tone = smoothstep(0.32, 0.68, tone + 0.25 * (much - 0.5)); var colour = mix(mix(vec3f(0.027, 0.045, 0.013), vec3f(0.056, 0.079, 0.019), tone), vec3f(0.098, 0.113, 0.030), tone * tone * smoothstep(0.35, 0.9, much));
+    colour = mix(colour, vec3f(0.088, 0.066, 0.026), 0.55 * smoothstep(0.60, 0.74, broad.y) * (1.0 - tone)) * (1.0 + 0.55 * fine.y * (clots.y - 0.5) + 0.5 * fine.z * (clots.z - 0.5));
+    let grain = 1.0 - smoothstep(0.0016, 0.0042, span);
+    if (grain > 0.0 && film > 0.01) {
+      let q = at * 440.0; let first = floor(q - 0.5); var hit = 0.0; var own = 0.5; var rim = 0.0; let px = span / 0.00545;
+      for (var i = 0u; i < 4u; i++) {
+        let c = first + vec2f(f32(i & 1u), f32(i >> 1u)); let h = terrainHash(vec3f(c - 450560.0 * floor(c / 450560.0), 13.7)); if (h > film) { continue; }
+        let r = fract(vec3f(h * 97.3, h * 389.1, h * 1613.7)); var d = q - c - 0.5 - 0.5 * (r.xy - 0.5); d += 0.35 * vec2f(d.y, d.x) * (r.z - 0.5); let away = length(d); let in = 1.0 - smoothstep(0.60 - px, 0.60 + px, away); if (in > hit) { hit = in; own = r.z; rim = away; }
+      }
+      film = mix(film, hit, grain); colour *= mix(1.0, (0.62 + 0.75 * own) * mix(1.12, 0.72, smoothstep(0.25, 0.62, rim)), grain);
+    }
+    out.cover = film; out.colour = colour; out.rough = 0.62; out.near = film;
+  }
+  if (grow > 0.02) {
+    let close = 1.0 - smoothstep(0.02, 0.09, span); let far = 1.0 - close;
+    if (close > 0.0) { var l = out; lilies(at, 11.0, 0.55 * grow, 23.0, span, &l); lilies(at, 6.0, 0.80 * grow, 41.0, span, &l); out = Afloat(mix(out.cover, l.cover, close), mix(out.colour, l.colour, select(close, 1.0, out.cover < 0.01)), l.lean * close, mix(out.rough, l.rough, close), l.near); }
+    if (far > 0.0) {
+      // (from further off they are clumps, and then a dimness of the water)
+      let lot = levelField(vec2f(0.71 * at.x - 0.71 * at.y, 0.71 * at.x + 0.71 * at.y) * 3.4, 17.0).z; let p = 0.72 * grow * (0.45 + 1.1 * small); let share = far * mix(p, smoothstep(-0.10, 0.10, p + 0.08 - lot), 1.0 - smoothstep(0.12, 0.40, span));
+      out.colour = mix(out.colour, mix(vec3f(0.038, 0.059, 0.022), vec3f(0.062, 0.081, 0.030), lot), share / max(share + out.cover * (1.0 - share), 1e-3)); out.cover += (1.0 - out.cover) * share;
+    }
+  }
+  return out;
+}
+var<private> gMarsh: f32 = 0.0;
+var<private> gAfloat: f32 = 0.0;   // share of the pixel that lies on the water of a marsh
+// The mud of a marsh is trodden and full of holes, and by the water those stand full.
+// at: in tiles of the chart. xy: how it leans, along the chart; z: metres over its mean
+fn trodden(at: vec2f) -> vec3f {
+  let a = levelField(vec2f(0.80 * at.x - 0.60 * at.y, 0.60 * at.x + 0.80 * at.y) * 2.6, 31.0); let b = levelField(vec2f(0.53 * at.x + 0.85 * at.y, 0.53 * at.y - 0.85 * at.x) * 8.3, 33.0); let c = levelField(at * 23.0, 35.0);
+  // (a hole has a steeper side than a hump)
+  let hole = smoothstep(0.46, 0.33, b.z);
+  return vec3f((0.24 * 2.6 * vec2f(0.80 * a.x + 0.60 * a.y, 0.80 * a.y - 0.60 * a.x) + (0.09 + 0.20 * hole * (1.0 - hole) * 4.0) * 8.3 * vec2f(0.53 * b.x - 0.85 * b.y, 0.85 * b.x + 0.53 * b.y) + 0.022 * 23.0 * c.xy) / 2.4,
+    0.24 * (a.z - 0.5) + 0.09 * (b.z - 0.5) - 0.055 * hole + 0.022 * (c.z - 0.5));
+}
 struct Stream { a: vec3f, b: vec3f, run: vec2f, way: vec3f, reach: f32, riffle: f32, grain: f32, mean: f32, near: f32, fine: f32, coarse: f32, net: f32, seam: f32 }
 var<private> gRun: Stream;
 // px, py: the way from this pixel to the next ones.
@@ -934,8 +1025,9 @@ fn streamSurface(ground: GroundSample, plot: vec3f, span: f32, px: vec3f, py: ve
   let stirred = 0.45 + 1.1 * smoothstep(0.30, 0.72, 0.6 * chartField(vec3f(plot.xy * ${38 / 1024}, 9.1), 38.0) + 0.4 * reach);
   let riffle = max(smoothstep(0.003, 0.045, fall * (0.4 + 1.2 * reach)), 0.8 * ground.white);
   let open = smoothstep(8.0, 90.0, -ground.river); // (over wide water the wind has its way)
-  let swell = (0.28 + 0.30 * open) * stirred + 1.25 * riffle; var ripple = (a.xy * (0.044 + 0.040 * smoothstep(12.0, 40.0, off) * (1.0 - smoothstep(250.0, 500.0, low))) * (1.0 - 0.45 * smoothstep(300.0, 700.0, low)) * coarse + b.xy * 0.056 * fine) * swell; var sway = ripple;
-  let breeze = (0.030 + 0.022 * open) * stirred + 0.075 * riffle; let whole = ((0.021 + 0.014 * open) * stirred + 0.13 * riffle) * (1.0 - 0.45 * coarse - 0.3 * fine);
+  // (nor does it get at the water of a marsh)
+  let sheltered = 1.0 - 0.72 * ground.marsh * (1.0 - smoothstep(0.0, 6.0, -ground.river)); let swell = ((0.28 + 0.30 * open) * stirred + 1.25 * riffle) * sheltered; var ripple = (a.xy * (0.044 + 0.040 * smoothstep(12.0, 40.0, off) * (1.0 - smoothstep(250.0, 500.0, low))) * (1.0 - 0.45 * smoothstep(300.0, 700.0, low)) * coarse + b.xy * 0.056 * fine) * swell; var sway = ripple;
+  let breeze = ((0.030 + 0.022 * open) * stirred + 0.075 * riffle) * sheltered; let whole = ((0.021 + 0.014 * open) * stirred + 0.13 * riffle) * sheltered * (1.0 - 0.45 * coarse - 0.3 * fine);
   var left = 1.0; var net = 1.0; let close = 1.0 - smoothstep(50.0, 140.0, off);
   if (close > 0.0) {
     // (no crest is long: what lies under them shifts them this way and that)
@@ -969,9 +1061,9 @@ fn streamSurface(ground: GroundSample, plot: vec3f, span: f32, px: vec3f, py: ve
   }
   gSink = bend * gDepth;
 }
-// What water mirrors goes on record as the sky alone and the share of its light
-// that the woods and hills have left (unpackMirror in reflection-wgsl.js).
-var<private> gSkyOver: vec3f;
+// What water mirrors goes on record as the sky alone and how much of it the woods
+// and hills have left (unpackMirror in reflection-wgsl.js).
+var<private> gSkyOver: vec3f; var<private> gSkyLeft: f32 = 1.0;
 fn packMirror(sky: vec3f, share: f32) -> u32 {
   let k = clamp(ceil(4.0 * log2(max(max(sky.r, max(sky.g, sky.b)), 1e-4))) + 48.0, 0.0, 63.0);
   let q = vec3u(round(clamp(sky * exp2((48.0 - k) * 0.25), vec3f(0.0), vec3f(1.0)) * 63.0)); return q.r | (q.g << 6u) | (q.b << 12u) | (u32(k) << 18u) | (u32(round(sqrt(saturate(share)) * 255.0)) << 24u);
@@ -993,10 +1085,10 @@ fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
     let shut = open * woodStandAt(here + aside * reach, 0.0) * (1.0 - smoothstep(top - soft, top + soft, at)); open -= shut; under += shut * smoothstep(-2.0, 11.0, at); reach *= 1.63;
   }
   // (one that is no more than a few steps across mirrors its own banks)
-  open *= smoothstep(0.35, 1.2, climb * max(pow(gDepth * 3.45, 1.43), 0.35) * 1.1);
-  if (lights.numDirectionalLights == 0u) { return mix(U.uCanopyC * dome * 0.5, sky, open); }
+  open *= max(smoothstep(0.35, 1.2, climb * max(pow(gDepth * 3.45, 1.43), 0.35) * 1.1), gMarsh);
+  gSkyLeft = open; if (lights.numDirectionalLights == 0u) { return mix(U.uCanopyC * dome * 0.5, sky, open); }
   let sun = lights.directionalLights[0]; let toSun = U.uTerrainViewToLocal * sun.direction; let lit = sun.color * (0.10 + 0.24 * saturate(0.5 - 0.5 * dot(level, toSun))) * smoothstep(-0.02, 0.12, dot(up, toSun)) * 0.3183;
-  let hills = select(1.0, surfaceMacroTerrainShadow(vLocalPos, ray), climb < 0.7);
+  let hills = select(1.0, surfaceMacroTerrainShadow(vLocalPos, ray), climb < 0.7); gSkyLeft = open * hills;
   // (in under the crowns at its edge a wood is dark)
   return U.uCanopyC * (lit + dome * 0.5) * (0.22 * (1.0 - open) + 0.78 * under) + mix(U.uMeadowC * (lit + dome * 0.6), sky, hills) * open;
 }
@@ -1078,7 +1170,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
 //#land
   // Close to, the mesh is finer than any page; past that the pages carry what
   // it leaves out, to the pixel.
-  let ground = groundAt(groundFrom(terrainDetailPosition(), U.uTerrainViewToLocal * dpdx(vViewPosition), U.uTerrainViewToLocal * dpdy(vViewPosition)), normalize(vLocalPos));
+  var ground = groundAt(groundFrom(terrainDetailPosition(), U.uTerrainViewToLocal * dpdx(vViewPosition), U.uTerrainViewToLocal * dpdy(vViewPosition)), normalize(vLocalPos));
   let groundK = ground.weight * smoothstep(240.0, 700.0, length(vViewPosition));
   let vLocalNrm = normalize(mix(normalize(in.vLocalNrm), normalize(normalize(vLocalPos) - ground.slope), groundK));
   let vMat = in.vMat;
@@ -1119,6 +1211,13 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   plot -= 1024.0 * floor(plot / 1024.0); gPlot = plot;
   let placeDx = dpdx(terrainDetailPosition());
   let placeDy = dpdy(terrainDetailPosition());
+//#land
+  if (ground.marsh > 0.02 && ground.rel > -0.6 && ground.rel < 0.9) {
+    let near_ = ground.marsh * (1.0 - smoothstep(0.02, 0.07, sqrt(length(placeDx) * length(placeDy)))) * smoothstep(-0.6, -0.25, ground.rel) * (1.0 - smoothstep(0.45, 0.9, ground.rel));
+    if (near_ > 0.0) { let mud = trodden(plot.xy); ground.rel += near_ * mud.z; gMudTilt = -near_ * smoothstep(-0.02, 0.03, ground.rel) * (U.uScanFrame * vec3f(mud.xy, 0.0)); }
+  }
+//#old
+//#end
   let scanDx = dpdx(scanChart);
   let scanDy = dpdy(scanChart);
   // Height is relative to the planet datum, not the current scan tile.
@@ -1430,7 +1529,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         // stands open, and down along the waters.
         var sunlit = 0.5 * (1.0 - smoothstep(0.76, 0.97, vExtra.w));
 //#land
-        sunlit += 0.9 * ground.weight * (1.0 - smoothstep(50.0, 260.0, ground.river + 180.0 * (patchField - 0.5)));
+        sunlit += 0.9 * ground.weight * (1.0 - smoothstep(50.0, 260.0, ground.river + 180.0 * (patchField - 0.5))) * (1.0 - 0.8 * ground.marsh);
 //#old
 //#end
         gCanopyTone *= mix(vec3f(1.0), vec3f(1.36, 1.28, 1.05), saturate(sunlit) * U.uEarthLike * smoothstep(2200.0, 6500.0, viewDist));
@@ -1713,6 +1812,8 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     let sight = normalize(terrainDetailPosition()); let steep_ = max(abs(dot(sight, nd)), 0.12); let aside = abs(dot(sight, cross(nd, ground.way)));
     let hidden = 0.45 * smoothstep(0.12, 0.45, pixelMetres) * min(aside / steep_, 3.0);
     gStream = gBrink * (1.0 - smoothstep(-0.55, 0.55, (ground.river + hidden) / max(pixelMetres, 0.35)));
+    // (the water of a marsh ends anywhere, and its ground lies so flat that only how deep it is tells where)
+    if (ground.marsh > 0.0) { gMarsh = ground.marsh; let rough = marshRough(pixelMetres); gStream = mix(gStream, gBrink * (1.0 - smoothstep(-rough, rough, ground.rel)), smoothstep(0.0, 0.25, gMarsh)); }
     gBrink *= 1.0 - smoothstep(0.15, 0.50, pixelMetres); gOver = ground.rel;
     if (gStream > 0.003 || (gBrink > 0.0 && ground.rel < 0.08)) { streamSurface(ground, plot, pixelMetres, placeDx, placeDy); }
     if (ground.river < 12.0 && ground.weight > 0.0 && shoreHeight > 0.0) {
@@ -2145,6 +2246,12 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
           for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= 1.0 - cover.bar; }
           lw[NEAR_WET_SAND] += cover.bar * damp; lw[NEAR_SAND] += cover.bar * (1.0 - damp);
           sward *= 1.0 - cover.bar; pastureCover *= 1.0 - cover.bar;
+        }
+        // (mud by the water; further up peat, with what the trees have dropped on it, and moss on its humps)
+        if (cover.mire > 0.003) {
+          for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= 1.0 - cover.mire; } sward *= 1.0 - cover.mire; pastureCover *= 1.0 - cover.mire;
+          let slime = 1.0 - smoothstep(0.03, 0.20, gOver + 0.12 * (patchField - 0.5)); let moss = 0.8 * (1.0 - slime) * smoothstep(0.46, 0.62, 0.6 * terrainField(plot * 0.67 + 9.1) + 0.4 * patchField); let leaves = (0.35 + 0.5 * patchField) * (1.0 - 0.75 * slime);
+          let bare = cover.mire * (1.0 - moss); lw[NEAR_MOSS] += cover.mire * moss; lw[NEAR_LITTER] += bare * leaves; lw[NEAR_WET_SAND] += bare * (1.0 - leaves) * slime; lw[NEAR_SOIL] += bare * (1.0 - leaves) * (1.0 - slime);
         }
 //#old
 //#end
@@ -2755,6 +2862,8 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   roughnessFactor *= 1.0 - mix(0.52, 0.10, smoothstep(12.0, 60.0, length(vViewPosition))) * gBankWet;
   diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.40, 0.41, 0.39), gBankWet), diffuseColor.a);
 //#land
+  // (mud shines in its puddles, and hardly between them)
+  let mire = smoothstep(0.1, 0.5, gMarsh) * (1.0 - gStream); roughnessFactor = max(roughnessFactor, 0.56 * mire);
   if (gShingle > 0.003) {
     var lies = ground;
     if (gShingleSea.x > 0.003) { lies.rel = gShingleSea.y; lies.river = gShingleSea.z; lies.fall = 0.0; lies.weight = 1.0; }
@@ -2830,7 +2939,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       normal = normalize(normal + localPerturb * U.uTerrainViewToLocal);
     }
     let scanPerturb = U.uScanFrame[0] * gScanSlope.x + U.uScanFrame[1] * gScanSlope.y;
-    normal = normalize(normal + (scanPerturb + gScanTilt + gSilverTilt + bedSlope + gCrag * (1.0 - 0.7 * gSnowW)) * U.uTerrainViewToLocal);
+    normal = normalize(normal + (scanPerturb + gScanTilt + gMudTilt + gSilverTilt + bedSlope + gCrag * (1.0 - 0.7 * gSnowW)) * U.uTerrainViewToLocal);
     let toEye = normalize(vViewPosition); normal = normalize(normal + toEye * max(0.14 - dot(normal, toEye), 0.0));
     // (crowns stand upright, whatever the slope and its stones do)
     normal = normalize(mix(normal, normalize(vLocalPos) * U.uTerrainViewToLocal, gCanopyFar));
@@ -2841,6 +2950,8 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   // them: the last of it is drawn up their sides, and mirrors the sky at a slant.
   // As far as it has lapped they are dark, and on from there under the water they
   // grow darker with every inch (runningWater).
+  // (from too far away for its trees the wood in a marsh hides the water it stands in)
+  gStream *= 1.0 - 0.94 * gCanopyFar * smoothstep(0.02, 0.3, gMarsh);
   let brink = ground.rel + 0.11 * (gStand - 0.45); var climb = vec3f(0.0); let size = max(length(dpdx(vViewPosition)), length(dpdy(vViewPosition)));
   if (gBrink > 0.0 && abs(ground.rel) < 0.15) {
     // (how steep they are there, the picture of them says. Told from one pixel to the
@@ -2850,11 +2961,16 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     gStream = mix(gStream, 1.0 - smoothstep(-brinkWide, brinkWide, brink - 0.004), gBrink); gDepth = max(gDepth - 0.11 * (gStand - 0.45) * (1.0 - smoothstep(0.07, 0.15, abs(ground.rel))), 0.0);
     let lapped = (0.010 + 0.034 * terrainField(plot * 5.3 + 1.7)) * (1.0 + 1.5 * gRun.riffle);
     let collar = (1.0 - smoothstep(0.25 * lapped, lapped, brink)) * gBrink * (1.0 - smoothstep(0.02, 0.10, size)) * (1.0 - gStream);
-    diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, mix(0.42, 0.62, gBankWet), collar), diffuseColor.a); roughnessFactor = max(roughnessFactor * (1.0 - 0.45 * collar), 0.24 * collar);
-    climb = lean / steep * (0.65 * exp(-max(0.004 - brink, 0.0) / (0.012 * steep)) * (1.0 - smoothstep(0.004, 0.016, size)));
+    diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, mix(0.42, 0.62, gBankWet), collar), diffuseColor.a); roughnessFactor = max(roughnessFactor * (1.0 - 0.45 * collar * (1.0 - gMarsh)), 0.24 * collar);
+    climb = lean / steep * (0.65 * exp(-max(0.004 - brink, 0.0) / (0.012 * steep)) * (1.0 - smoothstep(0.004, 0.016, size))) * (1.0 - 0.85 * gMarsh);
   }
   if (gStream > 0.003) {
     let up = normalize(vLocalPos); let time = U.uGroundPage.z; let fall = ground.fall; let stream = gRun; let span = max(length(dpdx(vViewPosition)), length(dpdy(vViewPosition)));
+    var leaf = Afloat(0.0, vec3f(0.0), vec2f(0.0), 0.5, 0.0); let slack = gMarsh * (1.0 - smoothstep(0.0, 0.3, length(ground.way)));
+    if (slack > 0.01) {
+      // (looked at along the water a pixel is long and narrow, and what lies there is told apart by both)
+      let wide = length(dpdx(vViewPosition)); let long = length(dpdy(vViewPosition)); leaf = afloat(plot.xy, gDepth, pow(min(wide, long), 0.45) * pow(max(wide, long), 0.55)); leaf.cover *= smoothstep(0.0, 0.5, slack); leaf.near *= slack;
+    }
     let inside = saturate(gDepth / 0.12);
     gFoam = ground.white * inside; var heaped = vec3f(0.0); var milk = 0.0;
     // (so little is none at all: whiteWater)
@@ -2882,10 +2998,19 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     // Light comes down through the water and goes back up through it.
     let eye = max(dot(normalize(terrainDetailPosition()), -up), 0.02); let sun = saturate(dot(up, U.uCanopySun));
     let path = gDepth * (inverseSqrt(1.0 - 0.5625 * (1.0 - eye * eye)) + inverseSqrt(1.0 - 0.5625 * (1.0 - sun * sun)));
-    diffuseColor = vec4f(mix(diffuseColor.rgb, mix(mix(runningWater(diffuseColor.rgb, path, up, vSurfaceHeight - U.uT0, 1.0 - smoothstep(4e-7, 3e-6, fall), -ground.river) * mix(0.80, 1.20, stream.seam), vec3f(0.115, 0.165, 0.150), 0.75 * milk), vec3f(0.44, 0.47, 0.47) * (0.50 + 0.75 * gFroth), gFoam), gStream), diffuseColor.a);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, mix(mix(mix(runningWater(diffuseColor.rgb, path, up, max(vSurfaceHeight - U.uT0, ground.shore), 1.0 - smoothstep(4e-7, 3e-6, fall), -ground.river) * mix(0.80, 1.20, stream.seam), marshWater(diffuseColor.rgb, path, up), smoothstep(0.0, 0.5, gMarsh)), vec3f(0.115, 0.165, 0.150), 0.75 * milk), vec3f(0.44, 0.47, 0.47) * (0.50 + 0.75 * gFroth), gFoam), gStream), diffuseColor.a);
     // (what is half stone, half water glitters no more than the stone, and the
     // film that is drawn up it gleams, all along: it is too narrow to show the sun)
-    roughnessFactor = mix(roughnessFactor, mix(sqrt(0.008 + 1.3 * gChop + 0.17 * dot(climb, climb)), 0.6, gFoam), gStream * gStream * gStream);
+    // (from further off, and on mud, which gleams itself, a pixel is the one or the
+    // other: a surface half as smooth would catch the sun from far aside of it, and
+    // every shore have a bright line)
+    gParted = max(smoothstep(0.05, 0.3, size), smoothstep(0.1, 0.4, gMarsh));
+    roughnessFactor = mix(roughnessFactor, mix(sqrt(0.008 + 1.3 * gChop + 0.17 * dot(climb, climb)), 0.6, gFoam), mix(gStream * gStream * gStream, step(0.5, gStream), gParted));
+    if (leaf.near > 0.0) {
+      // (a leaf is no water: it has the light of its own surface, and keeps it off the water at its edge)
+      let k = leaf.cover * gStream; let flat = up + U.uScanFrame * vec3f(leaf.lean, 0.0); diffuseColor = vec4f(mix(diffuseColor.rgb * (1.0 - 0.45 * leaf.near), leaf.colour, k), diffuseColor.a);
+      normal = normalize(mix(normal, normalize((flat + gRipple * 0.3) * U.uTerrainViewToLocal), k)); roughnessFactor = mix(roughnessFactor, leaf.rough, step(0.5, k)); gAfloat = k; gSunBent *= 1.0 - k; gShadeDrift = gSunBent; gSparks = mix(gSparks, 1.0, k); gSunContact = mix(gSunContact, 1.0, k); gStream *= 1.0 - leaf.cover;
+    }
   }
 //#old
   var pool = 0.0;
@@ -2928,7 +3053,12 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   // inside the material footprint and resolved scan-normal changes.
   let dnX = dpdx(normal - nonPerturbedNormal);
   let dnY = dpdy(normal - nonPerturbedNormal);
+//#land
+  // (how a shore bends down to the water is no roughness of the water)
+  let variance = min(0.078,bedVariance + 0.075*(dot(dnX,dnX)+dot(dnY,dnY))) * (1.0 - gParted * step(0.5, gStream + gAfloat));
+//#old
   let variance = min(0.078,bedVariance + 0.075*(dot(dnX,dnX)+dot(dnY,dnY)));
+//#end
   let alpha = material.roughness*material.roughness;
   material.roughness = min(sqrt(sqrt(alpha*alpha + variance)), 1.0);
   material.specularColor = vec3f(0.04);
@@ -2937,7 +3067,8 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   // Dry ground is rough at every size: its grains stand in one another's light,
   // and against the sun it has no sheen as a smooth thing has. Wet, worn or
   // frozen it has.
-  let sheen = mix(1.0, 0.16 + 0.44 * gSnowW, smoothstep(0.42, 0.72, roughnessFactor));
+  // (and the mud of a marsh, which is dark, only where one looks along it)
+  let sheen = mix(1.0, 0.16 + 0.44 * gSnowW, smoothstep(0.42, 0.72, roughnessFactor)) * (1.0 - 0.72 * mire);
   material.specularColor *= sheen; material.specularF90 = sheen;
 //#old
 //#end
@@ -2945,6 +3076,11 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
 
 ${SURFACE_LIGHTING_WGSL}
   reflectedLight.directSpecular *= gSparks;
+//#land
+  // (half water, half leaves is no surface half as smooth, but one that half of it glitters)
+  reflectedLight.directSpecular *= mix(1.0 - 0.9 * gAfloat, 0.1, step(0.5, gAfloat));
+//#old
+//#end
 //#land
   // (directLight is the sun as it came through the air and the shadows to here)
   if (gSilverGlow.g > 0.0 && lights.numDirectionalLights > 0u) { reflectedLight.directDiffuse += gSilverGlow * directLight.color * RECIPROCAL_PI; }
@@ -2955,8 +3091,16 @@ ${SURFACE_LIGHTING_WGSL}
   // sheen about its glitter that a rough solid has.
   if (gStream > 0.003 && lights.numDirectionalLights > 0u) {
     let rise = max(dot(normal, normalize(lights.directionalLights[0].direction + normalize(vViewPosition))), 0.05); let x = (1.0 / (rise * rise) - 1.0) / max(pow4(material.roughness), 1e-6);
-    reflectedLight.directSpecular *= mix(1.0, exp(-x) * (1.0 + x) * (1.0 + x), gStream * (1.0 - gFoam));
+    let bell = exp(-x) * (1.0 + x) * (1.0 + x); let own = gStream * (1.0 - gFoam);
+    reflectedLight.directSpecular *= mix(mix(1.0, bell, own), select(1.0 - own, own * bell, gStream > 0.5), gParted);
+    // (from high up a river under the sun is a thread of silver, and no white scratch, nor
+    // are its edges)
+    let most = directLight.color * mix(0.05, 0.14, smoothstep(60.0, 400.0, -ground.river));
+    reflectedLight.directSpecular = mix(reflectedLight.directSpecular, reflectedLight.directSpecular * most / (reflectedLight.directSpecular + most + 1e-6), smoothstep(0.0, 0.2, gStream) * smoothstep(1500.0, 9000.0, length(vViewPosition)));
   }
+  reflectedLight.directSpecular *= 1.0 - 0.6 * mire;
+  // (under trees there are leaves where the sky would be)
+  reflectedLight.indirectSpecular *= 1.0 - 0.8 * mire * smoothstep(0.15, 0.7, ground.trees);
 //#old
 //#end
   // The floor of a wood, under its roof. From the air it is the dark between
@@ -3018,7 +3162,8 @@ ${SURFACE_LIGHTING_WGSL}
     let mirrored = streamMirror(normalize(normal + normalize(vViewPosition) * gChop * 0.8), reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3f(0.004)));
     fragColor = vec4f(mix(fragColor.rgb, mirrored, mirror), 1.0);
     // (and goes on record as water, for what stands on the screen to be mirrored in it: reflection-wgsl.js)
-    // @lighting if (gStream * (1.0 - gFoam) > 0.6) { exportMaterial(normal, sqrt(0.008 + 1.3 * gChop), 1.0 / 255.0, material.diffuseColor); lightingEnvironment = packMirror(gSkyOver * mirror, dot(mirrored, vec3f(0.21, 0.72, 0.07)) / max(dot(gSkyOver, vec3f(0.21, 0.72, 0.07)), 1e-6)); }
+    // (a puddle thins out over a hand's breadth, and trees are mirrored in all of that)
+    // @lighting if (gStream * (1.0 - gFoam) > mix(0.6, 0.15, smoothstep(0.2, 0.6, gMarsh))) { exportMaterial(normal, sqrt(0.008 + 1.3 * gChop), 1.0 / 255.0, material.diffuseColor); lightingEnvironment = packMirror(gSkyOver * mirror, gSkyLeft); }
   }
 //#old
   if (pool > 0.001) {

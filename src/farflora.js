@@ -524,6 +524,7 @@ export class FarFlora {
           // where this level begins and ends, and the lens (the GPU field keeps it up to date)
           uTreeLod: { value: new THREE.Vector4(tier.lo, Number.isFinite(tier.hi) ? tier.hi : 1e9, 1 / TREE_LOD.ref, 0) },
           uLeafOpen: { value: species.leafOpen / (LEVEL_LIGHT[tier.geometry] ?? 1) },
+          uTreeWater: { value: species.waterline ?? 0 },
           uLeafWait: { get value() { return atlas.userData.waiting?.[species.slot] ?? 0; } },
           uPictureStages: { value: picture?.stages ?? NO_PICTURE.stages },
           uPictureStand: { value: picture?.stand ?? NO_PICTURE.stand },
