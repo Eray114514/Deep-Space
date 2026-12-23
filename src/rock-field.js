@@ -19,6 +19,8 @@ import { ROCKS_LOCAL, ROCKS_PUBLISHED } from './rock-catalog.js';
 import { groveAt } from './vegetation/grove.js';
 import { terrainScans } from './terrain-scan-layers.js';
 import { topAt } from './rock-surface.js';
+import { GroundHeaps, heapReach } from './ground-heaps.js';
+import { HEAP_REACH } from './ground-feet.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { buildRockCell } from './rock-placement.js';
 import { layered } from './rock-geology.js';
@@ -40,7 +42,7 @@ import { clearShore, shoreForms, spreadShore, woodAbout } from './vegetation/sho
 const TEMPERATE = {
   wall: ['granite_wall', 'sharp_wall', 'sandstone_wall', 'coastal_wall'],
   stone: ['lichened_forest_boulder', 'granite_rock', 'sharp_granite'], woodStone: ['lichened_forest_boulder', 'forest_cluster_rock'],
-  shoreStone: ['beach_rock', 'granite_rock'], boulder: ['mossy_forest_boulder', 'tundra_boulder'],
+  shoreStone: ['beach_rock', 'lichened_forest_boulder'], boulder: ['mossy_forest_boulder', 'tundra_boulder'],
   // (what lies on a river's bar the floods keep clean: none that was scanned with moss on it)
   barStone: ['nordic_beach_boulder', 'tundra_boulder'],
   shore: ['nordic_beach_boulder'], ledge: ['beach_shelf'], outcrop: ['beach_crag'],
@@ -237,6 +239,8 @@ export class RockField {
     this.origin = new THREE.Vector3();
     this.assigned = new THREE.Vector3(Infinity, 0, 0);
     this.close = [];
+    this.footed = new Map();     // the stones whose feet the walker can see, and the country each is in
+    this.heaps = new GroundHeaps();
     this.walls = new CliffField(reach);
     this.far = new FarStones();
     this.looked = new THREE.Vector3(Infinity, 0, 0);
@@ -427,6 +431,8 @@ export class RockField {
     this.ready = false;
     this.planet = null;
     this.close = [];
+    this.footed.clear();
+    this.heaps.clear();
     this.walls.clear();
     this.far.clear();
     this.looked.set(Infinity, 0, 0);
@@ -731,6 +737,7 @@ export class RockField {
       this.assignedAt = now;
       this.assign(camLocal, alt);
     }
+    this.heaps.update(planet, camLocal, this.footed);
   }
 
   // A far stone goes when the walker's own has come in at its place, and not
@@ -765,6 +772,7 @@ export class RockField {
     }
     for (const mesh of this.meshes) mesh.count = 0;
     this.close.length = 0;
+    this.footed.clear();
     let contacts = 0, changed = false;
     let count = 0;
     const lod = this.planet.lod, turn = this.turn = (this.turn + 1) & 7, now = performance.now();
@@ -822,6 +830,7 @@ export class RockField {
           const i = mesh.count;
           if (i >= mesh.instanceMatrix.count) continue;
           rock.level = level;
+          if (distance < HEAP_REACH && rock.asset.fades && raised === 1 && distance < heapReach(rock, rocks.biome)) this.footed.set(rock, rocks.biome);
           _m.compose(_v.copy(rock.root).sub(this.origin).addScaledVector(rock.up, lift), rock.quaternion,
             _s.set(rock.scale * raised, rock.tall * raised, rock.scale * raised));
           if (rock.asset.fades) {   // (rock-lanes.js)

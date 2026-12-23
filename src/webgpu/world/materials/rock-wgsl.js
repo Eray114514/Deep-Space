@@ -14,9 +14,10 @@ import { worldMaterialPort } from '../../registry.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { TANGENT_FRAME_WGSL } from '../standard-wgsl.js';
 import { lightIsolation } from '../../../vegetation/woodland-view.js';
-import { rockCountry, GRAIN_LAYER, SOIL_LAYER, SNOW_LAYER, MOSS_LAYER } from '../../../rock-cover.js';
+import { rockCountry, GRAIN_LAYER, SILT_LAYER, SNOW_LAYER, MOSS_LAYER } from '../../../rock-cover.js';
 import { FAR_TINT_WGSL } from '../../../rock-lanes.js';
 import { FURTHEST, HAND, LOST } from '../../../rock-reach.js';
+import { FOOT_WGSL, GRAIN, SNOW_GRAIN } from '../../../ground-feet.js';
 
 const LAYOUT = [
   ['diffuse', 'vec3f'], ['roughness', 'f32'],
@@ -24,11 +25,11 @@ const LAYOUT = [
   ['uSnow', 'vec3f'], ['uReady', 'f32'],
   ['uMoss', 'vec3f'], ['uGrain', 'f32'],
   ['uGrainMean', 'vec3f'], ['uFlat', 'f32'],
-  ['uSoilMean', 'vec3f'], ['uCliff', 'f32'],
+  ['uSiltMean', 'vec3f'], ['uCliff', 'f32'],
   ['uSnowMean', 'vec3f'], ['uMossMean', 'vec3f'],
   ['normalScale', 'vec2f'], ['uvScale', 'vec2f'],
   ['uSpan', 'vec2f'], ['uHandBlocks', 'f32'], ['uLost', 'f32'],
-  ['uHand', 'vec4f'], ['uNow', 'f32'], ['uDust', 'f32'],
+  ['uHand', 'vec4f'], ['uNow', 'f32'], ['uDust', 'f32'], ['uLife', 'f32'],
 ];
 const TEXTURES = [
   { binding: 1, uniform: 'map', sampler: { binding: 2 } },
@@ -36,9 +37,10 @@ const TEXTURES = [
   { binding: 5, uniform: 'roughnessMap', sampler: { binding: 6 } },
   { binding: 7, uniform: 'uNearColor', kind: 'array', sampler: { binding: 8 } },
   { binding: 9, uniform: 'uNearDetail', kind: 'array', sampler: { binding: 10 } },
+  { binding: 11, uniform: 'uFeet' },
 ];
 
-const shader = (vertexColors) => THREE_LIGHTING_WGSL + /* wgsl */`
+export const rockWGSL = (vertexColors) => THREE_LIGHTING_WGSL + /* wgsl */`
 struct RockUniforms {
   ${LAYOUT.map(([name, type]) => name + ': ' + type + ',').join('\n  ')}
 }
@@ -53,24 +55,28 @@ struct RockUniforms {
 @group(2) @binding(8) var uNearColorSampler: sampler;
 @group(2) @binding(9) var uNearDetail: texture_2d_array<f32>;
 @group(2) @binding(10) var uNearDetailSampler: sampler;
+@group(2) @binding(11) var uFeet: texture_2d<f32>;
+${FOOT_WGSL}
 ${TANGENT_FRAME_WGSL}
 
 struct VOut {
   @builtin(position) position: vec4f,
   @location(0) vViewPosition: vec3f,
   @location(1) vNormal: vec3f,
-  @location(2) vFogDepth: f32,
+  @location(2) vFogDepth: vec2f,                     // y: how much of what is heaped against it there is
   @location(3) vDirectionalShadowCoord0: vec4f,
   @location(4) vColor: vec4f,                        // a: metres above the ground
   @location(5) vUv: vec2f,
   @location(6) vMetres: vec3f,                       // in the stone's own frame
-  @location(7) vFacet: vec3f,
+  @location(7) vFacet: vec4f,                        // a: metres above that
   @location(8) @interpolate(flat) vAxisX: vec3f,     // that frame, seen from the eye
   @location(9) @interpolate(flat) vAxisY: vec3f,
-  @location(10) @interpolate(flat) vAxisZ: vec3f,
+  @location(10) @interpolate(flat) vAxisZ: vec4f,    // a: how coarse that is, or if it is snow the way the wind blows it (SNOW_GRAIN in ground-feet.js)
   @location(11) @interpolate(flat) vSoil: vec4f,     // a: how tall the stone stands
   @location(12) @interpolate(flat) vCover: vec4f,    // snow, moss, dust, share missing
   @location(13) vBeside: vec4f,                      // the ground this side looks at, in the light's frame
+  // (No more than fourteen: the pass with motion adds one, and which side is seen
+  // counts as one. Past sixteen there is no pipeline, and there are no stones.)
 }
 
 // src/rock-lanes.js packs these: whole numbers a float32 holds exactly.
@@ -155,7 +161,7 @@ fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, own: ve
     let seen = object.modelViewMatrix * place;
     out.position = frame.projectionMatrix * vec4f(seen.xyz * nearer(away), 1.0);
     out.vViewPosition = -seen.xyz;
-    out.vFogDepth = -seen.z;
+    out.vFogDepth = vec2f(-seen.z, 0.0);
     out.vUv = vec2f(-100.0);
     out.vAxisY = normalize(object.normalMatrix * axes[1]);
     out.vNormal = out.vAxisY;
@@ -176,7 +182,7 @@ fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, own: ve
   let above = select(9.0, (select(metres.y, metres.z, wall) - level) * inverseSqrt(1.0 + dot(ground.yz, ground.yz)), m[1].w > 0.5);
   // Snow has a thickness. It rounds the crown it lies on and hangs a little
   // over the edge; paint alone leaves the stone as sharp as in summer.
-  let lies = cover.x * smoothstep(0.42, 0.86, facet.y) * min(0.16, tall * 0.11) * (1.0 - U.uCliff);
+  var lies = cover.x * smoothstep(0.42, 0.86, facet.y) * min(0.16, tall * 0.11) * (1.0 - U.uCliff);
   // A patch of rubble, or of snow with rocks in it, ends where the scanner
   // stopped. Let it go under towards there, raggedly, no two alike.
   var under = 0.0;
@@ -184,14 +190,20 @@ fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, own: ve
     let ragged = stoneNoise(vec3f(position.xz * 2.1, 9.0 * m[0].x / size.x + 5.0 * m[0].z / size.x)) - 0.5;
     under = smoothstep(mix(0.62, 0.3, U.uFlat), 1.0, length(position.xz / U.uSpan) + ragged * mix(0.3, 0.9, U.uFlat)) * tall * mix(0.45, 1.1, U.uFlat);
   }
+  // (none near the ground: what is heaped there was reckoned for the bare stone. By the height
+  // alone, for the pass that draws its shadow knows of no heap and has to have the same shape)
+  let shown = tall * (1.0 - ground.x);
+  lies *= smoothstep(min(0.22, 0.35 * shown), min(0.42, 0.8 * shown), above - under);
   let transformed = (m * vec4f(position, 1.0)).xyz + axes[1] * (lies - under);
-  out.vColor = vec4f(tint * own, above + lies - under);
+  let stands = above + lies - under;
+  out.vColor = vec4f(tint * own, stands);
+  var foot = vec3f(0.0); if (m[0].w >= 0.0 && !wall && m[1].w > 0.5) { foot = footOf(m[3].w, m[2].w, metres.xz, away); }
   out.vUv = uv * U.uvScale;
   out.vMetres = metres;
-  out.vFacet = facet;
+  out.vFacet = vec4f(facet, stands - foot.x * foot.y);
   out.vAxisX = normalize(object.normalMatrix * axes[0]);
   out.vAxisY = normalize(object.normalMatrix * axes[1]);
-  out.vAxisZ = normalize(object.normalMatrix * axes[2]);
+  out.vAxisZ = vec4f(normalize(object.normalMatrix * axes[2]), foot.z);
   out.vSoil = vec4f(soilOf(m[1].w), tall);
   out.vCover = vec4f(cover, missing);
   let transformedNormal = object.normalMatrix * objectNormal;
@@ -213,7 +225,7 @@ fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, own: ve
     let outward = shadowWorldNormal - crown * dot(shadowWorldNormal, crown);
     out.vBeside = lights.directionalShadowMatrix[0] * (worldPosition + vec4f(outward * (0.5 + 1.7 * tall) - crown * (min(max(above, 0.0), tall) - 0.1), 0.0));
   }
-  out.vFogDepth = -mvPosition.z;
+  out.vFogDepth = vec2f(-mvPosition.z, foot.y);
   return out;
 }
 
@@ -289,6 +301,7 @@ fn roughStone(normal: vec3f, light: vec3f, view: vec3f, dotNL: f32) -> f32 {
   let t = select(1.0, max(max(dotNL, dotNV), 1e-3), s > 0.0);
   return 0.79 + 0.41 * s / t;
 }
+var<private> gSnowy: f32 = 0.0;   // (what is snow there is lit as the ground lights it)
 fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: PhysicalMaterial, gloss: f32,
     reflected: ptr<function, ReflectedLight>) {
   let dotNL = saturate(dot(normal, light.direction));
@@ -296,7 +309,7 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
   (*reflected).directSpecular += irradiance * gloss
     * BRDF_GGX(light.direction, view, normal, material) * multiScatteringCompensation(material);
   (*reflected).directDiffuse += irradiance * diffuseBRDF(light.direction, view, material)
-    * roughStone(normal, light.direction, view, dotNL);
+    * mix(roughStone(normal, light.direction, view, dotNL), 1.0, gSnowy);
 }
 
 @diagnostic(off, derivative_uniformity)
@@ -308,11 +321,26 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
   }
   let viewDist = length(in.vViewPosition);
   let snow = in.vCover.x;
-  let above = in.vColor.a;
+  // The ground comes up against it grain by grain, not to a line: where a grain
+  // lies in front of the stone there is none of the stone, and what is heaped
+  // there (src/ground-heaps.js), which goes on inside it, shows.
+  let heaped = in.vFogDepth.y;
+  let above = mix(in.vColor.a, in.vFacet.w, heaped);
+  if (heaped > 0.0 && above < 0.05) {
+    let crumb = 0.5 * stoneNoise(in.vMetres * 96.0) + 0.3 * stoneNoise(in.vMetres * 41.0 + 5.0) + 0.5 * stoneNoise(in.vMetres * 15.0 + 9.0) - 0.5;
+    if (above < select(in.vAxisZ.w, ${SNOW_GRAIN}, in.vAxisZ.w < 0.0) * ${(GRAIN / 0.8).toFixed(2)} * crumb * heaped * (1.0 - smoothstep(5.0, 15.0, viewDist))) { discard; }
+  }
   let tall = in.vSoil.a;
   // A scan was photographed under a white sky: what lay deep in it is darker
   // in its colour than the stone there is, and here it will be shaded again.
-  let scan = textureSample(map, mapSampler, in.vUv).rgb;
+  var scan = textureSample(map, mapSampler, in.vUv).rgb;
+  // The stones that were scanned had moss and lichen on them. Where nothing lives
+  // only the light and dark of that is left, on stone of the colour of the bedrock,
+  // and of the hues of its own grain a little: the stronger one is, the less of it.
+  if (U.uLife < 1.0) {
+    let of_ = scan / U.uMean; let tone = dot(of_, vec3f(0.30, 0.46, 0.24)); let hue = of_ / max(tone, 0.02) - 1.0;
+    scan = mix(U.uMean * tone * (1.0 + hue * 0.30 / (1.0 + 5.0 * length(hue))), scan, U.uLife);
+  }
   var albedo = U.diffuse * in.vColor.rgb * U.uMean * pow(max(scan / U.uMean, vec3f(0.01)), vec3f(0.78));
   var rough = U.roughness * textureSample(roughnessMap, roughnessMapSampler, in.vUv).g;
   let smoothNormal = normalize(in.vNormal);
@@ -323,7 +351,7 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
 
   let dx = dpdx(in.vMetres);
   let dy = dpdy(in.vMetres);
-  let facet = normalize(in.vFacet);
+  let facet = normalize(in.vFacet.xyz);
   let across = pow(abs(facet), vec3f(4.0));
   // The sides by which a rock face goes back into its hill were never scanned:
   // its picture is only drawn out over them, and reads as the grain of wood.
@@ -341,7 +369,7 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
       let ratio = dot(clamp(g.colour / max(U.uGrainMean, vec3f(0.02)), vec3f(0.3), vec3f(2.2)), vec3f(0.3333));
       albedo = mix(albedo, U.diffuse * in.vColor.rgb * U.uMean * mix(1.0, ratio, 0.7 * U.uReady), drawn);
       rough = mix(rough, 0.9, drawn);
-      normal = normalize(mix(normal, smoothNormal + (in.vAxisX * g.lean.x + in.vAxisY * g.lean.y + in.vAxisZ * g.lean.z) * U.uReady, drawn));
+      normal = normalize(mix(normal, smoothNormal + (in.vAxisX * g.lean.x + in.vAxisY * g.lean.y + in.vAxisZ.xyz * g.lean.z) * U.uReady, drawn));
     }
   }
 
@@ -354,7 +382,7 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
     let g = layOf(${GRAIN_LAYER}, in.vMetres, across, dx, dy, 0.83);
     let ratio = clamp(g.colour / max(U.uGrainMean, vec3f(0.02)), vec3f(0.3), vec3f(2.2));
     albedo *= mix(vec3f(1.0), mix(vec3f(dot(ratio, vec3f(0.3333))), ratio, 0.5), 0.62 * grainK);
-    normal = normalize(normal + (in.vAxisX * g.lean.x + in.vAxisY * g.lean.y + in.vAxisZ * g.lean.z) * (0.62 * grainK));
+    normal = normalize(normal + (in.vAxisX * g.lean.x + in.vAxisY * g.lean.y + in.vAxisZ.xyz * g.lean.z) * (0.62 * grainK));
     rough = mix(rough, clamp(rough + (g.rough - 0.72) * 0.7, 0.05, 1.0), grainK);
     stand = mix(0.5, g.height, grainK);
     // (the hollows of the scan itself are dark already: these are the finer ones)
@@ -370,25 +398,44 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
   let hollow = 0.5 - stand;
   // the soil it is bedded in: a ragged tide mark, and what rain has splashed up
   // (a face has rock behind it, not soil: only its ledges hold any)
-  let tide = clamp(tall * 0.16, min(0.05, tall * 0.25), 0.55);
-  let bedded = (1.0 - smoothstep(0.0, tide, above - (patchy * 0.9 + hollow * 0.35) * tide)) * (1.0 - U.uFlat * 0.55) * (1.0 - U.uCliff);
+  // (and lower where the soil itself is there to be seen)
+  let tide = clamp(tall * 0.16, min(0.05, tall * 0.25), mix(0.55, 0.07, heaped));
+  let bedded = (1.0 - smoothstep(0.0, tide, above - (patchy * 0.9 + hollow * 0.35) * tide)) * (1.0 - U.uFlat * 0.55 * (1.0 - heaped)) * (1.0 - U.uCliff);
   let dust = in.vCover.z;
+  // Snow that was blown about a stone lies on the foot of it too, and is the thicker
+  // the lower and the flatter that is: what hardly stands out of it is under it.
+  let blown = select(0.0, heaped, in.vAxisZ.w < 0.0);
+  let lying = blown * smoothstep(0.78, 0.92, flatness + patchy * 0.12) * (1.0 - smoothstep(0.010, 0.030, above - (patchy * 0.04 + hollow * 0.02)));
+  // The wind packs it against the stone, a hand high in one place and not at all in the
+  // next, the most where it does not come by itself: packedAt in src/ground-heaps.js.
+  // Between those the stone goes down into a dark crack.
+  var packed = 0.0; var climb = 1.0; var outward = vec3f(0.0);
+  if (blown > 0.0 && above < 0.2) {
+    let from_ = in.vMetres.xz / max(length(in.vMetres.xz), 0.001); outward = (in.vAxisX * from_.x + in.vAxisZ.xyz * from_.y) * (1.0 - U.uFlat);
+    let turn = -6.2831853 * (in.vAxisZ.w + 1.0); let lee = mix(dot(from_, vec2f(cos(turn), sin(turn))), 0.4, U.uFlat);
+    let caught = smoothstep(0.52 - 0.28 * lee, 0.90 - 0.28 * lee, stoneNoise(in.vMetres * vec3f(3.3, 1.2, 3.3) + 23.0));
+    let shown = tall - in.vMetres.y + in.vColor.a;
+    climb = max(min(0.10, 0.2 * shown) * caught * (0.5 + 0.6 * stoneNoise(in.vMetres * 9.0 + 31.0) + 0.3 * smoothstep(0.0, 0.7, flatness)) * smoothstep(-0.5, 0.1, flatness), 1e-4);
+    // (it thins out upwards: the grain of the stone comes through first where that stands high)
+    packed = blown * smoothstep(0.02, 0.12, caught) * smoothstep(0.0, 1.0, 0.45 + (climb - above) / 0.03 + hollow * 1.2 + (stoneNoise(in.vMetres * 33.0) - 0.5) * 0.4);
+  }
   let shelf = smoothstep(1.02 - 0.42 * dust, 1.14 - 0.24 * dust, flatness + hollow * 0.46 + patchy * 0.34);
-  let earth = saturate(max(bedded * 0.92, shelf * min(1.0, dust * 1.7)));
-  let moss = in.vCover.y * (1.0 - snow);
+  let earth = saturate(max(bedded * 0.92, shelf * min(1.0, dust * 1.7))) * (1.0 - blown);
+  let moss = in.vCover.y * (1.0 - snow) * U.uLife;
   let green = moss * smoothstep(0.98 - 0.72 * moss, 1.26 - 0.66 * moss,
     flatness * 0.72 + 0.28 * (1.0 - smoothstep(0.0, tide * 3.0, above)) + hollow * 0.34 + patchy * 0.78 + 0.16);
   let line = mix(1.06, 0.58, sqrt(snow));
-  let white = smoothstep(0.0, 0.12, snow) * saturate(max(
+  let drifted = max(lying, packed); gSnowy = drifted;
+  let white = max(drifted, smoothstep(0.0, 0.12, snow) * saturate(max(
     smoothstep(line - 0.07, line + 0.09, flatness + patchy * 0.30 + hollow * 0.22),
-    (1.0 - U.uCliff) * (1.0 - smoothstep(0.0, 0.05 + 0.34 * snow, above - patchy * 0.22))));
+    (1.0 - U.uCliff) * (1.0 - smoothstep(0.0, 0.05 + 0.34 * snow, above - patchy * 0.22)))));
   var cover = max(white, max(green, earth));
   let coverK = U.uReady * (1.0 - smoothstep(16.0, 48.0, viewDist));
   // A darker damp ring stands above the soil, most of it on the shaded side.
   albedo *= 1.0 - 0.26 * (1.0 - smoothstep(tide * 0.6, tide * 2.6, above + patchy * tide)) * (1.0 - U.uFlat) * (1.0 - U.uCliff);
   if (cover > 0.004) {
-    var layer = ${SOIL_LAYER};
-    var mean = U.uSoilMean;
+    var layer = ${SILT_LAYER};
+    var mean = U.uSiltMean;
     if (white >= green && white >= earth) { layer = ${SNOW_LAYER}; mean = U.uSnowMean; }
     else if (green >= earth) { layer = ${MOSS_LAYER}; mean = U.uMossMean; }
     var ratio = vec3f(1.0);
@@ -402,14 +449,20 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
     }
     albedo = mix(albedo, in.vSoil.rgb * ratio * 0.86, earth);
     albedo = mix(albedo, U.uMoss * ratio, green);
-    albedo = mix(albedo, U.uSnow * mix(vec3f(1.0), ratio, 0.6), white);
+    // (what was blown there is of the snow that lies about it, as the ground draws that)
+    let drift = max(in.vSoil.rgb, mix(in.vSoil.rgb, vec3f(0.60, 0.62, 0.64), 0.42));
+    albedo = mix(albedo, mix(U.uSnow, drift, drifted / max(white, 0.001)) * mix(vec3f(1.0), ratio, 0.6), white);
     rough = mix(rough, coverRough, cover);
     // Loose stuff fills the grain in and lies in curves of its own.
-    let settled = normalize(mix(smoothNormal, up, 0.34 * white)
-      + (in.vAxisX * lean.x + in.vAxisY * lean.y + in.vAxisZ * lean.z) * 0.55);
+    let settled = normalize(mix(smoothNormal, up, max(max(0.34 * white, lying), packed * (0.9 - 0.3 * saturate(above / climb))))
+      + (in.vAxisX * lean.x + in.vAxisY * lean.y + in.vAxisZ.xyz * lean.z) * mix(0.55, 1.1, packed));
     normal = normalize(mix(normal, settled, cover * mix(0.72, 0.92, white)));
-    open = mix(open, 1.0, cover * 0.7);
+    open = mix(mix(open, 1.0, cover * 0.7), 0.62, packed);   // (at the foot of a wall there is little more than half a sky)
   }
+
+  // what lies at its foot stands in its light, and it in that one's
+  let beside = heaped * (1.0 - smoothstep(0.45, 0.85, facet.y)) * (1.0 - 0.85 * packed);
+  open *= mix(1.0, 0.45 + 0.55 * smoothstep(-0.02, 0.05 + 0.10 * min(tall, 1.0), above), beside); albedo *= 1.0 - 0.35 * beside * (1.0 - smoothstep(0.0, 0.020, above));
 
   var material: PhysicalMaterial;
   material.diffuseColor = albedo;
@@ -438,7 +491,16 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
       let map0 = lights.directionalLightShadows[0];
       light.color *= getShadow(map0.shadowMapSize, map0.shadowIntensity, map0.shadowBias, map0.shadowRadius,
         in.vDirectionalShadowCoord0, fragCoordGL(in.position));
+      // (snow that lies behind the stone is in its shade, closer to it than the map can tell: as the ground a hand further out is)
+      let behind = drifted * smoothstep(0.02, 0.2, -dot(outward, light.direction));
+      if (behind > 0.01) {
+        let beyond = transformDirectionByInverseViewMatrix(outward, frame.viewMatrix) * 0.14 - transformDirectionByInverseViewMatrix(up, frame.viewMatrix) * clamp(above, 0.0, 0.1);
+        light.color *= mix(1.0, getShadow(map0.shadowMapSize, map0.shadowIntensity, map0.shadowBias, map0.shadowRadius,
+          in.vDirectionalShadowCoord0 + lights.directionalShadowMatrix[0] * vec4f(beyond, 0.0), fragCoordGL(in.position)), behind);
+      }
     }
+    // (snow is lit as if it lay flat: where it clings to a side that is turned from the sun it is in the shade)
+    light.color *= mix(1.0, smoothstep(-0.05, 0.2, dot(smoothNormal, light.direction)), drifted * (1.0 - lying));
     stoneLight(light, view, normal, material, gloss, &reflectedLight);
   }
   // The light from below is as bright as the world has it, and the colour of
@@ -479,13 +541,13 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
     for (var i = 0u; i < lights.numHemisphereLights; i++) { outgoing += getHemisphereLightIrradiance(lights.hemisphereLights[i], in.vAxisY); }
     outgoing *= BRDF_Lambert(select(U.uMean * in.vColor.rgb, in.vSoil.rgb, in.vUv.x < -50.0));
   }
-  return vec4f(applyFog(outgoing, in.vFogDepth), 1.0);
+  return vec4f(applyFog(outgoing, in.vFogDepth.x), 1.0);
 }
 `;
 
 const cache = new Map();
 function codeOf(vertexColors) {
-  if (!cache.has(vertexColors)) cache.set(vertexColors, shader(vertexColors));
+  if (!cache.has(vertexColors)) cache.set(vertexColors, rockWGSL(vertexColors));
   return cache.get(vertexColors);
 }
 

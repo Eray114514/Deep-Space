@@ -5,12 +5,16 @@
 import * as THREE from 'three';
 import { terrainScans } from './terrain-scan-layers.js';
 import { NEAR_SCANS } from './terrain-scan-manifest.js';
-import { bedColour, soilColour } from './rock-paint.js';
+import { bedColour, LIFELESS, soilColour } from './rock-paint.js';
 import { LOST } from './rock-reach.js';
+import { feet } from './ground-feet.js';
 
 const layer = (id) => NEAR_SCANS.findIndex((scan) => scan.id === id);
 export const GRAIN_LAYER = layer('rock_face_03');
-export const SOIL_LAYER = layer('forest_ground_04');
+const SOIL_LAYER = layer('forest_ground_04');
+// What rain splashes up a stone and wind lets fall on it is fine: the scan of soil
+// has the bark and the twigs of a wood in it, and they lay about on stones as pale threads.
+export const SILT_LAYER = layer('wet_sand');
 export const SNOW_LAYER = layer('snow_02');
 export const MOSS_LAYER = layer('moss');
 // the scan that covers each kind of ground, for the colour of the soil there
@@ -26,8 +30,9 @@ export const rockCountry = {
   uReady: terrainScans.nearReady,
   uNearColor: terrainScans.nearColor,
   uNearDetail: terrainScans.nearDetail,
+  uFeet: feet,                   // how far up a stone near by the ground comes (ground-heaps.js)
   uGrainMean: { get value() { return terrainScans.nearMean.value[GRAIN_LAYER]; } },
-  uSoilMean: { get value() { return terrainScans.nearMean.value[SOIL_LAYER]; } },
+  uSiltMean: { get value() { return terrainScans.nearMean.value[SILT_LAYER]; } },
   uSnowMean: { get value() { return terrainScans.nearMean.value[SNOW_LAYER]; } },
   uMossMean: { get value() { return terrainScans.nearMean.value[MOSS_LAYER]; } },
   // Within how many metres each of the walker's tiers has all of its stones: a
@@ -38,6 +43,7 @@ export const rockCountry = {
   uScatterCam: { value: new THREE.Vector3() },   // the eye, from the origin of the far ones (vegetation-visibility.js culls them by it)
   uNow: { value: 0 },            // seconds, for what comes in late
   uDust: { value: 0 },           // how much lighter a stone on open regolith is, once its grain is lost (rock-field.js)
+  uLife: { value: 1 },           // nothing where no plant grows: no lichen on the stones there either
 };
 
 const _mean = new THREE.Color();
@@ -46,6 +52,7 @@ const earthlike = (planet) => planet.type === 'lush' || planet.type === 'ocean';
 export function setRockCountry(planet) {
   const { pal, floraPal } = planet;
   rockCountry.uSnow.value.copy(pal?.snow ?? _mean.setRGB(0.74, 0.79, 0.85));
+  rockCountry.uLife.value = LIFELESS.has(planet.type) ? 0 : 1;
   // moss is the plants' own green, dark and more than a little brown
   if (floraPal?.canopy) rockCountry.uMoss.value.copy(floraPal.canopy).lerp(_mean.setRGB(0.064, 0.068, 0.022), earthlike(planet) ? 0.85 : 0.2);
 }

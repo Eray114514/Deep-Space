@@ -96,16 +96,18 @@ export function domeOf(segments, rings, under = 1) {
   return { points: new Float32Array(points), index: new Uint16Array(index) };
 }
 
-// How much of a beach is stones: landCover's rule (materials/land-cover-wgsl.js)
-// as it is near by. at: metres from the middle of the world; h: over the sea.
-export function stonyBeach(field, x, y, z, h, tilt) {
+// How much of the ground is beach, and how much of that is stones: landCover's rule
+// (materials/land-cover-wgsl.js) as it is near by. at: metres from the middle of the
+// world; h: over the sea.
+export function beachAt(field, x, y, z, h, tilt) {
   const f = (a, b, c) => field.fieldAt(a, b, c), ramp = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
   const a = 1.6 * f(x * 0.00041 + 5.3, y * 0.00041 + 5.3, z * 0.00041 + 5.3), b = f(y * 0.0027 + a, z * 0.0027 + a, x * 0.0027 + a);
   const c = f(z * 0.017 + b * 1.3, x * 0.017 + b * 1.3, y * 0.017 + b * 1.3), d = f(x * 0.094 + c * 1.1, y * 0.094 + c * 1.1, z * 0.094 + c * 1.1);
   const sheltered = f(x * 0.00071 + 13.6, y * 0.00071 + 13.6, z * 0.00071 + 13.6), top = 1.7 + 4.3 * (1 - sheltered);
   const strand = h < 0 ? 1 : (1 - ramp(top * 0.5, top, h + 1.6 * ((b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (d - 0.5) * 0.45))) * (1 - ramp(0.22, 0.46, tilt));
-  return strand * ramp(0.25, 0.75, ramp(0.10, 0.26, tilt + 0.10 * (sheltered - 0.5)) + 0.8 * ramp(top * 0.3, top * 0.55, h) * ramp(0.5, 0.7, c));
+  return [strand, ramp(0.25, 0.75, ramp(0.10, 0.26, tilt + 0.10 * (sheltered - 0.5)) + 0.8 * ramp(top * 0.3, top * 0.55, h) * ramp(0.5, 0.7, c))];
 }
+export function stonyBeach(...at) { const [strand, stony] = beachAt(...at); return strand * stony; }
 export const STONY_BEACH_WGSL = /* wgsl */`
 fn stonyBeach(p: vec3f, h: f32, tilt: f32) -> f32 {
   let b = terrainField(p.yzx * 0.0027 + terrainField(p * 0.00041 + 5.3) * 1.6); let c = terrainField(p.zxy * 0.017 + b * 1.3); let d = terrainField(p * 0.094 + c * 1.1);
@@ -115,11 +117,27 @@ fn stonyBeach(p: vec3f, h: f32, tilt: f32) -> f32 {
 }
 `;
 
+export const PLOT_WGSL = /* wgsl */`
+// terrainField, for what is laid out by the plot. That is counted afresh every 1024
+// tiles, and so the lattice comes round there, after so many turns: without that all
+// patterns broke off along a straight line across the country, every two kilometres.
+fn plotGradient(p: vec3f, turns: f32) -> vec4f {
+  let cell = floor(p); let f = p - cell; let a = cell - turns * floor(cell / turns); let b = cell + 1.0 - turns * floor((cell + 1.0) / turns);
+  let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); let dw = 30.0 * f * f * (1.0 - f) * (1.0 - f);
+  let lo = vec4f(terrainHash(a), terrainHash(vec3f(a.x, b.y, a.z)), terrainHash(vec3f(a.xy, b.z)), terrainHash(vec3f(a.x, b.yz)));
+  let hi = vec4f(terrainHash(vec3f(b.x, a.yz)), terrainHash(vec3f(b.xy, a.z)), terrainHash(vec3f(b.x, a.y, b.z)), terrainHash(b));
+  let x = mix(lo, hi, w.x); let y = mix(x.xz, x.yw, w.y); let dx = hi - lo; let dxY = mix(dx.xz, dx.yw, w.y);
+  return vec4f(vec3f(mix(dxY.x, dxY.y, w.z), mix(x.y - x.x, x.w - x.z, w.z), y.y - y.x) * dw, mix(y.x, y.y, w.z));
+}
+fn plotField(plot: vec3f, turns: f32, shift: f32) -> f32 { return plotGradient(plot * (turns / 1024.0) + shift, turns).w; }
+fn plotWaves(plot: vec2f, turns: f32, own: f32) -> f32 { return plotGradient(vec3f(plot * (turns / 1024.0), own), turns).w; }
+`;
+
 // What the ground and the stones on it must agree on. Both have terrainField.
 // plot: tiles along the chart; rel: how high the ground stands over the water;
 // run: how far it is from it; fall: metres the water falls in one. On a beach the
 // water is the sea, and run is shingleStrand of the place.
-export const SHINGLE_GROUND_WGSL = /* wgsl */`${SHINGLE_BED_WGSL}
+export const SHINGLE_GROUND_WGSL = /* wgsl */`${SHINGLE_BED_WGSL}${PLOT_WGSL}
 // (its waves are thrown up twice as far as a river laps)
 fn shingleStrand(h: f32, tilt: f32) -> f32 { return 0.5 * h / max(tilt, 0.03); }
 // How high something has to lie to bury so much of the large stones, or of the
@@ -127,7 +145,7 @@ fn shingleStrand(h: f32, tilt: f32) -> f32 { return 0.5 * h / max(tilt, 0.03); }
 fn shingleOver(share: f32) -> f32 { let c = clamp(share, 0.002, 0.998); return 0.0166 - 0.0073 * log(1.0 - c) + 0.0125 * log(c); }
 fn gravelOver(share: f32) -> f32 { let c = clamp(share, 0.002, 0.998); return 0.0084 - 0.0036 * log(1.0 - c) + 0.0085 * log(c); }
 // Blown and trodden sand is never flat. xy: how it climbs, in metres to a tile; z: how high
-fn shingleSwell(plot: vec2f) -> vec3f { let a = terrainFieldGradient(vec3f(plot * 2.1, 44.1)); return vec3f(a.xy * 2.1, a.w - 0.5) * 0.045; }
+fn shingleSwell(plot: vec2f) -> vec3f { let a = plotGradient(vec3f(plot * (2150.0 / 1024.0), 44.1), 2150.0); return vec3f(a.xy * 2.1, a.w - 0.5) * 0.045; }
 // How high the gravel stands between the large stones, and the sand over both, in
 // metres above the ground. What is coarse lies along the water and where it runs
 // fast, what is fine behind that and in deep slack water, and in between bands of
@@ -136,19 +154,28 @@ fn shingleSwell(plot: vec2f) -> vec3f { let a = terrainFieldGradient(vec3f(plot 
 // go under, and the last great ones stand out of the sand by themselves. Where the
 // shingle ends (laid: how much of the ground it is) it lies buried.
 fn shingleLie(plot: vec2f, rel: f32, run: f32, fall: f32, laid: f32) -> vec2f {
-  let n = terrainField(vec3f(plot * 0.17, 3.7)); let m = terrainField(vec3f(plot * 0.53, 8.1)); let frayed = terrainField(vec3f(plot * 1.9, 33.7)) - 0.5;
+  let n = plotWaves(plot, 174.0, 3.7); let m = plotWaves(plot, 543.0, 8.1); let frayed = plotWaves(plot, 1946.0, 33.7) - 0.5;
   let band = sin(max(run, 0.0) * 0.72 + 7.0 * n) * smoothstep(0.5, 3.0, run);
-  let slack = 0.20 * smoothstep(0.4, 2.0, -rel) - 0.25 * smoothstep(0.004, 0.040, fall); let drift = terrainField(vec3f(plot * 0.29, 21.3));
+  let slack = 0.20 * smoothstep(0.4, 2.0, -rel) - 0.25 * smoothstep(0.004, 0.040, fall); let drift = plotWaves(plot, 297.0, 21.3);
   let fine = 0.50 * smoothstep(0.5, 14.0, run) + 0.16 * band + 1.9 * (n - 0.5) + 0.8 * (m - 0.5) + 0.25 * frayed + slack;
   let gravelly = 0.985 * smoothstep(0.0, 0.76, fine); let gravel = select(shingleOver(gravelly) - 0.006, -0.090, gravelly < 0.004);
   let sand = 0.52 * smoothstep(1.5, 14.0, run) - 0.10 * band + 2.0 * (drift - 0.5) + 0.7 * (m - 0.5) + 0.55 * frayed + slack + 0.9 * (1.0 - smoothstep(0.15, 0.95, laid));
   let wide = mix(0.30, 0.85, smoothstep(0.30, 0.66, n)); let sandy = mix(0.05 * smoothstep(1.0, 5.0, run), mix(0.972, 0.996, m), smoothstep(0.62 - wide, 0.62 + 0.55 * wide, sand));
   return vec2f(gravel, max(shingleOver(sandy), gravel + gravelOver(sandy)) + shingleSwell(plot).z * smoothstep(0.5, 0.95, sandy) + 0.20 * (1.0 - smoothstep(0.30, 0.62, laid)));
 }
+// The same where the ground is heaped against a great stone (ground-heaps.js). heap:
+// how high, in metres, and from 1, where the water runs hard and has left only what
+// is coarse, to -1 in the lee, where it drops its sand. The small ones fill the gaps
+// there and bury the large ones the deeper the nearer they lie to the stone.
+fn shingleHeaped(lie: vec2f, plot: vec2f, heap: vec2f) -> vec2f {
+  if (heap.x <= 0.0) { return lie; }
+  let hard = max(heap.y, 0.0); let slack = max(-heap.y, 0.0); let gravel = shingleOver(mix(mix(0.80, 0.30, hard), 0.985, slack)) - 0.006;
+  return mix(lie, vec2f(gravel, gravel + gravelOver(mix(mix(0.30, 0.04, hard), 0.95, slack))), smoothstep(0.0, 0.030, heap.x * (0.4 + 1.2 * plotWaves(plot, 3174.0, 51.3))));
+}
 // Up to how high over the ground it is wet. The water laps, and is thrown up over
 // a metre or two along it; further in it only stays in the shade between them.
 fn shingleDamp(plot: vec2f, rel: f32, run: f32) -> f32 {
-  let n = terrainField(vec3f(plot * 0.89, 3.3)); return min(0.19 * (1.0 - max(run, 0.0) / (1.2 + 2.6 * n)), 0.13 + 0.28 * n - rel);
+  let n = plotWaves(plot, 911.0, 3.3); return min(0.19 * (1.0 - max(run, 0.0) / (1.2 + 2.6 * n)), 0.13 + 0.28 * n - rel);
 }
 fn shingleWet(damp: f32, over: f32, soft: f32) -> f32 { return 1.0 - smoothstep(damp - soft, damp + soft, over); }
 // Every river has the stones of its own hills: some blue and some brown, some dark

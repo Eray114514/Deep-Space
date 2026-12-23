@@ -1,4 +1,5 @@
 import * as THREE from '../../vendor/three.core.js';
+import { turfHeaps, TURF_BOXES, TURF_MARK } from '../ground-feet.js';
 
 const campSites=new WeakMap(), permanentSites=new WeakMap();
 const empty=[];
@@ -61,16 +62,24 @@ function siteBoxes(p) {
 
 export function fieldFootprints(field) {
   const camp=campSites.get(field.planet)||empty, site=siteBoxes(field.planet);
-  if (field.coverRevision===field.revision && field.camp===camp && field.site===site) return;
-  field.coverRevision=field.revision; field.camp=camp; field.site=site;
+  // (the grass near by has the stones about it too, behind the boxes)
+  const turf=!field.wood && !field.shrub && field.contactReach!==0 ? turfHeaps.version : 0;
+  if (field.coverRevision===field.revision && field.camp===camp && field.site===site && field.turf===turf) return;
+  field.coverRevision=field.revision; field.camp=camp; field.site=site; field.turf=turf;
   const boxes=[...camp,...site].filter(b=>b.centre.distanceTo(field.origin)<Math.max(field.radius,field.outlook||0)+600+b.hw+b.hd);
-  const data=new Float32Array(Math.max(boxes.length,1)*12);
+  const stones=turf ? [...turfHeaps.held.values()] : empty;
+  const data=new Float32Array((boxes.length+1+stones.length*TURF_BOXES)*12);
   for (let i=0;i<boxes.length;i++) {
     const b=boxes[i], off=i*12;
     b.centre.clone().sub(field.origin).toArray(data,off);
     data[off+3]=b.hw+b.hd+16;
     b.x.toArray(data,off+4); data[off+7]=b.hw;
     b.z.toArray(data,off+8); data[off+11]=b.hd;
+  }
+  data.set([stones.length,TURF_MARK],boxes.length*12);
+  for (let i=0;i<stones.length;i++) {
+    const { centre, map }=stones[i], off=(boxes.length+1+i*TURF_BOXES)*12;
+    data.set(map,off); centre.clone().sub(field.origin).toArray(data,off);
   }
   field.boxData=data; field.boxCount=boxes.length;
   field.boxVersion=(field.boxVersion||0)+1;

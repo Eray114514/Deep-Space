@@ -15,6 +15,7 @@ import { SCRUB_DEEP_WGSL, SCRUB_KINDS, SCRUB_SIZE_WGSL, SCRUB_TONE_WGSL } from '
 import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_SPREAD, TREE_CONTACT_FULL, TREE_CONTACT_END } from '../../vegetation/surface-cells.js';
 import { TREE_FORM_WGSL } from '../../vegetation/tree-form.js';
 import { DROWNED } from '../../vegetation/cell-sampling.js';
+import { TURF_WGSL } from '../../ground-feet.js';
 import { STAND_TONE_WGSL } from '../../vegetation/stand-tone.js';
 import { SWARDS } from '../../vegetation/procgen/meadow.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, woodChartBindings, woodChartWGSL } from '../../vegetation/understorey-light.js';
@@ -90,7 +91,8 @@ fn excluded(root:vec3f,padding:f32)->bool {
         abs(dot(delta,b.x.xyz))<=b.x.w+padding && abs(dot(delta,b.z.xyz))<=b.z.w+padding) { return true; }
   }
   return false;
-}`;
+}
+${TURF_WGSL}`;
 
 export const generatePlant = /* wgsl */`
   let stride=u32(u.range.w);
@@ -170,6 +172,7 @@ export const generatePlant = /* wgsl */`
   let scale=mix(0.78,0.92,variation);
   var sward=0.5;
   var tufted=0.0;   // how far a turf has drawn together on dry ground
+  var climb=vec3f(0.0);   // how what is heaped against a stone rises there, over the slope
   var width=scale; var height=scale*(0.97+0.16*randomLane(seed,5u));
   var girth=scale;
   // how far past its own width a plant reaches, for whoever bounds it
@@ -210,6 +213,11 @@ export const generatePlant = /* wgsl */`
       height*=1.0+0.55*tufted; if (!strip) { width*=1.0-0.32*tufted; }
     }
     sward=depth;
+    if (!broad) {
+      let by=besideStone(root,cell.up.xyz,distance(root,u.eye.xyz),randomLane(seed,34u),depth);
+      if (by.grow<0.0) { return; }
+      root+=by.off; height*=1.0+by.grow; climb=by.climb;
+    }
   }
   `;
 
@@ -243,6 +251,7 @@ export const plantTransform = /* wgsl */`
       side-=up*(clamp(dot(n,side)/slope,-0.65,0.65)*weight);
     }
   }
+  if (dot(climb,climb)>0.0) { axis+=up*clamp(dot(climb,axis),-0.5,0.5); side+=up*clamp(dot(climb,side),-0.5,0.5); }
   var stem=up;
   // Deep grass has gone to seed and pales toward straw at a distance; turf stays green.
   let seeded=smoothstep(0.55,1.0,sward);

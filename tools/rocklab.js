@@ -38,6 +38,7 @@ await page.evaluate(async () => {
   const { device } = renderer.backend; device.addEventListener('uncapturederror', (e) => console.log('GPU error ' + e.error.message.slice(0, 1200)));
   const compile = device.createShaderModule.bind(device), sources = new Set(); device.createShaderModule = (d) => { sources.add(d.code); return compile(d); };
   const W = 1280, H = 720, target = new T.RenderTarget(W, H, { type: T.FloatType, depthTexture: new T.DepthTexture(W, H, T.FloatType) });
+  globalThis.labRenderer = renderer;
   const world = new WgslWorldRenderer(renderer), galaxyId = ACTIVE_GALAXY_ID, seed = getGalaxyConfig(galaxyId).seed, star = new GalaxyCatalog(seed).getSystem(HOME_SYSTEM_ID);
   const tuningOf = (bodyId) => resolveBodyTuning({ galaxyId, seed, systemId: star.id, bodyId }), system = applySystemBodyTuning(generateSystemSpec(seed, star), tuningOf);
   const frame = () => new Promise((r) => { const m = new MessageChannel(); m.port1.onmessage = r; m.port2.postMessage(0); });
