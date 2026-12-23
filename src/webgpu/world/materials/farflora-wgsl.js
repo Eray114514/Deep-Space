@@ -690,6 +690,26 @@ fn pictureNormal(e: vec2f) -> vec3f {
 }
 `;
 
+// ---- How often the bark goes round ----
+//
+// A bole has as many turns of bark as fit round it above its foot. On plates and
+// swollen feet that draws the bark out several times over, and there it goes
+// round two, four or eight times as often (whole turns meet at the seam).
+const BARK_TURNS_WGSL = /* wgsl */`
+struct BarkTurns { often: f32, other: f32, share: f32 }   // the nearest such number, the next one to it, and how much of that
+@diagnostic(off, derivative_uniformity)
+fn barkTurns(place: vec3f, normal: vec3f, uvX: vec2f, uvY: vec2f) -> BarkTurns {
+  let posX = dpdx(place);
+  let posY = -dpdy(place);
+  let crossY = cross(posY, normal);
+  let across = length(crossY * uvX.x + cross(normal, posX) * uvY.x) / max(abs(dot(posX, crossY)), 1e-14);
+  let drawn = clamp(-log2(max(across * U.uBark.z, 1e-4)), 0.0, 3.0);
+  let near = floor(drawn + 0.5);
+  let off = drawn - near;
+  return BarkTurns(exp2(near), select(0.5, 2.0, off > 0.0), smoothstep(0.3, 0.7, abs(off)));
+}
+`;
+
 // ---- Bark with a depth, on the trees within a few strides ----
 //
 // The mesh is the outside of the bark. A line of sight goes on into it until it
@@ -707,9 +727,7 @@ struct BarkView {
 struct BarkHit { uv: vec2f, depth: f32, hit: bool }
 fn barkClose(dist: f32) -> f32 { return (1.0 - smoothstep(9.0, 16.0, dist)) * step(1e-4, U.uBark.y); }
 @diagnostic(off, derivative_uniformity)
-fn barkView(place: vec3f, normal: vec3f, barkUv: vec2f, close: f32) -> BarkView {
-  let uvX = dpdx(barkUv);
-  let uvY = -dpdy(barkUv);      // up the screen, for a right-handed frame
+fn barkView(place: vec3f, normal: vec3f, uvX: vec2f, uvY: vec2f, close: f32) -> BarkView {
   let posX = dpdx(place);
   let posY = -dpdy(place);
   let bend = max(length(dpdx(normal)) / max(length(posX), 1e-6), length(dpdy(normal)) / max(length(posY), 1e-6));
@@ -1352,6 +1370,7 @@ struct CrownCoverage {
   @location(5) normal: vec3f,
   @location(6) cut: f32,
 }
+${BARK_TURNS_WGSL}
 ${tier.name === 'near' ? BARK_RELIEF_WGSL : ''}
 
 @vertex fn crownVertex(${vertexIndex}
@@ -1430,9 +1449,15 @@ fn leafCoverage(alpha: f32, dist: f32, edge: f32) {
     let close = barkClose(in.distanceToEye);
     if (close > 0.0 && in.tree.x >= TORN && (!frontFacing || in.cut > 6.0)) {
       let normal = normalize(in.normal);
-      let barkUv = vec2f(-in.tree.x - 1.0, in.tree.y);
+      var barkUv = vec2f(-in.tree.x - 1.0, in.tree.y);
+      var uvX = dpdx(barkUv);
+      var uvY = -dpdy(barkUv);      // up the screen, for a right-handed frame
+      let often = vec2f(barkTurns(-in.place, normal, uvX, uvY).often, 1.0);
+      barkUv *= often;
+      uvX *= often;
+      uvY *= often;
       let toEye = select(normalize(in.place), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
-      if (!barkHit(barkView(-in.place, normal, barkUv, close), toEye, normal, barkUv).hit) { discard; }
+      if (!barkHit(barkView(-in.place, normal, uvX, uvY, close), toEye, normal, barkUv).hit) { discard; }
     }
   }` : ''}
 }
@@ -1494,9 +1519,13 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
     if (heart) { normal = -normal; }
     let earth = ${tier.name === 'near' ? 'in.vTreeUv.x < EARTH' : 'false'};
     let layer = select(i32(U.uBark.x + 0.5), ${EARTH_SCAN.layer}, earth);
-    let barkUv = vec2f(-in.vTreeUv.x - 1.0, in.vTreeUv.y);
-    let uvX = dpdx(barkUv);
-    let uvY = -dpdy(barkUv);
+    var barkUv = vec2f(-in.vTreeUv.x - 1.0, in.vTreeUv.y);
+    var uvX = dpdx(barkUv);
+    var uvY = -dpdy(barkUv);
+    let turns = barkTurns(geometryPosition, normal, uvX, uvY);
+    barkUv.x *= turns.often;
+    uvX.x *= turns.often;
+    uvY.x *= turns.often;
     // The surface's own tangent frame, from how position and bark coordinate
     // change across the screen. Its rows run down: taken as they come they
     // turn the frame round, and every ridge of the bark into a groove.
@@ -1513,14 +1542,19 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
     var uv = barkUv;
 ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, torn || heart);
     if (close > 0.0) {
-      let view = barkView(geometryPosition, normal, barkUv, close);
+      let view = barkView(geometryPosition, normal, uvX, uvY, close);
       let at = barkHit(view, geometryViewDir, normal, barkUv);
       if (!at.hit) { discard; }
       uv = at.uv;
       open = barkSun(view, lights.directionalLights[0].direction, normal, at);
     }` : '    let close = 0.0;'}
-    let colour = textureSampleGrad(barkColor, barkSampler, uv, layer, uvX, uvY);
-    let detail = textureSampleGrad(barkDetail, barkDetailSampler, uv, layer, uvX, uvY);
+    var colour = textureSampleGrad(barkColor, barkSampler, uv, layer, uvX, uvY);
+    var detail = textureSampleGrad(barkDetail, barkDetailSampler, uv, layer, uvX, uvY);
+    if (turns.share > 0.0) {
+      let other = vec2f(turns.other, 1.0);
+      colour = mix(colour, textureSampleGrad(barkColor, barkSampler, uv * other, layer, uvX * other, uvY * other), turns.share);
+      detail = mix(detail, textureSampleGrad(barkDetail, barkDetailSampler, uv * other, layer, uvX * other, uvY * other), turns.share);
+    }
     let lumaW = vec3f(0.2126, 0.7152, 0.0722);
     var albedo = colour.rgb / max(dot(U.uBarkMean, lumaW), 1e-3) * in.vColor.rgb
       * vec3f(1.0 + rB * 0.10, 1.0 + rB * 0.08, 1.0 + rB * 0.06);
