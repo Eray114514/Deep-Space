@@ -280,12 +280,14 @@ fn scatterVertex(position: vec3f, normal: vec3f, color: vec3f, placed: mat4x4f, 
   let side = cross(ground, ahead); let fromAbove = smoothstep(0.05, 0.30, -dot(away, ground)); let turned = normal.y * (1.0 + 0.8 * fromAbove) + clamp(1.8 * dot(grassLie(fade, placed), side), -0.6, 0.6) * fromAbove;
   let along = side * cos(turned) + ahead * sin(turned); let reach = normal.x * broad;
   // the wind, the blast of a ship and its feet, as on every other leaf (windSway)
-  let sd = evalScatterDist(foot, up, fract((dot(foot, vec3f(0.61, 0.53, 0.47)) + U.uWindPhase.x) * 0.159154943), 0.92, false);
+  let mine = fract((dot(foot, vec3f(0.61, 0.53, 0.47)) + U.uWindPhase.x) * 0.159154943); let ship = shipWash(foot, mine);
   let blow = U.uWindAxis - up * dot(U.uWindAxis, up); let gust = vec2f(placed[2].w, placed[3].w);
-  let flex = U.uSway * h * (U.uWind.z * (1.0 - sd.padFlatten * 0.88) + sd.liveBlast * 1.45) * (0.27 + 1.14 * smoothstep(0.0, 0.37, h));
-  let bent = clamp(sd.angle, 0.0, 1.54);
+  let flex = U.uSway * h * (U.uWind.z * (1.0 - 0.9 * max(ship.press, ship.shake))) * (0.27 + 1.14 * smoothstep(0.0, 0.37, h));
+  let bent = min(ship.lean * (0.5 + 0.5 * smoothstep(0.0, 0.45, h)) + 0.08 * ship.shake * sin(U.uTime * 23.0 + mine * 40.0), 1.5);
   // seen from above it leans back a little, and hides what a tuft would
-  var rise = (up * cos(bent) + sd.leanDir * sin(bent) + ahead * (0.55 * saturate(-dot(away, ground)))) * (tall * position.y * mix(1.0, 0.07, sd.padFlatten));
+  let stands = tall * position.y; var clear = cos(bent) * stands;
+  if (ship.under > 0.5) { clear = washRoom(clear, shipRoom(foot)); }
+  var rise = up * (clear * (1.0 - 0.9 * ship.press)) + (ship.way * sin(bent) + ahead * (0.55 * saturate(-dot(away, ground)))) * stands;
   rise += (blow * gust.x + cross(blow, up) * gust.y) * (flex * broad);
   let place = foot + along * reach + rise - ground * (0.02 * tall);
   out.vScatterKeep = vec3f(1.0, 1.0, fract(fade));

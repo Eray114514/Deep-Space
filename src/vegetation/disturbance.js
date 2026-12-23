@@ -1,15 +1,19 @@
 // Vegetation disturbance: what the ship's downwash and landing footprint do to
 // grass, shrubs and scanned ground plants, and where the trees it strikes are kept.
 //
-// Two kinds of record, both anchored to the planet surface:
+// Kinds of record, all anchored to the planet surface:
 //
 //   scar      an oriented landing site (center, ship forward axis, radius,
-//             deterministic seed): the ground cover inside it is pressed flat
-//             and stays so. Scars persist per planet across reloads (canonical
-//             IDs + positions only; bounded cap). The WebGL 2 fallback also
-//             fells its trees by them.
-//   downwash  one transient disc under a hovering, landing or departing ship.
-//             Plants lean and ripple away from it and recover once it is gone.
+//             deterministic seed): what stood under the three feet stays pressed
+//             into the ground, and bushes the hull has stood on stay bowed.
+//             Scars persist per planet across reloads (canonical IDs +
+//             positions only; bounded cap). The WebGL 2 fallback also fells
+//             its trees by them.
+//   downwash  one transient disc under a hovering, landing or departing ship,
+//             for the crowns of the trees round it.
+//   wash      the wind along the ground there and what every patch of grass does
+//             in it, and the room under a hull that stands on it (wash-field.js).
+//             It is over when they are.
 //
 // Trees themselves are struck one by one by the hull (`trees`, tree-strikes.js).
 //
@@ -20,17 +24,21 @@
 //   uDistData[i]   scars: x fell (0..1), y live blast (0..1), z age (sec), w seed
 //                  downwash: x 0, y push (0..1), z 0, w 0
 //   uDistFwd[i]    xyz ship forward (-Z) tangent unit vector, w hasTerrainPatch (0/1)
-//   uDistRight[i]  xyz ship right (+X) tangent unit vector, w hullClear (0/1), and on top of
-//                  that 1 where there is water to the right of its ramp, 2 where to the left
-//   uDistTerrain   RGBA32F DataTexture (SCAR_PATCH_RES x SCAR_CAP*SCAR_PATCH_RES):
+//   uDistRight[i]  xyz ship right (+X) tangent unit vector, w hullClear (0/1)
+//   [WASH_SLOT]    Pos: the middle of the wash field, w 1 while anything moves in it; Fwd, Right: its axes (aft, right)
+//   [HULL_SLOT]    Pos: the hull's origin where it stands or comes to stand, w 1 if any; Fwd, Right: aft and right;
+//                  Data: metres it is over that place, the lip of its ramp (height, z), 1 once it has stood there
+//   uDistTerrain   for the trees of WebGL 2 only. RGBA32F DataTexture (SCAR_PATCH_RES x SCAR_CAP*SCAR_PATCH_RES):
 //                  r = exact CPU TerrainHeightField height relative to scar center
 //                  tangent plane (includes curvature), g = dh/dsx, b = dh/dsz, a = valid.
 
 import * as THREE from 'three';
 import { TreeStrikes } from './tree-strikes.js';
+import { WashField } from './wash-field.js';
 
 export const SCAR_CAP = 8;
-export const DISTURBANCE_CAP = SCAR_CAP + 1;
+export const WASH_SLOT = SCAR_CAP + 1, HULL_SLOT = SCAR_CAP + 2;   // (SCAR_CAP itself is the downwash)
+export const DISTURBANCE_CAP = SCAR_CAP + 3;
 export const SCAR_PATCH_RES = 36;
 export const SCAR_PATCH_HALF = 76;
 export const TOTAL_PERSISTED_SCARS_CAP = 48;
@@ -124,20 +132,6 @@ export function bakeScarTerrainPatch(scar, planet) {
   return patch;
 }
 
-// The sides of the ship's rear ramp (scatter-wgsl.js) where a river or a lake is.
-function rampWater({ center, right, fwd }, planet) {
-  let sides = 0;
-  if (!planet?.landform || !planet.groundAt) return sides;
-  for (const side of [1, -1]) {
-    for (let aft = 14; aft <= 22; aft += 2) {
-      _dir.copy(center).addScaledVector(right, 3.5 * side).addScaledVector(fwd, -aft).normalize();
-      const { river, rel } = planet.groundAt(_dir);
-      if (river < 1 && rel < -0.03) { sides |= side > 0 ? 1 : 2; break; }
-    }
-  }
-  return sides;
-}
-
 // Sample a scar's baked RGBA32F terrain patch at scar-local (sx, sz).
 export function sampleScarPatch(patch, sx, sz) {
   if (!patch) return { h: 0, gx: 0, gz: 0, valid: false };
@@ -179,6 +173,9 @@ export class VegetationDisturbance {
     // what happens to the trees themselves, wherever the game places them on the graphics card
     this.trees = new TreeStrikes();
     this.downwash = { center: new THREE.Vector3(), radius: 1, push: 0, refreshed: false };
+    this.wash = new WashField();
+    // the ground round every scar is only asked for by the trees of WebGL 2
+    this.patches = true;
     this.revision = 0;
     this.storage = storage;
     this.storageKey = storageKey;
@@ -284,12 +281,11 @@ export class VegetationDisturbance {
   }
 
   ensurePatches(planet) {
-    if (!planet || (!planet.surfaceRadius && !planet.height)) return;
+    if (!this.patches || !planet || (!planet.surfaceRadius && !planet.height)) return;
     let bakedAny = false;
     for (const scar of this.scars) {
       if (scar.patch) continue;
       scar.patch = bakeScarTerrainPatch(scar, planet);
-      scar.water = rampWater(scar, planet);
       if (scar.patch) bakedAny = true;
     }
     if (bakedAny) {
@@ -320,6 +316,7 @@ export class VegetationDisturbance {
       if (planetId != null && !this.scarsByPlanet.has(planetId)) this.scarsByPlanet.set(planetId, []);
       this.scars = planetId == null ? [] : this.scarsByPlanet.get(planetId);
       this.downwash.push = 0;
+      this.wash.clear();
       this._terrainDirty = true;
       this.revision++;
     }
@@ -328,8 +325,10 @@ export class VegetationDisturbance {
   }
 
   // A new landing site. Returns the record; the caller drives `fell` / `blast` for live landings.
-  addScar(center, radius, { fwd = null, planet = null, instant = false, hullClear = true } = {}) {
+  // `hull`: { at, turn }, planet-local, how the ship is going to stand there.
+  addScar(center, radius, { fwd = null, planet = null, instant = false, hullClear = true, hull = null } = {}) {
     const p = planet || this.planet;
+    if (hull) this.wash.settle(hull.at, hull.turn);
     const grounded = center.clone();
     if (p && (p.surfaceRadius || p.height) && grounded.lengthSq() > 1) {
       _dir.copy(grounded).normalize();
@@ -357,8 +356,7 @@ export class VegetationDisturbance {
       age: instant ? SETTLED_AGE : 0,
       live: !instant,
       persisted: Boolean(instant),
-      patch: p ? bakeScarTerrainPatch({ center: grounded, ...basis }, p) : null,
-      water: rampWater({ center: grounded, ...basis }, p),
+      patch: p && this.patches ? bakeScarTerrainPatch({ center: grounded, ...basis }, p) : null,
     };
     this.scars.push(scar);
     if (this.planetId != null) this._saveOrder.push({ planetId: this.planetId, scar });
@@ -423,7 +421,10 @@ export class VegetationDisturbance {
       this.downwash.push = Math.max(0, this.downwash.push - step * 0.8);
       this.revision++;
     }
+    // (without word of the air along the ground, that is what there is of it)
+    if (this.downwash.refreshed && !this.wash.source.on) this.wash.blow(this.downwash.center, null, this.downwash.push);
     this.downwash.refreshed = false;
+    if (this.wash.update(step)) this.revision++;
     // the trees that went down, once there is quiet to write them down in
     this._sinceSave = (this._sinceSave || 0) + step;
     if (this.trees.unsaved && this._sinceSave > (this.trees.live.length ? 20 : 3)) this.savePersisted();
@@ -454,7 +455,7 @@ export class VegetationDisturbance {
   copyRelative(positions, data, origin, planetId, fwds = null, rights = null) {
     this.syncTerrainTexture();
     const active = planetId != null && planetId === this.planetId;
-    for (let i = 0; i < DISTURBANCE_CAP; i++) {
+    for (let i = 0; i <= SCAR_CAP; i++) {
       const record = !active ? null
         : i < SCAR_CAP ? this.scars[i]
         : (this.downwash.push > 0 ? this.downwash : null);
@@ -470,13 +471,21 @@ export class VegetationDisturbance {
       if (i < SCAR_CAP) {
         data[i].set(record.fell, record.blast, record.age, record.seed);
         if (fwds) fwds[i].set(record.fwd.x, record.fwd.y, record.fwd.z, record.patch ? 1 : 0);
-        if (rights) rights[i].set(record.right.x, record.right.y, record.right.z, record.hullClear ? 1 + (record.water || 0) : 0);
+        if (rights) rights[i].set(record.right.x, record.right.y, record.right.z, record.hullClear ? 1 : 0);
       } else {
         data[i].set(0, record.push, 0, 0);
         if (fwds) fwds[i].set(0, 0, -1, 0);
         if (rights) rights[i].set(1, 0, 0, 0);
       }
     }
+    const { wash } = this, { hull } = wash;
+    const frame = (i, on, at, aft, right) => {
+      positions[i].set(at.x - origin.x, at.y - origin.y, at.z - origin.z, on ? 1 : 0);
+      if (fwds) fwds[i].set(aft.x, aft.y, aft.z, 0);
+      if (rights) rights[i].set(right.x, right.y, right.z, 0);
+    };
+    frame(WASH_SLOT, active && wash.active, wash.centre, wash.aft, wash.right); data[WASH_SLOT].set(0, 0, 0, 0);
+    frame(HULL_SLOT, active && hull.on, hull.at, hull.aft, hull.right); data[HULL_SLOT].set(hull.lift, hull.tipY, hull.tipZ, hull.stood ? 1 : 0);
   }
 
 }
@@ -500,6 +509,7 @@ export function disturbanceUniforms() {
     uDistFwd: { value: Array.from({ length: DISTURBANCE_CAP }, () => new THREE.Vector4(0, 0, -1, 0)) },
     uDistRight: { value: Array.from({ length: DISTURBANCE_CAP }, () => new THREE.Vector4(1, 0, 0, 0)) },
     uDistTerrain: { value: vegetationDisturbance.terrainTex },
+    uWash: { value: vegetationDisturbance.wash.texture },
   };
 }
 
@@ -591,11 +601,28 @@ float distPendulum(float u, float r) {
   return 1.0 - rebound;
 }
 
-// lean direction (unit, horizontal) and angle in radians (used by WebGL grass/shrubs/trees)
+// Grass and shrubs: the lean of plantDisturbance for as long as a ship blows on them,
+vec4 plantWash(vec3 base, vec3 upW, float most, float time) {
+  vec3 off = base - uDistPos[${SCAR_CAP}].xyz;
+  off -= upW * dot(off, upW);
+  float d = length(off);
+  float wash = uDistData[${SCAR_CAP}].y * (1.0 - smoothstep(0.0, uDistPos[${SCAR_CAP}].w, d));
+  return vec4(d > 1e-3 ? off / d : vec3(1.0, 0.0, 0.0), most * wash * (0.8 + 0.2 * sin(d * 0.9 - time * 9.0)));
+}
+// and pressed down for as long as one stands on them.
+float plantUnderHull(vec3 base, float r) {
+  float lift = uDistData[${HULL_SLOT}].x;
+  if (uDistPos[${HULL_SLOT}].w < 0.5 || lift > 3.0) return 0.0;
+  vec3 off = base - uDistPos[${HULL_SLOT}].xyz;
+  vec3 fp = distShipFootprint(dot(off, uDistRight[${HULL_SLOT}].xyz), dot(off, uDistFwd[${HULL_SLOT}].xyz), r);
+  return (1.0 - smoothstep(-1.6, 0.2, fp.z)) * (1.0 - smoothstep(0.4, 3.0, lift));
+}
+
+// lean direction (unit, horizontal) and angle in radians (used by WebGL trees)
 vec4 plantDisturbance(vec3 base, vec3 upW, float r, float fallAngle, float scarReach) {
   vec3 lean = vec3(0.0);
   float angle = 0.0;
-  for (int i = 0; i < ${DISTURBANCE_CAP}; i++) {
+  for (int i = 0; i <= ${SCAR_CAP}; i++) {
     vec3 off = base - uDistPos[i].xyz;
     float radius = uDistPos[i].w;
     if (i < ${SCAR_CAP}) {

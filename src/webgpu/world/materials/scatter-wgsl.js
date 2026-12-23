@@ -35,12 +35,13 @@ import { weatherFilm } from '../../../weather/precipitation.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
-import { DISTURBANCE_CAP, SCAR_CAP, scarSpan } from '../../../vegetation/disturbance.js';
+import { DISTURBANCE_CAP, scarSpan } from '../../../vegetation/disturbance.js';
 import { GUST_WGSL } from '../grass-wind.js';
 import { SURFACE_INTERACTION_CAP } from '../../../surface-interaction.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, woodChartTextures, woodChartWGSL, woodCharts } from '../../../vegetation/understorey-light.js';
 import { SLOT_SHRUB, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
-import { LAMBERT_PARS_WGSL, DISTURBANCE_WGSL } from './farflora-wgsl.js';
+import { LAMBERT_PARS_WGSL } from './farflora-wgsl.js';
+import { SHIP_WASH_WGSL } from '../ship-wash-wgsl.js';
 import { SILK_WGSL } from '../plume-sward-wgsl.js';
 import { BAND_COLOUR_WGSL, BAND_FRAGMENT_WGSL, BAND_VARYINGS_WGSL, BAND_VERTEX_WGSL, BLADE_THROUGH, GRASS_LIE_WGSL, SWARD_BAND_WGSL } from '../sward-band-wgsl.js';
 import { LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
@@ -91,7 +92,7 @@ const SCATTER_LAYOUT = [
 const PATCH_UNIFORM_KEYS = [
   'uTime', 'uGrow', 'uSway', 'uWindFlutterPhase', 'uWind', 'uWindAxis', 'uWindPhase',
   'uScatterCam', 'uScatterFade', 'uScatterBlend', 'uFoliageSunDir', 'uFoliageSunRadiance', 'uFoliageSkyFill',
-  'uBendPos', 'uBendData', 'uDistPos', 'uDistData', 'uDistFwd', 'uDistRight', 'uDistTerrain',
+  'uBendPos', 'uBendData', 'uDistPos', 'uDistData', 'uDistFwd', 'uDistRight', 'uWash',
 ];
 
 const codeCache = new Map();
@@ -105,7 +106,7 @@ ${struct('ScatterUniforms', SCATTER_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: ScatterUniforms;
 @group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
 ${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${woodChartBindings(2, 4)}${woodChartWGSL('U')}
-${DISTURBANCE_WGSL}
+${SHIP_WASH_WGSL}
 ${motion}`,
   host: /* wgsl */`
 fn leafPlace(at: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> vec4f {
@@ -174,158 +175,44 @@ export function buildScatterWGSL(card, morph = false, fern = false, patchWind = 
 
   // what the wind, a ship and passing feet do to a plant: its cards and its real leaves alike
   const motionCode = /* wgsl */`
-struct ScatterDist {
-  leanDir: vec3f,    // horizontal world bend direction
-  angle: f32,        // bend angle (rad, slope-adjusted)
-  padFlatten: f32,   // 0..1 hull/ramp contact crush (flattens flush, never scales to zero)
-  rampPush: vec3f,   // gentle lateral slide off the steel ramp deck (cards only)
-  liveBlast: f32,    // 0..1 live wind flutter amplitude
-}
+// What the ship does to this plant (ship-wash-wgsl.js), once windSway has asked.
+var<private> washed: ShipWash;
 
-fn evalScatterDist(ip: vec3f, upW: vec3f, r: f32, baseFall: f32, isCard: bool) -> ScatterDist {
-  var res: ScatterDist;
-  res.leanDir = vec3f(1.0, 0.0, 0.0);
-  res.angle = 0.0;
-  res.padFlatten = 0.0;
-  res.rampPush = vec3f(0.0);
-  res.liveBlast = 0.0;
-
-  for (var i = 0; i < U.uScarCount; i++) {
-    let fell = U.uDistData[i].x;
-    let blast = U.uDistData[i].y;
-    let age = U.uDistData[i].z;
-    if (fell <= 1e-4 && blast <= 1e-4 && age <= 1e-4) { continue; }
-    let off = ip - U.uDistPos[i].xyz;
-    let radius = U.uDistPos[i].w;
-    let maxR = radius + 44.0;
-    if (dot(off, off) > maxR * maxR) { continue; }
-    let fwd = U.uDistFwd[i].xyz;
-    let right = U.uDistRight[i].xyz;
-    let sx = dot(off, right);
-    let sz = -dot(off, fwd);
-    let hasHull = U.uDistRight[i].w > 0.5;
-    var fp: vec3f;
-    if (hasHull) {
-      fp = distShipFootprint(sx, sz, r);
-    } else {
-      let d2 = length(vec2f(sx, sz));
-      let o2 = select(vec2f(1.0, 0.0), vec2f(sx, sz) / max(d2, 1e-4), d2 > 1e-3);
-      fp = vec3f(o2.x, o2.y, d2);
-    }
-    let shipDist = fp.z;
-    let ragged = distScarRagged(sx, sz, U.uDistData[i].w, r);
-    let outerReach = radius * select(0.75, 0.68, isCard) * ragged;
-    if (shipDist > outerReach + 16.0) { continue; }
-
-    let worldDir = normalize(right * fp.x - fwd * fp.y);
-    let insideHull = 1.0 - smoothstep(0.4, 2.8, shipDist);
-    let inSwath = 1.0 - smoothstep(outerReach * 0.25, outerReach, max(shipDist, 0.0));
-    let tStart = select(0.35 + 0.03 * max(shipDist, 0.0) + 0.35 * r, 0.15 + 0.2 * r, shipDist < 2.0);
-    let pProg = smoothstep(0.0, 1.0, clamp((age - tStart) / 0.85, 0.0, 1.0));
-    let prog = max(pProg, smoothstep(0.12, 0.85, fell) * 0.35);
-
-    var targetA = mix(baseFall * inSwath, 1.48, insideHull);
-    // Conform bend angle to exact CPU TerrainHeightField slope so flattened grass/ferns
-    // lie parallel to 20-30 deg slopes instead of poking through or burying underground.
-    if (U.uDistFwd[i].w > 0.5 && (inSwath > 0.01 || insideHull > 0.01)) {
-      let tInfo = distSampleTerrain(i, sx, sz);
-      let slopeAlong = tInfo.y * fp.x + tInfo.z * fp.y;
-      targetA = clamp(targetA - atan(slopeAlong), 0.20, 2.18) * max(inSwath, insideHull);
-    }
-    let scarA = targetA * prog;
-    let blastK = blast * (1.0 - smoothstep(0.0, outerReach + 16.0, max(shipDist, 0.0)));
-    let ripple = distWave(max(shipDist, 0.0), r);
-    let blastA = blastK * ripple * select(0.95, 0.85, isCard);
-    let a = max(scarA, blastA);
-    if (a > res.angle) {
-      res.angle = a;
-      res.leanDir = worldDir;
-    }
-    res.liveBlast = max(res.liveBlast, blastK);
-    res.padFlatten = max(res.padFlatten, insideHull * pProg);
-
-    // Clear the steel rear ramp deck specifically (z in 13.5..22.2, |x| < 3.4) by
-    // sweeping tall ferns/shrubs smoothly off to the sides of the ramp without shrinking them to zero.
-    if (isCard && hasHull && sz > 13.2 && sz < 22.4 && abs(sx) < 3.6) {
-      let rampMask = (1.0 - smoothstep(2.4, 3.6, abs(sx)))
-        * smoothstep(13.2, 14.4, sz) * (1.0 - smoothstep(21.2, 22.4, sz));
-      let sideSign = select(-1.0, 1.0, sx >= 0.0);
-      // (not off a bank into the water: there they stay as they are, flat under the deck)
-      let water = u32(U.uDistRight[i].w + 0.5) - 1u;
-      let pushDist = select((3.4 - abs(sx)) * rampMask * pProg, 0.0, (water & select(2u, 1u, sx >= 0.0)) != 0u);
-      res.rampPush += right * (sideSign * pushDist);
-      res.padFlatten = max(res.padFlatten, rampMask * pProg);
-    }
+// Laid over by it. Nothing is squashed: a stem bows along its length, and what a hull
+// leaves no room for goes out sideways. Normals stay as authored, or a bowed blade would
+// shade black. rest: where the vertex stands in still air, in metres of the plant's own axes.
+fn shipBend(position: vec3f, rest: vec3f, m: mat4x4f, r: f32) -> vec3f {
+  let w = washed;
+  if (!washTouches(w) || position.y <= 0.0) { return position; }
+  let size = max(vec3f(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz)), vec3f(1e-4));
+  let rot = mat3x3f(m[0].xyz / size.x, m[1].xyz / size.y, m[2].xyz / size.z);
+  let high = position.y * size.y;
+  // each stem has a stiffness and a mind of its own
+  let own = sin(rest.x * 4.1 + rest.z * 3.3 + r * 6.283); let mind = sin(rest.z * 4.7 - rest.x * 3.7 + r * 11.9);
+${card ? `  let tall = 1.25 * size.y;
+  let gives = mix(0.62, 0.32, smoothstep(0.5, 2.4, tall)) * (0.30 + 0.70 * smoothstep(0.0, 0.9, high / tall));
+  let whip = w.shake * (0.075 * sin(U.uTime * 15.0 + own * 4.0 + r * 40.0) + 0.045 * sin(U.uTime * 27.0 + mind * 5.0 + r * 17.0)) * smoothstep(0.1, 1.0, high / tall);
+  // (wood that a hull has stood on does not get up again)
+  var over = transpose(rot) * (w.way * (w.lean * gives * (1.0 + 0.18 * own) + whip) + w.aside * (w.bowed * smoothstep(0.7, 1.7, tall) * (0.72 + 0.16 * mind)));
+  over.y = 0.0;
+  let angle = min(length(over), 1.35); let way = select(vec3f(1.0, 0.0, 0.0), over / max(length(over), 1e-5), angle > 1e-5);`
+  : `  let whip = w.shake * (0.13 * sin(U.uTime * 23.0 + own * 3.0 + r * 40.0) + 0.08 * sin(U.uTime * 41.0 + mind * 4.0 + r * 17.0));
+  let most = clamp(w.lean * (1.0 + 0.22 * own) + whip, 0.0, 1.5);
+  let angle = most * (0.5 + 0.5 * smoothstep(0.0, 0.45, high));
+  var along = transpose(rot) * w.way; along.y = 0.0; along /= max(length(along), 1e-5);
+  let turn = 0.34 * mind + 0.8 * whip;
+  let way = vec3f(along.x * cos(turn) - along.z * sin(turn), 0.0, along.x * sin(turn) + along.z * cos(turn));`}
+  var out = way * (sin(angle) * high); var up = cos(angle) * high;
+  let astray = 6.283 * fract(r * 5.3 + 0.21 * own + 0.17 * mind); let splay = vec3f(cos(astray), 0.0, sin(astray));
+  if (w.press > 0.0) { let left = washRoom(up, mix(9.0, 0.05, sqrt(w.press))); out += splay * (0.8 * (up - left)); up = left; }
+  if (w.under > 0.5) {
+    let foot = m[3].xyz; let there = shipRoom(foot);
+    let past = up - washRoom(up, there);
+    out += (transpose(rot) * w.aside * ${card ? '0.62' : '0.45'} + splay * 0.35 + way * (0.5 * saturate(w.lean))) * past;
+    // (and there it has what room there is)
+    up = washRoom(up, shipRoom(foot + rot * (vec3f(position.x, 0.0, position.z) * size + out)));
   }
-
-  // Transient hover / takeoff / low-flight downwash (recovers smoothly when ship leaves)
-  let dwPush = U.uDistData[${SCAR_CAP}].y;
-  if (dwPush > 1e-4) {
-    var dOff = ip - U.uDistPos[${SCAR_CAP}].xyz;
-    dOff -= upW * dot(dOff, upW);
-    let d = length(dOff);
-    let rad = max(U.uDistPos[${SCAR_CAP}].w, 1.0);
-    let w = dwPush * (1.0 - smoothstep(0.0, rad, d));
-    if (w > 1e-4) {
-      let dDir = select(vec3f(1.0, 0.0, 0.0), dOff / max(d, 1e-4), d > 1e-3);
-      let ripple = distWave(d, r);
-      let washA = select(1.05, 0.95, isCard) * w * ripple;
-      if (washA > res.angle) {
-        res.angle = washA;
-        res.leanDir = dDir;
-      }
-      res.liveBlast = max(res.liveBlast, w);
-    }
-  }
-  return res;
-}
-
-// Gusts leave the ship in rings. Neighbours bow nearly together, or no wave
-// would be seen running through the meadow.
-fn distWave(d: f32, r: f32) -> f32 {
-  return 0.70 + 0.19 * sin(d * 0.95 - U.uTime * 13.0 + r * 1.3) + 0.11 * sin(d * 0.37 - U.uTime * 7.0 + r * 2.1);
-}
-
-// Apply progressive, non-vanishing disturbance bend to shrubs, scanned plants and grass.
-// Normals stay as authored so flattened blades do not shade black.
-fn plantBend(position: vec3f, rest: vec3f, instanceMatrix: mat4x4f, sd: ScatterDist) -> vec3f {
-  if (sd.angle < 1e-4 && sd.padFlatten < 1e-4) { return position; }
-  let ip = instanceMatrix[3].xyz;
-  let r = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47 + U.uWindPhase.x) * 0.159154943);
-  let sx = max(length(instanceMatrix[0].xyz), 1e-4);
-  let sy = max(length(instanceMatrix[1].xyz), 1e-4);
-  let sz = max(length(instanceMatrix[2].xyz), 1e-4);
-  let rot = mat3x3f(instanceMatrix[0].xyz / sx, instanceMatrix[1].xyz / sy, instanceMatrix[2].xyz / sz);
-  var along = transpose(rot) * sd.leanDir;
-  along.y = 0.0;
-  let reach = length(along);
-  if (reach > 1e-4) { along /= reach; } else { along = vec3f(1.0, 0.0, 0.0); }
-${card ? `  // Shrubs and scanned ground plants: progressive height-curved bend + flush slope squash
-  // under the hull & ramp (never scales X/Z to zero).
-  let rise = max(position.y, 0.0);
-  let hFrac = clamp(rise / 1.25, 0.0, 1.0);
-  let flutter = sd.liveBlast * 0.12 * sin(U.uTime * 7.5 + r * 23.0 + rise * 3.0) * hFrac;
-  let angle = clamp(sd.angle * (0.45 + 0.55 * pow(hFrac, 0.75)) + flutter, 0.0, 2.18);
-  let axis = normalize(cross(vec3f(0.0, 1.0, 0.0), along));
-  var p = distAxisAngle(axis, angle) * position;
-  // Flatten vertical thickness flush against the ground under hull belly / gear / ramp
-  p.y *= mix(1.0, 0.04, sd.padFlatten);
-  // Sweep plants off the steel rear ramp deck onto the adjacent soil
-  let localPush = transpose(rot) * sd.rampPush;
-  p.x += localPush.x / sx;
-  p.z += localPush.z / sz;
-  return p;`
-  : `  // Meadow grass: each tuft bends individually along the slope without lifting or sinking.
-  let own = 0.5 * sin(rest.x * 9.0 + rest.z * 7.0 + r * 6.28);
-  let angle = clamp(sd.angle * (0.86 + 0.28 * own), 0.0, 1.54);
-  let turn = own * mix(0.9, 0.25, sd.padFlatten);
-  let way = vec2f(along.x * cos(turn) - along.z * sin(turn), along.x * sin(turn) + along.z * cos(turn));
-  let rise = max(position.y, 0.0);
-  var p = vec3f(position.x + way.x * rise * sin(angle), position.y - rise * (1.0 - cos(angle)),
-    position.z + way.y * rise * sin(angle));
-  // Under hull belly & open ramp, press blades flush into the soil so zero tips poke through ramp plating
-  p.y *= mix(1.0, 0.07, sd.padFlatten);
-  return p;`}
+  return vec3f(position.x + out.x / size.x, up / size.y, position.z + out.z / size.z);
 }
 
 // How much of a plant this level of it shows. A plant drawn at several levels
@@ -415,9 +302,10 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f
     transformed *= U.uGrow;
     let ip = instanceMatrix[3].xyz;
     let ph = ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47;
-    let sd = evalScatterDist(ip, normalize(instanceMatrix[1].xyz), fract((ph + U.uWindPhase.x) * 0.159154943), ${card ? '1.18' : '0.92'}, ${card ? 'true' : 'false'});
+    let own = fract((ph + U.uWindPhase.x) * 0.159154943);
+    washed = shipWash(ip, own);
     let h = max(transformed.y, 0.0);
-    let k = U.uSway * h * (U.uWind.z * (1.0 - sd.padFlatten * 0.88) + sd.liveBlast * 1.45);
+    let k = U.uSway * h * (U.uWind.z * (1.0 - 0.9 * max(washed.press, washed.shake)));
     ${patchWind ? '' : 'let gust = gustAt(ph, U.uTime, U.uWindPhase, U.uWindFlutterPhase, U.uWind.w);'}
     let along = gust.x${patchWind ? '' : ' + 0.34 * U.uWind.z'};
     let across = gust.y;
@@ -438,7 +326,7 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f
     transformed.x += sin(ph + U.uWindPhase.x) * pressure * tip * 0.7;
     transformed.z += cos(ph + U.uWindPhase.x) * pressure * tip * 0.7;
     transformed.y *= 1.0 - pressure * tip * 0.68;
-    transformed = plantBend(transformed, position, instanceMatrix, sd);
+    transformed = shipBend(transformed, position, instanceMatrix, own);
     var scatterScale = 1.0;
     if (U.uScatterFade.y > 0.0) {
       let sDist = distance(ip, U.uScatterCam);
@@ -491,7 +379,7 @@ ${card ? `@group(2) @binding(1) var mapTex: texture_2d<f32>;
 @group(2) @binding(2) var mapSampler: sampler;` : ''}${sprig ? '\n@group(2) @binding(15) var leafDetail: texture_2d<f32>;\n@group(2) @binding(10) var leafTable: texture_2d<f32>;' : ''}
 @group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
 ${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${patchWind ? '' : woodChartBindings(2, 4) + woodChartWGSL('U')}
-${DISTURBANCE_WGSL}${patchWind ? SILK_WGSL + GRASS_LIE_WGSL : ''}
+${SHIP_WASH_WGSL}${patchWind ? SILK_WGSL + GRASS_LIE_WGSL : ''}
 
 ${motionCode}
 
@@ -582,6 +470,11 @@ ${!card ? `  // A low runner can emerge into the sun only a few cm above
   // the soil. Preserve dark roots and share this response across LODs.
   out.vFoliageTip = mix(out.vFoliageTip, smoothstep(0.012, 0.15, transformed.y), 0.43);` : ''}
   transformed = windSway(transformed, instanceMatrix${patchWind ? ', vec2f(placed[2].w, placed[3].w)' : ''});
+  if (washed.lean > 0.02) {
+    let shows = ${card ? '0.5' : '1.0'} * sin(min(2.0 * washed.lean, 2.2));
+    out.vNormal = normalize(out.vNormal - (0.42 * shows) * (object.normalMatrix * washed.way));
+    out.vColor = vec4f(out.vColor.rgb * (1.0 + 0.20 * shows), out.vColor.a);
+  }
   // a level with no pixel of the plant to show is not drawn at all
   if (out.vScatterKeep.x <= 0.0 || out.vScatterKeep.y <= 0.0 || out.vScatterKeep.z >= 1.0${patchWind ? ' || (silk && placed[1].w <= 0.0)' : ''}) { transformed = vec3f(0.0); }
   var mvPosition = vec4f(transformed, 1.0);
@@ -880,18 +773,18 @@ export function portScatter(material, beforeBind = null) {
     textures: card
       ? [
           { binding: 1, uniform: 'map', kind: '2d', sampler: { binding: 2 } },
-          { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
+          { binding: 3, uniform: 'uWash', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
           ...woodChartTextures(4),
           ...(sprig ? [{ binding: 15, uniform: 'leafDetail', kind: '2d' },
             { binding: 10, uniform: 'leafTable', kind: '2d', sampleType: 'unfilterable-float', texelData: true }] : []),
         ]
       : [
-          { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
+          { binding: 3, uniform: 'uWash', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
           ...(material.userData.patchWind ? [] : woodChartTextures(4)),
         ],
     // the same plant with the real leaves of its sprigs, for leaf-sprigs.js
     leaves: sprig ? () => leafMaterial(material, buildScatterWGSL(true, false, false, false, true, true), [
-      { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true }, ...woodChartTextures(4)]) : null,
+      { binding: 3, uniform: 'uWash', kind: '2d', sampleType: 'unfilterable-float', texelData: true }, ...woodChartTextures(4)]) : null,
     phase: 'opaque',
     // Grass meshes set castShadow = false themselves; the shrub casts with
     // its customDepthMaterial's deformation and alpha test.

@@ -16,6 +16,7 @@ import {
 } from './landing-dynamics.js';
 import { LandingCamera, canopyOf, chooseObserver, handheld, hiddenShare, isWood } from './landing-camera.js';
 import { galeAt, laidFlat, takes, wayOver } from './landing-clearing.js';
+import { GEAR_PADS } from './vegetation/ship-hull-shape.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 
@@ -23,13 +24,9 @@ export const GEAR_GROUND_Y = -2.26;
 export const MAX_LANDING_SLOPE_DEG = 15.5;
 const MAX_LANDING_SLOPE_RAD = (MAX_LANDING_SLOPE_DEG * Math.PI) / 180;
 
-// Exact (x, z) positions of the 3 landing gear footpads in ship-local space,
-// matching the ['gear-nose', 'gear-main-stbd', 'gear-main-port'] array order.
-export const GEAR_PADS = Object.freeze([
-  Object.freeze([0.0, -7.60]),
-  Object.freeze([6.15, 9.70]),
-  Object.freeze([-6.15, 9.70]),
-]);
+// The 3 landing gear footpads in ship-local space, matching the
+// ['gear-nose', 'gear-main-stbd', 'gear-main-port'] array order.
+export { GEAR_PADS };
 
 // Hull underbody, chine, nose sensor, nacelle and wingtip clearance checkpoints:
 // [localX, minSafeLocalY, localZ]. Using real mesh heights (instead of -1.60

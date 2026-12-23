@@ -2237,14 +2237,13 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
           uniform vec4 uBendData[${SURFACE_INTERACTION_CAP}];
           ${foliageLighting ? 'varying float vFoliageTip; varying vec3 vFoliageViewDir;' : ''}
           ${DISTURBANCE_GLSL}
-          // under a landing ship grass is flattened well past the hull and shrubs
-          // bend over. Normals stay as authored: grass carries up-facing field
+          // under a landing ship grass and shrubs bend over. Normals stay as authored: grass carries up-facing field
           // normals, and turning them with a flattened blade shades it black.
           mat3 plantBend() {
             #ifdef USE_INSTANCING
               ${amount > 0 ? `vec3 ip = instanceMatrix[3].xyz;
               float r = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47) * 0.137);
-              return plantBendMatrix(plantDisturbance(ip, normalize(instanceMatrix[1].xyz), r, 1.25, 1.35),
+              return plantBendMatrix(plantWash(ip, normalize(instanceMatrix[1].xyz), 1.1, uTime),
                 mat3(instanceMatrix));` : 'return mat3(1.0);'}
             #else
               return mat3(1.0);
@@ -2257,8 +2256,7 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
             transformed *= uGrow;
             vec3 ip = instanceMatrix[3].xyz;
             float ph = ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47;
-            float crush = plantPadCrush(ip, normalize(instanceMatrix[1].xyz), fract(ph * 0.137),
-              ${amount > 0 ? '0.46, 0.58' : '0.36, 0.46'});
+            float crush = plantUnderHull(ip, fract(ph * 0.137));
             float k = uSway * max(transformed.y, 0.0) * uWind.z * (1.0 - crush * 0.85);
             float gustEnvelope = 1.0 + uWind.w
               * (0.52 + 0.48 * sin(uTime * 0.23 + ph * 0.11 + uWindPhase.w));
