@@ -25,6 +25,39 @@ struct Column {
   drift: vec4f,  // horizontal warp, scale regime
   layers: vec4f, // low bank, ice supply, middle layer, height of lifting surface
   carried: vec3f, // metres that the winds have carried the air, in the frame of cloudRotate1()
+  storm: f32,     // stormLevel(), as far as the weather makes storms here (stormy)
+  stormy: f32,    // known only while the forecast is made
+}
+
+// Where moist air rises over a wide area its updrafts draw together into a few great
+// storms, each with one deep core. The ice that it throws up spreads in a shield, close
+// to the core on one side and drawn out along the wind aloft on the other. Between the
+// storms the air sinks and clears. One in a core, nothing at the rim of a shield, down
+// to minus one in the clear.
+const STORM_PITCH: f32 = 132000.0;
+fn stormLevel(place: vec3f, aloft: vec3f) -> f32 {
+  let p = place / STORM_PITCH;
+  let r = length(p);
+  let base = floor(p);
+  var best = -1.0;
+  for (var i = 0; i < 27; i++) {
+    let n = vec3i(i % 3, (i / 3) % 3, i / 9) - 1;
+    var state = vec3u(vec3i(base) + n) * 1103515245u + 2531011u;
+    state += state.yzx * state.zxy;
+    state ^= state >> vec3u(16u);
+    state += state.yzx * state.zxy;
+    let dice = vec3f(state >> vec3u(8u)) / 16777216.0;
+    let more = vec3f(state & vec3u(255u)) / 255.0;
+    if (more.x > 0.66) { continue; }
+    let centre = base + vec3f(n) + 0.1 + 0.8 * dice;
+    let high = length(centre);
+    // One layer of the lattice lies on the globe.
+    if (abs(high - r) > 0.5) { continue; }
+    let away = p - centre * (r / high);
+    let size = 0.2 + 0.42 * more.y * more.y;
+    best = max(best, 1.0 - (length(away) - 0.5 * dot(away, aloft)) / size);
+  }
+  return best;
 }
 
 // Project a three-dimensional network of neighbouring convective cells
@@ -160,9 +193,18 @@ fn forecastAt(place: vec3f) -> Column {
   let middle = (mid - 0.801) * 2550.0 + 0.34 * variation - 265.0 * U.uClimate.y - 102.0 * U.uClimate.x - 287.0 * plumeOutflow - 196.0 * (1.0 - smoothstep(0.47, 0.85, w.highCov))
     + 670.0 * (stream.r - 0.5) + 500.0 * (surge.b - 0.47) - continental * 450.0
     + 1300.0 * (0.74 * crest.g + 0.26 * crest.a - 0.47);
+  let stormy = smoothstep(0.5, 0.86, w.cov) * (1.0 - 0.85 * smoothstep(0.3, 0.8, inversion));
+  var storm = 0.0;
+  if (stormy > 0.0) {
+    let up = normalize(place);
+    let aloft = safeZonal(up) + 1.5 * (surge.gbr - 0.5) + 0.9 * (region.bra - 0.5);
+    // (bent only as finely as the texels of the forecast can hold)
+    let bent = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate1(column) / 171000.0 + 0.41, 3.0).rgb - 0.496;
+    storm = stormy * stormLevel(column + 56000.0 * bent, normalize(aloft - up * dot(aloft, up)));
+  }
   return Column(vec4f(w.lift + w.lclShift, zScale, supply.y, w.cov + w.rich),
     vec4f(11200.0 * (weatherBend.bra - 0.5) + 37200.0 * (stream.bra - 0.5) + 29400.0 * (surge.rgb - 0.5), cluster),
-    vec4f(supply.x, w.highCov, middle, elevation), vec3f(0.0));
+    vec4f(supply.x, w.highCov, middle, elevation), vec3f(0.0), storm, stormy);
 }
 `;
 
@@ -192,7 +234,7 @@ fn gathered(place: vec3f, whole: Column) -> Column {
   // Where cloud closes the sky the updrafts draw together into a few cores, some tens
   // of kilometres apart. Between them there is only the sheet that they feed, and over
   // them hangs the shield, deep in the middle and thin towards its edge.
-  let closed = smoothstep(0.7, 1.9, thick + 0.7 * rich);
+  let closed = smoothstep(0.7, 1.9, thick + 0.7 * rich) * (1.0 - whole.stormy);
   let updraft = 0.7 * air.wide.g + 0.75 * air.bands.g + 0.35 * air.bands.r;
   let core = smoothstep(0.0, 1.1, updraft);
   column.bounds.z -= 1000.0 * closed * (1.0 - core);
@@ -201,6 +243,15 @@ fn gathered(place: vec3f, whole: Column) -> Column {
   let moist = 500.0 + 420.0 * crown + 640.0 * air.wide.b + 380.0 * air.wide.a + 280.0 * air.bands.b;
   column.layers.z = max(whole.layers.z, mix(whole.layers.z, moist, heart));
   column.layers.w = mix(whole.layers.w, max(whole.layers.w, clamp(7900.0 * column.bounds.y, 5200.0, 10000.0)), smoothstep(0.0, 0.4, heart));
+  // A great storm has all of its towers in the core and one shield over all of it.
+  if (whole.stormy > 0.0) {
+    let deepest = smoothstep(0.5, 0.86, whole.storm);
+    column.bounds.y = mix(column.bounds.y, max(column.bounds.y, 1.6), deepest);
+    column.bounds.z = mix(column.bounds.z - 900.0 * whole.stormy * (1.0 - deepest), max(column.bounds.z, 700.0), deepest);
+    column.layers.z = mix(column.layers.z, -1000.0 + 3500.0 * smoothstep(-0.12, 0.6, whole.storm), whole.stormy);
+    column.layers.w = mix(column.layers.w, 8500.0 + 400.0 * air.wide.g, smoothstep(0.0, 0.5, whole.stormy));
+    column.layers.y = max(column.layers.y, 0.62 * smoothstep(0.0, 0.2, whole.storm));
+  }
   return column;
 }
 `;
@@ -215,11 +266,12 @@ fn forecastUV(q: vec3f) -> vec2f {
 }
 fn forecastAtUV(uv: vec2f) -> Column {
   if (U.uIsolated > 0.0) {
-    return Column(vec4f(0.0, 1.0, 0.0, 0.0), vec4f(0.0), vec4f(-1500.0, 145.0, -3000.0, 0.0), vec3f(0.0));
+    return Column(vec4f(0.0, 1.0, 0.0, 0.0), vec4f(0.0), vec4f(-1500.0, 145.0, -3000.0, 0.0), vec3f(0.0), 0.0, 0.0);
   }
+  let last = textureSampleLevel(tForecast, sNoise, uv, 5, 0);
   return Column(textureSampleLevel(tForecast, sNoise, uv, 0, 0),
     textureSampleLevel(tForecast, sNoise, uv, 1, 0), textureSampleLevel(tForecast, sNoise, uv, 2, 0),
-    64.0 * textureSampleLevel(tForecast, sNoise, uv, 5, 0).xyz);
+    64.0 * last.xyz, last.w, 0.0);
 }
 fn thermalWeather(q: vec3f) -> Column { return forecastAtUV(forecastUV(q)); }
 
