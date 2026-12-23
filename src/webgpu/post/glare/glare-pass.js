@@ -15,8 +15,9 @@
 // the exposure comes down smoothly (log domain, asymmetric rates) until the
 // photosphere shows its surface.
 import { HalfFloatType, RenderTarget, Vector2 } from 'three';
-import { approachExposure, exposureBias, measureRadiance } from './exposure-meter.js';
+import { approachExposure, measureRadiance, printBias } from './exposure-meter.js';
 import { WgslPass } from '../wgsl-pass.js';
+import { LOOK } from '../common/look.js';
 import { glareCompositeWGSL, glareDownsampleWGSL, glarePrefilterWGSL, glareUpsampleWGSL } from './glare-wgsl.js';
 
 // Pyramid level k holds 1/2^(k+1) resolution and adds a Gaussian of width
@@ -28,6 +29,9 @@ const PSF_RATIO = 0.58;
 const PSF_PEAK = 0.11;
 const CORE_WEIGHTS = [0, 1, 2, 3].map((k) => PSF_PEAK * PSF_RATIO ** k);
 const TAIL_WEIGHTS = [4, 5, 6, 7].map((k) => PSF_PEAK * PSF_RATIO ** k);
+// Of ordinary light a lens scatters some hundredths: this share of it takes the
+// way of a star's. In space, next to black, a tenth of that shows as much.
+const VEIL = 0.09, VEIL_IN_SPACE = 0.4;
 // Per level, green and blue fall behind red by this much (times 1 and 2.2).
 const SKIRT_WARMTH = 0.05;
 const ONE = [1, 1, 1, 0];
@@ -73,8 +77,8 @@ export class GlarePassWebGPU {
     this.prefilter = new WgslPass(renderer, {
       label: 'glare.prefilter',
       code: glarePrefilterWGSL,
-      layout: [['threshold', 'f32'], ['ceiling', 'f32']],
-      uniforms: { threshold: { value: GLARE_THRESHOLD }, ceiling: { value: CEILING }, source: { value: null } },
+      layout: [['threshold', 'f32'], ['ceiling', 'f32'], ['veil', 'f32']],
+      uniforms: { threshold: { value: GLARE_THRESHOLD }, ceiling: { value: CEILING }, veil: { value: 0 }, source: { value: null } },
       textures: { 1: { uniform: 'source' } }, // textureLoad only: no sampler binding
     });
     this.downsample = this.down.slice(1).map((t, i) => new WgslPass(renderer, {
@@ -96,15 +100,14 @@ export class GlarePassWebGPU {
         textures: { ...sourceBinding, 3: { texture: this.down[i].texture } },
       });
     });
-    const add = { operation: 'add', srcFactor: 'one', dstFactor: 'one' };
     this.composite = new WgslPass(renderer, {
       label: 'glare.composite',
       code: glareCompositeWGSL,
-      layout: [['texel', 'vec2f'], ['strength', 'f32']],
-      uniforms: { texel: { value: new Vector2() }, strength: { value: 1 }, source: { value: this.up[0].texture } },
+      layout: [['texel', 'vec2f'], ['strength', 'f32'], ['lost', 'f32']],
+      uniforms: { texel: { value: new Vector2() }, strength: { value: 1 }, lost: { value: 0 }, source: { value: this.up[0].texture } },
       textures: sourceBinding,
       loadOp: 'load',
-      targets: [{ blend: { color: add, alpha: { operation: 'add', srcFactor: 'zero', dstFactor: 'one' } } }],
+      targets: [{ blend: { color: { operation: 'add', srcFactor: 'one', dstFactor: 'src-alpha' }, alpha: { operation: 'add', srcFactor: 'zero', dstFactor: 'one' } } }],
     });
 
     // Eye adaptation state.
@@ -117,6 +120,7 @@ export class GlarePassWebGPU {
     this.meterFrames = 0;
     this.logExposure = 0;
     this.adaptationKey = ADAPT_KEY;
+    this.air = 0;
   }
 
   setSize(width, height) {
@@ -152,10 +156,14 @@ export class GlarePassWebGPU {
     if (!this.enabled) return;
     const encoder = this.device.createCommandEncoder({ label: 'glare' });
     const options = { encoder };
+    // With it on, the bloom of what is over a threshold has nothing left to do.
+    const veil = LOOK.veil && bloom?.enabled ? VEIL * (VEIL_IN_SPACE + (1 - VEIL_IN_SPACE) * this.air) : 0;
+    this.prefilter.uniforms.veil.value = veil;
     this.prefilter.uniforms.source.value = readBuffer.texture;
     this.prefilter.render(this.down[0], options);
     for (let i = 0; i < this.downsample.length; i++) this.downsample[i].render(this.down[i + 1], options);
     const w = this.weights();
+    this.composite.uniforms.lost.value = veil * this.strength * w.reduce((sum, level) => sum + level[1], 0);
     for (let i = this.upsample.length - 1; i >= 0; i--) {
       const pass = this.upsample[i];
       pass.uniforms.weight.value = w[i];
@@ -164,7 +172,7 @@ export class GlarePassWebGPU {
     }
     // The meter reads the glare pyramid, not the HDR target. Queue its
     // readback only after the combined command buffer has been submitted.
-    if (bloom?.enabled) {
+    if (bloom?.enabled && !veil) {
       this.composite.uniforms.strength.value = this.strength;
       bloom.render(readBuffer, encoder, this.composite);
     } else if (bloom) {
@@ -232,8 +240,9 @@ export class GlarePassWebGPU {
    * atmosphere: 0 in space .. 1 inside a sunlit atmosphere (the lit sky
    * raises the adaptation key and takes over the long glare tail).
    */
-  adapt(dt, { atmosphere = 0, reference = 1, daylight = 0 } = {}) {
+  adapt(dt, { atmosphere = 0, reference = 1, daylight = 0, film = 0, sun } = {}) {
     const air = Math.min(1, Math.max(0, atmosphere));
+    this.air = air;
     this.tailScale = 1 - 0.8 * air;
     this.adaptationKey = ADAPT_KEY * (1 + 3 * air);
     if (!this.enabled) {
@@ -250,7 +259,7 @@ export class GlarePassWebGPU {
     this.logExposure += (targetLog - this.logExposure) * k;
     // (after a cut hold the iris until the first reading is in)
     if (this.meteredScene > 0 || !(daylight > 0)) {
-      this.sceneStops = approachExposure(this.sceneStops, exposureBias(this.meteredScene, reference, daylight), dt);
+      this.sceneStops = approachExposure(this.sceneStops, printBias(this.meteredScene, reference, daylight, film, sun), dt);
     }
     return Math.exp(this.logExposure) * 2 ** this.sceneStops;
   }

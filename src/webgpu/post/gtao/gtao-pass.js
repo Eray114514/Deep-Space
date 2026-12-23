@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WgslPass } from '../wgsl-pass.js';
+import { bindSurfaceLight } from '../common/surface-light.js';
 import {
   gtaoAoWGSL,
   gtaoAoUniformLayout,
@@ -76,6 +77,9 @@ export class GTAOPassWebGPU {
       tBase: { value: null },
       tSceneDepth: { value: null },
       tAo: { value: this.blurTargetV.texture },
+      tSurface: { value: null },
+      tSurfaceDepth: { value: null },
+      lights: { value: null },
       uInvProjection: { value: new THREE.Matrix4() },
       uCameraFar: { value: far },
       uAoStrength: { value: strength },
@@ -222,6 +226,7 @@ export class GTAOPassWebGPU {
     // The atmosphere pass can consume the filtered result directly
     // before cloud shadows and transport. Standalone callers still composite.
     if (skyEncoder) return this.compositeUniforms;
+    bindSurfaceLight(this.renderer, this.compositeUniforms);
     this.compositePass.render(writeBuffer, { encoder: vertical });
     device.queue.submit([vertical.finish()]);
   }

@@ -8,6 +8,7 @@
 import * as THREE from 'three/webgpu';
 import { luminance, mix, renderOutput, saturation, smoothstep, texture, uniform } from 'three/tsl';
 import { AtmospherePassWebGPU } from '../post/atmosphere/atmosphere-pass.js';
+import { GroundMistPassWebGPU } from '../post/atmosphere/ground-mist-pass.js';
 import { LiteCloudPassWebGPU } from '../post/cloud/lite-cloud-pass.js';
 import { GTAOPassWebGPU } from '../post/gtao/gtao-pass.js';
 import { BlackHolePassWebGPU } from '../post/black-hole/black-hole-pass.js';
@@ -15,11 +16,13 @@ import { PortalCompositePassWebGPU } from '../post/portal/portal-composite-pass.
 import { TransitPassWebGPU } from '../post/transit/transit-pass.js';
 import { BloomPassWebGPU } from '../post/bloom-pass.js';
 import { GradePassWebGPU } from '../post/grade/grade-pass.js';
+import { FilmPassWebGPU } from '../post/film/film-pass.js';
 import { SMAAPassWebGPU } from '../post/smaa/smaa-pass.js';
 import { GlarePassWebGPU, GLARE_THRESHOLD } from '../post/glare/glare-pass.js';
 import { WindowExposure } from '../post/glare/window-exposure.js';
 import { STAR_GLARE_ENABLED } from '../../star-look.js';
-import { outdoorChroma } from './daylight-fill.js';
+import { duskOnLand, outdoorChroma } from './daylight-fill.js';
+import { LOOK } from '../post/common/look.js';
 
 const hdr = (name, depth) => {
   const target = new THREE.RenderTarget(1, 1, {
@@ -37,17 +40,20 @@ export class WebGPUPostChain {
     this.renderer = renderer;
     this.atmosphere = new AtmospherePassWebGPU(renderer, camera);
     this.cloud = liteClouds ? new LiteCloudPassWebGPU(renderer, camera, this.atmosphere, liteCloudOptions) : null;
+    this.mist = new GroundMistPassWebGPU(renderer, camera);   // it takes nothing up before there is mist
     this.gtao = gtaoEnabled ? new GTAOPassWebGPU(renderer, camera) : null;
     this.blackHole = new BlackHolePassWebGPU(renderer, camera, this.atmosphere);
     this.portal = new PortalCompositePassWebGPU(renderer, camera);
     this.warp = new TransitPassWebGPU(renderer);
     this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
+    this.film = realisticGrade && LOOK.film ? new FilmPassWebGPU(renderer) : null;
+    this.filmShare = 0;   // frame.js: how far the view is out of doors
     // The star glare (default star look, src/star-look.js) takes the pixels
     // above its threshold; the scene bloom keeps the rest. Each pixel is
     // spread by one PSF, so a large white disc does not also grow the scene
     // bloom's wide veil.
     this.glare = options.starGlare && STAR_GLARE_ENABLED ? new GlarePassWebGPU(renderer) : null;
-    this.window = this.glare ? new WindowExposure(renderer, camera) : null;
+    this.window = this.glare ? new WindowExposure(renderer, camera, this.film) : null;
     this.bloom = new BloomPassWebGPU(renderer, this.glare ? { ...options, bloomHandoff: GLARE_THRESHOLD } : options);
     // The WebGPU Off (SMAA) option resolves the tone-mapped frame before grade.
     this.smaa = new SMAAPassWebGPU(renderer);
@@ -109,6 +115,7 @@ export class WebGPUPostChain {
     this.b.setSize(width, height);
     this.display.setSize(Math.round(displayWidth), Math.round(displayHeight));
     this.reconstructed.setSize(Math.round(displayWidth), Math.round(displayHeight));
+    this.film?.setSize(Math.round(displayWidth), Math.round(displayHeight));
     this.smaaOutput?.setSize(width, height);
     this.gtao?.setSize(width, height);
   }
@@ -143,9 +150,13 @@ export class WebGPUPostChain {
       if (sky && pass === this.cloud) device.queue.submit([sky.finish()]);
       read = write;
       write = read === this.a ? this.b : this.a;
+      // The mist lies before the clouds, for an eye that is under them.
+      if (present && pass === (this.cloud?.enabled ? this.cloud : this.atmosphere)) this.mist.render(read, sceneDepth);
     }
     // A pass chain that drew nothing leaves the world in sceneTarget: its
     // depth is the scene's, which the foreground clears anyway.
+    const dusk = duskOnLand(this.atmosphere.lightingFrame);
+    if (this.window) this.window.dusk = dusk;
     if (present && this.window?.render(read, write, sceneDepth)) {
       read = write;
       write = read === this.a ? this.b : this.a;
@@ -169,9 +180,16 @@ export class WebGPUPostChain {
       this.toneMaterial.needsUpdate = true;
     }
     const smaa = !resolve && this.smaa?.enabled && this.smaa.ready ? this.smaa : null;
+    const film = LOOK.film && renderer.toneMapping === THREE.AgXToneMapping ? this.film : null;
+    this.grade.uniforms.uPrinted.value = film ? this.filmShare : 0;
     if (this.grade.enabled || smaa) {
-      renderer.setRenderTarget(this.display);
-      this.toneQuad.render(renderer);
+      if (film) {
+        film.render(read, this.display, { exposure: renderer.toneMappingExposure, share: this.filmShare,
+          night: this.grade.uniforms.uNight.value, glow: this.chroma.value - 1, dusk });
+      } else {
+        renderer.setRenderTarget(this.display);
+        this.toneQuad.render(renderer);
+      }
       renderer.setRenderTarget(null);
       // As on WebGL, the last enabled pass draws to the canvas.
       if (!this.grade.enabled) smaa.render(this.display, null);
@@ -195,7 +213,7 @@ export class WebGPUPostChain {
   }
 
   dispose() {
-    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.glare, this.window, this.smaa, this.grade]) pass?.dispose?.();
+    for (const pass of [this.atmosphere, this.mist, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.glare, this.window, this.smaa, this.grade, this.film]) pass?.dispose?.();
     this.a.dispose();
     this.b.dispose();
     this.reconstructed.dispose();

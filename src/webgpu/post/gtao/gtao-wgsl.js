@@ -3,6 +3,7 @@
 //   2. gtaoBlurWGSL      (separable depth-preserving bilateral blur)
 //   3. gtaoCompositeWGSL (full-res Jimenez multi-bounce colored AO composite)
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
+import { SKY_SHARE_WGSL } from '../common/sky-share.js';
 
 // ---------------------------------------------------------------- 1. Half-res GTAO + Contact Shadows
 
@@ -281,6 +282,9 @@ export const gtaoCompositeTextures = {
   1: { uniform: 'tBase', kind: '2d', sampler: true },
   3: { uniform: 'tSceneDepth', kind: 'depth' },
   4: { uniform: 'tAo', kind: '2d', sampler: true },
+  6: { uniform: 'tSurface', kind: '2d' },
+  7: { uniform: 'tSurfaceDepth', kind: '2d' },
+  8: { uniform: 'lights', kind: 'buffer' },
 };
 
 export const gtaoApplyWGSL = /* wgsl */`
@@ -292,30 +296,37 @@ fn gtaoMultiBounce(visibility: f32, albedo: vec3f) -> vec3f {
   return max(vec3f(visibility), ((visibility * a + b) * visibility + c) * visibility);
 }
 
-fn applyGtao(base: vec4f, vUv: vec2f, d: f32) -> vec4f {
-  if (isSkyDepth(d) || U.uAoStrength <= 0.001) {
-    return base;
-  }
+// Of what stands within a few metres: the share of the sky it leaves (x), and of
+// the sun (y).
+fn gtaoAt(vUv: vec2f, z: f32) -> vec2f {
+  let near = select(0.0, 1.0 - smoothstep(140.0, 320.0, z), U.uAoStrength > 0.001);
+  if (near <= 0.001) { return vec2f(1.0); }
+  return mix(vec2f(1.0), textureSampleLevel(tAo, sAo, vUv, 0.0).rg, near);
+}
 
-  let z = decodeLinearDepth(d, U.uInvProjection, U.uCameraFar);
-  let distFade = 1.0 - smoothstep(140.0, 320.0, z);
-  if (distFade <= 0.001) {
-    return base;
-  }
+// A hollow keeps the sky out, and what stands close keeps the sun out. Neither
+// takes anything from the other's light. The part of the suns goes by how bright
+// it is, not colour by colour: white light taken off a sky mirrored in a river
+// left patches of ink.
+fn relight(light: vec3f, part: SkyPart, open: vec2f, toEye: vec3f) -> vec3f {
+  let rest = light - part.light;
+  let bright = vec3f(0.2126, 0.7152, 0.0722);
+  let share = min(1.0, dot(mostOfSun(part, toEye), bright) / max(dot(rest, bright), 1e-6));
+  return part.light * gtaoMultiBounce(open.x, part.albedo) + rest * (1.0 - share * (1.0 - open.y));
+}
 
-  let aoSample = textureSampleLevel(tAo, sAo, vUv, 0.0);
-  let ao = mix(1.0, aoSample.r, U.uAoStrength * distFade);
-  let contact = mix(1.0, aoSample.g, distFade);
+// Where nothing is known of the surface, by its colour alone.
+fn dimmed(light: vec3f, open: vec2f) -> vec3f {
+  let ao = mix(1.0, open.x, U.uAoStrength);
 
   // Protect bright emissive elements (engine bells, lamps, lava, specular glints)
-  let rgb = max(base.rgb, vec3f(0.0));
-  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+  let luma = dot(light, vec3f(0.2126, 0.7152, 0.0722));
   let emissiveProtect = 1.0 - smoothstep(0.85, 2.1, luma);
   let effAo = mix(1.0, ao, emissiveProtect);
-  let effContact = mix(1.0, contact, emissiveProtect);
+  let effContact = mix(1.0, open.y, emissiveProtect);
 
   // Approximate normalized chromaticity for Jimenez multi-bounce colored crevices
-  let approxAlbedo = clamp(rgb / max(luma * 1.15 + 0.14, 0.14) * 0.56, vec3f(0.08), vec3f(0.80));
+  let approxAlbedo = clamp(light / max(luma * 1.15 + 0.14, 0.14) * 0.56, vec3f(0.08), vec3f(0.80));
   let safeAo = mix(0.42, 1.0, effAo);
   let mbAo = gtaoMultiBounce(safeAo, approxAlbedo);
 
@@ -323,9 +334,7 @@ fn applyGtao(base: vec4f, vUv: vec2f, d: f32) -> vec4f {
   let occAmt = clamp(1.0 - safeAo * effContact, 0.0, 1.0);
   let tintNorm = U.uShadowTint / max(max(U.uShadowTint.r, max(U.uShadowTint.g, U.uShadowTint.b)), 0.08);
   let coloredOcc = mbAo * mix(vec3f(1.0), mix(vec3f(1.0), tintNorm, 0.26), occAmt);
-  let contactFactor = mix(0.58, 1.0, effContact);
-
-  return vec4f(rgb * coloredOcc * contactFactor, base.a);
+  return light * coloredOcc * mix(0.58, 1.0, effContact);
 }
 `;
 
@@ -338,16 +347,24 @@ ${wgslStructFromLayout('GtaoCompositeUniforms', gtaoCompositeUniformLayout)}
 @group(0) @binding(3) var tSceneDepth: texture_depth_2d;
 @group(0) @binding(4) var tAo: texture_2d<f32>;
 @group(0) @binding(5) var sAo: sampler;
+@group(0) @binding(6) var tSurface: texture_2d<u32>;
+@group(0) @binding(7) var tSurfaceDepth: texture_2d<f32>;
+@group(0) @binding(8) var<uniform> lights: Lights;
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
-
+${SKY_SHARE_WGSL}
 ${gtaoApplyWGSL}
 
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let vUv = in.vUv;
   let base = textureSampleLevel(tBase, sBase, vUv, 0.0);
   let d = sampleDepthNearest(tSceneDepth, vUv);
-  return applyGtao(base, vUv, d);
+  if (isSkyDepth(d)) { return base; }
+  let light = max(base.rgb, vec3f(0.0));
+  let open = gtaoAt(vUv, decodeLinearDepth(d, U.uInvProjection, U.uCameraFar));
+  let part = skyPart(light, vec2i(in.pos.xy), d);
+  let toEye = -normalize(viewPosFromDepth(vUv, d, U.uInvProjection, U.uCameraFar));
+  return vec4f(mix(dimmed(light, open), relight(light, part, open, toEye), part.known), base.a);
 }
 `;

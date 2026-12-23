@@ -259,12 +259,37 @@ fn cascadeIndex(distanceM: f32) -> u32 {
   return layer;
 }
 
+// The sun is half a degree across. What stands a hand's breadth off has a sharp
+// shadow, and a crown twenty metres up throws rounds of light on the ground, not
+// the outlines of its leaves. So see how far up the light the casters stand, and
+// spread the taps by as much. Each pixel turns them its own way in every frame
+// and the resolve brings them together.
+fn softShadow(layer: i32, uv: vec2f, z: f32, plane: vec2f, params: vec4f, turn: f32) -> f32 {
+  let texel = 1.0 / lights.cascadeResolution;
+  let spread = lights.sunSpread * texel / params.y;   // in uv, for a metre of height
+  let reach = clamp(26.0 * spread, 2.0 * texel, 30.0 * texel);
+  var over = 0.0;
+  var casters = 0.0;
+  for (var i = 0; i < 6; i++) {
+    let at = vogelDiskSample(i, 6, turn) * reach;
+    let gap = z + dot(plane, at) - textureLoad(directionalShadowMap, vec2i((uv + at) * lights.cascadeResolution), layer, 0);
+    if (gap > 0.0) { over += gap; casters += 1.0; }
+  }
+  let radius = clamp(over / max(casters, 1.0) / params.z * spread, 0.7 * texel, reach);
+  var lit = 0.0;
+  for (var i = 0; i < 7; i++) {
+    let at = vogelDiskSample(i, 7, turn + 1.7) * radius;
+    lit += textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + at, layer, z + dot(plane, at));
+  }
+  return lit / 7.0;
+}
+
 // px, py: screen derivatives of the receiver's position. They give the
 // receiver's own plane in the shadow map, so each tap is compared with that
 // plane where the tap lands. One depth for all four taps left the far side of
 // the tent inside the ground wherever the light met it at a slant, and open
 // country a kilometre off came out striped, one stripe to a shadow texel.
-fn cascadeSample(layer: u32, position: vec4f, slope: f32, px: vec3f, py: vec3f) -> f32 {
+fn cascadeSample(layer: u32, position: vec4f, slope: f32, px: vec3f, py: vec3f, fragCoord: vec2f) -> f32 {
   let matrix = lights.cascadeMatrices[layer];
   let coord = (matrix * position).xyz;
   if (any(coord < vec3f(0)) || any(coord > vec3f(1))) { return 1.0; }
@@ -310,6 +335,9 @@ fn cascadeSample(layer: u32, position: vec4f, slope: f32, px: vec3f, py: vec3f) 
     bias += params.y * 0.85 * slope * params.z;
   }
   let z = coord.z - bias;
+  if (lights.sunSpread > 0.0 && params.y < 0.05 && params.w >= 1.0) {
+    return softShadow(i32(layer), uv, z, plane, params, PI2 * interleavedGradientNoise(fragCoord + lights.shadowTurn));
+  }
   let delta = 0.52 * texel;
   let lift = plane * delta;
   // A fixed tent covers the same texels under camera motion and FSR jitter.
@@ -352,14 +380,14 @@ fn getShadow(shadowMapSize: vec2f, shadowIntensity: f32, shadowBias: f32, shadow
     let worldLight = lights.directionalLights[0].direction * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz);
     let cosine = abs(dot(face, worldLight)) / max(1e-12, length(face));
     let slope = min(3.0, sqrt(max(0.0, 1.0 - cosine*cosine)) / max(0.001, cosine));
-    var visibility = cascadeSample(layer, shadowCoordIn, slope, px, py);
+    var visibility = cascadeSample(layer, shadowCoordIn, slope, px, py, fragCoord);
     if (dist > radius * 0.85) {
       var outer = 1.0;
-      if (layer < last) { outer = cascadeSample(layer + 1u, shadowCoordIn, slope, px, py); }
+      if (layer < last) { outer = cascadeSample(layer + 1u, shadowCoordIn, slope, px, py, fragCoord); }
       visibility = mix(visibility, outer, smoothstep(radius * 0.85, radius, dist));
     }
     if (lights.contactLayer > 0u) {
-      visibility = min(visibility, cascadeSample(lights.contactLayer, shadowCoordIn, slope, px, py));
+      visibility = min(visibility, cascadeSample(lights.contactLayer, shadowCoordIn, slope, px, py, fragCoord));
     }
     return mix(1.0, visibility, shadowIntensity);
   }

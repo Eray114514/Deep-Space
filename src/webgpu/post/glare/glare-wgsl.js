@@ -4,6 +4,8 @@
 // star's photosphere and its reflections); the pyramid sums Gaussians whose
 // widths double per level, weighted to approximate the power-law tail of a
 // real lens and eye PSF (a tight core plus a long faint skirt).
+// A lens does the same to all light, not to a star's alone: veil is how much of
+// the rest of the picture goes the same way.
 const fullscreen = /* wgsl */`
 struct VertexOut {
   @builtin(position) position: vec4f,
@@ -23,7 +25,7 @@ struct VertexOut {
 // its own before averaging, so a star a few pixels wide keeps its energy and
 // a sub-pixel star does not shimmer as it crosses texel boundaries.
 export const glarePrefilterWGSL = fullscreen + /* wgsl */`
-struct Params { threshold: f32, ceiling: f32 }
+struct Params { threshold: f32, ceiling: f32, veil: f32 }
 @group(0) @binding(0) var<uniform> u: Params;
 
 fn stellar(p: vec2i, size: vec2i) -> vec4f {
@@ -34,7 +36,7 @@ fn stellar(p: vec2i, size: vec2i) -> vec4f {
   // Carry scene luminance independently of the stellar threshold in the
   // unused alpha channel. Bound it before filtering so a specular glint
   // cannot dominate the metering area around it.
-  return vec4f(c * smoothstep(0.5 * u.threshold, u.threshold, l), clamp(l, 0.00390625, 2.0));
+  return vec4f(c * max(u.veil, smoothstep(0.5 * u.threshold, u.threshold, l)), clamp(l, 0.00390625, 2.0));
 }
 
 @fragment fn fs(in: VertexOut) -> @location(0) vec4f {
@@ -91,10 +93,11 @@ fn tap(uv: vec2f, x: f32, y: f32) -> vec3f {
 }
 `;
 
-// Adds the glare to the HDR frame (additive blend on the target). A tent
+// Lays the glare over the HDR frame, which keeps what it has not lost to it
+// (alpha, the factor of the target in the blend). A tent
 // upsample from half resolution keeps the core free of blocky steps.
 export const glareCompositeWGSL = fullscreen + /* wgsl */`
-struct Params { texel: vec2f, strength: f32 }
+struct Params { texel: vec2f, strength: f32, lost: f32 }
 @group(0) @binding(0) var<uniform> u: Params;
 
 fn tap(uv: vec2f, x: f32, y: f32) -> vec3f {
@@ -104,6 +107,6 @@ fn tap(uv: vec2f, x: f32, y: f32) -> vec3f {
 @fragment fn fs(in: VertexOut) -> @location(0) vec4f {
   let uv = in.uv;
   let tent = (tap(uv, -0.5, -0.5) + tap(uv, 0.5, -0.5) + tap(uv, -0.5, 0.5) + tap(uv, 0.5, 0.5)) * 0.25;
-  return vec4f(max(tent * u.strength, vec3f(0.0)), 0.0);
+  return vec4f(max(tent * u.strength, vec3f(0.0)), 1.0 - u.lost);
 }
 `;
