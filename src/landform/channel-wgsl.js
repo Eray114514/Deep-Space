@@ -1,12 +1,18 @@
 // channel.js on the GPU: the same courses, pools, beds and banks. Needs
 // `world`, `noise` and `admit` of landform-wgsl.js.
-import { BANKS, BREAKS, CASCADE, DEEP, DROPS, LOOP, MARGIN, MERGE, POOLS, RIFFLE, SLOPES, VARIED } from './channel.js';
+import { BANKS, BREAKS, CASCADE, DEEP, DROPS, LAKES, LOOP, MARGIN, MERGE, POOLS, RIFFLE, SLOPES, VARIED } from './channel.js';
 
 const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
 
 export const CHANNEL_WGSL = /* wgsl */`
 fn bankHeight(half_: f32) -> f32 { return ${f(BANKS[0])} + ${f(BANKS[1])} * sqrt(half_); }
 fn depthOf(half_: f32) -> f32 { return ${f(DEEP[0])} * pow(half_, ${f(DEEP[1])}); }
+
+fn pond(w: f32, steep: f32, bed: f32, h: u32) -> f32 {
+  if (!(bed > ${f(LAKES.above)}) || f32(h & 1023u) > ${f(LAKES.share * 1023)}) { return 0.0; }
+  let a = min(min(${f(LAKES.floor)} * w, ${f(LAKES.drop)} / (steep + 1e-5)), ${f(LAKES.most)}) * (0.55 + 0.45 * f32((h >> 10u) & 1023u) / 1023.0);
+  return select(0.0, a, a > 36.0);
+}
 
 // The bends of one piece of a valley
 struct Wind { len: f32, end: f32, lam: f32, k: f32, amp: f32, back: f32, taper: f32, merge: f32, k0: f32, k1: f32, t0: f32, t1: f32, p1: f32, p2: f32, p3: f32 }

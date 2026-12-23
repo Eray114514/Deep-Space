@@ -928,12 +928,24 @@ export class WalkControls {
     return sample?.wet && Number.isFinite(sample.surfaceRadius) ? sample : null;
   }
 
+  // How deep a river or a lake is at a place. Its surface is the ground the
+  // planet tells of; the bed a walker stands on lies this far under it.
+  inlandDepth(planet, dir) {
+    if (!this.buoyant || !planet?.landform || !planet.groundAt || !planet.hasLiquid) return 0;
+    if (planet.liquid !== 'water' && planet.liquid !== 'toxic') return 0;
+    const ground = planet.groundAt(dir, planet.fullMaxFreq);
+    return ground.rel < 0 && ground.h > planet.seaLevel ? -ground.rel : 0;
+  }
+
   // Eye radius for a person put down at `dir`: standing on the ground, or
   // afloat where the water is deeper than they are tall.
   eyeRadiusAt(planet, dir) {
-    const stand = planet.surfaceRadius(dir) + this.standEyeHeight;
+    const surface = planet.surfaceRadius(dir);
     const water = this.sampleWater(planet, dir);
-    return water ? Math.max(stand, water.surfaceRadius + SWIM.eye) : stand;
+    const deep = water ? 0 : this.inlandDepth(planet, _u.copy(dir).normalize());
+    const stand = surface - deep + this.standEyeHeight;
+    return water ? Math.max(stand, water.surfaceRadius + SWIM.eye)
+      : deep > 0 ? Math.max(stand, surface + SWIM.eye) : stand;
   }
 
   // A parachute or long-fall touchdown: knees take the load, the head nods
@@ -1084,13 +1096,15 @@ export class WalkControls {
     _u.copy(this.posLocal).multiplyScalar(1 / r);
     r += this.eyeHeight - prevEye;
     const preLandingVr = this.vR;
-    const groundR = p.R + p.height(_u, p.fullMaxFreq) + this.eyeHeight;
+    const inland = this.inlandDepth(p, _u);
+    const topR = p.R + p.height(_u, p.fullMaxFreq);
+    const groundR = topR - inland + this.eyeHeight;
     // Water deeper than the walker is tall carries them: the eye line rides
     // the live surface, bobbing with the stroke, and gravity is the water's
     // to answer. Shallower than that they stand on the bottom and wade.
     const water = this.buoyant ? this.sampleWater(p, this.posLocal) : null;
-    const surfaceR = water ? water.surfaceRadius : -Infinity;
-    this.waterDepth = water ? Math.max(0, surfaceR - (groundR - this.eyeHeight)) : 0;
+    const surfaceR = water ? water.surfaceRadius : inland > 0 ? topR : -Infinity;
+    this.waterDepth = surfaceR > 0 ? Math.max(0, surfaceR - (groundR - this.eyeHeight)) : 0;
     const cycle = this.swimPhase * Math.PI * 2;
     const strokeBob = lerp(0.024 * Math.sin(cycle),
       lerp(0.05 * Math.sin(cycle - 1.2), 0.016 * Math.sin(cycle * 2), this.swimSprint), this.swimMove);
@@ -1098,7 +1112,7 @@ export class WalkControls {
     const wasSwimming = this.swimming;
     // Judged standing, so ducking in the shallows is never a way to float.
     const standR = groundR - this.eyeHeight + this.standEyeHeight;
-    if (water && floatR > standR + 0.02 && r - floatR < SWIM.capture) {
+    if (surfaceR > 0 && floatR > standR + 0.02 && r - floatR < SWIM.capture) {
       const step = Math.min(dt, 0.05);
       if (!wasSwimming && this.vR < -2.2) this.onSplash?.(Math.min(1, -this.vR / 9));
       // A floating body goes up and down with the swell under it; the spring
@@ -1147,7 +1161,7 @@ export class WalkControls {
     // A deck or a rock under the feet ends the swim (the slipway of a
     // floating ship, a boulder in the shallows).
     if (this.grounded) this.swimming = false;
-    if (water) {
+    if (surfaceR > 0) {
       const resolvedR = this.posLocal.length();
       if (this.grounded) {
         // On a deck or a slipway the depth that matters is over the feet.

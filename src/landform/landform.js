@@ -6,7 +6,7 @@ import { TerrainSimplex } from '../terrain-noise.js';
 import { cellIndex, hash3, JITTER, locate, place, STEP_I, STEP_J } from './lattice.js';
 import { NARROWEST, STEEPEST } from './build.js';
 import { outcrop, parting, Stripes } from './relief.js';
-import { bankHeight, descent, DRIFT, EDGE, EDGES, facing, LOOP, MERGE, nearest, profile, TORRENT, whitewater, windings } from './channel.js';
+import { bankHeight, CLIFF, descent, DRIFT, EDGE, EDGES, facing, LAKES, LOOP, MERGE, nearest, pond, profile, TORRENT, whitewater, windings } from './channel.js';
 
 const TAU = Math.PI * 2;
 // how far apart joints lie, in metres, and which way their three families face
@@ -24,8 +24,9 @@ const ease = (t) => t >= 1 ? 1 : 1 - (1 - t) * (1 - t), round = (t, q) => t >= q
 // its square, bed and drop, width and widening, fall and its change, width of
 // the water and its change, how much steeper than usual its sides stand,
 // again with the change, whether another reach goes on from its end, how far
-// off its direction the river itself runs at either end, and a random number.
-const STRIDE = 25, MOST = 175, SPLIT = 4, SLOTS = 1024, CELLS = 256, LOCAL = 75;
+// off its direction the river itself runs at either end, a random number, and
+// for the lake at either end half its width and how high it stands.
+const STRIDE = 29, MOST = 175, SPLIT = 4, SLOTS = 1024, CELLS = 256, LOCAL = 75;
 // How far above the lowest reach another still blends in, in units of the
 // ridge's rounding.
 const CUT = 7, LAST = Math.exp(-CUT);
@@ -186,6 +187,7 @@ export class Landform {
   // position, bed, width and the fall there. With `join` it ends in the side
   // of another: which one that is, as `confluences` keeps it.
   lay(_s, o, a, b, h, brook = BROOK, sa = 1, sb = 1, on = 1, mouth = brook, join = null) {
+    _s.fill(0, o + 25, o + 3 * STRIDE);
     const ex = b.x - a.x, ey = b.y - a.y, ez = b.z - a.z, nx = a.y * ez - a.z * ey, ny = a.z * ex - a.x * ez, nz = a.x * ey - a.y * ex;
     const k1 = ((h & 1023) / 1023 - 0.5) * 0.42, k2 = ((h >>> 10 & 1023) / 1023 - 0.5) * 0.42, vx = b.fx - a.fx, vy = b.fy - a.fy, vz = b.fz - a.fz;
     const wa = a.w ? waterWidth(a.w) : brook, wb = a.w ? Math.min(waterWidth(b.w), 1.25 * wa) : mouth; let px = a.x, py = a.y, pz = a.z;
@@ -222,7 +224,16 @@ export class Landform {
     this.spot(p, n, this.salt, _a); this.spot(q, n, this.salt, _e); this.spot(next, n, this.salt, _n); this.fall(_a, _e, hq - hp); this.fall(_e, _n, hn - hq);
     // a river keeps its own width as it enters the sea
     _a.h = hp; _a.w = widths[width[p]]; _e.h = hq; _e.w = widths[width[q]]; if (!(flow[p] & 16) && flow[q] & 16) _e.w = Math.min(_e.w, _a.w * 2 + 300);
-    this.lay(this.reachData, o, _a, _e, hash3(p, 77, this.salt)); return o;
+    this.lay(this.reachData, o, _a, _e, hash3(p, 77, this.salt));
+    this.lake(p, _a, widths[width[p]], o + 25); this.lake(q, _e, widths[width[q]], o + 2 * STRIDE + 27); return o;
+  }
+
+  // Half the width of the lake at a node of the map and how high it stands: as the
+  // river does where it leaves it.
+  lake(p, node, w, o) {
+    const s = this.reachData, steep = Math.sqrt(node.fx * node.fx + node.fy * node.fy + node.fz * node.fz), a = this.flow[p] & 16 ? 0 : pond(w, steep, node.h, hash3(p, 78, this.salt));
+    s[o] = a; if (!a) return; const k = LAKES.long * a / this.R / (steep + 1e-9), x = node.x - k * node.fx, y = node.y - k * node.fy, z = node.z - k * node.fz, l = 1 / Math.sqrt(x * x + y * y + z * z);
+    s[o + 1] = this.ragged(x * l, y * l, z * l, 1e9, node.h - LAKES.long * a * steep - bankHeight(0.8 * waterWidth(w))); if (s[o + 1] < LAKES.least) s[o] = 0;
   }
 
   // As `over`, for every reach near one cell of the map: slower for each
@@ -536,6 +547,7 @@ export class Landform {
         const stray = strays(main.steep);
         // (it is for the beaches that one has to know from so far off)
         if (r.floor < Math.max(0.02 * cell + ASIDE * stray, near < 40 ? TOLD : FAR) && sunk < 0.5) {
+          _raw.x = x; _raw.y = y; _raw.z = z; _raw.see = see; _raw.known = false;
           if (this.river(X, Y, Z, see, stray, main.bank, 1 - smooth(SANDS[0], SANDS[1], near))) { const was = near; near = this.channel(near, r, admit(R / 1800, see), out); above = near - _flow.level; cut = was - near; } else out.river = _flow.far;
         }
       }
@@ -561,7 +573,7 @@ export class Landform {
     const N = this.noise, R = this.R, { a, b, split, m } = _from, n = _drift, F = _flow; let known = false, close = false, rain = 1, count = 0, far = 1e5;
     for (let q = 0; q < m && count < NEAR; q++) {
       const l = q < split ? a : b, o = _o[q], t0 = _t[q], floor = l[o + 9] + l[o + 10] * t0; if (!(l[o + 17] > 0) || !(l[o + 6] > 0) || l[o + 22] === DRY) continue;
-      const code = l[o + 23], met = Math.abs(code) >= 2, wide = 14 + floor + WINDS * stray, reach = FAR + 3 * l[o + 17], told = apart(FAR + 2 * l[o + 17], l[o + 17], low), away = _d[q] + floor * bank - reach, give = GIVE * wide, most = give + 1.9 * Math.max(1, LOOP[2] * (floor * bank + WINDS * stray)) + (met ? SEEKS : 0); if (away > most) { far = Math.min(far, told + away); continue; }
+      const code = l[o + 23], met = Math.abs(code) >= 2, wide = 14 + floor + WINDS * stray, reach = FAR + 3 * l[o + 17] + 1.4 * Math.max(l[o + 25], l[o + 27]), told = apart(FAR + 2 * l[o + 17], l[o + 17], low), away = _d[q] + floor * bank - reach, give = GIVE * wide, most = give + 1.9 * Math.max(1, LOOP[2] * (floor * bank + WINDS * stray)) + (met ? SEEKS : 0); if (away > most) { far = Math.min(far, told + away); continue; }
       // into the frame of this piece: along it, and to its left
       const one = Math.sqrt(l[o + 6]), len = R / one, stop = met ? (Math.floor(Math.abs(code)) - 2) / 1000 * len : len, last = Math.min(len, stop + PAST), ux = l[o + 3] * one, uy = l[o + 4] * one, uz = l[o + 5] * one, ax = y * uz - z * uy, ay = z * ux - x * uz, az = x * uy - y * ux;
       const fall = (t) => { const fx = l[o + 11] + l[o + 14] * t, fy = l[o + 12] + l[o + 15] * t, fz = l[o + 13] + l[o + 16] * t; _down.x = fx; _down.y = fy; _down.z = fz; return fx * fx + fy * fy + fz * fz; }, all = smooth(TORRENT[0], TORRENT[1], Math.sqrt(fall(0.5)));
@@ -582,10 +594,16 @@ export class Landform {
       }
       for (let lap = 0, at = nearest(C, along, side); lap < 2 && at >= 0 && count < NEAR; lap++, at = C.next) {
       const c = facing(C, at, along, side, _here), t = Math.min(1, c.s / len); wild = smooth(TORRENT[0], TORRENT[1], Math.sqrt(fall(t)));
-      const pool = mix(0.5, c.sn * c.sn, c.w), half = (l[o + 17] + l[o + 18] * t) * rain * (1 - 0.4 * wild) * (1.08 - 0.16 * pool); let edge = 0; for (let i = 0; i < EDGES.length; i++) edge += Math.min(EDGE[0] * EDGES[i], EDGE[1] * half) * _edge[i];
+      let pool = mix(0.5, c.sn * c.sn, c.w), half = (l[o + 17] + l[o + 18] * t) * rain * (1 - 0.4 * wild) * (1.08 - 0.16 * pool), edge = 0, still = 0, calm = 0, stands = 0; const own = half;
+      // the lake at either end of it: as wide as an ellipse, with bays
+      for (let e = 0; e < 2; e++) {
+        const a = l[o + 25 + 2 * e] * smooth(0.45, 0.8, rain); if (!(a > 1)) continue; const long = Math.min(LAKES.long * a, len / 1.5), at_ = (e ? len - c.s : c.s) / long; if (at_ * long >= len) continue;
+        half = Math.max(half, a * Math.sqrt(Math.max(0, 1 - at_ * at_)) * clamp(1 + 0.42 * R * n[6] + 0.30 * _edge[0] + 0.14 * _edge[1], 0.4, 1.4)); still = 1 - smooth(1, len / long, at_); calm = 1 - smooth(1, 1.5, at_); stands = this.smoothed(l[o + 26 + 2 * e]);
+      }
+      wild *= 1 - calm; pool = mix(pool, 0.5, calm); for (let i = 0; i < EDGES.length; i++) edge += Math.min(EDGE[0] * EDGES[i], EDGE[1] * half + EDGE[2]) * _edge[i];
       const steps = admit(R / (0.2 * C.lam), see), share = descent(C, c, wild, steps), bed = l[o + 7] + l[o + 8] * share, room = l[o + 9] + l[o + 10] * t, slope = Math.max(0, -l[o + 8] / len), r = _reach[count++];
-      r.edge = Math.abs(c.off) - half - edge; r.half = half; r.level = bed - Math.min(bankHeight(half), Math.max(0.3, 0.5 * bed)); r.rel = profile(c.off, c.side, half, clamp(5 * c.turn * half, -1, 1), pool, smooth(1.5, 5, room / half) * (1 - wild) * clamp(0.85 + 1.2 * _edge[0], 0.2, 1.6), edge, wild * clamp(0.7 + c.side * (0.9 * _edge[1] + 0.9 * _edge[2]), 0.1, 1.6));
-      r.fall = slope * c.fast; r.white = whitewater(C, c, wild, steps, slope, half, Math.min(1, Math.abs(c.off) / half), half * (1.6 * _edge[3] + 1.2 * _edge[4])); r.x = c.tx * ux + c.ty * ax; r.y = c.tx * uy + c.ty * ay; r.z = c.tx * uz + c.ty * az;
+      r.edge = Math.abs(c.off) - half - edge; r.half = half; r.own = own; r.still = still; r.calm = calm; r.level = mix(bed - Math.min(bankHeight(own), Math.max(0.3, 0.5 * bed)), stands, still); r.rel = profile(c.off, c.side, half, clamp(5 * c.turn * half, -1, 1) * (1 - calm), pool, smooth(1.5, 5, room / half) * (1 - wild) * clamp(0.85 + 1.2 * _edge[0], 0.2, 1.6), edge, wild * clamp(0.7 + c.side * (0.9 * _edge[1] + 0.9 * _edge[2]), 0.1, 1.6));
+      r.fall = slope * c.fast * (1 - calm); r.white = (1 - calm) * whitewater(C, c, wild, steps, slope, half, Math.min(1, Math.abs(c.off) / half), half * (1.6 * _edge[3] + 1.2 * _edge[4])); r.x = c.tx * ux + c.ty * ax; r.y = c.tx * uy + c.ty * ay; r.z = c.tx * uz + c.ty * az;
       r.side = c.side; r.seed = Math.round(l[o + 24] * 1023); r.meets = met ? Math.round(Math.abs(code) % 1 * 1024 - 0.5) : -1; r.from = Math.sign(code); r.ends = met ? smooth(stop + PAST - 25, stop + PAST, c.s) : 0; r.far = told; r.out = smooth(0.5, 1, 1 + out / reach);
       // the other arm of a bend counts for the less the further off it is
       if (lap) { const less = Math.min(1, C.more ** 2 + 4 * (1 - Math.abs(c.side))); r.rel += RISES * less; r.edge += MERGE * less; r.seed = -2; }
@@ -602,12 +620,12 @@ export class Landform {
     F.far = far; if (!count) return false;
     let own = 0; for (let i = 1; i < count; i++) if (_reach[i].edge < _reach[own].edge) own = i;
     const best = _reach[own], down = (r) => { let h = r.level; for (let i = 0; i < count; i++) if (_reach[i].half > 1.4 * r.half || _reach[i].seed === r.meets) h = Math.min(h, _reach[i].level + MOUTH * Math.max(0, _reach[i].edge)); return h; };
-    F.edge = best.edge; F.near = 1e5; F.half = F.level = F.fall = F.white = F.x = F.y = F.z = F.ends = 0; let all = 0, rel = 1e4;
+    F.edge = best.edge; F.near = 1e5; F.still = F.calm = F.half = F.level = F.fall = F.white = F.x = F.y = F.z = F.ends = 0; let all = 0, rel = 1e4;
     for (let i = 0; i < count; i++) {
       const r = _reach[i], h = down(r), u = 1 - (r.edge - best.edge) / MERGE, w = u > 0 ? u * u : 0; rel = Math.min(rel, r.rel + h); F.near = Math.min(F.near, apart(r.edge, r.half, low)); all += w;
-      F.half += w * r.half; F.level += w * h; F.fall += w * r.fall; F.white += w * r.white; F.x += w * r.x; F.y += w * r.y; F.z += w * r.z; F.ends += w * r.ends;
+      F.half += w * r.own; F.still += w * r.still; F.calm += w * r.calm; F.level += w * h; F.fall += w * r.fall; F.white += w * r.white; F.x += w * r.x; F.y += w * r.y; F.z += w * r.z; F.ends += w * r.ends;
     }
-    if (all !== 1) { all = 1 / all; F.half *= all; F.level *= all; F.fall *= all; F.white *= all; F.ends *= all; const l = 1 / Math.sqrt(F.x * F.x + F.y * F.y + F.z * F.z + 1e-12); F.x *= l; F.y *= l; F.z *= l; }
+    if (all !== 1) { all = 1 / all; F.half *= all; F.still *= all; F.calm *= all; F.level *= all; F.fall *= all; F.white *= all; F.ends *= all; const l = 1 / Math.sqrt(F.x * F.x + F.y * F.y + F.z * F.z + 1e-12); F.x *= l; F.y *= l; F.z *= l; }
     F.rel = rel - F.level;
     return true;
   }
@@ -619,10 +637,10 @@ export class Landform {
   channel(near, lie, much, out) {
     const F = _flow, high = bankHeight(F.half);
     // where it comes out onto the floor of a lower valley it runs down that
-    const over = F.level + 0.8 * high - lie.h; if (over > 0) F.level -= over;
-    const gone = Math.min(1, smooth(GONE[0], GONE[1], near - F.level) + smooth(GONE[2], GONE[3], over) + F.ends), edge = F.edge + 2.2 * gone * (F.half + 3);
+    const over = (F.level + 0.8 * high - lie.h) * (1 - F.still); if (over > 0) F.level -= over;
+    const gone = Math.min(1, smooth(GONE[0], GONE[1], near - F.level) + smooth(GONE[2], GONE[3], over) + F.ends + F.calm * smooth(42, 58, lie.floor)), rise = Math.max(near - F.level - CLIFF, 0.12 * (lie.floor - 35)), bluff = F.calm && F.calm * smooth(-3, 1, rise); let edge = F.edge + 2.2 * gone * (F.half + 3); if (bluff > 0) edge = mix(edge, Math.max(edge, 2 * rise), bluff);
     if (over > 0) { F.fall = Math.max(F.fall, -(lie.gx * F.x + lie.gy * F.y + lie.gz * F.z)); }
-    let rel = F.rel, to = F.level; if (gone > 0) rel = mix(rel, Math.max(rel, 1), gone); if (edge > 0) rel = Math.max(rel, 0.02);
+    let rel = bluff > 0 ? mix(F.rel, Math.max(F.rel, 0.5 * rise), bluff) : F.rel, to = F.level; if (gone > 0) rel = mix(rel, Math.max(rel, 1), gone); if (edge > 0) rel = Math.max(rel, 0.02);
     if (rel > 0) { to = Math.min(near, F.level + rel); to = Math.max(to, F.level + Math.min(rel, 0.35) - 0.12 * Math.max(0, edge - 3)); }
     out.river = Math.min(edge + F.near - F.edge, F.far); out.half = F.half; out.rel = rel; out.fall = F.fall; out.white = F.white; out.fx = F.x; out.fy = F.y; out.fz = F.z;
     return mix(near, to, much * (1 - gone));
@@ -665,10 +683,20 @@ export class Landform {
   // is too coarse to hold. The land hardly rises there, so that a few metres
   // move the sea for miles; a steep coast stays where it is.
   ragged(x, y, z, see, h) {
-    const low = 1 - smooth(RAGGED_TO[0], RAGGED_TO[1], Math.abs(h)); if (!low) return h;
+    const low = 1 - smooth(RAGGED_TO[0], RAGGED_TO[1], Math.abs(h)); return low ? h + low * this.rags(x, y, z, see) : h;
+  }
+
+  rags(x, y, z, see) {
     const N = this.noise; let sum = 0;
     for (let i = 0; i < RAGGED.length; i++) { const w = RAGGED[i], f = this.R / w[0], lod = admit(f, see); if (!lod) break; sum += lod * w[1] * N.noise(x * f + i * 17, y * f - 9, z * f + 31); }
-    return h + low * sum;
+    return sum;
+  }
+
+  // A lake is level all the same: how high to lay its water at the place kept in
+  // _raw for that to make it stand so many metres high.
+  smoothed(to) {
+    if (Math.abs(to) > RAGGED_TO[1] + 40) return to; if (!_raw.known) { _raw.known = true; _raw.sum = this.rags(_raw.x, _raw.y, _raw.z, _raw.see); }
+    return unragged(to, _raw.sum);
   }
 
   // Uneven ground: swells and hummocks no slope accounts for.
@@ -685,10 +713,17 @@ export const BEDS = [270, 78, 21], SWELLS = [[260, 3.2], [97, 1.3], [36, 0.5], [
 export const RAGGED = [[86000, 19], [37000, 13], [16000, 8.5], [7000, 5.2], [3100, 3], [1400, 1.5]], RAGGED_TO = [10, 80];
 const PIECES = LOCAL + MOST, scratch = () => new Float64Array(PIECES);
 const _a = {}, _c = {}, _e = {}, _n = {}, _p = {}, _low = { h: 0, q: 0, foot: 0 }, _pair = [0, 0, 0], _wx = [0, 0, 0, 0], _wy = [0, 0, 0, 0], _l = new Float64Array(LOCAL * STRIDE), _s = new Float64Array(PIECES * STRIDE), _at = new Float64Array(PIECES * 5), _at2 = new Float64Array(PIECES * 5), _off = new Float64Array(PIECES), _least = new Float64Array(5), _least2 = new Float64Array(5);
+// The height that RAGGED, being `sum` there, lifts to `to`: ragged() backwards
+function unragged(to, sum) {
+  let h = to; const wide = RAGGED_TO[1] - RAGGED_TO[0];
+  for (let i = 0; i < 4; i++) { const t = clamp((Math.abs(h) - RAGGED_TO[0]) / wide); h -= (h + sum * (1 - t * t * (3 - 2 * t)) - to) / Math.max(0.3, 1 - Math.sign(h) * sum * 6 * t * (1 - t) / wide); }
+  return h;
+}
+const _raw = { x: 0, y: 0, z: 0, see: 0, sum: 0, known: false };
 const _from = { a: null, b: null, split: 0, m: 0 }, _down = { x: 0, y: 0, z: 0 }, _drift = new Float64Array(3 * DRIFT.length), _edge = new Float64Array(EDGES.length), _wind = {}, _here = {}, _own = [0, 0, 0];
 // so many pieces of rivers may meet in one place, and beyond so many metres nobody asks how far it is to a hair
 export const NEAR = 8, FAR = 60;
-const flow = () => ({ edge: 0, near: 0, half: 0, level: 0, rel: 0, fall: 0, white: 0, x: 0, y: 0, z: 0, side: 0, seed: 0, meets: -1, from: 0, ends: 0, far: 0, out: 0 }), _flow = flow(), _reach = Array.from({ length: NEAR }, flow), _meet = { at: 2, side: 0, seed: 0 }, _ball = new Float64Array(LOCAL / 3), _brooks = new Int32Array(LOCAL / 3), _rivers = new Int32Array(9), _cells = new Int32Array(LOCAL / 3), _about = new Int32Array(LOCAL / 3 * 10);
+const flow = () => ({ edge: 0, near: 0, half: 0, own: 0, still: 0, calm: 0, level: 0, rel: 0, fall: 0, white: 0, x: 0, y: 0, z: 0, side: 0, seed: 0, meets: -1, from: 0, ends: 0, far: 0, out: 0 }), _flow = flow(), _reach = Array.from({ length: NEAR }, flow), _meet = { at: 2, side: 0, seed: 0 }, _ball = new Float64Array(LOCAL / 3), _brooks = new Int32Array(LOCAL / 3), _rivers = new Int32Array(9), _cells = new Int32Array(LOCAL / 3), _about = new Int32Array(LOCAL / 3 * 10);
 // Whether one piece of a brook crosses a piece of another, or of a river
 // (`sure`): the first of them along it is kept. As seen from its start.
 function meeting(s, o, r, e, sure) {

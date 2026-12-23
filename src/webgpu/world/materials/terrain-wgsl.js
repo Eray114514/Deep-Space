@@ -699,6 +699,37 @@ fn streamFroth(at: vec3f, run: vec3f, size: f32, beat: f32) -> f32 {
   let first = bubbles((at - run * (life - 0.5)) * size); let second = bubbles((at - run * (fract(beat + 0.5) - 0.5)) * size + 17.3);
   return mix(first, second, smoothstep(0.35, 0.65, next));
 }
+// Where a river tumbles, white water is drawn out below every stone and ledge:
+// whole at its head, parted into threads further down, gone after a few metres.
+// What has gone under makes it milky, white or not. A size of it is gone before
+// a pixel spans it, and leaves its share of the water behind, evenly.
+// white: how much of it there is to be, 0 to 1. deep: metres of water.
+struct Froth { white: f32, milk: f32, thick: f32, lean: vec3f }
+fn whiteWater(plot: vec3f, trail: vec3f, run: vec3f, whole: f32, deep: f32, shaken: vec3f, mean: f32, time: f32) -> Froth {
+  let k0 = 1.0 - smoothstep(0.08, 0.26, mean); let k1 = 1.0 - smoothstep(0.050, 0.17, mean); let k2 = 1.0 - smoothstep(0.018, 0.06, mean); let k3 = 1.0 - smoothstep(0.012, 0.04, mean); let k4 = 1.0 - smoothstep(0.005, 0.018, mean);
+  // (there is most of it where the stones come near the top, hardly any over a pool)
+  let white = smoothstep(0.03, 0.75, whole) * mix(1.0, 0.45, smoothstep(0.35, 1.3, deep));
+  var tail = 0.0; var lean = vec3f(0.0); var fibre = 0.0; var fleck = 0.0; var lace = 0.5;
+  if (k0 > 0.0) {
+    tail = -1.0; for (var i = 0; i < 10; i++) { let s = terrainFieldGradient((plot - trail * (0.29 * f32(i))) * 2.1); let t = s.w - 0.033 * f32(i); if (t > tail) { tail = t; lean = s.xyz * (0.45 - 0.045 * f32(i)); } }
+    tail += 0.9 * (terrainField(plot.yzx * 0.62 + 8.0) - 0.5) - 0.62;
+  }
+  if (k1 > 0.0) { for (var i = -2; i <= 2; i++) { let s = streamRipple((shaken + trail * (0.15 * f32(i))).yzx, run.yzx * 0.9, 7.5, time * 0.46 + 0.7); fibre += 0.2 * (s.w - 0.5); lean += s.zxy * (0.10 * k1); } }
+  if (k2 > 0.0) { for (var i = -1; i <= 1; i++) { let s = streamRipple((shaken + trail * (0.045 * f32(i))).zxy, run.zxy * 0.7, 21.0, time * 0.63 + 0.3); fleck += 0.3333 * (s.w - 0.5); lean += s.yzx * (0.07 * k2); } }
+  if (k3 > 0.0) { lace = mix(0.5, 0.6 * streamFroth(shaken, run * 0.5, 13.0, time * 0.62 + 0.4) + 0.4 * mix(0.5, streamFroth(shaken.zxy, run.zxy * 0.25, 37.0, time * 1.1 + 0.8), k4), k3); }
+  let body = 1.25 * tail + 0.56 * white - 0.36; let thread = 1.7 * k1 * fibre + 1.0 * k2 * fleck + 0.5 * (lace - 0.5);
+  let wide = 0.13 + 0.09 * (1.0 - k1) + 0.05 * (1.0 - k2);
+  // (from afar it still comes and goes: no riffle is white from bank to bank)
+  let k5 = 1.0 - smoothstep(0.45, 1.5, mean); var broken = 0.5;
+  if (k5 > 0.0 && k0 < 1.0) { let at = plot.yzx * 0.62 + 8.0; let on = trail.yzx * 0.62; broken = mix(0.5, smoothstep(0.34, 0.66, 0.3 * (terrainField(at) + terrainField(at - on) + terrainField(at - 2.0 * on)) + 0.4 * terrainField(plot.zxy * 0.19 + 3.0) - 0.15), k5); }
+  let share = 0.50 * (0.3 + 0.7 * white) * (0.22 + 0.96 * broken) * saturate(white + 1.8 * (broken - 0.5) * white * (1.0 - white));
+  var out: Froth; let here = smoothstep(0.0, 0.12, white);
+  out.white = mix(share, here * smoothstep(-wide, wide, body + thread), k0);
+  out.milk = mix(0.55 * white * (0.5 + broken), here * smoothstep(-0.60, 0.20, body + 0.3 * thread), k0);
+  out.thick = saturate(0.45 + k0 * (0.8 * body + 1.2 * thread));
+  out.lean = lean * (0.55 * k0 * here);
+  return out;
+}
 // The surface of a river, and how much water there is in front of its bed.
 // Ripples run with the stream, small in a pool and choppy where it falls. A
 // size of ripple is gone before a pixel spans it, but the water is no smoother
@@ -724,8 +755,9 @@ fn streamSurface(ground: GroundSample, plot: vec3f, span: f32, px: vec3f, py: ve
   // (and where no wind comes down to it the water lies slick)
   let stirred = 0.45 + 1.1 * smoothstep(0.30, 0.72, 0.6 * terrainField(plot.zxy * 0.037 + 9.1) + 0.4 * reach);
   let riffle = max(smoothstep(0.003, 0.045, fall * (0.4 + 1.2 * reach)), 0.8 * ground.white);
-  let swell = 0.28 * stirred + 1.25 * riffle; let ripple = U.uScanFrame * (a.xyz * 0.044 * coarse + b.yzx * 0.056 * fine) * swell;
-  gRipple = ripple - up * dot(ripple, up); gChop = (0.021 * stirred + 0.13 * riffle) * (1.0 - 0.45 * coarse - 0.3 * fine);
+  let open = smoothstep(18.0, 160.0, -ground.river); // (over wide water the wind has its way)
+  let swell = (0.28 + 0.30 * open) * stirred + 1.25 * riffle; let ripple = U.uScanFrame * (a.xyz * 0.044 * coarse + b.yzx * 0.056 * fine) * swell;
+  gRipple = ripple - up * dot(ripple, up); gChop = ((0.021 + 0.014 * open) * stirred + 0.13 * riffle) * (1.0 - 0.45 * coarse - 0.3 * fine);
   gRun = Stream(a, b, seen, flow, run, way, reach, riffle, grain, mean, near, fine, coarse);
   // The sight is bent as it goes under, and by every ripple a little more: the
   // bed is seen further off than the place it goes under at.
@@ -748,6 +780,8 @@ fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   for (var i = 0; i < 7; i++) {
     let top = 15.0 + 0.07 * reach; open *= 1.0 - woodStandAt(here + level * reach, 0.0) * (1.0 - smoothstep(top - 8.0, top, reach * climb)); reach *= 1.8;
   }
+  // (one that is no more than a few steps across mirrors its own banks)
+  open *= smoothstep(0.35, 1.2, climb * max(pow(gDepth * 3.45, 1.43), 0.35) * 1.1);
   if (lights.numDirectionalLights == 0u) { return mix(U.uCanopyC * dome * 0.5, sky, open); }
   let sun = lights.directionalLights[0]; let toSun = U.uTerrainViewToLocal * sun.direction; let lit = sun.color * (0.10 + 0.24 * saturate(0.5 - 0.5 * dot(level, toSun))) * smoothstep(-0.02, 0.12, dot(up, toSun)) * 0.3183;
   let hills = select(1.0, surfaceMacroTerrainShadow(vLocalPos, ray), climb < 0.7);
@@ -1434,8 +1468,12 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     gSand = cover.strand * (1.0 - cover.stony);
     gStrand = select(cover.strand, 1.0, shoreHeight < 0.0 && shoreHeight > -30.0);
     gShoreStony = cover.stony;
-    gBrink = ground.weight * smoothstep(-0.02, 0.06, hgt - U.uT0) * (1.0 - cover.snow);
-    gStream = gBrink * (1.0 - smoothstep(-0.55, 0.55, ground.river / max(pixelMetres, 0.35)));
+    gBrink = ground.weight * smoothstep(-0.45, -0.35, hgt - U.uT0) * (1.0 - cover.snow);
+    // (from further off than its grass is drawn, what grows on a bank still hides
+    // the water behind it from whoever looks across)
+    let sight = normalize(terrainDetailPosition()); let steep_ = max(abs(dot(sight, nd)), 0.12); let aside = abs(dot(sight, cross(nd, ground.way)));
+    let hidden = 0.45 * smoothstep(0.12, 0.45, pixelMetres) * min(aside / steep_, 3.0);
+    gStream = gBrink * (1.0 - smoothstep(-0.55, 0.55, (ground.river + hidden) / max(pixelMetres, 0.35)));
     gBrink *= 1.0 - smoothstep(0.15, 0.50, pixelMetres);
     if (gStream > 0.003 || (gBrink > 0.0 && ground.rel < 0.08)) { streamSurface(ground, plot, pixelMetres, placeDx, placeDy); }
     if (ground.river < 12.0 && ground.weight > 0.0 && shoreHeight > 0.0) {
@@ -2500,25 +2538,12 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   if (gStream > 0.003) {
     let up = normalize(vLocalPos); let time = U.uGroundPage.z; let fall = ground.fall; let stream = gRun; let span = max(length(dpdx(vViewPosition)), length(dpdy(vViewPosition)));
     let inside = saturate(gDepth / 0.12);
-    // White only where it tumbles: over its riffles, in streaks drawn out along
-    // the stream with dark water between them, great ones made up of small ones.
-    // It is thin at the edges, like smoke, and there it is a lace of bubbles.
-    gFoam = ground.white * inside; var heaped = vec3f(0.0);
+    gFoam = ground.white * inside; var heaped = vec3f(0.0); var milk = 0.0;
     if (gFoam > 0.001) {
-      let mass = 1.0 - smoothstep(0.25, 0.90, stream.mean); let broad = 1.0 - smoothstep(0.08, 0.34, stream.mean); let some = 1.0 - smoothstep(0.03, 0.11, stream.mean); let small = 1.0 - smoothstep(0.02, 0.07, stream.mean); let least = 1.0 - smoothstep(0.006, 0.02, stream.mean);
-      let trail = stream.way * U.uScanFrame; let shaken = plot + (stream.a.xyz * 0.020 + stream.b.yzx * 0.012);
-      var raft = vec4f(0.0); var fibre = vec4f(0.0); var fleck = vec4f(0.0); var lace = 0.5;
-      if (mass > 0.0) { for (var i = -2; i <= 2; i++) { raft += 0.2 * streamRipple(plot + trail * (0.55 * f32(i)), stream.run * 0.9, 1.35, time * 0.31); } }
-      if (broad > 0.0) { for (var i = -2; i <= 2; i++) { fibre += 0.2 * streamRipple((shaken + trail * (0.20 * f32(i))).yzx, stream.run.yzx * 0.9, 4.1, time * 0.46 + 0.7); } }
-      if (some > 0.0) { for (var i = -1; i <= 1; i++) { fleck += 0.3333 * streamRipple((shaken + trail * (0.075 * f32(i))).zxy, stream.run.zxy * 0.7, 12.5, time * 0.63 + 0.3); } }
-      if (small > 0.0) { lace = mix(0.5, 0.6 * streamFroth(shaken, stream.run * 0.5, 13.0, time * 0.62 + 0.4) + 0.4 * mix(0.5, streamFroth(shaken.zxy, stream.run.zxy * 0.25, 37.0, time * 1.1 + 0.8), least), small); }
-      // (what is too fine to be drawn leaves the edge as soft as it was)
-      let torn = 0.5 + 2.1 * mass * (raft.w - 0.5) + 1.9 * broad * (fibre.w - 0.5) + 1.3 * some * (fleck.w - 0.5) + 0.9 * (lace - 0.5);
-      let cover = min(gFoam * (0.72 + 0.9 * (stream.reach - 0.5)), 0.70); let soft = 0.30 + 0.05 * (1.0 - some) + 0.05 * (1.0 - broad) + 0.10 * (1.0 - mass);
-      gFroth = mix(0.5, smoothstep(0.30, 1.10, torn), broad); heaped = U.uScanFrame * (fibre.zxy * (0.45 * broad) + fleck.yzx * (0.40 * some));
-      gFoam = 0.92 * smoothstep(1.06 - cover - soft, 1.06 - cover + soft, torn) * smoothstep(0.0, 0.12, cover); heaped = (heaped - up * dot(heaped, up)) * gFoam;
+      let froth = whiteWater(plot, stream.way * U.uScanFrame, stream.run, gFoam, gDepth, plot + (stream.a.xyz * 0.020 + stream.b.yzx * 0.012), stream.mean, time);
+      gFoam = 0.92 * froth.white; gFroth = froth.thick; milk = froth.milk; heaped = -(U.uScanFrame * froth.lean); heaped -= up * dot(heaped, up);
     }
-    normal = normalize(mix(normal, normalize((up + gRipple * (1.0 + gFoam) + heaped + stream.way * fall) * U.uTerrainViewToLocal), smoothstep(0.0, 0.6, gStream)));
+    normal = normalize(mix(normal, normalize((up + gRipple * (1.0 + milk) + heaped + stream.way * fall) * U.uTerrainViewToLocal), smoothstep(0.0, 0.6, gStream)));
     // Sunlight wavers on its way to the bed, so that the edge of a shade moves
     // with the water, and is drawn together there into a net of bright lines.
     // What the water throws back is sparks, for as long as the eye can tell
@@ -2531,7 +2556,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     // Light comes down through the water and goes back up through it.
     let eye = max(dot(normalize(terrainDetailPosition()), -up), 0.02); let sun = saturate(dot(up, U.uCanopySun));
     let path = gDepth * (inverseSqrt(1.0 - 0.5625 * (1.0 - eye * eye)) + inverseSqrt(1.0 - 0.5625 * (1.0 - sun * sun)));
-    diffuseColor = vec4f(mix(diffuseColor.rgb, mix(runningWater(diffuseColor.rgb, path, up, vSurfaceHeight - U.uT0), vec3f(0.60, 0.635, 0.65) * (0.42 + 0.78 * gFroth), gFoam), gStream), diffuseColor.a);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, mix(mix(runningWater(diffuseColor.rgb, path, up, vSurfaceHeight - U.uT0), vec3f(0.115, 0.165, 0.150), 0.75 * milk), vec3f(0.47, 0.50, 0.50) * (0.55 + 0.70 * gFroth), gFoam), gStream), diffuseColor.a);
     // (what is half stone, half water glitters no more than the stone)
     roughnessFactor = mix(roughnessFactor, mix(sqrt(0.008 + 1.3 * gChop), 0.6, gFoam), gStream * gStream * gStream);
   }

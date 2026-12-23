@@ -16,6 +16,7 @@ import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 import { clearSkyWGSL, hazeOver, skyDust } from './clear-sky-wgsl.js';
 import { GROUND_LOOKUP } from '../ground-pages-wgsl.js';
+import { SILTY } from '../../../landform/channel.js';
 
 const OCEAN_LAYOUT = [
   ['uFilm', 'vec4f'], ['uDeckEye', 'vec4f'], ['uDeckShell', 'vec2f'], ['uGroundPage', 'vec4f'],
@@ -163,6 +164,7 @@ fn oceanWaveField(relativePosition: vec3f, footprint: f32) -> vec4f {
 fn synopticCoverage(encoded: f32, transitionWidth: f32) -> f32 {
   return smoothstep(-transitionWidth, transitionWidth, (encoded - 0.5) * 4.0);
 }
+const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_SHOWS = vec3f(${SILTY.shows});
 var<private> gWaterFoam: f32 = 0.0;
 var<private> gWaterWakeFoam: f32 = 0.0;
 var<private> gWaterLangmuir: f32 = 0.0;
@@ -782,8 +784,10 @@ struct VOut {
     // Modulate depth with a broad stochastic swash field and the actual
     // geometric crest so the coverage, wet band and foam never collapse
     // to a ruler-straight material boundary.
-    let swashField = (detailSample.r - 0.5) * 2.6
-      + (detailSample.g - 0.5) * 1.2 + vWaveHeight * 0.42;
+    // (off the mouth of a river the sea is the river's: smooth, and thick with soil)
+    let fresh = shore.z;
+    let swashField = ((detailSample.r - 0.5) * 2.6
+      + (detailSample.g - 0.5) * 1.2) * (1.0 - 0.85 * fresh) + vWaveHeight * 0.42;
     let edgeDepth = vDepth + swashField;
     // Kilometre-wide triangles can interpolate a dry cape across a
     // deep inlet. Opaque terrain already occludes inland water. Let it
@@ -866,7 +870,7 @@ struct VOut {
     let sediment = exp(-opticalDepth / (9.0 + 45.0 * plume)) * (0.16 + 0.84 * plume)
       * smoothstep(0.0, 5.0, opticalDepth);
     let waterPath = opticalDepth * (1.0 + inverseSqrt(0.438 + 0.562 * viewCos * viewCos));
-    let transmission = exp(-(U.uAbsorption + 0.085 * sediment) * waterPath);
+    let transmission = exp(-mix(U.uAbsorption + 0.085 * sediment, SILTY_DIMS, fresh) * waterPath);
     let shelfSpan = max(60.0, U.uShelfSpan * (0.38 + current.y * 0.14));
     let innerShelf = 1.0 - exp(-opticalDepth * 0.052);
     let outerShelf = 1.0 - exp(-opticalDepth * 1.65 / shelfSpan);
@@ -876,6 +880,8 @@ struct VOut {
     let pigment = mix(U.uDeepC, U.uWaterSssColor * 0.28, 0.48);
     body = mix(body, pigment, plume * 0.14 * (1.0 - outerShelf));
     body = mix(body, mix(U.uShallowC, U.uShoreTint, 0.34) * 0.72, sediment * 0.62);
+    // (where the two mix it is milky, neither brown nor clear)
+    body = mix(body, mix(SILTY_SHOWS, vec3f(0.100, 0.122, 0.084), 1.0 - smoothstep(0.40, 1.0, fresh)), fresh);
     diffuseColor = vec4f(body, diffuseColor.a);
 
     // A shoaling front runs toward decreasing depth. Vary its spacing with
@@ -898,7 +904,7 @@ struct VOut {
       let surf = (1.0 - smoothstep(0.25, breakerDepth * 1.5, dep))
         * smoothstep(0.28, 0.72, 0.33 + alongShoreBreak * 0.52 + incidentCrest * 0.6);
       let swash = (1.0 - smoothstep(0.04, 1.5, dep)) * (0.32 + 0.68 * bore);
-      shoreFoam = (swash + surf * (white + 0.14)) * (0.18 + pores * 0.82) * shoreFade * U.uFoamK;
+      shoreFoam = (swash + surf * (white + 0.14)) * (0.18 + pores * 0.82) * shoreFade * U.uFoamK * (1.0 - fresh);
     }
     // Cap the windward face in broken groups. Foam density changes with sea
     // state and local fetch. No crest whitens below a gentle breeze, and

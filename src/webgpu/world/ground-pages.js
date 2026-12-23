@@ -11,7 +11,7 @@ import { FIELD, GROUND_PASSES, MARKS, PAGE, RIM, RING, SLOT, TILES } from './gro
 
 const HALF_PI = Math.PI / 2;
 export const PAGE_BYTES = 1024, BATCH = 24;
-const PASSES = ['rivers', 'springs', 'tributaries', 'confluences', 'heads', 'ravines', 'points', 'gather', 'lands', 'finish'];
+const PASSES = ['rivers', 'springs', 'tributaries', 'confluences', 'heads', 'ravines', 'points', 'gather', 'lands', 'mouths', 'plumes', 'finish'];
 // Pixels to a texel at which a level gives way to the next coarser one
 const HANDOVER = 2 ** 0.3;
 export const axes = [
@@ -229,7 +229,7 @@ export class GroundPages {
     I[o + 23] = points; if (points > MARKS) throw Error('ground points ' + points);
     const lines = (count) => [Math.ceil(count / 64)], square = (count) => [Math.ceil(count / 8), Math.ceil(count / 8)];
     const nodes = (k) => tier >= k && lines((grid[k + 1][2] + 2) * (grid[k + 1][3] + 2)), cells = (k) => tier >= k && lines(grid[k + 1][2] * grid[k + 1][3]);
-    return { rivers: cells(-1), springs: nodes(0), tributaries: cells(0), confluences: step * R < 12 && cells(0), heads: nodes(1), ravines: cells(1), points: points > 0 && lines(points), gather: listed && [Math.ceil(TILES / 4), Math.ceil(TILES / 4)], lands: square(FIELD), finish: square(SLOT) };
+    return { rivers: cells(-1), springs: nodes(0), tributaries: cells(0), confluences: step * R < 12 && cells(0), heads: nodes(1), ravines: cells(1), points: points > 0 && lines(points), gather: listed && [Math.ceil(TILES / 4), Math.ceil(TILES / 4)], lands: square(FIELD), mouths: step * R < 1500 && [1], plumes: step * R < 1500 && square(FIELD), finish: square(SLOT) };
   }
 
   upload() {
