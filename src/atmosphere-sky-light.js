@@ -244,6 +244,10 @@ export function openSky(planet, point, out = makeOpenSky(), gaze = null) {
   Object.assign(out, { altitude, glow: 0, noon: 0, sunMu: -1, turned: 1 });
   for (const key of [...VIEWS, ...SURFACES, 'lowDeck', 'highDeck']) out[key].fill(0);
   for (const sum of _noon) sum.fill(0);
+  // (whether it is day down there matters out in space as well)
+  for (const { localDirection } of field?.sources || []) {
+    out.sunMu = Math.max(out.sunMu, Math.min(1, Math.max(-1, point.dot(localDirection) / r)));
+  }
   if (altitude > light.air.topAltitudeMeters) return out;
   let around = 0, ahead = 0;
   // Five degrees up, where most of what a level look takes in begins.
@@ -255,7 +259,6 @@ export function openSky(planet, point, out = makeOpenSky(), gaze = null) {
     const energy = irradianceFraction * (field.radianceScale ?? 3.2);
     const colour = [colorValue.r * energy, colorValue.g * energy, colorValue.b * energy];
     const add = (into, from, share = 1) => { for (let k = 0; k < 3; k++) into[k] += from[k] * colour[k] * share; };
-    out.sunMu = Math.max(out.sunMu, mu);
     out.glow += luma(light.glow(altitude, mu, _ray)) * luma(colour);
     out.noon += luma(light.glow(altitude, NOON, _ray)) * luma(colour);
     VIEWS.forEach((key, view) => {
