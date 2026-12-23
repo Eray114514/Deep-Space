@@ -131,7 +131,7 @@ export function buildPlumePatch(rng, levelName, target) {
     strand(axis, 0.017, 0.94, 2, rng() * 3);
     for (let k = 0; k < 11; k++) {
       const up = k / 11, out = flat(side + ((k * 2.39996323) % TURN - Math.PI) * (0.66 - 0.34 * up));
-      strand(bough(axis(0.02 + 0.60 * up), out, span * (0.84 - 0.44 * up) * (0.82 + 0.36 * rng()), lean + 0.06 + 0.34 * (1 - up) * rng(), lean + 0.34 + nod * (0.7 + 0.8 * rng()), 1.3), 0.012 + 0.006 * rng(), 0.88 + 0.26 * rng(), k === 1 || k === 5 ? 1 : 0, rng() * 3);
+      strand(bough(axis(0.02 + 0.60 * up), out, span * (0.84 - 0.44 * up) * (0.82 + 0.36 * rng()), lean + 0.06 + 0.34 * (1 - up) * rng(), lean + 0.34 + nod * (0.7 + 0.8 * rng()), 1.3), 0.012 + 0.006 * rng(), 0.88 + 0.26 * rng(), k % 3 === 1 ? 1 : 0, rng() * 3);
     }
   });
   else feet.forEach((foot, i) => {

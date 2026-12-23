@@ -541,7 +541,9 @@ ${band ? SWARD_BAND_WGSL + BAND_VERTEX_WGSL : /* wgsl */`fn scatterVertex(positi
   out.vScatterKeep = ${card ? 'scatterKeep(instanceMatrix, vec3f(placed[0].w, placed[1].w, placed[2].w))' : patchWind ? 'vec3f(1.0, 1.0, fract(fade))' : 'vec3f(1.0, 1.0, placed[2].w)'};
 ${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
 ${morph ? `  let row = floor(leafCode / 256.0);
-  out.vMapUv = (vec2f(leafCode - row * 256.0, row) - vec2f(127.0, 1.0)) / 127.0;` : ''}
+  out.vMapUv = (vec2f(leafCode - row * 256.0, row) - vec2f(127.0, 1.0)) / 127.0;${patchWind ? `
+  // (the heads of the middle level lose their soft edges on the way to the far one)
+  if (row > 299.0) { out.vMapUv.x *= 1.0 - placed[0].w; }` : ''}` : ''}
   out.vColor = vec4f(1.0);
 ${patchWind ? `  // The heads of silver grass say by a colour below zero that they are silk
   // (procgen/plume-grass.js). It is their own whatever the ground is, times what
@@ -661,9 +663,10 @@ ${morph ? `  // Evaluate fine venation only while resolvable. Measure the footpr
   let uv = in.vMapUv;
   let footprint = fwidth(uv);
   ${patchWind ? `if (uv.y > 1.2) {
-    // a strand of a head: hairs off a thread, which is the darker for being thick
+    // a strand of a head: hairs off a thread, which is the darker for being thick. From farther
+    // off it is soft at its edges: a few broad ones stand for all there, and would be a fork
     let whole = smoothstep(7.0, 12.0, in.vFogDepth);
-    let hair = mix(silkHair(uv.x, (uv.y * 127.0 - 199.0) / 50.0, footprint * vec2f(1.0, 2.54)), 1.0, whole);
+    let hair = mix(silkHair(uv.x, (uv.y * 127.0 - select(199.0, 299.0, uv.y > 2.2)) / 50.0, footprint * vec2f(1.0, 2.54)), saturate(1.25 - 1.15 * abs(uv.x)), whole);
     if (hair < scatterGrain(floor(in.position.xy) + vec2f(11.0, 43.0))) { discard; }
     diffuseColor = vec4f(diffuseColor.rgb * mix(mix(0.62, 1.22, smoothstep(0.0, 0.6, abs(uv.x))), 1.0, whole), diffuseColor.a);
   } else ` : ''}if (uv.y >= 0.0 && in.vFogDepth < 6.0) {
