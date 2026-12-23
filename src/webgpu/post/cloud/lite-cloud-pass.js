@@ -11,7 +11,7 @@ import { WgslPass } from '../wgsl-pass.js';
 import { BREAKUP, FOLDS, setLows } from './cloud-field-wgsl.js';
 import { ThermalVolume } from './thermal-volume.js';
 import { ThermalMarchPass } from './thermal-march-pass.js';
-import { thermalLayout, thermalShadow, thermalFieldTextures } from './thermal-field-wgsl.js';
+import { thermalLayout, thermalShadow, thermalFieldTextures, thermalShadowTextures } from './thermal-field-wgsl.js';
 import { thermalNoise } from './thermal-noise.js';
 import { thermalTexture } from './thermal-forms.js';
 import { CloudLightVolume, gridSize } from './cloud-light-volume.js';
@@ -452,12 +452,13 @@ export class LiteCloudPassWebGPU {
     this.resolveUniforms.uThermal.value = this.volume ? 1 : 0;
     this.lightVolume = this.volume || new CloudLightVolume(this.renderer, this.marchUniforms, steps);
     const layout = this.volume ? [...cloudShadowUniformLayout, ...thermalLayout] : cloudShadowUniformLayout;
+    if (this.volume) for (const { uniform } of Object.values(thermalShadowTextures)) this.shadowUniforms[uniform] = this.marchUniforms[uniform];
     this.shadowPass = new WgslPass(this.renderer, {
       label: 'LiteCloudShadowWebGPU',
       code: this.volume ? thermalShadow(layout) : cloudShadowWGSL,
       uniforms: this.shadowUniforms,
       layout,
-      textures: this.volume ? thermalFieldTextures : cloudShadowTextures,
+      textures: this.volume ? thermalShadowTextures : cloudShadowTextures,
     });
   }
 
@@ -773,7 +774,7 @@ export class LiteCloudPassWebGPU {
     const weather = u.uCloudTex.value;
     const surface = u.uSurfaceTex.value;
     if (cruise && this.historyValid && cache.age < reuseFrames
-      && cache.planet === planet && extent === u.uShadowExtent.value
+      && cache.planet === planet && extent === u.uShadowExtent.value && cache.edition === this.volume?.relief.edition
       && weather === cache.weather && weather.version === cache.version
       && surface === cache.surface && surface.version === cache.surfaceVersion
       && camera.distanceToSquared(cache.eye) < reuseDistance ** 2
@@ -810,6 +811,7 @@ export class LiteCloudPassWebGPU {
     if (cruise) {
       // A clipped wedge could reveal an unrendered region on a turn.
       cache.planet = planet;
+      cache.edition = this.volume?.relief.edition;
       cache.eye.copy(camera);
       cache.sun.copy(_sun);
       cache.deck.copy(camera).applyMatrix3(u.uCloudMat.value);

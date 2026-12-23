@@ -4,8 +4,10 @@ import * as THREE from 'three';
 import { computeUniformLayout, packUniforms, resolveGpuTexture } from '../wgsl-pass.js';
 import { wgslStructFromLayout } from '../common/depth-wgsl.js';
 import { cloudFieldBindingsWGSL, cloudFieldUniformLayout } from './cloud-field-wgsl.js';
-import { thermalFieldWGSL, thermalForecastWGSL, thermalLayout } from './thermal-field-wgsl.js';
+import { gatheredForecastWGSL, thermalFieldWGSL, thermalLayout } from './thermal-field-wgsl.js';
 import { thermalTexture } from './thermal-forms.js';
+import { dispatch as run, kernel } from './cloud-kernel.js';
+import { CloudRelief } from './cloud-relief.js';
 
 export const thermalSize = 160;
 // Screen-space interval tiles. The producer uses whole 8 × 8 workgroups.
@@ -44,7 +46,7 @@ ${wgslStructFromLayout('ThermalUniforms', layout)}
 @group(0) @binding(0) var<uniform> U: ThermalUniforms;
 ${cloudFieldBindingsWGSL}
 @group(0) @binding(10) var result: texture_storage_2d_array<rgba16float, write>;
-${thermalForecastWGSL}
+${gatheredForecastWGSL}
 @compute @workgroup_size(8,8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(result);
@@ -53,10 +55,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let angle = f32(id.y) / f32(size.y - 1u) * 3.14159265359;
   let r = select(sin(angle), 0.0, id.y == 0u || id.y == size.y - 1u);
   let q = vec3f(-r * cos(lon), cos(angle), -r * sin(lon)) * U.uShellBase;
-  let column = forecastAt(q);
+  let whole = forecastAt(q);
+  let column = gathered(q, whole);
   textureStore(result, index, 0, column.bounds);
   textureStore(result, index, 1, column.drift);
   textureStore(result, index, 2, column.layers);
+  textureStore(result, index, 4, vec4f(whole.bounds.yzw, whole.layers.x));
+  textureStore(result, index, 5, vec4f(column.carried / 64.0, 0.0));
 }
 `;
 
@@ -74,7 +79,7 @@ ${thermalFieldWGSL}
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2i(U.uGrid.xy);
   if (any(vec2i(id.xy) >= size)) { return; }
-  var most = Column(vec4f(-100000.0), vec4f(0.0), vec4f(-100000.0));
+  var most = Column(vec4f(-100000.0), vec4f(0.0), vec4f(-100000.0), vec3f(0.0));
   var least = 100000.0;
   var clearest = 1.0;
   for (var i = 0; i < 16; i++) {
@@ -88,7 +93,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
   var top = columnTop(most);
   if (clearest < 0.68) { top = max(top, fairTop(most)); }
-  if (most.layers.z > -940.0) { top = max(top, most.layers.w + 1750.0); }
+  if (most.layers.z > RAISED_LEAST) { top = max(top, most.layers.w + raisedReach(most).y); }
   chart[vec2i(id.xy).y * size.x + vec2i(id.xy).x] = vec2f(most.bounds.x + top * U.uShellDepth / 11000.0, -least);
 }
 `;
@@ -135,7 +140,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let weather = thermalWeather(q);
     let fw = min(62.0, 0.58 * U.uGrid.w);
     let field = encodeParcel(thermalShape(q, weather, fw));
-    let extinction = vapourInColumn(q, field, fw, weather);
+    let extinction = vapourInColumn(q, field, fw, weather)
+      * lightLoss((r - U.uShellBase - weather.bounds.x) * 11000.0 / U.uShellDepth, weather);
     output = vec4f(field, 0.0, extinction, 1.0);
   }
   textureStore(result, index, output);
@@ -164,7 +170,7 @@ fn solarMass(cell: vec3f) -> f32 {
   let offset = r - U.uShellBase - w.bounds.x;
   if (layerGap(offset, w) > 460.0) { return 0.0; }
   let field = thermalShape(q, w, 43.0 * U.uSolarOrigin.w);
-  let d = vapourInColumn(q, encodeParcel(field), 43.0 * U.uSolarOrigin.w, w);
+  let d = vapourInColumn(q, encodeParcel(field), 43.0 * U.uSolarOrigin.w, w) * lightLoss(offset * 11000.0 / U.uShellDepth, w);
   return pitch.z * U.uExtinction * d;
 }
 
@@ -564,20 +570,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-function kernel(device, label, code) {
-  const module = device.createShaderModule({ label, code });
-  const pipeline = device.createComputePipeline({ label, layout: 'auto', compute: { module, entryPoint: 'main' } });
-  return {
-    pipeline,
-    async checkCompilation() {
-      const { messages } = await module.getCompilationInfo();
-      for (const m of messages) {
-        if (m.type === 'error') throw new Error(`${label}:${m.lineNum} ${m.message}`);
-      }
-    },
-  };
-}
-
 function voxelTexture(device, label, n = thermalSize, depth = n) {
   return device.createTexture({
     label, dimension: '3d', size: [n, n, depth],
@@ -587,18 +579,7 @@ function voxelTexture(device, label, n = thermalSize, depth = n) {
 }
 
 function dispatch(device, encoder, pass, buffer, bindings, output, label, n = thermalSize) {
-  const entries = [{ binding: 0, resource: { buffer } }];
-  for (let i = 0; i < bindings.length; i++) {
-    if (bindings[i]) entries.push({ binding: i + 1, resource: bindings[i] });
-  }
-  entries.push({ binding: 10, resource: output });
-  const bind = device.createBindGroup({ layout: pass.pipeline.getBindGroupLayout(0), entries, label });
-  const run = encoder.beginComputePass({ label });
-  run.setPipeline(pass.pipeline);
-  run.setBindGroup(0, bind);
-  if (Array.isArray(n)) run.dispatchWorkgroups(...n);
-  else run.dispatchWorkgroups(n / 4, n / 4, n / 4);
-  run.end();
+  run(device, encoder, pass, buffer, bindings, output, label, Array.isArray(n) ? n : [n / 4, n / 4, n / 4]);
 }
 
 const gridTargets = [
@@ -622,12 +603,18 @@ export class ThermalVolume {
       kernel(device, 'ThermalBlocks', blockCode),
       ...[0, 1, 2].map(round => kernel(device, 'ThermalClear' + round, clearCode(round))),
       kernel(device, 'ThermalSight', sightCode)];
+    this.relief = new CloudRelief(renderer);
     this.sampler = device.createSampler({
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
     });
     this.grids = [];
     this.eye = new THREE.Vector3();
+    uniforms.tRelief = { value: null };
+    uniforms.tReliefSun = { value: null };
+    uniforms.tReliefReach = { value: null };
+    uniforms.tReliefVeil = { value: null };
+    uniforms.tReliefCharts = { value: null };
     uniforms.uSolarOrigin = { value: new THREE.Vector4(0, 0, 0, 0) };
     uniforms.uSolarFrame = { value: new THREE.Matrix3() };
     uniforms.tSolarBeam = { value: null };
@@ -678,6 +665,7 @@ export class ThermalVolume {
     }
     const device = this.renderer.backend.device;
     const u = this.uniforms;
+    this.relief.open(u);
     const low = u.uCloudTex.value;
     const high = u.uSurfaceTex.value;
     const key = [planet, low, low.version, high, high.version, u.uShellBase.value, u.uLiftOn.value,
@@ -689,7 +677,7 @@ export class ThermalVolume {
     if (this.forecast?.width !== width) {
       this.forecast?.destroy();
       this.forecast = device.createTexture({
-        label: 'thermal.forecast', size: [width, height, 4], format: 'rgba16float',
+        label: 'thermal.forecast', size: [width, height, 6], format: 'rgba16float',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
       });
       this.forecastView = this.forecast.createView();
@@ -813,6 +801,8 @@ export class ThermalVolume {
     const camera = u.uCameraLocal.value;
     const range = Math.min(1, u.uShellDepth.value / 7000);
     const r = camera.length();
+    this.eye.copy(camera).applyMatrix3(u.uCloudMat.value);
+    this.relief.update(encoder, { eye: this.eye, key: this.forecastKey, inputs: this.inputs, uniforms: u });
     // The full reference and the two real-time draws share this layout.
     // Keep the small interval table in a buffer to leave the last sampled
     // texture binding available for the solar volume.
@@ -827,7 +817,6 @@ export class ThermalVolume {
     if (r > u.uShellTop.value + 15900 * range) return;
     if (!this.grids.length) this.createGrids();
     const [far, mid, near] = this.grids;
-    this.eye.copy(camera).applyMatrix3(u.uCloudMat.value);
     u.uLightOrigin.value.set(this.eye.x, this.eye.y, this.eye.z, range);
     u.tCloudField.value = near.light;
     u.tCloudLight.value = mid.light;
@@ -948,6 +937,7 @@ export class ThermalVolume {
     u.tThermalFar.value = null;
     u.tThermalFill.value = null;
     u.tSolarBeam.value = null;
+    this.relief.releaseTargets(u);
     this.solar?.destroy();
     this.solarBuffer?.destroy();
     this.solar = this.solarView = this.solarBuffer = null;

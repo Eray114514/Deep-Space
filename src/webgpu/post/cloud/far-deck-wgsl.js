@@ -37,7 +37,22 @@ fn deckPlate(v: f32, kept: f32) -> f32 {
   return (smoothstep(-2.0, 0.5, v) - 0.72) / 0.3 * kept;
 }
 
-fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
+// How the air over a place turns over, before it is known what cloud that makes.
+struct DeckAir {
+  body: f32,   // above or below what the forecast has for the place, in spreads of the noise
+  hidden: f32, // variance that is too fine to be seen at this width
+  spread: f32,
+  level: f32,  // the cover of the forecast, as a level of the noise
+  middle: f32, // shares of the raised sheet, of the bank, of deep towers
+  bank: f32,
+  deep: f32,
+  shelf: f32,
+  wide: vec4f,
+  bands: vec4f,
+  at: vec3f,   // where the wind has carried it from
+  flow: vec3f,
+}
+fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
   // How much of the column thermalShape() fills with towers, with the bank
   // under the inversion and with the middle layer.
   let dry = coverDeficit(w.bounds.w);
@@ -48,8 +63,6 @@ fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
   let level = coverLevel(share);
   let deep = smoothstep(0.95, 1.65, w.bounds.y) * towers;
   let shelf = middle * (1.0 - bank) * (1.0 - towers);
-  // What the forecast holds beyond a closed sky: the depth of the cloud.
-  let rich = max(0.0, w.bounds.w - 1.0);
   // The eddies draw out the broad bands. Single cells live too short a time for
   // that, and are as round there as anywhere: noise that is bent by more than a
   // fraction of its own size turns from heads of cloud into hair. So the drawn
@@ -97,14 +110,28 @@ fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
   // The noise of a sheet spreads less than that of broken cloud.
   let spread = 1.0 - 0.38 * sheet;
   let hidden = spread * spread * max(0.0, 1.0 - dot(mix(vec4f(0.09, 0.25, 0.46, 0.2), vec4f(0.28, 0.36, 0.26, 0.1), sheet), seen));
-  let wet = level * spread;
+  return DeckAir(body, hidden, spread, level, middle, bank, deep, shelf, wide, bands, folds.at, flow);
+}
+
+fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
+  let air = deckAir(q, w, width);
+  let body = air.body;
+  let hidden = air.hidden;
+  let level = air.level;
+  let middle = air.middle;
+  let deep = air.deep;
+  let wide = air.wide;
+  let bands = air.bands;
+  // What the forecast holds beyond a closed sky: the depth of the cloud.
+  let rich = max(0.0, w.bounds.w - 1.0);
+  let wet = level * air.spread;
   // How far above its level of condensation the air is, in spreads of the noise.
   // Averaged over the noise the cover comes out as the forecast has it.
   var deck: Deck;
   deck.cover = 1.0 / (1.0 + exp(-1.7 * (wet + body) / sqrt(hidden + 0.22)));
   let thick = max(0.0, wet + body + 0.4 * sqrt(hidden));
   let tropo = U.uShellDepth / 11000.0;
-  let low = 420.0 + 460.0 * min(thick, 3.4) + 0.3 * clamp(w.layers.x, 0.0, 2100.0) * bank;
+  let low = 420.0 + 460.0 * min(thick, 3.4) + 0.3 * clamp(w.layers.x, 0.0, 2100.0) * air.bank;
   let tower = min(8480.0 * w.bounds.y, 10600.0) * (0.42 + 0.2 * min(thick, 2.9));
   deck.base = w.bounds.x;
   deck.top = w.bounds.x + mix(mix(low, tower, deep), max(tower * deep, w.layers.w), middle) * tropo;
@@ -116,13 +143,13 @@ fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
   let shut = level - 2.2 + 0.3 * wide.r + 0.3 * bands.r + rich;
   let link = max(0.0, 0.8 - abs(open - shut));
   let depth = clamp(max(open, shut) + link * link / 3.2, 0.0, 3.4);
-  let water = mix(0.5, 0.9, deep) * mix(1.0, 0.6, shelf);
+  let water = mix(0.5, 0.9, deep) * mix(1.0, 0.6, air.shelf);
   deck.tau = 0.1 + min(90.0, water * (exp(1.4 * depth) - 1.0));
   // Ice falls out as fine threads that the wind draws along its own way: a thin
   // veil with a grain, never strokes of white.
-  let comb = flow + safeZonal(normalize(flow)) * (1.4 * q.y);
+  let comb = air.flow + safeZonal(normalize(air.flow)) * (1.4 * q.y);
   let strands = deckNoise(cloudRotate1(comb * vec3f(1.0, 2.2, 1.0)), 330000.0, max(width, 9000.0));
-  let fibres = deckNoise(cloudRotate2(folds.at * vec3f(0.6, 4.4, 0.6)) + 4000.0 * strands.gbr, 74000.0, width);
+  let fibres = deckNoise(cloudRotate2(air.at * vec3f(0.6, 4.4, 0.6)) + 4000.0 * strands.gbr, 74000.0, width);
   let veil = smoothstep(-1.1, 2.3, 0.7 * strands.r + 0.3 * strands.g + 0.5 * wide.r + 0.25 * bands.r);
   deck.ice = 2.4 * w.layers.y * w.layers.y * veil * exp(0.3 * fibres.r + 0.28 * fibres.g + 0.2 * fibres.b - 0.1);
   return deck;
@@ -185,13 +212,24 @@ fn deckFacing(q: vec3f, star: vec3f, w: Column, deck: Deck, width: f32) -> f32 {
 }
 `;
 
+// The columns of the forecast before the clouds gathered in them: the deck brings
+// the same gatherings itself, down to those too small for the forecast.
+export const deckWeatherWGSL = /* wgsl */`
+fn deckWeather(q: vec3f) -> Column {
+  var w = thermalWeather(q);
+  let whole = textureSampleLevel(tForecast, sNoise, forecastUV(q), 4, 0);
+  w.bounds = vec4f(w.bounds.x, whole.xyz);
+  w.layers.x = whole.w;
+  return w;
+}
+`;
+
 // The cloud pass's own use of it: one view ray from outside the cloud shell.
 export const farViewWGSL = /* wgsl */`
-${makeFarDeckWGSL([9000, 23000, 56000, 125000])}
-fn deckWeather(q: vec3f) -> Column { return thermalWeather(q); }
-
 struct FarView { light: vec3f, opacity: f32, range: f32 }
 
+${makeFarDeckWGSL([9000, 23000, 56000, 125000])}
+${deckWeatherWGSL}
 // Starlight a cloud top sends back, plus the sky's. Units of sunAt().
 fn deckLit(p: vec3f, w: Column, deck: Deck, width: f32) -> vec3f {
   let q = U.uCloudMat * p;
@@ -219,11 +257,6 @@ fn deckLit(p: vec3f, w: Column, deck: Deck, width: f32) -> vec3f {
   // An eye that has the day side in view makes little of the night side.
   let dark = vec3f(0.0032, 0.0048, 0.0085) + U.uMoonColor * (0.4 * U.uMoonEnergy);
   return (lit + dark * night) * U.uCloudTint;
-}
-
-// How far a view from entry metres away has gone over to whole columns.
-fn farShare(entry: f32, r0: f32) -> f32 {
-  return select(0.0, smoothstep(100.0, 480.0, entry * U.uPixelAngle), r0 > U.uShellTop);
 }
 
 fn farView(rd: vec3f, t0: f32, t1: f32) -> FarView {

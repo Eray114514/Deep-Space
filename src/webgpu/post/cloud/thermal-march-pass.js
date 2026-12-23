@@ -3,10 +3,22 @@
 // light the six nodes that represent the intercepted water. Both draws
 // use identical ray directions, depth bounds and per-frame uniforms.
 import { WgslPass } from '../wgsl-pass.js';
+import { reliefTextures } from './cloud-relief-wgsl.js';
 import { makeCloudMarchWGSL, thermalMarchLayout, thermalMarchTextures } from './lite-cloud-wgsl.js';
 
 function bindings(indices) {
   return Object.fromEntries(indices.map(i => [i, thermalMarchTextures[i]]));
+}
+
+// Draws into the last layer of the texture whose others it reads.
+class RemoteCloudPass extends WgslPass {
+  _resolveTarget(texture) {
+    if (this.drawn !== texture) {
+      this.drawn = texture;
+      this.view = texture.createView({ dimension: '2d', baseArrayLayer: 7, arrayLayerCount: 1 });
+    }
+    return { views: [this.view], formats: [texture.format], mipTextures: [] };
+  }
 }
 
 export class ThermalMarchPass extends WgslPass {
@@ -36,6 +48,16 @@ export class ThermalMarchPass extends WgslPass {
         },
       },
     });
+    this.remote = new RemoteCloudPass(renderer, {
+      ...shared,
+      label: 'Remote clouds',
+      code: source('far'),
+      textures: {
+        ...bindings([1, 2, 4, 6, 12, 17, 22]),
+        24: { uniform: 'tRayNodes', kind: '2d', viewDescriptor: { dimension: '2d-array', arrayLayerCount: 7 } },
+        ...reliefTextures,
+      },
+    });
     // The slow reference shades each sample before continuing along the
     // ray. Only compile this larger shader for an explicit study.
     this.createReference = () => new WgslPass(renderer, {
@@ -44,7 +66,7 @@ export class ThermalMarchPass extends WgslPass {
   }
 
   async checkCompilation() {
-    await Promise.all([super.checkCompilation(), this.trace.checkCompilation()]);
+    await Promise.all([super.checkCompilation(), this.trace.checkCompilation(), this.remote.checkCompilation()]);
   }
 
   // The rays of the last frame, before the next ones take their place. There are
@@ -55,9 +77,10 @@ export class ThermalMarchPass extends WgslPass {
     this.releaseTargets();
     // The colour attachment writes the interval to slice zero. The
     // storage view only spans the six disjoint scattering slices.
-    // Reading all seven as one leaves a binding free for sunlight.
+    // Reading all of them as one leaves a binding free for sunlight. The last
+    // one holds the light of the remote clouds.
     tRayNodes.value = this.device.createTexture({
-      label: 'Cloud intervals and scattering', size: [width, height, 7], format: 'rgba32float',
+      label: 'Cloud intervals and scattering', size: [width, height, 8], format: 'rgba32float',
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
     });
     return null;
@@ -71,6 +94,7 @@ export class ThermalMarchPass extends WgslPass {
     }
     this.volume.recall(options.encoder, this.lastRays(output.width, output.height));
     this.trace.render(this.uniforms.tRayNodes.value, options);
+    this.remote.render(this.uniforms.tRayNodes.value, options);
     super.render(output, options);
   }
 
@@ -84,6 +108,7 @@ export class ThermalMarchPass extends WgslPass {
     this.releaseTargets();
     this.reference?.dispose();
     this.trace.dispose();
+    this.remote.dispose();
     super.dispose();
   }
 }

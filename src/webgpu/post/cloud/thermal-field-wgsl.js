@@ -2,8 +2,9 @@
 // builder, distant ray marcher, shadow map and listener. Filtering removes
 // unresolved frequencies, never changes the placement or age of a thermal.
 import { wgslStructFromLayout, fullscreenVsWGSL } from '../common/depth-wgsl.js';
-import { makeFarDeckWGSL } from './far-deck-wgsl.js';
+import { deckWeatherWGSL, makeFarDeckWGSL } from './far-deck-wgsl.js';
 import { cloudFieldBindingsWGSL, cloudFieldTextures, cloudWeatherWGSL } from './cloud-field-wgsl.js';
+import { reliefLookupWGSL, reliefTextures } from './cloud-relief-wgsl.js';
 
 export const thermalLayout = [
   ['uParcelShift', 'vec3f'],
@@ -23,6 +24,7 @@ struct Column {
   bounds: vec4f, // condensation level, vertical stretch, moisture, coverage (past one: depth beyond a closed sky)
   drift: vec4f,  // horizontal warp, scale regime
   layers: vec4f, // low bank, ice supply, middle layer, height of lifting surface
+  carried: vec3f, // metres that the winds have carried the air, in the frame of cloudRotate1()
 }
 
 // Project a three-dimensional network of neighbouring convective cells
@@ -55,6 +57,32 @@ fn coverLevel(share: f32) -> f32 {
 }
 // Metres that thermalShape() takes off broken cloud.
 fn coverDeficit(cover: f32) -> f32 { return 510.0 * (1.0 - smoothstep(0.25, 0.93, cover)); }
+
+// The cover decides how much cloud there is, the kind of weather in which form:
+// a sheet under a lid or along a front, or separate rising towers. In metres above
+// condensation that fill that share of the sky, given the spread of the texture
+// here and of the cells in thermalShape(). Without cover there is no cloud.
+struct Supply {
+  calm: f32,   // how much the air favours a sheet
+  ascent: f32,
+  bank: f32,   // what the place adds to the sheet, and to the towers
+  tower: f32,
+  outbreak: f32,
+}
+var<private> gSupply: Supply;
+// The levels of the sheet and of the towers.
+fn supplied(c: f32, air: Supply) -> vec2f {
+  let calm = smoothstep(0.1, 0.6, air.calm + 0.45 * smoothstep(0.5, 0.9, c) * (1.0 - air.ascent));
+  // Towers never stand shoulder to shoulder. What closes the sky between them is
+  // the sheet that they leave behind.
+  let sheet = max(calm, smoothstep(0.5, 0.92, c));
+  let some = smoothstep(0.02, 0.2, c);
+  let level = coverLevel(c);
+  let deficit = coverDeficit(c);
+  return vec2f(470.0 + deficit + 660.0 * level - 900.0 * (1.0 - sheet) + some * air.bank,
+    // Few updrafts break through a calm sheet: single heads over the sea of cloud.
+    200.0 + deficit + 690.0 * min(level, 0.0) - 1000.0 * calm * (1.0 - air.ascent) + some * air.tower + air.outbreak);
+}
 
 fn forecastAt(place: vec3f) -> Column {
   let w = weatherSampleAt(transpose(U.uCloudMat) * place);
@@ -112,26 +140,13 @@ fn forecastAt(place: vec3f) -> Column {
   // never with the eye. Saturated fronts retain their full water supply.
   let dry = smoothstep(0.52,0.73,0.55 * air.g + 0.45 * weatherBend.a + 0.19 * (1.0 - lane))
     * (1.0 - smoothstep(0.16,0.68,front + ascent * 0.45)) * (1.0 - 0.78 * stable);
-  // The cover decides how much cloud there is, the kind of weather in which form:
-  // a sheet under a lid or along a front, or separate rising towers. Metres above
-  // condensation that fill that share of the sky, given the spread of the texture
-  // here and of the cells in thermalShape(). Without cover there is no cloud.
-  let c = w.cov;
-  let calm = smoothstep(0.1, 0.6, inversion + 0.85 * front + (0.3 * lid + 0.45 * smoothstep(0.5, 0.9, c)) * (1.0 - ascent));
-  // Towers never stand shoulder to shoulder. What closes the sky between them is
-  // the sheet that they leave behind.
-  let sheet = max(calm, smoothstep(0.5, 0.92, c));
-  let some = smoothstep(0.02, 0.2, c);
-  let level = coverLevel(c);
-  let deficit = coverDeficit(c);
-  let bank = 470.0 + deficit + 660.0 * level - 900.0 * (1.0 - sheet)
-    + some * (0.91 * lift - 300.0 * dry + variation + 520.0 * (swell.g - 0.55));
-  // Few updrafts break through a calm sheet: single heads over the sea of cloud.
-  let source = 200.0 + deficit + 690.0 * min(level, 0.0) - 1000.0 * calm * (1.0 - ascent)
-    + some * (0.5 * variation - 200.0 * dry + 0.29 * stable * lift
+  gSupply = Supply(inversion + 0.85 * front + 0.3 * lid * (1.0 - ascent), ascent,
+    0.91 * lift - 300.0 * dry + variation + 520.0 * (swell.g - 0.55),
+    0.5 * variation - 200.0 * dry + 0.29 * stable * lift
       // Cold outflow gathers the towers of unstable air into lines and arcs.
-      + (lane - 0.55) * 1000.0 * (1.0 - stable) * (1.0 - front))
-    + 175.0 * outbreak * (plume - 0.57) * (1.0 - smoothstep(0.2, 0.62, ascent));
+      + (lane - 0.55) * 1000.0 * (1.0 - stable) * (1.0 - front),
+    175.0 * outbreak * (plume - 0.57) * (1.0 - smoothstep(0.2, 0.62, ascent)));
+  let supply = supplied(w.cov, gSupply);
   let cluster = smoothstep(0.35, 0.65, (region.r * 0.32 + stream.a * 0.28 + surge.g * 0.4));
   let mid = 0.46 * w.highCov - 0.077 + 0.22 * inversion + 0.15 * lid + 0.26 * front
     + 0.12 * humid + 0.07 * (1.0 - ascent);
@@ -145,25 +160,61 @@ fn forecastAt(place: vec3f) -> Column {
   let middle = (mid - 0.801) * 2550.0 + 0.34 * variation - 265.0 * U.uClimate.y - 102.0 * U.uClimate.x - 287.0 * plumeOutflow - 196.0 * (1.0 - smoothstep(0.47, 0.85, w.highCov))
     + 670.0 * (stream.r - 0.5) + 500.0 * (surge.b - 0.47) - continental * 450.0
     + 1300.0 * (0.74 * crest.g + 0.26 * crest.a - 0.47);
-  return Column(vec4f(w.lift + w.lclShift, zScale, source, w.cov + w.rich),
+  return Column(vec4f(w.lift + w.lclShift, zScale, supply.y, w.cov + w.rich),
     vec4f(11200.0 * (weatherBend.bra - 0.5) + 37200.0 * (stream.bra - 0.5) + 29400.0 * (surge.rgb - 0.5), cluster),
-    vec4f(bank, w.highCov, middle, elevation));
+    vec4f(supply.x, w.highCov, middle, elevation), vec3f(0.0));
+}
+`;
+
+// The forecast as the clouds close by follow it. They gather where the far deck has
+// its banks and leave the lanes between them clear, or the same place would show
+// other clouds from afar. The highest towers stand in the heart of a gathering.
+export const gatheredForecastWGSL = /* wgsl */`
+${thermalForecastWGSL}
+${makeFarDeckWGSL([9000])}
+fn deckWeather(q: vec3f) -> Column { return forecastAt(q); }
+
+fn gathered(place: vec3f, whole: Column) -> Column {
+  let air = deckAir(place, whole, 5000.0);
+  let cover = min(whole.bounds.w, 1.0);
+  let level = coverLevel(cover) * air.spread + 1.4 * air.body;
+  let here = 1.0 / (1.0 + exp(-1.7 * level / sqrt(air.hidden + 0.22)));
+  let supply = supplied(here, gSupply);
+  let thick = max(0.0, level + 0.4 * sqrt(air.hidden));
+  let rich = max(0.0, whole.bounds.w - 1.0);
+  var column = whole;
+  column.carried = air.at - cloudRotate1(place);
+  column.bounds = vec4f(whole.bounds.x, whole.bounds.y * (0.52 + 0.35 * min(thick, 2.2)), supply.y, here + rich);
+  column.layers.x = supply.x;
+  // What has risen in the heart of a gathering has to go somewhere. It spreads out in
+  // a wide shield: over deep towers where they end, else along a front. From region to
+  // region it is whole, torn or missing. A lid over all of it would hide the towers.
+  let heart = smoothstep(0.95, 2.5, thick + 0.7 * rich + 0.6 * air.wide.g + 0.3 * air.bands.g);
+  let crown = heart * air.deep;
+  let moist = 500.0 + 420.0 * crown + 640.0 * air.wide.b + 380.0 * air.wide.a + 280.0 * air.bands.b;
+  column.layers.z = max(whole.layers.z, mix(whole.layers.z, moist, heart));
+  column.layers.w = mix(whole.layers.w, max(whole.layers.w, clamp(7900.0 * column.bounds.y, 5200.0, 10000.0)), smoothstep(0.0, 0.4, heart));
+  return column;
 }
 `;
 
 export const thermalFieldWGSL = /* wgsl */`
 ${thermalForecastWGSL}
 
-fn thermalWeather(q: vec3f) -> Column {
-  if (U.uIsolated > 0.0) {
-    return Column(vec4f(0.0, 1.0, 0.0, 0.0), vec4f(0.0), vec4f(-1500.0, 145.0, -3000.0, 0.0));
-  }
+fn forecastUV(q: vec3f) -> vec2f {
   let chart = weatherAtlasUV(q);
   let rows = f32(textureDimensions(tForecast, 0).y);
-  let uv = vec2f(chart.x, (chart.y * (rows - 1.0) + 0.5) / rows);
-  return Column(textureSampleLevel(tForecast, sNoise, uv, 0, 0),
-    textureSampleLevel(tForecast, sNoise, uv, 1, 0), textureSampleLevel(tForecast, sNoise, uv, 2, 0));
+  return vec2f(chart.x, (chart.y * (rows - 1.0) + 0.5) / rows);
 }
+fn forecastAtUV(uv: vec2f) -> Column {
+  if (U.uIsolated > 0.0) {
+    return Column(vec4f(0.0, 1.0, 0.0, 0.0), vec4f(0.0), vec4f(-1500.0, 145.0, -3000.0, 0.0), vec3f(0.0));
+  }
+  return Column(textureSampleLevel(tForecast, sNoise, uv, 0, 0),
+    textureSampleLevel(tForecast, sNoise, uv, 1, 0), textureSampleLevel(tForecast, sNoise, uv, 2, 0),
+    64.0 * textureSampleLevel(tForecast, sNoise, uv, 5, 0).xyz);
+}
+fn thermalWeather(q: vec3f) -> Column { return forecastAtUV(forecastUV(q)); }
 
 fn thermalLod(width: f32, period: f32) -> f32 {
   // Match the finest erosion octave to the footprint of a ray bundle.
@@ -197,24 +248,43 @@ fn parcel(xy: vec2f, z: f32, width: f32) -> f32 {
 // A latitude chart with an integral number of repeats along longitude.
 // Switch to a tangent chart near each pole before parallels converge.
 // The population can be drawn at a smaller size, with all its distances.
-fn planetParcels(q: vec3f, z: f32, footprint: f32, regime: f32, size: f32) -> f32 {
+// kind: a number that drifts by some units from region to region. Each whole one has
+// its own part of the tile, or the rows of the tile would show from above. Between
+// two of them the clouds of one sink as those of the other grow.
+fn planetParcels(q: vec3f, z: f32, footprint: f32, regime: f32, size: f32, kind: f32) -> f32 {
   let n = normalize(q);
+  let uv = weatherAtlasUV(n);
+  let next = smoothstep(0.3, 0.7, fract(kind));
+  var d = -10000.0;
+  // Sunk by all their height they need not be looked for.
+  if (next < 0.8) { d = regionParcels(n, uv, z, footprint, regime, size, floor(kind)) - 2400.0 * pow(next / 0.8, 4.2); }
+  if (next > 0.2) {
+    d = max(d, regionParcels(n, uv, z, footprint, regime, size, floor(kind) + 1.0) - 2400.0 * pow((1.0 - next) / 0.8, 4.2));
+  }
+  return d;
+}
+fn regionParcels(n: vec3f, uv: vec2f, height: f32, footprint: f32, regime: f32, mean: f32, kind: f32) -> f32 {
+  let part = fract(kind * vec2f(0.7548777, 0.5698403));
+  // The clouds of one region are up to twice as wide as those of another. Small ones
+  // of a fair sky are not as tall, either.
+  let factor = exp2(1.15 * fract(kind * 0.6180340 + 0.35) - select(0.5, 0.8, mean < 1.0));
+  let size = mean * factor;
+  let z = height / select(1.0, min(1.0, sqrt(factor)), mean < 1.0);
   let scale = U.uShellBase / (40960.0 * size);
   let width = footprint / size;
   let pole = smoothstep(0.69, 0.89, abs(n.y));
   var d = 0.0;
   if (pole < 1.0) {
-    let uv = weatherAtlasUV(n);
     let xy = uv * vec2f(round(scale * 5.85), scale * 3.14159265);
-    if (regime < 1.0) { d = parcel(xy + U.uParcelShift.xy, z, width); }
+    if (regime < 1.0) { d = parcel(xy + U.uParcelShift.xy + part, z, width); }
     if (regime > 0.0) {
       let broad = uv * vec2f(round(scale * 3.2), scale * 2.45);
-      let band = parcel(broad + U.uParcelShift.yz, z, width * 0.78);
+      let band = parcel(broad + U.uParcelShift.yz + part, z, width * 0.78);
       d = mix(d, band, regime);
     }
   }
   if (pole > 0.0) {
-    let polar = parcel(n.xz * scale + U.uParcelShift.zx, z, width);
+    let polar = parcel(n.xz * scale + U.uParcelShift.zx + part, z, width);
     d = mix(d, polar, pole);
   }
   return d * size;
@@ -229,10 +299,18 @@ fn fairShare(w: Column) -> f32 {
 }
 // Metres that lift or lower them so that they cover as much as the sheet did.
 fn fairFeed(bank: f32) -> f32 { return 0.367 * bank - 170.0 - max(0.0, -500.0 - bank); }
+// They stand in arcs and rings round the air that sinks between them.
+fn fairLace(q: vec3f, w: Column, width: f32) -> f32 {
+  let turn = textureSampleLevel(uDetailNoise, sDetailNoise,
+    (cloudRotate1(q) + 0.5 * w.drift.xyz) / 104000.0 + 0.41, thermalLod(width, 20000.0));
+  let line = 1.0 - smoothstep(0.0, 0.12, abs(turn.r + 0.35 * (turn.g - 0.496) - 0.5));
+  return FAIR_LACE * (line - 0.4);
+}
+const FAIR_LACE: f32 = 600.0;
 fn fairRise(w: Column) -> f32 { return FAIR_SIZE * fairStretch(w); }
 fn fairStretch(w: Column) -> f32 { return min(1.1, 0.37 + 0.72 * w.bounds.y); }
 fn fairTop(w: Column) -> f32 {
-  let short = (-553.0 - fairFeed(w.layers.x - coverDeficit(w.bounds.w))) / FAIR_SIZE;
+  let short = (-553.0 - 0.6 * FAIR_LACE - fairFeed(w.layers.x - coverDeficit(w.bounds.w))) / FAIR_SIZE;
   return select(0.0, min(6565.0 - 1.2 * short, 6875.0 - 2.1 * short) * fairRise(w), short < 1200.0);
 }
 
@@ -243,7 +321,7 @@ fn columnTop(w: Column) -> f32 {
   let deficit = coverDeficit(w.bounds.w);
   let fair = fairShare(w);
   let bank = w.layers.x - deficit - 166.0 - 1900.0 * fair * fair;
-  let sheet = select(0.0, 2220.0 + 0.3 * clamp(bank, -620.0, 2100.0), bank > -1150.0);
+  let sheet = select(0.0, 2163.0 + 0.48 * clamp(bank, -620.0, 2100.0), bank > -1150.0);
   let moisture = w.bounds.z - 460.0 * (1.0 - smoothstep(-605.0, 135.0, w.bounds.z)) * (1.0 - smoothstep(0.53, 1.18, w.bounds.y));
   let short = deficit - 553.0 - min(65.0, moisture) - 0.28 * max(0.0, moisture - 65.0);
   let tower = select(0.0, (min(6565.0 - 1.2 * short, 6875.0 - 2.1 * short)) * w.bounds.y, short < 1200.0);
@@ -255,16 +333,25 @@ fn columnTop(w: Column) -> f32 {
 fn sheetShare(above: f32, w: Column) -> f32 {
   let alone = smoothstep(-100.0, 300.0, above - columnTop(w));
   return (1.0 - smoothstep(855.0, 1870.0, abs(above - w.layers.w)))
-    * max(alone, smoothstep(-940.0, -640.0, w.layers.z) * (1.0 - smoothstep(0.9, 1.4, w.bounds.y)));
+    * max(alone, smoothstep(-940.0, -640.0, w.layers.z)
+      * max(1.0 - smoothstep(0.9, 1.4, w.bounds.y), smoothstep(150.0, 500.0, w.layers.z)));
 }
+
+// Whether it is a shield, which spreads out evenly. A thinner sheet breaks into tufts.
+fn shieldShare(w: Column) -> f32 { return smoothstep(250.0, 1050.0, w.layers.z); }
+// A shield scatters the light on more than it holds it back: below one the day is
+// grey, not dark. Share of the water that counts on the way of the light.
+fn lightLoss(above: f32, w: Column) -> f32 { return 1.0 - 0.7 * sheetShare(above, w) * shieldShare(w); }
 
 // Signed vertical clearance to the nearest moist layer, in metres.
 // The middle sheet does not fill the space between it and a lower lid.
 fn layerGap(alt: f32, w: Column) -> f32 {
   let tropo = U.uShellDepth / 11000.0;
   let low = max(-alt, alt - columnTop(w) * tropo);
-  let mid = abs(alt - w.layers.w * tropo) - 1750.0 * tropo;
-  return select(low, min(low, mid), w.layers.z > -940.0);
+  if (w.layers.z < RAISED_LEAST) { return low; }
+  let above = alt - w.layers.w * tropo;
+  let reach = raisedReach(w) * tropo;
+  return min(low, max(-above - reach.x, above - reach.y));
 }
 
 // How far a ray that climbs at this rate stays clear of cloud, judging by how
@@ -311,9 +398,74 @@ fn overturning(front: vec3f, width: f32) -> vec2f {
   return cell;
 }
 
+// The raised sheet as a column meets it: how moist the air is there, in metres, the
+// level of its middle, half its depth, and what its lumps add.
+struct Raised { air: f32, middle: f32, half: f32, lump: f32 }
+// In drier air than this nothing of it condenses.
+const RAISED_LEAST: f32 = -700.0;
+// How far below and above its level there may be some of it, at most.
+fn raisedReach(w: Column) -> vec2f { return vec2f(1150.0, 1350.0) + vec2f(250.0, 450.0) * shieldShare(w); }
+fn raisedAt(q: vec3f, height: f32, w: Column, warp: vec3f, billow: f32, width: f32) -> Raised {
+  let up = normalize(q);
+  let shelf = q - up * (0.60 * height) + safeZonal(up) * (0.63 * height) + warp * 0.75;
+  let grain = textureSampleLevel(uDetailNoise, sDetailNoise,
+    cloudRotate2(shelf) / 20400.0, thermalLod(width, 14200.0));
+  // Advect the raised cloud street with its parent weather system.
+  // Broad moist air behind the crest feeds a connected deck. Ahead
+  // of it a crosswind opens channels between the thinner bands.
+  // The winds round a low draw it out along their way.
+  let drift = cloudRotate1(shelf + 2620.0 * (grain.brg - 0.5)) + w.carried;
+  let longWave = textureSampleLevel(uDetailNoise, sDetailNoise,
+    drift / vec3f(176000.0, 71000.0, 160000.0), thermalLod(width, 36000.0));
+  let shield = shieldShare(w);
+  let rough = 1.0 - 0.3 * shield;
+  let swell = (0.68 * longWave.r + 0.21 * longWave.g + 0.11 * billow - 0.49)
+    * smoothstep(-930.0, -180.0, w.layers.z);
+  // The ice of a shield falls out in long fibres. They comb its edge, and through the
+  // thinner ones shows what lies below.
+  var fibre = 0.0;
+  if (shield > 0.0) {
+    let comb = textureSampleLevel(uDetailNoise, sDetailNoise,
+      drift / vec3f(97000.0, 14500.0, 83000.0), thermalLod(width, 7200.0));
+    fibre = shield * (0.62 * comb.r + 0.38 * comb.g - 0.48);
+  }
+  let air = min(475.0, 0.66 * w.layers.z) + 1.3 * max(0.0, w.layers.z - 720.0) + mix(2910.0, 1700.0, shield) * swell
+    + (grain.r + grain.g - 0.99) * 470.0 * rough + 1500.0 * fibre - 288.0;
+  let middle = w.layers.w + clamp(((grain.b - 0.5) * 450.0 + 0.51 * dot(warp, up)) * rough + 1210.0 * swell + 420.0 * fibre, -625.0, 615.0);
+  let half = 136.0 + 0.32 * clamp(air, -640.0, 890.0 + 800.0 * shield);
+  return Raised(air, middle, half * exp2(2.4 * fibre), (grain.g - 0.5) * (232.0 + 260.0 * shield) * rough);
+}
+// How dense it is so many metres inside, compared with a tower. It thins out towards
+// its edge, a shield only close to it. Where it breaks up, what is left are small
+// thicker tufts.
+fn raisedWater(margin: f32, w: Column) -> f32 {
+  let whole = smoothstep(-640.0, 127.0, w.layers.z);
+  let shield = shieldShare(w);
+  return mix(mix(0.3, 0.135, whole), 0.6, shield)
+    * (0.06 + 0.04 * whole + 0.9 * smoothstep(-40.0, 420.0 + 140.0 * whole - 320.0 * shield, margin));
+}
+// How much dense cloud it is worth over a place, in metres straight down.
+fn raisedDepth(q: vec3f, w: Column, width: f32) -> f32 {
+  let sheet = raisedAt(q, w.layers.w, w, vec3f(0.0), 0.5, width);
+  let most = 1.45 * min(sheet.air, 1.36 * sheet.half);
+  if (most <= 0.0) { return 0.0; }
+  let water = raisedWater(0.17 * most, w) + raisedWater(0.5 * most, w) + raisedWater(0.83 * most, w);
+  let ice = smoothstep(4235.0, 6710.0, w.layers.w);
+  return 0.25 * water * (1.0 - 0.45 * ice) * 1.9 * sheet.half * (U.uShellDepth / 11000.0);
+}
+// What it sends back of the light, compared with a deep cloud: little where it is
+// thin, unless there is cloud below that does so.
+fn raisedGlow(optical: f32, w: Column) -> f32 {
+  let own = 0.15 * optical / (2.0 + 0.15 * optical);
+  let below = 0.08 + 0.31 * smoothstep(0.2, 0.95, w.bounds.w);
+  return mix(1.0, (own + (1.0 - own) * (1.0 - own) * below / (1.0 - own * below)) / 0.72, shieldShare(w));
+}
+
 // The field of the last thermalShape() before dry air cut into it. That one falls
 // off slowly to all sides, so it tells how far away the next cloud is at least.
 var<private> gParent: f32 = 0.0;
+// And how many metres it is to the raised sheet at least, which is not in that field.
+var<private> gRaised: f32 = 0.0;
 
 // Signed metres to the shared, warped updraft (positive inside).
 fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
@@ -321,8 +473,9 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
   let height = (length(q) - U.uShellBase - w.bounds.x) / tropo;
   let deficit = select(coverDeficit(w.bounds.w), 0.0, U.uIsolated > 0.0);
   if (height < 0.0 || height > 10950.0 || (w.bounds.z - deficit < -1410.0 &&
-      w.layers.x - deficit < -1150.0 && w.layers.z < -940.0)) {
+      w.layers.x - deficit < -1150.0 && w.layers.z < RAISED_LEAST)) {
     gParent = -1200.0;
+    gRaised = 1.0e6;
     return -1200.0;
   }
   let fair = fairShare(w);
@@ -343,6 +496,8 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
   var d: f32;
   var root: f32;
   var layer = -4200.0;
+  var parent = -4200.0;
+  gRaised = 1.0e6;
   if (U.uIsolated > 0.0) {
     let delta = q - U.uStudyAxis * U.uShellBase;
     let ax = normalize(safeZonal(U.uStudyAxis));
@@ -359,20 +514,25 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
     // Above a short plume only the elevated layer can contribute.
     // Avoid the second spherical projection in those columns.
     d = -1200.0;
+    // Nor is there anything else over the highest heads. It is as far down to them.
+    let over = height - columnTop(w);
+    let heads = over < 250.0;
+    if (!heads) { d = -420.0 - over; }
     let spread = smoothstep(1.13, 1.71, w.bounds.y) * smoothstep(2780.0, 7810.0, height);
     // Carried much farther than this, neighbouring air would part so fast that
     // the towers were drawn out into straight walls.
+    let kind = dot(w.drift.xyz, vec3f(0.62, 0.55, 0.56)) / 6500.0;
     let anchor = q + warp + east * ((0.29 - 0.15 * w.bounds.y) * height - 714.0 * spread) + 0.33 * w.drift.xyz;
-    if (fair > 0.0) {
+    if (heads && fair > 0.0) {
       let z = height / fairRise(w) + 0.6 * dot(warp, up);
-      d = planetParcels(anchor, max(z, 640.0), width, 0.0, FAIR_SIZE)
-        + fairFeed(w.layers.x - deficit) + deficit - 300.0 * (1.0 - fair);
+      d = planetParcels(anchor, max(z, 640.0), width, 0.0, FAIR_SIZE, kind)
+        + fairFeed(w.layers.x - deficit) + fairLace(q, w, width) + deficit - 300.0 * (1.0 - fair);
     }
-    if (fair < 1.0 && (v < 8530.0 || bankPossible)) {
+    if (heads && fair < 1.0 && (v < 8530.0 || bankPossible)) {
       let head = smoothstep(2480.0, 5510.0, v);
       // Below their widest part the clouds go straight down to where the rising
       // air condenses. That level is the same for all and cuts them off flat.
-      base = planetParcels(anchor, max(v, 640.0) + 679.0 * head, width, w.drift.w, 1.0);
+      base = planetParcels(anchor, max(v, 640.0) + 679.0 * head, width, w.drift.w, 1.0, kind);
       let moisture = w.bounds.z - 460.0 * (1.0 - smoothstep(-605.0, 135.0, w.bounds.z)) * (1.0 - smoothstep(0.53, 1.18, w.bounds.y));
       let feed = mix(moisture, min(65.0, moisture) + 0.28 * max(0.0, moisture - 65.0),
         smoothstep(1220.0, 3530.0, v));
@@ -383,14 +543,14 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
     // The undulating top and base of the deck bracket the moist air.
     // Large closed cells meet each other below it. A weaker bank
     // separates into open rings with clear sky visible between them.
-    if (bankPossible) {
+    if (heads && bankPossible) {
       let floor = q - up * (0.53 * height) + 0.80 * warp;
       let eddies = textureSampleLevel(uDetailNoise, sDetailNoise,
         cloudRotate2(floor) / 42500.0, thermalLod(width, 12160.0));
       // A wide cone no longer resolves the narrow downdrafts between
       // cells. Attenuate the subpixel rolls and retain the condensed
       // column of the parent bank, without relocating cell centres.
-      let broad = smoothstep(90.0, 360.0, width);
+      let broad = smoothstep(500.0, 1600.0, width);
       let cellCore = mix(eddies.g, eddies.r, 0.68 - 0.21 * broad);
       // A moist mixed layer overturns in patches. Wide rising cells
       // lean into the dry return flow at the seams. Stretch and bunch
@@ -413,7 +573,7 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
       let regime = smoothstep(-30.0, 695.0, bank + 0.36 * pocket);
       let circulation = (1.0 - 0.90 * broad) * mix(openCell, closed, regime);
       let ridge = 0.81 * pocket + circulation;
-      let ceiling = 807.0 + 0.30 * clamp(bank, -620.0, 2100.0) + lid * 277.0
+      let ceiling = 750.0 + 0.48 * clamp(bank, -620.0, 2100.0) + lid * 277.0
         + ridge + 351.0 * (billow.r - 0.5);
       let clearance = bank + pocket + 0.06 * base + circulation;
       // The moist layer tapers away from the rising centre towards a
@@ -428,29 +588,24 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
          + (1.0 - broad) * (215.0 * (roll.g - 0.51) + 166.0 * (billow.a - 0.5))
          + 42.0 * broad;
     }
-    if (w.layers.z > -940.0 && abs(height - w.layers.w) < 2010.0) {
-      let shelf = q - up * (0.60 * height) + east * (0.63 * height) + warp * 0.75;
-      let grain = textureSampleLevel(uDetailNoise, sDetailNoise,
-        cloudRotate2(shelf) / 20400.0, thermalLod(width, 14200.0));
-      // Advect the raised cloud street with its parent weather system.
-      // Broad moist air behind the crest feeds a connected deck. Ahead
-      // of it a crosswind opens channels between the thinner bands.
-      let drift = shelf + 0.79 * w.drift.xyz + 2620.0 * (grain.brg - 0.5);
-      let longWave = textureSampleLevel(uDetailNoise, sDetailNoise,
-        cloudRotate1(drift) / vec3f(136000.0, 21300.0, 123000.0), thermalLod(width, 42000.0));
-      let swell = (0.68 * longWave.r + 0.21 * longWave.g + 0.11 * billow.r - 0.49)
-        * smoothstep(-930.0, -180.0, w.layers.z);
-      let air = min(475.0, 0.66 * w.layers.z) + 2910.0 * swell + (grain.r + grain.g - 0.99) * 470.0 - 288.0;
-      let z0 = w.layers.w + clamp((grain.b - 0.5) * 450.0 + 1210.0 * swell
-        + 0.51 * dot(warp, up), -625.0, 615.0);
-      let thickness = 136.0 + 0.32 * clamp(air, -640.0, 890.0);
-      let band = min(1.44 * (0.68 * thickness + height - z0),
-        1.42 * (1.22 * thickness - height + z0));
-      layer = max(layer, 1.45 * min(air, band) + (grain.g - 0.5) * 232.0);
+    parent = max(parent, layer + 55.0);
+    if (w.layers.z > RAISED_LEAST) {
+      let above = height - w.layers.w;
+      if (abs(above) < 2010.0) {
+        let sheet = raisedAt(q, height, w, warp, billow.r, width);
+        let band = min(1.44 * (0.68 * sheet.half + height - sheet.middle),
+          1.42 * (1.22 * sheet.half - height + sheet.middle));
+        layer = max(layer, 1.45 * min(sheet.air, band) + sheet.lump);
+        // It needs both its level and moist air, and that changes slowly on the way.
+        gRaised = max(0.0, max(3.0 * (-290.0 - 0.7 * max(sheet.lump, 0.0) - sheet.air), -0.56 * band - 160.0));
+      } else {
+        let reach = raisedReach(w);
+        gRaised = max(0.0, max(-above - reach.x, above - reach.y));
+      }
     }
   }
 
-  gParent = max(d - deficit + 120.0, layer + 55.0);
+  gParent = max(d - deficit + 120.0, parent);
   // Descending clear air winds between plumes as they rise. Stretch
   // its coordinate along gravity and shear it downwind independently of
   // the heads. A wide cut can reach the roots, a weak one just dimples
@@ -504,13 +659,19 @@ fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
   if (height > 0.24 && U.uIsolated <= 0.0) {
     shelf = sheetShare(11000.0 * (height - column.bounds.x / U.uShellDepth), column);
   }
+  // A shield holds its water evenly. What is thick or thin there spans many kilometres.
+  // The folds of its skin are too faint to be seen from afar.
+  let even = shelf * shieldShare(column);
+  let plain = even > 0.95 && width > 150.0;
   // A sheet lies smooth under its lid, and the condensation level cuts every
   // cloud off flat. In between its rim is as ragged as any.
   let above = (height * U.uShellDepth - column.bounds.x) * 11000.0 / U.uShellDepth;
   let still = sheeted * smoothstep(400.0, 1800.0, column.layers.x - column.bounds.z) * smoothstep(300.0, 1000.0, above);
   let root = 204.0 + 225.0 * column.bounds.y;
   let rise = smoothstep(mix(root, 100.0, calm), mix(root + 260.0, 800.0, calm), above);
-  let turnover = (1.0 - 0.42 * shelf) * (1.0 - 0.51 * shallow - 0.205 * canopy) * (1.0 - 0.45 * still);
+  // The eddies fold a sheet less than a tower. But a shield is so much steeper there, as
+  // the field goes, that they have to push harder, or it lies there like plaster.
+  let turnover = (1.0 - 0.42 * shelf + 1.7 * even) * (1.0 - 0.51 * shallow - 0.205 * canopy) * (1.0 - 0.45 * still);
   var fold = vec4f(0.5);
   var head = 0.0;
   if (width < 920.0) {
@@ -534,7 +695,7 @@ fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
     + 0.59 * (fold.r - 0.5) + 0.21 * (fold.g - 0.5));
   var wet = smoothstep(0.25, 0.73, 0.65 * fold.r + 0.35 * fold.g);
   let vertical = normalize(q);
-  if (abs(d) < 510.0 && width < 360.0) {
+  if (abs(d) < 510.0 && width < 360.0 && !plain) {
     // Diverging air at the head rolls its smaller plumes outwards.
     // Carry part of each turn to the next scale. Don't distribute the
     // smallest bubbles uniformly over the entire visible surface.
@@ -558,7 +719,7 @@ fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
   // core. Their boundaries and their optical depth are fixed in the
   // same wind frame. A camera entering the core sees real extinction.
   var water = 1.0;
-  if (width < 400.0) {
+  if (width < 400.0 && !plain) {
     let ribbon = n0 + cloudRotate1(vertical * (215.0 * (fold.g - 0.5))
       - 205.0 * cross(vertical, fold.rag - 0.5));
     let slot = textureSampleLevel(uDetailNoise, sDetailNoise,
@@ -566,9 +727,9 @@ fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
     let evaporation = 0.67 * slot.r + 0.26 * slot.g + 0.07 * slot.a
       + 0.245 * (0.50 - wet) + 0.20 * (0.62 - age) - 0.105 * head - 0.085 * canopy + 0.023 * shallow;
     let resolve = 1.0 - smoothstep(128.0, 400.0, width);
-    let dry = smoothstep(0.39, 0.70, evaporation) * (1.0 - 0.47 * canopy * smoothstep(40.0, 340.0, d));
+    let dry = smoothstep(0.39, 0.70, evaporation) * (1.0 - 0.47 * canopy * smoothstep(40.0, 340.0, d)) * (1.0 - 0.5 * even);
     water = mix(1.0, 0.011 + 0.989 * (1.0 - dry) * (1.0 - dry), resolve);
-    let breach = 1770.0 * (0.648 - evaporation + 0.225 * canopy) + 217.0 * (fold.r - 0.5);
+    let breach = 1770.0 * (0.648 - evaporation + 0.225 * canopy) + 217.0 * (fold.r - 0.5) + 560.0 * even;
     let join = max(0.0, 95.0 - abs(d - breach));
     d = mix(d, min(d, breach) - join * join / 380.0, resolve);
   }
@@ -629,13 +790,9 @@ fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
   let outer = smoothstep(-63.0 - blur + bias, limit + blur + bias + 99.0, margin);
   water = mix(water, amount, 0.36 * edge);
   let cloudy = mix(core, outer, 0.32 * edge);
-  // The middle sheet thins out towards its edge. Where it breaks up, what is left
-  // are small thicker tufts.
-  let whole = smoothstep(-640.0, 127.0, column.layers.z);
-  let thin = mix(0.3, 0.135, whole) * (0.06 + 0.04 * whole + 0.9 * smoothstep(-40.0, 560.0 - 140.0 * (1.0 - whole), margin));
   let body = min(1.0, water) * (1.0 - 0.45 * ice)
-    * mix(1.0, thin, shelf);
-  return body * cloudy * mix(0.38, 1.04, 0.50 * wet + 0.50 * age);
+    * mix(1.0, raisedWater(margin, column), shelf);
+  return body * cloudy * mix(mix(0.38, 1.04, 0.50 * wet + 0.50 * age), 0.75, 0.85 * even);
 }
 
 `;
@@ -647,6 +804,10 @@ export const thermalFieldTextures = {
   5: cloudFieldTextures[5],
   7: cloudFieldTextures[7],
   8: { uniform: 'tForecast', kind: '2d' },
+};
+
+export const thermalShadowTextures = {
+  ...thermalFieldTextures, 27: reliefTextures[27], 29: reliefTextures[29], 30: reliefTextures[30],
 };
 
 // Project the same condensate along the primary sun. Store integrated
@@ -661,8 +822,8 @@ ${fullscreenVsWGSL}
 ${thermalFieldWGSL}
 
 ${makeFarDeckWGSL([9000])}
-fn deckWeather(q: vec3f) -> Column { return thermalWeather(q); }
-
+${deckWeatherWGSL}
+${listener ? '' : reliefLookupWGSL(26)}
 fn water(p: vec3f, w: Column, width: f32) -> f32 {
   let q = U.uCloudMat * p;
   return vapourInColumn(q, encodeParcel(thermalShape(q, w, width)), width, w);
@@ -686,17 +847,35 @@ fn water(p: vec3f, w: Column, width: f32) -> f32 {
   let count = clamp(ceil(span / 435.0), 22.0, 46.0);
   let step = span / count;
   let width = max(step * 0.38, U.uShadowExtent / 640.0);
-  // From orbit a texel holds whole towers: go over to the columns the clouds
-  // are drawn with up there. A low sun still crosses many of them.
-  let wide = smoothstep(350.0, 1000.0, U.uShadowExtent / 512.0);
+  // From orbit a texel holds whole towers: go over to the charts the clouds are
+  // drawn from up there. They know how high the shadows stand over every place.
+  let texel = U.uShadowExtent / 512.0;
+  let wide = smoothstep(350.0, 1000.0, texel);
   var columns = vec4f(1.0, 1.0, 1.0, 1.0);
-  if (wide > 0.0) {
+  var spot = ReliefSpot(-1, 0.0, vec2f(0.0));
+  if (wide > 0.0 && base.y > base.x) { spot = reliefSpot(normalize(U.uCloudMat * (origin + base.y * sun)), texel); }
+  if (spot.ring >= 0) {
+    let line = reliefTexel(tReliefSun, spot.ring, spot.cells).x;
+    let soft = 0.35 * reliefCharts[spot.ring].cell;
+    let high = 0.6 * U.uShellDepth;
+    let above = normalize(U.uCloudMat * (origin + shellHits(origin, sun, U.uShellBase + high).y * sun));
+    var thin = 0.0;
+    let place = reliefSpot(above, texel);
+    if (place.ring >= 0) {
+      let veil = reliefTexel(tReliefVeil, place.ring, place.cells);
+      thin = (0.45 * veil.x + 0.4 * veil.z) / max(dot(above, U.uCloudMat * sun), 0.15);
+    }
+    let deep = sat(line / U.uShellDepth);
+    columns = vec4f((1.0 - 0.97 * smoothstep(-soft, soft, line)) * exp(-thin), 1.0 - 0.7 * deep, 1.0, 1.0 - 0.45 * deep);
+    if (wide >= 1.0) { return columns; }
+  } else if (wide > 0.0) {
+    // Beyond the charts whole columns stand in. A low sun crosses many of them.
     let cells = 8.0;
     let piece = span / cells;
     for (var i = 0.0; i < cells; i += 1.0) {
       let p = start - sun * (piece * (i + 0.5));
       let q = U.uCloudMat * p;
-      let deck = deckAt(q, thermalWeather(q), max(U.uShadowExtent / 512.0, 0.12 * piece));
+      let deck = deckAt(q, deckWeather(q), max(texel, 0.12 * piece));
       let height = length(p) - U.uShellBase;
       let edge = max(0.5 * piece * abs(dot(sun, normalize(p))), 350.0);
       let inside = smoothstep(-edge, edge, deck.top - height) * smoothstep(-edge, edge, height - deck.base);
