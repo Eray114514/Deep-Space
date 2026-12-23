@@ -86,8 +86,7 @@ try {
   await page.evaluate(({ dir, h }) => NMS.setAtmosphereAltitude(0, h + 98, { dir, pitch: -0.15 }), { dir, h: result.h });
   await page.waitForTimeout(3300);
   await page.evaluate(dir => NMS.landAt(0, dir), dir);
-  await page.waitForFunction(() => NMS.stats().state === 'walk' && NMS.surfaceWeaponState().rendered,
-    null, { timeout: 60000 });
+  await page.waitForFunction(() => NMS.stats().state === 'walk', null, { timeout: 60000 });
   await page.waitForTimeout(4250);
   await page.evaluate(() => {
     const { ship, walkCtl, nav } = NMS._internals, body = walkCtl.planet;

@@ -62,6 +62,8 @@ try {
     NMS.setLocalSunAltitude?.(0, 34);
     NMS.land(0);
   });
+  await page.waitForFunction(() => NMS.state === 'walk', null, { timeout: 60000 });
+  await page.evaluate(() => NMS.surfaceWeapon(0));
   await page.waitForFunction(() => {
     const st = NMS.surfaceWeaponState();
     return st.rendered && (st.equip === 'ready' || st.equip === 'lowered');

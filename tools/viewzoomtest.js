@@ -176,7 +176,7 @@ try {
   check(Math.abs(cabinKeyReset.view.fpZoom - 1) < 0.03,
     `Backspace resets zoom cleanly (${cabinKeyReset.view.fpZoom}x)`);
 
-  // 4. Surface walk: wheel zooms FOV (both drawn & holstered) without switching weapon
+  // 4. Surface walk: wheel zooms FOV (hands empty, then a weapon drawn) without switching weapon
   const landRes = await page.evaluate(() => {
     const ok = window.NMS.land(0);
     return { ok, state: window.NMS.state };
@@ -195,9 +195,9 @@ try {
   await page.keyboard.press('KeyG');
   await page.waitForTimeout(350);
   await waitFrames(4);
-  const walkHolsteredZoom = await readState();
-  check(walkHolsteredZoom.fov < 36,
-    `surface walk maintains zoomed FOV when weapon is holstered (${walkHolsteredZoom.fov}°)`);
+  const walkArmedZoom = await readState();
+  check(walkArmedZoom.fov < 36,
+    `surface walk maintains zoomed FOV when a weapon is drawn (${walkArmedZoom.fov}°)`);
   await page.mouse.click(640, 360, { button: 'middle' });
   await page.waitForTimeout(420);
   await waitFrames(4);

@@ -36,10 +36,15 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0&buildms=25`);
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
   await page.evaluate('NMS.land(0)');
+  await page.waitForFunction(() => NMS.state === 'walk', null, { timeout: 60000 });
+  await page.waitForTimeout(1500);
+  const landed = await state();
+  check(!landed.rendered && landed.equip === 'holstered', `nobody lands with a rifle in hand (${landed.equip})`);
+  // G takes it out: capture the rise and the rack
+  await page.keyboard.press('KeyG');
   await page.waitForFunction(() => NMS.surfaceWeaponState().rendered, null, { timeout: 60000 });
-  // stepping onto the surface draws the rifle: capture the rise and the rack
   const drawSeen = await page.evaluate(() => NMS.surfaceWeaponState().equip);
-  check(drawSeen === 'drawing' || drawSeen === 'ready', `landing draws the rifle (${drawSeen})`);
+  check(drawSeen === 'drawing' || drawSeen === 'ready', `G draws the rifle (${drawSeen})`);
   for (let i = 0; i < 3; i++) { await shot(`00-draw-${i}`); await page.waitForTimeout(120); }
   await page.waitForFunction(() => NMS.surfaceWeaponState().equip === 'ready', null, { timeout: 15000 });
   check(true, 'draw completes to ready');
@@ -116,6 +121,12 @@ try {
   check(true, 'idle rifle settles into the relaxed carry');
   await page.waitForTimeout(800);
   await shot('06-lowered');
+  // From empty hands the number of another weapon brings that one out at once.
+  await page.keyboard.press('KeyG');
+  await page.waitForFunction(() => NMS.surfaceWeaponState().equip === 'holstered', null, { timeout: 10000 });
+  await page.keyboard.press('Digit3');
+  await page.waitForFunction(() => NMS.surfaceWeaponState().index === 2 && NMS.surfaceWeaponState().equip === 'ready', null, { timeout: 20000 });
+  check((await state()).rendered, 'a weapon number draws that weapon from empty hands');
   const ammoBefore = (await state()).ammo;
   await page.mouse.down({ button: 'left' });
   await page.waitForTimeout(300);

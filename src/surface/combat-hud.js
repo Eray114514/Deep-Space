@@ -134,6 +134,17 @@ body.route-choice-active #nms-combat-hud {
 .nms-suit-shield.low .nms-suit-shield-fill {
   background: #ff5a42;
 }
+/* With empty hands the view is left to the country: no ammunition, no sights. */
+#surface-weapon {
+  transition: opacity 0.22s ease, visibility 0.22s;
+}
+body #surface-weapon.holstered {
+  opacity: 0;
+  visibility: hidden;
+}
+body.ui-walk:has(#surface-weapon.holstered) #crosshair::after {
+  opacity: 0;
+}
 #surface-weapon .surface-weapon-slots {
   display: flex;
   flex-wrap: wrap;
@@ -172,7 +183,7 @@ body.route-choice-active #nms-combat-hud {
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  #nms-combat-hud, .nms-suit-shield { transition: none; }
+  #nms-combat-hud, .nms-suit-shield, #surface-weapon { transition: none; }
 }
 `;
 
