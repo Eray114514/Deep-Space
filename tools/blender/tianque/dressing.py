@@ -190,9 +190,14 @@ def galleries(yard, share):
 
 
 def dress(shop, f, poly, z, tone, style, seed):
-    """Lay out one strake of armour."""
+    """Lay out one strake of armour. Returns the ground it took."""
     r = random.Random(seed)
     yard = Yard(shop, f, poly, z, tone, r)
+    lay_out(shop, yard, poly, style, r)
+    return yard.used
+
+
+def lay_out(shop, yard, poly, style, r):
     x0, x1, y0, y1 = bounds(poly)
     width, mid, works = y1-y0, (y0+y1)/2, style['works']
     if width < 15 or x1-x0 < 70: return

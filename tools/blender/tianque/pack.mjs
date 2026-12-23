@@ -1,5 +1,5 @@
 // Preserve metres and the custom department/paint data at the vertex corners.
-import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { Document, NodeIO, VertexLayout } from '@gltf-transform/core';
 import { EXTMeshoptCompression } from '@gltf-transform/extensions';
@@ -26,7 +26,7 @@ const packages = {
   terminals:['Passenger_Trim','Capital_Trim','Freight_Trim','Train_Trim'],
   a01:['A01_Trim','LeafL_Trim','LeafR_Trim','LeafLockL_Trim','LeafLockR_Trim'],
   b01:['B01_Trim'],
-  districts:Object.keys(manifest).filter(key=>key.startsWith('District') && manifest[key][1]),
+  districts:Object.keys(manifest).filter(key=>/^District\d+[BMF]$/.test(key)),
   kit:Object.keys(manifest).filter(key=>key.startsWith('Kit') && manifest[key][1]),
 };
 const solid=(v,ix)=>ix.filter((_,k)=>{
@@ -48,7 +48,8 @@ for (const [label,entries] of Object.entries(packages)) {
     const data=new Float32Array(raw.buffer,raw.byteOffset,count*15);
     const bytes=readFileSync(dir+name+'.idx');
     const ix=new Uint32Array(bytes.buffer,bytes.byteOffset,faces*3);
-    const panels=stationPanels(name,data,15,ix,false);
+    // Fitted armour is cut into real sheets and takes no drawn seals.
+    const panels=stationPanels(name,data,15,ix,!/^([AB]01|Kit)/.test(name));
     const gate=/^([AB]01|Leaf|District|Kit)/.test(name);
     // Round to what can be seen, or the low bytes of every float are noise
     // that no codec removes. Slivers lost to it are dropped with their area.
@@ -81,12 +82,10 @@ for (const [label,entries] of Object.entries(packages)) {
   writeFileSync('assets/station/'+label+'.glb',binary);
 }
 
-// Where every part of the kit stands. A frame is 0 for the fixed hull, 1 for
-// the turning ring and 2 + k for ring length k, which repeats around its ring.
+// Where every part of the kit stands: the terminals and the two locks. The
+// rest of the port wears plating from the catalogue. Frame 0 is the fixed hull.
 if (!process.argv[2] || process.argv.includes('fittings')) {
-  const frames=['Spindle','Equator','Works','Passenger','Capital','Freight','A01','B01'].map(name=>[name,0]);
-  frames.push(['Residence',1]);
-  for (let k=0;existsSync(dir+`District${k}.kit`);k++) frames.push([`District${k}`,k+2]);
+  const frames=['Passenger','Capital','Freight','A01','B01'].map(name=>[name,0]);
   const rows=frames.flatMap(([name,frame])=>{
     const raw=readFileSync(dir+name+'.kit');
     const data=new Float32Array(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.length));

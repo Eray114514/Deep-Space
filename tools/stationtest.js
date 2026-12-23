@@ -15,7 +15,7 @@ import { readFile } from 'node:fs/promises';
 import { TIME_SCALE } from '../src/astronomy.js';
 import { Districts } from '../src/station/districts.js';
 import { Fittings } from '../src/station/fittings.js';
-import { PortSun, casterOrder, casterMask } from '../src/station/sun.js';
+import { PortSun, casterOrder, casterMask, deckRanges, deckMask } from '../src/station/sun.js';
 import { fitCargo } from '../src/station/hangar.js';
 import { StationArrival } from '../src/station/arrival.js';
 import { createOutpostProps } from '../src/surface/props.js';
@@ -54,17 +54,23 @@ for (const hz of [30,60,120]) {
   const packed = new Float32Array(96), order = new Uint32Array(6), counts = [];
   [22,3,14,0,9,47].forEach((x,i) => obj.setMatrixAt(i,
     new THREE.Matrix4().makeScale(i === 2 ? 5 : 1,1,1).setPosition(x,0,40000)));
-  const n = casterOrder(obj,new THREE.Matrix4(),tiles,packed,order,counts);
-  assert.deepEqual(counts,[0,2,4]);
-  const positions = Array.from({length:n},(_,i) => packed[16*i+12]);
-  assert.deepEqual(positions.slice(0,2).sort((a,b)=>a-b),[0,3]);
-  assert.deepEqual(positions.slice(2).sort((a,b)=>a-b),[9,14]);
+  for (const fine of [false,true]) {
+    obj.userData.detailLevel = fine ? 2 : 1;
+    const n = casterOrder(obj,new THREE.Matrix4(),tiles,packed,order,counts);
+    assert.deepEqual(counts,[fine ? 0 : 6,2,4]);
+    const positions = Array.from({length:n},(_,i) => packed[16*i+12]);
+    assert.deepEqual(positions.slice(0,2).sort((a,b)=>a-b),[0,3]);
+    assert.deepEqual(positions.slice(2,4).sort((a,b)=>a-b),[9,14]);
+    assert.deepEqual(positions.slice(4).sort((a,b)=>a-b),fine ? [] : [22,47]);
+  }
   // Copies past the mark are too far off to shade the local maps.
   obj.userData.cast = 2;
   assert.equal(casterOrder(obj,new THREE.Matrix4(),tiles,packed,order,counts),1);
   obj.geometry.dispose();
   obj.dispose();
 }
+// Buildings, streets, girders and broad skins of the ring catalogue.
+const TYPES = 43;
 const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 const files = await Promise.all([...stationShell,...stationTrim].map(async name => {
   const file = await readFile(new URL('../assets/station/'+name+'.glb',import.meta.url));
@@ -125,7 +131,7 @@ const meshes = frames.flatMap(({root}) => root.children);
 const catalogue=await readFile(new URL('../assets/station/districts.bin',import.meta.url));
 const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalogue.byteOffset,catalogue.byteOffset+catalogue.length));
 const places=await readFile(new URL('../assets/station/kit.bin',import.meta.url));
-const fittings=new Fittings(frames[1].templates,places.buffer.slice(places.byteOffset,places.byteOffset+places.length),districts.parts);
+const fittings=new Fittings(frames[1].templates,places.buffer.slice(places.byteOffset,places.byteOffset+places.length));
 {
   const caster={geometry:{boundingBox:new THREE.Box3(v(-2,-.25,-.1),v(2,.25,.1))}};
   const transform=new THREE.Matrix4().makeRotationZ(Math.PI/2);
@@ -191,48 +197,128 @@ for (let s=0;s<2;s++) {
 }
 cargo.geometry.dispose();
 assert.equal(leaves.length,2);
-// Seen from the opening orbit a ring length is its shell alone. The probe of
-// the pulse drive still has to meet every surface of it.
+assert.equal(frames[1].templates.filter(t=>t.name.startsWith('District')).length,3*TYPES);
+// The orbital draw must be the same geometry seen at close range. The
+// collision mesh keeps every triangle regardless of visual coverage.
 {
   districts.update(v(60000,54000,-58000),.3);
   assert.ok(districts.batches.every(b=>!b.count));
-  const part=districts.parts.find(p=>!p.rotor);
-  const shapes=new Set();
-  districts.along(part.center.clone().setY(9000),part.center.clone().setY(-9000),.3,obj=>shapes.add(obj.geometry));
-  assert.ok(shapes.has(part.shape),'ring length without a contact surface');
+  assert.ok(districts.decks.length>0);
+  const tiles=[47000,168,1792].map(z=>new THREE.Vector4(0,0,z,3072));
+  const light=new THREE.Matrix4().makeRotationX(.71);
+  const m=new THREE.Matrix4(), local=new THREE.Matrix4();
+  let total=0, mid=0;
+  for (const deck of districts.decks) {
+    const i=districts.batches.findIndex(b=>b.name.split(' / ')[0]===deck.name.split(' / ')[0] &&
+      b.name.endsWith(deck.userData.rotor?'residence':'fixed'));
+    assert.ok(i>=0 && deck.count>0);
+    assert.equal(deck.geometry.index.count+districts.batches[i].geometry.index.count,
+      districts.contactGeometry[i].index.count,deck.name);
+    assert.equal(deck.rotation.y,deck.userData.rotor ? .3 : 0);
+    deck.updateMatrix();
+    const ranges=deckRanges(deck);
+    m.multiplyMatrices(light,deck.matrix);
+    deck.getMatrixAt(0,local);
+    const anchor=v().setFromMatrixPosition(local).applyMatrix4(m);
+    for (const tile of tiles.slice(1)) tile.setX(anchor.x).setY(anchor.y);
+    assert.equal(deckMask(ranges,m,tiles),7);
+    let cursor=0;
+    for (const {start,end,mask} of ranges) {
+      assert.equal(start,cursor);
+      for (;cursor<end;cursor++) {
+        deck.getMatrixAt(cursor,local);
+        const individual=casterMask({geometry:deck.geometry},local.premultiply(m),tiles);
+        assert.equal(individual & 6 & ~mask,0,'deck range lost a shadow caster');
+      }
+      if (mask & 4) mid+=(end-start)*deck.geometry.index.count/3;
+    }
+    assert.equal(cursor,deck.count);
+    total+=deck.count*deck.geometry.index.count/3;
+  }
+  console.log('Orbital decks', {total,mid});
+  assert.ok(mid<total);
 }
-// Fly up to one ring length and one fitting. Every layer fades in without a
-// step, and the contact transform never receives the GPU fade value.
+// Traverse a single service panel on approach and departure. The three
+// cumulative layers must already be fully visible at the old switching
+// distances. The CPU contact transform never receives the GPU fade value.
 {
-  const probe=new Districts(frames[1].templates,new Float32Array([0,0,1,0,0,0,1,0,0,0,1,0,0,0]).buffer);
-  const [part]=probe.parts;
+  const probe=new Districts(frames[1].templates,new Float32Array([
+    0,0,1,0,0,0,1,0,0,0,1,0,0,0,
+  ]).buffer);
+  const part=probe.cells[0].get(0).parts[0];
+  for (const [layer,near,far] of [[0,21800,31700],[1,6850,11800],[2,2420,4800]]) {
+    const b=probe.batches[layer];
+    for (const dir of [1,-1]) {
+      let prev=dir===1 ? 1 : 0;
+      for (let k=0;k<=32;k++) {
+        const t=dir===1 ? k/32 : 1-k/32;
+        probe.update(v(0,part.radius+near+t*(far-near),0),0);
+        const alpha=b.count ? b.instanceMatrix.array[15] : 0;
+        assert.ok((prev-alpha)*dir>=0 && Math.abs(alpha-prev)<.05);
+        assert.equal(part.matrix.elements[15],1);
+        prev=alpha;
+      }
+      assert.ok(Math.abs(prev-(dir===1 ? 0 : 1))<1e-6);
+    }
+  }
+  // Crossing the mounting plane must not remove an entire row in one frame.
+  let prev=1;
+  for (let k=0;k<=120;k++) {
+    probe.update(v(6000,-k*25,0),0);
+    const b=probe.batches[0];
+    const alpha=b.count ? b.instanceMatrix.array[15] : 0;
+    assert.ok(alpha<=prev && prev-alpha<.03);
+    prev=alpha;
+  }
+  assert.equal(prev,0);
+  probe.dispose();
+}
+// The return galleries project into the channel from both sides. Test
+// all three levels of the actual instances against a shared flight lane.
+const lane=new THREE.Box3(v(-72,-60,7200),v(72,60,23100));
+// The skins lie on the tower wall where the lane ends.
+const open=lane.clone();
+open.min.z=8500;
+for (let i=0;i<3;i++) {
+  const rotate=new THREE.Matrix4().makeRotationY(-i*2*Math.PI/3);
+  const m=new THREE.Matrix4();
+  let locks=0;
+  for (const cell of districts.cells[0].values()) for (const part of cell.parts) {
+    if (part.offset<48) continue;
+    m.multiplyMatrices(rotate,part.matrix);
+    if (Math.abs(m.elements[12])>1000 || m.elements[14]<6600 || m.elements[14]>23700) continue;
+    if (part.offset===57) locks++;
+    for (let j=0;j<3;j++) {
+      const g=districts.contactGeometry[part.offset+j];
+      if (!g.boundingBox) g.computeBoundingBox();
+      const placed=g.boundingBox.clone().applyMatrix4(m);
+      assert.ok(!placed.intersectsBox(part.offset<69 ? lane : open),districts.batches[part.offset+j].name+' encroaches on transit lane '+i);
+    }
+  }
+  assert.ok(locks>0,'missing inspection locks in transit lane '+i);
+}
+// Fly up to one fitting and away again. Every layer fades without a step.
+{
   const bin=new ArrayBuffer(28);
   new Uint32Array(bin,0,1)[0]=1;
   new Int16Array(bin,16,4)[3]=32767;
   new Uint8Array(bin,24,4).set([0,0,100,0]);
-  const single=new Fittings(frames[1].templates,bin,[]);
-  const approach=(batch,near,far,eye,step)=>{
-    for (const dir of [1,-1]) {
-      let prev=dir===1 ? 1 : 0;
-      for (let k=0;k<=48;k++) {
-        const t=dir===1 ? k/48 : 1-k/48;
-        step(eye(near+t*(far-near)));
-        const alpha=batch.count ? batch.instanceMatrix.array[15] : 0;
-        assert.ok((prev-alpha)*dir>=-1e-6 && Math.abs(alpha-prev)<.05,batch.name+' steps');
-        prev=alpha;
-      }
-      assert.equal(prev,dir===1 ? 0 : 1);
-    }
-  };
-  approach(part.batch,14900,24100,d=>part.center.clone().add(v(0,part.radius+d,0)),eye=>probe.update(eye,0));
-  assert.equal(part.matrix.elements[15],1);
+  const single=new Fittings(frames[1].templates,bin);
   const [kind]=single.kinds;
-  for (const [i,far] of kind.far.entries()) {
-    approach(kind.batches[i],far*.64,far*1.02,d=>v(0,d,0),eye=>single.update(eye,0));
+  for (const [i,far] of kind.far.entries()) for (const dir of [1,-1]) {
+    const batch=kind.batches[i];
+    let prev=dir===1 ? 1 : 0;
+    for (let k=0;k<=48;k++) {
+      const t=dir===1 ? k/48 : 1-k/48;
+      single.update(v(0,far*(.64+.38*t),0),0);
+      const alpha=batch.count ? batch.instanceMatrix.array[15] : 0;
+      assert.ok((prev-alpha)*dir>=-1e-6 && Math.abs(alpha-prev)<.05,batch.name+' steps');
+      prev=alpha;
+    }
+    assert.equal(prev,dir===1 ? 0 : 1);
   }
   single.update(v(0,60,0),0);
   single.contacts(obj=>assert.ok(obj.position.length()<1e-6 && Math.abs(obj.scale.x-1)<1e-3));
-  probe.dispose();
   single.dispose();
 }
 const bounds = new THREE.Box3();
@@ -464,7 +550,7 @@ port.fittings=fittings;
   }
   assert.ok(seen>3);
 }
-// Cross the outer limit in both directions. The second layer and its
+// Cross the old 320 km cut in both directions. The second layer and its
 // shadow must resolve together, including on a stationary optical zoom.
 {
   const at=(range,zoom=1,camera=null,now=1000)=>{
@@ -479,20 +565,20 @@ port.fittings=fittings;
     let prev=dir===1 ? 1 : 0;
     for (let k=0;k<=40;k++) {
       const t=dir===1 ? k/40 : 1-k/40;
-      const coverage=at(110000+40000*t);
+      const coverage=at(320000+85000*t);
       assert.ok((prev-coverage)*dir>=0 && Math.abs(coverage-prev)<.04);
       prev=coverage;
     }
     assert.equal(prev,dir===1 ? 0 : 1);
   }
   port.trimReadyAt=1000;
-  assert.equal(at(200000,2),0);
-  assert.equal(at(200000,2,null,1280),.5);
-  assert.equal(at(200000,2,null,1560),1);
+  assert.equal(at(250000),0);
+  assert.equal(at(250000,1,null,1280),.5);
+  assert.equal(at(250000,1,null,1560),1);
   delete port.trimReadyAt;
-  assert.equal(at(260000,2),.5);
+  assert.equal(at(725000,2),.5);
   assert.equal(port.orbitalShade,1,'ring occlusion persists as trim fades');
-  assert.equal(at(300000,3),1);
+  assert.equal(at(725000,3),1);
   assert.equal(at(725000,1),0);
   assert.ok(port.orbitalShade>0 && port.orbitalShade<1);
   at(1200000);
@@ -508,7 +594,7 @@ port.fittings=fittings;
   const pos=zoomEye.clone().add(port.posUniv);
   const focus=()=>{
     port.place(pos,[],4,camera);
-    for (const batch of districts.batches) assert.ok(batch.count<=batch.instanceMatrix.count);
+    for (const batch of districts.batches) assert.ok(batch.count<batch.instanceMatrix.count,batch.name);
     assert.equal(districts.near.length,0);
     return count();
   };
@@ -532,8 +618,15 @@ port.fittings=fittings;
   for (let y=-40000;y<=44000;y+=6000) eyes.push(v(11000,y,3000));
   const most=[0,0,0], full=new Set();
   let triangles=0;
-  for (const eye of eyes) {
+  for (const [i,eye] of eyes.entries()) {
     districts.update(eye,.18);
+    for (const batch of districts.batches) assert.ok(batch.count<batch.instanceMatrix.count,'saturated '+batch.name+' at '+eye.toArray());
+    if (i<3) {
+      const active=[0,0,0];
+      for (const batch of districts.batches) active[batch.userData.detailLevel]+=batch.count;
+      console.log('Active districts',eye.toArray(),active);
+      assert.ok(active[0]>100 && active[1]>15);
+    }
     fittings.update(eye,.18);
     const counts=[0,0,0];
     let drawn=0;
@@ -602,6 +695,9 @@ for (const phase of [0,.045,.5,1,.5,.045,0]) {
     }
   }
 }
+const active=Array.from(port.districts.cells[0].values()).flatMap(c=>c.parts);
+assert.ok(active.some(p=>p.offset===48),'orbital transfer equipment missing');
+assert.ok(active.some(p=>p.offset===36),'outboard viaduct missing');
 for (const cockpit of [true,false]) {
   const view={def:HALCYON,isCockpit:()=>cockpit};
   const mount=cockpit ? v(0,HALCYON.dims.eyeY,HALCYON.dims.eyeZ) : v(0,CHASE_MOUNT_Y,CHASE_MOUNT_Z);

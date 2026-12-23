@@ -18,12 +18,12 @@ function ranges(across,height) {
   return [Math.min(30000,1500+520*size),Math.min(9000,1400+130*size),Math.min(2600,700+40*size)];
 }
 
-// The small works on every hull: some eighty parts, set down three hundred
-// thousand times. Each frame packs the ones in reach into one batch per part
+// The small works around the berths: some eighty parts, set down tens of
+// thousands of times. Each frame packs the ones in reach into one batch per part
 // and layer. The spare row of a matrix carries what tells copies apart:
 // shade, a chart offset, baked work light and coverage.
 export class Fittings {
-  constructor(templates, bytes, spans) {
+  constructor(templates, bytes) {
     this.root = new THREE.Group();
     this.root.name = 'Tianque / fittings';
     this.slots = slots;
@@ -33,45 +33,31 @@ export class Fittings {
     this.kinds = [];
     this.eyes = [new THREE.Vector3(),new THREE.Vector3()];
     this.lenses = [new THREE.Frustum(),new THREE.Frustum()];
-    this.spread(bytes,spans);
+    this.spread(bytes);
     const used = new Uint32Array(256);
     for (const kind of this.kind) used[kind]++;
     for (const [k,count] of used.entries()) if (count) this.stock(k,count,templates);
     this.sort();
   }
 
-  // One matrix per part. A ring length lends its parts to all its copies.
-  spread(bytes,spans) {
+  // One matrix per part, in the fixed or in the rotating frame.
+  spread(bytes) {
     const n = new Uint32Array(bytes,0,1)[0];
     const place = new Float32Array(bytes,4,n*3), turn = new Int16Array(bytes,4+n*12,n*4), look = new Uint8Array(bytes,4+n*20,n*4);
-    const copies = [];
-    for (const {type,rotor,matrix} of spans) (copies[type+2] ??= []).push({rotor,matrix});
-    const fixed = [[{rotor:0,matrix:basis.clone().identity()}],[{rotor:1,matrix:new THREE.Matrix4()}]];
-    const frames = i => fixed[look[i*4+1]] ?? copies[look[i*4+1]] ?? [];
-    let total = 0;
-    for (let i=0;i<n;i++) total += frames(i).length;
-    this.matrices = new Float32Array(total*16);
-    this.kind = new Uint8Array(total);
-    this.rotor = new Uint8Array(total);
-    const m = this.matrices, local = new Float32Array(9);
-    let t = 0;
+    this.matrices = new Float32Array(n*16);
+    this.kind = new Uint8Array(n);
+    this.rotor = new Uint8Array(n);
+    const m = this.matrices;
     for (let i=0;i<n;i++) {
+      const t = i*16;
       const x=turn[i*4]/32767, y=turn[i*4+1]/32767, z=turn[i*4+2]/32767, w=turn[i*4+3]/32767;
-      local.set([1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y), 2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x), 2*(x*z+w*y),2*(y*z-w*x),1-2*(x*x+y*y)]);
-      const shade = look[i*4+2]/100;
-      for (const {rotor,matrix:{elements:e}} of frames(i)) {
-        for (let c=0;c<3;c++) for (let r=0;r<3;r++) {
-          m[t+c*4+r] = e[r]*local[c*3]+e[r+4]*local[c*3+1]+e[r+8]*local[c*3+2];
-        }
-        for (let r=0;r<3;r++) m[t+12+r] = e[r]*place[i*3]+e[r+4]*place[i*3+1]+e[r+8]*place[i*3+2]+e[r+12];
-        m[t+3] = shade-1;
-        m[t+7] = ((i*.618034+t*.0221)%.98)+.01;
-        m[t+11] = look[i*4+3]/50;
-        m[t+15] = 1;
-        this.kind[t/16] = look[i*4];
-        this.rotor[t/16] = rotor;
-        t += 16;
-      }
+      m.set([1-2*(y*y+z*z),2*(x*y+w*z),2*(x*z-w*y),0, 2*(x*y-w*z),1-2*(x*x+z*z),2*(y*z+w*x),0, 2*(x*z+w*y),2*(y*z-w*x),1-2*(x*x+y*y),0,
+        place[i*3],place[i*3+1],place[i*3+2],1],t);
+      m[t+3] = look[i*4+2]/100-1;
+      m[t+7] = (i*.9717%.98)+.01;
+      m[t+11] = look[i*4+3]/50;
+      this.kind[i] = look[i*4];
+      this.rotor[i] = look[i*4+1];
     }
   }
 
@@ -92,7 +78,8 @@ export class Fittings {
       if (!mesh || !count) return null;
       const batch = new THREE.InstancedMesh(mesh.geometry,mesh.material,Math.min(count,slots[level]));
       batch.name = mesh.name;
-      batch.userData.minor = true;
+      // Small hardware to the sun: local maps only.
+      batch.userData.detailLevel = 2;
       batch.userData.level = level;
       batch.userData.cast = 0;
       batch.frustumCulled = false;

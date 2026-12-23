@@ -13,18 +13,21 @@ B01 receives hulls longer than its own terminal is wide. It is a mouth:
 one visor, one jaw and a colonnade of blades on either side of the lock.
 """
 from math import cos, hypot, radians, sin
+import random
 from mathutils import Vector
-from armour import ASH, DEEP, FLOOR, HULL, MID, PALE, Block, Sheet, Shop, area, bright, prism, rect
+from armour import ASH, DEEP, FLOOR, HULL, MID, PALE, SHELL, Block, Sheet, Shop, area, bright, prism, rect
 from dressing import WALL, line as lay
 from kit import family
 
 
 def skin(size, coat, fine=5.6, **kw):
+    if coat is HULL: coat, size = SHELL, size*.74
     style = dict(size=size, coat=coat, fine=fine, gap=.3+size*.006, depth=1.4+size*.018,
-                 lip=.12+size*.004, rise=.25+size*.007, course=round(size*.66, 1), accent=MID if coat is HULL else None)
+                 lip=.12+size*.004, rise=.25+size*.007, course=round(size*.66, 1), accent=MID if coat is SHELL else None)
     # Strakes no lower than a channel needs for its plant.
-    if size >= 48 and fine and coat not in (DEEP, FLOOR): style.update(works=1.15, depth=7, gap=.24+size*.003, course=max(38, style['course']))
+    if size >= 35 and fine and coat not in (DEEP, FLOOR): style.update(works=1.15, depth=7, gap=.24+size*.003, course=max(34, style['course']))
     style.update(kw)
+    style.setdefault('lapped', coat is SHELL and bool(style.get('works')))
     return style
 
 
@@ -172,15 +175,30 @@ def wing(shop, w):
 
 
 def forecourt(shop):
-    lane = dict(grid=5.5)
-    Block(shop, {
-        'top': ((0, .9135, .4067), (0, -57, 22), skin(44, FLOOR, 5.6, **lane)), 'riser': ((0, 0, 1), (0, 0, 118), skin(40, DEEP, 0)),
-        'l': ((-1, 0, 0), (-150, 0, 0), None), 'r': ((1, 0, 0), (150, 0, 0), None),
-        'bottom': ((0, -1, 0), (0, -170, 0), None), 'back': ((0, 0, -1), (0, 0, 12), None)}, chamfer=lambda k: 2.4 if set(k) == {'top', 'riser'} else 0).build()
-    Block(shop, {
-        'top': ((0, .9432, .332), (0, -186, 303), skin(58, FLOOR, 5.6, **lane)), 'lip': ((0, 0, 1), (0, 0, 303), None),
-        'l': ((-1, 0, 0), (-122, 0, 0), None), 'r': ((1, 0, 0), (122, 0, 0), None),
-        'bottom': ((0, -1, 0), (0, -200, 0), None), 'back': ((0, 0, -1), (0, 0, 104), None)}, chamfer=0).build()
+    lane = dict(grid=5.5, rise=0)
+    # Both ramps end where they meet the aprons of the wings, under a kerb
+    # that closes the ends of the service channels.
+    for n, at, z0, z1, size, floor, riser in (((0, .9135, .4067), (0, -57, 22), 12, 118, 44, -170, skin(40, DEEP, 0)), ((0, .9432, .332), (0, -186, 303), 104, 303, 58, -200, None)):
+        def seam(s, z):
+            y = at[1]-(z-at[2])*n[2]/n[1]
+            return Vector((s*(84+(.705*(y+57)+.381*(z-22))/.599), y, z))
+        ends = {}
+        for s in (-1, 1):
+            a, b = seam(s, z0), seam(s, z1)
+            ends['l' if s < 0 else 'r'] = ((s*(b.z-a.z), 0, -s*(b.x-a.x)), tuple(a+Vector((s*2, 0, 0))), None)
+        Block(shop, {'top': (n, at, skin(size, FLOOR, 5.6, **lane)), 'riser': ((0, 0, 1), (0, 0, z1), riser), **ends,
+                     'bottom': ((0, -1, 0), (0, floor, 0), None), 'back': ((0, 0, -1), (0, 0, z0), None)}, chamfer=lambda k: 2.4 if riser and set(k) == {'top', 'riser'} else 0).build()
+        for s in (-1, 1):
+            a, b = seam(s, max(z0+3, 24)), seam(s, z1-2)
+            g = Sheet(n, a, b-a)
+            if g.y.x*s < 0: g = Sheet(n, b, a-b)
+            length, r = (b-a).length, random.Random('kerb/%d/%d' % (z0, s))
+            count = round(length/23)
+            for k in range(count):
+                x0, x1 = length*k/count+.2, length*(k+1)/count-.2
+                shop.block(g, x0, x1, -4, 5.4, -13, 5.6+r.choice((0, 0, .5)), HULL, MID, .6)
+                shop.block(g, x0+.5, x1-.5, -6.6, -3.8, -2, 1.1, MID, 'steel', .25)
+                if k % 2: shop.block(g, x0+6, x1-6, -2.4, 3.4, 5, 7.6, MID, 'steel', .4)
     # Cargo lifts down the middle of the lower ramp.
     f = Sheet((0, .9432, .332), (0, -186, 303), (0, -.332, .9432))
     lay(shop, f, rect(-196, 0, -26, 26), bright(FLOOR), 'A01/ramp', (0, 48, family('hatch')+family('patch'), 1))
@@ -244,7 +262,7 @@ def portal(shop, outer, mouth, flange, z0, z1, back, size=40):
         m0, m1 = axis.cross(a-c).normalized(), axis.cross(b-d).normalized()
         if m0.dot(b-a) > 0: m0 = -m0
         if m1.dot(a-b) > 0: m1 = -m1
-        Block(shop, {'front': (axis, a, skin(size, HULL, 3.2, grid=6)), 'out': ((b-a).cross(axis), a, skin(size, MID, 5.6)),
+        Block(shop, {'front': (axis, a, skin(size, ASH, 3.2, grid=6)), 'out': ((b-a).cross(axis), a, skin(size, MID, 5.6)),
                      'reveal': (lead, c, None), 'throat': (axis.cross(b-a), e, None), 'back': (-axis, (0, 0, back), None), 'm0': (m0, a, None), 'm1': (m1, b, None)},
               chamfer=lambda k: 0 if {'back', 'throat', 'm0', 'm1'} & set(k) else 2.6 if 'out' in k else 1.5, edge=skin(20, DEEP, 0)).build()
         # Light line in the mouth of the reveal.
@@ -302,10 +320,10 @@ def wall(shop, port, starboard):
     tier.build()
     # The name of the port over its gate, washed from the ledge below.
     f = Sheet(tier.planes[tier.sides['face']][1], tier.at('face', .5, (lo+hi)/2))
-    shop.inscription(f, '\u5929\u9619', 1, 60, PALE)
-    for x in (-62, -36, -12, 12, 36, 62): shop.lamp(f.at(x, -39, 11), (0, .93, -.36), 1.5, 88, -.1)
+    shop.inscription(f, '\u5929\u9619', 1, 60, DEEP)
+    for x in (-62, -36, -12, 12, 36, 62): shop.lamp(f.at(x, -39, 11), (0, .93, -.36), .42, 88, -.1)
     # Galleries either side of it, a main under the eave from end to end.
-    tone = bright(HULL)
+    tone = .55
     for x0, x1 in ((-258, -136), (130, 258)):
         lay(shop, f, rect(x0, x1, -48, 48), tone, 'A01/name/%d' % x0, (36, 23, WALL, 1), (12, 23, family('ribbon'), 1), (-13, 23, WALL, 1), (-38, 14, 'conduit0', 1))
     lay(shop, f, rect(-104, 92, -49, 49), tone, 'A01/name', (37, 23, family('strip')+family('shelf'), 1), (-41, 14, family('conduit'), 1))
@@ -471,10 +489,10 @@ def b01(palette):
     f = Sheet(up.planes[front][1], up.at(4, .5, 262))
     up.open(4, up.at(4, .22, 226), up.at(4, .78, 244), dict(kind='city', recess=12, warm=.8, bay=(26, 50), decks=9, rails=False, trim='pearl', glow=1.2), 5)
     for b in parts: b.build()
-    shop.inscription(f, 'B01', 6, 62, PALE, 3, .2)
-    for x in (-88, -44, 0, 44, 88): shop.lamp(f.at(x, -34, 12), (0, .92, -.39), 1.5, 96, -.1)
+    shop.inscription(f, 'B01', 6, 62, DEEP, 3, .2)
+    for x in (-88, -44, 0, 44, 88): shop.lamp(f.at(x, -34, 12), (0, .92, -.39), .42, 96, -.1)
     for x0, x1 in ((-306, -112), (112, 306)):
-        lay(shop, f, rect(x0, x1, -8, 46), bright(HULL), 'B01/name/%d' % x0, (30, 23, WALL, .9), (5, 23, family('ribbon')+WALL, .9))
+        lay(shop, f, rect(x0, x1, -8, 46), .55, 'B01/name/%d' % x0, (30, 23, WALL, .9), (5, 23, family('ribbon')+WALL, .9))
     # A stand on either bow, clear of the lane.
     n = low.planes[low.sides['court']][1]
     for s in (-1, 1):

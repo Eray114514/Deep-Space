@@ -19,8 +19,16 @@ def mesh(name, points, tris=None):
     return me
 
 
+def down(v):
+    """Station axes, Y up, to Blender's."""
+    return np.stack([v[:, 0], -v[:, 2], v[:, 1]], axis=1)
+
+
 class Rays:
-    def __init__(self, points, tris):
+    def __init__(self, points, tris, station=False):
+        """`station` takes Y-up metres for both the surface and the rays."""
+        self.turn = station
+        if station: points = down(points)
         self.scene = bpy.data.scenes.new('Rays')
         self.target = bpy.data.objects.new('Occluder', mesh('Occluder', points, tris))
         self.probe = bpy.data.objects.new('Probe', bpy.data.meshes.new('Probe'))
@@ -47,11 +55,23 @@ class Rays:
         link(pick.outputs[0], keep.inputs['Value'])
         link(keep.outputs[0], end.inputs[0])
         self.probe.modifiers.new('Occlusion', 'NODES').node_group = tree
+        # Which way the surface faces the ray, for sides and undersides.
+        dot = tree.nodes.new('ShaderNodeVectorMath')
+        dot.operation = 'DOT_PRODUCT'
+        side = tree.nodes.new('GeometryNodeStoreNamedAttribute')
+        side.data_type, side.domain, side.inputs['Name'].default_value = 'FLOAT', 'POINT', 'side'
+        link(cast.outputs['Hit Normal'], dot.inputs[0])
+        link(ray.outputs['Attribute'], dot.inputs[1])
+        link(keep.outputs[0], side.inputs['Geometry'])
+        link(dot.outputs['Value'], side.inputs['Value'])
+        link(side.outputs[0], end.inputs[0])
 
-    def cast(self, origin, ray, reach):
-        """Distance to the first surface along each unit ray, or 1e9."""
+    def cast(self, origin, ray, reach, side=False):
+        """Distance to the first surface along each unit ray, or 1e9. With
+        `side` also the cosine to its normal, positive from behind."""
+        if self.turn: origin, ray = down(origin), down(ray)
         reach = np.broadcast_to(np.asarray(reach, 'f'), len(origin))
-        out = np.empty(len(origin), 'f')
+        out, facing = np.empty(len(origin), 'f'), np.empty(len(origin), 'f')
         for i in range(0, len(origin), CHUNK):
             part = slice(i, i+CHUNK)
             me = mesh('Probe', origin[part])
@@ -61,15 +81,18 @@ class Rays:
             bpy.data.meshes.remove(old)
             layer = self.scene.view_layers[0]
             layer.update()
-            data = self.probe.evaluated_get(layer.depsgraph).data.attributes['hit'].data
-            hit = np.empty(len(me.vertices), 'f')
-            data.foreach_get('value', hit)
-            out[part] = hit
-        return out
+            done = self.probe.evaluated_get(layer.depsgraph).data.attributes
+            for key, to in (('hit', out), ('side', facing)):
+                hit = np.empty(len(me.vertices), 'f')
+                done[key].data.foreach_get('value', hit)
+                to[part] = hit
+        return (out, facing) if side else out
 
     def visibility(self, origin, normal, reach, count):
         """Cosine-weighted openness, 1 in free space. One fixed spiral keeps
         neighbouring corners free of noise."""
+        turn, self.turn = self.turn, False
+        if turn: origin, normal = down(origin), down(normal)
         side = np.where((np.abs(normal[:, 2]) < .9)[:, None], np.array([[0, 0, 1]], 'f'), np.array([[1, 0, 0]], 'f'))
         u = np.cross(normal, side)
         u /= np.maximum(1e-9, np.linalg.norm(u, axis=1, keepdims=True))
@@ -78,6 +101,7 @@ class Rays:
         for i in range(count):
             r, a, z = np.sqrt((i+.42)/count), i*2.39996323, np.sqrt(1-(i+.42)/count)
             shade += np.maximum(0, 1-self.cast(origin, u*(np.cos(a)*r)+v*(np.sin(a)*r)+normal*z, reach)/reach)
+        self.turn = turn
         return 1-shade/count
 
     def close(self):
