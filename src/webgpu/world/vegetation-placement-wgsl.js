@@ -135,6 +135,12 @@ export const generatePlant = /* wgsl */`
   let settle=groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree,shrub,lanes);
   // (in the water, or where no shrub grows: DROWNED in cell-sampling.js)
   if ((tree || shrub) && settle<${(DROWNED/2).toFixed(1)}) { return; }
+  if (shrub) {
+    // One mesh to each individual of each kind of scrub (scrub-country.js).
+    species=scrubKindOf(settle);
+    let many=u.config.w>>5u;
+    if (species!=(u.config.w&7u) || min(u32(randomLane(seed,11u)*f32(many)),many-1u)!=((u.config.w>>3u)&3u)) { return; }
+  }
   let root=plane+cell.up.xyz*settle;
   let variation=randomLane(seed,3u);
   let scale=mix(0.78,0.92,variation);
@@ -152,7 +158,7 @@ export const generatePlant = /* wgsl */`
     width=form.x*select(1.0,select(u.stage.x,u.stage.y,stage==2u),stage>0u);
     height=form.y*select(1.0,select(u.stage.z,u.stage.w,stage==2u),stage>0u);
   } else if (shrub) {
-    width=scrubSize(variation,scrubDeep(settle)); height=width;
+    width=scrubSize(species,variation,scrubDeep(settle)); height=width;
   } else {
     // Cropped turf, an ordinary meadow, or a prairie to the waist: the depth
     // runs smoothly across cells, and every plant differs a little from it.
@@ -173,12 +179,14 @@ export const generatePlant = /* wgsl */`
   `;
 
 export const plantTransform = /* wgsl */`
-  let padding=select(select(0.75,1.1,shrub)*width,girth,tree);
+  var padding=select(select(0.75,1.1,shrub)*width,girth,tree);
+  if (shrub) { padding*=SCRUB_SPAN[species]; }
   if (excluded(root,padding)) { return; }
   let up=cell.up.xyz;
   let pole=select(vec3f(0,1,0),vec3f(1,0,0),abs(up.y)>0.93);
   let tangent=normalize(cross(pole,up)); let bitangent=cross(tangent,up);
-  let angle=randomLane(seed,6u)*6.28318530718;
+  var angle=randomLane(seed,6u)*6.28318530718;
+  if (shrub) { angle=scrubTurn(species,randomLane(seed,6u),up,tangent,bitangent); }
   let rotation=vec2f(cos(angle),sin(angle));
   var axis=tangent*rotation.x+bitangent*rotation.y;
   var side=cross(axis,up);
@@ -207,7 +215,8 @@ export const plantTransform = /* wgsl */`
   var attr=vec3f(0.94+0.12*variation);
   var meadowUV=vec4f(0.0);
   var wave=0.0;
-  if (shrub && distanceToEye < 78.0) {
+  // (what grows in a rainforest is at home under its trees)
+  if (shrub && species<5u && distanceToEye < 78.0) {
     let bed = forestBed(root-u.eye.xyz)*(1.0-smoothstep(42.0,78.0,distanceToEye));
     let bank = bed.y*(1.0-bed.w)*0.43;
     let bush = max(0.0,1.0+bank-0.64*bed.x-0.84*bed.z);
@@ -219,8 +228,9 @@ export const plantTransform = /* wgsl */`
     // the green of its country, as the pictures of the scrub further off take it
     // (leafTone in farflora-wgsl.js): coverPhase the middle of the field, scars the heights
     let place=u.coverPhase.xyz+root;
-    attr*=standTone(place,smoothstep(u.scars[0].y,u.scars[0].z,length(place)-u.scars[0].x),u.coverPhase.w)*treeTone(variation,u.coverPhase.w);
-    if (cell.tint.x<0.0) { attr*=scrubTone(cell.tint.y,variation); }
+    var leaves=standTone(place,smoothstep(u.scars[0].y,u.scars[0].z,length(place)-u.scars[0].x),u.coverPhase.w)*treeTone(variation,u.coverPhase.w);
+    if (cell.tint.x<0.0) { leaves=scrubTone(leaves,select(-1.0,cell.tint.y,species==0u),variation); }
+    attr*=leaves;
   }
   if (!tree && !shrub) {
     let wide=u.stage.y>0.0;

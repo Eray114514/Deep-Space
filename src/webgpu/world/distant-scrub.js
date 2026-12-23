@@ -6,7 +6,7 @@ import { SCRUB_CELL, SCRUB_DENSITY } from '../../vegetation/scrub-country.js';
 
 const RECIPE = {
   name: 'distant scrub', passes: SOW_PASSES, show: SHOW_PASS, kinds: KINDS, parts: PARTS,
-  cell: SCRUB_CELL, tile: TILE, hold: HOLD, ...SCRUB, near: 2, share: 0.3, lead: 350, whole: 72, thin: 160, crowns: 5, rush: [40, 12],
+  cell: SCRUB_CELL, tile: TILE, hold: HOLD, ...SCRUB, near: 2, share: 0.3, lead: 350, whole: 72, thin: 160, crowns: 8, rush: [40, 12],
   tell(planet, page, F, o) {
     const t0 = planet.palU ? planet.palU.t0 : planet.hasLiquid ? planet.seaLevel : -planet.contAmp * 0.85;
     F[o] = planet.seaLevel; F[o + 1] = t0; F[o + 2] = planet.hAmp * 1.15 - t0; F[o + 3] = planet.landTCurve;

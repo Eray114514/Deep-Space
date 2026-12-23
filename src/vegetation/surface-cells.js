@@ -5,7 +5,7 @@ export { direction, mixBits };
 import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
 import { TreePrefetch } from './tree-prefetch.js';
-import { SCRUB_CELL, SCRUB_LANES, growsScrub, scrubDeep, scrubSize } from './scrub-country.js';
+import { SCRUB_CELL, SCRUB_LANES, growsScrub, scrubDeep, scrubKindOf, scrubSize } from './scrub-country.js';
 import { entryFor, GROVE_GROWTH, GROVE_SPREAD, individualRoll, treeAge, treeKind, treeSorts, treeStage } from './tree-lanes.js';
 import { KINDS } from './tree-country.js';
 import { treeForm } from './tree-form.js';
@@ -582,6 +582,22 @@ export class SurfaceCells {
     return this.abovePlantRange(cells,camera,range) ? 0 : cells;
   }
 
+  // How many shrubs of one kind (scrub-country.js) the first so many cells hold
+  scrubRoom(kind,cells) {
+    const known=this.scrubCounts??={revision:-1,by:new Map()};
+    if (known.revision!==this.revision) { known.revision=this.revision; known.by.clear(); }
+    let sum=known.by.get(cells);
+    if (!sum) {
+      known.by.set(cells,sum=new Uint32Array(8));
+      for (let c=0;c<cells;c++) {
+        const cell=this.cells[c];
+        if (!cell.kinds) { cell.kinds=new Uint8Array(8); for (const foot of cell.contact) if (foot>=DROWNED/2) cell.kinds[scrubKindOf(foot)]++; }
+        for (let k=0;k<8;k++) sum[k]+=cell.kinds[k];
+      }
+    }
+    return sum[kind];
+  }
+
   prefix(range,camera) {
     if (!Number.isFinite(range)) return this.cells.length;
     const limit=range+this.size*2+dir.copy(camera).normalize().multiplyScalar(this.planet.R).distanceTo(this.publishedAnchor||this.anchor);
@@ -627,7 +643,7 @@ export class SurfaceCells {
         const variation=sample(3);
         const sort=kind===1 ? treeKind(d,base,this.cells[c].seed,lane,stride,grove,seed) : 0;
         const form=kind===1 ? treeForm(sort,grove ? d[base+19] : 0,sample) : null;
-        const scale=form ? form.width : kind===2 ? scrubSize(variation,scrubDeep(offset)) : 0.78+0.14*variation;
+        const scale=form ? form.width : kind===2 ? scrubSize(scrubKindOf(offset),variation,scrubDeep(offset)) : 0.78+0.14*variation;
         // no grass stands in running water
         if (kind===0 && (d[base+11]*(1-s)+d[base+15]*s)*(1-t)+(d[base+19]*(1-s)+d[base+23]*s)*t<0) continue;
         const sward=kind===0 ? swardScale(d,base,s,t,sample(10)) : null;

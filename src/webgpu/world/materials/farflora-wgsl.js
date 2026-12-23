@@ -855,7 +855,7 @@ struct VOut {
   out.vFogDepth = vec4f(-mvPosition.z, length(root) - U.uTreeOrigin.w
     + card.ball.x, edge*(0.32*sunlit - 0.22 + district*0.14), ownShade / card.tall);
   out.vLeafTone = leafTone(root, aRand);
-  if (OF_SCRUB) { out.vLeafTone *= scrubTone(card.cover, aRand); }
+  if (OF_SCRUB) { out.vLeafTone = scrubTone(out.vLeafTone, select(card.cover, -1.0, card.cover < 0.002), aRand); }
   out.vLocal = card.local;
   out.vSheet = vec4f(card.sheet, card.tall);
   out.vViews = card.views;

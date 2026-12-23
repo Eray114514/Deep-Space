@@ -22,7 +22,8 @@ import { SNAP, UPROOT, strikeLane } from './tree-strikes.js';
 import { ScrubContact } from './scrub-contact.js';
 import { DistantTrees } from '../webgpu/world/distant-trees.js';
 import { DistantScrub } from '../webgpu/world/distant-scrub.js';
-import { growsScrub } from './scrub-country.js';
+import { SCRUB_KINDS, growsScrub } from './scrub-country.js';
+import { shrubEntries } from './tree-species.js';
 
 const delta=new THREE.Vector3();
 const _walkUp=new THREE.Vector3();
@@ -39,6 +40,8 @@ const NEAR_SCRUB=[140,260], HANDED_SCRUB=150;
 const reach={horizon:Infinity,
   grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:Infinity,grassWide:Infinity,grassCrest:Infinity,shrub:SHRUB_HANDOVER[1]*2.2,shrubFar:Infinity};
 const white=new THREE.Color(1,1,1);
+// Which shrubs a mesh draws: the kind, and which of so many individuals of it
+const shrubPick=(kind,variant=0,variants=1)=>kind|variant<<3|variants<<5;
 
 function publish(field,mesh,camera,kind,density,index=0) {
   const tier=mesh.userData.vegetationKind;
@@ -77,6 +80,9 @@ function publish(field,mesh,camera,kind,density,index=0) {
     }
   } else if (field.abovePlantRange(cells,camera,Math.min(range,field.radius))) {
     source.count=0;
+  } else if (kind===2) {
+    source.room=source.count && field.scrubRoom(index&7,cells);
+    if (!source.room) source.count=0;
   }
   // The resident CPU mesh only describes the vertex layout. Its instance
   // count gates collection; the GPU writes the actual count into indirect args.
@@ -141,9 +147,24 @@ export class GpuScatter extends Scatter {
     flora.grassCrest??=matchMeadowColor(buildMeadowPatch(makeRng(planet.seed+':meadow-crest'),meadowBreed(planet),'crest',
       {flower:null,accent:null,tint:[1,1,1]}),flora.grass.userData.meadowColor);
     this.addGrass(planet,'grassCrest',flora.grassCrest,this.crestFrame).setColorAt(0,white);
+    const {shrub,shrubFar}=this.meshes;
+    for (const mesh of [shrub,shrubFar]) mesh.userData.pick=shrubPick(0);
+    if (!growsScrub(planet)) return;
+    // Each individual of every other kind of shrub is a mesh of its own at both levels
+    for (const entry of shrubEntries(flora.trees,nursery.detail)) {
+      const pick=shrubPick(SCRUB_KINDS.indexOf(entry.name),entry.variant,entry.variants);
+      if (entry===flora.trees.shrub) continue;
+      for (const [kind,geometry] of [['shrub',entry.geometries.near],['shrubFar',entry.geometries.far]]) {
+        const mesh=this.addShrub(planet,kind,geometry,entry);
+        mesh.setColorAt(0,white);
+        mesh.name+=':'+entry.name+entry.variant;
+        mesh.userData.pick=pick;
+        this.meshes[kind+':'+entry.name+entry.variant]=mesh;
+      }
+    }
+    Object.assign(this.meshes,{shrub,shrubFar});
     // A temperate world's cells say whose country they are, and each sort of
     // grass that has some is a mesh of its own at all three walking levels.
-    if (!planet.landform || (planet.type!=='lush' && planet.type!=='ocean')) return;
     flora.swards??=SWARDS.map(({breed,tone})=>breed && buildMeadowPatch(makeRng(planet.seed+':meadow-v3'),breed,'near',
       {flower:null,accent:null,tint:[1,1,1]},flora.grass.userData.meadowColor.map((v,k)=>v*tone[k])));
     for (const [tier,level] of [['grassNear','grass'],['grassMid','grassMid'],['grassFar','grassFar']]) {
@@ -227,8 +248,8 @@ export class GpuScatter extends Scatter {
     const [from,to]=SHRUB_HANDOVER.map((metres)=>metres*Math.min(2,Math.max(0.7,(s.lodScale||1)*(s.focalScale||1))));
     this.shrubFrame.uniforms.uScatterBlend.value.set(from,to);
     // (a plant's own grain moves its turn by up to a quarter of the band)
-    this.meshes.shrub.userData.lodRange=[0,to*1.25-from*0.25];
-    this.meshes.shrubFar.userData.lodRange=[from*1.25-to*0.25,1e15];
+    this.shrubSpans??={shrub:[0,0],shrubFar:[0,1e15]};
+    this.shrubSpans.shrub[1]=to*1.25-from*0.25; this.shrubSpans.shrubFar[0]=from*1.25-to*0.25;
     const w=this.wideField;
     w.lodScale=f.lodScale; w.focalScale=f.focalScale;
     w.update(planet,camera,slice(0.67,0.12));
@@ -247,7 +268,12 @@ export class GpuScatter extends Scatter {
     for (const [kind,mesh] of Object.entries(this.meshes)) {
       // a sort of grass that has no country about here is not looked for
       if (mesh.userData.needs && !(mesh.userData.needs&this.country)) { mesh.count=0; mesh.visible=false; continue; }
-      if (kind.startsWith('shrub')) publish(s,mesh,camera,2,s.shrubDensity);
+      if (kind.startsWith('shrub')) {
+        const tier=mesh.userData.vegetationKind;
+        mesh.userData.lodRange=this.shrubSpans[tier];
+        if (tier==='shrubFar') mesh.userData.cascadeCasterMin=this.shrubSpans.shrubFar[0]*0.8;
+        publish(s,mesh,camera,2,s.shrubDensity,mesh.userData.pick);
+      }
       else if (kind==='grassWide') publish(w,mesh,camera,0,this.grassDensity*this.profile.grass);
       else if (kind==='grassCrest') publish(c,mesh,camera,0,this.grassDensity*this.profile.grass,1);
       else publish(f,mesh,camera,0,this.grassDensity*this.profile.grass,mesh.userData.sward);

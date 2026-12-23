@@ -2,12 +2,12 @@
 // a page of ground at a time, by the rule of scrub-country.js. Each shrub is
 // the one that the CPU plants there when somebody comes near.
 import { LANE, SOW_HEAD, f, showPass, sowPasses } from './distant-plants-wgsl.js';
-import { SCRUB_DRY_WGSL, SCRUB_LANES, SCRUB_MOST, SCRUB_SIZE_WGSL, SCRUB_WGSL } from '../../vegetation/scrub-country.js';
+import { SCRUB_DRY_WGSL, SCRUB_KINDS, SCRUB_LANES, SCRUB_SIZE_WGSL, SCRUB_WALL, SCRUB_WGSL } from '../../vegetation/scrub-country.js';
 
 // Cells of the shrubs' lattice to a side of a page, their kinds, and the parts of
 // a kind that are sorted by how early in thinning out they go
-export const TILE = 10, KINDS = 1, PARTS = 4;
-export const HOLD = Math.ceil((TILE * SCRUB_LANES) ** 2 * SCRUB_MOST / 64) * 64;   // the most that a page can have
+export const TILE = 10, KINDS = SCRUB_KINDS.length, PARTS = 4;
+export const HOLD = Math.ceil((TILE * SCRUB_LANES) ** 2 * SCRUB_WALL / 64) * 64;   // the most that a page can have
 // All of them stand out to `full` metres. A shrub is as high as a man at best:
 // at `end` there is a pixel of it left.
 export const SCRUB = { full: 460, end: 2200, power: 1.9, fade: 0.62, widest: 2.2, tall: 1.2, band: 0.16 };
@@ -32,19 +32,21 @@ fn highOf(d: vec3f, h: f32) -> f32 { return h / (world.cover.x * (1.0 - 0.65 * s
   let mid = soilAt(texelOf(corner + 0.5)); let dry = scrubDry(mid.moist, highOf(centre, mid.h), mid.h - sow.land.x);
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ ${(Math.imul(2, 0xc2b2ae35) >>> 0).toString()}u); let rank = randomLane(seed, 9u); if (rank >= sow.most) { continue; }
-    let roll = randomLane(seed, 0u); if (roll >= sow.density * ${f(SCRUB_MOST)}) { continue; }
+    let roll = randomLane(seed, 0u); if (roll >= sow.density * ${f(SCRUB_WALL)}) { continue; }
     let t = texelOf(corner + vec2f(f32(lane % LANES) + randomLane(seed, 1u), f32(lane / LANES) + randomLane(seed, 2u)) / f32(LANES));
     let soil = soilAt(t); let d = normalize(page.centre.xyz + placeOf(t));
-    let found = scrubChance(d, vec4f(soil.h - sow.land.x, soil.river, soil.rock, soil.crease), ${LANE > 2 ? 'soil.rel' : '9.0'}, soil.moist, soil.cover, steep, highOf(d, soil.h), landOf(soil.h)); if (roll >= sow.density * found.x) { continue; }
-    putDown(seed, min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u), t, soil.h, 0.0,
-      (u32(round(saturate(found.y) * 255.0)) << 24u) | (u32(round(saturate(soil.cover) * 255.0)) << 16u) | (u32(round(saturate(dry) * 255.0)) << 8u));
+    let ground = vec4f(soil.h - sow.land.x, soil.river, soil.rock, soil.crease); let high = highOf(d, soil.h);
+    let found = scrubChance(d, ground, ${LANE > 2 ? 'soil.rel' : '9.0'}, soil.moist, soil.cover, steep, high, landOf(soil.h)); if (roll >= sow.density * found.chance) { continue; }
+    let kind = scrubKind(d, ground, soil.moist, high, found.jungle, randomLane(seed, 12u));
+    putDown(seed, kind * ${PARTS}u + min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u), t, soil.h, 0.0,
+      (u32(round(saturate(found.deep) * 255.0)) << 24u) | (u32(round(saturate(soil.cover) * 255.0)) << 16u) | (u32(round(saturate(dry) * 255.0)) << 8u));
   }
 }
 `);
 
 export const SHOW_PASS = showPass(SCRUB, /* wgsl */`
 ${SCRUB_SIZE_WGSL}fn sizeOf(what: u32, seed: u32, wider: f32) -> Size {
-  let own = scrubSize(randomLane(seed, 3u), f32(what >> 24u) / 255.0);
-  return Size(own * wider, own * mix(1.0, ${f(SCRUB.tall)}, saturate(wider - 1.0)), 1.0, 1.1 * own, min(randomLane(seed, 11u), 0.99999),
-    min(f32((what >> 8u) & 255u) / 255.0, 0.996), woodRoof(f32((what >> 16u) & 255u) / 255.0, 1.0, 1.0));   // (how dry it is there, in place of how crowded)
-}`, false);
+  let kind = (what & 127u) / ${PARTS}u; let own = scrubSize(kind, randomLane(seed, 3u), f32(what >> 24u) / 255.0);
+  return Size(own * wider, own * mix(1.0, ${f(SCRUB.tall)}, saturate(wider - 1.0)), 1.0, 1.1 * own * SCRUB_SPAN[min(kind, ${KINDS - 1}u)], min(randomLane(seed, 11u), 0.99999),
+    select(0.0, clamp(f32((what >> 8u) & 255u) / 255.0, 0.004, 0.996), kind == 0u), woodRoof(f32((what >> 16u) & 255u) / 255.0, 1.0, 1.0));   // (in place of how crowded, how dry it is for a hazel; nothing for the rest)
+}`, false, `scrubTurn((what & 127u) / ${PARTS}u, randomLane(seed, 6u), up, tangent, bitangent)`);
