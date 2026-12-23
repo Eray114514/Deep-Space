@@ -36,7 +36,7 @@ const STRAY = 0.07;
 const LAST = 0.015;
 // Stands: a few hundred metres and a few kilometres across, in which one kind crowds
 // out the others; how much either counts, as a power of e
-export const STANDS = [[420, 1.7], [2700, 1.3]];
+export const STANDS = [[420, 1.25], [2700, 1.2]];
 
 // Dead trees that still stand, one here and there among whatever grows
 export const SNAG = 'snag', SNAGS = 0.013;

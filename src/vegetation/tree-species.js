@@ -152,13 +152,13 @@ const SHRUB_TONE = 0.13;
 // greyer thing than the meadow beside it (about half as bright on the screen;
 // the rest of that is CROWN_DEPTH in stand-tone.js).
 const LEAF_TONE = {
-  oak: [0, -0.012, -0.26, 0.126], ash: [1, -0.006, -0.26, 0.132], beech: [0.35, -0.02, -0.23, 0.142],
-  birch: [0.8, -0.04, -0.22, 0.162], aspen: [1, -0.028, -0.22, 0.154], spruce: [0.2, 0.016, -0.3, 0.076],
+  oak: [0, 0.004, -0.30, 0.104], ash: [1, -0.030, -0.20, 0.150], beech: [0.35, -0.012, -0.14, 0.126],
+  birch: [0.8, -0.046, -0.26, 0.172], aspen: [1, -0.014, -0.38, 0.172], spruce: [0.2, 0.022, -0.3, 0.070],
   // (needles from near black to the light green of a larch, the greys and olives of
   // dry country, the yellow greens of limes and poplars; what hangs on a snag is lichen)
-  larch: [0.8, -0.036, -0.20, 0.150], scots: [0.4, 0.034, -0.36, 0.098], cypress: [0.2, 0.020, -0.28, 0.062], stonepine: [0.6, -0.010, -0.28, 0.104],
-  acacia: [0.6, -0.036, -0.34, 0.128], holm: [0.2, 0.016, -0.46, 0.088], lime: [0.5, -0.022, -0.18, 0.136], poplar: [0.9, -0.034, -0.20, 0.150], snag: [0, -0.150, -0.56, 0.070],
-  willow: [0.7, -0.032, -0.26, 0.146], frond: [0, 0, 0, 0.144], veil: [0, 0, 0, 0.16], chalice: [0, 0, 0, 0.16],
+  larch: [0.8, -0.050, -0.16, 0.156], scots: [0.4, 0.034, -0.36, 0.098], cypress: [0.2, 0.020, -0.28, 0.062], stonepine: [0.6, -0.010, -0.28, 0.104],
+  acacia: [0.6, -0.036, -0.34, 0.128], holm: [0.2, 0.016, -0.46, 0.088], lime: [0.5, -0.044, -0.12, 0.160], poplar: [0.9, -0.028, -0.24, 0.158], snag: [0, -0.150, -0.56, 0.070],
+  willow: [0.7, -0.004, -0.50, 0.170], frond: [0, 0, 0, 0.144], veil: [0, 0, 0, 0.16], chalice: [0, 0, 0, 0.16],
   // A rainforest is a deeper, more saturated green than a temperate wood, and
   // no two of its kinds are the same: figs near black, dipterocarps toward blue,
   // the storeyed ones and what stands under them a light yellow green.
