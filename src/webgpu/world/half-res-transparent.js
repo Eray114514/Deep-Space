@@ -294,6 +294,12 @@ export class HalfResTransparent {
     });
   }
 
+  // Before the first of these layers is in view, or its frame waits for both programs.
+  prewarm(colorFormat) {
+    this.#downsamplePipeline();
+    this.#compositePipeline(colorFormat, true);
+  }
+
   #downsamplePipeline() {
     if (this.downsamplePipeline) return this.downsamplePipeline;
     const module = this.shaderModule(DEPTH_DOWNSAMPLE_WGSL, 'half-res.depth-downsample');

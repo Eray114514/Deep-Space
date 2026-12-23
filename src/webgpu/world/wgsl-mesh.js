@@ -881,6 +881,10 @@ export class WgslWorldRenderer {
     return entry.preview;
   }
 
+  #halfResPass() {
+    return this.halfRes ??= new HalfResTransparent(this.device, (code, label) => this.shaderModule(code, label));
+  }
+
   // Keep the closures for asynchronous compilation out of the hot lookup.
   // The slot already captures the resolved (possibly dynamic) state.
   #compilePipeline(material, state, layout, variantState, {
@@ -936,8 +940,9 @@ export class WgslWorldRenderer {
       const receiverWrites = keepReceiver || st.decal ? 0 : GPUColorWrite.ALL;
       const halfLayout = halfRes ? (state.halfLayout ??= this.device.createPipelineLayout({
         bindGroupLayouts: [this.frameLayout, this.objectLayout, state.materialLayout,
-          (this.halfRes ??= new HalfResTransparent(this.device, (c, l) => this.shaderModule(c, l))).depthBindLayout],
+          this.#halfResPass().depthBindLayout],
       })) : null;
+      if (halfRes && warming) this.halfRes.prewarm(colorFormat);
       descriptor = {
         label: `wgsl-world:${material.name || 'material'}`,
         layout: halfLayout || (temporal ? this.#temporalLayout(state, streamMask) : state.pipelineLayout),
@@ -1742,7 +1747,7 @@ export class WgslWorldRenderer {
   #drawHalfRes(items, scene, camera, target, clipDepth, temporal) {
     const colorTexture = this.gpuTexture(target.texture);
     const depthTexture = this.gpuTexture(target.depthTexture || this.renderer._textures.get(target).depthTexture);
-    const half = this.halfRes ??= new HalfResTransparent(this.device, (code, label) => this.shaderModule(code, label));
+    const half = this.#halfResPass();
     if (!half.computeScissor(items, camera, target.width, target.height)) return 0;
     half.ensureTargets(target.width, target.height, colorTexture.format);
     this.#writeFrame(this.frameBuffer, camera.projectionMatrix, camera.matrixWorldInverse,

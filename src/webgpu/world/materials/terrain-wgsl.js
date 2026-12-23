@@ -3055,7 +3055,8 @@ export function portTerrainMaterial(material, planet) {
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
       ...(land ? [{ binding: GROUND_TABLE_BINDING, uniform: 'uGroundTable', kind: '2d', sampleType: 'uint' }] : []),
     ],
-    firstDrawRequired: true,
+    // Only the world the camera is at may hold a frame up for its ground.
+    get firstDrawRequired() { return planet?.lod?.focused !== false; },
     chunkBundles: true,
     phase: 'opaque',
     state: { cullMode: CULL[material.side] ?? 'back' },
