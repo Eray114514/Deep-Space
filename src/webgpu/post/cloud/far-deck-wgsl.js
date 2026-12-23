@@ -54,7 +54,10 @@ struct DeckAir {
   at: vec3f,   // where the wind has carried it from
   flow: vec3f,
   shield: f32, // of a great storm (stormLevel())
+  clear: f32,  // how far the air sinks between two of them
 }
+// Share of the sky that is left to small clouds there.
+const CLEARING: f32 = 0.27;
 fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
   // How much of the column thermalShape() fills with towers, with the bank
   // under the inversion and with the middle layer.
@@ -62,7 +65,9 @@ fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
   let towers = deckBelow((w.bounds.z - dry) / 600.0 - 0.15);
   let bank = deckBelow((w.layers.x - dry - 300.0) / 430.0);
   let middle = deckBelow((0.66 * w.layers.z - 288.0) / 370.0);
-  let share = 1.0 - (1.0 - towers) * (1.0 - bank) * (1.0 - middle);
+  let sinks = 1.0 - smoothstep(-0.4, 0.03, w.storm);
+  let full = 1.0 - (1.0 - towers) * (1.0 - bank) * (1.0 - middle);
+  let share = mix(full, min(full, CLEARING), sinks);
   let level = coverLevel(share);
   let deep = smoothstep(0.95, 1.65, w.bounds.y) * towers;
   let shelf = middle * (1.0 - bank) * (1.0 - towers);
@@ -83,7 +88,6 @@ fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
   // Under an inversion the air turns over in cells that touch, bright in the
   // middle with dark clefts between them.
   let shield = smoothstep(0.04, 0.4, w.storm);
-  let sinks = 1.0 - smoothstep(-0.75, 0.0, w.storm);
   let sheet = max(smoothstep(300.0, 1500.0, w.layers.x - w.bounds.z), max(deep, shelf)) * smoothstep(0.3, 0.75, share) * (1.0 - sinks);
   // Ever smaller folds hold nearly as much of the water as the cells: what one
   // sees of the edge of a cloud depends on how closely one looks.
@@ -114,12 +118,12 @@ fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
     }
     body += (1.0 - sheet) * free;
   }
-  // The shield of a great storm is whole. Between two of them the sky opens.
-  body = mix(body, 1.3 + 0.3 * body, shield) - 2.0 * sinks;
+  // The shield of a great storm is whole.
+  body = mix(body, 1.3 + 0.3 * body, shield);
   // The noise of a sheet spreads less than that of broken cloud.
   let spread = 1.0 - 0.38 * sheet;
   let hidden = spread * spread * max(0.0, 1.0 - dot(mix(vec4f(0.09, 0.25, 0.46, 0.2), vec4f(0.28, 0.36, 0.26, 0.1), sheet), seen));
-  return DeckAir(body, hidden, spread, level, middle, bank, deep, shelf, (lumps + 0.35 * cells.g) * (1.0 - 0.6 * shield), wide, bands, folds.at, flow, shield);
+  return DeckAir(body, hidden, spread, level, middle, bank, deep, shelf, (lumps + 0.35 * cells.g) * (1.0 - 0.6 * shield), wide, bands, folds.at, flow, shield, sinks);
 }
 
 fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
