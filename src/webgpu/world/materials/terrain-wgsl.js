@@ -1071,6 +1071,16 @@ fn packMirror(sky: vec3f, share: f32) -> u32 {
 // What a river mirrors: the woods and the hills across it, and the sky over
 // them. dome: the mean of the whole sky with its clouds. n: the lie of the
 // water, as the eye sees it.
+// The slopes of running water are spread as a bell is: it has none of the wide
+// sheen about its glitter that a rough solid has. Told of each sun by itself, or
+// the glitter of one puts out that of the other.
+fn lightOnLand(light: IncidentLight, position: vec3f, normal: vec3f, toEye: vec3f, coat: vec3f, material: PhysicalMaterial, lit: ptr<function, ReflectedLight>) {
+  let before = (*lit).directSpecular; RE_Direct(light, position, normal, toEye, coat, material, lit);
+  if (gStream <= 0.003) { return; }
+  let rise = max(dot(normal, normalize(light.direction + toEye)), 0.05); let x = (1.0 / (rise * rise) - 1.0) / max(pow4(material.roughness), 1e-6);
+  let bell = exp(-x) * (1.0 + x) * (1.0 + x); let own = gStream * (1.0 - gFoam);
+  (*lit).directSpecular = before + ((*lit).directSpecular - before) * mix(mix(1.0, bell, own), select(1.0 - own, own * bell, gStream > 0.5), gParted);
+}
 fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   let up = normalize(vLocalPos); let here = terrainDetailPosition(); let q = reflect(normalize(here), U.uTerrainViewToLocal * n); let rise = max(dot(q, up), 0.015);
   let level = normalize(q - up * dot(q, up)); let ray = normalize(level * sqrt(max(1.0 - rise * rise, 1e-4)) + up * rise); let climb = rise / sqrt(max(1.0 - rise * rise, 1e-4));
@@ -3074,7 +3084,11 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
 //#end
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
 
+//#land
+${SURFACE_LIGHTING_WGSL.replaceAll('RE_Direct(directLight,', 'lightOnLand(directLight,')}
+//#old
 ${SURFACE_LIGHTING_WGSL}
+//#end
   reflectedLight.directSpecular *= gSparks;
 //#land
   // (half water, half leaves is no surface half as smooth, but one that half of it glitters)
@@ -3087,18 +3101,15 @@ ${SURFACE_LIGHTING_WGSL}
 //#old
 //#end
 //#land
-  // The slopes of running water are spread as a bell is: it has none of the wide
-  // sheen about its glitter that a rough solid has.
   if (gStream > 0.003 && lights.numDirectionalLights > 0u) {
-    let rise = max(dot(normal, normalize(lights.directionalLights[0].direction + normalize(vViewPosition))), 0.05); let x = (1.0 / (rise * rise) - 1.0) / max(pow4(material.roughness), 1e-6);
-    let bell = exp(-x) * (1.0 + x) * (1.0 + x); let own = gStream * (1.0 - gFoam);
-    reflectedLight.directSpecular *= mix(mix(1.0, bell, own), select(1.0 - own, own * bell, gStream > 0.5), gParted);
     // (from high up a river under the sun is a thread of silver, and no white scratch, nor
     // are its edges)
     let most = directLight.color * mix(0.05, 0.14, smoothstep(60.0, 400.0, -ground.river));
     reflectedLight.directSpecular = mix(reflectedLight.directSpecular, reflectedLight.directSpecular * most / (reflectedLight.directSpecular + most + 1e-6), smoothstep(0.0, 0.2, gStream) * smoothstep(1500.0, 9000.0, length(vViewPosition)));
   }
   reflectedLight.directSpecular *= 1.0 - 0.6 * mire;
+  // (in a pool as smooth as glass the sun is brighter than a half float holds)
+  reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3f(2000.0));
   // (under trees there are leaves where the sky would be)
   reflectedLight.indirectSpecular *= 1.0 - 0.8 * mire * smoothstep(0.15, 0.7, ground.trees);
 //#old
