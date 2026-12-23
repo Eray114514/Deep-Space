@@ -46,6 +46,7 @@ import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { GROUND_COVER_WGSL } from '../ground-cover-wgsl.js';
+import { SWARD_GROUND_WGSL } from '../sward-band-wgsl.js';
 import { emptyContact } from '../../../vegetation/woodland-floor.js';
 import { TerrainPageCache, PAGE_WGSL } from '../terrain-page-cache.js';
 import { GroundPages } from '../ground-pages.js';
@@ -202,6 +203,7 @@ var<private> gSparks: f32 = 1.0;             // how a river breaks up the sun it
 var<private> gCrag: vec3f = vec3f(0.0);  // that of bare rock, in the planet's frame
 ${SURFACE_ATMOSPHERE_WGSL}
 ${GROUND_COVER_WGSL}
+${SWARD_GROUND_WGSL}
 
 // Two heights in the same stand. At grazing angles a pixel may span tens
 // of metres of bare ground lengthwise while still resolving metre-wide
@@ -230,14 +232,17 @@ fn meadowRelief(chart: vec2f, view: vec3f, sun: vec3f, depth: f32, footprint: f3
 }
 
 fn terrainDetailPosition() -> vec3f { return U.uTerrainViewToLocal * -vViewPosition; }
+var<private> gLush: f32 = -1.0;          // how far this is green meadow, and below nothing where nobody asked
+var<private> gLie: SwardLie;             // how the sward lies there, as far as this pixel can tell
 //#land
 // Open country past the planted blades: stands of one sort of grass, each as
 // tall as that grows, with a border (standAt in ground-cover-wgsl.js). Where two
 // meet, the taller one shows its side and hides or shades the foot of the other.
 // p: the place as seen from the eye; n: the ground's normal; c: how dry, wet and
-// high the country is; tall: metres that the first sort stands here.
-fn swardSeen(p: vec3f, n: vec3f, c: vec3f, tall: f32, dx: vec3f, dy: vec3f) -> vec3f {
-  let stand = standAt(meadowCoords(p, U.uCoverPhase, U.uMeadowTurns), c); let mean = swardMean(c).rgb;
+// high the country is; tall: metres that the first sort stands here; spot: whose colour it has
+// (SwardLie). In green meadow (lush) they run into each other a tussock at a time, with no border.
+fn swardSeen(p: vec3f, spot: vec4f, lush: f32, n: vec3f, c: vec3f, tall: f32, dx: vec3f, dy: vec3f) -> vec3f {
+  let stand = standAt(spot, c); let mean = swardMean(c).rgb;
   let own = SWARD_TONE[stand.sort] / mean; let next = SWARD_TONE[stand.other] / mean;
   let flat_ = stand.way - n * dot(stand.way, n); let level = max(length(flat_), 0.2);
   let way = flat_ / level; let edge = stand.edge / level;                // metres along the ground
@@ -246,7 +251,8 @@ fn swardSeen(p: vec3f, n: vec3f, c: vec3f, tall: f32, dx: vec3f, dy: vec3f) -> v
   // metres a ray to the eye, and one to the sun, runs toward the border for each it climbs
   let eye = -normalize(p); let sun = U.uCanopySun; let light = max(dot(n, sun), 0.0);
   let see = -dot(eye, way) / max(dot(eye, n), 0.06); let shine = -dot(sun, way) / max(light, 0.10);
-  let apart = (1.0 - smoothstep(0.7 * h, 3.5 * h, 0.35 * wide)) * smoothstep(0.02, 0.10, h);
+  let apart = (1.0 - smoothstep(0.7 * h, 3.5 * h, 0.35 * wide)) * smoothstep(0.02, 0.10, h) * (1.0 - lush);
+  if (apart <= 0.0) { return own; }
   var seen = own;
   if (up > 0.0) {
     // among the taller: past its border the eye meets the side of it
@@ -1075,17 +1081,22 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
           (1.0 - high_) * smoothstep(0.62, 0.98, damp + 0.7 * sway) * (1.0 - smoothstep(0.05, 0.20, climb)), high_), vec3f(0.0), vec3f(1.0));
         // (close by the blades themselves have the heights)
         let depth = clamp(vExtra.z, 0.0, 1.0); let tall = 0.46 * select(1.0 + 2.9 * (depth - 0.5), 0.42 + 1.16 * depth, depth < 0.5) * smoothstep(60.0, 180.0, viewDist);
-        base *= mix(vec3f(1.0), swardSeen(terrainDetailPosition(), rise, c, tall, -(U.uTerrainViewToLocal * dpdx(vViewPosition)), -(U.uTerrainViewToLocal * dpdy(vViewPosition))), grassy);
+        let sx = dpdx(vViewPosition); let sy = dpdy(vViewPosition); let broad = max(max(length(sx), length(sy)), 0.001); let wide_ = min(broad, length(cross(sx, sy)) / broad * 1.3 + 0.09 * broad);
+        gLush = swardLush(c); gLie = swardLie(meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns), rise, wide_, gLush, swardOver(-dot(terrainDetailPosition(), rise)));
+        base *= mix(vec3f(1.0), swardSeen(terrainDetailPosition(), gLie.spot, gLush, rise, c, tall, -(U.uTerrainViewToLocal * dpdx(vViewPosition)), -(U.uTerrainViewToLocal * dpdy(vViewPosition))), grassy);
         // Silver grass, by the same share as the planted cells have it, where what
         // is planted thins out. Nearer, this under it would be a pale sand the
         // blades are dark against, for what they glow with is theirs and not the soil's.
-        gSilver = grassy * smoothstep(170.0, 480.0, viewDist) * plumeShare(depth * (1.0 - 0.35 * c.z) * (1.0 - 0.25 * c.x), c);
-        if (gSilver > 0.002) {
-          let dx = dpdx(vViewPosition); let dy = dpdy(vViewPosition); let major = max(max(length(dx), length(dy)), 0.001); let minor = length(cross(dx, dy)) / major;
-          let q = meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns); let a = normalize(cross(vec3f(0.31, 0.91, 0.27), rise));
-          let seen = plumeSeen(q, plumeBank(q), -normalize(terrainDetailPosition()), U.uCanopySun, rise, a, cross(rise, a), base,
-            min(major, minor * 1.3 + 0.09 * major), meadowWave(q, U.uTime) * min(1.0, 2.0 * U.uMeadowWind.z));
-          base = mix(base, seen.colour, gSilver); gSilverGlow = seen.glow * gSilver; gSilverTilt = seen.tilt * gSilver;
+        let deep = depth * (1.0 - 0.35 * c.z) * (1.0 - 0.25 * c.x); let afar = grassy * smoothstep(170.0, 480.0, viewDist) * step(0.38, deep);
+        if (afar > 0.002) {
+          let dx = dpdx(vViewPosition); let dy = dpdy(vViewPosition); let major = max(max(length(dx), length(dy)), 0.001); let wide = min(major, length(cross(dx, dy)) / major * 1.3 + 0.09 * major);
+          let q = meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns);
+          gSilver = afar * plumeShare(deep + plumeRim(q, wide, deep), c);
+          if (gSilver > 0.002) {
+            let a = normalize(cross(vec3f(0.31, 0.91, 0.27), rise));
+            let seen = plumeSeen(q, plumeBank(q), -normalize(terrainDetailPosition()), U.uCanopySun, rise, a, cross(rise, a), base, wide, meadowWave(q, U.uTime) * min(1.0, 2.0 * U.uMeadowWind.z));
+            base = mix(base, seen.colour, gSilver); gSilverGlow = seen.glow * gSilver; gSilverTilt = seen.tilt * gSilver;
+          }
         }
       }
 //#old
@@ -1966,7 +1977,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         let poor = max(0.62 * landDry * (1.0 - landWet), 0.80 * landHigh);
         if (poor > 0.02) {
           let open_ = groundWear(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns) - 1.02 + 0.62 * poor;
-          let gap = 0.86 * mix(0.55 * poor, smoothstep(-0.34, 0.36, open_ + 0.40 * (fineGrain - 0.5)), close);
+          let gap = 0.86 * mix(0.55 * poor, smoothstep(-0.50, 0.36, open_ + 0.40 * (fineGrain - 0.5)), close);
           let stones = mix(0.3, smoothstep(0.42, 0.78, 0.55 * patchGrain + 0.45 * terrainField(plot.yzx * 0.89 + 5.1) + 0.10 * landHigh), close);
           let freed = (lw[NEAR_TURF] + lw[NEAR_DRY] + 0.6 * lw[NEAR_ALPINE]) * gap;
           lw[NEAR_TURF] *= 1.0 - gap; lw[NEAR_DRY] *= 1.0 - gap; lw[NEAR_ALPINE] *= 1.0 - 0.6 * gap;
@@ -2333,8 +2344,17 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         let handoff = smoothstep(0.48,1.18,rim) * (1.0 - smoothstep(950.0,2200.0,viewDist));
         let footprint = min(major, minor * 1.3 + mix(0.11,0.07,handoff) * major);
         let coords = meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns);
-        let tint = meadowStand(coords, footprint);
-        let shade = mix(vec3f(0.76, 0.84, 0.68), vec3f(0.54, 0.69, 0.47), grazing);
+        let lush = max(gLush, 0.0); var lie = gLie; if (gLush < 0.0) { lie = swardLie(coords, normalize(vLocalPos), footprint, 0.0, 0.0); }
+        let spotted = meadowStand(lie.spot, footprint); let tint = vec4f(swardHue(spotted.rgb, lush), spotted.w);
+        // Between the strips one looks into the foot of the sward. Past them the ground is
+        // all there is of it, and has their colour and what light comes through their tips.
+        // (and so it is under the strips, as soon as one looks down on them from a height)
+        let over = lush * swardOver(-dot(terrainDetailPosition(), faceN)) * (1.0 - smoothstep(0.14, 0.24, footprint));
+        let alone = max(smoothstep(0.55, 1.05, rim), 0.8 * over); let down = saturate(-dot(normalize(terrainDetailPosition()), faceN));
+        let leaves = mix(vec3f(1.10, 1.12, 1.22), vec3f(1.04, 1.01, 0.86), landDry) * (SWARD_SEEN * swardDepth(down));
+        gSilverTilt += lie.tilt * (blades * swardSlant(dot(normalize(vLocalPos), U.uCanopySun)));
+        var shade = mix(mix(vec3f(0.76, 0.84, 0.68), vec3f(0.54, 0.69, 0.47), grazing), leaves, alone) * swardPale(lush) * lie.tone;
+        if (lush > 0.0) { shade *= mix(1.0, swardShady(faceN, normalize(vLocalPos), U.uCanopySun, viewDist), lush); }
         let stand = mix(vec3f(1.0), tint.rgb, 1.0 - smoothstep(5.0, 24.0, footprint));
         var grass = shade * stand;
         let canopy = smoothstep(38.0, 168.0, viewDist) * (1.0 - smoothstep(3.0, 12.0, footprint));
@@ -2345,18 +2365,20 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
           let breeze = meadowWave(coords, U.uTime) * min(1.0,U.uMeadowWind.z)
             * (1.0 - smoothstep(2.0, 9.0, footprint));
           let chart = scanChart.xy + (reliefDrift * U.uScanFrame).xy * 0.86;
-          let cover = meadowRelief(chart, view * U.uScanFrame, sun * U.uScanFrame,
-            depth, footprint, grazing, breeze, tint.w);
+          var cover = vec3f(0.0);
+          if (lush < 1.0) { cover = meadowRelief(chart, view * U.uScanFrame, sun * U.uScanFrame,
+            depth, footprint, grazing, breeze, tint.w) * (1.0 - lush); }
           let lit = smoothstep(-0.02,0.24,dot(nd,sun)) * vMat.z;
           let through = saturate(dot(view,-sun));
           let transmission = through * through * (0.25 + 0.75 * grazing) * lit;
           let roots = (0.06 + 0.11 * depth) * handoff * (0.58 + 0.42 * grazing);
           let tips = 1.0 - 0.09 * depth - roots + cover.z * (0.78 + 0.42 * handoff) + 0.105 * breeze;
-          grass *= mix(vec3f(1.0), tips * (vec3f(1.0) + vec3f(0.48,0.34,0.09)*transmission), canopy);
+          grass *= mix(vec3f(1.0), tips * (vec3f(1.0) + vec3f(0.48,0.34,0.09)*transmission*(1.0-alone)), canopy);
           gScanSlope += cover.xy * (blades * canopy);
           gGrassCanopy = blades * canopy;
         }
         diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), grass, blades), diffuseColor.a);
+        if (alone > 0.0) { gSilverGlow += swardGlow(diffuseColor.rgb, dot(normalize(terrainDetailPosition()), U.uCanopySun)) * (blades * alone); }
       }
     }
     // Occlusion at the actual tuft crowns survives beyond sun shadow
@@ -2718,7 +2740,7 @@ ${SURFACE_LIGHTING_WGSL}
   reflectedLight.directSpecular *= gSparks;
 //#land
   // (directLight is the sun as it came through the air and the shadows to here)
-  if (gSilver > 0.002 && lights.numDirectionalLights > 0u) { reflectedLight.directDiffuse += gSilverGlow * directLight.color * RECIPROCAL_PI; }
+  if (gSilverGlow.g > 0.0 && lights.numDirectionalLights > 0u) { reflectedLight.directDiffuse += gSilverGlow * directLight.color * RECIPROCAL_PI; }
 //#old
 //#end
 //#land

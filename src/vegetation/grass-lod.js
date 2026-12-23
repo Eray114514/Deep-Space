@@ -2,6 +2,8 @@
 // The cell prefix must include the last patch even at full zoom and jitter.
 export const GRASS_LOD = Object.freeze({
   near: 12, mid: 30, band: 0.62, min: 0.82, max: 1.35, jitter: 0.15,
+  // metres over which the last leaves go, and over which the strips of the sward come (procgen/sward-band.js)
+  end: Object.freeze([34, 52]), strips: Object.freeze([20, 34]),
 });
 
 export function grassReach(distance) {

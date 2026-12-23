@@ -82,9 +82,11 @@ try {
         const colors=new Float32Array(raw,2*out.size+4,drawn*4);
         grassColors=colors.slice();
         for (let i=0;i<drawn;i++) {
-          const roof=Math.floor(colors[i*4+3]), fade=colors[i*4+3]-roof;
+          // the roof in the low six bits, and above them how the sward lies there, five bits each way (packLie)
+          const word=Math.floor(colors[i*4+3]), fade=colors[i*4+3]-word, roof=word&63, lie=[word>>6&31,word>>11];
           if (!(fade>=0 && fade<1)) throw Error('Invalid grass fade');
           if (roof!==roofed) throw Error('Grass lost the roof over it');
+          if (!lie.every(v=>v>=0 && v<32)) throw Error('Grass lies beyond what its bits can say');
           if (fade>0) partial++;
           for (let axis=0;axis<3;axis++) {
             const j=i*16+12+axis;
@@ -225,7 +227,7 @@ try {
     const wear=new Map();
     const transitions=[0,0];
     for (const [eye,scale,budget,density=1] of [
-      [1.7,0.3,0.52],[7,0.3,1],[10,1,1],[10,1,1,0.64],[21,1,1],[32,1.8,1],[48,1.8,1],
+      [1.7,0.3,0.52],[7,0.3,1],[10,1,1],[10,1,1,0.64],[21,1,1],[32,1.8,1],[44,1.8,1],   // (from lod.end on the leaves go, and strips of the sward stand there)
     ]) {
       p[21]=eye; p[26]=density;
       p.set([1,scale,1000,0,budget,0,0.6,0.4],40);
