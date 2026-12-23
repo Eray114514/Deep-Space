@@ -1,6 +1,6 @@
 // The compute passes that fill one page of ground (ground-pages.js), and the
 // lookup that the terrain and the sea read it back with.
-import { DEFAULTS, RUNS, SHOAL } from '../../landform/landform.js';
+import { DEFAULTS, DRY, RUNS, SEEKS, SHOAL } from '../../landform/landform.js';
 import { JITTER } from '../../landform/lattice.js';
 import { GULLIES, LANDFORM_WGSL, LIST, NODE, PAGE_STRUCT, PIECE, REACH, TILE } from '../../landform/landform-wgsl.js';
 
@@ -14,6 +14,10 @@ export const MARKS = 16384, TILES = Math.ceil(FIELD / TILE);
 export const STEEP = 2.2, SHORE = 60;
 // Metres from the water's edge are kept finest near it
 export const BANKS = 12;
+// So is what lies over or under the water of a river. (Both run straight through
+// zero, so that what is read between two texels is a shore as steep as it is.)
+// And the steepest one is told to fall
+export const DEPTHS = 2.5, FALLS = 0.25;
 
 export const GROUND_PASSES = /* wgsl */`
 ${PAGE_STRUCT}
@@ -48,7 +52,7 @@ fn indexOf(n: i32, c: vec3i) -> u32 { return (u32(c.x) * u32(n) + u32(c.z)) * u3
   A.bed = max(A.bed, SHOAL); B.bed = max(B.bed, SHOAL); C.bed = max(C.bed, SHOAL);
   let a = spot(world.n, c, world.salt, SPREAD) - mid; let b = spot(world.n, r, world.salt, SPREAD) - mid; let e = spot(world.n, s, world.salt, SPREAD) - mid;
   var wide = B.width; if ((A.code & 16u) == 0u && (B.code & 16u) != 0u) { wide = min(wide, A.width * 2.0 + 300.0); }
-  lay(at, a, b, vec2f(A.bed, B.bed), vec2f(A.width, wide), fallOf(a, b, B.bed - A.bed), fallOf(b, e, C.bed - B.bed), hash3(indexOf(world.n, c), 77u, world.salt), vec2f(BROOK), vec2f(1.0), true);
+  lay(at, a, b, vec2f(A.bed, B.bed), vec2f(A.width, wide), fallOf(a, b, B.bed - A.bed), fallOf(b, e, C.bed - B.bed), hash3(indexOf(world.n, c), 77u, world.salt), vec2f(BROOK), vec2f(1.0), true, false, 0.0);
 }
 
 // Points where a tributary may run, or on their sides a ravine, with a ring
@@ -70,11 +74,13 @@ fn spring(tier: i32, k: i32) {
   let a = reaches[v.reach]; let b = reaches[v.reach + 1u]; let w = reaches[v.reach + 2u]; let q = p - a.xyz; let t0 = saturate(dot(q, b.xyz) * a.w); let d = length(q - b.xyz * t0); let t = saturate(t0 + 0.45 * d * sqrt(a.w));
   nodes[o] = vec4f(p, v.bed + rise * share); nodes[o + 1u] = vec4f(v.lie * select(up, 1.0, tier > 0), d * world.R - (w.y + w.z * t0) * bank);
   // where it would join the river below, a little downstream, or come to an end
-  // on the floor of a great one short of that; and how steep the
+  // on the floor of a great one short of that; how steep the
   // sides of a ravine stand here, next to its fellows: always steeper than the
-  // face, or it would undercut all of that above it
+  // face, or it would undercut all of that above it; and which river it is that
+  // it joins, from which side (as confluences keeps it), or nothing if none
   let join = a.xyz + b.xyz * t - p; let part = min(1.0, ${RUNS.toFixed(1)} * cellOfTier(tier) / (length(join) * world.R + 1e-3));
-  nodes[o + 2u] = vec4f(p + join * part, b.w + w.x * mix(t0, t, part)); nodes[o + 3u] = vec4f(ls.y, 1.0, select(1.0, 1.1 + 0.6 * f32(hash3(index, 131u, world.salt) >> 24u) / 255.0, tier > 0), select(0.0, 1.0, part < 1.0));
+  nodes[o + 2u] = vec4f(p + join * part, b.w + w.x * mix(t0, t, part)); nodes[o + 3u] = vec4f(ls.y, 1.0, select(1.0, 1.1 + 0.6 * f32(hash3(index, 131u, world.salt) >> 24u) / 255.0, tier > 0),
+    select(select(-1.0, 1.0, dot(cross(X, b.xyz), q) > 0.0) * (1002.0 + (round(fract(w.w) / 0.4 * 1023.0) + 0.5) / 1024.0), 0.0, tier > 0 || part < 1.0));
 }
 @compute @workgroup_size(64) fn springs(@builtin(global_invocation_id) id: vec3u) { spring(0, i32(id.x)); }
 @compute @workgroup_size(64) fn heads(@builtin(global_invocation_id) id: vec3u) { spring(1, i32(id.x)); }
@@ -85,7 +91,7 @@ fn runOff(tier: i32, k: i32) {
   let ij = cellOf(k, size); let at = u32((tier + 1) * HELD + k) * ${REACH}u; let row = size.x + 2; let n = cellsOf(tier); let cell = cellOfTier(tier);
   let o = u32((ij.y + 1) * row + ij.x + 1) * ${NODE}u; let a = nodes[o]; let f = nodes[o + 1u]; let g = nodes[o + 3u];
   if (g.y < 0.5 || f.w < 0.02 * cell || g.x > 0.98) { noReach(at); return; }
-  let index = indexOf(n, wrapCell(n, page.face, G.x + ij.x, G.y + ij.y)); var e = nodes[o + 2u]; var fe = f.xyz * 0.3; e.w = min(e.w, a.w); var sides = 1.0; var on = false; var mouth = select(BROOK, 0.0, g.w > 0.5);
+  let index = indexOf(n, wrapCell(n, page.face, G.x + ij.x, G.y + ij.y)); var e = nodes[o + 2u]; var fe = f.xyz * 0.3; e.w = min(e.w, a.w); var sides = 1.0; var on = false; var joins = true; var mouth = select(BROOK, 0.0, g.w == 0.0);
   if (f.w >= 0.8 * cell) {
     var best = 0.0; var to = o;
     for (var q = 0; q < 8; q++) {
@@ -93,11 +99,44 @@ fn runOff(tier: i32, k: i32) {
       let b = nodes[r]; let s = (a.w - b.w) / distance(a.xyz, b.xyz) * (0.7 + 0.6 * f32(hash3(index, u32(q), 211u) & 255u) / 255.0); if (s > best) { best = s; to = r; }
     }
     // the sides of two that meet have to agree, and a river's are as they are
-    if (to != o) { mouth = BROOK; e = nodes[to]; let m = nodes[to + 1u]; fe = m.xyz; on = m.w >= 0.02 * cell && nodes[to + 3u].x <= 0.98; if (on) { sides = nodes[to + 3u].z; } }
+    if (to != o) { joins = false; mouth = BROOK; e = nodes[to]; let m = nodes[to + 1u]; fe = m.xyz; on = m.w >= 0.02 * cell && nodes[to + 3u].x <= 0.98; if (on) { sides = nodes[to + 3u].z; } }
   }
-  lay(at, a.xyz, e.xyz, vec2f(a.w, e.w), vec2f(0.0), f.xyz, fe, hash3(index, 77u, world.salt), select(vec2f(BROOK, mouth), vec2f(0.0), tier > 0), vec2f(g.z, sides), on);
+  lay(at, a.xyz, e.xyz, vec2f(a.w, e.w), vec2f(0.0), f.xyz, fe, hash3(index, 77u, world.salt), select(vec2f(BROOK, mouth), vec2f(0.0), tier > 0), vec2f(g.z, sides), on, joins, g.w);
 }
 @compute @workgroup_size(64) fn tributaries(@builtin(global_invocation_id) id: vec3u) { runOff(0, i32(id.x)); }
+// Where a brook would run on across a river, or across another brook whose bed
+// lies lower there, it ends in it (confluence in landform.js).
+struct Meeting { at: f32, side: f32, seed: f32 }
+fn meeting(o: u32, e: u32, sure: bool, first: Meeting) -> Meeting {
+  if (!(reaches[e + 2u].w > 0.0)) { return first; }
+  let p = reaches[o]; let d = reaches[o + 1u]; let q = reaches[e].xyz - p.xyz; let r = reaches[e + 1u]; let left = cross(p.xyz + page.centre.xyz, d.xyz);
+  let over = dot(r.xyz, left); let t = -dot(q, left) / over; if (!(t >= 0.0 && t <= 1.0)) { return first; }
+  let at = dot(q + r.xyz * t, d.xyz) * p.w; if (!(at >= 0.0 && at < min(1.0, first.at)) || (!sure && d.w + reaches[o + 2u].x * at <= r.w + reaches[e + 2u].x * t)) { return first; }
+  return Meeting(at, sign(over), fract(reaches[e + 2u].w) / 0.4);
+}
+// whether all three pieces from the one at q on may come as near to p as that
+fn comesNear(p: vec3f, own: f32, q: vec4f) -> bool { let d = q.xyz - p; let far = own + 3.6 / sqrt(max(q.w, 1e-20)); return dot(d, d) < far * far; }
+@compute @workgroup_size(64) fn confluences(@builtin(global_invocation_id) id: vec3u) {
+  let G = page.grid[1]; let B = page.grid[0]; let k = i32(id.x); if (k >= G.z * G.w) { return; }
+  let ij = cellOf(k, G.zw); let at = u32(HELD + k) * ${REACH}u; let up_ = vec2i(floor(vec2f(G.xy + ij) / f32(FINER)));
+  for (var q = 0u; q < 3u; q++) {
+    let o = at + q * ${REACH / 3}u; if (!(reaches[o + 2u].w > 0.0 && reaches[o + 3u].w > 0.0 && reaches[o].w > 0.0)) { return; }
+    var m = Meeting(2.0, 0.0, 0.0); let p = reaches[o]; let own = 1.0 / sqrt(p.w);
+    for (var n = 0; n < 25; n++) {
+      let c = ij + vec2i(n % 5, n / 5) - 2; if (n == 12 || any(c < vec2i(0)) || any(c >= G.zw)) { continue; }
+      let e = u32(HELD + c.y * G.z + c.x) * ${REACH}u; if (!comesNear(p.xyz, own, reaches[e])) { continue; } for (var b = 0u; b < 3u; b++) { m = meeting(o, e + b * ${REACH / 3}u, false, m); }
+    }
+    for (var n = 0; n < 9; n++) {
+      let i = up_ + vec2i(n % 3, n / 3) - 1; let c = i - B.xy; if (any(c < vec2i(0)) || any(c >= B.zw)) { continue; }
+      let e = u32(c.y * B.z + c.x) * ${REACH}u; if (!comesNear(p.xyz, own, reaches[e])) { continue; }
+      let w = wrapCell(world.n, page.face, i.x, i.y); if (w.x < 0 || (site(w).code & 16u) != 0u) { continue; } for (var b = 0u; b < 3u; b++) { m = meeting(o, e + b * ${REACH / 3}u, true, m); }
+    }
+    if (m.at > 1.0) { continue; }
+    reaches[o + 5u].w = m.side * (2.0 + round(m.at * 1000.0) + (round(m.seed * 1023.0) + 0.5) / 1024.0);
+    for (var r = q + 1u; r < 3u; r++) { reaches[at + r * ${REACH / 3}u + 5u].z = ${DRY}.0; }
+    return;
+  }
+}
 @compute @workgroup_size(64) fn ravines(@builtin(global_invocation_id) id: vec3u) { runOff(1, i32(id.x)); }
 
 // A texel, counted from the page's first: its place from the middle of the
@@ -139,7 +178,7 @@ fn placeOf(texel: vec2f) -> vec3f {
             else {
               let near = max(0.0, d - half_ - wide); let r = select(most.x, most.y, reaches[o + 3u].w > 0.0) + apron(wide);
               // a river that lies too high to shape the tile may still be near enough to ask how far off it is
-              if (low - give + low_ * (sides - vary) * (sqrt(near * near + r * r) - r) < top || (tier > 0 && near < shore && reaches[o + 3u].w > 0.0)) { if (count < ${LIST - 1}u) { tiles[list + 1u + count] = o; } count++; }
+              if (low - give + low_ * (sides - vary) * (sqrt(near * near + r * r) - r) < top || (tier > 0 && reaches[o + 3u].w > 0.0 && near < shore + select(0.0, ${SEEKS}.0, abs(reaches[o + 5u].w) >= 2.0))) { if (count < ${LIST - 1}u) { tiles[list + 1u + count] = o; } count++; }
             }
           }
           o += ${PIECE}u;
@@ -187,7 +226,11 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   // Roots hold wet ground to half a right angle; towards the last trees frost
   // and slides take the steep and the rocky from them sooner.
   let upper = smoothstep(0.34, 0.62, g.h / snow); let holds = mix(0.98, 0.72, upper);
-  return cover * mix(smoothstep(-20.0, 14.0, g.h), smoothstep(3.0, 14.0, g.h) * smoothstep(1.0, 9.0, g.river), told) * (1.0 - upper * smoothstep(0.45, 0.95, g.rock)) * (1.0 - smoothstep(holds - 0.10, holds + 0.34, length(g.grad)))
+  // They stand at the very edge of a high bank and not on what a river floods
+  // (treesBeside in river-bank.js); a wide texel is thinned by its share of water.
+  let wide_ = page.out_.w; let dry_ = smoothstep(0.7, 1.4, g.rel);
+  let beside = select(smoothstep(0.3, 1.3, g.river) * dry_, smoothstep(-0.55, 0.55, g.river / wide_) * select(dry_, 1.0, g.rel < 0.0), wide_ > 6.0);
+  return cover * mix(smoothstep(-20.0, 14.0, g.h), smoothstep(3.0, 14.0, g.h) * beside, told) * (1.0 - upper * smoothstep(0.45, 0.95, g.rock)) * (1.0 - smoothstep(holds - 0.10, holds + 0.34, length(g.grad)))
     * (1.0 - smoothstep(-0.4, 0.4, (g.h - 0.70 * snow) / 300.0 - district));
 }
 
@@ -197,10 +240,10 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   // past two rims at once there is no ground: stay at the corner
   let far = clamp(st, vec2f(0.0), vec2f(1.0)); if (all(st != far)) { texel += (far - st) * page.size; st = far; }
   let p = placeOf(texel); let d = page.centre.xyz + p;
-  let g = sampleGround(d, p, texel, st); let moist = moistureOf(d, st, g); let o = (id.y * ${FIELD}u + id.x) * 2u;
+  let g = sampleGround(d, p, texel, st); let moist = moistureOf(d, st, g); let o = (id.y * ${FIELD}u + id.x) * 3u;
   // from too far away for crags to show, mountains still wear their share of rock
   let blind = 1.0 - admit(world.R / 680.0, page.see); var crags = 0.0; if (blind > 0.0) { let s = steepness(st); crags = blind * (1.0 - s.y) * (0.12 * smoothstep(0.16, 0.34, s.x) + 0.56 * smoothstep(0.35, 0.52, s.x)); }
-  field[o] = vec4f(g.h, g.crease, max(g.rock, crags), g.river); field[o + 1u] = vec4f(moist, coverOf(d, g, moist) * (1.0 - crags), g.steep, g.wet);
+  field[o] = vec4f(g.h, g.crease, max(g.rock, crags), g.river); field[o + 1u] = vec4f(moist, coverOf(d, g, moist) * (1.0 - crags), g.steep, g.wet); field[o + 2u] = vec4f(g.way * (1.0 + floor(255.0 * sqrt(clamp(g.fall / ${FALLS}, 0.0, 1.0))) + 0.98 * g.white), g.rel);
 }
 
 fn grain(id: vec2u, salt: u32) -> vec4f {
@@ -208,17 +251,19 @@ fn grain(id: vec2u, salt: u32) -> vec4f {
 }
 @compute @workgroup_size(8, 8) fn finish(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(${SLOT}u))) { return; }
-  let texel = vec2f(id.xy) - ${RIM}.0; let k = ((id.y + 1u) * ${FIELD}u + id.x + 1u) * 2u; let up = normalize(page.centre.xyz + placeOf(texel));
+  let texel = vec2f(id.xy) - ${RIM}.0; let k = ((id.y + 1u) * ${FIELD}u + id.x + 1u) * 3u; let up = normalize(page.centre.xyz + placeOf(texel));
   let e = (placeOf(texel + vec2f(1.0, 0.0)) - placeOf(texel - vec2f(1.0, 0.0))) * world.R; let f = (placeOf(texel + vec2f(0.0, 1.0)) - placeOf(texel - vec2f(0.0, 1.0))) * world.R;
   let b1 = normalize(page.along.xyz - up * dot(up, page.along.xyz)); let b2 = cross(up, b1); let A = vec2f(dot(e, b1), dot(e, b2)); let B = vec2f(dot(f, b1), dot(f, b2));
-  let rise = vec2f(field[k + 2u].x - field[k - 2u].x, field[k + ${2 * FIELD}u].x - field[k - ${2 * FIELD}u].x); let slope = vec2f(rise.x * B.y - rise.y * A.y, rise.y * A.x - rise.x * B.x) / (A.x * B.y - A.y * B.x);
+  let rise = vec2f(field[k + 3u].x - field[k - 3u].x, field[k + ${3 * FIELD}u].x - field[k - ${3 * FIELD}u].x); let slope = vec2f(rise.x * B.y - rise.y * A.y, rise.y * A.x - rise.x * B.x) / (A.x * B.y - A.y * B.x);
   let a = field[k]; let b = field[k + 1u]; let near = clamp(a.x / ${SHORE}.0, -1.0, 1.0); let at = page.slot + id.xy;
   textureStore(atlas, at, 0, vec4f(0.5 + clamp(slope / ${2 * STEEP}, vec2f(-0.5), vec2f(0.5)), a.z, 0.5 + 0.5 * sign(near) * sqrt(abs(near))) + grain(id.xy, 3u));
   textureStore(atlas, at, 1, vec4f(0.5 + 0.25 * a.y, b.y, 0.5 + 0.5 * b.x, 0.5 + 0.5 * a.w / (abs(a.w) + ${BANKS}.0)) + grain(id.xy, 4u));
+  let c = field[k + 2u]; let told = length(c.xyz) + 1e-4; let white = saturate(fract(told) / 0.98); let way = c.xyz / told * (0.5 + 0.5 * white);
+  textureStore(atlas, at, 2, vec4f(0.5 + 0.5 * vec2f(dot(way, b1), dot(way, b2)), 0.5 + 0.5 * c.w / (abs(c.w) + ${DEPTHS}), max(0.0, floor(told) - 1.0) / 255.0) + grain(id.xy, 5u));
 }
 `;
 
-// Reading the pages back. The caller declares uGround (the two layers),
+// Reading the pages back. The caller declares uGround (the three layers),
 // uGroundSampler, uGroundTable and, in U, uGroundPage: levels, radius,
 // seconds on the pages' clock and whether there are any.
 export const GROUND_LOOKUP = /* wgsl */`
@@ -226,9 +271,12 @@ struct GroundSample {
   slope: vec3f,      // rise a metre, along the ground
   rock: f32, height: f32,   // height only near the sea
   crease: f32, trees: f32, moist: f32, river: f32,   // metres from the nearest river
+  // near one: how high the ground stands over its water, or how deep that is
+  // below zero; which way it runs, the metres it falls in one, and how white
+  rel: f32, way: vec3f, fall: f32, white: f32,
   weight: f32,
 }
-struct GroundTexels { a: vec4f, b: vec4f, age: f32 }
+struct GroundTexels { a: vec4f, b: vec4f, age: f32, uv: vec2f, k: f32 }
 
 fn groundTurn(x: vec2f) -> vec2f {
   let a = abs(x); let high = a > vec2f(0.4142135623730950); let y = select(a, (a - 1.0) / (a + 1.0), high); let z = y * y;
@@ -246,8 +294,8 @@ fn groundSlot(level: i32, face: i32, chart: vec2f) -> GroundSlot {
   return GroundSlot(uv, n * ${PAGE}.0 / size, clamp((U.uGroundPage.z - f32(t.y) / 1000.0) / 0.3, 0.0, 1.0));
 }
 fn groundTexels(level: i32, face: i32, chart: vec2f, dx: vec2f, dy: vec2f) -> GroundTexels {
-  let s = groundSlot(level, face, chart); if (s.age < 0.0) { return GroundTexels(vec4f(0.0), vec4f(0.0), -1.0); }
-  return GroundTexels(textureSampleGrad(uGround, uGroundSampler, s.uv, 0, dx * s.k, dy * s.k), textureSampleGrad(uGround, uGroundSampler, s.uv, 1, dx * s.k, dy * s.k), s.age);
+  let s = groundSlot(level, face, chart); if (s.age < 0.0) { return GroundTexels(vec4f(0.0), vec4f(0.0), -1.0, vec2f(0.0), 0.0); }
+  return GroundTexels(textureSampleGrad(uGround, uGroundSampler, s.uv, 0, dx * s.k, dy * s.k), textureSampleGrad(uGround, uGroundSampler, s.uv, 1, dx * s.k, dy * s.k), s.age, s.uv, s.k);
 }
 
 // d the direction from the middle of the world; px and py how far, in
@@ -266,20 +314,27 @@ fn groundPlace(d: vec3f, px: vec3f, py: vec3f) -> GroundPlace {
   let wide = sqrt(mean + spread); let fine = max(sqrt(max(mean - spread, 0.0)), wide / 6.0);
   return GroundPlace(face, chart, dx, dy, clamp(log2(1.0 / (${PAGE}.0 * max(fine, 1e-12))) + 0.3, 0.0, U.uGroundPage.x - 1.0), along);
 }
+fn groundOver(e: f32) -> f32 { let r = e * 2.0 - 1.0; return ${DEPTHS} * r / max(1.0 - abs(r), 0.004); }
 fn groundHeight(e: f32) -> f32 { return sign(e) * e * e * ${SHORE}.0; }
 fn groundAt(d: vec3f, px: vec3f, py: vec3f) -> GroundSample {
-  var out: GroundSample; out.weight = 0.0; out.river = 1e5; if (U.uGroundPage.w < 0.5) { return out; }
+  var out: GroundSample; out.weight = 0.0; out.river = 1e5; out.rel = 1e3; if (U.uGroundPage.w < 0.5) { return out; }
   let at = groundPlace(d, px, py); let along = at.along; var level = i32(floor(at.want));
   var t = groundTexels(level, at.face, at.chart, at.dx, at.dy); while (t.age < 0.0 && level > 0) { level--; t = groundTexels(level, at.face, at.chart, at.dx, at.dy); }
   if (t.age < 0.0) { return out; }
-  let ripe = t.age * select(1.0, smoothstep(0.0, 0.35, fract(at.want)), level == i32(floor(at.want))); var A0 = t.a; var B0 = t.b;
-  if (ripe < 0.999 && level > 0) { let u = groundTexels(level - 1, at.face, at.chart, at.dx, at.dy); if (u.age >= 0.0) { A0 = mix(u.a, A0, ripe); B0 = mix(u.b, B0, ripe); } }
+  let ripe = t.age * select(1.0, smoothstep(0.0, 0.35, fract(at.want)), level == i32(floor(at.want))); var A0 = t.a; var B0 = t.b; var u: GroundTexels; u.age = -1.0;
+  if (ripe < 0.999 && level > 0) { u = groundTexels(level - 1, at.face, at.chart, at.dx, at.dy); if (u.age >= 0.0) { A0 = mix(u.a, A0, ripe); B0 = mix(u.b, B0, ripe); } }
   let up = normalize(d); let b1 = normalize(along - up * dot(up, along)); let b2 = cross(up, b1); let s = (A0.xy - 0.5) * ${2 * STEEP}; let e = A0.w * 2.0 - 1.0;
   out.slope = b1 * s.x + b2 * s.y; out.rock = A0.z; out.height = groundHeight(e); out.crease = (B0.x - 0.5) * 4.0; out.trees = B0.y; out.moist = B0.z * 2.0 - 1.0; let r = B0.w * 2.0 - 1.0; out.river = ${BANKS}.0 * r / max(1.0 - abs(r), 0.004); out.weight = 1.0;
+  if (B0.w < ${(0.5 + 0.5 * 60 / (60 + 12)).toFixed(4)}) {
+    var C0 = textureSampleGrad(uGround, uGroundSampler, t.uv, 2, at.dx * t.k, at.dy * t.k); if (u.age >= 0.0) { C0 = mix(textureSampleGrad(uGround, uGroundSampler, u.uv, 2, at.dx * u.k, at.dy * u.k), C0, ripe); }
+    let way = C0.xy * 2.0 - 1.0; out.rel = groundOver(C0.z); out.way = b1 * way.x + b2 * way.y; out.fall = C0.w * C0.w * ${FALLS}; out.white = saturate(2.0 * length(way) - 1.0);
+  }
   return out;
 }
 // The height alone, good to ${SHORE} metres above the sea or below it, and
-// whether it is known: what tells water from land.
+// whether it is known: what tells water from land. A river counts for as much
+// more as it is deep: the sea keeps off it as long as it stands any higher, and
+// once the sea is over it lies as deep there as its bed.
 fn groundShore(d: vec3f, px: vec3f, py: vec3f) -> vec2f {
   if (U.uGroundPage.w < 0.5) { return vec2f(0.0); }
   let at = groundPlace(d, px, py); let want = i32(floor(at.want)); var level = want; var s = groundSlot(level, at.face, at.chart);
@@ -287,6 +342,11 @@ fn groundShore(d: vec3f, px: vec3f, py: vec3f) -> vec2f {
   if (s.age < 0.0) { return vec2f(0.0); }
   var e = textureSampleGrad(uGround, uGroundSampler, s.uv, 0, at.dx * s.k, at.dy * s.k).a; let ripe = s.age * select(1.0, smoothstep(0.0, 0.35, fract(at.want)), level == want);
   if (ripe < 0.999 && level > 0) { let u = groundSlot(level - 1, at.face, at.chart); if (u.age >= 0.0) { e = mix(textureSampleGrad(uGround, uGroundSampler, u.uv, 0, at.dx * u.k, at.dy * u.k).a, e, ripe); } }
-  return vec2f(groundHeight(e * 2.0 - 1.0), 1.0);
+  var high = groundHeight(e * 2.0 - 1.0);
+  if (abs(high) < 5.0) {
+    let rel = groundOver(textureSampleGrad(uGround, uGroundSampler, s.uv, 2, at.dx * s.k, at.dy * s.k).z);
+    if (rel < 0.0) { high = select(min(high, rel * smoothstep(0.0, 0.2, -high)), high + min(-4.0 * rel, 3.0) * smoothstep(0.0, 0.12, high), high > 0.0); }
+  }
+  return vec2f(high, 1.0);
 }
 `;

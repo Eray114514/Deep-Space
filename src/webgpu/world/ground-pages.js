@@ -11,7 +11,7 @@ import { FIELD, GROUND_PASSES, MARKS, PAGE, RIM, RING, SLOT, TILES } from './gro
 
 const HALF_PI = Math.PI / 2;
 export const PAGE_BYTES = 1024, BATCH = 24;
-const PASSES = ['rivers', 'springs', 'tributaries', 'heads', 'ravines', 'points', 'gather', 'lands', 'finish'];
+const PASSES = ['rivers', 'springs', 'tributaries', 'confluences', 'heads', 'ravines', 'points', 'gather', 'lands', 'finish'];
 // Pixels to a texel at which a level gives way to the next coarser one
 const HANDOVER = 2 ** 0.3;
 export const axes = [
@@ -24,13 +24,13 @@ const keyOf = (level, face, x, y) => (((level * 6 + face) * 65536) + y) * 65536 
 // The renderer's own view of the last frame: pixels to a radian.
 export const groundView = { focal: 0 };
 
-// Two layers of pages shared by every world of a device, the page seen
+// Three layers of pages shared by every world of a device, the page seen
 // longest ago giving way to the next.
 class GroundAtlas {
   constructor(device, size) {
     this.device = device; this.across = Math.floor(size / SLOT); this.size = size;
     this.capacity = Math.min(4095, this.across * this.across);
-    this.texture = device.createTexture({ label: 'ground pages', size: [size, size, 2], format: 'rgba8unorm',
+    this.texture = device.createTexture({ label: 'ground pages', size: [size, size, 3], format: 'rgba8unorm',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
     this.map = { isCloudVolume: true, texture: this.texture, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter,
       wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, wrapR: ClampToEdgeWrapping, anisotropy: 6 };
@@ -38,7 +38,7 @@ class GroundAtlas {
     const buffer = (label, size, usage) => device.createBuffer({ label, size, usage });
     this.reaches = buffer('ground reaches', 3 * MOST * MOST * REACH * 16, GPUBufferUsage.STORAGE);
     this.nodes = buffer('ground springs', (MOST + 2) ** 2 * NODE * 16, GPUBufferUsage.STORAGE);
-    this.field = buffer('ground heights', FIELD * FIELD * 2 * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    this.field = buffer('ground heights', FIELD * FIELD * 3 * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
     this.marks = buffer('ground points', MARKS * 16, GPUBufferUsage.STORAGE); this.tiles = buffer('ground tiles', TILES * TILES * LIST * 4, GPUBufferUsage.STORAGE);
     this.pages = buffer('ground page', BATCH * PAGE_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     this.view = this.texture.createView({ dimension: '2d-array' });
@@ -229,7 +229,7 @@ export class GroundPages {
     I[o + 23] = points; if (points > MARKS) throw Error('ground points ' + points);
     const lines = (count) => [Math.ceil(count / 64)], square = (count) => [Math.ceil(count / 8), Math.ceil(count / 8)];
     const nodes = (k) => tier >= k && lines((grid[k + 1][2] + 2) * (grid[k + 1][3] + 2)), cells = (k) => tier >= k && lines(grid[k + 1][2] * grid[k + 1][3]);
-    return { rivers: cells(-1), springs: nodes(0), tributaries: cells(0), heads: nodes(1), ravines: cells(1), points: points > 0 && lines(points), gather: listed && [Math.ceil(TILES / 4), Math.ceil(TILES / 4)], lands: square(FIELD), finish: square(SLOT) };
+    return { rivers: cells(-1), springs: nodes(0), tributaries: cells(0), confluences: step * R < 12 && cells(0), heads: nodes(1), ravines: cells(1), points: points > 0 && lines(points), gather: listed && [Math.ceil(TILES / 4), Math.ceil(TILES / 4)], lands: square(FIELD), finish: square(SLOT) };
   }
 
   upload() {

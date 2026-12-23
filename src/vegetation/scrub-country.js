@@ -56,13 +56,13 @@ const ramp = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))
 const mix = (a, b, t) => a + (b - a) * t;
 
 /**
- * @param ground  the sample of the landform there (h, river, rock, crease)
+ * @param ground  the sample of the landform there (h, river, rel, rock, crease)
  * @param steep   how far its cell lies off the level, 0 flat to 1 upright
  * @returns the chance that a place holds a shrub; how deep in a thicket it lies is left in scrubChance.deep
  */
 export function scrubChance(p, dir, ground, moist, cover, steep) {
   const sea = ground.h - p.seaLevel, high = ground.h / p.snowLineAt(Math.abs(dir.y));
-  const holds = (1 - ramp(0.17, 0.34, steep)) * (1 - ramp(0.45, 0.85, ground.rock)) * ramp(0.9, 2.4, ground.river) * (1 - ramp(0.80, 0.94, high));
+  const holds = (1 - ramp(0.17, 0.34, steep)) * (1 - ramp(0.45, 0.85, ground.rock)) * ramp(0.3, 1.4, ground.river) * ramp(0.35, 1.0, ground.rel) * (1 - ramp(0.80, 0.94, high));
   scrubChance.deep = 0;
   if (holds <= 0 || sea < 1) return 0;
   const [a, b, c] = SCRUB_WAVES.map((metres) => p.R / metres);
@@ -97,11 +97,12 @@ fn rainforest(d: vec3f, land: f32, moist: f32) -> f32 {
   let lat = abs(d.y) + noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0)) * 0.07;
   return (1.0 - smoothstep(0.2, 0.3, lat)) * smoothstep(0.2, 0.3, moist) * (1.0 - smoothstep(0.24, 0.34, land));
 }
-// ground: the height over the sea, the metres from a river, how rocky and how hollow it is
+// ground: the height over the sea, the metres from a river, how rocky and how hollow it is;
+// above: the metres over the water of that river, whose floods keep its bars bare
 // (x: the chance; y: how deep in a thicket the place lies)
-fn scrubChance(d: vec3f, ground: vec4f, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> vec2f {
+fn scrubChance(d: vec3f, ground: vec4f, above: f32, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> vec2f {
   let sea = ground.x;
-  let holds = (1.0 - ramp(0.17, 0.34, steep)) * (1.0 - ramp(0.45, 0.85, ground.z)) * ramp(0.9, 2.4, ground.y) * (1.0 - ramp(0.80, 0.94, high));
+  let holds = (1.0 - ramp(0.17, 0.34, steep)) * (1.0 - ramp(0.45, 0.85, ground.z)) * ramp(0.3, 1.4, ground.y) * ramp(0.35, 1.0, above) * (1.0 - ramp(0.80, 0.94, high));
   if (holds <= 0.0 || sea < 1.0) { return vec2f(0.0); }
   let a = world.R / ${SCRUB_WAVES[0]}.0; let b = world.R / ${SCRUB_WAVES[1]}.0; let c = world.R / ${SCRUB_WAVES[2]}.0;
   let few = noise(1u, d * c + vec3f(23.1, -7.7, 41.9));

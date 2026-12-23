@@ -3,6 +3,7 @@
 // terrain shader lays them out at every pixel (land-cover-wgsl.js); grass,
 // stones and light that must match the ground ask for the plain mixture here.
 import { clamp, smoothstep } from '../noise.js';
+import { floodLine } from './channel.js';
 
 // Linear, with the part of the world's own palette it leans on and how far.
 export const LAND = [
@@ -78,7 +79,7 @@ export function landColourAt(field, dir, h, slope, out) {
   for (let i = 0; i < 3; i++) a[i] += (b[i] + (p[PALE][i] - b[i]) * 0.35 - a[i]) * scree;
   mix(a, a, b, rock);
   if (h < 6) mix(a, a, p[BEACH], 1 - smoothstep(2.5, 5.5, h));
-  if (river < 6) mix(a, a, p[PALE], 0.5 * (1 - smoothstep(1, 6, river)));
+  if (river < 60) { const top = floodLine(river); mix(a, a, p[PALE], 0.5 * (1 - smoothstep(top - 0.1, top + 0.16, g.rel))); }
   return out.setRGB(a[0], a[1], a[2]);
 }
 
