@@ -1,5 +1,6 @@
 import { COVER_WAVES } from '../../terrain-detail-frame.js';
 import { SWARDS } from '../../vegetation/procgen/meadow.js';
+import { PLUME_SWARD_WGSL } from './plume-sward-wgsl.js';
 
 // The same low-frequency pattern at the soil sample and at each nearby
 // patch root. Small values favour runners, large ones expose roots and straw.
@@ -119,4 +120,4 @@ fn standAt(q: vec4f, c: vec3f) -> Stand {
   let slope = best.xyz - next.xyz; let steep = max(length(slope), 1e-4);
   out.edge = (best.w - next.w) / steep; out.way = slope / steep;
   return out;
-}`;
+}${PLUME_SWARD_WGSL}`;

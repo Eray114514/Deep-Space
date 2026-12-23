@@ -13,6 +13,7 @@ import { RAIN_KIND, pickedKind } from './tree-lanes.js';
 import { VegetationFrame } from '../vegetation-frame.js';
 import { makeRng } from '../rng.js';
 import { buildMeadowPatch, matchMeadowColor, meadowBreed, SWARDS } from './procgen/meadow.js';
+import { buildPlumePatch } from './procgen/plume-grass.js';
 import { TREE_LOD } from './tree-lod.js';
 import { GRASS_LOD, grassReach } from './grass-lod.js';
 import { CanopyAtlas } from './canopy-atlas.js';
@@ -40,6 +41,23 @@ const NEAR_SCRUB=[140,260], HANDED_SCRUB=150;
 const reach={horizon:Infinity,
   grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:Infinity,grassWide:Infinity,grassCrest:Infinity,shrub:SHRUB_HANDOVER[1]*2.2,shrubFar:Infinity};
 const white=new THREE.Color(1,1,1);
+// What a mesh of grass draws, as the planting shader is told (config.w in
+// vegetation-placement-wgsl.js): 16 and the number of its sort, silver grass
+// after all of SWARDS; whether there is silver grass to leave room for; and
+// whether it is drawn only where the line of sight grazes the ground.
+const SILVER=16+SWARDS.length, WITH_SILVER=64, SKYLINE=128;
+// Half the room each level of it gets: what the widest lens sees (78 degrees, 21:9)
+// where nothing else grows. Plants past the room there is would come and go.
+const SILVER_ROOM={grassNear:2048,grassMid:8192,grassFar:32768,grassWide:16384,grassCrest:8192};
+// Which countries a field's cells hold, and from bit 3 whether any has silver
+// grass (plumeShare in plume-sward-wgsl.js: the deepest of the sward).
+function survey(field) {
+  if (field.surveyed!==field.revision) {
+    field.surveyed=field.revision;
+    field.country=field.cells.reduce((all,{data})=>all|cellCountry(data[7])|(Math.max(data[11],data[15],data[19],data[23])>0.61 ? 8 : 0),0);
+  }
+  return field.country;
+}
 // Which shrubs a mesh draws: the kind, and which of so many individuals of it
 const shrubPick=(kind,variant=0,variants=1)=>kind|variant<<3|variants<<5;
 
@@ -181,6 +199,21 @@ export class GpuScatter extends Scatter {
       });
       this.meshes[tier]=first;
     }
+    // Silver grass has meshes of its own at every distance the meadow is planted to.
+    const mean=flora.grass.userData.meadowColor, rng=(name)=>makeRng(planet.seed+':silver-'+name);
+    flora.silver??={...buildPlumePatch(rng('near'),'near',mean),grassWide:buildPlumePatch(rng('wide'),'wide',mean),grassCrest:buildPlumePatch(rng('crest'),'crest',mean)};
+    for (const mesh of Object.values(this.meshes)) {
+      const tier=mesh.userData.vegetationKind;
+      if (tier.startsWith('grass')) mesh.userData.sward=(mesh.userData.sward ?? Number(tier==='grassCrest'))|WITH_SILVER;
+    }
+    for (const [tier,level,frame] of [['grassNear','grass'],['grassMid','grassMid'],['grassFar','grassFar'],['grassWide','grassWide',this.wideFrame],['grassCrest','grassCrest',this.crestFrame]]) {
+      const first=this.meshes[tier], mesh=this.addGrass(planet,tier,flora.silver[level],frame);
+      mesh.setColorAt(0,white);
+      mesh.userData.sward=SILVER|WITH_SILVER|(tier==='grassCrest' ? SKYLINE : 0);
+      mesh.userData.needs=8;
+      mesh.userData.plantCapacity=SILVER_ROOM[tier];
+      this.meshes[tier+':silver']=mesh; this.meshes[tier]=first;
+    }
   }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
@@ -264,19 +297,16 @@ export class GpuScatter extends Scatter {
     fieldFootprints(c);
     if (!this.crestFrame.origin.equals(c.origin)) this.crestFrame.setOrigin(c.origin);
     this.crestFrame.uniforms.uScatterCam.value.copy(camera).sub(c.origin);
-    if (this.surveyed!==f.revision) { this.surveyed=f.revision; this.country=f.cells.reduce((all,cell)=>all|cellCountry(cell.data[7]),0); }
-    for (const [kind,mesh] of Object.entries(this.meshes)) {
+    for (const mesh of Object.values(this.meshes)) {
+      const tier=mesh.userData.vegetationKind, field=tier==='grassWide' ? w : tier==='grassCrest' ? c : f;
       // a sort of grass that has no country about here is not looked for
-      if (mesh.userData.needs && !(mesh.userData.needs&this.country)) { mesh.count=0; mesh.visible=false; continue; }
-      if (kind.startsWith('shrub')) {
-        const tier=mesh.userData.vegetationKind;
+      if (mesh.userData.needs && !(mesh.userData.needs&survey(field))) { mesh.count=0; mesh.visible=false; continue; }
+      if (tier.startsWith('shrub')) {
         mesh.userData.lodRange=this.shrubSpans[tier];
         if (tier==='shrubFar') mesh.userData.cascadeCasterMin=this.shrubSpans.shrubFar[0]*0.8;
         publish(s,mesh,camera,2,s.shrubDensity,mesh.userData.pick);
       }
-      else if (kind==='grassWide') publish(w,mesh,camera,0,this.grassDensity*this.profile.grass);
-      else if (kind==='grassCrest') publish(c,mesh,camera,0,this.grassDensity*this.profile.grass,1);
-      else publish(f,mesh,camera,0,this.grassDensity*this.profile.grass,mesh.userData.sward);
+      else publish(field,mesh,camera,0,this.grassDensity*this.profile.grass,mesh.userData.sward ?? Number(tier==='grassCrest'));
     }
   }
 
