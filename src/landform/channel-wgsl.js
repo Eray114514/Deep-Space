@@ -15,12 +15,12 @@ fn pond(w: f32, steep: f32, bed: f32, h: u32) -> f32 {
 }
 
 // The bends of one piece of a valley
-struct Wind { len: f32, end: f32, lam: f32, k: f32, amp: f32, back: f32, taper: f32, merge: f32, k0: f32, k1: f32, t0: f32, t1: f32, p1: f32, p2: f32, p3: f32 }
+struct Wind { len: f32, end: f32, lam: f32, k: f32, amp: f32, back: f32, taper: f32, merge: f32, k0: f32, k1: f32, p1: f32, p2: f32, p3: f32 }
 fn windings(len: f32, half_: f32, room: f32, wild: f32, lean_: vec2f, seed: f32) -> Wind {
   var c: Wind; let lam = 2.0 * (half_ * mix(${f(RIFFLE[0])}, ${f(RIFFLE[1])}, wild) + ${f(RIFFLE[2])}); let belt = max(1.0, ${f(LOOP[2])} * room);
   let amp = min(mix(${f(LOOP[0])}, ${f(LOOP[1])}, wild) * lam, belt) * smoothstep(0.5, 1.2, len / lam) * (0.7 + 0.3 * cos(TAU * seed));
   c.len = len; c.end = len; c.lam = lam; c.k = TAU / lam; c.amp = amp; c.back = ${f(LOOP[3])} * smoothstep(0.08, 0.22, amp / lam) * lam / (2.0 * TAU); c.taper = min(0.5 * len, 0.8 * lam);
-  c.k0 = lean_.x; c.k1 = lean_.y; let t = min(vec2f(0.5 * len), max(3.0 * belt / max(abs(lean_), vec2f(0.02)), (6.0 * half_ + 6.0) * abs(lean_))); c.t0 = t.x; c.t1 = t.y;
+  c.k0 = lean_.x; c.k1 = lean_.y;
   c.merge = min(${f(MERGE)}, 1.0 + 2.0 * half_); c.p1 = TAU * seed; c.p2 = TAU * 7.0 * seed; c.p3 = TAU * 13.0 * seed;
   return c;
 }
@@ -34,10 +34,10 @@ fn course(c: Wind, s: f32) -> Course {
   let left = c.len - s; let a0 = saturate(s / c.taper); let a1 = saturate(left / c.taper); let w0 = a0 * a0 * (3.0 - 2.0 * a0); let w1 = a1 * a1 * (3.0 - 2.0 * a1); let w = w0 * w1; let dw = 6.0 * (a0 * (1.0 - a0) * w1 - a1 * (1.0 - a1) * w0) / c.taper;
   let env = ${f(1 - VARIED[2])} + ${f(VARIED[2])} * sin(v); let amp = c.amp * w * env; let damp = c.amp * (dw * env + w * ${f(VARIED[2])} * cos(v) * c.k / ${f(VARIED[3])});
   let sn = sin(phase); let cs = cos(phase); let sn2 = 2.0 * sn * cs; let cs2 = cs * cs - sn * sn; let back = c.back * w;
-  let q0 = max(0.0, 1.0 - s / c.t0); let q1 = max(0.0, 1.0 - left / c.t1);
-  return Course(vec2f(s - back * sn2, c.k0 * s * q0 * q0 - c.k1 * left * q1 * q1 + amp * sn),
-    vec2f(1.0 - c.back * dw * sn2 - 2.0 * back * rate * cs2, c.k0 * q0 * (q0 - 2.0 * s / c.t0) + c.k1 * q1 * (q1 - 2.0 * left / c.t1) + damp * sn + amp * rate * cs),
-    vec2f(4.0 * back * rate * rate * sn2, c.k0 * (2.0 * s / c.t0 - 4.0 * q0) / c.t0 * min(1.0, 3.0 * q0) - c.k1 * (2.0 * left / c.t1 - 4.0 * q1) / c.t1 * min(1.0, 3.0 * q1) - amp * rate * rate * sn),
+  let t = s / c.len; let e = max(0.0, 1.0 - t); let g = min(1.0, t); let on = select(0.0, 1.0, t < 1.0);
+  return Course(vec2f(s - back * sn2, c.k0 * s * e * e - c.k1 * left * g * g + amp * sn),
+    vec2f(1.0 - c.back * dw * sn2 - 2.0 * back * rate * cs2, c.k0 * e * (1.0 - 3.0 * g) - c.k1 * g * (3.0 * e - 1.0) + damp * sn + amp * rate * cs),
+    vec2f(4.0 * back * rate * rate * sn2, on * (c.k0 * (6.0 * g - 4.0) + c.k1 * (6.0 * g - 2.0)) / c.len - amp * rate * rate * sn),
     s, w, phase, rate, sn);
 }
 // How far along its course it comes nearest to a place; then how far along it

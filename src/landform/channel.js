@@ -68,7 +68,7 @@ export function windings(C, len, half, room, wild, k0, k1, seed) {
   const lam = 2 * (half * mix(RIFFLE[0], RIFFLE[1], wild) + RIFFLE[2]), belt = Math.max(1, LOOP[2] * room);
   const amp = Math.min(mix(LOOP[0], LOOP[1], wild) * lam, belt) * smooth(0.5, 1.2, len / lam) * (0.7 + 0.3 * Math.cos(TAU * seed));
   C.len = C.end = len; C.lam = lam; C.k = TAU / lam; C.amp = amp; C.back = LOOP[3] * smooth(0.08, 0.22, amp / lam) * lam / (2 * TAU); C.taper = Math.min(0.5 * len, 0.8 * lam);
-  C.k0 = k0; C.k1 = k1; C.t0 = Math.min(0.5 * len, Math.max(3 * belt / Math.max(Math.abs(k0), 0.02), (6 * half + 6) * Math.abs(k0))); C.t1 = Math.min(0.5 * len, Math.max(3 * belt / Math.max(Math.abs(k1), 0.02), (6 * half + 6) * Math.abs(k1)));
+  C.k0 = k0; C.k1 = k1;
   C.merge = Math.min(MERGE, 1 + 2 * half); C.p1 = TAU * seed; C.p2 = TAU * 7 * seed; C.p3 = TAU * 13 * seed;
   return C;
 }
@@ -80,11 +80,11 @@ export function course(C, s, o) {
   const left = C.len - s, a0 = clamp(s / C.taper), a1 = clamp(left / C.taper), w0 = a0 * a0 * (3 - 2 * a0), w1 = a1 * a1 * (3 - 2 * a1), w = w0 * w1, dw = 6 * (a0 * (1 - a0) * w1 - a1 * (1 - a1) * w0) / C.taper;
   const env = 1 - VARIED[2] + VARIED[2] * Math.sin(v), amp = C.amp * w * env, damp = C.amp * (dw * env + w * VARIED[2] * Math.cos(v) * C.k / VARIED[3]);
   const sn = Math.sin(phase), cs = Math.cos(phase), sn2 = 2 * sn * cs, cs2 = cs * cs - sn * sn, back = C.back * w;
-  // the valley's own corners, rounded off
-  const q0 = Math.max(0, 1 - s / C.t0), q1 = Math.max(0, 1 - left / C.t1);
-  o.x = s - back * sn2; o.y = C.k0 * s * q0 * q0 - C.k1 * left * q1 * q1 + amp * sn;
-  o.dx = 1 - C.back * dw * sn2 - 2 * back * rate * cs2; o.dy = C.k0 * q0 * (q0 - 2 * s / C.t0) + C.k1 * q1 * (q1 - 2 * left / C.t1) + damp * sn + amp * rate * cs;
-  o.ddx = 4 * back * rate * rate * sn2; o.ddy = C.k0 * (2 * s / C.t0 - 4 * q0) / C.t0 * Math.min(1, 3 * q0) - C.k1 * (2 * left / C.t1 - 4 * q1) / C.t1 * Math.min(1, 3 * q1) - amp * rate * rate * sn;
+  // the way the valley itself bends (`bow` in landform.js), and past its end straight on
+  const t = s / C.len, e = Math.max(0, 1 - t), g = Math.min(1, t), on = t < 1 ? 1 : 0;
+  o.x = s - back * sn2; o.y = C.k0 * s * e * e - C.k1 * left * g * g + amp * sn;
+  o.dx = 1 - C.back * dw * sn2 - 2 * back * rate * cs2; o.dy = C.k0 * e * (1 - 3 * g) - C.k1 * g * (3 * e - 1) + damp * sn + amp * rate * cs;
+  o.ddx = 4 * back * rate * rate * sn2; o.ddy = on * (C.k0 * (6 * g - 4) + C.k1 * (6 * g - 2)) / C.len - amp * rate * rate * sn;
   o.s = s; o.w = w; o.phase = phase; o.rate = rate; o.sn = sn;
   return o;
 }
