@@ -33,6 +33,12 @@ export class VegetationDraws {
     this.disposals.add(dispose);
   }
 
+  // A mesh whose plants are not in view yet, but will be before long.
+  reserve(mesh) {
+    this.register(mesh);
+    this.visibilityPass().reserve(mesh, this.meshes.get(mesh));
+  }
+
   dispose() {
     for (const release of this.disposals) release();
     this.visibility?.dispose();

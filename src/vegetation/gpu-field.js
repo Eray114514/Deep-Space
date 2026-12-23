@@ -61,6 +61,7 @@ function survey(field) {
 // Which shrubs a mesh draws: the kind, and which of so many individuals of it
 const shrubPick=(kind,variant=0,variants=1)=>kind|variant<<3|variants<<5;
 
+const roomFor=(field,mesh,stride=field.stride)=>Math.min(field.most(reach[mesh.userData.vegetationKind])*stride*stride,mesh.userData.plantCapacity*2);
 function publish(field,mesh,camera,kind,density,index=0) {
   const tier=mesh.userData.vegetationKind;
   const stride=kind===2 && !field.shrub ? 1 : field.stride;
@@ -98,6 +99,9 @@ function publish(field,mesh,camera,kind,density,index=0) {
     }
   } else if (field.abovePlantRange(cells,camera,Math.min(range,field.radius))) {
     source.count=0;
+  } else if (kind===0) {
+    // (room for all of it at once, not for twice as much every few frames)
+    mesh.userData.plantRoom??=roomFor(field,mesh,stride);
   } else if (kind===2) {
     source.room=source.count && field.scrubRoom(index&7,cells);
     if (!source.room) source.count=0;
@@ -240,6 +244,7 @@ export class GpuScatter extends Scatter {
         }
       }
       this.hideAll();
+      if (alt<1400 && !ascending) this.expect();
       return;
     }
     const f=this.field;
@@ -307,6 +312,19 @@ export class GpuScatter extends Scatter {
         publish(s,mesh,camera,2,s.shrubDensity,mesh.userData.pick);
       }
       else publish(field,mesh,camera,0,this.grassDensity*this.profile.grass,mesh.userData.sward ?? Number(tier==='grassCrest'));
+    }
+  }
+
+  // On the way down the renderer is told what is about to come into view, and
+  // makes room for a little of it on every frame (VegetationDraws.reserve).
+  expect() {
+    const country=survey(this.wideField)|survey(this.crestField);
+    for (const mesh of Object.values(this.meshes)) {
+      const {vegetationKind:tier,needs}=mesh.userData;
+      if (!tier.startsWith('grass') || (needs && !(needs&country))) continue;
+      const field=tier==='grassWide' ? this.wideField : tier==='grassCrest' ? this.crestField : this.field;
+      mesh.userData.plantRoom??=roomFor(field,mesh);
+      mesh.visible=true;
     }
   }
 

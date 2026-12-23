@@ -17,6 +17,7 @@ const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THR
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
 const scratch = new Float32Array(64), config = new Uint32Array(scratch.buffer,144,4);
 const cover = new THREE.Vector4();
+const RESERVE = 6e6;              // bytes of room made for plants on one frame of an approach
 const tones = new WeakMap();      // how a planet's woods differ in colour (stand-tone.js)
 const toneOf = (planet) => { let tone = tones.get(planet); if (!tone) tones.set(planet, tone = [standStrength(planet), ...standHeights(planet)]); return tone; };
 
@@ -46,6 +47,7 @@ export class VegetationVisibility {
     this.device = device;
     this.debug = debug;
     this.counts = {};
+    this.reservedAt = this.reserved = 0;
     this.pipeline = device.createComputePipeline({ label:'plant visibility', layout:'auto',
       compute:{module:device.createShaderModule({code:vegetationCull}),entryPoint:'main'} });
     this.empty = device.createBuffer({size:64,usage:GPUBufferUsage.STORAGE});
@@ -171,6 +173,17 @@ export class VegetationVisibility {
     record.groups = new Map();
   }
 
+  // Sixty meadow and scrub meshes come into view on one frame of a descent. To make
+  // room for all of them there held it up for most of a second; so some is made on
+  // each of the frames before.
+  reserve(mesh, record) {
+    const now = performance.now();
+    if (now - this.reservedAt > 8) { this.reservedAt = now; this.reserved = 0; }
+    if (record.capacity || this.reserved >= RESERVE) return;
+    this.allocate(record, mesh, mesh.userData.plantRoom, false);
+    this.reserved += record.capacity * 144;
+  }
+
   release(record) {
     for (const key of ['matrix','prior','aux','born','show']) { record[key]?.destroy(); record[key] = null; }
     if (record.uniform) record.uniform.page.free.push(record.uniform.slot);
@@ -235,7 +248,7 @@ export class VegetationVisibility {
       if (!count) continue;
       // Shadow and colour share these buffers. Allocate once for the larger
       // colour pass even when the shorter shadow prefix draws first.
-      this.allocate(record,mesh,source ? Math.min(source.count,source.room ?? mesh.userData.plantCapacity*2) : count,tree);
+      this.allocate(record,mesh,source ? mesh.userData.plantRoom ?? Math.min(source.count,source.room ?? mesh.userData.plantCapacity*2) : count,tree);
       if (!pass) {
         pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
         pass = encoder.beginComputePass({label:shadow ? 'plant shadow visibility' : 'plant camera visibility'});
