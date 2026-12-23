@@ -504,7 +504,9 @@ fn raisedAt(q: vec3f, height: f32, w: Column, warp: vec3f, billow: f32, width: f
     let comb = textureSampleLevel(uDetailNoise, sDetailNoise,
       drift / vec3f(97000.0, 14500.0, 83000.0), thermalLod(width, 7200.0));
     fibre = shield * (0.62 * comb.r + 0.38 * comb.g - 0.48);
-    torn = shield * (560.0 * shieldVeil(q, w, width).x - 330.0);
+    let veil = shieldVeil(q, w, width);
+    torn = shield * (560.0 * veil.x - 330.0);
+    gTufts = shield * veil.y;
   }
   let air = min(475.0, 0.66 * w.layers.z) + 1.3 * max(0.0, w.layers.z - 720.0) + mix(2910.0, 1700.0, shield) * swell
     + (grain.r + grain.g - 0.99) * 470.0 * rough + 1500.0 * fibre + torn - 288.0;
@@ -550,6 +552,8 @@ var<private> gParent: f32 = 0.0;
 var<private> gRaised: f32 = 0.0;
 // How much of the cloud there is of that sheet, not of what rises from below. 0 to 1.
 var<private> gAfloat: f32 = 0.0;
+// How far the shield at the last raisedAt() has broken up into tufts.
+var<private> gTufts: f32 = 0.0;
 
 // Signed metres to the shared, warped updraft (positive inside).
 fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {

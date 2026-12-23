@@ -204,12 +204,12 @@ fn sheetTurn(q: vec3f, star: vec3f, w: Column, width: f32) -> f32 {
   // Under a high star the light goes round in the hollows more than the plain slope
   // tells. Without that a wide shield would be one even white.
   let depth = 1.0 + 2.0 * shieldShare(w) * smoothstep(0.25, 0.8, high);
-  let slope = clamp(depth * (swell + mix(0.55, 0.14, shieldShare(w)) * ripple), -0.6, 0.6);
+  let slope = clamp(depth * (swell + mix(0.55, 0.14 + 0.26 * gTufts, shieldShare(w)) * ripple), -0.6, 0.6);
   return clamp(0.5 + 0.5 * (high - slope * run) / max(high, 0.14), 0.25, 1.6);
 }
 // Its lumps hold more water than the hollows between them. Under a high star that is
 // all there is to see of them. The ice of a shield is nearly smooth.
-fn sheetLumps(folds: f32, shield: f32) -> f32 { return exp2((1.4 - 0.95 * shield) * clamp(folds / 170.0, -1.2, 1.2)); }
+fn sheetLumps(folds: f32, shield: f32) -> f32 { return exp2((1.4 - 0.95 * shield * (1.0 - gTufts)) * clamp(folds / 170.0, -1.2, 1.2)); }
 
 // Light from a place in a remote cloud. d: how much water is there.
 fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
@@ -268,13 +268,13 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   var turned = 0.86 * (0.24 + 0.82 * sat(lean + 0.08));
   if (floats > 0.0) { turned = mix(turned, 0.78 * sheetTurn(q, lamps.sunward, w, filtered), floats); }
   let open = lamps.solar;
-  lamps.solar *= mix(1.0, turned, far);
+  lamps.solar *= mix(mix(1.0, turned, far), turned * mix(1.282, 1.0, far), floats);
   let faced = turned;
   if (lamps.apart) {
     turned = 0.86 * (0.24 + 0.82 * sat(reliefLean(q, lamps.other, here, reach, filtered) + 0.08));
     if (floats > 0.0) { turned = mix(turned, 0.78 * sheetTurn(q, lamps.other, w, filtered), floats); }
   }
-  lamps.extra *= mix(1.0, turned, far);
+  lamps.extra *= mix(mix(1.0, turned, far), turned * mix(1.282, 1.0, far), floats);
   var way = Way(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, BOTTOMLESS);
   let past = max(1100.0 * compact, 1.3 * cell);
   let field = reliefLit(seat + clear, lamps.sunward, 0.0, filtered, past);
