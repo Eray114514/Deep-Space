@@ -231,12 +231,19 @@ fn riseOver(o: u32, p: vec3f, steep: f32, foot: vec2f, bank: f32) -> Rise {
 }
 // The reaches of 5 x 5 cells around a place, of the map and of every kind of
 // valley up to a tier; or, where a tile has a list, those that matter in it.
-struct Near { a: vec2i, b: vec2i, c: vec2i, list: u32, count: i32 }
+struct Near { a: vec2i, b: vec2i, c: vec2i, list: u32, count: i32, mixed: bool }
 fn around(at: vec2f, g: i32) -> vec2i { return clamp(vec2i(floor(at * f32(cellsOf(g - 1)))) - page.grid[g].xy, vec2i(2), page.grid[g].zw - 3); }
 fn nearby(at: vec2f, tier: i32, list: u32) -> Near {
-  var n = Near(around(at, 0), vec2i(0), vec2i(0), 0u, 75 * (tier + 2)); if (tier >= 0) { n.b = around(at, 1); } if (tier >= 1) { n.c = around(at, 2); }
-  if (list != NONE && tiles[list] < ${LIST}u) { n.list = list + 1u; n.count = i32(tiles[list]); }
+  var n = Near(around(at, 0), vec2i(0), vec2i(0), 0u, 75 * (tier + 2), false); if (tier >= 0) { n.b = around(at, 1); } if (tier >= 1) { n.c = around(at, 2); }
+  if (list != NONE) { let told = tiles[list]; let count = told & 0xffffu; if (count < ${LIST}u) { n.list = list + 1u; n.count = i32(count); n.mixed = told > count; } }
   return n;
+}
+// Whether a reach is one of those 5 x 5 cells hold. A tile that lies across a line
+// of their grid lists what matters on both sides of it, and the processor, which
+// goes by the cell a place is in, would not have heard of the half of it.
+fn heard(n: Near, o: u32) -> bool {
+  let r = i32(o / ${REACH}u); let g = r / HELD; let k = r % HELD; let wide = page.grid[g].z; let c = select(select(n.c, n.b, g == 1), n.a, g == 0);
+  return all(abs(vec2i(k % wide, k / wide) - c) <= vec2i(2));
 }
 fn piece(n: Near, i: i32) -> u32 {
   if (n.list > 0u) { return tiles[n.list + u32(i)]; }
@@ -251,13 +258,13 @@ fn valley(tier: i32, p: vec3f, up: vec3f, n: Near, ls: vec2f, bank: f32) -> Vall
   let foot0 = footOf(0, alpine); let steep0 = sheer(0, ls.x); let k0 = crestOf(0, alpine) * steep0 + 0.3 + 3.0 * ls.y; let rim0 = 0.12 * cellOfTier(0);
   var low = 1e9; var low0 = 1e9; var first = 2.0; var nearest = 0u;
   for (var i = 0; i < n.count; i++) {
-    let o = piece(n, i); let r = riseOver(o, p, steep, foot, bank); if (r.h > 1e8) { continue; }
+    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, steep, foot, bank); if (r.h > 1e8) { continue; }
     if (r.h < low - 0.01 || (r.h < low + 0.01 && r.t < first)) { nearest = o; first = r.t; } low = min(low, r.h);
     if (tier > 0 && reaches[o + 3u].w > 0.0) { let e = max(r.d, 0.0); low0 = min(low0, r.low + steep0 * (sqrt(e * e + foot0 * foot0) - foot0)); }
   }
   var sum = 0.0; var rise = 0.0; var grad = vec3f(0.0); var turn = vec3f(0.0); var lie = vec3f(0.0); var share = 0.0; var all = 0.0; var beds = 0.0; var tilt = 0.0; var near = rim; var near0 = rim0;
   for (var i = 0; i < n.count; i++) {
-    let o = piece(n, i); let r = riseOver(o, p, steep, foot, bank); if (r.h > 1e8) { continue; } let fall = reaches[o + 3u];
+    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let r = riseOver(o, p, steep, foot, bank); if (r.h > 1e8) { continue; } let fall = reaches[o + 3u];
     if (tier > 0 && fall.w > 0.0) { let d = max(r.d, 0.0); let e = (r.low + steep0 * (sqrt(d * d + foot0 * foot0) - foot0) - low0) / (k0 * CUT); if (e < 1.0) { near0 = min(near0, r.d + rim0 * e * e); } }
     let e = (r.h - low) / k_; if (e >= CUT) { continue; }
     // one that lies well above the lowest and far off is let go before a page, or the list of a tile, loses sight of it
@@ -303,7 +310,7 @@ fn riverAt(n: Near, raw: vec3f, p: vec3f, up: vec3f, at: vec2f, bank: f32, stray
   const EDGES = array<f32, ${EDGES.length}>(${EDGES.map(f).join(', ')});
   let R = world.R; let wide = page.out_.w; var found: array<Water, ${NEAR}>; var count = 0; var own = 0; var known = false; var rain = 1.0; var drift: array<vec3f, ${DRIFT.length}>; var edges: array<f32, ${EDGES.length}>; var far = 1e5; var close = false; var sounded = false; var rag = 0.0;
   for (var i = 0; i < n.count && count < ${NEAR}; i++) {
-    let o = piece(n, i); let c = reaches[o + 2u]; let water = reaches[o + 3u].w; if (c.w == 0.0 || !(water > 0.0) || reaches[o + 5u].z == ${DRY}.0) { continue; } let a = reaches[o]; if (!(a.w > 0.0)) { continue; }
+    let o = piece(n, i); if (n.mixed && !heard(n, o)) { continue; } let c = reaches[o + 2u]; let water = reaches[o + 3u].w; if (c.w == 0.0 || !(water > 0.0) || reaches[o + 5u].z == ${DRY}.0) { continue; } let a = reaches[o]; if (!(a.w > 0.0)) { continue; }
     let b = reaches[o + 1u]; var q = p - a.xyz; let t0 = saturate(dot(q, b.xyz) * a.w); let floor_ = c.y + c.z * t0; let lakes = reaches[o + 6u]; let reach_ = ${f(FAR)} + 3.0 * water + 1.4 * max(lakes.x, lakes.z); let told = apart(${f(FAR)} + 2.0 * water, water, low); let away = length(q - b.xyz * t0) * R - reach_;
     let w = 14.0 + floor_ + ${f(WINDS)} * stray; let give = ${f(GIVE)} * w;
     let code = reaches[o + 5u].w; let met = abs(code) >= 2.0; let most = give + 1.9 * max(1.0, ${f(LOOP[2])} * (floor_ * bank + ${f(WINDS)} * stray)) + select(0.0, ${f(SEEKS)}, met); if (away > most) { far = min(far, told + away); continue; }
@@ -341,7 +348,7 @@ fn riverAt(n: Near, raw: vec3f, p: vec3f, up: vec3f, at: vec2f, bank: f32, stray
     let steps = admit(R / (0.2 * W.lam), page.see); let slope = max(0.0, -c.x / len); let down = descent(W, e, wild, steps); let bed = b.w + c.x * down.x;
     let bar = smoothstep(1.5, 5.0, (c.y + c.z * t) / half_) * (1.0 - wild) * clamp(0.85 + 1.2 * edges[0], 0.2, 1.6);
     found[count] = Water(abs(off) - half_ - edge, half_, mix(bed - min(bankHeight(own_), max(0.3, 0.5 * bed)), stands, still), profile(off, side, half_, clamp(5.0 * turn * half_, -1.0, 1.0) * (1.0 - calm), pool, bar, edge, wild * clamp(0.7 + side * (0.9 * edges[1] + 0.9 * edges[2]), 0.1, 1.6)), slope * down.y * (1.0 - calm),
-      (1.0 - calm) * whitewater(W, e, wild, steps, slope, half_, min(1.0, abs(off) / half_), half_ * (1.6 * edges[3] + 1.2 * edges[4])), along * tangent_.x + left * tangent_.y, off, side, round(fract(c.w) / 0.4 * 1023.0), select(-1.0, round(fract(abs(code)) * 1024.0 - 0.5), met), sign(code), select(0.0, smoothstep(stop + ${f(PAST - 25)}, stop + ${f(PAST)}, e.s), met), told, smoothstep(0.5, 1.0, out_ / reach_), 0.0, own_, still, calm);
+      (1.0 - calm) * whitewater(W, e, wild, steps, slope, half_, clamp(off / half_, -1.0, 1.0), min(14.0, 0.9 * half_) * edges[2] + min(8.0, half_) * edges[3] + min(3.0, 0.5 * half_) * edges[4]), along * tangent_.x + left * tangent_.y, off, side, round(fract(c.w) / 0.4 * 1023.0), select(-1.0, round(fract(abs(code)) * 1024.0 - 0.5), met), sign(code), select(0.0, smoothstep(stop + ${f(PAST - 25)}, stop + ${f(PAST)}, e.s), met), told, smoothstep(0.5, 1.0, out_ / reach_), 0.0, own_, still, calm);
     // the other arm of a bend counts for the less the further off it is
     if (lap == 1) { let less = min(1.0, ways.z * ways.z + 4.0 * (1.0 - abs(side))); found[count].rel += ${f(RISES)} * less; found[count].edge += ${f(MERGE)} * less; found[count].seed = -2.0; }
     count++;
@@ -511,7 +518,7 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
         if (r.half_ > 0.0) {
           // where it comes out onto the floor of a lower valley it runs down that
           let over = (r.level + 0.8 * bankHeight(r.half_) - v.h) * (1.0 - r.still); if (over > 0.0) { r.level -= over; } let gone = min(1.0, smoothstep(${f(GONE[0])}, ${f(GONE[1])}, near - r.level) + smoothstep(${f(GONE[2])}, ${f(GONE[3])}, over) + r.ends + r.calm * smoothstep(42.0, 58.0, v.floor_)); let rise = max(near - r.level - ${f(CLIFF)}, 0.12 * (v.floor_ - 35.0)); let bluff = r.calm * smoothstep(-3.0, 1.0, rise); var edge = r.edge + 2.2 * gone * (r.half_ + 3.0); edge = mix(edge, max(edge, 2.0 * rise), bluff);
-          if (over > 0.0) { r.fall = max(r.fall, -dot(v.grad, r.way)); }
+          if (over > 0.0) { r.fall = max(r.fall, -dot(v.grad, r.way) * smoothstep(0.0, 0.5, over) * (1.0 - r.calm)); }
           var rel = mix(r.rel, max(r.rel, 0.5 * rise), bluff); var to = r.level; if (gone > 0.0) { rel = mix(rel, max(rel, 1.0), gone); } if (edge > 0.0) { rel = max(rel, 0.02); }
           if (rel > 0.0) { to = max(min(near, r.level + rel), r.level + min(rel, 0.35) - 0.12 * max(0.0, edge - 3.0)); }
           let seen = thinly(r, edge, rel); out.river = min(seen.x + r.near_ - r.edge, r.far); out.rel = seen.y; out.way = r.way; out.fall = r.fall; out.white = r.white;

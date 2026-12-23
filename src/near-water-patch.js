@@ -134,6 +134,7 @@ export class NearWaterPatch {
     this.mesh.renderOrder = 1;
     this.mesh.userData.lodMorph = 0;
     this.mesh.userData.nearWaterPatch = true;
+    this.mesh.userData.stands = true; // the water does not leap with its mesh
     planet.group.add(this.mesh);
   }
 

@@ -92,6 +92,17 @@ export function splitEye(origin, far, near) {
   return near.copy(origin).sub(far);
 }
 
+// Where `far` lies on the ground pages, on the face of the cube under the eye:
+// four times the face and the chart there in steps of 2^-16, which 32 bits hold
+// exactly, and then the rest of it (groundNear in ground-pages-wgsl.js).
+export function groundHome({ x, y, z }, far, out) {
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z), f = far;
+  const [face, u, v] = ax >= ay && ax >= az ? x > 0 ? [0, -f.z / f.x, f.y / f.x] : [1, -f.z / f.x, -f.y / f.x]
+    : ay >= az ? y > 0 ? [2, f.x / f.y, -f.z / f.y] : [3, -f.x / f.y, -f.z / f.y] : z > 0 ? [4, f.x / f.z, f.y / f.z] : [5, f.x / f.z, -f.y / f.z];
+  const s = Math.atan(u) * 2 / Math.PI + 0.5, t = Math.atan(v) * 2 / Math.PI + 0.5, a = Math.round(s * 65536) / 65536, b = Math.round(t * 65536) / 65536;
+  return out.set(4 * face + a, b, s - a, t - b);
+}
+
 export function terrainDetailPhase(domain, anchor, target = [0, 0, 0]) {
   const x = anchor.x * domain.scale + domain.shift;
   const y = anchor.y * domain.scale + domain.shift;
@@ -120,7 +131,7 @@ export function bindTerrainDetailFrame(material, planet, domains) {
     uScanFrame: { value: new THREE.Matrix3() },
     uScanPhase: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
     uScanTile: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
-    uEyeFar: { value: new THREE.Vector3() }, uEyeNear: { value: new THREE.Vector3() },
+    uEyeFar: { value: new THREE.Vector3() }, uEyeNear: { value: new THREE.Vector3() }, uGroundHome: { value: new THREE.Vector4() },
   };
   const phase = [0, 0, 0];
   const previous = material.onBeforeRender;
@@ -139,6 +150,7 @@ export function bindTerrainDetailFrame(material, planet, domains) {
     }
     terrainScanChart(frame.origin, uniforms.uScanFrame.value, uniforms.uScanPhase.value, uniforms.uScanTile.value);
     splitEye(frame.origin, uniforms.uEyeFar.value, uniforms.uEyeNear.value);
+    groundHome(frame.origin, uniforms.uEyeFar.value, uniforms.uGroundHome.value);
   };
   material.userData.terrainDetailUniforms = uniforms;
   return uniforms;

@@ -32,6 +32,24 @@ export function previousValues(owner, camera, frame, values) {
   return pair.previous;
 }
 
+// The same for a drawn object, whose second matrix takes it to the eye. One
+// that was not drawn last frame has no matrix of that time to go by. It is
+// taken to have stood where it stands: frame.still says how such a thing moved
+// past the eye since. Without it a tile of ground that comes into being under
+// a fast ship has no motion at all, and is painted over with whatever was at
+// that place of the picture a frame ago. stands: that is so in every frame,
+// though its matrix may leap (the sea is laid out anew round the ship).
+export function previousObject(owner, camera, frame, values, stands = false) {
+  const pair = owner.temporalHistory?.get(camera), known = !stands && pair && (pair.frame === frame.id || pair.frame === frame.previousId);
+  const before = previousValues(owner, camera, frame, values);
+  if (known || !frame.still || frame.eye !== camera) return before;
+  const m = frame.still.elements;
+  for (let c = 16; c < 32; c += 4) for (let r = 0; r < 4; r++) {
+    before[c + r] = m[r] * values[c] + m[4 + r] * values[c + 1] + m[8 + r] * values[c + 2] + m[12 + r] * values[c + 3];
+  }
+  return before;
+}
+
 const BASE_LABELS = ['motion', 'reactive', 'composition', 'surface depth'];
 const LIGHTING_LABELS = ['material', 'probe specular'];
 

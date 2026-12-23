@@ -1,6 +1,6 @@
 // channel.js on the GPU: the same courses, pools, beds and banks. Needs
 // `world`, `noise` and `admit` of landform-wgsl.js.
-import { BANKS, BREAKS, CASCADE, DEEP, DROPS, LAKES, LOOP, MARGIN, MERGE, POOLS, RIFFLE, SLOPES, VARIED } from './channel.js';
+import { BANKS, BREAKS, CASCADE, DEEP, DROPS, LAKES, LOOP, MARGIN, MERGE, POOLS, RIFFLE, SLOPES, STAIR, VARIED } from './channel.js';
 
 const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
 
@@ -64,10 +64,12 @@ fn descent(c: Wind, o: Course, wild: f32, steps: f32) -> vec2f {
 }
 // How white it is there
 fn whitewater(c: Wind, o: Course, wild: f32, steps: f32, slope: f32, half_: f32, v: f32, stir: f32) -> f32 {
-  const PI_ = 3.141592653589793; let own = 0.76 * steps * o.w; let r = mix(0.21, 0.14, wild); let apart = PI_ / o.rate; let x = (o.phase + o.rate * (stir - 0.8 * half_ * (1.0 - v * v))) / PI_ + 0.5; let i = floor(x);
-  let drop = own * slope * apart * (0.62 + 0.38 * sin(2.4 * i + c.p2)); let steepest = slope * (1.0 + own * (0.75 / r - 1.0) * o.rate / c.k); var since = x - i - 0.5 + 0.8 * r; if (since < 0.0) { since += 1.0; }
-  let past = max(0.0, since - 1.7 * r) * apart / (2.0 + half_ * min(drop, 1.6));
-  return max(smoothstep(${f(BREAKS[0])}, ${f(BREAKS[1])}, steepest) * smoothstep(${f(DROPS[0])}, ${f(DROPS[1])}, drop) * smoothstep(0.0, 0.6 * r, since) * exp(-past), 0.8 * smoothstep(${f(CASCADE[0])}, ${f(CASCADE[1])}, slope * (1.0 - own)));
+  const PI_ = 3.141592653589793; let lead = stir - half_ * ((0.7 + 0.5 * sin(0.61 * o.phase + c.p2)) * (1.0 - v * v) - 0.8 * v * sin(0.43 * o.phase + 1.9 * c.p2)); let own = 0.76 * steps * o.w; let r = mix(0.21, 0.14, wild); let apart = PI_ / o.rate; let x = (o.phase + o.rate * lead) / PI_ + 0.8 * r; let i = floor(x); let since = x - i;
+  let drop = own * slope * apart * (0.62 + 0.38 * sin(2.4 * i + c.p2)); let steepest = slope * (1.0 + own * (0.75 / r - 1.0) * o.rate / c.k);
+  let past = max(0.0, since - r * (1.2 + 0.6 * sin(3.7 * i + 2.3 * c.p2))) * apart / (4.0 + 1.8 * half_ * min(drop, 1.6));
+  let gap = ${f(STAIR)} * half_ + 3.0; let q = (o.s + lead) / gap + 0.35 * sin(o.s / (2.7 * gap) + c.p2); let j = floor(q); let g = q - j;
+  let stair = smoothstep(0.0, 0.16, g) * exp(-(4.4 + 1.8 * sin(3.3 * j + 2.9 * c.p2)) * max(0.0, g - 0.16)) * (0.52 + 0.48 * sin(5.1 * j + 1.7 * c.p2));
+  return max(smoothstep(${f(BREAKS[0])}, ${f(BREAKS[1])}, steepest) * smoothstep(${f(DROPS[0])}, ${f(DROPS[1])}, drop) * smoothstep(0.0, 0.8 * r, since) * exp(-1.5 * past), stair * smoothstep(${f(CASCADE[0])}, ${f(CASCADE[1])}, slope * (1.0 - own)));
 }
 // Height of the bed or the bank over the water, so far from the middle and on
 // that side of it

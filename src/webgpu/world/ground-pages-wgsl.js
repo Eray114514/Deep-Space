@@ -174,12 +174,12 @@ fn placeOf(texel: vec2f) -> vec3f {
   if (any(id.xy >= vec2u(TILES))) { return; }
   let list = (id.y * TILES + id.x) * ${LIST}u; let p0 = placeOf(vec2f(id.xy * ${TILE}u) + ${(TILE - 1) / 2} - LEAD); let p = strayed(page.centre.xyz + p0, p0, 1.0); let at = across(page.centre.xyz + p);
   // how far from its middle the tile may reach, once its texels have strayed
-  let half_ = ${(TILE - 1) / 2} * 1.4143 * 1.75 * page.out_.w; let hu = half_ / world.R; let span = hu / HALF_PI * 1.42; var lo = 9.0; var hi = 0.0; var wet = 0.0;
+  let half_ = ${(TILE - 1) / 2} * 1.4143 * 1.75 * page.out_.w; let hu = half_ / world.R; let span = hu / HALF_PI * 1.42; var lo = 9.0; var hi = 0.0; var wet = 0.0; var mixed = 0u;
   for (var q = 0; q < 5; q++) { let s = steepness(at + select(vec2f(f32(q & 1), f32(q >> 1u)) * 2.0 - 1.0, vec2f(0.0), q == 4) * span); lo = min(lo, s.x); hi = max(hi, s.x); wet = max(wet, s.y); }
   let tier = page.tier; let base = min(tier, 0); let least = vec2f(footOf(tier, alpineOf(hi)), footOf(base, alpineOf(hi))); let most = vec2f(footOf(tier, alpineOf(lo)), footOf(base, alpineOf(lo))); let low_ = sheer(tier, lo); let high_ = sheer(tier, hi); let round_ = crestOf(tier, alpineOf(lo)); let shore = 0.12 * cellOfTier(0); var top = 1e9; var count = 0u;
   for (var pass_ = 0; pass_ < 2; pass_++) {
     for (var g = 0; g < tier + 2; g++) {
-      let G = page.grid[g]; let m = f32(cellsOf(g - 1)); let from_ = max(vec2i(floor((at - span) * m)) - 2, G.xy); let size = min(vec2i(floor((at + span) * m)) + 2, G.xy + G.zw - 1) - from_ + 1; let all = size.x * size.y;
+      let G = page.grid[g]; let m = f32(cellsOf(g - 1)); let from_ = max(vec2i(floor((at - span) * m)) - 2, G.xy); let size = min(vec2i(floor((at + span) * m)) + 2, G.xy + G.zw - 1) - from_ + 1; let all = size.x * size.y; if (all > 25) { mixed = 0x10000u; }
       for (var k = 0; k < all; k++) {
         let ij = from_ - G.xy + cellOf(k, size); var o = u32(g * HELD + ij.y * G.z + ij.x) * ${REACH}u;
         for (var e = 0; e < 3; e++) {
@@ -200,7 +200,7 @@ fn placeOf(texel: vec2f) -> vec3f {
     }
     top += CUT * (round_ * high_ + 0.3 + 3.0 * wet);
   }
-  tiles[list] = select(count, ${LIST}u, count >= ${LIST}u);
+  tiles[list] = select(count | mixed, ${LIST}u, count >= ${LIST}u);
 }
 
 // How moist the ground is: the climate, and where water gathers.
@@ -259,44 +259,60 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   // Down at the sea it is told how much of the water there is not a river's, for
   // there no river falls to speak of. What lies in hollows of the land is mostly
   // theirs where it rains and things grow, of the open sea nothing is until plumes has been.
-  var told = floor(255.0 * sqrt(clamp(g.fall / ${FALLS}, 0.0, 1.0))); let runs = dot(g.way, g.way) > 0.25;
+  // (what runs at all runs by one step at least: only a lake lies still)
+  let steps = 255.0 * sqrt(clamp(g.fall / ${FALLS}, 0.0, 1.0)); var told = max(floor(steps), ceil(min(steps, 1.0))); let runs = dot(g.way, g.way) > 0.25;
   if (g.h < ${LOWS}.0) { told = floor(255.0 * (1.0 - select(0.9, 0.0, world.cover.x > 1e8) * smoothstep(3.0, 20.0, g.land) * smoothstep(0.02, 0.2, moist))); } else if (!runs) { told = 255.0; }
   field[o] = vec4f(g.h, g.crease, max(g.rock, crags), g.river); field[o + 1u] = vec4f(moist, coverOf(d, g, moist) * (1.0 - crags), g.steep, g.wet); field[o + 2u] = vec4f(select(d, g.way, runs) * (1.0 + told + 0.98 * g.white), g.rel);
 }
 
 // The mouths of the rivers about a page, three vectors to one behind their
-// number: where the land beside the river gives out (its bed is about so far under
-// the sea there), and half its width | which way it runs out, and how far it gets
-// | how much it counts for, and to which side it is carried off
-const LEVEL: f32 = -3.0;
-@compute @workgroup_size(1) fn mouths() {
-  let all = page.grid[0].z * page.grid[0].w; var count = 0u;
-  for (var k = 0; k < all; k++) {
-    let o0 = u32(k) * ${REACH}u; let start = reaches[o0 + 1u].w; let drop = reaches[o0 + 2u].x; if (count >= 64u || reaches[o0 + 2u].w == 0.0 || !(start > LEVEL && start + 3.0 * drop <= LEVEL)) { continue; }
-    let at = min((start - LEVEL) / -drop, 2.999); let e = u32(at); let t = at - f32(e); let o = o0 + e * ${PIECE}u; let last = o0 + ${2 * PIECE}u;
+// number: where the land beside the river gives out (so high over the sea, with the
+// bays and spits of a low coast, which may shift it by miles), and half its width |
+// which way it runs out, and how far it gets | how much it counts for, and to which
+// side it is carried off
+const LEVEL: f32 = -0.6;
+fn floorAlong(o0: u32, at: f32) -> f32 {
+  let e = min(u32(at), 2u); let t = at - f32(e); let o = o0 + e * ${PIECE}u; let b = reaches[o + 1u];
+  return ragged(normalize(page.centre.xyz + reaches[o].xyz + b.xyz * t), 1e9, b.w + reaches[o + 2u].x * t);
+}
+var<workgroup> opened: atomic<u32>;
+@compute @workgroup_size(256) fn mouths(@builtin(local_invocation_index) from_: u32) {
+  let all = u32(page.grid[0].z * page.grid[0].w);
+  for (var k = from_; k < all; k += 256u) {
+    let o0 = k * ${REACH}u; let start = reaches[o0 + 1u].w; let drop = reaches[o0 + 2u].x; if (reaches[o0 + 2u].w == 0.0 || start < -24.0 || start + 3.0 * drop > 24.0 || max(reaches[o0 + 3u].w, reaches[o0 + ${2 * PIECE + 3}u].w + reaches[o0 + ${2 * PIECE + 4}u].w) < 1.5) { continue; }
+    var at = 0.0; var last_ = floorAlong(o0, 0.0); if (last_ <= LEVEL) { continue; }
+    for (var i = 1; i <= 21; i++) { let s = f32(i) / 7.0; let h = floorAlong(o0, s); if (h <= LEVEL) { at = s - (LEVEL - h) / max(last_ - h, 1e-3) / 7.0; break; } last_ = h; }
+    if (at <= 0.0) { continue; }
+    let e = min(u32(at), 2u); let t = at - f32(e); let o = o0 + e * ${PIECE}u; let last = o0 + ${2 * PIECE}u;
     let half_ = reaches[o + 3u].w + reaches[o + 4u].w * t; let far = 200.0 + 70.0 * half_; let counts = smoothstep(1.5, 4.0, half_) * (1.0 - smoothstep(0.25, 0.8, page.out_.w / far)); if (counts <= 0.0) { continue; }
     let m = reaches[o].xyz + reaches[o + 1u].xyz * t; let on = (reaches[last].xyz + reaches[last + 1u].xyz - m) * world.R + 0.3 * far * normalize(reaches[o + 1u].xyz);
-    nodes[1u + 3u * count] = vec4f(m, half_); nodes[2u + 3u * count] = vec4f(normalize(on), far); nodes[3u + 3u * count] = vec4f(counts, fract(reaches[o + 2u].w) / 0.2 - 1.0, 0.0, 0.0); count++;
+    let to = atomicAdd(&opened, 1u); if (to >= 64u) { break; }
+    nodes[1u + 3u * to] = vec4f(m, half_); nodes[2u + 3u * to] = vec4f(normalize(on), far); nodes[3u + 3u * to] = vec4f(counts, fract(reaches[o + 2u].w) / 0.2 - 1.0, 0.0, 0.0);
   }
-  nodes[0] = vec4f(f32(count), 0.0, 0.0, 0.0);
+  workgroupBarrier(); if (from_ == 0u) { nodes[0] = vec4f(f32(min(atomicLoad(&opened), 64u)), 0.0, 0.0, 0.0); }
 }
 // How much of the water off a mouth is still the river's: a jet that widens as
-// it runs out over the sea and is carried off along the shore, until the eddies
-// have frayed it and mixed it in.
+// it runs out over the sea and is carried off along the shore. The sea thins it
+// little by little, but it keeps an edge of its own, which the eddies roll up,
+// the further out the wider.
 @compute @workgroup_size(8, 8) fn plumes(@builtin(global_invocation_id) id: vec3u) {
   let count = u32(nodes[0].x); if (count == 0u || any(id.xy >= vec2u(${FIELD}u))) { return; }
   let o = (id.y * ${FIELD}u + id.x) * 3u; let h = field[o].x; if (h >= ${LOWS}.0 || h < -60.0) { return; }
-  let p = placeOf(vec2f(id.xy) - LEAD); let d = page.centre.xyz + p; let P = strayed(d, p, 1.0); let river = max(field[o].w, 0.0); var most = 0.0; var out_ = 0.0;
-  for (var i = 0u; i < count; i++) {
-    let m = nodes[1u + 3u * i]; let on = nodes[2u + 3u * i]; let more = nodes[3u + 3u * i]; let q = (P - m.xyz) * world.R; let r = length(q); let x = dot(q, on.xyz);
-    // (near the mouth, and inland of it, it is known how far off the river is, whose bed winds)
-    let past = max(x, 0.0); let y = abs(dot(q, cross(d, on.xyz)) - more.y * 0.45 * past * past / on.w); let wide = 1.2 * m.w + 0.30 * past; let off = min(y - m.w - 4.0 * min(x, 0.0), river + 0.1 * past + 2e3 * smoothstep(0.3, 0.9, river / (60.0 + 3.0 * m.w)));
-    out_ = max(out_, smoothstep(0.15, 0.45, past / on.w + 0.5 * river / wide));
-    most = max(most, more.x * (1.0 - smoothstep(0.2 * on.w, on.w, past + 0.3 * min(y, past))) * (1.0 - smoothstep(0.3 * wide, 1.8 * wide + 25.0, off)) * (1.0 - smoothstep(1.2 * on.w, 1.6 * on.w, r)));
-  }
-  if (most <= 0.0) { return; }
+  let p = placeOf(vec2f(id.xy) - LEAD); let d = page.centre.xyz + p; let P = strayed(d, p, 1.0); let river = max(field[o].w, 0.0); var fresh = 0.0;
+  var near = false; for (var i = 0u; i < count && !near; i++) { near = length(P - nodes[1u + 3u * i].xyz) * world.R < 1.6 * nodes[2u + 3u * i].w; } if (!near) { return; }
   let f1 = admit(world.R / 1500.0, page.see) * noise(1u, d * (world.R / 1500.0)); let f2 = admit(world.R / 470.0, page.see) * noise(1u, d * (world.R / 470.0) + vec3f(0.0, 23.0, 5.0)); let f3 = admit(world.R / 150.0, page.see) * noise(1u, d * (world.R / 150.0) + vec3f(0.0, 46.0, 5.0));
-  let fresh = saturate(most + out_ * (1.5 * f1 + 1.1 * f2 + 0.6 * f3) * most * (1.0 - most)); let c = field[o + 2u]; let told = length(c.xyz);
+  let f4 = admit(world.R / 52.0, page.see) * noise(1u, d * (world.R / 52.0) + vec3f(13.0, 0.0, 5.0));
+  let g1 = admit(world.R / 900.0, page.see) * noise(1u, d * (world.R / 900.0) + vec3f(31.0, 0.0, 5.0)); let g2 = admit(world.R / 260.0, page.see) * noise(1u, d * (world.R / 260.0) + vec3f(57.0, 0.0, 5.0));
+  for (var i = 0u; i < count; i++) {
+    let m = nodes[1u + 3u * i]; let on = nodes[2u + 3u * i]; let more = nodes[3u + 3u * i]; let q = (P - m.xyz) * world.R; let r = length(q); if (r > 1.6 * on.w) { continue; }
+    let x0 = dot(q, on.xyz); let stir = clamp(x0, 0.0, on.w) * smoothstep(0.0, 4.0 * m.w + 40.0, x0); let x = x0 + stir * (0.34 * g1 + 0.20 * g2);
+    // (near the mouth, and inland of it, it is known how far off the river is, whose bed winds)
+    let past = max(x, 0.0); let y = abs(dot(q, cross(d, on.xyz)) - more.y * 0.45 * past * past / on.w + stir * (0.40 * f1 + 0.27 * f2 + 0.12 * f3 + 0.05 * f4)); let wide = 1.2 * m.w + 0.32 * past; let off = min(y - m.w - 4.0 * min(x0, 0.0), river + 0.1 * past + 2e3 * smoothstep(0.3, 0.9, river / (60.0 + 3.0 * m.w)));
+    let thin = (1.0 - smoothstep(0.30 * on.w, on.w, past)) / (1.0 + past / (12.0 * m.w + 80.0)); let edge = 1.0 - smoothstep(0.12 * wide, 0.95 * wide + 12.0, off);
+    fresh = max(fresh, more.x * thin * edge * (1.0 + 0.18 * f3 * smoothstep(0.0, 6.0 * m.w + 60.0, past)) * (1.0 - smoothstep(1.2 * on.w, 1.6 * on.w, r)));
+  }
+  if (fresh <= 0.0) { return; }
+  fresh = saturate(fresh); let c = field[o + 2u]; let told = length(c.xyz);
   let least = 1.0 - floor(told - 0.999) / 255.0;
   field[o + 2u] = vec4f(c.xyz / told * (1.0 + floor(255.0 * (1.0 - max(fresh, least))) + fract(told)), c.w);
 }
@@ -314,7 +330,7 @@ fn grain(id: vec2u, salt: u32) -> vec4f {
   textureStore(atlas, at, 0, vec4f(0.5 + clamp(slope / ${2 * STEEP}, vec2f(-0.5), vec2f(0.5)), a.z, 0.5 + 0.5 * sign(near) * sqrt(abs(near))) + grain(id.xy, 3u));
   textureStore(atlas, at, 1, vec4f(0.5 + 0.25 * a.y, b.y, 0.5 + 0.5 * b.x, 0.5 + 0.5 * a.w / (abs(a.w) + ${BANKS}.0)) + grain(id.xy, 4u));
   let c = field[k + 2u]; let told = length(c.xyz) + 1e-4; let white = saturate(fract(told) / 0.98); let way = c.xyz / told * (0.5 + 0.5 * white);
-  textureStore(atlas, at, 2, vec4f(0.5 + 0.5 * vec2f(dot(way, b1), dot(way, b2)), 0.5 + 0.5 * c.w / (abs(c.w) + ${DEPTHS}), max(0.0, floor(told) - 1.0) / 255.0) + grain(id.xy, 5u));
+  textureStore(atlas, at, 2, vec4f(0.5 + 0.5 * vec2f(dot(way, b1), dot(way, b2)), 0.5 + 0.5 * c.w / (abs(c.w) + ${DEPTHS}), max(0.0, floor(told) - 1.0) / 255.0) + grain(id.xy, 5u) * vec4f(1.0, 1.0, 1.0, 0.0));
 }
 `;
 
@@ -338,24 +354,25 @@ fn groundTurn(x: vec2f) -> vec2f {
   return sign(x) * (select(vec2f(0.0), vec2f(0.7853981633974483), high) + y + y * z * (((8.05374449538e-2 * z - 1.38776856032e-1) * z + 1.99777106478e-1) * z - 3.33329491539e-1));
 }
 
-// Where the page of one level keeps a point of a face, or age < 0.
+// Where the page of one level keeps a point of a face, or age < 0. (chart is a
+// round number where there is a rest to it, so that nothing of either is lost.)
 struct GroundSlot { uv: vec2f, k: f32, age: f32 }
-fn groundSlot(level: i32, face: i32, chart: vec2f) -> GroundSlot {
-  let n = f32(1 << u32(level)); let q = chart * n; let c = clamp(vec2i(floor(q)), vec2i(0), vec2i(i32(n) - 1));
+fn groundSlot(level: i32, face: i32, chart: vec2f, rest: vec2f) -> GroundSlot {
+  let n = f32(1 << u32(level)); let q = chart * n; let r = rest * n; let c = clamp(vec2i(floor(q + r)), vec2i(0), vec2i(i32(n) - 1));
   let t = textureLoad(uGroundTable, vec2i(face * ${RING} + (c.x & ${RING - 1}), level * ${RING} + (c.y & ${RING - 1})), 0).rg;
   if ((t.x & 1u) == 0u || (t.x >> 13u) != u32((c.x >> 5u) | ((c.y >> 5u) << 9u))) { return GroundSlot(vec2f(0.0), 0.0, -1.0); }
   let slot = i32((t.x >> 1u) & 4095u); let size = f32(textureDimensions(uGround).x); let across_ = i32(size) / ${SLOT};
-  let uv = (vec2f(vec2i(slot % across_, slot / across_) * ${SLOT}) + ${RIM}.0 + clamp(q - vec2f(c), vec2f(0.0), vec2f(1.0)) * ${PAGE}.0) / size;
+  let uv = (vec2f(vec2i(slot % across_, slot / across_) * ${SLOT}) + ${RIM}.0 + clamp((q - vec2f(c)) + r, vec2f(0.0), vec2f(1.0)) * ${PAGE}.0) / size;
   return GroundSlot(uv, n * ${PAGE}.0 / size, clamp((U.uGroundPage.z - f32(t.y) / 1000.0) / 0.3, 0.0, 1.0));
 }
-fn groundTexels(level: i32, face: i32, chart: vec2f, dx: vec2f, dy: vec2f) -> GroundTexels {
-  let s = groundSlot(level, face, chart); if (s.age < 0.0) { return GroundTexels(vec4f(0.0), vec4f(0.0), -1.0, vec2f(0.0), 0.0); }
+fn groundTexels(level: i32, at: GroundPlace) -> GroundTexels {
+  let s = groundSlot(level, at.face, at.chart, at.rest); let dx = at.dx; let dy = at.dy; if (s.age < 0.0) { return GroundTexels(vec4f(0.0), vec4f(0.0), -1.0, vec2f(0.0), 0.0); }
   return GroundTexels(textureSampleGrad(uGround, uGroundSampler, s.uv, 0, dx * s.k, dy * s.k), textureSampleGrad(uGround, uGroundSampler, s.uv, 1, dx * s.k, dy * s.k), s.age, s.uv, s.k);
 }
 
 // d the direction from the middle of the world; px and py how far, in
 // metres, the ground moves from this pixel to the next ones.
-struct GroundPlace { face: i32, chart: vec2f, dx: vec2f, dy: vec2f, want: f32, along: vec3f }
+struct GroundPlace { face: i32, chart: vec2f, rest: vec2f, dx: vec2f, dy: vec2f, want: f32, along: vec3f, over: vec3f, out_: vec3f }
 fn groundPlace(d: vec3f, px: vec3f, py: vec3f) -> GroundPlace {
   let a = abs(d); var face = 0; var along: vec3f; var over: vec3f; var out_: vec3f;
   if (a.x >= a.y && a.x >= a.z) { face = select(1, 0, d.x > 0.0); let s = sign(d.x); out_ = vec3f(s, 0.0, 0.0); along = vec3f(0.0, 0.0, -s); over = vec3f(0.0, 1.0, 0.0); }
@@ -367,21 +384,39 @@ fn groundPlace(d: vec3f, px: vec3f, py: vec3f) -> GroundPlace {
   let dx = (vec2f(dot(px, along), dot(px, over)) - q * dot(px, out_)) * k; let dy = (vec2f(dot(py, along), dot(py, over)) - q * dot(py, out_)) * k;
   let A = dot(dx, dx); let B = dot(dy, dy); let C = dot(dx, dy); let mean = 0.5 * (A + B); let spread = sqrt(max(0.0, mean * mean - A * B + C * C));
   let wide = sqrt(mean + spread); let fine = max(sqrt(max(mean - spread, 0.0)), wide / 6.0);
-  return GroundPlace(face, chart, dx, dy, clamp(log2(1.0 / (${PAGE}.0 * max(fine, 1e-12))) + 0.3, 0.0, U.uGroundPage.x - 1.0), along);
+  return GroundPlace(face, chart, vec2f(0.0), dx, dy, clamp(log2(1.0 / (${PAGE}.0 * max(fine, 1e-12))) + 0.3, 0.0, U.uGroundPage.x - 1.0), along, over, out_);
+}
+// The same for a place p metres from the eye, and good to a hair there. A
+// direction from the middle of the world is not to a hand, in 32 bits: that
+// frays the edge of a pool and lays a weave over its bed. The eye is at far +
+// near, and home is where far lies on the chart (groundHome in
+// terrain-detail-frame.js).
+fn groundNear(p: vec3f, px: vec3f, py: vec3f, far: vec3f, near: vec3f, home: vec4f) -> GroundPlace {
+  let e = near + p; var at = groundPlace(normalize(far + e), px, py); let face = floor((home.x + 1.0) * 0.25); if (at.face != i32(face)) { return at; }
+  let deep = dot(far, at.out_); let q = vec2f(dot(far, at.along), dot(far, at.over)) / deep; let out_ = dot(e, at.out_);
+  let step_ = (vec2f(dot(e, at.along), dot(e, at.over)) - q * out_) / (deep + out_);
+  at.chart = vec2f(home.x - 4.0 * face, home.y); at.rest = home.zw + groundTurn(step_ / (1.0 + q * (q + step_))) * 0.6366197723675814; return at;
+}
+// The third layer, which tells where the water ends. Where a texel of it is many
+// pixels wide it is evened out here: a sampler does that in 256 steps, and one
+// would see them along the edge.
+fn groundBrook(uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+  let size = f32(textureDimensions(uGround).x); if (max(dot(dx, dx), dot(dy, dy)) * size * size > 0.0025) { return textureSampleGrad(uGround, uGroundSampler, uv, 2, dx, dy); }
+  let q = uv * size - 0.5; let c = floor(q); let f = q - c; let i = vec2i(c); let e = vec2i(1, 0);
+  return mix(mix(textureLoad(uGround, i, 2, 0), textureLoad(uGround, i + e.xy, 2, 0), f.x), mix(textureLoad(uGround, i + e.yx, 2, 0), textureLoad(uGround, i + e.xx, 2, 0), f.x), f.y);
 }
 fn groundOver(e: f32) -> f32 { let r = e * 2.0 - 1.0; return ${DEPTHS} * r / max(1.0 - abs(r), 0.004); }
 fn groundHeight(e: f32) -> f32 { return sign(e) * e * e * ${SHORE}.0; }
-fn groundAt(d: vec3f, px: vec3f, py: vec3f) -> GroundSample {
+fn groundAt(at: GroundPlace, d: vec3f) -> GroundSample {
   var out: GroundSample; out.weight = 0.0; out.river = 1e5; out.rel = 1e3; if (U.uGroundPage.w < 0.5) { return out; }
-  let at = groundPlace(d, px, py); let along = at.along; var level = i32(floor(at.want));
-  var t = groundTexels(level, at.face, at.chart, at.dx, at.dy); while (t.age < 0.0 && level > 0) { level--; t = groundTexels(level, at.face, at.chart, at.dx, at.dy); }
+  let along = at.along; var level = i32(floor(at.want)); var t = groundTexels(level, at); while (t.age < 0.0 && level > 0) { level--; t = groundTexels(level, at); }
   if (t.age < 0.0) { return out; }
   let ripe = t.age * select(1.0, smoothstep(0.0, 0.35, fract(at.want)), level == i32(floor(at.want))); var A0 = t.a; var B0 = t.b; var u: GroundTexels; u.age = -1.0;
-  if (ripe < 0.999 && level > 0) { u = groundTexels(level - 1, at.face, at.chart, at.dx, at.dy); if (u.age >= 0.0) { A0 = mix(u.a, A0, ripe); B0 = mix(u.b, B0, ripe); } }
+  if (ripe < 0.999 && level > 0) { u = groundTexels(level - 1, at); if (u.age >= 0.0) { A0 = mix(u.a, A0, ripe); B0 = mix(u.b, B0, ripe); } }
   let up = normalize(d); let b1 = normalize(along - up * dot(up, along)); let b2 = cross(up, b1); let s = (A0.xy - 0.5) * ${2 * STEEP}; let e = A0.w * 2.0 - 1.0;
   out.slope = b1 * s.x + b2 * s.y; out.rock = A0.z; out.height = groundHeight(e); out.crease = (B0.x - 0.5) * 4.0; out.trees = B0.y; out.moist = B0.z * 2.0 - 1.0; let r = B0.w * 2.0 - 1.0; out.river = ${BANKS}.0 * r / max(1.0 - abs(r), 0.004); out.weight = 1.0;
   if (B0.w < ${(0.5 + 0.5 * 60 / (60 + 12)).toFixed(4)}) {
-    var C0 = textureSampleGrad(uGround, uGroundSampler, t.uv, 2, at.dx * t.k, at.dy * t.k); if (u.age >= 0.0) { C0 = mix(textureSampleGrad(uGround, uGroundSampler, u.uv, 2, at.dx * u.k, at.dy * u.k), C0, ripe); }
+    var C0 = groundBrook(t.uv, at.dx * t.k, at.dy * t.k); if (u.age >= 0.0) { C0 = mix(groundBrook(u.uv, at.dx * u.k, at.dy * u.k), C0, ripe); }
     let way = C0.xy * 2.0 - 1.0; out.rel = groundOver(C0.z); out.way = b1 * way.x + b2 * way.y; out.fall = select(C0.w * C0.w * ${FALLS}, 0.0004, out.height < ${LOWS + 0.05}); out.white = saturate(2.0 * length(way) - 1.0);
   }
   return out;
@@ -393,11 +428,11 @@ fn groundAt(d: vec3f, px: vec3f, py: vec3f) -> GroundSample {
 // there as its bed.
 fn groundShore(d: vec3f, px: vec3f, py: vec3f) -> vec3f {
   if (U.uGroundPage.w < 0.5) { return vec3f(0.0); }
-  let at = groundPlace(d, px, py); let want = i32(floor(at.want)); var level = want; var s = groundSlot(level, at.face, at.chart);
-  while (s.age < 0.0 && level > 0) { level--; s = groundSlot(level, at.face, at.chart); }
+  let at = groundPlace(d, px, py); let want = i32(floor(at.want)); var level = want; var s = groundSlot(level, at.face, at.chart, at.rest);
+  while (s.age < 0.0 && level > 0) { level--; s = groundSlot(level, at.face, at.chart, at.rest); }
   if (s.age < 0.0) { return vec3f(0.0); }
   var e = textureSampleGrad(uGround, uGroundSampler, s.uv, 0, at.dx * s.k, at.dy * s.k).a; let ripe = s.age * select(1.0, smoothstep(0.0, 0.35, fract(at.want)), level == want);
-  if (ripe < 0.999 && level > 0) { let u = groundSlot(level - 1, at.face, at.chart); if (u.age >= 0.0) { e = mix(textureSampleGrad(uGround, uGroundSampler, u.uv, 0, at.dx * u.k, at.dy * u.k).a, e, ripe); } }
+  if (ripe < 0.999 && level > 0) { let u = groundSlot(level - 1, at.face, at.chart, at.rest); if (u.age >= 0.0) { e = mix(textureSampleGrad(uGround, uGroundSampler, u.uv, 0, at.dx * u.k, at.dy * u.k).a, e, ripe); } }
   var high = groundHeight(e * 2.0 - 1.0);
   let over = textureSampleGrad(uGround, uGroundSampler, s.uv, 2, at.dx * s.k, at.dy * s.k); let fresh = (1.0 - over.w) * (1.0 - smoothstep(1.5, 3.0, high));
   if (abs(high) < 5.0) {

@@ -10,7 +10,7 @@ export const LAND_LAYOUT = [['uGroundPage', 'vec4f'], ['uLand', `array<vec3f, ${
 export const landColours = (pal) => landPalette(pal).map((c) => new Vector3(...c));
 
 export const LAND_COVER_WGSL = /* wgsl */`
-const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_SHOWS = vec3f(${SILTY.shows});
+const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_SHOWS = vec3f(${SILTY.shows}); const SILTY_MOUTH = vec3f(${SILTY.mouth});
 ${LAND.map(([name], i) => `const LAND_${name.toUpperCase()}: i32 = ${i};`).join('\n')}
 struct LandCover {
   colour: vec3f,
@@ -141,14 +141,21 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
 // water: of a world of minerals only (MINERAL_COVER_WGSL).
 fn looseGround(cover: LandCover, ground: f32, grain: f32, lw: ptr<function, array<f32, NEAR_LAYERS>>) { (*lw)[NEAR_SCREE] += ground; }
 // path: metres of water the light has come through, down to the bed and back.
-// It runs clear out of the mountains and has the soil of the lowlands in it.
-fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32) -> vec3f {
+// Blue-black in the hills, green further down, dark as tea from some soils; some
+// rivers of the lowlands are full of mud, and all of them near the sea. calm:
+// that of a lake, where the mud has sunk; not before it is well out from the
+// shore, or what a river brings would end in a line. inside: metres from there.
+fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32, calm: f32, inside: f32) -> vec3f {
   // (never the same amount of it from one bank to the other)
   let place = up * U.uPlanetR; let cloud = 0.6 * terrainField(place * 0.0093 + 7.7) + 0.4 * terrainField(place.zxy * 0.031 + 1.9) - 0.5;
-  let murk = max(smoothstep(0.42, 0.95, terrainField(place * 0.0000137 + 3.3) + 0.36 * (1.0 - smoothstep(80.0, 1100.0, h)) + 0.45 * cloud), 1.0 - smoothstep(2.0, 45.0, h));
-  let left = exp(-mix(vec3f(0.42, 0.17, 0.22), SILTY_DIMS, murk) * path);
-  // (stones under water are as dark as wet ones, and in the lowlands they lie under mud and weed)
-  return bed * mix(vec3f(0.34, 0.33, 0.21), vec3f(0.57, 0.58, 0.51), smoothstep(30.0, 420.0, h)) * left + mix(vec3f(0.009, 0.030, 0.025), SILTY_SHOWS, murk) * (1.0 - left);
+  let murk = max(0.85 * smoothstep(0.58, 1.08, terrainField(place * 0.0000137 + 3.3) + 0.30 * (1.0 - smoothstep(60.0, 420.0, h)) + 0.45 * cloud), 1.0 - smoothstep(2.0, 16.0, h));
+  let high = smoothstep(60.0, 420.0, h); let still = calm * smoothstep(20.0, 160.0, inside); let muddy = murk * (1.0 - 0.80 * still); let tea = smoothstep(0.40, 0.62, terrainField(place.yzx * 0.000031 + 5.1)) * (1.0 - high) * (1.0 - still);
+  let dims = mix(mix(mix(vec3f(0.42, 0.17, 0.22), vec3f(0.60, 0.40, 0.66), still), vec3f(0.42, 0.13, 0.11), high), vec3f(0.34, 0.44, 0.95), tea);
+  let shows = mix(mix(mix(vec3f(0.006, 0.018, 0.014), vec3f(0.017, 0.025, 0.015), still), vec3f(0.0030, 0.0100, 0.0120), high), vec3f(0.0085, 0.0070, 0.0030), tea);
+  let left = exp(-mix(dims, SILTY_DIMS, muddy) * path);
+  // (at its edge the stones are no darker than the wet ones above it. Further in
+  // they wear a brown skin of their own; in the lowlands they lie under mud and weed)
+  return bed * mix(vec3f(0.62), mix(vec3f(0.34, 0.33, 0.21), vec3f(0.38, 0.37, 0.28), smoothstep(30.0, 420.0, h)), smoothstep(0.0, 0.7, path)) * left + mix(shows, mix(SILTY_MOUTH, SILTY_SHOWS, smoothstep(0.5, 9.0, h)), muddy) * (1.0 - left);
 }
 fn seenFromAbove(scan: vec3f, slope: f32) -> vec3f { return scan; }
 
@@ -160,7 +167,9 @@ fn seaFloor(up: vec3f, n: vec3f, depth: f32, metres: f32) -> vec3f {
   let sheltered = terrainField(p * 0.00071 + 13.6);
   var b = 0.5; if (metres < 90.0) { b = mix(terrainField(p * 0.011 + 3.1), 0.5, smoothstep(22.0, 90.0, metres)); }
   var c = 0.5; if (metres < 7.0) { c = mix(terrainField(p.yzx * 0.12 + b * 1.4), 0.5, smoothstep(1.6, 7.0, metres)); }
-  let stony = saturate(smoothstep(0.10, 0.30, tilt + 0.2 * (sheltered - 0.5)) + smoothstep(0.52, 0.70, b + 0.35 * (c - 0.5)) * smoothstep(1.0, 5.0, depth));
+  // (weed grows in ragged beds that thin out to all sides)
+  if (metres < 30.0) { b += 0.42 * (mix(terrainField(p.zxy * 0.037 + 8.3), 0.5, smoothstep(8.0, 30.0, metres)) - 0.5); }
+  let stony = saturate(smoothstep(0.10, 0.30, tilt + 0.2 * (sheltered - 0.5)) + 0.72 * smoothstep(0.50, 0.80, b + 0.42 * (c - 0.5)) * smoothstep(1.0, 6.0, depth));
   let sand = U.uLand[LAND_BEACH] * (0.62 + 0.24 * c) * mix(1.0, 0.72, smoothstep(0.0, 1.5, depth));
   let reef = mix(U.uLand[LAND_DARK], vec3f(0.052, 0.058, 0.026), 0.62) * (0.8 + 0.5 * c);
   let mud = vec3f(0.095, 0.086, 0.062);
@@ -276,7 +285,7 @@ fn seenFromAbove(scan: vec3f, slope: f32) -> vec3f {
 
 // Acid water keeps the iron and the sulphur it has taken from the rock: clear
 // over the stones of a shallow, and soon as dark as wine or oil.
-fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32) -> vec3f {
+fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32, calm: f32, inside: f32) -> vec3f {
   let deep = 1.0 - exp(-0.3 * path);
   return mix(bed * 0.72 * exp(-U.uSeaAbsorption * (2.0 + 9.0 * deep)), U.uLand[BROOK] * 0.62, smoothstep(0.15, 0.95, deep));
 }

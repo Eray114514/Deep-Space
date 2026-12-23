@@ -145,7 +145,7 @@ import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
 import { StreamBuffers } from './stream-buffers.js';
 import { hasVolumeMotion, temporalFormats, temporalShader } from './temporal-material.js';
 import { lightingFormats } from './lighting-surface.js';
-import { previousValues } from './temporal-inputs.js';
+import { previousObject, previousValues } from './temporal-inputs.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
@@ -1247,7 +1247,7 @@ export class WgslWorldRenderer {
       this.objectHistory ??= new WeakMap();
       let record = this.objectHistory.get(mesh);
       if (!record) this.objectHistory.set(mesh, record = {});
-      o.set(previousValues(record, camera, temporal.frame, batch.current[slot]), base + OBJECT_BYTES / 4);
+      o.set(previousObject(record, camera, temporal.frame, batch.current[slot], mesh.userData.stands), base + OBJECT_BYTES / 4);
     }
     if (pass) pass.setBindGroup(1, batch.group, batch.offsets, slot, 1);
   }

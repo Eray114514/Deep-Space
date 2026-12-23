@@ -90,9 +90,11 @@ const PIECE = 3 * STRIDE, HELD = 6 * 1024;
 // single precision fine enough and a thread's copy small.
 const RING = 24576;
 const table = () => ({ keys: new Float64Array(SLOTS).fill(-1), once: new Float64Array(SLOTS).fill(-1), counts: new Uint8Array(SLOTS), start: new Float64Array(SLOTS), head: 0, reaches: new Float32Array(RING * STRIDE), centre: new Float64Array(SLOTS * 3), corner: new Float32Array(SLOTS * 4), wet: new Float32Array(SLOTS * 4) });
-// (A list made without knowing where its brooks end goes by half a key more.)
-const holds = (list, slot, key, meets = true) => (list.keys[slot] === key || !meets && list.keys[slot] === key + 0.5) && list.head - list.start[slot] <= RING;
-// Where brooks end is of no account to a grid coarser than so many metres (GroundPages.lay)
+const holds = (list, slot, key) => list.keys[slot] === key && list.head - list.start[slot] <= RING;
+// Where brooks end is of no account to a grid coarser than so many metres
+// (GroundPages.lay). Lists made without knowing it are kept apart from the rest, half
+// a key and half a table further on: what a place is like must not hang on
+// whether someone has looked at it more closely before.
 const MEETS = 12;
 
 export const DEFAULTS = { first: 0.62, strength: 0.034, sag: 0.16, climb: 0.75, headwall: 0.26, calm: 0.8, spare: 0.35, torn: 90, side: 1.35, cut: 1.35, cliff: 0, dig: 0.05, joints: 0.8, straight: 1, octaves: 6, onset: 2.6, onset2: 1.6, branch: 0.8, assume: 0.55, ridge: 0.1, crease: 0.2, detail: 1.3, gain: 0.4, rockLo: 0.46, rockHi: 0.80, beds: 0.30, warp: 1, ground: 1, crags: 1, comb: 0.55, chips: 1 };
@@ -106,7 +108,7 @@ export class Landform {
     this.main = table(); this.shift = Math.log2(n * FINER); this.tiers = [];
     for (let k = 0, m = n; k < TIERS; k++) {
       m *= FINER; this.tiers.push({ n: m, cell: Math.PI / 2 * this.R / m, shift: Math.log2(m), near: table(), nodes: new Float64Array(NODES * NODE).fill(-1), grid: new Float64Array(49 * NODE), at: {}, r: {}, v: {},
-        keys: new Float64Array(CELLS).fill(-1), counts: new Uint8Array(CELLS), met: new Uint8Array(CELLS), reaches: new Float64Array(CELLS * LOCAL * STRIDE) });
+        keys: new Float64Array(CELLS).fill(-1), counts: new Uint8Array(CELLS), reaches: new Float64Array(CELLS * LOCAL * STRIDE) });
     }
     this.reachKeys = new Int32Array(HELD).fill(-1); this.reachData = new Float64Array(HELD * PIECE);
     // averaged heights, for a world too far off to show its valleys
@@ -348,7 +350,7 @@ export class Landform {
   }
 
   // Whether a block has been asked for before: only then is it worth a list.
-  again(list, slot, key) { if (Math.floor(list.keys[slot]) === key || list.once[slot] === key) return true; list.once[slot] = key; return false; }
+  again(list, slot, key) { if (list.keys[slot] === key || list.once[slot] === key) return true; list.once[slot] = key; return false; }
 
   // The rivers of the map and the land between them. Without `whole` only
   // the lie of the land: how steep and how near the sea.
@@ -403,7 +405,7 @@ export class Landform {
   // Every tributary, or ravine, around one cell of their grid. They fall to
   // the lowest neighbour, or into the river below. `meets`: and where they end.
   tributaries(k, f, i, j, meets) {
-    const T = this.tiers[k], n = T.n, key = (f * n + j) * n + i, slot = (i + j * 17 + f * 67) & (CELLS - 1); if (T.keys[slot] === key) { if (meets && !T.met[slot]) this.confluences(slot); return slot; }
+    const T = this.tiers[k], n = T.n, blind = k || meets ? 0 : 1, key = (f * n + j) * n + i + 0.5 * blind, slot = (i + j * 17 + f * 67 & CELLS - 1) ^ CELLS / 2 * blind; if (T.keys[slot] === key) return slot;
     const c = T.nodes, g = T.grid, cell = T.cell; T.keys[slot] = key;
     for (let b = 0, q = 0; b < 7; b++) for (let a = 0; a < 7; a++, q++) {
       const p = cellIndex(n, f, i - 3 + a, j - 3 + b); g[q * NODE] = -1; if (p < 0) continue;
@@ -423,7 +425,7 @@ export class Landform {
       const on = to >= 0 && g[to + 8] >= 0.02 * cell && g[to + 13] <= 0.98, col = to / NODE % 7, row = Math.floor(to / NODE / 7), held = on && col > 0 && col < 6 && row > 0 && row < 6;
       this.lay(_l, m * STRIDE, _a, _e, hash3(g[o], 77, this.salt), k ? 0 : BROOK, g[o + 14], on ? g[to + 14] : 1, held ? 1 : 0, k || to < 0 && !g[o + 15] ? 0 : BROOK, to < 0 ? g[o + 15] : null); m += 3;
     }
-    T.counts[slot] = m; T.reaches.set(_l.subarray(0, m * STRIDE), slot * LOCAL * STRIDE); T.met[slot] = k ? 1 : 0;
+    T.counts[slot] = m; T.reaches.set(_l.subarray(0, m * STRIDE), slot * LOCAL * STRIDE);
     if (meets && !k) this.confluences(slot);
     return slot;
   }
@@ -435,7 +437,7 @@ export class Landform {
   confluences(slot) {
     // only those are compared whose balls touch: each is about where the second of its three pieces begins
     const T = this.tiers[0], s = T.reaches, from = slot * LOCAL * STRIDE, m = T.counts[slot], n = this.n, all = this.reachData, span = (r, e) => r[e + 6] > 0 ? 1.05 / Math.sqrt(r[e + 6]) : 0, ball = (r, e) => Math.max(span(r, e), span(r, e + STRIDE) + span(r, e + 2 * STRIDE)); let cells = 0;
-    T.met[slot] = 1; for (let b = 0; b < m; b += 3) _ball[b / 3] = ball(s, from + b * STRIDE);
+    for (let b = 0; b < m; b += 3) _ball[b / 3] = ball(s, from + b * STRIDE);
     for (let first = 0; first < m; first += 3) {
       const o1 = from + first * STRIDE, X = s[o1 + STRIDE], Y = s[o1 + STRIDE + 1], Z = s[o1 + STRIDE + 2], reach = _ball[first / 3]; if (!(s[o1 + 17] > 0) || !(s[o1 + 6] > 0)) continue;
       const near = (r, e, l) => (r[e + STRIDE] - X) ** 2 + (r[e + STRIDE + 1] - Y) ** 2 + (r[e + STRIDE + 2] - Z) ** 2 <= (l + reach) ** 2; let brooks = 0, rivers = 0;
@@ -464,10 +466,10 @@ export class Landform {
   // The rivers that matter to one block of a tier, all together: its own
   // tributaries with what the tier above keeps for the same place.
   nearby(k, f, I, J, meets) {
-    const T = this.tiers[k], N = T.n * SPLIT, list = T.near, key = (f * N + J) * N + I, slot = (I + J * 37 + f * 131) & (SLOTS - 1); if (holds(list, slot, key, meets)) return slot;
+    const T = this.tiers[k], N = T.n * SPLIT, list = T.near, blind = meets ? 0 : 1, key = (f * N + J) * N + I + 0.5 * blind, slot = (I + J * 37 + f * 131 & SLOTS - 1) ^ SLOTS / 2 * blind; if (holds(list, slot, key)) return slot;
     // finding tributaries reads other blocks, so the rivers here come after
     const i = I >> 2, j = J >> 2, l = this.tributaries(k, f, i, j, meets), above = k ? this.nearby(k - 1, f, i, j, meets) : this.rivers(f, i, j), from = (k ? this.tiers[k - 1].near : this.main), start = from.start[above] % RING * STRIDE, count = from.counts[above], o = l * LOCAL * STRIDE, m = T.counts[l], c = from.centre, e3 = above * 3;
-    list.keys[slot] = meets ? key : key + 0.5; _s.set(T.reaches.subarray(o, o + m * STRIDE), 0); _s.set(from.reaches.subarray(start, start + count * STRIDE), m * STRIDE);
+    list.keys[slot] = key; _s.set(T.reaches.subarray(o, o + m * STRIDE), 0); _s.set(from.reaches.subarray(start, start + count * STRIDE), m * STRIDE);
     for (let q = 0, e = m * STRIDE; q < count; q++, e += STRIDE) { _s[e] += c[e3]; _s[e + 1] += c[e3 + 1]; _s[e + 2] += c[e3 + 2]; }
     this.keep(list, slot, f, N, I, J, m + count, 0, 0, k);
     return slot;
@@ -478,8 +480,8 @@ export class Landform {
   // pays; `meets` when it has to be known where the brooks end.
   sides(k, x, y, z, at, main, close, meets, out) {
     const T = this.tiers[k], N = T.n * SPLIT, alpine = smooth(0.12, 0.4, main.steep), foot = this.foot(k, alpine), crest = this.crest(k, alpine), steep = this.sheer(k, main.steep), cell = T.cell;
-    const I = Math.min(N - 1, Math.max(0, Math.floor(at.s * N))), J = Math.min(N - 1, Math.max(0, Math.floor(at.t * N))), list = T.near, slot = (I + J * 37 + at.f * 131) & (SLOTS - 1), key = (at.f * N + J) * N + I; let split, m, b, base = 0;
-    if (holds(list, slot, key, meets) || close && this.again(list, slot, key)) {
+    const I = Math.min(N - 1, Math.max(0, Math.floor(at.s * N))), J = Math.min(N - 1, Math.max(0, Math.floor(at.t * N))), list = T.near, blind = meets ? 0 : 1, slot = (I + J * 37 + at.f * 131 & SLOTS - 1) ^ SLOTS / 2 * blind, key = (at.f * N + J) * N + I + 0.5 * blind; let split, m, b, base = 0;
+    if (holds(list, slot, key) || close && this.again(list, slot, key)) {
       this.nearby(k, at.f, I, J, meets); _low.h = 1e9; _low.foot = this.foot(0, alpine); split = m = this.overKept(list, slot, 0, x, y, z, steep, foot, main.bank); b = list.reaches; base = 1;
       out.from = list.reaches; out.ox = list.centre[slot * 3]; out.oy = list.centre[slot * 3 + 1]; out.oz = list.centre[slot * 3 + 2];
     } else {
@@ -603,7 +605,7 @@ export class Landform {
       wild *= 1 - calm; pool = mix(pool, 0.5, calm); for (let i = 0; i < EDGES.length; i++) edge += Math.min(EDGE[0] * EDGES[i], EDGE[1] * half + EDGE[2]) * _edge[i];
       const steps = admit(R / (0.2 * C.lam), see), share = descent(C, c, wild, steps), bed = l[o + 7] + l[o + 8] * share, room = l[o + 9] + l[o + 10] * t, slope = Math.max(0, -l[o + 8] / len), r = _reach[count++];
       r.edge = Math.abs(c.off) - half - edge; r.half = half; r.own = own; r.still = still; r.calm = calm; r.level = mix(bed - Math.min(bankHeight(own), Math.max(0.3, 0.5 * bed)), stands, still); r.rel = profile(c.off, c.side, half, clamp(5 * c.turn * half, -1, 1) * (1 - calm), pool, smooth(1.5, 5, room / half) * (1 - wild) * clamp(0.85 + 1.2 * _edge[0], 0.2, 1.6), edge, wild * clamp(0.7 + c.side * (0.9 * _edge[1] + 0.9 * _edge[2]), 0.1, 1.6));
-      r.fall = slope * c.fast * (1 - calm); r.white = (1 - calm) * whitewater(C, c, wild, steps, slope, half, Math.min(1, Math.abs(c.off) / half), half * (1.6 * _edge[3] + 1.2 * _edge[4])); r.x = c.tx * ux + c.ty * ax; r.y = c.tx * uy + c.ty * ay; r.z = c.tx * uz + c.ty * az;
+      r.fall = slope * c.fast * (1 - calm); r.white = (1 - calm) * whitewater(C, c, wild, steps, slope, half, clamp(c.off / half, -1, 1), Math.min(14, 0.9 * half) * _edge[2] + Math.min(8, half) * _edge[3] + Math.min(3, 0.5 * half) * _edge[4]); r.x = c.tx * ux + c.ty * ax; r.y = c.tx * uy + c.ty * ay; r.z = c.tx * uz + c.ty * az;
       r.side = c.side; r.seed = Math.round(l[o + 24] * 1023); r.meets = met ? Math.round(Math.abs(code) % 1 * 1024 - 0.5) : -1; r.from = Math.sign(code); r.ends = met ? smooth(stop + PAST - 25, stop + PAST, c.s) : 0; r.far = told; r.out = smooth(0.5, 1, 1 + out / reach);
       // the other arm of a bend counts for the less the further off it is
       if (lap) { const less = Math.min(1, C.more ** 2 + 4 * (1 - Math.abs(c.side))); r.rel += RISES * less; r.edge += MERGE * less; r.seed = -2; }
@@ -639,7 +641,7 @@ export class Landform {
     // where it comes out onto the floor of a lower valley it runs down that
     const over = (F.level + 0.8 * high - lie.h) * (1 - F.still); if (over > 0) F.level -= over;
     const gone = Math.min(1, smooth(GONE[0], GONE[1], near - F.level) + smooth(GONE[2], GONE[3], over) + F.ends + F.calm * smooth(42, 58, lie.floor)), rise = Math.max(near - F.level - CLIFF, 0.12 * (lie.floor - 35)), bluff = F.calm && F.calm * smooth(-3, 1, rise); let edge = F.edge + 2.2 * gone * (F.half + 3); if (bluff > 0) edge = mix(edge, Math.max(edge, 2 * rise), bluff);
-    if (over > 0) { F.fall = Math.max(F.fall, -(lie.gx * F.x + lie.gy * F.y + lie.gz * F.z)); }
+    if (over > 0) { F.fall = Math.max(F.fall, -(lie.gx * F.x + lie.gy * F.y + lie.gz * F.z) * smooth(0, 0.5, over) * (1 - F.calm)); }
     let rel = bluff > 0 ? mix(F.rel, Math.max(F.rel, 0.5 * rise), bluff) : F.rel, to = F.level; if (gone > 0) rel = mix(rel, Math.max(rel, 1), gone); if (edge > 0) rel = Math.max(rel, 0.02);
     if (rel > 0) { to = Math.min(near, F.level + rel); to = Math.max(to, F.level + Math.min(rel, 0.35) - 0.12 * Math.max(0, edge - 3)); }
     out.river = Math.min(edge + F.near - F.edge, F.far); out.half = F.half; out.rel = rel; out.fall = F.fall; out.white = F.white; out.fx = F.x; out.fy = F.y; out.fz = F.z;

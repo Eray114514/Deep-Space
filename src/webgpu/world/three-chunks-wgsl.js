@@ -259,12 +259,18 @@ fn cascadeIndex(distanceM: f32) -> u32 {
   return layer;
 }
 
+// How far from itself a surface asks for the shade, as water does for the light
+// on its bed. Such a surface is never at rest, and the resolve lets go of what it
+// saw there from frame to frame.
+var<private> gShadeDrift: vec3f = vec3f(0.0);
+
 // The sun is half a degree across. What stands a hand's breadth off has a sharp
 // shadow, and a crown twenty metres up throws rounds of light on the ground, not
 // the outlines of its leaves. So see how far up the light the casters stand, and
 // spread the taps by as much. Each pixel turns them its own way in every frame
-// and the resolve brings them together.
-fn softShadow(layer: i32, uv: vec2f, z: f32, plane: vec2f, params: vec4f, turn: f32) -> f32 {
+// and the resolve brings them together. Where it cannot, more of them all keep one
+// turn, on texels wide enough to reach from each to the next (getShadow).
+fn softShadow(layer: i32, uv: vec2f, z: f32, plane: vec2f, params: vec4f, turn: f32, taps: i32) -> f32 {
   let texel = 1.0 / lights.cascadeResolution;
   let spread = lights.sunSpread * texel / params.y;   // in uv, for a metre of height
   let reach = clamp(26.0 * spread, 2.0 * texel, 30.0 * texel);
@@ -277,11 +283,11 @@ fn softShadow(layer: i32, uv: vec2f, z: f32, plane: vec2f, params: vec4f, turn: 
   }
   let radius = clamp(over / max(casters, 1.0) / params.z * spread, 0.7 * texel, reach);
   var lit = 0.0;
-  for (var i = 0; i < 7; i++) {
-    let at = vogelDiskSample(i, 7, turn + 1.7) * radius;
+  for (var i = 0; i < taps; i++) {
+    let at = vogelDiskSample(i, taps, turn + 1.7) * radius;
     lit += textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + at, layer, z + dot(plane, at));
   }
-  return lit / 7.0;
+  return lit / f32(taps);
 }
 
 // px, py: screen derivatives of the receiver's position. They give the
@@ -336,7 +342,9 @@ fn cascadeSample(layer: u32, position: vec4f, slope: f32, px: vec3f, py: vec3f, 
   }
   let z = coord.z - bias;
   if (lights.sunSpread > 0.0 && params.y < 0.05 && params.w >= 1.0) {
-    return softShadow(i32(layer), uv, z, plane, params, PI2 * interleavedGradientNoise(fragCoord + lights.shadowTurn));
+    let adrift = any(gShadeDrift != vec3f(0.0));
+    let turn = select(PI2 * interleavedGradientNoise(fragCoord + lights.shadowTurn), 0.6, adrift);
+    return softShadow(i32(layer), uv, z, plane, params, turn, select(7, 12, adrift));
   }
   let delta = 0.52 * texel;
   let lift = plane * delta;
@@ -372,10 +380,11 @@ fn getShadow(shadowMapSize: vec2f, shadowIntensity: f32, shadowBias: f32, shadow
     let dist = length(shadowCoordIn.xyz);
     let last = lights.cascadeCount - 1u;
     if (dist >= lights.cascadeParams[last].x) { return 1.0; }
-    let layer = cascadeIndex(dist);
+    var layer = cascadeIndex(dist);
+    if (any(gShadeDrift != vec3f(0.0)) && layer < last && lights.cascadeParams[layer].y < 0.02) { layer++; }
     let radius = lights.cascadeParams[layer].x;
-    let px = dpdx(shadowCoordIn.xyz);
-    let py = dpdy(shadowCoordIn.xyz);
+    let px = dpdx(shadowCoordIn.xyz - gShadeDrift);
+    let py = dpdy(shadowCoordIn.xyz - gShadeDrift);
     let face = cross(px, py);
     let worldLight = lights.directionalLights[0].direction * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz);
     let cosine = abs(dot(face, worldLight)) / max(1e-12, length(face));

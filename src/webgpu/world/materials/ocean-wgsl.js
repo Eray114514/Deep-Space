@@ -164,7 +164,7 @@ fn oceanWaveField(relativePosition: vec3f, footprint: f32) -> vec4f {
 fn synopticCoverage(encoded: f32, transitionWidth: f32) -> f32 {
   return smoothstep(-transitionWidth, transitionWidth, (encoded - 0.5) * 4.0);
 }
-const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_SHOWS = vec3f(${SILTY.shows});
+const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_MOUTH = vec3f(${SILTY.mouth});
 var<private> gWaterFoam: f32 = 0.0;
 var<private> gWaterWakeFoam: f32 = 0.0;
 var<private> gWaterLangmuir: f32 = 0.0;
@@ -695,8 +695,11 @@ struct VOut {
   // From afar the mesh of the land finds the shore only to its own cells.
   // There the water passes before whatever stands less than two pixels over
   // it, and leaves out for itself what the pages of the ground call land.
-  if (U.uGroundPage.w > 0.5 && cameraDistance > 700.0) {
-    let raised = frame.projectionMatrix * object.modelViewMatrix * vec4f(transformed + waveUp * ((cameraDistance - 700.0) * ${SEA_LIFT}), 1.0);
+  // On a fast way down it is so close by too: where the cells of the sea are
+  // wide yet, those of the land under it are, and stand out of a shallow.
+  let lift = max((cameraDistance - 700.0) * ${SEA_LIFT}, smoothstep(7.0, 40.0, aWaterCell) * clamp(0.02 * above, 0.0, 4.0));
+  if (U.uGroundPage.w > 0.5 && lift > 0.0) {
+    let raised = frame.projectionMatrix * object.modelViewMatrix * vec4f(transformed + waveUp * lift, 1.0);
     if (raised.w > 1.0) { out.position.z = raised.z / raised.w * out.position.w; }
   }
   out.vViewPosition = -mvPosition.xyz;
@@ -774,7 +777,8 @@ struct VOut {
     if (detailFade > 0.001) {
       detailSample = mix(vec2f(0.5), waterDetail(detailPosition, U.uWaveS, vec2f(U.uTime * 0.095, -U.uTime * 0.065)), detailFade);
     }
-    let shore = groundShore(localUp, dpdx(vOceanRelative), dpdy(vOceanRelative));
+    let nextX = dpdx(vOceanRelative); let nextY = dpdy(vOceanRelative);
+    let shore = groundShore(localUp, nextX, nextY);
     // Before its fine cells are built, a cell of the near mesh can reach from a
     // cape far out to sea, and tells no more of the depth between them.
     let charted = shore.y * max(smoothstep(240.0, 700.0, viewDist), smoothstep(7.0, 20.0, vWaterCell));
@@ -785,19 +789,32 @@ struct VOut {
     // geometric crest so the coverage, wet band and foam never collapse
     // to a ruler-straight material boundary.
     // (off the mouth of a river the sea is the river's: smooth, and thick with soil)
-    let fresh = shore.z;
+    let fresh = shore.z; let silt = smoothstep(0.0, 0.42, fresh);
+    // Waves run up a beach and break on it because the bed rises under them. On a
+    // flat that falls a hand's breadth in a hundred metres they have died away
+    // long since: clear water lies over the sand as still as a pool. beach: which
+    // of the two it is, from the lie of the bed thirty metres on.
+    var beach = 1.0;
+    if (shore.y > 0.5 && abs(shore.x) < 12.0 && max(length(nextX), length(nextY)) < 16.0) {
+      let along = groundShore(normalize(vLocalPos + localT * 30.0), nextX, nextY).x - shore.x;
+      let across_ = groundShore(normalize(vLocalPos + localB * 30.0), nextX, nextY).x - shore.x;
+      let rise = length(vec2f(along, across_)); beach = smoothstep(0.35, 1.30, rise);
+      // (with dry land at the top: under water the banks of a channel are none)
+      if (beach > 0.0) { beach *= smoothstep(-0.3, 0.5, groundShore(normalize(vLocalPos + (localT * along + localB * across_) * (40.0 / rise)), nextX, nextY).x); }
+    }
     let swashField = ((detailSample.r - 0.5) * 2.6
-      + (detailSample.g - 0.5) * 1.2) * (1.0 - 0.85 * fresh) + vWaveHeight * 0.42;
+      + (detailSample.g - 0.5) * 1.2) * (1.0 - 0.85 * silt) * mix(0.06, 1.0, beach) + vWaveHeight * 0.42;
     let edgeDepth = vDepth + swashField;
+    let rim = mix(0.08, 1.0, beach);
     // Kilometre-wide triangles can interpolate a dry cape across a
     // deep inlet. Opaque terrain already occludes inland water. Let it
     // own the silhouette until the bathymetry resolves the shoreline.
     let coarseShell = smoothstep(mix(150.0, 400.0, vNearPatchPass), 720.0, vWaterCell) * (1.0 - charted);
-    if (frontFacing && coarseShell < 0.001 && edgeDepth <= -0.85) { discard; }
-    let edgeCoverage = select(1.0, mix(smoothstep(-0.85, 0.22, edgeDepth), 1.0, coarseShell), frontFacing);
+    if (frontFacing && coarseShell < 0.001 && edgeDepth <= -0.85 * rim) { discard; }
+    let edgeCoverage = select(1.0, mix(smoothstep(-0.85 * rim, 0.22 * rim, edgeDepth), 1.0, coarseShell), frontFacing);
     let dep = max(edgeDepth, coarseShell * 36.0);
-    let across = length(dpdx(vOceanRelative));
-    let down = length(dpdy(vOceanRelative));
+    let across = length(nextX);
+    let down = length(nextY);
     let opticalFootprint = max(across, down);
     // A pixel seen at a slant is long and thin. The jittered frames average
     // what its long side crosses, so the ripples need not blur over all of it.
@@ -870,7 +887,7 @@ struct VOut {
     let sediment = exp(-opticalDepth / (9.0 + 45.0 * plume)) * (0.16 + 0.84 * plume)
       * smoothstep(0.0, 5.0, opticalDepth);
     let waterPath = opticalDepth * (1.0 + inverseSqrt(0.438 + 0.562 * viewCos * viewCos));
-    let transmission = exp(-mix(U.uAbsorption + 0.085 * sediment, SILTY_DIMS, fresh) * waterPath);
+    let transmission = exp(-mix(U.uAbsorption + 0.085 * sediment, SILTY_DIMS, silt) * waterPath);
     let shelfSpan = max(60.0, U.uShelfSpan * (0.38 + current.y * 0.14));
     let innerShelf = 1.0 - exp(-opticalDepth * 0.052);
     let outerShelf = 1.0 - exp(-opticalDepth * 1.65 / shelfSpan);
@@ -880,8 +897,9 @@ struct VOut {
     let pigment = mix(U.uDeepC, U.uWaterSssColor * 0.28, 0.48);
     body = mix(body, pigment, plume * 0.14 * (1.0 - outerShelf));
     body = mix(body, mix(U.uShallowC, U.uShoreTint, 0.34) * 0.72, sediment * 0.62);
-    // (where the two mix it is milky, neither brown nor clear)
-    body = mix(body, mix(SILTY_SHOWS, vec3f(0.100, 0.122, 0.084), 1.0 - smoothstep(0.40, 1.0, fresh)), fresh);
+    // Soil throws the light back: what a river brings down is paler than the sea
+    // it runs out into, brown at the mouth and greener the more it is thinned.
+    body = mix(body, SILTY_MOUTH * mix(vec3f(0.86, 1.08, 1.14), vec3f(1.0), smoothstep(0.30, 0.85, fresh)), silt);
     diffuseColor = vec4f(body, diffuseColor.a);
 
     // A shoaling front runs toward decreasing depth. Vary its spacing with
@@ -903,17 +921,18 @@ struct VOut {
       let pores = mix(patches, 0.62, smoothstep(0.3, 3.0, opticalFootprint));
       let surf = (1.0 - smoothstep(0.25, breakerDepth * 1.5, dep))
         * smoothstep(0.28, 0.72, 0.33 + alongShoreBreak * 0.52 + incidentCrest * 0.6);
-      let swash = (1.0 - smoothstep(0.04, 1.5, dep)) * (0.32 + 0.68 * bore);
-      shoreFoam = (swash + surf * (white + 0.14)) * (0.18 + pores * 0.82) * shoreFade * U.uFoamK * (1.0 - fresh);
+      let swash = (1.0 - smoothstep(0.04, 0.9, dep)) * (0.22 + 0.78 * bore);
+      shoreFoam = (swash + surf * (white + 0.06)) * beach * (0.18 + pores * 0.82) * shoreFade * U.uFoamK * (1.0 - silt);
     }
     // Cap the windward face in broken groups. Foam density changes with sea
     // state and local fetch. No crest whitens below a gentle breeze, and
-    // unresolved caps leave the share of the sea they cover (Monahan).
+    // unresolved caps leave the share of the sea they cover (Monahan). A cap is
+    // a few metres long: from high up there are none, only a paler sea.
     let steep = smoothstep(0.035, 0.21, length(gWaterMacroSlope) + length(gWaterWind) * 0.57);
     let group = incidentCrest + crests * 1.14 + (smallDetail - 0.5) * 0.30;
     let cap = smoothstep(U.uWaterWhitecap.y + 0.095, U.uWaterWhitecap.y + 0.38, group);
     let deepWater = smoothstep(1.0, 9.0, dep);
-    let offshore = deepWater * (1.0 - smoothstep(7.0, 42.0, opticalFootprint));
+    let offshore = deepWater * (1.0 - smoothstep(1.5, 6.0, opticalFootprint));
     let whitening = smoothstep(4.0, 12.0, breeze);
     var openWhitecap = cap * steep * offshore * (0.18 + 0.82 * seaEnergy) * whitening
       * U.uWaterWhitecap.x * (0.14 + 0.62 * aeration);
