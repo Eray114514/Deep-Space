@@ -1,4 +1,5 @@
 import { woodlandView, localAir, lightIsolation, woodlandLight } from '../../../vegetation/woodland-view.js';
+import { BARK_SKIN, BARK_SKIN_WGSL, skinCube } from './bark-skin-wgsl.js';
 import { WOOD_LIGHT_WGSL, WOOD_SUN_WGSL } from '../../../vegetation/understorey-light.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 // WGSL for the tree field (src/farflora.js): one material per tree and level
@@ -748,24 +749,26 @@ fn barkDepth(uv: vec2f, level: f32) -> f32 {
 fn barkHit(view: BarkView, toEye: vec3f, normal: vec3f, barkUv: vec2f) -> BarkHit {
   let into = dot(toEye, normal);
   if (into <= 0.0) { return BarkHit(barkUv, 0.0, false); }
+  // (along the skin ten samples are too few to meet every ridge: there it is as shallow as they can follow)
+  let deep = view.deep * mix(0.22, 1.0, smoothstep(0.05, 0.55, into));
   let run = vec2f(dot(toEye, view.along), dot(toEye, view.up)) / U.uBark.zw;
   let fall = view.bend * dot(toEye, view.along) * dot(toEye, view.along);
-  let spare = into * into - 2.0 * fall * view.deep;
-  let bottom = 2.0 * view.deep / (into + sqrt(max(spare, 0.0)));
+  let spare = into * into - 2.0 * fall * deep;
+  let bottom = 2.0 * deep / (into + sqrt(max(spare, 0.0)));
   let reach = min(0.4, select(2.0 * into / max(fall, 1e-4), bottom, spare > 0.0));
   var last = vec2f(0.0);       // how far along the sight, and how far the bark still lay under it
-  last.y = barkDepth(barkUv, view.level) * view.deep;
+  last.y = barkDepth(barkUv, view.level) * deep;
   for (var i = 1; i <= 10; i++) {
     let far = reach * f32(i) * 0.1;
     let depth = into * far - 0.5 * fall * far * far;
-    let left = barkDepth(barkUv - run * far, view.level) * view.deep - depth;
+    let left = barkDepth(barkUv - run * far, view.level) * deep - depth;
     if (left <= 0.0) {
       let there = mix(last.x, far, last.y / max(last.y - left, 1e-6));
       return BarkHit(barkUv - run * there, into * there - 0.5 * fall * there * there, true);
     }
     last = vec2f(far, left);
   }
-  return BarkHit(barkUv - run * reach, view.deep, spare > 0.0 || reach >= 0.4);
+  return BarkHit(barkUv - run * reach, deep, spare > 0.0 || reach >= 0.4);
 }
 // how much of the sun gets past the ridges to a place that deep in the bark
 fn barkSun(view: BarkView, sun: vec3f, normal: vec3f, at: BarkHit) -> f32 {
@@ -1097,6 +1100,7 @@ struct VOut {
   @location(10) vTreeStand: vec4f,
   // metres inside what is left of a broken tree, 1000 on a whole one
   @location(11) vCut: f32,
+  ${tier.name === 'near' ? '@location(12) vBole: vec3f,   // where on the tree, in metres, as it grew' : ''}
 }
 
 // A vertex of a tree, from its root: as it stands, or as it was struck.
@@ -1141,6 +1145,7 @@ fn treeVertex(
   let hi = ${hi} * jitter;
   let tileReveal = smoothstep(0.0, 0.65, U.uRevealTime - aBorn);
   out.vTreeUv = uv;
+  ${tier.name === 'near' ? 'out.vBole = position * scale;' : ''}
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
   out.vTreeDist = d;
   out.vTreeFade = vec2f(${hasHi ? '1.0 - smoothstep(hi * 0.76, hi, d)' : '1.0'} * tileReveal, ${hasLo ? 'smoothstep(lo * 0.76, lo, d)' : '1.0'});
@@ -1294,7 +1299,7 @@ ${struct('FarFloraUniforms', FARFLORA_LAYOUT)}
 @group(2) @binding(5) var barkDetail: texture_2d_array<f32>;
 @group(2) @binding(6) var barkDetailSampler: sampler;
 @group(2) @binding(7) var uStrikes: texture_2d<f32>;
-${tier.name === 'near' ? '@group(2) @binding(8) var leafDetail: texture_2d<f32>;' : ''}
+${tier.name === 'near' ? '@group(2) @binding(8) var leafDetail: texture_2d<f32>;\n@group(2) @binding(9) var skinCube: texture_3d<f32>;\n@group(2) @binding(11) var skinCubeSampler: sampler;' : ''}
 ${gives ? '@group(2) @binding(10) var leafTable: texture_2d<f32>;' : ''}
 
 fn glslSmoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -1371,7 +1376,7 @@ struct CrownCoverage {
   @location(6) cut: f32,
 }
 ${BARK_TURNS_WGSL}
-${tier.name === 'near' ? BARK_RELIEF_WGSL : ''}
+${tier.name === 'near' ? BARK_RELIEF_WGSL + BARK_SKIN_WGSL : ''}
 
 @vertex fn crownVertex(${vertexIndex}
   @location(0) position: vec3f,
@@ -1541,10 +1546,21 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
     bitangent *= frameNorm;
     var uv = barkUv;
 ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, torn || heart);
+    let skinNear = select(1.0 - smoothstep(${BARK_SKIN.from}.0, ${BARK_SKIN.to}.0, in.vTreeDist), 0.0, torn || heart);
+    var other = vec2f(0.0); var both = 0.0;
+    if (skinNear > 0.0) {
+      // (patches of a metre or so)
+      let which = skinNoise(in.vBole * vec3f(1.25, 0.9, 1.25) + in.vTreeSeed * 53.0).w - 0.5;
+      other = select(vec2f(0.37, 0.43), vec2f(-0.37, -0.43), which > 0.0);
+      if (which > 0.0) { barkUv += vec2f(0.37, 0.43); uv = barkUv; }
+      both = 1.0 - smoothstep(0.0, 0.05, abs(which));
+    }
     if (close > 0.0) {
       let view = barkView(geometryPosition, normal, uvX, uvY, close);
+      // (where a line of sight comes out again the depth pass has cut the outline already)
+      // Two barks grown into each other: the one that stands out further shows, and each sinks away from where they meet.
+      if (both > 0.0 && barkDepth(barkUv + other, view.level) + 1.0 - both < barkDepth(barkUv, view.level)) { barkUv += other; other = -other; }
       let at = barkHit(view, geometryViewDir, normal, barkUv);
-      if (!at.hit) { discard; }
       uv = at.uv;
       open = barkSun(view, lights.directionalLights[0].direction, normal, at);
     }` : '    let close = 0.0;'}
@@ -1555,11 +1571,17 @@ ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, t
       colour = mix(colour, textureSampleGrad(barkColor, barkSampler, uv * other, layer, uvX * other, uvY * other), turns.share);
       detail = mix(detail, textureSampleGrad(barkDetail, barkDetailSampler, uv * other, layer, uvX * other, uvY * other), turns.share);
     }
+${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
+    if (both > 0.0) {
+      colour = mix(colour, textureSampleGrad(barkColor, barkSampler, uv + other, layer, uvX, uvY), both);
+      detail = mix(detail, textureSampleGrad(barkDetail, barkDetailSampler, uv + other, layer, uvX, uvY), both);
+    }` : ''}
     let lumaW = vec3f(0.2126, 0.7152, 0.0722);
     var albedo = colour.rgb / max(dot(U.uBarkMean, lumaW), 1e-3) * in.vColor.rgb
       * vec3f(1.0 + rB * 0.10, 1.0 + rB * 0.08, 1.0 + rB * 0.06);
     roughness = detail.b;
     occlusion = detail.a;
+    ${tier.name === 'near' ? 'var skinSlope = vec3f(0.0); var skinTilt = vec3f(0.0); var skinRough = 0.0;' : ''}
     if (torn) {
       // the soil of this ground, and what of it sticks to the roots
       let soil = U.uTreeFloor * vec3f(1.2, 1.0, 0.86);
@@ -1599,16 +1621,21 @@ ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, t
       let aspect = outward.y*sign(U.uTreeOrigin.y);
       let damp = saturate(.47+.38*aspect+.21*U.uFilm.x+.22*(broad-.5));
       let colonies = smoothstep(.66,.84,.21*patches+.63*flakes+.16*broad+.09*damp)
-        * (1.0-smoothstep(2.4,6.8,above)) * (1.0-soil) * close;
+        * (1.0-smoothstep(2.4,6.8,above)) * (1.0-soil) * close${tier.name === 'near' ? ' * (1.0 - skinNear)' : ''};
       let fissure = smoothstep(.48,.83,1.0-colour.a) * (.44+.56*broad);
       albedo *= (1.0-(.37+.23*U.uFilm.x)*fissure) * (1.0+close*.52*(grain.a-.5));
       albedo = mix(albedo,albedo*vec3f(1.11,1.23,.84)+vec3f(.047,.054,.023)*grain.a,colonies*.74);
-      let moss = U.uTreeMoss.a*(.41+.67*damp)*(1.0-soil)*(1.0-smoothstep(.22,1.7+1.4*broad,above))
+${tier.name === 'near' ? `      if (skinNear > 0.0) {
+        let step = max(length(posX), length(posY));
+        let skin = barkSkin(in.vBole, albedo, saturate(1.4 * colour.a - 0.2), above, in.vTreeSeed, damp, step, skinNear);
+        albedo = skin.albedo; skinSlope = skin.slope; occlusion *= skin.shade; skinRough = skin.rough;
+      }` : ''}
+      let moss = ${tier.name === 'near' ? '(1.0 - skinNear) * ' : ''}U.uTreeMoss.a*(.41+.67*damp)*(1.0-soil)*(1.0-smoothstep(.22,1.7+1.4*broad,above))
         * smoothstep(.5,.8,broad*.39+patches*.21+flakes*.46);
       albedo = mix(albedo,U.uTreeMoss.rgb*(.25+1.17*flakes),moss*.71);
       albedo = mix(albedo,U.uTreeFloor*(.6+.81*flakes),soil*.66);
       occlusion *= mix(.78,1.0,smoothstep(.0,.32,above));
-      roughness = mix(roughness, 0.97, max(colonies, max(soil, moss)));
+      roughness = mix(roughness, 0.97, max(colonies, max(soil, ${tier.name === 'near' ? 'max(moss, skinRough)' : 'moss'})));
     }
     // fresh wood, pale and stringy, at a break and just inside it
     let raw = max(select(0.0, 1.0, heart), 1.0 - smoothstep(0.02, 0.16, in.vCut - splinter(in.vTreeUv.x)));
@@ -1622,7 +1649,14 @@ ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, t
     // the normal map; OpenGL green points up the image, against v
     let bump = mix(0.55, 1.0, 1.0 - smoothstep(30.0, 90.0, in.vTreeDist));
     let slope = (detail.xy * 2.0 - 1.0) * vec2f(1.0, -1.0) * (bump * select(1.0, 2.0, earth)) * step(1e-4, frameScale);
-    normal = normalize(tangent * slope.x + bitangent * slope.y + normal * sqrt(max(1.0 - dot(slope, slope), 0.04)));
+${tier.name === 'near' ? `    if (skinNear > 0.0) {
+      // (its slope is that of a height in the tree's own space: across the screen it is what that space does there)
+      let rise = vec2f(dot(skinSlope, dpdx(in.vBole)), -dot(skinSlope, dpdy(in.vBole)));
+      let area = dot(posX, crossY);
+      skinTilt = (crossY * rise.x + crossX * rise.y) / select(max(area, 1e-10), min(area, -1e-10), area < 0.0);
+      skinTilt *= min(1.0, 0.9 / max(length(skinTilt), 1e-4));
+    }` : ''}
+    normal = normalize(tangent * slope.x + bitangent * slope.y + normal * sqrt(max(1.0 - dot(slope, slope), 0.04))${tier.name === 'near' ? ' - skinTilt' : ''});
   }
   let outgoingLight = lightTree(TreeSurface(diffuseColor.rgb, normal, roughness, occlusion, leafK,
     in.vTreeStand.y, in.vTreeStand.z, in.vTreeStand.w, transmission, open), geometryPosition, geometryViewDir,
@@ -1663,6 +1697,7 @@ export function farFloraUniforms(material, fieldUniforms) {
     },
     map: { get value() { return material.map; } },
     leafDetail: { get value() { return material.map?.userData.leafDetail; } },
+    skinCube: { get value() { return skinCube(); } },
     // (leaf-sprigs.js sets both when it has leaves for this tree)
     uLeafReach: { value: new THREE.Vector4(0, 0, 0, 0) },
     leafTable: { value: null },
@@ -1716,7 +1751,7 @@ export function portFarFlora(material, tier, fieldUniforms) {
       { binding: 3, uniform: 'uBarkColor', kind: 'array', sampler: { binding: 4 } },
       { binding: 5, uniform: 'uBarkDetail', kind: 'array', sampler: { binding: 6 } },
       { binding: 7, uniform: 'uStrikes', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
-      ...(tier.name === 'near' ? [{ binding: 8, uniform: 'leafDetail', kind: '2d' }] : []),
+      ...(tier.name === 'near' ? [{ binding: 8, uniform: 'leafDetail', kind: '2d' }, { binding: 9, uniform: 'skinCube', kind: '3d', sampler: { binding: 11 } }] : []),
       ...(tier.name === 'near' && tier.gpuOwner ? [{ binding: 10, uniform: 'leafTable', kind: '2d', sampleType: 'unfilterable-float', texelData: true }] : []),
     ],
     // the same tree with the real leaves of its sprigs, for leaf-sprigs.js
