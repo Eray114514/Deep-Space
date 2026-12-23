@@ -44,6 +44,11 @@ export function sampleNormal(p, { x, y, z }, cutoff, eps, out) {
 }
 
 // Two complete rows followed by the two columns without duplicate corners.
+// How far the two diagonals of a cell `size` metres wide may disagree about its
+// middle before the ground itself is asked which of them the ridge follows. The
+// widest cells would follow neither and the smallest need not.
+export const foldGap = (size) => (size >= 6 && size <= 360 ? size * .075 : 0);
+
 export function rimOffset(i, j, n) {
   return 3 * (j === 0 ? i : j === n ? n + 1 + i : (i === 0 ? 2*n + 1 : 3*n) + j);
 }

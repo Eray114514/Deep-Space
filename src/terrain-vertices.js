@@ -2,7 +2,7 @@
 // Keep double positions until rebasing. Only numeric arrays cross the thread
 // boundary. The module worker has no import map, so use the shared core.
 import * as THREE from '../vendor/three.core.js';
-import { cubeFaces as FACE_FN, sampleNormal, rimOffset } from './terrain-grid.js';
+import { cubeFaces as FACE_FN, foldGap, sampleNormal, rimOffset } from './terrain-grid.js';
 
 const _p0 = new THREE.Vector3();
 const _p1 = new THREE.Vector3();
@@ -85,10 +85,11 @@ function* packAttributes(count, definitions) {
 // height only when the two diagonals disagree enough to affect a ridge.
 // Preserve the parent's crease through every child it traverses. Otherwise
 // even a child fully morphed to its parent would cut across that crease.
-function* ridgeDiagonals(p, node, n, parent, heights, frequency, relief) {
+function* ridgeDiagonals(p, node, n, parent, heights, frequency, relief, middles) {
   const size = node.size / n;
   const inherited = parent?.diagonals;
-  const probe = size >= 6 && size <= 360 && relief > size * 2;
+  const gap = foldGap(size);
+  const probe = gap > 0 && relief > size * 2;
   if (!heights || !parent || (!inherited && !probe)) return null;
   const ratio = 2 * n / parent.cells;
   if (!Number.isInteger(ratio)) return null;
@@ -105,10 +106,14 @@ function* ridgeDiagonals(p, node, n, parent, heights, frequency, relief) {
         const a = 2 * (j * (n + 1) + i), c = a + 2 * (n + 1);
         const bc = (heights[a + 2] + heights[c]) * .5;
         const ad = (heights[a] + heights[c + 2]) * .5;
-        if (Math.abs(ad - bc) < size * .075) continue;
-        project(node.u0 + (node.u1 - node.u0) * ((i + .5) / n),
-          node.v0 + (node.v1 - node.v0) * ((j + .5) / n), _dirV).normalize();
-        const h = p.height(_dirV, frequency);
+        if (Math.abs(ad - bc) < gap) continue;
+        // The card has told of most of them along with the corners
+        let h = middles ? middles[j * n + i] : NaN;
+        if (h !== h) {
+          project(node.u0 + (node.u1 - node.u0) * ((i + .5) / n),
+            node.v0 + (node.v1 - node.v0) * ((j + .5) / n), _dirV).normalize();
+          h = p.height(_dirV, frequency);
+        }
         if (Math.abs(h - ad) >= Math.abs(h - bc)) continue;
       } else if (!flip) continue;
       diagonals ??= new Uint8Array(n * n);
@@ -553,7 +558,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
     if ((i & 127) === 127) yield;
   }
 
-  const diagonals = yield* ridgeDiagonals(p, node, N, parent, aSurfaceHeight, maxFreq, maxHeight - minHeight);
+  const diagonals = yield* ridgeDiagonals(p, node, N, parent, aSurfaceHeight, maxFreq, maxHeight - minHeight, grid?.middles);
   return { ...attributes, shadow, relativePositions, normals, edges, skirtEdgeIds, diagonals,
     maxMorphHeightDelta, maxMorphDelta: Math.sqrt(maxMorphDeltaSq), minHeight, maxHeight, maxBakedDepth };
 }

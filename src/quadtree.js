@@ -271,6 +271,10 @@ export function flushChunkQueue(budgetMs = 7) {
   // winner is in flight, commit ready siblings first, then other ready work
   // on the same body. Never spin or recompute a whole grid during a frame.
   priorityEpoch++;
+  // Ground that has fallen far behind the eye is worth a longer frame or two
+  const behind = buildQueue.some(({ lod }) => lod.focused && (lod.startupPriority || lod.groundLodDeficit > 2));
+  prefetch.behind = behind;
+  prefetch.survey(buildQueue, behind ? 8 : 2);
   prefetch.pump(buildQueue, activeBuildJob?.node ?? pausedBuildJob?.node);
   // A slow synchronous tile can span many frames. Let at most one
   // worker mesh pass it per flush, then resume the exact generator.
@@ -296,7 +300,11 @@ export function flushChunkQueue(budgetMs = 7) {
   let preparedBytes = 0;
   const draining = buildQueue.length >= 48 && budgetMs <= 8 && prefetch.jobs.size >= 16
     && buildQueue.some(n => n.lod.focused && !n.lod.startupPriority && rapidApproach(n.lod.motion));
-  let built = 0;
+  // To publish what a worker has meshed takes a tenth of a millisecond or two: as many
+  // as the uploads allow, whatever has become of the budget
+  const most = behind ? 40 : draining || buildQueue.length >= 200 ? 10 : 6;
+  const meshed = (node) => !!node && !!prefetch.jobs.get(node)?.values?.vertices;
+  let built = 0, begun = false;
   while (buildQueue.length) {
     // A full sort of 1–2k moving priorities every frame cost more than the
     // one or two chunks we normally build. Select only the best entry needed
@@ -317,8 +325,10 @@ export function flushChunkQueue(budgetMs = 7) {
           e.priorityEpoch = priorityEpoch;
           e.urgent = blocksGround(e);
           e.priority = buildPriority(e);
-          e.ready = !!prefetch.jobs.get(e)?.values;
+          e.ready = prefetch.ready(e);
+          e.foreseen = !!e.parent && !e.parent.mesh && prefetch.told(e);
         }
+        if (e.foreseen) continue;
         const prio = e.priority - (e.parent === preferredBuildParent ? (e.urgent ? 400 : 1e5) : 0);
         if (prio < readyPriority && e.ready) {
           readyPriority = prio;
@@ -331,16 +341,16 @@ export function flushChunkQueue(budgetMs = 7) {
       }
       if (bestIndex < 0) break;
       let node = buildQueue[bestIndex];
-      const task = prefetch.jobs.get(node);
-      if (!task?.values && node.lod.focused && !node.lod.startupPriority) {
+      const task = prefetch.jobs.get(node), told = prefetch.told(node);
+      if (!prefetch.ready(node) && node.lod.focused && (told || !node.lod.startupPriority)) {
         // Land and water have separate LOD objects but share the same
         // motion on the focused body. Never let a paired surface jump
         // ahead of a ground blocker.
         const paired = draining && node.lod.motion && ready?.lod.focused
           && ready.lod.motion === node.lod.motion && !ready.lod.startupPriority;
-        if ((ready?.lod === node.lod || paired) && (!node.urgent || ready.urgent)) node = ready;
-        else if (Number.isFinite(budgetMs) && task && performance.now() - task.started
-          < (node.urgent ? 120 : 650)) {
+        if (told && meshed(ready)) node = ready;
+        else if ((ready?.lod === node.lod || paired) && (!node.urgent || ready.urgent)) node = ready;
+        else if (Number.isFinite(budgetMs) && prefetch.waiting(node, node.urgent)) {
           // The blocker is still running in a worker. Release completed
           // vertex payloads from this tree instead of filling the pool.
           // No synchronous sampling, cross-tree work or extended timeout.
@@ -350,9 +360,10 @@ export function flushChunkQueue(budgetMs = 7) {
         // If workers are actively supplying this LOD, avoid starting
         // another many-frame noise job just before their next delivery.
         // A ground blocker or a stalled pool always gets a fallback.
-        else if (!task && Number.isFinite(budgetMs) && node.lod.parallelSampling && !blocksGround(node)
-          && (built || prefetch.delivering(node.lod, t0))) break;
+        else if (!task && Number.isFinite(budgetMs) && (told || (node.lod.parallelSampling && !blocksGround(node)
+          && (built || prefetch.delivering(node.lod, t0))))) break;
       }
+      if (begun && performance.now() >= deadline && !meshed(node)) break;
       // Bound the publication burst by vertex footprint as well as tile
       // count. A fine land grid is much larger than an orbital water grid.
       const vertices = prefetch.jobs.get(node)?.values?.vertices;
@@ -375,6 +386,7 @@ export function flushChunkQueue(budgetMs = 7) {
       activeBuildJob.prepared = true;
     }
     const job = activeBuildJob;
+    begun = true;
     // Amortize the GPU upload burst too. The ready meshes can otherwise
     // exhaust an entire frame of staging buffers in a single CPU slice.
     if (job.prepared) prepared++;
@@ -394,8 +406,10 @@ export function flushChunkQueue(budgetMs = 7) {
     // A partial chunk consumed this frame's budget. Keeping it active avoids
     // throwing away sampled vertices, while the next frame resumes exactly
     // where this one stopped.
-    if (activeBuildJob || performance.now() >= deadline || (budgetMs <= 8 && prepared >= (draining ? 10 : 6))) break;
+    if (activeBuildJob || (budgetMs <= 8 && prepared >= most) || (performance.now() >= deadline && !job.prepared)) break;
   }
+  // The parts of what has just been built can go to the workers at once
+  if (built) prefetch.pump(buildQueue, activeBuildJob?.node ?? pausedBuildJob?.node);
   return built;
 }
 
@@ -470,6 +484,7 @@ export class ChunkedLOD {
     this.roots = [];
     this._frame = 0;
     this._camCell = null;
+    this.foresight = 0;
     this.groundLodDeficit = 0;
     this.pendingBuilds = 0;
     this.sampleHits = 0;
@@ -629,7 +644,10 @@ export class ChunkedLOD {
     this.levelCells.fill(0);
     this.levelScales.fill(0);
     this._deferMorphUpload = true;
+    // Tiles that this walk may ask for before their parents are built
+    this.foresight = this.focused ? (this.startupPriority ? 240 : 96) : 0;
     try {
+      this.reachDown();
       for (const root of this.roots) this.process(root);
     } finally {
       this._deferMorphUpload = false;
@@ -694,6 +712,11 @@ export class ChunkedLOD {
     if (!groundNode.mesh || groundNode.level < targetLevel) {
       this.groundLodDeficit = Math.max(1, targetLevel - groundNode.level);
       this.markBlockingDeps(groundNode);
+      // and the rungs foreseen below it
+      for (let node = groundNode; node.children && node.level < targetLevel - 1;) {
+        node = node.children[2 * (this._camCell.v >= (node.v0 + node.v1) * 0.5) + (this._camCell.u >= (node.u0 + node.u1) * 0.5)];
+        this.markBlockingDeps(node);
+      }
       return;
     }
     if (clearance < 500 && groundNode.level >= 3) {
@@ -719,6 +742,25 @@ export class ChunkedLOD {
           }
         }
       }
+    }
+  }
+
+  // The ladder of tiles under the eye, all of it at once: what the card samples
+  // needs no parent, so that not every rung has to wait for the one above it.
+  reachDown() {
+    const cell = this._camCell;
+    if (!cell || this.foresight <= 0) return;
+    const height = this._cameraClearance - (this.descentLead || 0);
+    for (let node = this.roots[cell.face]; node.level < this._levelCap;) {
+      const scale = this.planet.lodDistanceScaleAtLevel
+        ? this.planet.lodDistanceScaleAtLevel(node.level) : this.planet.lodDistanceScale || 1;
+      if (height >= node.size * Math.max(1.25, SPLIT * scale)) return;
+      if (!node.children) {
+        if (this.foresight <= 0 || !prefetch.foretells(node)) return;
+        this.createChildren(node);
+      }
+      if (!node.splitActive) this.synchronizeBalancePeers(node);
+      node = node.children[2 * (cell.v >= (node.v0 + node.v1) * 0.5) + (cell.u >= (node.u0 + node.u1) * 0.5)];
     }
   }
 
@@ -906,8 +948,9 @@ export class ChunkedLOD {
     this.setMorph(node, m, !!this._deferMorphUpload);
   }
 
-  process(node) {
-    node.processedFrame = this._frame;
+  // `ahead`: a tile that is not on show yet, looked at for what it is to be broken up into
+  process(node, ahead = false) {
+    if (!ahead) node.processedFrame = this._frame;
     const d = this.nodeDistance(node);
     const px = (node.size / Math.max(d, 1)) * PX_PER_RAD;   // apparent size
     const nodeGridCells = this.levelCells[node.level] ||= this.planet.gridCellsAtLevel
@@ -998,8 +1041,12 @@ export class ChunkedLOD {
       || (!forcedAcrossFace && (outsideLead || (!groundWantSplit && d > node.size * mergeDistance && !screenRetainSplit)));
     const keepSplit = wantSplit || (node.splitActive && !wantMerge);
 
-    if (!node.mesh) {
+    if (!node.mesh || ahead) {
       enqueueBuild(node);
+      if (wantSplit && this.foresight > 0 && node.level < this._levelCap && (node.children || prefetch.foretells(node))) {
+        if (!node.children) this.createChildren(node);
+        for (const c of node.children) this.process(c, true);
+      }
       return;
     }
     if (!node.children && !beyond && node.level < this._levelCap && (!outsideLead || forcedAcrossFace)) {
@@ -1075,6 +1122,7 @@ export class ChunkedLOD {
         for (const c of node.children) this.process(c);
         return;
       }
+      if (wantSplit && !node.splitActive && this.foresight > 0) for (const c of node.children) this.process(c, true);
 
       if (node.splitActive && wantMerge && node.mesh) {
         // truly sub-pixel: swap at once — nobody can resolve it, and departing
@@ -1160,6 +1208,7 @@ export class ChunkedLOD {
   }
 
   createChildren(node) {
+    this.foresight -= 4;
     node.children = [];
     for (let dy = 0; dy < 2; dy++) {
       for (let dx = 0; dx < 2; dx++) {
