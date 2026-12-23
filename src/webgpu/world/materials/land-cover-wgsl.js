@@ -3,12 +3,14 @@
 // slope, aspect, moisture and where water has cut (colours: palette.js).
 import { Vector3 } from 'three';
 import { CLAY, LAND, OWN, landPalette } from '../../../landform/palette.js';
+import { SILTY } from '../../../landform/channel.js';
 
 export const LAND_LAYOUT = [['uGroundPage', 'vec4f'], ['uLand', `array<vec3f, ${LAND.length}>`]];
 
 export const landColours = (pal) => landPalette(pal).map((c) => new Vector3(...c));
 
 export const LAND_COVER_WGSL = /* wgsl */`
+const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_SHOWS = vec3f(${SILTY.shows});
 ${LAND.map(([name], i) => `const LAND_${name.toUpperCase()}: i32 = ${i};`).join('\n')}
 struct LandCover {
   colour: vec3f,
@@ -113,7 +115,7 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   if (h < 16.0) {
     let sheltered = terrainField(p * 0.00071 + 13.6); let top = mix(1.7, 6.0, 1.0 - sheltered);
     out.strand = (1.0 - smoothstep(top * 0.5, top, h + broken * 1.6)) * (1.0 - smoothstep(0.22, 0.46, tilt)) * min(1.0, 120.0 / metres)
-      * max(smoothstep(30.0, 190.0, g.river * (1.0 + 1.1 * broken)), 1.0 - smoothstep(0.0, 0.9, h));
+      * max(smoothstep(30.0, 190.0, g.river * (1.0 + 1.1 * broken)), (1.0 - smoothstep(0.0, 0.9, h)) * smoothstep(-6.0, 70.0, g.river));
     out.stony = saturate(smoothstep(0.10, 0.26, tilt + 0.10 * (sheltered - 0.5)) + 0.8 * smoothstep(top * 0.3, top * 0.55, h) * smoothstep(0.5, 0.7, c));
     out.colour = mix(out.colour, mix(U.uLand[LAND_BEACH] * (0.86 + 0.28 * c), rubble * 1.05, out.stony), out.strand);
   }
@@ -128,7 +130,8 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
     let edge_ = smoothstep(-0.45, -0.10, g.rel); let torn_ = max(smoothstep(0.50, 0.95, bank_), smoothstep(0.26, 0.42, tilt) * edge_) * (1.0 - smoothstep(0.9, 2.2, g.rel)) * near_;
     out.colour = mix(out.colour, U.uLand[LAND_EARTH] * (0.62 + 0.4 * d), 0.8 * torn_);
     out.bar = (1.0 - smoothstep(top - 0.10, top + 0.16, g.rel)) * far_ * (1.0 - max(smoothstep(0.15, 0.31, bank_), smoothstep(0.17, 0.32, tilt) * edge_) * near_);
-    out.colour = mix(out.colour, mix(U.uLand[LAND_PALE], U.uLand[LAND_BEACH], 0.12) * (0.50 + 0.34 * d), 0.94 * out.bar);
+    // (by the sea there is mud, no stones)
+    out.colour = mix(out.colour, mix(mix(U.uLand[LAND_PALE], U.uLand[LAND_BEACH], 0.12) * (0.50 + 0.34 * d), U.uLand[LAND_EARTH] * (0.70 + 0.35 * d), 0.85 * (1.0 - smoothstep(1.2, 5.0, h))), 0.94 * out.bar);
     out.rock *= 1.0 - out.bar; out.scree *= 1.0 - out.bar;
   }
   return out;
@@ -140,10 +143,12 @@ fn looseGround(cover: LandCover, ground: f32, grain: f32, lw: ptr<function, arra
 // path: metres of water the light has come through, down to the bed and back.
 // It runs clear out of the mountains and has the soil of the lowlands in it.
 fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32) -> vec3f {
-  let murk = smoothstep(0.42, 0.95, terrainField(up * U.uPlanetR * 0.0000137 + 3.3) + 0.36 * (1.0 - smoothstep(80.0, 1100.0, h)));
-  let left = exp(-mix(vec3f(0.42, 0.17, 0.22), vec3f(0.80, 0.74, 1.10), murk) * path);
-  // (stones under water are as dark as wet ones)
-  return bed * vec3f(0.57, 0.58, 0.51) * left + mix(vec3f(0.005, 0.016, 0.014), vec3f(0.028, 0.028, 0.015), murk) * (1.0 - left);
+  // (never the same amount of it from one bank to the other)
+  let place = up * U.uPlanetR; let cloud = 0.6 * terrainField(place * 0.0093 + 7.7) + 0.4 * terrainField(place.zxy * 0.031 + 1.9) - 0.5;
+  let murk = max(smoothstep(0.42, 0.95, terrainField(place * 0.0000137 + 3.3) + 0.36 * (1.0 - smoothstep(80.0, 1100.0, h)) + 0.45 * cloud), 1.0 - smoothstep(2.0, 45.0, h));
+  let left = exp(-mix(vec3f(0.42, 0.17, 0.22), SILTY_DIMS, murk) * path);
+  // (stones under water are as dark as wet ones, and in the lowlands they lie under mud and weed)
+  return bed * mix(vec3f(0.34, 0.33, 0.21), vec3f(0.57, 0.58, 0.51), smoothstep(30.0, 420.0, h)) * left + mix(vec3f(0.009, 0.030, 0.025), SILTY_SHOWS, murk) * (1.0 - left);
 }
 fn seenFromAbove(scan: vec3f, slope: f32) -> vec3f { return scan; }
 

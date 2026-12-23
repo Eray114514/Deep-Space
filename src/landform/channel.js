@@ -11,6 +11,9 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t *
 // where it hardly falls, close together where it falls fast. There it is
 // narrower too, and keeps straight on: TORRENT is from which fall to which.
 export const TORRENT = [0.012, 0.05];
+// Water that carries soil: how much of red, green and blue is lost to a metre
+// of it, and its own colour where one sees no further. So it is by the sea.
+export const SILTY = { dims: [0.80, 0.74, 1.10], shows: [0.078, 0.077, 0.045] };
 // From riffle to riffle, in half widths, slow and fast, and metres on top. A
 // bend has a riffle at either end of it and its pool in the middle.
 export const RIFFLE = [11, 5.5, 8];
@@ -18,7 +21,7 @@ export const RIFFLE = [11, 5.5, 8];
 // how much of the valley floor they may take; how far the loops hang over.
 export const LOOP = [0.27, 0.07, 0.52, 0.8];
 // No two bends are alike: their length and reach change over so many of them.
-export const VARIED = [1.1, 3.7, 0.28, 2.3];
+export const VARIED = [1.6, 4.3, 0.42, 2.7];
 // Deepest point of the bed, from the half width; pools and riffles of that
 export const DEEP = [0.29, 0.7], POOLS = [0.5, 1.5];
 // Height of the banks above the water, from the half width
@@ -30,8 +33,8 @@ export const SLOPES = [0.34, 1.15, 2.3, 40];
 // Along a torrent it takes so many metres to rise by one
 export const MARGIN = 10;
 // The water's edge wanders: over these lengths, by this share of them, but no
-// more than this share of the half width.
-export const EDGES = [420, 150, 55, 20, 8], EDGE = [0.07, 0.17];
+// more than this share of the half width and so many metres.
+export const EDGES = [420, 150, 55, 20, 8], EDGE = [0.07, 0.17, 0.2];
 // The noise that moves a whole river about on the floor of its valley
 export const DRIFT = [[7000, 0.32, 0.20], [2400, 0.32, 0.20], [760, 0.16, 0.20]];
 
@@ -39,6 +42,21 @@ export const DRIFT = [[7000, 0.32, 0.20], [2400, 0.32, 0.20], [760, 0.16, 0.20]]
 // over from the one into the other across so many metres.
 export const MERGE = 12;
 
+// Here and there the water stands on the floor of a valley, where its rivers
+// meet: a lake. `floor` is how much of the floor it takes to either side, `long`
+// how many times as far it reaches up and down the valley, `most` metres at
+// the most, and no further than its river falls by `drop`. `share` of the places
+// have one, none where its river lies lower than `above` or it would itself stand
+// lower than `least`. A slope that stands CLIFF over the
+// water is its shore.
+export const LAKES = { floor: 0.95, long: 1.9, most: 680, drop: 0.9, share: 0.3, above: 9, least: 4 }, CLIFF = 7.5;
+// Half the width of the one at a node of the map: its valley's floor is `w` wide to
+// either side, its river leaves it falling so steeply; `h` is a random number.
+export function pond(w, steep, bed, h) {
+  if (!(bed > LAKES.above) || (h & 1023) > LAKES.share * 1023) return 0;
+  const a = Math.min(LAKES.floor * w, LAKES.drop / (steep + 1e-5), LAKES.most) * (0.55 + 0.45 * (h >>> 10 & 1023) / 1023);
+  return a > 36 ? a : 0;
+}
 export const bankHeight = (half) => BANKS[0] + BANKS[1] * Math.sqrt(half);
 export const depthOf = (half) => DEEP[0] * Math.pow(half, DEEP[1]);
 

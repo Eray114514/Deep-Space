@@ -102,6 +102,9 @@ export function scrubChance(p, dir, ground, moist, cover, steep) {
   chance = mix(chance, 0.045 + 0.17 * ramp(-0.10, 0.40, lie), wood) + 0.26 * ramp(0.04, 0.24, cover) * (1 - ramp(0.38, 0.66, cover)) * ramp(-0.30, 0.25, lie);
   const bank = (1 - ramp(16, 52, ground.river)) * (1 - 0.7 * wood);
   chance = Math.max(chance, bank * (0.05 + 0.60 * ramp(-0.20, 0.34, lie) * (0.3 + 0.7 * knot)));
+  // right beside the water they stand closest, and lean over it
+  const brim = (1 - ramp(3.5, 12, ground.river)) * (1 - 0.6 * wood) * (1 - 0.6 * desert);
+  chance = Math.max(chance, brim * (0.14 + 0.56 * ramp(-0.42, 0.12, lie) * (0.4 + 0.6 * knot)));
   // behind a beach: none that the sea still reaches, then a belt of its own
   const dune = 1 - ramp(7, 15, sea);
   chance = Math.max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
@@ -160,6 +163,8 @@ fn scrubChance(d: vec3f, ground: vec4f, above: f32, moist: f32, cover: f32, stee
   chance = mix(chance, 0.045 + 0.17 * ramp(-0.10, 0.40, lie), wood) + 0.26 * ramp(0.04, 0.24, cover) * (1.0 - ramp(0.38, 0.66, cover)) * ramp(-0.30, 0.25, lie);
   let bank = (1.0 - ramp(16.0, 52.0, ground.y)) * (1.0 - 0.7 * wood);
   chance = max(chance, bank * (0.05 + 0.60 * ramp(-0.20, 0.34, lie) * (0.3 + 0.7 * knot)));
+  let brim = (1.0 - ramp(3.5, 12.0, ground.y)) * (1.0 - 0.6 * wood) * (1.0 - 0.6 * desert);
+  chance = max(chance, brim * (0.14 + 0.56 * ramp(-0.42, 0.12, lie) * (0.4 + 0.6 * knot)));
   let dune = 1.0 - ramp(7.0, 15.0, sea);
   chance = max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
   var jungle = 0.0; if (cover > 0.08) { jungle = rainforest(d, land, moist) * ramp(0.08, 0.40, cover); }
