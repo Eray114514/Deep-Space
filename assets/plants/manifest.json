@@ -1,0 +1,52 @@
+{
+  "plants": {
+    "bracken_fern": {
+      "file": "bracken_fern.b5e2062e.glb",
+      "height": 1.023,
+      "variants": 5,
+      "name": "bracken fern"
+    },
+    "grass_clumps": {
+      "file": "grass_clumps.918dae45.glb",
+      "height": 0.452,
+      "variants": 4,
+      "name": "tussock grass"
+    },
+    "lady_fern": {
+      "file": "lady_fern.1d7a6117.glb",
+      "height": 0.926,
+      "variants": 5,
+      "name": "lady fern"
+    },
+    "leafy_weeds": {
+      "file": "leafy_weeds.7e6d68c5.glb",
+      "height": 0.136,
+      "variants": 5,
+      "name": "leafy weeds"
+    },
+    "leather_fern": {
+      "file": "leather_fern.e0489ac8.glb",
+      "height": 0.573,
+      "variants": 4,
+      "name": "leather fern"
+    },
+    "money_plant": {
+      "file": "money_plant.c65b25ee.glb",
+      "height": 0.244,
+      "variants": 4,
+      "name": "creeping pothos"
+    },
+    "tundra_grass": {
+      "file": "tundra_grass.c9aae9c3.glb",
+      "height": 0.501,
+      "variants": 4,
+      "name": "sedge and fell grass"
+    },
+    "white_windflower": {
+      "file": "white_windflower.00cc0680.glb",
+      "height": 0.426,
+      "variants": 4,
+      "name": "wood anemone"
+    }
+  }
+}

@@ -1,11 +1,18 @@
-// Scanned plants the plant field sets on the ground (src/plant-field.js):
-// ferns and broad-leaved weeds under trees, flowers and tussocks in the grass.
+// The packages of the plants on the ground (src/plant-field.js).
+//
+// Most are grown, not scanned: tools/grow-ground-plants.mjs writes them to
+// assets/plants/, in the repository.
+export const PLANTS_GROWN = '/assets/plants/';
+
+// The scans: ferns and broad-leaved weeds, flowers and tussocks. The game still
+// draws those the plant field marks as scans (the poppy and the philodendron);
+// the others were what stood there before, and are kept to compare with.
 //
 // All are Quixel Megascans from Fab. They are not in this repository: Megascans
 // may not be redistributed on their own. tools/import-megascans-plant.mjs turns
 // each download (assets-src/megascans/plants/) into the game's own package in
 // assets/fab/plant/, tools/publish-megascans.mjs uploads those to the asset
-// site, and a game that cannot fetch them simply has none of these plants.
+// site.
 //
 // A scan comes as several plants (variants), each at several levels of detail.
 // `variants` is how many of them the package keeps (an even pick through the

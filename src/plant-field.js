@@ -1,8 +1,8 @@
-// Scanned plants on the ground of a living world: ferns and broad-leaved
+// The plants on the ground of a living world: ferns and broad-leaved
 // weeds under its trees, flowers in drifts across its meadows, tussocks in the
 // grass and on the high ground. In the wet lowlands of its tropics the same
 // ground is rainforest floor: a carpet of heart-shaped leaves, ferns to the
-// waist, clumps of philodendron, and great fronds overhead.
+// waist, clumps of philodendron, and fronds as high as the chest.
 //
 // Where a plant stands is a pure function of the planet and a cell of its
 // surface, so a fern is where it was when you come back. Each kind grows where
@@ -10,9 +10,11 @@
 // of the land and the slope, the same fields the ground itself is painted by.
 // Inside that ground a kind keeps to drifts and colonies of its own.
 //
-// The meshes are the packages tools/import-megascans-plant.mjs writes
-// (src/plant-catalog.js says where they come from); a game that cannot fetch
-// them has none of these plants and no errors.
+// Most of the meshes are packages that tools/grow-ground-plants.mjs grows, leaf
+// by leaf, and come with the game. They took the place of scans, whose leaves
+// were pictures on a few bent cards. The poppy and the philodendron are still
+// scans, from the asset site (src/plant-catalog.js). A game that cannot fetch a
+// package has none of that plant and no errors.
 //
 // A plant is drawn at up to three levels: its mesh at arm's length, a lighter
 // mesh across a clearing, two crossed pictures of it beyond. Nothing appears
@@ -29,8 +31,8 @@
 import { groveAt, undergrowth } from './vegetation/grove.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
-import { loadSurfaceScan, prepareScans, scanManifest } from './surface-scan-library.js';
+import { PLANTS_GROWN, PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
+import { loadSurfaceScan, prepareScans, scanManifest, withinLanding } from './surface-scan-library.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { applyWindSway } from './shaders.js';
 import { VegetationFrame } from './vegetation-frame.js';
@@ -42,25 +44,28 @@ import { publishScanBatch } from './vegetation/scan-batch.js';
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-// What is drawn: a scanned plant, and how it is seen.
-//   near, mid, far   how far each level is drawn, in metres (no mid: two levels)
+// What is drawn: a plant, and how it is seen.
+//   near, mid, far   how far each level is drawn, in metres (no mid: two levels).
+//                    The near mesh has every leaf and pinna of the plant and is for
+//                    the few steps about the eye; in the middle one a frond is one sheet
 //   sway             how far it moves in the wind
 //   shade            how many of its levels cast a shadow
-//   tone, gain       how bright: a scan's leaf is as dark as a leaf is, and the grass
-//                    it stands in is the world's own. The plant is made up to `tone`
+//   scan             it is a scan, not one of the grown
+//   tone, gain       how bright: a leaf is as dark as a leaf is, and the grass it
+//                    stands in is the world's own. The plant is made up to `tone`
 //                    times as bright as that grass, a flower `gain` times as bright
-//                    as its scan. The colours are the scan's.
+//                    as it was grown. The colours stay the plant's own.
 const DRAWN = [
-  { id: 'lady_fern', near: 13, mid: 30, far: 95, sway: 0.045, shade: 1, tone: 0.62 },
-  { id: 'bracken_fern', near: 13, far: 95, sway: 0.05, shade: 1, tone: 0.66 },
-  { id: 'leather_fern', near: 10, mid: 24, far: 60, sway: 0.04, shade: 0, tone: 0.6 },
-  { id: 'leafy_weeds', near: 9, far: 40, sway: 0.02, shade: 0, tone: 1.0 },
-  { id: 'grass_clumps', near: 10, far: 55, sway: 0.07, shade: 0, tone: 0.9, fill: 0.42 },
-  { id: 'tundra_grass', near: 9, far: 60, sway: 0.07, shade: 0, tone: 1.15, fill: 0.32 },
-  { id: 'field_poppy', near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1 },
-  { id: 'white_windflower', near: 8, far: 100, sway: 0.07, shade: 0, gain: 2.0 },
-  { id: 'money_plant', near: 8, far: 40, sway: 0.02, shade: 0, tone: 0.74 },
-  { id: 'xanadu', near: 12, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
+  { id: 'lady_fern', near: 4, mid: 26, far: 95, sway: 0.045, shade: 2, tone: 0.52 },
+  { id: 'bracken_fern', near: 5, mid: 28, far: 95, sway: 0.05, shade: 2, tone: 0.56 },
+  { id: 'leather_fern', near: 3.5, mid: 20, far: 60, sway: 0.04, shade: 1, tone: 0.5 },
+  { id: 'leafy_weeds', near: 3.5, mid: 14, far: 40, sway: 0.02, shade: 1, tone: 0.78 },
+  { id: 'grass_clumps', near: 4.5, mid: 16, far: 55, sway: 0.07, shade: 1, tone: 0.8 },
+  { id: 'tundra_grass', near: 4.5, mid: 15, far: 60, sway: 0.07, shade: 1, tone: 1.0 },
+  { id: 'field_poppy', scan: true, near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1 },
+  { id: 'white_windflower', near: 4.5, mid: 13, far: 100, sway: 0.07, shade: 1, gain: 0.9 },
+  { id: 'money_plant', near: 3, mid: 11, far: 40, sway: 0.02, shade: 1, tone: 0.6 },
+  { id: 'xanadu', scan: true, near: 12, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
 ];
 
 const STEP = 1.5;            // the walker goes this far before the plants are handed out again
@@ -87,13 +92,24 @@ const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _up = new THREE.Vector
 const _extras = new THREE.Vector4();
 const _colour = new THREE.Color();
 const _lead = new THREE.Vector3();
-function directory() {
-  const choice = new URLSearchParams(globalThis.location?.search ?? '').get('plants');
-  if (choice === '0') return null;
-  return globalThis.__NMS_DEV_SERVER__ && choice !== 'published' ? PLANTS_LOCAL : PLANTS_PUBLISHED;
-}
+const asked = () => new URLSearchParams(globalThis.location?.search ?? '').get('plants');
+const grown = scanManifest('plants', () => (asked() === '0' ? null : PLANTS_GROWN));
+const scanned = scanManifest('plants', () => {
+  if (asked() === '0') return null;
+  return globalThis.__NMS_DEV_SERVER__ && asked() !== 'published' ? PLANTS_LOCAL : PLANTS_PUBLISHED;
+});
 
-const manifest = scanManifest('plants', directory);
+// Every plant with the library it is in. The grown do not wait long for a list of
+// scans that does not come: such a landing goes without those alone.
+const SCANS_MS = 4000;
+const manifest = () => Promise.all([grown(), withinLanding(scanned(), SCANS_MS)]).then(([own, scans]) => {
+  const plants = {};
+  for (const { id, scan } of DRAWN) {
+    const lib = scan ? scans : own;
+    if (lib?.plants[id]) plants[id] = { ...lib.plants[id], lib };
+  }
+  return Object.keys(plants).length ? { plants } : null;
+});
 
 // One plant of the catalogue: its variants, each a list of geometries from near to far.
 const plantIds = set => drawnPlants(set).map(spec => spec.id);
@@ -101,10 +117,11 @@ function drawnPlants(set) {
   return DRAWN.filter(spec => set.some(rule => rule.plant === spec.id));
 }
 
-function loadPlant(lib, id) {
-  if (!lib.plants[id]) return Promise.resolve(null);
+function loadPlant({ plants }, id) {
+  if (!plants[id]) return Promise.resolve(null);
+  const { lib, file } = plants[id];
   if (!lib.loaded.has(id)) {
-    lib.loaded.set(id, loadSurfaceScan(loader, lib.base + lib.plants[id].file).then((gltf) => {
+    lib.loaded.set(id, loadSurfaceScan(loader, lib.base + file).then((gltf) => {
       const variants = [];
       let leaf = null, far = null;
       gltf.scene.traverse((node) => {
@@ -250,14 +267,7 @@ export class PlantField {
       let material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
         map: last ? asset.far : asset.leaf, alphaTest: last ? 0.3 : 0.38 });
       material = applyWindSway(material, spec.sway, true, frame);
-      // Both meshes share a pose. Return to the scan before any part
-      // of the flat photograph can appear, including band jitter.
-      if (!last && spec.id.endsWith('_fern')) material.userData.fernEnd = midBand ? kind.outer : kind.inner;
       const mean = (last ? asset.about.farMean : asset.about.mean) || asset.about.mean;
-      // The finest scanned stems contain almost black texels. Pull them
-      // toward the opaque texels' own mean, preserving the patch's mean
-      // lightness from mesh to billboard, even at the edge of a dry area.
-      if (spec.fill && mean) material.userData.tuftFill = new THREE.Vector4(...mean, spec.fill);
       // All variants at this level share the same interaction frame.
       // Synchronise after the last footstep but only once per material
       // and pass. A per-mesh hook disables shared bindings in WebGPU.
