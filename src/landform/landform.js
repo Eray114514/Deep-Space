@@ -109,6 +109,9 @@ const NODES = 8192, NODE = 16;
 // no more from so many on. So steeply the shore rises that decides what the sea
 // keeps bare: further from the water ground counts as high as that would be. What
 // counts for higher than this is out of its reach.
+// The sea has levelled the ground from this far under it to this high over it (all but so
+// much): swells left there would be a fringe of islets and pools on every low coast.
+export const WASHED = [1.5, 7, 0.12];
 export const COAST = [1.2, 2.4], STRAND = 0.04, ASHORE = 16, PACE = 160;
 // A valley shows once a grid has this much more than two points to it
 export const LATE = 1.69;
@@ -594,7 +597,7 @@ export class Landform {
         if (crown > 0.5 && see > R / CROWN[0]) { a = R / CROWN[0]; const b = R / CROWN[1]; near += crown * (admit(a, see) * N.noise(x * a + 3, y * a, z * a) + 0.6 * admit(b, see) * N.noise(x * b, y * b + 7, z * b)); }
         if (see > R / 680) near += this.rock(x, y, z, see, near, Math.sqrt(lean * lean + ribs), r, main.steep, cell, sunk, out);
         // rivers have laid their floors flat
-        const firm = near; if (see > R / 260) near += this.ground(x, y, z, see) * (1 - sunk) * (0.25 + 0.75 * smooth(0, 0.12 * cell, r.floor));
+        const firm = near; if (see > R / 260) near += this.ground(x, y, z, see) * this.washed(firm) * (1 - sunk) * (0.25 + 0.75 * smooth(0, 0.12 * cell, r.floor));
         const stray = strays(main.steep);
         // (it is for the beaches that one has to know from so far off)
         if (r.floor < Math.max(0.02 * cell + ASIDE * stray, near < 40 ? TOLD : FAR) && sunk < 0.5) {
@@ -793,6 +796,11 @@ export class Landform {
   // of all bays go with it, since the others would tilt it on such flat land
   steady(h) {
     this.fathom(); const to = h + _raw.bays * (1 - smooth(RAGGED_TO[0], RAGGED_TO[1], Math.abs(h))); _raw.given = smooth(MARSH.gives[0], MARSH.gives[1], -to); return this.smoothed(mix(Math.max(to, MARSH.least), to, _raw.given));
+  }
+
+  washed(h) {
+    const low = 1 - smooth(RAGGED_TO[0], RAGGED_TO[1], Math.abs(h)); if (low) this.fathom();
+    return mix(WASHED[2], 1, smooth(WASHED[0], WASHED[1], Math.abs(low ? h + low * _raw.sum : h)));
   }
 
   // Uneven ground: swells and hummocks no slope accounts for.
