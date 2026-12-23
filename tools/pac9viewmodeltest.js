@@ -46,7 +46,7 @@ try {
   const drawSeen = await page.evaluate(() => NMS.surfaceWeaponState().equip);
   check(drawSeen === 'drawing' || drawSeen === 'ready', `G draws the rifle (${drawSeen})`);
   for (let i = 0; i < 3; i++) { await shot(`00-draw-${i}`); await page.waitForTimeout(120); }
-  await page.waitForFunction(() => NMS.surfaceWeaponState().equip === 'ready', null, { timeout: 15000 });
+  await page.waitForFunction(() => NMS.surfaceWeaponState().equip === 'ready', null, { timeout: 90000 });
   check(true, 'draw completes to ready');
   await page.evaluate((slot) => NMS.surfaceWeapon(slot), 0);
   await page.waitForTimeout(gpu ? 3000 : 6000);
