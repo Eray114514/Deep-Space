@@ -598,6 +598,14 @@ export class SurfaceCells {
     return sum[kind];
   }
 
+  // How many cells prefix() can come to for this range, once the field is planted.
+  most(range) {
+    const margin=this.margin ?? (this.wood ? 280 : this.shrub ? 90 : 18);
+    const r=Math.min(range+this.size*2+margin,this.radius+2*margin+this.size);
+    // (the cells of a cube's faces are as small as 0.7 of their size)
+    return Math.ceil(1.46*Math.PI*(r/this.size)**2);
+  }
+
   prefix(range,camera) {
     if (!Number.isFinite(range)) return this.cells.length;
     const limit=range+this.size*2+dir.copy(camera).normalize().multiplyScalar(this.planet.R).distanceTo(this.publishedAnchor||this.anchor);

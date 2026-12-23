@@ -1422,7 +1422,7 @@ export class WgslWorldRenderer {
       if (!(object.isMesh || object.isPoints || object.isSprite)) return;
       if (this.rigid && !lists.rigid && clusterSources.has(object.geometry)) lists.rigid = true;
       if (this.vegetation && object.userData.vegetationKind) {
-        if (!object.count) return;
+        if (!object.count) { if (object.userData.plantRoom) this.vegetation.reserve(object); return; }
         // (the shade of plants and the draw of those made of voxels have no list of their own)
         if (!object.userData.shadeOf && object.userData.vegetationKind !== 'voxels') this.vegetation.register(object);
       } else if (object.userData.shadeOf) return;

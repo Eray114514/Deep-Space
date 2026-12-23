@@ -6,7 +6,7 @@ import { COVER_WAVES, coverPhase, meadowTurns } from '../src/terrain-detail-fram
 import { makeRng } from '../src/rng.js';
 import { buildMeadowPatch } from '../src/vegetation/procgen/meadow.js';
 import { GRASS_LOD, grassReach } from '../src/vegetation/grass-lod.js';
-import { GRASS_GRID, SurfaceCells } from '../src/vegetation/surface-cells.js';
+import { discover, GRASS_GRID, SurfaceCells } from '../src/vegetation/surface-cells.js';
 
 function triangles(mesh, target) {
   const names = target ? ['lodPosition', 'lodNormal', 'lodColor'] : ['position', 'normal', 'color'];
@@ -94,6 +94,20 @@ for (const offset of [new Vector3(0, 1.7, -2.5), new Vector3(-32, 2.4, 17.1), ne
       assert.ok(Math.abs(Math.sin(q * cells) - Math.sin(wave.dot(root) * cells / 64)) < 1e-6);
     }
   });
+}
+
+// Room for the plants of a field is made once, for all the cells that can ever come within range.
+for (const [radius, size, margin] of [[84, 9], [120, 9], [340, 9, 54], [707, 22, 76]]) {
+  const field = new SurfaceCells(false, radius), pad = margin ?? 18;
+  field.size = size; field.margin = margin;
+  for (let k = 0; k < 24; k++) {
+    const a = k * 2.399963, z = 1 - 2 * (k + 0.5) / 24, r = Math.sqrt(1 - z * z);
+    const plan = discover(new Vector3(r * Math.cos(a), z, r * Math.sin(a)), { R: 2.5e6 }, size, radius + 2 * pad, false);
+    for (const range of [12, 60, Infinity]) {
+      const cells = plan.filter(({ distance }) => distance <= range + 2 * size + pad).length;
+      assert.ok(cells <= field.most(range) && field.most(range) < 2.2 * cells, `${cells} of ${field.most(range)} within ${range} m`);
+    }
+  }
 }
 
 // The same low turf used to disappear under this triangle past 22 m and
