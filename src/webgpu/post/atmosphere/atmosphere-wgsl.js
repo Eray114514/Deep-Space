@@ -4,9 +4,9 @@ import { SKY_SHARE_WGSL } from '../common/sky-share.js';
 import { LAND_SKY_WGSL, landSkyLayout } from '../../world/land-sky.js';
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from './atmosphere-transport-wgsl.js';
-import { cloudLiftWGSL, surfaceLightingLayout, surfaceShadowWGSL, weatherAtlasWGSL } from '../cloud/cloud-field-wgsl.js';
+import { chartedLightingLayout, cloudLiftWGSL, surfaceShadow, weatherAtlasWGSL } from '../cloud/cloud-field-wgsl.js';
 
-export const atmospherePassUniformLayout = [...atmosphereTransportUniformLayout, ...surfaceLightingLayout,
+export const atmospherePassUniformLayout = [...atmosphereTransportUniformLayout, ...chartedLightingLayout,
   ['uShadowTint', 'vec3f'], ['uAoStrength', 'f32'], ['uWhiten', 'f32'],
   ['uLandMatrix', 'mat4x4f'], ['uLandLayer', 'i32'], ['uLandBias', 'f32'], ['uLandShade', 'f32'], ['uLandPhase', 'f32'],
   ...landSkyLayout];
@@ -16,7 +16,7 @@ export const atmospherePassTextures = {
   3: { uniform: 'tSceneDepth', kind: 'depth' },
   4: { uniform: 'tOpticalDepth', kind: '2d', sampler: true },
   6: { uniform: 'tSkyLight', kind: '2d', sampler: true },
-  8: { uniform: 'tShadow', kind: '2d', sampler: true },
+  8: { uniform: 'tShade', kind: '2d', sampler: true, viewDescriptor: { dimension: '2d-array' } },
   10: { uniform: 'uSurfaceTex', kind: '2d' },
   11: { uniform: 'tAo', kind: '2d', sampler: true },
   13: { uniform: 'tLand', kind: 'depth', viewDescriptor: { dimension: '2d-array' } },
@@ -39,8 +39,8 @@ ${wgslStructFromLayout('AtmosphereUniforms', atmospherePassUniformLayout)}
 @group(0) @binding(5) var sOpticalDepth: sampler;
 @group(0) @binding(6) var tSkyLight: texture_2d<f32>;
 @group(0) @binding(7) var sSkyLight: sampler;
-@group(0) @binding(8) var tShadow: texture_2d<f32>;
-@group(0) @binding(9) var sShadow: sampler;
+@group(0) @binding(8) var tShade: texture_2d_array<f32>;
+@group(0) @binding(9) var sShade: sampler;
 @group(0) @binding(10) var uSurfaceTex: texture_2d<f32>;
 @group(0) @binding(11) var tAo: texture_2d<f32>;
 @group(0) @binding(12) var sAo: sampler;
@@ -54,7 +54,7 @@ ${wgslStructFromLayout('AtmosphereUniforms', atmospherePassUniformLayout)}
 
 ${weatherAtlasWGSL}
 ${cloudLiftWGSL}
-${surfaceShadowWGSL}
+${surfaceShadow(true)}
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}

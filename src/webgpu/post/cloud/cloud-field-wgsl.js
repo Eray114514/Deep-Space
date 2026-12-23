@@ -4,6 +4,7 @@
 // and multi-scale 3D base + detail/wisp noise volumes.
 
 import { COVERAGE_RAMP } from '../../../cloud/weather-atlas.js';
+import { cloudShadeLayout, cloudShadeWGSL } from './cloud-shade-wgsl.js';
 
 export const cloudFieldTextures = {
   1: { uniform: 'uNoise', kind: '3d', sampler: true },
@@ -902,8 +903,9 @@ export const surfaceLightingLayout = [
   ['uSurfaceRange', 'f32'],
   ['uFullPixelAngle', 'f32'],
 ];
+export const chartedLightingLayout = [...surfaceLightingLayout.slice(shadowLookupUniformLayout.length), ['uShadowOn', 'f32'], ...cloudShadeLayout];
 
-export const surfaceShadowWGSL = /* wgsl */`
+const mapShadowWGSL = /* wgsl */`
 fn cloudSurfaceShadowAt(p: vec3f, up: vec3f, rd: vec3f, distance: f32, pixelAngle: f32, border: f32) -> f32 {
   let uv = (vec2f(dot(p, U.uShadowX), dot(p, U.uShadowY)) - U.uShadowCenter) / U.uShadowExtent * 0.5 + 0.5;
   let edge = smoothstep(vec2f(0.0), vec2f(border), uv) * smoothstep(vec2f(0.0), vec2f(border), 1.0 - uv);
@@ -926,7 +928,21 @@ fn cloudSurfaceShadowAt(p: vec3f, up: vec3f, rd: vec3f, distance: f32, pixelAngl
   );
   return mix(1.0, s, edge.x * edge.y);
 }
+`;
 
+const chartShadowWGSL = /* wgsl */`
+${cloudShadeWGSL}
+fn cloudSurfaceShadowAt(p: vec3f, up: vec3f, rd: vec3f, distance: f32, star: vec3f) -> f32 {
+  let across = distance * U.uFullPixelAngle;
+  let slope = dot(rd, up);
+  let tangent = rd - up * slope;
+  return cloudShade(tShade, sShade, p, star, across, tangent * (across / max(abs(slope), 0.06) / max(length(tangent), 1e-5)));
+}
+`;
+
+// charted: the shadows come from the charts (tShade) instead of the one map (tShadow).
+export const surfaceShadow = (charted) => /* wgsl */`
+${charted ? chartShadowWGSL : mapShadowWGSL}
 // Share of the light on the ground that the clouds let through. Every star
 // throws its own shadow of them; the sky between them goes on shining.
 fn cloudSurfaceLight(p: vec3f, rd: vec3f, distance: f32, border: f32) -> f32 {
@@ -940,19 +956,21 @@ fn cloudSurfaceLight(p: vec3f, rd: vec3f, distance: f32, border: f32) -> f32 {
     let localBase = U.uShellBase + liftAt(p);
     under = 1.0 - smoothstep(localBase, localBase + 2600.0, r);
   }
+  let main = normalize(U.uSunDirection0);
   let companion = normalize(U.uSunDirection1);
   let energy = vec2f(U.uSunEnergy0, U.uSunEnergy1);
-  let high = max(vec2f(dot(up, normalize(U.uSunDirection0)), dot(up, companion)), vec2f(0.0));
+  let high = max(vec2f(dot(up, main), dot(up, companion)), vec2f(0.0));
   let beam = energy * high * exp(-0.1 / (high + 0.06));
   if (under * max(beam.x, beam.y) <= 0.0) { return 1.0; }
   var through = vec2f(1.0);
-  if (beam.x > 0.0) { through.x = cloudSurfaceShadowAt(p, up, rd, distance, U.uFullPixelAngle, border); }
+  ${charted ? `if (beam.x > 0.0) { through.x = cloudSurfaceShadowAt(p, up, rd, distance, main); }
+  if (beam.y > 0.0) { through.y = cloudSurfaceShadowAt(p, up, rd, distance, companion); }` : `if (beam.x > 0.0) { through.x = cloudSurfaceShadowAt(p, up, rd, distance, U.uFullPixelAngle, border); }
   if (beam.y > 0.0) {
     // The map holds the clouds as the first star sees them. Read it where the
     // light of the second one passes the deck.
     let rise = max(0.0, U.uShellBase + 1200.0 - r) / max(high.y, 0.08);
     through.y = cloudSurfaceShadowAt(p + companion * rise, up, rd, distance, U.uFullPixelAngle, border);
-  }
+  }`}
   let sky = (energy.x + energy.y) * (0.08 + 0.12 * max(high.x, high.y));
   return mix(1.0, (sky + dot(beam, through)) / (sky + beam.x + beam.y), under);
 }

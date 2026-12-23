@@ -3,6 +3,7 @@ import { GRID_MORPH } from '../grid-morph.js';
 import { SEA_LIFT } from '../../post/common/depth-wgsl.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 import { COVERAGE_RAMP } from '../../../cloud/weather-atlas.js';
+import { cloudShadeLayout, cloudShadeWGSL, shadeSlots } from '../../post/cloud/cloud-shade-wgsl.js';
 import { rainFilmWGSL } from './rain-film-wgsl.js';
 // applyWaterWaves, MeshPhysicalMaterial. Translation sources: water-regional-
 // wave-field ordinary and tidal .active.vert/.active.frag.
@@ -35,8 +36,7 @@ const OCEAN_LAYOUT = [
   ['uSkyDust', 'vec4f'],
   // Slope of a metre of significant height and the wavenumber that carries it.
   ['uSwellSlope', 'vec2f'],
-  // Sun projection of the cloud shadow map: centre, half width, 0 without one.
-  ['uCloudShadeX', 'vec3f'], ['uCloudShadeY', 'vec3f'], ['uCloudShade', 'vec3f'],
+  ...cloudShadeLayout,
   ['uWaveS', 'f32'], ['uFoamK', 'f32'],
   ['uDeepC', 'vec3f'], ['uShelfC', 'vec3f'],
   ['uShallowC', 'vec3f'], ['uAbsorption', 'vec3f'],
@@ -71,7 +71,7 @@ const textures = [
   { binding: 10, uniform: 'uWindSea', sampler: { binding: 11 } },
   { binding: 14, uniform: 'uDeck', kind: '3d', sampler: { binding: 15 } },
   { binding: 12, uniform: 'uShoreHeight', sampler: { binding: 13 } },
-  { binding: 16, uniform: 'uCloudShadeMap', sampler: { binding: 17 } },
+  { binding: 16, uniform: 'uCloudShadeMap', kind: '2d-array', sampler: { binding: 17 } },
   // The pages of the ground (ground-pages.js), which know the shore to the pixel.
   { binding: 18, uniform: 'uGround', kind: '2d-array', sampler: { binding: 19 } },
   { binding: 20, uniform: 'uGroundTable', sampleType: 'uint' },
@@ -173,6 +173,9 @@ var<private> gWaterVariance: f32 = 0.02;
 // Slope of the whole wind sea along any one direction.
 var<private> gWaterSlope: f32 = 0.1;
 var<private> gWaterFootprint: f32 = 0.0;
+// The pixel on the water: how wide it is, and its long side.
+var<private> gWaterAcross: f32 = 0.0;
+var<private> gWaterAlong: vec3f = vec3f(0.0);
 var<private> gWaterClear: f32 = 0.0;
 var<private> gWaterEdge: f32 = 1.0;
 var<private> gWaterWind: vec2f = vec2f(0.0);
@@ -351,8 +354,12 @@ fn windSurface(point: vec3f, up: vec3f, footprint: f32) -> WindSea {
   let banks = swellTrain(30, point, up, footprint) + swellTrain(32, point, up, footprint)
     + swellTrain(34, point, up, footprint);
   gWaterDrift = large.xyz * 126.0 + banks.xyz * 26.0;
-  var sea = WindSea(vec4f(0.0), large * 0.045 + banks * 0.3, 0.0,
-    bandVariance(footprint, 7950.0, 0.045) + bandVariance(footprint, 1987.0, 0.265));
+  // Crests that fall on only one or two pixels are a weave that flickers. From high
+  // up they are a part of the roughness, and the glint is as smooth as it is in life.
+  let swell = 1.0 - smoothstep(26.0, 62.0, footprint);
+  let roll = 0.045 * (1.0 - smoothstep(26.0, 78.0, footprint));
+  var sea = WindSea(vec4f(0.0), large * roll + banks * (0.3 * swell), 0.0,
+    bandVariance(footprint, 7950.0, roll) + bandVariance(footprint, 1987.0, 0.265 * swell));
   if (footprint < 34.0) {
     var warped = point + banks.xyz * 18.0 + large.xyz * 24.0;
     let chop = windBand(18, warped, up, footprint, whole);
@@ -407,17 +414,17 @@ fn currentLayer(point: vec3f, scale: f32, w: vec3f, shift: vec2f) -> vec2f {
   if (w.z > 0.0) { sum += w.z * (textureSampleLevel(uDetailTex, uDetailTexSampler, p.xy + vec2f(0.19, 0.24) * p.z + shift, lod).rg - 0.5); }
   return sum;
 }
-fn waterMass(p: vec3f, w: vec3f) -> vec3f {
+fn waterMass(p: vec3f, w: vec3f) -> vec4f {
   let eddy = currentLayer(p, 0.0000064, w, vec2f(0.0));
   let drift = currentLayer(p, 0.000058, w, eddy * 1.65).gr;
-  // The third value follows the seams between the large eddies alone.
-  return vec3f(clamp(eddy * 1.88 + drift * 1.36, vec2f(-1.0), vec2f(1.0)), eddy.y * 1.88 + drift.x * 0.4);
+  // The third value follows the seams between the eddies, the fourth the large ones alone.
+  return vec4f(clamp(eddy * 1.88 + drift * 1.36, vec2f(-1.0), vec2f(1.0)), eddy.y * 1.88 + drift.x * 0.4, eddy.y * 1.88);
 }
 // Wind over the water in metres a second. Weather systems a few hundred
 // kilometres wide carry gusts of a kilometre or two, drawn out downwind, and
 // the lanes between windrows. The report under the camera fades into the
 // planet's prevailing wind over the distance a report stands for.
-fn windOver(p: vec3f, w: vec3f, current: vec3f, distance: f32) -> f32 {
+fn windOver(p: vec3f, w: vec3f, current: vec4f, distance: f32) -> f32 {
   let away = smoothstep(16000.0, 140000.0, distance);
   var front = 0.0;
   if (away > 0.0) { front = currentLayer(p, 0.00000037, w, vec2f(0.41, 0.13)).x; }
@@ -425,14 +432,19 @@ fn windOver(p: vec3f, w: vec3f, current: vec3f, distance: f32) -> f32 {
   let axis = U.uOceanModes[0].xyz;
   let downwind = axis * dot(p, axis);
   // Only the broad eddies may bend the gusts: finer ones fold them into loops.
-  let gust = currentLayer(p - downwind * 0.74, 0.000083, w, vec2f(0.14, -0.11) * current.z);
+  // (and from high up they are seen as soft as they are, not down to the single pixel)
+  let sharp = gWaterFootprint;
+  gWaterFootprint *= 1.0 + 1.8 * smoothstep(20.0, 90.0, sharp);
+  let gust = currentLayer(p - downwind * 0.74, 0.000083, w, vec2f(0.14, -0.11) * current.w);
+  gWaterFootprint = sharp;
   var lane = 0.0;
   if (distance < 24000.0) {
     lane = currentLayer(p - downwind * 0.955, 0.00085, w, gust * 0.21).y
       * smoothstep(3.0, 8.0, base) * (1.0 - smoothstep(12000.0, 24000.0, distance));
   }
-  // From orbit the gusts blend into the squalls and calms that carry them.
-  let fine = mix(1.0, 0.4, smoothstep(50000.0, 400000.0, distance));
+  // From high up the gusts blend into the squalls and calms that carry them. The rim of
+  // the glint shows a tenth more wind as twice the light: all of them there would be fur.
+  let fine = mix(1.0, 0.34, smoothstep(6000.0, 46000.0, distance));
   return base * clamp(1.0 + fine * (2.5 * gust.x + 1.3 * gust.y) + 0.85 * current.x + 1.5 * lane, 0.12, 2.3);
 }
 // Trace low-elevation reflections against the actual signed water survey.
@@ -584,16 +596,13 @@ fn sunGlitter(normal: vec3f, view: vec3f, sun: vec3f, variance: f32, seen: f32) 
   let shaded = visibleFacets(lift, sqrt(variance * 0.5)).x / max(lift, 0.002) - 1.0;
   return share * reflectance / (4.0 * (seen + max(dot(normal, view), 0.0) * max(shaded, 0.0)));
 }
+${cloudShadeWGSL}
 // The disc through whatever cloud stands between it and this water.
 fn sunThroughCloud(localPos: vec3f, ray: vec3f) -> f32 {
-  // The shadow the cloud pass projected last frame, when it lends it: a
-  // glint this bright would shine through the floor its composite keeps.
-  if (U.uCloudShade.z > 0.0) {
-    let uv = (vec2f(dot(localPos, U.uCloudShadeX), dot(localPos, U.uCloudShadeY)) - U.uCloudShade.xy) / U.uCloudShade.z * 0.5 + 0.5;
-    let edge = smoothstep(vec2f(0.0), vec2f(0.06), uv) * smoothstep(vec2f(0.0), vec2f(0.06), 1.0 - uv);
-    let lod = log2(max(1.0, gWaterFootprint * 256.0 / U.uCloudShade.z));
-    return mix(1.0, smoothstep(0.1, 0.9, textureSampleLevel(uCloudShadeMap, uCloudShadeMapSampler, uv, lod).r), edge.x * edge.y);
-  }
+  // The shadows as the cloud pass had them last frame, when it lends them: a
+  // glint this bright would shine through the floor that the air leaves under them.
+  // The ground still has the light that a cloud turns a little out of its way. A mirror loses it.
+  if (U.uShadeShell > 0.0) { let clear = cloudShade(uCloudShadeMap, uCloudShadeMapSampler, localPos, ray, gWaterAcross, gWaterAlong); return clear * clear; }
   let b = dot(localPos, ray);
   var clear = 1.0;
   var trust = 0.0;
@@ -820,6 +829,8 @@ struct VOut {
     // what its long side crosses, so the ripples need not blur over all of it.
     let waveFootprint = max(min(across, down), opticalFootprint * 0.55);
     gWaterFootprint = opticalFootprint;
+    gWaterAcross = min(across, down);
+    gWaterAlong = select(nextY, nextX, across > down);
     let farBathymetry = smoothstep(2.0, 22.0, opticalFootprint);
     // Orbital footprints cannot resolve metre-scale shelf triangles,
     // but their authored depth still identifies shelf, slope or abyss.
@@ -842,7 +853,7 @@ struct VOut {
     // until the wind tears them, long bright or dark threads in the glitter.
     let film = (1.0 - smoothstep(0.0, 0.055, abs(current.z - 0.06)))
       * (1.0 - smoothstep(4.0, 9.0, breeze)) * smoothstep(1.0, 9.0, dep)
-      * (1.0 - smoothstep(500.0, 2200.0, opticalFootprint));
+      * (1.0 - smoothstep(24.0, 120.0, opticalFootprint));
     // Mean-square slope of the whole wind sea, Cox and Munk's clean surface.
     let agitation = min(0.003 + 0.00512 * breeze, 0.11) * (1.0 - 0.62 * film)
       * mix(1.0, U.uSeaWind.z, 0.5) / U.uWaterOpticsParams.x;
@@ -1189,7 +1200,8 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
     // planet. Patch selection, LOD morph and cell size come from vertices.
     bindingScope: 'pass',
     textures,
-    firstDrawRequired: true,
+    // Only the world the camera is at may hold a frame up for its sea.
+    get firstDrawRequired() { return planet?.lod?.focused !== false; },
     chunkBundles: true,
     phase: 'transparent',
     state: { blend: 'alpha', depthWrite: true, cullMode: 'none' },
@@ -1198,7 +1210,7 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
       const { uniforms } = runOnBeforeCompile(mat, renderer);
       const emptyEye = new Vector4(0,0,0,0), emptyShell = new Vector2();
       const ground = () => planet?.terrainMaterial?.userData.wgslWorld?.ground;
-      const noAxis = new Vector3(), cloudShade = new Vector3();
+      const noAxis = new Vector3(), noCharts = new Float32Array(20 * shadeSlots), lent = () => mat.userData.cloudShade;
       const seaWind = new Vector4(), swellSlope = fieldSlope(mat.userData.oceanWaveField);
       mat.userData.wgslWorld.uniforms = {
         uDeck: { get value() { return mat.userData.reflectionGrid ?? null; } },
@@ -1209,14 +1221,12 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
         uGround: { get value() { return ground()?.atlas?.map; } },
         uGroundTable: { get value() { return ground()?.tableMap; } },
         uSwellSlope: { value: swellSlope },
-        uCloudShadeMap: { get value() { return mat.userData.cloudShade?.tShadow.value ?? uniforms.uDetailTex.value; } },
-        uCloudShadeX: { get value() { return mat.userData.cloudShade?.uShadowX.value ?? noAxis; } },
-        uCloudShadeY: { get value() { return mat.userData.cloudShade?.uShadowY.value ?? noAxis; } },
-        uCloudShade: { get value() {
-          const lent = mat.userData.cloudShade;
-          if (!lent?.uShadowOn.value) return cloudShade.set(0, 0, 0);
-          return cloudShade.set(lent.uShadowCenter.value.x, lent.uShadowCenter.value.y, lent.uShadowExtent.value);
-        } },
+        uCloudShadeMap: { get value() { return lent()?.shade.texture ? lent().shade : null; } },
+        uShadeShell: { get value() { return lent()?.uShadowOn.value ? lent().uShadeShell.value : 0; } },
+        uShadeCharts: { get value() { return lent()?.uShadeCharts.value ?? noCharts; } },
+        uShadeWideX: { get value() { return lent()?.uShadeWideX.value ?? noAxis; } },
+        uShadeWideY: { get value() { return lent()?.uShadeWideY.value ?? noAxis; } },
+        uShadeWide: { get value() { return lent()?.uShadeWide.value ?? noAxis; } },
         uSeaWind: { get value() {
           const state = mat.userData.oceanState;
           const prevailing = 5.2 * (planet?.oceanClimate?.windScale ?? 1);
