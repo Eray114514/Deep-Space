@@ -5,12 +5,13 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  DISTURBANCE_CAP,
   DISTURBANCE_GLSL,
+  HULL_SLOT,
   SCAR_CAP,
   SETTLED_AGE,
   TOTAL_PERSISTED_SCARS_CAP,
   VegetationDisturbance,
+  WASH_SLOT,
   disturbanceUniforms,
   sampleScarPatch,
   scarSpan,
@@ -20,6 +21,8 @@ import {
 } from '../src/vegetation/tree-strikes.js';
 import { plantSeed, randomLane } from '../src/vegetation/cell-sampling.js';
 import { hullDistance } from '../src/vegetation/ship-hull-shape.js';
+import { HULL_CELL, LEAN_CELL, OPEN, WASH_SIDE, WashField, hullUnderside } from '../src/vegetation/wash-field.js';
+import { WashFlow } from '../src/landing-wash.js';
 import { galeAt, laidFlat } from '../src/landing-clearing.js';
 
 // The downwash slot is processed separately. Holes cannot renumber the
@@ -85,10 +88,10 @@ assert.ok(uDistPos.value[0].x > 1e8, 'another planet must not see this scar');
 field.setDownwash(new THREE.Vector3(1200000, 3, -4), 36, 0.8);
 field.update(0.016);
 copy('a');
-assert.equal(uDistData.value[DISTURBANCE_CAP - 1].y, 0.8, 'a refreshed downwash holds its strength');
+assert.equal(uDistData.value[SCAR_CAP].y, 0.8, 'a refreshed downwash holds its strength');
 for (let i = 0; i < 120; i++) field.update(0.016);
 copy('a');
-assert.ok(uDistPos.value[DISTURBANCE_CAP - 1].x > 1e8, 'the downwash fades once the ship is gone');
+assert.ok(uDistPos.value[SCAR_CAP].x > 1e8, 'the downwash fades once the ship is gone');
 
 // Deduplication on near-identical spot vs per-planet SCAR_CAP on distinct spots.
 field.setPlanet('b');
@@ -357,10 +360,83 @@ for (const [thrust, aside] of [[0, 0], [30, 0], [30, 1.5], [30, 12]]) {
   assert.ok(near > 3, `none comes down on the camera (${near.toFixed(1)} m)`);
 }
 
-// 5. Shared WebGL fallback GLSL sanity.
+// 5. The wind of a ship over a meadow, and its hull.
+{
+  const up = new THREE.Vector3(0.3, 0.9, -0.2).normalize(), middle = up.clone().multiplyScalar(2.5e6);
+  // every patch between two distances: how far it leans, and how much of that is away from the ship
+  const ring = (w, from, to) => {
+    const found = [];
+    for (let k = 0; k < WASH_SIDE ** 2; k++) {
+      const x = ((k % WASH_SIDE) + 0.5 - WASH_SIDE / 2) * LEAN_CELL, z = (Math.floor(k / WASH_SIDE) + 0.5 - WASH_SIDE / 2) * LEAN_CELL, r = Math.hypot(x, z);
+      if (r >= from && r < to) found.push([Math.hypot(w.lean[2 * k], w.lean[2 * k + 1]), (w.lean[2 * k] * x + w.lean[2 * k + 1] * z) / r]);
+    }
+    return found;
+  };
+  const mean = (list, i = 0) => list.reduce((a, v) => a + v[i], 0) / list.length;
+  const land = (seconds, fps, flow) => {
+    const w = new WashField();
+    for (let i = 0; i < seconds * fps; i++) {
+      const push = i < 9 * fps ? 1 : 0;
+      if (flow) { flow.update(1 / fps, push, 2); w.blow(middle, flow); } else if (push) w.blow(middle, null, push);
+      w.update(1 / fps);
+    }
+    return w;
+  };
+  for (const flow of [null, new WashFlow()]) {
+    flow?.reset('soil');
+    const w = land(8.5, 60, flow), near = ring(w, 14, 26), far = ring(w, 38, 46);
+    assert.ok(mean(near) > 0.75 && mean(near) < 1.3, `20 m off it is laid over (${mean(near).toFixed(2)})`);
+    assert.ok(mean(near, 1) > 0.85 * mean(near), 'and away from the ship');
+    assert.ok(mean(far) < 0.8 * mean(near), `less so farther out (${mean(far).toFixed(2)})`);
+    const lean = near.map((v) => v[0]).sort((a, b) => a - b), at = (q) => lean[Math.floor(q * (lean.length - 1))];
+    assert.ok(at(0.95) - at(0.05) > 0.35, `it comes in gusts, not as one ring (${at(0.05).toFixed(2)} to ${at(0.95).toFixed(2)})`);
+  }
+  // it gets up again, all the way, and then costs nothing
+  const after = (s) => mean(ring(land(9 + s, 60), 14, 26));
+  assert.ok(after(3) < 0.4, 'most of the way within three seconds of the jets');
+  assert.ok(after(20) < 0.05, 'and stands as it stood');
+  const still = land(75, 60);
+  assert.equal(still.active, false); assert.equal(still.update(1 / 60), false);
+  assert.ok(still.lean.every((v) => v === 0));
+  // the same on every machine, and near enough the same at any rate of frames
+  assert.deepEqual(land(3, 60).lean, land(3, 60).lean);
+  assert.ok(Math.abs(mean(ring(land(6, 25), 14, 26)) - mean(ring(land(6, 60), 14, 26))) < 0.12);
+  // a ship on its way takes its wind along, and leaves the grass behind it to get up
+  const moving = new WashField(), way = new THREE.Vector3(1, 0, 0).cross(up).normalize(), at = new THREE.Vector3();
+  let most = 0;
+  for (let i = 0; i < 180; i++) { at.copy(middle).addScaledVector(way, i * 0.9); moving.blow(at, null, 0.8); moving.update(1 / 60); most = Math.max(most, moving.centre.distanceTo(at)); }
+  assert.ok(most < 6 * LEAN_CELL, `the field stays with it (${most.toFixed(1)} m)`);
+  assert.ok(Math.abs(moving.right.dot(moving.aft)) < 1e-6 && Math.abs(moving.right.dot(moving.centre.clone().normalize())) < 1e-6, 'level');
+
+  // the hull: low in the middle, higher under the wings, open past its outline; the shader reads the same
+  assert.ok(hullUnderside(0, 4) < -1.3 && hullUnderside(0, 4) > -1.7);
+  assert.ok(hullUnderside(14, 6) > hullUnderside(0, 4) && hullUnderside(30, 0) === Infinity);
+  const texel = (x, z) => still.data[(Math.floor(z / HULL_CELL + WASH_SIDE / 2) * WASH_SIDE * 2 + WASH_SIDE + Math.floor(x / HULL_CELL + WASH_SIDE / 2)) * 4];
+  assert.ok(Math.abs(texel(0.1, 4.1) - hullUnderside(0.375, 4.125)) < 1e-5); assert.equal(texel(-23, 20), OPEN);
+  // it is told where the ship is only while there is one over its place
+  const field = new VegetationDisturbance(), turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), up), stand = middle.clone().addScaledVector(up, 2.26);
+  field.patches = false; field.setPlanet('m', makeSlopedPlanet(0, 2.5e6));
+  const landing = field.addScar(middle, 30, { fwd: way, planet: makeSlopedPlanet(0, 2.5e6), hull: { at: stand, turn } });
+  assert.equal(landing.patch, null, 'nobody asks for the ground round it');
+  const told = () => { field.copyRelative(uDistPos.value, uDistData.value, middle, 'm', uDistFwd.value, uDistRight.value); return uDistData.value[HULL_SLOT]; };
+  field.wash.follow(stand.clone().addScaledVector(up, 12), { y: 2.2, z: 18.2 });
+  assert.ok(Math.abs(told().x - 12) < 1e-3 && told().w === 0, 'twelve metres over it, and never yet down');
+  const place = uDistPos.value[HULL_SLOT];
+  assert.ok(Math.abs(Math.hypot(place.x, place.y, place.z) - 2.26) < 1e-3 && place.w === 1);
+  field.wash.follow(stand, { y: -2.1, z: 17 });
+  assert.deepEqual(told().toArray().map((v) => +v.toFixed(3) + 0), [0, -2.1, 17, 1], 'down, with its ramp out');
+  field.wash.follow(null, null);
+  assert.ok(told().x > 30 && told().w === 1, 'gone again: what it stood on stays bowed');
+  assert.equal(uDistPos.value[WASH_SLOT].w, 0);
+  field.setDownwash(middle, 36, 1); field.update(1 / 60); told();
+  assert.equal(uDistPos.value[WASH_SLOT].w, 1, 'a ship that hovers blows as well');
+}
+
+// 6. Shared WebGL fallback GLSL sanity.
 assert.match(DISTURBANCE_GLSL, /float plantPadCrush\(vec3 base, vec3 upW, float r, float innerFrac, float outerFrac\)/,
   'shared disturbance GLSL exposes hull-pad clear helper');
 assert.match(DISTURBANCE_GLSL, /vec3 distShipFootprint\(/, 'GLSL exposes oriented ship footprint');
 assert.match(DISTURBANCE_GLSL, /vec4 distSampleTerrain\(/, 'GLSL exposes CPU terrain patch sampler');
+assert.match(DISTURBANCE_GLSL, /vec4 plantWash\(/); assert.match(DISTURBANCE_GLSL, /float plantUnderHull\(/);
 
 console.log(`PASS: vegetation disturbance (${SCAR_CAP} scars/planet, ${TOTAL_PERSISTED_SCARS_CAP} global persisted, CPU slope patch; struck trees: time scale, none missed at 12-60 fps, clear of hull and ground, kept and restored, ${STRIKE_ROWS} rows)`);

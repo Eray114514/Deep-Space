@@ -299,6 +299,7 @@ try {
 }
 const renderer = rendererRuntime.renderer;
 if (renderer.isWebGPURenderer) installUnmigratedMaterialGuard(renderer);
+vegetationDisturbance.patches = !renderer.isWebGPURenderer;
 renderer.debug.checkShaderErrors = qs.get('shaderchecks') === '1';
 const actualRendererBackend = rendererRuntime.backend;
 const gpuName = rendererRuntime.gpuName;
@@ -4380,6 +4381,7 @@ function parkShipNear(planet, landDir) {
       fwd: parkFwd,
       planet,
       instant: true,
+      hull: { at: bestEval.padLocal, turn: bestEval.parkedLocalQuat },
     });
   }
   return { ...bestEval, dryFound };
@@ -4627,6 +4629,7 @@ function tryLand({ hover = false } = {}) {
   const landingScar = afloat ? null : vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, {
     fwd: landingFwd,
     planet,
+    hull: { at: landing.padLocal, turn: landing.parkedLocalQuat },
   });
 
   const seq = createLandingSequence({
@@ -4909,7 +4912,7 @@ function recallShip() {
   const padGround = groundPointUnder(planet, target.padLocal, new THREE.Vector3());
   vegetationDisturbance.setPlanet(planet.bodyId || planet.seed, planet);
   const recallScar = target.mode === 'landed' && !target.afloat
-    ? vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, { fwd: recallFwd, planet })
+    ? vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, { fwd: recallFwd, planet, hull: { at: target.padLocal, turn: target.parkedLocalQuat } })
     : null;
 
   if (target.mode === 'landed') landingWash.begin(planet, padGround, recallFwd, { afloat: target.afloat });
@@ -8055,8 +8058,6 @@ function updateWaterInteraction(dt) {
 }
 
 let surfacePressureTimer = 0;
-// metres: trees inside a landing scar are blown radially outward and cleared
-// beneath the hull/ramp pad; grass leans ~1.6x further out.
 const LANDING_SCAR_RADIUS = 30;
 const DOWNWASH_RADIUS = 36;
 const HOVER_DOWNWASH_ALT = 45;
@@ -8069,6 +8070,8 @@ function groundPointUnder(planet, local, out) {
 const downwashPoint = new THREE.Vector3();
 function updateSurfaceInteraction(dt) {
   surfaceInteraction.update(dt);
+  // (the air along the ground is the same that carries the dust)
+  if (landingWash.active && !landingWash.flow.airless) vegetationDisturbance.wash.blow(landingWash.padLocal, landingWash.flow);
   vegetationDisturbance.update(dt);
   const p = nearest;
   if (!p || p.isGasGiant || p.type === 'artificialHabitat') {
@@ -8083,6 +8086,10 @@ function updateSurfaceInteraction(dt) {
     groundPointUnder(p, p.worldPositionToLocal(nav.pos, downwashPoint), downwashPoint);
     const k = 1 - nearestAlt / HOVER_DOWNWASH_ALT;
     vegetationDisturbance.setDownwash(downwashPoint, DOWNWASH_RADIUS, k * k);
+  } else if (ship.hoverMode && ship.parkedPlanet === p && ship.parkedLocal) {
+    groundPointUnder(p, ship.parkedLocal, downwashPoint);
+    const k = 1 - (ship.parkedLocal.length() - downwashPoint.length()) / HOVER_DOWNWASH_ALT;
+    if (k > 0) vegetationDisturbance.setDownwash(downwashPoint, DOWNWASH_RADIUS, k * k);
   }
   surfacePressureTimer -= dt;
   if (surfacePressureTimer > 0) return;
@@ -8109,6 +8116,7 @@ function strikeTrees(dt) {
     p.worldPositionToLocal(_v.copy(nav.pos).add(ship.group.position), hullLocal);
     hullTurnLocal.copy(p._invFrame).multiply(ship.group.quaternion).normalize();
   }
+  if (vegetationDisturbance.wash.follow(flying ? hullLocal : null, shipView.rampTipLocal())) vegetationDisturbance.revision++;
   const hit = trees.sweep(flying ? hullLocal : null, hullTurnLocal, paused ? 0 : dt, state === 'space');
   // every stem takes a little of the ship's way, and a great one that holds throws it back
   if (flying && state === 'space') {

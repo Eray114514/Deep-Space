@@ -14,6 +14,11 @@ export const HULL_LOFT = [
 // half span, underside and top, trailing edge, and where the leading edge runs at the root and how it sweeps
 export const HULL_WING = { half: 17.9, low: 0.1, high: 0.9, end: 10.7, root: 7, lead: -2.1, sweep: 0.97 };
 
+// Exact (x, z) of the three footpads of the landing gear, nose, starboard, port.
+export const GEAR_PADS = Object.freeze([Object.freeze([0.0, -7.60]), Object.freeze([6.15, 9.70]), Object.freeze([-6.15, 9.70])]);
+// the hinge of the stern ramp (height, z) and half its width
+export const RAMP_HINGE = [-0.06, 15.15], RAMP_HALF = 2.18;
+
 const mix = (a, b, t) => a + (b - a) * t;
 const SWEPT = Math.hypot(1, HULL_WING.sweep);
 // the height the wings lie at, and near enough that of the chine
