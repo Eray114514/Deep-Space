@@ -536,6 +536,12 @@ fn ashore(d: vec3f, st: vec2f, land: f32, plain: f32, grad: vec3f) -> vec2f {
   return vec2f(h, max(h, ${f(STRAND)} * over / (length(rise) + 0.0015)) + ${f(ASHORE)} * far);
 }
 
+// The height alone of ground laid at \`land\`, as ashore() leaves it
+fn coastal(d: vec3f, st: vec2f, land: f32) -> f32 {
+  let low = lowly(land); var h = land; if (low > 0.0) { h += low * rags(d, page.see).x; } if (h >= ${f(ASHORE)}) { return h; }
+  return mix(h, 0.5 * (h + 1.2 + sqrt((h - 1.2) * (h - 1.2) + 0.64)), smoothstep(${f(COAST[0])}, ${f(COAST[1])}, seaward(st)));
+}
+
 // All of it at one texel: \`d\` the direction, \`p\` the same from the middle of
 // the page.
 fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
@@ -608,7 +614,7 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
   // further out there is no more of it
   if (out.rel < 1e3) {
     let part = (1.0 - sunk) * use_; let deep = above * part - out.h;
-    if (deep > ${f(DROWNS[0])}) { out.h = mix(out.h + bed * smoothstep(${f(DROWNS[0])}, ${f(DROWNS[1])}, deep), out.h + cut * part, smoothstep(${f(DROWNS[2])}, ${f(DROWNS[3])}, deep)); }
+    if (deep > ${f(DROWNS[0])}) { out.h = mix(out.h + bed * smoothstep(${f(DROWNS[0])}, ${f(DROWNS[1])}, deep), coastal(d, st, out.land + cut * part), smoothstep(${f(DROWNS[2])}, ${f(DROWNS[3])}, deep)); }
   }
   return out;
 }
