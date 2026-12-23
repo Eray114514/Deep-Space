@@ -13,6 +13,9 @@ fn positionAt(uv: vec2f, z: f32) -> vec3f {
 fn logDistance(p: vec3f) -> f32 { return log2(1.0+max(-p.z,0.0)); }
 // (lighting-surface.js)
 fn isWater(m: vec4f) -> bool { return abs(m.w*255.0-1.0)<0.5; }
+// and in the guide, where the coverage of anything else stands
+const WATER_GUIDE=2.0/255.0;
+fn guidesWater(g: vec4f) -> bool { return abs(g.a-WATER_GUIDE)<0.5/255.0; }
 // The estimator samples integer texel floor(stride/2), including on even
 // grids. The final partial cell can be clamped to the last full-res pixel.
 fn lightGrid(pixel: vec2f, dims: vec2f) -> vec2f {
@@ -120,7 +123,7 @@ export function estimateShader(reflection = '') {
   var delta=vec3f(0);
   if (u.options.x>0.0 && !water) { delta=gatherDiffuse(p,n,uv,dims,albedo*(1.0-m.w))*u.options.x; }
   ${reflection ? 'delta+=reflectedLight(p,n,uv,xy,dims,m,albedo,coverage);' : ''}
-  return Estimate(vec4f(delta*(coverage*fade),logDistance(p)),vec4f(m.xyz,coverage));
+  return Estimate(vec4f(delta*(coverage*fade),logDistance(p)),vec4f(m.xyz,select(coverage,WATER_GUIDE,water)));
 }`;
 }
 
@@ -141,17 +144,22 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
   let n=octDecode(g.xy);
   var lo=v.rgb; var hi=v.rgb;
   var sum=v.rgb; var weight=1.0;
-  for (var i=0u;i<4u;i++) {
-    let d=array<vec2i,4>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1))[i];
+  // From close over it, level water runs far off within a few pixels, and its waves
+  // turn: held to the distance and the slope of a wall it would find neither a
+  // neighbour nor its own past, and show the pattern its rays are started in.
+  let water=guidesWater(g);
+  let strict=select(100.0,6.0,water);
+  for (var i=0u;i<select(4u,8u,water);i++) {
+    let d=array<vec2i,8>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1),vec2i(-1,-1),vec2i(1,-1),vec2i(-1,1),vec2i(1,1))[i];
     let at=clamp(px+d,vec2i(0),vec2i(textureDimensions(raw))-1);
     let q=textureLoad(raw,at,0);
     let neighbor=textureLoad(guide,at,0);
     if (neighbor.a==0.0) { continue; }
-    let w=smoothstep(0.82,0.98,dot(n,octDecode(neighbor.xy)))*exp2(-100.0*abs(q.a-v.a)-20.0*abs(neighbor.z-g.z)-12.0*abs(neighbor.a-g.a));
+    let w=smoothstep(select(0.82,0.70,water),select(0.98,0.94,water),dot(n,octDecode(neighbor.xy)))*exp2(-strict*abs(q.a-v.a)-20.0*abs(neighbor.z-g.z)-select(12.0,1000.0,water)*abs(neighbor.a-g.a));
     sum+=w*q.rgb; weight+=w;
     if (w>0.15) {lo=min(lo,q.rgb); hi=max(hi,q.rgb);}
   }
-  let current=vec4f(mix(v.rgb,sum/weight,0.4+0.38*g.z),v.a);
+  var current=vec4f(mix(v.rgb,sum/weight,select(0.4+0.38*g.z,0.9,water)),v.a);
   if (u.history.z<0.5) { return current; }
   let dims=vec2f(textureDimensions(velocity));
   let xy=min(vec2i(pix.xy*u.sampling.x),vec2i(dims)-1);
@@ -173,11 +181,13 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
     let h=textureLoad(last,old,0);
     let prior=textureLoad(priorGuide,old,0);
     if (prior.a<=0.0 || abs(g.z-prior.z)>0.15 || abs(g.a-prior.a)>0.12) { continue; }
-    let w=k.x*k.y*(1.0-smoothstep(0.012,0.045,abs(h.a-expected)))
-      *smoothstep(0.84,0.97,dot(previousNormal,octDecode(prior.xy)));
+    let w=k.x*k.y*(1.0-smoothstep(select(0.012,0.06,water),select(0.045,0.20,water),abs(h.a-expected)))
+      *smoothstep(select(0.84,0.70,water),select(0.97,0.94,water),dot(previousNormal,octDecode(prior.xy)));
     priorSum+=w*h.rgb;
     confidence+=w;
   }
+  // (what has a past needs its neighbours less)
+  if (water) { current=vec4f(mix(v.rgb,sum/weight,mix(0.9,0.4,confidence*(1.0-mask))),v.a); }
   let pad=0.004+0.07*abs(v.rgb);
   let bounded=clamp(priorSum/max(confidence,0.0001),lo-pad,hi+pad);
   return vec4f(mix(current.rgb,bounded,0.81*confidence*(1.0-mask)),v.a);
