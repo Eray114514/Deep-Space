@@ -134,10 +134,14 @@ ${size}
   let o = (run.x + i) * ${WORDS}u; let place = places[run.z]; let root = place.xyz + vec3f(bitcast<f32>(pool[o]), bitcast<f32>(pool[o + 1u]), bitcast<f32>(pool[o + 2u]));
   let seed = pool[o + 3u]; let rank = randomLane(seed, 9u); let far = distance(root, u.eye.xyz);
   if (far < u.origin.w * (0.94 + 0.12 * rank)) { return; }
-  // those that are left stand for those that went
-  let come = floor(place.w * 0.5); let gone = 1.0 - smoothstep(u.thin.z, u.thin.w, far); let share = min(pow(u.thin.x / max(far, u.thin.x), u.thin.y), place.w - 2.0 * come); let keep = share * gone * come / 64.0;
+  // those that are left stand for those that went${struck ? /* wgsl */`. Against the sky and along the
+  // ground that takes width; from overhead the ground's own picture of the wood does it,
+  // and a crown grown for its neighbours would be a bright dot in it
+  let from_ = u.eye.xyz - root; let foot = u.origin.xyz + root; let over = smoothstep(0.42, 0.80, dot(from_, foot) / (far * length(foot)));` : /* wgsl */`
+  let over = 0.0;`}
+  let come = floor(place.w * 0.5); let gone = 1.0 - smoothstep(u.thin.z * (1.0 - 0.45 * over), u.thin.w * (1.0 - 0.36 * over), far); let share = min(pow(u.thin.x / max(far, u.thin.x), u.thin.y), place.w - 2.0 * come); let keep = share * gone * come / 64.0;
   let presence = saturate((keep * ${f(1 + range.band)} - rank) / (keep * ${f(range.band)} + 1e-6)); if (presence <= 0.0) { return; }
-  let it = sizeOf(pool[o + 4u], seed, clamp(pow(share, -0.4), 1.0, ${f(range.widest)}));
+  let it = sizeOf(pool[o + 4u], seed, mix(clamp(pow(share, -0.4), 1.0, ${f(range.widest)}), 1.0, over));
   let c = u.clip * vec4f(root, 1.0); let e = u.rowLengths * (u.eye.w * max(it.width * it.spread, it.height) + 0.2);
   if (any(abs(c.xy) > vec2f(c.w + e.w) + e.xy) || c.z < -e.z || c.z - e.z > c.w + e.w || behind(c, e)) { return; }
   if (cleared(root, it.room)) { return; }
