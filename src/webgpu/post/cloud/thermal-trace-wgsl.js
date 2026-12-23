@@ -306,7 +306,10 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
   var glow = 1.0 - 0.1 * smoothstep(15000.0, 60000.0, ts);
   let above = (length(p) - U.uShellBase - w.bounds.x) * 11000.0 / U.uShellDepth;
   let raised = sheetShare(above, w) * shieldShare(w) * smoothstep(-0.05, 0.04, -dot(rd, p) / length(p));
-  if (raised > 0.01) { glow *= mix(1.0, raisedGlow(U.uExtinction * raisedDepth(q, w, filtered), w), raised); }
+  if (raised > 0.01) {
+    let slant = abs(dot(rd, p) / length(p)) + max(dot(lamps.sunward, normalize(q)), 0.0);
+    glow *= mix(1.0, raisedGlow(U.uExtinction * raisedDepth(q, w, filtered), w, slant), raised);
+  }
   return glow * litCloud(rd, p, filtered, d, w, lamps, Way(tau, tau2, sky, open, bounce, diffusion));
 }
 
@@ -367,7 +370,7 @@ fn litCloud(rd: vec3f, p: vec3f, filtered: f32, d: f32, w: Column, lamps: Lamps,
   let sunFace = direct * directed * (vec3f(1.0) + vec3f(0.115,0.048,-0.032) * rim);
   let lee = local * (1.0 - 0.6 * exposed) * (0.58 + 0.42 * lowSun);
   // In the evening the glow all around the horizon takes the green out of it.
-  let skylight = indirect * (vec3f(1.0) - lee * mix(vec3f(0.27,0.16,0.028), vec3f(0.2,0.185,0.01), lowSun));
+  let skylight = indirect * (vec3f(1.0) - lee * mix(vec3f(0.27,0.205,0.0), vec3f(0.2,0.2,0.0), lowSun));
   var lit = sunFace + skylight * (0.198 + 0.244 * exposed) * split;
   // Between broken clouds the sunny ground lights their undersides from below.
   // With the blue of the sky alone they would be darker than the sky itself.

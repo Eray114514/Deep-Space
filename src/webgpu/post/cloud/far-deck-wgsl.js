@@ -18,6 +18,7 @@ struct Deck {
   top: f32,   // metres above the shell base
   base: f32,
   ice: f32,   // optical depth of the veil above
+  folds: f32, // how far its face stands out or falls back here, in spreads of the noise
 }
 
 fn deckNoise(q: vec3f, period: f32, width: f32) -> vec4f {
@@ -47,6 +48,7 @@ struct DeckAir {
   bank: f32,
   deep: f32,
   shelf: f32,
+  lumps: f32,
   wide: vec4f,
   bands: vec4f,
   at: vec3f,   // where the wind has carried it from
@@ -88,7 +90,9 @@ fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
     // Large in one region, small in the next. The spreading tops of towers join
     // into wide shields instead.
     let size = smoothstep(-0.7, 0.7, wide.r + 0.5 * wide.b);
-    body = sheet * (0.42 * wide.r + 0.4 * bands.r + 0.1 * bands.g + 0.12 * cells.r + 0.4 * lumps
+    // Even where it closes the sky it is deep in some parts and torn open in others.
+    let torn = smoothstep(0.75, 0.97, share);
+    body = sheet * ((0.42 + 0.4 * torn) * wide.r + (0.4 + 0.45 * torn) * bands.r + 0.1 * bands.g + 0.12 * cells.r + 0.4 * lumps
       + mix((0.08 + 0.15 * size) * deckPlate(cells.g, seen.y)
         + (0.26 - 0.12 * size) * deckPlate(cells.b, deckKept(150000.0, width).z),
         0.12 * bands.r + 0.1 * cells.g, deep));
@@ -110,7 +114,7 @@ fn deckAir(q: vec3f, w: Column, width: f32) -> DeckAir {
   // The noise of a sheet spreads less than that of broken cloud.
   let spread = 1.0 - 0.38 * sheet;
   let hidden = spread * spread * max(0.0, 1.0 - dot(mix(vec4f(0.09, 0.25, 0.46, 0.2), vec4f(0.28, 0.36, 0.26, 0.1), sheet), seen));
-  return DeckAir(body, hidden, spread, level, middle, bank, deep, shelf, wide, bands, folds.at, flow);
+  return DeckAir(body, hidden, spread, level, middle, bank, deep, shelf, lumps + 0.35 * cells.g, wide, bands, folds.at, flow);
 }
 
 fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
@@ -131,8 +135,8 @@ fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
   deck.cover = 1.0 / (1.0 + exp(-1.7 * (wet + body) / sqrt(hidden + 0.22)));
   let thick = max(0.0, wet + body + 0.4 * sqrt(hidden));
   let tropo = U.uShellDepth / 11000.0;
-  let low = 420.0 + 460.0 * min(thick, 3.4) + 0.3 * clamp(w.layers.x, 0.0, 2100.0) * air.bank;
-  let tower = min(8480.0 * w.bounds.y, 10600.0) * (0.42 + 0.2 * min(thick, 2.9));
+  let low = 420.0 + 460.0 * (thick / (1.0 + 0.09 * thick)) + 0.3 * clamp(w.layers.x, 0.0, 2100.0) * air.bank;
+  let tower = min(8480.0 * w.bounds.y, 10600.0) * (0.42 + 0.2 * (thick / (1.0 + 0.1 * thick)));
   deck.base = w.bounds.x;
   deck.top = w.bounds.x + mix(mix(low, tower, deep), max(tower * deep, w.layers.w), middle) * tropo;
   // The water in a column grows fast with its height. Most cloud lets some light
@@ -152,6 +156,7 @@ fn deckAt(q: vec3f, w: Column, width: f32) -> Deck {
   let fibres = deckNoise(cloudRotate2(air.at * vec3f(0.6, 4.4, 0.6)) + 4000.0 * strands.gbr, 74000.0, width);
   let veil = smoothstep(-1.1, 2.3, 0.7 * strands.r + 0.3 * strands.g + 0.5 * wide.r + 0.25 * bands.r);
   deck.ice = 2.4 * w.layers.y * w.layers.y * veil * exp(0.3 * fibres.r + 0.28 * fibres.g + 0.2 * fibres.b - 0.1);
+  deck.folds = air.lumps;
   return deck;
 }
 
@@ -163,6 +168,10 @@ fn deckAlbedo(tau: f32, mu: f32) -> f32 {
   let back = (0.15 * tau + (0.667 - mu) * (1.0 - exp(-DECK_LOSS * tau / max(mu, 0.03)))) / (1.333 + 0.15 * tau);
   return max(back, 0.0) / (1.0 - exp(-DECK_LOSS * tau));
 }
+
+// The folds in the face of a deep cloud catch the light on their crests and lose it
+// between them, however deep it is.
+fn deckFolds(deck: Deck) -> f32 { return exp(0.17 * clamp(deck.folds, -2.2, 2.0) * smoothstep(3.0, 18.0, deck.tau)); }
 
 // Turrets too small to see still turn a side to a low star.
 fn deckTurrets(high: f32) -> f32 {
@@ -253,6 +262,7 @@ fn deckLit(p: vec3f, w: Column, deck: Deck, width: f32) -> vec3f {
       lit += sun1 * (mu * deckAlbedo(deck.tau, mu) / PI);
     }
   }
+  lit *= deckFolds(deck);
   let night = nightShare(max(dot(up, star), select(-1.0, dot(up, star1), U.uSunEnergy1 > 0.001)));
   // An eye that has the day side in view makes little of the night side.
   let dark = vec3f(0.0032, 0.0048, 0.0085) + U.uMoonColor * (0.4 * U.uMoonEnergy);

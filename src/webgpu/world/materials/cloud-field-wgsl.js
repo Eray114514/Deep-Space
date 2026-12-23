@@ -254,7 +254,7 @@ fn cloudAmount(d: vec3f) -> f32 {
       let relief = mu / max(0.1, deckOpen(dot(nd, star)));
       let mu0 = select(mu, relief * deckOpen(dot(nd, U.uCSun)), second);
       let mu1 = select(relief * deckOpen(dot(nd, U.uDeckStar1)), mu, second);
-      light += share * (in.vDeckStar0 * (mu0 * deckAlbedo(deck.tau, mu0)) + in.vDeckStar1 * (mu1 * deckAlbedo(deck.tau, mu1))
+      light += share * deckFolds(deck) * (in.vDeckStar0 * (mu0 * deckAlbedo(deck.tau, mu0)) + in.vDeckStar1 * (mu1 * deckAlbedo(deck.tau, mu1))
         + in.vDeckLight * deckAlbedo(deck.tau, 0.6));
       cover += share;
     }
