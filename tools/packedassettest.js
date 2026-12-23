@@ -13,8 +13,10 @@ for (const path of paths) {
   const data = await binaryAsset(path);
   const original = await readFile('.'+path);
   assert.ok(original.equals(new Uint8Array(data)), path+' does not match');
+  let sent = 0;
+  for (const { url } of assetParts[path]) sent += (await read(url)).length;
   assert.ok(assetParts[path].every(p => p.size <= 25*1024*1024));
-  console.log(path, data.byteLength, 'bytes verified');
+  console.log(path, data.byteLength, 'bytes verified,', sent, 'sent');
 }
 if (paths.length) {
   globalThis.fetch = async () => new Response('truncated');
@@ -24,8 +26,11 @@ if (paths.length) {
   // A table left in the browser by an older release must never be read.
   const asked = [];
   globalThis.fetch = async url => { asked.push(url); return new Response('table'); };
-  await releaseTable('/assets/station/kit.bin');
-  assert.deepEqual(asked, ['/assets/station/kit.bin?v='+VERSION]);
+  await releaseTable('/assets/loose.bin');
+  assert.deepEqual(asked, ['/assets/loose.bin?v='+VERSION]);
+  asked.length = 0;
+  await assert.rejects(releaseTable('/assets/station/kit.bin'), /Incomplete asset part/);
+  assert.match(asked[0], /^\/assets\/station\/kit\.bin\.[a-f0-9]{16}\.bin$/);
   for (const port of ['tianque','zhenhai']) {
     assert.doesNotMatch(await readFile(`src/station/${port}.js`,'utf8'), /binaryAsset\([^)]*\.bin/, port+' reads a table by its bare name');
   }
