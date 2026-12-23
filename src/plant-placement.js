@@ -259,13 +259,16 @@ export function buildPlantCell(p, rules, cell, exclusions) {
       const n00 = c00 * 4, n10 = n00 + 4, n01 = c01 * 4, n11 = n01 + 4;
       const h = (nodes[n00 + 3] * (1 - a) + nodes[n10 + 3] * a) * (1 - b) + (nodes[n01 + 3] * (1 - a) + nodes[n11 + 3] * a) * b;
       if (p.hasLiquid && h < p.seaLevel + 1.6) continue;
-      if ((_river[c00] * (1 - a) + _river[c00 + 1] * a) * (1 - b) + (_river[c01] * (1 - a) + _river[c01 + 1] * a) * b < 0.6) continue;
+      const river = (_river[c00] * (1 - a) + _river[c00 + 1] * a) * (1 - b) + (_river[c01] * (1 - a) + _river[c01 + 1] * a) * b;
+      if (river < 0.6) continue;
       // no plant of these holds to a face
       if (Math.hypot((nodes[n10 + 3] - nodes[n00 + 3]) * (1 - b) + (nodes[n11 + 3] - nodes[n01 + 3]) * b,
         (nodes[n01 + 3] - nodes[n00 + 3]) * (1 - a) + (nodes[n11 + 3] - nodes[n10 + 3]) * a) / step > 0.55) continue;
       const mixed = (k) => (nodes[n00 + k] * (1 - a) + nodes[n10 + k] * a) * (1 - b) + (nodes[n01 + k] * (1 - a) + nodes[n11 + k] * a) * b;
       const x = mixed(0), y = mixed(1), z = mixed(2);
       if (blocked?.(x, y, z)) continue;
+      // (a bank winds between the nodes: near one ask on the spot, and let nothing stand in the water)
+      if (river < 2 * step + 3 && p.landform) { const at = p.groundAt(_v.set(x, y, z).normalize(), full); if (at.river < 1 && at.rel < -0.03) continue; }
       const u = unit(seed, 3), lean = rule.vary ? (unit(seed, 7) - 0.5) * rule.vary : 0;
       const local = (k) => (_climate[k * W * W + c00] * (1 - a) + _climate[k * W * W + c00 + 1] * a) * (1 - b)
         + (_climate[k * W * W + c01] * (1 - a) + _climate[k * W * W + c01 + 1] * a) * b;

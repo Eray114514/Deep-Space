@@ -20,7 +20,8 @@
 //   uDistData[i]   scars: x fell (0..1), y live blast (0..1), z age (sec), w seed
 //                  downwash: x 0, y push (0..1), z 0, w 0
 //   uDistFwd[i]    xyz ship forward (-Z) tangent unit vector, w hasTerrainPatch (0/1)
-//   uDistRight[i]  xyz ship right (+X) tangent unit vector, w hullClear (0/1)
+//   uDistRight[i]  xyz ship right (+X) tangent unit vector, w hullClear (0/1), and on top of
+//                  that 1 where there is water to the right of its ramp, 2 where to the left
 //   uDistTerrain   RGBA32F DataTexture (SCAR_PATCH_RES x SCAR_CAP*SCAR_PATCH_RES):
 //                  r = exact CPU TerrainHeightField height relative to scar center
 //                  tangent plane (includes curvature), g = dh/dsx, b = dh/dsz, a = valid.
@@ -121,6 +122,20 @@ export function bakeScarTerrainPatch(scar, planet) {
     }
   }
   return patch;
+}
+
+// The sides of the ship's rear ramp (scatter-wgsl.js) where a river or a lake is.
+function rampWater({ center, right, fwd }, planet) {
+  let sides = 0;
+  if (!planet?.landform || !planet.groundAt) return sides;
+  for (const side of [1, -1]) {
+    for (let aft = 14; aft <= 22; aft += 2) {
+      _dir.copy(center).addScaledVector(right, 3.5 * side).addScaledVector(fwd, -aft).normalize();
+      const { river, rel } = planet.groundAt(_dir);
+      if (river < 1 && rel < -0.03) { sides |= side > 0 ? 1 : 2; break; }
+    }
+  }
+  return sides;
 }
 
 // Sample a scar's baked RGBA32F terrain patch at scar-local (sx, sz).
@@ -274,6 +289,7 @@ export class VegetationDisturbance {
     for (const scar of this.scars) {
       if (scar.patch) continue;
       scar.patch = bakeScarTerrainPatch(scar, planet);
+      scar.water = rampWater(scar, planet);
       if (scar.patch) bakedAny = true;
     }
     if (bakedAny) {
@@ -342,6 +358,7 @@ export class VegetationDisturbance {
       live: !instant,
       persisted: Boolean(instant),
       patch: p ? bakeScarTerrainPatch({ center: grounded, ...basis }, p) : null,
+      water: rampWater({ center: grounded, ...basis }, p),
     };
     this.scars.push(scar);
     if (this.planetId != null) this._saveOrder.push({ planetId: this.planetId, scar });
@@ -453,7 +470,7 @@ export class VegetationDisturbance {
       if (i < SCAR_CAP) {
         data[i].set(record.fell, record.blast, record.age, record.seed);
         if (fwds) fwds[i].set(record.fwd.x, record.fwd.y, record.fwd.z, record.patch ? 1 : 0);
-        if (rights) rights[i].set(record.right.x, record.right.y, record.right.z, record.hullClear ? 1 : 0);
+        if (rights) rights[i].set(record.right.x, record.right.y, record.right.z, record.hullClear ? 1 + (record.water || 0) : 0);
       } else {
         data[i].set(0, record.push, 0, 0);
         if (fwds) fwds[i].set(0, 0, -1, 0);

@@ -21,6 +21,7 @@ import { registerPadSurface } from '../pad-state.js';
 
 const NOOP = () => {};
 const MAX_SLOPE_RISE = 0.65;
+const WADE = 0.42;           // metres of water a hound walks through, up to its belly
 
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
@@ -168,7 +169,7 @@ export class SurveyUnits {
       const p = this.planet;
       if (!p) return 0;
       const dir = this.localToPlanet(x, 0, z, _v).normalize();
-      const r = p.R + p.height(dir, p.fullMaxFreq);
+      const r = p.R + p.height(dir, p.fullMaxFreq) - Math.min(this.inlandDepth(dir), WADE);
       h = _w.copy(dir).multiplyScalar(r).sub(this.origin).dot(this.axes[1]);
       if (this.heights.size > 40000) this.heights.clear();
       this.heights.set(key, h);
@@ -176,11 +177,31 @@ export class SurveyUnits {
     return h;
   }
 
+  // How deep a river or a lake is. Its surface is the ground the planet tells
+  // of; the bed they walk on lies this far under it.
+  inlandDepth(dir) {
+    const p = this.planet;
+    if (!p.landform || !p.hasLiquid) return 0;
+    const ground = p.groundAt(dir, p.fullMaxFreq);
+    return ground.rel < 0 && ground.h > p.seaLevel ? -ground.rel : 0;
+  }
+
+  // That place, or the next one round the pad that is out of deep water. A
+  // ship that lies out on a lake has none.
+  dryGround(x, z) {
+    const at = new THREE.Vector3(x, 0, z);
+    for (let i = 1; i <= 16 && this.underwater(at.x, at.z); i++) {
+      const a = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 8, c = Math.cos(a), s = Math.sin(a);
+      at.set(x * c - z * s, 0, x * s + z * c);
+    }
+    return this.underwater(at.x, at.z) ? null : at;
+  }
+
   underwater(x, z) {
     const p = this.planet;
     if (!p || !p.hasLiquid) return false;
     const dir = this.localToPlanet(x, 0, z, _v).normalize();
-    return p.height(dir, p.fullMaxFreq) < p.seaLevel + 0.1;
+    return p.height(dir, p.fullMaxFreq) < p.seaLevel + 0.1 || this.inlandDepth(dir) > WADE;
   }
 
   makePhysics() {
@@ -504,8 +525,9 @@ export class SurveyUnits {
     this.friendly = true;
     this._anchorFrame(planet, padLocal);
     this.ensureFleet();
+    const hound = this.dryGround(17, 5);
     this.units = [
-      this.fleet.spawn('hound', new THREE.Vector3(17, 0, 5), { passive: true, patrolRadius: 7, yaw: 1.2 }),
+      hound && this.fleet.spawn('hound', hound, { passive: true, patrolRadius: 7, yaw: 1.2 }),
       this.fleet.spawn('gull', new THREE.Vector3(-17, this.groundHeight(-17, 9) + 5, 9), { passive: true, patrolRadius: 5 }),
     ].filter(Boolean);
     this.root.visible = true;

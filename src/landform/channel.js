@@ -12,8 +12,9 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t *
 // narrower too, and keeps straight on: TORRENT is from which fall to which.
 export const TORRENT = [0.012, 0.05];
 // Water that carries soil: how much of red, green and blue is lost to a metre
-// of it, and its own colour where one sees no further. So it is by the sea.
-export const SILTY = { dims: [0.80, 0.74, 1.10], shows: [0.078, 0.077, 0.045] };
+// of it, and its own colour where one sees no further. So it is by the sea, and
+// palest where a river runs out into it with all it has gathered.
+export const SILTY = { dims: [0.80, 0.74, 1.10], shows: [0.054, 0.052, 0.027], mouth: [0.134, 0.132, 0.068] };
 // From riffle to riffle, in half widths, slow and fast, and metres on top. A
 // bend has a riffle at either end of it and its pool in the middle.
 export const RIFFLE = [11, 5.5, 8];
@@ -133,17 +134,23 @@ export function descent(C, o, wild, steps) {
 
 // How white the water is there, 0 to 1. It breaks as it comes over the brink of
 // a riffle, first along its sides and last in the middle, where a smooth
-// tongue reaches down into it. Below, the foam drifts out into the pool and is
+// tongue reaches down into it, and as often as not on one side sooner than on
+// the other. Below, the foam drifts out into the pool and is
 // the sooner gone the less the water has fallen. `slope` is how steeply the
-// piece falls, `v` how far to the side the place is, in half widths, and `stir`
-// how far along the river all of that is moved, in metres. No two riffles are
-// equally rough.
-export const BREAKS = [0.022, 0.09], DROPS = [0.08, 0.5], CASCADE = [0.05, 0.16];
+// piece falls, `v` how far to the left the place is, in half widths, and `stir`
+// how far along the river all of that is moved, in metres: less from one place
+// to the next than they are apart, or the brink would lie in folds. No two
+// riffles are equally rough.
+// Where all of the valley is steep the river goes down it as down a stair: over a
+// step every so many half widths, with a dark pool behind each.
+export const BREAKS = [0.022, 0.09], DROPS = [0.08, 0.5], CASCADE = [0.05, 0.16], STAIR = 5;
 export function whitewater(C, o, wild, steps, slope, half, v, stir) {
-  const own = 0.76 * steps * o.w, r = mix(0.21, 0.14, wild), apart = Math.PI / o.rate, x = (o.phase + o.rate * (stir - 0.8 * half * (1 - v * v))) / Math.PI + 0.5, i = Math.floor(x), drop = own * slope * apart * (0.62 + 0.38 * Math.sin(2.4 * i + C.p2)), steepest = slope * (1 + own * (0.75 / r - 1) * o.rate / C.k);
-  let since = x - i - 0.5 + 0.8 * r; if (since < 0) since += 1;
-  const past = Math.max(0, since - 1.7 * r) * apart / (2 + half * Math.min(drop, 1.6));
-  return Math.max(smooth(BREAKS[0], BREAKS[1], steepest) * smooth(DROPS[0], DROPS[1], drop) * smooth(0, 0.6 * r, since) * Math.exp(-past), 0.8 * smooth(CASCADE[0], CASCADE[1], slope * (1 - own)));
+  const lead = stir - half * ((0.7 + 0.5 * Math.sin(0.61 * o.phase + C.p2)) * (1 - v * v) - 0.8 * v * Math.sin(0.43 * o.phase + 1.9 * C.p2));
+  const own = 0.76 * steps * o.w, r = mix(0.21, 0.14, wild), apart = Math.PI / o.rate, x = (o.phase + o.rate * lead) / Math.PI + 0.8 * r, i = Math.floor(x), since = x - i, drop = own * slope * apart * (0.62 + 0.38 * Math.sin(2.4 * i + C.p2)), steepest = slope * (1 + own * (0.75 / r - 1) * o.rate / C.k);
+  const past = Math.max(0, since - r * (1.2 + 0.6 * Math.sin(3.7 * i + 2.3 * C.p2))) * apart / (4 + 1.8 * half * Math.min(drop, 1.6));
+  const gap = STAIR * half + 3, q = (o.s + lead) / gap + 0.35 * Math.sin(o.s / (2.7 * gap) + C.p2), j = Math.floor(q), g = q - j;
+  const stair = smooth(0, 0.16, g) * Math.exp(-(4.4 + 1.8 * Math.sin(3.3 * j + 2.9 * C.p2)) * Math.max(0, g - 0.16)) * (0.52 + 0.48 * Math.sin(5.1 * j + 1.7 * C.p2));
+  return Math.max(smooth(BREAKS[0], BREAKS[1], steepest) * smooth(DROPS[0], DROPS[1], drop) * smooth(0, 0.8 * r, since) * Math.exp(-1.5 * past), stair * smooth(CASCADE[0], CASCADE[1], slope * (1 - own)));
 }
 
 // So many metres over the water a river's floods keep the ground bare, the more

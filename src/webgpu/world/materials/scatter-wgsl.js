@@ -250,7 +250,9 @@ fn evalScatterDist(ip: vec3f, upW: vec3f, r: f32, baseFall: f32, isCard: bool) -
       let rampMask = (1.0 - smoothstep(2.4, 3.6, abs(sx)))
         * smoothstep(13.2, 14.4, sz) * (1.0 - smoothstep(21.2, 22.4, sz));
       let sideSign = select(-1.0, 1.0, sx >= 0.0);
-      let pushDist = (3.4 - abs(sx)) * rampMask * pProg;
+      // (not off a bank into the water: there they stay as they are, flat under the deck)
+      let water = u32(U.uDistRight[i].w + 0.5) - 1u;
+      let pushDist = select((3.4 - abs(sx)) * rampMask * pProg, 0.0, (water & select(2u, 1u, sx >= 0.0)) != 0u);
       res.rampPush += right * (sideSign * pushDist);
       res.padFlatten = max(res.padFlatten, rampMask * pProg);
     }

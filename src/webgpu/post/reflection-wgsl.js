@@ -32,7 +32,85 @@ fn projected(p: vec3f) -> vec3f {
   let c=u.projection*vec4f(p,1);
   return vec3f(c.xy/c.w*vec2f(0.5,-0.5)+0.5,c.z/c.w);
 }
+// The sky in a level water, and what share of its light woods and hills have
+// left (packMirror in terrain-wgsl.js).
+fn unpackMirror(bits: u32) -> vec4f {
+  let share=f32(bits>>24u)/255.0;
+  return vec4f(vec3f(f32(bits&63u),f32((bits>>6u)&63u),f32((bits>>12u)&63u))/63.0*exp2((f32((bits>>18u)&63u)-48.0)*0.25),share*share);
+}
+// Level water mirrors what stands on its far side, a long way off. Low over it
+// the ray keeps so close to the water all the way there that no cell of the
+// pyramid is clear of it: it goes by even strides up the screen instead, and
+// once it has passed behind something, back to where it went in. What it finds
+// takes the place of the woods and the sky the water was given for a mirror
+// (terrain-wgsl.js), for as much as they counted there.
+// What a thing out there shows in the water, less what the water was given for
+// it. That was woods where little of the sky was left, and of a wood's colour,
+// not the sky's: taking blue away for it would leave the water yellow.
+fn inPlaceOf(given: vec4f,incoming: vec3f,mirror: f32) -> vec3f {
+  let light=vec3f(0.21,0.72,0.07);
+  let was=given.rgb*given.a;
+  let woods=incoming*(dot(was,light)/max(dot(incoming,light),1e-5));
+  return incoming*mirror-mix(woods,was,smoothstep(0.15,0.70,given.a));
+}
+fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
+  if (u.options.y<=0.0) { return vec3f(0); }
+  // the sky as the water was given it, and in a what the woods left of that
+  let given=unpackMirror(textureLoad(probe,xy,0).x);
+  let nv=mix(clamp(dot(n,-normalize(p)),0.0,1.0),max(-dot(normalize(p),u.up.xyz),0.0),0.6*smoothstep(4.0,20.0,length(p)));
+  let chop=max(m.z*m.z-0.008,0.0)/1.3;
+  let mirror=0.02+0.96*pow(1.0-min(sqrt(nv*nv+0.4*chop*chop),1.0),5.0);
+  // (a ripple that would send it down into the water has another before it, which sends it up)
+  var ray=reflect(normalize(p),n);
+  let rise=dot(ray,u.up.xyz);
+  ray=normalize(ray+u.up.xyz*(max(abs(rise),0.012)-rise));
+  let origin=p+u.up.xyz*max(0.01,-p.z*0.0007);
+  var distance=300.0;
+  if (ray.z>0.0001) { distance=min(distance,(-0.035-origin.z)/ray.z); }
+  if (distance<0.1) { return vec3f(0); }
+  let a=projected(origin);
+  let b=projected(origin+ray*distance);
+  let direction=b.xy-a.xy;
+  let walls=(select(vec2f(0),vec2f(1),direction>=vec2f(0))-a.xy)/(select(vec2f(-1),vec2f(1),direction>=vec2f(0))*max(abs(direction),vec2f(1e-7)));
+  let end=min(1.0,min(walls.x,walls.y));
+  let steps=clamp(length(direction*end*dims)/3.0,1.0,1.2*u.options.z);
+  let jitter=fract(52.9829189*fract(dot(vec2f(xy),vec2f(0.06711056,0.00583715)))+u.sampling.z*4.854);
+  var before=0.0; var was=-origin.z;
+  for (var i=0.0;i<steps;i+=1.0) {
+    let t=end*min((i+jitter)/steps,0.999);
+    let at=mix(a,b,t);
+    let closest=textureLoad(depth,vec2i(at.xy*dims),0);
+    let here=-positionAt(at.xy,at.z).z; let gone=abs(here-was); was=here;
+    if (closest<=0.0 || at.z>closest) { before=t; continue; }
+    // (far off a step goes deep into a wood, and its trees stand apart: any of them will do)
+    let there=-positionAt(at.xy,closest).z;
+    let thick=0.4+0.07*there+0.8*gone;
+    if (here>there+thick+gone) { before=t; continue; }
+    var lo=before; var hi=t;
+    for (var k=0u;k<5u;k++) {
+      let mid=0.5*(lo+hi); let q=mix(a,b,mid); let z=textureLoad(depth,vec2i(q.xy*dims),0);
+      if (z>0.0 && q.z<=z) { hi=mid; } else { lo=mid; }
+    }
+    let q=mix(a,b,hi); let cell=vec2i(q.xy*dims); let z=textureLoad(depth,cell,0); let hit=positionAt(q.xy,z);
+    let past=max(0.0,-positionAt(q.xy,q.z).z+hit.z);
+    if (z<=0.0 || past>thick || dot(hit-p,u.up.xyz)<0.0) { before=t; continue; }
+    // (not the water itself, further on)
+    if (isWater(unpack4x8unorm(textureLoad(surface,cell,0).x)) && textureLoad(tag,cell,0).x>=z*0.99999) { before=t; continue; }
+    let incoming=clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8));
+    let sure=edge(q.xy)*(1.0-smoothstep(0.6*thick,thick,past));
+    return sure*inPlaceOf(given,incoming,mirror);
+  }
+  // Nothing in its way: what shows out there is the sky, or the hills under it.
+  // (From high up one sees the land behind that place, and the water does not.)
+  let low=1.0-smoothstep(12.0,40.0,-dot(p,u.up.xyz));
+  if (end<1.0 || low<=0.0) { return vec3f(0); }
+  let cell=vec2i(b.xy*dims); let z=textureLoad(depth,cell,0);
+  if (z<=0.0) { return low*edge(b.xy)*given.rgb*(1.0-given.a); }
+  if (z>b.z || isWater(unpack4x8unorm(textureLoad(surface,cell,0).x))) { return vec3f(0); }
+  return low*edge(b.xy)*inPlaceOf(given,clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8)),mirror);
+}
 fn reflectedLight(p: vec3f,n: vec3f,uv: vec2f,xy: vec2i,dims: vec2f,m: vec4f,albedo: vec3f,coverage: f32) -> vec3f {
+  if (isWater(m)) { return mirroredByWater(p,n,xy,dims,m); }
   let glossy=1.0-smoothstep(0.32,0.72,m.z);
   if (glossy<=0.0 || u.options.y<=0.0) { return vec3f(0); }
   let ray=reflect(normalize(p),n);

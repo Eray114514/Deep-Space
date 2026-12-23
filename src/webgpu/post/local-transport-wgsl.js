@@ -11,6 +11,8 @@ fn positionAt(uv: vec2f, z: f32) -> vec3f {
   return clip.xyz/max(clip.w,1e-10);
 }
 fn logDistance(p: vec3f) -> f32 { return log2(1.0+max(-p.z,0.0)); }
+// (lighting-surface.js)
+fn isWater(m: vec4f) -> bool { return abs(m.w*255.0-1.0)<0.5; }
 // The estimator samples integer texel floor(stride/2), including on even
 // grids. The final partial cell can be clamped to the last full-res pixel.
 fn lightGrid(pixel: vec2f, dims: vec2f) -> vec2f {
@@ -108,14 +110,15 @@ export function estimateShader(reflection = '') {
   let coverage=unpack4x8unorm(data.y).a;
   if (z<=0.0 || z<textureLoad(depth,xy,0)*0.99999 || coverage<=0.0) { return Estimate(vec4f(0),vec4f(0)); }
   let p=positionAt(uv,z);
-  let fade=(1.0-smoothstep(48.0,125.0,length(p)))*u.sampling.w;
-  if (fade<=0.0) { return Estimate(vec4f(0),vec4f(0)); }
   let m=unpack4x8unorm(data.x);
+  let water=isWater(m);
+  let fade=(1.0-smoothstep(select(48.0,260.0,water),select(125.0,700.0,water),length(p)))*u.sampling.w;
+  if (fade<=0.0) { return Estimate(vec4f(0),vec4f(0)); }
   let n=octDecode(m.xy);
   let base=unpack4x8unorm(data.y).rgb;
   let albedo=base*base;
   var delta=vec3f(0);
-  if (u.options.x>0.0) { delta=gatherDiffuse(p,n,uv,dims,albedo*(1.0-m.w))*u.options.x; }
+  if (u.options.x>0.0 && !water) { delta=gatherDiffuse(p,n,uv,dims,albedo*(1.0-m.w))*u.options.x; }
   ${reflection ? 'delta+=reflectedLight(p,n,uv,xy,dims,m,albedo,coverage);' : ''}
   return Estimate(vec4f(delta*(coverage*fade),logDistance(p)),vec4f(m.xyz,coverage));
 }`;
@@ -194,6 +197,8 @@ export const compositeShader = surfaceCodec + params + /* wgsl */`
   let m=unpack4x8unorm(data.x);
   let n=octDecode(m.xy);
   let ld=logDistance(positionAt(pix.xy/vec2f(textureDimensions(tag)),z));
+  // (from close over it, level water runs far off within a few pixels)
+  let strict=select(100.0,6.0,isWater(m));
   let tap=lightGrid(pix.xy,vec2f(textureDimensions(tag)));
   let f=fract(tap);
   var sum=vec3f(0); var weights=0.0;
@@ -204,7 +209,7 @@ export const compositeShader = surfaceCodec + params + /* wgsl */`
     let g=textureLoad(guide,p,0);
     let k=select(1.0-f,f,o==vec2i(1));
     let angle=smoothstep(0.70,0.96,dot(n,octDecode(g.xy)));
-    let w=k.x*k.y*angle*exp2(-100.0*abs(v.a-ld)-16.0*abs(g.z-m.z))*select(0.0,1.0,g.a>0.0);
+    let w=k.x*k.y*angle*exp2(-strict*abs(v.a-ld)-16.0*abs(g.z-m.z))*select(0.0,1.0,g.a>0.0);
     weights+=w; sum+=w*v.rgb;
   }
   return vec4f(sum/max(weights,0.12),0);
