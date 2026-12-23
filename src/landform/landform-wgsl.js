@@ -6,7 +6,7 @@ import { JITTER, seams, STEP_I, STEP_J } from './lattice.js';
 import { CHANNEL_WGSL } from './channel-wgsl.js';
 import { SWAMP_WGSL } from './swamp.js';
 import { CLIFF, DRIFT, EDGE, EDGES, LAKES, LOOP, MARSH, MERGE, RIM, STEPS, TORRENT } from './channel.js';
-import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, CRAGS, CROWN, DEFAULTS, DROWNS, DRY, FAR, FINER, GIVE, GONE, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, WANDER, WANES, WINDS } from './landform.js';
+import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, CRAGS, CROWN, DEFAULTS, DROWNS, DRY, FAR, FINER, GIVE, GONE, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, WANDER, WANES, WASHED, WINDS } from './landform.js';
 
 const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
 const packed = seams.map((s) => (s.face | s.alongT << 3 | s.far << 4 | s.flip << 5) + 'u');
@@ -576,7 +576,7 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
       let firm = near; if (see > R / 260.0) {
         var swell = 0.0; const SWELLS = array<vec2f, ${SWELLS.length}>(${SWELLS.map((w) => `vec2f(${f(w[0])}, ${f(w[1])})`).join(', ')});
         for (var i = 0; i < ${SWELLS.length}; i++) { let w = SWELLS[i]; let e = R / w.x; let lod = admit(e, see); if (lod == 0.0) { break; } swell += lod * w.y * noise(0u, d * e + vec3f(f32(i) * 13.0, 0.0, 0.0)); }
-        near += swell * (1.0 - sunk) * (0.25 + 0.75 * smoothstep(0.0, 0.12 * cell, v.floor_));
+        near += swell * mix(${f(WASHED[2])}, 1.0, smoothstep(${f(WASHED[0])}, ${f(WASHED[1])}, abs(ragged(d, see, firm)))) * (1.0 - sunk) * (0.25 + 0.75 * smoothstep(0.0, 0.12 * cell, v.floor_));
       }
       let stray = strays(ls.x);
       if (v.floor_ < max(0.02 * cell + ${f(ASIDE)} * stray, ${f(TOLD)}) && sunk < 0.5) {
