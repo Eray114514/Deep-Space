@@ -4,7 +4,14 @@ import { behindDepthWGSL } from './occlusion-depth.js';
 import { placementBindings, generatePlant, plantTransform } from './vegetation-placement-wgsl.js';
 import { TREE_LOD } from '../../vegetation/tree-lod.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
+
+// How many strips deep the sward is where nothing shows between them, and how high the leaves
+// of the ordinary meadow stand beside the height of their patch.
+const BAND_LAYERS = '14.0', BAND_HEIGHT = '0.22';
+// How far the tufts of a thin sward stand alone, on ground that is not theirs.
+const THIN = '(1.0-smoothstep(0.16,0.36,density*u.range.z))';
 import { GROUND_COVER_WGSL } from './ground-cover-wgsl.js';
+import { BAND_THIN, SWARD_GROUND_WGSL, packLie } from './sward-band-wgsl.js';
 import { GUST_WGSL } from './grass-wind.js';
 import { LOST } from '../../rock-reach.js';
 import { STRIKE_PROBES, STRIKE_SLOTS } from '../../vegetation/tree-strikes.js';
@@ -22,7 +29,7 @@ struct View {
   stage: vec4f,
   ${placed ? 'coverPhase: vec4f, scars: array<vec4f, 3>,' : ''}
 }
-${placed ? GROUND_COVER_WGSL + GUST_WGSL + `
+${placed ? GROUND_COVER_WGSL + SWARD_GROUND_WGSL + GUST_WGSL + `
 // Grass has two phases, times and flutter offsets in these twelve words;
 // for trees the first says whether any has been struck. The last two stage lanes carry the gust amplitudes.
 fn withGust(m: mat4x4f, phase: vec4f, time: f32, flutter: f32, gust: f32,
@@ -109,8 +116,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       var keep=1.0-smoothstep(0.62,1.0,rim);
       keep*=mix(1.0,u.stage.x,smoothstep(16.0,36.0,distanceToEye));
       // (so tall, they hide one another from afar: fewer will do)
-      if (silver && u.stage.y==0.0) { keep*=mix(1.0,0.66,smoothstep(24.0,60.0,distanceToEye)); }
+      if (silver && u.stage.y==0.0 && !strip) { keep*=mix(1.0,0.66,smoothstep(24.0,60.0,distanceToEye)); }
       if (u.stage.y>0.0) { keep*=smoothstep(0.8*u.stage.y,1.2*u.stage.y,distanceToEye); }
+      else {
+        // leaves close by, and strips of the sward past them: both stand where one takes over
+        let seen=distanceToEye/clamp(u.lod.y,${GRASS_LOD.min},${GRASS_LOD.max});
+        keep*=select(1.0-smoothstep(${GRASS_LOD.end[0].toFixed(1)},${GRASS_LOD.end[1].toFixed(1)},seen),smoothstep(${GRASS_LOD.strips[0].toFixed(1)},${GRASS_LOD.strips[1].toFixed(1)},seen),strip);
+      }
+      if (strip) {
+        // No more of them than it takes to hide what stands behind: along the ground a few
+        // do, and from above it takes all there are. (metres of strip to a square metre)
+        let n=cross(cell.dx.xyz+cell.twist.xyz*t,cell.dy.xyz+cell.twist.xyz*s);
+        let down=abs(dot(n,root-u.eye.xyz))*inverseSqrt(max(1e-8,dot(n,n)))/max(1.0,distanceToEye);
+        let sown=select(select(4.67,1.96,u.stage.y>0.0),0.70,(u.config.w&63u)==1u || (u.config.w&128u)!=0u);
+        keep*=min(1.0,${BAND_LAYERS}*max(down,0.012)/(sown*max(0.10,density*u.range.z)*(1.0-${BAND_THIN}*${THIN})*max(0.10,height*select(${BAND_HEIGHT},1.0,silver))));
+      }
       if ((u.config.w&63u)==1u || (u.config.w&128u)!=0u) {
         // Above a field the terrain represents the crowns. Against the
         // skyline draw their actual profile, only on grass-bearing slopes.
@@ -188,7 +208,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     // The affine bottom row is free. Morph before wind in the leaf shader.
     let end=u.range.y*jitter;
     placedMatrix[0].w=smoothstep(${GRASS_LOD.band}*end,end,lodDistance);
-    if (silver) { placedMatrix[1].w=silk; }
+    if (strip) { placedMatrix[0].w=randomLane(seed,30u); placedMatrix[1].w=f32(min(sort,SORTS))+8.0*round(15.0*select(${THIN},heads,silver))+clamp(select(green,0.25*silk,silver),0.0,0.99); }
+    else if (silver) { placedMatrix[1].w=silk; }
     else if (u.range.x==0.0 && u.stage.y==0.0) {
       // Only the added floor details vary. No grass lane is dropped.
       placedMatrix[1].w=clamp(groundWear(root,u.coverPhase,u.lod.w)+(randomLane(seed,12u)-0.5)*0.34,0.0,1.0);
@@ -213,7 +234,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   ${placed ? '' : 'if (tree) { attributes[slot] = variation; born[slot] = birth; }'}
   ${placed ? `if (u.config.y==0u) {
     // how much of the tuft is missing and, in whole steps above that, the roof of the wood over it
-    attributes[slot*4u+3u] = floor(woodRoofAt(root-u.eye.xyz,wood.uWoodStand.w)*63.0+0.5) + min(1.0-presence,0.999);
+    // and how the sward lies there (GRASS_LIE_WGSL)
+    attributes[slot*4u+3u] = floor(woodRoofAt(root-u.eye.xyz,wood.uWoodStand.w)*63.0+0.5) + ${packLie('vec2f(dot(lie,normalize(m[0].xyz)),dot(lie,normalize(m[2].xyz)))')} + min(1.0-presence,0.99);
   }` : ''}
   if (!tree) {
     let stride = ${placed ? 'select(3u,4u,u.config.y==0u)' : '3u'};
