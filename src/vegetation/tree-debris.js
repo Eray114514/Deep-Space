@@ -22,7 +22,7 @@ export class TreeDebris {
     this.scene = scene;
     this.from = new Float32Array(PIECES * 4); this.push = new Float32Array(PIECES * 4);
     this.look = new Float32Array(PIECES * 4); this.fate = new Float32Array(PIECES * 4);
-    this.next = 0; this.until = 0; this.time = 0; this.lot = 1;
+    this.next = 0; this.until = 0; this.time = 0; this.lot = 1; this.pull = 9.8;
     this.anchor = new THREE.Vector3(); this.up = [0, 1, 0]; this.planet = null;
   }
 
@@ -163,15 +163,27 @@ export class TreeDebris {
     return ox * this.up[0] + oy * this.up[1] + oz * this.up[2] + g;
   }
 
+  rehearse(trees) {
+    if (!this.streams) { this.build(); return; }
+    this.anchor.copy(trees.hull.at); this.up = [0, 1, 0]; this.trees = trees; this.thrown = 0; this.eye = _w.set(0, 0, 0);
+    for (const e of trees.events) this.follow(e, LITTER);
+    this.trees = null; this.until = 0; this.fate.fill(0);
+  }
+
   // Once a frame, after the trees have been struck. `eye`: the camera in the
   // frame of the planet; `place`: puts the mesh into the world.
   update(dt, trees, wash, planet, eye, place) {
     if (this.off) return;
     this.time += dt;
     if (planet !== this.planet) { this.planet = planet; if (this.until) this.clear(); }
-    if (!planet) { if (this.mesh) this.mesh.visible = false; return; }
-    const alive = this.time < this.until, some = trees.events.length || wash.push > 0.12 && trees.near.length;
-    if (!alive && !some) { if (this.mesh) this.mesh.visible = false; if (this.time > 600) this.time = 0; return; }
+    const alive = planet && this.time < this.until, some = planet && (trees.events.length || wash.push > 0.12 && trees.near.length);
+    if (!alive && !some) {
+      if (this.mesh) this.mesh.visible = false;
+      if (this.time > 600) this.time = 0;
+      // what the trees that are nowhere lose is never seen (TreeStrikes.rehearse)
+      if (trees.trial) this.rehearse(trees.trial.strikes);
+      return;
+    }
     if (!this.streams) { this.build(); if (this.off) return; }
     if (!alive) {
       // nothing in the air: begin anew where things happen now

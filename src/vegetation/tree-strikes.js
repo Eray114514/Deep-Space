@@ -9,6 +9,7 @@
 // placement shader finds the row by the number the tree was planted with
 // (vegetation-cull-wgsl.js) and the tree's own shader reads it (tree-strike-wgsl.js).
 import * as THREE from 'three';
+import { laidFlat, beyondHull, wayOver } from '../landing-clearing.js';
 import { plantSeed } from './cell-sampling.js';
 import { HULL_PLANE, bodyDistance, hullDistance, rampDistance, wingEdge } from './ship-hull-shape.js';
 import { TREE_LOD } from './tree-lod.js';
@@ -30,6 +31,7 @@ const SAVED_PER_WORLD = 160, SAVED_IN_ALL = 480;
 const WHIP = 17; // metres a second at which the middle of a crown can still be swung round with its stem
 const LOOSE = 0.35; // the share of the ship's speed that broken wood leaves it with
 const PERCUSSION = 0.58; // of a tapering stem with a crown on it; two thirds would be a plain stick
+const CLEARED = 58; // metres round a pad in which the wind of a landing can fell a tree
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const mix = (a, b, t) => a + (b - a) * t;
@@ -80,6 +82,9 @@ export function toppleTime(height, gravity, lean, end = Math.PI / 2) {
   return Math.log(Math.tan(end / 4) / Math.tan(lean / 4)) / toppleRate(height, gravity);
 }
 
+/** Where the leaves of a kind begin, as a share of its height: as it was grown, if that is known. */
+export const crownBase = ({ crown, name }) => (crown?.height > 0 ? Math.min(0.85, crown.base / crown.height) : name === 'palm' ? 0.82 : 0.34);
+
 // tonnes: a tapering stem of green wood, and as much again by a third in limbs
 export const treeMass = (height, radius) => 0.9 * Math.PI * radius * radius * height * 0.45 * 1.33;
 // how far the crown reaches from the stem, `t` of the way up
@@ -111,8 +116,40 @@ function calm(rod, blow) {
   if (!pinned) add(v0, AT, most / fast - 1);
 }
 
-export class TreeStrikes {
+// Trees that are nowhere, for a hull to go through before it meets a real one. The
+// browser compiles all of this only as it is first run, tens of milliseconds at one
+// blow; so one frame of it goes into each frame that has nothing else to do here,
+// first at speed, then coming down on the jets.
+const REHEARSAL = 150;
+class Rehearsal {
   constructor() {
+    const R = 6e6, up = new THREE.Vector3(0, 1, 0), planet = this.planet = { gravity: 9.8, surfaceRadius: () => R };
+    const kinds = [[7, 0.05, 3], [21, 0.16, 6], [28, 0.3, 9], [36, 0.6, 14]].map(([height, trunkRadius, width]) => ({ name: 'none', height, trunkRadius, width }));
+    const trees = Array.from({ length: 80 }, (_, k) => ({
+      id: `${(k + 1).toString(16)}/0/0`, species: k % 4, root: new THREE.Vector3((k * 0.618 % 1 - 0.5) * 64, R, 24 - 1.9 * k), up, width: 1, height: 1, yaw: k, variation: k * 0.755 % 1,
+    }));
+    const field = { cells: [1], revision: 1, boxVersion: 0, job: null, nearby: (at, reach) => trees.filter((t) => t.root.distanceTo(at) < reach) };
+    this.strikes = new TreeStrikes(false);
+    this.strikes.setWorld('', planet); this.strikes.attach({ planet, density: 1, field, speciesForField: () => kinds });
+    this.at = new THREE.Vector3(0, R + 11, 60); this.turn = new THREE.Quaternion(); this.frame = 0; this.hole = null;
+  }
+
+  step() {
+    const k = this.frame++ - 60, { at, strikes } = this;
+    if (k < 0) at.z -= 1.6;
+    else {
+      if (!k) { at.z -= 30; this.hole = strikes.clearAround(at.clone().setY(at.y - 11), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), { x: 0, z: 40 }); }
+      at.y = this.planet.surfaceRadius() + 2.3 + 30 * Math.max(0, 1 - k / 60) ** 1.7;
+      this.hole.blow = 1; this.hole.told = true;
+    }
+    strikes.sweep(at, this.turn, 1 / 30, true);
+    return this.frame < REHEARSAL;
+  }
+}
+
+export class TreeStrikes {
+  constructor(rehearsed = true) {
+    this.trial = rehearsed ? undefined : null;
     this.person = null;       // who must not have a tree on their head
     this.data = new Float32Array(STRIKE_ROWS * STRIKE_TEXELS * 4);
     this.texture = new THREE.DataTexture(this.data, STRIKE_TEXELS, STRIKE_ROWS, THREE.RGBAFormat, THREE.FloatType);
@@ -146,6 +183,7 @@ export class TreeStrikes {
     this.nearAt = null;
     this.facing = [];
     this.leaning = [];        // what came to rest against the hull
+    this.clearing = null;     // the hole a ship on its way down blows in the wood
     this.asks = [];           // whose strip of ground has yet to be looked at
     this.moored = null;       // and where that was
     this.hull = null;
@@ -196,7 +234,7 @@ export class TreeStrikes {
     return {
       seed: plantSeed(parseInt(cell, 16), Number(lane), 1) >>> 0, root: p.root, up: p.up.toArray(), species: p.species,
       height: species.height * p.height, radius: species.trunkRadius * p.width, crown: species.width * p.width * 0.5,
-      base: species.crownBase ?? (species.name === 'palm' ? 0.82 : 0.34), yaw: p.yaw, rand: p.variation,
+      base: crownBase(species), yaw: p.yaw, rand: p.variation,
       leaf: species.leafColor, bark: species.barkColor, conifer: species.card === 'needle' || /pine|spruce|fir/.test(species.name),
     };
   }
@@ -213,7 +251,8 @@ export class TreeStrikes {
     const report = this.report;
     report.slow = report.impulse = 0; report.broken = report.brushed = 0; report.at = null; report.held = false; set(report.push, 0, 0, 0); set(report.shift, 0, 0, 0);
     this.events.length = 0;
-    if (!(dt > 2e-4) || !this.planet) return report;
+    if (!(dt > 2e-4)) return report;
+    if (!this.planet) { this.rehearse(); return report; }
     this.stage();
     if (this.leaning.length) {
       this.moored ??= position?.clone();
@@ -232,8 +271,9 @@ export class TreeStrikes {
       this.hullTurn.set(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
       this.gather(now.at);
     }
+    if (this.clearing) this.blow(dt);
     const busy = now && this.near.length;
-    if (!busy && !this.live.length && !this.asks.length) return report;
+    if (!busy && !this.live.length && !this.asks.length) { this.rehearse(); return report; }
     const travel = was && busy ? was.at.distanceTo(now.at) : 0;
     const steps = clamp(Math.ceil(Math.max(travel / 2.4, dt * 58)), 1, 12), h = dt / steps;
     this.beat ^= 1; this.fresh = 0;
@@ -275,6 +315,91 @@ export class TreeStrikes {
     if (report.held) { shiftBy(now.at, report.shift); shiftBy(this.hullAt, report.shift); }
     this.finish();
     return report;
+  }
+
+  rehearse() {
+    if (this.trial === null) return;
+    this.trial ??= new Rehearsal();
+    if (!this.trial.step()) this.trial = null;
+  }
+
+  // ---- the wind under a ship that comes down ----
+
+  // Jets that blow a hole in the wood (landing-clearing.js). Whoever flies the
+  // landing sets `blow` on what this returns, 0..1, and `told` with it, each
+  // frame; it dies away when nobody does. `at`, `right` and `aft` are the pad in
+  // the frame of the planet, `post` the place it is watched from.
+  clearAround(at, right, aft, post = null) {
+    return this.clearing = { at, right, aft, post, blow: 0, told: true, wind: 0, time: 0, idle: 0, gales: new Map(), revision: -1 };
+  }
+
+  blow(dt) {
+    const c = this.clearing, { forest } = this, field = forest?.field;
+    c.idle = c.told ? 0 : c.idle + dt; c.told = false;
+    if (c.idle > 0) c.blow = 0;
+    c.wind += clamp(c.blow - c.wind, -0.8 * dt, 1.1 * dt); c.time += dt;
+    if (c.idle > 2) {
+      this.clearing = null;
+      for (const s of this.rows) if (s) s.gale = null;
+      return;
+    }
+    if (!field?.cells?.length || forest.planet !== this.planet) return;
+    if (c.revision !== field.revision || c.boxes !== field.boxVersion) {
+      c.revision = field.revision; c.boxes = field.boxVersion;
+      const species = forest.speciesForField(this.planet), { at, right, aft } = c, d = new THREE.Vector3();
+      for (const p of field.nearby(at, CLEARED, 1, forest.density)) {
+        const tree = this.describe(p, species[p.species]);
+        if (!tree || c.gales.has(tree.seed)) continue;
+        d.copy(tree.root).sub(at);
+        const spot = { x: d.dot(right), z: d.dot(aft), crown: tree.crown, radius: tree.radius };
+        if (!laidFlat(spot, c.post)) { c.gales.set(tree.seed, null); continue; }
+        const [x, z] = wayOver(spot, c.post, tree.rand), off = clamp(beyondHull(spot.x, spot.z) / 16, -0.4, 1);
+        c.gales.set(tree.seed, { tree, load: 0, worn: 0, warned: false, phase: tree.rand * 40,
+          // the nearest go first, thick stems last
+          strength: 2.1 - 0.75 * off - 0.3 * smooth(0.2, 0.8, tree.radius) + 0.5 * (tree.rand * 4.3 % 1 - 0.5),
+          out: [right.x * x + aft.x * z, right.y * x + aft.y * z, right.z * x + aft.z * z] });
+      }
+    }
+    if (!(c.wind > 0.02)) return;
+    let fresh = 0;
+    for (const [seed, gale] of c.gales) {
+      if (!gale) continue;
+      gale.load = c.wind * gale.strength;
+      const known = this.bySeed.get(seed);
+      if (!known && ++fresh > 2) continue;
+      const s = known || this.strike(gale.tree);
+      // (one that lay there already keeps lying)
+      if (s.kind !== STAND) continue;
+      s.gale = gale;
+      this.wake(s);
+      if (gale.load > 0.4 && !gale.warned) { gale.warned = true; s.loss = Math.max(s.loss, 0.12 + 0.12 * s.tree.rand); this.emit('shake', s, 0.7 * s.tree.height, gale.out, 0.8, null); }
+    }
+  }
+
+  // What stands in that wind leans from it, further the harder it blows and back a
+  // little in the lulls, until it goes; what falls is thrown down. Limbs stream.
+  lean(s, rod, h) {
+    const g = s.gale, { load, out } = g, stands = rod.stand && !rod.foot && s.kind !== SNAP;
+    if (load < 0.01 || rod.landed || (rod.stand && !stands)) return;
+    const t = this.clearing ? this.clearing.time : 0, gust = 0.82 + 0.2 * Math.sin(2.7 * t + g.phase) + 0.11 * Math.sin(6.3 * t + 2.3 * g.phase);
+    let push = 8.5 * Math.min(1, load) * gust * (0.25 + 0.75 * Math.max(0, dot(rod.s, s.up)));
+    if (stands) {
+      g.worn += 0.3 * load * h;
+      push = rod.omega * rod.omega * rod.l * Math.sin(rod.give) * load * gust * (1 + g.worn);
+      if (s.tree.radius < 0.1 && load > 0.5) { s.kind = BEND; rod.zeta = 0.2; }
+    }
+    add(rod.v1, out, push * h);
+    if (!rod.pinned) add(rod.v0, out, 0.6 * push * h);
+    add(rod.lagV, out, 26 * Math.min(1.3, load) * gust * h);
+    rod.thrash = Math.max(rod.thrash, 0.9 * Math.min(1, load) * gust);
+  }
+
+  // One of those in the hole goes low down or by the roots, also when the hull is
+  // at its crown before the wind has done it: no tall stump is left beside the ship.
+  blownOver(s) {
+    const roll = s.tree.rand * 3.77 % 1;
+    s.gale ??= this.clearing.gales.get(s.tree.seed);
+    this.breakAt(s, roll < 0.5 && s.tree.radius < 0.5 ? Math.max(2.4, s.tree.height * (0.1 + 0.16 * roll)) : 0, s.gale.out, 0);
   }
 
   // Slow, level, and close over the ground.
@@ -351,7 +476,7 @@ export class TreeStrikes {
       outward(m, NEAR, OUT);
       if (wood < 0) this.hitStem(s, up, lo, OUT, pose);
       // Coming down through half a crown it leaves none of it standing.
-      else if (pose.sinks && -leaves > 0.5 * tree.crown) this.breakAt(s, up, OUT, 4 + 0.3 * pose.speed, lo);
+      else if (pose.sinks && -leaves > 0.5 * tree.crown) { if (this.clearing?.gales.get(tree.seed)) this.blownOver(s); else this.breakAt(s, up, OUT, 4 + 0.3 * pose.speed, lo); }
       else this.brush(s, up, OUT, -leaves, pose);
     }
   }
@@ -430,6 +555,7 @@ export class TreeStrikes {
     }
     this.wake(s);
     if (tree.radius < 0.1) { s.kind = BEND; s.a.zeta = 0.2; return; }
+    if (this.clearing?.gales.get(tree.seed)) { this.blownOver(s); return; }
     // It holds for now, and is shaken to its last twig; pushed on, it may yet give.
     if (closing < (tree.radius < 0.25 ? 6.5 : 26 * tree.radius)) {
       if (s.shaken !== true && closing > 1.5) { s.shaken = true; add(s.a.lagV, out, Math.min(9, 0.8 * closing)); s.a.thrash = 1; this.emit('shake', s, 0.7 * tree.height, out, clamp(closing / 9, 0.3, 2), null); }
@@ -446,8 +572,8 @@ export class TreeStrikes {
     const way = level(push.slice(), s.up);
     if (len(way) < 1e-3) add(way, s.bias, 1);
     norm(way);
-    // no two are thrown quite the same way
-    const yaw = (tree.rand * 5.77 % 1 - 0.5) * 0.8, side = cross(s.up, way);
+    // no two are thrown quite the same way (those the jets fell keep out of the camera's)
+    const yaw = (tree.rand * 5.77 % 1 - 0.5) * (s.gale ? 0.2 : 0.8), side = cross(s.up, way);
     const dir = norm(add(add([0, 0, 0], way, Math.cos(yaw)), side, Math.sin(yaw)));
     if (this.person) this.pass(s, dir);
     s.dir = dir;
@@ -591,6 +717,8 @@ export class TreeStrikes {
         b.p0 = add(a.p0.slice(), a.s, s.broke);
         const angle = Math.acos(clamp(dot(b.s, a.s), -1, 1));
         if (angle > b.hinge) { b.pinned = false; b.v0 = a.v1.slice(); this.emit('tear', s, s.broke, b.s, s.tree.radius * 0.6, null); }
+        // which holds on the side it went over to: a top does not swing back over the stump
+        else if (s.dir) add(b.v1, s.dir, 2 * this.gravity * Math.max(0, 0.2 - dot(b.s, s.dir)) * h);
       }
       this.swing(s, b, h, pose);
       if (!b.pinned && !s.aimed && (s.age > 0.3 || b.landed)) {
@@ -620,6 +748,7 @@ export class TreeStrikes {
       scale(v1, slow);
       if (!rod.pinned) scale(add(v0, up, -this.gravity * h), 1 / (1 + 0.6 * rod.drag * len(v0) * h));
     }
+    if (s.gale) this.lean(s, rod, h);
     // a crown full of limbs lets the tree down on springs
     const low = fallen && Math.min(dot(p0, up), dot(p1, up) + 0.75 * (dot(p1, up) - dot(p0, up))) < s.ground.top + 0.7 * tree.crown + 2 + len(v1) * h;
     if (low) { this.cushion(s, rod, 0.6, h); this.cushion(s, rod, 0.86, h); }
@@ -735,7 +864,8 @@ export class TreeStrikes {
       const x = mix(X0[0], X1[0], k), y = mix(X0[1], X1[1], k), z = mix(X0[2], X1[2], k);
       const deep = this.groundUnder(s, x, y, z) + this.propped(s, rod, f) - (x * up[0] + y * up[1] + z * up[2]);
       if (deep <= 0) continue;
-      touched = true;
+      // (the roots were never off it)
+      if (i || rod.foot > 0) touched = true;
       this.shove(rod, k, up, deep);
       if (rod.pinned) continue;
       level(set(AT, x - mix(p0[0], p1[0], k), y - mix(p0[1], p1[1], k), z - mix(p0[2], p1[2], k)), up);
@@ -785,6 +915,7 @@ export class TreeStrikes {
         const lean = (dot(X1, s.up) - dot(X0, s.up)) / rod.l, along = dot(rod.s, s.up), away = dot(OUT, s.up);
         set(AT, 0, 0, 0);
         add(add(add(add(add(AT, s.bias, 0.35), rod.s, 6), s.up, -6 * along), OUT, 1.6), s.up, -1.6 * away);
+        if (s.gale) add(AT, s.gale.out, 5); // (the wind has decided that)
         norm(AT);
         const arm = Math.max(f, 0.35) * rod.length, c = clamp(lean - deep / arm, 0.02, 1), w = Math.sqrt(1 - c * c);
         for (let j = 0; j < 3; j++) AT[j] = X0[j] + (s.up[j] * c + AT[j] * w) * rod.l - X1[j];
@@ -866,6 +997,7 @@ export class TreeStrikes {
     if (along >= rod.most) return;
     const over = Math.acos(clamp(along, -1, 1));
     if (s.kind === STAND && s.tree.radius >= 0.1) {
+      if (!s.hit && s.gale?.load > 0.3) { this.blownOver(s); return; }
       if (!s.hit && over < 0.42) return;
       const roll = s.tree.rand * 3.77 % 1;
       const up = roll < 0.62 && s.tree.radius < 0.5 ? s.tree.height * (0.13 + 0.4 * roll) : 0, at = s.pushed ?? up, fast = len(rod.v1);

@@ -56,6 +56,7 @@ import {
   GEAR_PADS,
   evaluateTripodPad,
   findLandingSite,
+  searchLandingSite,
   createLandingSequence,
   createHoverEntrySequence,
   findRecallSite,
@@ -64,6 +65,7 @@ import {
   createTakeoffSequence,
 } from './ship-landing.js';
 import { viewOfParked } from './landing-camera.js';
+import { crownBase } from './vegetation/tree-strikes.js';
 import { LandingWash } from './landing-wash.js';
 import { ShipFloat, evaluateFloatPad, hasFloatableSea, hullSeaLift, seaLiftAt } from './ship-float.js';
 import { SkydiveController } from './skydive.js';
@@ -4398,18 +4400,19 @@ function updateLandingWash(dt, inFront) {
   washLight.lamp = ship.approachLight ?? 0;
   landingWash.update(dt, engineScript, { nav, ship, light: washLight, inFront });
 }
+let _landingProbe = null;
 let _landingProbeAt = -1;
 let _landingProbeBody = null;
 let _landingProbeLandable = true;
 let _landingProbeAfloat = false;
 const _landingProbePos = new THREE.Vector3(Infinity, Infinity, Infinity);
 
-function evaluateFlightLanding(planet) {
+function evaluateFlightLanding(planet, find = findLandingSite) {
   // The hull lands, not the camera forty metres behind it.
   const shipLocal = planet.worldPositionToLocal(_v4.copy(nav.pos).add(ship.group.position), new THREE.Vector3());
   const shipLocalQuat = planet.frameOrientation.clone().invert()
     .multiply(nav.quat).normalize();
-  return findLandingSite(planet, shipLocal, shipLocalQuat, {
+  return find(planet, shipLocal, shipLocalQuat, {
     horizonQuat,
     velocity: planet.worldOffsetToLocal(nav.vel, _v3),
     floatPad: hasFloatableSea(planet)
@@ -4424,14 +4427,14 @@ function treesNear(planet, centre, radius, felled = false) {
   if (!planet.flora || farFlora.planet !== planet || !farFlora.field?.nearby) return [];
   const species = farFlora.speciesForField(planet);
   const found = [];
-  for (const { root, up, height, width, species: kind, id } of farFlora.field.nearby(centre, radius, 1, farFlora.density)) {
-    const tree = { root, axis: up, height: (species[kind]?.height ?? 16) * height, crown: (species[kind]?.width ?? 8) * width * 0.5, radius: (species[kind]?.trunkRadius ?? 0.3) * width };
+  for (const { root, up, height, width, species: kind, id, variation: lot } of farFlora.field.nearby(centre, radius, 1, farFlora.density)) {
+    const tree = { root, axis: up, height: (species[kind]?.height ?? 16) * height, crown: (species[kind]?.width ?? 8) * width * 0.5, radius: (species[kind]?.trunkRadius ?? 0.3) * width, base: species[kind] ? crownBase(species[kind]) : 0.3, lot };
     const down = vegetationDisturbance.trees?.poseOf(id);
     if (down) {
       if (!felled) continue;
       const rod = down.b || down.a, way = new THREE.Vector3().fromArray(rod.s);
-      // one still on its way over will lie the way it was struck
-      if (down.dir && way.dot(up) > 0.3) way.fromArray(down.dir);
+      // one still on its way over will lie the way it was struck, propped on its limbs
+      if (down.dir && way.dot(up) > 0.45) way.fromArray(down.dir).addScaledVector(up, 0.36).normalize();
       tree.axis = way.normalize();
       tree.root = new THREE.Vector3().fromArray(rod.p0).add(root).addScaledVector(way, -rod.foot);
     }
@@ -4448,17 +4451,27 @@ shipView.pickParkedView = (from) => {
 
 function probeCanTripodLand(planet) {
   const now = performance.now();
-  if (_landingProbeBody === planet
-    && now - _landingProbeAt < 180
-    && _landingProbePos.distanceToSquared(nav.pos) < 9) {
-    return _landingProbeLandable;
+  if (_landingProbeBody !== planet || _landingProbeAt < 0) _landingProbe = null;
+  if (!_landingProbe) {
+    if (_landingProbeBody === planet
+      && now - _landingProbeAt < 180
+      && _landingProbePos.distanceToSquared(nav.pos) < 9) {
+      return _landingProbeLandable;
+    }
+    _landingProbeAt = now;
+    _landingProbeBody = planet;
+    _landingProbePos.copy(nav.pos);
+    _landingProbe = evaluateFlightLanding(planet, searchLandingSite);
   }
-  _landingProbeAt = now;
-  _landingProbeBody = planet;
-  _landingProbePos.copy(nav.pos);
-  const res = evaluateFlightLanding(planet);
-  _landingProbeLandable = Boolean(res?.landable);
-  _landingProbeAfloat = Boolean(res?.landable && res.afloat);
+  // Broken ground takes ten or twenty milliseconds to search, and low over it
+  // the ship asks again every few frames: the answer may come some frames later.
+  while (_landingProbe && performance.now() - now < 0.8) {
+    const { done, value: res } = _landingProbe.next();
+    if (!done) continue;
+    _landingProbe = null;
+    _landingProbeLandable = Boolean(res?.landable);
+    _landingProbeAfloat = Boolean(res?.landable && res.afloat);
+  }
   return _landingProbeLandable;
 }
 
@@ -4595,6 +4608,7 @@ function tryLand({ hover = false } = {}) {
     camera,
     landing,
     trees: (centre, radius) => treesNear(planet, centre, radius),
+    strikes: vegetationDisturbance.trees,
     clearPad: local => rockField.clearPad(planet, local),
     onTouchdown: () => {
       if (!afloat) { audio.cue('touchdown'); return; }
@@ -4614,12 +4628,12 @@ function tryLand({ hover = false } = {}) {
   nav.vel.set(0, 0, 0);
   addTween(seq.duration, (k) => {
     engineScript = seq.step(k);
-    const { descent } = engineScript;
+    const { descent, wash, reach } = engineScript;
     scriptedFlightSpd = entrySpd * (1 - k) * (1 - descent);
     if (!landingScar) return;
     vegetationDisturbance.setFell(landingScar, (descent - 0.05) / 0.80);
     vegetationDisturbance.setScarBlast(landingScar, smoothstep(0.02, 0.38, descent) * (1 - smoothstep(0.84, 1.0, k)));
-    vegetationDisturbance.setDownwash(padGround, DOWNWASH_RADIUS, (0.35 + 0.65 * descent) * (1 - smoothstep(0.88, 1.0, k) * 0.75));
+    vegetationDisturbance.setDownwash(padGround, reach, wash * (1 - smoothstep(0.88, 1.0, k) * 0.75));
   }, () => {
     if (landingScar) vegetationDisturbance.setFell(landingScar, 1);
     engineScript = null;
@@ -4852,6 +4866,8 @@ function recallShip() {
     playerLookFwd: lookFwd,
     target,
     trees,
+    treesAt: (centre, radius) => treesNear(planet, centre, radius),
+    strikes: vegetationDisturbance.trees,
     onTouchdown: () => {
       if (target.afloat) {
         audio.cue('water-splash');
@@ -4882,13 +4898,13 @@ function recallShip() {
   addTween(flyIn.duration, (k) => {
     if (!recallInFlight) return;
     engineScript = flyIn.step(k);
-    const { descent } = engineScript;
+    const { descent, wash, reach } = engineScript;
     if (recallScar) {
       vegetationDisturbance.setFell(recallScar, (descent - 0.05) / 0.80);
       vegetationDisturbance.setScarBlast(recallScar, smoothstep(0.02, 0.38, descent) * (1 - smoothstep(0.84, 1.0, k)));
     }
-    if (descent > 0) {
-      vegetationDisturbance.setDownwash(padGround, DOWNWASH_RADIUS, (0.35 + 0.65 * descent) * (1 - smoothstep(0.88, 1.0, k) * 0.75));
+    if (target.mode === 'landed' || descent > 0) {
+      vegetationDisturbance.setDownwash(padGround, reach, wash * (1 - smoothstep(0.88, 1.0, k) * 0.75));
     }
   }, () => {
     if (strikes) strikes.person = null;

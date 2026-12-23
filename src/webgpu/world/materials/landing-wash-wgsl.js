@@ -8,9 +8,9 @@ const LAYOUT = [
   ['uSpan', 'vec4f'],     // half width, lowest and highest point, time
   ['uSun', 'vec4f'],      // toward the light, in the axes of the pad; seed
   ['uSunE', 'vec4f'],     // light of the sun or moon; 1 without air
-  ['uSkyE', 'vec4f'], ['uGroundE', 'vec4f'],
+  ['uSkyE', 'vec4f'], ['uGroundE', 'vec4f'],   // w of the first: spray over water against dust over land
   ['uDust', 'vec4f'],     // reflectance; reach of the profile
-  ['uKind', 'vec4f'],     // roughness of the lobes, lines along the ground, frame
+  ['uKind', 'vec4f'],     // roughness of the lobes, lines along the ground
   ['uShipX', 'vec4f'], ['uShipY', 'vec4f'], ['uShipZ', 'vec4f'],   // pad to hull
   ['uLamp', 'vec4f'], ['uGlow', 'vec4f'],
   ['uTintA', 'vec4f'], ['uTintB', 'vec4f'],   // of the pieces: longer than wide; round
@@ -32,7 +32,10 @@ export const landingWashWGSL = UNIFORMS + /* wgsl */`
 @group(3) @binding(0) var halfMinDepthTex: texture_2d<f32>;
 
 const TAU = 6.2831853;
-const STEPS = 30;
+const LOOKS = 16;       // along the whole ray, for where the sheet is
+const STEPS = 64;       // through it, longer the further off
+const PACE = 0.03;
+const CLOSE = 13.0;
 
 struct VOut { @builtin(position) position: vec4f, @location(0) world: vec3f }
 @vertex fn vs(@location(0) position: vec3f) -> VOut {
@@ -43,7 +46,7 @@ struct VOut { @builtin(position) position: vec4f, @location(0) world: vec3f }
   return out;
 }
 
-struct Puff { density: f32, lobe: f32, height: f32, column: f32, at: vec3f }
+struct Puff { density: f32, lobe: f32, height: f32, column: f32, at: vec3f, wet: f32 }
 
 fn puff(p: vec3f, lod: f32) -> Puff {
   var o: Puff;
@@ -55,7 +58,8 @@ fn puff(p: vec3f, lod: f32) -> Puff {
   let far = length(q) * (1.0 + wander * (1.0 - 0.8 * U.uSunE.w));
   let ring = textureSampleLevel(uRing, uClamp, vec2f(far / U.uDust.w, 0.5), 0.0);
   if (ring.x < 2e-3) { return o; }
-  let ground = textureSampleLevel(uGround, uClamp, (p.xz / (2.0 * U.uDust.w) + 0.5) * (32.0 / 33.0) + 0.5 / 33.0, 0.0).r;
+  let under = textureSampleLevel(uGround, uClamp, (p.xz / (2.0 * U.uDust.w) + 0.5) * (32.0 / 33.0) + 0.5 / 33.0, 0.0);
+  let ground = under.r;
   let y = (p.y - ground) / ring.y;
   if (y > 1.95) { return o; }
   // the noise repeats a whole number of times around
@@ -67,9 +71,20 @@ fn puff(p: vec3f, lod: f32) -> Puff {
   let body = top * top * (3.0 - 2.0 * top) * mix(1.0, 0.18 + 2.6 * lobe * lobe, rough);
   // thin fast lines along the ground, before there is a cloud and under it
   let line = smoothstep(0.52, 0.86, n.b * 0.6 + n.a * 0.5) * exp(-max(0.0, p.y - ground) * 2.4) * U.uKind.y;
-  o.density = ring.x * (body / ring.y + line * 0.35);
+  o.wet = under.g;
+  o.density = ring.x * (body / ring.y + line * 0.35) * mix(1.0, U.uSkyE.w, o.wet);
   o.lobe = lobe; o.height = max(y, 0.0); o.column = ring.x; o.at = c;
   return o;
+}
+
+// Whether a point is in the sheet or within a look's length of it.
+fn about(p: vec3f, len: f32) -> bool {
+  let r = length(vec2f(p.x, p.z * 0.8)); let reach = 0.2 * r + 0.5 * len;
+  let a = textureSampleLevel(uRing, uClamp, vec2f(max(0.0, r - reach) / U.uDust.w, 0.5), 0.0);
+  let b = textureSampleLevel(uRing, uClamp, vec2f(r / U.uDust.w, 0.5), 0.0);
+  let c = textureSampleLevel(uRing, uClamp, vec2f((r + reach) / U.uDust.w, 0.5), 0.0);
+  let ground = textureSampleLevel(uGround, uClamp, (p.xz / (2.0 * U.uDust.w) + 0.5) * (32.0 / 33.0) + 0.5 / 33.0, 0.0).r;
+  return max(a.x, max(b.x, c.x)) > 2e-3 && p.y - ground < 1.95 * max(a.y, max(b.y, c.y)) + 0.4 * len;
 }
 
 fn inHull(p: vec3f) -> vec3f {
@@ -99,7 +114,7 @@ fn phase(c: f32) -> f32 {
 
 struct HalfOut { @location(0) color: vec4f, @location(1) depth: f32 }
 
-fn cloud(world: vec3f, pixel: vec2f, opaque: f32) -> HalfOut {
+fn cloud(world: vec3f, opaque: f32) -> HalfOut {
   let axes = mat3x3f(normalize(object.modelMatrix[0].xyz), normalize(object.modelMatrix[1].xyz), normalize(object.modelMatrix[2].xyz));
   let origin = object.modelMatrix[3].xyz - axes[1] * U.uSpan.y;
   let eye = (frame.cameraPosition - origin) * axes;
@@ -117,44 +132,58 @@ fn cloud(world: vec3f, pixel: vec2f, opaque: f32) -> HalfOut {
   let t0 = max(0.0, max(near.x, max(near.y, near.z)));
   let t1 = min(solid, min(last.x, min(last.y, last.z)));
   if (t1 <= t0) { discard; }
+  // most of the box is clear air
+  let look = (t1 - t0) / f32(LOOKS);
+  var enter = t1; var leave = t0;
+  for (var i = 0; i <= LOOKS; i++) {
+    let t = t0 + f32(i) * look;
+    if (about(eye + dir * t, look)) { enter = min(enter, t - look); leave = t + look; }
+  }
+  enter = max(enter, t0); leave = min(leave, t1);
+  if (leave <= enter) { discard; }
   let sun = U.uSun.xyz;
   let shine = phase(dot(dir, sun));
   // light that has bounced from grain to grain comes out paler than it went in
-  let albedo = pow(U.uDust.rgb, vec3f(0.62)) / 3.14159265;
+  let dust = pow(U.uDust.rgb, vec3f(0.62)) / 3.14159265;
+  // and the paler it is, the deeper light gets into it
+  let white = pow(dot(dust, vec3f(0.2126, 0.7152, 0.0722)) * 3.14159265, 2.5);
   let lampAt = vec3f(-dot(vec3f(U.uShipX.x, U.uShipY.x, U.uShipZ.x), vec3f(U.uShipX.w, U.uShipY.w + 1.4, U.uShipZ.w + 5.0)),
     -dot(vec3f(U.uShipX.y, U.uShipY.y, U.uShipZ.y), vec3f(U.uShipX.w, U.uShipY.w + 1.4, U.uShipZ.w + 5.0)),
     -dot(vec3f(U.uShipX.z, U.uShipY.z, U.uShipZ.z), vec3f(U.uShipX.w, U.uShipY.w + 1.4, U.uShipZ.w + 5.0)));
-  // a different start for every pixel and frame, which the resolve averages
-  let grain = fract(52.9829189 * fract(dot(pixel + 5.588238 * U.uKind.z, vec2f(0.06711056, 0.00583715))));
-  var light = vec3f(0.0); var through = 1.0; var depth = 0.0; var weight = 0.0; var before = t0;
+  var light = vec3f(0.0); var through = 1.0; var depth = 0.0; var weight = 0.0;
+  // The same distances for every pixel, and each step as thick as the mean of its
+  // two ends: what the steps leave to see is smooth, and no screen of dots.
+  var k = floor(log(enter / CLOSE + 1.0) / PACE) + 1.0;
+  var before = enter; var thick = 0.0; var lit = vec3f(0.0);
   for (var i = 0; i < STEPS; i++) {
-    // closer together near the eye, where a lobe covers more of the picture
-    let k = (f32(i) + grain) / f32(STEPS); let e = (f32(i) + 1.0) / f32(STEPS);
-    let end = t0 + (t1 - t0) * e * (0.35 + 0.65 * e); let len = end - before; before = end;
-    let t = t0 + (t1 - t0) * k * (0.35 + 0.65 * k);
+    let far = CLOSE * (exp(PACE * k) - 1.0); let done = far >= leave; k += 1.0;
+    let t = clamp(far, before, leave); let len = t - before; before = t;
     let p = eye + dir * t;
-    let s = puff(p, clamp(log2(max(len, t * 0.02) * 0.9), 0.0, 3.0));
-    if (s.density < 1e-4) { continue; }
-    let stop = exp(-s.density * len);
+    let s = puff(p, clamp(log2(PACE * (t + CLOSE) * 0.9), 0.0, 3.0));
+    let stop = exp(-0.5 * (s.density + thick) * len); let was = thick; thick = s.density;
+    if (s.density < 1e-4 && was < 1e-4) { if (done) { break; } continue; }
     // one more look toward the light gives the lobes their lit and dark sides
     let ahead4 = textureSampleLevel(uNoise, uWrap, s.at + vec3f((sun.x * -p.z + sun.z * p.x) / max(dot(p.xz, p.xz), 9.0) * 0.28, -dot(sun.xz, normalize(p.xz + vec2f(1e-3))) * 0.05, sun.y * 0.085), 0.0);
     let ahead = ahead4.g * 0.5 + ahead4.r * 0.3 + ahead4.a * 0.2;
     let relief = clamp(0.86 + (s.lobe - ahead) * 4.0 * U.uKind.x, 0.15, 1.7);
     let over = s.column * max(0.0, 1.15 - s.height) / max(sun.y, 0.16);
-    let sunlight = exp(-over * 1.15) * 0.8 + 0.2 * exp(-over * 0.25);
+    let pale = mix(white, 0.72, s.wet);
+    let sunlight = mix(exp(-over * 1.15) * 0.8 + 0.2 * exp(-over * 0.25), exp(-over * 0.8) * 0.45 + 0.55 * exp(-over * 0.13), pale);
     let h = inHull(p);
     var e0 = U.uSunE.rgb * sunlight * relief * shine * hullShade(h) * step(-0.02, sun.y);
-    let open = clamp(0.35 + 0.65 * s.height, 0.0, 1.0) * exp(-s.column * 0.35 * max(0.0, 1.0 - s.height));
+    let open = clamp(0.35 + 0.65 * s.height, 0.0, 1.0) * exp(-s.column * mix(0.35, 0.08, pale) * max(0.0, 1.0 - s.height));
     e0 += U.uSkyE.rgb * open + U.uGroundE.rgb * 0.5 * (1.0 - 0.5 * open);
     let toLamp = lampAt - p; let d2 = dot(toLamp, toLamp);
     e0 += U.uLamp.rgb * U.uLamp.w / (d2 + 3.0) * exp(-sqrt(d2) * s.density * 0.5) * phase(dot(dir, toLamp) / sqrt(d2 + 0.1));
     // the four jets, two a side, light what they stir up
     let jet = vec3f(abs(h.x) - 5.0, h.y + 1.7, abs(h.z - 0.5) - 5.3);
     e0 += U.uGlow.rgb * U.uGlow.w / (dot(jet, jet) + 1.6);
-    light += through * (1.0 - stop) * albedo * e0;
-    depth += through * (1.0 - stop) * t; weight += through * (1.0 - stop);
+    let here = mix(dust, vec3f(0.28), s.wet) * e0;
+    light += through * (1.0 - stop) * select(mix(here, lit, 0.5), here, was < 1e-4); lit = here;
+    depth += through * (1.0 - stop) * (t - 0.5 * len); weight += through * (1.0 - stop);
     through *= stop;
     if (through < 0.02) { through = 0.0; break; }
+    if (done) { break; }
   }
   if (weight < 2e-3) { discard; }
   // the last of it thins out toward the edge of the box instead of ending there
@@ -162,9 +191,9 @@ fn cloud(world: vec3f, pixel: vec2f, opaque: f32) -> HalfOut {
   return HalfOut(vec4f(light, 1.0 - through), P[3].z / zv - P[2].z);
 }
 
-@fragment fn fs(in: VOut) -> @location(0) vec4f { return cloud(in.world, in.position.xy, 0.0).color; }
+@fragment fn fs(in: VOut) -> @location(0) vec4f { return cloud(in.world, 0.0).color; }
 @fragment fn fs_half(in: VOut) -> HalfOut {
-  return cloud(in.world, in.position.xy, textureLoad(halfMinDepthTex, vec2i(in.position.xy), 0).r);
+  return cloud(in.world, textureLoad(halfMinDepthTex, vec2i(in.position.xy), 0).r);
 }
 `;
 
