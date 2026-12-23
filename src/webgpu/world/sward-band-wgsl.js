@@ -3,7 +3,10 @@ import { COVER_WAVES } from '../../terrain-detail-frame.js';
 
 const vec = (v) => `vec3f(${v.map((x) => x.toFixed(4)).join(', ')})`;
 // what grows in green meadow beside its grass, over the colour of that
-const HERBS = { straw: [1.20, 1.06, 1.14], clover: [0.82, 0.91, 0.90], all: [1.03, 1.00, 1.20] };
+const HERBS = { straw: [1.20, 1.06, 1.14], clover: [0.82, 0.91, 0.90], all: [0.99, 1.00, 1.20] };
+// What comes through a blade over what comes off it: of a dead one less, and not gold; of a live
+// one more, and yellower, if not so much as through the leaf of a tree.
+export const BLADE_THROUGH = 'mix(vec3f(0.72, 0.66, 0.44), vec3f(1.30, 1.32, 0.50), live)';
 
 // The sward from a dozen metres off to where the ground alone carries it: upright
 // strips that face the eye, broader than they stand apart, so that each row hides the
@@ -180,7 +183,7 @@ fn swardLie(q: vec4f, n: vec3f, wide: f32, lush: f32, over: f32) -> SwardLie {
     if (near > 0.0) {
       // (the clumps push them together and apart)
       let its = tussockAt(along(q, one.out * 0.28).xyz, ${lattice(WAVES, [256, 128, 128])}, 1.0, lean); var tufts = 0.55; slope += its.out * (0.46 * calm);
-      let fine = near * (1.0 - smoothstep(0.12, 0.34, wide));
+      let fine = near * (1.0 - smoothstep(0.12, 0.27, wide));
       if (fine > 0.0) {
         let tuft = tussockAt(vec3f(${TUFTS.map((sum) => `dot(q, vec4f(${sum.map((n) => n.toFixed(1)).join(', ')}))`).join(', ')}), ${lattice(TUFTS, [128, 64, 128])}, 0.5, lean);
         slope += tuft.out * (0.34 * fine * calm); tufts = mix(tufts, tuft.high / (tuft.high + 0.12), fine);
@@ -237,7 +240,7 @@ fn swardDepth(down: f32) -> f32 { return mix(0.86, 0.60, smoothstep(0.04, 0.80, 
 // of each leaf). toward: how nearly one looks into the sun, as a cosine
 fn swardGlow(leaf: vec3f, toward: f32) -> vec3f {
   let live = smoothstep(0.90, 1.32, leaf.g / max(leaf.r, 1e-4));
-  return leaf * mix(vec3f(0.72, 0.66, 0.44), vec3f(1.55, 1.32, 0.44), live) * (1.14 * (0.17 + 1.38 * pow(saturate(toward), 2.4)));
+  return leaf * ${BLADE_THROUGH} * (1.14 * (0.17 + 1.38 * pow(saturate(toward), 2.4)));
 }
 `;
 
@@ -320,8 +323,11 @@ export const BAND_FRAGMENT_WGSL = /* wgsl */`
   let bandPixel = vec2f(length(vec2f(dpdx(in.vBand.x), dpdy(in.vBand.x))), length(vec2f(dpdx(in.vBand.z), dpdy(in.vBand.z))) * in.vBandSide.w);
   let bandGrain = fract(scatterGrain(floor(in.position.xy)) + 0.5 * dot(frame.projectionMatrix[2].xy * frame.viewport.zw, vec2f(1.0, 0.618)));
   let bandThin = select(in.vBandHead.y, 0.0, in.vBandId.y == ${SILVER}u);
-  let seen = bandSeen(in.vBand.x, abs(in.vBand.y), in.vBand.z, in.vBandSide.w, in.vBandId.x, bandPixel, bandGrain, BAND_HABITS[min(in.vBandId.y, ${SILVER}u)], in.vBandHead.x, in.vBandHead.z, bandThin, smoothstep(1.02, 1.30, in.vColor.g / max(in.vColor.r, 1e-4)));
-  if (seen.cover < 0.5) { discard; }
+  let bandLive = smoothstep(1.02, 1.30, in.vColor.g / max(in.vColor.r, 1e-4));
+  let seen = bandSeen(in.vBand.x, abs(in.vBand.y), in.vBand.z, in.vBandSide.w, in.vBandId.x, bandPixel, bandGrain, BAND_HABITS[min(in.vBandId.y, ${SILVER}u)], in.vBandHead.x, in.vBandHead.z, bandThin, bandLive);
+  // (from above, its foot would be a straight dark line on the ground wherever the light is from
+  // behind; there it runs out into that instead)
+  if (seen.cover < 0.5 || in.vBand.z < 0.45 * in.vBandHead.z * bandLive * fract(bandGrain * 3.7 + 0.2)) { discard; }
   let bandTip = mix(clamp(in.vBand.w * 2.2, 0.0, 1.0), smoothstep(0.012, 0.15, in.vBand.w), 0.43);`;
 export const BAND_COLOUR_WGSL = /* wgsl */`
   let bandSilk = seen.head > 0.0;

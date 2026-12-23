@@ -42,7 +42,7 @@ import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, w
 import { SLOT_SHRUB, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
 import { LAMBERT_PARS_WGSL, DISTURBANCE_WGSL } from './farflora-wgsl.js';
 import { SILK_WGSL } from '../plume-sward-wgsl.js';
-import { BAND_COLOUR_WGSL, BAND_FRAGMENT_WGSL, BAND_VARYINGS_WGSL, BAND_VERTEX_WGSL, GRASS_LIE_WGSL, SWARD_BAND_WGSL } from '../sward-band-wgsl.js';
+import { BAND_COLOUR_WGSL, BAND_FRAGMENT_WGSL, BAND_VARYINGS_WGSL, BAND_VERTEX_WGSL, BLADE_THROUGH, GRASS_LIE_WGSL, SWARD_BAND_WGSL } from '../sward-band-wgsl.js';
 import { LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
 
 const LEAF_SKIN = 0.03;
@@ -772,7 +772,7 @@ ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight fol
     reflectedLight.directDiffuse += (sssTint * through + vec3f(film)) * U.uFoliageSunRadiance * sunShadow;` :
     `    // a dead blade lets less through than a live one, and does not turn it gold
     let live = smoothstep(0.90, 1.32, diffuseColor.g / max(diffuseColor.r, 1e-4));
-    let sssTint = diffuseColor.rgb * mix(vec3f(0.72, 0.66, 0.44), vec3f(1.55, 1.32, 0.44), live);
+    let sssTint = diffuseColor.rgb * ${BLADE_THROUGH};
     let through = sssTint * ((0.17 + 1.38 * backScatter) * tipW);
     reflectedLight.directDiffuse += ${band ? 'select(through, diffuseColor.rgb * silkThrough(dot(fView, -U.uFoliageSunDir)) * in.vBandHead.y, bandSilk)' : patchWind ? 'select(through, diffuseColor.rgb * silkThrough(dot(fView, -U.uFoliageSunDir)) * (in.vColor.a - 1.0), in.vColor.a > 1.01)' : 'through'} * U.uFoliageSunRadiance
       * mix(0.56, 1.0, sunVis) * sunShadow;`}
