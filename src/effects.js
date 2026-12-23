@@ -824,9 +824,18 @@ export class Ship {
     // A dim locator for the closed entry on the ground, full work lights as it unseats.
     const locator = 0.24 * THREE.MathUtils.smoothstep(this.gearT ?? 0, 0.60, 0.99);
     const boarding = THREE.MathUtils.lerp(locator, 1, THREE.MathUtils.smoothstep(this.rampT, 0.02, 0.56));
-    for (const lamp of this.ext.boardingLights) lamp.intensity = 16 * boarding;
+    for (const lamp of this.ext.boardingLights) {
+      lamp.intensity = lamp.userData.power * boarding;
+      // Seen from inside, the hull is drawn on a layer of its own. The lamps
+      // light the ground from there too.
+      if (this.foregroundOnly && lamp.intensity > 0) lamp.layers.enable(0);
+      else if (this.foregroundOnly) lamp.layers.disable(0);
+    }
     const strip = this.mats['boarding-strip'];
     if (strip) strip.emissiveIntensity = 0.06 + 1.2 * boarding;
+    // Two quick flashes and a pause, for as long as the ramp is on the move.
+    const beacon = this.mats['ramp-beacon'], beat = t % 0.95;
+    if (beacon) beacon.emissiveIntensity = this.rampMoving && (beat < 0.11 || beat > 0.22 && beat < 0.33) ? 9 : 0.05;
     shipEngine.uShipEnginePower.value = power;
 
     /* strobes — kept modest so the bloom chain never saturates */

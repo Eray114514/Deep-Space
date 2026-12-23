@@ -81,6 +81,7 @@ gunmetal = mat('heat-shield', '53565A', 0.48, 0.48)
 bronze = mat('thermal-bronze', '936847', 0.46, 0.61)
 ablator = mat('entry-ablator', '343536', 0.61, 0.16)
 boarding = mat('boarding-strip', 'FFE0B6', 0.4, emit=1)
+beacon = mat('ramp-beacon', 'FF9A2E', 0.4, emit=1)
 ink = mat('mineral-transfer', 'A0A49F', 0.53, 0.04)
 seal = mat('shadow-seal', '101316', 0.60, 0.02)
 glass = cabin.glass
@@ -1023,39 +1024,6 @@ def ramp_point(t, side, outer=False):
 
 # The modules use the construction functions above and the active assembly.
 from . import landing_train
-
-# Lining of the ramp bay behind the stern (stern.py). The bay's liner, work
-# lights and lock seats are in ramp_bay.py.
-for side in (-1, 1):
-    inner_heel, inner_brow = [Vector(ramp_point(t, side, True)) for t in (0, 1)]
-    skin(
-        'Vestibule lining',
-        [inner_heel, inner_brow, (side * 2.21, 15.03, 2.38), (side * 2.21, 15.03, -0.08)],
-        carbon,
-        (-side, 0, 0),
-    )
-    # Carry the clipped lintel forward to the fixed brow. Its sloping face is
-    # visible from the ramp foot while the centre of the passage stays clear.
-    # The aft panel is flat: twisted, it came down through the bay liner (ramp_bay.py) on one side.
-    for fore, aft, z_fore, z_aft in [(15.10, 17.75, 1.86, 2.04), (17.75, 18.54, 2.46, 2.50)]:
-        corners = [
-            (side * 1.30, fore, 2.51),
-            (side * 1.30, aft, 2.51),
-            (side * 2.32, aft, z_aft),
-            (side * 2.32, fore, z_fore),
-        ]
-        skin('Chamfered entry soffit', corners, graph, (-side, 0, -1), 0.075)
-    # Inner pressure frame has clipped upper corners. It carries the pressure load.
-    outline = [
-        (side * 1.94, 15.05, 0),
-        (side * 1.94, 15.05, 2.02),
-        (side * 1.62, 15.05, 2.44),
-        (0, 15.05, 2.52),
-        (0, 15.05, 2.82),
-        (side * 3.3, 15.05, 2.70),
-        (side * 3.3, 15.05, -0.13),
-    ]
-    skin('Pressure frame', outline, carbon, (0, 1, 0), 0.13)
 
 # The ramp is the pressure door; there is no inner leaf (see ramp_bay.py).
 moving('ramp', (0, 15.15, -0.06))

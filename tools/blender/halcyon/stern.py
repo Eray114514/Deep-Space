@@ -8,13 +8,14 @@ panels like the rest of the hull; the door is one of those panels.
 from functools import lru_cache
 from math import atan2, cos, hypot, pi, sin
 
+import bmesh
 from mathutils import Vector
 
 from . import dorsal, isobath as h
 from .landing_train import cylinder
 from .panelling import Skin, inside
 from .isobath import (P, blend, belly, line, mesh, quad, ramp_point, skin, stencil, throat,
-                      ablator, boarding, bronze, carbon, graph, gunmetal, hot, ink, ion, main, ochre,
+                      ablator, beacon, boarding, bronze, carbon, graph, gunmetal, hot, ink, ion, main, ochre,
                       seal, ti, tile)
 
 # ---------------------------------------------------------------------------
@@ -172,7 +173,8 @@ def spoke(k, t):
 
 def cheek_corners():
     """Panel beside the door, and the inner wall of the drive housing."""
-    near, far = [Vector(ramp_point(t, 1, True))+Vector((.014, 0, 0)) for t in (0, .968)]
+    # The door stops widening at .902 of its length: a straight edge has to clear that corner.
+    near, far = [Vector(ramp_point(t, 1, True))+Vector((gap, 0, 0)) for t, gap in ((0, .014), (.968, .0286))]
     heel = Vector((2.73, 14.785, -.035))
     head, foot = rim()[1][0], rim()[0][0]
     fold = Vector((2.73, 14.89, -.978))
@@ -197,6 +199,28 @@ class Side:
 
     def on(self, x, y, lift=0.0):
         return self(x, y)+self.normal(x, y)*lift
+
+
+def letter(on, text, x, y, size, m=ink, weight=.01, way=1):
+    """Lettering laid on a panel, following its folds. `way` is -1 where the
+    text runs against the panel's x."""
+    ob = stencil(text, (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), size, m, weight)
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    for _ in range(2):
+        long_edges = [e for e in bm.edges if e.calc_length() > max(.03, size*.4)]
+        if long_edges:
+            bmesh.ops.subdivide_edges(bm, edges=long_edges, cuts=1)
+            bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    n = on.normal(x, y)
+    for v in bm.verts:
+        v.co = on.on(x+way*v.co.x, y+v.co.y, .0018)
+    bm.normal_update()
+    if sum(f.normal.dot(n)*f.calc_area() for f in bm.faces) < 0:
+        bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+    bm.to_mesh(ob.data)
+    bm.free()
+    return ob
 
 
 def tint(key):
@@ -368,6 +392,16 @@ def soften(ob, degrees=32):
     return ob
 
 
+def shelter(ob, dark):
+    """Occlusion set by hand, a number or a function of the point. Baked rays
+    are too sparse for small parts in a deep recess: they come out black."""
+    level = dark if callable(dark) else lambda p: dark
+    at = [1+level(ob.matrix_world @ v.co) for v in ob.data.vertices]
+    attr = ob.data.attributes.new('Shade', 'FLOAT', 'CORNER')
+    attr.data.foreach_set('value', [at[l.vertex_index] for l in ob.data.loops])
+    return ob
+
+
 # ---------------------------------------------------------------------------
 # Drive mouth.
 def perimeter(w, t, cut):
@@ -517,6 +551,7 @@ def on_door(p):
 
 def cheek(s):
     near, far, head, heel, _, _ = cheek_corners()
+    from . import aft_door
     surface = Folded([[(on_door(p), p) for p in (near, heel, head, far)]], .02)
     on = Side(s, surface)
     a, b, c, d = [on_door(p) for p in (near, heel, head, far)]
@@ -547,15 +582,18 @@ def cheek(s):
 
     def shade(x, y):
         return .55*max(0, (y-3.2)/.9)**2
-    body = Skin(on, outline, seams, [], [], finish, gap=.0085, lip=.011, depth=.046, spacing=.36, bed=.05,
-                shade=shade, chart=True, flip=s > 0)
+    body = Skin(on, outline, seams, [], aft_door.latch_openings(), finish, gap=.0085, lip=.011, depth=.046, well=.08,
+                spacing=.36, bed=.05, shade=shade, chart=True, flip=s > 0)
     body.build(mesh, seal)
+    aft_door.latches(on)
     pins(on, body.fasteners(lambda x, y, area: x > 2.7, .042, .22))
-    # The strip's inner edge turns in beside the door, down to the bay lining.
-    wall = [Vector(ramp_point(t, s, True))+Vector((s*.0145, 0, 0)) for t in (0, .33, .66, .968)]
-    vs = wall+[p-AWAY*.17 for p in wall]
+    # The jamb: one plate from the skin in to the coaming the door shuts against.
+    ts = (0, .33, .66, .968)
+    beside = lambda t, p: Vector((s*(blend(near.x, far.x, t/.968)-.0095), p[1], p[2]))
+    vs = [beside(t, ramp_point(t, s, True))-AWAY*.003 for t in ts]+[beside(t, ramp_point(t, s))-AWAY*.079 for t in ts]
     for k in range(3):
-        face([vs[k], vs[k+1], vs[k+5], vs[k+4]], seal, (-s, 0, 0), 'Door jamb')
+        shelter(face([vs[k], vs[k+1], vs[k+5], vs[k+4]], graph, (-s, 0, 0), 'Door jamb'), .30)
+    aft_door.keepers(s)
 
 
 def housing_wall(s):
@@ -588,42 +626,13 @@ def housing_wall(s):
     body.build(mesh, seal)
     pins(on, body.fasteners(lambda x, y, area: area < .5, .036, .13)
          + body.fasteners(lambda x, y, area: area > .5, .042, .24))
-    right = Vector((s*(d[0]-a[0]) and (on(d[0], 0)-on(a[0], 0))))
-    n = on.normal(m.x, m.y)
-    # The wall faces inboard: starboard text runs forward, port text aft.
-    stencil('DRIVE SERVICE', on.on(m.x+(.26 if s > 0 else -.26), m.y-.27, .002),
-            -right if s > 0 else right, (0, 0, 1), n, .058, ink)
-
-
-def sill():
-    """Below the hinge the hull closes across the full width of the door."""
-    _, _, _, heel, fold, _ = cheek_corners()
-    top = lambda x: Vector((x, 15.135, -.112)) if x <= 2.195 else Vector((x, 15.135, -.112)).lerp(heel, (x-2.195)/.535)
-    bottom = lambda x: Vector((x, 14.89, -.88-.036*x))
-    xs = [0, 2.195, 2.73]
-    half = [[(plan(p), p) for p in (top(a), top(b), bottom(b), bottom(a))] for a, b in zip(xs, xs[1:])]
-    mirror = lambda p: Vector((-p.x, p.y, p.z))
-    cells = half+[[((-q[0], q[1]), mirror(p)) for q, p in cell] for cell in half]
-    surface = Folded(cells, .03)
-    outline = [plan(top(x)) for x in (2.73, 2.195)]+[plan(mirror(top(x))) for x in (2.195, 2.73)]
-    outline += [(-2.73, fold.z), (0, -.88), (2.73, fold.z)]
-    seams = [([(-1.02, -.05), (-.90, -1.0)], False), ([(1.02, -.05), (.90, -1.0)], False),
-             ([(-2.195, -.02), (-2.195, -1.05)], False), ([(2.195, -.02), (2.195, -1.05)], False)]
-    on = Side(1, surface)
-    body = Skin(on, outline, seams, [], [], lambda x, y, area: (tile, .40+tint(x*1.1), 0), gap=.0085, lip=.011,
-                depth=.044, spacing=.40, bed=.05, chart=True, flip=True,
-                shade=lambda x, y: .5*max(0, 1-(-.1-y)/.22)**2)
-    body.build(mesh, seal)
-    pins(on, body.fasteners(lambda x, y, area: True, .042, .22))
-    # Piano hinge: door and hull knuckles alternate on one pin.
-    n = 14
-    for i in range(n):
-        a, b = blend(-2.10, 2.10, i/n), blend(-2.10, 2.10, (i+1)/n)
-        cylinder('Hinge knuckle', (a+.006, 15.158, -.092), (b-.006, 15.158, -.092), .034, gunmetal if i % 2 else graph, 14)
+    # The wall faces inboard: starboard text runs aft, port text forward.
+    letter(on, 'DRIVE SERVICE', m.x-s*.26, m.y-.27, .058, weight=0, way=s)
 
 
 def header():
-    """Closes the hull above the door, with the boarding lights let into it."""
+    """Closes the hull above the door, with the boarding lights let into it and
+    a beacon at either end that flashes while the ramp moves."""
     rows = []
     for x in (0, .45, .9, 1.35, 1.8, 2.2, 2.42):
         g = dorsal.flat(x, 18.3)[0]
@@ -636,15 +645,16 @@ def header():
         for k, m in ((0, graph), (1, carbon)):
             vs = [Vector((s*p.x, p.y, p.z)) for r in rows for p in r[k:k+2]]
             for i in range(len(rows)-1):
-                face([vs[2*i], vs[2*i+2], vs[2*i+3], vs[2*i+1]], m, (0, 1, -.6), 'Door header')
-        for a, b in [(.36, .98), (1.18, 1.80)]:
+                # The lamps stand in it. In full light it would burn out.
+                shelter(face([vs[2*i], vs[2*i+2], vs[2*i+3], vs[2*i+1]], m, (0, 1, -.6), 'Door header'), .85)
+        for a, b, lens in [(.36, .98, boarding), (1.18, 1.80, boarding), (1.97, 2.09, beacon)]:
             pts = []
             for x in (a, b):
                 hem, toe = _span(rows, x)
                 pts.append(hem.lerp(toe, .55)+Vector((0, .002, 0)))
             pts = [Vector((s*p.x, p.y, p.z)) for p in pts]
             line('Boarding light seat', pts, .020, seal)
-            line('Recessed boarding luminaire', [p+Vector((0, .013, -.004)) for p in pts], .0085, boarding)
+            line('Recessed boarding luminaire', [p+Vector((0, .013, -.004)) for p in pts], .0085 if lens is boarding else .012, lens)
 
 
 def _span(rows, x):
@@ -673,7 +683,8 @@ def floor():
     from . import ventral
     _, _, _, _, fold, foot = cheek_corners()
     belly_edge = [Vector((x, y, ventral.mould(x, y)+.004)) for x, y in ventral.STERN]
-    stern_edge = [Vector((0, 14.89, -.88)), fold, foot+Vector((0, .012, -.012))]
+    tuck = Vector((0, -.006, .020))          # its edge goes in behind the lip of the sill
+    stern_edge = [Vector((0, 14.89, -.88))+tuck, fold+tuck, foot+Vector((0, .012, -.012))]
     for s in (-1, 1):
         for i in range(2):
             a, b, c, d = belly_edge[i], belly_edge[i+1], stern_edge[i+1], stern_edge[i]
@@ -687,83 +698,14 @@ def floor():
             ob = mesh('Keel closing plate', vs, fs, tile, smooth=True)
             if sum(f.normal.z for f in ob.data.polygons) > 0:
                 ob.data.flip_normals()
+    # Beads close the corners where the sill, the door panel and the housing wall meet.
+    near, _, head, heel, fold, _ = cheek_corners()
+    for s in (-1, 1):
+        for end, back in ((near, (.1, -.62, .78)), (fold, (.54, -.82, .18)), (head, (.70, -.55, .45))):
+            line('Corner bead', [Vector((s*p.x, p.y, p.z)) for p in (q+Vector(back)*.030 for q in (heel, end))], .026, seal)
     # Nothing of the inner hull may stand out past the housing walls.
     ventral.cut_hull([[(s*x, y) for x, y in ((2.70, 14.72), (4.50, 17.00), (4.50, 17.9), (2.70, 17.9))]
                       for s in (-1, 1)])
-
-
-# ---------------------------------------------------------------------------
-# The door's outer face. It is flush with the panels on either side.
-LENGTH = 4.268
-
-
-def door_surface(x, y):
-    t = y/LENGTH
-    p = Vector(ramp_point(max(0, min(1, t)), 1, True))
-    if not 0 <= t <= 1:
-        p += SLOPE*(y-max(0, min(LENGTH, y)))
-    return Vector((x, p.y, p.z))
-
-
-def door():
-    half = lambda y: 2.18+.20*min(1, y/LENGTH/.902)
-    ys = [0, .4, 1.2, 2.0, 2.8, 3.6, 3.85, LENGTH]
-    outline = [(half(y)-.001, y) for y in ys]+[(-half(y)+.001, y) for y in reversed(ys)]
-    outline = [(x, min(LENGTH-.004, max(.004, y))) for x, y in outline]
-    frame = lambda y: half(y)-.245
-    seams = []
-    both = lambda pts: seams.extend([(pts, False), ([(-x, y) for x, y in pts], False)])
-    toe, heel = 3.80, .46
-    seams.append(([(-2.6, toe), (0, toe+.09), (2.6, toe)], False))
-    seams.append(([(-2.6, heel), (0, heel-.09), (2.6, heel)], False))
-    both([(frame(y), y) for y in (heel+.06, 1.2, 2.2, 3.0, toe-.02)])
-    # One wide centre panel between two narrower ones; tapered like the housing.
-    both([(1.02, heel-.03), (1.20, toe+.03)])
-    seams.append(([(-1.16, 2.62), (1.16, 2.62)], False))
-    middle = [(-1.02, heel), (1.02, heel), (1.13, 2.62), (-1.13, 2.62)]
-
-    def finish(x, y, area):
-        if y > toe+.05 or abs(x) > frame(y):
-            return ablator, .20+tint(x+y), 0
-        if y < heel:
-            return tile, .40, 0
-        if abs(x) < 1.1:
-            return main, .44+tint(y), -.004
-        return main, .40+tint(x), 0
-
-    on = Side(1, door_surface)
-    body = Skin(on, outline, seams, [], [], finish, gap=.0080, lip=.010, depth=.028, spacing=.38, bed=.05,
-                chart=True, flip=True)
-    body.build(mesh, seal)
-    pins(on, body.fasteners(lambda x, y, area: abs(x) > 1.1 and heel < y < toe, .038, .20))
-    stencil('HX-2291', on.on(-.98, 3.16, .002), (1, 0, 0), SLOPE, AWAY, .235, ink, .018)
-    stencil('HALCYON VII    /    AFT ACCESS', on.on(-.98, 2.98, .002), (1, 0, 0), SLOPE, AWAY, .068, ink, .012)
-    stencil('CAUTION   /   RAMP TRAVEL', on.on(-.62, .60, .0), (1, 0, 0), SLOPE, AWAY, .062, ochre)
-    # Two flush lifting points in the toe, one latch witness at each side.
-    pocket = [(-.13, -.045), (.13, -.045), (.16, 0), (.13, .045), (-.13, .045), (-.16, 0)]
-    for x in (-1.45, 1.45):
-        pts = [on.on(x+u, 4.05+v, .0009) for u, v in pocket]
-        face(pts, seal, AWAY, 'Lifting point')
-        line('Lifting bar', [on.on(x-.10, 4.05, .001), on.on(x+.10, 4.05, .001)], .009, ti)
-
-
-def door_shell():
-    """Tread, edges and the inner layer the outer panels are bedded on."""
-    points = [ramp_point(i/12, j/4, False) for i in range(13) for j in range(-4, 5)]
-    mesh('Flat tread deck', points, [(i*9+j, i*9+j+1, i*9+j+10, i*9+j+9) for i in range(12) for j in range(8)], graph)
-    inner = []
-    for i in range(13):
-        for j in range(-4, 5):
-            inner.append(Vector(ramp_point(i/12, j/4, True))-AWAY*.027)
-    mesh('Door inner layer', inner, [(i*9+j, i*9+j+9, i*9+j+10, i*9+j+1) for i in range(12) for j in range(8)], seal)
-    for s in (-1, 1):
-        for i in range(12):
-            a, b = i/12, (i+1)/12
-            face([ramp_point(a, s), ramp_point(b, s), ramp_point(b, s, True), ramp_point(a, s, True)],
-                 tile, (s, 0, 0), 'Door edge')
-    for t in (0, 1):
-        face([ramp_point(t, -1), ramp_point(t, 1), ramp_point(t, 1, True), ramp_point(t, -1, True)],
-             tile, SLOPE if t else -SLOPE, 'Door edge')
 
 
 def lining():
@@ -772,7 +714,8 @@ def lining():
     for i in range(24):
         g = blend(0, dorsal.at(dorsal.LIP)(18.1)+.55, i/23)
         p = dorsal.on_skin(g, _edge_at(g)-.15, -.055)
-        rows += [p, p-SLOPE*.42-AWAY*.07]
+        # Over the door the header closes the hull: there it only backs the edge.
+        rows += [p, p-SLOPE*(.42 if p.x > 2.42 else .10)-AWAY*.07]
     for s in (-1, 1):
         vs = [Vector((s*p.x, p.y, p.z)) for p in rows]
         for i in range(23):
@@ -800,6 +743,7 @@ def silhouette():
 
 
 def build():
+    from . import aft_door
     h.section = 'exterior'
     for s in (-1, 1):
         shell(s)
@@ -808,11 +752,8 @@ def build():
         liner(s)
         cheek(s)
         housing_wall(s)
-    sill()
+    aft_door.build_beam()
     floor()
     header()
     lining()
-    h.section = 'ramp'
-    door_shell()
-    door()
-    h.section = 'exterior'
+    aft_door.build_door()

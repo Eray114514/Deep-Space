@@ -85,7 +85,7 @@ def deck(name, y0, y1, width, z, mat):
     box(name, (0, (y0 + y1) / 2, z - 0.12), (width, y1 - y0, 0.24), mat)
 
 
-deck('Field bay', 5.4, 15.4, 5.65, 1.68, dark)
+deck('Field bay', 5.4, 14.74, 5.30, 1.68, dark)      # its corners stop inside the stern (stern.cheek_corners)
 deck('Habitation deck', -3.35, 5.4, 6.72, 1.68, grey)
 deck('Flight deck', -10.4, -4.85, 4.08, 2.72, dark)
 for i in range(6):

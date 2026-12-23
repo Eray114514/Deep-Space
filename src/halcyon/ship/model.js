@@ -386,11 +386,17 @@ export function assembleShip(gltf, def, probes = null) {
   const farHull = take('exterior-far');
   farHull.visible = false;
   extGroup.add(hull, farHull);
+  /* Two lamps in the header light the door and the sill; the flood reaches
+     past the end of the lowered ramp, onto the ground one steps down to. */
   const boardingLights = [];
-  for (const side of [-1, 1]) {
-    const lamp = new THREE.PointLight(0xffdfb8, 0, 6.4, 2);
-    lamp.name = 'aft-boarding-light';
-    lamp.position.set(side * 1.18, 2.47, 18.74);
+  for (const [name, x, y, z, power, reach] of [
+    ['aft-boarding-light', -1.18, 2.38, 18.84, 11, 6.4], ['aft-boarding-light', 1.18, 2.38, 18.84, 11, 6.4],
+    ['aft-ramp-flood', 0, 2.55, 20.90, 42, 15],
+  ]) {
+    const lamp = new THREE.PointLight(0xffead0, 0, reach, 2);
+    lamp.name = name;
+    lamp.position.set(x, y, z);
+    lamp.userData.power = power;
     boardingLights.push(lamp);
     extGroup.add(lamp);
   }
