@@ -274,7 +274,7 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   if (lamps.apart) { sun2 = reliefLit(seat + clear, lamps.other, 1.0, filtered, past).x; }
   if (detail < 1.0) {
     let face = smoothstep(-0.49, 1.02, lean);
-    way.tau = mix(0.65 + 3.2 * (1.0 - face), 1.4 + under * deep / max(dot(lamps.sunward, zenith), 0.2), floats);
+    way.tau = mix(0.65 + 9.0 * (1.0 - face), 4.5 + under * deep / max(dot(lamps.sunward, zenith), 0.2), floats);
     way.tau2 = way.tau;
     way.sky = mix(0.5 + 0.5 * face, 0.9 * exp(-0.33 * under * deep), floats);
   }
@@ -282,7 +282,7 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
     // Estimate where the view entered before probing towards the star.
     let within = thermalShape(q, w, filtered);
     let surface = mix(q - (U.uCloudMat * rd) * min(max(0.0, within - 35.0), 0.11 * grain.x), seat, sheet);
-    way.sky = mix(way.sky, exp(-0.33 * lightCone(surface, normalize(surface), w, d, filtered)), detail);
+    way.sky = mix(way.sky, exp(-0.13 * lightCone(surface, normalize(surface), w, d, filtered)), detail);
     if (lamps.day) {
       let cone = lightCone(surface, lamps.sunward, w, d, filtered);
       way.tau = mix(way.tau, cone, detail);
@@ -290,8 +290,8 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
       if (lamps.apart) { way.tau2 = mix(way.tau2, lightCone(surface, lamps.other, w, d, filtered), detail); }
     }
   }
-  way.tau += 26.0 * (1.0 - sun);
-  way.tau2 += 26.0 * (1.0 - sun2);
+  way.tau += 90.0 * (1.0 - sun);
+  way.tau2 += 90.0 * (1.0 - sun2);
   way.sky *= field.y;
   way.open = way.sky;
   // What shallow cloud does not give back goes on to the ground.
@@ -361,7 +361,7 @@ fn sheetVeil(rd: vec3f, t0: f32) -> Veil {
   // Where it is thin it scatters less of the light than it lets through.
   let body = deep / (deep + 3.5);
   let sun = reliefLit(q + normalize(q) * (400.0 * shield), lamps.sunward, 0.0, width, past).x;
-  var way = Way(0.9 + 0.5 * body + 26.0 * (1.0 - sun), 0.0, 0.9, 0.9, 0.0, 0.0);
+  var way = Way(3.0 + 1.5 * body + 90.0 * (1.0 - sun), 0.0, 0.9, 0.9, 0.0, 0.0);
   way.tau2 = way.tau;
   let glow = mix(0.6 + 0.44 * body, raisedGlow(deep * lumps, w, slant + max(dot(lamps.sunward, normalize(q)), 0.0)), shield);
   return Veil(glow * litCloud(rd, p, width, 0.6, w, lamps, way), 1.0 - exp(-optical), t);

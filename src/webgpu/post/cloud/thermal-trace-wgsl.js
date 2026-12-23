@@ -155,11 +155,14 @@ fn cloudBeam(mu: f32) -> f32 {
     + 0.10 * hgPhase(mu, -0.26) * (4.0 * PI);
 }
 
+// x: light of the first collisions, y: of all later ones. Water takes nearly nothing of
+// the light and hardly turns it, so what has gone astray in a cloud goes some hundred
+// metres on before it is lost: two streams of it leave 1 / (1 + 3/4 (1 - g) tau). Folds
+// smaller than that stay pale. Shaded like a solid, a cloud would look cast in plaster.
 fn daylightOrders(tau: f32, mu: f32, beam: f32, aperture: f32) -> vec2f {
-  let through = exp(-tau * vec4f(1.0, 0.33, 0.095, 0.032));
-  let direct = through.x * beam;
-  let scattered = dot(through.yzw, vec3f(0.27 + 0.043 * mu, 0.155, 0.07));
-  let relief = mix(1.0, 0.36 + 0.46 * aperture, smoothstep(0.08, 0.85, -mu));
+  let direct = exp(-0.6 * tau) * beam * mix(0.45, 1.0, smoothstep(0.3, 0.9, mu));
+  let scattered = (0.65 + 0.05 * mu) / (1.0 + 0.1125 * tau);
+  let relief = mix(1.0, 0.62 + 0.26 * aperture, smoothstep(0.08, 0.85, -mu));
   return relief * vec2f(direct, scattered);
 }
 
@@ -265,14 +268,14 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
         step = min(235.0, step * 2.70);
       }
       let cap = lookup(q + zenith * distance, ts + distance, scale).a;
-      sky = cap * exp(-0.33 * U.uExtinction * depth);
+      sky = cap * exp(-0.13 * U.uExtinction * depth);
     }
     if (outside > 0.0) {
       let apex = q + zenith * 84.0;
       let edge = thermalShape(apex, w, max(23.0, filtered));
       let k = vapourInColumn(apex, encodeParcel(edge), max(23.0, filtered), w);
       let cap = lookup(q + zenith * 167.0, ts + 167.0, scale).a;
-      let fresh = cap * exp(-0.33 * U.uExtinction * (33.0 * d + 134.0 * k));
+      let fresh = cap * exp(-0.13 * U.uExtinction * (33.0 * d + 134.0 * k));
       sky = mix(sky, fresh, outside);
     }
     if (lamps.day) {
