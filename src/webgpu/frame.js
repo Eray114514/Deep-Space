@@ -506,6 +506,21 @@ export class WebGPUFramePipeline {
     });
   }
 
+  // Everything drawn in full light has another program for it. Compiling the one of the
+  // ground in the frame that first needs it takes seconds, so the light waits for them all.
+  #fullLightReady(camera) {
+    if (!this.world || !this.lightWaits) return true;
+    const wait = this.fullLight ??= { done: false, since: performance.now() };
+    if (!wait.started) {
+      wait.started = true;
+      const finish = () => { wait.done = true; };
+      this.prewarm(this.scene, camera, { programsOnly: true }).then(finish, finish);
+    }
+    if (!wait.done && performance.now() - wait.since < 20000) return false;
+    this.fullLight = null;
+    return true;
+  }
+
   async prewarmPostPasses() {
     this.world ||= webgpuPort('world-renderer')?.(this.renderer);
     this.world?.vegetation?.prewarm();
@@ -591,7 +606,7 @@ export class WebGPUFramePipeline {
     const present = this.composer.renderToScreen && !privateFrame;
     const temporal = present && this.fsrEnabled;
     const lighting = present && !!this.post && this.indirectLight.beginView(camera,cameraMode,
-      underwater || this.post.warp.enabled || this.post.portal.enabled);
+      underwater || this.post.warp.enabled || this.post.portal.enabled, () => this.#fullLightReady(camera));
     const state = this.frameState;
     renderer._updateCamera(camera);
     if (present) {

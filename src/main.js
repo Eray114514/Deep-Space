@@ -8880,6 +8880,8 @@ function updateFrame(rafTs) {
     _v.copy(nav.pos).sub(nearest.posUniv);
     nearest.worldOffsetToLocal(_v, _v);
     nearest.terrainMaterial?.userData?.wgslWorld?.syncScars?.(_v, nearest.bodyId || nearest.seed);
+    // Once the game is on the screen no frame stands still for a program of the full light.
+    nodePipeline.lightWaits = loadingCleared;
     // From a ninth of its radius down a world is lit in full, and its ground and sea have
     // other programs for that. The frame that first draws with one waits for it, for
     // seconds when it is new to the machine. Compile them while the world is far off.
