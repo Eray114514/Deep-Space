@@ -813,8 +813,11 @@ export function packTree(entry) {
     if (!packed.has(geometry)) {
       const attributes = Object.fromEntries(Object.entries(geometry.attributes).map(([name, a]) => { buffers.push(a.array.buffer); return [name, { array: a.array, itemSize: a.itemSize }]; }));
       buffers.push(geometry.index.array.buffer);
-      const { boundingSphere: ball, boundingBox: box } = geometry;
-      packed.set(geometry, { attributes, index: geometry.index.array, ball: [...ball.center.toArray(), ball.radius], box: box && [box.min.toArray(), box.max.toArray()] });
+      const { boundingSphere: ball, boundingBox: box, userData: { sprigs } } = geometry;
+      // (the table of its real leaves is a texture, which does not travel: its numbers do)
+      const leaves = sprigs && { ...sprigs, texture: null, table: { data: sprigs.texture.image.data, width: sprigs.texture.image.width, height: sprigs.texture.image.height } };
+      if (leaves) buffers.push(leaves.table.data.buffer, leaves.places.buffer);
+      packed.set(geometry, { attributes, index: geometry.index.array, ball: [...ball.center.toArray(), ball.radius], box: box && [box.min.toArray(), box.max.toArray()], leaves });
     }
     return packed.get(geometry);
   };
@@ -830,6 +833,10 @@ export function unpackTree(tree) {
       geometry.setIndex(new THREE.BufferAttribute(packed.index, 1));
       geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...packed.ball), packed.ball[3]);
       if (packed.box) geometry.boundingBox = new THREE.Box3(new THREE.Vector3(...packed.box[0]), new THREE.Vector3(...packed.box[1]));
+      if (packed.leaves) {
+        const { table: { data, width, height }, ...sprigs } = packed.leaves;
+        geometry.userData.sprigs = { ...sprigs, texture: Object.assign(new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.FloatType), { name: `leaf table ${sprigs.kind}`, needsUpdate: true }) };
+      }
       known.set(packed, geometry);
     }
     return known.get(packed);
