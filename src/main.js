@@ -454,6 +454,8 @@ const sunDirCam = new THREE.Vector3(0, 1, 0);
 let warmedSurfacePlanet = null;
 const warmedApproaches = new WeakSet();
 const warmedGlobes = new WeakSet();
+const warmedWorlds = new WeakSet();
+let worldsWarming = 0;
 let surfacePipelinesReady = true;
 const surfaceBootstrapMeshes = [];
 const surfaceBootstrapGroup = new THREE.Group();
@@ -557,6 +559,29 @@ function finishSurfaceBootstrap() {
   // synchronously finish compilation on the flight frame.
   renderer.debug.checkShaderErrors = qs.get('shaderchecks') === '1';
   surfacePipelinesReady = true;
+}
+
+// The ground and the sea of every world of the system have programs of their own, and a
+// shot that sweeps the sky meets them all. The frame that first draws with one of them
+// waits for it, for seconds when it is new to the machine. So compile them as soon as a
+// world has ground to show, before the loading screen is lifted if it is still up.
+const laid = (lod) => !lod?.roots || lod.roots.every((root) => root.mesh);
+function prewarmWorlds() {
+  if (QUALITY_LOW || !nodePipeline.prewarm || !universe.system?.built) return;
+  for (const world of universe.system.planets) {
+    if (warmedWorlds.has(world) || world.isGasGiant || !laid(world.lod) || !laid(world.waterLod)) continue;
+    warmedWorlds.add(world);
+    worldsWarming++;
+    nodePipeline.prepare(() => nodePipeline.prewarm(world.group, camera, { programsOnly: true }))
+      .catch(error => console.warn('world prewarm failed', error))
+      .finally(() => { worldsWarming--; });
+  }
+}
+
+// Whether each world of the system has the programs it is drawn with.
+function worldsReady() {
+  return QUALITY_LOW || !nodePipeline.prewarm || !worldsWarming
+    && universe.system.planets.every((world) => world.isGasGiant || warmedWorlds.has(world));
 }
 
 function prewarmSurfacePipelines(planet, extraPlanets = null) {
@@ -7265,6 +7290,16 @@ function stageApproachResources(ports, world, planet, alt) {
   }
 }
 
+// The opening ends in the hall, at a cut. What the first picture of it needs goes over to
+// the card on the way there, a little in every frame.
+function stageHall(world, port) {
+  const budget = Math.min(2 * 1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
+  if (budget < 4) return;
+  for (const root of [port.hall, port.services?.root, port.structure?.root, port.lights, ship.group]) {
+    if (!stageStaticMesh(world, root, budget)) return;
+  }
+}
+
 function prewarmHomePort(port) {
   if (!port?.group || !nodePipeline.prewarm) return;
   const key = [
@@ -8887,6 +8922,7 @@ function updateFrame(rafTs) {
     // frame. Terrain, atmosphere, clouds and rings remain visible throughout.
     if (state === 'warp' && p === warpRevealBody) p.waterLod?.setVisible(warpRevealActive);
   }
+  prewarmWorlds();
   if (nearest && !nearest.isGasGiant) {
     _v.copy(nav.pos).sub(nearest.posUniv);
     nearest.worldOffsetToLocal(_v, _v);
@@ -10053,7 +10089,7 @@ function updateFrame(rafTs) {
             && (nodePipeline.world?.stageStaticGeometry || (renderer.isWebGLRenderer && state === 'space'))) {
           if (exteriorGraceFrames > 0) exteriorGraceFrames--;
           else stageApproachResources(livePorts, nodePipeline.world, nearest, nearestAlt);
-        }
+        } else if (loadingCleared && arrival && nodePipeline.world?.stageStaticGeometry) stageHall(nodePipeline.world, arrival.port);
         nodePipeline.framePacer?.submittedFrame?.();
       }
     }
@@ -10152,7 +10188,7 @@ function updateFrame(rafTs) {
   }
   if (!loadingCleared && menuReady && frameNo >= 3 && surfacePipelinesReady
     && !postPipelinesWarmPending && !weaponPipelinesWarmPending && !walkGameplayWarmPending
-    && startupAssetsReady && terrainReady && worldRendered) {
+    && startupAssetsReady && terrainReady && worldRendered && worldsReady()) {
     if (!shipPipelinesWarmed) {
       for (const mesh of surfaceBootstrapMeshes.splice(0)) {
         mesh.removeFromParent();

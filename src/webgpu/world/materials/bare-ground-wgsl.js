@@ -374,7 +374,9 @@ export function portBareGround(material, planet) {
       ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind, sampler: { binding: binding + 1 } })),
       { binding: MACRO, uniform: 'uMacroTerrainMap', kind: '2d' }, { binding: TABLE, uniform: 'uBareTable', kind: '2d', sampleType: 'uint' },
     ],
-    firstDrawRequired: true, chunkBundles: true, phase: 'opaque', state: { cullMode: CULL[material.side] ?? 'back' }, shadowVertex: 'vs_shadow', shadowLocations: [0, 2, 6, 10],
+    // Only the world the camera is at may hold a frame up for its ground.
+    get firstDrawRequired() { return planet?.lod?.focused !== false; },
+    chunkBundles: true, phase: 'opaque', state: { cullMode: CULL[material.side] ?? 'back' }, shadowVertex: 'vs_shadow', shadowLocations: [0, 2, 6, 10],
     onCompile(mat, renderer) {
       const shader = runOnBeforeCompile(mat, renderer); pages.attach(renderer.backend.device);
       desc.uniforms = {
