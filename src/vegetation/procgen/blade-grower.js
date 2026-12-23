@@ -48,11 +48,34 @@ const SHAPES = {
     wide: (t) => Math.sin(Math.PI * Math.min(1, t) ** 0.85) ** 0.7, inner: none, sweep: 0.12,
     near: [0, 0.16, 0.38, 0.6, 0.82, 1], far: null, across: [1],
   },
+  // a leaf of reed: broadest a third of the way out, and long in running to a point
+  reed: {
+    wide: (t) => Math.min(1, t / 0.12) ** 0.5 * (1 - Math.max(0, (t - 0.3) / 0.7) ** 1.7), inner: none, sweep: 0,
+    near: [0, 0.3, 0.68, 1], far: null, across: [1], flat: true,   // (too narrow for a rib to be seen)
+  },
   lance: {
     wide: (t) => Math.sin(Math.PI * Math.min(1, t) ** 0.7) ** 0.86, inner: none, sweep: 0.1,
     near: [0, 0.2, 0.58, 1], far: null, across: [1],
   },
 };
+
+/**
+ * The way the rib of a blade runs that leaves `from` along `d`: ten places on it, each
+ * with its direction and the two ways across. `roll` turns it about itself and `turn`
+ * as much more to its tip, `arch` (radians) is how far it bends under its weight.
+ */
+export function bladePath(from, d, length, { roll = 0, turn = 0, arch = 0 } = {}) {
+  const K = 9, path = [], flat = norm([d[0], 0, d[2]], [1, 0, 0]), away = cross(flat, UP);
+  let p = from, line = d;
+  for (let k = 0; k <= K; k++) {
+    const side = rotate(norm(cross(line, UP), away), line, roll + turn * k / K);
+    path.push({ p, d: line, side, up: cross(side, line) });
+    p = madd(p, line, length / K);
+    // it sinks most past its middle, and never comes back under itself
+    line = rotate(line, away, -Math.min(arch / K * (0.5 + 1.1 * k / K), Math.max(0, Math.asin(Math.min(1, line[1])) + 1.45)));
+  }
+  return path;
+}
 
 export function growBlades(habit, rng, { sink = 0.14 } = {}) {
   const range = (a, b) => a + (b - a) * rng(), signed = () => rng() * 2 - 1;
@@ -68,16 +91,8 @@ export function growBlades(habit, rng, { sink = 0.14 } = {}) {
 
   // One blade from `from` out along `d`; `old` is 0 for the youngest and 1 for the oldest of its shoot
   const leaf = (from, d, length, old, limb, stem, { limp = 0, narrow = 1, rolled = 0, bend } = {}) => {
-    const K = 9, path = [], arch = (bend ?? mix(B.arch[0], B.arch[1], old) * range(0.75, 1.25)) * DEG, flat = norm([d[0], 0, d[2]], [1, 0, 0]), away = cross(flat, UP);
-    const roll = signed() * leaves.roll * (1 - 0.6 * rolled), turn = signed() * 0.16;
-    let p = from, line = d;
-    for (let k = 0; k <= K; k++) {
-      const side = rotate(norm(cross(line, UP), away), line, roll + turn * k / K);
-      path.push({ p, d: line, side, up: cross(side, line) });
-      p = madd(p, line, length / K);
-      // it sinks most past its middle, and never comes back under itself
-      line = rotate(line, away, -Math.min(arch / K * (0.5 + 1.1 * k / K), Math.max(0, Math.asin(Math.min(1, line[1])) + 1.45)));
-    }
+    const K = 9, arch = (bend ?? mix(B.arch[0], B.arch[1], old) * range(0.75, 1.25)) * DEG;
+    const roll = signed() * leaves.roll * (1 - 0.6 * rolled), turn = signed() * 0.16, path = bladePath(from, d, length, { roll, turn, arch });
     const width = length * leaves.width * narrow * range(0.88, 1.12), torn = [];
     for (const half of [0, 1]) {
       const tears = [], n = rolled ? 0 : Math.round(range(B.torn[0], B.torn[1]) * (0.35 + 0.9 * old));
@@ -148,10 +163,13 @@ function along(path, t) {
  * it covers, and what makes of its brightness that of a sprig's picture.
  */
 export function meshBlade(builder, card, ci, opts) {
-  const { blade } = card, shape = SHAPES[blade.shape], { rect, along: tile, tone } = opts.blade, half = card.width * 0.5 * (opts.grow || 1), fine = opts.folded, length = card.length;
+  const { blade } = card, shape = SHAPES[blade.shape], { rect, along: tile, tone } = opts.blade, half = card.width * 0.5 * (opts.grow || 1) ** (shape.flat ? 1.6 : 1), fine = opts.folded, length = card.length;
+  // (one narrow leaf far off stands for a few that hang one below another)
+  const longer = shape.flat ? 1 + 0.37 * ((opts.grow || 1) - 1) : 1, foot = along(blade.path, 0).p;
   // a place on it: t along the rib, x from it, the side of it, how far its flag hangs
   const place = (t, x, sign, drop) => {
-    const here = along(blade.path, t), broad = half * Math.max(0, shape.wide(t)), y = mix(half * shape.inner(t), broad, x), k = y / half;
+    const here = along(blade.path, t); if (longer > 1) here.p = madd(foot, sub(here.p, foot), longer);
+    const broad = half * Math.max(0, shape.wide(t)), y = mix(half * shape.inner(t), broad, x), k = y / half;
     const hang = blade.curl + drop, angle = blade.gutter - hang * k, up = y * Math.sin(blade.gutter) - 0.5 * hang * half * k * k + blade.wave * half * Math.sin(t * 23 + blade.phase + sign) * k * k;
     // behind the stalk it goes back the way the rib came, and sinks
     const back = Math.min(0, t) * length, q = madd(madd(madd(here.p, here.side, sign * y * Math.cos(Math.min(1.4, Math.max(-1.4, angle)))), here.up, up), here.d, back + shape.sweep * y * (t < 0 ? 0.2 : 1 - 0.7 * smoothstep(0.75, 1, t)));
@@ -163,7 +181,7 @@ export function meshBlade(builder, card, ci, opts) {
     const base = opts.color(card, ci, Math.max(0, Math.min(1, t))), rib = x < 0.02 && t >= 0 ? 1 : 0, edge = torn && x > 0.4 ? 0.5 * x : 0;
     // the rib is paler than the blade, a torn edge has browned
     const c = [base[0] * tone[0] * (1 + 0.62 * rib + 0.1 * edge), base[1] * tone[1] * (1 + 0.42 * rib - 0.32 * edge), base[2] * tone[2] * (1 + 0.5 * rib - 0.3 * edge)];
-    return builder.vertex(p, norm(add(scale(n, 0.94), [0, 0.1, 0]), n), mix(rect.u0, rect.u1, 0.03 + 0.94 * Math.min(1, x)), blade.phase + (t * length + shape.sweep * x * half) / tile, c);
+    return builder.vertex(p, norm(add(scale(n, 0.94), [0, 0.1, 0]), n), mix(rect.u0, rect.u1, shape.flat ? 0.5 : 0.03 + 0.94 * Math.min(1, x)), blade.phase + (t * length + shape.sweep * x * half) / tile, c);
   };
   const grid = (rows, columns, drop, frayed) => {
     const first = builder.count, wide = columns.length;
@@ -181,7 +199,7 @@ export function meshBlade(builder, card, ci, opts) {
   const rows = shape[fine ? 'near' : 'far'], across = fine ? shape.across : [1], left = [...across].reverse().map((x) => [x, -1]), right = across.map((x) => [x, 1]);
   if (!shape.lobed && (!fine || !blade.torn.some((tears) => tears.length))) {
     // both halves in one piece, with one rib between them (from afar a torn one hangs a little more)
-    grid(rows.map((t) => ({ t })), [...left, [0, 1], ...right], blade.torn.some((tears) => tears.length) ? 0.3 : 0, false);
+    grid(rows.map((t) => ({ t })), [...left, ...(shape.flat ? [] : [[0, 1]]), ...right], blade.torn.some((tears) => tears.length) ? 0.3 : 0, false);
     return;
   }
   for (const sign of [-1, 1]) {
