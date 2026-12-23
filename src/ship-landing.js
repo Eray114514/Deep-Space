@@ -14,7 +14,8 @@ import {
   X, Y, Z, YAW, PITCH, ROLL, LEAN, STRUT, LIFT, DRIVE, STRIDE, STEP,
   flyDescent, flyLiftoff, flyAway, clearGround, calmTrack, noseDownAt, stiffenLegs, paceTrack, sampleTrack, stoppingDistance,
 } from './landing-dynamics.js';
-import { LandingCamera, chooseObserver, handheld, takes } from './landing-camera.js';
+import { LandingCamera, canopyOf, chooseObserver, handheld, hiddenShare, isWood } from './landing-camera.js';
+import { galeAt, laidFlat, takes, wayOver } from './landing-clearing.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 
@@ -222,12 +223,36 @@ export function evaluateTripodPad(planet, candDir, fwdHint, {
   };
 }
 
+// Metres to the bank of a river, negative on it: its water is the ground as far
+// as heights go, but nothing to stand a ship on, unless it is frozen under snow.
+function toRiver(planet, dir) {
+  if (!planet.landform || !planet.hasLiquid || !planet.groundAt) return 1e3;
+  const { river, h } = planet.groundAt(dir);
+  return river < 45 && planet.snowWeightAt?.(dir, h) > 0.4 ? 1e3 : river;
+}
+/** The three shoes and the end of the ramp that would stand in one. */
+function wetFeet(planet, { padLocal, parkedLocalQuat }) {
+  let wet = 0;
+  for (const [x, z] of FEET) {
+    _v1.set(x, GEAR_GROUND_Y, z).applyQuaternion(parkedLocalQuat).add(padLocal).normalize();
+    if (toRiver(planet, _v1) < 1.5) wet++;
+  }
+  return wet;
+}
+const FEET = [...GEAR_PADS, [0, 19.6]];
+
 /**
  * Search ahead of (and around) the ship for a valid tripod landing pad.
  * When terrain is too steep or rugged (`> 15.5°` or rocky), returns
  * `landable: false` so the flight computer offers Hover + Skydive instead!
  */
-export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
+export function findLandingSite(...asked) {
+  const search = searchLandingSite(...asked);
+  for (;;) { const { done, value } = search.next(); if (done) return value; }
+}
+// The same a try at a time, for whoever asks in passing: broken ground takes tens of
+// milliseconds to go through.
+export function* searchLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
   horizonQuat,
   allowSubmerged = false,
   forceFallback = false,
@@ -269,7 +294,10 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
   let best = null;
   let bestScore = Infinity;
 
-  for (const rad of [0, 12, 22, 32]) {
+  // Over a river: its banks, if they are not too far off.
+  const rings = [0, 12, 22, 32], bank = allowSubmerged ? 1e3 : toRiver(planet, aimDir), dry = bank < 45;
+  if (bank < 0 && bank > -300) rings.push(28 - bank, 46 - bank);
+  for (const rad of rings) {
     const samples = rad === 0 ? 1 : 12;
     for (let k = 0; k < samples; k++) {
       const a = (k / samples) * Math.PI * 2;
@@ -277,6 +305,7 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
         .addScaledVector(e1, (Math.cos(a) * rad) / planet.R)
         .addScaledVector(e2, (Math.sin(a) * rad) / planet.R)
         .normalize();
+      if (dry && toRiver(planet, cand) < 7) continue;
 
       for (const yawOffset of [0, 0.38, -0.38]) {
         candFwd.copy(forwardH).addScaledVector(cand, -forwardH.dot(cand));
@@ -290,19 +319,17 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
           allowSubmerged,
           maxSlopeRad,
         }) || (yawOffset === 0 && floatPad ? floatPad(cand, candFwd) : null);
-        if (!evalRes || (clearPad && !clearPad(evalRes.padLocal))) continue;
+        if (!evalRes || (clearPad && !clearPad(evalRes.padLocal))) { yield; continue; }
         const score = evalRes.slopeDeg * 0.14
           + rad * 0.055
           + Math.abs(yawOffset) * 0.35
           + evalRes.rampDelta * 0.45
           + evalRes.bumpLift * 1.8;
-        if (score < bestScore) {
-          bestScore = score;
-          best = evalRes;
-        }
+        if (score < bestScore && !(dry && !evalRes.afloat && wetFeet(planet, evalRes))) { bestScore = score; best = evalRes; }
+        yield;
       }
     }
-    if (best && bestScore < 2.2) break;
+    if (best && (bestScore < 2.2 || rad > 32)) break;
   }
 
   if (best) {
@@ -398,8 +425,15 @@ function padFrame(planet, pad, parkedLocalQuat) {
     const R = d.length();
     return surfaceBelow(planet, d.multiplyScalar(1 / R)) - R;
   };
+  // The same from a net of heights, for who asks a thousand times and may be a hand's breadth out.
+  const net = new Map(), MESH = 4;
+  const knot = (i, k) => { const key = i * 65536 + k; let y = net.get(key); if (y === undefined) net.set(key, y = floor(i * MESH, k * MESH)); return y; };
+  const about = (x, z) => {
+    const i = Math.floor(x / MESH), k = Math.floor(z / MESH), a = x / MESH - i;
+    return lerp(lerp(knot(i, k), knot(i + 1, k), a), lerp(knot(i, k + 1), knot(i + 1, k + 1), a), z / MESH - k);
+  };
   return {
-    up, right, aft, level, tilt, place, locate, floor,
+    up, right, aft, level, tilt, place, locate, floor, about,
     /** Pose of the hull for one sample of a track. */
     pose(o, outPos, outQuat) {
       place(o[X], o[Y], o[Z], outPos, outQuat);
@@ -444,6 +478,26 @@ function liveFlight(planet, ship, nav, camera, wasCockpit) {
 // Doors, then legs: `down` seconds before the ground the gear is out and locked.
 const gearAt = (t, touchdown, down = 2.6, takes = 3.1) => clamp(0.30 + 0.60 * (t - (touchdown - down - takes)) / takes, 0, 0.94);
 
+// Trees in the frame of a pad, with the ground each of them stands on.
+const stemsOf = (frame, trees) => trees.map((tree) => {
+  const { x, y, z } = frame.locate(tree.root);
+  return { ...tree, x, z, foot: y, lot: tree.lot ?? tree.radius * 97.3 % 1 };
+});
+
+/**
+ * The jets over a wood (`strikes`: TreeStrikes): from the pose of every frame
+ * how hard they blow on the trees round the pad.
+ */
+function jetsOver(strikes, frame, post) {
+  const clearing = strikes.clearAround(frame.up.clone().multiplyScalar(frame.place(0, 0, 0, _v1).length()), frame.right, frame.aft, post);
+  return (o) => { clearing.told = true; clearing.blow = galeAt(o[Y], Math.hypot(o[X], o[Z])) * clamp(1.15 * o[LIFT], 0, 1); };
+}
+
+// The air it drives over the ground round the pad, 0..1, and how far: harder in a
+// wood, whose crowns it is close over while still high.
+const washAt = (o, descent, blows) => Math.max(blows ? 0.65 : 0.35, 0.35 + 0.65 * descent) * (1 - smoothstep(o[Y], 36, 78)) * (1 - smoothstep(Math.hypot(o[X], o[Z]), 18, 55));
+const REACH = 36, WOOD_REACH = 60;
+
 /** The seated view rides the hull; only the frame's tremor is added to it. */
 function seatShake(t, load, out) {
   const a = 0.0016 * load;
@@ -465,6 +519,7 @@ export function createLandingSequence({
   landing,
   allowSubmerged = false,
   trees = null,
+  strikes = null,
   clearPad = null,
   onTouchdown = null,
   onNoseDown = null,
@@ -481,15 +536,14 @@ export function createLandingSequence({
     if (from.local.length() < least) from.local.copy(dir).multiplyScalar(least);
   }
   const start = frame.entry(from.local, from.quat, from.velocity);
-  const wood = trees?.(landing.padLocal, 60) || [];
+  const wood = trees?.(landing.padLocal, 80) || [], stems = stemsOf(frame, wood), blows = Boolean(strikes) && !afloat && isWood(stems);
   const track = flyDescent({
     start, slope: frame.slope(), gravity: planet.gravity, afloat, seed: flightSeed(landing.padLocal), over: afloat ? 0 : treeTops(frame, wood, start.x, start.z),
-    settle: afloat ? 4.2 : wasCockpit ? 2.1 : 2.5,
+    settle: afloat ? 4.2 : wasCockpit ? 2.1 : 2.5, wood: blows ? canopyOf(stems) : 0,
   });
   if (wasCockpit) calmTrack(track, SEATED);
-  const floor = allowSubmerged ? (x, z) => frame.floor(x, z) - 1e4 : frame.floor;
-  clearGround(track, floor, LOW_POINTS);
-  if (!afloat) stiffenLegs(track, floor, HULL_POINTS);
+  if (!allowSubmerged) clearGround(track, frame.about, LOW_POINTS);
+  if (!afloat && !allowSubmerged) stiffenLegs(track, frame.floor, HULL_POINTS);
   const pace = paceTrack(track, wasCockpit ? 2.6 : 1, { last: wasCockpit ? 1.6 : 1 });
   const noseAt = noseDownAt(track), standing = pace.wallOf(afloat ? track.touchdown + 0.9 : noseAt);
   const duration = Math.min(pace.duration, standing + HANDOVER);
@@ -503,19 +557,25 @@ export function createLandingSequence({
   const shipLocal = new THREE.Vector3(), shipWorld = new THREE.Vector3();
   const shipLocalQuat = new THREE.Quaternion(), shipWorldQuat = new THREE.Quaternion();
   const camLocal = new THREE.Vector3(), camLocalQuat = new THREE.Quaternion();
-  let view = null;
-  if (!wasCockpit) {
-    const inPad = (local) => frame.locate(local), stems = wood.map(({ root, height, crown }) => ({ ...inPad(root), height, crown }));
+  let view = null, jets = null;
+  if (!wasCockpit || blows) {
     const sun = planet.sunDirLocal ? _v3.copy(planet.sunDirLocal) : null;
     const post = chooseObserver({
-      floor: frame.floor,
-      from: inPad(from.cam),
+      floor: frame.about,
+      jets: blows,
+      from: frame.locate(from.cam),
       sun: sun ? { x: sun.dot(frame.right), y: sun.dot(frame.up), z: sun.dot(frame.aft) } : null,
       trees: stems,
       blocked: clearPad ? (x, z) => !clearPad(frame.place(x, frame.floor(x, z), z, _v4)) : null,
     });
-    view = new LandingCamera({
+    const edge = post?.clears ? { x: post.x, z: post.z } : null;
+    if (blows) jets = jetsOver(strikes, frame, edge);
+    // They need a second at full blast, and the trees two to come down.
+    let down = 0;
+    while (blows && down < track.touchdown && galeAt(sampleTrack(track, down, seen)[Y], Math.hypot(seen[X], seen[Z])) < 0.9) down += 0.05;
+    if (!wasCockpit) view = new LandingCamera({
       post,
+      wood: blows ? { down: down + 1.6, trees: stems.map((tree) => ({ ...tree, falls: laidFlat(tree, edge) })) } : null,
       start: { pos: from.cam, quat: from.camQuat },
       place: frame.place,
       touchdown: track.touchdown,
@@ -555,6 +615,7 @@ export function createLandingSequence({
   function step(k) {
     const wall = clamp(k, 0, 1) * duration, t = pace.at(wall);
     hullAt(t);
+    jets?.(now);
     ship.setLandingPose(shipWorld, shipWorldQuat, t >= track.touchdown ? 0.96 : gearAt(t, track.touchdown));
 
     if (!touched && t >= track.touchdown) { touched = true; onTouchdown?.(); }
@@ -572,7 +633,10 @@ export function createLandingSequence({
     nav.quat.copy(planet.frameOrientation).multiply(camLocalQuat).normalize();
     descent = Math.max(descent, touched ? 1 : clamp(1 - (now[Y] - 1) / (WASH_HEIGHT - 1), 0, 1));
     if (view) belong(now[Y], layer);
-    return { descent, touched, noseDown, ...layer, lift: load, drive: now[DRIVE], height: now[Y], strut: now[STRUT + 1], pitch: now[PITCH], shipLocal, shipWorld };
+    return {
+      descent, touched, noseDown, ...layer, lift: load, drive: now[DRIVE], height: now[Y], strut: now[STRUT + 1], pitch: now[PITCH], shipLocal, shipWorld,
+      wash: washAt(now, descent, blows), reach: blows ? WOOD_REACH : REACH,
+    };
   }
 
   /**
@@ -660,7 +724,7 @@ export function createHoverEntrySequence({
     seed: flightSeed(hoverLocal), settle: 0.8,
   });
   if (wasCockpit) calmTrack(track, SEATED);
-  clearGround(track, frame.floor, LOW_POINTS.slice(0, 4), 12);
+  clearGround(track, frame.about, LOW_POINTS.slice(0, 4), 12);
   const pace = paceTrack(track, wasCockpit ? 2.1 : 1.8, { last: 1.6 });
 
   const eyeLocalP = new THREE.Vector3(0, D.eyeY, D.eyeZ);
@@ -760,6 +824,20 @@ function screenOf(trees, eye, pad, up) {
   return n;
 }
 
+/** Share of a ship on its last way down to a pad that the leaves left there hide from `eye`. */
+function veilOf(trees, eye, pad, quat) {
+  _q2.copy(quat).invert();
+  const { x, y, z } = _v1.copy(eye).sub(pad).applyQuaternion(_q2), far = Math.hypot(x, z), post = { x, z, stands: true }, wood = [];
+  for (const tree of trees) {
+    const at = _v1.copy(tree.root).sub(pad).applyQuaternion(_q2);
+    if (Math.abs(x * at.z - z * at.x) / far > tree.crown + 12 || (x * at.x + z * at.z) / far > far + tree.crown) continue;
+    const stem = { ...tree, x: at.x, z: at.z, foot: at.y };
+    if (laidFlat(stem, post)) stem.lies = wayOver(stem, post, tree.lot);
+    wood.push(stem);
+  }
+  return hiddenShare(x, y, z, wood, [22, 9, 1]);
+}
+
 /** Height above the pad that clears the trees along the way in from (x, z). */
 function treeTops(frame, trees, x, z) {
   const far = Math.hypot(x, z);
@@ -770,6 +848,20 @@ function treeTops(frame, trees, x, z) {
     if (along > 17 && along < Math.min(far, 90) && aside < 17 + 0.5 * tree.crown) top = Math.max(top, at.y + tree.height + 4);
   }
   return Math.min(top, 60);
+}
+
+// The same for a long way in: what is still ahead of it, by its distance from the pad.
+function treeLine(frame, trees, x, z) {
+  const far = Math.hypot(x, z), tops = new Float32Array(Math.ceil(far / 4) + 2);
+  for (const tree of trees) {
+    const at = frame.locate(tree.root), along = (at.x * x + at.z * z) / far, aside = Math.abs(at.x * z - at.z * x) / far;
+    if (along > 17 && along < far && aside < 20 + 0.8 * tree.crown) {
+      const from = Math.max(0, Math.floor((along - 17 - tree.crown) / 4));
+      // (its tail hangs low while it brakes)
+      for (let i = from; i < tops.length; i++) if (tops[i] < at.y + tree.height + 8) tops[i] = at.y + tree.height + 8;
+    }
+  }
+  return (r) => { const s = Math.min(r / 4, tops.length - 1.001), i = Math.floor(s); return tops[i] + (tops[i + 1] - tops[i]) * (s - i); };
 }
 
 /** Share of a ship coming down on a pad that a rise hides from `eye`. */
@@ -841,7 +933,10 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
       let score = (1 - Math.cos(relAngle)) * 2.2 + rad * 0.025;
       if (trees.length && score < bestScore) {
         _v4.copy(cand).multiplyScalar(playerR);
-        score += 10 * (1 - Math.exp(-treesUnder(trees, _v4, horizonQuat(cand, shipFwd, _q1)) / 5)) + Math.min(3, 0.35 * screenOf(trees, eye, _v4, playerDir));
+        const turn = horizonQuat(cand, shipFwd, _q1);
+        score += 10 * (1 - Math.exp(-treesUnder(trees, _v4, turn) / 5)) + Math.min(3, 0.35 * screenOf(trees, eye, _v4, playerDir));
+        // They called it to see it come.
+        if (score < bestScore) score += 4.5 * veilOf(trees, eye, _v4, turn);
       }
       if (score >= bestScore) continue;
 
@@ -852,6 +947,7 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
       if (elevDiff > 16) continue;
 
       score += evalRes.slopeDeg * 0.14 + elevDiff * 0.15;
+      if (score < bestScore) score += 1.5 * wetFeet(planet, evalRes);
       if (score < bestScore) score += 5 * behindRise(planet, eye, evalRes.padLocal);
       if (score < bestScore) {
         bestScore = score;
@@ -966,6 +1062,9 @@ export function createRecallFlyInSequence({
   playerLookFwd,
   target,
   trees = [],
+  // (centre, radius) => those further out on its way
+  treesAt = null,
+  strikes = null,
   onTouchdown = null,
   onNoseDown = null,
 }) {
@@ -993,15 +1092,20 @@ export function createRecallFlyInSequence({
   // The nose points down the line it flies.
   const yaw = Math.atan2(x, z);
   const y = Math.max(high, frame.floor(x, z) + 48);
-  const track = flyDescent({
-    start: { x, y, z, vx: -x / far * speed, vy: -4, vz: -z / far * speed, yaw, pitch: -0.03, roll: 0 },
-    slope: frame.slope(), gravity: planet.gravity, afloat, hover: !onGround, seed: flightSeed(endLocal), over: onGround ? treeTops(frame, trees, x, z) : 0,
+  const stems = stemsOf(frame, trees), blows = Boolean(strikes) && !afloat && isWood(stems), along = [...trees];
+  if (treesAt) for (const r of [100, 135, 170, 205, 240]) for (const tree of treesAt(frame.place(x / far * r, 0, z / far * r, _v4), 44)) along.push(tree);
+  const jets = blows ? jetsOver(strikes, frame, { ...frame.locate(playerPosLocal), stands: true }) : null;
+  const over = treeLine(frame, along, x, z), track = flyDescent({
+    wood: blows ? canopyOf(stems) : 0,
+    start: { x, y, z, vx: -x / far * speed, vy: 0, vz: -z / far * speed, yaw, pitch: -0.01, roll: 0 }, curve: true,
+    slope: frame.slope(), gravity: planet.gravity, afloat, hover: !onGround, seed: flightSeed(endLocal), over,
     settle: afloat ? 4.2 : onGround ? 2.4 : 1.2,
   });
-  clearGround(track, frame.floor, LOW_POINTS);
+  clearGround(track, frame.about, LOW_POINTS);
   if (onGround && !afloat) stiffenLegs(track, frame.floor, HULL_POINTS);
   // Nobody waits with the ship already in sight: it may come a little faster than it lands.
-  const pace = paceTrack(track, 1.18, { easeIn: 0, last: 1.05 });
+  // (over a wood that takes long enough)
+  const pace = paceTrack(track, over(24) > 10 ? 1.18 : 1.1, { easeIn: 0, last: 1.05 });
   const deployGear = onGround && !afloat, rest = target.gearOffsets || [0, 0, 0];
   const noseAt = noseDownAt(track);
   const duration = onGround ? Math.min(pace.duration, pace.wallOf(afloat ? track.touchdown + 0.9 : noseAt) + HANDOVER) : pace.duration;
@@ -1029,6 +1133,7 @@ export function createRecallFlyInSequence({
   function step(k) {
     const t = pace.at(clamp(k, 0, 1) * duration);
     hullAt(t);
+    jets?.(now);
     ship.setLandingPose(shipWorld, shipWorldQuat, !deployGear ? 0 : t >= track.touchdown ? 0.96 : gearAt(t, track.touchdown));
 
     if (!touched && t >= track.touchdown) { touched = true; onTouchdown?.(); }
@@ -1042,7 +1147,7 @@ export function createRecallFlyInSequence({
     descent = Math.max(descent, touched ? 1 : clamp(1 - (now[Y] - 1) / (WASH_HEIGHT - 1), 0, 1));
     return {
       k, descent, touched, noseDown, ...(onGround ? belong(now[Y], layer) : layer), lift: clamp(now[LIFT], 0, 1.6), drive: now[DRIVE], height: now[Y] + (onGround ? 0 : 2.4),
-      strut: now[STRUT + 1], pitch: now[PITCH], shipLocal, shipWorld,
+      strut: now[STRUT + 1], pitch: now[PITCH], shipLocal, shipWorld, wash: washAt(now, descent, blows), reach: blows ? WOOD_REACH : REACH,
     };
   }
 

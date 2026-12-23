@@ -19,12 +19,12 @@ const JET = 60, SPREAD = 9;              // m/s under the hull, and how soon tha
 // needs: m/s of wind that lifts it; gives: how much there is of it; falls: 1/s;
 // rough: lobes against haze; lines: streaks along the ground
 const KINDS = {
-  sand: { needs: 5, gives: 1, falls: 0.10, rough: 1, lines: 1 },
+  sand: { needs: 5, gives: 0.5, falls: 0.10, rough: 1, lines: 1 },
   soil: { needs: 7, gives: 0.5, falls: 0.13, rough: 0.9, lines: 0.8 },
   grass: { needs: 10, gives: 0.065, falls: 0.24, rough: 0.6, lines: 0.35 },
-  wood: { needs: 9, gives: 0.24, falls: 0.2, rough: 0.7, lines: 0.5 },
+  wood: { needs: 10, gives: 0.13, falls: 0.24, rough: 0.8, lines: 0.4 },
   snow: { needs: 4, gives: 1.1, falls: 0.13, rough: 0.85, lines: 1 },
-  water: { needs: 9, gives: 0.55, falls: 0.42, rough: 0.7, lines: 1 },
+  water: { needs: 9, gives: 0.34, falls: 0.75, rough: 0.95, lines: 1 },
   rock: { needs: 12, gives: 0.2, falls: 0.16, rough: 0.7, lines: 0.6 },
   // no air to hold it up or to roll it over: it leaves in straight lines
   regolith: { needs: 2, gives: 0.55, falls: 0.05, rough: 0.2, lines: 1.6 },
@@ -33,21 +33,21 @@ const KINDS = {
 /** What is loose on the ground at a planet-local direction, and its colour (linear reflectance). */
 export function looseGround(planet, dir, colour) {
   const h = planet.height(dir, planet.fullMaxFreq), airless = (planet.atmoDensity || 0) <= 0.02;
-  if (planet.hasLiquid && planet.liquid !== 'lava' && h < planet.seaLevel) { colour.setRGB(0.80, 0.84, 0.86); return 'water'; }
+  if (planet.hasLiquid && planet.liquid !== 'lava' && h < planet.seaLevel) { colour.setRGB(...SPRAY); return 'water'; }
   planet.colorAt(dir, h, 0, planet.fullMaxFreq, colour);
   if (airless) { pale(colour, 0.15); return 'regolith'; }
-  const line = planet.snowLineAt?.(Math.abs(dir.y));
-  if (Number.isFinite(line) && h > line * 0.97) { colour.setRGB(0.84, 0.87, 0.90); return 'snow'; }
+  // where the ground is drawn white
+  if (planet.snowWeightAt?.(dir, h) > 0.4) { colour.setRGB(0.84, 0.87, 0.90); return 'snow'; }
   const luma = 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b;
   if (planet.pal?.snow && luma > 0.6 && colour.b >= colour.r) return 'snow';
   const moist = planet.landMoisture?.(dir, planet.fullMaxFreq) ?? -1;
   const wood = planet.woodlandCover?.(dir, planet.landT(h), moist, planet.fullMaxFreq) ?? 0;
-  if (wood > 0.35) { colour.setRGB(0.15, 0.105, 0.065); return 'wood'; }
+  if (wood > 0.35) { colour.setRGB(0.10, 0.074, 0.05); return 'wood'; }
   if (colour.g > colour.r * 1.04 || moist > -0.28 && colour.g > colour.r * 0.86) { colour.lerp(EARTH, 0.7); pale(colour, 0.2); return 'grass'; }
   pale(colour, 0.22);
   return luma > 0.16 ? 'sand' : moist > -0.6 ? 'soil' : 'rock';
 }
-const EARTH = new THREE.Color(0.20, 0.15, 0.10);
+const EARTH = new THREE.Color(0.20, 0.15, 0.10), SPRAY = [0.80, 0.84, 0.86];
 // The fines a wind can lift are paler and greyer than the ground they come from.
 function pale(c, k) {
   const l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
@@ -210,7 +210,7 @@ export class LandingWash {
     _z.copy(fwd).projectOnPlane(up).negate(); if (_z.lengthSq() < 1e-6) _z.set(up.z, 0, -up.x); _z.normalize();
     _x.crossVectors(up, _z);
     this.frameLocal.setFromRotationMatrix(_m.makeBasis(_x, up, _z));
-    this.kind = afloat ? (this.colour.setRGB(0.80, 0.84, 0.86), 'water') : looseGround(planet, up, this.colour);
+    this.kind = afloat ? (this.colour.setRGB(...SPRAY), 'water') : looseGround(planet, up, this.colour);
     this.flow.reset(this.kind); this.time = 0; this.active = true; this.standing = 0;
     this.row = 0; this.low = 0; this.top = 0; this.heights.fill(0);
     this.bits.reset(this.kind, Math.floor(this.seed * 9973) + 1, this.floorAt);
@@ -221,7 +221,8 @@ export class LandingWash {
   #build() {
     if (this.mesh) return;
     const ring = new THREE.DataTexture(this.ringData = new Uint16Array(CELLS * 4), CELLS, 1, THREE.RGBAFormat, THREE.HalfFloatType);
-    const ground = new THREE.DataTexture(this.groundData = new Uint16Array(GRID * GRID), GRID, GRID, THREE.RedFormat, THREE.HalfFloatType);
+    // height, and 1 on water
+    const ground = new THREE.DataTexture(this.groundData = new Uint16Array(GRID * GRID * 2), GRID, GRID, THREE.RGFormat, THREE.HalfFloatType);
     for (const t of [ring, ground]) { t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; }
     this.heights = new Float32Array(GRID * GRID); this.ring = ring; this.ground = ground;
     const V = () => ({ value: new THREE.Vector4() });
@@ -266,9 +267,9 @@ export class LandingWash {
         _v.applyQuaternion(this.frameLocal).add(this.padLocal);
         _v.normalize();
         // the box is flat and the world is not
-        let y = Math.max(p.surfaceRadius(_v), this.kind === 'water' ? p.seaRadius : 0) - base - far;
-        y = clamp(y, -30, 30);
-        this.heights[this.row * GRID + i] = y; this.groundData[this.row * GRID + i] = THREE.DataUtils.toHalfFloat(y);
+        const land = p.surfaceRadius(_v), sea = p.hasLiquid ? p.seaRadius : 0, k = this.row * GRID + i;
+        const y = clamp(Math.max(land, sea) - base - far, -30, 30), wet = p.liquid !== 'lava' && (land < sea || p.landform && p.hasLiquid && p.groundAt(_v).river < 0);
+        this.heights[k] = y; this.groundData[2 * k] = THREE.DataUtils.toHalfFloat(y); this.groundData[2 * k + 1] = THREE.DataUtils.toHalfFloat(wet ? 1 : 0);
         this.low = Math.min(this.low, y); this.top = Math.max(this.top, y);
       }
     }
@@ -322,9 +323,10 @@ export class LandingWash {
     const inv = _q.copy(mesh.quaternion).invert(), local = (v, out, w) => { _v.copy(v).applyQuaternion(inv); out.set(_v.x, _v.y, _v.z, w); };
     local(light.sun, u.uSun.value, this.seed);
     u.uSunE.value.set(light.key.r, light.key.g, light.key.b, flow.airless ? 1 : 0);
-    u.uSkyE.value.set(light.sky.r, light.sky.g, light.sky.b, 0); u.uGroundE.value.set(light.bounce.r, light.bounce.g, light.bounce.b, 0);
+    // (how much more spray there is over water than dust over the ground here)
+    u.uSkyE.value.set(light.sky.r, light.sky.g, light.sky.b, Math.min(3, KINDS.water.gives / flow.kind.gives)); u.uGroundE.value.set(light.bounce.r, light.bounce.g, light.bounce.b, 0);
     u.uDust.value.set(this.colour.r, this.colour.g, this.colour.b, WASH_REACH);
-    u.uKind.value.set(flow.kind.rough, flow.kind.lines * flow.push, this.frame = ((this.frame ?? 0) + 1) % 64, 0);
+    u.uKind.value.set(flow.kind.rough, flow.kind.lines * flow.push, 0, 0);
     // hull coordinates of a point in the cloud, for the shadow it stands in
     const g = ship.group; _q.copy(g.quaternion).invert().multiply(mesh.quaternion);
     _m.makeRotationFromQuaternion(_q); const e = _m.elements;

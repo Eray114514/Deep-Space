@@ -45,6 +45,8 @@ const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 // half metre; above that the ship drops and is caught late, as hard as a loaded
 // hull is caught (m/s2).
 const FEEL = 0.45, SLOW = 1.3, CATCH = 7.6, TOUCH = 0.95, WALK = 1.7;
+// Down among trees no faster than this, and slower for one that is among them already.
+const WADE = 8, WADE_LOW = 4.5;
 
 /** Sink rate the pilot holds at a height: quick high up, a walking pace at the end. */
 export function sinkRate(h, haste = 1) {
@@ -146,9 +148,13 @@ export function trackVelocity(track, t, out = [0, 0, 0]) {
  * `start` carries position, velocity and attitude in the pad frame. `slope` is
  * the pad's own tilt [pitch, roll]. Afloat, the struts give way to the water
  * the hull displaces; with `hover` it stops in the air at the pad. `over` is
- * a height it keeps until it is nearly above the pad: the crowns on the way.
+ * what it keeps above on the way, the crowns: a height, or one for each distance
+ * from the pad. `curve`: it comes in from afar down one line, a little steeper
+ * all the way and never in a hurry, instead of dropping onto the place from above.
+ * `wood`: how high the crowns round the pad are; from a little over them it
+ * goes down slowly, while its jets blow the hole it will stand in.
  */
-export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false, hover = false, seed = 0.37, settle = 2.5, over = 0 }) {
+export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false, hover = false, seed = 0.37, settle = 2.5, over = 0, wood = 0, curve = false }) {
   const g = clamp(gravity, 1.3, 24), dt = STEP, samples = [];
   let { x, y, z, vx = 0, vy = 0, vz = 0, yaw = 0, pitch = 0, roll = 0 } = start;
   const v0 = Math.hypot(vx, vz), r0 = Math.hypot(x, z);
@@ -161,10 +167,13 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
   }
   const cap = Math.max(speedFor(far, room) * 1.3, 6);
   if (v0 > cap) { vx *= cap / v0; vz *= cap / v0; }
+  if (curve) vy = -0.6 * (y - 3) / Math.max(r0, 1) * Math.hypot(vx, vz);
   // From high up there is a long way to go: fall and brake harder, still by lift alone.
   const haste = 1 + 0.65 * smooth(90, 380, y), fall = clamp(0.92 * g, 0.6 * G0, 0.68 * G0) * haste;
   // Already below the glide path it comes in level instead of climbing to meet it.
-  const shelf = Math.max(8, y * 0.85);
+  const shelf = Math.max(8, y * 0.85), tops = typeof over === 'function' ? over : () => over, drop = curve ? (y - 3) / Math.max(r0, 1) : 0;
+  // (out of the crowns there is further to go)
+  const gently = hover || tops(24) > 10 ? 0.55 : 0.34;
   let wx = 0, wy = 0, wz = 0, lift = 1, lean = 0, touch = -1, settled = 0, held = 0, gx0 = 0, gz0 = 0, cp = pitch, cr = roll;
   // Springs in units of the hull's own mass. A heavier world stiffens them so
   // that the legs never bottom out standing still.
@@ -201,7 +210,7 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     if (a > most) { ax *= most / a; az *= most / a; }
 
     // The nose looks where the hull is going until it is slow enough to turn.
-    const along = smooth(9, 26, speed) * smooth(14, 60, r);
+    const along = curve ? smooth(16, 46, speed) * smooth(20, 110, r) : smooth(9, 26, speed) * smooth(14, 60, r);
     const course = speed > 2 ? Math.atan2(-vx, -vz) : 0;
     const turn = along > 0 ? wrap(course) * along : 0;
     const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -242,13 +251,26 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     const held3 = smooth(1.6, 0.7, y), nose3 = mix(flare, nose, held3), wing3 = bank * held3;
     const foot = afloat || hover ? 0 : Math.max(sag[0] + GEAR[0][1] * nose3, sag[1] + GEAR[1][1] * nose3 + GEAR[1][0] * Math.abs(wing3));
     const near = y - foot + Math.max(vy, -4) * 0.23;
-    const glide = r < 1.6 ? -1e3 : Math.min(Math.max(3.0 + 0.40 * (r - 1.6) * smooth(1.6, 4, r), over * smooth(5, 19, r)), shelf);
+    // (lift answers at once: for the curve it is where the hull is now that counts)
+    const off = curve ? Math.hypot(x, z) : r, left = Math.min(1, off / Math.max(r0, 1)), on = curve ? -(x * vx + z * vz) / Math.max(off, 1) : 0;
+    const line = curve ? 3 + drop * off * (1.4 - 0.4 * left) : Math.min(3.0 + 0.40 * (r - 1.6) * smooth(1.6, 4, r), shelf), top = tops(off) * smooth(5, 19, off);
+    // (from the curve onto the height over the crowns it eases off in time)
+    const soft = curve ? 4 * smooth(0, 12, top) : 0, part = soft > 0.01 ? Math.exp(clamp((line - top) / soft, -30, 30)) : 0;
+    const glide = r < 1.6 ? -1e3 : part ? top + soft * Math.log(1 + part) : Math.max(line, Math.min(top, shelf));
     let sink = hover ? Math.sign(y) * Math.min(sinkRate(SLOW + Math.abs(y), haste) - 1.4, 0.9 * Math.abs(y)) : sinkRate(near, haste);
     const above = y - glide;
-    if (above < 60 && !hover) sink = Math.min(sink, above > 0 ? Math.sqrt(2 * CATCH * haste * above + 0.1) : Math.max(-9, above * 0.9));
+    let slope1 = easing(near, haste);
+    if (curve) {
+      // down the curve as fast as it comes along it, and the last metres ever more slowly
+      const steep = drop * (1.4 - 0.8 * left) * (part ? part / (1 + part) : 1), go = r < 1.6 ? 1e3 : steep * on + 0.9 * above, end = 1.3 + gently * Math.max(0, near);
+      if (Math.min(go, end) < sink) { sink = Math.min(go, end); slope1 = go > end ? gently * end : steep * slow; }
+    } else if (above < 60 && !hover) sink = Math.min(sink, above > 0 ? Math.sqrt(2 * CATCH * haste * above + 0.1) : Math.max(-9, above * 0.9));
     // Drifting over the pad, wait for it before going down the last metres.
     sink *= y > 1.5 && !hover ? 1 - 0.7 * smooth(1.8, 5.5, r) * smooth(10, 4, y) : 1;
-    const slope1 = easing(near, haste);
+    if (wood > 0) {
+      const above = y - Math.min(wood + 9, 42), held = Math.sqrt((start.y < wood ? WADE_LOW : WADE) ** 2 + 2 * CATCH * haste * Math.max(0, above));
+      if (held < sink) { sink = held; slope1 = above > 0 ? CATCH * haste : 0; }
+    }
     let ay = 2.4 * (-sink - vy) + (vy < 0 && sink > 0 ? slope1 * clamp(-vy / Math.max(sink, 0.5), 0, 1.1) : 0);
     ay = clamp(ay, -fall, 0.84 * G0 * haste);
     // Jets splashing back off the ground push up under the belly.
@@ -279,7 +301,8 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     const Wy = 1.15;
     wy += clamp(Wy * Wy * wrap(turn - yaw) - 2 * 0.82 * Wy * wy, -24 * DEG, 24 * DEG) * dt;
     if (down) wy *= Math.exp(-dt * 6);
-    wy = clamp(wy, -34 * DEG, 34 * DEG); yaw += wy * dt;
+    const spin = (curve ? 21 : 34) * DEG;
+    wy = clamp(wy, -spin, spin); yaw += wy * dt;
     lean = smooth(16, 3.2, y) * smooth(9, 2, r); if (down) lean = 1;
     // Nothing may hold a manoeuvre up for ever.
     if (!down && t > 42) { x *= 0.98; z *= 0.98; }

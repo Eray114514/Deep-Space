@@ -20,6 +20,7 @@ import {
 } from '../src/vegetation/tree-strikes.js';
 import { plantSeed, randomLane } from '../src/vegetation/cell-sampling.js';
 import { hullDistance } from '../src/vegetation/ship-hull-shape.js';
+import { galeAt, laidFlat } from '../src/landing-clearing.js';
 
 // The downwash slot is processed separately. Holes cannot renumber the
 // terrain patches used by trees and grass, including after clearing a scar.
@@ -325,6 +326,35 @@ for (const [thrust, aside] of [[0, 0], [30, 0], [30, 1.5], [30, 12]]) {
   }
   assert.equal(lost, 0, `${lost} struck trees are not in the table`);
   assert.ok(!strikes.bySeed.has(tree(0).seed), 'the oldest gave way');
+}
+
+// 4h. A ship that comes down over a wood blows a hole in it: what stands in the way
+// is over before the hull gets there, away from it and past the camera, and the
+// wood round the hole stands.
+{
+  const wood = makeWood(Array.from({ length: 460 }, (_, k) => [(randomLane(21, 2 * k) - 0.5) * 130, (randomLane(21, 2 * k + 1) - 0.5) * 130, Math.floor(randomLane(22, k) * 3)]));
+  const strikes = strikesIn(wood), post = { x: 30, z: 28 }, begun = [], foot = rolling(0, 0) + 2.3, high = (t) => Math.max(0, t < 3 ? 60 - 8 * t : 36 * (1 - (t - 3) / 6));
+  const hole = strikes.clearAround(new THREE.Vector3(0, R + foot, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), post);
+  let most = 0;
+  fly(strikes, (t) => { if (t < 11) { hole.told = true; hole.blow = galeAt(high(t), 0); } return [0, foot + high(t), 0]; }, 17, 30, (t) => {
+    for (const e of strikes.events) if (e.kind === 'break') begun.push([e.tree.seed, high(t)]);
+    most = Math.max(most, strikes.rows.filter(Boolean).length);
+  });
+  assert.equal(strikes.clearing, null, 'it is over when the jets are');
+  const spot = (t) => ({ x: t.root.x, z: t.root.z, crown: SPECIES[t.species].width / 2, radius: SPECIES[t.species].trunkRadius });
+  let left = 0, gone = 0, over = 0, near = 99;
+  for (const t of wood.trees) {
+    const s = strikes.bySeed.get(seedOf(t)), down = s?.kind > STAND;
+    if (laidFlat(spot(t), post)) { gone++; if (!down) left++; } else if (down) over++;
+    if (!down || t.species > 1) continue;
+    const rod = s.b || s.a, tip = [0, 2].map((i) => [t.root.x, 0, t.root.z][i] + rod.p1[i]);
+    near = Math.min(near, Math.hypot(tip[0] - post.x, tip[1] - post.z));
+  }
+  assert.ok(gone > 40 && left < 0.04 * gone, `the hole is empty (${left} of ${gone} left standing)`);
+  assert.ok(over < 0.12 * gone, `the wood round it stands (${over} fell with them)`);
+  const early = begun.filter(([, h]) => h > 20).length;
+  assert.ok(early > 0.8 * begun.length, `they go before the hull is among them (${early} of ${begun.length})`);
+  assert.ok(near > 3, `none comes down on the camera (${near.toFixed(1)} m)`);
 }
 
 // 5. Shared WebGL fallback GLSL sanity.
