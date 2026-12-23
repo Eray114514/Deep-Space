@@ -1,0 +1,187 @@
+// The stones of river bars and shingle beaches round about the eye, each drawn
+// as a thing. Which there are and where is the ground's own business
+// (shingle-bed.js): the picture that it shows further off and under the water is
+// of these very stones, so that one comes out of it in its place and goes back.
+//
+// Here the ground is looked at, tile by tile: how high it is drawn, and how it
+// lies to the river. The graphics card does the rest (shingle-stones-wgsl.js).
+import * as THREE from 'three';
+import { domeOf, GRAVEL, SHINGLE_DIRECTORY, SHINGLE_SHOWN, SHINGLE_TILE, shingleBed, stonyBeach, unpackStones } from '../../shingle-bed.js';
+import { HEAD, NODES, PLACE, RUN, STONES_SHOWN } from './shingle-stones-wgsl.js';
+import { shingleMaterial } from './materials/shingle-wgsl.js';
+import { landColours } from './materials/land-cover-wgsl.js';
+import { LAND } from '../../landform/palette.js';
+import { terrainScanChart, SCAN_SCALES } from '../../terrain-detail-frame.js';
+import { fieldFootprints } from '../../vegetation/plant-footprints.js';
+
+const REACH = 30, SLOTS = 640, ABOVE = 45;    // metres about the eye; tiles with stones on them; metres over the ground
+const REBASE = 60, LOOK_AGAIN = 0.8;
+// From how wide on the retina a stone has the finer meshes: half its width over its distance
+const FINE = [0.030, 0.0095], DOMES = [[22, 6, 3], [12, 4, 2], [7, 2, 1]];
+const CORNER = SHINGLE_TILE * Math.SQRT1_2 + 0.15;
+
+let stones = null, asked = null;
+const load = () => asked ??= fetch(SHINGLE_DIRECTORY + 'stones.bin').then((r) => { if (!r.ok) throw Error('stones.bin: ' + r.status); return r.arrayBuffer(); })
+  .then((bytes) => { stones = unpackStones(new Uint16Array(bytes)); }, (error) => console.warn('shingle:', error.message));
+
+// What all worlds of a device share
+const kits = new WeakMap();
+function kitOf(device) {
+  let kit = kits.get(device); if (kit) return kit;
+  kits.set(device, kit = {}); const module = device.createShaderModule({ label: 'stones shown', code: STONES_SHOWN });
+  module.getCompilationInfo().then((info) => { for (const m of info.messages) if (m.type === 'error') console.error(`stones shown ${m.lineNum}:${m.linePos} ${m.message}`); });
+  device.createComputePipelineAsync({ label: 'stones shown', layout: 'auto', compute: { module, entryPoint: 'main' } }).then((pipeline) => { kit.show = pipeline; }, (error) => console.error('stones shown:', error.message));
+  kit.pool = device.createBuffer({ label: 'stones', size: stones.words.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(kit.pool, 0, stones.words);
+  return kit;
+}
+
+const _p = new THREE.Vector3(), _phases = SCAN_SCALES.map(() => new THREE.Vector4()), _frame = new THREE.Matrix3();
+// the first of a falling row that is no more than `least`
+function from(widths, least) { let a = 0, b = widths.length; while (a < b) { const m = (a + b) >> 1; if (widths[m] > least) a = m + 1; else b = m; } return a; }
+
+export class ShingleStones {
+  static suits(planet) { return Boolean(planet?.landform && planet.hasLiquid && !planet.pal?.mineral && (planet.type === 'lush' || planet.type === 'ocean')); }
+
+  constructor(planet) {
+    this.planet = planet; this.tiles = new Map(); this.shown = []; this.missing = []; this.free = Array.from({ length: SLOTS }, (_, i) => SLOTS - 1 - i);
+    this.places = new Float32Array(4 * (HEAD + SLOTS * PLACE)); this.runs = new Uint32Array(4 * 1024); this.origin = null; this.turn = 0;
+    // what vegetation-visibility.js asks of one who shows plants
+    this.cut = 0; this.full = 1; this.power = 1; this.fade = 0; this.end = REACH; this.spans = DOMES.map(() => ({ first: 0, runs: 0, trees: 0 }));
+    this.field = { planet, radius: REACH, origin: new THREE.Vector3(), revision: 0 };
+    const land = landColours(planet.pal ?? {}), of = (name) => land[LAND.findIndex(([n]) => n === name)], tone = of('dark').clone().lerp(of('pale'), 0.6), light = Math.max(0.01, 0.2126 * tone.x + 0.7152 * tone.y + 0.0722 * tone.z);
+    this.chart = { uFrame: { value: new THREE.Matrix3() }, uPlot: { value: new THREE.Vector3() }, uCamL: { value: new THREE.Vector3() }, uTint: { value: tone.multiplyScalar(0.35 / light).addScalar(0.65) } };
+    const material = this.material = shingleMaterial(this.chart);
+    this.meshes = DOMES.map((rings, tier) => {
+      const { points, index } = domeOf(...rings), geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(points, 3)).setIndex(new THREE.BufferAttribute(index, 1));
+      geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1); const mesh = new THREE.InstancedMesh(geometry, material, 1);
+      mesh.name = 'shingle:' + tier; mesh.visible = mesh.frustumCulled = mesh.castShadow = false; mesh.receiveShadow = true;
+      Object.assign(mesh.userData, { vegetationKind: 'stone', distant: this, treePick: tier, stageScale: [1, 1, 1, 1] }); planet.group.add(mesh); return mesh;
+    });
+    load();
+  }
+
+  open() {
+    if (this.device) return Boolean(this.kit.show);
+    const { device } = this.planet.terrainMaterial?.userData.wgslWorld?.ground ?? {}; if (!device || !stones) return false;
+    this.kit = kitOf(device); this.device = device; this.pool = this.kit.pool;
+    this.placed = device.createBuffer({ label: 'tiles of shingle', size: this.places.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    return false;
+  }
+
+  hide() { for (const mesh of this.meshes) mesh.visible = false; }
+
+  /** eye: from the middle of the planet; budget: milliseconds for looking at new ground */
+  update(eye, alt, budget = 0.5) {
+    if (alt > ABOVE || !this.planet.lod?.renderedRadiusAt || !this.open()) { this.hide(); return; }
+    const { chart, tiles } = this; terrainScanChart(eye, _frame, _phases, null); const e = _frame.elements;
+    if (!this.axes || Math.abs(this.axes[8] - e[8]) + Math.abs(this.axes[7] - e[7]) + Math.abs(this.axes[6] - e[6]) > 1e-7) { this.axes = [...e]; this.origin = null; for (const tile of tiles.values()) this.drop(tile); tiles.clear(); }
+    if (!this.origin || this.origin.distanceTo(eye) > REBASE) this.rebase(eye);
+    chart.uCamL.value.copy(eye).sub(this.origin);
+    const [tx, ty, tz, bx, by, bz] = this.axes, u = eye.x * tx + eye.y * ty + eye.z * tz, v = eye.x * bx + eye.y * by + eye.z * bz;
+    if (!this.at || Math.hypot(u - this.at[0], v - this.at[1]) > LOOK_AGAIN) this.look(u, v);
+    const start = performance.now();
+    while (this.missing.length && performance.now() - start < budget) { const tile = this.missing.shift(); if (tiles.get(tile.key) === tile && !tile.known) this.build(tile); }
+    // the ground is drawn finer or coarser as one goes: it is asked again in turn
+    for (let k = 0; k < 2 && this.shown.length; k++) { const tile = this.shown[this.turn = (this.turn + 1) % this.shown.length]; if (this.lift(tile)) this.send(tile); }
+    this.field.origin.copy(this.origin); fieldFootprints(this.field);
+    for (const mesh of this.meshes) { mesh.position.copy(this.origin); mesh.count = 1; mesh.visible = this.shown.length > 0; }
+  }
+
+  rebase(eye) {
+    const { places, chart } = this, [tx, ty, tz, bx, by, bz, nx, ny, nz] = this.axes; const o = this.origin = eye.clone(); this.field.revision++;
+    this.base = [o.x * tx + o.y * ty + o.z * tz, o.x * bx + o.y * by + o.z * bz, o.x * nx + o.y * ny + o.z * nz];
+    const wrap = (metres) => { const t = metres / SHINGLE_TILE; return t - 1024 * Math.floor(t / 1024); }, plot = this.base.map(wrap);
+    places.set([tx, ty, tz, this.planet.R, bx, by, bz, 0, nx, ny, nz, 0, ...plot, 0]); chart.uFrame.value.fromArray(this.axes); chart.uPlot.value.fromArray(plot);
+    this.device.queue.writeBuffer(this.placed, 0, places, 0, 4 * HEAD); for (const tile of this.shown) this.send(tile);
+  }
+
+  // Which tiles lie about the eye, the nearest first
+  look(u, v) {
+    const { tiles } = this, S = SHINGLE_TILE, X = Math.floor(u / S), Y = Math.floor(v / S), n = Math.ceil(REACH / S), stamp = this.stamp = (this.stamp ?? 0) + 1; this.at = [u, v]; this.missing.length = 0;
+    for (let y = Y - n; y <= Y + n; y++) for (let x = X - n; x <= X + n; x++) {
+      const away = Math.hypot((x + 0.5) * S - u, (y + 0.5) * S - v); if (away > REACH) continue;
+      const key = x * 4194304 + y; let tile = tiles.get(key); if (!tile) tiles.set(key, tile = { key, x, y, bed: shingleBed(x, y), slot: -1, known: false, ground: null });
+      tile.away = away; tile.seen = stamp; if (!tile.known) this.missing.push(tile);
+    }
+    for (const tile of tiles.values()) if (tile.seen !== stamp && Math.hypot((tile.x + 0.5) * S - u, (tile.y + 0.5) * S - v) > REACH + 2 * S) { this.drop(tile); tiles.delete(tile.key); }
+    this.missing.sort((a, b) => a.away - b.away);
+  }
+
+  drop(tile) { if (tile.slot < 0) return; this.free.push(tile.slot); tile.slot = -1; this.shown.splice(this.shown.indexOf(tile), 1); }
+
+  // A place of the chart on the ground as it is drawn: how high along the chart's axis; _p becomes the way there
+  high(u, v, w) {
+    const { planet } = this, [tx, ty, tz, bx, by, bz, nx, ny, nz] = this.axes;
+    for (let k = 0; k < 2; k++) {
+      _p.set(u * tx + v * bx + w * nx, u * ty + v * by + w * ny, u * tz + v * bz + w * nz).normalize();
+      const r = planet.lod.renderedRadiusAt(_p) ?? planet.R + Math.max(planet.height(_p, planet.fullMaxFreq), planet.seaLevel); w = Math.sqrt(Math.max(0, r * r - u * u - v * v));
+    }
+    return w;
+  }
+
+  build(tile) {
+    tile.known = true; const { planet } = this, S = SHINGLE_TILE, last = NODES - 1, u = tile.x * S, v = tile.y * S;
+    // (one question tells that neither a river nor the sea is anywhere near)
+    let w = this.high(u + S / 2, v + S / 2, this.base[2]); const middle = planet.groundAt(_p), beach = middle.river > 62; if (beach && Math.abs(middle.h - planet.seaLevel - 2.5) > 4.5) return;
+    const ground = new Float64Array(4 * NODES * NODES); let some = false, sea = 0; const falls = [];
+    for (let j = 0, o = 0; j <= last; j++) for (let i = 0; i <= last; i++, o += 4) {
+      w = this.high(u + S * i / last, v + S * j / last, w); const g = planet.groundAt(_p), tilt = Math.hypot(g.gx, g.gy, g.gz);
+      const h = g.h - planet.seaLevel; ground[o] = w; ground[o + 1] = beach ? h : g.rel; ground[o + 2] = beach ? 0.5 * h / Math.max(tilt, 0.03) : g.river; ground[o + 3] = tilt; if (i % last === 0 && j % last === 0) falls.push(beach ? 0 : g.fall ?? 0); sea += (g.h - planet.seaLevel) / (NODES * NODES);
+      if (beach) some ||= h > -1.6 && tilt < 0.46 && stonyBeach(planet, _p.x * planet.R, _p.y * planet.R, _p.z * planet.R, h, tilt) > 0.06;
+      else if (g.river < 60 && g.rel > -0.16 && g.rel < 0.86 + 0.018 * Math.min(45, Math.max(0, g.river)) && tilt < 0.40) some = true;
+    }
+    if (!some || (!beach && sea < 0.3) || !this.free.length) return;
+    tile.ground = ground; tile.beach = beach; tile.falls = falls; tile.sea = sea; tile.slot = this.free.pop(); this.shown.push(tile); this.send(tile);
+  }
+
+  // Its nodes to where the ground is drawn now, and whether that is another place
+  lift(tile) {
+    const { ground } = tile, S = SHINGLE_TILE, last = NODES - 1; let moved = false;
+    for (let j = 0, o = 0; j <= last; j++) for (let i = 0; i <= last; i++, o += 4) { const w = this.high((tile.x + i / last) * S, (tile.y + j / last) * S, ground[o]); if (Math.abs(w - ground[o]) > 0.001) { ground[o] = w; moved = true; } }
+    return moved;
+  }
+
+  send(tile) {
+    const { places, base } = this, S = SHINGLE_TILE, first = 4 * (HEAD + tile.slot * PLACE), nodes = first + 12, { ground } = tile, wrap = (t) => ((t % 1024) + 1024) % 1024;
+    places.set([tile.x * S - base[0], tile.y * S - base[1], wrap(tile.x), wrap(tile.y), 0, tile.sea, tile.beach ? 1 : 0, 0, ...tile.falls], first); let low = Infinity, high = -Infinity;
+    for (let o = 0; o < ground.length; o += 4) { const w = ground[o] - base[2]; places[nodes + o] = w; for (let k = 1; k < 4; k++) places[nodes + o + k] = ground[o + k]; low = Math.min(low, w); high = Math.max(high, w); }
+    tile.middle = (low + high) / 2; tile.radius = Math.hypot(CORNER, (high - low) / 2 + 0.1);
+    this.device.queue.writeBuffer(this.placed, 4 * first, places, first, 4 * PLACE);
+  }
+
+  // The runs of stones of each mesh that a camera may see: of every tile the
+  // widest first, down to those that are too small there to stand for themselves
+  gather(clip, wide, origin, eye) {
+    const { spans, axes, base } = this, S = SHINGLE_TILE, [tx, ty, tz, bx, by, bz, nx, ny, nz] = axes, lists = this.lists ??= spans.map(() => []); let count = 0;
+    for (const list of lists) list.length = 0; spans.forEach((span) => { span.trees = 0; });
+    for (const tile of this.shown) {
+      const u = (tile.x + 0.5) * S - base[0], v = (tile.y + 0.5) * S - base[1], w = tile.middle, r = tile.radius, x = u * tx + v * bx + w * nx, y = u * ty + v * by + w * ny, z = u * tz + v * bz + w * nz;
+      const away = Math.hypot(x - eye[0], y - eye[1], z - eye[2]), cw = clip[3] * x + clip[7] * y + clip[11] * z + clip[15] + wide[3] * r;
+      if (Math.abs(clip[0] * x + clip[4] * y + clip[8] * z + clip[12]) > cw + wide[0] * r || Math.abs(clip[1] * x + clip[5] * y + clip[9] * z + clip[13]) > cw + wide[1] * r) continue;
+      if (clip[2] * x + clip[6] * y + clip[10] * z + clip[14] < -wide[2] * r) continue;
+      for (let gravel = 0; gravel < 2; gravel++) {
+        const { first, widths } = stones.beds[gravel ? GRAVEL : tile.bed], end = from(widths, SHINGLE_SHOWN * Math.max(0, away - r)); let at = 0;
+        for (let tier = 0; tier < spans.length && at < end; tier++) {
+          const to = tier < FINE.length ? Math.min(end, from(widths, FINE[tier] * away)) : end; spans[tier].trees += to - at;
+          for (; at < to; at += RUN) lists[tier].push(first + at, Math.min(RUN, to - at), tile.slot, gravel); at = to;
+        }
+      }
+    }
+    for (let tier = 0; tier < spans.length; tier++) {
+      const span = spans[tier], list = lists[tier]; span.first = count; span.runs = list.length / 4;
+      if (4 * count + list.length > this.runs.length) { const more = new Uint32Array(2 * (4 * count + list.length)); more.set(this.runs); this.runs = more; }
+      this.runs.set(list, 4 * count); count += span.runs;
+    }
+    if (count) {
+      if (!this.listed || this.listed.size < this.runs.byteLength) { this.listed?.destroy(); this.listed = this.device.createBuffer({ label: 'stones in view', size: this.runs.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); }
+      this.device.queue.writeBuffer(this.listed, 0, this.runs, 0, 4 * count);
+    }
+    return spans;
+  }
+
+  dispose() {
+    for (const mesh of this.meshes) { mesh.removeFromParent(); mesh.geometry.dispose(); mesh.dispose(); }
+    this.material.dispose(); this.placed?.destroy(); this.listed?.destroy(); this.placed = this.listed = this.device = null; this.tiles.clear(); this.shown.length = 0;
+  }
+}

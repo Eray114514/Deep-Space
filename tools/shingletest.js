@@ -1,0 +1,81 @@
+// The stones of river bars (src/shingle-bed.js) are laid once, in tiles, and the
+// ground, its picture and the stones drawn on it must agree on them. And what a
+// flood left on a bar (src/vegetation/shore-country.js) lies on the bar. No browser.
+//   node tools/shingletest.js
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { domeOf, GRAVEL, packStones, SHINGLE_BEDS, SHINGLE_HIGH, SHINGLE_LEAST, SHINGLE_TILE, SHINGLE_WIDEST, shingleBed, STONE_WORDS, stonyBeach, unpackStones } from '../src/shingle-bed.js';
+import { GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
+import { generateSystemSpec } from '../src/astronomy.js';
+import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
+import { Planet } from '../src/planet.js';
+import { squaresAbout } from '../src/rock-horizon.js';
+import { buildRockCell } from '../src/rock-placement.js';
+import { TIERS } from '../src/rock-reach.js';
+import { createRockProducer, rockSnapshot } from '../src/rock-stream.js';
+import { SHORE_FORMS, SHORE_RINGS, ShoreSower } from '../src/vegetation/shore-country.js';
+
+const T = SHINGLE_TILE, bytes = readFileSync(new URL('../assets/surfaces/shingle/stones.bin', import.meta.url)), file = new Uint16Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+const { beds, words } = unpackStones(file), F = new Float32Array(words.buffer);
+assert.equal(beds.length, SHINGLE_BEDS.length);
+const stones = beds.map(({ first, many }) => Array.from({ length: many }, (_, i) => { const o = (first + i) * STONE_WORDS, [u, v, z, , a, b, c, turn, gx, gy, top] = F.subarray(o, o + STONE_WORDS); return { u, v, z, a, b, c, turn, gx, gy, top, seed: words[o + 3] }; }));
+assert.deepEqual([...packStones(stones)], [...file], 'the list is not what comes of writing it again');
+beds.forEach(({ many, widths }, k) => {
+  assert.ok(many > 1000 && widths.every((w, i) => (!i || w <= widths[i - 1]) && w > SHINGLE_LEAST - 1e-5 && w < SHINGLE_WIDEST), `${SHINGLE_BEDS[k]}: not the widest first`);
+  assert.ok(stones[k].every((s) => Object.values(s).every(Number.isFinite) && s.seed < 2 ** 24 && s.top < SHINGLE_HIGH + 0.012), `${SHINGLE_BEDS[k]}: a stone that the picture cannot hold`);
+});
+// Any tile of large stones may lie beside any other: what crosses an edge is in both
+const reach = (s, axis) => Math.hypot(s.a * (axis ? Math.sin(s.turn) : Math.cos(s.turn)), s.b * (axis ? Math.cos(s.turn) : Math.sin(s.turn)));
+const across = (s) => s.u < 0.8 * reach(s, 0) || T - s.u < 0.8 * reach(s, 0) || s.v < 0.8 * reach(s, 1) || T - s.v < 0.8 * reach(s, 1);
+const names = stones.slice(0, GRAVEL).map((bed) => new Set(bed.map((s) => [s.seed, s.u.toFixed(4), s.v.toFixed(4), s.a.toFixed(4)].join())));
+stones.slice(0, GRAVEL).forEach((bed, k) => { const over = bed.filter(across); assert.ok(over.length > 40, `${over.length} on the edges`); for (const s of over) assert.ok(names[1 - k].has([s.seed, s.u.toFixed(4), s.v.toFixed(4), s.a.toFixed(4)].join()), `${SHINGLE_BEDS[k]}: a stone is cut at an edge, at ${s.u.toFixed(3)}, ${s.v.toFixed(3)}`); });
+const share = Array.from({ length: 4096 }, (_, i) => shingleBed(i & 63, i >> 6)).reduce((a, b) => a + b, 0) / 4096;
+assert.ok(share > 0.45 && share < 0.55, `one bed lies on ${share} of the ground`); assert.equal(shingleBed(-3, 5), shingleBed(1021, 5 + 1024));
+// the shapes: skin outward, and closing in under the rim
+for (const rings of [[22, 6, 3], [12, 4, 2], [7, 2, 1]]) {
+  const { points, index } = domeOf(...rings), at = (i) => new THREE.Vector3().fromArray(points, 3 * i); let lowest = 1;
+  for (let k = 0; k < index.length; k += 3) { const [a, b, c] = [at(index[k]), at(index[k + 1]), at(index[k + 2])], n = b.clone().sub(a).cross(c.clone().sub(a)); assert.ok(n.dot(a.clone().add(b).add(c)) > 0, `${rings}: a face looks inward`); }
+  for (let i = 0; i < points.length / 3; i++) { assert.ok(Math.abs(at(i).length() - 1) < 1e-6); lowest = Math.min(lowest, points[3 * i]); }
+  assert.ok(lowest < -0.6, `${rings}: open too far up`);
+}
+console.log(`beds of ${beds.map((b) => b.many).join(', ')} stones, ${(bytes.length / 1024).toFixed(0)} kB`);
+
+// a bar on the inside of a bend, in a wood
+const galaxyId = ACTIVE_GALAXY_ID, seed = getGalaxyConfig(galaxyId).seed, star = new GalaxyCatalog(seed).getSystem(HOME_SYSTEM_ID), tuningOf = (bodyId) => resolveBodyTuning({ galaxyId, seed, systemId: star.id, bodyId });
+const system = applySystemBodyTuning(generateSystemSpec(seed, star), tuningOf), planet = new Planet({ ...system.bodies.find((b) => b.bodyId === 'planet-0'), tuning: tuningOf('planet-0'), posUniv: new THREE.Vector3(), deferRoots: true });
+const eye = new THREE.Vector3(0.77192333, -0.12926106, 0.6224355).normalize(), origin = eye.clone().multiplyScalar(planet.R).toArray(), root = new THREE.Vector3(), _o = new THREE.Vector3(), sown = {};
+for (const ring of SHORE_RINGS.filter(({ shore }) => shore === 'flood')) {
+  const r = { ...ring, n: Math.ceil(planet.R * Math.PI / (2 * ring.cell)) }, lay = () => {
+    const out = { kinds: [], lanes: [], tints: [] }, sower = new ShoreSower(planet, 0, () => null);
+    squaresAbout(eye, planet.R, r.n, r.chunk, 130, (face, x, y) => { for (let j = y * r.chunk; j < (y + 1) * r.chunk; j++) for (let i = x * r.chunk; i < (x + 1) * r.chunk; i++) sower.build(r, { face, x: i, y: j, n: r.n }, origin, out); }); return out;
+  };
+  const { kinds, lanes, tints } = lay(), again = lay(); assert.deepEqual([again.kinds, again.lanes, again.tints], [kinds, lanes, tints], `${ring.shore}: another time it lies elsewhere`); let wet = 0;
+  kinds.forEach((kind, k) => {
+    sown[SHORE_FORMS[kind]] = (sown[SHORE_FORMS[kind]] ?? 0) + 1; root.fromArray(lanes, k * 16 + 12).add(_o.fromArray(origin)); const up = root.length() - planet.R, g = planet.groundAt(root.normalize(), planet.fullMaxFreq);
+    assert.ok(Math.abs(up - Math.max(g.h, g.h - g.rel)) < 0.5, `${ring.shore}: ${(up - g.h).toFixed(2)} m from the ground`); assert.ok(g.river < 45 && g.rel < 1.6, `${ring.shore}: ${g.rel.toFixed(2)} m over the river`); wet += g.rel < 0;
+  });
+  assert.ok(kinds.length > 12 && wet < 0.06 * kinds.length, `${ring.shore}: ${kinds.length} of them, ${wet} in the water`);
+}
+console.log(JSON.stringify(sown));
+// great stones and branches on the bar, and none of the scans of small stones; in
+// wooded country dead wood lies under trees (src/rock-placement.js)
+const thing = (id, size, more) => ({ id, mean: { r: 0.1, g: 0.1, b: 0.1 }, reach: Math.hypot(...size) / 2, footprint: Math.max(size[0], size[2]) / 2, longest: Math.max(...size), about: { size }, ...more });
+const block = thing('block', [1, 0.7, 0.9]), small = thing('small', [0.3, 0.15, 0.25]), patch = thing('patch', [1, 0.1, 1], { flat: true }), wood = ['log', 'stump', 'snag', 'stick'].map((id) => thing(id, [1.8, 0.25, 0.4], { wood: true }));
+const roles = { stone: [block], woodStone: [block], shoreStone: [thing('mossy', [1, 0.7, 0.9])], barStone: [thing('washed', [3, 1.7, 2])], boulder: [block], shore: [block], ledge: [], outcrop: [], snow: [], cobble: [small], pebbles: [patch], rubble: [patch], ...Object.fromEntries(wood.map((w) => [w.id, [w]])) };
+const cellsAbout = (at, tier, metres, visit) => { const n = Math.ceil(planet.R * Math.PI / (2 * tier.cell)); squaresAbout(at, planet.R, n, 1, metres, (face, x, y) => visit({ face, x, y, n })); };
+const onBar = (up) => { const g = planet.groundAt(up, planet.fullMaxFreq); return g.river < 45 && g.rel < 0.24 + 0.018 * Math.max(0, g.river); }, lying = {};
+for (const tier of [TIERS[0], TIERS[2]]) cellsAbout(eye, tier, 150, (cell) => { const rocks = buildRockCell(planet, roles, tier, cell); assert.deepEqual(buildRockCell(planet, roles, tier, cell).map((r) => r.root.toArray()), rocks.map((r) => r.root.toArray())); for (const r of rocks) if (onBar(r.up)) lying[r.asset.id] = (lying[r.asset.id] ?? 0) + 1; });
+console.log('on the bars', JSON.stringify(lying)); assert.ok(lying.washed > 4 && lying.stick > 4 && !lying.mossy && !lying.stump && !lying.small && !lying.patch, 'not what a river leaves');
+const under = [0, 0, 0], ground = [0, 0, 0], shareAt = (d) => { const h = planet.height(d, planet.fullMaxFreq); return planet.treeCoverAt(d, h, planet.landT(h), planet.landMoisture(d), planet.snowWeightAt(d, h), planet.fullMaxFreq); }, sort = (c) => c < 0.05 ? 0 : c > 0.35 ? 2 : 1;
+const worker = createRockProducer(structuredClone(rockSnapshot(planet, roles, [TIERS[0]])));
+for (let i = 0, found = 0; i < 4000 && found < 220; i++) {
+  const y = 1 - 2 * (i + 0.5) / 4000, a = i * 2.399963, d = new THREE.Vector3(Math.cos(a) * Math.sqrt(1 - y * y), y, Math.sin(a) * Math.sqrt(1 - y * y)); if (planet.biomeAt(d, planet.height(d, planet.fullMaxFreq)) !== 'forest') continue; found++;
+  cellsAbout(d, TIERS[0], 26, (cell) => { const rocks = buildRockCell(planet, roles, TIERS[0], cell); if (found % 5 === 0) assert.deepEqual(worker([[cell]])[0][0].rocks.map((r) => r.id + r.root.map((v) => v.toFixed(3))), rocks.map((r) => r.asset.id + r.root.toArray().map((v) => v.toFixed(3))), 'a worker lays other wood than the game does'); if (rocks.biome !== 'forest') return; ground[sort(shareAt(rocks.middle.up))]++; for (const r of rocks) if (r.asset.wood) under[sort(shareAt(r.up))]++; });
+}
+const each = under.map((n, k) => n / Math.max(1, ground[k])); console.log('dead wood to a cell in the open, at the edge and in a wood: ' + each.map((v) => v.toFixed(2)).join(', ') + ' (' + ground.join(', ') + ' cells)');
+assert.ok(ground[0] > 8 && ground[2] > 8 && each[0] < 0.25 * each[2] && each[0] < each[1] && each[1] < 1.2 * each[2], 'as much dead wood in the open as in a wood');
+// no stones on the plain behind a beach
+const o = new THREE.Vector3(-0.221936947, 0.367162894, 0.903291426).normalize().multiplyScalar(planet.R);
+assert.equal(stonyBeach(planet, o.x, o.y, o.z, 9, 0.1), 0); assert.ok(stonyBeach(planet, o.x, o.y, o.z, 0.2, 0.2) > 0.5);
+console.log('PASS');

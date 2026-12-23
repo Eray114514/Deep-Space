@@ -53,6 +53,7 @@ import { GROUND_LOOKUP } from '../ground-pages-wgsl.js';
 import { LAND_COVER_WGSL, LAND_LAYOUT, MINERAL_COVER_WGSL, landColours } from './land-cover-wgsl.js';
 import { clearSkyWGSL, hazeOver, skyDust } from './clear-sky-wgsl.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
+import { GRAVEL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
 
 const NEAR_LAYERS = NEAR_SCANS.length;
@@ -134,6 +135,8 @@ var<private> gDepth: f32 = 0.0;          // metres of water over the bed that is
 var<private> gRipple: vec3f = vec3f(0.0); // slope of its surface, as much as can be drawn of it
 var<private> gStand: f32 = 0.5;          // how far a stone or a tuft stands out of the ground here, 0 to 1
 var<private> gBrink: f32 = 0.0;          // whether it is near enough to run between the stones
+var<private> gShingle: f32 = 0.0;        // share of the ground that is a bar or a beach of stones
+var<private> gShingleSea: vec3f = vec3f(0.0); // share that is a beach of stones; how high that lies over the sea, and how far from it
 //#old
 // Linear filtering of both bytes preserves elevation across byte carries.
 fn surveyedElevation(sample: vec4f) -> f32 {
@@ -390,6 +393,61 @@ fn stoneLayer(i: i32) -> f32 {
 }
 //#old
 fn stoneLayer(i: i32) -> f32 { return 0.0; }
+//#end
+//#land
+${SHINGLE_GROUND_WGSL}
+// The stones of a bar as the picture made of them shows them (shingle-bed.js): the
+// large ones, the gravel between them, and over both the sand. Near the eye they
+// stand on it as things, each in its place (../shingle-stones.js).
+struct Shingle { colour: vec3f, rough: f32, lean: vec3f, sun: f32, stand: f32, share: f32 }
+fn shingleTall(uv: vec2f, layer: i32, lod: f32, gravel: f32) -> f32 {
+  let large = textureSampleLevel(uNearColor, uNearColorSampler, uv, layer, lod).a; if (gravel < -0.07) { return mix(${SHINGLE_LOW}, ${SHINGLE_HIGH}, large); }
+  return mix(${SHINGLE_LOW}, ${SHINGLE_HIGH}, max(large, textureSampleLevel(uNearColor, uNearColorSampler, uv, NEAR_LAYERS + ${GRAVEL}, lod).a + gravel * ${(1 / (SHINGLE_HIGH - SHINGLE_LOW)).toFixed(4)}));
+}
+fn shingleLaid(ground: GroundSample, dx: vec3f, dy: vec3f) -> Shingle {
+  let near = U.uScanPhase[0].w; let at = gPlot.xy + (gSink * U.uScanFrame).xy * near; let gx = dx.xy * near; let gy = dy.xy * near;
+  let tile = floor(at); let uv = at - tile; let layer = NEAR_LAYERS + shingleBed(tile); let foot = max(length(dx.xy), length(dy.xy));
+  // (a pixel that spans several has some of them above the sand and some below)
+  let soft = 0.003 + 0.045 * smoothstep(0.02, 0.20, foot); let lie = shingleLie(gPlot.xy, ground.rel, ground.river, ground.fall, gShingle);
+  var c = textureSampleGrad(uNearColor, uNearColorSampler, uv, layer, gx, gy); var d = textureSampleGrad(uNearDetail, uNearDetailSampler, uv, layer, gx, gy);
+  var tall = mix(${SHINGLE_LOW}, ${SHINGLE_HIGH}, c.a); var share = 1.0;
+  if (lie.x > -0.075) {
+    let g = textureSampleGrad(uNearColor, uNearColorSampler, uv, NEAR_LAYERS + ${GRAVEL}, gx, gy); let up = mix(${SHINGLE_LOW}, ${SHINGLE_HIGH}, g.a) + lie.x; let k = smoothstep(-soft, soft, up - tall);
+    if (k > 0.0) { c = mix(c, g, k); d = mix(d, textureSampleGrad(uNearDetail, uNearDetailSampler, uv, NEAR_LAYERS + ${GRAVEL}, gx, gy), k); tall = mix(tall, up, k); }
+  }
+  let sandy = smoothstep(-soft, soft, lie.y - tall);
+  if (sandy > 0.0) {
+    // coarse sand and grit: the same gravel, a fifth as large
+    let g = textureSampleGrad(uNearColor, uNearColorSampler, uv * 5.0, NEAR_LAYERS + ${GRAVEL}, gx * 5.0, gy * 5.0); let e = textureSampleGrad(uNearDetail, uNearDetailSampler, uv * 5.0, NEAR_LAYERS + ${GRAVEL}, gx * 5.0, gy * 5.0);
+    // (gritty here and washed fine there; a hollow keeps the darker, damper grains)
+    let swell = shingleSwell(gPlot.xy); let gritty = mix(0.22, 0.70, smoothstep(0.35, 0.65, terrainField(vec3f(gPlot.xy * 1.3, 61.0)))); let slopes = swell.xy * ${(1 / SHINGLE_TILE).toFixed(4)} * (1.0 - smoothstep(0.02, 0.15, foot));
+    let grains = mix(textureSampleLevel(uNearColor, uNearColorSampler, uv, NEAR_LAYERS + ${GRAVEL}, 10.0).rgb, g.rgb, 0.45 + 0.75 * gritty) * vec3f(1.25, 1.18, 1.05) * (1.0 + 3.6 * swell.z);
+    c = mix(c, vec4f(grains, c.a), sandy); d = mix(d, vec4f(mix(vec2f(0.5), e.rg, gritty) + vec2f(-0.5, 0.5) * slopes, e.b, 0.0), sandy); tall = mix(tall, lie.y, sandy); share = mix(1.0, 0.72 * smoothstep(0.1, 0.9, gShingle), sandy);
+  }
+  let base = max(max(lie.x, lie.y), 0.0); let stands = tall - base;
+  let wet = max(gStream, shingleWet(shingleDamp(gPlot.xy, max(ground.rel, 0.0), ground.river), stands, 0.012 + 0.4 * foot) * ground.weight);
+  let tone = mix(U.uLand[LAND_DARK], U.uLand[LAND_PALE], 0.6); let tint = mix(vec3f(1.0), tone / max(dot(tone, SCAN_LUMA), 0.01), 0.35) * shingleTone(terrainField(vLocalPos * 0.00041 + 5.3));
+  var colour = shingleSoaked(c.rgb * tint, wet) * d.b; let slant = vec2f(d.r * 2.0 - 1.0, 1.0 - d.g * 2.0); let rise = sqrt(max(1.0 - dot(slant, slant), 0.10));
+  // (where a stone itself stands on its picture, all that is seen of that is the shade under it)
+  let under = smoothstep(0.0085, 0.0130, d.a * d.a * ${SHINGLE_WIDEST} / max(length(vViewPosition), 0.1)) * (1.0 - gStream) * smoothstep(0.004, 0.012, tall - max(lie.y, 0.0)) * smoothstep(0.55, 0.90, gShingle); colour *= 1.0 - 0.80 * under;
+  // each stands in the other's light, for as long as that can be told
+  let sun = U.uCanopySun * U.uScanFrame; var open = 1.0;
+  if (foot < 0.030 && sun.z > 0.02) {
+    let flat_ = max(length(sun.xy), 0.02); let way = sun.xy / flat_ * near; let climb = sun.z / flat_; var t = max(0.004, 1.2 * foot); var shade = 0.0;
+    for (var i = 0; i < 6; i++) {
+      shade = max(shade, (shingleTall(uv + way * t, layer, clamp(log2(max(foot, 0.12 * t) * near * 1024.0), 0.0, 6.0), lie.x) - tall - climb * t - 0.001) / (0.002 + 0.12 * t)); t *= 1.62;
+    }
+    open = 1.0 - saturate(shade) * (1.0 - smoothstep(0.012, 0.030, foot));
+  }
+  open *= 1.0 - under;
+  // under water the light falls on the water, not on them: what they are shaped like, and
+  // how they stand in each other's light, is told in their colour, which the water veils
+  colour *= mix(1.0, clamp(dot(vec3f(slant, rise), sun) / max(sun.z, 0.2), 0.35, 1.7) * mix(0.35, 1.0, open), gStream); open = mix(open, 1.0, gStream);
+  // (round as they are they face every way: many in one pixel gleam as a rough thing does)
+  let rough = sqrt(sqrt(pow(mix(0.58, 0.16, wet), 4.0) + 0.26 * smoothstep(0.004, 0.06, foot)));
+  return Shingle(colour, rough, U.uScanFrame * vec3f(slant / rise, 0.0), open, 0.45 + stands / 0.11, share);
+}
+//#old
 //#end
 @diagnostic(off, derivative_uniformity)
 fn triChannels(p: vec3f, w: vec3f, domain: vec4f) -> vec2f {
@@ -1373,7 +1431,12 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       let iceSheet = U.uIceSurface * (1.0 - smoothstep(0.035,0.18,slope));
       let lunar = U.uExtraMode == 2.0;
       let mineralScan = select(1.0 - iceSheet * 0.94, .24 + .21*vExtra.y + .32*smoothstep(.015,.16,slope), lunar);
+//#land
+      // (they are of turf with stones in it, and of crags: a river's bar is neither)
+      let aerialK = U.uAerialReady * smoothstep(18.0, 110.0, viewDist) * mineralScan * (1.0 - 0.92 * smoothstep(0.08, 0.26, slope)) * (1.0 - cover.bar);
+//#old
       let aerialK = U.uAerialReady * smoothstep(18.0, 110.0, viewDist) * mineralScan * (1.0 - 0.92 * smoothstep(0.08, 0.26, slope));
+//#end
       if (aerialK > 0.001 && pixelMetres < 70.0) {
         // Move scan colour and its normal together. Preserve the actual
         // footprint for the mip choice even when the flow bends locally.
@@ -1482,6 +1545,9 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     gSand = cover.strand * (1.0 - cover.stony);
     gStrand = select(cover.strand, 1.0, shoreHeight < 0.0 && shoreHeight > -30.0);
     gShoreStony = cover.stony;
+    if (ground.river > 62.0) {
+      let level = clamp(1.0 - slope, 0.05, 1.0); gShingleSea = vec3f(gStrand * smoothstep(0.25, 0.75, gShoreStony) * smoothstep(-6.0, -3.0, shoreHeight) * U.uNearReady, shoreHeight, shingleStrand(shoreHeight, sqrt(1.0 - level * level) / level));
+    }
     gBrink = ground.weight * smoothstep(-0.45, -0.35, hgt - U.uT0) * (1.0 - cover.snow);
     // (from further off than its grass is drawn, what grows on a bank still hides
     // the water behind it from whoever looks across)
@@ -1494,6 +1560,8 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       // wet as far as the stones draw the water up, and it laps
       let lap = 0.07 + 0.34 * terrainField(plot * 0.89 + 3.3);
       gBankWet = (1.0 - smoothstep(0.3 * lap, lap, ground.rel)) * ground.weight * (1.0 - smoothstep(4.0, 16.0, pixelMetres));
+      // (between stones as they are)
+      if (cover.bar > 0.0) { gBankWet = mix(gBankWet, shingleWet(shingleDamp(plot.xy, max(ground.rel, 0.0), ground.river), 0.0, 0.03 + 0.4 * pixelMetres) * ground.weight, cover.bar * U.uNearReady); }
     }
 //#old
     if (U.uEarthLike > 0.5 && U.uHasSea > 0.5 && abs(shoreHeight) < 36.0) {
@@ -1912,9 +1980,10 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         lw[NEAR_SOIL] -= open_soil; lw[NEAR_WET_SAND] += open_soil * (1.0 - grit); lw[NEAR_SCREE] += open_soil * grit;
         // What a river lays beside itself: stones, and silt in the slack of them.
         if (cover.bar > 0.003) {
-          let silt = smoothstep(0.42, 0.80, 0.6 * terrainField(plot * 0.58 + 6.1) + 0.4 * patchField + 0.10 * min(gDepth, 2.0) - 0.4 * gRun.riffle) * 0.92; let damp = max(gBankWet, gStream);
+          // (the sand that they lie in: the stones themselves come last, in shingleLaid)
+          let damp = max(gBankWet, gStream); gShingle = cover.bar * U.uNearReady;
           for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= 1.0 - cover.bar; }
-          lw[NEAR_SHINGLE] += cover.bar * (1.0 - silt); lw[NEAR_WET_SAND] += cover.bar * silt * damp; lw[NEAR_SAND] += cover.bar * silt * (1.0 - damp);
+          lw[NEAR_WET_SAND] += cover.bar * damp; lw[NEAR_SAND] += cover.bar * (1.0 - damp);
           sward *= 1.0 - cover.bar; pastureCover *= 1.0 - cover.bar;
         }
 //#old
@@ -2113,6 +2182,11 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         sward = max(0.0, sward - opening);
       }
 
+//#land
+      // (of a beach of stones too: here is only the sand that they lie in)
+      if (gShingleSea.x > 0.003) { gShingle = gShingleSea.x; lw[NEAR_WET_SAND] += lw[NEAR_SHINGLE] * gShingle; lw[NEAR_SHINGLE] *= 1.0 - gShingle; }
+//#old
+//#end
       var col: array<vec4f, NEAR_LAYERS>;
       var place: array<vec2f, NEAR_LAYERS>;    // which of the two lays each is seen in
       var best = 0.0;
@@ -2476,6 +2550,16 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   roughnessFactor = mix(roughnessFactor, clamp(gSurfaceRoughness, 0.30, 1.0), gNearK * 0.8);
   roughnessFactor *= 1.0 - mix(0.52, 0.10, smoothstep(12.0, 60.0, length(vViewPosition))) * gBankWet;
   diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.40, 0.41, 0.39), gBankWet), diffuseColor.a);
+//#land
+  if (gShingle > 0.003) {
+    var lies = ground;
+    if (gShingleSea.x > 0.003) { lies.rel = gShingleSea.y; lies.river = gShingleSea.z; lies.fall = 0.0; lies.weight = 1.0; }
+    let bed = shingleLaid(lies, scanDx, scanDy); let k = bed.share * (1.0 - gCanopyFar) * (1.0 - gSnowW);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, bed.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, bed.rough, k);
+    gScanTilt = mix(gScanTilt, bed.lean, k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, bed.sun, k); gStand = mix(gStand, bed.stand, max(gShingle, k));
+  }
+//#old
+//#end
   roughnessFactor = mix(roughnessFactor, max(roughnessFactor,0.96), max(gGrassCanopy, gSilver));
   roughnessFactor = mix(roughnessFactor, bedRoughness, bedWeight);
   let metalnessFactor = U.metalness;
