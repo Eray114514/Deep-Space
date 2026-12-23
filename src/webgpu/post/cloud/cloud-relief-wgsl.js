@@ -246,7 +246,6 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   let below = smoothstep(-0.04, 0.05, dot(U.uCloudMat * rd, zenith));
   let under = raised * below;
   var deep = 0.0;
-  if (sheet > 0.01) { deep = veilAt(q, filtered).x; }
   // Where a ray stops in the soft water of a sheet is chance. The light is taken at the
   // same depth under its face for all of them, or it would boil.
   var seat = q;
@@ -254,6 +253,8 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
     let layer = raisedAt(q, w.layers.w, w, vec3f(0.0), 0.5, filtered);
     let level = (layer.middle + mix(0.4, -0.5, below) * layer.half) * U.uShellDepth / 11000.0;
     seat = mix(q, zenith * (U.uShellBase + w.bounds.x + level), sheet);
+    // (its heads are full cloud where one can tell them apart, which the chart cannot)
+    deep = veilAt(q, filtered).x * (1.0 + 2.4 * gTufts * tuftsSeen(filtered));
   }
   // Under a low sun a shield is dark a few steps below its face. Measured from where
   // each ray happens to stop in that soft water, the light would draw their lattice.
