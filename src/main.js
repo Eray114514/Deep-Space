@@ -7772,10 +7772,8 @@ function ambience(dt = 1 / 60) {
   }
   lightWorlds(inAtmo, shadowSurfaceAlt);
   if (RENDER_LOOK_NEXT) {
-    // (the view keeps its seat while the pilot walks about outside)
-    const radianceMode = state === 'shipwalk' || shipView.shipwalk ? 'interior'
-      : shipView.isCockpit() && state !== 'walk' && state !== 'skydive' ? 'cockpit'
-        : nearest ? 'planet' : 'space';
+    const radianceMode = eyeAboard() ? state === 'shipwalk' || shipView.shipwalk ? 'interior' : 'cockpit'
+      : nearest ? 'planet' : 'space';
     const stellarField = nearest?.stellarLightField
       || universe.system.stellarLightFieldFrom(nav.pos);
     sceneRadiance.update(dt, {
@@ -7786,9 +7784,9 @@ function ambience(dt = 1 / 60) {
     });
     // The meter reads linear HDR before the display transform. Give it the
     // baseline only, never the adapted exposure from the previous frame.
-    // (from the seat: for the world beyond the glass, not for the cabin)
-    const seated = radianceMode === 'cockpit' && Boolean(nearest) && !envUnderwater && Boolean(nodePipeline.windowExposure);
-    const outside = seated ? 'planet' : radianceMode;
+    // (from aboard: for the world beyond the glass and the open door, not for the cabin)
+    const within = (radianceMode === 'cockpit' || radianceMode === 'interior') && Boolean(nearest) && !envUnderwater && Boolean(nodePipeline.windowExposure);
+    const outside = within ? 'planet' : radianceMode;
     const opened = Math.max(outdoorExposureGain(lightingFrame, outside), bareGroundGain(outside));
     const reference = sceneRadiance.exposure * opened;
     // Exposure opens for a dusk sky, not for the stars behind it.
@@ -7796,7 +7794,7 @@ function ambience(dt = 1 / 60) {
     const atmosphere = clamp(inAtmo * day, 0, 1);
     const openAir = outside === 'planet' && !envUnderwater
       ? clamp(environmentState.atmosphere * 1.6, 0, 1) * day : 0;
-    const daylight = seated ? 0 : openAir;
+    const daylight = within ? 0 : openAir;
     // Above the air the film is exposed for the lit side of the world below:
     // dark seas, white cloud, few stars beside it. That is for the world alone.
     // A ship, a station and its halls keep their own tones, except down on
@@ -7805,11 +7803,12 @@ function ambience(dt = 1 / 60) {
     const dayPrint = Math.max(0, openAir * smoothstep(0.95, 0.995, lightingFrame.proximity) * (1 - 0.7 * lightingFrame.sunset) - orbitPrint);
     const grounded = 1 - smoothstep(200, 3000, nearestAlt);
     if (gradePass_?.uniforms.uDaylight) {
-      gradePass_.uniforms.uDaylight.value = seated ? 0 : dayPrint + orbitPrint * grounded;
-      gradePass_.uniforms.uOrbit.value = seated ? 0 : orbitPrint * grounded;
+      gradePass_.uniforms.uDaylight.value = within ? 0 : dayPrint + orbitPrint * grounded;
+      gradePass_.uniforms.uOrbit.value = within ? 0 : orbitPrint * grounded;
     }
-    const film = seated ? sceneRadiance.exposure : reference;
-    nodePipeline.windowExposure?.(dt, seated ? { reference, cabin: film, daylight: openAir,
+    // Down the ramp the eye goes over to the light outside.
+    const film = within ? sceneRadiance.exposure * opened ** (radianceMode === 'interior' ? shipView.outOfDoor() : 0) : reference;
+    nodePipeline.windowExposure?.(dt, within ? { reference, cabin: film, daylight: openAir,
       day: dayPrint, orbit: orbitPrint, reach: nearestAlt, near: grounded } : null);
     renderer.toneMappingExposure = film
       * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight }) ?? 1);
@@ -7852,6 +7851,18 @@ function ambience(dt = 1 / 60) {
   }
 }
 const shipSunDir = new THREE.Vector3();
+
+// Seen from aboard: from the seat, or on foot in the cabin. (The view keeps its
+// seat while the pilot walks about outside.) A camera with a way of its own is
+// aboard only as long as it is within the hull.
+const _eyeInHull = new THREE.Vector3(), _hullTurn = new THREE.Quaternion();
+function eyeAboard() {
+  if (state === 'walk' || state === 'skydive' || !(state === 'shipwalk' || shipView.shipwalk || shipView.isCockpit())) return false;
+  if (state !== 'boarding' && !photoMode.active && !tracking && !explorerObserver) return true;
+  const D = ship.def.dims;
+  const { x, y, z } = _eyeInHull.copy(camera.position).sub(ship.group.position).applyQuaternion(_hullTurn.copy(ship.group.quaternion).invert());
+  return Math.abs(x) < 2.3 && y > -0.3 && y < 3.6 && z > D.cockpitFrontZ && z < D.holdEndZ;
+}
 
 // How far a world, by its size in the view and its phase, sets the exposure:
 // of all in sight the one that does so most, or it would change at a stroke
@@ -9294,8 +9305,13 @@ function updateFrame(rafTs) {
   ship.scriptIdle = landingAfter || engineScript?.touched ? -1 : engineScript ? 0 : undefined;
   ship.inWorld = Boolean(ship.landingPose) && !ship.hoverMode && (state === 'walk' || !shipView.isCockpit())
     && (engineScript ? Boolean(engineScript.inWorld) : state !== 'landing' && state !== 'takeoff');
+  // From aboard, the parked ship too is drawn over the land outside, which has an
+  // exposure of its own (post/glare/window-exposure.js).
+  ship.eyeAboard = Boolean(nodePipeline.windowExposure && ship.parkedPosUniv) && !ship.landingPose
+    && (state === 'landed' || state === 'shipwalk') && eyeAboard();
+  const aboardOnPad = ship.eyeAboard && ship.hoverMode !== 'high';
   // Its own lights turn into those of the place before it is handed over to them.
-  ship.worldShare = engineScript?.worldShare ?? 0;
+  ship.worldShare = engineScript?.worldShare ?? (aboardOnPad ? 1 : 0);
   ship.cloudShade = 1 - 0.7 * smoothstep(0.3, 0.8, activeWeather?.coverage ?? 0);
   // Compute ship-local lateral/vertical velocity slip for natural IFCS chase camera inertia.
   let slipX = 0, slipY = 0;
@@ -9926,15 +9942,17 @@ function updateFrame(rafTs) {
   // The dust of a landing goes there too, in front of the clouds.
   const washInFront = landingWash.active && state !== 'space' && (state === 'walk' || !shipView.isCockpit());
   // Its shadow is on the ground all the same, from low flight on: it must not pop up when a landing starts.
-  scene.userData.shadowLayers = ship.foregroundOnly && (state === 'walk' || !shipView.isCockpit())
-    && (ship.landingPose ? !ship.hoverMode : state === 'space' && nearestAlt < 160) ? ship.group.layers : null;
+  scene.userData.shadowLayers = ship.foregroundOnly && (aboardOnPad || (state === 'walk' || !shipView.isCockpit())
+    && (ship.landingPose ? !ship.hoverMode : state === 'space' && nearestAlt < 160)) ? ship.group.layers : null;
   foregroundPass.enabled = ship.foregroundOnly || washInFront || surfaceWeapons.rig.visible || !!skydiveCtl.rig?.root.visible;
   // During scripted surface manoeuvres (recall fly-in, landing, liftoff, hover
   // departure) keep the ship on ForegroundPass AFTER LiteCloudPass so clouds
   // never paste over the moving hull, while retaining the opaque scene depth
   // buffer so mountains, ridges and trees still properly occlude the ship.
   // Flying through a wood is the same: what stands before the hull or falls over it hides it.
-  const keepSceneDepthForShip = (Boolean(ship.landingPose) || state==='hangar' || (state === 'space' && vegetationDisturbance.trees.near.length > 0))
+  // And so is the ramp, let down on the ground.
+  const keepSceneDepthForShip = (Boolean(ship.landingPose) || state==='hangar' || (state === 'space' && vegetationDisturbance.trees.near.length > 0)
+      || (aboardOnPad && shipView.rampT > 0.01))
     && !nodePipeline.portalComposite.enabled
     && !nodePipeline.warp.enabled
     && (state === 'walk' || state === 'skydive' || !shipView.isCockpit());

@@ -770,6 +770,13 @@ export class ShipView {
     };
   }
 
+  /** 0 in the cabin .. 1 at the foot of the open ramp. */
+  outOfDoor() {
+    const D = this.def.dims;
+    if (!D || !this.shipwalk || !(this.rampT > 0.01)) return 0;
+    return smoothstep(this.walkPos.z, D.rampHingeZ - 0.6, this.rampTipLocal().z - 0.3);
+  }
+
   rampSwing() {
     const max = Math.max(1e-4, this.rampMax ?? 1);
     const u = clamp((this.rampT / max - RAMP_SEAL_DWELL) / (1 - RAMP_SEAL_DWELL), 0, 1);
