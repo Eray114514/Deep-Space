@@ -300,9 +300,14 @@ fn shoreVertex(p: vec3f, n: vec3f, uv: vec2f, own: vec3f, foot: vec2f, m: mat4x4
     let pulled = 0.13 * vec2f(lump.x - 0.5, crumb.x - 0.5) * mid;
     // (it lives in the furrows first, and ends in crumbs)
     let rug = saturate(in.vGrain.w - 2.0) * smoothstep(0.42, 0.56, 0.34 * fibre((at + pulled) * vec2f(1.7, 4.0) + 17.0).x + 0.20 * fibre((aside + pulled) * 9.0).x + 0.15 * lump.x + 0.13 * mix(0.5, crumb.x, near) + 0.18 * mix(0.5, 1.0 - scan.a, mid) + (0.05 + 0.07 * furrow) * bark);
+    // (close by, shoots half a centimetre across that lean every way, light at their tips and dark between)
     let tuft = mix(fibre(turned * 59.0).x, fibre(aside * 170.0).x, 0.55 * over);
-    albedo = mix(albedo, mix(vec3f(0.026, 0.038, 0.010), vec3f(0.072, 0.083, 0.024), saturate(0.5 + 0.5 * (lump.x - 0.5) + 1.5 * (mix(0.5, tuft, near) - 0.5) + 0.7 * (mix(0.5, crumb.x, near) - 0.5) + 0.6 * (mix(0.5, scan.a, mid) - 0.5))) * (1.0 - 0.28 * wet), 0.95 * rug);
-    normal = normalize(mix(normal, normalize(in.vNormal) - in.vRound * (0.6 * lump.y * mid + 0.7 * crumb.y * near), rug));
+    let lean = 4.2 * (lump.x - 0.5) + 2.2 * (crumb.x - 0.5);
+    let shoots = fibre(vec2f(at.x + lean * 0.06, at.y) * vec2f(62.0, 190.0) + 7.0);
+    let tips = fibre((aside + 0.02 * vec2f(lean, -lean)) * vec2f(230.0, 88.0) + 29.0);
+    let nap = near * mix(0.45, 1.15, tuft) * (0.62 * (shoots.x - 0.5) + 0.62 * (tips.x - 0.5));
+    albedo = mix(albedo, mix(vec3f(0.024, 0.036, 0.010), vec3f(0.074, 0.085, 0.025), saturate(0.5 + 0.5 * (lump.x - 0.5) + 0.55 * (mix(0.5, tuft, near) - 0.5) + 0.45 * (mix(0.5, crumb.x, near) - 0.5) + 0.6 * (mix(0.5, scan.a, mid) - 0.5) + 0.7 * nap)) * (1.0 + 0.7 * nap) * (1.0 - 0.28 * wet), 0.95 * rug);
+    normal = normalize(mix(normal, normalize(in.vNormal) - in.vRound * (0.6 * lump.y * mid + 0.7 * crumb.y * near + 0.3 * (shoots.y + tips.y) * near), rug));
   } else if (U.uBroad > 0.5 && in.vGrain.w < 0.5 && in.vOpen.w < 0.5) {
     // A broad leaf: a pale rib, its halves rising from that, and between the veins, which
     // run out from it and forward, the blade bulges a little
