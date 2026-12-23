@@ -561,14 +561,16 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
     let ext = U.uBetaRayleigh * rayleigh + U.uBetaMieExtinction * mie
       + U.uBetaOzone * ozoneDensity(altitude) * density;
     let transmission = exp(-ext * dt);
-    let dark = (U.uBetaRayleigh * rayleigh * phaseR + U.uBetaMieScatter * mie * phaseM) * shadow;
+    let source = U.uBetaRayleigh * rayleigh * phaseR + U.uBetaMieScatter * mie * phaseM;
     let u = (2.0 * t) / limit;
     let solar = mix(mix(sun0, sun1, min(1.0, u)), sun2, max(0.0, u - 1.0));
-    let light = solar * (edge.x * edge.y * visible);
-    lost += through * light * dark * (1.35 * integratedLength(ext, dt, transmission));
+    // (never quite all: some light always comes into the shade from round it)
+    let shaded = 0.97 * shadow * edge.x * edge.y * visible;
+    lost += through * solar * source * (shaded * integratedLength(ext, dt, transmission));
     through *= transmission;
   }
-  return lost;
+  // of the air as the picture shows it, thinned as the air pass thins it
+  return lost * veilSeen(ro, through);
 }
 
 ${thermal && !trace && !remote ? thermalIceWGSL : ''}
@@ -2058,7 +2060,9 @@ fn cloudRing(uv: vec2f, offset: vec2f) -> vec4f {
   // Alpha of the air pass: how much of the air ahead the sun reaches past the hills.
   // Taken from air that lies in a hill's shadow already, a beam's loss turns it violet.
   let taken = shaftAvg.rgb * shaftMask;
-  let shaftLoss = min(select(taken, taken * base.a, taken > vec3f(0.0)), min(color * 0.48, base.rgb * 0.82));
+  // Under a deck nearly all of the air is in shade, and nearly all of its light has to go:
+  // what a tighter limit left of it stood round a low sun as a ball of fog.
+  let shaftLoss = min(select(taken, taken * base.a, taken > vec3f(0.0)), color * 0.94);
   let through = 1.0 - shaftAvg.a * shaftMask;
   return vec4f(max(color * through - shaftLoss, vec3f(0.0)), base.a);
 }
