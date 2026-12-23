@@ -73,7 +73,7 @@ export function casterOrder(obj,light,tiles,packed,order,counts) {
 // no receiver of this caster can sample its shadow from the outer one.
 // Keep a generous border for normal offset and the PCF footprint.
 export function casterMask(obj,lightModel,tiles) {
-  if (obj.isInstancedMesh) return obj.userData.detailLevel===2 ? 6 : 7;
+  if (obj.isInstancedMesh) return obj.userData.detailLevel===2 || obj.userData.minor ? 6 : 7;
   const g=obj.geometry;
   if (!g.boundingBox) g.computeBoundingBox();
   const mask=boxMask(g.boundingBox,lightModel,tiles);
@@ -121,13 +121,13 @@ export function deckRanges(obj) {
   return ranges;
 }
 
-export function deckMask(ranges,lightModel,tiles) {
-  let mask=1;
+export function deckMask(ranges,lightModel,tiles,minor=false) {
+  let mask=minor ? 0 : 1;
   for (const range of ranges) {
     range.mask=boxMask(range.box,lightModel,tiles);
     mask|=range.mask;
   }
-  return mask;
+  return minor ? mask & 6 : mask;
 }
 
 function clip(light, tile, gpu, extent) {
@@ -223,7 +223,7 @@ class NativeDepth {
     this.order=new Uint32Array(n);
     this.packed=new Float32Array(n*16);
     this.counts=objects.map(o=>o.userData.detailLevel!=null ? new Uint32Array(3) : null);
-    this.decks=objects.map(o=>o.isInstancedMesh && o.userData.detailLevel==null ? deckRanges(o) : null);
+    this.decks=objects.map(o=>o.isInstancedMesh && o.userData.detailLevel==null ? o.userData.ranges ?? deckRanges(o) : null);
     this.transforms=new Float32Array(objects.length*16);
     this.matrix=new THREE.Matrix4();
     this.maps=textures.map(tex=>{
@@ -243,7 +243,7 @@ class NativeDepth {
       if (!obj.visible || !obj.parent.visible) continue;
       this.matrix.multiplyMatrices(light,obj.matrixWorld);
       this.mask[i]=tiles.length===1 ? 1 :
-        this.decks[i] ? deckMask(this.decks[i],this.matrix,tiles) : casterMask(obj,this.matrix,tiles);
+        this.decks[i] ? deckMask(this.decks[i],this.matrix,tiles,obj.userData.minor) : casterMask(obj,this.matrix,tiles);
       if (!counts) {
         activeTiles|=this.mask[i];
         continue;

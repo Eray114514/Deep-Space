@@ -238,6 +238,60 @@ assert.equal(frames[1].templates.filter(t=>t.name.startsWith('District')).length
   console.log('Orbital decks', {total,mid});
   assert.ok(mid<total);
 }
+// Through a lens the decks and the machinery leave out what it cannot see,
+// and nothing else. The sun still gets every caster it had without one.
+{
+  const spin=.18, turn=new THREE.Matrix4().makeRotationY(spin), clip=new THREE.Matrix4(), frustum=new THREE.Frustum();
+  const m=new THREE.Matrix4(), box=new THREE.Box3(), size=districts.batches.length/2;
+  const lateral=(planes,b)=>planes.slice(0,4).every(({normal:n,constant})=>
+    Math.max(n.x*b.min.x,n.x*b.max.x)+Math.max(n.y*b.min.y,n.y*b.max.y)+Math.max(n.z*b.min.z,n.z*b.max.z)+constant>=0);
+  const key=(a,t)=>a[t+12]+' '+a[t+13]+' '+a[t+14]+' '+a[t]+' '+a[t+2]+' '+a[t+9];
+  for (const [eye,aim] of [[v(2250,1080,15250),v(0,0,0)],[v(-1110,977,46630),v(60,288,43220)],[v(9000,1500,39200),v(14000,0,33800)],[v(95000,88000,-94500),v(0,-1800,0)]]) {
+    const camera=new THREE.PerspectiveCamera(58,16/9,.1,1e6);
+    camera.position.copy(eye);
+    camera.lookAt(aim);
+    camera.updateMatrixWorld();
+    clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    districts.update(eye,spin);
+    const whole=districts.batches.map(b=>new Set(Array.from({length:b.count},(_,i)=>key(b.instanceMatrix.array,i*16))));
+    districts.update(eye,spin,1,clip);
+    let kept=0, all=0;
+    for (const deck of districts.decks) {
+      frustum.setFromProjectionMatrix(deck.userData.rotor ? m.multiplyMatrices(clip,turn) : clip);
+      const planes=frustum.planes.map(p=>p.clone()), shown=new Uint8Array(deck.count), {spans}=deck.userData;
+      for (let i=0;i<spans.length;i+=2) shown.fill(1,spans[i],spans[i]+spans[i+1]);
+      for (let i=0;i<deck.count;i++) {
+        deck.getMatrixAt(i,m);
+        if (!shown[i]) assert.ok(!lateral(planes,box.copy(deck.geometry.boundingBox).applyMatrix4(m)),deck.name+' is missing from the view');
+      }
+      const tris=deck.geometry.index.count/3;
+      kept+=shown.reduce((a,b)=>a+b,0)*tris;
+      all+=deck.count*tris;
+    }
+    let drawn=0, casters=0;
+    for (const [i,b] of districts.batches.entries()) {
+      frustum.setFromProjectionMatrix(i>=size ? m.multiplyMatrices(clip,turn) : clip);
+      const planes=frustum.planes.map(p=>p.clone()), a=b.instanceMatrix.array, {cast}=b.userData, seen=new Set();
+      if (!b.geometry.boundingBox) b.geometry.computeBoundingBox();
+      for (let j=0;j<cast;j++) {
+        const id=key(a,j*16);
+        assert.ok(whole[i].has(id) && !seen.has(id),b.name+' holds a stray copy');
+        seen.add(id);
+        if (j<b.count) continue;
+        m.fromArray(a,j*16);
+        m.elements[15]=1;
+        assert.ok(!lateral(planes,box.copy(b.geometry.boundingBox).applyMatrix4(m)),b.name+' is missing from the view');
+      }
+      if (b.userData.detailLevel<2) assert.equal(cast,whole[i].size,b.name+' lost a caster');
+      drawn+=b.count;
+      casters+=cast;
+    }
+    console.log('In view',eye.toArray(),{decks:Math.round(kept),of:Math.round(all),drawn,casters});
+    assert.ok(eye.length()>100000 ? kept===all : kept<all && drawn<casters);
+  }
+  districts.update(v(60000,54000,-58000),.3);
+  assert.ok(districts.decks.every(d=>!d.userData.spans));
+}
 // Traverse a single service panel on approach and departure. The three
 // cumulative layers must already be fully visible at the old switching
 // distances. The CPU contact transform never receives the GPU fade value.
@@ -623,7 +677,7 @@ port.fittings=fittings;
     for (const batch of districts.batches) assert.ok(batch.count<batch.instanceMatrix.count,'saturated '+batch.name+' at '+eye.toArray());
     if (i<3) {
       const active=[0,0,0];
-      for (const batch of districts.batches) active[batch.userData.detailLevel]+=batch.count;
+      for (const batch of districts.batches) active['BMF'.indexOf(batch.name.match(/\d+([BMF])/)[1])]+=batch.count;
       console.log('Active districts',eye.toArray(),active);
       assert.ok(active[0]>100 && active[1]>15);
     }

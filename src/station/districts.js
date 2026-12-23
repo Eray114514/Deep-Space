@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { panelMetrics } from '../geometry-clusters.js';
+import { deckRanges } from './sun.js';
 
 const up = new THREE.Vector3(0,1,0);
 // Buildings, streets and girder lines, then the second skin of broad faces.
@@ -10,6 +11,7 @@ const basis = new THREE.Matrix4();
 const pose = new THREE.Object3D();
 const segment = new THREE.Line3();
 const closest = new THREE.Vector3();
+const middle = new THREE.Vector3(), half = new THREE.Vector3();
 const lens = new THREE.Frustum(), rotatedClip = new THREE.Matrix4();
 function inLens(x,y,z,radius) {
   // Only test the four lateral planes. Retain the original shadow casters
@@ -20,9 +22,34 @@ function inLens(x,y,z,radius) {
   }
   return true;
 }
+// Neighbours in space stay neighbours in the row, along every axis.
+function weave(...cell) {
+  let key=0;
+  for (let bit=5;bit>=0;bit--) for (const i of cell) key=key*2+(i+32>>bit&1);
+  return key;
+}
 function withinPath(p,radius) {
   segment.closestPointToPoint(p,true,closest);
   return closest.distanceToSquared(p)<=radius*radius;
+}
+// First copy and number of copies of every stretch of a deck in view.
+function spansInLens(ranges,eye) {
+  const spans=[];
+  for (const {start:from,end,box} of ranges) {
+    box.getCenter(middle);
+    box.getSize(half).multiplyScalar(.5);
+    const guard=185+.03*middle.distanceTo(eye);
+    let seen=true;
+    for (let i=0;i<4 && seen;i++) {
+      const {normal:n,constant}=lens.planes[i];
+      seen=n.dot(middle)+constant>=-guard-Math.abs(n.x)*half.x-Math.abs(n.y)*half.y-Math.abs(n.z)*half.z;
+    }
+    if (!seen) continue;
+    const last=spans.length-2;
+    if (last>=0 && spans[last]+spans[last+1]===from) spans[last+1]=end-spans[last];
+    else spans.push(from,end-from);
+  }
+  return spans;
 }
 // Bring the machinery up while individual fittings are still subpixel.
 // Keep a long overlap even for a scaled-down service bay.
@@ -101,7 +128,7 @@ export class Districts {
       const lead=1+.12*THREE.MathUtils.euclideanModulo(.001793*x+.00237*y+.00491*z,1);
       // Keep neighbouring mounts together for static shadow ranges. The
       // unsorted contact catalogue and dynamic coverage order stay intact.
-      mounts[rotor*types+type].push({key,matrix});
+      mounts[rotor*types+type].push({key:weave(ix,iy,iz),matrix});
       const radius=Math.hypot(sx*510,sy*(type>=8 && type<12?1000:350),sz*(type<skin ? 230 : 255));
       cell.radius=Math.max(cell.radius||0,Math.hypot(x-cell.x,y-cell.y,z-cell.z)+radius+185);
       cell.parts.push({x,y,z,matrix,offset:rotor*perFrame+type*3,rotor,street:type>=8 && type<skin,
@@ -127,6 +154,8 @@ export class Districts {
           transforms.forEach(({matrix},j)=>deck.setMatrixAt(j,matrix));
           deck.name=src.name+' / primary';
           deck.userData.rotor=i>=perFrame;
+          deck.userData.minor=i%perFrame>=skin*3;
+          deck.userData.ranges=deckRanges(deck);
           deck.frustumCulled=false;
           this.decks.push(deck);
           this.root.add(deck);
@@ -136,8 +165,8 @@ export class Districts {
       const capacity=(type>=skin ? [3400,760,310] : type>=8 ? [1600,760,310] : [5200,2200,640])[i%3];
       const batch = new THREE.InstancedMesh(geometry,src.material,capacity);
       batch.name=src.name+(i>=perFrame?' / residence':' / fixed');
-      // Relief of the skins is below the 23 m texel of the outer shadow map.
-      batch.userData.detailLevel=type>=skin && i%3 ? 2 : i%3;
+      // Only whole buildings fill a texel of the outer shadow map.
+      batch.userData.detailLevel=type<skin && i%3===0 ? 0 : 2;
       batch.frustumCulled=false;
       // Repacked slots have no persistent identity for motion vectors.
       batch.instanceMatrix.setUsage(THREE.StreamDrawUsage);
@@ -185,11 +214,12 @@ export class Districts {
     this.last.copy(eye);
     const {table,placed}=this;
     this.near.length=0;
-    for (const batch of this.batches) batch.count=0;
+    for (const batch of this.batches) batch.count=batch.userData.cast=0;
     for (let rotor=0;rotor<2;rotor++) {
       const p=here.copy(eye);
       if (rotor) p.applyAxisAngle(up,-spin);
       if (clip) lens.setFromProjectionMatrix(rotor ? rotatedClip.makeRotationY(spin).premultiply(clip) : clip);
+      for (const deck of this.decks) if (deck.userData.rotor===!!rotor) deck.userData.spans=clip ? spansInLens(deck.userData.ranges,p) : null;
       for (const cell of this.cells[rotor].values()) {
         const distanceSq=(cell.x-p.x)**2+(cell.y-p.y)**2+(cell.z-p.z)**2;
         const extended=distanceSq>(horizon+cell.radius)**2;
@@ -213,19 +243,22 @@ export class Districts {
           const h=dx*table[t+3]+dy*table[t+4]+dz*table[t+5];
           const side=street ? 1 : smoothstep(h,-radius-1850,-radius*.63);
           if (!side) continue;
-          // Hardware only shades the local maps. Past those, leave out what
-          // the lens does not see.
+          // What the lens does not see still shades what it does. All but
+          // the buildings only shade the local maps: past those, leave it out.
           const fine=table[t+8];
-          const hidden=clip && metres>2600 && metres<start[1]*fine && !inLens(x,y,z,radius);
+          const aside=clip && !inLens(x,y,z,radius);
+          const first=kind===WIDE ? 0 : 1;
           for (let i=0;i<3;i++) {
             const scale=i===0 ? table[t+7] : fine;
             const end=Math.min(start[i]*scale,horizon);
             const distance=i===2 ? metres : range;
-            if (distance>=end || (hidden && i>=(kind===WIDE ? 1 : 2))) break;
+            if (distance>=end || (aside && metres>2600 && i>=first)) break;
             const batch=this.batches[this.offsets[k]+i];
-            const out=batch.instanceMatrix.array, o=batch.count*16;
-            if (o>=out.length) break;
-            batch.count++;
+            const out=batch.instanceMatrix.array, data=batch.userData;
+            if (data.cast*16>=out.length) break;
+            // Casters out of sight fill the row from its far end.
+            data.cast++;
+            const o=aside ? out.length-(data.cast-batch.count)*16 : batch.count++*16;
             for (let j=0;j<15;j++) out[o+j]=placed[k*16+j];
             // GPU-only payload in the unused homogeneous row. The collision
             // matrix stays affine. Both depth passes restore w before projection.
@@ -235,10 +268,13 @@ export class Districts {
       }
     }
     for (const b of this.batches) {
-      b.visible=b.count>0;
+      const {cast}=b.userData, out=b.instanceMatrix.array;
+      b.visible=cast>0;
       if (!b.visible) continue;
+      // Close the gap: the view draws the front of the row, the sun all of it.
+      if (cast>b.count) out.copyWithin(b.count*16,out.length-(cast-b.count)*16);
       b.instanceMatrix.clearUpdateRanges();
-      b.instanceMatrix.addUpdateRange(0,b.count*16);
+      b.instanceMatrix.addUpdateRange(0,cast*16);
       b.instanceMatrix.needsUpdate=true;
     }
   }
