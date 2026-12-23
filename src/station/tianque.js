@@ -396,8 +396,13 @@ export class HomePort extends OrbitalPort {
               .multiply(localView).premultiply(camera.projectionMatrix);
           }
           this.localPoint(camPos,tmp);
-          this.districts.update(tmp,spin,zoom,camera && clip);
-          this.fittings.update(tmp,spin,zoom,camera && clip);
+          // Paused, or framing a still: what was packed last still holds.
+          const held=this.packed;
+          if (!camera || !held || held.spin!==spin || held.zoom!==zoom || !held.eye.equals(tmp) || !held.clip.equals(clip)) {
+            this.districts.update(tmp,spin,zoom,camera && clip);
+            this.fittings.update(tmp,spin,zoom,camera && clip);
+            this.packed=camera && {spin,zoom,eye:tmp.clone(),clip:clip.clone()};
+          }
         }
       }
     }

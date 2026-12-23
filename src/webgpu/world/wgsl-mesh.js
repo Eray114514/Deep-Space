@@ -1364,7 +1364,10 @@ export class WgslWorldRenderer {
         index = wide;
       }
       pass.setIndexBuffer(this.gpuBuffer(index, GPUBufferUsage.INDEX), index.array instanceof Uint32Array ? 'uint32' : 'uint16');
+      const spans = mesh.userData.spans;
       if (plants) this.vegetation.draw(pass, listed, start, end - start, instances);
+      // A static layer may name the stretches of its copies that are in view.
+      else if (spans) for (let i = 0; i < spans.length; i += 2) pass.drawIndexed(end - start, spans[i + 1], start, 0, spans[i]);
       else pass.drawIndexed(end - start, instances, start);
     } else {
       if (plants) this.vegetation.draw(pass, mesh, start, end - start, instances);
