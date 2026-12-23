@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Color, DataUtils, HemisphereLight, Vector3 } from 'three';
-import { approachExposure, exposureBias, FILM_METER, measureRadiance, METER, printBias, sunUp } from '../src/webgpu/post/glare/exposure-meter.js';
+import { approachExposure, exposureBias, FILM_METER, highlightBias, HOLD, measureRadiance, METER, printBias, sunUp } from '../src/webgpu/post/glare/exposure-meter.js';
 import {
   cloudedSky, DAYLIGHT_FILL, orientSkyLight, outdoorChroma, outdoorExposureGain, shapeDaylightFill,
 } from '../src/webgpu/world/daylight-fill.js';
@@ -23,6 +23,26 @@ assert.ok(centre.scene > sample().scene);
 assert.equal(centre.stellar, sample().stellar);
 data[3] = 0x7e00;
 assert.ok(Math.abs(sample().scene - 0.125) < 1e-12);
+// The highlights are what an eighth of the frame is brighter than; space about a small bright world counts as frame.
+{
+  const frame = (lights) => { const d = new Uint16Array(4 * 400); lights.forEach((l, i) => { d[4 * i + 3] = h(l); }); return measureRadiance(d, 20, 20, 80); };
+  const field = (share, top, rest) => Array.from({ length: 400 }, (_, i) => (i % 20 < share * 20 ? top : rest));
+  assert.ok(Math.abs(Math.log2(frame(field(0.5, 1.5, 0.1)).bright / 1.5)) < 0.13);
+  assert.ok(Math.abs(Math.log2(frame(field(1, 0.3, 0)).bright / 0.3)) < 0.13);
+  assert.ok(frame(field(0.05, 1.5, 0.1)).bright < 0.12);
+  assert.equal(frame(field(0.05, 1.5, 0)).bright, 0);
+  // They are held under white, a deck of cloud by a stop or so, and what is not bright is left alone.
+  assert.equal(highlightBias(0.4, 1), 0);
+  assert.equal(highlightBias(0, 1), 0);
+  assert.equal(highlightBias(50, 1), -HOLD.most);
+  assert.ok(highlightBias(1.3, 1) < -0.8 && highlightBias(1.3, 1) > -HOLD.most);
+  const noon = (scene, bright) => printBias(scene, 1, 1, 1, 1, bright);
+  assert.ok(noon(0.5, 1.3) < noon(0.5) - 0.2);
+  assert.equal(noon(0.18, 0.5), noon(0.18));
+  assert.equal(noon(0.03, 1.3), noon(0.03), 'the sky over a dark wood may be white');
+  assert.equal(printBias(0.5, 1, 1, 0, 1, 1.3), exposureBias(0.5, 1, 1));
+  assert.ok(Math.abs(noon(0.2, 1) - noon(0.21, 1)) < 0.1 && noon(0.5, 1.3) < 0 && noon(4, 4) >= -HOLD.most);
+}
 assert.equal(exposureBias(0.18, 1, 1), 0);
 assert.equal(exposureBias(0, 1, 1), 0);
 assert.equal(exposureBias(0.01, 1, 0), 0);
