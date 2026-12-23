@@ -197,19 +197,22 @@ export function reducePatch(src, geometry, level) {
       continue;
     }
     const start = dst.count, silk = src.silk[first];
-    // (the head of a plumed grass stays the spindle it is, a little fuller for those that went)
+    // (the head of a plumed grass stays the spindle it is, a little fuller for those that went;
+    // of the middle level the shader cuts it soft at its edges, and knows it by a row 100 higher)
     const rows = level === 1 && keep === 2 || silk && tip - first > 3 ? 2 : 1;
     // A single triangle has less area than a curved strip of the same width.
-    const width = silk ? 1.6 : level === 2 ? 1.95 : rows === 2 ? 1.95 : 2.85;
+    const width = silk ? (level === 1 ? 1.5 : 1.6) : level === 2 ? 1.95 : rows === 2 ? 1.95 : 2.85;
     if (silk) dst.bladeEnd ??= dst.idx.length;
     for (let i = first; i < first + rows * 2; i += 2) {
       const centre = scale(add(xyz(src.pos, i), xyz(src.pos, i + 1)), 0.5);
       for (const j of [i, i + 1]) {
         const p = add(centre, scale(sub(xyz(src.pos, j), centre), width));
         target[j] = dst.vertex(p, xyz(src.nrm, j), xyz(src.col, j), silk);
+        if (silk && level === 1) dst.leafUV[target[j]] = src.leafUV[j] + 100 * 256;
       }
     }
     const end = dst.vertex(xyz(src.pos, tip), xyz(src.nrm, tip), xyz(src.col, tip), silk);
+    if (silk && level === 1) dst.leafUV[end] = src.leafUV[tip] + 100 * 256;
     target.fill(end, first + rows * 2, tip + 1);
     dst.strip(start, keep);
   }
