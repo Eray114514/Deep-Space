@@ -4,6 +4,8 @@
 import { collectWorldDraws } from './draw-groups.js';
 import * as THREE from 'three/webgpu';
 import { SurfaceShadowGrid } from '../../surface-shadow-grid.js';
+import { LOOK } from '../post/common/look.js';
+import { LandSky } from './land-sky.js';
 
 const GL_BIAS = new THREE.Matrix4().set(
   0.5, 0.0, 0.0, 0.5,
@@ -210,13 +212,18 @@ class Cascade extends ShadowSlice {
       this.texel = 2 * radius / resolution;
       return true;
     }
-    // The texture is in the body's frame at capture. Carry both rotation and
-    // translation across floating-origin changes before sampling a cached layer.
+    this.carry(context);
+    return false;
+  }
+
+  // The texture is in the body's frame at capture. Carry both rotation and
+  // translation across floating-origin changes before sampling a cached layer.
+  carry({ body, origin }) {
+    body.worldPositionToLocal(origin, _local);
     _rotation.copy(body.frameOrientation).invert().premultiply(this.orientation);
     _delta.subVectors(_local, this.originLocal).applyQuaternion(this.orientation);
     _transform.makeRotationFromQuaternion(_rotation).setPosition(_delta);
     this.sampleMatrix.multiplyMatrices(this.glMatrix, _transform);
-    return false;
   }
 }
 
@@ -247,6 +254,7 @@ export class WorldShadow extends ShadowSlice {
   dispose() {
     this.texture?.destroy();
     this.dummy.destroy();
+    this.landSky?.dispose();
     this.casters.length = 0;
     this.cascades.length = 0;
     this.light = this.contact = null;
@@ -309,6 +317,7 @@ export class WorldShadow extends ShadowSlice {
       this.stats.cascades[i] = slice.stats;
     }
     if (this.cascades[this.count]) this.cascades[this.count].weight = 0;
+    if ((LOOK.landsky || LOOK.mist) && hasTerrain) (this.landSky ??= new LandSky(this.device, () => new Cascade())).update(context, candidates, render);
   }
 
   drawContact(light, candidates, render) {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { Color, DataUtils, HemisphereLight, Vector3 } from 'three';
-import { approachExposure, exposureBias, measureRadiance, METER } from '../src/webgpu/post/glare/exposure-meter.js';
+import { approachExposure, exposureBias, FILM_METER, measureRadiance, METER, printBias, sunUp } from '../src/webgpu/post/glare/exposure-meter.js';
 import {
-  DAYLIGHT_FILL, orientSkyLight, outdoorChroma, outdoorExposureGain, shapeDaylightFill,
+  cloudedSky, DAYLIGHT_FILL, orientSkyLight, outdoorChroma, outdoorExposureGain, shapeDaylightFill,
 } from '../src/webgpu/world/daylight-fill.js';
 import { openSky } from '../src/atmosphere-sky-light.js';
 
@@ -32,6 +32,27 @@ assert.ok(exposureBias(0.01, 1, 0.6) < METER.openMost && exposureBias(0.01, 1, 0
 assert.ok(exposureBias(0.01, 1, 0.02) < exposureBias(0.01, 1, 0.2));
 assert.equal(exposureBias(4, 1, 1), -0.42);
 assert.equal(exposureBias(0.09, 2, 1), 0);
+// For the film (post/film) the middle of a dark frame comes up to grey or close to it, and what is bright stays so.
+for (const under of [1, 2, 3]) {
+  const left = under + FILM_METER.aim - exposureBias(0.18 * 2 ** -under, 1, 1, FILM_METER);
+  assert.ok(left >= 0 && left < 0.3 && left < under + METER.aim - exposureBias(0.18 * 2 ** -under, 1, 1));
+}
+assert.equal(exposureBias(4, 1, 1, FILM_METER), exposureBias(4, 1, 1));
+assert.equal(exposureBias(0.01, 1, 0, FILM_METER), 0);
+// Noon in thin air is no dusk to it: it goes by the sun. What is not printed on the film has the old meter.
+assert.ok(Math.abs(printBias(0.02, 1, 0.5, 1, 1) - exposureBias(0.02, 1, 1, FILM_METER)) < 1e-12);
+assert.ok(printBias(0.02, 1, 0.5, 1, 1) > 1.5 * printBias(0.02, 1, 0.5, 1, 0.5));
+assert.equal(printBias(0.02, 1, 0.5, 0, 1), exposureBias(0.02, 1, 0.5));
+assert.equal(printBias(0.02, 1, 0, 1, 0), 0);
+// Land under a dusk sky comes up a little, as the film is the steeper of the two.
+assert.ok(printBias(0.18, 1, 0.3, 1, 0.3) > 0.2 && printBias(0.18, 1, 0.3, 1, 0.3) < 0.8);
+{
+  const at = (degrees, planetEclipse = 0) => sunUp({ worldUp: new Vector3(0, 1, 0), planetEclipse,
+    sunDirectionWorld: new Vector3(Math.cos(degrees * Math.PI / 180), Math.sin(degrees * Math.PI / 180), 0) });
+  assert.equal(at(40), 1);
+  assert.ok(at(4) > 0.4 && at(4) < 0.8 && at(-15) === 0 && at(40, 1) < 0.05);
+  assert.equal(sunUp(null), undefined);
+}
 for (const target of [0.38, -0.42]) {
   const settle = fps => Array.from({ length: fps }).reduce(v => approachExposure(v, target, 1 / fps), 0);
   assert.ok(Math.abs(settle(120) - settle(20)) < 1e-10);
@@ -51,6 +72,19 @@ for (const up of [new Vector3(0, -1, 0), new Vector3(1, 0, 0), new Vector3(-1, 2
   assert.ok(Math.abs(hemi.skyMoments.axis.dot(up)) < 1e-12);
   assert.ok(hemi.skyMoments.horizon.r > 0 && hemi.skyMoments.solar.r > 0);
   if (up.x === 1) assert.equal(hemi.skyMoments.axis.length(), 0);
+}
+// Clouds light the shade as they gather and take the blue out of it; rain dims it, and above them they are not there.
+{
+  const level = (more) => cloudedSky({ level: [0.12, 0.22, 0.42], facing: [0.2, 0.28, 0.4], away: [0.08, 0.15, 0.32], sunMu: 0.75, altitude: 100, ...more.open },
+    { sunIntensity: 1.6, sunColor: new Color(1, 0.95, 0.9), ...more }).level, sum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const clear = level({}), some = level({ deckCover: 0.4, overcast: 0.17 }), closed = level({ deckCover: 1, overcast: 0.42 }), rain = level({ deckCover: 1, overcast: 0.78 });
+  assert.ok(sum(some) > 1.4 * sum(clear) && sum(closed) > sum(some) && sum(rain) < 0.6 * sum(closed));
+  assert.ok(clear[2] / clear[0] > 3 && some[2] / some[0] < 2 && closed[2] / closed[0] < 1.1);
+  const side = (deckCover, overcast) => { const { facing, away } = cloudedSky({ level: [0.12, 0.22, 0.42], facing: [0.2, 0.28, 0.4], away: [0.08, 0.15, 0.32], sunMu: 0.75, altitude: 100 },
+    { sunIntensity: 1.6, sunColor: new Color(1, 0.95, 0.9), deckCover, overcast }); return sum(facing) / sum(away); };
+  assert.ok(side(0.4, 0.17) > 1.6 && side(1, 0.42) < 1.5 && side(1, 0.42) > 1.2, 'broken clouds keep a light side');
+  assert.deepEqual(level({ deckCover: 1, overcast: 0.42, open: { altitude: 4000 } }), clear);
+  assert.deepEqual(level({ deckCover: 1, overcast: 0.42, open: { sunMu: -0.1 } }), clear);
 }
 orientSkyLight(hemi, null);
 assert.deepEqual(hemi.position.toArray(), [0, 1, 0]);

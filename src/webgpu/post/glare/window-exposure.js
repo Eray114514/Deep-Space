@@ -6,8 +6,10 @@
 // Likewise from above the air: a sunlit world is printed by itself, and the
 // station, the ship or the hall before it keep the tones they were made with.
 import { HalfFloatType, RenderTarget } from 'three';
-import { approachExposure, exposureBias, measureRadiance } from './exposure-meter.js';
+import { approachExposure, measureRadiance, printBias } from './exposure-meter.js';
 import { WgslPass } from '../wgsl-pass.js';
+import { LOOK } from '../common/look.js';
+import { developWGSL, filmLayout, forAgxWGSL, stopsWGSL } from '../film/film-wgsl.js';
 
 const WIDTH = 48, HEIGHT = 27;
 
@@ -32,13 +34,20 @@ const meterWGSL = triangle + /* wgsl */`
 // What grade-wgsl.js does to a whole picture taken outside the cabin, for the
 // land alone and on the other side of the film curve: the eye that loses its
 // colours by moonlight, and the prints for daylight and for a world from orbit.
-const filmLayout = [['gain', 'f32'], ['exposure', 'f32'], ['night', 'f32'], ['day', 'f32'], ['orbit', 'f32'],
-  ['reach', 'f32'], ['near', 'f32'], ['unproject', 'mat4x4f']];
-const filmWGSL = triangle + /* wgsl */`
-struct Params { ${filmLayout.map(([name, type]) => name + ': ' + type).join(', ')} }
+// Where the picture outside is printed on the film (post/film), so is the land
+// here, and so is a world from orbit (u.above), a little lighter: a cloud in the
+// sun is white.
+const paneLayout = [['gain', 'f32'], ['day', 'f32'], ['orbit', 'f32'], ['reach', 'f32'], ['near', 'f32'], ['above', 'f32'],
+  ['unproject', 'mat4x4f'], ...filmLayout];
+const paneWGSL = triangle + stopsWGSL + /* wgsl */`
+struct Params { ${paneLayout.map(([name, type]) => name + ': ' + type).join(', ')} }
 @group(0) @binding(0) var<uniform> u: Params;
 @group(0) @binding(1) var source: texture_2d<f32>;
 @group(0) @binding(2) var depth: texture_depth_2d;
+@group(0) @binding(3) var base: texture_2d<f32>;
+@group(0) @binding(4) var linearSampler: sampler;
+${developWGSL}
+${forAgxWGSL}
 
 // What of a pixel is the world below or the sky. No ground is closer than the
 // height above it (u.reach); what stands before it is. Low down (u.near) all is.
@@ -72,12 +81,19 @@ fn beyond(at: vec2f) -> f32 {
     c = mix(c, vec3f(l), 0.15 * leafy * print) * mix(vec3f(1.0), mix(vec3f(0.93, 1.0, 1.07), vec3f(1.08, 1.0, 0.935), light), print);
     c *= exp2(day * u.day + space * orbit);
   }
+  let share = max(u.share, orbit * u.above);
+  if (share > 0.0) {
+    let lit = max(texel.rgb, vec3f(0.0)) * u.exposure;
+    let print = forAgx(developed(lit * exp2(0.3 * orbit), at.xy / vec2f(textureDimensions(source, 0))));
+    // (a sun keeps the light its glare is made of)
+    c = mix(c, mix(print, lit, smoothstep(3.4, 5.6, stops)) / u.exposure, share);
+  }
   return vec4f(max(c, vec3f(0.0)) * u.gain, texel.a);
 }
 `;
 
 export class WindowExposure {
-  constructor(renderer, camera) {
+  constructor(renderer, camera, film = null) {
     this.renderer = renderer;
     this.camera = camera;
     this.device = renderer.backend.device;
@@ -95,10 +111,14 @@ export class WindowExposure {
     this.target.texture.name = 'window.meter';
     this.meter = new WgslPass(renderer, { label: 'window.meter', code: meterWGSL, layout: [],
       uniforms: { source: { value: null } }, textures: { 1: { uniform: 'source' } } });
-    this.film = new WgslPass(renderer, { label: 'window.film', code: filmWGSL,
-      layout: filmLayout,
-      uniforms: { ...Object.fromEntries(filmLayout.map(([name]) => [name, { value: 0 }])), source: { value: null }, depth: { value: null } },
-      textures: { 1: { uniform: 'source' }, 2: { uniform: 'depth', kind: 'depth' } } });
+    this.film = film;     // (film-pass.js) or null
+    this.share = 0;       // frame.js: of that film, for the land
+    this.dusk = 0;        // post-chain.js: how far the land lies in one
+    this.pane = new WgslPass(renderer, { label: 'window.film', code: paneWGSL,
+      layout: paneLayout,
+      uniforms: { ...Object.fromEntries(paneLayout.map(([name]) => [name, { value: 0 }])),
+        source: { value: null }, depth: { value: null }, base: { value: this.target.texture } },
+      textures: { 1: { uniform: 'source' }, 2: { uniform: 'depth', kind: 'depth' }, 3: { uniform: 'base' }, 4: { kind: 'sampler', sampler: {} } } });
     this.bytesPerRow = Math.ceil(WIDTH * 8 / 256) * 256;
     this.slots = [0, 1, 2].map(() => ({ busy: false, buffer: this.device.createBuffer({ label: 'window.meter',
       size: this.bytesPerRow * HEIGHT, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }) }));
@@ -108,12 +128,13 @@ export class WindowExposure {
    * The next frame seen from the seat. reference: what the world would be
    * exposed at without a meter; cabin: what the picture is exposed at; day and
    * orbit: how much of the print for daylight, and of that for a world from
-   * above its air; reach: the height above it, in metres; near: 1 on its ground.
+   * above its air; reach: the height above it, in metres; near: 1 on its ground;
+   * sun: how far the sun is up, for the film's meter.
    */
-  follow(dt, { reference, cabin, daylight, day = 0, orbit = 0, reach = 1, near = 0 }) {
+  follow(dt, { reference, cabin, daylight, sun, day = 0, orbit = 0, reach = 1, near = 0 }) {
     if (!this.active) this.scene = 0;
     this.active = true;
-    if (this.scene > 0) this.stops = approachExposure(this.stops, exposureBias(this.scene, reference, daylight), dt);
+    if (this.scene > 0) this.stops = approachExposure(this.stops, printBias(this.scene, reference, daylight, this.printed, sun), dt);
     this.exposure = reference * 2 ** this.stops;
     this.gain = this.exposure / Math.max(cabin, 1e-6);
     this.day = day;
@@ -121,6 +142,12 @@ export class WindowExposure {
     this.reach = Math.max(reach, 1);
     this.near = near;
   }
+
+  /** Of what is beyond the glass, how much is printed on the film here. */
+  get printed() { return this.active && LOOK.film && this.film ? this.share : 0; }
+
+  // (from outside, what is not printed so with all the rest)
+  get above() { return LOOK.film && this.film ? 1 - (this.active ? 0 : this.share) : 0; }
 
   rest() { this.active = false; this.gain = 1; this.day = this.orbit = 0; }
 
@@ -137,8 +164,8 @@ export class WindowExposure {
    * True if the picture has moved on into `next`.
    */
   render(world, next, depth) {
-    const night = this.active ? this.night : 0;
-    const changed = Math.abs(this.gain - 1) > 0.004 || night > 0.004 || this.day + this.orbit > 0.004;
+    const night = this.active ? this.night : 0, share = this.printed;
+    const changed = Math.abs(this.gain - 1) > 0.004 || night > 0.004 || this.day + this.orbit + share > 0.004;
     if (!this.active && !changed) return false;
     const encoder = this.device.createCommandEncoder({ label: 'window' });
     const slot = this.active && this.slots.find((s) => !s.busy);
@@ -149,13 +176,21 @@ export class WindowExposure {
         { buffer: slot.buffer, bytesPerRow: this.bytesPerRow }, [WIDTH, HEIGHT]);
     }
     if (changed) {
-      const { uniforms } = this.film;
+      const { uniforms } = this.pane, above = this.above;
+      if (share + this.orbit * above > 0) {
+        this.film.split(world, this.exposure, encoder);
+        const tones = this.film.tones(this.dusk);
+        for (const [name] of filmLayout) uniforms[name].value = tones[name] ?? 0;
+        uniforms.base.value = this.film.base;
+      }
+      uniforms.share.value = share;
       for (const name of ['gain', 'exposure', 'day', 'orbit', 'reach', 'near']) uniforms[name].value = this[name];
       uniforms.night.value = night;
+      uniforms.above.value = above;
       uniforms.unproject.value = this.camera.projectionMatrixInverse;
       uniforms.source.value = world.texture;
       uniforms.depth.value = depth;
-      this.film.render(next, { encoder });
+      this.pane.render(next, { encoder });
     }
     this.device.queue.submit([encoder.finish()]);
     if (!slot) return changed;
@@ -171,7 +206,7 @@ export class WindowExposure {
   dispose() {
     this.target.dispose();
     this.meter.dispose();
-    this.film.dispose();
+    this.pane.dispose();
     for (const slot of this.slots) slot.buffer.destroy();
     this.slots = [];
   }

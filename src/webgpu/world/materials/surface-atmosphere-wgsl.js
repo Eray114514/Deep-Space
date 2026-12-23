@@ -452,7 +452,10 @@ export const SURFACE_LIGHTING_WGSL = /* wgsl */`
     irradiance = vec3f(U.uOwnFill) + U.uOwnShine * max(dot(localNormal, U.uOwnShineDir), 0.0);
     if (U.air_uEnabled > 0.5) { irradiance += surfaceSkyIrradiance(localNormal, landAround); }
   } else if (U.air_uEnabled > 0.5 && U.air_uMultipleEnabled > 0.5) {
-    irradiance = surfaceSkyIrradiance(normalize(U.uSurfaceViewToLocal * geometryNormal), landAround);
+    let localNormal = normalize(U.uSurfaceViewToLocal * geometryNormal);
+    let seen = 0.5 + 0.5 * dot(localNormal, normalize(vLocalPos));
+    irradiance = surfaceSkyIrradiance(localNormal, landAround) * (1.0 - lights.deckLight.a)
+      + lights.deckLight.rgb * (seen + landAround * (1.0 - seen));
   }
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
   // RE_Indirect mirrors the scene's sky, which is somebody else's.

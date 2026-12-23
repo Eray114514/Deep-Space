@@ -24,7 +24,12 @@ export const gradeUniformLayout = [
   ['uPhotoSaturation', 'f32'],
   ['uPhotoMono', 'f32'],
   ['uPhotoFade', 'f32'],
+  ['uPrinted', 'f32'],
 ];
+
+// What the grade adds to the picture's contrast unasked. A photographer's own
+// setting comes on top.
+export const HOUSE_CONTRAST = 0.075;
 
 export const gradeTextures = {
   1: { uniform: 'tDiffuse', kind: '2d', sampler: true },
@@ -46,6 +51,7 @@ struct GradeUniforms {
   uPhotoSaturation: f32,
   uPhotoMono: f32,
   uPhotoFade: f32,
+  uPrinted: f32,   // how much of the picture film-wgsl.js has printed already
 }
 
 @group(0) @binding(0) var<uniform> U: GradeUniforms;
@@ -99,41 +105,43 @@ fn hash(p: vec2f) -> f32 {
 
   // By moonlight the eye has shapes but hardly colours, least of all the green
   // of leaves, and what is left leans to blue. What is lit keeps its own.
-  if (U.uNight > 0.0) {
+  let raw = 1.0 - U.uPrinted;
+  if (U.uNight * raw > 0.0) {
     let dim = dot(col, vec3f(0.2126, 0.7152, 0.0722));
-    let rods = U.uNight * (1.0 - smoothstep(0.17, 0.47, dim))
+    let rods = U.uNight * raw * (1.0 - smoothstep(0.17, 0.47, dim))
       * mix(0.45, 0.92, smoothstep(0.0, 0.18, (col.g - col.b) / max(dim, 0.01)));
     col = mix(col, dim * vec3f(0.84, 1.01, 1.27), rods);
   }
 
   // Film holds little colour in its shadows, and least the green that leaves lend
   // to all the light under them: there it leans to olive and grey.
-  {
+  if (raw > 0.0) {
     let dim = dot(col, vec3f(0.2126, 0.7152, 0.0722));
     let leafy = saturate((col.g - max(col.r, col.b)) / max(col.g, 0.004) * 1.6);
-    col = mix(col, dim * vec3f(1.06, 1.0, 0.82), 0.5 * leafy * (1.0 - smoothstep(0.05, 0.33, dim)));
+    col = mix(col, dim * vec3f(1.06, 1.0, 0.82), 0.5 * raw * leafy * (1.0 - smoothstep(0.05, 0.33, dim)));
   }
 
   // Gentle cinema S-curve micro-contrast in display luminance (preserves black point & highlights)
   var luma = dot(col, vec3f(0.2126, 0.7152, 0.0722));
-  if (U.uContrast + U.uOrbit > 0.0001 && luma > 0.001) {
+  let bend = U.uContrast - ${HOUSE_CONTRAST} * U.uPrinted + 0.36 * U.uOrbit * raw;
+  if (abs(bend) > 0.0001 && luma > 0.001) {
     let sCurve = luma * luma * (3.0 - 2.0 * luma);
-    let targetLuma = mix(luma, sCurve, U.uContrast + 0.36 * U.uOrbit);
+    let targetLuma = mix(luma, sCurve, bend);
     col *= targetLuma / max(luma, 1e-4);
     luma = targetLuma;
   }
 
   // Restrained vibrance: restores AgX midtone chroma without oversaturating
   // already vivid sunsets or deep blue skies
-  if (U.uVibrance > 0.0001) {
+  if (U.uVibrance * raw > 0.0001) {
     let maxC = max(col.r, max(col.g, col.b));
     let minC = min(col.r, min(col.g, col.b));
     let sat = select(0.0, (maxC - minC) / maxC, maxC > 1e-4);
     let vibWeight = (1.0 - sat) * smoothstep(0.015, 0.14, luma) * (1.0 - smoothstep(0.75, 0.98, luma));
-    col = mix(vec3f(luma), col, 1.0 + U.uVibrance * vibWeight);
+    col = mix(vec3f(luma), col, 1.0 + U.uVibrance * raw * vibWeight);
   }
 
-  if (U.uDaylight > 0.0) {
+  if (U.uDaylight * raw > 0.0) {
     // Keep detail near black. Give the lower mids more density while
     // separating sunlit surfaces, with a soft return to neutral white.
     let mid = 4.0 * luma * (1.0 - luma);
@@ -143,7 +151,7 @@ fn hash(p: vec2f) -> f32 {
     let chroma = col - vec3f(luma);
     let green = smoothstep(0.01, 0.22, col.g - max(col.r, col.b));
     let print = vec3f(y) + balance * mid + chroma * (0.99 - 0.21 * green);
-    col = mix(col, print, U.uDaylight);
+    col = mix(col, print, U.uDaylight * raw);
   }
 
   if (abs(U.uPhotoTemperature) + abs(U.uPhotoTint) + abs(U.uPhotoSaturation) + U.uPhotoMono + U.uPhotoFade > 0.0001) {

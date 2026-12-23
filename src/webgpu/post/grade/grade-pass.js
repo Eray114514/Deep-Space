@@ -1,5 +1,5 @@
 import { WgslPass } from '../wgsl-pass.js';
-import { gradeWGSL, gradeUniformLayout, gradeTextures } from './grade-wgsl.js';
+import { gradeWGSL, gradeUniformLayout, gradeTextures, HOUSE_CONTRAST } from './grade-wgsl.js';
 
 export function createGradeUniforms({ realistic = false } = {}) {
   return {
@@ -8,7 +8,7 @@ export function createGradeUniforms({ realistic = false } = {}) {
     uAberration: { value: realistic ? 0.0005 : 0.0016 },
     uVignette: { value: realistic ? 0.22 : 0.62 },
     uGrain: { value: realistic ? 0.008 : 0.025 },
-    uContrast: { value: realistic ? 0.075 : 0.0 },
+    uContrast: { value: realistic ? HOUSE_CONTRAST : 0.0 },
     uVibrance: { value: realistic ? 0.10 : 0.0 },
     uDaylight: { value: 0 },
     uOrbit: { value: 0 },          // above the air, over a sunlit world
@@ -18,6 +18,7 @@ export function createGradeUniforms({ realistic = false } = {}) {
     uPhotoSaturation: { value: 0 },
     uPhotoMono: { value: 0 },
     uPhotoFade: { value: 0 },
+    uPrinted: { value: 0 },
   };
 }
 

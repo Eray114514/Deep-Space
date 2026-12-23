@@ -10,6 +10,9 @@ import {
 } from '../../../atmosphere-pass-webgl.js';
 import { openSky } from '../../../atmosphere-sky-light.js';
 import { WgslPass } from '../wgsl-pass.js';
+import { bindSurfaceLight } from '../common/surface-light.js';
+import { landSkyUniforms } from '../../world/land-sky.js';
+import { LOOK } from '../common/look.js';
 import { surfaceLightingLayout } from '../cloud/cloud-field-wgsl.js';
 import {
   atmospherePassWGSL,
@@ -58,8 +61,13 @@ export class AtmospherePassWebGPU {
       ...atmosphereUniforms(camera || undefined),
       tSkyLight: { value: null },
       tAo: { value: null },
+      tSurface: { value: null },
+      tSurfaceDepth: { value: null },
+      lights: { value: null },
+      ...landSkyUniforms(),
       uShadowTint: { value: new THREE.Color() },
       uAoStrength: { value: 0 },
+      uWhiten: { value: 0 },
       tLand: { value: null },
       uLandMatrix: { value: new THREE.Matrix4() },
       uLandLayer: { value: 0 },
@@ -185,6 +193,8 @@ export class AtmospherePassWebGPU {
     u.uCameraLocal.value.copy(_localCamera);
     _gaze.set(0, 0, -1).transformDirection(this.camera.matrixWorld).applyQuaternion(planet._invFrame);
     this.openSky = openSky(planet, _localCamera, this.openSky, _gaze);
+    const { sunMu, altitude } = this.openSky;   // (from high up veilSeen() has its own account of it)
+    u.uWhiten.value = LOOK.air ? 0.34 * smoothstep(sunMu, -0.07, 0.07) * (1 - smoothstep(altitude, 2500, 10000)) : 0;
     const { mie } = this.profileState.profile;
     const load = aerosolLoad(planet, _localCamera.length() - planet.R);
     u.uBetaMieScatter.value.fromArray(mie.scattering).multiplyScalar(load);
@@ -274,6 +284,14 @@ export class AtmospherePassWebGPU {
     u.uLandPhase.value = (u.uLandPhase.value + 0.61803398875) % 1;
   }
 
+  // Terrain with pages of its own light (terrain-page-cache.js) has its hollows in them.
+  shadeHollows() {
+    const u = this.uniforms, context = this.sunMaps?.light?.shadow.cascades;
+    const known = LOOK.landsky && this.activePlanet?.landform && context?.active
+      && this.sunMaps.landSky?.bind(context, this.camera, u);
+    u.uLandSky.value = known ? context.blend ?? 1 : 0;
+  }
+
   // Accepts either render(readBuffer, writeBuffer) or EffectComposer-style
   // render(renderer, writeBuffer, readBuffer).
   render(arg0, arg1 = null, arg2 = null, encoder = null, surface = null, ao = null) {
@@ -300,9 +318,11 @@ export class AtmospherePassWebGPU {
       u.uCameraWorld.value.copy(this.camera.matrixWorld);
     }
     this.shadeAir();
+    this.shadeHollows();
     u.tAo.value = ao?.tAo.value ?? u.tBase.value;
     u.uAoStrength.value = ao?.uAoStrength.value ?? 0;
     if (ao) u.uShadowTint.value.copy(ao.uShadowTint.value);
+    bindSurfaceLight(this.renderer, u);
     for (const key of surfaceInputs) this.pass.uniforms[key] = surface?.[key];
     this.pass.render(writeBuffer, { encoder });
   }

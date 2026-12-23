@@ -11,6 +11,9 @@ import { FsrUpscaler, jitterOffset, jitterPhaseCount } from './post/fsr/fsr-upsc
 import { RenderFrameState } from '../render-frame-state.js';
 import { resolveWorldMaterial, webgpuPort } from './registry.js';
 import { drawTemporalDebug, TemporalSurface } from './world/temporal-surface.js';
+import { noteSurfaceLight } from './post/common/surface-light.js';
+import { LOOK } from './post/common/look.js';
+import { sunUp } from './post/glare/exposure-meter.js';
 import { TemporalInputs } from './world/temporal-inputs.js';
 import { IndirectLight } from './post/indirect-light.js';
 import { WebGPUFramePacer } from './frame-pacer.js';
@@ -406,13 +409,15 @@ export class WebGPUFramePipeline {
    * multiplier for this frame. atmosphere: 0 in space .. 1 in a sunlit sky.
    */
   starAdaptation(dt, options) {
-    return this.post?.glare?.adapt(dt, options) ?? 1;
+    const film = LOOK.film && this.post?.film ? this.post.filmShare : 0;
+    return this.post?.glare?.adapt(dt, { ...options, film, sun: sunUp(this.indirectLight?.lightingFrame) }) ?? 1;
   }
 
   /** From the seat the world beyond the glass has an exposure of its own; null anywhere else. */
   windowExposure(dt, options) {
     const { window: pane, glare } = this.post ?? {};
     if (!pane) return;
+    if (options) options.sun = sunUp(this.indirectLight?.lightingFrame);
     if (!options === !pane.active) { if (options) pane.follow(dt, options); return; }
     if (options) {
       pane.stops = glare.sceneStops;
@@ -631,6 +636,7 @@ export class WebGPUFramePipeline {
         // walks the attached cockpit, weapon and skydive hierarchies.
         if (!autoUpdate || camera.parent !== scene) camera.updateMatrixWorld();
         this.world.time = present ? state.current.deformationTime : performance.now() / 1000;
+        if (this.world.lights) this.world.lights.shadowTurn = temporal ? 5.588238 * (state.sequence % 64) : 0;
         // Lights and the sun shadow map for this camera, before any surface.
         this.world.beginFrame(this.scene, camera);
         if (temporal) state.applyCameraJitter(camera);
@@ -670,12 +676,19 @@ export class WebGPUFramePipeline {
           const { lightingFrame: sky, indoor } = this.indirectLight;
           // (colours begin to go some minutes after the last sun is down)
           const fading = 0.9 * THREE.MathUtils.smoothstep(-(sky?.openSky?.sunMu ?? 1), 0.03, 0.15);
-          const dark = !sky ? 0 : Math.max(THREE.MathUtils.clamp(sky.night * 2.2 - 1.2, 0, 1), fading)
-            * THREE.MathUtils.clamp((sky.proximity - 0.95) * 40, 0, 1);
+          const late = !sky ? 0 : Math.max(THREE.MathUtils.clamp(sky.night * 2.2 - 1.2, 0, 1), fading);
+          const dark = !sky ? 0 : late * THREE.MathUtils.clamp((sky.proximity - 0.95) * 40, 0, 1);
           this.grade.uniforms.uNight.value = indoor ? 0 : dark;
-          if (this.post.window) this.post.window.night = dark; // (from the seat, beyond the glass alone)
+          // (by moonlight the picture keeps the print that its exposure was made for)
+          const outdoors = sky && !underwater ? THREE.MathUtils.smoothstep(sky.proximity, 0.9, 0.98) * (1 - late) : 0;
+          this.post.filmShare = indoor ? 0 : outdoors;
+          if (this.post.window) Object.assign(this.post.window, { night: dark, share: outdoors }); // (from the seat, beyond the glass alone)
         }
         this.post.atmosphere.sunMaps = this.world?.shadow ?? null;
+        noteSurfaceLight(renderer, LOOK.skyshare && lighting && this.world ? {
+          surface: inputs.lightingImages[0], depth: inputs.baseImages[3], lights: this.world.lightsBuffer } : null);
+        if (present) this.post.mist.follow({ world: this.world, planet: this.post.atmosphere.activePlanet, underwater,
+          valid: state.valid, time: state.current.deformationTime });
         const hdr = this.post.run(this.scene, target, drawForeground, present, resolve, temporal ? state.current : null);
         // PortalView samples this stable texture after the far world restores
         // the scene. The main view performs the display transform after compositing.

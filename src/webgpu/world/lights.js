@@ -16,66 +16,18 @@
 // map (the sun's) is `directionalShadowMap` with `shadowSampler`; sample it
 // through shadowCompare(), which takes GL shadow coordinates unchanged.
 import * as THREE from 'three/webgpu';
+import { LOOK } from '../post/common/look.js';
+import {
+  LIGHT_STRUCTS_WGSL, LIGHTS_BYTES, LIGHTS_OFFSET as OFFSET, MAX_CASCADES, MAX_DIRECTIONAL, MAX_DIRECTIONAL_SHADOWS,
+  MAX_HEMISPHERE, MAX_POINT,
+} from './light-layout.js';
 
-export const MAX_DIRECTIONAL = 4;
-export const MAX_DIRECTIONAL_SHADOWS = 1;
-export const MAX_POINT = 8;
-export const MAX_HEMISPHERE = 2;
-// A close slice, four object cascades, distant terrain and a first-person contact layer.
-export const MAX_CASCADES = 7;
+export { LIGHTS_BYTES };
+
 const identity = new THREE.Matrix4();
+const SUN_SPREAD = 0.0047;   // half the width of a sun half a degree across
 
-export const LIGHTS_WGSL = /* wgsl */`
-struct DirectionalLight {
-  direction: vec3f,
-  color: vec3f,
-}
-struct DirectionalLightShadow {
-  shadowIntensity: f32,
-  shadowBias: f32,
-  shadowNormalBias: f32,
-  shadowRadius: f32,
-  @size(16) shadowMapSize: vec2f,
-}
-struct PointLight {
-  position: vec3f,
-  color: vec3f,
-  distance: f32,
-  decay: f32,
-}
-struct HemisphereLight {
-  direction: vec3f,
-  skyColor: vec3f,
-  groundColor: vec3f,
-  horizon: vec3f,
-  solar: vec3f,
-  azimuth: vec3f,
-}
-struct Lights {
-  ambientLightColor: vec3f,
-  numDirectionalLights: u32,
-  fogColor: vec3f,
-  fogDensity: f32,
-  numPointLights: u32,
-  numHemisphereLights: u32,
-  numDirectionalShadows: u32,
-  // 0 none, 1 Fog (linear, fogNear/fogFar), 2 FogExp2 (fogDensity).
-  fogType: u32,
-  fogNear: f32,
-  fogFar: f32,
-  directionalLights: array<DirectionalLight, ${MAX_DIRECTIONAL}>,
-  directionalLightShadows: array<DirectionalLightShadow, ${MAX_DIRECTIONAL_SHADOWS}>,
-  directionalShadowMatrix: array<mat4x4f, ${MAX_DIRECTIONAL_SHADOWS}>,
-  pointLights: array<PointLight, ${MAX_POINT}>,
-  hemisphereLights: array<HemisphereLight, ${MAX_HEMISPHERE}>,
-  cascadeMatrices: array<mat4x4f, ${MAX_CASCADES}>,
-  // Radius in metres, texel width in metres, inverse depth range, strength.
-  cascadeParams: array<vec4f, ${MAX_CASCADES}>,
-  cascadeCount: u32,
-  cascadeDebug: u32,
-  contactLayer: u32,
-  cascadeResolution: f32,
-}
+export const LIGHTS_WGSL = LIGHT_STRUCTS_WGSL + /* wgsl */`
 @group(0) @binding(1) var<uniform> lights: Lights;
 @group(0) @binding(2) var directionalShadowMap: texture_depth_2d_array;
 @group(0) @binding(3) var shadowSampler: sampler_comparison;
@@ -91,24 +43,6 @@ fn shadowCompare(uv: vec2f, z: f32) -> f32 {
 }
 `;
 
-// Byte offsets of the Lights members (WGSL uniform layout of the struct above).
-const OFFSET = {
-  ambient: 0, numDirectional: 12, fogColor: 16, fogDensity: 28,
-  numPoint: 32, numHemisphere: 36, numDirectionalShadows: 40, fogType: 44,
-  fogNear: 48, fogFar: 52,
-  directional: 64, directionalStride: 32,
-  directionalShadow: 64 + 32 * MAX_DIRECTIONAL, directionalShadowStride: 32,
-};
-OFFSET.shadowMatrix = OFFSET.directionalShadow + 32 * MAX_DIRECTIONAL_SHADOWS;
-OFFSET.point = OFFSET.shadowMatrix + 64 * MAX_DIRECTIONAL_SHADOWS;
-OFFSET.pointStride = 48;
-OFFSET.hemisphere = OFFSET.point + 48 * MAX_POINT;
-OFFSET.hemisphereStride = 96;
-OFFSET.cascadeMatrices = OFFSET.hemisphere + OFFSET.hemisphereStride * MAX_HEMISPHERE;
-OFFSET.cascadeParams = OFFSET.cascadeMatrices + 64 * MAX_CASCADES;
-OFFSET.cascadeConfig = OFFSET.cascadeParams + 16 * MAX_CASCADES;
-export const LIGHTS_BYTES = OFFSET.cascadeConfig + 16;
-
 const byShadowCastingFirst = (a, b) => (b.castShadow ? 2 : 0) - (a.castShadow ? 2 : 0) + (b.map ? 1 : 0) - (a.map ? 1 : 0);
 const _v = new THREE.Vector3();
 const _rotation = new THREE.Matrix3();
@@ -123,6 +57,7 @@ export class WorldLights {
     /** The shadow-casting directional light whose map is bound, or null. */
     this.sun = null;
     this.warned = new Set();
+    this.shadowTurn = 0;
   }
 
   #overflow(kind, count, max) {
@@ -200,6 +135,7 @@ export class WorldLights {
           sky.horizon.toArray(f, o + 12);
           sky.solar.toArray(f, o + 16);
           _v.copy(sky.axis).applyMatrix3(_rotation.setFromMatrix4(view)).toArray(f, o + 20);
+          if (sky.deck) f.set(sky.deck, OFFSET.deckLight / 4);
         }
         hemi++;
       } else if (light.isSpotLight || light.isRectAreaLight || light.isLightProbe) {
@@ -250,6 +186,8 @@ export class WorldLights {
     this.u32[config] = shadow.count;
     this.u32[config + 1] = shadow.debug || 0;
     this.f32[config + 3] = shadow.size[0];
+    this.f32[config + 4] = LOOK.penumbra ? SUN_SPREAD : 0;
+    this.f32[config + 5] = this.shadowTurn;
     if (contact) {
       const i = shadow.contactIndex, slice = shadow.contact;
       this.u32[config + 2] = i;

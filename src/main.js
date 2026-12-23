@@ -142,6 +142,9 @@ const qs = new URLSearchParams(location.search);
 // The unified look is the production baseline. `renderlook=legacy` remains a
 // deterministic developer A/B path, not a second player-facing renderer.
 const RENDER_LOOK_NEXT = qs.get('renderlook') !== 'legacy';
+// The materials of trees and grass add a light of the sky from every side to that of
+// the hemisphere, as much again: their shaded sides were as light as the lit ones.
+const PLANT_SKY = 0.3;
 const graphicsSettings = resolveGraphicsSettings({ params: qs });
 const rendererPolicy = resolveRendererPolicy(rendererParamsForSettings(graphicsSettings, qs));
 
@@ -9235,7 +9238,7 @@ function updateFrame(rafTs) {
         .multiplyScalar(clamp(lightingFrame.keyIntensity / 2.2, 0, 1.45));
       FOLIAGE_SUN_RADIANCE.value.copy(_foliageRadTmp);
       FOLIAGE_SKY_FILL.value.copy(lightingFrame.shadowTint)
-        .multiplyScalar(0.35 + 0.65 * Math.min(1, lightingFrame.atmosphere));
+        .multiplyScalar(PLANT_SKY * (0.35 + 0.65 * Math.min(1, lightingFrame.atmosphere)));
     } else {
       FOLIAGE_SUN_DIR.value.copy(nearest.sunDirWorld).normalize();
       FOLIAGE_SUN_RADIANCE.value.setRGB(daySun, daySun * 0.94, daySun * 0.82);
@@ -9249,7 +9252,7 @@ function updateFrame(rafTs) {
         const rawKeyFlux = clamp(lightingFrame.keyIntensity / 2.4, 0, 1.35);
         const keyFlux = lightingFrame.keyIsMoon ? rawKeyFlux * 0.50 : rawKeyFlux;
         farFlora.setEnvironment(keyDirLocal, lightingFrame.keyColor, hemi.color, hemi.groundColor,
-          keyFlux, hemi.intensity);
+          keyFlux, PLANT_SKY * hemi.intensity);
       } else {
         const dominantStar = universe.system.dominantStarFrom(nearest.posUniv);
         const sunColor = dominantStar?.light?.color || sunShadow.color;

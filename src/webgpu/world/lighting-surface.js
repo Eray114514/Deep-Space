@@ -22,12 +22,14 @@ fn unpackRadiance(bits: u32) -> vec3f {
   return v.rgb*(v.a*255.0/16.0);
 }`;
 
+// Water goes on record as the least metallic of metals, by which it is known
+// for what it is (sky-share.js).
 export function lightingShader(source, water = false) {
   return surfaceCodec + /* wgsl */`
 var<private> lightingMaterial: vec2u;
 var<private> lightingEnvironment: u32;
 fn exportMaterial(n: vec3f, roughness: f32, metalness: f32, albedo: vec3f) {
-  lightingMaterial.x = pack4x8unorm(vec4f(octEncode(n),roughness,metalness));
+  lightingMaterial.x = pack4x8unorm(vec4f(octEncode(n),roughness,${water ? '1.0 / 255.0' : 'metalness'}));
   lightingMaterial.y = pack4x8unorm(vec4f(sqrt(clamp(albedo,vec3f(0),vec3f(1))),1));
 }
 fn coveredMaterial(alpha: f32) -> vec2u {
