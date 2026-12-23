@@ -9125,6 +9125,7 @@ function updateFrame(rafTs) {
       cameraWorld: camera.getWorldPosition(_rainA),
       cameraQuat: camera.quaternion,
       paused,
+      exposure: renderer.toneMappingExposure,
     });
   }
   // A walk starts with empty hands and its end puts any weapon away; pausing only freezes.

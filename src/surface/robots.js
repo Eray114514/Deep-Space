@@ -44,6 +44,9 @@ function emitter() {
   };
 }
 
+// The light that a patrol's searchlight gives the air, and the most of it that shows in the picture
+const BEAM = { light: 0.085, print: 0.15 };
+
 export class SurveyUnits {
   constructor({
     scene,
@@ -474,6 +477,7 @@ export class SurveyUnits {
           m.userData.surveyBaseEnv = m.envMapIntensity ?? 1;
           this.envMaterials.add(m);
         }
+        if (m?.uniforms?.uGain) this.beam = m;
       }
     });
   }
@@ -663,7 +667,7 @@ export class SurveyUnits {
     this.root.visible = false;
   }
 
-  update(dt, { navPos, cameraWorld, cameraQuat, crouching = false, paused = false } = {}) {
+  update(dt, { navPos, cameraWorld, cameraQuat, crouching = false, paused = false, exposure = 1 } = {}) {
     const p = this.planet;
     if (!p || !this.fleet) return;
     p.localPositionToWorld(this.origin, this.worldOrigin).sub(navPos);
@@ -692,6 +696,8 @@ export class SurveyUnits {
         m.envMapIntensity = m.userData.surveyBaseEnv * (env.intensity ?? 1);
       }
     }
+    // Film that opens for the dusk is not to make a white sheet of a lamp's beam
+    if (this.beam) this.beam.uniforms.uGain.value = Math.min(BEAM.light, BEAM.print / Math.max(exposure, 1e-3));
     if (!paused) this.fleet.update(dt);
     this.updateVoices(cameraQuat, paused);
   }
