@@ -111,5 +111,7 @@ import { portScatter } from './scatter-wgsl.js';
 registerWebGPUPort('scatter', portScatter, { bindingScope: 'pass' });
 import { portRockMaterial } from './rock-wgsl.js';
 registerWebGPUPort('rock', portRockMaterial);
+import { portShoreMaterial } from './shore-wgsl.js';
+registerWebGPUPort('shore', portShoreMaterial);
 import { portShipSurface } from './ship-surface-wgsl.js';
 registerWebGPUPort('ship-surface', portShipSurface);

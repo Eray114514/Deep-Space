@@ -135,7 +135,7 @@ try {
     null, { timeout: 180000 });
   await page.addStyleTag({ content: 'body > *:not(#app){visibility:hidden!important}' });
   const info = await page.evaluate(async () => {
-    const { rockPresence } = await import('/src/rock-field.js');
+    const { rockPresence } = await import('/src/rock-field.js'), { handAt } = await import('/src/rock-reach.js');
     const { universe, nav, camera } = NMS._internals, { Vector3: V, Matrix4 } = NMS._THREE;
     NMS.shipVisible(false);
     NMS.setAdaptiveQualityLocked(true);
@@ -212,7 +212,10 @@ try {
             if (rock.up.distanceToSquared(position) * p.R ** 2 < 96 ** 2) nearby.push(key(rock));
             if (!rock.asset.meshes) continue;
             const distance = rock.root.distanceTo(rocks.assigned);
-            if (rockPresence(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith) >= .02) {
+            // (further out its far one stands there instead: src/rock-distance.js)
+            const twin = rocks.beyond && rock.asset.fades && !rock.asset.wood;
+            if (twin ? distance < handAt(rock.sight, tier.radius) * 1.05 + rocks.slack
+              : rockPresence(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith) >= .02) {
               instances.push(key(rock));
             }
           }

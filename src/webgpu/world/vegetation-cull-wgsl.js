@@ -6,6 +6,7 @@ import { TREE_LOD } from '../../vegetation/tree-lod.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
 import { GROUND_COVER_WGSL } from './ground-cover-wgsl.js';
 import { GUST_WGSL } from './grass-wind.js';
+import { LOST } from '../../rock-reach.js';
 import { STRIKE_PROBES, STRIKE_SLOTS } from '../../vegetation/tree-strikes.js';
 
 export function buildVegetationCull(placed) { return /* wgsl */`
@@ -75,6 +76,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (tree) { variation=aux[i]; birth=reveal[i]; }
   else { attr=vec3f(aux[3u*i],aux[3u*i+1u],aux[3u*i+2u]); }`}
   let distanceToEye = distance(root,u.eye.xyz);
+  ${placed ? '' : `// a far stone, which has its size here (rock-wgsl.js): less than a pixel
+  if (m[0].w < 0.0 && distanceToEye > -m[0].w*${LOST.toFixed(1)}) { return; }`}
   var jitter = 1.0;
   if (tree) { jitter = 1.0 + (variation-0.5)*0.30; }
   var lodDistance=distanceToEye;

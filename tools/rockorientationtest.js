@@ -14,7 +14,7 @@ import { discover } from '../src/vegetation/surface-cells.js';
 
 function asset(id, role, w, h, d) {
   return { id, role, flat: role === 'scatter', longest: Math.max(w, h, d),
-    footprint: Math.max(w, d) / 2, reach: Math.hypot(w, h, d) / 2, about: { size: [w, h, d] } };
+    footprint: Math.max(w, d) / 2, reach: Math.hypot(w, h, d) / 2, about: { size: [w, h, d] }, mean: { r: .2, g: .2, b: .2 } };
 }
 function set(family) {
   return {

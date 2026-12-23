@@ -3,8 +3,10 @@
 import { TerrainHeightField } from './terrain-height-field.js';
 import { buildRockCell } from './rock-placement.js';
 import { buildWallCell, WALL_TIERS } from './cliff-placement.js';
+import { applyPaint, paintCell, paintSnapshot } from './rock-paint.js';
 
-export function rockSnapshot(planet, roles, tiers, walls = []) {
+/** `scans`: the mean colour of the scan on each kind of ground (rock-cover.js groundScans). */
+export function rockSnapshot(planet, roles, tiers, walls = [], scans = null) {
   const { snow, snowLine, capLat, slopeLo, slopeHi } = planet.pal;
   return {
     terrain: planet.createTerrainSnapshot(),
@@ -14,15 +16,22 @@ export function rockSnapshot(planet, roles, tiers, walls = []) {
       pal: { snow: !!snow, snowLine, capLat, slopeLo, slopeHi },
     },
     roles: Object.fromEntries(Object.entries(roles).map(([role, assets]) => [role,
-      assets.map(({ id, flat, wood, longest, footprint, reach, about }) =>
-        ({ id, flat, wood, longest, footprint, reach, about: { size: about.size } }))])),
+      assets.map(({ id, role: own, flat, wood, longest, footprint, reach, sight, mean, about }) =>
+        ({ id, role: own, flat, wood, longest, footprint, reach, sight, mean: mean && { r: mean.r, g: mean.g, b: mean.b }, about: { size: about.size } }))])),
     tiers: tiers.map(({ cell, lanes, salt, litter, blocks, least, most }) =>
       ({ cell, lanes, salt, litter, blocks, least, most })),
+    paint: paintSnapshot(planet, scans),
     walls: walls.map(({ longest, beds, about }) => ({ longest, beds, about: { size: about.size } })),
   };
 }
 
-export const rockPlanet = ({ terrain, biome }) => Object.assign(TerrainHeightField.fromSnapshot(terrain), biome);
+export function rockPlanet({ terrain, biome, paint }) {
+  const field = Object.assign(TerrainHeightField.fromSnapshot(terrain), biome, { pal: { ...biome.pal } });
+  return paint ? applyPaint(field, paint) : field;
+}
+
+/** The mean colour of the scan that covers a kind of ground. */
+export const scanOf = (field) => (biome) => field.scans && (field.scans[biome] ?? field.scans.other);
 
 export function createWallProducer({ walls }, planet) {
   return (jobs) => jobs.map((cells, i) => cells.map((cell) =>
@@ -36,11 +45,13 @@ export function createRockProducer(snapshot, planet = rockPlanet(snapshot)) {
     const rocks = buildRockCell(planet, roles, tiers[i], cell, (up, height) => {
       origin = up.clone().multiplyScalar(planet.R + height).toArray();
     }, (kind) => { biome = kind; });
+    if (snapshot.paint && rocks.length) paintCell(planet, rocks, scanOf(planet));
     return {
       key: cell.key, origin: rocks.length ? origin : null, biome,
-      rocks: rocks.map(({ asset, root, quaternion, up, scale, tall, ground, turn, footprint, reach, shade, cover, bed }) =>
+      middle: rocks.middle && { up: rocks.middle.up.toArray(), height: rocks.middle.height },
+      rocks: rocks.map(({ asset, root, quaternion, up, scale, tall, ground, turn, footprint, reach, sight, shade, cover, bed, soil, tint }) =>
         ({ id: asset.id, root: root.toArray(), quaternion: quaternion.toArray(), up: up.toArray(),
-          scale, tall, ground, turn, footprint, reach, shade, cover, bed })),
+          scale, tall, ground, turn, footprint, reach, sight, shade, cover, bed, soil, tint: tint?.toArray() })),
     };
   }));
 }
