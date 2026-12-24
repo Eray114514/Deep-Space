@@ -3,6 +3,7 @@ import { Patches, V, ramp, tau } from './field.js';
 
 const { sin, cos, max, min, floor, abs } = Math;
 const q = new V(), pos = new V(), forward = new V();
+const stride = 0.103;
 const windowed = (a,b,edge,t) => ramp(a,a+edge,t)*(1-ramp(b-edge,b,t));
 
 // Walking distance belongs to the body, but the support feet stay in
@@ -22,7 +23,6 @@ export function roostPose(age, stay, threat = null) {
   const depart = max(0,take);
   const walking = min(7,max(0,((threat === null ? age : min(age,threat))-4)/0.38));
   const left = stepAt(walking,0), right = stepAt(walking,1);
-  const stride = 0.103;
   const walk = stride*(left.z+right.z)*0.5;
   const step = sin(walking*Math.PI)**2;
   const time = arrive+depart;
@@ -35,6 +35,7 @@ export function roostPose(age, stay, threat = null) {
   const yaw = (0.32*sin(age*0.71)+0.48*sin(1.38*age+0.63)+0.24*sin(0.28*age))*settle;
   const ready = windowed(-0.44,0.3,0.27,take);
   return {
+    left: left.z, right: right.z, rise,
     along: walk+travel, high: 0.202+rise+0.006*step-0.032*ready,
     lz: (left.z*stride-walk)*settle, ly: (left.lift-0.006*step+0.032*ready)*settle,
     rz: (right.z*stride-walk)*settle, ry: (right.lift-0.006*step+0.032*ready)*settle,
@@ -61,20 +62,42 @@ function site(p,s) {
   s.dir = s.east.clone().multiplyScalar(cos(a)).addScaledVector(s.north,sin(a));
   s.origin = s.axis.clone().multiplyScalar(p.R+s.top);
   const delta = point => {
-    const h = p.height(point.normalize())-s.top;
+    const h = p.height(point.normalize(),p.fullMaxFreq)-s.top;
     return s.swim ? max(0,h) : h;
   };
   const height = d => delta(q.copy(s.origin).addScaledVector(s.dir,d));
   s.slope = height(0.63)/0.63;
   const cross = q.crossVectors(s.axis,s.dir).normalize().multiplyScalar(0.15).add(s.origin);
   s.bank = delta(cross)/0.15;
-  if (abs(s.bank)>0.13 || abs(s.slope)>0.105 || abs(height(0.31)-s.slope*0.31)>0.01) return;
+  // A 20% crossfall changes the extension at either ankle by 7.4 mm
+  // on a gull, still inside the flexion reserve of the two leg segments.
+  if (abs(s.bank)>0.20 || abs(s.slope)>0.105 || abs(height(0.31)-s.slope*0.31)>0.01) return;
   for (const d of [-26,-11,-4,4,11,26]) if (height(d) > 0.18*abs(d)) return;
   s.stay = 34+rand()*22;
   s.period = s.stay+26;
   s.phase = rand()*s.period;
   s.threat = null;
   return s;
+}
+
+// Cache only the footholds reached by this walk. Interpolate the residual
+// from the local plane during swing, keeping the support heel in world space.
+function footResidual(p,s,size,step,leg,offset) {
+  const cache = s.contacts ??= [];
+  const lateral = leg ? 0.037 : -0.037;
+  const sample = i => {
+    const key = 2*i+leg;
+    if (cache[key] === undefined) {
+      const along = i*stride+offset;
+      q.crossVectors(s.axis,s.dir).multiplyScalar(lateral*size)
+        .addScaledVector(s.dir,(along+0.004)*size).add(s.origin);
+      const ground = p.height(q.normalize(),p.fullMaxFreq)-s.top;
+      cache[key] = ground/size - (s.slope*along+s.bank*lateral+0.001);
+    }
+    return cache[key];
+  };
+  const i = floor(step), a = sample(i);
+  return step===i ? a : a+(step-i)*(sample(i+1)-a);
 }
 
 export class Roost {
@@ -117,7 +140,7 @@ export class Roost {
       const m = roostPose(age,s.stay,s.threat);
       const alpha = m.alpha*visibility*(1-ramp(0.7*range,range,distance));
       if (alpha<=0.003) continue;
-      const flight = ramp(0,0.65,m.high-0.202);
+      const flight = ramp(0,0.65,m.rise);
       const walk = max(0,min(0.62,m.along));
       const along = walk*size+(m.along-walk)*(s.kind===4 ? 0.5 : 1);
       const lift = s.slope*walk*size;
@@ -128,8 +151,15 @@ export class Roost {
       if (!f.sees(pos,size*1.1) || (f.hasShip && f.ship.distanceTo(pos)<14)) continue;
       forward.copy(s.dir).addScaledVector(s.axis,m.tilt).normalize();
       const cadence = s.kind===4 ? 2.82 : s.kind===3 ? 1.54 : 1;
+      let left = m.ly+m.lz*s.slope-0.037*s.bank;
+      let right = m.ry+m.rz*s.slope+0.037*s.bank;
+      const weight = s.swim ? 0 : (1-ramp(7,15,distance*f.focal/size))*(1-flight);
+      if (weight>0) {
+        left += weight*footResidual(f.p,s,size,m.left,0,feet/size);
+        right += weight*footResidual(f.p,s,size,m.right,1,feet/size);
+      }
       model.emit(pos,size,forward,0,(m.phase*cadence)%tau,m.beat,m.wing,alpha,s.swim ? ramp(0,0.18,flight)*m.legs : m.legs,m.yaw,m.pitch,
-        m.lz,m.ly+m.lz*s.slope-0.037*s.bank,m.rz,m.ry+m.rz*s.slope+0.037*s.bank);
+        m.lz,left,m.rz,right);
     }
   }
 }
