@@ -85,6 +85,11 @@ fn skinTufts(p: vec3f) -> f32 {
   return 1.0 - smoothstep(0.0, 0.85, sqrt(near));
 }
 
+// The noise is woven on a grid that stands as the stem stands. Asked for in line with it, what
+// is cut out of the noise has the grid's corners; so each size of it is asked for at a slant of its own.
+const SLANT = mat3x3f(0.36, 0.48, -0.80, -0.80, 0.60, 0.0, 0.48, 0.64, 0.60);
+const ASLANT = mat3x3f(0.6442, -0.4256, 0.6355, 0.2933, 0.9048, 0.3087, -0.7064, -0.0125, 0.7077);
+
 struct BarkSkin { albedo: vec3f, rough: f32, slope: vec3f, shade: f32 }
 // p metres in the tree's own space; bark the scan's colour here, already of this tree;
 // ridge 0 in a crack of it, 1 on a ridge; above metres above the ground; damp 0 to 1;
@@ -126,9 +131,16 @@ fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32,
   // far from that of the bark; on the higher side, and least where the rain runs
   let share = select(select(0.34, 0.14, layer == 4), 0.74, plain) * (0.62 + 0.62 * fract(seed * 57.31)) * smoothstep(0.1, 1.3, above);
   // (their edges are lobed as a coast is: the slope of a noise is a displacement as good as any)
-  let lobes = skinNoise(q * 5.3 + 61.0); let frill = skinNoise(q * 29.0 + 83.0);
-  let ragged = q + 0.060 * lobes.xyz + 0.0105 * frill.xyz + vec3f(0.0, 0.016 * (ridge - 0.5), 0.0);
-  let big = skinCrusts(ragged * vec3f(2.9, 2.1, 2.9), share, 0.09);
+  let lobes = skinNoise(SLANT * q * 5.3 + 61.0); let bays = skinNoise(ASLANT * q * 13.0 + 47.0); let frill = skinNoise(SLANT * q * 31.0 + 83.0);
+  let ragged = q + 0.050 * lobes.xyz + 0.022 * bays.xyz + 0.0085 * frill.xyz + vec3f(0.0, 0.016 * (ridge - 0.5), 0.0);
+  // (against bare bark one ends in crumbs, further out on the ridges than in the cracks)
+  let grit = 0.42 * ridge + 0.34 * frill.w + 0.24 * bays.w;
+  var big = skinCrusts(ragged * vec3f(2.9, 2.1, 2.9), share, 0.42); big.x = select(0.0, smoothstep(0.30, 0.66, big.x + 0.9 * (grit - 0.5)), big.x > 0.0);
+  // (and what they have left bare is taken in by young ones, a hand across)
+  if (big.x < 0.98) {
+    var young = skinCrusts((ragged + 0.012 * bays.zxy) * vec3f(9.1, 7.4, 9.1) + 29.0, 0.30 + 0.42 * share, 0.5); young.x = 0.72 * select(0.0, smoothstep(0.34, 0.74, young.x + 0.9 * (grit - 0.5)), young.x > 0.0);
+    if (young.x > big.x) { big = young; }
+  }
   // (and spots of others, each by itself, a coin or two wide)
   let spots = skinNoise(ragged * vec3f(9.5, 7.6, 9.5) + 19.0).w; let small = vec2f(seen * smoothstep(0.0, 0.05, spots - 0.83 + 0.30 * share), fract(big.y * 7.0 + 0.4 * lobes.w));
   let hold = select(smoothstep(0.30, 0.72, ridge), 1.0, plain);
@@ -150,16 +162,16 @@ fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32,
   albedo *= 1.0 - 0.46 * wrinkle * (1.0 - 0.45 * crust);
 
   // moss: cushions that have a thickness, up from the foot and up the side that stays damp
-  let cushion = skinNoise(q * 6.3 + 3.0);
-  let tuft = skinNoise(q * 34.0 + 7.0);
+  let cushion = skinNoise(ASLANT * (q + 0.030 * bays.xyz + 0.010 * frill.xyz) * 5.6 + 3.0);
+  let tuft = skinNoise(ASLANT * q * 36.0 + 7.0);
   let climb = wet * damp * (1.0 - smoothstep(0.25, 1.1 + 5.2 * wet * damp, above));
-  let thick = 0.50 * cushion.w + 0.18 * tuft.w + 0.18 * (1.0 - ridge) + 0.16 * form2.w;
-  let moss = smoothstep(0.0, 0.10, thick - 0.80 + 0.62 * climb);
+  let thick = 0.42 * cushion.w + 0.14 * bays.w + 0.14 * tuft.w + 0.18 * (1.0 - ridge) + 0.14 * lobes.w;
+  let moss = smoothstep(0.0, 0.13, thick - 0.80 + 0.62 * climb);
   if (moss > 0.0) {
     // (tufts a finger wide, and the leaves on them, each turned out of the last one's grain)
     let fine = 1.0 - smoothstep(0.0012, 0.0045, px); var hair = 0.5;
     if (fine > 0.0) {
-      let turned = vec3f(dot(q, vec3f(0.36, 0.48, -0.80)), dot(q, vec3f(-0.80, 0.60, 0.0)), dot(q, vec3f(0.48, 0.64, 0.60)));
+      let turned = SLANT * q;
       let leaf = skinNoise(turned * 430.0 + 5.0); let limb = skinNoise(turned.yzx * vec3f(150.0, 210.0, 150.0) + 23.0);
       let bent = turned + 0.0046 * limb.xyz + 0.0011 * leaf.xyz;
       hair = mix(0.5, saturate(0.50 * skinTufts(bent * mix(64.0, 104.0, step(0.5, cushion.w))) + 0.34 * leaf.w + 0.34 * limb.w - 0.07), fine);
@@ -170,7 +182,7 @@ fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32,
     let tip = saturate(0.50 * tuft.w + 0.80 * hair - 0.18 + 0.25 * deep);
     let green = olive * mix(vec3f(0.34, 0.33, 0.31), vec3f(1.12, 1.12, 0.86), tip) * (0.72 + 0.56 * cushion.w);
     albedo = mix(albedo, green, moss * 0.94);
-    out.slope = mix(out.slope, cushion.xyz * 6.3 * 0.030 + tuft.xyz * 34.0 * 0.0045, moss);
+    out.slope = mix(out.slope, transpose(ASLANT) * (cushion.xyz * 5.6 * 0.034 + tuft.xyz * 36.0 * 0.0045), moss);
     out.shade *= mix(1.0, 0.70 + 0.5 * hair, moss);
   }
   out.rough = max(moss, crust * 0.8);
