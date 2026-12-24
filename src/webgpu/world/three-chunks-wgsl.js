@@ -101,7 +101,7 @@ fn getPointLightInfo(pointLight: PointLight, geometryPosition: vec3f) -> Inciden
   let lVector = pointLight.position - geometryPosition;
   light.direction = normalize(lVector);
   let lightDistance = length(lVector);
-  light.color = pointLight.color;
+  light.color = pointLight.color * (1.0 - pointLight.withSun);
   light.color *= getDistanceAttenuation(lightDistance, pointLight.distance, pointLight.decay);
   light.visible = any(light.color != vec3f(0.0));
   return light;
