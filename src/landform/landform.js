@@ -121,7 +121,7 @@ const PIECE = 3 * STRIDE, HELD = 6 * 1024;
 // Their reaches are measured from the middle of the block, which leaves
 // single precision fine enough and a thread's copy small.
 const RING = 24576;
-const table = () => ({ keys: new Float64Array(SLOTS).fill(-1), once: new Float64Array(SLOTS).fill(-1), counts: new Uint8Array(SLOTS), start: new Float64Array(SLOTS), head: 0, reaches: new Float32Array(RING * STRIDE), centre: new Float64Array(SLOTS * 3), corner: new Float32Array(SLOTS * 4), wet: new Float32Array(SLOTS * 4) });
+const table = () => ({ keys: new Float64Array(SLOTS).fill(-1), once: new Float64Array(SLOTS).fill(-1), counts: new Uint8Array(SLOTS), start: new Float64Array(SLOTS), head: 0, reaches: null, centre: new Float64Array(SLOTS * 3), corner: new Float32Array(SLOTS * 4), wet: new Float32Array(SLOTS * 4) });
 const holds = (list, slot, key) => list.keys[slot] === key && list.head - list.start[slot] <= RING;
 // Where brooks end is of no account to a grid coarser than so many metres
 // (GroundPages.lay). Lists made without knowing it are kept apart from the rest, half
@@ -139,17 +139,28 @@ export class Landform {
     this.slopes = Float64Array.from({ length: 256 }, (_, i) => STEEPEST * (i / 255) ** 2); this.widths = Float64Array.from({ length: 256 }, (_, i) => this.cell * Math.exp(Math.log(NARROWEST) * (1 - i / 255)));
     this.main = table(); this.shift = Math.log2(n * FINER); this.tiers = [];
     for (let k = 0, m = n; k < TIERS; k++) {
-      m *= FINER; this.tiers.push({ n: m, cell: Math.PI / 2 * this.R / m, shift: Math.log2(m), near: table(), nodes: new Float64Array(NODES * NODE).fill(-1), grid: new Float64Array(49 * NODE), at: {}, r: {}, v: {},
-        keys: new Float64Array(CELLS).fill(-1), counts: new Uint8Array(CELLS), reaches: new Float64Array(CELLS * LOCAL * STRIDE) });
+      m *= FINER; this.tiers.push({ n: m, cell: Math.PI / 2 * this.R / m, shift: Math.log2(m), near: table(), nodes: null, grid: new Float64Array(49 * NODE), at: {}, r: {}, v: {},
+        keys: new Float64Array(CELLS).fill(-1), counts: new Uint8Array(CELLS), reaches: null });
     }
-    this.reachKeys = new Int32Array(HELD).fill(-1); this.reachData = new Float64Array(HELD * PIECE);
-    // averaged heights, for a world too far off to show its valleys
-    this.levels = [this.meanHeights()];
-    for (let m = n; m > 16; m >>= 1) this.levels.push(this.halve(this.levels[this.levels.length - 1], m));
+    this.reachKeys = new Int32Array(HELD).fill(-1); this._reaches = null;
+    this._levels = null;
     this.gullies = [];
     for (let k = 0, length = o.first * this.tiers[TIERS - 1].cell; k < o.octaves; k++, length *= 0.5) this.gullies.push(new Stripes(this.R, length, 0.72, this.salt + 7919 * (k + 1)));
     this.noise = new TerrainSimplex(makeRng('landform:' + this.salt));
     this.here = {}; this.at = {}; this.at3 = {}; this.r = {}; this.t = {}; this.u = {};
+  }
+
+  // Surface workers only sample fine relief. Orbital workers often never
+  // visit a river. Allocate each kind of storage on its first query.
+  get levels() {
+    if (this._levels) return this._levels;
+    const levels = [this.meanHeights()];
+    for (let m = this.n; m > 16; m >>= 1) levels.push(this.halve(levels[levels.length - 1], m));
+    return this._levels = levels;
+  }
+
+  get reachData() {
+    return this._reaches ??= new Float64Array(HELD * PIECE);
   }
 
   spot(index, n, salt, out) {
@@ -301,6 +312,7 @@ export class Landform {
 
   // Keep the reaches that come near the lowest one anywhere in the block.
   keep(list, slot, f, N, I, J, m, foot, crest, tier) {
+    list.reaches ??= new Float32Array(RING * STRIDE);
     const k4 = slot * 4, { corner, wet, reaches } = list, R = this.R, size = Math.PI / 2 * R / N;
     this.corners(list, slot, f, N, I, J, tier);
     if (tier >= 0) { foot = this.foot(tier, _pair[2]); crest = this.crest(tier, _pair[2]); }
@@ -457,6 +469,8 @@ export class Landform {
   // the lowest neighbour, or into the river below. `meets`: and where they end.
   tributaries(k, f, i, j, meets) {
     const T = this.tiers[k], n = T.n, blind = k || meets ? 0 : 1, key = (f * n + j) * n + i + 0.5 * blind, slot = (i + j * 17 + f * 67 & CELLS - 1) ^ CELLS / 2 * blind; if (T.keys[slot] === key) return slot;
+    T.nodes ??= new Float64Array(NODES * NODE).fill(-1);
+    T.reaches ??= new Float64Array(CELLS * LOCAL * STRIDE);
     const c = T.nodes, g = T.grid, cell = T.cell; T.keys[slot] = key;
     for (let b = 0, q = 0; b < 7; b++) for (let a = 0; a < 7; a++, q++) {
       const p = cellIndex(n, f, i - 3 + a, j - 3 + b); g[q * NODE] = -1; if (p < 0) continue;
