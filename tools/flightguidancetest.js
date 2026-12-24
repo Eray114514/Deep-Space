@@ -3,7 +3,7 @@ import { Vector3, Quaternion } from 'three';
 import { SpaceControls, keys } from '../src/controls.js';
 import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
 import { FlightCourse, estimateCourse, surfaceApproachLimit } from '../src/flight-guidance.js';
-import { approachPath, revealOffset, ringDistance } from '../src/planet-approach.js';
+import { revealOffset, ringDistance } from '../src/planet-approach.js';
 import { arrivalRadius } from '../src/universe-scale.js';
 
 const surface = { addEventListener() {}, removeEventListener() {} };
@@ -31,13 +31,7 @@ for (let room = 0; room < 600000; room += 100) {
 assert.ok(old - current > 5);
 console.log('Final 600 km at cruise command, ideal seconds', { old, current });
 
-const start = new Vector3(0, 0, -3e6), end = new Vector3(0, 0, 2.65e6);
-const blockers = [{ center: new Vector3(), radius: 1.16e6 }];
-const arc = approachPath(start, end, blockers);
 const point = new Vector3();
-for (let i = 0; i <= 1000; i++) assert.ok(arc(i / 1000, point).length() >= blockers[0].radius);
-assert.ok(point.equals(end));
-assert.ok(approachPath(start, new Vector3(), blockers) === null);
 const ring = { spec: { type: 'gasGiant' }, ringSpec: { present: true, outerR: 3e6 },
   ringNormalLocal: new Vector3(0, 1, 0), frameOrientation: new Quaternion() };
 const normal = ring.ringNormalLocal;

@@ -23,10 +23,11 @@ try {
   await page.goto('http://127.0.0.1:' + port + '/?nohero=1&nolock=1&quality=ultra&fsr=quality&renderer=' + backend);
   await wait(() => window.NMS?.booted && NMS.startupGates().systemBuilt && NMS.frame() > 10);
   if (tour) {
-    await page.evaluate(() => NMS.flyTo(0));
-    await wait(() => NMS.state === 'flyto');
-    await page.keyboard.press('Escape');
-    await wait(() => NMS.state === 'space');
+    await page.evaluate(() => NMS.flyTo(1));
+    await wait(() => NMS.voyage?.flying);
+    await page.keyboard.press('g');
+    await wait(() => !NMS.voyage);
+    assert.equal(await page.evaluate(() => NMS.state), 'space');
     console.log('Pilot takeover passed');
   }
   const targets = extended ? [['MW-0002', 'planet-7', 'storm'], ['MW-0002', 'planet-7', 'dayStorm'], ['MW-0002', 'planet-7', 'gap'],
@@ -65,10 +66,16 @@ try {
       await page.screenshot({path: out + '/map.jpg', quality: 94});
     }
     await page.locator('#sm-routeAction').click();
-    await wait(() => ['warp', 'flyto'].includes(NMS.state));
+    if (local) {
+      // Picking a place never moves the ship. The drive key does.
+      await wait(() => !NMS._internals.starMap.isOpen && NMS.course);
+      assert.equal(await page.evaluate(() => !!NMS.voyage), false);
+      await page.keyboard.press('g');
+      await wait(() => NMS.voyage);
+    } else await wait(() => NMS.state === 'warp');
     if (!local) assert.equal(await page.evaluate(() => NMS.warpPreparationState().targetBodyId), bodyId);
-    if (precise && !local) await wait(() => NMS.state === 'flyto');
-    await wait(() => NMS.state === 'space');
+    if (precise && !local) await wait(() => NMS.voyage);
+    await wait(() => NMS.state === 'space' && !NMS.voyage);
     await page.waitForTimeout(1400);
     const result = await page.evaluate(bodyId => {
       const { universe, nav } = NMS._internals;

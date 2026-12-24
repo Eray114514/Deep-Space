@@ -140,7 +140,7 @@ check(release.speed > 0.1 && Math.abs(release.speed - coast.speed) < 0.01,
 check(d > release.speed && drop > 0.95 * d && drop < 1.05 * d,
   `pinch-out flies toward the planet (${drop.toFixed(2)} m altitude loss over ${d.toFixed(2)} m)`);
 
-// -- tap a planet = travel ----------------------------------------------------
+// -- tap a planet = set a course ----------------------------------------------------
 await page.evaluate('NMS.teleport(0, 6)');
 // settle first: a tap must not straddle the post-teleport chunk-build stalls
 await page.evaluate('NMS.setBuildBudget(360)');
@@ -156,9 +156,10 @@ await page.evaluate(`window.__evt = [];
   }`);
 await tap(CX, CY);                       // the planet fills the view center
 await sleep(400);
-const tapState = await page.evaluate('NMS.state');
-check(tapState === 'flyto', 'tap on planet starts fly-to');
-if (tapState !== 'flyto') {
+const tapState = await page.evaluate('({ state: NMS.state, course: NMS.course?.body?.bodyId, moving: !!NMS.voyage })');
+const locked = tapState.state === 'space' && !!tapState.course && !tapState.moving;
+check(locked, 'tap on planet sets a course without moving the ship');
+if (!locked) {
   console.log('  debug __lastClick:', JSON.stringify(await page.evaluate('window.__lastClick || null')));
   console.log('  debug events:', JSON.stringify(await page.evaluate('window.__evt')));
 }

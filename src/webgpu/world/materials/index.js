@@ -40,6 +40,8 @@ import { portShipBarrier } from './ship-fx-wgsl.js';
 registerWebGPUPort('ship-barrier', portShipBarrier);
 import { portFlightFlow } from './flight-flow-wgsl.js';
 registerWebGPUPort('flight-flow', portFlightFlow);
+import { portVoyageWake } from './voyage-wgsl.js';
+registerWebGPUPort('voyage-wake', portVoyageWake);
 import { portShipExhaust } from './ship-exhaust-wgsl.js';
 registerWebGPUPort('ship-exhaust', portShipExhaust);
 import { portLandingWash, portLandingBits, portLiftJets } from './landing-wash-wgsl.js';

@@ -110,6 +110,9 @@ try {
     ['RHEA-TQ', 'CURIE-ZH']);
   await shot('map');
   await page.locator('[data-port="CURIE-ZH"]').click();
+  await wait(() => NMS.course && !NMS.starMapOpen);
+  await press('g');
+  await wait(() => NMS.voyage?.flying);
   await wait(() => NMS.state === 'flyto');
   await wait(() => NMS.port('zh').posUniv.distanceTo(NMS._internals.nav.pos) < 118000);
   await shot('orbit');
@@ -142,12 +145,16 @@ try {
   await press('ArrowDown');
   await wait(() => document.activeElement?.dataset.port === 'RHEA-TQ');
   await press('Enter');
-  await wait(() => NMS.state === 'flyto');
+  await wait(() => NMS.course && !NMS.starMapOpen);
+  await press('g');
+  await wait(() => NMS.voyage?.flying);
   await page.waitForTimeout(800);
-  await press('Escape');
-  await wait(() => NMS.state === 'space');
+  await press('g');
+  await wait(() => NMS.state === 'space' && !NMS.voyage);
   await press('m');
   await page.locator('[data-port="RHEA-TQ"]').click();
+  await wait(() => NMS.course && !NMS.starMapOpen);
+  await press('g');
   await arrive('A01');
   await page.evaluate(() => {
     const p = NMS.port('zh');

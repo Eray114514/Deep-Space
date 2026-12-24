@@ -260,6 +260,7 @@ export function rumble(strong = 0.5, ms = 80, weak = Math.min(1, strong * 1.4)) 
 // Game events (audio cues, weapon events) -> a feel for each.
 const HAPTICS = {
   fire: [0.3, 70, 0.55], pulse: [0.7, 220, 0.4], boost: [0.35, 160, 0.5], touchdown: [0.8, 260, 0.5], board: [0.25, 90, 0.2],
+  'voyage-charge': [0.12, 900, 0.3], 'voyage-enter': [1, 520, 0.8], 'voyage-exit': [0.8, 300, 0.5],
   'warp-enter': [0.9, 420, 0.6], 'warp-exit': [0.6, 320, 0.5], denied: [0, 70, 0.35],
   'weapon:fire': [0.38, 55, 0.6], 'weapon:reload': [0.08, 60, 0.18], 'weapon:empty': [0, 40, 0.25],
   'weapon:hit': [0.15, 40, 0.3], land: [0.55, 140, 0.3], hurt: [0.7, 180, 0.4],

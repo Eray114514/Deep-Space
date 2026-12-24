@@ -10,6 +10,7 @@ import { webgpuPort } from './webgpu/registry.js';
 
 import { buildEnvironment } from './halcyon/materials.js';
 import { createFlightFlow } from './halcyon/ship/flight-flow.js';
+import { createVoyageWake } from './voyage-wake.js';
 import { assembleShip } from './halcyon/ship/model.js';
 import { installCabinFitout } from './halcyon/ship/cabin-props.js';
 import { shipAmbient, shipEngine } from './halcyon/ship/surfaces.js';
@@ -263,6 +264,8 @@ export class Ship {
 
     this.flow = createFlightFlow();
     this.ext.group.add(this.flow.mesh);
+    this.wake = createVoyageWake();
+    this.ext.group.add(this.wake.mesh);
     this.group.add(this.ext.group);
     this.group.add(this.int.group);
     /* night watch lighting: dim red fill that takes over when the cabin
@@ -1229,6 +1232,7 @@ export class Ship {
     this.updateGear(dt);
     this.updateMotion(dt, state, state === 'warp' || warp > 0.05 || boost > 0.6);
     this.flow?.update(dt, state === 'space' ? flightInput : null, this.sweepAngle);
+    this.wake?.update(dt, state === 'space' ? flightInput?.voyage : null, flightInput?.lens);
     // the cabin probes are baked in ship space: turn them with the hull,
     // and publish live ship-up / ship-forward vectors for cockpit window light.
     shipAmbient.uShipUpWorld.value.set(0, 1, 0).applyQuaternion(this.group.quaternion);

@@ -6,6 +6,7 @@ import { mixBus } from './audio-mix.js';
 import { makeRng } from './rng.js';
 import { ProceduralSfx } from './audio/sfx.js';
 import { SkydiveAudio } from './skydive-audio.js';
+import { VoyageAudio } from './voyage-audio.js';
 import { pad } from './pad-state.js';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -338,6 +339,25 @@ export class FlightAudio {
       this.tone({ from: 74 - k * 30, to: 31 - k * 10, duration: 0.55 + k * 0.9, gain: 0.26 + k * 0.12, type: 'sine', lowpass: 180, delay: 0.2 });
       this.noiseBurst({ duration: 0.75 + k * 1.1, gain: 0.12 + k * 0.08, from: 380, to: 3600 + k * 2000, q: 0.45, delay: 0.22 });
       this.tone({ from: 260, to: 520, duration: 0.6, gain: 0.03, type: 'sine', lowpass: 1600, delay: 0.28 });
+    } else if (kind === 'voyage-charge') {
+      // The hull tightens: relays, then a rising pair of tones that never resolves.
+      this.noiseBurst({ duration: 0.06, gain: 0.09, from: 2400, to: 900, q: 1.4 });
+      this.tone({ from: 49, to: 98, duration: 1.9, gain: 0.13, type: 'sawtooth', lowpass: 520 });
+      this.tone({ from: 196, to: 784, duration: 1.8, gain: 0.032, type: 'sine', lowpass: 2600, delay: 0.1 });
+      this.tone({ from: 199, to: 799, duration: 1.8, gain: 0.028, type: 'sine', lowpass: 2600, delay: 0.1 });
+    } else if (kind === 'voyage-enter') {
+      // A crack at the bow, the weight a moment later, then the wake tearing off astern.
+      this.noiseBurst({ duration: 0.07, gain: 0.30, from: 5200, to: 900, q: 0.6 });
+      this.tone({ from: 118, to: 23, duration: 1.5, gain: 0.55, type: 'sine', lowpass: 240, delay: 0.02 });
+      this.tone({ from: 61, to: 29, duration: 2.3, gain: 0.22, type: 'sawtooth', lowpass: 210, delay: 0.05 });
+      this.noiseBurst({ duration: 2.0, gain: 0.30, from: 3800, to: 210, q: 0.42, delay: 0.05 });
+      this.noiseBurst({ duration: 0.9, gain: 0.11, from: 900, to: 7200, q: 0.8, delay: 0.03 });
+    } else if (kind === 'voyage-exit') {
+      // Sucked back in, then the stop lands in the chest.
+      this.noiseBurst({ duration: 0.16, gain: 0.12, from: 700, to: 5200, q: 0.8 });
+      this.tone({ from: 34, to: 71, duration: 0.17, gain: 0.2, type: 'sine', lowpass: 260 });
+      this.tone({ from: 92, to: 25, duration: 1.1, gain: 0.46, type: 'sine', lowpass: 200, delay: 0.1 });
+      this.noiseBurst({ duration: 1.3, gain: 0.2, from: 2300, to: 130, q: 0.5, delay: 0.1 });
     } else if (kind === 'warp-spool') {
       // reactor spool over the 3 s spool phase
       this.tone({ from: 38, to: 96, duration: 3.1, gain: 0.16, type: 'sawtooth', lowpass: 900 });
@@ -573,7 +593,7 @@ export class FlightAudio {
   }
 
   update({ state, speed, atmosphere, boosting, warp, rift = 0, water = 0, underwater = false,
-    canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, jets = null, paused }) {
+    canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, jets = null, voyage = null, paused }) {
     if (this.disposed) return;
     if (!this.ready || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -596,6 +616,8 @@ export class FlightAudio {
       this.jumpWind ??= new SkydiveAudio(this.ctx, this.master);
       this.jumpWind.update(speed, canopy, cloud, brake, paused);
     } else this.jumpWind?.release();
+    if (voyage) this.voyageBed ??= new VoyageAudio(this.ctx, this.master, this.noiseBuffer);
+    this.voyageBed?.update(voyage, paused);
     set(this.master.gain, active * 0.34, 0.05);
     const driveGain = flightGain(atmosphere);
     // Coming down or lifting off the engines are heard for the weight they carry,
@@ -674,6 +696,7 @@ export class FlightAudio {
     stop(this.riftNoise);
     stop(this.waterNoise);
     this.jumpWind?.release();
+    this.voyageBed?.dispose();
     const ctx = this.ctx;
     this.ctx = null;
     if (ctx && ctx.state !== 'closed') {

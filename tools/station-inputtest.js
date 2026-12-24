@@ -60,7 +60,12 @@ try {
   await wait(() => NMS.state === 'space' && document.querySelector('#hint').textContent.includes('泊位加载失败'));
   await open();
   await zh.tap();
-  await wait(() => NMS.state === 'flyto' && NMS.port('zh').hall);
+  await wait(() => NMS.course && NMS.port('zh').hall);
+  assert.equal(await page.evaluate(() => !!NMS.voyage), false, 'choosing a berth does not move the ship');
+  const go = page.locator('#touch-voyage');
+  await go.tap();
+  await wait(() => NMS.voyage?.flying);
+  await wait(() => NMS.state === 'flyto');
   assert.equal(hull, 1);
   assert.equal(downloads.get('/assets/zhenhai/hangar.glb'), 2);
   await page.evaluate(async () => {
@@ -81,8 +86,12 @@ try {
   assert.equal(crown, 1);
   assert.equal(downloads.get('/assets/station/hangar.glb'), 2);
   await open();
-  await zh.click();
-  await wait(() => NMS.state === 'flyto' && document.pointerLockElement);
+  await page.locator('[data-port="RHEA-TQ"]').click();
+  await wait(() => NMS.course && document.pointerLockElement);
+  await page.evaluate(() => { NMS.stationView([0, 0, 9000], [0, 0, 0], 0, 'A01', 'tq'); });
+  // The canvas owns the pointer here, so this one is on the drive key.
+  await page.keyboard.press('g');
+  await wait(() => NMS.state === 'flyto');
   await page.evaluate(() => document.exitPointerLock());
   await wait(() => NMS.state === 'space' && !document.pointerLockElement);
   assert.equal(await page.evaluate(() => NMS.stats().paused), false);
