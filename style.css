@@ -874,6 +874,12 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 .hero-bottomline { bottom: 36px; padding-top: 14px; border-top: 1px solid var(--menu-line); letter-spacing: .14em; }
 .hero-topline b, .hero-bottomline b { color: var(--menu-ink); font-weight: 600; }
 .hero-bottomline kbd { margin: 0 2px; min-width: 18px; padding: 2px 4px; font-size: 9px; }
+/* The way to the source, for players who know what GitHub is: quiet until pointed at. */
+.repo-link { display: inline-flex; align-items: center; gap: 7px; color: var(--menu-dim); text-decoration: none; }
+.repo-link svg { flex: 0 0 13px; width: 13px; height: 13px; fill: currentColor; }
+.repo-link:hover, .repo-link:focus-visible { color: var(--menu-ink); }
+.repo-link:hover span, .repo-link:focus-visible span { text-decoration: underline; text-underline-offset: 4px; }
+.pause-repo { display: flex; justify-content: center; margin-top: 12px; font: 400 11px/1.4 var(--font-latin); letter-spacing: .06em; }
 
 /* The hero card IS the boot title card (same eyebrow / mark / bar), parked
    low-left; the menu unfolds under the bar where the status line was. */
@@ -1429,7 +1435,7 @@ body.walking #app, body.walking #app * { cursor: none !important; }
   #btn-takeoff { bottom: calc(min(174px, 42vw, 27vh) + 96px); }
   .hero-topline { left: 16px; right: 16px; top: 22px; }
   .hero-bottomline { left: 16px; right: 16px; bottom: 18px; }
-  .hero-bottomline span:nth-child(2), .hero-bottomline span:nth-child(3) { display: none; }
+  .hero-bottomline > span:nth-child(2), .hero-bottomline > span:nth-child(3) { display: none; }
   .hero-content { left: 16px; right: 16px; bottom: 56px; }
   .hero-card { width: 100%; }
   .hero-card-foot > span:last-child { display: none; }

@@ -205,6 +205,11 @@ export class UI {
     }
     this.heroMenu = bindMenuList(document.querySelector('.hero-menu'));
     this.pauseMenu = bindMenuList(document.querySelector('.pause-actions'));
+    // A clicked link would keep focus, and the next Enter would open it again.
+    for (const link of document.querySelectorAll('.repo-link')) {
+      link.addEventListener('mousedown', (e) => e.preventDefault());
+      link.addEventListener('click', () => playUiSound('ui_click'));
+    }
     this.setupTouch();
   }
 
