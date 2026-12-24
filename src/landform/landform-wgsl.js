@@ -507,8 +507,8 @@ fn rock(d: vec3f, p: vec3f, see: f32, h: f32, tilt: f32, v: Valley, steep: f32, 
 
 // rel is how high the ground stands over the water of a river beside it, or
 // how deep that is; way is where it runs
-struct Ground { h: f32, crease: f32, steep: f32, floor_: f32, rock: f32, wet: f32, river: f32, rel: f32, way: vec3f, fall: f32, white: f32, grad: vec3f, land: f32, marsh: f32, carr: f32, shore: f32 }
-fn blank() -> Ground { return Ground(0.0, 0.0, 0.0, 1e3, 0.0, 0.0, 1e5, 1e3, vec3f(0.0), 0.0, 0.0, vec3f(0.0), 0.0, 0.0, 0.0, 0.0); }
+struct Ground { h: f32, crease: f32, steep: f32, floor_: f32, rock: f32, wet: f32, river: f32, rel: f32, way: vec3f, fall: f32, white: f32, grad: vec3f, land: f32, marsh: f32, carr: f32, shore: f32, open: f32 }
+fn blank() -> Ground { return Ground(0.0, 0.0, 0.0, 1e3, 0.0, 0.0, 1e5, 1e3, vec3f(0.0), 0.0, 0.0, vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0); }
 
 // Rivers and divides wander a little off their straight courses: where on
 // them a place is found, from the middle of the page.
@@ -550,7 +550,7 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
     let want = clamp(log2(wide / max(see, 1.0)), 0.0, f32(world.levels) - 1.001); let l = i32(floor(want)); let t = want - f32(l);
     h = broad(l, st); if (t > 0.01 && l + 1 < world.levels) { h = mix(h, broad(l + 1, st), t); }
   }
-  if (use_ == 0.0) { out.land = h; let e = ashore(d, st, h, h, vec3f(0.0)); out.h = e.x; out.shore = e.y; return out; }
+  if (use_ == 0.0) { out.land = h; let e = ashore(d, st, h, h, vec3f(0.0)); out.h = e.x; out.shore = e.y; out.open = out.h; return out; }
   let P = strayed(d, p, use_); let X = page.centre.xyz + P;
   let at = across(X); let ls = steepness(at); let bank = bankAt(X); let sunk = smoothstep(0.6, 1.0, ls.y); let fine = admit(wide * ${f(FINER * LATE)}, see); let finest = admit(wide * ${f(FINER * FINER * LATE)}, see);
   out.wet = ls.y; out.steep = ls.x; var near = 0.0; var above = 0.0; var cut = 0.0; var laid = 0.0; var bed = 0.0; var grad = vec3f(0.0); var tilt = 0.0; var v: Valley;
@@ -609,12 +609,14 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
     out.floor_ = mix(1e3, v.floor_, use_);
   }
   if (sunk > 0.0) { near += (broad(-1, st) - near) * sunk; }
-  out.land = mix(h, near, use_); out.grad = grad * use_; let e = ashore(d, st, out.land, out.land - laid * (1.0 - sunk) * use_, out.grad); out.h = e.x; out.shore = e.y;
+  out.land = mix(h, near, use_); out.grad = grad * use_; let e = ashore(d, st, out.land, out.land - laid * (1.0 - sunk) * use_, out.grad); out.h = e.x; out.shore = e.y; out.open = out.h;
   // where the sea comes in over a river its bed is the sea's, and a little
   // further out there is no more of it
   if (out.rel < 1e3) {
     let part = (1.0 - sunk) * use_; let deep = above * part - out.h;
-    if (deep > ${f(DROWNS[0])}) { out.h = mix(out.h + bed * smoothstep(${f(DROWNS[0])}, ${f(DROWNS[1])}, deep), coastal(d, st, out.land + cut * part), smoothstep(${f(DROWNS[2])}, ${f(DROWNS[3])}, deep)); }
+    // (open: how high it would lie here without a bed)
+    if (deep > ${f(DROWNS[0])} || out.h < 0.0) { out.open = coastal(d, st, out.land + cut * part); }
+    if (deep > ${f(DROWNS[0])}) { out.h = mix(out.h + bed * smoothstep(${f(DROWNS[0])}, ${f(DROWNS[1])}, deep), out.open, smoothstep(${f(DROWNS[2])}, ${f(DROWNS[3])}, deep)); }
   }
   return out;
 }

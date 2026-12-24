@@ -23,6 +23,8 @@ export const DEPTHS = 2.5, FALLS = 0.25;
 // Ground lower than this over the sea has the water of rivers told apart from
 // the sea's instead
 export const LOWS = 3;
+// No river's water is told from the sea's further off its mouth than this
+export const JET = 14000;
 
 export const GROUND_PASSES = /* wgsl */`
 ${PAGE_STRUCT}
@@ -283,13 +285,17 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   let blind = 1.0 - admit(world.R / 680.0, page.see); var crags = 0.0; if (blind > 0.0) { let s = steepness(st); crags = blind * (1.0 - s.y) * (0.12 * smoothstep(0.16, 0.34, s.x) + 0.56 * smoothstep(0.35, 0.52, s.x)); }
   // Down at the sea it is told how much of the water there is not a river's, for
   // there no river falls to speak of. What lies in hollows of the land is mostly
-  // theirs where it rains and things grow, of the open sea nothing is until plumes has been.
+  // theirs where it rains and things grow, of the open sea nothing is until plumes has been
+  // (nor of a bay behind its spits: its channels would show brown in clear water).
   // (what runs at all runs by one step at least: only a lake lies still)
   let steps = 255.0 * sqrt(clamp(g.fall / ${FALLS}, 0.0, 1.0)); var told = max(floor(steps), ceil(min(steps, 1.0))); let runs = dot(g.way, g.way) > 0.25;
-  if (g.h < ${LOWS}.0) { told = floor(255.0 * (1.0 - select(0.9, 0.0, world.cover.x > 1e8) * max(smoothstep(3.0, 20.0, g.land), smoothstep(8.0, 16.0, g.shore - max(g.h, 0.0))) * smoothstep(0.02, 0.2, moist))); } else if (!runs) { told = select(255.0, 0.0, g.marsh > 0.0); }
+  if (g.h < ${LOWS}.0) { told = floor(255.0 * (1.0 - select(0.9, 0.0, world.cover.x > 1e8) * max(smoothstep(3.0, 20.0, g.land), smoothstep(14.0, 16.0, g.shore - max(g.h, 0.0))) * smoothstep(0.02, 0.2, moist))); } else if (!runs) { told = select(255.0, 0.0, g.marsh > 0.0); }
   // (its way is short where it runs out into a marsh, and what is short by a part would pass for white)
   let onward = g.way / max(length(g.way), 1e-3);
-  let bare = max(g.rock, crags); field[o] = vec4f(g.h, g.crease, select(bare, -g.marsh, g.marsh > bare), g.river); field[o + 1u] = vec4f(moist, coverOf(d, g, moist) * (1.0 - crags), g.steep, g.shore); field[o + 2u] = vec4f(select(d, onward, runs) * (1.0 + told + 0.98 * g.white), g.rel);
+  let bare = max(g.rock, crags);
+  // (a bed that runs on where all about it is the sea is no river any more, however high the water in it is held to stand)
+  let river = mix(g.river, max(abs(g.river), 4000.0), smoothstep(0.4, 2.0, -g.open) * smoothstep(0.0, 1.0, -g.h));
+  field[o] = vec4f(g.h, g.crease, select(bare, -g.marsh, g.marsh > bare), river); field[o + 1u] = vec4f(moist, coverOf(d, g, moist) * (1.0 - crags), g.steep, g.shore); field[o + 2u] = vec4f(select(d, onward, runs) * (1.0 + told + 0.98 * g.white), g.rel);
 }
 
 // The mouths of the rivers about a page, three vectors to one behind their
@@ -308,11 +314,14 @@ var<workgroup> opened: atomic<u32>;
   for (var k = from_; k < all; k += 256u) {
     let o0 = k * ${REACH}u; let start = reaches[o0 + 1u].w; let drop = reaches[o0 + 2u].x; if (reaches[o0 + 2u].w == 0.0 || start < -24.0 || start + 3.0 * drop > 24.0 || max(reaches[o0 + 3u].w, reaches[o0 + ${2 * PIECE + 3}u].w + reaches[o0 + ${2 * PIECE + 4}u].w) < 1.5) { continue; }
     var at = 0.0; var last_ = floorAlong(o0, 0.0); if (last_ <= LEVEL) { continue; }
-    for (var i = 1; i <= 21; i++) { let s = f32(i) / 7.0; let h = floorAlong(o0, s); if (h <= LEVEL) { at = s - (LEVEL - h) / max(last_ - h, 1e-3) / 7.0; break; } last_ = h; }
-    if (at <= 0.0) { continue; }
+    // (a shoal far out at sea has no mouth on it: some land has to come before)
+    var high = last_;
+    for (var i = 1; i <= 21; i++) { let s = f32(i) / 7.0; let h = floorAlong(o0, s); if (h <= LEVEL) { at = s - (LEVEL - h) / max(last_ - h, 1e-3) / 7.0; break; } last_ = h; high = max(high, h); }
+    if (at <= 0.0 || high <= 0.0) { continue; }
     let e = min(u32(at), 2u); let t = at - f32(e); let o = o0 + e * ${PIECE}u; let last = o0 + ${2 * PIECE}u;
-    let half_ = reaches[o + 3u].w + reaches[o + 4u].w * t; let far = 200.0 + 70.0 * half_; let counts = smoothstep(1.5, 4.0, half_) * (1.0 - smoothstep(0.25, 0.8, page.out_.w / far)); if (counts <= 0.0) { continue; }
+    let half_ = reaches[o + 3u].w + reaches[o + 4u].w * t; let far = min(200.0 + 70.0 * half_, ${JET}.0); let counts = smoothstep(0.0, 0.4, high) * smoothstep(1.5, 4.0, half_) * (1.0 - smoothstep(0.25, 0.8, page.out_.w / far)); if (counts <= 0.0) { continue; }
     let m = reaches[o].xyz + reaches[o + 1u].xyz * t + cross(page.centre.xyz + reaches[o].xyz, reaches[o + 1u].xyz) * bow(reaches[o + 5u].zw, t); let on = (reaches[last].xyz + reaches[last + 1u].xyz - m) * world.R + 0.3 * far * normalize(reaches[o + 1u].xyz);
+    if (length(m) * world.R > 1.6 * far + ${FIELD}.0 * page.out_.w) { continue; }
     let to = atomicAdd(&opened, 1u); if (to >= 64u) { break; }
     nodes[1u + 3u * to] = vec4f(m, half_); nodes[2u + 3u * to] = vec4f(normalize(on), far); nodes[3u + 3u * to] = vec4f(counts, fract(reaches[o + 2u].w) / 0.2 - 1.0, 0.0, 0.0);
   }
@@ -320,7 +329,7 @@ var<workgroup> opened: atomic<u32>;
 }
 // How much of the water off a mouth is still the river's: a jet that widens as
 // it runs out over the sea and is carried off along the shore. The sea thins it
-// little by little, but it keeps an edge of its own, which the eddies roll up,
+// little by little, and the deeper the more, but it keeps an edge of its own, which the eddies roll up,
 // the further out the wider.
 @compute @workgroup_size(8, 8) fn plumes(@builtin(global_invocation_id) id: vec3u) {
   let count = u32(nodes[0].x); if (count == 0u || any(id.xy >= vec2u(${FIELD}u))) { return; }
@@ -334,8 +343,14 @@ var<workgroup> opened: atomic<u32>;
     let m = nodes[1u + 3u * i]; let on = nodes[2u + 3u * i]; let more = nodes[3u + 3u * i]; let q = (P - m.xyz) * world.R; let r = length(q); if (r > 1.6 * on.w) { continue; }
     let x0 = dot(q, on.xyz); let stir = clamp(x0, 0.0, on.w) * smoothstep(0.0, 4.0 * m.w + 40.0, x0); let x = x0 + stir * (0.34 * g1 + 0.20 * g2);
     // (near the mouth, and inland of it, it is known how far off the river is, whose bed winds)
-    let past = max(x, 0.0); let y = abs(dot(q, cross(d, on.xyz)) - more.y * 0.45 * past * past / on.w + stir * (0.40 * f1 + 0.27 * f2 + 0.12 * f3 + 0.05 * f4)); let wide = 1.2 * m.w + 0.32 * past; let off = min(y - m.w - 4.0 * min(x0, 0.0), river + 0.1 * past + 2e3 * smoothstep(0.3, 0.9, river / (60.0 + 3.0 * m.w)));
-    let thin = (1.0 - smoothstep(0.30 * on.w, on.w, past)) / (1.0 + past / (12.0 * m.w + 80.0)); let edge = 1.0 - smoothstep(0.12 * wide, 0.95 * wide + 12.0, off);
+    let past = max(x, 0.0); let y = abs(dot(q, cross(d, on.xyz)) - more.y * 0.45 * past * past / on.w + stir * (0.40 * f1 + 0.27 * f2 + 0.12 * f3 + 0.05 * f4)); let wide = 1.2 * m.w + 0.32 * past;
+    // (inland what lies under the sea is the bed of some other river, which brings
+    // nothing, and any bed may wind on for miles under the sea, its own as well)
+    let under = field[o + 2u].w - h; let away = smoothstep(1.5 * m.w + 20.0, 6.0 * m.w + 150.0, r);
+    let drowned = max(max(smoothstep(0.6, 1.6, under) * smoothstep(0.0, 4.0 * m.w + 40.0, -x0), smoothstep(1.0, 3.0, under) * away), smoothstep(4.0 * m.w + 60.0, 16.0 * m.w + 300.0, past));
+    let alive = (1.0 - smoothstep(0.0, m.w + 20.0, river)) * (1.0 - smoothstep(1.5, 3.5, under)); let deep = max(-1.5 - h, 0.0) * (1.0 - alive);
+    let off = min(y - m.w - 4.0 * min(x0, 0.0), river + 2e3 * drowned + 0.5 * past + 2e3 * smoothstep(0.3, 0.9, river / (60.0 + 3.0 * m.w)));
+    let thin = (1.0 - smoothstep(0.30 * on.w, on.w, past)) / (1.0 + past / (12.0 * m.w + 80.0)) * pow(5.0 / (5.0 + deep), 2.0); let edge = 1.0 - smoothstep(0.12 * wide, 0.95 * wide + 12.0, off);
     fresh = max(fresh, more.x * thin * edge * (1.0 + 0.18 * f3 * smoothstep(0.0, 6.0 * m.w + 60.0, past)) * (1.0 - smoothstep(1.2 * on.w, 1.6 * on.w, r)));
   }
   if (fresh <= 0.0) { return; }
