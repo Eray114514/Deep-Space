@@ -4,6 +4,7 @@
 //   16 + lot + 0.12 t          a leaf, t along it, and u in metres from its rib
 //   -16 - 4 lot, -80 - 4 lot   a cane, green or last year's, and the turns of bark from its root
 //   8 to 9                     a head
+// (from 128 on it is a leaf of the forest floor: ./great-leaf-wgsl.js)
 // Each part fades to its mean before it is finer than a pixel.
 export const REED_SKIN_WGSL = /* wgsl */`
 struct Reed { texel: vec4f, kind: i32, across: f32, through: f32, at: vec2f, dx: vec2f, dy: vec2f }
@@ -14,7 +15,7 @@ fn reedNoise(p: vec2f) -> f32 {
 }
 // own: what the picture is multiplied by
 fn reedOf(uv: vec2f, du: vec2f, dv: vec2f, picture: vec4f, own: vec3f) -> Reed {
-  var reed: Reed; reed.texel = picture; reed.through = 1.0; reed.kind = select(select(select(0, 3, uv.y >= 7.9), 1, uv.y >= 15.9), 2, uv.y < -11.0);
+  var reed: Reed; reed.texel = picture; reed.through = 1.0; reed.kind = select(select(select(0, 3, uv.y >= 7.9 && uv.y < 99.0), 1, uv.y >= 15.9 && uv.y < 99.0), 2, uv.y < -11.0);
   let lot = select(floor(uv.y) - 16.0, ceil((-uv.y - 16.0) / 4.0), reed.kind == 2);
   reed.at = vec2f((uv.x - 0.03125) / 0.2018, select((uv.y - 16.0 - lot) / 0.12, (uv.y + 15.95 + 4.0 * lot) * 2.0000, reed.kind == 2));
   let scale = vec2f(4.955, select(8.333, 2.0000, reed.kind == 2)); reed.dx = vec2f(du.x, dv.x) * scale; reed.dy = vec2f(du.y, dv.y) * scale;
@@ -55,6 +56,9 @@ fn reedOf(uv: vec2f, du: vec2f, dv: vec2f, picture: vec4f, own: vec3f) -> Reed {
     colour *= (1.0 - 0.42 * ring) * (1.0 - 0.28 * under); colour += glow * vec3f(0.55, 0.52, 0.34) * collar;
     // dark and green where the water has been at it
     colour = mix(colour, colour * vec3f(0.42, 0.44, 0.40), (1.0 - smoothstep(0.76, 0.98, arc + 0.09 * own_)));
+    // (it stands 0.14 deep in the ground: for a hand over that the mud has dried on it, unevenly, and it is dark in there)
+    let mud = 1.0 - smoothstep(0.17, 0.30, arc + 0.10 * (reedNoise(vec2f(reed.at.x * 700.0 + 3.0 * lot, arc * 30.0)) - 0.5) - 0.05 * own_);
+    colour = mix(colour, glow * vec3f(0.34, 0.24, 0.16), 0.9 * mud);
     reed.through = 0.4;
   }
   reed.texel = vec4f(colour / max(own, vec3f(0.0001)), 1.0);

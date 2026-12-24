@@ -178,8 +178,8 @@ function skirts({ wide, high, skirts: many, mop, sheaths, fringe, long, tall, ri
   // What the heap is seen to be made of: leaves close side by side all round it, that come up out of the mud,
   // each a little nearer in than the next or further out, and are lost under those over them. The heap goes under behind them.
   for (let i = 0; i < fringe; i++) {
-    const a = (i + 0.9 * random()) / fringe * 2 * Math.PI, foot = wide * out(a) * (1.27 + 0.42 * random() ** 1.5), rise = high * up(a) * (0.95 + 0.40 * random()) + 0.045, run = foot - wide * out(a) * (0.52 + 0.24 * random());
-    all.push({ ...stem([Math.cos(a) * foot, Math.sin(a) * foot], a + Math.PI + 1.1 * (random() - 0.5), { long: Math.hypot(rise, run), wide: Math.min(0.044, 2.1 * ribbon + 0.006) * (0.7 + 0.7 * random()), up: -0.045, lean: Math.atan2(run, rise), bend: 0, twist: 0.7 * (random() - 0.5), profile: (t) => 1 - t, kind: SKIRT, steps: [1] }) });
+    const a = (i + 0.9 * random()) / fringe * 2 * Math.PI, foot = wide * out(a) * (1.27 + 0.42 * random() ** 1.5), rise = high * up(a) * (0.95 + 0.40 * random()) + 0.075, run = foot - wide * out(a) * (0.52 + 0.24 * random());
+    all.push({ ...stem([Math.cos(a) * foot, Math.sin(a) * foot], a + Math.PI + 1.1 * (random() - 0.5), { long: Math.hypot(rise, run), wide: Math.min(0.044, 2.1 * ribbon + 0.006) * (0.7 + 0.7 * random()), up: -0.075, lean: Math.atan2(run, rise), bend: 0, twist: 0.7 * (random() - 0.5), profile: (t) => Math.min(1, 0.12 + 2.6 * t) * (1 - t) * 1.45, kind: SKIRT, steps: [3] }) });
   }
   return all;
 }
@@ -257,10 +257,11 @@ function mesh(ribbons, total, fewest, shade, level, base) {
         x += Math.sin(before) * c * step; z += Math.sin(before) * s * step; y += Math.cos(before) * step;
       }
       past = t;
-      const low = kind === SKIRT || kind === THATCH ? Math.max(y, -0.05) : Math.max(y, 0.004), half = 0.5 * wide * profile(t), n = r.flat?.face ?? [-Math.cos(angle) * c, Math.sin(angle), -Math.cos(angle) * s];
+      const low = kind === SKIRT || kind === THATCH ? Math.max(y, -0.08) : Math.max(y, 0.004), tip = k === segments && 0.5 * wide * profile(t) < 1e-4, fine = tip && level < 2 && (kind === LIVE || kind === DEAD), half = fine ? 2e-5 : 0.5 * wide * profile(t), n = r.flat?.face ?? [-Math.cos(angle) * c, Math.sin(angle), -Math.cos(angle) * s];
       const sx = r.flat?.side[0] ?? -s * Math.cos(turn) + c * Math.sin(turn), sz = r.flat?.side[2] ?? c * Math.cos(turn) + s * Math.sin(turn);
       box.expandByPoint(p.set(x, low, z));
-      const end = k === segments && half < 1e-4, along = r.at === undefined ? (kind === LEAFLET ? 0.999 * t : t) : Math.max(1, Math.round(64 * t)) + 0.999 * r.at, a = put(x, low, z, n, along, -half, rank, sx, sz, r.root), b = end ? a : put(x, low, z, n, along, half, rank, sx, sz, r.root);
+      // (a tip near by has two corners, that the shader keeps most of a pixel apart: it would be a row of dots)
+      const end = tip && !fine, along = r.at === undefined ? (kind === LEAFLET ? 0.999 * t : t) : Math.max(1, Math.round(64 * t)) + 0.999 * r.at, a = put(x, low, z, n, along, -half, rank, sx, sz, r.root), b = end ? a : put(x, low, z, n, along, half, rank, sx, sz, r.root);
       if (last) { index.push(last[0], last[1], b); if (!end) index.push(last[0], b, a); }
       last = [a, b];
     }
@@ -378,9 +379,20 @@ function driftwood(limbs, sides, rings, shade) {
     for (const [k, way] of [[0, -1], [many, 1]]) {   // its two ends, where it is broken across
       const t = k / many; run(limb, t); n.copy(axis).multiplyScalar(way); p.fromArray(limb.at(t)).addScaledVector(n, limb.torn ? -0.35 * limb.torn : 0.2 * limb.thick(t));
       // (a stub is not hollow)
-      const sound = limb.small ? 0.2 : 0, middle = put(p, n, WOOD, -1, sound, axis), rim = [];
-      for (let s = 0; s <= around; s++) { const o = (first + k * (around + 1) + s) * 3; rim.push(put(q.set(place[o], place[o + 1], place[o + 2]), n, WOOD, -1, sound + limb.thick(t), axis)); }
-      for (let s = 0; s < around; s++) index.push(middle, rim[way > 0 ? s : s + 1], rim[way > 0 ? s + 1 : s]);
+      // Its grain runs out from the middle, so that it is told how far round it is, and further in what is
+      // torn is torn at another height: one flat lid under a ring of teeth is a crown.
+      const sound = limb.small ? 0.2 : 0, r = limb.thick(t), rim = [], inner = [], middle = p.clone(), out = new THREE.Vector3(), round = (s) => -1 - s / around;
+      for (let s = 0; s <= around; s++) { const o = (first + k * (around + 1) + s) * 3; rim.push(put(q.set(place[o], place[o + 1], place[o + 2]), n, WOOD, round(s), sound + r, axis)); }
+      if (limb.torn) for (let s = 0; s <= around; s++) {
+        const o = rim[s] * 3, far = out.set(place[o], place[o + 1], place[o + 2]).sub(middle).dot(n), high = limb.torn * (0.05 + 0.75 * corput((s % around) * 7 + which * 5 + (k ? 11 : 2)) ** 1.6);
+        out.addScaledVector(n, -far).multiplyScalar(0.42 + 0.26 * corput((s % around) * 3 + 5 + which)); a.copy(out).normalize();
+        inner.push(put(q.copy(middle).add(out).addScaledVector(n, high), b.copy(n).multiplyScalar(0.5).addScaledVector(a, 0.85).normalize(), WOOD, round(s), sound + 0.55 * r, axis));
+      }
+      for (let s = 0; s < around; s++) {
+        const [u, v] = way > 0 ? [s, s + 1] : [s + 1, s], [e, f] = inner.length ? [inner[u], inner[v]] : [rim[u], rim[v]];
+        if (inner.length) index.push(e, rim[u], rim[v], e, rim[v], f);
+        index.push(put(middle, n, WOOD, round(s + 0.5), sound, axis), e, f);
+      }
     }
   });
   const geometry = new THREE.BufferGeometry(), set = (name, list, size) => geometry.setAttribute(name, new THREE.Float32BufferAttribute(list, size));

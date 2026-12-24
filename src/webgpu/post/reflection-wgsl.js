@@ -50,7 +50,7 @@ fn unpackMirror(bits: u32) -> vec4f {
 // together, as it once was, a wood before the sky left the water a deep blue.)
 fn inPlaceOf(given: vec4f,incoming: vec3f,mirror: f32) -> vec3f {
   let light=vec3f(0.21,0.72,0.07);
-  let woods=incoming*(0.022*(1.0-given.a)*dot(given.rgb,light)/max(dot(incoming,light),1e-5));
+  let woods=incoming*(0.045*(1.0-given.a)*dot(given.rgb,light)/max(dot(incoming,light),1e-5));
   return incoming*mirror-given.rgb*given.a-min(woods,0.6*incoming*mirror);
 }
 // The nearest thing in a cell of the pyramid, or in one pixel (level -1)
