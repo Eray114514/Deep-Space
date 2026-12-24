@@ -1524,9 +1524,16 @@ export class ChunkedLOD {
     lodMorphAttribute.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aLodMorph', lodMorphAttribute);
     if (p.bakeDepth) {
-      geo.setAttribute('aNearPatchPass', new THREE.BufferAttribute(new Float32Array(total), 1));
+      // Ocean grids at the same resolution and level have identical immutable
+      // shell flags and spacing. Keep the WebGL handles local to each VAO.
+      const flags = this.shellFlags ??= new Map();
+      const spacing = this.shellSpacing ??= new Map();
+      if (!flags.has(total)) flags.set(total, new Float32Array(total));
+      geo.setAttribute('aNearPatchPass', new THREE.BufferAttribute(flags.get(total), 1));
       const waterCellMetres = (Math.PI / 2) * p.R / (N * 2 ** node.level);
-      geo.setAttribute('aWaterCell', new THREE.BufferAttribute(new Float32Array(total).fill(waterCellMetres), 1));
+      const key = total + '/' + waterCellMetres;
+      if (!spacing.has(key)) spacing.set(key, new Float32Array(total).fill(waterCellMetres));
+      geo.setAttribute('aWaterCell', new THREE.BufferAttribute(spacing.get(key), 1));
     }
     // Three owns its wrapper per geometry (WebGL disposes it with the VAO).
     // The native renderer can share the immutable index across all tiles.
