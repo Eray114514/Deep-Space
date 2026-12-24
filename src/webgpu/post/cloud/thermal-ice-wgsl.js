@@ -38,7 +38,8 @@ fn iceDensity(q: vec3f, h: f32, footprint: f32, potential: f32, ageStep: f32) ->
   let veil = smoothstep(0.35, 0.75, shear.a * 0.52 + front.b * 0.48);
   let transfer = h + 0.24 * (shear.b - 0.5) + 0.21 * (front.g - 0.5);
   let vertical = smoothstep(0.02, 0.23, h) * (1.0 - smoothstep(0.79, 0.99, h));
-  let humidity = smoothstep(0.25, 0.78, 0.44 * shear.b + 0.32 * front.r + 0.24 * shear.g);
+  // High cloud comes in patches, a few tens of kilometres wide, with clear sky round them.
+  let humidity = smoothstep(0.47, 0.70, 0.40 * shear.b + 0.34 * front.r + 0.26 * shear.g);
   if (vertical * humidity < 0.001) { return 0.0; }
   // Adjacent fallstreaks curl together under a common shear.
   let age = clamp(0.78 - transfer, 0.0, 1.0);
@@ -46,9 +47,9 @@ fn iceDensity(q: vec3f, h: f32, footprint: f32, potential: f32, ageStep: f32) ->
   // Backtrace from the falling crystal to the generating cell. The
   // baked streaks already extend downwind. Reversing the transport here
   // would cancel much of their reach, leaving bright knots seen from above.
-  let veer = 2.92 * (front.a - 0.5) + 1.21 * (front.g - 0.5);
+  let veer = 2.92 * (front.a - 0.5) + 1.21 * (front.g - 0.5) + 1.5 * (shear.g - 0.496);
   let bend = 1.55 * (shear.a - 0.5) - 2.15 * (front.r - 0.5);
-  let highWind = (east * (0.32 + 0.71 * front.r) + pole * veer) * (0.41 + 1.13 * shear.r);
+  let highWind = (east * (0.32 + 0.71 * front.r) + pole * veer) * mix(0.25, 1.4, smoothstep(0.34, 0.64, shear.r));
   let flow = highWind + pole * (age * bend);
   let location = sheet + 19500.0 * (front.bra - 0.5) + 2590.0 * (shear.bgr - 0.5)
     - (25800.0 * drift + 9500.0 * age) * flow;
@@ -67,7 +68,7 @@ fn iceDensity(q: vec3f, h: f32, footprint: f32, potential: f32, ageStep: f32) ->
     + 480.0 * (twist.rgb - 0.5), z, mix(width, coarse, 0.48), radius);
   let hazy = smoothstep(0.37, 0.76, 0.56 * shear.r + 0.24 * front.b + 0.20 * wind.a);
   let haze = veil * (0.10 + 0.41 * hazy) * (0.06 + wind.a) * (0.51 + 0.45 * twist.r)
-    * smoothstep(0.04, 0.68, z);
+    * smoothstep(0.04, 0.68, z) * 0.6;
   let formation = smoothstep(0.26, 0.81, veil * 0.51 + 0.49 * shear.b);
   let share = potential * humidity * vertical * (0.600 + 0.800 * formation);
   // A veil spreads near the heads, across the wind that carried the
@@ -83,24 +84,32 @@ fn iceDensity(q: vec3f, h: f32, footprint: f32, potential: f32, ageStep: f32) ->
     cloudRotate2(location + 1430.0 * (wind.rgb - 0.5)) / 3420.0
       + 0.142 * (twist.rgb - 0.5), thermalLod(coarse, 3250.0));
   let edge = smoothstep(0.29, 0.69, 0.36 * twist.r + 0.27 * fibre.r + 0.37 * wind.g);
-  let fibreShear = (front.bra - 0.5) * 17952.0 + (shear.bgr - 0.5) * 2703.0;
+  // (their own lines bend from one patch to the next, run together and part again)
+  let fibreShear = (front.bra - 0.5) * 17952.0 + (shear.bgr - 0.5) * vec3f(2703.0, 17000.0, 2703.0);
   let bundleAt = sheet + fibreShear + 0.148 * (location - sheet)
     + 370.0 * (z - 0.5) * up;
   let rail = bundleAt * vec3f(0.099, 1.0, 0.099) + 59.8 * (twist.arg - 0.5)
-    + 110.8 * (wind.brg - 0.5);
+    + vec3f(1500.0, 4200.0, 1500.0) * (wind.brg - 0.5);
   let thread = textureSampleLevel(uNoise, sNoise,
     cloudRotate1(rail) / 4581.4 + 0.041 * (fibre.abr - 0.5), thermalLod(width, 3686.0));
-  let strands = smoothstep(0.31, 0.79, 0.41 * thread.g + 0.30 * thread.r + 0.29 * fibre.r);
+  // Fine long threads in one place, short tufts or a broken web in the next.
+  let tufted = smoothstep(0.34, 0.55, 0.6 * front.a + 0.4 * shear.r);
+  let strands = mix(smoothstep(0.31, 0.79, 0.41 * thread.g + 0.30 * thread.r + 0.29 * fibre.r),
+    1.25 * smoothstep(0.38, 0.68, 0.42 * twist.r + 0.36 * fibre.g + 0.22 * fibre.r), tufted);
+  // They come in locks: each begins and ends where it will, with clear air beside it.
+  // (and a thread has no more than a few miles before the ice gives out)
+  let locks = mix(0.12, 1.3, smoothstep(0.36, 0.64, 0.6 * wind.g + 0.4 * twist.r))
+    * mix(0.12, 1.5, smoothstep(0.38, 0.60, 0.6 * shear.a + 0.4 * shear.b));
   // Stretch fine wisps along the same flow as the falling crystals,
   // breaking up broad veils without stamping another row of heads.
   let fibres = textureSampleLevel(uDetailNoise, sDetailNoise,
     cloudRotate1(rail * vec3f(0.67, 1.0, 0.67)) / 4023.3
       + 0.07 * (twist.gbr - 0.5), thermalLod(width, 4023.3));
   let bundle = 0.53 * fibres.g + 0.47 * fibres.r;
-  let ribs = 0.398 + 1.540 * smoothstep(0.33, 0.71, bundle);
-  let stems = mix(0.04, 1.19, edge) * (0.31 + 1.91 * strands) * ribs;
+  let ribs = mix(0.398 + 1.540 * smoothstep(0.33, 0.71, bundle), 1.0, 0.7 * tufted);
+  let stems = mix(0.04, 1.19, edge) * (0.16 + 2.1 * strands * mix(strands, 1.0, tufted)) * ribs * locks;
   let wave = smoothstep(0.32, 0.79, 0.56 * wind.r + 0.33 * twist.g + 0.11 * fibre.r);
-  let spray = wave * spread * (0.08 + 1.09 * strands);
+  let spray = wave * spread * (0.08 + 1.09 * strands) * locks;
   let vapour = 0.047 * haze + 0.262 * spray;
   let crystals = 1.241 * plume * (0.16 + 0.76 * shear.r) * stems;
   return share * (vapour + crystals);
