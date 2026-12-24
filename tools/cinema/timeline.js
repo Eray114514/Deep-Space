@@ -1,3 +1,4 @@
+import { flockSettings } from '../../src/life/flock.js';
 import { makeRng } from '../../src/rng.js';
 
 const finite = Number.isFinite;
@@ -65,9 +66,11 @@ export function timeline(s, seed = 'cinema') {
   check(Number.isInteger(s.planet ?? 0) && (s.planet ?? 0) >= 0, 'planet');
   check(vec(s.dir) && Math.hypot(...s.dir) > 0, 'direction');
   check(['ground','sea','plane'].includes(s.above ?? 'ground'), 'height reference');
-  check(['surface','ship','station'].includes(s.relative ?? 'surface'), 'camera reference');
+  check(['surface','ship','station','flock'].includes(s.relative ?? 'surface'), 'camera reference');
   check(s.station === undefined || Number.isInteger(s.station) && s.station >= 0, 'station');
-  check(['angles','sun','motion','ship','station'].includes(s.look ?? 'angles') || vec(s.look), 'look');
+  check(['angles','sun','motion','ship','station','flock'].includes(s.look ?? 'angles') || vec(s.look), 'look');
+  check(s.flock || (s.look!=='flock' && s.relative!=='flock'), 'missing flock');
+  if (s.flock!==undefined) flockSettings(s.flock, seed);
   check(s.ship || (s.look !== 'ship' && s.relative !== 'ship'), 'missing ship');
   check(s.pad === undefined || typeof s.pad === 'boolean' && (!s.pad || s.ship), 'landing pad');
   check(s.clouds === undefined || typeof s.clouds === 'boolean', 'cloud visibility');

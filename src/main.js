@@ -10002,7 +10002,7 @@ function updateFrame(rafTs) {
   const volumeMist = jumpCloudPass?.enabled && jumpCloudPass.activePlanet === nearest
     ? jumpCloudPass.listenerDensity : environmentState.cloudDensity;
   planetLife?.update(nearest, weatherHeight, envUnderwater ? null : activeWeather, celestialClock.hours,
-    nav.pos, camera, ship.group, flightSpd, state === 'walk', Boolean(shot || photoMode.active), walkCtl.running, jumpCloudPass, treesNear);
+    nav.pos, camera, ship.group, flightSpd, state === 'walk', Boolean(shot || photoMode.active), walkCtl.running, jumpCloudPass, treesNear, shot);
   const rain = weatherEffects.rainFx;
   const shelter = rain.bindShip(ship, rain.group.visible && ship.group.position.lengthSq() < 96 * 96
     ? getShipCollisionShape(ship) : null, aboardWeather && state !== 'walk');
@@ -10748,6 +10748,7 @@ function streamOpening() {
 }
 if (parallelOpening) setTimeout(streamOpening, 8);
 if (captureDriver) Object.assign(captureDriver, {
+  migration: planetLife?.layers.goose,
   updateFrame, renderWorldFrame, clock, celestialClock, universe, nav, camera, ship,
   scatter, pendingChunks, flushChunkQueue, geometryPages,
 });
