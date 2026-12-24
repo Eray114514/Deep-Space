@@ -249,8 +249,15 @@ export class SurfaceWeapons {
     return this.models[index];
   }
 
-  prewarmModels() {
+  async prepareModels(yieldStep) {
     for (let i = 0; i < SURFACE_WEAPONS.length; i++) {
+      if (!this.models[i]) await yieldStep();
+      this.prewarmModels(i, i + 1);
+    }
+  }
+
+  prewarmModels(first = 0, end = SURFACE_WEAPONS.length) {
+    for (let i = first; i < end; i++) {
       const m = this.ensureModel(i);
       m.group.visible = i === this.index;
     }

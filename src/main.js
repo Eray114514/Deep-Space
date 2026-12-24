@@ -827,8 +827,7 @@ function prewarmLoadedShipPipelines() {
   });
 }
 
-function prewarmWeaponAndPostPipelines() {
-  if (startupPrewarmExpired) return;
+function prewarmPostPipelines() {
   const signal = startupCompile.signal;
   const isCurrent = () => !startupPrewarmExpired && !loadingCleared;
   postPipelinesWarmPending = true;
@@ -837,6 +836,13 @@ function prewarmWeaponAndPostPipelines() {
   }).finally(() => {
     postPipelinesWarmPending = false;
   });
+}
+
+async function prewarmGameplayPipelines() {
+  if (startupPrewarmExpired) return;
+  const signal = startupCompile.signal;
+  const isCurrent = () => !startupPrewarmExpired && !loadingCleared;
+  if (!parallelOpening) prewarmPostPipelines();
   prewarmVoyageWake(isCurrent);
   // Warm sky sprites and star/Milky Way backdrop on all tiers so spool camera
   // turns never link SpriteMaterial or backdrop shaders mid-frame.
@@ -866,11 +872,14 @@ function prewarmWeaponAndPostPipelines() {
   });
 
   if (QUALITY_LOW && isSoftwareWebGL(renderer)) return;
+  if (parallelOpening) await yieldOpening();
   if (!weaponPipelinesWarmed && !weaponPipelinesWarmPending && surfaceWeapons?.rig) {
     weaponPipelinesWarmPending = true;
     const warmWeapons = async () => {
+      if (parallelOpening) await weaponModels;
+      if (!isCurrent()) return;
       await nodePipeline.prepare(() => {
-        if (!isSoftwareWebGL(renderer)) surfaceWeapons.prewarmModels();
+        if (!parallelOpening && !isSoftwareWebGL(renderer)) surfaceWeapons.prewarmModels();
         const rigVis = surfaceWeapons.rig.visible;
         const lightVis = surfaceWeapons.lighting?.root?.visible;
         const prevModelVis = surfaceWeapons.models.map((m) => m?.group?.visible ?? false);
@@ -971,6 +980,7 @@ function prewarmWeaponAndPostPipelines() {
     });
   }
 
+  if (parallelOpening) await yieldOpening();
   if (skydiveCtl?.rig?.root) {
     void nodePipeline.prepare(() => {
       const rootVis = skydiveCtl.rig.root.visible;
@@ -1177,6 +1187,7 @@ function prewarmWeaponAndPostPipelines() {
       ...(RENDER_LOOK_NEXT ? [[SHIP_INTERIOR_LAYER, 'writeBuffer']] : []),
     ];
     for (const [layer, buffer] of shipVariants) {
+      if (parallelOpening) await yieldOpening();
       void nodePipeline.prepare(() => {
         configureShipForegroundLightingLayers();
         const foreground = ship.foregroundOnly, sunVisible = sunShadow.visible;
@@ -1712,6 +1723,7 @@ function prepareRainFrame(dt, body) {
   return rainFrame;
 }
 const [shipModel, shipProbes] = await shipAssets;
+if (parallelOpening) await yieldOpening();
 const ship = new Ship(scene, {
   model: shipModel,
   probes: shipProbes,
@@ -1840,6 +1852,11 @@ voyageVeil.steps = { performance: 14, balanced: 22, ultra: 38 }[QUALITY_PROFILE.
 const voyageStars = createVoyageStars(scene);
 voyageStars.steps = { performance: 32, balanced: 52, ultra: 76 }[QUALITY_PROFILE.id] || 60;
 nodePipeline.setVoyageShell(ship.wake.shell);
+if (parallelOpening) {
+  await yieldOpening();
+  prewarmPostPipelines();
+  await yieldOpening();
+}
 const veilSuns = [];
 portalView = new PortalView({
   mainCamera: camera,
@@ -1897,6 +1914,10 @@ const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
   onEvent: (type, data, def) => audio.weaponEvent(type, data, def),
   renderer,
 });
+// Build the viewmodels while trees and roots are still in workers. Their
+// canvas readbacks would otherwise wait behind all the world uploads.
+const weaponModels = parallelOpening ? surfaceWeapons.prepareModels(yieldOpening) : null;
+weaponModels?.catch(() => {}); // warmWeapons reports failures after setup.
 // HALCYON survey units (quadruped dog and drone, patrol-only) share the
 // surface procedural material library; prewarmed in idle time (below).
 const surveyUnits = new SurveyUnits({
@@ -10662,9 +10683,11 @@ if (bootstrapSurfacePlanet && universe.system?._specs?.length > universe.system.
 if (bootstrapSurfacePlanet && !bootstrapSurfacePlanet.isGasGiant) {
   nodePipeline.setActiveAtmosphere(bootstrapSurfacePlanet, nav.pos);
   await homeTrees;
+  if (parallelOpening) await yieldOpening();
   scatter.setPlanet(bootstrapSurfacePlanet);
   for (const mesh of Object.values(scatter.meshes)) mesh.visible = false;
   if (FARFLORA) farFlora.setPlanet(bootstrapSurfacePlanet);
+  if (parallelOpening) await yieldOpening();
   if (farFlora.meshes) for (const mesh of farFlora.meshes) mesh.visible = false;
   if (QUALITY_LOW) {
     renderer.debug.checkShaderErrors = qs.get('shaderchecks') === '1';
@@ -10677,7 +10700,7 @@ if (volumePass && bootstrapSurfacePlanet) {
   nodePipeline.primeCloudPrograms?.({ origin: nav.pos });
 }
 skydiveCtl.prepareRig();
-prewarmWeaponAndPostPipelines();
+await prewarmGameplayPipelines();
 prewarmLoadedShipPipelines();
 // Submit all queued async shader compilations onto ANGLE C++ worker threads
 // BEFORE building the remaining secondary bodies so JS and FXC run in parallel!
