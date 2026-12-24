@@ -8,6 +8,7 @@ import { SEA_LIFT } from '../../post/common/depth-wgsl.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 import { COVERAGE_RAMP } from '../../../cloud/weather-atlas.js';
 import { cloudShadeLayout, cloudShadeWGSL, shadeSlots } from '../../post/cloud/cloud-shade-wgsl.js';
+import { oval } from '../../../life/night.js';
 import { rainFilmWGSL } from './rain-film-wgsl.js';
 // applyWaterWaves, MeshPhysicalMaterial. Translation sources: water-regional-
 // wave-field ordinary and tidal .active.vert/.active.frag.
@@ -24,7 +25,7 @@ import { GROUND_LOOKUP } from '../ground-pages-wgsl.js';
 import { SILTY } from '../../../landform/channel.js';
 
 const OCEAN_LAYOUT = [
-  ['uFilm', 'vec4f'], ['uDeckEye', 'vec4f'], ['uDeckShell', 'vec2f'], ['uGroundPage', 'vec4f'],
+  ['uAurora', 'vec4f'], ['uFilm', 'vec4f'], ['uDeckEye', 'vec4f'], ['uDeckShell', 'vec2f'], ['uGroundPage', 'vec4f'],
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'],
   ['metalness', 'f32'], ['ior', 'f32'], ['specularIntensity', 'f32'], ['specularColor', 'vec3f'], ['fog', 'f32'],
   ['uTime', 'f32'], ['uSunDir', 'vec3f'],
@@ -515,6 +516,7 @@ fn shoreHorizon(ray: vec3f, elevation: f32, distanceToEye: f32) -> f32 {
     * (1.0 - smoothstep(1600.0, 3400.0, distanceToEye));
 }
 ${rainFilmWGSL}
+${oval}
 fn waterCloud(localDirection: vec3f) -> f32 {
   let cd = U.uCloudMat * normalize(localDirection);
   var cloudCover: f32 = weatherAtlasSample(uCloudTex, cd).r;
@@ -614,6 +616,14 @@ fn surfaceWaterReflectedSky(localPos: vec3f, rDir: vec3f, variance: f32, inshore
     let nightSkyRefl = mix(vec3f(0.022, 0.038, 0.076), vec3f(0.008, 0.015, 0.034), pow(muR, 0.55))
       * (0.55 + 2.2 * U.air_uMoonEnergy + 1.8 * U.air_uNightSkyEnergy) * (1.0 - 0.92 * smoothstep(30000.0, 400000.0, length(vViewPosition)));
     skyRadiance += (nightSkyRefl + U.air_uMoonColor * moonRefl * U.air_uMoonEnergy * 4.5) * nightWater;
+  }
+  if (U.uAurora.x > 0.001 && muR > 0.0) {
+    let v = radial * U.uAurora.w;
+    let b = dot(v, rDir);
+    let at = normalize(v + rDir * (sqrt(b * b + 2.2 * U.uAurora.w + 1.21) - b));
+    let delta = asin(abs(at.y)) - curtainLatitude(atan2(at.z, at.x), U.uAurora);
+    let band = exp(-680.0 * delta * delta) + 0.66 * exp(-620.0 * (delta - 0.063) * (delta - 0.063));
+    skyRadiance += vec3f(0.012, 0.084, 0.051) * (band * U.uAurora.x * (1.0 - reflCloud) * smoothstep(0.0, 0.15, muR));
   }
   return max(vec3f(0.0), skyRadiance);
 }
@@ -1339,6 +1349,7 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
         uDeckEye: { get value() { return mat.userData.reflectionGrid?.origin ?? emptyEye; } },
         uDeckShell: { get value() { return mat.userData.reflectionGrid?.shell ?? emptyShell; } },
         ...uniforms, uFilm: weatherFilm.uFilm,
+        uAurora: { get value() { return planet?.aurora ?? emptyEye; } },
         uGroundPage: { get value() { return ground()?.params ?? emptyEye; } },
         uGround: { get value() { return ground()?.atlas?.map; } },
         uGroundTable: { get value() { return ground()?.tableMap; } },

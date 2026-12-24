@@ -1,6 +1,7 @@
 import { Group } from 'three';
 import { oceanSeconds } from '../ocean-clock.js';
 import { V, ramp } from './field.js';
+import { Night } from './night.js';
 import { Optics } from './optics.js';
 import { Air } from './air.js';
 import { Birds } from './birds.js';
@@ -21,8 +22,9 @@ export class PlanetLife {
     if (this.enabled.has('birds')) this.layers.birds = new Birds(this.root);
     if (this.enabled.has('insects')) this.layers.insects = new Insects(this.root);
     if (this.enabled.has('air')) this.layers.air = new Air(this.root);
+    if (this.enabled.has('aurora') || this.enabled.has('meteor')) this.night = new Night(this.root);
     if (['rainbow','halo','glory'].some(x=>this.enabled.has(x))) this.optics = new Optics(scene);
-    if (Object.keys(this.layers).length || this.optics) scene.add(this.root);
+    if (Object.keys(this.layers).length || this.night || this.optics) scene.add(this.root);
     this.eye = new V();
     this.up = new V();
     this.ship = new V();
@@ -37,6 +39,7 @@ export class PlanetLife {
 
   update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false, clouds = null) {
     this.root.visible = false;
+    this.night?.hide();
     if (!p || !weather || !(p.atmoDensity > 0.02) || p.isGasGiant || !this.enabled.size) return;
     this.p = p;
     this.clouds = clouds;
@@ -67,6 +70,7 @@ export class PlanetLife {
     this.hasShip = ship.visible;
     this.root.visible = true;
     this.optics?.update(this);
+    this.night?.update(this);
     for (const name in this.layers) {
       const layer = this.layers[name];
       if (this.enabled.has(name)) layer.update(this);
