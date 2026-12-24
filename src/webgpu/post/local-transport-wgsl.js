@@ -149,14 +149,18 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
   // neighbour nor its own past, and show the pattern its rays are started in.
   let water=guidesWater(g);
   let strict=select(100.0,6.0,water);
-  for (var i=0u;i<select(4u,8u,water);i++) {
-    let d=array<vec2i,8>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1),vec2i(-1,-1),vec2i(1,-1),vec2i(-1,1),vec2i(1,1))[i];
+  // Between leaves a mirrored sight finds the sky or a leaf, one frame this and the
+  // next that. Held to the pixels right beside it, its past would be cut back to
+  // whichever they all show just now, in squares: water asks a wider ring as well.
+  for (var i=0u;i<select(4u,16u,water);i++) {
+    let d=array<vec2i,16>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1),vec2i(-1,-1),vec2i(1,-1),vec2i(-1,1),vec2i(1,1),
+      vec2i(-3,-1),vec2i(3,1),vec2i(1,-3),vec2i(-1,3),vec2i(-3,2),vec2i(3,-2),vec2i(2,3),vec2i(-2,-3))[i];
     let at=clamp(px+d,vec2i(0),vec2i(textureDimensions(raw))-1);
     let q=textureLoad(raw,at,0);
     let neighbor=textureLoad(guide,at,0);
     if (neighbor.a==0.0) { continue; }
     let w=smoothstep(select(0.82,0.70,water),select(0.98,0.94,water),dot(n,octDecode(neighbor.xy)))*exp2(-strict*abs(q.a-v.a)-20.0*abs(neighbor.z-g.z)-select(12.0,1000.0,water)*abs(neighbor.a-g.a));
-    sum+=w*q.rgb; weight+=w;
+    let share=select(0.45,1.0,i<8u); sum+=share*w*q.rgb; weight+=share*w;
     if (w>0.15) {lo=min(lo,q.rgb); hi=max(hi,q.rgb);}
   }
   var current=vec4f(mix(v.rgb,sum/weight,select(0.4+0.38*g.z,0.9,water)),v.a);
