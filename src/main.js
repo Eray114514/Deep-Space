@@ -100,7 +100,6 @@ import { ShipRadioUI } from './radio-ui.js';
 import { StarMap } from './starmap.js';
 import './walkdial.js';
 import { SpacePortal, lanePortalProfile, lanePortalSize } from './portal/space-portal.js';
-import { WarpConduit } from './warp-conduit.js';
 import { manualCrossing } from './portal/navigation.js';
 import { PortalView } from './portal/portal-view.js';
 import { SurfaceWeapons, SURFACE_WEAPONS, isSoftwareWebGL } from './surface-weapons.js';
@@ -793,7 +792,7 @@ function prewarmLoadedShipPipelines() {
   void prepare().then(() => {
     if (!startupPrewarmExpired) {
       shipPipelinesWarmed = true;
-      if (typeof prewarmWarpConduitWithShipLights === 'function') prewarmWarpConduitWithShipLights();
+      if (typeof prewarmVoyageWake === 'function') prewarmVoyageWake();
     }
   }).catch(error => {
     if (!startupPrewarmExpired) console.warn('ship pipeline prewarm failed', error);
@@ -813,9 +812,7 @@ function prewarmWeaponAndPostPipelines() {
   }).finally(() => {
     postPipelinesWarmPending = false;
   });
-  // The conduit programs are linked during loading, never on the
-  // first frame of a warp or a pulse.
-  prewarmWarpConduitWithShipLights(isCurrent);
+  prewarmVoyageWake(isCurrent);
   // Warm sky sprites and star/Milky Way backdrop on all tiers so spool camera
   // turns never link SpriteMaterial or backdrop shaders mid-frame.
   void nodePipeline.prepare(() => {
@@ -1172,37 +1169,27 @@ function prewarmWeaponAndPostPipelines() {
   }
 }
 
-function prewarmWarpConduitWithShipLights(isCurrent = () => !startupPrewarmExpired) {
-  if (startupPrewarmExpired) return;
+// Drawn on the ship's own layer. Linked while loading, never on the jump.
+function prewarmVoyageWake(isCurrent = () => !startupPrewarmExpired) {
+  const wake = ship.wake?.mesh;
+  if (startupPrewarmExpired || !wake) return;
   const signal = startupCompile.signal;
   void nodePipeline.prepare(() => {
     configureShipForegroundLightingLayers();
-    const group = warpConduit.group;
-    const visible = [group.visible, ...group.children.map((child) => child.visible)];
-    const conduitCamera = camera.clone();
-    conduitCamera.layers.set(SHIP_FOREGROUND_LAYER);
-    group.visible = true;
-    for (const child of group.children) child.visible = true;
-    // The voyage's wake draws on the same layer and must not hitch the jump.
-    const wake = ship.wake?.mesh, wakeShown = wake?.visible;
-    if (wake) wake.visible = true;
+    const { visible } = wake, view = camera.clone();
+    view.layers.set(SHIP_FOREGROUND_LAYER);
     const target = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    wake.visible = true;
     try {
       renderer.setRenderTarget(nodePipeline.composer.readBuffer);
-      const foreground = Promise.all([group, wake].filter(Boolean)
-        .map(object => compilePrograms(renderer, object, conduitCamera, scene, { signal })));
-      if (!warpConduit.lowVolume) return foreground;
-      renderer.setRenderTarget(warpConduit.fogTarget);
-      return Promise.all([foreground, compilePrograms(renderer, warpConduit.lowVolume, conduitCamera, null, { signal })]);
+      return compilePrograms(renderer, wake, view, scene, { signal });
     } finally {
       renderer.setRenderTarget(target, face, mip);
-      group.visible = visible[0];
-      group.children.forEach((child, i) => { child.visible = visible[i + 1]; });
-      if (wake) wake.visible = wakeShown;
+      wake.visible = visible;
     }
-  }, { signal, label: 'warp-conduit', isCurrent }).catch((error) => {
-    if (!startupPrewarmExpired) console.warn('warp conduit prewarm failed', error);
+  }, { signal, label: 'voyage-wake', isCurrent }).catch((error) => {
+    if (!startupPrewarmExpired) console.warn('voyage wake prewarm failed', error);
   });
 }
 
@@ -1329,7 +1316,6 @@ const gradePass_ = nodePipeline.grade;
 let usePost = qs.get('post') !== '0';
 let riftPortal = null;
 let portalView = null;
-let warpConduit = null;
 let pipelineResizePending = false;
 let pendingRenderDpr = null;
 let pendingViewportResize = false;
@@ -1356,7 +1342,6 @@ function sizePost(force = false) {
   nodePipeline.setSize(window.innerWidth, window.innerHeight, renderDpr, useFsr ? displayDpr() : renderDpr);
   setStarflowViewport(window.innerWidth * renderDpr, window.innerHeight * renderDpr);
   portalView?.setSize(window.innerWidth, window.innerHeight, renderDpr);
-  warpConduit?.setSize(window.innerWidth * renderDpr, window.innerHeight * renderDpr, renderDpr);
   pipelineResizePending = false;
   return true;
 }
@@ -1817,17 +1802,12 @@ const skydiveCtl = new SkydiveController(renderer.domElement, scene, {
   },
 });
 riftPortal = new SpacePortal(lanePortalProfile());
-// The warp conduit is real geometry on the ship's foreground layer: drawn
-// after the world and its post effects, depth-tested against the hull.
-warpConduit = new WarpConduit({ radius: 220, layer: SHIP_FOREGROUND_LAYER, quality: QUALITY_LOW ? 'low' : 'medium' });
-scene.add(warpConduit.group);
 const voyageVeil = createVoyageVeil(scene);
 voyageVeil.steps = { performance: 14, balanced: 22, ultra: 38 }[QUALITY_PROFILE.id] || 30;
 const voyageStars = createVoyageStars(scene);
 voyageStars.steps = { performance: 32, balanced: 52, ultra: 76 }[QUALITY_PROFILE.id] || 60;
 nodePipeline.setVoyageShell(ship.wake.shell);
 const veilSuns = [];
-warpConduit.setSize(window.innerWidth * renderDpr, window.innerHeight * renderDpr, renderDpr);
 portalView = new PortalView({
   mainCamera: camera,
   // Full resolution: at the crossing the two views trade their cloud
@@ -2488,31 +2468,8 @@ function starBeacons({ from, far }) {
 
 // Push the channels into starflow, the transit pass and the hull light. Runs
 // after the camera pose is final for this frame.
-const conduitFrame = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
-const CONDUIT_FORWARD = new THREE.Vector3(0, 0, -1);
-const conduitBend = new THREE.Vector2();
-
 function applyTransitVisuals(dt = 1 / 60) {
   const ch = transitChannels;
-  // Only a formed passage contains luminous dust. Both drives work on the
-  // same depth-tested stars and refract the actual unobstructed view.
-  const k = warpConduit.scale;
-  const speed = ch.speed * 4000 * k;
-  const phase = warpConduit.travel / warpConduit.radius;
-  const bend = ch.conduitEnter * (1 - ch.conduitExit);
-  conduitBend.set(.115 * Math.sin(phase * .016) + .035 * Math.cos(phase * .027),
-    .075 + .064 * Math.cos(phase * .018)).multiplyScalar(bend);
-  conduitFrame.position.copy(camera.position);
-  if (warpTransit || transitHold) conduitFrame.quaternion.copy(nav.quat);
-  else conduitFrame.quaternion.setFromUnitVectors(CONDUIT_FORWARD, transitAxisWorld);
-  const conduit = warpConduit.update(dt, conduitFrame, {
-    enter: ch.conduitEnter || 0,
-    exit: ch.conduitExit || 0,
-    warp: ch.warp,
-    speed,
-    streak: speed * .012,
-    bend: conduitBend,
-  });
   transitInverseView.copy(camera.quaternion).invert();
   transitAxisView.copy(transitAxisWorld).applyQuaternion(transitInverseView).normalize();
   starflowUniforms.uFlowAxis.value.copy(transitAxisView);
@@ -2523,7 +2480,6 @@ function applyTransitVisuals(dt = 1 / 60) {
   starflowUniforms.uTravel.value.copy(transitAxisView).multiplyScalar(crossing ? crossing.speed * crossing.deep / 60 : 0);
 
   transitEndColor.copy(transitColorA).lerp(transitColorB, ch.colorMix);
-  if (warpConduit.group.visible) warpConduit.setDestinationTint(transitEndColor, .68);
   // Both lights stay in the scene permanently (intensity 0 at rest): toggling
   // visibility would change the light count and recompile every hull program
   // on the first frame of a pulse or warp.
@@ -2532,18 +2488,12 @@ function applyTransitVisuals(dt = 1 / 60) {
   if (ch.hull > 0.002 && (state === 'space' || state === 'warp')) {
     // Sweep the light back over the shoulders on release. The hull and
     // cockpit stay sharp because the optical pass only sees the world.
-    const wall = conduit.enclosure;
-    const wash = wall * (.55 + .45 * conduit.ribPulse);
     const pulse = pulseVisual * (1 - ch.warp);
-    const side = Math.sin(phase * .043) * wash;
-    transitHullLight.position.set(side * 28, 12 + wash * 19, -36 + pulse * 48 + wall * 18)
-      .applyQuaternion(nav.quat).add(ship.group.position);
+    transitHullLight.position.set(0, 12, -36 + pulse * 48).applyQuaternion(nav.quat).add(ship.group.position);
     transitHullLight.color.setRGB(.28, .66, 1).lerp(transitEndColor, .32);
-    transitHullLight.intensity = ch.hull * (1.25 + 3.2 * wash + pulse * 3.6);
+    transitHullLight.intensity = ch.hull * (1.25 + pulse * 3.6);
     transitHullAmbient.color.setRGB(.18, .35, .76).lerp(transitEndColor, .14);
-    transitHullAmbient.intensity = ch.hull * (.32 * pulse + .75 * wash);
-    if (ship.sun) ship.sun.intensity *= 1 - .98 * wall;
-    if (ship.secondarySun) ship.secondarySun.intensity *= 1 - .98 * wall;
+    transitHullAmbient.intensity = ch.hull * .32 * pulse;
   } else if (riftRoute && riftPortal?.isVisible && state === 'space') {
     // The far side's starlight spills through the open fold onto the hull,
     // brightest as the ship slips through, so the hull is already lit by the
@@ -7028,11 +6978,8 @@ function adoptPreparedSystem(system, reveal = null) {
   return destination;
 }
 
-// A warp is one continuous shot in five phases (transit.js): the sky streaks
-// and gathers forward while the ship spools, the streaks thicken into a long
-// curving tunnel, the destination is swapped in out of sight, the tunnel's
-// end light opens from the centre, and the ship brakes onto its target along
-// a straight line it is already facing, so nothing snaps on arrival.
+// The shortcut of the tools and of an old save: into another system without the
+// flight. Players go there by voyage, see setFarCourse.
 function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArrival = null, resumeSave = null) {
   if (state !== 'space') return;
   ui.beginWarpPower();
@@ -8479,7 +8426,6 @@ function renderWorldFrame() {
         ? devWaterWakeFixture.heldGradeTime : FREEZE ? 0 : clock.elapsedTime;
       if (photoActive) photoMode.applyGrade(gradePass_.uniforms);
     }
-    warpConduit.renderLowFog(renderer, camera);
     rigidWorldObjects.set(ship.group, ship.foregroundOnly ? foregroundPass : nodePipeline.renderPass);
     try {
       if (nearest?.isGasGiant && state === 'space' && !photoActive && !arrival && !riftRoute) {
@@ -12722,7 +12668,6 @@ window.NMS = {
       arrival,
       departure,
       universe,
-      warpConduit,
       nodePipeline,
       portalView,
       riftPortal,

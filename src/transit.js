@@ -1,7 +1,7 @@
 // Transit choreography shared by the local pulse and the interstellar warp.
 //
 // Every visible and audible part of a transit (starflow streak length,
-// relativistic aberration, the 3D conduit, FOV, camera kick, hull light)
+// relativistic aberration, FOV, camera kick, hull light)
 // reads one continuous timeline. Phases therefore hand over by changing the
 // same parameters, never by fading one effect out while another one appears.
 // Everything here is pure so the choreography is testable in Node.
@@ -43,10 +43,7 @@ export function emptyTransitChannels() {
     fov: 0, // degrees added to the base field of view
     kick: 0, // camera push along its local +Z, in units of the shot's kick scale
     hull: 0, // transit light on the hull
-    warp: 0, // conduit flow 0..1 (warp and throat)
-    conduitEnter: 0, // conduit formation front 0..1
-    conduitExit: 0, // conduit opening front 0..1
-    speed: 0, // conduit visual speed, fraction of peak
+    warp: 0, // flow of a warp 0..1
     accel: 0, // normalised acceleration of the flow
     charge: 0, // warp spool charge
     sky: 1, // visibility of the real sky starfield
@@ -137,11 +134,9 @@ export function pulseChannels(t, out = emptyTransitChannels(), { power = 1, char
 // Warp: one shot driven by a single flow scalar w(u) over normalised time u.
 //   spool     0    – .085  charge: space pinches, the lens tightens
 //   accelerate .085 – .16   near-field stars start to streak past
-//   enter     .16  – .33   a formation front sweeps from the far end back over
-//                           the ship, overtaking the same sky (warp-conduit.js)
-//   covered   .33  – .66   inside the conduit; the universe is swapped here
-//   exit      .66  – .82   an opening front sweeps the same way; the
-//                           destination appears through the dissolving mouth
+//   enter     .16  – .33   the sky goes dark
+//   covered   .33  – .66   the universe is swapped here
+//   exit      .66  – .82   the sky of the destination appears
 //   arrive    .82  – 1     streaks shorten back to points while braking
 // Visual travel is the integral of the speed curve, pre-computed into a
 // table, so streak flow, the departure drift and the arrival approach all
@@ -236,9 +231,6 @@ export function warpChannels(t, plan, out = emptyTransitChannels()) {
   const accel = u < 1 ? sampleTable(plan.accel, u) : 0;
   const coverage = Math.min(enter, 1 - exit);
   out.warp = w;
-  out.conduitEnter = enter;
-  out.conduitExit = exit;
-  out.speed = warpSpeedFraction(w);
   out.accel = accel;
   out.charge = charge;
   out.tunnel = coverage;

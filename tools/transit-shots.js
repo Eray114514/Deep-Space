@@ -1,13 +1,12 @@
-// Fixed-camera captures of the pulse and warp transit looks on the real GPU.
+// Fixed-camera captures of the pulse on the real GPU. For a voyage see voyage-shots.js.
 //
-//   node tools/transit-shots.js [pulse|warp|live-pulse|live-warp ...] [--surface|--space] [--quick]
+//   node tools/transit-shots.js [pulse|live-pulse|live-rift ...] [--surface|--space] [--quick]
 //
-// `pulse` / `warp` freeze the transit timeline at authored instants through
+// `pulse` freezes the transit timeline at authored instants through
 // NMS.holdTransit (the ship does not move), so every phase can be judged on
 // its own. `live-*` runs the real transit and samples frames over time to
 // check hand-overs and the arrival. Output: screenshots/transit/<mode>/.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { warpPlan } from '../src/transit.js';
+import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchHardwareBrowser } from './browser.js';
 import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
@@ -16,7 +15,7 @@ const args = process.argv.slice(2);
 const cockpit = args.includes('--cockpit');
 const site = args.includes('--surface') ? 'surface' : args.includes('--space') ? 'space' : '';
 const quick = args.includes('--quick');
-const modes = args.filter((a) => !a.startsWith('--')).length ? args.filter((a) => !a.startsWith('--')) : ['pulse', 'warp'];
+const modes = args.filter((a) => !a.startsWith('--')).length ? args.filter((a) => !a.startsWith('--')) : ['pulse'];
 const { server, port } = await startServer(0, { archivedRoutes: modes.includes('live-rift') });
 const browser = testRenderer ? await launchTestBrowser() : await launchHardwareBrowser();
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
@@ -60,48 +59,14 @@ try {
   for (const mode of modes) {
     const out = `${process.env.SHOT_OUT || 'screenshots/transit'}/${mode}${site ? "-" + site : ""}${cockpit ? "-cockpit" : ""}`;
     await mkdir(out, { recursive: true });
-    if (mode === 'pulse' || mode === 'warp') {
-      // Match the integrated travel at each held instant, independent of
-      // how long the renderer needed to settle on earlier shots.
-      const replay = process.env.SHOT_REFERENCE
-        ? JSON.parse(await readFile(`${process.env.SHOT_REFERENCE}/${mode}/conduit.json`, 'utf8')) : null;
-      const sampled = {};
-      const info = await page.evaluate((kind) => NMS.holdTransit(kind, 0), mode);
-      const plan = info.plan;
-      const travelCurve = warpPlan(5e12).travel;
-      const instants = quick
-        ? mode === 'pulse' ? [0, .15, .27, .45, .59] : [.18, .24, .32, .46, .59, .735, .79].map(u => u * plan.duration)
-        : mode === 'pulse'
-        ? [0.0, 0.12, 0.22, 0.27, 0.32, 0.4, 0.55, 0.75, 1.0]
-        : [0, .05, .1, .14, .18, .22, .26, .3, .34, .42, .52, .6, .64, .68, .72, .77, .82, .88, .95].map((u) => u * plan.duration);
-      for (const t of instants) {
-        const distance = plan ? travelCurve[Math.round(t / plan.duration * (travelCurve.length - 1))] : 0;
-        await page.evaluate(([kind, time, seconds]) => {
-          const conduit = NMS._internals.warpConduit;
-          conduit.travel = seconds * 4000 * conduit.scale;
-          NMS.holdTransit(kind, time);
-        }, [mode, t, distance]);
-        await frames(quick ? 10 : 24);
-        sampled[t] = await page.evaluate(snapshot => {
-          const conduit = NMS._internals.warpConduit;
-          const travel = snapshot?.travel ?? conduit.travel;
-          const bend = conduit.shared.uBend.value.clone();
-          if (snapshot) bend.fromArray(snapshot.bend);
-          const update = conduit.update;
-          conduit.update = function (dt, frame, params) {
-            this.travel = travel;
-            return update.call(this, 0, frame, { ...params, bend });
-          };
-          window.releaseConduitShot = () => { conduit.update = update; };
-          return { travel, bend: bend.toArray() };
-        }, replay?.[t]);
-        await frames(2);
-        const name = `${out}/${mode}-${t.toFixed(2).padStart(6, '0')}.png`;
+    if (mode === 'pulse') {
+      for (const t of quick ? [0, .15, .27, .45, .59] : [0.0, 0.12, 0.22, 0.27, 0.32, 0.4, 0.55, 0.75, 1.0]) {
+        await page.evaluate(time => NMS.holdTransit('pulse', time), t);
+        await frames(quick ? 12 : 26);
+        const name = `${out}/pulse-${t.toFixed(2).padStart(6, '0')}.png`;
         await page.screenshot({ path: name });
-        await page.evaluate(() => window.releaseConduitShot());
         console.log('✓', name);
       }
-      await writeFile(`${out}/conduit.json`, JSON.stringify(sampled));
       await page.evaluate(() => NMS.releaseTransit());
       await frames(10);
     } else if (mode === 'live-pulse') {
@@ -188,19 +153,6 @@ try {
           })(),
         };
       })));
-    } else if (mode === 'live-warp') {
-      const target = await page.evaluate(() => NMS.warpToStar());
-      console.log('warp target', target);
-      const start = Date.now();
-      while (await page.evaluate(() => NMS.stats().state === 'warp')) {
-        const stats = await page.evaluate(() => NMS.stats().transit);
-        const name = `${out}/live-warp-${String(Date.now() - start).padStart(6, '0')}-t${(stats?.t ?? 0).toFixed(2)}.png`;
-        await page.screenshot({ path: name });
-        console.log('✓', name);
-        await page.waitForTimeout(350);
-      }
-      await page.waitForTimeout(800);
-      await page.screenshot({ path: `${out}/live-warp-arrived.png` });
     }
   }
 } finally {
