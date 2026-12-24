@@ -932,11 +932,28 @@ fn lilies(at: vec2f, cells: f32, grow: f32, salt: f32, px: f32, out: ptr<functio
     let o = vec2f(f32(i % 3) - 1.0, f32(i / 3) - 1.0); let c = cell + o; let id = vec3f(c - 1024.0 * cells * floor(c / (1024.0 * cells)), salt); let h = terrainHash(id); if (h > grow || h <= top) { continue; }
     let r = fract(vec4f(h * 91.7, h * 353.3, h * 1571.1, h * 7919.7)); let d = (q - c - 0.5 - 0.62 * (r.xy - 0.5)) * size; let wide = size * (0.30 + 0.24 * r.z) * (0.6 + 0.4 * saturate(3.0 * (grow - h) / max(grow, 0.05)));
     let away = length(d); if (away > wide + 0.05) { continue; }
-    let n = vec2f(cos(6.2832 * r.w), sin(6.2832 * r.w)); let along = dot(d, n); var edge = wide * (1.0 + 0.03 * sin(9.0 * atan2(d.y, d.x) + 6.2832 * r.x)) - away; if (along > 0.0) { edge = min(edge, abs(d.x * n.y - d.y * n.x) - 0.20 * along - 0.002); }
-    let k = smoothstep(-px, px, edge); (*out).near = max((*out).near, 1.0 - smoothstep(0.0, 0.035, -edge)); if (k <= 0.0) { continue; }
-    top = select(top, h, k > 0.5); let turn = atan2(d.y, d.x) * 2.069; let vein = smoothstep(0.30, 0.02, abs(fract(turn) - 0.5)) * smoothstep(0.0, 0.3 * wide, away) * (1.0 - smoothstep(0.004, 0.02, px));
-    let old = smoothstep(0.70, 0.95, fract(h * 211.3)); var colour = mix(mix(vec3f(0.040, 0.088, 0.018), vec3f(0.076, 0.126, 0.022), r.z), vec3f(0.150, 0.098, 0.022), old) * (0.86 + 0.34 * vein); colour = mix(vec3f(0.085, 0.045, 0.022), colour, smoothstep(0.0, 0.012, edge));
-    (*out).colour = mix((*out).colour, colour, k); (*out).lean = mix((*out).lean, 0.16 * (r.xy - 0.5) - d / wide * 0.10 * smoothstep(0.5, 1.0, away / wide), k); (*out).rough = mix((*out).rough, 0.34, k); (*out).cover = max((*out).cover, k);
+    let n = vec2f(cos(6.2832 * r.w), sin(6.2832 * r.w)); let along = dot(d, n); let way = atan2(d.y, d.x); var edge = wide * (1.0 + 0.030 * sin(2.0 * way + 6.2832 * r.x) + 0.018 * sin(3.0 * way + 6.2832 * r.y) + 0.011 * sin(7.0 * way + 6.2832 * r.z) + 0.006 * sin(17.0 * way + 9.0 * r.x)) - away; if (along > 0.0) { edge = min(edge, abs(d.x * n.y - d.y * n.x) - (0.13 + 0.10 * r.y) * along - 0.002); }
+    if (r.y > 0.45 && px < 0.02) { let a = 6.2832 * fract(r.y * 23.0); let bite = d - wide * (0.96 + 0.08 * r.x) * vec2f(cos(a), sin(a)); edge = min(edge, length(bite) - wide * (0.06 + 0.16 * fract(r.x * 13.0)) * (1.0 + 0.2 * sin(4.0 * atan2(bite.y, bite.x) + 9.0 * r.z))); }
+    let k = smoothstep(-px, px, edge); (*out).near = max((*out).near, 1.0 - smoothstep(0.0, 0.014, -edge)); if (k <= 0.0) { continue; }
+    top = select(top, h, k > 0.5);
+    // Thirteen ribs run out from where its stalk is, and part twice before they reach the edge; between
+    // them it bulges. All that goes as soon as a pixel is wider.
+    let s = saturate(away / wide); let close = 1.0 - smoothstep(0.0015, 0.0060, px); let round = d / max(away, 1e-4);
+    let u = fract(atan2(d.y, d.x) * 2.06901 + r.x) - 0.5; let one = 0.25 * smoothstep(0.38, 0.92, s); let two = 0.115 * smoothstep(0.66, 1.05, s);
+    let u2 = abs(u) - one; let u3 = abs(u2) - two; let cell_ = 0.48332 * away; let off = abs(u3) * cell_;
+    let rib = (1.0 - smoothstep(0.0, 0.0011 * (1.5 - s) + 1.2 * px, off)) * close * smoothstep(0.0, 0.10, s);
+    let bulge = sign(u) * sign(u2) * sign(u3) * exp(-off / 0.006) * close * smoothstep(0.05, 0.25, s);
+    let patchy = levelField(d * 34.0 + 17.0 * r.xy, 5.0 + salt); let fleck = levelField(d * 150.0 + 40.0 * r.zw, 9.0 + salt);
+    let old = smoothstep(0.80, 0.97, fract(h * 211.3)); let young = smoothstep(0.86, 0.98, fract(h * 577.1));
+    var colour = mix(vec3f(0.019, 0.047, 0.011), vec3f(0.041, 0.077, 0.015), saturate(r.z + 0.9 * (patchy.z - 0.5))); colour = mix(colour, vec3f(0.058, 0.034, 0.017), 0.7 * young);
+    // (an old one goes yellow, then brown, from its edge inward and in blotches)
+    let gone = old * smoothstep(0.30, 0.85, s * 0.75 + 0.9 * (patchy.z - 0.5) + 0.25); colour = mix(colour, vec3f(0.108, 0.078, 0.017), old * 0.75); colour = mix(colour, vec3f(0.052, 0.027, 0.011), gone * 0.8);
+    let blotch = smoothstep(0.80, 0.90, patchy.z + 0.25 * (fleck.z - 0.5) + 0.10 * s) * (1.0 - smoothstep(0.004, 0.02, px)); colour = mix(colour, vec3f(0.045, 0.027, 0.012), 0.75 * blotch);
+    colour *= (0.90 + 0.75 * rib) * (1.0 + 0.45 * (fleck.z - 0.5) * close) * (1.0 + 0.18 * (1.0 - smoothstep(0.0, 0.18, s)));
+    colour = mix(vec3f(0.062, 0.030, 0.017), colour, smoothstep(0.0005, 0.0045 + px, edge));
+    // (its rim stands up a little from the water, and it lies in it in waves)
+    let lean = 0.10 * (r.xy - 0.5) - round * (0.30 * smoothstep(0.028, 0.0, edge) * (0.4 + 1.2 * patchy.z) * step(s, 1.2)) + 0.045 * patchy.xy * (1.0 - smoothstep(0.01, 0.04, px)) + vec2f(-round.y, round.x) * (0.16 * bulge);
+    (*out).colour = mix((*out).colour, colour, k); (*out).lean = mix((*out).lean, lean, k); (*out).rough = mix((*out).rough, 0.30 + 0.25 * max(blotch, gone), k); (*out).cover = max((*out).cover, k);
   }
 }
 // Duckweed is no film but grains. The wind drives them into streaks and against each
@@ -944,6 +961,11 @@ fn lilies(at: vec2f, cells: f32, grow: f32, salt: f32, px: f32, out: ptr<functio
 // further and further apart. So one field says how much of the water they have there, and
 // which of it is a matter of tufts, clots and single fronds, each for as long as a pixel
 // is no wider than that; what it is wider than is a share of the pixel.
+// (two of them turned against each other, or one sees the squares each is made of)
+fn knots(p: vec2f, salt: f32) -> vec3f {
+  let one = levelField(p, salt); let two = levelField(vec2f(0.766 * p.x - 0.643 * p.y, 0.643 * p.x + 0.766 * p.y) * 1.31 + 7.3, salt + 1.0);
+  return vec3f(one.xy + two.xy, 0.5 + 0.72 * (one.z + two.z - 1.0));
+}
 fn afloat(at: vec2f, depth: f32, span: f32) -> Afloat {
   var out = Afloat(0.0, vec3f(0.0), vec2f(0.0), 0.5, 0.0);
   let broad = 0.5 + vec2f(0.86, 0.94) * (vec2f(chartSheet(at * ${31 / 1024}, 71.0, 31.0), chartSheet(at * ${31 / 1024}, 78.0, 31.0)) - 0.5); let wide = vec2f(chartSheet(at * ${149 / 1024}, 84.0, 149.0), 0.5 + 0.94 * (chartSheet(at * ${149 / 1024}, 88.0, 149.0) - 0.5));
@@ -966,8 +988,8 @@ fn afloat(at: vec2f, depth: f32, span: f32) -> Afloat {
   if (much > 0.004) {
     let fine = 1.0 - smoothstep(vec3f(0.12, 0.032, 0.009), vec3f(0.36, 0.100, 0.028), vec3f(span)); let share = vec3f(0.40, 0.33, 0.27) * fine; var clots = vec3f(0.5);
     // (each turned its own way and pulled about by the next smaller, or their squares are seen)
-    var pull = vec2f(0.0); if (fine.z > 0.0) { let f = levelField(vec2f(0.92 * at.x - 0.39 * at.y, 0.39 * at.x + 0.92 * at.y) * 59.0, 7.0); clots.z = f.z; pull = 0.25 * fine.z * f.xy; }
-    if (fine.y > 0.0) { let f = levelField(vec2f(0.53 * at.x + 0.85 * at.y, 0.53 * at.y - 0.85 * at.x) * 17.0 + pull, 5.0); clots.y = f.z; pull = 0.40 * fine.y * f.xy; } if (fine.x > 0.0) { clots.x = levelField(vec2f(0.80 * at.x - 0.60 * at.y, 0.60 * at.x + 0.80 * at.y) * 5.1 + pull, 3.0).z; }
+    var pull = vec2f(0.0); if (fine.z > 0.0) { let f = knots(vec2f(0.92 * at.x - 0.39 * at.y, 0.39 * at.x + 0.92 * at.y) * 59.0, 7.0); clots.z = f.z; pull = 0.17 * fine.z * f.xy; }
+    if (fine.y > 0.0) { let f = knots(vec2f(0.53 * at.x + 0.85 * at.y, 0.53 * at.y - 0.85 * at.x) * 17.0 + pull, 5.0); clots.y = f.z; pull = 0.28 * fine.y * f.xy; } if (fine.x > 0.0) { clots.x = levelField(vec2f(0.80 * at.x - 0.60 * at.y, 0.60 * at.x + 0.80 * at.y) * 5.1 + pull, 3.0).z; }
     let left = vec3f(0.40, 0.33, 0.27) * (1.0 - fine); let soft = 0.075 * sqrt(0.10 + dot(left, left) / 0.3418);
     var film = 1.0 / (1.0 + exp((dot(share, clots - 0.5) - 0.075 * log(much / (1.001 - much))) / soft));
     // light and dark of it lie in patches too, and where it is thick it is pale
@@ -1074,12 +1096,19 @@ fn packMirror(sky: vec3f, share: f32) -> u32 {
 // The slopes of running water are spread as a bell is: it has none of the wide
 // sheen about its glitter that a rough solid has. Told of each sun by itself, or
 // the glitter of one puts out that of the other.
+var<private> gBeside: vec3f;   // of a second sun, what has been told of in the light of the first: it glitters by itself
+fn glintShare(light: IncidentLight, normal: vec3f, toEye: vec3f, roughness: f32) -> f32 {
+  let rise = max(dot(normal, normalize(light.direction + toEye)), 0.05); let x = (1.0 / (rise * rise) - 1.0) / max(pow4(roughness), 1e-6);
+  let bell = exp(-x) * (1.0 + x) * (1.0 + x); let own = gStream * (1.0 - gFoam);
+  return mix(mix(1.0, bell, own), select(1.0 - own, own * bell, gStream > 0.5), gParted);
+}
 fn lightOnLand(light: IncidentLight, position: vec3f, normal: vec3f, toEye: vec3f, coat: vec3f, material: PhysicalMaterial, lit: ptr<function, ReflectedLight>) {
   let before = (*lit).directSpecular; RE_Direct(light, position, normal, toEye, coat, material, lit);
   if (gStream <= 0.003) { return; }
-  let rise = max(dot(normal, normalize(light.direction + toEye)), 0.05); let x = (1.0 / (rise * rise) - 1.0) / max(pow4(material.roughness), 1e-6);
-  let bell = exp(-x) * (1.0 + x) * (1.0 + x); let own = gStream * (1.0 - gFoam);
-  (*lit).directSpecular = before + ((*lit).directSpecular - before) * mix(mix(1.0, bell, own), select(1.0 - own, own * bell, gStream > 0.5), gParted);
+  (*lit).directSpecular = before + ((*lit).directSpecular - before) * glintShare(light, normal, toEye, material.roughness);
+  if (all(gBeside <= vec3f(0.0))) { return; }
+  var alone = light; alone.color = gBeside; gBeside = vec3f(0.0); var glint: ReflectedLight; RE_Direct(alone, position, normal, toEye, coat, material, &glint);
+  (*lit).directSpecular += glint.directSpecular * glintShare(alone, normal, toEye, material.roughness);
 }
 fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   let up = normalize(vLocalPos); let here = terrainDetailPosition(); let q = reflect(normalize(here), U.uTerrainViewToLocal * n); let rise = max(dot(q, up), 0.015);
@@ -1090,9 +1119,11 @@ fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   var open = 1.0; var reach = 4.0; var under = 0.0; let uneven = 7.0 * (terrainField(level * 11.0 + 31.0) - 0.5) + 5.0 * (terrainField(level * 27.0 + 7.0) - 0.5);
   // (a stand ends in the bulge of its crowns, not straight up and down)
   let aside = level + cross(up, level) * (0.7 * (terrainField(vec3f(level.xy * 5.0, climb * 7.0)) - 0.5) + 0.3 * (terrainField(vec3f(climb * 19.0, level.yz * 13.0)) - 0.5));
+  // (and the higher up the sight goes into the crowns, the more sky there is between them)
+  let holes = smoothstep(0.12, 0.7, climb) * (0.26 + 0.36 * smoothstep(0.34, 0.66, 0.4 * terrainField(ray * 23.0 + 3.0) + 0.6 * terrainField(ray * 67.0 + 17.0)));
   for (var i = 0; i < 8; i++) {
     let top = 15.0 + 0.07 * reach + uneven; let soft = 3.0 + reach * (1.6 * gChop + 0.02); let at = reach * climb; if (at > top + soft) { break; }
-    let shut = open * woodStandAt(here + aside * reach, 0.0) * (1.0 - smoothstep(top - soft, top + soft, at)); open -= shut; under += shut * smoothstep(-2.0, 11.0, at); reach *= 1.63;
+    let shut = open * woodStandAt(here + aside * reach, 0.0) * (1.0 - smoothstep(top - soft, top + soft, at)) * (1.0 - holes); open -= shut; under += shut * smoothstep(-2.0, 11.0, at); reach *= 1.63;
   }
   // (one that is no more than a few steps across mirrors its own banks)
   open *= max(smoothstep(0.35, 1.2, climb * max(pow(gDepth * 3.45, 1.43), 0.35) * 1.1), gMarsh);
@@ -3018,7 +3049,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     roughnessFactor = mix(roughnessFactor, mix(sqrt(0.008 + 1.3 * gChop + 0.17 * dot(climb, climb)), 0.6, gFoam), mix(gStream * gStream * gStream, step(0.5, gStream), gParted));
     if (leaf.near > 0.0) {
       // (a leaf is no water: it has the light of its own surface, and keeps it off the water at its edge)
-      let k = leaf.cover * gStream; let flat = up + U.uScanFrame * vec3f(leaf.lean, 0.0); diffuseColor = vec4f(mix(diffuseColor.rgb * (1.0 - 0.45 * leaf.near), leaf.colour, k), diffuseColor.a);
+      let k = leaf.cover * gStream; let flat = up + U.uScanFrame * vec3f(leaf.lean, 0.0); diffuseColor = vec4f(mix(diffuseColor.rgb * (1.0 - 0.30 * leaf.near), leaf.colour, k), diffuseColor.a);
       normal = normalize(mix(normal, normalize((flat + gRipple * 0.3) * U.uTerrainViewToLocal), k)); roughnessFactor = mix(roughnessFactor, leaf.rough, step(0.5, k)); gAfloat = k; gSunBent *= 1.0 - k; gShadeDrift = gSunBent; gSparks = mix(gSparks, 1.0, k); gSunContact = mix(gSunContact, 1.0, k); gStream *= 1.0 - leaf.cover;
     }
   }
@@ -3085,7 +3116,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
 
 //#land
-${SURFACE_LIGHTING_WGSL.replaceAll('RE_Direct(directLight,', 'lightOnLand(directLight,')}
+${SURFACE_LIGHTING_WGSL.replaceAll('RE_Direct(directLight,', 'lightOnLand(directLight,').replace('directLight = getPointLightInfo(pointLight, geometryPosition);', '$& gBeside = pointLight.color * pointLight.withSun;')}
 //#old
 ${SURFACE_LIGHTING_WGSL}
 //#end

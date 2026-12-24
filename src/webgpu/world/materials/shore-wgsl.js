@@ -161,7 +161,9 @@ fn shoreVertex(p: vec3f, n: vec3f, uv: vec2f, own: vec3f, foot: vec2f, m: mat4x4
   // (a blade is a few millimetres wide: from further off it is drawn broader, to be seen at all)
   // (a young leaf is flat, and those of marram are rolled up)
   let slim = mix(1.0, mix(/* slim */0.55, 1.0, smoothstep(1.5, 12.0, away)), U.uLift);
-  let half = select(uv.y * size.x * some * grown * crowd / left * slim, 0.0, stool) / select(1.0, crowd / left, skirt);
+  let drawn = select(uv.y * size.x * some * grown * crowd / left * slim, 0.0, stool) / select(1.0, crowd / left, skirt);
+  let hair = 1.0 * away / (frame.projectionMatrix[1][1] * frame.viewport.w) * f32(!shadowMap && !skirt && !leaflet && U.uLift > 0.5) * some * grown;
+  let half = select(drawn, sign(drawn) * max(abs(drawn), hair), abs(uv.y) > 1e-5);
   // What stands in water has built itself up out of it: its leaves begin at the top of the stool
   // and are as much shorter, and those that hang down lie on the water or the mud.
   let under = underOf(m[3].w);
@@ -395,10 +397,14 @@ fn shoreVertex(p: vec3f, n: vec3f, uv: vec2f, own: vec3f, foot: vec2f, m: mat4x4
     let hair = fibre(at * vec2f(6.5, 310.0) + 13.0);
     let over = 1.0 - smoothstep(0.0006, 0.0022, fine);
     let bare = in.vColor.rgb * mix(vec3f(1.12, 0.98, 0.80), vec3f(0.84, 0.62, 0.44), stain) * mix(vec3f(1.0), strands, 0.85) * (1.0 + 0.45 * (broad.x - 0.5) * mid + 0.40 * (hair.x - 0.5) * over) * (1.0 - 0.74 * crack);
+    // (torn along its grain: threads that stand out of it and the dark between them)
+    let spoke = -in.vGrain.x; let thread = fibre(vec2f(spoke * 71.0, in.vGrain.y * 11.0 + 5.0 * own)); let shred = fibre(vec2f(spoke * 19.0 + 3.0, in.vGrain.y * 5.0));
+    let raw = (0.42 + 0.72 * mix(0.5, thread.x, mid)) * mix(0.45, 1.25, shred.x);
     let heart = mix(vec3f(0.052, 0.034, 0.022), vec3f(0.098, 0.074, 0.050), fibre(vec2f(in.vGrain.y * 9.0 + 40.0, 7.0 * own)).x) * (0.75 + 0.5 * fibre(vec2f(in.vGrain.y * 52.0, 7.0 * own)).x) * mix(0.10, 1.0, smoothstep(0.03, 0.17, in.vGrain.y));
-    albedo = select(mix(bare, outer, bark) * (1.0 - 0.66 * under), heart * dot(in.vColor.rgb, vec3f(5.0)), end) * (1.0 - 0.28 * wet);
+    albedo = select(mix(bare, outer, bark) * (1.0 - 0.66 * under), heart * raw * dot(in.vColor.rgb, vec3f(5.0)), end) * (1.0 - 0.28 * wet);
     let lip = (smoothstep(hold - 0.05, hold, torn) - smoothstep(hold, hold + 0.05, torn)) * mid;
     let bumps = (lie.rg * 2.0 - 1.0) * (bark * mid);
+    if (end) { normal = normalize(normal + 0.8 * (thread.y * mid + 0.6 * shred.y) * normalize(cross(normal, round) + vec3f(1e-4))); }
     if (!end) { normal = normalize(normal + round * (bumps.x - (0.40 * broad.y * mid + 0.9 * gape.y * crack) * (1.0 - bark) - 0.35 * hair.y * over - 0.5 * lip) + normalize(cross(normal, round)) * bumps.y); }
     // (each size of it turned its own way, and the larger pulled about by the lesser, or
     // the squares of the fields are seen)
@@ -488,7 +494,7 @@ fn shoreVertex(p: vec3f, n: vec3f, uv: vec2f, own: vec3f, foot: vec2f, m: mat4x4
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   for (var i = 0u; i < lights.numPointLights; i++) {
     let light = getPointLightInfo(lights.pointLights[i], -in.vViewPosition);
-    reflectedLight.directDiffuse += light.color * saturate(dot(normal, light.direction)) * BRDF_Lambert(albedo);
+    reflectedLight.directDiffuse += light.color * (mix(in.vOpen.x, 0.32, in.vOpen.w) * saturate(dot(normal, light.direction))) * BRDF_Lambert(albedo);   // (a second sun gets no further in among the leaves)
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {
     let light = getDirectionalLightInfo(lights.directionalLights[i]);
@@ -539,7 +545,7 @@ fn thatchLeaf(x: f32, t: f32, own: f32, many: f32, slant: f32, most: f32) -> vec
 const THATCH = /* wgsl */`if (thatch) {
     // (fewer and broader ones the further off: finer than a pixel the ribbon would show, square end and all)
     let sown = select(6.2, 4.0, U.uBroad > 0.5); let crowded = 0.5 * sown * (abs(acrossX) + abs(acrossY)); let merged = exp2(-clamp(ceil(log2(max(crowded, 0.001) / 0.42)), 0.0, 2.0)); let many = sown * merged;  let x = 0.5 * across + 0.5; let t = in.vGrain.x; let own = floor(in.vGrain.z * 2048.0 + 0.5) / 2048.0; let aslant = 3.2 * (hashed(own * 91.0) - 0.5);
-    let most = select(0.70, 0.52, in.vGrain.w < -0.40);   // (on dry ground every one of them is seen to end)
+    let most = 0.50;   // (every one of them is seen to end)
     let front = thatchLeaf(x, t, own, many, aslant, most); let back = thatchLeaf(x + 0.37, t, fract(own * 7.3 + 0.4), many * 0.83, -1.6 * sign(aslant) - 0.5 * aslant, most);
     let grain = crowded * merged;
     if (select(abs(across) - 1.0 + 0.95 * smoothstep(0.30, 1.0, t), 0.5 - front.w - back.w, grain < 0.8) > 0.0) { discard; }
