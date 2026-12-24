@@ -7,9 +7,24 @@ import { Air } from './air.js';
 import { Birds } from './birds.js';
 import { Insects } from './insects.js';
 
+const features = {
+  birds: ['gull','swallow','eagle','mallard','tit'],
+  insects: ['dragonfly','butterfly','gnats','fireflies'],
+  air: ['seeds','leaves','snow','sand'],
+  sky: ['rainbow','halo','glory','aurora','meteor'],
+};
+
 export function lifeOptions(value) {
-  const chosen = new Set(value == null || value === 'all' ? ['birds','insects','air','sky'] : value.split(','));
-  if (chosen.has('sky')) for (const key of ['rainbow','halo','glory','aurora','meteor']) chosen.add(key);
+  const request = new Set(value == null ? ['all'] : value.split(',').map(key=>key.trim()));
+  const chosen = new Set();
+  for (const [group,keys] of Object.entries(features)) {
+    const all = request.has('all') || request.has(group);
+    for (const key of keys) {
+      if (!all && !request.has(key)) continue;
+      chosen.add(group);
+      chosen.add(key);
+    }
+  }
   return chosen;
 }
 
@@ -19,9 +34,9 @@ export class PlanetLife {
     this.root.name = 'planet-life';
     this.enabled = lifeOptions(value);
     this.layers = {};
-    if (this.enabled.has('birds')) this.layers.birds = new Birds(this.root);
-    if (this.enabled.has('insects')) this.layers.insects = new Insects(this.root);
-    if (this.enabled.has('air')) this.layers.air = new Air(this.root);
+    if (this.enabled.has('birds')) this.layers.birds = new Birds(this.root,this.enabled);
+    if (this.enabled.has('insects')) this.layers.insects = new Insects(this.root,this.enabled);
+    if (this.enabled.has('air')) this.layers.air = new Air(this.root,this.enabled);
     if (this.enabled.has('aurora') || this.enabled.has('meteor')) this.night = new Night(this.root);
     if (['rainbow','halo','glory'].some(x=>this.enabled.has(x))) this.optics = new Optics(scene);
     if (Object.keys(this.layers).length || this.night || this.optics) scene.add(this.root);

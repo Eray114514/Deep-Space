@@ -107,7 +107,16 @@ assert.deepEqual(sample(10),[]);
 p.sunDirLocal.negate();
 p.atmoDensity = 0;
 assert.deepEqual(sample(10),[]);
-assert.equal(lifeOptions('0').has('birds'),false);
+assert.equal(lifeOptions('0').size,0);
+const isolated = new PlanetLife(new Group(),'gull, butterfly, snow,halo');
+assert.deepEqual([...isolated.enabled].sort(),['air','birds','butterfly','gull','halo','insects','sky','snow']);
+assert.equal(isolated.layers.birds.batch.filter(Boolean).length,1);
+assert.ok(isolated.layers.insects.adults[0] && !isolated.layers.insects.adults[1]);
+assert.ok(!isolated.layers.air.enabled.has('sand'));
+assert.ok(!isolated.night);
+assert.equal(lifeOptions('birds,insects,air,sky').size,22);
+isolated.update(p,2,{temperatureK:298},1,eye,camera,ship,0,true,true);
+isolated.update(p,2,{storm:1},2,eye,camera,ship,0,true,true);
 assert.ok(lifeOptions(null).has('birds'));
 // A startled mallard used to move several metres in one frame when the
 // last wing joint unfolded. Check the actual per-instance world positions.

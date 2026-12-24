@@ -108,7 +108,9 @@ export class Roost {
   update(f, visibility, models) {
     if (f.height>44 || (f.speed>110 && !f.observer)) return;
     for (const s of this.patches.around(f)) {
-      const model = models[s.kind], size = model.spec.size;
+      const model = models[s.kind];
+      if (!model) continue;
+      const size = model.spec.size;
       pos.subVectors(s.origin,f.eye);
       const distance = pos.length();
       const range = s.kind===4 ? 51-28*ramp(0.23,0.54,f.focal) : 51;

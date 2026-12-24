@@ -91,7 +91,8 @@ fn turbulence(p:vec2f)->f32 {
 `;
 
 export class Air {
-  constructor(parent) {
+  constructor(parent,enabled) {
+    this.enabled = enabled;
     this.local = new Patches('meadow',5.7,18,plant);
     this.crests = new Patches('crests',21,98,ridge);
     const quad = geometry([-1,-1,0,1,-1,0,1,1,0,-1,1,0],[0,1,2,0,2,3]);
@@ -103,9 +104,11 @@ export class Air {
     const flow = ramp(0.45,3.3,speed), gust = ramp(2.8,8.5,speed);
     if (speed<0.16 || f.height>116 || f.sun< -0.14) return this.hide();
     wind.copy(f.wind).normalize();
-    if (f.biotic && f.height<23 && f.calm*f.day>0.005 && f.speed<28) {
+    const leaves = this.enabled.has('leaves'), seeds = this.enabled.has('seeds');
+    if ((leaves || seeds) && f.biotic && f.height<23 && f.calm*f.day>0.005 && f.speed<28) {
       for (const s of this.local.around(f)) {
         const {leaf,phase,root,east,north,axis} = s;
+        if (!(leaf ? leaves : seeds)) continue;
         const strength = f.day*f.calm*(leaf ? flow : 1-ramp(5,9,speed));
         if (strength<0.005) continue;
         const n = leaf?2:4;
@@ -133,9 +136,11 @@ export class Air {
         }
       }
     }
-    if (gust>0.003 && f.speed<140 && (f.biotic || f.p.type==='ice' || f.p.type==='desert')) {
+    const snowOn = this.enabled.has('snow'), sandOn = this.enabled.has('sand');
+    if ((snowOn || sandOn) && gust>0.003 && f.speed<140 && (f.biotic || f.p.type==='ice' || f.p.type==='desert')) {
       for (const s of this.crests.around(f)) {
         const {root,normal,snow,phase} = s;
+        if (!(snow ? snowOn : sandOn)) continue;
         pos.subVectors(root,f.eye);
         if (!f.sees(pos,28) || pos.lengthSq()>98*98) continue;
         tangent.copy(wind).projectOnPlane(normal).normalize();

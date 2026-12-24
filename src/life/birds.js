@@ -122,11 +122,11 @@ function flush(f, start, heading, wet, seed) {
 }
 
 export class Birds {
-  constructor(parent) {
-    this.batch = birds.map(spec=>new Plumage(parent,spec));
+  constructor(parent,enabled) {
+    this.batch = birds.map(spec=>enabled.has(spec.name) ? new Plumage(parent,spec) : null);
     // Build the shared meshes once during load. Crossing a LOD boundary
     // must not run a loft generator on the frame presenting the bird.
-    for (const model of this.batch) for (let i=0;i<3;i++) model.level(i);
+    for (const model of this.batch) if (model) for (let i=0;i<3;i++) model.level(i);
     this.roost = new Roost();
     this.patches = new Patches('birds', 178, 260, territory);
     this.last = new V();
@@ -135,7 +135,7 @@ export class Birds {
   }
 
   hide() {
-    for (const model of this.batch) for (const draw of model.levels) if (draw) draw.mesh.visible = false;
+    for (const model of this.batch) if (model) for (const draw of model.levels) if (draw) draw.mesh.visible = false;
     this.event = null;
     this.planet = null;
   }
@@ -143,9 +143,9 @@ export class Birds {
   update(f) {
     const visibility = f.day * f.calm * (1 - ramp(125, 320, f.height));
     if (!f.biotic || visibility < 0.003) return this.hide();
-    for (const model of this.batch) model.focal = f.focal;
-    this.roost.update(f,visibility,this.batch);
-    for (const s of this.patches.around(f)) circle(this.batch, f, s, visibility);
+    for (const model of this.batch) if (model) model.focal = f.focal;
+    if (this.batch[GULL] || this.batch[TIT] || this.batch[DUCK]) this.roost.update(f,visibility,this.batch);
+    for (const s of this.patches.around(f)) if (this.batch[s.kind]) circle(this.batch, f, s, visibility);
     if (this.planet !== f.p || f.dt < 0 || f.dt > 0.5 || this.last.distanceTo(f.eye) > 160) {
       this.last.copy(f.eye);
       this.event = null;
@@ -161,7 +161,7 @@ export class Birds {
         const site = q.copy(f.eye).addScaledVector(travel,far).clone();
         const g = habitat(f.p, site);
         const wet = g.wet && f.height < 36;
-        if (wet || (!f.walking && f.speed > 15 && g.wood > 0.32)) {
+        if (wet ? this.batch[DUCK] : this.batch[TIT] && !f.walking && f.speed > 15 && g.wood > 0.32) {
           const seed = this.patches.seed ^ Math.floor(f.t);
           const turn = ((seed & 1) ? 1 : -1) * (wet ? 0.62 : 0.94);
           if (!f.walking) site.addScaledVector(right.crossVectors(f.up,travel), Math.sign(turn) * 23);
@@ -189,6 +189,6 @@ export class Birds {
       }
       if (age > 6.1) this.event = null;
     }
-    for (const model of this.batch) model.finish(f.up);
+    for (const model of this.batch) model?.finish(f.up);
   }
 }
