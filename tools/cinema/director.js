@@ -303,6 +303,8 @@ export async function begin({ shot: s, fps, seed, warmup }) {
   };
   for (let i = -warmup; i < 0; i++) await d.tick(i, false);
   return { base, planet: p.name, radius: p.R, altitude: NMS.stats().alt, gpu: NMS.stats().gpu,
-    renderer: 'webgpu', quality: NMS.stats().quality, voxels: NMS._ff.voxels?.revision,
+    renderer: 'webgpu', quality: d.profile ? 'cinema' : NMS.stats().quality, baseQuality: NMS.stats().quality,
+    shadowSize: pipeline.world.shadow?.size?.[0], voxels: NMS._ff.voxels?.revision,
+    cloudSize: pipeline.cloudPass && [pipeline.cloudPass.target.width, pipeline.cloudPass.target.height],
     sun: Math.asin(p.sunDirLocal.dot(v(...s.dir).normalize())) / rad, ready: pending(d, p) };
 }

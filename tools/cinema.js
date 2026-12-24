@@ -21,7 +21,7 @@ export function job(script, name, args) {
   if (![width, height].every(x => Number.isInteger(x) && x >= 64 && x <= 4096 && x % 2 === 0)
     || !Number.isInteger(fps) || fps < 1 || fps > 240 || !Number.isInteger(warmup) || warmup < 1
     || !Number.isInteger(crf) || crf < 0 || crf > 51
-    || !['performance','balanced','high','ultra'].includes(quality) || !['frames','video','still'].includes(mode)) {
+    || !['performance','balanced','high','ultra','cinema'].includes(quality) || !['frames','video','still'].includes(mode)) {
     throw Error('Invalid output settings');
   }
   let total = 0;

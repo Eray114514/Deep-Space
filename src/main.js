@@ -314,7 +314,7 @@ const LOW_POWER_GPU = isLowPowerGpu(gpuName);
 const AUTO_LOW_GPU = graphicsSettings.quality === 'auto' && LOW_POWER_GPU;
 // Keep the initial device recommendation stable across viewport resizes.
 const qualityDisplay = { touch: IS_TOUCH, width: window.innerWidth, height: window.innerHeight };
-let QUALITY_PROFILE = resolveQualityProfile(graphicsSettings, gpuName, qualityDisplay);
+let QUALITY_PROFILE = captureDriver?.profile ?? resolveQualityProfile(graphicsSettings, gpuName, qualityDisplay);
 const QUALITY_LOW = QUALITY_PROFILE.id === 'performance';
 // Chunk vertex density is never a performance-tier casualty. The scheduler
 // reduces distant screen error and effect ranges while the player's near field
