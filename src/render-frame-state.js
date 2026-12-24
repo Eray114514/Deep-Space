@@ -216,12 +216,26 @@ export class RenderFrameState {
     return true;
   }
 
-  // Map a current render-space point on a rigid body into the previous render
-  // space. Subtract nearby universe positions BEFORE rotation or float upload.
+  // Where what stands on the ground was in the frame before, in the render space of
+  // that frame. The world turns under its suns by some hundred metres a frame, and
+  // takes the camera along: the way the camera went is not all of it.
+  groundBefore(out) {
+    const c = this.current, p = this.previous;
+    if (c.body && c.body === p.body && this.mapRigid()) return out.setFromMatrix3(this.rotation).setPosition(this.translation);
+    return out.makeTranslation(c.origin.x - p.origin.x, c.origin.y - p.origin.y, c.origin.z - p.origin.z);
+  }
+
   mapBody() {
     const c = this.current, p = this.previous;
     if (!this.pending || !this.valid || c.body !== p.body || c.medium !== p.medium) return false;
-    if (!continuousWeather(c.weather, p.weather)) return false;
+    return continuousWeather(c.weather, p.weather) && this.mapRigid();
+  }
+
+  // Map a current render-space point on a rigid body into the previous render
+  // space. Subtract nearby universe positions BEFORE rotation or float upload.
+  mapRigid() {
+    const c = this.current, p = this.previous;
+    if (!this.pending || !this.valid) return false;
     if (c.bodyOrientation.equals(p.bodyOrientation)) this.rotation.identity();
     else {
       this._rotation.copy(c.bodyOrientation).invert().premultiply(p.bodyOrientation);

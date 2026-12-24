@@ -635,10 +635,9 @@ export class WebGPUFramePipeline {
         inputs.begin(this.sceneTarget.width, this.sceneTarget.height, state.valid, state.current.jitterPixels, lighting, true);
         inputs.diffuseShare = lighting && this.indirectLight.diffuse ? this.indirectLight.fillShare : 0;
         if (state.valid) {
-          const now = state.current, last = state.previous;
           inputs.frame.eye = camera;
-          inputs.frame.still = (this.stillMatrix ??= new THREE.Matrix4()).makeTranslation(now.origin.x - last.origin.x,
-            now.origin.y - last.origin.y, now.origin.z - last.origin.z).premultiply(last.view).multiply(camera.matrixWorld);
+          inputs.frame.still = state.groundBefore(this.stillMatrix ??= new THREE.Matrix4())
+            .premultiply(state.previous.view).multiply(camera.matrixWorld);
         }
       }
       const target = privateFrame || (!this.post && !present) ? this.composer.readBuffer : this.sceneTarget;
