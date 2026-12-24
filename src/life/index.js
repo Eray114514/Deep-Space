@@ -1,11 +1,12 @@
 import { Group } from 'three';
 import { oceanSeconds } from '../ocean-clock.js';
 import { V, ramp } from './field.js';
+import { Air } from './air.js';
 import { Birds } from './birds.js';
 import { Insects } from './insects.js';
 
 export function lifeOptions(value) {
-  return new Set(value == null || value === 'all' ? ['birds','insects'] : value.split(','));
+  return new Set(value == null || value === 'all' ? ['birds','insects','air'] : value.split(','));
 }
 
 export class PlanetLife {
@@ -16,6 +17,7 @@ export class PlanetLife {
     this.layers = {};
     if (this.enabled.has('birds')) this.layers.birds = new Birds(this.root);
     if (this.enabled.has('insects')) this.layers.insects = new Insects(this.root);
+    if (this.enabled.has('air')) this.layers.air = new Air(this.root);
     if (Object.keys(this.layers).length) scene.add(this.root);
     this.eye = new V();
     this.up = new V();
