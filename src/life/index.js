@@ -5,10 +5,11 @@ import { Night } from './night.js';
 import { Optics } from './optics.js';
 import { Air } from './air.js';
 import { Birds } from './birds.js';
+import { Migration } from './migration.js';
 import { Insects } from './insects.js';
 
 const features = {
-  birds: ['gull','swallow','eagle','mallard','tit'],
+  birds: ['gull','swallow','eagle','mallard','tit','goose'],
   insects: ['dragonfly','butterfly','gnats','fireflies'],
   air: ['seeds','leaves','snow','sand'],
   sky: ['rainbow','halo','glory','aurora','meteor'],
@@ -37,7 +38,8 @@ export class PlanetLife {
     this.root.name = 'planet-life';
     this.enabled = lifeOptions(value);
     this.layers = {};
-    if (this.enabled.has('birds')) this.layers.birds = new Birds(this.root,this.enabled);
+    if (this.enabled.has('goose')) this.layers.goose = new Migration(this.root);
+    if (features.birds.some(key=>key!=='goose' && this.enabled.has(key))) this.layers.birds = new Birds(this.root,this.enabled);
     if (this.enabled.has('insects')) this.layers.insects = new Insects(this.root,this.enabled);
     if (this.enabled.has('air')) this.layers.air = new Air(this.root,this.enabled);
     if (this.enabled.has('aurora') || this.enabled.has('meteor')) this.night = new Night(this.root);
@@ -55,7 +57,8 @@ export class PlanetLife {
     return pos.dot(this.look)+margin>=this.cosLimit*pos.length();
   }
 
-  update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false, clouds = null, treesNear = null) {
+  update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false, clouds = null, treesNear = null, capture = null) {
+    this.capture = capture;
     this.root.visible = false;
     this.night?.hide();
     if (!p || !weather || !(p.atmoDensity > 0.02) || p.isGasGiant || !this.enabled.size) return;
