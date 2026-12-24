@@ -6,6 +6,7 @@
 // rows a frame, for as long as the game calls feedTextures(). Where nobody does
 // (WebGL, a test) they go the ordinary way.
 const line = [], made = new WeakSet(), whole = new WeakSet(), spent = new WeakSet();
+const finished = new Set();
 let fed = false;
 
 // Whether textures go up a few rows a frame, and so in parts.
@@ -33,7 +34,14 @@ export function sendTexture(texture, { arrived = null, keep = false, parts = nul
 }
 
 export function dropTexture(texture) {
+  finished.delete(texture);
   for (let i = line.length - 1; i >= 0; i--) if (line[i].texture === texture) line.splice(i, 1);
+}
+
+// The final picture may have failed, or arrived before the first frame.
+// In either case there is no final piece in the queue to retire the pixels.
+export function finishTexture(texture) {
+  if (texture.image.data) finished.add(texture);
 }
 
 // Once a frame. `budget` is in bytes.
@@ -69,5 +77,14 @@ export function feedTextures(renderer, budget = 4 << 20) {
     if (!job.keep) spent.add(texture);
     if (spent.has(texture) && !line.some((other) => other.texture === texture)) for (const level of [texture.image, ...levels]) level.data = null;
     job.arrived?.();
+  }
+  for (const texture of finished) {
+    if (line.some(job => job.texture === texture)) continue;
+    if (texture.image.data) {
+      const upload = backend.get(texture);
+      if (!upload?.texture || upload.version !== texture.version) continue;
+      for (const level of [texture.image, ...texture.mipmaps]) level.data = null;
+    }
+    finished.delete(texture);
   }
 }
