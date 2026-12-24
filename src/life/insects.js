@@ -37,29 +37,31 @@ export function insectMotion(dragon,t,phase,flight) {
 }
 
 export class Insects {
-  constructor(parent) {
+  constructor(parent,enabled) {
+    this.enabled = enabled;
     this.patches = new Patches('pollinators',4.7,14,settle);
-    this.adults = [false,true].map(dragon=>new Batch(parent,dragon?'dragonfly':'butterfly',
-      insectModel(dragon),18,insectShader,true,insectFragment));
+    this.adults = ['butterfly','dragonfly'].map(name=>enabled.has(name)
+      ? new Batch(parent,name,insectModel(name==='dragonfly'),18,insectShader,true,insectFragment) : null);
     this.points = new Batch(parent,'gnats',specks(),440,moteShader);
   }
   hide() {
     this.points.mesh.visible = false;
-    for (const batch of this.adults) batch.mesh.visible = false;
+    for (const batch of this.adults) if (batch) batch.mesh.visible = false;
   }
   update(f) {
     const warmth = ramp(277,288,f.weather.temperatureK??291);
     const good = f.calm*warmth*(1-ramp(5,14,f.height))*(1-ramp(6,14,f.wind.length()));
     if (good<0.003 || !f.biotic || (!f.observer && f.speed>24)) return this.hide();
-    const night = (1-ramp(-0.2,0.02,f.sun))*ramp(283,292,f.weather.temperatureK??292);
-    const motes = ramp(0.01,0.12,f.sun)*(1-ramp(0.32,0.59,f.sun));
+    const night = this.enabled.has('fireflies') ? (1-ramp(-0.2,0.02,f.sun))*ramp(283,292,f.weather.temperatureK??292) : 0;
+    const motes = this.enabled.has('gnats') ? ramp(0.01,0.12,f.sun)*(1-ramp(0.32,0.59,f.sun)) : 0;
+    if (night+motes<0.005 && (f.day===0 || (!this.adults[0] && !this.adults[1]))) return this.hide();
     for (const s of this.patches.around(f)) {
       base.subVectors(s.origin,f.eye);
       const distance = base.length();
       if (distance>14 || !f.sees(base,3.8)) continue;
       const { phase, east, north, axis, dragon } = s;
       const { t } = f;
-      if (s.hasAdult && f.day>0) {
+      if (s.hasAdult && f.day>0 && this.adults[+dragon]) {
         const a = t*tau/s.period+phase;
         const startled = f.observer ? 0 : 1-ramp(0.55,f.running ? 4.7 : 1.91,distance);
         const flight = max(startled,ramp(-0.46,0.37,sin(a)));
@@ -98,7 +100,7 @@ export class Insects {
           0,0,0,0,fire?0.63:1,fire?0.96:0.78,fire?0.093:0.39,fire?5.4:2.1);
       }
     }
-    for (const batch of this.adults) batch.finish(f.up);
+    for (const batch of this.adults) batch?.finish(f.up);
     this.points.finish(f.up);
   }
 }
