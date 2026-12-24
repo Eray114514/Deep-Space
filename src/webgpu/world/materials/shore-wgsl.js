@@ -414,7 +414,7 @@ fn shoreVertex(p: vec3f, n: vec3f, uv: vec2f, own: vec3f, foot: vec2f, m: mat4x4
     let crumb = fibre(aside * 41.0 + 71.0);
     let pulled = 0.13 * vec2f(lump.x - 0.5, crumb.x - 0.5) * mid;
     // (it lives in the furrows first, and ends in crumbs)
-    let rug = saturate(in.vGrain.w - 2.0) * smoothstep(0.42, 0.56, 0.34 * fibre((at + pulled) * vec2f(1.7, 4.0) + 17.0).x + 0.20 * fibre((aside + pulled) * 9.0).x + 0.15 * lump.x + 0.13 * mix(0.5, crumb.x, near) + 0.18 * mix(0.5, 1.0 - scan.a, mid) + (0.05 + 0.07 * furrow) * bark);
+    let rug = select(1.0, 0.18, end) * saturate(in.vGrain.w - 2.0) * smoothstep(0.42, 0.56, 0.34 * fibre((at + pulled) * vec2f(1.7, 4.0) + 17.0).x + 0.20 * fibre((aside + pulled) * 9.0).x + 0.15 * lump.x + 0.13 * mix(0.5, crumb.x, near) + 0.18 * mix(0.5, 1.0 - scan.a, mid) + (0.05 + 0.07 * furrow) * bark);
     // (close by, shoots half a centimetre across that lean every way, light at their tips and dark between)
     let tuft = mix(fibre(turned * 59.0).x, fibre(aside * 170.0).x, 0.55 * over);
     let lean = 4.2 * (lump.x - 0.5) + 2.2 * (crumb.x - 0.5);
