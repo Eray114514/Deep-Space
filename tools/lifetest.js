@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { Vector3, Group, PerspectiveCamera, Quaternion } from 'three';
 import { birdModel, birds } from '../src/life/bird-model.js';
 import { roostPose, stepAt } from '../src/life/roost.js';
+import { insectModel } from '../src/life/insect-model.js';
+import { insectMotion } from '../src/life/insects.js';
 import { PlanetLife, lifeOptions } from '../src/life/index.js';
 
 const close = (x,y) => assert.ok(Math.abs(x-y)<1e-7, x+' != '+y);
@@ -34,6 +36,14 @@ for (const spec of birds) {
     assert.ok(shape.index.array.every(i=>i<shape.attributes.position.count));
     shape.dispose();
   }
+}
+for (const dragon of [false,true]) {
+  const mesh = insectModel(dragon);
+  assert.ok(mesh.index.array.every(i=>i<mesh.attributes.position.count));
+  assert.equal(mesh.attributes.detail.count,mesh.attributes.position.count);
+  for (const stream of Object.values(mesh.attributes)) assert.ok(stream.array.every(Number.isFinite));
+  assert.equal(insectMotion(dragon,2,1.3,1),insectMotion(dragon,2,1.3,1));
+  assert.notEqual(insectMotion(dragon,2,1.3,1),insectMotion(dragon,2,1.3,0));
 }
 const p = {
   seed: 'tidal-test', R: 2.5e6, seaLevel: 0, atmoDensity: 1, type:'lush', liquid:'water', hasLiquid:true,

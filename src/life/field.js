@@ -106,14 +106,15 @@ export function meshFor(parent, name, geo, port, uniforms = {}) {
 // All positions relative to the camera in planet axes. The parent supplies
 // the planet rotation. Even a millimetre survives at astronomical distances.
 export class Batch {
-  constructor(parent, name, shape, max, shader, write = false) {
+  constructor(parent, name, shape, max, shader, write = false, finish = fragment) {
     this.streams = ['origin', 'along', 'over', 'motion', 'pigment'].map(key => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
       shape.setAttribute(key, a);
       return a;
     });
     this.mesh = meshFor(parent, name, shape, {
-      attributes: Object.keys(shape.attributes).map(key => [key]), code: lit + shader + fragment,
+      attributes: ['position','origin','along','over','motion','pigment',
+        ...(shape.attributes.detail ? ['detail'] : [])].map(key => [key]), code: lit + shader + finish,
       layout: [['up', 'vec4f']], state: { depthTest: true, depthWrite: write, cullMode: 'none', blend },
     }, { up: { value: new THREE.Vector4() } });
     this.max = max;
@@ -175,7 +176,7 @@ fn placed(at: vec3f, color: vec3f, alpha: f32, glow: f32, transmission: f32, sof
 }
 `;
 
-const fragment = /* wgsl */`
+export const fragment = /* wgsl */`
 @fragment fn fs(i: Out) -> @location(0) vec4f {
   let n = cross(dpdx(i.eye), dpdy(i.eye));
   let normal = n * inverseSqrt(max(1e-20, dot(n,n))) * select(-1.0, 1.0, dot(n,i.eye) >= 0.0);
