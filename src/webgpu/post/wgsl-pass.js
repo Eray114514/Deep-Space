@@ -996,10 +996,10 @@ export class WgslPass {
   // Optional ahead-of-use compile. A draw can beat this promise (pulse
   // during charge), and disposal can happen before the device responds.
   async prewarmAsync(format) {
-    const formats = [this.format || format];
+    const formats = Array.isArray(format) ? format : [this.format || format];
     const dynamic = typeof this.constants === 'function';
     const constants = dynamic ? this.constants() : this.constants;
-    const key = formats[0] + (dynamic ? JSON.stringify(constants) : '');
+    const key = formats.join(',') + (dynamic ? JSON.stringify(constants) : '');
     if (this._disposed || this._pipelines.has(key)) return;
     const descriptor = this._pipelineDescriptor(formats, key, constants);
     const pipeline = await this.device.createRenderPipelineAsync(descriptor);
