@@ -34,6 +34,16 @@ function species(options) {
     const z = f => f*length*(1-t)+(head[2]+(f-0.172)*skull)*t;
     return [w*(chest*(1-t)+skull*t),y(a),z(b),y(c),z(d)];
   });
+  // The eagle's tomium turns downward ahead of the shorter mandible.
+  // Its pointed tip curls back towards the throat.
+  if (options.id===2) {
+    return { ...options,head,contour,
+      upper:[[0.029,-0.002,0.026,0.017],[0.051,0.001,0.022,0.018],
+        [0.065,0.0,0.018,0.017],[0.078,-0.004,0.012,0.015],
+        [0.084,-0.015,0.007,0.014],[0.084,-0.026,0.004,0.008],[0.079,-0.035,0.0007,0.002]],
+      lower:[[0.026,-0.017,0.022,0.011],[0.048,-0.014,0.020,0.012],
+        [0.065,-0.016,0.012,0.007],[0.077,-0.018,0.003,0.002]] };
+  }
   const beak = (rows,lower) => rows.map(([z,y,w,h],j) => {
     const u = j/(rows.length-1);
     if (options.id===4 || options.id===1) {
@@ -54,8 +64,8 @@ export const swallow = species({
 });
 export const eagle = species({
   id:2, name:'eagle', size:1.42, skull:1.03,chest:1.07,length:1.05,neck:0.86,
-  billLength:0.94,billWidth:1.52,hook:-0.025,body:[0.105,0.057,0.031],mantle:[0.081,0.047,0.031],
-  foot:[0.66,0.36,0.046],bill:[0.24,0.157,0.047],tail:0.356,span:1.01,chord:1.48,
+  body:[0.105,0.057,0.031],mantle:[0.081,0.047,0.031],
+  foot:[0.66,0.36,0.046],bill:[0.084,0.073,0.068],tail:0.356,span:1.01,chord:1.48,
 });
 export const mallard = species({
   id:3, name:'mallard', size:0.91, skull:1.17,chest:1.16,length:1.27,neck:1.12,
@@ -171,6 +181,11 @@ export function birdModel(spec = gull, detail = 2) {
       oval(at(0.0409,0.011,0.014),[0.005,0.0068,0.007],5,ink);
       oval(at(0.042,0.011,0.014),[0.0036,0.0056,0.0056],6,spec.id && spec.id!==2 ? [0.042,0.023,0.014] : [0.63,0.51,0.21]);
       oval(at(0.0429,0.011,0.014),[0.0029,0.0035,0.0035],7,[0.003,0.004,0.005]);
+      if (spec.id===2) {
+        rod(xyz(...at(0.039,0.018,0.004)),xyz(...at(0.037,0.023,0.035)),0.0042,0.007,5,[0.103,0.056,0.028]);
+        rod(xyz(...at(0.038,-0.007,0.021)),xyz(...at(0.021,-0.012,0.049)),0.0014,0.0026,3,bill);
+        oval(at(0.021,0.006,0.048),[0.0017,0.0025,0.0045],5,ink);
+      }
       if (!spec.id) oval(at(0.014,0.005,0.074),[0.0016,0.0023,0.006],5,[0.125,0.052,0.009]);
 
       if (!spec.id) rod(xyz(...at(0.020,-0.009,0.039)),xyz(...at(0.008,-0.011,0.117)),0.0012,0.0007,3,[0.16,0.055,0.015]);
@@ -226,6 +241,17 @@ export function birdModel(spec = gull, detail = 2) {
     const width = [0.081,0.15,0.12,0.078,0.072][spec.id];
     feather(xyz(0.032*t,0.025,-0.134),xyz(width*t,0.028-0.008*t*t,-tip),
       0.037*6/feathers,xyz(1,0,0),up,15,spec.id ? spec.mantle : spec.body,null,j);
+  }
+  if (spec.id===3 && mid) {
+    // Paired, rolled upper tail coverts on the breeding drake.
+    for (const side of [-1,1]) grid(high ? 6 : 3, high ? 20 : 10,(u,v)=>{
+      const a = 4.81*v, radius = 0.041-0.021*v;
+      const width = (u-0.5)*(0.026-0.018*v*v);
+      const r = radius+side*width*0.52;
+      const p = xyz(side*(0.013+0.008*sin(a))+width,
+        0.073-r*cos(a)+0.008*u*(1-u),-0.238-r*sin(a));
+      vertex(p,p,15,u*2-1,v,[0.008,0.014,0.013],0.8+0.25*u);
+    });
   }
   for (const side of [-1,1]) {
     const v3 = (x,y,z)=>xyz(side*x,y,z);
