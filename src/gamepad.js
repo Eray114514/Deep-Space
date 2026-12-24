@@ -297,7 +297,8 @@ function focusables(scope) {
   if (!scope) return [];
   const list = [...scope.querySelectorAll(FOCUSABLE)];
   if (scope.matches?.(FOCUSABLE)) list.unshift(scope);
-  return list.filter((el) => !el.disabled && el.getAttribute('aria-hidden') !== 'true'
+  // data-pad-skip: opens a new tab, which the browser refuses a controller press.
+  return list.filter((el) => !el.disabled && !el.hasAttribute('data-pad-skip') && el.getAttribute('aria-hidden') !== 'true'
     && !el.closest('[inert], [aria-hidden="true"], .hidden') && visible(el));
 }
 
