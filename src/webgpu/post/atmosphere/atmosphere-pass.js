@@ -101,6 +101,8 @@ export class AtmospherePassWebGPU {
     return this.pass.checkCompilation();
   }
 
+  prewarm() { return this.pass.prewarmAsync('rgba16float'); }
+
   prewarmPlanetProfileAsync(planet, options) {
     return prewarmOpticalDepth(this, planet, options);
   }

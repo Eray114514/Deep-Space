@@ -1001,9 +1001,20 @@ export class WgslPass {
     const constants = dynamic ? this.constants() : this.constants;
     const key = formats.join(',') + (dynamic ? JSON.stringify(constants) : '');
     if (this._disposed || this._pipelines.has(key)) return;
-    const descriptor = this._pipelineDescriptor(formats, key, constants);
-    const pipeline = await this.device.createRenderPipelineAsync(descriptor);
+    this._coming ??= new Map();
+    if (!this._coming.has(key)) {
+      const descriptor = this._pipelineDescriptor(formats, key, constants);
+      this._coming.set(key, this.device.createRenderPipelineAsync(descriptor));
+    }
+    const pipeline = await this._coming.get(key);
     if (!this._disposed && !this._pipelines.has(key)) this._pipelines.set(key, pipeline);
+  }
+
+  // What a target of these formats takes, without a texture for it yet.
+  prewarmFor(target) {
+    const formats = target.textures.map(t => t.type === THREE.FloatType ? 'rgba32float' : t.type === THREE.HalfFloatType ? 'rgba16float' : 'rgba8unorm');
+    if (this.format) formats[0] = this.format;
+    return this.prewarmAsync(formats);
   }
 
   _getPipeline(formats) {
@@ -1011,10 +1022,20 @@ export class WgslPass {
     const constants = dynamic ? this.constants() : this.constants;
     const key = formats.join(',') + (dynamic ? JSON.stringify(constants) : '');
     let pipeline = this._pipelines.get(key);
+    if (!pipeline && dynamic) {
+      // Another variant of a long program takes seconds. It is made in the background, and
+      // the last one of the same formats draws until it is there.
+      const last = this._last?.formats === formats.join(',') ? this._last.pipeline : null;
+      if (last) {
+        this.prewarmAsync(formats).catch(() => { this._last = null; });
+        return last;
+      }
+    }
     if (!pipeline) {
       pipeline = this.device.createRenderPipeline(this._pipelineDescriptor(formats, key, constants));
       this._pipelines.set(key, pipeline);
     }
+    if (dynamic && this._last?.pipeline !== pipeline) this._last = { formats: formats.join(','), pipeline };
     return pipeline;
   }
 

@@ -525,7 +525,7 @@ export class WebGPUFramePipeline {
     this.world ||= webgpuPort('world-renderer')?.(this.renderer);
     this.world?.vegetation?.prewarm();
     this.post?.gtao?.prewarm();
-    await Promise.all([this.indirectLight?.prewarm?.(),
+    await Promise.all([this.post?.cloud?.prewarm(), this.post?.atmosphere?.prewarm(), this.indirectLight?.prewarm?.(),
       LOOK.mist && this.post?.mist?.prewarm(),
       (LOOK.landsky || LOOK.mist) && prewarmLandSky(this.renderer.backend.device)]);
   }
