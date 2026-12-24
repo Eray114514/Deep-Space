@@ -50,6 +50,40 @@ try {
   check(stateA0.bodyPhotoClass, 'Scene A: body has photo-mode class');
   check(stateA0.hudVisibility === 'hidden', `Scene A: #ship-hud-stage hidden (${stateA0.hudVisibility})`);
 
+  // The quality switch is local to this visit, even when exiting during
+  // a transition. A WebGL visit offers no unsupported GPU action.
+  const button = page.locator('#photo-mode .pm-quality');
+  const base = await page.evaluate(() => {
+    const { quality, dpr, rendererBackend } = NMS.stats();
+    return { quality, dpr, rendererBackend, saved: localStorage.getItem('deep-space.graphics.v1') };
+  });
+  check(await button.getAttribute('aria-pressed') === 'false', 'Preview is off on entry');
+  if (base.rendererBackend === 'webgpu') {
+    await button.click();
+    check(await button.getAttribute('aria-pressed') === 'true', 'Preview switch responds');
+    const capture = await page.evaluate(() => NMS.photo.capture({ clean: true }));
+    const preview = await page.evaluate(() => NMS.photo.state().preview);
+    check(preview?.ready && preview.frames >= 16 && capture.meanLuma > 0.02, 'Shutter waited for stable preview');
+    const restored = await page.evaluate(() => {
+      NMS.photo.close();
+      const { quality, dpr } = NMS.stats();
+      return { quality, dpr, saved: localStorage.getItem('deep-space.graphics.v1') };
+    });
+    check(restored.quality === base.quality && restored.dpr === base.dpr && restored.saved === base.saved,
+      'Exit restores effective profile and DPR without saving the preview');
+    await page.evaluate(() => {
+      NMS.photo.open();
+      document.querySelector('.pm-quality').click();
+      NMS.photo.close();
+      NMS.photo.open();
+    });
+    await page.waitForTimeout(150);
+    check(await button.getAttribute('aria-pressed') === 'false' && await page.evaluate(() => !NMS.photo.state().preview),
+      'A cancelled preview cannot re-enter after a late import');
+  } else {
+    check(await button.isDisabled(), 'WebGL preview disabled');
+  }
+
   // Fly forward + boost for 3s and verify radius clamp
   await page.evaluate(() => NMS.photo.input({ forward: 1, boost: true }));
   await page.waitForTimeout(3000);

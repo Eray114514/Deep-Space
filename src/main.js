@@ -1564,7 +1564,7 @@ const sceneRadiance = new SceneRadianceState(renderer, scene, universe, {
 const sceneBuildBudget=new FrameWorkBudget();
 const PLANT_STREAM_FLOOR_MS = 0.6;
 const gpuVegetation=renderer.isWebGPURenderer && qs.get('gpuveg')!=='0';
-const scatter = new (gpuVegetation ? GpuScatter : Scatter)({
+let scatter = new (gpuVegetation ? GpuScatter : Scatter)({
   profile: QUALITY_PROFILE.gpuVegetation,
   grassRadius: QUALITY_PROFILE.grassRadius,
   grassDensity: QUALITY_PROFILE.grassDensity,
@@ -1572,7 +1572,7 @@ const scatter = new (gpuVegetation ? GpuScatter : Scatter)({
 });
 // far tier: proxy trees to the horizon (?farflora=0 spares SwiftShader tests)
 const FARFLORA = qs.get('farflora') !== '0';
-const farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
+let farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
   profile: QUALITY_PROFILE.gpuVegetation,
   cascadeShadows: Boolean(sunCascades),
   density: QUALITY_PROFILE.treeDensity,
@@ -1581,9 +1581,9 @@ const farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
 // (threads grow the trees of the first planet while the rest is being set up)
 const homeTrees = !universe.system.planets[0] || universe.system.planets[0].isGasGiant ? null : raiseTrees(universe.system.planets[0]);
 // scanned stones, boulders and crags (?rocks=0 leaves the ground bare)
-const rockField = new RockField({ reach: QUALITY_PROFILE.rockReach, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
+let rockField = new RockField({ reach: QUALITY_PROFILE.rockReach, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
 // scanned ferns, flowers and tussocks (?plants=0 leaves the ground to the grass)
-const plantField = new PlantField({ reach: QUALITY_LOW ? 0.6 : 1, streamBudgetMs: QUALITY_LOW ? 0.5 : 0.9 });
+let plantField = new PlantField({ reach: QUALITY_LOW ? 0.6 : 1, streamBudgetMs: QUALITY_LOW ? 0.5 : 0.9 });
 const skyDome = new SkyDome(scene);
 const weatherEffects = new WeatherEffects(scene);
 const underwaterEffects = new UnderwaterSystem();
@@ -3272,12 +3272,12 @@ function shareScenery(full) {
   return viewLink(encodeView(data));
 }
 
-function photoReady() {
+function photoReady(settled = false) {
   const body = photoEntry?.body || nearest;
   if (!loadingCleared || frameNo <= cutFrame + 2 || !universe.system.built) return false;
   if (!body?.lod || body.isGasGiant) return true;
   const terrain = body.lod.debugStats?.();
-  return !terrain || (terrain.visibleMaxLevel >= (body.lod._forceLevel || 0) &&
+  return !terrain || ((!settled || !terrain.activeMorphs) && terrain.visibleMaxLevel >= (body.lod._forceLevel || 0) &&
     (terrain.pending < 5 || frameNo > cutFrame + 36));
 }
 
@@ -3392,6 +3392,30 @@ function canEnterPhotoMode() {
     && ['space', 'walk', 'landed', 'shipwalk', 'skydive'].includes(state);
 }
 
+// The photo controller owns the temporary fields. Gameplay references
+// (including collision queries) still use these same bindings.
+function photoQualityContext() {
+  const base = QUALITY_PROFILE, stage = adaptiveStage, locked = adaptiveQualityLocked;
+  const effects = RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0';
+  return {
+    base, overrides: graphicsSettings.overrides, pipeline: nodePipeline, camera, effects,
+    fields: { scatter, farFlora, rockField, plantField },
+    terrain: universe.planets().flatMap(p => [p.lod, p.waterLod]).filter(lod => lod?.roots),
+    available: () => !pipelineResourcesBusy() && pendingRenderDpr === null,
+    streaming: () => !photoReady(true) || pendingChunks() || frameNo - lastBuildFrame < 4
+      || nearest?.nearWaterPatch?.debugStats?.().pending || geometryPages.pending,
+    apply(profile, fields) {
+      const restore = profile === base;
+      adaptiveQualityLocked = restore ? locked : true;
+      QUALITY_PROFILE = profile;
+      ({ scatter, farFlora, rockField, plantField } = fields);
+      setTerrainScreenError(profile.terrainScreenError);
+      applyAdaptiveStage(restore ? stage : 0, { detailsOnly: true });
+      nodePipeline.invalidateTemporalHistory('photo-quality');
+    },
+  };
+}
+
 const photoMode = new PhotoMode({
   host: {
     share: shareScenery,
@@ -3400,6 +3424,7 @@ const photoMode = new PhotoMode({
     validateView: validateScenery,
     cut: () => { cutFrame = frameNo; nodePipeline.invalidateTemporalHistory('shot-cut'); },
     ready: photoReady,
+    preview: renderer.isWebGPURenderer ? photoQualityContext : null,
     track: startTracking,
     context: () => {
       const body = photoEntry?.body || nearest || null;
@@ -3587,8 +3612,9 @@ function exitPhotoMode() {
 }
 
 function applyPhotoCamera(rawDt) {
-  const step = clamp(rawDt, 0, 0.1);
-  photoMode.update(step);
+  // A scripted orbit must hold its shutter pose for the history to settle.
+  const step = photoMode.holdingPreview ? 0 : clamp(rawDt, 0, 0.1);
+  if (!photoMode.holdingPreview) photoMode.update(step);
   const entry = photoEntry;
   const anchorBody = entry?.body && universe.planets().includes(entry.body) ? entry.body : null;
 
@@ -8196,10 +8222,10 @@ function setShadowDistance(distance) {
   sunShadow.shadow.camera.updateProjectionMatrix();
 }
 
-function applyAdaptiveStage(stage, { defer = false } = {}) {
+function applyAdaptiveStage(stage, { defer = false, detailsOnly = false } = {}) {
   const automaticScale = adaptation.scale;
   adaptiveStage = clamp(Math.round(stage), 0, adaptation.maxStage);
-  if (useFsr) fsrScale = automaticScale ? FSR_SCALE_STEPS[Math.min(adaptiveStage, 3)] : FSR_SCALES[graphicsSettings.fsr];
+  if (useFsr && !detailsOnly) fsrScale = automaticScale ? FSR_SCALE_STEPS[Math.min(adaptiveStage, 3)] : FSR_SCALES[graphicsSettings.fsr];
   const detailStage = automaticScale ? Math.max(0, adaptiveStage - 3) : adaptiveStage;
   const indirect = resolveIndirectLight(QUALITY_PROFILE, detailStage);
   nodePipeline.indirectLight?.setQuality(indirect);
@@ -8225,6 +8251,7 @@ function applyAdaptiveStage(stage, { defer = false } = {}) {
   }
   setShadowDistance(QUALITY_PROFILE.shadowDistance * (detailStage >= 5 ? 0.62 : detailStage >= 2 ? 0.80 : 1));
   farFlora.setDisplayDensity(detailStage >= 5 ? 0.48 : detailStage >= 3 ? 0.72 : 1);
+  if (detailsOnly) return;
   const ceilingDpr = computeCeilingDpr();
   if (useFsr) {
     setRenderDpr(displayDpr() * fsrScale, { defer });
@@ -8297,6 +8324,12 @@ function streamWhileWaiting(budgetMs) {
 }
 
 function frame(rafTs) {
+  // Do not block DOM input on a cold pipeline or an upload to its busy
+  // queue. The compositor retains the previous frame until the GPU is ready.
+  if (paused && photoMode.preparingGpu) {
+    requestAnimationFrame(frame);
+    return;
+  }
   if (captureDriver?.hold && loadingCleared) {
     captureDriver.manual = true;
     return;
@@ -8931,7 +8964,8 @@ function updateFrame(rafTs) {
     }
     // While the loading screen covers the canvas, settle finished LOD morphs
     // without waiting 0.7 s per level of invisible geomorph animation.
-    const lodDt = !loadingCleared || shot?.settling ? 2.0 : dt;
+    const lodDt = !loadingCleared || shot?.settling ? 2.0
+      : photoMode.previewing ? Math.min(0.1, realDt) : dt;
     if (p.isGasGiant) p.dimLightning = gamePrefs.get().game.dimLightning || reduceMotion.matches;
     p.update(_v, lodDt, p === nearest, (p.isGasGiant && paused) || FREEZE || photoMode.active ? 0 : dt,sceneBuildBudget);
     // The destination ocean's first WebGPU production draw can synchronously
@@ -10401,9 +10435,9 @@ window.NMS = {
       externalOverride: music.externalOverride,
     }),
   },
-  _ff: farFlora,           // debug handle (headless diagnostics)
-  _rocks: rockField,
-  _plants: plantField,
+  get _ff() { return farFlora; },           // debug handle (headless diagnostics)
+  get _rocks() { return rockField; },
+  get _plants() { return plantField; },
   _walk: walkCtl,
   _renderer: renderer,
   _pipeline: nodePipeline,  // debug handle (headless diagnostics)

@@ -543,6 +543,20 @@ export class PhotoMode {
 
     // Footer
     const footer = createEl('footer', 'pm-footer');
+    const quality = createEl('button', 'pm-quality');
+    quality.type = 'button';
+    quality.setAttribute('aria-label', '更高画质预览');
+    quality.setAttribute('aria-pressed', 'false');
+    quality.disabled = !this.host.preview;
+    const qualityState = createEl('span', 'pm-quality-state', quality.disabled ? '需要 WebGPU' : '关闭');
+    qualityState.setAttribute('role', 'status');
+    quality.append(createEl('span', null, '更高画质预览'), qualityState);
+    quality.addEventListener('click', event => {
+      if (event.detail) quality.blur();
+      playUi('ui_click');
+      if (this._preview) this._stopPreview();
+      else void this._startPreview();
+    });
     const captureBtn = createEl('button', 'pm-capture-btn');
     captureBtn.type = 'button';
     captureBtn.append(createEl('span', null, '拍摄'), createEl('kbd', null, 'ENTER'));
@@ -554,7 +568,7 @@ export class PhotoMode {
     const resetBtn = this._makeGhostButton('复位镜头', 'R', () => this.resetCamera());
     const exitBtn = this._makeGhostButton('退出', 'ESC', () => this.host.onExit?.());
     footerActions.append(hideBtn, resetBtn, exitBtn);
-    footer.append(captureBtn, footerActions);
+    footer.append(quality, captureBtn, footerActions);
 
     panel.append(header, tabsEl, body, footer);
 
@@ -624,6 +638,8 @@ export class PhotoMode {
       boundaryNote,
       meta,
       presetBadge,
+      quality,
+      qualityState,
       captureBtn,
       strip,
       stripLabel,
@@ -985,6 +1001,7 @@ export class PhotoMode {
   }
 
   close() {
+    this._stopPreview();
     this.armed = false;
     this.active = false;
     for (const k in this._keys) delete this._keys[k];
@@ -1310,6 +1327,81 @@ export class PhotoMode {
     if (uniforms.uPhotoFade) uniforms.uPhotoFade.value = 0;
   }
 
+  get preparingGpu() {
+    return !!this._preview?.controller?.compiling;
+  }
+
+  get previewing() {
+    return !!this._preview?.controller?.fields;
+  }
+
+  get holdingPreview() {
+    return !!(this._preview && this._pendingCapture);
+  }
+
+  async _startPreview() {
+    const preview = this._preview = {};
+    this._els.quality.setAttribute('aria-pressed', 'true');
+    this._els.qualityState.textContent = '正在提高画质';
+    // Make the state visible before even a cached module can change GPU resources.
+    await new Promise(requestAnimationFrame);
+    if (this._preview !== preview) return;
+    try {
+      const { PhotoPreview } = await import('./photo-preview.js');
+      if (this._preview !== preview) return;
+      preview.controller = new PhotoPreview(this.host.preview());
+      await preview.controller.prepare();
+    } catch (error) {
+      if (this._preview === preview) this._stopPreview(error);
+    }
+  }
+
+  _stopPreview(error = null) {
+    const preview = this._preview;
+    if (!preview) return;
+    this._preview = null;
+    preview.cover?.remove();
+    preview.controller?.close();
+    this._els.quality.setAttribute('aria-pressed', 'false');
+    this._els.qualityState.textContent = '关闭';
+    if (this._pendingCapture) {
+      clearTimeout(this._pendingCapture.timer);
+      this._pendingCapture.reject(error || new Error('Preview cancelled'));
+      this._pendingCapture = null;
+    }
+    if (error) this._showToast(error.message || '暂时无法提高画质');
+  }
+
+  _drawPreview(canvas) {
+    const preview = this._preview;
+    const p = preview.controller;
+    if (!p?.prepared) return false;
+    const now = performance.now();
+    if (!p.fields) {
+      if (!p.context.available()) return false;
+      // WebGPU only guarantees the old canvas contents during this draw.
+      // Keep that view over the live canvas while fields are repopulated.
+      const cover = preview.cover = createEl('canvas', 'pm-quality-cover');
+      cover.width = canvas.width;
+      cover.height = canvas.height;
+      cover.getContext('2d').drawImage(canvas, 0, 0);
+      this.root.prepend(cover);
+      preview.started = now;
+      p.start();
+      return false;
+    }
+    p.draw(now, this.settings);
+    if (preview.cover && (p.ready || (!p.compiling && now - preview.started > 3500))) {
+      preview.cover.remove();
+      preview.cover = null;
+    }
+    if (p.ready) preview.shown = true;
+    const label = this._pendingCapture && !p.ready ? '正在等待画面稳定'
+      : !preview.shown ? '正在提高画质' : p.profile.label + (p.reductions ? ' · 已调节' : ' · 开启');
+    if (this._els.qualityState.textContent !== label) this._els.qualityState.textContent = label;
+    return p.ready;
+  }
+
   requestCapture({ download = true, clean = false } = {}) {
     if (!this.active) return Promise.reject(new Error('Photo mode is not active'));
     // The encoder can still be writing a PNG after the draw is consumed.
@@ -1339,7 +1431,7 @@ export class PhotoMode {
       this._pendingCapture = null;
       this._showToast('画面尚未就绪，请稍后重试');
       rejectFn(new Error('Scene not ready'));
-    }, 14000);
+    }, this._preview ? 120000 : 14000);
 
     this._pendingCapture = {
       download: Boolean(download), clean,
@@ -1352,8 +1444,16 @@ export class PhotoMode {
   }
 
   afterDraw(canvas) {
-    if (!this.active || !this._pendingCapture || this.host.ready?.() === false) return;
-    this._finishCapture(canvas);
+    if (!this.active) return;
+    if (this._preview) {
+      try {
+        if (!this._drawPreview(canvas)) return;
+      } catch (error) {
+        this._stopPreview(error);
+        return;
+      }
+    }
+    if (this._pendingCapture && this.host.ready?.() !== false) this._finishCapture(canvas);
   }
 
   _finishCapture(canvas) {
@@ -1550,6 +1650,14 @@ export class PhotoMode {
   debugState() {
     return {
       active: this.active,
+      preview: this._preview ? {
+        label: this._preview.controller?.profile.label,
+        preparingGpu: this.preparingGpu,
+        waiting: this._preview.controller?.waiting,
+        ready: !!this._preview.controller?.ready,
+        frames: this._preview.controller?.frames ?? 0,
+        reductions: this._preview.controller?.reductions ?? 0,
+      } : null,
       preset: this.preset,
       settings: { ...this.settings },
       distance: this.rig.distance,

@@ -91,6 +91,16 @@ export class VoxelTrees {
     const { STORAGE, INDIRECT, COPY_DST, COPY_SRC } = GPUBufferUsage, old = this.lists; this.version++;
     this.lists = { room, args: this.#buffer('args', ARGS_BYTES, STORAGE | INDIRECT | COPY_DST | COPY_SRC), turns: this.#buffer('turns', 12, INDIRECT | COPY_DST), trees: this.#buffer('trees', room[0] * TREE_BYTES, STORAGE), batches: this.#buffer('batches', room[1] * 4, STORAGE) }; retire(old?.args, old?.turns, old?.trees, old?.batches);
   }
+  // A temporary view can request larger lists than gameplay. Isolate its
+  // delayed readbacks so they cannot grow the restored lists a frame later.
+  saveCapacity() {
+    const { wanted, lists: { room } } = this;
+    this.wanted = wanted.slice();
+    return () => {
+      this.wanted = wanted;
+      if (this.lists.room !== room) this.#makeRoom(room);
+    };
+  }
   // As much room as the last views wanted, and some over
   #settle() {
     const { lists } = this, { limits } = this.device, grown = lists.room.map((r, k) => { let to = r; const most = k ? Math.floor(limits.maxStorageBufferBindingSize / 4) : Math.min(PLANTS, Math.floor(limits.maxStorageBufferBindingSize / TREE_BYTES)); while (to < this.wanted[k] * 1.15 && to < most) to = Math.min(most, to * 2); return to; });
@@ -100,7 +110,13 @@ export class VoxelTrees {
   #note(encoder) {
     const held = this.notes.find((b) => !this.reading.has(b)) ?? (this.notes.length < 6 && this.#buffer('counts', ARGS_BYTES, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST)); if (!held) return;
     if (!this.notes.includes(held)) this.notes.push(held); this.reading.add(held); encoder.copyBufferToBuffer(this.lists.args, 0, held, 0, ARGS_BYTES);
-    setTimeout(() => held.mapAsync(GPUMapMode.READ).then(() => { const n = new Uint32Array(held.getMappedRange()); this.wanted = [Math.max(this.wanted[0], n[4]), Math.max(this.wanted[1], n[11])]; held.unmap(); }).catch(() => {}).finally(() => this.reading.delete(held)), 0);
+    const wanted = this.wanted;
+    setTimeout(() => held.mapAsync(GPUMapMode.READ).then(() => {
+      const n = new Uint32Array(held.getMappedRange());
+      wanted[0] = Math.max(wanted[0], n[4]);
+      wanted[1] = Math.max(wanted[1], n[11]);
+      held.unmap();
+    }).catch(() => {}).finally(() => this.reading.delete(held)), 0);
   }
 
   // What one eye, or the sun, keeps from its claim to its draw

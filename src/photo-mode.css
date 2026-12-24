@@ -623,6 +623,46 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   gap: 8px;
 }
 
+.pm-quality-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.pm-quality {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
+  color: var(--menu-ink);
+  font: 500 13px/1.3 var(--font-latin);
+  letter-spacing: .04em;
+  cursor: inherit;
+}
+
+.pm-quality-state {
+  color: var(--menu-dim);
+  font: 600 11px/1.2 var(--font-hud);
+  letter-spacing: .06em;
+  padding: 5px 10px;
+  border: 1px solid var(--menu-line-strong);
+  border-radius: 999px;
+}
+
+.pm-quality:hover:not(:disabled) .pm-quality-state { border-color: var(--menu-select); }
+.pm-quality[aria-pressed="true"] .pm-quality-state {
+  background: var(--menu-select);
+  border-color: var(--menu-select);
+  color: var(--menu-select-ink);
+}
+.pm-quality:disabled { opacity: .6; }
+
 .pm-capture-btn {
   appearance: none;
   border: 1px solid var(--menu-select);
