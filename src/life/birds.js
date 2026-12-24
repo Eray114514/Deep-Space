@@ -122,6 +122,9 @@ function flush(f, start, heading, wet, seed) {
 export class Birds {
   constructor(parent) {
     this.batch = birds.map(spec=>new Plumage(parent,spec));
+    // Build the shared meshes once during load. Crossing a LOD boundary
+    // must not run a loft generator on the frame presenting the bird.
+    for (const model of this.batch) for (let i=0;i<3;i++) model.level(i);
     this.roost = new Roost();
     this.patches = new Patches('birds', 178, 260, territory);
     this.last = new V();

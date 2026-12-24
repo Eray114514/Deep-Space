@@ -37,12 +37,13 @@ export class PlanetLife {
     return pos.dot(this.look)+margin>=this.cosLimit*pos.length();
   }
 
-  update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false, clouds = null) {
+  update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false, clouds = null, treesNear = null) {
     this.root.visible = false;
     this.night?.hide();
     if (!p || !weather || !(p.atmoDensity > 0.02) || p.isGasGiant || !this.enabled.size) return;
     this.p = p;
     this.clouds = clouds;
+    this.treesNear = treesNear;
     this.t = oceanSeconds(hours);
     this.dt = this.previousBody === p ? this.t - this.previous : Infinity;
     this.previous = this.t;

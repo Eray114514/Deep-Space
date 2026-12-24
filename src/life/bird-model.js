@@ -14,7 +14,7 @@ export const gull = {
     [0.067,0.069,-0.109,-0.054,-0.108],[0.086,0.079,-0.046,-0.082,-0.028],
     [0.092,0.085,0.006,-0.085,0.042],[0.089,0.089,0.044,-0.066,0.113],
     [0.078,0.097,0.074,-0.033,0.157],[0.066,0.113,0.095,0.012,0.182],
-    [0.056,0.139,0.105,0.064,0.179],[0.048,0.164,0.109,0.102,0.181],
+    [0.057,0.139,0.102,0.065,0.184],[0.050,0.164,0.105,0.102,0.188],
     [0.048,0.184,0.116,0.12,0.214],[0.042,0.198,0.137,0.137,0.224],
     [0.032,0.203,0.162,0.165,0.219],[0.014,0.201,0.183,0.189,0.206],
     [0.0004,0.198,0.195,0.197,0.196],
@@ -172,7 +172,7 @@ export function birdModel(spec = gull, detail = 2) {
       oval(at(0.042,0.011,0.014),[0.0036,0.0056,0.0056],6,spec.id && spec.id!==2 ? [0.042,0.023,0.014] : [0.63,0.51,0.21]);
       oval(at(0.0429,0.011,0.014),[0.0029,0.0035,0.0035],7,[0.003,0.004,0.005]);
       if (!spec.id) oval(at(0.014,0.005,0.074),[0.0016,0.0023,0.006],5,[0.125,0.052,0.009]);
-      if (!spec.id) oval(at(0.0102,-0.016,0.102),[0.0014,0.0068,0.008],4,[0.69,0.033,0.006]);
+
       if (!spec.id) rod(xyz(...at(0.020,-0.009,0.039)),xyz(...at(0.008,-0.011,0.117)),0.0012,0.0007,3,[0.16,0.055,0.015]);
     }
     const hip = xyz(side*0.033,-0.045,0), ankle = xyz(side*0.036,-0.117,-0.013), heel = xyz(side*0.037,-0.198,0.004);
@@ -184,13 +184,18 @@ export function birdModel(spec = gull, detail = 2) {
       oval(ankle.toArray(),[0.0064,0.0078,0.006],leg+1,spec.foot,10);
       oval(heel.toArray(),[0.006,0.005,0.008],leg+2,spec.foot,10);
     }
+    if (spec.webbed && high) {
+      const spur = heel.clone().add(xyz(side*0.004,0.003,-0.012));
+      rod(heel,spur,0.0026,0.0018,leg+2,spec.foot);
+      rod(spur,spur.clone().add(xyz(0,-0.003,-0.004)),0.0018,0.0004,leg+2,ink);
+    }
     if (!spec.webbed) {
       const hind = heel.clone().add(xyz(side*0.004,-0.002,-0.047));
       rod(heel,hind,0.004,0.003,leg+2,spec.foot);
       rod(hind,hind.clone().add(xyz(0,-0.008,-0.011)),0.003,0.0003,leg+2,ink);
     }
     for (let j=-1;j<=1;j++) {
-      const toe = xyz(heel.x+0.031*j,-0.201,0.078-0.014*abs(j));
+      const toe = xyz(heel.x+0.031*j,-0.201,(spec.webbed?0.068:0.059)-0.011*abs(j));
       rod(heel,toe,0.0038,0.0018,leg+2,spec.foot);
       if (mid) rod(toe,toe.clone().add(xyz(0.002*j,-0.003,0.006)),0.0019,0.0004,leg+2,ink);
       if (j<1 && spec.webbed) grid(high?5:1,1,(u,v)=>{
@@ -226,18 +231,36 @@ export function birdModel(spec = gull, detail = 2) {
     const v3 = (x,y,z)=>xyz(side*x,y,z);
     // A continuous scapular tract rounds the near edge of a folded wing.
     // It rolls on top of the lesser coverts as the shoulder extends.
-    grid(high ? 28 : mid ? 16 : 8,high ? 15 : mid ? 8 : 4,(u,v)=>{
+    const mantlePoint = (u,v,rise=0)=>{
+      u = Math.max(0,Math.min(1,u));
       const t = 0.5-0.5*cos(u*PI), h = sin(u*PI);
       const a = 0.37 + (v-0.5)*h*2.08;
-      const radius = (0.111-0.036*t)*Math.sqrt(0.6+0.4*sin(u*PI));
+      const radius = (0.108-0.036*t)*Math.sqrt(0.6+0.4*sin(u*PI))+rise;
       const rest = v3(radius*cos(a),0.012+radius*0.78*sin(a),0.116-0.305*t);
-      const p = v3(0.049+u*0.34,0.022+0.03*u+0.032*sin(PI*v)-0.02*v,0.078-0.032*sin(2*PI*u)-v*0.128);
-      vertex(p,rest,20,u,v,spec.mantle,0.94+0.08*v);
+      const p = v3(0.049+u*0.34,0.022+0.03*u+0.032*sin(PI*v)-0.02*v+rise,0.078-0.032*sin(2*PI*u)-v*0.128);
+      return [p,rest];
+    };
+    grid(high ? 36 : mid ? 16 : 8,high ? 22 : mid ? 8 : 4,(u,v)=>{
+      vertex(...mantlePoint(u,v),20,u,v,spec.mantle,0.89+0.1*v);
     });
+    if (high) {
+      for (let j=0;j<7;j++) for (let k=0;k<8;k++) {
+        const shift = sin(j*12.23+k*7.58);
+        const start = 0.137+j*0.098+0.027*(k%2)+0.011*shift;
+        const row = 0.093+k*0.114+0.014*shift;
+        grid(4,5,(u,v)=>{
+          const w=u*2-1;
+          const s=start+(v-0.19)*(0.126+0.077*start)-0.027*w*w*v;
+          const h=row-0.041*v+w*0.086*(1-0.28*v*v);
+          const bump=0.00023+(0.0026-0.00086*start)*v*(1-0.67*w*w);
+          vertex(...mantlePoint(s,h,bump),21,w,v,spec.mantle,0.91+0.072*v+0.048*shift+0.031*w);
+        });
+      }
+    }
     const folded = (s,v,x,h) => {
       const t = Math.min(1,Math.max(0,s));
       const a = (v-0.31)*1.72;
-      const section = Math.sqrt(Math.min(1,0.51+t*2.9))*(1-0.88*t*t);
+      const section = Math.sqrt(Math.min(1,0.51+t*2.9))*(1-0.87*t*t);
       const width = (0.092+0.009*sin(t*PI*2))*section;
       const height = 0.079*section;
       return v3(width*cos(a)+x,0.003+0.023*t+height*sin(a)+h,0.118-s*0.471);
@@ -277,8 +300,8 @@ export function birdModel(spec = gull, detail = 2) {
           b.z += 0.138*s;
         }
         b.lerp(a,1-factor);
-        const fold = (p,w,t,d)=>folded(0.23+0.13*s+(0.433+0.203*s)*t*factor,
-          0.15+0.37*s+0.02*t+d*7.3,0.001*row+0.003*t,0.002*row);
+        const fold = (p,w,t,d)=>folded(0.23+0.13*s+(0.433+0.203*s)*t*factor*(row?0.83:1),
+          0.15+0.37*s+0.02*t+d*7.3,0.001*row+(row?0.002:0.01)*t,0.002*row+(row?0:0.016*t));
         const across = v3(cos(1.16*s),0,sin(1.16*s));
         feather(a,b,(spec.id===2 ? 0.029 : 0.032)*10/primaries,across,up,row ? 19 : 18+s*0.49,spec.mantle,fold,j+row*13);
       }
