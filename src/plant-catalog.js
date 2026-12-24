@@ -5,8 +5,8 @@
 export const PLANTS_GROWN = '/assets/plants/';
 
 // The scans: ferns and broad-leaved weeds, flowers and tussocks. The game still
-// draws those the plant field marks as scans (the poppy and the philodendron);
-// the others were what stood there before, and are kept to compare with.
+// draws the one the plant field marks as a scan (the poppy); the others were
+// what stood there before, and are kept to compare with.
 //
 // All are Quixel Megascans from Fab. They are not in this repository: Megascans
 // may not be redistributed on their own. tools/import-megascans-plant.mjs turns

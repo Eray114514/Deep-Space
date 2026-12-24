@@ -70,7 +70,7 @@ function creeper(art, rng, fine, G) {
   return shape;
 }
 
-const WEED = [0.037, 0.0725, 0.0066], WEED2 = [0.043, 0.079, 0.0072], HEART = [0.0225, 0.0585, 0.0052], PHILO = [0.0225, 0.0345, 0.0027];
+const WEED = [0.037, 0.0725, 0.0066], WEED2 = [0.043, 0.079, 0.0072], HEART = [0.0225, 0.0585, 0.0052], PHILO = [0.0185, 0.0365, 0.0042];
 const FAWN = [0.054, 0.0345, 0.012];
 
 export const LEAFY = {
@@ -107,18 +107,18 @@ export const LEAFY = {
   },
   xanadu: {
     name: 'fingered philodendron', grow: rosette, lean: 0.1,
-    sheet: (rng) => leafSheet([1536, 1024], [510, 326], [
-      ['leaf', 'fingered', 0, { leaf: PHILO, relief: 0.6 }], ['leaf', 'fingered', 1, { leaf: PHILO.map((v) => v * 0.78), relief: 0.6 }], ['leaf', 'fingered', 2, { leaf: PHILO.map((v) => v * 1.25), yellow: 0.16, relief: 0.6 }], ['leaf', 'fingered', 4, { leaf: PHILO, brown: 0.12, relief: 0.6 }],
-      ['young', 'fingered', 0, { leaf: [0.07, 0.092, 0.0078], relief: 0.7 }], ['young', 'fingered', 1, { leaf: [0.047, 0.069, 0.0058], relief: 0.7 }],
-      ['old', 'fingered', 3, { leaf: [0.05, 0.058, 0.008], yellow: 0.95, brown: 0.16, relief: 0.8 }], ['old', 'fingered', 5, { leaf: PHILO, yellow: 0.6, brown: 0.3, relief: 0.8 }], ['dead', 'fingered', 5, { leaf: PHILO, brown: 1.3, dead: [0.085, 0.043, 0.0145], relief: 1.3 }],
+    sheet: (rng) => leafSheet([3072, 2112], [1020, 682], [
+      ['leaf', 'fingered', 0, { leaf: PHILO, relief: 0.6, drawn: 1024 }], ['leaf', 'fingered', 1, { leaf: PHILO.map((v) => v * 0.78), relief: 0.6, drawn: 1024 }], ['leaf', 'fingered', 2, { leaf: PHILO.map((v) => v * 1.25), relief: 0.6, drawn: 1024 }], ['leaf', 'fingered', 4, { leaf: PHILO.map((v, q) => v * [1.06, 0.93, 0.9][q]), relief: 0.6, drawn: 1024 }],
+      ['young', 'fingered', 0, { leaf: [0.052, 0.09, 0.0095], relief: 0.7, drawn: 1024 }], ['young', 'fingered', 1, { leaf: [0.036, 0.067, 0.0068], relief: 0.7, drawn: 1024 }],
+      ['old', 'fingered', 3, { leaf: [0.044, 0.058, 0.008], yellow: 0.8, brown: 0.05, relief: 0.8, drawn: 1024 }], ['old', 'fingered', 5, { leaf: PHILO, yellow: 0.3, brown: 0.09, relief: 0.8, drawn: 1024 }], ['dead', 'fingered', 5, { leaf: PHILO, brown: 1.3, dead: [0.085, 0.043, 0.0145], relief: 1.3, drawn: 1024 }],
     ], [['stalk', [0.05, 0.05, 0.02], [0.052, 0.086, 0.02], [0.05, 0.036, 0.018]]], rng),
     farSize: [512, 512],
     grown: [
-      { green: [0.88, 0.91, 0.9], leaves: 17, blade: [0.17, 0.27], stalk: [1.25, 1.45], rise: [1.4, 0.34], bend: 0.3, crown: 0.022, arch: 0.75, fold: -0.2, wave: 0.2, waves: 3.5, twist: 0.4, thick: 0.015, nod: 0.62, old: 0.14, dead: 0.06, rows: 6, columns: 4 },
-      { green: [1, 1, 1], leaves: 13, blade: [0.18, 0.29], stalk: [1.2, 1.6], rise: [1.45, 0.5], bend: 0.35, crown: 0.02, arch: 0.85, fold: -0.24, wave: 0.2, waves: 3.5, twist: 0.45, thick: 0.015, nod: 0.75, old: 0.2, dead: 0.05, rows: 6, columns: 4 },
-      { green: [1.22, 1.16, 0.9], leaves: 10, blade: [0.13, 0.21], stalk: [1.1, 1.3], rise: [1.35, 0.28], bend: 0.25, crown: 0.015, arch: 0.6, fold: -0.2, wave: 0.1, waves: 3, twist: 0.2, thick: 0.018, nod: 0.55, old: 0.24, dead: 0.06, rows: 6, columns: 4 },
-      { green: [0.76, 0.82, 0.8], leaves: 20, blade: [0.15, 0.25], stalk: [1.2, 1.35], rise: [1.45, 0.22], bend: 0.28, crown: 0.03, arch: 0.8, fold: -0.18, wave: 0.14, waves: 3, twist: 0.3, thick: 0.017, nod: 0.6, old: 0.12, dead: 0.07, rows: 6, columns: 4 },
-      { green: [1.1, 1.04, 0.85], leaves: 12, blade: [0.16, 0.26], stalk: [1.4, 1.7], rise: [1.3, 0.6], bend: 0.4, crown: 0.018, arch: 0.7, fold: -0.22, wave: 0.12, waves: 3, twist: 0.35, thick: 0.016, nod: 0.8, old: 0.08, rows: 6, columns: 4 },
+      { green: [0.88, 0.91, 0.9], leaves: 17, blade: [0.17, 0.27], stalk: [1.25, 1.45], rise: [1.4, 0.34], bend: 0.3, crown: 0.022, arch: 0.75, fold: -0.2, wave: 0.2, waves: 3.5, twist: 0.4, thick: 0.015, nod: 0.62, old: 0.07, dead: 0.05, rows: 10, columns: 6 },
+      { green: [1, 1, 1], leaves: 13, blade: [0.18, 0.29], stalk: [1.2, 1.6], rise: [1.45, 0.5], bend: 0.35, crown: 0.02, arch: 0.85, fold: -0.24, wave: 0.2, waves: 3.5, twist: 0.45, thick: 0.015, nod: 0.75, old: 0.1, dead: 0.05, rows: 10, columns: 6 },
+      { green: [1.22, 1.16, 0.9], leaves: 10, blade: [0.13, 0.21], stalk: [1.1, 1.3], rise: [1.35, 0.28], bend: 0.25, crown: 0.015, arch: 0.6, fold: -0.2, wave: 0.1, waves: 3, twist: 0.2, thick: 0.018, nod: 0.55, old: 0.12, dead: 0.05, rows: 10, columns: 6 },
+      { green: [0.76, 0.82, 0.8], leaves: 20, blade: [0.15, 0.25], stalk: [1.2, 1.35], rise: [1.45, 0.22], bend: 0.28, crown: 0.03, arch: 0.8, fold: -0.18, wave: 0.14, waves: 3, twist: 0.3, thick: 0.017, nod: 0.6, old: 0.06, dead: 0.05, rows: 10, columns: 6 },
+      { green: [1.1, 1.04, 0.85], leaves: 12, blade: [0.16, 0.26], stalk: [1.4, 1.7], rise: [1.3, 0.6], bend: 0.4, crown: 0.018, arch: 0.7, fold: -0.22, wave: 0.12, waves: 3, twist: 0.35, thick: 0.016, nod: 0.8, old: 0.08, rows: 10, columns: 6 },
     ],
   },
 };

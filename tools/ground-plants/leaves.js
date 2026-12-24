@@ -30,10 +30,10 @@ Object.assign(LEAF_FORMS, {
     outline: [[0, 0.05], [0.045, -0.02], [0.15, -0.088], [0.275, -0.07], [0.365, 0.05], [0.385, 0.22], [0.345, 0.42], [0.258, 0.62], [0.15, 0.8], [0.062, 0.935], [0.022, 0.995], [0, 1.05]],
     teeth: { depth: 0.003, minor: 1, lean: 0.1, share: 0.5 }, veins: { pairs: 8, first: 0.006, last: 0.76, rise: 0.36, arc: 0.09, forks: 0 },
     swell: { side: 0.0105, sideOver: 0.05, rung: 0.0006, rungOver: 0.012, net: 0.0001, groove: 0.003 } },
-  // fingers on both sides of a broad rib, their edges waved: philodendron
-  fingered: { ...soft, frame: [-0.43, -0.19, 0.86, 1.25], wander: 0.08, lit: 0.3, rough: 0.34, width: { rib: 0.02, side: 0.007, rung: 0.0014 },
-    lobes: { pairs: 7, first: 0.05, last: 0.85, reach: [0.2, 0.3, 0.345, 0.34, 0.305, 0.24, 0.15], rise: [-0.115, -0.05, 0.02, 0.075, 0.115, 0.135, 0.135], round: [0.036, 0.043, 0.0465, 0.0465, 0.044, 0.038, 0.03], neck: 0.054, blend: 0.012, body: [0.036, 0.085, 0.115, 0.12, 0.1, 0.055], ear: 0.02 },
-    veins: { pairs: 7, minor: true, arc: 0.02 }, swell: { side: 0.0075, sideOver: 0.05, rung: 0.0005, rungOver: 0.012, net: 0.0001, groove: 0.003 } },
+  // cut into broad lobes, a narrow slit between each two, on a broad rib: philodendron
+  fingered: { ...soft, frame: [-0.47, -0.19, 0.94, 1.25], wander: 0.08, lit: 0.3, rough: 0.34, width: { rib: 0.019, side: 0.0072, rung: 0.0012 },
+    lobes: { pairs: 8, first: 0.03, last: 0.87, reach: [0.19, 0.27, 0.315, 0.325, 0.31, 0.27, 0.215, 0.14], rise: [-0.12, -0.05, 0.015, 0.065, 0.1, 0.125, 0.135, 0.125], round: [0.04, 0.047, 0.051, 0.052, 0.051, 0.047, 0.04, 0.031], point: 1.5, neck: 0.064, blend: 0.018, body: [0.05, 0.125, 0.165, 0.175, 0.155, 0.11, 0.06], ear: 0.03 },
+    veins: { pairs: 8, minor: true, arc: 0.024 }, swell: { side: 0.0085, sideOver: 0.045, rung: 0.0008, rungOver: 0.012, net: 0.0002, groove: 0.003 } },
   // a poppy's: narrow lobes, each toothed again
   poppy: { ...soft, frame: [-0.26, -0.05, 0.52, 1.1], wander: 0.06, lit: 0.3,
     lobes: { pairs: 7, first: 0.17, last: 0.84, reach: [0.1, 0.15, 0.185, 0.19, 0.17, 0.135, 0.095], rise: [0.03, 0.045, 0.06, 0.07, 0.075, 0.075, 0.07], round: [0.011, 0.014, 0.016, 0.017, 0.017, 0.016, 0.014], neck: 0.021, blend: 0.018, body: [0.01, 0.018, 0.024, 0.028, 0.03, 0.026], ear: 0.008 },
@@ -50,7 +50,7 @@ Object.assign(LEAF_FORMS, {
  * Returns what `blade` needs to wear it.
  */
 export function paintLeaf(sheet, box, kind, individual, rng, look) {
-  const { relief, tint } = drawLeafForm(kind, individual), form = LEAF_FORMS[kind], [fx, fy, fw, fh] = form.frame, n = LEAF_PX, noise = noise2(rng);
+  const n = look.drawn ?? LEAF_PX, { relief, tint } = drawLeafForm(kind, individual, n), form = LEAF_FORMS[kind], [fx, fy, fw, fh] = form.frame, noise = noise2(rng);
   const at = (map, u, v, c) => {
     const x = clamp(u * n - 0.5, 0, n - 1.001), y = clamp(v * n - 0.5, 0, n - 1.001), i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, o = (j * n + i) * 4 + c;
     return mix(mix(map[o], map[o + 4], a), mix(map[o + n * 4], map[o + n * 4 + 4], a), b) / 255;

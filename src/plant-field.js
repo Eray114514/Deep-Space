@@ -12,7 +12,7 @@
 //
 // Most of the meshes are packages that tools/grow-ground-plants.mjs grows, leaf
 // by leaf, and come with the game. They took the place of scans, whose leaves
-// were pictures on a few bent cards. The poppy and the philodendron are still
+// were pictures on a few bent cards. The poppies are still
 // scans, from the asset site (src/plant-catalog.js). A game that cannot fetch a
 // package has none of that plant and no errors.
 //
@@ -67,7 +67,7 @@ const DRAWN = [
   { id: 'field_poppy', scan: true, near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1 },
   { id: 'white_windflower', near: 4.5, mid: 13, far: 100, sway: 0.07, shade: 1, gain: 0.9 },
   { id: 'money_plant', near: 3, mid: 11, far: 40, sway: 0.02, shade: 1, tone: 0.6 },
-  { id: 'xanadu', scan: true, near: 12, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
+  { id: 'xanadu', near: 7, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
 ];
 
 const STEP = 1.5;            // the walker goes this far before the plants are handed out again

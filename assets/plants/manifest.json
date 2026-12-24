@@ -47,6 +47,12 @@
       "height": 0.426,
       "variants": 4,
       "name": "wood anemone"
+    },
+    "xanadu": {
+      "file": "xanadu.01677b2a.glb",
+      "height": 0.474,
+      "variants": 5,
+      "name": "fingered philodendron"
     }
   }
 }

@@ -23,7 +23,7 @@ import { packPlant } from './ground-plants/pack.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), args = process.argv.slice(2), to = args.indexOf('--out');
 const out = to >= 0 ? path.resolve(args.splice(to, 2)[1]) : path.join(root, 'assets', 'plants');
 
-const SPARE = ['field_poppy', 'xanadu'];
+const SPARE = ['field_poppy'];
 const GROWN = {
   ...Object.fromEntries(Object.entries(FERNS).map(([id, { kind, grown }]) => [id, () => {
     const sheet = dressFern(kind, makeRng(`ground-plant:${id}:sheet`));

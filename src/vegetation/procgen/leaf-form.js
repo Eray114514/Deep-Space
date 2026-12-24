@@ -188,6 +188,7 @@ export function leafLines(kind, individual) {
     // the lobe at the tip is broad and often a little cleft
     const crown = between(0.07, 0.085);
     caps.push({ a: [rib(0.84), 0.84], b: [rib(0.95), 1 - crown], ra: L.body.at(-1), rb: crown });
+    if (L.point) caps.push({ a: [rib(0.92), 0.92], b: [rib(1), 1.03], ra: 0.066, rb: 0.012 });
     for (const side of [-1, 1]) {
       const veins = [], shift = side * between(0.004, 0.02) + between(-0.012, 0.012);
       for (let i = 0; i < n; i++) {
@@ -196,8 +197,10 @@ export function leafLines(kind, individual) {
         const tip = [rib(t) + side * L.reach[i] * size, t + L.rise[i] * between(0.8, 1.25)];
         const start = [rib(t), t], dir = [tip[0] - start[0], tip[1] - start[1]], long = Math.hypot(...dir);
         caps.push({ a: start, b: [tip[0] - dir[0] / long * round, tip[1] - dir[1] / long * round], ra: L.neck, rb: round });
+        // drawn out to a point that looks up the leaf
+        if (L.point) { const c = caps.at(-1).b, go = L.point * round / long; caps.push({ a: c, b: [c[0] + dir[0] * go, c[1] + dir[1] * go + round * 0.45], ra: round, rb: round * 0.14 }); }
         // big lobes carry a shoulder on their lower side
-        if (i > 1 && rng() < 0.62) {
+        if (i > 1 && !L.point && rng() < 0.62) {
           const s = between(0.55, 0.72), out = round * between(0.6, 0.85);
           caps.push({ a: [mix(start[0], tip[0], s * 0.7), mix(start[1], tip[1], s * 0.7)], b: [mix(start[0], tip[0], s) + side * out * 0.4, mix(start[1], tip[1], s) - out * 0.9], ra: L.neck * 0.8, rb: out * 0.8 });
         }
