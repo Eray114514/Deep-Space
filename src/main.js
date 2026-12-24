@@ -150,6 +150,7 @@ import { cropRect, PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
 // Phones and tablets stop here until the player insists (#mobile-gate in index.html).
 if (window.deepSpaceGate) await window.deepSpaceGate;
 
+import { PlanetLife } from './life/index.js';
 const qs = new URLSearchParams(location.search);
 // The unified look is the production baseline. `renderlook=legacy` remains a
 // deterministic developer A/B path, not a second player-facing renderer.
@@ -398,6 +399,7 @@ window.addEventListener('pagehide', (event) => {
 });
 
 const scene = new THREE.Scene();
+const planetLife = renderer.isWebGPURenderer ? new PlanetLife(scene, qs.get('life')) : null;
 scene.fog = new THREE.FogExp2(0x000000, 0.0);
 // The native lens is 62°; the player may widen or narrow it in Settings.
 let BASE_FOV = 62;
@@ -9999,6 +10001,8 @@ function updateFrame(rafTs) {
   if (jumpCloudPass) jumpCloudPass.sampleListener = skydiveCtl.active || !!(localWeather && state !== 'walk');
   const volumeMist = jumpCloudPass?.enabled && jumpCloudPass.activePlanet === nearest
     ? jumpCloudPass.listenerDensity : environmentState.cloudDensity;
+  planetLife?.update(nearest, weatherHeight, envUnderwater ? null : activeWeather, celestialClock.hours,
+    nav.pos, camera, ship.group, flightSpd, state === 'walk', Boolean(shot || photoMode.active), walkCtl.running);
   const rain = weatherEffects.rainFx;
   const shelter = rain.bindShip(ship, rain.group.visible && ship.group.position.lengthSq() < 96 * 96
     ? getShipCollisionShape(ship) : null, aboardWeather && state !== 'walk');

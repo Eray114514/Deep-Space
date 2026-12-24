@@ -1,0 +1,219 @@
+import { Vector3, Float32BufferAttribute, InstancedBufferGeometry } from 'three';
+
+const xyz = (x, y, z) => new Vector3(x,y,z);
+const { sin, cos, PI, abs, sqrt } = Math;
+const ivory = [0.83,0.84,0.81], mantle = [0.33,0.39,0.45], ink = [0.021,0.023,0.028];
+const bill = [0.93,0.51,0.043], foot = [0.59,0.278,0.212];
+
+export const gull = {
+  head: [0,0.154,0.172], body: ivory, mantle, foot, bill,
+  // Width, then the dorsal and ventral landmarks at each cross section.
+  contour: [
+    [0.009,0.038,-0.239,0.022,-0.234],[0.043,0.056,-0.172,-0.014,-0.182],
+    [0.067,0.069,-0.109,-0.054,-0.108],[0.086,0.079,-0.046,-0.082,-0.028],
+    [0.092,0.085,0.006,-0.085,0.042],[0.089,0.089,0.044,-0.066,0.113],
+    [0.078,0.097,0.074,-0.033,0.157],[0.066,0.113,0.095,0.012,0.182],
+    [0.056,0.139,0.105,0.064,0.179],[0.048,0.164,0.109,0.102,0.181],
+    [0.048,0.184,0.116,0.12,0.214],[0.042,0.198,0.137,0.137,0.224],
+    [0.032,0.203,0.162,0.165,0.219],[0.014,0.201,0.183,0.189,0.206],
+    [0.0004,0.198,0.195,0.197,0.196],
+  ],
+  upper: [[0.033,-0.001,0.023,0.014],[0.063,0.002,0.015,0.011],[0.091,0,0.012,0.01],
+    [0.107,-0.002,0.011,0.011],[0.12,-0.007,0.007,0.01],[0.126,-0.017,0.001,0.004]],
+  lower: [[0.034,-0.011,0.022,0.009],[0.067,-0.010,0.014,0.006],[0.102,-0.013,0.011,0.009],[0.119,-0.016,0.004,0.004]],
+};
+
+function section(rows, t) {
+  const j = Math.min(rows.length - 2, Math.floor(t));
+  const a = rows[Math.max(j-1,0)], b = rows[j], c = rows[j+1], d = rows[Math.min(j+2,rows.length-1)];
+  const u = t-j;
+  return b.map((v,k) => v + 0.5*u*(c[k]-a[k] + u*(2*a[k]-5*v+4*c[k]-d[k] + u*(3*(v-c[k])+d[k]-a[k]))));
+}
+
+// The folded location belongs to each vane. Sliding the primaries under the
+// scapulars this way keeps the resting wing close to the flank.
+export function birdModel(spec = gull, detail = 2) {
+  const high = detail === 2, mid = detail > 0;
+  const g = new InstancedBufferGeometry();
+  const data = { position: [], folded: [], surface: [], tint: [] }, indices = [];
+  const vertex = (p, rest, part, u, v, color, shade = 1) => {
+    data.position.push(p.x,p.y,p.z);
+    data.folded.push(rest.x,rest.y,rest.z);
+    data.surface.push(part,u,v);
+    data.tint.push(color[0]*shade,color[1]*shade,color[2]*shade);
+  };
+  const grid = (cols, rows, at) => {
+    for (let j=0; j<=rows; j++) for (let i=0; i<=cols; i++) {
+      const n = data.position.length/3, a = n-cols-1;
+      at(i/cols,j/rows);
+      if (i && j) indices.push(a-1,a,n-1,n-1,a,n);
+    }
+  };
+  const round = high ? 36 : mid ? 16 : 8;
+  const loft = (rows, part, shade, vertical = false, slices = round) => {
+    grid(slices, (rows.length-1)*(high ? 3 : 1), (u,v) => {
+      const [z,y,w,h] = section(rows,v*(rows.length-1));
+      const a = u*2*PI;
+      const p = vertical ? xyz(w*cos(a),z,y+h*sin(a)) : xyz(w*cos(a),y+h*sin(a),z);
+      vertex(p,p,part,u,v,shade(p,u,v),0.93+0.07*sin(a));
+    });
+  };
+  const oval = (center, radii, part, color, count = high ? 16 : 8) => {
+    grid(count,Math.ceil(count/2), (u,v) => {
+      const a = u*2*PI, b = (v-0.5)*PI;
+      const p = xyz(center[0]+radii[0]*cos(a)*cos(b),center[1]+radii[1]*sin(b),center[2]+radii[2]*sin(a)*cos(b));
+      vertex(p,p,part,u,v,color);
+    });
+  };
+  const rod = (a,b,r,s,part,color) => {
+    const axis = b.clone().sub(a).normalize();
+    const right = axis.clone().cross(abs(axis.y)>0.88 ? xyz(0,0,1) : xyz(0,1,0)).normalize();
+    const normal = axis.clone().cross(right);
+    grid(high ? 9 : 5,1,(u,v)=>{
+      const t = u*PI*2, w = v ? s : r;
+      const p = a.clone().lerp(b,v).addScaledVector(right,w*cos(t)).addScaledVector(normal,w*sin(t));
+      vertex(p,p,part,u,v,color);
+    });
+  };
+  const skin = (u,v,offset=0) => {
+    const [w,yt,zt,yb,zb] = section(spec.contour,v);
+    const a = u*2*PI, k = (1+sin(a))*0.5;
+    const p = xyz((w+offset)*cos(a),yb+(yt-yb)*k+sin(a)*offset,zb+(zt-zb)*k);
+    const apex = v>=9;
+    const out = p.clone();
+    if (v>3) {
+      const t = Math.min(1,(v-3)/6);
+      out.y -= (0.105+0.38*(p.y-0.15)*(1-t))*t*t;
+      out.z += (0.065+0.065*(1-t))*t;
+    }
+    const back = p.y>0.042 && p.z<0.043 && v<6;
+    return { p,out, color:back ? spec.mantle : spec.body, apex };
+  };
+  grid(round, (spec.contour.length-1)*(high ? 4 : mid ? 2 : 1),(u,v)=>{
+    const {p,out,color} = skin(u,v*(spec.contour.length-1));
+    vertex(p,out,1,u,v,color);
+  });
+  if (high) {
+    // Split the edge of the mantle into offset, tapered scapular feathers.
+    for (let j=0;j<9;j++) for (let k=0;k<16;k++) {
+      const t = 0.013*sin(j*8.17+k*13.4);
+      const u0 = (k+0.5*(j%2))/16;
+      const v0 = 8.67-j*0.71;
+      grid(3,3,(u,v)=>{
+        const dv = (v-0.34)*(1.13-0.45*(v0/9));
+        const w = (u-0.5)*(0.079-0.048*v*v);
+        const {p,out,color} = skin(u0+w+t,v0-dv,0.00036+0.00042*sin(PI*v)*(1-2*(u-0.5)**2));
+        vertex(p,out,1,u0+w+t,(v0-dv)/14,color,0.971+0.029*v+t);
+      });
+    }
+  }
+  loft(spec.upper,3,()=>spec.bill,false,high ? 22 : 8);
+  loft(spec.lower,4,()=>spec.bill,false,high ? 18 : 8);
+  for (const side of [-1,1]) {
+    const at = (x,y,z) => [side*x,y,z];
+    if (mid) {
+      oval(at(0.04045,0.011,0.014),[0.0048,0.0082,0.0087],5,[0.65,0.27,0.024]);
+      oval(at(0.0409,0.011,0.014),[0.005,0.0068,0.007],5,ink);
+      oval(at(0.042,0.011,0.014),[0.0036,0.0056,0.0056],6,[0.63,0.51,0.21]);
+      oval(at(0.0429,0.011,0.014),[0.0029,0.0035,0.0035],7,[0.003,0.004,0.005]);
+      oval(at(0.014,0.005,0.074),[0.0016,0.0023,0.006],5,[0.125,0.052,0.009]);
+      oval(at(0.0102,-0.016,0.102),[0.0014,0.0068,0.008],4,[0.69,0.033,0.006]);
+      rod(xyz(...at(0.020,-0.009,0.039)),xyz(...at(0.008,-0.011,0.117)),0.0012,0.0007,3,[0.16,0.055,0.015]);
+    }
+    const hip = xyz(side*0.033,-0.045,0), ankle = xyz(side*0.036,-0.117,-0.013), heel = xyz(side*0.037,-0.198,0.004);
+    const leg = side>0 ? 11 : 8;
+    rod(hip,ankle,0.013,0.0049,leg,spec.foot);
+    rod(hip,hip.clone().lerp(ankle,0.71),0.026,0.009,leg,spec.body);
+    rod(ankle,heel,0.0049,0.0037,leg+1,spec.foot);
+    if (mid) {
+      oval(ankle.toArray(),[0.0064,0.0078,0.006],leg+1,spec.foot,10);
+      oval(heel.toArray(),[0.006,0.005,0.008],leg+2,spec.foot,10);
+    }
+    for (let j=-1;j<=1;j++) {
+      const toe = xyz(heel.x+0.031*j,-0.201,0.078-0.014*abs(j));
+      rod(heel,toe,0.0038,0.0018,leg+2,spec.foot);
+      if (mid) rod(toe,toe.clone().add(xyz(0.002*j,-0.003,0.006)),0.0019,0.0004,leg+2,ink);
+      if (j<1) grid(high?5:1,1,(u,v)=>{
+        const t = j+u, reach = 0.066-0.014*abs(t)-0.011*sin(PI*u);
+        const p = xyz(heel.x+0.03*v*t,-0.199-0.002*v,heel.z+v*reach);
+        vertex(p,p,leg+2,u,v,spec.foot,0.84);
+      });
+    }
+  }
+
+  function feather(start,end,width,across,normal,part,color,fold,seed) {
+    const span = end.clone().sub(start);
+    grid(high ? 4 : 2,high ? 8 : mid ? 4 : 2,(u,v) => {
+      const w = u*2-1;
+      const belly = Math.pow(Math.max(0,1-(v-0.51)**2*3.68),0.34);
+      const x = width*w*belly*(1-0.17*w);
+      const t = v-0.046*w*w*Math.pow(v,4);
+      const p = start.clone().addScaledVector(span,t).addScaledVector(across,x)
+        .addScaledVector(normal,width*(0.39*sin(t*PI)-0.13*w*w));
+      vertex(p,fold ? fold(p,w,t,x) : p,part,w,v,color,0.95+0.048*sin(84*seed)+0.046*w-0.18*(1-v));
+    });
+  }
+  const up = xyz(0,1,0);
+  const feathers = mid ? 12 : 6;
+  for (let j=0; j<feathers; j++) {
+    const t = 2*j/(feathers-1)-1;
+    feather(xyz(0.032*t,0.025,-0.134),xyz(0.081*t,0.028-0.008*t*t,-0.3+0.008*t*t),
+      0.029*6/feathers,xyz(1,0,0),up,15,spec.body,null,j);
+  }
+  for (const side of [-1,1]) {
+    const v3 = (x,y,z)=>xyz(side*x,y,z);
+    // A continuous scapular tract rounds the near edge of a folded wing.
+    // It rolls on top of the lesser coverts as the shoulder extends.
+    grid(high ? 28 : mid ? 16 : 8,high ? 15 : mid ? 8 : 4,(u,v)=>{
+      const t = 0.5-0.5*cos(u*PI), h = sin(u*PI);
+      const a = 0.37 + (v-0.5)*h*2.08;
+      const radius = (0.111-0.036*t)*Math.sqrt(0.6+0.4*sin(u*PI));
+      const rest = v3(radius*cos(a),0.012+radius*0.78*sin(a),0.116-0.305*t);
+      const p = v3(0.049+u*0.34,0.022+0.03*u+0.032*sin(PI*v)-0.02*v,0.078-0.032*sin(2*PI*u)-v*0.128);
+      vertex(p,rest,20,u,v,spec.mantle,0.94+0.08*v);
+    });
+    const folded = (s,v,x,h) => {
+      const t = Math.min(1,Math.max(0,s));
+      const a = (v-0.31)*1.72;
+      const section = Math.sqrt(Math.min(1,0.51+t*2.9))*(1-0.88*t*t);
+      const width = (0.092+0.009*sin(t*PI*2))*section;
+      const height = 0.079*section;
+      return v3(width*cos(a)+x,0.003+0.023*t+height*sin(a)+h,0.118-s*0.471);
+    };
+    // Rounded leading edge and one continuous underwing under the feather rows.
+    grid(high ? 20 : 10,high ? 9 : 4,(u,v)=>{
+      const x = 0.047+u*0.48;
+      const lead = 0.093-0.034*sin(2*PI*u)-0.039*u;
+      const p = v3(x,0.022+0.03*u+0.034*sin(PI*v)-0.023*v,lead-(0.22-0.076*u)*v);
+      vertex(p,folded(0.037+0.52*u+0.11*(v-0.48)**2,1-v,-0.003,0.001),16,v,u,spec.mantle);
+    });
+    const primaries = mid ? 10 : 6, secondaries = mid ? 15 : 7;
+    const rows = high ? 4 : mid ? 2 : 1;
+    for (let row=0;row<rows;row++) {
+      const factor = [1,0.74,0.52,0.32][row];
+      for (let j=0; j<secondaries;j++) {
+        const s = j/(secondaries-1), x = 0.063+0.345*s;
+        const z = 0.061-0.037*sin(PI*s)+0.049*s;
+        const a = v3(x,0.025+0.025*s+0.002*row,z);
+        const b = v3(x+0.068*s-0.021,0.002+0.011*s+0.006*row,-0.162+0.045*s);
+        b.lerp(a,1-factor);
+        const fold = (p,w,t,d)=>folded(0.018+0.243*s+(0.31+0.155*s)*t*factor-d*1.3,0.98-0.635*s-0.13*t+d*4.4,0.0014*row,0.0012*row);
+        feather(a,b,0.026*15/secondaries,v3(1,0,0),up,row ? 19 : 17,spec.mantle,fold,j+row*21);
+      }
+      for (let j=0;j<primaries;j++) {
+        const s = j/(primaries-1);
+        const a = v3(0.381+0.112*s,0.046-0.014*s+0.002*row,0.08-0.021*s);
+        const b = v3(0.438+0.315*sin(1.48*s),0.013-0.038*s+0.008*row,-0.116-0.054*sin(PI*s)+0.053*s);
+        b.lerp(a,1-factor);
+        const fold = (p,w,t,d)=>folded(0.23+0.13*s+(0.433+0.203*s)*t*factor,
+          0.15+0.37*s+0.02*t+d*7.3,0.001*row+0.003*t,0.002*row);
+        const across = v3(cos(1.16*s),0,sin(1.16*s));
+        feather(a,b,0.032*10/primaries,across,up,row ? 19 : 18+s*0.49,spec.mantle,fold,j+row*13);
+      }
+    }
+  }
+  for (const [name, values] of Object.entries(data)) g.setAttribute(name,new Float32BufferAttribute(values,3));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
