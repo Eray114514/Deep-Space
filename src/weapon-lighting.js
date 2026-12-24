@@ -127,16 +127,16 @@ export class WeaponLighting {
       if (secSrc?.direction) secondary.position.addScaledVector(secSrc.direction, 80);
       secondary.target.position.copy(this.origin);
 
-      // Other world props consume reflectionScale directly. Only the close
-      // foreground gets the reduced sky share: its prefiltered probe already
-      // contains diffuse sky and ground, also supplied by the hemisphere.
       const reflectionScale = !reflOn ? 0
         : THREE.MathUtils.clamp((radiance?.environmentIntensity ?? 0.65) * (1.28 + daylight * 0.35 + night * 0.25), 0.35, 1.85);
-      this.reflectionScale = reflectionScale;
+      // The prefiltered probe holds the diffuse sky and ground that the hemisphere
+      // gives too, and up to eight times as much of it: in air both the hands and
+      // whatever stands out there take only a share.
       const air = THREE.MathUtils.clamp((lf.atmosphere ?? 0) * 1.6, 0, 1);
       const skyShare = THREE.MathUtils.lerp(1, 0.105 + night * 0.22, air);
+      this.reflectionScale = reflectionScale * skyShare;
       for (const material of this.materials) {
-        material.envMapIntensity = material.userData.weaponEnvironmentIntensity * reflectionScale * skyShare * under[1];
+        material.envMapIntensity = material.userData.weaponEnvironmentIntensity * this.reflectionScale * under[1];
       }
     } else {
       // Standalone/unit-test path without LightingFrame
