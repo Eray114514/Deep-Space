@@ -8,6 +8,11 @@
 // adds seconds, not minutes. Only the end breaks that rule: the ship holds its
 // pace, the planet comes up faster and faster, and then the brakes bite.
 //
+// Between two stars it is the same flight with a second gear. A few seconds after
+// the jump, on a straight course, the scale of things starts to run twenty times
+// faster per second: the sun shrinks to a point and the stars themselves begin to
+// move. Close to the destination the ship drops back into the first gear.
+//
 // Everything here is metres, seconds and radians, without a renderer.
 import { Quaternion, Vector3 } from 'three';
 
@@ -28,6 +33,16 @@ export const VOYAGE = Object.freeze({
   drop: 1.7,          // collapse of the field when leaving early
   helm: 1.15,         // rad/s, alignment on the thrusters
   shortest: 60000,
+});
+
+export const PASSAGE = Object.freeze({
+  after: 2,           // seconds in the first gear
+  rise: .34,          // seconds per e-fold in the second, out
+  fall: .42,          // and in
+  cruise: [3.8, 10.5],  // seconds it would take to fly all of it at top speed, for the
+  span: [1.8e10, 9e11], // nearest and the farthest star
+  inner: 60,          // arrival distances left when the first gear takes over again,
+  innerStar: 14,      // and when all there is to see is the star itself
 });
 
 const { min, max, abs, sqrt, log, exp, sin, cos, atan2, hypot, PI } = Math;
@@ -268,9 +283,12 @@ function clearObstacles(curve, obstacles, fine0, fine1) {
  * settle     'orbit' (planet ahead), 'skim' (level flight) or 'hover' (straight down)
  * obstacles  [{ center, radius }]
  * exit       { direction, length } of a swept corridor out of a station
+ * stars      between two stars: how far the light of either system reaches,
+ *            { here, there }, metres, and whether the star is all there is to see,
+ *            { bare }. The systems change places between them.
  */
 export function planVoyage({ start, speed = 0, home = null, local = false, end, radius,
-  settle = 'orbit', orbiting = false, obstacles = [], exit = null, residual = VOYAGE.residual }) {
+  settle = 'orbit', orbiting = false, obstacles = [], exit = null, residual = VOYAGE.residual, stars = null }) {
   const distance = end.length();
   const points = [], within = local;
   const altitude = home ? start.distanceTo(home.center) - home.surface : local ? start.length() - radius : Infinity;
@@ -367,24 +385,38 @@ export function planVoyage({ start, speed = 0, home = null, local = false, end, 
   }
   const out = new Float64Array(n), back = new Float64Array(n), v = new Float64Array(n);
   out[0] = clamp(speed, 40, 1500);
+  // The second gear waits until the course is straight for good, not just swinging
+  // past the bearing, and clear of the body left behind.
+  let shift = 0, since = 0, settled = n >> 1;
+  const straight = (i, cone = .9985) => t[i].dot(t[n >> 1]) > cone && !(home && p[i].distanceTo(home.center) < 3.4 * home.radius);
+  while (stars && settled > first + 1 && straight(settled - 1, .992)) settled--;
   for (let i = 1; i < n; i++) {
     const ds = s[i] - s[i - 1], u = out[i - 1];
+    // The last degree or two of the turn must not slow the second gear.
+    if (shift && straight(i)) cap[i] = Infinity;
+    const rise = shift ? PASSAGE.rise : VOYAGE.rise;
     out[i] = min(cap[i], i <= first ? sqrt(u * u + 2 * VOYAGE.climbAccel * ds)
-      : u < v0 ? sqrt(u * u + 2 * v0 / VOYAGE.rise * ds) : u + ds / VOYAGE.rise);
+      : u < v0 ? sqrt(u * u + 2 * v0 / rise * ds) : u + ds / rise);
+    if (i > first) since += 2 * ds / (u + out[i]);
+    if (stars && !shift && since > PASSAGE.after && i >= settled && straight(i)) shift = i;
   }
   back[n - 1] = residual;
   // Round one and the same planet there is no straight to run in on.
   const dash = settle === 'orbit' && !local && !orbiting ? VOYAGE.dash * distance : 0, bite = .4 * dash * VOYAGE.brake;
+  const inner = stars ? min((stars.bare ? PASSAGE.innerStar : PASSAGE.inner) * distance, .2 * curve.length) : Infinity;
+  const pace = left => left < inner ? left / VOYAGE.fall : inner / VOYAGE.fall + (left - inner) / PASSAGE.fall;
+  const top = stars ? curve.length / (PASSAGE.cruise[0] + (PASSAGE.cruise[1] - PASSAGE.cruise[0])
+    * clamp(log(curve.length / PASSAGE.span[0]) / log(PASSAGE.span[1] / PASSAGE.span[0]), 0, 1)) : Infinity;
   for (let i = n - 2; i >= 0; i--) {
-    const ds = s[i + 1] - s[i], u = back[i + 1], left = curve.length - s[i];
+    const ds = s[i + 1] - s[i], u = back[i + 1], left = curve.length - s[i], fall = left < inner ? VOYAGE.fall : PASSAGE.fall;
     back[i] = min(max(cap[i], residual), dash
-      ? min(residual + (left < bite ? dash * (left / bite) ** .6 : max(dash, left / VOYAGE.fall)), max(u + ds / VOYAGE.fall, sqrt(u * u + 6 * dash / VOYAGE.brake * ds)))
+      ? min(residual + (left < bite ? dash * (left / bite) ** .6 : max(dash, pace(left))), max(u + ds / fall, sqrt(u * u + 6 * dash / VOYAGE.brake * ds)))
       : u < v1 ? sqrt(u * u + 2 * v1 / VOYAGE.fall * ds) : u + ds / VOYAGE.fall);
   }
   const time = new Float64Array(n);
   let peak = 0;
   for (let i = 0; i < n; i++) {
-    v[i] = max(40, 1 / sqrt(1 / out[i] ** 2 + 1 / back[i] ** 2));
+    v[i] = max(40, 1 / sqrt(1 / out[i] ** 2 + 1 / back[i] ** 2 + 1 / top ** 2));
     if (v[i] > v[peak]) peak = i;
     if (i) time[i] = time[i - 1] + 2 * (s[i] - s[i - 1]) / (v[i] + v[i - 1]);
   }
@@ -400,6 +432,7 @@ export function planVoyage({ start, speed = 0, home = null, local = false, end, 
   while (settleAt > peak && (dash ? curve.length - s[settleAt - 1] < bite : back[settleAt - 1] < v1)) settleAt--;
   return { curve, v, time, seconds: time[n - 1], length: curve.length, heading: curve.tangent(0, new Vector3()),
     ignite: s[first], climbs: first > 0, brake: s[settleAt], peak: s[peak], top: v[peak], dash, settle, residual,
+    ...(stars && { shift: s[shift], down: curve.length - inner, cross: curve.length * stars.here / (stars.here + stars.there) }),
     distance, radius, spun, spin, frame: home ? 'home' : within ? 'target' : 'space' };
 }
 
@@ -468,6 +501,7 @@ const WORLD_UP = new Vector3(0, 1, 0);
  *   ready()       the destination can be shown
  *   aim(end)      optional: the handover point as of the predicted arrival
  *   turn(end, seconds, out)   how far the 'home' or 'target' ground turns in that time
+ *   cross()       between two stars: put the far system in place of this one
  */
 export class Voyage {
   constructor(route, nav) {
@@ -486,6 +520,11 @@ export class Voyage {
     this.flareAge = 10;
     this.released = false;
     this.waiting = false;
+    this.deep = 0;         // 0..1 presence of the second gear, between two stars
+    this.gearAge = 0;      // since it went in
+    this.easeAge = 10;     // since it came out
+    this.crossed = false;
+    this.hold = 1;         // share of the planned speed while the far system is not ready
     this.stick = { x: 0, y: 0 };
     this.axis = new Vector3();
     this.shift = new Vector3();
@@ -509,6 +548,12 @@ export class Voyage {
     if (!this.flying) return plan.seconds + max(0, 1 - this.charge) * VOYAGE.spool;
     return max(0, plan.seconds - timeAt(plan, this.s));
   }
+  /** In the second gear there is nowhere to stop. */
+  get between() { return this.phase === 'run' && this.s >= this.plan.shift && this.s < this.plan.down; }
+  /** What the dial shows: waiting for the far system is not slowing down. */
+  get shown() { return this.between ? sampleSpeed(this.plan, this.s) : this.speed; }
+  /** Pace between the stars, as a share of the top speed of this flight. */
+  get rate() { return this.flying ? sampleSpeed(this.plan, this.s) / this.plan.top : 0; }
   get distance() { return this.flying ? max(0, this.plan.length - this.s) : this.plan.length; }
 
   begin(nav) {
@@ -530,7 +575,7 @@ export class Voyage {
 
   // Leaving early keeps the course and sheds the field. The hull never stops dead.
   leave() {
-    if (this.phase === 'drop' || this.done) return;
+    if (this.phase === 'drop' || this.done || this.between) return;
     this.left = true;
     if (!this.flying) { this.phase = 'done'; return; }
     if (this.phase === 'run' && !this.released) this.release();
@@ -557,8 +602,10 @@ export class Voyage {
       return;
     }
     const mid = sampleSpeed(plan, this.s + sampleSpeed(plan, this.s) * dt * .5);
-    this.s += mid * dt;
-    this.speed = sampleSpeed(plan, this.s);
+    this.hold += (1 - this.hold) * (1 - exp(-dt * 2.5));
+    if (this.held) this.hold = min(this.hold, max(0, plan.cross - this.s) * 2.5 / mid);
+    this.s += mid * dt * this.hold;
+    this.speed = sampleSpeed(plan, this.s) * this.hold;
     if (this.phase === 'climb' && this.s >= plan.ignite) this.phase = 'run';
     if (this.phase === 'run') {
       this.run += dt;
@@ -583,10 +630,14 @@ export class Voyage {
       this.off = steerHull(nav.quat, rates, this.heading, null, dt);
       const low = plan.climbs;
       if (this.off < .5 || low) this.charge = min(1, this.charge + dt / VOYAGE.spool);
-      this.waiting = this.charge >= 1 && !route.ready();
+      this.waiting = this.charge >= 1 && !plan.cross && !route.ready();
       if (low ? this.off < .3 : this.charge >= 1 && this.off < .05 && !this.waiting) this.begin(nav);
     } else if (this.flying) {
       this.keepTime(dt);
+      if (plan.cross && !this.crossed) {
+        this.held = !route.ready();
+        if (!this.held && this.s + this.speed * dt >= plan.cross) this.crossed = route.cross() !== false;
+      }
       const steps = max(1, Math.ceil(dt * 90));
       for (let i = 0; i < steps && this.flying; i++) this.step(dt / steps);
       if (this.phase === 'climb' || (plan.climbs && this.charge < 1)) this.charge = min(1, this.charge + dt / VOYAGE.spool);
@@ -610,7 +661,7 @@ export class Voyage {
     const f = s / plan.length;
     plan.curve.point(s, nav.pos).add(this.anchor1);
     // Let go of the departure frame over the crossing, never in one step.
-    const hold = 1 - smoothstep(.02, .75, f);
+    const hold = 1 - (plan.shift ? smoothstep(0, 3.5, log(max(1, s / plan.shift))) : smoothstep(.02, .75, f));
     this.lean.identity();
     if (hold > 0) {
       const spun = route.turn ? lapse(plan, plan.spun, s) + this.slip : 0;
@@ -636,7 +687,7 @@ export class Voyage {
       nav.pos.sub(this.anchor1).applyQuaternion(_q).add(this.anchor1);
     }
     // A landmark keeps turning with its planet while we are under way.
-    if (route.aim && f > .25) {
+    if (route.aim && f > .25 && (!plan.cross || this.crossed)) {
       const now = route.aim(plan.seconds - timeAt(plan, s));
       if (now) nav.pos.addScaledVector(now.sub(plan.curve.p.at(-1)), smoothstep(.25, 1, f));
     }
@@ -699,9 +750,20 @@ export class Voyage {
     let gather = 0;
     if (this.phase === 'climb') gather = 1 - smoothstep(.1, 2.3, timeAt(plan, plan.ignite) - timeAt(plan, this.s));
     else if (this.phase === 'align' && plan && !plan.climbs) gather = this.charge;
+    else if (run && this.s < plan.shift) gather = 1 - smoothstep(0, 1.1, timeAt(plan, plan.shift) - timeAt(plan, this.s));
     gather *= gather;
     this.glow += (gather - this.glow) * (1 - exp(-dt * (gather > this.glow ? 9 : 5)));
-    this.surge = run && this.run < 1.6 ? sin(PI * min(1, this.run / 1.6) ** .5) ** 2 : 0;
-    this.flare = this.flareAge < 1.3 ? (1 - this.flareAge / 1.3) ** 2 * smoothstep(0, .05, this.flareAge) : 0;
+    const kick = age => age < 1.6 ? sin(PI * min(1, age / 1.6) ** .5) ** 2 : 0;
+    const flash = age => age < 1.3 ? (1 - age / 1.3) ** 2 * smoothstep(0, .05, age) : 0;
+    this.surge = run ? kick(this.run) : 0;
+    this.flare = flash(this.flareAge);
+    if (!plan?.cross) return;
+    // The second jump, harder than the first, and the step back down.
+    const { between } = this;
+    if (between) this.gearAge += dt;
+    else if (this.gearAge) this.easeAge = this.easeAge === 10 ? 0 : min(9.9, this.easeAge + dt);
+    this.deep += ((between ? 1 : 0) - this.deep) * (1 - exp(-dt * (between ? 2.6 : 3.2)));
+    if (between) this.surge = max(this.surge, kick(this.gearAge));
+    this.flare = max(this.flare, .4 * flash(this.easeAge));
   }
 }

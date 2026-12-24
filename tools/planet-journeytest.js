@@ -48,9 +48,11 @@ try {
     }, { id, bodyId });
     assert.equal(preview.parentId, parentId);
     await page.locator('#sm-routeAction').click();
-    await wait(() => NMS.state === 'warp');
-    assert.equal(await page.evaluate(() => NMS.warpPreparationState().targetBodyId), bodyId);
-    await wait(() => NMS.state === 'space' && NMS._internals.spaceCtl.enabled);
+    await wait(() => NMS.course && !NMS._internals.starMap.isOpen);
+    assert.equal(await page.evaluate(() => NMS.course.bodyId), bodyId);
+    await page.keyboard.press('g');
+    await wait(() => NMS.voyage);
+    await wait(() => NMS.state === 'space' && !NMS.voyage && NMS._internals.spaceCtl.enabled);
     const arrival = await page.evaluate(bodyId => {
       const { universe, nav, spaceCtl } = NMS._internals;
       const p = universe.system.bodyById.get(bodyId);

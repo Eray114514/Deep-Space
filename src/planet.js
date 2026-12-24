@@ -513,6 +513,7 @@ export class Planet extends TerrainHeightField {
 
   finishScene() {
     const { type, name, rand } = this;
+    this.reliefRows = null;
     // ---- scene objects ----------------------------------------------------
     this.group = new THREE.Group();
     this.group.userData.worldLayerOnly = true;
@@ -1877,9 +1878,16 @@ export class Planet extends TerrainHeightField {
     return { samples, baseCloud, enhancedCloud, gained, lost };
   }
 
-  ensureMacroReliefTexture() {
+  ensureMacroReliefTexture(deadline = Infinity) {
     if (this.macroReliefTex || (this.weatherField?.synoptic && this.cloudWeatherHiTex)) return;
     if (typeof document === 'undefined' || !(this.hAmp > 20)) return;
+    this.reliefRows ||= this.bakeMacroRelief();
+    while (!this.reliefRows.next().done) if (performance.now() > deadline) return;
+    this.reliefRows = null;
+  }
+
+  // Some 8,000 heights: a quarter of a second on worlds of ice.
+  *bakeMacroRelief() {
     const width = 128, height = 64;
     const elevations = new Float32Array(width * height);
     let minSurface = Infinity, maxSurface = -Infinity;
@@ -1895,6 +1903,7 @@ export class Planet extends TerrainHeightField {
         elevations[y * width + x] = h;
         if (h < minSurface) minSurface = h;
         if (h > maxSurface) maxSurface = h;
+        if (x % 8 === 7) yield;
       }
     }
     const range = Math.max(1000, this.hAmp || 0, Math.abs(minSurface), Math.abs(maxSurface));
@@ -1924,7 +1933,8 @@ export class Planet extends TerrainHeightField {
   // to zero so static frames are pixel-comparable — LOD morphs keep dt.
   update(camLocal, dt, focused, animDt = dt, buildBudget=null) {
     if (focused && !this.macroReliefTex && !(this.weatherField?.synoptic && this.cloudWeatherHiTex)) {
-      this.ensureMacroReliefTexture();
+      // Nobody sees the difference from space, so it need not hold a frame up there.
+      this.ensureMacroReliefTexture(camLocal.length() > 1.2 * this.R ? performance.now() + 1.5 : Infinity);
     }
     if (focused && this.volumeActive && this.volCloudState?.rewrite === 'phase4-A') {
       this.ensureCloudResources();

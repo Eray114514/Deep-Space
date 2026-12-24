@@ -23,6 +23,7 @@ const SHARED_LAYOUT = [
   ['uSky', 'f32'],
   ['uViewport', 'vec2f'],
   ['uDim', 'f32'],
+  ['uTravel', 'vec3f'],
 ];
 const STAR_LAYOUT = [...SHARED_LAYOUT, ['uPixelRatio', 'f32'], ['uProj', 'f32']];
 const BACKDROP_LAYOUT = SHARED_LAYOUT;
@@ -67,7 +68,7 @@ fn aberrate(d: vec3f, b: f32) -> vec3f {
   return U.uFlowAxis * c2 + perp / pl * sqrt(max(0.0, 1.0 - c2 * c2));
 }
 
-fn starflowVertex(position: vec3f, starView: vec3f, starSize: f32, seed: vec3f, exposure: f32) {
+fn starflowVertex(position: vec3f, starView: vec3f, starSize: f32, seed: vec3f, exposure: f32, parallax: f32) {
   let dist = length(starView);
   let d = starView / max(dist, 1e-6);
   let rnd = starHash(seed);
@@ -75,7 +76,8 @@ fn starflowVertex(position: vec3f, starView: vec3f, starSize: f32, seed: vec3f, 
   let shutter = exposure * U.uStreak * (.055 + .72 * rnd * rnd);
   let tailBeta = beta + (.978 - beta) * shutter;
   let head = aberrate(d, beta);
-  let tail = aberrate(d, tailBeta);
+  let was = starView + U.uTravel * parallax;
+  let tail = aberrate(was / max(length(was), 1e-6), tailBeta);
   let range = dist;
   let headClip = frame.projectionMatrix * vec4f(head * range, 1.0);
   var tailClip = frame.projectionMatrix * vec4f(tail * range, 1.0);
@@ -172,7 +174,7 @@ ${STARFLOW_FRAGMENT_CORE}
   let size = clamp(max(1.8 + aSize * 0.55, discPx), 1.8, 28.0) * U.uPixelRatio;
   let vBright = clamp(2.2e10 / max(dist, 1.0), 0.42, 1.0)
     * (1.0 - smoothstep(7.5e10, 9.2e10, dist));
-  starflowVertex(position, mv.xyz, size, aStar * 1e-9, .78);
+  starflowVertex(position, mv.xyz, size, aStar * 1e-9, .78, 1.0);
   return packVaryings(vColor, vBright);
 }
 
@@ -212,7 +214,7 @@ fn tentIntegral(x: vec2f) -> vec2f {
   let vAlpha = aAlpha;
   var view = (object.modelViewMatrix * vec4f(aStar, 1.0 - aDistant)).xyz;
   if (aDistant > .5) { view *= 7e10; }
-  starflowVertex(position, view, aSize, aStar * mix(3.7e-8, 41.0, aDistant), mix(.18, 1.0, aDistant));
+  starflowVertex(position, view, aSize, aStar * mix(3.7e-8, 41.0, aDistant), mix(.18, 1.0, aDistant), 1.0 - aDistant);
   return packVaryings(vColor, vAlpha);
 }
 

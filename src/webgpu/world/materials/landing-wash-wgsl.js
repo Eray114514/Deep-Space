@@ -200,7 +200,7 @@ fn cloud(world: vec3f, opaque: f32) -> HalfOut {
 // One GPU copy with the cloud pass, its mip chain included: three would build
 // the smaller levels of a volume as if it were a stack of layers.
 let volume = null;
-function sharedVolume(renderer, texture) {
+export function sharedVolume(renderer, texture) {
   if (volume?.of !== texture || volume.on !== renderer) {
     const { wrapS, wrapT, wrapR, minFilter, magFilter, anisotropy } = texture;
     volume = { of: texture, on: renderer, value: { isCloudVolume: true, texture: resolveGpuTexture(renderer, renderer.backend.device, texture, '3d'),

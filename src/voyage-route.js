@@ -4,11 +4,14 @@ import { Vector3 } from 'three';
 import { orientationAt } from './astronomy.js';
 import { arrivalOffset, resolveStorm } from './arrival-target.js';
 import { approachObstacles, revealOffset } from './planet-approach.js';
-import { arrivalRadius } from './universe-scale.js';
+import { resolveRingSpec } from './rings.js';
+import { arrivalRadius, outerRadius, stellarExtent } from './universe-scale.js';
 import { planVoyage } from './voyage.js';
 
 export const ARRIVAL_FACTOR = 2.65;
 const PORT_GATE = 140000, PORT_SPEED = 14000;
+// How close to come to a star, in its radii, and to pass one that is only on the way.
+const STAR_VIEW = 14, STAR_ROOM = 2.5e9;
 const _aim = new Vector3();
 
 // The body the ship is moving with: the nearest one, measured in body radii.
@@ -27,26 +30,53 @@ function groundBelow(body, position) {
   return up.length() > body.R * 1.2 ? body.R : body.surfaceRadius(up.normalize());
 }
 
+// A body of a system that is still being built, as far as a route cares.
+function standIn(system, id) {
+  const frame = system.frames.get(id), { spec } = frame;
+  return { bodyId: id, spec, type: spec.type, R: spec.radius, frameOrientation: frame.orientation,
+    ringSpec: spec.ringSystem?.present ? resolveRingSpec(spec) : null, ringNormalLocal: new Vector3(0, 1, 0),
+    get sunDirWorld() { return system.sunDirFrom(frame.position, new Vector3()); } };
+}
+
+// Everything in a system, seen from a fixed point.
+function wholeSystem(system, centre, leadHours) {
+  const list = [];
+  for (const [id, { position, spec }] of system.frames) {
+    const future = system.positionAt(id, system.universe.timeHours + leadHours), motion = future.distanceTo(position);
+    list.push({ center: future.lerp(position, .5).sub(centre), radius: outerRadius(spec) + 32000 + motion * .5 });
+  }
+  for (const { positionUniv, spec } of system.starViews) list.push({ center: positionUniv.clone().sub(centre), radius: spec.radiusRender * 1.55 });
+  return list;
+}
+
+/** Where to stop before a star with nothing else asked for. */
+export function starStandoff(spec) {
+  return Math.max(STAR_VIEW * spec.stars[0].radiusRender, 3.2 * stellarExtent(spec.stars, spec.binaryOrbit));
+}
+
 /**
  * world: { system, hours(), scale, speed?(), lens() → { fov, aspect }, exit?(nav) → corridor | null | false }
  * goal:  { body, destination } with an optional destination from arrival-target.js,
  *        { hole, direction(from), distance } or { port, gate(out) }
+ *        For another star { far, star, bodyId?, ready(), cross() }, with the system built
+ *        so far; a black hole there brings its direction and distance as well.
  *
  * After a failed plan `reason` is 'structure', 'near', 'blocked' or 'gone'.
  */
 export function createRoute(world, goal) {
-  const { system } = world, { port } = goal;
-  const target = goal.body || goal.hole || port.planet;
-  const place = id => system.frames.get(id).position;
+  const { system } = world, { port, far } = goal;
+  const target = far ? goal.bodyId ? standIn(far, goal.bodyId) : { R: goal.star.radius } : goal.body || goal.hole || port.planet;
+  const place = (id, from = system) => from.frames.get(id).position;
   const hoursIn = seconds => world.hours() + seconds * world.scale / 3600;
   let origin = null;
 
   const route = {
     goal, target, port, reason: null, aim: null,
     clock: () => world.hours() * 3600 / world.scale,
-    anchor: out => out.copy(port ? port.posUniv : place(target.bodyId)),
+    anchor: out => out.copy(port ? port.posUniv : far && !goal.bodyId ? goal.star.pos : place(target.bodyId, far)),
     home: out => origin && (port || origin !== target) ? out.copy(place(origin.bodyId)) : null,
-    ready: () => !!port || target.group?.visible !== false,
+    ready: () => far ? goal.ready() : !!port || target.group?.visible !== false,
+    cross: () => goal.cross(),
     // How far the ground at either end turns in that time. The gate of a
     // port already follows its yard.
     turn(end, seconds, out) {
@@ -67,7 +97,7 @@ export function createRoute(world, goal) {
       let plan = null, seconds = 26;
       // Everything keeps moving during the flight. The second pass knows for how long.
       for (let pass = 0; pass < 2; pass++) {
-        const shot = arrange(start, seconds);
+        const shot = far ? cross(start, anchor, seconds) : arrange(start, seconds);
         if (!shot) { route.reason = 'gone'; return null; }
         plan = planVoyage({ start, speed: world.speed?.() ?? nav.vel?.length() ?? 0, home, local, exit, ...shot });
         if (!plan) {
@@ -79,6 +109,30 @@ export function createRoute(world, goal) {
       return plan;
     },
   };
+
+  // From this star to another. Both systems stand in the way, and any star between.
+  function cross(start, anchor, seconds) {
+    const lead = seconds * world.scale / 3600, inbound = start.clone().normalize();
+    const obstacles = goal.bodyId ? approachObstacles(far, target.spec, lead) : wholeSystem(far, anchor, lead);
+    if (origin) {
+      const from = place(origin.bodyId).clone().sub(anchor);
+      for (const o of approachObstacles(system, origin.spec, lead)) obstacles.push({ ...o, center: o.center.add(from) });
+    } else obstacles.push(...wholeSystem(system, anchor, lead));
+    const length = start.length();
+    for (const star of world.stars?.() || []) {
+      if (star.id === system.star.id || star.id === goal.star.id) continue;
+      const center = star.pos.clone().sub(anchor), along = center.dot(inbound);
+      if (along > 0 && along < length && center.lengthSq() - along * along < STAR_ROOM ** 2) obstacles.push({ center, radius: STAR_ROOM });
+    }
+    // Already there, only not yet arrived: a plain flight in one system.
+    const stars = far === system ? null : { here: system.fadeEnd, there: far.fadeEnd, bare: !goal.bodyId };
+    if (!goal.bodyId) return { end: inbound.multiplyScalar(starStandoff(far.spec)), radius: target.R, settle: 'orbit', obstacles, stars };
+    if (goal.direction) return { end: goal.direction(inbound).multiplyScalar(goal.distance), radius: target.spec.accretionRadius,
+      settle: 'orbit', obstacles, stars };
+    const light = target.sunDirWorld, { fov, aspect } = world.lens();
+    return { end: revealOffset(target, inbound.addScaledVector(light, 1.1).normalize(), light,
+      arrivalRadius(target.type, target.R, ARRIVAL_FACTOR), obstacles, fov, aspect), radius: target.R, settle: 'orbit', obstacles, stars };
+  }
 
   function arrange(start, seconds) {
     const obstacles = approachObstacles(system, target.spec, seconds * world.scale / 3600, origin?.spec);
