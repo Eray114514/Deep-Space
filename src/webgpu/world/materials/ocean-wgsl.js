@@ -623,7 +623,7 @@ fn surfaceWaterReflectedSky(localPos: vec3f, rDir: vec3f, variance: f32, inshore
     let at = normalize(v + rDir * (sqrt(b * b + 2.2 * U.uAurora.w + 1.21) - b));
     let delta = asin(abs(at.y)) - curtainLatitude(atan2(at.z, at.x), U.uAurora);
     let band = exp(-680.0 * delta * delta) + 0.66 * exp(-620.0 * (delta - 0.063) * (delta - 0.063));
-    skyRadiance += vec3f(0.012, 0.084, 0.051) * (band * U.uAurora.x * (1.0 - reflCloud) * smoothstep(0.0, 0.15, muR));
+    skyRadiance += vec3f(0.003, 0.021, 0.013) * (band * U.uAurora.x * (1.0 - reflCloud) * (1.0 - reflCloud) * smoothstep(0.0, 0.15, muR));
   }
   return max(vec3f(0.0), skyRadiance);
 }
