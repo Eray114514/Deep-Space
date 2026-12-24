@@ -58,6 +58,14 @@ fn nearestIn(spot: vec2i,level: i32) -> f32 {
   if (level<0) { return textureLoad(depth,spot,0); }
   return textureLoad(pyramid,spot>>vec2u(u32(level+1)),level).x;
 }
+// Beside the screen the bank goes on much as it does along its edge, and over it
+// the crowns do: what water mirrors from there is taken from the picture folded
+// back over that edge, and gives way slowly to what the water makes up itself.
+const ASIDE=0.5; const ABOVE=0.4;
+fn folded(uv: vec2f) -> vec2f { return vec2f(1.0-abs(1.0-abs(uv.x)),abs(uv.y)); }
+fn brink(uv: vec2f) -> f32 {
+  return smoothstep(0.0,0.15,ASIDE-max(-uv.x,uv.x-1.0))*smoothstep(0.0,ABOVE,ABOVE+uv.y)*smoothstep(0.0,0.08,1.0-uv.y);
+}
 fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
   if (u.options.y<=0.0) { return vec3f(0); }
   // the sky as the water was given it, and in a what the woods left of that
@@ -76,7 +84,7 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
   let a=projected(origin);
   let b=projected(origin+ray*distance);
   let direction=b.xy-a.xy;
-  let walls=(select(vec2f(0),vec2f(1),direction>=vec2f(0))-a.xy)/(select(vec2f(-1),vec2f(1),direction>=vec2f(0))*max(abs(direction),vec2f(1e-7)));
+  let walls=(select(vec2f(-ASIDE,-ABOVE),vec2f(1.0+ASIDE,1),direction>=vec2f(0))-a.xy)/(select(vec2f(-1),vec2f(1),direction>=vec2f(0))*max(abs(direction),vec2f(1e-7)));
   let end=min(1.0,min(walls.x,walls.y));
   let steps=clamp(length(direction*end*dims)/3.0,1.0,1.2*u.options.z);
   // Where a stride is longer than a pixel or two, a crown is hit or missed by where
@@ -84,11 +92,13 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
   let stride=length(direction*end*dims)/steps;
   let level=clamp(i32(floor(log2(max(stride,1.0))))-2,-1,min(2,i32(textureNumLevels(pyramid))-1));
   let jitter=fract(52.9829189*fract(dot(vec2f(xy),vec2f(0.06711056,0.00583715)))+u.sampling.z*4.854);
+  // (and every ray sees the cells lie a little differently, or their squares show in the water)
+  let slip=select(vec2f(0),(fract(vec2f(jitter*11.0+0.37,jitter*23.0+f32(xy.y&7)*0.125))-0.5)*exp2(f32(level+1)),level>=0);
   var before=0.0; var was=-origin.z;
   for (var i=0.0;i<steps;i+=1.0) {
     let t=end*min((i+jitter)/steps,0.999);
     let at=mix(a,b,t);
-    let closest=nearestIn(vec2i(at.xy*dims),level);
+    let closest=nearestIn(vec2i(folded(at.xy)*dims+slip),level);
     let here=-positionAt(at.xy,at.z).z; let gone=abs(here-was); was=here;
     if (closest<=0.0 || at.z>closest) { before=t; continue; }
     // (far off a step goes deep into a wood, and its trees stand apart: any of them will do)
@@ -97,19 +107,19 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
     if (here>there+thick+gone) { before=t; continue; }
     var lo=before; var hi=t;
     for (var k=0u;k<5u;k++) {
-      let mid=0.5*(lo+hi); let q=mix(a,b,mid); let z=nearestIn(vec2i(q.xy*dims),level);
+      let mid=0.5*(lo+hi); let q=mix(a,b,mid); let z=nearestIn(vec2i(folded(q.xy)*dims+slip),level);
       if (z>0.0 && q.z<=z) { hi=mid; } else { lo=mid; }
     }
-    let q=mix(a,b,hi); let cell=vec2i(q.xy*dims); let z=nearestIn(cell,level); let hit=positionAt(q.xy,z);
+    let q=mix(a,b,hi); let spot=folded(q.xy)*dims+slip; let cell=vec2i(spot); let z=nearestIn(cell,level); let hit=positionAt(q.xy,z);
     let past=max(0.0,-positionAt(q.xy,q.z).z+hit.z);
     if (z<=0.0 || past>thick || dot(hit-p,u.up.xyz)<0.0) { before=t; continue; }
     // (not the water itself, further on)
     if (isWater(unpack4x8unorm(textureLoad(surface,cell,0).x)) && textureLoad(tag,cell,0).x>=z*0.99999) { before=t; continue; }
     var incoming=clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8));
-    var sure=edge(q.xy)*(1.0-smoothstep(0.6*thick,thick,past));
+    var sure=brink(q.xy)*(1.0-smoothstep(0.6*thick,thick,past));
     if (level>=0) {
       // (its light, and in a how much of the cell it fills)
-      let whole=textureSampleLevel(radiancePyramid,coneSampler,(q.xy*dims)/(2.0*vec2f(textureDimensions(radiancePyramid))),f32(level));
+      let whole=textureSampleLevel(radiancePyramid,coneSampler,spot/(2.0*vec2f(textureDimensions(radiancePyramid))),f32(level));
       incoming=clamp(whole.rgb/max(whole.a,0.02),vec3f(0),vec3f(8)); sure*=smoothstep(0.03,0.5,whole.a);
     }
     return sure*inPlaceOf(given,incoming,mirror);
@@ -118,10 +128,10 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
   // (From high up one sees the land behind that place, and the water does not.)
   let low=1.0-smoothstep(12.0,40.0,-dot(p,u.up.xyz));
   if (end<1.0 || low<=0.0) { return vec3f(0); }
-  let cell=vec2i(b.xy*dims); let z=textureLoad(depth,cell,0);
-  if (z<=0.0) { return low*edge(b.xy)*given.rgb*(1.0-given.a); }
+  let cell=vec2i(folded(b.xy)*dims); let z=textureLoad(depth,cell,0);
+  if (z<=0.0) { return low*brink(b.xy)*given.rgb*(1.0-given.a); }
   if (z>b.z || isWater(unpack4x8unorm(textureLoad(surface,cell,0).x))) { return vec3f(0); }
-  return low*edge(b.xy)*inPlaceOf(given,clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8)),mirror);
+  return low*brink(b.xy)*inPlaceOf(given,clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8)),mirror);
 }
 fn reflectedLight(p: vec3f,n: vec3f,uv: vec2f,xy: vec2i,dims: vec2f,m: vec4f,albedo: vec3f,coverage: f32) -> vec3f {
   if (isWater(m)) { return mirroredByWater(p,n,xy,dims,m); }
