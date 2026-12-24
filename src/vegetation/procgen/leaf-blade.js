@@ -59,7 +59,8 @@ function reachBetween(side, hull, a, b) {
  *   twist   turn of the tip about the midrib
  */
 export function bladePoint(x, y, bend, rib = 0) {
-  const c = Math.abs(x - rib), s = x < rib ? -1 : 1, t = clamp(y, -0.1, 1.05);
+  // (a leaf drawn out to a point goes on past the length it is named by, as far as its map does)
+  const c = Math.abs(x - rib), s = x < rib ? -1 : 1, t = clamp(y, -0.1, 1.2);
   const lift = bend.fold * (1.12 - 0.4 * t) - bend.curl * c;
   const wave = bend.ripple * smooth(c / 0.34) * Math.sin(6.2832 * bend.waves * t + bend.phase + (s > 0 ? 1.9 : 0));
   // the ears of a heart-shaped base stand up a little round the stalk
