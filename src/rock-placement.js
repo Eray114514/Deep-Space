@@ -513,8 +513,10 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     if (!tier.least && !tier.ring) for (let k = 0; k < BAR_WOOD; k++) { const own = mixBits((seed ^ Math.imul(k + 1, 0x510e527f)) >>> 0); place('drift', unit(own, 1), unit(own, 2), 5100 + k); }
   }
   if (about) {
+    // (no stone reaches further than it is long, and none is cut down below so much of its scan)
+    const blunt = tier.least ? STRETCH[0] * Math.max(0, ...['stone', 'woodStone', 'shoreStone', 'boulder'].flatMap((role) => (cast(roles, role) ?? []).map((asset) => asset.longest))) : 0;
     for (let k = 0; k < FALLEN; k++) {
-      const { own, metres } = fallenLot(seed, k), s = unit(own, 1), t = unit(own, 2); if (tier.least && metres < tier.least) continue;   // (no stone reaches further than it is long)
+      const { own, metres } = fallenLot(seed, k), s = unit(own, 1), t = unit(own, 2); if (tier.least && Math.max(metres, blunt) * TALLEST < tier.least) continue;
       const { fell, low, heap } = p.soilAt(direction(cell.face, cell.x + s, cell.y + t, cell.n, _at), full);
       if (!(unit(own, 0) < fell)) continue;
       const size = Math.min(metres, .42 * heap) * (HIGH_UP + (1 - HIGH_UP) * low * low);
