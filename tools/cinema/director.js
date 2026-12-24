@@ -1,0 +1,308 @@
+import { Vector3, Quaternion, Matrix4, Euler } from 'three';
+import { TIME } from '../../src/shaders.js';
+import { createWeatherFixture } from '../../src/weather-field.js';
+import { findLandingSite, GEAR_GROUND_Y } from '../../src/ship-landing.js';
+import { treesGrown } from '../../src/vegetation/tree-nursery.js';
+import { timeline } from './timeline.js';
+
+const v = (...a) => new Vector3(...a);
+const rad = Math.PI / 180;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const wall = performance.now.bind(performance);
+const pose = (up, forward) => new Quaternion().setFromRotationMatrix(
+  new Matrix4().lookAt(v(), forward, up));
+const angles = k => new Quaternion().setFromEuler(new Euler(k.pitch * rad, -k.yaw * rad, k.roll * rad, 'YXZ'));
+const forward = q => v(0, 0, -1).applyQuaternion(q);
+
+function floor(p, up) {
+  return p.R + (p.isGasGiant ? 0 : Math.max(p.height(up, p.fullMaxFreq), p.hasLiquid ? p.seaLevel : -Infinity));
+}
+
+function surface(p, s) {
+  const up = v(...s.dir).normalize();
+  const east = v(-up.z, 0, up.x);
+  if (!east.lengthSq()) east.x = 1;
+  east.normalize();
+  const north = up.clone().cross(east);
+  const radius = floor(p, up);
+  const at = ([x, y, z], limit = -Infinity) => {
+    const n = up.clone().addScaledVector(east, x / p.R).addScaledVector(north, z / p.R).normalize();
+    const ground = floor(p, n);
+    const base = s.above === 'sea' ? p.R + (p.seaLevel || 0) : s.above === 'plane' ? radius : ground;
+    return n.multiplyScalar(Math.max(base + y, ground + limit));
+  };
+  return { up, north, at };
+}
+
+// Pick the rising or setting crossing, retaining the exact body-local site.
+function daylight(d, p, s, up) {
+  const base = s.hours ?? 0;
+  if (s.sun === undefined) return base;
+  const period = p.spec?.rotationPeriodHours || 24;
+  let best = base, error = Infinity, last;
+  // Solar search is purely astronomical. Don't request hundreds of
+  // speculative forecast pairs on every planet along the way.
+  const saved = d.universe.planets().map(body => [body, body.deferWeatherStream]);
+  for (const [body] of saved) body.deferWeatherStream = true;
+  for (let i = 0; i <= 720; i++) {
+    const h = base + period * i / 720;
+    d.universe.update(d.nav.pos, false, h);
+    const y = up.dot(p.sunDirLocal);
+    const diff = Math.abs(y - Math.sin(rad * s.sun));
+    if (diff < error && (!s.phase || i && (y > last) === (s.phase === 'morning'))) {
+      best = h;
+      error = diff;
+    }
+    last = y;
+  }
+  for (const [body, defer] of saved) body.deferWeatherStream = defer;
+  return best;
+}
+
+function choreography(d, p, s, seed) {
+  const sample = timeline(s, seed);
+  let { up, north, at } = surface(p, s);
+  let pad;
+  if (s.pad) {
+    pad = findLandingSite(p, at([0,5,0]), pose(up, north), {
+      horizonQuat: (vertical, fwd, out) => out.copy(pose(vertical, fwd)),
+    });
+    if (!pad.landable) throw Error('No dry three-point landing site');
+    ({ up, north, at } = surface(p, { ...s, dir: pad.padLocal.toArray() }));
+  }
+  const port = d.universe.system.ports?.[s.station ?? 0];
+  const base = daylight(d, p, s, up);
+  const planetPoint = x => p.localPositionToWorld(x, v());
+  const station = () => {
+    if (!port) throw Error('Station unavailable');
+    return port.posUniv.clone();
+  };
+  const transform = pos => p.frameOrientation.clone().multiply(pose(pos.clone().normalize(), north));
+  function positions(t) {
+    const { cam, hull } = sample(t);
+    const local = hull && at(hull.pos, 0);
+    const fit = pad && hull ? 1 - Math.min(1, Math.max(0, hull.pos[1] + GEAR_GROUND_Y) / 10) : 0;
+    const weight = fit * fit * (3 - 2 * fit);
+    if (weight) local.lerp(pad.padLocal.clone().addScaledVector(up, hull.pos[1] + GEAR_GROUND_Y), weight);
+    const turn = hull && transform(local).multiply(angles(hull));
+    if (weight) turn.slerp(p.frameOrientation.clone().multiply(pad.parkedLocalQuat), weight);
+    const craft = hull && planetPoint(local);
+    const eye = s.relative === 'ship' ? craft.clone().add(v(...cam.pos).applyQuaternion(turn))
+      : s.relative === 'station' ? station().add(v(...cam.pos).applyQuaternion(port.group.quaternion))
+        : planetPoint(at(cam.pos, 0.45));
+    const here = p.worldPositionToLocal(eye, v()), n = here.clone().normalize();
+    const sea = p.hasLiquid && here.length() < p.seaRadius + 40
+      ? p.sampleWaterSurface(here, d.celestialClock.hours, { normal: false }) : null;
+    const safe = Math.max(floor(p, n), sea?.wet ? sea.surfaceRadius : -Infinity) + 0.45;
+    if (here.length() < safe) eye.copy(planetPoint(here.copy(n).multiplyScalar(safe)));
+    return { cam, hull, local, turn, craft, eye, here, clearance: here.length() - safe + 0.45 };
+  }
+  const { nav, camera, ship } = d;
+  d.velocity = v();
+  d.hours = t => base + sample(t).hours;
+  d.place = () => {
+    const t = d.t;
+    const { cam, hull, local, turn, craft, eye, here, clearance } = positions(t);
+    const a = Math.max(0, t - 0.002), b = Math.min(s.duration, t + 0.002);
+    const ref = transform(here), upWorld = v(0,1,0).applyQuaternion(ref);
+    const target = Array.isArray(s.look) ? planetPoint(at(s.look)).sub(eye)
+      : s.look === 'station' ? station().sub(eye) : s.look === 'sun' ? p.sunDirWorld.clone()
+        : s.look === 'ship' ? craft.clone().sub(eye)
+          : s.look === 'motion' ? positions(b).eye.sub(positions(a).eye) : null;
+    nav.pos.copy(eye);
+    nav.vel.setScalar(0);
+    if (target && target.lengthSq() < 1e-14) throw Error('Empty look ray. Check camera path.');
+    nav.quat.copy(target ? pose(upWorld, target.normalize()) : ref).multiply(angles(cam));
+    d.fov = 2 * Math.atan(12 / cam.mm) / rad;
+    d.position = here.toArray();
+    d.clearance = clearance;
+    d.orientation = p.frameOrientation.clone().invert().multiply(nav.quat).toArray();
+    d.speed = 0;
+    d.drive = -1;
+    d.contact = null;
+    if (!hull) return null;
+    d.velocity.subVectors(positions(b).local, positions(a).local)
+      .multiplyScalar(1 / (b - a)).applyQuaternion(p.frameOrientation);
+    d.speed = d.velocity.length();
+    d.drive = hull.drive || -1;
+    ship.setLandingPose(craft, turn, hull.gear);
+    ship.gearT = hull.gear;
+    const n = local.clone().normalize(), r = floor(p, n), height = local.length() - r;
+    const lift = hull.lift + (1 - hull.lift) * Math.min(1, d.speed / 85) * Math.max(0, 1 - height / 45);
+    d.contact = { pad: n.multiplyScalar(r), fwd: forward(turn).applyQuaternion(p.frameOrientation.clone().invert()),
+      height, lift, touched: height <= 2.3 && hull.gear > 0.97, drive: hull.drive };
+    return d.contact;
+  };
+  d.wash = (body, vegetation, wash) => {
+    const c = d.contact;
+    if (!c || body !== p || c.height >= 55 || !c.lift) return;
+    if (!wash.active || wash.planet !== p || wash.padLocal.distanceTo(c.pad) > 24) {
+      wash.begin(p, c.pad, c.fwd, { afloat: p.hasLiquid && c.pad.length() <= p.seaRadius + 0.01 });
+    }
+    const strength = c.lift * Math.exp(-Math.max(0, c.height - 2) / 18);
+    vegetation.setDownwash(c.pad, 19 + 0.2 * c.height, strength);
+  };
+  d.lens = () => {
+    camera.position.setScalar(0);
+    camera.quaternion.copy(nav.quat);
+    camera.fov = d.fov;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+  };
+  return base;
+}
+
+function pending(d, p) {
+  const stats = {}, add = (name, value) => { if (value) stats[name] = Number(value); };
+  add('tiles', d.pendingChunks());
+  add('shore', p.nearWaterPatch?.debugStats().pending);
+  const grass = d.scatter;
+  if (grass.planet && !grass.suspended) {
+    add('grass', !!(grass.field?.job || grass.shrubField?.job || grass.wideField?.job || grass.crestField?.job || grass.job));
+  }
+  const forest = NMS._ff;
+  add('trees', forest.pending());
+  // The field reports zero jobs until its species roster exists. Wait
+  // for that as well, even when crossing the prewarm band in one tick.
+  if (!p.isGasGiant && d.nearTrees && forest.planet !== p) {
+    add('nursery', !treesGrown(p) || !forest.planet);
+  }
+  const voxels = forest.voxels;
+  if (voxels?.failed) throw Error('Tree voxel worker failed');
+  if (voxels && !forest.suspended) {
+    add('voxels', voxels.packs.filter(q => !q.there && !q.baked &&
+      (q.lead || q.species?.seen || q.species?.near)).length);
+  }
+  add('pages', d.geometryPages.pending || d.geometryPages.stats.missing);
+  const plants = NMS._plants, rocks = NMS._rocks;
+  if (plants.planet && plants.ready) add('plants', plants.pending.size + plants.queue.length + plants.incoming.length);
+  if (rocks.planet && rocks.ready) {
+    add('rocks', rocks.decoded.length + rocks.pendingScans);
+    add('rockCells', rocks.tiers.reduce((sum, tier) => sum + tier.pending.size + tier.queue.length + tier.local.length, 0));
+  }
+  if (p.weatherStream) add('forecast', !p.weatherStream.ready);
+  return stats;
+}
+
+// A wait only pumps producers. No call to updateFrame, renderWorldFrame,
+// FSR, exposure, rigid motion or the gameplay clock belongs in this loop.
+async function settle(d, p, cut) {
+  const start = wall(), local = p.worldPositionToLocal(d.nav.pos, v());
+  const offset = d.nav.pos.clone().sub(p.posUniv), alt = p.altitudeAt(offset);
+  d.nearTrees = alt < 26000;
+  let count = 0, quiet = 0, next = start + 5000;
+  for (;;) {
+    const jobs = pending(d, p);
+    if (wall() - start > (cut ? 420000 : 210000)) throw Error('Stream timeout ' + JSON.stringify(jobs));
+    if (wall() > next) {
+      console.info('cinema loading', JSON.stringify({ ...jobs, count, elapsed: Math.round(wall() - start) }));
+      next = wall() + 15000;
+    }
+    if (!Object.keys(jobs).length) {
+      if (++quiet >= (cut ? 4 : count ? 2 : 1)) break;
+    } else quiet = 0;
+    await sleep(3);
+    const refine = !count || jobs.tiles || quiet;
+    if (refine) for (const body of d.universe.planets()) {
+      if (body === p || d.pendingChunks(body.lod) || body.waterLod && d.pendingChunks(body.waterLod)) {
+        const eye = body === p ? local : body.worldPositionToLocal(d.nav.pos, v());
+        // Re-running Planet.update would feed a zero-length timestamp to
+        // SurfaceMotion and erase the look-ahead of a descending camera.
+        body.lod.update(eye, cut ? 2 : 0);
+        body.waterLod?.update(eye, cut ? 2 : 0);
+        if (body !== p) body.nearWaterPatch?.update(eye, false, 0, 12);
+      }
+    }
+    if (refine || jobs.shore) p.nearWaterPatch?.update(local, true, 0, 12);
+    if (refine) {
+      // Geometry sampling has its own wall-time budget and worker retry
+      // timers. Morph and reveal progress use simulation time outside
+      // this synchronous slice. Never yield the page with this clock.
+      const fixed = performance.now, stamp = fixed();
+      performance.now = () => stamp + wall() - start;
+      try { d.flushChunkQueue(8); }
+      finally { performance.now = fixed; }
+    }
+    if (!p.isGasGiant) {
+      if (refine || jobs.grass) d.scatter.update(p, local, alt, 16);
+      if (refine || jobs.nursery || jobs.trees || jobs.voxels) NMS._ff.update(p, local, alt, 16);
+      if (refine || jobs.rocks || jobs.rockCells) NMS._rocks.update(p, local, alt, 16);
+      if (refine || jobs.plants) NMS._plants.update(p, local, alt, 16);
+    }
+    if (jobs.pages) d.geometryPages.update(d.camera, innerHeight);
+    count++;
+  }
+  if (p.weatherStream?.ready) {
+    // At a jump the live path crossfades a stale forecast for 1.2 real seconds.
+    // The full pair for this exact ephemeris is available before presentation.
+    const stream = p.weatherStream;
+    stream.held = null;
+    stream.advance(d.celestialClock.hours, true);
+  }
+  return count;
+}
+
+export async function begin({ shot: s, fps, seed, warmup }) {
+  const d = window.__NMS_CAPTURE__, pipeline = NMS._pipeline;
+  if (!NMS._renderer.isWebGPURenderer) throw Error('Hardware WebGPU required');
+  d.hold = true;
+  while (!d.manual) await sleep(5);
+  const device = NMS._renderer.backend.device;
+  if (device.adapterInfo?.isFallbackAdapter || /swiftshader|llvmpipe/i.test(NMS.stats().gpu)) {
+    throw Error('Capture requires a hardware adapter');
+  }
+  await device.queue.onSubmittedWorkDone();
+  const i = s.planet ?? 0, p = NMS._planet(i);
+  if (!p || !NMS.teleport(i, 0.2, { dir: s.dir })) throw Error('Invalid planet ' + i);
+  NMS.setAdaptiveQualityLocked(true);
+  NMS.setTimeFrozen(true);
+  NMS.setBuildBudget(80);
+  NMS.shipViewDebug.setViewMode('chase');
+  NMS.shipVisible(!!s.ship);
+  if (s.weather || s.coverage !== undefined) {
+    const override = s.coverage === undefined ? {} : { coverage: s.coverage };
+    NMS.setWeatherFixture(i, createWeatherFixture(s.weather || 'cumulus', override));
+  }
+  NMS.setCloudsVisible(s.clouds !== false, i);
+  const base = choreography(d, p, s, seed);
+  d.dt = 1 / fps;
+  d.ship.animT = 0;
+  d.ship.enginePower = 0.1;
+  d.ship.engineSurge = 0;
+  d.ship.engineBoostSmoothed = 0;
+  d.ship.sweepAngle = 0;
+  d.ship.radiatorOpen = 0;
+  d.ship.liftOpen = 0;
+  d.tick = async (index, save) => {
+    const start = wall(), seconds = 100 + index / fps;
+    d.t = Math.max(0, index / fps);
+    d.settling = index < 0;
+    d.clock.elapsedTime = seconds;
+    TIME.value = seconds - d.dt;
+    // Let water and reflections see the same ephemeris delta on both
+    // sides of frame zero. The lens holds its first pose in pre-roll.
+    d.celestialClock.hours = d.hours(index / fps);
+    // Only this disposable page runs on a frame clock. Timed work slices
+    // are finite queues; asynchronous I/O and watchdogs retain wall().
+    // Keep reveal deadlines monotone even after a very slow cold boot.
+    // Keep the smaller shader clock separate for float precision.
+    const stamp = 3600000 + seconds * 1000;
+    performance.now = () => stamp;
+    d.updateFrame(stamp);
+    const waits = await settle(d, p, index === -warmup);
+    if (index === -warmup) pipeline.invalidateTemporalHistory('cinema-cut');
+    if (!d.renderWorldFrame()) throw Error('World draw rejected at frame ' + index);
+    const canvas = NMS._renderer.domElement;
+    if (canvas.width !== innerWidth || canvas.height !== innerHeight) throw Error('Canvas resolution mismatch');
+    if (save) await d.copy(canvas, index);
+    await device.queue.onSubmittedWorkDone();
+    if (NMS._renderer._isDeviceLost) throw Error('GPU lost');
+    return { index, waits, hours: d.celestialClock.hours, position: d.position, fov: d.fov,
+      clearance: d.clearance, orientation: d.orientation,
+      speed: d.speed, ms: wall() - start, sequence: pipeline.frameState.sequence };
+  };
+  for (let i = -warmup; i < 0; i++) await d.tick(i, false);
+  return { base, planet: p.name, radius: p.R, altitude: NMS.stats().alt, gpu: NMS.stats().gpu,
+    renderer: 'webgpu', quality: NMS.stats().quality, voxels: NMS._ff.voxels?.revision,
+    sun: Math.asin(p.sunDirLocal.dot(v(...s.dir).normalize())) / rad, ready: pending(d, p) };
+}
