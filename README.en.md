@@ -54,7 +54,7 @@ Leave Tianque Port in the HALCYON VII, drop through the clouds, skim the forest 
 - **Visit 1,024 star systems.** Eight kinds of rocky world (lush, ocean, desert, ice, volcanic, barren, toxic and anomalous), gas giants you can dive into, storms and all, and a black hole at the galactic core.
 - **One sky.** Clouds, rain and wet ground come from one weather field; sunrise, sunset, haze and distant air come from one atmosphere.
 - **Leave the ship.** Walk, swim, skydive from the cloud tops, or take a rifle for a stroll.
-- **Chart a course.** A two-level star map, then warp or fly through a rift to the next system.
+- **Chart a course.** Pick a destination on the two-level star map. Warp to another system, or lock on to a world or station in this one and press <kbd>G</kbd> to fly there.
 - **Visit two orbital ports.** Leave Tianque Port above Rhea, fly between the construction arms of Zhenhai Dockyard above Curie and step out onto the deck at D04.
 - **Take photos.** Press <kbd>P</kbd> to freeze the moment, frame it freely and grade the colour.
 
@@ -74,12 +74,13 @@ The interface is in Chinese for now.
 | Leave the seat, interact, sit down | <kbd>F</kbd> |
 | Change view | <kbd>V</kbd> |
 | Star map | <kbd>M</kbd> |
+| Fly to the locked destination / drop out | <kbd>G</kbd> |
 | Photo mode / hide interface | <kbd>P</kbd> / <kbd>H</kbd> |
 | Pause menu | <kbd>Esc</kbd> |
 
 You can rebind keys in the pause menu. Gamepads and touch screens work too. The full list of controls is in the game.
 
-**To reach Zhenhai Dockyard**, clear Tianque Port, press <kbd>M</kbd> and select **镇海船坞 D04** at the top right. You can also use the up and down arrows and press Enter. The autopilot stops 620 metres from the doors. Press <kbd>L</kbd> to dock. Select **天阙港 A01** for the return trip.
+**To reach Zhenhai Dockyard**, clear Tianque Port, press <kbd>M</kbd> and select **镇海船坞 D04** at the top right (or use the up and down arrows and press Enter). Then press <kbd>G</kbd> to set off. The autopilot stops 620 metres from the doors. Press <kbd>L</kbd> to dock. Select **天阙港 A01** for the return trip.
 
 ## Run it locally
 
