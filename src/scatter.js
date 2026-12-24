@@ -34,7 +34,7 @@ export const SCATTER_ENABLED = true;
 
 // wind strength per prop kind (0 = rigid)
 const SWAY = {
-  grass: 0.08, grassNear: 0.08, grassMid: 0.08, grassFar: 0.08, grassWide: 0.05, grassCrest: 0.05,
+  grass: 0.08, grassPalm: 0.08, grassHand: 0.08, grassNear: 0.08, grassMid: 0.08, grassFar: 0.08, grassWide: 0.05, grassCrest: 0.05,
   shrub: 0.05, shrubFar: 0.05,
 };
 
@@ -44,7 +44,7 @@ const DEFAULT_RANGE = 5;     // overridden by the central quality profile
 // that saturates its cap renders an anchor-dependent subset, which shows
 // up as props sliding around while you walk
 const CAPS = {
-  grassNear: 14000, grassMid: 30000, grassFar: 60000, grassWide: 60000, grassCrest: 48000,
+  grassPalm: 600, grassHand: 2200, grassNear: 14000, grassMid: 30000, grassFar: 60000, grassWide: 60000, grassCrest: 48000,
   shrub: 5000, shrubFar: 5000, default: 2000,
 };
 export function capFor(kind) { return CAPS[kind] ?? CAPS.default; }

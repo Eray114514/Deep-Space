@@ -11,6 +11,9 @@
 // instance tint, and the patch is a small disc so it can be instanced.
 
 import * as THREE from 'three';
+import { handPatch } from './hand-blades.js';
+import { FLAT, LOBE, STRAW, STALK, HEAD } from './hand-weeds.js';
+import { makeRng } from '../../rng.js';
 
 const Y = [0, 1, 0];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -67,7 +70,7 @@ Object.assign(BREEDS, {
   // (Where the tint is brown itself a dead leaf is only paler, not redder.)
   // fine-leaved fescue on thin soil: soft hassocks, last year's leaves still in them
   fescue: {
-    height: [0.11, 0.28], lean: [0.3, 0.96], under: [0.03, 0.1], dry: 0.3, slim: 0.6, blades: [9, 11], thatch: 1, straw: [1.95, 1.52, 1.3],
+    height: [0.11, 0.28], lean: [0.3, 0.96], under: [0.03, 0.1], dry: 0.3, slim: 0.6, blades: [9, 11], thatch: 1, straw: [1.95, 1.52, 1.3], sun: 0.90,
     variants: [0.35, 0.35, 0.3],
     colors: [[0.07, 0.1, 0.034], [0.1, 0.12, 0.042], [0.06, 0.092, 0.05], [0.2, 0.18, 0.088]],
     rosette: { leaves: [5, 8], length: [0.04, 0.09], width: 0.4, leaf: [0.06, 0.09, 0.034] },
@@ -90,7 +93,7 @@ Object.assign(BREEDS, {
   },
   // matgrass on poor high ground: wiry, bleached, half of it dead
   moor: {
-    height: [0.14, 0.34], lean: [0.08, 0.80], under: [0.04, 0.11], dry: 0.45, slim: 0.62, blades: [10, 13], thatch: 2, straw: [1.38, 1.28, 1.26],
+    height: [0.14, 0.34], lean: [0.08, 0.80], under: [0.04, 0.11], dry: 0.45, slim: 0.62, blades: [10, 13], thatch: 2, straw: [1.38, 1.28, 1.26], sun: 0.92,
     variants: [0.4, 0.4, 0.2],
     colors: [[0.075, 0.08, 0.034], [0.1, 0.1, 0.042], [0.062, 0.072, 0.036], [0.18, 0.166, 0.085]],
     rosette: null, clover: null,
@@ -150,6 +153,7 @@ export class Builder {
     this.blades = [];
     this.details = [];
     this.leafUV = [];
+    this.weeds = [];  // what the broad leaves stand for, to be grown for one who is near (hand-weeds.js)
     this.silk = [];   // 1 at a vertex of a plume (plume-grass.js)
   }
   get count() { return this.pos.length / 3; }
@@ -302,11 +306,12 @@ export function shelterPatch(b) {
 
 // Low, folded ribbons. A dark midrib and two differently lit shoulders keep
 // the little leaves legible even when the light is directly overhead.
-function floorLeaf(b, base, angle, length, width, lift, tone) {
+function floorLeaf(b, base, angle, length, width, lift, tone, sort) {
   const axis = [Math.cos(angle), 0, Math.sin(angle)];
   const side = cross(axis, Y);
   const curl = Math.sin(angle * 3 + length * 101);
   const first = b.count;
+  b.weeds.push({ first, end: first + 9, sort, flat: FLAT, base, angle, length, width, lift, curl, tone });
   const leaf = (u, t, light) => {
     const h = Math.sin(t * (2.47 - 0.44 * curl)) * lift;
     const fold = (Math.abs(u) * 0.12 + u * curl * t * 0.16) * width;
@@ -350,6 +355,7 @@ function meadowFloor(b, rng, breed, spread) {
     const end = add(root, scale(axis, 0.055 + rng() * 0.086));
     const base = sub(root, scale(axis, 0.038 + rng() * 0.043));
     base[1] = -0.006;
+    b.weeds.push({ first: start, end: start + 4, sort: 'straw', flat: STRAW, points: [base, middle, end], edge: norm(edge), half: Math.hypot(...edge) * 0.8, curl: 0, tone });
     b.vertex(base, Y, scale(tone, 0.38));
     b.vertex(sub(middle, edge), Y, tone);
     b.vertex(add(middle, edge), Y, scale(tone, 0.72));
@@ -362,7 +368,7 @@ function meadowFloor(b, rng, breed, spread) {
     const start = b.count, root = point();
     const size = 0.071 + rng() * 0.091;
     floorLeaf(b, root, turn(), size, size * (0.27 + rng() * 0.25), 0.018 + rng() * 0.032,
-      scale(i % 2 ? [3.69, 1.69, 1.56] : [2.48, 0.97, 0.72], 0.69 + rng() * 0.66));
+      scale(i % 2 ? [3.69, 1.69, 1.56] : [2.48, 0.97, 0.72], 0.69 + rng() * 0.66), 'litter');
     b.details.push({ start, end: b.count, root, cover: -(0.18 + 0.078 * i) });
   }
   // Paired leaves track a winding runner. A second colony grows in two
@@ -381,7 +387,7 @@ function meadowFloor(b, rng, breed, spread) {
           0.86 + rng() * 0.49);
         const angle = a + (i ? j * 1.62 : Math.sin(j * 2.2) * 0.34) + sign * (1.1 + rng() * 0.75);
         floorLeaf(b, node, angle, size, size * (i ? 0.78 : 0.46),
-          (young ? 0.06 : 0.023) + rng() * 0.044, tone);
+          (young ? 0.06 : 0.023) + rng() * 0.044, tone, i ? 'trefoil' : 'sprig');
       }
     }
     b.details.push({ start, end: b.count, root, cover: 0.26 + i * 0.29 });
@@ -426,7 +432,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
 
   // The crown holds the base upright. The longer outside blades yield under
   // their own weight, twisting as they bend over their shorter neighbours.
-  const blade = (root, bend, length, width, lean, rows, tone, keep) => {
+  const curve = (root, bend, length, lean, rows) => {
     const side = norm(cross(Y, bend), [1, 0, 0]);
     const flex = rows.length > 1 ? lean * lean : 0;
     const twist = flex * Math.sin(root[0] * 71 + root[2] * 83 + length * 21);
@@ -437,12 +443,26 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
       return add(root, scale(add(arc, scale(side, 0.13 * twist * t * t)), length));
     };
     const direction = t => norm(sub(point(t + 0.01), point(t - 0.01)));
-    const tip = point(1);
-    const first = b.count;
-    for (const t of rows) {
+    // its place, the way it runs there, the way its face looks and the way across it
+    const at = t => {
       const c = point(t), along = direction(t);
       const face = norm(cross(add(side, scale(bend, twist * t * 1.65)), along));
-      const edge = norm(cross(along, face));
+      return { c, along, face, edge: norm(cross(along, face)) };
+    };
+    return { side, at, point };
+  };
+  const strokes = []; let heart = null;   // the blades again and the tuft each is of, for the leaves within reach (hand-blades.js)
+  const blade = (root, bend, length, width, lean, rows, tone, keep, kind = 'leaf') => {
+    const { side, at, point } = curve(root, bend, length, lean, rows);
+    const { c: tip, along: end } = at(1);
+    const first = b.count;
+    if (levelName === 'near') strokes.push({ first, rows, tone, kind, at, point, heart: kind === 'sprig' ? null : heart, half: width * 0.5, another: (lot) => {
+      const turn = 1.3 * (lot() - 0.5), way = [bend[0] * Math.cos(turn) - bend[2] * Math.sin(turn), 0, bend[0] * Math.sin(turn) + bend[2] * Math.cos(turn)];
+      const foot = add(root, [0.022 * (lot() - 0.5), 0, 0.022 * (lot() - 0.5)]);
+      return curve(foot, way, length * (0.55 + 0.55 * lot()), Math.min(0.92, Math.max(0.04, lean * (0.6 + 0.8 * lot()))), [0, 1]);
+    } });
+    for (const t of rows) {
+      const { c, face, edge } = at(t);
       const half = width * 0.5 * (1 - Math.pow(t, 1.85));
       const k = ramp(t, c[1]);
       const color = [tone[0] * k, tone[1] * k, tone[2] * k];
@@ -450,7 +470,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
       b.vertex(add(c, scale(edge, half)), upish(norm(sub(face, scale(edge, 0.53))), 0.53), color);
     }
     const kt = ramp(1, tip[1]);
-    b.vertex(tip, upish(norm(cross(side, direction(1)))), [tone[0] * kt, tone[1] * kt, tone[2] * kt]);
+    b.vertex(tip, upish(norm(cross(side, end))), [tone[0] * kt, tone[1] * kt, tone[2] * kt]);
     b.strip(first, keep);
   };
 
@@ -484,7 +504,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
     const width = range(level.width) * (levelName === 'near' ? breed.slim || 1 : 1);
     const variant = pickVariant();
     const count = Math.round(range(levelName === 'near' && breed.blades || level.blades));
-    const flowering = breed.bloom && rng() < 0.45;
+    const flowering = breed.bloom && rng() < 0.45; heart = centre;
     for (let i = 0; i < count; i++) {
       const angle = rng() * Math.PI * 2;
       const reach = Math.sqrt(rng());
@@ -506,23 +526,24 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
         const at = add(root, scale(add(scale(bend, lean * t * (0.18 + 0.82 * t)), scale(Y, t * (0.97 * Math.sqrt(1 - lean * lean) + (1 - t) * 0.19))), length));
         const bloom = flowering && t > 0.58 && rng() < 0.75, colour = bloom ? scale([1, 1, 1], 0.7 + rng() * 0.5) : bladeTone(variant);
         if (bloom) blooms.push(b.count);
-        blade(at, [Math.cos(way), 0, Math.sin(way)], length * (0.18 + 0.14 * rng()), 0.008 + rng() * 0.005, 0.45 + rng() * 0.35, level.rows, colour, 0);
+        blade(at, [Math.cos(way), 0, Math.sin(way)], length * (0.18 + 0.14 * rng()), 0.008 + rng() * 0.005, 0.45 + rng() * 0.35, level.rows, colour, 0, 'sprig');
       }
     }
     // Last year's leaves hang round the foot of a tuft and hide the soil there.
     if (levelName === 'near') for (let i = 0; i < (breed.thatch || 0) * 2; i++) {
       const angle = rng() * Math.PI * 2, out = [Math.cos(angle), 0, Math.sin(angle)];
       blade(add(add(centre, scale(out, 0.02)), [0, -0.004, 0]), out, height * (0.42 + rng() * 0.4), width * 1.2, 0.9 + rng() * 0.07,
-        level.rows, scale(mult[3], 0.62 + rng() * 0.4), 0);
+        level.rows, scale(mult[3], 0.62 + rng() * 0.4), 0, 'dead');
     }
   }
+  heart = null;
   // short shoots and thatch between the tufts, reaching past them so the edge frays
   for (let i = 0; i < level.under; i++) {
     const r = Math.sqrt(rng()) * spread, a = rng() * Math.PI * 2;
     const angle = rng() * Math.PI * 2;
     const root = [Math.cos(a) * r, -0.012, Math.sin(a) * r];
     blade(root, [Math.cos(angle), 0, Math.sin(angle)], range(breed.under), range(level.width) * 0.78,
-      0.1 + rng() * 0.78, level.underRows, bladeTone(Math.floor(rng() * 3)), i < 12 ? 1 : 0);
+      0.1 + rng() * 0.78, level.underRows, bladeTone(Math.floor(rng() * 3)), i < 12 ? 1 : 0, 'shoot');
   }
 
   const bladeEnd = b.idx.length;
@@ -533,13 +554,16 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
     const side = scale(norm(cross(along, [1, 0, 0]), [0, 0, 1]), halfWidth);
     const n = upish(norm(cross(side, along)), 0.4);
     const first = b.count;
+    b.weeds.push({ first, end: first + 4, sort: 'stem', flat: STALK, base, top, half: halfWidth, curl: 0, tone });
     b.vertex(sub(base, side), n, scale(tone, 0.6)); b.vertex(add(base, side), n, scale(tone, 0.6));
     b.vertex(sub(top, side), n, tone); b.vertex(add(top, side), n, tone);
     b.idx.push(first, first + 1, first + 3, first, first + 3, first + 2);
   };
-  const flowerHead = (centre, facing, radius, dome, petals, middle, segments) => {
+  const flowerHead = (kind, centre, facing, radius, dome, petals, middle, segments) => {
     const helper = Math.abs(facing[1]) < 0.9 ? Y : [1, 0, 0];
     const u = norm(cross(facing, helper)), v = cross(u, facing);
+    const stem = b.weeds.at(-1); stem.sort = 'none';   // (it grows with its flower)
+    b.weeds.push({ first: b.count, end: b.count + 1 + segments, sort: 'flower', kind, flat: HEAD, base: stem.base, centre, facing, across: [u, v], radius, dome, petals, stem: stem.tone, curl: segments, tone: middle });
     const first = b.vertex(add(centre, scale(facing, radius * dome)), facing, middle);
     for (let i = 0; i < segments; i++) {
       const a = (i / segments) * Math.PI * 2;
@@ -568,7 +592,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
       const curl = 0.22 + 0.43 * age + 0.17 * rng();
       const length = range(R.length) * (k ? 1.09 : 0.93);
       floorLeaf(b, root, angle, length * (1.13 - 0.52 * age), length * R.width * (k ? 1.42 : 1.18),
-        length * curl, scale(tone, 0.92 + age * 0.58));
+        length * curl, scale(tone, 0.92 + age * 0.58), (look.flower === 'dandelion') === !k ? 'dandelion' : 'plantain');
     }
     // the first rosette of the near patch may carry this planet's flower
     if (level.flower && look.flower && !flowered && FLOWERS[look.flower] && look.flower !== 'clover') {
@@ -579,7 +603,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
       const top = add(add(root, scale(Y, height)), lean);
       stalk(root, top, 0.0015, leafTone(R.leaf, 1.1));
       const [petals, middle] = flowerColours(F, look);
-      flowerHead(top, norm(add(Y, scale(norm(lean), 0.4))), F.size, F.dome, petals, middle, 6);
+      flowerHead(look.flower, top, norm(add(Y, scale(norm(lean), 0.4))), F.size, F.dome, petals, middle, 6);
     }
     b.details.push({ start, end: b.count, root, cover: 2 });
   }
@@ -600,6 +624,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
         const la = angle + (l / 3) * Math.PI * 2;
         const dir = [Math.cos(la), 0, Math.sin(la)], side = cross(dir, Y);
         const first = b.count;
+        b.weeds.push({ first, end: first + 6, sort: 'trefoil', lobe: true, flat: LOBE, top, angle: la, length, curl: 0, tone });
         // A folded blade with a pale chevron below a notched lip.
         const lobe = (t, u, lift, value) => {
           const pos = add(add(top, scale(dir, t * length)), scale(side, u * length));
@@ -622,7 +647,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
       const top = add(root, [0.01, height, -0.008]);
       stalk(root, top, 0.0012, scale(tone, 1.1));
       const [petals, middle] = flowerColours(F, look);
-      flowerHead(top, Y, F.size, F.dome, petals, middle, 6);
+      flowerHead('clover', top, Y, F.size, F.dome, petals, middle, 6);
     }
     b.details.push({ start, end: b.count, root });
   }
@@ -645,7 +670,9 @@ export function buildMeadowPatch(rng, breedName, levelName, look, target) {
   grass.userData.crowns = crowns;
   const mid = reducePatch(b, grass, 1);
   const far = reducePatch(mid.builder, mid.geometry, 2);
-  return { grass, grassMid: mid.geometry, grassFar: far.geometry };
+  // the leaves within reach are left to grow by whoever has them to show; out of numbers of
+  // their own, so that no other mesh depends on how
+  return { grass, grassMid: mid.geometry, grassFar: far.geometry, hand: handPatch(b, grass, strokes, makeRng('hand:' + breedName + ':' + crowns[0]), ramp, bladeEnd, null, breed.sun) };
 }
 
 // Area-weighted mean vertex colour of the blades (the first `end` indices):

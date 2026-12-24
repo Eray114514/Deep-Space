@@ -7,6 +7,8 @@
 // A head is silk, not leaf: it keeps a colour of its own whatever the ground is,
 // and lets the sun through. Its vertices say so by a colour below zero, which the
 // shader takes the sign off (scatterVertex in scatter-wgsl.js).
+import { makeRng } from '../../rng.js';
+import { handPatch } from './hand-blades.js';
 import { Builder, calmMeadow, matchMeadowColor, reducePatch, shelterPatch, upish } from './meadow.js';
 
 const Y = [0, 1, 0], TURN = 2 * Math.PI;
@@ -43,17 +45,18 @@ function bough(root, way, length, from, to, ease = 1.7) {
   return (t) => { const x = Math.min(N - 1e-6, Math.max(0, t * N)), i = Math.floor(x); return lerp(at[i], at[i + 1], x - i); };
 }
 
+const ahead = (along, t) => { const p = along(Math.max(0, t - 0.03)), q = along(Math.min(1, t + 0.03)); return norm([q[0] - p[0], q[1] - p[1], q[2] - p[2]]); };
+// the way across a ribbon along it that turns about itself as it goes
+const breadth = (go, a) => { const across = norm(cross(Math.abs(go[1]) > 0.97 ? [1, 0, 0.2] : Y, go)); return norm(add(scale(across, Math.cos(a)), scale(cross(go, across), Math.sin(a)))); };
 // A ribbon along it; `shape(t)` is its half width and `tone(t, p)` its colour.
 function ribbon(b, along, rows, shape, tone, { roll = 0, keep = 0, silk = 0, lift = 0.5, face = null } = {}) {
   const first = b.count;
-  const ahead = (t) => { const p = along(Math.max(0, t - 0.03)), q = along(Math.min(1, t + 0.03)); return norm([q[0] - p[0], q[1] - p[1], q[2] - p[2]]); };
   for (const t of rows) {
-    const c = along(t), go = ahead(t), across = norm(cross(Math.abs(go[1]) > 0.97 ? [1, 0, 0.2] : Y, go)), a = roll * (0.4 + t);
-    const edge = face ?? norm(add(scale(across, Math.cos(a)), scale(cross(go, across), Math.sin(a)))), over = norm(cross(go, edge)), n = over[1] < 0 ? scale(over, -1) : over, w = shape(t), k = tone(t, c);
+    const c = along(t), go = ahead(along, t), edge = face ?? breadth(go, roll * (0.4 + t)), over = norm(cross(go, edge)), n = over[1] < 0 ? scale(over, -1) : over, w = shape(t), k = tone(t, c);
     b.vertex(add(c, scale(edge, -w)), upish(norm(add(n, scale(edge, -0.5))), lift), k, silk);
     b.vertex(add(c, scale(edge, w)), upish(norm(add(n, scale(edge, 0.5))), lift), k, silk);
   }
-  const c = along(1), go = ahead(1), n = norm(cross(go, norm(cross([0.1, 1, 0.05], go))));
+  const c = along(1), go = ahead(along, 1), n = norm(cross(go, norm(cross([0.1, 1, 0.05], go))));
   b.vertex(c, upish(n[1] < 0 ? scale(n, -1) : n, lift), tone(1, c), silk);
   b.strip(first, keep);
 }
@@ -70,9 +73,18 @@ export function buildPlumePatch(rng, levelName, target) {
   // dark at the foot and bright over the sward, half by the leaf's own length
   const light = (t, y) => near ? 0.12 + 1.22 * Math.min(1, 0.42 * t + 0.58 * Math.max(0, y) / TOP) ** 1.05 : 0.36 + 0.62 * t;
   const leafTone = () => { const r = rng(), m = LEAF[r < 0.5 ? 0 : r < 0.86 ? 1 : 2], s = 0.78 + 0.44 * rng(); return scale(m, s); };
-  const blade = (root, way, length, width, from, to, rows, keep) => {
-    const tone = leafTone(), along = bough(root, way, length, from, to);
-    ribbon(b, along, rows, (t) => 0.5 * width * Math.min(1, 0.5 + 2.4 * t) * (1 - t ** 2.4), (t, c) => scale(tone, light(t, c[1])), { roll: (rng() - 0.5) * 1.5, keep });
+  // (its strips once more, for the leaves within reach: hand-blades.js)
+  const strokes = [], stroke = (kind, along, roll, more) => ({ first: b.count, kind, ...more, point: along, at: (t) => {
+    const go = ahead(along, t), edge = breadth(go, roll * (0.4 + t)), face = norm(cross(edge, go)), down = face[1] < 0 ? -1 : 1;
+    return { c: along(t), along: go, face: scale(face, down), edge: scale(edge, down) };
+  } });
+  const blade = (root, way, length, width, from, to, rows, keep, kind = 'arch', heart = null) => {
+    const tone = leafTone(), along = bough(root, way, length, from, to), roll = (rng() - 0.5) * 1.5;
+    if (near) strokes.push(stroke(kind, along, roll, { rows, tone, heart, half: 0.5 * width, flip: norm(cross(breadth(ahead(along, 0.5), roll * 0.9), ahead(along, 0.5)))[1] < 0, another: (lot) => {
+      const turn = 1.2 * (lot() - 0.5), out = [way[0] * Math.cos(turn) - way[2] * Math.sin(turn), 0, way[0] * Math.sin(turn) + way[2] * Math.cos(turn)];
+      return stroke(kind, bough(add(root, [0.024 * (lot() - 0.5), 0, 0.024 * (lot() - 0.5)]), out, length * (0.45 + 0.6 * lot()), from * (0.6 + 0.8 * lot()), to * (0.6 + 0.8 * lot())), (lot() - 0.5) * 1.5, {});
+    } }));
+    ribbon(b, along, rows, (t) => 0.5 * width * Math.min(1, 0.5 + 2.4 * t) * (1 - t ** 2.4), (t, c) => scale(tone, light(t, c[1])), { roll, keep });
   };
   const feet = [], stems = [];
   for (let i = 0; i < level.tufts; i++) {
@@ -87,10 +99,10 @@ export function buildPlumePatch(rng, levelName, target) {
         const age = (k + rng()) / count, angle = k * 2.39996323 + rng() * 0.9, way = flat(angle);
         const root = add(foot, add(scale(way, 0.012 + 0.045 * age), [0, -0.03, 0])), keep = k === 0 || k === 1 && i % 2 === 0 ? 2 : k < 4 ? 1 : 0;
         const length = TOP * own * (keep === 2 ? 1.04 : 0.86 + 0.42 * rng()), from = 0.05 + 0.34 * age, to = keep === 2 ? 0.5 + 0.4 * rng() : 0.7 + 1.75 * age * (0.7 + 0.5 * rng());
-        blade(root, way, length, width * (0.8 + 0.4 * rng()), from, to, to > 1.2 ? [0, 0.34, 0.6, 0.82] : [0, 0.42, 0.76], keep);
+        blade(root, way, length, width * (0.8 + 0.4 * rng()), from, to, to > 1.2 ? [0, 0.34, 0.6, 0.82] : [0, 0.42, 0.76], keep, 'arch', foot);
       }
       // last year's leaves hang round the foot
-      for (let k = 0; k < 3; k++) { const way = flat(turn()); blade(add(foot, [0, -0.01, 0]), way, 0.3 + 0.25 * rng(), width * 1.3, 0.5, 2.0, [0, 0.45], 0); }
+      for (let k = 0; k < 3; k++) { const way = flat(turn()); blade(add(foot, [0, -0.01, 0]), way, 0.3 + 0.25 * rng(), width * 1.3, 0.5, 2.0, [0, 0.45], 0, 'dead', foot); }
       if (i < level.heads) stems.push([foot, 0.97 + 0.2 * rng()]);
     });
     for (let i = 0; i < level.under; i++) {
@@ -100,6 +112,7 @@ export function buildPlumePatch(rng, levelName, target) {
     // the stems: they are leaf and not silk, and end where the head begins
     for (const [foot, tall] of stems) {
       const way = flat(turn()), lean = 0.05 + 0.10 * rng(), length = TOP * tall, along = bough(add(foot, [0, -0.02, 0]), way, length, 0.02, lean, 1.2);
+      strokes.push(stroke('stem', along, 0, { rows: [0, 0.6], tone: scale(LEAF[1], 1.25), half: 0.0028 }));
       ribbon(b, along, [0, 0.6], (t) => 0.0028 - 0.0008 * t, (t, c) => scale(LEAF[1], 1.25 * light(t, c[1])), { keep: 1 });
       foot.head = { from: along(1), way, lean };
     }
@@ -115,15 +128,24 @@ export function buildPlumePatch(rng, levelName, target) {
   const bladeEnd = b.idx.length; b.bladeEnd = bladeEnd;
 
   // ---- the heads ----
-  const silkTone = (r) => lerp(SILK[0], SILK[1], r);
+  const silkTone = (r) => lerp(SILK[0], SILK[1], r), heads = [];
   if (near) stems.forEach(([foot], i) => {
     // Every strand is a strip of fringe (silkHair in ../../webgpu/world/plume-sward-wgsl.js):
     // hairs to both sides of a thread. A fan of them leaves the end of the stem one over
     // the other and nods to one side; one head in three is a close spindle of three.
     const { from, way, lean } = foot.head, spindle = i % 3 === 1, span = spindle ? 0.17 + 0.06 * rng() : 0.25 + 0.08 * rng(), age = rng(), nod = 0.30 + 0.60 * rng(), side = Math.atan2(way[2], way[0]);
     const axis = bough(from, way, span, lean, lean + 0.55 * nod, 1.4), own = silkTone(spindle ? 0.15 * age : 0.25 + 0.75 * age), shade = (k) => (t) => scale(own, k * (0.62 + 0.50 * t));
+    // (and again for those who stand by it, hand-blades.js: many thin branches, that rise side by side and go over
+    // together like a fountain; the first of them are what one sees from a few paces)
+    const strands = [];
+    heads.push({ strands, branches: (lot, k, many) => {
+      if (spindle) { const up = 0.30 * k / many, out = flat(side + (lot() - 0.5) * 5); return { along: bough(axis(up), out, span * (0.98 - 0.75 * up) * (0.80 + 0.2 * lot()), lean + 0.03 + 0.10 * lot(), lean + 0.16 + 0.35 * nod * (0.6 + 0.8 * lot()), 1.4), half: 0.0052 }; }
+      const up = (k * 0.618034) % 1, out = flat(side + (lot() - 0.5) * (2.5 - 1.3 * up));
+      return { along: bough(axis(0.02 + 0.52 * up), out, span * (1.02 - 0.42 * up) * (0.80 + 0.34 * lot()), lean + 0.03 + 0.26 * (1 - up) * lot(), lean + 0.55 + nod * (1.1 + 1.3 * lot()), 1.45), half: 0.0068 };
+    } });
     const strand = (along, wide, k, keep, roll) => {
       const first = b.count, rows = [0, 0.38, 0.76];
+      strands.push({ first, rows });
       ribbon(b, along, rows, (t) => 0.5 * wide * (t < 0.1 ? 0.5 : t < 0.5 ? 1 : 0.7), shade(k), { roll, keep, silk: 1, lift: 0.8 });
       rows.forEach((t, r) => { for (const u of [0, 254]) b.leafUV[first + 2 * r + (u ? 1 : 0)] = (200 + Math.round(50 * t)) * 256 + u; }); b.leafUV[b.count - 1] = 250 * 256 + 127;
     };
@@ -151,7 +173,8 @@ export function buildPlumePatch(rng, levelName, target) {
     patches.push([mid.geometry, mid.builder], [far.geometry, far.builder]);
   } else calmMeadow(grass, 0.5);
   for (const [geometry, from] of patches) dressSilk(geometry, from, b);
-  return near ? { grass, grassMid: patches[1][0], grassFar: patches[2][0] } : grass;
+  if (!near) return grass;
+  return { grass, grassMid: patches[1][0], grassFar: patches[2][0], hand: handPatch(b, grass, strokes, makeRng('hand:silver:' + feet[1][0]), light, bladeEnd, heads) };
 }
 
 // Put the heads back in their own colour, which the grading of the leaves took

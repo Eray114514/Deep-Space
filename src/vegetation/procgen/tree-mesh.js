@@ -193,7 +193,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
     // A parent is drawn with fewer bends than it was grown with: start on the
     // wood that is there, and be back on the stem's own line a little further on.
     const on = trunk ? null : whole(stem.parent, stem.parentArc), wood = on && drawn.get(on.index).rings;
-    const foot = on && axisAt(wood, on.arc), drift = on && sub(foot.point, stem.points[0]);
+    const foot = on && axisAt(wood, on.arc), drift = on && !stem.apart && sub(foot.point, stem.points[0]);   // (a cane has a root of its own)
     const r0 = stem.radii[0], around = 2 * Math.PI * r0;
     const rooted = trunk && lod.bark && habit.trunk.flare > 0;
     // the thickest of the stems that go on from its end, if any is drawn
@@ -208,7 +208,8 @@ export function meshWood(builder, plant, habit, lod, seed) {
     // that is: a tree is bent and crushed point by point, and wood that all but met came apart.
     const end = joint?.seam ? wood[wood.length - 1] : null, leave = joint?.fork ? stem.at(joint.turn / stem.length).point : null;
     const heading = leave && norm(sub(stem.at((joint.turn * 1.1 + 0.02) / stem.length).point, stem.at((joint.turn * 0.9 - 0.02) / stem.length).point), foot.direction);
-    const vOffset = grain ? grain.vOffset + (end.grain?.[0] ?? end.distance) / grain.along : ((h >> 6) % 997) / 997;
+    // (a stem with a `mark` says by it what it is of, in whole turns of the strip: a cane of reed, ./reed-grower.js)
+    const vOffset = stem.mark ? stem.mark : grain ? grain.vOffset + (end.grain?.[0] ?? end.distance) / grain.along : ((h >> 6) % 997) / 997;
     Object.assign(plan, { vOffset, along });
     const flare = trunk ? habit.trunk.flare * (lod.flare ?? 1) : 0;
 
@@ -332,6 +333,14 @@ export function meshWood(builder, plant, habit, lod, seed) {
     }
   }
   return [...drawn.keys()];
+}
+
+// A cane from some way off: a strip as broad as the cane is from wherever it is seen, taken all in all. A
+// tube of it is nine times as much, and leaves nothing for the next one.
+function meshCane(builder, stem, opts) {
+  const foot = stem.points[0], top = stem.points.at(-1), way = stem.mark * 2.399, line = norm(sub(top, foot)), side = norm(cross(line, [Math.cos(way), 0, Math.sin(way)])), out = norm([foot[0], 0.6 * Math.hypot(foot[0], foot[2]) + 0.05, foot[2]]);
+  const [a, b, c, d] = [[foot, 0, -1], [foot, 0, 1], [top, 1, 1], [top, 1, -1]].map(([p, t, s]) => builder.vertex(madd(p, side, s * stem.radii[0] * (1.35 - 0.6 * t)), out, (opts.blade.rect.u0 + opts.blade.rect.u1) / 2, stem.mark + t * stem.length / 2, opts.wood([p[0], Math.max(p[1], 0.5), p[2]], stem)));
+  builder.idx.push(a, b, c, a, c, d);
 }
 
 // The middle, direction and thickness of drawn wood `arc` metres along it.
@@ -598,9 +607,11 @@ export function cardOutward(card, at = card.centre, otherwise = card.face) {
 }
 
 export function meshCards(builder, cards, opts, subset = null) {
+  const stood = new Set();
   const list = subset || cards.map((_, i) => i);
   for (const ci of list) {
     const card = cards[ci];
+    if (card.cane && !opts.folded && !stood.has(card.cane)) { stood.add(card.cane); meshCane(builder, card.cane, opts); }
     if (card.blade) { meshBlade(builder, card, ci, opts); continue; }
     const cells = card.bough ? opts.boughs : opts.cells, { rect, wings } = cells[card.cell % cells.length];
     const grow = opts.grow || 1;
@@ -626,7 +637,7 @@ export function meshCards(builder, cards, opts, subset = null) {
     // Leaves turn their faces up wherever they hang; `lift` lights a card as they are lit.
     const massed = (n, at) => norm(add(add(scale(n, 1 - opts.normals), scale(cardOutward(card, at, n), opts.normals)), [0, 0.12, 0]));
     const lit = opts.lift ? (n, at) => norm(add(massed(n, at), [0, opts.lift, 0])) : massed;
-    const u0 = rect.u0, u1 = rect.u1, v0 = rect.v0, v1 = rect.v1;
+    const u0 = rect.u0, u1 = rect.u1, v0 = rect.v0 + (card.mark ?? 0), v1 = rect.v1 + (card.mark ?? 0);
     const uOf = (x) => u0 + (card.flip ? 1 - x : x) * (u1 - u0);
     const first = builder.count;
     // Keep the stalk and tip attached to the original axis. Turn the

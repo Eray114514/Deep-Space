@@ -13,8 +13,9 @@ import { mulberry32 } from '../rng.js';
 import { SHORE_FORMS } from './shore-country.js';
 
 // What a ribbon is. SHADE is the shadow of one on the sand; WOOD is no ribbon but the skin of
-// a round thing; a LEAFLET goes with the stalk it is on, and is of its age.
-export const LIVE = 0, DEAD = 1, HEAD = 2, SHADE = 3, WOOD = 4, LEAFLET = 5;
+// a round thing; a LEAFLET goes with the stalk it is on, and is of its age. STOOL is the skin of
+// the stool a plant comes out of, SKIRT the old leaves that hang about that, SHEATH the foot of a few leaves that stand close together on it.
+export const LIVE = 0, DEAD = 1, HEAD = 2, SHADE = 3, WOOD = 4, LEAFLET = 5, STOOL = 6, SKIRT = 7, SHEATH = 8, THATCH = 9;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 /** Within so many metres every ribbon of a form is there at its own width: for blades, for the leaflets of a fern, and for leaves as broad as a hand. */
@@ -36,21 +37,39 @@ const corput = (i) => { let f = 0.5, v = 0; for (let k = i; k; k >>= 1, f /= 2) 
 
 /** One ribbon: where it stands, which way and how far it leans, and how it bends on the way up. */
 // `at`: of a leaflet, how far along its stalk; `steps` it is drawn in at each distance, if it has its own.
-// `pace`: how far along each of its steps ends, if they are not all as long.
-function stem(root, heading, { long, wide, lean, bend, up = 0, kind = LIVE, profile, power = 1.6, twist = 0, at, steps, pace = EVEN }) {
-  return { root, heading, long, wide, lean, bend, up, kind, profile, power, twist, at, steps, pace };
+// `pace`: how far along each of its steps ends, if they are not all as long. `lobed`: how much broader, where the shader cuts it into lobes.
+// `flat`: which way it is broad and which way it faces, if it does not lie level across.
+function stem(root, heading, { long, wide, lean, bend, up = 0, kind = LIVE, profile, power = 1.6, twist = 0, at, steps, pace = EVEN, lobed, flat }) {
+  return { root, heading, long, wide, lean, bend, up, kind, profile, power, twist, at, steps, pace, lobed, flat };
 }
 const EVEN = (u) => u;
 // (a fifth of them for the stalk of a broad leaf, the rest for its blade)
 const STALKED = (u) => (u < 0.2 ? 2.75 * u : 0.55 + 0.45 * (u - 0.2) / 0.8);
+// (more of the steps where a blade that hangs over bends most, near its tip)
+const ARCHED = (u) => 1 - (1 - u) ** 1.12;
+// (a blade as broad as the sheath it comes out of)
+const sheathed = (t) => (0.72 + 0.75 * Math.exp(-t * 16) + 0.28 * Math.min(1, 3 * t)) * (1 - t ** 2.6);
+// (one that has fallen, and is drawn together where it hangs on)
+const fallen = (t) => sheathed(t) * Math.min(1, 0.22 + 5 * t);
 const blade = (t) => Math.min(1, 0.55 + 2.2 * t) * (1 - t ** 2.6);
 const straw = (t) => (t < 0.80 ? 0.32 : Math.sin(Math.PI * Math.min(1, (t - 0.78) / 0.22)) * 1.9);
 const leaf = (t) => Math.sin(Math.PI * Math.min(1, 0.10 + 0.90 * t)) ** 0.7;
 const strap = (t) => 0.75 + 0.25 * Math.sin(7 * t) - 0.55 * t ** 6;
-const spoon = (t) => (t < 0.56 ? 0.055 : Math.max(0, Math.sin(Math.PI * Math.min(1, (t - 0.56) / 0.44) ** 0.8)) ** 0.85);
+const spoon = (t) => (t < 0.56 ? 0.055 + 0.075 * Math.exp(-t * 22) : Math.max(0, Math.sin(Math.PI * Math.min(1, (t - 0.56) / 0.44) ** 0.8)) ** 0.85);
+// (the shader cuts the nearest of these to their outline: shore-wgsl.js OUTLINE has the same numbers)
+const spare = (t) => spoon(t) + (t > 0.551 && t < 0.999 ? 0.06 : 0);
 const disc = (t) => Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 2));
 const surface = (profile, steps, pace) => { let sum = 0; for (let k = 0; k < steps; k++) { const a = pace(k / steps), b = pace((k + 1) / steps); sum += (profile(a) + profile(b)) * (b - a) / 2; } return sum; };
 
+// A leaflet lies in its frond: broad along the stalk there (told by two of three numbers, the third being up), and facing as that does
+const inFrond = ({ heading, lean, bend }, t, way, tilt) => {
+  const a = lean + bend * t ** 1.5, along = [Math.sin(a) * Math.cos(heading), Math.cos(a), Math.sin(a) * Math.sin(heading)], out = [Math.sin(tilt) * Math.cos(way), Math.cos(tilt), Math.sin(tilt) * Math.sin(way)];
+  const dot = along.reduce((sum, v, k) => sum + v * out[k], 0), across = along.map((v, k) => v - dot * out[k]), size = Math.hypot(...across) * (across[1] < 0 ? -1 : 1), side = across.map((v) => v / size);
+  const face = [side[1] * out[2] - side[2] * out[1], side[2] * out[0] - side[0] * out[2], side[0] * out[1] - side[1] * out[0]], upper = -Math.cos(a) * Math.cos(heading) * face[0] + Math.sin(a) * face[1] - Math.cos(a) * Math.sin(heading) * face[2];
+  return { side, face: face.map((v) => (upper < 0 ? -v : v)) };
+};
+
+const runner = (random) => Array.from({ length: 11 }, (_, i) => [[(corput(i + 1) - 0.5) * 1.7, (random() - 0.5) * 0.22], random() * 6.283, 0.65 + 0.5 * random()]);
 const MAKE = {
   // Marram: narrow blades rolled up against the wind, from a foot as wide as a
   // hand, the outer ones lying over, with last year's still among them
@@ -59,15 +78,16 @@ const MAKE = {
   // Sedge: a hundred narrow blades out of one stool, the inner ones up and the outer ones
   // arching over until their tips hang, some of last year's brown among them
   sedge: (random) => Array.from({ length: 104 }, (_, i) => {
-    const a = i * GOLDEN + 0.6 * random(), r = Math.sqrt(corput(i + 1)), old = random() < 0.13 * (0.4 + r);
-    return stem([Math.cos(a) * 0.15 * r, Math.sin(a) * 0.15 * r], a + 0.9 * (random() - 0.5), { long: (1.18 - 0.22 * r) * (0.78 + 0.34 * random()), wide: 0.0090 + 0.0035 * random(), lean: 0.05 + 0.34 * r, bend: (old ? 1.5 : 0.65) + 1.25 * r * random(), power: 2.1, profile: blade, kind: old ? DEAD : LIVE });
+    const a = i * GOLDEN + 0.6 * random(), r = Math.sqrt(corput(i + 1)), old = random() < 0.13 * (0.4 + r), foot = STOOLS.sedge.wide * 0.86 * r;
+    const long = (1.18 - 0.22 * r) * (0.78 + 0.34 * random()), wide = 0.0090 + 0.0035 * random(), bend = (old ? 1.15 : 0.60) + 1.05 * r * random();
+    return stem([Math.cos(a) * foot, Math.sin(a) * foot], a + 0.9 * (random() - 0.5), { long: long - 0.07, wide, lean: 0.05 + 0.40 * r, bend, power: 1.5, up: STOOLS.sedge.high * (0.80 - 0.45 * r * r), profile: sheathed, kind: old ? DEAD : LIVE, pace: ARCHED, steps: [bend > 1.25 ? 9 : bend > 0.95 ? 6 : r < 0.62 ? 4 : 5, 3, 2, 1] });
   }),
   // Broad leaves, each held out flat at the end of a stalk of its own
   arum: (random) => Array.from({ length: 30 }, (_, i) => {
-    const a = i * GOLDEN + 0.5 * random(), r = Math.sqrt(corput(i + 1)), size = 0.50 + 0.62 * Math.sqrt(random());
-    return stem([Math.cos(a) * 0.17 * r, Math.sin(a) * 0.17 * r], a + 1.1 * (random() - 0.5), { long: 0.92 * (0.35 + 0.65 * size), wide: 0.205 * size * (0.85 + 0.3 * random()), lean: 0.05 + 0.46 * r, bend: 0.95 + 0.95 * random(), power: 3.6, profile: spoon, twist: 1.1 * (random() - 0.5), pace: STALKED });
+    const a = i * GOLDEN + 0.5 * random(), r = Math.sqrt(corput(i + 1)), size = 0.50 + 0.62 * Math.sqrt(random()), foot = STOOLS.arum.wide * 0.82 * r;
+    return stem([Math.cos(a) * foot, Math.sin(a) * foot], a + 1.1 * (random() - 0.5) * (1.1 - 0.4 * r), { long: 0.92 * (0.35 + 0.65 * size), wide: 0.205 * size * (0.85 + 0.3 * random()), up: STOOLS.arum.high * (0.7 - 0.5 * r * r), lean: 0.06 + 0.58 * r, bend: 0.95 + 0.95 * random(), power: 3.6, profile: spoon, twist: 1.1 * (random() - 0.5), pace: STALKED });
   }),
-  // Fronds that arch out of one crown, leaflets in pairs along each, shorter toward both its ends
+  // Fronds that arch out of one crown, leaflets in pairs along each, smaller toward both its ends and closer toward its tip
   fern: (random) => {
     const fronds = Array.from({ length: 9 }, (_, k) => ({ heading: k * GOLDEN + 0.6 * random(), long: 0.82 + 0.36 * random(), lean: 0.20 + 0.60 * corput(k + 1), bend: 0.95 + 0.45 * random() }));
     const on = ({ heading, long, lean, bend }, t) => {
@@ -77,15 +97,16 @@ const MAKE = {
     };
     const stalks = fronds.map(({ heading, long, lean, bend }) => stem([Math.cos(heading) * 0.03, Math.sin(heading) * 0.03], heading, { long, wide: 0.011, lean, bend, power: 1.5, profile: (t) => 1 - 0.7 * t, kind: LEAFLET, steps: [8, 4, 2, 2] }));
     return stalks.concat(Array.from({ length: 9 * 2 * 15 }, (_, i) => {
-      const frond = fronds[i % 9], t = 0.17 + 0.82 * corput(Math.floor(i / 18) + 1), side = Math.floor(i / 9) % 2 ? 1 : -1, [x, z, y] = on(frond, t);
-      return stem([x, z], frond.heading + side * (1.36 - 0.5 * t) + 0.12 * (random() - 0.5), { long: frond.long * 0.27 * Math.sin(Math.PI * (0.08 + 0.92 * t) ** 0.72), wide: 0.040, lean: 1.20 + 0.22 * random(), bend: 0.45, power: 1.2, up: y, profile: leaf, kind: LEAFLET, at: t });
+      const frond = fronds[i % 9], t = 0.17 + 0.83 * (1 - (1 - corput(Math.floor(i / 18) + 1)) ** 1.3), size = Math.sin(Math.PI * (0.08 + 0.92 * t) ** 0.72), side = Math.floor(i / 9) % 2 ? 1 : -1, [x, z, y] = on(frond, t);
+      const heading = frond.heading + side * (1.44 - 0.5 * t) + 0.12 * (random() - 0.5), lean = 1.32 + 0.22 * random();
+      return stem([x, z], heading, { long: frond.long * 0.27 * size, wide: 0.043 * size ** 0.7, lean, bend: 0.18, flat: inFrond(frond, t, heading, lean + 0.06), power: 1.2, up: y, profile: leaf, kind: LEAFLET, at: t, lobed: 1.5 });
     }));
   },
   // One runner's row of young shoots, two or three blades to each
   shoot: (random) => {
-    const shoots = Array.from({ length: 11 }, (_, i) => [[(corput(i + 1) - 0.5) * 1.7, (random() - 0.5) * 0.22], random() * 6.283, 0.65 + 0.5 * random()]);
+    const shoots = runner(random);
     return Array.from({ length: 30 }, (_, i) => { const [root, heading, tall] = shoots[i % 11], leaf = Math.floor(i / 11);
-      return stem(root, heading + leaf * 2.3, { long: (0.62 - 0.13 * leaf) * tall, wide: 0.0055, lean: 0.06 + 0.10 * random(), bend: 0.35 + 0.55 * leaf + 0.4 * random(), power: 1.9, profile: blade, kind: leaf === 2 && random() < 0.4 ? DEAD : LIVE }); });
+      return stem(root, heading + leaf * 2.3, { long: (0.62 - 0.13 * leaf) * tall, wide: 0.0055, lean: 0.02 + 0.05 * random(), bend: 0.42 + 0.55 * leaf + 0.4 * random(), power: 1.7, profile: sheathed, kind: leaf === 2 && random() < 0.4 ? DEAD : LIVE }); });
   },
   // Fleshy leaves on both sides of runners that lie on the sand
   creeper: (random) => {
@@ -114,18 +135,84 @@ const MAKE = {
   }),
 };
 
+// What a plant comes out of: `wide` across from its middle and `high` over the
+// root, both of a plant one metre tall. `skirts` old leaves hang down its sides and lie on what is
+// under them, and `sheaths` stand close together on it, `tall` as they are, so that one does not see in between the leaves.
+const STOOLS = {
+  sedge: { wide: 0.112, high: 0.105, skirts: 14, mop: 20, sheaths: 33, fringe: 22, long: [0.20, 0.54], tall: [0.12, 0.36], ribbon: 0.0135, seed: 0x57001 },
+  arum: { wide: 0.080, high: 0.062, skirts: 3, mop: 8, sheaths: 12, fringe: 11, long: [0.16, 0.40], tall: [0.08, 0.20], ribbon: 0.036, seed: 0x57002 },
+  fern: { wide: 0.060, high: 0.070, skirts: 8, mop: 11, sheaths: 18, fringe: 10, long: [0.18, 0.50], tall: [0.06, 0.16], ribbon: 0.020, seed: 0x57003 },
+  marram: { wide: 0.112, high: 0.092, skirts: 15, mop: 20, sheaths: 24, fringe: 14, long: [0.16, 0.50], tall: [0.10, 0.27], ribbon: 0.0080, seed: 0x57004 },
+};
+STOOLS.marram_seed = STOOLS.marram;
+// What a young shoot has at its foot: the sheaths its leaves come out of, one in another, and last year's leaf fallen on the sand.
+function budded(shoots) {
+  const random = mulberry32(0x57005);
+  return shoots.flatMap(([[x, z], heading, tall]) => [0, 1, 2].map((k) => { const a = heading + k * 2.2 + 0.6 * random(); return stem([x + 0.0035 * Math.cos(a), z + 0.0035 * Math.sin(a)], a, { long: (0.16 + 0.12 * random()) * (1.15 - 0.22 * k) * tall + 0.03, wide: 0.0105 - 0.001 * k, up: 0, lean: 0.02 + 0.07 * k + 0.05 * random(), bend: 0, profile: (t) => 1 - t, kind: SHEATH, steps: [1] }); })
+    .concat({ ...stem([x, z], heading + 1.3 + 3 * random(), { long: 0.14 + 0.20 * random() ** 1.5, wide: 0.0062, up: 0.055 + 0.035 * random(), lean: 0.95 + 0.5 * random(), bend: 0.9 + 0.6 * random(), power: 0.7, twist: 2 * (random() - 0.5), profile: fallen, kind: SKIRT, steps: [3] }), sweep: 1.8 * (random() - 0.5) }));
+}
+// around it and up it, at each distance
+const TURNED = [[11, 3], [8, 2], [6, 1], null];
+
+// how far out and how high a stool is to each side, over what it is all in all
+function lumps(seed) {
+  const random = mulberry32(seed + 7), p1 = 6.283 * random(), p2 = 6.283 * random(), p3 = 6.283 * random();
+  return [(a) => 1 + 0.13 * Math.sin(2 * a + p1) + 0.11 * Math.sin(3 * a + p2) + 0.08 * Math.sin(5 * a + p3), (a) => 0.92 + 0.20 * Math.sin(2 * a + p3) + 0.12 * Math.sin(5 * a + p1)];
+}
+function skirts({ wide, high, skirts: many, mop, sheaths, fringe, long, tall, ribbon, seed }) {
+  const random = mulberry32(seed), [out, up] = lumps(seed), all = [];
+  for (let i = 0; i < many; i++) {
+    const a = i * GOLDEN + 0.5 * random(), foot = wide * (0.70 + 0.34 * random());
+    all.push({ ...stem([Math.cos(a) * foot, Math.sin(a) * foot], a + 1.5 * (random() - 0.5), { long: mix(...long, random() ** 1.6), wide: ribbon * (0.6 + 0.8 * random()), up: high * (0.55 + 0.5 * random()), lean: 0.95 + 0.70 * random(), bend: 0.75 + 0.9 * random(), power: 0.55 + 0.4 * random(), twist: 2.4 * (random() - 0.5), profile: sheathed, kind: SKIRT, steps: [4] }), sweep: 2.6 * (random() - 0.5) });
+  }
+  for (let i = 0; i < sheaths; i++) {
+    const a = i * GOLDEN + 2 + 0.7 * random(), r = Math.sqrt((i + 0.5) / sheaths), foot = wide * (0.10 + 0.86 * r);
+    all.push(stem([Math.cos(a) * foot, Math.sin(a) * foot], a + 1.2 * (random() - 0.5), { long: mix(...tall, random()), wide: 0.026 * (0.75 + 0.6 * random()), up: high * (0.85 - 0.60 * r * r) - 0.02, lean: 0.04 + 0.46 * r + 0.2 * (random() - 0.5), bend: 0, profile: (t) => 1 - t, kind: SHEATH, steps: [1] }));
+  }
+  // Those of the years before hang down it like a mop, all round, from among the sheaths into the water or the mud:
+  // a hand's breadth of them to a ribbon, that the shader cuts apart.
+  for (let i = 0; i < mop; i++) {
+    const a = (i + 0.9 * random()) / mop * 2 * Math.PI, foot = wide * out(a) * (0.50 + 0.32 * random()), top = high * up(a) * (0.80 + 0.30 * random()), lean = 1.35 + 0.55 * random(), bend = 2.95 - lean, drop = [1, 3, 5].reduce((sum, k) => sum - Math.cos(lean + bend * (k / 6) ** 0.75) / 3, 0);
+    all.push(stem([Math.cos(a) * foot, Math.sin(a) * foot], a + 0.9 * (random() - 0.5), { long: (top + 0.045) / drop, wide: Math.min(0.105, 4.4 * ribbon + 0.012) * (1.05 + 0.55 * random()), up: top, lean, bend, power: 0.75, twist: 1.2 * (random() - 0.5), profile: (t) => 0.8 + 0.2 * t, kind: THATCH, steps: [3] }));
+  }
+  // What the heap is seen to be made of: leaves close side by side all round it, that come up out of the mud,
+  // each a little nearer in than the next or further out, and are lost under those over them. The heap goes under behind them.
+  for (let i = 0; i < fringe; i++) {
+    const a = (i + 0.9 * random()) / fringe * 2 * Math.PI, foot = wide * out(a) * (1.27 + 0.42 * random() ** 1.5), rise = high * up(a) * (0.95 + 0.40 * random()) + 0.045, run = foot - wide * out(a) * (0.52 + 0.24 * random());
+    all.push({ ...stem([Math.cos(a) * foot, Math.sin(a) * foot], a + Math.PI + 1.1 * (random() - 0.5), { long: Math.hypot(rise, run), wide: Math.min(0.044, 2.1 * ribbon + 0.006) * (0.7 + 0.7 * random()), up: -0.045, lean: Math.atan2(run, rise), bend: 0, twist: 0.7 * (random() - 0.5), profile: (t) => 1 - t, kind: SKIRT, steps: [1] }) });
+  }
+  return all;
+}
+
+// The skin of a stool: a low heap, that runs out under the ground and the water round it.
+// uv: how far round it from 0 to 1, and how high of its height; foot: which way that side of it looks.
+function stool({ wide, high, seed }, level, put, index) {
+  if (!TURNED[level]) return;
+  const [sides, rings] = TURNED[level], [lump, rises] = lumps(seed), tall = (a) => high * rises(a);
+  // how far out and how high each ring is, from the rim of its top down
+  const RINGS = level ? [[0.66, 0.92], [1.10, 0.55], [1.62, 0.02], [1.80, -0.12 / high]] : [[0.62, 0.90], [0.96, 0.50], [1.20, 0.02], [1.34, -0.12 / high]], edge = [1.66, -0.004 / high], used = rings === 3 ? RINGS : rings === 2 ? [RINGS[1], edge] : [edge];
+  // (the middle of its top once for each side, or what is drawn round it would run askew there)
+  const last = [], top = Array.from({ length: sides }, (_, s) => put(0, high * (level ? 1 : 0.82), 0, [0, 1, 0], (s + 0.5) / sides, 1.2, STOOL, 0, 1, [0, 0]));
+  for (const [out, up] of used) {
+    const row = [];
+    for (let s = 0; s <= sides; s++) { const a = (s % sides) / sides * 2 * Math.PI, r = wide * out * lump(a), y = up > 0.1 ? up * tall(a) : up * high, c = Math.cos(a), d = Math.sin(a), rise = out < 0.9 ? 0.8 : 0.62; row.push(put(c * r, y, d * r, [c * (1 - rise), rise, d * (1 - rise)], s / sides, up, STOOL, -d, c, [0, 0])); }
+    for (let s = 0; s < sides; s++) if (last.length) index.push(last[s], last[s + 1], row[s + 1], last[s], row[s + 1], row[s]); else index.push(top[s], row[s + 1], row[s]);
+    last.splice(0, Infinity, ...row);
+  }
+}
+
 // `shoots` side by side, each with four blades out of one sheath: the first
 // stands up, the next ones lean out over it, and the last is one of last year's.
 // All the first blades come before all the second in rank.
 function tuft(random, shoots, heads) {
   const feet = Array.from({ length: shoots }, (_, i) => {
     const a = i * GOLDEN + 0.5 * (random() - 0.5), r = Math.sqrt((i + 0.5) / shoots);
-    return { root: [Math.cos(a) * 0.16 * r, Math.sin(a) * 0.16 * r], heading: a + 0.8 * (random() - 0.5), lean: 0.05 + 0.30 * r + 0.08 * random(), tall: 0.78 + 0.34 * corput(i + 3), order: corput(i + 1) };
+    return { root: [Math.cos(a) * 0.118 * r, Math.sin(a) * 0.118 * r], up: STOOLS.marram.high * (0.72 - 0.55 * r * r), heading: a + 0.8 * (random() - 0.5), lean: 0.05 + 0.36 * r + 0.08 * random(), tall: 0.78 + 0.34 * corput(i + 3), order: corput(i + 1) };
   }).sort((a, b) => a.order - b.order);
   const ribbons = Array.from({ length: shoots * 4 }, (_, i) => {
-    const { root, heading, lean, tall } = feet[i % shoots], leaf = Math.floor(i / shoots);
-    if (leaf === 3) return stem(root, heading + 1.6 * (random() - 0.5), { long: (0.42 + 0.34 * random()) * tall, wide: 0.0058, lean: lean + 0.35 + 0.35 * random(), bend: 1.0 + 0.9 * random(), profile: blade, kind: DEAD });
-    return stem(root, heading + [0, 1.0, -1.2][leaf] * (0.6 + 0.6 * random()), { long: ([1.06, 0.98, 0.80][leaf] + 0.10 * random()) * tall, wide: [0.0060, 0.0064, 0.0062][leaf], lean: lean + 0.03 * leaf, bend: [0.30, 0.95, 1.55][leaf] * (0.7 + 0.6 * random()), power: 1.9, profile: blade, kind: leaf === 2 && random() < 0.18 ? DEAD : LIVE });
+    const { root, up, heading, lean, tall } = feet[i % shoots], leaf = Math.floor(i / shoots);
+    if (leaf === 3) return stem(root, heading + 1.6 * (random() - 0.5), { long: (0.42 + 0.34 * random()) * tall, wide: 0.0058, lean: lean + 0.35 + 0.35 * random(), bend: 1.0 + 0.9 * random(), up, profile: sheathed, kind: DEAD });
+    return stem(root, heading + [0, 1.0, -1.2][leaf] * (0.6 + 0.6 * random()), { long: ([1.06, 0.98, 0.80][leaf] + 0.10 * random()) * tall, wide: [0.0060, 0.0064, 0.0062][leaf], lean: lean + 0.03 * leaf, bend: [0.30, 0.95, 1.55][leaf] * (0.7 + 0.6 * random()), up, power: 1.9, profile: sheathed, pace: ARCHED, steps: [[5, 6, 7][leaf], 3, 2, 1], kind: leaf === 2 && random() < 0.18 ? DEAD : LIVE });
   });
   for (let k = 0; k < heads; k++) {
     const { root, heading } = feet[(k * 5 + 1) % shoots];
@@ -134,16 +221,34 @@ function tuft(random, shoots, heads) {
   return ribbons;
 }
 
+// The steps there are to the leaves of a form, shared out again: more to those that bend more, and along each
+// where it bends, so that none is seen to be made of straight pieces.
+function eased(ribbons, fewest) {
+  const N = 48, given = new Map(), leaves = ribbons.filter((r) => r.profile === sheathed || r.profile === fallen).map((r) => {
+    const upTo = [0], rate = (t) => Math.hypot(r.bend * r.power * t ** (r.power - 1), (r.sweep ?? 0) * Math.sin(r.lean + r.bend * t ** r.power));
+    let turn = 0;
+    for (let k = 0; k < N; k++) turn += rate((k + 0.5) / N) / N;
+    for (let k = 0; k < N; k++) upTo.push(upTo[k] + Math.sqrt(rate((k + 0.5) / N) + 0.35 * turn + 0.05));
+    const pace = (u) => { const want = u * upTo[N]; let k = 0; while (k < N - 1 && upTo[k + 1] < want) k++; return u >= 1 ? 1 : (k + (want - upTo[k]) / (upTo[k + 1] - upTo[k])) / N; };
+    return { r, pace, steps: 3, weight: turn * Math.sqrt(r.long) };
+  });
+  for (let left = leaves.reduce((sum, { r }) => sum + (r.steps?.[0] ?? fewest) - 3, 0); left > 0; left--) leaves.reduce((a, b) => (b.weight / b.steps > a.weight / a.steps ? b : a)).steps++;
+  for (const { r, pace, steps } of leaves) given.set(r, { ...r, pace, steps: [steps] });
+  return ribbons.map((r) => given.get(r) ?? r);
+}
+
 // `shade`: with the shadow of each ribbon on the sand, for what is too far off and too fine for the shadow map
-function mesh(ribbons, total, fewest, shade, level) {
+function mesh(ribbons, total, fewest, shade, level, base) {
   const place = [], normal = [], uv = [], own = [], foot = [], index = [], box = new THREE.Box3(), p = new THREE.Vector3();
+  // (a leaflet's `t` is how far along its stalk it is, and before the point in sixty-fourths how far along itself, from 1: what is below that is the stalk)
   const put = (x, y, z, n, t, half, rank, sx, sz, [rx, rz]) => {
     place.push(x, y, z); normal.push(...n); uv.push(t, half); own.push(rank, sx, sz); foot.push(rx, rz);
     return place.length / 3 - 1;
   };
   const draw = (r, i, kind) => {
     // (in fewer steps it is as broad, taken all in all)
-    const segments = r.steps?.[level] ?? fewest, rank = kind + Math.min(0.999, i / total), wide = r.wide * surface(r.profile, 60, EVEN) / surface(r.profile, segments, r.pace);
+    const segments = r.steps?.[level] ?? fewest, rank = kind + Math.min(0.999, i / total), cut = level === 0 && r.profile === spoon, profile = cut ? spare : r.profile;
+    const wide = cut ? r.wide : r.wide * (level < 2 ? r.lobed ?? 1 : 1) * surface(r.profile, 60, EVEN) / surface(r.profile, segments, r.pace);
     let [x, z] = r.root, y = r.up, last = null;
     for (let k = 0, past = 0; k <= segments; k++) {
       const t = r.pace(k / segments), angle = r.lean + r.bend * t ** r.power, turn = r.twist * (t - 0.3), way = r.heading + (r.sweep ?? 0) * t, c = Math.cos(way), s = Math.sin(way);
@@ -152,16 +257,19 @@ function mesh(ribbons, total, fewest, shade, level) {
         x += Math.sin(before) * c * step; z += Math.sin(before) * s * step; y += Math.cos(before) * step;
       }
       past = t;
-      const low = Math.max(y, 0.004), half = 0.5 * wide * r.profile(t), n = [-Math.cos(angle) * c, Math.sin(angle), -Math.cos(angle) * s];
-      const sx = -s * Math.cos(turn) + c * Math.sin(turn), sz = c * Math.cos(turn) + s * Math.sin(turn);
+      const low = kind === SKIRT || kind === THATCH ? Math.max(y, -0.05) : Math.max(y, 0.004), half = 0.5 * wide * profile(t), n = r.flat?.face ?? [-Math.cos(angle) * c, Math.sin(angle), -Math.cos(angle) * s];
+      const sx = r.flat?.side[0] ?? -s * Math.cos(turn) + c * Math.sin(turn), sz = r.flat?.side[2] ?? c * Math.cos(turn) + s * Math.sin(turn);
       box.expandByPoint(p.set(x, low, z));
-      const end = k === segments && half < 1e-4, along = r.at ?? t, a = put(x, low, z, n, along, -half, rank, sx, sz, r.root), b = end ? a : put(x, low, z, n, along, half, rank, sx, sz, r.root);
+      const end = k === segments && half < 1e-4, along = r.at === undefined ? (kind === LEAFLET ? 0.999 * t : t) : Math.max(1, Math.round(64 * t)) + 0.999 * r.at, a = put(x, low, z, n, along, -half, rank, sx, sz, r.root), b = end ? a : put(x, low, z, n, along, half, rank, sx, sz, r.root);
       if (last) { index.push(last[0], last[1], b); if (!end) index.push(last[0], b, a); }
       last = [a, b];
     }
   };
+  const old = base && level === 0 ? (base.high ? skirts(base) : base) : [], all = level ? ribbons : eased([...ribbons, ...old], fewest), many = ribbons.length;
   if (shade) ribbons.forEach((r, i) => draw(r, i, SHADE));
-  ribbons.forEach((r, i) => draw(r, i, r.kind));
+  all.slice(0, many).forEach((r, i) => draw(r, i, r.kind));
+  if (base?.high) stool(base, level, put, index);
+  all.slice(many).forEach((r, i) => draw(r, i * total / old.length, r.kind));
   const geometry = new THREE.BufferGeometry(), set = (name, list, size) => geometry.setAttribute(name, new THREE.Float32BufferAttribute(list, size));
   set('position', place, 3); set('normal', normal, 3); set('uv', uv, 2); set('own', own, 3); set('foot', foot, 2);
   geometry.setIndex(index);
@@ -309,9 +417,9 @@ export function buildShoreForms() {
       return { id, geometries, count: 1, footprint: 0.5, crowd: false, lift: 0, wood: true, from: [0, 45, 140], shares: SHARES, full: FULL };
     }
     const ribbons = MAKE[id](mulberry32(0x5eed0 + i * 977)), weed = id.startsWith('weed'), fine = weed ? 4 : id === 'creeper' ? 3 : 6, own = SPREADS[id], shares = own?.shares ?? SHARES;
-    const geometries = shares.slice(0, weed ? 3 : 4).map((share, level) => mesh(ribbons.slice(0, Math.ceil(ribbons.length * share)), ribbons.length, own?.steps[level] ?? [fine, Math.ceil(fine / 2), 2, id === 'creeper' ? 2 : 1][level], level > 0 && !weed && id !== 'creeper', level));
+    const geometries = shares.slice(0, weed ? 3 : 4).map((share, level) => mesh(ribbons.slice(0, Math.ceil(ribbons.length * share)), ribbons.length, own?.steps[level] ?? [fine, Math.ceil(fine / 2), 2, id === 'creeper' ? 2 : 1][level], level > 0 && !weed && id !== 'creeper', level, id === 'shoot' ? budded(runner(mulberry32(0x5eed0 + i * 977))) : STOOLS[id]));
     // (spread out far off, where one stands for all that stood round it, and with a shadow as long as four times its height)
     for (const { boundingSphere } of geometries.slice(1)) boundingSphere.radius += id.startsWith('marram') || id === 'sedge' ? 3.4 : 0.6;
-    return { id, geometries, count: ribbons.length, footprint: 0.5, crowd: !weed && !own, lift: weed || id === 'creeper' ? 0 : 1, wood: false, broad: id === 'arum', from: own?.from ?? FROM, shares, full: own?.full ?? FULL };
+    return { id, geometries, count: ribbons.length, footprint: 0.5, crowd: !weed && !own, lift: weed || id === 'creeper' ? 0 : 1, wood: false, broad: id === 'arum', cut: id === 'fern' || id === 'arum', thatch: id in STOOLS, stout: id === 'shoot', from: own?.from ?? FROM, shares, full: own?.full ?? FULL };
   });
 }

@@ -53,6 +53,12 @@ const SHAPES = {
     wide: (t) => Math.min(1, t / 0.12) ** 0.5 * (1 - Math.max(0, (t - 0.3) / 0.7) ** 1.7), inner: none, sweep: 0,
     near: [0, 0.3, 0.68, 1], far: null, across: [1], flat: true,   // (too narrow for a rib to be seen)
   },
+  // the same within a stone's throw: from a point on its cane, its rows where it bends (bentRows), and all that is drawn on
+  // it drawn by the shader (REED_SKIN_WGSL in webgpu/world/materials/reed-wgsl.js), by the metres across it
+  pennant: {
+    wide: (t) => Math.min(1, t / 0.4) ** 0.5 * (1 - Math.max(0, (t - 0.4) / 0.6) ** 1.5), inner: none, sweep: 0,
+    near: [], far: null, across: [1], flat: true,
+  },
   lance: {
     wide: (t) => Math.sin(Math.PI * Math.min(1, t) ** 0.7) ** 0.86, inner: none, sweep: 0.1,
     near: [0, 0.2, 0.58, 1], far: null, across: [1],
@@ -156,6 +162,15 @@ function along(path, t) {
   return here;
 }
 
+// Two rows for a leaf that is straight and as many as five for one that hangs over, closest where it bends most
+function bentRows(path) {
+  const K = path.length - 1, turns = Array.from({ length: K }, (_, i) => Math.acos(Math.max(-1, Math.min(1, dot(path[i].d, path[i + 1].d))))), all = turns.reduce((a, b) => a + b, 0);
+  const count = Math.max(2, Math.min(5, Math.round(1.18 + all / 0.42))), upTo = [0], rows = [];
+  for (const turn of turns) upTo.push(upTo.at(-1) + Math.sqrt(turn * K) + 0.5);
+  for (let k = 1, i = 0; k <= count; k++) { const want = upTo[K] * (k - 0.12) / (count + 0.80); while (upTo[i + 1] < want) i++; rows.push(Math.max(0.08, Math.min(0.88, (i + (want - upTo[i]) / (upTo[i + 1] - upTo[i])) / K))); }
+  return rows;
+}
+
 /**
  * Mesh one leaf. opts as meshCards has them (./tree-mesh.js), with
  * `blade` { rect, along, tone }: an opaque strip of the atlas whose grain runs
@@ -163,9 +178,9 @@ function along(path, t) {
  * it covers, and what makes of its brightness that of a sprig's picture.
  */
 export function meshBlade(builder, card, ci, opts) {
-  const { blade } = card, shape = SHAPES[blade.shape], { rect, along: tile, tone } = opts.blade, half = card.width * 0.5 * (opts.grow || 1) ** (shape.flat ? 1.6 : 1), fine = opts.folded, length = card.length;
+  const { blade } = card, shape = SHAPES[blade.shape], { rect, along: tile, tone } = opts.blade, half = card.width * 0.5 * (opts.grow || 1) ** (shape.flat ? 1.35 : 1), fine = opts.folded, length = card.length;
   // (one narrow leaf far off stands for a few that hang one below another)
-  const longer = shape.flat ? 1 + 0.37 * ((opts.grow || 1) - 1) : 1, foot = along(blade.path, 0).p;
+  const longer = shape.flat ? 1 + 0.5 * ((opts.grow || 1) - 1) : 1, foot = along(blade.path, 0).p;
   // a place on it: t along the rib, x from it, the side of it, how far its flag hangs
   const place = (t, x, sign, drop) => {
     const here = along(blade.path, t); if (longer > 1) here.p = madd(foot, sub(here.p, foot), longer);
@@ -191,6 +206,19 @@ export function meshBlade(builder, card, ci, opts) {
       builder.idx.push(a, a + 1, a + wide + 1, a, a + wide + 1, a + wide);
     }
   };
+  if (blade.shape === 'pennant') {
+    const mid = (rect.u0 + rect.u1) / 2, per = 0.2018, mark = 16 + (blade.lot & 15);
+    const at = (t, sign) => {
+      const i = vertex(t, sign ? 1 : 0, sign || 1, 0);
+      builder.uv[2 * i] = mid + sign * half * shape.wide(t) * per; builder.uv[2 * i + 1] = mark + 0.12 * t;
+      return i;
+    };
+    const root = at(0, 0), pairs = (fine ? bentRows(blade.path) : [0.42]).map((t) => [at(t, -1), at(t, 1)]), tip = at(1, 0);
+    builder.idx.push(root, pairs[0][1], pairs[0][0]);
+    for (let i = 0; i + 1 < pairs.length; i++) { const [a, b] = pairs[i], [d, c] = pairs[i + 1]; builder.idx.push(a, b, c, a, c, d); }
+    builder.idx.push(...pairs.at(-1), tip);
+    return;
+  }
   if (!fine && !shape.far) {
     const a = vertex(0, 0, 1, 0), b = vertex(0.42, 1, -1, 0), c = vertex(0.42, 1, 1, 0), d = vertex(1, 0, 1, 0);
     builder.idx.push(a, d, b, a, c, d);

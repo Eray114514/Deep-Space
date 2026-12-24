@@ -313,8 +313,8 @@ export class VegetationVisibility {
         }
         if (source.kind===2) { [scratch[24],scratch[25]]=mesh.userData.lodRange||[0,1e15]; }
         else if (!tree) {
-          scratch[24]=kind==='grassMid' ? GRASS_LOD.near : kind==='grassFar' ? GRASS_LOD.mid : 0;
-          scratch[25]=kind==='grassNear' ? GRASS_LOD.near : kind==='grassMid' ? GRASS_LOD.mid : 1e15;
+          scratch[24]=kind==='grassHand' ? GRASS_LOD.palm : kind==='grassNear' ? mesh.userData.within||0 : kind==='grassMid' ? GRASS_LOD.near : kind==='grassFar' ? GRASS_LOD.mid : 0;
+          scratch[25]=kind==='grassPalm' ? GRASS_LOD.palm : kind==='grassHand' ? GRASS_LOD.hand : kind==='grassNear' ? GRASS_LOD.near : kind==='grassMid' ? GRASS_LOD.mid : 1e15;
         }
         scratch[26]=source.density; scratch[27]=source.stride;
         scratch[31]=source.field.boxCount;

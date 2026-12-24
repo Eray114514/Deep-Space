@@ -152,7 +152,7 @@ export const SHRUBS = {
       },
     },
     leaves: { card: 'spruce', wants: 'reed', size: 0.6, width: 0.08, fold: 0, normals: 0.25, roll: 0.5, deep: 0.45, variants: [0.24, 0.42, 0.28, 0.06] },
-    levels: { near: { budget: 1150 }, far: { keep: 0.24, grow: 1.95, budget: 190, minRadius: 0.002, upright: 0 } },
+    levels: { near: { budget: 1530 }, far: { keep: 0.285, grow: 1.76, budget: 0, upright: 0 } },
     individuals: [
       {},
       // the rim of a bed: young and low, few in flower, leaning out over the water

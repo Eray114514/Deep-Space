@@ -626,7 +626,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     const cardsFrom = b.count;
     meshCards(b, cards, {
       cells: lod.folded || lod.sprigs ? sprigCells(slot, kind) : boughCells(slot, kind), boughs: boughCells(slot, kind), folded: lod.folded, grow: lod.grow * nearGrow,
-      normals: 1 - (1 - habit.leaves.normals) / lod.grow, lift: habit.leaves.lift, color: cardColor(light, lod.grow), upright: lod.upright || 0, blade: BLADE,
+      normals: 1 - (1 - habit.leaves.normals) / lod.grow, lift: habit.leaves.lift, color: cardColor(light, lod.grow), upright: lod.upright || 0, blade: BLADE, wood: woodColor,
     }, keepSubset);
     if (plant.dress && climber) meshDress(b, plant.dress, { level: lod.level, sprigs: sprigCells(climber.slot, climber.card), boughs: boughCells(climber.slot, climber.card), leaf: climber.leaf.map((v) => v * light), blade: BLADE, wood: woodColor, bark: BARKS[layer] });
     const geometry = toGeometry(b);

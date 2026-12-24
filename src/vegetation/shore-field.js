@@ -24,10 +24,10 @@ let made = null;
 export function shoreForms(planet) {
   const port = webgpuPort('shore');
   if (!port || !hasShore(planet)) return [];
-  return made ??= buildShoreForms().map(({ id, geometries, footprint, crowd, lift, wood, broad = false, from, shares, full }) => ({
+  return made ??= buildShoreForms().map(({ id, geometries, footprint, crowd, lift, wood, broad = false, cut = false, thatch = false, stout = false, from, shares, full }) => ({
     id: `shore:${id}`, footprint, fades: true,
     forms: geometries.map((geometry, level) => ({ geometry, kind: 'shore', shadow: level < 2,
-      material: port(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), { shared, share: shares[level], full, from: from[level], crowd, lift, wood, broad }),
+      material: port(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), { shared, share: shares[level], full, from: from[level], crowd, lift, wood, broad, cut: cut && level < (broad ? 1 : 2), thatch: thatch && !level, stout }),
       // (the visibility pass begins a mesh at 0.88 of this for a shadow and at 0.76 for the eye: the shader waits for the rest)
       range: [from[level] / 0.88, from[level + 1] ?? 1e15] })),
   }));

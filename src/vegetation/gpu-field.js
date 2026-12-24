@@ -40,8 +40,11 @@ const SHRUB_HANDOVER=[38,52];
 // out to which the field plants any, and to which its own are drawn.
 const NEAR_SCRUB=[140,260], HANDED_SCRUB=150;
 const reach={horizon:Infinity,
-  grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:grassReach(GRASS_LOD.end[1]),grassBand:Infinity,grassWide:Infinity,grassCrest:Infinity,shrub:SHRUB_HANDOVER[1]*2.2,shrubFar:Infinity};
+  grassPalm:grassReach(GRASS_LOD.palm),grassHand:grassReach(GRASS_LOD.hand),grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:grassReach(GRASS_LOD.end[1]),grassBand:Infinity,grassWide:Infinity,grassCrest:Infinity,shrub:SHRUB_HANDOVER[1]*2.2,shrubFar:Infinity};
 const white=new THREE.Color(1,1,1);
+// The levels a patch is grown at and what flora calls the mesh of each. The leaves within
+// reach (procgen/hand-blades.js) come on top of them once they are grown: ripen.
+const GRASS_LEVELS=[['grassNear','grass'],['grassMid','grassMid'],['grassFar','grassFar']];
 // What a mesh of grass draws, as the planting shader is told (config.w in
 // vegetation-placement-wgsl.js): 16 and the number of its sort, silver grass
 // after all of SWARDS; whether there is silver grass to leave room for; and
@@ -50,7 +53,7 @@ const white=new THREE.Color(1,1,1);
 const SILVER=16+SWARDS.length, WITH_SILVER=64, SKYLINE=128, STRIPS=256;
 // Half the room each level of it gets: what the widest lens sees (78 degrees, 21:9)
 // where nothing else grows. Plants past the room there is would come and go.
-const SILVER_ROOM={grassNear:2048,grassMid:8192,grassFar:16384,grassBand:16384,grassWide:16384,grassCrest:8192};
+const SILVER_ROOM={grassPalm:400,grassHand:1100,grassNear:2048,grassMid:8192,grassFar:16384,grassBand:16384,grassWide:16384,grassCrest:8192};
 // Which countries a field's cells hold, and from bit 3 whether any has silver
 // grass (plumeShare in plume-sward-wgsl.js: the deepest of the sward).
 function survey(field) {
@@ -172,6 +175,7 @@ export class GpuScatter extends Scatter {
     const terrain=planet.terrainMaterial?.userData.wgslWorld;
     if (terrain) terrain.meadowReach=this.wideField.radius;
     const flora=this.flora;
+    this.unripe=[[this.meshes.grassNear,flora]];
     // Past the leaves the sward is strips of it at every distance.
     flora.bands??=swardStrips(planet,'band',flora.grass);
     this.addStrips(planet,flora.bands,{grassBand:STRIPS,grassWide:STRIPS,grassCrest:STRIPS|1});
@@ -192,10 +196,10 @@ export class GpuScatter extends Scatter {
     }
     Object.assign(this.meshes,{shrub,shrubFar});
     // A temperate world's cells say whose country they are, and each sort of
-    // grass that has some is a mesh of its own at all three walking levels.
+    // grass that has some is a mesh of its own at all walking levels.
     flora.swards??=SWARDS.map(({breed,tone})=>breed && buildMeadowPatch(makeRng(planet.seed+':meadow-v3'),breed,'near',
       {flower:null,accent:null,tint:[1,1,1]},flora.grass.userData.meadowColor.map((v,k)=>v*tone[k])));
-    for (const [tier,level] of [['grassNear','grass'],['grassMid','grassMid'],['grassFar','grassFar']]) {
+    for (const [tier,level] of GRASS_LEVELS) {
       const first=this.meshes[tier];
       first.userData.sward=16;
       flora.swards.forEach((set,k)=>{
@@ -206,6 +210,7 @@ export class GpuScatter extends Scatter {
         mesh.userData.needs=SWARDS[k].needs;
         mesh.userData.plantCapacity*=0.5;
         this.meshes[tier+':'+SWARDS[k].breed]=mesh;
+        if (tier==='grassNear') this.unripe.push([mesh,set]);
       });
       this.meshes[tier]=first;
     }
@@ -217,18 +222,53 @@ export class GpuScatter extends Scatter {
       const tier=mesh.userData.vegetationKind;
       if (tier.startsWith('grass')) mesh.userData.sward=(mesh.userData.sward ?? Number(tier==='grassCrest'))|WITH_SILVER;
     }
-    for (const [tier,level] of [['grassNear','grass'],['grassMid','grassMid'],['grassFar','grassFar']]) {
+    for (const [tier,level] of GRASS_LEVELS) {
       const first=this.meshes[tier], mesh=this.addGrass(planet,tier,flora.silver[level]);
       mesh.setColorAt(0,white);
       mesh.userData.sward=SILVER|WITH_SILVER;
       mesh.userData.needs=8;
       mesh.userData.plantCapacity=SILVER_ROOM[tier];
       this.meshes[tier+':silver']=mesh; this.meshes[tier]=first;
+      if (tier==='grassNear') this.unripe.push([mesh,flora.silver]);
     }
     const strips=SILVER|WITH_SILVER|STRIPS;
     for (const mesh of this.addStrips(planet,flora.silverBands,{grassBand:strips,grassWide:strips,grassCrest:strips|SKYLINE},':silver')) {
       mesh.userData.needs=8;
       mesh.userData.plantCapacity=SILVER_ROOM[mesh.userData.vegetationKind];
+    }
+  }
+
+  // Grow the leaves within reach, a few milliseconds of them to a frame on the way down, and
+  // put them before the near mesh of their sort. Until then that goes on to one's feet.
+  ripen(planet,until) {
+    while (this.unripe.length && performance.now()<until) {
+      const [near,set]=this.unripe[0];
+      if (!set.leaves && !set.hand) { this.unripe.shift(); continue; }
+      if (!set.leaves) {
+        const {done,value}=set.hand.next();
+        if (!done) continue;
+        set.leaves=value; set.hand=null;
+      }
+      const {sward,needs}=near.userData;
+      ['grassPalm','grassHand'].forEach((tier,k)=>{
+        const mesh=this.addGrass(planet,tier,set.leaves[k]);
+        mesh.setColorAt(0,white);
+        Object.assign(mesh.userData,{sward,needs});
+        if (needs===8) mesh.userData.plantCapacity=SILVER_ROOM[tier];
+        mesh.renderOrder=k-2;   // (before all they stand in front of)
+        const {plumes}=set.leaves[k].userData;
+        if (plumes) {
+          // (alone, for they are full of holes, and leaves without any are the cheaper)
+          const own=this.addGrass(planet,tier,plumes);
+          own.setColorAt(0,white);
+          Object.assign(own.userData,mesh.userData);
+          this.meshes[tier+':heads']=own;
+        }
+        delete this.meshes[tier];
+        this.meshes[tier+':'+(sward ?? 0)]=mesh;
+      });
+      near.userData.within=GRASS_LOD.hand;
+      this.unripe.shift();
     }
   }
 
@@ -254,6 +294,7 @@ export class GpuScatter extends Scatter {
   addMesh(planet,kind,geometry,material,frame) {
     // (portScatter picks the shader before the mesh is made)
     if (geometry.userData.band) material.userData.swardBand=true;
+    if (geometry.attributes.bladeSide) material.userData.handBlades=geometry.userData.heads ? 2 : 1;
     return super.addMesh(planet,kind,geometry,material,frame);
   }
 
@@ -263,6 +304,7 @@ export class GpuScatter extends Scatter {
     // which of the two draws a shrub, as with the trees (GpuFarFlora.update)
     const beyond=forestFields.get(planet)?.scrub;
     if (beyond) beyond.cut=0;
+    if (this.unripe.length) this.ripen(planet,performance.now()+(alt<60 ? 6 : 2));
     const deadline=performance.now()+budget;
     const ascending=alt>this.previousAltitude;
     this.previousAltitude=alt;

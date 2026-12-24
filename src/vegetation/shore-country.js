@@ -232,8 +232,8 @@ export class ShoreSower {
   }
 
   // `up`: which way it stands; `along`: a direction its long side lies in, if it has to
-  // `reach`: how far off it is seen, if not as far as the ring goes
-  place(form, ring, root, { up, along = null, turn, scale, tall, tint, bright, dry, reach = ring.reach }, origin, out) {
+  // `reach`: how far off it is seen, if not as far as the ring goes; `under`: metres of water over its root
+  place(form, ring, root, { up, along = null, turn, scale, tall, tint, bright, dry, reach = ring.reach, under = 0 }, origin, out) {
     if (along) _along.copy(along); else _along.set(-up.y, up.x, 0.001);
     _along.addScaledVector(up, -_along.dot(up)).normalize();
     _side.crossVectors(up, _along);
@@ -242,7 +242,7 @@ export class ShoreSower {
     const climb = (v) => -_n.dot(v.applyQuaternion(_q)) / _n.dot(up), sx = climb(_side.set(1, 0, 0)), sz = climb(_along.set(0, 0, 1));
     _m.compose(_d.set(root.x - origin[0], root.y - origin[1], root.z - origin[2]), _q, _size.set(scale, tall, scale));
     const e = _m.elements;
-    e[3] = -reach / LOST; e[7] = this.soil; e[11] = dry; e[15] = packGround(0, sx, sz);
+    e[3] = -reach / LOST; e[7] = this.soil; e[11] = dry; e[15] = packGround(under, sx, sz);
     for (let i = 0; i < 16; i++) out.lanes.push(e[i]);
     packTint(tint[0] * bright, tint[1] * bright, tint[2] * bright, ring.kin, out.tints, out.tints.length);
     out.kinds.push(this.first + form);
@@ -296,7 +296,7 @@ export class ShoreSower {
       if (aside < tall * (frond ? 0.55 : broad ? 0.52 : 0.30)) continue;
       lie(p, _up); if (rel < 0) _n.copy(_up);
       this.place(frond ? FERN : broad ? ARUM : SEDGE, ring, _root.copy(_up).multiplyScalar(R + p.seaLevel + here(H) + clamp(rel, -0.30, 0) - 0.04), { up: _up, turn: unit(own, 9) * 2 * Math.PI,
-        scale: tall * (0.9 + 0.35 * unit(own, 8)), tall, bright: 0.78 + 0.42 * unit(own, 7), dry, tint, reach: Math.min(ring.reach, frond || broad ? 250 : 330) }, origin, out);
+        scale: tall * (0.9 + 0.35 * unit(own, 8)), tall, bright: 0.78 + 0.42 * unit(own, 7), dry, tint, reach: Math.min(ring.reach, frond || broad ? 250 : 330), under: rel < 0 ? 0.04 - Math.max(rel, -0.30) : 0 }, origin, out);
     }
   }
 
