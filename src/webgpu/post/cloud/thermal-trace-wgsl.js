@@ -416,14 +416,13 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
       sky = mix(sky, fresh, outside);
     }
     if (lamps.day) {
-      let depths = localShadow(q, lamps.sunward, ts, d, scale, filtered, base - probe.r, w);
-      tau = depths.x;
-      tau2 = depths.y;
-      gFacing.y = gFacing.x;
-      if (lamps.apart) {
+      // (one call for both stars: it is long, and is written out wherever it stands)
+      for (var k = 0; k < select(1, 2, lamps.apart); k++) {
         let kept = gFacing.x;
-        tau2 = localShadow(q, lamps.other, ts, d, scale, filtered, base - probe.r, w).y;
-        gFacing = vec2f(kept, gFacing.x);
+        let depths = localShadow(q, select(lamps.other, lamps.sunward, k == 0), ts, d, scale, filtered, base - probe.r, w);
+        if (k == 0) { tau = depths.x; }
+        tau2 = depths.y;
+        gFacing = vec2f(select(kept, gFacing.x, k == 0), gFacing.x);
       }
       let u = ts / scale;
       let past = max(1000.0, 2.2 * scale * mix(mix(20.0, 100.0, smoothstep(700.0, 1120.0, u)), 288.0, smoothstep(6500.0, 9040.0, u)));
@@ -432,9 +431,11 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
     }
   }
   if (TRACE_CLOUD_SHADOW) {
-    tau = referenceDepth(q, U.uCloudMat * normalize(U.uSunDirection0), filtered);
-    if (U.uSunEnergy1 > 0.001) { tau2 = referenceDepth(q, lamps.other, filtered); }
-    sky = exp(-0.33 * referenceDepth(q, normalize(q), filtered));
+    for (var k = 0; k < 3; k++) {
+      if (k == 1 && U.uSunEnergy1 <= 0.001) { continue; }
+      let depth = referenceDepth(q, select(select(normalize(q), lamps.other, k == 1), U.uCloudMat * normalize(U.uSunDirection0), k == 0), filtered);
+      if (k == 0) { tau = depth; } else if (k == 1) { tau2 = depth; } else { sky = exp(-0.33 * depth); }
+    }
   }
   var bounce = 0.0;
   var diffusion = 0.0;
@@ -1123,17 +1124,34 @@ export const thermalFarWGSL = /* wgsl */`
     let ray = textureLoad(rayNodes, vec2i(in.pos.xy), 0, 0);
     var glow = vec3f(0.0);
     far = farShare(t0, r0);
-    if (ray.w > 0.0 && far < 1.0 && remoteShare(ray.y) > 0.0) {
-      for (var k = 1; k < 7; k++) {
-        let node = textureLoad(rayNodes, vec2i(in.pos.xy), k, 0);
-        let remote = remoteShare(node.x);
-        if (node.y * remote > 0.0) { glow += node.y * remote * remoteMoment(rd, node.x, node.z); }
-      }
-      glow *= 1.0 - far;
-    }
     var view = FarView(vec3f(0.0), 0.0, t0);
+    var clouds = view;
+    var met: array<vec2f, 3>;
+    var deckly = 1.0;
     if (far > 0.0) {
-      view = remoteView(rd, t0, t1);
+      deckly = remoteDeck(rd, t0);
+      if (deckly < 1.0) { clouds = cloudView(rd, t0, t1, &met); }
+    }
+    // The light of all of them in one loop. A call is written out wherever it stands, and
+    // the program that lights a place is so long that a second one of it is felt at the start.
+    let traced = ray.w > 0.0 && far < 1.0 && remoteShare(ray.y) > 0.0;
+    for (var k = select(6, 0, traced); k < select(6, 9, clouds.opacity > 0.0); k++) {
+      var node = vec3f(0.0);
+      if (k < 6) {
+        node = textureLoad(rayNodes, vec2i(in.pos.xy), k + 1, 0).xyz;
+        node.y *= remoteShare(node.x) * (1.0 - far);
+      } else if (met[k - 6].x > 0.0) {
+        node = vec3f(met[k - 6].y / met[k - 6].x, met[k - 6].x / clouds.opacity, 1.0);
+      }
+      if (node.y <= 0.0) { continue; }
+      let light = node.y * remoteMoment(rd, node.x, node.z);
+      if (k < 6) { glow += light; } else { clouds.light += light; }
+    }
+    if (far > 0.0) {
+      var deck = view;
+      if (deckly > 0.0) { deck = farView(rd, t0, t1); }
+      if (deckly < 1.0) { view = reliefView(rd, t0, clouds); }
+      view = remoteView(view, deck, deckly, t0);
       glow += far * view.opacity * view.light;
     }
     return vec4f(glow, 4096.0 * round(4095.0 * sat(view.opacity)) + clamp(round(256.0 * log2(view.range / 1000.0)), 0.0, 4095.0));
