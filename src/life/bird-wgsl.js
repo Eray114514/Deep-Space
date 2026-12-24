@@ -24,6 +24,7 @@ struct BirdOut {
   @location(4) shadow: vec4f,
   @location(5) local: vec3f,
   @location(6) @interpolate(flat) transition: f32,
+  @location(7) @interpolate(flat) part: f32,
 }
 fn turn2(p: vec2f,a: f32) -> vec2f {
   let c = cos(a); let s = sin(a);
@@ -46,7 +47,8 @@ fn yawBird(p: vec3f,a: f32) -> vec3f {
   let tag = i.surface.x;
   let uv = i.surface.yz;
   let flight = smoothstep(0.0,1.0,spread);
-  let stance = -0.307*(1.0-flight);
+  let species = i32(U.head.w);
+  let stance = select(-0.307,-0.063,species==3)*(1.0-flight);
   let head = U.head.xyz + vec3f(0.0,-0.105,0.065)*flight;
   if (tag >= 16.0) {
     let side = sign(p.x);
@@ -66,15 +68,21 @@ fn yawBird(p: vec3f,a: f32) -> vec3f {
     let high = p.y+upper*sin(shoulder)+lower*sin(elbow)+hand*sin(wrist)+curl+twist;
     let back = p.z-hand*sin(sweep)-lower*recover*0.32;
     let digit = (tag-18.0)*2.04;
-    let fan = select(0.0,(digit-0.45)*uv.y*uv.y*(0.083-0.057*recover),tag>=18.0 && tag<19.0);
+    let fan = select(0.0,(digit-0.45)*uv.y*uv.y*(select(0.083,0.037,species>=3)-0.036*recover),tag>=18.0 && tag<19.0);
     p = mix(i.folded,vec3f(side*wide,high+fan*0.31,back+fan),spread);
-    if (tag>=18.0 && tag<19.0) {
+    if (tag>=18.0 && tag<19.0 && species==0) {
       let black = smoothstep(0.12,0.31,digit)*smoothstep(0.49-0.21*digit,0.53-0.21*digit,uv.y);
       let mirror = smoothstep(0.82,0.94,digit)*(1.0-smoothstep(0.08,0.105,abs(uv.y-0.83)+0.05*uv.x*uv.x));
       color = mix(color, vec3f(0.014,0.017,0.023), black);
       color = mix(color,vec3f(0.87),max(mirror,smoothstep(0.94,0.97,uv.y)));
     }
-    if (tag==17.0) { color = mix(color,vec3f(0.855),smoothstep(0.87,0.93,uv.y)); }
+    if (tag==17.0 && species==0) { color = mix(color,vec3f(0.855),smoothstep(0.87,0.93,uv.y)); }
+    if (species==2 && tag<19.0 && tag>=17.0) { color*=mix(0.76,0.28,smoothstep(0.6,1.0,uv.y)); }
+    if (species==3 && tag==17.0) {
+      color=mix(color,vec3f(0.018,0.049,0.26),smoothstep(0.52,0.58,uv.y));
+      color=mix(color,vec3f(0.82),smoothstep(0.91,0.94,uv.y));
+    }
+    if (species==4 && tag>=17.0 && tag<19.0) { color+=vec3f(0.34)*smoothstep(0.68,0.99,abs(uv.x)); }
     n = mix(normalize(vec3f(side,9.0*(i.folded.y-0.01),0.0)),vec3f(-side*sin(wrist),cos(wrist),0.0),spread);
     if (tag==20.0) { n=mix(normalize(vec3f(i.folded.x,i.folded.y-0.01,0.34*i.folded.z)),n,spread); }
   } else if (tag==15.0) {
@@ -105,6 +113,10 @@ fn yawBird(p: vec3f,a: f32) -> vec3f {
     p = head + yawBird(pitchBird(p-head,i.pose.y*w),i.pose.x*w);
     n = yawBird(pitchBird(n,i.pose.y*w),i.pose.x*w);
   }
+  if (species>0 && tag>=8.0 && tag<14.0) {
+    p.z += select(-0.025,-0.094,species==3);
+    if (species==2) { p.x *= 1.43; }
+  }
   if (tag<8.0 || tag>=15.0) {
     let fraction = select(1.0,smoothstep(0.53,0.73,uv.y),tag==1.0);
     let cancel = select(0.0,-stance*fraction,tag<8.0);
@@ -125,6 +137,7 @@ fn yawBird(p: vec3f,a: f32) -> vec3f {
   o.surface = i.surface;
   o.local = i.p;
   o.transition = i.pose.w;
+  o.part = tag;
   if (lights.numDirectionalShadows>0u) {
     o.shadow = lights.directionalShadowMatrix[0]*(object.modelMatrix*vec4f(at,1.0));
   }
@@ -140,7 +153,7 @@ fn grain(p: vec2f) -> f32 {
   let threshold = fract(52.982 * fract(dot(floor(i.clip.xy),vec2f(0.06711056,0.00583715))));
   if (i.transition>0.0 && threshold<i.transition) { discard; }
   if (i.transition<0.0 && threshold>=-i.transition) { discard; }
-  let tag = i.surface.x;
+  let tag = i.part;
   let uv = i.surface.yz;
   let vane = tag>=15.0 && tag!=16.0 && tag<20.0;
   let view = normalize(i.eye);
@@ -173,6 +186,32 @@ fn grain(p: vec2f) -> f32 {
     let socket = length((abs(i.local)-vec3f(0.045,0.165,0.186))*vec3f(1.0,1.3,0.67));
     color *= 0.51+0.49*smoothstep(0.006,0.016,socket);
   }
+  let species = i32(U.head.w);
+  if (tag==1.0 && species!=0) {
+    let dp = i.local-U.head.xyz;
+    let rag = 0.0014*grain(floor(uv*vec2f(370.0,120.0)));
+    if (species==1) {
+      if (i.local.y>0.013+rag || uv.y>0.56) { color=vec3f(0.016,0.036,0.082); }
+      if (dp.z>0.009 && dp.y<0.003 && dp.y> -0.062) { color=vec3f(0.42,0.084,0.027); }
+    } else if (species==2) {
+      let gold = smoothstep(0.48,0.76,uv.y)*(1.0-smoothstep(0.0,0.035,dp.z));
+      color=mix(color,vec3f(0.36,0.19,0.066),gold);
+      color*=0.69+0.38*grain(floor(uv*vec2f(93.0,17.0)));
+    } else if (species==3) {
+      color=mix(color,vec3f(0.155,0.045,0.018),smoothstep(0.036,0.123,i.local.z));
+      if (uv.y>0.565+rag) { color=vec3f(0.82); }
+      if (uv.y>0.591+rag) { color=mix(vec3f(0.002,0.025,0.014),vec3f(0.011,0.133,0.086),1.0-abs(dot(normal,view))); }
+      color*=0.94+0.06*cos(uv.y*970.0+sin(uv.x*181.0));
+    } else {
+      if (i.local.z<0.061 && i.local.y>0.012) { color=vec3f(0.204,0.229,0.072); }
+      if (uv.y>0.54) { color=vec3f(0.015,0.024,0.047); }
+      if (uv.y>0.62 && dp.y> -0.052 && dp.z> -0.048) { color=vec3f(0.79,0.806,0.74); }
+      if (abs(dp.y-0.013-dp.z*0.135)<0.007+rag+0.002*cos(uv.x*38.0) && dp.z> -0.075) { color=vec3f(0.009,0.015,0.032); }
+      if (dp.y>0.043+rag+0.10*dp.z) { color=vec3f(0.042,0.154,0.371); }
+    }
+  }
+  if (species==4 && tag==19.0 && uv.y>0.85) { color=vec3f(0.76); }
+  if (species==3 && tag>=3.0 && tag<=4.0 && uv.y>0.9) { color=vec3f(0.048,0.031,0.024); }
   if (tag==20.0) {
     let featherCell = vec2f(uv.x*10.0,uv.y*8.0);
     let wave = fract(featherCell.y)-0.5;

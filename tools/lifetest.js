@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Vector3, Group, PerspectiveCamera, Quaternion } from 'three';
-import { birdModel, gull } from '../src/life/bird-model.js';
+import { birdModel, birds } from '../src/life/bird-model.js';
 import { roostPose, stepAt } from '../src/life/roost.js';
 import { PlanetLife, lifeOptions } from '../src/life/index.js';
 
@@ -21,7 +21,7 @@ for (const seam of [-0.01,0,4,6.66,34,34.4,39.1]) {
   const a=roostPose(seam-1e-6,34), b=roostPose(seam+1e-6,34);
   for (const key of ['along','high','legs','wing','alpha','yaw','pitch','lz','rz']) assert.ok(Math.abs(a[key]-b[key])<0.001,key);
 }
-for (const spec of [gull]) {
+for (const spec of birds) {
   let triangles = 0;
   for (const detail of [0,1,2]) {
     const shape = birdModel(spec, detail);

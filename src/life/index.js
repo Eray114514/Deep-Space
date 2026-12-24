@@ -14,17 +14,22 @@ export class PlanetLife {
     this.enabled = lifeOptions(value);
     this.layers = {};
     if (this.enabled.has('birds')) this.layers.birds = new Birds(this.root);
-    if (this.root.children.length) scene.add(this.root);
+    if (Object.keys(this.layers).length) scene.add(this.root);
     this.eye = new V();
     this.up = new V();
     this.ship = new V();
+    this.look = new V();
     this.offset = new V();
     this.wind = new V();
   }
 
+  sees(pos, margin) {
+    return pos.dot(this.look)+margin>=this.cosLimit*pos.length();
+  }
+
   update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false) {
     this.root.visible = false;
-    if (!p || !weather || !(p.atmoDensity > 0.02) || p.isGasGiant || !this.root.children.length) return;
+    if (!p || !weather || !(p.atmoDensity > 0.02) || p.isGasGiant || !this.enabled.size) return;
     this.p = p;
     this.t = oceanSeconds(hours);
     this.dt = this.previousBody === p ? this.t - this.previous : Infinity;
@@ -39,6 +44,8 @@ export class PlanetLife {
     this.focal = Math.tan(camera.fov*Math.PI/360)/0.67;
     camera.getWorldPosition(this.root.position);
     this.root.quaternion.copy(p.frameOrientation);
+    p.worldOffsetToLocal(camera.getWorldDirection(this.look), this.look);
+    this.cosLimit = 1/Math.sqrt(1+(this.focal*0.67)**2*(1+camera.aspect**2));
     p.worldPositionToLocal(nav, this.eye);
     this.eye.add(p.worldOffsetToLocal(this.root.position, this.offset));
     this.up.copy(this.eye).normalize();

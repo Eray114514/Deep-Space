@@ -1,10 +1,10 @@
 import { mulberry32 } from '../rng.js';
-import { Batch, Patches, V, habitat, ramp, tau } from './field.js';
+import { Patches, V, habitat, ramp, tau } from './field.js';
 import { Plumage } from './bird-draw.js';
 import { Roost } from './roost.js';
-import { birdShape, plumage } from './plumage.js';
+import { birds } from './bird-model.js';
 
-const GULL = 0, FLOCK = 1, HAWK = 2, DUCK = 3;
+const GULL = 0, FLOCK = 1, HAWK = 2, DUCK = 3, TIT = 4;
 const { sin, cos, max, min, atan2 } = Math;
 const q = new V(), pos = new V(), forward = new V(), right = new V(), away = new V(), base = new V();
 
@@ -50,8 +50,8 @@ function draw(batch, f, kind, b, bank, alpha, effort = 0, spread = 1) {
   const dist = pos.length(), ship = f.hasShip ? f.ship.distanceTo(pos) : 1e5;
   const clearance = min(dist, ship - 16);
   alpha *= ramp(17, 26, ship);
-  if (kind!==GULL) alpha *= ramp(10,20,dist);
-  if (alpha < 0.003) return;
+  if (!f.observer) alpha *= ramp(0.35,1.3,dist);
+  if (alpha < 0.003 || !f.sees(pos, 2)) return;
   const flee = f.observer ? 0 : 1 - ramp(16, 45, clearance);
   if (flee > 0 && spread === 1) {
     away.copy(pos);
@@ -61,19 +61,14 @@ function draw(batch, f, kind, b, bank, alpha, effort = 0, spread = 1) {
     forward.addScaledVector(away, 0.52 * flee).normalize();
     effort = max(effort, flee);
   }
-  right.crossVectors(f.up,forward).normalize();
+
   const hawk = kind === HAWK, gull = kind === GULL;
   const hz = hawk ? 2.2 : gull ? 3.12 : kind === DUCK ? 5.3 : 6.7;
   const t = f.t / b.weight, phase = hz * tau * t + b.phase + 0.42 * sin(t*2.7 + b.phase);
   const beat = max(effort, ramp(hawk ? 0.94 : gull ? 0.43 : -0.62, 1, sin(t * (hawk ? 0.35 : gull ? 0.89 : 2.52) + b.phase))) * spread;
-  const size = hawk ? 1.17 : gull ? 0.78 : kind === DUCK ? 0.62 : 0.305;
-  if (gull) {
-    batch.gulls.emit(pos,b.weight,forward,bank,phase%tau,beat,spread,alpha,1-spread);
-    return;
-  }
-  const color = gull ? 0.78 : kind === DUCK ? 0.27 : hawk ? 0.094 : 0.075;
-  batch.emit(pos, size*b.weight, forward, bank, right, alpha, phase % tau, beat, kind, spread,
-    color, color * (gull ? 0.96 : 0.78), color * (gull ? 0.89 : 0.63));
+  const size = birds[kind].size*b.weight;
+  const legs = kind===DUCK ? 1-ramp(0,0.65,spread) : 0;
+  batch[kind].emit(pos,size,forward,bank,phase%tau,beat,spread,alpha,legs);
 }
 
 function circle(batch, f, s, visibility) {
@@ -81,7 +76,7 @@ function circle(batch, f, s, visibility) {
   base.subVectors(s.center, f.eye);
   const range = kind === HAWK ? 260 : 197;
   const alpha = visibility * (1 - ramp(range * 0.65, range, base.length()));
-  if (alpha < 0.003) return;
+  if (alpha < 0.003 || !f.sees(base,2*s.radius+32)) return;
   const flock = kind === FLOCK, hawk = kind === HAWK;
   for (const b of s.members) {
     // The turn travels along the column. Birds on the inside cut in first.
@@ -126,8 +121,7 @@ function flush(f, start, heading, wet, seed) {
 
 export class Birds {
   constructor(parent) {
-    this.batch = new Batch(parent, 'birds', birdShape(), 144, plumage, true);
-    this.batch.gulls = new Plumage(parent);
+    this.batch = birds.map(spec=>new Plumage(parent,spec));
     this.roost = new Roost();
     this.patches = new Patches('birds', 178, 260, territory);
     this.last = new V();
@@ -136,8 +130,7 @@ export class Birds {
   }
 
   hide() {
-    this.batch.mesh.visible = false;
-    for (const draw of this.batch.gulls.levels) if (draw) draw.mesh.visible = false;
+    for (const model of this.batch) for (const draw of model.levels) if (draw) draw.mesh.visible = false;
     this.event = null;
     this.planet = null;
   }
@@ -145,8 +138,8 @@ export class Birds {
   update(f) {
     const visibility = f.day * f.calm * (1 - ramp(125, 320, f.height));
     if (!f.biotic || visibility < 0.003) return this.hide();
-    this.batch.gulls.focal = f.focal;
-    this.roost.update(f,visibility,this.batch.gulls);
+    for (const model of this.batch) model.focal = f.focal;
+    this.roost.update(f,visibility,this.batch);
     for (const s of this.patches.around(f)) circle(this.batch, f, s, visibility);
     if (this.planet !== f.p || f.dt < 0 || f.dt > 0.5 || this.last.distanceTo(f.eye) > 160) {
       this.last.copy(f.eye);
@@ -187,11 +180,10 @@ export class Birds {
           .addScaledVector(side, b.x*((wet ? 2 : 5)+0.18*d)).addScaledVector(f.up,z);
         forward.copy(heading).addScaledVector(side,0.18*b.x).addScaledVector(f.up,slope*ramp(0,0.4,a)).normalize();
         const alpha = visibility*ramp(0,0.36,age)*(1-ramp(4.5,6.1,age));
-        draw(this.batch,f,wet ? DUCK : FLOCK,b,0.14*b.x,alpha,1,wet ? ramp(0,0.18,a) : 1);
+        draw(this.batch,f,wet ? DUCK : TIT,b,0.14*b.x,alpha,1,wet ? ramp(0,0.18,a) : 1);
       }
       if (age > 6.1) this.event = null;
     }
-    this.batch.finish(f.up);
-    this.batch.gulls.finish(f.up);
+    for (const model of this.batch) model.finish(f.up);
   }
 }
