@@ -123,6 +123,24 @@ assert.ok(lifeOptions(null).has('goose'));
 const goose = new PlanetLife(new Group(),'goose');
 assert.deepEqual(Object.keys(goose.layers), ['goose']);
 assert.equal(goose.root.children.length,0);
+// The search radius is horizontal. The same corridor must exist above sea
+// level and a high plateau, even when today's flock is still out of view.
+const corridor = goose.layers.goose;
+const high = { p:{ seed:'pass', R:2500000 }, up:new Vector3(0,1,0), sun:0.12 };
+let active = 0;
+for (let t=0;t<6300;t+=15) {
+  high.t = t;
+  const found = [150,2950].map(alt=>{
+    corridor.hide();
+    high.eye = high.up.clone().multiplyScalar(high.p.R+alt);
+    corridor.seek(high);
+    return Boolean(corridor.task);
+  });
+  assert.equal(found[0],found[1]);
+  if (found[0]) active++;
+}
+assert.ok(active>0 && active<420);
+corridor.hide();
 let previousCount = 0;
 for (let lod=0; lod<3; lod++) {
   const blob = gunzipSync(readFileSync(new URL('../assets/life/goose-'+lod+'.bin',import.meta.url)));
