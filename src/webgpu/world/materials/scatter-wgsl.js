@@ -663,21 +663,29 @@ ${hand ? '  let beside = reflectedLight.directDiffuse - material.diffuseColor * 
   for (var i = 0u; i < lights.numHemisphereLights; i++) {
     irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
   }
-  irradiance = (irradiance + iblIrradiance) * wood.sky;
+  irradiance = (irradiance + iblIrradiance) * wood.sky${card && !sprig ? ' * mix(0.6, 1.12, in.vFoliageTip)' : ''};   // (a frond's foot stands in the shade of the rest)
   if (in.vWood.x > 0.01 && lights.numDirectionalLights > 0u) {
     irradiance += lights.directionalLights[0].color * sunOnRoof(in.vDirectionalShadowCoord0) * wood.leaves;
   }
   RE_IndirectDiffuse_Lambert(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
 ${card ? `  // A scan is the colour inside a leaf. Its skin turns back a few hundredths of
   // whatever light there is, uncoloured: without that, shade is raw pigment.
-  reflectedLight.indirectDiffuse += irradiance * (RECIPROCAL_PI * ${LEAF_SKIN});` : ''}
+  // In a wood that is other leaves, but for the gaps between them: a face that looks up
+  // at one is all but white with it, the next one deep green. All of it the blue of the
+  // sky would drown a dark leaf, all of it green would lay one tint over everything.
+  let under = saturate(in.vWood.x * 1.6);
+  let mirror = reflect(-geometryViewDir, normalize(mix(normalize(in.vNormal), normal, 0.3)));   // (the leaf as it lies, not every furrow of it)
+  let gap = smoothstep(-0.1, 0.75, dot(mirror, lights.hemisphereLights[0].direction))
+    * smoothstep(0.42, 0.78, 0.5 + 0.5 * sin(5.0 * mirror.x + 2.0 * sin(3.7 * mirror.y)) * sin(4.3 * mirror.z + 3.0 * mirror.y));
+  let skin = ${LEAF_SKIN} * mix(vec3f(0.90, 0.95, 0.76), mix(vec3f(0.52, 0.66, 0.34), vec3f(1.55, 1.62, 1.42), gap), under);
+  reflectedLight.indirectDiffuse += irradiance * (RECIPROCAL_PI * skin);` : ''}
   {
     let fView = normalize(in.vFoliageViewDir);
     let backScatter = pow(clamp(dot(fView, -U.uFoliageSunDir), 0.0, 1.0), 2.4);
     let tipW = mix(0.32, 1.0, ${band ? 'bandTip' : 'in.vFoliageTip'});
     let skyFill = U.uFoliageSkyFill * wood.sky;
     // Match terrain sky-dome indirect fill smoothly across day, twilight, and night
-    reflectedLight.indirectDiffuse += ${card ? `(diffuseColor.rgb + ${LEAF_SKIN})` : 'diffuseColor.rgb'} * skyFill * (0.30 * tipW);
+    reflectedLight.indirectDiffuse += ${card ? '(diffuseColor.rgb + skin)' : 'diffuseColor.rgb'} * skyFill * (0.30 * tipW);
     // Shadow-respecting threshold tuned for grazing 4-deg golden hour sunlight
     let directLuma = dot(reflectedLight.directDiffuse, vec3f(0.2126, 0.7152, 0.0722));
     let sunVis = smoothstep(0.0003, 0.010, directLuma);
@@ -692,7 +700,7 @@ ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight fol
     reflectedLight.directDiffuse += (sssTint * through + vec3f(film)) * U.uFoliageSunRadiance * sunShadow;${sprig ? `
     if (great.kind >= 0) {
       reflectedLight.directDiffuse += greatLeafShine(great, normalize(in.vNormal), normal, geometryViewDir, localSun, lights.hemisphereLights[0].direction,
-        irradiance * RECIPROCAL_PI, moisture, U.uFoliageSunRadiance * sunShadow);
+        irradiance * RECIPROCAL_PI * mix(vec3f(1.0), vec3f(0.92, 1.0, 0.74), saturate(in.vWood.x * 1.6)), moisture, U.uFoliageSunRadiance * sunShadow);
     }` : ''}` :
     `    // a dead blade lets less through than a live one, and does not turn it gold
     let live = smoothstep(0.90, 1.32, diffuseColor.g / max(diffuseColor.r, 1e-4));
