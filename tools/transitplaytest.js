@@ -38,21 +38,17 @@ try {
   await waitFor(() => NMS.state === 'space' && NMS.alt() < 500 && NMS.alt() > 420 &&
     NMS._internals.universe.backdropMaterial.uniforms.uDim.value > .999);
   await page.evaluate(() => {
-    const { warpConduit, universe } = NMS._internals;
+    const { universe } = NMS._internals;
     const check = window.transitCheck = { pulsed: false, foregroundLeak: false,
-      choice: false, rift: false, swap: null, system: NMS.system().id };
+      choice: false, rift: false };
     const observe = () => {
       const flow = NMS.stats().transitChannels;
       if (NMS.state === 'space' && flow.fold > .7 && flow.shockAmp > .2) {
         check.pulsed = true;
-        check.foregroundLeak ||= warpConduit.group.visible || warpConduit.stars.visible
-          || universe.starMaterial.uniforms.uDim.value < .999;
+        check.foregroundLeak ||= universe.starMaterial.uniforms.uDim.value < .999;
       }
       check.choice ||= !document.querySelector('#route-choice').classList.contains('hidden');
       check.rift ||= NMS.riftState().active || !document.querySelector('#fold-nav').hidden;
-      if (NMS.system().id !== check.system && check.swap === null) {
-        check.swap = { visible: warpConduit.group.visible, coverage: warpConduit.state.coverage, sky: flow.sky };
-      }
       requestAnimationFrame(observe);
     };
     requestAnimationFrame(observe);
@@ -101,10 +97,9 @@ try {
   await waitFor(id => NMS.state === 'space' && !NMS.voyage && NMS.system().id === id, target.id);
   await page.waitForTimeout(600);
   await capture('zz-arrival');
-  const result = await page.evaluate(() => ({ ...transitCheck, arrived: NMS.system().id,
-    conduit: NMS._internals.warpConduit.group.visible, starMap: NMS.starMapOpen }));
+  const result = await page.evaluate(() => ({ ...transitCheck, arrived: NMS.system().id, starMap: NMS.starMapOpen }));
   console.log(result);
-  for (const key of ['choice', 'rift', 'conduit', 'starMap']) assert.equal(result[key], false, key);
+  for (const key of ['choice', 'rift', 'starMap']) assert.equal(result[key], false, key);
   assert.equal(result.arrived, target.id);
   assert.deepEqual([...errors], []);
 } catch (error) {

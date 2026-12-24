@@ -119,8 +119,8 @@ await import('./flightdrivetest.js');
 await import('./flightguidancetest.js');
 await import('./flightattitudetest.js');
 
-// Warp is one continuous shot: no channel may jump between frames at any
-// phase boundary, the destination is swapped while the tunnel is opaque, and
+// The tools warp in one continuous shot: no channel may jump between frames at
+// any phase boundary, the destination is swapped while the sky is dark, and
 // the approach brakes to exactly zero speed at the authored framing.
 for (const distance of [2e11, 5e12, 8e13]) {
   const plan = warpPlan(distance);
@@ -137,8 +137,8 @@ for (const distance of [2e11, 5e12, 8e13]) {
     previous = current;
   }
   const atSwap = warpChannels(plan.swapAt, plan);
-  if (atSwap.tunnel < 0.999 || atSwap.conduitEnter < 0.999 || atSwap.conduitExit > 0.001) {
-    throw new Error('Warp swaps the destination while the conduit does not fully cover the view');
+  if (atSwap.tunnel < 0.999 || atSwap.sky > 0.001) {
+    throw new Error('Warp swaps the destination while the sky is still lit');
   }
   let lastRemaining = 1;
   for (let t = 0; t <= plan.total; t += dt) {
