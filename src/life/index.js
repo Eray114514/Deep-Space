@@ -15,7 +15,10 @@ const features = {
 };
 
 export function lifeOptions(value) {
-  const request = new Set(value == null ? ['all'] : value.split(',').map(key=>key.trim()));
+  // The ridge sheets still show hard edges over rock and dry grass.
+  // Leave them available explicitly for look development.
+  const request = new Set(value == null
+    ? ['birds','insects','seeds','leaves','sky'] : value.split(',').map(key=>key.trim()));
   const chosen = new Set();
   for (const [group,keys] of Object.entries(features)) {
     const all = request.has('all') || request.has(group);
