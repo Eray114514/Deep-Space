@@ -16,8 +16,9 @@ const table = (points) => (x) => {
 // ---- the picture of one comb ----
 // box: where in the atlas, texels, its foot at the left. Returns how much of
 // the picture's height it fills along its length.
-export function paintComb(sheet, box, spec, rng, look) {
-  const { w } = box, cy = box.y + box.h / 2, between = (a, b) => a + rng() * (b - a), noise = noise2(rng);
+// (`per`: how many texels to one of the sheets the grain was measured on)
+export function paintComb(sheet, box, spec, rng, look, per = 1) {
+  const { w } = box, cy = box.y + box.h / 2, between = (a, b) => a + rng() * (b - a), grain = noise2(rng), noise = (x, y) => grain(x / per, y / per);
   const bow = between(-1, 1) * 0.012 * w, line = (a) => cy + bow * Math.sin(Math.PI * a);
   const segments = [], reach = (a) => spec.reach(a) * w;
   for (const side of [-1, 1]) {
@@ -42,20 +43,23 @@ export function paintComb(sheet, box, spec, rng, look) {
       const px = x - fx, py = y - fy, s = (px * dx + py * dy) / g.length;
       if (s < -0.03 || s > 1) return false;
       const t = ((px * dy * g.side - py * dx * g.side) - g.bent * g.length * s * s) / g.half, m = Math.abs(t);
-      let h = Math.sqrt(Math.max(0, 1 - Math.max(0, s) ** spec.blunt)) * mix(1, spec.taper, s) * mix(spec.foot, 1, smooth(-0.03, 0.16, s)), vein = 0;
+      let h = Math.sqrt(Math.max(0, 1 - Math.max(0, s) ** spec.blunt)) * mix(1, spec.taper, s) * mix(spec.foot, 1, smooth(-0.03, 0.16, s)), vein = 0, quilt = 0.5;
       if (lobes) {
         const q = s * k + spec.slant * m + 0.12, f = q - Math.floor(q), notch = smooth(0, 0.3, f) * (1 - smooth(0.66, 1, f)), d = depth * (1 - 0.65 * s);
         const u = q * 3, fine = Math.abs(2 * (u - Math.floor(u)) - 1);
         h *= 1 - d * (1 - notch) - teeth * fine;
         vein = 1 - smooth(0.02, 0.1, Math.abs(f - 0.5)) - 0.5 * (1 - smooth(0.02, 0.12, Math.min(f, 1 - f)));
+        // (each lobe has veins of its own, out to its teeth)
+        const v = f * 4 + 0.9 * m * Math.sign(f - 0.5), near = Math.abs(v - Math.round(v)); vein = Math.max(vein, 0.5 * (1 - smooth(0.06, 0.2, near)) * smooth(0.15, 0.4, m)); quilt = smooth(0.06, 0.45, near);
       } else {
         const q = s * 7 + m * 0.8, f = q - Math.floor(q);
-        vein = 0.6 * (1 - smooth(0.05, 0.22, Math.abs(f - 0.5)));
+        vein = 0.6 * (1 - smooth(0.05, 0.22, Math.abs(f - 0.5))); quilt = smooth(0.05, 0.4, Math.abs(f - 0.5));
       }
       if (m > h || s > g.cut + 0.06 * noise(x * 0.4, y * 0.4)) return false;
       const rib = 1 - smooth(0.05, 0.05 + 0.13 * (1 - 0.6 * s), m), swell = 1 - (m / h) ** 2;
-      const spot = noise(x * 0.05 + 7, y * 0.05) * 0.5 + noise(x * 0.17, y * 0.17 + 9) * 0.35 + noise(x * 0.6 + 3, y * 0.6) * 0.15;
-      const light = g.light * (0.84 + 0.2 * swell + 0.17 * vein * (1 - rib) + 0.2 * spot) * mix(0.84, 1.08, s);
+      const spot = noise(x * 0.05 + 7 * per, y * 0.05) * 0.5 + noise(x * 0.17, y * 0.17 + 9 * per) * 0.35 + noise(x * 0.6 + 3 * per, y * 0.6) * 0.15;
+      // (between two veins a leaf stands up, and falls away to its margin; on the side turned from the light it is darker)
+      const light = g.light * (0.66 + 0.30 * swell + 0.14 * quilt - 0.10 * Math.sign(t) * (1 - rib) + 0.36 * vein * (1 - rib) + 0.2 * spot) * mix(0.84, 1.08, s);
       let c = [0, 1, 2].map((j) => look.leaf[j] * light);
       c = mix3(c, look.rib.map((v) => v * light), rib * 0.7);
       c[0] *= 1 + g.warm + 0.12 * spot;
@@ -80,12 +84,12 @@ export function paintComb(sheet, box, spec, rng, look) {
 }
 
 // A stalk's skin: streaks along it, one side greener than the other.
-export function paintBark(sheet, box, from, to, rng, scales = null) {
-  const noise = noise2(rng);
+export function paintBark(sheet, box, from, to, rng, scales = null, per = 1) {
+  const grain = noise2(rng), noise = (x, y) => grain(x / per, y / per);
   sheet.paint(box.x, box.y, box.x + box.w, box.y + box.h, (x, y, out) => {
-    const a = (x - box.x) / box.w, v = (y - box.y) / box.h, streak = noise(x * 0.03, y * 1.1) * 0.5 + noise(x * 0.12 + 5, y * 2.3) * 0.3;
+    const a = (x - box.x) / box.w, v = (y - box.y) / box.h, streak = noise(x * 0.03, y * 1.1) * 0.5 + noise(x * 0.12 + 5 * per, y * 2.3) * 0.3;
     let c = mix3(from, to, smooth(0.02, 0.4, a + 0.12 * streak + 0.1 * Math.sin(v * 6.28)));
-    if (scales && noise(x * 0.5, y * 0.9 + 40) > 0.25 + a * 2.2) c = scales;
+    if (scales && noise(x * 0.5, y * 0.9 + 40 * per) > 0.25 + a * 2.2) c = scales;
     const light = 0.95 + 0.3 * streak;
     for (let k = 0; k < 3; k++) out[k] = c[k] * light;
     return true;

@@ -1,7 +1,7 @@
 {
   "plants": {
     "bracken_fern": {
-      "file": "bracken_fern.b5e2062e.glb",
+      "file": "bracken_fern.083446df.glb",
       "height": 1.023,
       "variants": 5,
       "name": "bracken fern"
@@ -13,7 +13,7 @@
       "name": "tussock grass"
     },
     "lady_fern": {
-      "file": "lady_fern.1d7a6117.glb",
+      "file": "lady_fern.5e6de0d0.glb",
       "height": 0.926,
       "variants": 5,
       "name": "lady fern"
@@ -25,7 +25,7 @@
       "name": "leafy weeds"
     },
     "leather_fern": {
-      "file": "leather_fern.e0489ac8.glb",
+      "file": "leather_fern.6fea18ba.glb",
       "height": 0.573,
       "variants": 4,
       "name": "leather fern"
