@@ -69,6 +69,10 @@ export class ThermalMarchPass extends WgslPass {
     await Promise.all([super.checkCompilation(), this.trace.checkCompilation(), this.remote.checkCompilation()]);
   }
 
+  async prewarmAsync(formats) {
+    await Promise.all([super.prewarmAsync(formats), this.trace.prewarmAsync(['rgba32float']), this.remote.prewarmAsync(['rgba32float'])]);
+  }
+
   // The rays of the last frame, before the next ones take their place. There are
   // none yet in targets of a new size.
   lastRays(width, height) {

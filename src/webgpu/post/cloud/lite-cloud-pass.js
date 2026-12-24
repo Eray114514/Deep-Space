@@ -446,6 +446,8 @@ export class LiteCloudPassWebGPU {
       format,
       constants: depthConsts,
     });
+    // (now, before the hundreds of programs of the first scene ask for the processor)
+    this.prewarm().catch(() => {});
   }
 
   _createVolume(steps) {
@@ -491,6 +493,13 @@ export class LiteCloudPassWebGPU {
       this.resolvePass.checkCompilation(),
       this.compositePass.checkCompilation(),
     ]);
+  }
+
+  // They are long, and take seconds where the browser meets them for the first time.
+  prewarm() {
+    return Promise.all([this.marchPass.prewarmFor(this.target), this.shadowPass.prewarmFor(this.shadowTarget),
+      this.resolvePass.prewarmFor(this.history[0]), this.compositePass.prewarmAsync('rgba16float'),
+      ...[...this.lightVolume.passes, ...Object.values(this.shade.passes)].map(pass => pass.ready)]);
   }
 
   static supports(planet) {

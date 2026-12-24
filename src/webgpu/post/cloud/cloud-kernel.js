@@ -8,25 +8,32 @@ function checked(module, label) {
   };
 }
 
-export function kernel(device, label, code) {
-  const module = device.createShaderModule({ label, code });
+// Made in the background: together they take the browser some 20 s where it has not
+// met them before, and the page would stand still for as long. What asks for one
+// that is not there yet waits for it as it would have.
+function program(module, label, make, descriptor) {
+  let pipeline = null;
   return {
-    pipeline: device.createComputePipeline({ label, layout: 'auto', compute: { module, entryPoint: 'main' } }),
+    ready: make(descriptor, true).then((made) => { pipeline ??= made; }, () => {}),
+    get pipeline() { return pipeline ??= make(descriptor, false); },
     checkCompilation: checked(module, label),
   };
+}
+
+export function kernel(device, label, code) {
+  const module = device.createShaderModule({ label, code });
+  return program(module, label, (what, later) => later ? device.createComputePipelineAsync(what) : device.createComputePipeline(what),
+    { label, layout: 'auto', compute: { module, entryPoint: 'main' } });
 }
 
 // A fragment shader that fills a part of a texture. Unlike a kernel it can write
 // formats of two channels.
 export function printer(device, label, code, format) {
   const module = device.createShaderModule({ label, code });
-  return {
-    pipeline: device.createRenderPipeline({
-      label, layout: 'auto', vertex: { module, entryPoint: 'vs' },
-      fragment: { module, entryPoint: 'fs', targets: [{ format }] },
-    }),
-    checkCompilation: checked(module, label),
-  };
+  return program(module, label, (what, later) => later ? device.createRenderPipelineAsync(what) : device.createRenderPipeline(what), {
+    label, layout: 'auto', vertex: { module, entryPoint: 'vs' },
+    fragment: { module, entryPoint: 'fs', targets: [{ format }] },
+  });
 }
 
 // uniforms: a buffer, or a part of one, at binding 0. The others follow from 1 on.
