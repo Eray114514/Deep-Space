@@ -46,14 +46,15 @@ function members(rand, n) {
   }));
 }
 
-function draw(batch, f, kind, b, bank, alpha, effort = 0, spread = 1) {
+function draw(batch, f, kind, b, bank, alpha, effort = 0, spread = 1, airborne = 1) {
   const dist = pos.length(), ship = f.hasShip ? f.ship.distanceTo(pos) : 1e5;
   const clearance = min(dist, ship - 16);
   alpha *= ramp(17, 26, ship);
   if (!f.observer) alpha *= ramp(0.35,1.3,dist);
-  if (alpha < 0.003 || !f.sees(pos, 2)) return;
-  const flee = f.observer ? 0 : 1 - ramp(16, 45, clearance);
-  if (flee > 0 && spread === 1) {
+  if (alpha < 0.003) return;
+  // Waterbirds have to run on the water before the evasive climb.
+  const flee = f.observer ? 0 : airborne * (1 - ramp(16, 45, clearance));
+  if (flee > 0) {
     away.copy(pos);
     if (ship - 16 < dist) away.sub(f.ship);
     away.normalize().addScaledVector(f.up, 0.8);
@@ -62,6 +63,7 @@ function draw(batch, f, kind, b, bank, alpha, effort = 0, spread = 1) {
     effort = max(effort, flee);
   }
 
+  if (!f.sees(pos, 2)) return;
   const hawk = kind === HAWK, gull = kind === GULL;
   const hz = hawk ? 2.2 : gull ? 3.12 : kind === DUCK ? 5.3 : 6.7;
   const t = f.t / b.weight, phase = hz * tau * t + b.phase + 0.42 * sin(t*2.7 + b.phase);
@@ -183,7 +185,7 @@ export class Birds {
           .addScaledVector(side, b.x*((wet ? 2 : 5)+0.18*d)).addScaledVector(f.up,z);
         forward.copy(heading).addScaledVector(side,0.18*b.x).addScaledVector(f.up,slope*ramp(0,0.4,a)).normalize();
         const alpha = visibility*ramp(0,0.36,age)*(1-ramp(4.5,6.1,age));
-        draw(this.batch,f,wet ? DUCK : TIT,b,0.14*b.x,alpha,1,wet ? ramp(0,0.18,a) : 1);
+        draw(this.batch,f,wet ? DUCK : TIT,b,0.14*b.x,alpha,1,wet ? ramp(0,0.18,a) : 1,wet ? ramp(0.19,1.58,a) : 1);
       }
       if (age > 6.1) this.event = null;
     }

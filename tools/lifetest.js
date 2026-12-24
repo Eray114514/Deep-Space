@@ -76,6 +76,26 @@ p.atmoDensity = 0;
 assert.deepEqual(sample(10),[]);
 assert.equal(lifeOptions('0').has('birds'),false);
 assert.ok(lifeOptions(null).has('birds'));
+// A startled mallard used to move several metres in one frame when the
+// last wing joint unfolded. Check the actual per-instance world positions.
+p.atmoDensity = 1;
+const flight = life.layers.birds;
+flight.planet = p;
+flight.last.copy(eye);
+flight.event = {
+  start:0, wet:true, slope:0.38, members:[{ x:0, y:0, z:0, lag:0, phase:0, weight:1 }],
+  origin:eye.clone().add(new Vector3(0,-2,-29)), heading:new Vector3(0,0,-1), side:new Vector3(1,0,0),
+};
+life.previous = 0.6;
+let previous = null;
+for (let frame=37;frame<144;frame++) {
+  life.update(p,2,{storm:0},frame/3600,eye,camera,ship,0,true);
+  const draw = flight.batch[3].levels.find(b=>b.mesh.visible);
+  assert.ok(draw);
+  const at = new Vector3().fromArray(draw.streams[0].array);
+  if (previous) assert.ok(previous.distanceTo(at)<0.42, 'discontinuous take-off');
+  previous = at;
+}
 // The optics gates are independent of frame rate and of all wildlife.
 p.atmoDensity = 1;
 p.cloudBands = [{}];
