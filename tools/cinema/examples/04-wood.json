@@ -1,0 +1,22 @@
+{
+  "seed": "04-wood",
+  "output": {
+    "width": 2560,
+    "height": 1440,
+    "fps": 24
+  },
+  "shots": [
+    {
+      "duration": 7,
+      "dir": [0.642321, 0.336336, 0.688696],
+      "sun": 17,
+      "phase": "morning",
+      "handheld": 0.09,
+      "camera": [
+        { "t": 0, "pos": [0, 1.55, 0], "yaw": 8, "pitch": 1, "mm": 19 },
+        { "t": 4, "pos": [1, 1.62, 3.8], "yaw": 16, "pitch": 5, "mm": 22 },
+        { "t": 7, "pos": [2.1, 1.65, 7], "yaw": 23, "pitch": 9, "mm": 23 }
+      ]
+    }
+  ]
+}

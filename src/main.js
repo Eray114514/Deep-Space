@@ -157,6 +157,8 @@ window.addEventListener('error', (e) => {
 
 document.body.classList.toggle('debug-hud', qs.get('debug') === '1');
 const DEV_SERVER = window.__NMS_DEV_SERVER__ === true;
+// The offline driver is supplied by the local capture page only.
+const captureDriver = DEV_SERVER && window.__NMS_CAPTURE__;
 const IS_LOCAL_HOST = location.hostname === '127.0.0.1'
   || location.hostname === 'localhost'
   || location.hostname === '[::1]'
@@ -8010,7 +8012,7 @@ function updateWaterInteraction(dt) {
   waterSurfaceHeight = waterHeight;
 
   if ((state === 'space' || state === 'flyto') && waterHeight > -12 && waterHeight < 54) {
-    p.worldOffsetToLocal(nav.vel, waterVelocity);
+    p.worldOffsetToLocal(captureDriver?.manual ? captureDriver.velocity : nav.vel, waterVelocity);
     _up.copy(waterShipCenter).normalize();
     waterVelocity.addScaledVector(_up, -waterVelocity.dot(_up));
     const tangentSpeed = waterVelocity.length();
@@ -8082,7 +8084,9 @@ function updateSurfaceInteraction(dt) {
   surfaceInteraction.setPlanet(p.bodyId || p.seed);
   vegetationDisturbance.setPlanet(p.bodyId || p.seed, p);
   // a ship hovering low pushes everything beneath it away
-  if (state === 'space' && nearestAlt < HOVER_DOWNWASH_ALT) {
+  if (captureDriver?.manual) {
+    captureDriver.wash(p, vegetationDisturbance, landingWash);
+  } else if (state === 'space' && nearestAlt < HOVER_DOWNWASH_ALT) {
     groundPointUnder(p, p.worldPositionToLocal(nav.pos, downwashPoint), downwashPoint);
     const k = 1 - nearestAlt / HOVER_DOWNWASH_ALT;
     vegetationDisturbance.setDownwash(downwashPoint, DOWNWASH_RADIUS, k * k);
@@ -8293,6 +8297,10 @@ function streamWhileWaiting(budgetMs) {
 }
 
 function frame(rafTs) {
+  if (captureDriver?.hold && loadingCleared) {
+    captureDriver.manual = true;
+    return;
+  }
   try {
     updateFrame(rafTs);
   } finally {
@@ -8304,6 +8312,7 @@ function frame(rafTs) {
 }
 
 function updateFrame(rafTs) {
+  const shot = captureDriver?.manual ? captureDriver : null;
   if (scenicVisit) {
     if (!scenicVisit.started && scenicVisit.anchor) {
       nav.pos.copy(scenicVisit.position);
@@ -8315,7 +8324,7 @@ function updateFrame(rafTs) {
   const frameCpuStart = performance.now();
   if (nodePipeline.world) nodePipeline.world.uploadBytes = 0;
   cloudResourceManager.tickFrame();
-  const realDt = clock.getDelta();
+  const realDt = shot ? shot.dt : clock.getDelta();
   // Paused: the full-page pause surface floats over a LIVE world. Simulation
   // time freezes (dt=0) but the render pipeline runs exactly as in play, so
   // clouds/bloom/engine glow stay alive behind the blur and nothing diverges
@@ -8325,7 +8334,7 @@ function updateFrame(rafTs) {
   // Keep slow-frame input responsive without allowing a tab-resume spike to
   // tunnel through terrain. A 100 ms ceiling still gives stable collision at
   // the browser game's supported low-quality floor.
-  const dt = clamp(rawDt, 0.0001, 0.1);
+  const dt = shot ? realDt : clamp(rawDt, 0.0001, 0.1);
   frameNo++;
   // The map owns an opaque full-screen WebGL surface and its own RAF. Rendering
   // the universe underneath doubled GPU work for pixels nobody could see.
@@ -8371,9 +8380,10 @@ function updateFrame(rafTs) {
     referenceBodyFramePrev.copy(encounter.frameOrientation);
     referenceBodyFrameValid = true;
   }
-  const followFrame = !arrival && state === 'space' && referenceBody
+  const followFrame = !shot && !arrival && state === 'space' && referenceBody
     && nav.pos.distanceTo(referenceBodyPos) < Math.max(referenceBody.R * 10, referenceBody.atmoHeight * 5);
   universe.update(nav.pos, !arrival && (state === 'space' || state === 'flyto'), preview ? TITLE_HOURS : celestialClock.hours);
+  if (shot) engineScript = shot.place();
   if (preview && !arrival.reduced) arrival.port.seconds += arrival.idle + arrival.travelTime;
   if (arrival) frameArrival();
   if (departure) {
@@ -8461,7 +8471,7 @@ function updateFrame(rafTs) {
   spaceCtl.gravityPower = flightPower.gravity;
   spaceCtl.navigationPower = flightPower.navigation;
   let boardedViaRamp = false;
-  if (!paused && !arrival && state === 'space') {
+  if (!shot && !paused && !arrival && state === 'space') {
     const atmosphereFactor = nearest?.atmoMesh
       ? 1 - smoothstep(0.42, 1.12, nearestAlt / Math.max(nearest.atmoHeight, 1))
       : 0;
@@ -8824,6 +8834,7 @@ function updateFrame(rafTs) {
   // Deterministic development fixture: keep a constant-altitude tangent run
   // long enough for terrain/water LODs and the wake lifecycle to settle.
   updateDevWaterWakeFixture();
+  if (shot) shot.lens();
 
   // Refresh altitude against the final post-control / post-tween nav.pos so
   // terrain LOD, scatter, farFlora and ambience never see pre-step coordinates.
@@ -8920,7 +8931,7 @@ function updateFrame(rafTs) {
     }
     // While the loading screen covers the canvas, settle finished LOD morphs
     // without waiting 0.7 s per level of invisible geomorph animation.
-    const lodDt = !loadingCleared ? 2.0 : dt;
+    const lodDt = !loadingCleared || shot?.settling ? 2.0 : dt;
     if (p.isGasGiant) p.dimLightning = gamePrefs.get().game.dimLightning || reduceMotion.matches;
     p.update(_v, lodDt, p === nearest, (p.isGasGiant && paused) || FREEZE || photoMode.active ? 0 : dt,sceneBuildBudget);
     // The destination ocean's first WebGPU production draw can synchronously
@@ -8936,7 +8947,7 @@ function updateFrame(rafTs) {
     nearest.worldOffsetToLocal(_v, _v);
     nearest.terrainMaterial?.userData?.wgslWorld?.syncScars?.(_v, nearest.bodyId || nearest.seed);
     // Once the game is on the screen no frame stands still for a program of the full light.
-    nodePipeline.lightWaits = loadingCleared;
+    nodePipeline.lightWaits = loadingCleared && !shot;
     // From a ninth of its radius down a world is lit in full, and its ground and sea have
     // other programs for that. The frame that first draws with one waits for it, for
     // seconds when it is new to the machine. Compile them while the world is far off.
@@ -9341,7 +9352,7 @@ function updateFrame(rafTs) {
   // Manual flight velocity is relative to the currently followed body. Using
   // absolute universe displacement here made a zero-speed hover inherit the
   // planet's rotation and falsely trigger continuous atmospheric buffeting.
-  const flightSpd = state === 'space' ? spaceCtl.speed
+  const flightSpd = shot ? shot.speed : state === 'space' ? spaceCtl.speed
     : state === 'skydive' ? skydiveCtl.airspeed
     : (state === 'landed' || state === 'shipwalk' || state === 'walk' || state==='hangar') ? 0
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
@@ -9350,7 +9361,7 @@ function updateFrame(rafTs) {
 
   const wasShipForeground = ship.foregroundOnly;
   // Below zero: the main drive is shut down, not idling.
-  ship.scriptIdle = landingAfter || engineScript?.touched ? -1 : engineScript ? 0 : undefined;
+  ship.scriptIdle = shot ? shot.drive : landingAfter || engineScript?.touched ? -1 : engineScript ? 0 : undefined;
   ship.inWorld = Boolean(ship.landingPose) && !ship.hoverMode && (state === 'walk' || !shipView.isCockpit())
     && (engineScript ? Boolean(engineScript.inWorld) : state !== 'landing' && state !== 'takeoff');
   // From aboard, the parked ship too is drawn over the land outside, which has an
@@ -9551,7 +9562,8 @@ function updateFrame(rafTs) {
       .013 * weight * Math.sin(2 * phase));
     camera.rotateZ(.003 * weight * Math.sin(phase));
   }
-  if (photoMode.active) applyPhotoCamera(realDt);
+  if (shot) shot.lens();
+  else if (photoMode.active) applyPhotoCamera(realDt);
   // Live framing uses the simulated ship pose and leaves piloting input intact.
   else if (tracking) {
     if (!['space','landing','takeoff','landed'].includes(state) || departure || arrival) stopTracking();
@@ -10071,6 +10083,9 @@ function updateFrame(rafTs) {
   }
 
   if (!FREEZE && !photoMode.active && !(DEV_SERVER && devWaterWakeFixture?.held)) tickShaders(dt);
+  // Capture owns admission. Finish any missing geometry before the one
+  // presentation that may advance temporal histories for this tick.
+  if (shot) return;
   if (QUALITY_LOW && !surfacePipelinesReady
     && performance.now() - startupWarmStartedAt >= STARTUP_SHADER_BUDGET_MS) {
     releaseStartupPrewarm('low-tier startup deadline exceeded');
@@ -10355,6 +10370,10 @@ while (universe.system && !universe.system.built) {
 }
 wireUniverse(universe);
 startupWarmStartedAt = performance.now();
+if (captureDriver) Object.assign(captureDriver, {
+  updateFrame, renderWorldFrame, clock, celestialClock, universe, nav, camera, ship,
+  scatter, pendingChunks, flushChunkQueue, geometryPages,
+});
 frame();
 
 // ---- debug / test API (used by tools/screenshot.js) ----------------------------

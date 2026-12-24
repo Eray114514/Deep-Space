@@ -1,0 +1,20 @@
+{
+  "seed": "06-marsh",
+  "output": {
+    "width": 2560,
+    "height": 1440,
+    "fps": 24
+  },
+  "shots": [
+    {
+      "duration": 8,
+      "dir": [0.569671318, 0.281096517, -0.7723078],
+      "sun": 7,
+      "phase": "morning",
+      "camera": [
+        { "t": 0, "pos": [-3, 1.4, 0], "pitch": -2, "yaw": 110, "mm": 23 },
+        { "t": 8, "pos": [3, 1.4, 0], "pitch": 1, "yaw": 94, "mm": 24 }
+      ]
+    }
+  ]
+}
