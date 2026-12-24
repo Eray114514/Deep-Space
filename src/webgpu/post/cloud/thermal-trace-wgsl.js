@@ -801,7 +801,7 @@ export function thermalMarchWGSL(deferred) {
           retreat = t;
           continue;
         }
-        let jitter = select(0.065 * smoothstep(2600.0, 6800.0, t) * (1.0 - smoothstep(52000.0, 136000.0, t))
+        let jitter = select(0.7 * (1.0 - smoothstep(2600.0, 6800.0, t)) + 0.065 * smoothstep(2600.0, 6800.0, t) * (1.0 - smoothstep(52000.0, 136000.0, t))
           + 0.042 * smoothstep(27000.0, 84000.0, t), 0.0, fine);
         ts = t + (0.50 + (rayPhase - 0.5) * jitter) * dt;
         var leap = 0.0;
