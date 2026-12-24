@@ -279,7 +279,7 @@ export class WoodlandFloor {
     // Select in the tangent plane: a steep hillside may lie many metres
     // above or below the chart origin even when directly underneath us.
     const cx = local.dot(this.u), cy = local.dot(this.v);
-    tile.swamp = (field.planet.groundAt?.(up.copy(local).normalize()).marsh ?? 0) > 0.2;
+    tile.swamp = !!field.planet.landform && field.planet.groundAt(up.copy(local).normalize()).marsh > 0.2;
     for (let i = 0; i < this.limit; i++) {
       const cell = field.cells[i];
       if (Math.abs(cell.origin.dot(this.u) - cx) > 19 || Math.abs(cell.origin.dot(this.v) - cy) > 19) continue;

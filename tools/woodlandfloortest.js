@@ -291,7 +291,9 @@ const desc = {}, planet = { group:new THREE.Group(), terrainMaterial:{userData:{
     sample.cellSize = 1;
     sample.normal.set(0, 1, 0);
     return R / dir.y;
-  } } };
+  } },
+  // (every planet can be asked, but only one with rivers has an answer)
+  groundAt: () => assert.fail('no landform to read') };
 const field = new SurfaceCells(false, 84);
 Object.assign(field, { planet, cells:[cell], distances:[0], prefix:() => 1 });
 const geometry = new THREE.BoxGeometry(1, 0.1, 1);
