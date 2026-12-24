@@ -12,18 +12,18 @@ const ANY = { shrub: true, bark: 'beech', bole: 0, trunkTop: 1, profile: [1], li
 const STILL = { clumps: 1, crook: 1, flat: 1 };   // (what ../tree-species.js varies in a crown made of clumps)
 
 export const SHRUBS = {
-  // Dry hillsides: lentisk, phillyrea, spurge. Close round cushions of small hard
-  // leaves, down to the ground, one leaning on the next, dark where they meet.
+  // Dry hillsides: lentisk, phillyrea, spurge. Several clumps of small hard leaves
+  // from one foot, of all heights, with gaps between them where the stems show.
   maquis: {
     ...ANY, height: 1.2, width: 2.3, cards: 768,
     trunk: { radius: 0.04, flare: 0, gnarl: 0, lean: 0 },
-    crown: { ...STILL, form: 'cushion', cushion: { domes: [3, 4], first: 0.76, size: [0.4, 0.6], tall: [0.5, 0.8], steep: 0.62, ragged: 0.2, bumpy: 0.24, per: 6, open: [16, 88], rise: 0.3, fill: 22, patch: 1.9, rods: 16, creep: 0.1, dry: [0.03, 0.3, 0.7], dead: [0, 2] } },
-    leaves: { card: 'fig', wants: 'lentisk', size: 0.24, width: 0.94, fold: 0.42, normals: 0.6, roll: 0.4, deep: 0.16, variants: [0.34, 0.36, 0.22, 0.08] },
+    crown: { ...STILL, form: 'cushion', cushion: { domes: [8, 10], first: 0.44, size: [0.22, 0.4], tall: [0.35, 1], steep: 0.8, ragged: 0.5, bumpy: 0.34, per: 7, open: [6, 74], rise: 0.7, fill: 22, patch: 1.9, rods: 20, creep: 0.05, dry: [0.03, 0.3, 0.7], dead: [1, 3] } },
+    leaves: { card: 'fig', wants: 'lentisk', size: 0.24, width: 0.94, fold: 0.42, normals: 0.6, roll: 0.4, deep: 0.34, variants: [0.34, 0.36, 0.22, 0.08] },
     levels: { near: { wood: 0.16 }, far: { keep: 0.178, grow: 2.15, wood: 0.05 } },
     individuals: [
       {},
-      { height: 1.6, width: 2, crown: { cushion: { domes: [2, 2], first: 0.8, size: [0.5, 0.6], tall: [0.5, 0.62] } } },
-      { height: 0.9, width: 2.7, leaves: { size: 0.25 }, crown: { cushion: { domes: [5, 6], first: 0.52, size: [0.36, 0.5], tall: [0.6, 1], dead: [3, 5], dry: [0.1, 0.3, 0.8] } } },
+      { height: 1.75, width: 2.3, crown: { cushion: { domes: [7, 8], first: 0.46, size: [0.24, 0.4], tall: [0.4, 0.95] } } },
+      { height: 0.95, width: 2.9, leaves: { size: 0.25 }, crown: { cushion: { domes: [10, 12], first: 0.36, size: [0.2, 0.36], tall: [0.45, 1.05], dead: [3, 6], dry: [0.1, 0.3, 0.8] } } },
     ],
   },
 
