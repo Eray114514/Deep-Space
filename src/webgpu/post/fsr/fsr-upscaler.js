@@ -84,14 +84,18 @@ export class FsrUpscaler {
     this.rcas = uniform('RCAS constants', 16);
   }
 
-  setSize(renderW, renderH, displayW, displayH) {
+  setSize(renderW, renderH, displayW, displayH, output = null) {
     const dims = [renderW, renderH, displayW, displayH];
     if (dims.some(n => !Number.isInteger(n) || n < 8 || n > this.device.limits.maxTextureDimension2D) ||
         renderW > displayW || renderH > displayH || Math.max(renderW, renderH) > 4096 ||
         renderW * renderH * 4 > this.device.limits.maxStorageBufferBindingSize) {
       throw new RangeError('Invalid FSR dimensions (8 pixel minimum, 12 SPD levels, upscale only)');
     }
-    if (this.size?.every((n, i) => n === dims[i])) return;
+    if (this.size?.every((n, i) => n === dims[i]) && this.externalOutput === output) return;
+    if (output && (output.width !== displayW || output.height !== displayH || output.format !== 'rgba16float'
+        || output.sampleCount !== 1 || !(output.usage & GPUTextureUsage.STORAGE_BINDING))) {
+      throw new RangeError('Invalid FSR storage output');
+    }
     this.releaseImages();
     this.size = dims;
     const texture = (label, format, w = renderW, h = renderH, mipLevelCount = 1) => {
@@ -108,7 +112,10 @@ export class FsrUpscaler {
     this.lumaHistory = pair('luma history', 'rgba16float');
     this.accumulation = pair('accumulation', 'rgba8unorm');
     this.frameInfo = pair('frame info', 'rgba32float', 1, 1);
-    this.output = texture('upscaled output', 'rgba16float', displayW, displayH);
+    // Only owned allocations enter textures. The display target outlives
+    // render-size changes and its render graph owns its disposal.
+    this.externalOutput = output;
+    this.output = output ?? texture('upscaled output', 'rgba16float', displayW, displayH);
     this.exposure = texture('manual exposure', 'rgba32float', 1, 1);
     this.locks = texture('new locks', 'rgba8unorm', displayW, displayH);
     this.depthBuffer = this.device.createBuffer({ label: 'reconstructed previous depth',
@@ -248,6 +255,7 @@ export class FsrUpscaler {
     for (const t of this.textures) t.destroy();
     this.textures.length = 0;
     this.depthBuffer?.destroy();
+    this.output = this.externalOutput = null;
     this.size = null;
     this.groups = [null, null];
   }
