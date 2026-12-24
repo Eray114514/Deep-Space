@@ -1,7 +1,8 @@
 // Contact frames of a voyage inside one system, on a clock of our own: every
 // frame is 1/fps however long it took to draw, so timing can be judged.
 //
-//   node tools/voyage-shots.js --to planet-1 [--from 0] [--alt 2.5] [--every 1] [--at 3,3.2,9.5]
+//   node tools/voyage-shots.js --to planet-1 [--from 0] [--alt 2.5] [--every 1] [--at 3,3.2,9.5] [--left 3,2,1,.5]
+//     --at counts from the order, --left is the time still to go; the frame after arrival always follows
 //     [--dest low|coordinates] [--cockpit] [--hud] [--leave 8] [--fps 30] [--size 1280x720] [--out dir] [--look yaw]
 import { mkdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -11,7 +12,7 @@ import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.j
 
 const { values: a } = parseArgs({ options: {
   from: { type: 'string', default: '0' }, to: { type: 'string', default: 'planet-1' }, alt: { type: 'string', default: '2.5' },
-  every: { type: 'string', default: '1' }, at: { type: 'string' }, dest: { type: 'string' }, cockpit: { type: 'boolean' },
+  every: { type: 'string', default: '1' }, at: { type: 'string' }, left: { type: 'string' }, dest: { type: 'string' }, cockpit: { type: 'boolean' },
   fps: { type: 'string', default: '30' }, hud: { type: 'boolean' }, leave: { type: 'string' }, size: { type: 'string', default: '1280x720' }, max: { type: 'string', default: '60' },
   out: { type: 'string', default: 'test-results/voyage' }, look: { type: 'string' }, away: { type: 'boolean' }, eval: { type: 'string' },
 } });
@@ -43,9 +44,12 @@ await page.addInitScript(() => {
   window.requestAnimationFrame = f => film.on ? film.queue.push(f) : raf(f);
 });
 
-const times = a.at?.split(',').map(Number);
+const left = a.left?.split(',').map(Number) ?? [];
+const times = a.at?.split(',').map(Number) ?? (a.left && []);
 try {
-  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&time=0`);
+  // The first start after a shader has changed compiles every pipeline.
+  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&time=0`)
+    .catch(() => page.waitForFunction(() => window.NMS?.booted, null, { timeout: 180000 }));
   await page.waitForFunction(() => NMS.startupGates().systemBuilt, null, { timeout: 180000 });
   if (!a.hud) await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   await page.evaluate(([from, alt]) => NMS.teleport(from, alt, { horizon: true, pitch: -.1 }), [Number(a.from), Number(a.alt)]);
@@ -66,15 +70,16 @@ try {
       const v = NMS.voyage;
       return { phase: v ? v.closing ? 'brake' : v.phase : 'free', state: NMS.state, speed: v?.speed, left: v?.remaining, rush: v?.rush };
     }, [STEP * 1000, a.leave && t >= Number(a.leave)]);
+    if (errors > 5) throw new Error('The page keeps failing');
     if (info.phase !== last) { console.log(t.toFixed(2), info.phase, info.state, info.speed?.toExponential(2) ?? '', info.left?.toFixed(1) ?? ''); last = info.phase; }
-    if (times ? t >= times[shot] : t >= next) {
-      next += Number(a.every);
-      shot++;
+    const near = info.phase !== 'align' && info.left <= left[0];
+    if (near || (times ? t >= times[shot] : t >= next)) {
+      if (near) left.shift(); else { next += Number(a.every); shot++; }
       await page.screenshot({ path: `${a.out}/${t.toFixed(2).padStart(5, '0')}-${info.phase}.png` });
     }
-    if (times && shot >= times.length) break;
+    if (times && !a.left && shot >= times.length) break;
     if (info.phase === 'free' && info.state === 'space') {
-      if (!times) { for (let k = 0; k < 20; k++) await page.evaluate(ms => __film.step(ms), STEP * 1000); await page.screenshot({ path: `${a.out}/${t.toFixed(2).padStart(5, '0')}-z-after.png` }); }
+      if (!times || a.left) { for (let k = 0; k < 20; k++) await page.evaluate(ms => __film.step(ms), STEP * 1000); await page.screenshot({ path: `${a.out}/${t.toFixed(2).padStart(5, '0')}-z-after.png` }); }
       break;
     }
   }

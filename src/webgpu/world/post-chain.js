@@ -14,6 +14,7 @@ import { GTAOPassWebGPU } from '../post/gtao/gtao-pass.js';
 import { BlackHolePassWebGPU } from '../post/black-hole/black-hole-pass.js';
 import { PortalCompositePassWebGPU } from '../post/portal/portal-composite-pass.js';
 import { TransitPassWebGPU } from '../post/transit/transit-pass.js';
+import { VoyageShellPassWebGPU } from '../post/voyage-shell-pass.js';
 import { BloomPassWebGPU } from '../post/bloom-pass.js';
 import { GradePassWebGPU } from '../post/grade/grade-pass.js';
 import { FilmPassWebGPU } from '../post/film/film-pass.js';
@@ -45,6 +46,7 @@ export class WebGPUPostChain {
     this.blackHole = new BlackHolePassWebGPU(renderer, camera, this.atmosphere);
     this.portal = new PortalCompositePassWebGPU(renderer, camera);
     this.warp = new TransitPassWebGPU(renderer);
+    this.voyage = new VoyageShellPassWebGPU(renderer);
     this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
     this.film = realisticGrade && LOOK.film ? new FilmPassWebGPU(renderer) : null;
     this.filmShare = 0;   // frame.js: how far the view is out of doors
@@ -161,6 +163,11 @@ export class WebGPUPostChain {
       read = write;
       write = read === this.a ? this.b : this.a;
     }
+    if (present && this.voyage.before) {
+      this.voyage.render(read, write);
+      read = write;
+      write = read === this.a ? this.b : this.a;
+    }
     read = drawForeground(read, true) ?? read;
     // WebGL's TAA resolve goes here when enabled. UnrealBloomPass adds
     // directly into the current HDR readBuffer and never swaps the pair.
@@ -168,6 +175,8 @@ export class WebGPUPostChain {
       read = resolve(read);
       if (!read) return null; // Diagnostic output was presented directly.
     }
+    // The voyage's skin bends the finished picture, ship and all.
+    if (present && this.voyage.after) read = this.voyage.render(read);
     if (this.glare?.enabled) this.glare.prepare(read, { meter: present, bloom: this.bloom });
     else this.bloom.render(read);
     if (!present) return read;
@@ -213,7 +222,7 @@ export class WebGPUPostChain {
   }
 
   dispose() {
-    for (const pass of [this.atmosphere, this.mist, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.glare, this.window, this.smaa, this.grade, this.film]) pass?.dispose?.();
+    for (const pass of [this.atmosphere, this.mist, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.voyage, this.bloom, this.glare, this.window, this.smaa, this.grade, this.film]) pass?.dispose?.();
     this.a.dispose();
     this.b.dispose();
     this.reconstructed.dispose();

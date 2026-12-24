@@ -521,12 +521,18 @@ export class WebGPUFramePipeline {
     return true;
   }
 
+  /** The skin of bent space round the ship (src/voyage-shell.js). */
+  setVoyageShell(shell) {
+    if (this.post) this.post.voyage.shell = shell;
+  }
+
   async prewarmPostPasses() {
     this.world ||= webgpuPort('world-renderer')?.(this.renderer);
     this.world?.vegetation?.prewarm();
     this.post?.gtao?.prewarm();
     await Promise.all([this.post?.cloud?.prewarm(), this.post?.atmosphere?.prewarm(), this.indirectLight?.prewarm?.(),
       LOOK.mist && this.post?.mist?.prewarm(),
+      this.post?.voyage.shell && this.post.voyage.prewarm(),
       (LOOK.landsky || LOOK.mist) && prewarmLandSky(this.renderer.backend.device)]);
   }
 

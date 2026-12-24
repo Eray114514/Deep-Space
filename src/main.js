@@ -84,6 +84,7 @@ import { arrivalRadius, frameGiantArrival } from './universe-scale.js';
 import { approachObstacles, revealOffset } from './planet-approach.js';
 import { ARRIVAL_FACTOR, portGate } from './voyage-route.js';
 import { voyageChannels } from './voyage-wake.js';
+import { createVoyageVeil } from './voyage-veil.js';
 import { Navigator, etaText } from './voyage-nav.js';
 import { keyText } from './key-glyphs.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
@@ -1815,6 +1816,10 @@ riftPortal = new SpacePortal(lanePortalProfile());
 // after the world and its post effects, depth-tested against the hull.
 warpConduit = new WarpConduit({ radius: 220, layer: SHIP_FOREGROUND_LAYER, quality: QUALITY_LOW ? 'low' : 'medium' });
 scene.add(warpConduit.group);
+const voyageVeil = createVoyageVeil(scene);
+voyageVeil.steps = { performance: 14, balanced: 22, ultra: 38 }[QUALITY_PROFILE.id] || 30;
+nodePipeline.setVoyageShell(ship.wake.shell);
+const veilSuns = [];
 warpConduit.setSize(window.innerWidth * renderDpr, window.innerHeight * renderDpr, renderDpr);
 portalView = new PortalView({
   mainCamera: camera,
@@ -2518,13 +2523,14 @@ function applyTransitVisuals(dt = 1 / 60) {
   }
 
   if (state === 'space' && spaceCtl.voyage && ch.hull > .002) {
-    // The bow light rakes back along the hull; letting go throws it forward.
+    // Inside the veil the hull goes dark, edged by the light at its bow.
     const { glow, rush, surge, flare } = spaceCtl.voyage;
-    transitHullLight.position.set(0, 6 + 12 * Math.max(rush, surge), -34 + 34 * Math.max(rush, surge)).applyQuaternion(nav.quat).add(ship.group.position);
-    transitHullLight.color.setRGB(.30, .62, 1);
-    transitHullLight.intensity = 1.5 * glow + 1.7 * rush + 7 * surge + 6 * flare;
-    transitHullAmbient.color.setRGB(.20, .34, .95);
-    transitHullAmbient.intensity = .10 * glow + .75 * rush + .8 * surge + .6 * flare;
+    transitHullLight.position.set(0, 7 + 5 * surge, -34 + 10 * rush + 24 * surge).applyQuaternion(nav.quat).add(ship.group.position);
+    transitHullLight.color.setRGB(.42, .70, 1);
+    transitHullLight.intensity = 1.4 * glow + .40 * rush + 2.8 * surge + 1.4 * flare;
+    transitHullAmbient.color.setRGB(.24, .32, .56);
+    transitHullAmbient.intensity = .05 * glow + .10 * rush + .3 * surge;
+    if (ship.sun) ship.sun.intensity *= 1 - .45 * rush;
   }
   if (state === 'space' && spaceCtl.heat > .005) {
     const heat = spaceCtl.heat;
@@ -2533,6 +2539,18 @@ function applyTransitVisuals(dt = 1 / 60) {
     transitHullLight.intensity = heat * (3.4 + .12 * Math.sin(clock.elapsedTime * 13));
     transitHullAmbient.color.setRGB(1, .28, .09);
     transitHullAmbient.intensity = .45 * heat;
+  }
+  veilSuns.length = 0;
+  if (state === 'space') for (const view of universe.system?.starViews || []) {
+    veilSuns.push({ direction: _v.copy(view.group.position).sub(camera.position).normalize().clone(), color: view.baseColor });
+  }
+  voyageVeil.update(dt, state === 'space' ? spaceCtl.voyage : null, { camera, axis: transitAxisWorld, suns: veilSuns });
+  if (ship.wake?.shell.active) {
+    ship.ext.group.updateWorldMatrix(true, false);
+    camera.updateMatrixWorld();
+    ship.wake.shell.view(camera, ship.ext.group.matrixWorld, {
+      cockpit: shipView.isCockpit(), height: renderer.domElement.height, axis: transitAxisWorld, suns: veilSuns,
+    });
   }
   const active = ch.blur > 0.002 || ch.fold > 0.002 || ch.shockAmp > 0.002
     || ch.flash > 0.002 || ch.tunnel > 0.002;

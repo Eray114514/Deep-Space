@@ -1,194 +1,232 @@
-// The voyage drive made visible, in HALCYON body coordinates (metres, nose at
-// -Z). A point of light gathers ahead of the bow; when it lets go, hair-fine
-// filaments pour back around the hull and dust turns to needles. The real sky
-// behind stays the sky: starflow and the transit pass do that part.
+// What the voyage drive throws off, in HALCYON body coordinates (metres, nose
+// at -Z): the light at the bow, fibres as fine as hair shed from the wing tips
+// and fins, and a few needles of dust going by. The bent skin round the hull is
+// a pass over the finished picture (voyage-shell.js); the wide flow behind it
+// all is the sky's part (voyage-veil.js).
 // One source runs on both renderers, see exhaust-shader.js for the subset.
 import * as THREE from 'three';
 import { toGLSL } from './halcyon/ship/exhaust-shader.js';
+import { createVoyageShell } from './voyage-shell.js';
+import { layoutGLSL, voyageNoise } from './voyage-veil.js';
 import { webgpuPort } from './webgpu/registry.js';
 
-const FILAMENTS = 620, VEILS = 54, NEEDLES = 420;
-const HAZE_END = FILAMENTS + VEILS;
+// Strips are told apart by the third coordinate of their vertices: the light
+// at the bow, a soft sheath for each bundle of fibres, the fibres, the needles
+// of dust, and the lines that come out of the dark at the jump.
+const BUNDLES = 6, FIBRES = 84, NEEDLES = 60, LINES = 190;
+const FIBRE = 10, NEEDLE = 100, LINE = 200;
 
 export const wakeSource = /* wgsl */`
 fn wakeHash(x: f32) -> f32 {
   return fract(sin(x * 12.9898 + 4.1414) * 43758.547);
 }
-fn wakeNoise(x: f32) -> f32 {
-  let i: f32 = floor(x);
-  let f: f32 = x - i;
-  return mix(wakeHash(i), wakeHash(i + 1.0), f*f*(3.0-2.0*f));
+// Where the fibres leave the hull: wing tips, fin tops, nacelle corners.
+fn trailRoot(id: f32) -> vec3f {
+  let side: f32 = 1.0 - 2.0*(id - 2.0*floor(id*.5));
+  if (id < 1.5) { return vec3f(U.uTip.x*side, U.uTip.y, U.uTip.z); }
+  if (id < 3.5) { return vec3f(8.38*side, 5.66, 16.75); }
+  return vec3f(9.2*side, .55, 16.3);
 }
-// How far behind the bow, metres, a filament is at t. Dense at the root.
-fn wakeReach(id: f32, t: f32) -> f32 {
-  return t*t*mix(34.0, 150.0, wakeHash(id + 71.0));
-}
-// A filament leaves the bow point and bends back over the hull, wide enough
-// for the wings and flat like them.
-fn wakeLine(id: f32, d: f32) -> vec3f {
-  let time: f32 = U.uTime.x;
-  let k: f32 = .74 + 1.55*pow(wakeHash(id + 13.0), 2.2);
-  // Sheaves with gaps between them, never an even fan.
-  let even: f32 = id*2.399963;
-  let a: f32 = even + .30*sin(even*3.0 + .7) + .13*sin(even*8.0 + 2.1) + .0016*d*sin(time*.9 + id);
-  let r: f32 = k*sqrt(max(0.0, d)*(2.05 + .047*d));
-  let sway: f32 = .0042*d*(wakeNoise(id*3.1 + d*.045 - time*7.0) - .5);
-  return vec3f(cos(a)*r*(1.62 + sway), .045*d - .5 + sin(a)*r*(.72 + sway), d - 24.4);
+fn trailAt(id: f32, t: f32) -> vec3f {
+  let bundle: f32 = id - ${BUNDLES}.0*floor(id/${BUNDLES}.0);
+  let side: f32 = 1.0 - 2.0*(bundle - 2.0*floor(bundle*.5));
+  if (id < ${BUNDLES}.0) {
+    let d: f32 = t*t*U.uTrail.x;
+    return trailRoot(bundle) + vec3f(side*.012*d, .006*d, d);
+  }
+  let one: f32 = wakeHash(id);
+  let two: f32 = wakeHash(id + 31.0);
+  let reach: f32 = .30 + 1.15*wakeHash(id + 63.0)*wakeHash(id + 63.0);
+  let d: f32 = t*t*U.uTrail.x*reach;
+  // A lazy sway, and now and then the kink of a discharge running down it.
+  let clock: f32 = U.uTime.x;
+  let lazy: vec2f = vec2f(sin(d*.13 - clock*3.1 + one*40.0), sin(d*.17 - clock*2.7 + two*40.0));
+  let kink: vec2f = vec2f(sin(d*.61 - clock*19.0 + two*60.0)*sin(d*.23 - clock*7.0), sin(d*.74 - clock*23.0 + one*60.0)*sin(d*.19 - clock*6.0));
+  let live: f32 = step(.80, two);
+  let off: vec2f = vec2f(one - .5, two - .5)*(.42 + .020*d) + lazy*.0065*d + kink*(.003 + .014*live)*min(d, 14.0);
+  return trailRoot(bundle) + vec3f(side*.012*d + off.x, .006*d + off.y, d - .5*one);
 }
 fn needleAt(id: f32, t: f32) -> vec3f {
   let far: f32 = wakeHash(id + 7.0);
-  let phase: f32 = fract(wakeHash(id) + U.uDust.x*(.62 + .7*wakeHash(id + 41.0))/1150.0);
-  let a: f32 = id*2.399963;
-  let r: f32 = 25.0 + 190.0*far*far;
-  let len: f32 = U.uDust.y*(24.0 + 260.0*pow(wakeHash(id + 29.0), 4.0));
-  return vec3f(cos(a)*r, sin(a)*r*.86 + 2.0, -980.0 + phase*1120.0 - t*len);
+  let phase: f32 = fract(wakeHash(id) + U.uDust.x*(.75 + .5*wakeHash(id + 41.0))/1700.0);
+  let a: f32 = id*2.399963 + .7*wakeHash(id + 5.0);
+  let r: f32 = 34.0 + 230.0*far;
+  let len: f32 = U.uDust.y*(50.0 + 240.0*pow(wakeHash(id + 29.0), 2.5));
+  return vec3f(cos(a)*r, sin(a)*r*.86 + 2.0, -1500.0 + phase*1700.0 - t*len);
 }
-// eye: the camera in the same frame. p: across -1..1, along 0..1, strand.
+// At the jump they leave one ring far ahead and are past within the second.
+fn lineAt(id: f32, t: f32) -> vec3f {
+  let a: f32 = id*2.399963;
+  let r: f32 = 46.0 + 330.0*wakeHash(id + 3.0)*wakeHash(id + 3.0);
+  let run: f32 = max(0.0, U.uTrail.y - .30*wakeHash(id + 11.0));
+  let head: f32 = -2300.0 + 5200.0*run*(.55 + run);
+  return vec3f(cos(a)*r, sin(a)*r + 2.0, head - t*(40.0 + 620.0*min(1.0, run*1.7)));
+}
+// eye: the camera in the same frame. p: across, along 0..1, strip.
 fn wakePoint(p: vec3f, eye: vec3f) -> vec3f {
-  let pixel: f32 = U.uFront.z;
+  let pixel: f32 = U.uDust.w;
   if (p.z < 0.0) {
-    // The bow light always faces the eye.
-    let c: vec3f = vec3f(0.0, -.5, -25.2);
+    let c: vec3f = vec3f(0.0, -.35, -21.6);
     let n: vec3f = normalize(eye - c);
     let right: vec3f = normalize(cross(vec3f(0.0, 1.0, 0.0), n));
-    let size: f32 = 46.0;
-    return c + (right*p.x + cross(n, right)*(p.y*2.0 - 1.0))*size;
+    return c + (right*p.x + cross(n, right)*(p.y*2.0 - 1.0))*7.0;
   }
   var here: vec3f = vec3f(0.0);
   var next: vec3f = vec3f(0.0);
-  var wide: f32 = 1.25;
-  if (p.z < ${HAZE_END}.0) {
-    let d: f32 = wakeReach(p.z, p.y);
-    here = wakeLine(p.z, d);
-    next = wakeLine(p.z, d + .3 + d*.02);
-    wide = .55 + .95*pow(wakeHash(p.z + 3.0), 3.0);
+  var w: f32 = 0.0;
+  if (p.z < ${NEEDLE}.0 - .5) {
+    here = trailAt(p.z, p.y);
+    next = trailAt(p.z, p.y + .004);
+    let d: f32 = p.y*p.y*U.uTrail.x;
+    w = .16 + .030*d;
+    if (p.z > ${FIBRE}.0 - .5) { w = max(.012 + .0006*d, 1.15*pixel*dot(here - eye, U.uAhead.xyz)); }
   } else {
-    here = needleAt(p.z, p.y);
+    // Never thinner than the screen can hold. One in seven burns, with a halo.
+    if (p.z < ${LINE}.0 - .5) { here = needleAt(p.z, p.y); } else { here = lineAt(p.z, p.y); }
     next = here + vec3f(0.0, 0.0, 1.0);
-    wide = .6 + .7*step(.93, wakeHash(p.z + 57.0));
+    // By depth, which runs evenly along a line, so it keeps its width going by.
+    w = 1.35*pixel*dot(here - eye, U.uAhead.xyz);
+    if (p.z < ${LINE}.0 - .5) { w = w*mix(1.0, 9.0, step(.86, wakeHash(p.z + 57.0))); }
   }
-  let to: vec3f = eye - here;
-  let side: vec3f = cross(next - here, to);
-  var w: f32 = max(.004, max(1.25, wide)*pixel*length(to));
-  if (p.z >= ${FILAMENTS}.0) {
-    if (p.z < ${HAZE_END}.0) { w = .3 + .085*wakeReach(p.z, p.y); }
-  }
+  let side: vec3f = cross(next - here, eye - here);
   return here + side*(p.x*w/max(1e-5, length(side)));
 }
+// Slow things per vertex: how strong this piece is, and how it is seen.
 fn wakeTint(p: vec3f, eye: vec3f) -> vec4f {
+  let inside: f32 = U.uTrail.w;
+  if (p.z < 0.0) { return vec4f(0.0); }
+  if (p.z < ${NEEDLE}.0 - .5) {
+    let d: f32 = p.y*p.y*U.uTrail.x;
+    let near: f32 = smoothstep(3.0, 13.0, distance(eye, trailAt(p.z, p.y)));
+    let h: f32 = wakeHash(p.z + 83.0);
+    let level: f32 = .03 + .52*h*h*h*h;
+    return vec4f(d, near*(1.0 - inside)*level, h, 0.0);
+  }
+  if (p.z > ${LINE}.0 - .5) {
+    let run: f32 = U.uTrail.y;
+    let h: f32 = wakeHash(p.z + 19.0);
+    let at: vec3f = lineAt(p.z, 0.0);
+    let shy: f32 = smoothstep(.03, .16, length(at.xy)/max(1.0, distance(at, eye)));
+    return vec4f((.12 + .88*h*h*h)*smoothstep(.0, .10, run)*(1.0 - smoothstep(.55, 1.05, run))*shy, .55 + .45*h, 0.0, 0.0);
+  }
+  let head: vec3f = needleAt(p.z, 0.0);
+  let phase: f32 = (head.z + 1500.0)/1700.0;
+  let h: f32 = wakeHash(p.z + 19.0);
+  let bright: f32 = step(.86, wakeHash(p.z + 57.0));
+  // Most stay quiet. None clutter the way ahead.
+  let level: f32 = .13 + .34*h*h + .75*bright;
+  let clear: f32 = smoothstep(.10, .42, length(head.xy)/max(1.0, distance(head, eye)));
+  return vec4f(level*smoothstep(.0, .3, phase)*clear*(1.0 - smoothstep(.96, 1.0, phase)), h, bright, 0.0);
+}
+fn wakeLight(uv: vec2f, tint: vec4f, kind: f32, gx: vec2f, gy: vec2f) -> vec4f {
   let time: f32 = U.uTime.x;
   let charge: f32 = U.uTime.y;
   let rush: f32 = U.uTime.z;
   let surge: f32 = U.uTime.w;
-  let inside: f32 = U.uFront.w;
-  if (p.z < 0.0) { return vec4f(1.0); }
-  let h: f32 = wakeHash(p.z + 19.0);
-  // Keep the way ahead open: nothing burns close around the vanishing point.
-  let iris: f32 = mix(.035, .16, inside);
-  if (p.z < ${HAZE_END}.0) {
-    let d: f32 = wakeReach(p.z, p.y);
-    let at: vec3f = wakeLine(p.z, d);
-    let sight: vec3f = normalize(at - eye);
-    let clear: f32 = smoothstep(iris*.45, iris*1.9, length(sight.xy) + step(0.0, sight.z));
-    let front: f32 = U.uFront.x;
-    let released: f32 = U.uFront.y;
-    // While charging, light runs in along the roots; under way it runs out.
-    let inbound: f32 = exp(-d*(.40 - .16*charge))*charge*(.35 + .9*wakeNoise(p.z*7.0 + d*.6 + time*9.0));
-    // Broken light racing aft, on strands that come and go.
-    let bead: f32 = smoothstep(.38, .96, wakeNoise(p.z*11.0 + d*.034 - time*(15.0 + 9.0*h)));
-    let life: f32 = smoothstep(.30, .72, wakeNoise(p.z*5.3 + time*(.5 + .5*h)));
-    let hold: f32 = mix(1.0, .04 + .62*life, U.uMore.x);
-    let run: f32 = (.07 + 1.5*bead)*hold*(1.0 - smoothstep(front - 9.0, front, d));
-    let lip: f32 = 2.6*surge*exp(-abs(front - d)*.16);
-    let open: f32 = smoothstep(released - 14.0, released, d);
-    let fade: f32 = (1.0 - smoothstep(.62, 1.0, p.y))*(.30 + .70*exp(-d*.030));
-    let near: f32 = smoothstep(2.0, 14.0, distance(eye, at))*clear;
-    let fine: f32 = min(1.0, (.55 + .95*pow(wakeHash(p.z + 3.0), 3.0))/1.25);
-    let bright: f32 = (.22 + 1.6*pow(h, 6.0))*fine*mix(1.0, .62*smoothstep(3.0, 30.0, d), inside);
-    if (p.z >= ${FILAMENTS}.0) {
-      // Soft streaked mist between the strands, violet to one side, teal to the other.
-      let roll: f32 = wakeNoise(p.z*3.7 + d*.018 - time*(2.2 + 2.0*h));
-      let mist: f32 = mix(.040, .022, inside)*roll*roll*smoothstep(.0, .12, p.y)*(1.0 - smoothstep(.35, 1.0, p.y));
-      let veil: vec3f = mix(vec3f(.30, .20, .95), vec3f(.08, .50, .88), smoothstep(-.5, .5, at.x/max(1.0, d*.5)));
-      return vec4f(veil, mist*near*open*(rush + 1.6*surge)*(1.0 - smoothstep(front - 9.0, front, d)));
-    }
-    let a: f32 = (inbound*1.3*(1.0 - rush) + (run + lip)*rush*open)*fade*near*bright;
-    let root: f32 = exp(-d*.085);
-    let cool: vec3f = mix(vec3f(.17, .36, 1.0), vec3f(.62, .86, 1.0), root);
-    let late: vec3f = mix(cool, vec3f(.44, .23, 1.0), smoothstep(26.0, 95.0, d)*.75);
-    // A few strands burn warm where the field sheds.
-    let warm: f32 = step(.88, wakeHash(p.z + 83.0))*smoothstep(12.0, 60.0, d);
-    return vec4f(mix(late, vec3f(1.0, .42, .16), warm)*(1.0 + 1.6*root), a);
-  }
-  let head: vec3f = needleAt(p.z, 0.0);
-  let phase: f32 = (head.z + 980.0)/1120.0;
-  let star: f32 = step(.9, wakeHash(p.z + 57.0));
-  let a: f32 = smoothstep(.0, .22, phase)*(1.0 - smoothstep(.93, 1.0, phase))
-    *(.08 + .26*h*h + 1.1*star)*rush*(.55 + .45*U.uDust.z)
-    *smoothstep(4.0, 40.0, length(head.xy - eye.xy));
-  // Each needle is a short spectrum, blue at its head.
-  let hue: vec3f = mix(vec3f(.55, .78, 1.0), mix(vec3f(.36, .42, 1.0), vec3f(1.0, .55, .34), step(.55, h)), p.y);
-  return vec4f(mix(hue, vec3f(1.0), .55*star*(1.0 - p.y)), a);
-}
-fn wakeLight(uv: vec2f, tint: vec4f, kind: f32) -> vec4f {
-  let charge: f32 = U.uTime.y;
-  let rush: f32 = U.uTime.z;
-  let surge: f32 = U.uTime.w;
-  let flare: f32 = U.uDust.w;
+  let flare: f32 = U.uDust.z;
   if (kind < 0.0) {
     let q: vec2f = vec2f(uv.x, uv.y*2.0 - 1.0);
     let r: f32 = length(q);
-    let power: f32 = 1.05*charge*(1.0 - .4*rush) + .62*rush + 3.6*surge + 4.2*flare;
-    let edge: f32 = 1.0 - smoothstep(.55, 1.0, r);
-    let core: f32 = exp(-r*r*(520.0 - 260.0*min(1.0, surge + flare)));
-    let halo: f32 = .20*exp(-r*11.0) + .055*exp(-r*4.2);
-    // Anamorphic line, thin and long, only when the light is strong.
-    let line: f32 = exp(-abs(q.y)*120.0 - abs(q.x)*3.6)*.34*min(1.0, charge);
-    let light: vec3f = vec3f(.80, .93, 1.0)*core*3.2 + vec3f(.20, .46, 1.0)*halo*2.1 + vec3f(.25, .55, 1.0)*line;
-    return vec4f(light, power*edge*(1.0 - .92*U.uFront.w));
+    let power: f32 = (.75*charge*charge*(1.0 - .75*rush) + .13*rush + 1.5*surge + .3*flare)*(1.0 - .9*U.uTrail.w);
+    // A hard point, a soft foot, and the faint cross a lens draws on it.
+    let core: f32 = 1.0/(1.0 + r*r*5200.0);
+    let foot: f32 = .020*exp(-r*5.5);
+    let blade: f32 = .05*exp(-abs(q.y)*85.0 - abs(q.x)*4.2);
+    return vec4f(vec3f(.80, .92, 1.0)*(core*3.4 + blade) + vec3f(.16, .42, .90)*foot, 1.0)*vec4f(vec3f(power*(1.0 - smoothstep(.65, 1.0, r))), 1.0);
   }
-  var along: f32 = 1.0;
-  if (kind >= ${HAZE_END}.0) { along = smoothstep(.0, .05, uv.y)*pow(1.0 - uv.y, 1.6)*1.5; }
-  return vec4f(tint.xyz*1.9, tint.w*along*exp(-uv.x*uv.x*3.4));
+  if (kind < ${FIBRE}.0 - .5) {
+    let across: f32 = exp(-uv.x*uv.x*4.5)*(1.0 - smoothstep(.75, 1.0, abs(uv.x)));
+    let root: f32 = exp(-tint.x*.9);
+    let fade: f32 = exp(-tint.x*.060)*(1.0 - smoothstep(.65, 1.0, uv.y));
+    return vec4f((vec3f(.050, .105, .260)*fade*.055 + vec3f(.40, .66, 1.0)*root*.10)*across*(tint.y/(.03 + .52*tint.z*tint.z*tint.z*tint.z))*(U.uTip.w + 1.1*surge), 1.0);
+  }
+  if (kind < ${NEEDLE}.0 - .5) {
+    // Current runs down each fibre in its own broken train.
+    let lane: f32 = kind*.1373;
+    let run: vec4f = noiseAt(vec2f(lane, tint.x*.0125 - time*1.15), vec2f(0.0, 0.0), vec2f(0.0, .004));
+    let fine: vec4f = noiseAt(vec2f(lane + .5, tint.x*.034 - time*2.3), vec2f(0.0, 0.0), vec2f(0.0, .008));
+    let pulse: f32 = .05 + 1.7*smoothstep(.46, .82, run.w)*(.10 + 1.25*fine.w*fine.w);
+    let across: f32 = exp(-uv.x*uv.x*3.2);
+    let hot: f32 = exp(-tint.x*.55);
+    let fade: f32 = exp(-tint.x*.036)*(1.0 - smoothstep(.55, 1.0, uv.y));
+    let tone: vec3f = mix(vec3f(.15, .27, .78), vec3f(.78, .91, 1.0), clamp(.70*hot + .75*tint.z*tint.z*pulse, 0.0, 1.0));
+    return vec4f(tone*tint.y*across*fade*(pulse + .9*hot)*(1.5*U.uTip.w + 1.3*surge), 1.0);
+  }
+  // A needle: a clean head that thins away for most of its length.
+  let along: f32 = smoothstep(.0, .05, uv.y)*(1.0 - uv.y)*(1.0 - uv.y);
+  if (kind > ${LINE}.0 - .5) {
+    return vec4f(mix(vec3f(.36, .60, 1.0), vec3f(.92, .97, 1.0), tint.x)*tint.x*along*exp(-uv.x*uv.x*3.2)*2.4, 1.0);
+  }
+  let wide: f32 = mix(1.0, 9.0, tint.z);
+  let thin: f32 = uv.x*wide;
+  let ends: f32 = (uv.y - .10)*3.4;
+  let halo: f32 = tint.z*.055*exp(-uv.x*uv.x*7.0 - ends*ends)*(1.0 - smoothstep(.8, 1.0, abs(uv.x)));
+  // Barely tinted: green, rose or plain white.
+  var tone: vec3f = mix(vec3f(.80, 1.0, .92), vec3f(1.0, .88, .90), step(.4, tint.y));
+  tone = mix(tone, vec3f(.84, .93, 1.0), step(.6, tint.y));
+  return vec4f((tone*along*exp(-thin*thin*3.2) + vec3f(.20, .46, 1.0)*halo)*tint.x*rush*2.3, 1.0);
 }
 `;
 
 /** What the voyage does to the sky, the lens and the seat (see transit.js). */
 export function voyageChannels(voyage, out) {
   const { glow, rush, surge, flare, pace } = voyage;
-  out.streak = .36 * rush * (.4 + .6 * pace) + .95 * surge;
-  out.aberr = .20 * rush * pace + .34 * surge - .10 * glow - .12 * flare;
-  out.doppler = .55 * rush * (.35 + .65 * pace);
-  out.blur = .10 * glow * glow + .09 * rush * (.4 + .6 * pace) + .22 * surge + .24 * flare;
-  out.fold = .16 * glow * glow + .10 * rush - .10 * surge;
-  out.flash = .26 * glow * glow * (1 - rush) + .10 * rush + 1.15 * surge + 1.25 * flare;
+  // The stars stretch for the length of the jump, then sink behind the veil.
+  const jump = surge * (1 - .55 * rush);
+  out.streak = .95 * jump;
+  out.aberr = .10 * rush * pace + .34 * surge - .08 * glow;
+  out.doppler = .22 * rush + .3 * jump;
+  out.sky = 1 - .34 * glow * glow * (1 - rush) - .80 * rush * (1 - .8 * jump);
+  out.blur = .05 * glow * glow + .03 * rush + .20 * surge + .08 * flare;
+  out.fold = .15 * glow * glow * (1 - rush) + .02 * rush;
+  out.flash = .30 * surge + .12 * flare;
   out.colorMix = 1;
-  out.fov = -2.2 * glow * (1 - rush) + rush * (7 + 5 * pace) + 9 * surge - 5 * flare;
-  out.kick = 1.7 * surge - 1.5 * flare;
+  out.fov = -2.6 * glow * (1 - rush) + rush * (6 + 6 * pace) + 10 * surge - 5 * flare;
+  out.kick = 1.8 * surge - 1.4 * flare;
   out.hull = Math.min(1, glow + rush + surge + flare);
 }
 
-export const WAKE_LAYOUT = [['uTime', 'vec4f'], ['uFront', 'vec4f'], ['uDust', 'vec4f'], ['uMore', 'vec4f']];
+export const WAKE_LAYOUT = [
+  ['uTime', 'vec4f'],   // seconds, charge, rush, surge
+  ['uTip', 'vec4f'],    // starboard wing tip, strength of the trails
+  ['uTrail', 'vec4f'],  // trail length, seconds since the jump, unused, in the cockpit
+  ['uDust', 'vec4f'],   // travel, needle length, flare, metres a pixel covers at one metre
+  ['uAhead', 'vec4f'],  // view direction, shared with the skin
+];
 
-export function createVoyageWake(layer) {
+/** hull: parts for the distance field, see voyage-shell.js. */
+export function createVoyageWake(hull) {
+  const shell = createVoyageShell(hull);
   const pos = [], indices = [];
-  function strip(id, rows) {
-    const base = pos.length / 3;
-    for (let j = 0; j <= rows; j++) {
-      pos.push(-1, j / rows, id, 1, j / rows, id);
-      if (j) indices.push(base + j * 2 - 2, base + j * 2 - 1, base + j * 2 + 1, base + j * 2 + 1, base + j * 2, base + j * 2 - 2);
+  function sheet(id, columns, rows, from = -1) {
+    const base = pos.length / 3, row = columns + 1;
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= columns; i++) {
+      pos.push(from + (1 - from) * i / columns, j / rows, id);
+      if (!i || !j) continue;
+      const b = base + j * row + i;
+      indices.push(b - row - 1, b - row, b, b, b - 1, b - row - 1);
     }
   }
-  strip(-1, 1);
-  for (let i = 0; i < HAZE_END; i++) strip(i, i < FILAMENTS ? 34 : 16);
-  for (let i = 0; i < NEEDLES; i++) strip(HAZE_END + i, 1);
+  sheet(-1, 1, 1);
+  for (let i = 0; i < BUNDLES; i++) sheet(i, 2, 24);
+  for (let i = 0; i < FIBRES; i++) sheet(FIBRE + i, 1, 128);
+  for (let i = 0; i < NEEDLES; i++) sheet(NEEDLE + i, 1, 1);
+  for (let i = 0; i < LINES; i++) sheet(LINE + i, 1, 1);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setIndex(indices);
-  const uniforms = Object.fromEntries(WAKE_LAYOUT.map(([name]) => [name, { value: new THREE.Vector4() }]));
-  const [time, front, dust, more] = WAKE_LAYOUT.map(([name]) => uniforms[name].value);
-  const common = 'uniform vec4 uTime, uFront, uDust, uMore; varying vec2 vAt; varying vec4 vTint; varying float vKind;\n' + toGLSL(wakeSource);
+  const uniforms = { uNoise: { value: voyageNoise() } };
+  for (const [name] of WAKE_LAYOUT) uniforms[name] = { value: new THREE.Vector4() };
+  uniforms.uAhead = shell.uniforms.uAhead;
+  const [time, tip, trail, dust] = WAKE_LAYOUT.map(([name]) => uniforms[name].value);
+  const common = `
+    ${layoutGLSL(WAKE_LAYOUT)}
+    uniform sampler2D uNoise;
+    varying vec2 vAt; varying vec4 vTint; varying float vKind;
+    vec4 noiseAt(vec2 uv, vec2 dx, vec2 dy) { return textureGrad(uNoise, uv, dx, dy); }
+    ${toGLSL(wakeSource).replaceAll('atan2(', 'atan(')}`;
   const material = new THREE.ShaderMaterial({
+    name: 'voyage wake',
     uniforms,
     vertexShader: common + `
       #include <common>
@@ -205,7 +243,7 @@ export function createVoyageWake(layer) {
       #include <logdepthbuf_pars_fragment>
       void main() {
         #include <logdepthbuf_fragment>
-        gl_FragColor = wakeLight(vAt, vTint, vKind);
+        gl_FragColor = wakeLight(vAt, vTint, vKind, dFdx(vAt), dFdy(vAt));
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });
@@ -215,25 +253,27 @@ export function createVoyageWake(layer) {
   mesh.name = 'Voyage wake';
   mesh.frustumCulled = mesh.visible = false;
   mesh.renderOrder = 9;
-  if (layer !== undefined) mesh.layers.set(layer);
-  let reach = 0, travel = 0, settled = 0;
+  let travel = 0, linger = 0, since = 9;
   return {
-    mesh,
-    /** voyage: the flight in progress or null. `pixel`: metres per pixel at one metre. */
-    update(dt, voyage, { pixel = .001, cockpit = false } = {}) {
-      const { glow = 0, rush = 0, surge = 0, flare = 0, flareAge = 10, pace = 0 } = voyage || {};
-      mesh.visible = Math.max(glow, rush, surge, flare) > .004;
-      if (!mesh.visible) { reach = 0; return; }
-      time.x = (time.x + dt) % 3600;
-      time.y = glow; time.z = rush; time.w = surge;
-      reach = rush > .001 ? Math.min(170, reach + dt * (90 + reach * 7)) : 0;
-      travel += dt * (700 + 3600 * pace) * rush;
-      front.set(reach, flareAge < 9 ? flareAge * 230 : 0, pixel, cockpit ? 1 : 0);
-      // The first seconds burn at full strength, then the wake settles.
-      settled = rush > .001 && surge < .05 ? settled + (1 - settled) * (1 - Math.exp(-dt * .9)) : 0;
-      more.x = settled;
-      dust.set(travel % 1e6, .15 + 1.15 * rush * (.35 + .65 * pace) + 1.1 * surge, pace, flare);
+    mesh, shell,
+    /** voyage: the flight in progress or null. `pixel`: metres per pixel at one metre. sweep: of the wings, degrees. */
+    update(dt, voyage, { pixel = .001, cockpit = false } = {}, sweep = 0) {
+      const { glow = 0, rush = 0, surge = 0, flare = 0, pace = 0 } = voyage || {};
+      // Fibres hang at the wing tips for a moment after the drive lets go.
+      linger = Math.max(rush, linger * Math.exp(-dt * (rush > linger ? 0 : 1.15)));
+      shell.update(dt, { glow, rush, surge, pace, linger });
+      mesh.visible = Math.max(glow, rush, surge, flare, linger - .012) > .004;
+      if (!mesh.visible) { linger = 0; since = 9; return; }
+      time.set((time.x + dt) % 3600, glow, rush, surge);
+      const a = THREE.MathUtils.degToRad(sweep), c = Math.cos(a), s = Math.sin(a);
+      // Pivot at (8.15, 3.1), tip 9.75 out and 7.3 back with the wing spread.
+      tip.set(8.15 + 9.75 * c - 7.3 * s, .86, 3.1 + 9.75 * s + 7.3 * c, linger);
+      if (surge > .001 && since > 3) since = 0;
+      since += dt;
+      trail.set(10 + 58 * linger, since, 0, cockpit ? 1 : 0);
+      travel += dt * (900 + 4200 * pace) * rush;
+      dust.set(travel % 1e7, .25 + .75 * rush * (.4 + .6 * pace) + .5 * surge, flare, pixel);
     },
-    dispose() { geometry.dispose(); material.dispose(); },
+    dispose() { geometry.dispose(); material.dispose(); shell.dispose(); },
   };
 }

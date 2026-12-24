@@ -232,6 +232,18 @@ export class Ship {
     this.introOffset = new THREE.Vector3();
   }
 
+  /** The plain hull with its wings swept, as the voyage drive's skin knows it. */
+  voyageHull() {
+    const { group, farHull, wings } = this.ext, parts = [], inverse = new THREE.Matrix4();
+    for (const wing of wings) wing.rotation.y = (wing.name.endsWith('port') ? 1 : -1) * THREE.MathUtils.degToRad(VACUUM_SWEEP_DEG);
+    group.updateWorldMatrix(true, true);
+    inverse.copy(group.matrixWorld).invert();
+    for (const root of [farHull, ...wings]) root.traverse((object) => {
+      if (object.isMesh && !object.material.transparent) parts.push({ geometry: object.geometry, matrix: inverse.clone().multiply(object.matrixWorld) });
+    });
+    return parts;
+  }
+
   /**
    * Build the hull, dress it with the baked-PBR material library, bake the
    * cavity shadow attribute over the finished assembly, and stand up the
@@ -264,7 +276,7 @@ export class Ship {
 
     this.flow = createFlightFlow();
     this.ext.group.add(this.flow.mesh);
-    this.wake = createVoyageWake();
+    this.wake = createVoyageWake(this.voyageHull());
     this.ext.group.add(this.wake.mesh);
     this.group.add(this.ext.group);
     this.group.add(this.int.group);
@@ -815,6 +827,12 @@ export class Ship {
       input.boost = this.engineBoostSmoothed;
       input.surge = this.engineSurge;
       input.air = this.airDensity ?? 0;
+      // The voyage drive carries the ship itself; the engines only glow, and kick once.
+      const voyage = this.lastInput?.voyage;
+      if (voyage?.phase === 'run') {
+        input.power = THREE.MathUtils.lerp(input.power, .34 + .9 * voyage.surge, voyage.rush);
+        input.boost *= 1 - voyage.rush * (1 - voyage.surge);
+      }
       input.parked = parked;
       input.deflectX = THREE.MathUtils.clamp(-((this.lookYaw ?? 0) * 14.0), -0.58, 0.58);
       input.deflectY = THREE.MathUtils.clamp(-((this.lookPitch ?? 0) * 12.0), -0.45, 0.45);
@@ -1232,7 +1250,7 @@ export class Ship {
     this.updateGear(dt);
     this.updateMotion(dt, state, state === 'warp' || warp > 0.05 || boost > 0.6);
     this.flow?.update(dt, state === 'space' ? flightInput : null, this.sweepAngle);
-    this.wake?.update(dt, state === 'space' ? flightInput?.voyage : null, flightInput?.lens);
+    this.wake?.update(dt, state === 'space' ? flightInput?.voyage : null, flightInput?.lens, this.sweepAngle);
     // the cabin probes are baked in ship space: turn them with the hull,
     // and publish live ship-up / ship-forward vectors for cockpit window light.
     shipAmbient.uShipUpWorld.value.set(0, 1, 0).applyQuaternion(this.group.quaternion);
