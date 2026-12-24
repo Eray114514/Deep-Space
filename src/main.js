@@ -1601,6 +1601,12 @@ async function buildOpeningRoots() {
 }
 await universe.buildHome({ deferRoots: parallelOpening });
 const firstRoots = parallelOpening ? buildOpeningRoots() : null;
+// Upload the very same immutable maps before the driver queue fills with
+// material programs. GroundPages.attach is idempotent on later compilation.
+function primeOpeningGround(planet) {
+  planet.terrainMaterial?.userData.wgslWorld?.ground?.attach(renderer.backend.device);
+}
+if (parallelOpening) for (const planet of universe.system.planets) primeOpeningGround(planet);
 universe.timeHours = celestialClock.hours;
 universe.system.updateCelestial(celestialClock.hours);
 const sceneRadiance = new SceneRadianceState(renderer, scene, universe, {
@@ -10594,6 +10600,7 @@ if (parallelOpening) {
 }
 while (universe.system && !universe.system.built && universe.system.planets.length < 3) {
   universe.system.buildNext({ deferRoots: parallelOpening });
+  if (parallelOpening) primeOpeningGround(universe.system.planets.at(-1));
   if (parallelOpening) await yieldOpening();
 }
 if (parallelOpening) await buildOpeningRoots();
