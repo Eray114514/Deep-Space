@@ -18,7 +18,7 @@ import { paintCell } from '../src/rock-paint.js';
 import { rockPlanet, rockSnapshot, scanOf } from '../src/rock-stream.js';
 import { RockHorizon } from '../src/rock-horizon.js';
 import { FarStones } from '../src/rock-distance.js';
-import { unpackTint } from '../src/rock-lanes.js';
+import { unpackGround, unpackTint } from '../src/rock-lanes.js';
 import { farRings, HAND, handAt, LOST, splitAt, TIERS } from '../src/rock-reach.js';
 import { discover } from '../src/vegetation/surface-cells.js';
 
@@ -94,7 +94,9 @@ for (const spec of system.bodies) {
         // (it leans as the ground does, and two lists of the valleys about it may differ in one that is all but out of reach)
         for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) assert.ok(Math.abs(same[k] - e[k]) < 1e-4, 'turned or sized otherwise');
         assert.equal(e[3], -Math.fround(rock.sight), 'seen as far as its size');
-        assert.equal(e[7], rock.soil, 'the soil it lies in'); assert.equal(e[11], Math.fround(rock.cover), 'its coat'); assert.equal(e[15], Math.fround(rock.bed), 'the ground under it');
+        assert.equal(e[7], rock.soil, 'the soil it lies in'); assert.equal(e[11], Math.fround(rock.cover), 'its coat');
+        // (packed in steps: what falls between two may come out as either)
+        const under = unpackGround(e[15]), lies = unpackGround(Math.fround(rock.bed)); assert.ok(under.every((v, k) => Math.abs(v - lies[k]) < (k ? 0.03 : 0.0015)), 'the ground under it');
         for (const [c, v] of [[r, rock.tint.r], [g, rock.tint.g], [b, rock.tint.b]]) assert.ok(Math.abs(Math.sqrt(c) - Math.sqrt(v * rock.shade)) < 0.0012, `colour ${c} for ${v * rock.shade}`);
         compared++;
       }
