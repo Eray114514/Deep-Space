@@ -13,7 +13,7 @@ import { MeshBuilder, meshWood } from '../src/vegetation/procgen/tree-mesh.js';
 import { LEAF_SLOTS, boughCells, createTreeAtlas, sprigCells } from '../src/vegetation/tree-atlas.js';
 import { LEAVES, LEAF_BLOCK, LEAF_CELL, LEAF_INSET, LEAF_SPRIGS } from '../src/vegetation/leaf-catalog.js';
 import { treeCylinder } from '../src/vegetation/tree-lod.js';
-import { KINDS } from '../src/vegetation/tree-country.js';
+import { KINDS, SNAG_KIND } from '../src/vegetation/tree-country.js';
 import { STANDS } from '../src/vegetation/tree-impostor.js';
 
 // a tree that serves more than one age has a place in the list of each
@@ -258,7 +258,8 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
       assert.ok(tris(sp.geometries.far) <= 1050, `${sp.name} far ${tris(sp.geometries.far)} triangles`);
 
       // The crown as seen from overhead, for whoever paints woodland.
-      assert.ok(sp.crown.radius > 1 && sp.crown.height > sp.crown.base && sp.crown.cover > 0.3 && sp.crown.cover <= 1,
+      // (what dead limbs a snag has left may reach less than a metre)
+      assert.ok(sp.crown.radius > (sp.kind === SNAG_KIND ? 0.5 : 1) && sp.crown.height > sp.crown.base && sp.crown.cover > 0.3 && sp.crown.cover <= 1,
         `${sp.name}: crown measurements ${JSON.stringify(sp.crown)}`);
       assert.ok(sp.crown.color.length === 3 && sp.crown.color.every((v) => v > 0 && v < 1), `${sp.name}: crown colour`);
     }

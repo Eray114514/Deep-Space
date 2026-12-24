@@ -2,6 +2,7 @@
 // one face is the matching cell of its neighbour, so anything gathered from a
 // block of cells reads the same from both sides of a cube edge.
 import { cubeFaces } from '../terrain-grid.js';
+import { unit } from './shape.js';
 
 const QUARTER = Math.PI / 4;
 const vec = () => ({ x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } });
@@ -134,4 +135,16 @@ export function rimNeighbours(n) {
     rims.set(n, table);
   }
   return table;
+}
+
+// Rock parts along its joints: the number of the block that a place is in, of a world cut into
+// `f` of them to its radius, and in _joint the block's middle.
+export const _joint = { x: 0, y: 0, z: 0 };
+export function joint(x, y, z, f, salt) {
+  const a = x * f, b = y * f, c = z * f, i = Math.floor(a - 0.5), j = Math.floor(b - 0.5), k = Math.floor(c - 0.5); let best = 1e9, own = 0;
+  for (let n = 0; n < 8; n++) {
+    const p = i + (n & 1), q = j + (n >> 1 & 1), r = k + (n >> 2), h = hash3(p * 8191 + q, r, salt), dx = p + 0.24 + 0.52 * unit(h) - a, dy = q + 0.24 + 0.52 * unit(h, 10) - b, dz = r + 0.24 + 0.52 * unit(h, 20) - c, d = dx * dx + dy * dy + dz * dz;
+    if (d < best) { best = d; own = h; _joint.x = (a + dx) / f; _joint.y = (b + dy) / f; _joint.z = (c + dz) / f; }
+  }
+  return hash3(own, 3, salt);
 }

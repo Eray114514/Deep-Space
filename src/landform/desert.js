@@ -30,7 +30,7 @@ export class Desert {
     const dry = this.floods > 0 ? this.valley(x, y, z, see) : 0, h = this.base.sample(x, y, z, see, out) - 240 * this.floods * dry, g = this.ground;
     g.rise = Math.max(0, h - this.base.floor); g.broad = Math.max(0, this.base.rise);
     const sand = this.dunes.sample(x, y, z, see, out ? this.mark : null, g);
-    if (out) { out.sand = this.mark.sand * (1 - 0.7 * dry); out.slip = this.mark.slip; out.rock *= 1 - out.sand; out.pale = Math.max(out.pale * (1 - out.sand), 0); out.green = out.green * (1 - out.sand) * (1 - dry); out.light = out.light + (this.mark.albedo - out.light) * out.sand; }
+    if (out) { out.sand = this.mark.sand * (1 - 0.7 * dry); out.slip = this.mark.slip; out.rock *= 1 - out.sand; out.fell *= 1 - out.sand; out.pale = Math.max(out.pale * (1 - out.sand), 0); out.green = out.green * (1 - out.sand) * (1 - dry); out.light = out.light + (this.mark.albedo - out.light) * out.sand; }
     return h + sand;
   }
 }

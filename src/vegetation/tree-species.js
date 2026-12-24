@@ -50,10 +50,13 @@ import { meshDress } from './procgen/trunk-dress.js';
 // water: what stands in any one place goes by its climate (./tree-country.js).
 const TYPE_TREES = {
   toxic: { veil: [.92, .37, .16], frond: [.08, .63, .84] },
-  exotic: { chalice: [.94, .46, .88], veil: [.06, .54, .12] },
+  exotic: { chalice: [.94, .46, .88], veil: [.06, .54, .12], [SNAG]: [SNAGS, SNAGS, SNAGS] },
 };
 // What grows under and between them beside hazel (./procgen/shrubs.js), and in the shade of a rainforest
 const UNDERGROWTH = ['maquis', 'thorn', 'heath', 'dune', 'reed'], RAIN_UNDERGROWTH = ['sapling', 'broadleaf'];
+// and under those of a strange world: cushions of hard leaves, and thorn, some of it all but dead.
+// The first stands in for hazel, which wants a mild wet wood.
+const STRANGE_UNDERGROWTH = [['maquis', 0], ['thorn', 0], ['maquis', 2], ['thorn', 1]];
 // what climbs its trees wears the leaf of its commonest
 const CLIMBER = 'fig';
 const DEFAULT_TREES = { oak: [0.6, 0.5, 0.3], spruce: [0.4, 0.5, 0.7] };
@@ -773,8 +776,11 @@ export function planTrees(planet, palette, { names: wanted = null, detail = null
   styles[SLOT_SHRUB] = speciesByName('bush').leaves.card;
   // (every world has shrubs, and theirs is one small sheet)
   weights[SLOT_SHRUB] = 1;
+  const slotFor = (card) => { let slot = styles.indexOf(card); if (slot < 0) { slot = styles.findIndex((style) => !style); if (slot < 0) slot = styles.length; styles[slot] = card; } weights[slot] = Math.max(weights[slot] ?? 0, 0.2); return slot; };
   // (the other kinds wear what the trees wear, or have one of the sheets that are left)
-  const brush = !temperate || wanted ? [] : [...UNDERGROWTH, ...(rain ? RAIN_UNDERGROWTH : [])].flatMap((name) => SPECIES[name].individuals.map((_, variant) => {
+  const strange = alien && !wanted ? STRANGE_UNDERGROWTH.map(([name, variant], k) => ({ key: k ? `${name}:${variant}` : 'bush', name, stage: 'tall', variant, seed: `${planet.seed}:tree-v3:${name}:${variant}`,
+    slot: slotFor(speciesByName(name, 'tall', variant).leaves.card), impostor: -1, bark: palette.trunk.toArray(), barkTint: 1, leaf: leafColorOf(name, k, palette, true).toArray() })) : null;
+  const brush = strange ? strange.slice(1) : !temperate || wanted ? [] : [...UNDERGROWTH, ...(rain ? RAIN_UNDERGROWTH : [])].flatMap((name) => SPECIES[name].individuals.map((_, variant) => {
     const { card } = speciesByName(name, 'tall', variant).leaves;
     let slot = styles.indexOf(card); if (slot < 0) { slot = styles.findIndex((style) => !style); if (slot < 0) throw new Error('more kinds of leaf than the atlas holds'); styles[slot] = card; weights[slot] = 0; }
     weights[slot] = Math.max(weights[slot], 0.2);
@@ -784,7 +790,7 @@ export function planTrees(planet, palette, { names: wanted = null, detail = null
   const first = kinds.filter((kind) => kind && !kind.rain).sort((a, b) => b.share[0] - a.share[0]).slice(0, 2);
   const plan = { seed: planet.seed, kinds, styles, weights, first, brush, rain: rain ? { canopy: palette.crownRain } : null,
     climber: rain ? { slot: styles.indexOf(CLIMBER), card: CLIMBER, leaf: leafColorOf('climber', 0, palette, alien).toArray() } : null };
-  const shrub = { key: 'bush', name: 'bush', stage: 'tall', seed: planet.seed + ':tree-v3:bush', slot: SLOT_SHRUB, impostor: -1, bark: palette.trunk.toArray(), barkTint: 1,
+  const shrub = strange ? strange[0] : { key: 'bush', name: 'bush', stage: 'tall', seed: planet.seed + ':tree-v3:bush', slot: SLOT_SHRUB, impostor: -1, bark: palette.trunk.toArray(), barkTint: 1,
     leaf: lift(palette.canopy.clone().lerp(palette.canopy2, 0.45).offsetHSL(-0.01, -0.05, 0), 0.125).toArray() };
   const orders = [shrub, ...first.map((kind) => orderOf(plan, kind, 0, 'tall', 0))];
   if (detail === 'full' || detail === 'lean') for (const kind of kinds) if (kind) for (const { group, stage, life } of rosterOf(kind, detail)) orders.push(orderOf(plan, kind, group, stage, life));
