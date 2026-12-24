@@ -48,7 +48,7 @@ fn yawBird(p: vec3f,a: f32) -> vec3f {
   let uv = i.surface.yz;
   let flight = smoothstep(0.0,1.0,spread);
   let species = i32(U.head.w);
-  let stance = select(-0.307,-0.063,species==3)*(1.0-flight);
+  let stance = select(-0.259,-0.063,species==3)*(1.0-flight);
   let head = U.head.xyz + vec3f(0.0,-0.105,0.065)*flight;
   if (tag >= 16.0) {
     let side = sign(p.x);
@@ -84,7 +84,7 @@ fn yawBird(p: vec3f,a: f32) -> vec3f {
     }
     if (species==4 && tag>=17.0 && tag<19.0) { color+=vec3f(0.34)*smoothstep(0.68,0.99,abs(uv.x)); }
     n = mix(normalize(vec3f(side,9.0*(i.folded.y-0.01),0.0)),vec3f(-side*sin(wrist),cos(wrist),0.0),spread);
-    if (tag==20.0) { n=mix(normalize(vec3f(i.folded.x,i.folded.y-0.01,0.34*i.folded.z)),n,spread); }
+    if (tag>=20.0) { n=mix(normalize(vec3f(i.folded.x,i.folded.y-0.01,0.34*i.folded.z)),n,spread); }
   } else if (tag==15.0) {
     let fan = 0.71+flight*(0.45+abs(bank)*0.82+0.82*legs);
     p.x *= fan;
@@ -155,14 +155,14 @@ fn grain(p: vec2f) -> f32 {
   if (i.transition<0.0 && threshold>=-i.transition) { discard; }
   let tag = i.part;
   let uv = i.surface.yz;
-  let vane = tag>=15.0 && tag!=16.0 && tag<20.0;
+  let vane = tag>=15.0 && tag!=16.0 && tag!=20.0;
   let view = normalize(i.eye);
   let faceNormal = normalize(cross(dpdx(i.eye),dpdy(i.eye)));
   var normal = normalize(i.n);
-  if (tag>=8.0 && tag!=15.0) { normal=faceNormal; }
-  if (tag>=16.0 && tag<20.0) {
+  if (tag>=8.0 && tag<15.0) { normal=faceNormal; }
+  if (tag>=16.0) {
     let back = select(-1.0,1.0,dot(faceNormal,view)>0.0);
-    normal = normalize(faceNormal*back + 0.72*normal*select(-1.0,1.0,dot(normal,view)>0.0));
+    normal = normalize(faceNormal*back + select(0.82,2.4,tag>=20.0)*normal*select(-1.0,1.0,dot(normal,view)>0.0));
   }
   normal *= select(-1.0,1.0,dot(normal,view)>0.0);
   var color = i.color.rgb;
@@ -174,7 +174,9 @@ fn grain(p: vec2f) -> f32 {
   var translucent = 0.0;
   if (vane) {
     let edge = smoothstep(0.69,1.0,abs(uv.x));
-    color *= 0.84+0.16*smoothstep(0.03,0.72,uv.y)+0.14*shaft*(1.0-uv.y)+0.055*barb*close;
+    let fine=select(1.0,0.77+0.21*uv.y+0.058*smoothstep(0.87,1.0,uv.y),tag==21.0);
+    color *= fine*(0.78+0.22*smoothstep(0.03,0.72,uv.y)+0.17*shaft*(1.0-uv.y)+0.073*barb*close);
+    if (tag==21.0) { color*=1.0+0.082*smoothstep(0.85,1.0,abs(uv.x)); }
     translucent = 0.08+0.44*edge+0.16*smoothstep(0.84,1.0,uv.y);
     if (abs(uv.x) > 0.974+0.022*barb) { discard; }
   } else if (tag<=2.0) {
@@ -182,7 +184,9 @@ fn grain(p: vec2f) -> f32 {
     let filaments = coord.x*9.0+1.6*sin(coord.y*2.7+coord.x);
     let fiber = grain(floor(vec2f(filaments,coord.y*1.6)));
     let scallop = fract(coord.y + grain(floor(coord.xx*0.23)));
-    color *= 0.97 + close*(0.1*(fiber-0.5)+0.048*scallop);
+    let pennant=fract(uv.x*38.0+0.31*floor(uv.y*29.0))-0.5;
+    let rim=fract(uv.y*29.0-pennant*pennant+0.038*barb);
+    color *= 0.925 + close*(0.111*(fiber-0.5)+0.09*scallop+0.075*rim);
     let socket = length((abs(i.local)-vec3f(0.045,0.165,0.186))*vec3f(1.0,1.3,0.67));
     color *= 0.51+0.49*smoothstep(0.006,0.016,socket);
   }
@@ -209,6 +213,13 @@ fn grain(p: vec2f) -> f32 {
       if (abs(dp.y-0.013-dp.z*0.135)<0.007+rag+0.002*cos(uv.x*38.0) && dp.z> -0.075) { color=vec3f(0.009,0.015,0.032); }
       if (dp.y>0.043+rag+0.10*dp.z) { color=vec3f(0.042,0.154,0.371); }
     }
+  }
+  if (species==0 && tag==4.0) {
+    let spot=length((i.local.yz-vec2f(-0.016,0.104))*vec2f(138.0,107.0));
+    color=mix(color,vec3f(0.72,0.042,0.009),1.0-smoothstep(0.71,1.2,spot));
+  }
+  if (tag>=8.0 && tag<14.0) {
+    color*=0.91+0.09*cos(i.local.y*1670.0)+0.104*grain(floor(i.local.yz*1210.0));
   }
   if (species==4 && tag==19.0 && uv.y>0.85) { color=vec3f(0.76); }
   if (species==3 && tag>=3.0 && tag<=4.0 && uv.y>0.9) { color=vec3f(0.048,0.031,0.024); }
@@ -240,7 +251,7 @@ fn grain(p: vec2f) -> f32 {
     let h = saturate(dot(normal,normalize(view+sun.direction)));
     specular += shade*sun.color*select(0.013*pow(h,14.0),0.78*pow(h,180.0),eye);
   }
-  if (eye) { specular += vec3f(0.048,0.055,0.07)*smoothstep(0.16,0.52,normal.y)+vec3f(0.12,0.16,0.19)*pow(1.0-saturate(dot(view,normal)),2.0); }
+  if (eye) { specular += vec3f(0.85)*exp(-160.0*dot(normal.xy-vec2f(0.23,0.34),normal.xy-vec2f(0.23,0.34))) + vec3f(0.048,0.055,0.07)*smoothstep(0.16,0.52,normal.y)+vec3f(0.12,0.16,0.19)*pow(1.0-saturate(dot(view,normal)),2.0); }
   let ao = mix(0.76,1.0,smoothstep(-0.085,0.05,i.local.y));
   let rgb = applyFog(color*light*ao*RECIPROCAL_PI+specular,i.eye.z);
   return vec4f(rgb*i.color.a,i.color.a);

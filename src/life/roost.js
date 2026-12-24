@@ -17,7 +17,7 @@ export function stepAt(n, side) {
 }
 
 export function roostPose(age, stay, threat = null) {
-  const take = threat === null ? age-stay : age-threat;
+  const take = threat === null ? age-stay : age-threat-0.44;
   const arrive = max(0,-age);
   const depart = max(0,take);
   const walking = min(7,max(0,((threat === null ? age : min(age,threat))-4)/0.38));
@@ -60,10 +60,14 @@ function site(p,s) {
   const a = rand()*tau;
   s.dir = s.east.clone().multiplyScalar(cos(a)).addScaledVector(s.north,sin(a));
   s.origin = s.axis.clone().multiplyScalar(p.R+s.top);
-  const height = d => p.height(q.copy(s.origin).addScaledVector(s.dir,d).normalize())-s.top;
+  const delta = point => {
+    const h = p.height(point.normalize())-s.top;
+    return s.swim ? max(0,h) : h;
+  };
+  const height = d => delta(q.copy(s.origin).addScaledVector(s.dir,d));
   s.slope = height(0.63)/0.63;
   const cross = q.crossVectors(s.axis,s.dir).normalize().multiplyScalar(0.15).add(s.origin);
-  s.bank = (p.height(cross.normalize())-s.top)/0.15;
+  s.bank = delta(cross)/0.15;
   if (abs(s.bank)>0.13 || abs(s.slope)>0.105 || abs(height(0.31)-s.slope*0.31)>0.01) return;
   for (const d of [-26,-11,-4,4,11,26]) if (height(d) > 0.18*abs(d)) return;
   s.stay = 34+rand()*22;
@@ -75,7 +79,7 @@ function site(p,s) {
 
 export class Roost {
   constructor() {
-    this.patches = new Patches('strand',17,39,site);
+    this.patches = new Patches('strand',17,51,site);
   }
 
   update(f, visibility, models) {
@@ -84,8 +88,22 @@ export class Roost {
       const model = models[s.kind], size = model.spec.size;
       pos.subVectors(s.origin,f.eye);
       const distance = pos.length();
-      const range = s.kind===4 ? 16 : 39;
+      const range = s.kind===4 ? 51-28*ramp(0.23,0.54,f.focal) : 51;
       if (distance>=range) continue;
+      // Test the whole approach corridor before a bird comes into view.
+      // Checking just its current centre would make it blink at trunks.
+      if (s.wood>0.14 && f.treesNear && s.clear===undefined) {
+        s.clear = true;
+        for (const tree of f.treesNear(f.p,s.origin,23)) {
+          q.subVectors(tree.root,s.origin);
+          const z = q.dot(s.dir), y = q.dot(s.axis);
+          if (abs(z)>16) continue;
+          const across = q.addScaledVector(s.dir,-z).addScaledVector(s.axis,-y).length();
+          const radius = 0.62*abs(z)+1>y+tree.base*tree.height ? tree.crown : tree.radius;
+          if (across<radius+size*0.64) { s.clear=false; break; }
+        }
+      }
+      if (s.clear===false) continue;
       const t = f.t+s.phase, cycle = floor((t+6)/s.period);
       const age = t-cycle*s.period;
       if (s.cycle!==cycle || f.dt<0 || f.dt>0.75) {
@@ -103,13 +121,14 @@ export class Roost {
       const walk = max(0,min(0.62,m.along));
       const along = walk*size+(m.along-walk)*(s.kind===4 ? 0.5 : 1);
       const lift = s.slope*walk*size;
+      const feet = size*(s.kind===3 ? -0.094 : s.kind===4 ? -0.025 : 0);
       const body = s.swim ? 0.046+0.009*sin(f.t*2.7+s.phase) : 0.202;
-      const height = body*size+(m.high-0.202)*(s.kind===4 && flight>0 ? 1.65 : 1);
-      pos.addScaledVector(s.dir,along).addScaledVector(s.axis,height+lift);
+      const height = body*size+(m.high-0.202)*(size+flight*((s.kind===4 ? 1.65 : 1)-size));
+      pos.addScaledVector(s.dir,along).addScaledVector(s.axis,height+lift+feet*s.slope);
       if (!f.sees(pos,size*1.1) || (f.hasShip && f.ship.distanceTo(pos)<14)) continue;
       forward.copy(s.dir).addScaledVector(s.axis,m.tilt).normalize();
       const cadence = s.kind===4 ? 2.82 : s.kind===3 ? 1.54 : 1;
-      model.emit(pos,size,forward,0,(m.phase*cadence)%tau,m.beat,m.wing,alpha,s.swim ? 0 : m.legs,m.yaw,m.pitch,
+      model.emit(pos,size,forward,0,(m.phase*cadence)%tau,m.beat,m.wing,alpha,s.swim ? ramp(0,0.18,flight)*m.legs : m.legs,m.yaw,m.pitch,
         m.lz,m.ly+m.lz*s.slope-0.037*s.bank,m.rz,m.ry+m.rz*s.slope+0.037*s.bank);
     }
   }
