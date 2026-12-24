@@ -32,8 +32,10 @@ export function applyPaint(field, paint) {
 function groundAt(field, up, height, slope, out) {
   if (field.landform) return landColourAt(field, up, Math.max(height, field.seaLevel), slope, out);
   if (field.bare) {
-    const soil = field.soilAt(up, 60), { pal } = field;
+    const { sheds } = field.bare, soil = field.soilAt(up, sheds ? 1500 : 60), { pal } = field;
     field.bare.colour(soil, out);
+    // what broke from a bed or a flow has its colour, a shade deeper than the dust on it
+    if (sheds) return out.multiplyScalar(1 - 0.16 * smoothstep(pal.slopeLo, pal.slopeHi, slope));
     return out.lerp(field.bare.spec.form === 'ice' && soil.rock < 0.3 ? pal.ice : pal.rock, smoothstep(pal.slopeLo, pal.slopeHi, slope));
   }
   field.colorAt(up, height, slope, 60, out);
@@ -88,15 +90,16 @@ export const LIFELESS = new Set(['barren', 'ice', 'lava', 'desert', 'toxic']);
 
 export const BLEACHED = 0.17;   // stone that has lain in the sun is no darker than this
 export const WASHED = 0.25;     // and small stones the rain keeps clean, paler still
+const CHARRED = 0.028;          // clinker is as black as the flow it lies on
 // What brings a scan to the colour of the local bedrock, bleached where that
 // is dark. Each keeps a little of its own: no two stones of one hillside are
 // quite alike.
 export function stoneTint({ role, wood, flat, mean }, rock, out, bleached = BLEACHED, lifeless = false) {
   if (role === 'snow') return out.setRGB(1, 1, 1);
-  const have = luma(mean), bed = Math.max(0.05, luma(rock)), want = Math.max(bed, Math.min(bed * 1.7, bleached)), keep = flat ? 0.1 : 0.26;
+  const have = luma(mean), burnt = bleached === CHARRED, bed = Math.max(burnt ? 0.012 : 0.05, luma(rock)), want = Math.max(bed, Math.min(bed * 1.7, bleached)), keep = burnt ? 0 : flat || lifeless ? 0.1 : 0.26;
   // rotting wood is dark in a scan and darker in a wood's shade: a little of the way up
   if (wood) return out.setScalar(1 + (Math.min(1.9, Math.max(1, 0.1 / have)) - 1) * 0.6);
-  const level = Math.min(5, Math.max(0.35, want / have)) ** (1 - keep * 0.6);
+  const level = Math.min(lifeless ? 12 : 5, Math.max(burnt ? 0.05 : 0.35, want / have)) ** (1 - keep * 0.6);
   const hue = (k) => Math.min(2.2, Math.max(0.45, (0.7 * rock[k] / bed + 0.3) / (mean[k] / have))) ** (lifeless ? 1 : 1 - keep);
   return out.setRGB(hue('r'), hue('g'), hue('b')).multiplyScalar(level);
 }
@@ -121,7 +124,7 @@ export function paintCell(field, rocks, meanOf) {
       brokenFrom(field, rock.up, height, _bed);
     }
     rock.soil = soil;
-    stoneTint(rock.asset, _bed, rock.tint ??= new Color(), BLEACHED, LIFELESS.has(field.type));
+    stoneTint(rock.asset, _bed, rock.tint ??= new Color(), field.bare?.spec.form === 'lava' ? CHARRED : BLEACHED, LIFELESS.has(field.type));
   }
   return rocks;
 }

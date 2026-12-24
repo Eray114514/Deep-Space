@@ -1,6 +1,7 @@
 // Identical seed, terrain and contact arithmetic in the worker and the foreground.
 // Use three.core directly because module workers have no document import map.
 import * as THREE from '../../vendor/three.core.js';
+import { colonyAt, standAt } from './mineral-stands.js';
 import { direction, mixBits } from './cell-grid.js';
 import { riverBank, rootedAt, WADES } from './river-bank.js';
 import { blowdown } from './woodland-pattern.js';
@@ -150,7 +151,7 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
   if (cell.steep!==undefined) return scrubRoots(planet,cell,stride,shrubDensity ?? SCRUB_DENSITY);
   const exact=wood || shrub;
   const n=exact ? stride : GRASS_GRID+1;
-  const contact=new Float32Array(n*n);
+  const contact=new Float32Array(n*n), tops=planet.bare && !exact ? new Float32Array(n*n) : null;
   // Match the f32 rejection in vegetation-placement-wgsl before querying
   // terrain. Empty lanes still own their slot, but need no root height.
   const threshold=shrub && shrubDensity!=null ? Math.fround(cell.data[11]*Math.fround(shrubDensity)) : 1;
@@ -171,8 +172,19 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
     // (a trunk stands clear of what a river floods, but close to the edge of a bank)
     const beside=planet.landform ? planet.groundAt(soilDirection) : null, bank=beside ? beside.river : 9, beach=planet.hasLiquid ? h-planet.seaLevel : 9;
     if (!wood) h-=4*(1-ramp(-0.2,0.7,bank)*ramp(0,0.5,beach));
+    // (nor out of the bare rock of a cliff)
+    if (tops) tops[lane]=h;
+    if (!wood && planet.bare) h-=4*ramp(0.27,0.36,planet.soilAt(soilDirection,planet.fullMaxFreq).rock);
     const swamp=wood && beside?.marsh>0.5;
     contact[lane]=wood ? (swamp ? beside.rel<-WADES[0] || beach<0.3 : beach<0.45 || (beside?.carr>0.5 ? beside.rel<0.15 : bank<0.5 || beside?.rel<0.8)) ? DROWNED : planet.R+h-r-(swamp ? rootedAt(beside.marsh,beside.rel) : 0.25) : shrub ? scrubFoot(planet.R+h-r,0.2) : planet.R+h-r;
+  }
+  // What is too steep for sand is drawn as rock as well (bare-ground-wgsl.js)
+  if (tops) {
+    const d=cell.data, across=Math.hypot(d[4],d[5],d[6])/GRASS_GRID, down=Math.hypot(d[8],d[9],d[10])/GRASS_GRID, last=GRASS_GRID;
+    for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
+      const a=Math.max(0,i-1), b=Math.min(last,i+1), e=Math.max(0,j-1), f=Math.min(last,j+1);
+      contact[j*n+i]-=4*ramp(0.72,0.98,Math.hypot((tops[j*n+b]-tops[j*n+a])/((b-a)*across),(tops[f*n+i]-tops[e*n+i])/((f-e)*down)));
+    }
   }
   return contact;
 }
@@ -324,20 +336,30 @@ export function describe(p,cell,field) {
     treeDensity=WOOD*Math.min(1,0.45+cover);
     openDensity=inside<places ? 0.35*openCover/(places-inside) : 0;
   } else if (mineral!==null) {
-    // Narrow colonies at mineral outcrops, a sparse halo on either side.
-    // A wide, irregular field breaks the grid of isolated individuals.
-    const f=p.R/(biome==='slime' ? 209 : 127);
-    const band=p.nC.noise(centre.x*f+4,centre.y*f-17,centre.z*f);
-    const branches=p.nD.noise(centre.x*f*3.1,centre.y*f*3.1,centre.z*f*3.1);
-    const colony=1-ramp(.025,.31,Math.abs(band+.25*branches+.32*(mineral-.46)));
-    openDensity=treeDensity*(.14+3.46*colony);
-    cover=colony;
+    // Narrow colonies at mineral outcrops, close stands in them, and round
+    // about only here and there a tree by itself.
+    // None roots in a cliff, nor in what still falls from it.
+    let inside=0, stand=0;
+    const cliff=Boolean(p.bare) && p.soilAt(centre,p.fullMaxFreq).near;
+    groveLow=groveHigh=0;
+    for (let lane=0;lane<TREE_LANES*TREE_LANES;lane++) {
+      const laneSeed=plantSeed(seed,lane,1);
+      direction(face,x+(lane%TREE_LANES+randomLane(laneSeed,1))/TREE_LANES,
+        y+(Math.floor(lane/TREE_LANES)+randomLane(laneSeed,2))/TREE_LANES,n,dir);
+      const c=standAt(p,dir,mineral);
+      if (c<=.12+.5*randomLane(laneSeed,9)) continue;
+      if (cliff) { const soil=p.soilAt(dir,p.fullMaxFreq); if (soil.rock>.3 || soil.fell>.12) continue; }
+      inside++; stand+=c;
+      if (lane<32) groveLow=(groveLow|1<<lane)>>>0; else groveHigh|=1<<lane-32;
+    }
+    cover=inside ? stand/inside : 0;
+    openDensity=treeDensity*(.10+.55*colonyAt(p,centre,mineral)); treeDensity=.84;
   } else if (wood) openDensity=treeDensity;
   // Open country carries isolated trees. Sample their occurrence before
   // requesting four terrain heights, preserving expected coverage.
   if (wood && openDensity<OPEN_LEAST) openDensity=mixBits(seed^0x9a42d4c3)/4294967296<openDensity/OPEN_LEAST ? OPEN_LEAST : 0;
-  if (wood && !(temperate ? groveLow || groveHigh || openDensity : openDensity)) return null;
-  if (wood && !temperate) treeDensity=openDensity;
+  if (wood && !(temperate || mineral!==null ? groveLow || groveHigh || openDensity : openDensity)) return null;
+  if (wood && !temperate && mineral===null) treeDensity=openDensity;
   if (!wood && temperate) treeDensity=0.62*cover;
   for (let j=0;j<4;j++) {
     const height=cornerHeight(field,p,face,x+(j&1),y+(j>>1),n,corners[j]);
@@ -394,6 +416,8 @@ export function describe(p,cell,field) {
       data[11]*=1+1.6*bank*ramp(-0.55,-0.18,p.landMoisture(centre));
     }
     data[11]*=0.12+2.1*t*t*(3-2*t);
+    // On a strange world it crowds under the trees and about them.
+    if (biome==='slime' || biome==='weird') data[11]*=.45+3.2*standAt(p,centre,p.mineralBloom(centre,h,p.fullMaxFreq));
     if (temperate) {
       const cover = p.woodlandCover(centre,p.landT(h),p.landMoisture(centre),p.fullMaxFreq);
       data[11] *= 1+1.7*ramp(.04,.29,cover)*(1-ramp(.45,.72,cover));

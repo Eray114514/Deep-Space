@@ -464,6 +464,9 @@ export class Planet extends TerrainHeightField {
     this.orbitPrewarmRadiusRatio = 1.75;
     this.freqAtLevel = (lvl) => Math.min(this.fullMaxFreq,
       0.4 * this.gridCellsAtLevel(lvl) * Math.pow(2, lvl) / (Math.PI / 2));
+    // Broken lava and jointed beds have relief finer than the finest cells. Only the light
+    // shows it: feet, stones and trees stand on what is drawn.
+    if (this.bare) this.fullMaxFreq = this.freqAtLevel(this.maxLevel);
     // Keep the 3.6–9 m centre ladder, while bounding off-axis near-field rings
     // (< ~110 m cells) to the 62-degree flight view. Scaling the mid-altitude
     // cutoff by physical cell size (~110 m: level 8 on 1,200 km, level 10 on
@@ -713,8 +716,8 @@ export class Planet extends TerrainHeightField {
         }
         break;
       case 'lava':
-        p.land = stops([[0, J('#221b1d')], [0.3, J('#392c2e')], [0.6, J('#4a3a36')], [1, J('#5d4a40')]]);
-        p.rock = J('#2b2225'); p.ember = col('#ff5a16');
+        p.land = stops([[0, J('#1f1c1d')], [0.3, J('#332e2f')], [0.6, J('#443d3b')], [1, J('#59504a')]]);
+        p.rock = J('#282526'); p.ember = col('#ff5a16');
         break;
       case 'barren':
         p.land = stops([[0, J('#8f8b84')], [0.35, J('#79746d')], [0.65, J('#99948b')], [1, J('#67625b')]]);

@@ -1,7 +1,7 @@
 // Volcanic ground. Broad shields with nested collapse pits, tongues of lava of
 // every size laid over one another down the slope, cinder cones and gaping
 // cracks along the vents. The youngest tongues glow through their crust.
-import { hash3, locate } from './lattice.js';
+import { _joint, hash3, joint, locate } from './lattice.js';
 import { Bed, Nearby, REACH, turned } from './bed.js';
 import { createCraters } from './craters.js';
 import { grain } from './grain.js';
@@ -45,6 +45,21 @@ const plates = (x, y, z, key) => {
   }
   return Math.sqrt(second) - Math.sqrt(first);
 };
+// The ground about p in bodies of a unit each, one to every unit of ground: what `shape`
+// makes of the distance along it to each (east and north) and of the body's number, at its highest.
+const bodies = (x, y, z, f, key, shape) => {
+  const a = x * f, b = y * f, c = z * f, i = Math.floor(a - 0.5), j = Math.floor(b - 0.5), k = Math.floor(c - 0.5); let top = 0;
+  const g = Math.sqrt(x * x + z * z) + 1e-9;
+  for (let n = 0; n < 8; n++) {
+    const p = i + (n & 1), r = j + (n >> 1 & 1), t = k + (n >> 2), h = hash3(p + 1619 * t, r - 971 * t, key), px = p + 0.24 + 0.52 * unit(h), py = r + 0.24 + 0.52 * unit(h, 10), pz = t + 0.24 + 0.52 * unit(h, 20);
+    if (Math.abs(Math.sqrt(px * px + py * py + pz * pz) - f) > 0.5) continue;    // (those within half a unit of the ground)
+    const dx = a - px, dy = b - py, dz = c - pz, up = dx * x + dy * y + dz * z, d = dx * dx + dy * dy + dz * dz - up * up;
+    if (d < 0.55) top = Math.max(top, shape(d, (dz * x - dx * z) / g, dy * g - (dx * x + dz * z) * y / g, hash3(h, 7, key)));
+  }
+  return top;
+};
+// A lobe that swelled and stopped: steep at its edge, flat on top.
+const lobe = (d, u, v, n) => { const r = 0.42 + 0.31 * unit(n), t = d / (r * r); return t >= 1 ? 0 : (0.35 + 0.65 * unit(n, 10)) * Math.pow(1 - t, 0.45); };
 // Light from the seams of a crust on moving lava: plates in plates, down to
 // those of a few metres; blurred where they are too fine to see.
 const seams = (u, v, key, f, finest, see) => {
@@ -96,6 +111,7 @@ export class Lava {
     if (o.flows > 0) for (let k = 0, size = 230000; size > 200; k++, size /= 3) add(size, size > 6000 ? 6 : 3, k, this.tongue);
     if (o.cracks > 0) for (const size of [60000, 17000]) add(size, 2, size, this.crack, 56);
     if (o.cones > 0) for (const size of [16000, 5000]) add(size, 2, size, this.cone, 790);
+    this.shed = {};                               // what lies fallen at the edges of the flows, as in strata.js
     this.at = {}; this.mark = {}; this.slope = new Float64Array(3);
   }
 
@@ -268,10 +284,20 @@ export class Lava {
     let edge = wide * (1 + 0.32 * grain(run * 0.9, q * 1.4, key + 1)) - (nose > 0 ? Math.sqrt(q * q + nose * nose) : Math.abs(q));
     if (fine > 0 && edge < 0.15 * wide + 2.4 * thick / (half * R)) edge += fine * wide *
       (0.12 * grain(run * 3.1, q * 2.7, key + 2) + 0.03 * grain(run * 8.3, q * 7.9, key + 3));
+    const metres = half * R, blocky = a[w + ROUGH], shed = this.shed; let reach = edge * metres;
+    if (reach < 4 * thick + 12 && reach > -4 * thick - 12) {
+      for (let k = 0, size = 4.2 * thick; k < 2; k++, size /= 2.7) { const near = admit(R / size, see); if (!near) break; reach += near * 0.30 * size * grain(u * R / size, v * R / size, key + 14 + k); }
+      // a torn crust stands in blocks along its joints, one further out than the next; the other in toes
+      // (those too narrow for the cells of the mesh would fold it like a curtain)
+      const near = admit(R / 11, see), slim = admit(R / 4.4, see), size = Math.min(1, thick / 9); if (near) reach += near * size * (blocky ? 9 * (unit(joint(Q[PX], Q[PY], Q[PZ], R / 10, 401)) - 0.5) + (slim && 4 * slim * (unit(joint(Q[PX], Q[PY], Q[PZ], R / 4.4, 409)) - 0.5)) : 7 * bodies(Q[PX], Q[PY], Q[PZ], R / 15, 419, lobe) - 2.5);
+      if (thick > 3 && reach > -50) shed.near = true;
+    }
+    edge = reach / metres;
     if (edge <= 0) return;
-    const x = edge * half * R / (1.9 * thick), rise = (x >= 1 ? 1 : x * (2 - x)) * from, ran = (1 - smooth(0.1, 0.62, s)) * from, hot = colour && a[w + HEAT] > 0,
+    const x = reach / (mix(1.6, 1.15, blocky) * thick), rise = (x >= 1 ? 1 : x * (2 - x)) * from, ran = (1 - smooth(0.1, 0.62, s)) * from, hot = colour && a[w + HEAT] > 0,
       lean = Math.max(1, half * R / 2200);
     const open = ran > 0 || hot ? Math.abs(q + 0.12 * grain(run * 0.7, 5.5, key + 4) + (lean > 1 ? 0.5 / lean * grain(run * 0.35 * lean, 7.5, key + 12) : 0)) / wide * lean : 1;
+    if (x >= 1.15) shed.over = Math.min(shed.over, a[w + AGE]); else if (thick > 3 && a[w + AGE] < shed.age) { shed.age = a[w + AGE]; shed.fell = (0.45 + 0.4 * blocky) * smooth(1.15, 0.8, x) * from; shed.low = clamp(1 - x); shed.heap = thick; }
     let h = rise;
     if (ran > 0 && fine > 0 && open < 0.62) h += fine * ran * rise *
       (0.22 * smooth(0.24, 0.36, open) * (1 - smooth(0.38, 0.62, open)) - 0.38 * (1 - smooth(0.2, 0.3, open)));
@@ -337,9 +363,42 @@ export class Lava {
     this.inside = inside; const seen = admit(30 / wide, see), open = lower(dome, low, 120); return (open < dome ? open - dome : 0) - 85 * ring * seen * (1 - inside);
   }
 
+  // What a walker sees of a flow: heaps of clinker where its crust was torn, and where it was
+  // not, lobe upon lobe, humps that the lava under them pushed up until they split, and plates.
+  crusted(x, y, z, see, rough) {
+    const R = this.R, nA = this.nA, nB = this.nB, f = R / 14, seen = admit(R / 24, see); if (!seen) return 0;
+    const land = nB.noise(x * f / 17, y * f / 17, z * f / 17), near = admit(R / 9, see), close = admit(R / 5, see); let torn = 0, whole = 0;
+    if (rough > 0) {
+      torn = clamp(0.62 + 0.9 * land, 0.2, 1.3) * (admit(f, see) * nA.noise(x * f, y * f, z * f) + 0.55 * admit(2.7 * f, see) * nB.noise(x * f * 2.7, y * f * 2.7, z * f * 2.7));
+      if (near) torn += near * 1.7 * (unit(joint(x, y, z, R / 4.6, 211)) - 0.5) * clamp(0.7 + land); if (close) torn += close * 1.0 * (unit(joint(x, y, z, R / 2.5, 223)) - 0.5);
+    }
+    if (rough < 1) {
+      if (near) {
+        // (drawn out here and pressed together there, high in one place and all but level in the next, or they lie like bubbles in foil)
+        const way = 11 / R * nA.noise(x * R / 43, y * R / 43 + 3, z * R / 43), px = x + 0.6 * way, py = y + 0.5 * way, pz = z - 0.62 * way, stood = mix(0.22, 1.25, smooth(-0.32, 0.42, nB.noise(x * R / 71, y * R / 71, z * R / 71 + 7)));
+        whole = near * stood * clamp(0.75 + 0.6 * land, 0.3, 1.2) * Math.max(1.9 * bodies(px, py, pz, R / 12, 307, lobe), close * 1.15 * bodies(px, py, pz, R / 6.3, 311, lobe));
+      }
+      const swollen = smooth(-0.1, 0.45, nA.noise(x * R / 420, y * R / 420, z * R / 420 + 5));
+      if (swollen > 0) {
+        const size = 52, hump = bodies(x, y, z, R / size, 317, (d, u, v, n) => {
+          if (unit(n, 20) > 0.65 * swollen) return 0; const a = unit(n) * Math.PI, c = Math.cos(a), s = Math.sin(a), long = 0.34 + 0.36 * unit(n, 10), wide = long * (0.36 + 0.24 * unit(n, 5)), p = (u * c + v * s) / long, q = (v * c - u * s) / wide, t = p * p + q * q; if (t >= 1) return 0;
+          // split along its crest, and across it here and there
+          const cleft = (1 - smooth(0.4, 1.1, Math.abs(q * wide * size + 1.6 * grain(p * long * size / 7, 0.5, n >>> 1)))) * (1 - smooth(0.6, 0.95, Math.abs(p)));
+          return (1.4 + 3 * unit(n, 14) * swollen) * Math.pow(1 - t, 0.8) * (1 - 0.6 * cleft * near);
+        });
+        if (hump > 0) whole = Math.max(0.35 * whole, seen * hump + near * 0.8 * Math.min(1, hump) * (unit(joint(x, y, z, R / 5.2, 331)) - 0.5) + 0.2 * whole);
+      }
+      // where it was dragged on under its crust, that lies in plates, tilted and pushed over each other
+      const raft = near * smooth(0.12, 0.42, nB.noise(x * R / 160, y * R / 160 + 9, z * R / 160));
+      if (raft > 0) { const n = joint(x, y, z, R / 8.5, 337), a = unit(n) - 0.5, b = unit(n, 10) - 0.5; whole = mix(whole, 0.55 + 0.7 * (unit(n, 20) - 0.5) + R * 0.34 * (a * (x - _joint.x) + b * (z - _joint.z) + 0.5 * (a - b) * (y - _joint.y)), raft); }
+    }
+    return mix(whole, torn, rough);
+  }
+
   // Height in metres; `see` is the finest angular frequency wanted.
   sample(x, y, z, see = 1e12, out = null) {
     const R = this.R, at = locate(x, y, z, this.at), pile = this.pile, top = pile.top, a = this.shields, near = this.near; pile.count = 0; top.fill(0);
+    const shed = this.shed; shed.near = false; shed.fell = shed.low = shed.heap = 0; shed.age = shed.over = 9;
     this.sealed.fill(9); Q[PX] = x; Q[PY] = y; Q[PZ] = z; Q[SEE] = see;
     for (let l = 0; l < this.beds.length; l++) { const bed = this.beds[l]; if (see <= bed.least) continue; bed.find(at); this.gather(bed.data, bed.from, bed.count, out); }
     let glow = 0, age = 1, rough = 0.5;
@@ -362,13 +421,7 @@ export class Lava {
       if (d < 0.6) { base += this.collapse(a, w, u, v, dome); if (this.inside > floor) { floor = this.inside; lake = a[w + FIRE]; pu = u * wide * R; pv = v * wide * R; } }
     }
     if (floor > 0) { for (let k = 0; k < top.length; k++) top[k] *= 1 - 0.9 * floor; age = mix(age, lake > 0 ? 0.01 : 0.3, floor); }
-    // rubble on blocky crust, low swells and ropes on the rest
-    const stones = admit(R / 14, see);
-    if (stones > 0) {
-      const f = R / 14, r = (1 - floor) * clamp(0.55 + 1.1 * this.nB.noise(x * f / 17, y * f / 17, z * f / 17), 0.12, 1.3);
-      top[top.length - 1] += stones * mix(0.3, 1.1, rough * r) *
-        (this.nA.noise(x * f, y * f, z * f) + 0.5 * admit(f * 2.7, see) * this.nB.noise(x * f * 2.7, y * f * 2.7, z * f * 2.7));
-    }
+    if (floor < 1) top[top.length - 1] += (1 - floor) * this.crusted(x, y, z, see, rough) * mix(1, 0.6, smooth(0.6, 1, age));
     // the youngest plains are the darkest, and there are plains of every age
     if (out) age = Math.min(age, 1 - 0.85 * this.countryAt(x, y, z, see, 9, 0.02, 0.62));
     base += this.hillsAt(x, y, z, see); let h = base, fresh = 0;
@@ -383,7 +436,8 @@ export class Lava {
     if (out) {
       if (floor > 0) { if (lake > 0 && floor > 0.02) glow = mix(glow, lake * seams(pu / R, pv / R, 5, R / 700, R / 5, see), floor); else glow *= 1 - floor; rough = mix(rough, 0, floor); }
       // what the vents breathed out settles on cold ground, and frost of it here and there on old plains
-      if (age > 0.5) fume = Math.max(fume, 0.36 * this.countryAt(x, y, z, see, 3, 0.12, 0.88));
+      if (age > 0.4) fume = Math.max(fume, 0.36 * smooth(0.4, 0.8, age) * this.countryAt(x, y, z, see, 3, 0.12, 0.88));
+      out.near = shed.near; out.fell = shed.over < shed.age ? 0 : shed.fell * (1 - sea) * (1 - floor); out.low = shed.low; out.heap = shed.heap;
       out.glow = clamp(mix(glow * (1 - fresh) * (1 - sea), bright, lit)); out.age = clamp(mix(mix(age, 1, fresh), aged, sea)); out.rough = mix(rough, 0.2, sea); out.sulfur = clamp(fume * (1 - 0.6 * floor)) * mix(0.35, 1, age) * (1 - sea);
     }
     return h;

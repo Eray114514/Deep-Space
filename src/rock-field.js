@@ -60,19 +60,27 @@ const SANDSTONE = {
 const VOLCANIC = {
   wall: ['sharp_wall', 'coastal_wall', 'granite_wall'],
   stone: ['dolerite_rock_a', 'dolerite_rock_b', 'porous_lava_rock'], boulder: ['icelandic_boulder', 'tundra_boulder'],
-  ledge: ['volcanic_rock_ledge', 'volcanic_slab'], outcrop: ['coastal_crag'], rubble: ['limestone_rubble'],
+  // (no crag: a cut from a cliff stands about on a plain like a crate)
+  ledge: ['volcanic_rock_ledge', 'volcanic_slab'], outcrop: ['icelandic_boulder', 'tundra_boulder'], rubble: ['limestone_rubble'],
 };
-const ALIEN = {
+// Blocks that craters have thrown out, lying in pale dust. (No rubble: a scan of
+// it goes under at its edge, and on bare dust that leaves rows of dark beads.)
+const HIGHLAND = { ...VOLCANIC, stone: ['granite_rock', 'dolerite_rock_a', 'porous_lava_rock'], ledge: ['volcanic_rock_ledge'], rubble: [] };
+// The strange worlds have trees, and what fell from them: no moss on it.
+const DEAD = { log: ['fallen_trunk'], snag: ['birch_snag'], stick: ['dead_branch'] };
+const ALIEN = { ...DEAD,
   wall: ['sharp_wall', 'granite_wall', 'coastal_wall'],
   stone: ['granite_rock', 'sharp_granite', 'dolerite_rock_b'], boulder: ['icelandic_boulder', 'tundra_boulder'],
   ledge: ['quarry_shelf'], outcrop: ['beach_crag'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'],
 };
+// Beds of sandstone and ash: what breaks from them is square, and has their colour.
+const BEDS = { ...SANDSTONE, ...DEAD, wall: [], stone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b', 'sharp_granite'] };
 const SETS = {
-  lush: TEMPERATE, ocean: TEMPERATE, desert: SANDSTONE, barren: VOLCANIC, lava: VOLCANIC,
+  lush: TEMPERATE, ocean: TEMPERATE, desert: SANDSTONE, barren: HIGHLAND, lava: VOLCANIC,
   // an ice world's rocks stand in snow
   ice: { ...VOLCANIC, stone: ['granite_rock', 'sharp_granite', 'dolerite_rock_b'],
     boulder: ['snowy_rocks', 'rocky_snow_pile', 'icelandic_boulder'] },
-  toxic: ALIEN, exotic: ALIEN,
+  toxic: ALIEN, exotic: BEDS,
 };
 const ROLES = ['stone', 'woodStone', 'shoreStone', 'barStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble',
   'log', 'stump', 'snag', 'stick'];
@@ -348,7 +356,7 @@ export class RockField {
     }
     for (const asset of natural) this.roles[asset.role].push(asset);
     // where the landform has bare cliffs of its own, scans laid over them would hide it
-    this.walls.begin(planet, (planet.landform ? [] : set.wall || []).filter((id) => entries[id]?.size && entries[id].mean)
+    this.walls.begin(planet, (planet.landform || planet.bare?.sheds ? [] : set.wall || []).filter((id) => entries[id]?.size && entries[id].mean)
       .map((id) => ({ ...rockInfo(id, entries[id]), beds: BEDDED.has(id) })), (id) => loadRock(lib, id));
     if (!this.roles.shore.length) this.roles.shore = this.roles.boulder;
     if (!this.roles.woodStone.length) this.roles.woodStone = this.roles.stone;

@@ -5,12 +5,13 @@ import { createCraters } from './craters.js';
 import { createDesert } from './desert.js';
 import { createIce } from './ice.js';
 import { createLava } from './lava.js';
-import { createStrata } from './strata.js';
+import { LAVA, createStrata } from './strata.js';
 import { clamp, mix, smooth } from './shape.js';
 import { makeRng } from '../rng.js';
 
 const MAKE = { craters: createCraters, desert: createDesert, ice: createIce, lava: createLava, strata: createStrata };
 
+const shed = (m, o) => { o.near = m.near; o.fell = m.fell; o.low = m.low; o.heap = m.heap; };
 // What a landform reports, turned into `light` (brightness over the plain
 // ground, 0 to 2), `rock`, and the shares of the world's two other materials.
 const READ = {
@@ -22,13 +23,14 @@ const READ = {
     o.light = clamp(mix(1, k.fallow, m.old * (1 - bare)) * m.shade, 0, 2); o.rock = m.rock;
     o.first = clamp(Math.max(m.stain * (1 - bare), dust)); o.second = clamp(m.blue * (1 - 0.7 * o.first) + k.slab * m.level);
   },
-  // `first` is sand, `second` the palest beds and dust
-  desert(m, o) { o.light = m.light; o.rock = m.rock; o.first = m.sand; o.second = m.pale; },
+  // `first` is sand, `second` the palest beds and dust; the rest as in `strata`
+  desert(m, o) { o.light = m.light; o.rock = m.rock; o.first = m.sand; o.second = m.pale; shed(m, o); },
   // `rock` is how far the crust is torn to clinker, `first` what the vents
   // breathed out, `second` how hot the ground still is
-  lava(m, o) { o.light = mix(0.62, 1.14, m.age); o.rock = 0.6 * m.rough; o.first = m.sulfur; o.second = m.glow; },
-  // `first` and `second` are the paler and the greener of the beds
-  strata(m, o) { o.light = m.light; o.rock = m.rock; o.first = m.pale; o.second = m.green; },
+  lava(m, o) { o.light = mix(0.62, 1.14, m.age); o.rock = 0.6 * m.rough; o.first = m.sulfur; o.second = m.glow; shed(m, o); },
+  // `first` and `second` are the paler and the greener of the beds; `rock` says what lies
+  // here (strata.js), `fell`, `low` and `heap` what a cliff has shed
+  strata(m, o) { o.light = m.light; o.rock = m.rock; o.first = m.pale; o.second = m.green; shed(m, o); },
 };
 
 // Ice comes in few kinds, and one glance should tell them apart.
@@ -76,8 +78,8 @@ const DRY = [
 ];
 // Basalt, sulphur, and the heat of what still flows.
 const BURNT = [
-  { ground: '#393431', rock: '#1b1919', first: '#a8925c', second: '#ff5a1c' },
-  { ground: '#403731', rock: '#1e1b1b', first: '#9b6f4a', second: '#ff6a24' },
+  { ground: '#2a292a', rock: '#151517', first: '#a8925c', second: '#ff5a1c' },
+  { ground: '#302b29', rock: '#181617', first: '#9b6f4a', second: '#ff6a24' },
 ];
 
 /** The recipe of a world, in numbers a thread can be handed, or null when it is not one of these. */
@@ -108,12 +110,15 @@ export class Bare {
   constructor(spec, keen = 1) {
     this.spec = spec; this.R = spec.R; this.form = MAKE[spec.form]({ seed: spec.seed, R: spec.R, keen, ...spec.options });
     if (spec.form === 'craters') spec.options.tide ??= this.form.tide;    // found once, for the threads as well
+    this.beds = spec.form === 'strata' || spec.form === 'desert';     // built of beds of rock, by strata.js
+    this.sheds = this.beds || spec.form === 'lava';                   // and says where broken stone lies under an edge
     this.read = READ[spec.form]; this.mark = {}; this.look = spec.look;
     this.colours = ['ground', 'rock', 'first', 'second'].map((name) => colourOf(spec.look[name]));
   }
 
   // The colour of such ground, as the shader mixes it.
   colour({ light, rock, first, second }, out) {
+    if (this.beds) rock = smooth(LAVA - 0.12, LAVA + 0.04, rock);    // the other beds have the colours of the ground
     const [g, r, a, b] = this.colours, hot = this.spec.form === 'lava' ? 0 : second, mixed = (i) => mix(mix(mix(g[i], a[i], first), b[i], hot) * light, r[i] * mix(light, 1, 0.6), rock);
     out.r = mixed(0); out.g = mixed(1); out.b = mixed(2); return out;
   }

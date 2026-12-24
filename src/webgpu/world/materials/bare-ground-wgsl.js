@@ -5,7 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { terrainFieldShader } from '../../../regolith-shader.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
-import { PAGE } from '../../../landform/bare-page.js';
+import { FACES, PAGE } from '../../../landform/bare-page.js';
 import { BARE_LAYOUT, BARE_LOOKUP } from '../bare-lookup-wgsl.js';
 import { BarePages } from '../bare-pages.js';
 import { GRID_MORPH } from '../grid-morph.js';
@@ -22,6 +22,8 @@ const LAYOUT = [
   ['uNearMean', `array<vec3f, ${LAYERS}>`], ['uNearLay', `array<vec4f, ${LAYERS}>`],
   // ground, rock, first and second material; then dust (0), ice (1), lava (2), desert (3) or beds of rock (4), and the scans that stand for loose ground, rubble and rock
   ['uBareColour', 'array<vec3f, 4>'], ['uBareMake', 'vec4f'],
+  // which way is up where the eye is, and how high it is: heights told from it are good to a millimetre
+  ['uBareUp', 'vec4f'],
   ...BARE_LAYOUT, ...SURFACE_LAYOUT,
 ];
 const TEXTURES = [
@@ -35,6 +37,8 @@ const declarations = 'struct BareUniforms {\n' + LAYOUT.map(([name, type]) => ` 
   + `\n@group(2) @binding(${MACRO}) var uMacroTerrainMap: texture_2d<f32>;\n@group(2) @binding(${TABLE}) var uBareTable: texture_2d<u32>;\n`;
 
 export const bareGroundWGSL = THREE_LIGHTING_WGSL + declarations + BARE_LOOKUP + SURFACE_ATMOSPHERE_WGSL + GRID_MORPH + /* wgsl */`
+// what the world is made of, see MAKES
+const MAKE = 0.0;
 fn terrainHash(pIn: vec3f) -> f32 {
   var p = fract(pIn * 0.1031);
   p += dot(p, p.yzx + 33.33);
@@ -184,34 +188,36 @@ fn gapLight(edge: f32, gape: f32, fine: f32, skin: f32) -> f32 {
 struct Crust { slope: vec2f, shade: f32, open: f32, crack: f32 }
 // fine is what a pixel spans in texels and texel that in metres; aa how
 // far the crust is broken to clinker, and heat how much of it still glows.
-fn lavaCrust(g: BareGround, key: i32, fine: f32, texel: f32, aa: f32, heat: f32) -> Crust {
+fn lavaCrust(g: BareGround, key: i32, fine: f32, texel: f32, aa: f32, heat: f32, away: f32) -> Crust {
   var out = Crust(vec2f(0.0), 1.0, 1.0, 0.0); let whole = 1.0 - aa; let far = 1.0 - smoothstep(0.9, 3.2, fine); if (far <= 0.0) { return out; }
   let big = grain(spot(g, vec2i(2), vec2f(0.0)), key + 20); let bend = vec2f(big.x, grain(spot(g, vec2i(2), vec2f(17.3, 5.9)), key + 21).x) - 0.5;
   let mid = grain(spot(g, vec2i(0), vec2f(0.0)), key + 23); let small = grain(spot(g, vec2i(-2), vec2f(0.0)), key + 24); let crook = vec2f(mid.x, grain(spot(g, vec2i(0), vec2f(3.7, 9.1)), key + 25).x) - 0.5;
   // lobes a few paces wide, tilted where the melt drained from under them
   let t = toeAt(spot(g, vec2i(2), bend * 2.4 + crook * 0.6), key + 22, 0.17, 0.07, vec2f(1.0, 0.0), vec2f(0.0, 0.62)); let k = far * mix(1.0, 0.3, aa);
-  out.slope += ((t.own.zw - 0.5) * 0.30 + t.slope) * k; out.shade *= mix(1.0, 0.82 + 0.36 * fract(t.own.x * 13.7), k); out.open *= 1.0 - t.shut * k;
+  // (told alike all over, their edges would make it a field of dried mud: most lie welded, and from far off the skin is one)
+  let told = mix(0.22, 1.0, smoothstep(0.42, 0.62, 0.55 * big.x + 0.3 * mid.x + 0.15 * fract(t.pair * 5.1))) * mix(1.0, 0.10, max(smoothstep(0.04, 0.26, fine), smoothstep(16.0, 70.0, away))); let apart = 1.0 - max(smoothstep(0.06, 0.34, fine), 0.8 * smoothstep(20.0, 80.0, away));
+  out.slope += ((t.own.zw - 0.5) * mix(0.05, 0.26, apart) * mix(0.45, 1.0, told) + t.slope * told) * k; out.shade *= mix(1.0, 0.94 + 0.12 * fract(t.own.x * 13.7), k * apart * mix(0.4, 1.0, told)); out.open *= 1.0 - t.shut * told * k;
   // each gap has a width of its own, pinched and gaping along the way, and closed for a stretch here and there
   var skin = small.x; if (fine < 0.3) { skin = mix(skin, grain(spot(g, vec2i(-4), vec2f(0.0)), key + 27).x, 0.55 * (1.0 - smoothstep(0.12, 0.3, fine))); }
   let run = 0.2 * big.x + 0.45 * mid.x + 0.35 * small.x; let pinch = smoothstep(0.30, 0.74, run); let ajar = 0.0016 + 0.05 * heat * pinch * pinch;
   out.crack = gapLight(t.edge, ajar * (0.2 + 1.2 * t.pair * t.pair), fine, skin) * smoothstep(0.32, 0.44, run + 0.24 * (t.pair - 0.5) + 0.10 * heat) * far;
-  let close_ = (1.0 - smoothstep(0.10, 0.42, fine)) * whole; if (close_ <= 0.0) { return out; }
+  let close_ = (1.0 - smoothstep(0.07, 0.24, fine)) * whole; if (close_ <= 0.0) { return out; }
   // some of them budded into toes at the front
-  let budding = smoothstep(0.50, 0.58, fract(t.own.y * 7.7) + 0.35 * crook.x);
+  let budding = smoothstep(0.80, 0.90, fract(t.own.y * 7.7) + 0.35 * crook.x);
   if (budding > 0.01) {
-    let u = toeAt(spot(g, vec2i(0), crook * 0.45 + (vec2f(small.x, small.y * 0.5) - 0.5) * 0.09), key + 26, 0.30, 0.09, vec2f(1.15, 0.35), vec2f(0.25, 0.75)); let q = budding * close_;
+    let u = toeAt(spot(g, vec2i(0), crook * 0.45 + (vec2f(small.x, small.y * 0.5) - 0.5) * 0.09), key + 26, 0.30, 0.09, vec2f(1.15, 0.35), vec2f(0.15, 0.5)); let q = budding * close_ * (1.0 - smoothstep(12.0, 40.0, away));
     out.slope += u.slope * q; out.shade *= mix(1.0, 0.80 + 0.40 * u.own.z, q); out.open *= 1.0 - u.shut * q;
     out.crack = max(out.crack, gapLight(u.edge, 1.4 * ajar * (0.15 + 1.2 * u.pair * u.pair), 4.0 * fine, skin) * smoothstep(0.38, 0.50, run + 0.3 * (u.pair - 0.5)) * q * smoothstep(0.25, 0.7, heat));
   }
   // on others the skin was pushed up into folds, tight at the front and none behind,
   // some 10 cm from crest to crest, no two alike; gone where three pixels span one
   let cell = 4.0 * texel; let turn = 6.2831853 * (big.x * 1.4 + 0.22 * (t.own.z - 0.5)); let ran = vec2f(cos(turn), sin(turn)); let ahead = dot(t.at, ran);
-  let from_ = t.at + ran * (0.26 + 0.5 * t.own.x) + crook * 0.10; let r = max(length(from_), 1e-3); let out_ = from_ / r; let fold = (0.075 + 0.055 * t.own.w) / cell;
-  let ropes = (1.0 - budding) * smoothstep(-0.06, 0.16, ahead + 0.5 * crook.y - 0.05) * smoothstep(0.34, 0.60, fract(t.own.x * 5.3) + 0.5 * mid.x - 0.1) * whole * (1.0 - smoothstep(0.12, 0.32, 1.6 * fine * texel / (fold * cell) * (1.0 + 0.5 * max(ahead, 0.0) + 0.5 * r)));
+  let from_ = t.at + ran * (0.26 + 0.5 * t.own.x) + crook * 0.10; let r = max(length(from_), 1e-3); let out_ = from_ / r; let fold = (0.08 + 0.09 * t.own.w) / cell;
+  let ropes = (1.0 - budding) * smoothstep(-0.30, -0.04, ahead + 0.5 * crook.y - 0.05) * smoothstep(0.22, 0.44, fract(t.own.x * 5.3) + 0.5 * mid.x - 0.1) * whole * (1.0 - smoothstep(0.12, 0.32, 1.6 * fine * texel / (fold * cell) * (1.0 + 0.5 * max(ahead, 0.0) + 0.5 * r)));
   if (ropes > 0.01) {
-    let even = r / fold * (1.0 + 0.5 * ahead) + 2.6 * mid.x + 0.9 * small.x; let p = even + 0.34 * sin(1.7 * even + 6.3 * t.own.y) + 0.30 * sin(0.61 * even + 17.0 * t.own.w); let row = floor(p); let f = fract(p) - 0.5; let deep = 4.0 * f * f;
+    let even = r / fold * (1.0 + 0.5 * ahead) + 1.5 * mid.x + 0.22 * small.x; let p = even + 0.34 * sin(1.7 * even + 6.3 * t.own.y) + 0.30 * sin(0.61 * even + 17.0 * t.own.w); let row = floor(p); let f = fract(p) - 0.5; let deep = 4.0 * f * f;
     let tall = fract(sin(row * 12.9 + t.own.y * 41.0) * 437.5); let keep = ropes * smoothstep(0.12, 0.5, tall + 0.8 * small.x - 0.1) * (0.35 + 0.75 * fract(tall * 7.3));
-    out.slope -= (out_ + small.yz * 0.22) * (2.0 * f * (1.0 - 0.35 * deep) * keep); out.shade *= 1.0 + (0.22 - 0.62 * deep * deep) * keep; out.open *= 1.0 - 0.5 * deep * deep * keep;
+    out.slope -= (out_ + small.yz * 0.22) * (2.6 * f * (1.0 - 0.35 * deep) * keep); out.shade *= 1.0 + (0.14 - 0.40 * deep * deep) * keep; out.open *= 1.0 - 0.4 * deep * deep * keep;
   }
   // and a skin as thin as that never lies flat
   out.slope += (mid.yz * 0.10 + small.yz * 0.07) * close_; return out;
@@ -223,6 +229,42 @@ fn lavaCrust(g: BareGround, key: i32, fine: f32, texel: f32, aa: f32, heat: f32)
 fn ripples(g: BareGround, turns: vec2f, steep: f32, wander: f32) -> vec3f {
   let f = round(turns * 1024.0) / 1024.0; let t = fract(fract(dot(vec2f(g.whole & vec2i(1023)), f)) + dot(g.rest, f) + wander);
   let rise = mix(1.0, -2.1, smoothstep(0.60, 0.74, t)) * (1.0 - smoothstep(0.95, 1.0, t) * 0.6); return vec3f(normalize(turns) * (rise * steep), smoothstep(0.35, 0.66, t) * (1.0 - smoothstep(0.66, 0.86, t)));
+}
+
+// Beds of rock seen from the side, tall metres each and no two alike. Joints of
+// its own part every bed into blocks about 2^k texels long. high is the
+// height in metres, whole and rest the way along the wall in texels.
+struct Cut { tone: vec2f, tilt: vec2f, open: f32, ledge: f32 }   // how pale and how light; how a block leans along the wall and up it; what the seams leave open; how much of a shelf it is
+fn bedEdge(n: i32, key: i32) -> f32 { return f32(n) + 0.66 * (bareHash(vec2i(n, key), 211).x - 0.5); }
+// breaks: how many of the joints that could cross a bed do. Between those that do not the bed
+// runs on, and only its shade drifts.
+fn cutAt(high: f32, whole: i32, rest: f32, texel: f32, tall: f32, k: u32, key: i32, blurred: f32, breaks: f32) -> Cut {
+  let h = high / tall; var n = i32(floor(h)); if (h < bedEdge(n, key)) { n -= 1; } else if (h >= bedEdge(n + 1, key)) { n += 1; }
+  let low = (h - bedEdge(n, key)) * tall; let top = (bedEdge(n + 1, key) - h) * tall; let own = bareHash(vec2i(n, key), 223); let over = bareHash(vec2i(n + 1, key), 223); let under = bareHash(vec2i(n - 1, key), 223);
+  let size = k + select(0u, 1u, own.z > 0.55); let at = whole + i32(own.w * 4096.0); let cell = at >> size; let wide = f32(1u << size); let f = (f32(at - (cell << size)) + rest) / wide;
+  let row = n * 4 + 1; let a = 0.62 * (bareHash(vec2i(cell, row), key).x - 0.5); let b = 1.0 + 0.62 * (bareHash(vec2i(cell + 1, row), key).x - 0.5);
+  var id = cell; var left = f - a; var right = b - f;
+  if (left < 0.0) { id -= 1; right = -left; left = f + 1.0 - 0.62 * (bareHash(vec2i(cell - 1, row), key).x - 0.5); } else if (right < 0.0) { id += 1; left = -right; right = 2.0 + 0.62 * (bareHash(vec2i(cell + 2, row), key).x - 0.5) - f; }
+  let past = left / (left + right); left *= wide * texel; right *= wide * texel; let mine = bareHash(vec2i(id, row), key + 7); let next_ = bareHash(vec2i(id + 1, row), key + 7);
+  let cutL = step(mine.w, breaks); let cutR = step(next_.w, breaks); var block = mine;
+  block = mix(block, 0.5 * (mine + bareHash(vec2i(id - 1, row), key + 7)), (1.0 - cutL) * (1.0 - smoothstep(0.0, 0.5, past))); block = mix(block, 0.5 * (mine + next_), (1.0 - cutR) * smoothstep(0.5, 1.0, past));
+  // seams gape by a share of the bed, and never show finer than the pixel
+  let gape = 0.045 * tall * (0.4 + 1.2 * block.y); let drawn = max(gape, 0.7 * blurred); let thin = gape / drawn; let hard = own.y;
+  let seam_ = max(cutL * (1.0 - smoothstep(0.3, 1.0, left / drawn)), cutR * (1.0 - smoothstep(0.3, 1.0, right / drawn))) * thin + thin * max((1.0 - smoothstep(0.3, 1.0, low / drawn)) * own.z * own.z, (1.0 - smoothstep(0.3, 1.0, top / drawn)) * over.z * over.z);
+  // corners are worn round, soft beds are worn back under hard ones
+  let round_ = 0.16 * tall; let bend = cutR * (1.0 - smoothstep(0.0, round_, right)) - cutL * (1.0 - smoothstep(0.0, round_, left)); let brow = smoothstep(0.0, round_, low) - smoothstep(0.0, round_, top);
+  let overhung = max(0.0, over.y - hard) * (1.0 - smoothstep(0.0, 0.55 * tall, top)); let shelf = max(0.0, hard - over.y) * (1.0 - smoothstep(0.0, 0.22 * tall, top));
+  var out: Cut; out.tone = vec2f(own.x, (0.80 + 0.40 * own.w) * (0.90 + 0.20 * block.z)); out.tilt = vec2f((block.x - 0.5) * 0.42 + 0.42 * bend, (block.z - 0.5) * 0.30 + 0.34 * brow + 0.6 * shelf);
+  out.open = (1.0 - 0.72 * min(seam_, 1.0)) * (1.0 - 0.62 * overhung); out.ledge = shelf; return out;
+}
+// Old lava shrank into columns as it cooled, each broken across at heights of its own.
+fn columnAt(high: f32, whole: i32, rest: f32, texel: f32, k: u32, key: i32, blurred: f32) -> Cut {
+  let cell = whole >> k; let wide = f32(1u << k); let f = (f32(whole - (cell << k)) + rest) / wide; let a = 0.5 * (bareHash(vec2i(cell, 5), key).x - 0.5); let b = 1.0 + 0.5 * (bareHash(vec2i(cell + 1, 5), key).x - 0.5);
+  var id = cell; var left = f - a; var right = b - f; if (left < 0.0) { id -= 1; right = -left; left = 0.75; } else if (right < 0.0) { id += 1; left = -right; right = 0.75; }
+  let own = bareHash(vec2i(id, 9), key); let metres = wide * texel; let tall = metres * (1.6 + 2.6 * own.x); let h = high / tall + own.y; let n = floor(h); let up = (h - n) * tall; let block = bareHash(vec2i(id, i32(n)), key + 3);
+  let drawn = max(0.07 * metres, 0.7 * blurred); let thin = 0.07 * metres / drawn; let edge = min(left, right) * metres; let across_ = (right - left) / (right + left);
+  var out: Cut; out.tone = vec2f(own.z, 0.82 + 0.36 * block.x); let bend = 0.30 + 0.24 * own.z; let soft = max(0.04, 0.8 * blurred / metres); out.tilt = vec2f(0.62 * (smoothstep(bend - soft, bend + soft, -across_) - smoothstep(bend - soft, bend + soft, across_)) + 0.42 * (own.w - 0.5), (block.y - 0.5) * 0.30);
+  out.open = 1.0 - 0.75 * thin * max(1.0 - smoothstep(0.3, 1.0, edge / drawn), 0.6 * (1.0 - smoothstep(0.3, 1.0, min(up, tall - up) / drawn))); out.ledge = 0.0; return out;
 }
 
 // What was blown against a stone thins out over the ground in tongues, that lie as the
@@ -245,13 +287,20 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
   initializeSurfaceCloudLighting(vLocalPos);
   let viewDist = length(vViewPosition); let offset = U.uTerrainViewToLocal * -vViewPosition; let px = dpdx(offset); let py = dpdy(offset); let footprint = max(length(px), length(py));
   let up = normalize(vLocalPos); let ground = bareGround(offset, vLocalPos, px, py);
-  let meshN = normalize(in.vLocalNrm); var slope = mix(up - meshN / max(dot(meshN, up), 0.2), ground.slope, ground.weight);
-  let blown = blownSnow(ground, -in.vFoot.y, footprint); let drift = blown.w; let own = mix(vec4f(in.vExtra.z * 2.0, in.vExtra.w, in.vExtra.x, in.vExtra.y), ground.tone, ground.weight); let tone = own * vec4f(1.0, vec3f(1.0 - drift)); let steep = length(slope); let ice = select(0.0, 1.0, U.uBareMake.x == 1.0); let hot = select(0.0, tone.w, U.uBareMake.x == 2.0);
+  let meshN = normalize(in.vLocalNrm);
+  // The page knows to the pixel where a cliff begins, the mesh to the cell. What the mesh has
+  // hung down the wall is wall, or the flat ground would run down it in teeth.
+  let hung = up - meshN / max(dot(meshN, up), 0.2); let overhang = select(0.0, smoothstep(0.35, 0.9, length(hung) - length(ground.slope)), MAKE >= 2.0); var slope = mix(hung, ground.slope, ground.weight * (1.0 - overhang));
+  let blown = blownSnow(ground, -in.vFoot.y, footprint); let drift = blown.w; let own = mix(vec4f(in.vExtra.z * 2.0, in.vExtra.w, in.vExtra.x, in.vExtra.y), ground.tone, ground.weight); let tone = own * vec4f(1.0, vec3f(1.0 - drift)); let steep = length(slope); let ice = select(0.0, 1.0, MAKE == 1.0); let hot = select(0.0, tone.w, MAKE == 2.0);
 
   // ---- what lies here
   var rock = saturate(tone.y + smoothstep(0.62, 0.95, steep) * 0.7 * (1.0 - ice)); let light = tone.x;
-  var base = mix(mix(U.uBareColour[0], U.uBareColour[2], tone.z), U.uBareColour[3], tone.w - hot) * light; var roughness = mix(select(0.92, 0.7, U.uBareMake.x == 2.0), mix(0.72, 0.42, tone.w), ice);
-  var open = 1.0;
+  var base = mix(mix(U.uBareColour[0], U.uBareColour[2], tone.z), U.uBareColour[3], tone.w - hot) * light; var roughness = mix(select(0.92, 0.7, MAKE == 2.0), mix(0.72, 0.42, tone.w), ice);
+  var open = 1.0; var facing = vec3f(0.0); var dark = -1.0; var bed = 0.0; let desert = MAKE == 3.0; let strata = desert || MAKE == 4.0;
+  if (strata) {
+    // LOOSE, BARED and LAVA of src/landform/strata.js; what stands steep is bedrock whatever else it is
+    dark = smoothstep(0.50, 0.66, tone.y); bed = max(smoothstep(0.28, 0.42, tone.y), smoothstep(0.85, 1.25, steep)) * (1.0 - dark); rock = max(bed, dark);
+  }
 
   // ---- close by: pits too small for a page, and the scans
   let near = (1.0 - smoothstep(70.0, 240.0, viewDist)) * U.uNearReady; let phase = offset * U.uTerrainDomains[13].w + U.uTerrainDomains[13].xyz; var loose = vec3f(0.0); var hard = 0.0;
@@ -282,31 +331,56 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     base = mix(mix(base, vec3f(0.7), vein), clean * vec3f(0.22, 0.31, 0.38), open_ * 0.75); roughness = mix(roughness, 0.24, hard * (1.0 - open_)); open -= 0.5 * open_;
   }
   // ---- lava: ropy where it ran freely, clinker where it was torn, and light in its cracks
-  var glow = hot; var skin = 0.0; let flowed = select(0.0, 1.0, U.uBareMake.x == 2.0);
+  var glow = hot; var skin = 0.0; let flowed = select(0.0, 1.0, MAKE == 2.0);
   if (flowed > 0.5) {
     let aa = smoothstep(0.24, 0.46, tone.y); rock = saturate(smoothstep(0.62, 0.95, steep) * 0.7);
     base *= mix(vec3f(1.0), mix(vec3f(1.05, 1.06, 1.10), vec3f(0.66, 0.60, 0.57), aa), 1.0 - smoothstep(2000.0, 9000.0, viewDist));
     if (ground.weight > 0.0 && seenAs < 4.0) {
-      let crust = lavaCrust(ground, key, seenAs, texel, aa, hot); let here = ground.weight * (1.0 - rock); skin = here * (1.0 - aa) * (1.0 - smoothstep(0.22, 0.8, seenAs));
+      let crust = lavaCrust(ground, key, seenAs, texel, aa, hot, viewDist); let here = ground.weight * (1.0 - rock); skin = here * (1.0 - aa) * (1.0 - smoothstep(0.22, 0.8, seenAs));
       loose += (ground.du * crust.slope.x + ground.dv * crust.slope.y) * here; base *= mix(1.0, crust.shade, here); open *= mix(1.0, crust.open, here);
       // what the page knows as a warm patch is a cold crust with its light in the cracks
       glow = mix(1.1 * smoothstep(0.04, 0.5, hot), max(crust.crack * smoothstep(0.02, 0.35, hot) * (0.55 + 0.45 * hot), 0.42 * smoothstep(0.6, 1.0, hot) * crust.shade), here * (1.0 - smoothstep(0.8, 2.6, seenAs)));
     }
+    // smooth sheets shine like lead, and what was torn or has weathered is dull
+    if (ground.weight > 0.0 && seenAs < 60.0) {
+      let sheet = grain(spot(ground, vec2i(7), vec2f(0.0)), key + 41); let run = grain(spot(ground, vec2i(4), (sheet.yz * 1.5)), key + 42).x; let small = grain(spot(ground, vec2i(1), vec2f(run * 2.0, sheet.x)), key + 43).x;
+      base *= mix(1.0, mix(0.58, 1.45, smoothstep(0.34, 0.66, 0.5 * sheet.x + 0.34 * run + 0.16 * small)), ground.weight * (1.0 - rock) * (1.0 - smoothstep(20.0, 60.0, seenAs)));
+    }
     roughness = mix(roughness, 0.5, skin);
   }
   // ---- desert: ripples on the sand, and stones where there is none
-  var sand = 0.0; var stones = 0.0;
-  if (U.uBareMake.x == 3.0) {
+  var sand = 0.0; var stones = 0.0; var darkTone = 1.0;
+  if (MAKE == 3.0) {
     sand = saturate(tone.z * 1.15) * (1.0 - rock); let metres = max(footprint, 1e-4);
     if (ground.weight > 0.0 && seenAs < 8.0) {
       let wide = grain(spot(ground, vec2i(5), vec2f(0.0)), key + 30); let mid = grain(spot(ground, vec2i(2), vec2f(0.0)), key + 31); let small = grain(spot(ground, vec2i(-1), vec2f(0.0)), key + 32);
-      stones = (1.0 - sand) * smoothstep(0.30, 0.62, 0.6 * wide.x + 0.4 * mid.x + 0.12); let lies = sand * ground.weight * (1.0 - smoothstep(0.34, 0.58, steep));
+      let lies = sand * smoothstep(0.30, 0.75, sand) * ground.weight * (1.0 - smoothstep(0.34, 0.58, steep));
       let great = (1.0 - smoothstep(0.16, 0.5, metres)) * smoothstep(0.46, 0.60, wide.x) * lies; let fine = (1.0 - smoothstep(0.022, 0.06, metres)) * lies * smoothstep(0.22, 0.42, 0.5 * wide.x + 0.5 * mid.x);
       if (great > 0.01) { let r = ripples(ground, vec2f(0.83, 0.55) * (texel / 1.15), 0.10, 2.2 * mid.x + 0.4 * small.x); loose += (ground.du * r.x + ground.dv * r.y) * great; base *= 1.0 - 0.10 * r.z * great; }
       if (fine > 0.01) { let r = ripples(ground, vec2f(0.83, 0.55) * (texel / 0.125), 0.13, 7.0 * mid.x + 1.1 * small.x); loose += (ground.du * r.x + ground.dv * r.y) * fine; base *= 1.0 + 0.07 * (r.z - 0.4) * fine; }
     }
   }
-  if (U.uBareMake.x == 0.0 && ground.weight > 0.0 && rock < 0.9) {
+  if (strata && ground.weight > 0.0 && rock < 0.98 && seenAs < 24.0) {
+    // wind has combed the open sand, left a lag of small stones where it carried the sand off, and a crust between
+    let dune = select(0.0, saturate(tone.z * 1.15), desert); let metres = max(footprint, 1e-4); let lies = (1.0 - rock) * (1.0 - dune) * ground.weight; let heap = smoothstep(0.04, 0.17, tone.y); let level = 1.0 - smoothstep(0.30, 0.52, steep);
+    let wide = grain(spot(ground, vec2i(6), vec2f(0.0)), key + 30); let mid = grain(spot(ground, vec2i(3), vec2f(0.0)), key + 31); let small = grain(spot(ground, vec2i(0), vec2f(0.0)), key + 32); let tiny = grain(spot(ground, vec2i(-3), vec2f(0.0)), key + 33);
+    // (it strips the side of a rise that it blows on, and drops the sand behind)
+    let faces = dot(vec2f(dot(slope, ground.du), dot(slope, ground.dv)), vec2f(0.86, 0.51)); let windward = smoothstep(0.03, 0.24, faces) - smoothstep(0.03, 0.24, -faces);
+    let where_ = 0.55 * wide.x + 0.3 * mid.x + 0.15 * small.x - 0.09 * windward; let clear_ = smoothstep(0.50, 0.60, where_) * level * (1.0 - heap); let crust = (1.0 - smoothstep(0.38, 0.46, where_)) * level * (1.0 - heap);
+    stones = max(1.0 * heap * smoothstep(0.20, 0.55, 0.5 * mid.x + 0.3 * small.x + 0.35 * heap), 0.75 * smoothstep(0.62, 0.80, 0.5 * wide.y * 0.4 + 0.62 * mid.x + 0.38 * small.x + 0.08 * windward) * (1.0 - clear_)) * (1.0 - dune); sand = 1.0 - stones;
+    base *= mix(1.0, 0.90 + 0.20 * mid.x, lies * (1.0 - smoothstep(0.8, 3.0, metres)));
+    let great = (1.0 - smoothstep(0.10, 0.34, metres)) * clear_ * lies; let bare_ = 1.0 - 0.9 * smoothstep(0.15, 0.5, stones); let fine = (1.0 - smoothstep(0.018, 0.05, metres)) * bare_ * lies * level * (1.0 - 0.6 * crust) * (1.0 - heap) * smoothstep(0.26, 0.42, 0.45 * wide.x + 0.55 * small.x);
+    if (great > 0.01) { let r = ripples(ground, vec2f(0.86, 0.51) * (texel / 0.92), 0.085, 2.4 * mid.x + 0.5 * small.x); loose += (ground.du * r.x + ground.dv * r.y) * great; base *= 1.0 - 0.09 * (r.z - 0.3) * great; }
+    if (fine > 0.01) { let r = ripples(ground, vec2f(0.86, 0.51) * (texel / 0.105), 0.15, 9.0 * mid.x + 1.5 * small.x + 0.22 * tiny.x); loose += (ground.du * r.x + ground.dv * r.y) * fine; base *= 1.0 + 0.08 * (r.z - 0.4) * fine; }
+    // the crust is dull and a little darker, its skin blistered and pitted
+    let held = crust * lies * (1.0 - smoothstep(0.02, 0.10, metres));
+    if (held > 0.01) {
+      let pit = grain(spot(ground, vec2i(-5), vec2f(0.0)), key + 34); let low = smoothstep(0.50, 0.72, 0.55 * tiny.x + 0.45 * pit.x);
+      loose += (ground.du * (small.y * 0.05 + tiny.y * 0.10 + pit.y * 0.10) + ground.dv * (small.z * 0.05 + tiny.z * 0.10 + pit.z * 0.10)) * held; base *= 1.0 - 0.10 * low * held; open *= 1.0 - 0.14 * low * held;
+    }
+    base *= 1.0 - 0.10 * crust * lies * (1.0 - smoothstep(0.5, 2.0, metres));
+  }
+  if (MAKE == 0.0 && ground.weight > 0.0 && rock < 0.9) {
     let old = (1.0 - rock) * ground.weight;
     for (var k = 0u; k < 7u; k += 2u) {
       let cell = texel * f32(1u << k); let seen = 1.0 - smoothstep(0.1, 0.3, footprint / cell); if (seen <= 0.0) { continue; }
@@ -317,7 +391,47 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     // stones lie about where something struck not long ago
     if (viewDist < 240.0) { stones = 0.55 * old * smoothstep(0.56, 0.74, 0.65 * grain(spot(ground, vec2i(4), vec2f(0.0)), key + 48).x + 0.35 * grain(spot(ground, vec2i(1), vec2f(0.0)), key + 49).x); }
   }
-  if (viewDist < 900.0) {
+  let dusty = strata || MAKE == 0.0;
+  if (dusty && ground.weight > 0.0 && rock < 0.98) {
+    // grains, for as long as one can be told from the next, and on a world without wind the clods they have stuck together to
+    let grit = (1.0 - smoothstep(0.003, 0.012, footprint)) * (1.0 - rock) * ground.weight; let clods = select(0.0, 1.0 - smoothstep(0.012, 0.045, footprint), MAKE == 0.0) * (1.0 - rock) * ground.weight;
+    if (grit > 0.01) { let g = grain(spot(ground, vec2i(-7), vec2f(0.0)), key + 35); let g2 = grain(spot(ground, vec2i(-9), vec2f(0.0)), key + 36); base *= 1.0 + ((g.x - 0.5) * 0.16 + (g2.x - 0.5) * 0.22) * grit; loose += (ground.du * (g.y * 0.10 + g2.y * 0.12) + ground.dv * (g.z * 0.10 + g2.z * 0.12)) * grit; }
+    if (clods > 0.01) {
+      let a = grain(spot(ground, vec2i(-3), vec2f(0.0)), key + 37); let b = grain(spot(ground, vec2i(-5), vec2f(2.9, 8.3)), key + 38); let c = grain(spot(ground, vec2i(-4), vec2f(5.3, 2.7)), key + 39); let up_ = smoothstep(0.50, 0.86, 0.5 * a.x + 0.3 * b.x + 0.2 * c.x + 0.08);
+      loose -= (ground.du * (0.5 * a.y + 0.55 * b.y + 0.3 * c.y) + ground.dv * (0.5 * a.z + 0.55 * b.z + 0.3 * c.z)) * (0.42 * clods * (0.3 + 1.1 * up_)); base *= 1.0 + 0.10 * (up_ - 0.3) * clods;
+    }
+  }
+  // ---- beds of rock: laid bare in walls, sand and broken stone below them
+  if (strata || flowed > 0.5) {
+    let wall = smoothstep(0.55, 1.15, steep) * select(rock, 1.0 - skin, flowed > 0.5); let R = U.uBarePage.y; let o = dot(offset, U.uBareUp.xyz); let high = U.uBareUp.w + o + max(dot(offset, offset) - o * o, 0.0) / (2.0 * (R + U.uBareUp.w));
+    let rise = max(abs(dot(px, up)), abs(dot(py, up))); let run = max(length(px - up * dot(px, up)), length(py - up * dot(py, up)));
+    if (wall > 0.01 && viewDist < 60000.0) {
+      let lean = up - meshN / max(dot(meshN, up), 0.2); let p = dot(lean, ground.du); let q = dot(lean, ground.dv); let turned = abs(p) > abs(q); let along = select(ground.du, ground.dv, turned); let far = select(ground.whole.x, ground.whole.y, turned); let rest = select(ground.rest.x, ground.rest.y, turned);
+      let out_ = normalize(-lean + vec3f(1e-5, 0.0, 0.0)); let side = normalize(along - out_ * dot(along, out_)); let steepest = normalize(up * dot(out_, out_) - normalize(up - lean) * dot(up, normalize(up - lean)));
+      // no bed lies quite level, nor keeps its thickness
+      let broad = grain(spot(ground, vec2i(9), vec2f(0.0)), key + 50).x; let breaks = mix(0.25, 1.5, smoothstep(0.38, 0.66, 0.6 * broad + 0.4 * grain(spot(ground, vec2i(7), vec2f(0.0)), key + 53).x)) * mix(0.3, 1.0, smoothstep(0.8, 1.5, steep)); let sway = broad * 26.0 + grain(spot(ground, vec2i(6), vec2f(0.0)), key + 51).x * 5.0 + grain(spot(ground, vec2i(3), vec2f(0.0)), key + 52).x * 0.9; let h = high + sway;
+      let unit_ = max(0.0, round(log2(1.0 / texel))); let seen = max(rise, 0.5 * run); var pale = 0.5; var light_ = 1.0; var ledge = 0.0; var whole_ = 0.0;
+      // of the flows laid bare in a pit's wall some shrank to columns, and the rest are broken crust
+      if (flowed > 0.5) { let own_ = cutAt(h, far, rest, texel, 14.0, u32(4.0 + unit_), key + 66, seen, 0.75); dark = select(0.05, 0.9, own_.tone.x > 0.45) * (1.0 - smoothstep(0.16, 0.42, seen / 14.0)) * smoothstep(1.35, 2.1, steep); open *= mix(1.0, own_.open, 0.8 * wall); }
+      let tall = array<f32, 4>(31.0, 8.6, 2.3, 0.62); let long = array<f32, 4>(5.0, 4.0, 2.0, 0.0); let say = array<f32, 4>(0.55, 0.50, 0.34, 0.2); let press = array<f32, 4>(0.45, 0.8, 0.9, 0.8); let often = array<f32, 4>(0.55, 0.26, 0.07, 0.03);
+      for (var i = 0; i < 4; i++) {
+        let show = (1.0 - smoothstep(0.16, 0.42, seen / tall[i])) * (1.0 - dark); if (show < 0.02) { continue; }
+        let c = cutAt(h, far, rest, texel, tall[i], u32(long[i] + unit_), key + 60 + i, seen, select(often[i] * breaks, 0.75, flowed > 0.5)); pale += (c.tone.x - 0.5) * say[i] * show; light_ *= mix(1.0, c.tone.y, say[i] * show); let k = show * press[i];
+        facing += (side * c.tilt.x + steepest * c.tilt.y) * k; open *= mix(1.0, c.open, k); ledge = max(ledge, c.ledge * show * smoothstep(0.0, 0.8, f32(i)));
+      }
+      if (dark > 0.02) {
+        for (var i = 0; i < 2; i++) {
+          let metres = select(3.0, 14.0, i == 0); let show = (1.0 - smoothstep(0.10, 0.30, max(seen, run) / metres)) * dark; if (show < 0.02) { continue; }
+          let c = columnAt(h, far, rest, texel, u32(select(1.0, 4.0, i == 0) + unit_), key + 70 + i, max(seen, run)); facing += (side * c.tilt.x + steepest * c.tilt.y) * (show * select(0.9, 0.45, i == 0)); open *= mix(1.0, c.open, show); light_ *= mix(1.0, c.tone.y, 0.4 * show);
+        }
+      }
+      // ochre with cream and rust between, as the beds were laid down
+      let cream = smoothstep(0.52, 0.86, pale); let rust = 1.0 - smoothstep(0.10, 0.42, pale); let creamy = select(U.uBareColour[2], U.uBareColour[3], desert); let rusty = select(U.uBareColour[3], U.uBareColour[1], desert);
+      let own_ = mix(mix(U.uBareColour[0], creamy, 0.75 * cream), mix(U.uBareColour[0], rusty, 0.55) * vec3f(1.12, 0.88, 0.74), 0.8 * rust) * (0.84 * light_ * mix(1.0, light, 0.6));
+      let laid = mix(own_, U.uBareColour[0] * (0.95 * light), 0.85 * smoothstep(0.05, 0.4, ledge)); if (flowed > 0.5) { base *= mix(1.0, light_ * mix(0.8, 1.15, smoothstep(0.3, 0.7, pale)), wall); } else { base = mix(base, laid, wall * (1.0 - dark) * 0.86); } facing *= wall; open = mix(1.0, open, wall); dark = min(dark, 1.0); darkTone = mix(1.0, light_, wall);
+    }
+  }
+  if (viewDist < 900.0 && !strata) {
     let patchy = grain(spot(ground, vec2i(2), vec2f(0.0)), key + 5).x * 0.6 + grain(spot(ground, vec2i(0), vec2f(0.0)), key + 6).x * 0.4;
     rock = saturate(rock + (patchy - 0.62) * 0.9 * smoothstep(0.08, 0.35, steep + rock));
   }
@@ -325,10 +439,11 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     let chart = offset * U.uScanFrame; let cx = px * U.uScanFrame; let cy = py * U.uScanFrame; let scale = U.uScanPhase[0].w; let wideScale = U.uScanPhase[1].w; let wideK = smoothstep(7.0, 34.0, viewDist);
     let q = chart * scale + U.uScanPhase[0].xyz; let w = chart * wideScale + U.uScanPhase[1].xyz; let lit = viewDist < 90.0;
     let axes = abs(meshN * U.uScanFrame); let side = smoothstep(0.55, 1.1, steep); let flank = axes.x > axes.y;
-    let rubble = saturate(max(max(smoothstep(0.12, 0.5, tone.y + 0.5 * steep) * 1.2 * (1.0 - sand), stones), 0.8 * in.vFoot.y) - rock); let share = vec3f(max(0.0, 1.0 - rock - rubble), rubble, rock); let layers = vec3i(U.uBareMake.yzw);
+    var rubble = saturate(max(max(smoothstep(0.12, 0.5, tone.y + 0.5 * steep) * 1.2 * (1.0 - sand), stones), 0.8 * in.vFoot.y) - rock); if (strata) { rubble = (1.0 - rock) * max(stones, 0.8 * in.vFoot.y); } var share = vec3f(max(0.0, 1.0 - rock - rubble), rubble, rock); if (dusty) { share.x *= 0.12; } let layers = vec3i(U.uBareMake.yzw);
     var shade = vec3f(0.0); var tilt = vec2f(0.0); var total = 0.0; var rough = 0.0; var hollow = 0.0; var stand = 0.0;
     for (var i = 0; i < 3; i++) {
       if (share[i] < 0.02) { continue; }
+      if (dusty && i == 0) { let k = share.x * 8.33 * 0.7; total += k; shade += vec3f(k); rough += 0.95 * k; hollow += k; stand += 0.55 * k; continue; }
       var one: Scan; let layer = layers[i]; let turned = i == 2 && side > 0.5;
       let uv = select(q.xy, select(q.xz, q.yz, flank), turned); let gx = select(cx.xy, select(cx.xz, cx.yz, flank), turned) * scale; let gy = select(cy.xy, select(cy.xz, cy.yz, flank), turned) * scale;
       one = scanLaid(layer, uv, select(U.uScanTile[0].xy, select(U.uScanTile[0].xz, U.uScanTile[0].yz, flank), turned), gx, gy, lit);
@@ -337,17 +452,18 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
         let far = scanLaid(layer, wuv, select(U.uScanTile[1].yx, select(U.uScanTile[1].xz, U.uScanTile[1].yz, flank), turned), wx, wy, false);
         one.shade = mix(one.shade, far.shade, wideK); one.height = mix(one.height, far.height, wideK); one.slope *= 1.0 - wideK;
       }
-      let k = share[i] * (0.4 + one.height) * (0.4 + one.height); total += k; shade += one.shade * k; tilt += one.slope * k * select(1.0, 0.0, turned); rough += one.rough * k; hollow += one.open * k; stand += one.height * k;
+      let k = share[i] * (0.4 + one.height) * (0.4 + one.height); total += k; shade += one.shade * k; tilt += one.slope * k * select(1.0, 0.0, turned); if (strata && turned) { facing += (select(U.uScanFrame[0], U.uScanFrame[1], flank) * one.slope.x + U.uScanFrame[2] * one.slope.y) * (0.8 * share.z * near); } rough += one.rough * k; hollow += one.open * k; stand += one.height * k;
     }
     shade /= max(total, 1e-4); tilt /= max(total, 1e-4); rough /= max(total, 1e-4); hollow /= max(total, 1e-4); stand /= max(total, 1e-4);
     // dust has one colour whatever it lies on: take the scan's shade and little of its hue
-    let grey = vec3f(dot(shade, LUMA)); let taken = clamp(mix(grey, shade, 0.25), vec3f(0.3), vec3f(2.2)); let hand = (1.0 - smoothstep(12.0, 45.0, viewDist)) * (1.0 - 0.6 * hard);
+    let grey = vec3f(dot(shade, LUMA)); var taken = clamp(mix(grey, shade, 0.25), vec3f(0.3), vec3f(2.2)); if (MAKE == 0.0) { taken = mix(vec3f(1.0), taken, 0.5); } let hand = (1.0 - smoothstep(12.0, 45.0, viewDist)) * (1.0 - 0.6 * hard);
     base *= mix(vec3f(1.0), taken * mix(1.0, mix(0.72, 1.1, smoothstep(0.15, 0.75, stand)) * mix(1.0, hollow, 0.6), hand), near * mix(0.75, 1.0, rock) * (1.0 - 0.4 * skin)); roughness = mix(roughness, clamp(rough + 0.12, 0.3, 1.0), near * 0.6 * (1.0 - hard) * (1.0 - 0.7 * skin));
     tilt *= min(1.0, 2.4 / max(length(tilt), 1e-4)); let depth = mix(0.62 + 0.3 * max(ice, flowed), 1.0, rock) * near * (1.0 - 0.75 * hard) * (1.0 - 0.5 * skin);
     loose -= (U.uScanFrame[0] * tilt.x + U.uScanFrame[1] * tilt.y) * depth;
   }
-  base = mix(base, U.uBareColour[1] * mix(light, 1.0, 0.6) * mix(1.0, dot(base, LUMA) / max(dot(U.uBareColour[0], LUMA) * light, 0.01), near * 0.8), rock);
-  slope += loose + in.vLean + blown.xyz; let localN = normalize(up - slope); let beside = exp(-max(in.vFoot.x, 0.0) * vec2f(1.0, 6.0)) * (1.0 - 0.85 * max(-in.vFoot.y - 1.0, 0.0)); open *= (1.0 - 0.25 * beside.x) * (1.0 - 0.4 * beside.y); base *= 1.0 - 0.3 * beside.y;
+  if (strata) { rock = dark; }
+  base = mix(base, U.uBareColour[1] * darkTone * mix(light, 1.0, 0.6) * mix(1.0, dot(base, LUMA) / max(dot(U.uBareColour[0], LUMA) * light, 0.01), near * 0.8), rock);
+  slope += loose + in.vLean + blown.xyz; let localN = normalize(normalize(up - slope) + facing); let beside = exp(-max(in.vFoot.x, 0.0) * vec2f(1.0, 6.0)) * (1.0 - 0.85 * max(-in.vFoot.y - 1.0, 0.0)); open *= (1.0 - 0.25 * beside.x) * (1.0 - 0.4 * beside.y); base *= 1.0 - 0.3 * beside.y;
 
   // ---- light
   var diffuseColor = vec4f(base * U.diffuse, 1.0); var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0)); var totalEmissiveRadiance = vec3f(0.0); var cold = 1.0;
@@ -386,7 +502,17 @@ ${SURFACE_LIGHTING_WGSL}
 `;
 
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
-const DUST = ['coast_sand_03', 'rocks_ground_02', 'rock_face_03'], MAKES = { ice: [1, ['snow_02', 'alpine_rock', 'rock_face_03']], lava: [2, ['alpine_rock', 'rocks_ground_02', 'rock_face_03']], desert: [3, DUST], strata: [4, DUST] };
+const UP = new THREE.Vector4();
+// Where the eye stands, from what BarePages.look made of it.
+const upFrom = ({ x: f, y: s, z: t, w: out }, R) => { if (f < 0) return UP; const [a, b, c] = FACES[f], long = Math.hypot(1, s, t), v = (i) => (c[i] + s * a[i] + t * b[i]) / long; return UP.set(v(0), v(1), v(2), out * long - R); };
+const DUST = ['coast_sand_03', 'rocks_ground_02', 'rock_face_03'], MAKES = { ice: [1, ['snow_02', 'alpine_rock', 'rock_face_03']], lava: [2, ['alpine_rock', 'rocks_ground_02', 'rock_face_03']], desert: [3, ['coast_sand_03', 'rocks_ground_02', 'crag']], strata: [4, ['coast_sand_03', 'rocks_ground_02', 'crag']] };
+
+// Every make has a program of its own: what the others need of registers slowed all of
+// them down to less than half, even where it was skipped.
+const programs = new Map(), programOf = (kind) => {
+  if (!programs.has(kind)) programs.set(kind, bareGroundWGSL.replace('const MAKE = 0.0;', `const MAKE = ${kind}.0;`));
+  return programs.get(kind);
+};
 
 /** Draw planet.terrainMaterial of a world with a `bare` landform. Uniforms are those of its own patch, as in terrain-wgsl.js. */
 export function portBareGround(material, planet) {
@@ -395,7 +521,7 @@ export function portBareGround(material, planet) {
   const [kind, scans] = MAKES[spec.form] ?? [0, DUST], make = new THREE.Vector4(kind, ...scans.map(layerOf));
   const desc = {
     ground: pages, landingPad, landingRadius, terrainCaster: true, gridShadowViewOnly: true, cascadeInvariant: true,
-    code: bareGroundWGSL, layout: LAYOUT, bindingScope: 'pass', uniforms: {},
+    code: programOf(kind), layout: LAYOUT, bindingScope: 'pass', uniforms: {},
     attributes: [['position'], ['normal'], ['aLocal'], ['aMat'], ['aSurfaceHeight'], ['aExtra'], ['aPositionDelta'], ['aNormalDelta'], ['aMatDelta'], ['aExtraDelta'], ['aLodMorph']],
     textures: [
       ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind, sampler: { binding: binding + 1 } })),
@@ -408,7 +534,7 @@ export function portBareGround(material, planet) {
       const shader = runOnBeforeCompile(mat, renderer); pages.attach(renderer.backend.device);
       desc.uniforms = {
         ...shader.uniforms, ...surfaceLutUniforms(shader.uniforms),
-        uLandingPad: { value: landingPad }, uLandingRadius: landingRadius, uBareColour: { value: colours }, uBareMake: { value: make },
+        uLandingPad: { value: landingPad }, uLandingRadius: landingRadius, uBareColour: { value: colours }, uBareMake: { value: make }, uBareUp: { get value() { return upFrom(pages.eye, pages.R); } },
         uBarePage: { value: pages.params }, uBareEye: { value: pages.eye }, uBareEyeCell: { value: pages.eyeCell },
         uBareSlope: { get value() { return pages.atlas.slope; } }, uBareTone: { get value() { return pages.atlas.tone; } }, uBareTable: { get value() { return pages.tableMap; } },
         diffuse: { get value() { return mat.color; } }, fog: { get value() { return mat.fog ? 1 : 0; } },

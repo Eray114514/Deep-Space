@@ -2,6 +2,7 @@
 import { Vector3, Quaternion } from '../vendor/three.core.js';
 import { layered, regolithCover, rockPatch } from './rock-geology.js';
 import { blowdown } from './vegetation/woodland-pattern.js';
+import { standAt } from './vegetation/mineral-stands.js';
 import { direction, mixBits } from './vegetation/cell-grid.js';
 import { packCover, packGround } from './rock-lanes.js';
 import { stonyBeach } from './shingle-bed.js';
@@ -64,10 +65,11 @@ function rockYaw(p, bedded, role, size, support, parent, seed) {
 }
 
 // Chance that one place of a near cell holds dead wood.
-const DEADWOOD = { forest: 0.1, grass: 0.003 };
+const DEADWOOD = { forest: 0.1, grass: 0.003, weird: 0.05, slime: 0.05 };
 // ... and the share of that which lies at a place, by how much of the ground there
 // is under crowns: a clearing or a meadow in wooded country has next to none.
 function underTrees(p, dir) {
+  if (p.type === 'exotic' || p.type === 'toxic') return .03 + .97 * standAt(p, dir, p.mineralBloom(dir, 0, p.fullMaxFreq));
   const h = p.height(dir, p.fullMaxFreq);
   return .06 + .94 * smooth(.05, .35, p.treeCoverAt(dir, h, p.landT(h), p.landMoisture(dir), p.snowWeightAt(dir, h), p.fullMaxFreq));
 }
@@ -165,6 +167,11 @@ const BAR_STONES = 5, BAR_CHANCE = .5, BAR_WOOD = 10;
 // What does not lie on ground that the floods go over: stones with moss on them, and what stood where it grew
 const UNWASHED = new Set(['stone', 'woodStone', 'shoreStone', 'stump', 'snag']);
 const barLot = (seed, k) => { const own = mixBits((seed ^ Math.imul(k + 1, 0x3c6ef35f)) >>> 0); return unit(own, 0) < BAR_CHANCE ? { own, metres: broken(unit(own, 3), ...SIZE.barStone, 1.3) } : null; };
+// Under a cliff of beds or the edge of a flow lies what fell from it (landform/strata.js, lava.js):
+// up to so many to a cell, the largest at the foot of the heap, where they rolled.
+const FALLEN = 34, HIGH_UP = .32;
+const fallenLot = (seed, k) => { const own = mixBits((seed ^ Math.imul(k + 1, 0x2545f491)) >>> 0); return { own, metres: broken(unit(own, 3), .5, 8.5, 1.5) }; };
+const sheds = (p, tier) => p.bare?.sheds && tier.cell < 40 && !tier.litter && !tier.blocks;
 const LEAD = { shelf: [2.4, 8, 1.7], rock: [.5, 4.2, 1.45], drift: [.5, 7, 1.45] };
 const sizeOf = (asset, role, longest) => Math.min(STRETCH[1], Math.max(role === 'cobble' || role === 'barStone' ? 0.14 : STRETCH[0], longest / asset.longest));
 // which scans play a part
@@ -174,7 +181,7 @@ const cast = (roles, role) => role === 'drift' ? roles.stick : role === 'barSton
 // the lots drawn for its places say so before any ground has been measured.
 // `most` is the largest share of them that this ground could fill, `loose`
 // the largest share of loose stuff that is not single small stones.
-function sieve(roles, { blocks, cell, lanes, litter, least }, seed, most, loose) {
+function sieve(roles, { blocks, cell, lanes, litter, least }, seed, most, loose, shed) {
   if (blocks || cell > 100) return true;
   const over = (role, longest) => (cast(roles, role) ?? []).some((asset) =>
     asset.reach * (asset.sight ?? 1) * sizeOf(asset, role, longest) * TALLEST > least);
@@ -183,6 +190,7 @@ function sieve(roles, { blocks, cell, lanes, litter, least }, seed, most, loose)
     return over('stone', small) || over('woodStone', small) || over('shoreStone', small)
       || longest >= 1.45 && (over('boulder', longest) || over('shore', longest));
   };
+  if (shed) for (let k = 0; k < FALLEN; k++) if (stony(fallenLot(seed, k).metres)) return true;
   if (!litter) for (let k = 0; k < BAR_STONES; k++) { const lot = barLot(seed, k); if (lot && over('barStone', lot.metres)) return true; }
   for (let lane = 0; lane < lanes * lanes; lane++) {
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0);
@@ -210,16 +218,19 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
   const full = p.fullMaxFreq, rocks = [];
   const far = tier.cell > 100, litter = !!tier.litter;
   const seed = cellSeed(p, tier, cell);
-  if (tier.least && !sieve(roles, tier, seed, litter ? .6 : .42, .6)) return rocks;
+  const shed = sheds(p, tier);
+  if (tier.least && !sieve(roles, tier, seed, litter ? .6 : .42, .6, shed)) return rocks;
   direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _centre);
   const impact = p.type === 'barren' ? { lowland: 0, ejecta: 0, floor: 0 } : null;
   const h0 = p.height(_centre, full, impact);
   if (p.hasLiquid && h0 < p.seaLevel - 2) return rocks;
+  const about = shed && p.soilAt(_centre, full).near;
+  if (tier.least && shed && !about && !sieve(roles, tier, seed, litter ? .6 : .42, .6)) return rocks;
   const biome = p.biomeAt(_centre, h0);
   const base = (litter ? LITTER : far ? FAR : NEAR)[biome];
   if (!base) return rocks;
   const patch = impact ? regolithCover(p, _centre, impact.ejecta, Infinity, tier) : rockPatch(p, _centre, far, 0);
-  if (tier.least && !sieve(roles, tier, seed, likely(tier, base, patch, 1), biome === 'shore' ? .6 : BARE.has(biome) ? .12 : 0)) return rocks;
+  if (tier.least && !sieve(roles, tier, seed, likely(tier, base, patch, 1), biome === 'shore' ? .6 : BARE.has(biome) ? .12 : 0, about)) return rocks;
   rocks.biome = biome;
   // (the stones of a small cell share its colours: rock-paint.js)
   if (tier.cell < 40) rocks.middle = { up: _centre.clone(), height: h0 };
@@ -236,7 +247,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
   const steep = smooth((p.pal?.slopeLo ?? 0.08) * 0.8, (p.pal?.slopeHi ?? 0.24) * 1.6, slope);
   // Nothing rests where the hillside is a wall (src/cliff-placement.js): it has gone to the foot.
   const rests = 1 - smooth(.78, 1.08, slope);
-  if (!rests) return rocks;
+  if (!rests && !about) return rocks;
   const chance = rests * likely(tier, base, patch, steep);
   // camps, pads and buildings keep their ground clear
   const blocked = exclusions?.(_centre, h0, tier.cell);
@@ -295,6 +306,8 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     const [bed, deeper] = BED[role];
     const [least, most] = TIP[role] && role !== 'cobble' && SEAT[asset.id] || [bed, bed + deeper];
     let sink = (1 - lean) * tilt * footprint + (least + (most - least) * unit(laneSeed, 16)) * asset.about.size[1] * scale;
+    // (a crust broken to slabs is drawn a hand off its height here and there, and a stone may not hang over it)
+    if (p.bare?.spec.form === 'lava') sink += Math.min(0.13, 0.28 * asset.about.size[1] * scale);
     // on level ground only the head of a crag stands out of the turf, a tor
     if (role === 'outcrop') sink += (0.18 + 0.3 * unit(laneSeed, 10)) * (1 - smooth(0.1, 0.4, tilt)) * asset.about.size[1] * scale;
     const tip = TIP[role];
@@ -431,6 +444,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
   };
   const n = tier.lanes;
   // (fallen wood is drawn as far as its own tier goes: it lies under trees)
+  const strange = biome === 'weird' || biome === 'slime';
   const deadwood = !far && !litter && !tier.least && !tier.ring && roles.log?.length ? DEADWOOD[biome] ?? 0 : 0;
   for (let lane = 0; lane < n * n; lane++) {
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0);
@@ -439,7 +453,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
       direction(cell.face,cell.x+a,cell.y+b,cell.n,_v);
       const storm = blowdown(_v.x*p.R,_v.y*p.R,_v.z*p.R,p.intSeed);
       const most = deadwood*(1+3.8*storm);
-      if (unit(laneSeed,13) < most && (!p.landform || unit(laneSeed,13) < most*underTrees(p,_v))) {
+      if (unit(laneSeed,13) < most && (!p.landform && !strange || unit(laneSeed,13) < most*underTrees(p,_v))) {
         const kind = unit(laneSeed,14);
         const fallen = place(kind < .44-.31*storm ? 'stick' : kind < .76 ? 'log' : kind < .92 ? 'stump' : 'snag',
           a,b,500+lane);
@@ -497,6 +511,15 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
   if (!far && !litter && !tier.blocks && p.landform && p.groundAt(_centre).river < 40) {
     for (let k = 0; k < BAR_STONES; k++) { const lot = barLot(seed, k); if (lot) place('barStone', unit(lot.own, 1), unit(lot.own, 2), 5000 + k, { metres: lot.metres }); }
     if (!tier.least && !tier.ring) for (let k = 0; k < BAR_WOOD; k++) { const own = mixBits((seed ^ Math.imul(k + 1, 0x510e527f)) >>> 0); place('drift', unit(own, 1), unit(own, 2), 5100 + k); }
+  }
+  if (about) {
+    for (let k = 0; k < FALLEN; k++) {
+      const { own, metres } = fallenLot(seed, k), s = unit(own, 1), t = unit(own, 2); if (tier.least && metres < tier.least) continue;   // (no stone reaches further than it is long)
+      const { fell, low, heap } = p.soilAt(direction(cell.face, cell.x + s, cell.y + t, cell.n, _at), full);
+      if (!(unit(own, 0) < fell)) continue;
+      const size = Math.min(metres, .42 * heap) * (HIGH_UP + (1 - HIGH_UP) * low * low);
+      if (size > .3) place(sized(size), s, t, 6000 + k, { metres: size });
+    }
   }
   if (tier.ring) return rocks;
   // The same cell serves two tiers: its stones near by, its boulders, which

@@ -181,7 +181,23 @@ export class GpuScatter extends Scatter {
     this.addStrips(planet,flora.bands,{grassBand:STRIPS,grassWide:STRIPS,grassCrest:STRIPS|1});
     const {shrub,shrubFar}=this.meshes;
     for (const mesh of [shrub,shrubFar]) mesh.userData.pick=shrubPick(0);
-    if (!growsScrub(planet)) return;
+    if (!growsScrub(planet)) {
+      // a strange world's scrub is of a few individuals, one as common as another
+      const entries=shrubEntries(flora.trees,nursery.detail);
+      entries.forEach((entry,k)=>{
+        const pick=shrubPick(0,k,entries.length);
+        if (!k) { shrub.userData.pick=shrubFar.userData.pick=pick; return; }
+        for (const [kind,geometry] of [['shrub',entry.geometries.near],['shrubFar',entry.geometries.far]]) {
+          const mesh=this.addShrub(planet,kind,geometry,entry);
+          mesh.setColorAt(0,white);
+          mesh.name+=':'+entry.name+k;
+          mesh.userData.pick=pick;
+          this.meshes[kind+':'+entry.name+k]=mesh;
+        }
+      });
+      Object.assign(this.meshes,{shrub,shrubFar});
+      return;
+    }
     // Each individual of every other kind of shrub is a mesh of its own at both levels
     for (const entry of shrubEntries(flora.trees,nursery.detail)) {
       const pick=shrubPick(SCRUB_KINDS.indexOf(entry.name),entry.variant,entry.variants);
