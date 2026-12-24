@@ -90,7 +90,10 @@ async function waitForIdle(label, timeout) {
 // post=0 & vclouds=0: this suite verifies gestures; visuals are the desktop
 // suite's job, and SwiftShader can't afford bloom or the volumetric raymarch
 // on a phone viewport (heavy frames coarsen the synthesized joystick drags)
+// A phone meets the "use a computer" plate first, with the game held behind it.
+const gate = page.click('#mobile-gate-try');
 await openTestGame(page, `http://127.0.0.1:${port}/?worldlab=1&seed=EUCLID&nohero=1&freeze=1&time=0&buildms=360&post=0&vclouds=0&farflora=0`);
+await gate;
 // Ocean optics have dedicated normal-HUD GPU gates. Skipping their fragment
 // program here keeps this gesture-only portability test responsive on
 // SwiftShader while the water/terrain LOD queues themselves still run.
