@@ -319,14 +319,15 @@ const DRIFT = {
     }
     return limbs;
   },
-  // What still stands of one: its foot in the water, wide and fluted, and its top torn off
+  // What still stands of one: a bole that spreads into its roots, one skin from the torn
+  // top down to where they go under. `flare`: the roots, each with the way it points, how
+  // far it is out where it meets the water and how high up the bole its ridge begins.
   stump: (random) => {
-    const tall = 0.75 + 0.9 * random(), lean = 0.10 + 0.16 * random(), limbs = [{ at: (t) => [lean * tall * t, (tall + 0.7) * t - 0.7, 0], thick: (t) => 0.20 + 0.42 * Math.exp(-3.4 * t), long: tall + 0.7, lobes: 0.17, torn: 0.42 }];
-    for (let k = 0; k < 7; k++) {
-      const a = k * 0.9 + 0.4 * random(), out = 0.7 + 0.7 * random(), r = 0.085 + 0.045 * random(), crook = (random() - 0.5) * 0.8, up = 0.16 + 0.30 * random();
-      limbs.push({ at: (t) => [Math.cos(a + crook * t) * (0.24 + out * t), up * (1 - t) ** 1.5 - 0.75 * t ** 1.8 - 0.02, Math.sin(a + crook * t) * (0.24 + out * t)], thick: (t) => r * (1.5 - 0.95 * t ** 0.7), long: out, lobes: 0.09, small: true });
-    }
-    return limbs;
+    const tall = 0.85 + 0.75 * random(), lean = 0.10 + 0.16 * random(), many = 7, sway = random() * 6.283;
+    const flare = Array.from({ length: many }, (_, k) => ({ out: 0.20 + 0.62 * random() ** 1.6, high: 0.17 + 0.26 * random(), sharp: 0.24 + 0.10 * random(), crook: (random() - 0.5) * 0.9 }));
+    const level = (t) => (tall + 0.7) * t - 0.7;
+    return [{ at: (t) => [lean * tall * t + 0.03 * Math.sin(5 * t + sway), level(t), 0.04 * Math.sin(4 * t + 2 * sway)], thick: (t) => 0.195 + 0.13 * Math.exp(-Math.max(0, level(t) + 0.1) / 0.42) + 0.014 * Math.sin(9 * t + sway),
+      long: tall + 0.7, lobes: 0.10, torn: 0.30, flare, level, sway }];
   },
   // Blunt knees that the roots of standing trees send up through the water
   knees: (random) => Array.from({ length: 9 }, (_, k) => {
@@ -347,6 +348,20 @@ const DRIFT = {
 
 // `sides` and `rings` of a limb, half as many of a small one. `shade`: with
 // the shadow of it, thrown by an upright strip along its middle.
+// A bole that spreads into roots is drawn a root at a time, from the crease on one side
+// of it over its ridge to the other: `v` from -1 to 1, finer about the ridge. Its grain
+// is told as metres from the ridge, so that the bark runs down each root as it grew.
+const _low = new THREE.Vector3(), _across = new THREE.Vector3(), _skin = new THREE.Vector3();
+function flared(limb, k, v, t, frame, out) {
+  const { flare, level, thick, lobes, sway } = limb, root = flare[k], half = Math.PI / flare.length, y = level(t), u = Math.sign(v) * Math.abs(v) ** 1.35;
+  const down = Math.max(0, -y - 0.05), swell = Math.exp(-(Math.max(y, -0.05) + 0.05) / root.high) * (1 + 1.1 * down);
+  // (creases stay where they are, so that one root meets the next)
+  const on = (2 * k + 1 + u) * half + (1 - u * u) * root.crook * 0.5 * half * Math.min(1.5, swell), core = thick(t) * (1 + lobes * (0.6 * Math.sin(3 * on + 2.2 * t + sway) + 0.4 * Math.sin(5 * on - 3 * t)));
+  const ridge = Math.exp(-0.5 * (u / root.sharp) ** 2) - Math.exp(-0.5 / root.sharp ** 2), r = core + root.out * swell * ridge * (1 + 0.07 * Math.sin(11 * y + 5 * k));
+  frame(t, out).addScaledVector(frame.a, Math.cos(on) * r).addScaledVector(frame.b, Math.sin(on) * r);
+  return out;
+}
+
 function driftwood(limbs, sides, rings, shade) {
   const place = [], normal = [], uv = [], own = [], foot = [], index = [], box = new THREE.Box3(), p = new THREE.Vector3(), q = new THREE.Vector3(), axis = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3();
   const put = (at, facing, kind, along, around, way) => { place.push(at.x, at.y, at.z); normal.push(facing.x, facing.y, facing.z); uv.push(0, 0); own.push(kind, along, around); foot.push(way.x, way.z); return place.length / 3 - 1; };
@@ -361,12 +376,25 @@ function driftwood(limbs, sides, rings, shade) {
     }
   }
   limbs.forEach((limb, which) => {
-    const around = Math.max(3, limb.small ? sides >> 1 : sides), many = Math.max(2, limb.small ? rings >> 2 : rings), first = place.length / 3;
+    const each = limb.flare ? Math.max(3, Math.round(sides * 0.42)) : 0, around = each ? limb.flare.length * (each + 1) - 1 : Math.max(3, limb.small ? sides >> 1 : sides), many = Math.max(2, limb.small ? rings >> 2 : rings), first = place.length / 3;
+    // (which of the places round it a corner is: a crease has two at one place)
+    const place_ = (s) => each ? (Math.floor(s / (each + 1)) * each + s % (each + 1)) % (limb.flare.length * each) : s % around;
+    const frame = Object.assign((t, out) => { run(limb, t); frame.a.set(1, 0, 0).addScaledVector(axis, -axis.x).normalize(); frame.b.crossVectors(axis, frame.a); return out.fromArray(limb.at(t)); }, { a: new THREE.Vector3(), b: new THREE.Vector3() });
     for (let k = 0; k <= many; k++) {
       const t = k / many, r = limb.thick(t), rips = limb.torn && (k === 0 || k === many) ? limb.torn * (k ? 1 : -1) : 0; run(limb, t); p.fromArray(limb.at(t));
       a.set(0, 1, 0).addScaledVector(axis, -axis.y).normalize(); b.crossVectors(axis, a);
       if (a.lengthSq() < 0.5) { a.set(1, 0, 0); b.crossVectors(axis, a); }
-      for (let s = 0; s <= around; s++) {
+      if (each) for (let s = 0, far = 0; s <= around; s++) {
+        const root = Math.floor(s / (each + 1)), v = 2 * (s % (each + 1)) / each - 1, e = 0.004;
+        flared(limb, root, Math.min(1, v + e), t, frame, _across).sub(flared(limb, root, Math.max(-1, v - e), t, frame, _low));
+        flared(limb, root, v, Math.min(1, t + e), frame, n).sub(flared(limb, root, v, Math.max(0, t - e), frame, _low)); n.crossVectors(_across, n).normalize();
+        flared(limb, root, v, t, frame, _skin);
+        // (metres from the ridge, out along the ring of corners)
+        if (v === -1) { far = 0; for (let j = 0; j < each >> 1; j++) far -= flared(limb, root, 2 * (j + 1) / each - 1, t, frame, _low).distanceTo(flared(limb, root, 2 * j / each - 1, t, frame, _across)); } else far += _skin.distanceTo(flared(limb, root, v - 2 / each, t, frame, _across));
+        const id = place_(s), turn = id / (limb.flare.length * each) * 2 * Math.PI, rip = rips && rips * ((0.10 + 0.90 * corput(id * 5 + (k ? 7 : 1)) ** 2.4) + 1.5 * Math.max(0, Math.cos(turn - limb.sway)) ** 3); run(limb, t); if (rip) _skin.addScaledVector(axis, rip); box.expandByPoint(_skin);
+        put(_skin, n, WOOD, limb.long * t + rip, 1.7 * root + far, axis);
+        if (k && s % (each + 1)) { const o = first + k * (around + 1) + s, u = o - around - 1; index.push(u - 1, u, o, u - 1, o, o - 1); }
+      } else for (let s = 0; s <= around; s++) {
         // (from below on, where nobody sees its bark begin and end)
         const turn = s / around * 2 * Math.PI, on = turn + Math.PI, bump = r * (1 + limb.lobes * (Math.sin(3 * on + 5 * t + which) + 0.6 * Math.sin(5 * on - 9 * t)));
         n.copy(a).multiplyScalar(Math.cos(on)).addScaledVector(b, Math.sin(on)); q.copy(p).addScaledVector(n, bump);
@@ -384,8 +412,8 @@ function driftwood(limbs, sides, rings, shade) {
       const sound = limb.small ? 0.2 : 0, r = limb.thick(t), rim = [], inner = [], middle = p.clone(), out = new THREE.Vector3(), round = (s) => -1 - s / around;
       for (let s = 0; s <= around; s++) { const o = (first + k * (around + 1) + s) * 3; rim.push(put(q.set(place[o], place[o + 1], place[o + 2]), n, WOOD, round(s), sound + r, axis)); }
       if (limb.torn) for (let s = 0; s <= around; s++) {
-        const o = rim[s] * 3, far = out.set(place[o], place[o + 1], place[o + 2]).sub(middle).dot(n), high = limb.torn * (0.05 + 0.75 * corput((s % around) * 7 + which * 5 + (k ? 11 : 2)) ** 1.6);
-        out.addScaledVector(n, -far).multiplyScalar(0.42 + 0.26 * corput((s % around) * 3 + 5 + which)); a.copy(out).normalize();
+        const o = rim[s] * 3, far = out.set(place[o], place[o + 1], place[o + 2]).sub(middle).dot(n), high = limb.torn * (0.05 + 0.75 * corput(place_(s) * 7 + which * 5 + (k ? 11 : 2)) ** 1.6);
+        out.addScaledVector(n, -far).multiplyScalar(0.42 + 0.26 * corput(place_(s) * 3 + 5 + which)); a.copy(out).normalize();
         inner.push(put(q.copy(middle).add(out).addScaledVector(n, high), b.copy(n).multiplyScalar(0.5).addScaledVector(a, 0.85).normalize(), WOOD, round(s), sound + 0.55 * r, axis));
       }
       for (let s = 0; s < around; s++) {
