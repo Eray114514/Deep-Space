@@ -64,9 +64,10 @@ fn spectrum(x:f32)->vec3f {
     let f=(d-40.42)/1.93;
     let g=(53.76-d)/3.36;
     let primary=spectrum(f)+0.33*spectrum(f+0.39)+vec3f(0.22)*smoothstep(35.0,40.5,d)*(1.0-smoothstep(40.0,42.0,d));
-    let secondary=0.34*spectrum(g);
-    light=day*streak*(primary+secondary)*0.395;
-    shade=day*0.126*smoothstep(42.08,42.92,d)*(1.0-smoothstep(50.05,50.9,d));
+    let secondary=0.21*spectrum(g);
+    let shower=0.67+0.33*smoothstep(-1.0,1.0,sin(5.2*x-3.1*y+U.star.w)+0.4*cos(11.0*x+U.star.w));
+    light=day*streak*shower*(primary+secondary)*0.117;
+    shade=day*shower*0.101*smoothstep(42.08,42.92,d)*(1.0-smoothstep(50.05,50.9,d));
   } else if(i.kind==1u){
     let rim=vec3f(0.68,0.79,0.91)*gaussian((d-22.66)/1.13)+vec3f(0.69,0.31,0.12)*gaussian((d-21.94)/0.48);
     let ice=0.54+0.46*smoothstep(0.0,1.0,0.55+0.37*sin(x*11.3-y*4.8+U.star.w)+0.27*cos(y*18.2+x*7.9));
@@ -137,7 +138,7 @@ export class Optics {
     if (above && see(-facing,0,0.151)) {
       const top = base + depth*(0.13+0.38*(w.cloudType??0.3)+0.12*(w.convective||0));
       distance=max(1,(h-top)/sun);
-      glory=star*ramp(0.18,0.36,sun)*ramp(0.53,0.87,sample?.cover??cover)
+      glory=star*ramp(0.18,0.36,sun)*ramp(0.53,0.87,w.fixture ? cover : sample?.cover??cover)
         *ramp(95,470,distance)*(1-ramp(2650,6100,distance));
     }
     this.active=(bow>0.002?1:0)|(ring>0.002?2:0)|(glory>0.002?4:0);
@@ -156,7 +157,7 @@ export class Optics {
     put(28,vertical,1.72+0.35*(w.humidity??0.5));
     put(32,shadow,1-ramp(1150,4200,distance));
     a[36]=bow;a[37]=ring;a[38]=glory;
-    a[40]=max(800,min(4300,(base-h+400)*1.32));a[41]=ceiling+0.41*depth;a[42]=distance;
+    a[40]=min(76000,max(24000,0.023*p.R));a[41]=ceiling+0.41*depth;a[42]=distance;
     this.f=f;
   }
 
