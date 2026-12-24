@@ -15,23 +15,31 @@
 // damp stand, a cool tree and the shade take of it comes together, and one crown of
 // emerald among the olive ones is all one sees.)
 const SHADE = 0.50, WARMTH = [0.44, 0.10, -0.46], COOL = [0.16, 0.06, -0.42], BRONZE = [0.26, -0.10, 0.20], TURNED = [1.62, 0.84, 0.70], DEAD = [1.38, 0.84, 1.25], FEW = 0.016;
-// Its waves run three ways at each size, and each size is bent by the one above
-// it, or the stands line up in rows. [metres, share, directions]
-const WAVES = [
-  [3100, 0.127, [[0.62, 0.55, -0.56], [-0.71, 0.33, 0.62], [0.21, -0.87, 0.44]]],
-  [1450, 0.167, [[-0.32, 0.81, 0.49], [0.88, 0.12, 0.46], [0.35, 0.53, -0.77]]],
-  [640, 0.139, [[0.74, -0.41, 0.53], [0.17, 0.69, 0.70], [-0.61, -0.68, 0.40]]],
-  [290, 0.110, [[0.49, 0.27, 0.83], [-0.83, 0.52, 0.19], [0.33, 0.86, -0.39]]],
-  [131, 0.069, [[-0.55, 0.64, -0.53], [0.42, 0.88, 0.21], [0.80, -0.18, 0.57]]],
-];
-const wavesOf = ([metres, , ways]) => ways.flatMap((way, i) => way.map((v) => (v * 2 * Math.PI / metres * [1, 1.27, 0.79][i] / Math.hypot(...way)).toPrecision(6)));
+// Patches within patches, from a noise that runs no way more than another: sines
+// laid over each other, however they are turned, weave a cloth, and from ten
+// kilometres up every forest was one. Each size is bent by the one above it, so
+// that the edges fray. [metres, share]
+const PATCHES = [[5200, 0.36], [2300, 0.46], [980, 0.46], [410, 0.42], [170, 0.32]];
 export const STAND_TONE_WGSL = /* wgsl */`
+fn standCorner(c: vec3i, p: vec3f) -> f32 {
+  let q = 0.6 - dot(p, p); if (q <= 0.0) { return 0.0; }
+  let u = vec3u(c) * vec3u(0x8da6b343u, 0xd8163841u, 0xcb1ab31fu);
+  var n = u.x ^ u.y ^ u.z; n = (n ^ (n >> 15u)) * 0x2c1b3c6du; n = (n ^ (n >> 12u)) * 0x297a2d39u; n ^= n >> 15u;
+  let g = vec3f(vec3u(n, n >> 10u, n >> 20u) & vec3u(1023u)) / 511.5 - 1.0;
+  return q * q * q * q * dot(g, p);
+}
+fn standPatch(x: vec3f) -> f32 {
+  let i = floor(x + dot(x, vec3f(1.0 / 3.0))); let a = x - i + dot(i, vec3f(1.0 / 6.0)); let c = vec3i(i);
+  let g = step(a.yzx, a); let l = 1.0 - g; let first = min(g, l.zxy); let second = max(g, l.zxy);
+  return 32.0 * (standCorner(c, a) + standCorner(c + vec3i(first), a - first + 1.0 / 6.0)
+    + standCorner(c + vec3i(second), a - second + 1.0 / 3.0) + standCorner(c + 1, a - 0.5));
+}
 fn standTone(p: vec3f, high: f32, k: f32) -> vec3f {
   if (k <= 0.0) { return vec3f(1.0); }
-  var wave = vec3f(0.0);
-  var dry = 0.0;${WAVES.map((size, i) => `
-  wave = sin(p * mat3x3f(${wavesOf(size).join(', ')}) + 1.7 * wave.yzx + ${(1.3 * i).toFixed(1)});
-  dry += ${size[1]} * (wave.x + wave.y + wave.z);`).join('')}
+  var own = 0.0;
+  var dry = 0.0;${PATCHES.map(([metres, share], i) => `
+  own = standPatch(p * ${(1 / metres).toPrecision(7)} + vec3f(0.45, -0.45, 0.0) * own + ${(1.7 * i).toFixed(1)});
+  dry += ${share} * own;`).join('')}
   var tone = mix(vec3f(1.0), vec3f(0.61, 0.70, 0.77), smoothstep(0.0, 0.52, -dry));
   tone = mix(tone, vec3f(1.40, 1.21, 0.92), smoothstep(0.0, 0.52, dry));
   tone = mix(tone, vec3f(1.02, 0.84, 1.36), high * 0.75);
