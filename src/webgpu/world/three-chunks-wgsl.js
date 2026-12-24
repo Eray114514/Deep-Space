@@ -300,10 +300,14 @@ fn softShadow(layer: i32, uv: vec2f, z: f32, plane: vec2f, params: vec4f, turn: 
 // the tent inside the ground wherever the light met it at a slant, and open
 // country a kilometre off came out striped, one stripe to a shadow texel.
 fn cascadeSample(layer: u32, position: vec4f, slope: f32, px: vec3f, py: vec3f, fragCoord: vec2f) -> f32 {
-  let matrix = lights.cascadeMatrices[layer];
+  let now = cascadeTaps(lights.cascadeMatrices[layer], lights.cascadeParams[layer], layer, position, slope, px, py, fragCoord);
+  let fade = lights.cascadeFade[layer];
+  if (fade.x >= 1.0) { return now; }
+  return mix(cascadeTaps(lights.cascadeFormer[layer], lights.cascadeParams[layer], u32(fade.y), position, slope, px, py, fragCoord), now, fade.x);
+}
+fn cascadeTaps(matrix: mat4x4f, params: vec4f, layer: u32, position: vec4f, slope: f32, px: vec3f, py: vec3f, fragCoord: vec2f) -> f32 {
   let coord = (matrix * position).xyz;
   if (any(coord < vec3f(0)) || any(coord > vec3f(1))) { return 1.0; }
-  let params = lights.cascadeParams[layer];
   let uv = vec2f(coord.x, 1.0 - coord.y);
   let linear = mat3x3f(matrix[0].xyz, matrix[1].xyz, matrix[2].xyz);
   let cx = linear * px;

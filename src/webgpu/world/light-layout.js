@@ -62,6 +62,10 @@ struct Lights {
   sunSpread: f32,    // metres an edge of shade widens to each side, for a metre between it and its caster
   shadowTurn: f32,   // moves the taps about from frame to frame
   deckLight: vec4f,  // what the clouds overhead give level ground, and how much of the clear sky they hide
+  // The same slices as drawn one step of the sun before (world-shadow.js), how far
+  // each has given way to the new one, and the layer it lies in.
+  cascadeFormer: array<mat4x4f, ${MAX_CASCADES}>,
+  cascadeFade: array<vec4f, ${MAX_CASCADES}>,
 }
 `;
 
@@ -82,4 +86,6 @@ LIGHTS_OFFSET.cascadeMatrices = LIGHTS_OFFSET.hemisphere + LIGHTS_OFFSET.hemisph
 LIGHTS_OFFSET.cascadeParams = LIGHTS_OFFSET.cascadeMatrices + 64 * MAX_CASCADES;
 LIGHTS_OFFSET.cascadeConfig = LIGHTS_OFFSET.cascadeParams + 16 * MAX_CASCADES;
 LIGHTS_OFFSET.deckLight = LIGHTS_OFFSET.cascadeConfig + 32;
-export const LIGHTS_BYTES = LIGHTS_OFFSET.deckLight + 16;
+LIGHTS_OFFSET.cascadeFormer = LIGHTS_OFFSET.deckLight + 16;
+LIGHTS_OFFSET.cascadeFade = LIGHTS_OFFSET.cascadeFormer + 64 * MAX_CASCADES;
+export const LIGHTS_BYTES = LIGHTS_OFFSET.cascadeFade + 16 * MAX_CASCADES;

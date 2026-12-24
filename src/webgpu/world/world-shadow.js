@@ -158,6 +158,13 @@ class ShadowSlice {
   }
 }
 
+// How far the sun may go before a slice is drawn from where it stands. A ridge
+// throws its shadow a hundred times further than a tree, and from one step to the
+// next its edge crosses that much ground. As long as the step is less than the sun
+// is across, all of that lies in half shade anyway.
+const lightHold = (split, resolution) =>
+  Math.min(0.006, Math.max(0.0002, (2.14 * split / resolution - 0.06) * 0.02));
+
 class Cascade extends ShadowSlice {
   constructor() {
     super();
@@ -171,7 +178,8 @@ class Cascade extends ShadowSlice {
       shadow: { camera: this.camera, mapSize: new THREE.Vector2() } };
   }
 
-  prepare(context, light, split, resolution, refresh) {
+  // keep: from where the light last stood for this slice, wherever it is by now.
+  prepare(context, light, split, resolution, refresh, keep = false) {
     const { body, origin } = context;
     const camera = this.camera;
     body.worldPositionToLocal(origin, _local);
@@ -185,12 +193,11 @@ class Cascade extends ShadowSlice {
     // on the same lattice, what stands still casts the same shadow. The
     // nearest slice has texels of a few centimetres and follows the sun
     // closely, so shadows at arm's length still glide. A distant one waits
-    // until a tall tree's shade would have moved about a texel, a step too
-    // small to see from where that slice is used, taken every few seconds.
-    const texel = 2 * radius / resolution;
-    const hold = Math.min(0.02, Math.max(0.0002, (texel - 0.06) * 0.02));
+    // until a tall tree's shade would have moved about a texel, and gives way
+    // to the next little by little (WorldShadow.turnOver).
+    const hold = lightHold(split, resolution);
     const turned = this.body !== body || this.resolution !== resolution ||
-      this.lightLocal.distanceToSquared(_delta) > hold * hold;
+      !keep && this.lightLocal.distanceToSquared(_delta) > hold * hold;
     if (refresh || this.incomplete || turned || this.split !== split ||
         this.originLocal.distanceToSquared(_local) > (split * 0.045) ** 2) {
       // Transport the light basis with the planet. A world-Y up vector rolls
@@ -252,6 +259,7 @@ export class WorldShadow extends ShadowSlice {
     this.device = device;
     this.size = [0, 0];
     this.cascades = [];
+    this.formers = [];
     this.count = 0;
     this.frame = 0;
     this.dummy = device.createTexture({
@@ -275,7 +283,7 @@ export class WorldShadow extends ShadowSlice {
     this.dummy.destroy();
     this.landSky?.dispose();
     this.casters.length = 0;
-    this.cascades.length = 0;
+    this.cascades.length = this.formers.length = 0;
     this.light = this.contact = null;
   }
 
@@ -284,7 +292,7 @@ export class WorldShadow extends ShadowSlice {
     this.texture?.destroy();
     this.texture = this.device.createTexture({
       label: 'wgsl-world.sun-shadow', size: [width, height, layers], format: SHADOW_FORMAT,
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST,
     });
     this.view = this.texture.createView({ dimension: '2d-array' });
     this.targets = Array.from({ length: layers }, (_, baseArrayLayer) =>
@@ -303,6 +311,53 @@ export class WorldShadow extends ShadowSlice {
     return slice.frustum;
   }
 
+  // The slices whose light goes in steps are kept twice: as drawn last, and as drawn
+  // one step before, which is what is seen when the new one is drawn. It gives way
+  // as the sun goes the next step (slice.fade), so every shadow is always on its way
+  // and none ever jumps. Returns the slice to draw.
+  turnOver(i, context, light, split, back) {
+    const slice = this.cascades[i], { body } = context, hold = lightHold(split, context.resolution);
+    const former = this.formers[i] ??= new Cascade();
+    former.back = back;
+    _direction.setFromMatrixPosition(light.matrixWorld).sub(_target.setFromMatrixPosition(light.target.matrixWorld)).normalize();
+    const gone = slice.lightLocal.distanceTo(body.worldOffsetToLocal(_direction, _delta)) / hold;
+    // (after a jump of the sun, or on other ground, there is nothing to go on from)
+    if (slice.body !== body || slice.split !== split || slice.resolution !== context.resolution || slice.incomplete || gone > 4) {
+      former.body = null; slice.fade = 1; slice.rush = 0;
+      return slice;
+    }
+    if (gone <= 1) {
+      if (slice.hurry) slice.rush = Math.min(1, slice.rush + 1 / 12);
+      slice.fade = former.body === body ? Math.min(1, gone + slice.rush) : 1;
+      return slice;
+    }
+    this.cascades[i] = former;
+    this.formers[i] = slice;
+    slice.back = back;
+    former.body = body; former.split = split; former.resolution = context.resolution;
+    former.lightLocal.copy(slice.lightLocal); former.upLocal.copy(slice.upLocal);
+    former.weight = slice.weight; former.terrainOnly = slice.terrainOnly; former.outer = slice.outer; former.treeReach = slice.treeReach;
+    former.fade = former.rush = 0; former.hurry = false;
+    slice.due = this.frame + 4 * slice.period; slice.drawn = this.frame;
+    const encoder = this.device.createCommandEncoder({ label: 'wgsl-world:former-shadow' });
+    encoder.copyTextureToTexture({ texture: this.texture, origin: [0, 0, i] }, { texture: this.texture, origin: [0, 0, back] }, [...this.size, 1]);
+    this.device.queue.submit([encoder.finish()]);
+    return former;
+  }
+
+  // What the one before still shows has to be true as well, though it is seen less
+  // and less. Under a fast ship it would have to be drawn all the time, so there it
+  // gives way at once.
+  keepFormer(i, context, light, candidates, render) {
+    const slice = this.cascades[i], former = this.formers[i];
+    if (slice.fade >= 1 || !former?.body) return;
+    const changed = former.incomplete || this.frame >= former.due || (former.terrainOnly ? former.terrainChanged() : former.groundMoved());
+    if (!former.prepare(context, light, former.split, former.resolution, changed, true)) return;
+    if (!changed && this.frame - former.drawn < 20) slice.hurry = true;
+    former.drawn = this.frame; former.due = this.frame + 4 * former.period;
+    render(former, this.targets[former.back], candidates);
+  }
+
   drawCascades(light, context, candidates, render) {
     const { resolution } = context, close = Number(context.close > 0);
     // Within reach of a hand a leaf's shadow has an edge: one more slice, a few
@@ -310,29 +365,35 @@ export class WorldShadow extends ShadowSlice {
     const splits = close ? [context.close, ...context.splits] : context.splits;
     const hasTerrain = context.terrainRange > 0;
     this.contactIndex = splits.length + Number(hasTerrain);
-    const fresh = this.allocate(resolution, resolution, this.contactIndex + 1);
+    const fresh = this.allocate(resolution, resolution, 2 * this.contactIndex - close);
+    if (fresh) for (const former of this.formers) if (former) former.body = null;
     this.frame++;
     this.count = splits.length + Number(hasTerrain && context.terrainWeight > 0);
     this.debug = context.debug;
     this.stats.cascades ??= [];
     this.stats.cascades.length = this.count;
     for (let i = 0; i < this.count; i++) {
-      const slice = this.cascades[i] ??= new Cascade();
+      let slice = this.cascades[i] ??= new Cascade();
       slice.terrainOnly = i === splits.length;
       slice.outer = i > 0;
       slice.treeReach = context.treeReach || 0;
-      const period = slice.terrainOnly ? 32 : i > close ? 2 << i - close : 1;
+      const period = slice.period = slice.terrainOnly ? 32 : i > close ? 2 << i - close : 1;
+      const split = slice.terrainOnly ? context.terrainRange : splits[i];
+      if (i > close && !fresh && slice.weight) slice = this.turnOver(i, context, light, split, this.contactIndex + i - close);
+      else { slice.fade = 1; if (this.formers[i]) this.formers[i].body = null; }
+      slice.period = period;
       // A movement refresh also renews the periodic deadline. On fast
       // approaches the old fixed phase often redrew the 12 km map again
       // one frame later. Stagger initial deadlines; never extend a period.
       const refresh = fresh || !slice.weight || this.frame >= slice.due ||
         (slice.terrainOnly ? slice.terrainChanged() : slice.groundMoved());
       slice.weight = slice.terrainOnly ? context.terrainWeight : 1;
-      if (slice.prepare(context, light, slice.terrainOnly ? context.terrainRange : splits[i], resolution, refresh)) {
+      if (slice.prepare(context, light, split, resolution, refresh)) {
         const phase = (i - this.frame % period + period) % period;
         slice.due = this.frame + (fresh && phase ? phase : period);
         render(slice, this.targets[i], candidates);
       }
+      if (slice.fade < 1) this.keepFormer(i, context, light, candidates, render);
       this.stats.cascades[i] = slice.stats;
     }
     if (this.cascades[this.count]) this.cascades[this.count].weight = 0;
