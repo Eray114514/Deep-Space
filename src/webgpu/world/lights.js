@@ -203,9 +203,15 @@ export class WorldLights {
       const cam = slice.camera;
       this.f32.set([cam.right, (cam.right - cam.left) / shadow.size[0], 1 / (cam.far - cam.near), 1],
         OFFSET.cascadeParams / 4 + 4 * i);
+      this.f32[OFFSET.cascadeFade / 4 + 4 * i] = 1;
     }
     for (let i = 0; i < shadow.count; i++) {
-      const slice = shadow.cascades[i];
+      const slice = shadow.cascades[i], former = shadow.formers[i], fade = former?.body ? slice.fade : 1;
+      this.f32[OFFSET.cascadeFade / 4 + 4 * i] = fade;
+      if (fade < 1) {
+        this.f32[OFFSET.cascadeFade / 4 + 4 * i + 1] = former.back;
+        this.f32.set(former.sampleMatrix.elements, OFFSET.cascadeFormer / 4 + 16 * i);
+      }
       this.f32.set(slice.sampleMatrix.elements, OFFSET.cascadeMatrices / 4 + 16 * i);
       const weight = slice.weight * (contact ? shadow.light.shadow.cascades.blend ?? 1 : 1);
       this.f32.set([slice.split, slice.texel, 1 / (slice.camera.far - slice.camera.near), weight],

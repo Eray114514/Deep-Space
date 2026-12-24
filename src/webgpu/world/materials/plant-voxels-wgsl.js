@@ -69,7 +69,12 @@ var<private> sunWorld: vec3f;
 
 // What a cascade says of a place lift metres nearer to the sun (cascadeSample, for what has no plane of its own)
 fn voxelMap(layer: u32, shadowCoord: vec4f, lift: f32) -> f32 {
-  let params = lights.cascadeParams[layer]; let at = (lights.cascadeMatrices[layer] * vec4f(shadowCoord.xyz + sunWorld * lift, 1.0)).xyz;
+  let now = voxelTap(lights.cascadeMatrices[layer], lights.cascadeParams[layer], layer, shadowCoord, lift); let fade = lights.cascadeFade[layer];
+  if (fade.x >= 1.0) { return now; }
+  return mix(voxelTap(lights.cascadeFormer[layer], lights.cascadeParams[layer], u32(fade.y), shadowCoord, lift), now, fade.x);
+}
+fn voxelTap(matrix: mat4x4f, params: vec4f, layer: u32, shadowCoord: vec4f, lift: f32) -> f32 {
+  let at = (matrix * vec4f(shadowCoord.xyz + sunWorld * lift, 1.0)).xyz;
   if (any(at < vec3f(0.0)) || any(at > vec3f(1.0))) { return 1.0; }
   let z = at.z - (min(0.001, params.y * 0.1) + params.y * 0.18) * params.z;
   return mix(1.0, textureSampleCompareLevel(directionalShadowMap, shadowSampler, vec2f(at.x, 1.0 - at.y), i32(layer), z), params.w);
