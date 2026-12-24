@@ -18,7 +18,8 @@ export function shaderInput(declaration = '') {
 export function vertexField(attribute, input, maxStride) {
   const interleaved = attribute.isInterleavedBufferAttribute;
   const source = interleaved ? attribute.data : attribute;
-  const array = source.array;
+  // Only the component type is needed for an aligned grid field.
+  const array = source.surfaceColumns ?? source.array;
   const storage = STORAGE.get(array.constructor);
   const bytes = array.BYTES_PER_ELEMENT;
   const bits = bytes * 8;

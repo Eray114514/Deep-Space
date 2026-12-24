@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { cubeFaces as FACE_FN } from './terrain-grid.js';
-import { buildVertices } from './terrain-vertices.js';
+import { buildVertices, SurfaceStream } from './terrain-vertices.js';
 import { TerrainMorphAttribute, expandMorph } from './terrain-morph.js';
 export { skirtDropForMorph } from './terrain-vertices.js';
 import { rapidApproach, splitPriority, streamDistance } from './surface-motion.js';
@@ -193,13 +193,14 @@ export function* gridTopology(N, skirtEdgeIds) {
   return gridTopologies.get(key);
 }
 
-function setInterleavedAttributes(geometry, { packed, stride, layout: active }) {
-  const interleaved = new THREE.InterleavedBuffer(packed, stride);
+function setInterleavedAttributes(geometry, stream) {
+  const { packed, stride, layout: active, constantMask } = stream;
+  const interleaved = constantMask ? new SurfaceStream(stream) : new THREE.InterleavedBuffer(packed, stride);
   let attributeOffset = 0;
   for (const definition of active) {
-    geometry.setAttribute(definition.name, new THREE.InterleavedBufferAttribute(
-      interleaved, definition.itemSize, attributeOffset, false,
-    ));
+    geometry.setAttribute(definition.name, constantMask
+      ? interleaved.field(definition.itemSize, attributeOffset)
+      : new THREE.InterleavedBufferAttribute(interleaved, definition.itemSize, attributeOffset, false));
     attributeOffset += definition.itemSize;
   }
 }
@@ -373,7 +374,8 @@ export function flushChunkQueue(budgetMs = 7, opening = false) {
       // count. A fine land grid is much larger than an orbital water grid.
       const vertices = prefetch.jobs.get(node)?.values?.vertices;
       if (draining && vertices) {
-        const bytes = vertices.packed.byteLength + (vertices.shadow?.packed.byteLength || 0);
+        const bytes = vertices.relativePositions.length / 3 * vertices.stride * 4
+          + (vertices.shadow?.packed.byteLength || 0);
         if (prepared && preparedBytes + bytes > 4 * 1024 * 1024) break;
         preparedBytes += bytes;
       }

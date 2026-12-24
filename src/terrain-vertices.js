@@ -563,6 +563,82 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
     maxMorphHeightDelta, maxMorphDelta: Math.sqrt(maxMorphDeltaSq), minHeight, maxHeight, maxBakedDepth };
 }
 
+// On many tiles half the material channels are constant, including the
+// parent deltas. Keep one word for those channels. Compare the bits so
+// negative zero and NaN payloads survive a round trip too.
+export function compactSurface(mesh) {
+  const { packed, stride, shadow } = mesh;
+  if (!shadow || stride > 31 || packed.length < 4096) return;
+  const words = new Uint32Array(packed.buffer, packed.byteOffset, packed.length);
+  let mask = 0, fixed = 0;
+  for (let c = 0; c < stride; c++) {
+    let i = c + stride;
+    while (i < words.length && words[i] === words[c]) i += stride;
+    if (i >= words.length) {
+      mask |= 1 << c;
+      fixed++;
+    }
+  }
+  if (fixed < 3) return;
+  const count = packed.length / stride;
+  const columns = new Uint32Array((stride - fixed) * count + fixed);
+  let k = 0;
+  for (let c = 0; c < stride; c++) {
+    if (mask & (1 << c)) columns[k++] = words[c];
+    else for (let i = c; i < words.length; i += stride) columns[k++] = words[i];
+  }
+  mesh.constantMask = mask;
+  mesh.packed = new Float32Array(columns.buffer);
+}
+
+// Restore into reusable staging space for WebGPU writes. If a parent
+// triangle, WebGL or a CPU probe asks for the array, give it a stable
+// ordinary interleaved buffer for the rest of the tile's life.
+export class SurfaceStream extends THREE.InterleavedBuffer {
+  constructor({ packed, stride, constantMask, relativePositions }) {
+    super(undefined, stride);
+    this.count = relativePositions.length / 3;
+    this.surfaceColumns = packed;
+    this.constantMask = constantMask;
+  }
+
+  field(size, offset) {
+    // Three inspects the component type in the attribute constructor.
+    // Supply that type without materializing the full stream.
+    const field = new THREE.InterleavedBufferAttribute({ array: this.surfaceColumns }, size, offset, false);
+    field.data = this;
+    return field;
+  }
+
+  expand(words) {
+    const { stride, constantMask, surfaceColumns } = this;
+    const src = new Uint32Array(surfaceColumns.buffer, surfaceColumns.byteOffset, surfaceColumns.length);
+    let k = 0;
+    for (let c = 0; c < stride; c++) {
+      if (constantMask & (1 << c)) {
+        const word = src[k++];
+        for (let i = c; i < words.length; i += stride) words[i] = word;
+      } else {
+        for (let i = c; i < words.length; i += stride) words[i] = src[k++];
+      }
+    }
+    return words;
+  }
+
+  set array(value) {
+    this.surfaceColumns = null;
+    this.mirror = value;
+  }
+
+  get array() {
+    if (this.surfaceColumns) {
+      const words = this.expand(new Uint32Array(this.count * this.stride));
+      this.array = new Float32Array(words.buffer);
+    }
+    return this.mirror;
+  }
+}
+
 // Transfer only the immutable parent triangle samples a child can touch.
 // Include the extra row/column for zero-weight corners on the midlines.
 // At 64 cells this is 60-65 KiB instead of cloning ~510 KiB per child.
