@@ -12,11 +12,11 @@ export class BirdDraw {
       shape.setAttribute(key,a);
       return a;
     });
-    this.mesh = meshFor(parent, 'plumage-'+detail,shape,{
+    this.mesh = meshFor(parent, spec.name+'-'+detail,shape,{
       code: birdShader, attributes: Object.keys(shape.attributes).map(k=>[k]),
       layout: [['up','vec4f'],['head','vec4f']],
       state: { depthTest: true, depthWrite: true, cullMode: 'none', blend },
-    },{ up:{ value:new Vector4() }, head:{ value:new Vector4(...spec.head,0) } });
+    },{ up:{ value:new Vector4() }, head:{ value:new Vector4(...spec.head,spec.id) } });
     this.count = 0;
   }
   emit(pos, size, dir, bank, phase, beat, wing, alpha, legs, yaw=0, pitch=0, lz=0, ly=0, rz=0, ry=0) {

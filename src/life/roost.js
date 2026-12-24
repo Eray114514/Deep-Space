@@ -50,8 +50,13 @@ export function roostPose(age, stay, threat = null) {
 }
 
 function site(p,s) {
-  if (s.shore<1.6 || s.shore>17 || s.wet || s.steep>0.26 || s.wood>0.05) return;
   const rand = mulberry32(s.key);
+  const shore = s.shore>1.6 && s.shore<17 && !s.wet && s.wood<0.05;
+  const duck = s.wet && (s.marsh>0.38 || s.river<4);
+  const woods = s.wood>0.32 && s.shore>6 && rand()<0.42;
+  if ((!shore && !duck && !woods) || s.steep>0.28 || s.shore<0) return;
+  s.kind = duck ? 3 : shore ? 0 : 4;
+  s.swim = duck && s.river<0 && s.water>=s.h-0.01;
   const a = rand()*tau;
   s.dir = s.east.clone().multiplyScalar(cos(a)).addScaledVector(s.north,sin(a));
   s.origin = s.axis.clone().multiplyScalar(p.R+s.top);
@@ -73,12 +78,14 @@ export class Roost {
     this.patches = new Patches('strand',17,39,site);
   }
 
-  update(f, visibility, model) {
-    if (f.height>51 || f.eye.length()-f.p.R>69) return;
+  update(f, visibility, models) {
+    if (f.height>44 || (f.speed>110 && !f.observer)) return;
     for (const s of this.patches.around(f)) {
+      const model = models[s.kind], size = model.spec.size;
       pos.subVectors(s.origin,f.eye);
       const distance = pos.length();
-      if (distance>=39) continue;
+      const range = s.kind===4 ? 16 : 39;
+      if (distance>=range) continue;
       const t = f.t+s.phase, cycle = floor((t+6)/s.period);
       const age = t-cycle*s.period;
       if (s.cycle!==cycle || f.dt<0 || f.dt>0.75) {
@@ -86,16 +93,23 @@ export class Roost {
         s.cycle = cycle;
       }
       if (!f.observer && s.threat===null && age>=0 && age<s.stay && f.dt>0) {
-        if ((f.walking && distance < (f.running ? 13 : 3.8)) ||
+        if ((f.walking && distance < (f.running ? 14 : s.kind===4 ? 3.1 : s.kind===3 ? 5.2 : 3.8)) ||
             (f.hasShip && f.ship.distanceTo(pos)<32 && f.speed>1)) s.threat = age;
       }
       const m = roostPose(age,s.stay,s.threat);
-      const alpha = m.alpha*visibility*(1-ramp(26,39,distance));
+      const alpha = m.alpha*visibility*(1-ramp(0.7*range,range,distance));
       if (alpha<=0.003) continue;
-      const lift = s.slope*max(0,min(0.62,m.along));
-      pos.addScaledVector(s.dir,m.along).addScaledVector(s.axis,m.high+lift);
+      const flight = ramp(0,0.65,m.high-0.202);
+      const walk = max(0,min(0.62,m.along));
+      const along = walk*size+(m.along-walk)*(s.kind===4 ? 0.5 : 1);
+      const lift = s.slope*walk*size;
+      const body = s.swim ? 0.046+0.009*sin(f.t*2.7+s.phase) : 0.202;
+      const height = body*size+(m.high-0.202)*(s.kind===4 && flight>0 ? 1.65 : 1);
+      pos.addScaledVector(s.dir,along).addScaledVector(s.axis,height+lift);
+      if (!f.sees(pos,size*1.1) || (f.hasShip && f.ship.distanceTo(pos)<14)) continue;
       forward.copy(s.dir).addScaledVector(s.axis,m.tilt).normalize();
-      model.emit(pos,1,forward,0,m.phase,m.beat,m.wing,alpha,m.legs,m.yaw,m.pitch,
+      const cadence = s.kind===4 ? 2.82 : s.kind===3 ? 1.54 : 1;
+      model.emit(pos,size,forward,0,(m.phase*cadence)%tau,m.beat,m.wing,alpha,s.swim ? 0 : m.legs,m.yaw,m.pitch,
         m.lz,m.ly+m.lz*s.slope-0.037*s.bank,m.rz,m.ry+m.rz*s.slope+0.037*s.bank);
     }
   }
