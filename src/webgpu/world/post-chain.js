@@ -64,6 +64,8 @@ export class WebGPUPostChain {
     this.a = hdr('webgpu.post.a', true);
     this.b = hdr('webgpu.post.b', true);
     this.reconstructed = hdr('webgpu.post.fsr', false);
+    // FSR writes its final colour directly into this HDR attachment.
+    this.reconstructed.texture.isStorageTexture = true;
     this.display = hdr('webgpu.post.display', false);
     // Into a render target three resolves renderOutput's defaults to "no tone
     // mapping, linear": the renderer's transform is passed explicitly (what

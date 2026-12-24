@@ -361,8 +361,9 @@ export class WebGPUFramePipeline {
     const { current, previous } = frameState;
     const [motionVectors, reactiveMask, transparencyMask, depth] = temporalSurface.images;
     const output = this.post.reconstructed;
-    upscaler.setSize(read.width, read.height, output.width, output.height);
-    const image = upscaler.dispatch({ color: this.world.gpuTexture(read.texture), motionVectors, reactiveMask,
+    renderer.initRenderTarget(output);
+    upscaler.setSize(read.width, read.height, output.width, output.height, this.world.gpuTexture(output.texture));
+    upscaler.dispatch({ color: this.world.gpuTexture(read.texture), motionVectors, reactiveMask,
       transparencyMask, depth, cameraNear: camera.near, cameraFar: camera.far,
       cameraFovVertical: camera.fov * Math.PI / 180, jitter: current.jitterPixels.toArray(),
       frameTimeDelta: frameState.valid ? 1000 * (current.deformationTime - previous.deformationTime) : 16.67,
@@ -375,11 +376,6 @@ export class WebGPUFramePipeline {
       drawTemporalDebug(device, canvas, temporalSurface.images, age, this.fsrDebug);
       return null;
     }
-    renderer.initRenderTarget(output);
-    const encoder = device.createCommandEncoder();
-    encoder.copyTextureToTexture({ texture: image }, { texture: this.world.gpuTexture(output.texture) },
-      [output.width, output.height]);
-    device.queue.submit([encoder.finish()]);
     return output;
   }
 
