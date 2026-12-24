@@ -11,6 +11,7 @@ by hand; its name carries a hash of what is in it.
 | `lady_fern`, `bracken_fern`, `leather_fern` | three ferns, frond by frond | `fern-kinds.js`, `ferns.js` |
 | `leafy_weeds` | dock (two ages), plantain, violet, sow-thistle | `leaf-kinds.js`, `leaves.js` |
 | `money_plant` | a creeper with heart-shaped leaves | `leaf-kinds.js` |
+| `xanadu` | a philodendron with fingered leaves | `leaf-kinds.js` |
 | `white_windflower` | wood anemone, by the patch | `flower-kinds.js` |
 | `grass_clumps`, `tundra_grass` | tussocks, with plumes, spikes or cotton | `flower-kinds.js` |
 
@@ -19,7 +20,7 @@ leaf and pinna; a frond or a leaf to a sheet; two or three crossed pictures of t
 plant. All of them wear one atlas, painted by the same tool. `manifest.json` tells
 the game what there is (`src/plant-field.js`).
 
-The tool can grow a field poppy and a philodendron too (`field_poppy`, `xanadu`). Beside
-their scans they are no better yet, so the game draws the scans and they are not here.
+The tool can grow a field poppy too (`field_poppy`). Beside its scan it is no better yet, so
+the game draws the scan and it is not here.
 
 License: part of this project.
