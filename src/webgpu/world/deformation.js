@@ -74,7 +74,7 @@ export class WorldDeformation {
       .replace('/* world_skin_vertex */', skin ? (base.descriptor.skinVertex || '') : '');
     const module = this.shaderModule(frameCode + chunks.declarations + code, 'wgsl-world.deformed');
     const attributes = skin ? [...base.attributes, ['skinIndex', 'vec4f'], ['skinWeight', 'vec4f']] : base.attributes;
-    const variant = { ...base, module, temporalModules: null, temporalShared: null, pairLayout: null, streamLayout: null,
+    const variant = { ...base, module, temporalShared: null, pairLayout: null, streamLayout: null,
       attributes, inputs: attributes.map(([, type]) => shaderInput(type)),
       pipelines: programs.variants(module, base.signature + key), deformationLayout: layout, morph, skin,
       pipelineLayout: this.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, objectLayout, base.materialLayout, layout] }) };

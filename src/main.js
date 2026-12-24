@@ -5614,14 +5614,20 @@ async function uploadPreparedLodMeshes(targetBody, prepared, token, route) {
   const signal = warpCompile.signal;
   // WORLD arrival and near-surface shadow lighting have different program keys.
   // Each family gets its own shared preparation slot and current HDR target.
-  for (const shadows of [false, true]) await nodePipeline.prepare(() =>
-    compileDestinationVariant(renderer, {
-      scene, camera, universeRoot: universe.group, body: targetBody,
-      destination: prepared, ship, shadowLight: sunShadow,
-      target: nodePipeline.composer.readBuffer, shadows,
-      exclude: [surfaceBootstrapGroup],
-    }, { signal }),
-  { signal, label: 'destination-lod', isCurrent: () => preparedDestinationIsActive(token, route, prepared) });
+  for (const shadows of [false, true]) await nodePipeline.prepare(() => {
+    const { world } = nodePipeline;
+    if (world) world.unhurried = true;
+    try {
+      return compileDestinationVariant(renderer, {
+        scene, camera, universeRoot: universe.group, body: targetBody,
+        destination: prepared, ship, shadowLight: sunShadow,
+        target: nodePipeline.composer.readBuffer, shadows,
+        exclude: [surfaceBootstrapGroup],
+      }, { signal });
+    } finally {
+      if (world) world.unhurried = false;
+    }
+  }, { signal, label: 'destination-lod', isCurrent: () => preparedDestinationIsActive(token, route, prepared) });
 }
 
 async function prewarmPreparedRiftStructure(token, route, prepared) {

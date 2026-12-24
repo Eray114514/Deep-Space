@@ -252,6 +252,9 @@ function validRanges(ranges, length) {
 }
 
 // Renderers for the main camera, scope and portal share one GPUDevice.
+const motionKey = (state, layout, desc, entryPoint, kind) =>
+  [entryPoint, kind, layout.points, desc.temporalWater, state.attributes.join()].join('|');
+
 // Cache only immutable GPU programs. Uniform snapshots stay with each view.
 const devicePrograms = new WeakMap();
 
@@ -269,10 +272,13 @@ export class WgslWorldRenderer {
     // A portal may compile a module before the main view needs its motion
     // variant. Keep the reverse lookup with the shared device cache too.
     if (!programs) devicePrograms.set(device, programs = {
-      modules: new Map(), sources: new WeakMap(), variants: new WeakMap(),
+      modules: new Map(), sources: new WeakMap(), variants: new WeakMap(), motions: new WeakMap(),
     });
     this.programs = programs.modules;
     this.sources = programs.sources;
+    this.motions = programs.motions;
+    // Set while a warm-up shares its frames with the player: one shader text a frame.
+    this.unhurried = false;
     this.pipelineVariants = programs.variants;
     this.streams = new TemporalGeometry(device, PAIR_BYTES, attr => this.gpuBuffer(attr, GPUBufferUsage.VERTEX));
     this.deformation = new WorldDeformation(device, (code, label) => this.shaderModule(code, label));
@@ -862,9 +868,18 @@ export class WgslWorldRenderer {
       topology: st.topology, vertex: entryPoint, shadowEntry: desc.shadowEntry, kind };
     if (entry?.pipeline) return entry.pipeline;
     if (!entry.ready || required) {
-      const result = this.#compilePipeline(material, state, layout, layout.recent[slot], {
-        desc, st, temporal, halfRes, instanced, streamMask, lighting, fragment, required, warming,
-      });
+      const variantState = layout.recent[slot];
+      const options = { desc, st, temporal, halfRes, instanced, streamMask, lighting, fragment, required, warming };
+      if (warming && this.unhurried && temporal
+          && !this.motions.get(state.module)?.has(motionKey(state, layout, desc, entryPoint, kind))) {
+        // The caller puts the material back as it was, so its state is read now.
+        options.st = { ...st };
+        entry.ready = this.#turn().then(() => entry.pipeline
+          ?? this.#compilePipeline(material, state, layout, variantState, options));
+        entry.ready.catch(() => {}); // the compile reports its own
+        return entry.ready;
+      }
+      const result = this.#compilePipeline(material, state, layout, variantState, options);
       if (result || warming) return result;
     }
     if (warming) return entry.ready;
@@ -873,12 +888,21 @@ export class WgslWorldRenderer {
     // the same temporary pipeline, including after a system change.
     if (!entry.preview) {
       const module = this.shaderModule(FRAME_WGSL + desc.pendingCode, material.name + '.preview');
-      entry.preview = this.#compilePipeline(material, { ...state, module, temporalModules: null }, layout,
+      entry.preview = this.#compilePipeline(material, { ...state, module }, layout,
         { ...layout.recent[slot], entry: {} }, {
           desc, st, temporal, halfRes, instanced, streamMask, lighting, fragment, required: true, warming: false,
         });
     }
     return entry.preview;
+  }
+
+  // Writing one text can take ten milliseconds. A page in the background gets no frames.
+  #turn() {
+    const frame = () => new Promise(resolve => {
+      const late = setTimeout(resolve, 60);
+      requestAnimationFrame(() => { clearTimeout(late); setTimeout(resolve, 0); });
+    });
+    return this.turns = (this.turns ?? Promise.resolve()).then(frame);
   }
 
   #halfResPass() {
@@ -909,14 +933,16 @@ export class WgslWorldRenderer {
     // history. A participating medium supplies alpha for both mask targets.
     const volumeMotion = temporal && hasVolumeMotion(this.sources.get(module));
     if (temporal) {
-      state.temporalModules ??= new Map();
-      const variant = entryPoint + kind;
-      if (!state.temporalModules.has(variant)) {
+      // One text serves every material that shares the program.
+      let texts = this.motions.get(module);
+      if (!texts) this.motions.set(module, texts = new Map());
+      const text = motionKey(state, layout, desc, entryPoint, kind);
+      if (!texts.has(text)) {
         const code = temporalShader(this.sources.get(module), entryPoint, kind.startsWith('temporal-blend'),
           streamMask, state.attributes, layout.points, desc.temporalWater, lighting);
-        state.temporalModules.set(variant, this.shaderModule(code, material.name + '.motion'));
+        texts.set(text, this.shaderModule(code, material.name + '.motion'));
       }
-      module = state.temporalModules.get(variant);
+      module = texts.get(text);
     }
     const constants = temporal ? desc.temporalConstants : undefined;
     const vertex = { module, entryPoint: temporal ? 'temporalVertex' : entryPoint, buffers, constants };
