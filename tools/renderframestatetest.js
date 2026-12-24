@@ -44,7 +44,9 @@ frame.commit();assert.equal(begin(), true);assert.equal(frame.mapBody(), true);f
 
 const weatherOwner={};
 body.cloudWeatherPublication={owner:weatherOwner,first:1,second:2};
-begin();assert.equal(frame.mapBody(),false,'First forecast publication retires the initial cloud history');frame.commit();
+begin();assert.equal(frame.mapBody(),false,'First forecast publication retires the initial cloud history');
+// (the ground knows its way whatever the weather does)
+assert.ok(new THREE.Vector3().applyMatrix4(frame.groundBefore(new THREE.Matrix4())).length() < 1e-9);frame.commit();
 begin();assert.equal(frame.mapBody(),true);frame.commit();
 body.cloudWeatherPublication={owner:weatherOwner,first:2,second:3};
 begin();assert.equal(frame.mapBody(),true,'A normal rollover keeps its common endpoint');frame.commit();
@@ -74,6 +76,8 @@ for (const radius of [6e6, 20e6]) for (const distance of [1e9, 1e12, 1e15]) for 
     .add(body.posUniv.clone().sub(origin));
   begin();assert.equal(frame.mapBody(), true);
   const mapped = currentPoint.clone().applyMatrix3(frame.rotation).add(frame.translation);
+  assert.ok(currentPoint.clone().applyMatrix4(frame.groundBefore(new THREE.Matrix4())).distanceTo(mapped) < .001,
+    'What stands on the ground is looked for where the ground had carried it');
   maximumError = Math.max(maximumError, mapped.distanceTo(prevPoint));
   oldMaximumError = Math.max(oldMaximumError, currentPoint.clone().add(origin.clone().sub(oldOrigin)).distanceTo(prevPoint));
   frame.commit();cases++;

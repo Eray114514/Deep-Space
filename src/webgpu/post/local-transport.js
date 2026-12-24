@@ -47,8 +47,7 @@ export class LocalTransport {
     data.set(camera.projectionMatrix.elements,0);
     data.set(camera.projectionMatrixInverse.elements,16);
     this.previousView.copy(view.view);
-    if (camera===pass.mainCamera && valid) this.previousView.multiply(this.originShift.makeTranslation(
-      current.origin.x-previous.origin.x,current.origin.y-previous.origin.y,current.origin.z-previous.origin.z));
+    if (camera===pass.mainCamera && valid) this.previousView.multiply(state.groundBefore(this.originShift));
     this.previousView.multiply(camera.matrixWorld);
     data.set(this.previousView.elements,32);
     const ground=light?.groundBounce;
