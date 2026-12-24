@@ -5,7 +5,8 @@
 // the line between the two centres, and swings round to the lit side while
 // closing. Speed follows the scale of the surroundings: every body recedes or
 // grows by a constant factor per second, so an eighty-fold difference in distance
-// adds seconds, not minutes, and nothing ever pops into place.
+// adds seconds, not minutes. Only the end breaks that rule: the ship holds its
+// pace, the planet comes up faster and faster, and then the brakes bite.
 //
 // Everything here is metres, seconds and radians, without a renderer.
 import { Quaternion, Vector3 } from 'three';
@@ -15,6 +16,8 @@ export const VOYAGE = Object.freeze({
   fall: 1.15,         // seconds per e-fold while closing, and of the final braking
   launch: .15,        // speed one ramp after ignition, in departure altitudes per second
   arrive: .35,        // speed as the final braking starts, in arrival altitudes per second
+  dash: 3.4,          // before a whole planet: pace held to the last, in arrival distances per second
+  brake: 1.3,         // and the seconds it takes to stop from there
   bend: .5,           // steepest turn of the flight path, rad/s
   spool: 1.7,         // drive charge
   climb: 14000,       // clearance below which the engines do the work
@@ -86,6 +89,31 @@ function arrival(points, entry, reach, end, radius, settle) {
     points.push(turned(entry, plane, swing, new Vector3())
       .multiplyScalar(base + near * exp(span * (1 - depth))));
   }
+}
+
+// Coming in on a whole planet: fly past it on the lit side, turn while it is
+// still a point of light, and run straight at it. In arrival distances the turn
+// is twelve wide and ends four out.
+function finalTurn(from, end) {
+  const distance = end.length(), room = .45 * from.length() / distance;
+  if (room < 6) return null;
+  const { angle } = turnPlane(from.clone().normalize(), end.clone().normalize());
+  if (angle > 2) return null;
+  const leg = clamp(12 * Math.tan(angle / 2), 2, room - 4);
+  return { at: end.clone().multiplyScalar(4 + leg), leg: leg * distance };
+}
+function runIn(points, entry, end, { at, leg }) {
+  const inbound = at.clone().sub(entry), length = inbound.length();
+  const first = at.clone().addScaledVector(inbound, -leg / length), last = at.clone().setLength(at.length() - leg);
+  points.push(entry.clone());
+  for (const f of [.002, .02, .1, .3, .5, .7, .9, .98]) points.push(entry.clone().lerp(first, f));
+  // An arc of a circle, as a weighted quadratic.
+  const w = cos(turnPlane(inbound.divideScalar(length), at.clone().normalize().negate()).angle / 2);
+  for (let i = 0; i <= 40; i++) {
+    const x = i / 40, y = 1 - x, a = y * y, b = 2 * x * y * w, c = x * x;
+    points.push(first.clone().multiplyScalar(a).addScaledVector(at, b).addScaledVector(last, c).divideScalar(a + b + c));
+  }
+  for (const f of [.02, .1, .25, .45, .65, .85, 1]) points.push(last.clone().lerp(end, f));
 }
 
 // Between two places around the same body. Arch over it instead of
@@ -160,13 +188,17 @@ class Curve {
   }
 }
 
-// Every feature of the route scales with its distance to the nearer end.
+// Every feature of the route scales with its distance to the nearer end, except
+// a turn, which wants a few samples of its own.
 function resample(curve, fine0, fine1) {
-  const out = [];
+  const out = [], here = new Vector3(), next = new Vector3();
   const { length } = curve;
   for (let s = 0; s < length;) {
     out.push(curve.point(s, new Vector3()));
-    s += .045 * min(s + fine0, length - s + fine1);
+    let step = .045 * min(s + fine0, length - s + fine1);
+    curve.tangent(s, here);
+    for (let i = 0; i < 4 && here.dot(curve.tangent(s + step, next)) < .985; i++) step *= .5;
+    s += step;
     if (length - s < .02 * fine1) break;
   }
   out.push(curve.point(length, new Vector3()));
@@ -245,13 +277,15 @@ export function planVoyage({ start, speed = 0, home = null, local = false, end, 
   const low = altitude < 90000;
   const steep = low ? .62 : 1.05;
   let entry = start, spiral = false;
+  let corner = settle === 'orbit' && !local && !orbiting ? finalTurn(home ? home.center : start, end) : null;
   if (home && !local && !orbiting) {
     const offset = start.clone().sub(home.center), rise = offset.length(), gap = home.center.length();
     // From well outside the body it is an obstacle like any other.
     if (rise < .3 * gap) {
       // A moon inside the arrival orbit has to climb out to it first.
       const outward = gap - 1.06 * rise < 1.45 * distance;
-      const bearing = home.center.clone().multiplyScalar((outward ? 1 : -1) / gap);
+      if (outward) corner = null;
+      const bearing = corner ? corner.at.clone().sub(home.center).normalize() : home.center.clone().multiplyScalar((outward ? 1 : -1) / gap);
       const angle = turnPlane(offset.clone().normalize(), bearing).angle;
       const room = outward ? .3 * gap : min(.55 * gap, gap - 1.4 * distance);
       const reach = clamp(rise * exp(clamp(angle * 1.3, .45, 3.1)), rise * 1.06, max(rise * 1.06, room));
@@ -267,6 +301,7 @@ export function planVoyage({ start, speed = 0, home = null, local = false, end, 
     around(points, start.clone().sub(home.center), end.clone().sub(home.center), home.radius, 'orbit', false);
     for (const p of points) p.add(home.center);
   } else if (local || far < 1.35 * distance) around(points, entry, end, radius, settle, spiral);
+  else if (corner && entry.distanceTo(corner.at) > 1.2 * corner.leg) runIn(points, entry, end, corner);
   else {
     const bearing = entry.clone().divideScalar(far);
     const swing = turnPlane(bearing, end.clone().normalize()).angle;
@@ -338,9 +373,13 @@ export function planVoyage({ start, speed = 0, home = null, local = false, end, 
       : u < v0 ? sqrt(u * u + 2 * v0 / VOYAGE.rise * ds) : u + ds / VOYAGE.rise);
   }
   back[n - 1] = residual;
+  // Round one and the same planet there is no straight to run in on.
+  const dash = settle === 'orbit' && !local && !orbiting ? VOYAGE.dash * distance : 0, bite = .4 * dash * VOYAGE.brake;
   for (let i = n - 2; i >= 0; i--) {
-    const ds = s[i + 1] - s[i], u = back[i + 1];
-    back[i] = min(max(cap[i], residual), u < v1 ? sqrt(u * u + 2 * v1 / VOYAGE.fall * ds) : u + ds / VOYAGE.fall);
+    const ds = s[i + 1] - s[i], u = back[i + 1], left = curve.length - s[i];
+    back[i] = min(max(cap[i], residual), dash
+      ? min(residual + (left < bite ? dash * (left / bite) ** .6 : max(dash, left / VOYAGE.fall)), max(u + ds / VOYAGE.fall, sqrt(u * u + 6 * dash / VOYAGE.brake * ds)))
+      : u < v1 ? sqrt(u * u + 2 * v1 / VOYAGE.fall * ds) : u + ds / VOYAGE.fall);
   }
   const time = new Float64Array(n);
   let peak = 0;
@@ -358,9 +397,9 @@ export function planVoyage({ start, speed = 0, home = null, local = false, end, 
   for (let i = 1; i < n; i++) spun[i] = spun[i - 1] + (time[i] - time[i - 1]) * (w0(i - 1) + w0(i)) * .5;
   for (let i = n - 2; i >= 0; i--) spin[i] = spin[i + 1] + (time[i + 1] - time[i]) * (w1(i) + w1(i + 1)) * .5;
   let settleAt = n - 1;
-  while (settleAt > peak && back[settleAt - 1] < v1) settleAt--;
+  while (settleAt > peak && (dash ? curve.length - s[settleAt - 1] < bite : back[settleAt - 1] < v1)) settleAt--;
   return { curve, v, time, seconds: time[n - 1], length: curve.length, heading: curve.tangent(0, new Vector3()),
-    ignite: s[first], climbs: first > 0, brake: s[settleAt], peak: s[peak], top: v[peak], settle, residual,
+    ignite: s[first], climbs: first > 0, brake: s[settleAt], peak: s[peak], top: v[peak], dash, settle, residual,
     distance, radius, spun, spin, frame: home ? 'home' : within ? 'target' : 'space' };
 }
 
@@ -523,12 +562,16 @@ export class Voyage {
     if (this.phase === 'climb' && this.s >= plan.ignite) this.phase = 'run';
     if (this.phase === 'run') {
       this.run += dt;
-      // Let go while the destination is still ahead, and fall the rest of the way in.
+      // Let go as the brakes bite, and fall the rest of the way in.
       // Along a planet that is as soon as the pace has gone out of it.
-      const slow = this.closing && this.speed < min(9e5, plan.top * .35);
-      if ((slow || this.s >= plan.brake || this.remaining < 3) && !this.released) this.release();
+      const slow = !plan.dash && (this.remaining < 3 || (this.closing && this.speed < min(9e5, plan.top * .35)));
+      if ((slow || this.s >= plan.brake) && !this.released) this.release();
     }
-    if (this.s >= plan.length - 1) this.phase = 'done';
+    // No creeping over the last few hundred metres.
+    if (this.s >= plan.length - max(1, 2e-5 * plan.dash)) {
+      this.phase = 'done';
+      this.speed = min(this.speed, plan.residual);
+    }
   }
 
   /** Advance. Returns the hull's angular error for the alignment phase. */
