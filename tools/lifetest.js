@@ -117,7 +117,10 @@ assert.ok(!isolated.night);
 assert.equal(lifeOptions('birds,insects,air,sky').size,22);
 isolated.update(p,2,{temperatureK:298},1,eye,camera,ship,0,true,true);
 isolated.update(p,2,{storm:1},2,eye,camera,ship,0,true,true);
-assert.ok(lifeOptions(null).has('birds'));
+const defaults = lifeOptions(null);
+assert.ok(defaults.has('birds') && defaults.has('seeds') && defaults.has('leaves'));
+assert.ok(!defaults.has('sand') && !defaults.has('snow'));
+assert.ok(lifeOptions('air').has('snow') && lifeOptions('all').has('sand'));
 // A startled mallard used to move several metres in one frame when the
 // last wing joint unfolded. Check the actual per-instance world positions.
 p.atmoDensity = 1;
