@@ -538,7 +538,10 @@ fn deckWeather(q: vec3f) -> Column { return forecastAt(q); }
 fn deckStorm(q: vec3f, w: Column) -> Column { return stormed(w, q, gStorms); }
 
 fn gathered(place: vec3f, whole: Column) -> Column {
-  let air = deckAir(place, whole, 5000.0);
+  // (these kilometres are the pitch of the chart, not a view from afar)
+  var air = deckPlace(place, whole, 5000.0);
+  air.afar = 0.0;
+  deckTurn(place, &air, 5000.0);
   let level = coverLevel(min(whole.bounds.w, 1.0)) * air.spread + 1.4 * air.body;
   let here = 1.0 / (1.0 + exp(-1.7 * level / sqrt(air.hidden + 0.22)));
   let supply = supplied(here, gSupply);
