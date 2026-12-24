@@ -11,8 +11,10 @@
 //
 // Within a stand no two trees are the same green (treeTone): one is darker
 // than the next, one yellower. A few have turned, or stand dead. (A cool one is
-// bluer, but keeps its red: with less of that a leaf is no plant's green.)
-const SHADE = 0.50, WARMTH = [0.44, 0.10, -0.46], COOL = [0.24, 0.06, -0.46], BRONZE = [0.26, -0.10, 0.20], TURNED = [1.62, 0.84, 0.70], DEAD = [1.38, 0.84, 1.25], FEW = 0.016;
+// bluer, but keeps its red: with less of that a leaf is no plant's green. What a
+// damp stand, a cool tree and the shade take of it comes together, and one crown of
+// emerald among the olive ones is all one sees.)
+const SHADE = 0.50, WARMTH = [0.44, 0.10, -0.46], COOL = [0.16, 0.06, -0.42], BRONZE = [0.26, -0.10, 0.20], TURNED = [1.62, 0.84, 0.70], DEAD = [1.38, 0.84, 1.25], FEW = 0.016;
 // Its waves run three ways at each size, and each size is bent by the one above
 // it, or the stands line up in rows. [metres, share, directions]
 const WAVES = [
@@ -30,7 +32,7 @@ fn standTone(p: vec3f, high: f32, k: f32) -> vec3f {
   var dry = 0.0;${WAVES.map((size, i) => `
   wave = sin(p * mat3x3f(${wavesOf(size).join(', ')}) + 1.7 * wave.yzx + ${(1.3 * i).toFixed(1)});
   dry += ${size[1]} * (wave.x + wave.y + wave.z);`).join('')}
-  var tone = mix(vec3f(1.0), vec3f(0.57, 0.70, 0.78), smoothstep(0.0, 0.52, -dry));
+  var tone = mix(vec3f(1.0), vec3f(0.61, 0.70, 0.77), smoothstep(0.0, 0.52, -dry));
   tone = mix(tone, vec3f(1.40, 1.21, 0.92), smoothstep(0.0, 0.52, dry));
   tone = mix(tone, vec3f(1.02, 0.84, 1.36), high * 0.75);
   return mix(vec3f(1.0), tone, k);

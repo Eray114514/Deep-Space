@@ -81,7 +81,7 @@ export { RAIN_KIND, STAGE_SHARE, entryFor };
 // The individuals of a rainforest species differ a little in the green of
 // their leaves (hue, saturation, lightness for each after the first): its
 // canopy is one species nearly everywhere, and is still not one colour.
-const RAIN_VARIANT_TONE = [[-0.014, -0.05, 0.012], [0.01, 0.03, -0.01]];
+const RAIN_VARIANT_TONE = [[-0.014, -0.05, 0.012], [0.004, 0, -0.01]];
 
 // Whether a temperate world has rainforest enough to grow its trees for: a
 // spread of places along the warm belt, counted where they are wooded lowland
@@ -168,9 +168,9 @@ const LEAF_TONE = {
   // A rainforest is a deeper, more saturated green than a temperate wood, and
   // no two of its kinds are the same: figs near black, dipterocarps toward blue,
   // the storeyed ones and what stands under them a light yellow green.
-  kapok: [0.4, -0.014, -0.14, 0.150], hopea: [0.3, 0.030, -0.30, 0.122], fig: [0.15, 0.010, -0.08, 0.090],
-  tier: [0.5, -0.022, -0.10, 0.158], lobed: [0.4, -0.004, -0.32, 0.112],
-  palm: [0.5, -0.030, -0.10, 0.155], treefern: [0.5, -0.030, -0.04, 0.165], bamboo: [0.7, -0.040, -0.16, 0.178],
+  kapok: [0.4, -0.014, -0.22, 0.150], hopea: [0.3, 0.016, -0.30, 0.122], fig: [0.15, 0.000, -0.22, 0.090],
+  tier: [0.5, -0.022, -0.20, 0.158], lobed: [0.4, -0.004, -0.32, 0.112],
+  palm: [0.5, -0.030, -0.20, 0.155], treefern: [0.5, -0.030, -0.20, 0.165], bamboo: [0.7, -0.040, -0.16, 0.178],
   // The undergrowth: grey olive on dry hills, yellower in a desert, near black with
   // brown in it on a mountain, silver by the sea; in a rainforest's shade a full green.
   maquis: [0.5, -0.034, -0.54, 0.112], thorn: [0.7, -0.060, -0.42, 0.126], heath: [0.4, -0.040, -0.44, 0.072], dune: [0.3, 0.006, -0.56, 0.146],
@@ -808,7 +808,7 @@ const brushOf = ({ brush }, detail) => brush.filter(({ variant }) => !variant ||
 function orderOf(plan, kind, group, stage, variant) {
   let { leaf } = kind.colors;
   // a young tree stands in the shade of the wood: thin leaves of a deeper green
-  if (stage === 'young') leaf = leaf.clone().offsetHSL(0.02, 0, 0).multiplyScalar(0.86);
+  if (stage === 'young') leaf = leaf.clone().offsetHSL(0.008, 0, 0).multiplyScalar(0.86);
   if (kind.rain && variant > 0) leaf = leaf.clone().offsetHSL(...RAIN_VARIANT_TONE[(variant - 1) % RAIN_VARIANT_TONE.length]);
   return { key: `${kind.index}:${stage}:${variant}`, name: kind.name, stage, variant, seed: `${plan.seed}:tree-v3:${kind.name}:${stage}:${variant}`, slot: kind.slot,
     // one horizon level a species, drawn for every tree of it (treeEntries)
