@@ -874,6 +874,22 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 .hero-bottomline { bottom: 36px; padding-top: 14px; border-top: 1px solid var(--menu-line); letter-spacing: .14em; }
 .hero-topline b, .hero-bottomline b { color: var(--menu-ink); font-weight: 600; }
 .hero-bottomline kbd { margin: 0 2px; min-width: 18px; padding: 2px 4px; font-size: 9px; }
+/* Phones and tablets: a menu plate before anything is built. */
+#mobile-gate { position: fixed; z-index: 70; inset: 0; display: grid; place-items: center; padding: 28px; overflow: auto; color: var(--menu-ink); background: #090a0b; }
+#mobile-gate.hidden { display: none; }
+.mobile-gate-panel { display: grid; gap: 14px; width: min(360px, 100%); }
+.mobile-gate-panel h2 { font: 500 30px/1.2 var(--font-latin); letter-spacing: .08em; }
+.mobile-gate-panel p { color: var(--menu-dim); font: 400 14px/1.8 var(--font-latin); }
+.mobile-gate-panel p[lang="en"] { font-size: 12px; line-height: 1.6; }
+.mobile-gate-panel button { min-height: 48px; border: 1px solid var(--menu-line-strong); color: var(--menu-dim); background: transparent; font: 500 15px/1 var(--font-latin); letter-spacing: .08em; }
+#mobile-gate-copy { border-color: var(--menu-select); color: var(--menu-select-ink); background: var(--menu-select); }
+.mobile-gate-panel .repo-link { justify-self: center; margin-top: 6px; font: 400 12px/1.4 var(--font-latin); }
+@media (max-height: 460px) {
+  #mobile-gate { padding: 12px 28px; }
+  .mobile-gate-panel { gap: 8px; }
+  .mobile-gate-panel h2 { font-size: 22px; }
+  .mobile-gate-panel button { min-height: 38px; }
+}
 /* The way to the source, for players who know what GitHub is: quiet until pointed at. */
 .repo-link { display: inline-flex; align-items: center; gap: 7px; color: var(--menu-dim); text-decoration: none; }
 .repo-link svg { flex: 0 0 13px; width: 13px; height: 13px; fill: currentColor; }

@@ -142,6 +142,9 @@ import { ASPECT_OPTIONS, PhotoMode } from './photo-mode.js';
 import { composeFlightShot, encodeView, decodeView, viewLink, shotOptics } from './flight-shot.js';
 import { cropRect, PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
 
+// Phones and tablets stop here until the player insists (#mobile-gate in index.html).
+if (window.deepSpaceGate) await window.deepSpaceGate;
+
 const qs = new URLSearchParams(location.search);
 // The unified look is the production baseline. `renderlook=legacy` remains a
 // deterministic developer A/B path, not a second player-facing renderer.
