@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { Vector3 } from 'three';
+import { flockSettings, prepareRoute } from '../../src/life/flock.js';
 import { PNG } from 'pngjs';
 import { job } from '../cinema.js';
 import { spline, timeline } from './timeline.js';
@@ -41,6 +43,41 @@ assert.throws(() => job({ shots: [shot] }, '../bad', {}));
 const cuts = job({ shots: [shot, shot] }, 'cuts', {});
 assert.equal(cuts.cuts[1].start, 120);
 assert.equal(cuts.count, 240);
+const flock = { start: [0,70,0], heading: 16, count: 23, follow: 4, seed: 'ridge' };
+assert.throws(() => timeline({ ...shot, relative:'flock' }));
+assert.throws(() => timeline({ ...shot, look:'flock' }));
+for (const invalid of [{ count:41 }, { count:14 }, { follow:23 }, { speed:0 }, { species:'duck' },
+  { heading:null }, { path:[] }, { formation:'m' }, { seed:{} }, { start:[1,2] }]) {
+  assert.throws(() => timeline({ ...shot, flock:{ ...flock, ...invalid } }));
+}
+const geese = timeline({ ...shot, flock, relative:'flock', look:'flock' }, 'A');
+assert.deepEqual(a(0.7), geese(0.7));
+const mountain = { R: 2e5, height: n => 270*Math.exp(-((n.z*2e5-470)**2)/24000) };
+const axis = new Vector3(0,1,0);
+for (const formation of ['line','v','uneven']) {
+  const params = flockSettings({ ...flock, formation },'A');
+  const route = prepareRoute(mountain,axis,params,127);
+  const mark = route.at(44.37).pos.toArray();
+  const phases = new Set(route.birds.map(b=>b.phase));
+  assert.equal(phases.size, flock.count);
+  for (let frame=0; frame<3000; frame+=5) {
+    route.at(frame/24);
+    for (const [j,bird] of route.birds.entries()) {
+      approx(bird.dir.length(),1);
+      const h = bird.pos.length()-mountain.R-mountain.height(bird.up);
+      assert.ok(h>9, 'clearance '+h);
+      for (let i=0; i<j; i++) {
+        const d = route.birds[i].pos.distanceTo(bird.pos);
+        assert.ok(d>1.61, 'separation '+d);
+      }
+    }
+  }
+  assert.deepEqual(route.at(44.37).pos.toArray(),mark);
+  assert.deepEqual(prepareRoute(mountain,axis,params,127).at(44.37).pos.toArray(),mark);
+}
+const path = flockSettings({ path:[[0,180,4],[12,200,70],[45,130,128]] },'B');
+assert.ok(Number.isFinite(prepareRoute(mountain,axis,path,12).at(8).pos.x));
+
 const examples = new URL('./examples/', import.meta.url);
 for (const name of readdirSync(examples)) {
   const script = JSON.parse(readFileSync(new URL(name, examples)));

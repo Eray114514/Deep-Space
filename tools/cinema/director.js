@@ -3,6 +3,7 @@ import { TIME } from '../../src/shaders.js';
 import { createWeatherFixture } from '../../src/weather-field.js';
 import { findLandingSite, GEAR_GROUND_Y } from '../../src/ship-landing.js';
 import { treesGrown } from '../../src/vegetation/tree-nursery.js';
+import { flockSettings, prepareRoute } from '../../src/life/flock.js';
 import { timeline } from './timeline.js';
 
 const v = (...a) => new Vector3(...a);
@@ -72,6 +73,7 @@ function choreography(d, p, s, seed) {
   }
   const port = d.universe.system.ports?.[s.station ?? 0];
   const base = daylight(d, p, s, up);
+  d.flock = s.flock ? prepareRoute(p, up, flockSettings(s.flock, seed), s.duration, s.above ?? 'ground') : null;
   const planetPoint = x => p.localPositionToWorld(x, v());
   const station = () => {
     if (!port) throw Error('Station unavailable');
@@ -87,7 +89,10 @@ function choreography(d, p, s, seed) {
     const turn = hull && transform(local).multiply(angles(hull));
     if (weight) turn.slerp(p.frameOrientation.clone().multiply(pad.parkedLocalQuat), weight);
     const craft = hull && planetPoint(local);
-    const eye = s.relative === 'ship' ? craft.clone().add(v(...cam.pos).applyQuaternion(turn))
+    const focus = d.flock?.at(t);
+    const eye = s.relative === 'flock' ? planetPoint(focus.pos.clone()
+      .add(v(...cam.pos).applyQuaternion(pose(focus.up, focus.dir))))
+      : s.relative === 'ship' ? craft.clone().add(v(...cam.pos).applyQuaternion(turn))
       : s.relative === 'station' ? station().add(v(...cam.pos).applyQuaternion(port.group.quaternion))
         : planetPoint(at(cam.pos, 0.45));
     const here = p.worldPositionToLocal(eye, v()), n = here.clone().normalize();
@@ -105,7 +110,8 @@ function choreography(d, p, s, seed) {
     const { cam, hull, local, turn, craft, eye, here, clearance } = positions(t);
     const a = Math.max(0, t - 0.002), b = Math.min(s.duration, t + 0.002);
     const ref = transform(here), upWorld = v(0,1,0).applyQuaternion(ref);
-    const target = Array.isArray(s.look) ? planetPoint(at(s.look)).sub(eye)
+    const target = s.look === 'flock' ? planetPoint(d.flock.at(t).pos).sub(eye)
+      : Array.isArray(s.look) ? planetPoint(at(s.look)).sub(eye)
       : s.look === 'station' ? station().sub(eye) : s.look === 'sun' ? p.sunDirWorld.clone()
         : s.look === 'ship' ? craft.clone().sub(eye)
           : s.look === 'motion' ? positions(b).eye.sub(positions(a).eye) : null;
@@ -265,6 +271,10 @@ export async function begin({ shot: s, fps, seed, warmup }) {
   }
   NMS.setCloudsVisible(s.clouds !== false, i);
   const base = choreography(d, p, s, seed);
+  if (d.flock) {
+    if (!d.migration) throw Error('A flock shot needs goose rendering enabled');
+    await d.migration.preload();
+  }
   d.dt = 1 / fps;
   d.ship.animT = 0;
   d.ship.enginePower = 0.1;
