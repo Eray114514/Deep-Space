@@ -60,7 +60,9 @@ Leave Tianque Port in the HALCYON VII, drop through the clouds, skim the forest 
 
 ## Play
 
-Open **[dp.eray.top](https://dp.eray.top)**. Desktop Chrome or Edge with a dedicated GPU works best. The game uses WebGPU and falls back to WebGL 2 in browsers without it. Phones and tablets work too, at lower settings. In the pause menu you can leave quality on Auto or pick Performance, Balanced or Ultra.
+Open **[dp.eray.top](https://dp.eray.top)**. Desktop Chrome or Edge with a dedicated GPU works best. The game uses WebGPU and falls back to WebGL 2 in browsers without it. In the pause menu you can leave quality on Auto or pick Performance, Balanced or Ultra.
+
+> **Phones and tablets aren't supported yet.** The game hasn't been adapted for mobile: on a phone the page often reloads itself halfway through loading, the game is too demanding even when it gets in, and the interface isn't designed for small screens. Please play on a computer. If you can make it work well on mobile, [pull requests](CONTRIBUTING.md) are very welcome.
 
 The interface is in Chinese for now.
 
@@ -78,7 +80,7 @@ The interface is in Chinese for now.
 | Photo mode / hide interface | <kbd>P</kbd> / <kbd>H</kbd> |
 | Pause menu | <kbd>Esc</kbd> |
 
-You can rebind keys in the pause menu. Gamepads and touch screens work too. The full list of controls is in the game.
+You can rebind keys in the pause menu. Gamepads work too. The full list of controls is in the game.
 
 **To reach Zhenhai Dockyard**, clear Tianque Port, press <kbd>M</kbd> and select **镇海船坞 D04** at the top right (or use the up and down arrows and press Enter). Then press <kbd>G</kbd> to set off. The autopilot stops 620 metres from the doors. Press <kbd>L</kbd> to dock. Select **天阙港 A01** for the return trip.
 
