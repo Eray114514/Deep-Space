@@ -726,7 +726,7 @@ export class ShipHUD {
   // The reticle is the nose. The green pip is the velocity direction in
   // camera space, independent of attitude, free-look and optical zoom.
   setFlightPath(active, v, camera, ctl, hazard, exitDistance = null) {
-    const speed = active ? v.length() : 0;
+    const speed = active ? ctl.voyage?.between ? ctl.voyage.shown : v.length() : 0;
     // The boost key lights for the player's own boost, not for the drive
     // burning on its own in high-speed cruise.
     this.boostHeld = !!(ctl.thrustMask?.() & 64);
@@ -738,7 +738,7 @@ export class ShipHUD {
     if (voyage) {
       const label = voyagePhase(voyage) + '  ·  ' + voyage.goal.label
         + (voyage.phase === 'drop' ? '' : '\n' + (voyage.flying ? '剩余 ' : '航程 ') + etaText(voyage.remaining)
-          + '  ·  ' + keyText('KeyG') + (voyage.flying ? ' 退出' : ' 取消'));
+          + (voyage.between ? '' : '  ·  ' + keyText('KeyG') + (voyage.flying ? ' 退出' : ' 取消')));
       if (this.drive.textContent !== label) this.drive.textContent = label;
       this.drive.classList.remove('is-braking', 'is-warning');
       return;

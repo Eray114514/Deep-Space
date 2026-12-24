@@ -15,6 +15,7 @@ export const starflowUniforms = {
   uStreak: { value: 0 },
   uAberr: { value: 0 },
   uDoppler: { value: 0 },
+  uTravel: { value: new THREE.Vector3() }, // view-space metres covered while the shutter is open
   uSky: { value: 1 }, // fades the real sky while the warp conduit carries the motion
   uViewport: { value: new THREE.Vector2(1920, 1080) }, // drawing-buffer pixels
 };
@@ -47,6 +48,7 @@ const STARFLOW_VERTEX_CORE = /* glsl */`
   uniform float uStreak;
   uniform float uAberr;
   uniform float uDoppler;
+  uniform vec3 uTravel;
   uniform vec2 uViewport;
   varying vec2 vSeg;      // x: pixels along from the tail (caps included), y: across
   varying float vLen;     // capsule core length in pixels
@@ -70,7 +72,8 @@ const STARFLOW_VERTEX_CORE = /* glsl */`
     return uFlowAxis * c2 + perp / pl * sqrt(max(0.0, 1.0 - c2 * c2));
   }
 
-  void starflowVertex(vec3 starView, float starSize, vec3 seed, float exposure) {
+  // parallax: 1 for a star with a place, 0 for one at infinity.
+  void starflowVertex(vec3 starView, float starSize, vec3 seed, float exposure, float parallax) {
     float dist = length(starView);
     vec3 d = starView / max(dist, 1e-6);
     float rnd = starHash(seed);
@@ -78,7 +81,8 @@ const STARFLOW_VERTEX_CORE = /* glsl */`
     float shutter = exposure * uStreak * (.055 + .72 * rnd * rnd);
     float tailBeta = beta + (.978 - beta) * shutter;
     vec3 head = aberrate(d, beta);
-    vec3 tail = aberrate(d, tailBeta);
+    vec3 was = starView + uTravel * parallax;
+    vec3 tail = aberrate(was / max(length(was), 1e-6), tailBeta);
     float range = dist;
     vec4 headClip = projectionMatrix * vec4(head * range, 1.0);
     vec4 tailClip = projectionMatrix * vec4(tail * range, 1.0);
@@ -177,7 +181,7 @@ export function makeStarflowStarMaterial() {
         float size = clamp(max(1.8 + aSize * 0.55, discPx), 1.8, 28.0) * uPixelRatio;
         vBright = clamp(2.2e10 / max(dist, 1.0), 0.42, 1.0)
           * (1.0 - smoothstep(7.5e10, 9.2e10, dist));
-        starflowVertex(mv.xyz, size, aStar * 1e-9, .78);
+        starflowVertex(mv.xyz, size, aStar * 1e-9, .78, 1.0);
       }`,
     fragmentShader: /* glsl */`
       uniform float uDim;
@@ -219,7 +223,7 @@ export function makeStarflowBackdropMaterial() {
         vAlpha = aAlpha;
         vec3 view = (modelViewMatrix * vec4(aStar, 1.0 - aDistant)).xyz;
         if (aDistant > .5) view *= 7e10;
-        starflowVertex(view, aSize, aStar * mix(3.7e-8, 41.0, aDistant), mix(.18, 1.0, aDistant));
+        starflowVertex(view, aSize, aStar * mix(3.7e-8, 41.0, aDistant), mix(.18, 1.0, aDistant), 1.0 - aDistant);
       }`,
     fragmentShader: /* glsl */`
       uniform float uDim;

@@ -80,10 +80,11 @@ import { setLookContext } from './input-remap.js';
 import { installGamepad } from './gamepad.js';
 import { pad as padState } from './pad-state.js';
 import { readSave, writeSave, describeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
-import { arrivalRadius, frameGiantArrival } from './universe-scale.js';
+import { DISK_FADE_WIDTH, arrivalRadius, frameGiantArrival } from './universe-scale.js';
 import { approachObstacles, revealOffset } from './planet-approach.js';
 import { ARRIVAL_FACTOR, portGate } from './voyage-route.js';
 import { voyageChannels } from './voyage-wake.js';
+import { createVoyageStars } from './voyage-stars.js';
 import { createVoyageVeil } from './voyage-veil.js';
 import { Navigator, etaText } from './voyage-nav.js';
 import { keyText } from './key-glyphs.js';
@@ -1486,6 +1487,7 @@ let weaponVisual = 0;
 let activeBolts = 0;
 let starMap = null;
 let pendingRoute = null;
+let farCrossing = null; // a course to another star, half way there
 let warpPreparedSystem = null;
 let transferredPreparedDestination = null;
 let warpPreparationToken = 0;
@@ -1821,6 +1823,8 @@ warpConduit = new WarpConduit({ radius: 220, layer: SHIP_FOREGROUND_LAYER, quali
 scene.add(warpConduit.group);
 const voyageVeil = createVoyageVeil(scene);
 voyageVeil.steps = { performance: 14, balanced: 22, ultra: 38 }[QUALITY_PROFILE.id] || 30;
+const voyageStars = createVoyageStars(scene);
+voyageStars.steps = { performance: 32, balanced: 52, ultra: 76 }[QUALITY_PROFILE.id] || 60;
 nodePipeline.setVoyageShell(ship.wake.shell);
 const veilSuns = [];
 warpConduit.setSize(window.innerWidth * renderDpr, window.innerHeight * renderDpr, renderDpr);
@@ -2179,6 +2183,7 @@ const voyageWorld = {
   system: null,
   scale: celestialClock.scale,
   hours: () => celestialClock.hours,
+  stars: () => universe.allStars(),
   speed: () => spaceCtl.speed,
   lens: () => ({ fov: BASE_FOV + shipView.fovOffset(), aspect: camera.aspect }),
   exit: departureCorridor,
@@ -2197,7 +2202,16 @@ const voyageNav = new Navigator({
   near: port => nav.pos.distanceTo(port.posUniv) < 400000,
   dock: flyToPort,
   cue: kind => audio.cue(kind),
-  arrived: goal => ui.setHint(`已抵达 · ${goal.label}`, false),
+  release: releaseFarCourse,
+  arrived(goal) {
+    if (!goal.star) return void ui.setHint(`已抵达 · ${goal.label}`, false);
+    const { system } = universe, body = system.bodyById.get(goal.bodyId);
+    ui.showArrival(body?.name || system.name, system.name, '远航抵达');
+    // The rest of the way to one place on it is a flight of its own.
+    if (goal.destination && body) queueMicrotask(() => {
+      if (state === 'space' && universe.system === system && !spaceCtl.voyage) setCourse({ body, destination: goal.destination }, true);
+    });
+  },
 });
 spaceCtl.holdingPosition = () => Boolean(riftRoute && !riftRoute.anchorLocked && !riftRoute.arrived);
 function canUseViewZoom() {
@@ -2453,6 +2467,25 @@ function voyageLens() {
   return voyageLensState;
 }
 
+// The sun left behind and the one ahead, for as long as they are only light.
+const beacons = [0, 1].map(() => ({ direction: new THREE.Vector3(), color: null, radius: 0, strength: 0 }));
+function starBeacons({ from, far }) {
+  [from, far].forEach((system, i) => {
+    const beacon = beacons[i], distance = beacon.direction.copy(system.starViews[0].positionUniv || system.star.pos).sub(nav.pos).length();
+    beacon.direction.divideScalar(distance);
+    beacon.color = system.starViews[0].baseColor;
+    beacon.radius = .42 * system.star.radius / distance;
+    // Its own disc takes over inside its system, see Universe.relativizeSystem,
+    // but not before it is large enough to be seen.
+    const own = system === universe.system
+      ? smoothstep(0, 1, (system.fadeEnd - DISK_FADE_WIDTH - distance) / DISK_FADE_WIDTH)
+        * smoothstep(.006, .02, system.star.radius / distance) : 0;
+    const near = Math.log10(distance);
+    beacon.strength = (1 - own) * (.5 + 1.1 * smoothstep(11.4, 9.9, near) + 2.2 * smoothstep(10.1, 9.2, near));
+  });
+  return beacons;
+}
+
 // Push the channels into starflow, the transit pass and the hull light. Runs
 // after the camera pose is final for this frame.
 const conduitFrame = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
@@ -2486,6 +2519,8 @@ function applyTransitVisuals(dt = 1 / 60) {
   starflowUniforms.uStreak.value = ch.streak;
   starflowUniforms.uAberr.value = ch.aberr;
   starflowUniforms.uDoppler.value = ch.doppler;
+  const crossing = state === 'space' && spaceCtl.voyage?.plan?.cross ? spaceCtl.voyage : null;
+  starflowUniforms.uTravel.value.copy(transitAxisView).multiplyScalar(crossing ? crossing.speed * crossing.deep / 60 : 0);
 
   transitEndColor.copy(transitColorA).lerp(transitColorB, ch.colorMix);
   if (warpConduit.group.visible) warpConduit.setDestinationTint(transitEndColor, .68);
@@ -2534,6 +2569,14 @@ function applyTransitVisuals(dt = 1 / 60) {
     transitHullAmbient.color.setRGB(.24, .32, .56);
     transitHullAmbient.intensity = .05 * glow + .10 * rush + .3 * surge;
     if (ship.sun) ship.sun.intensity *= 1 - .45 * rush;
+    if (crossing?.deep > .01) {
+      // Between two suns only the stars that pass close by light the hull.
+      const { light } = voyageStars, k = crossing.deep * (1 - .6 * surge) * Math.min(1, light.power);
+      transitHullLight.position.lerp(_v.copy(light.direction).multiplyScalar(60).add(ship.group.position), k);
+      transitHullLight.color.lerp(light.color, k);
+      transitHullLight.intensity = lerp(transitHullLight.intensity, 1.1 * light.power, k);
+      transitHullAmbient.intensity += .16 * crossing.deep;
+    }
   }
   if (state === 'space' && spaceCtl.heat > .005) {
     const heat = spaceCtl.heat;
@@ -2547,6 +2590,7 @@ function applyTransitVisuals(dt = 1 / 60) {
   if (state === 'space') for (const view of universe.system?.starViews || []) {
     veilSuns.push({ direction: _v.copy(view.group.position).sub(camera.position).normalize().clone(), color: view.baseColor });
   }
+  voyageStars.update(dt, crossing, { camera, axis: transitAxisWorld, pixel: voyageLens().pixel, suns: crossing ? starBeacons(crossing.goal) : [] });
   voyageVeil.update(dt, state === 'space' ? spaceCtl.voyage : null, { camera, axis: transitAxisWorld, suns: veilSuns });
   if (ship.wake?.shell.active) {
     ship.ext.group.updateWorldMatrix(true, false);
@@ -2917,7 +2961,7 @@ starMap = new StarMap({
   },
   onWarpTarget: (star, bodyId = null, destination = null) => {
     const local = star.id === universe.system.star.id;
-    closeStarMap(local);
+    closeStarMap(local || !manualCrossing);
     if (local) {
       const system = universe.system;
       let target = system.bodyById.get(bodyId);
@@ -4159,7 +4203,7 @@ function wireUniverse(u) {
 // Full control legends are a tutorial: first sessions only (Settings > 游戏).
 function spaceControlHint() {
   if (!tutorialHintsEnabled()) return '';
-  if (spaceCtl.voyage) return touchHints ? '' : '<b>G</b> 退出远航 · <b>V</b> 视角 · <b>Z/中键</b> 环视 · <b>M</b> 星图';
+  if (spaceCtl.voyage) return touchHints ? '' : (spaceCtl.voyage.between ? '' : '<b>G</b> 退出远航 · ') + '<b>V</b> 视角 · <b>Z/中键</b> 环视 · <b>M</b> 星图';
   if (touchHints) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · 松手滑行 · 点按<b>制动</b>停船';
   if (spaceCtl.cruise) {
     const fast = shipView.isCockpit() ? 'SHIFT' : 'RMB/SHIFT';
@@ -4294,14 +4338,83 @@ function setCourse(goal, depart = false) {
     goal.direction = from => shapeBlackHoleApproachDirection(from, hole.spec);
     goal.distance = blackHoleArrivalDistance(hole.spec);
   }
+  if (!voyageNav.lock(goal)) return;
   focusPlanet = spaceCtl.focus = body || port?.planet || null;
-  voyageNav.lock(goal);
   if (depart) voyageNav.engage();
   else ui.setHint(`航标已锁定 · ${goal.label}　${touchHints ? '点按<b>出发</b>' : '<b>G</b> 出发'}`, false);
 }
 
+// The same for another star. Its system is built from now on, also under way.
+function setFarCourse(star, bodyId = null, destination = null, depart = false) {
+  const target = routeArrival(star, bodyId), spec = generateSystemSpec(SEED, star);
+  const goal = { star, bodyId, destination, from: universe.system,
+    route: { star, bodyId, target }, label: bodyId && target.bodyName ? `${target.bodyName} · ${spec.name}` : spec.name,
+    // Everything the new sky and the first look at the destination need.
+    ready: () => goal.far === universe.system || goal.overdue || (!bodyId || goal.far.bodyById.has(bodyId))
+      && warpLaunchReady() && (!universe.galacticSky || !!universe.galacticSky.preview(star))
+      && !goal.far.bodyById.get(bodyId)?.waitingForWeather?.(),
+    cross: () => { farCrossing = goal; return true; } };
+  const hole = bodyId && [...spec.compactObjects || []].find(body => body.bodyId === bodyId && body.type === 'blackHole');
+  if (hole) {
+    goal.direction = from => shapeBlackHoleApproachDirection(from, hole);
+    goal.distance = blackHoleArrivalDistance(hole);
+  }
+  if (!voyageNav.lock(goal)) return;
+  focusPlanet = spaceCtl.focus = null;
+  if (depart) voyageNav.engage();
+  else ui.setHint(`航标已锁定 · ${goal.label}　${touchHints ? '点按<b>出发</b>' : '<b>G</b> 出发'}`, false);
+}
+
+function releaseFarCourse(goal) {
+  if (farCrossing === goal) farCrossing = null;
+  if (goal.far && goal.far === warpPreparedSystem) disposePreparedWarpSystem();
+  goal.released = true;
+}
+
+// Half way, out of the light of both suns: the system ahead becomes the one we are
+// in. Nothing in view changes but the sky, which is dark for that moment.
+function crossStars() {
+  const goal = farCrossing, { voyage } = spaceCtl;
+  farCrossing = null;
+  if (voyage?.goal !== goal || !takePreparedDestination(goal.route, 'voyage')) return;
+  const { far } = goal;
+  const body = goal.bodyId ? far.bodyById.get(goal.bodyId) || far.buildBody(goal.bodyId, { deferRoots: true }) : null;
+  adoptPreparedSystem(far, body);
+  goal.system = far;
+  if (body?.isGasGiant && nodePipeline.world) prepareExterior(prepareGiantVolume(body));
+  focusPlanet = spaceCtl.focus = body && !body.isBlackHole ? body : null;
+  // Leave the frame time to the destination until we are there.
+  const left = 1000 * voyage.remaining;
+  systemBuildResumeAt = performance.now() + left + 1500;
+  setTimeout(() => {
+    if (universe.system === far) for (const p of far.planets) p.deferWeatherStream = false;
+  }, left + 2500);
+}
+
+// Where the marker of a course to another star points.
+const farMark = { posUniv: null, R: 0 };
+function farTarget({ far, star, bodyId }) {
+  const frame = bodyId && far?.frames.get(bodyId);
+  farMark.posUniv = frame ? frame.position : star.pos;
+  farMark.R = frame ? frame.spec.radius : star.radius;
+  return farMark;
+}
+
 // Have the destination ready by the time it comes into view.
-function prepareCourse({ body, port }) {
+function prepareCourse(goal) {
+  const { body, port } = goal;
+  if (goal.star) {
+    if (goal.far && goal.far === warpPreparedSystem) return;
+    if (goal.far === universe.system) {
+      // Let go of on the far side: from here on it is a course like any other.
+      const near = goal.far.bodyById.get(goal.bodyId);
+      if (near && !spaceCtl.voyage) { goal[near.isBlackHole ? 'hole' : 'body'] = near; goal.star = null; }
+      return;
+    }
+    prepareWarpDestination(goal.route);
+    goal.far = warpPreparedSystem;
+    return;
+  }
   if (port) {
     port.prepare().then(() => {
       if (port.hall || voyageNav.goal?.port !== port || state !== 'space') return;
@@ -5352,6 +5465,7 @@ function formatRouteDistance(distance) {
 }
 
 function setPendingRoute(star, bodyId = null, destination = null) {
+  if (!manualCrossing) return setFarCourse(star, bodyId, destination);
   clearPendingRoute(false);
   voyageNav.clear();
   const target = routeArrival(star, bodyId);
@@ -5364,13 +5478,8 @@ function setPendingRoute(star, bodyId = null, destination = null) {
   spaceCtl.enabled = false;
   ui.setCrosshair(false);
   prepareWarpDestination(pendingRoute);
-  if (manualCrossing) {
-    ui.showRouteChoice(true, label);
-    ui.setHint('航线已锁定 · 选择恒星跃迁或弦界航道', true);
-    return;
-  }
-  ui.setHint('正在同步目的地 · 恒星跃迁', true);
-  beginSelectedWarp();
+  ui.showRouteChoice(true, label);
+  ui.setHint('航线已锁定 · 选择恒星跃迁或弦界航道', true);
 }
 
 function clearPreparedWaterWarmMesh() {
@@ -5404,7 +5513,7 @@ function disposePreparedWarpSystem() {
 
 function preparedDestinationIsActive(token, route, prepared) {
   if (token !== warpPreparationToken) return false;
-  if (pendingRoute === route && warpPreparedSystem === prepared) return true;
+  if ((pendingRoute === route || voyageNav.goal?.route === route) && warpPreparedSystem === prepared) return true;
   return transferredPreparedDestination?.token === token
     && transferredPreparedDestination.route === route
     && transferredPreparedDestination.system === prepared;
@@ -5439,6 +5548,18 @@ function primePreparedBodyTextures(body, system) {
   ) }).catch(error => {
     if (!['obsolete', 'aborted', 'context-lost', 'disposed'].includes(error?.code)) console.warn('Destination texture preparation failed:', error);
   });
+}
+
+// The air of a world flown past takes 50 ms to work out. Until it is, the shell
+// that stands for it from afar stays.
+const airTables = new WeakMap();
+function airReady(body) {
+  if (!body?.atmoMesh || body === atmospherePass.activePlanet || airTables.get(body)) return true;
+  if (!airTables.has(body)) {
+    airTables.set(body, false);
+    void atmospherePass.prewarmPlanetProfileAsync(body, { sliceRows: 4 }).then(() => airTables.set(body, true));
+  }
+  return false;
 }
 
 function nearestPublishedBody(bodies, position) {
@@ -5945,6 +6066,8 @@ function prepareWarpDestination(route) {
   disposePreparedWarpSystem();
   if (!route?.star || route.star.id === universe.system?.star?.id) return;
   const token = warpPreparationToken;
+  if (universe.galacticSky) universe.galacticSky.upload = map => nodePipeline.prepare(() => renderer.initTexture(map),
+    { label: 'sky-plate', isCurrent: () => !contextLost }).catch(() => {});
   universe.galacticSky?.prepare(route.star);
   const prepared = new StarSystem(universe, route.star, {
     deferred: true,
@@ -5974,11 +6097,15 @@ function prepareWarpDestination(route) {
     if (!preparedDestinationIsActive(token, route, prepared)) return;
     if (!prepared.landReady(route.bodyId)) { setTimeout(step, 40); return; }
     if (route.bodyId && typeof prepared.buildBody === 'function') {
+      const next = prepared.nextToward(route.bodyId);
+      // A course waits for the clouds a worker makes, a jump wants them at once.
+      const course = voyageNav.goal?.route === route;
+      if (!prepared.landReady(next) || prepared.stageNextWeather(next, course) === false) { setTimeout(step, 4); return; }
       const beforeIds = new Set(prepared.bodyById.keys());
-      prepared.buildBody(route.bodyId, { deferRoots: true });
+      prepared.buildBody(next, { deferRoots: true });
       for (const body of [...prepared.planets, ...prepared.compactObjects]) {
         if (!beforeIds.has(body.bodyId)) {
-          body.deferWeatherStream = true;
+          body.deferWeatherStream = !course;
           primePreparedBodyTextures(body, prepared);
         }
       }
@@ -6578,11 +6705,12 @@ function syncRiftDestination() {
 }
 
 function updateDestinationMarker() {
-  touchVoyage.hidden = state !== 'space' || !(voyageNav.goal || spaceCtl.voyage);
+  touchVoyage.hidden = state !== 'space' || spaceCtl.voyage?.between || !(voyageNav.goal || spaceCtl.voyage);
   if (!touchVoyage.hidden) touchVoyage.textContent = spaceCtl.voyage ? '退出' : '出发';
   const { goal } = voyageNav, { voyage } = spaceCtl;
-  const target = goal && (goal.body || goal.hole || goal.port);
-  if ((!pendingRoute && !target) || state !== 'space' || goal?.port && nav.pos.distanceTo(target.posUniv) < 140000) {
+  const target = goal && (goal.body || goal.hole || goal.port || goal.star && farTarget(goal));
+  // Between two systems the star itself shows the way.
+  if (voyage?.between || (!pendingRoute && !target) || state !== 'space' || goal?.port && nav.pos.distanceTo(target.posUniv) < 140000) {
     ui.setDestinationMarker({ show: false });
     return;
   }
@@ -6878,6 +7006,28 @@ function updateRiftRoute(dt) {
 }
 
 
+// A system built out of sight becomes the live one. Only `reveal` shows at once, if given.
+function adoptPreparedSystem(system, reveal = null) {
+  for (const view of system.starViews) view.group.visible = view.light.visible = true;
+  for (const group of standaloneSiteGroups(system)) group.visible = true;
+  deferredSystemWarmQueue.length = 0;
+  for (const body of [...system.planets, ...system.compactObjects]) {
+    body.group.visible = !reveal || body === reveal;
+    if (!body.group.visible) deferredSystemWarmQueue.push({ system, body });
+  }
+  const destination = universe.adoptSystem(system);
+  transferredPreparedDestination = null;
+  // Keeping the departure system as Universe.fadingSystem would change the
+  // active light count and force every destination PBR program to compile a
+  // combined-light variant on this frame. Park it and dispose it later.
+  retiredRiftSystem = universe.fadingSystem;
+  universe.fadingSystem = null;
+  for (const view of retiredRiftSystem?.starViews || []) view.group.visible = view.light.visible = false;
+  for (const body of [...(retiredRiftSystem?.planets || []), ...(retiredRiftSystem?.compactObjects || [])]) body.group.visible = false;
+  for (const group of standaloneSiteGroups(retiredRiftSystem)) group.visible = false;
+  return destination;
+}
+
 // A warp is one continuous shot in five phases (transit.js): the sky streaks
 // and gathers forward while the ship spools, the streaks thicken into a long
 // curving tunnel, the destination is swapped in out of sight, the tunnel's
@@ -6939,40 +7089,7 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
     warpTransit.swapped = true;
     let destination;
     if (preparedSystem?.star.id === star.id) {
-      for (const view of preparedSystem.starViews) {
-        view.group.visible = true;
-        view.light.visible = true;
-      }
-      for (const group of standaloneSiteGroups(preparedSystem)) group.visible = true;
-      const revealBodyId = preferBodyId;
-      const preparedRevealBody = revealBodyId
-        ? preparedSystem.bodyById.get(revealBodyId) || null
-        : null;
-      deferredSystemWarmQueue.length = 0;
-      for (const body of [...preparedSystem.planets, ...preparedSystem.compactObjects]) {
-        const visibleDuringWarp = !preparedRevealBody || body === preparedRevealBody;
-        body.group.visible = visibleDuringWarp;
-        if (!visibleDuringWarp) {
-          deferredSystemWarmQueue.push({ system: preparedSystem, body });
-        }
-      }
-      destination = universe.adoptSystem(preparedSystem);
-      transferredPreparedDestination = null;
-      // The tunnel hides both systems. Keeping the departure system as
-      // Universe.fadingSystem would change the active light count and force
-      // every destination PBR program to compile a combined-light variant on
-      // the hand-off frame. Park it and dispose it under the next overlay.
-      retiredRiftSystem = universe.fadingSystem;
-      universe.fadingSystem = null;
-      for (const view of retiredRiftSystem?.starViews || []) {
-        view.group.visible = false;
-        view.light.visible = false;
-      }
-      for (const body of [
-        ...(retiredRiftSystem?.planets || []),
-        ...(retiredRiftSystem?.compactObjects || []),
-      ]) body.group.visible = false;
-      for (const group of standaloneSiteGroups(retiredRiftSystem)) group.visible = false;
+      destination = adoptPreparedSystem(preparedSystem, preparedSystem.bodyById.get(preferBodyId));
       preparedSystem = null;
     } else {
       destination = universe.setSystem(star, true, { fadeInPlanets: false, deferRoots: true });
@@ -8481,7 +8598,11 @@ function updateFrame(rafTs) {
   const voyaging = !arrival && state === 'space' && spaceCtl.voyage?.flying;
   const followFrame = !shot && !arrival && !voyaging && state === 'space' && referenceBody
     && nav.pos.distanceTo(referenceBodyPos) < Math.max(referenceBody.R * 10, referenceBody.atmoHeight * 5);
-  universe.update(nav.pos, !arrival && (state === 'space' || state === 'flyto'), preview ? TITLE_HOURS : celestialClock.hours);
+  if (farCrossing) crossStars();
+  // Bound for one star, the ship passes others without stopping.
+  universe.update(nav.pos, !arrival && !spaceCtl.voyage?.plan?.cross && (state === 'space' || state === 'flyto'), preview ? TITLE_HOURS : celestialClock.hours);
+  const { far } = spaceCtl.voyage?.goal || voyageNav.goal || {};
+  if (far && far === warpPreparedSystem) far.updateCelestial(celestialClock.hours);
   if (shot) engineScript = shot.place();
   if (preview && !arrival.reduced) arrival.port.seconds += arrival.idle + arrival.travelTime;
   if (arrival) frameArrival();
@@ -8954,7 +9075,7 @@ function updateFrame(rafTs) {
   if (deferredWorldPublication && deferredWorldPublication.system !== universe.system) {
     deferredWorldPublication.abandon();deferredWorldPublication = null;lastWorldPublicationSnapshot = null;
   }
-  if (state !== 'warp' && performance.now() >= systemBuildResumeAt
+  if (state !== 'warp' && performance.now() >= systemBuildResumeAt && !spaceCtl.voyage?.plan?.cross
       && universe.system && !deferredSystemBuildActive) {
     const system = universe.system;
     while (deferredSystemWarmQueue.length
@@ -9916,7 +10037,7 @@ function updateFrame(rafTs) {
     music.setExternalOverride(radio.isOverridingBgm());
     music.update({
       dt: rawDt,
-      state,
+      state: spaceCtl.voyage?.flying && spaceCtl.voyage.plan.cross ? 'warp' : state,
       heroActive,
       starmapOpen: !!starMap?.isOpen,
       routeChoiceOpen: Boolean(pendingRoute && !pendingRoute.warpRequested && !riftRoute),
@@ -10087,7 +10208,7 @@ function updateFrame(rafTs) {
       ? atmosphereBody(universe.planets(), nearest, atmospherePass.activePlanet, nav.pos, camera)
       : nearest;
   nodePipeline.setActiveAtmosphere(localAtmospherePlanet?.isGasGiant
-    || localAtmospherePlanet?.type === 'artificialHabitat'
+    || localAtmospherePlanet?.type === 'artificialHabitat' || voyaging && !airReady(localAtmospherePlanet)
     ? null : localAtmospherePlanet, nav.pos);
   if (volumePass) {
     const motion = clamp(trueSpd / Math.max(nearest?.R || 1, 60000) * 18 + boostVisual * 0.22, 0, 1);
@@ -11447,6 +11568,13 @@ window.NMS = {
     const body = system.planets[id] || system.bodyById.get(id);
     if (!port && !body || state !== 'space') return false;
     setCourse(port ? { port } : body.isBlackHole ? { hole: body } : { body, destination }, depart);
+    return true;
+  },
+  // The same for another star, and a body there.
+  flyToStar(id, bodyId = null, depart = true) {
+    const star = universe.allStars().find(s => s.id === id);
+    if (!star || star.id === universe.system.star.id || state !== 'space') return false;
+    setFarCourse(star, bodyId, null, depart);
     return true;
   },
   get voyage() { return spaceCtl.voyage; },

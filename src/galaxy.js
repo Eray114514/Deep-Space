@@ -684,16 +684,23 @@ export class StarSystem {
     return !this.built;
   }
 
+  // The body itself, or the one it circles while that is still missing.
+  nextToward(bodyId) {
+    const spec = this._specs.find(s => s.bodyId === bodyId);
+    return spec?.parentId && !this.bodyById.has(spec.parentId) ? this.nextToward(spec.parentId) : bodyId;
+  }
+
   // A single, unregistered height field per system. A route change can
   // discard it without leaving a job or a GPU resource in a scene queue.
-  stageNextWeather() {
+  stageNextWeather(bodyId = null, forecast = true) {
     this._advanceBuildIndex();
-    const s = this._specs[this._buildIdx];
-    if (!this.landReady()) return false;
+    const s = bodyId ? this._specs.find(spec => spec.bodyId === bodyId) : this._specs[this._buildIdx];
+    if (!this.landReady(bodyId)) return false;
     if (!s || s.type === 'gasGiant' || s.type === 'iceGiant' || s.type === 'blackHole'
         || !(s.clouds?.coverage > .05)) return true;
     if (this.draft?.spec !== s) {
       this.draft = { spec: s, body: this.createPlanet(Planet, s, this.frames.get(s.bodyId), true, true) };
+      this.draft.body.streamWeather = forecast;
       return false;
     }
     return this.draft.body.stageWeatherTerrain(performance.now() + 1.25);

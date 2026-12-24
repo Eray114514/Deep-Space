@@ -24,6 +24,7 @@ function helpers(context) {
   // Old source executes without a synthetic ownership helper, so its failed
   // controls demonstrate actual visible orphans rather than a missing API.
   if (main.includes('function standaloneSiteGroups(')) context.standaloneSiteGroups = load('standaloneSiteGroups', context);
+  if (main.includes('function adoptPreparedSystem(')) context.adoptPreparedSystem = load('adoptPreparedSystem', context);
   return context;
 }
 async function test(name, work) {

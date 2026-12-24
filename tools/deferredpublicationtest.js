@@ -83,7 +83,7 @@ if (!reference) {
     const context = { THREE, state: 'space', contextLost: false, universe: { system: f.system, group: f.system.universe.group },
       scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), renderer: {}, ship: { group: new THREE.Group() }, sunShadow: new THREE.DirectionalLight(),
       deferredSystemBuildActive: false, deferredWorldPublication: null, lastWorldPublicationSnapshot: null,
-      deferredSystemWarmQueue: [], systemBuildResumeAt: 0, performance: { now: () => now },
+      deferredSystemWarmQueue: [], systemBuildResumeAt: 0, spaceCtl: { voyage: null }, performance: { now: () => now },
       console: { error(...args) { errors.push(args); }, warn(...args) { errors.push(args); } },
       captureWorldPublication(system, options) { const publication = captureWorldPublication(system, options);captures.push(publication);return publication; },
       worldPublicationRevision: () => revision,
@@ -140,7 +140,9 @@ if (!reference) {
     assert.equal(await pending, false);f.hidden();f.setNow(1300);
     const realRun = f.context.runDeferredSystemPublication;let retry;
     f.context.runDeferredSystemPublication = (...args) => { retry = realRun(...args);return retry; };
-    deferredBlock(f.context)();await microtasks();assert.ok(retry, 'built=true must not strand a retained batch');
+    const block = deferredBlock(f.context);f.context.spaceCtl.voyage = { plan: { cross: 1 } };block();await microtasks();
+    assert.equal(retry, undefined, 'nothing is built under way to another star');f.context.spaceCtl.voyage = null;
+    block();await microtasks();assert.ok(retry, 'built=true must not strand a retained batch');
     await f.drain();assert.equal(await retry, true);f.published();assert.equal(f.builds, 1);assert.equal(f.captures.length, 1);
   });
   await test('a prebuilt adoption-queue body is published without rerunning generation', async () => {

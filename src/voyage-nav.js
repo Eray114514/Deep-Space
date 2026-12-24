@@ -3,7 +3,7 @@
 import { Voyage } from './voyage.js';
 import { createRoute } from './voyage-route.js';
 
-const READY_LIMIT = 20;
+const READY_LIMIT = 20, FAR_LIMIT = 25;
 const REFUSED = {
   structure: '航路受阻 · 请先驶离附近构件',
   blocked: '当前航路受阻 · 请调整位置后重试',
@@ -14,7 +14,7 @@ const REFUSED = {
 const PHASES = {
   align: v => v.waiting ? '等待目的地数据' : v.off > .25 ? '对准航向' : '远航蓄能 ' + Math.floor(100 * v.charge) + '%',
   climb: () => '离场爬升',
-  run: v => v.closing ? '减速进近' : '远航',
+  run: v => v.held && v.hold < .7 ? '等待目的地数据' : v.between ? '恒星际航行' : v.closing ? '减速进近' : '远航',
   drop: () => '脱离远航',
 };
 export const voyagePhase = voyage => PHASES[voyage.phase]?.(voyage) ?? '';
@@ -26,7 +26,7 @@ export function etaText(seconds) {
 
 /**
  * game: { ctl, nav, world(), hint(text), prepare(goal), failed(goal), near(port),
- *         dock(port, velocity), cue(kind), arrived(goal) }
+ *         dock(port, velocity), cue(kind), arrived(goal), release(goal) }
  */
 export class Navigator {
   constructor(game) {
@@ -34,28 +34,46 @@ export class Navigator {
     this.goal = null;
     this.stage = 0;
     this.waited = 0;
+    this.deep = false;
     game.ctl.onVoyageEnd = voyage => this.finish(voyage);
   }
 
   get voyage() { return this.game.ctl.voyage; }
 
-  /** goal: { body | hole | port, label, destination?, … }, see voyage-route.js */
+  // No stopping and no turning between two systems.
+  get committed() {
+    if (!this.voyage?.between) return false;
+    this.game.hint('恒星际航行中 · 抵达目标星系后可退出');
+    return true;
+  }
+
+  /** goal: { body | hole | port | star, label, destination?, … }, see voyage-route.js */
   lock(goal) {
+    if (this.committed) return false;
+    this.drop();
     this.voyage?.leave();
     goal.system = this.game.world().system;
     this.goal = goal;
     this.game.prepare(goal);
+    return true;
   }
 
   clear() {
-    this.goal = null;
+    if (this.committed) return;
+    this.drop();
     this.voyage?.leave();
+  }
+
+  drop() {
+    const { goal } = this;
+    this.goal = null;
+    if (goal?.star) this.game.release(goal);
   }
 
   /** The drive key. False when there is nowhere to go. */
   toggle() {
     if (!this.voyage) return !!this.goal && this.engage();
-    this.voyage.leave();
+    if (!this.committed) this.voyage.leave();
     return true;
   }
 
@@ -67,6 +85,7 @@ export class Navigator {
       game.dock(goal.port, ctl.travelVelocity.clone());
       return true;
     }
+    if (goal.star) game.prepare(goal);
     const voyage = new Voyage(createRoute(game.world(), goal), nav);
     if (!voyage.plan) return this.refuse(voyage.route.reason);
     voyage.goal = goal;
@@ -79,7 +98,7 @@ export class Navigator {
 
   // The key did its work even when the answer is no.
   refuse(reason) {
-    if (reason === 'near' || reason === 'gone') this.goal = null;
+    if (reason === 'near' || reason === 'gone') this.drop();
     this.game.hint(REFUSED[reason] || REFUSED.blocked);
     return true;
   }
@@ -96,7 +115,7 @@ export class Navigator {
   update(dt) {
     const { game, goal, voyage } = this;
     const { system } = game.world();
-    if (goal && goal.system !== system) this.goal = null;
+    if (goal && goal.system !== system) this.drop();
     if (voyage && voyage.goal.system !== system) game.ctl.voyage = null;
     else if (voyage?.waiting) {
       this.waited += dt;
@@ -104,6 +123,16 @@ export class Navigator {
         voyage.leave();
         game.hint('目的地尚未就绪 · 请稍后再试');
       }
+    }
+    if (voyage?.held) {
+      this.waited += dt;
+      if (this.waited > FAR_LIMIT) voyage.goal.overdue = true;
+    }
+    if (voyage?.plan?.cross && voyage.between !== this.deep) {
+      this.deep = voyage.between;
+      game.hint('');
+      if (this.deep) game.cue('voyage-shift');
+      else if (voyage.crossed) game.cue('voyage-ease');
     }
     // Three sounds: the bow gathering, the jump, and letting go.
     const lit = this.voyage;

@@ -66,16 +66,18 @@ try {
       await page.screenshot({path: out + '/map.jpg', quality: 94});
     }
     await page.locator('#sm-routeAction').click();
-    if (local) {
-      // Picking a place never moves the ship. The drive key does.
-      await wait(() => !NMS._internals.starMap.isOpen && NMS.course);
-      assert.equal(await page.evaluate(() => !!NMS.voyage), false);
-      await page.keyboard.press('g');
-      await wait(() => NMS.voyage);
-    } else await wait(() => NMS.state === 'warp');
-    if (!local) assert.equal(await page.evaluate(() => NMS.warpPreparationState().targetBodyId), bodyId);
-    if (precise && !local) await wait(() => NMS.voyage);
+    // Picking a place never moves the ship. The drive key does.
+    await wait(() => !NMS._internals.starMap.isOpen && NMS.course);
+    assert.equal(await page.evaluate(() => !!NMS.voyage), false);
+    if (!local) assert.equal(await page.evaluate(() => NMS.course.bodyId), bodyId);
+    await page.keyboard.press('g');
+    await wait(() => NMS.voyage);
     await wait(() => NMS.state === 'space' && !NMS.voyage);
+    // To a place in another system it goes on from orbit by itself.
+    if (precise && !local) {
+      await wait(() => NMS.voyage);
+      await wait(() => !NMS.voyage);
+    }
     await page.waitForTimeout(1400);
     const result = await page.evaluate(bodyId => {
       const { universe, nav } = NMS._internals;

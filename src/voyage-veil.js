@@ -212,12 +212,12 @@ export function createVoyageVeil(scene) {
       _axis.copy(FORWARD).applyQuaternion(mesh.quaternion);
       mesh.quaternion.premultiply(_q.setFromUnitVectors(_axis, axis)).normalize();
       mesh.position.copy(camera.position);
-      const { surge = 0, pace = 0, phase, released = true } = voyage || {};
+      const { surge = 0, pace = 0, deep = 0, phase, released = true } = voyage || {};
       const running = voyage && phase === 'run' && !released;
       if (running) enter = Math.min(1.6, enter + dt * (.5 + 2.4 * enter));
       if (!running && enter > 0) leave = Math.min(1.6, Math.max(leave, .02) + dt * (.55 + 1.9 * leave));
       time.x += dt * (2.2 + 9.5 * pace + 9 * surge);
-      time.y = enter; time.z = leave; time.w = Math.min(1, enter * 4);
+      time.y = enter; time.z = leave; time.w = Math.min(1, enter * 4) * (1 - .92 * deep);
       mood.x = surge; mood.y = pace;
       frame = (frame + 1) % 64;
       gear.y = 5.588238 * frame;

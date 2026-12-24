@@ -86,26 +86,24 @@ try {
     }, { once: true });
   });
   await page.locator('#sm-routeAction').click();
-  await waitFor(() => NMS.state === 'warp' || transitCheck.rift || transitCheck.choice);
-  assert.equal(await page.evaluate(() => NMS.state), 'warp');
-  assert.equal(await page.evaluate(() => NMS.warpPreparationState().targetBodyId), target.body);
-  console.log('One navigation click started stellar warp', target);
-  if (out) {
-    for (const fraction of [.10, .18, .24, .28, .34, .44, .54, .62, .70, .74, .765, .79, .84, .93]) {
-      await waitFor(u => {
-        const t = NMS.stats().transit;
-        return !t || t.t >= u * t.total;
-      }, fraction);
-      await capture('warp-' + fraction.toFixed(3));
-    }
+  await waitFor(() => NMS.course && !NMS.starMapOpen || transitCheck.rift || transitCheck.choice);
+  assert.equal(await page.evaluate(() => !!NMS.voyage), false, 'choosing a star moves nothing');
+  assert.equal(await page.evaluate(() => NMS.course.bodyId), target.body);
+  await page.keyboard.press('g');
+  await waitFor(() => NMS.voyage?.between);
+  await page.keyboard.press('g');
+  assert.equal(await page.evaluate(() => !!NMS.voyage && !NMS.voyage.left), true, 'no way out between two stars');
+  console.log('The drive key set off for another star', target);
+  for (const left of out ? [12, 9, 6, 4, 2, 1, .4] : []) {
+    await waitFor(s => !NMS.voyage || NMS.voyage.remaining < s, left);
+    await capture('star-' + left);
   }
-  await waitFor(id => NMS.state === 'space' && NMS.system().id === id, target.id);
+  await waitFor(id => NMS.state === 'space' && !NMS.voyage && NMS.system().id === id, target.id);
   await page.waitForTimeout(600);
   await capture('zz-arrival');
   const result = await page.evaluate(() => ({ ...transitCheck, arrived: NMS.system().id,
     conduit: NMS._internals.warpConduit.group.visible, starMap: NMS.starMapOpen }));
   console.log(result);
-  assert.deepEqual(result.swap, { visible: true, coverage: 1, sky: 0 });
   for (const key of ['choice', 'rift', 'conduit', 'starMap']) assert.equal(result[key], false, key);
   assert.equal(result.arrived, target.id);
   assert.deepEqual([...errors], []);

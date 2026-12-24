@@ -70,10 +70,12 @@ try {
       await page.locator(`#sm-systemGlyph [data-glyph-index="${target.glyphIndex}"]`).click({ force: true });
       await page.waitForFunction(() => document.querySelector('#sm-planetLeft')?.classList.contains('active'));
       await page.locator('#sm-routeAction').click();
-      await page.waitForFunction(() => NMS.state === 'warp', null, { timeout: 15000 });
+      await page.waitForFunction(() => NMS.course && !NMS._internals.starMap.isOpen, null, { timeout: 15000 });
+      await page.keyboard.press('g');
+      await page.waitForFunction(() => NMS.voyage, null, { timeout: 15000 });
       const preparation = await page.evaluate(() => NMS.warpPreparationState());
       await page.waitForFunction((systemId) => NMS.system().id === systemId
-        && NMS.state === 'space' && !document.body.classList.contains('travel-cinematic'),
+        && NMS.state === 'space' && !NMS.voyage,
       item.systemId, { timeout: 180000 });
       evidence.navigation.push({ ...target, preparation, arrival: await page.evaluate(() => NMS.system()) });
       await page.screenshot({ path: `${out}/${item.key}-warp-arrival.png` });

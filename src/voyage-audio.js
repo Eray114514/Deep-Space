@@ -4,6 +4,9 @@
 //   jump    a held breath, the hull taking a pitch, a tenth of a second later a
 //           short spray of fine grains, then dust settling for seconds
 //   cruise  a muffled roar with things passing close by outside
+//   shift   the second gear, between two stars: the floor drops away and a wide
+//           open fifth stands in the room, the roar thins out behind it
+//   ease    back into the first gear: the same fifth folding down
 //   exit    a soft push from below while the layers above close one by one,
 //           and the metal ticking as it cools
 // Neither end is a blow: each is many small sounds, none of them loud.
@@ -283,6 +286,22 @@ export class VoyageAudio {
     this.play(this.settle, .24, { delay: .10, wet: .4 });
   }
 
+  shift() {
+    // Everything leans back for a moment, then the bottom falls out of it.
+    this.shot({ noise: true, from: 240, to: 1500, sweep: .55, time: .62, rise: .46, gain: .10, q: .8, wet: .8 });
+    this.play(this.spray, .26, { delay: .44, rate: .72, wet: .8 });
+    this.shot({ from: 66, to: 31, time: 3.2, rise: .10, gain: .34, delay: .46, wet: .25 });
+    this.chord([[73, 9, 1], [110, 8.4, 1], [219, 8, .62], [329, 7.2, .46], [494, 6, .20], [658, 4.6, .13]], .15, { delay: .46, rise: .55, bend: 1.004, wet: 1.3 });
+    for (const side of [-1, 1]) this.shot({ noise: true, from: 3800, to: 420, sweep: 2.4, time: 3, rise: .30, gain: .070, q: .6, delay: .42 + .07 * (side + 1), pan: .1 * side, swing: side, wet: .9 });
+    this.play(this.settle, .20, { delay: .6, rate: .8, wet: .7 });
+  }
+
+  ease() {
+    this.chord([[110, 3.2, .8], [165, 2.8, .7], [329, 2.2, .3]], .10, { rise: .20, bend: .89, wet: 1.1 });
+    this.shot({ noise: true, from: 380, to: 1300, sweep: .7, time: 1.3, rise: .5, gain: .09, q: .7, wet: .7 });
+    this.shot({ from: 40, to: 62, time: 1.3, rise: .35, gain: .20, wet: .2 });
+  }
+
   exit() {
     // A push from below, a tenth of a second long, that takes most of one to go.
     this.shot({ from: 74, to: 57, time: 1.15, rise: .14, gain: .42, delay: .09, wet: .25 });
@@ -306,18 +325,18 @@ export class VoyageAudio {
   }
 
   update(voyage, paused) {
-    const { glow = 0, rush = 0, surge = 0, pace = 0, released = false } = voyage || {}, now = this.ctx.currentTime;
+    const { glow = 0, rush = 0, surge = 0, pace = 0, deep = 0, released = false } = voyage || {}, now = this.ctx.currentTime;
     const set = (p, v, tau = .10) => p.setTargetAtTime(v, now, tau);
     const wait = glow * (1 - rush);
     // The whole ship holds its breath just before it goes.
     const breath = rush < .02 ? 1 - .62 * ease(.80, .93, glow) : 1;
-    set(this.bus.gain, paused ? 0 : (.30 * min(1, 4 * glow) * (1 - rush) + .42 * rush + .10 * surge) * breath, breath < .6 ? .025 : .06);
+    set(this.bus.gain, paused ? 0 : (.30 * min(1, 4 * glow) * (1 - rush) + .42 * rush * (1 - .58 * deep) + .10 * surge) * breath, breath < .6 ? .025 : .06);
     set(this.low.frequency, 190 + 260 * wait + 170 * rush * pace + 520 * surge);
     const pitch = 74 + 34 * wait + 12 * rush * pace + 10 * surge;
     set(this.a.frequency, pitch);
     set(this.b.frequency, pitch * 1.011 + .35);
     set(this.growl.frequency, pitch * .502);
-    set(this.sub.frequency, 34 + 7 * wait + 7 * pace);
+    set(this.sub.frequency, 34 + 7 * wait + 7 * pace - 9 * deep);
     for (const { osc, frequency } of this.hums) set(osc.frequency, frequency * (.90 + .16 * wait + .10 * rush * pace + .10 * surge), .2);
 
     const top = 150 + 760 * wait * wait + 240 * wait;
@@ -329,17 +348,17 @@ export class VoyageAudio {
 
     // Outside is loud and far away: the hull keeps the top of it.
     for (const { level, band } of this.air) {
-      set(level.gain, .06 * wait + rush * (.07 + .08 * pace) + .22 * surge);
+      set(level.gain, .06 * wait + rush * (.07 + .08 * pace) * (1 - .5 * deep) + .22 * surge);
       set(band.frequency, 210 + 250 * pace + 1500 * surge, .16);
     }
-    set(this.roarGain.gain, .20 * wait + 1.5 * rush * (.55 + .45 * pace));
+    set(this.roarGain.gain, .20 * wait + 1.5 * rush * (.55 + .45 * pace) * (1 - .72 * deep));
     set(this.roar.frequency, 105 + 60 * pace + 260 * surge, .16);
-    set(this.dustGain.gain, rush * (.10 + .16 * pace) + .3 * surge);
+    set(this.dustGain.gain, rush * (.10 + .16 * pace) * (1 - .7 * deep) + .3 * surge);
     set(this.hissGain.gain, rush * (.010 + .012 * pace) + .10 * surge);
 
     if (!paused && rush > .8 && !released && now > this.nextPass) {
       if (this.nextPass && now - this.nextPass < 1) this.pass(pace);
-      this.nextPass = now + .7 + 2.1 * this.random();
+      this.nextPass = now + (.7 + 2.1 * this.random()) * (1 - .55 * deep);
     }
   }
 

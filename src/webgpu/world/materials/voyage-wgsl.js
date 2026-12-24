@@ -1,4 +1,6 @@
+import { CLOUDS_LAYOUT, STARS_LAYOUT, cloudsSource, starsSource } from '../../../voyage-stars.js';
 import { VEIL_LAYOUT, veilSource } from '../../../voyage-veil.js';
+import { sharedVolume } from './landing-wash-wgsl.js';
 import { WAKE_LAYOUT, wakeSource } from '../../../voyage-wake.js';
 
 const bindings = (name, layout) => /* wgsl */`
@@ -46,11 +48,50 @@ ${veilSource}
 }
 `;
 
-const port = (code, layout, state) => material => {
+const starsCode = /* wgsl */`
+struct StarsUniforms { ${STARS_LAYOUT.map(([field, type]) => `${field}: ${type}`).join(', ')} }
+@group(2) @binding(0) var<uniform> U: StarsUniforms;
+struct StarsVertex {
+  @builtin(position) position: vec4f,
+  @location(0) seg: vec4f,
+  @location(1) tint: vec4f,
+}
+${starsSource}
+@vertex fn vs(@location(0) position: vec3f, @location(1) aStar: vec4f) -> StarsVertex {
+  return StarsVertex(frame.projectionMatrix * object.modelViewMatrix * vec4f(starPoint(position, aStar), 1.0),
+    starSeg(position, aStar), starTint(aStar));
+}
+@fragment fn fs(in: StarsVertex) -> @location(0) vec4f { return starLight(in.seg, in.tint); }
+`;
+
+const cloudsCode = /* wgsl */`
+struct CloudsUniforms { ${CLOUDS_LAYOUT.map(([field, type]) => `${field}: ${type}`).join(', ')} }
+@group(2) @binding(0) var<uniform> U: CloudsUniforms;
+@group(2) @binding(1) var uVolume: texture_3d<f32>;
+@group(2) @binding(2) var uVolumeSampler: sampler;
+fn volumeAt(p: vec3f) -> vec4f { return textureSampleLevel(uVolume, uVolumeSampler, p, 0.0); }
+struct CloudsVertex {
+  @builtin(position) position: vec4f,
+  @location(0) dir: vec3f,
+}
+${cloudsSource}
+@vertex fn vs(@location(0) position: vec3f) -> CloudsVertex {
+  return CloudsVertex(frame.projectionMatrix * object.modelViewMatrix * vec4f(position, 1.0), position);
+}
+@fragment fn fs(in: CloudsVertex) -> @location(0) vec4f {
+  let grain = fract(52.9829189 * fract(dot(in.position.xy + U.uDrift.w, vec2f(.06711056, .00583715))));
+  return gasLight(normalize(in.dir), grain);
+}
+`;
+
+const port = (code, layout, state, { attributes = [], textures, volume } = {}) => material => {
   material.userData.wgslWorld = {
-    code, layout, uniforms: material.uniforms, attributes: [['position']],
-    textures: [{ binding: 1, uniform: 'uNoise', kind: '2d', sampler: { binding: 2 } }],
+    code, layout, uniforms: material.uniforms, attributes: [['position'], ...attributes],
+    textures: textures || [{ binding: 1, uniform: 'uNoise', kind: '2d', sampler: { binding: 2 } }],
     phase: 'transparent', state: { depthTest: true, depthWrite: false, ...state }, castShadow: false,
+    ...(volume && { onCompile(mat, renderer) {
+      mat.userData.wgslWorld.uniforms = { ...mat.uniforms, [volume]: { value: sharedVolume(renderer, mat.uniforms[volume].value) } };
+    } }),
   };
 };
 
@@ -63,3 +104,8 @@ export const portVoyageWake = port(wakeCode, WAKE_LAYOUT, { cullMode: 'none', bl
 
 /** Behind every world, over the stars. */
 export const portVoyageVeil = port(veilCode, VEIL_LAYOUT, { cullMode: 'front', blend: 'premultiplied' });
+
+/** The stars going by, and the gas between them: in front of the sky, behind the veil. */
+export const portVoyageStars = port(starsCode, STARS_LAYOUT, { cullMode: 'none', blend: add }, { attributes: [['aStar']], textures: [] });
+export const portVoyageClouds = port(cloudsCode, CLOUDS_LAYOUT, { cullMode: 'front', blend: 'premultiplied' },
+  { volume: 'uVolume', textures: [{ binding: 1, uniform: 'uVolume', kind: '3d', sampler: { binding: 2 } }] });

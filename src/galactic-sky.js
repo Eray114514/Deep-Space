@@ -157,16 +157,21 @@ export class GalacticSky {
 
   load(plate) {
     if (!this.maps.has(plate)) {
-      const map = new THREE.TextureLoader().load(`/assets/sky/${plate}.webp`, texture => {
-        if (this.disposed) return;
-        if (texture.image.width > this.maxWidth) {
-          const canvas = document.createElement('canvas');
-          canvas.width = this.maxWidth;
-          canvas.height = Math.round(texture.image.height * canvas.width / texture.image.width);
-          canvas.getContext('2d').drawImage(texture.image, 0, 0, canvas.width, canvas.height);
-          texture.image = canvas;
+      // An image element would be decoded by the frame that first draws it, for most of a second.
+      const map = new THREE.Texture();
+      new THREE.ImageBitmapLoader().load(`/assets/sky/${plate}.webp`, async image => {
+        const { width, height } = image;
+        if (width > this.maxWidth) {
+          const full = image;
+          image = await createImageBitmap(full, { premultiplyAlpha: 'none', resizeQuality: 'high',
+            resizeWidth: this.maxWidth, resizeHeight: Math.round(height * this.maxWidth / width) });
+          full.close();
         }
-        texture.userData.ready = true;
+        if (this.disposed) return image.close();
+        map.image = image;
+        map.needsUpdate = true;
+        if (plate !== 'home') await this.upload?.(map);
+        map.userData.ready = true;
       }, undefined, () => console.warn(`Sky plate ${plate} unavailable, retaining the procedural sky.`));
       map.name = 'galactic-' + plate;
       map.flipY = false;

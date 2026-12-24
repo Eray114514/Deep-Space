@@ -164,24 +164,29 @@ fn wakeLight(uv: vec2f, tint: vec4f, kind: f32, gx: vec2f, gy: vec2f) -> vec4f {
   // Barely tinted: green, rose or plain white.
   var tone: vec3f = mix(vec3f(.80, 1.0, .92), vec3f(1.0, .88, .90), step(.4, tint.y));
   tone = mix(tone, vec3f(.84, .93, 1.0), step(.6, tint.y));
-  return vec4f((tone*along*exp(-thin*thin*3.2) + vec3f(.20, .46, 1.0)*halo)*tint.x*rush*2.3, 1.0);
+  return vec4f((tone*along*exp(-thin*thin*3.2) + vec3f(.20, .46, 1.0)*halo)*tint.x*U.uTrail.z*2.3, 1.0);
 }
 `;
 
 /** What the voyage does to the sky, the lens and the seat (see transit.js). */
+const lerp = (a, b, k) => a + (b - a) * k;
+
 export function voyageChannels(voyage, out) {
-  const { glow, rush, surge, flare, pace } = voyage;
+  const { glow, rush, surge, flare, pace, deep = 0 } = voyage;
   // The stars stretch for the length of the jump, then sink behind the veil.
   const jump = surge * (1 - .55 * rush);
   out.streak = .95 * jump;
   out.aberr = .10 * rush * pace + .34 * surge - .08 * glow;
   out.doppler = .22 * rush + .3 * jump;
-  out.sky = 1 - .34 * glow * glow * (1 - rush) - .80 * rush * (1 - .8 * jump);
+  // Between two systems the veil parts and the sky is there again, but for the
+  // moment in which it is exchanged for the one over the other system.
+  const away = voyage.plan?.cross ? (voyage.s - voyage.plan.cross) / Math.max(1, voyage.speed) : 9;
+  out.sky = lerp(1 - .34 * glow * glow * (1 - rush) - .80 * rush * (1 - .8 * jump), .85, deep) * (1 - Math.exp(-(away * away) / .16));
   out.blur = .05 * glow * glow + .03 * rush + .20 * surge + .08 * flare;
   out.fold = .15 * glow * glow * (1 - rush) + .02 * rush;
   out.flash = .30 * surge + .12 * flare;
   out.colorMix = 1;
-  out.fov = -2.6 * glow * (1 - rush) + rush * (6 + 6 * pace) + 10 * surge - 5 * flare;
+  out.fov = -2.6 * glow * (1 - rush) + rush * (6 + 6 * pace) + 5 * deep + 10 * surge - 5 * flare;
   out.kick = 1.8 * surge - 1.4 * flare;
   out.hull = Math.min(1, glow + rush + surge + flare);
 }
@@ -189,7 +194,7 @@ export function voyageChannels(voyage, out) {
 export const WAKE_LAYOUT = [
   ['uTime', 'vec4f'],   // seconds, charge, rush, surge
   ['uTip', 'vec4f'],    // starboard wing tip, strength of the trails
-  ['uTrail', 'vec4f'],  // trail length, seconds since the jump, unused, in the cockpit
+  ['uTrail', 'vec4f'],  // trail length, seconds since the jump, strength of the needles, in the cockpit
   ['uDust', 'vec4f'],   // travel, needle length, flare, metres a pixel covers at one metre
   ['uAhead', 'vec4f'],  // view direction, shared with the skin
 ];
@@ -258,7 +263,7 @@ export function createVoyageWake(hull) {
     mesh, shell,
     /** voyage: the flight in progress or null. `pixel`: metres per pixel at one metre. sweep: of the wings, degrees. */
     update(dt, voyage, { pixel = .001, cockpit = false } = {}, sweep = 0) {
-      const { glow = 0, rush = 0, surge = 0, flare = 0, pace = 0 } = voyage || {};
+      const { glow = 0, rush = 0, surge = 0, flare = 0, pace = 0, deep = 0, gearAge = 0 } = voyage || {};
       // Fibres hang at the wing tips for a moment after the drive lets go.
       linger = Math.max(rush, linger * Math.exp(-dt * (rush > linger ? 0 : 1.15)));
       shell.update(dt, { glow, rush, surge, pace, linger });
@@ -268,9 +273,10 @@ export function createVoyageWake(hull) {
       const a = THREE.MathUtils.degToRad(sweep), c = Math.cos(a), s = Math.sin(a);
       // Pivot at (8.15, 3.1), tip 9.75 out and 7.3 back with the wing spread.
       tip.set(8.15 + 9.75 * c - 7.3 * s, .86, 3.1 + 9.75 * s + 7.3 * c, linger);
-      if (surge > .001 && since > 3) since = 0;
+      if (surge > .001 && since > (gearAge && gearAge < .1 ? 1 : 3)) since = 0;
       since += dt;
-      trail.set(10 + 58 * linger, since, 0, cockpit ? 1 : 0);
+      // Between the stars there is no dust, the stars themselves go by.
+      trail.set(10 + 58 * linger, since, rush * (1 - deep), cockpit ? 1 : 0);
       travel += dt * (900 + 4200 * pace) * rush;
       dust.set(travel % 1e7, .25 + .75 * rush * (.4 + .6 * pace) + .5 * surge, flare, pixel);
     },
