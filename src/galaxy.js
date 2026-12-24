@@ -182,10 +182,10 @@ export class Universe {
   }
 
   // The first bodies of the home system, once the land they stand on is solved.
-  async buildHome() {
+  async buildHome({ deferRoots = false } = {}) {
     const system = this.system;
-    await system.landSolved();
-    while (!system.built && system.planets.length < this.initialHomeBodies) system.buildNext();
+    await system.landSolved(deferRoots ? this.initialHomeBodies : undefined);
+    while (!system.built && system.planets.length < this.initialHomeBodies) system.buildNext({ deferRoots });
   }
 
   // all live planets (current system + the one fading behind us)
@@ -654,8 +654,8 @@ export class StarSystem {
     return this.bodyById.has(id) || landformReady(this._land.get(id));
   }
 
-  landSolved() {
-    return Promise.all([...this._land.values()].filter(Boolean).map(requestLandform));
+  landSolved(count) {
+    return Promise.all([...this._land.values()].slice(0, count).filter(Boolean).map(requestLandform));
   }
 
   _advanceBuildIndex() {

@@ -262,7 +262,7 @@ function releaseBuild(node) {
 
 // budget is in MILLISECONDS: build as many chunks as fit, so refinement
 // speed tracks the hardware instead of starving on big worlds
-export function flushChunkQueue(budgetMs = 7) {
+export function flushChunkQueue(budgetMs = 7, opening = false) {
   if(budgetMs<=0)return 0;
   if (buildQueue.length === 0 && !activeBuildJob) return 0;
   const t0 = performance.now();
@@ -274,6 +274,8 @@ export function flushChunkQueue(budgetMs = 7) {
   // Ground that has fallen far behind the eye is worth a longer frame or two
   const behind = buildQueue.some(({ lod }) => lod.focused && (lod.startupPriority || lod.groundLodDeficit > 2));
   prefetch.behind = behind;
+  // Before the first frame all planets need their roots and ocean depths.
+  prefetch.opening = opening;
   prefetch.survey(buildQueue, behind ? 8 : 2);
   prefetch.pump(buildQueue, activeBuildJob?.node ?? pausedBuildJob?.node);
   // A slow synchronous tile can span many frames. Let at most one
@@ -342,7 +344,10 @@ export function flushChunkQueue(budgetMs = 7) {
       if (bestIndex < 0) break;
       let node = buildQueue[bestIndex];
       const task = prefetch.jobs.get(node), told = prefetch.told(node);
-      if (!prefetch.ready(node) && node.lod.focused && (told || !node.lod.startupPriority)) {
+      if (opening && !prefetch.ready(node) && prefetch.waiting(node, false)) {
+        if (!ready) break;
+        node = ready;
+      } else if (!prefetch.ready(node) && node.lod.focused && (told || !node.lod.startupPriority)) {
         // Land and water have separate LOD objects but share the same
         // motion on the focused body. Never let a paired surface jump
         // ahead of a ground blocker.
