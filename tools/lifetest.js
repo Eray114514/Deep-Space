@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Vector3, Group, PerspectiveCamera, Quaternion } from 'three';
 import { birdModel, birds } from '../src/life/bird-model.js';
-import { roostPose, stepAt } from '../src/life/roost.js';
+import { Roost, roostPose, stepAt } from '../src/life/roost.js';
 import { insectModel } from '../src/life/insect-model.js';
 import { insectMotion } from '../src/life/insects.js';
 import { parhelion } from '../src/life/optics.js';
@@ -19,6 +19,39 @@ for (let s=0; s<2; s++) {
     assert.ok(foot.lift<1e-10 || stepAt(n,1-s).lift<1e-10);
   }
   close(stepAt(7,s).z,6);
+}
+// Landing pad with crossfall and a small rise between the first and last
+// step. Verify the foot offsets submitted to the shader, including stance.
+for (const kind of [0,3,4]) {
+  const roost = new Roost(), pole = new Vector3(0,1,0), R = 2500000;
+  const site = { kind, axis:pole, origin:pole.clone().multiplyScalar(R), dir:new Vector3(0,0,1),
+    stay:36, period:62, phase:0, bank:0.16, slope:0.048, top:0 };
+  roost.patches.around = ()=>[site];
+  const terrain = (x,z)=>0.16*x+0.048*z+0.008*Math.sin(z*12.7);
+  const p = { fullMaxFreq:4000, height:(v,frequency)=>{
+    assert.equal(frequency,4000);
+    return terrain(v.x*R,v.z*R);
+  } };
+  const eye = site.origin.clone().add(new Vector3(0,0,1));
+  const models = [];
+  let touches = 0;
+  models[kind] = { spec:birds[kind], emit:(position,size,...pose)=>{
+    for (const leg of [0,1]) {
+      const along = pose[9+leg*2], lift = pose[10+leg*2];
+      if (stepAt(phase,leg).lift>1e-8) continue;
+      const x = size*(leg ? 0.037 : -0.037);
+      const z = position.z+eye.z+size*(along+0.004+(kind===0 ? 0 : kind===3 ? -0.094 : -0.025));
+      const y = position.y+size*(lift-0.201);
+      assert.ok(Math.abs(y-terrain(x,z))<1e-6, JSON.stringify({kind,leg,phase,y,target:terrain(x,z),along,lift}));
+      touches++;
+    }
+  } };
+  let phase=0;
+  for (let frame=0;frame<169;frame++) {
+    phase=frame/24;
+    roost.update({p,eye,height:1,t:4+phase*0.38,dt:0.016,focal:0.9,observer:true,sees:()=>true},1,models);
+  }
+  assert.ok(touches>=169);
 }
 for (const seam of [-0.01,0,4,6.66,34,34.4,39.1]) {
   const a=roostPose(seam-1e-6,34), b=roostPose(seam+1e-6,34);
