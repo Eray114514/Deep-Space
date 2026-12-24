@@ -640,9 +640,11 @@ ${sprig ? `  // Each leaf of the scan turns its own way and lets its own share t
   let wood = woodLight(in.vWood.x, in.vWood.y);
   var directLight: IncidentLight;
   var sunShadow = 1.0;
+  let zenith = lights.hemisphereLights[0].direction; let risen = sunAbove(dot(zenith, lights.directionalLights[0].direction));
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
+    directLight.color *= sunsAbove(pointLight, dot(zenith, directLight.direction));
     RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {
@@ -652,7 +654,7 @@ ${sprig ? `  // Each leaf of the scan turns its own way and lets its own share t
       let directionalLightShadow = lights.directionalLightShadows[0];
       let visibility = select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
         directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position)),
-        directLight.visible && object.receiveShadow > 0.5) * woodSun(in.vWood.x, flecksRun(in.vFogDepth));
+        directLight.visible && object.receiveShadow > 0.5) * woodSun(in.vWood.x, flecksRun(in.vFogDepth)) * risen;
       directLight.color *= visibility;
       if (i == 0u) { sunShadow = visibility; }
     }
@@ -665,7 +667,7 @@ ${hand ? '  let beside = reflectedLight.directDiffuse - material.diffuseColor * 
   }
   irradiance = (irradiance + iblIrradiance) * wood.sky${card && !sprig ? ' * mix(0.6, 1.12, in.vFoliageTip)' : ''};   // (a frond's foot stands in the shade of the rest)
   if (in.vWood.x > 0.01 && lights.numDirectionalLights > 0u) {
-    irradiance += lights.directionalLights[0].color * sunOnRoof(in.vDirectionalShadowCoord0) * wood.leaves;
+    irradiance += lights.directionalLights[0].color * (risen * sunOnRoof(in.vDirectionalShadowCoord0)) * wood.leaves;
   }
   RE_IndirectDiffuse_Lambert(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
 ${card ? `  // A scan is the colour inside a leaf. Its skin turns back a few hundredths of

@@ -413,18 +413,21 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   var directLight: IncidentLight;
   var sunSpecular = vec3f(0.0);
   // (whatever gets through or round the leaves, none comes from behind a mountain)
-  let day = select(1.0, sunOnRoof(shadowCoord), lights.numDirectionalShadows > 0u);
+  let risen = sunAbove(dot(up, lights.directionalLights[0].direction));
+  let day = risen * select(1.0, sunOnRoof(shadowCoord), lights.numDirectionalShadows > 0u);
   var sunSide = 0.0;
   var shaft = 0.0;
   var forwardSun = 0.0;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
+    directLight.color *= sunsAbove(pointLight, dot(up, directLight.direction));
     RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {
     let directionalLight = lights.directionalLights[i];
     directLight = getDirectionalLightInfo(directionalLight);
+    directLight.color *= risen;
     var shade = 1.0;
     if (i < lights.numDirectionalShadows) {
       shade = select(1.0, treeShadow(shadowCoord, fragCoord), directLight.visible && object.receiveShadow > 0.5);
