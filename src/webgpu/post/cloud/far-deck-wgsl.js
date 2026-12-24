@@ -363,12 +363,14 @@ const DECK_REST: i32 = 0;
 const DECK_SHIELD: i32 = 1;
 const DECK_WHOLE: i32 = 2;
 fn deckRise(q: vec3f, w: Column, air: ptr<function, DeckAir>, width: f32, part: i32) -> f32 {
-  if (part == DECK_SHIELD) { return deckShield(q, deckStorm(q, w), width).top; }
-  deckTurn(q, air, width);
-  let face = deckFace(deckForm(w, *air));
-  if (part == DECK_REST || w.storm <= 0.0) { return face; }
+  var face = 0.0;
+  if (part != DECK_SHIELD) {
+    deckTurn(q, air, width);
+    face = deckFace(deckForm(w, *air));
+    if (part == DECK_REST || w.storm <= 0.0) { return face; }
+  }
   let over = deckShield(q, deckStorm(q, w), width);
-  return mix(face, over.top, over.cover);
+  return select(mix(face, over.top, over.cover), over.top, part == DECK_SHIELD);
 }
 
 // How the clouds lie along the way to a star: the slope of the face here, and how high
@@ -382,10 +384,11 @@ fn deckLie(q: vec3f, star: vec3f, w: Column, air: DeckAir, face: f32, width: f32
   let along = level / max(length(level), 0.0001);
   let pace = max(750.0, 1.5 * width);
   var there = air;
-  let slope = (deckRise(q + along * pace, w, &there, width, part) - face) / pace;
-  let near = deckRise(q + along * max(DECK_NEAR, 2.2 * pace), w, &there, max(width, 1100.0), part);
-  let far = deckRise(q + along * max(DECK_FAR, 5.0 * pace), w, &there, max(width, 2900.0), part);
-  return DeckLie(along, slope, near, far);
+  let steps = vec3f(pace, max(DECK_NEAR, 2.2 * pace), max(DECK_FAR, 5.0 * pace));
+  let widths = vec3f(width, max(width, 1100.0), max(width, 2900.0));
+  var rise = vec3f(0.0);
+  for (var k = 0; k < 3; k++) { rise[k] = deckRise(q + along * steps[k], w, &there, widths[k], part); }
+  return DeckLie(along, (rise.x - face) / pace, rise.y, rise.z);
 }
 
 // Cosine at which starlight strikes the cloud here, less what stands in its way.
@@ -473,20 +476,16 @@ fn deckLit(p: vec3f, w: Column, air: DeckAir, deck: Deck, width: f32, part: i32)
   // What the air has taken out of the beam comes down with the light of the sky. Without
   // that every low cloud would be yellow.
   var lit = skyLight(max(0.0, length(p) - U.uGroundR), up) * (DECK_SKY * mix(0.18, 1.0, ecl) * deckAlbedo(deck.tau, 0.6));
-  let sun = U.uSunColor0 * U.uSunEnergy0 * U.uRadianceScale * sunAt(p, star) * ecl;
-  if (any(sun > vec3f(0.0))) {
+  var sun = vec3f(0.0);
+  for (var k = 0; k < select(1, 2, U.uSunEnergy1 > 0.001); k++) {
+    let toward = select(star1, star, k == 0);
+    var beam = select(U.uSunColor1 * U.uSunEnergy1, U.uSunColor0 * U.uSunEnergy0, k == 0) * U.uRadianceScale * sunAt(p, toward);
+    if (k == 0) { beam *= ecl; sun = beam; } else if (eclipsing) { beam *= eclipseVisibility(p, toward); }
+    if (all(beam <= vec3f(0.0))) { continue; }
     // (a shield is of ice and thin for its width: its far side is not dark)
-    let through = select(0.0, 0.55 * smoothstep(700.0, 2500.0, width) * max(dot(up, star), 0.0), part == DECK_SHIELD);
-    let mu = max(through, deckFacing(q, U.uCloudMat * star, w, lie, face, width, steep, soft));
-    lit += sun * (mu * deckAlbedo(deck.tau, mu) / PI);
-  }
-  if (U.uSunEnergy1 > 0.001) {
-    let ecl1 = select(1.0, eclipseVisibility(p, star1), eclipsing);
-    let sun1 = U.uSunColor1 * U.uSunEnergy1 * U.uRadianceScale * sunAt(p, star1) * ecl1;
-    if (any(sun1 > vec3f(0.0))) {
-      let mu = deckFacing(q, U.uCloudMat * star1, w, lie, face, width, steep, soft);
-      lit += sun1 * (mu * deckAlbedo(deck.tau, mu) / PI);
-    }
+    let through = select(0.0, 0.55 * smoothstep(700.0, 2500.0, width) * max(dot(up, star), 0.0), part == DECK_SHIELD && k == 0);
+    let mu = max(through, deckFacing(q, U.uCloudMat * toward, w, lie, face, width, steep, soft));
+    lit += beam * (mu * deckAlbedo(deck.tau, mu) / PI);
   }
   // A print holds all that is bright in a narrow range. Seen from afar, where nothing else
   // tells of its shape, a cloud needs the shades of its faces drawn out, or a sea of
@@ -616,28 +615,27 @@ fn farView(rd: vec3f, t0: f32, t1: f32) -> FarView {
       let width = max(t * U.uPixelAngle, 0.12 * span);
       let w = deckWeather(q);
       var air: DeckAir;
-      if (w.storm > 0.0) {
-        // The shield is a thin lens with clear air below.
-        let over = deckShield(q, w, width);
-        let part = max(0.0, min(height + edge, over.top) - max(height - edge, over.base)) / (2.0 * edge);
-        let share = through * over.cover * (1.0 - exp(-DECK_LOSS * over.tau * part * span / (over.top - over.base)));
+      for (var part = select(DECK_REST, DECK_SHIELD, w.storm > 0.0); part >= DECK_REST; part--) {
+        var deck: Deck;
+        var share = 0.0;
+        if (part == DECK_SHIELD) {
+          // The shield is a thin lens with clear air below.
+          deck = deckShield(q, w, width);
+          let within = max(0.0, min(height + edge, deck.top) - max(height - edge, deck.base)) / (2.0 * edge);
+          share = through * deck.cover * (1.0 - exp(-DECK_LOSS * deck.tau * within * span / (deck.top - deck.base)));
+        } else {
+          let most = max(3200.0, max(select(0.0, 11000.0, w.bounds.y > 0.95), select(0.0, w.layers.w + 700.0, w.layers.z > RAISED_LEAST)));
+          if (height - edge > w.bounds.x + most * tropo) { break; }
+          air = deckAir(q, w, width);
+          deck = deckForm(w, air);
+          let inside = smoothstep(-edge, edge, deck.top - height) * smoothstep(-edge, edge, height - deck.base);
+          share = through * (1.0 - pow(1.0 - 0.98 * deck.cover * (1.0 - exp(-DECK_LOSS * deck.tau)), inside * clamp(span / 9000.0, 0.15, 6.0)));
+        }
         if (share > 0.004) {
-          light += share * deckLit(p, w, air, over, width, DECK_SHIELD);
+          light += share * deckLit(p, w, air, deck, width, part);
           mean += share * t;
           through -= share;
         }
-      }
-      let most = max(3200.0, max(select(0.0, 11000.0, w.bounds.y > 0.95), select(0.0, w.layers.w + 700.0, w.layers.z > RAISED_LEAST)));
-      if (height - edge > w.bounds.x + most * tropo) { continue; }
-      air = deckAir(q, w, width);
-      let deck = deckForm(w, air);
-      let inside = smoothstep(-edge, edge, deck.top - height) * smoothstep(-edge, edge, height - deck.base);
-      let passed = 1.0 - pow(1.0 - 0.98 * deck.cover * (1.0 - exp(-DECK_LOSS * deck.tau)), inside * clamp(span / 9000.0, 0.15, 6.0));
-      let share = through * passed;
-      if (share > 0.004) {
-        light += share * deckLit(p, w, air, deck, width, DECK_REST);
-        mean += share * t;
-        through -= share;
       }
     }
     let opacity = 1.0 - through;

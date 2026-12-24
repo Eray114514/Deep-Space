@@ -360,12 +360,15 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   if (detail > 0.0) {
     // Estimate where the view entered before probing towards the star.
     let surface = mix(q - (U.uCloudMat * rd) * min(max(0.0, within - 35.0), 0.11 * grain.x), seat, sheet * (1.0 - smoothstep(0.0, 0.25, heads)));
-    way.sky = mix(way.sky, exp(-0.13 * lightCone(surface, normalize(surface), w, d, max(filtered, 80.0 * deck))), detail);
-    if (lamps.day) {
-      let cone = lightCone(surface, lamps.sunward, w, d, max(filtered, 80.0 * deck));
-      way.tau = mix(way.tau, cone, detail);
+    // To the sky, to the star and to the other one. (A call is written out wherever it
+    // stands, and this one is long: in a loop there is one of it, not three.)
+    let ways = select(1, select(2, 3, lamps.apart), lamps.day);
+    for (var k = 0; k < ways; k++) {
+      let toward = select(select(lamps.sunward, lamps.other, k == 2), normalize(surface), k == 0);
+      let cone = lightCone(surface, toward, w, d, select(max(filtered, 80.0 * deck), filtered, k == 2));
+      if (k == 0) { way.sky = mix(way.sky, exp(-0.13 * cone), detail); continue; }
+      if (k == 1) { way.tau = mix(way.tau, cone, detail); }
       way.tau2 = mix(way.tau2, cone, detail);
-      if (lamps.apart) { way.tau2 = mix(way.tau2, lightCone(surface, lamps.other, w, d, filtered), detail); }
     }
   }
   way.tau += 90.0 * (1.0 - sun);
@@ -467,8 +470,9 @@ fn sheetVeil(rd: vec3f, t0: f32, lower: f32) -> Veil {
   return Veil(light * litCloud(rd, p, width, 0.6, w, lamps, way), hides, t);
 }
 
-fn reliefView(rd: vec3f, t0: f32, t1: f32) -> FarView {
-  var view = cloudView(rd, t0, t1);
+// (what cloudView() has met, once its light is known)
+fn reliefView(rd: vec3f, t0: f32, clouds: FarView) -> FarView {
+  var view = clouds;
   let sheet = sheetVeil(rd, t0, view.opacity);
   // Towers that rise through the sheet stand before it.
   let first = select(1.0, 1.0 - view.opacity, view.opacity > 0.0 && view.range < sheet.range);
@@ -484,25 +488,27 @@ fn reliefView(rd: vec3f, t0: f32, t1: f32) -> FarView {
   return view;
 }
 
-// The clouds of the charts, or from still farther away whole columns.
-fn remoteView(rd: vec3f, t0: f32, t1: f32) -> FarView {
+// The clouds of the charts, or from still farther away whole columns: how much of the second.
+fn remoteDeck(rd: vec3f, t0: f32) -> f32 {
   let ro = U.uCameraLocal;
   let high = length(ro) - U.uShellBase;
   var share = smoothstep(${reliefHeights.map(h => h.toFixed(1)).join(', ')}, high);
   // Their heads still stand out against the sky for one who is hardly over them.
   share = max(share, smoothstep(2.4e5, 4.4e5, t0) * smoothstep(5.0e4, 1.3e5, high));
   if (reliefSpot(normalize(U.uCloudMat * (ro + rd * t0)), t0 * U.uPixelAngle).ring < 0) { share = 1.0; }
-  if (share <= 0.0) { return reliefView(rd, t0, t1); }
-  let deck = farView(rd, t0, t1);
+  return share;
+}
+fn remoteView(view: FarView, deck: FarView, share: f32, t0: f32) -> FarView {
+  if (share <= 0.0) { return view; }
   if (share >= 1.0) { return deck; }
-  let view = reliefView(rd, t0, t1);
   let a = (1.0 - share) * view.opacity;
   let b = share * deck.opacity;
   let total = max(a + b, 0.00001);
   return FarView((a * view.light + b * deck.light) / total, a + b, (a * view.range + b * deck.range) / total + select(0.0, t0, a + b <= 0.00001));
 }
 
-fn cloudView(rd: vec3f, t0: f32, t1: f32) -> FarView {
+// Where a ray meets them: up to three clouds, as shares of it and those times the distance.
+fn cloudView(rd: vec3f, t0: f32, t1: f32, met: ptr<function, array<vec2f, 3>>) -> FarView {
   let o = U.uCloudMat * U.uCameraLocal;
   let c = U.uCloudMat * rd;
   var t = t0;
@@ -581,12 +587,8 @@ fn cloudView(rd: vec3f, t0: f32, t1: f32) -> FarView {
   var view = FarView(vec3f(0.0), 1.0 - through, t0);
   if (view.opacity < 0.0005) { return FarView(vec3f(0.0), 0.0, t0); }
   var range = 0.0;
-  for (var k = 0; k <= node; k++) {
-    if (nodes[k].x <= 0.0) { continue; }
-    range += nodes[k].y;
-    view.light += nodes[k].x * remoteMoment(rd, nodes[k].y / nodes[k].x, 1.0);
-  }
-  view.light /= view.opacity;
+  for (var k = 0; k <= node; k++) { range += max(nodes[k].y, 0.0); }
+  *met = nodes;
   view.range = range / view.opacity;
   return view;
 }

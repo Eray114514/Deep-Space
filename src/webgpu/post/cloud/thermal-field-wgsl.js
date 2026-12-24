@@ -183,15 +183,16 @@ fn stormOf(p: vec3f, seat: StormSeat, force: f32) -> Storm {
   let heads = mix(0.3 * long, 1800.0 + 0.065 * long, grown);
   let slim = mix(mix(1.15, 2.1, more.x), mix(1.5, 3.3, more.x), grown);
   let ahead = mix(0.2, 0.74, grown);
-  var best = stormCore(at, long, slim, ahead, heads);
+  var best = vec4f(0.0);
   // Others grew beside it, in a line across the wind. Their shields run together.
   let course = mix(0.95, 1.7, more.z);
   let line = vec2f(cos(course), select(-1.0, 1.0, less.x > 0.5) * sin(course));
   let many = select(0, select(1, 2, more.y > 0.7), more.y > 0.35 && dice.z < 0.75);
-  for (var i = 0; i < many; i++) {
-    let size = mix(0.34, 0.95, select(less.y, less.z, i == 1));
-    let apart = min(62000.0, mix(3.1, 1.3, grown) * (0.55 + 0.45 * size) * long / slim) * select(1.0, -1.0, i == 1);
+  for (var i = -1; i < many; i++) {
+    let size = select(mix(0.34, 0.95, select(less.y, less.z, i == 1)), 1.0, i < 0);
+    let apart = min(62000.0, mix(3.1, 1.3, grown) * (0.55 + 0.45 * size) * long / slim) * select(select(1.0, -1.0, i == 1), 0.0, i < 0);
     let next = stormCore(at - line * apart, long * size, slim, ahead, heads * size);
+    if (i < 0) { best = next; continue; }
     let link = max(0.0, 0.3 - abs(next.x - best.x));
     let turn = smoothstep(-0.15, 0.15, best.x - next.x);
     best = vec4f(min(best.x, next.x) - link * link / 1.2, mix(best.y, next.y, turn), min(best.z, next.z), mix(best.w, next.w, turn));
@@ -241,9 +242,14 @@ fn stormsNear(place: vec3f) -> vec4f {
 fn stormAt(place: vec3f, names: vec4f) -> Storm {
   let p = place / stormPitch();
   var best = Storm(-1.0, 0.0, 0.0, vec2f(0.0), vec4f(9.0, -9000.0, 0.0, 9000.0));
-  if (any(names.xy != vec2f(0.0))) { best = stormNamed(p, names.xy); }
-  if (any(names.zw != vec2f(0.0))) {
-    let other = stormNamed(p, names.zw);
+  // (A call is written out wherever it stands, and a loop of a known length is written
+  // out as well. This one is asked for in so many places that it is felt at the start.)
+  let both = i32(min(2.0, U.uShellBase));
+  for (var k = 0; k < both; k++) {
+    let name = select(names.zw, names.xy, k == 0);
+    if (all(name == vec2f(0.0))) { continue; }
+    let other = stormNamed(p, name);
+    if (k == 0) { best = other; continue; }
     // (where two shields meet they pass into each other, and keep the heads of both)
     let turn = smoothstep(-0.15, 0.15, other.level - best.level);
     let seat = mix(best.seat, other.seat, turn);
