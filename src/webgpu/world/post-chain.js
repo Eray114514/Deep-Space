@@ -155,7 +155,10 @@ export class WebGPUPostChain {
       read = write;
       write = read === this.a ? this.b : this.a;
       // The mist lies before the clouds, for an eye that is under them.
-      if (present && pass === (this.cloud?.enabled ? this.cloud : this.atmosphere)) this.mist.render(read, sceneDepth);
+      if (present && pass === (this.cloud?.enabled ? this.cloud : this.atmosphere)) {
+        scene?.userData?.lifeOptics?.render(this.renderer, read, sceneDepth, this.atmosphere.camera);
+        this.mist.render(read, sceneDepth);
+      }
     }
     // A pass chain that drew nothing leaves the world in sceneTarget: its
     // depth is the scene's, which the foreground clears anyway.

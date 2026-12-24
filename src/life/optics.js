@@ -1,0 +1,195 @@
+import { Matrix4 } from 'three';
+import { V, blend, ramp } from './field.js';
+
+const { max, min, sqrt, asin, cos } = Math;
+const side = new V(), vertical = new V(), sunward = new V(), shadow = new V();
+const toView = new Matrix4(), projection = new Matrix4();
+
+// Minimum deviation in the horizontal plane of a 60-degree ice prism.
+// Projecting an oblique ray into this plane changes its refractive index.
+export function parhelion(mu) {
+  const horizontal = sqrt(max(1e-5,1-mu*mu));
+  const n = sqrt(1.31*1.31-mu*mu)/horizontal;
+  return 2*asin(min(1,n/2))-Math.PI/3;
+}
+
+// Project narrow spherical strips after cloud composition. Depth is tested
+// against the same reversed scene depth read by the atmosphere and the mist.
+const optics = /* wgsl */`
+struct Optics {
+  project:mat4x4f,
+  star:vec4f, up:vec4f, east:vec4f, high:vec4f,
+  shadow:vec4f, intensity:vec4f, distance:vec4f,
+}
+@group(0) @binding(0) var<uniform> U:Optics;
+@group(0) @binding(1) var terrain:texture_depth_2d;
+struct Ray {
+  @builtin(position) clip:vec4f,
+  @location(0) ray:vec3f,
+  @location(1) @interpolate(flat) kind:u32,
+}
+@vertex fn vs(@builtin(vertex_index) id:u32,@builtin(instance_index) kind:u32)->Ray {
+  let a=f32(id/2u)*(6.28318530718/168.0);
+  let edge=f32(id%2u);
+  var angle=mix(35.0,56.0,edge);
+  var axis=-U.star.xyz;
+  if(kind==1u){angle=mix(17.5,35.0,edge);axis=-axis;}
+  if(kind==2u){angle=8.5*edge;}
+  let radial=U.east.xyz*cos(a)+U.high.xyz*sin(a);
+  let dir=axis*cos(radians(angle))+radial*sin(radians(angle));
+  var r:Ray;
+  r.ray=dir;
+  r.kind=kind;
+  r.clip=U.project*vec4f(dir*U.distance[kind],1.0);
+  return r;
+}
+fn gaussian(x:f32)->f32 {return exp(-x*x);}
+fn spectrum(x:f32)->vec3f {
+  let d=(vec3f(x)-vec3f(0.91,0.5,0.15))/vec3f(0.32,0.37,0.36);
+  return exp(-d*d)+0.13*vec3f(1,0,1)*gaussian((x-0.1)*4.0);
+}
+@fragment fn fs(i:Ray)->@location(0) vec4f {
+  let z=textureLoad(terrain,vec2i(i.clip.xy),0);
+  if(z>i.clip.z){ discard; }
+  let dir=normalize(i.ray);
+  let mu=dot(dir,U.up.xyz);
+  let x=dot(dir,U.east.xyz);
+  let y=dot(dir,U.high.xyz);
+  let day=smoothstep(-0.02,0.041,mu);
+  let d=degrees(acos(clamp(dot(dir,U.star.xyz)*select(-1.0,1.0,i.kind==1u),-1.0,1.0)));
+  let streak=0.82+0.12*sin(16.0*x+9.0*y+U.star.w)+0.06*cos(49.0*x-28.0*y+0.71*U.star.w);
+  var light=vec3f(0.0);
+  var shade=0.0;
+  if(i.kind==0u){
+    let f=(d-40.42)/1.93;
+    let g=(53.76-d)/3.36;
+    let primary=spectrum(f)+0.33*spectrum(f+0.39)+vec3f(0.22)*smoothstep(35.0,40.5,d)*(1.0-smoothstep(40.0,42.0,d));
+    let secondary=0.34*spectrum(g);
+    light=day*streak*(primary+secondary)*0.395;
+    shade=day*0.126*smoothstep(42.08,42.92,d)*(1.0-smoothstep(50.05,50.9,d));
+  } else if(i.kind==1u){
+    let rim=vec3f(0.68,0.79,0.91)*gaussian((d-22.66)/1.13)+vec3f(0.69,0.31,0.12)*gaussian((d-21.94)/0.48);
+    let ice=0.54+0.46*smoothstep(0.0,1.0,0.55+0.37*sin(x*11.3-y*4.8+U.star.w)+0.27*cos(y*18.2+x*7.9));
+    let dog=degrees(acos(clamp(dot(normalize(dir-U.up.xyz*mu),normalize(U.star.xyz-U.up.xyz*U.up.w)),-1.0,1.0)))-U.east.w;
+    let core=vec3f(0.8,0.56,0.34)*gaussian(dog/0.85)+vec3f(0.6,0.72,0.86)*gaussian((dog-1.72)/2.86);
+    let dots=core*gaussian((mu-U.up.w)/0.023)*(1.0-smoothstep(0.46,0.59,U.up.w));
+    light=day*ice*streak*(0.154*rim+0.59*dots)*(1.0-smoothstep(32.0,34.9,d));
+  } else {
+    let v=d/U.high.w;
+    let ring=spectrum((v-0.69)/0.48)+0.44*spectrum((v-1.49)/0.69)+0.14*spectrum((v-2.51)/0.75);
+    light=0.31*ring+vec3f(0.23)*gaussian(v*1.35);
+    let p=(dir*U.distance.z-U.shadow.xyz*U.distance.z);
+    let plane=vec2f(dot(p,U.east.xyz),dot(p,U.high.xyz));
+    let blur=U.distance.z*0.0039+1.65;
+    let body=length(plane/(vec2f(4.0,14.0)+blur));
+    let wings=length((plane-vec2f(0.0,-2.0))/(vec2f(14.0,3.8)+blur));
+    shade=U.shadow.w*0.76*gaussian(min(body,wings))*(1.0-smoothstep(6.7,8.35,d));
+  }
+  return vec4f(light,shade)*U.intensity[i.kind];
+}
+`;
+
+export class Optics {
+  constructor(scene) {
+    this.data = new Float32Array(44);
+    this.active = 0;
+    scene.userData.lifeOptics = this;
+  }
+  hide() { this.active=0; }
+
+  update(f) {
+    this.active = 0;
+    const { p,weather:w,up,eye,sun,enabled,clouds } = f;
+    if (sun<0.003 || !f.biotic || !p.cloudBands?.length) return;
+    const h = eye.length()-p.R, sunDir=p.sunDirLocal;
+    const shell = clouds?.activePlanet===p ? clouds.marchUniforms : null;
+    const depth = shell?.uShellDepth.value??11000;
+    const ceiling = shell ? shell.uShellTop.value-p.R : 14000;
+    if (h>ceiling+9200) return;
+    const star = ramp(0.003,0.095,sun)*(1-ramp(0.21,0.79,w.storm||0));
+    const r = enabled.has('rainbow') && w.precipitationKind==='rain' ? ramp(0.02,0.27,w.precipitation)*(1-ramp(0.617,0.672,sun)) : 0;
+    const halo = enabled.has('halo') && h<ceiling && sun<0.99999 && star>0 && (w.precipitation??0)<0.1;
+    const above = enabled.has('glory') && sun>0.17 && h>900 && !f.walking && f.ship.lengthSq()<400*400;
+    if (!(r || halo || above)) return;
+    const facing = f.look.dot(sunDir), diagonal = Math.acos(f.cosLimit);
+    const see = (dot,lo,hi) => dot>=cos(min(Math.PI,diagonal+hi)) && dot<=cos(max(0,lo-diagonal));
+    const cover = w.coverage??0;
+    let bow=0, ring=0, glory=0, distance=1000;
+    const sample = shell && (r || above) ? clouds.weatherSampleAt(eye) : null;
+    const base = sample?.cloudBaseAlt??w.cloudBaseMeters??1400;
+    if ((r && h<base+150 && see(-facing,0.61,0.98)) || (halo && see(facing,0.3,0.62))) {
+      // The forecast at the sun intercept may differ from the shower here.
+      const towards = (height)=>{
+        const travel=max(0,height-h)/max(sun,0.065);
+        return p.weatherAt(sunward.copy(eye).addScaledVector(sunDir,travel).normalize());
+      };
+      const path = w.fixture ? w : towards(base+depth*0.32);
+      const direct = star*(1-ramp(0.55,0.94,path.coverage??cover))*(1-ramp(0.28,0.87,path.fog||0));
+      if (r && see(-facing,0.61,0.98)) {
+        const rain = w.fixture || !sample ? 1 : ramp(0.54,0.79,sample.cover);
+        bow = direct*r*rain*(1-ramp(base-160,base+150,h));
+      }
+      if (halo && direct>0.001 && see(facing,0.3,0.62)) {
+        const ice = w.fixture ? w : towards(ceiling+0.41*depth);
+        ring=direct*ramp(0.29,0.69,ice.highMask||0)*(1-ramp(0.55,0.91,ice.highType||0));
+      }
+    }
+    if (above && see(-facing,0,0.151)) {
+      const top = base + depth*(0.13+0.38*(w.cloudType??0.3)+0.12*(w.convective||0));
+      distance=max(1,(h-top)/sun);
+      glory=star*ramp(0.18,0.36,sun)*ramp(0.53,0.87,sample?.cover??cover)
+        *ramp(95,470,distance)*(1-ramp(2650,6100,distance));
+    }
+    this.active=(bow>0.002?1:0)|(ring>0.002?2:0)|(glory>0.002?4:0);
+    if (!this.active) return;
+    side.crossVectors(up,sunDir);
+    if (side.lengthSq()<1e-10) side.set(0,0,1).projectOnPlane(up);
+    side.normalize();
+    vertical.crossVectors(sunDir,side);
+    if (glory>0) shadow.copy(f.ship).addScaledVector(sunDir,-distance-f.ship.dot(up)/sun).normalize();
+    else shadow.copy(sunDir).addScaledVector(up,-sun).normalize();
+    const a=this.data;
+    const put=(i,v,s)=>{v.toArray(a,i);a[i+3]=s;};
+    put(16,sunDir,(f.t*0.028)%(Math.PI*200));
+    put(20,up,sun);
+    put(24,side,parhelion(sun)*180/Math.PI);
+    put(28,vertical,1.72+0.35*(w.humidity??0.5));
+    put(32,shadow,1-ramp(1150,4200,distance));
+    a[36]=bow;a[37]=ring;a[38]=glory;
+    a[40]=max(800,min(4300,(base-h+400)*1.32));a[41]=ceiling+0.41*depth;a[42]=distance;
+    this.f=f;
+  }
+
+  render(renderer,target,depth,camera) {
+    if (!this.active || !this.f.root.visible || !depth) return;
+    const { backend } = renderer, { device } = backend;
+    const dst=backend.get(target.texture).texture, z=backend.get(depth).texture;
+    if (!dst || !z) return;
+    if (this.device!==device || this.format!==dst.format) {
+      this.buffer?.destroy();
+      this.device=device;this.format=dst.format;
+      this.buffer=device.createBuffer({size:this.data.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+      const module=device.createShaderModule({label:'cloud optics',code:optics});
+      this.pipeline=device.createRenderPipeline({label:'cloud optics',layout:'auto',
+        vertex:{module,entryPoint:'vs'},fragment:{module,entryPoint:'fs',targets:[{format:dst.format,blend}]},
+        primitive:{topology:'triangle-strip'}});
+      this.depth=null;
+    }
+    if (this.depth!==z) {
+      this.depth=z;
+      this.group=device.createBindGroup({layout:this.pipeline.getBindGroupLayout(0),entries:[
+        {binding:0,resource:{buffer:this.buffer}},{binding:1,resource:z.createView({aspect:'depth-only'})},
+      ]});
+    }
+    toView.multiplyMatrices(camera.matrixWorldInverse,this.f.root.matrixWorld).setPosition(0,0,0);
+    projection.multiplyMatrices(camera.projectionMatrix,toView).toArray(this.data);
+    device.queue.writeBuffer(this.buffer,0,this.data);
+    const encoder=device.createCommandEncoder({label:'cloud optics'});
+    const pass=encoder.beginRenderPass({colorAttachments:[{view:dst.createView(),loadOp:'load',storeOp:'store'}]});
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(0,this.group);
+    for(let i=0;i<3;i++) if (this.active & (1<<i)) pass.draw(338,1,0,i);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  }
+}
