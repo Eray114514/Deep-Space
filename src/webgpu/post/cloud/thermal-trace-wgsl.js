@@ -1149,9 +1149,10 @@ export const thermalFarWGSL = /* wgsl */`
     }
     if (far > 0.0) {
       var deck = view;
+      lookAloft(rd);
       if (deckly > 0.0) { deck = farView(rd, t0, t1); }
       if (deckly < 1.0) { view = reliefView(rd, t0, clouds); }
-      view = remoteView(view, deck, deckly, t0);
+      view = deckVeiled(remoteView(view, deck, deckly, t0), rd, deckly);
       glow += far * view.opacity * view.light;
     }
     return vec4f(glow, 4096.0 * round(4095.0 * sat(view.opacity)) + clamp(round(256.0 * log2(view.range / 1000.0)), 0.0, 4095.0));

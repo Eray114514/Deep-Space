@@ -1,3 +1,5 @@
+import { deckVeilWGSL } from './far-deck-wgsl.js';
+
 // Thin high ice occupies a volume above the warm deck. Falling crystals
 // inherit the trajectory of a feeder aloft. Wind changes along that path
 // so a fan can curl away from its head and taper into separate fibres.
@@ -118,6 +120,20 @@ fn iceDensity(q: vec3f, h: f32, footprint: f32, potential: f32, ageStep: f32) ->
 
 // The light of the crystals round a place towards the eye.
 export const iceLightWGSL = /* wgsl */`
+// The same of a thin level veil.
+fn deckGlow(p: vec3f) -> vec3f {
+  let up = normalize(p);
+  let star = normalize(U.uSunDirection0);
+  let star1 = normalize(U.uSunDirection1);
+  let ecl = select(1.0, eclipseVisibility(p, star), U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5);
+  let mu = vec2f(dot(up, star), dot(up, star1));
+  let lit = max(mu, vec2f(0.0)) * 0.72 + 0.16 * smoothstep(vec2f(-0.02), vec2f(0.15), mu);
+  var glow = skyLight(max(0.0, length(p) - U.uGroundR), up) * (0.2 * mix(0.18, 1.0, ecl))
+    + U.uSunColor0 * (U.uSunEnergy0 * ecl * lit.x / PI) * U.uRadianceScale * sunAt(p, star)
+    + U.uSunColor1 * (U.uSunEnergy1 * lit.y / PI) * U.uRadianceScale * sunAt(p, star1);
+  return glow * U.uCloudTint;
+}
+
 fn iceLight(rd: vec3f, p: vec3f) -> vec3f {
   let up = normalize(p);
   let sun = normalize(U.uSunDirection0);
@@ -140,6 +156,7 @@ fn iceLight(rd: vec3f, p: vec3f) -> vec3f {
 `;
 
 export const thermalIceWGSL = /* wgsl */`
+${deckVeilWGSL}
 ${iceFieldWGSL}
 ${iceLightWGSL}
 struct Ice {
@@ -203,6 +220,23 @@ export const thermalIceMarchWGSL = /* wgsl */`
       cirrusT = front.range;
       cirrusA = front.opacity * (1.0 - far);
       cirrusL = front.light;
+      // The broad veil that the far view hangs over all of it is no less there from nearer
+      // by. From a few tens of miles the clouds under it are what there is to see.
+      let hangs = shellHits(ro, rd, U.uShellBase + 9900.0 * U.uShellDepth / 11000.0).x;
+      let whole = select(0.0, smoothstep(4.0e4, 1.7e5, hangs), r0 > U.uShellTop) * (1.0 - far);
+      if (whole > 0.0) {
+        let p = ro + rd * hangs;
+        let q = U.uCloudMat * p;
+        let w = thermalWeather(q);
+        let slant = max(-dot(rd, normalize(p)), 0.12);
+        let hides = whole * (1.0 - exp(-0.3 * deckVeil(q, w, flowAt(q) + 0.6 * w.drift.xyz, 0.55 * hangs * U.uPixelAngle / sqrt(slant)).x / slant));
+        if (hides > 0.001) {
+          let rest = (1.0 - hides) * cirrusA;
+          cirrusL = (hides * deckGlow(p) + rest * cirrusL) / (hides + rest);
+          cirrusT = (hides * hangs + rest * cirrusT) / (hides + rest);
+          cirrusA = hides + rest;
+        }
+      }
       if (!ground && T > 0.0) {
         behindIce = icePath(ro, rd, max(0.0, max(tangent, base.y)), top.y, radius, thickness, rayPhase);
         behindIce.opacity *= 1.0 - far;
