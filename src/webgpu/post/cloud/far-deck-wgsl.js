@@ -65,9 +65,12 @@ struct DeckAir {
   bands: vec4f,
   small: vec4f,
   grain: vec4f,
+  paved: f32,  // how far it is that deck instead which has no gaps, and how that lies there
+  paving: Paving,
 }
 fn deckPlace(q: vec3f, w: Column, width: f32) -> DeckAir {
   var air: DeckAir;
+  air.paved = pavedShare(w);
   // How much of the column thermalShape() fills with towers, with the bank
   // under the inversion and with the middle layer.
   let dry = coverDeficit(w.bounds.w);
@@ -100,6 +103,10 @@ fn deckPlace(q: vec3f, w: Column, width: f32) -> DeckAir {
 // anywhere: noise that is bent by more than a fraction of its own size turns from
 // heads of cloud into hair.
 fn deckTurn(q: vec3f, air: ptr<function, DeckAir>, width: f32) {
+  if ((*air).paved > 0.0) {
+    (*air).paving = pavingAt(q, (*air).paved, width);
+    if ((*air).paved >= 0.7) { return; }
+  }
   let wide = (*air).wide;
   let sheet = (*air).sheet;
   let bands = deckNoise(cloudRotate1(q) + 2600.0 * wide.gba, 171000.0, width);
@@ -200,6 +207,18 @@ fn deckHeaps(air: DeckAir, throng: f32) -> vec3f {
 
 // The cloud that this air makes, but for the shields of the great storms and the ice.
 fn deckForm(w: Column, air: DeckAir) -> Deck {
+  if (air.paved <= 0.0) { return deckBroken(w, air); }
+  let made = air.paving;
+  let share = 1.0 / (1.0 + exp(-1.7 * (made.margin + 0.15) / sqrt(made.hidden + 0.03)));
+  let own = Deck(share, made.deep, w.bounds.x + (300.0 + made.rise) * U.uShellDepth / 11000.0, w.bounds.x, 0.0, 0.0);
+  if (air.paved >= 0.7) { return own; }
+  var deck = deckBroken(w, air);
+  let rest = (1.0 - share) * deck.cover * pavedOver(air.paved);
+  let whole = share + rest;
+  let part = rest / max(whole, 0.0001);
+  return Deck(whole, mix(own.tau, deck.tau, part), mix(own.top, deck.top, part), own.base, 0.0, deck.loose * part);
+}
+fn deckBroken(w: Column, air: DeckAir) -> Deck {
   let rich = air.rich;
   // Towers never stand shoulder to shoulder. What closes the sky between them is a thin
   // sheet that they leave behind.
@@ -480,7 +499,7 @@ fn deckLit(p: vec3f, w: Column, air: DeckAir, deck: Deck, width: f32, part: i32)
   let night = nightShare(max(dot(up, star), select(-1.0, dot(up, star1), U.uSunEnergy1 > 0.001)));
   // An eye that has the day side in view makes little of the night side.
   let dark = vec3f(0.0032, 0.0048, 0.0085) + U.uMoonColor * (0.4 * U.uMoonEnergy);
-  return (lit + dark * night) * U.uCloudTint;
+  return (lit + dark * night) * U.uCloudTint * mix(vec3f(1.0), PAVED_HUE, select(smoothstep(0.1, 0.7, air.paved), 0.0, part == DECK_SHIELD));
 }
 
 // The same of a thin level veil.

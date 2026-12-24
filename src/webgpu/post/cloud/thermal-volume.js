@@ -89,6 +89,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let bounds = textureLoad(tForecast, texel, 0, 0);
     most.bounds = max(most.bounds, bounds);
     most.layers = max(most.layers, textureLoad(tForecast, texel, 2, 0));
+    most.drift.w = max(most.drift.w, textureLoad(tForecast, texel, 1, 0).w);
     if (textureLoad(tForecast, texel, 5, 0).w > 0.0) {
       // (a storm may be stronger between two columns than in either)
       let lon = ((f32(texel.x) + 0.5) / f32(2 * size.x) - 0.5) * 6.28318530718;
