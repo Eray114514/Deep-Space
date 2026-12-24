@@ -44,8 +44,10 @@ export class Migration {
       const east = new V(-axis.z,0,axis.x).normalize();
       const north = new V().crossVectors(axis,east);
       const yaw = 6.283185*rng(), dx = Math.sin(yaw), dz = Math.cos(yaw);
-      const distance = pos.copy(axis).multiplyScalar(p.R+200)
-        .addScaledVector(east,dx*along).addScaledVector(north,dz*along).distanceTo(f.eye);
+      // Search on the sphere first. Measuring from a sea-level chord
+      // would exclude the entire high plateau before probing the route.
+      const distance = p.R*pos.copy(axis).multiplyScalar(p.R)
+        .addScaledVector(east,dx*along).addScaledVector(north,dz*along).normalize().distanceTo(f.up);
       if (distance>=best || distance>1390) continue;
       const h = 88+285*rng(), path = [];
       for (let n=-3; n<=3; n++) {
@@ -79,7 +81,8 @@ export class Migration {
         this.body = f.p;
         this.next = -Infinity;
       }
-      if (this.route && f.t>this.start+this.duration) this.route = null;
+      if (this.route && (f.t>this.start+this.duration ||
+          this.route.at(f.t-this.start).pos.distanceToSquared(f.eye)>1800**2)) this.route = null;
       if (!this.route && !this.task && f.t>=this.next) this.seek(f);
       if (this.task) {
         const deadline = performance.now()+0.26;
