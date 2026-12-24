@@ -1,0 +1,102 @@
+import { mulberry32 } from '../rng.js';
+import { Patches, V, ramp, tau } from './field.js';
+
+const { sin, cos, max, min, floor, abs } = Math;
+const q = new V(), pos = new V(), forward = new V();
+const windowed = (a,b,edge,t) => ramp(a,a+edge,t)*(1-ramp(b-edge,b,t));
+
+// Walking distance belongs to the body, but the support feet stay in
+// absolute ground coordinates. Each foot advances once every other step.
+export function stepAt(n, side) {
+  const turn = max(0,(n-side)*0.5);
+  const completed = floor(turn);
+  const swing = min(1,2*(turn-completed));
+  const from = max(0,2*completed+side-1);
+  const to = min(6,2*completed+side+1);
+  return { z: from+(to-from)*ramp(0,1,swing), lift: 0.036*sin(Math.PI*swing)**2 };
+}
+
+export function roostPose(age, stay, threat = null) {
+  const take = threat === null ? age-stay : age-threat;
+  const arrive = max(0,-age);
+  const depart = max(0,take);
+  const walking = min(7,max(0,((threat === null ? age : min(age,threat))-4)/0.38));
+  const left = stepAt(walking,0), right = stepAt(walking,1);
+  const stride = 0.103;
+  const walk = stride*(left.z+right.z)*0.5;
+  const step = sin(walking*Math.PI)**2;
+  const time = arrive+depart;
+  const rise = time*(0.23 + 1.62*ramp(0,1.27,time));
+  const travel = time*(1.15+4.82*ramp(0,2.1,time))*(arrive ? -1 : 1);
+  const wings = max(ramp(0.01,0.6,arrive),ramp(-0.02,0.26,take));
+  const settle = 1-ramp(0.01,0.39,time);
+  const preen = windowed(9.4,13.8,0.94,age%21)*settle;
+  const shake = windowed(15,16.3,0.35,age%21)*settle;
+  const yaw = (0.32*sin(age*0.71)+0.48*sin(1.38*age+0.63)+0.24*sin(0.28*age))*settle;
+  const ready = windowed(-0.44,0.3,0.27,take);
+  return {
+    along: walk+travel, high: 0.202+rise+0.006*step-0.032*ready,
+    lz: (left.z*stride-walk)*settle, ly: (left.lift-0.006*step+0.032*ready)*settle,
+    rz: (right.z*stride-walk)*settle, ry: (right.lift-0.006*step+0.032*ready)*settle,
+    legs: 1-ramp(0.36,1.4,time),
+    yaw: yaw*(1-preen) + preen*(2.18+0.16*sin(age*6.2)),
+    pitch: 0.081*sin(age*1.1)+preen*(0.91+0.21*sin(age*6.2))+0.084*shake*sin(41*age),
+    phase: tau*age*(shake>0 ? 6.3 : 3.36),
+    beat: (1-ramp(1.55,3.8,arrive))+shake*0.09,
+    wing: max(wings,shake*(0.16+0.035*sin(age*35))),
+    tilt: 0.25*windowed(0,1.3,0.4,arrive)+0.23*ramp(0,0.5,depart),
+    alpha: 1-ramp(3.2,5.1,time),
+  };
+}
+
+function site(p,s) {
+  if (s.shore<1.6 || s.shore>17 || s.wet || s.steep>0.26 || s.wood>0.05) return;
+  const rand = mulberry32(s.key);
+  const a = rand()*tau;
+  s.dir = s.east.clone().multiplyScalar(cos(a)).addScaledVector(s.north,sin(a));
+  s.origin = s.axis.clone().multiplyScalar(p.R+s.top);
+  const height = d => p.height(q.copy(s.origin).addScaledVector(s.dir,d).normalize())-s.top;
+  s.slope = height(0.63)/0.63;
+  const cross = q.crossVectors(s.axis,s.dir).normalize().multiplyScalar(0.15).add(s.origin);
+  s.bank = (p.height(cross.normalize())-s.top)/0.15;
+  if (abs(s.bank)>0.13 || abs(s.slope)>0.105 || abs(height(0.31)-s.slope*0.31)>0.01) return;
+  for (const d of [-26,-11,-4,4,11,26]) if (height(d) > 0.18*abs(d)) return;
+  s.stay = 34+rand()*22;
+  s.period = s.stay+26;
+  s.phase = rand()*s.period;
+  s.threat = null;
+  return s;
+}
+
+export class Roost {
+  constructor() {
+    this.patches = new Patches('strand',17,39,site);
+  }
+
+  update(f, visibility, model) {
+    if (f.height>51 || f.eye.length()-f.p.R>69) return;
+    for (const s of this.patches.around(f)) {
+      pos.subVectors(s.origin,f.eye);
+      const distance = pos.length();
+      if (distance>=39) continue;
+      const t = f.t+s.phase, cycle = floor((t+6)/s.period);
+      const age = t-cycle*s.period;
+      if (s.cycle!==cycle || f.dt<0 || f.dt>0.75) {
+        s.threat = null;
+        s.cycle = cycle;
+      }
+      if (!f.observer && s.threat===null && age>=0 && age<s.stay && f.dt>0) {
+        if ((f.walking && distance < (f.running ? 13 : 3.8)) ||
+            (f.hasShip && f.ship.distanceTo(pos)<32 && f.speed>1)) s.threat = age;
+      }
+      const m = roostPose(age,s.stay,s.threat);
+      const alpha = m.alpha*visibility*(1-ramp(26,39,distance));
+      if (alpha<=0.003) continue;
+      const lift = s.slope*max(0,min(0.62,m.along));
+      pos.addScaledVector(s.dir,m.along).addScaledVector(s.axis,m.high+lift);
+      forward.copy(s.dir).addScaledVector(s.axis,m.tilt).normalize();
+      model.emit(pos,1,forward,0,m.phase,m.beat,m.wing,alpha,m.legs,m.yaw,m.pitch,
+        m.lz,m.ly+m.lz*s.slope-0.037*s.bank,m.rz,m.ry+m.rz*s.slope+0.037*s.bank);
+    }
+  }
+}

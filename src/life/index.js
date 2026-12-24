@@ -1,0 +1,59 @@
+import { Group } from 'three';
+import { oceanSeconds } from '../ocean-clock.js';
+import { V, ramp } from './field.js';
+import { Birds } from './birds.js';
+
+export function lifeOptions(value) {
+  return new Set(value == null || value === 'all' ? ['birds'] : value.split(','));
+}
+
+export class PlanetLife {
+  constructor(scene, value) {
+    this.root = new Group();
+    this.root.name = 'planet-life';
+    this.enabled = lifeOptions(value);
+    this.layers = {};
+    if (this.enabled.has('birds')) this.layers.birds = new Birds(this.root);
+    if (this.root.children.length) scene.add(this.root);
+    this.eye = new V();
+    this.up = new V();
+    this.ship = new V();
+    this.offset = new V();
+    this.wind = new V();
+  }
+
+  update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false) {
+    this.root.visible = false;
+    if (!p || !weather || !(p.atmoDensity > 0.02) || p.isGasGiant || !this.root.children.length) return;
+    this.p = p;
+    this.t = oceanSeconds(hours);
+    this.dt = this.previousBody === p ? this.t - this.previous : Infinity;
+    this.previous = this.t;
+    this.previousBody = p;
+    this.weather = weather;
+    this.height = height;
+    this.speed = speed;
+    this.walking = walking;
+    this.observer = observer;
+    this.running = running;
+    this.focal = Math.tan(camera.fov*Math.PI/360)/0.67;
+    camera.getWorldPosition(this.root.position);
+    this.root.quaternion.copy(p.frameOrientation);
+    p.worldPositionToLocal(nav, this.eye);
+    this.eye.add(p.worldOffsetToLocal(this.root.position, this.offset));
+    this.up.copy(this.eye).normalize();
+    this.sun = this.up.dot(p.sunDirLocal);
+    this.day = ramp(-0.09, 0.12, this.sun);
+    this.calm = 1 - ramp(0.08, 0.52, Math.max(weather.storm || 0, weather.precipitation || 0));
+    this.biotic = (p.type === 'lush' || p.type === 'ocean') && p.liquid === 'water';
+    this.wind.copy(weather.wind || this.wind.set(0, 0, 0));
+    p.worldOffsetToLocal(this.offset.subVectors(ship.position, this.root.position), this.ship);
+    this.hasShip = ship.visible;
+    this.root.visible = true;
+    for (const name in this.layers) {
+      const layer = this.layers[name];
+      if (this.enabled.has(name)) layer.update(this);
+      else layer.hide();
+    }
+  }
+}
