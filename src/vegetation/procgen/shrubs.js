@@ -115,7 +115,7 @@ export const SHRUBS = {
     crown: {
       ...STILL, form: 'blades', blades: {
         shape: 'strap', shoots: [6, 6], apart: 1.15, splay: 20, lesser: [0.36, 0.84], tall: [0.42, 0.5], shoot: 0.095, leaves: [11, 12], stalk: [0.2, 0.36], stand: [10, 80], nod: [2, 12], arch: [28, 100],
-        gutter: 24, curl: 0.62, torn: [0, 2.4], withered: [1, 2], tone: [1.02, 0.86, 0.9],
+        gutter: 24, curl: 0.62, torn: [0, 2.4], withered: [1, 2], tone: [1.50, 1.32, 1.10],
       },
     },
     leaves: { card: 'fig', wants: 'banana', size: 2.3, width: 0.3, fold: 0, normals: 0.2, roll: 0.34, deep: 0.5, variants: [0.3, 0.42, 0.26, 0.02] },
@@ -125,14 +125,14 @@ export const SHRUBS = {
       // giant taros: arrowheads as large as a table, each on a stalk of its own
       {
         height: 3.1, width: 4, cards: 42, trunk: { radius: 0.06 },
-        crown: { blades: { shape: 'heart', shoots: [6, 6], apart: 1.3, splay: 16, lesser: [0.5, 0.92], tall: [0.1, 0.18], shoot: 0.07, leaves: [7, 8], stalk: [1.4, 2.2], stand: [7, 46], nod: [50, 78], arch: [14, 44], gutter: 20, curl: 0.5, torn: [0, 1], withered: [0, 1] } },
+        crown: { blades: { shape: 'heart', shoots: [6, 6], apart: 1.3, splay: 16, lesser: [0.5, 0.92], tall: [0.1, 0.18], shoot: 0.07, leaves: [7, 8], stalk: [1.4, 2.2], stand: [7, 46], nod: [50, 78], arch: [14, 44], gutter: 20, curl: 0.5, torn: [0, 1], withered: [0, 1], tone: [1.60, 1.60, 1.30] } },
         leaves: { wants: 'taro', size: 1.2, width: 0.76 },
         levels: { far: { keep: 0.88, grow: 1.16 } },
       },
       // torch gingers: a sheaf of canes with their leaves in two rows
       {
         height: 3.9, width: 4, cards: 320, trunk: { radius: 0.13 },
-        crown: { blades: { shape: 'lance', shoots: [18, 18], apart: 1.25, splay: 34, lesser: [0.55, 1.06], tall: [1, 1], shoot: 0.014, leaves: [18, 20], ranks: true, stalk: [0, 0.02], stand: [44, 74], nod: [0, 8], arch: [24, 74], gutter: 16, curl: 0.4, torn: [0, 0], withered: [0, 0] } },
+        crown: { blades: { shape: 'ginger', shoots: [18, 18], apart: 1.25, splay: 34, lesser: [0.55, 1.06], tall: [1, 1], shoot: 0.014, leaves: [18, 20], ranks: true, stalk: [0, 0.02], stand: [44, 74], nod: [0, 8], arch: [24, 74], gutter: 16, curl: 0.4, torn: [0, 0], withered: [0, 0], tone: [1.70, 1.80, 1.40] } },
         leaves: { wants: 'ginger', size: 0.86, width: 0.25 },
         levels: { near: { budget: 620 }, far: { keep: 0.42, grow: 1.9, budget: 110, minRadius: 0.005 } },
       },

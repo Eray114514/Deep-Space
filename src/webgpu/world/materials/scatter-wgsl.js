@@ -1,3 +1,4 @@
+import { GREAT_LEAF_WGSL } from './great-leaf-wgsl.js';
 import { REED_SKIN_WGSL } from './reed-wgsl.js';
 import { lightIsolation } from '../../../vegetation/woodland-view.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
@@ -526,7 +527,7 @@ ${matrixInputs}
   ${returns}scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), ${patchWind ? 'instanceColor.rgb, instanceColor.a' : 'instanceColor'})${hand ? handArgs('instanceColor.rgb') : ''};${ends}
 }
 
-${sprig ? REED_SKIN_WGSL : ''}${sprig ? `// The sprig's own picture, or, until that has come, the coarse one that does
+${sprig ? REED_SKIN_WGSL + GREAT_LEAF_WGSL : ''}${sprig ? `// The sprig's own picture, or, until that has come, the coarse one that does
 // duty for it, frayed (leafTexel in farflora-wgsl.js).
 fn sprigNoise(p: vec2f) -> f32 {
   let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
@@ -559,7 +560,7 @@ ${hand === 1 ? '' : /* wgsl */`  if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
 ${card ? `  ${sprig ? 'var' : 'let'} sampledDiffuseColor = ${sprig ? 'sprigTexel(' : 'textureSample(mapTex, mapSampler, '}in.vMapUv);
-  ${sprig ? 'let reed = reedOf(in.vMapUv, 0.5 * vec2f(sprigX.x, sprigY.x), vec2f(sprigX.y, sprigY.y), sampledDiffuseColor, diffuseColor.rgb * in.vColor.rgb);\n  sampledDiffuseColor = reed.texel;\n  ' : ''}diffuseColor *= vec4f(mix(sampledDiffuseColor.rgb, U.uTuftFill.rgb, U.uTuftFill.a), sampledDiffuseColor.a);${sprig || fern ? '' : `
+  ${sprig ? 'let reed = reedOf(in.vMapUv, 0.5 * vec2f(sprigX.x, sprigY.x), vec2f(sprigX.y, sprigY.y), sampledDiffuseColor, diffuseColor.rgb * in.vColor.rgb);\n  sampledDiffuseColor = reed.texel;\n  let great = greatLeafOf(in.vMapUv, 0.5 * vec2f(sprigX.x, sprigY.x), vec2f(sprigX.y, sprigY.y), diffuseColor.rgb * in.vColor.rgb, select(1.0, 0.0, dot(in.vNormal, in.vViewPosition) > 0.0));\n  if (great.free < 0.0) { discard; }\n  if (great.kind >= 0) { sampledDiffuseColor = vec4f(great.texel, 1.0); }\n  ' : ''}diffuseColor *= vec4f(mix(sampledDiffuseColor.rgb, U.uTuftFill.rgb, U.uTuftFill.a), sampledDiffuseColor.a);${sprig || fern ? '' : `
   // A white petal stands so far above the leaves round it that the film would keep nothing of it but its
   // outline: its folds and veins are drawn deeper, the more so where it is pressed to its stalk.
   let petal = smoothstep(0.24, 0.40, min(sampledDiffuseColor.r, min(sampledDiffuseColor.g, 1.12 * sampledDiffuseColor.b)));
@@ -625,7 +626,8 @@ ${sprig ? `  // Each leaf of the scan turns its own way and lets its own share t
     normal = normalize(normal + hand * focus * (tilt - normal * dot(tilt, normal)));
     translucent += focus * (1.52 * leaf.b - leaf.a);
   }
-  if (reed.kind > 0) { normal = reedNormal(normal, reed, sprigPx, sprigPy); translucent *= reed.through; }` : ''}
+  if (reed.kind > 0) { normal = reedNormal(normal, reed, sprigPx, sprigPy); translucent *= reed.through; }
+  if (great.kind >= 0) { normal = greatLeafNormal(normal, great, sprigPx, sprigPy); translucent *= great.through; }` : ''}
   var material: LambertMaterial;
   let moisture = U.uFilm.x * (1.0 - smoothstep(22.0,180.0,in.vFogDepth));
   material.diffuseColor = diffuseColor.rgb * (1.0 - 0.28 * moisture);
@@ -687,7 +689,11 @@ ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight fol
     let h = normalize(geometryViewDir + localSun + vec3f(0.00001));
     let sheen = pow(saturate(dot(normal, h)), 22.0) * saturate(dot(normal, localSun));
     let film = sheen * tipW * (0.018 + 0.104 * moisture + 0.029 * (1.0 - abs(dot(geometryViewDir, normal))));
-    reflectedLight.directDiffuse += (sssTint * through + vec3f(film)) * U.uFoliageSunRadiance * sunShadow;` :
+    reflectedLight.directDiffuse += (sssTint * through + vec3f(film)) * U.uFoliageSunRadiance * sunShadow;${sprig ? `
+    if (great.kind >= 0) {
+      reflectedLight.directDiffuse += greatLeafShine(great, normalize(in.vNormal), normal, geometryViewDir, localSun, lights.hemisphereLights[0].direction,
+        irradiance * RECIPROCAL_PI, moisture, U.uFoliageSunRadiance * sunShadow);
+    }` : ''}` :
     `    // a dead blade lets less through than a live one, and does not turn it gold
     let live = smoothstep(0.90, 1.32, diffuseColor.g / max(diffuseColor.r, 1e-4));
     let sssTint = diffuseColor.rgb * ${BLADE_THROUGH};

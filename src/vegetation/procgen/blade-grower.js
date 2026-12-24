@@ -59,6 +59,11 @@ const SHAPES = {
     wide: (t) => Math.min(1, t / 0.4) ** 0.5 * (1 - Math.max(0, (t - 0.4) / 0.6) ** 1.5), inner: none, sweep: 0,
     near: [], far: null, across: [1], flat: true,
   },
+  // a leaf of ginger: long in running to its point, which hangs
+  ginger: {
+    wide: (t) => Math.min(1, t / 0.24) ** 0.7 * (1 - Math.max(0, (t - 0.34) / 0.66) ** 2.1) ** 0.94, inner: none, sweep: 0.1,
+    near: [0, 0.07, 0.2, 0.42, 0.64, 0.84, 1], far: null, across: [1],
+  },
   lance: {
     wide: (t) => Math.sin(Math.PI * Math.min(1, t) ** 0.7) ** 0.86, inner: none, sweep: 0.1,
     near: [0, 0.2, 0.58, 1], far: null, across: [1],
@@ -177,14 +182,28 @@ function bentRows(path) {
  * across it, as the veins of such a leaf do, the metres of leaf that one repeat of
  * it covers, and what makes of its brightness that of a sprig's picture.
  */
+// Those have a face of their own (webgpu/world/materials/great-leaf-wgsl.js), which cuts them to their outline
+// too. A mesh of theirs is as much wider than that as its straight edges would else cut from it.
+const FACE = { strap: 0, heart: 1, ginger: 2 };
+const spares = {};
+function spareOf(name, fine) {
+  return spares[name + fine] ??= (() => {
+    const { wide, near, far } = SHAPES[name], rows = fine ? near : far ?? [0, 0.42, 1], lack = rows.slice(1).map((to, i) => {
+      const from = rows[i]; let most = 0;
+      for (let k = 1; k < 24; k++) { const f = k / 24; most = Math.max(most, wide(mix(from, to, f)) - mix(wide(from), wide(to), f)); }
+      return most;
+    });
+    return (t) => { let i = 0; while (i < rows.length - 2 && t > rows[i + 1]) i++; const at = (k) => Math.max(lack[k - 1] ?? 0, lack[k] ?? 0); return mix(at(i), at(i + 1), Math.max(0, Math.min(1, (t - rows[i]) / (rows[i + 1] - rows[i])))) + 0.004; };
+  })();
+}
 export function meshBlade(builder, card, ci, opts) {
-  const { blade } = card, shape = SHAPES[blade.shape], { rect, along: tile, tone } = opts.blade, half = card.width * 0.5 * (opts.grow || 1) ** (shape.flat ? 1.35 : 1), fine = opts.folded, length = card.length;
+  const { blade } = card, shape = SHAPES[blade.shape], { rect, along: tile, tone } = opts.blade, half = card.width * 0.5 * (opts.grow || 1) ** (shape.flat ? 1.35 : 1), fine = opts.folded, length = card.length, face = FACE[blade.shape], spare = face === undefined ? null : spareOf(blade.shape, Boolean(fine));
   // (one narrow leaf far off stands for a few that hang one below another)
   const longer = shape.flat ? 1 + 0.5 * ((opts.grow || 1) - 1) : 1, foot = along(blade.path, 0).p;
   // a place on it: t along the rib, x from it, the side of it, how far its flag hangs
   const place = (t, x, sign, drop) => {
     const here = along(blade.path, t); if (longer > 1) here.p = madd(foot, sub(here.p, foot), longer);
-    const broad = half * Math.max(0, shape.wide(t)), y = mix(half * shape.inner(t), broad, x), k = y / half;
+    const broad = half * (Math.max(0, shape.wide(t)) + (spare ? spare(t) : 0)), y = mix(half * shape.inner(t) * (spare ? 0.94 : 1), broad, x), k = y / half;
     const hang = blade.curl + drop, angle = blade.gutter - hang * k, up = y * Math.sin(blade.gutter) - 0.5 * hang * half * k * k + blade.wave * half * Math.sin(t * 23 + blade.phase + sign) * k * k;
     // behind the stalk it goes back the way the rib came, and sinks
     const back = Math.min(0, t) * length, q = madd(madd(madd(here.p, here.side, sign * y * Math.cos(Math.min(1.4, Math.max(-1.4, angle)))), here.up, up), here.d, back + shape.sweep * y * (t < 0 ? 0.2 : 1 - 0.7 * smoothstep(0.75, 1, t)));
@@ -193,10 +212,10 @@ export function meshBlade(builder, card, ci, opts) {
   const vertex = (t, x, sign, drop, torn) => {
     const p = place(t, x, sign, drop), e = 0.02, dt = sub(place(Math.min(1, t + e), x, sign, drop), place(t - e, x, sign, drop)), dx = sub(place(t, Math.min(1, x + 0.06), sign, drop), place(t, Math.max(0, x - 0.06), sign, drop));
     const here = along(blade.path, t); let n = norm(cross(dt, dx), here.up); if (dot(n, here.up) < 0) n = scale(n, -1);
-    const base = opts.color(card, ci, Math.max(0, Math.min(1, t))), rib = x < 0.02 && t >= 0 ? 1 : 0, edge = torn && x > 0.4 ? 0.5 * x : 0;
+    const base = opts.color(card, ci, Math.max(0, Math.min(1, t))), rib = x < 0.02 && t >= 0 && !spare ? 1 : 0, edge = torn && x > 0.4 ? 0.5 * x : 0;
     // the rib is paler than the blade, a torn edge has browned
     const c = [base[0] * tone[0] * (1 + 0.62 * rib + 0.1 * edge), base[1] * tone[1] * (1 + 0.42 * rib - 0.32 * edge), base[2] * tone[2] * (1 + 0.5 * rib - 0.3 * edge)];
-    return builder.vertex(p, norm(add(scale(n, 0.94), [0, 0.1, 0]), n), mix(rect.u0, rect.u1, shape.flat ? 0.5 : 0.03 + 0.94 * Math.min(1, x)), blade.phase + (t * length + shape.sweep * x * half) / tile, c);
+    return builder.vertex(p, norm(add(scale(n, 0.94), [0, 0.1, 0]), n), face !== undefined ? 0.03125 + 0.027 * sign * mix(shape.inner(t) * 0.94, shape.wide(t) + spare(t), Math.min(1, x)) : mix(rect.u0, rect.u1, shape.flat ? 0.5 : 0.03 + 0.94 * Math.min(1, x)), face !== undefined ? 128.3 + 32 * face + Math.floor(blade.phase) % 32 + 0.6 * t : blade.phase + (t * length + shape.sweep * x * half) / tile, c);
   };
   const grid = (rows, columns, drop, frayed) => {
     const first = builder.count, wide = columns.length;
