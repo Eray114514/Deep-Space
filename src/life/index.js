@@ -1,12 +1,15 @@
 import { Group } from 'three';
 import { oceanSeconds } from '../ocean-clock.js';
 import { V, ramp } from './field.js';
+import { Optics } from './optics.js';
 import { Air } from './air.js';
 import { Birds } from './birds.js';
 import { Insects } from './insects.js';
 
 export function lifeOptions(value) {
-  return new Set(value == null || value === 'all' ? ['birds','insects','air'] : value.split(','));
+  const chosen = new Set(value == null || value === 'all' ? ['birds','insects','air','sky'] : value.split(','));
+  if (chosen.has('sky')) for (const key of ['rainbow','halo','glory','aurora','meteor']) chosen.add(key);
+  return chosen;
 }
 
 export class PlanetLife {
@@ -18,7 +21,8 @@ export class PlanetLife {
     if (this.enabled.has('birds')) this.layers.birds = new Birds(this.root);
     if (this.enabled.has('insects')) this.layers.insects = new Insects(this.root);
     if (this.enabled.has('air')) this.layers.air = new Air(this.root);
-    if (Object.keys(this.layers).length) scene.add(this.root);
+    if (['rainbow','halo','glory'].some(x=>this.enabled.has(x))) this.optics = new Optics(scene);
+    if (Object.keys(this.layers).length || this.optics) scene.add(this.root);
     this.eye = new V();
     this.up = new V();
     this.ship = new V();
@@ -31,10 +35,11 @@ export class PlanetLife {
     return pos.dot(this.look)+margin>=this.cosLimit*pos.length();
   }
 
-  update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false) {
+  update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false, clouds = null) {
     this.root.visible = false;
     if (!p || !weather || !(p.atmoDensity > 0.02) || p.isGasGiant || !this.enabled.size) return;
     this.p = p;
+    this.clouds = clouds;
     this.t = oceanSeconds(hours);
     this.dt = this.previousBody === p ? this.t - this.previous : Infinity;
     this.previous = this.t;
@@ -61,6 +66,7 @@ export class PlanetLife {
     p.worldOffsetToLocal(this.offset.subVectors(ship.position, this.root.position), this.ship);
     this.hasShip = ship.visible;
     this.root.visible = true;
+    this.optics?.update(this);
     for (const name in this.layers) {
       const layer = this.layers[name];
       if (this.enabled.has(name)) layer.update(this);
