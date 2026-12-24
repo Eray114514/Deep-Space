@@ -32,7 +32,26 @@ export class Patches {
     this.plant = plant;
     this.last = new V();
     this.cells = new Map();
+    this.pending = [];
+    this.cursor = 0;
     this.items = [];
+  }
+
+  populate(f) {
+    // Defer terrain, drainage and woodland probes. Interactive frames use
+    // fixed quotas so sampling order never depends on machine speed.
+    const { pending, cells } = this;
+    const quota = this.name==='birds' ? 1 : this.name==='strand' ? 2 : 4;
+    const end = f.capture || f.observer ? pending.length : Math.min(pending.length,this.cursor+quota);
+    while (this.cursor<end) {
+      const { key, axis } = pending[this.cursor++];
+      const east = new V(-axis.z, 0, axis.x).normalize();
+      const north = new V().crossVectors(axis, east);
+      const item = this.plant(f.p, { key, axis, east, north, ...habitat(f.p, axis) }) || null;
+      cells.set(key,item);
+      if (item) this.items.push(item);
+    }
+    return this.items;
   }
 
   around(f) {
@@ -42,13 +61,13 @@ export class Patches {
       this.cells.clear();
       this.seed = strHash32(p.seed + ':life:' + this.name);
       this.p = p;
-    } else if (this.last.distanceToSquared(here) < (step * 0.18) ** 2) return this.items;
+    } else if (this.last.distanceToSquared(here) < (step * 0.18) ** 2) return this.populate(f);
     this.last.copy(here);
     const { x, y, z } = this.last;
     const r = reach + 0.18 * step, n = Math.ceil(r / step + 0.75);
     const a = Math.round(x / step), b = Math.round(y / step), c = Math.round(z / step);
     const keep = new Map();
-    this.items.length = 0;
+    this.items.length = this.pending.length = this.cursor = 0;
     for (let i = a - n; i <= a + n; i++) for (let j = b - n; j <= b + n; j++) for (let k = c - n; k <= c + n; k++) {
       const dx = i * step - x, dy = j * step - y, dz = k * step - z;
       if (dx * dx + dy * dy + dz * dz > (r + 1.16 * step) ** 2) continue;
@@ -63,15 +82,14 @@ export class Patches {
       let item = this.cells.get(key);
       if (item === undefined) {
         const axis = new V(px, py, pz).normalize();
-        const east = new V(-axis.z, 0, axis.x).normalize();
-        const north = new V().crossVectors(axis, east);
-        item = this.plant(p, { key, axis, east, north, ...habitat(p, axis) }) || null;
+        this.pending.push({ key, axis, d:dx*dx+dy*dy+dz*dz });
       }
       keep.set(key, item);
       if (item) this.items.push(item);
     }
     this.cells = keep;
-    return this.items;
+    if (!f.observer && !f.capture) this.pending.sort((a,b)=>a.d-b.d);
+    return this.populate(f);
   }
 }
 
