@@ -207,10 +207,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   } else if (u.config.y==0u) {
     // The affine bottom row is free. Morph before wind in the leaf shader.
     let end=u.range.y*jitter;
-    placedMatrix[0].w=smoothstep(${GRASS_LOD.band}*end,end,lodDistance);
+    placedMatrix[0].w=select(smoothstep(${GRASS_LOD.band}*end,end,lodDistance),0.0,u.range.y==${GRASS_LOD.palm.toFixed(1)});   // (the leaves at one's feet are those further out)
     if (strip) { placedMatrix[0].w=randomLane(seed,30u); placedMatrix[1].w=f32(min(sort,SORTS))+8.0*round(15.0*select(${THIN},heads,silver))+clamp(select(green,0.25*silk,silver),0.0,0.99); }
     else if (silver) { placedMatrix[1].w=silk; }
-    else if (u.range.x==0.0 && u.stage.y==0.0) {
+    else if (u.range.x<${GRASS_LOD.near.toFixed(1)} && u.stage.y==0.0) {
       // Only the added floor details vary. No grass lane is dropped.
       placedMatrix[1].w=clamp(groundWear(root,u.coverPhase,u.lod.w)+(randomLane(seed,12u)-0.5)*0.34,0.0,1.0);
     }

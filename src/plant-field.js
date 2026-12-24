@@ -31,6 +31,7 @@
 import { groveAt, undergrowth } from './vegetation/grove.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { roundStalks, standHearts } from './vegetation/flower-hearts.js';
 import { PLANTS_GROWN, PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
 import { loadSurfaceScan, prepareScans, scanManifest, withinLanding } from './surface-scan-library.js';
 import { releaseAfterUpload } from './release-pixels.js';
@@ -118,6 +119,11 @@ function drawnPlants(set) {
   return DRAWN.filter(spec => set.some(rule => rule.plant === spec.id));
 }
 
+// where in its picture a flower's heart is, if it is one flat square of it
+export const HEARTS = { white_windflower: [0.64, 0, 0.82, 0.35] };
+// and where its stalks are
+export const STALKS = { white_windflower: [0, 0.76, 0.5, 0.84] };
+
 function loadPlant({ plants }, id) {
   if (!plants[id]) return Promise.resolve(null);
   const { lib, file } = plants[id];
@@ -128,7 +134,8 @@ function loadPlant({ plants }, id) {
       gltf.scene.traverse((node) => {
         const match = node.isMesh && /^v(\d+)_l(\d+)$/.exec(node.name);
         if (!match) return;
-        (variants[Number(match[1])] ??= [])[Number(match[2])] = node.geometry;
+        if (STALKS[id]) roundStalks(node.geometry, STALKS[id]);
+        (variants[Number(match[1])] ??= [])[Number(match[2])] = HEARTS[id] && match[2] === '0' ? standHearts(node.geometry, HEARTS[id]) : node.geometry;
         if (node.material.name === 'far') far = node.material.map; else leaf = node.material.map;
       });
       for (const map of [leaf, far]) if (map) {

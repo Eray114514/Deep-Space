@@ -1,3 +1,4 @@
+import { REED_SKIN_WGSL } from './reed-wgsl.js';
 import { lightIsolation } from '../../../vegetation/woodland-view.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 // Line-for-line WGSL translation of the near-ground scatter materials in
@@ -45,6 +46,7 @@ import { SHIP_WASH_WGSL } from '../ship-wash-wgsl.js';
 import { SILK_WGSL } from '../plume-sward-wgsl.js';
 import { BAND_COLOUR_WGSL, BAND_FRAGMENT_WGSL, BAND_VARYINGS_WGSL, BAND_VERTEX_WGSL, BLADE_THROUGH, GRASS_LIE_WGSL, SWARD_BAND_WGSL } from '../sward-band-wgsl.js';
 import { LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
+import { HAND_ATTRIBUTES, HAND_FRAGMENT_WGSL, HAND_SHADE_WGSL, HAND_VARYINGS_WGSL, HAND_VERTEX_WGSL } from '../hand-blades-wgsl.js';
 
 const LEAF_SKIN = 0.03;
 
@@ -151,26 +153,27 @@ fn leafLight(in: LeafVOut, n: vec3f, pixel: vec2f) -> BladeLight {
 });
 
 /** card: shrub (atlas map, alpha test, shadow caster); leaf: grass. */
-export function buildScatterWGSL(card, morph = false, fern = false, patchWind = false, sprig = false, leaves = false, band = false) {
-  const key = band ? 'band' : leaves ? 'leaves' : sprig ? 'sprig' : patchWind ? (morph ? 'patchMorph' : 'patch') : fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
+export function buildScatterWGSL(card, morph = false, fern = false, patchWind = false, sprig = false, leaves = false, band = false, hand = 0) {
+  const key = hand ? 'hand' + hand : band ? 'band' : leaves ? 'leaves' : sprig ? 'sprig' : patchWind ? (morph ? 'patchMorph' : 'patch') : fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
   const cached = codeCache.get(key);
   if (cached) return cached;
   const keep = (code) => { codeCache.set(key, code); return code; };
 
   const uvInput = card ? '\n  @location(2) uv: vec2f,' : '';
   const colorLoc = card ? 3 : 2;
-  const m0 = colorLoc + 1 + (morph ? 3 : 0);
+  const m0 = colorLoc + 1 + (morph ? 3 : 0) + (hand ? 1 : 0);
   const targets = morph ? `
   @location(3) lodPosition: vec4f,
   @location(4) lodNormal: vec4f,
-  @location(5) lodColor: vec3f,` : '';
-  const vertexArgs = morph
+  @location(5) lodColor: vec3f,${hand ? '\n  @location(6) bladeSide: vec4f,' : ''}` : '';
+  const vertexArgs = hand ? 'handPosition(position, lodPosition, lodNormal.w, im0.w, im1), lodNormal.xyz, lodNormal.w, lodColor' : morph
     ? 'meadowPosition(position, lodPosition, im0.w, im1), mix(normal, lodNormal.xyz, im0.w), lodNormal.w, mix(color, lodColor, im0.w)'
     : card ? 'position, normal, uv, color' : 'position, normal, color';
+  const handArgs = (tint) => `, handPosition(position, lodPosition, lodNormal.w, im0.w, im1), normal, bladeSide, color, lodNormal.w, mat4x4f(im0, im1, im2, im3), ${tint})`;
   const matrixInputs = [0, 1, 2, 3].map((i) => `  @location(${m0 + i}) im${i}: vec4f,`).join('\n');
   const vertexIndex = sprig ? '  @builtin(vertex_index) vertex: u32,\n' : '';
-  const returns = sprig ? 'var out = ' : 'return ';
-  const ends = sprig ? '\n  if (cardIsLeaves(vertex, mat4x4f(im0, im1, im2, vec4f(im3.xyz, 1.0)))) { out.position = vec4f(0.0); }\n  return out;' : '';
+  const returns = sprig ? 'var out = ' : hand ? 'return handLeaf(' : 'return ';
+  const ends = hand ? '' : sprig ? '\n  if (cardIsLeaves(vertex, mat4x4f(im0, im1, im2, vec4f(im3.xyz, 1.0)))) { out.position = vec4f(0.0); }\n  return out;' : '';
   const uvParam = card ? 'uv: vec2f, ' : morph ? 'leafCode: f32, ' : '';
 
   // what the wind, a ship and passing feet do to a plant: its cards and its real leaves alike
@@ -395,7 +398,7 @@ struct VOut {
 ${card || morph ? '  @location(7) vMapUv: vec2f,' : ''}
   @location(8) vScatterKeep: vec3f,
   // the roof of the wood over the plant, and the share of its leaves' light this side of a leaf sees
-  @location(9) vWood: vec2f,${band ? BAND_VARYINGS_WGSL : ''}
+  @location(9) vWood: vec2f,${band ? BAND_VARYINGS_WGSL : hand ? HAND_VARYINGS_WGSL : ''}
 }
 
 ${sprig ? LEAF_TABLE_WGSL + /* wgsl */`
@@ -424,7 +427,12 @@ fn meadowPosition(p: vec3f, endpoint: vec4f, morph: f32, up: vec4f) -> vec3f {
   let local = mix(endpoint.xyz, p, (1.0 - morph) * spread);
   return vec3f(local.x, local.y * (0.72 / max(0.35, length(up.xyz))), local.z);
 }` : ''}
-
+${hand ? HAND_VERTEX_WGSL + HAND_SHADE_WGSL : ''}
+${patchWind && !band ? /* wgsl */`
+// Where silver grass runs out into short grass it stands lower, and few of those plants have come into head: one by one, by
+// how tall each is (goes by its width, which it keeps wherever the origin is and at every level).
+fn barren(placed: mat4x4f) -> bool { return fract(length(placed[0].xyz) * 191.7) > smoothstep(0.56, 0.86, length(placed[1].xyz)); }
+` : ''}
 ${band ? SWARD_BAND_WGSL + BAND_VERTEX_WGSL : /* wgsl */`fn scatterVertex(position: vec3f, normal: vec3f, ${uvParam}color: vec3f, placed: mat4x4f, instanceColor: vec3f${patchWind ? ', fade: f32' : ''}) -> VOut {
   var out: VOut;
   let instanceMatrix = mat4x4f(vec4f(placed[0].xyz, 0.0), vec4f(placed[1].xyz, 0.0), vec4f(placed[2].xyz, 0.0), ${patchWind ? 'vec4f(placed[3].xyz, 1.0)' : 'placed[3]'});
@@ -433,7 +441,7 @@ ${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
 ${morph ? `  let row = floor(leafCode / 256.0);
   out.vMapUv = (vec2f(leafCode - row * 256.0, row) - vec2f(127.0, 1.0)) / 127.0;${patchWind ? `
   // (the heads of the middle level lose their soft edges on the way to the far one)
-  if (row > 299.0) { out.vMapUv.x *= 1.0 - placed[0].w; }` : ''}` : ''}
+  if (row > 299.0${hand ? ' && row < 799.0' : ''}) { out.vMapUv.x *= 1.0 - placed[0].w; }` : ''}` : ''}
   out.vColor = vec4f(1.0);
 ${patchWind ? `  // The heads of silver grass say by a colour below zero that they are silk
   // (procgen/plume-grass.js). It is their own whatever the ground is, times what
@@ -476,7 +484,7 @@ ${!card ? `  // A low runner can emerge into the sun only a few cm above
     out.vColor = vec4f(out.vColor.rgb * (1.0 + 0.20 * shows), out.vColor.a);
   }
   // a level with no pixel of the plant to show is not drawn at all
-  if (out.vScatterKeep.x <= 0.0 || out.vScatterKeep.y <= 0.0 || out.vScatterKeep.z >= 1.0${patchWind ? ' || (silk && placed[1].w <= 0.0)' : ''}) { transformed = vec3f(0.0); }
+  if (out.vScatterKeep.x <= 0.0 || out.vScatterKeep.y <= 0.0 || out.vScatterKeep.z >= 1.0${patchWind ? ' || (silk && (placed[1].w <= 0.0 || barren(placed)))' : ''}) { transformed = vec3f(0.0); }
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = instanceMatrix * mvPosition;
   mvPosition = object.modelViewMatrix * mvPosition;
@@ -502,23 +510,23 @@ ${!card ? `  // A low runner can emerge into the sun only a few cm above
 @vertex fn vs(
 ${vertexIndex}  @location(0) position: vec3f,
   @location(1) normal: vec3f,${uvInput}
-  @location(${colorLoc}) color: vec3f,${targets}
+  @location(${colorLoc}) color: vec${hand ? 4 : 3}f,${targets}
 ${matrixInputs}
 ) -> VOut {
-  ${returns}scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), vec3f(1.0)${patchWind ? ', 0.0' : ''});${ends}
+  ${returns}scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), vec3f(1.0)${patchWind ? ', 0.0' : ''})${hand ? handArgs('vec3f(1.0)') : ''};${ends}
 }
 
 @vertex fn vsColor(
 ${vertexIndex}  @location(0) position: vec3f,
   @location(1) normal: vec3f,${uvInput}
-  @location(${colorLoc}) color: vec3f,${targets}
+  @location(${colorLoc}) color: vec${hand ? 4 : 3}f,${targets}
 ${matrixInputs}
   @location(${m0 + 4}) instanceColor: ${patchWind ? 'vec4f' : 'vec3f'},
 ) -> VOut {
-  ${returns}scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), ${patchWind ? 'instanceColor.rgb, instanceColor.a' : 'instanceColor'});${ends}
+  ${returns}scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), ${patchWind ? 'instanceColor.rgb, instanceColor.a' : 'instanceColor'})${hand ? handArgs('instanceColor.rgb') : ''};${ends}
 }
 
-${sprig ? `// The sprig's own picture, or, until that has come, the coarse one that does
+${sprig ? REED_SKIN_WGSL : ''}${sprig ? `// The sprig's own picture, or, until that has come, the coarse one that does
 // duty for it, frayed (leafTexel in farflora-wgsl.js).
 fn sprigNoise(p: vec2f) -> f32 {
   let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
@@ -542,29 +550,40 @@ ${sprig ? `  // (derivatives come before the first discard)
   let sprigPy = dpdy(-in.vViewPosition);` : ''}
 ${fern ? `  let uvX = dpdx(in.vMapUv);
   let uvY = dpdy(in.vMapUv);` : ''}
-  if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.y < 1.0 || in.vScatterKeep.z > 0.0) {
+${hand === 1 ? '' : /* wgsl */`  if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.y < 1.0 || in.vScatterKeep.z > 0.0) {
     let grain = scatterGrain(floor(in.position.xy));
     if (grain >= in.vScatterKeep.y || grain < 1.0 - in.vScatterKeep.x
       || scatterGrain(floor(in.position.xy) + vec2f(37.0, 17.0)) < in.vScatterKeep.z) { discard; }
-  }
+  }`}
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
-${card ? `  let sampledDiffuseColor = ${sprig ? 'sprigTexel(' : 'textureSample(mapTex, mapSampler, '}in.vMapUv);
-  diffuseColor *= vec4f(mix(sampledDiffuseColor.rgb, U.uTuftFill.rgb, U.uTuftFill.a), sampledDiffuseColor.a);` : ''}
+${card ? `  ${sprig ? 'var' : 'let'} sampledDiffuseColor = ${sprig ? 'sprigTexel(' : 'textureSample(mapTex, mapSampler, '}in.vMapUv);
+  ${sprig ? 'let reed = reedOf(in.vMapUv, 0.5 * vec2f(sprigX.x, sprigY.x), vec2f(sprigX.y, sprigY.y), sampledDiffuseColor, diffuseColor.rgb * in.vColor.rgb);\n  sampledDiffuseColor = reed.texel;\n  ' : ''}diffuseColor *= vec4f(mix(sampledDiffuseColor.rgb, U.uTuftFill.rgb, U.uTuftFill.a), sampledDiffuseColor.a);${sprig || fern ? '' : `
+  // A white petal stands so far above the leaves round it that the film would keep nothing of it but its
+  // outline: its folds and veins are drawn deeper, the more so where it is pressed to its stalk.
+  let petal = smoothstep(0.24, 0.40, min(sampledDiffuseColor.r, min(sampledDiffuseColor.g, 1.12 * sampledDiffuseColor.b)));
+  diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, 0.70 * pow(max(sampledDiffuseColor.g, 0.50) / 0.66, 2.1), petal), diffuseColor.a);`}` : ''}
   diffuseColor *= in.vColor;${band ? BAND_COLOUR_WGSL : ''}
 ${morph ? `  // Evaluate fine venation only while resolvable. Measure the footprint
   // before branching so derivatives stay uniform at the leaf silhouette.
   let uv = in.vMapUv;
   let footprint = fwidth(uv);
-  ${patchWind ? `if (uv.y > 1.2) {
+  ${hand === 2 ? `if (uv.y > 6.25) {
+    // a branch of a head within reach, on its way to a strand of the near mesh
+    let t = (uv.y * 127.0 - 799.0) / 200.0; let show = -in.vFace.w; let spikes = silkSpikes(uv.x, t, in.vSide.w, footprint * vec2f(1.0, 0.635));
+    let old = silkHair(uv.x, t, footprint * vec2f(1.0, 0.635));
+    if (mix(old, spikes.x, show) < mix(scatterGrain(floor(in.position.xy) + vec2f(11.0, 43.0)), silkLot(uv.x, t, in.vSide.w), step(0.5, show))) { discard; }
+    let tone = mix(vec3f(0.98, 0.80, 0.62) * (0.70 + 0.55 * fract(in.vSide.w * 7.3)), vec3f(1.55, 1.52, 1.46), saturate(spikes.y * 2.5)) * (1.0 - 0.42 * spikes.z);
+    diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(mix(0.62, 1.22, smoothstep(0.0, 0.6, abs(uv.x)))), tone, show), diffuseColor.a);
+  } else ` : ''}${patchWind && hand !== 1 ? `if (uv.y > 1.2${hand ? ' && uv.y < 2.9' : ''}) {
     // a strand of a head: hairs off a thread, which is the darker for being thick. From farther
     // off it is soft at its edges: a few broad ones stand for all there, and would be a fork
     let whole = smoothstep(7.0, 12.0, in.vFogDepth);
     let hair = mix(silkHair(uv.x, (uv.y * 127.0 - select(199.0, 299.0, uv.y > 2.2)) / 50.0, footprint * vec2f(1.0, 2.54)), saturate(1.25 - 1.15 * abs(uv.x)), whole);
     if (hair < scatterGrain(floor(in.position.xy) + vec2f(11.0, 43.0))) { discard; }
     diffuseColor = vec4f(diffuseColor.rgb * mix(mix(0.62, 1.22, smoothstep(0.0, 0.6, abs(uv.x))), 1.0, whole), diffuseColor.a);
-  } else ` : ''}if (uv.y >= 0.0 && in.vFogDepth < 6.0) {
+  } else ` : ''}if (uv.y >= 0.0${hand ? ' && uv.y < 1.2' : ''} && in.vFogDepth < 6.0) {
     let x = abs(uv.x);
     let rib = 1.0 - smoothstep(0.015, 0.052 + footprint.x, x);
     let run = uv.y * 6.8 - x * (1.43 - 0.52 * uv.y) - x * x * 0.26;
@@ -605,7 +624,8 @@ ${sprig ? `  // Each leaf of the scan turns its own way and lets its own share t
     let tilt = tx * (slope.x * inverseSqrt(max(1e-22, dot(tx, tx)))) + ty * (slope.y * inverseSqrt(max(1e-22, dot(ty, ty))));
     normal = normalize(normal + hand * focus * (tilt - normal * dot(tilt, normal)));
     translucent += focus * (1.52 * leaf.b - leaf.a);
-  }` : ''}
+  }
+  if (reed.kind > 0) { normal = reedNormal(normal, reed, sprigPx, sprigPy); translucent *= reed.through; }` : ''}
   var material: LambertMaterial;
   let moisture = U.uFilm.x * (1.0 - smoothstep(22.0,180.0,in.vFogDepth));
   material.diffuseColor = diffuseColor.rgb * (1.0 - 0.28 * moisture);
@@ -636,7 +656,7 @@ ${sprig ? `  // Each leaf of the scan turns its own way and lets its own share t
     }
     RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
-  let iblIrradiance = vec3f(0.0);
+${hand ? '  let beside = reflectedLight.directDiffuse - material.diffuseColor * lights.directionalLights[0].color * (RECIPROCAL_PI * sunShadow * saturate(dot(normal, lights.directionalLights[0].direction)));\n' : ''}  let iblIrradiance = vec3f(0.0);
   var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
   for (var i = 0u; i < lights.numHemisphereLights; i++) {
     irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
@@ -661,7 +681,7 @@ ${card ? `  // A scan is the colour inside a leaf. Its skin turns back a few hun
     let sunVis = smoothstep(0.0003, 0.010, directLuma);
 ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight follows
     // canopy visibility even when the viewer is facing into the light.
-    let sssTint = diffuseColor.rgb * vec3f(1.27, 1.22, 0.68);
+    let sssTint = diffuseColor.rgb * ${sprig ? 'select(vec3f(1.27, 1.22, 0.68), vec3f(1.10, 1.05, 0.90), reed.kind == 3)' : fern ? 'vec3f(1.27, 1.22, 0.68)' : 'mix(vec3f(1.27, 1.22, 0.68), vec3f(0.95, 0.93, 0.80), petal)'};
     let through = (${sprig ? '0.2' : '0.13'} + 1.08 * backScatter) * tipW * mix(0.6, 1.0, sunVis)${fern ? ' * (1.0 - 0.72 * ridge)' : sprig ? ' * translucent' : ''};
     let localSun = (frame.viewMatrix * vec4f(U.uFoliageSunDir, 0.0)).xyz;
     let h = normalize(geometryViewDir + localSun + vec3f(0.00001));
@@ -686,7 +706,7 @@ ${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
     reflectedLight.directDiffuse += U.uFoliageSunRadiance * ((0.009 + 0.084 * moisture) * surface * glint * sunShadow);
     reflectedLight.indirectDiffuse += skyFill * (0.007 * surface * edge * edge);` : ''}
   }
-  ${lightIsolation}
+${hand ? HAND_FRAGMENT_WGSL : ''}  ${lightIsolation}
   let outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
   diffuseColor.a = 1.0;
   var fragColor = vec4f(outgoingLight, diffuseColor.a);
@@ -712,6 +732,9 @@ export function portScatter(material, beforeBind = null) {
   if (!material?.isMeshLambertMaterial) return material;
   const card = Boolean(material.map);
   const band = !card && Boolean(material.userData.swardBand);
+  // the leaves within reach: 1, or 2 where heads of silver grass are among them. Without
+  // those not a pixel of them is discarded, and what they hide is not shaded.
+  const hand = card ? 0 : material.userData.handBlades || 0;
   const morph = !card && material.userData.meadowMorph;
   // (a shrub wears the scanned sprigs of the trees: tree-atlas.js)
   const sprig = card && Boolean(material.map.userData.leafDetail);
@@ -757,7 +780,7 @@ export function portScatter(material, beforeBind = null) {
 
   material.userData.wgslWorld = {
     patchWind: material.userData.patchWind,
-    code: buildScatterWGSL(card, morph, Boolean(material.userData.fernEnd), material.userData.patchWind, sprig, false, band),
+    code: buildScatterWGSL(card, morph, Boolean(material.userData.fernEnd), material.userData.patchWind, sprig, false, band, hand),
     // Scanned understory uses one plant frame throughout a synchronous
     // cascade draw. Each slice still culls and binds its own instances.
     cascadeInvariant: card && Boolean(beforeBind),
@@ -766,8 +789,8 @@ export function portScatter(material, beforeBind = null) {
     uniforms,
     attributes: card
       ? [['position', 'vec3f'], ['normal', 'vec3f'], ['uv', 'vec2f'], ['color', 'vec3f']]
-      : [['position', 'vec3f'], ['normal', 'vec3f'], ['color', 'vec3f'],
-        ...(morph ? [['lodPosition', 'vec4f'], ['lodNormal', 'vec4f'], ['lodColor', 'vec3f']] : [])],
+      : [['position', 'vec3f'], ['normal', 'vec3f'], ['color', hand ? 'vec4f' : 'vec3f'],
+        ...(morph ? [['lodPosition', 'vec4f'], ['lodNormal', 'vec4f'], ['lodColor', 'vec3f']] : []), ...(hand ? HAND_ATTRIBUTES : [])],
     instanceVertex: 'vs',
     instanceColorVertex: 'vsColor',
     textures: card
