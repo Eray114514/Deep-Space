@@ -106,6 +106,10 @@ fn getPointLightInfo(pointLight: PointLight, geometryPosition: vec3f) -> Inciden
   light.visible = any(light.color != vec3f(0.0));
   return light;
 }
+// How much of a sun is still up over a place, by the sine of its height there. From
+// a ship miles up it shines on when it has long set for the land below.
+fn sunAbove(mu: f32) -> f32 { return smoothstep(-0.03, 0.012, mu); }
+fn sunsAbove(light: PointLight, mu: f32) -> f32 { return select(1.0, sunAbove(mu), dot(light.position, light.position) > 1e10); }
 fn getHemisphereLightIrradiance(hemiLight: HemisphereLight, normal: vec3f) -> vec3f {
   let dotNL = dot(normal, hemiLight.direction);
   let hemiDiffuseWeight = 0.5 * dotNL + 0.5;
