@@ -4,6 +4,35 @@ import { ChunkedLOD, gridTopology } from '../src/quadtree.js';
 import { StreamBuffers } from '../src/webgpu/world/stream-buffers.js';
 import { TerrainMorphAttribute, expandMorph } from '../src/terrain-morph.js';
 import { writeGridMorph } from '../src/webgpu/world/grid-morph.js';
+import { compactSurface, SurfaceStream } from '../src/terrain-vertices.js';
+import { vertexField } from '../src/webgpu/world/vertex-formats.js';
+
+// A worker tile may go cold and upload again before a child ever asks for
+// its CPU copy. The format lookup and uploads must leave the columns packed.
+for (const fixed of [0, 3, 10, 19]) {
+  const stride = 19, count = 33 * 37, bits = new Uint32Array(count * stride);
+  for (let i = 0; i < bits.length; i++) {
+    const c = i % stride;
+    bits[i] = c < fixed ? [0x80000000, 0x7f800001, 0x3f800000][c % 3] : Math.imul(i, 394253);
+  }
+  const mesh = { packed: new Float32Array(bits.buffer), stride, relativePositions: new Float32Array(3 * count), shadow: {} };
+  compactSurface(mesh);
+  if (!fixed) { assert.equal(mesh.packed.buffer, bits.buffer); continue; }
+  assert.equal(mesh.packed.length, (stride - fixed) * count + fixed);
+  const stream = new SurfaceStream(structuredClone(mesh));
+  const field = stream.field(3, 1);
+  assert.equal(vertexField(field, { type: 'float', width: 3 }, 2048).arrayStride, stride * 4);
+  const scratch = new Uint32Array(bits.length);
+  for (let i = 0; i < 2; i++) {
+    scratch.fill(0xdeadbeef);
+    assert.deepEqual(stream.expand(scratch), bits);
+    assert.equal(stream.mirror, undefined);
+  }
+  const retained = field.array;
+  assert.deepEqual(new Uint32Array(retained.buffer), bits);
+  assert.equal(stream.surfaceColumns, null);
+  assert.equal(field.array, retained);
+}
 
 // The compact representation must give exactly the same 32-bit endpoints
 // as a full grid, before and after a CPU reader holds on to its array.

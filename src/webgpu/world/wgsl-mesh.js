@@ -403,10 +403,9 @@ export class WgslWorldRenderer {
     this.colorLists = null;
   }
 
-  #bufferEntry(attribute, usage, mappedAtCreation = false) {
-    const array = attribute.array;
+  #bufferEntry(attribute, usage, mappedAtCreation = false, byteLength = attribute.array.byteLength) {
     let entry = this.buffers.get(attribute);
-    if (!entry || entry.byteLength !== array.byteLength || (entry.usage & usage) !== usage) {
+    if (!entry || entry.byteLength !== byteLength || (entry.usage & usage) !== usage) {
       // An instance can first be drawn directly, then join a visibility
       // pass. STORAGE cannot be added to a live vertex buffer. Preserve
       // existing usages and republish the whole CPU mirror on promotion.
@@ -415,11 +414,11 @@ export class WgslWorldRenderer {
         entry.buffer.destroy();
         entry.buffer = null; // invalidate any grid layouts that retained this binding
       }
-      const size = Math.max(4, Math.ceil(array.byteLength / 4) * 4);
+      const size = Math.max(4, Math.ceil(byteLength / 4) * 4);
       if (this.vegetation?.sources.has(attribute) || clusterInputs.has(attribute)) usage |= GPUBufferUsage.STORAGE;
       usage |= GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
       entry = { buffer: this.streamBuffers.allocate(attribute, { size, usage, mappedAtCreation }), usage, version: -1,
-        byteLength: array.byteLength, staged: 0, stagingVersion: -1 };
+        byteLength, staged: 0, stagingVersion: -1 };
       this.buffers.set(attribute, entry);
     }
     return entry;
@@ -444,13 +443,27 @@ export class WgslWorldRenderer {
   gridBuffer(layout, slot, source, usage) {
     const bindings = layout.gridBindings ??= [];
     const entry = bindings[slot];
-    if (entry?.buffer && entry.version === source.version && entry.array === source.array) {
+    if (entry?.buffer && entry.version === source.version && (source.surfaceColumns || entry.array === source.array)) {
       return entry.buffer;
     }
     return this.gpuBuffer(source, usage, bindings, slot);
   }
 
   gpuBuffer(attribute, usage, bindings, slot) {
+    if (attribute.surfaceColumns) {
+      const length = attribute.count * attribute.stride;
+      const entry = this.#bufferEntry(attribute, usage, false, length * 4);
+      if (entry.version !== attribute.version) {
+        // writeBuffer copies synchronously. A cold tile can repeat the
+        // upload without keeping its expanded material stream alive.
+        if (!(this.surfaceScratch?.length >= length)) this.surfaceScratch = new Uint32Array(length);
+        const words = attribute.expand(this.surfaceScratch.subarray(0, length));
+        this.#uploadRange(entry.buffer, words, 0, words.byteLength);
+        entry.version = attribute.version;
+      }
+      if (bindings) bindings[slot] = entry;
+      return entry.buffer;
+    }
     if (attribute.gridTopology && !attribute.version && attribute.array === attribute.gridTopology.array) {
       attribute = attribute.gridTopology;
       this.gridIndices.add(attribute);
