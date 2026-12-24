@@ -12,6 +12,7 @@ import { LiteCloudPass } from './cloud/lite-cloud-pass.js';
 import { AtmospherePass } from './atmosphere-pass-webgl.js';
 import { prewarmMultipleScatteringLut } from './atmosphere-multiple-scattering.js';
 import { TransitShader } from './transit-shader.js';
+import { shellShader } from './voyage-shell.js';
 import { PortalCompositePass } from './portal/portal-composite-pass.js';
 import { BlackHolePass } from './black-hole-pass.js';
 import { gradePass } from './halcyon/gfx/grade.js';
@@ -216,6 +217,19 @@ export class GameLegacyPipeline {
     this.composer.addPass(this.grade);
     if (temporalAA) this.setTemporalAAEnabled(true);
     renderer.info.autoReset = false;
+  }
+
+  /** The skin of bent space round the ship (src/voyage-shell.js): it bends the
+   *  finished picture, before the lens glow. */
+  setVoyageShell(shell) {
+    const material = new THREE.ShaderMaterial(shellShader(shell.uniforms));
+    material.depthTest = material.depthWrite = false;
+    // From the seat it runs ahead of the cabin instead.
+    for (const [when, next] of [['before', this.foregroundPass], ['after', this.bloom]]) {
+      const pass = this.voyage = new ShaderPass(material);
+      Object.defineProperty(pass, 'enabled', { get: () => shell[when], set() {} });
+      this.composer.insertPass(pass, this.composer.passes.indexOf(next));
+    }
   }
 
   setTemporalAAEnabled(enabled, { debugMode } = {}) {
@@ -678,6 +692,7 @@ export class GameLegacyPipeline {
       const smaaQuad = this.smaa?._fsQuad || this.smaa?.fsQuad;
       addQuadTo(group, seenHdr, gradeQuad);
       addQuadTo(group, seenHdr, warpQuad);
+      addQuadTo(group, seenHdr, this.voyage?._fsQuad || this.voyage?.fsQuad);
       addQuadTo(group, seenHdr, outputQuad);
       addQuadTo(group, seenHdr, this.blackHolePass?.quad);
       addQuadTo(group, seenHdr, this.portalComposite?.quad);

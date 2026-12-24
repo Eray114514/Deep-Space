@@ -1,6 +1,6 @@
 // Flight law of a voyage: every pair of bodies the game can offer, on the CPU.
 import assert from 'node:assert/strict';
-import { Quaternion, Vector3 } from 'three';
+import { BoxGeometry, Matrix4, Quaternion, Vector3 } from 'three';
 import { buildGalaxyCatalog } from '../src/galaxy-layout.js';
 import { generateSystemSpec, orbitalPosition, orientationAt } from '../src/astronomy.js';
 import { approachObstacles, revealOffset } from '../src/planet-approach.js';
@@ -9,6 +9,10 @@ import { makeRng } from '../src/rng.js';
 import { resolveRingSpec } from '../src/rings.js';
 import { applySystemBodyTuning } from '../src/world-config.js';
 import { VOYAGE, Voyage, planVoyage, sampleSpeed, steerHull } from '../src/voyage.js';
+import { hullField, shellSource, voyageWater } from '../src/voyage-shell.js';
+import { veilSource } from '../src/voyage-veil.js';
+import { wakeSource } from '../src/voyage-wake.js';
+import { toGLSL } from '../src/halcyon/ship/exhaust-shader.js';
 
 const catalog = buildGalaxyCatalog('MILKY-038');
 const stars = Array.isArray(catalog) ? catalog : Object.values(catalog).find(Array.isArray);
@@ -298,5 +302,20 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
   sail(HOME_SYSTEM_ID, 'planet-0', homeBodies.at(-1), { hours: 5, altitude: 3e6, bearing: dirs[0], leaveAt: 9 });
   const s = trips.map(t => t.seconds).sort((x, y) => x - y);
   console.log(trips.length + ' live voyages, seconds ' + [0, .5, .9, 1].map(f => s[Math.floor((s.length - 1) * f)].toFixed(1)).join(' / '));
+}
+// The skin's idea of the hull, the water it wears, and shaders that both renderers can read.
+{
+  const { image: { data, width, height, depth } } = hullField([{ geometry: new BoxGeometry(8, 4, 20), matrix: new Matrix4() }]);
+  const at = (x, y, z) => data[(Math.round((z + 25) * 2 - .5) * height + Math.round((y + 5) * 2 - .5)) * width + Math.round((x + 18) * 2 - .5)] / 25.5 - 2;
+  assert.deepEqual([width, height, depth], [72, 30, 96]);
+  for (const [x, y, z, want] of [[0, 0, 0, -1.7], [7.25, .25, .25, 3], [.25, 6.25, .25, 4], [.25, .25, -15.25, 5], [3, 1, 14.25, 4]]) {
+    assert.ok(Math.abs(at(x, y, z) - want) < .7, [x, y, z] + ' is ' + at(x, y, z).toFixed(2) + ' m off the hull, not ' + want);
+  }
+  for (const source of [veilSource, wakeSource, shellSource]) assert.ok(toGLSL(source).length > 1000);
+  // Light is gathered into threads, not made: the tile keeps its average.
+  const { data: tile } = voyageWater().image;
+  let light = 0, bright = 0;
+  for (let i = 0; i < tile.length; i += 4) { const x = 12 * (tile[i] / 255) ** 2; light += x; bright += x > 3; }
+  assert.ok(Math.abs(light / (tile.length / 4) - 1) < .2 && bright / (tile.length / 4) < .12, 'the water is flat or blown out');
 }
 console.log('Voyage flight law passed');
