@@ -36,7 +36,7 @@ import { GpuScatter, GpuFarFlora } from './vegetation/gpu-field.js';
 import { feedTextures } from './vegetation/texture-feed.js';
 import { updatePlantFootprints } from './vegetation/plant-footprints.js';
 import { createSurfaceWarmupScene } from './surface-warmup.js';
-import { compileRenderVariant, withSurfaceWarmupVariant } from './render-prewarm.js';
+import { compileRenderVariant, createCompileCamera, withSurfaceWarmupVariant } from './render-prewarm.js';
 import { compilePrograms } from './program-preparation.js';
 import { compileDestinationVariant, compileWorldPublicationVariant, worldPublicationRevision } from './destination-preparation.js';
 import { captureWorldPublication } from './world-publication.js';
@@ -1201,8 +1201,7 @@ function prewarmVoyageWake(isCurrent = () => !startupPrewarmExpired) {
   const signal = startupCompile.signal;
   void nodePipeline.prepare(() => {
     configureShipForegroundLightingLayers();
-    const { visible } = wake, view = camera.clone();
-    view.layers.set(SHIP_FOREGROUND_LAYER);
+    const { visible } = wake, view = createCompileCamera(camera, SHIP_FOREGROUND_LAYER);
     const target = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     wake.visible = true;
