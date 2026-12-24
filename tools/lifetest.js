@@ -1,3 +1,7 @@
+import { gunzipSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import { decodeBird } from '../src/life/feather-loader.js';
+import { Patches } from '../src/life/field.js';
 import assert from 'node:assert/strict';
 import { Vector3, Group, PerspectiveCamera, Quaternion } from 'three';
 import { birdModel, birds } from '../src/life/bird-model.js';
@@ -114,7 +118,36 @@ assert.equal(isolated.layers.birds.batch.filter(Boolean).length,1);
 assert.ok(isolated.layers.insects.adults[0] && !isolated.layers.insects.adults[1]);
 assert.ok(!isolated.layers.air.enabled.has('sand'));
 assert.ok(!isolated.night);
-assert.equal(lifeOptions('birds,insects,air,sky').size,22);
+assert.equal(lifeOptions('birds,insects,air,sky').size,23);
+assert.ok(lifeOptions(null).has('goose'));
+const goose = new PlanetLife(new Group(),'goose');
+assert.deepEqual(Object.keys(goose.layers), ['goose']);
+assert.equal(goose.root.children.length,0);
+let previousCount = 0;
+for (let lod=0; lod<3; lod++) {
+  const blob = gunzipSync(readFileSync(new URL('../assets/life/goose-'+lod+'.bin',import.meta.url)));
+  const mesh = decodeBird(blob.buffer.slice(blob.byteOffset,blob.byteOffset+blob.byteLength));
+  assert.ok(mesh.index.length>previousCount && mesh.index.length%3===0);
+  assert.ok(mesh.index.every(i=>i<mesh.position.length/3));
+  assert.ok(mesh.position.every(Number.isFinite));
+  assert.equal(mesh.surface.length*3,mesh.position.length*4);
+  let min = Infinity, max = -Infinity;
+  for (let j=0;j<mesh.position.length;j+=3) {
+    min = Math.min(min,mesh.position[j]);
+    max = Math.max(max,mesh.position[j]);
+  }
+  assert.ok(max-min>1.47 && max-min<1.63);
+  previousCount = mesh.index.length;
+}
+assert.throws(()=>decodeBird(new ArrayBuffer(16)));
+let probes = 0;
+const sites = new Patches('strand',17,51,(_,s)=>{ probes++; return s.key; });
+const state = { p, up: new Vector3(0,1,0) };
+sites.around(state);
+assert.ok(probes<=2);
+for (let j=0;j<40;j++) sites.around(state);
+const eager = new Patches('strand',17,51,(_,s)=>s.key);
+assert.deepEqual(sites.items.slice().sort(),eager.around({ ...state,capture:{} }).slice().sort());
 isolated.update(p,2,{temperatureK:298},1,eye,camera,ship,0,true,true);
 isolated.update(p,2,{storm:1},2,eye,camera,ship,0,true,true);
 const defaults = lifeOptions(null);
