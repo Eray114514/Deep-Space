@@ -22,6 +22,7 @@ struct DirectionalLightShadow {
 }
 struct PointLight {
   position: vec3f,
+  withSun: f32,      // of a second sun close by the first: how much of its light is told of in the first's, and has its shadows
   color: vec3f,
   distance: f32,
   decay: f32,

@@ -120,6 +120,7 @@ export class WorldLights {
         f[o + 4] = _c.r; f[o + 5] = _c.g; f[o + 6] = _c.b;
         f[o + 7] = light.distance;
         f[o + 8] = light.decay;
+        f[o + 3] = light.userData.withSun || 0;
         point++;
       } else if (light.isHemisphereLight) {
         if (hemi >= MAX_HEMISPHERE) { this.#overflow('hemisphere', hemi + 1, MAX_HEMISPHERE); continue; }
@@ -141,6 +142,13 @@ export class WorldLights {
       } else if (light.isSpotLight || light.isRectAreaLight || light.isLightProbe) {
         this.#overflow(light.type, 1, 0);
       }
+    }
+    // A sun that stands beside the first has no shadow map of its own. Told of by
+    // itself it lit the inside of every wood, and the back of every cliff.
+    for (let i = 0; i < point; i++) {
+      const o = (OFFSET.point + i * OFFSET.pointStride) / 4, d = OFFSET.directional / 4;
+      if (!this.sun) f[o + 3] = 0;
+      for (let c = 4; c < 7; c++) f[d + c] += f[o + c] * f[o + 3];
     }
     f[OFFSET.ambient / 4] = ambientR;
     f[OFFSET.ambient / 4 + 1] = ambientG;

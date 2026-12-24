@@ -9270,10 +9270,13 @@ function updateFrame(rafTs) {
         const starElev = localUp.dot(starDir);
         const horizVis = smoothstep(-0.02, 0.14, starElev);
         view.light.intensity *= horizVis * (1 - shadowBlend * 0.72);
+        // (one that stands close by the first is shaded by what shades that)
+        view.light.userData.withSun = shadowBlend * smoothstep(0.64, 0.87, starDir.dot(sunDirCam)) * smoothstep(0.02, 0.10, localUp.dot(sunDirCam));
       }
     }
     if (universe.fadingSystem) universe.fadingSystem.sunLight.intensity *= 1 - shadowBlend;
   } else {
+    for (const view of universe.system?.starViews || []) view.light.userData.withSun = 0;
     sunShadow.intensity = 0;
     sunShadow.shadow.autoUpdate = false;
     if (sunCascades) {
