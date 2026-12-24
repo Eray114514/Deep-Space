@@ -2727,7 +2727,9 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     // soil grain. Only the centre gets a deep contact shadow.
     if (contactShade > 0.0 || talus > 0.0) {
       let broken = saturate(contactShade * (0.45 + patchGrain * 0.8 + fineGrain * 0.4));
-      let shade = vec3f(0.38, 0.23, 0.18) * broken + vec3f(0.32) * broken * broken;
+      // (greener under a bush in the grass; bare rock and earth are only darker there, or they turn blue)
+      let turf = smoothstep(0.0, 0.16, (diffuseColor.g - diffuseColor.r) / max(diffuseColor.g, 0.001));
+      let shade = mix(vec3f(0.26, 0.26, 0.27), vec3f(0.38, 0.23, 0.18), turf) * broken + vec3f(0.32) * broken * broken;
       let stone = vec3f(1.26, 1.0, 0.76) * dot(diffuseColor.rgb, SCAN_LUMA);
       diffuseColor = vec4f(mix(diffuseColor.rgb, stone, .59*talus) * (1.0 - shade), diffuseColor.a);
     }

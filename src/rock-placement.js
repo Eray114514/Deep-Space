@@ -290,6 +290,8 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     const lean = SETTLE[role];
     const axis = new Vector3().copy(_up).lerp(_normal, lean).normalize();
     const tilt = Math.hypot(ex, ez) / reach;
+    // (loose stone does not stay on a slope steeper than it can lie on, though the cell about it be gentler)
+    if (TIP[role] && tilt > .72 + .18 * unit(laneSeed, 41)) return null;
     const [bed, deeper] = BED[role];
     const [least, most] = TIP[role] && role !== 'cobble' && SEAT[asset.id] || [bed, bed + deeper];
     let sink = (1 - lean) * tilt * footprint + (least + (most - least) * unit(laneSeed, 16)) * asset.about.size[1] * scale;
