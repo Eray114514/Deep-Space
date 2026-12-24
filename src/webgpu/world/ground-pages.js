@@ -7,7 +7,7 @@ import { LinearFilter, LinearMipmapLinearFilter, ClampToEdgeWrapping, Vector4 } 
 import { position } from '../../landform/lattice.js';
 import { AXES, FINER, JOINTS, LATE } from '../../landform/landform.js';
 import { GULLIES, LIST, MOST, NODE, REACH } from '../../landform/landform-wgsl.js';
-import { FIELD, GROUND_PASSES, MARKS, PAGE, RIM, RING, SLOT, TILES } from './ground-pages-wgsl.js';
+import { FIELD, GROUND_PASSES, JET, MARKS, PAGE, RIM, RING, SLOT, TILES } from './ground-pages-wgsl.js';
 
 const HALF_PI = Math.PI / 2;
 export const PAGE_BYTES = 1024, BATCH = 24;
@@ -208,8 +208,10 @@ export class GroundPages {
     // the cells of the coarser ones that those in turn spring from.
     const wide = 0.30 * land.n, tier = see > wide * FINER * FINER * LATE ? 1 : see > wide * FINER * LATE ? 0 : see > wide ? -1 : -2, listed = see > 4 * wide, stray = 340 / (HALF_PI * R), grid = [null, null, null];
     const lo = (v, m) => Math.floor(((v * PAGE - RIM - 1) / size - stray) * m) - 2, hi = (v, m) => Math.floor((((v + 1) * PAGE + RIM + 1) / size + stray) * m) + 3;
+    // (and by the sea those whose water is carried to it from a mouth miles off)
+    const off = !told && metres < 1500 ? Math.min(9, Math.ceil(1.6 * JET / (HALF_PI * R / land.n)) + 1) : 0;
     for (let k = tier; k >= -1; k--) {
-      const m = land.n * FINER ** (k + 1), finer = grid[k + 2], span = (v, q) => { let a = lo(v, m), b = hi(v, m); if (finer) { a = Math.min(a, Math.floor((finer[q] - 2) / FINER) - 2); b = Math.max(b, Math.floor((finer[q] + finer[q + 2] + 1) / FINER) + 3); } return [a, Math.min(MOST, b - a)]; };
+      const m = land.n * FINER ** (k + 1), finer = grid[k + 2], wider = k < 0 ? off : 0, span = (v, q) => { let a = lo(v, m) - wider, b = hi(v, m) + wider; if (finer) { a = Math.min(a, Math.floor((finer[q] - 2) / FINER) - 2); b = Math.max(b, Math.floor((finer[q] + finer[q + 2] + 1) / FINER) + 3); } return [a, Math.min(MOST, b - a)]; };
       const [a, w] = span(x, 0), [b, h] = span(y, 1); grid[k + 1] = [a, b, w, h];
     }
     I[o + 16] = face; I[o + 17] = Math.max(-1, tier); I[o + 18] = x * PAGE; I[o + 19] = y * PAGE; F[o + 20] = size; F[o + 21] = see; F[o + 22] = -(PAGE / 2 - 0.5) * step;

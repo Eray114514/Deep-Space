@@ -798,7 +798,7 @@ struct VOut {
     // geometric crest so the coverage, wet band and foam never collapse
     // to a ruler-straight material boundary.
     // (off the mouth of a river the sea is the river's: smooth, and thick with soil)
-    let fresh = shore.z; let silt = smoothstep(0.0, 0.42, fresh);
+    let fresh = shore.z; let silt = smoothstep(0.0, 0.95, fresh);
     // Waves run up a beach and break on it because the bed rises under them. On a
     // flat that falls a hand's breadth in a hundred metres they have died away
     // long since: clear water lies over the sand as still as a pool. beach: which
