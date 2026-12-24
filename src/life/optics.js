@@ -19,10 +19,11 @@ const optics = /* wgsl */`
 struct Optics {
   project:mat4x4f,
   star:vec4f, up:vec4f, east:vec4f, high:vec4f,
-  shadow:vec4f, intensity:vec4f, distance:vec4f,
+  shadow:vec4f, intensity:vec4f, distance:vec4f, jitter:vec4f,
 }
 @group(0) @binding(0) var<uniform> U:Optics;
 @group(0) @binding(1) var terrain:texture_depth_2d;
+@group(0) @binding(2) var clouds:texture_2d<f32>;
 struct Ray {
   @builtin(position) clip:vec4f,
   @location(0) ray:vec3f,
@@ -58,6 +59,11 @@ fn spectrum(x:f32)->vec3f {
   let day=smoothstep(-0.02,0.041,mu);
   let d=degrees(acos(clamp(dot(dir,U.star.xyz)*select(-1.0,1.0,i.kind==1u),-1.0,1.0)));
   let streak=0.82+0.12*sin(16.0*x+9.0*y+U.star.w)+0.06*cos(49.0*x-28.0*y+0.71*U.star.w);
+  let uv=i.clip.xy/vec2f(textureDimensions(terrain))-U.jitter.xy;
+  let size=vec2i(textureDimensions(clouds));
+  let trans=textureLoad(clouds,clamp(vec2i(uv*vec2f(size)),vec2i(0),size-1),0).a;
+  // A masked sample has negative alpha. There is no scattering surface there.
+  let deck=select(0.0,1.0-trans,trans>=0.0);
   var light=vec3f(0.0);
   var shade=0.0;
   if(i.kind==0u){
@@ -74,17 +80,18 @@ fn spectrum(x:f32)->vec3f {
     let dog=degrees(acos(clamp(dot(normalize(dir-U.up.xyz*mu),normalize(U.star.xyz-U.up.xyz*U.up.w)),-1.0,1.0)))-U.east.w;
     let core=vec3f(0.8,0.56,0.34)*gaussian(dog/0.85)+vec3f(0.6,0.72,0.86)*gaussian((dog-1.72)/2.86);
     let dots=core*gaussian((mu-U.up.w)/0.023)*(1.0-smoothstep(0.46,0.59,U.up.w));
-    light=day*ice*streak*(0.154*rim+0.59*dots)*(1.0-smoothstep(32.0,34.9,d));
+    light=day*ice*streak*(1.0-smoothstep(0.22,0.84,deck))*(0.102*rim+0.38*dots)*(1.0-smoothstep(32.0,34.9,d));
   } else {
     let v=d/U.high.w;
     let ring=spectrum((v-0.69)/0.48)+0.44*spectrum((v-1.49)/0.69)+0.14*spectrum((v-2.51)/0.75);
-    light=0.31*ring+vec3f(0.23)*gaussian(v*1.35);
+    let scatter=smoothstep(0.12,0.89,deck);
+    light=scatter*(0.195*ring+vec3f(0.09)*gaussian(v*1.35));
     let p=(dir*U.distance.z-U.shadow.xyz*U.distance.z);
     let plane=vec2f(dot(p,U.east.xyz),dot(p,U.high.xyz));
     let blur=U.distance.z*0.0039+1.65;
     let body=length(plane/(vec2f(4.0,14.0)+blur));
     let wings=length((plane-vec2f(0.0,-2.0))/(vec2f(14.0,3.8)+blur));
-    shade=U.shadow.w*0.76*gaussian(min(body,wings))*(1.0-smoothstep(6.7,8.35,d));
+    shade=scatter*U.shadow.w*0.76*gaussian(min(body,wings))*(1.0-smoothstep(6.7,8.35,d));
   }
   return vec4f(light,shade)*U.intensity[i.kind];
 }
@@ -92,7 +99,7 @@ fn spectrum(x:f32)->vec3f {
 
 export class Optics {
   constructor(scene) {
-    this.data = new Float32Array(44);
+    this.data = new Float32Array(48);
     this.active = 0;
     scene.userData.lifeOptics = this;
   }
@@ -165,7 +172,13 @@ export class Optics {
     if (!this.active || !this.f.root.visible || !depth) return;
     const { backend } = renderer, { device } = backend;
     const dst=backend.get(target.texture).texture, z=backend.get(depth).texture;
-    if (!dst || !z) return;
+    const passClouds = this.f.clouds;
+    const c = passClouds?.enabled && passClouds.activePlanet===this.f.p ? passClouds.compositeUniforms : null;
+    const t = c?.tCloud?.value;
+    const history = t && backend.get(t).texture;
+    if (!dst || !z || !history) return;
+    this.data[44] = c.uSceneJitterUv?.value.x ?? 0;
+    this.data[45] = c.uSceneJitterUv?.value.y ?? 0;
     if (this.device!==device || this.format!==dst.format) {
       this.buffer?.destroy();
       this.device=device;this.format=dst.format;
@@ -178,9 +191,16 @@ export class Optics {
     }
     if (this.depth!==z) {
       this.depth=z;
-      this.group=device.createBindGroup({layout:this.pipeline.getBindGroupLayout(0),entries:[
+      this.groups=new WeakMap();
+    }
+    // The resolved cloud target alternates between two textures on every frame.
+    let group=this.groups.get(history);
+    if (!group) {
+      group=device.createBindGroup({layout:this.pipeline.getBindGroupLayout(0),entries:[
         {binding:0,resource:{buffer:this.buffer}},{binding:1,resource:z.createView({aspect:'depth-only'})},
+        {binding:2,resource:history.createView()},
       ]});
+      this.groups.set(history,group);
     }
     toView.multiplyMatrices(camera.matrixWorldInverse,this.f.root.matrixWorld).setPosition(0,0,0);
     projection.multiplyMatrices(camera.projectionMatrix,toView).toArray(this.data);
@@ -188,7 +208,7 @@ export class Optics {
     const encoder=device.createCommandEncoder({label:'cloud optics'});
     const pass=encoder.beginRenderPass({colorAttachments:[{view:dst.createView(),loadOp:'load',storeOp:'store'}]});
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0,this.group);
+    pass.setBindGroup(0,group);
     for(let i=0;i<3;i++) if (this.active & (1<<i)) pass.draw(338,1,0,i);
     pass.end();
     device.queue.submit([encoder.finish()]);
