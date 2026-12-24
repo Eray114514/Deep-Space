@@ -24,7 +24,8 @@ import * as THREE from '../../vendor/three.core.js';
 import { hash3 } from './procgen/noise.js';
 import { LEAVES, LEAF_BLOCK, LEAF_BOUGHS, LEAF_CELL, LEAF_INSET, LEAF_SPRIGS } from './leaf-catalog.js';
 import { leafPictures } from './leaf-library.js';
-import { dropTexture, sendTexture, texturesFed } from './texture-feed.js';
+import { dropTexture, finishTexture, sendTexture, texturesFed } from './texture-feed.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 export const ATLAS_SIZE = 4096, ATLAS_TALL = 8192;   // texels across and down
 const CELL = LEAF_CELL;               // 512 px sprig and bough cells
@@ -493,7 +494,11 @@ export function createTreeAtlas(seed, styles, weights = []) {
       if (slopes) for (let y = 0; y < half; y++) detail.image.data.set(slopes.subarray(y * half * 4, (y + 1) * half * 4), ((slot * half + y) * half * LEAF_SPRIGS + k * half) * 4);
     });
     wear(slot, Boolean(pictures));
-  })));
+  }))).then(() => {
+    if (disposed || !webgpuPort('world-renderer')) return;
+    finishTexture(atlas);
+    finishTexture(detail);
+  });
   return atlas;
 }
 
