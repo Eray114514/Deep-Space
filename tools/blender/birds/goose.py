@@ -30,8 +30,9 @@ def muscles(x, y, z):
     cheek = ball(ax-.013, y-.048, z-.359, .019, .025, .039)
     brow = ball(ax-.018, y-.070+.28*(z-.351), z-.363, .0125, .012, .026)
     face = union(union(skull, cheek, .009), brow, .004)
-    head = union(face, dewlap, .008)
-    socket = ball(ax-.0335, y-EYE.y, z-EYE.z, .0057, .0083, .0094)
+    commissure = ball(ax-.011, y-.049+.14*(z-.392), z-.384, .0105, .006, .018)
+    head = union(union(face, dewlap, .008), commissure, .004)
+    socket = ball(ax-.0331, y-EYE.y, z-EYE.z, .0051, .006, .0076)
     head = -union(-head, socket, .002)
     return union(body, head, .012)
 
@@ -49,11 +50,11 @@ def down(p, n):
 
 def grow(s, p, n, col):
     x, y, z = p
-    if z > .29 and (z > .386 or (abs(z-EYE.z)<.011 and abs(y-EYE.y)<.009)):
+    if z > .29 and (z > .403 or (abs(z-EYE.z)<.011 and abs(y-EYE.y)<.009)):
         return
     flow = -Z + X*(x*1.7)
     if z > .31:
-        s.contour(p, n, flow-Y*.26, .006, .004, .00052, col)
+        s.contour(p, n, flow+Y*(.52 if y > .056 else -.12), .006, .0034, .00058, col)
     elif z > .135:
         s.contour(p, n, flow, .014, .007, .00075, col)
     else:
@@ -68,36 +69,59 @@ def head(s):
     for sign in (-1, 1):
         def sample(u, v):
             angle = (u-.5)*tau*.5
-            w = (.0172-.015*v+.0078*v*v)*sqrt(max(.001, 1-max(0, 6*v-5)**2))
+            w = (.0178-.0176*v+.0096*v*v)*sqrt(max(.001, 1-max(0, 6*v-5)**2))
             x = w*sin(angle)
-            z = .376+.069*v
+            z = .377+.074*v
             gap = .040+.0026*sin(v*4)+.003*max(0, 5*v-4)**2
-            h = (.032*(1-v)**3+.0095+.0024*sin(v*3)) if sign > 0 else .009*(1-v*.67)
+            h = (.0238*(1-v)**1.65+.0087+.0007*sin(v*3)) if sign > 0 else .0096*(1-v*.71)
             h *= sqrt(max(.003, 1-max(0, 12*v-11)**2))
             y = gap + sign*(h*cos(angle)+.00066)
             if sign > 0:
-                z += .001*v**3
-                y -= .003*v**7
-            c = V((225, 146, 41)) if sign > 0 else V((195, 106, 29))
+                z += .0015*v**3
+                y -= .0036*v**5
+            c = V((228, 166, 42)) if sign > 0 else V((171, 106, 39))
             n = V((sin(angle), cos(angle)*sign, .38*(1-v)**3+v**10)).normalized()
+            if sign > 0:
+                # The naris is an oblique recess in the upper mandible.
+                hole = ((v-.535)/.082)**2+((abs(u-.5)-.313-.21*(v-.535))/.045)**2
+                dimple = max(0,1-hole)**.65
+                x *= 1-.148*dimple
+                y -= .0013*dimple
+                c = c.lerp(V((77,29,9)),min(1,1.4*dimple))
+                c *= 1+.08*max(0,1.0-abs(hole-1.42))
             s.vertex(V((x, y, z)), n, c, 4, u, v)
-        s.patch((4, 8, 18)[s.lod], (5, 10, 23)[s.lod], sample)
+        s.patch((4, 12, 81 if sign>0 else 21)[s.lod], (5, 14, 72 if sign>0 else 24)[s.lod], sample)
     if not s.lod:
         return
     s.sphere((0, .041, .407), (.012, .0016, .034), INK, 5)
+    # The cornea is bounded by the palpebral fissure. The two lid margins
+    # taper into the canthi and the outer band falls into the orbital hollow.
     for side in (-1, 1):
-        for r, col in ((1.24, V((166, 87, 22))), (1, INK)):
-            s.sphere((side*(.0118+.0004/r), .052, .412), (.001, .00155*r, .0047*r), col, 5)
-        e = V((EYE.x*side, EYE.y, EYE.z))
-        s.sphere(e, (.0037, .00545, .00585), V((52, 33, 22)), 6, 20, 12)
-        s.sphere(e+side*.002*X, (.00185, .0034, .00345), V((10, 10, 9)), 6)
-        for lid in (-1, 1):
-            def curve(v):
-                return e+V((side*(.0011-.0006*v), lid*((.00405 if lid > 0 else .00455)*sqrt(max(0, 4*v*(1-v))))+.0006-.001*v, (v-.5)*.012))
-            s.tube(curve, lambda v: .0009, INK, 5, 13)
-            s.tube(lambda v: curve(v)+Y*(lid*.00141), lambda v: .00126, V((157, 145, 130)), 5, 13)
-        s.tube(lambda v: V((side*(.015-.006*v), .04+.0022*sin(v*4), .38+.061*v)),
-               lambda v: .00055, INK, 5, 18)
+        def rim(q, lid):
+            arch = max(0, 1-q*q)**.67
+            return V((side*(.0321-.00095*q-.0015*q*q),
+                      EYE.y+(.00405 if lid>0 else -.0038)*arch-.00112*q**3,
+                      EYE.z+.0057*q))
+
+        def cornea(u, v):
+            q, w = u*2-1, v*2-1
+            base = rim(q,-1).lerp(rim(q,1),v)
+            base.x += side*.00123*(1-q*q)*(1-w*w)
+            n = V((side,w*.72,q*.7+.14)).normalized()
+            s.vertex(base,n,V((30,21,15)),6,u,v)
+        s.patch(24,12,cornea)
+        for lid in (-1,1):
+            def lid_edge(u,v):
+                q = u*2-1
+                base = rim(q,lid)
+                thick = v*(.00085+.0015*(1-abs(q)))
+                base += V((side*(.00021-.0039*v*v), thick*lid, .0011*q*v))
+                n = V((side,(v-.16)*lid, q*.27)).normalized()
+                pigment = INK.lerp(V((168,132,72)),min(1,2.4*v))
+                s.vertex(base,n,pigment,5,u,v)
+            s.patch(24,5,lid_edge)
+        s.tube(lambda v: V((side*(.0152-.0066*v), .04+.0022*sin(v*4), .38+.061*v)),
+               lambda v: .00054, INK, 5, 18)
 
 
 def tail_and_feet(s):
@@ -213,7 +237,7 @@ def wing(s, side):
 
 
 def model(s):
-    s.mantle(muscles, (-.139, -.141, -.286), (.139, .154, .417), .0036, (325, 2350, 12800), down, grow)
+    s.mantle(muscles, (-.139, -.141, -.286), (.139, .154, .417), .00325, (325, 2350, 14700), down, grow)
     head(s)
     tail_and_feet(s)
     for side in (-1, 1):

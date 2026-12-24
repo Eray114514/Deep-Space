@@ -48,15 +48,15 @@ fn swivel(p: vec2f, a: f32) -> vec2f {
     let wrist = smoothstep(0.36,0.51,extent);
     let primary = select(0.0,1.0,tag==11.0);
     let outer = primary*detail.y*detail.y*detail.w/9.0;
-    let sweep = -recovery*(0.18*wrist+0.54*smoothstep(0.41,0.65,extent));
+    let sweep = -recovery*(0.164*wrist+0.50*smoothstep(0.41,0.65,extent));
     let finger = (0.007*drive-0.013*recovery+0.011*cos(phase))*(detail.w-5.0)*primary*detail.y*detail.y;
-    let swept = swivel(vec2f(extent-0.39,p.z-0.102),sweep+finger+beat*(0.195-0.359*cos(phase))*wrist);
+    let swept = swivel(vec2f(extent-0.39,p.z-0.102),sweep+finger+beat*(0.105-0.465*cos(phase))*wrist);
     var span = swept.x+0.39;
     p.z = swept.y+0.102-0.039*recovery*smoothstep(0.06,0.24,extent)*(1.0-wrist);
     let roll = 0.089+beat*(0.888*cos(phase-0.017)+0.035)-0.055*side*bank;
     let elbow = -0.07+beat*(0.111*sin(phase-0.52)+0.22*recovery);
     let hand = beat*(0.27*sin(phase-0.41)-0.68*recovery)+0.025;
-    let bend = beat*(0.19*drive-0.24*recovery+outer*0.065)+0.053;
+    let bend = beat*(0.16*drive-0.22*recovery+outer*0.065)+0.053;
     let twist = (0.147*drive+0.36*recovery-0.153*cos(phase))*beat*smoothstep(0.08,0.52,extent);
     let chord = swivel(vec2f(p.z-0.04,p.y-0.033),twist);
     var xy = vec2f(span,chord.y);
@@ -64,7 +64,7 @@ fn swivel(p: vec2f, a: f32) -> vec2f {
     xy = vec2f(0.396,0.0)+swivel(xy-vec2f(0.396,0.0),hand*smoothstep(0.356,0.431,span));
     xy = vec2f(0.216,0.0)+swivel(xy-vec2f(0.216,0.0),elbow*smoothstep(0.18,0.259,span));
     xy = vec2f(0.066,0.0)+swivel(xy-vec2f(0.066,0.0),roll);
-    let shoulder = beat*(0.012-0.014*cos(phase))*(1.0-smoothstep(0.068,0.28,extent));
+    let shoulder = beat*(0.017-0.019*cos(phase))*(1.0-smoothstep(0.068,0.28,extent));
     let weight = smoothstep(0.057,0.103,extent)*select(1.0,0.98,tag==15.0);
     p = mix(p,vec3f(side*xy.x,xy.y+0.033+shoulder,chord.x+0.04),weight);
     let ny = swivel(n.zy,twist);
@@ -78,7 +78,7 @@ fn swivel(p: vec2f, a: f32) -> vec2f {
     p = vec3f(head.x,p.y,head.y+0.274);
     n = vec3f(swivel(n.xz,yaw),n.y).xzy;
     p.y += pose.y*neck;
-    p.y += beat*(0.007-0.009*cos(phase))*smoothstep(0.0,0.073,p.y)
+    p.y += beat*(0.010-0.011*cos(phase))*smoothstep(0.0,0.073,p.y)
       *(1.0-smoothstep(0.032,0.176,abs(p.z-0.013)));
     if (tag==8.0) {
       p.x *= 1.0+abs(bank)*0.84+0.23*recovery;
@@ -110,6 +110,13 @@ fn noiseCell(p: vec2f) -> f32 {
   return fract((a.x+a.y)*a.z);
 }
 
+fn softGrain(v: vec2f) -> f32 {
+  let a = floor(v);
+  let t = smoothstep(vec2f(0.0),vec2f(1.0),fract(v));
+  let b = mix(noiseCell(a),noiseCell(a+vec2f(1.0,0.0)),t.x);
+  let c = mix(noiseCell(a+vec2f(0.0,1.0)),noiseCell(a+vec2f(1.0)),t.x);
+  return mix(b,c,t.y);
+}
 @fragment fn fs(i: BirdOut) -> @location(0) vec4f {
   let dither = fract(52.982 * fract(dot(floor(i.clip.xy),vec2f(0.06711056,0.00583715))));
   let fade = i.fade.y;
@@ -144,12 +151,12 @@ fn noiseCell(p: vec2f) -> f32 {
       color += vec3f(0.54,0.49,0.42)*rachis*(1.0-0.78*uv.y);
       color *= 0.84+0.106*edge+0.26*fine*close;
       color += vec3f(0.048,0.042,0.037)*(1.0-smoothstep(0.52,0.92,uv.y))*select(0.35,1.0,tag==11.0);
-      color *= select(1.0,0.61,reverse);
+      color *= select(0.82,0.51,reverse);
       transmit = 0.085+rim*0.25;
     } else {
       color *= 1.0+0.07*rachis;
       if (tag>=12.0 && tag<=15.0) {
-        color *= 0.77+0.19*smoothstep(0.52,0.94,uv.y)+0.147*rim+(0.21*rag+0.13*plume)*close;
+        color *= 0.75+0.24*smoothstep(0.52,0.94,uv.y)+0.147*rim+(0.21*rag+0.13*plume)*close;
       }
       transmit = 0.11+0.21*rim;
     }
@@ -170,25 +177,41 @@ fn noiseCell(p: vec2f) -> f32 {
       color = mix(color,vec3f(0.65,0.66,0.65),max(cheek,stripe*line));
       let dark = vec3f(0.015,0.013,0.014);
       let crown = 0.334+0.77*(0.041-h)+lateral*0.096;
-      let first = (1.0-smoothstep(0.0037,0.007,abs(z-crown)))*smoothstep(0.012,0.016,h);
-      let second = (1.0-smoothstep(0.003,0.007,abs(z-0.316+0.81*(h-0.021))))*smoothstep(0.0,0.005,h);
+      let first = (1.0-smoothstep(0.0043,0.0068+0.004*smoothstep(0.012,0.029,h),abs(z-crown)))*smoothstep(0.012,0.016,h);
+      let second = (1.0-smoothstep(0.0016,0.006+0.004*smoothstep(0.001,0.022,h),abs(z-0.316+0.81*(h-0.021))))*smoothstep(0.0,0.005,h);
       let nape = smoothstep(0.008,0.011,h+0.065*(0.315-z))*(1.0-smoothstep(0.299,0.314,z));
       let chin = (1.0-smoothstep(-0.024,-0.016,h+0.052*(0.28-z)))*(1.0-smoothstep(0.306,0.343,z));
       let black = max(max(first,second),max(chin,nape)*smoothstep(0.137,0.182,z));
-      color = mix(color,dark,black);
+      let lore = abs(h-0.014+0.21*(z-0.362));
+      let spot = softGrain(p.zy*559.0+vec2f(plume,rag)*0.41);
+      let flecks = (1.0-smoothstep(0.002,0.011,lore))*smoothstep(0.362,0.374,z)*
+        (1.0-smoothstep(0.381,0.402,z))*saturate(0.005+spot*0.96+plume*0.61+rag*0.63);
+      let orbit = length((p.yz-vec2f(0.063,0.362))*vec2f(149.0,126.0));
+      let orbital = 1.0-smoothstep(0.67,1.08+plume*0.21,orbit);
+      color = mix(color,dark,max(flecks,black));
+      let cheekShade = exp(-1480.0*dot(p.yz-vec2f(0.043,0.381),p.yz-vec2f(0.043,0.381)));
+      color *= vec3f(1.0)-cheekShade*vec3f(0.13,0.18,0.24);
+      color = mix(color,vec3f(0.095,0.061,0.028),orbital*0.89);
     } else {
       let flank = smoothstep(0.045,0.061,lateral)*(1.0-smoothstep(-0.127,-0.014,z))*smoothstep(-0.191,-0.146,z);
       let bar = sin(539.0*(z+p.y*0.36)+2.4*sin(221.0*z)+2.3*rag);
       color *= 1.0-(0.62+0.21*bar+0.27*rag)*flank;
-      let vent = (1.0-smoothstep(-0.151,-0.094,z))*smoothstep(-0.181,-0.163,z);
+      let vent = (1.0-smoothstep(-0.145,-0.086,z))*smoothstep(-0.181,-0.163,z);
       color *= 1.0-0.59*vent*smoothstep(0.038,0.051,lateral);
     }
     color *= 1.0+close*(0.19*rag+0.27*plume+0.037*sin(p.y*2400.0+4.0*sin(p.z*293.0)));
   }
   if (tag==4.0) {
-    color *= 0.87+0.14*uv.y+0.098*rag*close;
-    let nail = smoothstep(0.86,0.92,uv.y+0.18*abs(uv.x-0.5));
+    let seam = smoothstep(0.031,0.045,p.y);
+    color *= 0.74+0.19*uv.y+0.19*seam+(0.13*rag+0.067*plume)*close;
+    let rim = exp(-abs(p.y-0.044+0.094*(p.z-0.423))*1200.0);
+    color += vec3f(0.19,0.117,0.02)*rim;
+    let nail = smoothstep(0.895,0.93,uv.y+0.063*abs(uv.x-0.5)+0.011*rag);
     color = mix(color,vec3f(0.016,0.014,0.013),nail);
+  }
+  if (eye) {
+    let iris = length(vec2f(uv.x-0.52,uv.y-0.5)*vec2f(2.3,1.76));
+    color = mix(vec3f(0.003),color,smoothstep(0.55,0.73,iris));
   }
   var light = lights.ambientLightColor;
   for (var k=0u;k<lights.numHemisphereLights;k++) {
@@ -205,11 +228,11 @@ fn noiseCell(p: vec2f) -> f32 {
     let facing = dot(normal,sun.direction);
     light += shade*sun.color*(saturate(facing)+transmit*saturate(-facing));
     let h = saturate(dot(normal,normalize(view+sun.direction)));
-    specular += shade*sun.color*select(0.007*pow(h,14.0),0.78*pow(h,180.0),eye);
+    specular += shade*sun.color*select(select(0.007*pow(h,14.0),0.066*pow(h,34.0),tag==4.0),0.78*pow(h,180.0),eye);
   }
   if (eye) {
-    specular += vec3f(0.84)*exp(-108.0*dot(normal.xy-vec2f(0.3,0.35),normal.xy-vec2f(0.3,0.35))) +
-      vec3f(0.032,0.038,0.052)*smoothstep(0.16,0.52,normal.y);
+    specular += vec3f(0.35)*exp(-187.0*dot(normal.xy-vec2f(0.3,0.35),normal.xy-vec2f(0.3,0.35))) +
+      vec3f(0.011,0.015,0.022)*smoothstep(0.16,0.52,normal.y);
   }
   let axilla = (1.0-smoothstep(0.02,0.143,length(vec2f(abs(p.x)-0.073,p.z-0.023))))*
     (1.0-smoothstep(-0.016,0.052,p.y));
