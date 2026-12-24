@@ -193,26 +193,49 @@ fn grain(p: vec2f) -> f32 {
   let species = i32(U.head.w);
   if (tag==1.0 && species!=0) {
     let dp = i.local-U.head.xyz;
-    let rag = 0.0014*grain(floor(uv*vec2f(370.0,120.0)));
+    let tiny = grain(floor(uv*vec2f(370.0,120.0)));
+    let tuft = sin(uv.x*263.89+0.77*sin(uv.y*42.0));
+    let rag = (tiny-0.5)*0.0031+0.0007*tuft;
+    let side = abs(dp.x);
+    let sheen = pow(1.0-saturate(dot(normal,view)),1.5);
+    let h = dp.y + rag;
     if (species==1) {
-      if (i.local.y>0.013+rag || uv.y>0.56) { color=vec3f(0.016,0.036,0.082); }
-      if (dp.z>0.009 && dp.y<0.003 && dp.y> -0.062) { color=vec3f(0.42,0.084,0.027); }
+      if (i.local.y>0.013+rag || uv.y>0.56) {
+        color=mix(vec3f(0.009,0.016,0.043),vec3f(0.017,0.083,0.161),0.17+sheen*0.83);
+      }
+      if (dp.z>0.004+0.32*side && h<0.002 && h> -0.051+0.29*side) { color=vec3f(0.34,0.071,0.028); }
+      if (dp.z>0.031+rag && h>0.009 && h<0.033) { color=vec3f(0.27,0.06,0.027); }
     } else if (species==2) {
-      let gold = smoothstep(0.48,0.76,uv.y)*(1.0-smoothstep(0.0,0.035,dp.z));
-      color=mix(color,vec3f(0.36,0.19,0.066),gold);
-      color*=0.69+0.38*grain(floor(uv*vec2f(93.0,17.0)));
+      let plumes = fract(uv.x*49.0+0.44*sin(uv.y*16.0))-0.5;
+      let plume = fract(uv.y*21.0-1.6*plumes*plumes+0.018*barb);
+      let gold = smoothstep(0.42,0.74,uv.y+0.075*plume)*(1.0-smoothstep(-0.027,0.015,dp.z+rag));
+      color=mix(vec3f(0.068,0.037,0.022),vec3f(0.36,0.182,0.065),gold);
+      color*=0.74+0.09*tuft+0.20*plume+0.24*tiny+0.093*grain(floor(uv*vec2f(114.0,33.0)));
+      if (dp.z>0.02 && h<0.027 && h> -0.017) {color*=0.42;}
     } else if (species==3) {
       color=mix(color,vec3f(0.155,0.045,0.018),smoothstep(0.036,0.123,i.local.z));
       if (uv.y>0.565+rag) { color=vec3f(0.82); }
       if (uv.y>0.591+rag) { color=mix(vec3f(0.002,0.025,0.014),vec3f(0.011,0.133,0.086),1.0-abs(dot(normal,view))); }
-      color*=0.94+0.06*cos(uv.y*970.0+sin(uv.x*181.0));
+      let flank = (1.0-smoothstep(0.016,0.134,i.local.z))*(1.0-smoothstep(0.51,0.62,uv.y));
+      color *= 1.0+flank*close*0.28*sin(uv.y*840.0+3.1*sin(uv.x*145.0)+0.87*sin(uv.x*334.0));
+      if (i.local.z< -0.189+rag) { color=mix(color,vec3f(0.017,0.018,0.016),smoothstep(0.189,0.226,-i.local.z)); }
     } else {
       if (i.local.z<0.061 && i.local.y>0.012) { color=vec3f(0.204,0.229,0.072); }
-      if (uv.y>0.54) { color=vec3f(0.015,0.024,0.047); }
-      if (uv.y>0.62 && dp.y> -0.052 && dp.z> -0.048) { color=vec3f(0.79,0.806,0.74); }
-      if (abs(dp.y-0.013-dp.z*0.135)<0.007+rag+0.002*cos(uv.x*38.0) && dp.z> -0.075) { color=vec3f(0.009,0.015,0.032); }
-      if (dp.y>0.043+rag+0.10*dp.z) { color=vec3f(0.042,0.154,0.371); }
+      let mask = vec3f(0.009,0.015,0.032);
+      if (uv.y>0.54+rag) { color=mask; }
+      let cheek = length(vec2f((dp.z-0.011)*14.6,(h-0.002)*21.6));
+      color=mix(color,vec3f(0.81,0.827,0.75),1.0-smoothstep(0.958,1.022,cheek));
+      let line = abs(h-0.011-0.12*dp.z+3.7*dp.z*dp.z);
+      let stripe = 0.009-0.061*dp.z;
+      if (uv.y>0.60 && dp.z> -0.077) {color=mix(color,mask,1.0-smoothstep(stripe-0.002,stripe+0.002,line));}
+      let cap = smoothstep(0.039,0.044,h-4.1*dp.z*dp.z);
+      color=mix(color,vec3f(0.038,0.128,0.29)+sheen*vec3f(0.012,0.068,0.099),cap);
     }
+    color*=1.0+close*(0.17*(tiny-0.5)+0.052*tuft+0.045*barb);
+  }
+  if (species==2 && (tag==3.0 || tag==4.0)) {
+    let cere = (1.0-smoothstep(0.046,0.061,i.local.z))*(1.0-smoothstep(0.011,0.018,abs(i.local.y)));
+    color=mix(color*(1.0-0.71*uv.y),vec3f(0.77,0.382,0.032),cere);
   }
   if (species==0 && tag==4.0) {
     let spot=length((i.local.yz-vec2f(-0.016,0.104))*vec2f(138.0,107.0));
@@ -221,7 +244,10 @@ fn grain(p: vec2f) -> f32 {
   if (tag>=8.0 && tag<14.0) {
     color*=0.91+0.09*cos(i.local.y*1670.0)+0.104*grain(floor(i.local.yz*1210.0));
   }
-  if (species==4 && tag==19.0 && uv.y>0.85) { color=vec3f(0.76); }
+  if (species==4 && tag==19.0 && uv.y>0.93) {color=mix(color,vec3f(0.76),smoothstep(0.93,0.98,uv.y));}
+  if (species==3 && (tag==21.0 || tag==20.0)) {
+    color*=1.0+0.14*close*sin(3400.0*i.local.z+2.6*sin(i.local.x*310.0));
+  }
   if (species==3 && tag>=3.0 && tag<=4.0 && uv.y>0.9) { color=vec3f(0.048,0.031,0.024); }
   if (tag==20.0) {
     let featherCell = vec2f(uv.x*10.0,uv.y*8.0);
