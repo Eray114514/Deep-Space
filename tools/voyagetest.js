@@ -148,6 +148,15 @@ function fly(dt, { leaveAt = Infinity, from = 2500000 + 9e6, ready = () => true 
   }
   return { v, log, nav, target };
 }
+{
+  // The planet is a point, then it is there: most of its size comes in the last two seconds.
+  const { log } = fly(1 / 60), end = log.at(-1), size = left => end.range / log.findLast(l => l.time <= end.time - left).range;
+  const sizes = [6, 4, 3, 2, 1, .5].map(size), rate = sizes.slice(1).map((x, i) => Math.log(x / sizes[i]));
+  assert.ok(sizes[2] < .2 && sizes[3] < .35 && sizes[4] > .4, 'comes up late and fast ' + sizes.map(x => x.toFixed(2)));
+  assert.ok(rate[3] > 1.4 * rate[2], 'faster and faster ' + rate.map(x => x.toFixed(2)));
+  const go = log.find(l => l.flare > 0);
+  assert.ok(end.time - go.time > .8 && end.time - go.time < 1.6, 'lets go as the brakes bite ' + (end.time - go.time));
+}
 const ends = [];
 for (const dt of [1 / 144, 1 / 60, 1 / 20]) {
   const { v, log } = fly(dt);
