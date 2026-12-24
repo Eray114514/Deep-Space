@@ -85,6 +85,12 @@ class ShadowSlice {
     this.frustum.setFromProjectionMatrix(_projView, THREE.WebGLCoordinateSystem);
   }
 
+  // An inactive layer still owns its light basis, but its depth has been
+  // replaced. Its draw list can otherwise pin an entire previous landing.
+  releaseCasters() {
+    this.casters.length = this.ground.length = this.terrainVersions.length = 0;
+  }
+
   /**
    * Casters for this frame: visible, castShadow, on a main-camera layer (as
    * WebGLShadowMap tests them), WGSL world material, inside the shadow frustum.
@@ -444,7 +450,11 @@ export class WorldShadow extends ShadowSlice {
       if (slice.fade < 1) this.keepFormer(i, context, light, candidates, render);
       this.stats.cascades[i] = slice.stats;
     }
-    if (this.cascades[this.count]) this.cascades[this.count].weight = 0;
+    for (let i = this.count; i < this.cascades.length; i++) {
+      this.cascades[i].weight = 0;
+      this.cascades[i].releaseCasters();
+      this.formers[i]?.releaseCasters();
+    }
     this.hull = null;
     if (context.hull) {
       const slice = this.hull = this.hullSlice ??= new HullSlice();
@@ -462,6 +472,11 @@ export class WorldShadow extends ShadowSlice {
   }
 
   attachment(light) {
+    if (this.count) {
+      for (const slice of this.cascades) slice.releaseCasters();
+      for (const former of this.formers) former?.releaseCasters();
+      this.contact?.releaseCasters();
+    }
     this.count = 0;
     this.allocate(light.shadow.mapSize.x, light.shadow.mapSize.y, 1);
     return this.targets[0];
