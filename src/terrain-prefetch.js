@@ -323,7 +323,7 @@ export class TerrainPrefetch {
     this.mesh(lanes);
     // What the workers sample themselves takes ten times a mesh. It keeps to one lane
     // while the ground waits for those.
-    const samplers = this.behind && [...this.jobs.values()].some(job => job.told || job.square) ? 1 : lanes;
+    const samplers = !this.opening && this.behind && [...this.jobs.values()].some(job => job.told || job.square) ? 1 : lanes;
     try {
       // Worker results can wait a full frame for the main thread. While the
       // queue is long keep one successor in the FIFO of each land lane,
@@ -345,7 +345,9 @@ export class TerrainPrefetch {
         for (const node of queue) {
           // A yielded foreground job still owns its node, including
           // when a worker callback pumps between two animation frames.
-          if (node === current || node.building || !node.lod.focused) continue;
+          if (node === current || node.building || (!node.lod.focused && !this.opening)) continue;
+          // A forecast child has no parent vertices to morph from yet.
+          if (this.opening && node.parent && !node.parent.mesh) continue;
           if (second && node.lod !== slot.busy.node.lod) continue;
           const cached = this.jobs.get(node);
           // The card's, told already or about to be asked of it

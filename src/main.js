@@ -1578,7 +1578,18 @@ let universe = createUniverse(SEED, { deferSecondaryHomeBodies: true });
 // The ship is fetched while the land of the home system is being solved.
 const shipAssets = Promise.all([loadShipModel(), loadShipProbes(renderer)]);
 shipAssets.catch(() => {});
-await universe.buildHome();
+// Give the compositor and terrain workers a turn even when a busy graphics
+// queue is holding up animation frames.
+const yieldOpening = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
+const parallelOpening = !!renderer.isWebGPURenderer && !QUALITY_LOW;
+async function buildOpeningRoots() {
+  while (pendingChunks()) {
+    if (flushChunkQueue(12, true)) await yieldOpening();
+    else await new Promise(resolve => setTimeout(resolve, 4));
+  }
+}
+await universe.buildHome({ deferRoots: parallelOpening });
+const firstRoots = parallelOpening ? buildOpeningRoots() : null;
 universe.timeHours = celestialClock.hours;
 universe.system.updateCelestial(celestialClock.hours);
 const sceneRadiance = new SceneRadianceState(renderer, scene, universe, {
@@ -9170,7 +9181,7 @@ function updateFrame(rafTs) {
   const groundLodCatchup = nearTerrain && nearest?.lod && nearestAlt - descentLead < 2500
     && nearest.lod.groundLodDeficit > 0;
   const terrainBuildMs=debugBuildBudgetMs || (!loadingCleared
-    ? QUALITY_LOW ? 5.5 : 110
+    ? QUALITY_LOW ? 5.5 : parallelOpening ? 24 : 110
     // Prepared meshes need only bounds and publication. Leave room for
     // newly visible GPU buffers, instead of spending the old noise budget.
     : heavySurfaceBacklog && nearest.lod.parallelSampling ? (groundLodCatchup ? 6 : 4.2)
@@ -9397,7 +9408,8 @@ function updateFrame(rafTs) {
   // High-tier devices can spend a larger slice while the loading mask is up;
   // this finishes the same final orbit mesh sooner instead of deferring work
   // into playable frames. Keep the low tier conservative for integrated GPUs.
-  const built = sceneBuildBudget.run('terrain',terrainBuildMs,flushChunkQueue);
+  const built = sceneBuildBudget.run('terrain',terrainBuildMs,
+    !loadingCleared && parallelOpening ? ms => flushChunkQueue(ms, true) : flushChunkQueue);
   if (built > 0) lastBuildFrame = frameNo;
 
   ship.updateInterior(paused ? 0 : dt, shipView, ship.telemetry);
@@ -10555,9 +10567,15 @@ function updateFrame(rafTs) {
 // topologies exist, compute full-system stellarOccluders from ephemeris frames
 // so STELLAR_UNION_OCCLUSION matches the built system, then kick off all async
 // ANGLE C++ FXC shader compiles BEFORE building the remaining secondary bodies!
-while (universe.system && !universe.system.built && universe.system.planets.length < 3) {
-  universe.system.buildNext();
+if (parallelOpening) {
+  await firstRoots;
+  await universe.system.landSolved();
 }
+while (universe.system && !universe.system.built && universe.system.planets.length < 3) {
+  universe.system.buildNext({ deferRoots: parallelOpening });
+  if (parallelOpening) await yieldOpening();
+}
+if (parallelOpening) await buildOpeningRoots();
 for (let i = 1; i < (universe.system?.planets?.length || 0); i++) {
   universe.system.planets[i].deferWeatherStream = true;
 }
@@ -10667,9 +10685,10 @@ for (let pump = 0; pump < 24 && nodePipeline.preparations?.hasQueued; pump++) {
   nodePipeline.preparations.submit?.();
 }
 while (universe.system && !universe.system.built) {
-  universe.system.buildNext();
+  universe.system.buildNext({ deferRoots: parallelOpening });
   const latest = universe.system.planets.at(-1);
   if (latest && latest !== bootstrapSurfacePlanet) latest.deferWeatherStream = true;
+  if (parallelOpening) await yieldOpening();
 }
 wireUniverse(universe);
 startupWarmStartedAt = performance.now();
