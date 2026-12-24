@@ -16,7 +16,7 @@ const ui = new UI({ galaxyName: '银河系' });
 ui.setGraphicsSettings(resolveGraphicsSettings({}), QUALITY_PROFILES.ultra,
   { gpu: '示例显卡', recommendedQuality: 'ultra', actualBackend: 'webgpu' });
 
-const DOSSIER = { catalog: 'MW-0038', name: '示例行星', system: '示例星系 · G 型主序星', type: '繁茂类地',
+const DOSSIER = { catalog: 'MW-0038', name: '示例行星', system: '示例星系', type: '繁茂类地',
   gravity: '0.98 g', temperature: '17 °C', atmosphere: '氮氧 · 可呼吸', moons: '2' };
 
 // Flight readings keep coming, as they do in play, so the instruments draw.
@@ -38,6 +38,9 @@ const CRUISE = { speed: 420, pulseFuel: 96, shield: 88, hull: 100, gun: 70 };
 function hero() {
   ui.showHero(true);
   ui.setHeroDossier(DOSSIER);
+  // As main.js does when the title backdrop is the home port: the small card.
+  $('hero-dossier').classList.add('orbital');
+  $('hero-dossier').querySelector('.hero-port').hidden = false;
 }
 
 function pause() {
