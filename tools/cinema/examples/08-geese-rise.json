@@ -1,0 +1,53 @@
+{
+  "seed": "08-geese-rise",
+  "output": {
+    "width": 2560,
+    "height": 1440,
+    "fps": 24,
+    "quality": "ultra",
+    "warmup": 32
+  },
+  "shots": [
+    {
+      "duration": 9,
+      "planet": 0,
+      "dir": [0.015970312453865338, -0.7530611710232398, 0.6577566585122745],
+      "weather": "clear",
+      "rate": 1,
+      "above": "plane",
+      "relative": "flock",
+      "look": "flock",
+      "sun": 19,
+      "phase": "morning",
+      "camera": [
+        {
+          "t": 0,
+          "pos": [-8, 2.1, 7],
+          "pitch": -3,
+          "mm": 23
+        },
+        {
+          "t": 4,
+          "pos": [-7, 7.8, 11],
+          "pitch": -10,
+          "mm": 20
+        },
+        {
+          "t": 9,
+          "pos": [-2.7, 21, 18],
+          "pitch": -25,
+          "mm": 15
+        }
+      ],
+      "flock": {
+        "species": "goose",
+        "speed": 17.1,
+        "count": 17,
+        "formation": "uneven",
+        "seed": "silver",
+        "start": [308, 193, 201],
+        "heading": 216
+      }
+    }
+  ]
+}

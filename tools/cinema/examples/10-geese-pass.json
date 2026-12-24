@@ -1,0 +1,83 @@
+{
+  "seed": "10-geese-pass",
+  "output": {
+    "width": 2560,
+    "height": 1440,
+    "fps": 24,
+    "quality": "ultra",
+    "warmup": 32
+  },
+  "shots": [
+    {
+      "duration": 8,
+      "planet": 0,
+      "dir": [0.015970312453865338, -0.7530611710232398, 0.6577566585122745],
+      "weather": "clear",
+      "rate": 1,
+      "above": "plane",
+      "relative": "surface",
+      "look": "angles",
+      "sun": 22,
+      "phase": "evening",
+      "camera": [
+        {
+          "t": 0,
+          "pos": [-165, 67.26, 136],
+          "pitch": 17,
+          "mm": 45
+        },
+        {
+          "t": 2.5,
+          "pos": [-165, 67.26, 136],
+          "pitch": 21,
+          "mm": 43
+        },
+        {
+          "t": 4,
+          "pos": [-165, 67.26, 136],
+          "pitch": 34.4,
+          "mm": 31
+        },
+        {
+          "t": 5,
+          "pos": [-165, 67.26, 136],
+          "pitch": 50.6,
+          "mm": 21
+        },
+        {
+          "t": 6,
+          "pos": [-165, 67.26, 136],
+          "pitch": 78,
+          "mm": 16
+        },
+        {
+          "t": 6.68,
+          "pos": [-165, 67.26, 136],
+          "pitch": 101.3,
+          "mm": 16
+        },
+        {
+          "t": 7.4,
+          "pos": [-165, 67.26, 136],
+          "pitch": 120.8,
+          "mm": 19
+        },
+        {
+          "t": 8,
+          "pos": [-165, 67.26, 136],
+          "pitch": 134,
+          "mm": 25
+        }
+      ],
+      "flock": {
+        "species": "goose",
+        "speed": 17.1,
+        "count": 19,
+        "formation": "v",
+        "seed": "crest",
+        "start": [-163, 93.23, 230],
+        "heading": 180
+      }
+    }
+  ]
+}
