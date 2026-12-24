@@ -151,14 +151,14 @@ fn reliefAt(q: vec3f, width: f32) -> ReliefPlace {
   return place;
 }
 
-// How much of the light of a star passes over the clouds to a place, and how much of
-// the sky the clouds round about leave open there.
-fn reliefLit(q: vec3f, star: vec3f, second: f32, width: f32, ahead: f32) -> vec2f {
+// How much of the light of a star passes over the clouds to a place, how much of the sky
+// the clouds round about leave open there, and what a shield above lets through of both.
+fn reliefLit(q: vec3f, star: vec3f, second: f32, width: f32, ahead: f32) -> vec3f {
   let v = q + star * ahead;
   let r = length(v);
   let u = v / r;
   let spot = reliefSpot(u, width);
-  if (spot.ring < 0) { return vec2f(1.0); }
+  if (spot.ring < 0) { return vec3f(1.0); }
   let line = reliefShared(tReliefSun, spot, u, vec3f(0.0));
   let soft = 90.0 + 0.22 * reliefCharts[spot.ring].cell;
   let h = length(q) - U.uShellBase;
@@ -174,7 +174,7 @@ fn reliefLit(q: vec3f, star: vec3f, second: f32, width: f32, ahead: f32) -> vec2
     let place = reliefSpot(normalize(above), width);
     if (place.ring >= 0) { thin = shaded * reliefTexel(tReliefVeil, place.ring, place.cells).x / max(high, 0.25); }
   }
-  return vec2f(smoothstep(-soft, soft, r - U.uShellBase - mix(line.x, line.y, second)) * max(0.0, 1.0 - thin / 90.0), exp(-over / 1900.0));
+  return vec3f(smoothstep(-soft, soft, r - U.uShellBase - mix(line.x, line.y, second)), exp(-over / 1900.0), 1.0 / (1.0 + 0.073 * thin));
 }
 
 // Cosine between the face of a cloud and the way to a star. here: the field there.
@@ -197,15 +197,48 @@ fn sheetTurn(q: vec3f, star: vec3f, w: Column, width: f32) -> f32 {
   let high = max(dot(up, star), 0.0);
   let level = star - up * dot(up, star);
   let run = max(length(level), 0.05);
-  let pace = max(2600.0, 3.0 * width);
+  // The top of a storm is known by its shape, down to its smaller heads.
+  let storm = stormShare(w);
+  let pace = mix(max(2600.0, 3.0 * width), max(mix(700.0, 500.0, gTufts), 1.4 * width), storm);
   let step = max(420.0, 1.1 * width);
-  let swell = (veilAt(q + level * (pace / run), width).y - veilAt(q, width).y) / pace;
+  let here = veilAt(q, width).y;
+  let swell = (veilAt(q + level * (pace / run), width).y - here) / pace;
   let ripple = (reliefFolds(q + level * (step / run), width) - reliefFolds(q, width)) / step;
   // Under a high star the light goes round in the hollows more than the plain slope
   // tells. Without that a wide shield would be one even white.
-  let depth = 1.0 + 2.0 * shieldShare(w) * smoothstep(0.25, 0.8, high);
-  let slope = clamp(depth * (swell + mix(0.55, 0.14 + 0.26 * gTufts, shieldShare(w)) * ripple), -0.6, 0.6);
-  return clamp(0.5 + 0.5 * (high - slope * run) / max(high, 0.14), 0.25, 1.6);
+  let depth = 1.0 + 2.0 * shieldShare(w) * (1.0 - storm) * smoothstep(0.25, 0.8, high);
+  let most = mix(0.6, 1.6, storm);
+  let slope = clamp(mix(depth, mix(2.6, 1.3, gTufts), storm) * (swell + mix(0.55, 0.14 + 0.26 * gTufts, shieldShare(w)) * (1.0 - storm) * ripple), -most, most);
+  let turned = clamp(0.5 + 0.5 * (high - slope * run) / max(high, 0.14), 0.25, 1.6);
+  if (storm <= 0.0) { return turned; }
+  // Its heads throw their shadows across it.
+  let away = vec2f(max(2600.0, 3.0 * pace), max(7000.0, 7.0 * pace));
+  let over = vec2f(veilAt(q + level * (away.x / run), width).y, veilAt(q + level * (away.y / run), width).y) - here - away * (high / run);
+  let shade = smoothstep(vec2f(-40.0), vec2f(260.0, 420.0), over);
+  let face = max(0.0, high - slope * run) / sqrt(1.0 + slope * slope);
+  // It is of ice and thin for its width. The light comes through to its far side, and from
+  // afar none of it is dark but where a tower stands in the way.
+  let wide = smoothstep(200.0, 700.0, width);
+  let lit = mix(turned, clamp((0.12 * high + 0.88 * face) / max(high, 0.14), mix(0.1, 0.5, wide), 2.0) * (1.0 - mix(0.75, 0.4, wide) * max(shade.x, shade.y)), storm);
+  // The charts are too coarse for the single heads that break through it.
+  let single = storm * smoothstep(0.03, 0.3, gTufts) * (1.0 - smoothstep(200.0, 420.0, width));
+  if (single <= 0.0) { return lit; }
+  let tropo = U.uShellDepth / 11000.0;
+  let near = max(380.0, 1.2 * width);
+  let top = shieldAt(q, w, width).crest;
+  let next = (shieldAt(q + level * (near / run), w, width).crest - top) * tropo / near;
+  let tilt = clamp(1.25 * next, -1.8, 1.8);
+  let far = vec2f(3.0, 7.0) * near;
+  let stands = (vec2f(shieldAt(q + level * (far.x / run), w, width).crest, shieldAt(q + level * (far.y / run), w, width).crest) - top) * tropo - far * (high / run);
+  let dark = smoothstep(vec2f(-60.0), vec2f(180.0, 260.0), stands);
+  return mix(lit, clamp((0.18 * high + 0.82 * max(0.0, high - tilt * run) / sqrt(1.0 + tilt * tilt)) / max(high, 0.14), 0.12, 2.0) * (1.0 - 0.6 * max(dark.x, dark.y)), single);
+}
+// A shield lies flat and has less of the light than the sides of a heap. The light that
+// went astray in it follows its slopes too, from one mile to the next.
+const STORM_SHINE: f32 = 0.42;
+fn stormShine(turned: f32) -> f32 {
+  let share = clamp(turned / 0.78, 0.05, 1.6);
+  return STORM_SHINE * mix(sqrt(share), max(0.3, share), smoothstep(0.03, 0.3, gTufts));
 }
 // Its lumps hold more water than the hollows between them. Under a high star that is
 // all there is to see of them. The ice of a shield is nearly smooth.
@@ -220,6 +253,7 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   let filtered = grain.y;
   let w = thermalWeather(q);
   var lamps = lampsAt(p, w);
+  let bare = lamps;
   let relief = reliefAt(q, filtered);
   let cell = reliefCharts[max(relief.spot.ring, 0)].cell;
   // The charts do not hold what floats over the clouds, nor the shield that lies on
@@ -232,8 +266,12 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   // chart would cut the one out of the other like paper.
   let told = 1.0 - smoothstep(75.0, 142.0, filtered);
   var within = 0.0;
+  // (the heads that break through a shield are clouds like any other)
+  var heads = 0.0;
   if (told > 0.0) {
+    gTufts = 0.0;
     within = thermalShape(q, w, filtered);
+    heads = told * smoothstep(0.3, 0.8, gTufts) * stormShare(w);
     tower = mix(tower, 1.0 - gAfloat, told);
     aloft = mix(aloft, gAfloat, told);
   }
@@ -258,8 +296,9 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   }
   // Under a low sun a shield is dark a few steps below its face. Measured from where
   // each ray happens to stop in that soft water, the light would draw their lattice.
-  let detail = told * (1.0 - raised + under);
-  let reach = max(min(1150.0, 193.0 + 1.24 * filtered) * compact, 0.8 * cell);
+  let detail = told * max(1.0 - raised + under, heads);
+  let deck = deckShare(w) * (1.0 - floats);
+  let reach = max(min(1150.0, 193.0 + 1.24 * filtered) * compact, 0.8 * cell) * (1.0 + 0.5 * deck);
   let folds = reliefFolds(q, filtered);
   let here = relief.field + folds;
   // A thick cloud is as bright as its face is turned to the light. The folds that a
@@ -267,13 +306,24 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   let far = smoothstep(15000.0, 60000.0, ts);
   let lean = reliefLean(q, lamps.sunward, here, reach, filtered);
   var turned = 0.86 * (0.24 + 0.82 * sat(lean + 0.08));
-  if (floats > 0.0) { turned = mix(turned, 0.78 * sheetTurn(q, lamps.sunward, w, filtered), floats); }
+  // The lower half of its rim turns away from the sky.
+  var belly = 1.0;
+  if (floats > 0.0) {
+    if (sheet > 0.01 && w.storm > 0.0) {
+      let height = (above - w.layers.w - gShield.crest) / gShield.half + 1.0;
+      belly = 1.0 - 0.6 * (1.0 - below) * smoothstep(3.0, 12.0, deep) * (1.0 - smoothstep(-1.0, 0.3, height));
+    }
+    turned = mix(turned, 0.78 * belly * sheetTurn(q, lamps.sunward, w, filtered), floats);
+  }
   let open = lamps.solar;
   lamps.solar *= mix(mix(1.0, turned, far), turned * mix(1.282, 1.0, far), floats);
   let faced = turned;
+  let shine = mix(1.0, stormShine(faced), floats * stormShare(w));
+  var lean2 = lean;
   if (lamps.apart) {
-    turned = 0.86 * (0.24 + 0.82 * sat(reliefLean(q, lamps.other, here, reach, filtered) + 0.08));
-    if (floats > 0.0) { turned = mix(turned, 0.78 * sheetTurn(q, lamps.other, w, filtered), floats); }
+    lean2 = reliefLean(q, lamps.other, here, reach, filtered);
+    turned = 0.86 * (0.24 + 0.82 * sat(lean2 + 0.08));
+    if (floats > 0.0) { turned = mix(turned, 0.78 * belly * sheetTurn(q, lamps.other, w, filtered), floats); }
   }
   lamps.extra *= mix(mix(1.0, turned, far), turned * mix(1.282, 1.0, far), floats);
   var way = Way(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, BOTTOMLESS);
@@ -281,7 +331,15 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   let field = reliefLit(seat + clear, lamps.sunward, 0.0, filtered, past);
   let sun = field.x;
   var sun2 = sun;
-  if (lamps.apart) { sun2 = reliefLit(seat + clear, lamps.other, 1.0, filtered, past).x; }
+  var through = field.z;
+  if (lamps.apart) {
+    let other = reliefLit(seat + clear, lamps.other, 1.0, filtered, past);
+    sun2 = other.x;
+    through = other.z;
+  }
+  // (the shield itself stands in the open)
+  lamps.solar *= mix(field.z, 1.0, floats);
+  lamps.extra *= mix(through, 1.0, floats);
   if (detail < 1.0) {
     let face = smoothstep(-0.49, 1.02, lean);
     way.tau = mix(0.65 + 9.0 * (1.0 - face), 1.3 + under * deep / max(dot(lamps.sunward, zenith), 0.2), floats);
@@ -290,10 +348,10 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   }
   if (detail > 0.0) {
     // Estimate where the view entered before probing towards the star.
-    let surface = mix(q - (U.uCloudMat * rd) * min(max(0.0, within - 35.0), 0.11 * grain.x), seat, sheet);
-    way.sky = mix(way.sky, exp(-0.13 * lightCone(surface, normalize(surface), w, d, filtered)), detail);
+    let surface = mix(q - (U.uCloudMat * rd) * min(max(0.0, within - 35.0), 0.11 * grain.x), seat, sheet * (1.0 - smoothstep(0.0, 0.25, heads)));
+    way.sky = mix(way.sky, exp(-0.13 * lightCone(surface, normalize(surface), w, d, max(filtered, 80.0 * deck))), detail);
     if (lamps.day) {
-      let cone = lightCone(surface, lamps.sunward, w, d, filtered);
+      let cone = lightCone(surface, lamps.sunward, w, d, max(filtered, 80.0 * deck));
       way.tau = mix(way.tau, cone, detail);
       way.tau2 = mix(way.tau2, cone, detail);
       if (lamps.apart) { way.tau2 = mix(way.tau2, lightCone(surface, lamps.other, w, d, filtered), detail); }
@@ -301,15 +359,21 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   }
   way.tau += 90.0 * (1.0 - sun);
   way.tau2 += 90.0 * (1.0 - sun2);
-  way.sky *= field.y;
+  way.sky *= field.y * mix(0.25 + 0.75 * field.z, 1.0, floats);
   way.open = way.sky;
   // What shallow cloud does not give back goes on to the ground.
   let slab = mix(max(0.0, relief.texel.x - w.bounds.x - 200.0 * compact) * sat(0.5 + relief.texel.y / 800.0), 4000.0 * compact, floats);
   var whole = mix(1.0, 1.06 * slab / (slab + 420.0 * compact), smoothstep(15000.0, 90000.0, ts));
   // All that is out of the shade of the towers has only the glow of the shield, or a
   // bright line would run round each of them.
-  let slant = abs(dot(U.uCloudMat * rd, zenith)) + max(dot(lamps.sunward, zenith), 0.0);
-  if (sheet > 0.01) { whole *= mix(1.0, raisedGlow(deep * sheetLumps(folds, shieldShare(w)), w, smoothstep(-300.0, 300.0, relief.texel.y), slant), sat(2.5 * sheet) * (1.0 - below)); }
+  let sight = abs(dot(U.uCloudMat * rd, zenith));
+  let star = max(dot(lamps.sunward, zenith), 0.0);
+  if (sheet > 0.01) {
+    let lower = smoothstep(-300.0, 300.0, relief.texel.y);
+    let depth = deep * sheetLumps(folds, shieldShare(w));
+    let sheen = mix(raisedGlow(depth, w, lower, sight + star), shieldGlow(deep, max(sight, 0.12), star, 0.14 + 0.46 * lower), stormShare(w));
+    whole *= mix(1.0, sheen, sat(2.5 * sheet) * (1.0 - below));
+  }
   // From afar a sheet shows where it is deep and where it is shallow, more than its shape.
   let afar = smoothstep(40000.0, 140000.0, ts) * (1.0 - floats);
   if (afar > 0.0) { whole *= mix(1.0, deckShine(q, filtered), afar); }
@@ -322,15 +386,19 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   // A tower has the bright clouds round its foot for the lower half of its sky.
   let aloof = smoothstep(1800.0, 5200.0, (relief.height - w.bounds.x) * 11000.0 / U.uShellDepth) * (1.0 - floats)
     * min(1.0, w.bounds.w) * smoothstep(0.12, 0.6, dot(lamps.sunward, zenith));
-  let lent = open * (max(LENT * crowd, 0.11 * aloof) * (1.0 - sun * sat(1.1 * faced)));
-  return whole * (litCloud(rd, p, filtered, d, w, lamps, way) + lent * U.uCloudTint);
+  let lent = open * field.z * (max(LENT * crowd, 0.11 * aloof) * (1.0 - sun * sat(1.1 * faced)));
+  // (from high up its faces are those of whole heaps, and the knobs on them run together)
+  gFacing = mix(3.25 * vec2f(lean, lean2), vec2f(3.28), max(far, floats));
+  gTone = mix(TOWER_TONE, mix(SHEET_TONE, vec4f(0.4, 2.2, 0.85, 0.8), smoothstep(13000.0, 26000.0, ts)), deck);
+  let lit = litCloud(rd, p, filtered, d, w, lamps, way) + lent * U.uCloudTint;
+  return whole * shine * skyHue(mix(drawnOut(ts, bare, lit, 1.0 - floats), lit, deck), bare);
 }
 const LENT: f32 = 0.13;
 // How bright a cloud is for its depth, against the deepest. More than deckLit() makes of
 // it: that one has the light of the faces in its cover as well.
 fn deckShine(q: vec3f, width: f32) -> f32 {
   let deck = deckAt(q, deckWeather(q), width);
-  return clamp(pow(1.16 * deckAlbedo(deck.tau, 0.6) * deckFolds(deck), 1.8), 0.36, 1.35);
+  return clamp(pow(1.16 * deckAlbedo(deck.tau, 0.6), 1.8), 0.36, 1.35);
 }
 
 // Thin layers above the clouds, as the ray crosses them: a raised sheet and the ice.
@@ -372,8 +440,19 @@ fn sheetVeil(rd: vec3f, t0: f32, lower: f32) -> Veil {
   let sun = reliefLit(q + normalize(q) * (400.0 * shield), lamps.sunward, 0.0, width, past).x;
   var way = Way(1.3 + 90.0 * (1.0 - sun), 0.0, 0.9, 0.9, 0.0, 0.0, BOTTOMLESS);
   way.tau2 = way.tau;
-  let glow = mix(0.6 + 0.44 * body, raisedGlow(deep * lumps, w, lower, slant + max(dot(lamps.sunward, normalize(q)), 0.0)), shield);
-  return Veil(glow * litCloud(rd, p, width, 0.6, w, lamps, way), 1.0 - exp(-optical), t);
+  let both = slant + max(dot(lamps.sunward, normalize(q)), 0.0);
+  let glow = mix(0.6 + 0.44 * body, raisedGlow(deep * lumps, w, lower, both), shield);
+  var hides = 1.0 - exp(-optical);
+  // Ice and drops send most light on nearly straight ahead. So one sees through far more of
+  // the fringe of a storm than its depth tells, and it is as white as what it turns back.
+  let storm = stormShare(w);
+  var light = vec3f(glow);
+  if (storm > 0.0) {
+    light = mix(light, vec3f(stormShine(turned) * shieldGlow(deep, slant, both - slant, 0.14 + 0.46 * lower)), storm);
+    hides = mix(hides, 1.0 - exp(-shieldSheer(deep) * deep / slant), storm);
+  }
+  gTone = TOWER_TONE;
+  return Veil(light * litCloud(rd, p, width, 0.6, w, lamps, way), hides, t);
 }
 
 fn reliefView(rd: vec3f, t0: f32, t1: f32) -> FarView {

@@ -90,6 +90,16 @@ fn fillAt(q: vec3f, t: f32, scale: f32) -> vec4f {
 
 fn tauFromGrid(b: f32) -> f32 { return 4.0 * (1.0 / max(b, 0.032) - 1.0); }
 
+// How steeply the cloud rises where the light of the star, and of the other one, comes
+// in: metres of its body for each metre. Nothing where it turns away.
+var<private> gFacing: vec2f = vec2f(2.0);
+// How a sheet takes the light. x: how much of the later collisions ends within a fold,
+// y: strength of the first ones, z: of the later ones, w: how much its faces count. A
+// tower has the light all round and needs none of it.
+const TOWER_TONE = vec4f(0.0, 1.0, 1.0, 0.0);
+const SHEET_TONE = vec4f(0.9, 5.5, 0.4, 1.0);
+var<private> gTone: vec4f = TOWER_TONE;
+
 // The depth towards either star, with the water near the point met along s and
 // what lies farther on in the way of each.
 fn localShadow(q: vec3f, s: vec3f, t: f32, d: f32, scale: f32, width: f32, adjust: f32, w: Column) -> vec2f {
@@ -102,17 +112,28 @@ fn localShadow(q: vec3f, s: vec3f, t: f32, d: f32, scale: f32, width: f32, adjus
     // integrated column. The intervals widen with the ray footprint.
     var distance = 0.0;
     var step = 9.0;
-    for (var i = 0; i < 6; i++) {
+    // The fine skin of a sheet throws no shadows, or it would look like sandpaper.
+    // (nor does it need the last of the steps: from there on the grid knows enough)
+    let deck = deckShare(w);
+    let coarse = mix(45.0, 95.0, deck);
+    var first = 0.0;
+    var slope = 0.0;
+    for (var i = 0; i < select(6, 5, deck > 0.5); i++) {
       let x = distance + 0.5 * step;
       let v = q + s * x;
-      let fw = max(width, step * 0.21);
+      let fw = max(max(width, coarse), step * 0.21);
       let field = lookup(v, t + x, scale).r + adjust * (1.0 - smoothstep(12.0, 250.0, x));
       depth += step * U.uExtinction * vapourInColumn(v, field, fw, w);
+      if (i == 0) { first = gBody; }
+      if (i == 2) { slope = (first - gBody) / (x - 4.5); }
+      if (i == 3) { slope = mix(slope, (first - gBody) / (x - 4.5), 0.65); }
+      if (i == 4) { slope = mix(slope, (first - gBody) / (x - 4.5), 0.55); }
       distance += step;
       if (depth > 90.0) { break; }
       step = min(235.0, step * 2.10);
     }
     let rest = lookup(q + s * distance, t + distance, scale);
+    gFacing.x = slope;
     depths = depth + vec2f(solarTail(q + s * distance, t, tauFromGrid(rest.b)), tauFromGrid(rest.g));
   }
   if (outside > 0.0) {
@@ -121,7 +142,9 @@ fn localShadow(q: vec3f, s: vec3f, t: f32, d: f32, scale: f32, width: f32, adjus
     let a = q + s * 40.0;
     let b = q + s * 162.0;
     let first = vapourInColumn(a, encodeParcel(thermalShape(a, w, width)), width, w);
+    let outer = gBody;
     let next = vapourInColumn(b, encodeParcel(thermalShape(b, w, max(width, 10.0))), max(width, 10.0), w);
+    gFacing.x = mix(gFacing.x, (outer - gBody) / 122.0, outside);
     let rest = lookup(q + s * 278.0, t + 278.0, scale);
     let tails = vec2f(solarTail(q + s * 278.0, t, tauFromGrid(rest.b)), tauFromGrid(rest.g));
     depths = mix(depths, (15.0 * d + 77.0 * first + 186.0 * next) * U.uExtinction + tails, outside);
@@ -161,9 +184,20 @@ fn cloudBeam(mu: f32) -> f32 {
 // smaller than that stay pale. Shaded like a solid, a cloud would look cast in plaster.
 fn daylightOrders(tau: f32, mu: f32, beam: f32, aperture: f32) -> vec2f {
   let direct = exp(-0.6 * tau) * beam * mix(0.45, 1.0, smoothstep(0.3, 0.9, mu));
-  let scattered = (0.65 + 0.05 * mu) / (1.0 + 0.1125 * tau);
+  let scattered = (0.65 + 0.05 * mu) * mix(1.0 / (1.0 + 0.1125 * tau), exp(-0.22 * tau), gTone.x);
   let relief = mix(1.0, 0.62 + 0.26 * aperture, smoothstep(0.08, 0.85, -mu));
   return relief * vec2f(direct, scattered);
+}
+
+// The folds of a sheet lie so close that the light which goes astray in one is lost to
+// the next. Its knobs are bright where they face the star, and all that turns away has
+// little but the sky. slope: see gFacing.
+fn facedShare(slope: f32, mu: f32, slab: f32) -> vec2f {
+  let facet = 0.05 + 0.95 * sat((slope + 0.15) / 5.0);
+  // (towards the star it is bright enough as it is)
+  let strength = mix(gTone.y, min(gTone.y, 1.6), smoothstep(-0.1, 0.8, mu));
+  let lee = 1.0 - gTone.w * (1.0 - slab) * (1.0 - smoothstep(0.2, 0.9, mu));
+  return vec2f(strength * lee * mix(1.0, 0.05 + 3.8 * facet * facet * facet, gTone.w), gTone.z * mix(1.0, facet, gTone.w));
 }
 
 // Sunlight after dozens of collisions. It came in at the top of the cloud, where a
@@ -269,14 +303,16 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
     sky = probe.a;
     let zenith = normalize(q);
     let outside = smoothstep(7120.0, 8880.0, ts / scale);
+    let sheeted = deckShare(w);
     if (outside < 1.0) {
       var distance = 0.0;
       var depth = 0.0;
-      var step = 33.0;
-      for (var i = 0; i < 3; i++) {
+      // (a sheet is so dense that two steps tell)
+      var step = select(33.0, 60.0, sheeted > 0.5);
+      for (var i = 0; i < select(3, 2, sheeted > 0.5); i++) {
         let x = distance + 0.5 * step;
         let v = q + zenith * x;
-        let fw = max(filtered, step * 0.21);
+        let fw = max(max(filtered, 95.0 * sheeted), step * 0.21);
         depth += step * vapourInColumn(v, lookup(v, ts + x, scale).r, fw, w);
         distance += step;
         if (depth > 270.0) { break; }
@@ -297,8 +333,11 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
       let depths = localShadow(q, lamps.sunward, ts, d, scale, filtered, base - probe.r, w);
       tau = depths.x;
       tau2 = depths.y;
+      gFacing.y = gFacing.x;
       if (lamps.apart) {
+        let kept = gFacing.x;
         tau2 = localShadow(q, lamps.other, ts, d, scale, filtered, base - probe.r, w).y;
+        gFacing = vec2f(kept, gFacing.x);
       }
       let u = ts / scale;
       let past = max(1000.0, 2.2 * scale * mix(mix(20.0, 100.0, smoothstep(700.0, 1120.0, u)), 288.0, smoothstep(6500.0, 9040.0, u)));
@@ -329,11 +368,44 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
   let above = (length(p) - U.uShellBase - w.bounds.x) * 11000.0 / U.uShellDepth;
   let raised = sheetShare(above, w) * smoothstep(-0.05, 0.04, -dot(rd, p) / length(p));
   if (raised * beyond > 0.01) {
-    let slant = abs(dot(rd, p) / length(p)) + max(dot(lamps.sunward, normalize(q)), 0.0);
-    glow *= mix(1.0, raisedGlow(U.uExtinction * raisedDepth(q, w, filtered), w, smoothstep(0.2, 0.95, w.bounds.w), slant), raised * beyond);
+    let sight = abs(dot(rd, p) / length(p));
+    let star = max(dot(lamps.sunward, normalize(q)), 0.0);
+    let lower = smoothstep(0.2, 0.95, w.bounds.w);
+    let depth = U.uExtinction * raisedDepth(q, w, filtered);
+    let sheen = mix(raisedGlow(depth, w, lower, sight + star), shieldGlow(depth, max(sight, 0.12), star, 0.14 + 0.46 * lower), stormShare(w));
+    glow *= mix(1.0, sheen, raised * beyond);
   }
-  return glow * litCloud(rd, p, filtered, d, w, lamps, Way(tau, tau2, sky, open, bounce, diffusion, behind));
+  // (close by it is lit like a tower: in the midst of a cloud the light comes from all sides)
+  let deck = deckShare(w) * (1.0 - raised) * smoothstep(200.0, 1800.0, ts);
+  gTone = mix(TOWER_TONE, SHEET_TONE, deck);
+  let lit = litCloud(rd, p, filtered, d, w, lamps, Way(tau, tau2, sky, open, bounce, diffusion, behind));
+  return glow * skyHue(mix(drawnOut(ts, lamps, lit, 1.0 - raised), lit, deck), lamps);
 }
+// A print holds all that is bright in a narrow range. The farther off a cloud is, the
+// less else tells of its shape: draw out the shades of its faces, or it is cut from
+// white paper. Near by its folds are enough.
+fn drawnOut(ts: f32, lamps: Lamps, lit: vec3f, share: f32) -> vec3f {
+  let drawn = share * smoothstep(3500.0, 12000.0, ts) * smoothstep(0.02, 0.15, lamps.sunMu);
+  if (drawn <= 0.0) { return lit; }
+  let luma = vec3f(0.2126, 0.7152, 0.0722);
+  let full = dot(lamps.solar + 0.6 * lamps.extra, luma) * gOpen.x + gOpen.y;
+  // (a face in the full light of the star stays as bright as it was. And light comes into
+  // every fold from the cloud round it: none is black)
+  let part = clamp(1.04 * dot(lit, luma) / max(full, 1.0e-6), 0.0, 1.0);
+  return lit * (1.0 + 0.2 * share * smoothstep(20000.0, 120000.0, ts)) * mix(1.0, 0.38 + 0.62 * part * part, drawn);
+}
+// What the star does not reach has its light from the sky, and is as blue as that. What
+// it does reach is white. The less a place in any cloud has of the light of an open face,
+// the bluer it is. Its brightness stays.
+fn skyHue(lit: vec3f, lamps: Lamps) -> vec3f {
+  let luma = vec3f(0.2126, 0.7152, 0.0722);
+  let reached = dot(lit, luma) / max(dot(lamps.solar + 0.6 * lamps.extra, luma) * gOpen.x + gOpen.y, 1.0e-6);
+  let shaded = (1.0 - smoothstep(0.05, 0.35, reached)) * smoothstep(0.1, 0.4, lamps.sunMu);
+  return lit * mix(vec3f(1.0), vec3f(0.94, 1.007, 1.10), shaded);
+}
+// What the last litCloud() would have been in the open: share of the light of the star,
+// and what the sky adds.
+var<private> gOpen: vec2f = vec2f(1.0, 0.0);
 
 // Light from a place in the clouds towards the eye. d: how much water is there.
 fn litCloud(rd: vec3f, p: vec3f, filtered: f32, d: f32, w: Column, lamps: Lamps, way: Way) -> vec3f {
@@ -357,7 +429,10 @@ fn litCloud(rd: vec3f, p: vec3f, filtered: f32, d: f32, w: Column, lamps: Lamps,
   // Against the light it is the thin parts that are bright.
   let slab = slabShare(way.behind);
   primary.y *= 1.0 - (1.0 - slab) * exp(-0.05 * tau) * (1.0 - smoothstep(-0.2, 0.9, mu));
-  let light = skyLight(max(0.0, r - U.uGroundR), up) * mix(0.18, 1.0, lamps.ecl);
+  primary *= facedShare(gFacing.x, mu, slab);
+  // (by day the clefts of a sheet have little else)
+  let light = skyLight(max(0.0, r - U.uGroundR), up) * mix(0.18, 1.0, lamps.ecl)
+    * (1.0 + 0.19 * sat(gTone.w) * smoothstep(0.1, 0.4, sunMu));
   var diffuseSun = throughCloud(solar, light, sunMu, mu);
   var direct = solar * primary.x;
   var indirect = mix(diffuseSun, solar, exp(-0.05 * tau)) * primary.y;
@@ -368,6 +443,7 @@ fn litCloud(rd: vec3f, p: vec3f, filtered: f32, d: f32, w: Column, lamps: Lamps,
   if (binary) {
     var orders = daylightOrders(tau2, mu1, beam2, sky);
     orders.y *= 1.0 - (1.0 - slab) * exp(-0.05 * tau2) * (1.0 - smoothstep(-0.2, 0.9, mu1));
+    orders *= facedShare(gFacing.y, mu1, slab);
     let softened = throughCloud(extra, light, dot(up, sunDirection1), mu1);
     direct += extra * orders.x;
     indirect += mix(softened, extra, exp(-0.05 * tau2)) * orders.y;
@@ -390,6 +466,8 @@ fn litCloud(rd: vec3f, p: vec3f, filtered: f32, d: f32, w: Column, lamps: Lamps,
   let exposed = mix(0.16, 1.0, sky);
   let split = mix(0.79 + 0.31 * powder, 1.0, smoothstep(42.0, 164.0, filtered));
   let directed = 0.55 + 0.078 * smoothstep(0.30, 0.91, -mu);
+  let open = daylightOrders(1.0, mu, beam, 1.0);
+  gOpen = vec2f(directed * open.x + 0.43 * open.y, dot(light, vec3f(0.2126, 0.7152, 0.0722)) * (0.51 + 0.07 * h));
   let local = 1.0 - night;
   let lowSun = 1.0 - smoothstep(0.02,0.44,sunMu);
   let rim = local * (0.25 + 0.75 * lowSun) * (0.54 + 0.46 * powder);
@@ -421,7 +499,7 @@ fn remoteShare(ts: f32) -> f32 {
 }
 // The length of a step of the march at this distance, and what it can resolve.
 fn momentWidth(ts: f32) -> vec2f {
-  let dt = min(4.20 + ts * 0.002070 + 0.007650 * max(0.0, ts - 20100.0),
+  let dt = min(4.20 + ts * 0.002450 + 0.007270 * max(0.0, ts - 20100.0),
     69.0 + min(820.0, 0.76 * ts * U.uPixelAngle)) * min(1.0, U.uShellDepth / 7000.0);
   return vec2f(dt, max(ts * U.uPixelAngle, 0.397 * dt));
 }
@@ -512,7 +590,7 @@ const CONDENSED: f32 = 0.39;
 // 20.1 km knee or the footprint starts to limit the marching rate.
 fn skipAir(t: f32, interval: f32, distance: f32, cell: f32, ceiling: f32, compact: f32) -> f32 {
   let fine = TRACE_CLOUD_SHADOW;
-  let rising = select(0.002070, 0.009720, t >= 20100.0);
+  let rising = select(0.002450, 0.009720, t >= 20100.0);
   let ray = 0.76 * U.uPixelAngle;
   var reach = min(distance, select(1.0e12, 20100.0 - t, t < 20100.0));
   var growth = rising;
@@ -545,7 +623,7 @@ export function thermalMarchWGSL(deferred) {
           let on = forecastUV(q + course * 1000.0) - chart;
           pace = vec2f(on.x - round(on.x), on.y) / 1000.0;
         }
-        w = forecastAtUV(chart + pace * (at - asked));
+        w = forecastAtUV(chart + pace * (at - asked), q);
         held = at;`;
   return /* wgsl */`
     ${deferred ? /* wgsl */`if (farShare(t0, r0) >= 1.0) {
@@ -624,7 +702,7 @@ export function thermalMarchWGSL(deferred) {
           retreat = t;
         }
         pixelWidth = max(t * U.uPixelAngle, 0.3);
-        cell = 4.20 + 0.002070 * t + 0.007650 * max(0.0, t - 20100.0);
+        cell = 4.20 + 0.002450 * t + 0.007270 * max(0.0, t - 20100.0);
         spacingCap = 69.0 + min(0.76 * pixelWidth, 820.0)
           + (1.0 - steep) * 290.0 * smoothstep(95000.0, 230000.0, span);
         let segment = min(cell, spacingCap);
@@ -696,6 +774,7 @@ export function thermalMarchWGSL(deferred) {
         ${weatherHere}
       }
       var d = vapourInColumn(q, base, filtered, w);
+      let sheer = gSheer;
       var front = t;
       let halving = halvings > 0;
       if (halving) {
@@ -784,7 +863,7 @@ export function thermalMarchWGSL(deferred) {
         // A wide footprint contains gaps as well as thick cores.
         // Average transmission over that cone, not just its density.
         let dilution = min(0.25 * filtered, 345.0) * U.uExtinction;
-        let tau = d * U.uExtinction * chord / (1.0 + dilution);
+        let tau = d * U.uExtinction * sheer * chord / (1.0 + dilution);
         let ti = exp(-tau);
         let contribution = T * (1.0 - ti);
         if (ts < flashLimit) {
@@ -825,10 +904,30 @@ export function thermalMarchWGSL(deferred) {
         T *= ti;
         tBack = ts;
         last.y = -1.0;
-        if (T < 0.02) { T = 0.0; break; }
+        if (T < 0.035) {
+          // (it counts as opaque from here on)
+          let whole = 1.0 / (1.0 - T);
+          weighted *= whole;
+          parallax *= whole;
+          weight *= whole;
+          T = 0.0;
+          break;
+        }
       }
       t += dt;
       onset = 1.0;
+      // The outer part of a great shield is one even haze for miles.
+      if (d > 0.00015 && gSmooth > 0.5 && !fine) {
+        let calm = min(260.0, 0.13 * gShield.half * (U.uShellDepth / 11000.0) / (vertical + 0.03));
+        onset = clamp(min(calm, 0.05 / max(d * U.uExtinction * sheer, 1.0e-6)) / interval, 1.0, 12.0);
+      }
+      // What lies behind the first half of the light adds little. Longer steps will do.
+      // So they will in a thin haze, once the ray is well inside it.
+      if (d > 0.00015) {
+        let faint = 1.0 - smoothstep(0.1, 0.3, d * U.uExtinction * sheer * interval);
+        let far = smoothstep(2000.0, 5000.0, t);
+        onset = max(onset, 1.0 + max(1.6 * (1.0 - smoothstep(0.12, 0.65, T)), 1.2 * faint * far * smoothstep(0.02, 0.1, weight)));
+      }
       retreat = t;
     }
     if (!TRACE_CLOUD_SHADOW && weight > 1e-5) {

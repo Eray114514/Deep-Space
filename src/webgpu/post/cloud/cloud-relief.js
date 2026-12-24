@@ -96,7 +96,7 @@ fn columnAt(u: vec3f, width: f32) -> vec2f {
 }
 `;
 
-// What floats above them: optical depth of the raised sheet and its height, that of
+// What floats above them: optical depth of the raised sheet and the height of its face, that of
 // the ice, and the level at which the clouds below begin.
 const veilCode = /* wgsl */`
 ${fieldHeader}
@@ -109,15 +109,24 @@ ${iceFieldWGSL}
   let tropo = U.uShellDepth / 11000.0;
   let level = U.uShellBase + w.bounds.x;
   var sheet = 0.0;
-  if (w.layers.z > RAISED_LEAST) {
-    var high = w;
+  var face = w.layers.w;
+  let storm = stormShare(w);
+  if (w.layers.z > RAISED_LEAST && storm < 1.0) {
+    var calm = w;
+    calm.storm = 0.0;
+    var high = calm;
     high.bounds.z = -6000.0;
     high.layers.x = -6000.0;
     for (var i = -3; i < 4; i++) {
       let q = u * (level + (w.layers.w + 290.0 * f32(i)) * tropo);
-      sheet += vapourInColumn(q, encodeParcel(thermalShape(q, high, width)), width, w);
+      sheet += vapourInColumn(q, encodeParcel(thermalShape(q, high, width)), width, calm);
     }
     sheet *= 290.0 * tropo * U.uExtinction;
+  }
+  if (storm > 0.0) {
+    let form = shieldAt(u * (level + face * tropo), w, width);
+    sheet = mix(sheet, form.tau, storm);
+    face += storm * form.crest;
   }
   var ice = 0.0;
   let humid = smoothstep(0.10, 0.81, w.layers.y);
@@ -127,7 +136,7 @@ ${iceFieldWGSL}
       ice += 0.2 * iceDensity(u * (U.uShellTop + U.uShellDepth * (0.085 + 0.34 * y)), y, width, humid, 0.031);
     }
   }
-  return vec4f(sheet, w.bounds.x + w.layers.w * tropo, ice, w.bounds.x + (184.0 + 225.0 * w.bounds.y) * tropo);
+  return vec4f(sheet, w.bounds.x + face * tropo, ice, w.bounds.x + (184.0 + 225.0 * w.bounds.y) * tropo);
 }
 `;
 

@@ -61,7 +61,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   textureStore(result, index, 1, column.drift);
   textureStore(result, index, 2, column.layers);
   textureStore(result, index, 4, vec4f(whole.bounds.yzw, whole.layers.x));
-  textureStore(result, index, 5, vec4f(column.carried / 64.0, whole.storm));
+  textureStore(result, index, 5, vec4f(column.carried / 64.0, whole.storm + 1.0));
+  textureStore(result, index, 6, gStorms);
 }
 `;
 
@@ -79,7 +80,7 @@ ${thermalFieldWGSL}
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2i(U.uGrid.xy);
   if (any(vec2i(id.xy) >= size)) { return; }
-  var most = Column(vec4f(-100000.0), vec4f(0.0), vec4f(-100000.0), vec3f(0.0), 0.0, 0.0);
+  var most = Column(vec4f(-100000.0), vec4f(0.0), vec4f(-100000.0), vec3f(0.0), -1.0, 0.0, NO_STORM, NO_STORM);
   var least = 100000.0;
   var clearest = 1.0;
   for (var i = 0; i < 16; i++) {
@@ -88,12 +89,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let bounds = textureLoad(tForecast, texel, 0, 0);
     most.bounds = max(most.bounds, bounds);
     most.layers = max(most.layers, textureLoad(tForecast, texel, 2, 0));
+    if (textureLoad(tForecast, texel, 5, 0).w > 0.0) {
+      // (a storm may be stronger between two columns than in either)
+      let lon = ((f32(texel.x) + 0.5) / f32(2 * size.x) - 0.5) * 6.28318530718;
+      let angle = f32(texel.y) / f32(2 * size.y - 1) * 3.14159265359;
+      let place = vec3f(-sin(angle) * cos(lon), cos(angle), -sin(angle) * sin(lon)) * U.uShellBase;
+      most.storm = max(most.storm, stormAt(place, textureLoad(tForecast, texel, 6, 0)).level + 0.6);
+    }
     least = min(least, bounds.x);
     clearest = min(clearest, bounds.w);
   }
   var top = columnTop(most);
   if (clearest < 0.68) { top = max(top, fairTop(most)); }
-  if (most.layers.z > RAISED_LEAST) { top = max(top, most.layers.w + raisedReach(most).y); }
+  if (most.layers.z > RAISED_LEAST || most.storm > 0.0) { top = max(top, most.layers.w + raisedReach(most).y); }
   chart[vec2i(id.xy).y * size.x + vec2i(id.xy).x] = vec2f(most.bounds.x + top * U.uShellDepth / 11000.0, -least);
 }
 `;
@@ -677,7 +685,7 @@ export class ThermalVolume {
     if (this.forecast?.width !== width) {
       this.forecast?.destroy();
       this.forecast = device.createTexture({
-        label: 'thermal.forecast', size: [width, height, 6], format: 'rgba16float',
+        label: 'thermal.forecast', size: [width, height, 7], format: 'rgba16float',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
       });
       this.forecastView = this.forecast.createView();

@@ -106,6 +106,7 @@ ${deckCloudShader(true)}
 
 ${makeFarDeckWGSL([16000, 60000])}
 fn deckWeather(q: vec3f) -> Column { return forecastAt(q); }
+fn deckStorm(q: vec3f, w: Column) -> Column { return stormed(w, q, gStorms); }
 
 // Starlight at a cloud top, reddened by the air it came through.
 fn deckStar(point: vec3f, star: vec3f, flux: vec3f) -> vec3f {
@@ -246,15 +247,19 @@ fn cloudAmount(d: vec3f) -> f32 {
       let spot = spread * (fract(0.5 + f32(i) * vec2f(0.7549, 0.5698)) - 0.5);
       let at = normalize(nd + across * spot.x + along * spot.y) * U.uShellBase;
       let weather = forecastAt(at);
-      let deck = deckAt(at, weather, 0.55 * width);
+      let air = deckAir(at, weather, 0.55 * width);
+      let deck = deckWhole(at, weather, air, 0.55 * width);
       let share = deckHides(deck, slant);
       // How a cloud lies to the light changes less from spot to spot, and costs
       // more to find out.
-      if (i % 4 == 0) { mu = deckFacing(at, star, weather, deck, width); }
+      if (i % 4 == 0) {
+        let face = deckFace(deck);
+        mu = deckFacing(at, star, weather, deckLie(at, star, weather, air, face, width, DECK_WHOLE), face, width, 1.6, 0.25);
+      }
       let relief = mu / max(0.1, deckOpen(dot(nd, star)));
       let mu0 = select(mu, relief * deckOpen(dot(nd, U.uCSun)), second);
       let mu1 = select(relief * deckOpen(dot(nd, U.uDeckStar1)), mu, second);
-      light += share * deckFolds(deck) * (in.vDeckStar0 * (mu0 * deckAlbedo(deck.tau, mu0)) + in.vDeckStar1 * (mu1 * deckAlbedo(deck.tau, mu1))
+      light += share * (in.vDeckStar0 * (mu0 * deckAlbedo(deck.tau, mu0)) + in.vDeckStar1 * (mu1 * deckAlbedo(deck.tau, mu1))
         + in.vDeckLight * deckAlbedo(deck.tau, 0.6));
       cover += share;
     }
