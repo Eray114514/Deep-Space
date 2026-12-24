@@ -134,7 +134,9 @@ export class FsrUpscaler {
     intermediate('farthest_depth_mip1', 'rgba16float', halfW, halfH);
     intermediate('shading_change', 'rgba8unorm', halfW, halfH);
     intermediate('dilated_reactive_masks', 'rgba8unorm');
-    intermediate('luma_instability', 'rgba16float');
+    // The pyramid is the last reader of full-size far depth. Later passes
+    // use only mip1, and instability overwrites every pixel before accumulate.
+    resources.r_luma_instability = resources.rw_luma_instability = resources.r_farthest_depth;
     this.resources = resources;
     this.zeroMask = texture('zero mask', 'rgba8unorm', 1, 1);
     this.mipCount = Math.floor(Math.log2(Math.max(renderW, renderH)));
