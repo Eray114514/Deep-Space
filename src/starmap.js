@@ -542,7 +542,7 @@ function makeBlackHoleMarkerTexture(size = 128) {
 }
 
 export class StarMap {
-  constructor({ getUniverse, getNav, getSeed, getState, getTime, onRequestClose, onWarpTarget, onPortTarget }) {
+  constructor({ getUniverse, getNav, getSeed, getState, getTime, onRequestClose, onWarpTarget, onPortTarget, getCourse = () => null, onClearCourse }) {
     this.getUniverse = getUniverse;
     this.getNav = getNav;
     this.getSeed = getSeed;
@@ -551,6 +551,8 @@ export class StarMap {
     this.onRequestClose = onRequestClose;
     this.onWarpTarget = onWarpTarget;
     this.onPortTarget = onPortTarget;
+    this.getCourse = getCourse;
+    this.onClearCourse = onClearCourse;
     this.isOpen = false;
     this.mode = 'galaxy';
     this.filter = 'all';
@@ -1232,7 +1234,7 @@ export class StarMap {
     if (inputDevice() === 'pad') return this.updatePadHints();
     const hints = this.mode === 'system'
       ? [['拖动旋转', 'LMB'], ['缩放', '↕'], ['切换行星', '← →'],
-        [this.selectedStar?.id === this.getUniverse().system.star.id ? '自动导航' : '恒星跃迁', 'X'],
+        [this.selectedStar?.id === this.getUniverse().system.star.id ? '锁定航标' : '恒星跃迁', 'X'],
         [this.sysview?.labelsVisible === false ? '显示名称' : '隐藏名称', 'V'], ['总览', 'Q'], ['返回银河', 'Esc']]
       : [['点击恒星', 'LMB'], ['拖动星图', 'LMB'], ['滚轮缩放', '↕'], ['重置视野', 'Q'], ['返回', 'Esc']];
     this.els.controls.replaceChildren();
@@ -1938,11 +1940,12 @@ export class StarMap {
     ports.hidden = !local?.length;
     if (ports.hidden) return;
     const flying = this.getState() === 'space';
-    portAction.textContent = flying ? '自动导航' : '起飞后可导航';
+    portAction.textContent = flying ? '锁定航标' : '起飞后可导航';
     for (const { site, planet, bay } of local) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.port = site.id;
+      button.setAttribute('aria-pressed', String(this.getCourse()?.port?.site.id === site.id));
       button.disabled = !flying;
       button.setAttribute('aria-label', `导航至${site.name} ${bay.id}`);
       const icon = site.type === 'orbital-yard'
@@ -2087,18 +2090,36 @@ export class StarMap {
     label.textContent = !hasTarget ? '选择目标星球'
       : this.getState() !== 'space' ? '需返回飞船'
         : this.selectedPlanet.type === 'blackHole'
-          ? isCurrent ? '前往安全观测距离' : '跃迁至黑洞观测点'
-          : isCurrent ? '自动导航至目标轨道' : '恒星跃迁至目标轨道';
+          ? isCurrent ? '锁定航标 · 安全观测距离' : '跃迁至黑洞观测点'
+          : isCurrent ? '锁定航标' : '恒星跃迁至目标轨道';
+    if (canWarp && isCurrent && this.courseSelected()) label.textContent = '取消航标';
     this.els.routeAction.setAttribute('aria-label', label.textContent);
+  }
+
+  selectedArrival() {
+    const selected = this.selectedPlanet && this.arrivals?.[this.els.arrival.selectedIndex];
+    return selected && selected.kind !== 'disk' ? selected : null;
+  }
+
+  // Whether the locked course is exactly what the panel shows. Coordinates
+  // can be retyped, so choosing them always sets a new course.
+  courseSelected() {
+    const course = this.getCourse(), arrival = this.selectedArrival();
+    return !!course && (course.body || course.hole)?.bodyId === this.selectedPlanet?.bodyId
+      && arrival?.kind !== 'coordinates' && (course.destination?.label ?? null) === (arrival?.label ?? null);
   }
 
   warpToSelection() {
     if (!this.selectedStar) return;
     if (this.selectedStar.id === this.getUniverse().system.star.id && !this.selectedPlanet) return;
     if (this.getState() !== 'space') return;
-    const { arrival } = this.els;
-    const selected = this.selectedPlanet && this.arrivals?.[arrival.selectedIndex];
-    const destination = selected && selected.kind !== 'disk' ? { ...selected } : null;
+    if (this.selectedStar.id === this.getUniverse().system.star.id && this.courseSelected()) {
+      this.onClearCourse?.();
+      this.updateRouteAction();
+      return;
+    }
+    const selected = this.selectedArrival();
+    const destination = selected && { ...selected };
     if (destination?.kind === 'coordinates') {
       const [lat, lon] = this.els.planetLeft.querySelectorAll('.arrivalCoords input');
       if (!lat.reportValidity() || !lon.reportValidity()) return;
@@ -2280,7 +2301,7 @@ export class StarMap {
     const stick = (side) => padGlyph(null, { stick: side });
     const here = this.selectedStar?.id === this.getUniverse().system.star.id;
     const hints = this.mode === 'system'
-      ? [['指向天体', stick('L')], ['选中', g('A')], [here ? '自动导航' : '恒星跃迁', g('Y')],
+      ? [['指向天体', stick('L')], ['选中', g('A')], [here ? '锁定航标' : '恒星跃迁', g('Y')],
         ['旋转', stick('R')], ['缩放', g('LT') + g('RT')],
         [this.sysview?.labelsVisible === false ? '显示名称' : '隐藏名称', g('RS')], ['总览', g('LB')], ['返回银河', g('B')]]
       : [['选择准星下的恒星', g('A')], ['移动星图', stick('L')], ['缩放', g('LT') + g('RT')],

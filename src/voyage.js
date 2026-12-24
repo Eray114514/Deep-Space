@@ -1,0 +1,664 @@
+// A voyage: one continuous flight between two places in the same star system.
+//
+// The route is a single curve in the moving frame of the destination. It climbs
+// away from the departure body while bending towards the exit bearing, crosses on
+// the line between the two centres, and swings round to the lit side while
+// closing. Speed follows the scale of the surroundings: every body recedes or
+// grows by a constant factor per second, so an eighty-fold difference in distance
+// adds seconds, not minutes, and nothing ever pops into place.
+//
+// Everything here is metres, seconds and radians, without a renderer.
+import { Quaternion, Vector3 } from 'three';
+
+export const VOYAGE = Object.freeze({
+  rise: 1,            // seconds per e-fold while leaving
+  fall: 1.15,         // seconds per e-fold while closing, and of the final braking
+  launch: .15,        // speed one ramp after ignition, in departure altitudes per second
+  arrive: .35,        // speed as the final braking starts, in arrival altitudes per second
+  bend: .5,           // steepest turn of the flight path, rad/s
+  spool: 1.7,         // drive charge
+  climb: 14000,       // clearance below which the engines do the work
+  climbRate: .62,     // climb speed gained per metre of altitude
+  climbSpeed: 380,
+  climbAccel: 420,
+  residual: 380,      // hull speed handed back to the pilot
+  drop: 1.7,          // collapse of the field when leaving early
+  helm: 1.15,         // rad/s, alignment on the thrusters
+  shortest: 60000,
+});
+
+const { min, max, abs, sqrt, log, exp, sin, cos, atan2, hypot, PI } = Math;
+const clamp = (x, a, b) => max(a, min(b, x));
+const smoothstep = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+// 0 to 1 with a chosen slope at each end.
+const ease = (x, a, b) => {
+  const y = 1 - x;
+  return x * x * (3 - 2 * x) + a * x * y * y - b * x * x * y;
+};
+
+const _a = new Vector3(), _b = new Vector3(), _c = new Vector3(), _d = new Vector3();
+
+// A stable normal for the plane of a turn, also when the turn is a full reversal.
+function turnPlane(from, to) {
+  const axis = new Vector3().crossVectors(from, to);
+  const s = axis.length();
+  const angle = atan2(s, from.dot(to));
+  if (s < 1e-9) {
+    axis.set(0, 1, 0);
+    if (abs(from.y) > .9) axis.set(1, 0, 0);
+    axis.addScaledVector(from, -axis.dot(from));
+  }
+  return { axis: axis.normalize(), angle };
+}
+const turned = (from, plane, t, out) => out.copy(from).applyAxisAngle(plane.axis, plane.angle * t);
+
+// Leave `centre` on a widening arc from `offset` and end on the ray `exit`.
+function departure(points, centre, offset, exit, reach, steep) {
+  const from = offset.clone(), start = from.length();
+  from.divideScalar(start);
+  const plane = turnPlane(from, exit);
+  const span = max(.05, log(reach / start));
+  // Limit how far the climb-out may lean from the vertical.
+  const slope = min(1.15, Math.tan(steep) * span / max(plane.angle, .01));
+  for (let i = 0; i <= 72; i++) {
+    const x = i / 72;
+    points.push(turned(from, plane, ease(x, slope, 0), new Vector3())
+      .multiplyScalar(start * exp(span * x)).add(centre));
+  }
+}
+
+// Close on the origin from the ray `entry`, ending at `end`.
+function arrival(points, entry, reach, end, radius, settle) {
+  const out = end.clone(), distance = out.length();
+  out.divideScalar(distance);
+  const plane = turnPlane(entry, out);
+  const skim = settle === 'skim', hover = settle === 'hover';
+  // Measure a low arrival from the ground, a wide one from the centre.
+  const base = distance < radius * 2.2 ? radius : 0;
+  const near = distance - base, span = log((reach - base) / near);
+  for (let i = 0; i <= 110; i++) {
+    const x = i / 110;
+    const depth = skim ? 1 - (1 - x) ** 2 : x;
+    const swing = hover ? ease(min(1, x / .6), 0, 0) : ease(x, 0, skim ? 1.2 : .9);
+    points.push(turned(entry, plane, swing, new Vector3())
+      .multiplyScalar(base + near * exp(span * (1 - depth))));
+  }
+}
+
+// Between two places around the same body. Arch over it instead of
+// following the ground, more so the further round the destination is.
+function around(points, from, end, radius, settle, radial) {
+  const start = from.length(), distance = end.length();
+  const a = from.clone().divideScalar(start), b = end.clone().divideScalar(distance);
+  const plane = turnPlane(a, b);
+  const skim = settle === 'skim';
+  let hump = .32 * radius * plane.angle;
+  if (radial) hump = max(hump, .6 * (start - distance), .36 * start);
+  for (let i = 0; i <= 140; i++) {
+    const x = i / 140, y = 1 - x;
+    const arch = skim ? 6.75 * x * y * y : 4 * x * y;
+    points.push(turned(a, plane, ease(x, radial ? 0 : 1, skim ? 1.1 : .9), new Vector3())
+      .multiplyScalar(start + (distance - start) * (skim ? 1 - y * y : x) + hump * arch));
+  }
+}
+
+const hermite = (p0, m0, p1, m1, t, out) => {
+  const u = t * t, v = u * t;
+  const h01 = 3 * u - 2 * v, h10 = v - 2 * u + t, h11 = v - u;
+  return out.set(
+    p0.x + (p1.x - p0.x) * h01 + m0.x * h10 + m1.x * h11,
+    p0.y + (p1.y - p0.y) * h01 + m0.y * h10 + m1.y * h11,
+    p0.z + (p1.z - p0.z) * h01 + m0.z * h10 + m1.z * h11);
+};
+
+/** A curve through points, by arc length, with a continuous tangent. */
+class Curve {
+  constructor(points) {
+    this.p = points;
+    const n = points.length;
+    this.s = new Float64Array(n);
+    for (let i = 1; i < n; i++) this.s[i] = this.s[i - 1] + points[i].distanceTo(points[i - 1]);
+    this.length = this.s[n - 1];
+    // Non-uniform central differences: samples are dense at both ends.
+    this.t = points.map((p, i) => {
+      if (!i) return points[1].clone().sub(p).normalize();
+      if (i === n - 1) return p.clone().sub(points[n - 2]).normalize();
+      const h0 = this.s[i] - this.s[i - 1], h1 = this.s[i + 1] - this.s[i];
+      return points[i + 1].clone().sub(p).multiplyScalar(h0 / h1)
+        .add(_a.subVectors(p, points[i - 1]).multiplyScalar(h1 / h0)).normalize();
+    });
+    // The outer tangents of a parabola through the end samples.
+    if (n > 2) {
+      this.t[0].multiplyScalar(2 * this.t[0].dot(this.t[1])).sub(this.t[1]).normalize();
+      this.t[n - 1].multiplyScalar(2 * this.t[n - 1].dot(this.t[n - 2])).sub(this.t[n - 2]).normalize();
+    }
+  }
+  index(s) {
+    const { s: S } = this;
+    let lo = 0, hi = S.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (S[mid] <= s) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  }
+  point(s, out) {
+    s = clamp(s, 0, this.length);
+    const i = this.index(s), h = this.s[i + 1] - this.s[i];
+    return hermite(this.p[i], _a.copy(this.t[i]).multiplyScalar(h), this.p[i + 1],
+      _b.copy(this.t[i + 1]).multiplyScalar(h), (s - this.s[i]) / h, out);
+  }
+  tangent(s, out) {
+    s = clamp(s, 0, this.length);
+    const i = this.index(s), h = this.s[i + 1] - this.s[i], t = (s - this.s[i]) / h;
+    const k = 6 * t * (1 - t);
+    return out.subVectors(this.p[i + 1], this.p[i]).multiplyScalar(k / h)
+      .addScaledVector(this.t[i], 1 - 4 * t + 3 * t * t).addScaledVector(this.t[i + 1], 3 * t * t - 2 * t).normalize();
+  }
+}
+
+// Every feature of the route scales with its distance to the nearer end.
+function resample(curve, fine0, fine1) {
+  const out = [];
+  const { length } = curve;
+  for (let s = 0; s < length;) {
+    out.push(curve.point(s, new Vector3()));
+    s += .045 * min(s + fine0, length - s + fine1);
+    if (length - s < .02 * fine1) break;
+  }
+  out.push(curve.point(length, new Vector3()));
+  return new Curve(out);
+}
+
+function closest(curve, centre) {
+  let best = Infinity, at = 0;
+  const { p, s } = curve;
+  for (let i = 1; i < p.length; i++) {
+    _c.subVectors(p[i], p[i - 1]);
+    const l2 = _c.lengthSq();
+    const t = l2 ? clamp(_d.subVectors(centre, p[i - 1]).dot(_c) / l2, 0, 1) : 0;
+    const d = _d.copy(p[i - 1]).addScaledVector(_c, t).distanceToSquared(centre);
+    if (d < best) { best = d; at = s[i - 1] + (s[i] - s[i - 1]) * t; }
+  }
+  return { distance: sqrt(best), at };
+}
+
+// Bow the route around whatever stands in the way, as gently as the room allows.
+function clearObstacles(curve, obstacles, fine0, fine1) {
+  const start = curve.p[0], end = curve.p.at(-1);
+  const solid = obstacles.map(({ center, radius, skin = .97 }) => ({ center,
+    radius: min(radius, skin * start.distanceTo(center), skin * end.distanceTo(center)) }));
+  for (let pass = 0; pass < 48; pass++) {
+    let worst = null, deepest = 1e-3;
+    for (const o of solid) {
+      const hit = closest(curve, o.center);
+      const depth = (o.radius - hit.distance) / o.radius;
+      if (depth > deepest) { deepest = depth; worst = { ...hit, ...o }; }
+    }
+    if (!worst) return curve;
+    const { at, center, radius, distance } = worst;
+    const axis = curve.tangent(at, new Vector3());
+    const side = curve.point(at, new Vector3()).sub(center);
+    side.addScaledVector(axis, -side.dot(axis));
+    if (side.length() < radius * .02) {
+      side.set(0, 1, 0);
+      if (abs(axis.y) > .9) side.set(1, 0, 0);
+      side.addScaledVector(axis, -side.dot(axis));
+    }
+    side.setLength((radius - distance) * 1.12 + radius * .06);
+    // Two unequal halves, each as wide as the leg on its side.
+    const before = .94 * at, after = .94 * (curve.length - at);
+    if (min(before, after) < radius * .02) return null;
+    curve = new Curve(curve.p.map((p, i) => {
+      const x = curve.s[i] - at, u = x / (x < 0 ? before : after);
+      const w = abs(u) < 1 ? (1 - u * u) ** 3 : 0;
+      return w ? p.clone().addScaledVector(side, w) : p;
+    }));
+    if (pass % 4 === 3) curve = resample(curve, fine0, fine1);
+  }
+  return null;
+}
+
+/**
+ * Plan a flight. All positions are relative to the centre of the destination.
+ *
+ * start      ship
+ * speed      present hull speed
+ * home       { center, radius, surface, air } of the body being left, or null.
+ *            `surface` is the radius of the ground below the ship.
+ * local      the ship is already around the destination
+ * orbiting   the destination is a satellite of `home`
+ * end        where to hand over
+ * radius     destination radius
+ * settle     'orbit' (planet ahead), 'skim' (level flight) or 'hover' (straight down)
+ * obstacles  [{ center, radius }]
+ * exit       { direction, length } of a swept corridor out of a station
+ */
+export function planVoyage({ start, speed = 0, home = null, local = false, end, radius,
+  settle = 'orbit', orbiting = false, obstacles = [], exit = null, residual = VOYAGE.residual }) {
+  const distance = end.length();
+  const points = [], within = local;
+  const altitude = home ? start.distanceTo(home.center) - home.surface : local ? start.length() - radius : Infinity;
+  const low = altitude < 90000;
+  const steep = low ? .62 : 1.05;
+  let entry = start, spiral = false;
+  if (home && !local && !orbiting) {
+    const offset = start.clone().sub(home.center), rise = offset.length(), gap = home.center.length();
+    // From well outside the body it is an obstacle like any other.
+    if (rise < .3 * gap) {
+      // A moon inside the arrival orbit has to climb out to it first.
+      const outward = gap - 1.06 * rise < 1.45 * distance;
+      const bearing = home.center.clone().multiplyScalar((outward ? 1 : -1) / gap);
+      const angle = turnPlane(offset.clone().normalize(), bearing).angle;
+      const room = outward ? .3 * gap : min(.55 * gap, gap - 1.4 * distance);
+      const reach = clamp(rise * exp(clamp(angle * 1.3, .45, 3.1)), rise * 1.06, max(rise * 1.06, room));
+      departure(points, home.center, offset, bearing, reach, steep);
+      entry = points.pop();
+      spiral = true;
+      local = outward;
+    }
+  }
+  const far = entry.length();
+  if (orbiting) {
+    // The destination circles the body being left.
+    around(points, start.clone().sub(home.center), end.clone().sub(home.center), home.radius, 'orbit', false);
+    for (const p of points) p.add(home.center);
+  } else if (local || far < 1.35 * distance) around(points, entry, end, radius, settle, spiral);
+  else {
+    const bearing = entry.clone().divideScalar(far);
+    const swing = turnPlane(bearing, end.clone().normalize()).angle;
+    const reach = min(distance * exp(clamp(swing * 1.75, .9, 3.5)), distance + .9 * (far - distance));
+    points.push(entry.clone());
+    // The straight leg only needs samples to carry the speed profile.
+    for (const f of [.002, .02, .1, .3, .5, .7, .9, .98, .998]) {
+      points.push(bearing.clone().multiplyScalar(far + (reach - far) * f));
+    }
+    arrival(points, bearing, reach, end, radius, settle);
+  }
+
+  const total = points.reduce((sum, p, i) => i ? sum + p.distanceTo(points[i - 1]) : 0, 0);
+  if (!(total > VOYAGE.shortest)) return null;
+  const near = distance - radius;
+  const room = clamp(min(altitude, ...obstacles.map(o => start.distanceTo(o.center) - o.radius).filter(d => d > 0)),
+    4e5, 1.1e7);
+  const v0 = VOYAGE.launch * room;
+  // Close to the ground the last kilometres may rush up at the ship.
+  const v1 = clamp((near < .4 * radius ? .9 : VOYAGE.arrive) * near, 20000, 4e6);
+  const fine0 = low || exit ? 1500 : .3 * v0, fine1 = .3 * v1;
+
+  let curve = resample(new Curve(points), fine0, fine1);
+  if (exit) {
+    // Run straight out of the structure and only then turn onto the course.
+    const join = min(exit.length * 2.6, curve.length * .5);
+    const to = curve.point(join, new Vector3()), t1 = curve.tangent(join, new Vector3());
+    const chord = to.distanceTo(start), m0 = exit.direction.clone().multiplyScalar(chord * 1.25);
+    t1.multiplyScalar(chord);
+    const lead = [];
+    for (let i = 0; i < 64; i++) lead.push(hermite(start, m0, to, t1, (i / 64) ** 1.5, new Vector3()));
+    curve = resample(new Curve([...lead, ...curve.p.filter((_, i) => curve.s[i] >= join - 1e-6)]), fine0, fine1);
+  }
+  // The two bodies themselves count as well, down to the altitude flown at.
+  const solid = [...obstacles, { center: new Vector3(), radius: radius + 30000, skin: .9995 }];
+  if (home) solid.push({ center: home.center, radius: home.surface + 30000, skin: .9995 });
+  curve = clearObstacles(curve, solid, fine0, fine1);
+  if (!curve) return null;
+  curve = resample(curve, fine0, fine1);
+
+  // Ignition waits for clear air. Before that the ship climbs on its engines.
+  const n = curve.p.length, { s, p, t } = curve;
+  const body = home && (spiral || !local) ? home : local ? { center: new Vector3(), surface: radius, air: 0 } : null;
+  let first = 0;
+  const lift = body ? max(VOYAGE.climb, .3 * (home?.air || 0)) : 0;
+  if (body && altitude < lift) {
+    while (first < n - 2 && p[first].distanceTo(body.center) - body.surface < lift) first++;
+  }
+  const cap = new Float64Array(n).fill(Infinity);
+  for (let i = 1; i < n - 1; i++) {
+    const turn = atan2(_a.crossVectors(t[i - 1], t[i + 1]).length(), t[i - 1].dot(t[i + 1]));
+    cap[i] = VOYAGE.bend * (s[i + 1] - s[i - 1]) / max(turn, 1e-9);
+  }
+  cap[0] = cap[1]; cap[n - 1] = cap[n - 2];
+  for (let i = 1, old = cap[0]; i < n - 1; i++) {
+    const here = cap[i];
+    cap[i] = min(old, here, cap[i + 1]);
+    old = here;
+  }
+  for (let i = 0; i < first; i++) {
+    const h = max(0, p[i].distanceTo(body.center) - body.surface);
+    cap[i] = min(cap[i], VOYAGE.climbSpeed + VOYAGE.climbRate * h);
+  }
+  const out = new Float64Array(n), back = new Float64Array(n), v = new Float64Array(n);
+  out[0] = clamp(speed, 40, 1500);
+  for (let i = 1; i < n; i++) {
+    const ds = s[i] - s[i - 1], u = out[i - 1];
+    out[i] = min(cap[i], i <= first ? sqrt(u * u + 2 * VOYAGE.climbAccel * ds)
+      : u < v0 ? sqrt(u * u + 2 * v0 / VOYAGE.rise * ds) : u + ds / VOYAGE.rise);
+  }
+  back[n - 1] = residual;
+  for (let i = n - 2; i >= 0; i--) {
+    const ds = s[i + 1] - s[i], u = back[i + 1];
+    back[i] = min(max(cap[i], residual), u < v1 ? sqrt(u * u + 2 * v1 / VOYAGE.fall * ds) : u + ds / VOYAGE.fall);
+  }
+  const time = new Float64Array(n);
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    v[i] = max(40, 1 / sqrt(1 / out[i] ** 2 + 1 / back[i] ** 2));
+    if (v[i] > v[peak]) peak = i;
+    if (i) time[i] = time[i - 1] + 2 * (s[i] - s[i - 1]) / (v[i] + v[i - 1]);
+  }
+  // Near a body the ship turns with its ground, as in free flight. Time spent
+  // there, counted from the start for one end and to the finish for the other.
+  const spun = new Float64Array(n), spin = new Float64Array(n);
+  const grip = (d, r) => 1 - smoothstep(.7, 1.05, (d - r) / r);
+  const w0 = i => home ? grip(p[i].distanceTo(home.center), home.radius) : within ? grip(p[i].length(), radius) * (i <= peak) : 0;
+  const w1 = i => settle === 'orbit' || (!home && within && i <= peak) ? 0 : grip(p[i].length(), radius);
+  for (let i = 1; i < n; i++) spun[i] = spun[i - 1] + (time[i] - time[i - 1]) * (w0(i - 1) + w0(i)) * .5;
+  for (let i = n - 2; i >= 0; i--) spin[i] = spin[i + 1] + (time[i + 1] - time[i]) * (w1(i) + w1(i + 1)) * .5;
+  let settleAt = n - 1;
+  while (settleAt > peak && back[settleAt - 1] < v1) settleAt--;
+  return { curve, v, time, seconds: time[n - 1], length: curve.length, heading: curve.tangent(0, new Vector3()),
+    ignite: s[first], climbs: first > 0, brake: s[settleAt], peak: s[peak], top: v[peak], settle, residual,
+    distance, radius, spun, spin, frame: home ? 'home' : within ? 'target' : 'space' };
+}
+
+export function sampleSpeed(plan, s) {
+  const { curve, v } = plan;
+  s = clamp(s, 0, curve.length);
+  const i = curve.index(s), h = curve.s[i + 1] - curve.s[i];
+  const f = (s - curve.s[i]) / h;
+  // Constant acceleration between samples.
+  return sqrt(v[i] ** 2 * (1 - f) + v[i + 1] ** 2 * f);
+}
+
+// Read a list kept per sample at `s`, evenly in time. The ship gains speed
+// between two samples, so distance is no measure of how far along it is.
+function lapse(plan, list, s) {
+  const { curve, v, time } = plan;
+  s = clamp(s, 0, curve.length);
+  const i = curve.index(s), part = s - curve.s[i];
+  const f = 2 * part / (v[i] + sampleSpeed(plan, s)) / (time[i + 1] - time[i]);
+  return list[i] + (list[i + 1] - list[i]) * clamp(f, 0, 1);
+}
+export const timeAt = (plan, s) => lapse(plan, plan.time, s);
+
+const _q = new Quaternion(), _inv = new Quaternion(), _e = new Vector3();
+
+/**
+ * Rotate a hull towards `ahead` on finite torque. `rates` are body rates, so
+ * the same signal drives the jets, the pilot's hands and the chase camera.
+ * Returns the remaining angle.
+ */
+export function steerHull(quat, rates, ahead, up, dt, { rate = VOYAGE.helm, roll = 0, torque = 1.9 } = {}) {
+  let angle = 0;
+  const steps = max(1, Math.ceil(dt * 120)), h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    _inv.copy(quat).invert();
+    _e.copy(ahead).applyQuaternion(_inv);
+    const side = hypot(_e.x, _e.y);
+    angle = atan2(side, -_e.z);
+    // Dead astern has no shortest way round. Yaw keeps the horizon.
+    const x = side > 1e-6 ? _e.y / side : 0, y = side > 1e-6 ? -_e.x / side : 1;
+    const want = min(rate, 3.1 * angle, sqrt(1.25 * torque * angle));
+    let wz = 0;
+    if (roll > 0 && up) {
+      _e.copy(up).applyQuaternion(_inv);
+      wz = clamp(1.4 * atan2(-_e.x, _e.y), -.42, .42) * roll * min(1, hypot(_e.x, _e.y) * 1.6);
+    }
+    const spin = (key, target, limit) => {
+      const w = rates[key], step = limit * h;
+      rates[key] = w + clamp((target - w) * (1 - exp(-11 * h)), -step, step);
+      return (w + rates[key]) * .5 * h;
+    };
+    const dx = spin('x', x * want, torque * 1.12), dy = spin('y', y * want, torque), dz = spin('z', wz, .8);
+    const a = hypot(dx, dy, dz);
+    if (a > 1e-12) quat.multiply(_q.setFromAxisAngle(_e.set(dx / a, dy / a, dz / a), a)).normalize();
+  }
+  return angle;
+}
+
+const WORLD_UP = new Vector3(0, 1, 0);
+
+/**
+ * The flight itself. `route` supplies the live world:
+ *   anchor(out)   centre of the destination
+ *   home(out)     centre of the departure body, or null
+ *   plan(nav)     a fresh plan from the present position, or null
+ *   ready()       the destination can be shown
+ *   aim(end)      optional: the handover point as of the predicted arrival
+ *   turn(end, seconds, out)   how far the 'home' or 'target' ground turns in that time
+ */
+export class Voyage {
+  constructor(route, nav) {
+    this.route = route;
+    this.name = route.name;
+    this.phase = 'align';
+    this.charge = 0;
+    this.age = 0;          // since the order
+    this.run = 0;          // since ignition
+    this.s = 0;
+    this.speed = 0;
+    this.rush = 0;         // 0..1 presence of the drive in picture and sound
+    this.glow = 0;         // the drive gathering at the bow
+    this.surge = 0;        // the instant it lets go
+    this.flare = 0;        // the instant it lets go of us
+    this.flareAge = 10;
+    this.released = false;
+    this.waiting = false;
+    this.stick = { x: 0, y: 0 };
+    this.axis = new Vector3();
+    this.shift = new Vector3();
+    this.anchor0 = new Vector3();
+    this.anchor1 = new Vector3();
+    this.ahead = new Vector3();
+    this.origin = new Vector3();
+    this.lean = new Quaternion();
+    this.homeStart = null;
+    this.plan = route.plan(nav);
+    this.heading = this.plan?.heading.clone();
+  }
+
+  get flying() { return this.phase === 'climb' || this.phase === 'run' || this.phase === 'drop'; }
+  get done() { return this.phase === 'done'; }
+  get arrived() { return this.done && !this.left; }
+  /** Closing under the braking half of the profile. */
+  get closing() { return this.phase === 'run' && this.s > this.plan.peak; }
+  get remaining() {
+    const { plan } = this;
+    if (!this.flying) return plan.seconds + max(0, 1 - this.charge) * VOYAGE.spool;
+    return max(0, plan.seconds - timeAt(plan, this.s));
+  }
+  get distance() { return this.flying ? max(0, this.plan.length - this.s) : this.plan.length; }
+
+  begin(nav) {
+    const { route } = this;
+    // The ship has drifted while it turned.
+    const plan = route.plan(nav);
+    if (!plan) { this.phase = 'done'; this.left = this.blocked = true; return; }
+    this.plan = plan;
+    route.anchor(this.anchor0);
+    this.homeStart = route.home?.(new Vector3())?.sub(this.anchor0) || null;
+    // Without a body to leave, the departure point itself is the fixed frame.
+    this.origin.copy(this.anchor0);
+    this.s = this.slip = 0;
+    this.clock = route.clock?.() ?? 0;
+    this.speed = plan.v[0];
+    this.phase = plan.climbs ? 'climb' : 'run';
+    this.place(nav);
+  }
+
+  // Leaving early keeps the course and sheds the field. The hull never stops dead.
+  leave() {
+    if (this.phase === 'drop' || this.done) return;
+    this.left = true;
+    if (!this.flying) { this.phase = 'done'; return; }
+    if (this.phase === 'run' && !this.released) this.release();
+    this.phase = 'drop';
+    this.dropAge = 0;
+    this.dropSpeed = this.speed;
+  }
+
+  release() {
+    this.released = true;
+    this.flareAge = 0;
+  }
+
+  step(dt) {
+    const { plan } = this;
+    if (this.phase === 'drop') {
+      this.dropAge += dt;
+      const k = max(0, 1 - this.dropAge / VOYAGE.drop);
+      const keep = min(VOYAGE.residual * 2, this.dropSpeed);
+      // The original profile still guards the end of the route.
+      this.speed = min(keep + (this.dropSpeed - keep) * k ** 4, sampleSpeed(plan, this.s) + keep);
+      this.s += this.speed * dt;
+      if (!k || this.s >= plan.length) this.phase = 'done';
+      return;
+    }
+    const mid = sampleSpeed(plan, this.s + sampleSpeed(plan, this.s) * dt * .5);
+    this.s += mid * dt;
+    this.speed = sampleSpeed(plan, this.s);
+    if (this.phase === 'climb' && this.s >= plan.ignite) this.phase = 'run';
+    if (this.phase === 'run') {
+      this.run += dt;
+      // Let go while the destination is still ahead, and fall the rest of the way in.
+      // Along a planet that is as soon as the pace has gone out of it.
+      const slow = this.closing && this.speed < min(9e5, plan.top * .35);
+      if ((slow || this.s >= plan.brake || this.remaining < 3) && !this.released) this.release();
+    }
+    if (this.s >= plan.length - 1) this.phase = 'done';
+  }
+
+  /** Advance. Returns the hull's angular error for the alignment phase. */
+  update(dt, nav, rates) {
+    this.age += dt;
+    const { route, plan } = this;
+    if (!plan) { this.phase = 'done'; this.left = this.blocked = true; return; }
+    if (this.phase === 'align') {
+      this.off = steerHull(nav.quat, rates, this.heading, null, dt);
+      const low = plan.climbs;
+      if (this.off < .5 || low) this.charge = min(1, this.charge + dt / VOYAGE.spool);
+      this.waiting = this.charge >= 1 && !route.ready();
+      if (low ? this.off < .3 : this.charge >= 1 && this.off < .05 && !this.waiting) this.begin(nav);
+    } else if (this.flying) {
+      this.keepTime(dt);
+      const steps = max(1, Math.ceil(dt * 90));
+      for (let i = 0; i < steps && this.flying; i++) this.step(dt / steps);
+      if (this.phase === 'climb' || (plan.climbs && this.charge < 1)) this.charge = min(1, this.charge + dt / VOYAGE.spool);
+      this.place(nav);
+      this.point(dt, nav, rates);
+    }
+    this.light(dt);
+  }
+
+  // The planets run on their own clock, which a dropped frame does not hold up.
+  keepTime(dt) {
+    const { route, plan } = this, now = route.clock?.() ?? 0;
+    const i = plan.curve.index(this.s);
+    this.slip += (route.clock ? now - this.clock - dt : 0) * (plan.spun[i + 1] - plan.spun[i]) / (plan.time[i + 1] - plan.time[i]);
+    this.clock = now;
+  }
+
+  place(nav) {
+    const { route, plan, s } = this;
+    route.anchor(this.anchor1);
+    const f = s / plan.length;
+    plan.curve.point(s, nav.pos).add(this.anchor1);
+    // Let go of the departure frame over the crossing, never in one step.
+    const hold = 1 - smoothstep(.02, .75, f);
+    this.lean.identity();
+    if (hold > 0) {
+      const spun = route.turn ? lapse(plan, plan.spun, s) + this.slip : 0;
+      if (this.homeStart) {
+        const now = route.home(_c)?.sub(this.anchor1);
+        if (now) {
+          if (spun > 0) {
+            this.lean.slerp(route.turn('home', spun, _q), hold);
+            nav.pos.sub(this.anchor1).sub(this.homeStart).applyQuaternion(this.lean).add(this.homeStart).add(this.anchor1);
+          }
+          nav.pos.addScaledVector(now.sub(this.homeStart), hold);
+        }
+      } else if (plan.frame === 'space') nav.pos.addScaledVector(_c.subVectors(this.origin, this.anchor1), hold);
+      else if (spun > 0) {
+        this.lean.slerp(route.turn('target', spun, _q), hold);
+        nav.pos.sub(this.anchor1).applyQuaternion(this.lean).add(this.anchor1);
+      }
+    }
+    const spin = route.turn ? lapse(plan, plan.spin, s) : 0;
+    if (spin > 0) {
+      route.turn('target', spin, _q).invert().slerp(_inv.identity(), hold);
+      this.lean.premultiply(_q);
+      nav.pos.sub(this.anchor1).applyQuaternion(_q).add(this.anchor1);
+    }
+    // A landmark keeps turning with its planet while we are under way.
+    if (route.aim && f > .25) {
+      const now = route.aim(plan.seconds - timeAt(plan, s));
+      if (now) nav.pos.addScaledVector(now.sub(plan.curve.p.at(-1)), smoothstep(.25, 1, f));
+    }
+    nav.pos.add(this.shift);
+    plan.curve.tangent(s, this.axis).applyQuaternion(this.lean);
+  }
+
+  // Keep whatever a terrain, station or corona guard added after place().
+  absorb(delta, dt) {
+    this.shift.multiplyScalar(exp(-dt * .8)).add(delta);
+    if (this.shift.length() > 4000 + .02 * this.s) this.leave();
+  }
+
+  point(dt, nav, rates) {
+    const { plan, s } = this;
+    // Look a moment ahead so the hull does not trail its own path.
+    const lead = min(plan.length, s + this.speed * .3);
+    const ahead = plan.curve.tangent(lead, this.ahead).applyQuaternion(this.lean);
+    const centre = plan.curve.point(lead, _d).applyQuaternion(this.lean).negate();
+    const range = centre.length();
+    let up = WORLD_UP;
+    if (this.phase !== 'climb') {
+      if (plan.settle === 'skim') {
+        // Bring the horizon into frame, then level the wings with it.
+        const k = smoothstep(plan.radius * 1.9, plan.radius * 1.06, range);
+        if (k > 0) {
+          const down = centre.divideScalar(range), dip = Math.acos(min(1, plan.radius / range)) + .07;
+          const level = _c.copy(ahead).addScaledVector(down, -ahead.dot(down)).normalize();
+          ahead.lerp(level.multiplyScalar(cos(dip)).addScaledVector(down, sin(dip)), k).normalize();
+          up = _b.copy(WORLD_UP).lerp(_a.copy(down).negate(), k).normalize();
+        }
+      } else {
+        const k = smoothstep(plan.distance * 7, plan.distance * 1.2, range);
+        if (k > 0) ahead.lerp(centre.divideScalar(range), k).normalize();
+      }
+    }
+    // The stick only leans the nose. The field holds the course.
+    const { stick } = this;
+    if (stick.x || stick.y) {
+      _e.set(stick.x * .16, -stick.y * .11, 0).applyQuaternion(nav.quat);
+      ahead.add(_e).normalize();
+    }
+    const level = this.phase === 'climb' ? 0 : smoothstep(.6, 3.5, this.run);
+    steerHull(nav.quat, rates, ahead, up, dt, { rate: .95, roll: level, torque: 1.5 });
+  }
+
+  /** 0..1, how fast it should feel: the real range spans seven decades. */
+  get pace() {
+    return this.flying ? clamp(log(max(1, this.speed / 2e4)) / log(3000), 0, 1) : 0;
+  }
+
+  light(dt) {
+    const run = this.phase === 'run', lit = run && !this.released;
+    this.flareAge = min(10, this.flareAge + dt);
+    // A hard edge going in, an instant release coming out.
+    this.rush += ((lit ? 1 : 0) - this.rush) * (1 - exp(-dt * (lit ? 3.4 : 5.5)));
+    if (!lit && this.rush < .002) this.rush = 0;
+    // The bow lights up for the last moments before the jump, not all the way up.
+    const { plan } = this;
+    let gather = 0;
+    if (this.phase === 'climb') gather = 1 - smoothstep(.1, 2.3, timeAt(plan, plan.ignite) - timeAt(plan, this.s));
+    else if (this.phase === 'align' && plan && !plan.climbs) gather = this.charge;
+    gather *= gather;
+    this.glow += (gather - this.glow) * (1 - exp(-dt * (gather > this.glow ? 9 : 5)));
+    this.surge = run && this.run < 1.6 ? sin(PI * min(1, this.run / 1.6) ** .5) ** 2 : 0;
+    this.flare = this.flareAge < 1.3 ? (1 - this.flareAge / 1.3) ** 2 * smoothstep(0, .05, this.flareAge) : 0;
+  }
+}

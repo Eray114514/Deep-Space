@@ -81,8 +81,11 @@ import { installGamepad } from './gamepad.js';
 import { pad as padState } from './pad-state.js';
 import { readSave, writeSave, describeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
 import { arrivalRadius, frameGiantArrival } from './universe-scale.js';
-import { approachObstacles, approachPath, revealOffset } from './planet-approach.js';
-import { arrivalOffset, resolveStorm } from './arrival-target.js';
+import { approachObstacles, revealOffset } from './planet-approach.js';
+import { ARRIVAL_FACTOR, portGate } from './voyage-route.js';
+import { voyageChannels } from './voyage-wake.js';
+import { Navigator, etaText } from './voyage-nav.js';
+import { keyText } from './key-glyphs.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
@@ -1175,11 +1178,15 @@ function prewarmWarpConduitWithShipLights(isCurrent = () => !startupPrewarmExpir
     conduitCamera.layers.set(SHIP_FOREGROUND_LAYER);
     group.visible = true;
     for (const child of group.children) child.visible = true;
+    // The voyage's wake draws on the same layer and must not hitch the jump.
+    const wake = ship.wake?.mesh, wakeShown = wake?.visible;
+    if (wake) wake.visible = true;
     const target = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     try {
       renderer.setRenderTarget(nodePipeline.composer.readBuffer);
-      const foreground = compilePrograms(renderer, group, conduitCamera, scene, { signal });
+      const foreground = Promise.all([group, wake].filter(Boolean)
+        .map(object => compilePrograms(renderer, object, conduitCamera, scene, { signal })));
       if (!warpConduit.lowVolume) return foreground;
       renderer.setRenderTarget(warpConduit.fogTarget);
       return Promise.all([foreground, compilePrograms(renderer, warpConduit.lowVolume, conduitCamera, null, { signal })]);
@@ -1187,6 +1194,7 @@ function prewarmWarpConduitWithShipLights(isCurrent = () => !startupPrewarmExpir
       renderer.setRenderTarget(target, face, mip);
       group.visible = visible[0];
       group.children.forEach((child, i) => { child.visible = visible[i + 1]; });
+      if (wake) wake.visible = wakeShown;
     }
   }, { signal, label: 'warp-conduit', isCurrent }).catch((error) => {
     if (!startupPrewarmExpired) console.warn('warp conduit prewarm failed', error);
@@ -1501,7 +1509,6 @@ let riftRoute = null;
 let riftPreviewSystem = null;
 let retiredRiftSystem = null;
 let riftPreviewReady = false;
-const PLANET_ARRIVAL_FACTOR = 2.65;
 const INITIAL_ORBIT_FACTOR = 1.72;
 // Full-page hero framing. The old 1.3R/0.72rad limb close-up yaws the planet
 // almost entirely out of frame (angular radius 50° vs 41° yaw), leaving a
@@ -2151,14 +2158,38 @@ function touchPickPlanet(clientX, clientY) {
     distance: Number.isFinite(nearestHit) ? nearestHit : null,
   };
   if (!target) return false;
-  focusPlanet = target;
-  spaceCtl.focus = target;
-  flyToPlanet(target);
+  setCourse({ body: target });
   return true;
 }
 
+const voyageStep = new THREE.Vector3();
 const spaceCtl = new SpaceControls(renderer.domElement, nav, {
   onClick: (x, y) => touchPickPlanet(x, y),
+});
+// A course picked on the map or by touch, and the voyage that follows it.
+const voyageWorld = {
+  system: null,
+  scale: celestialClock.scale,
+  hours: () => celestialClock.hours,
+  speed: () => spaceCtl.speed,
+  lens: () => ({ fov: BASE_FOV + shipView.fovOffset(), aspect: camera.aspect }),
+  exit: departureCorridor,
+};
+const voyageNav = new Navigator({
+  ctl: spaceCtl,
+  nav,
+  world() {
+    voyageWorld.system = universe.system;
+    voyageWorld.scale = celestialClock.scale;
+    return voyageWorld;
+  },
+  hint: text => ui.setHint(text || spaceControlHint(), false),
+  prepare: prepareCourse,
+  failed: () => deferredWorldPublication?.state === 'build-failed',
+  near: port => nav.pos.distanceTo(port.posUniv) < 400000,
+  dock: flyToPort,
+  cue: kind => audio.cue(kind),
+  arrived: goal => ui.setHint(`已抵达 · ${goal.label}`, false),
 });
 spaceCtl.holdingPosition = () => Boolean(riftRoute && !riftRoute.anchorLocked && !riftRoute.arrived);
 function canUseViewZoom() {
@@ -2266,8 +2297,8 @@ function triggerPulse({ hold = false } = {}) {
     ui.setHint(`脉冲燃料不足 · 需要 ${PULSE_FUEL_COST}`, false);
     return false;
   }
-  if (spaceCtl.fieldSpeed > 0) {
-    ui.setHint('请先按 G 退出高速航行', false);
+  if (spaceCtl.fieldSpeed > 0 || spaceCtl.voyage) {
+    ui.setHint(spaceCtl.voyage ? '请先按 G 退出远航' : '请先按 G 退出高速航行', false);
     return false;
   }
   spaceCtl.cruise = false;
@@ -2375,7 +2406,9 @@ function updateTransitChannels(dt) {
   if (pulseBurst) pulseChannels(pulseBurst.elapsed, transitChannels, pulseBurst);
   pulseVisual = transitIntensity(transitChannels);
   if (warpTransit) warpChannels(warpTransit.t, warpTransit.plan, transitChannels);
-  if (state === 'space' && !pulseBurst && !pulseEchoes.length) {
+  const voyage = state === 'space' ? spaceCtl.voyage : null;
+  if (voyage) voyageChannels(voyage, transitChannels);
+  else if (state === 'space' && !pulseBurst && !pulseEchoes.length) {
     const field = spaceCtl.fieldLoad;
     const age = spaceCtl.fieldTime;
     const onset = age > 0 ? Math.sin(Math.PI * Math.min(1, age / 1.6)) ** 2 : 0;
@@ -2398,9 +2431,18 @@ function updateTransitChannels(dt) {
   }
   if (pulseBurst) transitAxisTarget.copy(pulseBurst.direction);
   else if (pulseEchoes.length) transitAxisTarget.copy(pulseEchoes.at(-1).direction);
+  else if (voyage?.flying) transitAxisTarget.copy(voyage.axis);
   else transitAxisTarget.set(0, 0, -1).applyQuaternion(nav.quat);
   // A chained pulse after a turn swings the vanishing point over.
   transitAxisWorld.lerp(transitAxisTarget, 1 - Math.exp(-dt * 10)).normalize();
+}
+
+// Metres one pixel covers a metre from the eye, for lines of constant width.
+const voyageLensState = { pixel: .001, cockpit: false };
+function voyageLens() {
+  voyageLensState.pixel = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, window.innerHeight);
+  voyageLensState.cockpit = shipView.isCockpit();
+  return voyageLensState;
 }
 
 // Push the channels into starflow, the transit pass and the hull light. Runs
@@ -2475,6 +2517,15 @@ function applyTransitVisuals(dt = 1 / 60) {
     transitHullAmbient.intensity = spill * near * 0.35;
   }
 
+  if (state === 'space' && spaceCtl.voyage && ch.hull > .002) {
+    // The bow light rakes back along the hull; letting go throws it forward.
+    const { glow, rush, surge, flare } = spaceCtl.voyage;
+    transitHullLight.position.set(0, 6 + 12 * Math.max(rush, surge), -34 + 34 * Math.max(rush, surge)).applyQuaternion(nav.quat).add(ship.group.position);
+    transitHullLight.color.setRGB(.30, .62, 1);
+    transitHullLight.intensity = 1.5 * glow + 1.7 * rush + 7 * surge + 6 * flare;
+    transitHullAmbient.color.setRGB(.20, .34, .95);
+    transitHullAmbient.intensity = .10 * glow + .75 * rush + .8 * surge + .6 * flare;
+  }
   if (state === 'space' && spaceCtl.heat > .005) {
     const heat = spaceCtl.heat;
     transitHullLight.position.set(0, 6, -23).applyQuaternion(nav.quat).add(ship.group.position);
@@ -2487,7 +2538,7 @@ function applyTransitVisuals(dt = 1 / 60) {
     || ch.flash > 0.002 || ch.tunnel > 0.002;
   warpDrivePass.enabled = active;
   if (!active) {
-    if (state === 'space' && spaceCtl.cruise && spaceCtl.charge > 0) warpDrivePass.prepareDrive?.();
+    if (state === 'space' && (spaceCtl.voyage || spaceCtl.cruise && spaceCtl.charge > 0)) warpDrivePass.prepareDrive?.();
     return;
   }
   const u = warpDrivePass.uniforms;
@@ -2641,7 +2692,9 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyF' && !paused) {
     if (state === 'hangar' && departure.atDispatch()) return openDispatch();
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
-    else if (state === 'space' && shipView.isCockpit()) {
+    else if (state === 'space' && spaceCtl.voyage) {
+      ui.setHint('远航中无法离开座位 · <b>G</b> 退出远航', false);
+    } else if (state === 'space' && shipView.isCockpit()) {
       shipView.standUp(nav, { landed: false });
       setState('shipwalk');
     } else if (state === 'landing' && ship.hoverMode === 'high') {
@@ -2659,6 +2712,7 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyX') requestBrake();
   if (!e.repeat && e.code === 'KeyG' && state === 'space' && !paused
       && spaceCtl.enabled && !pulseBurst && !riftRoute && !pendingRoute) {
+    if (!spaceCtl.cruise && voyageNav.toggle()) return;
     if (!spaceCtl.cruise && driveClearance(nearest, nearestAlt) < DRIVE.takeover) ui.setHint('高速航行需要至少 12 km 净空', false);
     else {
       spaceCtl.toggleCruise();
@@ -2688,8 +2742,6 @@ window.addEventListener('keydown', (e) => {
     if (pendingRoute && state === 'space') {
       clearPendingRoute();
     } else if (state === 'flyto') {
-      if (portApproach) return setState('space');
-      tweens.length = 0;
       setState('space');
     } else if (paused) {
       resumeGame();
@@ -2835,11 +2887,17 @@ starMap = new StarMap({
     const port = findPort(universe.system.ports, id);
     if (!port || state !== 'space') return;
     closeStarMap();
-    flyToPort(port);
+    setCourse({ port });
+  },
+  getCourse: () => voyageNav.goal,
+  onClearCourse: () => {
+    voyageNav.clear();
+    ui.setHint(spaceControlHint(), false);
   },
   onWarpTarget: (star, bodyId = null, destination = null) => {
-    closeStarMap(false);
-    if (star.id === universe.system.star.id) {
+    const local = star.id === universe.system.star.id;
+    closeStarMap(local);
+    if (local) {
       const system = universe.system;
       let target = system.bodyById.get(bodyId);
       if (!target && bodyId) {
@@ -2849,15 +2907,7 @@ starMap = new StarMap({
           deferredSystemWarmQueue.push({ system, body: target });
         }
       }
-      if (target) {
-        if (target.isBlackHole) {
-          approachBlackHole(target);
-          return;
-        }
-        focusPlanet = target;
-        spaceCtl.focus = target;
-        flyToPlanet(target, destination);
-      }
+      if (target) setCourse(target.isBlackHole ? { hole: target } : { body: target, destination });
       return;
     }
     setPendingRoute(star, bodyId, destination);
@@ -2868,12 +2918,16 @@ function requestBrake() {
   if (state !== 'space' || paused || starMap?.isOpen || pendingRoute) return;
   if (riftRoute && !riftRoute.arrived) cancelRiftRoute();
   else if (spaceCtl.enabled) {
-    const cruise = spaceCtl.cruise;
+    const cruise = spaceCtl.cruise || spaceCtl.voyage;
     spaceCtl.toggleBrake();
     if (cruise) ui.setHint(spaceControlHint(), false);
   }
 }
 document.getElementById('touch-brake').addEventListener('click', requestBrake);
+const touchVoyage = document.getElementById('touch-voyage');
+touchVoyage.addEventListener('click', () => {
+  if (state === 'space' && !paused && spaceCtl.enabled && !pulseBurst && !riftRoute) voyageNav.toggle();
+});
 const pauseOverlay = document.getElementById('pause-overlay');
 const pausePanel = pauseOverlay.querySelector('.pause-panel');
 const pauseStatus = document.getElementById('pause-status');
@@ -4084,6 +4138,7 @@ function wireUniverse(u) {
 // Full control legends are a tutorial: first sessions only (Settings > 游戏).
 function spaceControlHint() {
   if (!tutorialHintsEnabled()) return '';
+  if (spaceCtl.voyage) return touchHints ? '' : '<b>G</b> 退出远航 · <b>V</b> 视角 · <b>Z/中键</b> 环视 · <b>M</b> 星图';
   if (touchHints) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · 松手滑行 · 点按<b>制动</b>停船';
   if (spaceCtl.cruise) {
     const fast = shipView.isCockpit() ? 'SHIFT' : 'RMB/SHIFT';
@@ -4208,9 +4263,56 @@ function setState(s, keepView = false) {
 }
 
 // ---- actions ------------------------------------------------------------------
-function flyToPort(port) {
+// Pick a destination. The ship stays where it is until the drive key.
+function setCourse(goal, depart = false) {
+  const { body, hole, port, destination } = goal;
+  goal.label = port ? `${port.site.name} · ${port.bay.id}`
+    : (body || hole).name + (destination ? ' · ' + destination.label : '');
+  if (port) goal.gate = portGate(port, berthToWorld);
+  if (hole) {
+    goal.direction = from => shapeBlackHoleApproachDirection(from, hole.spec);
+    goal.distance = blackHoleArrivalDistance(hole.spec);
+  }
+  focusPlanet = spaceCtl.focus = body || port?.planet || null;
+  voyageNav.lock(goal);
+  if (depart) voyageNav.engage();
+  else ui.setHint(`航标已锁定 · ${goal.label}　${touchHints ? '点按<b>出发</b>' : '<b>G</b> 出发'}`, false);
+}
+
+// Have the destination ready by the time it comes into view.
+function prepareCourse({ body, port }) {
+  if (port) {
+    port.prepare().then(() => {
+      if (port.hall || voyageNav.goal?.port !== port || state !== 'space') return;
+      ui.setHint(`${port.site.name} · ${port.bay.id} · 泊位加载失败，请在星图重新选择`, false);
+    });
+    return;
+  }
+  if (!body || body.group.visible) return;
+  // After a moon reveal, even its parent may still be hidden.
+  const i = deferredSystemWarmQueue.findIndex(e => e.system === universe.system && e.body === body);
+  if (i > 0) deferredSystemWarmQueue.unshift(deferredSystemWarmQueue.splice(i, 1)[0]);
+  systemBuildResumeAt = 0;
+}
+
+// Free sky out of a yard: the nose first, then straight out, then any axis.
+// Null away from ports, false when every way is closed.
+function departureCorridor() {
+  const port = universe.system.ports.find(p => p.posUniv.distanceTo(nav.pos) < portReach(p));
+  if (!port) return null;
+  const length = portReach(port) * 1.4;
+  const axes = [[0, 0, -1], [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1]]
+    .map(axis => new THREE.Vector3(...axis).applyQuaternion(nav.quat));
+  axes.splice(1, 0, nav.pos.clone().sub(port.posUniv).normalize());
+  for (const direction of axes) {
+    if (portPulseRange(port, nav, direction, length, shipView.isCockpit(), 'step') >= length) return { direction, length };
+  }
+  return false;
+}
+
+function flyToPort(port, velocity = null) {
   // flyto forces the chase mount, including when started from the cockpit.
-  const route = planPortApproach(universe.system, port, nav, false);
+  const route = planPortApproach(universe.system, port, nav, false, velocity);
   if (!route) {
     ui.setHint('航路受阻 · 请先驶离附近构件，再打开星图导航', true);
     return;
@@ -4224,8 +4326,8 @@ function flyToPort(port) {
   const label = `${port.site.name} · ${port.bay.id}`;
   let waiting = false;
   const show = () => {
-    const action = touchHints ? '<button type="button" class="abort-port">中止导航</button>' : '<b>Esc</b> 中止';
-    ui.setHint(`${waiting ? '正在准备泊位' : '自动导航'} · ${label}　${action}`, true);
+    const action = touchHints ? '<button type="button" class="abort-port">中止进港</button>' : '<b>Esc</b> 中止';
+    ui.setHint(`${waiting ? '正在准备泊位' : '自动进港'} · ${label}　${action}`, true);
   };
   const cancel = addTween(route.duration, k => {
     const hold = !port.hall && k * route.duration >= route.hold - .001;
@@ -4241,79 +4343,6 @@ function flyToPort(port) {
     setState('space');
     ui.setHint(`${label} · 泊位加载失败，请在星图重新选择`, false);
   });
-}
-
-function flyToPlanet(planet, destination = null) {
-  if (state !== 'space') return;
-  // After a moon reveal, even its parent may still be hidden. Respect
-  // atomic material publication, but do not fly to an invisible group.
-  if (!planet.group.visible) {
-    const system = universe.system;
-    const i = deferredSystemWarmQueue.findIndex(e => e.system === system && e.body === planet);
-    if (i > 0) deferredSystemWarmQueue.unshift(deferredSystemWarmQueue.splice(i, 1)[0]);
-    systemBuildResumeAt = 0;
-    const deadline = performance.now() + 20000;
-    const ready = () => planet.group.visible || system !== universe.system ||
-      deferredWorldPublication?.state === 'build-failed' || performance.now() >= deadline;
-    nav.vel.set(0, 0, 0);
-    setState('flyto', true);
-    ui.setHint(`正在准备 · ${planet.name}　<b>Esc</b> 中止`, true);
-    addTween(.001, () => {}, () => {
-      setState('space');
-      if (system !== universe.system) return;
-      if (planet.group.visible) flyToPlanet(planet, destination);
-      else ui.setHint('目的地尚未就绪，请稍后重新导航', false);
-    }, { timeLimit: () => ready() ? Infinity : 0 });
-    return;
-  }
-  const start = nav.pos.clone().sub(planet.posUniv);
-  const startQuat = nav.quat.clone();
-  const distance = blackHoleArrivalDistance(planet.spec);
-  const dur = clamp(2.4 + Math.log1p(start.length() / distance), 2.4, 9);
-  const lead = dur * celestialClock.scale / 3600;
-  const obstacles = approachObstacles(universe.system, planet.spec, lead);
-  const light = planet.sunDirWorld;
-  const preferred = start.clone().normalize().addScaledVector(light, 1.1).normalize();
-  if (destination?.kind === 'dayStorm') {
-    destination = { ...destination, index: resolveStorm(planet, celestialClock.hours + lead) };
-  }
-  const resolve = hours => arrivalOffset(planet, destination, preferred, universe.system.ports, hours);
-  const end = destination ? resolve(celestialClock.hours + lead)
-    : revealOffset(planet, preferred, light, distance, obstacles, BASE_FOV + shipView.fovOffset(), camera.aspect);
-  if (!end || !Number.isFinite(end.length()) || end.length() <= planet.R) {
-    ui.setHint('目的地暂不可用，请在星图重新选择', false);
-    return;
-  }
-  const shell = planet.R + Math.max(30000, planet.atmoHeight || 0);
-  obstacles.push({ center: new THREE.Vector3(), radius: Math.min(shell, end.length() - 1000) });
-  const path = approachPath(start, end, obstacles);
-  if (!path) {
-    ui.setHint('当前航路受阻，请调整位置后重试', false);
-    return;
-  }
-  setState('flyto', true);
-  ui.setHint(`自动导航 · ${planet.name}${destination ? ' · ' + destination.label : ''}　<b>Esc</b> 中止`, true);
-  nav.vel.set(0, 0, 0);
-  addTween(dur, (k) => {
-    path(easeInOut(k), nav.pos);
-    if (destination && k > .7) {
-      const update = resolve(celestialClock.hours + lead * (1 - k));
-      if (update) nav.pos.addScaledVector(update.sub(end), smoothstep(.7, 1, k));
-    }
-    nav.pos.add(planet.posUniv);
-    if (destination?.kind === 'low' && k > .45) {
-      // Bring the limb into frame without pitching below the tangent
-      // until the pilot has a clear sense of the horizon.
-      const up = nav.pos.clone().sub(planet.posUniv).normalize();
-      const tangent = light.clone().negate().projectOnPlane(up);
-      if (tangent.lengthSq() < 1e-6) tangent.set(0, 0, 1).projectOnPlane(up);
-      const pitch = Math.acos(planet.R / end.length()) + .095;
-      const aim = tangent.normalize().multiplyScalar(Math.cos(pitch)).addScaledVector(up, -Math.sin(pitch));
-      const horizon = lookQuatAt(nav.pos, aim.add(nav.pos), new THREE.Quaternion(), up);
-      lookQuatAt(nav.pos, planet.posUniv, _q).slerp(horizon, smoothstep(.45, 1, k));
-    } else lookQuatAt(nav.pos, planet.posUniv, _q);
-    nav.quat.copy(startQuat).slerp(_q, Math.min(1, k * 2.4));
-  }, () => setState('space'));
 }
 
 function shipFootprintRange(planet, centerDir, localQuat) {
@@ -4609,6 +4638,7 @@ function enterHighHover(planet, minClearance = 92) {
 //   Shift+L (also in the pause menu) requests that same hover over a low pad.
 function tryLand({ hover = false } = {}) {
   if (state !== 'space' || paused || pendingRoute || starMap?.isOpen || pulseBurst || riftRoute) return;
+  if (spaceCtl.voyage) return void ui.setHint('远航中 · 先按 <b>G</b> 退出，再着陆', false);
   if (spaceCtl.fieldSpeed > 0) return;
   const port = currentPort();
   const guidance = dockGuidance(port,nav,shipView);
@@ -5211,7 +5241,7 @@ function selectRouteBody(systemSpec, bodyId = null) {
 function blackHoleArrivalDistance(body) {
   return body.type === 'blackHole'
     ? body.accretionRadius * 2.15
-    : arrivalRadius(body.type, body.radius, PLANET_ARRIVAL_FACTOR);
+    : arrivalRadius(body.type, body.radius, ARRIVAL_FACTOR);
 }
 
 function shapeBlackHoleApproachDirection(direction, spec) {
@@ -5302,6 +5332,7 @@ function formatRouteDistance(distance) {
 
 function setPendingRoute(star, bodyId = null, destination = null) {
   clearPendingRoute(false);
+  voyageNav.clear();
   const target = routeArrival(star, bodyId);
   if (destination) target.destination = destination;
   pendingRoute = { star, bodyId: target.bodyId };
@@ -6526,13 +6557,18 @@ function syncRiftDestination() {
 }
 
 function updateDestinationMarker() {
-  if (!pendingRoute || state !== 'space') {
+  touchVoyage.hidden = state !== 'space' || !(voyageNav.goal || spaceCtl.voyage);
+  if (!touchVoyage.hidden) touchVoyage.textContent = spaceCtl.voyage ? '退出' : '出发';
+  const { goal } = voyageNav, { voyage } = spaceCtl;
+  const target = goal && (goal.body || goal.hole || goal.port);
+  if ((!pendingRoute && !target) || state !== 'space' || goal?.port && nav.pos.distanceTo(target.posUniv) < 140000) {
     ui.setDestinationMarker({ show: false });
     return;
   }
-  const direction = pendingRoute.target.center.clone().sub(nav.pos);
+  const direction = (pendingRoute ? pendingRoute.target.center : target.posUniv).clone().sub(nav.pos);
   const distance = direction.length();
-  if (distance < 1) {
+  // A disc that fills the view needs no pointer.
+  if (distance < 1 || !pendingRoute && voyage && (target.R || 0) / distance > .1) {
     ui.setDestinationMarker({ show: false });
     return;
   }
@@ -6546,8 +6582,9 @@ function updateDestinationMarker() {
   ny = clamp(ny, -0.72, 0.72);
   ui.setDestinationMarker({
     show: true,
-    name: pendingRoute.label,
-    distance: formatRouteDistance(distance),
+    name: pendingRoute?.label || goal.label,
+    distance: formatRouteDistance(Math.max(0, distance - (pendingRoute ? 0 : target.R || 0)))
+      + (pendingRoute ? '' : voyage?.flying ? ' · ' + etaText(voyage.remaining) : voyage || touchHints ? '' : ' · ' + keyText('KeyG') + ' 出发'),
     x: (nx * 0.5 + 0.5) * window.innerWidth,
     y: (-ny * 0.5 + 0.5) * window.innerHeight,
     behind,
@@ -7067,7 +7104,7 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
       const planet = arrivedSys.bodyById.get(arrivalSpec.bodyId);
       queueMicrotask(() => {
         if (planet && arrivedSys === universe.system && state === 'space') {
-          flyToPlanet(planet, preparedArrival.destination);
+          setCourse({ body: planet, destination: preparedArrival.destination }, true);
         }
       });
     }
@@ -7240,8 +7277,9 @@ function stageApproachResources(ports, world, planet, alt) {
   // An explicit course gives us several seconds before the yard comes into
   // view. Use that time for its static buffers, including the sealed hall.
   // Waiting for visible meshes would upload the whole deck as the door opens.
-  if (portApproach) {
-    const { port } = portApproach;
+  const inbound = portApproach?.port || spaceCtl.voyage?.goal.port;
+  if (inbound) {
+    const port = inbound;
     if (!world || port.disposed) return;
     // Taking the carriage from chase view also reveals the cabin and pilot
     // for the first time on a cold approach. Stage their bind poses too.
@@ -8418,7 +8456,9 @@ function updateFrame(rafTs) {
     referenceBodyFramePrev.copy(encounter.frameOrientation);
     referenceBodyFrameValid = true;
   }
-  const followFrame = !shot && !arrival && state === 'space' && referenceBody
+  // Under way the voyage carries its own frame from body to body.
+  const voyaging = !arrival && state === 'space' && spaceCtl.voyage?.flying;
+  const followFrame = !shot && !arrival && !voyaging && state === 'space' && referenceBody
     && nav.pos.distanceTo(referenceBodyPos) < Math.max(referenceBody.R * 10, referenceBody.atmoHeight * 5);
   universe.update(nav.pos, !arrival && (state === 'space' || state === 'flyto'), preview ? TITLE_HOURS : celestialClock.hours);
   if (shot) engineScript = shot.place();
@@ -8429,6 +8469,7 @@ function updateFrame(rafTs) {
     if (state==='hangar' && paused) departure.walk(0,keys);
   }
   cruiseFrame = null;
+  if (voyaging) spaceCtl.voyage.place(nav);
   if (followFrame && universe.planets().includes(referenceBody)) {
     cruiseFrame = referenceBody;
     _v.copy(referenceBody.posUniv).sub(referenceBodyPos);
@@ -8551,13 +8592,13 @@ function updateFrame(rafTs) {
     spaceCtl.altitude = driveClearance(nearest, nearestAlt);
     // Terrain following applies low over solid ground, even without air,
     // and never while the controller is holding position.
-    const terrainFollowing = terrainFollowEnabled && !!nearest && !nearest.isGasGiant
+    const terrainFollowing = terrainFollowEnabled && !voyaging && !!nearest && !nearest.isGasGiant
       && nearestAlt < 5500 && !spaceCtl.holdingPosition?.();
     spaceCtl.speedCeiling = terrainFollowing ? terrainFollow.speedCeiling : Infinity;
     // Only flying under conventional power picks up shear. Let the
     // dampers hold a stationary ship and give X and G full authority.
     if (nearest?.isGasGiant && nearestAlt < .06 * nearest.R && !spaceCtl.holdingPosition()
-        && !spaceCtl.cruise && !spaceCtl.fieldSpeed && !spaceCtl.braking && !pulseBurst) {
+        && !spaceCtl.cruise && !spaceCtl.fieldSpeed && !spaceCtl.braking && !pulseBurst && !spaceCtl.voyage) {
       const flow = nearest.environment.sample(nearest.worldPositionToLocal(nav.pos, _v), null, giantTelemetry);
       nearest.localOffsetToWorld(flow.wind, giantWind);
       const coupling = smoothstep(5, 65, nav.vel.length()) * (1 - Math.exp(-dt * .025));
@@ -8567,6 +8608,8 @@ function updateFrame(rafTs) {
     const wasCruising = spaceCtl.cruise;
     spaceCtl.update(dt);
     if (wasCruising && !spaceCtl.cruise) ui.setHint(spaceControlHint(), false);
+    voyageNav.update(dt);
+    voyageStep.copy(nav.pos);
     if (!ship.debugHidden && portRange < 90000) {
       port.guardFlight(flightStepStart, nav, shipView.isCockpit());
     }
@@ -8574,7 +8617,7 @@ function updateFrame(rafTs) {
     // warn, never brake because of an empty bounding volume or the camera.
     const speed = spaceCtl.speed;
     const warningRange = spaceCtl.stopDistance + speed * 2;
-    if (!port || nav.pos.distanceToSquared(port.posUniv) > (warningRange + portReach(port)) ** 2 || speed < 3 || pulseBurst) {
+    if (!port || nav.pos.distanceToSquared(port.posUniv) > (warningRange + portReach(port)) ** 2 || speed < 3 || pulseBurst || spaceCtl.voyage) {
       structureAhead = false;
       hazardCheck = 0;
     } else if ((hazardCheck -= dt) <= 0) {
@@ -8625,7 +8668,7 @@ function updateFrame(rafTs) {
     // Sweep the camera's whole frame step against procedural terrain. Checking
     // only last frame's altitude allowed a low-FPS step to enter or cross a
     // narrow ridge before the next correction.
-    if (nearest && !nearest.isGasGiant) {
+    if (nearest && !nearest.isGasGiant && !(voyaging && nearestAlt > 60000)) {
       const travel = flightStepStart.distanceTo(nav.pos);
       const steps = Math.min(12, Math.max(1, Math.ceil(travel / 3)));
       // The sea is a floor as well. The eye sits well above the keel, so it
@@ -8670,7 +8713,7 @@ function updateFrame(rafTs) {
     // never clips into the photosphere, never damages shields, lets players
     // glide smoothly along the corona and solar prominences.
     const nearStar = nearbyStar();
-    if (nearStar && nearStar.ratio < 3.0) {
+    if (nearStar && nearStar.ratio < 3.0 && !voyaging) {
       const starView = nearStar.view;
       const starR = starView.spec.radiusRender;
       const minSafeR = starR * 1.52;
@@ -8719,6 +8762,8 @@ function updateFrame(rafTs) {
     } else {
       starThermalZoneActive = false;
     }
+    // Whatever ground or structure pushed back stays with the voyage.
+    if (spaceCtl.voyage?.flying) spaceCtl.voyage.absorb(_v.copy(nav.pos).sub(voyageStep), dt);
   } else if (!paused && !arrival && state==='hangar') {
     if (departure.walk(dt,keys)) {
       boardedViaRamp=true;
@@ -9431,6 +9476,8 @@ function updateFrame(rafTs) {
     warpIntensity,
     Math.max(boostVisual, pulseVisual * 1.3, state === 'takeoff' ? takeoffEngineBoost : engineScript ? 0.6 * engineScript.drive : 0),
     {
+      voyage: spaceCtl.voyage,
+      lens: voyageLens(),
       field: spaceCtl.fieldLoad,
       heat: spaceCtl.heat,
       vapour: spaceCtl.vapour,
@@ -9740,7 +9787,8 @@ function updateFrame(rafTs) {
     canopy: skydiveCtl.active ? skydiveCtl.deployT : 0,
     cloud: skydiveCtl.cloud,
     brake: Math.max(skydiveCtl.brakeLeft || 0, skydiveCtl.brakeRight || 0),
-    boosting: boostVisual > 0.12,
+    boosting: boostVisual > 0.12 && !spaceCtl.voyage,
+    voyage: state === 'space' ? spaceCtl.voyage : null,
     field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat,
     warp: Math.max(warpIntensity, pulseVisual * 0.68),
     jets: engineScript && { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() },
@@ -11371,7 +11419,17 @@ window.NMS = {
       shipView.walkPitch + deg * Math.PI / 180, -1.4, 1.4);
     else nav.quat.multiply(_q.setFromAxisAngle(_v3.set(1, 0, 0), deg * Math.PI / 180));
   },
-  flyTo: (i) => { const p = universe.system.planets[i]; if (p) { focusPlanet = p; spaceCtl.focus = p; flyToPlanet(p); } },
+  // Set a course and leave at once: a planet index, a body id or a port id.
+  flyTo: (id, destination = null, depart = true) => {
+    const { system } = universe;
+    const port = findPort(system.ports, id);
+    const body = system.planets[id] || system.bodyById.get(id);
+    if (!port && !body || state !== 'space') return false;
+    setCourse(port ? { port } : body.isBlackHole ? { hole: body } : { body, destination }, depart);
+    return true;
+  },
+  get voyage() { return spaceCtl.voyage; },
+  get course() { return voyageNav.goal; },
   tryLand, takeoff, boardShip, recallShip,
   launch: () => launchParkedShip(),
   board: () => boardShip(),

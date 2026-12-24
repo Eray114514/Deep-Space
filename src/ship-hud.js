@@ -1,6 +1,9 @@
 import { DRIVE } from './flight-drive.js';
 import { estimateCourse } from './flight-guidance.js';
 import { formatPrompt, keyText } from './key-glyphs.js';
+import { etaText, voyagePhase } from './voyage-nav.js';
+
+const LIGHT_SPEED = 299792458;
 
 const GIANT_LAYERS = {
   haze: '上层薄雾', cloud: '主云层', storm: '下部对流', deep: '致密流体', core: '核心热流',
@@ -673,9 +676,11 @@ export class ShipHUD {
     }
     this.hull = nextHull;
     this.gun = clamp(Number(gun) || 0, 0, 150);
-    const km = this.speed >= 10000;
-    const speedText = km ? (this.speed / 1000).toFixed(this.speed < 100000 ? 1 : 0) : this.speed.toFixed(0);
+    const light = this.speed >= .1 * LIGHT_SPEED;
+    const km = !light && this.speed >= 10000;
+    const speedText = light ? (this.speed / LIGHT_SPEED).toFixed(2) : km ? (this.speed / 1000).toFixed(this.speed < 100000 ? 1 : 0) : this.speed.toFixed(0);
     this.speedValue.classList.toggle('is-kms', km);
+    this.speedValue.classList.toggle('is-light', light);
     if (this.speedValue.textContent !== speedText) this.speedValue.textContent = speedText;
     const fuelText = this.pulseInfinite
       ? '∞'
@@ -725,10 +730,19 @@ export class ShipHUD {
     // The boost key lights for the player's own boost, not for the drive
     // burning on its own in high-speed cruise.
     this.boostHeld = !!(ctl.thrustMask?.() & 64);
-    const visible = active && (speed > .1 || ctl.cruise);
+    const voyage = active && ctl.voyage;
+    const visible = active && (speed > .1 || ctl.cruise || voyage);
     this.drive.hidden = !visible;
-    this.track.style.display = speed > .5 ? 'block' : 'none';
+    this.track.style.display = speed > .5 && !voyage ? 'block' : 'none';
     if (!visible) return;
+    if (voyage) {
+      const label = voyagePhase(voyage) + '  ·  ' + voyage.goal.label
+        + (voyage.phase === 'drop' ? '' : '\n' + (voyage.flying ? '剩余 ' : '航程 ') + etaText(voyage.remaining)
+          + '  ·  ' + keyText('KeyG') + (voyage.flying ? ' 退出' : ' 取消'));
+      if (this.drive.textContent !== label) this.drive.textContent = label;
+      this.drive.classList.remove('is-braking', 'is-warning');
+      return;
+    }
     const stop = ctl.stopDistance;
     const distance = stop < 1000 ? Math.round(stop) + ' m' : (stop / 1000).toFixed(1) + ' km';
     const mode = ctl.braking ? '制动' : ctl.cruise

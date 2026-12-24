@@ -68,7 +68,7 @@ export const PAD_ACTIONS = {
     ['pulse', 'Space', 'Y', '脉冲冲刺 / 点火起飞'],
     ['land', 'KeyL', 'X', '自动着陆 / 停靠（按住 = 悬停跳伞）'],
     ['view', 'KeyV', 'B', '切换视角'],
-    ['cruise', 'KeyG', 'LS', '高速航行'],
+    ['cruise', 'KeyG', 'LS', '高速航行 / 航标出发'],
     ['photo', 'KeyP', 'UP', '拍照模式'],
     ['brake', 'KeyX', 'DOWN', '紧急制动'],
     ['radio', 'KeyN', 'LEFT', '舰载电台'],

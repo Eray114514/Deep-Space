@@ -136,10 +136,12 @@ function leave(port, nav, cockpit, returning) {
   return null;
 }
 
-export function planPortApproach(system, port, nav, cockpit) {
+/** `velocity`: how the ship arrives, relative to the port. The first leg takes it over. */
+export function planPortApproach(system, port, nav, cockpit, velocity = null) {
   const source = system.ports.find(p => p.posUniv.distanceTo(nav.pos) < p.reach);
   const initial = nav.quat.clone();
-  const path = [originOf(system, source, nav.pos.clone())];
+  const arriving = !source && velocity?.length() > 3000;
+  const path = [originOf(system, source || (arriving ? port : null), nav.pos.clone())];
   const inbound = lane(port);
   if (source) {
     const exit = leave(source, nav, cockpit, source === port);
@@ -179,7 +181,19 @@ export function planPortApproach(system, port, nav, cockpit) {
   // Round only the published bends, leaving the swept departure, transfer
   // legs and their clearance margins intact. The same tangent on either side
   // of a bend lets the pilot see a continuous deceleration into the lock.
-  for (let i = approach + 1; i < legs.length; i++) {
+  const carry = arriving && approach === 1;
+  if (carry) {
+    // One continuous braking curve from the end of the voyage.
+    const [first, next] = legs;
+    first.a.local = worldToBerth(port, nav.pos, v());
+    const pace = next.b.local.distanceTo(next.a.local) / next.seconds;
+    const seconds = clamp(2 * first.a.local.distanceTo(first.b.local) / (velocity.length() + pace), 1.5, 6);
+    for (const leg of legs) if (leg !== first) leg.at += seconds - first.seconds;
+    duration += seconds - first.seconds;
+    first.seconds = seconds;
+    first.start = velocity.clone().applyQuaternion(berthQuaternion(port, q()).invert()).multiplyScalar(seconds);
+  }
+  for (let i = approach + (carry ? 0 : 1); i < legs.length; i++) {
     const prev = legs[i - 1], next = legs[i];
     const into = v().subVectors(prev.b.local, prev.a.local);
     const out = v().subVectors(next.b.local, next.a.local);

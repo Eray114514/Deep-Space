@@ -701,14 +701,15 @@ body.surface-ads #crosshair::after { opacity: 1; }
 }
 #zoom-indicator b { color: var(--ship-cream); font-weight: 600; }
 #zoom-indicator.hidden { display: none; }
-#touch-flight-menu, #touch-brake { display: none; }
+#touch-flight-menu, #touch-brake, #touch-voyage { display: none; }
 @media (pointer: coarse) {
-  body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) :is(#touch-flight-menu, #touch-brake):not([hidden]) {
+  body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) :is(#touch-flight-menu, #touch-brake, #touch-voyage):not([hidden]) {
     display: block; position: fixed; z-index: 14; right: 15px; top: 54px;
     width: 44px; height: 44px; color: var(--ship-cream); background: transparent;
     border: 0; font: 600 18px/1 var(--font-hud); text-shadow: var(--hud-halo);
   }
   body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) #touch-brake:not([hidden]) { top: 100px; font-size: 15px; }
+  body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) #touch-voyage:not([hidden]) { top: 146px; font-size: 15px; }
 }
 .ui-skydive #interact-prompt {
   color: var(--ship-cream);
@@ -1551,6 +1552,7 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 .on-flight-deck #speed-value { font-size: 21px; }
 .on-flight-deck #speed-value::after { content: ' m/s'; font-size: 14px; color: var(--ship-cyan); }
 #speed-value.is-kms::after { content: ' km/s'; font-size: 14px; color: var(--ship-cyan); }
+#speed-value.is-light::after { content: ' c'; font-size: 14px; color: var(--ship-cyan); }
 .on-flight-deck #ship-hud-altitude { left: 943px; }
 .on-flight-deck #altitude-unit { font-size: 14px; }
 /* The physical side displays already show the nominal systems state. Bring

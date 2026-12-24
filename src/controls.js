@@ -201,6 +201,7 @@ export class SpaceControls {
     this.firing = false;
     this.firePressed = false;
     this.wheelImpulse = 0;
+    this.onVoyageEnd = null;
     this.resetDrive();
     this.throttleInput = 0;
     this.strafeInput = 0;
@@ -406,6 +407,7 @@ export class SpaceControls {
   get speed() { return this.travelVelocity.length(); }
 
   resetDrive() {
+    this.voyage = null;              // an autopilot flight in progress, see voyage.js
     this.braking = false;
     this.cruise = false;
     this.charge = 0;
@@ -454,6 +456,7 @@ export class SpaceControls {
   // X takes priority even when pressed one frame before releasing Shift.
   // A fresh input on any thrust axis immediately hands control back.
   toggleBrake() {
+    if (this.voyage) return this.voyage.leave();
     this.braking = !this.braking && (this.nav.vel.lengthSq() > 0 || this.fieldSpeed > 0);
     this.exitBrake = emergencyRate(this.fieldSpeed);
     this.trimAxes = 0;
@@ -464,6 +467,7 @@ export class SpaceControls {
   }
 
   toggleCruise() {
+    if (this.voyage) return this.voyage.leave();
     if (this.cruise) {
       this.cruise = false;
       this.charge = 0;
@@ -564,6 +568,71 @@ export class SpaceControls {
     this.fieldLoad = smoothstep(0, 9500, this.fieldSpeed);
   }
 
+  startVoyage(voyage) {
+    this.cruise = this.braking = false;
+    this.charge = 0;
+    this.trimAxes = 0;
+    if (this.fieldTime) this.exitBrake = Math.max(DRIVE.fieldBrake, this.fieldSpeed / 1.2);
+    this.fieldTime = 0;
+    this.voyage = voyage;
+  }
+
+  // The voyage flies the hull; the stick only leans its nose. Speed beyond
+  // what the engines can hold belongs to the field, as in high-speed cruise.
+  updateVoyage(dt) {
+    const { nav, voyage, steerInput: stick } = this;
+    this.wheelImpulse = 0;
+    this.blockedInputs = this.thrustMask();
+    if (!this.enabled || !this.canSteer()) stick.x = stick.y = 0;
+    else if (padSteerFresh()) {
+      stick.x = clamp(pad.steer.x, -1, 1);
+      stick.y = clamp(pad.steer.y, -1, 1);
+    }
+    voyage.stick.x += (stick.x - voyage.stick.x) * (1 - Math.exp(-dt * 6));
+    voyage.stick.y += (stick.y - voyage.stick.y) * (1 - Math.exp(-dt * 6));
+    stick.x *= Math.exp(-FLIGHT_FEEL_CONFIG.stickReturn * dt);
+    stick.y *= Math.exp(-FLIGHT_FEEL_CONFIG.stickReturn * dt);
+
+    const before = voyage.speed;
+    if (!voyage.flying) {
+      // Turning onto the course: the engines bend what way the ship has.
+      const speed = nav.vel.length();
+      if (speed > 0) nav.vel.lerp(_v.copy(voyage.heading).multiplyScalar(speed), 1 - Math.exp(-dt * 1.4)).setLength(speed);
+      nav.pos.addScaledVector(nav.vel, dt);
+      this.updateField(dt);
+    }
+    voyage.update(dt, nav, this.angularVelocity);
+    if (voyage.flying || (voyage.done && voyage.s > 0)) {
+      const hull = Math.min(voyage.speed, DRIVE.boostLimit);
+      this.fieldAxis.copy(voyage.axis);
+      nav.vel.copy(voyage.axis).multiplyScalar(hull);
+      this.fieldSpeed = voyage.done ? 0 : voyage.speed - hull;
+    }
+
+    const c = FLIGHT_FEEL_CONFIG, { phase } = voyage;
+    this.lookInput.yaw = -this.angularVelocity.y / c.yawMaxRate;
+    this.lookInput.pitch = -this.angularVelocity.x / c.pitchMaxRate;
+    this.rollInput = this.strafeInput = this.liftInput = this.strafeCommand = this.liftCommand = 0;
+    const braking = voyage.closing || phase === 'drop';
+    const slowing = braking && voyage.speed < before;
+    // Full burn away, idle while the field coasts, retro-thrust on the way in.
+    this.boostLevel = phase === 'climb' ? .82 : phase === 'run' && !braking ? 1 : 0;
+    this.throttleInput = this.boostLevel || (slowing ? -1 : 0);
+    this.boostKick = voyage.surge;
+    this.boosting = false;
+    const air = this.atmosphereFactor * this.density;
+    const heat = .35 * smoothstep(.01, .38, air) * smoothstep(2200, 9000, voyage.speed);
+    this.heat += (heat - this.heat) * (1 - Math.exp(-dt * 2.2));
+    this.vapour = smoothstep(.25, .85, air) * smoothstep(350, 1150, voyage.speed) * (1 - this.heat);
+    this.fieldLoad = 0;
+    if (voyage.done) {
+      this.voyage = null;
+      this._wasBoosting = false;
+      this.boostKick = 0;
+      this.onVoyageEnd?.(voyage);
+    }
+  }
+
   resumeLaunch(throttle, boost, stick) {
     this.throttleInput = throttle;
     this.boostLevel = boost;
@@ -641,6 +710,7 @@ export class SpaceControls {
 
   update(dt) {
     if (this.holdingPosition?.()) return;
+    if (this.voyage) return this.updateVoyage(dt);
     const nav = this.nav;
     this.updateAttitude(dt);
 
