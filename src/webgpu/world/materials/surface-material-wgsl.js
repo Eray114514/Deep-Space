@@ -34,6 +34,7 @@ import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './three-extra-chunks-wgsl.js';
+import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, woodChartTextures, woodChartWGSL, woodCharts } from '../../../vegetation/understorey-light.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -56,6 +57,10 @@ const SURFACE_LAYOUT = [
   ['uSlUv', 'vec3f'],
   ['uSlX', 'vec2f'],
   ...PMREM_LAYOUT,
+  // Under trees a machine or a crate has the light of the ground it stands on
+  // (understorey-light.js), not that of the open sky.
+  ...WOOD_CHART_LAYOUT,
+  ['uWoodUp', 'vec3f'],
 ];
 
 const variantCodeCache = new Map();
@@ -85,6 +90,7 @@ export function buildSurfaceMaterialWGSL(variant) {
   if (dualShadow) {
     extraVOut.push(`  @location(${loc++}) vDirectionalShadowCoord0Back: vec4f,`);
   }
+  extraVOut.push(`  @location(${loc++}) vRoof: f32,`);
 
   const slHelpers = /* wgsl */`
 fn slH(p_in: vec3f) -> f32 {
@@ -338,6 +344,7 @@ ${struct('SurfaceMaterialUniforms', SURFACE_LAYOUT)}
 @group(2) @binding(6) var normalMapSampler: sampler;
 @group(2) @binding(7) var envMap: texture_cube<f32>;
 @group(2) @binding(8) var envMapSampler: sampler;
+${woodChartBindings(2, 9)}${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${woodChartWGSL('U')}
 
 ${PMREM_WGSL}
 ${slHelpers}
@@ -377,6 +384,7 @@ ${vsSlBlock}
   worldPosition = object.modelMatrix * worldPosition;
   let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
 ${vsShadowBlock}
+  out.vRoof = woodRoofAt(worldPosition.xyz - frame.cameraPosition, U.uWoodStand.w);
   out.vFogDepth = -mvPosition.z;
   return out;
 }
@@ -419,6 +427,8 @@ ${fsNormalBlock}
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = vec3f(0.0);
   material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(geometryNormal, geometryViewDir))));
+  let woodUp = (frame.viewMatrix * vec4f(U.uWoodUp, 0.0)).xyz;
+  let wood = woodLight(in.vRoof, leafGlowToward(dot(normal, woodUp), dot(woodUp, lights.directionalLights[0].direction), dot(normal, lights.directionalLights[0].direction)));
   var directLight: IncidentLight;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
@@ -433,7 +443,7 @@ ${fsNormalBlock}
       let directionalLightShadow = lights.directionalLightShadows[0];
       directLight.color *= select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
         directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, shadowCoord0, fragCoordGL(in.position)),
-        directLight.visible && object.receiveShadow > 0.5);
+        directLight.visible && object.receiveShadow > 0.5) * woodSun(in.vRoof, flecksRun(in.vFogDepth));
     }
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
@@ -447,11 +457,19 @@ ${fsNormalBlock}
     iblIrradiance += getIBLIrradiance(geometryNormal);
     radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }
+  irradiance *= wood.sky;
+  iblIrradiance *= wood.sky;
+  radiance *= wood.sky;
+  if (in.vRoof > 0.01 && lights.numDirectionalLights > 0u) {
+    irradiance += lights.directionalLights[0].color * sunOnRoof(shadowCoord0) * wood.leaves;
+  }
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
   let ambientOcclusion = (slORM.r - 1.0) * U.aoMapIntensity + 1.0;
   reflectedLight.indirectDiffuse *= ambientOcclusion;
   let dotNV = saturate(dot(geometryNormal, geometryViewDir));
-  reflectedLight.indirectSpecular *= computeSpecularOcclusion(dotNV, ambientOcclusion, material.roughness);
+  let mirrorShade = computeSpecularOcclusion(dotNV, ambientOcclusion, material.roughness);
+  reflectedLight.indirectSpecular *= mirrorShade;
+  // @lighting lightingEnvironment = packRadiance(unpackRadiance(lightingEnvironment) * mirrorShade);
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
   let outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
@@ -545,6 +563,9 @@ export const portSurfaceMaterial = worldMaterialPort(function (material) {
     normalMap: { get value() { return material.normalMap; } },
     envMap: { get value() { return pmrem(); } },
     ...pmremUniforms(material, pmrem),
+    ...woodCharts.world,
+    // what is held in the hand has lights of its own, dimmed under trees already (weapon-lighting.js)
+    uWoodStand: { get value() { return material.userData.sharedPbrEnvironment ? ZERO_V4.value : woodCharts.world.uWoodStand.value; } },
   };
 
   const attributes = [
@@ -567,6 +588,7 @@ export const portSurfaceMaterial = worldMaterialPort(function (material) {
       { binding: 3, uniform: 'roughnessMap', kind: '2d', sampler: { binding: 4 } },
       { binding: 5, uniform: 'normalMap', kind: '2d', sampler: { binding: 6 } },
       { binding: 7, uniform: 'envMap', kind: 'cube', sampler: { binding: 8 } },
+      ...woodChartTextures(9),
     ],
     phase: variant.transparent ? 'transparent' : 'opaque',
     ...(variant.alphaTest ? { shadowEntry: 'fs_shadow' } : {}),

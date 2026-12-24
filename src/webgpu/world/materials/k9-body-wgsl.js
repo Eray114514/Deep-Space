@@ -283,6 +283,7 @@ struct VOut {
     radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
+  let mirrored = max(reflectedLight.indirectSpecular, vec3f(1e-5));
 
   ${fpBody ? /* wgsl */`
   reflectedLight.directDiffuse *= U.ghFpSun;
@@ -306,6 +307,8 @@ struct VOut {
   }` : ''}
   reflectedLight.indirectDiffuse *= in.vAux.w;
   reflectedLight.indirectSpecular *= mix(1.0, in.vAux.w, 0.85);
+  // (what near reflections take the place of is what is left of it here, not all of it)
+  // @lighting lightingEnvironment = packRadiance(unpackRadiance(lightingEnvironment) * min(reflectedLight.indirectSpecular / mirrored, vec3f(1.5)));
   reflectedLight.indirectDiffuse += ghCharacterFill(normal, normalize(in.vViewPosition), diffuseColor.rgb * (1.0 - metalnessFactor), in.vAux.w);
 
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
@@ -679,6 +682,7 @@ struct VOut {
 
   reflectedLight.indirectDiffuse *= kAO;
   reflectedLight.indirectSpecular *= mix(1.0, kAO, 0.9);
+  // @lighting lightingEnvironment = packRadiance(unpackRadiance(lightingEnvironment) * mix(1.0, kAO, 0.9));
   reflectedLight.directDiffuse *= mix(1.0, kAO, 0.35);
   reflectedLight.directSpecular *= mix(1.0, kAO, 0.6);
   reflectedLight.indirectDiffuse += k9Fill(normal, normalize(in.vViewPosition), diffuseColor.rgb * (1.0 - metalnessFactor), kAO) * wood.sky;
