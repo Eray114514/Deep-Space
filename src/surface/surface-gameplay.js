@@ -148,6 +148,7 @@ export class SurfaceGameplay {
     this.destructibles = null;
     this.colonists = [];
     this.k9Companion = null;
+    this.campEnabled = CAMP_ENABLED;
     this.rogueK9s = [];
     this.envMaterials = new Set();
 

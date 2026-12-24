@@ -656,6 +656,8 @@ function prewarmSurfacePipelines(planet, extraPlanets = null) {
   }
   for (const { object: source, material } of surfaceSources.values()) {
     const geometry = source.geometry.clone();
+    // Without it the ground would be compiled in a form no tile is ever drawn in.
+    geometry.gridMorph = source.geometry.gridMorph;
     const mesh = new THREE.Mesh(geometry, material);
     mesh.userData.lodMorph = 0;
     mesh.position.set(0, 0, 0);
@@ -971,8 +973,11 @@ function prewarmWeaponAndPostPipelines() {
         const civVisual = universe.system?.planets?.[0]?.civilizationVisual || null;
         const civVis = civVisual?.visible;
         try {
-          surfaceGameplay._ensureCampAssets();
-          surfaceGameplay._populateCampDynamicProps();
+          // (its furniture is drawn by hand and takes over ten seconds)
+          if (surfaceGameplay.campEnabled) {
+            surfaceGameplay._ensureCampAssets();
+            surfaceGameplay._populateCampDynamicProps();
+          }
           if (!surveyUnits.fleet) surveyUnits.ensureFleet();
           if (!surfaceWeapons.lighting?.skyProbe?.target?.texture) {
             const rigVis = surfaceWeapons.rig.visible;
