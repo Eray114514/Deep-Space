@@ -6,10 +6,12 @@
 node tools/cinema.js tools/cinema/examples/01-flyby.json --estimate
 node tools/cinema.js tools/cinema/examples/01-flyby.json --draft
 node tools/cinema.js tools/cinema/examples/01-flyby.json --still 315 --out overhead
+node tools/cinema.js tools/cinema/examples/06-marsh.json --quality cinema --still 0 --out dawn
 node tools/cinema.js tools/cinema/examples/01-flyby.json
 node tools/cinema.js tools/cinema/examples/04-wood.json --frames --out forest-png
 node tools/cinema.js tools/cinema/examples/06-marsh.json --draft --resume auto
 node tools/cinema/cinematest.js
+node tools/cinema/qualitytest.js
 ```
 
 先看草稿的 contact.png、视频和连续帧，再启动正式渲染。一次可传多个 JSON，串行执行。所有结果在 `test-results/cinema/<名称>/`，保留 job.json、report.json、frames/0000000.png 和每帧同名 JSON（时间、机位、焦距对应的竖向视角、船速、等待次数、耗时、校验和）。片段按顺序接在一起，联系表从左到右、从上到下，帧号见 report.json 的 ids。帧编号从 0 开始。不会覆盖已经交付的目录。
@@ -48,8 +50,10 @@ node tools/cinema/cinematest.js
 | width、height | 3840 × 2160，偶数，各 64 至 4096 |
 | fps、crf | 60，整数 1 至 240。CRF 默认 15，0 至 51，越小质量越高 |
 | mode | video、frames 或 still，默认 video。still 默认取第 0 帧 |
-| quality | performance、balanced、high、ultra，默认 ultra。锁住动态画质，FSR 原生分辨率 |
+| quality | performance、balanced、high、ultra、cinema，默认 ultra。锁住动态画质，FSR 原生分辨率 |
 | warmup | 每次切镜丢弃的累积帧数，正式默认 72，草稿默认 44。树冠密集、曝光变化大的镜头要给历史留出收敛时间 |
+
+`cinema` 仅供离线拍摄。它沿用极致的画面设置和 96 步云采样，将级联阴影边长从 1536 提至 2560，间接光与反射从隔像素采样改为逐像素采样。云渲染从半宽半高、上限 94 万像素提高到原生尺寸、上限约 419 万像素。显存与耗时随画幅增加，拍摄前可用 `--still` 试拍。这个选项不会出现在玩家菜单或存档里。
 
 `shots` 至少一个片段。每个片段都从独立的页面状态开始。场景坐标使用米，角度使用度。
 

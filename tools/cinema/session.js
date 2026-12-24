@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { launchWebGPUHardwareBrowser } from '../browser.js';
 import { startServer } from '../server.js';
 import { GRAPHICS_SETTINGS_KEY } from '../../src/graphics-settings.js';
+import { captureSettings } from './quality.js';
 
 async function bounded(work, seconds, stage) {
   let timer;
@@ -57,10 +58,10 @@ export async function inStudio({ width, height, quality }, work) {
       if (t.startsWith('cinema ')) console.log(t);
       if (/validation error|invalid shader|parsing WGSL|compilation failure|error while parsing|GPUDevice lost/i.test(t)) fail(t);
     });
-    await page.addInitScript(({ quality, key }) => {
-      localStorage.setItem(key, JSON.stringify({ version: 1, detailVersion: 2, quality, adaptive: 'off', fsr: 'native' }));
-      window.__NMS_CAPTURE__ = {};
-    }, { quality, key: GRAPHICS_SETTINGS_KEY });
+    await page.addInitScript(({ saved, profile, key }) => {
+      localStorage.setItem(key, JSON.stringify(saved));
+      window.__NMS_CAPTURE__ = { profile };
+    }, { ...captureSettings(quality), key: GRAPHICS_SETTINGS_KEY });
     const check = () => { if (failure) throw failure; };
     const prepare = async options => {
       await page.goto(origin + '/?nohero=1&renderer=webgpu&time=0&fsr=native',
