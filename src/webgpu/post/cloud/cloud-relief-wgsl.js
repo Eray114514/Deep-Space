@@ -254,6 +254,17 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   let w = thermalWeather(q);
   var lamps = lampsAt(p, w);
   let bare = lamps;
+  let even = pavedPart(q, ts, w);
+  var plain = vec3f(0.0);
+  if (even > 0.0) {
+    let v = q + normalize(q) * (420.0 * compact);
+    let past = 1.3 * reliefCharts[0].cell;
+    let field = reliefLit(v, lamps.sunward, 0.0, filtered, past);
+    var other = field;
+    if (lamps.apart) { other = reliefLit(v, lamps.other, 1.0, filtered, past); }
+    plain = pavedLit(rd, ts, d, filtered, w, vec4f(90.0 * (1.0 - field.x), 90.0 * (1.0 - other.x), field.y, field.z));
+    if (even >= 1.0) { return plain; }
+  }
   let relief = reliefAt(q, filtered);
   let cell = reliefCharts[max(relief.spot.ring, 0)].cell;
   // The charts do not hold what floats over the clouds, nor the shield that lies on
@@ -391,14 +402,15 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   gFacing = mix(3.25 * vec2f(lean, lean2), vec2f(3.28), max(far, floats));
   gTone = mix(TOWER_TONE, mix(SHEET_TONE, vec4f(0.4, 2.2, 0.85, 0.8), smoothstep(13000.0, 26000.0, ts)), deck);
   let lit = litCloud(rd, p, filtered, d, w, lamps, way) + lent * U.uCloudTint;
-  return whole * shine * skyHue(mix(drawnOut(ts, bare, lit, 1.0 - floats), lit, deck), bare);
+  return mix(whole * shine * skyHue(mix(drawnOut(ts, bare, lit, 1.0 - floats), lit, deck), bare), plain, even);
 }
 const LENT: f32 = 0.13;
 // How bright a cloud is for its depth, against the deepest. More than deckLit() makes of
 // it: that one has the light of the faces in its cover as well.
 fn deckShine(q: vec3f, width: f32) -> f32 {
   let deck = deckAt(q, deckWeather(q), width);
-  return clamp(pow(1.16 * deckAlbedo(deck.tau, 0.6), 1.8), 0.36, 1.35);
+  // (that one places the smaller clouds otherwise. Where it has none it says nothing of these)
+  return mix(1.0, clamp(pow(1.16 * deckAlbedo(deck.tau, 0.6), 1.8), 0.5, 1.35), deck.cover);
 }
 
 // Thin layers above the clouds, as the ray crosses them: a raised sheet and the ice.
@@ -557,7 +569,8 @@ fn cloudView(rd: vec3f, t0: f32, t1: f32) -> FarView {
       inside = true;
     }
     let ds = min(across, 340.0);
-    let water = smoothstep(-blur, 112.0 + blur, d);
+    // (what is small and all rims are a veil from here)
+    let water = smoothstep(-blur, mix(112.0, 330.0, smoothstep(45.0, 120.0, width)) + blur, d);
     let tau = water * U.uExtinction * ds / (1.0 + min(0.25 * width, 345.0) * U.uExtinction);
     let share = through * (1.0 - exp(-tau));
     nodes[node] += share * vec2f(1.0, t + 0.4 * ds);

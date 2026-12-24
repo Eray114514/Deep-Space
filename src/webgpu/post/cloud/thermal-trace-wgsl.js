@@ -286,6 +286,79 @@ fn lampsAt(p: vec3f, w: Column) -> Lamps {
 struct Way { tau: f32, tau2: f32, sky: f32, open: f32, bounce: f32, diffusion: f32, behind: f32 }
 const BOTTOMLESS: f32 = 400.0;
 
+// The lumps that vapourInColumn() leaves on the skin of a closed deck, in metres.
+fn pavedSkin(q: vec3f, width: f32) -> f32 {
+  if (width > 920.0) { return 0.0; }
+  let fold = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate2(q) / 4230.0, thermalLod(width, 3020.0));
+  var skin = 0.3 * (500.0 * churn(fold) + 180.0 * (fold.r - 0.5)) * (1.0 - smoothstep(325.0, 920.0, width));
+  if (width < 330.0) {
+    let small = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate1(q) / 1980.0, thermalLod(width, 1180.0));
+    skin += 0.3 * (386.0 * churn(small) + 145.0 * (small.r - 0.5)) * (1.0 - smoothstep(130.0, 330.0, width));
+  }
+  return skin;
+}
+// How a star strikes the face of a closed deck: the cosine, and how far the next heaps
+// stand in its way.
+fn pavedFace(q: vec3f, star: vec3f, made: Paving, skin: f32, width: f32) -> vec2f {
+  let up = normalize(q);
+  let high = dot(up, star);
+  let level = star - up * high;
+  let run = max(length(level), 0.0001);
+  let along = level / run;
+  let tropo = U.uShellDepth / 11000.0;
+  // (no shorter than the cells of the noise: their borders would show as lines)
+  let pace = max(480.0, 2.0 * width);
+  let near = pavingBeside(q + along * pace, made, width) - made.rise;
+  let next = pavingBeside(q + along * (3.0 * pace), made, width) - made.rise;
+  let step = max(60.0, 2.0 * width);
+  let slope = tropo * near / pace + (pavedSkin(q + along * step, width) * (0.4 + 0.6 * made.carve) - skin) / step;
+  let over = tropo * vec2f(near, next) - vec2f(1.0, 3.0) * (pace * high / run);
+  let shade = smoothstep(vec2f(-30.0, -50.0), vec2f(110.0, 160.0), over);
+  return vec2f((high - slope * run) / sqrt(1.0 + slope * slope), max(shade.x, shade.y));
+}
+// The light of a closed deck, seen from above. It is one face from end to end, and that
+// is known everywhere: no grid is asked, and it looks the same from a mile and from orbit.
+// others: the depth of all higher cloud on the way to either star, how much of the sky that
+// leaves open, and what it lets through.
+fn pavedLit(rd: vec3f, ts: f32, d: f32, width: f32, w: Column, others: vec4f) -> vec3f {
+  let p = U.uCameraLocal + rd * ts;
+  let q = U.uCloudMat * p;
+  let made = pavingAt(q, pavedShare(w), width);
+  let rough = 0.4 + 0.6 * made.carve;
+  let skin = pavedSkin(q, width) * rough;
+  var lamps = lampsAt(p, w);
+  lamps.solar *= others.w;
+  lamps.extra *= others.w;
+  let one = pavedFace(q, lamps.sunward, made, skin, width);
+  var two = one;
+  if (lamps.apart) { two = pavedFace(q, lamps.other, made, skin, width); }
+  let face = smoothstep(vec2f(-0.35), vec2f(0.95), vec2f(one.x, two.x));
+  let tau = 1.0 + 3.6 * (1.0 - face) + 4.0 * vec2f(one.y, two.y) + others.xy;
+  let open = others.z * (0.5 + 0.5 * smoothstep(-2.2, 0.8, made.crest));
+  gFacing = 3.25 * vec2f(one.x, two.x);
+  gTone = SHEET_TONE;
+  let lit = litCloud(rd, p, width, d, w, lamps, Way(tau.x, tau.y, open, open, 0.0, 0.0, BOTTOMLESS));
+  let shine = pavedShine(made.deep);
+  // (the sea shows through where it is thin)
+  return shine * lit * mix(vec3f(0.92, 1.0, 1.08), PAVED_HUE, smoothstep(0.2, 0.65, shine));
+}
+// So much white in one piece looks yellow beside the sea.
+const PAVED_HUE: vec3f = vec3f(0.97, 1.0, 1.035);
+// How bright it is for its depth, against a cloud without end: thin it is grey.
+fn pavedShine(depth: f32) -> f32 {
+  let back = (0.15 * depth + 0.067 * (1.0 - exp(-0.4625 * depth))) / (1.333 + 0.15 * depth);
+  return pow(1.08 * back / (1.0 - exp(-0.2775 * depth)), 1.75);
+}
+// Share of the light at a place in the clouds that is this.
+fn pavedPart(q: vec3f, ts: f32, w: Column) -> f32 {
+  let paved = pavedShare(w);
+  if (paved <= 0.1) { return 0.0; }
+  let tropo = U.uShellDepth / 11000.0;
+  let foot = U.uShellBase + w.bounds.x;
+  return (1.0 - pavedOver(paved)) * (1.0 - smoothstep(PAVED_TOP, PAVED_TOP + 400.0, (length(q) - foot) / tropo))
+    * smoothstep(300.0, 1100.0, (length(U.uCameraLocal) - foot) / tropo) * smoothstep(900.0, 2600.0, ts);
+}
+
 // Only the amount of scattered light depends on how the column was
 // integrated. Surface positions and the illumination model are shared.
 fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, probe: vec4f) -> vec3f {
@@ -293,6 +366,19 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
   let p = U.uCameraLocal + rd * ts;
   let q = U.uCloudMat * p;
   let lamps = lampsAt(p, w);
+  let even = pavedPart(q, ts, w);
+  var plain = vec3f(0.0);
+  if (even > 0.0) {
+    var others = vec4f(0.0, 0.0, 1.0, 1.0);
+    if (scale > 0.0) {
+      let up = normalize(q);
+      let rest = (PAVED_TOP + 300.0) * U.uShellDepth / 11000.0 + U.uShellBase + w.bounds.x - length(q);
+      let there = lookup(q + lamps.sunward * min(rest / max(dot(up, lamps.sunward), 0.1), 6000.0), ts, scale);
+      others = vec4f(tauFromGrid(there.b), tauFromGrid(there.g), lookup(q + up * rest, ts, scale).a, 1.0);
+    }
+    plain = pavedLit(rd, ts, d, filtered, w, others);
+    if (even >= 1.0) { return plain; }
+  }
   var tau = 0.0;
   var tau2 = 0.0;
   var sky = 0.0;
@@ -379,7 +465,7 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
   let deck = deckShare(w) * (1.0 - raised) * smoothstep(200.0, 1800.0, ts);
   gTone = mix(TOWER_TONE, SHEET_TONE, deck);
   let lit = litCloud(rd, p, filtered, d, w, lamps, Way(tau, tau2, sky, open, bounce, diffusion, behind));
-  return glow * skyHue(mix(drawnOut(ts, lamps, lit, 1.0 - raised), lit, deck), lamps);
+  return mix(glow * skyHue(mix(drawnOut(ts, lamps, lit, 1.0 - raised), lit, deck), lamps), plain, even);
 }
 // A print holds all that is bright in a narrow range. The farther off a cloud is, the
 // less else tells of its shape: draw out the shades of its faces, or it is cut from

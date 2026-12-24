@@ -73,6 +73,9 @@ fn columnAt(u: vec3f, width: f32) -> vec2f {
         let y = mix(top, foot + 120.0, 0.28 * f32(i));
         best = max(best, thermalShape(u * (level + y * tropo), w, width));
       }
+      // The folds that wear its skin do not go through a closed deck, thin as it is.
+      let paved = pavedShare(w);
+      if (paved > 0.0) { best = max(best, pavedSide(pavingAt(u, paved, width))); }
     }
   }
   return vec2f(w.bounds.x + at * tropo, best);
