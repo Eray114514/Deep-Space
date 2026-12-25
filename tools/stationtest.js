@@ -6,9 +6,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { HALCYON, CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../src/halcyon/ship/ships/halcyon.js';
-import { A01, B01 } from '../src/station/port.js';
+import { A01, B01, D04 } from '../src/station/port.js';
 import { portPulseRange } from '../src/station/contact.js';
-import { Departure, dockGuidance } from '../src/station/departure.js';
+import { Departure, SAG, dockGuidance, hoverTime, landingPose, landingTrack, liftoffPose } from '../src/station/departure.js';
 import { DRIVE, stoppingDistance } from '../src/flight-drive.js';
 import { HomePort, TIANQUE, decodeStation, stationShell, stationTrim } from '../src/station/tianque.js';
 import { readFile } from 'node:fs/promises';
@@ -27,10 +27,10 @@ const v = (...a) => new THREE.Vector3(...a);
 for (const hz of [30,60,120]) {
   for (const [zoom,power,key] of [[0,1,'ShiftRight'],[1,1,'ShiftLeft'],[2,.65,'ShiftLeft']]) {
     const d = Object.assign(Object.create(Departure.prototype), {
-      exitStick:new THREE.Vector2(), elapsed:7.82, speed:0, orbitPitch:0, orbitYaw:0,
+      exitStick:new THREE.Vector2(), elapsed:hoverTime, speed:0, orbitPitch:0, orbitYaw:0,
       bay:A01, port:{padZ:-94,bay:A01}, view:{touchMove:{y:0}, isCockpit:()=>zoom===0, chaseZoom:zoom},
-      ship:{parkedPosUniv:v(), parkedQuat:new THREE.Quaternion(), group:new THREE.Group()},
-      nav:{pos:v(), vel:v()}, moveHull(){},
+      ship:{parkedPosUniv:v(), parkedQuat:new THREE.Quaternion(), group:new THREE.Group(), gearOffsets:[0,0,0]},
+      nav:{pos:v(), vel:v()}, moveHull(){}, pose:{}, trim:{pitch:0,roll:0,sway:0},
     });
     const distance = Math.max(58,33+CHASE_MOUNT_Z*zoom)+94;
     const time = Math.sqrt(2*distance/(DRIVE.boost*power));
@@ -44,6 +44,28 @@ for (const hz of [30,60,120]) {
     assert.equal(d.boost,1);
     assert.ok(d.port.departed);
   }
+}
+
+// A hull leaves from its berth and comes to rest on it: no jump at either end or on
+// the way, whatever the drop from the lane, and the feet stay on the deck they carry.
+for (const bay of [A01, D04]) {
+  const { cabin, rise } = Object.assign(Object.create(Departure.prototype), { bay });
+  assert.ok(rise > 5 && cabin + rise === 0, 'the berth lies under the lane');
+  const run = (from, to, pose) => {
+    let last = null; const dt = 1 / 60, highs = [];
+    for (let t = from; t <= to; t += dt) {
+      const p = pose(t);
+      if (last != null) assert.ok(Math.abs(p.y - last) < 11.5 * dt, `the hull jumps at ${t.toFixed(2)} s`);
+      last = p.y; highs.push(p.y);
+      if (p.y < SAG - 1e-6) assert.ok(Math.abs(p.main + p.y) < .15, 'feet on the deck');
+    }
+    return highs;
+  };
+  const up = run(0, hoverTime, (t) => liftoffPose(rise, t, hoverTime, {}));
+  assert.ok(Math.abs(up[0]) < 1e-6 && Math.abs(up.at(-1) - rise) < .05, 'from the deck to the lane');
+  const down = run(-1, landingTrack(rise).duration, (t) => landingPose(rise, t, {}));
+  assert.ok(Math.abs(down[0] - rise) < 1e-6 && Math.abs(down.at(-1)) < .02, 'from the lane to the deck');
+  assert.ok(landingTrack(rise).impact < .7 && landingTrack(rise).duration < 13, 'gentle, and not for ever');
 }
 
 // A far caster in light-space Z can cross the same patch as a nearby fitting.

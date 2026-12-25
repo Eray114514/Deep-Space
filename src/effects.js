@@ -964,7 +964,7 @@ export class Ship {
       pool.intensity = this.approachLight * 54;
       sprite.material.opacity = this.approachLight * 0.65;
     }
-    const liftTarget = Number(mode === 'hover');
+    const liftTarget = Number(mode === 'hover' || (this.liftDemand || 0) > 0.02);
     this.liftOpen = slew(this.liftOpen ?? liftTarget, liftTarget, 0.75);
     for (const lift of this.ext.lifts) {
       const travel = THREE.MathUtils.smoothstep(this.liftOpen, 0.56, 1);
