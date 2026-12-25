@@ -29,6 +29,7 @@ export const SHARES = [1, 0.5, 0.25, 0.15], FROM = [0, 1.25 * FULL / SHARES[1], 
 // (a broad leaf has fewer steps to it before there are fewer leaves)
 const SPREADS = {
   arum: { full: BROAD, shares: [1, 1, 0.5, 0.25], from: [0, 20, 2.5 * BROAD, 5 * BROAD], steps: [10, 5, 4, 3] },
+  raft: { full: 16, shares: [1, 1, 0.5, 0.25], from: [0, 11, 40, 85], steps: [10, 4, 3, 2] },
   fern: { full: FEATHERED, shares: SHARES, from: [0, 2.5 * FEATHERED, 5 * FEATHERED, 8.4 * FEATHERED], steps: [2, 1, 1, 1] },
 };
 
@@ -87,6 +88,15 @@ const MAKE = {
     const a = i * GOLDEN + 0.5 * random(), r = Math.sqrt(corput(i + 1)), size = 0.50 + 0.62 * Math.sqrt(random()), foot = STOOLS.arum.wide * 0.82 * r;
     return stem([Math.cos(a) * foot, Math.sin(a) * foot], a + 1.1 * (random() - 0.5) * (1.1 - 0.4 * r), { long: 0.92 * (0.35 + 0.65 * size), wide: 0.205 * size * (0.85 + 0.3 * random()), up: STOOLS.arum.high * (0.7 - 0.5 * r * r), lean: 0.06 + 0.58 * r, bend: 0.95 + 0.95 * random(), power: 3.6, profile: spoon, twist: 1.1 * (random() - 0.5), pace: STALKED });
   }),
+  // What floats: rosettes of round leaves on short stalks, those in the middle of each held up and the
+  // outer ones flat on the water, so close side by side that they are one mat
+  raft: (random) => {
+    const own = Array.from({ length: 16 }, (_, k) => { const a = k * GOLDEN + 0.7 * random(), r = 0.60 * Math.sqrt((k + 0.4) / 16); return { at: [Math.cos(a) * r, Math.sin(a) * r], turn: 6.283 * random(), size: 0.72 + 0.50 * random() }; });
+    return Array.from({ length: 16 * 9 }, (_, i) => {
+      const { at, turn, size } = own[i % 16], leaf = Math.floor(i / 16), out = ((leaf * 4 + 2) % 9 + 0.6 * random()) / 9, a = turn + leaf * GOLDEN + 0.4 * random();
+      return stem([at[0] + 0.012 * Math.cos(a), at[1] + 0.012 * Math.sin(a)], a, { long: size * (0.205 + 0.075 * random() - 0.035 * out), wide: size * (0.098 + 0.030 * random()), up: 0.012, lean: 0.10 + 1.02 * out, bend: 0.42 + 0.35 * random(), power: 3.2, profile: spoon, twist: 0.9 * (random() - 0.5), pace: STALKED });
+    });
+  },
   // Fronds that arch out of one crown, leaflets in pairs along each, smaller toward both its ends and closer toward its tip
   fern: (random) => {
     const fronds = Array.from({ length: 9 }, (_, k) => ({ heading: k * GOLDEN + 0.6 * random(), long: 0.82 + 0.36 * random(), lean: 0.20 + 0.60 * corput(k + 1), bend: 0.95 + 0.45 * random() }));
@@ -457,9 +467,9 @@ export function buildShoreForms() {
       return { id, geometries, count: 1, footprint: 0.5, crowd: false, lift: 0, wood: true, from: [0, 45, 140], shares: SHARES, full: FULL };
     }
     const ribbons = MAKE[id](mulberry32(0x5eed0 + i * 977)), weed = id.startsWith('weed'), fine = weed ? 4 : id === 'creeper' ? 3 : 6, own = SPREADS[id], shares = own?.shares ?? SHARES;
-    const geometries = shares.slice(0, weed ? 3 : 4).map((share, level) => mesh(ribbons.slice(0, Math.ceil(ribbons.length * share)), ribbons.length, own?.steps[level] ?? [fine, Math.ceil(fine / 2), 2, id === 'creeper' ? 2 : 1][level], level > 0 && !weed && id !== 'creeper', level, id === 'shoot' ? budded(runner(mulberry32(0x5eed0 + i * 977))) : STOOLS[id]));
+    const geometries = shares.slice(0, weed ? 3 : 4).map((share, level) => mesh(ribbons.slice(0, Math.ceil(ribbons.length * share)), ribbons.length, own?.steps[level] ?? [fine, Math.ceil(fine / 2), 2, id === 'creeper' ? 2 : 1][level], level > 0 && !weed && id !== 'creeper' && id !== 'raft', level, id === 'shoot' ? budded(runner(mulberry32(0x5eed0 + i * 977))) : STOOLS[id]));
     // (spread out far off, where one stands for all that stood round it, and with a shadow as long as four times its height)
     for (const { boundingSphere } of geometries.slice(1)) boundingSphere.radius += id.startsWith('marram') || id === 'sedge' ? 3.4 : 0.6;
-    return { id, geometries, count: ribbons.length, footprint: 0.5, crowd: !weed && !own, lift: weed || id === 'creeper' ? 0 : 1, wood: false, broad: id === 'arum', cut: id === 'fern' || id === 'arum', thatch: id in STOOLS, stout: id === 'shoot', from: own?.from ?? FROM, shares, full: own?.full ?? FULL };
+    return { id, geometries, count: ribbons.length, footprint: 0.5, crowd: !weed && !own, lift: weed || id === 'creeper' ? 0 : 1, wood: false, broad: id === 'arum' || id === 'raft', cut: id === 'fern' || id === 'arum' || id === 'raft', thatch: id in STOOLS, stout: id === 'shoot', from: own?.from ?? FROM, shares, full: own?.full ?? FULL };
   });
 }
