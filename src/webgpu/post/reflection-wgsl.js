@@ -87,7 +87,9 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec4f {
   let rise=dot(ray,u.up.xyz);
   ray=normalize(ray+u.up.xyz*(max(abs(rise),0.012)-rise));
   let origin=p+u.up.xyz*max(0.01,-p.z*0.0007);
-  var distance=300.0;
+  // (to the far shore of the widest of them: beyond where it stops a water has to make do
+  // with what it was given, and where one bank stands in front of another that is a line)
+  var distance=2400.0;
   if (ray.z>0.0001) { distance=min(distance,(-0.035-origin.z)/ray.z); }
   if (distance<0.1) { return vec4f(0); }
   let a=projected(origin);
@@ -95,7 +97,9 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec4f {
   let direction=b.xy-a.xy;
   let walls=(select(vec2f(-ASIDE,-ABOVE),vec2f(1.0+ASIDE,1),direction>=vec2f(0))-a.xy)/(select(vec2f(-1),vec2f(1),direction>=vec2f(0))*max(abs(direction),vec2f(1e-7)));
   let end=min(1.0,min(walls.x,walls.y));
-  let steps=clamp(length(direction*end*dims)/3.0,1.0,1.2*u.options.z);
+  // (far out all of the way is a dozen pixels, with a whole bay between two of them)
+  let path=length(direction*end*dims);
+  let steps=min(max(path/3.0,clamp(path,1.0,14.0)),1.2*u.options.z);
   // Where a stride is longer than a pixel or two, a crown is hit or missed by where
   // the ray happens to start: ask cells as large as half a stride.
   let stride=length(direction*end*dims)/steps;
@@ -136,12 +140,13 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec4f {
   // Nothing in its way: what shows out there is the sky, or the hills under it.
   // (From high up one sees the land behind that place, and the water does not.)
   let low=1.0-smoothstep(12.0,40.0,-dot(p,u.up.xyz));
-  if (end<1.0 || low<=0.0) { return vec4f(0); }
-  let cell=vec2i(folded(b.xy)*dims); let z=textureLoad(depth,cell,0);
+  let c=projected(origin+ray*min(distance,300.0));
+  if (any(c.xy<vec2f(-ASIDE,-ABOVE)) || any(c.xy>vec2f(1.0+ASIDE,1.0)) || low<=0.0) { return vec4f(0); }
+  let cell=vec2i(folded(c.xy)*dims); let z=textureLoad(depth,cell,0);
   // (where the water had it for the sky already, that is as fine as the ripples are)
-  if (z<=0.0) { return low*brink(b.xy)*smoothstep(0.0,0.3,1.0-given.a)*vec4f(sky,1.0); }
-  if (z>b.z || isWater(unpack4x8unorm(textureLoad(surface,cell,0).x))) { return vec4f(0); }
-  return low*brink(b.xy)*vec4f(throughAir(clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8)),sky,distance),1.0);
+  if (z<=0.0) { return low*brink(c.xy)*smoothstep(0.0,0.3,1.0-given.a)*vec4f(sky,1.0); }
+  if (z>c.z || isWater(unpack4x8unorm(textureLoad(surface,cell,0).x))) { return vec4f(0); }
+  return low*brink(c.xy)*vec4f(throughAir(clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8)),sky,length(positionAt(c.xy,z)-p)),1.0);
 }
 fn reflectedLight(p: vec3f,n: vec3f,uv: vec2f,xy: vec2i,dims: vec2f,m: vec4f,albedo: vec3f,coverage: f32) -> vec3f {
   let glossy=1.0-smoothstep(0.32,0.72,m.z);
