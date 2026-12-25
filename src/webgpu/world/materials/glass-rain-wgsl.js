@@ -89,7 +89,7 @@ struct VOut {
   // under a pixel a bead keeps a pixel's size and loses strength instead
   let pixel = -eye.z * 2.0 / (frame.projectionMatrix[1][1] * frame.viewport.w);
   let kind = aTail.w;
-  let r = max(aDrop.w, pixel * select(0.75, 0.55, kind > 1.5));
+  let r = max(aDrop.w, select(pixel * 0.75, 1e-5, kind > 1.5));
   let thin = aDrop.w / r;
   // lengthwise: the way a runner goes, or the way weight and air pull a bead
   let tail = length(aTail.xyz);
@@ -99,7 +99,7 @@ struct VOut {
   let b = cross(n, t);
   let long = select(tail / r, 0.0, kind < 0.5);
   var q: vec2f;
-  if (kind > 1.5) { q = vec2f((position.x * 0.5 + 0.5) * long, position.y); }
+  if (kind > 1.5) { q = vec2f((position.x * 0.5 + 0.5) * long, position.y * (1.0 + 1.5 * pixel / r)); }
   else { q = vec2f(select(-1.32 - long, 1.32, position.x > 0.0), position.y * 1.32); }
   let flat = t * q.x + b * q.y;
   // A raked pane shows its drops as slivers. At arm's length one would look down on them more: open them up part of the way.
@@ -134,33 +134,40 @@ fn fs(in: VOut) -> @location(0) vec4f {
   var steep: f32;
   var cover: f32;
   if (kind > 1.5) {
-    // a track: a low ridge, drawn thin in places
-    let rough = 0.78 + 0.22 * sin(in.q.x * 1.3 + in.radius * 4000.0);
-    let y = in.q.y / rough;
-    out = vec2f(0.0, y);
-    steep = 0.35 + 0.65 * in.form.w;
-    cover = (1.0 - smoothstep(1.0 - px * 1.2, 1.0 + px * 0.4, abs(y))) * smoothstep(0.0, 0.35, in.form.w) * 0.85;
-  } else {
-    var q = in.q;
-    // the head is round, the tail runs out behind it
-    let behind = q.x < 0.0;
-    if (behind) { q.x /= 1.0 + in.form.x; }
-    let width = select(1.0, 1.0 + 0.62 * smoothstep(0.1, 2.6, in.form.x) * q.x, behind);
-    
-    // no bead on glass is a circle: its edge catches here and there, and its weight hangs low
-    let a = atan2(q.y, q.x);
-    let big = smoothstep(0.004, 0.03, in.radius);
-    let edge = 1.0 + (0.05 + 0.11 * big) * sin(2.0 * a + seed * 3.0) + (0.03 + 0.07 * big) * sin(3.0 * a + seed * 11.0) + 0.05 * big * sin(5.0 * a + seed * 23.0);
-    q = vec2f(q.x * select(1.0 + 0.22 * big, 1.0 - 0.12 * big, q.x > 0.0), q.y / width);
-    let l = length(q);
-    let rho = l / edge;
-    out = q / max(l, 1e-4) * rho;
-    // small beads are round caps, big ones flatten in the middle
-    steep = mix(1.18, 0.98, big);
-    out = out * mix(1.0, rho, 0.55 * big);
-    if (behind) { out.x /= 1.0 + 0.6 * in.form.x; }
-    cover = 1.0 - smoothstep(1.0 - px * 1.1, 1.0 + px * 0.5, rho);
+    // A track: a low ridge, a pixel or two wide. What part of the pixel it fills is worked out,
+    // and three looks through that part are taken: one alone would turn a thin line into dots.
+    let wide = max(length(vec2f(dpdx(in.q.y), dpdy(in.q.y))), 1e-4);
+    let rim = 0.88 + 0.12 * sin(in.q.x * 0.17 + in.radius * 4000.0);
+    let lo = max(-rim, in.q.y - wide * 0.5);
+    let hi = min(rim, in.q.y + wide * 0.5);
+    let fill = (hi - lo) / wide * smoothstep(0.0, 0.35, in.form.w) * in.form.w * 0.85;
+    if (fill < 0.004) { discard; }
+    let ridge = 0.35 + 0.65 * in.form.w;
+    var sum = vec3f(0.0);
+    for (var i = 0; i < 3; i++) {
+      let turn = ridge * mix(lo, hi, (f32(i) + 0.5) / 3.0) / rim;
+      sum += lens(ray, in.pane, normalize(in.pane * cos(turn) + across * sin(turn)), clamp(ridge * (hi - lo) * 0.14, 0.002, 0.9));
+    }
+    return vec4f(sum / 3.0 * fill, fill);
   }
+  var q = in.q;
+  // the head is round, the tail runs out behind it
+  let behind = q.x < 0.0;
+  if (behind) { q.x /= 1.0 + in.form.x; }
+  let width = select(1.0, 1.0 + 0.62 * smoothstep(0.1, 2.6, in.form.x) * q.x, behind);
+  // no bead on glass is a circle: its edge catches here and there, and its weight hangs low
+  let a = atan2(q.y, q.x);
+  let big = smoothstep(0.004, 0.03, in.radius);
+  let edge = 1.0 + (0.05 + 0.11 * big) * sin(2.0 * a + seed * 3.0) + (0.03 + 0.07 * big) * sin(3.0 * a + seed * 11.0) + 0.05 * big * sin(5.0 * a + seed * 23.0);
+  q = vec2f(q.x * select(1.0 + 0.22 * big, 1.0 - 0.12 * big, q.x > 0.0), q.y / width);
+  let l = length(q);
+  let rho = l / edge;
+  out = q / max(l, 1e-4) * rho;
+  // small beads are round caps, big ones flatten in the middle
+  steep = mix(1.18, 0.98, big);
+  out = out * mix(1.0, rho, 0.55 * big);
+  if (behind) { out.x /= 1.0 + 0.6 * in.form.x; }
+  cover = 1.0 - smoothstep(1.0 - px * 1.1, 1.0 + px * 0.5, rho);
   cover *= in.form.w;
   if (cover < 0.004) { discard; }
   let lean = min(length(out), 1.0);
