@@ -98,7 +98,7 @@ export class GroundPages {
     const perms = new Uint8Array(768); [land.noise, this.planet.nC, this.planet.nD].forEach((f, i) => perms.set(f.perm.subarray(0, 256), i * 256));
     const store = (label, data, usage) => { const b = device.createBuffer({ label, size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
     const w = new ArrayBuffer(80), F = new Float32Array(w), I = new Int32Array(w);
-    F[0] = this.R; F[1] = land.cell; I[2] = n; I[3] = land.salt; I[4] = map.m; I[5] = land.levels.length; F[6] = 0; F[7] = 1; F[12] = this.planet.pal?.snowLine ?? 4000;
+    F[0] = this.R; F[1] = land.cell; I[2] = n; I[3] = land.salt; I[4] = map.m; I[5] = land.levels.length; F[6] = 0; F[7] = 1; F[12] = this.planet.pal?.snowLine ?? 4000; F[13] = this.planet.pal?.capLat || 9;
     this.textures = [ground, flows, means, climate]; this.buffers = [store('landform noise', perms, GPUBufferUsage.STORAGE), store('landform world', w, GPUBufferUsage.UNIFORM)];
     this.tableTexture = device.createTexture({ label: 'ground page table', size: [6 * RING, this.levels * RING], format: 'rg32uint', usage });
     this.tableMap = { isCloudVolume: true, texture: this.tableTexture };
