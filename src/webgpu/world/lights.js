@@ -205,6 +205,16 @@ export class WorldLights {
         OFFSET.cascadeParams / 4 + 4 * i);
       this.f32[OFFSET.cascadeFade / 4 + 4 * i] = 1;
     }
+    // In the world's own pass the layer read on top of the slices is the ship's.
+    // (the cockpit's contact layer has the hull about the eye in it already)
+    if (!contact && shadow.hull) {
+      const i = shadow.hullIndex, slice = shadow.hull, cam = slice.camera;
+      this.u32[config + 2] = i;
+      this.f32.set(slice.glMatrix.elements, OFFSET.cascadeMatrices / 4 + 16 * i);
+      this.f32.set([slice.radius, 2 * slice.radius / shadow.size[0], 1 / (cam.far - cam.near), 1],
+        OFFSET.cascadeParams / 4 + 4 * i);
+      this.f32[OFFSET.cascadeFade / 4 + 4 * i] = 1;
+    }
     for (let i = 0; i < shadow.count; i++) {
       const slice = shadow.cascades[i], former = shadow.formers[i], fade = former?.body ? slice.fade : 1;
       this.f32[OFFSET.cascadeFade / 4 + 4 * i] = fade;

@@ -33,6 +33,11 @@ const _transform = new THREE.Matrix4();
 
 export const SHADOW_FORMAT = 'depth32float';
 
+function within(object, root) {
+  for (let o = object; o; o = o.parent) if (o === root) return true;
+  return false;
+}
+
 /** Cull mode of a caster in the shadow pass, from its (three) material sides. */
 export function shadowCullMode(material) {
   const side = material.shadowSide ?? SHADOW_SIDE[material.side ?? THREE.FrontSide];
@@ -90,6 +95,8 @@ class ShadowSlice {
     this.stats.culled = 0;
     for (const object of candidates) {
       if (object.plantField?.shadowCount === 0) continue;
+      if (this.skip && within(object, this.skip)) continue;
+      if (this.only && !within(object, this.only)) continue;
       if (this.terrainOnly && !object.material?.userData?.wgslWorld?.terrainCaster) continue;
       if (this.sampleMatrix) {
         if (object.userData.cascadeCasterMin > this.split + this.treeReach) continue;
@@ -253,6 +260,43 @@ class Cascade extends ShadowSlice {
   }
 }
 
+// The ship moves under the maps that are kept from frame to frame: cast into one
+// of those, its shadow stays on the ground until the next redraw and then jumps
+// after it. It gets a small map of its own, drawn every frame about where it is.
+class HullSlice extends ShadowSlice {
+  // `light` gives the direction of the sun; the box takes in every caster of the hull.
+  place(light, root, candidates) {
+    const camera = this.camera;
+    _target.setFromMatrixPosition(root.matrixWorld);
+    let radius = 4;
+    for (const object of candidates) {
+      if (!object.castShadow || !within(object, root)) continue;
+      const geometry = object.geometry;
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      const sphere = object.isInstancedMesh ? (object.boundingSphere || geometry.boundingSphere) : geometry.boundingSphere;
+      _local.copy(sphere.center).applyMatrix4(object.matrixWorld);
+      radius = Math.max(radius, _local.distanceTo(_target) + sphere.radius * object.matrixWorld.getMaxScaleOnAxis());
+    }
+    // (in steps, so that a moving gear leg does not rescale the texels)
+    radius = Math.ceil(radius / 2) * 2;
+    _direction.setFromMatrixPosition(light.matrixWorld).sub(_delta.setFromMatrixPosition(light.target.matrixWorld)).normalize();
+    camera.left = camera.bottom = -radius;
+    camera.right = camera.top = radius;
+    camera.near = 1;
+    // the ground may lie this far below; above 7.2 km the sun throws no shadow at all
+    camera.far = 2 * radius + 8000;
+    camera.coordinateSystem = THREE.WebGLCoordinateSystem;
+    camera.updateProjectionMatrix();
+    camera.position.copy(_target).addScaledVector(_direction, radius + 1);
+    camera.up.set(0, 1, 0).applyQuaternion(root.getWorldQuaternion(_rotation));
+    if (Math.abs(camera.up.dot(_direction)) > 0.9) camera.up.set(0, 0, -1).applyQuaternion(_rotation);
+    camera.lookAt(_target);
+    this.updateMatrices();
+    this.radius = radius;
+    this.only = root;
+  }
+}
+
 export class WorldShadow extends ShadowSlice {
   constructor(device) {
     super();
@@ -284,7 +328,7 @@ export class WorldShadow extends ShadowSlice {
     this.landSky?.dispose();
     this.casters.length = 0;
     this.cascades.length = this.formers.length = 0;
-    this.light = this.contact = null;
+    this.light = this.contact = this.hull = null;
   }
 
   allocate(width, height, layers) {
@@ -335,6 +379,7 @@ export class WorldShadow extends ShadowSlice {
     this.formers[i] = slice;
     slice.back = back;
     former.body = body; former.split = split; former.resolution = context.resolution;
+    former.skip = slice.skip;
     former.lightLocal.copy(slice.lightLocal); former.upLocal.copy(slice.upLocal);
     former.weight = slice.weight; former.terrainOnly = slice.terrainOnly; former.outer = slice.outer; former.treeReach = slice.treeReach;
     former.fade = former.rush = 0; former.hurry = false;
@@ -365,7 +410,9 @@ export class WorldShadow extends ShadowSlice {
     const splits = close ? [context.close, ...context.splits] : context.splits;
     const hasTerrain = context.terrainRange > 0;
     this.contactIndex = splits.length + Number(hasTerrain);
-    const fresh = this.allocate(resolution, resolution, 2 * this.contactIndex - close);
+    // the contact layer, the ship's, then the slices of one step before
+    this.hullIndex = this.contactIndex + 1;
+    const fresh = this.allocate(resolution, resolution, 2 * this.contactIndex - close + 1);
     if (fresh) for (const former of this.formers) if (former) former.body = null;
     this.frame++;
     this.count = splits.length + Number(hasTerrain && context.terrainWeight > 0);
@@ -377,9 +424,10 @@ export class WorldShadow extends ShadowSlice {
       slice.terrainOnly = i === splits.length;
       slice.outer = i > 0;
       slice.treeReach = context.treeReach || 0;
+      slice.skip = context.hull;
       const period = slice.period = slice.terrainOnly ? 32 : i > close ? 2 << i - close : 1;
       const split = slice.terrainOnly ? context.terrainRange : splits[i];
-      if (i > close && !fresh && slice.weight) slice = this.turnOver(i, context, light, split, this.contactIndex + i - close);
+      if (i > close && !fresh && slice.weight) slice = this.turnOver(i, context, light, split, this.hullIndex + i - close);
       else { slice.fade = 1; if (this.formers[i]) this.formers[i].body = null; }
       slice.period = period;
       // A movement refresh also renews the periodic deadline. On fast
@@ -397,6 +445,12 @@ export class WorldShadow extends ShadowSlice {
       this.stats.cascades[i] = slice.stats;
     }
     if (this.cascades[this.count]) this.cascades[this.count].weight = 0;
+    this.hull = null;
+    if (context.hull) {
+      const slice = this.hull = this.hullSlice ??= new HullSlice();
+      slice.place(light, context.hull, candidates);
+      render(slice, this.targets[this.hullIndex], candidates);
+    }
     if ((LOOK.landsky || LOOK.mist) && hasTerrain) (this.landSky ??= new LandSky(this.device, () => new Cascade())).update(context, candidates, render);
   }
 
