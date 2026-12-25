@@ -1,9 +1,10 @@
 import { Batch, Patches, V, geometry, ramp, tau } from './field.js';
 import { mulberry32 } from '../rng.js';
-import { insectModel, insectShader, insectFragment } from './insect-model.js';
+import { Pollinator } from './insect-model.js';
+import { anchor } from './perches.js';
 
 const { sin, cos, max, min, floor, abs } = Math;
-const pos = new V(), base = new V(), facing = new V(), right = new V(), axial = new V();
+const pos = new V(), perch = new V(), base = new V(), facing = new V(), right = new V(), axial = new V();
 
 export function specks() {
   return geometry([-1,-1,0,1,-1,0,1,1,0,-1,1,0],[0,1,2,0,2,3]);
@@ -39,14 +40,15 @@ export function insectMotion(dragon,t,phase,flight) {
 export class Insects {
   constructor(parent,enabled) {
     this.enabled = enabled;
+    this.inspection = { remaining:0, pending:false };
     this.patches = new Patches('pollinators',4.7,14,settle);
     this.adults = ['butterfly','dragonfly'].map(name=>enabled.has(name)
-      ? new Batch(parent,name,insectModel(name==='dragonfly'),18,insectShader,true,insectFragment) : null);
+      ? new Pollinator(parent,name) : null);
     this.points = new Batch(parent,'gnats',specks(),440,moteShader);
   }
   hide() {
     this.points.mesh.visible = false;
-    for (const batch of this.adults) if (batch) batch.mesh.visible = false;
+    for (const batch of this.adults) batch?.finish();
   }
   update(f) {
     const warmth = ramp(277,288,f.weather.temperatureK??291);
@@ -55,6 +57,7 @@ export class Insects {
     const night = this.enabled.has('fireflies') ? (1-ramp(-0.2,0.02,f.sun))*ramp(283,292,f.weather.temperatureK??292) : 0;
     const motes = this.enabled.has('gnats') ? ramp(0.01,0.12,f.sun)*(1-ramp(0.32,0.59,f.sun)) : 0;
     if (night+motes<0.005 && (f.day===0 || (!this.adults[0] && !this.adults[1]))) return this.hide();
+    this.inspection.remaining = 768;
     for (const s of this.patches.around(f)) {
       base.subVectors(s.origin,f.eye);
       const distance = base.length();
@@ -64,7 +67,11 @@ export class Insects {
       if (s.hasAdult && f.day>0 && this.adults[+dragon]) {
         const a = t*tau/s.period+phase;
         const startled = f.observer ? 0 : 1-ramp(0.55,f.running ? 4.7 : 1.91,distance);
-        const flight = max(startled,ramp(-0.46,0.37,sin(a)));
+        // Resolve an actual near plant before the settling pass. In a bare
+        // patch or above open water the insect keeps flying.
+        const landed = distance<5.6 && anchor(f,s,perch,this.inspection);
+        const support = landed ? 1-ramp(1.82,2.68,perch.distanceTo(f.eye)) : 0;
+        const flight = 1-support*(1-max(startled,ramp(-0.46,0.37,sin(a))));
         const bend = flight*0.46*sin(2*a);
         const turn = phase+bend;
         facing.copy(east).multiplyScalar(cos(turn)).addScaledVector(north,sin(turn));
@@ -73,11 +80,20 @@ export class Insects {
         pos.copy(base).addScaledVector(facing,flight*(0.51+0.65*cos(1.7*t+phase)))
           .addScaledVector(right,flight*0.68*dart)
           .addScaledVector(axis,flight*(0.59+0.25*sin(2.94*t+phase)+0.091*sin(9*t)));
+        if (support>0) pos.addScaledVector(perch.sub(s.origin),1-flight);
         pos.addScaledVector(axial.copy(base).normalize(),startled*1.37);
         const d = pos.length();
         const alpha = f.day*good*ramp(0.08,0.23,d)*(1-ramp(9.1,12,d));
-        this.adults[+dragon].emit(pos,1,facing,bend,right,alpha,(t*4)%tau,
-          insectMotion(dragon,t,phase,flight),+dragon,flight,base.x,base.y,base.z);
+        let roll = bend;
+        if (flight<1) {
+          axial.copy(s.supportUp).lerp(axis,flight).normalize();
+          facing.projectOnPlane(axial).normalize();
+          // The shader builds its right vector from radial up and heading.
+          right.crossVectors(axis,facing).normalize();
+          roll -= Math.asin(max(-1,min(1,right.dot(axial))));
+        }
+        this.adults[+dragon].emit(s,pos,facing,roll,
+          insectMotion(dragon,t,phase,flight),flight,alpha,(t*4)%tau,f.focal);
       }
       if (!s.swarm || night+motes<0.005) continue;
       const beam = ramp(0.63,0.97,base.dot(f.p.sunDirLocal)/max(0.01,distance));
