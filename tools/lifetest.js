@@ -145,7 +145,7 @@ for (const batch of life.layers.birds.batch) {
   });
 }
 const sample = (seconds, storm=0) => {
-  life.update(p,2,{storm},seconds/60,eye,camera,ship,0,true,true);
+  life.update(p,2,{storm},seconds/60,eye,camera,ship,0,true,true,false,null,null,{});
   return life.root.visible ? life.root.children.filter(x=>x.visible).map(obj=>{
     return Array.from({length:obj.count},(_,i)=>obj.instanceMatrix.array.slice(i*16,16+i*16))
       .filter(a=>a[3]!==0).sort((a,b)=>a[0]-b[0]);
@@ -241,6 +241,11 @@ const state = { p, up: new Vector3(0,1,0) };
 sites.around(state);
 assert.ok(probes<=2);
 for (let j=0;j<40;j++) sites.around(state);
+const photo = new Patches('strand',17,51,(_,s)=>s.key);
+assert.equal(photo.around({ ...state, observer:true, probeAge:1 }).length,0);
+assert.equal(photo.around({ ...state, observer:true, probeAge:3 }).length,1);
+for (let age=4;age<64;age++) photo.around({ ...state, observer:true, probeAge:age });
+assert.deepEqual(photo.items.slice().sort(),sites.items.slice().sort());
 const eager = new Patches('strand',17,51,(_,s)=>s.key);
 assert.deepEqual(sites.items.slice().sort(),eager.around({ ...state,capture:{} }).slice().sort());
 isolated.update(p,2,{temperatureK:298},1,eye,camera,ship,0,true,true);
@@ -318,7 +323,7 @@ eye.set(0,p.R+5.6,0);
 p.snowWeightAt=()=>0;
 camera.lookAt(0,0,-1);
 const pollen = (speed,t=6.4) => {
-  air.update(p,1.6,{ ...fair, wind:new Vector3(speed,0,0) },t/60,eye,camera,ship,0,true,true);
+  air.update(p,1.6,{ ...fair, wind:new Vector3(speed,0,0) },t/60,eye,camera,ship,0,true,true,false,null,null,{});
   const draw=air.layers.air.draw;
   return draw.mesh.visible ? draw.streams[0].array.slice(0,draw.mesh.geometry.instanceCount*4) : [];
 };
