@@ -24,37 +24,14 @@ export function computeBlackHoleBasis(spec) {
   return { normal, right, forward };
 }
 
-// Shared General Relativistic (Schwarzschild / prograde Kerr) null-geodesic &
-// sheared Keplerian plasma accretion-disc shader library.
-//
-// Performance architecture:
-//   The geodesic loop integrates ONLY scalar Binet variables (u, du, psi) over
-//   36 steps and records at most two disc-slab visits (primary n=0 & secondary
-//   under-lensed n=1) in vec4 registers. All plasma noise & blackbody shading
-//   executes OUTSIDE the loop (at most twice per pixel), keeping D3D11/ANGLE
-//   HLSL compilation under ~15 ms and GPU runtime <0.4 ms even on integrated GPUs.
+// The black hole: light followed along its bent path through a disc of gas.
+// The same in WGSL is src/webgpu/post/black-hole/black-hole-wgsl.js, which is
+// what players see by default; a change here belongs there too.
 export const BLACK_HOLE_RELATIVISTIC_GLSL = /* glsl */`
-  float bhHash12(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-  }
-
   float bhHash13(vec3 p3) {
     p3 = fract(p3 * 0.1031);
     p3 += dot(p3, p3.zyx + 31.32);
     return fract((p3.x + p3.y) * p3.z);
-  }
-
-  float bhNoise2(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = bhHash12(i);
-    float b = bhHash12(i + vec2(1.0, 0.0));
-    float c = bhHash12(i + vec2(0.0, 1.0));
-    float d = bhHash12(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
   }
 
   // Cinema-calibrated Planckian blackbody curve in linear HDR RGB (AgX / ACES).
@@ -75,122 +52,83 @@ export const BLACK_HOLE_RELATIVISTIC_GLSL = /* glsl */`
     return pow(max(srgb, vec3(0.0)), vec3(1.68));
   }
 
-  // Continuous, finely striated Keplerian plasma sheet with sheared spiral wisps.
-  // Avoids deep Saturn-like dark grooves while giving rich multi-scale filamentation.
-  vec2 bhOrbitalRibbons(float phi, float xi, float radial, float timeSec, float detailWeight) {
-    float spin1 = phi + timeSec * 0.24;
-    float spin2 = phi * 2.0 - xi * 2.2 + timeSec * 0.39;
-    float spin3 = phi * 3.0 - xi * 3.8 + timeSec * 0.56;
-
-    // Gentle spiral shear warp
-    float warpA = bhNoise2(vec2(cos(spin1) * 1.1 + xi * 1.2, sin(spin1) * 1.1 - xi * 0.8));
-    float warpB = bhNoise2(vec2(cos(spin2) * 1.3, sin(spin2) * 1.3 + xi * 2.4));
-    float xiWarped = xi + (warpA - 0.5) * 0.095 + (warpB - 0.5) * 0.045;
-
-    // Layered fine azimuthal streamlines over a warm continuous plasma continuum
-    float macro = bhNoise2(vec2(xiWarped * 5.4, sin(spin1 - xi * 1.4) * 0.55 + 3.7));
-    float stream = bhNoise2(vec2(xiWarped * 16.0, cos(spin2) * 0.45 + 11.3));
-    float fine = bhNoise2(vec2(xiWarped * 36.0, sin(spin3) * 0.38 + 23.9));
-    float micro = bhNoise2(vec2(xiWarped * 72.0, cos(spin3 + spin1) * 0.30 + 41.1));
-
-    float striation = 0.58 + 0.42 * sin(xiWarped * 26.0 + stream * 2.6);
-    float hi = mix(0.5, fine * 0.65 + micro * 0.35, detailWeight);
-
-    // Keep inner ISCO continuum silky & unbroken; let outer disc weave into wispy lanes
-    float innerContinuum = 1.0 - smoothstep(0.0, 0.30, radial);
-    float baseSheet = mix(0.52 + 0.48 * macro, 0.90 + 0.10 * macro, innerContinuum);
-    float filaments = mix(0.68, 0.46 + 0.54 * (striation * 0.55 + stream * 0.45), detailWeight * 0.75 + 0.25);
-
-    float density = baseSheet * filaments * (0.84 + 0.34 * (hi - 0.5));
-    float hotStreak = smoothstep(0.48, 0.90, striation * 0.52 + hi * 0.48) * (0.4 + 0.6 * detailWeight);
-    return vec2(clamp(density, 0.0, 1.45), hotStreak);
+  float bhNoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float x00 = mix(bhHash13(i), bhHash13(i + vec3(1.0, 0.0, 0.0)), f.x);
+    float x10 = mix(bhHash13(i + vec3(0.0, 1.0, 0.0)), bhHash13(i + vec3(1.0, 1.0, 0.0)), f.x);
+    float x01 = mix(bhHash13(i + vec3(0.0, 0.0, 1.0)), bhHash13(i + vec3(1.0, 0.0, 1.0)), f.x);
+    float x11 = mix(bhHash13(i + vec3(0.0, 1.0, 1.0)), bhHash13(i + vec3(1.0, 1.0, 1.0)), f.x);
+    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
   }
 
-  void bhShadeCrossing(
-    vec4 hit,
-    int crossingOrder,
-    vec3 e1,
-    vec3 e2,
-    float rInRs,
-    float rOutRs,
-    vec3 discRight,
-    vec3 discNormal,
-    vec3 discForward,
-    float tempBaseK,
-    float timeSec,
-    float intensityScale,
-    float pixelFootprintRad,
-    inout vec3 accumRadiance,
-    inout float transmittance
-  ) {
-    if (hit.w <= 0.0005 || transmittance <= 0.004) return;
+  // Orbital rate of the gas, radians a second, r in horizon radii.
+  float bhOmega(float r) {
+    return 0.85 / (r * sqrt(r));
+  }
 
-    float uMid = hit.x;
-    float duMid = hit.y;
-    float psiMid = hit.z;
-    float pathAndEta = hit.w;
-    float pathScale = floor(pathAndEta) * 0.001;
-    float etaAbs = fract(pathAndEta) * 2.0;
+  // Turbulence carried round by the gas. The inside laps the outside, which
+  // draws every clump out into a trailing filament. The angle rides on a circle,
+  // so there is no seam, and radius counts by its logarithm, so clumps grow
+  // outward. x: billows, y: filaments.
+  vec2 bhTurbulence(float phi, float lnR, float height, float wound, float salt, vec2 detail) {
+    float a = phi + wound - 2.6 * lnR;
+    vec2 c = vec2(cos(a), sin(a));
+    float warp = bhNoise3(vec3(c * 1.7, lnR * 2.3 + salt)) - 0.5;
+    float l = lnR + warp * 0.16;
+    float broad = bhNoise3(vec3(c * 2.6, l * 3.4 + height * 0.30 + salt * 1.7));
+    float mid = bhNoise3(vec3(c * 5.7 + 11.0, l * 8.5 + height * 0.55 + salt));
+    float fine = mix(0.5, bhNoise3(vec3(c * 11.0 + 23.0, l * 21.0 + height * 0.8 + salt)), detail.x);
+    float hair = mix(0.5, bhNoise3(vec3(c * 19.0 + 41.0, l * 47.0 + height + salt)), detail.y);
+    float ridge = 1.0 - abs(2.0 * fine - 1.0);
+    return vec2(broad * 0.52 + mid * 0.30 + fine * 0.18, ridge * 0.6 + hair * 0.4);
+  }
 
-    float rRs = 1.0 / max(uMid, 1e-5);
-    if (rRs < rInRs * 0.74 || rRs > rOutRs * 1.02) return;
+  // Half thickness of the disc.
+  float bhDiscHeight(float r) {
+    return 0.035 + 0.020 * r;
+  }
 
-    float cM = cos(psiMid);
-    float sM = sin(psiMid);
-    vec3 rHat = cM * e1 + sM * e2;
-    vec3 psiHat = -sM * e1 + cM * e2;
-    vec3 rayMoveDir = normalize(-duMid * rHat + uMid * psiHat);
+  struct BhGas {
+    float density;
+    float heat;
+  };
 
-    float radial = clamp((rRs - rInRs) / max(rOutRs - rInRs, 0.5), 0.0, 1.0);
-    float xi = log(max(rRs, rInRs * 0.74) / rInRs);
+  BhGas bhGas(vec3 q, float r, float rIn, float rOut, float timeSec, float pixelSize) {
+    BhGas gas;
+    gas.density = 0.0;
+    gas.heat = 0.0;
+    float height = q.y / bhDiscHeight(r);
+    float x = clamp((r - rIn) / (rOut - rIn), 0.0, 1.0);
+    float inner = smoothstep(rIn * 0.84, rIn * 1.16, r);
+    float body = exp(-1.5 * height * height) * inner * (1.0 - smoothstep(0.86, 1.0, x));
+    if (body < 0.004) {
+      return gas;
+    }
+    float phi = atan(q.z, q.x);
+    float lnR = log(r);
+    // Detail finer than a pixel is noise that crawls: let it go to its mean.
+    vec2 detail = 1.0 - smoothstep(vec2(0.35), vec2(1.1), pixelSize / r * vec2(21.0, 47.0));
+    // Winding never stops, so two runs of it cross-fade, each starting over
+    // while the other carries the picture.
+    float T = 22.0;
+    float ta = timeSec / T;
+    float tb = ta + 0.5;
+    float omega = bhOmega(r);
+    float wa = 1.0 - abs(2.0 * fract(ta) - 1.0);
+    vec2 na = bhTurbulence(phi, lnR, height, omega * T * (fract(ta) + 0.35), 7.3 * mod(floor(ta), 61.0), detail);
+    vec2 nb = bhTurbulence(phi, lnR, height, omega * T * (fract(tb) + 0.35), 7.3 * mod(floor(tb), 61.0) + 131.0, detail);
+    vec2 n = mix(nb, na, wa);
+    // (a blend of two fields is flatter than either)
+    n = 0.5 + (n - 0.5) / sqrt(wa * wa + (1.0 - wa) * (1.0 - wa));
 
-    // Inner-peaked Novikov-Thorne emissivity: sculpts tight, luminous Gargantua
-    // upper & lower arches around the shadow while sustaining wide equatorial wings.
-    float innerRise = smoothstep(rInRs * 0.74, rInRs * 1.12, rRs);
-    float innerCore = pow(rInRs / max(rRs, rInRs * 0.94), 2.35);
-    float wingSustain = pow(max(0.0, 1.0 - radial), 1.55);
-
-    float dx = dot(rHat, discRight);
-    float dz = dot(rHat, discForward);
-    float phi = atan(dz, dx);
-
-    float orderDamp = crossingOrder == 0 ? 1.0 : 0.55;
-    float aaDamp = 1.0 - smoothstep(0.012, 0.095, pixelFootprintRad * rRs);
-    float detailW = orderDamp * aaDamp;
-
-    vec2 rib = bhOrbitalRibbons(phi, xi, radial, timeSec, detailW);
-
-    // Feathered outer spiral dissolve with zero hard circular rim
-    float outerFeather = smoothstep(0.0, 0.26, wingSustain * (0.62 + 0.55 * rib.x));
-    float vertProfile = exp(-2.1 * etaAbs * etaAbs);
-    float sigma = innerRise * outerFeather * vertProfile * rib.x;
-    if (sigma <= 0.0008) return;
-
-    // Relativistic Keplerian velocity & combined gravitational + Doppler shift g
-    vec3 gasTangent = normalize(cross(discNormal, rHat));
-    float beta = clamp(sqrt(0.50 / max(rRs - 0.75, 0.48)), 0.0, 0.55);
-    float invGamma = sqrt(max(1.0 - beta * beta, 0.16));
-    float cosEmit = dot(gasTangent, -rayMoveDir);
-    float gravRedshift = sqrt(clamp(1.0 - 1.0 / max(rRs, 1.05), 0.08, 1.0));
-    float gFactor = (gravRedshift * invGamma) / max(1.0 - beta * cosEmit, 0.30);
-
-    float dopplerBoost = clamp(pow(gFactor, 2.15), 0.28, 2.30);
-
-    // Keep plasma color in rich cinema tungsten-gold / warm amber / incandescent cream
-    float radialTemp = mix(1.05, 0.48, pow(radial, 0.58));
-    float localTempK = tempBaseK * radialTemp * pow(gFactor, 0.68) * (0.88 + 0.26 * rib.y);
-    vec3 plasmaColor = bhBlackbodyLinear(localTempK);
-
-    float radialTau = mix(1.75, 0.10, pow(radial, 0.66));
-    float tau = sigma * pathScale * radialTau;
-    float stepAlpha = 1.0 - exp(-clamp(tau, 0.0, 8.0));
-
-    float brightness = (0.38 + 2.15 * innerCore + 0.75 * rib.y * innerCore + 0.42 * wingSustain)
-      * dopplerBoost * intensityScale;
-    vec3 emission = plasmaColor * brightness * stepAlpha;
-
-    accumRadiance += transmittance * emission;
-    transmittance *= (1.0 - stepAlpha);
+    // Close in the gas is a sheet; outward it tears into streamers.
+    float tear = mix(0.10, 0.50, smoothstep(0.0, 0.95, x));
+    float billow = smoothstep(tear, tear + 0.46, n.x + (n.y - 0.5) * 0.36);
+    gas.density = body * billow * (0.30 + 1.2 * n.y);
+    gas.heat = clamp(0.55 * n.x + 0.75 * n.y, 0.0, 1.3);
+    return gas;
   }
 
   struct BhTraceResult {
@@ -198,9 +136,10 @@ export const BLACK_HOLE_RELATIVISTIC_GLSL = /* glsl */`
     float transmittance;
     vec3 escapedDir;
     bool captured;
-    float closestApproachRs;
   };
 
+  // Follows one ray of light past the hole, through a disc that has thickness.
+  // Lengths are in horizon radii and the frame is the disc's, y up its axis.
   BhTraceResult bhTraceGeodesic(
     vec3 p0,
     vec3 rayDir,
@@ -213,191 +152,117 @@ export const BLACK_HOLE_RELATIVISTIC_GLSL = /* glsl */`
     vec3 discRight,
     vec3 discNormal,
     vec3 discForward,
-    float pixelFootprintRad
+    float pixelFootprintRad,
+    float jitter
   ) {
     BhTraceResult res;
     res.radiance = vec3(0.0);
     res.transmittance = 1.0;
     res.escapedDir = rayDir;
     res.captured = false;
-    res.closestApproachRs = 1e6;
 
-    float r0 = length(p0);
-    vec3 e1 = p0 / max(r0, 1e-4);
-    float cosAlpha = clamp(dot(e1, rayDir), -1.0, 1.0);
-    vec3 tang = rayDir - e1 * cosAlpha;
-    float sinAlpha = length(tang);
-    vec3 fallback = abs(e1.y) < 0.9 ? cross(e1, vec3(0.0, 1.0, 0.0)) : cross(e1, vec3(1.0, 0.0, 0.0));
-    vec3 e2 = sinAlpha > 1e-5 ? tang / sinAlpha : normalize(fallback);
-    sinAlpha = max(sinAlpha, 1e-5);
+    vec3 p = vec3(dot(p0, discRight), dot(p0, discNormal), dot(p0, discForward)) / rs;
+    vec3 v = vec3(dot(rayDir, discRight), dot(rayDir, discNormal), dot(rayDir, discForward));
+    float eye = length(p);
+    float rOut = max(outerRadius / rs, 6.0);
+    float rIn = mix(3.0, 2.05, clamp(spin, 0.0, 0.95));
+    float bound = rOut * 1.10;
 
-    float bRs = (r0 * sinAlpha) / rs;
+    // Straight in to the edge of the region that is followed step by step.
+    float along = dot(p, v);
+    float bSq = max(dot(p, p) - along * along, 0.0);
+    float b = sqrt(bSq);
+    if (eye > bound) {
+      if (along >= 0.0 || b >= bound) {
+        return res;
+      }
+      p += v * (-along - sqrt(bound * bound - bSq));
+    }
+    vec3 h = cross(p, v);
+    // A turning hole lets light by closer on the side that turns with it.
+    float prograde = clamp(h.y / max(length(h), 1e-4), -1.0, 1.0);
+    float pull = -1.5 * dot(h, h) * (1.0 - 0.10 * spin * prograde);
+    vec3 toHole = -normalize(p - v * dot(p, v) + vec3(1e-5, 0.0, 0.0));
 
-    // Subtle Kerr spin frame-dragging asymmetry (Bardeen 1973)
-    vec3 hVec = cross(e1, e2);
-    float prograde = clamp(-dot(hVec, discNormal), -1.0, 1.0);
-    float kerrScale = 1.0 - 0.10 * spin * prograde;
-    float gravStrength = 1.5 * kerrScale;
-    float horizonU = 1.0 / max(kerrScale, 0.82);
+    float r = length(p);
+    vec3 a = p * (pull / (r * r * r * r * r));
+    float travelled = max(eye - bound, 0.0);
 
-    float rInRs = mix(2.65, 1.58, clamp(spin, 0.0, 0.95));
-    float rOutRs = max(outerRadius / rs, rInRs + 4.0);
-    float uMinDisc = 1.0 / (rOutRs * 1.02);
-    float uMaxDisc = 1.0 / (rInRs * 0.74);
-
-    const float hRel = 0.022;
-    float n1 = dot(e1, discNormal);
-    float n2 = dot(e2, discNormal);
-
-    float u = rs / max(r0, rs * 1.05);
-    float du = -(u * cosAlpha) / sinAlpha;
-    float psi = 0.0;
-    float etaPrev = n1 / hRel;
-    float uMax = u;
-
-    vec4 hit0 = vec4(0.0);
-    vec4 hit1 = vec4(0.0);
-    int visitIdx = 0;
-    bool inSlab = false;
-    float accWeight = 0.0;
-    float accPath = 0.0;
-    float accU = 0.0;
-    float accDu = 0.0;
-    float accPsi = 0.0;
-    float accEta = 0.0;
-
-    for (int step = 0; step < 36; step++) {
-      float prox = clamp(u / horizonU, 0.0, 1.2);
-      float dPsi = mix(0.130, 0.058, smoothstep(0.16, 0.70, prox));
-
-      float acc0 = -u + gravStrength * u * u;
-      float uHalf = u + 0.5 * dPsi * du + 0.125 * dPsi * dPsi * acc0;
-      float duHalf = du + 0.5 * dPsi * acc0;
-      float accHalf = -uHalf + gravStrength * uHalf * uHalf;
-      float uNext = u + dPsi * duHalf;
-      float duNext = du + dPsi * accHalf;
-
-      bool escapedNow = (uNext <= 0.0 && duNext < 0.0 && step > 0);
-      float fracLimit = escapedNow ? clamp(u / max(u - uNext, 1e-6), 0.0, 1.0) : 1.0;
-      bool capturedNow = (!escapedNow && uNext >= horizonU);
-      if (capturedNow) {
-        fracLimit = clamp((horizonU - u) / max(uNext - u, 1e-6), 0.0, 1.0);
+    for (int i = 0; i < 170; i++) {
+      float axial = length(p.xz);
+      float slab = 2.1 * bhDiscHeight(axial);
+      float dt = r * mix(0.075, 0.13, smoothstep(2.0, 6.0, r));
+      float over = abs(p.y) - slab;
+      float climb = max(abs(v.y), 1e-3);
+      if (over > 0.0) {
+        // Down to the face of the disc, not through it.
+        if (p.y * v.y < 0.0 && axial < rOut + 1.5) {
+          dt = min(dt, max(over / climb, slab * 0.10) + 0.002);
+        }
+      } else if (axial < rOut && axial > rIn * 0.8) {
+        dt = min(dt, clamp(slab * 0.34 / climb, slab * 0.22, 0.05 * axial));
       }
 
-      float dP = dPsi * fracLimit;
-      float psiEnd = psi + dP;
-      float uEnd = mix(u, uNext, fracLimit);
-      float duEnd = mix(du, duNext, fracLimit);
-      float etaEnd = (n1 * cos(psiEnd) + n2 * sin(psiEnd)) / hRel;
-      uMax = max(uMax, max(u, uEnd));
+      // The last step ends on the rim: a step more or less in the count would
+      // show as terraces in the sky behind.
+      float away = dot(p, v);
+      float vv = dot(v, v);
+      dt = min(dt, (sqrt(max(away * away + vv * (bound * bound - r * r), 0.0)) - away) / vv + 0.002);
 
-      float lo = min(etaPrev, etaEnd);
-      float hi = max(etaPrev, etaEnd);
-      bool touchesSlab = (lo <= 1.0 && hi >= -1.0);
-
-      if (touchesSlab && visitIdx < 2) {
-        float dEta = etaEnd - etaPrev;
-        float s0 = 0.0;
-        float s1 = 1.0;
-        if (abs(dEta) > 1e-4) {
-          float tA = (-1.0 - etaPrev) / dEta;
-          float tB = (1.0 - etaPrev) / dEta;
-          s0 = clamp(min(tA, tB), 0.0, 1.0);
-          s1 = clamp(max(tA, tB), 0.0, 1.0);
-        }
-        float segSpan = s1 - s0;
-        if (segSpan > 1e-4) {
-          float sMid = 0.5 * (s0 + s1);
-          float uMid = max(mix(u, uEnd, sMid), 1e-5);
-          if (uMid >= uMinDisc && uMid <= uMaxDisc) {
-            float duMid = mix(du, duEnd, sMid);
-            float psiMid = psi + dP * sMid;
-            // Signed midpoint height so a crossing split across two steps
-            // averages (-0.5 + +0.5) = 0.0 instead of +0.5 (eliminates step spokes!)
-            float etaSigned = mix(etaPrev, etaEnd, sMid);
-            float segPath = clamp(segSpan * dP * sqrt(1.0 + (duMid / uMid) * (duMid / uMid)) / (2.0 * hRel), 0.02, 4.8);
-            float w = segPath * (uMid * uMid + 0.02);
-            inSlab = true;
-            accPath += segPath;
-            accU += uMid * w;
-            accDu += duMid * w;
-            accPsi += psiMid * w;
-            accEta += etaSigned * w;
-            accWeight += w;
-          }
+      vec3 q = p + v * (dt * jitter);
+      float qr = length(q.xz);
+      if (abs(q.y) < 2.1 * bhDiscHeight(qr) && qr > rIn * 0.84 && qr < rOut) {
+        BhGas gas = bhGas(q, qr, rIn, rOut, timeSec, pixelFootprintRad * (travelled + 1.0));
+        if (gas.density > 0.002) {
+          float speed = length(v);
+          float tau = gas.density * dt * speed * mix(11.0, 1.5, smoothstep(rIn, rOut * 0.75, qr));
+          float alpha = 1.0 - exp(-tau);
+          // Gas at orbital speed: light it sends ahead is bluer and stronger.
+          float beta = clamp(sqrt(0.5 / max(qr - 1.0, 0.6)), 0.0, 0.66);
+          vec3 gasDir = vec3(q.z, 0.0, -q.x) / qr;
+          float toward = dot(gasDir, -v / speed);
+          float g = sqrt(max(1.0 - 1.0 / qr, 0.05)) * sqrt(1.0 - beta * beta) / (1.0 - beta * toward);
+          float fall = rIn / max(qr, rIn);
+          float temp = tempPeakK * 1.28 * pow(fall, 0.74) * pow(g, 0.70) * (0.78 + 0.40 * gas.heat);
+          float glow = (3.6 * pow(fall, 2.4) + 0.34 * fall) * pow(g, 2.0) * (0.10 + 1.9 * gas.heat * gas.heat * gas.heat);
+          res.radiance += res.transmittance * alpha * bhBlackbodyLinear(temp) * glow * intensityScale;
+          res.transmittance *= 1.0 - alpha;
         }
       }
+      // Thin hot gas over the inner disc, never seen as more than a haze.
+      float haze = exp(-abs(p.y) / (0.30 * r)) * smoothstep(1.4, 2.6, r) * (1.0 - smoothstep(0.3 * bound, 0.9 * bound, r)) / (r * r * r);
+      res.radiance += res.transmittance * haze * dt * 0.16 * intensityScale * bhBlackbodyLinear(tempPeakK * 0.92);
 
-      bool exitedSlab = inSlab && (!touchesSlab || abs(etaEnd) > 1.0 || capturedNow || escapedNow);
-      if (exitedSlab) {
-        float invW = 1.0 / max(accWeight, 1e-6);
-        float packed = floor(clamp(accPath, 0.05, 6.0) * 1000.0) + clamp(abs(accEta * invW) * 0.5, 0.0, 0.499);
-        vec4 committed = vec4(accU * invW, accDu * invW, accPsi * invW, packed);
-        if (visitIdx == 0) hit0 = committed;
-        else if (visitIdx == 1) hit1 = committed;
-        visitIdx++;
-        inSlab = false;
-        accWeight = 0.0;
-        accPath = 0.0;
-        accU = 0.0;
-        accDu = 0.0;
-        accPsi = 0.0;
-        accEta = 0.0;
+      if (res.transmittance < 0.006) {
+        res.transmittance = 0.0;
+        break;
       }
 
-      psi = psiEnd;
-      u = uEnd;
-      du = duEnd;
-      etaPrev = etaEnd;
-
-      if (capturedNow) {
+      // Velocity Verlet on the bent path.
+      vec3 next = p + v * dt + a * (0.5 * dt * dt);
+      float nr = length(next);
+      vec3 na = next * (pull / (nr * nr * nr * nr * nr));
+      v += (a + na) * (0.5 * dt);
+      p = next;
+      a = na;
+      r = nr;
+      travelled += dt;
+      if (r < 1.02) {
         res.captured = true;
         break;
       }
-      if (escapedNow) {
-        res.escapedDir = normalize(cos(psi) * e1 + sin(psi) * e2);
+      if (r > bound - 0.02 && dot(p, v) > 0.0) {
         break;
       }
     }
-
-    if (inSlab && visitIdx < 2 && accWeight > 0.0) {
-      float invW = 1.0 / accWeight;
-      float packed = floor(clamp(accPath, 0.05, 6.0) * 1000.0) + clamp(abs(accEta * invW) * 0.5, 0.0, 0.499);
-      vec4 committed = vec4(accU * invW, accDu * invW, accPsi * invW, packed);
-      if (visitIdx == 0) hit0 = committed;
-      else hit1 = committed;
-    }
-
-    if (!res.captured && u > 0.70 * horizonU && du > 0.0) {
+    if (r < 2.2) {
       res.captured = true;
-    } else if (!res.captured && u > 0.0) {
-      float tailPsi = psi + atan(u, max(-du, 1e-4));
-      res.escapedDir = normalize(cos(tailPsi) * e1 + sin(tailPsi) * e2);
     }
 
-    res.closestApproachRs = 1.0 / max(uMax, 1e-5);
-
-    bhShadeCrossing(
-      hit0, 0, e1, e2, rInRs, rOutRs,
-      discRight, discNormal, discForward, tempPeakK, timeSec, intensityScale, pixelFootprintRad,
-      res.radiance, res.transmittance
-    );
-    bhShadeCrossing(
-      hit1, 1, e1, e2, rInRs, rOutRs,
-      discRight, discNormal, discForward, tempPeakK, timeSec, intensityScale, pixelFootprintRad,
-      res.radiance, res.transmittance
-    );
-
-    // Razor-sharp critical photon-ring caustic right at the shadow silhouette (b -> b_c+)
-    float bCrit = 2.598076 * sqrt(max(kerrScale, 0.75));
-    float ringDelta = (bRs - bCrit) / max(bCrit, 1.0);
-    if (!res.captured && ringDelta > -0.014 && ringDelta < 0.13 && res.transmittance > 0.01) {
-      float filament = exp(-abs(ringDelta) / 0.013) * 1.15 + exp(-max(ringDelta, 0.0) / 0.046) * 0.30;
-      float dopplerRing = clamp(pow(1.0 + 0.30 * prograde, 2.0), 0.45, 1.95);
-      vec3 ringCol = bhBlackbodyLinear(tempPeakK * (1.14 + 0.24 * prograde));
-      res.radiance += res.transmittance * ringCol * filament * dopplerRing * intensityScale * 1.25;
-    }
-
+    // The rest of the bending happens outside the region that was followed.
+    float outside = (2.0 / max(b, 1.0)) * (1.0 - sqrt(max(1.0 - bSq / (bound * bound), 0.0)));
+    vec3 d = normalize(normalize(v) + toHole * (eye > bound ? outside : 0.0));
+    res.escapedDir = normalize(d.x * discRight + d.y * discNormal + d.z * discForward);
     return res;
   }
 `;
@@ -473,15 +338,19 @@ export function makeBlackHoleVolumeMaterial({
         }
 
         float pxRad = length(fwidth(rayDir));
+        // (nothing averages the frames of the chart, so only as much as hides the steps)
+        float jitter = 0.25 + 0.5 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         BhTraceResult tr = bhTraceGeodesic(
           p0, rayDir, uRs, uOuter, uSpin, uTempK, uTime, uIntensity,
-          uDiscRight, uDiscNormal, uDiscForward, pxRad
+          uDiscRight, uDiscNormal, uDiscForward, pxRad, jitter
         );
 
         float bNorm = sqrt(bSq) / uBoundRadius;
         float edgeFade = 1.0 - smoothstep(0.84, 1.0, bNorm);
         float alpha = tr.captured ? 1.0 : (1.0 - tr.transmittance) * edgeFade;
-        vec3 rgb = tr.radiance * (tr.captured ? 1.0 : edgeFade);
+        // Kept under what the chart blooms at, or the glare fills the shadow.
+        vec3 lit = tr.radiance / (1.0 + max(tr.radiance.r, max(tr.radiance.g, tr.radiance.b)) / 1.5);
+        vec3 rgb = lit * (tr.captured ? 1.0 : edgeFade);
 
         if (!tr.captured) {
           float shadowGrip = exp(-max(sqrt(bSq) / uRs - 2.6, 0.0) * 1.6) * 0.48 * edgeFade;
@@ -494,26 +363,6 @@ export function makeBlackHoleVolumeMaterial({
   });
   webgpuPort('black-hole-volume')?.(material);
   return material;
-}
-
-export function makeBlackHoleImpostorTexture(size = 256) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-export function makeAccretionMaterial(innerRadius, outerRadius, temperatureK = 4500) {
-  return makeBlackHoleVolumeMaterial({
-    rs: innerRadius * 0.45,
-    outerRadius,
-    temperatureK,
-  });
-}
-
-export function makePhotonMaterial() {
-  return new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
 }
 
 export class BlackHole {
@@ -531,8 +380,7 @@ export class BlackHole {
     this.landable = false;
     this.R = spec.radius;
     this.accretionRadius = spec.accretionRadius;
-    // Commanding Gargantua shadow proportion: b_c = 2.60 * Rs ~= 2.42 * R against
-    // accretionRadius (~11.5 * R), so r_out / Rs ~= 12.4 (shadow is ~24% of disc span).
+    // The shadow is 2.6 of these across its radius, a fifth of the disc's.
     this.rs = spec.radius * 0.93;
     this.spin = THREE.MathUtils.clamp(Number(spec.blackHole?.spin) || 0.78, 0.35, 0.94);
     this.discTemperatureK = THREE.MathUtils.clamp(

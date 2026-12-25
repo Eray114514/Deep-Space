@@ -321,9 +321,13 @@ export function generateBlackHoleSystemSpec(seed, destination) {
   const systemId = destination.id;
   const rand = makeRng(`${seed}:compact-objects:v${COMPACT_OBJECTS_VERSION}:${systemId}`);
   const systemName = destination.systemName || '厄瑞玻斯观测区';
-  const massSolar = 1850 + rand() * 950;
+  // Sagittarius A*: some 4.3 million suns, a horizon 18 suns wide.
+  const massSolar = 4.15e6 + rand() * 3e5;
   const eventHorizonKm = massSolar * 2.95325;
-  const renderRadius = 6.2e6 + rand() * 1.8e6;
+  // At the scale the stars are drawn at, its disc would reach the next system.
+  // A fifth of that still leaves the shadow some eleven times as wide as the
+  // stars around it, and the disc as wide as a planet's orbit.
+  const renderRadius = 6.2e7 + rand() * 1.8e7;
   const centralObject = {
     bodyId: 'black-hole-0', parentId: null, host: 'system-barycenter',
     seed: `${seed}:bh:${systemId}:0`, name: destination.name || '厄瑞玻斯',
@@ -349,11 +353,11 @@ export function generateBlackHoleSystemSpec(seed, destination) {
   const capturedCount = 3;
   for (let i = 0; i < capturedCount; i++) {
     const star = makeStar(rand, i, systemName, false);
-    const semiMajorAU = 34 + i * 31 + rand() * 18;
+    const semiMajorAU = (34 + i * 31 + rand() * 18) * 20;
     star.displayName = `${systemName} ${String.fromCharCode(65 + i)}`;
     star.orbit = {
       semiMajorAU,
-      renderRadius: 5.2e8 + i * 3.8e8,
+      renderRadius: centralObject.accretionRadius * 4.6 + i * 9e8,
       periodHours: Math.sqrt(Math.pow(semiMajorAU, 3) / massSolar) * 365.25 * 24,
       eccentricity: 0.08 + rand() * 0.24,
       inclination: (rand() - 0.5) * 0.46,
@@ -370,6 +374,8 @@ export function generateBlackHoleSystemSpec(seed, destination) {
     latinName: 'Erebus Gravitational Observatory', nameSourceCategory: 'authored-compact-object',
     catalogId: destination.catalogId || 'AF BH-001', isHome: false, isBlackHoleSystem: true,
     stars, binaryOrbit: null, bodies: [], compactObjects: [centralObject],
+    // The companions swing far out, and the light has to follow them there.
+    orbitalExtent: Math.max(...stars.map(star => star.orbit.renderRadius * (1 + star.orbit.eccentricity) + star.radiusRender)),
     habitableZoneAU: [], snowLineAU: null,
   };
 }

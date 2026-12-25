@@ -39,7 +39,7 @@ const TYPE_LABELS = {
   lush: '繁茂世界', ocean: '海洋世界', desert: '荒漠世界', ice: '冰封世界',
   lava: '火山世界', barren: '贫瘠世界', toxic: '剧毒世界', exotic: '异象世界',
   gasGiant: '气态巨星', iceGiant: '冰巨星',
-  blackHole: '恒星级黑洞',
+  blackHole: '超大质量黑洞',
 };
 
 function overviewMix(distance) {
@@ -123,9 +123,9 @@ function bodyProfile(body, survey) {
       resources: ['引力透镜', 'X 射线', '相对论喷流', '时延信号', '吸积盘'],
       knownResources: Math.min(5, Math.max(1, Math.floor(survey / 18))),
       traits: survey >= 86
-        ? `质量 ${mass?.toFixed(2) ?? '—'} M☉ · 事件视界半径 ${body.blackHole?.eventHorizonKm.toFixed(1) ?? '—'} km`
+        ? `质量 ${mass ? Math.round(mass / 1e4) : '—'} 万 M☉ · 事件视界半径 ${mass ? Math.round(body.blackHole.eventHorizonKm / 1e4) : '—'} 万 km`
         : '特征：需要近距相对论测绘',
-      type: '恒星级黑洞',
+      type: '超大质量黑洞',
     };
   }
   const rand = makeRng(body.seed + ':ui-profile');

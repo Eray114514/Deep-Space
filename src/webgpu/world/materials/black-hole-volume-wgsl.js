@@ -52,6 +52,8 @@ fn fragmentColor(in: VOut) -> vec4f {
   let p0 = frame.cameraPosition - U.uCenterWorld;
   let rayDir = normalize(in.vWorldPos - frame.cameraPosition);
   let pxRad = length(fwidth(rayDir));
+  // (nothing averages the frames of the chart, so only as much as hides the steps)
+  let jitter = 0.25 + 0.5 * fract(52.9829189 * fract(dot(in.position.xy, vec2f(0.06711056, 0.00583715))));
 
   let tCa = -dot(p0, rayDir);
   let r0Sq = dot(p0, p0);
@@ -62,13 +64,15 @@ fn fragmentColor(in: VOut) -> vec4f {
 
   let tr = bhTraceGeodesic(
     p0, rayDir, U.uRs, U.uOuter, U.uSpin, U.uTempK, U.uTime, U.uIntensity,
-    U.uDiscRight, U.uDiscNormal, U.uDiscForward, pxRad
+    U.uDiscRight, U.uDiscNormal, U.uDiscForward, pxRad, jitter
   );
 
   let bNorm = sqrt(bSq) / U.uBoundRadius;
   let edgeFade = 1.0 - smoothstep(0.84, 1.0, bNorm);
   var alpha = select((1.0 - tr.transmittance) * edgeFade, 1.0, tr.captured);
-  let rgb = tr.radiance * select(edgeFade, 1.0, tr.captured);
+  // Kept under what the chart blooms at, or the glare fills the shadow.
+  let lit = tr.radiance / (1.0 + max(tr.radiance.r, max(tr.radiance.g, tr.radiance.b)) / 1.5);
+  let rgb = lit * select(edgeFade, 1.0, tr.captured);
 
   if (!tr.captured) {
     let shadowGrip = exp(-max(sqrt(bSq) / U.uRs - 2.6, 0.0) * 1.6) * 0.48 * edgeFade;
