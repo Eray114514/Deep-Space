@@ -61,8 +61,10 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   // a pixel that spans whole crags shows the share of it that they take
   out.rock = max(steep, mix(smoothstep(0.44, 0.78, laid + broken * 0.72 + 0.16 * g.crease), laid, afar));
   // rubble below it, and over the high ground where nothing holds the frost off
-  let fan = smoothstep(0.40, 0.62, tilt + broken * 0.3) * (1.0 - steep);
-  out.scree = (1.0 - out.rock) * saturate(max(fan * (0.35 + 0.65 * max(cold, smoothstep(0.1, 0.5, g.rock))), cold * (0.55 + 0.5 * broken)));
+  // (rain and warmth keep a slope of forty degrees under grass and shrubs; there it slips only in patches)
+  let sod = rooted * (1.0 - bareheaded);
+  let fan = smoothstep(0.40 + 0.28 * sod, 0.62 + 0.36 * sod, tilt + broken * mix(0.3, 0.62, sod)) * (1.0 - steep);
+  out.scree = (1.0 - out.rock) * saturate(max(fan * (0.35 + 0.65 * max(cold, smoothstep(0.1, 0.5, g.rock))) * (1.0 - 0.35 * sod), cold * (0.55 + 0.5 * broken)));
 
   // ---- what grows on the rest
   let moist = g.moist + 0.10 * shade - 0.10 * g.crease + 0.14 * broken;

@@ -70,9 +70,9 @@ export function landColourAt(field, dir, h, slope, out, leaves = false) {
   const torn = 0.55 * weave + 0.36 * twill + 0.22 * (field.fieldAt(y * 0.00019 + twill, z * 0.00019 + twill, x * 0.00019 + twill) - 0.5);
   const p = field._land ??= landPalette(field.pal), g = field.groundAt(dir), level = Math.max(0.05, 1 - slope), laid = g.rock, river = g.river;
   const tilt = Math.sqrt(Math.max(0, 1 - level * level)) / level, high = h / field.snowLineAt(Math.abs(dir.y)), moist = field.landMoisture(dir) - 0.1 * g.crease;
-  const cold = smoothstep(0.74, 1.04, high), bald = smoothstep(0.42, 0.90, high - 0.25 * moist), hold = 0.84 - 0.28 * bald;
+  const cold = smoothstep(0.74, 1.04, high), bald = smoothstep(0.42, 0.90, high - 0.25 * moist), sod = (1 - bald) * smoothstep(-0.2, 0.2, moist), hold = 0.84 - 0.28 * bald + 0.22 * sod;
   const steep = smoothstep(hold, hold + 0.36, tilt + 0.08 * g.crease), rock = Math.max(steep, tilt > 0.3 ? smoothstep(0.44, 0.78, laid * (0.52 + 0.62 * bald)) : 0);
-  const scree = clamp(Math.max(smoothstep(0.40, 0.62, tilt) * (1 - steep), cold * 0.55), 0, 1);
+  const scree = clamp(Math.max(smoothstep(0.40 + 0.28 * sod, 0.62 + 0.36 * sod, tilt) * (1 - steep) * (1 - 0.35 * sod), cold * 0.55), 0, 1);
   mix(a, p[STRAW], p[TURF], smoothstep(-0.26, 0.28, moist));
   for (let i = 0; i < 3; i++) a[i] *= 1 + (province - 0.5 + 0.7 * torn) * LEAN[i];
   const heath = 0.85 * smoothstep(0.52, 0.82, high);

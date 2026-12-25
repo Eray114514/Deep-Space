@@ -92,7 +92,9 @@ const mix = (a, b, t) => a + (b - a) * t;
  */
 export function scrubChance(p, dir, ground, moist, cover, steep) {
   const sea = ground.h - p.seaLevel, high = ground.h / p.snowLineAt(Math.abs(dir.y));
-  const holds = (1 - ramp(0.17, 0.34, steep)) * (1 - ramp(0.45, 0.85, ground.rock)) * ramp(0.3, 1.4, ground.river) * ramp(0.35, 1.0, ground.rel) * (1 - ramp(0.80, 0.94, high)) * (1 - 0.96 * buried(p.pal?.capLat || 9, Math.abs(dir.y), high));
+  // (where it is wet and warm soil lies on rock that would be bare elsewhere: countryAt in cell-sampling.js)
+  const sod = ramp(-0.2, 0.2, moist) * (1 - ramp(0.42, 0.90, high - 0.25 * moist));
+  const holds = (1 - ramp(0.17, 0.34, steep)) * (1 - ramp(0.45 + 0.30 * sod, 0.85 + 0.40 * sod, ground.rock)) * ramp(0.3, 1.4, ground.river) * ramp(0.35, 1.0, ground.rel) * (1 - ramp(0.80, 0.94, high)) * (1 - 0.96 * buried(p.pal?.capLat || 9, Math.abs(dir.y), high));
   scrubChance.deep = 0;
   // the edge of slow water is the reeds', and nothing else grows among them
   const reeds = sea > 0.1 ? reedChance(p, dir, ground, moist, high) : 0;
