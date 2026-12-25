@@ -32,14 +32,22 @@ const aurora = field + oval + /* wgsl */`
   // antimeridian seam agree in position, luminance and motion.
   let a=lon*29.0-0.72*t+U.phase.z+p.z*1.72;
   let h=0.92+p.y*1.99+0.111*p.z+0.035*sin(a);
-  let fold=0.0031*sin(a+sin(a+t)*1.18)+0.00052*sin(lon*146.0+2.7*t);
+  let fold=0.0019*sin(a+sin(a+t)*1.18)+0.00028*sin(lon*146.0+2.7*t);
   let latitude=curtainLatitude(lon,U.phase);
-  let lat=mix(latitude,1.177,0.36)+p.z*0.046+fold+0.005*p.y;
+  let lat=mix(latitude,1.177,0.63)+p.z*0.025+fold+0.005*p.y;
   let unit=vec3f(cos(lat)*cos(lon),sign(U.eye.y)*sin(lat),cos(lat)*sin(lon));
   let delta=unit*(U.eye.w+h)-U.eye.xyz;
   let dir=normalize(delta);
-  let fade=smoothstep(0.003,0.19,dot(dir,normalize(U.eye.xyz)))
-    *(1.0-smoothstep(4.9,11.8,length(delta)))*exp(-0.62*p.z);
+  // Along the two apparent ends of the oval the line of sight turns
+  // tangent to the ribbon. Let its emission fall off before projected
+  // longitudes reverse and several metres of curtain cover one pixel.
+  let meridian=vec3f(-sin(lat)*cos(lon),sign(U.eye.y)*cos(lat),-sin(lat)*sin(lon));
+  let localHour=dot(normalize(U.eye.xz+vec2f(1e-8,0.0)),vec2f(cos(lon),sin(lon)));
+  let sector=exp(-19.0*max(0.0,1.0-localHour));
+  let grazing=smoothstep(0.07,0.74,abs(dot(meridian,dir)));
+  let crossing=mix(mix(0.33,1.0,grazing),sector,1.0-smoothstep(0.92,0.99,abs(normalize(U.eye.xyz).y)));
+  let fade=smoothstep(0.003,0.19,dot(dir,normalize(U.eye.xyz)))*crossing
+    *(1.0-smoothstep(4.9,11.8,length(delta)))*exp(-0.69*p.z);
   var o:Out;
   o.clip=projectSky(dir);
   o.p=vec4f(lon,p.y,p.z,fade);
@@ -57,13 +65,14 @@ const aurora = field + oval + /* wgsl */`
     +0.11*cos(w*11.0+2.2*sin(w*3.6))*(1.0-smoothstep(0.07,0.32,width));
   // Preserve the diffuse arc when the camera cannot resolve the rays.
   let rays=mix((0.83+0.17*sin(w))*shafts,0.58,smoothstep(0.4,1.96,width));
-  let density=0.51+0.49*smoothstep(-0.84,0.93,0.60*sin(9.0*lon+t+k)
+  let density=0.37+0.63*smoothstep(-0.84,0.93,0.60*sin(9.0*lon+t+k)
     +0.45*sin(27.0*lon-t+k*2.0)+0.28*cos(a));
   let base=0.111+0.011*sin(a*2.0);
   let glow=smoothstep(0.0,base,v)*exp(-7.3*abs(v-base))*(1.0-smoothstep(0.55,0.9,v));
   let high=smoothstep(0.13,0.47,v)*(1.0-smoothstep(0.47,1.0,v));
   let light=vec3f(0.041,0.243,0.149)*glow+vec3f(0.037,0.012,0.033)*high;
-  return vec4f(light*rays*density*U.phase.x*i.p.w,0.0);
+  let edge=1.0-smoothstep(0.002,0.011,fwidth(lon));
+  return vec4f(light*rays*density*U.phase.x*i.p.w*edge,0.0);
 }
 `;
 
