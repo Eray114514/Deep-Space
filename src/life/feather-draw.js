@@ -17,7 +17,8 @@ function loadMesh(key) {
       else {
         const g = new BufferGeometry();
         g.setIndex(new BufferAttribute(mesh.index, 1));
-        for (const a of ['position','normal','tint','surface']) {
+        for (const a of Object.keys(mesh)) {
+          if (a==='index') continue;
           g.setAttribute(a,new BufferAttribute(mesh[a], a==='surface' ? 4 : 3));
         }
         g.boundingSphere = new Sphere(new Vector3(), 2);
@@ -40,7 +41,8 @@ function loadMesh(key) {
 // All pose inputs live in the temporal renderer's double-buffered instance
 // matrix. A persistent slot keeps the previous pose attached to the same bird.
 export class FeatherDraw {
-  constructor(parent, name='goose', max=40) {
+  constructor(parent, name='goose', max=40, code=plumageShader) {
+    this.code = code;
     this.parent = parent;
     this.name = name;
     this.max = max;
@@ -55,7 +57,7 @@ export class FeatherDraw {
       });
       material.name = this.name+'-feathers-'+lod;
       material.userData.wgslWorld = {
-        uniforms: material.uniforms, code: plumageShader, attributes: Object.keys(g.attributes).map(k=>[k]),
+        uniforms: material.uniforms, code: this.code, attributes: Object.keys(g.attributes).map(k=>[k]),
         layout: [['up','vec4f']], textures: [], phase: 'opaque', castShadow: true,
         state: { depthWrite: true, depthTest: true, cullMode: 'none', blend: 'none' },
       };

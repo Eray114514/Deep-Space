@@ -4,7 +4,7 @@ import { decodeBird } from '../src/life/feather-loader.js';
 import { Patches } from '../src/life/field.js';
 import assert from 'node:assert/strict';
 import { Vector3, Group, PerspectiveCamera, Quaternion } from 'three';
-import { birdModel, birds } from '../src/life/bird-model.js';
+import { birds } from '../src/life/bird-model.js';
 import { Roost, roostPose, stepAt } from '../src/life/roost.js';
 import { insectModel } from '../src/life/insect-model.js';
 import { insectMotion } from '../src/life/insects.js';
@@ -61,18 +61,29 @@ for (const seam of [-0.01,0,4,6.66,34,34.4,39.1]) {
   const a=roostPose(seam-1e-6,34), b=roostPose(seam+1e-6,34);
   for (const key of ['along','high','legs','wing','alpha','yaw','pitch','lz','rz']) assert.ok(Math.abs(a[key]-b[key])<0.001,key);
 }
+let bytes = 0;
 for (const spec of birds) {
   let triangles = 0;
   for (const detail of [0,1,2]) {
-    const shape = birdModel(spec, detail);
-    assert.ok(shape.index.count/3>triangles);
-    triangles = shape.index.count/3;
-    for (const stream of Object.values(shape.attributes)) {
-      assert.equal(stream.count, shape.attributes.position.count);
-      assert.ok(stream.array.every(Number.isFinite));
+    const file = readFileSync(new URL('../assets/life/'+spec.name+'-'+detail+'.bin',import.meta.url));
+    bytes += file.byteLength;
+    const blob = gunzipSync(file);
+    const mesh = decodeBird(blob.buffer.slice(blob.byteOffset,blob.byteOffset+blob.byteLength));
+    assert.ok(mesh.index.length/3>triangles);
+    triangles = mesh.index.length/3;
+    const count = mesh.position.length/3;
+    assert.ok(mesh.index.every(i=>i<count));
+    for (const key of ['position','normal','folded','foldNormal','tint','surface']) {
+      assert.equal(mesh[key].length, count*(key==='surface' ? 4 : 3));
+      assert.ok(mesh[key].every(Number.isFinite));
     }
-    assert.ok(shape.index.array.every(i=>i<shape.attributes.position.count));
-    shape.dispose();
+    for (let i=0; i<count; i++) {
+      const tag = mesh.surface[i*4+2];
+      if (tag>=9 && tag<=16) {
+        assert.ok(Math.hypot(...mesh.foldNormal.subarray(3*i,3*i+3))>0.97);
+        assert.ok(Math.abs(mesh.folded[i*3])<0.24);
+      }
+    }
   }
 }
 for (const dragon of [false,true]) {
@@ -92,11 +103,24 @@ const p = {
 const scene = new Group(), camera = new PerspectiveCamera(), ship = new Group();
 ship.visible = false;
 const life = new PlanetLife(scene,'birds'), eye = new Vector3(0,p.R+6,0);
+// Browser mesh loading is asynchronous. Exercise the exact matrix stream
+// and slot reuse in Node with a scene object in place of each uploaded mesh.
+for (const batch of life.layers.birds.batch) {
+  batch.levels = [0,1,2].map(()=>{
+    const mesh = new Group();
+    mesh.boundingSphere = { radius:0 };
+    mesh.instanceMatrix = { array:new Float32Array(96*16) };
+    mesh.material = { uniforms:{ up:{ value:{ set() {} } } } };
+    mesh.visible = false;
+    life.root.add(mesh);
+    return { mesh, slots:new Map(), ids:[], seen:new Int32Array(96).fill(-1) };
+  });
+}
 const sample = (seconds, storm=0) => {
   life.update(p,2,{storm},seconds/60,eye,camera,ship,0,true,true);
   return life.root.visible ? life.root.children.filter(x=>x.visible).map(obj=>{
-    const g = obj.geometry;
-    return Object.values(g.attributes).filter(a=>a.isInstancedBufferAttribute).map(a=>a.array.slice(0,g.instanceCount*a.itemSize));
+    return Array.from({length:obj.count},(_,i)=>obj.instanceMatrix.array.slice(i*16,16+i*16))
+      .filter(a=>a[3]!==0).sort((a,b)=>a[0]-b[0]);
   }) : [];
 };
 const reference = sample(10);
@@ -157,6 +181,8 @@ for (let lod=0; lod<3; lod++) {
   assert.ok(max-min>1.47 && max-min<1.63);
   previousCount = mesh.index.length;
 }
+for (let i=0;i<3;i++) bytes += readFileSync(new URL('../assets/life/goose-'+i+'.bin',import.meta.url)).byteLength;
+assert.ok(bytes<=25000000);
 assert.throws(()=>decodeBird(new ArrayBuffer(16)));
 let probes = 0;
 const sites = new Patches('strand',17,51,(_,s)=>{ probes++; return s.key; });
@@ -188,7 +214,7 @@ for (let frame=37;frame<144;frame++) {
   life.update(p,2,{storm:0},frame/3600,eye,camera,ship,0,true);
   const draw = flight.batch[3].levels.find(b=>b.mesh.visible);
   assert.ok(draw);
-  const at = new Vector3().fromArray(draw.streams[0].array);
+  const at = new Vector3().fromArray(draw.mesh.instanceMatrix.array);
   if (previous) assert.ok(previous.distanceTo(at)<0.42, 'discontinuous take-off');
   previous = at;
 }
