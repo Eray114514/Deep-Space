@@ -389,6 +389,16 @@ fn skyLight(altitude: f32, up: vec3f) -> vec3f {
   return light * (2.4 * U.uRadianceScale);
 }
 
+// The same under a deck that rains. What comes down through a cloud has lost
+// its colour on the way: drops send back every kind of light alike, so the air
+// between them is the grey of the deck and not the blue of the open sky.
+fn rainSkyLight(altitude: f32, up: vec3f) -> vec3f {
+  let luma = vec3f(0.2126, 0.7152, 0.0722);
+  let open = skyLight(altitude, up);
+  let star = U.uSunColor0 / max(dot(U.uSunColor0, luma), 1e-4);
+  return mix(dot(open, luma) * star, open, 0.14);
+}
+
 fn flightStride(t: f32) -> f32 {
   return min(62.0, 20.0 + 0.0058 * t - 10.0 * (1.0 - smoothstep(0.0, 1700.0, t)));
 }
@@ -466,7 +476,7 @@ fn rainCurtain(rd: vec3f, limit: f32, cloudDepth: f32, opacity: f32) -> vec4f {
   let up = normalize(mid);
   let warm = 0.036 + 0.096 * smoothstep(0.55, 0.98, dot(rd, sun));
   let light = U.uSunColor0 * U.uSunEnergy0 * U.uRadianceScale;
-  var tint = 0.4 * skyLight(max(length(mid) - U.uGroundR, 0.0), up) + light * warm * sunAt(mid, sun);
+  var tint = 0.4 * rainSkyLight(max(length(mid) - U.uGroundR, 0.0), up) + light * warm * sunAt(mid, sun);
   if (U.uSunEnergy1 > 0.001) {
     tint += U.uSunColor1 * U.uSunEnergy1 * U.uRadianceScale * 0.12 * sunAt(mid, sun1);
   }
@@ -1360,7 +1370,7 @@ ${thermal ? thermalMarchWGSL(trace) : /* wgsl */`
       let mass = U.uFilm.y * U.uFilm.y * min(limit, 1650.0) * mix(0.00115, 0.0048, U.uSquall);
       let fog = 1.0 - exp(-mass);
       let tint = vec3f(0.003,0.005,0.008) * nightShare(dot(ro / r0, sunDirection))
-        + skyLight(max(r0 - U.uGroundR, 0.0), ro / r0) * mix(0.7, 0.22, U.uSquall);
+        + rainSkyLight(max(r0 - U.uGroundR, 0.0), ro / r0) * mix(0.7, 0.22, U.uSquall);
       out.gShaft = mix(out.gShaft, vec4f(-tint,1.0),fog);
     }
   }

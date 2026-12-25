@@ -7811,7 +7811,7 @@ function ambience(dt = 1 / 60) {
 
     // Global FogExp2 no longer impersonates the atmosphere. The atmospheric
     // shells own transmittance + in-scattering; scene fog is strictly local.
-    let fogDensity = 0;
+    let fogDensity = 0, rainShare = 0;
     // Do not turn cloud proximity into global screen fog. The WebGPU volume
     // integrates extinction only along rays that actually cross vapour and
     // clips those rays against opaque scene depth. The old FogExp2 shortcut
@@ -7822,6 +7822,7 @@ function ambience(dt = 1 / 60) {
       const spray = (activeWeather.storm || 0) * (0.65 + 0.35 * activeWeather.gust);
       const weatherFog = (activeWeather.fog * 0.00022
         + weatherEffects.rainFx.level ** 1.6 * (0.0011 + 0.0026 * spray)) * surfaceAir;
+      rainShare = smoothstep(0.02, 0.16, weatherEffects.rainFx.level);
       fogDensity = Math.max(fogDensity, weatherFog);
       const overcast = clamp(activeWeather.coverage * 0.42
         + activeWeather.precipitation * 0.36 + 0.26 * (activeWeather.storm || 0) * weatherEffects.rainFx.level, 0, 0.95);
@@ -7859,6 +7860,13 @@ function ambience(dt = 1 / 60) {
       skyStrength = 1;
     }
 
+    // Drops send every colour back alike: a hill behind rain goes the grey of the
+    // deck above it, not the blue of an open sky (rainSkyLight, lite-cloud-wgsl.js).
+    if (rainShare > 0 && !underwaterEnv) {
+      const grey = 0.2126 * _sky.r + 0.7152 * _sky.g + 0.0722 * _sky.b, star = lightingFrame.sunRawColor;
+      const light = 0.2126 * star.r + 0.7152 * star.g + 0.0722 * star.b;
+      _sky.lerp(_cloudCol.copy(star).multiplyScalar(grey / Math.max(light, 1e-4)), 0.86 * rainShare);
+    }
     scene.fog.color.copy(_sky);
     scene.fog.density = fogDensity;
     // Cloud ambient (uAmbC) intentionally stays at its construction-time value
