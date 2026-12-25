@@ -204,9 +204,13 @@ fn seaFloor(up: vec3f, n: vec3f, depth: f32, metres: f32, lee: f32) -> vec3f {
   // (sedge stands in the first hand of water, eelgrass from the knee down)
   // (mud lies off the same flats as on the land, landCover's: else the waterline is drawn as with a pen)
   let quiet = max(smoothstep(0.15, 0.65, lee), smoothstep(0.42, 0.62, sheltered + 0.3 * (b - 0.5)) * (1.0 - smoothstep(0.04, 0.12, tilt)) * (1.0 - smoothstep(0.4, 3.2, depth + 1.6 * (b - 0.5) + 1.2 * bend))) * (1.0 - smoothstep(9.0, 22.0, depth));
-  let at = depth + 0.9 * (b - 0.5) + 0.5 * bend; let sedge = 1.0 - smoothstep(0.02, 0.34, at); let eel = smoothstep(0.45, 1.5, at) * smoothstep(0.36, 0.66, b + 0.9 * bend + 0.3 * (c - 0.5));
+  let at = depth + 0.9 * (b - 0.5) + 0.5 * bend; let sedge = 1.0 - smoothstep(0.02, 0.34, at);
+  // (a meadow of it is thick at its heart and thins out over a hundred paces, with bare
+  // hollows in it: a bed cut out with one edge looks like camouflage from the air)
+  let meadow = terrainField(p.yzx * 0.0017 + 21.4 + 0.5 * bend);
+  let eel = smoothstep(0.45, 2.2, at) * smoothstep(-0.22, 0.62, 1.5 * (meadow - 0.5) + 0.75 * (b - 0.5) + 0.5 * bend + 0.35 * (c - 0.5));
   let silt = mix(mix(U.uLand[LAND_BEACH], U.uLand[LAND_EARTH], 0.52) * (0.44 + 0.22 * c + 0.20 * b), mix(U.uLand[LAND_TURF], U.uLand[LAND_EARTH], 0.45) * 0.62, 0.8 * sedge);
-  let floor_ = mix(mix(mix(sand, mix(silt, vec3f(0.040, 0.054, 0.024) * (0.8 + 0.5 * c), 0.85 * eel), quiet), reef, stony), mud, smoothstep(14.0, 70.0, depth) * 0.8);
+  let floor_ = mix(mix(mix(sand, mix(silt, vec3f(0.040, 0.054, 0.024) * (0.8 + 0.5 * c), 0.78 * eel), quiet), reef, stony), mud, smoothstep(14.0, 70.0, depth) * 0.8);
   let far = smoothstep(3.0, 24.0, metres);
   return mix(floor_, floor_ * exp(-vec3f(0.80, 0.24, 0.19) * depth) + vec3f(0.006, 0.026, 0.036) * (1.0 - exp(-0.3 * depth)), far);
 }
