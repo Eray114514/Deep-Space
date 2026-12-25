@@ -39,6 +39,8 @@ const declarations = 'struct BareUniforms {\n' + LAYOUT.map(([name, type]) => ` 
 export const bareGroundWGSL = THREE_LIGHTING_WGSL + declarations + BARE_LOOKUP + SURFACE_ATMOSPHERE_WGSL + GRID_MORPH + /* wgsl */`
 // what the world is made of, see MAKES
 const MAKE = 0.0;
+// and whether it has no air at all: dust that nothing but impacts has ever moved
+const VOID = false;
 fn terrainHash(pIn: vec3f) -> f32 {
   var p = fract(pIn * 0.1031);
   p += dot(p, p.yzx + 33.33);
@@ -144,6 +146,52 @@ fn grain(s: Spot, key: i32) -> vec3f {
   let a = bareHash(s.cell, key).x; let b = bareHash(s.cell + vec2i(1, 0), key).x; let c = bareHash(s.cell + vec2i(0, 1), key).x; let e = bareHash(s.cell + vec2i(1, 1), key).x;
   return vec3f(mix(mix(a, b, w.x), mix(c, e, w.x), w.y), mix(b - a, e - c, w.y) * d.x, mix(c - a, e - b, w.x) * d.y);
 }
+// Pits as in pits(), in cells of any size: a hand across, and less.
+fn dimples(g: BareGround, s: Spot, key: i32, share: f32) -> vec4f {
+  let corner = vec2i(floor(s.at - 0.5)); var out = vec4f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let at = corner + vec2i(i & 1, i >> 1u); let h = bareHash(s.cell + at, key); if (h.x > share) { continue; }
+    let e = s.at - vec2f(at) - 0.22 - 0.56 * h.yz; let o = e.x * g.du + e.y * g.dv; let r = length(o) / (0.10 + 0.30 * h.w * h.w); if (r >= 1.5) { continue; }
+    let depth = (0.25 + 0.75 * fract(h.x * 97.0)) * (1.0 - smoothstep(0.56, 0.71, max(abs(e.x), abs(e.y))));
+    out += vec4f(o / max(length(o), 1e-4) * (1.2 * r * (1.0 - smoothstep(0.62, 1.12, r)) - 0.4 * smoothstep(0.8, 1.1, r) * (1.0 - smoothstep(1.1, 1.5, r))), max(0.0, 1.0 - r)) * depth;
+  }
+  return out;
+}
+// Lumps with no grain to them: how high, about -0.7 to 0.7, and how it rises from cell to cell.
+fn lumps(s: Spot, key: i32) -> vec3f {
+  let f = s.at; let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); let v = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+  let ga = bareHash(s.cell, key).xy * 3.0 - 1.5; let gb = bareHash(s.cell + vec2i(1, 0), key).xy * 3.0 - 1.5; let gc = bareHash(s.cell + vec2i(0, 1), key).xy * 3.0 - 1.5; let gd = bareHash(s.cell + vec2i(1, 1), key).xy * 3.0 - 1.5;
+  let a = dot(ga, f); let b = dot(gb, f - vec2f(1.0, 0.0)); let c = dot(gc, f - vec2f(0.0, 1.0)); let d = dot(gd, f - 1.0); let k = a - b - c + d;
+  return vec3f(a + w.x * (b - a) + w.y * (c - a) + w.x * w.y * k, ga + w.x * (gb - ga) + w.y * (gc - ga) + w.x * w.y * (ga - gb - gc + gd) + v * (vec2f(b, c) - a + w.yx * k));
+}
+// Small stones, each sunk to its middle in the dust, and the shadow it throws.
+// sun is the way to the star along du and dv, as long as the shadow of a
+// thing one high. In xy how a stone slopes, in z that there is one and how pale,
+// in w how much light its neighbours let by.
+fn pebbles(s: Spot, key: i32, share: f32, sun: vec2f) -> vec4f {
+  let long = length(sun); let way = sun / max(long, 1e-4); var out = vec4f(0.0, 0.0, 0.0, 1.0);
+  for (var i = 0; i < 9; i++) {
+    let at = vec2i(i % 3 - 1, i / 3 - 1); let h = bareHash(s.cell + at, key); if (h.x > share) { continue; }
+    let own = fract(h.x * 113.0); let size = 0.035 + 0.16 * h.w * h.w * h.w * h.w; let e = s.at - vec2f(at) - 0.25 - 0.5 * h.yz;
+    let turn = own * 6.2831853; let c = vec2f(cos(turn), sin(turn)); let o = vec2f(dot(e, c), dot(e, vec2f(-c.y, c.x)) * (1.15 + 0.7 * fract(own * 7.0))) / size;
+    // cornered, not round
+    let r = max(length(o), 0.80 * (abs(o.x) + abs(o.y)) * (0.8 + 0.3 * fract(own * 31.0))); let tall = 0.45 + 0.45 * fract(own * 17.0);
+    if (r < 1.0) {
+      let q = -o * (tall * 1.1 / max(sqrt(1.0 - r * r), 0.45)); out = vec4f(c * q.x + vec2f(-c.y, c.x) * q.y, smoothstep(1.0, 0.82, r) * (0.6 + 0.4 * fract(own * 53.0)), out.w);
+    } else {
+      let back = -dot(e, way) / size; let aside = abs(e.x * way.y - e.y * way.x) / size; let reach = min(long * tall, 1.05 / size);
+      if (back > 0.0) { out.w = min(out.w, 1.0 - (1.0 - smoothstep(0.70, 0.95, aside + 0.35 * back / max(reach, 0.3))) * (1.0 - smoothstep(0.75 * reach, reach + 0.35, back))); }
+    }
+  }
+  return out;
+}
+
+// The way to the star, before the light is worked out.
+fn starWay(local: vec3f) -> vec3f {
+  if (U.uLocalStarCount <= 0) { return normalize(U.uSurfaceViewToLocal * lights.directionalLights[0].direction); }
+  return normalize(U.uLocalStars[0].xyz - local);
+}
+
 // Frost splits hard ice into blocks: the way to the nearest seam between two
 // of them, in cells, and how far off it is in widths of that seam.
 fn seam(s: Spot, key: i32, width: f32) -> vec3f {
@@ -386,15 +434,44 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
       let cell = texel * f32(1u << k); let seen = 1.0 - smoothstep(0.1, 0.3, footprint / cell); if (seen <= 0.0) { continue; }
       // the small ones are the most worn, and lie thicker in one place than in the next
       let p = pits(ground, k, 0.62); let kept = 0.35 + 1.1 * smoothstep(0.3, 0.7, grain(spot(ground, vec2i(i32(k) + 3), vec2f(0.0)), key + 40 + i32(k)).x);
-      loose += p.xyz * (seen * old * kept * select(0.17, 0.13, k == 0u)); open -= p.w * seen * old * kept * 0.1;
+      loose += p.xyz * (seen * old * kept * select(0.17, 0.13, k == 0u) * select(1.0, 1.5, VOID)); open -= p.w * seen * old * kept * 0.1;
     }
     // stones lie about where something struck not long ago
     if (viewDist < 240.0) { stones = 0.55 * old * smoothstep(0.56, 0.74, 0.65 * grain(spot(ground, vec2i(4), vec2f(0.0)), key + 48).x + 0.35 * grain(spot(ground, vec2i(1), vec2f(0.0)), key + 49).x); }
   }
+  var spared = 1.0;
+  if (VOID && ground.weight > 0.0 && rock < 0.95) {
+    let old = (1.0 - rock) * ground.weight; let star = starWay(vLocalPos); let sun = vec2f(dot(star, ground.du), dot(star, ground.dv)) / max(dot(up, star), 0.03);
+    // ground turned over lately lies in paler patches among the darker, from a stone's throw down to a stride
+    if (footprint < 9.0) {
+      let a = grain(spot(ground, vec2i(5), vec2f(0.0)), key + 80).x - 0.5; let b = grain(spot(ground, vec2i(3), vec2f(3.1, 7.7)), key + 81).x - 0.5; let c = grain(spot(ground, vec2i(1), vec2f(5.3, 1.9)), key + 82).x - 0.5;
+      base *= 1.0 + old * (0.13 * a * (1.0 - smoothstep(3.0, 9.0, footprint)) + 0.15 * b * (1.0 - smoothstep(0.7, 2.4, footprint)) + 0.12 * c * (1.0 - smoothstep(0.2, 0.7, footprint)));
+    }
+    // no wind has smoothed it: it is lumpy at every size, and the more the smaller
+    let stirred = 0.55 + 0.9 * smoothstep(0.25, 0.75, 0.6 * grain(spot(ground, vec2i(1), vec2f(9.1, 2.3)), key + 98).x + 0.4 * grain(spot(ground, vec2i(-1), vec2f(0.0)), key + 99).x);
+    for (var k = -6; k < 5; k++) {
+      let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.16, 0.50, footprint / cell); if (seen <= 0.0) { continue; }
+      let p = lumps(spot(ground, vec2i(k), vec2f(0.37, 0.71) * f32(k * k + 3)), key + 110 + k); let much = mix(0.020, 0.115, 1.0 - smoothstep(-5.0, 1.0, f32(k))) * mix(1.0, stirred, step(f32(k), 0.0));
+      // what stands up is clods, what lies low has filled with the finest
+      let up_ = smoothstep(-0.25, 0.35, p.x); loose -= (ground.du * p.y + ground.dv * p.z) * (much * (0.45 + 0.75 * up_) * seen * old); base *= 1.0 + 0.09 * p.x * seen * old;
+    }
+    for (var k = -4; k < 0; k += 2) {
+      let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.10, 0.30, footprint / cell); if (seen <= 0.0) { continue; }
+      let p = dimples(ground, spot(ground, vec2i(k), vec2f(0.0)), key + 84 + k, 0.55); let kept = 0.3 + 1.1 * smoothstep(0.3, 0.7, grain(spot(ground, vec2i(k + 3), vec2f(0.0)), key + 88 + k).x);
+      loose += p.xyz * (seen * old * kept * 0.24); open -= p.w * seen * old * kept * 0.16;
+    }
+    // stones a stride, a hand and a finger apart, thick where something struck and few between
+    let strewn = smoothstep(0.42, 0.78, 0.6 * grain(spot(ground, vec2i(4), vec2f(0.0)), key + 48).x + 0.4 * grain(spot(ground, vec2i(1), vec2f(0.0)), key + 49).x);
+    for (var k = -4; k < 1; k += 2) {
+      let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.025, 0.085, footprint / cell); if (seen <= 0.0) { continue; }
+      let p = pebbles(spot(ground, vec2i(k), vec2f(1.7, 4.3) * f32(k + 5)), key + 92 + k, mix(select(0.24, 0.10, k == 0), select(0.72, 0.50, k == 0), strewn), sun); let stone = min(p.z * 1.6, 1.0) * seen * old;
+      loose = mix(loose, loose * 0.7 - (ground.du * p.x + ground.dv * p.y), stone); base *= mix(1.0, 0.86 + 0.42 * p.z, stone); spared *= mix(1.0, p.w, seen * old * (1.0 - stone));
+    }
+  }
   let dusty = strata || MAKE == 0.0;
   if (dusty && ground.weight > 0.0 && rock < 0.98) {
     // grains, for as long as one can be told from the next, and on a world without wind the clods they have stuck together to
-    let grit = (1.0 - smoothstep(0.003, 0.012, footprint)) * (1.0 - rock) * ground.weight; let clods = select(0.0, 1.0 - smoothstep(0.012, 0.045, footprint), MAKE == 0.0) * (1.0 - rock) * ground.weight;
+    let grit = (1.0 - smoothstep(0.003, 0.012, footprint)) * (1.0 - rock) * ground.weight; let clods = select(0.0, 1.0 - smoothstep(0.012, 0.045, footprint), MAKE == 0.0 && !VOID) * (1.0 - rock) * ground.weight;
     if (grit > 0.01) { let g = grain(spot(ground, vec2i(-7), vec2f(0.0)), key + 35); let g2 = grain(spot(ground, vec2i(-9), vec2f(0.0)), key + 36); base *= 1.0 + ((g.x - 0.5) * 0.16 + (g2.x - 0.5) * 0.22) * grit; loose += (ground.du * (g.y * 0.10 + g2.y * 0.12) + ground.dv * (g.z * 0.10 + g2.z * 0.12)) * grit; }
     if (clods > 0.01) {
       let a = grain(spot(ground, vec2i(-3), vec2f(0.0)), key + 37); let b = grain(spot(ground, vec2i(-5), vec2f(2.9, 8.3)), key + 38); let c = grain(spot(ground, vec2i(-4), vec2f(5.3, 2.7)), key + 39); let up_ = smoothstep(0.50, 0.86, 0.5 * a.x + 0.3 * b.x + 0.2 * c.x + 0.08);
@@ -486,7 +563,14 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
       if (U.uLocalStarCount > 1) { gStarTrans1 *= mix(1.0, bareSun(ground, up, gStarDir1, soft.y), ground.weight); }
     } else { gSunContact = mix(1.0, bareSun(ground, up, gStarDir0, soft.x), ground.weight); }
   }
-  gSunContact *= (1.0 - 0.75 * beside.y) * (1.0 - footShade(in.vFoot.x, in.vAside, gStarDir0));   // (the shadow map does not reach into the crack along a stone)
+  gSunContact *= spared * (1.0 - 0.75 * beside.y) * (1.0 - footShade(in.vFoot.x, in.vAside, gStarDir0));   // (the shadow map does not reach into the crack along a stone)
+  if (VOID) {
+    // dustGain (own-air-shader.js) stops short 105 degrees from the star, which draws a line across level
+    // ground under a low one: here it goes on to the other side of the sky
+    let star = starWay(vLocalPos); let back = -normalize(offset); let phase_ = degrees(acos(clamp(dot(star, back), -1.0, 1.0))); let mu = max(max(dot(localN, star), 0.0) + max(dot(localN, back), 0.0), 0.12);
+    let cut = clamp(1.0 - phase_ * (0.019 - phase_ * (0.000242 - phase_ * 1.46e-6)), 0.0, 1.0); let whole_ = exp(-phase_ / 62.0) * pow(max(1.0 - phase_ / 180.0, 0.0), 0.3);
+    gSunContact *= mix(1.0, (2.0 * whole_ / mu + 1.0 - whole_) / (2.0 * cut / mu + 1.0 - cut), U.uOwnRegolith);
+  }
   let normal = normalize(localN * U.uTerrainViewToLocal);
   var material: PhysicalMaterial; material.diffuseColor = diffuseColor.rgb; material.diffuseContribution = diffuseColor.rgb; material.metalness = 0.0;
   let dn = max(abs(dpdx(normal)), abs(dpdy(normal))); material.roughness = min(max(roughness, 0.2) + max(max(dn.x, dn.y), dn.z), 1.0);
@@ -509,9 +593,10 @@ const DUST = ['coast_sand_03', 'rocks_ground_02', 'rock_face_03'], MAKES = { ice
 
 // Every make has a program of its own: what the others need of registers slowed all of
 // them down to less than half, even where it was skipped.
-const programs = new Map(), programOf = (kind) => {
-  if (!programs.has(kind)) programs.set(kind, bareGroundWGSL.replace('const MAKE = 0.0;', `const MAKE = ${kind}.0;`));
-  return programs.get(kind);
+const programs = new Map(), programOf = (kind, airless = false) => {
+  const name = airless ? 'void' : kind;
+  if (!programs.has(name)) programs.set(name, bareGroundWGSL.replace('const MAKE = 0.0;', `const MAKE = ${kind}.0;`).replace('const VOID = false;', `const VOID = ${airless};`));
+  return programs.get(name);
 };
 
 /** Draw planet.terrainMaterial of a world with a `bare` landform. Uniforms are those of its own patch, as in terrain-wgsl.js. */
@@ -521,7 +606,7 @@ export function portBareGround(material, planet) {
   const [kind, scans] = MAKES[spec.form] ?? [0, DUST], make = new THREE.Vector4(kind, ...scans.map(layerOf));
   const desc = {
     ground: pages, landingPad, landingRadius, terrainCaster: true, gridShadowViewOnly: true, cascadeInvariant: true,
-    code: programOf(kind), layout: LAYOUT, bindingScope: 'pass', uniforms: {},
+    code: programOf(kind, !!spec.options.lunar), layout: LAYOUT, bindingScope: 'pass', uniforms: {},
     attributes: [['position'], ['normal'], ['aLocal'], ['aMat'], ['aSurfaceHeight'], ['aExtra'], ['aPositionDelta'], ['aNormalDelta'], ['aMatDelta'], ['aExtraDelta'], ['aLodMorph']],
     textures: [
       ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind, sampler: { binding: binding + 1 } })),
