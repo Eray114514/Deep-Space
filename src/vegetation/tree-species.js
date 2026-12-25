@@ -538,8 +538,12 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     const out = 0.56 + 0.22 * outer * outer + 0.22 * top;
     c.light = (deep + (1 - deep) * exposure[i]) * out;
     c.sky = (open + (1 - open) * exposure[i]) * out;
-    cloud.light = (cloud.light || 0) + c.light / cloud.n;
+    cloud.light = (cloud.light || 0) + c.light / cloud.n; cloud.sky = (cloud.sky || 0) + c.sky / cloud.n;
   }
+  // A bough that fills a cloud of leaves is seen between the sprigs of that cloud. As
+  // dark as the middle of the crown it hung there as a black board among lit leaves:
+  // it is the shaded side of its own cloud instead.
+  for (const c of cards) if (c.bough && c.head != null) for (const [k, share] of [['light', 0.62], ['sky', 0.62]]) c[k] = Math.max(c[k], c[k] + (0.8 * clouds.get(cloudOf(c))[k] - c[k]) * share);
 
   // Bark colour. The bark arrays hold each bark at a luminance of one and in
   // its own hue: the vertex colour is the reflectance of the species, turned
