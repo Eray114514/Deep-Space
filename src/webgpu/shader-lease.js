@@ -5,6 +5,15 @@
 // module itself is let go of a while after the last pipeline was made from it.
 const LINGER = 6000;
 
+// How many programs the driver still owes, and when it last took or gave one.
+export const programsComing = { count: 0, at: 0 };
+const owed = (promise) => {
+  programsComing.count++; programsComing.at = performance.now();
+  const came = () => { programsComing.count--; programsComing.at = performance.now(); };
+  promise.then(came, came);
+  return promise;
+};
+
 export function leaseShaders(device) {
   const native = {};
   for (const name of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) {
@@ -37,8 +46,8 @@ export function leaseShaders(device) {
   const compute = (descriptor) => ({ ...descriptor, compute: stage(descriptor.compute) });
   device.createShaderModule = (descriptor) => new ShaderText(descriptor);
   device.createRenderPipeline = (descriptor) => native.createRenderPipeline(render(descriptor));
-  device.createRenderPipelineAsync = (descriptor) => native.createRenderPipelineAsync(render(descriptor));
+  device.createRenderPipelineAsync = (descriptor) => owed(native.createRenderPipelineAsync(render(descriptor)));
   device.createComputePipeline = (descriptor) => native.createComputePipeline(compute(descriptor));
-  device.createComputePipelineAsync = (descriptor) => native.createComputePipelineAsync(compute(descriptor));
+  device.createComputePipelineAsync = (descriptor) => owed(native.createComputePipelineAsync(compute(descriptor)));
   return held;
 }
