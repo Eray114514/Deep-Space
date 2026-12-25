@@ -143,7 +143,7 @@ fn sandLaid(spot: SandSpot) -> Sand {
   let dry = spot.dry * mix(1.0, smoothstep(0.50, 1.20, bent), spot.tide); let packed = 1.0 - dry;
   let patchy = saturate(0.78 + 2.0 * (reach.z + 0.45 * pace.z) + 0.9 * (spot.wind - 0.6));
   let windHigh = spot.wind * mix(1.0, smoothstep(0.90, 1.45, bent), spot.tide) * patchy * mix(0.0074, 0.0096, spot.wind);
-  let flowHigh = spot.flow * mix(1.0, max(smoothstep(0.14, 0.62, edge) * (1.0 - smoothstep(0.86, 1.16, bent)), smoothstep(0.15, 0.7, -q)), spot.tide) * saturate(0.95 + 1.3 * pace.z) * 0.0088;
+  let flowHigh = spot.flow * mix(1.0, max(smoothstep(0.14, 0.62, edge) * (1.0 - smoothstep(0.86, 1.16, bent)), smoothstep(0.15, 0.7, -q)), spot.tide) * saturate(0.82 + 1.5 * reach.z + 1.1 * pace.z) * 0.0088;
   let rippleHigh = windHigh + flowHigh; let flow = flowHigh / max(rippleHigh, 1e-5);
   let loose = mix(0.25, 1.0, dry); let swells = (paceOn * 0.034 + reachOn * 0.16 + sandTurned(lump.xy, vec2i(5, 2), 0u) * 0.0055) * loose;
   // ---- the ripples
@@ -191,6 +191,8 @@ fn sandLaid(spot: SandSpot) -> Sand {
     slope += (vec2f(trackAt(lie.chart + o + vec2f(eps, 0.0), lie.who).x, trackAt(lie.chart + o + vec2f(0.0, eps), lie.who).x) - pressed.x) / eps * shownTrack; hollow = smoothstep(0.0, 0.03, -pressed.x) * shownTrack;
     if (steep > 0.0 && steep < 2.0) { sunny *= 1.0 - trackShade(lie.chart + o, way, steep, pressed.x, foot, lie.who) * shownTrack; }
   }
+  // (the leaves of a tuft are too thin for any shadow map: the ground beside it is in their shade)
+  if (gTuftOn > 0.0 && steep > 0.0) { let run = min(1.0 / steep, 2.4); sunny *= 1.0 - gTuftOn * 0.62 * saturate(0.55 * tuftTap(o) + 0.60 * tuftTap(o + way * (0.05 * run)) + 0.45 * tuftTap(o + way * (0.13 * run))); }
   // ---- and what a pixel is too wide for: so steep it is on the whole
   let rippleSteep = 2.2 * full * length(ripples.run); let lostRipple = mix(rippleSteep * rippleSteep, max(square - mean * mean, 0.0) * run2, shown * shown); let wayOf = ripples.run / max(length(ripples.run), 1e-3);
   let lumpSteep = 0.030 * loose; let lostLumps = lumpSteep * lumpSteep * (1.0 - lumpK * lumpK); let lost = lostRipple + lostLumps; let unseen = lostRipple * (1.0 - shown);
@@ -274,7 +276,7 @@ fn sandLaid(spot: SandSpot) -> Sand {
   tone = mix(tone, bitTone * mix(1.0, 0.8, damp), bit);
   // a hollow sees less of the sky
   out.sky = 1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.42, crest)) * smoothstep(0.0015, 0.007, high_) - 0.40 * hollow - 0.14 * heaped - 0.30 * saturate(0.8 * lost);
-  slope *= 1.0 - film; let rough = mix(mix(0.92, mix(0.66, 0.44, 1.0 - smoothstep(0.02, 0.38, bent)), damp * damp), 0.09, film); let rest = lost * (1.0 - film) * mix(1.0, 0.35, damp);
+  slope *= 1.0 - film; let rough = mix(mix(0.92, mix(0.60, 0.38, 1.0 - smoothstep(0.02, 0.38, bent)), damp * damp), 0.09, film); let rest = lost * (1.0 - film) * mix(1.0, 0.35, damp);
   out.colour = tone; out.rough = sqrt(sqrt(min(rough * rough * rough * rough + 2.0 * rest, 1.0))); out.slope = slope; out.sun = mix(sunny, 1.0, film); out.film = film; out.high = high;
   return out;
 }

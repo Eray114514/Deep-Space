@@ -135,7 +135,7 @@ export function bindTerrainDetailFrame(material, planet, domains) {
     uScanTile: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
     uEyeFar: { value: new THREE.Vector3() }, uEyeNear: { value: new THREE.Vector3() }, uGroundHome: { value: new THREE.Vector4() },
   };
-  const phase = [0, 0, 0];
+  const phase = [0, 0, 0]; let floorSeen = null;
   const previous = material.onBeforeRender;
   material.onBeforeRender = function (renderer, scene, camera, ...args) {
     previous?.call(this, renderer, scene, camera, ...args);
@@ -144,10 +144,12 @@ export function bindTerrainDetailFrame(material, planet, domains) {
     const moved = frame.sync(camera);
     if (moved) terrainScanChart(frame.origin, uniforms.uScanFrame.value, uniforms.uScanPhase.value, uniforms.uScanTile.value);
     if (moved || tracks.out.seen !== groundTracks.revision) { tracks.out.seen = groundTracks.revision; groundTracks.fill(frame.origin, uniforms.uScanFrame.value, planet.bodyId || planet.seed, tracks.out); }
+    // (the chart of the tufts may be laid while the eye rests)
+    const world = material.userData.wgslWorld, laid = world?.floor ?? null;
+    if (moved || laid !== floorSeen) { floorSeen = laid; world?.syncFloor?.(frame.origin); }
     if (!moved) return;
     coverPhase(frame.origin, uniforms.uCoverPhase.value);
     uniforms.uMeadowTurns.value = meadowTurns(frame.origin);
-    material.userData.wgslWorld?.syncFloor?.(frame.origin);
     for (let index = 0; index < domains.length; index++) {
       const domain = domains[index];
       terrainDetailPhase(domain, frame.origin, phase);

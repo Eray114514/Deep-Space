@@ -9,7 +9,10 @@ import { FACES, PAGE } from '../../../landform/bare-page.js';
 import { BARE_LAYOUT, BARE_LOOKUP } from '../bare-lookup-wgsl.js';
 import { BarePages } from '../bare-pages.js';
 import { FAR_DUST_WGSL } from './far-dust-wgsl.js';
+import { SAND_WGSL } from './sand-wgsl.js';
 import { TRACK_LAYOUT, TRACK_WGSL } from './track-wgsl.js';
+import { TUFT_WGSL } from './tuft-foot-wgsl.js';
+import { emptyContact } from '../../../vegetation/woodland-floor.js';
 import { GRID_MORPH } from '../grid-morph.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
@@ -27,10 +30,11 @@ const LAYOUT = [
   // which way is up where the eye is, and how high it is: heights told from it are good to a millimetre
   ['uBareUp', 'vec4f'],
   ...BARE_LAYOUT, ...SURFACE_LAYOUT, ...TRACK_LAYOUT,
+  ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
 ];
 const TEXTURES = [
   ['uNearColor', 3, 'array'], ['uNearDetail', 5, 'array'], ['uBareSlope', 7], ['uBareTone', 9, 'array'],
-  ['air_tOpticalDepth', 15], ['air_tMultipleScattering', 17],
+  ['air_tOpticalDepth', 15], ['air_tMultipleScattering', 17], ['uFloorContact', 20],
 ];
 const MACRO = 19, TABLE = 11;
 
@@ -38,7 +42,7 @@ const declarations = 'struct BareUniforms {\n' + LAYOUT.map(([name, type]) => ` 
   + TEXTURES.map(([name, binding, kind]) => `@group(2) @binding(${binding}) var ${name}: texture_2d${kind === 'array' ? '_array' : ''}<f32>;\n@group(2) @binding(${binding + 1}) var ${name}Sampler: sampler;`).join('\n')
   + `\n@group(2) @binding(${MACRO}) var uMacroTerrainMap: texture_2d<f32>;\n@group(2) @binding(${TABLE}) var uBareTable: texture_2d<u32>;\n`;
 
-export const bareGroundWGSL = THREE_LIGHTING_WGSL + declarations + BARE_LOOKUP + SURFACE_ATMOSPHERE_WGSL + GRID_MORPH + TRACK_WGSL + /* wgsl */`
+export const bareGroundWGSL = THREE_LIGHTING_WGSL + declarations + BARE_LOOKUP + SURFACE_ATMOSPHERE_WGSL + GRID_MORPH + TRACK_WGSL + TUFT_WGSL + SAND_WGSL + /* wgsl */`
 // what the world is made of, see MAKES
 const MAKE = 0.0;
 // and whether it has no air at all: dust that nothing but impacts has ever moved
@@ -402,7 +406,7 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     roughness = mix(roughness, 0.5, skin);
   }
   // ---- desert: ripples on the sand, and stones where there is none
-  var sand = 0.0; var stones = 0.0; var darkTone = 1.0;
+  var sand = 0.0; var stones = 0.0; var darkTone = 1.0; var swept = 0.0;   // (and where the wind has it to itself)
   if (MAKE == 3.0) {
     sand = saturate(tone.z * 1.15) * (1.0 - rock); let metres = max(footprint, 1e-4);
     if (ground.weight > 0.0 && seenAs < 8.0) {
@@ -422,6 +426,7 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     let where_ = 0.55 * wide.x + 0.3 * mid.x + 0.15 * small.x - 0.09 * windward; let clear_ = smoothstep(0.50, 0.60, where_) * level * (1.0 - heap); let crust = (1.0 - smoothstep(0.38, 0.46, where_)) * level * (1.0 - heap);
     stones = max(1.0 * heap * smoothstep(0.20, 0.55, 0.5 * mid.x + 0.3 * small.x + 0.35 * heap), 0.75 * smoothstep(0.62, 0.80, 0.5 * wide.y * 0.4 + 0.62 * mid.x + 0.38 * small.x + 0.08 * windward) * (1.0 - clear_)) * (1.0 - dune); sand = 1.0 - stones;
     base *= mix(1.0, 0.90 + 0.20 * mid.x, lies * (1.0 - smoothstep(0.8, 3.0, metres)));
+    swept = max(max(0.45 * (1.0 - crust), clear_), dune);
     let great = (1.0 - smoothstep(0.10, 0.34, metres)) * clear_ * lies; let bare_ = 1.0 - 0.9 * smoothstep(0.15, 0.5, stones); let fine = (1.0 - smoothstep(0.018, 0.05, metres)) * bare_ * lies * level * (1.0 - 0.6 * crust) * (1.0 - heap) * smoothstep(0.26, 0.42, 0.45 * wide.x + 0.55 * small.x);
     if (great > 0.01) { let r = ripples(ground, vec2f(0.86, 0.51) * (texel / 0.92), 0.085, 2.4 * mid.x + 0.5 * small.x); loose += (ground.du * r.x + ground.dv * r.y) * great; base *= 1.0 - 0.09 * (r.z - 0.3) * great; }
     if (fine > 0.01) { let r = ripples(ground, vec2f(0.86, 0.51) * (texel / 0.105), 0.15, 9.0 * mid.x + 1.5 * small.x + 0.22 * tiny.x); loose += (ground.du * r.x + ground.dv * r.y) * fine; base *= 1.0 + 0.08 * (r.z - 0.4) * fine; }
@@ -477,10 +482,13 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
       loose = mix(loose, loose * 0.7 - (ground.du * p.x + ground.dv * p.y), stone); base *= mix(1.0, 0.86 + 0.42 * p.z, stone); spared *= mix(1.0, p.w, seen * old * (1.0 - stone));
     }
   }
+  // sand close by is worked out as on every other world (sand-wgsl.js), prints and the feet of grass in it
+  var worked = 0.0;
+  if (strata) { worked = near * ground.weight * (1.0 - rock) * (1.0 - smoothstep(0.10, 0.60, stones)) * (1.0 - smoothstep(26.0, 64.0, viewDist)); }
   let dusty = strata || MAKE == 0.0;
   if (dusty && ground.weight > 0.0 && rock < 0.98) {
     // grains, for as long as one can be told from the next, and on a world without wind the clods they have stuck together to
-    let grit = (1.0 - smoothstep(0.003, 0.012, footprint)) * (1.0 - rock) * ground.weight; let clods = select(0.0, 1.0 - smoothstep(0.012, 0.045, footprint), MAKE == 0.0 && !VOID) * (1.0 - rock) * ground.weight;
+    let grit = (1.0 - smoothstep(0.003, 0.012, footprint)) * (1.0 - rock) * (1.0 - worked) * ground.weight; let clods = select(0.0, 1.0 - smoothstep(0.012, 0.045, footprint), MAKE == 0.0 && !VOID) * (1.0 - rock) * ground.weight;
     if (grit > 0.01) { let g = grain(spot(ground, vec2i(-7), vec2f(0.0)), key + 35); let g2 = grain(spot(ground, vec2i(-9), vec2f(0.0)), key + 36); base *= 1.0 + ((g.x - 0.5) * 0.16 + (g2.x - 0.5) * 0.22) * grit; loose += (ground.du * (g.y * 0.10 + g2.y * 0.12) + ground.dv * (g.z * 0.10 + g2.z * 0.12)) * grit; }
     if (clods > 0.01) {
       let a = grain(spot(ground, vec2i(-3), vec2f(0.0)), key + 37); let b = grain(spot(ground, vec2i(-5), vec2f(2.9, 8.3)), key + 38); let c = grain(spot(ground, vec2i(-4), vec2f(5.3, 2.7)), key + 39); let up_ = smoothstep(0.50, 0.86, 0.5 * a.x + 0.3 * b.x + 0.2 * c.x + 0.08);
@@ -549,8 +557,15 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
   }
   if (strata) { rock = dark; }
   base = mix(base, U.uBareColour[1] * darkTone * mix(light, 1.0, 0.6) * mix(1.0, dot(base, LUMA) / max(dot(U.uBareColour[0], LUMA) * light, 0.01), near * 0.8), max(rock, select(0.0, laidBare, VOID)));
-  if (U.uTrackCount > 0.5 && viewDist < 80.0) {
-    let chart = offset * U.uScanFrame; let lies = normalize(up - slope) * U.uScanFrame; let toEye = normalize(-chart); let sun = starWay(vLocalPos) * U.uScanFrame; let k = (1.0 - rock) * (1.0 - hard);
+  if (strata && worked > 0.01) {
+    let chart = offset * U.uScanFrame; let lies = normalize(up - slope) * U.uScanFrame; let toEye = normalize(-chart); let sun = starWay(vLocalPos) * U.uScanFrame; tuftFind(offset, viewDist);
+    var here: SandSpot; here.at = chart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; here.tile = U.uScanTile[0].xy; here.chart = chart.xy; here.dx = (px * U.uScanFrame).xy; here.dy = (py * U.uScanFrame).xy; here.away = viewDist;
+    here.eye = vec3f(toEye.xy, max(dot(toEye, lies), 0.02)); here.sun = vec3f(sun.xy, dot(sun, lies)); here.down = (slope * U.uScanFrame).xy; here.tone = base; here.dry = 1.0; here.wind = swept; here.flow = 0.0; here.tide = 0.0; here.rise = 1e3; here.shells = 0.0;
+    let made = sandLaid(here); base = mix(base, made.colour, worked); roughness = mix(roughness, made.rough, worked); open = mix(open, made.sky, worked); spared *= mix(1.0, made.sun, worked);
+    loose = mix(loose, U.uScanFrame[0] * made.slope.x + U.uScanFrame[1] * made.slope.y, worked);
+  }
+  if (U.uTrackCount > 0.5 && viewDist < 80.0 && worked < 0.99) {
+    let chart = offset * U.uScanFrame; let lies = normalize(up - slope) * U.uScanFrame; let toEye = normalize(-chart); let sun = starWay(vLocalPos) * U.uScanFrame; let k = (1.0 - rock) * (1.0 - hard) * (1.0 - worked);
     let trod = trackSeen(chart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), 0.7 * footprint, viewDist);
     loose = mix(loose, loose * trod.left + U.uScanFrame[0] * trod.slope.x + U.uScanFrame[1] * trod.slope.y, k); spared *= mix(1.0, trod.sun, k); open *= mix(1.0, trod.sky, k); base *= 1.0 - 0.10 * k * (1.0 - trod.left);
   }
@@ -618,7 +633,10 @@ export function portBareGround(material, planet) {
   const pages = new BarePages(planet), landingPad = new THREE.Vector4(0, 0, 0, 0), landingRadius = { value: 0 }, { look, spec } = planet.bare;
   const colours = ['ground', 'rock', 'first', 'second'].map((name) => { const c = new THREE.Color(look[name]); return new THREE.Vector3(c.r, c.g, c.b); });
   const [kind, scans] = MAKES[spec.form] ?? [0, DUST], make = new THREE.Vector4(kind, ...scans.map(layerOf));
+  const floorU = new THREE.Vector4(0, 0, 0, 0), floorV = new THREE.Vector4(0, 0, 0, 0), floorCentre = new THREE.Vector2();
   const desc = {
+    // where the tufts about the walker stand (vegetation/woodland-floor.js)
+    syncFloor(eye) { if (this.floor) this.floor.sync(eye, floorU, floorV, floorCentre); else floorU.set(0, 0, 0, 0); },
     ground: pages, landingPad, landingRadius, terrainCaster: true, gridShadowViewOnly: true, cascadeInvariant: true,
     code: programOf(kind, !!spec.options.lunar), layout: LAYOUT, bindingScope: 'pass', uniforms: {},
     attributes: [['position'], ['normal'], ['aLocal'], ['aMat'], ['aSurfaceHeight'], ['aExtra'], ['aPositionDelta'], ['aNormalDelta'], ['aMatDelta'], ['aExtraDelta'], ['aLodMorph']],
@@ -634,6 +652,7 @@ export function portBareGround(material, planet) {
       desc.uniforms = {
         ...shader.uniforms, ...surfaceLutUniforms(shader.uniforms),
         uLandingPad: { value: landingPad }, uLandingRadius: landingRadius, uBareColour: { value: colours }, uBareMake: { value: make }, uBareUp: { get value() { return upFrom(pages.eye, pages.R); } },
+        uFloorU: { value: floorU }, uFloorV: { value: floorV }, uFloorCentre: { value: floorCentre }, uFloorContact: { get value() { return desc.floor?.map ?? emptyContact; } },
         uBarePage: { value: pages.params }, uBareEye: { value: pages.eye }, uBareEyeCell: { value: pages.eyeCell },
         uBareSlope: { get value() { return pages.atlas.slope; } }, uBareTone: { get value() { return pages.atlas.tone; } }, uBareTable: { get value() { return pages.tableMap; } },
         diffuse: { get value() { return mat.color; } }, fog: { get value() { return mat.fog ? 1 : 0; } },

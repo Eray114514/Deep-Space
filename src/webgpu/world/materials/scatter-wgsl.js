@@ -584,12 +584,13 @@ ${card ? `  ${sprig ? 'var' : 'let'} sampledDiffuseColor = ${sprig ? 'sprigTexel
   let petal = smoothstep(0.24, 0.40, min(sampledDiffuseColor.r, min(sampledDiffuseColor.g, 1.12 * sampledDiffuseColor.b)));
   diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, 0.70 * pow(max(sampledDiffuseColor.g, 0.50) / 0.66, 2.1), petal), diffuseColor.a);`}` : ''}
   diffuseColor *= in.vColor;${band ? BAND_COLOUR_WGSL : ''}
-${patchWind && !band && !hand ? `  // (vWood.z: metres over the ground. The last of a blade stands in it, no two pixels to the same depth,
+${patchWind && !band && !hand ? `  var footed = 0.0;
+  // (vWood.z: metres over the ground. The last of a blade stands in it, no two pixels to the same depth,
   // and over a few fingers it goes from earth and dead sheath into the leaf)
   if (in.vWood.z < 0.075 && in.vFogDepth < 14.0) {
     let close = 1.0 - smoothstep(7.0, 14.0, in.vFogDepth); if (in.vWood.z < 0.014 * close * scatterGrain(floor(in.position.xy) + vec2f(5.0, 29.0))) { discard; }
     let bury = close * (1.0 - smoothstep(0.004, 0.075, in.vWood.z)); let light = dot(diffuseColor.rgb, vec3f(0.2126, 0.7152, 0.0722));
-    diffuseColor = vec4f(mix(diffuseColor.rgb, vec3f(1.42, 1.02, 0.55) * (light * (1.0 + 2.0 * bury)), 0.85 * bury), diffuseColor.a);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, vec3f(1.42, 1.02, 0.55) * (light * (1.0 + 2.0 * bury)), 0.85 * bury), diffuseColor.a); footed = bury;
   }
 ` : ''}${morph ? `  // Evaluate fine venation only while resolvable. Measure the footprint
   // before branching so derivatives stay uniform at the leaf silhouette.
@@ -752,7 +753,9 @@ ${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
     reflectedLight.directDiffuse += U.uFoliageSunRadiance * ((0.009 + 0.084 * moisture) * surface * glint * sunShadow);
     reflectedLight.indirectDiffuse += skyFill * (0.007 * surface * edge * edge);` : ''}
   }
-${hand ? HAND_FRAGMENT_WGSL : ''}  ${lightIsolation}
+${patchWind && !band && !hand ? `  // (the foot of it lies open to the light that the ground about it has, or it stands there as a black peg)
+  if (footed > 0.0) { let first = lights.directionalLights[0]; reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, diffuseColor.rgb * first.color * (RECIPROCAL_PI * sunShadow * saturate(dot(lights.hemisphereLights[0].direction, first.direction))), 0.75 * footed); }
+` : ''}${hand ? HAND_FRAGMENT_WGSL : ''}  ${lightIsolation}
   let outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
   diffuseColor.a = 1.0;
   var fragColor = vec4f(outgoingLight, diffuseColor.a);
