@@ -16,10 +16,10 @@ const features = {
 };
 
 export function lifeOptions(value) {
-  // The ridge sheets still show hard edges over rock and dry grass.
-  // Leave them available explicitly for look development.
+  // Keep the two small birds available for explicit close-up studies.
+  // Windblown sand can still cross visible grass at mixed-biome edges.
   const request = new Set(value == null
-    ? ['birds','insects','seeds','leaves','sky'] : value.split(',').map(key=>key.trim()));
+    ? ['gull','eagle','mallard','goose','insects','seeds','leaves','sky'] : value.split(',').map(key=>key.trim()));
   const chosen = new Set();
   for (const [group,keys] of Object.entries(features)) {
     const all = request.has('all') || request.has(group);
@@ -58,7 +58,8 @@ export class PlanetLife {
     return pos.dot(this.look)+margin>=this.cosLimit*pos.length();
   }
 
-  update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false, clouds = null, treesNear = null, capture = null) {
+  update(p, height, weather, hours, nav, camera, ship, speed, walking, observer = false, running = false, clouds = null, treesNear = null, capture = null, plants = null) {
+    this.plants = plants;
     this.capture = capture;
     this.root.visible = false;
     this.night?.hide();

@@ -4,9 +4,10 @@ import { decodeBird } from '../src/life/feather-loader.js';
 import { Patches } from '../src/life/field.js';
 import assert from 'node:assert/strict';
 import { Vector3, Group, PerspectiveCamera, Quaternion } from 'three';
+import { encodePair } from '../src/life/bird-draw.js';
 import { birds } from '../src/life/bird-model.js';
 import { Roost, roostPose, stepAt } from '../src/life/roost.js';
-import { insectModel } from '../src/life/insect-model.js';
+import { restPoint } from '../src/life/perches.js';
 import { insectMotion } from '../src/life/insects.js';
 import { parhelion } from '../src/life/optics.js';
 import { PlanetLife, lifeOptions } from '../src/life/index.js';
@@ -87,12 +88,39 @@ for (const spec of birds) {
   }
 }
 for (const dragon of [false,true]) {
-  const mesh = insectModel(dragon);
-  assert.ok(mesh.index.array.every(i=>i<mesh.attributes.position.count));
-  assert.equal(mesh.attributes.detail.count,mesh.attributes.position.count);
-  for (const stream of Object.values(mesh.attributes)) assert.ok(stream.array.every(Number.isFinite));
+  for (const part of ['','-wings']) for (const level of [0,1]) {
+    const name = (dragon ? 'dragonfly' : 'butterfly')+part+'-'+level;
+    const file = readFileSync(new URL('../assets/life/'+name+'.bin',import.meta.url));
+    bytes += file.byteLength;
+    const blob = gunzipSync(file);
+    const mesh = decodeBird(blob.buffer.slice(blob.byteOffset,blob.byteOffset+blob.byteLength));
+    assert.ok(mesh.index.every(i=>i<mesh.position.length/3));
+    assert.ok(mesh.position.every(v=>Number.isFinite(v) && Math.abs(v)<0.4));
+    assert.equal(mesh.surface.length,mesh.position.length/3*4);
+  }
   assert.equal(insectMotion(dragon,2,1.3,1),insectMotion(dragon,2,1.3,1));
   assert.notEqual(insectMotion(dragon,2,1.3,1),insectMotion(dragon,2,1.3,0));
+}
+assert.ok(bytes<=25000000);
+{
+  const values = [0,.24,.055];
+  const dummy = { count:1, getX:()=>.73, getY:()=>.18 };
+  const host = { name:'plant:white_windflower:0:0', material:{userData:{}},position:new Vector3(3,5,7),
+    geometry:{attributes:{uv:dummy, normal:{ getX:()=>0, getY:()=>1, getZ:()=>0 },
+      position:{count:1,getX:()=>values[0],getY:()=>values[1],getZ:()=>values[2]}}},
+    instanceMatrix:{array:[1,0,0,2,0,1,0,3,0,0,1,0,1,2,3,1]} };
+  const point = new Vector3();
+  const inspection = { remaining:0, pending:false };
+  assert.ok(!restPoint(host,0,point,inspection));
+  assert.equal(inspection.pending,true);
+  inspection.remaining = 1;
+  assert.ok(restPoint(host,0,point,inspection));
+  assert.equal(inspection.remaining,0);
+  assert.ok(restPoint(host,0,point));
+  close(point.y,7.24);
+  close(point.z,10.055);
+  host.instanceMatrix.array[11]=0.5;
+  assert.ok(!restPoint(host,0,point));
 }
 const p = {
   seed: 'tidal-test', R: 2.5e6, seaLevel: 0, atmoDensity: 1, type:'lush', liquid:'water', hasLiquid:true,
@@ -123,6 +151,29 @@ const sample = (seconds, storm=0) => {
       .filter(a=>a[3]!==0).sort((a,b)=>a[0]-b[0]);
   }) : [];
 };
+// Every quantised pair must survive its trip through one f32 instance lane.
+for (const x of [0,.101,.5,.834,1]) for (const y of [0,.12,.5,1]) {
+  const packed = Math.fround(encodePair(x,y));
+  assert.equal(packed%4096,Math.round(x*4095));
+  assert.equal(Math.floor(packed/4096),Math.round(y*4095));
+}
+{
+  const gull = life.layers.birds.batch[0];
+  const up = new Vector3(0,1,0), dir = new Vector3(1,0,0);
+  for (const [d,levels] of [[1,[2]],[4.3,[1,2]],[7,[1]],[16.5,[0,1]],[40,[0]]]) {
+    gull.emit(new Vector3(0,0,-d),1,dir,0,0.2,0.7,1,1,0,0,0,0,0,0,0,'fixed');
+    gull.finish(up);
+    const active = gull.levels.flatMap((l,i)=>l.mesh.visible ? [i] : []);
+    assert.deepEqual(active,levels);
+    if (active.length===2) {
+      const pair = active.map(i=>gull.levels[i].mesh.instanceMatrix.array[11]);
+      close(pair[0],-.5);
+      close(pair[1],.5);
+    }
+  }
+  gull.finish(up);
+  assert.ok(gull.levels.every(l=>l.mesh.count===0));
+}
 const reference = sample(10);
 assert.ok(reference.length>0);
 assert.deepEqual(reference,sample(10));
@@ -197,6 +248,9 @@ isolated.update(p,2,{storm:1},2,eye,camera,ship,0,true,true);
 const defaults = lifeOptions(null);
 assert.ok(defaults.has('birds') && defaults.has('seeds') && defaults.has('leaves'));
 assert.ok(!defaults.has('sand') && !defaults.has('snow'));
+assert.ok(!defaults.has('tit') && !defaults.has('swallow'));
+for (const name of ['goose','gull','eagle','mallard']) assert.ok(defaults.has(name));
+for (const name of ['tit','swallow']) assert.ok(lifeOptions('birds').has(name));
 assert.ok(lifeOptions('air').has('snow') && lifeOptions('all').has('sand'));
 // A startled mallard used to move several metres in one frame when the
 // last wing joint unfolded. Check the actual per-instance world positions.
@@ -250,6 +304,9 @@ p.sunDirLocal.set(0,-1,0);
 effects.update(p,43,fair,0.5,eye,camera,ship,0,false,true);
 assert.ok(effects.night.curtain.visible);
 const power = p.aurora.x;
+effects.update(p,43,{ ...fair, coverage:1 },0.5,eye,camera,ship,0,false,true);
+assert.equal(effects.night.curtain.visible,false);
+assert.equal(p.aurora.x,0);
 effects.update(p,43,fair,0.5,eye,camera,ship,0,false,true);
 close(p.aurora.x,power);
 effects.update(null,0,null,0.5,eye,camera,ship,0,false);
