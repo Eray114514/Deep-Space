@@ -1012,15 +1012,21 @@ fn cloudCastTau(p: vec3f, sun: vec3f, daylight: f32) -> f32 {
 `;
 
 export const frontCoverageWGSL = /* wgsl */`
-fn frontCoverage(aux: vec3f, distance: f32) -> f32 {
+fn frontCoverage(aux: vec3f, distance: f32, clear: f32) -> f32 {
   // Below zero: the ray ended at the ground (cloudCut), and all it holds lies before that.
   if (aux.y < 0.0) { return clamp((distance - 0.6 * aux.x) / (-0.9 * aux.y - 0.6 * aux.x), 0.0, 1.0); }
   if (distance <= aux.x) { return 0.0; }
+  // The steps of a ray far off are hundreds of metres long, and what they find is no
+  // sharper than that. In fog, close by, all there is to see lies within a few tens:
+  // judged by the long ones a ridge stood out of it in a dark line.
+  let blur = clamp(0.2 * aux.x, 30.0, 600.0);
   // A small amount of cirrus can put the first hit kilometres ahead
   // of the main deck. A receiver behind the last hit sees the entire
   // column. Don't flag that sky pixel as a disocclusion every frame.
-  let tail = smoothstep(aux.z, max(aux.y, aux.z + 600.0), distance);
-  let through = exp(-2.2 * (distance - aux.x) / max(aux.z - aux.x, 600.0));
+  let tail = smoothstep(aux.z, max(aux.y, aux.z + blur), distance);
+  // (what a dense cloud shows thins out with depth, and its mean depth is that of a
+  // third left; a thin one shows all of its depth alike)
+  let through = exp(-mix(1.0, 2.2, smoothstep(0.02, 0.5, clear)) * (distance - aux.x) / max(aux.z - aux.x, blur));
   return 1.0 - through * (1.0 - tail);
 }
 `;
