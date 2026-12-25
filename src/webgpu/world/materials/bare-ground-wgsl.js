@@ -453,7 +453,7 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     let stirred = 0.55 + 0.9 * smoothstep(0.25, 0.75, 0.6 * grain(spot(ground, vec2i(1), vec2f(9.1, 2.3)), key + 98).x + 0.4 * grain(spot(ground, vec2i(-1), vec2f(0.0)), key + 99).x);
     for (var k = -6; k < 5; k++) {
       let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.16, 0.50, footprint / cell); if (seen <= 0.0) { continue; }
-      let p = lumps(spot(ground, vec2i(k), vec2f(0.37, 0.71) * f32(k * k + 3)), key + 110 + k); let much = mix(0.020, 0.115, 1.0 - smoothstep(-5.0, 1.0, f32(k))) * mix(1.0, stirred, step(f32(k), 0.0));
+      let p = lumps(spot(ground, vec2i(k), vec2f(0.37, 0.71) * f32(k * k + 3)), key + 110 + k); let much = mix(0.020, 0.115, 1.0 - smoothstep(-6.0, -0.5, f32(k))) * mix(1.0, stirred, step(f32(k), 0.0));
       // what stands up is clods, what lies low has filled with the finest
       let up_ = smoothstep(-0.25, 0.35, p.x); loose -= (ground.du * p.y + ground.dv * p.z) * (much * (0.45 + 0.75 * up_) * seen * old); base *= 1.0 + 0.09 * p.x * seen * old;
     }
