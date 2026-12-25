@@ -44,7 +44,9 @@ export class Patches {
     const { pending, cells } = this;
     const quota = this.name==='birds' ? 1 : this.name==='strand' ? 2 : 4;
     const limit = f.probeAge<=this.delay+9 ? 1 : quota;
-    const end = f.capture || f.observer ? pending.length : Math.min(pending.length,this.cursor+limit);
+    // A free photo camera is interactive and must share the flight budget.
+    // Only the offline capture driver needs every site on the first frame.
+    const end = f.capture ? pending.length : Math.min(pending.length,this.cursor+limit);
     while (this.cursor<end) {
       const { key, axis } = pending[this.cursor++];
       const east = new V(-axis.z, 0, axis.x).normalize();
@@ -57,7 +59,7 @@ export class Patches {
   }
 
   around(f) {
-    if (!f.capture && !f.observer && f.probeAge<=this.delay) return [];
+    if (!f.capture && f.probeAge<=this.delay) return [];
     const { p, up } = f, { step, reach } = this;
     const here = dir.copy(up).multiplyScalar(p.R);
     if (this.p !== p) {
@@ -91,7 +93,7 @@ export class Patches {
       if (item) this.items.push(item);
     }
     this.cells = keep;
-    if (!f.observer && !f.capture) this.pending.sort((a,b)=>a.d-b.d);
+    if (!f.capture) this.pending.sort((a,b)=>a.d-b.d);
     return this.populate(f);
   }
 }
