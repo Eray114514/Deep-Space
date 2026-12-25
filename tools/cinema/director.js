@@ -5,6 +5,7 @@ import { findLandingSite, GEAR_GROUND_Y } from '../../src/ship-landing.js';
 import { treesGrown } from '../../src/vegetation/tree-nursery.js';
 import { flockSettings, prepareRoute } from '../../src/life/flock.js';
 import { timeline } from './timeline.js';
+import { exposure, exposer } from './shutter.js';
 
 const v = (...a) => new Vector3(...a);
 const rad = Math.PI / 180;
@@ -248,7 +249,7 @@ async function settle(d, p, cut) {
   return count;
 }
 
-export async function begin({ shot: s, fps, seed, warmup }) {
+export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter = 0.5 }) {
   const d = window.__NMS_CAPTURE__, pipeline = NMS._pipeline;
   if (!NMS._renderer.isWebGPURenderer) throw Error('Hardware WebGPU required');
   d.hold = true;
@@ -283,15 +284,18 @@ export async function begin({ shot: s, fps, seed, warmup }) {
   d.ship.sweepAngle = 0;
   d.ship.radiatorOpen = 0;
   d.ship.liftOpen = 0;
-  d.tick = async (index, save) => {
-    const start = wall(), seconds = 100 + index / fps;
-    d.t = Math.max(0, index / fps);
+  const canvas = NMS._renderer.domElement, steps = exposure(fps, samples, shutter);
+  const plate = samples > 1 ? exposer(device, innerWidth, innerHeight) : null;
+  const step = async (index, { at, dt }) => {
+    const now = index / fps + at, seconds = 100 + now;
+    d.dt = dt;
+    d.t = Math.max(0, now);
     d.settling = index < 0;
     d.clock.elapsedTime = seconds;
     TIME.value = seconds - d.dt;
     // Let water and reflections see the same ephemeris delta on both
     // sides of frame zero. The lens holds its first pose in pre-roll.
-    d.celestialClock.hours = d.hours(index / fps);
+    d.celestialClock.hours = d.hours(now);
     // Only this disposable page runs on a frame clock. Timed work slices
     // are finite queues; asynchronous I/O and watchdogs retain wall().
     // Keep reveal deadlines monotone even after a very slow cold boot.
@@ -302,9 +306,19 @@ export async function begin({ shot: s, fps, seed, warmup }) {
     const waits = await settle(d, p, index === -warmup);
     if (index === -warmup) pipeline.invalidateTemporalHistory('cinema-cut');
     if (!d.renderWorldFrame()) throw Error('World draw rejected at frame ' + index);
-    const canvas = NMS._renderer.domElement;
     if (canvas.width !== innerWidth || canvas.height !== innerHeight) throw Error('Canvas resolution mismatch');
-    if (save) await d.copy(canvas, index);
+    return waits;
+  };
+  d.tick = async (index, save) => {
+    const start = wall();
+    let waits = 0;
+    if (!plate || index < 0) waits = await step(index, { at: 0, dt: 1 / fps });
+    else for (const part of steps) {
+      waits += await step(index, part);
+      if (save) plate.expose(canvas);
+      await device.queue.onSubmittedWorkDone();
+    }
+    if (save) await d.copy(plate ? plate.print() : canvas, index);
     await device.queue.onSubmittedWorkDone();
     if (NMS._renderer._isDeviceLost) throw Error('GPU lost');
     return { index, waits, hours: d.celestialClock.hours, position: d.position, fov: d.fov,

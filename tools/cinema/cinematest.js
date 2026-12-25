@@ -6,6 +6,7 @@ import { flockSettings, prepareRoute } from '../../src/life/flock.js';
 import { PNG } from 'pngjs';
 import { job } from '../cinema.js';
 import { spline, timeline } from './timeline.js';
+import { exposure } from './shutter.js';
 import { match, openOutput } from './output.js';
 
 const approx = (x, y, e = 1e-6) => assert.ok(Math.abs(x - y) < e, x + ' != ' + y);
@@ -40,6 +41,18 @@ const fly = timeline({ ...shot, ship: [
 ] });
 for (let i = 0; i <= 120; i++) approx(fly(i / 60).hull.pos[2], i / 3 - 20);
 assert.throws(() => job({ shots: [shot] }, '../bad', {}));
+for (const [samples, shutter] of [[1, 0.5], [8, 0.5], [5, 1], [16, 0.25]]) {
+  const steps = exposure(24, samples, shutter);
+  assert.equal(steps.length, samples);
+  approx(steps.reduce((sum, { dt }) => sum + dt, 0), 1 / 24);
+  // (each step ends as long after the one before as it says it takes)
+  steps.forEach(({ at, dt }, k) => approx(at - (k ? steps[k - 1].at : steps.at(-1).at - 1 / 24), dt));
+  assert.ok(steps.at(-1).at < shutter / 24 + 1e-9);
+}
+assert.equal(job({ shots: [shot] }, 'plate', {}).samples, 8);
+assert.equal(job({ shots: [shot] }, 'plate', { draft: true }).samples, 1);
+assert.throws(() => job({ output: { samples: 0 }, shots: [shot] }, 'plate', {}));
+assert.throws(() => job({ output: { shutter: 1.2 }, shots: [shot] }, 'plate', {}));
 const cuts = job({ shots: [shot, shot] }, 'cuts', {});
 assert.equal(cuts.cuts[1].start, 120);
 assert.equal(cuts.count, 240);
