@@ -138,7 +138,7 @@ def rectrices(s, color, length, span, top, fork, count=6):
                V((.004*t,.008,-.002)),.012+span*1.35/count,.0011,V(color(t)),8,j+count,
                tilt=.10*t,asym=.5,taper=.13,cuts=[(1,2),(2,3),(4,9)][s.lod])
 
-def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach, fan=.35):
+def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach, fan=.35, *, mirrors=False, fingers=False, swept=False):
     """Tracts split across ulna and manus. Each blade has a corresponding
     folded pose, laid obliquely from the carpus over the tertials."""
     rng = s.rng
@@ -200,15 +200,17 @@ def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach
             a = .695+.299*u
             root = local(a,.22+.18*(1-u),.001)
             end = V((side*x,.021+.015*u+rng.uniform(-.002,.002),z))
-            tip = V((side*(.056-.036*u),.025+.015*u,-reach+.106*(1-u)**1.23))
+            tip = V((side*((.066-.025*u if mirrors else .054-.036*u)),.026+.014*u,-reach+.106*(1-u)**1.23))
             tilt = -.14+.19*u
-            if width>.11:
+            if fingers:
                 end.y += .046*u**1.4
                 end.z += .011*u*u
                 tilt -= .21*u
-            if width<.08:
+            if mirrors:
+                tip.z += .029*(1-u)
+            if swept:
                 end.z -= .046*u**2
-            feather(root,end,V((.005*side,.011,.015*u)),(.052-.024*u if width>.11 else .054-.010*u),11,j,a,.36,.003,
+            feather(root,end,V((.005*side,.011,.015*u)),(.052-.016*u if fingers else .054-.010*u),11,j,a,.36,.003,
                     (tip,V((side*.67,.74,0))),split=rng.choice((0,.856,.73,.952)),tilt=tilt,asym=.5+side*(fan-.5)*u)
 
         # Greater, median, lesser coverts. Extend the distal rows along the
