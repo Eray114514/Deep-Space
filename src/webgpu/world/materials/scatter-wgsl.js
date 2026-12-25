@@ -618,7 +618,7 @@ ${card && !sprig ? `  // What is finer than a texel shows as so many pixels of i
   // a gap in it: which, goes with the place in the picture, so that they stay where they are on the plant
   let texel = in.vMapUv * vec2f(textureDimensions(mapTex)); let across = max(length(dpdx(texel)), length(dpdy(texel)));
   let dice = 0.04 + 0.92 * scatterGrain(floor(texel / exp2(floor(log2(max(across, 1.0))))));
-  if (diffuseColor.a < ${beyond ? 'dice' : 'mix(U.alphaTest, dice, smoothstep(1.1, 2.6, across))'}) { discard; }`
+  if (diffuseColor.a < ${beyond ? 'dice' : 'mix(U.alphaTest, dice, smoothstep(1.6, 3.6, across))'}) { discard; }`
   : card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
 ${fern ? `  // Local contrast follows the actual pinnae and ribs in the scan.
   // Discard the wide sample near gaps so it cannot draw a bright outline.
