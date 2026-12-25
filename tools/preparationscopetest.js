@@ -291,7 +291,7 @@ function shipFixture(fault = 'none') {
   const queue = controlledQueue(), group = new THREE.Group(), geometry = new THREE.BoxGeometry(), material = new THREE.MeshStandardMaterial();
   group.add(new THREE.Mesh(geometry, material));
   const initialTexture = {}, replacementTexture = {}, uploads = [], captures = [], errors = [], readiness = [];
-  let texture = initialTexture, textureReads = 0, lightConfigurations = 0;
+  let texture = initialTexture, textureReads = 0, lightConfigurations = 0, aboard = 0;
   Object.defineProperty(material, 'map', { configurable: true, get() { textureReads++;return texture; }, set(value) { texture = value; } });
   const ship = { heroLoaded: true, heroLoadFailed: false, foregroundOnly: true, group, setForegroundOnly(value) { this.foregroundOnly = value; } };
   const context = { ship, shipPipelinesWarmed: false, shipPipelineWarmPending: false, surfacePipelinesReady: true, startupPrewarmExpired: false,
@@ -300,6 +300,7 @@ function shipFixture(fault = 'none') {
     RENDER_LOOK_NEXT: true, SHIP_FOREGROUND_LAYER: 3, SHIP_INTERIOR_LAYER: 6, sunShadow: { visible: false }, scene: new THREE.Scene(), camera: {},
     renderer: { initTexture(value) { assert.equal(queue.executing, true);uploads.push(value); } }, console: { warn(...args) { errors.push(args); } },
     configureShipForegroundLightingLayers() { assert.equal(queue.executing, true);lightConfigurations++; },
+    prewarmAboard() { assert.equal(queue.executing, true);aboard++; },
     compileRenderVariant(renderer, source, camera, scene, options) {
       assert.equal(queue.executing, true);assert.equal(renderer, context.renderer);assert.equal(source, group);assert.equal(camera, context.camera);assert.equal(scene, context.scene);
       captures.push({ ...options, foreground: ship.foregroundOnly, sunVisible: context.sunShadow.visible, env: ship.env });
@@ -307,7 +308,7 @@ function shipFixture(fault = 'none') {
       let resolve, reject;const promise = new Promise((yes, no) => { resolve = yes;reject = no; });readiness.push({ resolve, reject });return promise;
     } };
   return { context, queue, ship, uploads, captures, errors, readiness, initialTexture, replacementTexture,
-    get textureReads() { return textureReads; }, get lightConfigurations() { return lightConfigurations; },
+    get textureReads() { return textureReads; }, get lightConfigurations() { return lightConfigurations; }, get aboard() { return aboard; },
     replaceTexture() { texture = replacementTexture; }, dispose() { geometry.dispose();material.dispose(); } };
 }
 await test('ship texture and all four pass variants select live resources after admission and restore before readiness', async () => {
@@ -331,6 +332,9 @@ await test('ship texture and all four pass variants select live resources after 
     assert.equal(capture.shadowLight, layer === 0 ? f.context.sunShadow : null);assert.equal(f.ship.foregroundOnly, true);assert.equal(f.context.sunShadow.visible, false);
     assert.equal(f.context.shipPipelinesWarmed, false);f.readiness[index].resolve();await microtasks();
   }
+  // last, what boarding will draw with
+  assert.equal(f.queue.jobs.length, 1);assert.equal(f.queue.jobs[0].options.signal, capturedSignal);assert.equal(f.aboard, 0);
+  assert.equal(f.context.shipPipelinesWarmed, false);f.queue.admit();await microtasks();assert.equal(f.aboard, 1);
   assert.equal(f.lightConfigurations, 4);assert.equal(f.context.shipPipelinesWarmed, true);assert.equal(f.context.shipPipelineWarmPending, false);assert.equal(f.context.surfacePipelinesReady, true);f.dispose();
 });
 for (const fault of ['sync', 'async']) await test(`ship ${fault} failure restores domain state and releases readiness flags`, async () => {
