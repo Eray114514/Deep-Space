@@ -372,9 +372,12 @@ fn deckWhole(q: vec3f, w: Column, air: DeckAir, width: f32) -> Deck {
 // back, for droplets that absorb nothing and scatter forward (delta-Eddington,
 // asymmetry 0.85). DECK_LOSS is what forward scattering leaves of the depth.
 const DECK_LOSS: f32 = 0.2775;
+// (at the rim of a cloud the depth goes to nothing, and what it takes out rounds to none:
+// one over that was a spark, or a black speck, wherever such a rim lay)
 fn deckAlbedo(tau: f32, mu: f32) -> f32 {
-  let back = (0.15 * tau + (0.667 - mu) * (1.0 - exp(-DECK_LOSS * tau / max(mu, 0.03)))) / (1.333 + 0.15 * tau);
-  return max(back, 0.0) / (1.0 - exp(-DECK_LOSS * tau));
+  let deep = max(tau, 0.0005);
+  let back = (0.15 * deep + (0.667 - mu) * (1.0 - exp(-DECK_LOSS * deep / max(mu, 0.03)))) / (1.333 + 0.15 * deep);
+  return max(back, 0.0) / (1.0 - exp(-DECK_LOSS * deep));
 }
 
 // Turrets too small to see still turn a side to a low star.
