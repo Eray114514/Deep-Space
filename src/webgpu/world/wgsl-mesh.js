@@ -1076,9 +1076,15 @@ export class WgslWorldRenderer {
     foregroundLayers.disableAll();
     for (const layer of foreground?.layers || []) foregroundLayers.enable(layer);
     for (const layer of foreground?.layerCameras?.keys() || []) foregroundLayers.enable(layer);
+    // A compile camera can itself be restricted to a foreground layer.
+    // Its draws always clip depth, even for the parked interior. Only
+    // layers also drawn in the world need a second, unclipped family.
+    const worldLayers = new THREE.Layers();
+    worldLayers.mask = camera.layers.mask & ~foregroundLayers.mask;
+    for (const layer of parked?.layers || []) worldLayers.disable(layer);
     scene.traverse(mesh => {
       if (!(mesh.isMesh || mesh.isPoints || mesh.isSprite) || mesh.userData.voxels) return;
-      const inWorld = mesh.layers.test(camera.layers);
+      const inWorld = mesh.layers.test(worldLayers);
       const inForeground = mesh.layers.test(foregroundLayers);
       const inParked = parked?.layers.some(layer => mesh.layers.isEnabled(layer));
       if (!inWorld && !inForeground && !inParked) return;
