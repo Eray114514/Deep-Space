@@ -1066,7 +1066,15 @@ fn leafPlace(at: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: v
 fn leafStand(at: vec3f, n: vec3f, t: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> LeafStand {
   let v = treeVertex(at, n, vec2f(0.5), s.tone, fract(im0.w) / 0.999, im1.w, im0, im1, im2, im3);
   var out: LeafStand;
-  out.place = vec4f(-v.vViewPosition, select(0.0, 1.0, v.vTreeFade.x > 0.5 && v.vTreeFade.y > 0.5));
+  var place = -v.vViewPosition;
+  if (im3.w < 0.0) {
+    // What lies crushed, or is pushed along a hull, moves each point by its own
+    // way: a leaf is carried by its twig, and is no longer than it grew.
+    let foot = -treeVertex(s.base, n, vec2f(0.5), s.tone, fract(im0.w) / 0.999, im1.w, im0, im1, im2, im3).vViewPosition;
+    let long = length((at - s.base) * vec3f(length(im0.xyz), length(im1.xyz), length(im2.xyz)));
+    place = foot + (place - foot) * min(1.0, long / max(length(place - foot), 1e-4));
+  }
+  out.place = vec4f(place, select(0.0, 1.0, v.vTreeFade.x > 0.5 && v.vTreeFade.y > 0.5));
   out.normal = v.vNormal;
   out.along = normalize(object.normalMatrix * (im0.xyz * t.x + im1.xyz * t.y + im2.xyz * t.z));
   let rA = v.vTreeSeed - 0.5;
