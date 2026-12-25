@@ -5,7 +5,8 @@
     "height": 1440,
     "fps": 24,
     "quality": "ultra",
-    "warmup": 32
+    "warmup": 32,
+    "samples": 32
   },
   "shots": [
     {
