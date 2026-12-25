@@ -11,8 +11,11 @@ export class Migration {
     this.draw = new FeatherDraw(parent);
   }
 
-  preload() {
-    return Promise.all([0,1,2].map(n=>this.draw.load(n)));
+  async preload() {
+    await Promise.all([0,1,2].map(n=>this.draw.load(n)));
+    // A cold browser can still be compiling the first visible pass after
+    // pre-roll. Only offline shots can afford to block on that pipeline.
+    for (const { mesh } of this.draw.levels) mesh.material.userData.wgslWorld.firstDrawRequired = true;
   }
 
   hide() {
