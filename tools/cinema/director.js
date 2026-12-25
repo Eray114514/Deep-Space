@@ -305,7 +305,13 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
     d.updateFrame(stamp);
     const waits = await settle(d, p, index === -warmup);
     if (index === -warmup) pipeline.invalidateTemporalHistory('cinema-cut');
-    if (!d.renderWorldFrame()) throw Error('World draw rejected at frame ' + index);
+    let drawn = d.renderWorldFrame();
+    // A cut to another kind of world may still be compiling its programs in the pre-roll.
+    for (const until = wall() + 120000; !drawn && index < 0 && wall() < until;) {
+      await sleep(50);
+      drawn = d.renderWorldFrame();
+    }
+    if (!drawn) throw Error('World draw rejected at frame ' + index);
     if (canvas.width !== innerWidth || canvas.height !== innerHeight) throw Error('Canvas resolution mismatch');
     return waits;
   };

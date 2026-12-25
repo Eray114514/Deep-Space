@@ -67,6 +67,12 @@ export async function inStudio({ width, height, quality }, work) {
       await page.goto(origin + '/?nohero=1&renderer=webgpu&time=0&fsr=native',
         { waitUntil: 'domcontentloaded', timeout: 180000 });
       await page.waitForFunction(() => window.NMS?.booted && NMS.startupGates().systemBuilt, null, { timeout: 300000 });
+      const { star } = options.shot;
+      if (star) {
+        await page.evaluate(id => NMS.warpToStar(id), star);
+        await page.waitForFunction(id => NMS.system().id === id && NMS.stats().state === 'space' && NMS.idle(),
+          star, { timeout: 180000 });
+      }
       check();
       console.log('Preparing camera');
       const info = await bounded(page.evaluate(async opts => {

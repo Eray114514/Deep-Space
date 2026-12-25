@@ -64,6 +64,7 @@ function track(keys, ship, duration) {
 export function timeline(s, seed = 'cinema') {
   check(finite(s.duration) && s.duration > 0, 'duration');
   check(Number.isInteger(s.planet ?? 0) && (s.planet ?? 0) >= 0, 'planet');
+  check(s.star === undefined || /^MW-\d{4}$/.test(s.star), 'star');
   check(vec(s.dir) && Math.hypot(...s.dir) > 0, 'direction');
   check(['ground','sea','plane'].includes(s.above ?? 'ground'), 'height reference');
   check(['surface','ship','station','flock'].includes(s.relative ?? 'surface'), 'camera reference');

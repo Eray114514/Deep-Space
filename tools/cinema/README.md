@@ -61,6 +61,7 @@ node tools/cinema/qualitytest.js
 | 片段字段 | 含义 |
 |---|---|
 | duration | 秒，乘帧率应为整数，区间左闭右开 |
+| star | 可选，恒星系编号，如 `MW-0002`。省略时留在开局的恒星系 |
 | planet、dir | 当前恒星系的行星索引，默认 0。dir 是星球本地坐标的非零方向数组，会归一化 |
 | above | ground 随当地地面或海面，sea 相对海平面，plane 相对起点的固定半径。相机始终留有 0.45 米地表净空。陡峭地形用 plane 并留足高度 |
 | hours、sun、phase | 宇宙小时，默认 0。指定太阳高度后从 hours 开始搜寻一天中最接近的时刻，phase 可限 morning 或 evening，返回实际高度 |
