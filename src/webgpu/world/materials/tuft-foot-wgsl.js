@@ -7,7 +7,7 @@
 // No chance is asked for and nothing is searched: a place costs one look at that
 // chart, and where there is something the slope of it four more.
 export const TUFT_WGSL = /* wgsl */`
-const TUFT_HIGH = 0.016;    // metres, in the middle of one
+const TUFT_HIGH = 0.019;    // metres, in the middle of one
 var<private> gTuftAt: vec2f; var<private> gTuftX: vec2f; var<private> gTuftY: vec2f;   // where on that chart, and a metre along the scans' on it
 var<private> gTuftOn: f32 = 0.0;
 fn tuftFind(here: vec3f, away: f32) {

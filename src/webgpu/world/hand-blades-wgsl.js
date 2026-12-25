@@ -107,6 +107,7 @@ struct HandSkin {
   ripple: f32,      // how its veins turn the light across it
   along: f32,       // and along it
   dead: f32,
+  foot: f32,        // how much of it is the dry sheath at the ground
 }
 // base: the leaf's colour; pixel: how much of u and of t one spans
 fn handSkin(base: vec3f, u: f32, t: f32, number: f32, pixel: vec2f) -> HandSkin {
@@ -149,7 +150,7 @@ fn handSkin(base: vec3f, u: f32, t: f32, number: f32, pixel: vec2f) -> HandSkin 
   let even = mix(mix(vec3f(1.01, 1.10, 1.00), vec3f(1.02, 1.015, 1.12), warm), vec3f(1.0), max(silver, flower)); skin.colour *= even * mix(vec3f(1.0), vec3f(0.945, 0.985, 0.870), silver); skin.through *= even * mix(vec3f(1.0), vec3f(0.75, 0.82, 0.76), silver);
   // (no light comes through where they stand close, or up from the soil)
   let foot = smoothstep(-0.03, 0.15, t); let buried = (1.0 - smoothstep(0.02, 0.06 + 0.13 * c, t + 0.022 * sin(u * 4.0 + 50.0 * lot))) * (1.0 - flower);
-  skin.colour = mix(skin.colour, light * vec3f(1.95, 1.50, 0.92), 0.85 * buried); skin.colour *= mix(0.72, 1.0, foot); skin.through *= mix(0.18, 1.0, foot) * (1.0 - buried);
+  skin.colour = mix(skin.colour, max(light, 0.085) * vec3f(1.95, 1.50, 0.92), 0.85 * buried); skin.colour *= mix(0.72, 1.0, foot); skin.through *= mix(0.18, 1.0, foot) * (1.0 - buried); skin.foot = buried;
   skin.ripple = sin(x * 6.28318 * 4.5) * sign(u) * fine;
   skin.along = 0.0;
   skin.dead = dead;
@@ -264,6 +265,8 @@ export const HAND_FRAGMENT_WGSL = /* wgsl */`
     // (pale leaves light one another: the shade among straw is brown, not black)
     let straw = smoothstep(0.95, 1.35, in.vLeaf.r / max(in.vLeaf.g, 0.0001)); direct *= 1.0 - straw * (0.12 + 0.18 * (1.0 - high) * (1.0 - high));
     direct += mine * wet * (BOUNCE * (0.12 + 0.88 * high) * (0.30 + 0.70 * saturate(open))) * skin.colour * mix(in.vLeaf.rgb, vec3f(dot(in.vLeaf.rgb, vec3f(0.2126, 0.7152, 0.0722))), 0.35);
+    // (its foot stands in the light that the ground about it has)
+    direct = mix(direct, mine * wet * (high * (0.55 + 0.45 * shade)) * skin.colour * 1.15, 0.75 * skin.foot);
     // the wax on it: a streak of sun along the veins, and the sky where one looks along it
     let half_ = normalize(eye + sunWay); let gleam = pow(saturate(dot(seen, half_)), select(30.0, 70.0, broad)) * select(1.8, 3.4, broad) * (0.045 + 0.95 * pow(1.0 - saturate(dot(eye, half_)), 5.0)) * saturate(toSun);
     direct += mine * lit * gleam * (1.0 - 0.75 * skin.dead) * (1.0 + 2.0 * moisture);
@@ -272,6 +275,7 @@ export const HAND_FRAGMENT_WGSL = /* wgsl */`
     for (var i = 0u; i < lights.numHemisphereLights; i++) { here += getHemisphereLightIrradiance(lights.hemisphereLights[i], round); there += getHemisphereLightIrradiance(lights.hemisphereLights[i], normal); above += lights.hemisphereLights[i].skyColor; }
     var indirect = reflectedLight.indirectDiffuse * (here + 0.0001) / (there + 0.0001) * (skin.colour / max(in.vLeaf.rgb, vec3f(0.0001))) * mix(vec3f(0.80, 1.02, 0.66), vec3f(1.02, 1.01, 0.86), saturate(open));
     indirect += above * wood.sky * (RECIPROCAL_PI * saturate(open) * sky * (0.009 + 0.16 * graze * graze * graze * graze) * (1.0 - 0.6 * skin.dead));
+    indirect = mix(indirect, skin.colour * here * (RECIPROCAL_PI * 0.85), 0.75 * skin.foot);
     reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, beside + direct, show);
     reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, indirect, show);
   }
