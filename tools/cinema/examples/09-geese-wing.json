@@ -17,18 +17,20 @@
       "above": "plane",
       "relative": "flock",
       "look": "flock",
-      "sun": 11,
+      "sun": 14,
       "phase": "evening",
       "camera": [
         {
           "t": 0,
-          "pos": [-2.45, 0.18, 0.57],
-          "mm": 38
+          "pos": [-2.46, -0.13, 0.53],
+          "mm": 36,
+          "pitch": -2
         },
         {
           "t": 8,
-          "pos": [-2.57, 0.4, -0.23],
-          "mm": 40
+          "pos": [-2.54, 0.02, 0.08],
+          "mm": 37,
+          "pitch": -2
         }
       ],
       "flock": {
@@ -38,8 +40,9 @@
         "formation": "line",
         "seed": "wind",
         "start": [-50, 162, -168],
-        "heading": 6
-      }
+        "heading": 0
+      },
+      "clouds": false
     }
   ]
 }
