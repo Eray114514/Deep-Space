@@ -8,6 +8,7 @@ import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { FACES, PAGE } from '../../../landform/bare-page.js';
 import { BARE_LAYOUT, BARE_LOOKUP } from '../bare-lookup-wgsl.js';
 import { BarePages } from '../bare-pages.js';
+import { FAR_DUST_WGSL } from './far-dust-wgsl.js';
 import { TRACK_LAYOUT, TRACK_WGSL } from './track-wgsl.js';
 import { GRID_MORPH } from '../grid-morph.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
@@ -134,6 +135,7 @@ fn pits(g: BareGround, k: u32, share: f32) -> vec4f {
   return out;
 }
 
+${FAR_DUST_WGSL}
 // The place in cells of 2^k texels, counted from the page's own grid: nothing
 // repeats, and nothing moves with the eye. The shift is in texels.
 struct Spot { cell: vec2i, at: vec2f }
@@ -447,6 +449,8 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     // (a pixel is long and narrow on ground seen aslant: by its length alone the dust went smooth a few steps off)
     let spans = max(sqrt(length(px) * length(py)), 0.5 * footprint);
     let old = (1.0 - rock) * ground.weight; let star = starWay(vLocalPos); let sun = vec2f(dot(star, ground.du), dot(star, ground.dv)) / max(dot(up, star), 0.03);
+    // beyond some fifty metres it is as uneven as at one's feet, only the sizes are others
+    let beyond = farDust(ground, texel, spans, viewDist, key + 300, saturate(tone.z), i32(round(1.5707963 * U.uBarePage.y / texel))); loose += (ground.du * beyond.slope.x + ground.dv * beyond.slope.y) * old; base *= mix(1.0, beyond.shade, old); open *= mix(1.0, beyond.open, old);
     // ground turned over lately lies in paler patches among the darker, from a stone's throw down to a stride
     if (footprint < 9.0) {
       let a = grain(spot(ground, vec2i(5), vec2f(0.0)), key + 80).x - 0.5; let b = grain(spot(ground, vec2i(3), vec2f(3.1, 7.7)), key + 81).x - 0.5; let c = grain(spot(ground, vec2i(1), vec2f(5.3, 1.9)), key + 82).x - 0.5;
