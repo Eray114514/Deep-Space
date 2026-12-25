@@ -89,7 +89,7 @@ function countryAt(p,dir,h) {
   country.high=ramp(0.50,0.80,high);
   country.wet=(1-country.high)*(1-strand)*Math.max(ramp(0.62,0.98,moist+0.7*sway)*(1-ramp(0.05,0.20,tilt)),0.85*bank);
   country.dry=Math.max((1-ramp(-0.30,0.24,moist+0.4*sway))*(1-0.8*bank),0.5*ramp(0.16,0.46,tilt)*(1-country.high),0.85*strand);
-  country.grow=(1-rock)*(1-0.85*scree)*(1-0.5*cold)*(1-0.93*bar)*(1-0.6*strand);
+  country.grow=(1-rock)*(1-0.85*scree)*(1-0.5*cold)*(1-0.93*bar)*(1-0.35*strand)*(1-0.9*strand*strand);
   country.stock=(1-0.45*country.dry*country.dry-0.18*country.high)*(1-0.88*(1-ramp(-0.74,-0.42,moist)));
   return country;
 }

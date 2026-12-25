@@ -55,6 +55,7 @@ import { GroundTiles } from '../ground-tiles.js';
 import { GROUND_LOOKUP } from '../ground-pages-wgsl.js';
 import { LAND_COVER_WGSL, LAND_LAYOUT, MINERAL_COVER_WGSL, landColours } from './land-cover-wgsl.js';
 import { clearSkyWGSL, hazeOver, skyDust } from './clear-sky-wgsl.js';
+import { ASHORE } from '../../../landform/landform.js';
 import { SCAN_SCALES } from '../../../terrain-detail-frame.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { GRAVEL, PLOT_WGSL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
@@ -1339,7 +1340,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     var cragK = 0.0;             // bedrock that cragAt gives its shape
     if (U.uHasSea > 0.5 && hgt < U.uT0) {
 //#land
-      base = seaFloor(nd, normalize(vLocalNrm), U.uT0 - hgt, pixelMetres);
+      base = seaFloor(nd, normalize(vLocalNrm), U.uT0 - hgt, pixelMetres, saturate(ground.shore / ${ASHORE}.0) * step(ground.shore, 900.0) * (1.0 - smoothstep(4.0, 6.5, U.uT0 - hgt)));
 //#old
       let t = clamp(1.0 - (U.uT0 - hgt) / U.uSeaDepthSpan, 0.0, 1.0);
       base = U.uSeaC[0];
