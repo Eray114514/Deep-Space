@@ -117,6 +117,7 @@ try {
   // Simulated time runs behind the wall clock on a busy machine: wait for the
   // hull to be down on the cushion, then watch it hold there.
   await page.waitForFunction(() => NMS.terrainFollowState().keelClearance < 6, null, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => NMS._internals.nav.vel.length() > 34, null, { timeout: 45000 }).catch(() => {});
   const skim = await watchFlight(4000);
   await shot('01-skim');
   await page.keyboard.up('KeyC');
@@ -135,11 +136,10 @@ try {
   await shot('02-afloat-in-flight');
 
   // ---- L: a water landing ---------------------------------------------------
-  await page.waitForFunction(() => {
-    const prompt = document.getElementById('land-btn');
-    return !prompt.classList.contains('hidden') && prompt.textContent.includes('水面降落');
-  }, null, { timeout: 10000 }).catch(() => {});
-  check(await page.evaluate(() => document.getElementById('land-btn').textContent.includes('水面降落')),
+  // (the button over the ring shows for a few seconds only; the caption stays)
+  const offered = await page.waitForFunction(() => [...document.querySelectorAll('.hc, #land-btn')]
+    .some((el) => el.textContent.includes('水面降落')), null, { timeout: 20000 }).then(() => true, () => false);
+  check(offered,
     'the landing prompt offers a water landing');
   await page.keyboard.press('KeyL');
   await page.waitForFunction(() => NMS.state === 'landed', null, { timeout: 120000 }).catch(async () => {
