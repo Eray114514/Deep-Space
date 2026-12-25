@@ -17,36 +17,36 @@
       "above": "plane",
       "relative": "flock",
       "look": "flock",
-      "sun": 19,
+      "sun": 20,
       "phase": "morning",
       "camera": [
         {
           "t": 0,
-          "pos": [-8, 2.1, 7],
-          "pitch": -3,
-          "mm": 23
+          "pos": [-5.7, 1.35, 6.85],
+          "mm": 24,
+          "pitch": -2
         },
         {
           "t": 4,
-          "pos": [-7, 7.8, 11],
-          "pitch": -10,
-          "mm": 20
+          "pos": [-7, 6.5, 12],
+          "mm": 21,
+          "pitch": -10
         },
         {
           "t": 9,
-          "pos": [-2.7, 21, 18],
-          "pitch": -25,
-          "mm": 15
+          "pos": [-1.6, 18, 32.8],
+          "mm": 15.1,
+          "pitch": -32.7
         }
       ],
       "flock": {
         "species": "goose",
         "speed": 17.1,
-        "count": 17,
+        "count": 15,
         "formation": "uneven",
         "seed": "silver",
         "start": [308, 193, 201],
-        "heading": 216
+        "heading": 139
       }
     }
   ]
