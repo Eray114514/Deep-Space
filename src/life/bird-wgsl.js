@@ -28,7 +28,8 @@ fn segment(q: vec2f, a: vec2f, b: vec2f, c: vec2f, d: vec2f) -> vec2f {
   let spread = articulation.x;
   let support = articulation.y;
   let beat = flight.y*spread;
-  let bank = forward.w;
+  let bank = select(forward.w,0.0,forward.w>3.0);
+  let slope = select(vec2f(0.0),pair(forward.w-4.0)-vec2f(0.5),forward.w>3.0);
   let tag = detail.z;
   let side = sign(source.x);
   let extent = abs(source.x);
@@ -69,9 +70,12 @@ ${wingStroke}
     let foldedHock = hip+(axis*along+vec2f(-axis.y,axis.x)*rise)/d;
     let bend = mix(foldedHock,vec2f(foldedHock.x,plant.y-0.007),support*(1.0-smoothstep(0.0,0.043,abs(offsets.x)))*0.82);
     if (tag==23.0 || tag==24.0) {
-      let angle = -2.94*(1.0-support);
+      let angle = -2.94*(1.0-support)-slope.x*support;
       p = vec3f(p.x,plant+swivel(p.yz-heel,angle));
       n = vec3f(n.x,swivel(n.yz,angle));
+      let pivot = vec2f(0.037*side,plant.x);
+      p = vec3f(pivot+swivel(p.xy-pivot,slope.y*support),p.z);
+      n = vec3f(swivel(n.xy,slope.y*support),n.z);
       p.x *= 0.66+0.34*support;
     } else {
       let upper = tag!=22.0;
