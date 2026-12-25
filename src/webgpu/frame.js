@@ -20,6 +20,7 @@ import { WebGPUFramePacer } from './frame-pacer.js';
 import { renderWithStableCulling, WorldForegroundPass } from './world/foreground.js';
 import { makeSubmergedBackground } from './world/submerged-background.js';
 import { prewarmLandSky } from './world/land-sky.js';
+import { prewarmSeaWaves } from './world/sea-waves.js';
 
 /* ------------------------------------------------------------ inert passes */
 
@@ -532,7 +533,8 @@ export class WebGPUFramePipeline {
     await Promise.all([this.post?.cloud?.prewarm(), this.post?.atmosphere?.prewarm(), this.indirectLight?.prewarm?.(),
       LOOK.mist && this.post?.mist?.prewarm(),
       this.post?.voyage.shell && this.post.voyage.prewarm(),
-      (LOOK.landsky || LOOK.mist) && prewarmLandSky(this.renderer.backend.device)]);
+      (LOOK.landsky || LOOK.mist) && prewarmLandSky(this.renderer.backend.device),
+      LOOK.sea && prewarmSeaWaves(this.renderer.backend.device)]);
   }
 
   submitFrame(work) {

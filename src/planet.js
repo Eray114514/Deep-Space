@@ -13,6 +13,7 @@ import { makeRng, strHash32 } from './rng.js';
 import { createOceanClimate, sampleOceanClimate, placeOceanTidalEvent, oceanVisualPalette } from './ocean-climate.js';
 import { oceanSeconds } from './ocean-clock.js';
 import { createOceanSurface, sampleOceanSurface } from './ocean-surface.js';
+import { SeaRings } from './sea-rings.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { TerrainSimplex } from './terrain-noise.js';
 import { TerrainHeightField } from './terrain-height-field.js';
@@ -986,6 +987,7 @@ export class Planet extends TerrainHeightField {
       });
       if (this.liquid === 'water' || this.liquid === 'toxic') {
         this.nearWaterPatch = new NearWaterPatch(this, mat);
+        this.seaRings = new SeaRings(this, mat, this.nearWaterPatch);
       }
     }
 
@@ -1648,7 +1650,15 @@ export class Planet extends TerrainHeightField {
   }
 
   sampleWaterSurface(localPosition, hours = this.weatherHours, options) {
-    return this.oceanSurface ? sampleOceanSurface(this.oceanSurface, localPosition, hours, options) : null;
+    if (!this.oceanSurface) return null;
+    const sample = sampleOceanSurface(this.oceanSurface, localPosition, hours, options);
+    // What the wind raises over the swell only the graphics card knows
+    const lift = sample.depth > 0 && hours === this.weatherHours ? this.liquidMat?.userData.seaLift?.(localPosition, sample.depth) ?? 0 : 0;
+    if (lift) {
+      sample.height += lift; sample.waveHeight += lift; sample.surfaceRadius += lift; sample.clearance -= lift;
+      sample.waterDepth = Math.max(0, sample.depth + sample.height);
+    }
+    return sample;
   }
 
   setWeatherFixture(name = null) {
@@ -1963,6 +1973,7 @@ export class Planet extends TerrainHeightField {
         if(buildBudget&&focused)buildBudget.run('water',patch.preferredBudget(camLocal.length()-this.seaRadius,dt),
           budget=>patch.update(camLocal,focused,dt,budget));
         else patch.update(camLocal,focused,dt,buildBudget?0:null);
+        this.seaRings.update(camLocal,focused,dt);
       }
       const waterShader = this.liquidMat?.userData.shader;
       if (waterShader?.uniforms.uCameraLocal) {
@@ -2199,7 +2210,7 @@ export class Planet extends TerrainHeightField {
     this.terrainMaterial.userData.wgslWorld?.ground?.dispose();
     this.lod.dispose();
     if (this.waterLod) this.waterLod.dispose();
-    this.nearWaterPatch?.dispose();
+    this.nearWaterPatch?.dispose(); this.seaRings?.dispose();
     this.liquidMat?.userData?.waterInteractionTexture?.dispose?.();
     this.liquidMat?.dispose();
     this.waterUnderlayMaterial?.dispose();

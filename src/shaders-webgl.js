@@ -63,6 +63,30 @@ export function sampleDetailCPU(u, v, ch) {
   return ((a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy) / 255;
 }
 
+// White water that has lost its air is a net: the last of it stands between holes
+// that have grown into each other. Four sizes of hole, bent by the larger ones.
+function foamLace(S) {
+  const rng = makeRng('detail:lace'), out = new Uint8ClampedArray(S * S), sum = new Float32Array(S * S);
+  for (const [cells, weight] of [[9, 0.42], [21, 0.32], [47, 0.17], [97, 0.09]]) {
+    const at = new Float32Array(cells * cells * 2).map(() => rng());
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const a = x / S * Math.PI * 2, b = y / S * Math.PI * 2;
+      const u = x / S * cells + 0.42 * Math.sin(3 * b + 1.7 * Math.sin(2 * a)) + 0.2 * Math.sin(7 * a + 5 * b), v = y / S * cells + 0.42 * Math.sin(2 * a + 1.3 * Math.sin(3 * b)) + 0.2 * Math.sin(8 * b - 4 * a);
+      const i = Math.floor(u), j = Math.floor(v); let near = 9, next = 9;
+      for (let q = -1; q <= 1; q++) for (let p = -1; p <= 1; p++) {
+        const n = ((j + q + cells) % cells * cells + (i + p + cells) % cells) * 2, d = Math.hypot(i + p + at[n] - u, j + q + at[n + 1] - v);
+        if (d < near) { next = near; near = d; } else if (d < next) next = d;
+      }
+      sum[y * S + x] += weight * (1 - Math.min(1, (next - near) * 1.9)) ** 1.6;
+    }
+  }
+  // as shares of the whole: so much of the lace is over half as has half its foam
+  const order = Float32Array.from(sum).sort();
+  const rank = (z) => { let lo = 0, hi = order.length; while (lo < hi) { const m = lo + hi >> 1; if (order[m] < z) lo = m + 1; else hi = m; } return lo / order.length; };
+  for (let i = 0; i < sum.length; i++) out[i] = 255 * rank(sum[i]);
+  return out;
+}
+
 export function detailTexture() {
   if (_detailTex || typeof document === 'undefined') return _detailTex;
   const S = DETAIL_SIZE;
@@ -72,6 +96,7 @@ export function detailTexture() {
   const img = ctx.createImageData(S, S);
   const n1 = new Simplex(makeRng('detail:1'));
   const n2 = new Simplex(makeRng('detail:2'));
+  const lace = foamLace(S);
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
       // tileable via toroidal mapping
@@ -82,7 +107,7 @@ export function detailTexture() {
       const k = (y * S + x) * 4;
       img.data[k] = (v1 * 0.5 + 0.5) * 255;
       img.data[k + 1] = (v2 * 0.5 + 0.5) * 255;
-      img.data[k + 2] = 128;
+      img.data[k + 2] = lace[y * S + x];
       img.data[k + 3] = 255;
     }
   }
@@ -1240,6 +1265,7 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
   material.userData.oceanWaveField = oceanField;
   material.userData.oceanTidalField = tidalField;
   material.userData.oceanSamplingAnchor = oceanFrame.anchor;
+  material.userData.oceanEye = oceanFrame.view.origin;
   material.userData.syncOceanField = () => {
     // Incident waves are independent of asynchronous patch publication.
     const center = oceanFrame.view.origin;
