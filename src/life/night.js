@@ -28,14 +28,18 @@ const aurora = field + oval + /* wgsl */`
 @vertex fn vs(@location(0) p:vec3f)->Out {
   let t=U.phase.y;
   let lon=p.x;
-  let a=lon*45.0-0.72*t+U.phase.z;
-  let h=0.88+p.y*1.72+0.084*p.z+0.048*sin(a);
-  let fold=0.0044*sin(a*1.1+sin(1.04*a+t)*1.18)+0.00063*sin(lon*146.0+2.7*t);
-  let lat=curtainLatitude(lon,U.phase)+p.z*0.063+fold+0.009*p.y;
+  // Use integral longitudinal harmonics so both vertices of the
+  // antimeridian seam agree in position, luminance and motion.
+  let a=lon*29.0-0.72*t+U.phase.z+p.z*1.72;
+  let h=0.92+p.y*1.99+0.111*p.z+0.035*sin(a);
+  let fold=0.0031*sin(a+sin(a+t)*1.18)+0.00052*sin(lon*146.0+2.7*t);
+  let latitude=curtainLatitude(lon,U.phase);
+  let lat=mix(latitude,1.177,0.36)+p.z*0.046+fold+0.005*p.y;
   let unit=vec3f(cos(lat)*cos(lon),sign(U.eye.y)*sin(lat),cos(lat)*sin(lon));
   let delta=unit*(U.eye.w+h)-U.eye.xyz;
   let dir=normalize(delta);
-  let fade=smoothstep(-0.02,0.12,dot(dir,normalize(U.eye.xyz)))*(1.0-smoothstep(5.2,10.2,length(delta)));
+  let fade=smoothstep(0.003,0.19,dot(dir,normalize(U.eye.xyz)))
+    *(1.0-smoothstep(4.9,11.8,length(delta)))*exp(-0.62*p.z);
   var o:Out;
   o.clip=projectSky(dir);
   o.p=vec4f(lon,p.y,p.z,fade);
@@ -47,16 +51,18 @@ const aurora = field + oval + /* wgsl */`
   let k=i.p.z;
   let t=U.phase.y;
   let a=lon*84.0+0.38*t+k*2.76+U.phase.z+0.24*v;
-  let w=a*2.8+1.7*sin(a-t)+0.85*sin(a*4.1+t);
+  let w=lon*235.0+0.85*t+1.7*sin(a-t)+0.51*sin(4.0*a+t)+0.28*v;
   let width=fwidth(w);
   let shafts=0.73+0.16*sin(w*4.0+0.7*sin(w))*(1.0-smoothstep(0.18,0.8,width))
     +0.11*cos(w*11.0+2.2*sin(w*3.6))*(1.0-smoothstep(0.07,0.32,width));
-  let rays=(0.83+0.17*sin(w))*shafts*(1.0-smoothstep(0.35,1.9,width));
-  let density=0.14+0.86*smoothstep(-0.62,0.86,0.61*sin(a*0.32+t)+0.41*sin(a-t)+0.25*cos(2.17*a));
-  let base=0.132+0.019*sin(a*2.0);
-  let glow=smoothstep(0.0,base,v)*exp(-5.6*abs(v-base))*(1.0-smoothstep(0.55,0.9,v));
+  // Preserve the diffuse arc when the camera cannot resolve the rays.
+  let rays=mix((0.83+0.17*sin(w))*shafts,0.58,smoothstep(0.4,1.96,width));
+  let density=0.51+0.49*smoothstep(-0.84,0.93,0.60*sin(9.0*lon+t+k)
+    +0.45*sin(27.0*lon-t+k*2.0)+0.28*cos(a));
+  let base=0.111+0.011*sin(a*2.0);
+  let glow=smoothstep(0.0,base,v)*exp(-7.3*abs(v-base))*(1.0-smoothstep(0.55,0.9,v));
   let high=smoothstep(0.13,0.47,v)*(1.0-smoothstep(0.47,1.0,v));
-  let light=vec3f(0.03,0.212,0.109)*glow+vec3f(0.045,0.012,0.026)*high;
+  let light=vec3f(0.041,0.243,0.149)*glow+vec3f(0.037,0.012,0.033)*high;
   return vec4f(light*rays*density*U.phase.x*i.p.w,0.0);
 }
 `;
@@ -82,7 +88,7 @@ const meteor = field + /* wgsl */`
 
 function curtains() {
   const pos=[], idx=[];
-  for (let k=0;k<2;k++) for (let i=0;i<=2048;i++) {
+  for (let k=0;k<3;k++) for (let i=0;i<=2048;i++) {
     const n=pos.length/3, a=tau*(i/2048-0.5);
     pos.push(a,0,k,a,1,k);
     if (i) idx.push(n-2,n-1,n,n-1,n+1,n);
@@ -122,7 +128,8 @@ export class Night {
       const polar=ramp(0.797,0.911,abs(up.y));
       const phase=hashFloat(this.seed)*tau;
       const activity=0.51+0.28*sin(0.014*t+phase)+0.2*sin(0.039*t+phase);
-      const power=polar*activity*dark;
+      const clear=1-ramp(0.48,0.87,f.weather.coverage??0);
+      const power=polar*activity*dark*clear;
       if (power>0.004) {
         this.curtain.visible=true;
         this.uniforms.eye.value.set(eye.x,eye.y,eye.z,p.R).multiplyScalar(1e-5);

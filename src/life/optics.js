@@ -44,6 +44,11 @@ struct Ray {
   r.clip=U.project*vec4f(dir*U.distance[kind],1.0);
   return r;
 }
+fn showerMask(c:vec4f)->f32 {
+  let deck=select(0.0,1.0-c.a,c.a>=0.0);
+  let luma=dot(c.rgb,vec3f(0.2126,0.7152,0.0722))/max(0.17,deck);
+  return smoothstep(0.17,0.76,deck)*(1.0-smoothstep(0.17,0.56,luma));
+}
 fn gaussian(x:f32)->f32 {return exp(-x*x);}
 fn spectrum(x:f32)->vec3f {
   let d=(vec3f(x)-vec3f(0.91,0.5,0.15))/vec3f(0.32,0.37,0.36);
@@ -61,19 +66,36 @@ fn spectrum(x:f32)->vec3f {
   let streak=0.82+0.12*sin(16.0*x+9.0*y+U.star.w)+0.06*cos(49.0*x-28.0*y+0.71*U.star.w);
   let uv=i.clip.xy/vec2f(textureDimensions(terrain))-U.jitter.xy;
   let size=vec2i(textureDimensions(clouds));
-  let trans=textureLoad(clouds,clamp(vec2i(uv*vec2f(size)),vec2i(0),size-1),0).a;
+  let pixel=clamp(vec2i(uv*vec2f(size)),vec2i(0),size-1);
+  let current=textureLoad(clouds,pixel,0);
+  let trans=current.a;
   // A masked sample has negative alpha. There is no scattering surface there.
   let deck=select(0.0,1.0-trans,trans>=0.0);
   var light=vec3f(0.0);
   var shade=0.0;
   if(i.kind==0u){
     let f=(d-40.42)/1.93;
-    let g=(53.76-d)/3.36;
+    // The local rain report alone cannot place a shower behind a bow.
+    // Use the resolved cloud along this ray. Its RGB is premultiplied by
+    // extinction. Reject clear holes and sunlit cloud tops, even in a fixture.
+    if(deck<=0.17){discard;}
+    let strength=showerMask(current);
+    if(strength<0.001){discard;}
+    // Fade as the ray approaches the edge of a bank, without carrying
+    // colour into holes in the cloud mask or across a foreground ridge.
+    var support=0.0;
+    for(var k=0;k<8;k++){
+      let a=f32(k)*2.399963;
+      let delta=vec2i(vec2f(cos(a),sin(a))*f32(size.y)*(0.008+0.006*f32(k)));
+      support+=showerMask(textureLoad(clouds,clamp(pixel+delta,vec2i(0),size-1),0));
+    }
+    let rain=strength*smoothstep(0.33,0.92,support*0.125);
+    let g=(53.24-d)/2.67;
     let primary=spectrum(f)+0.33*spectrum(f+0.39)+vec3f(0.22)*smoothstep(35.0,40.5,d)*(1.0-smoothstep(40.0,42.0,d));
-    let secondary=0.21*spectrum(g);
+    let secondary=0.083*spectrum(g);
     let shower=0.67+0.33*smoothstep(-1.0,1.0,sin(5.2*x-3.1*y+U.star.w)+0.4*cos(11.0*x+U.star.w));
-    light=day*streak*shower*(primary+secondary)*0.117;
-    shade=day*shower*0.101*smoothstep(42.08,42.92,d)*(1.0-smoothstep(50.05,50.9,d));
+    light=rain*day*streak*shower*(primary+secondary)*0.086;
+    shade=rain*day*shower*0.068*smoothstep(42.08,42.92,d)*(1.0-smoothstep(50.05,50.9,d));
   } else if(i.kind==1u){
     let rim=vec3f(0.68,0.79,0.91)*gaussian((d-22.66)/1.13)+vec3f(0.69,0.31,0.12)*gaussian((d-21.94)/0.48);
     let ice=0.54+0.46*smoothstep(0.0,1.0,0.55+0.37*sin(x*11.3-y*4.8+U.star.w)+0.27*cos(y*18.2+x*7.9));
@@ -134,8 +156,9 @@ export class Optics {
       const path = w.fixture ? w : towards(base+depth*0.32);
       const direct = star*(1-ramp(0.55,0.94,path.coverage??cover))*(1-ramp(0.28,0.87,path.fog||0));
       if (r && see(-facing,0.61,0.98)) {
-        const rain = w.fixture || !sample ? 1 : ramp(0.54,0.79,sample.cover);
-        bow = direct*r*rain*(1-ramp(base-160,base+150,h));
+        // The observer can be standing just outside the cloud shadow.
+        // Test the actual background in fs, not the cover above the camera.
+        bow = direct*r*(1-ramp(base-160,base+150,h));
       }
       if (halo && direct>0.001 && see(facing,0.3,0.62)) {
         const ice = w.fixture ? w : towards(ceiling+0.41*depth);
