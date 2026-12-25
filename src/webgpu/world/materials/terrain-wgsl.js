@@ -1264,6 +1264,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
 }
 //#old
 //#end
+override distantLand: bool = false;
 @diagnostic(off, derivative_uniformity)
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
   vViewPosition = in.vViewPosition;
@@ -2203,7 +2204,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
 //#end
     var contactShade = 0.0;
     var talus = 0.0;
-    if (viewDist < 480.0 && dot(U.uScrubU.xyz, U.uScrubU.xyz) > 0.0) {
+    if (!distantLand && viewDist < 480.0 && dot(U.uScrubU.xyz, U.uScrubU.xyz) > 0.0) {
       let here = vec4f(terrainDetailPosition(), 1.0);
       let uv = vec2f(dot(here, U.uScrubU), dot(here, U.uScrubV));
       let tileDist = abs(uv - 0.5);
@@ -2231,7 +2232,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     }
     var sward = 0.0;
     var pastureCover = 0.0;
-    if (nearK > 0.001 || farK > 0.001) {
+    if (!distantLand && (nearK > 0.001 || farK > 0.001)) {
       let underwater = U.uHasSea > 0.5 && hgt < U.uT0;
 //#land
       let rockW = mix(cover.rock, 0.24 + patchGrain*0.49, .56*talus);
@@ -2807,7 +2808,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     // Occlusion at the actual tuft crowns survives beyond sun shadow
     // resolution. A drawn camera's local origin keeps this centimetre
     // chart locked to the soil even on million-metre planets.
-    if (viewDist < 7.8 && dot(U.uFloorU.xyz, U.uFloorU.xyz) > 0.0) {
+    if (!distantLand && viewDist < 7.8 && dot(U.uFloorU.xyz, U.uFloorU.xyz) > 0.0) {
       let here = vec4f(terrainDetailPosition(), 1.0);
       let uv = vec2f(dot(here, U.uFloorU), dot(here, U.uFloorV));
       let contact = textureSampleLevel(uFloorContact, uFloorContactSampler, uv, 0.0).r;
@@ -3409,6 +3410,9 @@ export function portTerrainMaterial(material, planet) {
     },
     terrainCaster: true,
     depthFirst: 'groundDepth',
+    // Both scan weights vanish beyond this distance. Other worlds use
+    // different transitions and keep the regular fragment program.
+    distantLand: land ? 4200 : 0,
     gridShadowViewOnly: true,
     cascadeInvariant: true,
     code: !land ? terrainWGSL : planet.pal.mineral ? mineralWGSL : landWGSL,

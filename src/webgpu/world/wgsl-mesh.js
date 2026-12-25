@@ -231,6 +231,7 @@ const _mv = new THREE.Matrix4();
 const _n = new THREE.Matrix3();
 const _projView = new THREE.Matrix4();
 const _frustum = new THREE.Frustum();
+const _landBounds = new THREE.Sphere();
 const _v = new THREE.Vector3();
 
 function uniformScratch(size) {
@@ -1030,13 +1031,18 @@ export class WgslWorldRenderer {
       fragment: { module, entryPoint: desc.depthFirst,
         targets: descriptor.fragment.targets.map(({ format }) => ({ format, writeMask: 0 })) } } : null;
     if (prepass || ahead) this.depthVariants ??= new WeakMap();
+    const terrainVariants = (depth) => {
+      const variants = { depth };
+      if (desc.distantLand) variants.distant = descriptor;
+      return variants;
+    };
     if (required) {
       entry.pipeline = this.device.createRenderPipeline(descriptor);
       if (prepass) this.depthVariants.set(entry.pipeline, {
         depth: this.device.createRenderPipeline(prepass),
         shade: this.device.createRenderPipeline(covered),
       });
-      else if (ahead) this.depthVariants.set(entry.pipeline, { depth: this.device.createRenderPipeline(ahead) });
+      else if (ahead) this.depthVariants.set(entry.pipeline, terrainVariants(this.device.createRenderPipeline(ahead)));
       return entry.pipeline;
     }
     const compile = this.device.createRenderPipelineAsync(descriptor);
@@ -1047,7 +1053,7 @@ export class WgslWorldRenderer {
           return pipeline;
         })
       : ahead ? Promise.all([compile, this.device.createRenderPipelineAsync(ahead)]).then(([pipeline, depth]) => {
-          this.depthVariants.set(pipeline, { depth });
+          this.depthVariants.set(pipeline, terrainVariants(depth));
           return pipeline;
         })
       : compile).then(pipeline => entry.pipeline ??= pipeline);
@@ -1136,6 +1142,30 @@ export class WgslWorldRenderer {
       }
     });
     return Promise.all(pending);
+  }
+
+  // Use only where every vertex is past the last scan transition. The
+  // sphere already includes morphs and skirts. Allow for the lifted
+  // forest (at most 64 m), the landing pad and rounding at the limb.
+  distantPipeline(own, mesh, camera, desc) {
+    const variants = this.depthVariants?.get(own);
+    if ((!variants?.distant && !variants?.far) || !mesh.geometry.boundingSphere) return own;
+    const sphere = _landBounds.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
+    const margin = 128 + Math.abs(desc.uniforms.uLandingPad.value.w);
+    if (sphere.center.applyMatrix4(camera.matrixWorldInverse).length() <=
+        desc.distantLand + sphere.radius + margin * mesh.matrixWorld.getMaxScaleOnAxis()) return own;
+    if (variants.distant) {
+      // Do not block a flight or add another program to startup warmup.
+      // While compiling, shade this tile with the complete original.
+      const source = variants.distant;
+      variants.distant = null;
+      const fragment = { ...source.fragment, constants: { ...source.fragment.constants, distantLand: 1 } };
+      this.device.createRenderPipelineAsync({ ...source, fragment }).then(
+        pipeline => { variants.far = pipeline; },
+        error => console.warn('Distant terrain unavailable', error),
+      );
+    }
+    return variants.far || own;
   }
 
   drawState(mesh, state, desc, group = null, temporal, camera) {
@@ -1915,7 +1945,8 @@ export class WgslWorldRenderer {
         : this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
           instanced, layout, depthTexture.sampleCount, clipDepth, split ? DOUBLE_DRAW[0] : undefined, frontFace);
       if (grid && !shared && own) gridDraw = { material, state, kind, key: layout.key, pipeline: own };
-      const first = ahead ? this.depthVariants?.get(own)?.depth : own;
+      const first = ahead ? this.depthVariants?.get(own)?.depth
+        : grid && desc.distantLand ? this.distantPipeline(own, mesh, camera, desc) : own;
       const second = split ? this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
         instanced, layout, depthTexture.sampleCount, clipDepth, DOUBLE_DRAW[1], frontFace) : null;
       const objectGroup = streamMask
