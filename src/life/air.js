@@ -17,7 +17,7 @@ function plant(p,s) {
 // the streaks attached to the slope instead of projecting into the hillside.
 function ridge(p,s) {
   if (s.shore<2 || s.wet || s.steep>0.83) return;
-  const snow = p.type==='ice' || p.snowWeightAt(s.axis,s.h)>0.44;
+  const snow = p.type==='ice' || p.snowWeightAt(s.axis,s.h)>0.77;
   if (snow ? s.h<420 : !(p.type==='desert' || s.moisture< -0.52)) return;
   const biome = p.biomeAt(s.axis,s.h,s.moisture);
   if (!(snow ? biome==='ice'||biome==='snow' : biome==='sand')) return;
@@ -26,6 +26,15 @@ function ridge(p,s) {
   const e=height(s.east,span), w=height(s.east,-span), n=height(s.north,span), b=height(s.north,-span);
   const relief = s.h-0.5*min(e+w,n+b);
   if (relief < span*0.012) return;
+  // A crest is wider than its centre sample. Check the footprint out
+  // past the release point in both wind directions and reject bare slopes.
+  for (const [axis,d,h] of [[s.east,span,e],[s.east,-span,w],[s.north,span,n],[s.north,-span,b]]) {
+    q.copy(s.axis).multiplyScalar(p.R).addScaledVector(axis,d).normalize();
+    if (h<p.seaLevel+2 || abs(h-s.h)>span*0.52) return;
+    if (snow && p.type!=='ice' && p.snowWeightAt(q,h)<0.68) return;
+    const ground = p.biomeAt(q,h,p.landMoisture(q));
+    if (snow ? ground!=='ice' && ground!=='snow' : ground!=='sand') return;
+  }
   s.strength = ramp(0.012,0.077,relief/span);
   s.normal = s.axis.clone().addScaledVector(s.east,(w-e)/(2*span)).addScaledVector(s.north,(b-n)/(2*span)).normalize();
   s.snow = snow;
@@ -83,8 +92,10 @@ fn turbulence(p:vec2f)->f32 {
     let z=i.optical.z;
     let p=vec2f(2.8*x-z,3.8*y+z*0.23);
     let n=turbulence(p)+0.55*turbulence(p*2.7)+0.28*turbulence(p*6.9);
-    let h=y+0.26-0.24*x-0.19*n;
-    a*=max(0.0,1.0-x*x)*exp(-7.3*h*h)*smoothstep(0.25,1.54,n);
+    let h=y+0.23-0.21*x-0.18*n;
+    let r2=x*x+0.77*y*y;
+    let edge=(1.0-smoothstep(0.24,0.98,r2))*(1.0-smoothstep(0.46,0.96,abs(y)));
+    a*=edge*exp(-8.2*h*h)*smoothstep(0.25,1.54,n);
   }
   return vec4f(applyFog(c*light*RECIPROCAL_PI,i.eye.z)*a,a);
 }
@@ -149,12 +160,12 @@ export class Air {
           const u = phase+j*2.38;
           const age = (f.t*(0.23+0.024*sin(u))+u)%1;
           const scale = (snow?7.2:5.5)*(0.58+gust*0.7);
-          pos.subVectors(root,f.eye).addScaledVector(tangent,scale*(age*1.54-0.18))
-            .addScaledVector(cross,3.8*sin(u)+age*cos(u)*1.3).addScaledVector(normal,(snow?1.84:0.48)*(0.42+age));
+          pos.subVectors(root,f.eye).addScaledVector(tangent,scale*(age*1.03-0.23))
+            .addScaledVector(cross,2.4*sin(u)+age*cos(u)*0.96).addScaledVector(normal,(snow?1.14:0.29)*(0.38+age));
           lift.copy(normal).addScaledVector(cross,sin(u*2.39)*1.3);
           const d = pos.length();
           const opacity = s.strength*gust*ramp(scale*1.46,scale*2.15,d)*ramp(0,0.21,age)*(1-ramp(0.53,1,age))*(1-ramp(63,89,d));
-          this.draw.emit(pos,scale,tangent,snow?0.336:0.158,lift,opacity*0.39,2,0.51,age*3+u,0,
+          this.draw.emit(pos,scale,tangent,snow?0.336:0.158,lift,opacity*0.26,2,0.51,age*3+u,0,
             snow?0.8:0.73,snow?0.86:0.485,snow?0.92:0.236);
         }
       }
