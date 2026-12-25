@@ -21,6 +21,13 @@ for (const fixed of [0, 3, 10, 19]) {
   assert.equal(mesh.packed.length, (stride - fixed) * count + fixed);
   const stream = new SurfaceStream(structuredClone(mesh));
   const field = stream.field(3, 1);
+    const source = new Float32Array(bits.buffer, bits.byteOffset, bits.length);
+    for (const i of [0, 1, count - 1]) {
+      assert.equal(field.getX(i), source[i * stride + 1]);
+      assert.equal(field.getY(i), source[i * stride + 2]);
+      assert.equal(field.getZ(i), source[i * stride + 3]);
+    }
+    assert.ok(stream.surfaceColumns);
   assert.equal(vertexField(field, { type: 'float', width: 3 }, 2048).arrayStride, stride * 4);
   const scratch = new Uint32Array(bits.length);
   for (let i = 0; i < 2; i++) {
@@ -32,6 +39,8 @@ for (const fixed of [0, 3, 10, 19]) {
   assert.deepEqual(new Uint32Array(retained.buffer), bits);
   assert.equal(stream.surfaceColumns, null);
   assert.equal(field.array, retained);
+    field.setX(0, 7);
+    assert.equal(field.getX(0), 7);
 }
 
 // The compact representation must give exactly the same 32-bit endpoints
