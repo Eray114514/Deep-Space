@@ -13,7 +13,7 @@ const QUARTER = Math.PI / 2, TAU = Math.PI * 2;
 // One crater's record.
 const REACH2 = 3, INVERSE = 4, ACROSS = 5, ALONG = 8, AGE = 11, WORN = 12, RADIUS = 13, KEY = 14, OUTLINE = 15,
   FORM = 21, FOOT = 22, DEEP = 23, RIM = 24, PEAK = 25, LIT = 26, RANK = 27, EXTENT = 28, PLAIN = 29, STRIDE = 30;
-const SPLIT = 2, MOST = 14, SLOTS = 64;
+const SPLIT = 2, MOST = 14, SLOTS = 64, STREAK = 7;
 const REACH = 0.70;                               // cells a site may reach and still be found in the ring around its own
 const PILE = 96;                                  // the most events at one point
 // The point being worked on. Numbers cross between the functions below in
@@ -42,6 +42,7 @@ export class Craters {
       wear: 1,             // how fast craters soften
       keen: 1,             // 2 lets in craters half as many samples wide, for pictures
       dark: 0.5, bright: 1.75, // brightness of lava and of fresh ejecta
+      lunar: false,        // no air at all: nothing but impacts has worn the ground, or darkened it
       complexD: clamp(2600 / gravity, 3200, 17000), // diameter where bowls give way to terraces
       ...options,
     };
@@ -68,11 +69,13 @@ export class Craters {
     this.near = [q * Math.cos(a), z, q * Math.sin(a)];
     this.basins = this.layBasins(rng);
     this.heroes = this.layHeroes(rng);
+    this.streaks = o.lunar ? this.heroes.map((b) => this.layStreaks(b)) : null;
     const list = () => new Float64Array(PILE);
     this.sum = new Float64Array(this.layers.length + 3); this.order = new Int32Array(PILE); this.rank = new Int32Array(PILE);
     this.when = list(); this.high = list(); this.wipe = list(); this.veil = list(); this.tint = list(); this.stain = list(); this.bare = list();
     this.late = new Float64Array(this.sum.length); this.early = new Float64Array(this.sum.length); this.whole = true; this.sure = 9;
     this.under = null;                            // relief already there, by scale as rankOf() counts it, for craters to cut
+    this.deep = Math.floor(Math.log2(this.widest * size / 7000));   // rank of craters that go through the lava
     this.at = {}; this.low = 0; this.tide = -1e9; this.dry = !(o.mare > 0);
     if (!this.dry) this.tide = o.tide ?? this.findTide();
   }
@@ -84,13 +87,22 @@ export class Craters {
     return { k, n, most, reach, salt, young, f: 1 / (0.8 * this.options.keen * most), keys: new Float64Array(SLOTS).fill(-1), counts: new Uint8Array(SLOTS), data: new Float64Array(SLOTS * MOST * STRIDE) };
   }
 
+  // How worn a crater is where only later impacts wear it. Small ones pass
+  // through every state on their way out, and few are caught sharp. Of the large
+  // a tenth came after the lava and stand as they fell; the rest are the older
+  // the softer, down to rings one hardly makes out.
+  wornBy(v, big, h2) {
+    const small = clamp(1.04 * Math.sqrt(v) - 0.02), young = 1 - this.options.old, q = (v - young) / (1 - young);
+    return clamp(mix(small, v < young ? 0.05 + 0.22 * v / young : 0.34 + 0.58 * Math.pow(q, 0.8) + 0.24 * (unit(h2, 20) - 0.5), big), 0, 0.97);
+  }
+
   // The age, size and make of one crater; `v` places it within its span of life.
   fill(a, w, x, y, z, rad, reach, k, v, h, h2, young) {
     const o = this.options, D = 2 * rad * this.R, big = smooth(0.5 * o.steady, 5 * o.steady, D);
     const life = Math.min(1, Math.pow(D / o.steady, 1.5));
     const lean = mix(1, Math.log(o.mareAge) / Math.log(Math.max(0.01, 1 - o.old)), big);
     const age = young ? 0.09 * v * life : life * Math.pow(v, lean);
-    const worn = young ? 0.05 * v : clamp(o.wear * mix(1 - (1 - v) ** 2, 0.28 * age + age ** 7 * (0.22 + 0.42 * unit(h2, 20)), big), 0, 1);
+    const worn = young ? 0.05 * v : o.lunar ? this.wornBy(v, big, h2) : clamp(o.wear * mix(1 - (1 - v) ** 2, 0.28 * age + age ** 7 * (0.22 + 0.42 * unit(h2, 20)), big), 0, 1);
     // its frame, turned at random
     let ex = unit(h2) - 0.5, ey = unit(h2, 10) - 0.5, ez = unit(h2, 20) - 0.5, d = ex * x + ey * y + ez * z;
     ex -= d * x; ey -= d * y; ez -= d * z; let q = Math.sqrt(ex * ex + ey * ey + ez * ez);
@@ -110,9 +122,9 @@ export class Craters {
     a[w + OUTLINE + 2] = 0.022 * Math.cos(turn * 7.3); a[w + OUTLINE + 3] = 0.022 * Math.sin(turn * 7.3);
     a[w + OUTLINE + 4] = corner * Math.cos(turn * 3.1); a[w + OUTLINE + 5] = corner * Math.sin(turn * 3.1);
     a[w + FORM] = form; a[w + FOOT] = clamp(0.1 + 0.40 * Math.pow(grow, 0.22), 0.3, 0.74);
-    a[w + DEEP] = (total - rim) * (1 - mix(0.82, 0.4, big) * worn); a[w + RIM] = rim * (1 - mix(0.85, 0.5, big) * worn);
-    a[w + PEAK] = form * total * 0.42 * smooth(1.1, 2.8, grow) * (0.7 + 0.5 * unit(h, 8)) * (1 - 0.4 * worn);
-    a[w + LIT] = young ? 1 - 0.6 * v : D < 400 ? smooth(0.04, 0, v) * 0.35 : 0; a[w + RANK] = k;
+    a[w + DEEP] = (total - rim) * (1 - mix(0.82, o.lunar ? 0.62 : 0.4, big) * worn); a[w + RIM] = rim * (1 - mix(0.85, o.lunar ? 0.82 : 0.5, big) * worn);
+    a[w + PEAK] = form * total * 0.42 * smooth(1.1, 2.8, grow) * (0.7 + 0.5 * unit(h, 8)) * (1 - (o.lunar ? 0.75 : 0.4) * worn);
+    a[w + LIT] = young ? 1 - 0.6 * v : o.lunar ? 0.62 * smooth(0.10, 0, v) * smooth(9000, 2500, D) : D < 400 ? smooth(0.04, 0, v) * 0.35 : 0; a[w + RANK] = k;
     a[w + EXTENT] = Math.min(2.5, far); a[w + PLAIN] = Math.min(far, form > 0 && worn < 0.7 ? 2.3 : 1.5);
   }
 
@@ -167,6 +179,34 @@ export class Craters {
     return list;
   }
 
+  // The rays of a great young crater: a handful of jets, each off the middle, of
+  // its own length and width. It came in at a slant, so one side has none.
+  layStreaks(b) {
+    const key = b[KEY], count = 22 + (key >>> 3) % 8, far = Math.sqrt(b[REACH2]) * b[INVERSE], from = unit(key, 9) * TAU, list = new Float64Array(count * STREAK);
+    for (let i = 0; i < count; i++) {
+      const h = hash3(key, i, 131), h2 = hash3(h, i, 17), q = unit(h2), w = i * STREAK, dir = from + 0.42 + (TAU - 0.84) * ((i + 0.9 * (unit(h) - 0.5)) / count + 0.03 * (unit(h2, 10) - 0.5));
+      list[w] = Math.cos(dir); list[w + 1] = Math.sin(dir); list[w + 2] = 1.1 * (unit(h, 10) - 0.5) * 2;      // tangent to the rim as often as not
+      list[w + 3] = far * (0.20 + 0.80 * q * q); list[w + 4] = 0.20 + 0.45 * unit(h2, 20) ** 2;            // length, half width
+      list[w + 5] = 0.5 + 0.5 * unit(h, 20); list[w + 6] = (h >>> 7) & 65535;
+    }
+    return list;
+  }
+
+  jets(list, r) {
+    const x = Q[COS] * r, y = Q[SIN] * r; let sum = 0;
+    for (let w = 0; w < list.length; w += STREAK) {
+      const c = list[w], s = list[w + 1], along = x * c + y * s, long = list[w + 3]; if (along < 0.7 || along > long) continue;
+      const key = list[w + 6], wide = list[w + 4] * (0.55 + 0.55 * Math.sqrt(along)), bend = 0.30 * wide * grain(along * 0.45, 1.3, key + 3), off = Math.abs(y * c - x * s - list[w + 2] + bend) / wide; if (off > 2.4) continue;
+      // flung out in volleys: each fell as a splash with a sharp near end and a frayed far one
+      const l = Math.log2(along) * 3.1, volley = clamp(0.40 + 1.5 * grain(l, 0.5, key + 5) + 0.55 * grain(l * 3.1, off * 0.8, key + 7)), fray = clamp(0.62 + 0.9 * grain((y * c - x * s) / wide * 2.6, along / wide * 0.32, key + 9) + 0.5 * grain((y * c - x * s) / wide * 7, along / wide * 0.8, key + 11));
+      const run = along / long, near = 1 - smooth(2.2, 6, along);
+      sum += 1.5 * list[w + 5] * Math.exp(-off * off * 1.25) * (1 - run) ** 0.5 * mix(volley, 0.8, 0.6 * near) * fray * Math.min(1, 0.42 + 1.5 / along);
+    }
+    // nearer in they run together to an apron, torn at its edge
+    const split = grain(Q[TURN] * 64, r * 0.7, 977, 63), torn = grain(Q[TURN] * 16, r * 0.25, 971, 15);
+    return Math.min(1, sum + 0.62 * (1 - smooth(1.5, 4.4 * clamp(0.72 + 0.75 * torn + 0.4 * split, 0.4, 1.3), r)) * clamp(0.62 + 0.8 * split + 0.35 * torn));
+  }
+
   // Where the point lies in a crater's own frame: direction, place round the
   // rim, and distance in units of a rim that is not a circle.
   frame(a, w) {
@@ -218,7 +258,7 @@ export class Craters {
       floor += Q[FINE] * F * rough * smooth(-0.35, 0.15, grain(x * 2.1, y * 2.1, key + 23)) * (1 - smooth(a[w + FOOT], 1.25 * a[w + FOOT], r));
     }
     if (a[w + PEAK] > 0 && r < 0.52) {
-      const top = this.summits(x, y, key, clamp(0.55 * a[w + RADIUS] / a[w + PEAK], 4, 13));
+      const top = this.summits(x, y, key, clamp((this.options.lunar ? 0.40 : 0.55) * a[w + RADIUS] / a[w + PEAK], 4, 13));
       if (top > 0) { floor += a[w + PEAK] * top; Q[ROCK] = Math.min(1, top * 3) * (1 - a[w + WORN]); }
     }
     return floor;
@@ -242,15 +282,19 @@ export class Craters {
     if (form < 1) h = upper(h, -F * (0.94 - 0.42 * worn), F * (0.10 + 0.55 * worn));
     if (form > 0) {
       let g = r > foot ? (r - foot) / (1 - foot) : 0; Q[WALL] = form * smooth(0.02, 0.2, g);
-      const hold = g > 0 && g < 0.95 ? fine * (1 - 0.7 * worn) * smooth(0, 0.14, g) * (1 - smooth(0.76, 0.95, g)) : 0;
+      const hold = g > 0 && g < 0.95 ? fine * (this.options.lunar ? clamp(1.05 - 1.3 * worn) : 1 - 0.7 * worn) * smooth(0, 0.14, g) * (1 - smooth(0.76, 0.95, g)) : 0;
       if (hold > 0) g = this.slices(g, 1.6 + 1.2 * form, a[w + KEY], hold);
       const floor = r < foot * 1.25 ? this.floorOf(a, w) : -F;
       h = mix(h, floor + (F + H) * (0.60 * g + (g < 0.5 ? 0 : 1.6 * (g - 0.5) * (g - 0.5))), form);
+      // what slid lies in heaps on every step
+      if (this.options.lunar && Q[WALL] > 0 && Q[FINER] > 0 && r < 1) h += Q[WALL] * Q[FINER] * (1 - worn) * (1 - smooth(0.9, 1, r)) * (F + H) * this.rubble(Q[COS] * r, Q[SIN] * r, a[w + KEY], Q[SEE] * a[w + RADIUS] / this.R);
     }
     const chute = (1 - worn) * fine - 0.1, from = mix(0.5, foot + 0.35 * (1 - foot), form);
     return chute > 0 && r > from &&
       r < 1.05 ? h + chute * (F + H) * mix(0.012, 0.028, form) * this.chutes(r, a[w + KEY]) * smooth(from, from + 0.3, r) * (1 - smooth(0.97, 1.05, r)) : h;
   }
+
+  rubble(x, y, key, see) { const much = admit(60, see); return 0.020 * grain(x * 21, y * 21, key + 95) + (much > 0 ? much * 0.013 * grain(x * 53, y * 53, key + 97) : 0); }
 
   // Runnels and buttresses under the crest.
   chutes(r, key) {
@@ -275,7 +319,7 @@ export class Craters {
     this.when[m] = a[w + AGE]; this.rank[m] = a[w + RANK]; this.high[m] = h;
     this.wipe[m] = r < 1.3 ? 1 - smooth(0.98, 1.3, r) : 0; this.veil[m] = r < 0.86 * reach ? (1 - smooth(1.05, 0.86 * reach, r)) * (0.35 + 0.65 * fresh) : 0;
     if (r <= 0.98 && this.whole) this.seal(a[w + AGE], a[w + RANK]);
-    if (colour) this.paint(a[w + LIT], r, fresh, reach, m);
+    if (colour) { if (this.options.lunar) this.dust(a, w, r, fresh, reach, t < plain, m); else this.paint(a[w + LIT], r, fresh, reach, m); }
     return m + 1;
   }
 
@@ -285,6 +329,25 @@ export class Craters {
     else if (r < 1.05) { cover = 0.3 * fresh * fresh * smooth(0.45, 0.8, r); value = 1.16; }
     this.tint[m] = value; this.stain[m] = cover;
     this.bare[m] = Math.max(Q[ROCK], r < 1.06 ? smooth(0.55, 0.92, r) * fresh * fresh * (0.5 + 0.5 * Q[WALL]) : 0, r < 1.9 ? lit * (1 - smooth(1, 1.9, r)) * 0.7 : 0);
+  }
+
+  // The same where the Sun and small impacts darken all that lies open: broken
+  // rock is pale, and is laid bare anew wherever a wall is too steep to hold its
+  // dust. It runs down in streaks. What melted lies dark on the floor of a great
+  // young crater and in a collar round it.
+  dust(a, w, r, fresh, reach, inside, m) {
+    const o = this.options, lit = a[w + LIT], form = a[w + FORM], foot = a[w + FOOT], key = a[w + KEY]; let cover = 0, value = 1;
+    const wall = r < 1.08 ? smooth(form > 0 ? mix(0.3, foot, form) : 0.3, form > 0 ? mix(0.75, foot + 0.2, form) : 0.75, r) * (1 - smooth(1.0, 1.08, r)) : 0;
+    let streak = 0; if (wall > 0 && inside && Q[FINE] > 0) streak = Q[FINE] * (0.7 * grain(Q[TURN] * 64, r * 1.6, key + 91, 63) + 0.5 * Q[FINER] * grain(Q[TURN] * 256, r * 2.6, key + 93, 255));
+    if (lit > 0) {
+      const ragged = inside ? 0.55 * Q[LOBE] : 0, edge = reach * clamp(0.80 + ragged, 0.4, 0.98);
+      cover = lit * (1 - smooth(0.42 * reach, edge, r)) ** 1.5; value = o.bright;
+      const molten = form > 0 ? form * smooth(9000, 22000, a[w + RADIUS]) : 0;
+      if (molten > 0) { const pool = r < 1 ? 1 - smooth(0.8 * foot, 1.05 * foot, r) : smooth(1.02, 1.10, r) * (1 - smooth(1.25, 1.62, r)); value = mix(value, r < 1 ? 1.02 : 0.80, molten * pool * (1 - 0.6 * Q[ROCK])); }
+      if (wall > 0) { value *= 1 + 0.30 * wall * streak; cover = Math.max(cover, wall * lit); }
+    } else if (wall > 0) { cover = clamp(0.66 * fresh ** 2.3 * wall * (1 + 1.1 * streak)); value = 1.42; }
+    this.tint[m] = value; this.stain[m] = cover;
+    this.bare[m] = Math.max(Q[ROCK], r < 1.06 ? smooth(0.55, 0.92, r) * fresh * fresh * (0.35 + 0.65 * Q[WALL]) * clamp(0.75 + 0.9 * streak) : 0, r < 1.9 ? lit * (1 - smooth(1, 1.9, r)) * 0.7 : 0);
   }
 
   // A basin: a wide floor, rings that step up from it, and country combed
@@ -323,13 +386,13 @@ export class Craters {
   }
 
   // Chains and clusters thrown out by a young crater, and its rays.
-  spray(a, w, m, colour) {
+  spray(a, w, m, colour, jets) {
     this.frame(a, w);
-    const r = Math.sqrt(Q[D2]) * a[w + INVERSE], far = Math.sqrt(a[w + REACH2]) * a[w + INVERSE], key = a[w + KEY], l = Math.log2(r + 1e-9);
+    const r = Math.sqrt(Q[D2]) * a[w + INVERSE], out = this.options.lunar ? smooth(0.95, 1.12, r) : 1, far = Math.sqrt(a[w + REACH2]) * a[w + INVERSE], key = a[w + KEY], l = Math.log2(r + 1e-9);
     const main = grain(Q[TURN] * 16, l * 0.3, key + 71, 15), fine = r > 1.5 && r < 7 ? admit(30, Q[SEE] * a[w + RADIUS] / this.R) : 0;
     this.when[m] = a[w + AGE] - 1e-5; this.rank[m] = Math.min(this.sum.length - 1, a[w + RANK] + 4); this.wipe[m] = 0; this.veil[m] = 0;
     this.high[m] = fine > 0 ? fine * smooth(1.5, 1.9, r) * (1 - smooth(5.5, 7, r)) * this.secondaries(r, l, key) * a[w + RADIUS] : 0;
-    if (colour) { this.tint[m] = this.options.bright; this.stain[m] = this.beam(r, l, far, key, main) * (0.35 + 0.65 * a[w + LIT]) * mix(0.42, 1, smooth(4000, 17000, a[w + RADIUS])); this.bare[m] = 0; }
+    if (colour) { this.tint[m] = this.options.bright; this.stain[m] = (jets ? 0.94 * this.jets(jets, r) : this.beam(r, l, far, key, main)) * (0.35 + 0.65 * a[w + LIT]) * mix(0.42, 1, smooth(4000, 17000, a[w + RADIUS])) * out; this.bare[m] = 0; }
     return m + 1;
   }
 
@@ -372,7 +435,7 @@ export class Craters {
     this.late.fill(9); this.early.fill(9); this.whole = true; this.sure = youth > 0 ? 1.005 * (1 - youth) : 9;
     // the greatest first: they are few enough to test in turn
     for (let i = 0; i < basins.length; i++) if (this.within(basins[i], 0)) m = this.basin(basins[i], m, out);
-    for (let i = 0; i < heroes.length; i++) if (!this.gone(heroes[i][AGE], heroes[i][RANK]) && this.within(heroes[i], 0)) m = this.young(heroes[i], 0, m, out);
+    for (let i = 0; i < heroes.length; i++) if (!this.gone(heroes[i][AGE], heroes[i][RANK]) && this.within(heroes[i], 0)) m = this.young(heroes[i], 0, m, out, this.streaks && this.streaks[i]);
     m = this.gather(this.rays, at, m, out);
     m = this.gather(this.layers, at, m, out);
     this.crust(x, y, z, see);
@@ -384,7 +447,7 @@ export class Craters {
     if (d2 >= a[w + REACH2]) return false; Q[DX] = dx; Q[DY] = dy; Q[DZ] = dz; Q[D2] = d2; return true;
   }
 
-  young(a, w, m, out) { if (Q[D2] * a[w + INVERSE] * a[w + INVERSE] < 6.25) m = this.strike(a, w, m, out); return this.spray(a, w, m, out); }
+  young(a, w, m, out, jets = null) { if (Q[D2] * a[w + INVERSE] * a[w + INVERSE] < 6.25) m = this.strike(a, w, m, out); return this.spray(a, w, m, out, jets); }
 
   // Inside its rim a crater leaves nothing of any older and smaller one, so
   // those are not worked out. The rising of the lava parts two eras: what came
@@ -437,13 +500,15 @@ export class Craters {
       if (!poured && (e < 0 || when[e] < o.mareAge)) {
         poured = true; const wet = this.pour(count); lava = wet * this.dark;
         // near its shores the lava is thin, and ages of impacts have dug the pale ground up through it
-        if (wet > 0) { const black = mix(0.86, o.dark, smooth(-300, 1100, this.sunk)); floor = mix(1, black, lava); shade = mix(mix(shade, 1, wet), black, lava); rock *= 1 - wet; kept *= 1 - wet; }
+        if (wet > 0) { const black = o.lunar ? mix(0.74, o.dark, smooth(-40, 420, this.sunk)) : mix(0.86, o.dark, smooth(-300, 1100, this.sunk)); floor = mix(1, black, lava); shade = mix(mix(shade, 1, wet), black, lava); rock *= 1 - wet; kept *= 1 - wet; }
       }
       if (e < 0) break;
       const keep = left >= 1.34 ? 1 : left <= 0 ? 0 : smooth(1.25 * left, 0.75 * left, when[e]); if (keep <= 0) continue;
       const k = this.rank[e], w = wipe[e] * keep, v = Math.max(w, veil[e] * keep);
       if (v > 0) { if (k > 0) sum[k - 1] *= 1 - 0.5 * w; for (let q = k; q <= last; q++) sum[q] *= 1 - (q < k + 2 ? w : v); kept *= 1 - v; }
       sum[k] += high[e] * keep; if (k > last) last = k;
+      // a crater wider than the lava is deep has dug the pale ground up from under it
+      if (o.lunar && poured && lava > 0 && w > 0 && k <= this.deep) { lava *= 1 - w; floor = mix(floor, 1, w); }
       if (out) { shade = mix(mix(shade, floor, w), this.tint[e], this.stain[e] * keep); rock = Math.max(rock * (1 - v), this.bare[e] * keep); }
     }
     let h = 0; for (let k = 0; k <= last; k++) h += sum[k];
@@ -456,7 +521,16 @@ export class Craters {
   mottle(lava) {
     const x = Q[PX], y = Q[PY], z = Q[PZ], see = Q[SEE], nA = this.nA, nB = this.nB; let n = 0.5 * nA.noise(x * 2.3 + 9, y * 2.3, z * 2.3) + 0.34 * nB.noise(x * 6.1, y * 6.1 + 9, z * 6.1);
     for (let k = 0, f = 15, a = 0.24; k < 5; k++, f *= 2.6, a *= 0.8) { const lod = admit(f, see); if (!lod) break; n += lod * a * (k & 1 ? nB : nA).noise(x * f, y * f, z * f + 9); }
-    return 1 + n * mix(0.17, 0.36, lava);
+    return this.options.lunar ? this.units(x, y, z, n, lava) : 1 + n * mix(0.17, 0.36, lava);
+  }
+
+  // From space the flows part along clear lines, each as dark as the iron and
+  // titanium in it; the highlands differ less, and by degrees.
+  units(x, y, z, n, lava) {
+    const nA = this.nA, nB = this.nB, own = nA.noise(x * 3.7 + 21, y * 3.7, z * 3.7) + 0.30 * nB.noise(x * 11.3, y * 11.3, z * 11.3 + 4) + 0.12 * nA.noise(x * 37, y * 37 + 6, z * 37) + 0.06 * nB.noise(x * 118, y * 118 + 6, z * 118);
+    const other = nB.noise(x * 5.9, y * 5.9 + 31, z * 5.9) + 0.26 * nA.noise(x * 19, y * 19, z * 19 + 8) + 0.10 * nB.noise(x * 61, y * 61, z * 61 + 2);
+    const flows = 1.10 - 0.34 * smooth(0.02, 0.09, own) + 0.20 * smooth(0.22, 0.30, other), high = 1.02 + 0.09 * smooth(-0.35, 0.55, own) - 0.12 * smooth(-0.1, 0.7, other);
+    return mix(high * (1 + 0.21 * n), flows * (1 + 0.20 * n), lava);
   }
 
   // The same lava at every resolution, so whatever a later crater uncovers is
