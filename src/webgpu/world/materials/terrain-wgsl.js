@@ -3071,7 +3071,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     // Light comes down through the water and goes back up through it.
     let eye = max(dot(normalize(terrainDetailPosition()), -up), 0.02); let sun = saturate(dot(up, U.uCanopySun));
     let path = gDepth * (inverseSqrt(1.0 - 0.5625 * (1.0 - eye * eye)) + inverseSqrt(1.0 - 0.5625 * (1.0 - sun * sun)));
-    diffuseColor = vec4f(mix(diffuseColor.rgb, mix(mix(mix(runningWater(diffuseColor.rgb, path, up, max(vSurfaceHeight - U.uT0, ground.shore), 1.0 - smoothstep(4e-7, 3e-6, fall), -ground.river) * mix(0.80, 1.20, stream.seam), marshWater(diffuseColor.rgb, path, up), smoothstep(0.0, 0.5, gMarsh)), vec3f(0.115, 0.165, 0.150), 0.75 * milk), vec3f(0.44, 0.47, 0.47) * (0.50 + 0.75 * gFroth), gFoam), gStream), diffuseColor.a);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, mix(mix(mix(runningWater(diffuseColor.rgb, path, up, select(max(vSurfaceHeight - U.uT0, ground.shore), 4.0 - 4.0 * ground.mouth, ground.mouth > 0.0), 1.0 - smoothstep(4e-7, 3e-6, fall), -ground.river) * mix(0.80, 1.20, stream.seam), marshWater(diffuseColor.rgb, path, up), smoothstep(0.0, 0.5, gMarsh)), vec3f(0.115, 0.165, 0.150), 0.75 * milk), vec3f(0.44, 0.47, 0.47) * (0.50 + 0.75 * gFroth), gFoam), gStream), diffuseColor.a);
     // (what is half stone, half water glitters no more than the stone, and the
     // film that is drawn up it gleams, all along: it is too narrow to show the sun)
     // (from further off, and on mud, which gleams itself, a pixel is the one or the

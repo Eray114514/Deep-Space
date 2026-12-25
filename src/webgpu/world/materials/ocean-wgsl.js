@@ -164,7 +164,7 @@ fn oceanWaveField(relativePosition: vec3f, footprint: f32) -> vec4f {
 fn synopticCoverage(encoded: f32, transitionWidth: f32) -> f32 {
   return smoothstep(-transitionWidth, transitionWidth, (encoded - 0.5) * 4.0);
 }
-const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_MOUTH = vec3f(${SILTY.mouth});
+const SILTY_THICK = ${SILTY.thick}; const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_MOUTH = vec3f(${SILTY.mouth});
 var<private> gWaterFoam: f32 = 0.0;
 var<private> gWaterWakeFoam: f32 = 0.0;
 var<private> gWaterLangmuir: f32 = 0.0;
@@ -798,7 +798,9 @@ struct VOut {
     // geometric crest so the coverage, wet band and foam never collapse
     // to a ruler-straight material boundary.
     // (off the mouth of a river the sea is the river's: smooth, and thick with soil)
-    let fresh = shore.z; let silt = smoothstep(0.0, 0.95, fresh);
+    let fresh = shore.z; let silt = min(1.12 * fresh, 1.0);
+    // (and in a bay shut off from it green and half clear)
+    let muddy = smoothstep(0.55, 0.92, fresh);
     // Waves run up a beach and break on it because the bed rises under them. On a
     // flat that falls a hand's breadth in a hundred metres they have died away
     // long since: clear water lies over the sand as still as a pool. beach: which
@@ -855,7 +857,9 @@ struct VOut {
       * (1.0 - smoothstep(4.0, 9.0, breeze)) * smoothstep(1.0, 9.0, dep)
       * (1.0 - smoothstep(24.0, 120.0, opticalFootprint));
     // Mean-square slope of the whole wind sea, Cox and Munk's clean surface.
-    let agitation = min(0.003 + 0.00512 * breeze, 0.11) * (1.0 - 0.62 * film)
+    // (between its own banks a river's water lies as sheltered as further up)
+    let calmed = 1.0 - 0.92 * smoothstep(0.66, 0.98, fresh);
+    let agitation = min(0.003 + 0.00512 * breeze, 0.11) * (1.0 - 0.62 * film) * calmed
       * mix(1.0, U.uSeaWind.z, 0.5) / U.uWaterOpticsParams.x;
     gWaterSlope = sqrt(agitation * 0.5);
     let wind = windSurface(detailPosition, localUp, waveFootprint);
@@ -863,7 +867,7 @@ struct VOut {
     // The bands together carry four fifths of those slopes. Capillaries keep
     // the rest, and every band the pixel cannot follow hands over its own.
     let ripple = sqrt(agitation * 34.5) * shoalMask;
-    let roll = clamp(0.28 + 0.3 * U.uOceanHeight, 0.35, 1.6) * shoalMask;
+    let roll = clamp(0.28 + 0.3 * U.uOceanHeight, 0.35, 1.6) * shoalMask * calmed;
     let slopes = wind.wave.xyz * ripple + wind.swell.xyz * roll;
     let crests = wind.wave.w + wind.swell.w;
     gWaterWind = vec2f(dot(slopes, localT), dot(slopes, localB));
@@ -898,7 +902,7 @@ struct VOut {
     let sediment = exp(-opticalDepth / (9.0 + 45.0 * plume)) * (0.16 + 0.84 * plume)
       * smoothstep(0.0, 5.0, opticalDepth);
     let waterPath = opticalDepth * (1.0 + inverseSqrt(0.438 + 0.562 * viewCos * viewCos));
-    let transmission = exp(-mix(U.uAbsorption + 0.085 * sediment, SILTY_DIMS, silt) * waterPath);
+    let transmission = exp(-mix(U.uAbsorption + 0.085 * sediment, SILTY_DIMS * mix(0.70, 1.0 + SILTY_THICK, muddy), silt) * waterPath);
     let shelfSpan = max(60.0, U.uShelfSpan * (0.38 + current.y * 0.14));
     let innerShelf = 1.0 - exp(-opticalDepth * 0.052);
     let outerShelf = 1.0 - exp(-opticalDepth * 1.65 / shelfSpan);
@@ -910,7 +914,7 @@ struct VOut {
     body = mix(body, mix(U.uShallowC, U.uShoreTint, 0.34) * 0.72, sediment * 0.62);
     // Soil throws the light back: what a river brings down is paler than the sea
     // it runs out into, brown at the mouth and greener the more it is thinned.
-    body = mix(body, SILTY_MOUTH * mix(vec3f(0.86, 1.08, 1.14), vec3f(1.0), smoothstep(0.30, 0.85, fresh)), silt);
+    body = mix(body, SILTY_MOUTH * mix(mix(vec3f(0.62, 1.06, 1.40), vec3f(0.42, 0.64, 0.68), smoothstep(0.25, 0.6, fresh)), vec3f(1.0), muddy), silt);
     diffuseColor = vec4f(body, diffuseColor.a);
 
     // A shoaling front runs toward decreasing depth. Vary its spacing with

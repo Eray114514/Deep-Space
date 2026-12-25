@@ -13,8 +13,9 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t *
 export const TORRENT = [0.012, 0.05];
 // Water that carries soil: how much of red, green and blue is lost to a metre
 // of it, and its own colour where one sees no further. So it is by the sea, and
-// palest where a river runs out into it with all it has gathered.
-export const SILTY = { dims: [0.80, 0.74, 1.10], shows: [0.054, 0.052, 0.027], mouth: [0.134, 0.132, 0.068] };
+// palest where a river runs out into it with all it has gathered, and thicker by
+// so much there than further up.
+export const SILTY = { thick: 1.6, dims: [0.80, 0.74, 1.10], shows: [0.054, 0.052, 0.027], mouth: [0.134, 0.132, 0.068] };
 // From riffle to riffle, in half widths, slow and fast, and metres on top. A
 // bend has a riffle at either end of it and its pool in the middle.
 export const RIFFLE = [11, 5.5, 8];

@@ -10,7 +10,7 @@ export const LAND_LAYOUT = [['uGroundPage', 'vec4f'], ['uLand', `array<vec3f, ${
 export const landColours = (pal) => landPalette(pal).map((c) => new Vector3(...c));
 
 export const LAND_COVER_WGSL = /* wgsl */`
-const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_SHOWS = vec3f(${SILTY.shows}); const SILTY_MOUTH = vec3f(${SILTY.mouth});
+const SILTY_THICK = ${SILTY.thick}; const SILTY_DIMS = vec3f(${SILTY.dims}); const SILTY_SHOWS = vec3f(${SILTY.shows}); const SILTY_MOUTH = vec3f(${SILTY.mouth});
 ${LAND.map(([name], i) => `const LAND_${name.toUpperCase()}: i32 = ${i};`).join('\n')}
 struct LandCover {
   colour: vec3f,
@@ -164,7 +164,7 @@ fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32, calm: f32, inside: f32
   let high = smoothstep(60.0, 420.0, h); let still = calm * smoothstep(20.0, 160.0, inside); let muddy = murk * (1.0 - 0.80 * still); let tea = smoothstep(0.40, 0.62, terrainField(place.yzx * 0.000031 + 5.1)) * (1.0 - high) * (1.0 - still);
   let dims = mix(mix(mix(vec3f(0.42, 0.17, 0.22), vec3f(0.60, 0.40, 0.66), still), vec3f(0.42, 0.13, 0.11), high), vec3f(0.34, 0.44, 0.95), tea);
   let shows = mix(mix(mix(vec3f(0.006, 0.018, 0.014), vec3f(0.017, 0.025, 0.015), still), vec3f(0.0030, 0.0100, 0.0120), high), vec3f(0.0085, 0.0070, 0.0030), tea);
-  let left = exp(-mix(dims, SILTY_DIMS, muddy) * path);
+  let left = exp(-mix(dims, SILTY_DIMS * mix(1.0 + SILTY_THICK, 1.0, smoothstep(0.5, 2.9, h)), muddy) * path);
   // (at its edge the stones are no darker than the wet ones above it. Further in
   // they wear a brown skin of their own; in the lowlands they lie under mud and weed)
   return bed * mix(vec3f(0.62), mix(vec3f(0.34, 0.33, 0.21), vec3f(0.38, 0.37, 0.28), smoothstep(30.0, 420.0, h)), smoothstep(0.0, 0.7, path)) * left + mix(shows, mix(SILTY_MOUTH, SILTY_SHOWS, smoothstep(0.5, 2.9, h)), muddy) * (1.0 - left);
