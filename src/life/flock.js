@@ -89,12 +89,13 @@ const step = 14, margin = 230;
 // between terrain samples. The offline director can drain it before pre-roll.
 export function* planRoute(p, axis, spec, duration, above='plane') {
   const birds = formation(spec);
+  yield;
   const east = v().set(-axis.z,0,axis.x);
   if (!east.lengthSq()) east.x = 1;
   east.normalize();
   const north = v().crossVectors(axis,east);
   const path = guide(spec);
-  const base = above==='sea' ? p.seaLevel||0 : surfaceHeight(p,axis);
+  const base = above==='sea' ? p.seaLevel||0 : above==='ground' ? 0 : surfaceHeight(p,axis);
   const low = Math.min(...birds.map(b=>b.x))-1.6;
   const high = Math.max(...birds.map(b=>b.x))+1.6;
   const rows = [], n = v(), side = v(), points = [];
@@ -124,6 +125,7 @@ export function* planRoute(p, axis, spec, duration, above='plane') {
     let h = 0;
     for (let k=-6; k<=6; k++) h += (7-Math.abs(k))*rows[Math.min(count,Math.max(0,i+k))];
     points[i].multiplyScalar(p.R+Math.max(rows[i],h/49));
+    if (i%32===31) yield;
   }
   return new Flyway(spec,points,birds);
 }
