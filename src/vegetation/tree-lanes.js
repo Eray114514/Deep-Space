@@ -1,7 +1,7 @@
 // Shared by the CPU queries and the canopy worker. No renderer imports.
 import { mixBits } from './cell-grid.js';
 import { RAIN_STEPS, groveBit, plantSeed, randomLane } from './cell-sampling.js';
-import { RAIN_KIND, SNAGS, SNAG_KIND, STOREYS, STOREY_CUTS, STOREY_FIRST } from './tree-country.js';
+import { KINDS, RAIN_KIND, SNAGS, SNAG_KIND, STOREYS, STOREY_CUTS, STOREY_FIRST } from './tree-country.js';
 export { RAIN_KIND };
 
 // Where on a tree's roll the first storey of a rainforest ends and the second,
@@ -83,24 +83,28 @@ export function crowdAt(words, base, lane, stride, cover) {
 // more than four, so from three quarters up it is that one, however many there are.
 // (the rest is as many of one as of another in a rainforest, whose kinds have the most;
 // of the kinds of the woods with two, only the first)
-const OPEN = [0.62, 0.2], OPEN_MOST = 0.92, CLOSED = [0.4999, 0.6666];
+// The two that fill the rims of a rainforest have five, the last two of them of the open.
+const OPEN = [0.62, 0.2], OPEN_MOST = 0.92, CLOSED = [0.4999, 0.6666, 0.5999], LAST = [0.75, 0.75, 0.6], LAST_SHARE = [0.2499, 0.2499, 0.3999];
 export const EMERGENT_KINDS = [STOREY_FIRST[0], STOREY_FIRST[2] - 1];
+export const RIM_KINDS = ['fig', 'lobed'].map((name) => KINDS.indexOf(name));
 export function individualRoll(kind, roll, crowd) {
   const jungle = kind >= EMERGENT_KINDS[0] && kind <= EMERGENT_KINDS[1];
   if (kind >= SNAG_KIND && !jungle) return roll;
+  const sort = RIM_KINDS.includes(kind) ? 2 : +jungle;
   const t = Math.min(1, Math.max(0, Math.fround(Math.fround(OPEN[0] - crowd) / Math.fround(OPEN[0] - OPEN[1])))), open = Math.fround(OPEN_MOST * t);
-  if (roll < open) return Math.fround(0.75 + Math.fround(0.2499 * Math.fround(roll / open)));
+  if (roll < open) return Math.fround(LAST[sort] + Math.fround(LAST_SHARE[sort] * Math.fround(roll / open)));
   const rest = Math.fround(Math.fround(roll - open) / Math.fround(1 - open));
-  return Math.fround(CLOSED[+jungle] * rest);
+  return Math.fround(CLOSED[sort] * rest);
 }
 const g = (x) => { const v = String(+x.toFixed(9)); return /[.e]/.test(v) ? v : v + '.0'; };
 export const INDIVIDUAL_WGSL = /* wgsl */`
 fn individualRoll(kind: u32, crowd: f32, seed: u32) -> f32 {
   let roll = randomLane(seed, 11u); let jungle = kind >= ${EMERGENT_KINDS[0]}u && kind <= ${EMERGENT_KINDS[1]}u;
   if (kind >= ${SNAG_KIND}u && !jungle) { return roll; }
+  let rim = ${RIM_KINDS.map((k) => `kind == ${k}u`).join(' || ')};
   let open = ${g(OPEN_MOST)} * saturate((${g(OPEN[0])} - crowd) / ${g(OPEN[0] - OPEN[1])});
-  if (roll < open) { return 0.75 + 0.2499 * (roll / open); }
-  return select(${CLOSED[0]}, ${CLOSED[1]}, jungle) * ((roll - open) / (1.0 - open));
+  if (roll < open) { return select(${g(LAST[0])}, ${g(LAST[2])}, rim) + select(${g(LAST_SHARE[0])}, ${g(LAST_SHARE[2])}, rim) * (roll / open); }
+  return select(select(${g(CLOSED[0])}, ${g(CLOSED[1])}, jungle), ${g(CLOSED[2])}, rim) * ((roll - open) / (1.0 - open));
 }`;
 const RIMS_WGSL = /* wgsl */`
 const RIMS = array<f32, 27>(${RIMS.flat().map(g).join(', ')});

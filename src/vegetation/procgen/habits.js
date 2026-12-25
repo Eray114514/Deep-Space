@@ -384,11 +384,20 @@ export const OPEN_GROWN = {
     height: 21.5, width: 22.5, bole: 0.08, trunkTop: 0.4, cards: 4700, profile: [0.8, 1, 0.98, 0.9, 0.76, 0.56, 0.3], dress: { curtain: [4, 7], climbed: [3] },
     trunk: { radius: 0.8, lean: 0.12, sway: 0.5 }, limbs: { count: [9, 12], angle: [90, 26], upturn: 0.14 },
     crown: { clumps: 146, size: [0.75, 2.8], crook: 0.6, lift: -0.04, shoots: [[2, 4], 0.3] },
+    again: {
+      height: 26, width: 18.5, bole: 0.17, trunkTop: 0.62, profile: [0.62, 0.86, 0.7, 1, 0.94, 0.78, 0.44], dress: { curtain: [2, 4], climbed: [] },
+      trunk: { radius: 0.7, lean: 0.2, sway: 0.75 }, limbs: { count: [7, 9], angle: [76, 22], upturn: 0.24 }, crown: { clumps: 128, crook: 0.8 },
+    },
   },
   lobed: {
     height: 20.5, width: 21.5, bole: 0.1, trunkTop: 0.36, cards: 4700, thin: 'crown', dress: { curtain: [5, 8], climbed: [3] },
     trunk: { radius: 0.74, lean: 0.12, sway: 0.44 }, limbs: { count: [6, 8], angle: [84, 24], upturn: 0.16 },
     crown: { heads: { count: [11, 15], size: [0.17, 0.44], rare: 1.2, flat: 0.8, gap: 0, nest: 1.3, aside: 0.25, drop: 10, stagger: 2.8, under: 0.75, loose: 0.1, ragged: 0.8, arms: [6, 8] }, clumps: 146, size: [0.6, 1.9], crook: 0.62, clad: [2, 4], shoots: [[3, 6], 0.25] },
+    again: {
+      height: 25, width: 18, bole: 0.13, trunkTop: 0.6, cards: 4900, dress: { curtain: [3, 5], climbed: [] },
+      trunk: { radius: 0.66, lean: 0.16, sway: 0.5 }, limbs: { count: [7, 9], angle: [78, 20], upturn: 0.26 },
+      crown: { heads: { count: [15, 19], size: [0.18, 0.42], rare: 1.3, flat: 0.88, gap: 0.1, nest: 1.3, aside: 0.3, drop: 16, stagger: 3.4, under: 0.6, loose: 0.1, ragged: 0.9, arms: [7, 9] }, clumps: 152, crook: 0.7 },
+    },
   },
   kapok: {
     height: 34, width: 31, bole: 0.27, trunkTop: 0.64, cards: 4600, dress: { curtain: [5, 9], climbed: [3] },
@@ -412,8 +421,11 @@ export const OPEN_GROWN = {
   },
 };
 
-/** The habit `h`, or what it is in the open if that is how number `variant` of its kind has lived. */
-export function openGrown(name, h, spread) {
+const over = (h, more) => ({ ...h, ...more, trunk: { ...h.trunk, ...more.trunk }, limbs: { ...h.limbs, ...more.limbs }, crown: { ...h.crown, ...more.crown }, ...(h.dress ? { dress: { ...h.dress, ...more.dress } } : {}) });
+/** The habit `h`, or what it is in the open if that is how it has lived; `second`: the other form (`again`) of a kind that has two. */
+export function openGrown(name, h, spread, second = false) {
   const open = spread && OPEN_GROWN[name];
-  return open ? { ...h, ...open, trunk: { ...h.trunk, ...open.trunk }, limbs: { ...h.limbs, ...open.limbs }, crown: { ...h.crown, ...open.crown }, ...(h.dress ? { dress: { ...h.dress, ...open.dress } } : {}) } : h;
+  if (!open) return h;
+  const { again, ...form } = open;
+  return second && again ? over(over(h, form), again) : over(h, form);
 }
