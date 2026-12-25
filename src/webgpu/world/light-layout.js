@@ -5,8 +5,8 @@ export const MAX_DIRECTIONAL = 4;
 export const MAX_DIRECTIONAL_SHADOWS = 1;
 export const MAX_POINT = 8;
 export const MAX_HEMISPHERE = 2;
-// A close slice, four object cascades, distant terrain and a first-person contact layer.
-export const MAX_CASCADES = 7;
+// A close slice, four object cascades, distant terrain, a first-person contact layer and the ship.
+export const MAX_CASCADES = 8;
 
 export const LIGHT_STRUCTS_WGSL = /* wgsl */`
 struct DirectionalLight {

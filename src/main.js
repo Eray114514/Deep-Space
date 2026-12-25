@@ -9471,6 +9471,7 @@ function updateFrame(rafTs) {
       sunCascades.active = true;
       sunCascades.origin = nav.pos;
       sunCascades.body = nearest;
+      sunCascades.hull = ship.group;
       sunCascades.blend = shadowBlend;
       const elevation = _v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(sunDirCam);
       sunCascades.treeReach = 45 / Math.max(0.025, elevation);
@@ -10059,7 +10060,10 @@ function updateFrame(rafTs) {
     : state === 'space' ? Math.max(spaceCtl.speed, pulseDisplaySpeed)
     : portApproach?.speed ?? _velActual.length();
   const diving = nearest?.isGasGiant && nearestAlt < nearest.atmoHeight;
-  const telemetryBody = state === 'space' && focusPlanet && !diving ? focusPlanet : nearest;
+  // The locked body is what the altimeter measures on the way there, but not
+  // once the ship is down about another one: there it is that ground that counts.
+  const telemetryBody = state === 'space' && focusPlanet && !diving && !(nearest && nearestAlt < nearest.R)
+    ? focusPlanet : nearest;
   let telemetryAltitude = telemetryBody
     ? telemetryBody.altitudeAt(_v.copy(nav.pos).sub(telemetryBody.posUniv)) : Infinity;
   let altitudeReference = '地表高度';
