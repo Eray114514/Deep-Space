@@ -13,7 +13,7 @@ export function aggregateCanopy({ cells, entries, density, u, v, size, pitch, bo
   const root = new Vector3();
   const sums = new Float32Array(size * size * 4);
   const pixels = new Uint8Array(sums.length);
-  let planted = 0;
+  let planted = 0, stray = null;
   function add(i, weight, h, tone, rain) {
     sums[i] += weight;
     sums[i+1] += weight * h;
@@ -35,7 +35,9 @@ export function aggregateCanopy({ cells, entries, density, u, v, size, pitch, bo
       const rain = kind >= RAIN_KIND, form = treeForm(kind,crowd,(k) => randomLane(seed,k));
       if (count && excludedRoot(boxes,count,root,form.width)) continue;
       const stage = treeStage(treeAge(kind,id,lane,TREE_LANES,seed),crowd);
-      const e = entries[entryFor(trees,kind,stage,individualRoll(kind,randomLane(seed,11),crowd))];
+      const roll = individualRoll(kind,randomLane(seed,11),crowd), e = entries[entryFor(trees,kind,stage,roll)];
+      // one tree nobody can name is left out; the wood round it is not to go with it
+      if (!e) { stray ??= { kind, stage, roll, crowd, cover:d[b+19], entries:entries.length }; continue; }
       const height = e.height * form.height;
       // The billboard bounds include the tips of the longest branches.
       // Count the occupied ellipse inside them, not the whole square.
@@ -64,5 +66,5 @@ export function aggregateCanopy({ cells, entries, density, u, v, size, pitch, bo
     pixels[i+2] = Math.round(weight*sums[i+2]);
     pixels[i+3] = Math.round(weight*sums[i+3]);
   }
-  return { pixels, planted };
+  return { pixels, planted, stray };
 }
