@@ -37,7 +37,7 @@ fn cabin(dir: vec3f) -> vec3f {
   let hull = normalize(transpose(mat3x3f(object.modelViewMatrix[0].xyz, object.modelViewMatrix[1].xyz, object.modelViewMatrix[2].xyz)) * dir);
   let uv = vec2f(atan2(hull.z, hull.x) * 0.15915494 + 0.5, asin(clamp(hull.y, -1.0, 1.0)) * 0.31830989 + 0.5);
   let room = textureSampleLevel(uCabin, uCabinSampler, uv, 4.0).rgb;
-  let panel = smoothstep(-0.15, -0.6, hull.y) * smoothstep(0.35, -0.5, hull.z);
+  let panel = (1.0 - smoothstep(-0.6, -0.15, hull.y)) * (1.0 - smoothstep(-0.5, 0.35, hull.z));
   return (room * 0.6 + vec3f(0.026, 0.052, 0.064) * panel) * U.uCabinLight;
 }
 
@@ -138,7 +138,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
     let rough = 0.78 + 0.22 * sin(in.q.x * 1.3 + in.radius * 4000.0);
     let y = in.q.y / rough;
     out = vec2f(0.0, y);
-    steep = 0.62 * in.form.w;
+    steep = 0.35 + 0.65 * in.form.w;
     cover = (1.0 - smoothstep(1.0 - px * 1.2, 1.0 + px * 0.4, abs(y))) * smoothstep(0.0, 0.35, in.form.w) * 0.85;
   } else {
     var q = in.q;

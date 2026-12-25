@@ -15,7 +15,7 @@ const SIDE = 350, SPAN = 4.06, CELL = SPAN / SIDE;
 const STEP = 1 / 60;
 const HOLD = 16.5;              // a bead of sqrt(HOLD) mm lets go on an upright pane
 const PUSH = 0.0019;            // the air against that hold, per (m/s)^2 and mm
-export const RUNNERS = 760, TRACKS = 5200;
+export const RUNNERS = 760, TRACKS = 5200, MOVERS = TRACKS + 2 * RUNNERS;
 
 export function mulberry(seed) {
   let a = seed >>> 0;
@@ -229,7 +229,7 @@ export class GlassDrops {
     if (r < 0.55) return;
     const f = this.pull(normal[i * 3], normal[i * 3 + 1], normal[i * 3 + 2], r, FORCE);
     if (f < HOLD * this.hold[i] && r < 5.2) return;
-    if (this.running >= RUNNERS / (1 + FORCE[3] / 85) || (r >= 5.2 && f < 2)) { radius[i] = FORCE[3] > 25 && f >= 2 ? r * 0.72 : Math.min(r, 5.2); this.draw(i); return; } // (what the air tears off is gone)
+    if (this.running >= RUNNERS / (1 + FORCE[3] / 170) || (r >= 5.2 && f < 2)) { radius[i] = FORCE[3] > 25 && f >= 2 ? r * 0.72 : Math.min(r, 5.2); this.draw(i); return; } // (what the air tears off is gone)
     const o = this.running++ * 16, R = this.runner, { bead } = this;
     R[o] = bead[i * 4]; R[o + 1] = bead[i * 4 + 1]; R[o + 2] = bead[i * 4 + 2];
     R[o + 3] = R[o + 4] = R[o + 5] = 0;
@@ -319,7 +319,7 @@ export class GlassDrops {
         const thin = 1 + va / 20;
         size = Math.cbrt(Math.max(0, cube(size) - way * 0.05 * size * size / thin));
         if (size > 6.4) size = 6.4;
-        if (R[o + 13] > (calm > 0.4 ? 4.6 : 7 + v * 0.012) || left < 1e-6 && R[o + 13] > 1.5) this.lay(o, S, qx, qy, qz, size, va);
+        if (R[o + 13] > 5.4 + (1 - calm) * (9 + v * 0.035)) this.lay(o, S, qx, qy, qz, size, va);
         const every = (3.5 + 9 * rand()) * (0.6 + size * 0.28) * (1 + va / 60);
         if (R[o + 8] > every && size > 0.8) {
           R[o + 8] = 0;
@@ -353,12 +353,14 @@ export class GlassDrops {
     T[a] = R[o + 10]; T[a + 1] = R[o + 11]; T[a + 2] = R[o + 12];
     T[a + 3] = R[o]; T[a + 4] = R[o + 1]; T[a + 5] = R[o + 2];
     T[a + 6] = nx; T[a + 7] = ny; T[a + 8] = nz;
-    T[a + 9] = Math.max(0.6, Math.min(size * 0.62, 0.9 + size * 0.3) / (1 + va / 140)) * S;
-    this.ages[i * 2] = this.ages[i * 2 + 1] = 0.35 + 2.4 / (1 + va / 16);
+    T[a + 9] = this.width(size, va) * S;
+    this.ages[i * 2] = this.ages[i * 2 + 1] = 0.42 + 2.4 / (1 + va / 16);
     R[o + 10] = R[o]; R[o + 11] = R[o + 1]; R[o + 12] = R[o + 2]; R[o + 13] = 0;
   }
 
-  // Live tracks, then runners, as the instances the shader takes:
+  width(size, va) { return Math.max(0.72, Math.min(size * 0.62, 0.9 + size * 0.3) / (1 + va / 190)); }
+
+  // Live tracks, then runners, each with the track it has not laid down yet, as the instances the shader takes:
   // place and radius; normal and number (a track: strength); lengthwise vector and kind.
   movers(place, face, tail) {
     const R = this.runner, T = this.track;
@@ -377,6 +379,11 @@ export class GlassDrops {
       place[o] = R[b]; place[o + 1] = R[b + 1]; place[o + 2] = R[b + 2]; place[o + 3] = R[b + 6] * S * (0.42 + 0.58 / (1 + v / 420));
       face[o] = this.normal[s * 3]; face[o + 1] = this.normal[s * 3 + 1]; face[o + 2] = this.normal[s * 3 + 2]; face[o + 3] = R[b + 7] / 100;
       tail[o] = R[b + 3] * long; tail[o + 1] = R[b + 4] * long; tail[o + 2] = R[b + 5] * long; tail[o + 3] = 1;
+      if (R[b + 13] < 0.5) continue;
+      const p = n++ * 4;
+      place[p] = R[b + 10]; place[p + 1] = R[b + 11]; place[p + 2] = R[b + 12]; place[p + 3] = this.width(R[b + 6], this.speed) * S;
+      face[p] = face[o]; face[p + 1] = face[o + 1]; face[p + 2] = face[o + 2]; face[p + 3] = 1;
+      tail[p] = R[b] - R[b + 10]; tail[p + 1] = R[b + 1] - R[b + 11]; tail[p + 2] = R[b + 2] - R[b + 12]; tail[p + 3] = 2;
     }
     return n;
   }

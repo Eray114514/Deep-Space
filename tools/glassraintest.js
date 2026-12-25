@@ -1,6 +1,6 @@
 // The rain on the canopy: beads, runners and drying, without a browser.
 import assert from 'node:assert/strict';
-import { GlassDrops, RUNNERS, TRACKS } from '../src/weather/glass-drops.js';
+import { GlassDrops, MOVERS } from '../src/weather/glass-drops.js';
 
 // a raked pane before the seat and an upright one beside it
 const seat = [0, 2.5, -7.4];
@@ -59,8 +59,8 @@ for (let i = 0; i < glass.count; i++) {
   const o = i * 4, h = i * 3, away = Math.hypot(glass.bead[o] - glass.home[h], glass.bead[o + 1] - glass.home[h + 1], glass.bead[o + 2] - glass.home[h + 2]);
   assert.ok(Number.isFinite(glass.radius[i]) && away < 0.35, 'beads stay near their places');
 }
-const arrays = [0, 1, 2].map(() => new Float32Array((RUNNERS + TRACKS) * 4)), n = glass.movers(...arrays);
-assert.ok(n > 0 && n <= RUNNERS + TRACKS && arrays[0].subarray(0, n * 4).every(Number.isFinite), 'instances are whole');
+const arrays = [0, 1, 2].map(() => new Float32Array(MOVERS * 4)), n = glass.movers(...arrays);
+assert.ok(n > 0 && n <= MOVERS && arrays[0].subarray(0, n * 4).every(Number.isFinite), 'instances are whole');
 
 glass.reset();
 run(6, { ...hover, rain: 0.15 });
