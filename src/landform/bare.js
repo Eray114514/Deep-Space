@@ -63,6 +63,15 @@ const DUSTS = [
   { ground: '#6b6764', rock: '#8a8580', first: '#6a6663', second: '#a7a39c' },
 ];
 
+// Where there is no air either, no more is left than the Moon has: dust that
+// gives back an eighth of the light, and what is broken fresh hardly another hue.
+// Its brightness is all in `light`.
+const AIRLESS = [
+  { ground: '#6d6862', rock: '#837e77', first: '#66635f', second: '#716e6a' },
+  { ground: '#75675a', rock: '#8a7c6e', first: '#686159', second: '#7a6e63' },
+  { ground: '#666360', rock: '#7d7a76', first: '#605f5d', second: '#6c6b69' },
+];
+
 // Beds of ash and mud: iron makes them red or, short of air, green.
 const PAINTED = [
   { ground: '#7f523a', rock: '#3a312d', first: '#bba07b', second: '#6c7463' },
@@ -83,11 +92,13 @@ const BURNT = [
 ];
 
 /** The recipe of a world, in numbers a thread can be handed, or null when it is not one of these. */
-export function bareSpec({ seed, R, type, isMoon = false, gravity = 0.3, formation = null }) {
+export function bareSpec({ seed, R, type, isMoon = false, gravity = 0.3, formation = null, airless = false }) {
   const rng = makeRng(seed + ':bare:1'), pick = rng(), f = formation || {}, hot = f.equilibriumK ?? 200;
   if (type === 'barren') {
     const options = { mare: isMoon ? 0.17 + 0.1 * rng() : 0.3, density: clamp(0.72 + 0.3 * (f.impactRate ?? 0.7), 0.6, 1), heroes: 5 + 5 * rng() };
-    return { form: 'craters', seed, R, options: { gravity, ...options }, read: { bright: 1.75 }, look: DUSTS[pick < 0.6 ? 0 : pick < 0.85 ? 1 : 2] };
+    const kind = pick < 0.6 ? 0 : pick < 0.85 ? 1 : 2;
+    if (airless) return { form: 'craters', seed, R, options: { gravity, ...options, lunar: true, dark: 0.50, bright: 1.95 }, read: { bright: 1.95 }, look: AIRLESS[kind] };
+    return { form: 'craters', seed, R, options: { gravity, ...options }, read: { bright: 1.75 }, look: DUSTS[kind] };
   }
   if (type === 'ice') {
     const own = Object.keys(AT_HOME).find((tail) => seed.endsWith(tail)), alive = (f.recycling ?? 0.2) + 0.5 * (f.extension ?? 0.3), rocky = (f.rock ?? 0.4) > 0.6;

@@ -177,6 +177,9 @@ export class Planet extends TerrainHeightField {
     this.gravity = 9.81 * surfaceGravity(this.R, isMoon, type);
     const pressureScale = atmosphere?.pressureBar == null ? 1 : clamp(Math.pow(atmosphere.pressureBar, 0.22), 0.08, 1.55);
     this.atmoDensity = this.cfg.atmoDensity * (0.7 + rand() * 0.6) * pressureScale;
+    // too little air to draw (visiblePressure in atmosphere-chemistry.js) is none to the ground and to what blows over it
+    this.airless = type === 'barren' && atmosphere?.pressureBar < 0.0055;
+    if (this.airless) this.atmoDensity = 0;
     this.atmoFraction = (isMoon ? 0.055 : 0.09) + rand() * (isMoon ? 0.025 : 0.045);
     this.cloudBaseFraction = (isMoon ? 0.022 : 0.035) + rand() * (isMoon ? 0.016 : 0.025);
     this.cloudThicknessFraction = (isMoon ? 0.008 : 0.012) + rand() * (isMoon ? 0.008 : 0.016);
@@ -357,7 +360,7 @@ export class Planet extends TerrainHeightField {
     this.fullMaxFreq = this.canonicalFreqAtLevel(this.canonicalMaxLevel);
     if (formation?.orbit) this.crust = crustFor(this, formation);
     const land = landformSpec({ seed, R: this.R, type, formation, tuning: this.tuning });
-    const bare = land ? null : bareSpec({ seed, R: this.R, type, isMoon, gravity: this.gravity / 9.81, formation });
+    const bare = land ? null : bareSpec({ seed, R: this.R, type, isMoon, gravity: this.gravity / 9.81, formation, airless: this.airless });
     if (this.canyonAmp && !land && !bare) this.drainage = buildDrainage(this);
     if (land) {
       // heights are metres above this world's sea from here on
