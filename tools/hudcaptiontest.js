@@ -1,0 +1,122 @@
+// What the two lower corners of the flight HUD say, and when: on the CPU, over
+// real star systems and real ground.
+import assert from 'node:assert/strict';
+import { Quaternion, Vector3 } from 'three';
+import { generateSystemSpec, orbitalPosition } from '../src/astronomy.js';
+import { buildGalaxyCatalog } from '../src/galaxy-layout.js';
+import { CaptionDirector, captionHtml, captionWidth } from '../src/hud-captions.js';
+import { celsius, clock, coursePlace, daylight, distanceText, groundPlace, groundProfile, groundShape, landingPlace,
+  systemPlace, timeFigure, voyagePlace, worldKind, worldPlace } from '../src/hud-readings.js';
+import { Planet } from '../src/planet.js';
+
+// Figures.
+assert.deepEqual([0, 940, 2883, 49018, 293813, 5.25e6, 3.11e8, 2.4e9, 1.8e11].map(distanceText),
+  ['0 m', '940 m', '2.9 km', '49.0 km', '294 km', '5,250 km', '31.1 万 km', '240 万 km', '1.8 亿 km']);
+assert.equal(celsius(252.1).value, '−21');
+assert.equal(celsius(273).value, '0');
+assert.equal(clock(23.999), '23:59');
+assert.equal(clock(-.5), '23:30');
+assert.deepEqual([timeFigure(12.2).value, timeFigure(150).unit], ['13', '分']);
+
+// The day: equal at the equator, short in winter, endless at the pole.
+const east = new Vector3(1, 0, 0), tilted = new Vector3(Math.cos(.4), Math.sin(.4), 0);
+assert.deepEqual(daylight(east, east), { rise: 6, set: 18 });
+const north = new Vector3(Math.cos(.8), Math.sin(.8), 0), south = north.clone().setY(-north.y);
+assert.ok(daylight(north, tilted).set > 19 && daylight(south, tilted).set < 17);
+assert.deepEqual(daylight(new Vector3(0, 1, 0), tilted), { rise: 0, set: 24 });
+
+// The director: loud once, quiet afterwards, one voice at a time.
+const place = (key, name = key) => ({ key, name, open: { name }, rest: { name } });
+const ground = name => ({ key: 'ground', name, mid: { name }, rest: { name } });
+const course = { key: 'there', mid: { name: 'there' }, rest: { name: 'there' } };
+{
+  const d = new CaptionDirector(), say = (dt, readings) => d.update(dt, readings);
+  assert.equal(say(.2, { place: place('A') }).left.size, 'open');
+  assert.equal(say(8, { place: place('A') }).left.size, 'rest');
+  assert.equal(say(.2, { place: place('B') }).left.size, 'open', 'a second world is announced as well');
+  assert.equal(say(20, { place: place('A') }).left.size, 'rest', 'back so soon is no news');
+  assert.equal(say(700, { place: place('B') }).left.size, 'open', 'after a long time it is');
+  const locked = say(.2, { place: place('B'), course });
+  assert.deepEqual([locked.left.size, locked.right.size], ['rest', 'mid'], 'a word on the right quietens the left');
+  assert.equal(say(8, { place: place('B'), course }).right.size, 'rest');
+  const away = say(.2, { place: place('B'), voyage: { key: 'there', flying: true, mid: { name: 'there' } } });
+  assert.deepEqual([away.left, away.right.key, away.voyage], [null, 'voyage:there', true]);
+  assert.equal(say(.2, { place: place('C') }).left.size, 'open', 'arrival');
+  d.introduced();
+  assert.equal(say(.2, { place: place('D') }).left.size, 'rest', 'a title has just said it');
+}
+{
+  const d = new CaptionDirector();
+  d.update(.2, { place: ground('forest') });
+  assert.equal(d.update(9, { place: ground('beach') }).left.name, 'forest', 'a beach crossed in a second is no new country');
+  d.update(1, { place: ground('beach') });
+  assert.equal(d.update(2, { place: ground('beach') }).left.name, 'beach');
+  const pad = { mid: { name: 'pad' } }, at = { place: ground('beach') };
+  assert.equal(d.update(.2, { ...at, ground: pad }).right, null, 'a moment over flat ground is not a landing');
+  assert.equal(d.update(1.3, { ...at, ground: pad }).right.key, 'ground');
+  assert.equal(d.update(.5, at).right.key, 'ground', 'nor a moment away from it the end of one');
+  assert.equal(d.update(2, at).right, null);
+}
+
+// Every kind of system the galaxy has: nothing without a name, nothing unread.
+const catalog = buildGalaxyCatalog('MILKY-038');
+const stars = Array.isArray(catalog) ? catalog : Object.values(catalog).find(Array.isArray);
+const sound = caption => {
+  const html = captionHtml(caption);
+  assert.ok(!/undefined|NaN|null|Infinity/.test(html), html);
+  assert.ok(caption.name && captionWidth(caption) <= 480, caption.name);
+};
+const seen = new Set();
+stars.forEach((star, i) => {
+  if (i % 8 && star.kind !== 'blackHole') return;
+  const spec = generateSystemSpec('MILKY-038', star);
+  const frames = new Map(spec.bodies.map(b => [b.bodyId, { position: orbitalPosition(b.orbit, 0, new Vector3()) }]));
+  const here = systemPlace({ name: spec.name, spec, frames, starViews: [{ positionUniv: new Vector3() }] }, new Vector3(4e8, 0, 0));
+  sound({ size: 'rest', ...here.rest });
+  for (const bodyId of [null, spec.bodies[0]?.bodyId]) {
+    const { mid, rest } = coursePlace({ star, spec, bodyId, label: spec.name, route: { target: {} } }, { distance: 1.8e13, seconds: 31 });
+    sound({ size: 'mid', ...mid });
+    sound({ size: 'rest', ...rest });
+  }
+  for (const body of spec.bodies) seen.add(body.type), assert.notEqual(worldKind(body), '未知天体', body.type);
+});
+assert.ok(seen.size > 6, [...seen].join());
+
+// A voyage: the line follows the clock and never turns back.
+const voyage = { goal: { body: { name: 'V', gravity: 5, radius: 1e6, type: 'ice' }, label: 'V' }, flying: true, phase: 'run', plan: {}, remaining: 20, distance: 1e9, shown: 5e8 };
+let last = -1;
+for (; voyage.remaining > 0; voyage.remaining -= 2) {
+  const { progress } = voyagePlace(voyage).mid.line;
+  assert.ok(progress > last);
+  last = progress;
+}
+assert.ok(last > .85);
+
+// Real ground: its section, its slope, and a ship standing on it.
+const planet = new Planet({ seed: 'caption', radius: 2.5e6, type: 'lush', name: '试验星', posUniv: new Vector3(), deferRoots: true });
+const up = new Vector3(), ahead = new Vector3(), at = new Vector3();
+let spent = 0, count = 0, steepest = 0;
+for (let i = 0; i < 40; i++) {
+  up.set(Math.sin(i * 1.7), Math.cos(i * 2.3) * .7, Math.cos(i * 1.1)).normalize();
+  ahead.set(-up.z, .2, up.x);
+  const below = up.clone().multiplyScalar(planet.R + 900);
+  const origin = up.clone().multiplyScalar(planet.surfaceRadius(up));
+  const begin = performance.now();
+  const profile = groundProfile(planet, origin, ahead), shape = groundShape(profile);
+  spent += performance.now() - begin; count++;
+  assert.ok(Math.abs(profile[(profile.length - 1) / 2][1]) < 8, 'the section passes through the ground below');
+  assert.ok(shape.slope >= 0 && shape.slope < 90 && shape.rough >= 0);
+  steepest = Math.max(steepest, shape.slope);
+  const refused = landingPlace(planet, { pad: null, below, ahead });
+  sound({ size: 'mid', ...refused.mid });
+  const parkedLocalQuat = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), up);
+  const { mid } = landingPlace(planet, { pad: { padLocal: origin.clone().addScaledVector(up, 2.26), parkedLocalQuat, slopeDeg: 3 } });
+  sound({ size: 'mid', ...mid });
+  assert.ok(Math.abs(mid.line.ship.pitch) < 1e-6 && Math.abs(mid.line.ship.height - 2.26) < 8, 'the ship stands at her own height');
+  const height = planet.height(at.copy(up));
+  const reading = { direction: up, height, hours: 7.5, weather: null, home: '试验星系' };
+  sound({ size: 'open', ...worldPlace(planet, reading).open });
+  const country = groundPlace(planet, reading);
+  if (country) sound({ size: 'mid', ...country.mid });
+}
+console.log(`HUD captions: ${stars.length} stars sampled, ${seen.size} kinds of world, ground section ${(spent / count).toFixed(2)} ms, steepest ${steepest.toFixed(0)}°`);

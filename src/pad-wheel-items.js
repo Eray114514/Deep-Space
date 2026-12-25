@@ -1,6 +1,6 @@
-// What the controller's quick wheel offers, per context. Besides weapons and
-// ship power it repeats every d-pad function, so a player never has to
-// reach for (or remember) the d-pad. Items act through the same default key
+// What the controller's quick wheel offers, per context. Besides the weapons
+// it repeats every d-pad function, so a player never has to reach for (or
+// remember) the d-pad. Items act through the same default key
 // codes gameplay listens for.
 
 import { injectKey } from './input-remap.js';
@@ -55,8 +55,6 @@ export function wheelPages(ctx) {
       },
     ].filter(Boolean);
   }
-  const hud = window.shipHUD;
-  const power = (label, id) => ({ label, run: () => hud?.applyPowerPreset?.(id), disabled: !hud?.applyPowerPreset, why: '能量面板不可用' });
   return [
     {
       title: '功能',
@@ -69,15 +67,6 @@ export function wheelPages(ctx) {
         key('拍照模式', 'KeyP'),
         key('隐藏界面', 'KeyH'),
         key('重置镜头', 'Backspace'),
-      ],
-    },
-    {
-      title: '能量',
-      items: [
-        power('均衡', 'balanced'),
-        power('火力优先', 'weapons'),
-        power('护盾优先', 'shields'),
-        power('航行优先', 'engines'),
       ],
     },
     {

@@ -7,7 +7,7 @@
 //     right trigger is the throttle and the left one brakes and reverses,
 //     the left stick lifts and rolls (or strafes) and the right stick
 //     commands a pitch / yaw rate (controls.js reads pad-state.js).
-//   - A held button opens the quick wheel (pad-ui.js): weapons, ship power
+//   - A held button opens the quick wheel (pad-ui.js): the weapons
 //     and every d-pad function, picked with the right stick.
 //   - Buttons drive actions laid out per context (flight, on foot), which the
 //     player rebinds in Settings > Controls (pad-bindings.js). An action is
@@ -499,7 +499,7 @@ function lookPixels(x, y, dt, scale, invert) {
 
 function endMapHold() {
   mapHold = { down: false, at: 0, mode: false };
-  document.body.classList.remove('pad-power', 'pad-view-hold');
+  document.body.classList.remove('pad-view-hold');
 }
 
 function interactAvailable() {
@@ -518,7 +518,6 @@ function playFrame(s, dt, now, ctx) {
   const prefs = gamePrefs.get().controls;
   const layout = padLayout(prefs.padBindings, ctx);
   const btn = (action) => I[layout[action]];
-  const isDpad = (i) => i >= I.UP && i <= I.RIGHT;
 
   // The menu button always pauses; it is not an action a player can move.
   if (s.edge(I.MENU)) {
@@ -546,14 +545,12 @@ function playFrame(s, dt, now, ctx) {
   }
 
   // The map button: a tap opens the map; held, it is a modifier. Right
-  // stick up/down zooms the view, a right-stick click resets the zoom and,
-  // in flight, the d-pad distributes ship power.
+  // stick up/down zooms the view and a right-stick click resets the zoom.
   const mi = btn('map');
   if (s.edge(mi) && !wheeling) mapHold = { down: true, at: now, mode: false };
   if (mapHold.down && s.pressed[mi] && !mapHold.mode && now - mapHold.at > HOLD_MS) {
     mapHold.mode = true;
     document.body.classList.add('pad-view-hold');
-    if (ctx === 'flight') document.body.classList.add('pad-power');
     uiSound('ui_hover');
   }
   if (mapHold.down && !s.pressed[mi]) {
@@ -561,11 +558,6 @@ function playFrame(s, dt, now, ctx) {
     endMapHold();
   }
   if (mapHold.mode) {
-    if (ctx === 'flight') {
-      for (const [i, code] of [[I.UP, 'ArrowUp'], [I.DOWN, 'ArrowDown'], [I.LEFT, 'ArrowLeft'], [I.RIGHT, 'ArrowRight']]) {
-        if (s.edge(i)) tap(code);
-      }
-    }
     if (Math.abs(s.ry) > 0.05) {
       gameCanvas()?.dispatchEvent(new WheelEvent('wheel', { deltaY: s.ry * Math.abs(s.ry) * dt * 1400, bubbles: true, cancelable: true }));
     }
@@ -577,7 +569,7 @@ function playFrame(s, dt, now, ctx) {
     if (action === 'map' || code === WHEEL || ANALOG_ACTIONS.has(ctx + '.' + action)) continue;
     const i = btn(action);
     let down = s.pressed[i] && !wheeling;
-    if (mapHold.mode && (i === I.RS || (ctx === 'flight' && isDpad(i)))) down = false;
+    if (mapHold.mode && i === I.RS) down = false;
     if (code === SWAP) {
       if (down && s.edge(i)) pad.surfaces.weapons?.swap?.();
       continue;

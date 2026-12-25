@@ -73,7 +73,7 @@ export const PAD_ACTIONS = {
     ['brake', 'KeyX', 'DOWN', '紧急制动'],
     ['radio', 'KeyN', 'LEFT', '舰载电台'],
     ['radioNext', 'BracketRight', 'RIGHT', '电台下一首'],
-    ['map', 'KeyM', 'VIEW', '银河星图（按住：能量分配、镜头缩放）'],
+    ['map', 'KeyM', 'VIEW', '银河星图（按住：镜头缩放）'],
     ['wheel', WHEEL, 'LB', '快捷轮盘（按住）'],
   ],
   foot: [

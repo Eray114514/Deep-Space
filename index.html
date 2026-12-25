@@ -7,11 +7,11 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/deep-space-32.png" />
   <link rel="icon" type="image/svg+xml" sizes="any" href="assets/deep-space.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/deep-space-180.png" />
-  <link rel="stylesheet" href="style.css?v=0.73.1" />
-  <link rel="stylesheet" href="src/starmap.css?v=0.73.1" />
-  <link rel="stylesheet" href="src/photo-mode.css?v=0.73.1" />
-  <link rel="stylesheet" href="src/radio.css?v=0.73.1" />
-  <link rel="stylesheet" href="src/station/fleet.css?v=0.73.1" />
+  <link rel="stylesheet" href="style.css?v=0.74.0" />
+  <link rel="stylesheet" href="src/starmap.css?v=0.74.0" />
+  <link rel="stylesheet" href="src/photo-mode.css?v=0.74.0" />
+  <link rel="stylesheet" href="src/radio.css?v=0.74.0" />
+  <link rel="stylesheet" href="src/station/fleet.css?v=0.74.0" />
   <script type="importmap">
     {
       "imports": {
@@ -77,55 +77,14 @@
     </svg>
     <svg id="ship-hud-svg" width="1600" height="1000" viewBox="0 0 1600 1000" aria-hidden="true"></svg>
 
-    <div class="ship-hud-label" id="ship-hud-gun"><span class="ship-hud-readout"><span id="gun-value">100</span><span>脉冲炮</span></span><span class="ship-hud-key" id="ship-hud-key-lmb">LMB</span></div>
+    <div class="ship-hud-label" id="ship-hud-gun"><span>脉冲炮</span><span class="ship-hud-key" id="ship-hud-key-lmb">LMB</span></div>
     <div class="ship-hud-label" id="ship-hud-boost"><span class="ship-hud-key" id="ship-hud-key-rmb">RMB</span><span>助推</span></div>
     <div class="ship-hud-label" id="ship-hud-speed"><span class="ship-hud-readout"><span id="speed-value">0</span><span>速度</span></span><span class="ship-hud-key" id="ship-hud-key-ws">W/S</span></div>
-    <div class="ship-hud-label" id="ship-hud-pulse"><span class="ship-hud-key" id="ship-hud-key-space">Space</span><span id="pulse-fuel">140/140</span><span id="ship-hud-pulse-label">脉冲</span></div>
-
-    <section class="ship-hud-panel" id="ship-hud-power" aria-label="舰船电力分配">
-      <div class="ship-hud-panel-title"><span>POWER</span><b>配电</b></div>
-      <div class="ship-hud-power-cols" id="ship-hud-power-cols">
-        <div class="ship-hud-power-col" data-power="weapon"><div class="ship-hud-pips"></div></div>
-        <div class="ship-hud-power-col" data-power="nav"><div class="ship-hud-pips"></div></div>
-        <div class="ship-hud-power-col" data-power="thermal"><div class="ship-hud-pips"></div></div>
-        <div class="ship-hud-power-col is-selected" data-power="gravity"><div class="ship-hud-pips"></div></div>
-        <div class="ship-hud-power-col" data-power="shield"><div class="ship-hud-pips"></div></div>
-        <div class="ship-hud-power-col" data-power="warp"><div class="ship-hud-pips"></div></div>
-      </div>
-      <div class="ship-hud-power-labels" id="ship-hud-power-labels">
-        <span data-power="weapon">武</span><span data-power="nav">航</span><span data-power="thermal">散</span><span class="is-selected" data-power="gravity">引</span><span data-power="shield">护</span><span data-power="warp">重</span>
-      </div>
-      <svg class="ship-hud-power-rail" width="294" height="16" viewBox="0 0 294 16" aria-hidden="true">
-        <g stroke="rgba(150,215,230,.5)" stroke-width="1" fill="none">
-          <path d="M20 0 V6 M69 0 V6 M118 0 V6 M167 0 V6 M216 0 V6 M265 0 V6"/>
-          <path d="M20 6 H265"/>
-          <path id="ship-hud-power-cursor" d="M167 6 V16"/>
-        </g>
-      </svg>
-      <div class="ship-hud-power-subrow">
-        <div class="ship-hud-power-help" id="ship-hud-power-help"></div>
-        <div class="ship-hud-dpad" id="ship-hud-dpad"><span>◄</span><span class="ship-hud-dpad-vertical"><span>▲</span><span>▼</span></span><span>►</span></div>
-        <div class="ship-hud-power-counter"><small>余电</small><strong id="ship-hud-power-counter">6/23</strong></div>
-      </div>
-      <div class="ship-hud-power-bar" aria-label="剩余可支配电力"><div class="ship-hud-power-cells" id="ship-hud-power-cells"></div></div>
-    </section>
-
-    <section class="ship-hud-panel" id="ship-hud-integrity" aria-label="飞船状态">
-      <div class="ship-hud-panel-title"><span>HULL · SHIELD</span><b>HX-2291</b></div>
-      <div class="ship-hud-status-grid">
-        <div class="ship-hud-status-meter" data-kind="shield"><div class="ship-hud-status-cells" id="ship-hud-shield-cells"></div><span>盾</span></div>
-        <div class="ship-hud-status-meter" data-kind="hull"><div class="ship-hud-status-cells" id="ship-hud-hull-cells"></div><span>体</span></div>
-        <div class="ship-hud-status-readouts">
-          <div class="ship-hud-status-readout" data-kind="shield"><small>护盾 · SHIELD</small><strong id="ship-hud-shield-number">100</strong></div>
-          <div class="ship-hud-status-readout" data-kind="hull"><small>船体 · HULL</small><strong id="ship-hud-hull-number">100</strong></div>
-        </div>
-      </div>
-      <div class="ship-hud-condition"><i aria-hidden="true"></i><span id="ship-hud-condition">系统正常</span></div>
-    </section>
+    <div class="ship-hud-label" id="ship-hud-pulse"><span class="ship-hud-key" id="ship-hud-key-space">Space</span><span id="pulse-fuel">140</span><span id="ship-hud-pulse-label">脉冲</span></div>
 
     <div id="ship-hud-altitude"><span id="altitude-reference">地表高度</span><strong id="altitude-value">—</strong><small id="altitude-unit"></small></div>
-    <div id="ship-hud-context"><span id="sys-catalog">—</span><span id="cosmic-time">UT 0000:00 · ×60</span><span id="sys-planets">—</span><span id="sys-seed">—</span></div>
   </div>
+  <div id="hud-captions"></div>
 
   <button id="star-map-btn" aria-label="打开银河星图"><span>银河星图</span><kbd>M</kbd></button>
   <button id="touch-brake" hidden>制动</button>
@@ -517,6 +476,6 @@
     </div>
   </section>
 
-  <script type="module" src="src/main.js?v=0.73.1"></script>
+  <script type="module" src="src/main.js?v=0.74.0"></script>
 </body>
 </html>

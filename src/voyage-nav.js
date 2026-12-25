@@ -1,6 +1,6 @@
 // The locked destination and the voyage to it. Flight itself is voyage.js,
 // geometry is voyage-route.js; the game supplies everything it can see or say.
-import { Voyage } from './voyage.js';
+import { VOYAGE, Voyage } from './voyage.js';
 import { createRoute } from './voyage-route.js';
 
 const READY_LIMIT = 20, FAR_LIMIT = 25;
@@ -94,6 +94,14 @@ export class Navigator {
     game.prepare(goal);
     game.hint('');
     return true;
+  }
+
+  /** Seconds the voyage to the locked destination would take from here, or null. */
+  estimate() {
+    const { goal, game } = this;
+    if (!goal || goal.star && !goal.far || goal.port && game.near(goal.port)) return null;
+    const plan = createRoute(game.world(), goal).plan(game.nav);
+    return plan ? plan.seconds + VOYAGE.spool : null;
   }
 
   // The key did its work even when the answer is no.

@@ -175,18 +175,8 @@ function keyGroup(inner) {
   return `<span class="kg">${unique.join('<i class="kc-or">/</i>')}</span>`;
 }
 
-// Whole prompts that read differently on a controller.
-const PAD_PROMPTS = {
-  // Ship power: hold the map button and use the d-pad (gamepad.js).
-  '[ALT] + 方向键': () => {
-    const map = buttonForCode('KeyM', 'flight', gamePrefs.get().controls.padBindings) || 'VIEW';
-    return `按住 <span class="kg">${padGlyph(map)}</span>+ <span class="kg">${padGlyph('UP')}</span>`;
-  },
-};
-
 export function formatPrompt(text) {
   if (!text) return '';
-  if (device === 'pad' && PAD_PROMPTS[text]) return PAD_PROMPTS[text]();
   return String(text)
     .replace(/\[([^\]]{1,24})\]/g, (whole, inner) => keyGroup(inner) || whole)
     .replace(/<b>([^<]{1,24})<\/b>/g, (whole, inner) => keyGroup(inner) || whole);

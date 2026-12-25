@@ -141,7 +141,7 @@ try {
     const center = innerWidth / 2;
     return speed.width > 0 && altitude.width > 0 && speed.right < center && altitude.left > center
       && Math.max(speed.bottom, altitude.bottom) < innerHeight * .6
-      && Math.max(box('#ship-hud-power').bottom, box('#ship-hud-integrity').bottom) < innerHeight * .6;
+      && !document.querySelector('#hud-captions .hc:not(.is-leaving)');
   }), 'cockpit readings leave the physical displays unobstructed');
   assert.ok(await page.evaluate(() => {
     const mode = NMS._internals.ship.exteriorMode;
