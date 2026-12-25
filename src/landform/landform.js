@@ -614,7 +614,7 @@ export class Landform {
       // (filled, it lies as the ground beside it does, which the coast has lifted less than so deep a bed)
       if (deep > DROWNS[0]) { const bed = out.h + Math.min(out.rel, 0) * smooth(DROWNS[0], DROWNS[1], deep); out.h = mix(bed, this.coastal(land + cut * part, here), smooth(DROWNS[2], DROWNS[3], deep)); }
     }
-    out.wet = main.wet; out.crease = crease; out.steep = main.steep; out.floor = 1e3 + (r.floor - 1e3) * use;
+    out.wet = main.wet; out.crease = crease; out.steep = main.steep; out.floor = 1e3 + ((sunk < 1 ? r.floor : 0) - 1e3) * use;   // (out at sea nobody asked for its sides)
     return out.h;
   }
 

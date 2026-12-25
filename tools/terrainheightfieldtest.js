@@ -19,6 +19,14 @@ for (const bodyId of ['planet-0', 'planet-1']) {
   const { spec, tuning } = canonicalHomeBody({ bodyId });
   const world = new Planet({ ...spec, tuning, posUniv: new THREE.Vector3(), deferRoots: true });
   assert.ok(world.landform, bodyId + ' has a solved landform');
+  // A copy that has seen nothing yet, as a worker's: where the sea takes a low shore over it has to
+  // know the lie of the land as one that has been about does. (NaN there sowed shrubs at no height.)
+  if (bodyId === 'planet-0') {
+    const fresh = TerrainHeightField.fromSnapshot(structuredClone(world.createTerrainSnapshot())), q = 1 / Math.hypot(0.52903124, 0.54095508, 0.65382990);
+    const shore = { x: 0.52903124 * q, y: 0.54095508 * q, z: 0.65382990 * q };
+    for (const [name, value] of Object.entries(fresh.groundAt(shore, fresh.fullMaxFreq))) assert.ok(!Number.isNaN(value), name + ' of a low shore is a number');
+    assert.ok(Number.isFinite(fresh.solvedMoisture(shore, fresh.fullMaxFreq)), 'its moisture is a number');
+  }
   const worker = TerrainHeightField.fromSnapshot(structuredClone(world.createGridSnapshot()));
   const dir = new THREE.Vector3(), count = 6000, coarse = world.freqAtLevel(5);
   let land = 0, wooded = 0, peaks = 0, drift = 0, swapped = 0;
