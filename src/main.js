@@ -2482,7 +2482,7 @@ function starBeacons({ from, far }) {
       ? smoothstep(0, 1, (system.fadeEnd - DISK_FADE_WIDTH - distance) / DISK_FADE_WIDTH)
         * smoothstep(.006, .02, system.star.radius / distance) : 0;
     const near = Math.log10(distance);
-    beacon.strength = (1 - own) * (.5 + 1.1 * smoothstep(11.4, 9.9, near) + 2.2 * smoothstep(10.1, 9.2, near));
+    beacon.strength = (1 - own) * (.5 + 1.0 * smoothstep(11.4, 9.9, near) + 1.1 * smoothstep(10.1, 9.2, near));
   });
   return beacons;
 }
@@ -9026,7 +9026,8 @@ function updateFrame(rafTs) {
   } else if (state === 'space' || state === 'hangar' || state === 'shipwalk' || state === 'landed' || state === 'landing' || state === 'takeoff') {
     const riftFov = riftRoute && !riftRoute.arrived ? riftPortal.open.flash * 3.0 : 0;
     const fpLens = state === 'hangar' || shipView.shipwalk || shipView.isCockpit();
-    let fovResponse = (pulseBurst || pulseEchoes.length) ? 30
+    // A voyage shapes its own lens to a few hundredths of a second.
+    let fovResponse = state === 'space' && spaceCtl.voyage?.flying ? 60 : (pulseBurst || pulseEchoes.length) ? 30
       : (state === 'landing' && (shipView.landingFovBlend !== null || shipView.landingLens !== null)) ? 18 : 6.2;
     const fovSpeedLimit = DRIVE.boostLimit;
     const speedRatio = state === 'space'
@@ -9743,6 +9744,7 @@ function updateFrame(rafTs) {
     const kickScale = shipView.isCockpit() ? 0.14 : 1.8;
     camera.position.add(_v.set(0, 0, transitChannels.kick * kickScale).applyQuaternion(camera.quaternion));
   }
+  if (Math.abs(transitChannels.nod) > 1e-5 && state === 'space') camera.rotateX(transitChannels.nod);
   applyTransitVisuals(dt);
   if (scenicVisit?.shipPos) {
     ship.group.position.copy(scenicVisit.shipPos);

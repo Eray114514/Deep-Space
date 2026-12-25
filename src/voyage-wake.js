@@ -6,7 +6,8 @@
 // One source runs on both renderers, see exhaust-shader.js for the subset.
 import * as THREE from 'three';
 import { toGLSL } from './halcyon/ship/exhaust-shader.js';
-import { createVoyageShell } from './voyage-shell.js';
+import { createVoyageLines } from './voyage-lines.js';
+import { createVoyageShell, hullSampler } from './voyage-shell.js';
 import { layoutGLSL, voyageNoise } from './voyage-veil.js';
 import { webgpuPort } from './webgpu/registry.js';
 
@@ -20,7 +21,7 @@ export const wakeSource = /* wgsl */`
 fn wakeHash(x: f32) -> f32 {
   return fract(sin(x * 12.9898 + 4.1414) * 43758.547);
 }
-// Where the fibres leave the hull: wing tips, fin tops, nacelle corners.
+// Where a sheath of light leaves the hull: wing tips, fin tops, nacelle corners.
 fn trailRoot(id: f32) -> vec3f {
   let side: f32 = 1.0 - 2.0*(id - 2.0*floor(id*.5));
   if (id < 1.5) { return vec3f(U.uTip.x*side, U.uTip.y, U.uTip.z); }
@@ -28,11 +29,9 @@ fn trailRoot(id: f32) -> vec3f {
   return vec3f(9.2*side, .55, 16.3);
 }
 fn trailAt(id: f32, t: f32) -> vec3f {
-  let bundle: f32 = id - ${BUNDLES}.0*floor(id/${BUNDLES}.0);
-  let side: f32 = 1.0 - 2.0*(bundle - 2.0*floor(bundle*.5));
   if (id < ${BUNDLES}.0) {
     let d: f32 = t*t*U.uTrail.x;
-    return trailRoot(bundle) + vec3f(side*.012*d, .006*d, d);
+    return trailRoot(id) + vec3f(0.0, 0.0, d);
   }
   let one: f32 = wakeHash(id);
   let two: f32 = wakeHash(id + 31.0);
@@ -42,9 +41,13 @@ fn trailAt(id: f32, t: f32) -> vec3f {
   let clock: f32 = U.uTime.x;
   let lazy: vec2f = vec2f(sin(d*.13 - clock*3.1 + one*40.0), sin(d*.17 - clock*2.7 + two*40.0));
   let kink: vec2f = vec2f(sin(d*.61 - clock*19.0 + two*60.0)*sin(d*.23 - clock*7.0), sin(d*.74 - clock*23.0 + one*60.0)*sin(d*.19 - clock*6.0));
-  let live: f32 = step(.80, two);
-  let off: vec2f = vec2f(one - .5, two - .5)*(.42 + .020*d) + lazy*.0065*d + kink*(.003 + .014*live)*min(d, 14.0);
-  return trailRoot(bundle) + vec3f(side*.012*d + off.x, .006*d + off.y, d - .5*one);
+  let live: f32 = step(.86, two);
+  let off: vec2f = lazy*.0016*d + kink*(.0008 + .010*live)*min(d, 14.0);
+  // One in five from a wing tip or a fin, the rest side by side along her stern.
+  let side: f32 = 1.0 - 2.0*(id - 2.0*floor(id*.5));
+  var root: vec3f = vec3f(side*9.2*sqrt(one), mix(-1.6, 2.6, two), 15.4 + .9*one);
+  if (wakeHash(id + 97.0) > .80) { root = trailRoot(id - ${BUNDLES}.0*floor(id/${BUNDLES}.0)) + vec3f(one - .5, two - .5, 0.0)*.5; }
+  return root + vec3f(off.x, off.y, d);
 }
 fn needleAt(id: f32, t: f32) -> vec3f {
   let far: f32 = wakeHash(id + 7.0);
@@ -99,7 +102,7 @@ fn wakeTint(p: vec3f, eye: vec3f) -> vec4f {
     let d: f32 = p.y*p.y*U.uTrail.x;
     let near: f32 = smoothstep(3.0, 13.0, distance(eye, trailAt(p.z, p.y)));
     let h: f32 = wakeHash(p.z + 83.0);
-    let level: f32 = .03 + .52*h*h*h*h;
+    let level: f32 = .02 + .26*h*h*h*h;
     return vec4f(d, near*(1.0 - inside)*level, h, 0.0);
   }
   if (p.z > ${LINE}.0 - .5) {
@@ -127,7 +130,7 @@ fn wakeLight(uv: vec2f, tint: vec4f, kind: f32, gx: vec2f, gy: vec2f) -> vec4f {
   if (kind < 0.0) {
     let q: vec2f = vec2f(uv.x, uv.y*2.0 - 1.0);
     let r: f32 = length(q);
-    let power: f32 = (.75*charge*charge*(1.0 - .75*rush) + .13*rush + 1.5*surge + .3*flare)*(1.0 - .9*U.uTrail.w);
+    let power: f32 = (.75*charge*charge*(1.0 - .75*rush) + .13*rush + 1.5*surge + 1.3*flare)*(1.0 - .9*U.uTrail.w);
     // A hard point, a soft foot, and the faint cross a lens draws on it.
     let core: f32 = 1.0/(1.0 + r*r*5200.0);
     let foot: f32 = .020*exp(-r*5.5);
@@ -138,7 +141,7 @@ fn wakeLight(uv: vec2f, tint: vec4f, kind: f32, gx: vec2f, gy: vec2f) -> vec4f {
     let across: f32 = exp(-uv.x*uv.x*4.5)*(1.0 - smoothstep(.75, 1.0, abs(uv.x)));
     let root: f32 = exp(-tint.x*.9);
     let fade: f32 = exp(-tint.x*.060)*(1.0 - smoothstep(.65, 1.0, uv.y));
-    return vec4f((vec3f(.050, .105, .260)*fade*.055 + vec3f(.40, .66, 1.0)*root*.10)*across*(tint.y/(.03 + .52*tint.z*tint.z*tint.z*tint.z))*(U.uTip.w + 1.1*surge), 1.0);
+    return vec4f((vec3f(.050, .105, .260)*fade*.055 + vec3f(.40, .66, 1.0)*root*.10)*across*(tint.y/(.02 + .26*tint.z*tint.z*tint.z*tint.z))*(U.uTip.w + 1.1*surge), 1.0);
   }
   if (kind < ${NEEDLE}.0 - .5) {
     // Current runs down each fibre in its own broken train.
@@ -172,22 +175,29 @@ fn wakeLight(uv: vec2f, tint: vec4f, kind: f32, gx: vec2f, gy: vec2f) -> vec4f {
 const lerp = (a, b, k) => a + (b - a) * k;
 
 export function voyageChannels(voyage, out) {
-  const { glow, rush, surge, flare, pace, deep = 0 } = voyage;
+  const { glow, rush, surge, flare, flareAge, pace, deep = 0, clench = 0 } = voyage;
+  // Before a planet she is caught: everything leans forward against the brakes, is
+  // thrown on as she stands, and swings back once.
+  const caught = voyage.plan?.dash && flareAge < 1.6;
+  const hit = caught ? Math.min(1, flareAge / .04) * Math.exp(-5 * flareAge) : 0;
+  const held = caught ? Math.exp(-12 * flareAge) : 1;
+  const sway = caught ? Math.exp(-4.5 * flareAge) * Math.sin(15 * flareAge) : 0;
   // The stars stretch for the length of the jump, then sink behind the veil.
   const jump = surge * (1 - .55 * rush);
   out.streak = .95 * jump;
-  out.aberr = .10 * rush * pace + .34 * surge - .08 * glow;
+  out.aberr = .10 * rush * pace + .34 * surge - .08 * glow + .16 * clench + .30 * hit;
   out.doppler = .22 * rush + .3 * jump;
   // Between two systems the veil parts and the sky is there again, but for the
   // moment in which it is exchanged for the one over the other system.
   const away = voyage.plan?.cross ? (voyage.s - voyage.plan.cross) / Math.max(1, voyage.speed) : 9;
   out.sky = lerp(1 - .34 * glow * glow * (1 - rush) - .80 * rush * (1 - .8 * jump), .85, deep) * (1 - Math.exp(-(away * away) / .16));
-  out.blur = .05 * glow * glow + .03 * rush + .20 * surge + .08 * flare;
+  out.blur = .05 * glow * glow + .03 * rush + .20 * surge + .08 * flare + .10 * clench + .26 * hit;
   out.fold = .15 * glow * glow * (1 - rush) + .02 * rush;
-  out.flash = .30 * surge + .12 * flare;
+  out.flash = .30 * surge + .12 * flare + .40 * hit;
   out.colorMix = 1;
-  out.fov = -2.6 * glow * (1 - rush) + rush * (6 + 6 * pace) + 5 * deep + 10 * surge - 5 * flare;
-  out.kick = 1.8 * surge - 1.4 * flare;
+  out.fov = -2.6 * glow * (1 - rush) + rush * held * (6 + 6 * pace) + 5 * deep + 10 * surge + 4 * clench * held - (caught ? 7 * hit : 5 * flare);
+  out.kick = 1.8 * surge - 2.4 * clench - (caught ? 2.2 * sway : 1.4 * flare);
+  out.nod = -.008 * clench - .020 * sway;
   out.hull = Math.min(1, glow + rush + surge + flare);
 }
 
@@ -258,17 +268,21 @@ export function createVoyageWake(hull) {
   mesh.name = 'Voyage wake';
   mesh.frustumCulled = mesh.visible = false;
   mesh.renderOrder = 9;
-  let travel = 0, linger = 0, since = 9;
+  const lines = createVoyageLines(hullSampler(shell.uniforms.uHull.value), shell.uniforms.uAhead);
+  mesh.add(lines.mesh);
+  const { uClock, uReach, uLens } = lines.uniforms;
+  let travel = 0, linger = 0, since = 9, ran = 0, came = 0;
   return {
     mesh, shell,
     /** voyage: the flight in progress or null. `pixel`: metres per pixel at one metre. sweep: of the wings, degrees. */
     update(dt, voyage, { pixel = .001, cockpit = false } = {}, sweep = 0) {
-      const { glow = 0, rush = 0, surge = 0, flare = 0, pace = 0, deep = 0, gearAge = 0 } = voyage || {};
+      const { glow = 0, rush = 0, surge = 0, flare = 0, flareAge = 10, pace = 0, deep = 0, gearAge = 0 } = voyage || {};
+      const spark = flareAge < 1.5 ? (1 - flareAge / 1.5) ** 1.5 : 0;
       // Fibres hang at the wing tips for a moment after the drive lets go.
-      linger = Math.max(rush, linger * Math.exp(-dt * (rush > linger ? 0 : 1.15)));
-      shell.update(dt, { glow, rush, surge, pace, linger });
+      linger = Math.max(rush, linger * Math.exp(-dt * (rush > linger ? 0 : 1.9)));
+      shell.update(dt, { glow, rush, surge, pace, linger, spark });
       mesh.visible = Math.max(glow, rush, surge, flare, linger - .012) > .004;
-      if (!mesh.visible) { linger = 0; since = 9; return; }
+      if (!mesh.visible) { linger = 0; since = 9; came = 0; return; }
       time.set((time.x + dt) % 3600, glow, rush, surge);
       const a = THREE.MathUtils.degToRad(sweep), c = Math.cos(a), s = Math.sin(a);
       // Pivot at (8.15, 3.1), tip 9.75 out and 7.3 back with the wing spread.
@@ -278,8 +292,18 @@ export function createVoyageWake(hull) {
       // Between the stars there is no dust, the stars themselves go by.
       trail.set(10 + 58 * linger, since, rush * (1 - deep), cockpit ? 1 : 0);
       travel += dt * (900 + 4200 * pace) * rush;
+      // The sparks: a few short ones at first, a storm of them as the charge fills,
+      // at the jump long bright rods, and under way one now and then.
+      // As the ship is caught they shoot back into the bow.
+      const wait = glow * (1 - rush), jump = Math.max(surge, 1 - since / .5);
+      const recoil = voyage?.plan?.dash && flareAge < .5 ? 1 - flareAge / .5 : 0;
+      ran = (ran + dt * (24 + 150 * wait + 900 * jump + 210 * rush - 900 * recoil)) % 1e5;
+      came = Math.min(240, came + dt * (6 + 110 * wait + 900 * Math.max(jump, rush)));
+      uClock.value.set(time.x, ran, 1.7 + 4.5 * wait + 46 * jump + 9 * rush * (1 - jump) + 14 * recoil, Math.min(1, .10 + .62 * wait * wait + .85 * jump + .035 * rush + .6 * recoil * recoil));
+      uReach.value.set(came, 5 + 20 * wait + 60 * rush, 1.5 * Math.sqrt(wait) + 2.6 * jump + .55 * rush * (1 - jump) + 2.4 * recoil * recoil, 1 - .75 * jump);
+      uLens.value.set(pixel, cockpit ? 0 : 1, .5 * jump, 0);
       dust.set(travel % 1e7, .25 + .75 * rush * (.4 + .6 * pace) + .5 * surge, flare, pixel);
     },
-    dispose() { geometry.dispose(); material.dispose(); shell.dispose(); },
+    dispose() { geometry.dispose(); material.dispose(); lines.dispose(); shell.dispose(); },
   };
 }

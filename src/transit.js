@@ -42,6 +42,7 @@ export function emptyTransitChannels() {
     colorMix: 0, // source star colour -> destination star colour
     fov: 0, // degrees added to the base field of view
     kick: 0, // camera push along its local +Z, in units of the shot's kick scale
+    nod: 0, // radians the camera tips up
     hull: 0, // transit light on the hull
     warp: 0, // flow of a warp 0..1
     accel: 0, // normalised acceleration of the flow

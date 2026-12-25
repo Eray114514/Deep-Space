@@ -9,9 +9,11 @@ import { makeRng } from '../src/rng.js';
 import { resolveRingSpec } from '../src/rings.js';
 import { applySystemBodyTuning } from '../src/world-config.js';
 import { VOYAGE, Voyage, planVoyage, sampleSpeed, steerHull } from '../src/voyage.js';
+import { ARRIVAL_FACTOR } from '../src/voyage-route.js';
 import { hullField, shellSource, voyageWater } from '../src/voyage-shell.js';
 import { veilSource } from '../src/voyage-veil.js';
 import { wakeSource } from '../src/voyage-wake.js';
+import { linesSource } from '../src/voyage-lines.js';
 import { toGLSL } from '../src/halcyon/ship/exhaust-shader.js';
 
 const catalog = buildGalaxyCatalog('MILKY-038');
@@ -38,7 +40,7 @@ function trip(system, from, to, { bearing, altitude, kind = 'disk' }) {
   const local = from === to;
   const light = target.clone().negate().normalize();
   const obstacles = approachObstacles(system, to, .45, from);
-  const base = arrivalRadius(to.type, to.radius, 2.65);
+  const base = arrivalRadius(to.type, to.radius, ARRIVAL_FACTOR);
   const inbound = start.clone().normalize();
   let end, settle = 'orbit';
   if (kind === 'disk') {
@@ -153,13 +155,17 @@ function fly(dt, { leaveAt = Infinity, from = 2500000 + 9e6, ready = () => true 
   return { v, log, nav, target };
 }
 {
-  // The planet is a point, then it is there: most of its size comes in the last two seconds.
-  const { log } = fly(1 / 60), end = log.at(-1), size = left => end.range / log.findLast(l => l.time <= end.time - left).range;
+  // The planet is a point, then it is there: most of its size comes in the last second,
+  // and the ship stops as if it had been caught.
+  const { log } = fly(1 / 60), end = log.findLast(l => l.speed > 2 * VOYAGE.residual), size = left => end.range / log.findLast(l => l.time <= end.time - left).range;
   const sizes = [6, 4, 3, 2, 1, .5].map(size), rate = sizes.slice(1).map((x, i) => Math.log(x / sizes[i]));
-  assert.ok(sizes[2] < .2 && sizes[3] < .35 && sizes[4] > .4, 'comes up late and fast ' + sizes.map(x => x.toFixed(2)));
-  assert.ok(rate[3] > 1.4 * rate[2], 'faster and faster ' + rate.map(x => x.toFixed(2)));
+  assert.ok(sizes[2] < .12 && sizes[3] < .2 && sizes[4] > .18 && sizes[5] > .4, 'comes up late and fast ' + sizes.map(x => x.toFixed(2)));
+  assert.ok(rate[3] > 1.2 * rate[2], 'faster and faster ' + rate.map(x => x.toFixed(2)));
   const go = log.find(l => l.flare > 0);
-  assert.ok(end.time - go.time > .8 && end.time - go.time < 1.6, 'lets go as the brakes bite ' + (end.time - go.time));
+  assert.ok(Math.abs(end.time - go.time) < .1, 'the drive lets go as the ship stands ' + (end.time - go.time));
+  // The light runs off her while she hangs there, and only then is she handed back.
+  assert.ok(Math.abs(log.at(-1).time - end.time - VOYAGE.still) < .1 && log.at(-1).range / end.range > .999, 'hangs still');
+  assert.ok(end.time - log.findLast(l => l.speed > 2e7).time < .7, 'and it stands within a breath');
 }
 const ends = [];
 for (const dt of [1 / 144, 1 / 60, 1 / 20]) {
@@ -311,7 +317,7 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
   for (const [x, y, z, want] of [[0, 0, 0, -1.7], [7.25, .25, .25, 3], [.25, 6.25, .25, 4], [.25, .25, -15.25, 5], [3, 1, 14.25, 4]]) {
     assert.ok(Math.abs(at(x, y, z) - want) < .7, [x, y, z] + ' is ' + at(x, y, z).toFixed(2) + ' m off the hull, not ' + want);
   }
-  for (const source of [veilSource, wakeSource, shellSource]) assert.ok(toGLSL(source).length > 1000);
+  for (const source of [veilSource, wakeSource, shellSource, linesSource]) assert.ok(toGLSL(source).length > 1000);
   // Light is gathered into threads, not made: the tile keeps its average.
   const { data: tile } = voyageWater().image;
   let light = 0, bright = 0;

@@ -6,7 +6,8 @@
 // closing. Speed follows the scale of the surroundings: every body recedes or
 // grows by a constant factor per second, so an eighty-fold difference in distance
 // adds seconds, not minutes. Only the end breaks that rule: the ship holds its
-// pace, the planet comes up faster and faster, and then the brakes bite.
+// pace, the planet comes up faster and faster, and half a second before it would
+// fill the sky the brakes bite as hard as they can, to a dead stop.
 //
 // Between two stars it is the same flight with a second gear. A few seconds after
 // the jump, on a straight course, the scale of things starts to run twenty times
@@ -21,8 +22,10 @@ export const VOYAGE = Object.freeze({
   fall: 1.15,         // seconds per e-fold while closing, and of the final braking
   launch: .15,        // speed one ramp after ignition, in departure altitudes per second
   arrive: .35,        // speed as the final braking starts, in arrival altitudes per second
-  dash: 3.4,          // before a whole planet: pace held to the last, in arrival distances per second
-  brake: 1.3,         // and the seconds it takes to stop from there
+  dash: 4.6,          // before a whole planet: pace held to the last, in arrival distances per second
+  brake: .55,         // and the seconds it takes to stop from there, at one steady force
+  snap: .05,          // the drive lets go this long before the ship stands
+  still: 1.25,        // and she hangs there while the light runs off her
   bend: .5,           // steepest turn of the flight path, rad/s
   spool: 1.7,         // drive charge
   climb: 14000,       // clearance below which the engines do the work
@@ -108,14 +111,15 @@ function arrival(points, entry, reach, end, radius, settle) {
 
 // Coming in on a whole planet: fly past it on the lit side, turn while it is
 // still a point of light, and run straight at it. In arrival distances the turn
-// is twelve wide and ends four out.
+// is twelve wide and ends four out, or further where there is room.
 function finalTurn(from, end) {
   const distance = end.length(), room = .45 * from.length() / distance;
   if (room < 6) return null;
   const { angle } = turnPlane(from.clone().normalize(), end.clone().normalize());
   if (angle > 2) return null;
-  const leg = clamp(12 * Math.tan(angle / 2), 2, room - 4);
-  return { at: end.clone().multiplyScalar(4 + leg), leg: leg * distance };
+  const out = clamp(.3 * room, 4, 12);
+  const leg = clamp(clamp(.5 * room, 12, 26) * Math.tan(angle / 2), 2, room - out);
+  return { at: end.clone().multiplyScalar(out + leg), leg: leg * distance };
 }
 function runIn(points, entry, end, { at, leg }) {
   const inbound = at.clone().sub(entry), length = inbound.length();
@@ -359,6 +363,11 @@ export function planVoyage({ start, speed = 0, home = null, local = false, end, 
   curve = clearObstacles(curve, solid, fine0, fine1);
   if (!curve) return null;
   curve = resample(curve, fine0, fine1);
+  // Round one and the same planet there is no straight to run in on.
+  const dash = settle === 'orbit' && !local && !orbiting ? VOYAGE.dash * distance : 0, bite = .5 * dash * VOYAGE.brake;
+  // She stands a little short of the end and drifts the rest while the light runs off her.
+  const tail = dash ? residual * VOYAGE.still : 0, stand = curve.length - tail;
+  if (tail) curve = new Curve([...curve.p.filter((_, i) => curve.s[i] < stand - .5 * tail), curve.point(stand, new Vector3()), curve.p.at(-1)]);
 
   // Ignition waits for clear air. Before that the ship climbs on its engines.
   const n = curve.p.length, { s, p, t } = curve;
@@ -401,16 +410,14 @@ export function planVoyage({ start, speed = 0, home = null, local = false, end, 
     if (stars && !shift && since > PASSAGE.after && i >= settled && straight(i)) shift = i;
   }
   back[n - 1] = residual;
-  // Round one and the same planet there is no straight to run in on.
-  const dash = settle === 'orbit' && !local && !orbiting ? VOYAGE.dash * distance : 0, bite = .4 * dash * VOYAGE.brake;
   const inner = stars ? min((stars.bare ? PASSAGE.innerStar : PASSAGE.inner) * distance, .2 * curve.length) : Infinity;
   const pace = left => left < inner ? left / VOYAGE.fall : inner / VOYAGE.fall + (left - inner) / PASSAGE.fall;
   const top = stars ? curve.length / (PASSAGE.cruise[0] + (PASSAGE.cruise[1] - PASSAGE.cruise[0])
     * clamp(log(curve.length / PASSAGE.span[0]) / log(PASSAGE.span[1] / PASSAGE.span[0]), 0, 1)) : Infinity;
   for (let i = n - 2; i >= 0; i--) {
-    const ds = s[i + 1] - s[i], u = back[i + 1], left = curve.length - s[i], fall = left < inner ? VOYAGE.fall : PASSAGE.fall;
+    const ds = s[i + 1] - s[i], u = back[i + 1], left = max(0, curve.length - tail - s[i]), fall = left < inner ? VOYAGE.fall : PASSAGE.fall;
     back[i] = min(max(cap[i], residual), dash
-      ? min(residual + (left < bite ? dash * (left / bite) ** .6 : max(dash, pace(left))), max(u + ds / fall, sqrt(u * u + 6 * dash / VOYAGE.brake * ds)))
+      ? min(residual + (left < bite ? dash * sqrt(left / bite) : max(dash, pace(left))), max(u + ds / fall, sqrt(u * u + 6 * dash / VOYAGE.brake * ds)))
       : u < v1 ? sqrt(u * u + 2 * v1 / VOYAGE.fall * ds) : u + ds / VOYAGE.fall);
   }
   const time = new Float64Array(n);
@@ -429,11 +436,22 @@ export function planVoyage({ start, speed = 0, home = null, local = false, end, 
   for (let i = 1; i < n; i++) spun[i] = spun[i - 1] + (time[i] - time[i - 1]) * (w0(i - 1) + w0(i)) * .5;
   for (let i = n - 2; i >= 0; i--) spin[i] = spin[i + 1] + (time[i + 1] - time[i]) * (w1(i) + w1(i + 1)) * .5;
   let settleAt = n - 1;
-  while (settleAt > peak && (dash ? curve.length - s[settleAt - 1] < bite : back[settleAt - 1] < v1)) settleAt--;
+  while (settleAt > peak && (dash ? stand - s[settleAt - 1] < bite : back[settleAt - 1] < v1)) settleAt--;
   return { curve, v, time, seconds: time[n - 1], length: curve.length, heading: curve.tangent(0, new Vector3()),
-    ignite: s[first], climbs: first > 0, brake: s[settleAt], peak: s[peak], top: v[peak], dash, settle, residual,
+    ignite: s[first], climbs: first > 0, brake: s[settleAt], snap: dash ? stand - bite * (VOYAGE.snap / VOYAGE.brake) ** 2 : s[settleAt], stand, peak: s[peak], top: v[peak], dash, settle, residual,
     ...(stars && { shift: s[shift], down: curve.length - inner, cross: curve.length * stars.here / (stars.here + stars.there) }),
     distance, radius, spun, spin, frame: home ? 'home' : within ? 'target' : 'space' };
+}
+
+// Where the plan is `dt` seconds after `s`: exact, so that a slow clock cannot
+// step over the brakes and creep the last of the way.
+function after(plan, s, dt) {
+  const { curve, time, v } = plan, now = timeAt(plan, s) + dt;
+  if (now >= plan.seconds) return plan.length;
+  let i = curve.index(s);
+  while (time[i + 1] <= now) i++;
+  const span = time[i + 1] - time[i], t = now - time[i];
+  return curve.s[i] + t * (v[i] + (v[i + 1] - v[i]) * t / span * .5);
 }
 
 export function sampleSpeed(plan, s) {
@@ -518,6 +536,7 @@ export class Voyage {
     this.surge = 0;        // the instant it lets go
     this.flare = 0;        // the instant it lets go of us
     this.flareAge = 10;
+    this.clench = 0;       // 0..1 through the final braking, gone a moment after it
     this.released = false;
     this.waiting = false;
     this.deep = 0;         // 0..1 presence of the second gear, between two stars
@@ -546,7 +565,7 @@ export class Voyage {
   get remaining() {
     const { plan } = this;
     if (!this.flying) return plan.seconds + max(0, 1 - this.charge) * VOYAGE.spool;
-    return max(0, plan.seconds - timeAt(plan, this.s));
+    return max(0, plan.seconds - (plan.dash ? VOYAGE.still : 0) - timeAt(plan, this.s));
   }
   /** In the second gear there is nowhere to stop. */
   get between() { return this.phase === 'run' && this.s >= this.plan.shift && this.s < this.plan.down; }
@@ -576,9 +595,10 @@ export class Voyage {
   // Leaving early keeps the course and sheds the field. The hull never stops dead.
   leave() {
     if (this.phase === 'drop' || this.done || this.between) return;
+    if (this.plan.dash && this.released) { this.phase = 'done'; return; }
     this.left = true;
     if (!this.flying) { this.phase = 'done'; return; }
-    if (this.phase === 'run' && !this.released) this.release();
+    if (this.phase === 'run') this.release();
     this.phase = 'drop';
     this.dropAge = 0;
     this.dropSpeed = this.speed;
@@ -601,21 +621,19 @@ export class Voyage {
       if (!k || this.s >= plan.length) this.phase = 'done';
       return;
     }
-    const mid = sampleSpeed(plan, this.s + sampleSpeed(plan, this.s) * dt * .5);
     this.hold += (1 - this.hold) * (1 - exp(-dt * 2.5));
-    if (this.held) this.hold = min(this.hold, max(0, plan.cross - this.s) * 2.5 / mid);
-    this.s += mid * dt * this.hold;
+    if (this.held) this.hold = min(this.hold, max(0, plan.cross - this.s) * 2.5 / sampleSpeed(plan, this.s));
+    this.s = after(plan, this.s, dt * this.hold);
     this.speed = sampleSpeed(plan, this.s) * this.hold;
     if (this.phase === 'climb' && this.s >= plan.ignite) this.phase = 'run';
     if (this.phase === 'run') {
       this.run += dt;
-      // Let go as the brakes bite, and fall the rest of the way in.
-      // Along a planet that is as soon as the pace has gone out of it.
+      // Before a planet it holds until the ship all but stands, and lets go at once.
+      // Along one it goes as soon as the pace has gone out of it.
       const slow = !plan.dash && (this.remaining < 3 || (this.closing && this.speed < min(9e5, plan.top * .35)));
-      if ((slow || this.s >= plan.brake) && !this.released) this.release();
+      if ((slow || this.s >= plan.snap) && !this.released) this.release();
     }
-    // No creeping over the last few hundred metres.
-    if (this.s >= plan.length - max(1, 2e-5 * plan.dash)) {
+    if (this.s >= plan.length - 1) {
       this.phase = 'done';
       this.speed = min(this.speed, plan.residual);
     }
@@ -743,7 +761,7 @@ export class Voyage {
     const run = this.phase === 'run', lit = run && !this.released;
     this.flareAge = min(10, this.flareAge + dt);
     // A hard edge going in, an instant release coming out.
-    this.rush += ((lit ? 1 : 0) - this.rush) * (1 - exp(-dt * (lit ? 3.4 : 5.5)));
+    this.rush += ((lit ? 1 : 0) - this.rush) * (1 - exp(-dt * (lit ? 3.4 : this.plan?.dash ? 13 : 5.5)));
     if (!lit && this.rush < .002) this.rush = 0;
     // The bow lights up for the last moments before the jump, not all the way up.
     const { plan } = this;
@@ -753,6 +771,8 @@ export class Voyage {
     else if (run && this.s < plan.shift) gather = 1 - smoothstep(0, 1.1, timeAt(plan, plan.shift) - timeAt(plan, this.s));
     gather *= gather;
     this.glow += (gather - this.glow) * (1 - exp(-dt * (gather > this.glow ? 9 : 5)));
+    this.clench = run && plan.dash && this.s > plan.brake && !this.released
+      ? 1 - sqrt(max(0, plan.stand - this.s) / (plan.stand - plan.brake)) : this.clench * exp(-dt * 9);
     const kick = age => age < 1.6 ? sin(PI * min(1, age / 1.6) ** .5) ** 2 : 0;
     const flash = age => age < 1.3 ? (1 - age / 1.3) ** 2 * smoothstep(0, .05, age) : 0;
     this.surge = run ? kick(this.run) : 0;
