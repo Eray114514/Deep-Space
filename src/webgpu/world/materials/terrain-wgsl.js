@@ -59,6 +59,7 @@ import { ASHORE } from '../../../landform/landform.js';
 import { SCAN_SCALES } from '../../../terrain-detail-frame.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { GRAVEL, PLOT_WGSL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
+import { SAND_WGSL } from './sand-wgsl.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
 
 const NEAR_LAYERS = NEAR_SCANS.length;
@@ -154,6 +155,9 @@ var<private> gStand: f32 = 0.5;          // how far a stone or a tuft stands out
 var<private> gBrink: f32 = 0.0;          // whether it is near enough to run between the stones
 var<private> gOver: f32 = 1e3;           // metres the ground stands over it
 var<private> gShingle: f32 = 0.0;        // share of the ground that is a bar or a beach of stones
+var<private> gSandy: f32 = 0.0;          // share of the ground that is sand, and
+var<private> gSandSpot: SandSpot;
+var<private> gSandFilm: f32 = 0.0;       // how much of it stands under a film of water
 var<private> gShingleSea: vec3f = vec3f(0.0); // share that is a beach of stones; how high that lies over the sea, and how far from it
 //#old
 // Linear filtering of both bytes preserves elevation across byte carries.
@@ -418,8 +422,12 @@ fn scanPlanes(n: vec3f) -> array<ScanPlane, 3> {
 fn stoneLayer(i: i32) -> f32 {
   return select(select(0.0, 0.7, i == NEAR_ALPINE), 1.0, i == NEAR_ROCK || i == NEAR_CRAG || i == NEAR_SCREE || i == NEAR_SHINGLE);
 }
+// Sand is no scan: it is worked out where it is seen (sand-wgsl.js).
+fn shoreDrained(rise: f32, fall: f32) -> f32 { return smoothstep(0.25, 1.0, max(rise / 0.75, rise / (26.0 * max(fall, 0.004)))); }
+fn sandMade(i: i32) -> bool { return (i == NEAR_SAND || i == NEAR_WET_SAND) && U.uExtraMode != 2.0; }
 //#old
 fn stoneLayer(i: i32) -> f32 { return 0.0; }
+fn sandMade(i: i32) -> bool { return false; }
 //#end
 //#land
 ${SHINGLE_GROUND_WGSL}
@@ -497,6 +505,10 @@ fn terrainHash(pIn: vec3f) -> f32 {
   return fract((p.x + p.y) * p.z);
 }
 ${rainFilmWGSL}
+//#land
+${SAND_WGSL}
+//#old
+//#end
 ${terrainFieldShader(true)}
 // ---- The roof of a wood from the air (vegetation/canopy-tile.js) ----
 // Which way the square of wood lies over a place: every stretch of country a
@@ -1928,6 +1940,10 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       let wetReach = 2.4 + shoreDrift * 1.1;
       gShoreWet = (1.0 - smoothstep(0.2, wetReach, hgt - U.uT0))
         * (1.0 - smoothstep(2800.0, 4500.0, viewDist));
+//#land
+      let shoreLean = dot(normalize(vLocalNrm), normalize(vLocalPos)); if (U.uExtraMode != 2.0) { gShoreWet *= 1.0 - shoreDrained(hgt - U.uT0, sqrt(max(1.0 - shoreLean * shoreLean, 0.0))); }
+//#old
+//#end
       diffuseColor = vec4f(mix(diffuseColor.rgb,
         diffuseColor.rgb * vec3f(0.56, 0.65, 0.69), gShoreWet * 0.80), diffuseColor.a);
     }
@@ -2451,7 +2467,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       // It sinks slowly, or the picture would fold over itself on the way.
 //#land
       // (the bed of a river has its water to part it from the eye)
-      let reliefK = (1.0 - smoothstep(7.0, 19.0, viewDist)) * (1.0 - gStream) * settled * smoothstep(0.05, 0.60, (lw[lead] - next) / max(lw[lead] + next, 1e-3));
+      let reliefK = (1.0 - smoothstep(7.0, 19.0, viewDist)) * (1.0 - gStream) * settled * smoothstep(0.05, 0.60, (lw[lead] - next) / max(lw[lead] + next, 1e-3)) * select(1.0, 0.0, sandMade(lead));
 //#old
       let reliefK = (1.0 - smoothstep(7.0, 19.0, viewDist)) * settled * smoothstep(0.05, 0.60, (lw[lead] - next) / max(lw[lead] + next, 1e-3));
 //#end
@@ -2543,12 +2559,27 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       if (gShingleSea.x > 0.003) { gShingle = gShingleSea.x; lw[NEAR_WET_SAND] += lw[NEAR_SHINGLE] * gShingle; lw[NEAR_SHINGLE] *= 1.0 - gShingle; }
 //#old
 //#end
+//#land
+      if (lw[NEAR_SAND] + lw[NEAR_WET_SAND] > 0.004) {
+        // On a beach it is that of the country's shores, on a bar what the river brought,
+        // elsewhere what the earth there is ground down to.
+        let beach = select(gStrand, 1.0, underwater) * (1.0 - gShoreStony); let bar = cover.bar * (1.0 - beach); let earth = saturate(1.0 - beach - bar); let alive = U.uEarthLike;
+        let desert = earth * smoothstep(0.35, 0.80, landDry) * (1.0 - landForest) * alive; let fresh = lw[NEAR_SAND] / (lw[NEAR_SAND] + lw[NEAR_WET_SAND]); let over = select(1e3, hgt - U.uT0, U.uHasSea > 0.5);
+        gSandSpot.tone = U.uLand[LAND_BEACH] * beach + mix(U.uLand[LAND_BEACH], U.uLand[LAND_PALE], 0.45) * bar + cover.earth * earth;
+        gSandSpot.dry = mix(fresh, 0.85 - 0.5 * landWet * (1.0 - landDry), earth * alive) * (1.0 - gBankWet) * select(1.0, 0.0, underwater);
+        gSandSpot.blown = saturate(0.55 * beach + 0.40 * bar + 0.95 * desert + 0.45 * (1.0 - alive) * earth);
+        gSandSpot.trod = saturate(0.60 * beach + 0.35 * bar + mix(0.2, 0.75 - 0.64 * desert, alive) * earth);
+        gSandSpot.rise = select(50.0, over, beach > 0.3); gSandSpot.film = select(-1.0, 0.002 - 0.05 * over, beach > 0.3 && !underwater); gSandSpot.shells = 0.6 * beach;
+      }
+//#old
+//#end
       var col: array<vec4f, NEAR_LAYERS>;
       var place: array<vec2f, NEAR_LAYERS>;    // which of the two lays each is seen in
       var best = 0.0;
       var fallen = 0.0; for (var i = 0; i < NEAR_LAYERS; i++) { fallen += lw[i]; } fallen = lw[NEAR_LITTER] / max(fallen, 1e-4);
       for (var i = 0; i < NEAR_LAYERS; i++) {
         if (lw[i] < 0.004) { lw[i] = 0.0; continue; }
+        if (sandMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.36 + 0.30 * fineGrain); lw[i] *= 0.55 + col[i].a; best = max(best, lw[i]); continue; }
         let repeats = U.uNearLay[i].x;
         var c = vec4f(0.0);
         for (var j = 0; j < 3; j++) {
@@ -2622,6 +2653,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         body += mix(tinted, col[i].rgb * brightness, U.uEarthLike * scans) * k;
         stand += col[i].a * k;
         stony += mineral * k;
+        if (sandMade(i)) { gSandy += k * nearK; detail += vec4f(0.5, 0.5, 0.9, 1.0) * k; continue; }
         let lay = U.uNearLay[i];
         for (var j = 0; j < 3; j++) {
           let p = planes[j];
@@ -2938,6 +2970,17 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
 //#land
   // (mud shines in its puddles, and hardly between them)
   let mire = smoothstep(0.1, 0.5, gMarsh) * (1.0 - gStream); roughnessFactor = max(roughnessFactor, 0.56 * mire);
+  if (gSandy > 0.003) {
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    var spot = gSandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy;
+    // (through water one looks nearly straight down at it)
+    spot.eye = select(vec3f(toEye.xy, max(dot(toEye, facing), 0.02)), vec3f(0.0, 0.0, 1.0), spot.rise < 0.0 || gStream > 0.5); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
+    // (a flat shore drains within so many paces of the water, however little it has risen there)
+    if (spot.rise > 0.0 && spot.rise < 40.0) { let drained = shoreDrained(spot.rise, length(spot.down)); spot.dry = drained * (1.0 - gBankWet); spot.film -= 0.05 * drained; }
+    let sand = sandLaid(spot); let k = saturate(gSandy) * (1.0 - gCanopyFar) * (1.0 - gSnowW); gSandFilm = sand.film * k;
+    diffuseColor = vec4f(mix(diffuseColor.rgb, sand.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, sand.rough, k);
+    gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-sand.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, sand.sun, k); gStand = mix(gStand, 0.45 + sand.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - sand.sky) * k);
+  }
   if (gShingle > 0.003) {
     var lies = ground;
     if (gShingleSea.x > 0.003) { lies.rel = gShingleSea.y; lies.river = gShingleSea.z; lies.fall = 0.0; lies.weight = 1.0; }
@@ -3227,6 +3270,14 @@ ${SURFACE_LIGHTING_WGSL}
   if (pool > 0.001) {
     let dome = reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3f(0.004)) * vec3f(0.9, 1.0, 1.12);
     fragColor = vec4f(mix(fragColor.rgb, dome, pool * (0.02 + 0.9 * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 5.0))), 1.0);
+  }
+  if (gSandy > 0.003 && gStream < 0.5) {
+    let gloss = max(gSandFilm, 0.36 * saturate(gSandy) * (1.0 - smoothstep(0.36, 0.62, roughnessFactor)));
+    if (gloss > 0.004) {
+      let up = normalize(vLocalPos); let toEye = normalize(vViewPosition); let q = reflect(normalize(terrainDetailPosition()), U.uTerrainViewToLocal * normal); let ray = normalize(q + up * max(0.02 - dot(q, up), 0.0));
+      let sky = mix(clearSky(max(length(vLocalPos) - U.air_uGroundR, 0.0), up, ray, 1.0), reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3f(0.004)), 0.3);
+      let glance = 1.0 - saturate(dot(normal, toEye)); fragColor = vec4f(mix(fragColor.rgb, sky, gloss * (0.02 + 0.96 * pow(glance, 5.0))), 1.0);
+    }
   }
   if (gStream > 0.003) {
     // (of all its slopes one sees mostly those turned this way)
