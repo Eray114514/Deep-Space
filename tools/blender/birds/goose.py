@@ -24,10 +24,10 @@ def muscles(x, y, z):
     neck_y = .038+.045*(z-.15)-.003*np.cos(29*(z-.22))
     neck_r = .024+.011*np.clip((.258-z)*7.9, 0, 1)**1.85
     neck = np.sqrt(x*x+(.90*(y-neck_y))**2+(z-np.clip(z,.125,.344))**2)-neck_r
-    dewlap = ball(x, y-.035, z-.334, .025, .017, .045)
+    dewlap = ball(x, y-.036-.13*(z-.34), z-.342, .025, .016, .052)
     body = union(body, neck, .042)
-    skull = ball(x, y-.061+.035*(z-.35), z-.353, .032, .029, .049)
-    cheek = ball(ax-.013, y-.048, z-.359, .019, .025, .039)
+    skull = ball(x, y-.061+.035*(z-.35), z-.353, .032, .030, .048)
+    cheek = ball(ax-.013, y-.051+.06*(z-.36), z-.354, .0195, .023, .039)
     brow = ball(ax-.018, y-.070+.28*(z-.351), z-.363, .0125, .012, .026)
     face = union(union(skull, cheek, .009), brow, .004)
     commissure = ball(ax-.011, y-.049+.14*(z-.392), z-.384, .0105, .006, .018)
@@ -56,12 +56,12 @@ def grow(s, p, n, col):
     if z > .31:
         s.contour(p, n, flow+Y*(.52 if y > .056 else -.12), .006, .0034, .00058, col)
     elif z > .135:
-        s.contour(p, n, flow, .014, .007, .00075, col)
+        s.contour(p, n, flow, .013, .006, .0011, col)
     else:
         flank = abs(n.x) > .54 and z < .022 and y < .025
         if flank:
             flow += Y*.73
-        s.contour(p, n, flow, .036 if flank else .024, .012, .00165, col)
+        s.contour(p, n, flow, .036 if flank else .024, .012, .0021, col)
 
 
 def head(s):
@@ -69,16 +69,16 @@ def head(s):
     for sign in (-1, 1):
         def sample(u, v):
             angle = (u-.5)*tau*.5
-            w = (.0178-.0176*v+.0096*v*v)*sqrt(max(.001, 1-max(0, 6*v-5)**2))
+            w = (.0189-.0177*v+.0093*v*v)*sqrt(max(.001, 1-max(0, 6*v-5)**2))
             x = w*sin(angle)
             z = .377+.074*v
-            gap = .040+.0026*sin(v*4)+.003*max(0, 5*v-4)**2
-            h = (.0238*(1-v)**1.65+.0087+.0007*sin(v*3)) if sign > 0 else .0096*(1-v*.71)
+            gap = .039+.0031*sin(v*4)+.003*max(0, 5*v-4)**2-.0023*max(0,1-abs(v-.188)*6)**2
+            h = (.0244*(1-v)**1.72+.0081+.0014*sin(v*3)) if sign > 0 else .0096*(1-v*.71)
             h *= sqrt(max(.003, 1-max(0, 12*v-11)**2))
             y = gap + sign*(h*cos(angle)+.00066)
             if sign > 0:
                 z += .0015*v**3
-                y -= .0036*v**5
+                y -= .0046*v**5
             c = V((228, 166, 42)) if sign > 0 else V((171, 106, 39))
             n = V((sin(angle), cos(angle)*sign, .38*(1-v)**3+v**10)).normalized()
             if sign > 0:
@@ -100,7 +100,7 @@ def head(s):
         def rim(q, lid):
             arch = max(0, 1-q*q)**.67
             return V((side*(.0321-.00095*q-.0015*q*q),
-                      EYE.y+(.00405 if lid>0 else -.0038)*arch-.00112*q**3,
+                      EYE.y+(.00447 if lid>0 else -.00368)*arch-.00142*q**3,
                       EYE.z+.0057*q))
 
         def cornea(u, v):
@@ -114,10 +114,10 @@ def head(s):
             def lid_edge(u,v):
                 q = u*2-1
                 base = rim(q,lid)
-                thick = v*(.00085+.0015*(1-abs(q)))
+                thick = v*(.00089+.00132*(1-abs(q)))
                 base += V((side*(.00021-.0039*v*v), thick*lid, .0011*q*v))
                 n = V((side,(v-.16)*lid, q*.27)).normalized()
-                pigment = INK.lerp(V((168,132,72)),min(1,2.4*v))
+                pigment = INK.lerp(V((187,137,53)),min(1,3.8*v))
                 s.vertex(base,n,pigment,5,u,v)
             s.patch(24,5,lid_edge)
         s.tube(lambda v: V((side*(.0152-.0066*v), .04+.0022*sin(v*4), .38+.061*v)),
@@ -183,7 +183,7 @@ def wing(s, side):
         root = point(x, -.035)
         tip = V((side*(x-.016+.089*t**1.8), height(x)-.024-.006*t, z))
         shade = 59+79*(1-t)**4 + rng.uniform(-6, 6)
-        s.vane(root, tip, V((side*(.003-.009*t), .014, 0)), .039+.014*t, .0010,
+        s.vane(root, tip, V((side*(.003-.009*t), .014, 0)), .037+.017*t, .0011,
                V((shade, shade-2, shade+1)), 10, i, tilt=side*.030, asym=.5+.09*side,
                taper=.040, split=.75 if i % 4 == 2 else 0, cuts=[(1, 2), (2, 4), (6, 12)][s.lod])
     # Spread outer fingers. Offset on each feather drives its own flexion.
@@ -191,13 +191,13 @@ def wing(s, side):
         t = i/9
         x = .403+.154*t
         root = point(x, -.046+.028*t)
-        tx = .482+.304*sin(t*1.49)
-        tz = -.122+.206*t**2.12
+        tx = .482+.309*sin(t*1.56)+.004*sin(3.2*i)
+        tz = -.124+.212*t**2.03+.003*cos(1.7*i)
         if i == 9:
             tx -= .027
-        tip = V((tx*side, height(x)-.024+.024*t*t, tz))
-        w = .069-.041*t
-        s.vane(root, tip, V((side*(-.008+.015*t), .012-.016*t, .008+.006*t)), w, .0024,
+        tip = V((tx*side, height(x)-.024+.026*t*t+.004*sin(2.04*i), tz))
+        w = .065-.040*t
+        s.vane(root, tip, V((side*(-.008+.015*t), .016-.023*t, .008+.009*t)), w, .0024,
                V((46, 43, 45))*rng.uniform(.91, 1.07), 11, i, tilt=.024*side, asym=.5+.15*side,
                taper=.16, split=.833 if i in (0, 4, 7) else 0, cuts=[(2, 3), (2, 6), (8, 18)][s.lod])
     # Greater, median and lesser coverts. The line of their tips curves away
