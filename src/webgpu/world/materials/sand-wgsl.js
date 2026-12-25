@@ -14,7 +14,7 @@
 // wide to show goes over into how rough the ground is, how much of it lies in its
 // own shade, and which side of its ripples one sees.
 //
-// Whoever uses it brings trackList and trackAt (track-wgsl.js).
+// Whoever uses it brings trackList and trackAt (track-wgsl.js), tuftTap and tuftHeap (tuft-foot-wgsl.js).
 export const SAND_TILE = 2.4;
 // How wind and water lie on the chart, and metres from one of their ripples to the next
 const lay = (way, apart) => [Math.cos(way), Math.sin(way)].map((v) => Math.round(v * SAND_TILE * 1024 / apart));
@@ -22,7 +22,7 @@ const WIND = lay(0.62, 0.092), FLOW = lay(1.21, 0.074);
 
 export const SAND_WGSL = /* wgsl */`
 const SAND_TILE = ${SAND_TILE};
-const SAND_WIND = vec2i(${WIND}); const SAND_FLOW = vec2i(${FLOW});   // how many ripples to 1024 tiles, along either axis
+const SAND_LEE = vec2f(${Math.cos(0.62).toFixed(4)}, ${Math.sin(0.62).toFixed(4)}); const SAND_WIND = vec2i(${WIND}); const SAND_FLOW = vec2i(${FLOW});   // how many ripples to 1024 tiles, along either axis
 struct SandSpot {
   at: vec2f, tile: vec2f,       // tiles from the eye's own, and the count of that
   chart: vec2f,                 // metres from under the eye
@@ -119,10 +119,11 @@ fn sandCrest(turns: f32, flow: f32) -> vec2f {
 }
 
 // What is known of a place when a look or a ray of light runs through near it, so many metres off
-struct SandLie { turns: f32, run: vec2f, ripple: f32, flow: f32, chart: vec2f, who: vec2u }
+struct SandLie { turns: f32, run: vec2f, ripple: f32, flow: f32, chart: vec2f, who: vec2u, heap: f32 }
 fn sandHeight(o: vec2f, lie: SandLie) -> f32 {
   var t = vec2f(0.0, 1.0); if (lie.who.x != 0u) { t = trackAt(lie.chart + o, lie.who); }
-  return t.x + t.y * lie.ripple * (sandCrest(lie.turns + dot(lie.run, o), lie.flow).x - 0.40);
+  var heap = 0.0; if (lie.heap > 0.0) { heap = tuftTap(o); t.y *= 1.0 - 0.7 * heap; }
+  return t.x + lie.heap * heap + t.y * lie.ripple * (sandCrest(lie.turns + dot(lie.run, o), lie.flow).x - 0.40);
 }
 // How much of something so many metres across a pixel can still show
 fn sandShows(size: f32, foot: f32) -> f32 { return 1.0 - smoothstep(0.30, 1.0, foot / size); }
@@ -149,13 +150,16 @@ fn sandLaid(spot: SandSpot) -> Sand {
   var ripples = Ripples(0.0, vec2f(SAND_WIND) / (1024.0 * SAND_TILE), 1.0); let rippled = foot < 0.16 && rippleHigh > 0.0002;
   if (rippled) { ripples = sandRipples(spot.at, tile, select(0.0, 1.0 - flow, flow < 0.98), select(0.0, flow, flow > 0.02)); }
   let spread = length(vec2f(dot(ripples.run, spot.dx), dot(ripples.run, spot.dy))); let shown = select(0.0, 1.0 - smoothstep(0.75, 1.5, spread), rippled);
-  let full = rippleHigh * mix(0.85, ripples.whole, shown); var lie = SandLie(ripples.turns, ripples.run, full * shown, flow, spot.chart, trackList(spot.chart)); let trodden = lie.who.x != 0u && foot < 0.12;
+  let full = rippleHigh * mix(0.85, ripples.whole, shown); var lie = SandLie(ripples.turns, ripples.run, full * shown, flow, spot.chart, trackList(spot.chart), 0.0); let trodden = lie.who.x != 0u && foot < 0.12;
   if (!trodden) { lie.who = vec2u(0u); }
+  // (what grows here has sand heaped about its foot: looked for a hand's breadth along the look too)
+  var rooted = false;
+  if (gTuftOn > 0.0) { let on = spot.eye.xy / max(length(spot.eye.xy), 0.05); rooted = max(max(tuftHeap(vec2f(0.0), SAND_LEE), tuftTap(on * 0.05)), tuftTap(on * 0.12)) > 0.02; if (rooted) { lie.heap = TUFT_HIGH * gTuftOn; } }
   // ---- along the look, down to where it meets the sand (no chance is asked for on the way)
   let near = 1.0 - smoothstep(3.0, 4.2, spot.away); var o = vec2f(0.0);
-  let top = 0.60 * lie.ripple + select(0.0, TRACK_RIM, trodden); let low = 0.40 * lie.ripple + select(0.0, TRACK_PIT, trodden);
+  let top = 0.60 * lie.ripple + select(0.0, TRACK_RIM, trodden) + lie.heap; let low = 0.40 * lie.ripple + select(0.0, TRACK_PIT, trodden);
   if (near > 0.0 && top + low > 0.0008) {
-    let lean = spot.eye.xy / max(spot.eye.z, 0.06) * near; let steps = select(4.0, 7.0, trodden) + floor(6.0 * (1.0 - smoothstep(0.15, 0.80, spot.eye.z)));
+    let lean = spot.eye.xy / max(spot.eye.z, 0.06) * near; let steps = select(4.0, 7.0, trodden || rooted) + floor(6.0 * (1.0 - smoothstep(0.15, 0.80, spot.eye.z)));
     var z = top; var over = top - sandHeight(lean * top, lie);
     for (var i = 1.0; i <= steps; i += 1.0) {
       let y = mix(top, -low, i / steps); let gap = y - sandHeight(lean * y, lie);
@@ -165,6 +169,7 @@ fn sandLaid(spot: SandSpot) -> Sand {
     o = lean * z; o -= lean * (0.7 * (z - sandHeight(o, lie)));
   }
   let seen = spot.at + o / SAND_TILE; var pressed = vec2f(0.0, 1.0); if (trodden) { pressed = trackAt(lie.chart + o, lie.who); }
+  var heaped = 0.0; if (rooted) { heaped = tuftHeap(o, SAND_LEE) * gTuftOn; pressed.y *= 1.0 - 0.7 * heaped; }
   // ---- how it slopes there and who stands in whose light, over all of the ripple this pixel
   // covers: a crest lit from behind is a thread narrower than that, and must count for no more
   let sunRun = max(length(spot.sun.xy), 0.02); let steep = spot.sun.z / sunRun; let way = spot.sun.xy / sunRun; let high_ = lie.ripple * pressed.y; let phase = lie.turns + dot(lie.run, o);
@@ -180,7 +185,7 @@ fn sandLaid(spot: SandSpot) -> Sand {
     mean /= share; square /= share; stand /= share; light /= share;
   }
   var sunny = 1.0; if (high_ > 1e-5 && spot.sun.z > 0.0) { sunny = clamp(light * sqrt(1.0 + mean * mean * run2) / max(spot.sun.z - mean * runSun, 0.25 * spot.sun.z + 0.01), 0.0, 1.5); }
-  let crest = select(0.4, stand, high_ > 1e-5); var high = pressed.x + high_ * (crest - 0.40); var slope = lie.run * mean + swells * mix(0.3, 1.0, pressed.y); var hollow = 0.0;
+  let crest = select(0.4, stand, high_ > 1e-5); var high = pressed.x + TUFT_HIGH * heaped + high_ * (crest - 0.40); var slope = lie.run * mean + swells * mix(0.3, 1.0, pressed.y); var hollow = 0.0; if (rooted) { slope += tuftSlope(o, SAND_LEE); }
   if (trodden) {
     let eps = max(0.45 * foot, 0.0014); let shownTrack = 1.0 - smoothstep(0.03, 0.12, foot);
     slope += (vec2f(trackAt(lie.chart + o + vec2f(eps, 0.0), lie.who).x, trackAt(lie.chart + o + vec2f(0.0, eps), lie.who).x) - pressed.x) / eps * shownTrack; hollow = smoothstep(0.0, 0.03, -pressed.x) * shownTrack;
@@ -253,11 +258,13 @@ fn sandLaid(spot: SandSpot) -> Sand {
   var tone = spot.tone * (1.0 + 0.24 * land.z + 0.20 * reach.z + 0.13 * pace.z + 0.09 * lump.z) * mix(vec3f(1.0), vec3f(1.05, 1.0, 0.90), saturate(0.5 + 1.6 * land.z));
   tone *= mix(1.0, 0.88 + 0.24 * crest, saturate(rippleHigh * 140.0) * shown * pressed.y); tone *= mix(vec3f(1.0), vec3f(0.58, 0.54, 0.49), saturate(line)); tone *= 1.0 - 0.07 * packed * smoothstep(0.0, 0.4, reach.z);
   tone *= grain * hue;
+  // round a tuft lies what it has dropped, in crumbs, more and more of it towards the stems
+  if (heaped > 0.0) { let tap = tuftTap(o) * gTuftOn; let fallen_ = smoothstep(0.30, 0.95, tap + 1.1 * bits); tone = mix(tone, dot(tone, vec3f(0.21, 0.72, 0.07)) * vec3f(0.92, 0.70, 0.42), 0.75 * fallen_); }
   // (water between the grains lets the light in deeper, and less of it finds its way out)
   let soaked = tone * vec3f(0.53, 0.485, 0.43); tone = mix(tone, soaked, max(damp, film));
   tone = mix(tone, bitTone * mix(1.0, 0.8, damp), bit);
   // a hollow sees less of the sky
-  out.sky = 1.0 - 0.34 * (1.0 - smoothstep(0.0, 0.62, crest)) * smoothstep(0.0015, 0.007, high_) - 0.40 * hollow - 0.30 * saturate(0.8 * lost);
+  out.sky = 1.0 - 0.34 * (1.0 - smoothstep(0.0, 0.62, crest)) * smoothstep(0.0015, 0.007, high_) - 0.40 * hollow - 0.14 * heaped - 0.30 * saturate(0.8 * lost);
   slope *= 1.0 - film; let rough = mix(mix(0.92, mix(0.40, 0.31, 1.0 - smoothstep(0.1, 0.5, bent)), damp * damp), 0.05, film); let rest = lost * (1.0 - film) * mix(1.0, 0.35, damp);
   out.colour = tone; out.rough = sqrt(sqrt(min(rough * rough * rough * rough + 2.0 * rest, 1.0))); out.slope = slope; out.sun = mix(sunny, 1.0, film); out.film = film; out.high = high;
   return out;

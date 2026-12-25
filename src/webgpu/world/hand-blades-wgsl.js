@@ -148,7 +148,8 @@ fn handSkin(base: vec3f, u: f32, t: f32, number: f32, pixel: vec2f) -> HandSkin 
   // (the dark feet and what lies between them, made up for by the green)
   let even = mix(mix(vec3f(1.01, 1.10, 1.00), vec3f(1.02, 1.015, 1.12), warm), vec3f(1.0), max(silver, flower)); skin.colour *= even * mix(vec3f(1.0), vec3f(0.945, 0.985, 0.870), silver); skin.through *= even * mix(vec3f(1.0), vec3f(0.75, 0.82, 0.76), silver);
   // (no light comes through where they stand close, or up from the soil)
-  let foot = smoothstep(-0.03, 0.15, t); skin.colour *= mix(0.50, 1.0, foot); skin.through *= mix(0.18, 1.0, foot);
+  let foot = smoothstep(-0.03, 0.15, t); let buried = (1.0 - smoothstep(0.02, 0.06 + 0.13 * c, t + 0.022 * sin(u * 4.0 + 50.0 * lot))) * (1.0 - flower);
+  skin.colour = mix(skin.colour, light * vec3f(1.95, 1.50, 0.92), 0.85 * buried); skin.colour *= mix(0.72, 1.0, foot); skin.through *= mix(0.18, 1.0, foot) * (1.0 - buried);
   skin.ripple = sin(x * 6.28318 * 4.5) * sign(u) * fine;
   skin.along = 0.0;
   skin.dead = dead;
