@@ -113,8 +113,8 @@ fn sandRipples(at: vec2f, tile: vec2f, wind: f32, flow: f32) -> Ripples {
 // Across one of them, 0 to 1, and how that climbs: up the side it came from for most of
 // the way, and down behind it faster. Water leaves them more alike and their crests sharper.
 fn sandCrest(turns: f32, flow: f32) -> vec2f {
-  let t = fract(turns); let up = mix(0.65, 0.57, flow); let rise = t < up; let u = select(0.5 + 0.5 * (t - up) / (1.0 - up), 0.5 * t / up, rise); let turn = 6.2831853 * u;
-  let s = 0.5 - 0.5 * cos(turn); let ds = 3.14159265 * sin(turn) * select(0.5 / (1.0 - up), 0.5 / up, rise); let sharp = mix(0.42, 0.66, flow);
+  let t = fract(turns); let up = mix(0.74, 0.57, flow); let rise = t < up; let u = select(0.5 + 0.5 * (t - up) / (1.0 - up), 0.5 * t / up, rise); let turn = 6.2831853 * u;
+  let s = 0.5 - 0.5 * cos(turn); let ds = 3.14159265 * sin(turn) * select(0.5 / (1.0 - up), 0.5 / up, rise); let sharp = mix(0.28, 0.66, flow);
   return vec2f(s * (1.0 - sharp + sharp * s), ds * (1.0 - sharp + 2.0 * sharp * s));
 }
 
@@ -142,7 +142,7 @@ fn sandLaid(spot: SandSpot) -> Sand {
   let fallen = length(spot.down); let climbs = clamp(26.0 * fallen, 0.12, 0.42); let q = spot.rise / climbs; let bent = q + 0.55 * reach.z + 0.22 * pace.z; let edge = q + 0.26 * reach.z;
   let dry = spot.dry * mix(1.0, smoothstep(0.50, 1.20, bent), spot.tide); let packed = 1.0 - dry;
   let patchy = saturate(0.78 + 2.0 * (reach.z + 0.45 * pace.z) + 0.9 * (spot.wind - 0.6));
-  let windHigh = spot.wind * mix(1.0, smoothstep(0.90, 1.45, bent), spot.tide) * patchy * mix(0.0075, 0.0105, spot.wind);
+  let windHigh = spot.wind * mix(1.0, smoothstep(0.90, 1.45, bent), spot.tide) * patchy * mix(0.0074, 0.0096, spot.wind);
   let flowHigh = spot.flow * mix(1.0, max(smoothstep(0.14, 0.62, edge) * (1.0 - smoothstep(0.86, 1.16, bent)), smoothstep(0.15, 0.7, -q)), spot.tide) * saturate(0.95 + 1.3 * pace.z) * 0.0088;
   let rippleHigh = windHigh + flowHigh; let flow = flowHigh / max(rippleHigh, 1e-5);
   let loose = mix(0.25, 1.0, dry); let swells = (paceOn * 0.034 + reachOn * 0.16 + sandTurned(lump.xy, vec2i(5, 2), 0u) * 0.0055) * loose;
@@ -209,12 +209,12 @@ fn sandLaid(spot: SandSpot) -> Sand {
     }
     // quartz mostly, some of it stained; here and there a dark one
     let dark = step(0.945, who.z); let amber = step(0.62, who.w) * (1.0 - dark); grain = mix(1.0, mix(0.72 + 0.60 * who.z, 0.34, dark) * (1.12 - 0.75 * close), speck);
-    hue = mix(vec3f(1.0), mix(vec3f(1.0), vec3f(1.08, 0.97, 0.80), amber), speck); slope += sandTurned(off_, vec2i(7, 4), 0u) * (0.60 * SAND_TILE / 8.06 * speck * coarse * mix(0.25, 1.0, dry));
+    hue = mix(vec3f(1.0), mix(vec3f(1.0), vec3f(1.08, 0.97, 0.80), amber), speck); slope += sandTurned(off_, vec2i(7, 4), 0u) * (0.34 * SAND_TILE / 8.06 * speck * coarse * mix(0.25, 1.0, dry));
   }
   let s0 = sandShows(0.0062, foot); let s1 = sandShows(0.013, foot); let s2 = sandShows(0.047, foot); grain *= 1.0 + 0.10 * pace.z; var bits = 0.0;
-  if (s0 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(7, 4), 6u), 55u); slope += sandTurned(m.xy, vec2i(7, 4), 6u) * (0.00042 * s0 * coarse * mix(0.2, 1.0, dry)); grain *= 1.0 + 0.30 * m.z * s0; }
-  if (s1 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(5, 3), 5u), 52u); slope += sandTurned(m.xy, vec2i(5, 3), 5u) * (0.0011 * s1 * coarse * mix(0.15, 1.0, dry)); grain *= 1.0 + 0.08 * m.z * s1; bits += m.z * s1; }
-  if (s2 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(4, 5), 3u), 53u); slope += sandTurned(m.xy, vec2i(4, 5), 3u) * (0.0026 * s2 * mix(0.12, 1.0, dry) * (1.0 - 0.7 * saturate(rippleHigh * 140.0))); grain *= 1.0 + 0.06 * m.z * s2; bits += 0.35 * m.z * s2; }
+  if (s0 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(7, 4), 6u), 55u); slope += sandTurned(m.xy, vec2i(7, 4), 6u) * (0.00019 * s0 * coarse * mix(0.2, 1.0, dry)); grain *= 1.0 + 0.30 * m.z * s0; }
+  if (s1 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(5, 3), 5u), 52u); slope += sandTurned(m.xy, vec2i(5, 3), 5u) * (0.00055 * s1 * coarse * mix(0.15, 1.0, dry)); grain *= 1.0 + 0.08 * m.z * s1; bits += m.z * s1; }
+  if (s2 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(4, 5), 3u), 53u); slope += sandTurned(m.xy, vec2i(4, 5), 3u) * (0.0018 * s2 * mix(0.12, 1.0, dry) * (1.0 - 0.7 * saturate(rippleHigh * 140.0))); grain *= 1.0 + 0.06 * m.z * s2; bits += 0.35 * m.z * s2; }
   // ---- every tide leaves a line of what it carried, in bows that meet in points towards the sea,
   // and where the last wave went back it cut runnels
   var line = 0.0; var strewn = 0.0;
@@ -264,7 +264,7 @@ fn sandLaid(spot: SandSpot) -> Sand {
   let soaked = tone * vec3f(0.53, 0.485, 0.43); tone = mix(tone, soaked, max(damp, film));
   tone = mix(tone, bitTone * mix(1.0, 0.8, damp), bit);
   // a hollow sees less of the sky
-  out.sky = 1.0 - 0.34 * (1.0 - smoothstep(0.0, 0.62, crest)) * smoothstep(0.0015, 0.007, high_) - 0.40 * hollow - 0.14 * heaped - 0.30 * saturate(0.8 * lost);
+  out.sky = 1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.42, crest)) * smoothstep(0.0015, 0.007, high_) - 0.40 * hollow - 0.14 * heaped - 0.30 * saturate(0.8 * lost);
   slope *= 1.0 - film; let rough = mix(mix(0.92, mix(0.40, 0.31, 1.0 - smoothstep(0.1, 0.5, bent)), damp * damp), 0.05, film); let rest = lost * (1.0 - film) * mix(1.0, 0.35, damp);
   out.colour = tone; out.rough = sqrt(sqrt(min(rough * rough * rough * rough + 2.0 * rest, 1.0))); out.slope = slope; out.sun = mix(sunny, 1.0, film); out.film = film; out.high = high;
   return out;

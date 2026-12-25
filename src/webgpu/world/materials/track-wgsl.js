@@ -37,14 +37,14 @@ fn trackAt(p: vec2f, who: vec2u) -> vec2f {
       let ball = (length(vec2f((u - 0.052) / 0.098, (v - 0.004) / 0.049)) - 1.0) * 0.046; let heel = (length(vec2f((u + 0.094) / 0.058, (v + 0.002) / 0.037)) - 1.0) * 0.036;
       let join = max(0.052 - abs(ball - heel), 0.0) / 0.052; edge = min(ball, heel) - join * join * 0.013;
       // loose sand has run back into it, and leaves no straight edge
-      let own = f32(k) * 1.7; edge += (1.0 - crisp) * (0.0042 * (sin(43.0 * u + own) * sin(51.0 * v + 2.3 * own) + 0.5 * sin(97.0 * u - 61.0 * v + own)) - 0.010);
+      let own = f32(k) * 1.7; edge += (1.0 - crisp) * (0.0026 * (sin(43.0 * u + own) * sin(51.0 * v + 2.3 * own) + 0.5 * sin(97.0 * u - 61.0 * v + own)) - 0.010);
       // the toes push off and the heel comes down: both deeper than the middle; firm ground shows the sole
       floor_ = 0.80 + 0.35 * smoothstep(0.0, 0.11, abs(u + 0.02)) + 1.1 * u;
       let bar = abs(fract(u / 0.0235 + 9.0 * abs(v)) - 0.5); floor_ -= 0.26 * smoothstep(0.45, 0.85, crisp) * smoothstep(0.20, 0.32, bar) * (1.0 - smoothstep(-0.012, -0.004, edge));
       behind = saturate(-u * 7.0);
     }
     if (edge > 0.085) { continue; }
-    let wall = mix(0.038, 0.0065, crisp); let pressed = 1.0 - smoothstep(-wall, 0.35 * wall, edge);
+    let wall = mix(0.046, 0.0065, crisp); let pressed = 1.0 - smoothstep(-wall, 0.35 * wall, edge);
     let off_ = (edge - mix(0.021, 0.009, crisp)) / mix(0.019, 0.0085, crisp); let rim = exp(-off_ * off_) * mix(0.34, 0.16, crisp) * (0.75 + 0.6 * behind);
     let own_ = saturate(deep / 0.004); high += left * deep * (rim * (1.0 - pressed) - floor_ * pressed); left *= 1.0 - own_ * (1.0 - smoothstep(0.006, 0.048, edge));
   }
