@@ -2,6 +2,8 @@
 // box over the pad. What there is of it, how high it stands and which part of
 // the noise belongs to it all come from a profile over the distance; the noise
 // is carried outward with it, so lobes travel and roll instead of flickering.
+import * as THREE from 'three';
+import { wetBackdrop } from '../../../weather/precipitation.js';
 import { resolveGpuTexture } from '../../post/wgsl-pass.js';
 
 const LAYOUT = [
@@ -265,15 +267,23 @@ export function portLandingBits(material) {
   };
 }
 
-// The jets that carry the ship, from their nozzles down: a short march through
-// a box round each, in the axes of the hull.
+// The jets that carry the ship, from their nozzles down: a small hard core in
+// a cyan glow, a short pointed flame, and below it only thin pale vapour and
+// the bending of what is seen through the gas.
 export const liftJetWGSL = /* wgsl */`
-struct JetUniforms { uJet: vec4f }   // thrust, length, time
+struct JetUniforms { uJet: vec4f, uGnd: vec4f, uLit: vec4f }   // thrust, reach, time, air; ground below the nozzle, daylight
 @group(2) @binding(0) var<uniform> U: JetUniforms;
+@group(2) @binding(1) var uNoise: texture_3d<f32>;
+@group(2) @binding(2) var uWrap: sampler;
+@group(2) @binding(3) var uBack: texture_2d<f32>;
 struct JOut { @builtin(position) position: vec4f, @location(0) p: vec3f, @location(1) ray: vec3f, @location(2) seed: f32 }
+const WIDE = 1.7;
+const LONG = 2.1;
+const STEPS = 18;
 @vertex fn vs(@location(0) position: vec3f, @location(1) aNozzle: vec4f) -> JOut {
   var out: JOut;
-  out.p = position * vec3f(3.6, U.uJet.y, 4.2) - vec3f(0.0, 0.5 * U.uJet.y, 0.0);
+  let deep = max(0.3, min(U.uJet.y, U.uGnd.x));
+  out.p = position * vec3f(2.0 * WIDE, deep, 2.0 * LONG) - vec3f(0.0, 0.5 * deep, 0.0);
   let world = object.modelMatrix * vec4f(out.p + aNozzle.xyz, 1.0);
   out.ray = (world.xyz - frame.cameraPosition) * mat3x3f(object.modelMatrix[0].xyz, object.modelMatrix[1].xyz, object.modelMatrix[2].xyz);
   out.seed = aNozzle.w;
@@ -281,27 +291,130 @@ struct JOut { @builtin(position) position: vec4f, @location(0) p: vec3f, @locati
   return out;
 }
 @fragment fn fs(in: JOut) -> @location(0) vec4f {
-  let ray = normalize(in.ray); let span = U.uJet.y; let time = U.uJet.z;
-  let rel = in.p + vec3f(0.0, 0.5 * span, 0.0);
-  let edges = (vec3f(1.8, 0.5 * span, 2.1) - sign(ray) * rel) / max(abs(ray), vec3f(1e-5));
-  let len = max(0.0, min(edges.x, min(edges.y, edges.z))) / 14.0;
+  let ray = normalize(in.ray);
+  let air = U.uJet.w; let time = U.uJet.z; let seed = in.seed * 0.37;
+  // no two nozzles breathe together
+  let beat = sin(time * (23.0 + 3.1 * in.seed) + in.seed * 4.0) * sin(time * (7.3 + 0.9 * in.seed) + in.seed);
+  let thrust = U.uJet.x * (1.0 + 0.16 * beat);
+  let reach = U.uJet.y; let ground = U.uGnd.x; let day = U.uGnd.y;
+  let safe = select(ray, vec3f(1e-5), abs(ray) < vec3f(1e-5));
+  let deep = max(0.3, min(reach, ground));
+  let lo = vec3f(-WIDE, -deep, -LONG); let hi = vec3f(WIDE, 0.0, LONG);
+  let ta = (lo - in.p) / safe; let tb = (hi - in.p) / safe;
+  let tn = min(ta, tb); let tf = max(ta, tb);
+  let t0 = max(0.0, max(tn.x, max(tn.y, tn.z))); let t1 = min(tf.x, min(tf.y, tf.z));
+  if (t1 <= t0) { discard; }
+  // the flame: a thin point one or two mouths long, with no end to it
   var light = vec3f(0.0);
-  for (var i = 0; i < 14; i++) {
-    let q = in.p + ray * ((f32(i) + 0.5) * len);
-    let t = clamp(-q.y / span, 0.0, 1.0);
-    // the stream frays as it goes down, and the fraying runs with it
-    let flow = sin(2.3 * q.y + time * 31.0 + in.seed + 2.2 * q.x) * sin(1.3 * q.y + time * 17.0 - 1.9 * q.z + in.seed * 2.0);
-    let r = q.xz / (vec2f(0.44, 0.62) * (1.0 + 1.25 * t + 0.10 * flow));
-    let r2 = dot(r, r);
-    light += (vec3f(2.4, 2.9, 3.4) * exp(-r2 * 2.4 - t * 9.0) + vec3f(0.15, 0.40, 1.0) * exp(-r2 * 1.1 - t * 3.6) * (1.0 + 0.35 * flow)) * (1.0 - t) * (1.0 - t);
+  let jitter = fract(52.9829189 * fract(dot(in.position.xy, vec2f(0.06711056, 0.00583715)) + time * 7.0));
+  let tip = 1.5;
+  let fa = (vec3f(-0.5, -tip, -0.7) - in.p) / safe; let fb = (vec3f(0.5, 0.0, 0.7) - in.p) / safe;
+  let fn0 = min(fa, fb); let fn1 = max(fa, fb);
+  let s0 = max(t0, max(fn0.x, max(fn0.y, fn0.z))); let s1 = min(t1, min(fn1.x, min(fn1.y, fn1.z)));
+  if (s1 > s0) {
+    let len = (s1 - s0) / 24.0;
+    for (var i = 0; i < 24; i++) {
+      let q = in.p + ray * (s0 + (f32(i) + jitter) * len);
+      let d = max(0.0, -q.y);
+      // eddies rolling down with the flow, and fine threads inside them
+      let n = textureSampleLevel(uNoise, uWrap, vec3f(q.x * 1.6 + seed, d * 1.1 - time * 9.0, q.z * 1.6 - seed), 0.0);
+      let f = textureSampleLevel(uNoise, uWrap, vec3f(q.x * 4.3 - seed, d * 1.7 - time * 15.0, q.z * 4.3 + seed), 0.0);
+      let turb = (n.g - 0.5) * 3.4;
+      let thread = clamp(0.5 + (f.r - 0.5) * 3.2 + (f.g - 0.5) * 1.6, 0.0, 1.7);
+      let long = (0.75 + 0.45 * thrust) * (1.0 + 0.3 * turb + 0.14 * beat);
+      let t = d / long;
+      let loose = smoothstep(0.02, 0.55, t);
+      let r = max(0.0, length(q.xz / (vec2f(0.13, 0.18) * max(0.16, 1.0 - 0.8 * t))) + (turb * 0.35 + (f.b - 0.5) * 1.5) * loose);
+      let flame = exp(-r * r * 1.5) * exp(-t * t * 2.0) * (1.0 - smoothstep(0.75, 1.45, t)) * mix(1.0, thread, loose);
+      var diamond = exp(-pow((d - 0.27) / 0.055, 2.0)) + 0.5 * exp(-pow((d - 0.61) / 0.07, 2.0));
+      diamond *= air * smoothstep(0.5, 1.0, thrust) * exp(-r * r * 2.0);
+      let tint = mix(vec3f(0.55, 1.35, 2.1), vec3f(0.08, 0.36, 0.72), smoothstep(0.18, 0.8, t));
+      let white = vec3f(4.0, 5.2, 6.2) * exp(-d * d / 0.03 - r * r * 1.2);
+      light += ((tint + white) * flame + vec3f(1.1, 2.0, 2.5) * diamond) * len * 2.3;
+    }
   }
-  return vec4f(light * len * U.uJet.x, 0.0);
+  // the glow round the mouth, the same from every side; after dark the eye
+  // needs less of it
+  let off = vec3f(0.0, -0.1, 0.0) - in.p;
+  let miss = off - ray * dot(off, ray);
+  let m2 = dot(miss * vec3f(1.0, 1.0, 0.75), miss * vec3f(1.0, 1.0, 0.75));
+  light += (vec3f(1.6, 3.0, 4.2) * exp(-m2 / 0.0022) + vec3f(0.03, 0.13, 0.24) * exp(-m2 / 0.01)) * mix(0.5, 1.0, day);
+  // the mouth: a hard white centre, and the bars of the throat warmed by it
+  if (ray.y > 0.001) {
+    let th = (-0.02 - in.p.y) / ray.y;
+    if (th > 0.0) {
+      let at = in.p.xz + ray.xz * th;
+      let e = length(at / vec2f(0.34, 0.5));
+      let face = smoothstep(0.0, 0.25, ray.y);
+      light += vec3f(2.0, 3.6, 5.2) * exp(-e * e * 11.0) * face;
+      let bar = 1.0 - smoothstep(0.045, 0.075, abs(fract(at.y / 0.28 + 0.5) - 0.5) * 0.28);
+      let inside = (1.0 - smoothstep(0.42, 0.48, abs(at.x))) * (1.0 - smoothstep(0.6, 0.68, abs(at.y)));
+      let grain = textureSampleLevel(uNoise, uWrap, vec3f(at * 1.7 + seed, time * 1.3), 0.0).g;
+      let warm = exp(-dot(at / vec2f(0.34, 0.5), at / vec2f(0.34, 0.5)) * 1.4) * (0.6 + 0.8 * grain);
+      light += vec3f(0.75, 0.11, 0.02) * warm * inside * (0.12 + bar) * face * (1.0 - exp(-e * e * 6.0));
+    }
+  }
+  // by day it is faint; after dark it lights itself
+  light *= thrust * mix(0.85, 0.75, day);
+  // what the flame leaves behind: a thread of pale vapour and dust, widening
+  // and coming apart, seen only by the light that falls on it
+  var haze = 0.0;
+  if (air > 0.5) {
+    let len = (t1 - t0) / f32(STEPS);
+    for (var i = 0; i < STEPS; i++) {
+      let q = in.p + ray * (t0 + (f32(i) + jitter) * len);
+      let d = max(0.0, -q.y);
+      let c = vec3f(q.x * 0.55 + seed, d * 0.42 - time * 3.6, q.z * 0.55 - seed);
+      let n = textureSampleLevel(uNoise, uWrap, c, 0.0);
+      let f = textureSampleLevel(uNoise, uWrap, c * 2.6 + vec3f(0.37, -time * 2.4, 0.61), 0.0);
+      let spread = 1.0 + 0.55 * d;
+      let turb = (n.g - 0.5) * 2.4 + (f.r - 0.5) * 1.6;
+      let r = length(q.xz / (vec2f(0.2, 0.28) * spread)) + turb * smoothstep(0.3, 2.0, d) * 0.85;
+      let wisp = clamp(0.35 + turb * 1.9, 0.0, 2.2);
+      haze += exp(-r * r * 1.5) * wisp * smoothstep(0.45, 1.6, d) * exp(-d * 0.2) / spread
+        * (1.0 - smoothstep(0.6, 1.0, d / deep)) * len;
+    }
+  }
+  let veil = (1.0 - exp(-haze * 2.6 * thrust)) * 0.75;
+  light += U.uLit.rgb * 1.35 * veil;
+  // hot gas bends the view: nearest pass of the ray to the axis of the jet
+  var bent = vec3f(0.0); var cover = 0.0;
+  let flat2 = dot(ray.xz, ray.xz);
+  let size = textureDimensions(uBack);
+  if (air > 0.5 && flat2 > 0.02 && size.x > 1u) {
+    let th = -dot(in.p.xz, ray.xz) / flat2;
+    let q = in.p + ray * th;
+    let d = -q.y;
+    let run = max(0.6, min(reach, ground));
+    let wide = vec2f(0.36, 0.54) * (1.0 + 0.3 * max(d, 0.0));
+    var m = exp(-dot(q.xz / wide, q.xz / wide)) * smoothstep(0.05, 0.6, d) * (1.0 - smoothstep(0.55, 1.0, d / run));
+    // the copy behind knows nothing of the hull: leave it alone where it stands behind the jet
+    if (ray.y > 0.0) { m *= smoothstep(5.0, 9.0, max(d, 0.0) / ray.y * sqrt(flat2)); }
+    if (m > 0.01) {
+      let c = vec3f(q.x * 1.1 + seed, q.y * 1.1 + time * 5.5, q.z * 1.1);
+      let a = textureSampleLevel(uNoise, uWrap, c, 0.0);
+      let b = textureSampleLevel(uNoise, uWrap, c * 2.1 + vec3f(0.5, time * 4.0, 0.2), 0.0);
+      let push = vec2f(a.g - 0.5 + (b.r - 0.5) * 0.8, b.g - 0.5 + (a.r - 0.5) * 0.8);
+      let pixels = f32(size.y) * 0.017 * thrust * m / (1.0 + 0.03 * max(th, 0.0));
+      let at = clamp(vec2i(in.position.xy + push * pixels), vec2i(0), vec2i(size) - 1);
+      cover = smoothstep(0.01, 0.12, m);
+      bent = textureLoad(uBack, at, 0).rgb;
+    }
+  }
+  return vec4f(light + bent * cover * (1.0 - veil), 1.0 - (1.0 - cover) * (1.0 - veil));
 }
 `;
 
 export function portLiftJets(material) {
   material.userData.wgslWorld = {
-    code: liftJetWGSL, layout: [['uJet', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aNozzle']], textures: [],
+    code: liftJetWGSL, layout: [['uJet', 'vec4f'], ['uGnd', 'vec4f'], ['uLit', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aNozzle']],
+    textures: [{ binding: 1, uniform: 'uNoise', kind: '3d', sampler: { binding: 2 } }, { binding: 3, uniform: 'uBack' }],
     phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'back', blend: 'premultiplied' }, castShadow: false,
+    onCompile(mat, renderer) {
+      const noise = mat.uniforms.uNoise.value;
+      const none = new THREE.DataTexture(new Uint8Array(4), 1, 1); none.needsUpdate = true;
+      mat.userData.wgslWorld.uniforms = { ...mat.uniforms, uNoise: { value: sharedVolume(renderer, noise) },
+        uBack: { get value() { return wetBackdrop.value ?? none; } } };
+    },
   };
 }
