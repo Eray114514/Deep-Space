@@ -51,6 +51,7 @@ export class PlanetLife {
     this.look = new V();
     this.offset = new V();
     this.wind = new V();
+    this.probeCenter = new V();
   }
 
   sees(pos, margin) {
@@ -83,6 +84,14 @@ export class PlanetLife {
     p.worldPositionToLocal(nav, this.eye);
     this.eye.add(p.worldOffsetToLocal(this.root.position, this.offset));
     this.up.copy(this.eye).normalize();
+    // A landing or teleport invalidates several independent spatial
+    // lattices. Start them on different frames, nearest cells first.
+    if (this.probePlanet!==p || this.probeCenter.distanceToSquared(this.eye)>160*160) {
+      this.probePlanet = p;
+      this.probeAge = 0;
+    }
+    this.probeCenter.copy(this.eye);
+    this.probeAge++;
     this.sun = this.up.dot(p.sunDirLocal);
     this.day = ramp(-0.09, 0.12, this.sun);
     this.calm = 1 - ramp(0.08, 0.52, Math.max(weather.storm || 0, weather.precipitation || 0));
