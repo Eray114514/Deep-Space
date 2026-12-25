@@ -293,7 +293,10 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   // (nor of a bay behind its spits: its channels would show brown in clear water).
   // (what runs at all runs by one step at least: only a lake lies still)
   let steps = 255.0 * sqrt(clamp(g.fall / ${FALLS}, 0.0, 1.0)); var told = max(floor(steps), ceil(min(steps, 1.0))); let runs = dot(g.way, g.way) > 0.25;
-  if (g.h < ${LOWS}.0) { told = floor(255.0 * (1.0 - select(0.9, 0.0, world.cover.x > 1e8) * max(smoothstep(3.0, 20.0, g.land), smoothstep(14.0, 16.0, g.shore - max(g.h, 0.0))) * smoothstep(0.02, 0.2, moist))); } else if (!runs) { told = select(255.0, 0.0, g.marsh > 0.0); }
+  // (of still water shut off from the sea a good half. All that lies in a bed is a
+  // river's, while the land beside it stands over the sea; past that its middle
+  // the longest)
+  if (g.h < ${LOWS}.0) { told = floor(255.0 * (1.0 - select(1.0, 0.0, world.cover.x > 1e8) * max(0.62 * max(smoothstep(3.0, 20.0, g.land), smoothstep(14.0, 16.0, g.shore - max(g.h, 0.0))) * smoothstep(0.02, 0.2, moist), smoothstep(0.0, 3.0 + 110.0 * max(-g.open, 0.0), -g.river) * (1.0 - smoothstep(0.2, 2.5, -g.open))))); } else if (!runs) { told = select(255.0, 0.0, g.marsh > 0.0); }
   // (its way is short where it runs out into a marsh, and what is short by a part would pass for white)
   let onward = g.way / max(length(g.way), 1e-3);
   let bare = max(g.rock, crags);
@@ -333,32 +336,36 @@ var<workgroup> opened: atomic<u32>;
 }
 // How much of the water off a mouth is still the river's: a jet that widens as
 // it runs out over the sea and is carried off along the shore. The sea thins it
-// little by little, and the deeper the more, but it keeps an edge of its own, which the eddies roll up,
-// the further out the wider.
+// little by little, and the deeper the more. The flow draws it out into threads,
+// as wide as it is itself at that place, so it ends like a feather: close on the
+// side the current comes from, and in long loose tongues on the other. Upstream
+// it is all the river's.
 @compute @workgroup_size(8, 8) fn plumes(@builtin(global_invocation_id) id: vec3u) {
   let count = u32(nodes[0].x); if (count == 0u || any(id.xy >= vec2u(${FIELD}u))) { return; }
   let o = (id.y * ${FIELD}u + id.x) * 3u; let h = field[o].x; if (h >= ${LOWS}.0 || h < -60.0) { return; }
   let p = placeOf(vec2f(id.xy) - LEAD); let d = page.centre.xyz + p; let P = strayed(d, p, 1.0); let river = max(field[o].w, 0.0); var fresh = 0.0;
   var near = false; for (var i = 0u; i < count && !near; i++) { near = length(P - nodes[1u + 3u * i].xyz) * world.R < 1.6 * nodes[2u + 3u * i].w; } if (!near) { return; }
-  let f1 = admit(world.R / 1500.0, page.see) * noise(1u, d * (world.R / 1500.0)); let f2 = admit(world.R / 470.0, page.see) * noise(1u, d * (world.R / 470.0) + vec3f(0.0, 23.0, 5.0)); let f3 = admit(world.R / 150.0, page.see) * noise(1u, d * (world.R / 150.0) + vec3f(0.0, 46.0, 5.0));
-  let f4 = admit(world.R / 52.0, page.see) * noise(1u, d * (world.R / 52.0) + vec3f(13.0, 0.0, 5.0));
-  let g1 = admit(world.R / 900.0, page.see) * noise(1u, d * (world.R / 900.0) + vec3f(31.0, 0.0, 5.0)); let g2 = admit(world.R / 260.0, page.see) * noise(1u, d * (world.R / 260.0) + vec3f(57.0, 0.0, 5.0));
+  let f1 = admit(world.R / 1500.0, page.see) * noise(1u, d * (world.R / 1500.0)); let f2 = admit(world.R / 470.0, page.see) * noise(1u, d * (world.R / 470.0) + vec3f(0.0, 23.0, 5.0));
+  let g1 = admit(world.R / 900.0, page.see) * noise(1u, d * (world.R / 900.0) + vec3f(31.0, 0.0, 5.0));
   for (var i = 0u; i < count; i++) {
     let m = nodes[1u + 3u * i]; let on = nodes[2u + 3u * i]; let more = nodes[3u + 3u * i]; let q = (P - m.xyz) * world.R; let r = length(q); if (r > 1.6 * on.w) { continue; }
-    let x0 = dot(q, on.xyz); let stir = clamp(x0, 0.0, on.w) * smoothstep(0.0, 4.0 * m.w + 40.0, x0); let x = x0 + stir * (0.34 * g1 + 0.20 * g2);
+    let x0 = dot(q, on.xyz); let out_ = smoothstep(0.0, 4.0 * m.w + 40.0, x0); let stir = clamp(x0, 0.0, on.w) * out_; let past = max(x0 + stir * 0.16 * g1, 0.0);
     // (near the mouth, and inland of it, it is known how far off the river is, whose bed winds)
-    let past = max(x, 0.0); let y = abs(dot(q, cross(d, on.xyz)) - more.y * 0.45 * past * past / on.w + stir * (0.40 * f1 + 0.27 * f2 + 0.12 * f3 + 0.05 * f4)); let wide = 1.2 * m.w + 0.32 * past;
+    let line = dot(q, cross(d, on.xyz)) - more.y * 0.45 * past * past / on.w + stir * (0.20 * f1 + 0.10 * f2); let wide = 1.2 * m.w + 0.46 * past; let lee = out_ * (0.5 + 0.5 * clamp(line * sign(more.y) / wide, -1.0, 1.0));
+    let t = log2(past + 3.0 * m.w); let s = line / wide; let own = dot(page.centre.xyz + m.xyz, vec3f(977.0, 1301.0, 733.0)); let fine = page.out_.w / wide;
+    let h1 = noise(1u, vec3f(t * 1.3, s * 1.9, own)); let h2 = (1.0 - smoothstep(0.03, 0.10, fine)) * noise(1u, vec3f(t * 2.8, s * 5.0 + 0.8 * h1, own + 5.0)); let h3_ = (1.0 - smoothstep(0.012, 0.04, fine)) * noise(1u, vec3f(t * 5.7, s * 12.0 + 1.5 * h1 + 0.7 * h2, own + 9.0));
     // (inland what lies under the sea is the bed of some other river, which brings
     // nothing, and any bed may wind on for miles under the sea, its own as well)
     let under = field[o + 2u].w - h; let away = smoothstep(1.5 * m.w + 20.0, 6.0 * m.w + 150.0, r);
-    let drowned = max(max(smoothstep(0.6, 1.6, under) * smoothstep(0.0, 4.0 * m.w + 40.0, -x0), smoothstep(1.0, 3.0, under) * away), smoothstep(4.0 * m.w + 60.0, 16.0 * m.w + 300.0, past));
+    let drowned = max(max(smoothstep(0.6, 1.6, under) * smoothstep(0.0, 4.0 * m.w + 40.0, -x0), smoothstep(1.0, 3.0, under) * away), smoothstep(2.0 * m.w + 40.0, 9.0 * m.w + 200.0, past));
     let alive = (1.0 - smoothstep(0.0, m.w + 20.0, river)) * (1.0 - smoothstep(1.5, 3.5, under)); let deep = max(-1.5 - h, 0.0) * (1.0 - alive);
-    let off = min(y - m.w - 4.0 * min(x0, 0.0), river + 2e3 * drowned + 0.5 * past + 2e3 * smoothstep(0.3, 0.9, river / (60.0 + 3.0 * m.w)));
-    let thin = (1.0 - smoothstep(0.30 * on.w, on.w, past)) / (1.0 + past / (12.0 * m.w + 80.0)) * pow(5.0 / (5.0 + deep), 2.0); let edge = 1.0 - smoothstep(0.12 * wide, 0.95 * wide + 12.0, off);
-    fresh = max(fresh, more.x * thin * edge * (1.0 + 0.18 * f3 * smoothstep(0.0, 6.0 * m.w + 60.0, past)) * (1.0 - smoothstep(1.2 * on.w, 1.6 * on.w, r)));
+    let off = min(abs(line) - m.w * (1.0 - smoothstep(0.0, 9.0 * m.w, past)) - 4.0 * min(x0, 0.0), river + 2e3 * drowned + 0.9 * past + 2e3 * smoothstep(0.3, 0.9, river / (60.0 + 3.0 * m.w)));
+    let e = off / (wide * mix(0.8, 1.9, lee) + 12.0); let torn = out_ * (0.32 * h1 + 0.28 * h2 + 0.17 * h3_);
+    let thin = (1.0 - smoothstep(0.25 * on.w, on.w, past)) / (1.0 + past / (26.0 * m.w + 200.0)) * pow(5.0 / (5.0 + deep), 2.0); let edge = 1.0 - smoothstep(-0.2 * out_, 1.0, e + torn * smoothstep(-0.25, 0.3, e));
+    fresh = max(fresh, more.x * thin * edge * mix(1.0, 0.86 + 0.30 * h2 + 0.22 * h3_, smoothstep(0.0, 8.0 * m.w, past)) * (1.0 - smoothstep(1.2 * on.w, 1.6 * on.w, r)));
   }
-  if (fresh <= 0.0) { return; }
-  fresh = saturate(fresh); let c = field[o + 2u]; let told = length(c.xyz);
+  // (dry land keeps its own word of how near the shore is)
+  fresh = saturate(fresh * (1.0 - smoothstep(0.6, 1.4, h) * smoothstep(-1.0, 2.0, field[o].w))); if (fresh <= 0.0) { return; } let c = field[o + 2u]; let told = length(c.xyz);
   let least = 1.0 - floor(told - 0.999) / 255.0;
   field[o + 2u] = vec4f(c.xyz / told * (1.0 + floor(255.0 * (1.0 - max(fresh, least))) + fract(told)), c.w);
 }
@@ -386,6 +393,7 @@ fn grain(id: vec2u, salt: u32) -> vec4f {
 // seconds on the pages' clock and whether there are any.
 export const GROUND_LOOKUP = /* wgsl */`
 struct GroundSample {
+  mouth: f32,      // of a river's water, how much it is that of its mouth
   slope: vec3f,      // rise a metre, along the ground
   rock: f32, height: f32,   // height only near the sea
   crease: f32, trees: f32, moist: f32, river: f32,   // metres from the nearest river
@@ -470,7 +478,9 @@ fn groundAt(at: GroundPlace, d: vec3f) -> GroundSample {
   let beside = B0.w < ${(0.5 + 0.5 * 60 / (60 + 12)).toFixed(4)}; if (beside || abs(out.height - 4.0) < 5.0) {
     var C0 = groundBrook(t.uv, at.dx * t.k, at.dy * t.k); if (u.age >= 0.0) { C0 = mix(groundBrook(u.uv, at.dx * u.k, at.dy * u.k), C0, ripe); }
     // (beside a river it is only known how much the water is the sea's)
-    out.shore = select(4.0 * ${ASHORE}.0 * (1.0 - C0.z), max(out.height, 0.0) + ${ASHORE}.0 * (1.0 - smoothstep(0.3, 0.7, C0.w)), beside); if (!beside) { return out; }
+    // (nor is any land as low as the sea but at the sea, whatever water there is off it)
+    out.shore = select(4.0 * ${ASHORE}.0 * (1.0 - C0.z), max(out.height, 0.0) + ${ASHORE}.0 * (1.0 - smoothstep(0.45, 0.75, C0.w)) * max(smoothstep(0.5, 1.2, out.height), 1.0 - smoothstep(-2.0, 1.0, out.river)), beside); if (!beside) { return out; }
+    out.mouth = (1.0 - smoothstep(0.0, 0.095, C0.w)) * (1.0 - smoothstep(0.8, ${LOWS - 0.2}, out.height));
     let way = C0.xy * 2.0 - 1.0; out.rel = groundOver(C0.z); out.way = b1 * way.x + b2 * way.y; out.fall = select(C0.w * C0.w * ${FALLS}, 0.0004, out.height < ${LOWS + 0.05}); out.white = saturate(2.0 * length(way) - 1.0);
   }
   return out;
