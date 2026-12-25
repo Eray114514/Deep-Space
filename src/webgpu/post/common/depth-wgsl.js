@@ -65,10 +65,12 @@ fn decodeLinearDepth(d: f32, invProj: mat4x4f, cameraFar: f32) -> f32 {
 // above the clouds. Gives back how far along a unit ray the water really is.
 // From farther still all land counts as low: clouds ride over high ground, and
 // their height out there is too coarse to be told from its own.
+// What stands higher than any land is no part of this world: a moon, a station.
 fn unliftedDistance(origin: vec3f, direction: vec3f, distance: f32, groundR: f32) -> f32 {
   let lift = ${SEA_LIFT} * max(distance - 700.0, 0.0);
   if (lift < 20.0) { return distance; }
   let height = length(origin + direction * distance) - groundR;
+  if (height > 1.5 * lift + 3.0e4) { return distance; }
   let b = dot(origin, direction);
   let r = length(origin);
   let sea = -b - sqrt(max(0.0, b * b - (r - groundR) * (r + groundR)));
