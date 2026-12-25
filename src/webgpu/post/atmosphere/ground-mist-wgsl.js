@@ -144,7 +144,10 @@ fn skyAround() -> vec3f {
     pool = U.uPool * (0.12 + 0.88 * smoothstep(3.0, 45.0, deep)) * smoothstep(0.3, 0.62, banks + 0.006 * deep) * torn * exp(-pow(h, 1.6));
   }
   let haze = U.uHaze * exp(-above / 45.0) * (0.6 + 0.8 * billows);
-  let bank = U.uBank * exp(-pow(above / 130.0, 2.0)) * (0.55 + 0.9 * billows);
+  // (a bank of fog lies level: deep over a valley, thin on what stands out of it. Measured from
+  // the ground under it, it went up every ridge as a pale rim against the sky.)
+  let level = max(0.0, above - deep - 1.6 * clamp(ground.hollow, -300.0, 0.0));
+  let bank = U.uBank * exp(-pow(level / 130.0, 2.0)) * (0.55 + 0.9 * billows);
   var mere = 0.0;
   if (U.uMere > 0.0 && above < 16.0) {
     let shreds = 0.55 * grainAt(p, ${GRAIN.wisps}.0, size) + 0.45 * grainAt(p, ${GRAIN.shreds}.0, size); let high = 1.5 + 5.0 * smoothstep(0.35, 0.70, billows);
