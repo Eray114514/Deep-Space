@@ -347,6 +347,24 @@ fn behindSurface(uv: vec2f, rd: vec3f, forward: f32, r0: f32) -> bool {
   return t * (radial + 0.5 * t / r0) < gap - max(4.0, 0.02 * gap);
 }
 
+// Where a ray ends for the clouds: at a mountainside that goes on all round the cell.
+// Followed on behind it the ray met clouds that are not to be seen, and as nobody can
+// tell afterwards how much of its light came from in front, their outlines showed on
+// the slope. A cell with anything nearer, farther or the sky beside it is asked for all
+// of its ray by the pixels there, and has to go on (frontCoverage).
+fn cloudCut(uv: vec2f, rd: vec3f, forward: f32) -> f32 {
+  let own = sampleDepthNearest(tSceneDepth, uv + U.uSceneJitterUv);
+  if (isSkyDepth(own)) { return 1.0e12; }
+  let reach = decodeLinearDepth(own, U.uInvProjection, U.uCameraFar);
+  for (var i = 0; i < 9; i++) {
+    if (i == 4) { continue; }
+    let o = vec2f(f32(i % 3 - 1), f32(i / 3 - 1)) * 1.75 * U.uMarchTexel;
+    let there = sampleDepthNearest(tSceneDepth, uv + o + U.uSceneJitterUv);
+    if (isSkyDepth(there) || abs(decodeLinearDepth(there, U.uInvProjection, U.uCameraFar) - reach) > 0.3 * reach) { return 1.0e12; }
+  }
+  return unliftedDistance(U.uCameraLocal, rd, reach / max(forward, 0.0005), U.uGroundR);
+}
+
 // Elevation of the star relative to the depressed horizon of the
 // sample. As the planet turns, high ice and turrets keep catching light
 // after the lower deck has entered shadow.
@@ -644,6 +662,7 @@ ${shade ? /* wgsl */`
   let hidden = ray.w < 0.0;` : /* wgsl */`
   let hidden = U.uOcclusionDepth > 0.0 && behindSurface(rayUv, rd, -directionView.z, r0);`}
   if (hidden) { out.gAux.w = -1.0; }
+  ${thermal && !remote ? 'let cut = cloudCut(rayUv, rd, -directionView.z);' : ''}
 
   // ---- High cirrus (weather-atlas driven, wind-sheared streaks + clean tufts)
   gOverhead = smoothstep(20000.0, 110000.0, r0 - U.uShellTop);
@@ -813,6 +832,7 @@ ${shade ? /* wgsl */`
   if (!hidden && t1 > t0) {`;
   const integrate = /* wgsl */`
     t1 = min(t1, t0 + 900000.0);
+    ${thermal ? 'if (cut > t0) { t1 = min(t1, cut); }' : ''}
     // A grazing ray can pass below the cloud base and re-enter the
     // deck beyond the horizon. Keep that second interval visible on
     // both sides of the crossing, without marching the empty gap.
@@ -1407,6 +1427,7 @@ ${thermal ? thermalMarchWGSL(trace) : /* wgsl */`
   // a far cirrus layer must not pin a nearby wisp to the background.
   let motionDepth = (weight + cirrusWeight) / max(parallax + cirrusWeight / max(100.0, cirrusT), 1e-10);
   out.gAux = vec4f(tFront, max(tBack, tFront + 1.0), representative, motionDepth) * 0.001;
+  ${thermal ? 'if (cut > t0 && cut < 1.0e11) { out.gAux.y = -out.gAux.y; }' : ''}
   return out;
 }
 `;
@@ -1585,6 +1606,37 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   return vec4f(cloud.rgb * inFront, 1.0 - (1.0 - cloud.a) * inFront);
 }
 
+// How far off the surface is that a cell's cloud ends at; below zero, the cell
+// holds all of the cloud along its ray (as it does behind what stands under the base).
+fn cloudEnd(uv: vec2f) -> f32 {
+  let depth = sampleDepthNearest(tSceneDepth, uv + U.uSceneJitterUv);
+  if (isSkyDepth(depth)) { return -1.0; }
+  let view = U.uInvProjection * vec4f(uvToNdc(uv), 1.0, 1.0);
+  let ahead = normalize(view.xyz / max(abs(view.w), 1e-6));
+  let reach = decodeLinearDepth(depth, U.uInvProjection, U.uCameraFar) / max(-ahead.z, 0.0005);
+  if (length(U.uCameraLocal) < U.uShellBase) {
+    let rd = normalize((U.uWorldToLocal * vec4f((U.uCameraWorld * vec4f(ahead, 0.0)).xyz, 0.0)).xyz);
+    let there = unliftedDistance(U.uCameraLocal, rd, reach, U.uGroundR);
+    let footprint = 2.0 * abs(U.uInvProjection[1][1]) * U.uHistTexel.y * there;
+    if (U.uShellBase - length(U.uCameraLocal + rd * there) >= max(4.0, 8.0 * footprint)) { return -1.0; }
+  }
+  return reach;
+}
+
+// Is a cell next to one that holds another stretch of cloud? What was there a frame
+// ago is read from both, and from grass that hid the clouds it brings clear sky.
+fn besideAnother(uv: vec2f) -> f32 {
+  let own = cloudEnd(uv);
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      if (x == 0 && y == 0) { continue; }
+      let other = cloudEnd(uv + vec2f(f32(x), f32(y)) * U.uHistTexel);
+      if ((own < 0.0) != (other < 0.0) || (own >= 0.0 && abs(other - own) > 0.4 * own)) { return 1.0; }
+    }
+  }
+  return 0.0;
+}
+
 @fragment fn fs(in: ResolveVsOut) -> @location(0) vec4f {
   let vUv = in.vUv;
   occluded = 0.0;
@@ -1738,6 +1790,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   if (max(hi.r, max(hi.g, hi.b)) < 1e-4 && lo.a > 0.999) {
     return spatial;
   }
+  let seam = besideAnother(vUv);
 ${thermalResolveWGSL}
   // Resolve billows inside opaque decks according to local contrast.
   // Beyond that, even a translucent edge can span multiple march steps.
@@ -1808,7 +1861,7 @@ ${thermalResolveWGSL}
   let varHi = mix(min(hi + pad, centre + sigma * gamma), centre + margin, transport);
   let boxLo = mix(lo - pad, varLo, clampDrive);
   let boxHi = mix(hi + pad, varHi, clampDrive);
-  let clampAmount = max(clampDrive, max(smoothstep(0.14, 0.80, motion), max(U.uSettling * 0.65, U.uDeckMoving * 0.18)));
+  let clampAmount = max(max(clampDrive, seam), max(smoothstep(0.14, 0.80, motion), max(U.uSettling * 0.65, U.uDeckMoving * 0.18)));
   history = mix(history, clamp(history, boxLo, boxHi), clampAmount);
   let exact = 1.0 - smoothstep(0.18, 0.44, max(abs(off.x), abs(off.y)));
   // An isolated optically thin sample can survive several frames between
@@ -1963,6 +2016,21 @@ fn cloudOfKind(uv: vec2f, sky: bool, away: f32) -> Kin {
       let w = exp(-0.8 * dot(d, d)) + 1e-4;
       sum += w * c;
       total += w;
+    }
+  }
+  // (a gap in thick grass may have none so near: farther out, then, and fewer of them)
+  if (total == 0.0) {
+    for (var y = -3; y <= 3; y++) {
+      for (var x = -3; x <= 3; x++) {
+        if (max(abs(x), abs(y)) < 2) { continue; }
+        let cell = corner + 3.0 * vec2f(f32(x), f32(y));
+        if (cellSuits(cell + 0.5, sky, away) < 0.5) { continue; }
+        let c = textureLoad(tCloud, clamp(vec2i(cell), vec2i(0), last), 0);
+        if (c.a < 0.0) { continue; }
+        let w = 1.0 / (1.0 + dot(cell - st, cell - st));
+        sum += w * c;
+        total += w;
+      }
     }
   }
   if (total > 0.0) { return Kin(sum / total, false); }

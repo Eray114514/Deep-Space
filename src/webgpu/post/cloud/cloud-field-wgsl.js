@@ -1013,6 +1013,8 @@ fn cloudCastTau(p: vec3f, sun: vec3f, daylight: f32) -> f32 {
 
 export const frontCoverageWGSL = /* wgsl */`
 fn frontCoverage(aux: vec3f, distance: f32) -> f32 {
+  // Below zero: the ray ended at the ground (cloudCut), and all it holds lies before that.
+  if (aux.y < 0.0) { return clamp((distance - 0.6 * aux.x) / (-0.9 * aux.y - 0.6 * aux.x), 0.0, 1.0); }
   if (distance <= aux.x) { return 0.0; }
   // A small amount of cirrus can put the first hit kilometres ahead
   // of the main deck. A receiver behind the last hit sees the entire
