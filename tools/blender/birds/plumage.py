@@ -64,6 +64,7 @@ class Skin:
         self.vertices = []
         self.faces = []
         self.rng = Random(24771)
+        self.folded = {}
 
     def save(self, path):
         # Structure of arrays, fixed quantisation. Keep the payload independent of
@@ -72,11 +73,20 @@ class Skin:
         n = len(v)
         f = np.array(self.faces, dtype='<u2' if n < 65536 else '<u4')
         assert f.max() < n and abs(v[:, :3]).max() < 1.99
-        payload = struct.pack('<4sII', b'AV01', n, f.size)
+        payload = struct.pack('<4sII', b'AV02' if self.folded else b'AV01', n, f.size)
         payload += np.rint(v[:, :3]*16384).astype('<i2').tobytes()
         payload += np.rint(v[:, 3:6]*127).astype('i1').tobytes()
         payload += np.rint(v[:, 6:].clip(0, 255)).astype('u1').tobytes()
-        path.write_bytes(gzip.compress(payload + f.tobytes(), compresslevel=7, mtime=0))
+        payload += f.tobytes()
+        if self.folded:
+            # Matching topology in the wing's packed and spread positions.
+            pose = np.zeros((n, 6))
+            for i, vertex in self.folded.items():
+                pose[i] = vertex[:6]
+            assert np.isfinite(pose).all() and abs(pose[:, :3]).max() < 1.99
+            payload += np.rint(pose[:, :3]*16384).astype('<i2').tobytes()
+            payload += np.rint(pose[:, 3:6]*127).astype('i1').tobytes()
+        path.write_bytes(gzip.compress(payload, compresslevel=7, mtime=0))
         print(path.name, n, len(f), path.stat().st_size, flush=True)
 
     def vertex(self, p, n, col, kind=0, u=0, v=0, seed=0):
