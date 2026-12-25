@@ -8,6 +8,7 @@ import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { FACES, PAGE } from '../../../landform/bare-page.js';
 import { BARE_LAYOUT, BARE_LOOKUP } from '../bare-lookup-wgsl.js';
 import { BarePages } from '../bare-pages.js';
+import { TRACK_LAYOUT, TRACK_WGSL } from './track-wgsl.js';
 import { GRID_MORPH } from '../grid-morph.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
@@ -24,7 +25,7 @@ const LAYOUT = [
   ['uBareColour', 'array<vec3f, 4>'], ['uBareMake', 'vec4f'],
   // which way is up where the eye is, and how high it is: heights told from it are good to a millimetre
   ['uBareUp', 'vec4f'],
-  ...BARE_LAYOUT, ...SURFACE_LAYOUT,
+  ...BARE_LAYOUT, ...SURFACE_LAYOUT, ...TRACK_LAYOUT,
 ];
 const TEXTURES = [
   ['uNearColor', 3, 'array'], ['uNearDetail', 5, 'array'], ['uBareSlope', 7], ['uBareTone', 9, 'array'],
@@ -36,7 +37,7 @@ const declarations = 'struct BareUniforms {\n' + LAYOUT.map(([name, type]) => ` 
   + TEXTURES.map(([name, binding, kind]) => `@group(2) @binding(${binding}) var ${name}: texture_2d${kind === 'array' ? '_array' : ''}<f32>;\n@group(2) @binding(${binding + 1}) var ${name}Sampler: sampler;`).join('\n')
   + `\n@group(2) @binding(${MACRO}) var uMacroTerrainMap: texture_2d<f32>;\n@group(2) @binding(${TABLE}) var uBareTable: texture_2d<u32>;\n`;
 
-export const bareGroundWGSL = THREE_LIGHTING_WGSL + declarations + BARE_LOOKUP + SURFACE_ATMOSPHERE_WGSL + GRID_MORPH + /* wgsl */`
+export const bareGroundWGSL = THREE_LIGHTING_WGSL + declarations + BARE_LOOKUP + SURFACE_ATMOSPHERE_WGSL + GRID_MORPH + TRACK_WGSL + /* wgsl */`
 // what the world is made of, see MAKES
 const MAKE = 0.0;
 // and whether it has no air at all: dust that nothing but impacts has ever moved
@@ -544,6 +545,11 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
   }
   if (strata) { rock = dark; }
   base = mix(base, U.uBareColour[1] * darkTone * mix(light, 1.0, 0.6) * mix(1.0, dot(base, LUMA) / max(dot(U.uBareColour[0], LUMA) * light, 0.01), near * 0.8), max(rock, select(0.0, laidBare, VOID)));
+  if (U.uTrackCount > 0.5 && viewDist < 80.0) {
+    let chart = offset * U.uScanFrame; let lies = normalize(up - slope) * U.uScanFrame; let toEye = normalize(-chart); let sun = starWay(vLocalPos) * U.uScanFrame; let k = (1.0 - rock) * (1.0 - hard);
+    let trod = trackSeen(chart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), 0.7 * footprint, viewDist);
+    loose = mix(loose, loose * trod.left + U.uScanFrame[0] * trod.slope.x + U.uScanFrame[1] * trod.slope.y, k); spared *= mix(1.0, trod.sun, k); open *= mix(1.0, trod.sky, k); base *= 1.0 - 0.10 * k * (1.0 - trod.left);
+  }
   slope += loose + in.vLean + blown.xyz; let localN = normalize(normalize(up - slope) + facing); let beside = exp(-max(in.vFoot.x, 0.0) * vec2f(1.0, 6.0)) * (1.0 - 0.85 * max(-in.vFoot.y - 1.0, 0.0)); open *= (1.0 - 0.25 * beside.x) * (1.0 - 0.4 * beside.y); base *= 1.0 - 0.3 * beside.y;
 
   // ---- light

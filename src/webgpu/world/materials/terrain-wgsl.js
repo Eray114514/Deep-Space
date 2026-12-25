@@ -61,6 +61,7 @@ import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { GRAVEL, PLOT_WGSL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
 import { SAND_WGSL } from './sand-wgsl.js';
 import { TRACK_LAYOUT, TRACK_WGSL } from './track-wgsl.js';
+import { TUFT_WGSL } from './tuft-foot-wgsl.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
 
 const NEAR_LAYERS = NEAR_SCANS.length;
@@ -509,6 +510,7 @@ fn terrainHash(pIn: vec3f) -> f32 {
 ${rainFilmWGSL}
 //#land
 ${TRACK_WGSL}
+${TUFT_WGSL}
 ${SAND_WGSL}
 //#old
 //#end
@@ -2786,7 +2788,17 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       let tileDist = abs(uv - U.uFloorCentre);
       let occlusion = contact * (1.0 - smoothstep(4.5, 7.8, viewDist))
         * (1.0 - smoothstep(0.49, 0.5, max(tileDist.x, tileDist.y)));
+//#land
+      tuftFind(terrainDetailPosition(), viewDist);
+      if (occlusion > 0.004) {
+        let heaped = U.uScanFrame * vec3f(-tuftSlope(vec2f(0.0), vec2f(0.0)), 0.0); gScanTilt += heaped * (1.0 - gSnowW);
+        // (crumbs of last year's leaves, that lie closer the nearer to the stems)
+        let strewn = smoothstep(0.25, 0.95, occlusion + 0.55 * (patchGrain - 0.5) + 0.35 * (fineGrain - 0.5)); let light = dot(diffuseColor.rgb, SCAN_LUMA);
+        diffuseColor = vec4f(mix(diffuseColor.rgb, light * vec3f(1.42, 1.02, 0.55), 0.6 * strewn) * (vec3f(1.0) - vec3f(0.46, 0.45, 0.43) * occlusion), diffuseColor.a);
+      }
+//#old
       diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) - vec3f(0.75, 0.72, 0.66) * occlusion), diffuseColor.a);
+//#end
     }
     // Let the coarse shelter footprint break up along the local grass and
     // soil grain. Only the centre gets a deep contact shadow.
@@ -2981,6 +2993,11 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     let sand = sandLaid(spot); let k = saturate(gSandy) * (1.0 - gCanopyFar) * (1.0 - gSnowW); gSandFilm = sand.film * k;
     diffuseColor = vec4f(mix(diffuseColor.rgb, sand.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, sand.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-sand.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, sand.sun, k); gStand = mix(gStand, 0.45 + sand.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - sand.sky) * k);
+  }
+  if (gSnowW > 0.35 && U.uTrackCount > 0.5) {
+    let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)) * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame; let wide = 0.7 * max(length(scanDx), length(scanDy));
+    let trod = trackSeen(scanChart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), wide, length(scanChart)); let k = smoothstep(0.35, 0.70, gSnowW);
+    gScanTilt = mix(gScanTilt, gScanTilt * trod.left + U.uScanFrame * vec3f(-trod.slope, 0.0), k); gScanSlope *= mix(1.0, trod.left, k); gSunContact *= mix(1.0, trod.sun, k); blockedSky = max(blockedSky, (1.0 - trod.sky) * k);
   }
   if (gShingle > 0.003) {
     var lies = ground;
