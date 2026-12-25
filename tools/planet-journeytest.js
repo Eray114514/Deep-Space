@@ -4,6 +4,7 @@
 // Skips the title/hangar, continuous descent, save reload and visual/performance checks.
 import assert from 'node:assert/strict';
 import { DRIVE } from '../src/flight-drive.js';
+import { ARRIVAL_FACTOR } from '../src/voyage-route.js';
 import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 
@@ -25,7 +26,7 @@ try {
     console.log(((performance.now() - started) / 1000).toFixed(1) + 's', stage, data);
     assert.deepEqual(errors, []);
   }
-  const wait = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 45000 });
+  const wait = (fn, arg, timeout = 45000) => page.waitForFunction(fn, arg, { timeout });
   const homeSample = () => page.evaluate(() => {
     const { universe, spaceCtl } = NMS._internals;
     const { star, homePort, bodyById } = universe.system;
@@ -52,7 +53,8 @@ try {
     assert.equal(await page.evaluate(() => NMS.course.bodyId), bodyId);
     await page.keyboard.press('g');
     await wait(() => NMS.voyage);
-    await wait(() => NMS.state === 'space' && !NMS.voyage && NMS._internals.spaceCtl.enabled);
+    // A flight between the stars runs for up to 42 s of its own clock, longer on a busy machine.
+    await wait(() => NMS.state === 'space' && !NMS.voyage && NMS._internals.spaceCtl.enabled, null, 150000);
     const arrival = await page.evaluate(bodyId => {
       const { universe, nav, spaceCtl } = NMS._internals;
       const p = universe.system.bodyById.get(bodyId);
@@ -62,7 +64,7 @@ try {
     }, bodyId);
     assert.equal(arrival.system, id);
     assert.deepEqual(arrival.body, preview);
-    assert.ok(Math.abs(arrival.range / preview.radius - 2.65) < .06, 'arrival outside target orbit');
+    assert.ok(Math.abs(arrival.range / preview.radius - ARRIVAL_FACTOR) < .06, 'arrival outside target orbit');
     report('Arrived', arrival);
     return arrival.range;
   }

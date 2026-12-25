@@ -615,9 +615,10 @@ export class SpaceControls {
     this.rollInput = this.strafeInput = this.liftInput = this.strafeCommand = this.liftCommand = 0;
     const braking = voyage.closing || phase === 'drop';
     const slowing = braking && voyage.speed < before;
-    // Full burn away, idle while the field coasts, retro-thrust on the way in.
-    this.boostLevel = phase === 'climb' ? .82 : phase === 'run' && !braking ? 1 : 0;
-    this.throttleInput = this.boostLevel || (slowing ? -1 : 0);
+    // The engines lift her clear and kick once at the jump. After that the drive
+    // carries her: they only idle, and are out by the time she is caught.
+    this.boostLevel = phase === 'climb' ? .82 : phase === 'run' && !braking ? .9 * voyage.surge : 0;
+    this.throttleInput = this.boostLevel > .02 ? this.boostLevel : slowing && voyage.speed < 2e4 ? -1 : 0;
     this.boostKick = voyage.surge;
     this.boosting = false;
     const air = this.atmosphereFactor * this.density;

@@ -71,6 +71,11 @@ export function revealOffset(planet, preferred, light, base, obstacles, fov, asp
         // A foreground occluder is undesirable. Occupying it is worse.
         quality -= z + radius < distance ? 2 : 20;
       }
+      // Nor may a moon that circles this close loom beside its planet: it would
+      // swing across the picture in the last second and look out of place.
+      const range = Math.sqrt(center.lengthSq() + distance * (distance - 2 * z));
+      const looms = radius / Math.max(range, radius) * distance / body.radius;
+      quality -= 1.2 * Math.max(0, Math.min(1, (looms - .24) / .4)) * (z < distance ? 1 : .6);
     }
     if (quality > score) { best = dir.multiplyScalar(distance); score = quality; }
   }

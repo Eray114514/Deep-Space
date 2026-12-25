@@ -1,9 +1,10 @@
 // The skin of bent space a voyage wears. It is not a glow laid over the ship:
 // it is a surface, found by marching a distance field of the real hull, and
-// what is seen through it is the finished picture, displaced. Waves run aft
-// along it, and the light they gather is a caustic worked out from the same
-// waves, so bright threads and bends belong together. While the drive charges
-// it is a bubble that swells round the hull and then shrinks onto it.
+// what is seen through it is the finished picture, displaced, and once more
+// beside it, fainter, off its second face. Silk runs aft along it, and the light
+// it gathers is a caustic worked out from the same waves, so bright threads and
+// bends belong together. While the drive charges there is only current crawling
+// over the plating; in the last moments the skin is laid on her from the bow aft.
 // Runs on the whole picture, after the ship is drawn and before the lens glow.
 // HALCYON body coordinates, metres, nose at -Z.
 // One source runs on both renderers, see exhaust-shader.js for the subset.
@@ -93,6 +94,19 @@ export function hullField(parts) {
   return texture;
 }
 
+/** The same distance on the processor, for tracing paths round her. */
+export function hullSampler({ image: { data } }) {
+  const [nx, ny, nz] = SIZE, side = (x, n) => Math.max(0, Math.min(n - 1.001, x));
+  return (x, y, z) => {
+    const i = side((x - ORIGIN[0]) / CELL - .5, nx), j = side((y - ORIGIN[1]) / CELL - .5, ny), k = side((z - ORIGIN[2]) / CELL - .5, nz);
+    const a = Math.floor(i), b = Math.floor(j), c = Math.floor(k), u = i - a, v = j - b, w = k - c, o = (c * ny + b) * nx + a, up = nx * ny;
+    const low = (data[o] * (1 - u) + data[o + 1] * u) * (1 - v) + (data[o + nx] * (1 - u) + data[o + nx + 1] * u) * v;
+    const high = (data[o + up] * (1 - u) + data[o + up + 1] * u) * (1 - v) + (data[o + up + nx] * (1 - u) + data[o + up + nx + 1] * u) * v;
+    const over = Math.hypot(Math.max(0, ORIGIN[0] - x, x - ORIGIN[0] - nx * CELL), Math.max(0, ORIGIN[1] - y, y - ORIGIN[1] - ny * CELL), Math.max(0, ORIGIN[2] - z, z - ORIGIN[2] - nz * CELL));
+    return (low * (1 - w) + high * w) / 255 * SPAN + NEAREST + over;
+  };
+}
+
 /* A tile of running water. R: light that fell through the waves and gathered
    (square root of its density over 12), GB: slope of the waves, A: height. */
 let water = null;
@@ -158,8 +172,8 @@ export const SHELL_LAYOUT = [
   ['uUp', 'vec4f'],      // and of half its height
   ['uAhead', 'vec4f'],   // view direction, 1 when the hull is seen from outside
   ['uTime', 'vec4f'],    // seconds, charge, rush, surge
-  ['uFlow', 'vec4f'],    // metres the waves have run, bubble to skin, bubble radius, edge the skin has peeled back to
-  ['uLook', 'vec4f'],    // metres of displacement, light in the waves, afterglow, front of the charge
+  ['uFlow', 'vec4f'],    // metres the skin has run, its lip, how far aft it has come, how far aft it has gone again
+  ['uLook', 'vec4f'],    // metres of displacement, light in the skin, how much of it there is, current on the hull
   ['uRing', 'vec4f'],    // vanishing point in the picture, radius, strength
   ['uSunA', 'vec4f'], ['uSunB', 'vec4f'],     // direction, strength
   ['uTintA', 'vec4f'], ['uTintB', 'vec4f'],
@@ -175,16 +189,17 @@ fn hullDistance(p: vec3f) -> f32 {
   let over: vec3f = max(vec3f(0.0), abs(q - vec3f(.5)) - vec3f(.5))*size;
   return hullAt(clamp(q, vec3f(0.0), vec3f(1.0)))*${SPAN.toFixed(1)} + ${NEAREST.toFixed(1)} + length(over);
 }
-// Metres outside the skin. h: metres outside the hull.
+// Metres outside the skin. h: metres outside the hull. It is a sheet a hand's
+// breadth off her, laid on from the bow aft behind a lip that stands higher.
 fn skinForm(p: vec3f, h: f32) -> f32 {
   let run: f32 = U.uFlow.x;
-  let roll: vec4f = fogAt(vec3f(p.x*.030, p.y*.036, p.z*.0125 - run*.0125));
-  let curl: vec4f = fogAt(vec3f(p.x*.071 + .3, p.y*.080, p.z*.031 - run*.031));
+  let roll: vec4f = fogAt(vec3f(p.x*.026, p.y*.032, p.z*.0068 - run*.0068));
   let aft: f32 = smoothstep(-21.0, 13.0, p.z);
-  let swell: f32 = (roll.w - .48)*(.20 + .50*aft) + (curl.w - .5)*(.16 + .34*aft);
-  let skin: f32 = h - mix(.22, .38, aft) - .35*U.uTime.w - swell + .55*max(0.0, U.uFlow.w - p.z);
-  let ball: f32 = length(p - vec3f(0.0, 1.2, 1.5)) - U.uFlow.z - .9*(curl.w - .5);
-  return mix(ball, skin, U.uFlow.y);
+  let laid: f32 = smoothstep(.0, 5.0, U.uFlow.z - p.z);
+  let lip: f32 = (U.uFlow.z - p.z - 2.2)/2.4;
+  let swell: f32 = (roll.w - .48)*(.10 + .34*aft);
+  let lift: f32 = mix(.20, .34, aft) + .20*U.uTime.w + swell + U.uFlow.y*exp(-lip*lip);
+  return h - lift*laid + .4*(1.0 - laid) + .55*max(0.0, U.uFlow.w - p.z);
 }
 fn skinAt(p: vec3f) -> f32 { return skinForm(p, hullDistance(p)); }
 fn toPicture(p: vec3f) -> vec2f {
@@ -194,28 +209,80 @@ fn toPicture(p: vec3f) -> vec2f {
   let up: vec3f = U.uUp.xyz/(U.uUp.w*U.uUp.w);
   return vec2f(dot(r, right), dot(r, up))/depth;
 }
-// Two trains of waves cross. x: gathered light, yzw: how they tilt the skin.
-fn waves(p: vec3f, w: vec3f, lod: f32) -> vec4f {
+// Silk drawn out along her: two layers slide over each other, some
+// twenty times as long as they are wide. x: light it gathers, yzw: how it tilts the skin.
+fn silk(p: vec3f, w: vec3f, lod: f32) -> vec4f {
   let run: f32 = U.uFlow.x;
-  let a: f32 = p.z*.036 - run*.036;
-  let b: f32 = p.z*.057 - run*.047 + .31;
-  let topA: vec4f = waterAt(vec2f(a, p.x*.088), lod);
-  let topB: vec4f = waterAt(vec2f(b, p.x*.127 + .43), lod + .55);
-  let sideA: vec4f = waterAt(vec2f(a + .37, p.y*.088 + .2), lod);
-  let sideB: vec4f = waterAt(vec2f(b + .19, p.y*.127 + .7), lod + .55);
-  let foreA: vec4f = waterAt(vec2f(p.x*.07, p.y*.07 + U.uTime.x*.05), lod);
-  let foreB: vec4f = waterAt(vec2f(p.x*.10 + .3, p.y*.10 - U.uTime.x*.07), lod + .5);
-  // Light stays bright only where both trains gather it: it flickers and breaks.
+  let a: f32 = (p.z - run)*.0032;
+  let b: f32 = (p.z - run*.84)*.0053 + .31;
+  let topA: vec4f = waterAt(vec2f(a, p.x*.076), lod);
+  let topB: vec4f = waterAt(vec2f(b, p.x*.131 + .43), lod + .6);
+  let sideA: vec4f = waterAt(vec2f(a + .37, p.y*.080 + .2), lod);
+  let sideB: vec4f = waterAt(vec2f(b + .19, p.y*.137 + .7), lod + .6);
+  let foreA: vec4f = waterAt(vec2f(p.x*.05, p.y*.05 + U.uTime.x*.05), lod);
+  let foreB: vec4f = waterAt(vec2f(p.x*.08 + .3, p.y*.08 - U.uTime.x*.07), lod + .6);
   let gather: vec3f = vec3f(min(sideA.x, sideB.x), min(topA.x, topB.x), min(foreA.x, foreB.x));
   let light: f32 = dot(gather, w);
   let top: vec2f = topA.yz + .6*topB.yz - vec2f(.8);
   let side: vec2f = sideA.yz + .6*sideB.yz - vec2f(.8);
   let fore: vec2f = foreA.yz + .6*foreB.yz - vec2f(.8);
-  let tilt: vec3f = w.y*vec3f(top.y, 0.0, top.x) + w.x*vec3f(0.0, side.y, side.x) + w.z*vec3f(fore.x, fore.y, 0.0);
+  let tilt: vec3f = w.y*vec3f(top.y, 0.0, .05*top.x) + w.x*vec3f(0.0, side.y, .05*side.x) + w.z*vec3f(fore.x, fore.y, 0.0);
   return vec4f(light*light*12.0, tilt);
+}
+fn arcHash(p: vec3f) -> f32 {
+  let q: vec3f = fract(p*vec3f(.1031, .1030, .0973));
+  let r: vec3f = q + dot(q, q.yzx + vec3f(33.33));
+  return fract((r.x + r.y)*r.z);
+}
+fn arcNoise(p: vec3f) -> f32 {
+  let i: vec3f = floor(p);
+  let f: vec3f = p - i;
+  let u: vec3f = f*f*f*(f*(f*6.0 - vec3f(15.0)) + vec3f(10.0));
+  let low: vec4f = vec4f(arcHash(i), arcHash(i + vec3f(1.0, 0.0, 0.0)), arcHash(i + vec3f(0.0, 1.0, 0.0)), arcHash(i + vec3f(1.0, 1.0, 0.0)));
+  let high: vec4f = vec4f(arcHash(i + vec3f(0.0, 0.0, 1.0)), arcHash(i + vec3f(1.0, 0.0, 1.0)), arcHash(i + vec3f(0.0, 1.0, 1.0)), arcHash(i + vec3f(1.0, 1.0, 1.0)));
+  let m: vec4f = mix(low, high, u.z);
+  return mix(mix(m.x, m.y, u.x), mix(m.z, m.w, u.x), u.y) - .5;
+}
+// Current that crawls over the plating: where a field crosses its middle there
+// runs a line, fine as wire, with a breath of light round it. It strikes in one
+// place at a time and jumps on several times a second. x: the wire, y: the breath.
+fn current(p: vec3f, foot: f32) -> vec2f {
+  var sum: vec2f = vec2f(0.0);
+  for (var i: i32 = 0; i < 3; i++) {
+    let k: f32 = f32(i);
+    let beat: f32 = U.uTime.x*(6.0 + 2.3*k) + .37*k;
+    let turn: f32 = floor(beat);
+    let since: f32 = beat - turn;
+    let seed: vec3f = vec3f(arcHash(vec3f(turn, k, 3.0)), arcHash(vec3f(turn, k, 5.0)), arcHash(vec3f(turn, k, 9.0)));
+    let spot: vec3f = vec3f((seed.x - .5)*17.0, seed.y*6.0 - 1.0, seed.z*34.0 - 20.0);
+    let gone: vec3f = (p - spot)*vec3f(1.0, 1.0, .62);
+    let place: f32 = exp(-dot(gone, gone)*.055);
+    if (place > .02) {
+      let q: vec3f = p + seed*91.0;
+      let bend: vec3f = vec3f(arcNoise(q*.9), arcNoise(q*.9 + vec3f(17.0)), arcNoise(q*.9 + vec3f(43.0)))*1.1
+        + vec3f(arcNoise(q*3.1), arcNoise(q*3.1 + vec3f(29.0)), arcNoise(q*3.1 + vec3f(61.0)))*.42;
+      // Metres from the line: the field over its slope, so that it is as fine
+      // where the field is flat.
+      let z: f32 = .30 + .11*k;
+      let m: vec3f = (q + bend)*z;
+      let v: f32 = arcNoise(m);
+      let slope: vec3f = vec3f(arcNoise(m + vec3f(.12, 0.0, 0.0)), arcNoise(m + vec3f(0.0, .12, 0.0)), arcNoise(m + vec3f(0.0, 0.0, .12))) - vec3f(v);
+      let steep: f32 = length(slope)/.12;
+      // Only here and there along it, so that they are strokes and not a net.
+      let part: f32 = smoothstep(.02, .14, arcNoise(q*.23 + vec3f(7.0)));
+      let away: f32 = abs(v)/(z*max(.32, steep))*.55;
+      let wide: f32 = .008 + .70*foot;
+      let wire: f32 = exp(-away*away/(wide*wide))*min(1.0, .035/wide + .20)*smoothstep(.16, .55, steep)*part;
+      let struck: f32 = exp(-since*3.4)*smoothstep(.0, .05, since)*(.35 + .65*seed.x);
+      sum = sum + vec2f(wire, .016/(.05 + away*away*16.0)*exp(-away*2.6)*smoothstep(.16, .55, steep)*part)*place*struck;
+    }
+  }
+  return sum;
 }
 fn shellLight(at: vec2f) -> vec4f {
   var bend: vec2f = vec2f(0.0);
+  var ghost: vec2f = vec2f(0.0);
+  var twice: f32 = 0.0;
   var light: vec3f = vec3f(0.0);
   var clear: vec3f = vec3f(1.0);
   let charge: f32 = U.uTime.y;
@@ -231,21 +298,26 @@ fn shellLight(at: vec2f) -> vec4f {
     let last: f32 = min(far.x, min(far.y, far.z));
     var t: f32 = max(.3, max(near.x, max(near.y, near.z)));
     var h: f32 = 9.0;
-    var close: f32 = 9.0;
     var hit: f32 = 0.0;
-    for (var i: i32 = 0; i < 60; i++) {
+    var skinned: f32 = 0.0;
+    var skinT: f32 = 0.0;
+    for (var i: i32 = 0; i < 72; i++) {
       if (t > last) { break; }
       let p: vec3f = eye + way*t;
       h = hullDistance(p);
-      if (h < .03) { break; }
-      let f: f32 = skinForm(p, h);
-      close = min(close, f);
-      if (f < .015) { hit = 1.0; break; }
-      t = t + max(.05, min(f, h)*.72);
+      if (h < .03) { hit = 1.0; break; }
+      if (skinned < .5) {
+        let f: f32 = skinForm(p, h);
+        if (f < .015) { skinned = 1.0; skinT = t; if (U.uLook.w < .004) { break; } }
+        t = t + max(.05, min(f, h)*.72);
+      } else {
+        t = t + max(.06, h*.8);
+      }
     }
-    if (hit > .5) {
-      let p: vec3f = eye + way*t;
-      let e: f32 = .22 + .003*t;
+    if (skinned > .5) {
+      let p: vec3f = eye + way*skinT;
+      let hs: f32 = hullDistance(p);
+      let e: f32 = .20 + .003*skinT;
       let n0: vec3f = vec3f(1.0, -1.0, -1.0);
       let n1: vec3f = vec3f(-1.0, -1.0, 1.0);
       let n2: vec3f = vec3f(-1.0, 1.0, -1.0);
@@ -253,73 +325,74 @@ fn shellLight(at: vec2f) -> vec4f {
       let n: vec3f = normalize(n0*skinAt(p + n0*e) + n1*skinAt(p + n1*e) + n2*skinAt(p + n2*e) + n3*skinAt(p + n3*e) + vec3f(1e-5));
       var w: vec3f = n*n*n*n;
       w = w/(w.x + w.y + w.z);
-      let lod: f32 = log2(max(1.0, t*46.0/U.uEye.w));
-      let wave: vec4f = waves(p, w, lod);
-      let m: vec3f = normalize(n + wave.yzw*1.05);
+      let lod: f32 = log2(max(1.0, skinT*39.0/U.uEye.w));
+      let wave: vec4f = silk(p, w, lod);
+      let m: vec3f = normalize(n + wave.yzw*.55);
       let facing: f32 = clamp(-dot(m, way), 0.0, 1.0);
       let outline: f32 = clamp(-dot(n, way), 0.0, 1.0);
-      // Displace what lies behind. The skin fades in from its outline, where
-      // only its bright edge says that it is there.
       let across: vec3f = m + way*facing;
-      // Under way it is no jelly: it comes over her in sheets that thin out to
-      // nothing where they touch the hull and where they leave the stern.
-      let drift: vec4f = fogAt(vec3f(p.x*.010 + .2, p.y*.012, p.z*.0105 - U.uFlow.x*.0062));
-      let sheets: vec4f = fogAt(vec3f(p.x*.034 + .6, p.y*.038, p.z*.0095 - U.uFlow.x*.0105));
+      // It comes over her in sheets that thin out to nothing where they touch
+      // the hull and where they leave the stern.
+      let drift: vec4f = fogAt(vec3f(p.x*.010 + .2, p.y*.012, p.z*.0062 - U.uFlow.x*.0062));
+      let sheets: vec4f = fogAt(vec3f(p.x*.031 + .6, p.y*.035, p.z*.0060 - U.uFlow.x*.0074));
       let under: f32 = rush*(1.0 - .8*surge);
-      let film: f32 = mix(1.0, smoothstep(.05, .28, h)*(1.0 - smoothstep(15.0, 28.0, p.z)), U.uFlow.y)
-        *mix(1.0, smoothstep(.44, .66, .6*sheets.w + .4*drift.w), under);
-      let body: f32 = smoothstep(.03, .42, outline)*film;
+      let film: f32 = smoothstep(.03, .16, hs)*(1.0 - smoothstep(7.0, 15.0, p.z))
+        *mix(1.0, smoothstep(.40, .64, .6*sheets.w + .4*drift.w), .85*under)*U.uLook.z;
+      let body: f32 = smoothstep(.02, .30, outline)*film;
+      let lip: f32 = (U.uFlow.z - p.z - 2.2)/2.4;
+      let crest: f32 = min(1.0, U.uFlow.y*8.0)*exp(-lip*lip);
       let seat: vec3f = p + way*1.1;
-      bend = toPicture(seat - across*U.uLook.x*body) - at;
+      bend = toPicture(seat - across*U.uLook.x*body*(1.0 + 1.6*crest)) - at;
+      // The second face of the sheet throws a fainter picture beside the first.
+      ghost = toPicture(seat + across*U.uLook.x*body*1.7 + m*.10) - at;
       let edge: f32 = pow(1.0 - facing, 5.0);
+      twice = body*(.10 + .55*edge + .25*crest);
       let back: vec3f = way + m*(2.0*facing);
       // What it mirrors: the light at the bow, the suns, and little else.
       let bow: f32 = pow(max(0.0, -back.z), 90.0);
       let sunA: f32 = max(0.0, dot(back, U.uSunA.xyz));
       let sunB: f32 = max(0.0, dot(back, U.uSunB.xyz));
-      let suns: vec3f = U.uTintA.xyz*(U.uSunA.w*(pow(sunA, 260.0)*9.0 + pow(sunA, 14.0)*.10)) + U.uTintB.xyz*(U.uSunB.w*(pow(sunB, 260.0)*9.0 + pow(sunB, 14.0)*.10));
-      let show: f32 = body*.4 + .6*smoothstep(.0, .12, outline)*film;
-      light = light + show*U.uLook.z*(suns*(.14 + edge) + vec3f(.62, .82, 1.0)*bow*(.03 + edge)*(.40 + 1.5*surge) + vec3f(.055, .080, .120)*edge);
-      // Gathered light, in drifts that sweep the length of her.
-      let patch0: f32 = smoothstep(.50, .74, drift.z*.7 + drift.w*.3);
-      let reach: f32 = (p.z - U.uLook.w)/8.5;
-      let burst: f32 = charge*(1.0 - rush)*exp(-reach*reach);
-      let level: f32 = 2.2*U.uLook.y*patch0 + 6.5*burst + 1.3*surge;
+      let suns: vec3f = U.uTintA.xyz*(U.uSunA.w*(pow(sunA, 420.0)*12.0 + pow(sunA, 22.0)*.05)) + U.uTintB.xyz*(U.uSunB.w*(pow(sunB, 420.0)*12.0 + pow(sunB, 22.0)*.05));
+      let show: f32 = body*.35 + .65*smoothstep(.0, .10, outline)*film;
+      light = light + show*(suns*(.10 + edge) + vec3f(.62, .82, 1.0)*bow*(.01 + edge)*(.30 + .5*surge) + vec3f(.050, .095, .175)*edge);
+      // Light that runs aft in it, fine as thread, and the lip it was laid with.
       let hot: f32 = wave.x*wave.x/(wave.x + 1.6);
-      light = light + show*level*mix(vec3f(.045, .135, .270), vec3f(.78, .92, 1.0), clamp(hot*.55, 0.0, 1.0))*(hot + .10*burst + .012);
-      // Where the hull stands out through the bubble the edge burns white.
-      light = light + vec3f(.80, .93, 1.0)*(1.0 - U.uFlow.y)*exp(-h*5.0)*charge*1.6;
-      clear = mix(vec3f(1.0), vec3f(.80, .88, .94), body*U.uLook.z*(1.0 - facing*.5));
-    } else {
-      light = vec3f(.10, .24, .42)*exp(-max(0.0, close)*2.6)*(.05*charge*(1.0 - rush) + .10*surge)*step(.03, h);
+      let threads: f32 = smoothstep(.50, .74, drift.z*.7 + drift.w*.3)*U.uLook.y + 1.2*surge + 2.2*crest;
+      light = light + show*threads*mix(vec3f(.035, .110, .300), vec3f(.74, .90, 1.0), clamp(hot*.55, 0.0, 1.0))*(hot + .02);
+      light = light + vec3f(.30, .58, 1.0)*crest*show*(.03 + .9*edge);
+      clear = mix(vec3f(1.0), vec3f(.84, .90, .95), body*(1.0 - facing*.5));
+    }
+    if (hit > .5 && U.uLook.w > .004) {
+      let p: vec3f = eye + way*t;
+      let bright: vec2f = current(p, t/U.uEye.w);
+      light = light + U.uLook.w*(vec3f(.72, .88, 1.0)*bright.x*5.0 + vec3f(.10, .30, .95)*bright.y*1.3);
     }
   }
   if (U.uRing.w > .003) {
-    // The jump throws one ring of the same glass past the eye.
+    // The jump pushes one soft swell of space past the eye. It has no light of its own.
     let shape: vec2f = vec2f(U.uRight.w/U.uUp.w, 1.0);
     let gap: vec2f = (at - U.uRing.xy)*shape;
     let r: f32 = length(gap);
-    // Uneven all the way round, like anything blown out of a liquid.
     let lobe: vec4f = waterAt(vec2f(gap.x, gap.y)/max(r, .001)*.16 + vec2f(.5, U.uRing.z*.05), 2.0);
-    let x: f32 = (r*(1.0 + .16*(lobe.w - .5)) - U.uRing.z)/(.045 + .115*U.uRing.z);
+    let x: f32 = (r*(1.0 + .22*(lobe.w - .5)) - U.uRing.z)/(.07 + .22*U.uRing.z);
     if (abs(x) < 4.0) {
       let outward: vec2f = gap/max(r, .001)/shape;
-      bend = bend - outward*(x*exp(-x*x)*.070*U.uRing.w*smoothstep(.02, .20, r));
-      // Its inner lip is a clean line that splits the light a little.
-      let split: vec3f = vec3f(x + .80, x + .775, x + .75)*15.0;
-      let lip: vec3f = exp(-split*split);
-      let bodyOf: f32 = smoothstep(-1.0, -.55, x)*exp(-max(0.0, x + .55)*1.7);
-      light = light + U.uRing.w*(.10 + .90*smoothstep(.15, .95, lobe.y))*(lip*vec3f(.12, .18, .21) + vec3f(.008, .040, .058)*bodyOf);
+      let push: vec2f = outward*(x*exp(-x*x)*.10*U.uRing.w*smoothstep(.02, .20, r));
+      bend = bend - push;
+      ghost = ghost - push;
     }
   }
   // Nothing is drawn beyond the frame, so nothing may be fetched from there.
-  bend = bend*smoothstep(vec2f(0.0), vec2f(.22), vec2f(1.0) - abs(at));
+  let inner: vec2f = smoothstep(vec2f(0.0), vec2f(.22), vec2f(1.0) - abs(at));
+  bend = bend*inner;
+  ghost = ghost*inner;
   var seen: vec3f = vec3f(0.0);
   if (dot(bend, bend) < 1e-9) {
     seen = sceneAt(at);
   } else {
     seen = vec3f(sceneAt(at + bend*.94).x, sceneAt(at + bend).y, sceneAt(at + bend*1.06).z);
   }
+  if (twice > .004) { seen = mix(seen, max(seen, sceneAt(at + ghost)*vec3f(.86, .95, 1.10)), twice); }
   return vec4f(seen*clear + light, 1.0);
 }
 `;
@@ -332,7 +405,7 @@ export function createVoyageShell(parts) {
   const uniforms = { tDiffuse: { value: null }, uHull: { value: hullField(parts) }, uFog: { value: liteCloudNoiseTexture() }, uWater: { value: voyageWater() } };
   for (const [name] of SHELL_LAYOUT) uniforms[name] = { value: new THREE.Vector4() };
   const u = name => uniforms[name].value;
-  let peel = -60, age = 9, ring = 0, active = false, inside = false;
+  let laid = 0, peel = -60, age = 9, ring = 0, active = false, inside = false;
   return {
     uniforms,
     get active() { return active; },
@@ -340,27 +413,30 @@ export function createVoyageShell(parts) {
         before the cabin is drawn. Otherwise it runs after the ship. */
     get before() { return active && inside && uniforms.uRing.value.w > .003; },
     get after() { return active && !inside; },
-    update(dt, { glow = 0, rush = 0, surge = 0, pace = 0, linger = 0 }) {
-      const wait = glow * (1 - rush), time = u('uTime'), flow = u('uFlow'), look = u('uLook');
+    update(dt, { glow = 0, rush = 0, surge = 0, pace = 0, linger = 0, spark = 0 }) {
+      const time = u('uTime'), flow = u('uFlow'), look = u('uLook');
       time.set((time.x + dt) % 3600, glow, rush, surge);
-      flow.x = (flow.x + dt * (5 * wait + (15 + 26 * pace) * Math.max(rush, linger) + 30 * surge)) % 1e5;
-      flow.y = Math.max(smoothstep(glow, .34, .84), smoothstep(rush, 0, .2), rush < linger ? 1 : 0);
-      flow.z = 12.5 * smoothstep(glow, .02, .5) - .8;
-      // Letting go, the skin slides off over the stern.
+      flow.x = (flow.x + dt * ((34 + 46 * pace) * Math.max(rush, linger) + 60 * surge)) % 1e5;
+      // Laid on from the bow in the last moments of the charge, over the jump.
       const leaving = linger > rush + .04;
-      peel = leaving ? Math.min(40, Math.max(peel, -26) + dt * (16 + .9 * (peel + 40))) : -60;
+      if (glow > .58 || rush > .02) laid = Math.min(1, laid + dt / .46);
+      else if (!leaving) laid = 0;
+      flow.z = -29 + 78 * laid ** 1.4;
+      flow.y = .16 * smoothstep(laid, 0, .10) * (1 - smoothstep(laid, .75, 1));
+      // Letting go, it is torn off over the stern.
+      peel = leaving ? Math.min(40, Math.max(peel, -26) + dt * (52 + 2.4 * (peel + 40))) : -60;
       flow.w = peel;
       const gust = .5 + .5 * Math.sin(time.x * .71) * Math.sin(time.x * .43 + 1.3);
-      look.x = Math.max(.95 * smoothstep(glow, .02, .3) * (1 - rush), Math.max(rush, leaving ? 1 : 0) * lerp(.26, .58, gust)) + .22 * surge;
-      look.y = Math.max(rush, leaving ? linger : 0) * lerp(.10, .62, pace * gust);
-      look.z = Math.min(1, Math.max(glow * 2.5, rush, leaving ? 1 : 0));
-      look.w = lerp(22, -26, smoothstep(glow, .30, 1));
+      look.x = lerp(.24, .46, gust) + .34 * surge;
+      look.y = Math.max(rush, leaving ? linger : 0) * lerp(.10, .55, pace * gust);
+      look.z = laid > 0 ? 1 : 0;
+      look.w = Math.min(1.2, 1.1 * smoothstep(glow, .03, .30) * (1 - rush) + .9 * surge + .05 * rush + 1.3 * spark);
       if (surge > .01 && age > 3) age = 0;
       age += dt;
       ring = age < .9 ? .12 + 1.55 * (1 - Math.exp(-age * 2.1)) + age * .55 : 0;
       u('uRing').z = ring;
       u('uRing').w = age < .9 ? smoothstep(age, .02, .10) * (1 - smoothstep(age, .30, .9)) : 0;
-      active = Math.max(glow, rush, surge, u('uRing').w) > .004 || (leaving && peel < 36);
+      active = Math.max(glow, rush, surge, spark, u('uRing').w) > .004 || (leaving && peel < 36);
     },
     /** Once the camera is final. hull: its world matrix. axis: world heading. suns: [{ direction, color }] */
     view(camera, hull, { cockpit, height, axis, suns = [] }) {

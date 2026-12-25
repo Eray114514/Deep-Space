@@ -1,6 +1,7 @@
 import { CLOUDS_LAYOUT, STARS_LAYOUT, cloudsSource, starsSource } from '../../../voyage-stars.js';
 import { VEIL_LAYOUT, veilSource } from '../../../voyage-veil.js';
 import { sharedVolume } from './landing-wash-wgsl.js';
+import { LINES_LAYOUT, linesSource } from '../../../voyage-lines.js';
 import { WAKE_LAYOUT, wakeSource } from '../../../voyage-wake.js';
 
 const bindings = (name, layout) => /* wgsl */`
@@ -29,6 +30,23 @@ ${wakeSource}
 @fragment fn fs(in: WakeVertex) -> @location(0) vec4f {
   return wakeLight(in.at, in.tint, in.kind, dpdx(in.at), dpdy(in.at));
 }
+`;
+
+const linesCode = /* wgsl */`
+struct LinesUniforms { ${LINES_LAYOUT.map(([field, type]) => `${field}: ${type}`).join(', ')} }
+@group(2) @binding(0) var<uniform> U: LinesUniforms;
+struct LinesVertex {
+  @builtin(position) position: vec4f,
+  @location(0) run: vec4f,
+  @location(1) tint: vec4f,
+}
+${linesSource}
+@vertex fn vs(@location(0) position: vec3f, @location(1) aAhead: vec3f, @location(2) aRun: vec4f) -> LinesVertex {
+  let eye = (vec4f(frame.cameraPosition - object.modelMatrix[3].xyz, 0.0) * object.modelMatrix).xyz;
+  let world = object.modelMatrix * vec4f(sparkPoint(position, aAhead, aRun, eye), 1.0);
+  return LinesVertex(frame.projectionMatrix * frame.viewMatrix * world, aRun, sparkTint(position, aRun, eye));
+}
+@fragment fn fs(in: LinesVertex) -> @location(0) vec4f { return sparkLight(in.run, in.tint, fwidth(in.run.x)); }
 `;
 
 const veilCode = /* wgsl */`
@@ -101,6 +119,9 @@ const add = {
 };
 
 export const portVoyageWake = port(wakeCode, WAKE_LAYOUT, { cullMode: 'none', blend: add });
+
+/** The sparks that run round the hull. */
+export const portVoyageLines = port(linesCode, LINES_LAYOUT, { cullMode: 'none', blend: add }, { attributes: [['aAhead'], ['aRun']], textures: [] });
 
 /** Behind every world, over the stars. */
 export const portVoyageVeil = port(veilCode, VEIL_LAYOUT, { cullMode: 'front', blend: 'premultiplied' });

@@ -39,11 +39,11 @@ fn veilLight(d: vec3f, gx: vec3f, gy: vec3f, dither: f32) -> vec4f {
   let polar: f32 = acos(clamp(-d.z, -1.0, 1.0))*.31830989;
   let eye: f32 = .50 + .50*smoothstep(.0, .62, rho);
 
-  // Slate, steel and a grey violet; now and then one sector runs green.
-  let slate: vec3f = vec3f(.215, .235, .320);
-  let steel: vec3f = vec3f(.085, .165, .345);
-  let teal: vec3f = vec3f(.095, .240, .265);
-  let mauve: vec3f = vec3f(.275, .200, .345);
+  // Night blue, steel and violet; now and then one sector runs cyan.
+  let slate: vec3f = vec3f(.125, .165, .330);
+  let steel: vec3f = vec3f(.050, .140, .420);
+  let teal: vec3f = vec3f(.050, .235, .360);
+  let mauve: vec3f = vec3f(.255, .135, .430);
 
   let steps: i32 = i32(U.uGear.x);
   let grow: f32 = pow(46.0, 1.0/U.uGear.x);
@@ -63,7 +63,8 @@ fn veilLight(d: vec3f, gx: vec3f, gy: vec3f, dither: f32) -> vec4f {
     let bank: vec4f = noiseAt(at, ax, ay);
     let grain: vec4f = noiseAt(vec2f(turn*2.0 - .23*deep + .4, along*.047 - .41*deep), ax*vec2f(2.0, 1.77), ay*vec2f(2.0, 1.77));
     let mass: f32 = .56*bank.x + .30*bank.y + .14*grain.x;
-    let dens: f32 = smoothstep(.41, .78, mass + .16*(grain.w - .5))*(.35 + 1.20*grain.z);
+    // Beams stand apart, with black between them.
+    let dens: f32 = smoothstep(.50, .84, mass + .16*(grain.w - .5))*(.12 + 1.75*grain.z*grain.z);
     if (dens > .004) {
       // How much of the bank stands between this place and the suns.
       let lean: f32 = (d.x*U.uSunA.y - d.y*U.uSunA.x)/rho;
@@ -76,7 +77,7 @@ fn veilLight(d: vec3f, gx: vec3f, gy: vec3f, dither: f32) -> vec4f {
       hue = mix(hue, teal, smoothstep(.50, .80, bank.y)*.85);
       hue = mix(hue, mauve, (1.0 - smoothstep(.16, .46, grain.x))*.70);
       hue = mix(hue, vec3f(.10, .29, .60), .35*(1.0 - eye) + .34*surge);
-      let glow: vec3f = hue*(.72 + .34*pace + .62*surge)*(.30 + 1.15*lit) + sun*lit*.30;
+      let glow: vec3f = hue*(.72 + .34*pace + .22*surge)*(.30 + 1.15*lit) + sun*lit*.30;
       // Space thins out where it runs on ahead.
       let part: f32 = dens*share*.20*(.35 + .65*eye);
       light = light + clear*glow*part;
@@ -93,9 +94,9 @@ fn veilLight(d: vec3f, gx: vec3f, gy: vec3f, dither: f32) -> vec4f {
   let leave: f32 = smoothstep(U.uTime.z - .24, U.uTime.z, polar + rag);
   let on: f32 = strength*enter*leave*(.45 + .55*smoothstep(.0, .30, rho));
   let brink: f32 = (polar + rag - U.uTime.y + .12)*8.5;
-  let lip: f32 = strength*surge*leave*exp(-brink*brink)*(.18 + 1.1*(1.0 - clear) + .5*edge.z);
+  let lip: f32 = strength*surge*leave*exp(-brink*brink)*(1.0 - clear)*(.4 + 1.4*edge.z);
   // Kept low: the ship, the needles and the destination are what is bright.
-  light = light*on*(1.0 + .5*silk)*(.150 + .045*surge) + vec3f(.34, .62, .84)*lip*.10;
+  light = light*on*(1.0 + .5*silk)*.150 + vec3f(.26, .52, 1.0)*lip*.055;
   // It has some body: the still stars behind it sink away.
   return vec4f(light, on*(1.0 - clear*(1.0 - .35*eye)));
 }
@@ -215,7 +216,7 @@ export function createVoyageVeil(scene) {
       const { surge = 0, pace = 0, deep = 0, phase, released = true } = voyage || {};
       const running = voyage && phase === 'run' && !released;
       if (running) enter = Math.min(1.6, enter + dt * (.5 + 2.4 * enter));
-      if (!running && enter > 0) leave = Math.min(1.6, Math.max(leave, .02) + dt * (.55 + 1.9 * leave));
+      if (!running && enter > 0) leave = Math.min(1.6, Math.max(leave, .02) + dt * (voyage?.plan?.dash ? 2.6 + 7 * leave : .55 + 1.9 * leave));
       time.x += dt * (2.2 + 9.5 * pace + 9 * surge);
       time.y = enter; time.z = leave; time.w = Math.min(1, enter * 4) * (1 - .92 * deep);
       mood.x = surge; mood.y = pace;

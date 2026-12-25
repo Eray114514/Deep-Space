@@ -8,7 +8,7 @@ import { resolveRingSpec } from './rings.js';
 import { arrivalRadius, outerRadius, stellarExtent } from './universe-scale.js';
 import { planVoyage } from './voyage.js';
 
-export const ARRIVAL_FACTOR = 2.65;
+export const ARRIVAL_FACTOR = 2.2;
 const PORT_GATE = 140000, PORT_SPEED = 14000;
 // How close to come to a star, in its radii, and to pass one that is only on the way.
 const STAR_VIEW = 14, STAR_ROOM = 2.5e9;

@@ -3,8 +3,9 @@
 // and the far ones creep, and only the exposure of a frame draws them out. A few
 // pass close enough to light the hull. The star left behind and the one ahead are
 // drawn here as well, for as long as they are too far away for their own systems.
-// Round the way hang clouds of gas and dust, thin enough to miss at rest. They
-// have depth: one slides over the next, hides the stars behind it and parts.
+// Round the way hang veils of glowing gas with dark dust in them, drawn out along
+// the course. They have depth: one slides over the next, hides the stars behind it
+// and parts.
 // One source runs on both renderers, see exhaust-shader.js for the subset.
 import * as THREE from 'three';
 import { liteCloudNoiseTexture } from './cloud/lite-cloud-noise.js';
@@ -13,10 +14,10 @@ import { makeRng } from './rng.js';
 import { layoutGLSL } from './voyage-veil.js';
 import { webgpuPort } from './webgpu/registry.js';
 
-const COUNT = 11000;
+const COUNT = 26000;
 // The field is a column round the flight path, one unit in radius.
 const AHEAD = 3.4, LENGTH = 4.2, INNER = .1;
-const SHUTTER = 1 / 60;
+const SHUTTER = 1 / 42;
 export const STARS_REACH = 6e10; // metres, behind every world and inside the far plane
 
 // Real speed runs over four decades within seconds. The eye gets a pace that is there
@@ -40,7 +41,7 @@ fn starPlace(star: vec4f) -> vec3f {
 // Many faint, a few that burn.
 fn starFlux(star: vec4f, at: vec3f) -> f32 {
   let s: f32 = star.w*star.w;
-  let power: f32 = .022 + .20*s*s*s + 3.4*pow(star.w, 90.0);
+  let power: f32 = .010 + .085*s*s*s + 1.7*pow(star.w, 160.0);
   let ends: f32 = smoothstep(${-AHEAD}, ${-AHEAD + .9}, at.z)*(1.0 - smoothstep(${LENGTH - AHEAD - .3}, ${LENGTH - AHEAD}, at.z));
   return power*ends/(.03 + dot(at, at));
 }
@@ -63,7 +64,7 @@ fn starSize(star: vec4f) -> vec2f {
   }
   let head: vec3f = starPlace(star);
   let tail: vec3f = head - vec3f(0.0, 0.0, U.uFlow.y);
-  return vec2f(min(900.0, distance(normalize(head), normalize(tail))/pixel), clamp(2.4 + 5.5*sqrt(starFlux(star, head)), 2.4, 30.0));
+  return vec2f(min(900.0, distance(normalize(head), normalize(tail))/pixel), clamp(2.1 + 4.2*sqrt(starFlux(star, head)), 2.1, 18.0));
 }
 // corner: across -1..1, along 0..1. A direction in the frame of the flight.
 fn starPoint(corner: vec3f, star: vec4f) -> vec3f {
@@ -94,7 +95,7 @@ fn starTint(star: vec4f) -> vec4f {
   let size: vec2f = starSize(star);
   let flux: f32 = starFlux(star, starPlace(star));
   // The same light over a longer path.
-  return vec4f(starTone(star.w)*flux*U.uFlow.z*2.6/(1.0 + .22*size.x), 0.0);
+  return vec4f(starTone(star.w)*flux*U.uFlow.z*3.4/(1.0 + .20*size.x), 0.0);
 }
 fn starLight(seg: vec4f, tint: vec4f) -> vec4f {
   let run: f32 = clamp(seg.y, 0.0, seg.z);
@@ -102,10 +103,11 @@ fn starLight(seg: vec4f, tint: vec4f) -> vec4f {
   let away: f32 = sqrt(away2);
   let rim: f32 = 1.0 - smoothstep(seg.w*.6, seg.w, away);
   if (tint.w < .5) {
-    let core: f32 = exp(-away2*.60);
-    let foot: f32 = .055/(1.0 + away2*.30);
+    // A long trail is finer than a point.
+    let core: f32 = exp(-away2*(1.05 + 1.1*smoothstep(3.0, 16.0, seg.z)));
+    let foot: f32 = .030/(1.0 + away2*.42);
     // It fades out towards where the star was.
-    let along: f32 = 1.0 - .80*run/max(1.0, seg.z);
+    let along: f32 = pow(1.0 - .94*run/max(1.0, seg.z), 1.4);
     let white: f32 = dot(tint.xyz, vec3f(.33, .34, .33));
     return vec4f((mix(tint.xyz, vec3f(white), .35*core)*core + tint.xyz*foot)*rim*along, 1.0);
   }
@@ -113,8 +115,10 @@ fn starLight(seg: vec4f, tint: vec4f) -> vec4f {
   let r: f32 = length(seg.xy);
   let b: f32 = max(0.0, r - seg.z)/tint.w;
   let edge: f32 = 1.0 - smoothstep(seg.w*.35, seg.w, r);
-  let glare: f32 = .34/(1.0 + b*.55 + b*b*.12) + .050*exp(-(abs(seg.y)*.75 + abs(seg.x)*.055)/tint.w);
-  return vec4f((mix(tint.xyz, vec3f(dot(tint.xyz, vec3f(.33, .34, .33))), .5)*exp(-b*b*.45)*2.6 + tint.xyz*glare)*edge, 1.0);
+  let glare: f32 = .30/(1.0 + b*.8 + b*b*.42) + .040*exp(-(abs(seg.y)*.9 + abs(seg.x)*.075)/tint.w);
+  // The halo keeps the colour that the disc burns out, as near its own sun.
+  let halo: vec3f = tint.xyz*tint.xyz/max(.001, max(tint.x, max(tint.y, tint.z)));
+  return vec4f((mix(tint.xyz, vec3f(dot(tint.xyz, vec3f(.33, .34, .33))), .5)*exp(-b*b*.45)*2.6 + mix(tint.xyz, halo, min(1.0, b*.4))*glare)*edge*edge, 1.0);
 }
 `;
 
@@ -124,8 +128,8 @@ export const CLOUDS_LAYOUT = [
 ];
 
 /* d: view direction, nose at -Z. The gas is marched outward from the ship, in the
-   units of the star field, and keeps clear of the way itself. Dust is dark and has an
-   edge. What shines is the skin of it that faces the light, and thin gas around. */
+   units of the star field, and keeps clear of the way itself. Dust only hides. What
+   shines is gas: a wide faint glow, and the thin fronts where it meets the dust. */
 export const cloudsSource = /* wgsl */`
 // How far inside the dust: above 0 is dust, a little below is its glowing skin.
 fn gasField(q: vec3f, fineness: f32) -> f32 {
@@ -138,6 +142,11 @@ fn gasField(q: vec3f, fineness: f32) -> f32 {
     let fine: vec4f = volumeAt(w*.67 + (mass.xyz - vec3f(.5))*.10);
     let grain: vec4f = volumeAt(w*2.1 + (fine.xyz - vec3f(.5))*.12);
     e = e + (.20*(fine.y - .5) + .13*(fine.z - .3) + .085*(grain.x - .5) + .06*(grain.z - .3))*fineness;
+    // What is near shows threads of its own.
+    if (fineness > .9) {
+      let thread: vec4f = volumeAt(w*5.7 + (grain.xyz - vec3f(.5))*.16);
+      e = e + .050*(thread.x - .5) + .036*(thread.y - .5);
+    }
   }
   return e;
 }
@@ -167,7 +176,8 @@ fn gasLight(d: vec3f, dither: f32) -> vec4f {
     let r: f32 = rho*t;
     // Room for the ship: the banks lie to the sides, thinner the nearer they come.
     let room: f32 = smoothstep(.40, .95, t)*(1.0 - smoothstep(3.0, 4.5, t));
-    let q: vec3f = p + shift;
+    // Drawn out along the course.
+    let q: vec3f = vec3f(p.xy + shift.xy, (p.z + shift.z)*.46);
     let e: f32 = gasField(q, 1.0) - .34*exp(-r*r*1.9);
     if (was > 8.0) { was = e; }
     if (max(e, was) > -.30) {
@@ -182,14 +192,16 @@ fn gasLight(d: vec3f, dither: f32) -> vec4f {
       wasOpen = open;
       let skin: f32 = skinMean(was, e)*lit;
       let hue: f32 = volumeAt(q*.047 + vec3f(.6, .2, .4)).x;
-      let ember: vec3f = mix(vec3f(1.0, .30, .16), vec3f(1.0, .58, .30), smoothstep(.40, .60, hue));
-      let mist: vec3f = mix(vec3f(.05, .25, .32), vec3f(.11, .19, .52), smoothstep(.42, .62, hue));
-      // The brightest of it burns out towards white.
-      let hot: vec3f = mix(ember, vec3f(1.0, .86, .70), .55*skin*skin*lit);
-      let glow: vec3f = hot*skin*(1.6 + 5.2*lit) + mist*haze*haze*(.09 + .70*lit) + vec3f(.22, .085, .045)*dust*(.04 + .60*lit);
+      // Oxygen shines blue green, hydrogen rose, and dust throws back the blue of
+      // the stars near it.
+      let rose: f32 = smoothstep(.50, .66, hue);
+      let front: vec3f = mix(mix(vec3f(.16, .74, .86), vec3f(.26, .46, 1.0), smoothstep(.34, .50, hue)), vec3f(1.0, .27, .44), rose);
+      let mist: vec3f = mix(mix(vec3f(.03, .20, .30), vec3f(.06, .13, .46), smoothstep(.34, .50, hue)), vec3f(.30, .05, .20), .8*rose);
+      let hot: vec3f = mix(front, vec3f(.80, .90, 1.0), .26*skin*skin*lit);
+      let glow: vec3f = hot*skin*(.25 + 2.7*lit*lit) + mist*haze*haze*(.16 + .80*lit) + vec3f(.020, .034, .070)*dust*(.10 + .60*lit);
       // What the step itself hides of its own light.
       let span: f32 = (t - last)*room;
-      let depth: f32 = span*(9.0*dust + .35*haze) + .0001;
+      let depth: f32 = span*(6.5*dust + .22*haze) + .0001;
       let past: f32 = exp(-depth);
       light = light + clear*glow*span*(1.0 - past)/depth;
       clear = clear*past;
@@ -364,7 +376,7 @@ export function createVoyageStars(scene) {
       if (light.power > 1e-4) {
         light.color.multiplyScalar(1 / light.power);
         light.direction.copy(_axis).normalize().applyQuaternion(mesh.quaternion);
-        light.power *= deep;
+        light.power *= .6 * deep;
       }
     },
     dispose() { scene.remove(mesh, gas); geometry.dispose(); material.dispose(); gas.geometry.dispose(); gasMaterial.dispose(); },

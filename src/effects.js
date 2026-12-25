@@ -830,8 +830,8 @@ export class Ship {
       // The voyage drive carries the ship itself; the engines only glow, and kick once.
       const voyage = this.lastInput?.voyage;
       if (voyage?.phase === 'run') {
-        input.power = THREE.MathUtils.lerp(input.power, .34 + .9 * voyage.surge, voyage.rush);
-        input.boost *= 1 - voyage.rush * (1 - voyage.surge);
+        input.power = THREE.MathUtils.lerp(input.power, .13 + .34 * voyage.surge, voyage.rush);
+        input.boost *= 1 - voyage.rush;
       }
       input.parked = parked;
       input.deflectX = THREE.MathUtils.clamp(-((this.lookYaw ?? 0) * 14.0), -0.58, 0.58);

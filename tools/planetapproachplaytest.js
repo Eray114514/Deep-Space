@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchHardwareBrowser, launchWebGPUHardwareBrowser } from './browser.js';
+import { ARRIVAL_FACTOR } from '../src/voyage-route.js';
 
 const gl = process.argv.includes('--webgl');
 const extended = process.argv.includes('--targets');
@@ -120,7 +121,7 @@ try {
       continue;
     }
     assert.ok(result.visible && (name === 'giant' ? result.factor > 3 && result.factor < 7
-      : Math.abs(result.factor - 2.65) < .06));
+      : Math.abs(result.factor - ARRIVAL_FACTOR) < .06));
     assert.ok(result.phase > 0);
   }
   if (tour) {
