@@ -1,7 +1,7 @@
 // The cloud pass shares ray generation, atmospheric transport, eclipses,
 // scene depth, shafts, precipitation and temporal reprojection between models.
 import {
-  fillSize, horizonPitch, leapFirst, leapSide, sightColumns, sightFirst, sightRows, solarStep, solarWidth, tileColumns, tileRows,
+  fillSize, horizonPitch, leapSide, sightColumns, sightFirst, sightRows, solarStep, solarWidth,
 } from './thermal-volume.js';
 
 export const solarLookupWGSL = /* wgsl */`
@@ -656,7 +656,7 @@ fn leapAt(q: vec3f, dir: vec3f, t: f32, scale: f32) -> f32 {
   let at = floor(q / size);
   let block = (vec3i(at) % ${leapSide} + ${leapSide}) % ${leapSide};
   let slot = (block.z * ${leapSide} + block.y) * ${leapSide} + block.x;
-  let known = u32(tThermalBounds[${leapFirst} + slot / 4][slot % 4]);
+  let known = u32(tThermalBounds[slot / 4][slot % 4]);
   if (known > 1u && known < 16u) { return size * f32(known - 1u); }
   if (t < 9000.0 * scale) { return 0.0; }
   var low = at * size;
@@ -754,13 +754,7 @@ export function thermalMarchWGSL(deferred) {
     let compact = min(1.0, U.uShellDepth / 7000.0);
     let fine = TRACE_CLOUD_SHADOW;
     let course = U.uCloudMat * rd;
-    var ranges = vec4f(0.0, 1.0e12, 0.0, 0.0);
-    if (!fine && scale > 0.0 && !farBank && t1 < 274000.0) {
-      let dims = vec2u(${tileColumns}u, ${tileRows}u);
-      let tile = min(dims - 1u, vec2u(vUv * vec2f(dims)));
-      ranges = tThermalBounds[tile.y * dims.x + tile.x];
-    }
-    // And from where to where there was nothing in the last frame.
+    // From where to where there was nothing in the last frame.
     var seen = vec2f(0.0);
     if (!fine) {
       let dims = vec2u(${sightColumns}u, ${sightRows}u);
@@ -780,7 +774,6 @@ export function thermalMarchWGSL(deferred) {
       var dt = 0.0;
       var ts = 0.0;
       for (var j = 0; j < 1024 && !ready; j++) {
-        if (t > ranges.y || ranges.x > ranges.y) { break; }
         if (t >= t1) {
           if (!farBank) { break; }
           farBank = false;
@@ -796,7 +789,7 @@ export function thermalMarchWGSL(deferred) {
         let segment = min(cell, spacingCap);
         interval = select(segment, min(295.0, 0.28 * cell), fine) * compact;
         dt = min(interval * onset, t1 - t);
-        let seek = max(max(ranges.x, select(0.0, ranges.w, t > ranges.z)), select(0.0, seen.y, t >= seen.x));
+        let seek = select(0.0, seen.y, t >= seen.x);
         if (t + 3.0 * interval < seek) {
           t += skipAir(t, interval, seek - t, cell, spacingCap, compact);
           known = t;
