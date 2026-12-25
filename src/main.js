@@ -111,6 +111,7 @@ import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTu
 import { setVolumetricCloudsEnabled } from './planet.js';
 import { resolveRendererPolicy } from './renderer-policy.js';
 import { createGameRenderer, installDeviceRecovery } from './renderer-runtime.js';
+import { programsComing } from './webgpu/shader-lease.js';
 import { GameLegacyPipeline } from './legacy-render-pipeline.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
@@ -495,6 +496,15 @@ const startupCompile = new AbortController();
 // loading screen.
 const STARTUP_TERRAIN_GRACE_MS = QUALITY_LOW ? 650 : 3500;
 let startupPrewarmExpired = false;
+// A driver that is still handing programs back is slow, not stuck: what is given
+// up on here would be compiled in the middle of the opening shot instead. It
+// gives them back in lots, with twenty seconds and more between two of them.
+const STARTUP_COMPILE_SILENCE_MS = 40000, STARTUP_COMPILE_LIMIT_MS = 150000;
+function startupStillCompiling() {
+  const now = performance.now();
+  return !QUALITY_LOW && programsComing.count > 0 && now - programsComing.at < STARTUP_COMPILE_SILENCE_MS
+    && now - startupWarmStartedAt < STARTUP_COMPILE_LIMIT_MS;
+}
 function startupTerrainReady() {
   const planet = universe?.system?.planets?.[0];
   if (!planet || planet.isGasGiant) return true;
@@ -10572,7 +10582,8 @@ function updateFrame(rafTs) {
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
   } else if (!loadingCleared && (!arrival || arrival.ready) && !cloudPreparation.blocked && Boolean(universe.system?.built)
     && performance.now() - startupWarmStartedAt
-      > STARTUP_SHADER_BUDGET_MS + STARTUP_TERRAIN_GRACE_MS + 3000) {
+      > STARTUP_SHADER_BUDGET_MS + STARTUP_TERRAIN_GRACE_MS + 3000
+    && !startupStillCompiling()) {
     // Keep the older escape for unrelated startup stages, but never reveal an
     // empty canvas while a required cloud program still owns readiness. Its
     // own deadline/failure remains explicit; it is not a completed world draw.
