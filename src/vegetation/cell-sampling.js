@@ -314,6 +314,8 @@ export function describe(p,cell,field) {
       direction(face,x+(lane%TREE_LANES+randomLane(laneSeed,1))/TREE_LANES,
         y+(Math.floor(lane/TREE_LANES)+randomLane(laneSeed,2))/TREE_LANES,n,dir);
       let c=p.woodlandCover(dir,land,sown ? p.solvedMoisture(dir,p.fullMaxFreq,climate) : moisture,p.fullMaxFreq);
+      // (nor is there a wood on a river: those beside it have had the light from there all their lives)
+      if (sown) { const g=p.groundAt(dir,p.fullMaxFreq); if (g.marsh<=0.5 && (g.river<0.5 || g.rel<0.15)) c=0; }
       if (c > 0.1) {
         const x = dir.x*p.R, y = dir.y*p.R, z = dir.z*p.R;
         const bay = Math.sin(.075*x+.11*y-.063*z) * Math.sin(.12*z-.094*y);

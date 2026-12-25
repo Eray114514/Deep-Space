@@ -79,6 +79,8 @@ fn scrubTone(stand: vec3f, dry: f32, r: f32) -> vec3f {
 // Whose scrub this is: other worlds have theirs by the cell (cell-sampling.js).
 export const growsScrub = (planet) => Boolean(planet?.landform) && (planet.type === 'lush' || planet.type === 'ocean');
 
+// Toward the poles the snow lies from one winter to the next, deeper than scrub is high
+const buried = (cap, lat, high) => ramp(cap - 0.05, cap + 0.02, lat + 0.10 * high);
 const ramp = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const mix = (a, b, t) => a + (b - a) * t;
 
@@ -90,7 +92,7 @@ const mix = (a, b, t) => a + (b - a) * t;
  */
 export function scrubChance(p, dir, ground, moist, cover, steep) {
   const sea = ground.h - p.seaLevel, high = ground.h / p.snowLineAt(Math.abs(dir.y));
-  const holds = (1 - ramp(0.17, 0.34, steep)) * (1 - ramp(0.45, 0.85, ground.rock)) * ramp(0.3, 1.4, ground.river) * ramp(0.35, 1.0, ground.rel) * (1 - ramp(0.80, 0.94, high));
+  const holds = (1 - ramp(0.17, 0.34, steep)) * (1 - ramp(0.45, 0.85, ground.rock)) * ramp(0.3, 1.4, ground.river) * ramp(0.35, 1.0, ground.rel) * (1 - ramp(0.80, 0.94, high)) * (1 - 0.96 * buried(p.pal?.capLat || 9, Math.abs(dir.y), high));
   scrubChance.deep = 0;
   // the edge of slow water is the reeds', and nothing else grows among them
   const reeds = sea > 0.1 ? reedChance(p, dir, ground, moist, high) : 0;
@@ -108,7 +110,8 @@ export function scrubChance(p, dir, ground, moist, cover, steep) {
   chance = mix(chance, 0.02 + 0.62 * knot * ramp(-0.16, 0.36, lie), ramp(0.48, 0.68, high));
   // under trees there is little of it, and at their edge most
   const wood = ramp(0.22, 0.62, cover);
-  chance = mix(chance, 0.045 + 0.17 * ramp(-0.10, 0.40, lie), wood) + 0.26 * ramp(0.04, 0.24, cover) * (1 - ramp(0.38, 0.66, cover)) * ramp(-0.30, 0.25, lie);
+  const hem = ramp(0.04, 0.24, cover) * (1 - ramp(0.42, 0.72, cover));
+  chance = mix(chance, 0.045 + 0.17 * ramp(-0.10, 0.40, lie), wood) + hem * (0.09 + 0.26 * ramp(-0.30, 0.25, lie));
   const bank = (1 - ramp(16, 52, ground.river)) * (1 - 0.7 * wood);
   chance = Math.max(chance, bank * (0.05 + 0.60 * ramp(-0.20, 0.34, lie) * (0.3 + 0.7 * knot)));
   // right beside the water they stand closest, and lean over it
@@ -119,7 +122,7 @@ export function scrubChance(p, dir, ground, moist, cover, steep) {
   chance = Math.max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
   const rain = p.rainforestAt(dir, ground.h, moist), roof = ramp(0.08, 0.40, cover), glade = rain * (1 - roof), isle = ramp(-0.06, 0.36, lie) * (0.30 + 0.70 * knot);
   const jungle = rain * roof + 0.42 * glade * isle, wall = rain * roof * (1 - ramp(12, 44, ground.river));
-  chance = Math.max(chance, rain * roof * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall, glade * (0.05 + 0.52 * isle));
+  chance = Math.max(chance, rain * roof * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall + rain * hem * (0.16 + 0.22 * knot), glade * (0.05 + 0.52 * isle));
   scrubChance.deep = Math.max(ramp(0.10, 0.56, chance), jungle) * holds; scrubChance.jungle = jungle;
   return Math.min(mix(SCRUB_MOST, SCRUB_WALL, wall), chance) * holds;
 }
@@ -158,7 +161,7 @@ export const SCRUB_WGSL = /* wgsl */`${REED_WGSL}${RAINFOREST_WGSL}// ground: th
 struct Scrub { chance: f32, deep: f32, jungle: f32 }
 fn scrubChance(d: vec3f, ground: vec4f, above: f32, fall: f32, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> Scrub {
   let sea = ground.x;
-  let holds = (1.0 - ramp(0.17, 0.34, steep)) * (1.0 - ramp(0.45, 0.85, ground.z)) * ramp(0.3, 1.4, ground.y) * ramp(0.35, 1.0, above) * (1.0 - ramp(0.80, 0.94, high));
+  let holds = (1.0 - ramp(0.17, 0.34, steep)) * (1.0 - ramp(0.45, 0.85, ground.z)) * ramp(0.3, 1.4, ground.y) * ramp(0.35, 1.0, above) * (1.0 - ramp(0.80, 0.94, high)) * (1.0 - 0.96 * ramp(world.cover.y - 0.05, world.cover.y + 0.02, abs(d.y) + 0.10 * high));
   if (sea > 0.1) { let reeds = reedChance(d, ground.y, above, fall, ground.z, moist, high); if (reeds.x > 0.0) { return Scrub(reeds.x, reeds.y, -1.0); } }
   if (holds <= 0.0 || sea < 1.0) { return Scrub(0.0, 0.0, 0.0); }
   let a = world.R / ${SCRUB_WAVES[0]}.0; let b = world.R / ${SCRUB_WAVES[1]}.0; let c = world.R / ${SCRUB_WAVES[2]}.0;
@@ -172,7 +175,8 @@ fn scrubChance(d: vec3f, ground: vec4f, above: f32, fall: f32, moist: f32, cover
   var chance = mix(mix(dry, 0.016 + 0.46 * ramp(0.16, 0.50, lie), wet), 0.005 + (0.02 + 0.50 * knot) * (0.05 + 0.95 * ramp(0.0, 0.42, lie + 0.4 * hollow)), desert);
   chance = mix(chance, 0.02 + 0.62 * knot * ramp(-0.16, 0.36, lie), ramp(0.48, 0.68, high));
   let wood = ramp(0.22, 0.62, cover);
-  chance = mix(chance, 0.045 + 0.17 * ramp(-0.10, 0.40, lie), wood) + 0.26 * ramp(0.04, 0.24, cover) * (1.0 - ramp(0.38, 0.66, cover)) * ramp(-0.30, 0.25, lie);
+  let hem = ramp(0.04, 0.24, cover) * (1.0 - ramp(0.42, 0.72, cover));
+  chance = mix(chance, 0.045 + 0.17 * ramp(-0.10, 0.40, lie), wood) + hem * (0.09 + 0.26 * ramp(-0.30, 0.25, lie));
   let bank = (1.0 - ramp(16.0, 52.0, ground.y)) * (1.0 - 0.7 * wood);
   chance = max(chance, bank * (0.05 + 0.60 * ramp(-0.20, 0.34, lie) * (0.3 + 0.7 * knot)));
   let brim = (1.0 - ramp(3.5, 12.0, ground.y)) * (1.0 - 0.6 * wood) * (1.0 - 0.6 * desert);
@@ -181,7 +185,7 @@ fn scrubChance(d: vec3f, ground: vec4f, above: f32, fall: f32, moist: f32, cover
   chance = max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
   let rain = rainforest(d, land, moist); let roof = ramp(0.08, 0.40, cover); let glade = rain * (1.0 - roof); let isle = ramp(-0.06, 0.36, lie) * (0.30 + 0.70 * knot);
   let jungle = rain * roof + 0.42 * glade * isle; let wall = rain * roof * (1.0 - ramp(12.0, 44.0, ground.y));
-  chance = max(max(chance, rain * roof * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall), glade * (0.05 + 0.52 * isle));
+  chance = max(max(chance, rain * roof * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall + rain * hem * (0.16 + 0.22 * knot)), glade * (0.05 + 0.52 * isle));
   return Scrub(min(mix(${SCRUB_MOST}, ${SCRUB_WALL}, wall), chance) * holds, max(ramp(0.10, 0.56, chance), jungle) * holds, jungle);
 }
 // (scrubKind above; ground as for scrubChance)

@@ -74,7 +74,7 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ 0xc2b2ae35u);
     let t = texelOf(corner + vec2f(f32(lane % LANES) + randomLane(seed, 1u), f32(lane / LANES) + randomLane(seed, 2u)) / f32(LANES)); roots[lane] = t;
-    var c = soilAt(t).cover;
+    let bed = soilAt(t); var c = select(bed.cover, 0.0, bed.marsh <= 0.5 && (bed.river < 0.5 || bed.rel < 0.15));
     if (c > 0.1) {
       let p = placeOf(t) * world.R; let bay = swell(0u, p) * swell(1u, p); let hem = ramp(0.06, 0.32, c) * (1.0 - ramp(0.46, 0.79, c));
       let gale = ramp(1.46, 1.94, swell(2u, p) + swell(3u, p) + 0.14 * swell(4u, p));
