@@ -51,7 +51,7 @@ export class Strata {
     const tears = makeRng(seed + ':strata:tears'); this.tears = Array.from({ length: 3 }, () => this.tear(tears));
     this.d = { x: 0, y: 0, z: 0 }; this.gx = 0; this.gy = 0; this.gz = 0; this.flute = 0; this.gully = 0; this.bared = 0; this.loose = 0;
     this.fell = 0; this.low = 0; this.heap = 0; this.spoil = 0; this.near = false;
-    this.at = {}; this.mark = {}; this.up = 0; this.dip = 0; this.stone = 0; this.floor = 0; this.rise = 0;
+    this.at = {}; this.mark = {}; this.aside = new Float64Array(11); this.asked = false; this.over = this.grade = this.land = this.pit = this.gorge = 0; this.back = 1e9; this.up = 0; this.dip = 0; this.stone = 0; this.floor = 0; this.rise = 0;
   }
 
   put(a, w, p, turn, wide, high, key, far) {
@@ -106,7 +106,7 @@ export class Strata {
   // metres that it stands back, and how far a place is down one of those.
   carve(x, y, z, see) {
     const R = this.R, f = R / 105, g = R / 36, a = admit(f, see), b = admit(g, see); this.flute = this.gully = 0; if (!a) return;
-    const n = Math.abs(this.nA.noise(x * f + 7, y * f, z * f)); this.gully = a * (1 - smooth(0.02, 0.24, n)); this.flute = a * (15 * (0.30 - Math.min(0.62, n)));
+    const n = Math.abs(this.nA.noise(x * f + 7, y * f, z * f)); this.gully = a * (1 - smooth(0, 0.56, n)); this.flute = a * (15 * (0.30 - Math.min(0.62, n)));
     if (b) this.flute += b * 5.5 * this.nB.noise(x * g, y * g + 7, z * g);
   }
 
@@ -114,24 +114,28 @@ export class Strata {
   fall(much, low, heap) { if (much * heap > this.fell * this.heap) { this.fell = much; this.low = low; this.heap = heap; } }
 
   // Up a face in steps, each a cliff between slopes of what fell from it. `t` counts them.
-  steps(t, x, y, z, see, tall) {
-    const j = Math.floor(t), f = t - j, run = STEP * tall; let jog = 0;
+  // `run` is the metres of ground one takes, `real` what it comes to where the face is bent.
+  steps(t, x, y, z, see, tall, run = STEP * tall, real = run) {
+    const j = Math.floor(t), f = t - j; let jog = 0;
     // (a cliff narrower than the cells that draw it has teeth along its edges)
-    const sheer = Math.min(0.8, Math.max(CLIFF * SHEER * tall, Math.min(0.96 * this.R / see, 0.45 * CLIFF * tall)) / run);
-    const a = admit(this.R / 11, see), b = admit(this.R / 5.5, see);
+    // and where a whole step is, the face goes up as one slope)
+    const need = 0.96 * this.R / see, sheer = Math.min(0.8, Math.max(CLIFF * SHEER * tall / run, need / real)), told = smooth(0.45, 0.95, 0.8 * real / need);
+    if (told <= 0) { this.face = 1; return t; }
+    const a = admit(this.R / 8, see), b = admit(this.R / 4, see);
     if (a) jog += a * 7 * (unit(this.block(x, y, z, 13, 601 + j)) - 0.5); if (b) jog += b * 2.6 * (unit(this.block(x, y, z, 5.5, 907 + j)) - 0.5);
     const at = 0.5 + clamp(jog / run, -0.26, 0.26), u = clamp((f - at) / sheer + 0.5), up = 1 - (1 - u) ** 1.7;
-    this.face = u > 0 && u < 1 ? 1 : 0; return j + (1 - CLIFF) * f + CLIFF * up;
+    this.face = u > 0 && u < 1 ? 1 : 0; return mix(t, j + (1 - CLIFF) * f + CLIFF * up, told);
   }
 
   // One scarp, `d` metres in from its foot: broken stone heaped against cliffs `tall` in all.
   scarp(d, tall, x, y, z, see) {
     if (tall < 0.5 || d < -1.1 * tall - 40) return 0;
     if (tall > 4 && d < STEP * tall + 60) this.near = true;            // (what a cell of stones asks first)
-    d -= this.flute * Math.min(1, tall / 45); const count = Math.max(1, Math.round(tall / 40)), each = tall / count, run = STEP * each;
-    const heap = Math.min(0.34 * tall, 14 + 0.12 * tall) * (0.72 + 0.6 * this.gully), lies = heap + d * TALUS; let h = 0; this.face = 0;
-    if (d > 0) h = d >= run * count ? tall : each * this.steps(d / run, x, y, z, see, each);
-    if (lies > -6) { const top = upper(h, lies, 3); if (lies > h - 1 && lies < tall) { this.loose = Math.max(this.loose, smooth(-1, 4, lies)); this.face = 0; this.fall(smooth(-1, 1, lies), clamp(1 - lies / heap), heap); } if (top > h) h = Math.min(top, Math.max(h, tall)); }
+    const much = Math.min(1, tall / 45); d -= this.flute * much; const count = Math.max(1, Math.round(tall / 40)), each = tall / count, run = STEP * each;
+    const heap = Math.min(0.34 * tall, 14 + 0.12 * tall) * (0.70 + 0.5 * this.gully), lies = heap + d * TALUS; let h = 0; this.face = 0;
+    if (d >= run * count) { h = tall; this.back = Math.min(this.back, d - run * count); }
+    else if (d > 0) h = each * this.steps(d / run, x, y, z, see, each, run, run / this.press(d, much, x, y, z, see));
+    if (lies > -6) { const top = upper(h, lies, 3); if (lies > h - 1 && lies < tall && d < run * count) { this.loose = Math.max(this.loose, smooth(-1, 4, lies)); this.face = 0; this.fall(smooth(-1, 1, lies), clamp(1 - lies / heap), heap); } if (top > h) h = Math.min(top, Math.max(h, tall)); }
     if (lies <= -1 || !(lies > h - 1)) { const out = -lies / heap; if (out > 0 && out < 0.9) this.fall(0.55 * (1 - out / 0.9) ** 2, 1, heap); }
     if (this.face) this.bared = 1; else if (d > 0 && d < run * count) { this.loose = Math.max(this.loose, 0.8); this.fall(0.4, 0.35, 0.3 * heap); }
     return h > 0 ? h * smooth(0.5, 2, tall) : 0;                        // (the lowest run out into the plain)
@@ -226,6 +230,44 @@ export class Strata {
     return deep;
   }
 
+  // How steeply its walls go down at a place it is `deep` at, per metre along the ground.
+  wallAt(x, y, z, see, deep) {
+    const [a, b, c, d, e, f] = this.beside(x, y, z, 24); return Math.hypot(this.canyon(a, b, c, see) - deep, this.canyon(d, e, f, see) - deep) / 24;
+  }
+
+  // Two places `m` metres off, a quarter turn apart.
+  beside(x, y, z, m) {
+    const e = m / this.R, r = Math.hypot(x, z) || 1e-9, a = -z / r * e, b = x / r * e; return [x + a, y, z + b, x + y * b, y + z * a - x * b, z - y * a];
+  }
+
+  // How fast `d`, the way in from the foot of a scarp, goes by there: over 1 where the face is
+  // bent in and out, so that its cliffs have less ground to stand on than they were given.
+  press(d, much, x, y, z, see) {
+    const at = this.aside;
+    if (!this.asked) {
+      const { flute, gully, up, dip, gx, gy, gz, grade } = this, q = this.beside(x, y, z, 2); this.asked = true; at[2] = this.over; at[3] = grade; at[4] = flute;
+      for (let i = 0; i < 2; i++) {
+        const u = q[3 * i], v = q[3 * i + 1], w = q[3 * i + 2], gorge = this.gorge > 0 ? this.canyon(u, v, w, see) : 0;
+        at[5 + 3 * i] = this.lie(u, v, w, see, gorge, this.pit ? this.scars.sample(u, v, w, see, null) : 0); at[6 + 3 * i] = this.grade; at[7 + 3 * i] = this.flute;
+      }
+      Object.assign(this, { flute, gully, up, dip, gx, gy, gz, grade });
+    }
+    const foot = at[2] - (d + much * at[4]) * at[3];
+    return Math.max(0.5, Math.hypot((at[5] - foot) / at[6] - much * at[7] - d, (at[8] - foot) / at[9] - much * at[10] - d) / 2);
+  }
+
+  // The ground the beds are cut by, in metres (`this.over`), how steeply it lies (`this.grade`) and how faces on it are cut up.
+  lie(x, y, z, see, gorge, pit) {
+    const { R, nA, nB } = this; this.gx = this.gy = this.gz = 0;
+    const land = this.rough(nB, 520, 1.7, x, y, z, 4, 0) + this.rough(nA, 210, 5, x, y, z, 2, 0); this.uplift(x, y, z, see);
+    // gullies bite into the edges of the beds
+    const f = R / 5200, g = R / 1300, k = R / 340;
+    let bite = this.rough(nB, 190, 13, x, y, z, 0, 6) + this.rough(nA, 130 * admit(30, see), 30, x, y, z, 0, 6);
+    bite += this.rough(nA, 95 * admit(f, see), f, x, y, z, 0, 0) + this.rough(nB, 42 * admit(g, see), g, x, y, z, 0, 0) + this.rough(nA, 15 * admit(k, see), k, x, y, z, 5, 0);
+    const away = this.gx * x + this.gy * y + this.gz * z; this.grade = Math.max(0.02, Math.hypot(this.gx - away * x, this.gy - away * y, this.gz - away * z) / R); this.carve(x, y, z, see);
+    this.land = land; return this.over = land - 3400 * this.options.canyons * gorge + 0.4 * pit - this.up + bite;
+  }
+
   // What the wind has laid over the flats: dark sand in some countries, pale dust
   // in others, drawn out along the wind where the two meet. Brightness over the mean.
   mantle(x, y, z, see) {
@@ -243,24 +285,18 @@ export class Strata {
   sample(x, y, z, see = 1e12, out = null) {
     const o = this.options, R = this.R, nA = this.nA, nB = this.nB, mark = this.mark; locate(x, y, z, this.at);
     const gorge = this.canyon(x, y, z, see);
-    this.gx = this.gy = this.gz = 0; this.bared = this.loose = this.fell = this.low = this.heap = 0; this.near = false;
-    const land = this.rough(nB, 520, 1.7, x, y, z, 4, 0) + this.rough(nA, 210, 5, x, y, z, 2, 0), pit = this.scars.sample(x, y, z, see, out ? mark : null);
-    this.uplift(x, y, z, see);
-    // gullies bite into the edges of the beds
-    const f = R / 5200, g = R / 1300, k = R / 340;
-    let bite = this.rough(nB, 190, 13, x, y, z, 0, 6) + this.rough(nA, 130 * admit(30, see), 30, x, y, z, 0, 6);
-    bite += this.rough(nA, 95 * admit(f, see), f, x, y, z, 0, 0) + this.rough(nB, 42 * admit(g, see), g, x, y, z, 0, 0) + this.rough(nA, 15 * admit(k, see), k, x, y, z, 5, 0);
-    const away = this.gx * x + this.gy * y + this.gz * z, slope = Math.max(0.02, Math.hypot(this.gx - away * x, this.gy - away * y, this.gz - away * z) / R); this.carve(x, y, z, see);
+    this.bared = this.loose = this.fell = this.low = this.heap = 0; this.near = this.asked = false; this.back = 1e9;
+    const pit = this.scars.sample(x, y, z, see, out ? mark : null), over = this.lie(x, y, z, see, gorge, pit), land = this.land, slope = this.grade, f = R / 5200, g = R / 1300; this.pit = pit; this.gorge = gorge;
     // canyons go down through the beds: a stair of cliffs and slopes
     let deep = 3400 * o.canyons * gorge; const stair = admit(R / 170, see) * smooth(20, 260, deep) * smooth(3390 * o.canyons, 3100 * o.canyons, deep);
-    if (stair > 0) { const each = 118, t = (3400 * o.canyons - deep) / each - this.flute * 0.012; deep = mix(deep, 3400 * o.canyons - each * (this.steps(t, x, y, z, see, each) + this.flute * 0.012), stair); if (stair > 0.5) { if (this.face) this.bared = 1; else { this.loose = 0.8; this.fall(0.8, 0.6, 14); } } }
-    const plain = land - deep, cut = plain + pit, dip = this.dip, wide = o.thick / dip, s = (land - 3400 * o.canyons * gorge + 0.4 * pit - this.up + bite) / o.thick;
+    if (stair > 0) { const each = 118, run = each / Math.max(0.2, this.wallAt(x, y, z, see, gorge) * 3400 * o.canyons), t = (3400 * o.canyons - deep) / each - this.flute * 0.012; deep = mix(deep, 3400 * o.canyons - each * (this.steps(t, x, y, z, see, each, run) + this.flute * 0.012), stair); if (stair > 0.5) { if (this.face) this.bared = 1; else { this.loose = 0.8; this.fall(0.8, 0.6, 14); } } }
+    const plain = land - deep, cut = plain + pit, dip = this.dip, wide = o.thick / dip, s = over / o.thick;
     // groups, and in each of them ledges, as far as this view tells them apart
     let rise = 0; const seen = admit(R / (0.7 * wide), see);
     if (seen > 0) { rise += seen * this.cuesta(s, o.thick, slope, Math.min(330, 0.18 * wide) * o.ridges, x, y, z, see); }
     const ledges = admit(R * 7 / wide, see); if (ledges > 0) rise += ledges * this.cuesta(s * 7 + 0.4, o.thick / 7, slope, Math.min(70, 0.034 * wide) * o.ridges * (0.62 + 0.5 * nB.noise(x * f * 2.3, y * f * 2.3 + 9, z * f * 2.3)), x, y, z, see);
     // (a step narrower than the cells that show it would run across them as the teeth of a saw)
-    const crop = admit(R / 14, see) * smooth(0.06, 0.34, nA.noise(x * f * 3.1 + 3, y * f * 3.1, z * f * 3.1) + 0.5 * nB.noise(x * g * 1.7, y * g * 1.7 + 5, z * g * 1.7)) * (1 - Math.min(1, 1.3 * this.loose)) * (1 - stair);
+    const crop = admit(R / 14, see) * smooth(0.06, 0.34, nA.noise(x * f * 3.1 + 3, y * f * 3.1, z * f * 3.1) + 0.5 * nB.noise(x * g * 1.7, y * g * 1.7 + 5, z * g * 1.7)) * (1 - Math.min(1, 1.3 * this.loose)) * (1 - stair) * smooth(2, 34, this.back);
     if (crop > 0 && !this.bared) {
       // (their joints show at the edge of each, and not on its back, where dust has filled them)
       const t = s * 45 + 0.2, u = t - Math.floor(t), edge = Math.max(1 - smooth(0.08, 0.26, u), smooth(0.88, 0.97, u)), jog = edge > 0 ? edge * 7 * (unit(this.block(x, y, z, 9, 331)) - 0.5) * slope / (o.thick / 45) : 0, loose = this.loose;
