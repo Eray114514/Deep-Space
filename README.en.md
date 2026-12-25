@@ -62,7 +62,7 @@ Leave Tianque Port in the HALCYON VII, drop through the clouds, skim the forest 
 
 Open **[dp.eray.top](https://dp.eray.top)**. Desktop Chrome or Edge with a dedicated GPU works best. The game uses WebGPU and falls back to WebGL 2 in browsers without it. In the pause menu you can leave quality on Auto or pick Performance, Balanced or Ultra.
 
-> **Phones and tablets aren't supported yet.** The game hasn't been adapted for mobile: on a phone the page often reloads itself halfway through loading, the game is too demanding even when it gets in, and the interface isn't designed for small screens. Please play on a computer. If you can make it work well on mobile, [pull requests](CONTRIBUTING.md) are very welcome.
+> **Phones and tablets aren't supported yet.** The game hasn't been adapted for mobile: on a phone the page often reloads itself as soon as loading starts (the game needs several gigabytes of memory to boot), it is too demanding even when it gets in, and the interface isn't designed for small screens. Please play on a computer. If you can make it work well on mobile, [pull requests](CONTRIBUTING.md) are very welcome.
 
 The interface is in Chinese for now.
 
