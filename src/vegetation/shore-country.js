@@ -23,8 +23,8 @@ import { soilColour } from '../rock-paint.js';
 import { LOST } from '../rock-reach.js';
 import { direction, mixBits } from './cell-grid.js';
 
-export const SHORE_FORMS = ['marram', 'marram_seed', 'shoot', 'creeper', 'weed_mat', 'weed', 'trunk', 'log', 'bough', 'sedge', 'arum', 'fern', 'fallen', 'stump', 'knees'];
-const [MARRAM, SEED, SHOOT, CREEPER, MAT, WEED, TRUNK, LOG, BOUGH, SEDGE, ARUM, FERN, FALLEN, STUMP, KNEES] = SHORE_FORMS.keys();
+export const SHORE_FORMS = ['marram', 'marram_seed', 'shoot', 'creeper', 'weed_mat', 'weed', 'trunk', 'log', 'bough', 'sedge', 'arum', 'fern', 'fallen', 'stump', 'knees', 'raft'];
+const [MARRAM, SEED, SHOOT, CREEPER, MAT, WEED, TRUNK, LOG, BOUGH, SEDGE, ARUM, FERN, FALLEN, STUMP, KNEES, RAFT] = SHORE_FORMS.keys();
 
 const CELL = 32, STEPS = 8, SIDE = STEPS + 3;
 // Few and large tufts stand out to where they are a pixel tall, and more and
@@ -157,7 +157,7 @@ function surveySwamp(p, { face, x, y, n }) {
     X[o] = _d.x; Y[o] = _d.y; Z[o] = _d.z; H[o] = g.h - p.seaLevel; REL[o] = g.marsh > 0.3 ? g.rel : 9; WOOD[o] = g.carr;
     low = Math.min(low, REL[o]); high = Math.max(high, REL[o]);
   }
-  return low < 0.8 && high > -0.5;
+  return low < 0.8 && high > -2.4;
 }
 
 // Between the nodes about a place, `s` and `t` of a cell across and up
@@ -271,10 +271,22 @@ export class ShoreSower {
       const s = (lane % lanes + unit(own, 1)) / lanes, t = (Math.floor(lane / lanes) + unit(own, 2)) / lanes;
       stand(s, t);
       const rel = here(REL), wood = here(WOOD);
-      if (rel < -0.45 || rel > 0.85) continue;
+      if (rel < (lanes === 28 ? -2.4 : -0.45) || rel > 0.85) continue;
       direction(face, x + s, y + t, n, _up);
       const aside = woods.length ? this.clearOf(woods, _up, R + p.seaLevel + here(H)) : Infinity;
       if (aside < 0.06) continue;
+      // Still water over a foot deep has mats of floating leaves: broad drifts that the wind has
+      // pushed together, with bays and lanes in them and a few that have come loose about them
+      if (lanes === 28 && rel < -0.16) {
+        const drift = wave(nD, 27, 131.7) + 0.50 * wave(nC, 8.5, 149.3) + 0.26 * wave(nD, 2.9, 163.1), mat = ramp(0.16, 0.26, drift) * (1 - cold) * (1 - 0.45 * ramp(0.5, 0.95, wood)) * ramp(-0.16, -0.26, rel);
+        if (unit(own, 21) < Math.max(mat, 0.05 * ramp(-0.10, 0.16, drift) * (1 - cold)) && aside > 0.55) {
+          const grownUp = mix(0.62, 1.08, ramp(0.18, 0.48, drift)) * (0.86 + 0.28 * unit(own, 5)), pale = unit(own, 15); _n.copy(_up);
+          this.place(RAFT, ring, _root.copy(_up).multiplyScalar(R + p.seaLevel + here(H) - 0.02), { up: _up, turn: unit(own, 9) * 2 * Math.PI, scale: 0.92 + 0.30 * unit(own, 8), tall: grownUp, bright: 0.82 + 0.34 * unit(own, 7),
+            dry: clamp(0.12 + 0.35 * (unit(own, 6) - 0.5), 0, 1), tint: [mix(0.022, 0.044, pale), mix(0.056, 0.084, pale), 0.014], under: 0.02 }, origin, out);
+          continue;
+        }
+      }
+      if (rel < -0.45) continue;
       const lot = wave(nD, 31, 4.1) + 0.55 * wave(nC, 9.5, 11.3), other = wave(nC, 26, 23.7) + 0.5 * wave(nD, 8.2, 37.1), third = wave(nC, 15, 51.3) + 0.6 * wave(nD, 4.6, 67.9);
       if (lanes === 14 && unit(own, 11) < 0.045 * ramp(0.45, 0.75, wood) * ramp(-0.1, 0.4, third) * ramp(-0.70, -0.40, rel) * (1 - ramp(0.02, 0.20, rel))) {
         const size = 0.85 + 0.75 * unit(own, 12), old = unit(own, 13); _n.copy(_up);
