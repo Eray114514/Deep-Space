@@ -591,21 +591,39 @@ export function compactSurface(mesh) {
   mesh.packed = new Float32Array(columns.buffer);
 }
 
-// Restore into reusable staging space for WebGPU writes. If a parent
-// triangle, WebGL or a CPU probe asks for the array, give it a stable
-// ordinary interleaved buffer for the rest of the tile's life.
+// A child samples a rectangle of its parent's grid. Reading that rectangle
+// must not inflate the whole parent each time a tile splits.
+class SurfaceField extends THREE.InterleavedBufferAttribute {
+  getX(i) { return this.data.read(i, this.offset); }
+  getY(i) { return this.data.read(i, this.offset + 1); }
+  getZ(i) { return this.data.read(i, this.offset + 2); }
+  getW(i) { return this.data.read(i, this.offset + 3); }
+}
+
+// Restore into reusable staging space for WebGPU writes. For WebGL or
+// explicit array access keep a stable ordinary buffer from then on.
 export class SurfaceStream extends THREE.InterleavedBuffer {
   constructor({ packed, stride, constantMask, relativePositions }) {
     super(undefined, stride);
     this.count = relativePositions.length / 3;
     this.surfaceColumns = packed;
     this.constantMask = constantMask;
+    this.starts = new Uint32Array(stride);
+    for (let c = 0, k = 0; c < stride; c++) {
+      this.starts[c] = k;
+      k += constantMask & (1 << c) ? 1 : this.count;
+    }
+  }
+
+  read(i, c) {
+    if (!this.surfaceColumns) return this.mirror[i * this.stride + c];
+    return this.surfaceColumns[this.starts[c] + (this.constantMask & (1 << c) ? 0 : i)];
   }
 
   field(size, offset) {
     // Three inspects the component type in the attribute constructor.
     // Supply that type without materializing the full stream.
-    const field = new THREE.InterleavedBufferAttribute({ array: this.surfaceColumns }, size, offset, false);
+    const field = new SurfaceField({ array: this.surfaceColumns }, size, offset, false);
     field.data = this;
     return field;
   }
