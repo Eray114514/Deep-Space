@@ -36,10 +36,10 @@ def pigment(p,n):
 
 
 def tract(s,p,n,col):
-    if p.z>.15 and p.y>.116 and p.y<.193:
+    if p.z>.199 and .116<p.y<.178 or ((p.z-.177)/.011)**2+((p.y-.166)/.008)**2<1:
         return
     if p.z>.067 and p.y>.088:
-        s.contour(p,n,-Z-.7*Y,.010,.0038,.00081,col)
+        s.contour(p,n,-Z-.7*Y,.0084,.0032,.00094,col)
     else:
         s.contour(p,n,-Z-Y*max(0,(p.z-.056)*9),.029,.011,.0023,col)
 
@@ -51,7 +51,7 @@ def spatula(v,sign):
 
 def model(s):
     s.mantle(field,(-.13,-.11,-.27),(.13,.25,.26),.0027,[430,3400,20000],pigment,tract)
-    eyes(s,(.0438,.166,.177),.0064,(74,46,22),(45,38,28),.04,.26)
+    eyes(s,(.0425,.166,.177),.0067,(74,46,22),(45,38,28),.04,.26)
     jaws(s,(.148,.185),.113,spatula,lambda v,b,x,h:(206,164,50) if v<.924 or abs(x)>.42 else (46,40,28),
          (.32,.65,.0043))
     legs(s,-.094,(220,95,28),PEWTER,web=1.28,scale=1.12)
