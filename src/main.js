@@ -10722,6 +10722,16 @@ while (universe.system && !universe.system.built) {
 }
 wireUniverse(universe);
 startupWarmStartedAt = performance.now();
+// The driver can hold presentation while compiling the first large
+// programs. Keep publishing completed worker tiles between those frames,
+// without drawing, advancing the simulation or moving the loading gates.
+function streamOpening() {
+  if (loadingCleared || contextLost) return;
+  const building = !document.hidden && !paused && pendingChunks() > 0;
+  if (building && flushChunkQueue(5, true)) lastBuildFrame = frameNo;
+  setTimeout(streamOpening, building ? 8 : 32);
+}
+if (parallelOpening) setTimeout(streamOpening, 8);
 if (captureDriver) Object.assign(captureDriver, {
   updateFrame, renderWorldFrame, clock, celestialClock, universe, nav, camera, ship,
   scatter, pendingChunks, flushChunkQueue, geometryPages,
