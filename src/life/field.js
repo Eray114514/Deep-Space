@@ -27,6 +27,7 @@ export function habitat(p, point) {
 export class Patches {
   constructor(name, step, reach, plant) {
     this.name = name;
+    this.delay = ({ strand:2, birds:4, pollinators:6, meadow:8, crests:10 })[name] ?? 0;
     this.step = step;
     this.reach = reach;
     this.plant = plant;
@@ -42,7 +43,8 @@ export class Patches {
     // fixed quotas so sampling order never depends on machine speed.
     const { pending, cells } = this;
     const quota = this.name==='birds' ? 1 : this.name==='strand' ? 2 : 4;
-    const end = f.capture || f.observer ? pending.length : Math.min(pending.length,this.cursor+quota);
+    const limit = f.probeAge<=this.delay+9 ? 1 : quota;
+    const end = f.capture || f.observer ? pending.length : Math.min(pending.length,this.cursor+limit);
     while (this.cursor<end) {
       const { key, axis } = pending[this.cursor++];
       const east = new V(-axis.z, 0, axis.x).normalize();
@@ -55,6 +57,7 @@ export class Patches {
   }
 
   around(f) {
+    if (!f.capture && !f.observer && f.probeAge<=this.delay) return [];
     const { p, up } = f, { step, reach } = this;
     const here = dir.copy(up).multiplyScalar(p.R);
     if (this.p !== p) {
