@@ -344,13 +344,13 @@ export class Craters {
     let streak = 0; if (wall > 0 && inside && Q[FINE] > 0) streak = Q[FINE] * (0.7 * grain(Q[TURN] * 64, r * 1.6, key + 91, 63) + 0.5 * Q[FINER] * grain(Q[TURN] * 256, r * 2.6, key + 93, 255));
     if (lit > 0) {
       const ragged = inside ? 0.55 * Q[LOBE] : 0, edge = reach * clamp(0.80 + ragged, 0.4, 0.98);
-      cover = lit * (1 - smooth(0.42 * reach, edge, r)) ** 1.5; value = o.bright;
+      cover = lit * (1 - smooth(0.42 * reach, edge, r)) ** 1.5; value = o.bright * mix(0.84, 1, smooth(1.4, 3.2, r));   // (all of it as pale as its rays, the ground about it was white)
       const molten = form > 0 ? form * smooth(9000, 22000, a[w + RADIUS]) : 0;
       if (molten > 0) { const pool = r < 1 ? 1 - smooth(0.8 * foot, 1.05 * foot, r) : smooth(1.02, 1.10, r) * (1 - smooth(1.25, 1.62, r)); value = mix(value, r < 1 ? 1.02 : 0.80, molten * pool * (1 - 0.6 * Q[ROCK])); }
       if (wall > 0) { value *= 1 + 0.30 * wall * streak; cover = Math.max(cover, wall * lit); }
     } else if (wall > 0) { cover = clamp(0.66 * fresh ** 2.3 * wall * (1 + 1.1 * streak)); value = 1.42; }
     this.tint[m] = value; this.stain[m] = cover;
-    this.bare[m] = Math.max(Q[ROCK], r < 1.06 ? smooth(0.55, 0.92, r) * fresh * fresh * (0.35 + 0.65 * Q[WALL]) * clamp(0.75 + 0.9 * streak) : 0, r < 1.9 ? lit * (1 - smooth(1, 1.9, r)) * 0.7 : 0);
+    this.bare[m] = Math.max(Q[ROCK], r < 1.06 ? smooth(0.55, 0.92, r) * fresh * fresh * (0.35 + 0.65 * Q[WALL]) * clamp(0.75 + 0.9 * streak) : 0, r < 1.7 ? lit * (1 - smooth(1, 1.7, r)) * 0.45 : 0);
   }
 
   // A basin: a wide floor, rings that step up from it, and country combed
@@ -395,7 +395,7 @@ export class Craters {
     const main = grain(Q[TURN] * 16, l * 0.3, key + 71, 15), fine = r > 1.5 && r < 7 ? admit(30, Q[SEE] * a[w + RADIUS] / this.R) : 0;
     this.when[m] = a[w + AGE] - 1e-5; this.rank[m] = Math.min(this.sum.length - 1, a[w + RANK] + 4); this.wipe[m] = 0; this.veil[m] = 0;
     this.high[m] = fine > 0 ? fine * smooth(1.5, 1.9, r) * (1 - smooth(5.5, 7, r)) * this.secondaries(r, l, key) * a[w + RADIUS] : 0;
-    if (colour) { this.tint[m] = this.options.bright; this.stain[m] = (jets ? 0.94 * this.jets(jets, r) : this.beam(r, l, far, key, main)) * (0.35 + 0.65 * a[w + LIT]) * mix(0.42, 1, smooth(4000, 17000, a[w + RADIUS])) * out; this.bare[m] = 0; }
+    if (colour) { this.tint[m] = this.options.bright * (jets ? mix(0.80, 1, smooth(1.6, 3.8, r)) : 1); this.stain[m] = (jets ? 0.94 * this.jets(jets, r) : this.beam(r, l, far, key, main)) * (0.35 + 0.65 * a[w + LIT]) * mix(0.42, 1, smooth(4000, 17000, a[w + RADIUS])) * out; this.bare[m] = 0; }
     return m + 1;
   }
 
