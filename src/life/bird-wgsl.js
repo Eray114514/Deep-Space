@@ -165,6 +165,14 @@ const paint = /* wgsl */`
       color *= 0.56+0.44*smoothstep(0.9,1.92,eyeRing+rag*0.09);
     }
   }
+  if (tag==6.0) {
+    // Radial iris fibres, dark limbus, and the brow's cast shadow.
+    let polar=(uv-vec2f(0.52,0.5))*vec2f(2.24,1.74);
+    let radius=length(polar);
+    let fibres=sin(atan2(polar.y,polar.x)*63.0+rag*1.72);
+    color*=(.86+.17*fibres+.09*rag)*(1.0-.76*smoothstep(.82,1.05,radius));
+    color*=1.0-.72*smoothstep(.67,1.0,uv.y);
+  }
   if (species==2u) {
     if (tag>=12.0 && tag<=15.0) {
       let vane = smoothstep(0.0,0.18,abs(uv.x-0.5));
@@ -206,7 +214,8 @@ const paint = /* wgsl */`
         color = mix(vec3f(0.004,0.012,0.028),vec3f(0.012,0.13,0.036),iridescence);
         color *= (0.53+0.79*smoothstep(0.107,0.152,p.y))*(1.0+plume*0.43+0.21*rag);
         let ring = 1.0-smoothstep(0.0043,0.0056,h);
-        color = mix(color,vec3f(0.67,0.63,0.56),ring*smoothstep(0.092,0.113,p.z));
+        color = mix(color,vec3f(0.67,0.63,0.56),ring*smoothstep(0.088,0.108,p.z));
+        color*=.33+.67*smoothstep(.007,.015,length(p.yz-vec2f(.166,.177)));
       } else if (p.z<0.043 && p.z> -0.134 && p.y<0.028) {
         let marks = sin(p.z*2120.0+1.67*sin(p.y*337.0+0.6*rag)+plume*1.12);
         color *= 1.0+0.27*marks*close;
@@ -230,7 +239,7 @@ const paint = /* wgsl */`
       let h = p.y+rag*0.003+plume*0.002;
       let crown = 0.181-0.16*(p.z-0.135)-1.78*side*side;
       let collar = 0.037+0.47*p.z-0.025*sin(19.0*p.z);
-      let line = 0.156+0.103*(0.183-p.z)-max(0.0,0.135-p.z)*0.46;
+      let line = 0.155+0.089*(0.183-p.z)-max(0.0,0.146-p.z)*0.36+0.003*sin(67.0*p.z)+0.002*rag;
       let blue = vec3f(0.038,0.129,0.299);
       let navy = vec3f(0.007,0.014,0.026);
       if (h>collar-0.018 && p.z>0.004) {
@@ -242,7 +251,9 @@ const paint = /* wgsl */`
       } else if (p.y<0.015) {
         color = mix(color,navy,(1.0-smoothstep(0.005,0.026,side))*smoothstep(-0.02,0.05,p.z));
       }
-      color *= 1.0+close*(0.32*plume+0.21*rag);
+      let eyeDist=length((p.yz-vec2f(.156,.165))*vec2f(55.0,42.0));
+      color*=.53+.47*smoothstep(.72,1.28,eyeDist);
+      color *= 1.0+close*(0.44*plume+0.27*rag);
     }
     if (tag==13.0) { color = mix(color,vec3f(0.59,0.62,0.58),smoothstep(0.73,0.84,uv.y)); }
     if (tag==11.0 || tag==10.0) { color += vec3f(0.039,0.09,0.15)*smoothstep(0.31,0.49,abs(uv.x-0.5)); }
@@ -252,17 +263,18 @@ const paint = /* wgsl */`
       color = mix(color,vec3f(0.66,0.523,0.376),1.0-smoothstep(0.138,0.449,abs(p.x)));
     }
     if (tag==0.0 || tag==3.0) {
-      let h = p.y+plume*0.002;
+      let h = p.y+plume*0.004+rag*0.0035+.012*sin(22.0*p.z)
+        -.008*sin(12.0*abs(p.x))+.015*(1.0-smoothstep(-.123,.042,p.z));
       let chest = smoothstep(0.105,0.139,p.z);
       let throat = 1.0-smoothstep(0.046,0.073,h+0.25*(p.z-0.142));
       let forehead = smoothstep(0.184,0.201,p.z)*(1.0-smoothstep(0.109,0.128,h));
       let rust = max(forehead,throat*chest*smoothstep(-0.016,0.012,h));
-      color = mix(vec3f(0.61,0.52,0.39),vec3f(0.012,0.021,0.049),smoothstep(-0.009,0.0,h+0.036*chest));
+      color = mix(vec3f(.61,.49,.34)*(1.0+.19*plume+.15*sin(23.0*p.z)),vec3f(0.012,0.021,0.049),smoothstep(-0.012,0.003,h+0.034*chest));
       color = mix(color,vec3f(0.128,0.033,0.018),rust);
       color *= 1.0+close*(0.28*plume+0.22*rag);
     }
     if (tag==8.0) {
-      let spot = 1.0-smoothstep(0.9,1.0,length((uv-vec2f(0.4,0.85-0.27*pow(seed/5.0,5.0)))*vec2f(3.7,22.0)));
+      let spot = 1.0-smoothstep(0.9,1.0,length((uv-vec2f(0.41+.09*rag,0.85-0.28*pow(seed/5.0,5.0)))*vec2f(3.6+seed*.15,22.0+seed)));
       color = mix(color,vec3f(0.65),spot);
     }
   }

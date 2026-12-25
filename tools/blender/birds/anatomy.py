@@ -8,16 +8,18 @@ def eyes(s, xyz, r, iris, lid_tone, slope=.18, angle=.23):
     if not s.lod:
         return
     for side in (-1, 1):
+        # A shallow, asymmetric palpebral fissure. Carry the upper lid
+        # past the outer canthus and blend the orbital folds into feathers.
         def rim(q, lid):
             arch = max(0, 1-q*q)**.67
-            return V((side*(x-r*(angle*q+.24*q*q)),
-                      y+r*((.77 if lid>0 else -.69)*arch-slope*q),
+            return V((side*(x-r*(angle*q+.18*q*q)),
+                      y+r*((.685-.102*q if lid>0 else -.665-.06*q)*arch-slope*q),
                       z+r*q))
 
         def cornea(u, v):
             q, w = u*2-1, v*2-1
             base = rim(q,-1).lerp(rim(q,1),v)
-            base.x += side*.28*r*(1-q*q)*(1-w*w)
+            base.x += side*.19*r*(1-q*q)*(1-w*w)
             n = V((side,w*.72,q*.7+angle)).normalized()
             s.vertex(base,n,V(iris),6,u,v)
         count = 20 if s.lod==2 else 6
@@ -26,12 +28,25 @@ def eyes(s, xyz, r, iris, lid_tone, slope=.18, angle=.23):
             def margin(u,v):
                 q = u*2-1
                 base = rim(q,lid)
-                thick = v*r*(.21+.23*(1-abs(q)))
-                base += V((side*r*(.04-.64*v*v), thick*lid, .29*r*q*v))
+                thick = v*r*(.174+.34*(1-abs(q)))*(.84 if lid<0 else 1.0)
+                base += V((side*r*(.093-.59*v*v), thick*lid, .29*r*q*v))
                 n = V((side,(v-.16)*lid, q*.27+angle)).normalized()
                 pigment = INK.lerp(V(lid_tone),min(1,3.8*v))
                 s.vertex(base,n,pigment,5,u,v)
-            s.patch(count,4 if s.lod==2 else 2,margin)
+            s.patch(count,5 if s.lod==2 else 2,margin)
+            if s.lod==2:
+                def orbital(u,v):
+                    q = u*2-1
+                    edge = rim(q,lid)
+                    k = max(.01,1-q*q)**.51
+                    h = .07+.475*v
+                    edge.y += lid*r*k*(h+.17*v*v)
+                    edge.x += side*r*(.099+.041*sin(pi*v)-.634*v*v)
+                    edge.z += .45*r*q*v
+                    pigment = V(lid_tone).lerp(INK,.31+.66*sin(pi*v)**2)
+                    normal = V((side,lid*(.75*v-.17),q*.38+angle)).normalized()
+                    s.vertex(edge,normal,pigment,5,u,v)
+                s.patch(count,5,orbital)
 
 
 def jaws(s, base, length, outline, color, nostril, groove=.001):
@@ -138,7 +153,7 @@ def rectrices(s, color, length, span, top, fork, count=6):
                V((.004*t,.008,-.002)),.012+span*1.35/count,.0011,V(color(t)),8,j+count,
                tilt=.10*t,asym=.5,taper=.13,cuts=[(1,2),(2,3),(4,9)][s.lod])
 
-def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach, fan=.35, *, mirrors=False, fingers=False, swept=False):
+def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach, fan=.35, *, mirrors=False, fingers=False, swept=False, deep=False):
     """Tracts split across ulna and manus. Each blade has a corresponding
     folded pose, laid obliquely from the carpus over the tertials."""
     rng = s.rng
@@ -156,6 +171,13 @@ def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach
             taper = 1-.51*max(0,-z/depth)**1.35-.13*max(0,z/.09)**2
             normal = V((side*sin(phi),cos(phi),0))
             p = V((side*width*taper*sin(phi),.010+.072*taper*cos(phi)+.006*a,z))
+            if deep:
+                # The folded wing of a tit follows the deep, rounded flank,
+                # dropping under the scapulars and meeting the rump from above.
+                phi += .12*a+.094*b
+                normal = V((side*sin(phi),cos(phi),.14-.21*b)).normalized()
+                p.x = side*width*taper*sin(phi)
+                p.y = .008+.107*taper*cos(phi)+.34*z
             return p+normal*layer,normal
         for packed_pose, obj in ((False,s),(True,packed)):
             def shoulder(u,v):
@@ -201,6 +223,8 @@ def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach
             root = local(a,.22+.18*(1-u),.001)
             end = V((side*x,.021+.015*u+rng.uniform(-.002,.002),z))
             tip = V((side*((.066-.025*u if mirrors else .054-.036*u)),.026+.014*u,-reach+.106*(1-u)**1.23))
+            if deep:
+                tip.y = -.063+.024*u
             tilt = -.14+.19*u
             if fingers:
                 end.y += .046*u**1.4

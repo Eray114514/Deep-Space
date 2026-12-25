@@ -6,7 +6,7 @@ from anatomy import eyes, jaws, legs, wings, rectrices
 
 PEARL = V((162,171,182))
 SNOW = V((215,214,209))
-ORBIT = (.0427,.155,.184)
+ORBIT = (.0414,.155,.184)
 
 
 def field(x,y,z):
@@ -15,7 +15,7 @@ def field(x,y,z):
     breast = ball(x,y-.026,z-.094,.072,.081,.083)
     body = union(union(keel,rump,.039),breast,.052)
     neck = ball(x,y-.091,z-.138-.18*(y-.094),.049,.092,.057)
-    skull = ball(x,y-.155+1.98*(z-.166)**2,z-.164,.044,.039,.056)
+    skull = ball(x,y-.154+2.10*(z-.166)**2,z-.164,.044,.039,.056)
     cheek = ball(x,y-.138,z-.172,.037,.023,.042)
     brow = ball(x,y-.16+.32*(z-.197),z-.197,.034,.020,.028)
     head = union(union(skull,cheek,.012),brow,.009)
@@ -30,9 +30,9 @@ def pigment(p,n):
 
 def tract(s,p,n,col):
     if p.y>.116:
-        if p.z>.161 and p.y<.184:
+        if p.z>.208 and p.y<.178 or ((p.z-.184)/.0096)**2+((p.y-.155)/.0071)**2<1:
             return
-        s.contour(p,n,-Z-.38*Y,.010,.0038,.00069,col)
+        s.contour(p,n,-Z-.38*Y,.008,.0034,.00079,col)
     else:
         s.contour(p,n,-Z-Y*max(0,(p.z-.056)*13),.029,.0095,.00184,col)
 
