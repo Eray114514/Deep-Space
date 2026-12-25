@@ -9964,7 +9964,7 @@ function updateFrame(rafTs) {
   const glassWet = glassRain.update(paused ? 0 : dt, ship, {
     body: nearest, rain: localWeather ? rain.level : 0, mist: localWeather ? Math.min(1, volumeMist * 1.8) : 0,
     velocity: rainMotion, wind: rainWind, up: rainUp, cold: (activeWeather?.temperatureK ?? 290) < 273.15,
-    seen: aboardWeather && ship.foregroundOnly && state !== 'walk',
+    seen: aboardWeather && ship.foregroundOnly && state !== 'walk', clear: 1 - smoothstep(0.35, 0.85, activeWeather?.coverage ?? 0),
   });
   wetBackdrop.enabled = glassWet || !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0) || landingWash.burn > 0;
   const storm = localWeather && activeWeather.flash;

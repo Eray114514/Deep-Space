@@ -46,7 +46,7 @@ export class GlassRain {
     const u = pane.material.uniforms;
     const uniforms = this.uniforms = {
       uPull: { value: new THREE.Vector3(0, -1, 0) }, uCabinLight: u.uCabinLight, uSun: { value: new THREE.Vector3(0, 1, 0) },
-      uFast: { value: 0 }, uSunCol: shipAmbient.uShipSunColor, uMist: { value: 0 }, uSky: shipAmbient.uShipWinSky,
+      uFast: { value: 0 }, uSunCol: { value: new THREE.Color(0, 0, 0) }, uMist: { value: 0 }, uSky: shipAmbient.uShipWinSky,
       uTime: { value: 0 }, uSeat: { value: new THREE.Vector3(...seat) }, uCabin: u.uCockpitProbe,
     };
     const quads = (count, place, face, tail) => {
@@ -90,8 +90,8 @@ export class GlassRain {
   }
 
   // dt 0 holds the glass as it is. rain and mist 0..1; velocity, wind and up in world axes, in m/s;
-  // seen: from inside the ship, whose glass is the only one that is drawn.
-  update(dt, ship, { body, rain, mist, velocity, wind: blow, up, cold, seen }) {
+  // seen: from inside the ship, whose glass is the only one that is drawn; clear: how much of the sun clouds let by.
+  update(dt, ship, { body, rain, mist, velocity, wind: blow, up, cold, seen, clear = 1 }) {
     const wanted = rain > 0.004 || mist > 0.02;
     if (!this.drops) {
       if (!wanted || !seen || cold || this.failed) return false;
@@ -122,6 +122,8 @@ export class GlassRain {
     uniforms.uFast.value = fast;
     uniforms.uPull.value.copy(fall).addScaledVector(wind, fast * 0.004);
     this.pane.updateWorldMatrix(true, false);
+    // (the hull's own sunlight knows nothing of an overcast: no sun shows in a drop beneath one)
+    uniforms.uSunCol.value.copy(shipAmbient.uShipSunColor.value).multiplyScalar(clear);
     uniforms.uSun.value.copy(shipAmbient.uShipSunDirWorld.value).transformDirection(toHull.copy(this.pane.matrixWorld).invert());
     if (this.fresh && drops.wet) {
       this.fresh = false;
