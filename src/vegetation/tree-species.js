@@ -32,7 +32,7 @@ import {
   BARK_RECT, BARK_TILE_ALONG, BARK_TILE_AROUND, IMPOSTORS, SLOT_SHRUB,
   boughCells, createTreeAtlas, crownTopRect, impostorRect, paintImpostors, releaseTreeAtlas, sprigCells,
 } from './tree-atlas.js';
-import { BARKS, barkLayer } from './bark-catalog.js';
+import { barkOf } from './bark-catalog.js';
 import { LEAVES, LEAF_SPRIGS } from './leaf-catalog.js';
 import { disposeTreeImpostors } from './tree-impostor.js';
 import { disposeCanopy } from './canopy-texture.js';
@@ -145,7 +145,7 @@ const BARK_TONE = {
   fir: [0.125, 0.8], ringed: [0.15, 1], palm: [0.19, 0.7],
   // a kapok's bole is pale grey whatever it stands on (but no paler than this: in the
   // shade of a wood the feet of a whole stand of them looked sawn off under the leaves)
-  smooth: [0.152, 0.4],
+  smooth: [0.152, 0.4], kapok: [0.152, 0.4], fig: [0.135, 0.75], furrows: [0.108, 0.9], scales: [0.138, 0.95], cracks: [0.118, 1],
 };
 // What the old painted atlas and its gain made of a bark tint: the shrub's
 // stems still go that way (BARK_TONE above is for bark in the bark arrays).
@@ -329,10 +329,10 @@ function stratifiedOrder(cards, gridRes, center, seed) {
 
 function toGeometry(b) {
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(b.nrm, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+  geometry.setAttribute('position', new THREE.BufferAttribute(b.take('pos'), 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(b.take('nrm'), 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(b.take('uv'), 2));
+  geometry.setAttribute('color', new THREE.BufferAttribute(b.take('col'), 3));
   geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(b.idx), 1));
   geometry.computeBoundingSphere();
   return geometry;
@@ -489,7 +489,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
   }
   const plant = grown, { cards } = grown;
   const kind = habit.leaves.card;
-  const layer = barkLayer(habit.bark);
+  const skin = barkOf(habit.bark), { layer } = skin;
 
   // crown bounds from the cards
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -549,7 +549,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
   const barkColor = bush
     // a bush's stems sit in their own shade: the baked gain stops short of the trees'
     ? colors.bark.clone().multiplyScalar(SHRUB_TONE / lum * SHRUB_BARK_GAIN * 0.6)
-    : new THREE.Color(1, 1, 1).lerp(colors.bark.clone().multiplyScalar(1 / lum), colors.barkTint * take).multiplyScalar(target);
+    : new THREE.Color(1, 1, 1).lerp(colors.bark.clone().multiplyScalar(1 / lum), colors.barkTint * take).multiplyScalar(target).multiply(new THREE.Color(...skin.dye));
   const woodColor = (p, stem) => {
     const ground = 0.56 + 0.44 * Math.min(1, Math.max(0, (p[1] + 0.35) / 2.8));
     // Wood inside the crown stands in the shade of the leaves over it, and so
@@ -629,7 +629,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
       plate: lod.fine ? plate : null,
       budget: lod.budget ?? woodBudget(lod, keepSubset.length), color: woodColor,
       ...(bush ? { barkRect: BARK_RECT, tileAround: BARK_TILE_AROUND, tileAlong: BARK_TILE_ALONG }
-        : { bark: BARKS[layer], skin: plant.dress?.skin }),
+        : { bark: skin, skin: plant.dress?.skin }),
     }, seed);
     if (lod.fine) collar = b.collar;
     const cardsFrom = b.count;
@@ -637,7 +637,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
       cells: lod.folded || lod.sprigs ? sprigCells(slot, kind) : boughCells(slot, kind), boughs: boughCells(slot, kind), folded: lod.folded, grow: lod.grow * nearGrow,
       normals: 1 - (1 - habit.leaves.normals) / lod.grow, lift: habit.leaves.lift, color: cardColor(light, lod.grow), upright: lod.upright || 0, blade: BLADE, wood: woodColor,
     }, keepSubset);
-    if (plant.dress && climber) meshDress(b, plant.dress, { level: lod.level, sprigs: sprigCells(climber.slot, climber.card), boughs: boughCells(climber.slot, climber.card), leaf: climber.leaf.map((v) => v * light), blade: BLADE, wood: woodColor, bark: BARKS[layer] });
+    if (plant.dress && climber) meshDress(b, plant.dress, { level: lod.level, sprigs: sprigCells(climber.slot, climber.card), boughs: boughCells(climber.slot, climber.card), leaf: climber.leaf.map((v) => v * light), blade: BLADE, wood: woodColor, bark: skin });
     const geometry = toGeometry(b);
     geometry.userData.cardsFrom = cardsFrom;
     return geometry;

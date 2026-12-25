@@ -90,7 +90,7 @@ async function convert(bark, { source, out, manifest }) {
 
 for (const [cc0, from, to] of [[false, 'megascans', 'fab'], [true, 'polyhaven', 'surfaces']]) {
   const out = path.join(root, 'assets', to, 'bark'), manifestFile = path.join(out, 'manifest.json');
-  const barks = BARKS.filter((bark) => Boolean(bark.cc0) === cc0), chosen = barks.filter((bark) => !wanted.length || wanted.includes(bark.id));
+  const barks = BARKS.filter((bark) => !bark.grown && Boolean(bark.cc0) === cc0), chosen = barks.filter((bark) => !wanted.length || wanted.includes(bark.id));
   if (!chosen.length) continue;
   await mkdir(out, { recursive: true });
   const manifest = JSON.parse(await readFile(manifestFile, 'utf8').catch(() => '{"barks":{}}'));

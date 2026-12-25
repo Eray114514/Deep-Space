@@ -1,0 +1,22 @@
+{
+  "barks": {
+    "kapok": {
+      "file": "kapok.44eb1ded.bark",
+      "mean": [
+        0.2426,
+        0.2272,
+        0.1771
+      ],
+      "grown": "tools/grow-bark.mjs"
+    },
+    "fig": {
+      "file": "fig.5fa644c9.bark",
+      "mean": [
+        0.221,
+        0.1872,
+        0.1392
+      ],
+      "grown": "tools/grow-bark.mjs"
+    }
+  }
+}

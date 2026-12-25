@@ -10,7 +10,7 @@
 // into the layers instead, a layer at a time between frames: it then has bark
 // without relief, until the files do arrive.
 import * as THREE from 'three';
-import { BARKS, BARK_SIZE, BARK_LOCAL, BARK_OPEN, BARK_PUBLISHED, EARTH_SCAN } from './bark-catalog.js';
+import { BARKS, BARK_GROWN, BARK_SIZE, BARK_LOCAL, BARK_OPEN, BARK_PUBLISHED, EARTH_SCAN } from './bark-catalog.js';
 import { paintBark } from './tree-atlas.js';
 import { webgpuPort } from '../webgpu/registry.js';
 import { releaseAfterUpload } from '../release-pixels.js';
@@ -143,7 +143,7 @@ async function loadScans(entries, anisotropy) {
     }
   })]);
   // the few that ship with the game do not make a wood: without the others, paint them all
-  if (BARKS.every((bark) => bark.cc0 || !status.scanned.includes(bark.id))) { status.scanned.length = 0; return false; }
+  if (BARKS.every((bark) => bark.cc0 || bark.grown || !status.scanned.includes(bark.id))) { status.scanned.length = 0; return false; }
   publish(color, detail, BARK_SIZE, BARK_SIZE, anisotropy);
   for (const [layer, mean, relief] of loaded) {
     barkLibrary.mean.value[layer].fromArray(mean);
@@ -204,8 +204,8 @@ export function configureBark(renderer) {
   // No deadline on the requests themselves: a slow line still ends in scanned
   // bark. Trees that have waited long enough get the painted bark meanwhile.
   const patience = setTimeout(paint, PATIENCE_MS);
-  Promise.all([listed(BARK_OPEN).catch(() => ({})), listed(directory)])
-    .then(([open, scans]) => loadScans({ ...open, ...scans }, anisotropy))
+  Promise.all([listed(BARK_OPEN).catch(() => ({})), listed(BARK_GROWN).catch(() => ({})), listed(directory)])
+    .then(([open, grown, scans]) => loadScans({ ...open, ...grown, ...scans }, anisotropy))
     .catch((error) => { status.errors.push(String(error?.message || error)); return false; })
     .then((scanned) => {
       clearTimeout(patience);
