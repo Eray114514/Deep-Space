@@ -343,6 +343,8 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
 
   // ---- what lies here
   var rock = saturate(tone.y + smoothstep(0.62, 0.95, steep) * 0.7 * (1.0 - ice)); let light = tone.x;
+  // without air every slope that dust can lie on is dust to the eye beside it, however pale it is from afar
+  let laidBare = rock; if (VOID) { rock = 0.9 * smoothstep(0.85, 1.35, steep); }
   var base = mix(mix(U.uBareColour[0], U.uBareColour[2], tone.z), U.uBareColour[3], tone.w - hot) * light; var roughness = mix(select(0.92, 0.7, MAKE == 2.0), mix(0.72, 0.42, tone.w), ice);
   var open = 1.0; var facing = vec3f(0.0); var dark = -1.0; var bed = 0.0; let desert = MAKE == 3.0; let strata = desert || MAKE == 4.0;
   if (strata) {
@@ -461,7 +463,7 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
       loose += p.xyz * (seen * old * kept * 0.24); open -= p.w * seen * old * kept * 0.16;
     }
     // stones a stride, a hand and a finger apart, thick where something struck and few between
-    let strewn = smoothstep(0.42, 0.78, 0.6 * grain(spot(ground, vec2i(4), vec2f(0.0)), key + 48).x + 0.4 * grain(spot(ground, vec2i(1), vec2f(0.0)), key + 49).x);
+    let strewn = smoothstep(0.42, 0.78, 0.45 * tone.y + 0.6 * grain(spot(ground, vec2i(4), vec2f(0.0)), key + 48).x + 0.4 * grain(spot(ground, vec2i(1), vec2f(0.0)), key + 49).x);
     for (var k = -4; k < 1; k += 2) {
       let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.025, 0.085, footprint / cell); if (seen <= 0.0) { continue; }
       let p = pebbles(spot(ground, vec2i(k), vec2f(1.7, 4.3) * f32(k + 5)), key + 92 + k, mix(select(0.24, 0.10, k == 0), select(0.72, 0.50, k == 0), strewn), sun); let stone = min(p.z * 1.6, 1.0) * seen * old;
@@ -508,7 +510,7 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
       let laid = mix(own_, U.uBareColour[0] * (0.95 * light), 0.85 * smoothstep(0.05, 0.4, ledge)); if (flowed > 0.5) { base *= mix(1.0, light_ * mix(0.8, 1.15, smoothstep(0.3, 0.7, pale)), wall); } else { base = mix(base, laid, wall * (1.0 - dark) * 0.86); } facing *= wall; open = mix(1.0, open, wall); dark = min(dark, 1.0); darkTone = mix(1.0, light_, wall);
     }
   }
-  if (viewDist < 900.0 && !strata) {
+  if (viewDist < 900.0 && !strata && !VOID) {
     let patchy = grain(spot(ground, vec2i(2), vec2f(0.0)), key + 5).x * 0.6 + grain(spot(ground, vec2i(0), vec2f(0.0)), key + 6).x * 0.4;
     rock = saturate(rock + (patchy - 0.62) * 0.9 * smoothstep(0.08, 0.35, steep + rock));
   }
@@ -516,7 +518,7 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     let chart = offset * U.uScanFrame; let cx = px * U.uScanFrame; let cy = py * U.uScanFrame; let scale = U.uScanPhase[0].w; let wideScale = U.uScanPhase[1].w; let wideK = smoothstep(7.0, 34.0, viewDist);
     let q = chart * scale + U.uScanPhase[0].xyz; let w = chart * wideScale + U.uScanPhase[1].xyz; let lit = viewDist < 90.0;
     let axes = abs(meshN * U.uScanFrame); let side = smoothstep(0.55, 1.1, steep); let flank = axes.x > axes.y;
-    var rubble = saturate(max(max(smoothstep(0.12, 0.5, tone.y + 0.5 * steep) * 1.2 * (1.0 - sand), stones), 0.8 * in.vFoot.y) - rock); if (strata) { rubble = (1.0 - rock) * max(stones, 0.8 * in.vFoot.y); } var share = vec3f(max(0.0, 1.0 - rock - rubble), rubble, rock); if (dusty) { share.x *= 0.12; } let layers = vec3i(U.uBareMake.yzw);
+    var rubble = saturate(max(max(smoothstep(0.12, 0.5, tone.y + 0.5 * steep) * 1.2 * (1.0 - sand), stones), 0.8 * in.vFoot.y) - rock); if (strata) { rubble = (1.0 - rock) * max(stones, 0.8 * in.vFoot.y); } if (VOID) { rubble = 0.0; } var share = vec3f(max(0.0, 1.0 - rock - rubble), rubble, rock); if (dusty) { share.x *= 0.12; } let layers = vec3i(U.uBareMake.yzw);
     var shade = vec3f(0.0); var tilt = vec2f(0.0); var total = 0.0; var rough = 0.0; var hollow = 0.0; var stand = 0.0;
     for (var i = 0; i < 3; i++) {
       if (share[i] < 0.02) { continue; }
@@ -539,7 +541,7 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     loose -= (U.uScanFrame[0] * tilt.x + U.uScanFrame[1] * tilt.y) * depth;
   }
   if (strata) { rock = dark; }
-  base = mix(base, U.uBareColour[1] * darkTone * mix(light, 1.0, 0.6) * mix(1.0, dot(base, LUMA) / max(dot(U.uBareColour[0], LUMA) * light, 0.01), near * 0.8), rock);
+  base = mix(base, U.uBareColour[1] * darkTone * mix(light, 1.0, 0.6) * mix(1.0, dot(base, LUMA) / max(dot(U.uBareColour[0], LUMA) * light, 0.01), near * 0.8), max(rock, select(0.0, laidBare, VOID)));
   slope += loose + in.vLean + blown.xyz; let localN = normalize(normalize(up - slope) + facing); let beside = exp(-max(in.vFoot.x, 0.0) * vec2f(1.0, 6.0)) * (1.0 - 0.85 * max(-in.vFoot.y - 1.0, 0.0)); open *= (1.0 - 0.25 * beside.x) * (1.0 - 0.4 * beside.y); base *= 1.0 - 0.3 * beside.y;
 
   // ---- light
@@ -578,7 +580,7 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
 ${SURFACE_LIGHTING_WGSL}
   // Shut-in ground sees less of the sky, and in its place the sunlit slopes across from it.
   let sky = mix(1.0, ground.sky, ground.weight) * open; let day = smoothstep(-0.02, 0.25, dot(up, gStarDir0));
-  let across = diffuseColor.rgb * diffuseColor.rgb * U.uOwnStar0 * (0.3183 * gStarVis0 * day * (0.03 + 0.7 * (1.0 - sky)) * max(dot(up, gStarDir0), 0.1));
+  let across = diffuseColor.rgb * diffuseColor.rgb * U.uOwnStar0 * (0.3183 * gStarVis0 * day * (0.03 + 0.7 * (1.0 - sky)) * max(dot(up, gStarDir0), 0.1)) * select(1.0, 0.38, VOID);
   var color = (reflectedLight.indirectDiffuse * sky + reflectedLight.directDiffuse + reflectedLight.indirectSpecular * sky + reflectedLight.directSpecular + across) * cold + totalEmissiveRadiance;
   if (U.fog > 0.5) { color = applyFog(color, in.vFogDepth); }
   return vec4f(color, 1.0);
