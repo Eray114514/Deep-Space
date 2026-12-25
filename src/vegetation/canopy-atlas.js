@@ -21,6 +21,7 @@ export class CanopyAtlas {
     this.range = new THREE.Vector4(0,0,0,0);
     this.standing = 0;
     this.beyond = 0;   // how far off the trees stand that the card has sown (GpuFarFlora)
+    this.fails = this.rest = 0;
   }
 
   clear() {
@@ -46,13 +47,20 @@ export class CanopyAtlas {
     desc.woods = this;
     this.standing = Math.min(f.standing,this.standing+4*Math.min(100,now-(this.seen ?? now)));
     this.seen = now;
-    if (this.pending || f.initial || !f.cells.length || !f.publishedAnchor || this.next > now) return;
+    if (this.pending || now < this.rest || f.initial || !f.cells.length || !f.publishedAnchor || this.next > now) return;
     if (f.publishedAnchor.distanceToSquared(f.ground) > (f.radius*0.55)**2) return;
     if (this.centre && this.centre.distanceToSquared(f.publishedAnchor) < 510**2 &&
         this.camp === f.camp && this.site === f.site && density === this.density) return;
     if (!this.worker) {
       this.desc = desc;
-      const fail = () => { this.clear(); this.failed = true; };
+      // A thread that broke down is let go, and another tried after a while: the woods
+      // of every other place are not to stay without their canopy for it.
+      const fail = (event) => {
+        event?.preventDefault?.();
+        if (!this.fails) console.warn('canopy: begun again after', event?.message ?? 'a failure');
+        this.rest = this.seen + 1000 * 2 ** Math.min(6,++this.fails);
+        this.clear();
+      };
       try {
         const url = new URL('./canopy-worker.js',import.meta.url);
         url.search = new URL(import.meta.url).search;
@@ -61,7 +69,7 @@ export class CanopyAtlas {
           if (worker === this.worker) this.publish(data);
         };
         worker.onerror = worker.onmessageerror = fail;
-      } catch { fail(); return; }
+      } catch { this.clear(); this.failed = true; return; }
     }
     const centre = f.publishedAnchor.clone();
     const pitch = Math.ceil(2*(f.radius+560)/SIZE);
@@ -90,7 +98,9 @@ export class CanopyAtlas {
       u:u.grid, v:v.grid, boxes:f.boxData, count:f.boxCount },[cells.buffer]);
   }
 
-  publish({ pixels, planted }) {
+  publish({ pixels, planted, stray }) {
+    this.fails = 0;
+    if (stray && !this.stray) console.warn('canopy: a tree that is on no list', JSON.stringify(this.stray = stray));
     const { centre,u,v,pitch,reach,camp,site,density,field } = this.pending;
     this.pending = null;
     if (centre.distanceToSquared(field.ground) > reach**2 || field.camp !== camp || field.site !== site) {
