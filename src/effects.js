@@ -370,6 +370,8 @@ export class Ship {
             const material = source.clone(isCockpit ? 'cockpit' : 'cabin');
             material.envMap = environment;
             material.userData.baseEnvMapIntensity = material.envMapIntensity ?? 1;
+            // (seen from outside, the hold is no part of the sunlit land: lighting-surface.js)
+            material.userData.roofed = target !== this.rampMaterials;
             if (material.userData.cockpitWindowUniform) {
               material.userData.cockpitWindowUniform.value = isCockpit ? 1 : 0;
             }

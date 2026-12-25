@@ -410,24 +410,23 @@ export class WebGPUFramePipeline {
    * multiplier for this frame. atmosphere: 0 in space .. 1 in a sunlit sky.
    */
   starAdaptation(dt, options) {
-    const film = LOOK.film && this.post?.film ? this.post.filmShare : 0;
+    const film = LOOK.film && this.post?.film && !this.post.window?.active ? this.post.filmShare : 0;
     return this.post?.glare?.adapt(dt, { ...options, film, sun: sunUp(this.indirectLight?.lightingFrame) }) ?? 1;
   }
 
-  /** From the seat the world beyond the glass has an exposure of its own; null anywhere else. */
+  /** From aboard the world outside has an exposure of its own; null anywhere else. Returns what to expose the picture at. */
   windowExposure(dt, options) {
     const { window: pane, glare } = this.post ?? {};
     if (!pane) return;
     if (options) options.sun = sunUp(this.indirectLight?.lightingFrame);
-    if (!options === !pane.active) { if (options) pane.follow(dt, options); return; }
+    if (!options === !pane.active) return options ? pane.follow(dt, options) : undefined;
     if (options) {
       pane.stops = glare.sceneStops;
       glare.sceneStops = 0;
-      pane.follow(dt, options);
-    } else {
-      glare.sceneStops = pane.stops;
-      pane.rest();
+      return pane.follow(dt, options);
     }
+    glare.sceneStops = pane.stops;
+    pane.rest();
   }
 
   /** From outside, above the air: the print of the sunlit world below, for it alone; null anywhere else. */
@@ -702,16 +701,18 @@ export class WebGPUFramePipeline {
           : temporal ? read => this.resolveFsr(read) : null;
         if (present) {
           // full dark, out on a planet: neither dusk nor a cabin's lamps
-          const { lightingFrame: sky, indoor } = this.indirectLight;
+          // (down the ramp a cabin's picture goes over to that of the world)
+          const { lightingFrame: sky } = this.indirectLight;
+          const pane = this.post.window, open = !this.indirectLight.indoor ? 1 : pane?.active ? pane.door : 0;
           // (colours begin to go some minutes after the last sun is down)
           const fading = 0.9 * THREE.MathUtils.smoothstep(-(sky?.openSky?.sunMu ?? 1), 0.03, 0.15);
           const late = !sky ? 0 : Math.max(THREE.MathUtils.clamp(sky.night * 2.2 - 1.2, 0, 1), fading);
           const dark = !sky ? 0 : late * THREE.MathUtils.clamp((sky.proximity - 0.95) * 40, 0, 1);
-          this.grade.uniforms.uNight.value = indoor ? 0 : dark;
+          this.grade.uniforms.uNight.value = dark * open;
           // (by moonlight the picture keeps the print that its exposure was made for)
           const outdoors = sky && !underwater ? THREE.MathUtils.smoothstep(sky.proximity, 0.9, 0.98) * (1 - late) : 0;
-          this.post.filmShare = indoor ? 0 : outdoors;
-          if (this.post.window) Object.assign(this.post.window, { night: dark, share: outdoors }); // (from the seat, beyond the glass alone)
+          this.post.filmShare = outdoors * open;
+          if (pane) Object.assign(pane, { night: dark, share: outdoors }); // (from the seat, beyond the glass alone)
         }
         this.post.atmosphere.sunMaps = this.world?.shadow ?? null;
         if (this.post.cloud) this.post.cloud.sunMaps = this.post.atmosphere.sunMaps;

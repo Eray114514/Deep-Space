@@ -112,6 +112,7 @@ export class WindowExposure {
     this.orbit = 0;
     this.reach = 1;
     this.near = 0;
+    this.door = 0;  // 0 in the cabin .. 1 at the foot of its ramp, where the picture is one from outside
     this.target = new RenderTarget(WIDTH, HEIGHT, { type: HalfFloatType, depthBuffer: false });
     this.target.texture.name = 'window.meter';
     this.meter = new WgslPass(renderer, { label: 'window.meter', code: meterWGSL, layout: [],
@@ -132,22 +133,26 @@ export class WindowExposure {
 
   /**
    * The next frame seen from the seat. reference: what the world would be
-   * exposed at without a meter; cabin: what the picture is exposed at; day and
+   * exposed at without a meter; cabin: what the cabin is; door: how far the eye has
+   * gone out to the world, and the whole picture over to its exposure and print; day and
    * orbit: how much of the print for daylight, and of that for a world from
    * above its air; reach: the height above it, in metres; near: 1 on its ground;
-   * sun: how far the sun is up, for the film's meter.
+   * sun: how far the sun is up, for the film's meter. Returns what to expose at.
    */
-  follow(dt, { reference, cabin, daylight, sun, day = 0, orbit = 0, reach = 1, near = 0 }) {
+  follow(dt, { reference, cabin, daylight, sun, door = 0, day = 0, orbit = 0, reach = 1, near = 0 }) {
     if (!this.active) this.scene = this.bright = 0;
     this.active = true;
     if (this.scene > 0) this.stops = approachExposure(this.stops, printBias(this.scene, reference, daylight, this.printed, sun, this.bright), dt);
     this.exposure = reference * 2 ** this.stops;
     this.#holdBack(dt, orbit);
-    this.gain = this.exposure / Math.max(cabin, 1e-6);
-    this.day = day;
+    const film = Math.max(cabin, 1e-6) * (this.exposure / Math.max(cabin, 1e-6)) ** door;
+    this.gain = this.exposure / film;
+    this.door = door;
+    this.day = day * (1 - door);
     this.orbit = orbit;
     this.reach = Math.max(reach, 1);
     this.near = near;
+    return film;
   }
 
   /** Of what is beyond the glass, how much is printed on the film here. */
@@ -157,9 +162,9 @@ export class WindowExposure {
   get above() { return LOOK.film && this.film ? 1 - this.after : 0; }
 
   /** Of a picture from outside, how much the film prints after this. */
-  get after() { return LOOK.film && this.film && !this.active ? this.share : 0; }
+  get after() { return LOOK.film && this.film ? this.share * (this.active ? this.door : 1) : 0; }
 
-  rest() { this.active = false; this.gain = 1; this.day = this.orbit = 0; }
+  rest() { this.active = false; this.gain = 1; this.day = this.orbit = this.door = 0; }
 
   #holdBack(dt, orbit) {
     if (!(orbit > 0)) this.hold = 0;
@@ -181,7 +186,7 @@ export class WindowExposure {
    * True if the picture has moved on into `next`.
    */
   render(world, next, depth) {
-    const night = this.active ? this.night : 0, share = this.printed;
+    const night = this.active ? this.night * (1 - this.door) : 0, share = this.printed * (1 - this.door);
     const changed = Math.abs(this.gain - 1) > 0.004 || night > 0.004 || this.day + this.orbit + share > 0.004;
     if (!this.active && !changed) return false;
     const encoder = this.device.createCommandEncoder({ label: 'window' });

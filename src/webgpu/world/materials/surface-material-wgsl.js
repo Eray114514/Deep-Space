@@ -469,6 +469,7 @@ ${fsNormalBlock}
   let dotNV = saturate(dot(geometryNormal, geometryViewDir));
   let mirrorShade = computeSpecularOcclusion(dotNV, ambientOcclusion, material.roughness);
   reflectedLight.indirectSpecular *= mirrorShade;
+  // @lighting exportMade(false);
   // @lighting lightingEnvironment = packRadiance(unpackRadiance(lightingEnvironment) * mirrorShade);
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;

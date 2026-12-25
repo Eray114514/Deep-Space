@@ -22,8 +22,12 @@ fn unpackRadiance(bits: u32) -> vec3f {
   return v.rgb*(v.a*255.0/16.0);
 }`;
 
-// Water goes on record as the least metallic of metals, by which it is known
-// for what it is (sky-share.js).
+// What reads the record must know some surfaces for what they are (sky-share.js).
+// Water goes on it as the least metallic of metals. A thing that was made and
+// painted is a little more of one than that: worn paint is as rough as a leaf, and
+// no light comes through it. A room has 254 of its 255 parts of cover: it is lit by
+// its own lamps, and no cloud is ever before those.
+export const ROOFED = 254;
 export function lightingShader(source, water = false) {
   return surfaceCodec + /* wgsl */`
 var<private> lightingMaterial: vec2u;
@@ -32,8 +36,12 @@ fn exportMaterial(n: vec3f, roughness: f32, metalness: f32, albedo: vec3f) {
   lightingMaterial.x = pack4x8unorm(vec4f(octEncode(n),roughness,${water ? '1.0 / 255.0' : 'metalness'}));
   lightingMaterial.y = pack4x8unorm(vec4f(sqrt(clamp(albedo,vec3f(0),vec3f(1))),1));
 }
+fn exportMade(roofed: bool) {
+  lightingMaterial.x = (lightingMaterial.x & 0x00ffffffu) | (max(lightingMaterial.x >> 24u,3u) << 24u);
+  if (roofed) { lightingMaterial.y = (lightingMaterial.y & 0x00ffffffu) | (${ROOFED}u << 24u); }
+}
 fn coveredMaterial(alpha: f32) -> vec2u {
-  let coverage = select(0u,u32(clamp(alpha,0.0,1.0)*255.0),lightingMaterial.y != 0u);
+  let coverage = min(lightingMaterial.y >> 24u,u32(clamp(alpha,0.0,1.0)*255.0));
   return vec2u(lightingMaterial.x,(lightingMaterial.y & 0x00ffffffu) | (coverage << 24u));
 }
 fn localFillShare(position: vec3f) -> f32 {

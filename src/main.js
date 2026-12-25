@@ -8112,14 +8112,14 @@ function ambience(dt = 1 / 60) {
     const orbitPrint = outside === 'planet' && !envUnderwater ? sunlitWorldBelow() * (1 - clamp(environmentState.atmosphere * 1.6, 0, 1)) : 0;
     const dayPrint = Math.max(0, openAir * smoothstep(0.95, 0.995, lightingFrame.proximity) * (1 - 0.7 * lightingFrame.sunset) - orbitPrint);
     const grounded = 1 - smoothstep(200, 3000, nearestAlt);
+    // Down the ramp the eye goes over to the light outside, and the picture to its print.
+    const door = !within ? 1 : radianceMode === 'interior' ? shipView.outOfDoor() : 0;
     if (gradePass_?.uniforms.uDaylight) {
-      gradePass_.uniforms.uDaylight.value = within ? 0 : dayPrint + orbitPrint * grounded;
-      gradePass_.uniforms.uOrbit.value = within ? 0 : orbitPrint * grounded;
+      gradePass_.uniforms.uDaylight.value = door * (dayPrint + orbitPrint * grounded);
+      gradePass_.uniforms.uOrbit.value = door * orbitPrint * grounded;
     }
-    // Down the ramp the eye goes over to the light outside.
-    const film = within ? sceneRadiance.exposure * opened ** (radianceMode === 'interior' ? shipView.outOfDoor() : 0) : reference;
-    nodePipeline.windowExposure?.(dt, within ? { reference, cabin: film, daylight: openAir,
-      day: dayPrint, orbit: orbitPrint, reach: nearestAlt, near: grounded } : null);
+    const film = nodePipeline.windowExposure?.(dt, within ? { reference, cabin: sceneRadiance.exposure, door, daylight: openAir,
+      day: dayPrint, orbit: orbitPrint, reach: nearestAlt, near: grounded } : null) ?? reference;
     renderer.toneMappingExposure = film
       * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight }) ?? 1);
     nodePipeline.worldPrint?.(gradePass_?.enabled && orbitPrint > 0

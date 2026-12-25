@@ -7,7 +7,7 @@
 // The pass that includes this declares tSurface, tSurfaceDepth and lights
 // (surface-light.js).
 import { LIGHT_STRUCTS_WGSL } from '../../world/light-layout.js';
-import { surfaceCodec } from '../../world/lighting-surface.js';
+import { ROOFED, surfaceCodec } from '../../world/lighting-surface.js';
 
 export const SKY_SHARE_WGSL = surfaceCodec + LIGHT_STRUCTS_WGSL + /* wgsl */`
 fn skyIrradiance(n: vec3f) -> vec3f {
@@ -26,6 +26,7 @@ struct SkyPart {
   normal: vec3f,   // in view space
   known: f32,      // how much of the pixel has a surface on record
   polish: vec2f,   // roughness and metalness
+  roofed: bool,    // of a room, with lamps of its own
 }
 fn skyPart(light: vec3f, xy: vec2i, depth: f32) -> SkyPart {
   let texel = textureLoad(tSurface, xy, 0).xy;
@@ -40,6 +41,8 @@ fn skyPart(light: vec3f, xy: vec2i, depth: f32) -> SkyPart {
   part.normal = octDecode(material.xy);
   part.polish = material.zw;
   part.albedo = colour.rgb * colour.rgb * (1.0 - material.w);
+  part.roofed = (texel.y >> 24u) == ${ROOFED}u;
+  if (part.roofed) { part.albedo = vec3f(0.0); }
   part.light = min(light, skyIrradiance(part.normal) * part.albedo * 0.3183098862);
   return part;
 }
@@ -47,12 +50,15 @@ fn skyPart(light: vec3f, xy: vec2i, depth: f32) -> SkyPart {
 // glint too. What is over it mirrors the sky or shines of itself, and goes on
 // doing so when something comes before the sun.
 fn mostOfSun(part: SkyPart, toEye: vec3f) -> vec3f {
+  if (part.roofed) { return vec3f(0.0); }
   let sharp = 2.0 / max(pow(part.polish.x, 4.0), 1e-4);
   let bright = mix(0.04, 1.0, part.polish.y) * 0.125 * (sharp + 2.0);
   // Leaves let light through and are lit round the edge. Water, paint and metal
-  // are not, and much of what they show is the sky.
+  // are not, and much of what they show is the sky. (Paint wears as rough as a leaf
+  // in patches: what was made is marked, lighting-surface.js.)
   let green = (part.albedo.g - max(part.albedo.r, part.albedo.b)) / max(part.albedo.g, 1e-4);
-  let leaf = max(smoothstep(0.45, 0.65, part.polish.x), smoothstep(0.22, 0.35, green));
+  let made = part.polish.y * 255.0 > 1.5;
+  let leaf = select(max(smoothstep(0.45, 0.65, part.polish.x), smoothstep(0.22, 0.35, green)), 0.0, made);
   // (water is marked as such, lighting-surface.js: its glitter has met the clouds)
   let water = abs(part.polish.y * 255.0 - 1.0) < 0.5;
   var most = vec3f(0.0);
