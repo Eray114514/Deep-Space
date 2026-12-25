@@ -80,7 +80,7 @@ function countryAt(p,dir,h) {
   const high=h/p.snowLineAt(Math.abs(dir.y)), cold=ramp(0.74,1.04,high), bald=ramp(0.42,0.90,high-0.25*moist);
   const rooted=(1-bald)*ramp(-0.2,0.2,moist), hold=0.84-0.28*bald+0.22*rooted;
   const rock=Math.max(ramp(hold,hold+0.36,tilt),ramp(0.44,0.78,g.rock*(0.44+0.70*bald-0.28*rooted)));
-  const scree=Math.max(ramp(0.40,0.62,tilt)*(0.35+0.65*Math.max(cold,ramp(0.1,0.5,g.rock))),cold*0.6);
+  const scree=Math.max(ramp(0.40+0.28*rooted,0.62+0.36*rooted,tilt)*(0.35+0.65*Math.max(cold,ramp(0.1,0.5,g.rock)))*(1-0.35*rooted),cold*0.6);
   const {bar,bank}=riverBank(g.river,g.rel);
   // hollows and rises a stone's throw across, and the sand behind a beach
   const x=dir.x*p.R, y=dir.y*p.R, z=dir.z*p.R, sway=p.fieldAt(x*0.013+3.7,y*0.013+3.7,z*0.013+3.7)-0.5;
