@@ -39,6 +39,8 @@ import { clearShore, shoreForms, spreadShore, woodAbout } from './vegetation/sho
 // Which rocks a kind of world has. A world's rocks are of one country: grey
 // granite under moss and lichen where it is green, sandstone in a desert,
 // lava on a dead or burning world. All take the colour of the bedrock where they lie.
+// (No ledge or crag cut from a cliff: a scan of one is a face without a back, open to
+// its very top, and stood on level ground it shows that from three sides of four.)
 const TEMPERATE = {
   wall: ['granite_wall', 'sharp_wall', 'sandstone_wall', 'coastal_wall'],
   stone: ['lichened_forest_boulder', 'granite_rock', 'sharp_granite'], woodStone: ['lichened_forest_boulder', 'forest_cluster_rock'],
@@ -54,24 +56,24 @@ const SANDSTONE = {
   wall: ['layered_wall', 'sandstone_wall', 'sharp_wall'],
   stone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b'],
   boulder: ['sandstone_boulder_c', 'sandstone_boulder_a', 'sandstone_boulder_b'],
-  ledge: ['desert_ledge', 'quarry_shelf'], outcrop: ['sandstone_butte', 'quarry_wall'],
+  ledge: ['desert_ledge'], outcrop: ['sandstone_butte'],
   pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'],
 };
 const VOLCANIC = {
   wall: ['sharp_wall', 'coastal_wall', 'granite_wall'],
   stone: ['dolerite_rock_a', 'dolerite_rock_b', 'porous_lava_rock'], boulder: ['icelandic_boulder', 'tundra_boulder'],
   // (no crag: a cut from a cliff stands about on a plain like a crate)
-  ledge: ['volcanic_rock_ledge', 'volcanic_slab'], outcrop: ['icelandic_boulder', 'tundra_boulder'], rubble: ['limestone_rubble'],
+  ledge: ['volcanic_slab'], outcrop: ['icelandic_boulder', 'tundra_boulder'], rubble: ['limestone_rubble'],
 };
 // Blocks that craters have thrown out, lying in pale dust. (No rubble: a scan of
 // it goes under at its edge, and on bare dust that leaves rows of dark beads.)
-const HIGHLAND = { ...VOLCANIC, stone: ['granite_rock', 'dolerite_rock_a', 'porous_lava_rock'], ledge: ['volcanic_rock_ledge'], rubble: [] };
+const HIGHLAND = { ...VOLCANIC, stone: ['granite_rock', 'dolerite_rock_a', 'porous_lava_rock'], ledge: ['tundra_boulder', 'icelandic_boulder'], rubble: [] };
 // The strange worlds have trees, and what fell from them: no moss on it.
 const DEAD = { log: ['fallen_trunk'], snag: ['birch_snag'], stick: ['dead_branch'] };
 const ALIEN = { ...DEAD,
   wall: ['sharp_wall', 'granite_wall', 'coastal_wall'],
   stone: ['granite_rock', 'sharp_granite', 'dolerite_rock_b'], boulder: ['icelandic_boulder', 'tundra_boulder'],
-  ledge: ['quarry_shelf'], outcrop: ['beach_crag'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'],
+  ledge: ['volcanic_slab'], outcrop: ['beach_crag'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'],
 };
 // Beds of sandstone and ash: what breaks from them is square, and has their colour.
 const BEDS = { ...SANDSTONE, ...DEAD, wall: [], stone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b', 'sharp_granite'] };
