@@ -26,6 +26,8 @@ const shrubs = { grass:0.06, forest:0.22, dryland:0.06, slime:.145, weird:.094 }
 // width to meet; open country keeps its scattered few.
 export const TREE_LANES=7;
 export const WOOD=0.92;
+// The chance that a place in the open holds a tree, over the cover there.
+export const STRAYS=0.35;
 // Below this open country has a few cells with that much, not all of them with less.
 export const OPEN_LEAST=0.045;
 const trees = { forest:WOOD, grass:0.02, dryland:0.007, slime:0.09, weird:0.11 };
@@ -147,6 +149,11 @@ function scrubRoots(p,cell,stride,density) {
   return contact;
 }
 
+// What a place in the open has thrown, if that is enough for a tree there, and else 0. The
+// highest of them stands for the open places of a cell (data[20]), and those that threw less
+// and still have no tree are struck out with their roots.
+const strayRoll=(strays,lane,cellSeed)=>{ const roll=randomLane(plantSeed(cellSeed,lane,1),0); return roll<strays[lane] ? roll+1e-6 : 0; };
+
 export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDensity) {
   if (cell.steep!==undefined) return scrubRoots(planet,cell,stride,shrubDensity ?? SCRUB_DENSITY);
   const exact=wood || shrub;
@@ -163,6 +170,7 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
     const seed=plantSeed(cell.seed,lane,shrub ? 2 : 1);
     const chance=bits ? Math.fround(cell.data[groveBit(bits,0,lane) ? 15 : 20]*density) : threshold;
     if (chance<1 && randomLane(seed,0)>=chance) continue;
+    if (bits && cell.strays && !groveBit(bits,0,lane) && !strayRoll(cell.strays,lane,cell.seed)) { contact[lane]=DROWNED; continue; }
     const s=exact ? (lane%stride+randomLane(seed,1))/stride : (lane%n)/GRASS_GRID;
     const t=exact ? (Math.floor(lane/stride)+randomLane(seed,2))/stride : Math.floor(lane/n)/GRASS_GRID;
     cellPoint(cell,s,t);
@@ -290,7 +298,7 @@ export function describe(p,cell,field) {
   const temperate=p.type==='lush' || p.type==='ocean';
   const mineral=wood && (biome==='slime' || biome==='weird') ? p.mineralBloom(centre,h,p.fullMaxFreq) : null;
   const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
-  let treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xffffffff, jungle=0;
+  let strays=null, treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xffffffff, jungle=0;
   if (wood && !treeDensity && !sown) return null;
   if (wood && temperate) {
     // A grove's edge is far finer than a cell. Each tree asks whether its
@@ -309,6 +317,7 @@ export function describe(p,cell,field) {
     let inside=0, groveCover=0, openCover=0;
     groveLow=0; groveHigh=0;
     const places=TREE_LANES*TREE_LANES;
+    if (sown) strays=new Float32Array(places);
     for (let lane=0;lane<places;lane++) {
       const laneSeed=plantSeed(seed,lane,1);
       direction(face,x+(lane%TREE_LANES+randomLane(laneSeed,1))/TREE_LANES,
@@ -320,15 +329,17 @@ export function describe(p,cell,field) {
         const x = dir.x*p.R, y = dir.y*p.R, z = dir.z*p.R;
         const bay = Math.sin(.075*x+.11*y-.063*z) * Math.sin(.12*z-.094*y);
         const hem = ramp(.06,.32,c)*(1-ramp(.46,.79,c));
-        c = Math.max(0, c + hem*bay*.23 - .91*blowdown(x,y,z,p.intSeed)*(1-jungle));
+        c = Math.max(0, c + hem*bay*.23 - (sown ? 0 : .91*blowdown(x,y,z,p.intSeed)*(1-jungle)));
         if (vista) {
           const along = dir.dot(vista.along)*p.R, across = dir.dot(vista.across)*p.R;
-          const fan = ramp(-21,-6,along)*(1-ramp(24,43,along));
-          const slit = 1-ramp(5,14,Math.abs(across + 4*bay) - Math.max(0,along)*.19);
+          // (no side of it is straight: crowns reach into it and stand back from it)
+          const nib = sown ? Math.sin(.21*x+.33*y+.24*z) : 0, far = sown ? along + 9*bay + 5*nib : along;
+          const fan = ramp(-21,-6,far)*(1-ramp(24,43,far));
+          const slit = 1-ramp(5,14,Math.abs(across + (sown ? 9 : 4)*bay - 4*nib) - Math.max(0,along)*.19);
           c *= 1-fan*slit;
         }
       }
-      if (c<=GROVE_COVER+GROVE_EDGE*randomLane(laneSeed,9)) { openCover+=c; continue; }
+      if (c<=GROVE_COVER+GROVE_EDGE*randomLane(laneSeed,9)) { openCover+=c; if (strays) strays[lane]=STRAYS*c; continue; }
       inside++; groveCover+=c;
       if (lane<32) groveLow=(groveLow|1<<lane)>>>0; else groveHigh|=1<<lane-32;
     }
@@ -336,7 +347,7 @@ export function describe(p,cell,field) {
     // Inside a grove nearly every place holds a tree: a wood is closed
     // overhead, and thins out through its edge, not all through.
     treeDensity=WOOD*Math.min(1,0.45+cover);
-    openDensity=inside<places ? 0.35*openCover/(places-inside) : 0;
+    openDensity=!sown && inside<places ? STRAYS*openCover/(places-inside) : 0;
   } else if (mineral!==null) {
     // Narrow colonies at mineral outcrops, close stands in them, and round
     // about only here and there a tree by itself.
@@ -359,7 +370,10 @@ export function describe(p,cell,field) {
   } else if (wood) openDensity=treeDensity;
   // Open country carries isolated trees. Sample their occurrence before
   // requesting four terrain heights, preserving expected coverage.
-  if (wood && openDensity<OPEN_LEAST) openDensity=mixBits(seed^0x9a42d4c3)/4294967296<openDensity/OPEN_LEAST ? OPEN_LEAST : 0;
+  if (wood && !sown && openDensity<OPEN_LEAST) openDensity=mixBits(seed^0x9a42d4c3)/4294967296<openDensity/OPEN_LEAST ? OPEN_LEAST : 0;
+  // (on a solved landform each goes by the cover at its own root, or the cells show from the
+  // air as squares with trees and squares without)
+  if (strays) for (let lane=0;lane<strays.length;lane++) openDensity=Math.max(openDensity,strayRoll(strays,lane,seed));
   if (wood && !(temperate || mineral!==null ? groveLow || groveHigh || openDensity : openDensity)) return null;
   if (wood && !temperate && mineral===null) treeDensity=openDensity;
   if (!wood && temperate) treeDensity=0.62*cover;
@@ -370,10 +384,10 @@ export function describe(p,cell,field) {
   const origin=corners[0].clone();
   const dx=corners[1].sub(origin), dy=corners[2].sub(origin);
   const area=dir.crossVectors(dx,dy).length()/(size*size);
-  if (wood) {
+  // (woodlandCover has asked how steep it is under each root of a solved landform)
+  if (wood && !sown) {
     // The ground shader turns steep ground to bare rock; trees leave it too.
     const steep=1-Math.abs(dir.normalize().dot(centre));
-    // (a solved landform is painted as wood nearly up to where its soil lets go)
     const lo=p.pal.slopeLo*(p.landform?0.85:0.5), hi=p.pal.slopeHi*(p.landform?0.95:0.7);
     const t=Math.min(1,Math.max(0,(steep-lo)/(hi-lo)));
     const rooted=1-t*t*(3-2*t);
@@ -431,7 +445,7 @@ export function describe(p,cell,field) {
   data[15]=treeDensity*area;
   centre.toArray(data,16); data[19]=cover;
   // A tree cell has no grass or shrubs: those two slots hold the grove bits.
-  if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=openDensity*area; }
+  if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=strays ? openDensity : openDensity*area; }
   if (!wood && !shrub) {
     if (solved) landColourAt(p,centre,h,0.08,tint,true); else p.colorAt(centre,h,0.08,64,tint);
     if (solved) {
@@ -475,5 +489,5 @@ export function describe(p,cell,field) {
     const depth=dry*(1-0.45*beneath);
     data[11+4*j]=belt>0 ? p.rainSward(depth,p.rainforestAt(dir,h),solved ? beneath : 1) : depth;
   }
-  return {origin,data,seed,woodland:biome==='forest'};
+  return {origin,data,seed,woodland:biome==='forest',strays};
 }
