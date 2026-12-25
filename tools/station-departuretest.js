@@ -335,9 +335,10 @@ async function run() {
   assert.ok((await state()).engine>.35,'main drive under forward thrust');
   await photo('outbound');
   await wait(()=>NMS.state==='space');
+  // (before the picture: that takes a busy machine a second, and the ship flies on)
+  const end=await state();
   await page.keyboard.up('w');
   await photo('free');
-  const end=await state();
   assert.ok(end.local[2]>Math.max(29,berth.apron) && end.local[2]<berth.apron+190,'release once clear of the berth');
   assert.equal(end.park,0);
   if (!process.env.COCKPIT) {
