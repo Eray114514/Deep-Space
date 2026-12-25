@@ -106,6 +106,7 @@ const BUILD_ORDER = [0, 1, 0, 3, 2, 0, 2, 3];
 const BARREN_ORDER = [0, 1, 0, 3, 2, 4, 0, 2, 3, 4];
 const STEP = 0.5;      // a walker steps up this much without jumping
 const DUST = 0.68;     // how much lighter regolith makes a stone too far off to show its grain
+const DUST_AIRLESS = 0.12;   // where the dust is dark already: any more and they lie about like salt
 const SETTLED = 700;   // what arrives late, already in sight, takes this many ms to come in
 const AHEAD = 1.5, FURTHEST_AHEAD = 1500;   // seconds of the flight, and metres, that the worker lays stones ahead of the eye
 
@@ -485,7 +486,7 @@ export class RockField {
       // Only this renderer's shader can tell a far stone from a near one.
       this.beyond = Boolean(webgpuPort('rock') && snapshot.paint);
       this.lost = rockCountry.uLost.value = LOST * Math.min(1, 0.4 + 0.6 * this.reach);
-      rockCountry.uDust.value = this.planet.type === 'barren' ? DUST : 0;
+      rockCountry.uDust.value = this.planet.airless ? DUST_AIRLESS : this.planet.type === 'barren' ? DUST : 0;
       if (this.beyond) snapshot.far = { rings: farRings(this.planet.type === 'barren'), assets: [...byId.keys()], split: splitAt(this.reach), lost: this.lost, shore: this.shore };
       worker.postMessage(snapshot);
     } catch {
@@ -613,7 +614,7 @@ export class RockField {
     bedrockColour(this.planet, _up, this.planet.height(_up, 1e4), _colour);
     for (const asset of this.assets) {
       if (!this.tint.has(asset)) this.tint.set(asset, new THREE.Color());
-      stoneTint(asset, _colour, this.tint.get(asset), WASHED);
+      stoneTint(asset, _colour, this.tint.get(asset), this.planet.airless ? 0 : WASHED);   // (nothing has washed those)
     }
   }
 
@@ -771,6 +772,7 @@ export class RockField {
 
   // Hand every rock to the mesh of its level of detail.
   assign(camLocal, alt) {
+    const lighter = this.planet.airless ? DUST_AIRLESS : DUST;
     const grove = groveAt(this.planet);
     this.dirty = false;
     this.assigned.copy(camLocal);
@@ -852,7 +854,7 @@ export class RockField {
           // against sunlit dust. Match the unresolved mineral tint gradually
           // across mesh levels, leaving close-up scan contrast untouched.
           const dust = tier.regolith ? smooth(36, 235, distance / (rock.sight ?? rock.reach)) : 0;
-          _colour.copy(rock.tint).multiplyScalar(rock.shade * (1 + DUST * dust))
+          _colour.copy(rock.tint).multiplyScalar(rock.shade * (1 + lighter * dust))
             .toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
           count++;
