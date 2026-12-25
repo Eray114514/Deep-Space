@@ -401,7 +401,7 @@ struct VOut {
 ${card || morph ? '  @location(7) vMapUv: vec2f,' : ''}
   @location(8) vScatterKeep: vec3f,
   // the roof of the wood over the plant, and the share of its leaves' light this side of a leaf sees
-  @location(9) vWood: vec2f,${band ? BAND_VARYINGS_WGSL : hand ? HAND_VARYINGS_WGSL : ''}
+  @location(9) vWood: ${patchWind && !band ? 'vec3f' : 'vec2f'},${band ? BAND_VARYINGS_WGSL : hand ? HAND_VARYINGS_WGSL : ''}
 }
 
 ${sprig ? LEAF_TABLE_WGSL + /* wgsl */`
@@ -473,8 +473,8 @@ ${patchWind ? '  transformedNormal = normalize(transformedNormal) + grassLie(fad
   out.vNormal = normalize(transformedNormal);
   // (planted by the GPU, a tuft brings the roof along: vegetation-cull-wgsl.js)
   let up = normalize(object.normalMatrix * instanceMatrix[1].xyz);
-  out.vWood = vec2f(${patchWind ? 'grassRoof(fade)' : 'woodRoofAt(instanceMatrix[3].xyz - U.uScatterCam, U.uWoodStand.w)'},
-    leafGlowToward(dot(out.vNormal, up), dot(up, lights.directionalLights[0].direction), dot(out.vNormal, lights.directionalLights[0].direction)));
+  out.vWood = ${patchWind ? 'vec3f' : 'vec2f'}(${patchWind ? 'grassRoof(fade)' : 'woodRoofAt(instanceMatrix[3].xyz - U.uScatterCam, U.uWoodStand.w)'},
+    leafGlowToward(dot(out.vNormal, up), dot(up, lights.directionalLights[0].direction), dot(out.vNormal, lights.directionalLights[0].direction))${patchWind ? ',\n    position.y * length(placed[1].xyz)' : ''});
   var transformed = ${fern ? 'frond.p' : 'vec3f(position)'};
   out.vFoliageTip = clamp(transformed.y * 2.2, 0.0, 1.0);
 ${!card ? `  // A low runner can emerge into the sun only a few cm above
@@ -584,7 +584,14 @@ ${card ? `  ${sprig ? 'var' : 'let'} sampledDiffuseColor = ${sprig ? 'sprigTexel
   let petal = smoothstep(0.24, 0.40, min(sampledDiffuseColor.r, min(sampledDiffuseColor.g, 1.12 * sampledDiffuseColor.b)));
   diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, 0.70 * pow(max(sampledDiffuseColor.g, 0.50) / 0.66, 2.1), petal), diffuseColor.a);`}` : ''}
   diffuseColor *= in.vColor;${band ? BAND_COLOUR_WGSL : ''}
-${morph ? `  // Evaluate fine venation only while resolvable. Measure the footprint
+${patchWind && !band && !hand ? `  // (vWood.z: metres over the ground. The last of a blade stands in it, no two pixels to the same depth,
+  // and over a few fingers it goes from earth and dead sheath into the leaf)
+  if (in.vWood.z < 0.075 && in.vFogDepth < 14.0) {
+    let close = 1.0 - smoothstep(7.0, 14.0, in.vFogDepth); if (in.vWood.z < 0.014 * close * scatterGrain(floor(in.position.xy) + vec2f(5.0, 29.0))) { discard; }
+    let bury = close * (1.0 - smoothstep(0.004, 0.075, in.vWood.z)); let light = dot(diffuseColor.rgb, vec3f(0.2126, 0.7152, 0.0722));
+    diffuseColor = vec4f(mix(diffuseColor.rgb, vec3f(1.42, 1.02, 0.55) * (light * (1.0 + 2.0 * bury)), 0.85 * bury), diffuseColor.a);
+  }
+` : ''}${morph ? `  // Evaluate fine venation only while resolvable. Measure the footprint
   // before branching so derivatives stay uniform at the leaf silhouette.
   let uv = in.vMapUv;
   let footprint = fwidth(uv);

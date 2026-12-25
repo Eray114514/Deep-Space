@@ -211,8 +211,8 @@ fn sandLaid(spot: SandSpot) -> Sand {
     let dark = step(0.945, who.z); let amber = step(0.62, who.w) * (1.0 - dark); grain = mix(1.0, mix(0.72 + 0.60 * who.z, 0.34, dark) * (1.12 - 0.75 * close), speck);
     hue = mix(vec3f(1.0), mix(vec3f(1.0), vec3f(1.08, 0.97, 0.80), amber), speck); slope += sandTurned(off_, vec2i(7, 4), 0u) * (0.34 * SAND_TILE / 8.06 * speck * coarse * mix(0.25, 1.0, dry));
   }
-  let s0 = sandShows(0.0062, foot); let s1 = sandShows(0.013, foot); let s2 = sandShows(0.047, foot); grain *= 1.0 + 0.10 * pace.z; var bits = 0.0;
-  if (s0 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(7, 4), 6u), 55u); slope += sandTurned(m.xy, vec2i(7, 4), 6u) * (0.00019 * s0 * coarse * mix(0.2, 1.0, dry)); grain *= 1.0 + 0.30 * m.z * s0; }
+  let s0 = sandShows(0.0046, foot); let s1 = sandShows(0.013, foot); let s2 = sandShows(0.047, foot); grain *= 1.0 + 0.10 * pace.z; var bits = 0.0;
+  if (s0 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(7, 4), 6u), 55u); slope += sandTurned(m.xy, vec2i(7, 4), 6u) * (0.00019 * s0 * coarse * mix(0.2, 1.0, dry)); grain *= 1.0 + 0.18 * m.z * s0; }
   if (s1 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(5, 3), 5u), 52u); slope += sandTurned(m.xy, vec2i(5, 3), 5u) * (0.00055 * s1 * coarse * mix(0.15, 1.0, dry)); grain *= 1.0 + 0.08 * m.z * s1; bits += m.z * s1; }
   if (s2 > 0.0) { let m = sandWaves(sandCell(seen, tile, vec2i(4, 5), 3u), 53u); slope += sandTurned(m.xy, vec2i(4, 5), 3u) * (0.0018 * s2 * mix(0.12, 1.0, dry) * (1.0 - 0.7 * saturate(rippleHigh * 140.0))); grain *= 1.0 + 0.06 * m.z * s2; bits += 0.35 * m.z * s2; }
   // ---- every tide leaves a line of what it carried, in bows that meet in points towards the sea,
@@ -225,7 +225,7 @@ fn sandLaid(spot: SandSpot) -> Sand {
       let own = f32(i); let level = 0.36 + 0.33 * own; let f = q - level - 0.62 * abs(n) + 0.03 * lump.z; let d = abs(f) / max(length(onto + 0.62 * sign(n) * dn), 0.08); let wide = (0.055 + 0.040 * own) * (1.0 + 1.5 * lump.z); let w2 = wide * wide + 0.30 * long * long;
       let whole = smoothstep(-0.22, 0.26, lump.z + pace.z * select(1.0, -1.0, i == 1) + 0.10 * own); line += exp(-d * d / w2) * (wide / sqrt(w2)) * whole * (0.45 + 0.25 * own); strewn += exp(-d * d / 0.045) * whole * (0.25 + 0.38 * own);
     }
-    line *= spot.tide * mix(0.30, smoothstep(0.10, 0.26, bits), s1); strewn *= spot.tide;   // (crumbs of weed and dark grains, not a stroke)
+    line *= spot.tide * 0.26 * saturate(0.7 + 1.6 * bits); strewn *= spot.tide;   // (a faint stain of dark grains: what lies on it is laid piece by piece, below)
     let cut = packed * spot.tide * smoothstep(0.004, 0.02, fallen) * sandShows(0.09, foot) * (1.0 - smoothstep(0.30, 0.60, bent)) * smoothstep(0.0, 0.10, q) * smoothstep(-0.05, 0.3, reach.z + 0.5 * pace.z);
     if (cut > 0.02) {
       let side = vec2f(-spot.down.y, spot.down.x) / max(fallen, 1e-3); let r = sandForks(seen, tile, vec2i(3, 2), 0u, 61u, 1.0, 1.6, sandOnto(side, vec2i(3, 2)) * 7.0);
@@ -249,6 +249,15 @@ fn sandLaid(spot: SandSpot) -> Sand {
       }
     }
   }
+  // crumbs of weed and wood along those lines, a few millimetres each
+  if (strewn > 0.04) {
+    let show = sandShows(0.007, foot) * pressed.y; let m = vec2i(103, -71); let cell = sandCell(seen, tile, m, 0u); let h = sandChance(cell.id, 91u); let size = SAND_TILE / length(vec2f(m));
+    if (show > 0.0 && h.w < 0.62 * strewn * smoothstep(-0.25, 0.25, lump.z + 0.6 * bits)) {
+      let g = sandChance(cell.id, 92u); let turn = 6.2831853 * g.x; let e = vec2f(cos(turn), sin(turn)); let half = size * vec2f(mix(0.12, 0.34, g.y * g.y), mix(0.05, 0.12, g.z)); let d = (cell.f - 0.36 - 0.28 * h.xy) * size;
+      let u = vec2f(dot(d, e), dot(d, vec2f(-e.y, e.x)) + 0.35 * half.y * sin(3.0 * dot(d, e) / half.x + 6.3 * g.w)) / half; let r = length(u); let rim = max(long / half.y, 0.15); let on = (1.0 - smoothstep(1.0 - 0.5 * rim, 1.0 + 0.5 * rim, r)) * show * (1.0 - bit) * min(1.0, 1.6 * half.y / max(long, 1e-5));
+      bitTone = mix(bitTone, mix(vec3f(0.060, 0.043, 0.026), vec3f(0.17, 0.105, 0.05), h.z) * (0.7 + 0.6 * g.w), on / max(on + bit, 1e-3)); bit = max(bit, on); high += 0.4 * half.y * on;
+    }
+  }
   // ---- wet, and how wet: what stands up dries first. Water stands only where the sea still reaches:
   // a sheet of it along the edge, then between the ripples, and further up nowhere
   let damp = smoothstep(0.08, 0.92, packed + 4.0 * packed * dry * (0.55 * reach.z + 0.22 * pace.z + 0.10 * lump.z - 9.0 * high));
@@ -265,7 +274,7 @@ fn sandLaid(spot: SandSpot) -> Sand {
   tone = mix(tone, bitTone * mix(1.0, 0.8, damp), bit);
   // a hollow sees less of the sky
   out.sky = 1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.42, crest)) * smoothstep(0.0015, 0.007, high_) - 0.40 * hollow - 0.14 * heaped - 0.30 * saturate(0.8 * lost);
-  slope *= 1.0 - film; let rough = mix(mix(0.92, mix(0.40, 0.31, 1.0 - smoothstep(0.1, 0.5, bent)), damp * damp), 0.05, film); let rest = lost * (1.0 - film) * mix(1.0, 0.35, damp);
+  slope *= 1.0 - film; let rough = mix(mix(0.92, mix(0.66, 0.44, 1.0 - smoothstep(0.02, 0.38, bent)), damp * damp), 0.09, film); let rest = lost * (1.0 - film) * mix(1.0, 0.35, damp);
   out.colour = tone; out.rough = sqrt(sqrt(min(rough * rough * rough * rough + 2.0 * rest, 1.0))); out.slope = slope; out.sun = mix(sunny, 1.0, film); out.film = film; out.high = high;
   return out;
 }
