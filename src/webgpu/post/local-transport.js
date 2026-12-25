@@ -1,7 +1,8 @@
-import { Matrix4, Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 import { estimateShader, denoiseShader, compositeShader } from './local-transport-wgsl.js';
 import { ReflectionDepth } from './reflection-depth.js';
 import { reflectionWGSL } from './reflection-wgsl.js';
+import { woodCharts } from '../../vegetation/understorey-light.js';
 
 const diffuseShader = estimateShader();
 const combinedShader = estimateShader(reflectionWGSL);
@@ -13,10 +14,12 @@ export class LocalTransport {
   constructor(pass) {
     this.pass = pass;
     this.layers = new Map();
-    this.data = new Float32Array(68);
+    this.data = new Float32Array(80);
     this.previousView = new Matrix4();
     this.originShift = new Matrix4();
     this.up = new Vector3();
+    this.axis = new Vector3();
+    this.turn = new Quaternion();
     this.depthPyramid = new ReflectionDepth();
   }
 
@@ -58,6 +61,17 @@ export class LocalTransport {
     data.set([previous.jitterPixels.x-current.jitterPixels.x,previous.jitterPixels.y-current.jitterPixels.y,Number(valid),0],60);
     const reflect=pass.reflections && pass.debug!=='diffuse';
     data.set([pass.diffuse && pass.debug!=='reflection' ? 0.70 : 0,Number(reflect),pass.traceSteps,0],64);
+    const { uWoodStandU, uWoodStandV, uWoodStand, woodStand }=woodCharts.world;
+    this.turn.setFromRotationMatrix(camera.matrixWorldInverse);
+    for (const [i,{ value }] of [uWoodStandU,uWoodStandV].entries()) {
+      const { x, y, z }=this.axis.copy(value).applyQuaternion(this.turn);
+      data.set([x,y,z,value.w],68+4*i);
+    }
+    // (over the crowns nothing is near enough to be lit here but the ship)
+    const among=Math.min(1,Math.max(0,(130-(woodCharts.height ?? 1e4))/70));
+    data.set([uWoodStand.value.x,uWoodStand.value.y,among,0],76);
+    const stands=(uWoodStand.value.x>0 && world.gpuTexture(woodStand.value,true)) || (this.blank ??= gpu.createTexture({
+      label:'no stands',format:'r8unorm',size:[1,1],usage:GPUTextureUsage.TEXTURE_BINDING}));
     gpu.queue.writeBuffer(this.uniforms,0,data);
     const color=world.gpuTexture(target.texture), depthImage=world.gpuTexture(target.depthTexture);
     const depth=depthImage.createView();
@@ -68,6 +82,7 @@ export class LocalTransport {
     const resources=[constants,color.createView(),depth,inputs.drawViews[4],inputs.views[3],composition,reaction];
     if (reflect) resources.push(this.depthPyramid.build(pass,encoder,depthImage,color,reaction,composition),inputs.drawViews[5],
       this.depthPyramid.cone,this.depthPyramid.sampler);
+    resources.push(stands.createView());
     pass.draw(encoder,pass.pipeline(reflect?'local diffuse and reflection':'local diffuse gather',
       reflect?combinedShader:diffuseShader,['rgba16float','rgba8unorm']),resources,
       [view.raw.createView(),view.guide[index].createView()]);
@@ -110,6 +125,8 @@ export class LocalTransport {
   dispose() {
     this.uniforms?.destroy();
     this.uniforms=null;
+    this.blank?.destroy();
+    this.blank=null;
     this.depthPyramid.dispose();
     for (const view of this.layers.values()) this.release(view);
     this.layers.clear();

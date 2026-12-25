@@ -16,6 +16,7 @@ try {
     const {IndirectLight}=await import('/src/webgpu/post/indirect-light.js');
     const {surfaceCodec}=await import('/src/webgpu/world/lighting-surface.js');
     const {TemporalInputs}=await import('/src/webgpu/world/temporal-inputs.js');
+    const {woodCharts}=await import('/src/vegetation/understorey-light.js');
     const renderer=new T.WebGPURenderer({reversedDepthBuffer:true});
     await renderer.init();
     const gpu=renderer.backend.device;
@@ -24,7 +25,7 @@ try {
     renderer._updateCamera(camera);camera.updateProjectionMatrix();camera.updateMatrixWorld();
     const target=new T.RenderTarget(97,95,{type:T.HalfFloatType,depthTexture:new T.DepthTexture(97,95,T.FloatType)});
     renderer.setRenderTarget(target);renderer.clear();
-    const world={gpuTexture:t=>renderer.backend.get(t).texture};
+    const world={gpuTexture:t=>t.onGpu ?? renderer.backend.get(t).texture};
     const light=new IndirectLight(renderer,{diffuse:true,reflections:true});
     light.mainCamera=camera;light.fade=1;
     light.lightingFrame={worldUp:new T.Vector3(0,1,0),groundBounce:new T.Color().setRGB(0,0.18,0)};
@@ -105,14 +106,26 @@ try {
     // Water keeps the light it mirrors, and in alpha, over one, how sure that is.
     const water=await sample(2,0,false,true,0.17,0.90,3,[0,0],1/255);
     const still=await sample(2,0,false,true,0.17,-0.90,3,[0,0],1/255);
+    // Under a closed roof the ground has little light to throw back; from high over it, or in the open, all of it.
+    const chart=gpu.createTexture({format:'r8unorm',size:[1,1],usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+    gpu.queue.writeTexture({texture:chart},new Uint8Array([255]),{},[1,1]);
+    const {world:wood}=woodCharts;
+    wood.uWoodStandU.value.set(0,0,0,0.5);wood.uWoodStandV.value.set(0,0,0,0.5);
+    wood.uWoodStand.value.set(1,0,0,0);wood.woodStand.value={onGpu:chart};
+    woodCharts.height=2;const roofed=await sample(0,0,false);
+    woodCharts.height=400;const above=await sample(0,0,false);
+    wood.uWoodStand.value.set(0,0,0,0);
     const validation=(await gpu.popErrorScope())?.message;
-    return {bounce,masked,cut,glossy,matte,miss,revealed,changedNormal,rolled,excluded,water,still,validation};
+    return {bounce,masked,cut,glossy,matte,miss,revealed,changedNormal,rolled,excluded,water,still,roofed,above,validation};
   });
   console.log(result);
   assert.ifError(result.validation);
   assert.ok(result.bounce.red>0.015 && result.bounce.green>0.005 && result.bounce.blue===0);
   assert.equal(result.masked.red,0);
   assert.equal(result.cut.red,0);
+  const kept=result.roofed.green/result.cut.green;
+  assert.ok(kept>0.10 && kept<0.25, `a closed roof leaves ${kept} of the light off the ground`);
+  assert.equal(result.above.green,result.cut.green);
   assert.equal(result.revealed.red,0);
   assert.equal(result.changedNormal.red,0);
   assert.ok(result.rolled.red>0.002 && result.rolled.red<=0.004, 'retain only clamped light on a camera roll');

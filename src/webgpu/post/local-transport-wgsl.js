@@ -1,10 +1,14 @@
 import { surfaceCodec } from '../world/lighting-surface.js';
 import { mirrorCodecWGSL } from './reflection-wgsl.js';
+import { WOOD_LIGHT_WGSL } from '../../vegetation/understorey-light.js';
 
 const params = /* wgsl */`
 struct Params {
   projection: mat4x4f, inverse: mat4x4f, priorView: mat4x4f,
   ground: vec4f, up: vec4f, sampling: vec4f, history: vec4f, options: vec4f,
+  // the chart of the stands (understorey-light.js), its axes in the view: where across it a place lies;
+  // x how far it has come in, y one over its reach, z how far the eye is down among the trees
+  woodU: vec4f, woodV: vec4f, wood: vec4f,
 }
 @group(0) @binding(0) var<uniform> u: Params;
 fn positionAt(uv: vec2f, z: f32) -> vec3f {
@@ -48,6 +52,24 @@ const inputs = /* wgsl */`
 @group(0) @binding(4) var tag: texture_2d<f32>;
 @group(0) @binding(5) var donorComposition: texture_2d<f32>;
 @group(0) @binding(6) var donorReaction: texture_2d<f32>;
+${WOOD_LIGHT_WGSL}
+// What a closed roof leaves of the light the open ground throws back. The ground
+// in there lies in the shade: taken for a meadow in the sun, it lit every trunk
+// and twig from below in one flat tan.
+const ROOFED=0.84;
+fn groundLeft(p: vec3f) -> f32 {
+  let there=u.wood.x*u.wood.z;
+  if (there<=0.0) { return 1.0; }
+  let at=vec2f(dot(u.woodU,vec4f(p,1)),dot(u.woodV,vec4f(p,1)));
+  let known=there*(1.0-smoothstep(0.80,0.98,length(at-0.5)*u.wood.y));
+  if (known<=0.0) { return 1.0; }
+  let size=vec2i(textureDimensions(stands));
+  let tap=at*vec2f(size)-0.5; let f=fract(tap); let o=vec2i(floor(tap));
+  let row=array<f32,2>(
+    mix(textureLoad(stands,clamp(o,vec2i(0),size-1),0).r,textureLoad(stands,clamp(o+vec2i(1,0),vec2i(0),size-1),0).r,f.x),
+    mix(textureLoad(stands,clamp(o+vec2i(0,1),vec2i(0),size-1),0).r,textureLoad(stands,clamp(o+vec2i(1,1),vec2i(0),size-1),0).r,f.x));
+  return 1.0-ROOFED*known*standRoof(mix(row[0],row[1],f.y));
+}
 struct Estimate { @location(0) light: vec4f, @location(1) guide: vec4f }
 fn donorStability(pixel: vec2i) -> f32 {
   return 1.0 - max(textureLoad(donorComposition, pixel, 0).x, textureLoad(donorReaction, pixel, 0).x);
@@ -56,7 +78,7 @@ fn gatherDiffuse(p: vec3f, n: vec3f, uv: vec2f, dims: vec2f, albedo: vec3f) -> v
   // Keep the planet's diffuse return when a donor moves out of view. A
   // visible surface replaces the incident radiance along its own direction.
   // Isolated foreground layers also see the exterior through openings.
-  let ground=u.ground.rgb*u.ground.a;
+  let ground=u.ground.rgb*(u.ground.a*groundLeft(p));
   let backdrop=ground*(0.5-0.5*dot(n,u.up.xyz));
   var flux=backdrop;
   let taps=u32(u.sampling.y);
@@ -112,6 +134,7 @@ fn gatherDiffuse(p: vec3f, n: vec3f, uv: vec2f, dims: vec2f, albedo: vec3f) -> v
 
 export function estimateShader(reflection = '') {
   return surfaceCodec+params+inputs+reflection+ /* wgsl */`
+@group(0) @binding(${reflection ? 11 : 7}) var stands: texture_2d<f32>;
 @fragment fn fs(@builtin(position) pixel: vec4f) -> Estimate {
   let dims=vec2f(textureDimensions(depth));
   let xy=min(vec2i(pixel.xy*u.sampling.x),vec2i(dims)-1);
