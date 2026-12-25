@@ -66,16 +66,19 @@ import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/d
 
 const NEAR_LAYERS = NEAR_SCANS.length;
 
-// Ripples of a light wind, each three quarters as long as the one before: the
-// wave vector on the scan chart (radians a metre, whole turns in the 1024 tiles
-// after which that begins again), radians a second, and how high each is: their
-// slopes make 1 together, the shortest the least of it. (No two that follow one
-// another come from the same side, nor do many from any two sides: those would
-// cross like the threads of a cloth.)
-const WIND_WAVES = Array.from({ length: 12 }, (_, i) => {
-  const k = 2 * Math.PI / (0.64 * 0.73 ** i), turn = 0.7 + 1.25 * (2 * ((0.618034 * i + 0.2) % 1) - 1), whole = 2 * Math.PI * SCAN_SCALES[0] / 1024, steep = 0.73 ** (0.25 * i);
-  return [Math.round(k * Math.cos(turn) / whole) * whole, Math.round(k * Math.sin(turn) / whole) * whole, Math.sqrt(9.81 * k + 7.3e-5 * k ** 3), steep * Math.sqrt(2 * (1 - 0.73 ** 0.5) / (1 - 0.73 ** 6)) / k];
+// Ripples of a light wind, each four fifths as long as the one before: the wave
+// vector on the scan chart (radians a metre, whole turns in the 1024 tiles after
+// which that begins again), radians a second, and how high each is: their slopes
+// make 1 together, the shortest the least of it. (No two that follow one another
+// come from the same side, nor do many from any two sides: those would cross like
+// the threads of a cloth.)
+const RIPPLES = 16, SHORTER = 0.80, CHART = 1024 / SCAN_SCALES[0];
+const WIND_WAVES = Array.from({ length: RIPPLES }, (_, i) => {
+  const k = 2 * Math.PI / (0.95 * SHORTER ** i), turn = 0.7 + 1.7 * (2 * ((0.618034 * i + 0.2) % 1) - 1), whole = 2 * Math.PI / CHART, steep = SHORTER ** (0.25 * i);
+  return [Math.round(k * Math.cos(turn) / whole) * whole, Math.round(k * Math.sin(turn) / whole) * whole, Math.sqrt(9.81 * k + 7.3e-5 * k ** 3), steep * Math.sqrt(2 * (1 - SHORTER ** 0.5) / (1 - SHORTER ** (RIPPLES / 2))) / k];
 });
+// They come in groups two lengths wide: how many of those lie side by side on the chart
+const RIPPLE_GROUPS = Array.from({ length: RIPPLES / 4 }, (_, i) => Math.round(CHART / (2.0 * 0.95 * SHORTER ** (4 * i + 1.5))));
 
 // Material uniform block U, in declaration order (only what the program reads).
 export const TERRAIN_LAYOUT = [
@@ -924,12 +927,23 @@ fn whiteWater(at: vec2f, trail: vec2f, run: vec2f, whole: f32, deep: f32, shaken
 // gSwell: the slope without those that are shorter than a hand.
 const WIND_WAVES = array<vec4f, ${WIND_WAVES.length}>(${WIND_WAVES.map((w) => `vec4f(${w.map((v) => v.toFixed(5)).join(', ')})`).join(', ')});
 var<private> gSwell: vec2f;
+const RIPPLE_GROUPS = array<f32, ${RIPPLE_GROUPS.length}>(${RIPPLE_GROUPS.map((n) => n.toFixed(1)).join(', ')});
+fn rippleDice(cell: vec2f, round_: f32, salt: f32) -> vec4f {
+  let c = cell - round_ * floor(cell / round_); var p = fract(vec4f(c.x, c.y, salt, c.x + 19.7) * vec4f(0.1031, 0.1030, 0.0973, 0.1099));
+  p += dot(p, p.wzxy + 33.33); return fract((p.xxyz + p.yzzw) * p.zywx);
+}
+fn rippleGroups(at: vec2f, i: i32) -> vec4f {
+  let round_ = RIPPLE_GROUPS[i]; let p = at * (round_ * ${(1 / CHART).toFixed(9)}); let cell = floor(p); let f = p - cell; let w = f * f * (3.0 - 2.0 * f); let salt = 3.7 + 11.3 * f32(i);
+  return mix(mix(rippleDice(cell, round_, salt), rippleDice(cell + vec2f(1.0, 0.0), round_, salt), w.x), mix(rippleDice(cell + vec2f(0.0, 1.0), round_, salt), rippleDice(cell + vec2f(1.0, 1.0), round_, salt), w.x), w.y);
+}
 fn windRipples(at: vec2f, px: vec2f, py: vec2f, time: f32, deep: f32) -> vec4f {
-  var slope = vec2f(0.0); var drawn = 0.0; var lens = 0.0; gSwell = vec2f(0.0);
+  var slope = vec2f(0.0); var drawn = 0.0; var lens = 0.0; gSwell = vec2f(0.0); var group = vec4f(0.5);
   for (var i = 0; i < ${WIND_WAVES.length}; i++) {
-    let w = WIND_WAVES[i]; let a = dot(w.xy, px); let b = dot(w.xy, py); let k = 1.0 - smoothstep(0.5, 2.2, sqrt(a * a + b * b)); if (k <= 0.0) { continue; }
-    let turn = dot(w.xy, at) - w.z * time; let c = cos(turn); let s = sin(turn); let short = length(w.xy); let steep = short * w.w;
-    slope += w.xy * (w.w * k * c * (1.0 + 0.55 * s)); if (i < 6) { gSwell = slope; } drawn += 0.5 * k * k * steep * steep; lens += short * steep * k * (0.55 * (c * c - s * s) - s) * exp(-0.05 * short * deep);
+    let w = WIND_WAVES[i]; let a = dot(w.xy, px); let b = dot(w.xy, py); let k = 1.0 - smoothstep(0.5, 2.2, sqrt(a * a + b * b));
+    let j = i % 4; if (j == 0) { if (k <= 0.0 && i > 3) { break; } group = rippleGroups(at, i / 4); } if (k <= 0.0) { continue; }
+    let high = 0.33 + 1.45 * smoothstep(0.2, 0.85, group[j]);
+    let turn = dot(w.xy, at) - w.z * time + 6.9 * (group[(j + 1) % 4] - 0.5); let c = cos(turn); let s = sin(turn); let short = length(w.xy); let steep = short * w.w;
+    slope += w.xy * (w.w * k * high * c * (1.0 + 0.55 * s)); if (i < 9) { gSwell = slope; } drawn += 0.5 * k * k * steep * steep; lens += short * steep * k * high * (0.55 * (c * c - s * s) - s) * exp(-0.05 * short * deep);
   }
   return vec4f(slope, 1.0 - drawn, 0.25 * deep * lens);
 }
@@ -1079,7 +1093,7 @@ fn streamSurface(ground: GroundSample, plot: vec3f, span: f32, px: vec3f, py: ve
   let open = smoothstep(8.0, 90.0, -ground.river); // (over wide water the wind has its way)
   // (nor does it get at the water of a marsh)
   let sheltered = 1.0 - 0.72 * ground.marsh * (1.0 - smoothstep(0.0, 6.0, -ground.river)); let swell = ((0.28 + 0.30 * open) * stirred + 1.25 * riffle) * sheltered; var ripple = (a.xy * (0.044 + 0.040 * smoothstep(12.0, 40.0, off) * (1.0 - smoothstep(250.0, 500.0, low))) * (1.0 - 0.45 * smoothstep(300.0, 700.0, low)) * coarse + b.xy * 0.056 * fine) * swell; var sway = ripple;
-  let breeze = ((0.030 + 0.022 * open) * stirred + 0.075 * riffle) * sheltered; let whole = ((0.021 + 0.014 * open) * stirred + 0.13 * riffle) * sheltered * (1.0 - 0.45 * coarse - 0.3 * fine);
+  let breeze = ((0.044 + 0.028 * open) * stirred + 0.080 * riffle) * sheltered; let whole = ((0.021 + 0.014 * open) * stirred + 0.13 * riffle) * sheltered * (1.0 - 0.45 * coarse - 0.3 * fine);
   var left = 1.0; var net = 1.0; let close = 1.0 - smoothstep(50.0, 140.0, off);
   if (close > 0.0) {
     // (no crest is long: what lies under them shifts them this way and that)
@@ -1149,7 +1163,9 @@ fn lightOnLand(light: IncidentLight, position: vec3f, normal: vec3f, toEye: vec3
 fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   let up = normalize(vLocalPos); let here = terrainDetailPosition(); let q = reflect(normalize(here), U.uTerrainViewToLocal * n); let rise = max(dot(q, up), 0.015);
   let level = normalize(q - up * dot(q, up)); let ray = normalize(level * sqrt(max(1.0 - rise * rise, 1e-4)) + up * rise); let climb = rise / sqrt(max(1.0 - rise * rise, 1e-4));
-  var sky = clearSky(max(length(vLocalPos) - U.air_uGroundR, 0.0), up, ray, 1.0); sky = mix(sky, dome, 0.35); gSkyOver = sky;
+  var sky = clearSky(max(length(vLocalPos) - U.air_uGroundR, 0.0), up, ray, 1.0); sky = mix(sky, dome, 0.35);
+  // (under a sky shut by cloud there is no blue to mirror, whatever way one looks)
+  sky = mix(sky, lights.deckLight.rgb * (0.271 * mix(0.80, 1.20, rise)), smoothstep(0.55, 0.95, lights.deckLight.a / 0.85)); gSkyOver = sky;
   // Crowns, uneven along the top, on ground that climbs away from the river.
   // Ripples too fine to be drawn send the sight a little higher and lower.
   var open = 1.0; var reach = 4.0; var under = 0.0; let uneven = 7.0 * (terrainField(level * 11.0 + 31.0) - 0.5) + 5.0 * (terrainField(level * 27.0 + 7.0) - 0.5);
@@ -1330,6 +1346,13 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
 //#land
     // (further than that from the sea it only tells land from water)
     if (abs(ground.height) < 58.0 || ground.height * (hgt - U.uT0) < 0.0) { hgt = mix(hgt, U.uT0 + ground.height, groundK); }
+    // (Under a steep shore the rock goes on down. As the floor of the sea it would be sand
+    // to the very waterline, and every wave that draws back would bare a rim of it.)
+    let sunk = U.uT0 - hgt;
+    if (U.uHasSea > 0.5 && sunk >= 0.0 && sunk < 5.0) {
+      let stands = max(1.0 - slope, 0.05);
+      if (sqrt(max(1.0 - stands * stands, 0.0)) / stands > 0.24 + 0.05 * sunk + 0.16 * terrainField(vLocalPos * 0.31)) { hgt = U.uT0 + 0.02; }
+    }
 //#old
     let coastFar = smoothstep(260000.0, 900000.0, viewDist) * U.uHasSea;
     let shoreBand = 1.0 - smoothstep(0.0, U.uTSpan * 0.03, abs(hgt - U.uT0));
@@ -1939,18 +1962,21 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       diffuseColor.rgb, vMat.z), diffuseColor.a);
 
     // ---- micro grain, biome-styled (gated by resolved camera distance)
-    if (U.uHasSea > 0.5 && hgt >= U.uT0 && hgt - U.uT0 < 3.6 && viewDist < 4500.0) {
+    if (U.uHasSea > 0.5 && hgt >= U.uT0 && hgt - U.uT0 < 13.0 && viewDist < 16000.0) {
       let shoreDrift = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[3], 1)
         + triDetail(terrainDetailPosition(), w, U.uTerrainDomains[4], 0) - 1.0;
-      let wetReach = 2.4 + shoreDrift * 1.1;
+      // Up a steep shore the waves are thrown, and it is dark as far as they reach:
+      // black where weed and lichen keep it wet, and paler on to where salt dries.
+      let stand = dot(normalize(vLocalNrm), normalize(vLocalPos)); let crag_ = smoothstep(0.24, 0.55, sqrt(max(1.0 - stand * stand, 0.0)));
+      let wetReach = mix(2.4 + shoreDrift * 1.1, 7.0 + shoreDrift * 7.0, crag_);
       gShoreWet = (1.0 - smoothstep(0.2, wetReach, hgt - U.uT0))
-        * (1.0 - smoothstep(2800.0, 4500.0, viewDist));
+        * (1.0 - smoothstep(mix(2800.0, 9000.0, crag_), mix(4500.0, 16000.0, crag_), viewDist));
 //#land
-      let shoreLean = dot(normalize(vLocalNrm), normalize(vLocalPos)); if (U.uExtraMode != 2.0) { gShoreWet *= 1.0 - shoreDrained(hgt - U.uT0, sqrt(max(1.0 - shoreLean * shoreLean, 0.0))); }
+      let shoreLean = dot(normalize(vLocalNrm), normalize(vLocalPos)); if (U.uExtraMode != 2.0) { gShoreWet *= 1.0 - (1.0 - crag_) * shoreDrained(hgt - U.uT0, sqrt(max(1.0 - shoreLean * shoreLean, 0.0))); }
 //#old
 //#end
       diffuseColor = vec4f(mix(diffuseColor.rgb,
-        diffuseColor.rgb * vec3f(0.56, 0.65, 0.69), gShoreWet * 0.80), diffuseColor.a);
+        diffuseColor.rgb * mix(vec3f(0.56, 0.65, 0.69), vec3f(0.30, 0.31, 0.31), crag_ * smoothstep(0.35, 0.8, gShoreWet)), gShoreWet * 0.80), diffuseColor.a);
     }
     // ---- submerged seabed optics
     if (U.uHasSea > 0.5 && U.uSeaCausticK > 0.001 && hgt < U.uT0 && viewDist < 6500.0) {
