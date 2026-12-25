@@ -10,5 +10,6 @@ export const LOOK = {
   air: on('air'),           // the haze in front of far land is whiter than the sky (atmosphere-wgsl.js)
   mist: on('mist'),         // mist in the hollows and light in the air near by (ground-mist-pass.js)
   veil: on('veil'),         // all light spreads a little in the lens, in place of a bloom of what is over a threshold (glare-pass.js)
+  sea: on('sea'),           // the waves of the wind, computed and with a shape of their own (sea-waves.js)
   penumbra: on('penumbra'), // shadows widen with the height of what casts them (three-chunks-wgsl.js)
 };

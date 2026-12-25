@@ -59,12 +59,15 @@ export function temporalShader(source, vertex, transparent, streams = 0, attribu
     extra.push('@group(3) @binding(4) var<storage, read> previousBones: array<mat4x4f>;');
     replacements.set('bones', 'previousBones');
   }
+  // (what goes with the eye has no earlier place: fooNow() reads this frame's
+  // uniforms in the earlier pose too, and says where it stands now)
   function clone(name) {
     if (cloned.has(name)) return;
     cloned.add(name);
     const f = funcs.get(name);
     const body = f.body.replace(/\b(\w+)\b/g, (word, _, index, text) => {
       if (funcs.has(word) && /^\s*\(/.test(text.slice(index + word.length))) {
+        if (word.endsWith('Now')) return word;
         clone(word);
         return 'prior_' + word;
       }
