@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
 import { TreePrefetch } from './tree-prefetch.js';
 import { SCRUB_CELL, SCRUB_LANES, growsScrub, scrubDeep, scrubKindOf, scrubSize } from './scrub-country.js';
-import { entryFor, GROVE_GROWTH, GROVE_SPREAD, individualRoll, treeAge, treeKind, treeSorts, treeStage } from './tree-lanes.js';
+import { crowdAt, entryFor, GROVE_GROWTH, GROVE_SPREAD, individualRoll, treeAge, treeKind, treeSorts, treeStage } from './tree-lanes.js';
 import { KINDS } from './tree-country.js';
 import { treeForm } from './tree-form.js';
 export { GROVE_GROWTH, GROVE_SPREAD, treeStage };
@@ -650,7 +650,8 @@ export class SurfaceCells {
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
         const sort=kind===1 ? treeKind(d,base,this.cells[c].seed,lane,stride,grove,seed) : 0;
-        const form=kind===1 ? treeForm(sort,grove ? d[base+19] : 0,sample) : null;
+        const crowd=kind===1 ? crowdAt(words,base,lane,stride,d[base+19]) : 0;
+        const form=kind===1 ? treeForm(sort,crowd,sample) : null;
         const scale=form ? form.width : kind===2 ? scrubSize(scrubKindOf(offset),variation,scrubDeep(offset)) : 0.78+0.14*variation;
         // no grass stands in running water
         if (kind===0 && (d[base+11]*(1-s)+d[base+15]*s)*(1-t)+(d[base+19]*(1-s)+d[base+23]*s)*t<0) continue;
@@ -658,7 +659,7 @@ export class SurfaceCells {
         const width=kind===0 ? scale*sward.width : scale;
         if (excludedRoot(this.boxData,this.boxCount,root,kind===1 ? scale : width*(kind===2 ? 1.1 : 0.75))) continue;
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
-        const species=kind===1 ? entryFor(this.planet.flora?.trees,sort,treeStage(treeAge(sort,this.cells[c].seed,lane,stride,seed),grove ? d[base+19] : 0),individualRoll(sort,sample(11),grove ? d[base+19] : 0)) : 0;
+        const species=kind===1 ? entryFor(this.planet.flora?.trees,sort,treeStage(treeAge(sort,this.cells[c].seed,lane,stride,seed),crowd),individualRoll(sort,sample(11),crowd)) : 0;
         const height=form ? form.height : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
         result.push({id,species,root:root.add(this.origin),up,
           width,height,yaw:sample(6)*2*Math.PI,variation});

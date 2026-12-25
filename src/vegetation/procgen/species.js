@@ -215,6 +215,9 @@ export const STAGES = {
   young: { height: 0.33, width: 0.42, radius: 0.2, bole: -0.12, limbs: 0.62, steeper: 0.78, cards: 0.2, leader: 1, leaf: 0.7, clumps: { n: 0.32, wide: 0.94, top: 0.8 } },
 };
 
+// (half grown and never drawn up by neighbours: broader, and in leaf from low down)
+const HALF_OPEN = { ...STAGES.mid, height: 0.6, width: 0.7, bole: 0, limbs: 0.95, steeper: 1 };
+
 function complete(habit) {
   const h = structuredClone(habit);
   h.limbs = { ...BEND, bare: 0.3, whorl: 0, ...h.limbs };
@@ -227,8 +230,8 @@ function complete(habit) {
 // The habit of a species at a stage of its life; `variant` is which of the individuals
 // a world grows of it (./fate.js): some have stood in the open.
 export function speciesByName(name, stage = 'tall', variant = undefined) {
-  const h = complete(individualOf(openGrown(name, SPECIES[name], stage === 'tall' && grownOpen(variant)), variant));
-  const s = STAGES[stage] || STAGES.tall;
+  const alone = stage !== 'young' && grownOpen(variant), h = complete(individualOf(openGrown(name, SPECIES[name], alone), variant));
+  const s = (stage === 'mid' && alone ? HALF_OPEN : STAGES[stage]) || STAGES.tall;
   h.name = name; h.stage = stage;
   if (s === STAGES.tall || h.shrub) return h;
   const palm = !h.shoots.length && !h.crown;
@@ -248,7 +251,7 @@ export function speciesByName(name, stage = 'tall', variant = undefined) {
   h.width *= s.width;
   // a smaller crown is seen from closer: its sprigs are smaller
   h.leaves.size *= s.leaf;
-  h.bole = Math.min(0.7, Math.max(0.12, h.bole + s.bole));
+  h.bole = Math.min(0.7, Math.max(alone ? 0.07 : 0.12, h.bole + s.bole));
   // a young tree still has its leader: the fork comes with age
   h.trunkTop = h.trunkTop + (1 - h.trunkTop) * s.leader;
   h.limbs.angle = h.limbs.angle.map((a) => a * s.steeper);

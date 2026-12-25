@@ -1,8 +1,10 @@
 // Trees that grow in storeys, as terminalias and many albizias do: a leader, and
-// from it at every storey a few long limbs that come level at once, each with its
-// side branches laid out flat to the left and the right and its leaves on top of
-// them. From overhead the limbs of a storey stand apart like the rays of a star,
-// and the storey under it shows dark between them.
+// from it at every storey a few long limbs. No storey is a plate. Its limbs leave
+// the leader at heights and slopes of their own, climb, come level and sink towards
+// their ends under what they carry; each has side branches to the left and the
+// right, those have twigs, and the leaves stand up from the ends of these in
+// rosettes: so a storey is a shallow, torn umbrella as deep as a man is tall.
+// Between two of them a few short limbs have lived on.
 //
 // `crown.tiers` of a habit:
 //   count   storeys
@@ -11,6 +13,9 @@
 //   every   metres between two of them
 //   wide    how long the longest is, as a share of its limb
 //   lift    how far the sprigs stand up out of the level
+//   arch    how steeply a limb climbs before it comes level, and how far it sinks again
+//   uneven  how far the storeys are from evenly spaced, and their limbs from one length
+//   between short limbs to a gap between two storeys
 import { makeRng } from '../../rng.js';
 import { deadWood, growTrunk } from './crown-grower.js';
 import { fateOf } from './fate.js';
@@ -32,10 +37,10 @@ export function growTiers(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
   };
 
   // ---- the leader and its storeys ----
-  const top = H * 0.96 * fate.tall, first = Math.max(0.5, habit.bole * H * range(0.9, 1.08));
+  const uneven = T.uneven ?? 0.26, [arch, sink_] = T.arch ?? [0, 0], top = H * 0.96 * fate.tall, first = Math.max(0.5, habit.bole * H * range(0.9, 1.08));
   const n = Math.max(2, Math.round(range(T.count[0], T.count[1]) * younger));
   const tiers = Array.from({ length: n }, (_, i) => {
-    const k = i / (n - 1), free = i && i < n - 1 ? signed() * 0.26 / (n - 1) : 0;
+    const k = i / (n - 1), free = i && i < n - 1 ? signed() * uneven / (n - 1) : 0;
     return { k, y: first + (top - first) * (k ** 0.9 + free) };
   });
   push(growTrunk(habit, rng, sink, top, []), 0, -1, 0, -1);
@@ -44,19 +49,23 @@ export function growTiers(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
   // ---- limbs, and what leaves them to either side ----
   const bearers = [];      // { stem, from: the arc its leaves start at }
   let turn = range(0, Math.PI * 2), limbs = 0;
-  for (const { k, y } of tiers) {
+  const gaps = tiers.slice(1).flatMap(({ k, y }, i) => Array.from({ length: Math.round((T.between ?? 0) * range(0.4, 1.6)) }, () => ({ k: k - 0.5 / n, y: tiers[i].y + (y - tiers[i].y) * range(0.25, 0.8), short: range(0.2, 0.46) })));
+  for (const { k, y, short = 1 } of [...tiers, ...gaps]) {
     turn += GOLDEN_ANGLE * 0.5 + signed() * 0.3;
-    const count = Math.max(2, Math.round(range(T.limbs[0], T.limbs[1]) * (1 - 0.3 * k) * (0.6 + 0.4 * younger)));
+    const count = short < 1 ? 1 : Math.max(2, Math.round(range(T.limbs[0], T.limbs[1]) * (1 - 0.3 * k) * (0.6 + 0.4 * younger)));
+    // (a storey that did badly stays small for good)
+    const lean = short * (1 - uneven * 0.7 * rng());
     for (let j = 0; j < count; j++) {
       const at = turn + (j + signed() * 0.24) / count * Math.PI * 2;
-      const length = R * crownProfile(habit.profile, k) * range(0.6, 1.14) * fate.reach(at);
+      const length = R * crownProfile(habit.profile, k) * range(0.6 - 0.24 * Math.min(1, uneven), 1.14 + 0.12 * uneven) * fate.reach(at) * lean;
       if (fate.lost(at) || rng() < 0.07 || length < 0.5) continue;
-      const arc = trunk.arc.findLast((a) => a <= y + sink + signed() * 0.14), from = trunk.at(arc / trunk.length);
+      const arc = trunk.arc.findLast((a) => a <= y + sink + signed() * (0.14 + (T.arch ? 0.12 * (top - first) / n : 0))), from = trunk.at(arc / trunk.length);
       const angle = (L.angle[0] + (L.angle[1] - L.angle[0]) * k + signed() * 7) * Math.PI / 180;
       const pieces = Math.max(4, Math.ceil(length / 0.5)), step = length / pieces, points = [from.point];
+      const climb = arch * range(0.5, 1.5), fall = sink_ * range(0.3, 1.6);
       let heading = at, rise = Math.cos(angle), p = from.point;
       for (let i = 1; i <= pieces; i++) {
-        const t = i / pieces, level = (L.upturn || 0) * Math.max(0, t - 0.5) * 1.6 - (L.droop || 0) * t;
+        const t = i / pieces, level = (L.upturn || 0) * Math.max(0, t - 0.5) * 1.6 - (L.droop || 0) * t + climb * (1 - 1.7 * t) - fall * Math.max(0, t - 0.45) * (1 - 0.8 * Math.max(0, t - 0.82) / 0.18);
         rise += (level - rise) * Math.min(1, 0.55 * step);
         heading += signed() * (C.crook ?? 0.25) * step * 0.5;
         const flat = Math.sqrt(Math.max(0.05, 1 - rise * rise));
@@ -81,7 +90,14 @@ export function growTiers(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
           q = madd(q, d, reach / parts);
           line.push(q);
         }
-        bearers.push({ stem: push(line, 2, limb, joint, limbs), from: 0.12 });
+        const side_ = push(line, 2, limb, joint, limbs);
+        bearers.push({ stem: side_, from: 0.12 });
+        // twigs off it, up more than down: what makes the storey deep
+        if (T.arch) for (let m = 1, twigs = Math.round(reach / 0.95 * range(0.6, 1.5)); m <= twigs; m++) {
+          const branch = stems[side_], at2 = branch.at(Math.min(0.92, (m - 0.4 * rng()) / (twigs + 0.4))), way = norm(add(add(scale(at2.direction, 0.75), scale(across(cross(at2.direction, UP), at2.direction), (m % 2 ? 1 : -1) * range(0.35, 0.95))), scale(UP, range(-0.28, 0.75))));
+          const long = range(0.3, 0.42 + 0.2 * reach), mid = madd(at2.point, way, long * 0.5);
+          bearers.push({ stem: push([at2.point, mid, madd(mid, norm(add(way, [0, 0.22, 0])), long * 0.5)], 3, side_, branch.arc.findLast((a) => a <= (branch.length * Math.min(0.92, m / (twigs + 0.4)))), limbs), from: 0.4 });
+        }
       }
       limbs++;
     }

@@ -7,6 +7,8 @@
 //   skin     the colour of the wood, place by place: no more than a tint, on every level
 //   climber  its leaves lie against the bole; large patches of them are left from afar
 //   ropes    lianas, from a limb to the ground, part of the way, or to another limb
+//   curtain  creepers in full leaf that hang from the ends of the limbs, close beside one
+//            another: what shuts the rim of a wood
 //   ferns    rosettes on the great limbs and here and there on the bole (`fern`: how large
 //            they are, and how light, beside a rainforest's)
 //   beards   grey moss that hangs from the limbs in strands
@@ -40,10 +42,10 @@ export function growDress(plant, habit, { seed, variant = 0 }) {
   };
 
   if (D.climbed?.includes(life)) {
-    const side = rng() * TURN, top = bole * range(0.46, 0.7), vines = 4 + Math.floor(rng() * 2.99);
+    const side = rng() * TURN, top = Math.max(range(2.4, 3.4), bole * range(0.46, 0.7)), vines = 4 + Math.floor(rng() * 2.99);
     for (let v = 0; v < vines; v++) {
       // each vine goes its own way up and stops where it has got to: no edge of the whole is straight
-      const high = v ? top * range(0.34, 0.96) : top, turn = signed() * 0.05, path = [];
+      const high = v ? Math.max(1.6, top * range(0.34, 0.96)) : top, turn = signed() * 0.05, path = [];
       let a = side + (v ? signed() * 1.5 : 0);
       for (let y = -0.3, k = 0; y < high; k++) { path.push({ y, a }); const step = 0.55 + 0.5 * rng(); a += (turn + signed() * 0.13) * step / Math.max(0.4, at(y).radius * 2); y += step; }
       const thick = range(0.014, 0.034), bends = path.filter((_, k) => k % 2 === 0 || k < 3);
@@ -81,6 +83,21 @@ export function growDress(plant, habit, { seed, variant = 0 }) {
       for (let j = 0; j < D.garland; j++) {
         const t = 0.05 + 0.75 * rng() * rng(), i = Math.min(points.length - 2, Math.floor(t * (points.length - 1))), p = lerp3(points[i], points[i + 1], rng()), out = away(rng() * TURN), size = range(0.4, 0.75);
         leaf(dress.garlands, p, norm(add(scale(UP, -0.8), scale(out, range(0.2, 0.8)))), out, size, range(0.7, 1), madd(p, out, -0.5));
+      }
+    }
+  }
+  if (D.curtain) for (let k = 0, n = Math.round(range(D.curtain[0], D.curtain[1]) * (grown ? 1 : 0.5)); k < n; k++) {
+    const from = spot(0.5, 0.98, 0.015); if (!from || from.point[1] < 2.2) continue;
+    // (three to five from one place, each its own length)
+    const run = norm([from.direction[0], 0, from.direction[2]], [1, 0, 0]);
+    for (let v = 0, vines = 3 + Math.floor(rng() * 2.99); v < vines; v++) {
+      const start = madd(from.point, run, signed() * 0.8), long = Math.min(start[1] - 0.3, start[1] * range(0.3, 1.05), 9), phase = rng() * TURN, sway = range(0.05, 0.16), steps = Math.max(4, Math.round(long / 1.1)), points = [];
+      for (let i = 0; i <= steps; i++) { const h = long * i / steps, s = Math.min(1, h * 0.5); points.push([start[0] + sway * s * Math.sin(phase + h * 0.9), start[1] - h, start[2] + sway * s * Math.cos(phase * 1.7 + h * 0.7)]); }
+      dress.ropes.push({ points, radii: points.map(() => 0.011), sides: 3, tone: [0.5, 0.5, 0.34] });
+      for (let j = 0, leaves = Math.round(long * 3.4); j < leaves; j++) {
+        // close together above and ragged below
+        const t = Math.min(0.999, Math.pow((j + rng()) / leaves, 1.25)), i = Math.min(steps - 1, Math.floor(t * steps)), p = lerp3(points[i], points[i + 1], t * steps - i), out = away(rng() * TURN), size = range(0.42, 0.72) * (1 - 0.35 * t);
+        leaf(dress.garlands, p, norm(add(scale(UP, -1), scale(out, range(0.15, 0.6)))), out, size, range(0.72, 1.02), madd(p, out, -0.4));
       }
     }
   }
