@@ -38,7 +38,7 @@ fn cabin(dir: vec3f) -> vec3f {
   let uv = vec2f(atan2(hull.z, hull.x) * 0.15915494 + 0.5, asin(clamp(hull.y, -1.0, 1.0)) * 0.31830989 + 0.5);
   let room = textureSampleLevel(uCabin, uCabinSampler, uv, 4.0).rgb;
   let panel = smoothstep(-0.15, -0.6, hull.y) * smoothstep(0.35, -0.5, hull.z);
-  return (room * 0.6 + vec3f(0.030, 0.085, 0.115) * panel) * U.uCabinLight;
+  return (room * 0.6 + vec3f(0.026, 0.052, 0.064) * panel) * U.uCabinLight;
 }
 
 // eye ray, normal of the pane away from the eye, normal of the water's outer side; spread: of the rays in one pixel
@@ -145,7 +145,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
     // the head is round, the tail runs out behind it
     let behind = q.x < 0.0;
     if (behind) { q.x /= 1.0 + in.form.x; }
-    let width = select(1.0, 1.0 + mix(0.0, 0.62, saturate(in.form.x * 0.8)) * q.x, behind);
+    let width = select(1.0, 1.0 + 0.62 * smoothstep(0.1, 2.6, in.form.x) * q.x, behind);
     
     // no bead on glass is a circle: its edge catches here and there, and its weight hangs low
     let a = atan2(q.y, q.x);
@@ -188,11 +188,12 @@ fn hash3(p: vec2f) -> vec3f {
   let b = a + vec3f(dot(a, a.yxz + 33.33));
   return fract((b.xxy + b.yzz) * b.zyx);
 }
-fn grains(p: vec2f, px: f32, amount: f32) -> vec3f {
+fn grains(at: vec2f, turn: vec2f, px: f32, amount: f32) -> vec3f {
+  let p = vec2f(at.x * turn.x - at.y * turn.y, at.x * turn.y + at.y * turn.x);
   let id = floor(p);
   let h = hash3(id);
-  let r = (0.16 + 0.28 * h.z * h.z) * smoothstep(h.x * 0.9, h.x * 0.9 + 0.15, amount);
-  let q = fract(p) - 0.5 - (h.xy - 0.5) * 0.45;
+  let r = (0.10 + 0.27 * h.z * h.z * h.z) * smoothstep(h.x * 0.9, h.x * 0.9 + 0.15, amount);
+  let q = fract(p) - 0.5 - (hash3(id + 91.7).xy - 0.5) * (1.0 - 2.0 * r);
   let d = length(q) / max(r, 1e-3);
   return vec3f(q / max(r, 1e-3), (1.0 - smoothstep(1.0 - px / max(r, 0.05), 1.0 + px / max(r, 0.05), d)) * step(0.02, r));
 }
@@ -203,8 +204,8 @@ fn fs(in: VOut) -> @location(0) vec4f {
   let px = length(fwidth(p)) * 0.7071;
   let ray = normalize(in.view);
   var pane = normalize(in.normal); pane = select(-pane, pane, dot(pane, ray) > 0.0);
-  let one = grains(p * 210.0, px * 210.0, U.uMist);
-  let two = grains(p * 131.0 + 7.3, px * 131.0, U.uMist * 0.8);
+  let one = grains(p * 235.0, vec2f(0.848, 0.530), px * 235.0, U.uMist);
+  let two = grains(p * 171.0 + 7.3, vec2f(0.342, -0.940), px * 171.0, U.uMist * 0.8);
   let g = select(one, two, two.z > one.z);
   let side = normalize(cross(pane, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
   let up = cross(side, pane);
@@ -213,8 +214,8 @@ fn fs(in: VOut) -> @location(0) vec4f {
   let face = normalize(pane * cos(tilt) + (side * q.x + up * q.y) * sin(tilt));
   let color = lens(ray, pane, face, 0.35);
   // between the beads the glass is dull with what is finer still
-  let haze = 0.20 * U.uMist * smoothstep(0.0, 0.03, in.seal);
-  let bead = g.z * 0.78 * smoothstep(0.0, 0.02, in.seal);
+  let haze = 0.30 * U.uMist * smoothstep(0.0, 0.03, in.seal);
+  let bead = g.z * 0.62 * smoothstep(0.0, 0.02, in.seal);
   let film = outside(normalize(ray + (vec3f(hash3(floor(p * 260.0)).xy, 0.0) - vec3f(0.5, 0.5, 0.0)) * 0.05), 0.05);
   let a = haze + bead * (1.0 - haze);
   return vec4f(film * haze * (1.0 - bead) + color * bead, a);

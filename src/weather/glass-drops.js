@@ -33,10 +33,25 @@ const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 export class GlassDrops {
   // pane: { position, normal, seal, index } in the ship's own metres, seal being the way to the
   // nearest gasket; eye: where the pilot's head is.
-  constructor(pane, eye, seed = 1) {
+  // Laying out the sites takes a tenth of a second: with `later`, call prepare() until it is true.
+  constructor(pane, eye, seed = 1, later = false) {
     this.eye = eye;
     this.seed = seed;
-    this.scatter(pane, mulberry(seed ^ 0x51ce));
+    this.count = 0;
+    this.wet = false;
+    this.running = 0;
+    this.plan = this.scatter(pane, mulberry(seed ^ 0x51ce));
+    if (!later) this.prepare(Infinity);
+  }
+
+  prepare(ms) {
+    if (!this.plan) return true;
+    const start = performance.now();
+    do { if (this.plan.next().done) { this.plan = null; this.fill(); return true; } } while (performance.now() - start < ms);
+    return false;
+  }
+
+  fill() {
     const n = this.count;
     this.radius = new Float32Array(n);
     this.bead = new Float32Array(n * 4);       // place, radius in metres: what is drawn
@@ -73,9 +88,10 @@ export class GlassDrops {
     return u < 1 || v < 1 || u > SIDE - 2 || v > SIDE - 2 ? -1 : v * SIDE + u;
   }
 
-  scatter({ position: P, normal: N, seal: S, index: I }, rand) {
+  * scatter({ position: P, normal: N, seal: S, index: I }, rand) {
     const [ex, ey, ez] = this.eye, places = [], normals = [], scales = [], cells = [], grid = new Map();
     for (let t = 0; t < I.length; t += 3) {
+      if (t % 1500 === 0) yield;
       const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3;
       const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
       const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
@@ -106,6 +122,7 @@ export class GlassDrops {
         grid.get(cell).push(i);
       }
     }
+    yield;
     const n = this.count = scales.length;
     this.home = new Float32Array(places);
     this.normal = new Float32Array(normals);
@@ -302,7 +319,7 @@ export class GlassDrops {
         const thin = 1 + va / 20;
         size = Math.cbrt(Math.max(0, cube(size) - way * 0.05 * size * size / thin));
         if (size > 6.4) size = 6.4;
-        if (R[o + 13] > (calm > 0.4 ? 3.2 : 7 + v * 0.012) || left < 1e-6 && R[o + 13] > 1.5) this.lay(o, S, qx, qy, qz, size, va);
+        if (R[o + 13] > (calm > 0.4 ? 4.6 : 7 + v * 0.012) || left < 1e-6 && R[o + 13] > 1.5) this.lay(o, S, qx, qy, qz, size, va);
         const every = (3.5 + 9 * rand()) * (0.6 + size * 0.28) * (1 + va / 60);
         if (R[o + 8] > every && size > 0.8) {
           R[o + 8] = 0;
@@ -356,7 +373,7 @@ export class GlassDrops {
     }
     for (let k = 0; k < this.running; k++) {
       const b = k * 16, o = n++ * 4, s = R[b + 9], S = this.scale[s], v = len(R[b + 3], R[b + 4], R[b + 5]);
-      const long = v < 1 ? 0 : (Math.min(1.1, v / 60) * R[b + 6] + Math.min(v * 0.011, 34)) * S / v;
+      const long = v < 1 ? 0 : (Math.min(0.7, v / 110) * R[b + 6] + Math.min(v * 0.011, 34)) * S / v;
       place[o] = R[b]; place[o + 1] = R[b + 1]; place[o + 2] = R[b + 2]; place[o + 3] = R[b + 6] * S * (0.42 + 0.58 / (1 + v / 420));
       face[o] = this.normal[s * 3]; face[o + 1] = this.normal[s * 3 + 1]; face[o + 2] = this.normal[s * 3 + 2]; face[o + 3] = R[b + 7] / 100;
       tail[o] = R[b + 3] * long; tail[o + 1] = R[b + 4] * long; tail[o + 2] = R[b + 5] * long; tail[o + 3] = 1;

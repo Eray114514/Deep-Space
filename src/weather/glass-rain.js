@@ -29,13 +29,17 @@ export class GlassRain {
     this.mist = 0;
   }
 
+  // over some frames, so that the first drops do not come with a hitch
   build(ship) {
     const pane = ship.group.getObjectByName('canopy-glazing');
     if (!pane?.geometry.index || !webgpuPort('glass-drops')) return false;
-    this.pane = pane;
     // the seat's place in the pane's own metres
     const { eyeY, eyeZ } = ship.def.dims, seat = [0, eyeY, eyeZ];
-    const drops = this.drops = new GlassDrops(read(pane.geometry), seat, SEED);
+    if (!this.plan) { this.plan = new GlassDrops(read(pane.geometry), seat, SEED, true); return false; }
+    if (!this.plan.prepare(2)) return false;
+    this.pane = pane;
+    const drops = this.drops = this.plan;
+    this.plan = null;
     // The film the pane's own material drew is what these drops replace. Frost and dust stay with it.
     const film = this.film = new THREE.Vector4(), port = pane.material.userData.wgslWorld;
     if (port) port.uniforms.uGlassWet = { value: film };
@@ -100,8 +104,9 @@ export class GlassRain {
     wind.copy(blow).sub(velocity).applyQuaternion(inverse).toArray(weather.air);
     weather.rain = cold ? 0 : rain;
     weather.mist = cold ? 0 : mist;
-    // Out of sight the rain only has to be there again on return: let it stand.
-    if (seen && (drops.wet || wanted) && dt > 0) { drops.advance(dt, weather); this.fresh = true; }
+    // Out of sight it goes on at a quarter of the pace, so that the glass is wet or dry on return.
+    this.turn = seen ? 0 : ((this.turn ?? 0) + 1) % 4;
+    if ((drops.wet || wanted) && dt > 0 && !this.turn) { drops.advance(dt, weather); this.fresh = true; }
     const fast = wind.length();
     this.mist += (weather.mist - this.mist) * (1 - Math.exp(-dt / (weather.mist > this.mist ? 1.6 : 5 / (1 + fast / 60))));
     if (this.mist < 0.004 && !weather.mist) this.mist = 0;
@@ -112,6 +117,7 @@ export class GlassRain {
     this.dew.visible = seen && this.mist > 0;
     if (!this.active) return false;
     for (const mesh of [this.beads, this.movers, this.dew]) mesh.layers.mask = this.pane.layers.mask;
+    this.dew.geometry = this.pane.geometry;   // (the pane may be given finer or coarser pages)
     uniforms.uMist.value = this.mist;
     uniforms.uFast.value = fast;
     uniforms.uPull.value.copy(fall).addScaledVector(wind, fast * 0.004);
