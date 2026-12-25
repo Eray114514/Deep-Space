@@ -235,16 +235,25 @@ fn softGrain(v: vec2f) -> f32 {
     }
     let facing = dot(normal,sun.direction);
     let elevation = saturate(dot(zenith,sun.direction));
-    let bounce = lower*elevation*U.up.w*vec3f(0.65,0.72,0.80);
+    let bounce = (lower+0.12)*elevation*sqrt(saturate(U.up.w))*vec3f(0.72,0.79,0.86);
     light += sun.color*(bounce+shade*(saturate(facing)+transmit*saturate(-facing)));
     // Keratin forward-scatters near the vane edge. Pigment blocks more
     // light along the shaft. Guard the lobe with the same solar visibility.
     let scatter = pow(saturate(-dot(view,sun.direction)),5.0);
     let softness = select(0.002,0.009,feathers);
-    let edge = select(softness,0.016+0.057*fringe,vane);
-    through += vec3f(1.0,0.83,0.64)*edge*sun.color*shade*scatter*(0.21+0.79*saturate(-facing));
+    let edge = select(softness,0.023+0.072*fringe,vane);
+    through += vec3f(1.0,0.83,0.64)*edge*sun.color*shade*scatter*(0.35+0.65*saturate(-facing));
     let h = saturate(dot(normal,normalize(view+sun.direction)));
     specular += shade*sun.color*select(select(0.007*pow(h,14.0),0.066*pow(h,34.0),tag==4.0),0.49*pow(h,360.0),eye);
+  }
+  // Other stars use the point-light path in binary systems. The part
+  // already folded into the shadow light is removed by getPointLightInfo.
+  for (var k=0u;k<lights.numPointLights;k++) {
+    let source = lights.pointLights[k];
+    let other = getPointLightInfo(source,-i.eye);
+    let above = dot(zenith,other.direction);
+    let facing = dot(normal,other.direction);
+    light += other.color*sunsAbove(source,above)*(saturate(facing)+transmit*saturate(-facing));
   }
   if (eye) {
     specular += vec3f(0.23)*exp(-533.0*dot(normal.xy-vec2f(-0.2,0.27),normal.xy-vec2f(-0.2,0.27))) +
