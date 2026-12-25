@@ -67,9 +67,9 @@ const DUSTS = [
 // gives back an eighth of the light, and what is broken fresh hardly another hue.
 // Its brightness is all in `light`.
 const AIRLESS = [
-  { ground: '#6d6862', rock: '#837e77', first: '#66635f', second: '#716e6a' },
-  { ground: '#75675a', rock: '#8a7c6e', first: '#686159', second: '#7a6e63' },
-  { ground: '#666360', rock: '#7d7a76', first: '#605f5d', second: '#6c6b69' },
+  { ground: '#666461', rock: '#7a7875', first: '#615f5d', second: '#6a6968' },
+  { ground: '#6d645b', rock: '#81776d', first: '#635e58', second: '#726a63' },
+  { ground: '#606161', rock: '#767777', first: '#5b5d5f', second: '#656768' },
 ];
 
 // Beds of ash and mud: iron makes them red or, short of air, green.
@@ -97,7 +97,7 @@ export function bareSpec({ seed, R, type, isMoon = false, gravity = 0.3, formati
   if (type === 'barren') {
     const options = { mare: isMoon ? 0.17 + 0.1 * rng() : 0.3, density: clamp(0.72 + 0.3 * (f.impactRate ?? 0.7), 0.6, 1), heroes: 5 + 5 * rng() };
     const kind = pick < 0.6 ? 0 : pick < 0.85 ? 1 : 2;
-    if (airless) return { form: 'craters', seed, R, options: { gravity, ...options, lunar: true, dark: 0.50, bright: 1.95 }, read: { bright: 1.95 }, look: AIRLESS[kind] };
+    if (airless) return { form: 'craters', seed, R, options: { gravity, ...options, lunar: true, dark: 0.50, bright: 1.8 }, read: { bright: 1.8 }, look: AIRLESS[kind] };
     return { form: 'craters', seed, R, options: { gravity, ...options }, read: { bright: 1.75 }, look: DUSTS[kind] };
   }
   if (type === 'ice') {
