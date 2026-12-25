@@ -5,11 +5,10 @@ import * as THREE from 'three';
 import { webgpuPort } from '../webgpu/registry.js';
 import { shipAmbient } from '../halcyon/ship/surfaces.js';
 import { weatherFilm } from './precipitation.js';
-import { GlassDrops, RUNNERS, TRACKS } from './glass-drops.js';
+import { GlassDrops, MOVERS } from './glass-drops.js';
 
 const SEED = 0x6a55;
 const inverse = new THREE.Quaternion(), fall = new THREE.Vector3(), wind = new THREE.Vector3(), toHull = new THREE.Matrix4();
-const MOVERS = TRACKS + RUNNERS;
 
 function read(geometry) {
   const { position, normal, uv } = geometry.attributes, n = position.count, index = geometry.index;
