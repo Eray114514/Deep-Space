@@ -39,6 +39,12 @@ const shading = /* glsl */`
   float pierSkin = step(21.5,-coat.w);
   float shellPaint = step(-.01,coat.w)*(1.0-step(.125,coat.w))+pierSkin;
   ${envelope}
+  // Yards of one age: over tens of kilometres some stretches have bleached in
+  // the sun and others were plated again. Too wide to tell from near by.
+  if (afar > 0.0) {
+    float yard = afar*.13*(sin(localPos.x*.00067+2.3*sin(localPos.z*.00029+.8))+sin(localPos.z*.00083+1.9*sin(localPos.y*.00037+localPos.x*.00021)));
+    enamelRGB *= (1.0+.95*yard)*vec3(1.0+.16*yard,1.0,1.0-.16*yard);
+  }
   float incidence = max(0.0,dot(n,sun));
   float facing = clamp(dot(n,v),0.0,1.0);
   // The illuminated rooms sit behind the glazed facade. Keep the two
@@ -174,7 +180,11 @@ const shading = /* glsl */`
   vec3 reflected = vec3(0.236,0.359,0.481)*(0.02+0.9*fresnel)*gloss*bounce*(0.27+disc*2.15);
   float diffuse = max(dot(plane,sun),0.0)*min(1.0,incidence*10.0);
   vec3 direct = flux*vec3(1.09,1.046,0.957)*(albedo*(diffuse*joint)+vec3((spec+rim)*sheen*min(1.0,incidence*5.0)));
-  vec3 radiance = direct*visibility + albedo*(planet+vec3(0.012,0.014,0.019)) + reflected*sheen + glow;
+  vec3 decks = flux*(.075*afar*aroundLit);
+  // A lit window is far less than a pixel here. After dark they are what tells
+  // of the port, as the lamps of a town do.
+  float lamps = 1.0+afar*mix(2.6,.4,clamp(flux.g*2.0,0.0,1.0));
+  vec3 radiance = direct*visibility + albedo*(planet*(1.0+.15*afar)+decks+vec3(0.012,0.014,0.019)) + reflected*sheen + glow*lamps;
   // At night the windows and dock lamps are the remaining broad
   // reflectors. Keep the fill directional and modulated by baked
   // occlusion. No extra light on the interior or on the solar arrays.
@@ -381,6 +391,19 @@ const shading = /* glsl */`
   }
 `;
 
+// Kilometres off a pixel holds whole streets of the port. What is left there of
+// soot black and chalk is the grey and the white that a camera would see beside
+// sunlit cloud; near by every plate keeps the paint it was given.
+const farPaint = /* glsl */`
+  float afar = smoothstep(11.0,15.5,log2(max(1.0,length(eye))));
+  if (afar > 0.0 && (abs(kind) < 0.5 || kind < -21.5)) {
+    float paintWas = dot(coat.rgb,vec3(.2126,.7152,.0722));
+    float paintNow = exp2(mix(log2(paintWas+.004),log2(.32),.45*afar))*(1.0+.12*afar);
+    vec3 paintFar = coat.rgb*min(1.0,paintNow/max(paintWas,.0001))+vec3(1.0,.985,1.02)*max(0.0,paintNow-paintWas);
+    coat = vec4(paintFar*mix(vec3(1.0),vec3(1.025,.985,.995),afar),coat.w);
+  }
+`;
+
 const layout = [['sun','vec3f'],['flux','vec3f'],['up','vec3f'],['phase','f32'],['bounce','f32'],
   ['lightView','mat4x4f'],['farTile','vec4f'],['nearTile','vec4f'],['flightDeck','vec3f'],['gateLight','vec3f'],
   ['warning','f32'],['layerCoverage','f32'],['shadowWeight','f32'],['shellWeight','f32'],['toHall','mat4x4f'],['midTile','vec4f'],
@@ -439,6 +462,50 @@ const sampleTile = /* glsl */`
   }
   return total/(sumX*sumY);
 `;
+// The sun is half a degree wide. The edge of a shadow that falls from one ring
+// on another, twenty kilometres on, is two hundred metres soft; cut sharp it
+// belongs to a model on a table. First look for what stands far off toward the
+// sun, then open the filter by its distance. Relief close by stays crisp, and a
+// place with nothing far off before the sun (-1) keeps the shadow it has. Also
+// tells whether the space in front of the surface is in the sun: walls turned
+// away from it get their light from the decks about them.
+const disc = (count,radius) => Array.from({length:count},(_,i)=>{
+  const r=radius*Math.sqrt((i+.5)/count), a=i*2.399963;
+  return 'vec2('+(r*Math.cos(a)).toFixed(4)+','+(r*Math.sin(a)).toFixed(4)+')';
+});
+const REACH=11, SEARCH=10, STANDS_OFF=400, SUN=.0056;   // texels, metres, half the width of the pair of suns
+const wideSun = /* glsl */`
+  vec4 tile = mix(midTile,farTile,step(1.5,level));
+  float texel = 2.0*tile.z/tile.w;
+  vec3 faceNormal = normalize(lightNorm);
+  vec3 receiver = lightPos + faceNormal*texel*(.49+.45*(1.0-abs(faceNormal.z)));
+  vec2 at = (receiver.xy-tile.xy)/(2.0*tile.z)+vec2(.5);
+  float z = 0.5-(receiver.z+0.23*texel)*0.00001;
+  vec2 dz = faceNormal.xy*(texel*.00001/max(.12,abs(faceNormal.z)));
+  vec3 open = lightPos + faceNormal*190.0;
+  vec2 openAt = (open.xy-tile.xy)/(2.0*tile.z)+vec2(.5);
+  float openZ = 0.5-open.z*0.00001;
+  float around = 0.0;
+  ${[[-2.5,-1],[1,-2.5],[2.5,1],[-1,2.5]].map(([x,y])=>`around += .25*step(openZ,sunDepth(openAt+vec2(${x.toFixed(1)},${y.toFixed(1)})/tile.w,level));`).join('\n  ')}
+  if (faceNormal.z <= 0.0) { return vec2(-1.0,around); }
+  float gap = 0.0;
+  float distant = 0.0;
+  float found = 0.0;
+  float light = 0.0;
+  ${disc(SEARCH,REACH).map(o=>`gap = z+dot(dz,${o})-sunDepth(at+${o}/tile.w,level);
+  light = step(${(STANDS_OFF*1e-5).toFixed(5)},gap);
+  distant += light*gap;
+  found += light;`).join('\n  ')}
+  if (found < 0.5) { return vec2(-1.0,around); }
+  if (found > ${SEARCH-.5}) { return vec2(0.0,around); }
+  float relief = 0.0;
+  ${[-1,0,1].flatMap(y=>[-1,0,1].map(x=>[x,y])).map(([x,y])=>`gap = z+dot(dz,vec2(${x}.0,${y}.0))-sunDepth(at+vec2(${x}.0,${y}.0)/tile.w,level);
+  relief += (1.0-step(0.0,gap)+step(${(STANDS_OFF*1e-5).toFixed(5)},gap))*${((2-Math.abs(x))*(2-Math.abs(y))/16).toFixed(4)};`).join('\n  ')}
+  float spread = clamp(distant/found*100000.0*${SUN}/texel,1.0,${REACH}.0);
+  light = 0.0;
+  ${disc(16,1).map(o=>`light += 1.0-step(${(STANDS_OFF*1e-5).toFixed(5)},z+dot(dz,${o})*spread-sunDepth(at+${o}*spread/tile.w,level));`).join('\n  ')}
+  return vec2(light*.0625*relief,around);
+`;
 const shadowFilter = /* glsl */`
   float visibility = 1.0;
   if (shellWeight > 0.0 && lightNorm.z > 0.0) {
@@ -462,6 +529,14 @@ const shadowFilter = /* glsl */`
       visibility = mix(visibility,filterSun(lightPos,lightNorm,2.0,0.0),second);
     }
     visibility = mix(1.0,visibility,shadowWeight);
+  }
+  float aroundLit = 1.0;
+  if (afar > 0.0 && farTile.w+shellWeight > 0.0) {
+    float level = 1.0+step(.5,farTile.w);
+    float share = mix(shellWeight,shadowWeight,level-1.0);
+    vec2 wide = wideSun(lightPos,lightNorm,level);
+    if (wide.x >= 0.0) { visibility = mix(visibility,mix(1.0,wide.x,share),afar); }
+    aroundLit = mix(1.0,wide.y,share);
   }
 `;
 
@@ -494,6 +569,15 @@ fn sunlight(uv: vec2f,edge: f32,res: f32,z: f32) -> f32 {
   if (edge < 0.5) { return step(z,textureLoad(nearSun,pixel,0)); }
   if (edge < 1.5) { return step(z,textureLoad(midSun,pixel,0)); }
   return step(z,textureLoad(farSun,pixel,0));
+}
+fn sunDepth(uv: vec2f,edge: f32) -> f32 {
+  if (edge < 1.5) { return textureLoad(midSun,vec2i(clamp(uv,vec2f(0.0),vec2f(.99999))*U.midTile.w),0); }
+  return textureLoad(farSun,vec2i(clamp(uv,vec2f(0.0),vec2f(.99999))*U.farTile.w),0);
+}
+fn wideSun(lightPos: vec3f,lightNorm: vec3f,level: f32) -> vec2f {
+  let midTile = U.midTile;
+  let farTile = U.farTile;
+  ${mathWGSL(wideSun)}
 }
 fn filterSun(lightPos: vec3f,lightNorm: vec3f,level: f32,softness: f32) -> f32 {
   let nearTile = U.nearTile;
@@ -563,7 +647,8 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   let uv = i.uv;
   // Work light is stored below the material number. A sample past the edge of
   // a sheet must not extrapolate it into some other material.
-  let coat = vec4f(i.coat.rgb,select(i.coat.w,clamp(i.coat.w,-28.0,-22.0),i.kind < -21.5));
+  var coat = vec4f(i.coat.rgb,select(i.coat.w,clamp(i.coat.w,-28.0,-22.0),i.kind < -21.5));
+  let kind = i.kind;
   let sun = U.sun;
   let flux = U.flux;
   let phase = U.phase;
@@ -584,6 +669,7 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   let gateLight = U.gateLight;
   let seamDetail = U.seamDetail;
   let panel = i.panel;
+  ${mathWGSL(farPaint)}
   ${mathWGSL(shadowFilter)}
   ${mathWGSL(shading)}
   return vec4f(radiance,i.coverage);
@@ -718,6 +804,10 @@ export function stationFinish(plan,images) {
       float sunlight(vec2 p,float edge,float res,float z) {
         return step(z,edge<0.5 ? texture2D(nearSun,p).r : edge<1.5 ? texture2D(midSun,p).r : texture2D(farSun,p).r);
       }
+      float sunDepth(vec2 p,float edge) { return edge<1.5 ? texture2D(midSun,p).r : texture2D(farSun,p).r; }
+      vec2 wideSun(vec3 lightPos, vec3 lightNorm, float level) {
+        ${wideSun}
+      }
       float filterSun(vec3 lightPos, vec3 lightNorm, float level, float softness) {
         ${sampleTile}
       }
@@ -725,6 +815,7 @@ export function stationFinish(plan,images) {
         #include <logdepthbuf_fragment>
         vec2 uv = st;
         vec4 coat = vec4(vCoat.rgb,kind<-21.5 ? clamp(vCoat.w,-28.0,-22.0) : vCoat.w);
+        ${farPaint}
         ${shadowFilter}
         ${shading}
         gl_FragColor = vec4(radiance,coverage);

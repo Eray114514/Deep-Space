@@ -3,8 +3,9 @@
 // or a dusk sky far darker. An eye goes from one to the other and sees both
 // well. So the world is metered and exposed by itself, before the cabin is
 // drawn over it; the instruments keep the brightness they were made with.
-// Likewise from above the air: a sunlit world is printed by itself, and the
-// station, the ship or the hall before it keep the tones they were made with.
+// Likewise from above the air: a sunlit world is printed by itself, and the ship
+// or the hall before it keep the tones they were made with. A station kilometres
+// off is part of the view, and comes out on the same film as the world behind it.
 import { HalfFloatType, RenderTarget } from 'three';
 import { approachExposure, highlightBias, HOLD, measureRadiance, printBias } from './exposure-meter.js';
 import { WgslPass } from '../wgsl-pass.js';
@@ -13,6 +14,8 @@ import { developWGSL, filmLayout, forAgxWGSL, stopsWGSL } from '../film/film-wgs
 
 const WIDTH = 48, HEIGHT = 27;
 const ORBIT_LIFT = 0.3; // stops: a small cloud in the sun is white
+const AFAR = [1500, 14000]; // metres: from where on a thing in space belongs to the view
+const LENS = '2.4'; // of a pixel to its neighbours on either side, as a lens has them
 
 const triangle = /* wgsl */`
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -50,18 +53,43 @@ struct Params { ${paneLayout.map(([name, type]) => name + ': ' + type).join(', '
 @group(0) @binding(4) var linearSampler: sampler;
 ${developWGSL}
 ${forAgxWGSL}
+const LENS = ${LENS};
 
-// What of a pixel is the world below or the sky. No ground is closer than the
-// height above it (u.reach); what stands before it is. Low down (u.near) all is.
+// What of a pixel is the world below, the sky, or as far off as to be seen with
+// them. No ground is closer than the height above it (u.reach); a ship and the hall
+// about it are. Low down (u.near) all is.
+fn distanceAt(at: vec2f) -> f32 {
+  let size = vec2f(textureDimensions(depth));
+  let q = clamp(at, vec2f(0.5), size - 0.5);
+  let z = textureLoad(depth, vec2i(q), 0);
+  if (z <= 0.0) { return 1e9; }
+  let p = u.unproject * vec4f(q.x / size.x * 2.0 - 1.0, 1.0 - q.y / size.y * 2.0, z, 1.0);
+  return length(p.xyz / p.w);
+}
+// Plates and gaps of a port a hundred kilometres off are a pixel wide and as
+// sharp as they were drawn, beside cloud that no lens would show so. Here they
+// have the lens in front of them too, their outlines with them.
+fn throughLens(at: vec2f, sharp: vec3f) -> vec3f {
+  var near = 1e9;
+  for (var i = 0; i < 5; i++) { near = min(near, distanceAt(at + vec2f(f32((i & 1) * (i - 2)), f32((1 - (i & 1)) * (i - 2)) * 0.5))); }
+  let soft = smoothstep(${Math.log2(AFAR[1]).toFixed(3)}, ${Math.log2(AFAR[1] * 5).toFixed(3)}, log2(max(near, 1.0))) * (1.0 - smoothstep(0.4, 0.7, near / u.reach));
+  if (soft <= 0.0) { return sharp; }
+  var sum = vec3f(0.0);
+  let last = vec2i(textureDimensions(source, 0)) - 1;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let light = textureLoad(source, clamp(vec2i(at) + vec2i(x, y), vec2i(0), last), 0).rgb;
+    sum += min(max(light, vec3f(0.0)), vec3f(64.0)) * (select(1.0, LENS, x == 0) * select(1.0, LENS, y == 0));
+  } }
+  return mix(sharp, sum / ((2.0 + LENS) * (2.0 + LENS)), soft);
+}
 fn beyond(at: vec2f) -> f32 {
-  let z = textureLoad(depth, vec2i(at), 0);
-  if (z <= 0.0) { return 1.0; }
-  let uv = at / vec2f(textureDimensions(depth));
-  let p = u.unproject * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, z, 1.0);
-  return max(u.near, smoothstep(0.4, 0.7, length(p.xyz / p.w) / u.reach));
+  let away = distanceAt(at);
+  let afar = smoothstep(${Math.log2(AFAR[0]).toFixed(3)}, ${Math.log2(AFAR[1]).toFixed(3)}, log2(max(away, 1.0)));
+  return max(u.near, max(afar, smoothstep(0.4, 0.7, away / u.reach)));
 }
 @fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
-  let texel = textureLoad(source, vec2i(at.xy), 0);
+  var texel = textureLoad(source, vec2i(at.xy), 0);
+  if (u.orbit > 0.0) { texel = vec4f(throughLens(at.xy, texel.rgb), texel.a); }
   let l = max(dot(texel.rgb, vec3f(0.2126, 0.7152, 0.0722)), 1e-7);
   var c = texel.rgb;
   let stops = log2(l * u.exposure / 0.18);
