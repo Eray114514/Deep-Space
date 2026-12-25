@@ -31,7 +31,9 @@ fn skyPart(light: vec3f, xy: vec2i, depth: f32) -> SkyPart {
   let texel = textureLoad(tSurface, xy, 0).xy;
   let recorded = textureLoad(tSurfaceDepth, xy, 0).x;
   let material = unpack4x8unorm(texel.x);
-  let colour = unpack4x8unorm(texel.y);
+  var colour = unpack4x8unorm(texel.y);
+  // (a mirror of water keeps its own colour in half of that: packWater in terrain-wgsl.js)
+  if (abs(material.w * 255.0 - 1.0) < 0.5) { colour = vec4f(vec3f(vec3u(texel.y, texel.y >> 4u, texel.y >> 8u) & vec3u(15u)) / 15.0, colour.a); }
   var part: SkyPart;
   // (what was drawn over a surface since has none on record)
   part.known = select(0.0, colour.a, recorded > 0.0 && recorded >= depth * 0.99999);

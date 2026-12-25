@@ -1090,6 +1090,12 @@ fn packMirror(sky: vec3f, share: f32) -> u32 {
   let k = clamp(ceil(4.0 * log2(max(max(sky.r, max(sky.g, sky.b)), 1e-4))) + 48.0, 0.0, 63.0);
   let q = vec3u(round(clamp(sky * exp2((48.0 - k) * 0.25), vec3f(0.0), vec3f(1.0)) * 63.0)); return q.r | (q.g << 6u) | (q.b << 12u) | (u32(k) << 18u) | (u32(round(sqrt(saturate(share)) * 255.0)) << 24u);
 }
+// Its own colour, and beside the sky all that it was given for a mirror (givenToWater).
+fn packWater(own: vec3f, rest: vec3f, sky: vec3f) -> u32 {
+  let a = vec3u(round(sqrt(clamp(own, vec3f(0.0), vec3f(1.0))) * 15.0)); let peak = max(max(sky.r, max(sky.g, sky.b)), 1e-4);
+  return a.r | (a.g << 4u) | (a.b << 8u) | (u32(round(sqrt(saturate(rest.g / peak)) * 255.0)) << 12u)
+    | (u32(round(saturate((rest.r / max(rest.g, 1e-5) - 0.4) / 1.2) * 15.0)) << 20u) | 0xff000000u;
+}
 // What a river mirrors: the woods and the hills across it, and the sky over
 // them. dome: the mean of the whole sky with its clouds. n: the lie of the
 // water, as the eye sees it.
@@ -1121,8 +1127,9 @@ fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   let aside = level + cross(up, level) * (0.7 * (terrainField(vec3f(level.xy * 5.0, climb * 7.0)) - 0.5) + 0.3 * (terrainField(vec3f(climb * 19.0, level.yz * 13.0)) - 0.5));
   // (and the higher up the sight goes into the crowns, the more sky there is between them)
   let holes = smoothstep(0.12, 0.7, climb) * (0.26 + 0.36 * smoothstep(0.34, 0.66, 0.4 * terrainField(ray * 23.0 + 3.0) + 0.6 * terrainField(ray * 67.0 + 17.0)));
-  for (var i = 0; i < 8; i++) {
-    let top = 15.0 + 0.07 * reach + uneven; let soft = 3.0 + reach * (1.6 * gChop + 0.02); let at = reach * climb; if (at > top + soft) { break; }
+  // (as far as the other shore of a lake: 530 m. A sight that climbs is over the crowns long before)
+  for (var i = 0; i < 11; i++) {
+    let top = 15.0 + 0.07 * min(reach, 122.0) + uneven; let soft = 3.0 + reach * (1.6 * gChop + 0.02); let at = reach * climb; if (at > top + soft) { break; }
     let shut = open * woodStandAt(here + aside * reach, 0.0) * (1.0 - smoothstep(top - soft, top + soft, at)) * (1.0 - holes); open -= shut; under += shut * smoothstep(-2.0, 11.0, at); reach *= 1.63;
   }
   // (one that is no more than a few steps across mirrors its own banks)
@@ -1130,8 +1137,16 @@ fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   gSkyLeft = open; if (lights.numDirectionalLights == 0u) { return mix(U.uCanopyC * dome * 0.5, sky, open); }
   let sun = lights.directionalLights[0]; let toSun = U.uTerrainViewToLocal * sun.direction; let lit = sun.color * (0.10 + 0.24 * saturate(0.5 - 0.5 * dot(level, toSun))) * smoothstep(-0.02, 0.12, dot(up, toSun)) * 0.3183;
   let hills = select(1.0, surfaceMacroTerrainShadow(vLocalPos, ray), climb < 0.7); gSkyLeft = open * hills;
+  // Toward a low sun leaves are bright with what comes through them, and the air in
+  // front of them is as well: on the screen that is added later, and to the water never.
+  let toward = saturate(dot(ray, toSun)); var through = vec3f(0.0); var air = vec3f(0.0);
+  if (toward > 0.3) {
+    let sunny = sun.color * (0.3183 * smoothstep(-0.02, 0.08, dot(up, toSun)) * surfaceMacroTerrainShadow(vLocalPos, toSun));
+    through = sunny * vec3f(0.95, 0.72, 0.26) * pow(toward, 4.0);
+    air = sunny * (0.055 * pow(toward, 14.0) * (1.0 - open));
+  }
   // (in under the crowns at its edge a wood is dark)
-  return U.uCanopyC * (lit + dome * 0.5) * (0.22 * (1.0 - open) + 0.78 * under) + mix(U.uMeadowC * (lit + dome * 0.6), sky, hills) * open;
+  return air + U.uCanopyC * (lit + through + dome * 0.5) * (0.22 * (1.0 - open) + 0.78 * under) + mix(mix(mix(U.uCanopyC, U.uMeadowC, 0.35) * (lit + dome * 0.5), sky, 0.3), sky, hills) * open;
 }
 // The joints and broken faces of bare rock, from scans laid over it at three
 // sizes: from any distance one of them is right for the pixel. Each lies flat
@@ -3209,7 +3224,7 @@ ${SURFACE_LIGHTING_WGSL}
     fragColor = vec4f(mix(fragColor.rgb, mirrored, mirror), 1.0);
     // (and goes on record as water, for what stands on the screen to be mirrored in it: reflection-wgsl.js)
     // (a puddle thins out over a hand's breadth, and trees are mirrored in all of that)
-    // @lighting if (gStream * (1.0 - gFoam) > mix(0.6, 0.15, smoothstep(0.2, 0.6, gMarsh))) { exportMaterial(normal, sqrt(0.008 + 1.3 * gChop), 1.0 / 255.0, material.diffuseColor); lightingEnvironment = packMirror(gSkyOver * mirror, gSkyLeft); }
+    // @lighting if (gStream * (1.0 - gFoam) > mix(0.6, 0.15, smoothstep(0.2, 0.6, gMarsh))) { exportMaterial(normal, sqrt(0.008 + 1.3 * gChop), 1.0 / 255.0, material.diffuseColor); lightingEnvironment = packMirror(gSkyOver * mirror, gSkyLeft); lightingMaterial.y = packWater(material.diffuseColor, mirrored - gSkyOver * gSkyLeft, gSkyOver); }
   }
 //#old
   if (pool > 0.001) {

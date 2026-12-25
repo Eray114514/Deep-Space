@@ -18,7 +18,7 @@ try {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.goto(`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=walk&planet=0&bias=meadow`
     + '&quality=balanced&freeze=1&time=9.5&farflora=1&vclouds=0&post=1&buildms=35');
-  await page.waitForFunction(() => NMS?.booted, null, { timeout: 150000 });
+  await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 150000 });
   await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.setLocalSunAltitude(0,35); NMS.lookPitch(-20); });
   const settled = async () => page.waitForFunction(() => {
     const s = NMS.stats();
