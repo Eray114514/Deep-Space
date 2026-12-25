@@ -161,10 +161,13 @@ export function duskOnLand(frame) {
   return sun == null || !OUTDOOR_LOOK ? 0 : smooth(-0.2, -0.1, sun) * (1 - smooth(-0.02, 0.1, sun)) * inAir(frame);
 }
 
+/** How far the light is that of a low sun: 0..1, all of it from a little after sunset to three degrees up. */
+export function lowSunOnLand(frame) {
+  const sun = frame?.openSky?.sunMu;
+  return sun == null || !OUTDOOR_LOOK ? 0 : smooth(-0.2, -0.1, sun) * (1 - smooth(0.05, 0.22, sun)) * inAir(frame);
+}
+
 /** How much chroma the film keeps: more while the highest sun stands low. */
 export function outdoorChroma(frame, settings = DAYLIGHT_FILL) {
-  const sun = frame?.openSky?.sunMu;
-  if (sun == null || !OUTDOOR_LOOK) return 1;
-  const low = smooth(-0.2, -0.1, sun) * (1 - smooth(0.05, 0.22, sun));
-  return 1 + (settings.duskChroma - 1) * low * inAir(frame);
+  return 1 + (settings.duskChroma - 1) * lowSunOnLand(frame);
 }

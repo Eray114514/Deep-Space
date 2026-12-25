@@ -118,7 +118,8 @@ export class WindowExposure {
       uniforms: { source: { value: null } }, textures: { 1: { uniform: 'source' } } });
     this.film = film;     // (film-pass.js) or null
     this.share = 0;       // frame.js: of that film, for the land
-    this.dusk = 0;        // post-chain.js: how far the land lies in one
+    this.dusk = 0;        // post-chain.js: how far the land lies in one,
+    this.gold = 0;        // and how low the sun is
     this.pane = new WgslPass(renderer, { label: 'window.film', code: paneWGSL,
       layout: paneLayout,
       uniforms: { ...Object.fromEntries(paneLayout.map(([name]) => [name, { value: 0 }])),
@@ -195,7 +196,7 @@ export class WindowExposure {
       const { uniforms } = this.pane, above = this.above;
       if (share + this.orbit * above > 0) {
         this.film.split(world, this.exposure, encoder);
-        const tones = this.film.tones(this.dusk);
+        const tones = this.film.tones(this.dusk, this.gold);
         for (const [name] of filmLayout) uniforms[name].value = tones[name] ?? 0;
         uniforms.base.value = this.film.base;
       }

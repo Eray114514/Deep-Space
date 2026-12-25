@@ -15,6 +15,10 @@ export const FILM = {
   high: 0.6, highShare: 0.33, highMost: 1.4,
   low: -1.6, lowShare: 0.14, lowMost: 1.5,
   duskLow: -0.8, duskShare: 0.5, // of a land in dusk, under a sky that is still bright
+  // By a low sun the brightest thing in view is what has its gold, and the curve would
+  // bleach that to cream: the clouds, the far slopes. Whoever takes the picture then
+  // sets it by them.
+  goldHigh: 0.2, goldShare: 0.6, goldMost: 2.4,
   detail: 1, edge: 0.35,
 };
 
@@ -59,15 +63,16 @@ export class FilmPassWebGPU {
 
   get base() { return this.a.texture; }
 
-  /** The settings for an hour. dusk: 0..1, how far the land lies in one (daylight-fill.js). */
-  tones(dusk = 0) {
-    const s = this.settings;
-    return { ...s, low: s.low + (s.duskLow - s.low) * dusk, lowShare: s.lowShare + (s.duskShare - s.lowShare) * dusk };
+  /** The settings for an hour. dusk: 0..1, how far the land lies in one; gold: how low the sun is (daylight-fill.js). */
+  tones(dusk = 0, gold = 0) {
+    const s = this.settings, mix = (a, b, k) => a + (b - a) * k;
+    return { ...s, low: mix(s.low, s.duskLow, dusk), lowShare: mix(s.lowShare, s.duskShare, dusk),
+      high: mix(s.high, s.goldHigh, gold), highShare: mix(s.highShare, s.goldShare, gold), highMost: mix(s.highMost, s.goldMost, gold) };
   }
 
-  /** frame: { exposure, share, night, glow, dusk, ...any of FILM to go by instead } */
+  /** frame: { exposure, share, night, glow, dusk, gold, ...any of FILM to go by instead } */
   render(read, into, frame) {
-    const look = { ...this.tones(frame.dusk), ...frame }, encoder = this.device.createCommandEncoder({ label: 'film' });
+    const look = { ...this.tones(frame.dusk, frame.gold), ...frame }, encoder = this.device.createCommandEncoder({ label: 'film' });
     if (look.share > 0) this.split(read, look.exposure, encoder);
     for (const [name] of filmLayout) if (look[name] !== undefined) this.film.uniforms[name].value = look[name];
     this.film.uniforms.source.value = read.texture;
