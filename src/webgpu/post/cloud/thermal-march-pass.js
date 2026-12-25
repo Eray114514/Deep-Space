@@ -32,6 +32,7 @@ export class ThermalMarchPass extends WgslPass {
       textures: {
         ...bindings([1, 2, 4, 6, 9, 10, 12, 15, 17, 18, 19, 20, 21, 22, 25]),
         24: { uniform: 'tRayNodes', kind: '2d' },
+        31: { uniform: 'tHillShade', kind: 'buffer' },
       },
     });
     this.uniforms.tRayNodes = data;
