@@ -3,10 +3,10 @@
 // dust take them into the height of the ground (webgpu/world/materials/track-wgsl.js).
 import { TRACK_CAP, TRACK_CELL, TRACK_SIDE, TRACK_SLOTS } from './webgpu/world/materials/track-wgsl.js';
 
-const SHOE = 0.24, MARGIN = 0.07, FAR = 90, LAST = 16;   // metres round a print that it changes, more for the way a look slides, how far off they are told of; and how many of the oldest fade before they are given up
+const SHOE = 0.24, MARGIN = 0.07, FAR = 90, CLOSE = 12, LAST = 16;   // metres round a print that it changes, more for the way a look slides, how far off they are told of, and how far off first; and how many of the oldest fade before they are given up
 // How deep a step goes, metres; how sharp its edge stays; and in how many seconds it has sunk to a third
 const GROUND = {
-  sand: { deep: 0.022, crisp: 0.14, lasts: 260 },
+  sand: { deep: 0.019, crisp: 0.14, lasts: 260 },
   damp: { deep: 0.0115, crisp: 0.80, lasts: 1500 },
   snow: { deep: 0.040, crisp: 0.55, lasts: 1800 },
   dust: { deep: 0.017, crisp: 1.0, lasts: Infinity },   // where there is no air nothing ever fills them
@@ -61,8 +61,9 @@ export class GroundTracks {
   fill(eye, frame, planetId, out) {
     const e = frame.elements ?? frame, { at, kind, cells } = out; if (planetId !== this.planetId || !this.marks.length) { out.count = 0; return out; }
     cells.fill(0); let n = 0; const marks = this.marks, filled = marks.length;
-    for (let i = filled - 1; i >= 0 && n < Math.min(this.cap, 255); i--) {
-      const m = marks[i], x = m.place[0] - eye.x, y = m.place[1] - eye.y, z = m.place[2] - eye.z; if (x * x + y * y + z * z > FAR * FAR) continue;
+    // (the table comes round every few paces: those close by are told first, so that far ones never crowd them out)
+    for (let turn = 0; turn < 2; turn++) for (let i = filled - 1; i >= 0 && n < Math.min(this.cap, 255); i--) {
+      const m = marks[i], x = m.place[0] - eye.x, y = m.place[1] - eye.y, z = m.place[2] - eye.z, off = x * x + y * y + z * z; if (off > FAR * FAR || (off > CLOSE * CLOSE) !== (turn === 1)) continue;
       const u = x * e[0] + y * e[1] + z * e[2], v = x * e[3] + y * e[4] + z * e[5], old = filled > this.cap - LAST ? Math.min((i + 1) / LAST, 1) : 1, deep = m.deep * Math.exp(-m.gone) * old; if (deep < 0.0004) continue;
       const k = n++; at[k * 4] = u; at[k * 4 + 1] = v;
       if (m.pad) { at[k * 4 + 2] = deep; at[k * 4 + 3] = m.pad; kind[k] = 2 + m.crisp; }
