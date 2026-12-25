@@ -571,6 +571,11 @@ export class RockField {
   settle(tier, cell, rocks) {
     this.dirty = true;
     if (!rocks.length) { tier.cells.set(cell.key, []); return; }
+    // Measure the actual roots, including cliffs. The first is a stable
+    // centre even when a mesh is lifted to follow a changing terrain LOD.
+    let span = 0;
+    for (const rock of rocks) span = Math.max(span, rocks[0].root.distanceToSquared(rock.root));
+    rocks.span = Math.sqrt(span) + 0.01;
     tier.cells.set(cell.key, rocks);
     tier.fresh.push({ cell, rocks });
   }
@@ -793,8 +798,15 @@ export class RockField {
     const clear = this.clearing?.planet === this.planet && this.clearing.amount > 0 ? this.clearing : null;
     for (const tier of this.tiers) {
       if (tier.cell < 100 && alt > 1800) continue;
+      // rockPresence ends by the padded rim. The far handoff can extend
+      // past it by the motion allowance. Keep visiting fading cells until
+      // the normal assignment stops requesting another update.
+      const limit = Math.max(tier.radius + tier.padding, tier.radius * 1.05 + slack);
       for (const rocks of tier.cells.values()) {
-        if (rocks.length) rocks.since ??= now;
+        if (!rocks.length) continue;
+        rocks.since ??= now;
+        if (now - rocks.since >= SETTLED && now - this.publishedAt >= SETTLED &&
+            rocks[0].root.distanceToSquared(camLocal) > (limit + rocks.span) ** 2) continue;
         for (const rock of rocks) {
           if (!rock.asset.meshes) continue;
           const distance = rock.root.distanceTo(camLocal), twin = this.beyond && rock.asset.fades && !rock.asset.wood;

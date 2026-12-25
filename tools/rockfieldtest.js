@@ -335,6 +335,30 @@ for (const flat of [true, false]) {
   stream.assign(new THREE.Vector3(60, 100, 0), 0);
   const late = stream.meshes.find(m => m.count).instanceMatrix.array;
   assert.ok(late[0] === 1 && late[3] > .3 && late[3] < .7 && stream.dirty);
+  // A steep cell can have a near stone even when its first root is far
+  // outside the rim. Only fully settled, wholly distant cells may skip.
+  const tier = stream.tiers[0];
+  const ledge = { ...boulder, root: new THREE.Vector3(0, 620, 0), ground: 620, hit: null };
+  const steep = [boulder, ledge];
+  stream.settle(tier, { key: 1 }, steep);
+  steep.since = stream.publishedAt = asset.since = -1e6;
+  stream.assign(new THREE.Vector3(0, 625, 0), 525);
+  assert.equal(stream.count, 1);
+  assert.equal(stream.close[0], ledge);
+  let visits = 0;
+  const distance = ledge.root.distanceTo;
+  ledge.root.distanceTo = function (v) { visits++; return distance.call(this, v); };
+  const far = new THREE.Vector3(0, 1150, 0);
+  stream.assign(far, 1050);
+  assert.equal(stream.count, 0);
+  assert.equal(visits, 0);
+  steep.since = performance.now();
+  stream.assign(far, 1050);
+  assert.ok(stream.dirty && visits === 1);
+  steep.since = -1e6;
+  stream.publishedAt = asset.since = performance.now();
+  stream.assign(far, 1050);
+  assert.ok(stream.dirty && visits === 2);
   stream.clear();
   geometry.dispose();
   material.dispose();
