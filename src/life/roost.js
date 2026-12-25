@@ -42,7 +42,7 @@ export function roostPose(age, stay, threat = null) {
     legs: 1-ramp(0.36,1.4,time),
     yaw: yaw*(1-preen) + preen*(2.18+0.16*sin(age*6.2)),
     pitch: 0.081*sin(age*1.1)+preen*(0.91+0.21*sin(age*6.2))+0.084*shake*sin(41*age),
-    phase: tau*age*(shake>0 ? 6.3 : 3.36),
+    phase: tau*(age*3.36+shake*0.36*sin(18*age)),
     beat: (1-ramp(1.55,3.8,arrive))+shake*0.09,
     wing: max(wings,shake*(0.16+0.035*sin(age*35))),
     tilt: 0.25*windowed(0,1.3,0.4,arrive)+0.23*ramp(0,0.5,depart),
@@ -161,7 +161,7 @@ export class Roost {
         right += weight*footResidual(f.p,s,size,m.right,1,feet/size);
       }
       model.emit(pos,size,forward,0,(m.phase*cadence)%tau,m.beat,m.wing,alpha,s.swim ? ramp(0,0.18,flight)*m.legs : m.legs,m.yaw,m.pitch,
-        m.lz,left,m.rz,right);
+        m.lz,left,m.rz,right,s);
     }
   }
 }

@@ -70,7 +70,7 @@ function draw(batch, f, kind, b, bank, alpha, effort = 0, spread = 1, airborne =
   const beat = max(effort, ramp(hawk ? 0.94 : gull ? 0.43 : -0.62, 1, sin(t * (hawk ? 0.35 : gull ? 0.89 : 2.52) + b.phase))) * spread;
   const size = birds[kind].size*b.weight;
   const legs = kind===DUCK ? 1-ramp(0,0.65,spread) : 0;
-  batch[kind].emit(pos,size,forward,bank,phase%tau,beat,spread,alpha,legs);
+  batch[kind].emit(pos,size,forward,bank,phase%tau,beat,spread,alpha,legs,0,0,0,0,0,0,b);
 }
 
 function circle(batch, f, s, visibility) {
@@ -124,9 +124,6 @@ function flush(f, start, heading, wet, seed) {
 export class Birds {
   constructor(parent,enabled) {
     this.batch = birds.map(spec=>enabled.has(spec.name) ? new Plumage(parent,spec) : null);
-    // Build the shared meshes once during load. Crossing a LOD boundary
-    // must not run a loft generator on the frame presenting the bird.
-    for (const model of this.batch) if (model) for (let i=0;i<3;i++) model.level(i);
     this.roost = new Roost();
     this.patches = new Patches('birds', 178, 260, territory);
     this.last = new V();

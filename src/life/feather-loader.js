@@ -1,10 +1,12 @@
-// AV01 from Blender. Expand attributes off the main thread, including the
+// AV01 (spread) or AV02 (with folded wing coordinates) from Blender. Expand attributes off the main thread, including the
 // unaligned index block after the byte-packed normal and material streams.
 export function decodeBird(buffer) {
   const [signature, n, length] = new Uint32Array(buffer, 0, 3);
   const Index = n < 65536 ? Uint16Array : Uint32Array;
-  if (signature !== 0x31305641 || 12 + n*16 + length*Index.BYTES_PER_ELEMENT !== buffer.byteLength) {
-    throw new Error('Invalid AV01 mesh');
+  const packed = signature === 0x32305641;
+  const offset = 12 + n*16 + length*Index.BYTES_PER_ELEMENT;
+  if ((!packed && signature !== 0x31305641) || offset + (packed ? 9*n : 0) !== buffer.byteLength) {
+    throw new Error('Invalid bird mesh');
   }
   const p = new Int16Array(buffer, 12, 3*n);
   const normals = new Int8Array(buffer, 12+6*n, 3*n);
@@ -20,7 +22,14 @@ export function decodeBird(buffer) {
     for (let j=0; j<4; j++) surface[4*i+j] = colors[7*i+3+j]/(j<2 ? 255 : 1);
   }
   const index = new Index(buffer, 12+n*16, length);
-  return { position, normal, tint, surface, index };
+  const mesh = { position, normal, tint, surface, index };
+  if (packed) {
+    const rest = new Int16Array(buffer, offset, 3*n);
+    const directions = new Int8Array(buffer, offset+6*n, 3*n);
+    mesh.folded = Float32Array.from(rest,v=>v/16384);
+    mesh.foldNormal = Float32Array.from(directions,v=>v/127);
+  }
+  return mesh;
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
