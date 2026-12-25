@@ -47,7 +47,7 @@ import { IMPOSTOR_GRID, IMPOSTOR_SPAN } from '../../../vegetation/tree-picture.j
 import { STANDS } from '../../../vegetation/tree-impostor.js';
 import { CROWN_FAR, CROWN_NEAR, STAND_TONE_WGSL } from '../../../vegetation/stand-tone.js';
 import { EARTH, TORN } from '../../../vegetation/procgen/root-plate.js';
-import { EARTH_SCAN } from '../../../vegetation/bark-catalog.js';
+import { BARKS, EARTH_SCAN } from '../../../vegetation/bark-catalog.js';
 import { ATLAS_SIZE, ATLAS_TALL, LEAF_SLOTS, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
 import { LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
 
@@ -723,57 +723,94 @@ fn barkTurns(place: vec3f, normal: vec3f, uvX: vec2f, uvY: vec2f) -> BarkTurns {
 // that comes out again has passed between two ridges: the outline of the stem
 // is cut there, in the depth pass and in the colour pass alike.
 const BARK_RELIEF_WGSL = /* wgsl */`
+// where the top of each bark lies in its height map, one over how far down it goes from there,
+// and one over how open to the sky it is
+const BARK_SPAN = array<vec3f, ${BARKS.length + 1}>(${[...BARKS.map(({ span: [low, high], open }) => [high, 1 / (high - low), 1 / open]), [1, 1, 1]].map((v) => `vec3f(${v.map((n) => n.toFixed(4)).join(', ')})`).join(', ')});
 struct BarkView {
   along: vec3f,     // which way u and v run over the stem
   up: vec3f,
-  bend: f32,        // one over its radius
+  fall: f32,        // how fast it turns away under a line of sight, one over metres: below 0 in a hollow
   deep: f32,        // of the cracks, in metres
   level: f32,       // of the scan, for a walk through it
+  px: f32,          // metres of bark a pixel covers
+  whole: bool,      // whether no outline can lie here for its cracks to cut
 }
 struct BarkHit { uv: vec2f, depth: f32, hit: bool }
 fn barkClose(dist: f32) -> f32 { return (1.0 - smoothstep(9.0, 16.0, dist)) * step(1e-4, U.uBark.y); }
 @diagnostic(off, derivative_uniformity)
-fn barkView(place: vec3f, normal: vec3f, uvX: vec2f, uvY: vec2f, close: f32) -> BarkView {
+fn barkView(place: vec3f, normal: vec3f, uvX: vec2f, uvY: vec2f, close: f32, toEye: vec3f) -> BarkView {
   let posX = dpdx(place);
   let posY = -dpdy(place);
-  let bend = max(length(dpdx(normal)) / max(length(posX), 1e-6), length(dpdy(normal)) / max(length(posY), 1e-6));
+  let turnX = dpdx(normal);
+  let turnY = -dpdy(normal);
+  let bend = max(length(turnX) / max(length(posX), 1e-6), length(turnY) / max(length(posY), 1e-6));
   let crossY = cross(posY, normal);
   let crossX = cross(normal, posX);
   let size = vec2f(textureDimensions(barkColor));
   var view: BarkView;
   view.along = normalize(crossY * uvX.x + crossX * uvY.x + vec3f(1e-9, 0.0, 0.0));
   view.up = normalize(crossY * uvX.y + crossX * uvY.y + vec3f(0.0, 1e-9, 0.0));
-  view.bend = clamp(bend, 0.05, 14.0);
-  view.deep = min(U.uBark.y, 0.05) * close * saturate(5.0 / view.bend);
-  view.level = max(0.0, 0.5 * log2(max(1e-9, min(dot(uvX * size, uvX * size), dot(uvY * size, uvY * size)))));
+  // (how many pixels a metre toward the eye is, over the bark, and how the normal turns along it)
+  let square = dot(posX, crossY);
+  view.fall = 0.0;
+  if (abs(square) > 1e-14) { view.fall = clamp(dot(toEye, turnX * dot(toEye, crossY) + turnY * dot(toEye, crossX)) / square, -6.0, 14.0); }
+  view.deep = min(U.uBark.y / BARK_SPAN[i32(U.uBark.x + 0.5)].y, min(0.05, 0.09 / max(bend, 0.05))) * close;
+  let texels = max(1e-9, min(dot(uvX * size, uvX * size), dot(uvY * size, uvY * size)));
+  view.level = max(0.0, 0.5 * log2(texels));
+  view.px = sqrt(texels) * U.uBark.z / size.x;
+  let face = cross(posX, posY);
+  // (where the mesh itself lies open to the eye; where it hardly turns away, with more of the stem
+  // behind it; and on a stem or a flute no thicker than an arm, which they would cut in two)
+  view.whole = abs(dot(face, toEye)) > 0.38 * length(face) || view.fall < 0.6 || view.fall > 6.2;
   return view;
 }
 fn barkDepth(uv: vec2f, level: f32) -> f32 {
-  return 1.0 - textureSampleLevel(barkColor, barkSampler, uv, i32(U.uBark.x + 0.5), level).a;
+  let layer = i32(U.uBark.x + 0.5); let span = BARK_SPAN[layer];
+  return saturate((span.x - textureSampleLevel(barkColor, barkSampler, uv, layer, level).a) * span.y);
 }
 fn barkHit(view: BarkView, toEye: vec3f, normal: vec3f, barkUv: vec2f) -> BarkHit {
   let into = dot(toEye, normal);
   if (into <= 0.0) { return BarkHit(barkUv, 0.0, false); }
-  // (along the skin ten samples are too few to meet every ridge: there it is as shallow as they can follow)
-  let deep = view.deep * mix(0.22, 1.0, smoothstep(0.05, 0.55, into));
+  let deep = view.deep * mix(mix(0.38, 0.12, smoothstep(3.0, 7.0, view.fall)), 1.0, smoothstep(0.04, 0.4, into));
   let run = vec2f(dot(toEye, view.along), dot(toEye, view.up)) / U.uBark.zw;
-  let fall = view.bend * dot(toEye, view.along) * dot(toEye, view.along);
+  let fall = view.fall;
   let spare = into * into - 2.0 * fall * deep;
   let bottom = 2.0 * deep / (into + sqrt(max(spare, 0.0)));
   let reach = min(0.4, select(2.0 * into / max(fall, 1e-4), bottom, spare > 0.0));
+  // (near enough together to meet every ridge a finger wide: along the skin that takes many)
+  let steps = clamp(ceil(reach * sqrt(max(0.0, 1.0 - into * into)) / max(0.0065, 1.5 * view.px)), 6.0, 30.0);
   var last = vec2f(0.0);       // how far along the sight, and how far the bark still lay under it
   last.y = barkDepth(barkUv, view.level) * deep;
-  for (var i = 1; i <= 10; i++) {
-    let far = reach * f32(i) * 0.1;
+  for (var i = 1.0; i <= steps; i += 1.0) {
+    let far = reach * i / steps;
     let depth = into * far - 0.5 * fall * far * far;
     let left = barkDepth(barkUv - run * far, view.level) * deep - depth;
     if (left <= 0.0) {
-      let there = mix(last.x, far, last.y / max(last.y - left, 1e-6));
+      // (twice more between the two, for the edge of a scale)
+      var under = vec2f(far, left);
+      for (var k = 0; k < 2; k++) {
+        let there = mix(last.x, under.x, last.y / max(last.y - under.y, 1e-6));
+        let still = barkDepth(barkUv - run * there, view.level) * deep - (into * there - 0.5 * fall * there * there);
+        if (still > 0.0) { last = vec2f(there, still); } else { under = vec2f(there, still); }
+      }
+      let there = mix(last.x, under.x, last.y / max(last.y - under.y, 1e-6));
       return BarkHit(barkUv - run * there, into * there - 0.5 * fall * there * there, true);
     }
     last = vec2f(far, left);
   }
-  return BarkHit(barkUv - run * reach, deep, spare > 0.0 || reach >= 0.4);
+  // (out on the other side: the place it came nearest to the stem)
+  if (spare <= 0.0) { return BarkHit(barkUv - 0.5 * run * reach, 0.0, false); }
+  return BarkHit(barkUv - run * reach, deep, true);
+}
+// How much of the sky a place in the bark sees, by how far it lies under what is within an inch of it.
+// (what it takes from the bark as a whole is given back: a bole gets no darker as one walks up to it)
+fn barkSky(view: BarkView, at: BarkHit, close: f32) -> f32 {
+  let here = barkDepth(at.uv, view.level); let inch = log2(0.022 * f32(textureDimensions(barkColor).x) / U.uBark.z);
+  let round = barkDepth(at.uv, max(view.level, inch)); let wide = barkDepth(at.uv, max(view.level, inch + 1.6));
+  // (from further off than its cracks can be told apart it is all one)
+  let told = saturate(0.5 * (inch + 1.0 - view.level));
+  let under = 0.62 * max(0.0, here - round) + 0.38 * max(0.0, here - wide) + 0.10 * here;
+  return mix(1.0, BARK_SPAN[i32(U.uBark.x + 0.5)].z / (1.0 + 5.5 * under), told * close * smoothstep(0.002, 0.012, view.deep));
 }
 // how much of the sun gets past the ridges to a place that deep in the bark
 fn barkSun(view: BarkView, sun: vec3f, normal: vec3f, at: BarkHit) -> f32 {
@@ -1467,7 +1504,8 @@ fn leafCoverage(alpha: f32, dist: f32, edge: f32) {
       uvX *= often;
       uvY *= often;
       let toEye = select(normalize(in.place), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
-      if (!barkHit(barkView(-in.place, normal, uvX, uvY, close), toEye, normal, barkUv).hit) { discard; }
+      let view = barkView(-in.place, normal, uvX, uvY, close, toEye);
+      if (!view.whole && !barkHit(view, toEye, normal, barkUv).hit) { discard; }
     }
   }` : ''}
 }
@@ -1552,7 +1590,7 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
     var uv = barkUv;
 ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, torn || heart);
     let skinNear = select(1.0 - smoothstep(${BARK_SKIN.from}.0, ${BARK_SKIN.to}.0, in.vTreeDist), 0.0, torn || heart);
-    var other = vec2f(0.0); var both = 0.0;
+    var other = vec2f(0.0); var both = 0.0; var sky = 1.0;
     if (skinNear > 0.0) {
       // (patches of a metre or so)
       let which = skinNoise(in.vBole * vec3f(1.25, 0.9, 1.25) + in.vTreeSeed * 53.0).w - 0.5;
@@ -1561,13 +1599,14 @@ ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, t
       both = 1.0 - smoothstep(0.0, 0.05, abs(which));
     }
     if (close > 0.0) {
-      let view = barkView(geometryPosition, normal, uvX, uvY, close);
+      let view = barkView(geometryPosition, normal, uvX, uvY, close, geometryViewDir);
       // (where a line of sight comes out again the depth pass has cut the outline already)
       // Two barks grown into each other: the one that stands out further shows, and each sinks away from where they meet.
       if (both > 0.0 && barkDepth(barkUv + other, view.level) + 1.0 - both < barkDepth(barkUv, view.level)) { barkUv += other; other = -other; }
       let at = barkHit(view, geometryViewDir, normal, barkUv);
       uv = at.uv;
       open = barkSun(view, lights.directionalLights[0].direction, normal, at);
+      sky = barkSky(view, at, close);
     }` : '    let close = 0.0;'}
     var colour = textureSampleGrad(barkColor, barkSampler, uv, layer, uvX, uvY);
     var detail = textureSampleGrad(barkDetail, barkDetailSampler, uv, layer, uvX, uvY);
@@ -1585,7 +1624,7 @@ ${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
     var albedo = colour.rgb / max(dot(U.uBarkMean, lumaW), 1e-3) * in.vColor.rgb
       * vec3f(1.0 + rB * 0.10, 1.0 + rB * 0.08, 1.0 + rB * 0.06);
     roughness = detail.b;
-    occlusion = detail.a;
+    occlusion = detail.a${tier.name === 'near' ? ' * sky' : ''};
     ${tier.name === 'near' ? 'var skinSlope = vec3f(0.0); var skinTilt = vec3f(0.0); var skinRough = 0.0;' : ''}
     if (torn) {
       // the soil of this ground, and what of it sticks to the roots
@@ -1632,7 +1671,7 @@ ${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
       albedo = mix(albedo,albedo*vec3f(1.11,1.23,.84)+vec3f(.047,.054,.023)*grain.a,colonies*.74);
 ${tier.name === 'near' ? `      if (skinNear > 0.0) {
         let step = max(length(posX), length(posY));
-        let skin = barkSkin(in.vBole, albedo, saturate(1.4 * colour.a - 0.2), above, in.vTreeSeed, damp, step, skinNear);
+        let skin = barkSkin(in.vBole, albedo, saturate(1.0 - (BARK_SPAN[layer].x - colour.a) * BARK_SPAN[layer].y), above, in.vTreeSeed, damp, step, skinNear);
         albedo = skin.albedo; skinSlope = skin.slope; occlusion *= skin.shade; skinRough = skin.rough;
       }` : ''}
       let moss = ${tier.name === 'near' ? '(1.0 - skinNear) * ' : ''}U.uTreeMoss.a*(.41+.67*damp)*(1.0-soil)*(1.0-smoothstep(.22,1.7+1.4*broad,above))
@@ -1640,6 +1679,11 @@ ${tier.name === 'near' ? `      if (skinNear > 0.0) {
       albedo = mix(albedo,U.uTreeMoss.rgb*(.25+1.17*flakes),moss*.71);
       albedo = mix(albedo,U.uTreeFloor*(.6+.81*flakes),soil*.66);
       occlusion *= mix(.78,1.0,smoothstep(.0,.32,above));
+      // What comes to a stem in the shade comes mostly from where the sun is, off leaves and ground
+      // as much as from the sky: without a light side and a dark one it stood there like a board.
+      let zenith = normalize(object.normalMatrix * (U.uTreeOrigin.xyz + vec3f(0.0, 1e-4, 0.0)));
+      let sunward = lights.directionalLights[0].direction - zenith * dot(zenith, lights.directionalLights[0].direction);
+      occlusion *= 1.0 + 0.30 * dot(normal, sunward) / max(length(sunward), 0.2);
       roughness = mix(roughness, 0.97, max(colonies, max(soil, ${tier.name === 'near' ? 'max(moss, skinRough)' : 'moss'})));
       if (U.uTreeWater > 0.0) {
         // What stands in a swamp is soaked black a hand's breadth over the water,

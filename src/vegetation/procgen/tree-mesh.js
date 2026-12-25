@@ -8,14 +8,18 @@ import { meshBlade } from './blade-grower.js';
 import { barkRound, platesOf } from './buttress.js';
 import { meshRootPlate } from './root-plate.js';
 
+const LISTS = [['pos', 3], ['nrm', 3], ['uv', 2], ['col', 3]];
 export class MeshBuilder {
-  constructor() { this.pos = []; this.nrm = []; this.uv = []; this.col = []; this.idx = []; }
-  get count() { return this.pos.length / 3; }
+  // (the arrays are longer than what is in them: take() cuts one to size)
+  constructor() { this.count = 0; this.room = 4096; this.idx = []; for (const [list, size] of LISTS) this[list] = new Float32Array(size * this.room); }
   vertex(p, n, u, v, c) {
-    this.pos.push(p[0], p[1], p[2]); this.nrm.push(n[0], n[1], n[2]);
-    this.uv.push(u, v); this.col.push(c[0], c[1], c[2]);
-    return this.pos.length / 3 - 1;
+    if (this.count === this.room) { this.room *= 2; for (const [list, size] of LISTS) { const more = new Float32Array(size * this.room); more.set(this[list]); this[list] = more; } }
+    const { pos, nrm, uv, col } = this, i = this.count++, a = 3 * i;
+    pos[a] = p[0]; pos[a + 1] = p[1]; pos[a + 2] = p[2]; nrm[a] = n[0]; nrm[a + 1] = n[1]; nrm[a + 2] = n[2];
+    uv[2 * i] = u; uv[2 * i + 1] = v; col[a] = c[0]; col[a + 1] = c[1]; col[a + 2] = c[2];
+    return i;
   }
+  take(list) { return this[list].slice(0, (list === 'uv' ? 2 : 3) * this.count); }
 }
 
 // How deep the bark of each kind is cut, as real geometry: metres of relief,
@@ -24,6 +28,7 @@ const RELIEF = {
   oak: [0.03, 0.1, 0.62], willow: [0.034, 0.11, 0.7], ash: [0.022, 0.08, 0.5], pine: [0.026, 0.12, 0.3],
   birch: [0.008, 0.14, 0.22], beech: [0.006, 0.2, 0.3], smooth: [0.01, 0.3, 0.5], ringed: [0.008, 0.3, 0.11],
   palm: [0.01, 0.5, 0.12],
+  kapok: [0.012, 0.3, 0.6], fig: [0.012, 0.24, 0.34], furrows: [0.03, 0.1, 0.6], scales: [0.024, 0.14, 0.24], cracks: [0.02, 0.1, 0.5],
 };
 const ROOT_DEPTH = 1.5;
 // Thinner wood than this just starts inside its parent: its collar is not seen.
@@ -464,11 +469,11 @@ function ringMesh(builder, rings, { sides, wraps, perWrap, along, vOffset, shape
 
 // Scars on the bole: the healed collars of branches it shed long ago.
 function scarsOf(plant, habit, seed) {
-  if (habit.trunk.roots?.height || habit.trunk.radius < 0.08 || !(habit.crown || habit.shoots.length)) return [];
+  if (habit.trunk.roots?.sharp || habit.trunk.radius < 0.08 || !(habit.crown || habit.shoots.length)) return [];
   const hash = (k) => { const x = Math.sin((seed % 7919) * 4.1414 + k * 37.719) * 24634.6345; return x - Math.floor(x); };
-  const count = 3 + Math.floor(hash(1) * 5);
+  const count = 3 + Math.floor(hash(1) * 5), from = Math.max(1.1, 0.42 * (habit.trunk.roots?.height ?? 0));   // (clear of its buttresses)
   return Array.from({ length: count }, (_, k) => ({
-    y: 1.1 + 5.6 * (k + hash(k * 4 + 2)) / count, at: hash(k * 4 + 3) * Math.PI * 2,
+    y: from + 5.6 * (k + hash(k * 4 + 2)) / count, at: hash(k * 4 + 3) * Math.PI * 2,
     size: Math.min(0.14, habit.trunk.radius * (0.16 + 0.2 * hash(k * 4 + 4))),
   }));
 }

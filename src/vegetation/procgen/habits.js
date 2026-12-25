@@ -12,8 +12,8 @@ const NO_CLUMPS = { clumps: 1, size: [1, 1], flat: 1 };
 // individual, `climbed` those a climber has got up (one in three; numbers, or a stage),
 // `leafy` its leaves to a metre of vine, `moss` how high the moss goes, in metres, `lichen`,
 // `ropes`, their `garland` of leaves, `ferns` and `beards` how many there are, of a grown tree.
-// `hue` turns the red out of the oak's scan, which is the only furrowed bark there is.
-const BROWN = [0.84, 1.02, 1.62];
+// `hue` is that of its bark beside what the scan has of its own.
+const BROWN = [1.03, 0.99, 0.94];
 const DAMP = { lichen: 0.55, moss: 5, leafy: 5.5, garland: 5, ropes: null, ferns: [3, 6] };
 
 export const HABITS = {
@@ -21,7 +21,7 @@ export const HABITS = {
   // A kapok: a pale column on buttresses as tall as a house, and at its top five to
   // eight limbs as thick as trees that go out level, each to a flat cloud of its own.
   kapok: {
-    height: 35, width: 25.5, bark: 'smooth', cards: 3800, dead: 1, thin: 'heads',
+    height: 35, width: 25.5, bark: 'kapok', cards: 3800, dead: 1, thin: 'heads',
     trunk: { radius: 0.82, flare: 2.5, gnarl: 0.012, lean: 0.015, taper: 0.1, roots: { height: 7.2, swell: 0.07, thick: 0.17, bend: 2.1 } },
     dress: { ...DAMP, lichen: 0.95, tone: [0.64, 0.84], pale: { 0: 1.12 }, climbed: [1], ropes: [3, 5], ferns: [5, 8] },
     bole: 0.68, trunkTop: 0.84,
@@ -37,7 +37,7 @@ export const HABITS = {
   // A dipterocarp: a mast without a branch to two thirds of its height, and on it a
   // small crown broken into round heads that climb over each other.
   hopea: {
-    height: 38, width: 16, bark: 'oak', cards: 3600, dead: 2, thin: 'heads',
+    height: 38, width: 16, bark: 'furrows', cards: 3600, dead: 2, thin: 'heads',
     trunk: { radius: 0.56, flare: 1.9, gnarl: 0.012, lean: 0.02, sway: 0.1, taper: 0.12, roots: { height: 4.6, swell: 0.09, thick: 0.14, bend: 1.5 } },
     dress: { ...DAMP, hue: BROWN, tone: [0.76, 1], climbed: [2], ropes: [2, 4] },
     bole: 0.66, trunkTop: 0.86,
@@ -55,7 +55,7 @@ export const HABITS = {
   // The fig that makes most of it: a smooth fluted bole, limbs leaving it high, and a
   // deep round crown of big dark leaves so dense that little light comes through.
   fig: {
-    height: 22, width: 17.6, bark: 'beech', cards: 3700,
+    height: 22, width: 17.6, bark: 'fig', cards: 3700,
     trunk: { radius: 0.5, flare: 1.4, gnarl: 0.04, lean: 0.09, sway: 0.4, taper: 0.2, roots: { height: 3.6, swell: 0.12, thick: 0.19, bend: 1.9 } },
     dress: { ...DAMP, lichen: 0.95, tone: [0.7, 0.92], climbed: [1], ropes: [3, 5], ferns: [4, 8] },
     bole: 0.4, trunkTop: 0.6,
@@ -67,7 +67,7 @@ export const HABITS = {
   // Storeys of level limbs with the leaves laid out on them like feathers (a
   // terminalia, an albizia): a star from overhead, a pagoda from the side.
   tier: {
-    height: 26, width: 19.5, bark: 'ash', cards: 3700, dead: 3, thin: 'heads',
+    height: 26, width: 19.5, bark: 'cracks', cards: 3700, dead: 3, thin: 'heads',
     trunk: { radius: 0.38, flare: 1.8, gnarl: 0.03, lean: 0.07, sway: 0.24, taper: 0.2, roots: { height: 3.6, swell: 0.1, thick: 0.11, bend: 1.5 } },
     dress: { ...DAMP, tone: [0.86, 1.1], climbed: [0] },
     bole: 0.42, trunkTop: 0.96,
@@ -79,7 +79,7 @@ export const HABITS = {
   // Great ragged billows, one of them twice the others, with clefts between them
   // that go down to the fork, and leaves on the limbs on the way out (a mango, many a laurel).
   lobed: {
-    height: 28, width: 19, bark: 'willow', cards: 3700, dead: 2, thin: 'heads',
+    height: 28, width: 19, bark: 'scales', cards: 3700, dead: 2, thin: 'heads',
     trunk: { radius: 0.5, flare: 1.15, gnarl: 0.04, lean: 0.08, sway: 0.3, taper: 0.2, roots: { height: 2.9, swell: 0.14, thick: 0.22, bend: 1.5 } },
     dress: { ...DAMP, hue: BROWN, tone: [0.72, 0.98], pale: { 2: 1.4 }, climbed: [0, 'mid'], ropes: [2, 5] },
     bole: 0.27, trunkTop: 0.52,
@@ -258,7 +258,7 @@ export const HABITS = {
   // before it; parted low into two or three boles; broad and low, with an arm all but in the water.
   stilt: {
     height: 12.5, width: 14.5, bark: 'willow', cards: 4600, dead: 4, thin: 'heads',
-    dress: { hue: [0.94, 0.95, 0.90], tone: [0.42, 0.60], lichen: 0.5, moss: 2.6, ropes: null, ferns: [2, 5], fern: [0.62, 0.58], beards: [9, 14] },
+    dress: { hue: [1.02, 0.95, 0.80], tone: [0.42, 0.60], lichen: 0.5, moss: 2.6, ropes: null, ferns: [2, 5], fern: [0.62, 0.58], beards: [9, 14] },
     trunk: {
       radius: 0.46, flare: 0.3, gnarl: 0.07, lean: 0.12, sway: 0.3, taper: 0, roots: { height: 1.5, swell: 0.25, sharp: 1.2 },
       props: {

@@ -26,7 +26,7 @@ import { hash3i, hashFloat } from './rng.js';
 import { buildFlora } from './flora.js';
 import { TIME, WIND, WIND_AXIS } from './shaders.js';
 import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
-import { BARKS } from './vegetation/bark-catalog.js';
+import { barkOf } from './vegetation/bark-catalog.js';
 import { nursery, treesGrown } from './vegetation/tree-nursery.js';
 import { SCRUB_KINDS } from './vegetation/scrub-country.js';
 import { shrubEntries } from './vegetation/tree-species.js';
@@ -510,11 +510,11 @@ export class FarFlora {
         const geometry = picture ? cardGeometry(picture) : borrowed(species.geometries[tier.geometry]);
         const capacity=this.field ? 1 : tier.cap;
         // this tree's own bark and build, beside what the whole field shares
-        const layer = species.barkLayer ?? 0;
-        const barkSpec = new THREE.Vector4(layer, 0, BARKS[layer].width, BARKS[layer].length);
+        const { layer, width, length, deep } = barkOf(species.bark);
+        const barkSpec = new THREE.Vector4(layer, 0, width, length);
         const uniforms = {
           ...this.uniforms,
-          uBark: { get value() { barkSpec.y = barkLibrary.lay.value[layer].x; return barkSpec; } },
+          uBark: { get value() { barkSpec.y = barkLibrary.lay.value[layer].x * deep; return barkSpec; } },
           uBarkMean: { value: barkLibrary.mean.value[layer] },
           // a slender tree bends further in the wind than a stout one of its height;
           // z = trunkRadius, w = crown width (used for disturbance archetypes & slope contact)
