@@ -107,7 +107,7 @@ export class FeatherDraw {
     a[j+15] = legs;
     mesh.boundingSphere.radius = Math.max(mesh.boundingSphere.radius,p.length()+2*size);
   }
-  finish(up) {
+  finish(up, snow=0) {
     for (const layer of this.levels) {
       if (!layer) continue;
       const { mesh, ids, seen, slots } = layer;
@@ -123,7 +123,7 @@ export class FeatherDraw {
       ids.length = mesh.count = count;
       mesh.visible = count>0;
       if (mesh.visible) {
-        mesh.material.uniforms.up.value.set(up.x,up.y,up.z,0);
+        mesh.material.uniforms.up.value.set(up.x,up.y,up.z,snow);
         mesh.instanceMatrix.needsUpdate = true;
       } else mesh.boundingSphere.radius = 0;
     }

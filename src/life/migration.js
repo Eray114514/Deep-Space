@@ -118,6 +118,10 @@ export class Migration {
         if (mix>0) this.draw.put(lod-1,b.id,pos,b.size,b.dir,b.bank,b.phase,b.beat,opacity,-mix,b.aim);
       }
     }
-    this.draw.finish(f.up);
+    // The global ground probe describes soil. In a snow basin a large
+    // part of the lower hemisphere is much brighter than the local soil.
+    const snow = route && f.p.snowWeightAt
+      ? f.p.snowWeightAt(f.up, f.eye.length()-f.p.R-f.height) : 0;
+    this.draw.finish(f.up,snow);
   }
 }
