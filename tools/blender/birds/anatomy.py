@@ -153,7 +153,7 @@ def rectrices(s, color, length, span, top, fork, count=6):
                V((.004*t,.008,-.002)),.012+span*1.35/count,.0011,V(color(t)),8,j+count,
                tilt=.10*t,asym=.5,taper=.13,cuts=[(1,2),(2,3),(4,9)][s.lod])
 
-def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach, fan=.35, *, mirrors=False, fingers=False, swept=False, deep=False):
+def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach, fan=.35, *, mirrors=False, fingers=False, swept=False, deep=False, drake=False):
     """Tracts split across ulna and manus. Each blade has a corresponding
     folded pose, laid obliquely from the carpus over the tertials."""
     rng = s.rng
@@ -169,6 +169,9 @@ def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach
             phi = .48+1.43*a+.14*b
             z = .084-.079*a*a-b*(depth-.041*a)
             taper = 1-.51*max(0,-z/depth)**1.35-.13*max(0,z/.09)**2
+            if mirrors or drake:
+                # The leading edge disappears into the shoulder in repose.
+                taper -= .12*max(0,1-b/.32)**2
             normal = V((side*sin(phi),cos(phi),0))
             p = V((side*width*taper*sin(phi),.010+.072*taper*cos(phi)+.006*a,z))
             if deep:
@@ -198,6 +201,12 @@ def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach
             cuts = None if kind<12 else [(1,1),(2,2),(4,6)][s.lod]
             ink = V(paint(kind,i,a))*rng.uniform(.934,1.04)
             args = dict(kind=kind,seed=i,col=ink,split=split,cuts=cuts,asym=asym,tilt=tilt*side)
+            if kind>=12 and (mirrors or drake):
+                # The upper tracts overlap across rows. Do not paint deep
+                # primary-shaft occlusion underneath the short tips.
+                args['base'] = .827
+                if kind==15 and i>=12:
+                    args['col'] = ink*(.925 if mirrors else .959)
             s.vane(root,tip,bend,wide,wide*.037,**args)
             foot,n = fold(a,b,level*.77)
             if rest_tip is None:
@@ -205,7 +214,18 @@ def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach
             else:
                 end,n2 = rest_tip
             norm = (n+n2).normalized()
+            first = len(packed.vertices)
             packed.vane(foot,end,norm*(.007 if kind<12 else .0027),wide*(.79 if kind<12 else .56),wide*.019,normal=norm,**args)
+            if kind>=12 and (mirrors or drake):
+                # Interlocked coverts share the shoulder's curvature. A
+                # normal taken from a short vane alone gives the innermost
+                # row an abrupt change of sheen in grazing light.
+                for k in range(first,len(packed.vertices)):
+                    vert = packed.vertices[k]
+                    x,y,z = vert[:3]
+                    mantle = V((x/width, (y-.014)/.072, .075+2.55*z)).normalized()
+                    light = V(vert[3:6]).lerp(mantle,.81).normalized()
+                    packed.vertices[k] = (*vert[:3],*light,*vert[6:])
 
         for j in range(secondaries):
             u = (j+.5)/secondaries
@@ -265,5 +285,24 @@ def wings(s, arm, primaries, secondaries, back, paint, hand, width, depth, reach
                     end.y += .018
                     tip.y += .013
                 feather(root,end,V((side*.002,.007,0)),[.032,.027,.022,.023][row],12+row,j,a,b,layer,(tip,n),tilt=-.072)
+        # Short marginal coverts curl around the shoulder. Lay their roots
+        # inside the mantle, biased toward the neck, with only the free ends
+        # breaking through the longer tracts behind them.
+        if (mirrors or drake) and s.lod:
+            saved = rng.getstate()
+            for row in range(4 if s.lod==2 else 2):
+                count = (36 if s.lod==2 else 22)-row
+                for j in range(count):
+                    a = .043+.897*(j+rng.uniform(.06,.92))/count
+                    offset = rng.uniform(.038,.087)
+                    height = (.0125 if mirrors else .0142)+.00031*row+rng.uniform(-.0012,.00052)
+                    reach_t = .63-.118*row+rng.uniform(-.066,.064)
+                    b = .031+.041*row
+                    tip,n = fold(a,reach_t,height)
+                    tip.z -= .028*a
+                    end = local(a,.32-.061*row,.016-.002*row)
+                    feather(local(a-offset*.49,b*.47,.004),end,V((.001*side,.004,.001)),
+                            rng.uniform(.008,.011),15,j+12,a-offset*.49,b*.48,.011,(tip,n),tilt=-.038)
+            rng.setstate(saved)
         assert len(packed.vertices)==len(s.vertices)-start
         s.folded.update(enumerate(packed.vertices,start))

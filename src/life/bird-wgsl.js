@@ -155,7 +155,8 @@ const paint = /* wgsl */`
     if (tag==10.0 || tag==11.0) {
       let mirror = tag==11.0 && seed>=8.0;
       let hem = smoothstep(select(0.87,0.94,tag==11.0),select(0.89,0.955,tag==11.0),uv.y+rag*0.01);
-      let spot = 1.0-smoothstep(0.89,1.0,length((uv-vec2f(0.5,0.827))*vec2f(1.84,11.0)));
+      let mirrorSize = select(1.36,1.0,seed>8.5);
+      let spot = 1.0-smoothstep(0.79,1.0,mirrorSize*length((uv-vec2f(0.5,0.862))*vec2f(2.12,15.3))+0.084*rag);
       color = mix(color,vec3f(0.68),max(hem,select(0.0,spot,mirror)));
       if (reverse && seed<5.0) { color = mix(color,vec3f(0.61),0.51); }
     }
@@ -203,10 +204,17 @@ const paint = /* wgsl */`
   }
   if (species==3u) {
     if (tag>=11.0 && tag<=15.0) {
-      color += vec3f(0.19,0.158,0.115)*smoothstep(0.39,0.498,abs(uv.x-0.5));
+      // Buff edging is brightest at a worn free tip. Keep the buried
+      // margins dark so they do not form stripes across the folded wing.
+      let hem = smoothstep(0.36,0.51,abs(uv.x-0.5)+0.048*rag);
+      let wear = smoothstep(0.58,1.0,uv.y+0.07*rag);
+      color += vec3f(0.059,0.054,0.043)*hem*(0.14+wear);
+      color *= 0.96+0.056*sin(5.43*seed)+0.053*wear;
     }
     if (tag==0.0 || tag==3.0) {
       let boundary = p.z + 0.42*p.y + 0.05*abs(p.x) - 0.073 + rag*0.006;
+      let rust = smoothstep(0.046,0.091,p.z)*(1.0-smoothstep(0.049,0.081,p.y));
+      color *= 1.0+rust*(0.11*plume+0.14*rag+0.10*sin(270.0*p.y+77.0*p.z+2.6*plume));
       let flank = mix(vec3f(0.414,0.39,0.35),vec3f(0.185,0.067,0.035),smoothstep(-0.02,0.025,boundary));
       color = mix(color,flank,(1.0-smoothstep(0.012,0.05,p.y))*smoothstep(-0.165,-0.114,p.z));
     }
@@ -222,7 +230,7 @@ const paint = /* wgsl */`
         color*=.33+.67*smoothstep(.007,.015,length(p.yz-vec2f(.166,.177)));
       } else if (p.z<0.043 && p.z> -0.134 && p.y<0.028) {
         let marks = sin(p.z*2120.0+1.67*sin(p.y*337.0+0.6*rag)+plume*1.12);
-        color *= 1.0+0.27*marks*close;
+        color *= 1.0+0.17*marks*close;
       }
     }
     if (tag==10.0 && seed>2.0) {
@@ -232,7 +240,7 @@ const paint = /* wgsl */`
       color = mix(color,vec3f(0.67),smoothstep(0.936,0.956,uv.y+0.014*rag));
     }
     if (tag==12.0 && seed>3.0 && seed<17.0) {
-      color = mix(color,vec3f(0.66),smoothstep(0.74,0.79,uv.y));
+      color = mix(color,vec3f(0.54),smoothstep(0.785,0.822,uv.y+rag*0.022));
       color = mix(color,vec3f(0.019),smoothstep(0.872,0.912,uv.y));
     }
   }
