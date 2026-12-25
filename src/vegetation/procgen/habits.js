@@ -32,7 +32,7 @@ export const HABITS = {
       clad: [1, 2.6],
       clumps: 92, size: [0.7, 2.3], flat: 0.55, tufts: 6, crook: 0.62, rise: 0.05, acute: 0.7, lift: 0.1, along: 2.6, fill: 1.2,
     },
-    leaves: { card: 'kapok', size: 0.99, width: 0.96, fold: -0.3, normals: 0.78, roll: 0.36, variants: [0.3, 0.4, 0.24, 0.06] },
+    leaves: { card: 'kapok', sprig: 'kapok', size: 0.99, width: 0.96, fold: -0.3, normals: 0.78, roll: 0.36, variants: [0.3, 0.4, 0.24, 0.06] },
   },
   // A dipterocarp: a mast without a branch to two thirds of its height, and on it a
   // small crown broken into round heads that climb over each other.
@@ -48,7 +48,7 @@ export const HABITS = {
       clad: [1, 2],
       clumps: 104, size: [0.55, 1.7], flat: 0.8, tufts: 6, crook: 0.34, rise: 0.2, acute: 0.85, lift: 0.04, along: 3, fill: 1.4,
     },
-    leaves: { card: 'beech', wants: 'hopea', size: 0.78, width: 0.94, fold: -0.3, normals: 0.7, roll: 0.5, deep: 0.3, variants: [0.42, 0.34, 0.18, 0.06] },
+    leaves: { card: 'beech', wants: 'hopea', sprig: 'dipterocarp', size: 0.78, width: 0.94, fold: -0.3, normals: 0.7, roll: 0.5, deep: 0.3, variants: [0.42, 0.34, 0.18, 0.06] },
   },
 
   // ---- its canopy ----
@@ -62,7 +62,7 @@ export const HABITS = {
     profile: [0.72, 0.96, 1, 0.97, 0.88, 0.7, 0.42],
     limbs: { count: [7, 9], angle: [68, 28], upturn: 0.2 },
     crown: { clumps: 112, size: [0.7, 2.9], rare: 1.8, inner: 0.24, flat: 0.8, tufts: 6, crook: 0.42, rise: 0.14, acute: 0.8, lift: 0.02, along: 1.2, shoots: [[1, 3], 0.4] },
-    leaves: { card: 'fig', size: 0.98, width: 0.96, fold: -0.32, normals: 0.64, roll: 0.6, deep: 0.34, variants: [0.4, 0.34, 0.2, 0.06] },
+    leaves: { card: 'fig', sprig: 'fig', size: 0.98, width: 0.96, fold: -0.32, normals: 0.64, roll: 0.6, deep: 0.34, variants: [0.4, 0.34, 0.2, 0.06] },
   },
   // Storeys of level limbs with the leaves laid out on them like feathers (a
   // terminalia, an albizia): a star from overhead, a pagoda from the side.
@@ -74,7 +74,7 @@ export const HABITS = {
     profile: [0.66, 0.96, 1, 0.9, 0.74, 0.56],
     limbs: { count: [20, 26], angle: [66, 30], upturn: 0.2, droop: 0.05 },
     crown: { form: 'tiers', tiers: { count: [4, 8], limbs: [3, 6], bare: 0.2, every: 0.95, wide: 0.32, lift: 0.34, arch: [0.42, 0.62], uneven: 0.6, between: 1.6 }, crook: 0.55, fill: 0.7, ...NO_CLUMPS },
-    leaves: { card: 'ash', wants: 'terminalia', size: 0.98, width: 0.94, fold: 0.2, normals: 0.3, roll: 0.5, deep: 0.3, variants: [0.24, 0.36, 0.3, 0.1] },
+    leaves: { card: 'ash', wants: 'terminalia', sprig: 'terminalia', size: 0.98, width: 0.94, fold: 0.2, normals: 0.3, roll: 0.5, deep: 0.3, variants: [0.24, 0.36, 0.3, 0.1] },
   },
   // Great ragged billows, one of them twice the others, with clefts between them
   // that go down to the fork, and leaves on the limbs on the way out (a mango, many a laurel).
@@ -90,7 +90,7 @@ export const HABITS = {
       clad: [1.5, 3.5], shoots: [[1, 4], 0.35],
       clumps: 128, size: [0.55, 1.9], flat: 0.8, tufts: 6, crook: 0.4, rise: 0.2, acute: 0.8, lift: 0, along: 2.4, fill: 1.5,
     },
-    leaves: { card: 'fig', wants: 'laurel', size: 0.68, width: 0.96, fold: -0.32, normals: 0.8, roll: 0.42, deep: 0.36, variants: [0.34, 0.36, 0.22, 0.08] },
+    leaves: { card: 'fig', wants: 'laurel', sprig: 'laurel', size: 0.68, width: 0.96, fold: -0.32, normals: 0.8, roll: 0.42, deep: 0.36, variants: [0.34, 0.36, 0.22, 0.08] },
   },
 
   // ---- under it, and in its gaps ----
@@ -103,7 +103,7 @@ export const HABITS = {
     profile: [1],
     limbs: { count: [23, 28], angle: [124, 12], bare: 0, length: 6.6, upturn: 0.2, droop: 0.66, gnarl: 0.04 },
     shoots: [],
-    leaves: { card: 'palm', size: 1.45, width: 1.2, fold: 0.42, cover: 0.97, normals: 0.4, roll: 0.22, variants: [0.4, 0.32, 0.22, 0.06] },
+    leaves: { card: 'palm', sprig: 'palm', size: 1.45, width: 1.2, fold: 0.42, cover: 0.97, normals: 0.4, roll: 0.22, variants: [0.4, 0.32, 0.22, 0.06] },
   },
   // A tree fern: a green star on a dark fibrous post.
   treefern: {
@@ -113,7 +113,7 @@ export const HABITS = {
     profile: [1],
     limbs: { count: [28, 34], angle: [108, 26], bare: 0, length: 3.1, upturn: 0.3, droop: 0.72, gnarl: 0.04 },
     shoots: [],
-    leaves: { card: 'palm', wants: 'treefern', size: 0.74, width: 1.5, fold: 0.24, cover: 1.08, normals: 0.35, roll: 0.14, variants: [0.24, 0.36, 0.3, 0.1] },
+    leaves: { card: 'palm', wants: 'treefern', sprig: 'treefern', size: 0.74, width: 1.5, fold: 0.24, cover: 1.08, normals: 0.35, roll: 0.14, variants: [0.24, 0.36, 0.3, 0.1] },
   },
   // A clump of bamboo: a sheaf of plumes falling outwards.
   bamboo: {
@@ -123,7 +123,7 @@ export const HABITS = {
     profile: [1],
     limbs: { count: [24, 32], angle: [10, 10] },
     crown: { form: 'canes', canes: { count: [30, 38], lean: [1, 8], arch: [30, 92], bare: 0.33, hang: 0.5 }, ...NO_CLUMPS },
-    leaves: { card: 'willow', wants: 'bamboo', size: 1.25, width: 0.95, fold: 0.3, normals: 0.45, roll: 0.5, deep: 0.34, variants: [0.2, 0.34, 0.32, 0.14] },
+    leaves: { card: 'willow', wants: 'bamboo', sprig: 'bamboo', size: 1.25, width: 0.95, fold: 0.3, normals: 0.45, roll: 0.5, deep: 0.34, variants: [0.2, 0.34, 0.32, 0.14] },
   },
 
   // ---- the cold country ----
@@ -184,7 +184,7 @@ export const HABITS = {
       heads: { count: [10, 13], size: [0.22, 0.4], rare: 1.1, flat: 0.2, gap: 0, nest: 1.1, aside: 0.3, drop: 0.9, stagger: 0.55, under: 0, loose: 0.05, arms: [3, 5] },
       clumps: 118, size: [0.35, 0.95], flat: 0.5, tufts: 6, crook: 0.6, rise: 0.02, acute: 0.6, lift: 0, along: 99, fill: 0.5,
     },
-    leaves: { card: 'ash', wants: 'acacia', size: 0.5, width: 0.95, fold: 0.2, normals: 0.5, roll: 0.5, deep: 0.3, dome: 3.4, variants: [0.3, 0.38, 0.24, 0.08] },
+    leaves: { card: 'ash', wants: 'acacia', sprig: 'acacia', size: 0.5, width: 0.95, fold: 0.2, normals: 0.5, roll: 0.5, deep: 0.3, dome: 3.4, variants: [0.3, 0.38, 0.24, 0.08] },
   },
   // A holm oak: several short boles in the dark under a dense round crown that comes
   // down to the grass, wider than it is high.
@@ -195,7 +195,7 @@ export const HABITS = {
     profile: [0.9, 1, 1, 0.97, 0.9, 0.78, 0.6],
     limbs: { count: [5, 7], angle: [62, 22], upturn: 0.25 },
     crown: { clumps: 150, size: [0.4, 1.05], rare: 1.3, inner: 0.16, flat: 0.86, tufts: 5, crook: 0.5, rise: 0.14, acute: 0.8, lift: -0.02 },
-    leaves: { card: 'oak', wants: 'holm', size: 0.46, width: 0.94, fold: -0.32, normals: 0.72, roll: 0.6, deep: 0.2, variants: [0.42, 0.36, 0.18, 0.04] },
+    leaves: { card: 'oak', wants: 'holm', sprig: 'holm', size: 0.46, width: 0.94, fold: -0.32, normals: 0.72, roll: 0.6, deep: 0.2, variants: [0.42, 0.36, 0.18, 0.04] },
   },
   // A cypress: every branch swept up against the bole, a flame of near black green.
   cypress: {
@@ -234,7 +234,7 @@ export const HABITS = {
     profile: [0.82, 0.98, 1, 0.98, 0.92, 0.81, 0.65, 0.45, 0.2],
     limbs: { count: [18, 23], angle: [72, 20], upturn: 0.25 },
     crown: { clumps: 150, size: [0.8, 2.1], rare: 1.3, inner: 0.24, flat: 0.95, tufts: 6, crook: 0.24, rise: 0.2, acute: 0.95, lift: -0.02 },
-    leaves: { card: 'aspen', wants: 'lime', size: 0.74, width: 0.95, fold: -0.3, normals: 0.7, roll: 0.5, deep: 0.22, variants: [0.32, 0.38, 0.22, 0.08] },
+    leaves: { card: 'aspen', wants: 'lime', sprig: 'lime', size: 0.74, width: 0.95, fold: -0.3, normals: 0.7, roll: 0.5, deep: 0.22, variants: [0.32, 0.38, 0.22, 0.08] },
   },
   // A Lombardy poplar: a column twice the height of a house, all its branches climbing
   // beside the bole, ragged where some have died back.
@@ -248,7 +248,7 @@ export const HABITS = {
       form: 'spire', crook: 0.16, fill: 0.3, ...NO_CLUMPS,
       spire: { every: 0.86, per: [3, 5], sag: -10, tip: [7, 4], uneven: 0.5, bare: 0.1, side: { every: 0.5, wide: 0.24, angle: 34 }, flat: 0, hang: -0.25, dead: [1, 4] },
     },
-    leaves: { card: 'aspen', wants: 'poplar', size: 0.6, width: 0.92, fold: -0.28, normals: 0.62, roll: 0.7, deep: 0.26, variants: [0.32, 0.38, 0.22, 0.08] },
+    leaves: { card: 'aspen', wants: 'poplar', sprig: 'aspen', size: 0.6, width: 0.92, fold: -0.28, normals: 0.62, roll: 0.7, deep: 0.26, variants: [0.32, 0.38, 0.22, 0.08] },
   },
 
   // ---- shallow water ----
@@ -297,7 +297,7 @@ export const HABITS = {
       clumps: 74, size: [0.5, 1.2], flat: 0.6, tufts: 5, crook: 0.9, rise: 0.06, acute: 0.6, lift: 0.1, hang: 0.8, along: 3, fill: 0.15,
       weep: { reach: 1.6, max: 6.2, uneven: 0.86, dry: 0.3 },
     },
-    leaves: { card: 'willow', size: 1.04, width: 0.5, fold: 0.5, normals: 0.6, roll: 1.1, deep: 0.2, variants: [0.36, 0.34, 0.24, 0.06] },
+    leaves: { card: 'willow', sprig: 'willow', size: 1.04, width: 0.5, fold: 0.5, normals: 0.6, roll: 1.1, deep: 0.2, variants: [0.36, 0.34, 0.24, 0.06] },
   },
   // Mineral uplands. It divides every few years and never drops an arm: thick bare
   // wood fanning up to a broken dome of stiff tufts, the dead leaves hanging under each.

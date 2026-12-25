@@ -76,6 +76,25 @@ export function bladePoint(x, y, bend, rib = 0) {
   return [across, cy + Math.sin(a) * up, cz + Math.cos(a) * up];
 }
 
+/**
+ * A blade some pixels long: two triangles that meet along its midrib, as large as the
+ * leaf. Laid out as bladeMesh does it, without a place in the maps.
+ */
+export function bladeFlake(kind, individual, bend) {
+  const hull = hullOf(kind, individual), E = 0.02;
+  let left = 0, right = 0, high = 0;
+  for (let i = 0; i <= hull.N; i++) { const l = -hull.left[i], r = hull.right[i]; left += l; right += r; high += (l + r) * (hull.y0 + i / hull.N * hull.h); }
+  // (each half has the area of its half of the leaf, and is widest where the leaf has its middle)
+  const long = hull.high - hull.low, each = 2 * hull.h / hull.N / long, t = high / (left + right);
+  const flat = [[hull.rib(hull.low), hull.low], [-left * each, t], [right * each, t], [hull.rib(hull.high), hull.high]];
+  const points = [], normals = [], along = [];
+  for (const [x, y] of flat) {
+    const at = (dx, dy) => bladePoint(x + dx, y + dy, bend, hull.rib(y + dy)), dy = sub(at(0, E), at(0, -E));
+    points.push(at(0, 0)); normals.push(norm(cross(sub(at(E, 0), at(-E, 0)), dy))); along.push(norm(dy));
+  }
+  return { points, normals, along, flat, index: [0, 3, 1, 0, 2, 3] };
+}
+
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };

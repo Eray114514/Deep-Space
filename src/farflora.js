@@ -383,6 +383,8 @@ function borrowed(geometry) {
   own.setIndex(geometry.index);
   own.boundingSphere = geometry.boundingSphere?.clone() ?? null;
   own.boundingBox = geometry.boundingBox?.clone() ?? null;
+  // where its real leaves stand (webgpu/world/leaf-sprigs.js): without this its cards stay cards
+  if (geometry.userData.sprigs) own.userData.sprigs = geometry.userData.sprigs;
   return own;
 }
 

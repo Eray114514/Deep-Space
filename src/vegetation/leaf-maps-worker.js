@@ -1,11 +1,18 @@
-// Draws the maps of single leaves (./procgen/leaf-form.js) off the main thread.
+// Draws the maps of single leaves (./procgen/leaf-form.js) off the main thread,
+// and grows the sprigs that wear them (./procgen/leaf-sprig.js).
 import { drawLeafForm } from './procgen/leaf-form.js';
+import { packSprig } from './procgen/leaf-sprig.js';
 
-self.onmessage = ({ data: { kind, individual } }) => {
+self.onmessage = ({ data: { kind, individual, sprig } }) => {
   try {
+    if (sprig) {
+      const mesh = packSprig(kind, sprig.variant, sprig.level);
+      self.postMessage({ kind, sprig, mesh }, Object.values(mesh).map((array) => array.buffer));
+      return;
+    }
     const { relief, tint } = drawLeafForm(kind, individual);
     self.postMessage({ kind, individual, relief, tint }, [relief.buffer, tint.buffer]);
   } catch (error) {
-    self.postMessage({ kind, individual, error: String(error?.message || error) });
+    self.postMessage({ kind, individual, sprig, error: String(error?.message || error) });
   }
 };

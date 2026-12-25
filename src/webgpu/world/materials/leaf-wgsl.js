@@ -13,6 +13,9 @@ import { EDGE_REACH, LEAF_SHAPES, SLOPE_REACH, TINT_REACH } from '../../../veget
 import { LEAF_TABLE_ROW } from '../../../vegetation/procgen/leaf-table.js';
 import { leafMaps } from '../../../vegetation/leaf-maps.js';
 
+// a shadow map wider than this many metres shows the shadows of cards
+export const LEAF_SLICE = 60;
+
 // what the skin of a leaf turns back of the sky, whatever its colour
 const SKIN = '0.03';
 
@@ -95,6 +98,16 @@ fn bladeShade(n0: vec3f, v: vec3f, front: bool, tone: vec3f, glow: vec3f, b: Bla
 `;
 
 // ---- The sprigs of a plant ----
+// Whether the leaves of a sprig are real, d metres from the eye. Each changes at
+// its own distance over the last fifth of the reach. The boughs in the shade
+// (lots below 0) come apart nearer by, and their twigs (below -1), which stand
+// about the middle of the bough and not in it, are there a step sooner.
+export const LEAF_REAL_WGSL = /* wgsl */`
+fn leafIsReal(d: f32, lot: f32, reach: f32) -> bool {
+  let to = select(reach, min(reach, 14.0) + select(0.0, 1.0, lot < -1.0), lot < 0.0);
+  return d < to * (0.8 + 0.2 * (lot - floor(lot)));
+}
+`;
 // (the table of vegetation/procgen/leaf-table.js)
 export const LEAF_TABLE_WGSL = /* wgsl */`
 struct LeafSprig { base: vec3f, len: f32, axis: vec3f, hand: f32, face: vec3f, open: f32, tone: vec3f, lot: f32, out: vec3f }
@@ -110,10 +123,7 @@ fn leafSprig(id: i32) -> LeafSprig {
   if (out.y < 0.0) { out = vec3f((1.0 - abs(e.y)) * select(-1.0, 1.0, e.x >= 0.0), out.y, (1.0 - abs(e.x)) * select(-1.0, 1.0, e.y >= 0.0)); }
   return LeafSprig(a.xyz, a.w, b.xyz, b.w, c.xyz, f32(q & 255u) / 255.0, d.xyz, d.w, normalize(out));
 }
-// Whether the leaves of a sprig are real, d metres from the eye. Each sprig
-// changes at its own distance over the last fifth of the reach.
-fn leafIsReal(d: f32, lot: f32, reach: f32) -> bool { return lot >= 0.0 && d < reach * (0.8 + 0.2 * lot); }
-`;
+${LEAF_REAL_WGSL}`;
 // The number of its sprig rides with every leaf in a lane its plant leaves
 // free, over what little that lane carried (0 to 1).
 export const LEAF_LANE_WGSL = /* wgsl */`
@@ -139,17 +149,19 @@ fn leafFlutter(p: vec3f, hinge: vec4f, lot: f32, time: f32, wind: f32) -> vec3f 
 //   clock       WGSL for the time and for the strength of the wind
 //   leafPlace(at, s, im0..im3) -> vec4f          a place on the plant, in the view (w 0: not here)
 //   leafStand(at, n, t, s, im0..im3) -> LeafStand   the same with all that light needs
-//   leafLight(in, n, pixel) -> BladeLight        what falls on it; sets the sky for leafSky
+//   leafLight(in, n, pixel) -> BladeLight        what falls on it, by leafShadow; sets the sky for leafSky
+//   leafAir(in, shown) -> vec3f                  the air of the wood before it
 // (metres over which the bough takes over; what of the sun and of the sky a
 // leaf gets on its far side, and how much more on its near side)
 const MASS = { from: '2.5', to: '10.0', sun: ['0.6', '0.7'], sky: ['0.3', '0.9'] };
+const corner = '@location(0) position: vec3f, @location(1) normal: vec4f, @location(2) along: vec4f, @location(3) uv: vec2f, @location(4) hinge: vec4f, @location(5) kind: vec4u';
+const inputs = [0, 1, 2, 3].map((i) => `@location(${6 + i}) im${i}: vec4f`).join(', ');
 export function buildLeafWGSL({ head, clock, host }) {
-  const inputs = [0, 1, 2, 3].map((i) => `@location(${6 + i}) im${i}: vec4f`).join(', ');
   return /* wgsl */`${head}
 @group(2) @binding(10) var leafTable: texture_2d<f32>;
-@group(2) @binding(11) var leafRelief: texture_2d_array<f32>;
+/*maps*/@group(2) @binding(11) var leafRelief: texture_2d_array<f32>;
 @group(2) @binding(12) var leafSampler: sampler;
-@group(2) @binding(13) var leafTint: texture_2d_array<f32>;
+@group(2) @binding(13) var leafTint: texture_2d_array<f32>;/*end*/
 ${LEAF_TABLE_WGSL}${LEAF_FLUTTER_WGSL}
 struct LeafStand {
   place: vec4f,      // in the view; w 0 where there is nothing to draw
@@ -187,6 +199,41 @@ var<private> skyShare: vec3f;    // of the light of the open sky, over pi
 var<private> skyOver: vec3f;     // what else comes from above, and from below
 var<private> skyUnder: vec3f;
 var<private> skyUp: vec3f;       // the zenith, in the view
+var<private> leafShade: f32;     // what the shadow maps leave of the sun
+/*maps*/fn leafShadow(in: LeafVOut, pixel: vec2f) -> f32 {
+  let map = lights.directionalLightShadows[0];
+  return select(1.0, getShadow(map.shadowMapSize, map.shadowIntensity, map.shadowBias, map.shadowRadius, in.sunAt, pixel), object.receiveShadow > 0.5);
+}/*else
+// A flake is a few pixels wide and dozens of them lie behind each other: one look at the maps for each
+// corner, a little to the side of it, and by each flake to another. Together they have a soft edge, as
+// the many looks of getShadow give one surface. Where two maps give way to each other every flake
+// keeps to one of them.
+fn flakeTap(layer: u32, lot: f32, sunAt: vec4f, aside: vec2f) -> f32 {
+  let params = lights.cascadeParams[layer];
+  let fade = lights.cascadeFade[layer];
+  let now = lot < fade.x;
+  var at = lights.cascadeMatrices[layer] * sunAt;
+  if (!now) { at = lights.cascadeFormer[layer] * sunAt; }
+  if (any(at.xyz < vec3f(0.0)) || any(at.xyz > vec3f(1.0))) { return 1.0; }
+  let z = at.z - (min(0.001, params.y * 0.1) + params.y * 0.7) * params.z;
+  return mix(1.0, textureSampleCompareLevel(directionalShadowMap, shadowSampler, vec2f(at.x, 1.0 - at.y) + aside / lights.cascadeResolution,
+    i32(select(u32(fade.y), layer, now)), z), params.w);
+}
+fn leafShadow(in: LeafVOut, pixel: vec2f) -> f32 {
+  let d = length(in.sunAt.xyz);
+  if (object.receiveShadow < 0.5 || lights.cascadeCount == 0u) { return 1.0; }
+  let last = lights.cascadeCount - 1u;
+  if (d >= lights.cascadeParams[last].x) { return 1.0; }
+  let turn = 6.2831853 * in.own.w;
+  let aside = vec2f(cos(turn), sin(turn)) * (0.3 + 0.9 * fract(in.own.w * 53.7));
+  let radius = lights.cascadeParams[cascadeIndex(d)].x;
+  let lot = fract(in.own.w * 17.3);
+  let layer = cascadeIndex(d) + select(0u, 1u, lot < smoothstep(radius * 0.85, radius, d));
+  var seen = 1.0;
+  if (layer <= last) { seen = flakeTap(layer, lot, in.sunAt, aside); }
+  if (lights.contactLayer > 0u) { seen = min(seen, flakeTap(lights.contactLayer, lot, in.sunAt, aside)); }
+  return mix(1.0, seen, lights.directionalLightShadows[0].shadowIntensity);
+}*/
 fn leafSky(n: vec3f) -> vec3f {
   var e = getAmbientLightIrradiance(lights.ambientLightColor);
   for (var i = 0u; i < lights.numHemisphereLights; i++) { e += getHemisphereLightIrradiance(lights.hemisphereLights[i], n); }
@@ -194,7 +241,7 @@ fn leafSky(n: vec3f) -> vec3f {
 }
 // (what a leaf mirrors from the side is the next plant)
 fn leafGlint(r: vec3f, rough: f32) -> vec3f { return leafSky(r) * smoothstep(-0.05, 0.75, dot(r, skyUp)); }
-// a map read through cubic weights
+/*maps*/// a map read through cubic weights
 fn leafSmooth(map: texture_2d_array<f32>, uv: vec2f, shape: i32) -> vec4f {
   let size = vec2f(textureDimensions(map));
   let p = uv * size - 0.5;
@@ -210,10 +257,9 @@ fn leafSmooth(map: texture_2d_array<f32>, uv: vec2f, shape: i32) -> vec4f {
   let hi = (i + 1.5 + w3 / b) / size;
   return a.y * (a.x * textureSampleLevel(map, leafSampler, lo, shape, 0.0) + b.x * textureSampleLevel(map, leafSampler, vec2f(hi.x, lo.y), shape, 0.0))
     + b.y * (a.x * textureSampleLevel(map, leafSampler, vec2f(lo.x, hi.y), shape, 0.0) + b.x * textureSampleLevel(map, leafSampler, hi, shape, 0.0));
-}
+}/*end*/
 ${host}
-@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec4f, @location(2) along: vec4f, @location(3) uv: vec2f,
-  @location(4) hinge: vec4f, @location(5) kind: vec4u, ${inputs}) -> LeafVOut {
+fn leafCorner(position: vec3f, normal: vec4f, along: vec4f, uv: vec2f, hinge: vec4f, kind: vec4u, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> LeafVOut {
   let s = leafSprig(i32(im0.w));
   let pose = leafPose(position, normal.xyz, along.xyz, hinge, s);
   let stand = leafStand(pose.at, pose.normal, pose.along, s, im0, im1, im2, im3);
@@ -232,21 +278,13 @@ ${host}
   out.mass = vec2f(dot(stand.out, lights.directionalLights[0].direction), dot(stand.out, stand.up));
   return out;
 }
-
-@diagnostic(off, derivative_uniformity)
-@fragment fn fs(in: LeafVOut) -> @location(0) vec4f {
-  let shape = i32(in.kind.x % ${LEAF_SHAPES}u);
-  var relief = textureSample(leafRelief, leafSampler, in.uv.xy, shape);
-  var tint = textureSample(leafTint, leafSampler, in.uv.xy, shape);
-  // nearer than the maps are fine a slanting vein would have steps in it
-  let coarse = 1.0 - smoothstep(0.4, 0.85, length(fwidth(in.uv.xy)) * f32(textureDimensions(leafRelief).x));
-  if (coarse > 0.0) {
-    relief = mix(relief, leafSmooth(leafRelief, in.uv.xy, shape), coarse);
-    tint = mix(tint, leafSmooth(leafTint, in.uv.xy, shape), coarse);
-  }
-  let wooden = in.kind.x > 200u;
-  var b = bladeTexel(relief, tint);
-  if (!wooden && b.edge < -0.1 * fwidth(b.edge)) { discard; }
+struct LeafSeen {
+  face: vec3f, rough: f32,   // the face looked at
+  body: vec3f,               // its colour
+  light: vec3f,              // what it sends to the eye
+}
+fn leafSeen(in: LeafVOut, blade: Blade, wooden: bool, pixel: vec2f) -> LeafSeen {
+  var b = blade;
   let v = select(normalize(in.place), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let g = normalize(in.normal);
   let front = dot(g, v) > 0.0;
@@ -270,7 +308,7 @@ ${host}
   let look = front || wooden;
   let face = n * select(-1.0, 1.0, look);
   skyUp = in.own.xyz;
-  var light = leafLight(in, face, fragCoordGL(in.position));
+  var light = leafLight(in, face, pixel);
   light.open = in.open * mix(0.04, 1.0, pow(in.tone.w, 1.25));
   // deep in the plant the gaps are finer than the shadow maps
   light.sun *= mix(0.45, 1.0, smoothstep(0.05, 0.6, in.tone.w));
@@ -282,16 +320,38 @@ ${host}
   light.open *= mix(1.0, ${MASS.sky[0]} + ${MASS.sky[1]} * (0.5 + 0.5 * in.mass.y), off);
   // what the leaves about it throw on it
   light.bounce = tone * vec3f(1.1, 1.2, 0.7) * (0.16 + 0.5 * in.tone.w) * (leafSky(skyUp) + light.bounce);
-  // @lighting exportMaterial(face, b.rough, 0.0, bladeBody(front, tone, b));
+  let body = bladeBody(front, tone, b);
   var shown = bladeShade(select(n, face, wooden), v, look, tone, glow, b, light);
   for (var i = 0u; i < lights.numPointLights; i++) {
     let lamp = getPointLightInfo(lights.pointLights[i], -in.place);
     let c = dot(face, lamp.direction);
-    shown += lamp.color * RECIPROCAL_PI * (bladeBody(front, tone, b) * max(c, 0.0) + bladeSent(glow, b) * max(-c, 0.0));
+    shown += lamp.color * RECIPROCAL_PI * (body * max(c, 0.0) + bladeSent(glow, b) * max(-c, 0.0));
   }
+  shown = leafAir(in, shown);
   if (U.fog > 0.5) { shown = applyFog(shown, in.place.z); }
-  return vec4f(shown, 1.0);
+  return LeafSeen(face, b.rough, body, shown);
 }
+//[blades
+@vertex fn vs(${corner}, ${inputs}) -> LeafVOut { return leafCorner(position, normal, along, uv, hinge, kind, im0, im1, im2, im3); }
+@diagnostic(off, derivative_uniformity)
+@fragment fn fs(in: LeafVOut) -> @location(0) vec4f {
+  let shape = i32(in.kind.x % ${LEAF_SHAPES}u);
+  var relief = textureSample(leafRelief, leafSampler, in.uv.xy, shape);
+  var tint = textureSample(leafTint, leafSampler, in.uv.xy, shape);
+  // nearer than the maps are fine a slanting vein would have steps in it
+  let coarse = 1.0 - smoothstep(0.4, 0.85, length(fwidth(in.uv.xy)) * f32(textureDimensions(leafRelief).x));
+  if (coarse > 0.0) {
+    relief = mix(relief, leafSmooth(leafRelief, in.uv.xy, shape), coarse);
+    tint = mix(tint, leafSmooth(leafTint, in.uv.xy, shape), coarse);
+  }
+  let wooden = in.kind.x > 200u;
+  let b = bladeTexel(relief, tint);
+  if (!wooden && b.edge < -0.1 * fwidth(b.edge)) { discard; }
+  let seen = leafSeen(in, b, wooden, fragCoordGL(in.position));
+  // @lighting exportMaterial(seen.face, seen.rough, 0.0, seen.body);
+  return vec4f(seen.light, 1.0);
+}
+//blades]
 
 struct LeafShadow {
   @builtin(position) position: vec4f,
@@ -304,9 +364,39 @@ struct LeafShadow {
   return LeafShadow(select(frame.projectionMatrix * place, vec4f(0.0), place.w == 0.0), uv, kind.x);
 }
 @fragment fn fs_shadow(in: LeafShadow) {
-  if (in.shape < 200u && textureSampleLevel(leafRelief, leafSampler, in.uv, i32(in.shape % ${LEAF_SHAPES}u), 3.0).w < 0.5) { discard; }
+  /*maps*/if (in.shape < 200u && textureSampleLevel(leafRelief, leafSampler, in.uv, i32(in.shape % ${LEAF_SHAPES}u), 3.0).w < 0.5) { discard; }/*end*/
 }
 `;
+}
+
+// The same for flakes (vegetation/procgen/leaf-sprig.js): of one even skin, with
+// what the maps say of the kind in the place of its uv. Nothing of them is cut
+// away, so that they hide each other before they are lit. A flake is a few
+// pixels wide, and dozens of them may lie behind each other: the light is
+// worked out at its corners, and a pixel has next to nothing to do.
+const FLAKES_WGSL = /* wgsl */`
+struct FlakeVOut {
+  @builtin(position) position: vec4f,
+  @location(0) light: vec3f,
+  @location(1) face: vec3f,
+  @location(2) @interpolate(flat) body: vec4f,   // its colour, how rough it is
+}
+@vertex fn vs(${corner}, ${inputs}) -> FlakeVOut {
+  let at = leafCorner(position, normal, along, uv, hinge, kind, im0, im1, im2, im3);
+  if (at.position.w == 0.0) { return FlakeVOut(vec4f(0.0), vec3f(0.0), vec3f(0.0), vec4f(0.0)); }
+  // (it is as bent as the leaves it stands for: no flake flashes whole)
+  let seen = leafSeen(at, Blade(vec2f(0.0), uv.x, 1.0, vec3f(1.0), max(uv.y, 0.56)), false, vec2f(0.0));
+  return FlakeVOut(at.position, seen.light, seen.face, vec4f(seen.body, seen.rough));
+}
+@fragment fn fs(in: FlakeVOut) -> @location(0) vec4f {
+  // @lighting exportMaterial(normalize(in.face), in.body.a, 0.0, in.body.rgb);
+  return vec4f(in.light, 1.0);
+}`;
+const evenLeaves = new Map();
+export function evenLeafWGSL(code) {
+  if (!evenLeaves.has(code)) evenLeaves.set(code, code.replace(/\/\/\[blades[\s\S]*?\/\/blades\]/, () => FLAKES_WGSL)
+    .replace(/\/\*maps\*\/[\s\S]*?\/\*(?:end\*\/|else([\s\S]*?)\*\/)/g, (_, instead) => instead ?? ''));
+  return evenLeaves.get(code);
 }
 
 /** The material of the leaves that ride on the plants of `source`, a ported plant material. */
@@ -330,6 +420,13 @@ export function leafMaterial(source, code, textures) {
     phase: 'opaque', castShadow: true, shadowVertex: 'vs_shadow', shadowEntry: 'fs_shadow', shadowLocations: [0, 3, 4, 5],
     state: { depthTest: true, depthWrite: true, cullMode: 'none', blend: 'none' },
     beforeBind: from.beforeBind,
+  };
+  // (and for the leaves too far off for maps)
+  material.userData.flakes = () => {
+    const even = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), port = material.userData.wgslWorld;
+    even.name = `${material.name} far off`;
+    even.userData.wgslWorld = { ...port, code: evenLeafWGSL(code), uniforms: Object.create(from.uniforms), textures: port.textures.filter(({ binding }) => binding !== 11 && binding !== 13) };
+    return even;
   };
   return material;
 }

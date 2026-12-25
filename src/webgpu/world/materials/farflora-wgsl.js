@@ -49,7 +49,7 @@ import { CROWN_FAR, CROWN_NEAR, STAND_TONE_WGSL } from '../../../vegetation/stan
 import { EARTH, TORN } from '../../../vegetation/procgen/root-plate.js';
 import { BARKS, EARTH_SCAN } from '../../../vegetation/bark-catalog.js';
 import { ATLAS_SIZE, ATLAS_TALL, LEAF_SLOTS, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
-import { LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
+import { LEAF_SLICE, LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
 
 export const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -104,8 +104,8 @@ export const FARFLORA_LAYOUT = [
   ['uStandTone', 'vec3f'],
   ['uTreeOrigin', 'vec4f'],
   // where real leaves stand for the cards (leaf-sprigs.js): x out to how many
-  // metres (0: nowhere), y how wide a slice of the shadow may be to have them,
-  // z how many vertices of the mesh belong to cards
+  // metres (0: nowhere), y the same in the shadow maps, z and w which vertices
+  // of the mesh belong to cards
   ['uLeafReach', 'vec4f'],
   ...STRIKE_LAYOUT,
 ];
@@ -383,6 +383,19 @@ struct TreeSurface {
   open: f32,          // leaves: how far out in the crown, 1 where nothing stands over them (their colour has that shade already);
                       // bark: how much of the sun its ridges let past
 }
+// The air of a wood before what stands in it. It is lit through its leaves, dim
+// and green. Open sky in it outshone the bark behind: every trunk past thirty
+// metres was the same pale blue. The mist belongs to wet weather.
+// (ray: from the eye, as the shadow maps take it; toward: how far it goes to the sun)
+fn woodAir(light: vec3f, ray: vec3f, range: f32, roof: f32, ht: f32, toward: f32, shade: f32) -> vec3f {
+  ${localAir ? `let layer = smoothstep(6.0,77.0,range) * (1.0-smoothstep(130.0,360.0,range))
+    * roof * (1.0-smoothstep(0.25,1.05,ht));
+  let shaft = shade * toward*toward*toward*toward;
+  let veil = U.uTreeSkyColor * U.uTreeEnvParams.y * vec3f(0.36,0.42,0.34)
+    + U.uTreeSunColor * U.uTreeEnvParams.x * (0.013 + 0.25*shaft);
+  return mix(light,veil,layer*(0.05 + 0.197*U.uFilm.x))
+    + woodlandLight(ray,roof*(1.0-smoothstep(0.31,1.0,ht)),toward);` : 'return light;'}
+}
 @diagnostic(off, derivative_uniformity)
 fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, shadowCoord: vec4f, fragCoord: vec2f) -> vec3f {
   let isLeaf = s.leaf > 0.5;
@@ -416,7 +429,7 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   let risen = sunAbove(dot(up, lights.directionalLights[0].direction));
   let day = risen * select(1.0, sunOnRoof(shadowCoord), lights.numDirectionalShadows > 0u);
   var sunSide = 0.0;
-  var shaft = 0.0;
+  var sunShade = 0.0;
   var forwardSun = 0.0;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
@@ -450,9 +463,8 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
     let nl = dot(geometryNormal, directLight.direction);
     if (i == 0u) {
       sunSide = nl;
-      let toward = saturate(dot(-geometryViewDir,directLight.direction));
-      forwardSun = toward;
-      shaft = shade * toward*toward*toward*toward;
+      forwardSun = saturate(dot(-geometryViewDir,directLight.direction));
+      sunShade = shade;
     }
     if (isLeaf) {
       // A crown is not a solid: light wraps round it, and a leaf with the sun
@@ -515,20 +527,8 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
     reflectedLight.indirectDiffuse += canopyTrans * (mix(0.24, 0.0, deep) + 0.7 * underCanopy) * leafK * (1.0 - 0.6 * over);
   }
   ${lightIsolation}
-  var light = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse${woodlandView === 'ambient' ? '' : ' + sunSpecular'};
-  ${localAir ? `
-  let range = length(geometryPosition);
-  let layer = smoothstep(6.0,77.0,range) * (1.0-smoothstep(130.0,360.0,range))
-    * s.roof * (1.0-smoothstep(0.25,1.05,ht));
-  let veil = U.uTreeSkyColor * U.uTreeEnvParams.y * vec3f(0.36,0.42,0.34)
-    + U.uTreeSunColor * U.uTreeEnvParams.x * (0.013 + 0.25*shaft);
-  // The air of a wood is lit through its leaves, dim and green. Open sky in
-  // it outshone the bark behind: every trunk past thirty metres was the
-  // same pale blue. The mist belongs to wet weather.
-  light = mix(light,veil,layer*(0.05 + 0.197*U.uFilm.x))
-    + woodlandLight(shadowCoord.xyz,s.roof*(1.0-smoothstep(0.31,1.0,ht)),forwardSun);
-  ` : ''}
-  return light;
+  let light = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse${woodlandView === 'ambient' ? '' : ' + sunSpecular'};
+  return woodAir(light, shadowCoord.xyz, length(geometryPosition), s.roof, ht, forwardSun, sunShade);
 }
 `;
 
@@ -1026,13 +1026,13 @@ ${shadowCode}`;
 }
 
 // Whether the leaves this card is the picture of stand here themselves.
-const TREE_CARD_WGSL = /* wgsl */`
-fn cardIsLeaves(vertex: u32, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> bool {
+const treeCardWGSL = (corners) => /* wgsl */`
+fn cardIsLeaves(vertex: u32, reach: f32, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> bool {
   if (U.uLeafReach.x <= 0.0 || f32(vertex) < U.uLeafReach.z || f32(vertex) >= U.uLeafReach.w ||
-    distance(im3.xyz, U.uCamL) > U.uLeafReach.x + 1.4 * U.uTreeSize.x * length(im1.xyz)) { return false; }
-  let s = leafSprig((i32(vertex) - i32(U.uLeafReach.z)) / 6);
+    distance(im3.xyz, U.uCamL) > reach + 1.4 * U.uTreeSize.x * length(im1.xyz)) { return false; }
+  let s = leafSprig((i32(vertex) - i32(U.uLeafReach.z)) / ${corners});
   let at = crownSpread(s.base + s.axis * (0.5 * s.len), clamp(-im1.w - 100.0, 0.0, 1.0));
-  return leafIsReal(distance(im3.xyz + im0.xyz * at.x + im1.xyz * at.y + im2.xyz * at.z, U.uCamL), s.lot, U.uLeafReach.x);
+  return leafIsReal(distance(im3.xyz + im0.xyz * at.x + im1.xyz * at.y + im2.xyz * at.z, U.uCamL), s.lot, reach);
 }
 `;
 
@@ -1086,7 +1086,8 @@ fn leafLight(in: LeafVOut, n: vec3f, pixel: vec2f) -> BladeLight {
   let ht = min(in.uv.w / select(1.0, U.uTreeLod.w, U.uTreeLod.w > 0.0), 1.0);
   let over = roofOver(roof, ht);
   let wood = woodLight(over, leafGlowToward(dot(n, skyUp), dot(skyUp, sun.direction), dot(n, sun.direction)));
-  let through = sun.color * select(1.0, sunOnRoof(in.sunAt), lights.numDirectionalShadows > 0u) * RECIPROCAL_PI;
+  let risen = sunAbove(dot(skyUp, sun.direction));
+  let through = sun.color * risen * select(1.0, sunOnRoof(in.sunAt), lights.numDirectionalShadows > 0u) * RECIPROCAL_PI;
   skyShare = wood.sky * RECIPROCAL_PI;
   // light from the ground below, as much of it as the wood lets down there, and the sky above
   let ground = U.uTreeGroundColor * (1.0 - 0.7 * roof);
@@ -1095,15 +1096,23 @@ fn leafLight(in: LeafVOut, n: vec3f, pixel: vec2f) -> BladeLight {
   skyUnder = mix(ground, sky, 0.35) * (0.44 * U.uTreeEnvParams.y) + through * wood.leaves;
   var light: BladeLight;
   light.l = sun.direction;
-  let shade = select(1.0, getShadow(lights.directionalLightShadows[0].shadowMapSize, lights.directionalLightShadows[0].shadowIntensity,
-    lights.directionalLightShadows[0].shadowBias, lights.directionalLightShadows[0].shadowRadius, in.sunAt, pixel), object.receiveShadow > 0.5);
   let shadeFrom = mix(0.4, 0.8, smoothstep(0.2, 0.85, U.uCrownShade));
   let below = 1.0 - smoothstep(shadeFrom, min(shadeFrom + 0.5, 1.0), ht);
-  light.sun = sun.color * RECIPROCAL_PI * shade * woodSun(roof * below, 0.0);
+  leafShade = leafShadow(in, pixel) * woodSun(roof * below, 0.0);
+  light.sun = sun.color * risen * RECIPROCAL_PI * leafShade;
   light.bounce = through * (1.0 - 0.8 * over) * saturate(dot(skyUp, sun.direction)) * 0.5;
   return light;
+}
+fn leafAir(in: LeafVOut, shown: vec3f) -> vec3f {
+  let range = length(in.place);
+  let ht = min(in.uv.w / select(1.0, U.uTreeLod.w, U.uTreeLod.w > 0.0), 1.0);
+  return woodAir(shown, in.sunAt.xyz, range, in.uv.z, ht, saturate(dot(-in.place, lights.directionalLights[0].direction) / max(range, 1e-4)), leafShade);
 }`,
 });
+
+// how many vertices a card has on the levels whose cards are all sprigs
+const CORNERS = { near: 6, mid: 4 };
+const givesWay = (tier) => Boolean(tier.gpuOwner && CORNERS[tier.name]);
 
 const tierCodeCache = new Map();
 
@@ -1259,8 +1268,8 @@ ${isHorizon ? /* wgsl */`  let r2 = fract(aRand * 7.13);
     tierCodeCache.set(key, code);
     return code;
   }
-  // the cards of the near level give way to the leaves they are pictures of
-  const gives = tier.name === 'near' && tier.gpuOwner;
+  // the cards of the nearer levels give way to the leaves they are pictures of
+  const gives = givesWay(tier);
   const vertexIndex = gives ? '\n  @builtin(vertex_index) vertex: u32,' : '';
   const shadowCode = tier.shadow ? /* wgsl */`
 struct ShadowVOut {
@@ -1318,7 +1327,7 @@ ${isFar ? /* wgsl */`  let stemMask = glslSmoothstep(5.5, 0.8, max(transformed.y
   out.vGap = (object.modelViewMatrix * vec4f(def.at, 0.0)).xy * 0.75 + vec2f(61.0, 37.0) * aRand;
   let mvPosition = object.modelViewMatrix * vec4f(meshPos, 1.0);
   out.position = frame.projectionMatrix * mvPosition;
-${gives ? '  if (2.0 < U.uLeafReach.y * frame.projectionMatrix[0][0] && cardIsLeaves(vertex, im0, im1, im2, im3)) { out.position = vec4f(0.0); }\n' : ''}  return out;
+${gives ? '  if (2.0 < ' + LEAF_SLICE + '.0 * frame.projectionMatrix[0][0] && cardIsLeaves(vertex, U.uLeafReach.y, im0, im1, im2, im3)) { out.position = vec4f(0.0); }\n' : ''}  return out;
 }
 
 @fragment fn fs_shadow(in: ShadowVOut) {
@@ -1389,7 +1398,7 @@ fn barkNoise(p: vec2f) -> f32 {
 }
 
 ${vertexCode}
-${gives ? LEAF_TABLE_WGSL + TREE_CARD_WGSL : ''}
+${gives ? LEAF_TABLE_WGSL + treeCardWGSL(CORNERS[tier.name]) : ''}
 @vertex fn vs(${vertexIndex}
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
@@ -1403,7 +1412,7 @@ ${gives ? LEAF_TABLE_WGSL + TREE_CARD_WGSL : ''}
   @location(9) im3: vec4f,
 ) -> VOut {
   ${gives ? `var out = treeVertex(position, normal, uv, color, aRand, aBorn, im0, im1, im2, im3);
-  if (cardIsLeaves(vertex, im0, im1, im2, im3)) { out.position = vec4f(0.0); }
+  if (cardIsLeaves(vertex, U.uLeafReach.x, im0, im1, im2, im3)) { out.position = vec4f(0.0); }
   return out;` : 'return treeVertex(position, normal, uv, color, aRand, aBorn, im0, im1, im2, im3);'}
 }
 
@@ -1433,7 +1442,7 @@ ${tier.name === 'near' ? BARK_RELIEF_WGSL + BARK_SKIN_WGSL : ''}
   // GPU placements alias variation and birth to the first two matrix lanes.
   // The colour of a card says which level it is on.
   ${gives ? 'var' : 'let'} v = treeVertex(position, normal, uv, color, im0.w, im1.w, im0, im1, im2, im3);
-${gives ? '  if (cardIsLeaves(vertex, im0, im1, im2, im3)) { v.position = vec4f(0.0); }\n' : ''}  return CrownCoverage(v.position, v.vMapUv, v.vTreeFade, v.vTreeUv, v.vTreeDist, v.vViewPosition, v.vNormal, v.vCut);
+${gives ? '  if (cardIsLeaves(vertex, U.uLeafReach.x, im0, im1, im2, im3)) { v.position = vec4f(0.0); }\n' : ''}  return CrownCoverage(v.position, v.vMapUv, v.vTreeFade, v.vTreeUv, v.vTreeDist, v.vViewPosition, v.vNormal, v.vCut);
 }
 
 fn treeCoverage(pixel: vec4f, fade: vec2f) {
@@ -1809,10 +1818,10 @@ export function portFarFlora(material, tier, fieldUniforms) {
       { binding: 5, uniform: 'uBarkDetail', kind: 'array', sampler: { binding: 6 } },
       { binding: 7, uniform: 'uStrikes', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
       ...(tier.name === 'near' ? [{ binding: 8, uniform: 'leafDetail', kind: '2d' }, { binding: 9, uniform: 'skinCube', kind: '3d', sampler: { binding: 11 } }] : []),
-      ...(tier.name === 'near' && tier.gpuOwner ? [{ binding: 10, uniform: 'leafTable', kind: '2d', sampleType: 'unfilterable-float', texelData: true }] : []),
+      ...(givesWay(tier) ? [{ binding: 10, uniform: 'leafTable', kind: '2d', sampleType: 'unfilterable-float', texelData: true }] : []),
     ],
     // the same tree with the real leaves of its sprigs, for leaf-sprigs.js
-    leaves: tier.name === 'near' && tier.gpuOwner ? () => leafMaterial(material, buildFarFloraWGSL(tier, true), [
+    leaves: givesWay(tier) ? () => leafMaterial(material, buildFarFloraWGSL(tier, true), [
       { binding: 7, uniform: 'uStrikes', kind: '2d', sampleType: 'unfilterable-float', texelData: true }]) : null,
     phase: 'opaque',
     castShadow: Boolean(tier.shadow),
