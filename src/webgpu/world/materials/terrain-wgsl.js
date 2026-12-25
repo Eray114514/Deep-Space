@@ -472,7 +472,7 @@ fn shingleLaid(ground: GroundSample, dx: vec3f, dy: vec3f) -> Shingle {
   var colour = shingleSoaked(c.rgb * tint, wet) * d.b; let slant = vec2f(d.r * 2.0 - 1.0, 1.0 - d.g * 2.0); let rise = sqrt(max(1.0 - dot(slant, slant), 0.10));
   // (where a stone itself stands on its picture, all that is seen of that is the shade under it;
   // out of a river only its top does, and the picture is the rest of it, under water)
-  let under = smoothstep(0.0085, 0.0130, d.a * d.a * ${SHINGLE_WIDEST} / max(length(vViewPosition), 0.1)) * (1.0 - gStream) * select(smoothstep(-0.012, 0.0, ground.rel), 1.0, gShingleSea.x > 0.003) * smoothstep(0.004, 0.012, tall - max(lie.y, 0.0)) * smoothstep(0.55, 0.90, gShingle); colour *= 1.0 - 0.80 * under;
+  let under = smoothstep(0.0085, 0.0130, d.a * d.a * ${SHINGLE_WIDEST} / max(length(vViewPosition), 0.1)) * (1.0 - gStream) * select(smoothstep(-0.012, 0.0, ground.rel), 1.0, gShingleSea.x > 0.003) * smoothstep(0.004, 0.012, tall - max(lie.y, 0.0)) * smoothstep(0.55, 0.90, gShingle); colour *= 1.0 - 0.45 * under;
   // each stands in the other's light, for as long as that can be told
   let sun = U.uCanopySun * U.uScanFrame; var open = 1.0;
   if (foot < 0.030 && sun.z > 0.02) {
@@ -482,7 +482,7 @@ fn shingleLaid(ground: GroundSample, dx: vec3f, dy: vec3f) -> Shingle {
     }
     open = 1.0 - saturate(shade) * (1.0 - smoothstep(0.012, 0.030, foot));
   }
-  open *= 1.0 - under;
+  open *= 1.0 - 0.85 * under;
   // under water the light falls on the water, not on them: what they are shaped like, and
   // how they stand in each other's light, is told in their colour, which the water veils
   colour *= mix(1.0, clamp(dot(vec3f(slant, rise), sun) / max(sun.z, 0.2), 0.35, 1.7) * mix(0.35, 1.0, open), gStream); open = mix(open, 1.0, gStream);
@@ -1562,7 +1562,7 @@ override distantLand: bool = false;
         // that the ground under them turns to canopy, and is all canopy before
         // the trees begin to thin out over it (tree-lod.js): no ring shows
         // where they end. (sooner, while they are still being planted)
-        let canopyFar = smoothstep(0.4375 * trees, trees, viewDist);
+        var canopyFar = smoothstep(0.4375 * trees, trees, viewDist);
         var grove = 0.5;
         var ragged = vec3f(0.0);
         if (coarse > 0.001) {
@@ -1598,7 +1598,13 @@ override distantLand: bool = false;
           let mean = top.gba / max(top.r,0.004);
           let rooted = (1.0-smoothstep(U.uSlopeLo,U.uSlopeHi,slope))
             * mix(1.0,smoothstep(1.5,6.0,hgt-U.uT0),U.uHasSea);
-          closed = mix(closed, saturate(top.r * (1.34 + 0.19*(grove-0.5))) * rooted, atlas);
+          // (the chart counts crowns over level ground: on a slope as many stand on more of it)
+          let crowns = 1.0 - pow(max(1.0 - top.r, 0.004), clamp(1.0 - slope, 0.3, 1.0));
+          closed = mix(closed, saturate(crowns * (1.34 + 0.19*(grove-0.5))) * rooted, atlas);
+          // Where they stand apart the ground is seen between them for as long as they
+          // are drawn: painted over as a roof, a thin wood on a cliff was dark blots.
+          let sown = max(U.uTreesOut, 1.0);
+          canopyFar = min(canopyFar, mix(1.0, smoothstep(0.48 * sown, 0.62 * sown, viewDist), atlas * (1.0 - smoothstep(0.45, 0.82, closed))));
           tint += (mean.y-0.5)*0.46*atlas;
           rainMix = mix(rainMix,mean.z,atlas);
           raised = mix(raised, top.g*64.0, atlas);
