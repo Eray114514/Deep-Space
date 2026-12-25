@@ -2096,7 +2096,17 @@ override distantLand: bool = false;
     }
 
 //#land
-    gSnowW = max(cover.snow, min(-in.vFoot.z, 1.0));   // (blown in against a stone: ground-heaps.js)
+    gSnowW = max(cover.snow, min(-in.vFoot.z, 1.0));
+    // Where the snow is thinning it lies in drifts: metres deep into a hollow,
+    // gone off the next rise. From afar the drifts run together into their mean.
+    if (U.uEarthLike > 0.5 && cover.snow > 0.01 && cover.snow < 0.99 && pixelMetres < 6.0) {
+      let q = meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns);
+      let seen = 1.0 - smoothstep(vec4f(1.6, 0.8, 0.4, 0.12), vec4f(6.0, 3.0, 1.5, 0.45), vec4f(pixelMetres));
+      let waves = vec4f(meadowNoise(q.xyz, vec3u(8, 8, 4)), meadowNoise(q.yzx, vec3u(16, 16, 16)), meadowNoise(q.zwy, vec3u(32, 32, 32)), meadowNoise(q.wxz, vec3u(128, 128, 64))) * vec4f(1.1, 0.8, 0.42, 0.20);
+      let lies = 1.7 * (cover.snow - 0.5) + dot(waves, seen);
+      let soft = 0.10 + 0.75 * (1.0 - dot(seen, vec4f(0.42, 0.30, 0.18, 0.10)));
+      gSnowW = max(smoothstep(-soft, soft, lies), min(-in.vFoot.z, 1.0));
+    }   // (blown in against a stone: ground-heaps.js)
     diffuseColor = vec4f(mix(diffuseColor.rgb, U.uLand[LAND_SNOW], gSnowW), diffuseColor.a);
 
 //#old
