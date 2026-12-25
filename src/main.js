@@ -7902,8 +7902,10 @@ function ambience(dt = 1 / 60) {
       const overcast = clamp(activeWeather.coverage * 0.42
         + activeWeather.precipitation * 0.36 + 0.26 * (activeWeather.storm || 0) * weatherEffects.rainFx.level, 0, 0.95);
       skyOvercast = overcast;
+      // (no brighter than the deck it hangs under: a hill in the rain stands darker
+      // than the sky behind it, or as bright, by night too)
       _sky.lerp(_cloudCol.setRGB(0.42, 0.48, 0.58)
-        .multiplyScalar(0.16 + day * 0.52), overcast);
+        .multiplyScalar((0.03 + 0.13 * smoothstep(0, 0.15, day) + day * 0.52) * (1 - 0.28 * rainShare)), overcast);
     }
 
     const stellarFieldForFrame = p.stellarLightField
