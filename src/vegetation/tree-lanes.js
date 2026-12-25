@@ -179,3 +179,25 @@ export function entryFor(trees, kind, stage, roll) {
   }
   return 0;
 }
+
+// The roof over a tree's foot rides in the free lane of its third axis, 0 to 1. A tree
+// drawn as a picture has the lie of the land with it, a meshed one that of its last lane:
+// how far the ground climbs along its own x and z, nine bits each, over a roof of 63 steps.
+export function footOf(lane) {
+  if (lane < 2) return { roof: lane, climb: [0, 0] };
+  const steps = Math.floor(lane) - 2;
+  return { roof: (lane % 1) * 64 / 63, climb: [Math.floor(steps / 512), steps % 512].map((n) => (n / 510 - 0.5) * 5) };
+}
+export const FOOT_LANE_WGSL = /* wgsl */`
+const FOOT_CLIMB = 2.5;
+fn footLane(roof: f32, climb: vec2f) -> f32 {
+  let steps = round(clamp(climb / (2.0 * FOOT_CLIMB) + 0.5, vec2f(0.0), vec2f(1.0)) * 510.0);
+  return 2.0 + steps.x * 512.0 + steps.y + round(clamp(roof, 0.0, 1.0) * 63.0) / 64.0;
+}
+fn footRoof(lane: f32) -> f32 { return select(fract(lane) * (64.0 / 63.0), lane, lane < 2.0); }
+fn footClimb(lane: f32) -> vec2f {
+  if (lane < 2.0) { return vec2f(0.0); }
+  let steps = floor(lane) - 2.0; let x = floor(steps / 512.0);
+  return (vec2f(x, steps - 512.0 * x) / 510.0 - 0.5) * (2.0 * FOOT_CLIMB);
+}
+`;
