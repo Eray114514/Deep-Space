@@ -11,8 +11,11 @@ export class Plumage extends FeatherDraw {
     this.focal = 1;
   }
 
-  emit(pos,size,dir,bank,phase,beat,wing,alpha,legs,yaw=0,pitch=0,lz=0,ly=0,rz=0,ry=0,id) {
+  emit(pos,size,dir,bank,phase,beat,wing,alpha,legs,yaw=0,pitch=0,lz=0,ly=0,rz=0,ry=0,id,incline=0,cant=0) {
     if (alpha<=0.002) return;
+    // A planted bird has no flight bank. Use this channel above 3 radians
+    // for the two contact angles. Both are clamped below 0.34 radians.
+    if (incline!==0 || cant!==0) bank = 4+encodePair(incline+0.5,cant+0.5);
     const d = pos.length()*this.focal/size;
     const level = d<5 ? 2 : d<19 ? 1 : 0;
     this.request(level);

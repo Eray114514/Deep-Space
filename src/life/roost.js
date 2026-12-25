@@ -84,19 +84,32 @@ function site(p,s) {
   return s;
 }
 
-// Cache only the footholds reached by this walk. Interpolate the residual
-// from the local plane during swing, keeping the support heel in world space.
+// A planted foot follows the displayed triangle. Collision height is
+// the fallback while the terrain mesh streams. A fixed world-space foothold
+// must be queried again as its chunk morphs, even when the bird stands still.
+const surface = { normal:new V() }, across = new V();
 function footResidual(p,s,size,step,leg,offset) {
   const cache = s.contacts ??= [];
   const lateral = leg ? 0.037 : -0.037;
   const sample = i => {
     const key = 2*i+leg;
-    if (cache[key] === undefined) {
-      const along = i*stride+offset;
-      q.crossVectors(s.axis,s.dir).multiplyScalar(lateral*size)
-        .addScaledVector(s.dir,(along+0.004)*size).add(s.origin);
-      const ground = p.height(q.normalize(),p.fullMaxFreq)-s.top;
-      cache[key] = ground/size - (s.slope*along+s.bank*lateral+0.001);
+    const along = i*stride+offset;
+    q.copy(across).multiplyScalar(lateral*size)
+      .addScaledVector(s.dir,(along+0.004)*size).add(s.origin).normalize();
+    surface.normal.copy(s.axis);
+    const shown = p.lod?.renderedRadiusAt?.(q,surface);
+    // Extremely coarse tiles can sit metres from the landing site.
+    if (shown!=null && Math.abs(shown-p.R-s.top)<0.45) {
+      const n = surface.normal;
+      const up = max(0.7,n.dot(s.axis));
+      s.toeSlope += max(-0.34,min(0.34,-n.dot(s.dir)/up));
+      s.toeBank += max(-0.34,min(0.34,-n.dot(across)/up));
+      s.samples++;
+      return (shown-p.R-s.top)/size-(s.slope*along+s.bank*lateral+.001);
+    }
+    if (cache[key]===undefined) {
+      const ground = p.height(q,p.fullMaxFreq)-s.top;
+      cache[key] = ground/size-(s.slope*along+s.bank*lateral+.001);
     }
     return cache[key];
   };
@@ -160,12 +173,22 @@ export class Roost {
       let left = m.ly+m.lz*s.slope-0.037*s.bank;
       let right = m.ry+m.rz*s.slope+0.037*s.bank;
       const weight = s.swim ? 0 : (1-ramp(7,15,distance*f.focal/size))*(1-flight);
+      let incline = 0, cant = 0;
       if (weight>0) {
-        left += weight*footResidual(f.p,s,size,m.left,0,feet/size);
-        right += weight*footResidual(f.p,s,size,m.right,1,feet/size);
+        across.crossVectors(s.axis,s.dir);
+        s.toeSlope = s.toeBank = s.samples = 0;
+        const dl = weight*footResidual(f.p,s,size,m.left,0,feet/size);
+        const dr = weight*footResidual(f.p,s,size,m.right,1,feet/size);
+        // Keep the nominal leg length when a tile moves under both feet.
+        const heave = (dl+dr)*.5;
+        pos.addScaledVector(s.axis,heave*size);
+        left += dl-heave;
+        right += dr-heave;
+        incline = Math.atan(s.samples ? s.toeSlope/s.samples : s.slope)*weight;
+        cant = Math.atan(s.samples ? s.toeBank/s.samples : s.bank)*weight;
       }
       model.emit(pos,size,forward,0,(m.phase*cadence)%tau,m.beat,m.wing,alpha,s.swim ? ramp(0,0.18,flight)*m.legs : m.legs,m.yaw,m.pitch,
-        m.lz,left,m.rz,right,s);
+        m.lz,left,m.rz,right,s,incline,cant);
     }
   }
 }

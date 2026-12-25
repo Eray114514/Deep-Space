@@ -43,7 +43,8 @@ for (const kind of [0,3,4]) {
     stay:36, period:62, phase:0, bank:0.16, slope:0.048, top:0 };
   roost.patches.around = ()=>[site];
   const terrain = (x,z)=>0.16*x+0.048*z+0.008*Math.sin(z*12.7);
-  const p = { fullMaxFreq:4000, height:(v,frequency)=>{
+  let shift = 0;
+  const p = { R, fullMaxFreq:4000, height:(v,frequency)=>{
     assert.equal(frequency,4000);
     return terrain(v.x*R,v.z*R);
   } };
@@ -51,18 +52,27 @@ for (const kind of [0,3,4]) {
   const models = [];
   let touches = 0;
   models[kind] = { spec:birds[kind], emit:(position,size,...pose)=>{
+    close(pose[14],Math.atan(p.lod ? 0.073 : site.slope));
+    close(pose[15],Math.atan(p.lod ? 0.12 : site.bank));
     for (const leg of [0,1]) {
       const along = pose[9+leg*2], lift = pose[10+leg*2];
       if (stepAt(phase,leg).lift>1e-8) continue;
       const x = size*(leg ? 0.037 : -0.037);
       const z = position.z+eye.z+size*(along+0.004+(kind===0 ? 0 : kind===3 ? -0.094 : -0.025));
       const y = position.y+size*(lift-0.201);
-      assert.ok(Math.abs(y-terrain(x,z))<1e-6, JSON.stringify({kind,leg,phase,y,target:terrain(x,z),along,lift}));
+      const target = terrain(x,z)+shift+(p.lod ? 0.025*z-0.04*x : 0);
+      assert.ok(Math.abs(y-target)<1e-6,JSON.stringify({kind,leg,phase,y,target,along,lift}));
       touches++;
     }
   } };
   let phase=0;
   for (let frame=0;frame<169;frame++) {
+    // A tile replaces the fallback, then morphs while the same foot is planted.
+    if (frame===61) p.lod = { renderedRadiusAt:(dir,sample)=>{
+      sample.normal.set(-0.12,1,-0.073).normalize();
+      return R+terrain(dir.x*R,dir.z*R)+shift+(0.025*dir.z-0.04*dir.x)*R;
+    } };
+    shift = Math.min(1,Math.max(0,(frame-88)/9))*0.024;
     phase=frame/24;
     roost.update({p,eye,height:1,t:4+phase*0.38,dt:0.016,focal:0.9,observer:true,sees:()=>true},1,models);
   }
