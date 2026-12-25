@@ -115,6 +115,7 @@ export class ScrubContact {
     // (cells lie nearest first: the first is the one overhead, or there is no
     // wood here; a world whose woods are never charted has nothing to bridge)
     const planet = scatter.planet, wood = planet && standStrength(planet) ? forestFields.get(planet)?.field : null;
+    woodCharts.height = altitude;
     woodCharts.update(planet, camera, wood?.distances[0] < wood?.size ? wood.cells[0].data[19] : 0);
   }
 
