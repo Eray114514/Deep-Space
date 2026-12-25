@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SurfaceViewFrame } from './surface-view-frame.js';
+import { groundTracks, trackUniforms } from './ground-tracks.js';
 
 // Each final RepeatWrapping lookup owns its phase. In particular, the rock
 // scale cannot be applied AFTER reducing the grass coordinate modulo one.
@@ -122,8 +123,9 @@ vec3 terrainDetailPosition() { return uTerrainViewToLocal * -vViewPosition; }
 }
 
 export function bindTerrainDetailFrame(material, planet, domains) {
-  const frame = new SurfaceViewFrame(planet);
+  const frame = new SurfaceViewFrame(planet), tracks = trackUniforms();
   const uniforms = {
+    ...tracks.uniforms,
     uTerrainViewToLocal: frame.linear,
     uTerrainDomains: { value: domains.map(() => new THREE.Vector4()) },
     uCoverPhase: { value: new THREE.Vector4() },
@@ -139,7 +141,10 @@ export function bindTerrainDetailFrame(material, planet, domains) {
     previous?.call(this, renderer, scene, camera, ...args);
     // Common to all chunks: no per-object StandardMaterial uniform upload.
     // Actual draw camera includes cockpit offsets, remote views and rotation.
-    if (!frame.sync(camera)) return;
+    const moved = frame.sync(camera);
+    if (moved) terrainScanChart(frame.origin, uniforms.uScanFrame.value, uniforms.uScanPhase.value, uniforms.uScanTile.value);
+    if (moved || tracks.out.seen !== groundTracks.revision) { tracks.out.seen = groundTracks.revision; groundTracks.fill(frame.origin, uniforms.uScanFrame.value, planet.bodyId || planet.seed, tracks.out); }
+    if (!moved) return;
     coverPhase(frame.origin, uniforms.uCoverPhase.value);
     uniforms.uMeadowTurns.value = meadowTurns(frame.origin);
     material.userData.wgslWorld?.syncFloor?.(frame.origin);
@@ -148,7 +153,6 @@ export function bindTerrainDetailFrame(material, planet, domains) {
       terrainDetailPhase(domain, frame.origin, phase);
       uniforms.uTerrainDomains.value[index].set(...phase, domain.scale);
     }
-    terrainScanChart(frame.origin, uniforms.uScanFrame.value, uniforms.uScanPhase.value, uniforms.uScanTile.value);
     splitEye(frame.origin, uniforms.uEyeFar.value, uniforms.uEyeNear.value);
     groundHome(frame.origin, uniforms.uEyeFar.value, uniforms.uGroundHome.value);
   };

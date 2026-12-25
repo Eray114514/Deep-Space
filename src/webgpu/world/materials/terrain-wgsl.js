@@ -60,6 +60,7 @@ import { SCAN_SCALES } from '../../../terrain-detail-frame.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { GRAVEL, PLOT_WGSL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
 import { SAND_WGSL } from './sand-wgsl.js';
+import { TRACK_LAYOUT, TRACK_WGSL } from './track-wgsl.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
 
 const NEAR_LAYERS = NEAR_SCANS.length;
@@ -109,6 +110,7 @@ export const TERRAIN_LAYOUT = [
   ['uScanFrame', 'mat3x3f'], ['uScanPhase', 'array<vec4f, 4>'], ['uScanTile', 'array<vec4f, 4>'],
   ['uNearMean', `array<vec3f, ${NEAR_LAYERS}>`], ['uNearLay', `array<vec4f, ${NEAR_LAYERS}>`], ['uAerialMean', 'array<vec3f, 4>'],
   ['uNearReady', 'f32'], ['uAerialReady', 'f32'],
+  ...TRACK_LAYOUT,
   ['uScarCount', 'i32'],
   ['uScarPos', `array<vec4f, ${SCAR_CAP}>`],
   ['uScarData', `array<vec4f, ${SCAR_CAP}>`],
@@ -423,7 +425,7 @@ fn stoneLayer(i: i32) -> f32 {
   return select(select(0.0, 0.7, i == NEAR_ALPINE), 1.0, i == NEAR_ROCK || i == NEAR_CRAG || i == NEAR_SCREE || i == NEAR_SHINGLE);
 }
 // Sand is no scan: it is worked out where it is seen (sand-wgsl.js).
-fn shoreDrained(rise: f32, fall: f32) -> f32 { return smoothstep(0.25, 1.0, max(rise / 0.75, rise / (26.0 * max(fall, 0.004)))); }
+fn shoreDrained(rise: f32, fall: f32) -> f32 { return smoothstep(0.25, 1.1, rise / clamp(26.0 * fall, 0.12, 0.42)); }
 fn sandMade(i: i32) -> bool { return (i == NEAR_SAND || i == NEAR_WET_SAND) && U.uExtraMode != 2.0; }
 //#old
 fn stoneLayer(i: i32) -> f32 { return 0.0; }
@@ -506,6 +508,7 @@ fn terrainHash(pIn: vec3f) -> f32 {
 }
 ${rainFilmWGSL}
 //#land
+${TRACK_WGSL}
 ${SAND_WGSL}
 //#old
 //#end
@@ -2566,10 +2569,9 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         let beach = select(gStrand, 1.0, underwater) * (1.0 - gShoreStony); let bar = cover.bar * (1.0 - beach); let earth = saturate(1.0 - beach - bar); let alive = U.uEarthLike;
         let desert = earth * smoothstep(0.35, 0.80, landDry) * (1.0 - landForest) * alive; let fresh = lw[NEAR_SAND] / (lw[NEAR_SAND] + lw[NEAR_WET_SAND]); let over = select(1e3, hgt - U.uT0, U.uHasSea > 0.5);
         gSandSpot.tone = U.uLand[LAND_BEACH] * beach + mix(U.uLand[LAND_BEACH], U.uLand[LAND_PALE], 0.45) * bar + cover.earth * earth;
-        gSandSpot.dry = mix(fresh, 0.85 - 0.5 * landWet * (1.0 - landDry), earth * alive) * (1.0 - gBankWet) * select(1.0, 0.0, underwater);
-        gSandSpot.blown = saturate(0.55 * beach + 0.40 * bar + 0.95 * desert + 0.45 * (1.0 - alive) * earth);
-        gSandSpot.trod = saturate(0.60 * beach + 0.35 * bar + mix(0.2, 0.75 - 0.64 * desert, alive) * earth);
-        gSandSpot.rise = select(50.0, over, beach > 0.3); gSandSpot.film = select(-1.0, 0.002 - 0.05 * over, beach > 0.3 && !underwater); gSandSpot.shells = 0.6 * beach;
+        gSandSpot.dry = mix(mix(1.0, fresh, saturate(earth + bar)), 0.85 - 0.5 * landWet * (1.0 - landDry), earth * alive) * (1.0 - gBankWet) * select(1.0, 0.0, underwater);
+        gSandSpot.wind = saturate(0.80 * beach + 0.25 * bar + mix(0.70, 0.30 + 0.70 * desert, alive) * earth); gSandSpot.flow = saturate(beach + 0.65 * bar);
+        gSandSpot.tide = select(0.0, smoothstep(0.2, 0.6, beach), U.uHasSea > 0.5); gSandSpot.rise = over; gSandSpot.shells = 0.6 * beach;
       }
 //#old
 //#end
@@ -2974,9 +2976,8 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot = gSandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy;
     // (through water one looks nearly straight down at it)
-    spot.eye = select(vec3f(toEye.xy, max(dot(toEye, facing), 0.02)), vec3f(0.0, 0.0, 1.0), spot.rise < 0.0 || gStream > 0.5); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
-    // (a flat shore drains within so many paces of the water, however little it has risen there)
-    if (spot.rise > 0.0 && spot.rise < 40.0) { let drained = shoreDrained(spot.rise, length(spot.down)); spot.dry = drained * (1.0 - gBankWet); spot.film -= 0.05 * drained; }
+    spot.chart = (scanChart + gSink * U.uScanFrame).xy; spot.away = length(scanChart);
+    spot.eye = select(vec3f(toEye.xy, max(dot(toEye, facing), 0.02)), vec3f(0.0, 0.0, 1.0), (spot.rise < 0.0 && spot.tide > 0.0) || gStream > 0.5); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
     let sand = sandLaid(spot); let k = saturate(gSandy) * (1.0 - gCanopyFar) * (1.0 - gSnowW); gSandFilm = sand.film * k;
     diffuseColor = vec4f(mix(diffuseColor.rgb, sand.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, sand.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-sand.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, sand.sun, k); gStand = mix(gStand, 0.45 + sand.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - sand.sky) * k);

@@ -124,6 +124,8 @@ import { SceneRadianceState } from './scene-radiance.js';
 import { waterInteraction } from './water-interaction.js';
 import { oceanSeconds, oceanClockJumped } from './ocean-clock.js';
 import { surfaceInteraction } from './surface-interaction.js';
+import { groundTracks } from './ground-tracks.js';
+import { treadGround } from './tread-ground.js';
 import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { TreeDebris } from './vegetation/tree-debris.js';
 import { TreesFelt } from './vegetation/trees-felt.js';
@@ -2275,9 +2277,9 @@ const walkCtl = new WalkControls(renderer.domElement, {
     rockField.resolveWalk(ctl);
     surfaceGameplay.resolveWalkCollision(ctl);
   },
-  onStep: (info) => surfaceGameplay.onWalkStep({ ...info, planet: walkCtl.planet }),
+  onStep: (info) => { surfaceGameplay.onWalkStep({ ...info, planet: walkCtl.planet }); treadGround(walkCtl, info.running ? 'run' : info.crouching ? 'crouch' : 'walk'); },
   onJump: () => surfaceGameplay.onWalkJump(),
-  onLand: (impact01) => surfaceGameplay.onWalkLand(impact01),
+  onLand: (impact01) => { surfaceGameplay.onWalkLand(impact01); treadGround(walkCtl, 'land', impact01); },
   onSlide: (phase) => surfaceGameplay.onWalkSlide(phase),
   // Dropping into the sea from a ramp, a rock or a jump.
   onSplash: (impact01) => {
@@ -8340,6 +8342,7 @@ function groundPointUnder(planet, local, out) {
 const downwashPoint = new THREE.Vector3();
 function updateSurfaceInteraction(dt) {
   surfaceInteraction.update(dt);
+  groundTracks.update(dt);
   // (the air along the ground is the same that carries the dust)
   if (landingWash.active && !landingWash.flow.airless) vegetationDisturbance.wash.blow(landingWash.padLocal, landingWash.flow);
   vegetationDisturbance.update(dt);
