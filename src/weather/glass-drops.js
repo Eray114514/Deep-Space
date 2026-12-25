@@ -97,7 +97,7 @@ export class GlassDrops {
       const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
       const area = len(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
       const dx = P[a] - ex, dy = P[a + 1] - ey, dz = P[a + 2] - ez, away = len(dx, dy, dz);
-      let tries = area / (away * PITCH) ** 2 * 1.9;
+      let tries = area / (away * PITCH) ** 2 * 1.2;
       tries = Math.floor(tries) + (rand() < tries % 1 ? 1 : 0);
       while (tries-- > 0) {
         let p = rand(), q = rand();
@@ -113,7 +113,7 @@ export class GlassDrops {
         if (cell < 0) continue;
         let near = false;
         for (let k = 0; k < 9 && !near; k++) for (const j of grid.get(cell + k % 3 - 1 + (Math.floor(k / 3) - 1) * SIDE) ?? []) {
-          if (len(places[j * 3] - x, places[j * 3 + 1] - y, places[j * 3 + 2] - z) < d * PITCH * 0.72) { near = true; break; }
+          if (len(places[j * 3] - x, places[j * 3 + 1] - y, places[j * 3 + 2] - z) < d * PITCH * 0.45) { near = true; break; }
         }
         if (near) continue;
         const i = scales.length;
@@ -131,7 +131,7 @@ export class GlassDrops {
     for (let i = 0; i < n; i++) this.hold[i] = 0.72 + 0.62 * rand();
     // some places gather water and others hardly do: beads of one age are of every size
     this.gather = new Float32Array(n);
-    for (let i = 0; i < n; i++) this.gather[i] = 0.3 + 1.25 * rand() ** 2.6;
+    for (let i = 0; i < n; i++) this.gather[i] = 0.16 + 1.75 * rand() ** 3.2;
     this.start = new Int32Array(SIDE * SIDE + 1);
     for (const c of cells) this.start[c + 1]++;
     for (let c = 0; c < SIDE * SIDE; c++) this.start[c + 1] += this.start[c];

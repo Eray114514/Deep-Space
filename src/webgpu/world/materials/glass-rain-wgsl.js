@@ -38,7 +38,8 @@ fn cabin(dir: vec3f) -> vec3f {
   let uv = vec2f(atan2(hull.z, hull.x) * 0.15915494 + 0.5, asin(clamp(hull.y, -1.0, 1.0)) * 0.31830989 + 0.5);
   let room = textureSampleLevel(uCabin, uCabinSampler, uv, 4.0).rgb;
   let panel = (1.0 - smoothstep(-0.6, -0.15, hull.y)) * (1.0 - smoothstep(-0.5, 0.35, hull.z));
-  return (room * 0.6 + vec3f(0.026, 0.052, 0.064) * panel) * U.uCabinLight;
+  // (as the pane itself shows the room: a dim cabin is next to nothing beside the night outside)
+  return (0.5 * pow(min(room, vec3f(3.0)), vec3f(1.6)) + vec3f(0.013, 0.026, 0.032) * panel) * U.uCabinLight;
 }
 
 // eye ray, normal of the pane away from the eye, normal of the water's outer side; spread: of the rays in one pixel
