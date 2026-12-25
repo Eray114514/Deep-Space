@@ -255,7 +255,10 @@ export class Craters {
     const r = Q[R], x = Q[COS] * r, y = Q[SIN] * r, key = a[w + KEY], F = a[w + DEEP]; let floor = -F;
     if (Q[FINE] > 0) {
       let rough = 0.034 * grain(x * 7, y * 7, key + 17); if (Q[FINER] > 0) rough += Q[FINER] * 0.016 * (1 - a[w + WORN]) * grain(x * 23, y * 23, key + 19);
-      floor += Q[FINE] * F * rough * smooth(-0.35, 0.15, grain(x * 2.1, y * 2.1, key + 23)) * (1 - smooth(a[w + FOOT], 1.25 * a[w + FOOT], r));
+      const broad = grain(x * 2.1, y * 2.1, key + 23);
+      // the melt froze over what had fallen into it: knobs stand out of one part of the floor, and the rest lies smooth
+      if (this.options.lunar) rough = rough * 0.6 + (1 - a[w + WORN]) * smooth(-0.12, 0.22, broad) * (0.17 * Math.max(0, grain(x * 15, y * 15, key + 101) - 0.06) + (Q[FINER] > 0 ? Q[FINER] * 0.12 * Math.max(0, grain(x * 37, y * 37, key + 103) - 0.10) : 0));
+      floor += Q[FINE] * F * rough * smooth(-0.35, 0.15, broad) * (1 - smooth(a[w + FOOT], 1.25 * a[w + FOOT], r));
     }
     if (a[w + PEAK] > 0 && r < 0.52) {
       const top = this.summits(x, y, key, clamp((this.options.lunar ? 0.40 : 0.55) * a[w + RADIUS] / a[w + PEAK], 4, 13));
