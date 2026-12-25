@@ -171,12 +171,15 @@ async function verifySiteGraph({ label, rootDir, baseUrlStr, expectVersion }) {
     assert.equal(version, pageVersion, `${label}: index.html mixes releases (?v=${version})`);
   }
 
-  const entryMatch = html.match(/<script type="module" src="([^"]+)"><\/script>/);
-  assert(entryMatch, `${label}: missing entry <script type="module">`);
-  const entrySrc = entryMatch[1];
-  assert(!entrySrc.startsWith('/'), `${label}: entry module src must be relative (${entrySrc})`);
-  const entryUrl = new URL(entrySrc, baseUrl);
-  assert.equal(entryUrl.searchParams.get('v'), pageVersion, `${label}: entry module not versioned`);
+  // The page may start other small modules before the game's own (src/i18n/boot.js).
+  const entryUrls = [...html.matchAll(/<script type="module" src="([^"]+)"><\/script>/g)].map(([, src]) => {
+    assert(!src.startsWith('/'), `${label}: entry module src must be relative (${src})`);
+    const url = new URL(src, baseUrl);
+    assert.equal(url.searchParams.get('v'), pageVersion, `${label}: entry module not versioned (${src})`);
+    return url;
+  });
+  const entryUrl = entryUrls.find(url => url.pathname.endsWith('/src/main.js'));
+  assert(entryUrl, `${label}: missing entry <script type="module" src="src/main.js">`);
   for (const m of html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)) {
     const cssUrl = new URL(m[1], baseUrl);
     assert(!m[1].startsWith('/'), `${label}: stylesheet href must be relative (${m[1]})`);
@@ -185,10 +188,10 @@ async function verifySiteGraph({ label, rootDir, baseUrlStr, expectVersion }) {
 
   const resolveSpec = createImportMapResolver(rawImports, baseUrl);
 
-  async function walkGraph(startUrl, { followDynamic }) {
+  async function walkGraph(startUrls, { followDynamic }) {
     const visitedUrls = new Set();
     const fileToUrls = new Map();
-    const queue = [startUrl];
+    const queue = [...startUrls];
     while (queue.length) {
       const url = queue.pop();
       if (visitedUrls.has(url.href)) continue;
@@ -217,7 +220,7 @@ async function verifySiteGraph({ label, rootDir, baseUrlStr, expectVersion }) {
   }
 
   // 1. WebGL static boot graph must never force-load WebGPU, TSL, or three.nodes.js.
-  const webglGraph = await walkGraph(entryUrl, { followDynamic: false });
+  const webglGraph = await walkGraph(entryUrls, { followDynamic: false });
   assert(webglGraph.fileToUrls.has('vendor/three.module.js'), `${label}: WebGL graph missing vendor/three.module.js`);
   assert(webglGraph.fileToUrls.has('vendor/three.core.js'), `${label}: WebGL graph missing vendor/three.core.js`);
   for (const forbidden of [
@@ -240,7 +243,7 @@ async function verifySiteGraph({ label, rootDir, baseUrlStr, expectVersion }) {
   );
 
   // 2. Full WebGPU + TSL + WebGL + addons graph: single identity across all modules.
-  const fullGraph = await walkGraph(entryUrl, { followDynamic: true });
+  const fullGraph = await walkGraph(entryUrls, { followDynamic: true });
   for (const name of THREE_VENDOR_FILES) {
     assert(fullGraph.fileToUrls.has(`vendor/${name}`), `${label}: full graph did not reach vendor/${name}`);
   }
