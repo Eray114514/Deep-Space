@@ -195,7 +195,11 @@ const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matr
 export class LandingWash {
   constructor(scene, layer) {
     this.scene = scene; this.shipLayer = layer; this.active = false; this.flow = new WashFlow(); this.time = 0; this.thrust = 0;
-    this.colour = new THREE.Color(); this.padLocal = new THREE.Vector3(); this.frameLocal = new THREE.Quaternion();
+    this.burn = 0; this.day = 1; this.lit = [0.12, 0.13, 0.15]; this.colour = new THREE.Color(); this.padLocal = new THREE.Vector3(); this.frameLocal = new THREE.Quaternion();
+    // What the jets throw on the ground. Out of the scene while they are off:
+    // the WGSL light loop counts at run time and takes only so many.
+    this.lamp = new THREE.PointLight(new THREE.Color().setRGB(0.42, 0.64, 1), 0, 19, 2);
+    this.lamp.name = 'lift-jet-light'; this.lamp.visible = false; scene.add(this.lamp);
   }
 
   /** Get ready to blow at a pad (planet-local point on the ground), hull heading along `fwd` (planet-local). */
@@ -248,7 +252,7 @@ export class LandingWash {
     const pieces = this.pieces = new THREE.Mesh(quad, chaff);
     const box = new THREE.InstancedBufferGeometry().copy(new THREE.BoxGeometry(1, 1, 1));
     box.setAttribute('aNozzle', new THREE.InstancedBufferAttribute(new Float32Array(NOZZLES.flatMap((at, i) => [...at, i * 1.7])), 4)); box.instanceCount = NOZZLES.length;
-    const stream = new THREE.ShaderMaterial({ uniforms: { uJet: V() }, transparent: true, depthWrite: false });
+    const stream = new THREE.ShaderMaterial({ uniforms: { uJet: V(), uGnd: V(), uLit: V(), uNoise: { value: liteCloudNoiseTexture() } }, transparent: true, depthWrite: false });
     stream.name = 'lift-jets'; webgpuPort('lift-jets')(stream);
     const jets = this.jets = new THREE.Mesh(box, stream);
     jets.name = 'lift-jets'; jets.frustumCulled = false; jets.renderOrder = 28; jets.castShadow = false; jets.visible = false;
@@ -283,6 +287,7 @@ export class LandingWash {
   update(dt, script, { nav, ship, light, inFront }) {
     if (!this.active) return;
     const { flow, planet, mesh, uniforms: u } = this;
+    this.lit = ['r', 'g', 'b'].map((c) => light.sky[c] * 0.45 + light.key[c] * 0.2);
     // the mains first, the nose a moment later
     const standing = script?.touched ? (script.noseDown ? 2 : 1) : 0;
     if (standing > this.standing) flow.slap(standing === 1 ? 1 : 0.7);
@@ -292,12 +297,10 @@ export class LandingWash {
     // the shutters open first; what is left of the thrust dies away with the pumps
     const thrust = (script?.lift ?? 0) * smoothstep(0.55, 1, ship.liftOpen ?? 1);
     this.thrust += (thrust - this.thrust) * Math.min(1, dt * 7);
-    this.jets.visible = inFront && this.thrust > 0.02;
-    if (this.jets.visible) {
-      this.jets.layers.set(this.shipLayer); this.jets.position.copy(ship.group.position); this.jets.quaternion.copy(ship.group.quaternion); this.jets.updateMatrixWorld(true);
-      // the ground cuts them short
-      this.jets.material.uniforms.uJet.value.set(this.thrust, Math.min(3.4 + 3.6 * this.thrust, Math.max(1.2, (script?.height ?? 0) + 1.5)), this.time % 628.3, 0);
-    }
+    // nozzles above the pad, from where the hull is: callers measure height in their own ways
+    planet.localOffsetToWorld(_v.set(0, 1, 0).applyQuaternion(this.frameLocal), _y);
+    planet.localPositionToWorld(this.padLocal, _x).sub(nav.pos);
+    this.#stream(ship, this.thrust, _v.copy(ship.group.position).sub(_x).dot(_y) - 1.55, this.time, flow.airless ? 0 : 1, inFront);
     if (!script && flow.total < 0.03 && this.time > 2) { this.stop(); return; }
     mesh.visible = flow.total > 0.02; this.pieces.visible = this.bits.live > 0;
     if (!mesh.visible && !this.pieces.visible) return;
@@ -332,8 +335,41 @@ export class LandingWash {
     _m.makeRotationFromQuaternion(_q); const e = _m.elements;
     _v.copy(mesh.position).addScaledVector(_y, -low).sub(g.position).applyQuaternion(_q.copy(g.quaternion).invert());
     u.uShipX.value.set(e[0], e[4], e[8], _v.x); u.uShipY.value.set(e[1], e[5], e[9], _v.y); u.uShipZ.value.set(e[2], e[6], e[10], _v.z);
-    u.uLamp.value.set(1, 0.92, 0.8, light.lamp * 54); u.uGlow.value.set(0.35, 0.62, 1, 34 * this.thrust * this.thrust);
+    u.uLamp.value.set(1, 0.92, 0.8, light.lamp * 54); u.uGlow.value.set(0.35, 0.62, 1, (34 - 22 * this.day) * this.thrust * this.thrust);
   }
 
-  stop() { this.active = false; if (this.mesh) this.mesh.visible = this.pieces.visible = this.jets.visible = false; }
+  // The four jets and their light: thrust 0..1.6, `ground` metres below the nozzles.
+  #stream(ship, thrust, ground, time, air, inFront, layer = this.shipLayer) {
+    const on = inFront && thrust > 0.02;
+    this.jets.visible = on;
+    this.burn = on ? thrust : 0;
+    this.day = 1 - clamp(ship.approachLight ?? 0, 0, 1);
+    const near = 1 - smoothstep(3, 11, ground);
+    this.lamp.intensity = thrust * near * (16 - 11 * this.day);
+    this.lamp.visible = this.lamp.intensity > 0.05;
+    if (this.lamp.visible) this.lamp.position.set(0, -1.6 - Math.min(1.1, Math.max(0, ground - 0.8)), 0.6)
+      .applyQuaternion(ship.group.quaternion).add(ship.group.position);
+    if (!on) return;
+    this.jets.layers.set(layer); this.jets.position.copy(ship.group.position); this.jets.quaternion.copy(ship.group.quaternion); this.jets.updateMatrixWorld(true);
+    const u = this.jets.material.uniforms;
+    // a slow flutter, so a steady hover is not a still picture
+    u.uJet.value.set(thrust, 3.4 + 3.8 * thrust, time % 628.3, air);
+    u.uGnd.value.set(Math.max(0.3, ground), this.day, 0, 0);
+    u.uLit.value.set(...this.lit, 0);
+  }
+
+  /** Jets with nothing to stir up, as over a station deck. */
+  drive(dt, ship, lift, height, air, inFront) {
+    if (!webgpuPort('landing-wash')) return;
+    this.#build();
+    this.clock = (this.clock ?? 0) + dt; this.lit = [0.12, 0.13, 0.15];
+    this.hover = (this.hover ?? 0) + (lift * smoothstep(0.55, 1, ship.liftOpen ?? 1) - (this.hover ?? 0)) * Math.min(1, dt * 7);
+    this.#stream(ship, this.hover, height + .71, this.clock, air, true, inFront ? this.shipLayer : 0);
+  }
+
+  stop() {
+    this.active = false;
+    this.lamp.visible = false; this.burn = 0;
+    if (this.mesh) this.mesh.visible = this.pieces.visible = this.jets.visible = false;
+  }
 }

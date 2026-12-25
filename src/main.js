@@ -9868,7 +9868,7 @@ function updateFrame(rafTs) {
     ship.group.updateWorldMatrix(true,false);
     weatherFilm.uViewToHull.value.copy(ship.group.matrixWorld).invert().multiply(camera.matrixWorld);
   }
-  wetBackdrop.enabled = !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0);
+  wetBackdrop.enabled = !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0) || landingWash.burn > 0;
   const storm = localWeather && activeWeather.flash;
   const giantAir = nearest?.isGasGiant && nearestAlt < .023 * nearest.R && state === 'space' ? nearest.air : null;
   const cell = giantAir ? nearest.environment.interior : null;
