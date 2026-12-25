@@ -28,8 +28,9 @@ export const HABITS = {
     profile: [1],
     limbs: { count: [6, 8], angle: [82, 34], upturn: 0.1 },
     crown: {
-      heads: { count: [8, 10], size: [0.17, 0.42], rare: 1.3, flat: 0.36, gap: 1.5, drop: 6.5, stagger: 2.2, under: 0, loose: 0.2 },
-      clumps: 92, size: [0.75, 2.3], flat: 0.55, tufts: 6, crook: 0.5, rise: 0.05, acute: 0.7, lift: 0.1, along: 2.6, fill: 1.2,
+      heads: { count: [9, 13], size: [0.13, 0.42], rare: 1.3, flat: 0.4, gap: 1, drop: 7.5, stagger: 2.8, under: 0.1, loose: 0.2, ragged: 0.8 },
+      clad: [1, 2.6],
+      clumps: 92, size: [0.7, 2.3], flat: 0.55, tufts: 6, crook: 0.62, rise: 0.05, acute: 0.7, lift: 0.1, along: 2.6, fill: 1.2,
     },
     leaves: { card: 'kapok', size: 0.99, width: 0.96, fold: -0.3, normals: 0.78, roll: 0.36, variants: [0.3, 0.4, 0.24, 0.06] },
   },
@@ -43,7 +44,8 @@ export const HABITS = {
     profile: [1],
     limbs: { count: [7, 9], angle: [58, 18], upturn: 0.3 },
     crown: {
-      heads: { count: [17, 22], size: [0.15, 0.34], rare: 1.2, flat: 0.8, gap: 0.3, nest: 1.1, drop: 9.5, stagger: 1.5, under: 0.3, loose: 0.07 },
+      heads: { count: [15, 22], size: [0.14, 0.4], rare: 1.3, flat: 0.72, gap: 0.3, nest: 1.1, drop: 12.5, stagger: 2.6, under: 0.35, loose: 0.1, ragged: 0.8 },
+      clad: [1, 2],
       clumps: 104, size: [0.55, 1.7], flat: 0.8, tufts: 6, crook: 0.34, rise: 0.2, acute: 0.85, lift: 0.04, along: 3, fill: 1.4,
     },
     leaves: { card: 'beech', wants: 'hopea', size: 0.78, width: 0.94, fold: -0.3, normals: 0.7, roll: 0.5, deep: 0.3, variants: [0.42, 0.34, 0.18, 0.06] },
@@ -59,33 +61,34 @@ export const HABITS = {
     bole: 0.4, trunkTop: 0.6,
     profile: [0.72, 0.96, 1, 0.97, 0.88, 0.7, 0.42],
     limbs: { count: [7, 9], angle: [68, 28], upturn: 0.2 },
-    crown: { clumps: 112, size: [0.7, 2.9], rare: 1.8, inner: 0.24, flat: 0.8, tufts: 6, crook: 0.42, rise: 0.14, acute: 0.8, lift: 0.02, along: 1.2 },
+    crown: { clumps: 112, size: [0.7, 2.9], rare: 1.8, inner: 0.24, flat: 0.8, tufts: 6, crook: 0.42, rise: 0.14, acute: 0.8, lift: 0.02, along: 1.2, shoots: [[1, 3], 0.4] },
     leaves: { card: 'fig', size: 0.98, width: 0.96, fold: -0.32, normals: 0.64, roll: 0.6, deep: 0.34, variants: [0.4, 0.34, 0.2, 0.06] },
   },
   // Storeys of level limbs with the leaves laid out on them like feathers (a
   // terminalia, an albizia): a star from overhead, a pagoda from the side.
   tier: {
-    height: 26, width: 21, bark: 'ash', cards: 2900, dead: 1, thin: 'heads',
-    trunk: { radius: 0.38, flare: 1.8, gnarl: 0.02, lean: 0.04, sway: 0.12, taper: 0.2, roots: { height: 3.6, swell: 0.1, thick: 0.11, bend: 1.5 } },
+    height: 26, width: 19.5, bark: 'ash', cards: 3700, dead: 3, thin: 'heads',
+    trunk: { radius: 0.38, flare: 1.8, gnarl: 0.03, lean: 0.07, sway: 0.24, taper: 0.2, roots: { height: 3.6, swell: 0.1, thick: 0.11, bend: 1.5 } },
     dress: { ...DAMP, tone: [0.86, 1.1], climbed: [0] },
-    bole: 0.46, trunkTop: 0.96,
-    profile: [0.7, 0.94, 1, 0.94, 0.78, 0.52],
-    limbs: { count: [20, 26], angle: [72, 34], upturn: 0.16, droop: 0.05 },
-    crown: { form: 'tiers', tiers: { count: [6, 7], limbs: [4, 5], bare: 0.24, every: 1, wide: 0.28, lift: 0.22 }, crook: 0.3, fill: 0.8, ...NO_CLUMPS },
+    bole: 0.42, trunkTop: 0.96,
+    profile: [0.66, 0.96, 1, 0.9, 0.74, 0.56],
+    limbs: { count: [20, 26], angle: [66, 30], upturn: 0.2, droop: 0.05 },
+    crown: { form: 'tiers', tiers: { count: [4, 8], limbs: [3, 6], bare: 0.2, every: 0.95, wide: 0.32, lift: 0.34, arch: [0.42, 0.62], uneven: 0.6, between: 1.6 }, crook: 0.55, fill: 0.7, ...NO_CLUMPS },
     leaves: { card: 'ash', wants: 'terminalia', size: 0.98, width: 0.94, fold: 0.2, normals: 0.3, roll: 0.5, deep: 0.3, variants: [0.24, 0.36, 0.3, 0.1] },
   },
-  // Three to five great billows, one of them twice the others, with clefts between
-  // them that go down to the fork (a mango, many a laurel).
+  // Great ragged billows, one of them twice the others, with clefts between them
+  // that go down to the fork, and leaves on the limbs on the way out (a mango, many a laurel).
   lobed: {
     height: 28, width: 19, bark: 'willow', cards: 3700, dead: 2, thin: 'heads',
     trunk: { radius: 0.5, flare: 1.15, gnarl: 0.04, lean: 0.08, sway: 0.3, taper: 0.2, roots: { height: 2.9, swell: 0.14, thick: 0.22, bend: 1.5 } },
     dress: { ...DAMP, hue: BROWN, tone: [0.72, 0.98], pale: { 2: 1.4 }, climbed: [0, 'mid'], ropes: [2, 5] },
-    bole: 0.34, trunkTop: 0.5,
+    bole: 0.27, trunkTop: 0.52,
     profile: [1],
-    limbs: { count: [3, 5], angle: [52, 16], upturn: 0.3 },
+    limbs: { count: [3, 5], angle: [62, 16], upturn: 0.3 },
     crown: {
-      heads: { count: [5, 6], size: [0.28, 0.5], rare: 1.1, flat: 0.92, gap: 1.1, nest: 0.45, aside: 0.4, drop: 8, stagger: 2.8, under: 0.55, loose: 0.06 },
-      clumps: 128, size: [0.6, 1.9], flat: 0.86, tufts: 6, crook: 0.4, rise: 0.2, acute: 0.8, lift: 0, along: 2.4, fill: 1.5,
+      heads: { count: [7, 10], size: [0.17, 0.52], rare: 1.2, flat: 0.78, gap: 0.3, nest: 0.9, aside: 0.35, drop: 11.5, stagger: 3.6, under: 0.6, loose: 0.12, ragged: 0.9, arms: [4, 6] },
+      clad: [1.5, 3.5], shoots: [[1, 4], 0.35],
+      clumps: 128, size: [0.55, 1.9], flat: 0.8, tufts: 6, crook: 0.4, rise: 0.2, acute: 0.8, lift: 0, along: 2.4, fill: 1.5,
     },
     leaves: { card: 'fig', wants: 'laurel', size: 0.68, width: 0.96, fold: -0.32, normals: 0.8, roll: 0.42, deep: 0.36, variants: [0.34, 0.36, 0.22, 0.08] },
   },
@@ -352,6 +355,56 @@ export const OPEN_GROWN = {
     trunk: { radius: 0.8, flare: 0.8, taper: 0.22 }, limbs: { count: [11, 14], angle: [86, 24], upturn: 0.12 },
     crown: { clumps: 160, size: [0.9, 2.1], rare: 1.4, lift: 0.02, crook: 0.34 },
   },
+  scots: {
+    height: 17.5, width: 15, bole: 0.2, trunkTop: 0.62, cards: 4000, thin: 'crown',
+    trunk: { radius: 0.42, flare: 0.6, lean: 0.12, sway: 0.4 }, limbs: { count: [8, 11], angle: [92, 34], upturn: 0.1 },
+    crown: { heads: { count: [15, 19], size: [0.2, 0.4], rare: 1.1, flat: 0.55, gap: 0, nest: 1.3, drop: 9.4, stagger: 3, roof: 0.3, under: 0.22, loose: 0.03, arms: [7, 9] }, clumps: 124, crook: 0.85 },
+  },
+  stonepine: {
+    height: 12.5, width: 17, bole: 0.3, trunkTop: 0.5, cards: 4100, thin: 'crown',
+    trunk: { radius: 0.44, lean: 0.14, sway: 0.4 }, limbs: { count: [7, 9], angle: [74, 28], upturn: 0.2 },
+    crown: { heads: { count: [16, 20], size: [0.2, 0.36], rare: 1.2, flat: 0.62, gap: -0.6, nest: 0.4, drop: 4.4, stagger: 0.9, under: 0.1, loose: 0.03, arms: [7, 9] }, clumps: 140 },
+  },
+  lime: {
+    height: 21, width: 19, bole: 0.07, trunkTop: 0.6, cards: 4900, profile: [0.86, 1, 1, 0.95, 0.85, 0.7, 0.5, 0.28],
+    trunk: { radius: 0.62, lean: 0.06, sway: 0.24 }, limbs: { count: [14, 18], angle: [88, 22], upturn: 0.2 },
+    crown: { clumps: 160, size: [0.8, 2.3], crook: 0.36, shoots: [[2, 5], 0.1] },
+  },
+  birch: {
+    height: 16, width: 10.5, bole: 0.17, trunkTop: 0.94, cards: 3400, profile: [0.56, 0.86, 1, 0.94, 0.78, 0.54, 0.24],
+    trunk: { radius: 0.21, lean: 0.12 }, limbs: { count: [22, 27], angle: [70, 30], upturn: 0.32 }, crown: { clumps: 122, size: [0.5, 1.05] },
+  },
+  aspen: {
+    height: 17, width: 11.5, bole: 0.14, trunkTop: 0.92, cards: 3500, profile: [0.74, 0.98, 1, 0.9, 0.72, 0.5, 0.24],
+    trunk: { radius: 0.24 }, limbs: { count: [20, 25], angle: [74, 32], upturn: 0.34 }, crown: { clumps: 116, size: [0.55, 1.1] },
+  },
+  // A rainforest's by itself or at the rim of a clearing: half as high, twice as broad for that,
+  // and in leaf nearly down to the grass on every side.
+  fig: {
+    height: 21.5, width: 22.5, bole: 0.08, trunkTop: 0.4, cards: 4700, profile: [0.8, 1, 0.98, 0.9, 0.76, 0.56, 0.3], dress: { curtain: [4, 7], climbed: [3] },
+    trunk: { radius: 0.8, lean: 0.12, sway: 0.5 }, limbs: { count: [9, 12], angle: [90, 26], upturn: 0.14 },
+    crown: { clumps: 146, size: [0.75, 2.8], crook: 0.6, lift: -0.04, shoots: [[2, 4], 0.3] },
+  },
+  lobed: {
+    height: 20.5, width: 21.5, bole: 0.1, trunkTop: 0.36, cards: 4700, thin: 'crown', dress: { curtain: [5, 8], climbed: [3] },
+    trunk: { radius: 0.74, lean: 0.12, sway: 0.44 }, limbs: { count: [6, 8], angle: [84, 24], upturn: 0.16 },
+    crown: { heads: { count: [11, 15], size: [0.17, 0.44], rare: 1.2, flat: 0.8, gap: 0, nest: 1.3, aside: 0.25, drop: 10, stagger: 2.8, under: 0.75, loose: 0.1, ragged: 0.8, arms: [6, 8] }, clumps: 146, size: [0.6, 1.9], crook: 0.62, clad: [2, 4], shoots: [[3, 6], 0.25] },
+  },
+  kapok: {
+    height: 34, width: 31, bole: 0.27, trunkTop: 0.64, cards: 4600, dress: { curtain: [5, 9], climbed: [3] },
+    trunk: { radius: 0.95, lean: 0.05, sway: 0.16 }, limbs: { count: [7, 9], angle: [88, 38], upturn: 0.08 },
+    crown: { heads: { count: [15, 19], size: [0.12, 0.34], rare: 1.3, flat: 0.5, gap: 0.5, nest: 1, drop: 13, stagger: 3.4, under: 0.2, loose: 0.16, ragged: 0.9, arms: [7, 9] }, clumps: 128, size: [0.7, 2.2], crook: 0.7, clad: [2, 4.5], shoots: [[1, 3], 0.4] },
+  },
+  hopea: {
+    height: 31, width: 18, bole: 0.15, trunkTop: 0.84, cards: 4600, thin: 'crown', dress: { curtain: [4, 7], climbed: [3] },
+    trunk: { radius: 0.6, lean: 0.06, sway: 0.2 }, limbs: { count: [9, 12], angle: [82, 24], upturn: 0.22 },
+    crown: { heads: { count: [22, 28], size: [0.17, 0.36], rare: 1.2, flat: 0.76, gap: 0, nest: 1.3, drop: 19, stagger: 3.4, under: 0.5, loose: 0.1, ragged: 0.8 }, clumps: 140, size: [0.55, 1.6], crook: 0.46, clad: [1, 2.5], shoots: [[2, 5], 0.2] },
+  },
+  tier: {
+    height: 20, width: 22, bole: 0.1, cards: 4700, thin: 'crown', profile: [0.94, 1, 0.94, 0.82, 0.68, 0.54, 0.4], dress: { curtain: [3, 5], climbed: [3] },
+    trunk: { radius: 0.56, lean: 0.1, sway: 0.3 }, limbs: { angle: [74, 32] },
+    crown: { tiers: { count: [6, 8], limbs: [5, 7], bare: 0.16, every: 0.95, wide: 0.34, lift: 0.36, arch: [0.36, 0.7], uneven: 0.6, between: 2.2 } },
+  },
   ash: {
     height: 20, width: 20.5, bole: 0.16, trunkTop: 0.32, cards: 3800, thin: 'heads', profile: [1],
     trunk: { radius: 0.64, flare: 0.6 }, limbs: { count: [6, 8], angle: [70, 24], upturn: 0.3 },
@@ -362,5 +415,5 @@ export const OPEN_GROWN = {
 /** The habit `h`, or what it is in the open if that is how number `variant` of its kind has lived. */
 export function openGrown(name, h, spread) {
   const open = spread && OPEN_GROWN[name];
-  return open ? { ...h, ...open, trunk: { ...h.trunk, ...open.trunk }, limbs: { ...h.limbs, ...open.limbs }, crown: { ...h.crown, ...open.crown } } : h;
+  return open ? { ...h, ...open, trunk: { ...h.trunk, ...open.trunk }, limbs: { ...h.limbs, ...open.limbs }, crown: { ...h.crown, ...open.crown }, ...(h.dress ? { dress: { ...h.dress, ...open.dress } } : {}) } : h;
 }

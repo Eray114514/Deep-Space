@@ -114,19 +114,20 @@ const ROSTER = {
     common: [['tall', 1, 2], ['mid', 2, 1], ['young', 4, 1]],
     // (a list in place of a number: the lives, by their numbers in procgen/fate.js, that are grown of a kind;
     // 3 is the one that stood in the open. It begins with 0, and a world grows some eighty trees in all)
-    oak: [['tall', 1, [0, 1, 3]], ['mid', 2, 1], ['young', 4, 1]], beech: [['tall', 1, [0, 3]], ['mid', 6, 1]], ash: [['tall', 1, [0, 3]], ['mid', 6, 1]],
-    birch: [['tall', 1, 2], ['mid', 6, 1]], aspen: [['tall', 1, 2], ['mid', 6, 1]], willow: [['tall', 1, [0, 3]], ['mid', 6, 1]],
-    lime: [['tall', 1, 1], ['mid', 6, 1]], poplar: [['tall', 1, 1], ['mid', 6, 1]], cypress: [['tall', 1, 1], ['mid', 6, 1]],
-    spruce: [['tall', 1, [0, 2, 3]], ['mid', 2, 1], ['young', 4, 1]], scots: [['tall', 1, [0, 4]], ['mid', 6, 1]], larch: [['tall', 1, [0, 2]], ['mid', 6, 1]],
-    acacia: [['tall', 1, [0, 3]], ['mid', 6, 1]], holm: [['tall', 1, [0, 3]], ['mid', 6, 1]], stonepine: [['tall', 1, [0, 2]], ['mid', 6, 1]],
+    oak: [['tall', 1, [0, 1, 3]], ['mid', 2, 1], ['young', 4, 1]], beech: [['tall', 1, [0, 3]], ['mid', 6, [0, 3]]], ash: [['tall', 1, [0, 3]], ['mid', 6, [0, 3]]],
+    birch: [['tall', 1, [0, 3]], ['mid', 6, [0, 3]]], aspen: [['tall', 1, [0, 3]], ['mid', 6, 1]], willow: [['tall', 1, [0, 3]], ['mid', 6, 1]],
+    lime: [['tall', 1, [0, 3]], ['mid', 6, 1]], poplar: [['tall', 1, 1], ['mid', 6, 1]], cypress: [['tall', 1, 1], ['mid', 6, 1]],
+    spruce: [['tall', 1, [0, 2, 3]], ['mid', 2, 1], ['young', 4, 1]], scots: [['tall', 1, [0, 3]], ['mid', 6, 1]], larch: [['tall', 1, [0, 2]], ['mid', 6, 1]],
+    acacia: [['tall', 1, [0, 3]], ['mid', 6, 1]], holm: [['tall', 1, [0, 3]], ['mid', 6, 1]], stonepine: [['tall', 1, [0, 3]], ['mid', 6, 1]],
     snag: [['tall', 7, [0, 1, 3, 4]]],
     // (a swamp has one tree more than all others together, and it is walked through under their roots)
     stilt: [['tall', 1, [0, 1, 2, 3]], ['mid', 6, 1]],
     // (a strange world has two kinds and no more, and can have all their lives)
     veil: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]], chalice: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]],
     // (what stands over a rainforest is seen from all round, one by one; and its canopy is most of what is seen from the air)
-    kapok: [['tall', 1, 3], ['mid', 6, 1]], hopea: [['tall', 1, 3], ['mid', 6, 1]],
-    fig: [['tall', 1, 3], ['mid', 2, 1], ['young', 4, 1]], lobed: [['tall', 1, 3], ['mid', 2, 1], ['young', 4, 1]], tier: [['tall', 1, 3], ['mid', 2, 1], ['young', 4, 1]],
+    // (and the last of each fills the rim of every clearing: ./tree-lanes.js)
+    kapok: [['tall', 1, [0, 1, 3]], ['mid', 6, 1]], hopea: [['tall', 1, [0, 1, 3]], ['mid', 6, 1]],
+    fig: [['tall', 1, [0, 1, 2, 3]], ['mid', 2, [0, 3]], ['young', 4, 1]], lobed: [['tall', 1, [0, 1, 2, 3]], ['mid', 2, [0, 3]], ['young', 4, 1]], tier: [['tall', 1, [0, 1, 3]], ['mid', 2, 1], ['young', 4, 1]],
     treefern: [['tall', 3, 2], ['young', 4, 1]], bamboo: [['tall', 1, 2], ['mid', 6, 1]],
   },
   lean: {
@@ -604,12 +605,17 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     const [r, g, b] = card.dry ? [leafColor.r, leafColor.g, leafColor.b].map((v, i) => v + (DRY_LEAF[i] - v) * card.dry) : [leafColor.r, leafColor.g, leafColor.b];
     return [r * m[0] * k * (1 + hue), g * m[1] * k, b * m[2] * k * (1 - hue)];
   };
-  crown.tint = [0, 1, 2].map((k) => overheadMean(seen, (ci) => cardTone(cards[ci], ci)[k]));
-  const cardColor = (light, grow) => (card, ci, along) => {
-    // the sprig's base is deeper in than its tip
-    const k = light * (0.78 + 0.26 * along);
-    const c = cardTone(card, ci, grow);
-    return [c[0] * k, c[1] * k, c[2] * k];
+  const tones = cards.map((card, ci) => (seen[ci] ? cardTone(card, ci) : null));
+  crown.tint = [0, 1, 2].map((k) => overheadMean(seen, (ci) => tones[ci]?.[k] ?? 0));
+  const cardColor = (light, grow) => {
+    // (a card is asked for vertex by vertex, and its tone is one)
+    let last = -1, c;
+    return (card, ci, along) => {
+      if (ci !== last) { c = cardTone(card, ci, grow); last = ci; }
+      // the sprig's base is deeper in than its tip
+      const k = light * (0.78 + 0.26 * along);
+      return [c[0] * k, c[1] * k, c[2] * k];
+    };
   };
 
   let collar;

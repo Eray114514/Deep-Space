@@ -60,18 +60,59 @@ export function treeKind(d, base, cellSeed, lane, stride, grove, seed) {
   const nth = Number(sort >= (ends & 255)) + Number(sort >= (ends >>> 8 & 255)) + Number(sort >= (ends >>> 16));
   return d[base+22] >>> 6*nth & 63;
 }
-// Which of its kind's individuals a tree is goes by this, 0 to 1. The last one of a
-// kind of the woods has stood in the open all its life (ROSTER in tree-species.js): it is
-// most of what stands there, and none of what stands in a closed wood.
-export function individualRoll(kind, roll, crowd) {
-  if (kind >= SNAG_KIND) return roll;
-  const rest = Math.fround(1 - roll);
-  return crowd > 0 ? Math.fround(roll * Math.fround(1 - Math.fround(0.5 * crowd))) : Math.fround(1 - Math.fround(rest * rest));
+// How closed the wood is about one tree: the cover of its cell, less for every place beside
+// its own that lies outside the grove. A tree at the rim of a clearing has had the light on
+// that side all its life, whatever stands behind it. Only its own cell is asked, so a rim
+// that runs just past the edge of one is missed there. By how many of the 3, 5 or 8 places
+// beside it are empty (a table: a graphics card does not divide as exactly as a processor):
+const RIM = 1.7, rimOf = (all) => Array.from({ length: 9 }, (_, bare) => Math.fround(Math.max(0, 1 - RIM * Math.min(1, bare / all))));
+const RIMS = [rimOf(3), rimOf(5), rimOf(8)];
+export function crowdAt(words, base, lane, stride, cover) {
+  if (!groveBit(words, base, lane)) return 0;
+  const x = lane % stride, y = Math.floor(lane / stride); let bare = 0, all = 0;
+  for (let j = Math.max(0, y - 1); j <= Math.min(stride - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(stride - 1, x + 1); i++) {
+    if (i === x && j === y) continue;
+    all++; if (!groveBit(words, base, j * stride + i)) bare++;
+  }
+  return Math.fround(cover * RIMS[all === 3 ? 0 : all === 5 ? 1 : 2][bare]);
 }
+
+// Which of its kind's individuals a tree is goes by this, 0 to 1. The last one of a
+// kind has stood in the open all its life (ROSTER in tree-species.js): it is most of what
+// stands there and at the rim of a wood, and none of what stands deep in one. No kind has
+// more than four, so from three quarters up it is that one, however many there are.
+// (the rest is as many of one as of another in a rainforest, whose kinds have the most;
+// of the kinds of the woods with two, only the first)
+const OPEN = [0.62, 0.2], OPEN_MOST = 0.92, CLOSED = [0.4999, 0.6666];
+export const EMERGENT_KINDS = [STOREY_FIRST[0], STOREY_FIRST[2] - 1];
+export function individualRoll(kind, roll, crowd) {
+  const jungle = kind >= EMERGENT_KINDS[0] && kind <= EMERGENT_KINDS[1];
+  if (kind >= SNAG_KIND && !jungle) return roll;
+  const t = Math.min(1, Math.max(0, Math.fround(Math.fround(OPEN[0] - crowd) / Math.fround(OPEN[0] - OPEN[1])))), open = Math.fround(OPEN_MOST * t);
+  if (roll < open) return Math.fround(0.75 + Math.fround(0.2499 * Math.fround(roll / open)));
+  const rest = Math.fround(Math.fround(roll - open) / Math.fround(1 - open));
+  return Math.fround(CLOSED[+jungle] * rest);
+}
+const g = (x) => { const v = String(+x.toFixed(9)); return /[.e]/.test(v) ? v : v + '.0'; };
 export const INDIVIDUAL_WGSL = /* wgsl */`
 fn individualRoll(kind: u32, crowd: f32, seed: u32) -> f32 {
-  let roll = randomLane(seed, 11u); if (kind >= ${SNAG_KIND}u) { return roll; }
-  return select(1.0 - (1.0 - roll) * (1.0 - roll), roll * (1.0 - 0.5 * crowd), crowd > 0.0);
+  let roll = randomLane(seed, 11u); let jungle = kind >= ${EMERGENT_KINDS[0]}u && kind <= ${EMERGENT_KINDS[1]}u;
+  if (kind >= ${SNAG_KIND}u && !jungle) { return roll; }
+  let open = ${g(OPEN_MOST)} * saturate((${g(OPEN[0])} - crowd) / ${g(OPEN[0] - OPEN[1])});
+  if (roll < open) { return 0.75 + 0.2499 * (roll / open); }
+  return select(${CLOSED[0]}, ${CLOSED[1]}, jungle) * ((roll - open) / (1.0 - open));
+}`;
+const RIMS_WGSL = /* wgsl */`
+const RIMS = array<f32, 27>(${RIMS.flat().map(g).join(', ')});
+fn groveAt(low: u32, high: u32, lane: u32) -> bool { return ((select(low >> (lane & 31u), high >> (lane & 31u), lane >= 32u)) & 1u) == 1u; }
+fn crowdAt(low: u32, high: u32, lane: u32, stride: u32, cover: f32) -> f32 {
+  if (!groveAt(low, high, lane)) { return 0.0; }
+  let x = i32(lane % stride); let y = i32(lane / stride); let last = i32(stride) - 1; var bare = 0u; var all = 0u;
+  for (var j = max(0, y - 1); j <= min(last, y + 1); j++) { for (var i = max(0, x - 1); i <= min(last, x + 1); i++) {
+    if (i == x && j == y) { continue; }
+    all++; if (!groveAt(low, high, u32(j) * stride + u32(i))) { bare++; }
+  } }
+  return cover * RIMS[select(select(18u, 9u, all == 5u), 0u, all == 3u) + bare];
 }`;
 // ...and how old
 export const treeAge = (kind, cellSeed, lane, stride, seed) => (kind >= RAIN_KIND ? randomLane(seed,8) : familyRoll(cellSeed,lane,stride,randomLane(seed,8),true));
@@ -79,7 +120,7 @@ export const treeAge = (kind, cellSeed, lane, stride, seed) => (kind >= RAIN_KIN
 const vec2 = (values) => `vec2f(${values.map((v) => v.toFixed(4)).join(',')})`;
 // The same for the graphics card. (wants mixBits and randomLane; `cell` the three
 // numbers, `own` the seed of the cell)
-export const TREE_LANES_WGSL = /* wgsl */`${INDIVIDUAL_WGSL}
+export const TREE_LANES_WGSL = /* wgsl */`${INDIVIDUAL_WGSL}${RIMS_WGSL}
 fn familyOf(lane: u32, stride: u32) -> u32 { return ((lane % stride) >> 1u) + ((lane / stride) >> 1u) * 4u; }
 fn treeKind(cell: vec3u, own: u32, lane: u32, stride: u32, grove: bool, seed: u32) -> u32 {
   if ((cell.z & 64u) != 0u && randomLane(seed, 14u) < ${SNAGS.toFixed(4)}) { return ${SNAG_KIND}u; }
@@ -111,7 +152,7 @@ export function treeSorts(d, base, cellSeed, stride) {
   for (let lane=0;lane<sorts.length;lane++) {
     const seed=plantSeed(cellSeed,lane,1), grove=groveBit(words,base,lane);
     const kind=treeKind(d,base,cellSeed,lane,stride,grove,seed);
-    sorts[lane]=kind | treeStage(treeAge(kind,cellSeed,lane,stride,seed),grove ? d[base+19] : 0)<<6;
+    sorts[lane]=kind | treeStage(treeAge(kind,cellSeed,lane,stride,seed),crowdAt(words,base,lane,stride,d[base+19]))<<6;
   }
   return sorts;
 }

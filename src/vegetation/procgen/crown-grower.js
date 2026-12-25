@@ -21,7 +21,10 @@
 // long let down from the branchlets to about `reach` above the ground, `uneven`
 // from one head to another, the share `dry` of them dead); `rare`
 // (how much rarer its large clumps are than the small) and `heads` (the crown is
-// not one mass but a few: ./crown-heads.js). No two trees of a kind have had the
+// not one mass but a few: ./crown-heads.js), `clad` (small clumps to a limb on its
+// way out to its head, so that it is no bare pole: [least, most]) and `shoots` (those
+// that have sprung from the bole under the crown: how many, and from what share of the
+// height below the lowest limb up). No two trees of a kind have had the
 // same life: ./fate.js.
 import { makeRng } from '../../rng.js';
 import { clumpHeads, setHeads } from './crown-heads.js';
@@ -137,7 +140,9 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
   const stump = heads && fate.life === 'broken' ? 0.8 : 1, [mains, others] = shareLimbs(heads, C.heads?.arms, range);
   mains?.map((h) => [h, h.y - 0.3 * h.d]).sort((a, b) => a[1] - b[1]).forEach(([head], j) => {
     const k = mains.length > 1 ? j / (mains.length - 1) : 1;
-    sites.push({ y: first + (top - first) * stump * (k < 1 ? 0.94 * Math.pow(k, 0.8) : 1), k, spin: head.spin, pull: 0.12 * range(0.6, 1.3), head });
+    // (a limb leaves the bole under its head, or it would have to hang down to it)
+    const y = first + (top - first) * stump * (k < 1 ? 0.94 * Math.pow(k, 0.8) : 1), under = C.heads.ragged && k < 1 ? Math.max(first * (0.8 + 0.2 * rng()), Math.min(y, head.y - 0.34 * head.d)) : y;
+    sites.push({ y: under, k, spin: head.spin, pull: 0.12 * range(0.6, 1.3), head });
   });
   let spin = range(0, Math.PI * 2);
   for (let j = 0; j < count; j++) {
@@ -210,6 +215,24 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
     const side = across([Math.cos(s.spin), 0, Math.sin(s.spin)], at.direction);
     const angle = (L.angle[0] + (L.angle[1] - L.angle[0]) * s.k + signed() * 8) * Math.PI / 180;
     start(arc, add(scale(at.direction, Math.cos(angle)), scale(side, Math.sin(angle))), step * 2 + at.radius + R * 0.06);
+  }
+  // small clumps on the limbs themselves, from the first third of the way out, and on the bole
+  if (C.clad && habit.stage !== 'young') for (const path of [...arms]) {
+    const n = Math.round(range(C.clad[0], C.clad[1]) * Math.min(1.3, path.length * step / (0.6 * R)));
+    for (let j = 0; j < n; j++) {
+      const id = path[Math.min(path.length - 1, Math.floor(path.length * (0.24 + 0.62 * (j + rng()) / n)))], turn = rng() * Math.PI * 2, d = D[id], out = perpendicular(d, turn), radius = C.size[0] * range(0.75, 1.5);
+      const centre = madd(P[id], norm([out[0] + d[0] * 0.4, out[1] * 0.8 + 0.25, out[2] + d[2] * 0.4]), radius * range(1.1, 2));
+      if (centre[1] > 1.1) clumps.push({ centre, radius, out: norm([out[0], 0, out[2]], [1, 0, 0]), x: 0.4, shell: 0.8, node: -1, ...(heads ? { head: clumps.reduce((best, c) => (len(sub(c.centre, centre)) < best[1] ? [c.head, len(sub(c.centre, centre))] : best), [0, Infinity])[0] } : {}) });
+    }
+  }
+  if (C.shoots && habit.stage !== 'young') {
+    const [many, from] = C.shoots, n = Math.round(range(many[0], many[1]));
+    for (let j = 0; j < n; j++) {
+      const y = first * (from + (1 - from) * (j + rng()) / n), turn = j * GOLDEN_ANGLE + rng() * 1.6, arc = trunk.arc.findLast((a) => a <= y + sink), at = trunk.at(arc / trunk.length), radius = C.size[0] * range(0.7, 1.3);
+      const away = norm([Math.cos(turn), range(0.25, 0.8), Math.sin(turn)]), reach = range(0.15, 0.6) + (habit.trunk.radius ?? 0.4);
+      start(arc, away, reach * 0.5);
+      clumps.push({ centre: madd(at.point, away, reach + radius * 0.5), radius, out: [Math.cos(turn), 0, Math.sin(turn)], x: 0.2, shell: 0.9, node: -1, ...(heads ? { head: heads.length + j } : {}) });
+    }
   }
   // the other heads share those limbs: each leaves the one it can with the least detour
   for (const head of others) {
@@ -385,7 +408,7 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
     return n;
   };
   // twigs of one clump grew in the same light and flush together, and often those of a whole head
-  const heady = heads?.map(tone), flush = clumps.map((c) => (heads && rng() < 0.3 ? heady[c.head] : tone()));
+  const heady = heads?.map(tone), flush = clumps.map((c) => (heads && rng() < 0.3 ? heady[c.head] ?? tone() : tone()));
   let owed = 0;
   for (const t of tufts) {
     const variant = rng() < 0.6 ? flush[t.clump] : tone();

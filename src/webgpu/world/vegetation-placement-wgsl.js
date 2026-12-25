@@ -113,9 +113,9 @@ export const generatePlant = /* wgsl */`
   if (tree) {
     // One bit a tree: whether its own root is inside a grove. A tree cell has
     // no grass or shrubs, and those two density slots hold the bits.
-    var bits=bitcast<u32>(cell.dx.w); var bit=lane;
-    if (lane>=32u) { bits=bitcast<u32>(cell.dy.w); bit=lane-32u; }
-    if (((bits>>bit)&1u)==0u) { density=cell.tint.x; crowd=0.0; grove=false; }
+    let low=bitcast<u32>(cell.dx.w); let high=bitcast<u32>(cell.dy.w);
+    grove=groveAt(low,high,lane); if (!grove) { density=cell.tint.x; }
+    crowd=crowdAt(low,high,lane,stride,crowd);
   }
   if (randomLane(seed,0u)>=density*u.range.z) { return; }
   if (tree) {

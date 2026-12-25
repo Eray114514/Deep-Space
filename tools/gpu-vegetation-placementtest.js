@@ -120,12 +120,8 @@ try {
     const horizonScale=[0.8,0.5,0.7,0.4];
     const stageOf=plant=>roster[plant.species].stages===1 ? 0 : treeStage(plant);
     const {mixBits,treeStage:stageFor}=await import('/src/vegetation/surface-cells.js');
-    const {familyRoll,treePick}=await import('/src/vegetation/tree-lanes.js'), {KINDS}=await import('/src/vegetation/tree-country.js');
-    const crowdAt=lane=>{
-      const bits=new Uint32Array(field.data.buffer);
-      const grove=(lane<32 ? bits[7]>>>lane : bits[11]>>>lane-32)&1;
-      return grove ? field.data[19] : 0;
-    };
+    const {crowdAt:closedAt,familyRoll,treePick}=await import('/src/vegetation/tree-lanes.js'), {KINDS}=await import('/src/vegetation/tree-country.js');
+    const crowdAt=lane=>closedAt(new Uint32Array(field.data.buffer),0,lane,field.stride,field.data[19]);
     const treeStage=plant=>{
       // the stage roll again, as the field made it: lane 8 of the plant's seed
       const lane=Number(plant.id.split('/')[2]);

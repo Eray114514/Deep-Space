@@ -18,13 +18,15 @@
 //   roof      metres that one may still stand over the top of the crown for all that
 //   under     how far down a head bears leaves: 0 only its upper half, 1 all round
 //   loose     share of its clumps that have come away from it
+//   ragged    how far a head is from round: 0 a ball, 1 torn into lobes and drawn out the way it grew
 //   arms      ([least, most]) limbs that leave the bole, where several heads share one
+import { vnoise3 } from './noise.js';
 import { GOLDEN_ANGLE } from './vec3.js';
 
 // A tree half grown has begun to part into heads, no more: they stand close,
 // rounder, one under another, and leaves are left on the wood between them.
 function headsOf(habit) {
-  const H = { rare: 1.5, nest: 0.3, aside: 0, under: 0.15, loose: 0.14, ...habit.crown.heads };
+  const H = { rare: 1.5, nest: 0.3, aside: 0, under: 0.15, loose: 0.14, ragged: 0, ...habit.crown.heads };
   if (habit.stage !== 'mid') return H;
   return {
     ...H, count: H.count.map((n) => n * 0.85), flat: H.flat + (0.85 - H.flat) * 0.45, gap: H.gap * 0.3, nest: Math.max(H.nest, 0.9),
@@ -65,18 +67,23 @@ export function setHeads(habit, rng, fate) {
 
 /** The clumps on them, as growCrown wants its clumps. `axisAt` is the bole's line. */
 export function clumpHeads(heads, habit, rng, axisAt) {
-  const C = habit.crown, { flat, under, loose } = headsOf(habit), clumps = [];
+  const C = habit.crown, { flat, under, loose, ragged } = headsOf(habit), clumps = [];
   const all = heads.reduce((sum, h) => sum + h.r ** 1.7, 0);
   for (const [index, h] of heads.entries()) {
     const axis = axisAt(h.y), at = [axis[0] + h.x, h.y, axis[2] + h.z], wanted = Math.max(3, Math.round(C.clumps * h.r ** 1.7 / all)), own = [];
     let spacing = 1, misses = 0;
+    // (it reaches further where it had the light, and is notched where a neighbour stood in it)
+    const way = h.d > 0.5 ? Math.atan2(h.z, h.x) : h.spin, salt = 40 + index * 7.3 + h.r;
+    const torn = (a, up, side) => 1 + ragged * (0.26 * side * Math.cos(a - way) + 0.62 * vnoise3(Math.cos(a) * side * 1.35 + salt, up * 1.35, Math.sin(a) * side * 1.35, 57));
     for (let tries = 0; own.length < wanted && tries < wanted * 60; tries++) {
       const first = !own.length, stray = own.length >= wanted * (1 - loose);
       const up = first ? 1 - 0.1 * rng() : 1 - (1 + under) * rng() ** 0.85, side = Math.sqrt(Math.max(0, 1 - up * up)), a = own.length * GOLDEN_ANGLE + rng() * 2.2;
       const radius = Math.min(C.size[1], Math.max(C.size[0], h.r * (first ? 0.5 + 0.16 * rng() : 0.2 + 0.4 * rng() ** 1.4))) * (stray ? 0.7 : 1);
       const out = stray ? h.r * (0.98 + 0.24 * rng()) : Math.max(0, h.r - radius * 0.6);
-      const centre = [at[0] + Math.cos(a) * side * out, at[1] + up * out * flat, at[2] + Math.sin(a) * side * out];
-      if (own.some((c) => Math.hypot(centre[0] - c.centre[0], (centre[1] - c.centre[1]) / C.flat, centre[2] - c.centre[2]) < (radius + c.radius) * 0.6 * spacing)) {
+      const far = ragged ? out * torn(a, up, side) : out, centre = [at[0] + Math.cos(a) * side * far, at[1] + up * far * flat, at[2] + Math.sin(a) * side * far];
+      const apart = Math.min(Infinity, ...own.map((c) => Math.hypot(centre[0] - c.centre[0], (centre[1] - c.centre[1]) / C.flat, centre[2] - c.centre[2]) / (radius + c.radius)));
+      // (nor out of touch with the rest: the twig that carries it is too thin to be drawn, and it would hang in the air)
+      if (apart < 0.6 * spacing || (ragged && !first && apart > 1.12)) {
         if (++misses > 12) { spacing *= 0.92; misses = 0; }
         continue;
       }

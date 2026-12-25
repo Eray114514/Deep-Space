@@ -95,7 +95,7 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   let sorts = treeCountry(centre, coldAt(here.h / last, lat), wetAt(here.moist), ramp(0.3, 0.75, cover), here.river, here.h - sow.land.w, swamp, steps, bitcast<u32>(sow.slope.z));
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ 0xc2b2ae35u); let rank = randomLane(seed, 9u); if (rank >= sow.most) { continue; }
-    let grove = ((select(groves.x >> u32(lane & 31), groves.y >> u32(lane & 31), lane >= 32)) & 1u) == 1u; let crowd = select(0.0, cover, grove);
+    let grove = groveAt(groves.x, groves.y, u32(lane)); let crowd = crowdAt(groves.x, groves.y, u32(lane), u32(LANES), cover);
     if (randomLane(seed, 0u) >= select(open, closed, grove) * rooted * area * sow.density) { continue; }
     let t = roots[lane]; let soil = soilAt(t); let wades = soil.marsh > 0.5;
     if (select(select((soil.river < 0.5) || (soil.rel < 0.8), (soil.rel < 0.15), (soil.cover > 0.5)) || soil.h - sow.land.w < 0.45, soil.rel < ${f(-WADES[0])} || soil.h - sow.land.w < 0.3, wades)) { continue; }

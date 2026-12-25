@@ -52,7 +52,7 @@ export const SNAG = 'snag', SNAGS = 0.013;
 // outside one; the kinds of a storey with how common they are.
 export const STOREYS = [
   { share: [0.032, 0], kinds: { kapok: 1, hopea: 1 } },
-  { share: [0.808, 0.4], kinds: { fig: 1.5, tier: 0.8, lobed: 1 } },
+  { share: [0.808, 0.4], kinds: { fig: 1.5, tier: 0.35, lobed: 1.1 } },
   { share: [0.16, 0.6], kinds: { palm: 1, treefern: 0.7, bamboo: 0.35 } },
 ];
 // How far up each the canopy round it stands, as a share of its own height: an
