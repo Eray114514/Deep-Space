@@ -30,9 +30,13 @@ export function roostPose(age, stay, threat = null) {
   const travel = time*(1.15+4.82*ramp(0,2.1,time))*(arrive ? -1 : 1);
   const wings = max(ramp(0.01,0.6,arrive),ramp(-0.02,0.26,take));
   const settle = 1-ramp(0.01,0.39,time);
-  const preen = windowed(9.4,13.8,0.94,age%21)*settle;
-  const shake = windowed(15,16.3,0.35,age%21)*settle;
-  const yaw = (0.32*sin(age*0.71)+0.48*sin(1.38*age+0.63)+0.24*sin(0.28*age))*settle;
+  // Face the launch corridor before crouching. A sudden disturbance
+  // interrupts grooming from the current pose without snapping the neck.
+  const alert = threat===null ? 0 : ramp(0,0.32,age-threat);
+  const idle = settle*(1-ramp(-1.32,-0.38,age-stay))*(1-alert);
+  const preen = windowed(9.4,13.8,0.94,age%21)*idle;
+  const shake = windowed(15,16.3,0.35,age%21)*idle;
+  const yaw = (0.32*sin(age*0.71)+0.48*sin(1.38*age+0.63)+0.24*sin(0.28*age))*idle;
   const ready = windowed(-0.44,0.3,0.27,take);
   return {
     left: left.z, right: right.z, rise,

@@ -25,6 +25,16 @@ for (let s=0; s<2; s++) {
   }
   close(stepAt(7,s).z,6);
 }
+// During a long stay the second bout of grooming can overlap launch.
+assert.ok(roostPose(31.8,34).yaw>1.8);
+for (const stay of [34,36.75,52.5]) {
+  const poised = roostPose(stay-.1,stay);
+  close(poised.yaw,0);
+  assert.ok(Math.abs(poised.pitch)<.09);
+}
+const startled = roostPose(11,39,11);
+close(startled.yaw,roostPose(11,39).yaw);
+close(roostPose(11.34,39,11).yaw,0);
 // Landing pad with crossfall and a small rise between the first and last
 // step. Verify the foot offsets submitted to the shader, including stance.
 for (const kind of [0,3,4]) {
