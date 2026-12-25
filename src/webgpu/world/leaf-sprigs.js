@@ -265,14 +265,15 @@ export class LeafSprigs {
   }
 
   /**
-   * The same for its blades. To draw their maps takes some seconds: it is begun
-   * when the first flake of a kind is in reach, and is done when the eye gets near.
+   * The same for its blades. To draw their maps takes some seconds, and more
+   * while a landscape is being built: it is begun as soon as a plant of the
+   * kind is in reach, and is done when the eye gets near.
    */
   fineReady(world, plant) {
     if (plant.fine.ready) return true;
-    if (!plant.even.ready || !plant.levels) return false;
+    if (!plant.levels) return false;
     loadLeafMaps(plant.form);
-    return leafMaps(plant.form).ready && Boolean(plant.levels & (2 << FINE) - 1) && this.ready(world, plant, plant.fine);
+    return plant.even.ready && leafMaps(plant.form).ready && Boolean(plant.levels & (2 << FINE) - 1) && this.ready(world, plant, plant.fine);
   }
 
   /** Choose the leaves of one view and put their draws at the head of the list. */
@@ -291,9 +292,9 @@ export class LeafSprigs {
       if (!shadow) {
         this.follow(encoder, plant);
         const ready = plant.even.ready || (plant.levels > 0 && this.ready(world, plant, plant.even));
-        // (until its blades can be drawn flakes stand for them; but a plant that has none out yet, and whose blades
-        // are wanted now, stays in cards till then: at arm's length a flake is a shard of green glass)
-        const finest = this.fineReady(world, plant) ? 0 : FINE, waits = finest === FINE && !plant.out && Boolean(plant.levels & (1 << FINE) - 1);
+        // (until its blades can be drawn flakes stand for them, which have their colour and their light; but a shrub that
+        // has none out yet, with the eye in it, stays in cards till then: against the lens a flake is a shard of green glass)
+        const finest = this.fineReady(world, plant) ? 0 : FINE, waits = finest === FINE && !plant.out && !plant.tree && Boolean(plant.levels & 1);
         if (finest !== plant.finest) plant.seen?.close.fill(LEAF_PLANTS);
         plant.finest = finest;
         plant.reach = (plant.tree ? leafSprigs.reach.tree : leafSprigs.reach[sprigs.kind]) * this.lens;

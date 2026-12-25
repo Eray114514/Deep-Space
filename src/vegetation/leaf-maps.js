@@ -1,15 +1,17 @@
 // The blades of the real leaves (procgen/leaf-form.js draws them): six leaves of
 // a kind in two texture arrays, one for relief, translucency and outline, one
 // for colour and roughness. A kind is drawn when the first plant that bears it
-// comes near, a few seconds' work for two threads; until then, and wherever it
-// cannot be done, cards stay cards. A third thread grows the sprigs they are on.
+// comes near, a few seconds' work for a handful of threads; until then flakes
+// stand for them, and wherever it cannot be done they stay. One more thread
+// grows the sprigs they are on.
 import * as THREE from 'three';
 import { LEAF_PX, LEAF_SHAPES } from './procgen/leaf-form.js';
 
-const THREADS = 2;
+const THREADS = Math.min(5, Math.max(2, Math.floor((globalThis.navigator?.hardwareConcurrency || 4) / 4)));
 const kinds = new Map();
 const NONE = { relief: null, tint: null, ready: false };
-let threads = null, asked = 0, gardener = null;
+const waiting = [];
+let threads = null, gardener = null;
 const sprigs = new Map();
 
 /** The mesh of one sprig (packSprig in procgen/leaf-sprig.js), or nothing until a thread has grown it. */
@@ -43,7 +45,15 @@ function layers(data, name) {
   return texture;
 }
 
-function take({ data: { kind, individual, relief, tint, error } }) {
+// (the next leaf goes to whichever thread is free, not to each in turn)
+function give(thread) {
+  const next = waiting.shift();
+  if (next) thread.postMessage(next);
+  thread.idle = !next;
+}
+
+function take({ target, data: { kind, individual, relief, tint, error } }) {
+  give(target);
   const maps = kinds.get(kind);
   if (error || !maps) { console.warn('Leaves stay pictures:', error); return; }
   const one = LEAF_PX * LEAF_PX * 4;
@@ -65,6 +75,7 @@ export function loadLeafMaps(kind) {
   const bytes = LEAF_PX * LEAF_PX * 4 * LEAF_SHAPES;
   kinds.set(kind, { ...NONE, drawn: { relief: new Uint8Array(bytes), tint: new Uint8Array(bytes), left: LEAF_SHAPES } });
   if (typeof Worker === 'undefined') return;
-  threads ??= Array.from({ length: THREADS }, () => start(take));
-  for (let individual = 0; individual < LEAF_SHAPES; individual++) threads[asked++ % THREADS].postMessage({ kind, individual });
+  threads ??= Array.from({ length: THREADS }, () => Object.assign(start(take), { idle: true }));
+  for (let individual = 0; individual < LEAF_SHAPES; individual++) waiting.push({ kind, individual });
+  for (const thread of threads) if (thread.idle) give(thread);
 }
