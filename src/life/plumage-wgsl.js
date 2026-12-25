@@ -49,7 +49,7 @@ fn swivel(p: vec2f, a: f32) -> vec2f {
     let primary = select(0.0,1.0,tag==11.0);
     let outer = primary*detail.y*detail.y*detail.w/9.0;
     let sweep = -recovery*(0.164*wrist+0.50*smoothstep(0.41,0.65,extent));
-    let finger = (0.007*drive-0.013*recovery+0.011*cos(phase))*(detail.w-5.0)*primary*detail.y*detail.y;
+    let finger = (0.007*drive-0.011*recovery+0.013*cos(phase))*(detail.w-5.0)*primary*detail.y*detail.y;
     let swept = swivel(vec2f(extent-0.39,p.z-0.102),sweep+finger+beat*(0.105-0.465*cos(phase))*wrist);
     var span = swept.x+0.39;
     p.z = swept.y+0.102-0.039*recovery*smoothstep(0.06,0.24,extent)*(1.0-wrist);
@@ -151,12 +151,12 @@ fn softGrain(v: vec2f) -> f32 {
       color += vec3f(0.54,0.49,0.42)*rachis*(1.0-0.78*uv.y);
       color *= 0.84+0.106*edge+0.26*fine*close;
       color += vec3f(0.048,0.042,0.037)*(1.0-smoothstep(0.52,0.92,uv.y))*select(0.35,1.0,tag==11.0);
-      color *= select(0.82,0.51,reverse);
+      color *= select(1.03,0.62,reverse);
       transmit = 0.085+rim*0.25;
     } else {
       color *= 1.0+0.07*rachis;
       if (tag>=12.0 && tag<=15.0) {
-        color *= 0.75+0.24*smoothstep(0.52,0.94,uv.y)+0.147*rim+(0.21*rag+0.13*plume)*close;
+        color *= 0.86+0.24*smoothstep(0.52,0.94,uv.y)+0.147*rim+(0.21*rag+0.13*plume)*close;
       }
       transmit = 0.11+0.21*rim;
     }
@@ -178,7 +178,7 @@ fn softGrain(v: vec2f) -> f32 {
       let dark = vec3f(0.015,0.013,0.014);
       let crown = 0.334+0.77*(0.041-h)+lateral*0.096;
       let first = (1.0-smoothstep(0.0043,0.0068+0.004*smoothstep(0.012,0.029,h),abs(z-crown)))*smoothstep(0.012,0.016,h);
-      let second = (1.0-smoothstep(0.0016,0.006+0.004*smoothstep(0.001,0.022,h),abs(z-0.316+0.81*(h-0.021))))*smoothstep(0.0,0.005,h);
+      let second = (1.0-smoothstep(0.0016,0.006+0.004*smoothstep(0.001,0.022,h),abs(z-0.317+0.93*(h-0.021))))*smoothstep(0.001,0.007,h+0.37*(z-0.329));
       let nape = smoothstep(0.008,0.011,h+0.065*(0.315-z))*(1.0-smoothstep(0.299,0.314,z));
       let chin = (1.0-smoothstep(-0.024,-0.016,h+0.052*(0.28-z)))*(1.0-smoothstep(0.306,0.343,z));
       let black = max(max(first,second),max(chin,nape)*smoothstep(0.137,0.182,z));
@@ -199,11 +199,14 @@ fn softGrain(v: vec2f) -> f32 {
       let vent = (1.0-smoothstep(-0.145,-0.086,z))*smoothstep(-0.181,-0.163,z);
       color *= 1.0-0.59*vent*smoothstep(0.038,0.051,lateral);
     }
-    color *= 1.0+close*(0.19*rag+0.27*plume+0.037*sin(p.y*2400.0+4.0*sin(p.z*293.0)));
+    color *= 1.0+close*(0.16*rag+0.24*plume+0.028*sin(p.y*2400.0+4.0*sin(p.z*293.0)));
   }
   if (tag==4.0) {
     let seam = smoothstep(0.031,0.045,p.y);
-    color *= 0.74+0.19*uv.y+0.19*seam+(0.13*rag+0.067*plume)*close;
+    let ridges = softGrain(vec2f(240.0*p.z,1550.0*(p.y+p.z*0.069))+rag*0.42);
+    color *= 0.72+0.19*uv.y+0.19*seam+(0.19*rag+0.067*plume+0.27*(ridges-0.5))*close;
+    let heel = smoothstep(0.0,0.014,0.409-p.z)*smoothstep(0.17,0.39,abs(uv.x-0.5));
+    color *= vec3f(1.0,0.98-0.24*heel,0.93-0.39*heel);
     let rim = exp(-abs(p.y-0.044+0.094*(p.z-0.423))*1200.0);
     color += vec3f(0.19,0.117,0.02)*rim;
     let nail = smoothstep(0.895,0.93,uv.y+0.063*abs(uv.x-0.5)+0.011*rag);
@@ -241,10 +244,10 @@ fn softGrain(v: vec2f) -> f32 {
     let edge = select(softness,0.016+0.057*fringe,vane);
     through += vec3f(1.0,0.83,0.64)*edge*sun.color*shade*scatter*(0.21+0.79*saturate(-facing));
     let h = saturate(dot(normal,normalize(view+sun.direction)));
-    specular += shade*sun.color*select(select(0.007*pow(h,14.0),0.066*pow(h,34.0),tag==4.0),0.78*pow(h,180.0),eye);
+    specular += shade*sun.color*select(select(0.007*pow(h,14.0),0.066*pow(h,34.0),tag==4.0),0.49*pow(h,360.0),eye);
   }
   if (eye) {
-    specular += vec3f(0.35)*exp(-187.0*dot(normal.xy-vec2f(0.3,0.35),normal.xy-vec2f(0.3,0.35))) +
+    specular += vec3f(0.23)*exp(-533.0*dot(normal.xy-vec2f(-0.2,0.27),normal.xy-vec2f(-0.2,0.27))) +
       vec3f(0.011,0.015,0.022)*smoothstep(0.16,0.52,normal.y);
   }
   let axilla = (1.0-smoothstep(0.02,0.143,length(vec2f(abs(p.x)-0.073,p.z-0.023))))*
