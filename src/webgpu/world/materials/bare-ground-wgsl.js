@@ -168,11 +168,11 @@ fn lumps(s: Spot, key: i32) -> vec3f {
 // sun is the way to the star along du and dv, as long as the shadow of a
 // thing one high. In xy how a stone slopes, in z that there is one and how pale,
 // in w how much light its neighbours let by.
-fn pebbles(s: Spot, key: i32, share: f32, sun: vec2f) -> vec4f {
+fn pebbles(s: Spot, key: i32, share: f32, large: f32, sun: vec2f) -> vec4f {
   let long = length(sun); let way = sun / max(long, 1e-4); var out = vec4f(0.0, 0.0, 0.0, 1.0);
   for (var i = 0; i < 9; i++) {
     let at = vec2i(i % 3 - 1, i / 3 - 1); let h = bareHash(s.cell + at, key); if (h.x > share) { continue; }
-    let own = fract(h.x * 113.0); let size = 0.035 + 0.16 * h.w * h.w * h.w * h.w; let e = s.at - vec2f(at) - 0.25 - 0.5 * h.yz;
+    let own = fract(h.x * 113.0); let size = (0.035 + 0.16 * h.w * h.w * h.w * h.w) * large; let e = s.at - vec2f(at) - 0.25 - 0.5 * h.yz;
     let turn = own * 6.2831853; let c = vec2f(cos(turn), sin(turn)); let o = vec2f(dot(e, c), dot(e, vec2f(-c.y, c.x)) * (1.15 + 0.7 * fract(own * 7.0))) / size;
     // cornered, not round
     let r = max(length(o), 0.80 * (abs(o.x) + abs(o.y)) * (0.8 + 0.3 * fract(own * 31.0))); let tall = 0.45 + 0.45 * fract(own * 17.0);
@@ -443,6 +443,8 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
   }
   var spared = 1.0;
   if (VOID && ground.weight > 0.0 && rock < 0.95) {
+    // (a pixel is long and narrow on ground seen aslant: by its length alone the dust went smooth a few steps off)
+    let spans = max(sqrt(length(px) * length(py)), 0.5 * footprint);
     let old = (1.0 - rock) * ground.weight; let star = starWay(vLocalPos); let sun = vec2f(dot(star, ground.du), dot(star, ground.dv)) / max(dot(up, star), 0.03);
     // ground turned over lately lies in paler patches among the darker, from a stone's throw down to a stride
     if (footprint < 9.0) {
@@ -452,21 +454,21 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     // no wind has smoothed it: it is lumpy at every size, and the more the smaller
     let stirred = 0.55 + 0.9 * smoothstep(0.25, 0.75, 0.6 * grain(spot(ground, vec2i(1), vec2f(9.1, 2.3)), key + 98).x + 0.4 * grain(spot(ground, vec2i(-1), vec2f(0.0)), key + 99).x);
     for (var k = -6; k < 5; k++) {
-      let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.16, 0.50, footprint / cell); if (seen <= 0.0) { continue; }
+      let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.16, 0.50, spans / cell); if (seen <= 0.0) { continue; }
       let p = lumps(spot(ground, vec2i(k), vec2f(0.37, 0.71) * f32(k * k + 3)), key + 110 + k); let much = mix(0.020, 0.115, 1.0 - smoothstep(-6.0, -0.5, f32(k))) * mix(1.0, stirred, step(f32(k), 0.0));
       // what stands up is clods, what lies low has filled with the finest
       let up_ = smoothstep(-0.25, 0.35, p.x); loose -= (ground.du * p.y + ground.dv * p.z) * (much * (0.45 + 0.75 * up_) * seen * old); base *= 1.0 + 0.09 * p.x * seen * old;
     }
     for (var k = -4; k < 0; k += 2) {
-      let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.10, 0.30, footprint / cell); if (seen <= 0.0) { continue; }
+      let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.10, 0.30, spans / cell); if (seen <= 0.0) { continue; }
       let p = dimples(ground, spot(ground, vec2i(k), vec2f(0.0)), key + 84 + k, 0.55); let kept = 0.3 + 1.1 * smoothstep(0.3, 0.7, grain(spot(ground, vec2i(k + 3), vec2f(0.0)), key + 88 + k).x);
       loose += p.xyz * (seen * old * kept * 0.24); open -= p.w * seen * old * kept * 0.16;
     }
     // stones a stride, a hand and a finger apart, thick where something struck and few between
     let strewn = smoothstep(0.42, 0.78, 0.45 * tone.y + 0.6 * grain(spot(ground, vec2i(4), vec2f(0.0)), key + 48).x + 0.4 * grain(spot(ground, vec2i(1), vec2f(0.0)), key + 49).x);
     for (var k = -4; k < 1; k += 2) {
-      let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.025, 0.085, footprint / cell); if (seen <= 0.0) { continue; }
-      let p = pebbles(spot(ground, vec2i(k), vec2f(1.7, 4.3) * f32(k + 5)), key + 92 + k, mix(select(0.24, 0.10, k == 0), select(0.72, 0.50, k == 0), strewn), sun); let stone = min(p.z * 1.6, 1.0) * seen * old;
+      let cell = texel * exp2(f32(k)); let seen = 1.0 - smoothstep(0.025, 0.085, spans / (cell * select(1.0, 0.45, k == 0))); if (seen <= 0.0) { continue; }
+      let p = pebbles(spot(ground, vec2i(k), vec2f(1.7, 4.3) * f32(k + 5)), key + 92 + k, mix(select(0.24, 0.10, k == 0), select(0.72, 0.50, k == 0), strewn), select(1.0, 0.36, k == 0), sun); let stone = min(p.z * 1.6, 1.0) * seen * old;
       loose = mix(loose, loose * 0.7 - (ground.du * p.x + ground.dv * p.y), stone); base *= mix(1.0, 0.86 + 0.42 * p.z, stone); spared *= mix(1.0, p.w, seen * old * (1.0 - stone));
     }
   }
