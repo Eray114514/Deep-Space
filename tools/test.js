@@ -43,15 +43,6 @@ const { Ship, landingDescentProgress, SHIP_LANDING_PROFILE } = await import('../
 const { PULSE_TIMING, pulseChannels, pulseChargeFromHold, pulseChargeScaling, pulseDisplacement, warpApproachRemaining, warpChannels,
   warpDepartureTravel, warpPlan } = await import('../src/transit.js');
 const { cockpitShakeAmplitude, solveHullQuaternion } = await import('../src/ship-view.js');
-const { DEFAULT_POWER, powerEffectsFor } = await import('../src/ship-hud.js');
-
-const defaultPowerEffects = powerEffectsFor(DEFAULT_POWER);
-for (const system of ['weapon', 'navigation', 'thermal', 'gravity', 'shield']) {
-  if (defaultPowerEffects[system] !== 1) {
-    throw new Error(`Default HUD power changed established ${system} feel`);
-  }
-}
-
 const vacuumCockpitShake = cockpitShakeAmplitude(1, 0);
 const atmosphericCockpitShake = cockpitShakeAmplitude(1, 1);
 if (vacuumCockpitShake >= atmosphericCockpitShake * 0.06

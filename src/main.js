@@ -87,6 +87,7 @@ import { voyageChannels } from './voyage-wake.js';
 import { createVoyageStars } from './voyage-stars.js';
 import { createVoyageVeil } from './voyage-veil.js';
 import { Navigator, etaText } from './voyage-nav.js';
+import { coursePlace, distanceText, groundPlace, landingPlace, systemPlace, voyagePlace, worldPlace } from './hud-readings.js';
 import { keyText } from './key-glyphs.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
@@ -1486,9 +1487,6 @@ const transitHullAmbient = new THREE.HemisphereLight(0x5f86ff, 0x1a2a66, 0);
 transitHullAmbient.layers.set(SHIP_FOREGROUND_LAYER);
 scene.add(transitHullAmbient);
 let weaponCooldown = 0;
-let flightPower = {
-  weapon: 1, navigation: 1, thermal: 1, gravity: 1, shield: 1, warp: 0,
-};
 let weaponVisual = 0;
 let activeBolts = 0;
 let starMap = null;
@@ -2205,7 +2203,7 @@ const voyageNav = new Navigator({
   cue: kind => audio.cue(kind),
   release: releaseFarCourse,
   arrived(goal) {
-    if (!goal.star) return void ui.setHint(`已抵达 · ${goal.label}`, false);
+    if (!goal.star) return void ui.setHint(captionsSpeak() && !goal.destination ? spaceControlHint() : `已抵达 · ${goal.label}`, false);
     const { system } = universe, body = system.bodyById.get(goal.bodyId);
     ui.showArrival(body?.name || system.name, system.name, '远航抵达');
     // The rest of the way to one place on it is a flight of its own.
@@ -2333,7 +2331,7 @@ function triggerPulse({ hold = false } = {}) {
     charging: hold, holdTime: 0, charge: 0, power: 1,
   };
   pulseActive = true;
-  pulseRechargeDelay = DEV_INFINITE_PULSE ? 0 : 1.4 / Math.max(.1, flightPower.thermal);
+  pulseRechargeDelay = DEV_INFINITE_PULSE ? 0 : 1.4;
   audio.pulseCharge?.(0);
   if (!hold) releasePulseCharge();
   return !!pulseBurst;
@@ -2390,7 +2388,7 @@ function releasePulseCharge() {
     pulseRechargeDelay = 0;
   } else {
     pulseFuel = Math.max(0, pulseFuel - PULSE_FUEL_COST * scaling.fuel);
-    pulseRechargeDelay = 1.4 / Math.max(.1, flightPower.thermal);
+    pulseRechargeDelay = 1.4;
   }
   audio.pulseCharge?.(-1);
   audio.cue('pulse', { power: scaling.power });
@@ -4157,7 +4155,7 @@ function wireUniverse(u) {
   vegetationDisturbance.configurePersistence({
     storageKey: `deep-space:${GALAXY_ID}:${SEED}:landing-scars-v1`,
   });
-  u.onSystemChange = (sys) => ui.setSystem(sys.name, sys._specs.length, SEED, sys.catalogId, WORLD_LAB);
+  u.onSystemChange = (sys) => ui.setSystem(sys.name);
   u.onBeforeSystemDispose = (sys) => {
     if ((walkCtl.planet && sys.planets.includes(walkCtl.planet))
       || (ship.parkedPlanet && sys.planets.includes(ship.parkedPlanet))) return false; // not under our feet
@@ -4209,6 +4207,7 @@ function setState(s, keepView = false) {
   if (s !== prevState && (s === 'landed' || (s === 'walk' && prevState === 'skydive')
     || (s === 'space' && (prevState === 'takeoff' || prevState === 'warp')))) scheduleAutosave(s);
   if (s !== prevState) terrainFollow.reset();
+  if (prevState === 'takeoff') groundWordsAfter = performance.now() + 8000;
   const rampCrossing = (s === 'shipwalk' && (prevState === 'walk' || prevState === 'hangar'))
     || ((s === 'walk' || s === 'hangar') && prevState === 'shipwalk');
   if (!rampCrossing && (s === 'warp' || s === 'flyto' || s === 'boarding'
@@ -4312,13 +4311,13 @@ function setCourse(goal, depart = false) {
   if (!voyageNav.lock(goal)) return;
   focusPlanet = spaceCtl.focus = body || port?.planet || null;
   if (depart) voyageNav.engage();
-  else ui.setHint(`航标已锁定 · ${goal.label}　${touchHints ? '点按<b>出发</b>' : '<b>G</b> 出发'}`, false);
+  else ui.setHint(captionsSpeak() ? spaceControlHint() : `航标已锁定 · ${goal.label}　${touchHints ? '点按<b>出发</b>' : '<b>G</b> 出发'}`, false);
 }
 
 // The same for another star. Its system is built from now on, also under way.
 function setFarCourse(star, bodyId = null, destination = null, depart = false) {
   const target = routeArrival(star, bodyId), spec = generateSystemSpec(SEED, star);
-  const goal = { star, bodyId, destination, from: universe.system,
+  const goal = { star, spec, bodyId, destination, from: universe.system,
     route: { star, bodyId, target }, label: bodyId && target.bodyName ? `${target.bodyName} · ${spec.name}` : spec.name,
     // Everything the new sky and the first look at the destination need.
     ready: () => goal.far === universe.system || goal.overdue || (!bodyId || goal.far.bodyById.has(bodyId))
@@ -4333,7 +4332,7 @@ function setFarCourse(star, bodyId = null, destination = null, depart = false) {
   if (!voyageNav.lock(goal)) return;
   focusPlanet = spaceCtl.focus = null;
   if (depart) voyageNav.engage();
-  else ui.setHint(`航标已锁定 · ${goal.label}　${touchHints ? '点按<b>出发</b>' : '<b>G</b> 出发'}`, false);
+  else ui.setHint(captionsSpeak() ? spaceControlHint() : `航标已锁定 · ${goal.label}　${touchHints ? '点按<b>出发</b>' : '<b>G</b> 出发'}`, false);
 }
 
 function releaseFarCourse(goal) {
@@ -4603,6 +4602,8 @@ let _landingProbeAt = -1;
 let _landingProbeBody = null;
 let _landingProbeLandable = true;
 let _landingProbeAfloat = false;
+let _landingProbePad = null;
+let groundWordsAfter = 0;   // just off the ground nobody asks about the ground
 const _landingProbePos = new THREE.Vector3(Infinity, Infinity, Infinity);
 
 function evaluateFlightLanding(planet, find = findLandingSite) {
@@ -4649,7 +4650,7 @@ shipView.pickParkedView = (from) => {
 
 function probeCanTripodLand(planet) {
   const now = performance.now();
-  if (_landingProbeBody !== planet || _landingProbeAt < 0) _landingProbe = null;
+  if (_landingProbeBody !== planet || _landingProbeAt < 0) _landingProbe = _landingProbePad = null;
   if (!_landingProbe) {
     if (_landingProbeBody === planet
       && now - _landingProbeAt < 180
@@ -4669,6 +4670,7 @@ function probeCanTripodLand(planet) {
     _landingProbe = null;
     _landingProbeLandable = Boolean(res?.landable);
     _landingProbeAfloat = Boolean(res?.landable && res.afloat);
+    _landingProbePad = res?.landable ? res : null;
   }
   return _landingProbeLandable;
 }
@@ -5426,13 +5428,6 @@ function routeArrival(star, bodyId = null, forwardHint = null) {
     bodyName: body?.name || null,
     bodyRadius: body?.type === 'blackHole' ? body.accretionRadius : body?.radius || null,
   };
-}
-
-function formatRouteDistance(distance) {
-  if (distance >= 1e9) return `${(distance / 1e9).toFixed(2)} Gm`;
-  if (distance >= 1e6) return `${(distance / 1e6).toFixed(1)} Mm`;
-  if (distance >= 1e3) return `${(distance / 1e3).toFixed(1)} km`;
-  return `${Math.round(distance)} m`;
 }
 
 function setPendingRoute(star, bodyId = null, destination = null) {
@@ -6709,12 +6704,94 @@ function updateDestinationMarker() {
   ui.setDestinationMarker({
     show: true,
     name: pendingRoute?.label || goal.label,
-    distance: formatRouteDistance(Math.max(0, distance - (pendingRoute ? 0 : target.R || 0)))
-      + (pendingRoute ? '' : voyage?.flying ? ' · ' + etaText(voyage.remaining) : voyage || touchHints ? '' : ' · ' + keyText('KeyG') + ' 出发'),
+    distance: distanceText(distance - (pendingRoute ? 0 : target.R || 0))
+      + (pendingRoute || captionsSpeak() ? '' : voyage?.flying ? ' · ' + etaText(voyage.remaining) : voyage || touchHints ? '' : ' · ' + keyText('KeyG') + ' 出发'),
     x: (nx * 0.5 + 0.5) * window.innerWidth,
     y: (-ny * 0.5 + 0.5) * window.innerHeight,
     behind,
   });
+}
+
+// ---- the words in the two lower corners: here, and where to -------------------
+const captionDir = new THREE.Vector3(), captionBow = new THREE.Vector3(), captionQuat = new THREE.Quaternion();
+const eta = { goal: null, at: 0, from: new THREE.Vector3(), seconds: null };
+const ground = { pad: undefined, body: null, from: new THREE.Vector3(), words: null };
+let captionBody = null, captionLow = false;
+const captionsSpeak = () => ui.shipHud.captions.live && !touchHints;
+
+// Planning a voyage takes a few milliseconds and the answer hardly changes.
+function secondsTo(goal, distance) {
+  const now = performance.now();
+  // Without an answer (another star's system still being built) ask again soon.
+  if (eta.goal !== goal || (eta.seconds ? now - eta.at > 5000 && eta.from.distanceTo(nav.pos) > distance * .03 : now - eta.at > 2000)) {
+    eta.goal = goal;
+    eta.at = now;
+    eta.from.copy(nav.pos);
+    eta.seconds = voyageNav.estimate();
+  }
+  return eta.seconds;
+}
+
+function groundWords(weather) {
+  const pad = _landingProbePad;
+  if (ground.body !== nearest || ground.pad !== pad || !pad && ground.from.distanceTo(nav.pos) > 4) {
+    ground.body = nearest;
+    ground.pad = pad;
+    ground.from.copy(nav.pos);
+    captionQuat.copy(nearest.frameOrientation).invert().multiply(nav.quat);
+    ground.words = landingPlace(nearest, { pad, weather, key: !touchHints,
+      below: nearest.worldPositionToLocal(nav.pos, captionDir), ahead: captionBow.set(0, 0, -1).applyQuaternion(captionQuat) });
+  }
+  return ground.words;
+}
+
+// The world that fills the view, not the nearest one: a small moon passing by
+// a planet's orbit is closer than the planet. In at four radii, out at five.
+function bodyHere() {
+  let best = null, least = 4;
+  for (const body of universe.system.planets) {
+    const radii = (nav.pos.distanceTo(body.posUniv) / body.R - 1) * (body === captionBody ? .8 : 1);
+    if (radii < least) { best = body; least = radii; }
+  }
+  return best;
+}
+
+function hereWords() {
+  const body = captionBody = bodyHere();
+  if (!body) return systemPlace(universe.system, nav.pos);
+  const local = body.worldPositionToLocal(nav.pos, captionDir), radius = local.length(), near = body === nearest;
+  const at = { direction: local.divideScalar(radius), hours: localSolarTimeAt(body, nav.pos), weather: near ? activeWeather : null,
+    home: body.isMoon ? body.parentPlanet?.name : universe.system.name };
+  if (near && !body.isGasGiant && nearestAlt < 12000) {
+    at.height = body.height(captionDir, body.fullMaxFreq);
+    const clear = radius - body.R - Math.max(at.height, body.hasLiquid ? body.seaLevel : -Infinity);
+    captionLow = clear < (captionLow ? 4200 : 3000);
+  } else captionLow = false;
+  return captionLow && groundPlace(body, at) || worldPlace(body, at);
+}
+
+function updateCaptions(dt, overGround) {
+  const outside = ['space', 'landed', 'takeoff'].includes(state) && !shipView.isCockpit() && !departure && !riftRoute && !pendingRoute
+    && !document.body.classList.contains('station-orbit');
+  if (!ui.shipHud.captions.due(dt, outside)) return;
+  const key = !touchHints, { voyage } = spaceCtl, { goal } = voyageNav, flying = state === 'space';
+  // As far as the marker says; between two systems there is only the drive's own count.
+  const far = to => {
+    const mark = to.body || to.hole || to.port || farTarget(to);
+    return nav.pos.distanceTo(mark.posUniv) - (mark.R || 0);
+  };
+  let course = null;
+  if (flying && goal && !voyage) {
+    const distance = far(goal);
+    course = coursePlace(goal, { distance, seconds: secondsTo(goal, distance), key });
+  }
+  // Bright behind the corners by day in the air, and over the lit side of a world.
+  const over = nearest ? 1 - smoothstep(.5, 3, nearestAlt / nearest.R) : 0;
+  ui.shipHud.captions.update({
+    place: hereWords(), course,
+    voyage: flying && voyage?.plan ? voyagePlace(voyage, { distance: voyage.between ? voyage.distance : far(voyage.goal), key }) : null,
+    ground: flying && overGround && performance.now() > groundWordsAfter ? groundWords(activeWeather) : null,
+  }, envDay * Math.max(envInAtmo, .7 * over));
 }
 
 function finishRiftCrossing() {
@@ -7009,7 +7086,6 @@ function adoptPreparedSystem(system, reveal = null) {
 // flight. Players go there by voyage, see setFarCourse.
 function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArrival = null, resumeSave = null) {
   if (state !== 'space') return;
-  ui.beginWarpPower();
   cancelPulseBurst();
   setState('warp');
   universe.galacticSky?.prepare(star);
@@ -7208,7 +7284,6 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
         }
       }, 4200);
     }
-    ui.endWarpPower();
     ui.showArrival(arrivalDisplayName, universe.system.name, '跃迁抵达');
     // Wait until the warp tween has released its camera and timeline.
     if (resumeSave) queueMicrotask(() => resumeBody(resumeSave));
@@ -7233,7 +7308,6 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
 // cinematic UI, lens and an open fold.
 function abortTransits() {
   resetTransitState();
-  ui.endWarpPower(true);
   ui.endTravel();
   camera.fov = BASE_FOV + shipView.fovOffset();
   camera.updateProjectionMatrix();
@@ -7284,7 +7358,6 @@ function newUniverse(seed) {
   tweens.length = 0;
   clearPendingRoute(false);
   ui.endTravel();
-  ui.endWarpPower(true);
   riftPortalAmbient.visible = false;
   disposeRiftPreview();
   riftRoute = null;
@@ -7593,7 +7666,7 @@ function spawn(hero = false) {
   // The ship waits off-screen during the start page; startHeroPullBack slides
   // it into formation as the camera pulls back.
   if (hero) ship.introOffset?.set(110, -62, 48);
-  ui.setSystem(sys.name, sys._specs?.length || sys.planets.length, SEED, sys.catalogId, WORLD_LAB);
+  ui.setSystem(sys.name);
   setState('space');
 }
 
@@ -8671,9 +8744,6 @@ function updateFrame(rafTs) {
 
   // controls / state integration — skipped while paused so player input and
   // any dt-driven drift stay disconnected from the frozen simulation.
-  flightPower = ui.getPowerEffects();
-  spaceCtl.gravityPower = flightPower.gravity;
-  spaceCtl.navigationPower = flightPower.navigation;
   let boardedViaRamp = false;
   if (!shot && !paused && !arrival && state === 'space') {
     const atmosphereFactor = nearest?.atmoMesh
@@ -8897,7 +8967,7 @@ function updateFrame(rafTs) {
   } else if (!paused && departure && state==='takeoff') {
     const docking=departure.returning;
     const touched=departure.touched;
-    const released=docking ? departure.dock(dt) : departure.advance(dt,keys,flightPower.gravity);
+    const released=docking ? departure.dock(dt) : departure.advance(dt,keys);
     if (docking && departure.touched && !touched) { audio.cue('touchdown'); audio.cue('gear-load'); }
     scriptedFlightSpd=departure.speed;
     takeoffEngineBoost=docking ? 0 : THREE.MathUtils.smoothstep(departure.elapsed,5.6,7.8)*(.12+.46*departure.speed/95);
@@ -8994,16 +9064,16 @@ function updateFrame(rafTs) {
   } else if (!pulseActive) {
     pulseRechargeDelay = Math.max(0, pulseRechargeDelay - dt);
     if (pulseRechargeDelay <= 0 && pulseFuel < PULSE_FUEL_MAX) {
-      pulseFuel = Math.min(PULSE_FUEL_MAX, pulseFuel + dt * 7.0 * flightPower.thermal);
+      pulseFuel = Math.min(PULSE_FUEL_MAX, pulseFuel + dt * 7.0);
     }
   }
 
   const weaponTrigger = state === 'space' && (spaceCtl.firing || spaceCtl.firePressed);
   weaponCooldown -= dt;
-  if (weaponTrigger && weaponCooldown <= 0 && flightPower.weapon > 0) {
-    weapons.fire(nav, spaceCtl.speedScale, ship, flightPower.weapon);
+  if (weaponTrigger && weaponCooldown <= 0) {
+    weapons.fire(nav, spaceCtl.speedScale, ship);
     audio.cue('fire');
-    weaponCooldown = 0.13 / flightPower.weapon;
+    weaponCooldown = 0.13;
   } else if (!weaponTrigger) {
     weaponCooldown = Math.min(weaponCooldown, 0);
   }
@@ -9285,7 +9355,8 @@ function updateFrame(rafTs) {
     ? dockGuidance(framePort,nav,shipView) : null;
   const retryBerth = berth !== null && framePort.retryBerth;
   const berthAction = retryBerth ? '重新加载泊位' : berth === '' ? '进港着陆' : '';
-  ui.showLand(!paused && (inLowLandBand || (berthAction && touchHints)),
+  if (!paused) updateCaptions(dt, inLowLandBand);
+  ui.showLand(!paused && (inLowLandBand && !captionsSpeak() || (berthAction && touchHints)),
     berthAction ? framePort.bay.id+'  ·  '+berthAction : landPromptCode);
 
   if (state === 'walk') {
@@ -10112,11 +10183,7 @@ function updateFrame(rafTs) {
     pulseFuelMax: PULSE_FUEL_MAX,
     pulseInfinite: DEV_INFINITE_PULSE,
     pulseRecharging: !pulseActive && pulseRechargeDelay <= 0 && pulseFuel < PULSE_FUEL_MAX - 0.005,
-    shield: 100 * flightPower.shield,
-    gun: 100 * flightPower.weapon,
   });
-  const localHours = nearest ? localSolarTimeAt(nearest, nav.pos) : null;
-  ui.setCosmicTime(celestialClock.hours, localHours, celestialClock.scale);
   _v.set(0, 0, -1).applyQuaternion(nav.quat);
   const headingDeg = Math.atan2(_v.x, -_v.z) * 180 / Math.PI;
   ui.setHeading(headingDeg);
@@ -10128,9 +10195,7 @@ function updateFrame(rafTs) {
     t.speed = ship.parkedLocal && !ship.landingPose ? 0 : spd;
     t.alt = telemetryAltitude;
     t.heading = (Math.atan2(_shipFwd.x, -_shipFwd.z) * 180 / Math.PI + 360) % 360;
-    t.shield = flightPower.shield;
-    t.gun = flightPower.weapon;
-    t.hull = (ui.shipHud?.hull ?? 100) / 100;
+    t.shield = t.gun = t.hull = 1;
     t.body = telemetryBody?.name || '';
     t.system = universe.system?.name || '';
     t.mode = state;
@@ -10172,7 +10237,7 @@ function updateFrame(rafTs) {
       const pressure = Math.max(0, Number(p.atmosphere?.pressureBar) || 0);
       const missionSol = Math.floor(celestialClock.hours / 24);
       walkDial?.setState({
-        time: { seconds: (localHours ?? 12) * 3600 },
+        time: { seconds: (nearest ? localSolarTimeAt(nearest, nav.pos) : 12) * 3600 },
         date: { day: 'SOL', month: 'UT', date: missionSol },
         planet: {
           name: p.name,
@@ -10972,7 +11037,6 @@ window.NMS = {
       pending: pendingChunks(), state, alt: nearestAlt,
       paused, boost: boostVisual, fov: camera.fov, audio: audio.ready,
       pulse: pulseActive, pulseVisual, pulseFuel: Math.round(pulseFuel * 10) / 10, pulseInfinite: DEV_INFINITE_PULSE,
-      power: { ...flightPower },
       transit: warpTransit ? { t: warpTransit.t, total: warpTransit.plan.total } : null,
       transitChannels: { ...transitChannels },
       firing: spaceCtl.firing, bolts: activeBolts,
@@ -12500,7 +12564,6 @@ window.NMS = {
   } : {}),
   warp: () => warpIntensity,
   pulseFuel: () => pulseFuel,
-  power: () => ({ state: ui.getPowerState(), effects: ui.getPowerEffects() }),
   riftState: () => ({
     active: !!riftRoute,
     arrived: !!riftRoute?.arrived,
@@ -12578,8 +12641,8 @@ window.NMS = {
     return true;
   },
   fireWeapon() {
-    if (state !== 'space' || flightPower.weapon <= 0) return false;
-    weapons.fire(nav, spaceCtl.speedScale, ship, flightPower.weapon);
+    if (state !== 'space') return false;
+    weapons.fire(nav, spaceCtl.speedScale, ship);
     audio.cue('fire');
     return true;
   },

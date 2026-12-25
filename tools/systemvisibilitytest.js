@@ -129,7 +129,7 @@ function adoptionFixture() {
   const source = system('source'), destination = system('destination', false), context = helpers({ THREE,
     state: 'space', paused: false, riftFarBodyId: null, BASE_FOV: 63, approachObstacles, revealOffset,
     nav: { pos: new THREE.Vector3(0, 0, 500), quat: new THREE.Quaternion(), vel: new THREE.Vector3() }, camera: new THREE.PerspectiveCamera(),
-    ui: { beginWarpPower() {}, beginTravel() {}, endTravel() {}, showArrival() {}, setHint() {}, setCrosshair() {} }, spaceCtl: { enabled: true }, clock: { elapsedTime: 0 }, celestialClock: { hours: 0 },
+    ui: { beginTravel() {}, endTravel() {}, showArrival() {}, setHint() {}, setCrosshair() {} }, spaceCtl: { enabled: true }, clock: { elapsedTime: 0 }, celestialClock: { hours: 0 },
     performance: { now: () => 1000 }, clamp: (value, low, high) => Math.max(low, Math.min(high, value)),
     smoothstep: (low, high, value) => Math.max(0, Math.min(1, (value - low) / (high - low))), ...transit,
     TRANSIT_COOL: new THREE.Color(0.55, 0.7, 1), transitColorA: new THREE.Color(), transitColorB: new THREE.Color(),

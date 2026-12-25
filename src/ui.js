@@ -16,7 +16,7 @@ export class UI {
     this.shipHud = new ShipHUD({ externalTick: true });
     const $ = (id) => document.getElementById(id);
     this.els = {
-      system: $('sys-name'), systemCatalog: $('sys-catalog'), cosmicTime: $('cosmic-time'), seed: $('sys-seed'), planetCount: $('sys-planets'),
+      system: $('sys-name'),
       hint: $('hint'), land: $('land-btn'), crosshair: $('crosshair'),
       zoomIndicator: $('zoom-indicator'),
       interactPrompt: $('interact-prompt'),
@@ -112,8 +112,7 @@ export class UI {
         const el = document.getElementById(id);
         if (el) el.innerHTML = formatPrompt(token);
       }
-      const power = document.getElementById('ship-hud-power-help');
-      if (power && (!power.textContent || power.querySelector('.kg'))) power.innerHTML = formatPrompt('[ALT] + 方向键');
+      this.shipHud?.captions.redraw();
       if (this._hint) this.els.hint.innerHTML = formatPrompt(this._hint);
       if (this._interactPrompt && this.els.interactPrompt) this.els.interactPrompt.innerHTML = formatPrompt(this._interactPrompt);
     };
@@ -273,15 +272,8 @@ export class UI {
     }
   }
 
-  setSystem(name, planetCount, seed, catalogId = '', showSeed = false) {
+  setSystem(name) {
     this.els.system.textContent = name;
-    this.els.planetCount.textContent = `已测绘天体 · ${planetCount}`;
-    // The HUD names the place; catalogue numbers belong to the star map.
-    const galaxyName = this.cb.galaxyName || '银河系';
-    this.els.seed.textContent = showSeed
-      ? `银河实验 · ${galaxyName} / ${seed}`
-      : `银河 · ${galaxyName}`;
-    if (this.els.systemCatalog) this.els.systemCatalog.textContent = name;
     if (this.els.brandSystem) this.els.brandSystem.textContent = name;
   }
 
@@ -293,23 +285,13 @@ export class UI {
       this._setText(this.els.altitudeUnit, '');
       return;
     }
-    this._setText(this.els.altitudeValue, alt > 9999 ? (alt / 1000).toFixed(1) : alt.toFixed(0));
+    this._setText(this.els.altitudeValue, alt >= 1e6 ? Math.round(alt / 1000).toLocaleString('en-US')
+      : alt > 9999 ? (alt / 1000).toFixed(1) : alt.toFixed(0));
     this._setText(this.els.altitudeUnit, alt > 9999 ? 'km' : 'm');
   }
 
-  setCosmicTime(hours, localHours = null, scale = 60) {
-    const day = Math.floor(hours / 24);
-    const hour = ((hours % 24) + 24) % 24;
-    const local = localHours == null ? '' : ` · 本地 ${String(Math.floor(localHours) % 24).padStart(2, '0')}:${String(Math.floor((localHours % 1) * 60)).padStart(2, '0')}`;
-    const rate = scale >= 1000 ? `${(scale / 1000).toFixed(scale >= 10000 ? 0 : 1)}k` : Math.round(scale);
-    // Local solar time when over a world; otherwise the voyage day.
-    const text = local ? local.replace(' · ', '') : `星历第 ${day + 1} 日 ${String(Math.floor(hour)).padStart(2, '0')} 时`;
-    if (this.els.cosmicTime) this._setText(this.els.cosmicTime, text);
-    void rate;
-  }
-
   setFlightTelemetry({ speed = 0, speedLimit = 1, boost = 0, atmosphere = 0,
-    pulse = 0, pulseFuel = 100, pulseFuelMax = 100, pulseInfinite = false, pulseRecharging = false, shield, hull, gun }) {
+    pulse = 0, pulseFuel = 100, pulseFuelMax = 100, pulseInfinite = false, pulseRecharging = false }) {
     const speedK = Math.max(0, Math.min(1, speed / Math.max(1, speedLimit)));
     const boostK = Math.max(0, Math.min(1, boost));
     const atmoK = Math.max(0, Math.min(1, atmosphere));
@@ -323,20 +305,12 @@ export class UI {
     if (this.els.driveSpeedFill) this.els.driveSpeedFill.style.width = `${Math.max(3, speedK * 100).toFixed(1)}%`;
     if (this.els.driveBoostFill) this.els.driveBoostFill.style.width = `${(Math.max(boostK, pulseK) * 100).toFixed(1)}%`;
     if (this.els.driveAtmoFill) this.els.driveAtmoFill.style.width = `${(atmoK * 100).toFixed(1)}%`;
-    // ShipHUD is the single owner of the pulse / hull / shield readouts.
-    this.shipHud.setTelemetry({ speed, speedLimit, boost, pulse, pulseFuel, pulseFuelMax, pulseInfinite, pulseRecharging, shield, hull, gun });
+    // ShipHUD is the single owner of the speed and pulse readouts.
+    this.shipHud.setTelemetry({ speed, speedLimit, boost, pulse, pulseFuel, pulseFuelMax, pulseInfinite, pulseRecharging });
     this.shipHud.tick(performance.now());
   }
 
   setCockpitView(active) { this.shipHud.setCockpitView(active); }
-
-  beginWarpPower() { this.shipHud.beginWarpPower(); }
-
-  endWarpPower(immediate = false) { this.shipHud.endWarpPower(immediate); }
-
-  getPowerState() { return this.shipHud.getPowerState(); }
-
-  getPowerEffects() { return this.shipHud.getPowerEffects(); }
 
   _setText(el, value) { if (el && el.textContent !== value) el.textContent = value; }
 
@@ -560,6 +534,7 @@ export class UI {
   showLocation({ eyebrow = '抵达 · ARRIVAL', title, sub = '' }) {
     const card = document.getElementById('location-card');
     if (!card || !title) return;
+    this.shipHud.captions.hush(6.4);
     card.querySelector('.location-eyebrow span').textContent = eyebrow;
     card.querySelector('strong').textContent = title;
     card.querySelector('small').textContent = sub;
@@ -733,6 +708,7 @@ export class UI {
     clearTimeout(this._arrivalHideTimer);
     cancelAnimationFrame(this._arrivalRaf);
     document.body.classList.add('travel-cinematic');
+    this.shipHud.captions.hush(0);
     this._setText(this.els.arrivalKicker, kicker);
     this._setText(this.els.arrivalName, name || systemName || '未知星域');
     this._setText(this.els.arrivalSystem, systemName && systemName !== name ? systemName : '航行坐标已确认');

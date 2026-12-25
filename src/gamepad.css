@@ -47,12 +47,6 @@ body.input-gamepad kbd.kc-static[data-pad^="RIGHT"]::after { font-size: 11px; }
 .kc-system { border-radius: .9em; font-size: .62em; height: 2.1em; padding: 0 .7em; letter-spacing: .08em; }
 .kc-dpad { width: 1.78em; min-width: 1.78em; padding: 0; font-size: .82em; border-radius: 2px; }
 
-/* ---- flight: power routed to the d-pad (hold the view button) -------------- */
-body.pad-power #ship-hud-power { opacity: 1 !important; }
-body.pad-power #ship-hud-power .ship-hud-panel-title b::after {
-  content: ' · 十字键分配 · 右摇杆缩放镜头'; color: var(--ship-cream, #ece8d4); letter-spacing: .08em;
-}
-
 /* ---- settings: controller rebinding ---------------------------------------- */
 .gfx-row .gfx-bind .kc-pad { font-size: 1.06em; min-width: 2.1em; height: 2.1em; }
 .gfx-row .gfx-bind .kc-system, .gfx-row .gfx-bind .kc-shoulder, .gfx-row .gfx-bind .kc-trigger { min-width: 3.2em; }
