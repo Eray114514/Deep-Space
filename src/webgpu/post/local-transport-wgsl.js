@@ -21,6 +21,16 @@ fn isWater(m: vec4f) -> bool { return abs(m.w*255.0-1.0)<0.5; }
 // and in the guide, where the coverage of anything else stands
 const WATER_GUIDE=2.0/255.0;
 fn guidesWater(g: vec4f) -> bool { return abs(g.a-WATER_GUIDE)<0.5/255.0; }
+// How alike two places of a mirroring water lie. Close to, every ripple has a picture
+// of its own, and what is taken from those that lean otherwise only clouds it: there a
+// few degrees part them. Far off the ripples are finer than what the light is found for.
+fn rippleAlike(turned: f32,ld: f32) -> f32 {
+  let close=1.0-smoothstep(4.4,7.0,ld); return smoothstep(mix(0.70,0.9930,close),mix(0.94,0.9990,close),turned);
+}
+// (its own past it knows by where it was, and need not lie quite as it did)
+fn rippleKept(turned: f32,ld: f32) -> f32 {
+  let close=1.0-smoothstep(4.4,7.0,ld); return smoothstep(mix(0.70,0.960,close),mix(0.94,0.992,close),turned);
+}
 // The light of anything but water has its distance in a. Water has there, over 1, for
 // how much of its mirror its light stands (mirroredByWater), and how far off it is
 // comes from the depth of the pixel it was estimated for.
@@ -188,6 +198,7 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
   // Between leaves a mirrored sight finds the sky or a leaf, one frame this and the
   // next that. Held to the pixels right beside it, its past would be cut back to
   // whichever they all show just now, in squares: water asks a wider ring as well.
+  var wide=v; var many=1.0;
   for (var i=0u;i<select(4u,16u,water);i++) {
     let d=array<vec2i,16>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1),vec2i(-1,-1),vec2i(1,-1),vec2i(-1,1),vec2i(1,1),
       vec2i(-3,-1),vec2i(3,1),vec2i(1,-3),vec2i(-1,3),vec2i(-3,2),vec2i(3,-2),vec2i(2,3),vec2i(-2,-3))[i];
@@ -196,10 +207,17 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
     let neighbor=textureLoad(guide,at,0);
     if (neighbor.a==0.0) { continue; }
     var there=q.a; if (water) { there=litDistance(tag,at); }
-    let w=smoothstep(select(0.82,0.70,water),select(0.98,0.94,water),dot(n,octDecode(neighbor.xy)))*exp2(-strict*abs(there-away)-20.0*abs(neighbor.z-g.z)-select(12.0,1000.0,water)*abs(neighbor.a-g.a));
+    let turned=dot(n,octDecode(neighbor.xy)); let w=select(smoothstep(0.82,0.98,turned),rippleAlike(turned,away),water)*exp2(-strict*abs(there-away)-20.0*abs(neighbor.z-g.z)-select(12.0,1000.0,water)*abs(neighbor.a-g.a));
     let share=select(0.45,1.0,i<8u); sum+=share*w*q; weight+=share*w;
-    if (w>0.15) {lo=min(lo,q); hi=max(hi,q);}
+    var near=w;
+    if (water) {
+      near=smoothstep(0.90,0.99,turned)*exp2(-strict*abs(there-away)-20.0*abs(neighbor.z-g.z)-1000.0*abs(neighbor.a-g.a));
+      wide+=share*near*q; many+=share*near;
+    }
+    if (near>0.15) {lo=min(lo,q); hi=max(hi,q);}
   }
+  // (where few of them lie as it does, the pattern the rays start in would show: there all about it are asked)
+  if (water) { sum=mix(wide/many,sum/weight,smoothstep(2.5,6.0,weight)); weight=1.0; }
   var current=mix(v,sum/weight,select(0.4+0.38*g.z,0.9,water)); if (!water) { current.a=v.a; }
   if (u.history.z<0.5) { return current; }
   let dims=vec2f(textureDimensions(velocity));
@@ -223,7 +241,7 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
     let prior=textureLoad(priorGuide,old,0);
     if (prior.a<=0.0 || abs(g.z-prior.z)>0.15 || abs(g.a-prior.a)>0.12) { continue; }
     let w=k.x*k.y*select(1.0-smoothstep(0.012,0.045,abs(h.a-expected)),1.0,water)
-      *smoothstep(select(0.84,0.70,water),select(0.97,0.94,water),dot(previousNormal,octDecode(prior.xy)));
+      *select(smoothstep(0.84,0.97,dot(previousNormal,octDecode(prior.xy))),rippleKept(dot(previousNormal,octDecode(prior.xy)),away),water);
     priorSum+=w*h;
     confidence+=w;
   }
@@ -265,7 +283,7 @@ export const compositeShader = surfaceCodec + params + mirrorCodecWGSL + /* wgsl
     let k=select(1.0-f,f,o==vec2i(1));
     // (a ripple turned like none of those beside it has their mirror still: left without any it
     // kept what the water was given, as a crumb of clear sky in the picture of a wood)
-    let angle=max(smoothstep(0.70,0.96,dot(n,octDecode(g.xy))),select(0.0,0.02,water));
+    let turned=dot(n,octDecode(g.xy)); let angle=select(smoothstep(0.70,0.96,turned),max(rippleAlike(turned,ld),0.02),water);
     var away=v.a; if (water) { away=litDistance(tag,p); }
     let w=k.x*k.y*angle*exp2(-strict*abs(away-ld)-16.0*abs(g.z-m.z))*select(0.0,1.0,g.a>0.0 && guidesWater(g)==water);
     weights+=w; sum+=w*v;
