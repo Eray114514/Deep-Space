@@ -1,4 +1,5 @@
 import { surfaceCodec } from '../world/lighting-surface.js';
+import { mirrorCodecWGSL } from './reflection-wgsl.js';
 
 const params = /* wgsl */`
 struct Params {
@@ -16,6 +17,13 @@ fn isWater(m: vec4f) -> bool { return abs(m.w*255.0-1.0)<0.5; }
 // and in the guide, where the coverage of anything else stands
 const WATER_GUIDE=2.0/255.0;
 fn guidesWater(g: vec4f) -> bool { return abs(g.a-WATER_GUIDE)<0.5/255.0; }
+// The light of anything but water has its distance in a. Water has there, over 1, for
+// how much of its mirror its light stands (mirroredByWater), and how far off it is
+// comes from the depth of the pixel it was estimated for.
+fn litDistance(z: texture_2d<f32>,cell: vec2i) -> f32 {
+  let dims=vec2f(textureDimensions(z)); let xy=min(vec2i((vec2f(cell)+0.5)*u.sampling.x),vec2i(dims)-1);
+  return logDistance(positionAt((vec2f(xy)+0.5)/dims,textureLoad(z,xy,0).x));
+}
 // The estimator samples integer texel floor(stride/2), including on even
 // grids. The final partial cell can be clamped to the last full-res pixel.
 fn lightGrid(pixel: vec2f, dims: vec2f) -> vec2f {
@@ -120,10 +128,14 @@ export function estimateShader(reflection = '') {
   let n=octDecode(m.xy);
   let base=unpack4x8unorm(data.y).rgb;
   let albedo=base*base;
+  if (water) {
+    ${reflection ? 'let seen=mirroredByWater(p,n,xy,dims,m)*fade;' : 'let seen=vec4f(0);'}
+    return Estimate(seen+vec4f(0,0,0,1),vec4f(m.xyz,WATER_GUIDE));
+  }
   var delta=vec3f(0);
-  if (u.options.x>0.0 && !water) { delta=gatherDiffuse(p,n,uv,dims,albedo*(1.0-m.w))*u.options.x; }
+  if (u.options.x>0.0) { delta=gatherDiffuse(p,n,uv,dims,albedo*(1.0-m.w))*u.options.x; }
   ${reflection ? 'delta+=reflectedLight(p,n,uv,xy,dims,m,albedo,coverage);' : ''}
-  return Estimate(vec4f(delta*(coverage*fade),logDistance(p)),vec4f(m.xyz,select(coverage,WATER_GUIDE,water)));
+  return Estimate(vec4f(delta*(coverage*fade),logDistance(p)),vec4f(m.xyz,coverage));
 }`;
 }
 
@@ -142,13 +154,14 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
   if (v.a==0.0) { return v; }
   let g=textureLoad(guide,px,0);
   let n=octDecode(g.xy);
-  var lo=v.rgb; var hi=v.rgb;
-  var sum=v.rgb; var weight=1.0;
+  var lo=v; var hi=v;
+  var sum=v; var weight=1.0;
   // From close over it, level water runs far off within a few pixels, and its waves
   // turn: held to the distance and the slope of a wall it would find neither a
   // neighbour nor its own past, and show the pattern its rays are started in.
   let water=guidesWater(g);
   let strict=select(100.0,6.0,water);
+  var away=v.a; if (water) { away=litDistance(tag,px); }
   // Between leaves a mirrored sight finds the sky or a leaf, one frame this and the
   // next that. Held to the pixels right beside it, its past would be cut back to
   // whichever they all show just now, in squares: water asks a wider ring as well.
@@ -159,11 +172,12 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
     let q=textureLoad(raw,at,0);
     let neighbor=textureLoad(guide,at,0);
     if (neighbor.a==0.0) { continue; }
-    let w=smoothstep(select(0.82,0.70,water),select(0.98,0.94,water),dot(n,octDecode(neighbor.xy)))*exp2(-strict*abs(q.a-v.a)-20.0*abs(neighbor.z-g.z)-select(12.0,1000.0,water)*abs(neighbor.a-g.a));
-    let share=select(0.45,1.0,i<8u); sum+=share*w*q.rgb; weight+=share*w;
-    if (w>0.15) {lo=min(lo,q.rgb); hi=max(hi,q.rgb);}
+    var there=q.a; if (water) { there=litDistance(tag,at); }
+    let w=smoothstep(select(0.82,0.70,water),select(0.98,0.94,water),dot(n,octDecode(neighbor.xy)))*exp2(-strict*abs(there-away)-20.0*abs(neighbor.z-g.z)-select(12.0,1000.0,water)*abs(neighbor.a-g.a));
+    let share=select(0.45,1.0,i<8u); sum+=share*w*q; weight+=share*w;
+    if (w>0.15) {lo=min(lo,q); hi=max(hi,q);}
   }
-  var current=vec4f(mix(v.rgb,sum/weight,select(0.4+0.38*g.z,0.9,water)),v.a);
+  var current=mix(v,sum/weight,select(0.4+0.38*g.z,0.9,water)); if (!water) { current.a=v.a; }
   if (u.history.z<0.5) { return current; }
   let dims=vec2f(textureDimensions(velocity));
   let xy=min(vec2i(pix.xy*u.sampling.x),vec2i(dims)-1);
@@ -176,7 +190,7 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
   let previousNormal=normalize((u.priorView*vec4f(n,0)).xyz);
   let tap=lightGrid(reprojected*dims,dims);
   let f=fract(tap);
-  var priorSum=vec3f(0); var confidence=0.0;
+  var priorSum=vec4f(0); var confidence=0.0;
   for (var i=0u;i<4u;i++) {
     let o=vec2i(vec2u(i&1u,i>>1u));
     let old=vec2i(floor(tap))+o;
@@ -185,24 +199,27 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
     let h=textureLoad(last,old,0);
     let prior=textureLoad(priorGuide,old,0);
     if (prior.a<=0.0 || abs(g.z-prior.z)>0.15 || abs(g.a-prior.a)>0.12) { continue; }
-    let w=k.x*k.y*(1.0-smoothstep(select(0.012,0.06,water),select(0.045,0.20,water),abs(h.a-expected)))
+    let w=k.x*k.y*select(1.0-smoothstep(0.012,0.045,abs(h.a-expected)),1.0,water)
       *smoothstep(select(0.84,0.70,water),select(0.97,0.94,water),dot(previousNormal,octDecode(prior.xy)));
-    priorSum+=w*h.rgb;
+    priorSum+=w*h;
     confidence+=w;
   }
-  // (what has a past needs its neighbours less)
-  if (water) { current=vec4f(mix(v.rgb,sum/weight,mix(0.9,0.4,confidence*(1.0-mask))),v.a); }
-  let pad=0.004+0.07*abs(v.rgb);
+  // (What has a past needs its neighbours less. But where every other ray misses a crown,
+  // the pattern they start in shows through it: a longer past, and no single ray for much.)
+  if (water) { current=mix(v,sum/weight,mix(0.9,0.62,confidence*(1.0-mask))); }
+  let pad=0.004+0.07*abs(v);
   let bounded=clamp(priorSum/max(confidence,0.0001),lo-pad,hi+pad);
-  return vec4f(mix(current.rgb,bounded,0.81*confidence*(1.0-mask)),v.a);
+  let settled=mix(current,bounded,select(0.81,0.88,water)*confidence*(1.0-mask));
+  return vec4f(settled.rgb,select(v.a,settled.a,water));
 }`;
 
-export const compositeShader = surfaceCodec + params + /* wgsl */`
+export const compositeShader = surfaceCodec + params + mirrorCodecWGSL + /* wgsl */`
 @group(0) @binding(1) var filtered: texture_2d<f32>;
 @group(0) @binding(2) var guide: texture_2d<f32>;
 @group(0) @binding(3) var material: texture_2d<u32>;
 @group(0) @binding(4) var tag: texture_2d<f32>;
 @group(0) @binding(5) var visible: texture_depth_2d;
+@group(0) @binding(6) var probe: texture_2d<u32>;
 @fragment fn fs(@builtin(position) pix: vec4f) -> @location(0) vec4f {
   let xy=vec2i(pix.xy);
   let z=textureLoad(tag,xy,0).x;
@@ -210,21 +227,31 @@ export const compositeShader = surfaceCodec + params + /* wgsl */`
   if (z<=0.0 || z<textureLoad(visible,xy,0)*0.99999 || data.y>>24u==0u) { discard; }
   let m=unpack4x8unorm(data.x);
   let n=octDecode(m.xy);
-  let ld=logDistance(positionAt(pix.xy/vec2f(textureDimensions(tag)),z));
+  let here=positionAt(pix.xy/vec2f(textureDimensions(tag)),z);
+  let ld=logDistance(here); let water=isWater(m);
   // (from close over it, level water runs far off within a few pixels)
-  let strict=select(100.0,6.0,isWater(m));
+  let strict=select(100.0,6.0,water);
   let tap=lightGrid(pix.xy,vec2f(textureDimensions(tag)));
   let f=fract(tap);
-  var sum=vec3f(0); var weights=0.0;
+  var sum=vec4f(0); var weights=0.0;
   for (var i=0u;i<4u;i++) {
     let o=vec2i(vec2u(i&1u,i>>1u));
     let p=clamp(vec2i(floor(tap))+o,vec2i(0),vec2i(textureDimensions(guide))-1);
     let v=textureLoad(filtered,p,0);
     let g=textureLoad(guide,p,0);
     let k=select(1.0-f,f,o==vec2i(1));
-    let angle=smoothstep(0.70,0.96,dot(n,octDecode(g.xy)));
-    let w=k.x*k.y*angle*exp2(-strict*abs(v.a-ld)-16.0*abs(g.z-m.z))*select(0.0,1.0,g.a>0.0);
-    weights+=w; sum+=w*v.rgb;
+    // (a ripple turned like none of those beside it has their mirror still: left without any it
+    // kept what the water was given, as a crumb of clear sky in the picture of a wood)
+    let angle=max(smoothstep(0.70,0.96,dot(n,octDecode(g.xy))),select(0.0,0.02,water));
+    var away=v.a; if (water) { away=litDistance(tag,p); }
+    let w=k.x*k.y*angle*exp2(-strict*abs(away-ld)-16.0*abs(g.z-m.z))*select(0.0,1.0,g.a>0.0 && guidesWater(g)==water);
+    weights+=w; sum+=w*v;
   }
-  return vec4f(sum/max(weights,0.12),0);
+  let whole=max(weights,select(0.12,0.00001,water));
+  var got=sum.rgb/whole;
+  if (water) {
+    let sure=clamp((sum.a-weights)/whole,0.0,1.0);
+    got=got*waterMirror(here,n,m.z,u.up.xyz)-sure*givenToWater(unpackMirror(textureLoad(probe,xy,0).x),data.y);
+  }
+  return vec4f(got,0);
 }`;

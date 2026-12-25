@@ -5,7 +5,7 @@ import { reflectionWGSL } from './reflection-wgsl.js';
 
 const diffuseShader = estimateShader();
 const combinedShader = estimateShader(reflectionWGSL);
-const diagnosticShader = compositeShader.replace('sum/max(weights,0.12),0','sqrt(abs(sum/max(weights,0.12))*4.0),1');
+const diagnosticShader = compositeShader.replace('return vec4f(got,0)','return vec4f(sqrt(abs(got)*4.0),1)');
 const add = { operation:'add', srcFactor:'one', dstFactor:'one' };
 const additiveHDR = {format:'rgba16float',blend:{color:add,alpha:add}};
 
@@ -78,7 +78,7 @@ export class LocalTransport {
     const output=debug ? pass.debugTarget(target.width,target.height) : color;
     const code=debug ? diagnosticShader : compositeShader;
     pass.draw(encoder,pass.pipeline(debug?'local light diagnostic':'local light composite',code,[debug?'rgba8unorm':additiveHDR]),
-      [constants,view.history[index].createView(),view.guide[index].createView(),inputs.drawViews[4],inputs.views[3],depth],
+      [constants,view.history[index].createView(),view.guide[index].createView(),inputs.drawViews[4],inputs.views[3],depth,inputs.drawViews[5]],
       [output.createView()],!debug || layer!==null);
     gpu.queue.submit([encoder.finish()]);
     view.index=last;

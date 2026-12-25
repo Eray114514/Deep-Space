@@ -23,7 +23,28 @@ struct Cell { @location(0) depth:f32, @location(1) radiance:vec4f }
   return Cell(nearest, 0.25 * (a.flux*weights.x + b.flux*weights.y + c.flux*weights.z + d.flux*weights.w));
 }`;
 
-export const reflectionWGSL = /* wgsl */`
+// What a water was given for a mirror by its own shader, which knows of the sky and
+// roughly of the woods and hills round it (streamMirror in terrain-wgsl.js).
+export const mirrorCodecWGSL = /* wgsl */`
+// The sky in a level water, and how much of it woods and hills have left (packMirror).
+fn unpackMirror(bits: u32) -> vec4f {
+  let share=f32(bits>>24u)/255.0;
+  return vec4f(vec3f(f32(bits&63u),f32((bits>>6u)&63u),f32((bits>>12u)&63u))/63.0*exp2((f32((bits>>18u)&63u)-48.0)*0.25),share*share);
+}
+// All it was given: that, and the woods, the hills and the air before them (packWater).
+fn givenToWater(sky: vec4f,bits: u32) -> vec3f {
+  let part=f32((bits>>12u)&255u)/255.0; let warm=f32((bits>>20u)&15u)/15.0;
+  return sky.rgb*sky.a+part*part*max(sky.r,max(sky.g,sky.b))*vec3f(0.4+1.2*warm,1.0,0.42);
+}
+// How much of what comes along its mirrored sight a water sends to the eye. up: in view space.
+fn waterMirror(p: vec3f,n: vec3f,rough: f32,up: vec3f) -> f32 {
+  let nv=mix(clamp(dot(n,-normalize(p)),0.0,1.0),max(-dot(normalize(p),up),0.0),0.6*smoothstep(4.0,20.0,length(p)));
+  let chop=max(rough*rough-0.008,0.0)/1.3;
+  return 0.02+0.96*pow(1.0-min(sqrt(nv*nv+0.4*chop*chop),1.0),5.0);
+}
+`;
+
+export const reflectionWGSL = mirrorCodecWGSL + /* wgsl */`
 @group(0) @binding(7) var pyramid: texture_2d<f32>;
 @group(0) @binding(8) var probe: texture_2d<u32>;
 @group(0) @binding(9) var radiancePyramid: texture_2d<f32>;
@@ -32,26 +53,17 @@ fn projected(p: vec3f) -> vec3f {
   let c=u.projection*vec4f(p,1);
   return vec3f(c.xy/c.w*vec2f(0.5,-0.5)+0.5,c.z/c.w);
 }
-// The sky in a level water, and how much of it woods and hills have left
-// (packMirror in terrain-wgsl.js).
-fn unpackMirror(bits: u32) -> vec4f {
-  let share=f32(bits>>24u)/255.0;
-  return vec4f(vec3f(f32(bits&63u),f32((bits>>6u)&63u),f32((bits>>12u)&63u))/63.0*exp2((f32((bits>>18u)&63u)-48.0)*0.25),share*share);
-}
 // Level water mirrors what stands on its far side, a long way off. Low over it
 // the ray keeps so close to the water all the way there that no cell of the
 // pyramid is clear of it: it goes by even strides up the screen instead, and
 // once it has passed behind something, back to where it went in. What it finds
-// takes the place of the woods and the sky the water was given for a mirror
-// (terrain-wgsl.js), for as much as they counted there.
-// What a thing out there shows in the water, less what the water was given for
-// it: so much of the sky, and for the rest woods, which are dark, and of that
-// thing's own colour more likely than of the sky's. (Told by how bright both were
-// together, as it once was, a wood before the sky left the water a deep blue.)
-fn inPlaceOf(given: vec4f,incoming: vec3f,mirror: f32) -> vec3f {
-  let light=vec3f(0.21,0.72,0.07);
-  let woods=incoming*(0.045*(1.0-given.a)*dot(given.rgb,light)/max(dot(incoming,light),1e-5));
-  return incoming*mirror-given.rgb*given.a-min(woods,0.6*incoming*mirror);
+// takes the place of all that the water was given for a mirror. That changes with
+// every ripple, and is taken off where it is known pixel by pixel, in the composite:
+// taken off here and smoothed with the rest, it left black bars between the ripples.
+// The picture has no air in it yet. A wood across a lake shows paler in the water for
+// what hangs before it, by so much of its sky (far: the metres from the water to it).
+fn throughAir(seen: vec3f,sky: vec3f,far: f32) -> vec3f {
+  return mix(seen,sky,1.0-exp(-max(far-20.0,0.0)/4200.0));
 }
 // The nearest thing in a cell of the pyramid, or in one pixel (level -1)
 fn nearestIn(spot: vec2i,level: i32) -> f32 {
@@ -66,13 +78,10 @@ fn folded(uv: vec2f) -> vec2f { return vec2f(1.0-abs(1.0-abs(uv.x)),abs(uv.y)); 
 fn brink(uv: vec2f) -> f32 {
   return smoothstep(0.0,0.15,ASIDE-max(-uv.x,uv.x-1.0))*smoothstep(0.0,ABOVE,ABOVE+uv.y)*smoothstep(0.0,0.08,1.0-uv.y);
 }
-fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
-  if (u.options.y<=0.0) { return vec3f(0); }
-  // the sky as the water was given it, and in a what the woods left of that
-  let given=unpackMirror(textureLoad(probe,xy,0).x);
-  let nv=mix(clamp(dot(n,-normalize(p)),0.0,1.0),max(-dot(normalize(p),u.up.xyz),0.0),0.6*smoothstep(4.0,20.0,length(p)));
-  let chop=max(m.z*m.z-0.008,0.0)/1.3;
-  let mirror=0.02+0.96*pow(1.0-min(sqrt(nv*nv+0.4*chop*chop),1.0),5.0);
+// The light of what a water mirrors, by how sure that is, and in a how sure.
+fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec4f {
+  if (u.options.y<=0.0) { return vec4f(0); }
+  let given=unpackMirror(textureLoad(probe,xy,0).x); let sky=given.rgb/waterMirror(p,n,m.z,u.up.xyz);
   // (a ripple that would send it down into the water has another before it, which sends it up)
   var ray=reflect(normalize(p),n);
   let rise=dot(ray,u.up.xyz);
@@ -80,7 +89,7 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
   let origin=p+u.up.xyz*max(0.01,-p.z*0.0007);
   var distance=300.0;
   if (ray.z>0.0001) { distance=min(distance,(-0.035-origin.z)/ray.z); }
-  if (distance<0.1) { return vec3f(0); }
+  if (distance<0.1) { return vec4f(0); }
   let a=projected(origin);
   let b=projected(origin+ray*distance);
   let direction=b.xy-a.xy;
@@ -122,19 +131,19 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec3f {
       let whole=textureSampleLevel(radiancePyramid,coneSampler,spot/(2.0*vec2f(textureDimensions(radiancePyramid))),f32(level));
       incoming=clamp(whole.rgb/max(whole.a,0.02),vec3f(0),vec3f(8)); sure*=smoothstep(0.03,0.5,whole.a);
     }
-    return sure*inPlaceOf(given,incoming,mirror);
+    return sure*vec4f(throughAir(incoming,sky,length(hit-p)),1.0);
   }
   // Nothing in its way: what shows out there is the sky, or the hills under it.
   // (From high up one sees the land behind that place, and the water does not.)
   let low=1.0-smoothstep(12.0,40.0,-dot(p,u.up.xyz));
-  if (end<1.0 || low<=0.0) { return vec3f(0); }
+  if (end<1.0 || low<=0.0) { return vec4f(0); }
   let cell=vec2i(folded(b.xy)*dims); let z=textureLoad(depth,cell,0);
-  if (z<=0.0) { return low*brink(b.xy)*given.rgb*(1.0-given.a); }
-  if (z>b.z || isWater(unpack4x8unorm(textureLoad(surface,cell,0).x))) { return vec3f(0); }
-  return low*brink(b.xy)*inPlaceOf(given,clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8)),mirror);
+  // (where the water had it for the sky already, that is as fine as the ripples are)
+  if (z<=0.0) { return low*brink(b.xy)*smoothstep(0.0,0.3,1.0-given.a)*vec4f(sky,1.0); }
+  if (z>b.z || isWater(unpack4x8unorm(textureLoad(surface,cell,0).x))) { return vec4f(0); }
+  return low*brink(b.xy)*vec4f(throughAir(clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8)),sky,distance),1.0);
 }
 fn reflectedLight(p: vec3f,n: vec3f,uv: vec2f,xy: vec2i,dims: vec2f,m: vec4f,albedo: vec3f,coverage: f32) -> vec3f {
-  if (isWater(m)) { return mirroredByWater(p,n,xy,dims,m); }
   let glossy=1.0-smoothstep(0.32,0.72,m.z);
   if (glossy<=0.0 || u.options.y<=0.0) { return vec3f(0); }
   let ray=reflect(normalize(p),n);

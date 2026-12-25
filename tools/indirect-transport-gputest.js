@@ -29,9 +29,9 @@ try {
     light.mainCamera=camera;light.fade=1;
     light.lightingFrame={worldUp:new T.Vector3(0,1,0),groundBounce:new T.Color().setRGB(0,0.18,0)};
     const inputs=new TemporalInputs(gpu), j=new T.Vector2();
-    const uniforms=gpu.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    const uniforms=gpu.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     const shader=gpu.createShaderModule({code:surfaceCodec+`
-      struct Fixture { scene: vec4f, surface: vec4f }
+      struct Fixture { scene: vec4f, surface: vec4f, metal: vec4f }
       @group(0) @binding(0) var<uniform> fixture: Fixture;
       @vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
         return vec4f(vec2f(f32((i<<1u)&2u),f32(i&2u))*2.0-1.0,0,1);
@@ -43,7 +43,7 @@ try {
         let u=fixture.scene;
         let n=normalize(select(vec3f(fixture.surface.y,0,0.435),vec3f(-0.88,0,0.475),wall));
         let z=select(u.z,u.w,wall);
-        let material=vec2u(pack4x8unorm(vec4f(octEncode(n),fixture.surface.x,0.12)),0xffffffffu);
+        let material=vec2u(pack4x8unorm(vec4f(octEncode(n),fixture.surface.x,select(fixture.metal.x,0.12,wall))),0xffffffffu);
         let masks = vec2f(u.y) + select(vec2f(0), fixture.surface.zw, wall);
         return Outputs(vec4f(select(vec3f(0),vec3f(u.x,0,0),wall),1),vec2f(0),masks.x,masks.y,z,material,packRadiance(vec3f(0,0,0.05)),z);
       }`});
@@ -54,16 +54,16 @@ try {
     const bindings=gpu.createBindGroup({layout:fixture.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:uniforms}}]});
     const pose={origin:new T.Vector3(),jitterPixels:j};
     const depth=d=>new T.Vector3(0,0,-d).applyMatrix4(camera.projectionMatrix).z;
-    const sample=async (donor,mask,valid,reflection=false,roughness=0.17,normalX=0.90,receiverDepth=3,donorMasks=[0,0])=>{
+    const sample=async (donor,mask,valid,reflection=false,roughness=0.17,normalX=0.90,receiverDepth=3,donorMasks=[0,0],metal=0.12)=>{
       light.diffuse=!reflection;light.reflections=reflection;
       inputs.begin(target.width,target.height,valid,j,true);
-      gpu.queue.writeBuffer(uniforms,0,new Float32Array([donor,mask,depth(receiverDepth),depth(3.65),roughness,normalX,...donorMasks]));
+      gpu.queue.writeBuffer(uniforms,0,new Float32Array([donor,mask,depth(receiverDepth),depth(3.65),roughness,normalX,...donorMasks,metal,0,0,0]));
       const enc=gpu.createCommandEncoder();
       const p=enc.beginRenderPass({colorAttachments:[world.gpuTexture(target.texture).createView(),...inputs.drawViews]
         .map(view=>({view,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]})),
         depthStencilAttachment:{view:world.gpuTexture(target.depthTexture).createView(),depthLoadOp:'clear',depthClearValue:0,depthStoreOp:'store'}});
       p.setPipeline(fixture);p.setBindGroup(0,bindings);p.draw(3);p.end();gpu.queue.submit([enc.finish()]);
-      light.apply(world,target,camera,inputs,{current:pose,previous:pose,valid,epoch:1},null);
+      light.apply(world,target,camera,inputs,{current:pose,previous:pose,valid,epoch:1,groundBefore:m=>m.identity()},null);
       const view=light.transport.layers.get(null);
       const img=view.history[1-view.index], pitch=256*Math.ceil(img.width*8/256);
       const read=gpu.createBuffer({size:pitch*img.height,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
@@ -71,14 +71,15 @@ try {
       copy.copyTextureToBuffer({texture:img},{buffer:read,bytesPerRow:pitch},[img.width,img.height]);gpu.queue.submit([copy.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       const values=new Float16Array(read.getMappedRange());
-      let red=0,green=0,blue=0,minBlue=0;
+      let red=0,green=0,blue=0,minBlue=0,sure=0,unsure=9;
       for(let y=8;y<40;y++) for(let x=15;x<27;x++){
         const idx=y*pitch/2+x*4;
         red=Math.max(red,values[idx]);green=Math.max(green,values[idx+1]);blue=Math.max(blue,values[idx+2]);
         minBlue=Math.min(minBlue,values[idx+2]);
+        sure=Math.max(sure,values[idx+3]);unsure=Math.min(unsure,values[idx+3]);
       }
       read.destroy();
-      return {red,green,blue,minBlue};
+      return {red,green,blue,minBlue,sure,unsure};
     };
     const bounce=await sample(2,0,false),masked=await sample(0,1,true),cut=await sample(0,0,false);
     const glossy=await sample(2,0,false,true),matte=await sample(2,0,false,true,0.98);
@@ -101,8 +102,11 @@ try {
         excluded.push(await sample(2,0,false,reflection,0.35,0.90,3,donorMasks));
       }
     }
+    // Water keeps the light it mirrors, and in alpha, over one, how sure that is.
+    const water=await sample(2,0,false,true,0.17,0.90,3,[0,0],1/255);
+    const still=await sample(2,0,false,true,0.17,-0.90,3,[0,0],1/255);
     const validation=(await gpu.popErrorScope())?.message;
-    return {bounce,masked,cut,glossy,matte,miss,revealed,changedNormal,rolled,excluded,validation};
+    return {bounce,masked,cut,glossy,matte,miss,revealed,changedNormal,rolled,excluded,water,still,validation};
   });
   console.log(result);
   assert.ifError(result.validation);
@@ -119,6 +123,8 @@ try {
   assert.equal(result.matte.minBlue,0);
   assert.equal(result.miss.red,0);
   assert.equal(result.miss.minBlue,0);
+  assert.ok(result.water.red>0.2 && result.water.sure>1.2 && result.water.sure<=2 && result.water.minBlue===0);
+  assert.ok(result.water.unsure>=1 && result.still.red===0 && result.still.sure===1);
 } finally {
   await browser.close();
   server.close();
