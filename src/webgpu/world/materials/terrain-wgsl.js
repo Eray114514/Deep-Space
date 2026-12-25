@@ -500,8 +500,12 @@ ${terrainFieldShader(true)}
 // ---- The roof of a wood from the air (vegetation/canopy-tile.js) ----
 // Which way the square of wood lies over a place: every stretch of country a
 // few hundred metres across has it turned its own way, so nothing repeats.
-struct RoofChart { east: vec3f, north: vec3f, at: vec2f }
-fn roofChart(p: vec3f, ragged: vec3f) -> RoofChart {
+struct RoofChart { east: vec3f, north: vec3f, at: vec2f, up: vec3f }
+// The square lies level where the ground does. On a hillside that would show the
+// crowns drawn out into stripes down the slope, so there it leans with the hill, by
+// thirty degrees and by fifty, toward the nearest of eight quarters. slope: the
+// normal of the ground.
+fn roofChart(p: vec3f, ragged: vec3f, slope: vec3f) -> RoofChart {
   let q = (p + ragged) / 640.0;
   let corner = floor(q - 0.5);
   var best = 9.0;
@@ -515,11 +519,19 @@ fn roofChart(p: vec3f, ragged: vec3f) -> RoofChart {
     let d = dot(q - centre, q - centre);
     if (d < best) { best = d; own = a; middle = centre; }
   }
-  let up = normalize(middle);
+  let level = normalize(middle);
   let turn = own * 113.0;
-  let x = normalize(cross(select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(up.y) > 0.8), up));
+  let level_x = normalize(cross(select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(level.y) > 0.8), level));
+  let level_y = cross(level, level_x);
+  let fall = vec2f(dot(slope, level_x), dot(slope, level_y));
+  let steep = length(fall) + 0.10 * (own - 0.5);
+  let lean = select(select(0.0, 0.52, steep > 0.30), 0.87, steep > 0.66);
+  let quarter = round(atan2(fall.y, fall.x + 1e-6) * 1.2732395) * 0.78539816;
+  let up = level * cos(lean) + (level_x * cos(quarter) + level_y * sin(quarter)) * sin(lean);
+  let x = normalize(level_x - up * dot(level_x, up));
   let y = cross(up, x);
   var chart: RoofChart;
+  chart.up = up;
   chart.east = (x * cos(turn) + y * sin(turn)) / ROOF_METRES;
   chart.north = (y * cos(turn) - x * sin(turn)) / ROOF_METRES;
   let away = p - middle * 640.0;
@@ -1559,8 +1571,9 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         let wood = select(select(0, 1, smoothstep(0.20, 0.44, t) > 0.2 + 0.6 * standField), 2, rainy);
         var roof = Roof(vec3f(1.0), closed, 1.0, 0.0, 0.0);
         if (canopyFar > 0.001) {
-          roof = roofAt(roofChart(vLocalPos, ragged), placeDx, placeDy, wood, nd, normalize(vLocalNrm), eye, U.uCanopySun,
-            closed, raised * envelope);
+          let hill = normalize(vLocalNrm); let chart = roofChart(vLocalPos, ragged, hill);
+          roof = roofAt(chart, placeDx, placeDy, wood, chart.up, hill, eye, U.uCanopySun,
+            closed, raised * envelope * dot(chart.up, nd));
         }
         // Seen from above a wood shows the ground between its crowns; seen
         // along the ground the crowns stand in front of one another and it
