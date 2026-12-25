@@ -10,9 +10,6 @@ import { dispatch as run, kernel } from './cloud-kernel.js';
 import { CloudRelief } from './cloud-relief.js';
 
 export const thermalSize = 160;
-// Screen-space interval tiles. The producer uses whole 8 × 8 workgroups.
-export const tileColumns = 136;
-export const tileRows = 80;
 const solarSide = 208;
 const layout = [
   ...cloudFieldUniformLayout, ...thermalLayout,
@@ -394,79 +391,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-
-// A tile supplies potential intervals only. Neither its density nor
-// its depth is displayed. Sweep a padded cone along the centre ray,
-// retaining the outer support and the largest intervening clear run.
-const boundsCode = /* wgsl */`
-${wgslStructFromLayout('ThermalUniforms', layout)}
-@group(0) @binding(0) var<uniform> U: ThermalUniforms;
-${cloudFieldBindingsWGSL}
-@group(0) @binding(8) var tForecast: texture_2d_array<f32>;
-@group(0) @binding(10) var<storage, read_write> result: array<vec4f>;
-${thermalFieldWGSL}
-
-@compute @workgroup_size(8,8)
-fn main(@builtin(global_invocation_id) id: vec3u) {
-  let size = vec2f(${tileColumns}.0, ${tileRows}.0);
-  let index = id.y * ${tileColumns}u + id.x;
-  let ndc = ((vec2f(id.xy) + 0.5) / size - 0.5) * vec2f(2.0, -2.0);
-  let view = U.uInvProjection * vec4f(ndc, 1.0, 1.0);
-  let look = U.uCameraWorld * vec4f(view.xyz, 0.0);
-  let rd = normalize((U.uWorldToLocal * look).xyz);
-  let ro = U.uCameraLocal;
-  let cone = length(vec2f(U.uInvProjection[0][0], U.uInvProjection[1][1]) / size);
-  let at = dot(ro, rd);
-  let outer = shellHits(ro, rd, U.uShellTop + 2000.0);
-  let end = min(outer.y + 6400.0, 296000.0);
-  let compact = min(1.0, U.uShellDepth / 7000.0);
-  var t = max(0.0, outer.x - 6400.0);
-  var lo = 1000000.0;
-  var hi = 0.0;
-  var gap = vec2f(0.0);
-  for (var i = 0; i < 1280 && t < end; i++) {
-    let q = U.uCloudMat * (ro + rd * t);
-    let r = length(q);
-    let pad = 1.20 * cone * t;
-    let above = r - U.uShellTop;
-    let below = U.uShellBase - r;
-    if (above > pad && t + at > 0.0) { break; }
-    if (below > pad + 140.0 && length(ro) > U.uShellBase && t + at < 0.0) { break; }
-    let stride = compact * (173.0 + 0.012 * t);
-    let extent = pad + 0.55 * stride;
-    var leap = max(above, below) - pad;
-    if (leap <= 0.56 * stride) {
-      let w = thermalWeather(q);
-      let h = r - U.uShellBase - w.bounds.x;
-      let altitude = layerGap(h, w) - 475.0;
-      if (altitude < 1.55 * extent) {
-        var candidate = extent > 570.0;
-        if (!candidate) {
-          let field = thermalShape(q, w, min(110.0, 0.23 * stride));
-          candidate = field > -350.0 - 1.67 * extent;
-        }
-        if (candidate) {
-          let margin = 1.6 * stride + pad + 150.0;
-          let a = max(0.0, t - margin);
-          if (hi > 0.0 && a - hi > gap.y - gap.x) { gap = vec2f(hi, a); }
-          lo = min(lo, a);
-          hi = t + margin;
-        }
-      }
-      leap = max(leap, 0.29 * (altitude - pad));
-    }
-    t += max(stride, leap);
-  }
-  result[index] = vec4f(lo, hi, gap);
-}
-`;
-
 // Where the outermost grid may hold cloud, for blocks of two voxels a side. One
 // that is empty says how far around it so are the others: 0, 1, 3 or 7 blocks,
 // plus one. Any other has a bit for each voxel, from 16 up. Whole numbers, kept
-// as floats behind the intervals of the tiles in the same buffer.
+// as floats at the head of the buffer.
 export const leapSide = thermalSize / 2;
-export const leapFirst = tileColumns * tileRows;
 const leapHeader = /* wgsl */`
 ${wgslStructFromLayout('ThermalUniforms', layout)}
 @group(0) @binding(0) var<uniform> U: ThermalUniforms;
@@ -474,7 +403,7 @@ ${wgslStructFromLayout('ThermalUniforms', layout)}
 fn blockAt(id: vec3u) -> vec3i { return vec3i(id) + (vec3i(U.uGrid.xyz) >> vec3u(1u)) - ${leapSide / 2}; }
 fn slot(block: vec3i) -> i32 {
   let at = (block % ${leapSide} + ${leapSide}) % ${leapSide};
-  return ${leapFirst * 4} + (at.z * ${leapSide} + at.y) * ${leapSide} + at.x;
+  return (at.z * ${leapSide} + at.y) * ${leapSide} + at.x;
 }
 // Whether all there is so many blocks around was known before the grid moved.
 fn settled(block: vec3i, around: i32) -> bool {
@@ -527,10 +456,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 `;
 
 // From where to where the last frame has seen no cloud, for small blocks of the
-// screen. They lie behind those intervals in the same buffer, two to an entry.
+// screen. They lie behind the blocks in the same buffer, two to an entry.
 export const sightColumns = 320;
 export const sightRows = 180;
-export const sightFirst = leapFirst + leapSide ** 3 / 4;
+export const sightFirst = leapSide ** 3 / 4;
 const sightCode = /* wgsl */`
 ${wgslStructFromLayout('ThermalUniforms', layout)}
 @group(0) @binding(0) var<uniform> U: ThermalUniforms;
@@ -606,8 +535,8 @@ export class ThermalVolume {
     this.size = thermalSize;
     this.passes = [kernel(device, 'ThermalDensity', densityCode), kernel(device, 'ThermalVisibility', lightCode),
       kernel(device, 'ThermalScattering', fillCode), kernel(device, 'ThermalForecast', forecastCode),
-      kernel(device, 'ThermalDiffusion', diffusionCode), kernel(device, 'ThermalBounds', boundsCode),
-      kernel(device, 'ThermalSolar', solarCode), kernel(device, 'ThermalPatches', patchCode),
+      kernel(device, 'ThermalDiffusion', diffusionCode), kernel(device, 'ThermalSolar', solarCode),
+      kernel(device, 'ThermalPatches', patchCode),
       ...[0, 1, 2].map(round => kernel(device, 'ThermalReach' + round, widenCode(round))),
       kernel(device, 'ThermalBlocks', blockCode),
       ...[0, 1, 2].map(round => kernel(device, 'ThermalClear' + round, clearCode(round))),
@@ -721,10 +650,10 @@ export class ThermalVolume {
     const chart = { buffer: this.chart };
     const patches = [Math.ceil(width / 16), Math.ceil(height / 16), 1];
     const columns = [null, null, null, null, null, null, null, this.forecastView];
-    dispatch(device, encoder, this.passes[7], this.forecastBuffer, columns, chart, 'Cloud patches', patches);
-    dispatch(device, encoder, this.passes[8], this.forecastBuffer, [], chart, 'Cloud reach 1', patches);
-    dispatch(device, encoder, this.passes[9], this.forecastBuffer, [], chart, 'Cloud reach 4', patches);
-    dispatch(device, encoder, this.passes[10], this.forecastBuffer, [null, null, null, null, null, null, null, null, chart],
+    dispatch(device, encoder, this.passes[6], this.forecastBuffer, columns, chart, 'Cloud patches', patches);
+    dispatch(device, encoder, this.passes[7], this.forecastBuffer, [], chart, 'Cloud reach 1', patches);
+    dispatch(device, encoder, this.passes[8], this.forecastBuffer, [], chart, 'Cloud reach 4', patches);
+    dispatch(device, encoder, this.passes[9], this.forecastBuffer, [null, null, null, null, null, null, null, null, chart],
       this.forecastView, 'Cloud reach 13', patches);
     device.queue.submit([encoder.finish()]);
   }
@@ -801,7 +730,7 @@ export class ThermalVolume {
       const frame = u.uSolarFrame.value;
       frame.set(x.x, y.x, axis.x, x.y, y.y, axis.y, x.z, y.z, axis.z);
       device.queue.writeBuffer(this.solarBuffer, 0, packUniforms(packed, u));
-      dispatch(device, encoder, this.passes[6], this.solarBuffer, this.inputs, this.solarView, 'Cloud sun columns', [solarSide, solarSide, 1]);
+      dispatch(device, encoder, this.passes[5], this.solarBuffer, this.inputs, this.solarView, 'Cloud sun columns', [solarSide, solarSide, 1]);
     }
   }
 
@@ -813,7 +742,7 @@ export class ThermalVolume {
     this.eye.copy(camera).applyMatrix3(u.uCloudMat.value);
     this.relief.update(encoder, { eye: this.eye, key: this.forecastKey, inputs: this.inputs, uniforms: u });
     // The full reference and the two real-time draws share this layout.
-    // Keep the small interval table in a buffer to leave the last sampled
+    // Keep what is known to be clear in a buffer to leave the last sampled
     // texture binding available for the solar volume.
     const device = this.renderer.backend.device;
     this.bounds ??= device.createBuffer({
@@ -843,11 +772,6 @@ export class ThermalVolume {
     }
     u.tThermalFill.value = this.fill;
     const inputs = this.inputs;
-    if (u.uReference.value === 0) {
-      this.boundsBuffer ??= device.createBuffer({ size: packed.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      device.queue.writeBuffer(this.boundsBuffer, 0, packUniforms(packed, u));
-      dispatch(device, encoder, this.passes[5], this.boundsBuffer, inputs, { buffer: this.bounds }, 'Cloud ranges', [tileColumns / 8, tileRows / 8, 1]);
-    }
     const gridKey = this.forecastKey;
     const dirty = gridKey !== this.filled;
     const sun = this.nextSun.copy(u.uSunDirection0.value).applyMatrix3(u.uCloudMat.value);
@@ -875,9 +799,9 @@ export class ThermalVolume {
         dispatch(device, encoder, this.passes[0], g.densityBuffer, inputs, g.fieldView, 'Cloud mass ' + g.pitch, g.field.width);
         p.set(center.x, center.y, center.z, g.field.width / 2);
         if (g === this.horizon) {
-          for (let k = 11; k < 15; k++) {
-            dispatch(device, encoder, this.passes[k], g.densityBuffer, k === 11 ? [g.fieldView] : [], { buffer: this.bounds },
-              'Cloud clearance ' + (k - 11), leapSide);
+          for (let k = 10; k < 14; k++) {
+            dispatch(device, encoder, this.passes[k], g.densityBuffer, k === 10 ? [g.fieldView] : [], { buffer: this.bounds },
+              'Cloud clearance ' + (k - 10), leapSide);
           }
         }
       } else if (!sunChanged) {
@@ -923,7 +847,7 @@ export class ThermalVolume {
     }
     this.sightBuffer ??= device.createBuffer({ size: packed.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.sightBuffer, 0, packUniforms(packed, u));
-    dispatch(device, encoder, this.passes[15], this.sightBuffer, [this.sightView], { buffer: this.bounds },
+    dispatch(device, encoder, this.passes[14], this.sightBuffer, [this.sightView], { buffer: this.bounds },
       'Cloud sight', [sightColumns / 8, sightRows / 4, 1]);
   }
 
@@ -953,10 +877,9 @@ export class ThermalVolume {
     u.uSolarOrigin.value.w = 0;
     u.tForecast.value = null;
     this.bounds?.destroy();
-    this.boundsBuffer?.destroy();
     this.sightBuffer?.destroy();
     u.tThermalBounds.value = null;
-    this.bounds = this.boundsBuffer = this.sightBuffer = this.sightOf = this.sightView = null;
+    this.bounds = this.sightBuffer = this.sightOf = this.sightView = null;
     this.forecast?.destroy();
     this.forecastBuffer?.destroy();
     this.chart?.destroy();
