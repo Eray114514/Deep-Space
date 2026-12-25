@@ -736,6 +736,26 @@ function prewarmSurfacePipelines(planet, extraPlanets = null) {
   });
 }
 
+// Boarding moves the parked hull and the walker's body into the foreground and
+// cabin layers, and shows the hand effects for the first time. Gather their
+// programs ahead, so stepping onto the ramp compiles nothing.
+function prewarmAboard() {
+  if (!ship.heroLoaded || !nodePipeline.prewarm || !foregroundPass) return;
+  const foreground = ship.foregroundOnly, layers = [...foregroundPass.layers];
+  const body = surfaceGameplay.fpBody, bodyLayer = body?._layer;
+  ship.setForegroundOnly(true);
+  configureShipForegroundLightingLayers();
+  body?.setLayer(ship.separateInterior ? SHIP_INTERIOR_LAYER : SHIP_FOREGROUND_LAYER);
+  foregroundPass.setLayers(RENDER_LOOK_NEXT ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER] : [SHIP_FOREGROUND_LAYER]);
+  try {
+    return nodePipeline.prewarm(scene, camera, { programsOnly: true });
+  } finally {
+    foregroundPass.setLayers(layers);
+    if (bodyLayer !== undefined) body.setLayer(bodyLayer);
+    ship.setForegroundOnly(foreground);
+  }
+}
+
 function prewarmLoadedShipPipelines() {
   if (ship.heroLoadFailed) { shipPipelinesWarmed = true;return; }
   if (!ship.heroLoaded || shipPipelinesWarmed || shipPipelineWarmPending || !surfacePipelinesReady) return;
@@ -788,6 +808,7 @@ function prewarmLoadedShipPipelines() {
     // Parked hull/interior need the production WORLD light and HDR families too.
     await compileLayer(0, 'writeBuffer');
     if (RENDER_LOOK_NEXT) await compileLayer(SHIP_INTERIOR_LAYER, 'writeBuffer');
+    await nodePipeline.prepare(prewarmAboard, options);
   };
   void prepare().then(() => {
     if (!startupPrewarmExpired) {
@@ -7493,6 +7514,8 @@ function startDeparture(port) {
   universe.updateRelative(nav.pos);
   nodePipeline.invalidateTemporalHistory('station-entry');
   prewarmHomePort(port);
+  // Behind the closed airlock, in case the start-up pass ran out of time.
+  nodePipeline.prepare(prewarmAboard)?.catch?.((error) => console.warn('aboard prewarm failed', error));
 }
 
 // Hold Space / Enter (or A) to skip the arrival shot. Any key shows the ring.
