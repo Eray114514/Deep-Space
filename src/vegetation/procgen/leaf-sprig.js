@@ -414,7 +414,7 @@ function onWing(p, fold, twist) {
   return { point: [p[0] * c - p[2] * s * sign, p[1], Math.abs(p[0]) * s * sign * sign + p[2] * c], angle: a * sign };
 }
 
-// Further off than its blades can be told apart a sprig is made of flakes, two triangles
+// Further off than its blades can be told apart a sprig is made of flakes, a triangle
 // each: one to a leaf, and then one to a handful, as large as they are together and lying
 // as one of them does. No more to a sprig than these, unless its kind says so (`flakes`).
 export const FLAKES = [96, 40, 16];
@@ -517,8 +517,8 @@ const THROUGH = 0.87;
 function grainOf({ position, index }) {
   const at = (i) => [position[i * 3], position[i * 3 + 1], position[i * 3 + 2]];
   let sum = 0, weight = 0;
-  for (let i = 0; i < index.length; i += 6) {
-    const [a, b, c] = [at(index[i]), at(index[i + 1]), at(index[i + 2])], area = Math.hypot(...cross(sub(b, a), sub(c, a)));
+  for (let i = 0; i < index.length; i += 3) {
+    const [a, b, c] = [at(index[i]), at(index[i + 1]), at(index[i + 2])], area = 0.5 * Math.hypot(...cross(sub(b, a), sub(c, a)));
     sum += area * Math.sqrt(area);
     weight += area;
   }

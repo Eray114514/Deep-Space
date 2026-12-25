@@ -86,13 +86,22 @@ export function bladeFlake(kind, individual, bend) {
   for (let i = 0; i <= hull.N; i++) { const l = -hull.left[i], r = hull.right[i]; left += l; right += r; high += (l + r) * (hull.y0 + i / hull.N * hull.h); }
   // (each half has the area of its half of the leaf, and is widest where the leaf has its middle)
   const long = hull.high - hull.low, each = 2 * hull.h / hull.N / long, t = high / (left + right);
-  const flat = [[hull.rib(hull.low), hull.low], [-left * each, t], [right * each, t], [hull.rib(hull.high), hull.high]];
+  // One triangle, as long as the leaf and as large, about the same middle (that of the kite through its
+  // two ends and its widest place). Lit at its corners, a flake costs by how many it has.
+  const foot = (hull.low + hull.high + t - long) / 3, rib = hull.rib(foot + long / 3);
+  const flat = [[rib - left * each, foot], [rib + right * each, foot], [hull.rib(hull.high), foot + long]];
   const points = [], normals = [], along = [];
-  for (const [x, y] of flat) {
+  for (const [x, far] of flat) {
+    // (bladePoint knows no further: past its ends a leaf has no direction)
+    const y = clamp(far, -0.1 + E, 1.2 - E);
     const at = (dx, dy) => bladePoint(x + dx, y + dy, bend, hull.rib(y + dy)), dy = sub(at(0, E), at(0, -E));
     points.push(at(0, 0)); normals.push(norm(cross(sub(at(E, 0), at(-E, 0)), dy))); along.push(norm(dy));
   }
-  return { points, normals, along, flat, index: [0, 3, 1, 0, 2, 3] };
+  // (a leaf that hangs over its rib has more skin than the triangle that spans it: grown by as much)
+  const kite = [[hull.rib(hull.low), hull.low], [-left * each, t], [right * each, t], [hull.rib(hull.high), hull.high]].map(([x, y]) => bladePoint(x, y, bend, hull.rib(y)));
+  const skin = (a, b, c) => Math.hypot(...cross(sub(b, a), sub(c, a))), middle = [0, 1, 2].map((k) => (points[0][k] + points[1][k] + points[2][k]) / 3);
+  const grow = Math.sqrt((skin(kite[0], kite[3], kite[1]) + skin(kite[0], kite[2], kite[3])) / skin(...points));
+  return { points: points.map((p) => p.map((v, k) => middle[k] + (v - middle[k]) * grow)), normals, along, flat, index: [0, 1, 2] };
 }
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
