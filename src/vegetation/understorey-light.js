@@ -60,7 +60,7 @@ fn roofOver(roof: f32, ht: f32) -> f32 {
 // the light out of the leaves of a closed roof on a surface (facing, sunUp: how far it and the sun stand toward the zenith,
 // toward: how far it faces the sun)
 fn leafGlowToward(facing: f32, sunUp: f32, toward: f32) -> f32 {
-  return mix(${f(GLOW_LOW)} * (1.0 - 0.55 * abs(facing)) * (0.30 + 0.70 * saturate(0.35 + 0.65 * toward)), ${f(GLOW_HIGH)} * (0.62 + 0.38 * facing), smoothstep(0.08, 0.62, sunUp))
+  return mix(${f(GLOW_LOW)} * (1.0 - 0.55 * abs(facing)) * (0.30 + 0.70 * saturate(0.35 + 0.65 * toward)), ${f(GLOW_HIGH)} * (0.62 + 0.38 * facing) * (1.0 + 0.6 * toward * (1.0 - abs(facing))), smoothstep(0.08, 0.62, sunUp))
     * smoothstep(-0.05, 0.03, sunUp);
 }
 fn leafGlow(facing: f32, sunUp: f32) -> f32 { return leafGlowToward(facing, sunUp, 0.2); }

@@ -506,8 +506,10 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   }
   irradiance += iblIrradiance;
   // The sky is not even: it is brighter round the sun, and sunlit leaves and
-  // ground lie that way too. A trunk in shade still has a light side.
-  irradiance *= wood.sky * (1.0 + mix(0.3, 0.16, leafK) * sunSide);
+  // ground lie that way too. A trunk in shade still has a light side, and the
+  // more so under a roof, where what comes in low comes from the lit side of the
+  // stand: evenly lit all round, a smooth bole was a slab.
+  irradiance *= wood.sky * (1.0 + mix(mix(0.3, 0.58, over), 0.16, leafK) * sunSide);
   if (over > 0.01 && lights.numDirectionalLights > 0u) {
     irradiance += lights.directionalLights[0].color * day * wood.leaves;
   }
