@@ -84,7 +84,9 @@ export class WorldForegroundPass {
     // or feed the glass back into itself on the next frame.
     wetBackdrop.value = null;
     if (wetBackdrop.enabled && this.clearDepth) {
-      this.rainView ??= new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+      this.rainView ??= new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false,
+        // a drop holds the whole view in a few pixels: it reads the smaller sizes (made by the copy below)
+        generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
       this.rainView.setSize(target.width, target.height);
       renderer.initRenderTarget(this.rainView);
       renderer.copyTextureToTexture(target.texture, this.rainView.texture);
