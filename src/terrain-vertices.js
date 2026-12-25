@@ -629,15 +629,21 @@ export class SurfaceStream extends THREE.InterleavedBuffer {
   }
 
   expand(words) {
-    const { stride, constantMask, surfaceColumns } = this;
+    const { stride, constantMask, surfaceColumns, starts, count } = this;
     const src = new Uint32Array(surfaceColumns.buffer, surfaceColumns.byteOffset, surfaceColumns.length);
-    let k = 0;
-    for (let c = 0; c < stride; c++) {
-      if (constantMask & (1 << c)) {
-        const word = src[k++];
-        for (let i = c; i < words.length; i += stride) words[i] = word;
-      } else {
-        for (let i = c; i < words.length; i += stride) words[i] = src[k++];
+    // Finish a small stripe while its interleaved rows are still hot.
+    // A turn can bring hundreds of cold tiles into the same upload.
+    for (let base = 0; base < count; base += 256) {
+      const end = Math.min(count, base + 256) * stride;
+      for (let c = 0; c < stride; c++) {
+        let k = starts[c];
+        if (constantMask & (1 << c)) {
+          const word = src[k];
+          for (let i = base * stride + c; i < end; i += stride) words[i] = word;
+        } else {
+          k += base;
+          for (let i = base * stride + c; i < end; i += stride) words[i] = src[k++];
+        }
       }
     }
     return words;
