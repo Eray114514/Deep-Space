@@ -110,8 +110,8 @@ try {
         let w = weatherSampleAt(p * (U.uShellBase + liftAt(p)));
         let distance = 66000.0 + f32(id.x) * 64.0;
         // A cirrus sheet in front of low clouds, and an isolated thin wisp.
-        let split = frontCoverage(vec3f(68000.0, 79000.0, 77000.0), distance);
-        let wisp = frontCoverage(vec3f(71000.0), distance);
+        let split = frontCoverage(vec3f(68000.0, 79000.0, 77000.0), distance, 0.6);
+        let wisp = frontCoverage(vec3f(71000.0), distance, 0.9);
         data[id.x] = vec4f(w.cov, U.uLiftBase + w.lift + w.lclShift, split, wisp);
       }
     `;

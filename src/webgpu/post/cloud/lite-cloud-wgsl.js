@@ -1613,7 +1613,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let cloud = textureLoad(tCurrent, tc, 0);
   if (surfaceDistance < 0.0) { return cloud; }
   let aux = textureLoad(tCurrentAux, tc, 0).xyz;
-  let inFront = select(cloudAbove, frontCoverage(aux * 1000.0, surfaceDistance), aux.z > 0.0);
+  let inFront = select(cloudAbove, frontCoverage(aux * 1000.0, surfaceDistance, cloud.a), aux.z > 0.0);
   if (aux.z > 0.0 && inFront < 0.98) { occluded = 1.0; }
   return vec4f(cloud.rgb * inFront, 1.0 - (1.0 - cloud.a) * inFront);
 }
