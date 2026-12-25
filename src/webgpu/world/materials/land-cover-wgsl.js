@@ -98,7 +98,7 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   stone *= mix(vec3f(1.0), vec3f(1.22, 0.92, 0.70), 0.75 * bare);   // desert varnish
   // where it rains rock wears lichen and moss, below the frost
   stone *= mix(vec3f(1.0), vec3f(0.72, 0.78, 0.66), (1.0 - cold) * smoothstep(-0.05, 0.45, moist) * (0.45 + 0.55 * c));
-  let rubble = mix(stone, U.uLand[LAND_PALE], 0.35) * (0.94 + 0.20 * c);
+  let rubble = mix(stone, U.uLand[LAND_PALE], 0.12) * (0.94 + 0.20 * c);   // (it fell off the rock over it)
   out.colour = mix(mix(turf, rubble, out.scree), stone, out.rock); out.rubble = rubble;
 
   // ---- snow: it lies above the line, longest where it is shaded, sheltered
