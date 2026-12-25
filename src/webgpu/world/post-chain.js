@@ -22,7 +22,7 @@ import { SMAAPassWebGPU } from '../post/smaa/smaa-pass.js';
 import { GlarePassWebGPU, GLARE_THRESHOLD } from '../post/glare/glare-pass.js';
 import { WindowExposure } from '../post/glare/window-exposure.js';
 import { STAR_GLARE_ENABLED } from '../../star-look.js';
-import { duskOnLand, outdoorChroma } from './daylight-fill.js';
+import { duskOnLand, lowSunOnLand, outdoorChroma } from './daylight-fill.js';
 import { LOOK } from '../post/common/look.js';
 
 const hdr = (name, depth) => {
@@ -157,8 +157,8 @@ export class WebGPUPostChain {
     }
     // A pass chain that drew nothing leaves the world in sceneTarget: its
     // depth is the scene's, which the foreground clears anyway.
-    const dusk = duskOnLand(this.atmosphere.lightingFrame);
-    if (this.window) this.window.dusk = dusk;
+    const dusk = duskOnLand(this.atmosphere.lightingFrame), gold = lowSunOnLand(this.atmosphere.lightingFrame);
+    if (this.window) { this.window.dusk = dusk; this.window.gold = gold; }
     if (present && this.window?.render(read, write, sceneDepth)) {
       read = write;
       write = read === this.a ? this.b : this.a;
@@ -194,7 +194,7 @@ export class WebGPUPostChain {
     if (this.grade.enabled || smaa) {
       if (film) {
         film.render(read, this.display, { exposure: renderer.toneMappingExposure, share: this.filmShare,
-          night: this.grade.uniforms.uNight.value, glow: this.chroma.value - 1, dusk });
+          night: this.grade.uniforms.uNight.value, glow: this.chroma.value - 1, dusk, gold });
       } else {
         renderer.setRenderTarget(this.display);
         this.toneQuad.render(renderer);

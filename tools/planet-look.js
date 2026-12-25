@@ -322,6 +322,16 @@ async function shoot(name, js, out, wait) {
     await page.waitForFunction(() => NMS.idle(), null, { timeout: wait }).catch(() => {});
     await page.evaluate(() => { NMS.setBuildBudget(0); });
     await page.waitForTimeout(1600);
+    // The iris opens by frames, not by the clock: with a busy card two seconds are not enough.
+    await page.evaluate(() => new Promise((done) => {
+      let last = null, still = 0, frames = 0;
+      const step = () => {
+        const stops = NMS.renderLookState?.().meter?.sceneStops ?? 0;
+        still = last !== null && Math.abs(stops - last) < 0.004 ? still + 1 : 0; last = stops;
+        if (still >= 8 || ++frames > 240) done(); else requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }));
     await page.screenshot({ path: `${out}/${name}.png`, timeout: 180000 });
     seen[name] = await page.evaluate(() => { const s = NMS.stats(), m = NMS.renderLookState?.().meter; return { alt: Math.round(s.alt || 0), ...(m ? { scene: m.meteredScene, bright: m.meteredBright, stops: m.sceneStops, hold: +(NMS._pipeline?.post?.window?.hold ?? 0).toFixed(2) } : {}), ...(NMS.idle() ? {} : { waiting: { terrain: s.terrainPending, water: s.waterPending, shore: s.nearWater?.pending } }) }; });
     if (gpu) seen[name].gpu = await page.evaluate(() => window.gpuPassTimes?.() ?? null);
