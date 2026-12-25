@@ -1203,7 +1203,7 @@ export const thermalResolveWGSL = /* wgsl */`
       // low-resolution estimate before feeding back image detail.
       let radius = min(0.94, spread);
       let near = max(segment.x, meanDepth * (1.0 - radius));
-      let far = min(segment.y, meanDepth * (1.0 + radius));
+      let far = min(abs(segment.y), meanDepth * (1.0 + radius));
       let scale = 1.0 / (sigma.ga + vec2f(0.026));
       let baseline = abs(textureSampleLevel(tHistory, sHistory, uv, 0).ga - spatial.ga) * scale;
       let loss = dot(baseline, baseline);
@@ -1282,7 +1282,7 @@ export const thermalResolveWGSL = /* wgsl */`
     let settled = mix(share, movingRay, max(mix(rate, 0.94, replace), 0.78 * reject));
     let resolved = mix(settled, instant, unstable);
     let isolatedSky = flying * smoothstep(0.22, 0.68, lo.a);
-    let result = mix(resolved, clamp(resolved, lo, hi), max(isolatedSky, translating));
+    let result = mix(resolved, clamp(resolved, lo, hi), max(max(isolatedSky, translating), seam));
     return vec4f(max(result.rgb, vec3f(0.0)), clamp(result.a, 0.0, 1.0));
   }
 `;

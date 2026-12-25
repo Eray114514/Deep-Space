@@ -209,7 +209,8 @@ export const thermalIceMarchWGSL = /* wgsl */`
   // The warm-cloud integral has already established whether any
   // light from the far side of the ice shell can reach the eye.
   // The far view brings its own ice.
-  if (!hidden && far < 1.0 && U.uIsolated == 0.0 && (T > 0.0 || r0 > U.uShellTop)) {
+  // (nor is there any before a mountain, seen from below)
+  if (!hidden && far < 1.0 && U.uIsolated == 0.0 && select(T > 0.0 && cut > 1.0e11, true, r0 > U.uShellTop)) {
     let radius = U.uShellTop + U.uShellDepth * 0.085;
     let thickness = U.uShellDepth * 0.34;
     let top = shellHits(ro, rd, radius + thickness);
