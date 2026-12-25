@@ -217,7 +217,12 @@ fn softGrain(v: vec2f) -> f32 {
   for (var k=0u;k<lights.numHemisphereLights;k++) {
     light += getHemisphereLightIrradiance(lights.hemisphereLights[k],normal);
   }
+  let zenith = normalize(object.normalMatrix*U.up.xyz);
+  let lower = saturate(0.5-0.5*dot(zenith,normal));
+  let vane = tag==10.0 || tag==11.0;
+  let fringe = smoothstep(0.79,1.0,max(abs(2.0*uv.x-1.0),uv.y));
   var specular = vec3f(0.0);
+  var through = vec3f(0.0);
   for (var k=0u;k<lights.numDirectionalLights;k++) {
     let sun = getDirectionalLightInfo(lights.directionalLights[k]);
     var shade = 1.0;
@@ -226,7 +231,15 @@ fn softGrain(v: vec2f) -> f32 {
       shade = getShadow(m.shadowMapSize,m.shadowIntensity,m.shadowBias,m.shadowRadius,i.shadow,fragCoordGL(i.clip));
     }
     let facing = dot(normal,sun.direction);
-    light += shade*sun.color*(saturate(facing)+transmit*saturate(-facing));
+    let elevation = saturate(dot(zenith,sun.direction));
+    let bounce = lower*elevation*U.up.w*vec3f(0.65,0.72,0.80);
+    light += sun.color*(bounce+shade*(saturate(facing)+transmit*saturate(-facing)));
+    // Keratin forward-scatters near the vane edge. Pigment blocks more
+    // light along the shaft. Guard the lobe with the same solar visibility.
+    let scatter = pow(saturate(-dot(view,sun.direction)),5.0);
+    let softness = select(0.002,0.009,feathers);
+    let edge = select(softness,0.016+0.057*fringe,vane);
+    through += vec3f(1.0,0.83,0.64)*edge*sun.color*shade*scatter*(0.21+0.79*saturate(-facing));
     let h = saturate(dot(normal,normalize(view+sun.direction)));
     specular += shade*sun.color*select(select(0.007*pow(h,14.0),0.066*pow(h,34.0),tag==4.0),0.78*pow(h,180.0),eye);
   }
@@ -238,7 +251,7 @@ fn softGrain(v: vec2f) -> f32 {
     (1.0-smoothstep(-0.016,0.052,p.y));
   let ao = mix(0.82,1.0,smoothstep(-0.08,0.04,p.y))*(1.0-0.42*axilla);
   // @lighting exportMaterial(normal, select(0.79,0.15,eye), 0.0, color*ao);
-  let rgb = applyFog(color*light*ao*RECIPROCAL_PI+specular,i.eye.z);
+  let rgb = applyFog(color*light*ao*RECIPROCAL_PI+specular+through,i.eye.z);
   return vec4f(rgb,1.0);
 }
 `;
