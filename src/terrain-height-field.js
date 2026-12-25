@@ -1,7 +1,7 @@
 // Exact, renderer-independent terrain authority. Snapshot copies own their
 // parameters and permutations; reconstruction consumes no RNG or renderer state.
 import { treesBeside, WADES } from './vegetation/river-bank.js';
-import { forestRelief, underTrees } from './vegetation/woodland-pattern.js';
+import { OPENED, OPENINGS, forestRelief, underTrees } from './vegetation/woodland-pattern.js';
 import { clamp, frequencyBlend, lerp, smoothstep } from './noise.js';
 import { hash3i, hashFloat } from './rng.js';
 import { regolithCover } from './rock-geology.js';
@@ -225,10 +225,11 @@ export class TerrainHeightField {
     const large = this.R / 3600;
     const largeWeight = frequencyBlend(large, maxFreq);
     const drift = largeWeight ? this.nC.noise(dir.y * large + 3, dir.z * large - 11, dir.x * large + 47) * largeWeight : 0;
+    const small = fineWeight ? this.nC.noise(dir.z * fine, dir.x * fine - 29, dir.y * fine) * fineWeight : 0;
     const patch = (broadWeight ? this.nD.noise(dir.x * broad + 17 + drift * 1.4, dir.y * broad - drift * 1.1,
       dir.z * broad + drift * 0.9) * broadWeight * 0.56 : 0)
       + drift * 0.34
-      + (fineWeight ? this.nC.noise(dir.z * fine, dir.x * fine - 29, dir.y * fine) * fineWeight * 0.18 : 0);
+      + small * 0.18;
     // Whole districts are wooded or open. A field tens of kilometres across
     // and one a few across decide which, so that from high up the country
     // shows woods of every size instead of one blot repeated to the horizon.
@@ -241,8 +242,9 @@ export class TerrainHeightField {
     // are an orchard.
     // its very edge is frayed, tree by tree and clump by clump
     const clumps = this.R / 85, trees = this.R / 36, clumpsWeight = g ? frequencyBlend(clumps, maxFreq) : 0, treesWeight = g ? frequencyBlend(trees, maxFreq) : 0;
-    const fray = (clumpsWeight ? 0.36 * clumpsWeight * this.nD.noise(dir.y * clumps + 7, dir.z * clumps, dir.x * clumps - 3) : 0)
-      + (treesWeight ? 0.20 * treesWeight * this.nC.noise(dir.x * trees, dir.y * trees + 15, dir.z * trees) : 0);
+    const clump = clumpsWeight ? clumpsWeight * this.nD.noise(dir.y * clumps + 7, dir.z * clumps, dir.x * clumps - 3) : 0;
+    const tuft = treesWeight ? treesWeight * this.nC.noise(dir.x * trees, dir.y * trees + 15, dir.z * trees) : 0;
+    const fray = 0.36 * clump + 0.20 * tuft;
     const forest = smoothstep(-0.30, 0.22, margin + district * 2.4 + patch * 0.8 + fray);
     const pocket = smoothstep(-0.16, 0.40, patch);
     // Outside the belt trees stand in groves with open grass between, never
@@ -259,6 +261,10 @@ export class TerrainHeightField {
     const stands = lerp(share, Math.max(grove, outliers), broadWeight);
     const meadow = (0.004 + Math.max(strewn, 0.76 * stands)) * smoothstep(-0.85, -0.45, moisture);
     let cover = lerp(meadow, 0.77 + 0.23 * pocket, forest);
+    // Old trees fall, and take others down with them: a closed wood has openings of one crown and
+    // of thirty, no two alike, ragged all round, more of them in one part of it than in the next.
+    this.opening = g ? forest * smoothstep(OPENINGS[0], OPENINGS[1], 0.56 * clump + 0.24 * tuft + 0.52 * small) : 0;
+    cover *= 1 - OPENED * this.opening;
     if (g) {
       // broken belts of trees along the rivers of dry country
       const belt = smoothstep(18, 60, g.floor) * (1 - smoothstep(90, 200, g.floor + 90 * fray)) * smoothstep(-0.02, 0.29, patch + district * 0.22 + 0.45 * fray);

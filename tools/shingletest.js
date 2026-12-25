@@ -20,6 +20,7 @@ import { terrainScanChart } from '../src/terrain-detail-frame.js';
 import { LAND_COVER_WGSL } from '../src/webgpu/world/materials/land-cover-wgsl.js';
 import { NODES } from '../src/webgpu/world/shingle-stones-wgsl.js';
 import { ShingleStones } from '../src/webgpu/world/shingle-stones.js';
+import { OPENED } from '../src/vegetation/woodland-pattern.js';
 
 const T = SHINGLE_TILE, bytes = readFileSync(new URL('../assets/surfaces/shingle/stones.bin', import.meta.url)), file = new Uint16Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 const { beds, words } = unpackStones(file), F = new Float32Array(words.buffer);
@@ -72,7 +73,8 @@ const cellsAbout = (at, tier, metres, visit) => { const n = Math.ceil(planet.R *
 const onBar = (up) => { const g = planet.groundAt(up, planet.fullMaxFreq); return g.river < 45 && g.rel < 0.24 + 0.018 * Math.max(0, g.river); }, lying = {};
 for (const tier of [TIERS[0], TIERS[2]]) cellsAbout(eye, tier, 150, (cell) => { const rocks = buildRockCell(planet, roles, tier, cell); assert.deepEqual(buildRockCell(planet, roles, tier, cell).map((r) => r.root.toArray()), rocks.map((r) => r.root.toArray())); for (const r of rocks) if (onBar(r.up)) lying[r.asset.id] = (lying[r.asset.id] ?? 0) + 1; });
 console.log('on the bars', JSON.stringify(lying)); assert.ok(lying.washed > 4 && lying.stick > 4 && !lying.mossy && !lying.stump && !lying.small && !lying.patch, 'not what a river leaves');
-const under = [0, 0, 0], ground = [0, 0, 0], shareAt = (d) => { const h = planet.height(d, planet.fullMaxFreq); return planet.treeCoverAt(d, h, planet.landT(h), planet.landMoisture(d), planet.snowWeightAt(d, h), planet.fullMaxFreq); }, sort = (c) => c < 0.05 ? 0 : c > 0.35 ? 2 : 1;
+// (where old trees fell in a wood is no open country: there they lie)
+const under = [0, 0, 0], ground = [0, 0, 0], shareAt = (d) => { const h = planet.height(d, planet.fullMaxFreq); const cover = planet.treeCoverAt(d, h, planet.landT(h), planet.landMoisture(d), planet.snowWeightAt(d, h), planet.fullMaxFreq); return cover / (1 - OPENED * (planet.opening ?? 0)); }, sort = (c) => c < 0.05 ? 0 : c > 0.35 ? 2 : 1;
 const worker = createRockProducer(structuredClone(rockSnapshot(planet, roles, [TIERS[0]])));
 for (let i = 0, found = 0; i < 4000 && found < 220; i++) {
   const y = 1 - 2 * (i + 0.5) / 4000, a = i * 2.399963, d = new THREE.Vector3(Math.cos(a) * Math.sqrt(1 - y * y), y, Math.sin(a) * Math.sqrt(1 - y * y)); if (planet.biomeAt(d, planet.height(d, planet.fullMaxFreq)) !== 'forest') continue; found++;

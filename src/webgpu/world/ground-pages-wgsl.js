@@ -2,6 +2,7 @@
 // lookup that the terrain and the sea read it back with.
 import { LAKES, MARSH } from '../../landform/channel.js';
 import { WADES } from '../../vegetation/river-bank.js';
+import { OPENED, OPENINGS } from '../../vegetation/woodland-pattern.js';
 import { ASHORE, CUTS, DEFAULTS, DRY, RUNS, SEEKS, SHOAL } from '../../landform/landform.js';
 import { JITTER } from '../../landform/lattice.js';
 import { GULLIES, LANDFORM_WGSL, LIST, NODE, PAGE_STRUCT, PIECE, REACH, TILE } from '../../landform/landform-wgsl.js';
@@ -243,19 +244,22 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   let margin = min(min(mix(1.0, (g.shore - 6.0) / 9.0, told), (0.66 * snow - g.h) / 300.0), (moist - 0.09) / 0.24);
   let large = R / 3600.0; let wide = R / 1300.0; let fine = R / 240.0; let wideK = admit(wide, see); let fineK = admit(fine, see); let largeK = admit(large, see); var drift = 0.0;
   if (largeK > 0.0) { drift = largeK * noise(1u, d.yzx * large + vec3f(3.0, -11.0, 47.0)); }
-  var patch_ = drift * 0.34;
+  var patch_ = drift * 0.34; var small = 0.0;
   if (wideK > 0.0) { patch_ += 0.56 * wideK * noise(2u, d * wide + vec3f(17.0 + drift * 1.4, -drift * 1.1, drift * 0.9)); }
-  if (fineK > 0.0) { patch_ += 0.18 * fineK * noise(1u, d.zxy * fine + vec3f(0.0, -29.0, 0.0)); }
+  if (fineK > 0.0) { small = fineK * noise(1u, d.zxy * fine + vec3f(0.0, -29.0, 0.0)); patch_ += 0.18 * small; }
   let region = R / 24000.0; let belt = R / 7200.0; let mid = R / 2100.0;
   let district = 0.45 * admit(region, 0.25 * see) * noise(1u, d.zxy * region + vec3f(13.0, -7.0, 29.0)) + 0.45 * admit(belt, 0.25 * see) * noise(2u, d.yzx * belt + vec3f(-5.0, 34.4, 0.0)) + 0.2 * admit(mid, see) * noise(1u, d * mid + vec3f(9.0, 0.0, -23.0));
-  let clumps = R / 85.0; let trees = R / 36.0; let clumpsK = admit(clumps, see); let treesK = admit(trees, see); var fray = 0.0;
-  if (clumpsK > 0.0) { fray += 0.36 * clumpsK * noise(2u, d.yzx * clumps + vec3f(7.0, 0.0, -3.0)); }
-  if (treesK > 0.0) { fray += 0.20 * treesK * noise(1u, d * trees + vec3f(0.0, 15.0, 0.0)); }
+  let clumps = R / 85.0; let trees = R / 36.0; let clumpsK = admit(clumps, see); let treesK = admit(trees, see); var clump = 0.0; var tuft = 0.0;
+  if (clumpsK > 0.0) { clump = clumpsK * noise(2u, d.yzx * clumps + vec3f(7.0, 0.0, -3.0)); }
+  if (treesK > 0.0) { tuft = treesK * noise(1u, d * trees + vec3f(0.0, 15.0, 0.0)); }
+  let fray = 0.36 * clump + 0.20 * tuft;
   let unseen = 1.0 - 0.5 * (admit(region, 0.25 * see) + admit(belt, 0.25 * see)); let forest = smoothstep(-0.30 - 0.8 * unseen, 0.22 + 0.8 * unseen, margin + district * 2.4 + patch_ * 0.8 + fray); let gather = smoothstep(-0.18, 0.30, district) * (0.45 + 0.55 * smoothstep(-0.60, 0.0, moist));
   let edge = mix(0.66, 0.02, gather); let grove = smoothstep(edge, edge + 0.16, patch_ + 0.45 * fray); let outliers = 0.05 * smoothstep(edge - 0.10, edge, patch_);
   let strewn = 0.085 * smoothstep(-0.70, -0.42, moist) * (1.0 - smoothstep(0.0, 0.26, moist)) * smoothstep(-0.30, 0.45, patch_ + district * 0.6);
   let stands = mix(1.0 / (1.0 + exp((edge + 0.08) / 0.16)), max(grove, outliers), wideK); let meadow = (0.004 + max(strewn, 0.76 * stands)) * smoothstep(-0.85, -0.45, moist);
   var cover = mix(meadow, 0.77 + 0.23 * smoothstep(-0.16, 0.40, patch_), forest);
+  // (the openings that fallen trees have left in it: woodlandCover in terrain-height-field.js)
+  cover *= 1.0 - ${OPENED} * forest * smoothstep(${OPENINGS[0].toFixed(4)}, ${OPENINGS[1].toFixed(4)}, 0.56 * clump + 0.24 * tuft + 0.52 * small);
   let bank = smoothstep(18.0, 60.0, g.floor_) * (1.0 - smoothstep(90.0, 200.0, g.floor_ + 90.0 * fray)) * smoothstep(-0.02, 0.29, patch_ + district * 0.22 + 0.45 * fray);
   // (such belts cover a twentieth of the land, which is all of them a coarse page can carry)
   cover = mix(cover, max(cover, 0.76 * mix(1.0, bank, told) * smoothstep(-0.62, -0.2, moist)), mix(0.055, 1.0, told));

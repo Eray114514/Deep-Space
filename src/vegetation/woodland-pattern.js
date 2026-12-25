@@ -8,6 +8,11 @@ const ramp = (a, b, x) => {
 // and grows under trees is there, and not in a clearing (terrain-wgsl.js has the same line).
 export const underTrees = (cover) => ramp(0.10, 0.42, cover);
 
+// Where in the waves of its clumps and tufts a wood begins to open where old trees
+// fell, and where it is open (woodlandCover in terrain-height-field.js, coverOf in
+// ground-pages-wgsl.js).
+export const OPENINGS = [0.42, 0.56], OPENED = 0.96;
+
 // An old blowdown leaves an elongated break, with regrowth at the rim.
 // The long axes of fallen trees in a swath turn together.
 export function blowdown(x, y, z, seed) {

@@ -1,7 +1,7 @@
 // Exact cell producer, shared by the module worker and synchronous fallback.
 import { Vector3, Quaternion } from '../vendor/three.core.js';
 import { layered, regolithCover, rockPatch } from './rock-geology.js';
-import { blowdown } from './vegetation/woodland-pattern.js';
+import { OPENED, blowdown } from './vegetation/woodland-pattern.js';
 import { standAt } from './vegetation/mineral-stands.js';
 import { direction, mixBits } from './vegetation/cell-grid.js';
 import { packCover, packGround } from './rock-lanes.js';
@@ -71,7 +71,16 @@ const DEADWOOD = { forest: 0.1, grass: 0.003, weird: 0.05, slime: 0.05 };
 function underTrees(p, dir) {
   if (p.type === 'exotic' || p.type === 'toxic') return .03 + .97 * standAt(p, dir, p.mineralBloom(dir, 0, p.fullMaxFreq));
   const h = p.height(dir, p.fullMaxFreq);
-  return .06 + .94 * smooth(.05, .35, p.treeCoverAt(dir, h, p.landT(h), p.landMoisture(dir), p.snowWeightAt(dir, h), p.fullMaxFreq));
+  p.opening = 0;
+  const cover = p.treeCoverAt(dir, h, p.landT(h), p.landMoisture(dir), p.snowWeightAt(dir, h), p.fullMaxFreq);
+  // (one is only where trees would stand without it)
+  if (p.opening) p.opening *= smooth(.05, .35, cover / (1 - OPENED * p.opening));
+  return .06 + .94 * smooth(.05, .35, cover);
+}
+// How far a place lies in an opening that fallen trees have left, where most of them still lie.
+function windthrow(p, dir) {
+  if (!p.landform) return blowdown(dir.x*p.R, dir.y*p.R, dir.z*p.R, p.intSeed);
+  underTrees(p, dir); return p.opening ?? 0;
 }
 // ground with no turf over it, where broken stone lies in the open
 const BARE = new Set(['dryland', 'rock', 'sand', 'ice', 'ember', 'ash', 'regolith']);
@@ -324,7 +333,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     root.addScaledVector(axis, -sink);
     if (role === 'log') {
       const alongX = asset.about.size[0] >= asset.about.size[2];
-      const storm = blowdown(_up.x*p.R,_up.y*p.R,_up.z*p.R,p.intSeed);
+      const storm = windthrow(p,_up);
       const yaw = 1.42*Math.sin(_up.x*p.R*.012 - _up.z*p.R*.008 + p.intSeed%77)
         + (unit(laneSeed,5)-.5)*(3.14 - storm*2.52) + Math.PI*(laneSeed&1);
       const run = _east.clone().multiplyScalar(Math.cos(yaw)).addScaledVector(_north, Math.sin(yaw));
@@ -451,9 +460,10 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     if (deadwood && unit(laneSeed,13) < deadwood*4.8) {
       const a = (lane % n + unit(laneSeed,15))/n, b = (Math.floor(lane/n) + unit(laneSeed,16))/n;
       direction(cell.face,cell.x+a,cell.y+b,cell.n,_v);
-      const storm = blowdown(_v.x*p.R,_v.y*p.R,_v.z*p.R,p.intSeed);
-      const most = deadwood*(1+3.8*storm);
-      if (unit(laneSeed,13) < most && (!p.landform && !strange || unit(laneSeed,13) < most*underTrees(p,_v))) {
+      const wooded = p.landform || strange ? underTrees(p,_v) : 1;
+      const storm = p.landform ? p.opening ?? 0 : blowdown(_v.x*p.R,_v.y*p.R,_v.z*p.R,p.intSeed);
+      const most = deadwood*(1+(p.landform ? 1.9 : 3.8)*storm);
+      if (unit(laneSeed,13) < most*Math.max(wooded,storm)) {
         const kind = unit(laneSeed,14);
         const fallen = place(kind < .44-.31*storm ? 'stick' : kind < .76 ? 'log' : kind < .92 ? 'stump' : 'snag',
           a,b,500+lane);

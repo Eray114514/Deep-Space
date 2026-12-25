@@ -7,7 +7,7 @@
 // plants near the eye and the one sown here are the same tree in the same
 // place, and handing it over from the one to the other shows nothing.
 import { LANE, SOW_HEAD, f, showPass, sowPasses } from './distant-plants-wgsl.js';
-import { GROVE_COVER, GROVE_EDGE, OPEN_LEAST, OUTLOOK, RAIN_STAND_M, RAIN_STEPS, TREE_LANES, WOOD } from '../../vegetation/cell-sampling.js';
+import { GROVE_COVER, GROVE_EDGE, OUTLOOK, RAIN_STAND_M, RAIN_STEPS, STRAYS, TREE_LANES, WOOD } from '../../vegetation/cell-sampling.js';
 import { KINDS as KIND_NAMES, RAIN_BITS, TREE_COUNTRY_WGSL } from '../../vegetation/tree-country.js';
 import { WADES, WATERLINE } from '../../vegetation/river-bank.js';
 import { GROVE_SPREAD, INDIVIDUAL_WGSL, TREE_LANES_WGSL } from '../../vegetation/tree-lanes.js';
@@ -24,8 +24,8 @@ export const DISTANT = { full: 4000, end: 17000, power: 2.6, fade: 0.72, widest:
 export const SOW_PASSES = sowPasses(KINDS * PARTS, /* wgsl */`
 struct Sow {${SOW_HEAD}
   land: vec4f,                    // the datum, the span and the bend of the height that species go by; the sea
-  slope: vec4f,                   // where steep ground lets go of its trees; which kinds this world has (growsOf); metres to a cell
-  waves: array<vec4f, 5>,         // of bays and of old windthrow, by the metre from the page's middle; w the phase there
+  kinds: vec4f,                   // which kinds this world has (growsOf); metres to a cell
+  waves: array<vec4f, 3>,         // of bays, by the metre from the page's middle; w the phase there
 }
 const LANES: i32 = ${TREE_LANES};
 const PLACES: i32 = ${TREE_LANES ** 2};
@@ -37,7 +37,7 @@ fn swell(i: u32, p: vec3f) -> f32 { let turns = (dot(sow.waves[i].xyz, p) + sow.
 
 // how much of a cell's wood is rainforest (rainShare in cell-sampling.js, rainforestAt in terrain-height-field.js)
 fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
-  if ((bitcast<u32>(sow.slope.z) & ${RAIN_BITS}u) == 0u || abs(d.y) > 0.38) { return 0.0; }
+  if ((bitcast<u32>(sow.kinds.x) & ${RAIN_BITS}u) == 0u || abs(d.y) > 0.38) { return 0.0; }
   let land = landOf(h); if (land >= 0.34) { return 0.0; }
   let lat = abs(d.y) + noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0)) * 0.07;
   let rain = (1.0 - smoothstep(0.2, 0.3, lat)) * smoothstep(0.2, 0.3, moist) * (1.0 - smoothstep(0.24, 0.34, land));
@@ -56,8 +56,7 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   // the lie of the cell, by its corners
   var corners: array<vec3f, 4>;
   for (var j = 0; j < 4; j++) { let t = texelOf(corner + vec2f(f32(j & 1), f32(j >> 1))); let p = placeOf(t); corners[j] = p * world.R + (page.centre.xyz + p) * soilAt(t).h; }
-  let dx = corners[1] - corners[0]; let dy = corners[2] - corners[0]; let across_ = cross(dx, dy); let area = length(across_) / (sow.slope.w * sow.slope.w);
-  let rooted = 1.0 - ramp(sow.slope.x, sow.slope.y, 1.0 - abs(dot(normalize(across_), centre))); if (rooted < 0.02) { return; }
+  let dx = corners[1] - corners[0]; let dy = corners[2] - corners[0]; let across_ = cross(dx, dy); let area = length(across_) / (sow.kinds.y * sow.kinds.y);
   // ground that falls away before one opens a view here and there (outlook in cell-sampling.js)
   var view = vec3f(0.0); var aside = vec3f(0.0); var opens = false;
   if ((own & 7u) == 1u && jungle < 0.55 && max(1.0 - ramp(14.0, 86.0, here.h - sow.land.w), ramp(0.28, 0.42, land)) > 0.06) {
@@ -69,7 +68,8 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
     if (dot(fall, fall) >= ${f(OUTLOOK.least)}) { let w = normalize(fall); view = east * w.x + north * w.y; aside = cross(centre, view); opens = soilAt(middle + (e * w.x + n * w.y) * ${f(OUTLOOK.fore / OUTLOOK.reach)}).h < here.h - ${f(OUTLOOK.fall)}; }
   }
   // which of its places lie in a grove, and how thickly both sides are stocked
-  var inside = 0; var groveCover = 0.0; var openCover = 0.0; var groves = vec2u(0u); var roots: array<vec2f, ${TREE_LANES ** 2}>;
+  // (in the open each goes by the cover at its own root: strayRoll in cell-sampling.js)
+  var inside = 0; var groveCover = 0.0; var open = 0.0; var groves = vec2u(0u); var roots: array<vec2f, ${TREE_LANES ** 2}>; var strays: array<f32, ${TREE_LANES ** 2}>;
   let middle_ = placeOf(middle) * world.R;
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ 0xc2b2ae35u);
@@ -77,26 +77,23 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
     let bed = soilAt(t); var c = select(bed.cover, 0.0, bed.marsh <= 0.5 && (bed.river < 0.5 || bed.rel < 0.15));
     if (c > 0.1) {
       let p = placeOf(t) * world.R; let bay = swell(0u, p) * swell(1u, p); let hem = ramp(0.06, 0.32, c) * (1.0 - ramp(0.46, 0.79, c));
-      let gale = ramp(1.46, 1.94, swell(2u, p) + swell(3u, p) + 0.14 * swell(4u, p));
-      c = max(0.0, c + hem * bay * 0.23 - 0.91 * gale * (1.0 - jungle));
+      c = max(0.0, c + hem * bay * 0.23);
       if (opens) {
-        let q = p - middle_; let along = dot(q, view); let fan = ramp(-21.0, -6.0, along) * (1.0 - ramp(24.0, 43.0, along));
-        c *= 1.0 - fan * (1.0 - ramp(5.0, 14.0, abs(dot(q, aside) + 4.0 * bay) - max(0.0, along) * 0.19));
+        let q = p - middle_; let along = dot(q, view); let nib = swell(2u, p); let far = along + 9.0 * bay + 5.0 * nib; let fan = ramp(-21.0, -6.0, far) * (1.0 - ramp(24.0, 43.0, far));
+        c *= 1.0 - fan * (1.0 - ramp(5.0, 14.0, abs(dot(q, aside) + 9.0 * bay - 4.0 * nib) - max(0.0, along) * 0.19));
       }
     }
-    if (c <= ${f(GROVE_COVER)} + ${f(GROVE_EDGE)} * randomLane(seed, 9u)) { openCover += c; continue; }
+    if (c <= ${f(GROVE_COVER)} + ${f(GROVE_EDGE)} * randomLane(seed, 9u)) { strays[lane] = ${f(STRAYS)} * c; let roll = randomLane(seed, 0u); if (roll < strays[lane]) { open = max(open, roll + 1e-6); } continue; }
     inside++; groveCover += c; if (lane < 32) { groves.x |= 1u << u32(lane); } else { groves.y |= 1u << u32(lane - 32); }
   }
   let cover = select(0.0, groveCover / f32(max(inside, 1)), inside > 0); let closed = ${f(WOOD)} * min(1.0, 0.45 + cover);
-  var open = select(0.0, 0.35 * openCover / f32(max(PLACES - inside, 1)), inside < PLACES);
-  if (open < ${f(OPEN_LEAST)}) { open = select(0.0, ${f(OPEN_LEAST)}, f32(mixBits(own ^ 0x9a42d4c3u)) / 4294967296.0 < open / ${f(OPEN_LEAST)}); }
   if (inside == 0 && open == 0.0) { return; }
   let lat = abs(centre.y); let last = world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat) - 0.33 * smoothstep(0.88, 0.99, lat));
-  let sorts = treeCountry(centre, coldAt(here.h / last, lat), wetAt(here.moist), ramp(0.3, 0.75, cover), here.river, here.h - sow.land.w, swamp, steps, bitcast<u32>(sow.slope.z));
+  let sorts = treeCountry(centre, coldAt(here.h / last, lat), wetAt(here.moist), ramp(0.3, 0.75, cover), here.river, here.h - sow.land.w, swamp, steps, bitcast<u32>(sow.kinds.x));
   for (var lane = 0; lane < PLACES; lane++) {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ 0xc2b2ae35u); let rank = randomLane(seed, 9u); if (rank >= sow.most) { continue; }
     let grove = groveAt(groves.x, groves.y, u32(lane)); let crowd = crowdAt(groves.x, groves.y, u32(lane), u32(LANES), cover);
-    if (randomLane(seed, 0u) >= select(open, closed, grove) * rooted * area * sow.density) { continue; }
+    let roll = randomLane(seed, 0u); if (roll >= select(open, closed * area, grove) * sow.density || (!grove && roll >= strays[lane])) { continue; }
     let t = roots[lane]; let soil = soilAt(t); let wades = soil.marsh > 0.5;
     if (select(select((soil.river < 0.5) || (soil.rel < 0.8), (soil.rel < 0.15), (soil.cover > 0.5)) || soil.h - sow.land.w < 0.45, soil.rel < ${f(-WADES[0])} || soil.h - sow.land.w < 0.3, wades)) { continue; }
     // from here on as in vegetation-placement-wgsl.js
