@@ -87,7 +87,8 @@ export async function inStudio({ width, height, quality }, work) {
             lo = Math.min(lo, l);
           }
           if (hi < 9 || hi === lo) throw Error('Black or blank frame');
-          const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+          const blob = canvas.convertToBlob ? await canvas.convertToBlob({ type: 'image/png' })
+            : await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
           if (!blob) throw Error('PNG encoding failed');
           const res = await fetch(opts.sink + index, { method: 'POST', body: blob.slice() });
           if (!res.ok) throw Error('Frame transfer failed');

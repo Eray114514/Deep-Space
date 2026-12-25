@@ -15,12 +15,15 @@ export function job(script, name, args) {
   const quality = args.quality ?? (draft ? 'balanced' : output.quality ?? 'ultra');
   const crf = output.crf ?? (draft ? 19 : 15);
   const warmup = output.warmup ?? (draft ? 44 : 72);
+  const samples = args.samples !== undefined ? Number(args.samples) : draft ? 1 : output.samples ?? 8;
+  const shutter = output.shutter ?? 0.5;
   const scale = draft ? Math.min(1, 640 / (output.width ?? 3840)) : 1;
   const width = draft ? Math.min(output.width ?? 3840, 640) : output.width ?? 3840;
   const height = draft ? 2 * Math.round((output.height ?? 2160) * scale / 2) : output.height ?? 2160;
   if (![width, height].every(x => Number.isInteger(x) && x >= 64 && x <= 4096 && x % 2 === 0)
     || !Number.isInteger(fps) || fps < 1 || fps > 240 || !Number.isInteger(warmup) || warmup < 1
     || !Number.isInteger(crf) || crf < 0 || crf > 51
+    || !Number.isInteger(samples) || samples < 1 || samples > 64 || !(shutter > 0 && shutter <= 1)
     || !['performance','balanced','high','ultra','cinema'].includes(quality) || !['frames','video','still'].includes(mode)) {
     throw Error('Invalid output settings');
   }
@@ -42,15 +45,15 @@ export function job(script, name, args) {
       (!/^\d+$/.test(args.resume) || Number(args.resume) > count)) throw Error('Invalid resume frame');
   name = args.out ?? name + (draft ? '-draft' : '') + (mode === 'still' ? '-' + still : '');
   if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(name)) throw Error('Use a plain output name');
-  return { name, width, height, fps, mode, count, still, quality, warmup, crf, cuts };
+  return { name, width, height, fps, mode, count, still, quality, warmup, samples, shutter, crf, cuts };
 }
 
 async function render(config, args) {
-  const { cuts, width, height, fps, count, still, quality, name, warmup } = config;
+  const { cuts, width, height, fps, count, still, quality, name, warmup, samples, shutter } = config;
   const mp = width * height / 1e6;
   const seconds = (still === undefined ? cuts.length : 1) * (65 + warmup * (0.05 + mp * 0.02))
-    + (still === undefined ? count : still + 1) * (0.10 + mp * 0.11);
-  console.log(`${name}  ${width}×${height}  ${count} frames @ ${fps}  ${quality}. Estimate (excluding queue): ${Math.ceil(seconds / 60)} min, ${(mp * count * 2.5 / 1000).toFixed(2)} GB PNG + video.`);
+    + (still === undefined ? count : still + 1) * (0.10 + mp * (0.08 + 0.03 * samples));
+  console.log(`${name}  ${width}×${height}  ${count} frames @ ${fps}  ${quality}, ${samples} samples. Estimate (excluding queue): ${Math.ceil(seconds / 60)} min, ${(mp * count * 2.5 / 1000).toFixed(2)} GB PNG + video.`);
   if (args.estimate) return;
   const out = openOutput(config, args.resume);
   const meta = { cuts: [], from: out.from };
@@ -58,7 +61,7 @@ async function render(config, args) {
     for (const cut of cuts) {
       const first = still ?? out.from;
       if (first >= cut.start + cut.n || still !== undefined && first < cut.start) continue;
-      const info = await prepare({ shot: cut.shot, fps, warmup, seed: cut.seed });
+      const info = await prepare({ shot: cut.shot, fps, warmup, samples, shutter, seed: cut.seed });
       meta.cuts.push({ start: cut.start, ...info });
       // Reconstruct ALL state (including feedback textures, simulation and
       // dither phases) from the last cut. Only read back the seam and new frames.
@@ -84,10 +87,10 @@ async function render(config, args) {
 export async function main(argv) {
   const str = { type: 'string' }, flag = { type: 'boolean' };
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
-    draft: flag, estimate: flag, frames: flag, still: str, out: str, resume: str, quality: str, help: flag,
+    draft: flag, estimate: flag, frames: flag, still: str, out: str, resume: str, quality: str, samples: str, help: flag,
   } });
   if (values.help || !positionals.length) {
-    console.log('node tools/cinema.js <script.json>... [--draft] [--still N | --frames] [--resume auto|N] [--out NAME] [--quality TIER] [--estimate]');
+    console.log('node tools/cinema.js <script.json>... [--draft] [--still N | --frames] [--resume auto|N] [--out NAME] [--quality TIER] [--samples N] [--estimate]');
     if (!values.help) process.exitCode = 2;
     return;
   }
