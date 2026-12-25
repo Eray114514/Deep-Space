@@ -41,6 +41,9 @@ fn segment(q: vec2f, a: vec2f, b: vec2f, c: vec2f, d: vec2f) -> vec2f {
   if (tag>=9.0 && tag<=16.0) {
     // The manus swings around the flank after the elbow lifts clear.
 ${wingStroke}
+    if (species==2u && tag==11.0) {
+      p.y += 0.026*smoothstep(4.0,9.0,detail.w)*pow(detail.y,3.8);
+    }
     let extend = smoothstep(0.0,1.0,spread);
     let arc = 4.0*extend*(1.0-extend)*smoothstep(0.05,0.37,extent);
     p = mix(folded,p,extend)+arc*vec3f(side*0.092,0.108,-0.096);
@@ -94,21 +97,23 @@ ${wingStroke}
     p = vec3f(xz.x,yz.x,xz.y+pivot.y);
     // Lower and extend the articulated neck. Keep the cranium level while
     // the base follows the thorax. Scapular motion dies out before the head.
-    let angle = reach*select(0.91,0.57,species==2u || species==1u);
-    let pivot0 = vec2f(-0.008,cervical.z-0.084);
-    let region = smoothstep(0.01,0.18,source.z+0.69*source.y);
-    let bend = angle*region;
-    let base = swivel(p.yz-pivot0,bend)+pivot0;
-    let skull = swivel(pivot-pivot0,bend)+pivot0;
-    let level = swivel(base-skull,-bend*column)+skull;
-    let correction = (pivot+extension*reach-skull)*column;
-    p = vec3f(p.x,level+correction);
-    n = vec3f(n.x,swivel(n.yz,bend*(1.0-column)));
+    // In flight the column unfolds along the breast. Distribute extension
+    // over the whole tract so the ventral sternum never follows the skull.
+    let top = select(0.135,0.083,species==2u || species==1u);
+    let anterior = smoothstep(-0.035,0.155,source.z+0.29*source.y);
+    let neck = smoothstep(-0.057,top,source.y);
+    let advance = smoothstep(-0.055,top+0.008,source.y+0.14*(source.z-cervical.z));
+    let drop = neck*anterior;
+    p = vec3f(p.x,p.yz+extension*vec2f(drop,advance*anterior)*reach);
+    let turn = reach*(1.0-neck)*anterior*0.68;
+    n = vec3f(n.x,swivel(n.yz,turn));
     p.y += beat*(0.012-0.013*cos(phase))*smoothstep(0.0,0.071,p.y)*
       (1.0-smoothstep(0.018,0.144,abs(p.z-0.015)));
     if (tag==8.0) {
-      p.x *= 1.0+abs(bank)*0.84+0.22*recovery+support*spread*0.43;
-      if (species==4u) { p.y += 0.029*abs(p.x)*15.0; }
+      let fan = select(1.0,0.62,species==1u);
+      p.x *= fan*(1.0+abs(bank)*0.62+0.22*recovery+support*spread*0.43);
+      if (species==2u) { p.y += 0.12*abs(p.x)*detail.y; }
+      if (species==4u) { p.y += 0.016*abs(p.x)*15.0; }
       p.y -= 0.019*drive*beat*detail.y+0.028*support*spread;
     }
     p.y -= heave*(1.0-weight);
@@ -152,7 +157,12 @@ const paint = /* wgsl */`
     }
     if (tag==0.0 || tag==3.0) {
       let eyeRing = length((p.yz-vec2f(0.155,0.184))*vec2f(144.0,122.0));
-      color *= 0.73+0.27*smoothstep(0.9,1.6,eyeRing+rag*0.09);
+      let lore = abs(p.y-0.144-0.31*(0.212-p.z));
+      let spot = 1.0-smoothstep(0.001,0.011,lore+0.003*rag);
+      color *= 1.0-0.27*spot*smoothstep(0.155,0.196,p.z);
+      let gape = 1.0-smoothstep(0.001,0.006,abs(p.y-0.144+0.26*(p.z-0.22))+0.002*plume);
+      color = mix(color,vec3f(0.31,0.19,0.08),gape*smoothstep(0.195,0.221,p.z));
+      color *= 0.56+0.44*smoothstep(0.9,1.92,eyeRing+rag*0.09);
     }
   }
   if (species==2u) {
@@ -165,10 +175,10 @@ const paint = /* wgsl */`
     if (tag==0.0 || tag==3.0) {
       let d = p.y-0.090-0.28*(0.175-p.z);
       let hood = smoothstep(0.152,0.198,p.z)*smoothstep(0.055,0.076,p.y);
-      let mask = exp(-1890.0*dot(p.yz-vec2f(0.095,0.211),p.yz-vec2f(0.095,0.211)));
-      color *= 1.0-0.56*mask+hood*0.71*smoothstep(0.008,0.023,d);
+      let mask = exp(-1520.0*dot(p.yz-vec2f(0.095,0.211),p.yz-vec2f(0.095,0.211)));
+      color *= 1.0-0.68*mask+hood*0.71*smoothstep(0.008,0.023,d);
       if (tag==3.0) {
-        color *= 0.84+0.69*smoothstep(0.41,1.0,uv.y)+0.23*plume;
+        color *= 0.79+0.93*smoothstep(0.41,1.0,uv.y)+0.23*plume;
       }
     }
     if (tag==11.0 || tag==10.0 || tag==8.0) {
@@ -227,7 +237,7 @@ const paint = /* wgsl */`
         color = mix(vec3f(0.68,0.66,0.60),blue,smoothstep(crown,crown+0.004,h));
         let eyebrow = (1.0-smoothstep(0.008,0.013,abs(h-line)))*smoothstep(0.033,0.067,p.z);
         let bib = 1.0-smoothstep(0.0,0.006,h-collar);
-        let ear = (1.0-smoothstep(0.031,0.061,p.z-0.37*(h-0.126)+0.006*rag))*(1.0-smoothstep(0.123,0.163,h));
+        let ear = (1.0-smoothstep(0.022,0.061,p.z+0.49*(h-0.126)+0.008*rag))*(1.0-smoothstep(0.105,0.166,h));
         color = mix(color,navy,max(ear,max(eyebrow,bib)));
       } else if (p.y<0.015) {
         color = mix(color,navy,(1.0-smoothstep(0.005,0.026,side))*smoothstep(-0.02,0.05,p.z));
@@ -239,7 +249,7 @@ const paint = /* wgsl */`
   }
   if (species==1u) {
     if (reverse && tag>=9.0 && tag<=15.0) {
-      color = mix(color,vec3f(0.51,0.416,0.297),1.0-smoothstep(0.138,0.425,abs(p.x)));
+      color = mix(color,vec3f(0.66,0.523,0.376),1.0-smoothstep(0.138,0.449,abs(p.x)));
     }
     if (tag==0.0 || tag==3.0) {
       let h = p.y+plume*0.002;
@@ -248,7 +258,7 @@ const paint = /* wgsl */`
       let forehead = smoothstep(0.184,0.201,p.z)*(1.0-smoothstep(0.109,0.128,h));
       let rust = max(forehead,throat*chest*smoothstep(-0.016,0.012,h));
       color = mix(vec3f(0.61,0.52,0.39),vec3f(0.012,0.021,0.049),smoothstep(-0.009,0.0,h+0.036*chest));
-      color = mix(color,vec3f(0.192,0.034,0.015),rust);
+      color = mix(color,vec3f(0.128,0.033,0.018),rust);
       color *= 1.0+close*(0.28*plume+0.22*rag);
     }
     if (tag==8.0) {

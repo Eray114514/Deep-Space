@@ -63,11 +63,11 @@ def model(s):
     def arm(t):
         return .037+.436*t,.097-.035*sin(t*5.4)+.007*t,.14-.054*t
     def paint(row,j,t):
-        if row==11 and j>=5:
+        if row==11 and j>=4:
             return (42,43,47)
         if row in (10,11):
             return (156,163,173)
         return PEARL if row<15 else (156,168,181)
     def hand(t):
         return .038+.294*t,-.116-.035*sin(t*2.82)
-    wings(s,arm,primary,15,PEARL,paint,hand,.087,.228,.341,.27)
+    wings(s,arm,primary,15,PEARL,paint,hand,.087,.228,.341,.27,mirrors=True)

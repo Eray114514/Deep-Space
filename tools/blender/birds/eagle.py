@@ -21,7 +21,7 @@ def field(x,y,z):
     corpus = union(union(body,back,.034),nape,.044)
     skull = ball(x,y-.092,z-.173,.048,.046,.054)
     skull = np.maximum(skull,y-.135+.052*(z-.166)+2.7*x*x)
-    brow = ball(abs(x)-.033,y-.112+.20*(z-.194),z-.197,.017,.0065,.031)
+    brow = ball(abs(x)-.033,y-.112+.23*(z-.194),z-.197,.015,.0065,.028)
     throat = ball(x,y-.069,z-.162,.042,.032,.054)
     head = union(union(skull,brow,.006),throat,.018)
     socket = ball(abs(x)-.047,y-.101,z-.203,.011,.010,.014)
@@ -72,4 +72,4 @@ def model(s):
         return WALNUT.lerp(SEPIA,t*.66)
     def hand(t):
         return .059+.295*t,-.135-.045*sin(t*2.35)
-    wings(s,arm,primary,18,SEPIA,paint,hand,.119,.265,.321,.28)
+    wings(s,arm,primary,18,SEPIA,paint,hand,.119,.265,.321,.28,fingers=True)

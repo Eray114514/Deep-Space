@@ -48,4 +48,4 @@ def model(s):
     def paint(row,j,t):
         return NAVY if row>=12 else (59,52,54)
     wings(s,arm,primary,12,NAVY,paint,lambda t:(.042+.289*t,-.159+.047*t),
-          .079,.22,.337,.31)
+          .079,.22,.337,.31,swept=True)
