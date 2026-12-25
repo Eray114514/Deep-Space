@@ -10,7 +10,8 @@ import { LEAF_PX, LEAF_SHAPES } from './procgen/leaf-form.js';
 const THREADS = Math.min(5, Math.max(2, Math.floor((globalThis.navigator?.hardwareConcurrency || 4) / 4)));
 const kinds = new Map();
 const NONE = { relief: null, tint: null, ready: false };
-const waiting = [];
+const waiting = [], given = [];
+const LATE = 3000;     // ms
 let threads = null, gardener = null;
 const sprigs = new Map();
 
@@ -45,20 +46,26 @@ function layers(data, name) {
   return texture;
 }
 
-// (the next leaf goes to whichever thread is free, not to each in turn)
+// The next leaf goes to whichever thread is free, not to each in turn. A thread
+// can take half a minute to start while a landscape is being built: a leaf it
+// has not given back by then is drawn by one that is up, whoever is first.
 function give(thread) {
-  const next = waiting.shift();
-  if (next) thread.postMessage(next);
+  const now = performance.now(), late = given.find((leaf) => !leaf.again && now - leaf.at > LATE), next = late || waiting.shift();
   thread.idle = !next;
+  if (!next) return;
+  if (late) late.again = true; else given.push(Object.assign(next, { at: now }));
+  thread.postMessage({ kind: next.kind, individual: next.individual });
 }
 
 function take({ target, data: { kind, individual, relief, tint, error } }) {
+  const one = given.findIndex((leaf) => leaf.kind === kind && leaf.individual === individual), maps = kinds.get(kind);
+  if (one >= 0) given.splice(one, 1);
   give(target);
-  const maps = kinds.get(kind);
+  if (one < 0) return;
   if (error || !maps) { console.warn('Leaves stay pictures:', error); return; }
-  const one = LEAF_PX * LEAF_PX * 4;
-  maps.drawn.relief.set(relief, individual * one);
-  maps.drawn.tint.set(tint, individual * one);
+  const bytes = LEAF_PX * LEAF_PX * 4;
+  maps.drawn.relief.set(relief, individual * bytes);
+  maps.drawn.tint.set(tint, individual * bytes);
   if (--maps.drawn.left) return;
   maps.relief = layers(maps.drawn.relief, `leaf relief ${kind}`);
   maps.tint = layers(maps.drawn.tint, `leaf tint ${kind}`);
