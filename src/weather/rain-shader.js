@@ -97,12 +97,13 @@ fn rainPoint(seed: vec4f, corner: vec2f, splash: bool) -> vec4f {
     if (life < 0.0 || life >= 1.0) { return vec4f(0.0); }
     let origin: vec3f = p - vel * hit;
     let side: vec3f = normalize(vec3f(origin.z,0.0,-origin.x) + vec3f(0.0001));
-    let radius: f32 = (0.031 + 0.070 * size) * (0.44 + 1.20 * life);
-    let height: f32 = (0.016 + 0.066 * size) * (0.38 + sin(life * 3.14159));
+    // As high as it is wide: a few beads thrown up, that fall back within the life.
+    let radius: f32 = 0.022 + 0.045 * size;
     let spray: vec3f = vec3f(vel.x,0.0,vel.z) * (0.012 * life * corner.y);
     let wp: vec3f = origin + spray + side * (corner.x * radius * 2.0)
-      + vec3f(0.0,0.008 + height * corner.y,0.0);
-    return vec4f(wp,farFade * (1.0 - life) * (0.72 + onHull * 0.24));
+      + vec3f(0.0,0.004 + radius * corner.y,0.0);
+    // (whole part: how far on it is, in 32nds, from 1; the rest: how much it shows)
+    return vec4f(wp,1.0 + floor(life * 32.0) + min(0.99,farFade * (0.72 + onHull * 0.24)));
   }
   if (hit >= 0.0) { return vec4f(0.0); }
   let rel: vec3f = vel - U.uEyeVel;
@@ -127,6 +128,25 @@ fn rainColor(p: vec3f, splash: bool) -> vec3f {
 `;
 
 const profile = /* wgsl */`
+// One bead of a splash, from the middle of it up and out and down again. Never
+// less than a pixel wide, and the fainter for it.
+fn bead(q: vec2f, seed: f32, life: f32, px: f32) -> f32 {
+  let way: f32 = (fract(seed * 17.31) * 2.0 - 1.0) * (0.12 + 0.80 * life);
+  let up: f32 = (0.35 + 0.60 * fract(seed * 43.73)) * 4.0 * life * (1.0 - life);
+  let r0: f32 = 0.030 + 0.035 * fract(seed * 91.17);
+  let r: f32 = max(r0,0.75 * px);
+  return (r0 / r) * (1.0 - smoothstep(0.25,1.0,length(q - vec2f(way,up)) / r));
+}
+fn beads(uv: vec4f, life: f32, px: f32) -> f32 {
+  let q: vec2f = vec2f(uv.x * 2.0,uv.y);
+  let s: f32 = uv.z * 3.71 + uv.w;
+  // the low rim the drop leaves where it went in
+  let rim: f32 = length(vec2f(q.x,3.4 * q.y)) - (0.10 + 0.34 * life);
+  let wide: f32 = max(0.045,px);
+  let crown: f32 = 0.30 * (1.0 - life) * (0.045 / wide) * (1.0 - smoothstep(0.0,wide,abs(rim)));
+  return crown + bead(q,s + 0.137,life,px) + bead(q,s + 0.291,life,px)
+    + bead(q,s + 0.533,life,px) + bead(q,s + 0.719,life,px) + bead(q,s + 0.871,life,px);
+}
 fn rainProfile(uv: vec4f, splash: bool) -> f32 {
   let x: f32 = uv.x * 2.0;
   let y: f32 = uv.y;
@@ -171,7 +191,9 @@ ${profile}
   return out;
 }
 @fragment fn fs(i: RainVertex) -> @location(0) vec4f {
-  return vec4f(i.color.rgb,i.color.a * rainProfile(i.uv,${splash}));
+${splash ? `  let px = fwidth(i.uv.x) * 2.0;
+  if (i.color.a >= 1.0) { return vec4f(i.color.rgb,fract(i.color.a) * beads(i.uv,(floor(i.color.a) - 0.5) / 32.0,px)); }
+` : ''}  return vec4f(i.color.rgb,i.color.a * rainProfile(i.uv,${splash}));
 }`;
 }
 
@@ -203,7 +225,9 @@ ${varying}
 ${toGLSL(profile)}
 void main(){
   #include <logdepthbuf_fragment>
-  gl_FragColor = vec4(vRain.rgb,vRain.a * rainProfile(vRainUV,${splash}));
+${splash ? `  float px = fwidth(vRainUV.x) * 2.0;
+  if (vRain.a >= 1.0) { gl_FragColor = vec4(vRain.rgb,fract(vRain.a) * beads(vRainUV,(floor(vRain.a) - 0.5) / 32.0,px)); return; }
+` : ''}  gl_FragColor = vec4(vRain.rgb,vRain.a * rainProfile(vRainUV,${splash}));
 }`,
   };
 }
