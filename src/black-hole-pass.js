@@ -5,13 +5,8 @@
 // ordinary planetary systems.
 //
 // Runs in linear HDR after participating media and before PortalCompositePass,
-// ForegroundPass (ship hull & cockpit), TemporalAA, UnrealBloomPass and tonemap:
-//   1. Bends background stars, nebulae, Milky Way band and system stars in tBase
-//      along exact Schwarzschild / prograde-Kerr null geodesics (forming real
-//      Einstein rings and swallowing all light inside the critical shadow curve).
-//   2. Integrates primary (n=0), secondary under-lensed (n=1), and photon-ring
-//      (n>=2) crossings of the differentially sheared spiral accretion disc with
-//      relativistic Doppler beaming and gravitational redshift.
+// ForegroundPass (ship hull & cockpit), TemporalAA, UnrealBloomPass and tonemap.
+// The sky behind is bent round the hole and the disc is drawn in front of it.
 
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from '../vendor/jsm/postprocessing/Pass.js';
@@ -84,7 +79,7 @@ export const BlackHolePassShader = {
     // screen-space frustum, preventing clamped screen-edge streaks.
     vec3 proceduralFarSky(vec3 dir) {
       vec3 d = normalize(dir);
-      float band = exp(-pow(d.y * 4.2, 2.0));
+      float band = exp(-17.64 * d.y * d.y);
       vec3 dust = mix(vec3(0.004, 0.006, 0.010), vec3(0.026, 0.020, 0.014), band) * (0.4 + 0.6 * band);
 
       // Multi-cell crisp procedural stars on the unit sphere
@@ -107,19 +102,21 @@ export const BlackHolePassShader = {
       return dust + starCol * star;
     }
 
-    vec3 sampleDeflectedSky(vec3 dOut, float bhDist, float outerR, float einsteinBoost) {
+    vec3 sampleDeflectedSky(vec3 dOut, float bhDist, float outerR) {
       vec3 viewDir = uWorldToViewRot * dOut;
       vec3 skyFallback = proceduralFarSky(dOut);
       if (viewDir.z >= -0.04) {
-        return skyFallback * einsteinBoost;
+        return skyFallback;
       }
       vec4 clip = uProjection * vec4(viewDir, 1.0);
       vec2 ndc = clip.xy / max(clip.w, 1e-5);
       float edge = max(abs(ndc.x), abs(ndc.y));
-      float inFrustum = 1.0 - smoothstep(0.86, 0.995, edge);
+      // A little way past the edge of the picture its mirror image will do.
+      float inFrustum = 1.0 - smoothstep(1.0, 1.7, edge);
       if (inFrustum <= 0.001) {
-        return skyFallback * einsteinBoost;
+        return skyFallback;
       }
+      ndc = mix(ndc, sign(ndc) * (2.0 - abs(ndc)), step(1.0, abs(ndc)));
       vec2 uvOut = clamp(ndc * 0.5 + 0.5, vec2(0.001), vec2(0.999));
       if (uHasDepth > 0.5) {
         float dSample = texture2D(tSceneDepth, uvOut).x;
@@ -127,12 +124,12 @@ export const BlackHolePassShader = {
           float sampleDist = (pow(uCameraFar + 1.0, dSample) - 1.0) / max(-viewDir.z, 5e-4);
           // Do not ghost-clone objects sitting closer than the black hole
           if (sampleDist < bhDist - outerR * 1.15) {
-            return skyFallback * einsteinBoost;
+            return skyFallback;
           }
         }
       }
       vec3 screenSky = min(texture2D(tBase, uvOut).rgb, vec3(2.2));
-      return mix(skyFallback, screenSky, inFrustum) * einsteinBoost;
+      return mix(skyFallback, screenSky, inFrustum);
     }
 
     void main() {
@@ -173,54 +170,33 @@ export const BlackHolePassShader = {
       }
 
       float b = sqrt(bSq);
-      float rGeodesic = max(uOuter * 1.18, uRs * 14.0);
-      // Finite local-system celestial-sphere ratio D_LS / D_OS (DNGR, James et al. 2015)
-      // keeps the Einstein ring sculpted around the relativistic arches instead of
-      // inflating a detached fishbowl far outside the accretion disc.
-      const float dlsOverDos = 0.34;
+      float bRs = b / uRs;
+      // The bending dies away toward the edge of the region the pass covers.
+      float outerTaper = 1.0 - smoothstep(rLensMax * 0.50, rLensMax, b);
 
-      // Fast analytical Einstein deflection in the outer weak-field halo (0 geodesic steps)
-      if (b >= rGeodesic && r0 > rGeodesic) {
+      if (b >= uOuter * 1.10 && r0 > uOuter * 1.10) {
         vec3 perp = p0 + rayDir * tCa;
-        float perpLen = length(perp);
-        vec3 bHat = perpLen > 1e-4 ? perp / perpLen : vec3(0.0, 1.0, 0.0);
-        float uRatio = uRs / max(b, uRs);
-        float deflect = (2.0 * uRatio + 2.94524 * uRatio * uRatio) * dlsOverDos;
-        float outerTaper = 1.0 - smoothstep(rLensMax * 0.58, rLensMax, b);
-        vec3 dOut = normalize(rayDir - bHat * (deflect * outerTaper));
-        vec3 lensedSky = sampleDeflectedSky(dOut, r0, uOuter, 1.0);
-        gl_FragColor = vec4(mix(base.rgb, lensedSky, outerTaper), base.a);
+        vec3 dOut = normalize(rayDir - perp / max(b, 1e-4) * (2.0 / bRs * outerTaper));
+        gl_FragColor = vec4(sampleDeflectedSky(dOut, r0, uOuter), base.a);
         return;
       }
 
-      // Full relativistic Schwarzschild/Kerr geodesic integration inside the accretion & shadow region
       float pixelRad = max(uFovRad / max(uViewportHeight, 256.0), 1e-4);
+      float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uTime * 37.0);
       BhTraceResult tr = bhTraceGeodesic(
         p0, rayDir, uRs, uOuter, uSpin, uTempK, uTime, uIntensity,
-        uDiscRight, uDiscNormal, uDiscForward, pixelRad
+        uDiscRight, uDiscNormal, uDiscForward, pixelRad, jitter
       );
 
       vec3 finalRgb = tr.radiance;
       float outDepth = depth;
-
-      if (tr.captured) {
-        // Pure event-horizon shadow: 100% background absorption, keeping only foreground n=0 plasma
-        float hitViewZ = max(1.0, (r0 - uRs * 2.2) * max(-dirView.z, 5e-4));
-        outDepth = log2(hitViewZ + 1.0) / log2(uCameraFar + 1.0);
-      } else {
-        float bRs = b / uRs;
-        float strongNearPhoton = 1.0 - smoothstep(2.6, 5.8, bRs);
-        float lensMix = mix(dlsOverDos, 0.85, strongNearPhoton);
-        float outerTaper = 1.0 - smoothstep(rLensMax * 0.58, rLensMax, b);
-        vec3 skyDir = normalize(mix(rayDir, tr.escapedDir, lensMix * outerTaper));
-        float einsteinBoost = 1.0 + 0.22 * exp(-abs(bRs - 3.25) * 0.85);
-        vec3 bgSky = sampleDeflectedSky(skyDir, r0, uOuter, einsteinBoost);
-        finalRgb += tr.transmittance * bgSky;
-
-        if (tr.transmittance < 0.5) {
-          float discViewZ = max(1.0, r0 * max(-dirView.z, 5e-4));
-          outDepth = min(depth, log2(discViewZ + 1.0) / log2(uCameraFar + 1.0));
-        }
+      if (!tr.captured && tr.transmittance > 0.0) {
+        vec3 skyDir = normalize(mix(rayDir, tr.escapedDir, outerTaper));
+        finalRgb += tr.transmittance * sampleDeflectedSky(skyDir, r0, uOuter);
+      }
+      if (tr.captured || tr.transmittance < 0.5) {
+        float holeViewZ = max(1.0, r0 * max(-dirView.z, 5e-4));
+        outDepth = min(depth, log2(holeViewZ + 1.0) / log2(uCameraFar + 1.0));
       }
 
       gl_FragDepth = outDepth;
