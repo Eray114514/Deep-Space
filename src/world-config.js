@@ -91,6 +91,16 @@ export const WORLD_CONFIG = Object.freeze({
               regime: '广域风暴云系',
             }),
           }),
+          // Its moon is the one airless world near home: a black sky by day, and
+          // shadows with nothing in them but what the lit ground gives back.
+          'planet-1-moon-0': Object.freeze({
+            atmosphere: Object.freeze({
+              composition: Object.freeze(['He', 'Ne', 'Ar']),
+              pressureBar: 3e-15,
+              greenhouseK: 0,
+              state: '近真空外逸层',
+            }),
+          }),
         }),
       }),
     }),
