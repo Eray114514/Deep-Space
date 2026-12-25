@@ -133,6 +133,7 @@ import { configureTerrainScans, terrainScans } from './terrain-scan-layers.js';
 import { restoreFilm, updateWeatherFilm, weatherFilm, wetBackdrop } from './weather/precipitation.js';
 import { WeatherEffects } from './weather-effects.js';
 import { rainDrift, weatherClearance } from './weather/wind.js';
+import { GlassRain } from './weather/glass-rain.js';
 import { orientSkyLight, shapeDaylightFill, outdoorExposureGain } from './webgpu/world/daylight-fill.js';
 import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js';
 import {
@@ -1612,6 +1613,7 @@ const underwaterEffects = new UnderwaterSystem();
 scene.add(underwaterEffects.group);
 // ?rain=0..1 forces surface rain intensity (captures and rain tuning).
 const RAIN_OVERRIDE = qs.has('rain') ? THREE.MathUtils.clamp(Number(qs.get('rain')) || 0, 0, 1) : null;
+const glassRain = new GlassRain();
 const rainFrame = {
   dt: 0, camera, renderer, origin: new THREE.Vector3(), displacement: new THREE.Vector3(),
   sunDir: new THREE.Vector3(0, 1, 0), sunColor: new THREE.Color(), ambient: new THREE.Color(),
@@ -9959,7 +9961,12 @@ function updateFrame(rafTs) {
     ship.group.updateWorldMatrix(true,false);
     weatherFilm.uViewToHull.value.copy(ship.group.matrixWorld).invert().multiply(camera.matrixWorld);
   }
-  wetBackdrop.enabled = !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0) || landingWash.burn > 0;
+  const glassWet = glassRain.update(paused ? 0 : dt, ship, {
+    body: nearest, rain: localWeather ? rain.level : 0, mist: localWeather ? Math.min(1, volumeMist * 1.8) : 0,
+    velocity: rainMotion, wind: rainWind, up: rainUp, cold: (activeWeather?.temperatureK ?? 290) < 273.15,
+    seen: aboardWeather && ship.foregroundOnly && state !== 'walk',
+  });
+  wetBackdrop.enabled = glassWet || !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0) || landingWash.burn > 0;
   const storm = localWeather && activeWeather.flash;
   const giantAir = nearest?.isGasGiant && nearestAlt < .023 * nearest.R && state === 'space' ? nearest.air : null;
   const cell = giantAir ? nearest.environment.interior : null;
@@ -12783,6 +12790,7 @@ window.NMS = {
     return {
       arrival,
       departure,
+      glassRain,
       universe,
       nodePipeline,
       portalView,
