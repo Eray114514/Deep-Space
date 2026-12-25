@@ -8888,7 +8888,9 @@ function updateFrame(rafTs) {
     }
   } else if (!paused && departure && state==='takeoff') {
     const docking=departure.returning;
+    const touched=departure.touched;
     const released=docking ? departure.dock(dt) : departure.advance(dt,keys,flightPower.gravity);
+    if (docking && departure.touched && !touched) { audio.cue('touchdown'); audio.cue('gear-load'); }
     scriptedFlightSpd=departure.speed;
     takeoffEngineBoost=docking ? 0 : THREE.MathUtils.smoothstep(departure.elapsed,5.6,7.8)*(.12+.46*departure.speed/95);
     if (released && docking) {
@@ -8960,6 +8962,13 @@ function updateFrame(rafTs) {
     } else {
       setState('space');
     }
+  }
+  // Over a deck there is nothing to stir up, only the jets themselves; the
+  // bay holds its air until the door is open.
+  ship.liftDemand=departure?.lift ?? 0;
+  if (!paused && !landingWash.active && (departure || landingWash.hover>.01)) {
+    landingWash.drive(dt,ship,ship.liftDemand,departure?.clearance ?? 99,
+      departure ? 1-departure.port.aperture : 0,ship.foregroundOnly);
   }
   // Gameplay/collision tweens use the bounded simulation delta. The title
   // pull-back is explicitly wall-clock driven, so a temporary shader/LOD long
@@ -11066,6 +11075,7 @@ window.NMS = {
       departure.port.aperture=0;
       departure.port.padZ=null;
       shipView.stationRampLimit=null;
+      ship.gearOffsets=[0,0,0];
       departure=null;
     }
     abortTransits();

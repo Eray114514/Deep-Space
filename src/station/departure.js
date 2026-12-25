@@ -5,6 +5,7 @@ import { GEAR_GROUND_Y } from '../ship-landing.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../halcyon/ship/ships/halcyon.js';
 import { berthUniforms } from '../halcyon/ship/exterior-light.js';
 
+const smooth = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
 const { clamp, smootherstep, damp } = THREE.MathUtils;
 const ahead = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI);
 const euler = new THREE.Euler(0,0,0,'YXZ');
@@ -15,7 +16,105 @@ const rotation = new THREE.Quaternion();
 const orbit = new THREE.Quaternion();
 const frame = new THREE.Quaternion();
 const top = new THREE.Vector3(0,1,0);
-const hoverTime = 7.82;
+export const hoverTime = 8.6;
+const trim = new THREE.Quaternion();
+const lean = new THREE.Euler();
+// Attitude it takes to push a hull along at `a` m/s2 (as the planet landing does).
+const tilt = (a) => Math.atan(a / (3.2 * 9.81));
+// --- The hull on a station deck: what the lift jets carry, how far the struts
+// give, and the small corrections of a forty-metre ship held up by gas.
+export const SAG = 0.28;          // m the legs hang longer once the deck lets go
+export const NOSE_UP = 0.02;      // rad: the mains meet the deck first
+const MAIN_Z = 9.7;               // main shoes aft of the hull origin (GEAR_PADS)
+const STEP = 1 / 120;
+
+const smoother = (a, b, x) => smootherstep(x, a, b);
+
+/** Slow wander of a hull on its jets, about one: [pitch, roll]. */
+export function wander(t) {
+  return [
+    0.6 * Math.sin(1.7 * t + 0.4) + 0.3 * Math.sin(3.1 * t + 2.0) + 0.1 * Math.sin(7.3 * t),
+    0.6 * Math.sin(1.3 * t + 2.2) + 0.3 * Math.sin(2.6 * t + 0.3) + 0.1 * Math.sin(6.1 * t + 1.0),
+  ];
+}
+
+const tracks = new Map();
+/**
+ * From a hover `height` metres over the resting place down onto the deck: quick,
+ * then at a walking pace, and the weight handed to the legs.
+ */
+export function landingTrack(height) {
+  let track = tracks.get(height);
+  if (track) return track;
+  const y = [], speed = [];
+  let h = height, v = 0, t = 0;
+  while (h > SAG) {
+    const want = Math.min(3.8, 0.42 + 0.62 * (h - SAG));
+    v += clamp(want - v, -2.4 * STEP, 1.5 * STEP);
+    h -= v * STEP; t += STEP;
+    y.push(h); speed.push(v);
+  }
+  const touchdown = t, impact = v;
+  let x = SAG, w = -v;
+  for (let s = 0; s < 2.4; s += STEP) {
+    // the jets let go within a second; the legs take what they drop
+    const carried = SAG * (1 - smooth(0.02, 0.42, s));
+    w += (81 * (carried - x) - 5.4 * w) * STEP;
+    x += w * STEP; t += STEP;
+    y.push(x); speed.push(-w);
+  }
+  // rest exactly on the deck
+  for (let i = 0, n = 90; i < n; i++) y[y.length - n + i] *= 1 - smoother(0, n - 1, i);
+  track = { y: Float32Array.from(y), touchdown, impact, duration: (y.length - 1) * STEP };
+  tracks.set(height, track);
+  return track;
+}
+
+/**
+ * The hull `s` seconds into the descent (negative: still backing in).
+ * Returns height over rest, strut travel (positive: shorter), attitude and lift.
+ */
+export function landingPose(height, s, out) {
+  const track = landingTrack(height);
+  const i = clamp(s / STEP, 0, track.y.length - 1), a = Math.floor(i), b = Math.min(a + 1, track.y.length - 1);
+  const h = s <= 0 ? height : track.y[a] + (track.y[b] - track.y[a]) * (i - a);
+  const since = s - track.touchdown;
+  const air = 1 - smooth(-1.6, -0.1, since);
+  const [wp, wr] = wander(s);
+  // nose down onto its leg a moment after the mains, with one small nod
+  const up = NOSE_UP * (1 - smoother(0.12, 0.75, since)) - (since > 0.75 ? 0.005 * Math.exp(-(since - 0.75) * 5) * Math.sin((since - 0.75) * 11) : 0);
+  const pitch = up * smooth(-1.5, 0.2, since + track.touchdown) + 0.006 * wp * air;
+  out.y = h + (since < 0.75 ? MAIN_Z * Math.max(0, up) * smooth(-0.6, 0, since) : 0);
+  const strut = -clamp(h, -0.14, SAG);
+  out.nose = since < 0 ? -SAG : -SAG + (strut + SAG) * smooth(0.1, 0.75, since);
+  out.main = since < 0 ? -SAG : strut;
+  out.pitch = pitch;
+  out.roll = 0.008 * wr * air;
+  out.sway = 0.14 * wr * air;
+  // spool, a last check before the deck, then off
+  out.lift = smooth(-1.6, -0.2, s) * (0.92 + 0.28 * Math.exp(-((since + 0.55) ** 2) / 0.18)) * (1 - smooth(0.02, 0.45, since));
+  out.touched = since >= 0;
+  return out;
+}
+
+export const UNSTICK = 4.9;
+/** The same hull leaving, `t` seconds after the launch order, for the lane `height` metres up. */
+export function liftoffPose(height, t, hover, out) {
+  const light = smoother(4.0, UNSTICK, t);
+  const rise = smoother(UNSTICK - 0.1, hover, t);
+  const air = smooth(UNSTICK, UNSTICK + 0.5, t) * (1 - smooth(hover - 1.1, hover, t));
+  const [wp, wr] = wander(t * 1.2);
+  out.y = SAG * light + (height - SAG) * rise;
+  out.main = out.nose = -SAG * light;
+  // the nose comes free first, then the pilot levels it
+  const free = t - UNSTICK;
+  out.pitch = (free > 0 ? 0.017 * Math.exp(-free * 1.5) * Math.sin(Math.min(free * 2.4, Math.PI)) : 0) + 0.007 * wp * air;
+  out.roll = 0.009 * wr * air;
+  out.sway = 0.1 * wr * air;
+  out.lift = smooth(3.5, UNSTICK, t) * (1.15 - 0.25 * smooth(UNSTICK + 0.3, UNSTICK + 1.6, t)) * (1 - smooth(hover - 0.2, hover + 1.4, t));
+  return out;
+}
+
 function warning(t) {
   const cycle=t%1.38;
   return smootherstep(cycle,.02,.22)*(1-smootherstep(cycle,.51,.88));
@@ -112,6 +211,12 @@ export class Departure {
     this.speed=0;
     this.returning=returning;
     this.phase=0;
+    // What the hull does about its berth pose: nose up and left wing down in
+    // radians, metres sideways; and what the lift jets carry.
+    this.trim={pitch:0,roll:0,sway:0};
+    this.lift=0;
+    this.pose={};
+    this.touched=false;
     if (returning) {
       // Capture the rendered hull, including any flight banking. Blend its
       // camera mount back to neutral while arresting the entry velocity.
@@ -158,9 +263,17 @@ export class Departure {
     this.attach();
   }
 
+  // Hull above its resting place; far off the deck outside the sill.
+  get clearance() {
+    const {padZ,lift}=this.port;
+    return padZ==null || padZ>-2 ? 99 : lift;
+  }
+
   // Pad centre along the portal axis, and the hull origin above the floor.
   get stand() { return this.bay.stand; }
   get cabin() { return this.bay.sill-GEAR_GROUND_Y; }
+  // Metres the hull climbs from there to the lane, which is where port.lift ends.
+  get rise() { return -this.cabin; }
 
   rampLimit() {
     let a=0, b=1;
@@ -178,10 +291,21 @@ export class Departure {
     const k=align ? smootherstep(this.elapsed,0,this.alignTime) : 1;
     const coast=align ? this.elapsed*(1-smootherstep(this.elapsed,0,2)) : 0;
     if (align) port.padZ=THREE.MathUtils.lerp(this.entry.z,this.turnZ,k)+this.inertia.z*coast;
-    position(port,align ? this.entry.x*(1-k)+this.inertia.x*coast : 0,
+    position(port,this.trim.sway+(align ? this.entry.x*(1-k)+this.inertia.x*coast : 0),
       align ? this.entry.y*(1-k)+this.inertia.y*coast : cabin+port.lift,port.padZ,ship.parkedPosUniv);
     berthQuaternion(port,ship.parkedQuat).multiply(align
-      ? rotation.slerpQuaternions(this.attitude,ahead,smootherstep(this.elapsed,.3,this.alignTime)) : ahead);
+      ? rotation.slerpQuaternions(this.attitude,ahead,smootherstep(this.elapsed,.3,this.alignTime)) : ahead)
+      .multiply(trim.setFromEuler(lean.set(this.trim.pitch,0,this.trim.roll)));
+  }
+
+  // Legs and attitude from a solved pose.
+  settleHull(p) {
+    this.trim.pitch=p.pitch;
+    this.trim.roll=p.roll;
+    this.trim.sway=p.sway;
+    this.lift=p.lift;
+    this.ship.gearOffsets[0]=p.nose;
+    this.ship.gearOffsets[1]=this.ship.gearOffsets[2]=p.main;
   }
 
   look(dx,dy) {
@@ -389,6 +513,7 @@ export class Departure {
     const {id}=this.bay;
     if (this.returning) {
       if (this.elapsed<this.alignTime) return id+'  ·  对正泊位';
+      if (this.touched) return id+'  ·  锁定';
       return this.elapsed<this.alignTime+this.reverseTime ? id+'  ·  引导入库' : id+'  ·  着陆中';
     }
     if (this.elapsed<.76) return '尾舱密封中';
@@ -416,7 +541,7 @@ export class Departure {
   }
 
   dock(dt) {
-    const {port,ship,view,stand,cabin}=this;
+    const {port,ship,view,stand,rise}=this;
     const t=this.elapsed+=dt;
     const reverse=t-this.alignTime;
     const settle=reverse-this.reverseTime;
@@ -426,10 +551,28 @@ export class Departure {
     port.aperture*=1-closing;
     port.warning=port.aperture>0 && port.aperture<1 ? warning(t) : 0;
     if (reverse>=0) port.padZ=THREE.MathUtils.lerp(this.turnZ,stand,smootherstep(reverse,0,this.reverseTime));
-    port.lift=-cabin*(1-smootherstep(settle,0,4.6));
-    this.moveHull(smootherstep(settle,-1.4,1.8));
+    const hull=landingPose(rise,settle,this.pose);
+    // The hull points out of the berth, so backing in it first tips back to
+    // push itself aft, then tips forward to stop.
+    const u=clamp(reverse/this.reverseTime,0,1);
+    const push=(stand-this.turnZ)*60*u*(2*u*u-3*u+1)/(this.reverseTime**2);
+    const flying=smooth(.4,2,t)*(1-smooth(-2,.4,settle));
+    const [wp,wr]=wander(t);
+    hull.pitch+=-tilt(push)*(reverse>0 ? 1 : 0)+.004*wp*flying;
+    hull.roll+=.006*wr*flying;
+    hull.sway+=.12*wr*flying;
+    // Indoors there is weight to carry all the way down.
+    if (!hull.touched) hull.lift=Math.max(hull.lift,.9*(1-smootherstep(port.padZ,-36,6)));
+    this.settleHull(hull);
+    port.lift=hull.y;
+    this.moveHull(smootherstep(settle,-2.6,.3));
     if (dt>0) this.speed=Math.abs(port.padZ-previous)/dt;
-    if (settle<4.6) return false;
+    if (hull.touched && !this.touched) {
+      this.touched=true;
+    }
+    if (settle<landingTrack(rise).duration) return false;
+    this.lift=0;
+    ship.gearOffsets[0]=ship.gearOffsets[1]=ship.gearOffsets[2]=0;
     ship.finishLanding();
     view.stationRampLimit=this.rampLimit();
     view.openRamp();
@@ -439,13 +582,15 @@ export class Departure {
   }
 
   advance(dt,keys,gravityPower=1) {
-    const {view,ship,nav,port,cabin}=this;
+    const {view,ship,nav,port,rise}=this;
     const t=this.elapsed+=dt;
     port.aperture=smootherstep(t,.76,6.85);
     // Powered by the door controller, independently of orbital time.
     // Five warning cycles, with a pre-roll before the tracks move.
     port.warning=t<6.9 ? warning(t) : 0;
-    port.lift=-cabin*smootherstep(t,4.45,hoverTime);
+    const hull=liftoffPose(rise,t,hoverTime,this.pose);
+    this.settleHull(hull);
+    port.lift=t>=hoverTime ? rise : hull.y;
     const recenter=1-smootherstep(t,0,2.4);
     view.parkedOrbitPitch=this.orbitPitch*recenter;
     view.parkedOrbitYaw=this.orbitYaw*recenter;
@@ -469,7 +614,7 @@ export class Departure {
       this.boost=boost ? this.throttle : 0;
       port.padZ+=(previous+this.speed)*.5*step;
     }
-    this.moveHull(1-smootherstep(t,5.25,7.56));
+    this.moveHull(1-smootherstep(t,5.5,8.3));
     // Allow the chase arm to clear the outer reveal, including the actual
     // zoom. The flight rig reapplies zoom itself.
     const chase=!view.isCockpit();
@@ -484,6 +629,7 @@ export class Departure {
     ship.group.quaternion.copy(ship.parkedQuat);
     ship.landingPose=null;
     ship.parkedPosUniv=null;
+    ship.gearOffsets[0]=ship.gearOffsets[1]=ship.gearOffsets[2]=0;
     view.stationRampLimit=null;
     ship.parkAmt=0;
     port.padZ=null;
