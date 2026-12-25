@@ -18,7 +18,7 @@ const layout = [
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
   ['metalness', 'f32'], ['clearcoat', 'f32'], ['clearcoatRoughness', 'f32'], ['fog', 'f32'],
   ['useEnv', 'f32'], ['hasMap', 'f32'], ['hasEmissiveMap', 'f32'], ['doubleSide', 'f32'],
-  ['zone', 'f32'], ['boxCenter', 'vec3f'], ['boxMin', 'vec3f'], ['boxMax', 'vec3f'],
+  ['zone', 'f32'], ['roofed', 'f32'], ['boxCenter', 'vec3f'], ['boxMin', 'vec3f'], ['boxMax', 'vec3f'],
   ['uWorldToShip', 'mat4x4f'], ['uCabinIndirect', 'f32'], ['uShipCockpitWindow', 'f32'],
   ['normalScale', 'vec2f'], ['mapTransform', 'mat3x3f'], ['emissiveTransform', 'mat3x3f'], ['normalTransform', 'mat3x3f'],
   ...Object.entries(shipAmbient).map(([k, u]) => [k, typeof u.value === 'number' ? 'f32' : 'vec3f']),
@@ -236,6 +236,7 @@ ${paneWater}
   RE_Indirect(irradiance, ibl, radiance, geometryPosition, normal, geometryViewDir, normal, material, 1.0, &reflectedLight);
   clearcoatSpecularIndirect += coatRadiance*EnvironmentBRDF(geometryClearcoatNormal, geometryViewDir, vec3f(0.04), 1.0, clearcoatRoughness);
   reflectedLight.indirectDiffuse += material.diffuseContribution * i.baked * U.uCabinIndirect;
+  // @lighting exportMade(U.roofed > 0.5);
   var glassOut = vec4f(0);
   ${chunks.lights_fragment_end || (glass ? GLASS_COAT : '')}
   ${spec?.interior ? `
@@ -254,6 +255,7 @@ ${paneWater}
   // greys both and the bake dims them: on record goes what is left. If more blue
   // is taken off than there is, metal turns red.
   // @lighting exportMaterial(normal, material.roughness, material.metalness, material.diffuseColor * hullSky(vShipPaint.b));
+  // @lighting exportMade(false);
   // @lighting lightingEnvironment = packRadiance(unpackRadiance(lightingEnvironment) * reflectedLight.indirectSpecular / mirrored * (1.0 - U.clearcoat * F_Schlick(vec3f(0.04), 1.0, saturate(dot(geometryClearcoatNormal, geometryViewDir))).x));` : ''}
   var outgoing = (reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)
     +(reflectedLight.directSpecular + reflectedLight.indirectSpecular) + totalEmissiveRadiance;
@@ -344,6 +346,7 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
       normalTransform: { get value() { return transform(material.normalMap); } },
       doubleSide: { get value() { return Number(material.side === THREE.DoubleSide); } },
       zone: { get value() { return zone === 'cockpit' ? 2 : Number(!!box()); } },
+      roofed: { get value() { return Number(!!material.userData.roofed); } },
       boxCenter: { get value() { return box()?.center || origin; } },
       boxMin: { get value() { return box()?.min || origin; } },
       boxMax: { get value() { return box()?.max || origin; } },

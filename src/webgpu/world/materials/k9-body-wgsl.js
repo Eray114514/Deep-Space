@@ -283,6 +283,7 @@ struct VOut {
     radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
+  // @lighting exportMade(false);
   let mirrored = max(reflectedLight.indirectSpecular, vec3f(1e-5));
 
   ${fpBody ? /* wgsl */`
@@ -679,6 +680,7 @@ struct VOut {
   }
   ${WOOD_INDIRECT}
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
+  // @lighting exportMade(false);
 
   reflectedLight.indirectDiffuse *= kAO;
   reflectedLight.indirectSpecular *= mix(1.0, kAO, 0.9);
@@ -927,6 +929,7 @@ struct VOut {
   }
   ${WOOD_INDIRECT}
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
+  // @lighting exportMade(false);
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
   let outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
