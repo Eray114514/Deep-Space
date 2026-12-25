@@ -146,12 +146,12 @@ fn leafLight(in: LeafVOut, n: vec3f, pixel: vec2f) -> BladeLight {
   skyUnder = skyOver;
   var light: BladeLight;
   light.l = sun.direction;
-  let shade = select(1.0, getShadow(lights.directionalLightShadows[0].shadowMapSize, lights.directionalLightShadows[0].shadowIntensity,
-    lights.directionalLightShadows[0].shadowBias, lights.directionalLightShadows[0].shadowRadius, in.sunAt, pixel), object.receiveShadow > 0.5);
-  light.sun = sun.color * RECIPROCAL_PI * shade * woodSun(roof, flecksRun(in.place.z));
+  leafShade = leafShadow(in, pixel);
+  light.sun = sun.color * RECIPROCAL_PI * leafShade * woodSun(roof, flecksRun(in.place.z));
   light.bounce = through * (1.0 - 0.8 * roof) * saturate(dot(skyUp, sun.direction)) * 0.5;
   return light;
-}`,
+}
+fn leafAir(in: LeafVOut, shown: vec3f) -> vec3f { return shown; }`,
 });
 
 /** card: shrub (atlas map, alpha test, shadow caster); leaf: grass. */

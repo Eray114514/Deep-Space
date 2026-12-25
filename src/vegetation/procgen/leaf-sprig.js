@@ -6,7 +6,7 @@
 // picture on the card is this same sprig seen straight on, so a card and the
 // sprig that takes its place are one plant.
 import { makeRng } from '../../rng.js';
-import { BLADE_LEVELS, bladeMesh } from './leaf-blade.js';
+import { BLADE_LEVELS, bladeFlake, bladeMesh } from './leaf-blade.js';
 import { LEAF_FORMS, LEAF_SHAPES } from './leaf-form.js';
 
 const add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
@@ -25,6 +25,7 @@ const turn = (v, k, angle) => {
 const LIGHT = [0, 0, 1];
 
 // Lengths in metres on a card `span` metres long. `sound`: the share of its old leaves that nothing has eaten.
+// `form`: whose blade it wears (leaf-form.js) where it has none of its own, `wide` times as wide.
 export const LEAF_SPRIGS = {
   hazel: {
     span: 0.36, card: { fold: 0.5, twist: 0.16 },
@@ -86,7 +87,150 @@ export const LEAF_SPRIGS = {
     bend: { fold: [0.1, 0.45], curl: [0.05, 0.45], arch: [0.15, 0.85], ripple: [0.003, 0.014], waves: [1.5, 3], twist: [-0.2, 0.2] },
     wood: [0.6, 0.62, 0.46], stalkColour: [1.1, 1.15, 0.6], forks: 0,
   },
+  // ---- the crowns of the rainforest ----
+  // big leaves all round the ends of thick twigs, the older ones hanging a little
+  fig: {
+    span: 0.98, card: { fold: -0.32, twist: 0.16 },
+    shoots: [7, 9], reach: [0.14, 0.28], angle: [0.6, 1.1], radius: [0.0062, 0.0028],
+    rosette: [5, 7], below: [2, 4], gap: [0.014, 0.028],
+    sound: 0.7, blade: [0.115, 0.215], half: 0.26, stalk: [0.02, 0.045], stalkRadius: 0.0014,
+    spread: [0.7, 1.35], face: 0.5, roll: 0.34, sag: [0.05, 0.6],
+    bend: { fold: [0.06, 0.36], curl: [0.05, 0.5], arch: [0.1, 0.75], ripple: [0.003, 0.016], waves: [1.4, 2.8], twist: [-0.3, 0.3] },
+    wood: [0.7, 0.62, 0.48], stalkColour: [1.3, 1.2, 0.7],
+  },
+  // open hands of five to seven on long stalks, held out flat
+  kapok: {
+    span: 0.99, form: 'schefflera', wide: 1.2, card: { fold: -0.3, twist: 0.16 },
+    shoots: [6, 7], angle: [0.65, 1.15], reach: [0.14, 0.3], radius: [0.007, 0.003],
+    rosette: [3, 4], below: [1, 1], gap: [0.014, 0.036], spread: [0.7, 1.35],
+    fingers: { count: [5, 7], open: 4.9, least: 0.66 },
+    sound: 0.8, blade: [0.12, 0.185], half: 0.17, stalk: [0.07, 0.15], stalkRadius: 0.0014,
+    face: 0.8, roll: 0.36, sag: [0.05, 0.6],
+    bend: { fold: [0.06, 0.36], curl: [0.05, 0.4], arch: [0.1, 0.7], ripple: [0.003, 0.012], waves: [1.5, 3], twist: [-0.24, 0.24] },
+    wood: [0.7, 0.66, 0.5], stalkColour: [1.2, 1.15, 0.6], forks: 0,
+  },
+  // the grown trees of the hopea under them
+  dipterocarp: {
+    span: 0.78, form: 'hopea', card: { fold: -0.3, twist: 0.16 },
+    nodes: [13, 15], gap: [0.044, 0.056], zigzag: 0.18, bow: 0.3, radius: [0.003, 0.0011],
+    spray: { shoots: [9, 11], from: 0.02, to: 0.8, leaves: [8, 4], angle: [0.7, 1.1] },
+    sound: 0.75, blade: [0.1, 0.165], half: 0.21, stalk: [0.012, 0.024], stalkRadius: 0.0009,
+    leave: [0.7, 1.15], face: 0.55, roll: 0.44, sag: [0.1, 0.8],
+    bend: { fold: [0.08, 0.4], curl: [0.1, 0.6], arch: [0.15, 0.85], ripple: [0.004, 0.02], waves: [1.6, 3.2], twist: [-0.3, 0.3] },
+    wood: [0.72, 0.58, 0.44], stalkColour: [1.2, 1.1, 0.7], forks: 0,
+  },
+  // narrow leathery leaves that hang in tufts from the ends of the twigs
+  laurel: {
+    span: 0.68, form: 'hopea', wide: 0.78, card: { fold: -0.32, twist: 0.16 },
+    shoots: [8, 10], reach: [0.08, 0.18], angle: [0.55, 1.1], radius: [0.0042, 0.0018],
+    rosette: [7, 10], below: [2, 4], gap: [0.007, 0.014],
+    sound: 0.75, blade: [0.09, 0.165], half: 0.165, stalk: [0.012, 0.03], stalkRadius: 0.0009,
+    spread: [0.65, 1.45], face: 0.42, roll: 0.36, sag: [0.15, 0.9],
+    bend: { fold: [0.1, 0.45], curl: [0.05, 0.4], arch: [0.15, 0.8], ripple: [0.004, 0.02], waves: [1.8, 3.4], twist: [-0.4, 0.4] },
+    wood: [0.66, 0.58, 0.44], stalkColour: [1.2, 1.1, 0.7],
+  },
+  // short upright spurs along a level twig, each with one flat rosette laid out to the light
+  terminalia: {
+    span: 0.98, card: { fold: 0.2, twist: 0.16 },
+    shoots: [8, 9], reach: [0.1, 0.22], angle: [0.8, 1.25], rise: 1.5, radius: [0.0058, 0.0028],
+    rosette: [7, 10], below: [0, 1], gap: [0.004, 0.009],
+    sound: 0.7, blade: [0.1, 0.19], half: 0.24, stalk: [0.006, 0.014], stalkRadius: 0.0012,
+    spread: [1.05, 1.45], face: 1, roll: 0.3, sag: [-0.08, 0.2],
+    bend: { fold: [0.05, 0.3], curl: [0.05, 0.4], arch: [0.05, 0.45], ripple: [0.004, 0.02], waves: [1.4, 2.8], twist: [-0.25, 0.25] },
+    wood: [0.7, 0.62, 0.5], stalkColour: [1.35, 1.1, 0.7],
+  },
+  // a length of a frond: long blades off two sides of one rib
+  palm: {
+    span: 1.45, form: 'schefflera', wide: 0.34, card: { fold: 0.42, twist: 0.16 },
+    nodes: [42, 46], gap: [0.029, 0.033], zigzag: 0.02, bow: 0.12, radius: [0.011, 0.007], even: true, flakes: [96, 48, 32],
+    sound: 0.9, blade: [0.5, 0.66], half: 0.048, stalk: [0.002, 0.004], stalkRadius: 0.002,
+    leave: [0.85, 1.15], face: 1, roll: 0.16, sag: [0, 0.35],
+    bend: { fold: [0.3, 0.9], curl: [0, 0.3], arch: [0.25, 0.95], ripple: [0, 0.004], waves: [1, 2], twist: [-0.3, 0.3] },
+    wood: [0.8, 0.85, 0.5], stalkColour: [1.1, 1.15, 0.6], forks: 0,
+  },
+  // of a fern: ribs off the rib, and small blades off those
+  treefern: {
+    span: 0.74, form: 'beech', wide: 0.62, card: { fold: 0.24, twist: 0.16 },
+    nodes: [18, 20], gap: [0.036, 0.04], zigzag: 0.02, bow: 0.1, radius: [0.006, 0.004], even: true,
+    spray: { shoots: [22, 24], from: 0.01, to: 0.97, leaves: [10, 10], angle: [1.15, 1.35] },
+    sound: 0.95, blade: [0.05, 0.075], half: 0.19, stalk: [0.001, 0.002], stalkRadius: 0.0007,
+    leave: [1.0, 1.25], face: 1.1, roll: 0.12, sag: [0, 0.3],
+    bend: { fold: [0.02, 0.2], curl: [0.05, 0.3], arch: [0.1, 0.5], ripple: [0, 0.006], waves: [2, 3], twist: [-0.15, 0.15] },
+    wood: [0.6, 0.44, 0.3], stalkColour: [1.1, 1.15, 0.6], forks: 0,
+  },
+  // fans of narrow blades at the ends of thin side canes
+  bamboo: {
+    span: 1.25, form: 'schefflera', wide: 0.7, card: { fold: 0.3, twist: 0.16 },
+    nodes: [13, 15], gap: [0.075, 0.095], zigzag: 0.1, bow: 0.4, radius: [0.0036, 0.0014],
+    spray: { shoots: [10, 12], from: 0.05, to: 0.9, leaves: [9, 5], angle: [0.45, 0.95] },
+    sound: 0.8, blade: [0.12, 0.215], half: 0.1, stalk: [0.004, 0.008], stalkRadius: 0.0009,
+    leave: [0.35, 0.8], face: 0.6, roll: 0.42, sag: [0.2, 1],
+    bend: { fold: [0.05, 0.35], curl: [0, 0.3], arch: [0.2, 0.9], ripple: [0, 0.006], waves: [1, 2.4], twist: [-0.4, 0.4] },
+    wood: [0.9, 1, 0.5], stalkColour: [1.1, 1.15, 0.6], forks: 0,
+  },
+  // ---- and of the other woods ----
+  // leaflets in ranks along ribs that leave the twig on two sides
+  ash: {
+    span: 0.7, form: 'beech', wide: 0.86, card: { fold: -0.34, twist: 0.16 },
+    nodes: [11, 13], gap: [0.042, 0.054], zigzag: 0.14, bow: 0.3, radius: [0.0036, 0.0016],
+    spray: { shoots: [10, 12], from: 0.04, to: 0.96, leaves: [10, 8], angle: [0.7, 1.15] },
+    sound: 0.8, blade: [0.045, 0.082], half: 0.27, stalk: [0.002, 0.004], stalkRadius: 0.0007,
+    leave: [0.85, 1.15], face: 0.8, roll: 0.24, sag: [0.05, 0.5],
+    bend: { fold: [0.04, 0.3], curl: [0.05, 0.4], arch: [0.1, 0.7], ripple: [0.003, 0.014], waves: [1.6, 3], twist: [-0.24, 0.24] },
+    wood: [0.72, 0.68, 0.54], stalkColour: [1.2, 1.1, 0.7], forks: 0,
+  },
+  // round leaves on flat stalks as long as themselves, no two of them alike in their lie
+  aspen: {
+    span: 0.56, form: 'birch', wide: 1.1, card: { fold: -0.3, twist: 0.16 },
+    nodes: [16, 18], gap: [0.026, 0.033], zigzag: 0.12, bow: 0.3, radius: [0.0022, 0.0008],
+    spray: { shoots: [10, 12], from: 0.02, to: 0.82, leaves: [9, 4], angle: [0.55, 1] },
+    sound: 0.75, blade: [0.042, 0.072], half: 0.4, stalk: [0.022, 0.045], stalkRadius: 0.0005,
+    leave: [0.6, 1.3], face: 0.4, roll: 0.62, sag: [0.2, 1.1],
+    bend: { fold: [0.02, 0.24], curl: [0.05, 0.5], arch: [0.05, 0.5], ripple: [0.004, 0.018], waves: [1.4, 2.6], twist: [-0.3, 0.3] },
+    wood: [0.7, 0.62, 0.5], stalkColour: [1.4, 1.15, 0.6], forks: 0,
+  },
+  lime: {
+    span: 0.74, form: 'hazel', wide: 0.96, card: { fold: -0.3, twist: 0.16 },
+    nodes: [14, 16], gap: [0.036, 0.046], zigzag: 0.24, bow: 0.26, radius: [0.003, 0.001],
+    spray: { shoots: [10, 12], from: 0.02, to: 0.82, leaves: [7, 3], angle: [0.75, 1.1] },
+    sound: 0.7, blade: [0.055, 0.1], half: 0.41, stalk: [0.025, 0.045], stalkRadius: 0.0007,
+    leave: [0.75, 1.15], face: 0.75, roll: 0.36, sag: [0.1, 0.65],
+    bend: { fold: [0.04, 0.3], curl: [0.1, 0.6], arch: [0.1, 0.7], ripple: [0.004, 0.02], waves: [1.2, 2.6], twist: [-0.3, 0.3] },
+    wood: [0.8, 0.56, 0.46], stalkColour: [1.4, 1.15, 0.65], forks: 0,
+  },
+  // whips in leaf from end to end, that hang
+  willow: {
+    span: 1, form: 'schefflera', wide: 0.72, card: { fold: 0.3, twist: 0.16 },
+    nodes: [34, 38], gap: [0.025, 0.029], zigzag: 0.05, bow: 0.3, radius: [0.0026, 0.0009],
+    spray: { shoots: [5, 7], from: 0.04, to: 0.6, leaves: [16, 9], angle: [0.24, 0.42] },
+    sound: 0.8, blade: [0.07, 0.125], half: 0.1, stalk: [0.004, 0.008], stalkRadius: 0.0006,
+    leave: [0.4, 0.85], face: 0.5, roll: 0.5, sag: [0.1, 0.7],
+    bend: { fold: [0.05, 0.35], curl: [0, 0.3], arch: [0.1, 0.7], ripple: [0, 0.008], waves: [1.4, 3], twist: [-0.5, 0.5] },
+    wood: [0.95, 0.8, 0.4], stalkColour: [1.2, 1.1, 0.6], forks: 0,
+  },
+  // small, hard and close together
+  holm: {
+    span: 0.46, form: 'beech', wide: 0.9, card: { fold: -0.32, twist: 0.16 },
+    shoots: [9, 11], reach: [0.06, 0.13], angle: [0.5, 1.05], radius: [0.0026, 0.001],
+    rosette: [7, 10], below: [3, 5], gap: [0.006, 0.011],
+    sound: 0.8, blade: [0.032, 0.056], half: 0.28, stalk: [0.004, 0.009], stalkRadius: 0.0007,
+    spread: [0.6, 1.35], face: 0.45, roll: 0.4, sag: [0, 0.4],
+    bend: { fold: [0.05, 0.4], curl: [0.1, 0.7], arch: [0.05, 0.5], ripple: [0.004, 0.02], waves: [1.6, 3], twist: [-0.3, 0.3] },
+    wood: [0.62, 0.54, 0.44], stalkColour: [1.2, 1.1, 0.7],
+  },
+  // feathers of leaflets too small to tell apart from across the tree
+  acacia: {
+    span: 0.5, form: 'beech', wide: 0.7, card: { fold: 0.2, twist: 0.16 },
+    nodes: [12, 14], gap: [0.03, 0.038], zigzag: 0.3, bow: 0.3, radius: [0.0026, 0.0011],
+    spray: { shoots: [13, 15], from: 0.02, to: 0.94, leaves: [11, 7], angle: [0.7, 1.25] },
+    sound: 0.95, blade: [0.02, 0.034], half: 0.22, stalk: [0.001, 0.002], stalkRadius: 0.0004,
+    leave: [1, 1.3], face: 0.9, roll: 0.24, sag: [0, 0.4],
+    bend: { fold: [0.02, 0.2], curl: [0, 0.2], arch: [0, 0.3], ripple: [0, 0.004], waves: [1, 2], twist: [-0.15, 0.15] },
+    wood: [0.7, 0.6, 0.46], stalkColour: [1.1, 1.1, 0.6], forks: 0,
+  },
 };
+/** Whose blade a kind of sprig wears. */
+export const formOf = (kind) => LEAF_SPRIGS[kind].form ?? kind;
 
 const memo = new Map();
 
@@ -138,7 +282,7 @@ export function growLeafSprig(kind, variant) {
         const u = i / Math.max(1, count - 1), step = between(S.gap) * unit * mix(1.05, 0.62, u ** 2);
         way = norm(turn(turn(way, LIGHT, side * S.zigzag * (0.6 + rng() * 0.5) * (i ? 1 : 0.5) + bow / count), [1, 0, 0], swing(0.1)));
         at = add(at, way, step); points.push(at);
-        const size = (first ? 0.8 : 1) * mix(0.42, 1, Math.min(1, u * 2.6)) * mix(1, 0.3, Math.max(0, u - 0.55) / 0.45) * (0.72 + rng() * 0.4), out = turn(way, LIGHT, side * -between(S.leave) * mix(1.05, 0.5, u ** 3));
+        const size = S.even ? 0.6 + rng() * 0.4 : (first ? 0.8 : 1) * mix(0.42, 1, Math.min(1, u * 2.6)) * mix(1, 0.3, Math.max(0, u - 0.55) / 0.45) * (0.72 + rng() * 0.4), out = turn(way, LIGHT, side * -between(S.leave) * mix(1.05, 0.5, u ** 3));
         const age = i >= count - 2 && first + i > 3 ? mix(0.55, 0.15, i - count + 2) : 0.7 + rng() * 0.3;
         setLeaf(at, add(out, LIGHT, 0.12 + swing(0.3)), clamp(size), age, [0, 0, 0]);
         side = -side;
@@ -187,14 +331,14 @@ export function growLeafSprig(kind, variant) {
       way = norm(blend(way, [0, 1, 0.03], 0.3));
       at = add(at, way, long / count * (0.8 + rng() * 0.4)); points.push(at);
       if (i === count - 1) break;
-      const axis = norm(add(turn(way, LIGHT, side * between(S.angle)), LIGHT, 0.06 + swing(0.42))), reach = between(S.reach) * unit * mix(1.1, 0.8, i / count);
+      const axis = norm(add(turn(way, LIGHT, side * between(S.angle)), LIGHT, (S.rise || 0) + 0.06 + swing(0.42))), reach = between(S.reach) * unit * mix(1.1, 0.8, i / count);
       const mid = add(add(at, axis, reach * 0.5), [0, 1, 0], reach * 0.07), tip = add(add(at, axis, reach), [0, 1, 0], reach * 0.16);
       twigs.push({ points: [at, mid, tip], r0: S.radius[0] * unit * 0.62, r1: S.radius[1] * unit });
       rose(tip, norm(sub(tip, mid)), Math.round(between(S.rosette)), reach * 0.7);
       side = -side;
     }
     twigs.push({ points, r0: S.radius[0] * unit, r1: S.radius[1] * unit });
-    rose(at, way, Math.round(between(S.rosette)) + 1, 0.12);
+    rose(at, S.rise ? norm(add(way, LIGHT, S.rise)) : way, Math.round(between(S.rosette)) + 1, 0.12);
   }
   const sprig = { kind, variant, span: S.span, leaves, twigs };
   settle(sprig);
@@ -219,7 +363,10 @@ function settle(sprig) {
     return { centre: add(leaf.hinge, leaf.way, leaf.length * 0.5), face: leaf.face, u: scale(leaf.way, 2 / leaf.length), v: scale(across, 1 / (leaf.length * half)), across, plane: 0 };
   });
   for (const b of blades) b.plane = dot(b.centre, b.face);
-  const rays = Array.from({ length: 18 }, (_, i) => { const z = Math.sqrt(1 - (i + 0.5) / 18), r = Math.sqrt(1 - z * z), a = i * 2.39996; return [Math.cos(a) * r, Math.sin(a) * r, z]; });
+  const many = blades.length, flat = new Float64Array(many * 13);
+  blades.forEach((b, j) => flat.set([...b.face, b.plane, ...b.centre, ...b.u, ...b.v], j * 13));
+  // (among a great many small leaves each says less by itself)
+  const n = many > 120 ? 9 : 18, rays = Array.from({ length: n }, (_, i) => { const z = Math.sqrt(1 - (i + 0.5) / n), r = Math.sqrt(1 - z * z), a = i * 2.39996; return [Math.cos(a) * r, Math.sin(a) * r, z]; });
   sprig.leaves.forEach((leaf, k) => {
     const { across } = blades[k], ways = rays.map(([x, y, z]) => add(add(scale(across, x), leaf.way, y), leaf.face, z));
     // from the upper face, and from under it (the rays are spread by the cosine)
@@ -227,15 +374,16 @@ function settle(sprig) {
       const at = add(add(add(leaf.hinge, leaf.way, leaf.length * t), across, x * leaf.length * half), leaf.face, side * 0.006);
       let seen = 0;
       for (const way of ways) {
-        const d = side > 0 ? way : sub(way, scale(leaf.face, 2 * dot(way, leaf.face)));
+        const [dx, dy, dz] = side > 0 ? way : sub(way, scale(leaf.face, 2 * dot(way, leaf.face))), [ax, ay, az] = at;
         let clear = 1;
-        for (let j = 0; j < blades.length && clear > 0.02; j++) {
+        for (let j = 0, o = 0; j < many && clear > 0.02; j++, o += 13) {
           if (j === k) continue;
-          const b = blades[j], dn = dot(d, b.face);
-          if (Math.abs(dn) < 1e-3) continue;
-          const far = (b.plane - dot(at, b.face)) / dn;
+          const dn = dx * flat[o] + dy * flat[o + 1] + dz * flat[o + 2];
+          if (dn < 1e-3 && dn > -1e-3) continue;
+          const far = (flat[o + 3] - (ax * flat[o] + ay * flat[o + 1] + az * flat[o + 2])) / dn;
           if (far <= 0) continue;
-          const p = sub(add(at, d, far), b.centre), a = dot(p, b.u), c = dot(p, b.v);
+          const px = ax + dx * far - flat[o + 4], py = ay + dy * far - flat[o + 5], pz = az + dz * far - flat[o + 6];
+          const a = px * flat[o + 7] + py * flat[o + 8] + pz * flat[o + 9], c = px * flat[o + 10] + py * flat[o + 11] + pz * flat[o + 12];
           if (a * a + c * c < 1) clear *= 0.12;
         }
         seen += clear;
@@ -266,14 +414,52 @@ function onWing(p, fold, twist) {
   return { point: [p[0] * c - p[2] * s * sign, p[1], Math.abs(p[0]) * s * sign * sign + p[2] * c], angle: a * sign };
 }
 
+// Further off than its blades can be told apart a sprig is made of flakes, two triangles
+// each: one to a leaf, and then one to a handful, as large as they are together and lying
+// as one of them does. No more to a sprig than these, unless its kind says so (`flakes`).
+export const FLAKES = [96, 40, 16];
+// (so few hide less of each other than all the leaves did: they are smaller by that much, for the sprig to cover what it covered)
+const APART = [0.95, 0.88, 0.81];
+export const SPRIG_LEVELS = BLADE_LEVELS.length + FLAKES.length;
+
+// The leaves of a sprig gathered into so many handfuls: [the leaf that stands for them,
+// how much larger than itself, their share of the sky]. The leaves of a level are among
+// those of the one before.
+function handfuls(sprig, step) {
+  sprig.handfuls ??= [];
+  if (sprig.handfuls[step]) return sprig.handfuls[step];
+  const from = step ? handfuls(sprig, step - 1) : sprig.leaves.map((leaf) => ({ leaf, area: leaf.length ** 2, open: leaf.open }));
+  const most = (LEAF_SPRIGS[sprig.kind].flakes ?? FLAKES)[step], centre = ({ leaf }) => add(leaf.hinge, leaf.way, leaf.length * 0.5), at = from.map(centre);
+  let out = from;
+  if (from.length > most) {
+    // (the first middles as far from each other as they can be, and then to where their own leaves are)
+    const far2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    const middles = [at[0]], gap = at.map((p) => far2(p, at[0]));
+    while (middles.length < most) { const k = gap.indexOf(Math.max(...gap)); middles.push(at[k]); at.forEach((p, i) => { gap[i] = Math.min(gap[i], far2(p, at[k])); }); }
+    let own = [];
+    for (let round = 0; round < 6; round++) {
+      own = middles.map(() => []);
+      at.forEach((p, i) => { let best = 0, d = Infinity; middles.forEach((m, k) => { const e = far2(p, m); if (e < d) { d = e; best = k; } }); own[best].push(i); });
+      own.forEach((list, k) => { if (list.length) middles[k] = [0, 1, 2].map((c) => list.reduce((sum, i) => sum + at[i][c] * from[i].area, 0) / list.reduce((sum, i) => sum + from[i].area, 0)); });
+    }
+    out = own.flatMap((list, k) => {
+      if (!list.length) return [];
+      const area = list.reduce((sum, i) => sum + from[i].area, 0), one = list.reduce((a, b) => (far2(at[b], middles[k]) < far2(at[a], middles[k]) ? b : a));
+      return [{ leaf: from[one].leaf, area, open: [0, 1].map((face) => from[one].open[face].map((_, j) => list.reduce((sum, i) => sum + from[i].open[face][j] * from[i].area, 0) / area)) }];
+    });
+  }
+  return sprig.handfuls[step] = out;
+}
+
 /**
  * A sprig as triangles, ready to stand where a card did. `fold` and `twist`
  * are those of the card. Leaves carry the hinge they swing on.
  *   position, normal (upper face), along (midrib), uv, hinge, and
  *   kind = [shape, or 255 for wood; age; sky seen there from the upper face; from under]
+ * Flakes have no place in the maps: their uv is `flat`, what the maps say of the kind as a whole.
  */
-export function sprigMesh(sprig, level, { fold = 0, twist = 0 } = {}) {
-  const S = LEAF_SPRIGS[sprig.kind], [fx, fy, fw, fh] = LEAF_FORMS[sprig.kind].frame, out = { position: [], normal: [], along: [], uv: [], hinge: [], kind: [], index: [], leaves: sprig.leaves.length };
+export function sprigMesh(sprig, level, { fold = 0, twist = 0, flat = [0.5, 0.5] } = {}) {
+  const S = LEAF_SPRIGS[sprig.kind], form = formOf(sprig.kind), wide = S.wide ?? 1, [fx, fy, fw, fh] = LEAF_FORMS[form].frame, out = { position: [], normal: [], along: [], uv: [], hinge: [], kind: [], index: [], leaves: sprig.leaves.length };
   const yaw = (v, a) => { const c = Math.cos(a), s = Math.sin(a); return [v[0] * c - v[2] * s, v[1], v[0] * s + v[2] * c]; };
   const put = (p, n, t, uv, hinge, kind) => { out.position.push(...p); out.normal.push(...n); out.along.push(...t); out.uv.push(...uv); out.hinge.push(...hinge); out.kind.push(...kind); return out.position.length / 3 - 1; };
   const tube = (points, r0, r1, sides, kind, seed, hinge) => {
@@ -290,6 +476,17 @@ export function sprigMesh(sprig, level, { fold = 0, twist = 0 } = {}) {
       out.index.push(a, a + sides, b, b, a + sides, b + sides);
     }
   };
+  if (level >= BLADE_LEVELS.length) {
+    for (const { leaf, area, open } of handfuls(sprig, level - BLADE_LEVELS.length)) {
+      const { angle, point } = onWing(leaf.hinge, fold, twist), way = yaw(leaf.way, angle), face = yaw(leaf.face, angle), across = cross(way, face), size = Math.sqrt(area * APART[level - BLADE_LEVELS.length]);
+      const flake = bladeFlake(form, leaf.shape, leaf.bend), base = out.position.length / 3, age = Math.round(leaf.age * 255), all = { ...leaf, open };
+      // (it grows about its middle: from the hinge it would stand out of the sprig)
+      const foot = add(point, way, (leaf.length - size) * 0.5), lay = (v, s = 1) => add(add(scale(across, v[0] * s), way, v[1] * s), face, v[2] * s);
+      flake.points.forEach((p, i) => put(add(foot, lay([p[0] * wide, p[1], p[2]], size)), lay(flake.normals[i]), lay(flake.along[i]), flat, [...point, leaf.seed], [leaf.shape, age, ...[0, 1].map((side) => Math.round(255 * openAt(all, side, flake.flat[i][0] * wide, flake.flat[i][1])))]));
+      for (const i of flake.index) out.index.push(base + i);
+    }
+    return out;
+  }
   const sides = [6, 4, 3, 0][level];
   if (sides) for (const twig of sprig.twigs) {
     const points = level > 1 && twig.points.length > 4 ? twig.points.filter((_, i, all) => i % 2 === 0 || i === all.length - 1) : twig.points;
@@ -301,16 +498,43 @@ export function sprigMesh(sprig, level, { fold = 0, twist = 0 } = {}) {
     const age = Math.round(leaf.age * 255), light = (x, t) => [0, 1].map((face) => Math.round(255 * openAt(leaf, face, x, t))), foot = light(0, 0);
     // the stalk runs on into the midrib
     if (level < 3 && leaf.held) tube(level ? [node, hinge] : [node, add(blend(node, hinge, 0.55), face, leaf.stalk * 0.08), hinge], S.stalkRadius / S.span * 1.25, S.stalkRadius / S.span * 0.85, level ? 3 : 5, [254, age, ...foot], leaf.seed, hinge);
-    const blade = bladeMesh(sprig.kind, leaf.shape, leaf.bend, level), base = out.position.length / 3;
-    const place = (p) => add(add(add(hinge, across, p[0] * leaf.length), way, p[1] * leaf.length), face, p[2] * leaf.length);
+    const blade = bladeMesh(form, leaf.shape, leaf.bend, level), base = out.position.length / 3;
+    const place = (p) => add(add(add(hinge, across, p[0] * leaf.length * wide), way, p[1] * leaf.length), face, p[2] * leaf.length);
     const lay = (v) => add(add(scale(across, v[0]), way, v[1]), face, v[2]);
     blade.points.forEach((p, i) => {
       const [u, v] = blade.uv[i];
-      put(place(p), lay(blade.normals[i]), lay(blade.along[i]), [u, v], [...hinge, leaf.seed], [leaf.shape, age, ...light(fx + u * fw, fy + v * fh)]);
+      put(place(p), lay(blade.normals[i]), lay(blade.along[i]), [u, v], [...hinge, leaf.seed], [leaf.shape, age, ...light((fx + u * fw) * wide, fy + v * fh)]);
     });
     for (const i of blade.index) out.index.push(base + i);
   }
   return out;
+}
+
+// (what light a blade lets through, over the whole of it: the maps of all kinds agree on that)
+const THROUGH = 0.87;
+
+// How large a flake of a mesh is, as the side of a square, by the part of the picture it takes up.
+function grainOf({ position, index }) {
+  const at = (i) => [position[i * 3], position[i * 3 + 1], position[i * 3 + 2]];
+  let sum = 0, weight = 0;
+  for (let i = 0; i < index.length; i += 6) {
+    const [a, b, c] = [at(index[i]), at(index[i + 1]), at(index[i + 2])], area = Math.hypot(...cross(sub(b, a), sub(c, a)));
+    sum += area * Math.sqrt(area);
+    weight += area;
+  }
+  return weight ? sum / weight : 0;
+}
+
+/** One sprig of a kind at one level as a graphics card takes it: plain arrays, four numbers to a direction. */
+export function packSprig(kind, variant, level) {
+  const mesh = sprigMesh(growLeafSprig(kind, variant), level, { ...LEAF_SPRIGS[kind].card, flat: [THROUGH, LEAF_FORMS[formOf(kind)].rough] });
+  const count = mesh.position.length / 3, way = (from) => {
+    const out = new Int8Array(count * 4);
+    for (let i = 0; i < count; i++) for (let k = 0; k < 3; k++) out[i * 4 + k] = Math.round(127 * clamp(from[i * 3 + k], -1, 1));
+    return out;
+  };
+  return { position: new Float32Array(mesh.position), normal: way(mesh.normal), along: way(mesh.along), uv: Uint16Array.from(mesh.uv, (v) => Math.round(65535 * clamp(v))),
+    hinge: new Float32Array(mesh.hinge), kind: new Uint8Array(mesh.kind), grain: new Float32Array([grainOf(mesh)]), index: count > 65535 ? new Uint32Array(mesh.index) : new Uint16Array(mesh.index) };
 }
 
 export const sprigTriangles = (kind, level) => { const { cols, rows } = BLADE_LEVELS[level]; return cols * rows * 4; };

@@ -1,12 +1,15 @@
 // Which sprigs of which plants stand as real leaves (leaf-sprigs.js).
-//   gather  the plants a view shows that are within reach of the eye
+//   gather  the plants a view shows that are within reach of the eye, a list
+//           of them for every level of detail some of their leaves may have
 //   choose  for one sprig at one level of detail: the cards it stands for that
 //           are in view, as instances of its leaves
-import { LEAF_LANE_WGSL, LEAF_TABLE_WGSL } from './materials/leaf-wgsl.js';
+import { LEAF_LANE_WGSL, LEAF_REAL_WGSL } from './materials/leaf-wgsl.js';
+import { SPRIG_LEVELS } from '../../vegetation/procgen/leaf-sprig.js';
 import { behindDepthWGSL } from './occlusion-depth.js';
 
 export const LEAF_PLANTS = 256;       // most plants with real leaves at a time, of one kind and size
-export const LEAF_VIEW_BYTES = 160;
+export const LEAF_LEVELS = SPRIG_LEVELS;
+export const LEAF_VIEW_BYTES = 192;
 
 const VIEW = /* wgsl */`
 struct View {
@@ -14,37 +17,60 @@ struct View {
   rows: vec4f,        // how long the rows of it are
   eye: vec3f, reach: f32,
   viewport: vec4f,    // its size, whether there is a pyramid of depths, by how many levels a shadow is coarser
-  levels: vec4f,      // the metres at which leaves change level, how far wind may carry them
-  plant: vec4f,       // as grown: height, how far a crown spreads in a grove, radius about the foot; 1 for a tree
-  eager: vec4f,       // metres beyond reach from which a plant is announced
+  levels: array<vec4f, 2>,   // the metres at which leaves change level
+  plant: vec4f,       // as grown: height, how far a crown spreads in a grove, how far wind may carry it; 1 for a tree
+  low: vec4f,         // the box its sprigs stand in, as grown; how much further than it has got the eye may get before this is asked again
+  high: vec4f,        // and the finest level there is
 }
 @group(0) @binding(0) var<uniform> u: View;
+// the level of a sprig d metres away, on a plant of that size
+fn levelAt(d: f32, size: f32, finest: f32) -> u32 {
+  let a = vec4f(d) >= u.levels[0] * size;
+  let b = vec4f(d) >= u.levels[1] * size;
+  let past = dot(select(vec4u(0u), vec4u(1u), a), vec4u(1u)) + dot(select(vec4u(0u), vec4u(1u), b), vec4u(1u));
+  // (a shadow is far coarser than the leaves that cast it)
+  return min(${LEAF_LEVELS - 1}u, max(past + u32(u.viewport.w), u32(finest)));
+}
 `;
 
 export const leafGatherWGSL = /* wgsl */`${VIEW}
 @group(0) @binding(1) var<storage, read> plants: array<mat4x4f>;
 @group(0) @binding(2) var<storage, read> shown: array<u32>;
-struct Close { count: atomic<u32>, rows: array<vec2u, ${LEAF_PLANTS}> }      // which they are, and their colour
+struct Close { count: array<atomic<u32>, 8>, rows: array<vec2u, ${LEAF_PLANTS * LEAF_LEVELS}> }      // which they are, and their colour
 @group(0) @binding(3) var<storage, read_write> close: Close;
-// since it was last read: the most plants in reach at a time, whether any is about to be
-struct Tally { close: atomic<u32>, near: atomic<u32> }
+// since it was last read: the most plants in reach at a time for each level, and which levels are about to have one
+struct Tally { close: array<atomic<u32>, 7>, near: atomic<u32> }
 @group(0) @binding(4) var<storage, read_write> tally: Tally;
 @group(0) @binding(5) var<storage, read> colours: array<f32>;     // of shrubs, three to a plant; a tree tells its own
 @compute @workgroup_size(64) fn gather(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= min(shown[1], arrayLength(&plants))) { return; }
   let m = plants[id.x];
   let size = max(length(m[1].xyz), max(length(m[0].xyz), length(m[2].xyz)));
-  let away = distance(m[3].xyz, u.eye) - u.plant.z * size - u.reach;
-  if (away > u.eager.x) { return; }
-  atomicStore(&tally.near, 1u);
-  if (away > 0.0) { return; }
-  let slot = atomicAdd(&close.count, 1u);
-  atomicMax(&tally.close, slot + 1u);
-  if (slot >= ${LEAF_PLANTS}u) { return; }
+  // the nearest and the furthest any of its sprigs can be
+  let spread = vec3f(1.0 + u.plant.y, 1.0, 1.0 + u.plant.y);
+  let low = min(u.low.xyz, u.low.xyz * spread);
+  let high = max(u.high.xyz, u.high.xyz * spread);
+  let to = u.eye - m[3].xyz;
+  let eye = vec3f(dot(to, m[0].xyz) / dot(m[0].xyz, m[0].xyz), dot(to, m[1].xyz) / dot(m[1].xyz, m[1].xyz), dot(to, m[2].xyz) / dot(m[2].xyz, m[2].xyz));
+  let stretch = vec3f(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
+  let first = length((eye - clamp(eye, low, high)) * stretch);
+  let last = min(length(max(abs(eye - low), abs(eye - high)) * stretch), u.reach);
+  let eager = u.low.w;
+  if (first - eager > u.reach) { return; }
+  let up = stretch.y;
+  let soon = levelAt(max(first - eager, 0.0), up, 0.0);
+  let late = levelAt(min(last + eager, u.reach), up, 0.0);
+  atomicOr(&tally.near, (2u << late) - (1u << soon));
+  if (first > u.reach) { return; }
   var tone = vec3f(1.0);
   if (u.plant.w < 0.5) { tone = vec3f(colours[3u * id.x], colours[3u * id.x + 1u], colours[3u * id.x + 2u]); }
   let c = vec3u(clamp(tone * 255.75, vec3f(0.0), vec3f(1023.0)) + 0.5);
-  close.rows[slot] = vec2u(id.x, c.r | (c.g << 10u) | (c.b << 20u));
+  let end = levelAt(last, up, u.high.w);
+  for (var level = levelAt(first, up, u.high.w); level <= end; level++) {
+    let slot = atomicAdd(&close.count[level], 1u);
+    atomicMax(&tally.close[level], slot + 1u);
+    if (slot < ${LEAF_PLANTS}u) { close.rows[level * ${LEAF_PLANTS}u + slot] = vec2u(id.x, c.r | (c.g << 10u) | (c.b << 20u)); }
+  }
 }
 `;
 
@@ -61,13 +87,13 @@ struct Pick { first: u32, count: u32, level: u32, room: u32 }
 @group(0) @binding(9) var pyramid: texture_2d<f32>;
 @group(0) @binding(10) var<storage, read_write> most: atomic<u32>;      // how full this draw has been
 ${behindDepthWGSL}
-fn leafIsReal(d: f32, lot: f32, reach: f32) -> bool { return lot >= 0.0 && d < reach * (0.8 + 0.2 * lot); }
-${LEAF_LANE_WGSL}
+${LEAF_REAL_WGSL}${LEAF_LANE_WGSL}
 @compute @workgroup_size(64) fn choose(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= pick.count || id.y >= min(close[0], ${LEAF_PLANTS}u)) { return; }
+  if (id.x >= pick.count || id.y >= min(close[pick.level], ${LEAF_PLANTS}u)) { return; }
   let a = places[2u * (pick.first + id.x)];
   let b = places[2u * (pick.first + id.x) + 1u];
-  let row = close[2u + 2u * id.y];
+  let own = 8u + 2u * (pick.level * ${LEAF_PLANTS}u + id.y);
+  let row = close[own];
   var m = plants[row];
   var at = a.xyz;
   if (u.plant.w > 0.5) {
@@ -79,13 +105,12 @@ ${LEAF_LANE_WGSL}
   let d = distance(p, u.eye);
   if (!leafIsReal(d, b.x, u.reach)) { return; }
   let size = length(m[1].xyz);
-  // a shadow is far coarser than the leaves that cast it
-  var level = select(select(select(3u, 2u, d < u.levels.z * size), 1u, d < u.levels.y * size), 0u, d < u.levels.x * size);
-  level = min(3u, level + u32(u.viewport.w));
-  if (level != pick.level) { return; }
+  if (levelAt(d, size, u.high.w) != pick.level) { return; }
+  // While the blades of a kind are still being made ready it is all flakes, which are not to be seen against the lens
+  if (u.high.w > 0.5 && u.viewport.w < 0.5 && d < 1.4 + 0.5 * a.w * size) { return; }
   // a tree that was struck stands somewhere else than it grew: leave it in
   if (u.plant.w < 0.5 || m[3].w >= 0.0) {
-    let r = a.w * size * 0.64 + u.levels.w;
+    let r = a.w * size * 0.64 + u.plant.z;
     let c = u.clip * vec4f(p, 1.0);
     let e = u.rows * r;
     if (abs(c.x) > c.w + e.w + e.x || abs(c.y) > c.w + e.w + e.y || c.w + e.w < 0.0) { return; }
@@ -98,7 +123,7 @@ ${LEAF_LANE_WGSL}
   m[0].w = lane;
   if (u.plant.w < 0.5) {
     // a shrub leaves the other lanes free
-    let c = close[3u + 2u * id.y];
+    let c = close[own + 1u];
     m[1].w = f32(c & 1023u) / 255.75;
     m[2].w = f32((c >> 10u) & 1023u) / 255.75;
     m[3].w = f32(c >> 20u) / 255.75;

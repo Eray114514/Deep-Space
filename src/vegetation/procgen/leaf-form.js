@@ -98,6 +98,34 @@ export const LEAF_FORMS = {
     rough: 0.34,
     lit: 0.27,
   },
+  // Broad, thick and whole, on a stout pale midrib, with a short drip tip: a strangler fig.
+  fig: {
+    frame: [-0.32, -0.05, 0.64, 1.17],
+    outline: [[0, 0.004], [0.07, 0.014], [0.165, 0.075], [0.23, 0.185], [0.262, 0.32], [0.264, 0.48], [0.236, 0.64], [0.176, 0.79], [0.1, 0.9], [0.045, 0.965], [0.016, 1.025], [0, 1.07]],
+    wander: 0.04,
+    teeth: { depth: 0.002, minor: 1, lean: 0.1, share: 0.2 },
+    veins: { pairs: 9, first: 0.05, last: 0.86, rise: 0.13, arc: 0.045, forks: 0 },
+    ladder: { step: 0.036, bow: 0.008, even: 0.3, wave: 0.003 },
+    net: 0.0125,
+    width: { rib: 0.017, side: 0.005, rung: 0.0012 },
+    swell: { side: 0.0066, sideOver: 0.034, rung: 0.0005, rungOver: 0.0075, net: 0.0001, groove: 0.0026 },
+    rough: 0.3,
+    lit: 0.34,
+  },
+  // Widest far past its middle and drawn in to nothing at the foot, the way leaves in a rosette are: a terminalia.
+  terminalia: {
+    frame: [-0.31, -0.04, 0.62, 1.1],
+    outline: [[0, 0.004], [0.018, 0.02], [0.05, 0.12], [0.098, 0.26], [0.155, 0.41], [0.211, 0.56], [0.248, 0.7], [0.244, 0.82], [0.196, 0.92], [0.118, 0.985], [0.045, 1.02], [0, 1.04]],
+    wander: 0.045,
+    teeth: { depth: 0.003, minor: 1, lean: 0.1, share: 0.2 },
+    veins: { pairs: 9, first: 0.12, last: 0.88, rise: 0.15, arc: 0.04, forks: 0 },
+    ladder: { step: 0.036, bow: 0.01, even: 0.4, wave: 0.003 },
+    net: 0.013,
+    width: { rib: 0.014, side: 0.0052, rung: 0.0014 },
+    swell: { side: 0.0072, sideOver: 0.034, rung: 0.0006, rungOver: 0.008, net: 0.00015, groove: 0.002 },
+    rough: 0.36,
+    lit: 0.3,
+  },
 };
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));

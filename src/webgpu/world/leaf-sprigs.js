@@ -2,57 +2,78 @@
 //
 // Every card of a plant's near level is the picture of a sprig. Where the eye
 // comes close the sprig itself stands there: twig, stalks and blades as
-// geometry, at one of four levels of detail. The GPU picks the sprigs of each
+// geometry, at one of four levels of detail, and further out as flakes the
+// size of a leaf or of a handful, at one of three. The GPU picks the sprigs of each
 // view out of the plants that view shows (leaf-sprigs-wgsl.js) and writes them
 // as instances; the vertex shader of the cards asks the same table the same
 // question and leaves out the cards that have turned real. Each sprig changes
 // whole, at a distance of its own, so nothing is seen through a dither.
 import * as THREE from 'three';
-import { growLeafSprig, LEAF_SPRIGS, sprigMesh } from '../../vegetation/procgen/leaf-sprig.js';
-import { leafMaps, loadLeafMaps } from '../../vegetation/leaf-maps.js';
+import { BLADE_LEVELS } from '../../vegetation/procgen/leaf-blade.js';
+import { formOf } from '../../vegetation/procgen/leaf-sprig.js';
+import { leafMaps, loadLeafMaps, sprigOf } from '../../vegetation/leaf-maps.js';
 import { GROVE_SPREAD } from '../../vegetation/tree-lanes.js';
-import { LEAF_PLANTS, LEAF_VIEW_BYTES, leafChooseWGSL, leafGatherWGSL } from './leaf-sprigs-wgsl.js';
+import { LEAF_SLICE } from './materials/leaf-wgsl.js';
+import { LEAF_LEVELS, LEAF_PLANTS, LEAF_VIEW_BYTES, leafChooseWGSL, leafGatherWGSL } from './leaf-sprigs-wgsl.js';
 
-// Metres at a lens of LENS pixels: how far out leaves are real, and how close a
-// sprig of full size is drawn with all of its triangles, a third, an eighth.
+// Metres at a lens of LENS pixels: how far out leaves are real (on trees of any
+// kind, on shrubs by theirs), and where the blades of a common leaf go from each of
+// their levels to the next. Flakes take over, and grow, as they get as small as that
+// many pixels. A tree's leaves cast shadows of their own as far as `shade`.
 export const leafSprigs = {
   on: new URLSearchParams(globalThis.location?.search).get('leaves') !== 'cards',
-  reach: { hazel: 14, oak: 18, beech: 18, birch: 15, hopea: 15, schefflera: 15 },
+  reach: { tree: 72, hazel: 14, hopea: 15, schefflera: 15 },
+  shade: 18,
   levels: [1.6, 4, 9],
-  shadowSlice: 60,          // a shadow map wider than this many metres shows cards' shadows
+  pixels: [9, 5.5, 5.5],
+  shadowSlice: LEAF_SLICE,
 };
-const LENS = 1250;
-const VARIANTS = 4, LEVELS = 4;
+const LENS = 1250, COMMON = 0.08;     // (the side of that leaf, as a square of its size)
+const VARIANTS = 4, LEVELS = LEAF_LEVELS, FINE = BLADE_LEVELS.length, ALL = (1 << LEVELS) - 1;
+// How many of the sprigs of a kind each level tells apart: a handful of flakes is like the next.
+const APART = [4, 4, 4, 4, 4, 2, 2];
 // Room for the instances of one sprig at each level, to begin with. A draw three
-// quarters full has twice as much a few frames later (what finds none is not
-// drawn): a lone bush needs a hundredth of what a thicket does.
-const ROOM = [128, 512, 1536, 3072];
+// quarters full has twice as much a few frames later, and a full one four times
+// (what finds none is not drawn): a lone bush needs a hundredth of what a thicket
+// does, and a wood has sixty kinds and sizes of tree.
+const ROOM = [128, 512, 1024, 1024, 1024, 2048, 2048];
 // The GPU tells which kinds of plant have one in reach some frames later. A
 // step of more metres than this is a leap, after which it has to be asked anew.
 const LEAP = 30;
 
-const packed = (array, size) => {
-  const n = array.length / size, out = new Int8Array(n * 4);
-  for (let i = 0; i < n; i++) for (let k = 0; k < size; k++) out[i * 4 + k] = Math.round(127 * Math.max(-1, Math.min(1, array[i * size + k])));
-  return new THREE.BufferAttribute(out, 4, true);
-};
 const templates = new Map();
 function template(kind, variant, level) {
   const key = `${kind}${variant}${level}`;
   if (templates.has(key)) return templates.get(key);
-  const mesh = sprigMesh(growLeafSprig(kind, variant), level, LEAF_SPRIGS[kind].card);
+  const mesh = sprigOf(kind, variant, level);
+  if (!mesh) return null;
   const geometry = new THREE.BufferGeometry();
   geometry.name = `leaves ${kind} ${variant} ${level}`;
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(mesh.position), 3));
-  geometry.setAttribute('normal', packed(mesh.normal, 3));
-  geometry.setAttribute('along', packed(mesh.along, 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(Uint16Array.from(mesh.uv, (v) => Math.round(65535 * Math.max(0, Math.min(1, v)))), 2, true));
-  geometry.setAttribute('hinge', new THREE.BufferAttribute(new Float32Array(mesh.hinge), 4));
-  geometry.setAttribute('kind', new THREE.BufferAttribute(new Uint8Array(mesh.kind), 4));
-  geometry.setIndex(new THREE.BufferAttribute(mesh.position.length / 3 > 65535 ? new Uint32Array(mesh.index) : new Uint16Array(mesh.index), 1));
+  geometry.setAttribute('position', new THREE.BufferAttribute(mesh.position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normal, 4, true));
+  geometry.setAttribute('along', new THREE.BufferAttribute(mesh.along, 4, true));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(mesh.uv, 2, true));
+  geometry.setAttribute('hinge', new THREE.BufferAttribute(mesh.hinge, 4));
+  geometry.setAttribute('kind', new THREE.BufferAttribute(mesh.kind, 4));
+  geometry.setIndex(new THREE.BufferAttribute(mesh.index, 1));
+  geometry.userData.grain = mesh.grain[0];
   geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.5, 0), 1);
   templates.set(key, geometry);
   return geometry;
+}
+
+// The box that the sprigs of a plant stand in.
+function boxOf(places) {
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < places.length; i += 8) for (let k = 0; k < 3; k++) { low[k] = Math.min(low[k], places[i + k]); high[k] = Math.max(high[k], places[i + k]); }
+  return { low, high };
+}
+
+// How far out a plant as large as it grew goes from each of its levels to the next.
+function stepsOf({ grain }) {
+  const { levels, pixels } = leafSprigs, large = Math.min(2, Math.max(0.6, grain[0] / COMMON)), steps = levels.map((d) => d * large);
+  pixels.forEach((most, i) => { steps.push(Math.max(steps[2 + i] * 1.15, grain[i] * LENS / most)); });
+  return steps;
 }
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), at = new THREE.Vector3();
@@ -68,50 +89,78 @@ export class LeafSprigs {
   attach(mesh) {
     const sprigs = mesh.geometry.userData.sprigs, port = mesh.material.userData?.wgslWorld;
     if (!sprigs || !port?.leaves || !mesh.plantField || mesh.userData.leaves) return;
-    const material = port.leaves();
-    material.userData.leafKind = sprigs.kind;
+    const material = port.leaves(), flakes = material.userData.flakes();
+    const form = material.userData.leafKind = formOf(sprigs.kind);
     port.uniforms.leafTable.value = sprigs.texture;
-    const plant = { mesh, sprigs, port, material, draws: [], reach: 0, tree: Boolean(mesh.geometry.attributes.aRand),
-      eye: new THREE.Vector3(), eager: 0, seen: null, idle: true, most: 0, asking: null, wait: 2, age: 0 };
-    for (let level = 0; level < LEVELS; level++) for (let variant = 0; variant < VARIANTS; variant++) {
-      if (!sprigs.spans[variant][1]) continue;
-      const leaves = new THREE.InstancedMesh(template(sprigs.kind, variant, level), material, 1);
+    // (levels: a bit for each that has a leaf to draw, or will have before the next answer is in)
+    const plant = { mesh, sprigs, form, port, fine: { material, ready: false, from: 0, to: FINE }, even: { material: flakes, ready: false, from: FINE, to: LEVELS }, draws: [], reach: 0, tree: Boolean(mesh.geometry.attributes.aRand),
+      grain: [0, 0, 0], long: 0, eye: new THREE.Vector3(), eager: 0, seen: null, levels: 0, most: new Array(LEVELS).fill(0), asking: null, wait: 2, age: 0, box: boxOf(sprigs.places) };
+    for (let i = 3; i < sprigs.places.length; i += 8) plant.long += sprigs.places[i] / (sprigs.places.length / 8);
+    mesh.userData.leaves = plant;
+    const drop = () => {
+      mesh.removeEventListener('dispose', drop);
+      for (const leaves of plant.draws) { mesh.remove(leaves); leaves.dispose(); leaves.userData.pick?.destroy(); leaves.userData.most?.destroy(); }
+      material.dispose();
+      flakes.dispose();
+      for (const buffer of Object.values(plant.buffers || {})) buffer.destroy();
+      mesh.userData.leaves = null;
+    };
+    mesh.addEventListener('dispose', drop);
+    // (its flakes are wanted soon, wherever it stands)
+    this.hang(plant, plant.even);
+  }
+
+  /** The draws of a plant's flakes, or of its blades, as far as their sprigs are grown. Whether they are all here. */
+  hang(plant, look) {
+    const { mesh, sprigs } = plant;
+    look.missing ??= APART.flatMap((count, level) => (level < look.from || level >= look.to ? [] : Array.from({ length: count }, (_, variant) => {
+      const share = VARIANTS / count, own = sprigs.spans.slice(variant * share, (variant + 1) * share);
+      return { level, variant, span: [own[0][0], own.reduce((sum, [, n]) => sum + n, 0)] };
+    }))).filter(({ span }) => span[1]);
+    look.missing = look.missing.filter(({ level, variant, span }) => {
+      const geometry = template(sprigs.kind, variant, level);
+      if (!geometry) return true;
+      const leaves = new THREE.InstancedMesh(geometry, look.material, 1);
       leaves.name = `${mesh.name}:leaves${level}${variant}`;
       leaves.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       leaves.frustumCulled = false;
       leaves.castShadow = leaves.receiveShadow = true;
       leaves.layers.mask = mesh.layers.mask;
       leaves.renderOrder = mesh.renderOrder;
-      Object.assign(leaves.userData, { vegetationKind: 'near', leavesOf: plant, level, variant });
+      Object.assign(leaves.userData, { vegetationKind: mesh.userData.vegetationKind, leavesOf: plant, level, variant, span });
       mesh.add(leaves);
       leaves.matrixWorld.copy(mesh.matrixWorld);
+      if (level >= FINE) plant.grain[level - FINE] = Math.max(plant.grain[level - FINE], geometry.userData.grain * plant.long);
+      leaves.userData.room = 0;
+      leaves.userData.pick = this.buffer(plant, `pick ${level}${variant}`, 16, GPUBufferUsage.UNIFORM, new Uint32Array([...span, level, 0]));
+      leaves.userData.most = this.buffer(plant, `most ${level}${variant}`, 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
       plant.draws.push(leaves);
-    }
-    mesh.userData.leaves = plant;
-    const drop = () => {
-      mesh.removeEventListener('dispose', drop);
-      for (const leaves of plant.draws) { mesh.remove(leaves); leaves.dispose(); leaves.userData.pick?.destroy(); leaves.userData.most?.destroy(); }
-      material.dispose();
-      for (const buffer of Object.values(plant.buffers || {})) buffer.destroy();
-      mesh.userData.leaves = null;
-    };
-    mesh.addEventListener('dispose', drop);
+      return false;
+    });
+    return !look.missing.length;
+  }
+
+  buffer(plant, label, size, usage, data) {
+    const buffer = this.device.createBuffer({ label: `${plant.mesh.name} leaves ${label}`, size, usage: usage | GPUBufferUsage.COPY_DST });
+    if (data) this.device.queue.writeBuffer(buffer, 0, data);
+    return buffer;
   }
 
   /** Take the leaves out of a list of draws; the plants whose leaves this view may show. */
   take(items, projection, shadow) {
-    let plants = null, kept = 0;
+    let plants = null, kept = 0, hung = null;
     for (const item of items) {
-      const mesh = item.mesh || item, plant = mesh.userData.leavesOf;
-      if (!plant) { items[kept++] = item; continue; }
-      (plant.items ??= []).push(item);
-      if (!plants?.includes(plant)) (plants ??= []).push(plant);
+      const { userData: { leavesOf, leaves } } = item.mesh || item;
+      if (leavesOf) { if (!hung?.has(leavesOf)) { (hung ??= new Set()).add(leavesOf); leavesOf.items = []; } leavesOf.items.push(item); continue; }
+      items[kept++] = item;
+      if (leaves) (plants ??= new Set()).add(leaves);
     }
     items.length = kept;
     if (!plants) return null;
     // a wide slice of the shadow cannot tell leaves from their pictures
     const wide = shadow && 2 / Math.abs(projection.elements[0]) > leafSprigs.shadowSlice;
-    return plants.filter((plant) => {
+    return [...plants].filter((plant) => {
+      if (!hung?.has(plant)) plant.items = [];
       if (leafSprigs.on && !wide) return true;
       plant.items.length = 0;
       if (!leafSprigs.on) plant.port.uniforms.uLeafReach.value.x = plant.reach = 0;
@@ -129,25 +178,14 @@ export class LeafSprigs {
 
   buffersOf(plant) {
     if (plant.buffers) return plant.buffers;
-    const { device } = this, { STORAGE, COPY_DST, COPY_SRC, UNIFORM } = GPUBufferUsage;
-    const make = (label, size, usage, data) => {
-      const buffer = device.createBuffer({ label: `${plant.mesh.name} leaves ${label}`, size, usage: usage | COPY_DST });
-      if (data) device.queue.writeBuffer(buffer, 0, data);
-      return buffer;
-    };
+    const { device } = this, { STORAGE, COPY_DST, COPY_SRC, UNIFORM } = GPUBufferUsage, make = (...of) => this.buffer(plant, ...of);
     plant.buffers = {
       view: make('view', LEAF_VIEW_BYTES, UNIFORM),
       places: make('places', plant.sprigs.places.byteLength, STORAGE, plant.sprigs.places),
-      close: make('plants', 8 + 8 * LEAF_PLANTS, STORAGE),
-      tally: make('tally', 8, STORAGE | COPY_SRC),
-      told: device.createBuffer({ label: `${plant.mesh.name} leaves told`, size: 8 + 4 * LEVELS * VARIANTS, usage: GPUBufferUsage.MAP_READ | COPY_DST }),
+      close: make('plants', 32 + 8 * LEAF_PLANTS * LEVELS, STORAGE),
+      tally: make('tally', 32, STORAGE | COPY_SRC),
+      told: device.createBuffer({ label: `${plant.mesh.name} leaves told`, size: 32 + 4 * LEVELS * VARIANTS, usage: GPUBufferUsage.MAP_READ | COPY_DST }),
     };
-    for (const leaves of plant.draws) {
-      const { level, variant } = leaves.userData, [first, count] = plant.sprigs.spans[variant];
-      leaves.userData.room = 0;
-      leaves.userData.pick = make(`pick ${level}${variant}`, 16, UNIFORM, new Uint32Array([first, count, level, 0]));
-      leaves.userData.most = make(`most ${level}${variant}`, 4, STORAGE | COPY_SRC);
-    }
     return plant.buffers;
   }
 
@@ -178,9 +216,10 @@ export class LeafSprigs {
       if (plant.buffers) encoder.clearBuffer(plant.buffers.tally);
     }
     const { seen } = plant, gone = seen ? seen.eye.distanceTo(at) : Infinity;
-    if (!seen) plant.idle = true;
-    else if (gone < seen.eager) plant.idle = !seen.near;
-    plant.most = gone < 4 ? Math.min(LEAF_PLANTS, Math.ceil(seen.close * 1.25) + 8) : LEAF_PLANTS;
+    if (!seen) plant.levels = 0;
+    else if (gone < seen.eager) plant.levels = seen.near;
+    else if (plant.levels) plant.levels = ALL;
+    for (let level = 0; level < LEVELS; level++) plant.most[level] = gone < 4 ? Math.min(LEAF_PLANTS, Math.ceil(seen.close[level] * 1.25) + 8) : LEAF_PLANTS;
   }
 
   /**
@@ -191,10 +230,10 @@ export class LeafSprigs {
     const { tally, told } = plant.buffers, { asking } = plant;
     if (plant.wait > 0) plant.wait--;
     else if (!asking) {
-      encoder.copyBufferToBuffer(tally, 0, told, 0, 8);
+      encoder.copyBufferToBuffer(tally, 0, told, 0, 32);
       encoder.clearBuffer(tally);
       for (const { userData: { most, level, variant, room } } of plant.draws) if (room > 1) {
-        encoder.copyBufferToBuffer(most, 0, told, 8 + 4 * (level * VARIANTS + variant), 4);
+        encoder.copyBufferToBuffer(most, 0, told, 32 + 4 * (level * VARIANTS + variant), 4);
         encoder.clearBuffer(most);
       }
       plant.asking = { encoder, eye: plant.eye.clone(), eager: plant.eager, age: plant.age };
@@ -202,10 +241,11 @@ export class LeafSprigs {
       // (what that encoder held has been submitted since)
       asking.encoder = null;
       told.mapAsync(GPUMapMode.READ).then(() => {
-        const [close, near, ...full] = new Uint32Array(told.getMappedRange());
+        const answer = [...new Uint32Array(told.getMappedRange())], close = answer.slice(0, LEVELS), near = answer[7], full = answer.slice(8);
         if (asking.age === plant.age) plant.seen = { close, near, eye: asking.eye, eager: asking.eager };
         for (const { userData: draw } of plant.draws) {
-          if (draw.room > 1 && full[draw.level * VARIANTS + draw.variant] > draw.room * 0.75) draw.want = Math.min(draw.room * 2, plant.sprigs.spans[draw.variant][1] * LEAF_PLANTS);
+          const most = full[draw.level * VARIANTS + draw.variant];
+          if (draw.room > 1 && most > draw.room * 0.75) draw.want = Math.min(draw.room * (most > draw.room ? 4 : 2), draw.span[1] * LEAF_PLANTS);
         }
         told.unmap();
         plant.asking = null;
@@ -213,16 +253,26 @@ export class LeafSprigs {
     }
   }
 
-  /** Whether everything the leaves of a plant are drawn with is there. */
-  ready(world, plant) {
-    if (plant.ready) return true;
-    loadLeafMaps(plant.sprigs.kind);
-    if (!leafMaps(plant.sprigs.kind).ready) return false;
-    const state = world.materialState(plant.material), made = [...state.pipelines.values()];
+  /** Whether all is there that the flakes of a plant are drawn with, or its blades. */
+  ready(world, plant, look) {
+    if (look.ready) return true;
+    if (!this.hang(plant, look)) return false;
+    const made = [...world.materialState(look.material).pipelines.values()];
     // (drawn without a single leaf, they have asked for their pipelines)
-    if (plant.asked) plant.ready = made.length > 0 && made.every((entry) => entry.pipeline);
-    plant.asked = true;
-    return plant.ready;
+    if (look.asked) look.ready = made.length > 0 && made.every((entry) => entry.pipeline);
+    look.asked = true;
+    return look.ready;
+  }
+
+  /**
+   * The same for its blades. To draw their maps takes some seconds: it is begun
+   * when the first flake of a kind is in reach, and is done when the eye gets near.
+   */
+  fineReady(world, plant) {
+    if (plant.fine.ready) return true;
+    if (!plant.even.ready || !plant.levels) return false;
+    loadLeafMaps(plant.form);
+    return leafMaps(plant.form).ready && Boolean(plant.levels & (2 << FINE) - 1) && this.ready(world, plant, plant.fine);
   }
 
   /** Choose the leaves of one view and put their draws at the head of the list. */
@@ -239,54 +289,65 @@ export class LeafSprigs {
       const limit = port.uniforms.uLeafReach.value;
       this.buffersOf(plant);
       if (!shadow) {
-        const ready = this.ready(world, plant);
         this.follow(encoder, plant);
-        plant.reach = ready ? leafSprigs.reach[sprigs.kind] * this.lens : 0;
-        limit.set(plant.idle ? 0 : plant.reach, leafSprigs.shadowSlice, sprigs.from, sprigs.from + sprigs.count * 6);
-        if (ready) this.watch(encoder, plant);
+        const ready = plant.even.ready || (plant.levels > 0 && this.ready(world, plant, plant.even));
+        // (until its blades can be drawn flakes stand for them; but a plant that has none out yet, and whose blades
+        // are wanted now, stays in cards till then: at arm's length a flake is a shard of green glass)
+        const finest = this.fineReady(world, plant) ? 0 : FINE, waits = finest === FINE && !plant.out && Boolean(plant.levels & (1 << FINE) - 1);
+        if (finest !== plant.finest) plant.seen?.close.fill(LEAF_PLANTS);
+        plant.finest = finest;
+        plant.reach = (plant.tree ? leafSprigs.reach.tree : leafSprigs.reach[sprigs.kind]) * this.lens;
+        // a tree has a reach of its own for shadows, where a shrub has the width of the widest slice that shows its leaves
+        limit.set(ready && plant.levels && !waits ? plant.reach : 0, plant.tree ? Math.min(plant.reach, leafSprigs.shade * this.lens) : leafSprigs.shadowSlice, sprigs.from, sprigs.from + sprigs.count * sprigs.corners);
+        plant.out = limit.x > 0;
+        this.watch(encoder, plant);
       }
-      const wanted = limit.x > 0;
-      if (wanted || (!plant.ready && leafMaps(sprigs.kind).ready)) {
+      const wanted = limit.x > 0, finest = Math.max(plant.finest, coarser);
+      const shows = ({ level }) => (wanted && level >= finest && plant.levels >> (level === finest ? 0 : level) & (level === finest ? (2 << level) - 1 : 1));
+      // (one whose pipelines are not made yet is drawn without a leaf, to have them made)
+      const asks = ({ level }) => { const look = level < FINE ? plant.fine : plant.even; return level >= coarser && !look.ready && look.asked; };
+      if (plant.items.length) {
         for (const leaves of draws) {
           const record = records.get(leaves), draw = leaves.userData;
-          if (!record || draw.level < coarser) continue;
+          draw.shown = Boolean(record && shows(draw));
+          if (!draw.shown && !(record && asks(draw))) continue;
           if (!record.matrix) {
             record.words.set([leaves.geometry.index.count]);
             device.queue.writeBuffer(record.args, 0, record.words);
           }
-          const room = wanted ? Math.max(draw.want || 0, Math.min(ROOM[draw.level], sprigs.spans[draw.variant][1] * LEAF_PLANTS)) : 1;
+          const room = draw.shown ? Math.max(draw.want || 0, Math.min(ROOM[draw.level], draw.span[1] * LEAF_PLANTS)) : 1;
           if (room > draw.room) this.makeRoom(leaves, record, room);
           encoder.clearBuffer(record.args, 4, 4);
         }
-        drawn.push(...plant.items.filter((item) => (item.mesh || item).userData.level >= coarser));
+        drawn.push(...plant.items.filter((item) => { const draw = (item.mesh || item).userData; return draw.shown || asks(draw); }));
       }
       plant.items.length = 0;
-      if (plant.reach > 0) grown.push(plant);
+      // (where it has none in this view the eye alone asks whether it will)
+      if (!shadow || wanted) grown.push(plant);
       if (wanted) chosen.push(plant);
     }
     items.unshift(...drawn);
     if (!grown.length) return;
-    for (const plant of grown) encoder.clearBuffer(plant.buffers.close, 0, 4);
+    for (const plant of grown) encoder.clearBuffer(plant.buffers.close, 0, 32);
     const pass = encoder.beginComputePass({ label: shadow ? 'leaves in the shadow' : 'leaves in view' });
     pass.setPipeline(this.gatherPipeline);
     for (const plant of grown) {
-      const { mesh, port, sprigs, buffers, tree } = plant, source = records.get(mesh);
+      const { mesh, port, buffers, tree } = plant, source = records.get(mesh);
       viewLocal.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
       clip.multiplyMatrices(projection, viewLocal).toArray(view);
       for (let r = 0; r < 4; r++) view[16 + r] = Math.hypot(view[r], view[r + 4], view[r + 8]);
       (tree ? port.uniforms.uCamL : port.uniforms.uScatterCam).value.toArray(view, 20);
-      view[23] = plant.reach;
+      view[23] = shadow && tree ? port.uniforms.uLeafReach.value.y : plant.reach;
       view.set([viewport[0], viewport[1], Number(Boolean(pyramid)), coarser], 24);
-      view.set([...leafSprigs.levels.map((d) => d * this.lens), tree ? 0.5 : 0.2], 28);
-      const sphere = mesh.geometry.boundingSphere;
-      view.set([port.uniforms.uTreeSize?.value.x ?? 0, tree ? GROVE_SPREAD : 0, sphere.center.length() + sphere.radius, Number(tree)], 32);
-      view[36] = plant.eager;
+      view.set([...stepsOf(plant).map((d) => d * this.lens), 1e9, 1e9], 28);
+      view.set([port.uniforms.uTreeSize?.value.x ?? 0, tree ? GROVE_SPREAD : 0, tree ? 0.5 : 0.2, Number(tree)], 36);
+      view.set([...plant.box.low, plant.eager, ...plant.box.high, plant.finest], 40);
       device.queue.writeBuffer(buffers.view, 0, view);
       if (plant.gatheredFrom !== source.matrix) {
         plant.gatheredFrom = source.matrix;
         plant.gather = device.createBindGroup({ layout: this.gatherPipeline.getBindGroupLayout(0),
           entries: [buffers.view, source.matrix, source.args, buffers.close, buffers.tally, source.aux].map((buffer, binding) => ({ binding, resource: { buffer } })) });
-        for (const leaves of plant.draws) records.get(leaves)?.groups.clear();
+        for (const leaves of plant.draws) records.get(leaves)?.groups?.clear();     // (none, where it has not been drawn yet)
       }
       pass.setBindGroup(0, plant.gather);
       pass.dispatchWorkgroups(Math.ceil(source.capacity / 64));
@@ -294,10 +355,10 @@ export class LeafSprigs {
     const depths = pyramid || (this.noDepth ??= device.createTexture({ size: [1, 1], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING }).createView());
     pass.setPipeline(this.choosePipeline);
     for (const plant of chosen) {
-      const { mesh, buffers, sprigs } = plant, source = records.get(mesh);
+      const { mesh, buffers } = plant, source = records.get(mesh);
       for (const leaves of plant.draws) {
-        const record = records.get(leaves), { pick, most, level, variant } = leaves.userData;
-        if (!record?.matrix || level < coarser) continue;
+        const record = records.get(leaves), { pick, most, level, span, shown } = leaves.userData;
+        if (!record?.matrix || !shown) continue;
         let group = record.groups.get(depths);
         if (!group) {
           const list = [buffers.view, pick, buffers.places, buffers.close, source.matrix, source.prior, record.matrix, record.prior, record.args];
@@ -309,7 +370,7 @@ export class LeafSprigs {
         pass.setBindGroup(0, group);
         // (sized here and not by the GPU: each indirect dispatch is checked by
         // one more, and none of them could run beside another)
-        pass.dispatchWorkgroups(Math.ceil(sprigs.spans[variant][1] / 64), plant.most);
+        pass.dispatchWorkgroups(Math.ceil(span[1] / 64), plant.most[level]);
       }
     }
     pass.end();
@@ -331,7 +392,7 @@ export class LeafSprigs {
     const drawn = new Uint32Array(staging.getMappedRange().slice(0));
     staging.destroy();
     reads.forEach(({ leaves }, i) => {
-      const { leavesOf, level, room } = leaves.userData, line = out[leavesOf.mesh.name] ??= { sprigs: [0, 0, 0, 0], full: 0, triangles: 0, bytes: 0 };
+      const { leavesOf, level, room } = leaves.userData, line = out[leavesOf.mesh.name] ??= { sprigs: new Array(LEVELS).fill(0), full: 0, triangles: 0, bytes: 0 };
       line.sprigs[level] += drawn[i];
       line.triangles += drawn[i] * leaves.geometry.index.count / 3;
       line.bytes += room * 128;

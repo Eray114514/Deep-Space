@@ -70,7 +70,7 @@ export const SPECIES = {
     profile: [0.8, 0.98, 1, 0.95, 0.82, 0.6, 0.34],
     limbs: { count: [8, 10], angle: [62, 28], upturn: 0.3 },
     crown: { clumps: 122, size: [0.85, 1.5], inner: 0.2, flat: 0.86, tufts: 6, crook: 0.34, rise: 0.22, acute: 0.9, lift: 0.05 },
-    leaves: { card: 'ash', size: 0.7, width: 0.94, fold: -0.34, normals: 0.68, variants: [0.35, 0.35, 0.22, 0.08] },
+    leaves: { card: 'ash', sprig: 'ash', size: 0.7, width: 0.94, fold: -0.34, normals: 0.68, variants: [0.35, 0.35, 0.22, 0.08] },
   },
   // An oak grown with room: a short thick bole, a few heavy crooked limbs
   // reaching out, a dense flat-domed crown as broad as it is tall.
@@ -115,7 +115,7 @@ export const SPECIES = {
     profile: [0.6, 0.92, 1, 0.92, 0.74, 0.5, 0.22],
     limbs: { count: [18, 22], angle: [66, 34], upturn: 0.4 },
     crown: { clumps: 96, size: [0.52, 1], inner: 0.28, flat: 0.95, tufts: 5, crook: 0.32, rise: 0.22, acute: 1.05, lift: 0.05, hang: 0.22, fill: 1.7, along: 0.7 },
-    leaves: { card: 'aspen', size: 0.56, width: 0.92, fold: -0.3, normals: 0.68, roll: 0.9, variants: [0.35, 0.35, 0.22, 0.08] },
+    leaves: { card: 'aspen', sprig: 'aspen', size: 0.56, width: 0.92, fold: -0.3, normals: 0.68, roll: 0.9, variants: [0.35, 0.35, 0.22, 0.08] },
   },
   // A fir: one straight leader, whorls of branches that sag under their own
   // weight and lift at the ends, flat needled sprays, a narrow spire.
@@ -141,7 +141,7 @@ export const SPECIES = {
     profile: [0.8, 0.98, 1, 0.94, 0.82, 0.6, 0.32],
     limbs: { count: [6, 8], angle: [64, 26], upturn: 0.3 },
     crown: { clumps: 50, size: [0.65, 1.2], inner: 0.2, flat: 0.7, tufts: 5, crook: 0.5, rise: 0.3, acute: 0.8, lift: 0.32, hang: 0.9, fill: 0.8, along: 1.4, weep: { reach: 1.1, max: 7.5 } },
-    leaves: { card: 'willow', size: 1.0, width: 0.55, fold: 0.3, normals: 0.6, roll: 1.3, variants: [0.3, 0.35, 0.27, 0.08] },
+    leaves: { card: 'willow', sprig: 'willow', size: 1.0, width: 0.55, fold: 0.3, normals: 0.6, roll: 1.3, variants: [0.3, 0.35, 0.27, 0.08] },
   },
   // Brine flats. A buttressed trunk above the flood fringe carries a high
   // spreading filter crown. Narrow hanging filaments fringe its outer edge.

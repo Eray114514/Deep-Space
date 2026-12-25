@@ -637,9 +637,11 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
       cells: lod.folded || lod.sprigs ? sprigCells(slot, kind) : boughCells(slot, kind), boughs: boughCells(slot, kind), folded: lod.folded, grow: lod.grow * nearGrow,
       normals: 1 - (1 - habit.leaves.normals) / lod.grow, lift: habit.leaves.lift, color: cardColor(light, lod.grow), upright: lod.upright || 0, blade: BLADE, wood: woodColor,
     }, keepSubset);
+    const cardVertices = b.count - cardsFrom;
     if (plant.dress && climber) meshDress(b, plant.dress, { level: lod.level, sprigs: sprigCells(climber.slot, climber.card), boughs: boughCells(climber.slot, climber.card), leaf: climber.leaf.map((v) => v * light), blade: BLADE, wood: woodColor, bark: skin });
     const geometry = toGeometry(b);
     geometry.userData.cardsFrom = cardsFrom;
+    geometry.userData.cards = cardVertices;
     return geometry;
   };
 
@@ -661,15 +663,18 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
   }
 
   if (plate?.count) geometries.plate = toGeometry(plate);
-  // Close by, real leaves stand for the cards of the near level. A card wears
-  // the shade it stands in; a leaf has its colour bare, and how much of the
-  // sky reaches it beside that.
+  // Close by, real leaves stand for the cards of the near level, and for those of
+  // the middle one, where a small tree has that so soon. A card wears the shade it
+  // stands in; a leaf has its colour bare, and how much of the sky reaches it beside that.
   if (habit.leaves.sprig) {
     const { cells } = LEAVES[kind], skyGain = OVERHEAD_LIGHT / overheadMean(seen, (ci) => cards[ci].sky);
-    geometries.near.userData.sprigs = leafTable(habit.leaves.sprig, geometries.near.userData.cardsFrom, cards, nearSubset, nearGrow, (card, ci) => {
+    const tableOf = (geometry, list, grow) => leafTable(habit.leaves.sprig, geometry.userData.cardsFrom, geometry === geometries.near ? 6 : 4, cards, list, grow, (card, ci) => {
       const { mean } = cells[card.cell % LEAF_SPRIGS], bare = BARE_LEAF / (card.light * lightGain * (0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]));
       return { tone: cardTone(card, ci).map((v, k) => v * mean[k] * bare), open: Math.min(1, card.sky * skyGain / FULL_SKY), out: cardOutward(card), lot: leafHash(seed, ci, 71) };
     });
+    geometries.near.userData.sprigs = tableOf(geometries.near, nearSubset, nearGrow);
+    // (where canes stand among them they cannot be told by number)
+    if (!bush && geometries.mid.userData.cards === 4 * midSubset.length) geometries.mid.userData.sprigs = tableOf(geometries.mid, midSubset, mid.grow * nearGrow);
   }
 
   geometries.near.computeBoundingBox();
