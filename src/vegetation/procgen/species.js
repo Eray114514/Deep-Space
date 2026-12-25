@@ -230,7 +230,7 @@ function complete(habit) {
 // The habit of a species at a stage of its life; `variant` is which of the individuals
 // a world grows of it (./fate.js): some have stood in the open.
 export function speciesByName(name, stage = 'tall', variant = undefined) {
-  const alone = stage !== 'young' && grownOpen(variant), h = complete(individualOf(openGrown(name, SPECIES[name], alone), variant));
+  const alone = stage !== 'young' && grownOpen(variant), h = complete(individualOf(openGrown(name, SPECIES[name], alone, variant >= 5), variant));
   const s = (stage === 'mid' && alone ? HALF_OPEN : STAGES[stage]) || STAGES.tall;
   h.name = name; h.stage = stage;
   if (s === STAGES.tall || h.shrub) return h;

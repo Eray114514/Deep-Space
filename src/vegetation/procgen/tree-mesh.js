@@ -116,6 +116,10 @@ export function meshWood(builder, plant, habit, lod, seed) {
         joint = { fork: false, rings: r0 > 0.07 ? 3 : 2 };
         arcs.push(Math.min(stem.length * 0.6, at.radius / sine + r0 * (Math.abs(rise) / sine + 0.55)));
       }
+    } else if (lod.collar && parent && r0 > COLLAR_RADIUS) {
+      // (from further off: a short swelling, or a bough looks sawn off and pushed into the bole)
+      const at = parent.at(stem.parentArc / Math.max(1e-6, parent.length)), out = Math.min(stem.length * 0.3, at.radius * 0.9);
+      if (stem.parentArc < parent.length - 1e-3) { joint = { swell: out, ease: r0 * 2.2 }; arcs.push(0, out, Math.min(stem.length * 0.5, out + r0 * 2.2)); } else arcs.push(0);
     } else arcs.push(0);
     const last = arcs[arcs.length - 1];
     if (lod.fine && trunk) {
@@ -146,6 +150,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
       let since = 0;
       for (let i = 1; i < stem.points.length - 1; i++) {
         since += stem.arc[i] - stem.arc[i - 1];
+        if (stem.arc[i] <= last) { since = 0; continue; }
         const step = lod.step(stem.radii[i], trunk);
         if (since >= (trunk && stem.points[i][1] < zone ? Math.min(lod.rootStep || step, step) : step)) { arcs.push(stem.arc[i]); since = 0; }
       }
@@ -235,6 +240,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
         tangent = curveAt(foot.point, foot.direction, leave, heading, joint.turn, turned, true);
         radius += ((end ? foot.radius : Math.min(foot.radius * 0.97, r0 * 2)) - radius) * (1 - smoothstep(0, 1, turned));
       } else if (leave && arc === joint.turn) tangent = heading;
+      if (joint?.swell && arc <= joint.swell + joint.ease) radius *= 1 + 0.75 * (1 - smoothstep(joint.swell * 0.8, joint.swell + joint.ease, arc));
       if (before) distance += len(sub(p, before));
       before = p;
       normal = normal ? norm(sub(normal, scale(tangent, dot(normal, tangent))), perpendicular(tangent, 0)) : perpendicular(tangent, 0);

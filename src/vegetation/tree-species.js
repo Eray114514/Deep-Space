@@ -125,9 +125,9 @@ const ROSTER = {
     // (a strange world has two kinds and no more, and can have all their lives)
     veil: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]], chalice: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]],
     // (what stands over a rainforest is seen from all round, one by one; and its canopy is most of what is seen from the air)
-    // (and the last of each fills the rim of every clearing: ./tree-lanes.js)
+    // (and the last of each, or the last two, fill the rim of every clearing: ./tree-lanes.js)
     kapok: [['tall', 1, [0, 1, 3]], ['mid', 6, 1]], hopea: [['tall', 1, [0, 1, 3]], ['mid', 6, 1]],
-    fig: [['tall', 1, [0, 1, 2, 3]], ['mid', 2, [0, 3]], ['young', 4, 1]], lobed: [['tall', 1, [0, 1, 2, 3]], ['mid', 2, [0, 3]], ['young', 4, 1]], tier: [['tall', 1, [0, 1, 3]], ['mid', 2, 1], ['young', 4, 1]],
+    fig: [['tall', 1, [0, 1, 2, 3, 8]], ['mid', 2, [0, 3]], ['young', 4, 1]], lobed: [['tall', 1, [0, 1, 2, 3, 8]], ['mid', 2, [0, 3]], ['young', 4, 1]], tier: [['tall', 1, [0, 1, 3]], ['mid', 2, 1], ['young', 4, 1]],
     treefern: [['tall', 3, 2], ['young', 4, 1]], bamboo: [['tall', 1, 2], ['mid', 6, 1]],
   },
   lean: {
@@ -217,7 +217,7 @@ const LOD = {
   mid: {
     sides: (r, trunk) => Math.max(trunk ? 8 : 3, Math.min(trunk ? 12 : 8, Math.round(2 * Math.PI * r / 0.2))),
     step: (r) => Math.min(2.5, Math.max(0.6, r * 16)),
-    rootStep: 0.6, minRadius: 0.012, wood: 0.36, folded: false, upright: 0.3,
+    rootStep: 0.6, minRadius: 0.012, collar: true, wood: 0.36, folded: false, upright: 0.3,
   },
   far: {
     sides: (r, trunk) => Math.max(trunk ? 5 : 3, Math.min(5, Math.round(2 * Math.PI * r / 0.4))),
@@ -625,7 +625,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
   const build = (lod, keepSubset, light = 1) => {
     const b = new MeshBuilder();
     meshWood(b, plant, habit, {
-      sides: lod.sides, step: lod.step, rootStep: lod.rootStep, minRadius: lod.minRadius, fine: lod.fine, flare: lod.flare,
+      sides: lod.sides, step: lod.step, rootStep: lod.rootStep, minRadius: lod.minRadius, fine: lod.fine, collar: lod.collar, flare: lod.flare,
       plate: lod.fine ? plate : null,
       budget: lod.budget ?? woodBudget(lod, keepSubset.length), color: woodColor,
       ...(bush ? { barkRect: BARK_RECT, tileAround: BARK_TILE_AROUND, tileAlong: BARK_TILE_ALONG }
