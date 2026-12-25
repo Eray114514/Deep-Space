@@ -61,16 +61,16 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //                    times as bright as that grass, a flower `gain` times as bright
 //                    as it was grown. The colours stay the plant's own.
 const DRAWN = [
-  { id: 'lady_fern', near: 9, mid: 26, far: 95, sway: 0.045, shade: 2, tone: 0.52 },
-  { id: 'bracken_fern', near: 10, mid: 28, far: 95, sway: 0.05, shade: 2, tone: 0.56 },
-  { id: 'leather_fern', near: 8, mid: 24, far: 60, sway: 0.04, shade: 1, tone: 0.5 },
+  { id: 'lady_fern', near: 14, mid: 32, far: 95, sway: 0.045, shade: 2, tone: 0.52 },
+  { id: 'bracken_fern', near: 17, mid: 38, far: 95, sway: 0.05, shade: 2, tone: 0.56 },
+  { id: 'leather_fern', near: 11, mid: 26, far: 60, sway: 0.04, shade: 1, tone: 0.5 },
   { id: 'leafy_weeds', near: 7.5, mid: 20, far: 40, sway: 0.02, shade: 1, tone: 0.78 },
   { id: 'grass_clumps', near: 8, mid: 22, far: 55, sway: 0.07, shade: 1, tone: 0.8 },
   { id: 'tundra_grass', near: 8, mid: 22, far: 60, sway: 0.07, shade: 1, tone: 1.0 },
   { id: 'field_poppy', scan: true, near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1, carded: 1.6 },
   { id: 'white_windflower', near: 7.5, mid: 20, far: 100, sway: 0.07, shade: 1, gain: 0.9 },
   { id: 'money_plant', near: 5.5, mid: 14, far: 40, sway: 0.02, shade: 1, tone: 0.6 },
-  { id: 'xanadu', near: 10, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
+  { id: 'xanadu', near: 15, mid: 36, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
 ];
 
 const STEP = 1.5;            // the walker goes this far before the plants are handed out again
