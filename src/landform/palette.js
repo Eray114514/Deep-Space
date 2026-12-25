@@ -85,7 +85,7 @@ export function landColourAt(field, dir, h, slope, out, leaves = false) {
     mix(a, a, b, smoothstep(-0.34, -0.72, moist + 0.12 * torn));
   } else mix(a, a, p[HEATH], heath);
   mix(b, p[DARK], p[PALE], 0.5);
-  for (let i = 0; i < 3; i++) a[i] += (b[i] + (p[PALE][i] - b[i]) * 0.35 - a[i]) * scree;
+  for (let i = 0; i < 3; i++) a[i] += (b[i] + (p[PALE][i] - b[i]) * 0.12 - a[i]) * scree;
   mix(a, a, b, rock);
   if (h < 6) mix(a, a, p[leaves ? STRAW : BEACH], (leaves ? 0.8 : 1) * strandAt(field, x, y, z, h, tilt, river, g.shore));
   if (river < 60 && !leaves) { const top = floodLine(river); mix(a, a, p[PALE], 0.5 * (1 - smoothstep(top - 0.1, top + 0.16, g.rel))); }
