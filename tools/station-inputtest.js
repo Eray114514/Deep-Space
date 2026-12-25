@@ -80,7 +80,7 @@ try {
   await page.evaluate(() => NMS.stationView([0, 0, 620], [0, 0, 0], 0, 'A01', 'tq'));
   await wait(() => NMS.port('tq').retryBerth);
   const land = page.locator('#land-btn');
-  assert.match(await land.innerText(), /重新加载泊位/);
+  await wait(() => document.querySelector('#land-btn').innerText.includes('重新加载泊位'));
   await land.tap();
   await wait(() => NMS.port('tq').hall && document.querySelector('#land-btn').textContent.includes('进港着陆'));
   assert.equal(crown, 1);
