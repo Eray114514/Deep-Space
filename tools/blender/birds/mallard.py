@@ -72,4 +72,4 @@ def model(s):
         return SADDLE if row>=12 else (73,67,62)
     def hand(t):
         return .055+.231*t,-.129-.017*sin(t*3.23)
-    wings(s,arm,primary,13,SADDLE,paint,hand,.102,.218,.268,.30)
+    wings(s,arm,primary,13,SADDLE,paint,hand,.102,.218,.268,.30,drake=True)

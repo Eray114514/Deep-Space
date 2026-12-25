@@ -173,7 +173,7 @@ class Skin:
             self.faces.append(tuple(i+base for i in f))
 
     def vane(self, root, tip, bend, width, camber, col, kind, seed,
-             normal=Y, tilt=0, asym=.38, taper=.18, split=0, cuts=None):
+             normal=Y, tilt=0, asym=.38, taper=.18, split=0, cuts=None, base=.57):
         """Cambered vane with independent webs, a swept rachis and worn tips."""
         ray = tip-root
         side = ray.cross(normal).normalized()
@@ -195,7 +195,7 @@ class Skin:
             n = across_axis.cross(tangent).normalized()
             rounding = width * (.068 if kind == 10 else .203) * s*s * v**5
             pos = root + v*ray + curve*bend + side*off + axis*(off*tilt-s*s*bow) - tangent*rounding
-            self.vertex(pos, n, col*(.57+.43*v**.73), kind, .5+.5*s, v, seed)
+            self.vertex(pos, n, col*(base+(1-base)*v**.73), kind, .5+.5*s, v, seed)
         self.patch(across, along, sample)
         if kind in (10, 11) and self.lod==2:
             # Raised distal shaft. The pale core is visible in oblique light.
