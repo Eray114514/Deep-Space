@@ -242,7 +242,21 @@ try {
   assert.equal((await focus()).planet, opening.count - 1);
   await page.keyboard.press('KeyQ');
   const reset = await focus();
-  assert(reset.planet === -1 && reset.disabled && reset.offset < 1e-5);
+  assert(reset.planet === -1 && reset.offset < 1e-5, `Q did not return to the overview: ${JSON.stringify(reset)}`);
+  // With no body chosen another star is a destination itself; the system the
+  // ship is already in is not.
+  const route = await page.evaluate(() => {
+    const map = document.querySelector('#starmap-overlay').__starMapController;
+    const read = () => { map.updateRouteAction(); return [map.els.routeAction.disabled, map.els.routeAction.textContent.trim()]; };
+    const there = map.selectedStar, away = read();
+    map.selectedStar = map.getUniverse().system.star;
+    const here = read();
+    map.selectedStar = there;
+    map.updateRouteAction();
+    return { state: map.getState(), away, here };
+  });
+  assert(route.state === 'space' && !route.away[0] && route.away[1].includes('恒星近旁')
+    && route.here[0] && route.here[1].includes('选择目标星球'), `route action: ${JSON.stringify(route)}`);
   assert(Math.abs(reset.distance - opening.distance) < 1e-5, 'overview did not restore framing');
   assert.deepEqual(errors, []);
   console.log('PASS: system framing, label picking, focus, wheel, drag, keyboard and outermost planet');
