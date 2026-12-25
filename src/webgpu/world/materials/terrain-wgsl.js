@@ -3290,7 +3290,7 @@ ${SURFACE_LIGHTING_WGSL}
     fragColor = vec4f(mix(fragColor.rgb, dome, pool * (0.02 + 0.9 * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 5.0))), 1.0);
   }
   if (gSandy > 0.003 && gStream < 0.5) {
-    let gloss = max(gSandFilm, 0.36 * saturate(gSandy) * (1.0 - smoothstep(0.36, 0.62, roughnessFactor)));
+    let gloss = max(gSandFilm, 0.24 * saturate(gSandy) * (1.0 - smoothstep(0.34, 0.60, roughnessFactor)));
     if (gloss > 0.004) {
       let up = normalize(vLocalPos); let toEye = normalize(vViewPosition); let q = reflect(normalize(terrainDetailPosition()), U.uTerrainViewToLocal * normal); let ray = normalize(q + up * max(0.02 - dot(q, up), 0.0));
       let sky = mix(clearSky(max(length(vLocalPos) - U.air_uGroundR, 0.0), up, ray, 1.0), reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3f(0.004)), 0.3);
