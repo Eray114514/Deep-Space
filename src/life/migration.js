@@ -85,8 +85,8 @@ export class Migration {
           this.route.at(f.t-this.start).pos.distanceToSquared(f.eye)>1800**2)) this.route = null;
       if (!this.route && !this.task && f.t>=this.next) this.seek(f);
       if (this.task) {
-        const deadline = performance.now()+0.26;
-        for (let i=0; i<28; i++) {
+        const deadline = performance.now()+0.135;
+        for (let i=0; i<16; i++) {
           const r = this.task.next();
           if (r.done) {
             this.route = r.value;
