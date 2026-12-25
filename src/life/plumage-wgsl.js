@@ -27,6 +27,9 @@ ${vertex}
   let at = origin.xyz+axes*p*origin.w;
   let view = object.modelViewMatrix*vec4f(at,1.0);
   o.clip = frame.projectionMatrix*view;
+  // The raised shafts (a millimetre and a half) are drawn while they are wider
+  // than a pixel. Further off the shaft painted on the vane stands for them.
+  if (detail.z>15.5 && length(view.xyz)>0.48*frame.projectionMatrix[1][1]*origin.w) { o.clip = vec4f(0.0,0.0,2.0,0.0); }
   o.eye = -view.xyz;
   o.n = object.normalMatrix*(axes*n);
   o.tint = tint;
@@ -59,6 +62,8 @@ fn softGrain(v: vec2f) -> f32 {
   let view = normalize(i.eye);
   let p = i.local;
   let uv = i.detail.xy;
+  // Shafts and barbs thinner than a pixel fade to their mean instead of breaking into dots.
+  let texel = fwidth(uv);
   let tag = round(i.detail.z);
   let seed = i.detail.w;
   let eye = tag==6.0;
@@ -74,9 +79,12 @@ fn softGrain(v: vec2f) -> f32 {
   if (feathers) {
     let edge = abs(uv.x-0.5)*2.0;
     let remex = tag==10.0 || tag==11.0;
-    let rachis = 1.0-smoothstep(0.0,0.094-uv.y*0.059,edge);
+    let shaft = 0.094-uv.y*0.059;
+    let drawn = max(shaft,3.0*texel.x);
+    let rachis = (1.0-smoothstep(0.0,drawn,edge))*shaft/drawn;
     let barb = uv.y-0.039*edge-0.026*edge*edge;
-    let fine = noiseCell(vec2f(seed,floor(barb*select(73.0,280.0,remex))));
+    let barbs = select(73.0,280.0,remex);
+    let fine = mix(0.5,noiseCell(vec2f(seed,floor(barb*barbs))),1.0-smoothstep(0.35,1.0,(texel.y+0.1*texel.x)*barbs));
     let misalign = smoothstep(0.72,1.0,edge)*(fine-0.52);
     let rim = smoothstep(0.86,0.98,max(edge,uv.y));
     let white = select(0.0,0.63*smoothstep(0.94,1.0,uv.y),tag==8.0);
