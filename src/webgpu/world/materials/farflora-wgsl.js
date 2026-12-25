@@ -1037,6 +1037,16 @@ fn cardIsLeaves(vertex: u32, reach: f32, im0: vec4f, im1: vec4f, im2: vec4f, im3
   let at = crownSpread(s.base + s.axis * (0.5 * s.len), clamp(-im1.w - 100.0, 0.0, 1.0));
   return leafIsReal(distance(im3.xyz + im0.xyz * at.x + im1.xyz * at.y + im2.xyz * at.z, U.uCamL), s.lot, reach);
 }
+// The boughs in the shade stay pictures long after the sprigs round them have
+// come apart into leaves, and a picture wears the shade of a whole crown: among
+// leaves lit one by one it was a scrap of black paper. There it is lit as they are.
+fn boughAmongLeaves(vertex: u32, reach: f32, open: f32, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> f32 {
+  if (reach <= 0.0 || f32(vertex) < U.uLeafReach.z || f32(vertex) >= U.uLeafReach.w) { return 1.0; }
+  let s = leafSprig((i32(vertex) - i32(U.uLeafReach.z)) / ${corners});
+  if (s.lot >= 0.0) { return 1.0; }
+  let away = distance(im3.xyz + im0.xyz * s.base.x + im1.xyz * s.base.y + im2.xyz * s.base.z, U.uCamL);
+  return mix(clamp(0.72 / max(open, 0.05), 1.0, 2.4), 1.0, smoothstep(0.7 * reach, reach, away));
+}
 `;
 
 // The sprigs of a tree as real leaves (leaf-wgsl.js). They bend, swing and
@@ -1424,6 +1434,7 @@ ${gives ? LEAF_TABLE_WGSL + treeCardWGSL(CORNERS[tier.name]) : ''}
 ) -> VOut {
   ${gives ? `var out = treeVertex(position, normal, uv, color, aRand, aBorn, im0, im1, im2, im3);
   if (cardIsLeaves(vertex, U.uLeafReach.x, im0, im1, im2, im3)) { out.position = vec4f(0.0); }
+  out.vColor *= boughAmongLeaves(vertex, U.uLeafReach.x, out.vTreeStand.x, im0, im1, im2, im3);
   return out;` : 'return treeVertex(position, normal, uv, color, aRand, aBorn, im0, im1, im2, im3);'}
 }
 
