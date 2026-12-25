@@ -252,6 +252,7 @@ fn lampsAt(p: vec3f, w: Column) -> Lamps {
   let sunDirection1 = normalize(U.uSunDirection1);
   let binary = U.uSunEnergy1 > 0.001;
   let eclipsing = U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5;
+  let past = hillSun(p);
   var lamps: Lamps;
   lamps.sunMu = dot(sunDirection, up);
   lamps.sunMu1 = dot(sunDirection1, up);
@@ -261,11 +262,11 @@ fn lampsAt(p: vec3f, w: Column) -> Lamps {
   var sheet = 0.0;
   if (h > 0.24) { sheet = sheetShare(11000.0 * (h - w.bounds.x / U.uShellDepth), w); }
   lamps.solar = U.uSunColor0 * U.uSunEnergy0 * U.uRadianceScale * sunAt(p, sunDirection)
-    * (lamps.ecl * levelShare(sheet, lamps.sunMu));
+    * (lamps.ecl * past.x * levelShare(sheet, lamps.sunMu));
   if (binary) {
     let visible = select(1.0, eclipseVisibility(p, sunDirection1), eclipsing);
     lamps.extra = U.uSunColor1 * U.uSunEnergy1 * U.uRadianceScale * sunAt(p, sunDirection1)
-      * (visible * levelShare(sheet, lamps.sunMu1));
+      * (visible * past.y * levelShare(sheet, lamps.sunMu1));
   }
   let s = U.uCloudMat * sunDirection;
   lamps.other = U.uCloudMat * sunDirection1;

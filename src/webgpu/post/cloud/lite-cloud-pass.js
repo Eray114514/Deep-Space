@@ -16,6 +16,7 @@ import { thermalNoise } from './thermal-noise.js';
 import { thermalTexture } from './thermal-forms.js';
 import { CloudLightVolume, gridSize } from './cloud-light-volume.js';
 import { CloudShade } from './cloud-shade.js';
+import { HillShade } from './hill-shade.js';
 import { OcclusionDepth } from '../../world/occlusion-depth.js';
 import {
   cloudShadowWGSL,
@@ -111,6 +112,7 @@ const EVOLVE_HOURS = 14;
 const _matrix = new THREE.Matrix4();
 const _quaternion = new THREE.Quaternion();
 const _sun = new THREE.Vector3();
+const _sun1 = new THREE.Vector3();
 const _stormUp = new THREE.Vector3();
 const _rotation = new THREE.Matrix3();
 const _ground = new THREE.Vector3();
@@ -334,6 +336,7 @@ export class LiteCloudPassWebGPU {
       tCloudField: { value: null },
       tThermalFar: { value: null },
       tThermalBounds: { value: null },
+      tHillShade: { value: null },
       tThermalFill: { value: null },
       uShaftStrength: { value: 1 },
       uPrecipitation: { value: null },
@@ -1047,6 +1050,13 @@ export class LiteCloudPassWebGPU {
         }
       }
     }
+    if (this.volume) {
+      this.hills ??= new HillShade(device);
+      u.tHillShade.value = this.hills.buffer;
+      this.hills.update(encoder, { shadow: this.sunMaps, planet: this.activePlanet, camera: this.camera,
+        turn: _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value),
+        stars: [{ toward: _sun.copy(u.uSunDirection0.value).normalize(), power: 1 }, { toward: _sun1.copy(u.uSunDirection1.value).normalize(), power: u.uSunEnergy1.value }] });
+    }
     this.marchPass.render(this.target, { encoder });
 
     const c = this.compositeUniforms;
@@ -1153,6 +1163,7 @@ export class LiteCloudPassWebGPU {
     this.shadowPass.dispose();
     this.lightVolume.dispose();
     this.marchPass.dispose();
+    this.hills?.dispose();
     this.resolvePass.dispose();
     this.compositePass.dispose();
   }

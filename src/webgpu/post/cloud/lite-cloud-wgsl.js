@@ -24,6 +24,7 @@ import { thermalFieldWGSL, thermalLayout } from './thermal-field-wgsl.js';
 import { farViewWGSL } from './far-deck-wgsl.js';
 import { reliefLookupWGSL, reliefViewWGSL } from './cloud-relief-wgsl.js';
 import { DROP_FALL_SPEED } from '../../../weather/wind.js';
+import { hillSunWGSL } from './hill-shade.js';
 import { iceLightWGSL, thermalIceWGSL, thermalIceMarchWGSL, thermalIceBackWGSL } from './thermal-ice-wgsl.js';
 import {
   solarLookupWGSL, thermalFarWGSL, thermalResolveWGSL, thermalTraceWGSL, thermalMarchWGSL, thermalStoreWGSL, thermalShadeWGSL,
@@ -283,6 +284,7 @@ fn hgPhase(mu: f32, g: f32) -> f32 {
 }
 
 ${!thermal ? '' : !trace ? solarLookupWGSL : 'fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 { return cached; }'}
+${shade ? hillSunWGSL(31) : thermal ? 'fn hillSun(p: vec3f) -> vec2f { return vec2f(1.0); }' : ''}
 ${thermal ? thermalTraceWGSL : ''}
 
 fn cloudPhase(mu: f32, spread: f32) -> f32 {

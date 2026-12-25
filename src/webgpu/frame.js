@@ -714,6 +714,7 @@ export class WebGPUFramePipeline {
           if (this.post.window) Object.assign(this.post.window, { night: dark, share: outdoors }); // (from the seat, beyond the glass alone)
         }
         this.post.atmosphere.sunMaps = this.world?.shadow ?? null;
+        if (this.post.cloud) this.post.cloud.sunMaps = this.post.atmosphere.sunMaps;
         noteSurfaceLight(renderer, LOOK.skyshare && lighting && this.world ? {
           surface: inputs.lightingImages[0], depth: inputs.baseImages[3], lights: this.world.lightsBuffer } : null);
         if (present) this.post.mist.follow({ world: this.world, planet: this.post.atmosphere.activePlanet, underwater,
