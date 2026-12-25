@@ -167,7 +167,13 @@ ${way === 'name' ? '@group(0) @binding(7) var<storage, read_write> names: array<
   let sun = look.size.w > 0.5; let own = voxelOwn(k, v.x); let place = voxelPlace(t, own, own.y / (*k).origin.w);
   let c = look.clip * vec4f(place, 1.0); if (c.w < 0.5) { return; } let near = c.z / c.w; if (near <= 0.0 || near >= 1.0) { return; }
   ${way === 'sun' ? 'if (((v.y >> 12u) & 15u) > 7u && look.how.x < 1.0) { let root = look.clip * vec4f(t.root, 1.0); if (gapNoise((c.xy - root.xy) * look.size.xy * (0.375 / look.eye.w) + vec2f(61.0, 37.0) * f32(t.tone >> 24u) / 255.0) > look.how.x) { return; } }' : ''}
-  let face = unpack2x16float(t.face); let half = sqrt(dot(face * face, vec2f(f32(v.y & 63u), f32((v.y >> 6u) & 63u)))) / c.w; let at = (c.xy / c.w * vec2f(0.5, -0.5) + 0.5) * look.size.xy; let across = i32(look.size.x);
+  let face = unpack2x16float(t.face); let half = sqrt(dot(face * face, vec2f(f32(v.y & 63u), f32((v.y >> 6u) & 63u)))) / c.w; let across = i32(look.size.x);
+  // What a voxel is not full of lies about its leaves anyhow, not evenly round them: with every one in the
+  // middle of its own, a crown that stands square to the eye had the gaps of all its rows in line, as bars.
+  let cell = (*k).box.w * f32(1u << levelOf(t)) * look.eye.w / c.w * vec2f(length(t.x) * voxelSpread(t, own.y / (*k).origin.w), length(t.y));
+  var h = (v.x ^ (v.x >> 15u)) * 2654435769u; h = (h ^ (h >> 13u)) * 3266489917u; h ^= h >> 16u;
+  let loose = (vec2f(f32(h & 65535u), f32(h >> 16u)) / 65535.0 - 0.5) * max(cell - 2.0 * half, 0.7 * cell);
+  let at = (c.xy / c.w * vec2f(0.5, -0.5) + 0.5) * look.size.xy + loose;
   let name = (n << 6u) | i; let key = bitcast<u32>(select(near, 1.0 - near, sun));
   for (var s = 0; s < SAMPLES; s++) {
     let from_ = at - SPOTS[s] - 0.5; let lo = max(vec2i(ceil(from_ - half)), vec2i(0)); let hi = min(vec2i(ceil(from_ + half)), vec2i(look.size.xy));
