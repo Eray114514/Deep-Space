@@ -8,6 +8,7 @@
 // layer never processes its own output.
 
 import { gamePrefs } from './game-prefs.js';
+import { t } from './i18n/index.js';
 
 const ours = new WeakSet();
 let forward = new Map();   // default code -> physical code
@@ -28,37 +29,12 @@ export const BINDABLE = new Set([
 // The actions shown in Settings > Controls, by the default key that drives
 // them. One key often serves a flight and an on-foot action.
 export const ACTIONS = [
-  ['移动', [
-    ['KeyW', '前进推力 / 向前走'],
-    ['KeyS', '反推 / 后退'],
-    ['KeyA', '左侧推 / 左移'],
-    ['KeyD', '右侧推 / 右移'],
-    ['KeyR', '上升 / 换弹'],
-    ['KeyC', '下降 / 蹲伏'],
-    ['ShiftLeft', '加力 / 奔跑'],
-    ['Space', '脉冲冲刺 / 跳跃 / 开伞'],
-  ]],
-  ['飞行', [
-    ['KeyQ', '左滚转 / 投掷手雷'],
-    ['KeyE', '右滚转 / 开关尾舱门'],
-    ['KeyX', '制动至停'],
-    ['KeyG', '高速航行、前往航标 / 取出或收起武器'],
-    ['KeyL', '自动着陆（Shift 定高悬停）'],
-    ['KeyZ', '按住自由视角'],
-    ['KeyV', '切换视角'],
-  ]],
-  ['交互', [
-    ['KeyF', '交互 / 起身 / 入座'],
-    ['KeyT', '召回飞船'],
-    ['KeyM', '银河星图'],
-    ['KeyN', '舰载电台'],
-    ['KeyK', '电台开关'],
-    ['BracketLeft', '上一首'],
-    ['BracketRight', '下一首'],
-    ['KeyP', '拍照模式'],
-    ['KeyH', '隐藏界面'],
-  ]],
+  ['move', ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyR', 'KeyC', 'ShiftLeft', 'Space']],
+  ['flight', ['KeyQ', 'KeyE', 'KeyX', 'KeyG', 'KeyL', 'KeyZ', 'KeyV']],
+  ['use', ['KeyF', 'KeyT', 'KeyM', 'KeyN', 'KeyK', 'BracketLeft', 'BracketRight', 'KeyP', 'KeyH']],
 ];
+
+export const actionText = (code) => t('keys.' + code);
 
 export function keyLabel(code) {
   if (!code) return '—';

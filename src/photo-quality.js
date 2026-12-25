@@ -1,4 +1,5 @@
 import { DETAIL_GROUPS, SWITCHES, resolveQualityProfile } from './graphics-settings.js';
+import { t } from './i18n/index.js';
 
 const tiers = ['performance', 'balanced', 'high', 'ultra', 'photo'];
 const higher = id => tiers[tiers.indexOf(id) + 1];
@@ -17,7 +18,7 @@ export function photoProfile(base, overrides = {}) {
   // Keep the 2x cloud history grid. Only the offline camera marches at 1:1.
   return {
     ...profile,
-    label: target === 'photo' ? '拍照' : profile.label,
+    get label() { return target === 'photo' ? t('quality.photo') : profile.label; },
     sunCascades: groups.shadows === 'photo'
       ? { ...profile.sunCascades, resolution: 2048 } : profile.sunCascades,
     liteClouds: groups.clouds === 'photo'

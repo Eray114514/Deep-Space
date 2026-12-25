@@ -20,6 +20,7 @@ import { gamePrefs } from './game-prefs.js';
 import { movementIntent, stepDistance, PACE } from './locomotion.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './halcyon/ship/ships/halcyon.js';
 import { aroundParked, comeDown, liftOverGround, swingAround, turnTo } from './landing-camera.js';
+import { t } from './i18n/index.js';
 
 // Ship-local height the ramp of a floating hull lowers to (the gear plane).
 const FLOAT_RAMP_FLOOR_Y = -2.26;
@@ -1608,25 +1609,25 @@ export class ShipView {
     const p = this.walkPos;
     const seatZ = this.def.dims?.seatZ ?? -7.35;
     const dSeat = Math.hypot(p.x, p.z - seatZ);
-    if (dSeat < 1.9 && p.z < -5.5) return '[F] 坐入驾驶座';
+    if (dSeat < 1.9 && p.z < -5.5) return t('cabin.sit');
     if (p.z > this.def.dims.rampControlZ) {
       if (this.ship.hoverMode === 'high') {
         if (this.rampTarget > 0.5) {
           return this.rampWalkable(true)
-            ? '跳伞尾舱门已开启 · 向前跃出舱门开始高空跳伞 · [F] 关闭尾舱门'
-            : '正在开启尾舱门…';
+            ? t('cabin.jumpReady')
+            : t('prompt.rampOpening');
         }
-        return '[F] 打开跳伞尾舱门';
+        return t('cabin.openJump');
       }
       if (landed) {
         if (this.rampTarget > 0.5) {
           return this.rampWalkable(true)
-            ? '尾舱门已开启 · 沿坡道步行离船 · [F] 关闭尾舱门'
-            : '正在开启尾舱门…';
+            ? t('cabin.walkOut')
+            : t('prompt.rampOpening');
         }
-        return '[F] 打开尾舱门';
+        return t('prompt.openRamp');
       }
-      return this.rampTarget > 0.5 ? '[F] 关闭尾舱门' : '[F] 打开尾舱门';
+      return this.rampTarget > 0.5 ? t('cabin.closeRamp') : t('prompt.openRamp');
     }
     const near = this.nearestInteractable();
     return near ? near.prompt() : '';

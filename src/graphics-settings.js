@@ -1,9 +1,11 @@
+import { t } from './i18n/index.js';
+
 export const GRAPHICS_SETTINGS_KEY = 'deep-space.graphics.v1';
 export const GRAPHICS_SETTINGS_VERSION = 1;
 
 export const QUALITY_PROFILES = Object.freeze({
   performance: Object.freeze({
-    id: 'performance', liteClouds: Object.freeze({ scale: 0.34, steps: 56, maxPixels: 260000 }), label: '性能', dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
+    id: 'performance', liteClouds: Object.freeze({ scale: 0.34, steps: 56, maxPixels: 260000 }), get label() { return t('quality.performance'); }, dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
     volumeScale: 0.45, cloudSteps: 48, cloudStepsWebGPU: 24, shadowMap: 1024, shadowDistance: 180,
     sunCascades: Object.freeze({ splits: Object.freeze([32, 720]), resolution: 768, terrainRange: 6000 }),
     indirectLight: Object.freeze({ stride: 0, taps: 0, traceSteps: 0 }),
@@ -17,7 +19,7 @@ export const QUALITY_PROFILES = Object.freeze({
       'shadowDistance', 'treeDensity', 'dpr'],
   }),
   balanced: Object.freeze({
-    id: 'balanced', liteClouds: Object.freeze({ scale: 0.42, steps: 80, maxPixels: 400000 }), label: '均衡', dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
+    id: 'balanced', liteClouds: Object.freeze({ scale: 0.42, steps: 80, maxPixels: 400000 }), get label() { return t('quality.balanced'); }, dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
     volumeScale: 0.6, cloudSteps: 80, cloudStepsWebGPU: 40, shadowMap: 2048, shadowDistance: 350,
     sunCascades: Object.freeze({ splits: Object.freeze([24, 192, 1440]), resolution: 1024, terrainRange: 9000 }),
     indirectLight: Object.freeze({ stride: 3, taps: 5, traceSteps: 32 }),
@@ -31,7 +33,7 @@ export const QUALITY_PROFILES = Object.freeze({
       'shadowDistance', 'treeDensity', 'dpr'],
   }),
   high: Object.freeze({
-    id: 'high', liteClouds: Object.freeze({ scale: 0.46, steps: 88, maxPixels: 640000 }), label: '高', dprMin: 0.95, dprTarget: 1, dprMax: 1.4,
+    id: 'high', liteClouds: Object.freeze({ scale: 0.46, steps: 88, maxPixels: 640000 }), get label() { return t('quality.high'); }, dprMin: 0.95, dprTarget: 1, dprMax: 1.4,
     volumeScale: 0.68, cloudSteps: 104, cloudStepsWebGPU: 48, shadowMap: 2048, shadowDistance: 500,
     sunCascades: Object.freeze({ close: 3.5, splits: Object.freeze([20, 160, 1920]), resolution: 1280, terrainRange: 10500 }),
     indirectLight: Object.freeze({ stride: 2, taps: 6, traceSteps: 40 }),
@@ -43,7 +45,7 @@ export const QUALITY_PROFILES = Object.freeze({
     spaceRadianceResolution: 1024, reflectionProbeResolution: 256,
   }),
   ultra: Object.freeze({
-    id: 'ultra', liteClouds: Object.freeze({ scale: 0.5, steps: 96, maxPixels: 940000 }), label: '极致', dprMin: 0.9, dprTarget: 1.0, dprMax: 1.5,
+    id: 'ultra', liteClouds: Object.freeze({ scale: 0.5, steps: 96, maxPixels: 940000 }), get label() { return t('quality.ultra'); }, dprMin: 0.9, dprTarget: 1.0, dprMax: 1.5,
     volumeScale: 0.75, cloudSteps: 124, cloudStepsWebGPU: 56, shadowMap: 2048, shadowDistance: 650,
     sunCascades: Object.freeze({ close: 3.5, splits: Object.freeze([16, 112, 520, 2304]), resolution: 1536, terrainRange: 12000 }),
     indirectLight: Object.freeze({ stride: 2, taps: 8, traceSteps: 48 }),

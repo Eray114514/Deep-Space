@@ -20,6 +20,7 @@ import { SHIPS } from './halcyon/ship/registry.js';
 import { VACUUM_SWEEP_DEG } from './halcyon/ship/ships/halcyon.js';
 import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z, SEAT_SLIDE, seatSlideAt, seatTurnAt } from './ship-view.js';
+import { t } from './i18n/index.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
@@ -999,18 +1000,18 @@ export class Ship {
   get interactables() {
     return this._interactables ??= [
       { id: 'lights', x: -1.14, y: 1.235, z: 5.736, faceZ: 1, reach: 1.55,
-        prompt: () => this.cabinNight ? '[F] 恢复舱灯' : '[F] 切换夜间照明',
+        prompt: () => this.cabinNight ? t('cabin.lightsOn') : t('cabin.lightsNight'),
         act: () => this.toggleCabinLights() },
       ...[[-1,'port'],[1,'stbd']].map(([sign,side]) => ({
         id: 'locker-' + side, x: sign * 1.50, z: 7.4, reach: 2.45,
-        prompt: () => this.lockerOpen?.[side] ? '[F] 关闭样本柜' : '[F] 打开样本柜',
+        prompt: () => this.lockerOpen?.[side] ? t('cabin.closeLocker') : t('cabin.openLocker'),
         act: () => this.toggleLocker(side),
       })),
       { id: 'bunk', x: -1.70, z: -1.36, reach: 0.83,
-        prompt: () => this.bunkLampsOn ? '[F] 关闭床头灯' : '[F] 打开床头灯',
+        prompt: () => this.bunkLampsOn ? t('cabin.lampOff') : t('cabin.lampOn'),
         act: () => { this.bunkLampsOn = !this.bunkLampsOn; this.emit('switch', [-1.94,1.39,-1.77]); } },
       { id: 'berth-curtain', x: -1.45, z: 0.62, reach: 0.80,
-        prompt: () => this.berthCurtain?.drawn ? '[F] 收起床帘' : '[F] 拉上床帘',
+        prompt: () => this.berthCurtain?.drawn ? t('cabin.openCurtain') : t('cabin.closeCurtain'),
         act: () => this.berthCurtain?.toggle() },
     ];
   }

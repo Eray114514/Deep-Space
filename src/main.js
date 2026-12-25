@@ -79,7 +79,8 @@ import { installGameShell, enterFullscreen } from './game-shell.js';
 import { setLookContext } from './input-remap.js';
 import { installGamepad } from './gamepad.js';
 import { pad as padState } from './pad-state.js';
-import { readSave, writeSave, describeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
+import { readSave, writeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
+import { describeSave } from './save-label.js';
 import { DISK_FADE_WIDTH, arrivalRadius, frameGiantArrival } from './universe-scale.js';
 import { approachObstacles, revealOffset } from './planet-approach.js';
 import { ARRIVAL_FACTOR, portGate } from './voyage-route.js';
@@ -146,6 +147,8 @@ import { atmosphereBody } from './cloud/atmosphere-body.js';
 import { ASPECT_OPTIONS, PhotoMode } from './photo-mode.js';
 import { composeFlightShot, encodeView, decodeView, viewLink, shotOptics } from './flight-shot.js';
 import { cropRect, PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
+import { onLanguageChange, say, t, words } from './i18n/index.js';
+import { localName } from './i18n/names.js';
 
 // Phones and tablets stop here until the player insists (#mobile-gate in index.html).
 if (window.deepSpaceGate) await window.deepSpaceGate;
@@ -263,28 +266,28 @@ function showWebGLRecoveryScreen(error) {
 
   if (titleEl) {
     titleEl.textContent = blocked
-      ? '浏览器已暂时阻止本页面的 WebGL'
+      ? t('gl.title.blocked')
       : disabled
-        ? '当前浏览器未启用 WebGL 2 硬件加速'
-        : '无法创建 WebGL 2 图形上下文';
+        ? t('gl.title.disabled')
+        : t('gl.title.failed');
   }
   if (summaryEl) {
     summaryEl.textContent = blocked
-      ? '先前的显卡驱动重置、系统休眠或上下文丢失触发了浏览器的保护机制，Chromium 已在本次会话中锁定当前站点的 WebGL 权限（仅刷新页面无法解除）。'
+      ? t('gl.summary.blocked')
       : disabled
-        ? '本作需要 WebGL 2 渲染支持。当前浏览器可能关闭了硬件加速，或显卡驱动处于受限状态。'
-        : '初始化 WebGL 2 渲染器失败，可能是显存不足、同时打开了过多 3D 标签页或显卡驱动异常。';
+        ? t('gl.summary.disabled')
+        : t('gl.summary.failed');
   }
   const steps = blocked
     ? [
-      ['完全重启浏览器', '关闭浏览器所有窗口（确认任务管理器 / 系统托盘中无后台进程）后重新打开本页，即可解除站点的 WebGL 锁定。'],
-      ['降低负载进入', '若设备刚经历休眠唤醒或显存紧张，重启后可点击下方“低负载模式重试”，关闭多重采样与高分辨率目标。'],
-      ['检查图形加速与驱动', '在浏览器设置中确认已开启“使用图形加速”，如频繁触发请更新显卡驱动。'],
+      [t('gl.restart.title'), t('gl.restart.body')],
+      [t('gl.lighter.title'), t('gl.lighter.body')],
+      [t('gl.check.title'), t('gl.check.body')],
     ]
     : [
-      ['启用图形加速并重启浏览器', '打开浏览器设置 → 系统 → 开启“使用图形加速”，完全重启浏览器后再试。'],
-      ['关闭多余 3D / 视频标签页', '释放显存与 WebGL 上下文配额后重新加载本页。'],
-      ['尝试低负载模式', '点击下方“低负载模式重试”以最小渲染属性启动。'],
+      [t('gl.enable.title'), t('gl.enable.body')],
+      [t('gl.tabs.title'), t('gl.tabs.body')],
+      [t('gl.low.title'), t('gl.low.body')],
     ];
   if (stepsEl) {
     stepsEl.innerHTML = steps.map(([heading, body], idx) => (
@@ -293,7 +296,7 @@ function showWebGLRecoveryScreen(error) {
   }
   if (detailEl) {
     const reason = error?.statusMessage || error?.message || 'Unknown WebGL creation error';
-    detailEl.textContent = `诊断信息：${reason}`;
+    detailEl.textContent = t('gl.detail', { reason });
   }
   retryBtn?.addEventListener('click', () => location.reload(), { once: true });
   safeBtn?.addEventListener('click', () => {
@@ -384,7 +387,7 @@ installDeviceRecovery(renderer, (state, detail) => {
   if (state === 'lost') getCloudResourceManager()?.handleDeviceLost();
   const notice = document.getElementById('performance-notice');
   if (notice && state === 'lost') {
-    notice.textContent = 'WebGL 2 图形上下文已丢失，等待恢复…';
+    notice.textContent = t('gl.lost');
     notice.classList.remove('hidden');
   }
   if (notice && state === 'restored') notice.classList.add('hidden');
@@ -1794,7 +1797,7 @@ function updateBerthMarker(port) {
   berthMarker.classList.toggle('offscreen',outside);
   berthMarker.style.left = (dispatchPoint.x + 1) * 50 + '%';
   berthMarker.style.top = (1 - dispatchPoint.y) * 50 + '%';
-  const label = port.bay.id + (behind ? ' 背侧  ·  ' : '  ·  ') +
+  const label = port.bay.id + (behind ? ' ' + t('berth.behind') + '  ·  ' : '  ·  ') +
     (distance < 1000 ? Math.round(distance)+' m' : (distance/1000).toFixed(1)+' km');
   if (berthMarker.textContent!==label) berthMarker.textContent=label;
   berthMarker.hidden = false;
@@ -2248,7 +2251,7 @@ const voyageNav = new Navigator({
     voyageWorld.scale = celestialClock.scale;
     return voyageWorld;
   },
-  hint: text => ui.setHint(text || spaceControlHint(), false),
+  hint: text => ui.setHint(text || spaceControlHint, false),
   prepare: prepareCourse,
   failed: () => deferredWorldPublication?.state === 'build-failed',
   near: port => nav.pos.distanceTo(port.posUniv) < 400000,
@@ -2256,9 +2259,9 @@ const voyageNav = new Navigator({
   cue: kind => audio.cue(kind),
   release: releaseFarCourse,
   arrived(goal) {
-    if (!goal.star) return void ui.setHint(captionsSpeak() && !goal.destination ? spaceControlHint() : `已抵达 · ${goal.label}`, false);
+    if (!goal.star) return void ui.setHint(captionsSpeak() && !goal.destination ? spaceControlHint : t('arrival.arrivedAt', { name: localName(goal.label) }), false);
     const { system } = universe, body = system.bodyById.get(goal.bodyId);
-    ui.showArrival(body?.name || system.name, system.name, '远航抵达');
+    ui.showArrival(body?.name || system.name, system.name, () => t('arrival.voyage'));
     // The rest of the way to one place on it is a flight of its own.
     if (goal.destination && body) queueMicrotask(() => {
       if (state === 'space' && universe.system === system && !spaceCtl.voyage) setCourse({ body, destination: goal.destination }, true);
@@ -2291,13 +2294,13 @@ spaceCtl.forecast = (ctl) => {
   // The ephemeris is ready before the terrain workers or station meshes.
   if (!sys.built) course.pendingBodies(nav, sys.frames, sys.bodyById);
   for (const star of sys.starViews) {
-    course.sphere(nav, star.positionUniv, star.spec.radiusRender * 1.52, star.spec.displayName || '恒星');
+    course.sphere(nav, star.positionUniv, star.spec.radiusRender * 1.52, star.spec.displayName || t('name.star'));
   }
   for (const bh of sys.compactObjects) course.sphere(nav, bh.posUniv, bh.R * 2.85, bh.name);
   for (const port of sys.ports) {
     const distance = nav.pos.distanceTo(port.posUniv);
     const reach = portReach(port);
-    const name = port.site?.name || '空间站';
+    const name = port.site?.name || t('name.station');
     // Reserve room to slow down before querying individual moving structures.
     if (distance > reach + 100000) course.sphere(nav, port.posUniv, reach, name, true);
     else {
@@ -2368,11 +2371,11 @@ function triggerPulse({ hold = false } = {}) {
   // playing as an echo so the new charge picks up from the current visuals.
   if (pulseBurst && pulseBurst.elapsed < PULSE_TIMING.retrigger) return false;
   if (!DEV_INFINITE_PULSE && pulseFuel + 1e-6 < PULSE_FUEL_COST) {
-    ui.setHint(`脉冲燃料不足 · 需要 ${PULSE_FUEL_COST}`, false);
+    ui.setHint(t('pulse.noFuel', { n: PULSE_FUEL_COST }), false);
     return false;
   }
   if (spaceCtl.fieldSpeed > 0 || spaceCtl.voyage) {
-    ui.setHint(spaceCtl.voyage ? '请先按 G 退出远航' : '请先按 G 退出高速航行', false);
+    ui.setHint(spaceCtl.voyage ? t('pulse.leaveVoyage') : t('pulse.leaveCruise'), false);
     return false;
   }
   spaceCtl.cruise = false;
@@ -2425,7 +2428,7 @@ function releasePulseCharge() {
   if (reach < 30) {
     audio.pulseCharge?.(-1);
     cancelPulseBurst();
-    ui.setHint('前方净空不足  ·  调整航向后再试', false);
+    ui.setHint(t('pulse.blocked'), false);
     return;
   }
   if (reach < burst.distance) {
@@ -2434,7 +2437,7 @@ function releasePulseCharge() {
     // the jump. Invert the distance curve used by pulseChargeScaling.
     const spent = Math.pow(Math.max(0,(reach/baseDistance-1)/7),1/1.4);
     scaling.fuel = pulseChargeScaling(Math.min(spent,charge)).fuel;
-    ui.setHint('前方有结构  ·  脉冲距离缩短至 ' + Math.floor(reach) + ' m', false);
+    ui.setHint(t('pulse.shortened', { m: Math.floor(reach) }), false);
   }
   if (DEV_INFINITE_PULSE) {
     pulseFuel = PULSE_FUEL_MAX;
@@ -2736,7 +2739,7 @@ window.addEventListener('keydown', (e) => {
       unlockAudio();
       const on = radio.togglePower();
       radioUI.flashMiniDeck();
-      if (!on) ui.setHint('舰载电台已关闭 · 恢复场景配乐', false);
+      if (!on) ui.setHint(() => t('radio.offHint'), false);
       return;
     }
   }
@@ -2774,13 +2777,13 @@ window.addEventListener('keydown', (e) => {
     shipView.toggleView({ scriptedHull: state === 'landed' || state === 'takeoff' });
     nodePipeline.invalidateTemporalHistory('ship-view-cut');
     ui.setCockpitView(shipView.isCockpit());
-    if (state === 'space') ui.setHint(spaceControlHint(), false);
+    if (state === 'space') ui.setHint(spaceControlHint, false);
   }
   if (!e.repeat && e.code === 'KeyF' && !paused) {
     if (state === 'hangar' && departure.atDispatch()) return openDispatch();
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
     else if (state === 'space' && spaceCtl.voyage) {
-      ui.setHint('远航中无法离开座位 · <b>G</b> 退出远航', false);
+      ui.setHint(() => t('voyage.noLeaveSeat'), false);
     } else if (state === 'space' && shipView.isCockpit()) {
       shipView.standUp(nav, { landed: false });
       setState('shipwalk');
@@ -2800,10 +2803,10 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyG' && state === 'space' && !paused
       && spaceCtl.enabled && !pulseBurst && !riftRoute && !pendingRoute) {
     if (!spaceCtl.cruise && voyageNav.toggle()) return;
-    if (!spaceCtl.cruise && driveClearance(nearest, nearestAlt) < DRIVE.takeover) ui.setHint('高速航行需要至少 12 km 净空', false);
+    if (!spaceCtl.cruise && driveClearance(nearest, nearestAlt) < DRIVE.takeover) ui.setHint(() => t('hint.needClearance'), false);
     else {
       spaceCtl.toggleCruise();
-      ui.setHint(spaceControlHint(), false);
+      ui.setHint(spaceControlHint, false);
     }
   }
   if (!e.repeat && e.code === 'KeyE' && !paused) {
@@ -2979,7 +2982,7 @@ starMap = new StarMap({
   getCourse: () => voyageNav.goal,
   onClearCourse: () => {
     voyageNav.clear();
-    ui.setHint(spaceControlHint(), false);
+    ui.setHint(spaceControlHint, false);
   },
   onWarpTarget: (star, bodyId = null, destination = null) => {
     const local = star.id === universe.system.star.id;
@@ -3007,7 +3010,7 @@ function requestBrake() {
   else if (spaceCtl.enabled) {
     const cruise = spaceCtl.cruise || spaceCtl.voyage;
     spaceCtl.toggleBrake();
-    if (cruise) ui.setHint(spaceControlHint(), false);
+    if (cruise) ui.setHint(spaceControlHint, false);
   }
 }
 document.getElementById('touch-brake').addEventListener('click', requestBrake);
@@ -3389,12 +3392,12 @@ const viewScratch = new THREE.Vector3();
 
 function validateScenery(v) {
   const star = universe.starById(v.system);
-  if (!star) throw Error('星系不在本版星表中');
+  if (!star) throw Error(t('visit.noSystem'));
   const spec = star.id === universe.system.star.id ? universe.system.spec : generateSystemSpec(SEED,star);
   const target = spec.bodies.find(b => b.bodyId === v.body);
-  if (!target) throw Error('天体已失效');
-  if (Math.hypot(...v.eye) < target.radius * 0.65) throw Error('机位在天体内部');
-  return spec.name + ' · ' + (target.name || v.body);
+  if (!target) throw Error(t('visit.noBody'));
+  if (Math.hypot(...v.eye) < target.radius * 0.65) throw Error(t('visit.inside'));
+  return localName(spec.name) + ' · ' + localName(target.name || v.body);
 }
 
 function shareScenery(full) {
@@ -3465,7 +3468,7 @@ function stopTracking() {
 
 function startTracking() {
   if (photoMode.shot.mode === 'free' || !['space','landed'].includes(state) || scenicVisit) {
-    photoMode._showToast('请在驾驶飞船时选择固定或跟拍机位');
+    photoMode._showToast(t('photo.trackInShip'));
     return;
   }
   const shot = { ...photoMode.shot, fov: photoMode.rig.fov, hidden: photoEntry.shipHidden,
@@ -3476,7 +3479,7 @@ function startTracking() {
   ship.debugHidden = shot.mode === 'landmark';
   const notice = document.createElement('button');
   notice.className = 'pm-tracking-notice';
-  notice.textContent = '返回驾驶视角  [P]';
+  say(notice, () => t('photo.backToCockpit'));
   notice.addEventListener('click',stopTracking);
   document.body.append(notice);
   tracking.notice = notice;
@@ -3490,11 +3493,11 @@ function restoreScenery(v) {
   while (!sys.built) sys.buildNext();
   sys.updateCelestial(v.hours);
   const body = sys.bodyById.get(v.body);
-  if (!body || (['pair','landmark'].includes(v.mode) && v.target === 'port' && !sys.ports.length)) throw Error('观景目标已失效');
+  if (!body || (['pair','landmark'].includes(v.mode) && v.target === 'port' && !sys.ports.length)) throw Error(t('visit.noTarget'));
   const eye = new THREE.Vector3().fromArray(v.eye);
   if (!body.isGasGiant) {
     const floor = Math.max(body.surfaceRadius(eye.clone().normalize()),body.seaRadius || 0);
-    if (eye.length() < floor - 16) throw Error('地貌已改变，原机位在地面以下');
+    if (eye.length() < floor - 16) throw Error(t('visit.underground'));
     if (eye.length() < floor + 0.35) eye.setLength(floor + 0.35);
   }
   body.localPositionToWorld(eye,nav.pos);
@@ -3526,7 +3529,7 @@ function openVisit() {
   enterPhotoMode();
   photoMode.setSettings({ ...v.optics, fov: v.fov, showShip: !!v.hull });
   photoMode.director.set({ mode: v.mode, target: v.target, phase: v.phase, still: true, tripod: {} });
-  photoMode._showToast((v.build !== VERSION ? '版本不同 · ' : '') + '已回到机位 · 退出可返回原页面');
+  photoMode._showToast((v.build !== VERSION ? t('visit.otherBuild') : '') + t('visit.back'));
 }
 
 function canEnterPhotoMode() {
@@ -3574,15 +3577,15 @@ const photoMode = new PhotoMode({
     track: startTracking,
     context: () => {
       const body = photoEntry?.body || nearest || null;
-      let timeLabel = '轨道';
+      let timeLabel = t('save.orbit');
       if (body && !body.isGasGiant) {
         const camWorld = _photoCamWorld.copy(nav.pos).add(camera.position);
         const h = localSolarTimeAt(body, camWorld);
-        if (h != null) timeLabel = `当地 ${formatSolarClock(h)}`;
+        if (h != null) timeLabel = t('time.local', { time: formatSolarClock(h) });
       }
       return {
-        system: universe.system?.name || '',
-        body: body?.name || '',
+        system: localName(universe.system?.name || ''),
+        body: localName(body?.name || ''),
         timeLabel,
       };
     },
@@ -3591,10 +3594,10 @@ const photoMode = new PhotoMode({
       return Boolean(body && !body.isGasGiant
         && ['walk', 'skydive', 'landed', 'shipwalk'].includes(photoEntry?.state));
     },
-    timeDisabledReason: () => '仅在行星表面可调',
+    timeDisabledReason: () => t('photo.timeOnSurface'),
     setTimeFraction: (fraction) => {
       const body = photoEntry?.body;
-      if (!body || body.isGasGiant || !photoEntry) return '轨道';
+      if (!body || body.isGasGiant || !photoEntry) return t('save.orbit');
       const period = Math.max(1, body.spec?.rotationPeriodHours || body.rotationPeriodHours || 24);
       const h = photoEntry.hours + fraction * period;
       waterInteraction.clear();
@@ -3622,7 +3625,7 @@ const photoMode = new PhotoMode({
       universe.updateRelative(nav.pos);
       body.localPositionToWorld(photoMode.rig.position, _photoCamWorld);
       const solar = localSolarTimeAt(body, _photoCamWorld);
-      return solar != null ? `当地 ${formatSolarClock(solar)}` : '轨道';
+      return solar != null ? t('time.local', { time: formatSolarClock(solar) }) : t('save.orbit');
     },
     hasPlayer: () => ['walk', 'skydive', 'shipwalk', 'landed'].includes(photoEntry?.state || state),
     hasShip: () => !ship.orbitalStandby,
@@ -3637,7 +3640,7 @@ function enterPhotoMode() {
   if (!canEnterPhotoMode()) {
     if (loadingCleared && !document.body.classList.contains('hero-active')
       && !arrival && !fleet.isOpen && !starMap?.isOpen) {
-      ui.setHint('当前状态暂不可进入拍照模式', true);
+      ui.setHint(() => t('photo.unavailable'), true);
     }
     return false;
   }
@@ -3876,7 +3879,7 @@ function requestGameplayPointerLock() {
   if (document.pointerLockElement === renderer.domElement) return Promise.resolve(true);
   if (pointerLockRequest) return pointerLockRequest;
   pausePanel.classList.add('is-acquiring');
-  pauseStatus.textContent = '正在接管视角控制…';
+  say(pauseStatus, () => t('pause.acquiring'));
   pointerLockRequest = new Promise((resolve) => {
     let settled = false;
     const finish = (locked) => {
@@ -3915,7 +3918,7 @@ async function resumeGame() {
   }
   pausePanel.classList.remove('is-acquiring');
   if (!locked) {
-    pauseStatus.textContent = '未能取得视角控制 · 请再次点击继续';
+    say(pauseStatus, () => t('pause.noLock'));
     return false;
   }
   paused = false;
@@ -3930,12 +3933,13 @@ async function resumeGame() {
 }
 
 // ---- pause context, voyage save, return to title -------------------------
+// The state code beside each context; its words are under pause.context.
 const PAUSE_CONTEXT = {
-  hangar: ['港内待命', '继续', '停泊', 'DOCKED'],
-  shipwalk: ['舱内待命', '继续', '舱内', 'CABIN'],
-  landed: ['着陆待命', '继续', '着陆', 'LANDED'],
-  walk: ['探索暂停', '继续探索', '地表', 'SURFACE'],
-  skydive: ['降落暂停', '继续', '降落', 'DESCENT'],
+  hangar: 'DOCKED',
+  shipwalk: 'CABIN',
+  landed: 'LANDED',
+  walk: 'SURFACE',
+  skydive: 'DESCENT',
 };
 function currentBody() {
   if (walkCtl.active && walkCtl.planet) return walkCtl.planet;
@@ -3943,15 +3947,15 @@ function currentBody() {
   return nearest && nearestAlt < nearest.R * 4 ? nearest : null;
 }
 function describePause() {
-  const [title, resume, status, code] = (departure && PAUSE_CONTEXT.hangar)
-    || PAUSE_CONTEXT[state] || ['航行暂停', '继续航行', '姿态保持', 'HOLD'];
-  document.getElementById('pause-title').textContent = title;
-  resumeButton.querySelector('.menu-item-label').textContent = resume;
-  document.getElementById('pause-state-label').textContent = status;
-  document.getElementById('pause-state-code').textContent = code;
+  const context = departure ? 'hangar' : PAUSE_CONTEXT[state] ? state : 'flight';
+  say(document.getElementById('pause-title'), () => t(`pause.context.${context}.title`));
+  say(resumeButton.querySelector('.menu-item-label'), () => t(`pause.context.${context}.resume`));
+  say(document.getElementById('pause-state-label'), () => t(`pause.context.${context}.state`));
+  document.getElementById('pause-state-code').textContent = PAUSE_CONTEXT[context] || 'HOLD';
   const body = departure ? null : currentBody();
-  const berthed = departure && (departure.port === universe.system?.homePort ? '母港' : departure.port.site.name);
-  pauseStatus.textContent = [universe.system?.name, departure ? berthed : body?.name].filter(Boolean).join('  ·  ');
+  const berthed = departure && (departure.port === universe.system?.homePort ? () => t('pause.homePort') : departure.port.site.name);
+  const system = universe.system?.name, place = departure ? berthed : body?.name;
+  say(pauseStatus, () => [system, place].map(part => localName(words(part))).filter(Boolean).join('  ·  '));
   // Ephemeris skips need a world under the ship, not a station berth.
   const timeSection = document.querySelector('.pause-time');
   timeSection.hidden = Boolean(departure);
@@ -3964,10 +3968,10 @@ let quitArmed = false;
 function armQuit(armed) {
   quitArmed = armed;
   quitButton.classList.toggle('is-armed', armed);
-  quitButton.querySelector('.menu-item-label').textContent = armed ? '确认返回主菜单' : '返回主菜单';
+  say(quitButton.querySelector('.menu-item-label'), () => (armed ? t('menu.quitConfirm') : t('menu.quit')));
   const saving = gamePrefs.get().game.autosave && Boolean(captureProgress());
-  const note = !SAVES_ENABLED ? `下次从${OPENING_SITE.name}出发` : saving ? '当前位置将自动存档' : '当前位置不会存档';
-  quitButton.querySelector('small').textContent = armed ? note : '';
+  const note = () => (!SAVES_ENABLED ? t('pause.startsAt', { name: localName(OPENING_SITE.name) }) : saving ? t('pause.willSave') : t('pause.wontSave'));
+  say(quitButton.querySelector('small'), armed ? note : '');
 }
 quitButton.addEventListener('click', () => {
   if (!quitArmed) return armQuit(true);
@@ -4090,14 +4094,14 @@ function continueVoyage() {
   enterFullscreen();
   spaceCtl.enabled = true;
   ui.revealChrome();
-  ui.setHint(spaceControlHint(), false);
+  ui.setHint(spaceControlHint, false);
   const star = save && !sameSystem ? universe.starById(save.systemId) : null;
   const body = universe.system.planets[index];
   if (!star && body) {
     ui.showLocation({
-      eyebrow: '继续航行 · RESUME',
-      title: body.name || universe.system.name,
-      sub: `${resumed && save.mode === 'giant' ? '云内' : save?.mode === 'surface' ? '低空' : '轨道'} · ${universe.system.name}`,
+      eyebrow: () => t('arrival.resume'),
+      title: () => localName(body.name || universe.system.name),
+      sub: () => `${resumed && save.mode === 'giant' ? t('save.clouds') : save?.mode === 'surface' ? t('arrival.lowAltitude') : t('save.orbit')} · ${localName(universe.system.name)}`,
     });
   }
   if (star) setTimeout(() => {
@@ -4107,22 +4111,22 @@ function continueVoyage() {
 }
 
 const TIME_WARP_LABELS = {
-  sunrise: '下一次日出',
-  sunset: '下一次日落',
-  eclipse: '下一次食象',
+  sunrise: () => t('time.next.sunrise'),
+  sunset: () => t('time.next.sunset'),
+  eclipse: () => t('time.next.eclipse'),
 };
 
 async function beginTimeWarp(kind, body, findTarget) {
   if (!body) {
-    pauseStatus.textContent = '当前没有可用于星历计算的目标天体';
+    say(pauseStatus, () => t('time.noBody'));
     return;
   }
-  pauseStatus.textContent = '正在解算星历窗口…';
+  say(pauseStatus, () => t('time.solving'));
   const target = findTarget();
   if (target == null) {
-    pauseStatus.textContent = kind === 'eclipse'
-      ? '近期轨道窗口内没有可见食象'
-      : '当前目标没有可计算的地平日照事件';
+    say(pauseStatus, () => (kind === 'eclipse'
+      ? t('time.noEclipse')
+      : t('time.noHorizon')));
     return;
   }
   const resumed = await resumeGame();
@@ -4135,7 +4139,8 @@ async function beginTimeWarp(kind, body, findTarget) {
   aimWeather(target);
   timeWarp = { kind, start, target, scale, label: TIME_WARP_LABELS[kind] };
   ui.setTimeWarp(true, { label: timeWarp.label, progress: 0, scale });
-  ui.setHint(`星历快进 · ${timeWarp.label}`, true);
+  const next = timeWarp.label;
+  ui.setHint(() => t('time.skipping', { event: next() }), true);
 }
 
 // The weather forecasts cannot be generated as fast as a skip crosses
@@ -4164,7 +4169,7 @@ function updateTimeWarp() {
     aimWeather(null);
     celestialClock.scale = TIME_SCALE;
     ui.setTimeWarp(false);
-    ui.setHint(`已抵达${completed.label.replace('下一次', '')} · 星历倍率恢复`, true);
+    ui.setHint(() => t(`time.reached.${completed.kind}`), true);
     return;
   }
   ui.setTimeWarp(true, { label: timeWarp.label, progress, scale: timeWarp.scale });
@@ -4225,16 +4230,16 @@ function wireUniverse(u) {
 // Full control legends are a tutorial: first sessions only (Settings > 游戏).
 function spaceControlHint() {
   if (!tutorialHintsEnabled()) return '';
-  if (spaceCtl.voyage) return touchHints ? '' : (spaceCtl.voyage.between ? '' : '<b>G</b> 退出远航 · ') + '<b>V</b> 视角 · <b>Z/中键</b> 环视 · <b>M</b> 星图';
-  if (touchHints) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · 松手滑行 · 点按<b>制动</b>停船';
+  if (spaceCtl.voyage) return touchHints ? '' : (spaceCtl.voyage.between ? '' : t('hint.leaveVoyage')) + t('hint.voyage');
+  if (touchHints) return t('hint.touchFlight');
   if (spaceCtl.cruise) {
     const fast = shipView.isCockpit() ? 'SHIFT' : 'RMB/SHIFT';
-    return `<b>W/S</b> 调速 · 松手保持 · <b>${fast}</b> 按住快航 · <b>X</b> 紧急制动 · <b>G</b> 退出高速 · <b>V</b> 视角`;
+    return t('hint.cruise', { fast });
   }
   const rmb = shipView.isCockpit()
-    ? '<b>RMB/Z/中键</b> 自由环视 · <b>SHIFT</b> 加力'
-    : '<b>RMB/SHIFT</b> 加力 · <b>Z/中键</b> 自由视角';
-  return `<b>W/S</b> 推进/反推 · <b>A/D</b> 侧推 · <b>R/C</b> 升降 · <b>Q/E</b> 滚转 · ${rmb} · <b>X</b> 制动 · <b>G</b> 高速航行 · <b>V</b> 视角 · <b>M</b> 星图 · <b>N</b> 电台`;
+    ? t('hint.lookCockpit')
+    : t('hint.lookChase');
+  return t('hint.flight', { look: rmb });
 }
 
 let landedRequireKeyRelease = false;
@@ -4316,35 +4321,35 @@ function setState(s, keepView = false) {
   if (s !== 'walk' && skydiveCtl.collapsing) skydiveCtl.endCollapse();
   if (s !== 'shipwalk' && s !== 'landed' && s !== 'walk' && s !== 'skydive') ui.setInteractPrompt('');
   const landed = !!ship.parkedPosUniv && ship.parkAmt > 0.98;
-  const jumpHint = ship.hoverMode === 'high'
-    ? ' · 开启尾舱门后向前跃出跳伞'
-    : (landed ? ' · 开启尾舱门后沿坡道走出' : '');
+  const hover = ship.hoverMode, cockpit = shipView.isCockpit();
+  const jumpHint = () => (hover === 'high'
+    ? t('hint.rampJump')
+    : (landed ? t('hint.rampWalk') : ''));
+  const takeoffWords = () => t('hint.takeoff');
+  const boardingWords = () => t('hint.boarding');
+  const warpWords = () => t('hint.warp');
   const hints = IS_TOUCH ? {
-    space: spaceControlHint(),
-    flyto: '自动接近中…',
-    landing: ship.hoverMode === 'high' ? '正在进入定高悬停…' : '正在平稳降落…',
-    landed: '',
-    skydive: '',
-    walk: '<b>摇杆</b> 移动 · <b>拖动</b> 观察 · <b>空格</b> 跳跃 · 走至尾舱按 <b>F</b> 开门登舰',
-    shipwalk: '<b>摇杆</b> 舱内移动 · <b>F</b> 坐入驾驶座 / 开关尾舱门' + jumpHint,
-    boarding: '正在登船…',
-    takeoff: '引擎点火升空中…',
-    warp: '空间折叠中…',
+    space: spaceControlHint,
+    flyto: () => t('hint.approach'),
+    landing: () => (hover === 'high' ? t('hint.hovering') : t('hint.settling')),
+    walk: () => t('hint.touchWalk'),
+    shipwalk: () => t('hint.touchCabin') + jumpHint(),
+    boarding: boardingWords,
+    takeoff: takeoffWords,
+    warp: warpWords,
   } : {
-    space: spaceControlHint(),
-    flyto: '自动接近中… <b>Esc</b> 中止',
-    landing: ship.hoverMode === 'high'
-      ? '正在进入定高悬停…'
-      : (shipView.isCockpit() ? '第一人称着陆程序中… <b>RMB</b> 自由环视' : '自动着陆程序中…'),
-    landed: '',
-    skydive: '',
-    walk: '<b>WASD</b> 移动 · <b>滚轮</b> 缩放视野 · <b>G</b> 取出 / 收起武器 · <b>T</b> 召回飞船',
-    shipwalk: '<b>WASD</b> 舱内移动 · <b>滚轮</b> 放大细看 · <b>中键</b> 复位 · <b>F</b> 坐入驾驶座 / 开关尾舱门' + jumpHint,
-    boarding: '正在登船…',
-    takeoff: '引擎点火升空中… <b>V</b> 切换视角',
-    warp: '空间折叠中…',
+    space: spaceControlHint,
+    flyto: () => t('hint.approachAbort'),
+    landing: () => (hover === 'high'
+      ? t('hint.hovering')
+      : (cockpit ? t('hint.landingCockpit') : t('hint.landing'))),
+    walk: () => t('hint.walk'),
+    shipwalk: () => t('hint.cabin') + jumpHint(),
+    boarding: boardingWords,
+    takeoff: () => t('hint.takeoffView'),
+    warp: warpWords,
   };
-  if (!tutorialHintsEnabled()) hints.walk = hints.shipwalk = '';
+  if (!tutorialHintsEnabled()) delete hints.walk, delete hints.shipwalk;
   // The dock already owns the ramp, door and takeoff prompts. Don't
   // superimpose the generic surface landing tutorial on top of them.
   ui.setHint(departure ? '' : hints[s] || '', !['space', 'walk', 'shipwalk', 'landed', 'skydive'].includes(s));
@@ -4364,7 +4369,7 @@ function setCourse(goal, depart = false) {
   if (!voyageNav.lock(goal)) return;
   focusPlanet = spaceCtl.focus = body || port?.planet || null;
   if (depart) voyageNav.engage();
-  else ui.setHint(captionsSpeak() ? spaceControlHint() : `航标已锁定 · ${goal.label}　${touchHints ? '点按<b>出发</b>' : '<b>G</b> 出发'}`, false);
+  else ui.setHint(captionsSpeak() ? spaceControlHint : () => t('course.locked', { name: localName(goal.label), action: touchHints ? t('course.tapGo') : t('course.pressG') }), false);
 }
 
 // The same for another star. Its system is built from now on, also under way.
@@ -4385,7 +4390,7 @@ function setFarCourse(star, bodyId = null, destination = null, depart = false) {
   if (!voyageNav.lock(goal)) return;
   focusPlanet = spaceCtl.focus = null;
   if (depart) voyageNav.engage();
-  else ui.setHint(captionsSpeak() ? spaceControlHint() : `航标已锁定 · ${goal.label}　${touchHints ? '点按<b>出发</b>' : '<b>G</b> 出发'}`, false);
+  else ui.setHint(captionsSpeak() ? spaceControlHint : () => t('course.locked', { name: localName(goal.label), action: touchHints ? t('course.tapGo') : t('course.pressG') }), false);
 }
 
 function releaseFarCourse(goal) {
@@ -4441,7 +4446,7 @@ function prepareCourse(goal) {
   if (port) {
     port.prepare().then(() => {
       if (port.hall || voyageNav.goal?.port !== port || state !== 'space') return;
-      ui.setHint(`${port.site.name} · ${port.bay.id} · 泊位加载失败，请在星图重新选择`, false);
+      ui.setHint(() => t('berth.failed', { name: localName(`${port.site.name} · ${port.bay.id}`) }), false);
     });
     return;
   }
@@ -4471,7 +4476,7 @@ function flyToPort(port, velocity = null) {
   // flyto forces the chase mount, including when started from the cockpit.
   const route = planPortApproach(universe.system, port, nav, false, velocity);
   if (!route) {
-    ui.setHint('航路受阻 · 请先驶离附近构件，再打开星图导航', true);
+    ui.setHint(() => t('port.blocked'), true);
     return;
   }
   focusPlanet = spaceCtl.focus = port.planet;
@@ -4483,8 +4488,10 @@ function flyToPort(port, velocity = null) {
   const label = `${port.site.name} · ${port.bay.id}`;
   let waiting = false;
   const show = () => {
-    const action = touchHints ? '<button type="button" class="abort-port">中止进港</button>' : '<b>Esc</b> 中止';
-    ui.setHint(`${waiting ? '正在准备泊位' : '自动进港'} · ${label}　${action}`, true);
+    ui.setHint(() => {
+      const action = touchHints ? `<button type="button" class="abort-port">${t('port.abort')}</button>` : t('port.abortKey');
+      return `${waiting ? t('port.preparing') : t('port.docking')} · ${localName(label)}　${action}`;
+    }, true);
   };
   const cancel = addTween(route.duration, k => {
     const hold = !port.hall && k * route.duration >= route.hold - .001;
@@ -4498,7 +4505,7 @@ function flyToPort(port, velocity = null) {
     // Escape may already have handed control back, even to another route.
     if (port.hall || portApproach?.cancel !== cancel) return;
     setState('space');
-    ui.setHint(`${label} · 泊位加载失败，请在星图重新选择`, false);
+    ui.setHint(() => t('berth.failed', { name: localName(label) }), false);
   });
 }
 
@@ -4798,7 +4805,7 @@ function enterHighHover(planet, minClearance = 92) {
 //   Shift+L (also in the pause menu) requests that same hover over a low pad.
 function tryLand({ hover = false } = {}) {
   if (state !== 'space' || paused || pendingRoute || starMap?.isOpen || pulseBurst || riftRoute) return;
-  if (spaceCtl.voyage) return void ui.setHint('远航中 · 先按 <b>G</b> 退出，再着陆', false);
+  if (spaceCtl.voyage) return void ui.setHint(() => t('voyage.landFirst'), false);
   if (spaceCtl.fieldSpeed > 0) return;
   const port = currentPort();
   const guidance = dockGuidance(port,nav,shipView);
@@ -4945,13 +4952,13 @@ function isNearExteriorRamp() {
 function exteriorRampPrompt() {
   if (!isNearExteriorRamp()) return '';
   const p = _rampLocalProbe;
-  if (shipView.rampTarget < 0.5) return '[F] 打开尾舱门';
-  if (!shipView.rampWalkable(true)) return '正在开启尾舱门…';
+  if (shipView.rampTarget < 0.5) return t('prompt.openRamp');
+  if (!shipView.rampWalkable(true)) return t('prompt.rampOpening');
   if (p.z > shipView.rampTipLocal().z - 0.35) {
     return ship.hoverMode === 'extract'
-      ? '悬停接应就绪 · 沿尾舱门跑入飞船 · [F] 关闭尾舱门'
-      : ship.afloat ? '沿坡道游上飞船 · [F] 关闭尾舱门'
-        : '沿坡道走入飞船 · [F] 关闭尾舱门';
+      ? t('prompt.boardHover')
+      : ship.afloat ? t('prompt.boardSwim')
+        : t('prompt.boardWalk');
   }
   return '';
 }
@@ -5140,11 +5147,12 @@ function recallShip() {
 
   if (target.mode === 'landed') landingWash.begin(planet, padGround, recallFwd, { afloat: target.afloat });
   audio.cue('recall-flyin');
-  ui.setHint(target.afloat
-    ? '飞船正飞来降落在水面上，尾舱坡道将朝着你放入水中'
-    : target.mode === 'hover-extract'
-      ? '附近地形陡峭 · 飞船正飞来执行超低空悬停接应，尾舱门将自动打开'
-      : '飞船正在进场着陆，尾舱门将朝着你自动打开', true);
+  const { afloat: onWater, mode: how } = target;
+  ui.setHint(() => (onWater
+    ? t('recall.water')
+    : how === 'hover-extract'
+      ? t('recall.hover')
+      : t('recall.land')), true);
 
   // The trees it brings down fall past whoever called it.
   const { trees: strikes } = vegetationDisturbance;
@@ -5182,7 +5190,7 @@ function boardShip() {
   if (state !== 'walk' || !walkCtl.planet) return false;
   const dist = parkedShipDistance();
   if (dist > BOARD_DISTANCE) {
-    ui.setHint(`飞船距离 ${Number.isFinite(dist) ? Math.round(dist) + ' m' : '未知'} · 按 <b>T</b> 召回飞船`, true);
+    ui.setHint(() => t('ship.tooFar', { distance: Number.isFinite(dist) ? Math.round(dist) + ' m' : t('ship.distanceUnknown') }), true);
     audio.cue('denied');
     return false;
   }
@@ -5222,7 +5230,7 @@ function exitShip() {
   const planet = ship.parkedPlanet;
   if (!planet || ship.parkAmt < 0.98) return false;
   if (shipView.walkPos.z < ship.def.dims.rampControlZ) {
-    ui.setHint('请走到尾舱坡道处再离船', true);
+    ui.setHint(() => t('ship.walkToRamp'), true);
     return false;
   }
   if (shipView.rampTarget < 0.5) shipView.toggleRamp();
@@ -5425,7 +5433,7 @@ function approachBlackHole(blackHole) {
   lookQuatAt(nav.pos, blackHole.posUniv, nav.quat);
   focusPlanet = null;
   spaceCtl.focus = null;
-  ui.setHint(`已抵达 ${blackHole.name} 安全观测距离`, true);
+  ui.setHint(() => t('arrival.blackHole', { name: localName(blackHole.name) }), true);
   return true;
 }
 
@@ -5498,7 +5506,7 @@ function setPendingRoute(star, bodyId = null, destination = null) {
   ui.setCrosshair(false);
   prepareWarpDestination(pendingRoute);
   ui.showRouteChoice(true, label);
-  ui.setHint('航线已锁定 · 选择恒星跃迁或弦界航道', true);
+  ui.setHint(() => t('route.chooseHint'), true);
 }
 
 function clearPreparedWaterWarmMesh() {
@@ -6438,7 +6446,7 @@ function clearPendingRoute(restoreInput = true, keepPreparedWarp = false) {
   ui.showRouteChoice(false);
   ui.setDestinationMarker({ show: false });
   if (hadRoute && restoreInput && state === 'space') {
-    ui.setHint(spaceControlHint(), false);
+    ui.setHint(spaceControlHint, false);
     spaceCtl.enabled = true;
     ui.setCrosshair(true);
     requestGameplayPointerLock();
@@ -6477,7 +6485,7 @@ function emitFoldNav(phase, label = '') {
   }
 }
 
-function cancelRiftRoute(message = '弦界航道已取消') {
+function cancelRiftRoute(message = () => t('rift.cancelled')) {
   if (!riftRoute || riftRoute.arrived) return false;
   disposeRiftPreview();
   if (riftBackSystem) { riftBackSystem.dispose(); riftBackSystem = null; }
@@ -6731,7 +6739,7 @@ function syncRiftDestination() {
 
 function updateDestinationMarker() {
   touchVoyage.hidden = state !== 'space' || spaceCtl.voyage?.between || !(voyageNav.goal || spaceCtl.voyage);
-  if (!touchVoyage.hidden) touchVoyage.textContent = spaceCtl.voyage ? '退出' : '出发';
+  if (!touchVoyage.hidden) say(touchVoyage, spaceCtl.voyage ? () => t('touch.leave') : () => t('touch.go'));
   const { goal } = voyageNav, { voyage } = spaceCtl;
   const target = goal && (goal.body || goal.hole || goal.port || goal.star && farTarget(goal));
   // Between two systems the star itself shows the way.
@@ -6756,9 +6764,9 @@ function updateDestinationMarker() {
   ny = clamp(ny, -0.72, 0.72);
   ui.setDestinationMarker({
     show: true,
-    name: pendingRoute?.label || goal.label,
+    name: localName(pendingRoute?.label || goal.label),
     distance: distanceText(distance - (pendingRoute ? 0 : target.R || 0))
-      + (pendingRoute || captionsSpeak() ? '' : voyage?.flying ? ' · ' + etaText(voyage.remaining) : voyage || touchHints ? '' : ' · ' + keyText('KeyG') + ' 出发'),
+      + (pendingRoute || captionsSpeak() ? '' : voyage?.flying ? ' · ' + etaText(voyage.remaining) : voyage || touchHints ? '' : ' · ' + t('marker.go', { key: keyText('KeyG') })),
     x: (nx * 0.5 + 0.5) * window.innerWidth,
     y: (-ny * 0.5 + 0.5) * window.innerHeight,
     behind,
@@ -6984,7 +6992,7 @@ function finishRiftCrossing() {
   if (typeof emitFoldNav === 'function') emitFoldNav('clear', '');
   audio.cue('rift-close');
   setState('space');
-  ui.showArrival(arrivalBody?.name || destination.name, destination.name, '弦界抵达');
+  ui.showArrival(arrivalBody?.name || destination.name, destination.name, () => t('arrival.rift'));
 }
 
 function riftThresholdCrossing(portal, prev, curr) {
@@ -7004,7 +7012,7 @@ function updateRiftRoute(dt) {
   if (!riftRoute) return;
   if (!riftRoute.arrived) {
     if (riftRoute.farDrawFailures >= 3) {
-      cancelRiftRoute('目的地视野未能建立 · 航道已关闭');
+      cancelRiftRoute(() => t('rift.noView'));
       return;
     }
     if (!riftRoute.openStarted && typeof startRiftOpening === 'function') {
@@ -7013,7 +7021,7 @@ function updateRiftRoute(dt) {
     }
     syncRiftDestination();
     if (riftFarBodyId && riftPreviewSystem?.built && !riftPreviewSystem.bodyById.has(riftFarBodyId)) {
-      cancelRiftRoute('未找到目的地坐标 · 航道已关闭');
+      cancelRiftRoute(() => t('rift.noTarget'));
       return;
     }
     if (riftFarWarmState === 'compiling') {
@@ -7043,9 +7051,9 @@ function updateRiftRoute(dt) {
     const readyToCross = riftPortal.isOpen && riftPreviewReady;
     if (!riftRoute.anchorLocked) {
       if (!readyToCross) {
-        const activity = riftPreviewReady ? '坐标锁定 · 展开裂口'
-          : riftFarWarmState === 'compiling' ? '链接目的地视野' : '同步弦界坐标';
-        ui.setFoldActivity?.(`稳船中 · ${activity}`);
+        const activity = riftPreviewReady ? 'rift.opening'
+          : riftFarWarmState === 'compiling' ? 'rift.linking' : 'rift.syncing';
+        ui.setFoldActivity?.(() => t('rift.steadying', { activity: t(activity) }));
       }
       if (readyToCross) {
         riftRoute.anchorLocked = true;
@@ -7078,7 +7086,8 @@ function updateRiftRoute(dt) {
         nav.pos.addScaledVector(_v3, 1 - holdLocal.z);
       }
       nav.vel.set(0, 0, 0);
-      ui.setHint(`${riftRoute.label} · 正在同步目的地 · 即将穿越`, true);
+      const heading = riftRoute.label;
+      ui.setHint(() => t('rift.crossing', { name: localName(heading) }), true);
     } else if (riftRoute.pendingCrossing) {
       const loc = riftPortal.locate(nav.pos);
       if (loc.radial > .985 || loc.z > Math.max(50, riftRoute.reach * 0.05)) {
@@ -7094,7 +7103,7 @@ function updateRiftRoute(dt) {
       }
     } else if (riftPortal.shape === 'plane' && riftPortal.locate(nav.pos).z < -.75 * riftRoute.reach) {
       // A pilot who went around the opening and kept flying has left it behind.
-      cancelRiftRoute('已飞离弦界入口 · 航道已关闭');
+      cancelRiftRoute(() => t('rift.left'));
     }
   } else if (clock.elapsedTime >= riftRoute.closeAt && riftPortal.isOpen) {
     riftPortal.beginClosing();
@@ -7318,7 +7327,8 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
         arrivalDisplayName = arrivalPlanet.name;
       }
     } else {
-      ui.setHint(`已抵达 ${universe.system.name} · 星系安全入口`, true);
+      const entered = universe.system.name;
+      ui.setHint(() => t('arrival.systemEntry', { name: localName(entered) }), true);
     }
     // Never complete unrelated bodies in this callback: constructors and their
     // root terrain meshes are synchronous and would hitch the first free frame.
@@ -7337,7 +7347,7 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
         }
       }, 4200);
     }
-    ui.showArrival(arrivalDisplayName, universe.system.name, '跃迁抵达');
+    ui.showArrival(arrivalDisplayName, universe.system.name, () => t('arrival.warp'));
     // Wait until the warp tween has released its camera and timeline.
     if (resumeSave) queueMicrotask(() => resumeBody(resumeSave));
     else if (preparedArrival?.destination && arrivalSpec) {
@@ -7692,8 +7702,8 @@ function frameArrival() {
     ui.revealChrome();
     const { site, bay, planet } = departure.port;
     ui.showLocation({
-      title: site.name,
-      sub: `${bay.id} 泊位 · ${planet?.name || ''} 轨道 · ${universe.system?.name || ''}`,
+      title: () => localName(site.name),
+      sub: () => t('berth.sub', { bay: bay.id, planet: localName(planet?.name || ''), system: localName(universe.system?.name || '') }),
     });
   } else {
     arrival.pose(nav, camera.aspect);
@@ -8858,7 +8868,7 @@ function updateFrame(rafTs) {
     flightStepStart.copy(nav.pos);
     const wasCruising = spaceCtl.cruise;
     spaceCtl.update(dt);
-    if (wasCruising && !spaceCtl.cruise) ui.setHint(spaceControlHint(), false);
+    if (wasCruising && !spaceCtl.cruise) ui.setHint(spaceControlHint, false);
     voyageNav.update(dt);
     voyageStep.copy(nav.pos);
     if (!ship.debugHidden && portRange < 90000) {
@@ -8956,7 +8966,7 @@ function updateFrame(rafTs) {
         _v.normalize();
         nav.pos.copy(nearBh.posUniv).addScaledVector(_v, minSafeRadius * 1.06);
         nav.vel.addScaledVector(_v, Math.max(1800, -nav.vel.dot(_v) + 1800));
-        ui.setHint('时空曲率临界 · 引力护航强制脱离光子球', true);
+        ui.setHint(() => t('hazard.blackHole'), true);
         cancelPulseBurst();
       }
     }
@@ -8987,7 +8997,7 @@ function updateFrame(rafTs) {
         }
         cancelPulseBurst();
         if (nowMs - starThermalHintAt > 3500) {
-          ui.setHint('日冕热障护航 · 自动保持安全观光距离', true);
+          ui.setHint(() => t('hazard.corona'), true);
           starThermalHintAt = nowMs;
         }
         starThermalZoneActive = true;
@@ -8997,13 +9007,13 @@ function updateFrame(rafTs) {
           nav.vel.addScaledVector(_v, -radialSpeed * clamp(dampT * dt * 6.5, 0, 0.92));
         }
         if (!starThermalZoneActive && nowMs - starThermalHintAt > 4000) {
-          ui.setHint(`已进入 ${starView.spec.displayName} 日冕近距观光区`, true);
+          ui.setHint(() => t('hazard.coronaEnter', { name: localName(starView.spec.displayName) }), true);
           starThermalHintAt = nowMs;
         }
         starThermalZoneActive = true;
       } else if (d < thermalR) {
         if (!starThermalZoneActive && nowMs - starThermalHintAt > 5000) {
-          ui.setHint(`接近 ${starView.spec.displayName} · 日冕热辐射升高`, true);
+          ui.setHint(() => t('hazard.coronaNear', { name: localName(starView.spec.displayName) }), true);
           starThermalHintAt = nowMs;
         }
         starThermalZoneActive = true;
@@ -9037,7 +9047,7 @@ function updateFrame(rafTs) {
       setState('space');
       spaceCtl.resumeLaunch(throttle,boost,exitStick);
       if (!touchHints && !shipView.isCockpit() && tutorialHintsEnabled()) {
-        ui.setHint('<b>W / S</b> 推进与反推 · 松手滑行 · <b>R/C</b> 升降 · <b>A/D</b> 侧移 · <b>X</b> 刹停 · <b>Z</b> 回看');
+        ui.setHint(() => t('hint.launched'));
       }
     }
   } else if (!paused && state === 'landed') {
@@ -9410,7 +9420,7 @@ function updateFrame(rafTs) {
   const berth = !paused && state==='space' && !pulseBurst && !riftRoute && !starMap?.isOpen && !ship.debugHidden
     ? dockGuidance(framePort,nav,shipView) : null;
   const retryBerth = berth !== null && framePort.retryBerth;
-  const berthAction = retryBerth ? '重新加载泊位' : berth === '' ? '进港着陆' : '';
+  const berthAction = retryBerth ? t('berth.retry') : berth === '' ? t('berth.land') : '';
   if (!paused) updateCaptions(dt, inLowLandBand);
   ui.showLand(!paused && (inLowLandBand && !captionsSpeak() || (berthAction && touchHints)),
     berthAction ? framePort.bay.id+'  ·  '+berthAction : landPromptCode);
@@ -9421,18 +9431,18 @@ function updateFrame(rafTs) {
     } else if (recallInFlight) {
       // keep the active fly-in hint while the ship sweeps in overhead
     } else if (ship.orbitalStandby) {
-      ui.setHint('飞船正在高空巡弋待命 · 面朝空地按 <b>T</b> 呼叫飞船进场接应', true);
+      ui.setHint(t('ship.standby'), true);
     } else {
       const shipDist = parkedShipDistance();
       if (shipDist <= BOARD_DISTANCE) {
-        const modeNote = ship.afloat ? '游到飞船尾舱坡道上登舰 · <b>F</b> 开关舱门'
-          : ship.hoverMode === 'extract' ? '跑上悬停尾舱门登舰' : '走至飞船尾舱按 <b>F</b> 开启舱门登舰';
-        ui.setHint(`${modeNote} · 距离 ${Math.max(0, Math.round(shipDist))} m`, true);
+        const modeNote = ship.afloat ? t('ship.boardSwim')
+          : ship.hoverMode === 'extract' ? t('ship.boardHover') : t('ship.boardWalk');
+        ui.setHint(`${modeNote} · ${t('ship.away', { distance: `${Math.max(0, Math.round(shipDist))} m` })}`, true);
       } else if (walkCtl.swimming) {
-        ui.setHint(`<b>WASD</b> 游泳 · <b>Shift</b> 自由泳加速 · 飞船距离 ${Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : '未知'} · 按 <b>T</b> 呼叫飞船降落到水面`, true);
+        ui.setHint(t('ship.swimming', { distance: Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : t('ship.distanceUnknown') }), true);
       } else {
-        const arms = !surfaceWeapons.armed && !touchHints && tutorialHintsEnabled() ? ' · <b>G</b> 取出武器' : '';
-        ui.setHint(`飞船距离 ${Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : '未知'} · 面朝空地按 <b>T</b> 呼叫飞船${arms}`, true);
+        const arms = !surfaceWeapons.armed && !touchHints && tutorialHintsEnabled() ? t('ship.drawWeapon') : '';
+        ui.setHint(t('ship.callHint', { distance: Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : t('ship.distanceUnknown') }) + arms, true);
       }
     }
   }
@@ -9948,13 +9958,13 @@ function updateFrame(rafTs) {
     : departure && state==='takeoff' ? departure.flightPrompt(touchHints)
     : berthAction ? (touchHints ? '' : '[L] '+framePort.bay.id+'  ·  '+berthAction)
     : berth && (!berthMarker.hidden || performance.now() < berthPromptUntil) ? berth
-    : departure && state==='landed' ? '[Space / W] 开门离港  ·  [V] 切换视角  ·  [F] 起身'
+    : departure && state==='landed' ? t('prompt.berthed')
     : state === 'skydive' ? skydiveCtl.interactPrompt(touchHints)
     : state === 'shipwalk' ? shipView.interactPrompt(shipLanded)
     : state === 'landed' && shipView.seatT >= 1
       ? (ship.hoverMode === 'high'
-        ? '[F] 起身前往尾舱跳伞 · [SPACE / W] 恢复飞行 · [V] 切换视角'
-        : '[SPACE / W] 点火起飞 · [F] 离开驾驶座 · [V] 切换视角')
+        ? t('prompt.seatHigh')
+        : t('prompt.seatLanded'))
     : state === 'walk' ? exteriorRampPrompt()
     : '';
   ui.setInteractPrompt(interactText);
@@ -9962,9 +9972,9 @@ function updateFrame(rafTs) {
   if (!paused && canUseViewZoom()) {
     const fpMode = state === 'hangar' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || shipView.isCockpit();
     if (fpMode && shipView.fpZoom > 1.03) {
-      zoomText = `视野 <b>${shipView.fpZoom.toFixed(1)}×</b> · 中键重置`;
+      zoomText = `${t('zoom.view')} <b>${shipView.fpZoom.toFixed(1)}×</b> · ${t('zoom.reset')}`;
     } else if (!fpMode && Math.abs(shipView.chaseZoom - 1) > 0.03) {
-      zoomText = `镜距 <b>${shipView.chaseZoom.toFixed(2)}×</b> · 中键重置`;
+      zoomText = `${t('zoom.distance')} <b>${shipView.chaseZoom.toFixed(2)}×</b> · ${t('zoom.reset')}`;
     }
   }
   ui.setZoomIndicator(zoomText);
@@ -10211,7 +10221,7 @@ function updateFrame(rafTs) {
     ? focusPlanet : nearest;
   let telemetryAltitude = telemetryBody
     ? telemetryBody.altitudeAt(_v.copy(nav.pos).sub(telemetryBody.posUniv)) : Infinity;
-  let altitudeReference = '地表高度';
+  let altitudeReference = t('hud.altitudeSurface');
   if (telemetryBody?.isGasGiant) {
     const axis = telemetryBody.worldOffsetToLocal(spaceCtl.travelVelocity, _v2);
     const height = telemetryBody.environment.sample(telemetryBody.worldPositionToLocal(nav.pos, _v),
@@ -10221,13 +10231,13 @@ function updateFrame(rafTs) {
       giantTelemetry.radialSpeed = giantRadial.dot(spaceCtl.travelVelocity) / Math.max(1, giantRadial.length());
       giantRadial.applyQuaternion(_q.copy(camera.quaternion).invert());
     }
-    altitudeReference = height < 0 ? '云下深度' : '云顶高度';
+    altitudeReference = height < 0 ? t('hud.belowClouds') : t('hud.aboveClouds');
     telemetryAltitude = Math.abs(height);
   } else if (telemetryBody?.oceanSurface && telemetryAltitude < 100000) {
     const surface = telemetryBody.sampleWaterSurface(
       telemetryBody.worldPositionToLocal(nav.pos, _v), telemetryBody.weatherHours, { normal: false });
     if (surface?.wet) {
-      altitudeReference = surface.clearance < 0 ? '水下深度' : '海面高度';
+      altitudeReference = surface.clearance < 0 ? t('hud.depth') : t('hud.seaAltitude');
       telemetryAltitude = Math.abs(surface.clearance);
     }
   }
@@ -10304,7 +10314,7 @@ function updateFrame(rafTs) {
         time: { seconds: (nearest ? localSolarTimeAt(nearest, nav.pos) : 12) * 3600 },
         date: { day: 'SOL', month: 'UT', date: missionSol },
         planet: {
-          name: p.name,
+          name: localName(p.name),
           phase: clamp(_up.dot(sunLocal), -0.98, 0.98),
           rotation: p.rotationPeriodHours ? (celestialClock.hours / p.rotationPeriodHours) * Math.PI * 2 : 0,
           lightTilt: Math.atan2(sunLocal.dot(_v), sunLocal.dot(_v3)),
@@ -10567,7 +10577,7 @@ function updateFrame(rafTs) {
       if (loadingProgress > target) loadingProgress = target;
     }
     ui.setLoadingProgress(loadingProgress);
-    if (cloudPreparation.failed) ui.setLoading(true, '渲染准备失败，请刷新重试');
+    if (cloudPreparation.failed) ui.setLoading(true, () => t('loading.failed'));
   }
   if (!loadingCleared && menuReady && frameNo >= 3 && surfacePipelinesReady
     && !postPipelinesWarmPending && !weaponPipelinesWarmPending && !walkGameplayWarmPending
@@ -10635,20 +10645,20 @@ if (scenicVisit) {
 }
 if (visitError) {
   const warning = document.createElement('dialog');
-  warning.textContent = '无法回访 · ' + visitError;
+  warning.textContent = t('visit.failed', { error: visitError });
   const back = document.createElement('button');
-  back.textContent = '返回主菜单';
+  back.textContent = t('menu.quit');
   back.onclick = () => location.replace(location.pathname);
   warning.oncancel = () => location.replace(location.pathname);
   warning.append(back);
   document.body.append(warning);
   warning.showModal();
 }
-ui.setLoading(true, '加载中');
+ui.setLoading(true, () => t('loading.title'));
 // Bootstrap shows the pre-hero splash (clean "Deep Space" title card) behind
 // the loading veil; a click dissolves into the full hero start page.
 ui.showSplash(SHOW_HERO);
-ui.setContinue(SHOW_HERO ? (readSave() && describeSave(readSave())) : null);
+ui.setContinue(SHOW_HERO && readSave() ? () => describeSave(readSave()) : null);
 if (SHOW_HERO) {
   spaceCtl.enabled = false;
   const port = universe.system?.homePort;
@@ -10681,7 +10691,7 @@ if (SHOW_HERO) {
   }
   // The hero backdrop is the home world; its dossier balances the menu card.
   try {
-    ui.setHeroDossier(starMap?.bodyDossier(universe.system.star, universe.system.planets[0]?.name) || null);
+    ui.setHeroDossier(() => starMap?.bodyDossier(universe.system.star, universe.system.planets[0]?.name) || null);
   } catch (error) {
     console.warn('[hero] dossier unavailable', error);
     ui.setHeroDossier(null);

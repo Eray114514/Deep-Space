@@ -26,6 +26,15 @@ npm run dev        # http://127.0.0.1:8000
 
 PR 里请写清楚玩家能看到什么变化、动了哪些系统、跑了哪些验证命令。
 
+## 怎样加一门语言
+
+只需要翻译，不用改游戏代码。
+
+1. `node tools/i18ncheck.js --new ja "日本語"` 生成空模板 `src/i18n/ja.js`（代码换成你的语言，名称用这门语言自己的写法）。
+2. 照 `src/i18n/GLOSSARY.md` 里的术语翻译每个空字符串。每条上面的注释是英文原文；花括号占位符要保留；没填的条目会显示英文。
+3. 把命令打印出的那一行加进 `src/i18n/languages.js`。
+4. 跑 `node tools/i18ncheck.js`，再用 `node tools/ui-shots.js --lang ja` 看版面有没有挤出框。
+
 ## 许可
 
 你提交的代码以 [MIT 许可](LICENSE)发布。
@@ -57,6 +66,15 @@ Edit the ES modules in `src/` and reload; there is no build step. Add `?renderer
 - **Commits** follow Conventional Commits, such as `fix: keep the horizon level in planetary flight`. One change per commit.
 
 In the pull request, describe what players will see, which systems you touched and which checks you ran.
+
+### Add a language
+
+It only takes translating; no game code changes.
+
+1. `node tools/i18ncheck.js --new ja "日本語"` writes an empty template, `src/i18n/ja.js` (use your language's code and its own name).
+2. Fill in the empty strings, following the terms in `src/i18n/GLOSSARY.md`. The comment above each entry is the English; keep the `{placeholders}`; whatever stays empty is shown in English.
+3. Add the line the command printed to `src/i18n/languages.js`.
+4. Run `node tools/i18ncheck.js`, then `node tools/ui-shots.js --lang ja` to see that nothing spills out of its box.
 
 ### License
 

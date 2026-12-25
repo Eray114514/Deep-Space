@@ -1,5 +1,7 @@
 import { Vector3 } from 'three';
 import { DRIVE, transitAccel } from './flight-drive.js';
+import { t } from './i18n/index.js';
+import { localName } from './i18n/names.js';
 
 const delta = new Vector3(), relative = new Vector3(), normal = new Vector3();
 const { cruiseLimit, transitLimit, deepLimit, bank } = DRIVE;
@@ -116,7 +118,7 @@ export class FlightCourse {
       }
       if (!body.isGasGiant) {
         const radius = body.R + Math.max(body.hAmp ?? 0, body.deckTop ?? 0, 0) + 60;
-        this.obstacle(solidRange(body, axis, radius, speed, frame, timeScale), body.name || '实体天体');
+        this.obstacle(solidRange(body, axis, radius, speed, frame, timeScale), localName(body.name) || t('flight.solidBody'));
         continue;
       }
       this.giant(delta, body.R, body.name);
@@ -136,13 +138,13 @@ export class FlightCourse {
         : Math.min(ceiling, approachLimit(Math.max(0, Math.min(-remaining, this.exit - travel) - bank)));
       if (cap < limit) {
         limit = cap;
-        reason = remaining > 0 ? '云顶进近' : cap > cruiseLimit ? '深层穿越' : '云层';
+        reason = remaining > 0 ? t('flight.cloudApproach') : cap > cruiseLimit ? t('flight.deepTransit') : t('flight.clouds');
       }
     }
     if (limit > cruiseLimit && (travel < this.departure ||
         (travel > this.exit && travel < this.exit + bank))) {
       limit = cruiseLimit;
-      reason = '破云';
+      reason = t('flight.breakout');
     }
     const room = this.solid - travel - (this.port ? 8500 : DRIVE.takeover);
     const approach = !this.port ? surfaceApproachLimit(room)
@@ -150,7 +152,7 @@ export class FlightCourse {
         : Math.min(cruiseLimit, DRIVE.boostLimit + Math.max(0, room) * .051);
     if (approach < limit) {
       limit = approach;
-      reason = this.port ? '站区' : '实体进近';
+      reason = this.port ? t('flight.stationZone') : t('flight.surfaceApproach');
     }
     if (record) this.reason = reason;
     return limit;

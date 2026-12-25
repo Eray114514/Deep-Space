@@ -12,7 +12,11 @@ import { join } from 'node:path';
 // give us a working WebGL implementation on GPU-less CI; `--no-sandbox` is
 // required for running as root in containers; `--enable-webgl` and
 // `--ignore-gpu-blocklist` make sure Chromium doesn't quietly disable WebGL.
+// The game follows the browser's language and the tests read its Chinese.
+const LANG = '--lang=zh-CN';
+
 export const DEFAULT_ARGS = [
+  LANG,
   '--no-sandbox',
   '--enable-unsafe-swiftshader',
   '--use-angle=swiftshader-webgl',
@@ -66,6 +70,7 @@ export async function launchBrowser(opts = {}) {
 export async function launchHardwareBrowser(opts = {}) {
   const { args: extraArgs = [], adapterLuid = process.env.PERF_ADAPTER_LUID, ...rest } = opts;
   const args = [
+    LANG,
     '--no-sandbox',
     '--enable-webgl',
     '--ignore-gpu-blocklist',
@@ -91,7 +96,7 @@ export async function launchWebGPUHardwareBrowser(opts = {}) {
   const options = {
     executablePath,
     args: [
-      '--no-sandbox', '--enable-webgpu', '--ignore-gpu-blocklist',
+      LANG, '--no-sandbox', '--enable-webgpu', '--ignore-gpu-blocklist',
       '--disable-gpu-sandbox',
       ...(adapterLuid ? [`--use-adapter-luid=${adapterLuid}`] : []),
       ...extraArgs,

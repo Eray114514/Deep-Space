@@ -1,5 +1,6 @@
 import { SHOTS, TARGETS, decodeView, viewLink } from './flight-shot.js';
 import { VERSION } from './version.js';
+import { onLanguageChange, say, t } from './i18n/index.js';
 
 // A small local film roll. PNGs stay in this browser, view links only carry
 // a camera description. Keep the last six originals even across sessions.
@@ -31,15 +32,19 @@ function button(label, fn) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'pm-action';
-  b.textContent = label;
+  say(b, label);
   b.addEventListener('click',fn);
   return b;
 }
 
 function selector(label, options) {
   const menu = document.createElement('select');
-  menu.setAttribute('aria-label',label);
-  for (const [value,text] of Object.entries(options)) menu.add(new Option(text,value));
+  say(menu, label, 'ariaLabel');
+  for (const value of Object.keys(options)) {
+    const option = new Option('', value);
+    say(option, () => options[value]);
+    menu.add(option);
+  }
   return menu;
 }
 
@@ -48,7 +53,7 @@ export function buildDirector(pm, pane, bar) {
   const notify = msg => pm._showToast(msg);
   const label = text => {
     const h = document.createElement('h3');
-    h.textContent = text;
+    say(h, text);
     pane.append(h);
   };
   const row = (...items) => {
@@ -57,13 +62,13 @@ export function buildDirector(pm, pane, bar) {
     group.append(...items);
     pane.append(group);
   };
-  const mode = selector('摄影机位',SHOTS), target = selector('地标',TARGETS);
-  const arm = button('闪电抓拍',() => {
-    if (!pm.armed && !pm.host.canArm()) return notify('请在游戏中的天气星球附近使用');
+  const mode = selector(() => t('view.camera'),SHOTS), target = selector(() => t('view.landmark'),TARGETS);
+  const arm = button(() => t('view.lightning'),() => {
+    if (!pm.armed && !pm.host.canArm()) return notify(t('view.needWeather'));
     pm.armed = !pm.armed;
     arm.classList.toggle('on',pm.armed);
-    arm.textContent = pm.armed ? '取消抓拍' : '闪电抓拍';
-    if (pm.armed) notify('等待闪电 · 天气时间继续流动');
+    say(arm, pm.armed ? () => t('view.disarm') : () => t('view.lightning'));
+    if (pm.armed) notify(t('view.waiting'));
   });
   const choose = () => {
     pm.shot = { mode: mode.value, target: target.value, phase: 0, tripod: {} };
@@ -71,53 +76,53 @@ export function buildDirector(pm, pane, bar) {
     pm.host.cut?.();
   };
   mode.onchange = target.onchange = e => { choose(); e.target.blur(); };
-  label('机位与地标');
+  label(() => t('view.setup'));
   row(mode,target);
-  row(button('开始跟拍',() => pm.host.track?.()),button('重放运镜',() => { mode.value = 'orbit'; choose(); }));
-  label('自动快门与相册');
-  row(arm,button('无标记快照',() => pm.requestCapture({ clean: true }).catch(e => notify(e.message))));
-  row(button('导出最近四张拼图',() => collage(pm).catch(e => notify(e.message))));
-  label('观景分享');
+  row(button(() => t('view.track'),() => pm.host.track?.()),button(() => t('view.replay'),() => { mode.value = 'orbit'; choose(); }));
+  label(() => t('view.auto'));
+  row(arm,button(() => t('view.cleanShot'),() => pm.requestCapture({ clean: true }).catch(e => notify(e.message))));
+  row(button(() => t('view.collage'),() => collage(pm).catch(e => notify(e.message))));
+  label(() => t('view.share'));
   const code = document.createElement('textarea');
   code.rows = 2;
   code.maxLength = 5000;
-  code.placeholder = '粘贴观景码或链接';
-  code.setAttribute('aria-label','观景码或链接');
+  say(code, () => t('view.paste'), 'placeholder');
+  say(code, () => t('view.codeLabel'), 'ariaLabel');
   code.spellcheck = false;
   const preview = document.createElement('p');
   const check = () => {
     try {
       const s = decodeView(code.value);
       const where = pm.host.validateView(s);
-      preview.textContent = where + ' · ' + SHOTS[s.mode] + ' · ' + s.fov.toFixed(1) + '° · ' +
-        s.hours.toFixed(3) + ' h' + (s.build !== VERSION ? ' · 版本不同' : '') + '。地形加载和天气演化可能让照片略有不同。';
+      preview.textContent = t('view.summary', { where, mode: SHOTS[s.mode], fov: s.fov.toFixed(1), hours: s.hours.toFixed(3), build: s.build !== VERSION ? t('view.otherBuild') : '' });
       return s;
     } catch (e) {
-      preview.textContent = code.value ? e.message : '只分享观景数据，原图保存在本机。';
+      preview.textContent = code.value ? e.message : t('view.localOnly');
       return null;
     }
   };
   code.oninput = check;
+  onLanguageChange(check);
   const copy = async value => {
-    if (!value) return notify('当前地点暂时不能分享');
+    if (!value) return notify(t('view.cannotShare'));
     code.value = value;
     check();
     try {
       await navigator.clipboard.writeText(value);
-      notify('观景链接已复制');
-    } catch { code.focus(); code.select(); notify('请复制已选中的观景链接'); }
+      notify(t('view.copied'));
+    } catch { code.focus(); code.select(); notify(t('view.copyByHand')); }
   };
   function visit(value) {
     code.value = value || '';
     if (!check()) { notify(preview.textContent); return; }
     window.open(viewLink(code.value.trim().split('#view=').at(-1)),'_blank','noopener');
   }
-  row(button('复制地点',() => copy(pm.host.share(false))),button('复制完整构图',() => copy(pm.host.share(true))));
+  row(button(() => t('view.copyPlace'),() => copy(pm.host.share(false))),button(() => t('view.copyShot'),() => copy(pm.host.share(true))));
   pane.append(code,preview);
-  row(button('在新页面回访',() => visit(code.value)));
+  row(button(() => t('view.visit'),() => visit(code.value)));
   check();
-  const back = button('回到机位',() => visit(pm._lightboxEntry?.view));
-  const link = button('分享构图',() => {
+  const back = button(() => t('view.returnShot'),() => visit(pm._lightboxEntry?.view));
+  const link = button(() => t('view.shareShot'),() => {
     const view = pm._lightboxEntry?.view;
     pm._closeLightbox();
     pm.selectTab('director');
@@ -129,7 +134,7 @@ export function buildDirector(pm, pane, bar) {
   return {
     disarm() {
       pm.armed = false;
-      arm.textContent = '闪电抓拍';
+      say(arm, () => t('view.lightning'));
       arm.classList.remove('on');
     },
     reset() {
@@ -148,13 +153,13 @@ export function buildDirector(pm, pane, bar) {
         for (const p of photos) pm._addCaptureEntry({ ...p, url: URL.createObjectURL(p.blob) });
       } catch { /* Private windows still retain the current roll in memory. */ }
     },
-    save(entry) { filmStore(entry).catch(() => notify('本机相册不可写，本次照片仍可下载')); },
+    save(entry) { filmStore(entry).catch(() => notify(t('view.albumFull'))); },
   };
 }
 
 async function collage(pm) {
   const photos = pm.captures.slice(-4);
-  if (photos.length < 4) throw Error('还需要拍摄 ' + (4 - photos.length) + ' 张');
+  if (photos.length < 4) throw Error(t('view.needMore', { n: 4 - photos.length }));
   const c = document.createElement('canvas');
   const w = Math.min(2048, Math.max(...photos.map(p => p.width)));
   const h = Math.min(2048, Math.max(...photos.map(p => p.height)));
@@ -171,7 +176,7 @@ async function collage(pm) {
     bitmap.close();
   }
   const blob = await new Promise(resolve => c.toBlob(resolve));
-  if (!blob) throw Error('设备无法导出此尺寸的拼图');
+  if (!blob) throw Error(t('view.collageFailed'));
   const url = URL.createObjectURL(blob);
   pm._triggerDownload(url,'deep-space-quad.png');
   setTimeout(() => URL.revokeObjectURL(url),10000);

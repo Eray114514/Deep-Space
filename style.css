@@ -1,5 +1,10 @@
 /* ---- type: Barlow (OFL, self-hosted) for Latin + numerals; CJK falls through
    to the system face. Semi Condensed carries HUD readouts. ------------------- */
+/* Text waiting for src/i18n (see the head of index.html). */
+.i18n-pending :is([data-i18n], [data-i18n-nodes], [data-i18n-html]) { visibility: hidden !important; }
+/* The gate already carries an English line for Chinese readers. */
+html:lang(en) #mobile-gate p[lang="en"] { display: none; }
+
 @font-face { font-family: "Barlow"; font-weight: 300; font-display: swap; src: url("assets/fonts/barlow-latin-300-normal.woff2") format("woff2"); }
 @font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("assets/fonts/barlow-latin-400-normal.woff2") format("woff2"); }
 @font-face { font-family: "Barlow"; font-weight: 500; font-display: swap; src: url("assets/fonts/barlow-latin-500-normal.woff2") format("woff2"); }
@@ -283,6 +288,8 @@ body.ui-space #crosshair { display: none !important; }
   .hc, .hc * { animation: none !important; transition: none !important; }
 }
 
+/* Held upright it has no room beside the ring for keys it does not have. */
+@media (max-width: 480px) { .ship-hud-label .ship-hud-key { display: none; } }
 /* A phone: words keep a size that can be read, and say less. */
 @media (max-width: 900px), (max-height: 520px) {
   .ship-hud-label, #ship-hud-altitude { scale: calc(.76 / var(--ship-hud-scale, .76)); }
@@ -886,6 +893,7 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 .hero-port svg { flex: 0 0 48px; height: 48px; }
 .hero-port span { margin-left: auto; font: 500 33px/1 var(--font-hud); letter-spacing: .06em; }
 .hero-port strong { margin-top: 6px; font-size: 23px; letter-spacing: .19em; }
+html:not([lang|=zh]) .hero-port strong { font-size: 20px; letter-spacing: .03em; white-space: nowrap; }
 .hero-port small { margin: 0; font: 600 11px/1 var(--font-hud); letter-spacing: .16em; }
 .hero-dossier.orbital header, .hero-dossier.orbital dl { display: none; }
 .hero-dossier.orbital > strong, .hero-dossier.orbital > small {

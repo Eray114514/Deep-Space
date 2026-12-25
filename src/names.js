@@ -122,3 +122,5 @@ export function systemName(rand) { return `${pick(rand, SYSTEM_NAMES)[0]}星系`
 export function planetName(rand, _sysName, _index) { return `${pick(rand, BODY_NAMES)[0]}星`; }
 export function moonName(rand) { return pick(rand, BODY_NAMES)[0]; }
 export { ROMAN };
+// For src/i18n/names.js, which renders these names in the other languages.
+export { SYSTEM_NAMES, BODY_NAMES, GREEK_ZH };

@@ -3,12 +3,12 @@ import { estimateCourse } from './flight-guidance.js';
 import { HudCaptions } from './hud-captions.js';
 import { keyText } from './key-glyphs.js';
 import { etaText, voyagePhase } from './voyage-nav.js';
+import { onLanguageChange, t } from './i18n/index.js';
+import { localName } from './i18n/names.js';
 
 const LIGHT_SPEED = 299792458;
 
-const GIANT_LAYERS = {
-  haze: '上层薄雾', cloud: '主云层', storm: '下部对流', deep: '致密流体', core: '核心热流',
-};
+const GIANT_LAYERS = ['haze', 'cloud', 'storm', 'deep', 'core'];
 
 function rangeText(metres) {
   return metres < 1000 ? Math.ceil(metres) + ' m'
@@ -19,18 +19,18 @@ function courseLabel(ctl, exitDistance, speed) {
   const c = ctl.course;
   const target = (ctl.targetSpeed / 1000).toFixed(ctl.targetSpeed < 100000 ? 1 : 0);
   const speedText = (speed / 1000).toFixed(speed < 100000 ? 1 : 0);
-  const status = ctl.reentry ? '大气再入' : c.reason || (ctl.fast ? '快速航行' : '高速航行');
-  const first = status + '  ·  ' + speedText + ' / ' + target + ' km/s  ·  制动 ' + rangeText(ctl.stopDistance);
+  const status = ctl.reentry ? t('flight.reentry') : c.reason || (ctl.fast ? t('flight.fast') : t('flight.cruise'));
+  const first = status + '  ·  ' + speedText + ' / ' + target + ' km/s  ·  ' + t('flight.stopping', { range: rangeText(ctl.stopDistance) });
   let event = c.solidName, distance = c.solid;
   if (c.entry > 0 && c.entry < distance) {
-    event = c.giantName + '  ·  云顶';
+    event = localName(c.giantName) + '  ·  ' + t('flight.cloudTops');
     distance = c.entry;
   } else if (exitDistance != null && exitDistance < distance) {
-    event = '预计出云';
+    event = t('flight.clearingClouds');
     distance = exitDistance;
   }
   if (c.ring < distance) {
-    event = '穿越星环';
+    event = t('flight.ringCrossing');
     distance = c.ring;
   }
   if (!Number.isFinite(distance)) return first;
@@ -60,7 +60,7 @@ function exitEstimate(distance, speed, ctl) {
   const seconds = Math.ceil(time);
   const eta = seconds >= 3600 ? (seconds / 3600).toFixed(1) + ' h'
     : seconds > 120 ? Math.ceil(seconds / 60) + ' min' : seconds + ' s';
-  return '  ·  预计出云 ' + km + ' km  /  ' + eta;
+  return '  ·  ' + t('flight.clearingClouds') + ' ' + km + ' km  /  ' + eta;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -102,6 +102,7 @@ export class ShipHUD {
     this.bindInput();
     this.resize();
     document.fonts?.ready.then(() => this.layoutControlLabels());
+    onLanguageChange(() => requestAnimationFrame(() => this.layoutControlLabels()));
     window.shipHUD = Object.freeze({
       getControlLayout: () => ({ ...this.controlLayout }),
       getTelemetry: () => ({
@@ -402,24 +403,24 @@ export class ShipHUD {
   setGiantCourse(air, radial, guide) {
     const row = this.course;
     if (!row) return;
-    row.hidden = !air || !GIANT_LAYERS[air.layer];
+    row.hidden = !air || !GIANT_LAYERS.includes(air.layer);
     if (row.hidden) return;
     const label = row.children[0], arrow = row.children[1], exit = row.children[2];
     // Within half a kilometre the nearest and farthest exits differ by
     // less than one displayed kilometre. Avoid a 180° flip at zero radius.
     const centre = radial.lengthSq() < 500 * 500;
-    const trend = centre ? '中心' : air.radialSpeed < -1 ? '下潜' : air.radialSpeed > 1 ? '上浮' : '';
-    const medium = GIANT_LAYERS[air.layer] + (trend ? '  ·  ' + trend : '');
+    const trend = centre ? t('flight.centre') : air.radialSpeed < -1 ? t('flight.sinking') : air.radialSpeed > 1 ? t('flight.rising') : '';
+    const medium = t('giantLayer.' + air.layer) + (trend ? '  ·  ' + trend : '');
     if (label.textContent !== medium) label.textContent = medium;
     const z = radial.z / Math.max(1, radial.length());
     const show = guide && air.cloudHeight < 0;
     arrow.hidden = !show || centre || Math.abs(z) > .998;
     if (!arrow.hidden) arrow.style.transform = 'rotate(' + Math.atan2(radial.x, radial.y).toFixed(3) + 'rad)';
-    const side = centre ? '任意方向' : z > .998 ? '正后方' : z < -.998 ? '正前方'
-      : z > .02 ? '后方' : '前方';
+    const side = centre ? t('side.any') : z > .998 ? t('side.dueAstern') : z < -.998 ? t('side.dueAhead')
+      : z > .02 ? t('side.astern') : t('side.ahead');
     const depth = -air.cloudHeight;
     const range = depth < 1000 ? Math.ceil(depth) + ' m' : Math.round(depth / 1000) + ' km';
-    const target = show ? '最近出口  ' + side + '  ' + range : '';
+    const target = show ? t('flight.nearestExit', { side, range }) : '';
     if (exit.textContent !== target) exit.textContent = target;
   }
 
@@ -437,34 +438,34 @@ export class ShipHUD {
     this.track.style.display = speed > .5 && !voyage ? 'block' : 'none';
     if (!visible) return;
     if (voyage) {
-      const label = voyagePhase(voyage) + '  ·  ' + voyage.goal.label
-        + (voyage.phase === 'drop' ? '' : '\n' + (voyage.flying ? '剩余 ' : '航程 ') + etaText(voyage.remaining)
-          + (voyage.between ? '' : '  ·  ' + keyText('KeyG') + (voyage.flying ? ' 退出' : ' 取消')));
+      const label = voyagePhase(voyage) + '  ·  ' + localName(voyage.goal.label)
+        + (voyage.phase === 'drop' ? '' : '\n' + t(voyage.flying ? 'drive.remaining' : 'drive.flightTime', { eta: etaText(voyage.remaining) })
+          + (voyage.between ? '' : '  ·  ' + t(voyage.flying ? 'drive.keyExit' : 'drive.keyCancel', { key: keyText('KeyG') })));
       if (this.drive.textContent !== label) this.drive.textContent = label;
       this.drive.classList.remove('is-braking', 'is-warning');
       return;
     }
     const stop = ctl.stopDistance;
     const distance = stop < 1000 ? Math.round(stop) + ' m' : (stop / 1000).toFixed(1) + ' km';
-    const mode = ctl.braking ? '制动' : ctl.cruise
-      ? (ctl.charge < 1 ? '引擎蓄力 ' + Math.floor(100 * ctl.charge) + '%'
-        : ctl.fieldSpeed === 0 && ctl.fieldTime > 1 ? '主引擎接管'
-        : ctl.reentry ? '大气再入' : ctl.approach ? '轨道进近' : '高速航行')
-      : ctl.fieldSpeed > 0 ? '高速退出'
-      : ctl.boostLevel > .01 ? '加力' : ctl.throttleInput < -.01 ? '反推'
-      : ctl.throttleInput > .01 ? '推进' : Math.abs(ctl.strafeInput) > .01 ? '侧推'
-      : Math.abs(ctl.liftInput) > .01 ? '升降' : ctl.atmosphereFactor > .01 ? '滑翔' : '滑行';
+    const mode = ctl.braking ? t('drive.braking') : ctl.cruise
+      ? (ctl.charge < 1 ? t('drive.spooling', { percent: Math.floor(100 * ctl.charge) })
+        : ctl.fieldSpeed === 0 && ctl.fieldTime > 1 ? t('drive.mainEngine')
+        : ctl.reentry ? t('flight.reentry') : ctl.approach ? t('drive.orbitalApproach') : t('flight.cruise'))
+      : ctl.fieldSpeed > 0 ? t('drive.leavingCruise')
+      : ctl.boostLevel > .01 ? t('drive.boost') : ctl.throttleInput < -.01 ? t('drive.reverse')
+      : ctl.throttleInput > .01 ? t('drive.thrust') : Math.abs(ctl.strafeInput) > .01 ? t('drive.strafe')
+      : Math.abs(ctl.liftInput) > .01 ? t('drive.lift') : ctl.atmosphereFactor > .01 ? t('drive.glide') : t('drive.coast');
     // Estimate to the receiving cloud deck along the current chord.
     // A stationary ship has no ETA, even while charging the drive.
     const info = exitDistance !== null && speed > .5 && !(ctl.braking && exitDistance > stop)
       ? exitEstimate(exitDistance, speed, ctl)
       : ctl.atmosphereFactor > .01 || speed < 3 ? ''
-      : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : keyText('KeyX') + ' 制动') + '  ' + distance;
+      : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : t('drive.keyBrake', { key: keyText('KeyX') })) + '  ' + distance;
     const label = ctl.cruise && ctl.course && !hazard
-      ? ctl.charge < 1 ? mode + '  ·  设定 ' + (ctl.setSpeed / 1000).toFixed(1) + ' km/s'
+      ? ctl.charge < 1 ? mode + '  ·  ' + t('drive.setSpeed', { speed: (ctl.setSpeed / 1000).toFixed(1) })
         : courseLabel(ctl, exitDistance, speed)
-      : (hazard ? '航迹受阻  ·  ' : '') + mode
-      + (ctl.cruise && ctl.approach && !ctl.reentry && ctl.atmoHeight ? '  ·  接近大气层' : '') + info;
+      : (hazard ? t('drive.obstructed') + '  ·  ' : '') + mode
+      + (ctl.cruise && ctl.approach && !ctl.reentry && ctl.atmoHeight ? '  ·  ' + t('drive.nearAir') : '') + info;
     if (this.drive.textContent !== label) this.drive.textContent = label;
     this.drive.classList.toggle('is-braking', ctl.braking);
     this.drive.classList.toggle('is-warning', hazard);
@@ -483,7 +484,10 @@ export class ShipHUD {
     const leaving = this.cockpitView && !active;
     this.cockpitView = !!active;
     this.stage?.classList.toggle('on-flight-deck', this.cockpitView);
-    if (this.boostLabel) this.boostLabel.textContent = active ? '环视' : '助推';
+    if (this.boostLabel) {
+      this.boostLabel.dataset.i18n = active ? 'hud.lookAround' : 'hud.boost';
+      this.boostLabel.textContent = t(this.boostLabel.dataset.i18n);
+    }
     if (leaving) this.layoutControlLabels();
   }
 
