@@ -15,7 +15,7 @@ export function job(script, name, args) {
   const quality = args.quality ?? (draft ? 'balanced' : output.quality ?? 'ultra');
   const crf = output.crf ?? (draft ? 19 : 15);
   const warmup = output.warmup ?? (draft ? 44 : 72);
-  const samples = args.samples !== undefined ? Number(args.samples) : draft ? 1 : output.samples ?? 8;
+  const samples = args.samples !== undefined ? Number(args.samples) : draft ? 1 : output.samples ?? 16;
   const shutter = output.shutter ?? 0.5;
   const scale = draft ? Math.min(1, 640 / (output.width ?? 3840)) : 1;
   const width = draft ? Math.min(output.width ?? 3840, 640) : output.width ?? 3840;

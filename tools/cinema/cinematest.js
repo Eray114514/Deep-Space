@@ -49,7 +49,7 @@ for (const [samples, shutter] of [[1, 0.5], [8, 0.5], [5, 1], [16, 0.25]]) {
   steps.forEach(({ at, dt }, k) => approx(at - (k ? steps[k - 1].at : steps.at(-1).at - 1 / 24), dt));
   assert.ok(steps.at(-1).at < shutter / 24 + 1e-9);
 }
-assert.equal(job({ shots: [shot] }, 'plate', {}).samples, 8);
+assert.equal(job({ shots: [shot] }, 'plate', {}).samples, 16);
 assert.equal(job({ shots: [shot] }, 'plate', { draft: true }).samples, 1);
 assert.throws(() => job({ output: { samples: 0 }, shots: [shot] }, 'plate', {}));
 assert.throws(() => job({ output: { shutter: 1.2 }, shots: [shot] }, 'plate', {}));
