@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { inputDevice, onInputDevice, padGlyph } from '../key-glyphs.js';
 import { BUTTON_INDEX as I } from '../pad-bindings.js';
 import { registerPadSurface } from '../pad-state.js';
+import { applyDom, onLanguageChange, say, t } from '../i18n/index.js';
 
 const { clamp, degToRad } = THREE.MathUtils;
 const presets = [
-  ['总览', -50, 25], ['侧面', -90, 0], ['俯视', -90, 90], ['尾部', 180, 0], ['腹部', -90, -90],
+  ['overview', -50, 25], ['side', -90, 0], ['top', -90, 90], ['rear', 180, 0], ['belly', -90, -90],
 ];
 const pad = n => String(n).padStart(2, '0');
 const sound = name => window.dispatchEvent(new CustomEvent('ui-sound', { detail: name }));
@@ -196,12 +197,12 @@ const markup = `
 <header>
   <div class="fleet-id">
     ${icon('M2 19V8L12 3 22 8V19H17V11L12 8.5 7 11V19ZM2 22H22')}
-    飞船档案 <small data-berth>TIANQUE &nbsp; / &nbsp; A01</small>
+    <span data-i18n="fleet.title">飞船档案</span> <small data-berth>TIANQUE &nbsp; / &nbsp; A01</small>
   </div>
-  <button data-close aria-label="关闭飞船档案"><span>退出</span> <kbd class="fleet-kbm">ESC</kbd><span class="fleet-pad" data-glyph="B"></span> ${icon('M5 5L19 19M5 19L19 5')}</button>
+  <button data-close aria-label="关闭飞船档案" data-i18n-aria="fleet.closeAria"><span data-i18n="fleet.exit">退出</span> <kbd class="fleet-kbm">ESC</kbd><span class="fleet-pad" data-glyph="B"></span> ${icon('M5 5L19 19M5 19L19 5')}</button>
 </header>
 <section class="fleet-stage">
-  <canvas tabindex="0" aria-label="飞船三维模型。方向键旋转，加减键缩放，Q 复位"></canvas>
+  <canvas tabindex="0" aria-label="飞船三维模型。方向键旋转，加减键缩放，Q 复位" data-i18n-aria="fleet.canvas"></canvas>
   <div class="fleet-title" aria-live="polite">
     <small data-class></small>
     <h1 id="fleet-name"></h1>
@@ -209,28 +210,28 @@ const markup = `
   </div>
   <div class="fleet-index">
     <span class="fleet-pad" data-glyph="LB"></span>
-    <button data-prev aria-label="上一艘">${icon('M15 4L7 12L15 20')}</button>
+    <button data-prev aria-label="上一艘" data-i18n-aria="fleet.prev">${icon('M15 4L7 12L15 20')}</button>
     <span data-count></span>
-    <button data-next aria-label="下一艘">${icon('M9 4L17 12L9 20')}</button>
+    <button data-next aria-label="下一艘" data-i18n-aria="fleet.next">${icon('M9 4L17 12L9 20')}</button>
     <span class="fleet-pad" data-glyph="RB"></span>
   </div>
-  <dl>${['全长','翼展','高度'].map(label => `<div><dt>${label}</dt><dd></dd></div>`).join('')}</dl>
+  <dl>${['length','span','height'].map(id => `<div><dt data-i18n="fleet.${id}"></dt><dd></dd></div>`).join('')}</dl>
   <div class="fleet-zoom">
     <span class="fleet-pad" data-glyph="LT"></span>
-    <button data-minus aria-label="缩小">${icon('M5 12H19')}</button>
+    <button data-minus aria-label="缩小" data-i18n-aria="fleet.zoomOut">${icon('M5 12H19')}</button>
     <output>100%</output>
-    <button data-plus aria-label="放大">${icon('M5 12H19M12 5V19')}</button>
+    <button data-plus aria-label="放大" data-i18n-aria="fleet.zoomIn">${icon('M5 12H19M12 5V19')}</button>
     <span class="fleet-pad" data-glyph="RT"></span>
   </div>
-  <div data-status role="status">正在载入模型</div>
+  <div data-status role="status" data-i18n="fleet.loading">正在载入模型</div>
 </section>
 <footer>
-  <nav aria-label="查看角度"><span class="fleet-pad" data-glyph="LEFT"></span>${presets.map(([label],i) =>
-    `<button data-view="${i}"><kbd class="fleet-kbm">${i+1}</kbd>${label}</button>`).join('')}<span class="fleet-pad" data-glyph="RIGHT"></span>
+  <nav aria-label="查看角度" data-i18n-aria="fleet.angles"><span class="fleet-pad" data-glyph="LEFT"></span>${presets.map(([label],i) =>
+    `<button data-view="${i}"><kbd class="fleet-kbm">${i+1}</kbd><span data-i18n="fleet.view.${label}"></span></button>`).join('')}<span class="fleet-pad" data-glyph="RIGHT"></span>
   </nav>
-  <span class="fleet-input fleet-kbm">拖动旋转　右键平移　滚轮缩放</span>
+  <span class="fleet-input fleet-kbm" data-i18n="fleet.mouse">拖动旋转　右键平移　滚轮缩放</span>
   <span class="fleet-input fleet-pad" data-pad-input></span>
-  <button data-reset>${icon('M3 11A9 9 0 1 1 6 19M3 4V11H10')}复位 <kbd class="fleet-kbm">Q</kbd><span class="fleet-pad" data-glyph="Y"></span></button>
+  <button data-reset>${icon('M3 11A9 9 0 1 1 6 19M3 4V11H10')}<span data-i18n="fleet.reset">复位</span> <kbd class="fleet-kbm">Q</kbd><span class="fleet-pad" data-glyph="Y"></span></button>
 </footer>`;
 
 export class FleetViewer {
@@ -246,6 +247,8 @@ export class FleetViewer {
     dialog.setAttribute('aria-labelledby', 'fleet-name');
     dialog.innerHTML = markup;
     document.body.append(dialog);
+    applyDom(dialog);
+    onLanguageChange(() => this.legend());
     this.find = selector => dialog.querySelector(selector);
     const canvas = this.canvas = this.find('canvas');
     const on = (selector, action) => this.find(selector).addEventListener('click', action);
@@ -321,7 +324,7 @@ export class FleetViewer {
       el.innerHTML = pad ? padGlyph(el.dataset.glyph) : '';
     }
     this.find('[data-pad-input]').innerHTML = pad
-      ? `<span>${padGlyph(null, { stick: 'L' })}旋转</span><span>${padGlyph(null, { stick: 'R' })}平移</span>`
+      ? `<span>${padGlyph(null, { stick: 'L' })}${t('fleet.rotate')}</span><span>${padGlyph(null, { stick: 'R' })}${t('fleet.pan')}</span>`
       : '';
   }
 
@@ -441,7 +444,7 @@ export class FleetViewer {
       status.hidden = true;
     } catch (error) {
       console.error('Fleet preview unavailable', error);
-      status.textContent = '飞船模型暂时不可用';
+      say(status, () => t('fleet.unavailable'));
     }
   }
 

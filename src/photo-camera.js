@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { t } from './i18n/index.js';
 
 export const PHOTO_RADIUS = Object.freeze({
   walk: 24,
@@ -90,7 +91,7 @@ export function photoFileName({ system = '', body = '' } = {}, date = new Date()
   const stamp = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
   const sys = cleanFilePart(system);
   const bod = cleanFilePart(body);
-  return ['深空', sys, bod, stamp].filter(Boolean).join('-') + '.png';
+  return [t('app.name'), sys, bod, stamp].filter(Boolean).join('-') + '.png';
 }
 
 function buildTangentBasis(up, quaternion, outQuat) {

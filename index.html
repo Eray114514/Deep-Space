@@ -3,15 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>深空 · 连续宇宙</title>
+  <title data-i18n="app.documentTitle">深空 · 连续宇宙</title>
   <link rel="icon" type="image/png" sizes="32x32" href="assets/deep-space-32.png" />
   <link rel="icon" type="image/svg+xml" sizes="any" href="assets/deep-space.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/deep-space-180.png" />
-  <link rel="stylesheet" href="style.css?v=0.76.0" />
-  <link rel="stylesheet" href="src/starmap.css?v=0.76.0" />
-  <link rel="stylesheet" href="src/photo-mode.css?v=0.76.0" />
-  <link rel="stylesheet" href="src/radio.css?v=0.76.0" />
-  <link rel="stylesheet" href="src/station/fleet.css?v=0.76.0" />
+  <link rel="stylesheet" href="style.css?v=0.77.0" />
+  <link rel="stylesheet" href="src/starmap.css?v=0.77.0" />
+  <link rel="stylesheet" href="src/photo-mode.css?v=0.77.0" />
+  <link rel="stylesheet" href="src/radio.css?v=0.77.0" />
+  <link rel="stylesheet" href="src/station/fleet.css?v=0.77.0" />
+  <script>
+    // Keeps other languages from flashing Chinese before src/i18n has loaded.
+    try {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem('deepspace.prefs.v1'))?.game?.language; } catch {}
+      const want = new URLSearchParams(location.search).get('lang')
+        || (saved && saved !== 'auto' ? saved : navigator.languages?.[0] || navigator.language || '');
+      if (!/^zh/i.test(want)) {
+        document.documentElement.classList.add('i18n-pending');
+        setTimeout(() => document.documentElement.classList.remove('i18n-pending'), 8000);
+      }
+    } catch {}
+  </script>
   <script type="importmap">
     {
       "imports": {
@@ -29,12 +42,12 @@
   <section id="mobile-gate" class="hidden" role="dialog" aria-modal="true" aria-labelledby="mobile-gate-title">
     <div class="mobile-gate-panel">
       <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>DEEP SPACE</span></div>
-      <h2 id="mobile-gate-title">请用电脑游玩</h2>
-      <p>深空还没有适配手机和平板：加载时内存不够，网页会自己刷新，运行也很吃性能，界面也没有为小屏幕设计。</p>
+      <h2 data-i18n="mobileGate.title" id="mobile-gate-title">请用电脑游玩</h2>
+      <p data-i18n="mobileGate.body">深空还没有适配手机和平板：加载时内存不够，网页会自己刷新，运行也很吃性能，界面也没有为小屏幕设计。</p>
       <p lang="en">Phones and tablets aren't supported yet. Please open this page on a computer.</p>
-      <button type="button" id="mobile-gate-copy">复制链接</button>
-      <button type="button" id="mobile-gate-try">仍要尝试</button>
-      <a class="repo-link" href="https://github.com/Eray114514/Deep-Space" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>开源于 GitHub ☆</span></a>
+      <button data-i18n="mobileGate.copy" type="button" id="mobile-gate-copy">复制链接</button>
+      <button data-i18n="mobileGate.tryAnyway" type="button" id="mobile-gate-try">仍要尝试</button>
+      <a class="repo-link" href="https://github.com/Eray114514/Deep-Space" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span data-i18n="common.openSource">开源于 GitHub ☆</span></a>
     </div>
   </section>
   <script>
@@ -53,8 +66,10 @@
       copy.onclick = async () => {
         try {
           await navigator.clipboard.writeText(location.origin + location.pathname);
-          copy.textContent = '已复制，到电脑上打开';
+          copy.dataset.i18n = 'mobileGate.copied';
+          copy.textContent = window.deepSpaceText?.('mobileGate.copied') ?? '已复制，到电脑上打开';
         } catch {
+          delete copy.dataset.i18n;
           copy.textContent = location.host;
         }
       };
@@ -66,7 +81,7 @@
     <span>HC</span><i>//</i><b>VII</b><small id="sys-name">DEEP SPACE</small>
   </div>
 
-  <div id="ship-hud-stage" aria-label="HALCYON VII 飞船抬头显示器">
+  <div data-i18n-aria="hud.stageLabel" id="ship-hud-stage" aria-label="HALCYON VII 飞船抬头显示器">
     <div id="flight-drive" hidden></div>
     <div id="giant-course" hidden>
       <span></span><i aria-hidden="true"></i><b></b>
@@ -77,25 +92,25 @@
     </svg>
     <svg id="ship-hud-svg" width="1600" height="1000" viewBox="0 0 1600 1000" aria-hidden="true"></svg>
 
-    <div class="ship-hud-label" id="ship-hud-gun"><span>脉冲炮</span><span class="ship-hud-key" id="ship-hud-key-lmb">LMB</span></div>
-    <div class="ship-hud-label" id="ship-hud-boost"><span class="ship-hud-key" id="ship-hud-key-rmb">RMB</span><span>助推</span></div>
-    <div class="ship-hud-label" id="ship-hud-speed"><span class="ship-hud-readout"><span id="speed-value">0</span><span>速度</span></span><span class="ship-hud-key" id="ship-hud-key-ws">W/S</span></div>
-    <div class="ship-hud-label" id="ship-hud-pulse"><span class="ship-hud-key" id="ship-hud-key-space">Space</span><span id="pulse-fuel">140</span><span id="ship-hud-pulse-label">脉冲</span></div>
+    <div class="ship-hud-label" id="ship-hud-gun"><span data-i18n="hud.gun">脉冲炮</span><span class="ship-hud-key" id="ship-hud-key-lmb">LMB</span></div>
+    <div class="ship-hud-label" id="ship-hud-boost"><span class="ship-hud-key" id="ship-hud-key-rmb">RMB</span><span data-i18n="hud.boost">助推</span></div>
+    <div class="ship-hud-label" id="ship-hud-speed"><span class="ship-hud-readout"><span id="speed-value">0</span><span data-i18n="hud.speed">速度</span></span><span class="ship-hud-key" id="ship-hud-key-ws">W/S</span></div>
+    <div class="ship-hud-label" id="ship-hud-pulse"><span class="ship-hud-key" id="ship-hud-key-space">Space</span><span id="pulse-fuel">140</span><span data-i18n="hud.pulse" id="ship-hud-pulse-label">脉冲</span></div>
 
-    <div id="ship-hud-altitude"><span id="altitude-reference">地表高度</span><strong id="altitude-value">—</strong><small id="altitude-unit"></small></div>
+    <div id="ship-hud-altitude"><span data-i18n="hud.altitudeSurface" id="altitude-reference">地表高度</span><strong id="altitude-value">—</strong><small id="altitude-unit"></small></div>
   </div>
   <div id="hud-captions"></div>
 
-  <button id="star-map-btn" aria-label="打开银河星图"><span>银河星图</span><kbd>M</kbd></button>
-  <button id="touch-brake" hidden>制动</button>
-  <button id="touch-voyage" hidden>出发</button>
-  <button id="touch-flight-menu" aria-label="航行菜单">Ⅱ</button>
+  <button data-i18n-aria="hud.openStarMap" id="star-map-btn" aria-label="打开银河星图"><span data-i18n="menu.starMap">银河星图</span><kbd>M</kbd></button>
+  <button data-i18n="touch.brake" id="touch-brake" hidden>制动</button>
+  <button data-i18n="touch.depart" id="touch-voyage" hidden>出发</button>
+  <button data-i18n-aria="touch.flightMenu" id="touch-flight-menu" aria-label="航行菜单">Ⅱ</button>
 
   <div id="destination-marker" class="hidden" aria-hidden="true">
-    <i></i><span id="destination-marker-name">目的地</span><small id="destination-marker-distance">—</small>
+    <i></i><span data-i18n="hud.destination" id="destination-marker-name">目的地</span><small id="destination-marker-distance">—</small>
   </div>
 
-  <section id="fold-nav" hidden aria-label="弦界导航">
+  <section data-i18n-aria="fold.label" id="fold-nav" hidden aria-label="弦界导航">
     <div class="fold-instrument">
       <svg class="fold-traces" viewBox="0 0 420 62" fill="none" aria-hidden="true">
         <g class="fold-datum" stroke="currentColor">
@@ -111,16 +126,16 @@
         <span id="fold-state"></span><strong id="fold-target"></strong><small id="fold-system"></small>
       </div>
     </div>
-    <button id="fold-abort" type="button"><kbd>X</kbd> 中止航道</button>
+    <button data-i18n="fold.abort" id="fold-abort" type="button"><kbd>X</kbd> 中止航道</button>
   </section>
 
-  <section id="route-choice" class="hidden" role="dialog" aria-modal="true" aria-label="选择星际移动方式">
+  <section data-i18n-aria="route.label" id="route-choice" class="hidden" role="dialog" aria-modal="true" aria-label="选择星际移动方式">
     <header class="route-choice-header">
       <div class="route-choice-titleblock">
-        <span class="route-choice-eyebrow"><i class="brand-stripe" aria-hidden="true"></i>HALCYON VII · 航线协议</span>
+        <span class="route-choice-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span data-i18n="route.protocol">HALCYON VII · 航线协议</span></span>
         <strong id="route-choice-name">—</strong>
       </div>
-      <button id="route-cancel-btn" type="button" aria-label="取消当前航线">×</button>
+      <button data-i18n-aria="route.cancelLabel" id="route-cancel-btn" type="button" aria-label="取消当前航线">×</button>
     </header>
     <div class="route-choice-actions">
       <button id="route-warp-btn" class="route-card is-selected" type="button">
@@ -138,8 +153,8 @@
           <path d="M68 23v8 M90 11v6 M114 11v6" stroke="currentColor" stroke-opacity=".45" stroke-width="1.1"/>
         </svg>
         <div class="route-card-body">
-          <div class="route-card-heading"><b>恒星跃迁</b><small>自动航行</small></div>
-          <em>折叠星际航程，自动驾驶直达星系安全入口</em>
+          <div class="route-card-heading"><b data-i18n="route.warpName">恒星跃迁</b><small data-i18n="route.warpMode">自动航行</small></div>
+          <em data-i18n="route.warpText">折叠星际航程，自动驾驶直达星系安全入口</em>
         </div>
       </button>
       <button id="route-rift-btn" class="route-card" type="button">
@@ -156,27 +171,27 @@
           <line x1="112" y1="27" x2="166" y2="27" stroke="currentColor" stroke-opacity=".45" stroke-width="1.4" stroke-dasharray="4 3"/>
         </svg>
         <div class="route-card-body">
-          <div class="route-card-heading"><b>弦界航道</b><small>手动穿越</small></div>
-          <em>展开前方空间裂口，由你亲自驾船驶过边界</em>
+          <div class="route-card-heading"><b data-i18n="route.riftName">弦界航道</b><small data-i18n="route.riftMode">手动穿越</small></div>
+          <em data-i18n="route.riftText">展开前方空间裂口，由你亲自驾船驶过边界</em>
         </div>
       </button>
     </div>
     <footer class="route-choice-footer">
-      <span>航线坐标已锁定 · 选择跃迁方式</span>
-      <span><kbd>1</kbd><kbd>2</kbd> / <kbd>←</kbd><kbd>→</kbd> 选择 <kbd>ENTER</kbd> 确认 <kbd>ESC</kbd> 取消</span>
+      <span data-i18n="route.locked">航线坐标已锁定 · 选择跃迁方式</span>
+      <span data-i18n-nodes="route.slash menu.select menu.confirm menu.cancel"><kbd>1</kbd><kbd>2</kbd> / <kbd>←</kbd><kbd>→</kbd> 选择 <kbd>ENTER</kbd> 确认 <kbd>ESC</kbd> 取消</span>
     </footer>
   </section>
 
-  <section id="walk-hud" aria-label="地表探索状态">
-    <space-exploration-dial id="walk-dial" aria-label="地表探索仪表盘"></space-exploration-dial>
+  <section data-i18n-aria="walk.statusLabel" id="walk-hud" aria-label="地表探索状态">
+    <space-exploration-dial data-i18n-aria="walk.dialLabel" id="walk-dial" aria-label="地表探索仪表盘"></space-exploration-dial>
   </section>
-  <aside id="surface-weapon" data-active-slot="01" aria-label="地表武器">
+  <aside data-i18n-aria="walk.weaponLabel" id="surface-weapon" data-active-slot="01" aria-label="地表武器">
     <div class="surface-weapon-label" data-weapon-name>PAC-9 LONGSHORE</div>
     <div class="surface-weapon-ammo" data-weapon-ammo data-state="READY" aria-live="polite">30 / 30</div>
     <div class="surface-weapon-slots"><span class="active" data-weapon-slot="0">1 PAC-9</span></div>
   </aside>
 
-  <div id="dispatch-marker" hidden>飞船档案</div>
+  <div data-i18n="hud.shipRecords" id="dispatch-marker" hidden>飞船档案</div>
   <div id="berth-marker" hidden></div>
   <div id="bottom">
     <button id="land-btn" class="hidden">LAND — walk the surface</button>
@@ -187,11 +202,11 @@
 
   <div id="crosshair" class="hidden"></div>
   <div id="stats"></div>
-  <output id="dev-fps" aria-label="当前帧率"></output>
+  <output data-i18n-aria="hud.fpsLabel" id="dev-fps" aria-label="当前帧率"></output>
   <div id="version"></div>
   <div id="performance-notice" class="hidden" role="status" aria-live="polite"></div>
   <section id="arrival-title" class="hidden" aria-live="polite">
-    <span id="arrival-kicker">抵达</span>
+    <span data-i18n="arrival.kicker" id="arrival-kicker">抵达</span>
     <strong id="arrival-name">—</strong>
     <small id="arrival-system">—</small>
   </section>
@@ -200,11 +215,11 @@
     <div id="joystick">
       <div id="joystick-knob"></div>
     </div>
-    <button id="btn-jump" class="touch-action-btn" type="button" aria-label="跳跃">
-      <span>跳跃</span>
+    <button data-i18n-aria="touch.jump" id="btn-jump" class="touch-action-btn" type="button" aria-label="跳跃">
+      <span data-i18n="touch.jump">跳跃</span>
     </button>
-    <button id="btn-takeoff" class="touch-action-btn" type="button" aria-label="登上飞船">
-      <span>登舰</span>
+    <button data-i18n-aria="touch.boardLabel" id="btn-takeoff" class="touch-action-btn" type="button" aria-label="登上飞船">
+      <span data-i18n="touch.board">登舰</span>
     </button>
   </div>
 
@@ -216,23 +231,23 @@
       <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>ASTERION FRONTIER</span></div>
       <div class="title-card-mark">DEEP SPACE</div>
       <div class="title-card-bar loading-ring"><i></i></div>
-      <div class="title-card-status"><span id="loading-text">加载中</span><b id="loading-percent">0%</b></div>
+      <div class="title-card-status"><span data-i18n="loading.label" id="loading-text">加载中</span><b id="loading-percent">0%</b></div>
     </div>
   </div>
 
-  <section id="hero-splash" class="hidden" role="button" tabindex="0" aria-label="点击进入深空">
+  <section data-i18n-aria="title.enterLabel" id="hero-splash" class="hidden" role="button" tabindex="0" aria-label="点击进入深空">
     <div class="title-card">
       <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>ASTERION FRONTIER</span></div>
       <h1 class="title-card-mark">DEEP SPACE</h1>
       <div class="title-card-bar is-full"><i></i></div>
-      <div class="title-card-status"><span class="title-card-cta">点击进入</span><b>深空 · 连续宇宙</b></div>
+      <div class="title-card-status"><span data-i18n="title.clickToEnter" class="title-card-cta">点击进入</span><b data-i18n="app.tagline">深空 · 连续宇宙</b></div>
     </div>
   </section>
 
   <canvas id="arrival-cut" width="1" height="1" aria-hidden="true"></canvas>
-  <section id="hero-overlay" class="hidden" aria-label="启动深空">
+  <section data-i18n-aria="title.menuScreenLabel" id="hero-overlay" class="hidden" aria-label="启动深空">
     <div class="hero-topline" aria-hidden="true">
-      <span>HALCYON VII · 飞行计算机</span><span>远征序列 <b>01</b></span>
+      <span data-i18n="title.flightComputer">HALCYON VII · 飞行计算机</span><span data-i18n="title.expedition">远征序列 <b>01</b></span>
     </div>
     <!-- The splash title card travels here and the menu unfolds under its bar:
          one object from boot to main menu. -->
@@ -241,30 +256,30 @@
         <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>ASTERION FRONTIER</span></div>
         <h1 class="title-card-mark">DEEP SPACE</h1>
         <div class="title-card-bar is-full"><i></i></div>
-        <nav class="hero-menu menu-list" aria-label="主菜单">
+        <nav data-i18n-aria="menu.main" class="hero-menu menu-list" aria-label="主菜单">
           <button id="hero-start-btn" class="hero-menu-item menu-item">
-            <span class="menu-item-label">开始游戏</span><kbd>ENTER</kbd>
+            <span data-i18n="menu.newGame" class="menu-item-label">开始游戏</span><kbd>ENTER</kbd>
           </button>
           <button id="hero-continue-btn" class="hero-menu-item menu-item hidden" type="button" disabled aria-disabled="true">
-            <span class="menu-item-label">继续航行</span><small>暂无存档</small>
+            <span data-i18n="menu.continue" class="menu-item-label">继续航行</span><small data-i18n="menu.noSave">暂无存档</small>
           </button>
           <button id="hero-settings-btn" class="hero-menu-item menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false">
-            <span class="menu-item-label">设置</span>
+            <span data-i18n="menu.settings" class="menu-item-label">设置</span>
           </button>
         </nav>
-        <div class="hero-card-foot"><span>深空 · 连续宇宙</span><span><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>ENTER</kbd> 确认</span></div>
+        <div class="hero-card-foot"><span data-i18n="app.tagline">深空 · 连续宇宙</span><span data-i18n-nodes="menu.select menu.confirm"><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>ENTER</kbd> 确认</span></div>
         <button id="hero-perf-hint" class="hero-perf-hint hidden" type="button" aria-haspopup="dialog" aria-controls="perf-tutorial">
           <i class="hero-perf-hint-glyph" aria-hidden="true"></i>
           <span class="hero-perf-hint-copy">
-            <span class="hero-perf-hint-title">检测到核显 / 低性能设备</span>
-            <span class="hero-perf-hint-sub">画面可能偏卡 · 点击查看启用独显教程</span>
+            <span data-i18n="perf.detected" class="hero-perf-hint-title">检测到核显 / 低性能设备</span>
+            <span data-i18n="perf.hintSlow" class="hero-perf-hint-sub">画面可能偏卡 · 点击查看启用独显教程</span>
           </span>
           <kbd>→</kbd>
         </button>
       </div>
     </div>
     <!-- Dossier of the world the backdrop is showing (filled from the star map). -->
-    <aside id="hero-dossier" class="hero-dossier" aria-label="母星档案">
+    <aside data-i18n-aria="dossier.title" id="hero-dossier" class="hero-dossier" aria-label="母星档案">
       <div class="hero-port" hidden>
         <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true">
           <g transform="rotate(-32 32 32)">
@@ -275,32 +290,32 @@
             <path d="M4 34h56M32 34l14 7m-28 0 14-7"/>
           </g>
         </svg>
-        <div><small>TIANQUE　 /　 ORBITAL</small><strong>天阙港</strong></div>
+        <div><small>TIANQUE　 /　 ORBITAL</small><strong data-i18n="names.tianque">天阙港</strong></div>
         <span>A01</span>
       </div>
-      <header><span>母星档案</span><b id="hero-dossier-catalog">—</b></header>
+      <header><span data-i18n="dossier.title">母星档案</span><b id="hero-dossier-catalog">—</b></header>
       <strong id="hero-dossier-name">—</strong>
       <small id="hero-dossier-system">—</small>
       <dl>
-        <div><dt>类型</dt><dd id="hero-dossier-type">—</dd></div>
-        <div><dt>重力</dt><dd id="hero-dossier-gravity">—</dd></div>
-        <div><dt>温度</dt><dd id="hero-dossier-temperature">—</dd></div>
-        <div><dt>大气</dt><dd id="hero-dossier-atmosphere">—</dd></div>
-        <div><dt>卫星</dt><dd id="hero-dossier-moons">—</dd></div>
+        <div><dt data-i18n="dossier.type">类型</dt><dd id="hero-dossier-type">—</dd></div>
+        <div><dt data-i18n="dossier.gravity">重力</dt><dd id="hero-dossier-gravity">—</dd></div>
+        <div><dt data-i18n="dossier.temperature">温度</dt><dd id="hero-dossier-temperature">—</dd></div>
+        <div><dt data-i18n="dossier.atmosphere">大气</dt><dd id="hero-dossier-atmosphere">—</dd></div>
+        <div><dt data-i18n="dossier.moons">卫星</dt><dd id="hero-dossier-moons">—</dd></div>
       </dl>
     </aside>
     <div class="hero-bottomline">
-      <span aria-hidden="true">宇宙 <b id="hero-seed">DEEP SPACE</b></span>
-      <span aria-hidden="true">版本 <b id="hero-build">—</b></span>
-      <span aria-hidden="true">建议佩戴耳机</span>
-      <a class="repo-link hero-repo" href="https://github.com/Eray114514/Deep-Space" target="_blank" rel="noopener noreferrer" data-pad-skip><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>开源于 GitHub ☆</span></a>
+      <span data-i18n="title.universe" aria-hidden="true">宇宙 <b id="hero-seed">DEEP SPACE</b></span>
+      <span data-i18n="title.version" aria-hidden="true">版本 <b id="hero-build">—</b></span>
+      <span data-i18n="title.headphones" aria-hidden="true">建议佩戴耳机</span>
+      <a class="repo-link hero-repo" href="https://github.com/Eray114514/Deep-Space" target="_blank" rel="noopener noreferrer" data-pad-skip><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span data-i18n="common.openSource">开源于 GitHub ☆</span></a>
     </div>
   </section>
 
   <section id="graphics-settings-panel" class="graphics-settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="graphics-settings-title">
     <div class="gfx-shell">
       <header class="gfx-header">
-        <div><small>DEEP SPACE &nbsp; / &nbsp; SETTINGS</small><h2 id="graphics-settings-title">设置</h2></div>
+        <div><small>DEEP SPACE &nbsp; / &nbsp; SETTINGS</small><h2 data-i18n="menu.settings" id="graphics-settings-title">设置</h2></div>
         <div class="gfx-device">
           <strong id="graphics-gpu"></strong>
           <small id="graphics-backend"></small>
@@ -308,46 +323,46 @@
       </header>
       <div id="graphics-gpu-alert" class="graphics-gpu-alert hidden">
         <div class="graphics-gpu-alert-copy">
-          <b>检测到核显 / 低性能设备</b>
-          <small id="graphics-gpu-alert-sub">浏览器默认可能未调度独显，按教程设为高性能可显著提升帧率。</small>
+          <b data-i18n="perf.detected">检测到核显 / 低性能设备</b>
+          <small data-i18n="perf.alertDefault" id="graphics-gpu-alert-sub">浏览器默认可能未调度独显，按教程设为高性能可显著提升帧率。</small>
         </div>
-        <button id="graphics-perf-tutorial-btn" type="button" aria-haspopup="dialog" aria-controls="perf-tutorial">启用独显教程</button>
+        <button data-i18n="perf.openGuide" id="graphics-perf-tutorial-btn" type="button" aria-haspopup="dialog" aria-controls="perf-tutorial">启用独显教程</button>
       </div>
-      <nav class="gfx-tabs" aria-label="设置分类">
+      <nav data-i18n-aria="settings.tabs" class="gfx-tabs" aria-label="设置分类">
         <kbd>Q</kbd>
-        <button type="button" data-tab="game"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-4 4 9 2-5h6"/><circle cx="12" cy="12" r="10"/></svg>游戏</button>
-        <button type="button" data-tab="display"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 17v4M7 21h10"/></svg>画质与性能</button>
-        <button type="button" data-tab="world"><svg viewBox="0 0 24 24"><path d="M1 19 10 5l9 14ZM15 12l3-4 5 11h-4M6 11l4 2 3-3"/></svg>地形与环境</button>
-        <button type="button" data-tab="flora"><svg viewBox="0 0 24 24"><path d="M12 2 6 10h3l-5 7h16l-5-7h3ZM12 17v5"/></svg>植被细节</button>
-        <button type="button" data-tab="light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.5 2.5m11 11L20 20M4 20l2.5-2.5m11-11L20 4"/></svg>光照与阴影</button>
-        <button type="button" data-tab="audio"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13"/></svg>音频</button>
-        <button type="button" data-tab="controls"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="1"/><path d="M6 10h1m3 0h1m3 0h1m3 0h1M7 14h10"/></svg>操控</button>
+        <button type="button" data-tab="game" data-i18n="settings.tab.game"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-4 4 9 2-5h6"/><circle cx="12" cy="12" r="10"/></svg>游戏</button>
+        <button type="button" data-tab="display" data-i18n="settings.tab.display"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 17v4M7 21h10"/></svg>画质与性能</button>
+        <button type="button" data-tab="world" data-i18n="settings.tab.world"><svg viewBox="0 0 24 24"><path d="M1 19 10 5l9 14ZM15 12l3-4 5 11h-4M6 11l4 2 3-3"/></svg>地形与环境</button>
+        <button type="button" data-tab="flora" data-i18n="settings.tab.flora"><svg viewBox="0 0 24 24"><path d="M12 2 6 10h3l-5 7h16l-5-7h3ZM12 17v5"/></svg>植被细节</button>
+        <button type="button" data-tab="light" data-i18n="settings.tab.light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.5 2.5m11 11L20 20M4 20l2.5-2.5m11-11L20 4"/></svg>光照与阴影</button>
+        <button type="button" data-tab="audio" data-i18n="settings.tab.audio"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13"/></svg>音频</button>
+        <button type="button" data-tab="controls" data-i18n="settings.tab.controls"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="1"/><path d="M6 10h1m3 0h1m3 0h1m3 0h1M7 14h10"/></svg>操控</button>
         <kbd>E</kbd>
         <span class="gfx-summary"></span>
       </nav>
       <div class="gfx-body">
         <div class="gfx-list"></div>
-        <aside class="gfx-guide" aria-label="选项说明">
+        <aside data-i18n-aria="settings.guideLabel" class="gfx-guide" aria-label="选项说明">
           <figure>
             <img alt=""><figcaption></figcaption>
-            <button type="button" class="gfx-compare-open" aria-haspopup="dialog"><kbd>V</kbd>对比预设</button>
+            <button data-i18n="settings.comparePresets" type="button" class="gfx-compare-open" aria-haspopup="dialog"><kbd>V</kbd>对比预设</button>
           </figure>
           <div class="gfx-info">
             <h3></h3>
             <p id="gfx-description"></p>
-            <div class="gfx-impact"><span>性能影响</span><i></i><strong></strong></div>
+            <div class="gfx-impact"><span data-i18n="settings.impact">性能影响</span><i></i><strong></strong></div>
             <small class="gfx-tip"></small>
           </div>
         </aside>
       </div>
-      <dialog class="gfx-compare" aria-label="画质预设对比">
-        <header><h3>预设对比</h3><span>WebGPU　/　原生抗锯齿　/　固定机位</span>
-          <button type="button" class="gfx-compare-close"><kbd>Esc</kbd>返回</button>
+      <dialog data-i18n-aria="compare.label" class="gfx-compare" aria-label="画质预设对比">
+        <header><h3 data-i18n="compare.title">预设对比</h3><span data-i18n="compare.conditions">WebGPU　/　原生抗锯齿　/　固定机位</span>
+          <button data-i18n="menu.back" type="button" class="gfx-compare-close"><kbd>Esc</kbd>返回</button>
         </header>
         <div class="gfx-split">
-          <img alt="右侧预设"><img alt="左侧预设">
+          <img data-i18n-alt="compare.right" alt="右侧预设"><img data-i18n-alt="compare.left" alt="左侧预设">
           <i aria-hidden="true"></i>
-          <input type="range" min="0" max="100" value="50" aria-label="左右预设分界位置">
+          <input data-i18n-aria="compare.divider" type="range" min="0" max="100" value="50" aria-label="左右预设分界位置">
           <span role="status"></span>
         </div>
         <div class="gfx-compare-controls">
@@ -355,19 +370,19 @@
           <button type="button" data-scene><kbd>Q</kbd><strong></strong><kbd>E</kbd></button>
           <button type="button" data-side="right"></button>
         </div>
-        <p>拖动分界线或按 ← → 对照整套预设　·　点击两侧档位可切换，不影响当前设置</p>
+        <p data-i18n="compare.help">拖动分界线或按 ← → 对照整套预设　·　点击两侧档位可切换，不影响当前设置</p>
       </dialog>
       <footer>
-        <button id="graphics-settings-close" type="button"><kbd>Esc</kbd>返回</button>
-        <button id="graphics-settings-default" type="button"><kbd>R</kbd><span>恢复默认</span></button>
+        <button data-i18n="menu.back" id="graphics-settings-close" type="button"><kbd>Esc</kbd>返回</button>
+        <button id="graphics-settings-default" type="button"><kbd>R</kbd><span data-i18n="settings.restoreDefault">恢复默认</span></button>
         <span id="graphics-settings-note" role="status"></span>
-        <button id="graphics-settings-apply" type="button"><kbd>F</kbd><span>应用</span></button>
+        <button id="graphics-settings-apply" type="button"><kbd>F</kbd><span data-i18n="settings.apply">应用</span></button>
       </footer>
     </div>
   </section>
 
   <div id="graphics-restart-mask" class="graphics-restart-mask hidden" role="status" aria-live="assertive">
-    <i></i><strong>正在重建图形管线</strong><span>设置已保存 · 即将重新启动</span>
+    <i></i><strong data-i18n="settings.rebuilding">正在重建图形管线</strong><span data-i18n="settings.restartingSoon">设置已保存 · 即将重新启动</span>
   </div>
 
   <div id="vignette"></div>
@@ -377,29 +392,29 @@
       <header class="pause-header">
         <div class="pause-titleblock">
           <span class="pause-eyebrow"><i class="brand-stripe" aria-hidden="true"></i>HALCYON VII</span>
-          <h2 id="pause-title">航行暂停</h2>
+          <h2 data-i18n="pause.flight.title" id="pause-title">航行暂停</h2>
         </div>
-        <div class="pause-state"><i></i><span id="pause-state-label">姿态保持</span><b id="pause-state-code">HOLD</b></div>
+        <div class="pause-state"><i></i><span data-i18n="pause.flight.state" id="pause-state-label">姿态保持</span><b id="pause-state-code">HOLD</b></div>
       </header>
       <div class="pause-actions menu-list">
-        <section class="pause-primary" aria-label="继续航行">
-          <button id="resume-btn" class="pause-resume menu-item"><span class="menu-item-label">继续航行</span><kbd>ESC</kbd></button>
-          <button id="pause-hover-btn" class="menu-item hidden" disabled><span class="menu-item-label">在此悬停跳伞</span><kbd>SHIFT + L</kbd></button>
-          <button id="pause-map-btn" class="menu-item"><span class="menu-item-label">银河星图</span><kbd>M</kbd></button>
-          <button id="pause-radio-btn" class="menu-item" type="button"><span class="menu-item-label">舰载电台</span><kbd>N</kbd></button>
-          <button id="pause-photo-btn" class="menu-item" type="button"><span class="menu-item-label">拍照模式</span><kbd>P</kbd></button>
-          <button id="pause-settings-btn" class="menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false"><span class="menu-item-label">设置</span></button>
-          <button id="pause-menu-btn" class="menu-item pause-quit" type="button"><span class="menu-item-label">返回主菜单</span><small></small></button>
+        <section data-i18n-aria="pause.flight.resume" class="pause-primary" aria-label="继续航行">
+          <button id="resume-btn" class="pause-resume menu-item"><span data-i18n="pause.flight.resume" class="menu-item-label">继续航行</span><kbd>ESC</kbd></button>
+          <button id="pause-hover-btn" class="menu-item hidden" disabled><span data-i18n="pause.hoverDrop" class="menu-item-label">在此悬停跳伞</span><kbd>SHIFT + L</kbd></button>
+          <button id="pause-map-btn" class="menu-item"><span data-i18n="menu.starMap" class="menu-item-label">银河星图</span><kbd>M</kbd></button>
+          <button id="pause-radio-btn" class="menu-item" type="button"><span data-i18n="menu.radio" class="menu-item-label">舰载电台</span><kbd>N</kbd></button>
+          <button id="pause-photo-btn" class="menu-item" type="button"><span data-i18n="menu.photo" class="menu-item-label">拍照模式</span><kbd>P</kbd></button>
+          <button id="pause-settings-btn" class="menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false"><span data-i18n="menu.settings" class="menu-item-label">设置</span></button>
+          <button id="pause-menu-btn" class="menu-item pause-quit" type="button"><span class="menu-item-label" data-i18n="menu.quit">返回主菜单</span><small></small></button>
         </section>
-        <section class="pause-time" aria-label="星历快进">
-          <header><span>星历快进</span><small>恢复控制后实时推进</small></header>
-          <button id="wait-sunrise-btn" class="menu-item"><i class="event-glyph sunrise"></i><span class="menu-item-label">下一次日出</span><small>地平事件</small></button>
-          <button id="wait-sunset-btn" class="menu-item"><i class="event-glyph sunset"></i><span class="menu-item-label">下一次日落</span><small>地平事件</small></button>
-          <button id="wait-eclipse-btn" class="menu-item"><i class="event-glyph eclipse"></i><span class="menu-item-label">下一次食象</span><small>轨道事件</small></button>
+        <section data-i18n-aria="warp.title" class="pause-time" aria-label="星历快进">
+          <header><span data-i18n="warp.title">星历快进</span><small data-i18n="warp.note">恢复控制后实时推进</small></header>
+          <button id="wait-sunrise-btn" class="menu-item"><i class="event-glyph sunrise"></i><span class="menu-item-label" data-i18n="warp.sunrise">下一次日出</span><small data-i18n="warp.horizonEvent">地平事件</small></button>
+          <button id="wait-sunset-btn" class="menu-item"><i class="event-glyph sunset"></i><span class="menu-item-label" data-i18n="warp.sunset">下一次日落</span><small data-i18n="warp.horizonEvent">地平事件</small></button>
+          <button id="wait-eclipse-btn" class="menu-item"><i class="event-glyph eclipse"></i><span class="menu-item-label" data-i18n="warp.eclipse">下一次食象</span><small data-i18n="warp.orbitEvent">轨道事件</small></button>
         </section>
       </div>
-      <footer><span id="pause-status" role="status" aria-live="polite"></span><span><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>ENTER</kbd> 确认</span></footer>
-      <a class="repo-link pause-repo" href="https://github.com/Eray114514/Deep-Space" target="_blank" rel="noopener noreferrer" data-pad-skip><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>开源项目 · 喜欢就到 GitHub 点个 Star</span></a>
+      <footer><span id="pause-status" role="status" aria-live="polite"></span><span data-i18n-nodes="menu.select menu.confirm"><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>ENTER</kbd> 确认</span></footer>
+      <a class="repo-link pause-repo" href="https://github.com/Eray114514/Deep-Space" target="_blank" rel="noopener noreferrer" data-pad-skip><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span data-i18n="pause.star">开源项目 · 喜欢就到 GitHub 点个 Star</span></a>
     </div>
   </div>
   <div id="cine-bars" aria-hidden="true"></div>
@@ -410,9 +425,9 @@
     <i class="location-rule" aria-hidden="true"></i>
     <small></small>
   </section>
-  <div id="save-indicator" class="hidden" role="status" aria-live="polite"><i aria-hidden="true"></i><span>已存档</span></div>
+  <div id="save-indicator" class="hidden" role="status" aria-live="polite"><i aria-hidden="true"></i><span data-i18n="hud.saved">已存档</span></div>
   <div id="time-warp-indicator" class="hidden" role="status" aria-live="polite">
-    <span>星历快进</span><strong id="time-warp-label">下一次日落</strong><i><b id="time-warp-progress"></b></i><small id="time-warp-rate">×60</small>
+    <span data-i18n="warp.title">星历快进</span><strong id="time-warp-label" data-i18n="warp.sunset">下一次日落</strong><i><b id="time-warp-progress"></b></i><small id="time-warp-rate">×60</small>
   </div>
   <div id="err" class="hidden"></div>
 
@@ -421,14 +436,14 @@
       <header class="webgl-error-header">
         <div class="webgl-error-titleblock">
           <span class="webgl-error-eyebrow">AF/S9 · GRAPHICS RECOVERY</span>
-          <h2 id="webgl-error-title">无法创建 WebGL 2 图形上下文</h2>
+          <h2 data-i18n="gl.titleCreate" id="webgl-error-title">无法创建 WebGL 2 图形上下文</h2>
         </div>
       </header>
       <p id="webgl-error-summary" class="webgl-error-summary"></p>
       <ol id="webgl-error-steps" class="webgl-error-steps"></ol>
       <div class="webgl-error-actions">
-        <button id="webgl-retry-btn" class="webgl-error-btn is-primary" type="button">重新加载</button>
-        <button id="webgl-safe-btn" class="webgl-error-btn" type="button">低负载模式重试</button>
+        <button data-i18n="gl.reload" id="webgl-retry-btn" class="webgl-error-btn is-primary" type="button">重新加载</button>
+        <button data-i18n="gl.safeMode" id="webgl-safe-btn" class="webgl-error-btn" type="button">低负载模式重试</button>
       </div>
       <footer class="webgl-error-footer"><code id="webgl-error-detail"></code></footer>
     </div>
@@ -439,24 +454,24 @@
       <header class="perf-tutorial-header">
         <div class="perf-tutorial-titleblock">
           <span class="perf-tutorial-eyebrow">AF/S9 · GRAPHICS SETUP</span>
-          <h2 id="perf-tutorial-title">启用独立显卡</h2>
+          <h2 data-i18n="perf.title" id="perf-tutorial-title">启用独立显卡</h2>
           <i class="perf-tutorial-rule" aria-hidden="true"></i>
         </div>
-        <button id="perf-tutorial-close" type="button" aria-label="关闭教程">×</button>
+        <button data-i18n-aria="perf.close" id="perf-tutorial-close" type="button" aria-label="关闭教程">×</button>
       </header>
       <ol class="perf-tutorial-steps">
         <li>
           <span class="perf-step-num">01</span>
           <div class="perf-step-body">
-            <b>打开图形性能设置</b>
-            <p>Win11：<em>设置 → 游戏 → 游戏模式 → 显示卡</em>，点“添加桌面应用”；或按 <kbd>Win</kbd> 搜索“图形设置”直达。Win10：<em>设置 → 系统 → 显示 → 图形设置</em>。</p>
+            <b data-i18n="perf.step1">打开图形性能设置</b>
+            <p data-i18n-html="perf.step1Body">Win11：<em>设置 → 游戏 → 游戏模式 → 显示卡</em>，点“添加桌面应用”；或按 <kbd>Win</kbd> 搜索“图形设置”直达。Win10：<em>设置 → 系统 → 显示 → 图形设置</em>。</p>
           </div>
         </li>
         <li>
           <span class="perf-step-num">02</span>
           <div class="perf-step-body">
-            <b>找到浏览器的 exe 文件</b>
-            <p>右键浏览器桌面快捷方式 → “打开文件所在位置”，资源管理器会跳转到 exe 所在目录。常见路径：</p>
+            <b data-i18n="perf.step2">找到浏览器的 exe 文件</b>
+            <p data-i18n="perf.step2Body">右键浏览器桌面快捷方式 → “打开文件所在位置”，资源管理器会跳转到 exe 所在目录。常见路径：</p>
             <ul class="perf-step-paths">
               <li><span>Edge</span><code>C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe</code></li>
               <li><span>Chrome</span><code>C:\Program Files\Google\Chrome\Application\chrome.exe</code></li>
@@ -467,15 +482,16 @@
         <li>
           <span class="perf-step-num">03</span>
           <div class="perf-step-body">
-            <b>设为“高性能”并重启浏览器</b>
-            <p>在列表中点选刚添加的浏览器条目 → 选项 → 选“高性能” → 保存。完全关闭浏览器（含后台进程）后重新打开，刷新本页即可启用独显。</p>
+            <b data-i18n="perf.step3">设为“高性能”并重启浏览器</b>
+            <p data-i18n="perf.step3Body">在列表中点选刚添加的浏览器条目 → 选项 → 选“高性能” → 保存。完全关闭浏览器（含后台进程）后重新打开，刷新本页即可启用独显。</p>
           </div>
         </li>
       </ol>
-      <footer><span>本作已对低性能设备自动降负载以保持流畅；启用独显后刷新本页即可获得完整画质。</span></footer>
+      <footer><span data-i18n="perf.footer">本作已对低性能设备自动降负载以保持流畅；启用独显后刷新本页即可获得完整画质。</span></footer>
     </div>
   </section>
 
-  <script type="module" src="src/main.js?v=0.76.0"></script>
+  <script type="module" src="src/i18n/boot.js?v=0.77.0"></script>
+  <script type="module" src="src/main.js?v=0.77.0"></script>
 </body>
 </html>

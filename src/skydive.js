@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { keys } from './controls.js';
 import { padWalkStick } from './pad-state.js';
 import { createSkydiveRig } from './skydive-rig.js';
+import { t } from './i18n/index.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -219,12 +220,12 @@ export class SkydiveController {
     if (!this.active) return '';
     const meters = Math.max(0, Math.round(this.agl));
     const altitude = `${meters} m AGL`;
-    if (this.phase === 'freefall') return `${altitude}   ·   ${touch ? '前推俯冲' : 'W 俯冲   /   SPACE 开伞'}`;
+    if (this.phase === 'freefall') return `${altitude}   ·   ${touch ? t('dive.touchDive') : t('dive.keys')}`;
     if (this.aadTriggered && this.deployT < 0.95) {
-      return `紧急自动开伞保护（AAD）已触发 · 离地 ${meters} m`;
+      return t('dive.aad', { m: meters });
     }
-    if (meters < 25) return `${altitude}   ·   ${touch ? '后拉' : 'S'} 拉平着陆`;
-    return `${altitude}   ·   ${touch ? '摇杆控伞' : 'A / D 控伞   ·   S 刹伞'}`;
+    if (meters < 25) return `${altitude}   ·   ${touch ? t('dive.touchFlare') : t('dive.flare')}`;
+    return `${altitude}   ·   ${touch ? t('dive.touchSteer') : t('dive.steer')}`;
   }
 
   updateQuat() {

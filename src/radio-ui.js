@@ -8,6 +8,7 @@ import { formatRadioTime } from './radio.js';
 import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
 import { BUTTON_INDEX as I, buttonLabel } from './pad-bindings.js';
 import { pad as padState, registerPadSurface } from './pad-state.js';
+import { applyDom, onLanguageChange, say, t } from './i18n/index.js';
 
 // Controller buttons the drawer answers itself (src/gamepad.js hands it the
 // pad while it is the topmost menu). MENU stays with the generic layer, which
@@ -30,9 +31,9 @@ function padRepeater() {
 }
 
 const MODE_META = {
-  shuffle: { label: '随机', hint: '随机不重复轮播' },
-  sequential: { label: '轮播', hint: '顺序循环播放' },
-  'repeat-one': { label: '单曲', hint: '单曲循环播放' },
+  shuffle: { get label() { return t('radio.mode.shuffle'); }, get hint() { return t('radio.modeHint.shuffle'); } },
+  sequential: { get label() { return t('radio.mode.sequential'); }, get hint() { return t('radio.modeHint.sequential'); } },
+  'repeat-one': { get label() { return t('radio.mode.one'); }, get hint() { return t('radio.modeHint.one'); } },
 };
 
 const ICON_DISC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
@@ -113,8 +114,8 @@ export class ShipRadioUI {
     const btn = document.createElement('button');
     btn.id = 'ship-radio-btn';
     btn.type = 'button';
-    btn.setAttribute('aria-label', '打开舰载电台');
-    btn.innerHTML = '<span>舰载电台</span><kbd>N</kbd><i class="radio-btn-dot" aria-hidden="true"></i>';
+    btn.dataset.i18nAria = 'radio.open';
+    btn.innerHTML = '<span data-i18n="radio.title">舰载电台</span><kbd>N</kbd><i class="radio-btn-dot" aria-hidden="true"></i>';
     document.body.appendChild(btn);
 
     // 2. Floating Top-Right HUD Mini Now-Playing Deck
@@ -122,7 +123,7 @@ export class ShipRadioUI {
     mini.id = 'ship-radio-mini';
     mini.type = 'button';
     mini.className = 'is-hidden';
-    mini.setAttribute('aria-label', '当前电台曲目，点击打开电台控制台');
+    mini.dataset.i18nAria = 'radio.mini';
     mini.innerHTML = `
       <div class="radio-mini-meta">
         <div class="radio-mini-kicker">
@@ -163,7 +164,7 @@ export class ShipRadioUI {
         <span class="radio-row-thumb"><img data-row-cover="${escapeHtml(track.id)}" alt="" decoding="async" /></span>
         <span class="radio-row-meta">
           <span class="radio-row-title">${escapeHtml(track.title)}</span>
-          <span class="radio-row-sub">${escapeHtml(track.subtitle)} · ${escapeHtml(track.genre)}</span>
+          <span class="radio-row-sub" data-row-sub="${i}"></span>
         </span>
         <span class="radio-row-dur">${formatRadioTime(track.duration)}</span>
       </button>
@@ -178,15 +179,15 @@ export class ShipRadioUI {
             <span class="radio-freq-badge" data-freq>101.3 MHz</span>
           </div>
           <div class="radio-heading-row">
-            <h2 id="ship-radio-title">舰载电台</h2>
-            <span class="radio-status-tag" data-status>待机 · 场景配乐</span>
+            <h2 id="ship-radio-title" data-i18n="radio.title">舰载电台</h2>
+            <span class="radio-status-tag" data-status data-i18n="radio.standby">待机 · 场景配乐</span>
           </div>
         </div>
         <div class="radio-header-actions">
-          <button type="button" class="radio-power-btn" data-action="power" aria-pressed="false" aria-label="开启或关闭电台（关闭恢复场景配乐）">
-            <i aria-hidden="true"></i><span data-power-label>开启电台</span>
+          <button type="button" class="radio-power-btn" data-action="power" aria-pressed="false" aria-label="开启或关闭电台（关闭恢复场景配乐）" data-i18n-aria="radio.powerAria">
+            <i aria-hidden="true"></i><span data-power-label data-i18n="radio.powerOn">开启电台</span>
           </button>
-          <button type="button" class="radio-close-btn" data-action="close" aria-label="关闭电台面板">×</button>
+          <button type="button" class="radio-close-btn" data-action="close" aria-label="关闭电台面板" data-i18n-aria="radio.closeAria">×</button>
         </div>
       </header>
 
@@ -194,7 +195,7 @@ export class ShipRadioUI {
         <div class="radio-now">
           <div class="radio-cover-frame">
             <div class="radio-cover-fallback">${ICON_DISC}</div>
-            <img data-cover alt="歌曲封面" decoding="async" />
+            <img data-cover alt="歌曲封面" data-i18n-alt="radio.cover" decoding="async" />
           </div>
           <div class="radio-now-info">
             <div class="radio-now-top">
@@ -211,7 +212,7 @@ export class ShipRadioUI {
 
         <div class="radio-progress-wrap">
           <div class="radio-scrubber" data-scrubber role="slider" tabindex="0"
-               aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+               aria-label="播放进度" data-i18n-aria="radio.progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <div class="radio-scrubber-rail">
               <div class="radio-scrubber-fill" data-scrub-fill></div>
               <div class="radio-scrubber-thumb" data-scrub-thumb></div>
@@ -219,57 +220,72 @@ export class ShipRadioUI {
           </div>
           <div class="radio-time-row">
             <span data-elapsed>00:00</span>
-            <span class="radio-bgm-hint" data-bgm-hint>开启电台后将接管场景 BGM</span>
+            <span class="radio-bgm-hint" data-bgm-hint data-i18n="radio.takeover">开启电台后将接管场景 BGM</span>
             <span data-duration>00:00</span>
           </div>
         </div>
 
         <div class="radio-controls">
           <div class="radio-ctrl-group">
-            <button type="button" class="radio-btn" data-action="mode" aria-label="切换播放模式 (R)">
-              <span data-mode-icon>${ICONS.shuffle}</span><span data-mode-label>随机</span>
+            <button type="button" class="radio-btn" data-action="mode" aria-label="切换播放模式 (R)" data-i18n-aria="radio.modeAria">
+              <span data-mode-icon>${ICONS.shuffle}</span><span data-mode-label data-i18n="radio.mode.shuffle">随机</span>
             </button>
           </div>
           <div class="radio-ctrl-group is-center">
-            <button type="button" class="radio-btn is-icon" data-action="prev" aria-label="上一首">${ICONS.prev}</button>
-            <button type="button" class="radio-btn is-play" data-action="play" aria-label="播放或暂停">${ICONS.play}</button>
-            <button type="button" class="radio-btn is-icon" data-action="next" aria-label="下一首">${ICONS.next}</button>
+            <button type="button" class="radio-btn is-icon" data-action="prev" aria-label="上一首" data-i18n-aria="radio.prev">${ICONS.prev}</button>
+            <button type="button" class="radio-btn is-play" data-action="play" aria-label="播放或暂停" data-i18n-aria="radio.playPause">${ICONS.play}</button>
+            <button type="button" class="radio-btn is-icon" data-action="next" aria-label="下一首" data-i18n-aria="radio.next">${ICONS.next}</button>
           </div>
           <div class="radio-ctrl-group is-right">
-            <button type="button" class="radio-btn" data-action="acoustic" aria-pressed="false" aria-label="切换高保真 / 座舱扬声器声场">
-              ${ICONS.acoustic}<span data-acoustic-label>高保真</span>
+            <button type="button" class="radio-btn" data-action="acoustic" aria-pressed="false" aria-label="切换高保真 / 座舱扬声器声场" data-i18n-aria="radio.acousticAria">
+              ${ICONS.acoustic}<span data-acoustic-label data-i18n="radio.hifi">高保真</span>
             </button>
-            <button type="button" class="radio-btn" data-action="lyrics" aria-pressed="false" aria-label="查看歌词 (L)">
-              ${ICONS.lyrics}<span>歌词</span>
+            <button type="button" class="radio-btn" data-action="lyrics" aria-pressed="false" aria-label="查看歌词 (L)" data-i18n-aria="radio.lyricsAria">
+              ${ICONS.lyrics}<span data-i18n="radio.lyrics">歌词</span>
             </button>
           </div>
         </div>
 
         <div class="radio-volume-row">
-          <button type="button" class="radio-btn is-icon" data-action="mute" aria-label="静音切换">${ICONS.volOn}</button>
-          <input type="range" class="radio-vol-slider" data-volume min="0" max="100" step="1" value="72" aria-label="电台音量" />
+          <button type="button" class="radio-btn is-icon" data-action="mute" aria-label="静音切换" data-i18n-aria="radio.mute">${ICONS.volOn}</button>
+          <input type="range" class="radio-vol-slider" data-volume min="0" max="100" step="1" value="72" aria-label="电台音量" data-i18n-aria="radio.volume" />
           <span class="radio-vol-value" data-vol-value>72%</span>
         </div>
       </div>
 
       <div class="radio-body">
         <div class="radio-section-bar">
-          <span data-body-title>TRACKLIST // ${this.radio.tracks.length} 首</span>
-          <small data-body-hint>随机不重复轮播</small>
+          <span data-body-title></span>
+          <small data-body-hint></small>
         </div>
-        <div class="radio-tracklist" data-tracklist role="listbox" aria-label="电台曲目列表">
+        <div class="radio-tracklist" data-tracklist role="listbox" aria-label="电台曲目列表" data-i18n-aria="radio.list">
           ${rowsHtml}
         </div>
-        <div class="radio-lyrics hidden" data-lyrics aria-label="歌曲歌词"></div>
+        <div class="radio-lyrics hidden" data-lyrics aria-label="歌曲歌词" data-i18n-aria="radio.lyricsText"></div>
       </div>
 
       <footer class="radio-footer">
-        <span class="radio-kbm-legend"><kbd>↑</kbd><kbd>↓</kbd> 选曲 <kbd>ENTER</kbd> 播放 <kbd>SPACE</kbd> 暂停</span>
-        <span class="radio-kbm-legend"><kbd>[</kbd><kbd>]</kbd> 切歌 <kbd>R</kbd> 模式 <kbd>N</kbd>/<kbd>ESC</kbd> 返回</span>
+        <span class="radio-kbm-legend" data-i18n-html="radio.keysSelect"></span>
+        <span class="radio-kbm-legend" data-i18n-html="radio.keysSkip"></span>
         <span class="radio-pad-legend" data-radio-pad></span>
       </footer>
     `;
     document.body.appendChild(panel);
+    for (const sub of panel.querySelectorAll('[data-row-sub]')) {
+      const track = this.radio.tracks[sub.dataset.rowSub];
+      say(sub, () => `${track.subtitle} · ${track.genre}`);
+    }
+    for (const root of [btn, mini, panel]) applyDom(root);
+    for (const el of [btn, mini]) el.setAttribute('aria-label', t(el.dataset.i18nAria));
+    onLanguageChange(() => {
+      if (this._disposed) return;
+      this._lastRenderedLyricsKey = null;
+      this._renderPadLegend();
+      const state = this.radio.getState();
+      this.render(state);
+      this._renderBodyHeader(state);
+      this._renderLyrics(state);
+    });
 
     const q = (sel) => panel.querySelector(sel);
     this.els = {
@@ -714,17 +730,17 @@ export class ShipRadioUI {
     if (inputDevice() !== 'pad') { el.innerHTML = ''; return; }
     const item = (glyphs, label) => `<span>${glyphs.join('')}${label}</span>`;
     el.innerHTML = [
-      item([padGlyph(null, { stick: 'L' }), padGlyph('UP'), padGlyph('DOWN')], '选曲'),
-      item([padGlyph('A')], '播放'),
-      item([padGlyph('X')], '暂停'),
-      item([padGlyph('LB'), padGlyph('RB')], '切歌'),
-      item([padGlyph('LEFT'), padGlyph('RIGHT')], '快退 / 快进'),
-      item([padGlyph('LT'), padGlyph('RT')], '音量'),
-      item([padGlyph('Y')], '模式'),
-      item([padGlyph('RS')], '歌词'),
-      item([padGlyph('LS')], '声场'),
-      item([padGlyph('VIEW')], '电源'),
-      item([padGlyph('B')], '返回'),
+      item([padGlyph(null, { stick: 'L' }), padGlyph('UP'), padGlyph('DOWN')], t('radio.pad.select')),
+      item([padGlyph('A')], t('radio.pad.play')),
+      item([padGlyph('X')], t('radio.pad.pause')),
+      item([padGlyph('LB'), padGlyph('RB')], t('radio.pad.skip')),
+      item([padGlyph('LEFT'), padGlyph('RIGHT')], t('radio.pad.seek')),
+      item([padGlyph('LT'), padGlyph('RT')], t('radio.pad.volume')),
+      item([padGlyph('Y')], t('radio.pad.mode')),
+      item([padGlyph('RS')], t('radio.pad.lyrics')),
+      item([padGlyph('LS')], t('radio.pad.sound')),
+      item([padGlyph('VIEW')], t('radio.pad.power')),
+      item([padGlyph('B')], t('radio.pad.back')),
     ].join('');
   }
 
@@ -797,7 +813,7 @@ export class ShipRadioUI {
       this.els.bodyTitle.textContent = `LYRICS // ${state.track?.title || '—'}`;
       this.els.bodyHint.textContent = state.track?.subtitle || '';
     } else {
-      this.els.bodyTitle.textContent = `TRACKLIST // ${state.tracks.length} 首`;
+      this.els.bodyTitle.textContent = t('radio.tracklist', { n: state.tracks.length });
       this.els.bodyHint.textContent = modeInfo.hint;
     }
   }
@@ -811,7 +827,7 @@ export class ShipRadioUI {
     if (!state.lyrics) {
       const meta = this.radio.getCachedMeta(state.currentId);
       this.els.lyrics.innerHTML = `<div class="radio-lyrics-empty">${
-        meta?.loaded ? '当前曲目暂无内嵌歌词。' : '正在从音频元数据读取歌词…'
+        meta?.loaded ? t('radio.noLyrics') : t('radio.readingLyrics')
       }</div>`;
       return;
     }
@@ -865,24 +881,24 @@ export class ShipRadioUI {
     const freqText = `${track?.freq || '101.3'} MHz`;
     this.els.freq.textContent = freqText;
     this.els.powerBtn.setAttribute('aria-pressed', String(state.powerOn));
-    this.els.powerLabel.textContent = state.powerOn ? '关闭电台' : '开启电台';
+    say(this.els.powerLabel, state.powerOn ? t('radio.powerOff') : t('radio.powerOn'));
 
     this.els.status.classList.remove('is-live', 'is-warn');
     if (!state.powerOn) {
-      this.els.status.textContent = '待机 · 场景配乐';
-      this.els.bgmHint.textContent = '开启电台后将接管场景 BGM';
+      say(this.els.status, t('radio.standby'));
+      say(this.els.bgmHint, t('radio.takeover'));
     } else if (!state.inShip) {
-      this.els.status.textContent = '离舰待机 · 场景配乐';
+      say(this.els.status, t('radio.away'));
       this.els.status.classList.add('is-warn');
-      this.els.bgmHint.textContent = '登船后自动恢复电台播放';
+      say(this.els.bgmHint, t('radio.resumeAboard'));
     } else if (state.playing) {
-      this.els.status.textContent = '在线 · 覆盖 BGM';
+      say(this.els.status, t('radio.onAir'));
       this.els.status.classList.add('is-live');
-      this.els.bgmHint.textContent = '电台接管中 · 关闭恢复配乐';
+      say(this.els.bgmHint, t('radio.playing'));
     } else {
-      this.els.status.textContent = '已暂停 · 静音保持';
+      say(this.els.status, t('radio.paused'));
       const resume = inputDevice() === 'pad' ? buttonLabel('X', padState.family) : 'SPACE';
-      this.els.bgmHint.textContent = `按 ${resume} 恢复 · 关闭电台恢复 BGM`;
+      say(this.els.bgmHint, t('radio.resumeKey', { key: resume }));
     }
 
     // Now-playing info
@@ -902,9 +918,9 @@ export class ShipRadioUI {
     // Controls state
     this.els.playBtn.innerHTML = state.powerOn && state.playing ? ICONS.pause : ICONS.play;
     this.els.modeIcon.innerHTML = ICONS[state.mode] || ICONS.shuffle;
-    this.els.modeLabel.textContent = modeInfo.label;
+    say(this.els.modeLabel, modeInfo.label);
     this.els.acousticBtn.setAttribute('aria-pressed', String(state.acousticMode === 'cabin'));
-    this.els.acousticLabel.textContent = state.acousticMode === 'cabin' ? '座舱' : '高保真';
+    say(this.els.acousticLabel, state.acousticMode === 'cabin' ? t('radio.cabin') : t('radio.hifi'));
     this.els.muteBtn.innerHTML = state.muted || state.volume <= 0.001 ? ICONS.volOff : ICONS.volOn;
     this.els.muteBtn.setAttribute('aria-pressed', String(state.muted));
 

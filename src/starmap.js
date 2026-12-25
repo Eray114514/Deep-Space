@@ -17,6 +17,8 @@ import { buildGalaxyBackdrop, CELL, GALAXY_LAYOUT_VERSION, GALAXY_RADIUS_CELLS }
 import { applySystemBodyTuning } from './world-config.js';
 import { registerPadSurface } from './pad-state.js';
 import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
+import { applyDom, formatNumber, isChinese, onLanguageChange, say, t } from './i18n/index.js';
+import { localName } from './i18n/names.js';
 
 const _padRight = new THREE.Vector3();
 const _padUp = new THREE.Vector3();
@@ -35,12 +37,7 @@ const TYPE_COLORS = {
   gasGiant: 0xd29b68, iceGiant: 0x68c7df,
   blackHole: 0xffb36a,
 };
-const TYPE_LABELS = {
-  lush: '繁茂世界', ocean: '海洋世界', desert: '荒漠世界', ice: '冰封世界',
-  lava: '火山世界', barren: '贫瘠世界', toxic: '剧毒世界', exotic: '异象世界',
-  gasGiant: '气态巨星', iceGiant: '冰巨星',
-  blackHole: '超大质量黑洞',
-};
+const typeLabel = type => (TYPE_COLORS[type] ? t(`map.type.${type}`) : type);
 
 function overviewMix(distance) {
   const t = THREE.MathUtils.clamp(
@@ -50,48 +47,51 @@ function overviewMix(distance) {
 
 function physicalStarClass(star) {
   const code = star.spectralClass?.[0] || 'G';
-  const labels = { O: '蓝色主序星', B: '蓝白主序星', A: '白色主序星', F: '黄白主序星', G: '黄矮星', K: '橙矮星', M: '红矮星', D: '白矮星' };
-  return { code, label: labels[code] || '恒星', temp: `${Math.round(star.temperatureK).toLocaleString('zh-CN')} K` };
+  return { code, label: 'OBAFGKMD'.includes(code) ? t(`map.starClass.${code}`) : t('name.star'), temp: `${formatNumber(Math.round(star.temperatureK))} K` };
 }
 
 function distanceText(metres) {
-  if (metres < 1e9) return `${(metres / 1e6).toFixed(0)} 千公里`;
-  if (metres < AU * 0.15) return `${(metres / 1e9).toFixed(2)} 百万公里`;
+  if (metres < 1e9) return t('map.thousandKm', { n: (metres / 1e6).toFixed(0) });
+  if (metres < AU * 0.15) return t('map.millionKm', { n: (metres / 1e9).toFixed(2) });
   return `${(metres / AU).toFixed(3)} AU`;
 }
 
 function navigationStatus(preview) {
-  if (preview.isBlackHoleSystem) return { name: '联合引力观测禁区', coverage: 68, advisory: '极端曲率进近' };
+  // `alert` marks the statuses the panel shows as a hazard.
+  const status = (id, coverage, alert = false) => ({ name: t(`map.status.${id}`), advisory: t(`map.advisory.${id}`), coverage, alert });
+  if (preview.isBlackHoleSystem) return status('blackHole', 68, true);
   const primaries = preview.bodies.filter((body) => !body.isMoon);
   const habitable = primaries.filter((body) => body.type === 'lush' || body.type === 'ocean').length;
   const anomalies = primaries.filter((body) => ['exotic', 'toxic', 'lava', 'blackHole'].includes(body.type)).length;
   const giants = primaries.filter((body) => body.type === 'gasGiant' || body.type === 'iceGiant').length;
-  if (preview.isHome) return { name: '联合殖民地核心区', coverage: 100, advisory: '完整航路数据' };
-  if (anomalies >= 2) return { name: '异常隔离区', coverage: 22, advisory: '高风险进近' };
-  if (habitable > 0) return { name: '边境测绘署观测区', coverage: 52, advisory: '生态保护进近' };
-  if (giants >= 2) return { name: '自由勘探协定区', coverage: 40, advisory: '强引力井' };
-  return { name: '无登记管辖星域', coverage: 30, advisory: '标准星系入口' };
+  if (preview.isHome) return status('home', 100);
+  if (anomalies >= 2) return status('quarantine', 22, true);
+  if (habitable > 0) return status('survey', 52);
+  if (giants >= 2) return status('prospect', 40);
+  return status('unclaimed', 30);
 }
 
+const SITE_TYPES = new Set(['hero-city-world', 'hero-floating-city', 'ring-station', 'spine-dock',
+  'cluster-hub', 'research-outpost', 'mining-outpost', 'relay-outpost']);
 function civilizationLabel(type) {
-  return ({
-    'hero-city-world': '核心城市世界', 'hero-floating-city': '浮空城市',
-    'ring-station': '环形空间站', 'spine-dock': '脊柱船坞', 'cluster-hub': '集群枢纽',
-    'research-outpost': '科研前哨', 'mining-outpost': '矿业前哨', 'relay-outpost': '中继前哨',
-  })[type] || null;
+  return SITE_TYPES.has(type) ? t(`map.site.${type}`) : null;
 }
 
+// Ids of the words under map.life and map.water.
 const BIO_PROFILE = {
-  lush: ['丰富', '繁盛'], ocean: ['丰富 · 海洋', '繁盛'], desert: ['稀少', '稀少'],
-  ice: ['稀少', '冻原'], lava: ['无', '无'], barren: ['无', '无'],
-  toxic: ['危险', '异常'], exotic: ['未知', '未知'],
-  gasGiant: ['无固体表面', '无'], iceGiant: ['无固体表面', '无'],
+  lush: ['rich', 'thriving'], ocean: ['richSea', 'thriving'], desert: ['sparse', 'sparse'],
+  ice: ['sparse', 'tundra'], lava: ['none', 'none'], barren: ['none', 'none'],
+  toxic: ['danger', 'anomalous'], exotic: ['unknown', 'unknown'],
+  gasGiant: ['noSurface', 'none'], iceGiant: ['noSurface', 'none'],
 };
+// No head count, and no roll of the dice for one, where there is nothing to count.
+const UNCOUNTED = new Set(['none', 'unknown', 'noSurface']);
 const WATER_PROFILE = {
-  lush: '安全', ocean: '海洋', desert: '地下冰', ice: '冻结',
-  lava: '无', barren: '无', toxic: '污染', exotic: '未知',
-  gasGiant: '无', iceGiant: '无',
+  lush: 'safe', ocean: 'ocean', desert: 'underground', ice: 'frozen',
+  lava: 'none', barren: 'none', toxic: 'polluted', exotic: 'unknown',
+  gasGiant: 'none', iceGiant: 'none',
 };
+const PHENOMENA = ['lensing', 'xray', 'jet', 'delay', 'disc'];
 const RESOURCE_PROFILE = {
   lush: ['H₂O', 'Fe', 'Ar', 'C'], ocean: ['H₂O', 'Cl', 'Ar', 'Cu'],
   desert: ['Si', 'Fe', 'He₃', 'Al'], ice: ['H₂O', 'N', 'Ar', 'Pb'],
@@ -101,7 +101,8 @@ const RESOURCE_PROFILE = {
 };
 const RESOURCE_POOL = ['H₂O', 'Fe', 'Cu', 'Ar', 'Ni', 'Co', 'Si', 'He₃', 'Pb', 'Al', 'C', 'NH₃', 'CH₄', 'S', 'Xe', 'Ir', 'Au', 'Cl', 'N', 'Na'];
 const VOLATILE_RESOURCES = new Set(['H₂O', 'CH₄', 'NH₃', 'He₃', 'N', 'Cl', 'F']);
-const RARE_RESOURCES = new Set(['Au', 'Ir', 'Xe', 'Ar', '引力透镜', 'X 射线', '相对论喷流', '时延信号', '吸积盘', '???']);
+const RARE_RESOURCES = new Set(['Au', 'Ir', 'Xe', 'Ar', ...PHENOMENA, '???']);
+const resourceName = value => (PHENOMENA.includes(value) ? t(`map.resource.${value}`) : value);
 const playMapSound = (name) => window.dispatchEvent(new CustomEvent('ui-sound', { detail: name }));
 
 function resourceCategory(symbol) {
@@ -112,20 +113,22 @@ function resourceCategory(symbol) {
 
 function bodyProfile(body, survey) {
   if (body.type === 'blackHole') {
-    const hidden = (threshold, value, fallback = '数据不足') => survey >= threshold ? value : fallback;
+    const hidden = (threshold, value, fallback = t('map.noData')) => survey >= threshold ? value : fallback;
+    const [unit, suffix] = t('format.largeUnit');
+    const large = value => (value ? formatNumber(Math.round(value / unit), { useGrouping: unit === 1 }) + suffix : '—');
     const mass = body.blackHole?.massSolar;
     return {
-      gravity: hidden(45, '无静止表面 · 潮汐梯度极强'),
-      temperature: hidden(28, `${Math.round(body.blackHole?.discTemperatureK || 0).toLocaleString('zh-CN')} K · 吸积盘峰值`),
-      atmosphere: hidden(55, '无 · 事件视界外为稀薄等离子体'),
-      magnetosphere: hidden(65, `时空曲率主导 · 自旋 ${body.blackHole?.spin.toFixed(2) ?? '—'}`),
-      fauna: '无', flora: '无', water: '无',
-      resources: ['引力透镜', 'X 射线', '相对论喷流', '时延信号', '吸积盘'],
+      gravity: hidden(45, t('map.hole.gravity')),
+      temperature: hidden(28, t('map.hole.temperature', { k: formatNumber(Math.round(body.blackHole?.discTemperatureK || 0)) })),
+      atmosphere: hidden(55, t('map.hole.atmosphere')),
+      magnetosphere: hidden(65, t('map.hole.field', { spin: body.blackHole?.spin.toFixed(2) ?? '—' })),
+      fauna: t('map.life.none'), flora: t('map.life.none'), water: t('map.water.none'),
+      resources: [...PHENOMENA],
       knownResources: Math.min(5, Math.max(1, Math.floor(survey / 18))),
       traits: survey >= 86
-        ? `质量 ${mass ? Math.round(mass / 1e4) : '—'} 万 M☉ · 事件视界半径 ${mass ? Math.round(body.blackHole.eventHorizonKm / 1e4) : '—'} 万 km`
-        : '特征：需要近距相对论测绘',
-      type: '超大质量黑洞',
+        ? t('map.hole.traits', { mass: large(mass), radius: large(mass && body.blackHole.eventHorizonKm) })
+        : t('map.hole.needSurvey'),
+      type: typeLabel('blackHole'),
     };
   }
   const rand = makeRng(body.seed + ':ui-profile');
@@ -133,15 +136,15 @@ function bodyProfile(body, survey) {
   const gravity = surfaceGravity(body.radius, body.isMoon, body.type).toFixed(2);
   if (!giant) rand(); // Preserve the seeded survey fields after the old gravity draw.
   const k = surfaceTemperatureK(body);
-  const tempLabel = k > 620 ? '极端高温' : k > 350 ? '炎热' : k >= 235 && k <= 330 ? '温和' : k > 190 ? '寒冷' : '严寒';
+  const tempLabel = t(`map.temp.${k > 620 ? 'extreme' : k > 350 ? 'hot' : k >= 235 && k <= 330 ? 'mild' : k > 190 ? 'cold' : 'bitter'}`);
   const atmosphere = body.atmosphere?.composition
-    ? `${body.atmosphere.composition.join(' / ')}${body.atmosphere.pressureBar == null ? '' : ` · ${body.atmosphere.pressureBar.toFixed(3)} bar`}${body.atmosphere.state ? ` · ${body.atmosphere.state}` : ''}${body.clouds ? ` · ${body.clouds.regime}${body.clouds.coverage > 0.05 ? ` (${body.clouds.condensates.join(' / ')})` : ''}` : ''}`
-    : '近真空';
+    ? `${body.atmosphere.composition.join(' / ')}${body.atmosphere.pressureBar == null ? '' : ` · ${body.atmosphere.pressureBar.toFixed(3)} bar`}${body.atmosphere.state ? ` · ${localName(body.atmosphere.state)}` : ''}${body.clouds ? ` · ${localName(body.clouds.regime)}${body.clouds.coverage > 0.05 ? ` (${body.clouds.condensates.map(localName).join(' / ')})` : ''}` : ''}`
+    : t('map.vacuum');
   const magneto = body.magnetosphere
-    ? `${body.magnetosphere.label} · ${body.magnetosphere.origin} · ${body.magnetosphere.strengthEarth.toFixed(2)}×地球`
-    : giant ? '强烈' : '数据不足';
+    ? `${localName(body.magnetosphere.label)} · ${localName(body.magnetosphere.origin)} · ${t('map.earths', { n: body.magnetosphere.strengthEarth.toFixed(2) })}`
+    : giant ? t('map.strong') : t('map.noData');
   const [faunaBase, floraBase] = BIO_PROFILE[body.type] || BIO_PROFILE.barren;
-  const count = (base, max) => /^(无|未知)/.test(base) ? base : `${base} (${Math.floor(rand() * (max * 0.4))}/${max})`;
+  const count = (id, max) => UNCOUNTED.has(id) ? t(`map.life.${id}`) : `${t(`map.life.${id}`)} (${Math.floor(rand() * (max * 0.4))}/${max})`;
   const fauna = count(faunaBase, 3 + Math.floor(rand() * 9));
   const flora = count(floraBase, 3 + Math.floor(rand() * 8));
   const resources = [...(RESOURCE_PROFILE[body.type] || RESOURCE_PROFILE.barren)];
@@ -150,20 +153,20 @@ function bodyProfile(body, survey) {
     if (!resources.includes(pick)) resources.push(pick);
   }
   const traitCount = 2 + Math.floor(rand() * 3);
-  const traits = rand() < 0.3 ? `特征：已发现 (1/${traitCount})` : `特征：不明 (0/${traitCount})`;
+  const traits = rand() < 0.3 ? t('map.traitFound', { n: traitCount }) : t('map.traitUnknown', { n: traitCount });
   const knownResources = Math.min(5, survey >= 100 ? 5 : Math.max(1, Math.floor(survey / 18)));
-  const hidden = (threshold, value, fallback = '数据不足') => survey >= threshold ? value : fallback;
+  const hidden = (threshold, value, fallback = t('map.noData')) => survey >= threshold ? value : fallback;
   return {
     gravity: hidden(45, `${gravity} g`),
     temperature: hidden(28, `${Math.round(k)} K · ${tempLabel}`),
     atmosphere: hidden(55, atmosphere),
     magnetosphere: hidden(65, magneto),
-    fauna: hidden(78, fauna, '需要近地生物扫描'),
-    flora: hidden(78, flora, '需要近地生物扫描'),
-    water: hidden(50, WATER_PROFILE[body.type] || '不明'),
+    fauna: hidden(78, fauna, t('map.needScan')),
+    flora: hidden(78, flora, t('map.needScan')),
+    water: hidden(50, t(`map.water.${WATER_PROFILE[body.type] || 'unclear'}`)),
     resources: resources.slice(0, 5), knownResources,
-    traits: survey >= 86 ? traits : `特征：待识别 (0/${traitCount})`,
-    type: TYPE_LABELS[body.type] || body.type,
+    traits: survey >= 86 ? traits : t('map.traitPending', { n: traitCount }),
+    type: typeLabel(body.type),
   };
 }
 
@@ -592,7 +595,6 @@ export class StarMap {
     const root = document.createElement('section');
     root.id = 'starmap-overlay';
     root.className = 'hidden mode-galaxy';
-    root.setAttribute('aria-label', '银河星图');
     root.innerHTML = `
       <main class="sm-viewport">
         <div id="sm-stage"></div>
@@ -602,74 +604,74 @@ export class StarMap {
       </main>
       <div id="sm-ui">
         <div id="sm-leftHud" class="hudAnchor">
-          <nav id="sm-modeBar" aria-label="星图层级">
-            <button id="sm-back" class="modeBack" type="button" aria-label="返回飞行"><kbd>Esc</kbd><span id="sm-railLabel">驾驶舱</span></button>
+          <nav id="sm-modeBar" aria-label="星图层级" data-i18n-aria="map.levels">
+            <button id="sm-back" class="modeBack" type="button" aria-label="返回飞行" data-i18n-aria="map.backFlight"><kbd>Esc</kbd><span id="sm-railLabel" data-i18n="map.cockpit">驾驶舱</span></button>
             <div class="modeTabs">
-              <button type="button" class="modeTab" data-sm-tab="galaxy" aria-label="银河图">银河图</button>
+              <button type="button" class="modeTab" data-sm-tab="galaxy" aria-label="银河图" data-i18n-aria="map.galaxyTab" data-i18n="map.galaxyTab">银河图</button>
               <span class="modeSep" aria-hidden="true"></span>
-              <button type="button" class="modeTab" data-sm-tab="system" aria-label="星系预览"><span>星系</span><b id="sm-tabSystem"></b></button>
+              <button type="button" class="modeTab" data-sm-tab="system" aria-label="星系预览" data-i18n-aria="map.systemPreview"><span data-i18n="map.systemTab">星系</span><b id="sm-tabSystem"></b></button>
             </div>
           </nav>
           <section id="sm-sysPanel" class="panel">
-            <div class="head"><span>系统</span><span id="sm-targetCode">—</span></div>
+            <div class="head"><span data-i18n="map.systemHead">系统</span><span id="sm-targetCode">—</span></div>
             <div class="identity">
-              <div><div class="eyebrow" id="sm-catalog">—</div><div class="sysName" id="sm-targetName">选择恒星系</div></div>
-              <div class="level"><strong>谱型</strong><span id="sm-class">·</span></div>
+              <div><div class="eyebrow" id="sm-catalog">—</div><div class="sysName" id="sm-targetName" data-i18n="map.selectSystem">选择恒星系</div></div>
+              <div class="level"><strong data-i18n="map.spectral">谱型</strong><span id="sm-class">·</span></div>
             </div>
             <div id="sm-systemGlyph"></div>
-            <div id="sm-survey"><div class="label">数据完整度</div><div class="bar" id="sm-surveyBar"></div><div class="barValue" id="sm-surveyValue">—</div></div>
+            <div id="sm-survey"><div class="label" data-i18n="map.dataComplete">数据完整度</div><div class="bar" id="sm-surveyBar"></div><div class="barValue" id="sm-surveyValue">—</div></div>
             <div id="sm-galaxyMeta">
               <div class="metaRows">
-                <div class="metaRow"><span>航行距离</span><b id="sm-distance">—</b></div>
-                <div class="metaRow"><span>天体数量</span><b id="sm-planets">—</b></div>
-                <div class="metaRow"><span>表面温度</span><b id="sm-temperature">—</b></div>
+                <div class="metaRow"><span data-i18n="map.distance">航行距离</span><b id="sm-distance">—</b></div>
+                <div class="metaRow"><span data-i18n="map.bodies">天体数量</span><b id="sm-planets">—</b></div>
+                <div class="metaRow"><span data-i18n="map.surfaceTemp">表面温度</span><b id="sm-temperature">—</b></div>
               </div>
             </div>
           </section>
           <section id="sm-galaxyTools" class="panel">
-            <div class="toolHead"><span>星图检索</span><span class="toolCount">已编目 <b id="sm-count">—</b></span></div>
+            <div class="toolHead"><span data-i18n="map.search">星图检索</span><span class="toolCount" data-i18n="map.catalogued">已编目 <b id="sm-count">—</b></span></div>
             <label class="searchField">
               <svg class="searchIcon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.6"/><path d="M12.8 12.8L17.4 17.4"/></svg>
-              <input id="sm-search" type="search" maxlength="32" autocomplete="off" spellcheck="false" placeholder="搜索星系名称或编号" aria-label="搜索星系" />
+              <input id="sm-search" type="search" maxlength="32" autocomplete="off" spellcheck="false" placeholder="搜索星系名称或编号" data-i18n-placeholder="map.searchHint" aria-label="搜索星系" data-i18n-aria="map.searchLabel" />
             </label>
-            <div class="toolFilters" role="tablist" aria-label="星系筛选">
-              <button class="active" type="button" role="tab" aria-selected="true" data-sm-filter="all">全部</button>
-              <button type="button" role="tab" aria-selected="false" data-sm-filter="habitable">宜居</button>
-              <button type="button" role="tab" aria-selected="false" data-sm-filter="anomaly">异常</button>
-              <button type="button" role="tab" aria-selected="false" data-sm-filter="frontier">边界</button>
-              <button type="button" role="tab" aria-selected="false" data-sm-filter="blackHole">黑洞</button>
+            <div class="toolFilters" role="tablist" aria-label="星系筛选" data-i18n-aria="map.filters">
+              <button class="active" type="button" role="tab" aria-selected="true" data-sm-filter="all" data-i18n="map.filter.all">全部</button>
+              <button type="button" role="tab" aria-selected="false" data-sm-filter="habitable" data-i18n="map.filter.habitable">宜居</button>
+              <button type="button" role="tab" aria-selected="false" data-sm-filter="anomaly" data-i18n="map.filter.anomaly">异常</button>
+              <button type="button" role="tab" aria-selected="false" data-sm-filter="frontier" data-i18n="map.filter.frontier">边界</button>
+              <button type="button" role="tab" aria-selected="false" data-sm-filter="blackHole" data-i18n="map.filter.blackHole">黑洞</button>
             </div>
             <div class="toolMeta">
-              <div class="toolReadout"><span>当前星系</span><b id="sm-sector">—</b></div>
-              <div class="toolReadout"><span>筛选结果</span><b id="sm-match">—</b></div>
+              <div class="toolReadout"><span data-i18n="map.currentSystem">当前星系</span><b id="sm-sector">—</b></div>
+              <div class="toolReadout"><span data-i18n="map.results">筛选结果</span><b id="sm-match">—</b></div>
             </div>
           </section>
           <section id="sm-planetLeft" class="panel planetInfo" aria-hidden="true">
             <div class="detailTitle"><div class="name" id="sm-detailName">—</div><div class="system" id="sm-detailSystem">—</div></div>
             <div class="detailSurvey">
-              <div class="detailSurveyTop"><span>数据完整度</span><span id="sm-detailSurveyValue">0%</span></div>
+              <div class="detailSurveyTop"><span data-i18n="map.dataComplete">数据完整度</span><span id="sm-detailSurveyValue">0%</span></div>
               <div class="bar" id="sm-detailSurveyBar"></div>
             </div>
             <div class="detailRows">
-              <div class="detailRow"><span>类型</span><span id="sm-detailType">—</span></div>
-              <div class="detailRow"><span>重力</span><span id="sm-detailGravity">—</span></div>
-              <div class="detailRow"><span>温度</span><span id="sm-detailTemperature">—</span></div>
-              <div class="detailRow"><span>大气层</span><span id="sm-detailAtmosphere">—</span></div>
-              <div class="detailRow"><span>磁层</span><span id="sm-detailMagnetosphere">—</span></div>
-              <div class="detailRow"><span>动物</span><span id="sm-detailFauna">—</span></div>
-              <div class="detailRow"><span>植物</span><span id="sm-detailFlora">—</span></div>
-              <div class="detailRow"><span>水</span><span id="sm-detailWater">—</span></div>
+              <div class="detailRow"><span data-i18n="map.row.type">类型</span><span id="sm-detailType">—</span></div>
+              <div class="detailRow"><span data-i18n="map.row.gravity">重力</span><span id="sm-detailGravity">—</span></div>
+              <div class="detailRow"><span data-i18n="map.row.temperature">温度</span><span id="sm-detailTemperature">—</span></div>
+              <div class="detailRow"><span data-i18n="map.row.atmosphere">大气层</span><span id="sm-detailAtmosphere">—</span></div>
+              <div class="detailRow"><span data-i18n="map.row.magnetosphere">磁层</span><span id="sm-detailMagnetosphere">—</span></div>
+              <div class="detailRow"><span data-i18n="map.row.fauna">动物</span><span id="sm-detailFauna">—</span></div>
+              <div class="detailRow"><span data-i18n="map.row.flora">植物</span><span id="sm-detailFlora">—</span></div>
+              <div class="detailRow"><span data-i18n="map.row.water">水</span><span id="sm-detailWater">—</span></div>
             </div>
             <div class="arrivalPicker" hidden>
-              <label>抵达位置<select id="sm-arrival" aria-label="抵达位置"></select></label>
+              <label data-i18n="map.arrivalPoint">抵达位置<select id="sm-arrival" aria-label="抵达位置" data-i18n-aria="map.arrivalPoint"></select></label>
               <div class="arrivalCoords" hidden>
-                <label>北纬<input type="number" step="any" min="-90" max="90" value="0" required aria-label="纬度，南纬为负"></label>
-                <label>东经<input type="number" step="any" min="-180" max="180" value="0" required aria-label="经度，西经为负"></label>
-                <small>南纬、西经输入负数</small>
+                <label data-i18n="map.latitude">北纬<input type="number" step="any" min="-90" max="90" value="0" required aria-label="纬度，南纬为负" data-i18n-aria="map.latitudeAria"></label>
+                <label data-i18n="map.longitude">东经<input type="number" step="any" min="-180" max="180" value="0" required aria-label="经度，西经为负" data-i18n-aria="map.longitudeAria"></label>
+                <small data-i18n="map.coordNote">南纬、西经输入负数</small>
               </div>
             </div>
             <div class="routeActionWrap">
-              <button id="sm-routeAction" type="button" aria-label="导航至当前星球">
+              <button id="sm-routeAction" type="button" aria-label="导航至当前星球" data-i18n-aria="map.navigateHere">
                 <span class="routeIcon" aria-hidden="true">
                   <svg viewBox="0 0 32 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <circle cx="5" cy="18" r="2.5" stroke="currentColor" stroke-width="1.6"/>
@@ -678,7 +680,7 @@ export class StarMap {
                     <path d="M20.7 6.9H24.8V11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
                   </svg>
                 </span>
-                <span class="routeActionLabel">导航</span>
+                <span class="routeActionLabel" data-i18n="map.navigate">导航</span>
                 <kbd class="routeKey">X</kbd>
               </button>
             </div>
@@ -686,21 +688,21 @@ export class StarMap {
         </div>
         <div id="sm-rightHud" class="hudAnchor">
           <section id="sm-faction" class="panel">
-            <div class="small">管辖 / 航行状态</div>
+            <div class="small" data-i18n="map.jurisdiction">管辖 / 航行状态</div>
             <div class="panelRule"></div>
             <div class="big" id="sm-factionName">—</div>
-            <div class="factionSub"><i aria-hidden="true"></i><span id="sm-factionSub">标准星系入口</span></div>
+            <div class="factionSub"><i aria-hidden="true"></i><span id="sm-factionSub" data-i18n="map.status.standard">标准星系入口</span></div>
           </section>
-          <section id="sm-ports" class="panel" aria-label="本星系空间站" hidden>
-            <div class="portHead"><span>本星系空间站</span><span id="sm-portAction"></span></div>
+          <section id="sm-ports" class="panel" aria-label="本星系空间站" data-i18n-aria="map.stations" hidden>
+            <div class="portHead"><span data-i18n="map.stations">本星系空间站</span><span id="sm-portAction"></span></div>
             <div id="sm-portList"></div>
           </section>
           <section id="sm-planetRight" class="panel planetInfo" aria-hidden="true">
-            <div class="resourceHead"><span>地表与轨道资源</span><span id="sm-resourceCount">(0/5)</span></div>
+            <div class="resourceHead"><span data-i18n="map.resources">地表与轨道资源</span><span id="sm-resourceCount">(0/5)</span></div>
             <div class="resourceTiles" id="sm-resourceTiles"></div>
             <div class="traitSection">
-              <div class="traitHead"><span>勘测特征</span><small>SURVEY TRAITS</small></div>
-              <div class="traitText" id="sm-traitText">特征：不明 (0/3)</div>
+              <div class="traitHead"><span data-i18n="map.traits">勘测特征</span><small>SURVEY TRAITS</small></div>
+              <div class="traitText" id="sm-traitText" data-i18n="map.traitsUnknown0">特征：不明 (0/3)</div>
             </div>
           </section>
         </div>
@@ -712,9 +714,12 @@ export class StarMap {
         <div id="sm-nameTag"></div>
         <div id="sm-hoverMark" hidden><span id="sm-hoverName"></span></div>
       </div>
-      <div id="sm-loading"><div class="loadBox"><div class="loadTitle">系统星图</div><div class="loadBar"><i></i></div></div></div>`;
+      <div id="sm-loading"><div class="loadBox"><div class="loadTitle" data-i18n="map.loadTitle">系统星图</div><div class="loadBar"><i></i></div></div></div>`;
     document.body.appendChild(root);
     this.root = root;
+    say(root, () => t('map.title'), 'ariaLabel');
+    applyDom(root);
+    onLanguageChange(() => this.relabel());
     // Browser QA hook. Kept on the owned overlay rather than window so a
     // disposed/rebuilt universe cannot leave a stale global controller.
     Object.defineProperty(root, '__starMapController', { value: this, configurable: true });
@@ -776,7 +781,7 @@ export class StarMap {
         navArrow: this.els.navArrow,
         nameTag: this.els.nameTag,
         onSelect: (body) => this.onBodySelect(body),
-        describeBody: (body) => TYPE_LABELS[body.type] || '',
+        describeBody: (body) => (TYPE_COLORS[body.type] ? typeLabel(body.type) : ''),
         getPanels: overview => [...this.root.querySelectorAll('.panel:not([hidden]), #sm-modeBar')]
           .filter(panel => panel.getClientRects().length && (!panel.classList.contains('planetInfo') || (!overview && panel.classList.contains('active'))))
           .map(panel => panel.getBoundingClientRect()),
@@ -951,7 +956,7 @@ export class StarMap {
       // 预热 preview 缓存，减少点击时的生成延迟
       this.systemPreview(hit.star);
       this.els.hoverMark.hidden = false;
-      this.els.hoverName.textContent = this.systemLabelIdentity(hit.star).properName;
+      this.els.hoverName.textContent = localName(this.systemLabelIdentity(hit.star).properName);
       this.els.hoverMark.style.transform = `translate3d(${hit.sx.toFixed(1)}px,${hit.sy.toFixed(1)}px,0)`;
     });
     canvas.addEventListener('pointerleave', () => {
@@ -1213,8 +1218,9 @@ export class StarMap {
   }
 
   updateRail() {
-    this.els.railLabel.textContent = this.mode === 'system' ? '返回银河图' : '返回驾驶舱';
-    this.els.back.setAttribute('aria-label', this.mode === 'system' ? '返回银河图' : '返回飞行');
+    say(this.els.railLabel, this.mode === 'system' ? t('map.backGalaxy') : t('map.backCockpit'));
+    delete this.els.back.dataset.i18nAria;
+    this.els.back.setAttribute('aria-label', this.mode === 'system' ? t('map.backGalaxy') : t('map.backFlight'));
     for (const tab of this.root.querySelectorAll('[data-sm-tab]')) {
       const active = tab.dataset.smTab === this.mode;
       tab.classList.toggle('active', active);
@@ -1227,16 +1233,16 @@ export class StarMap {
     if (!this.els.tabSystem) return;
     const star = this.selectedStar;
     const name = star ? this.systemLabelIdentity(star).properName : '';
-    this.els.tabSystem.textContent = name ? ` · ${name}` : '';
+    this.els.tabSystem.textContent = name ? ` · ${localName(name)}` : '';
   }
 
   updateHints() {
     if (inputDevice() === 'pad') return this.updatePadHints();
     const hints = this.mode === 'system'
-      ? [['拖动旋转', 'LMB'], ['缩放', '↕'], ['切换行星', '← →'],
-        [this.selectedStar?.id === this.getUniverse().system.star.id ? '锁定航标' : '锁定恒星际航标', 'X'],
-        [this.sysview?.labelsVisible === false ? '显示名称' : '隐藏名称', 'V'], ['总览', 'Q'], ['返回银河', 'Esc']]
-      : [['点击恒星', 'LMB'], ['拖动星图', 'LMB'], ['滚轮缩放', '↕'], ['重置视野', 'Q'], ['返回', 'Esc']];
+      ? [[t('map.hint.rotateDrag'), 'LMB'], [t('map.hint.zoom'), '↕'], [t('map.hint.nextPlanet'), '← →'],
+        [this.selectedStar?.id === this.getUniverse().system.star.id ? t('map.lock') : t('map.lockStar'), 'X'],
+        [this.sysview?.labelsVisible === false ? t('map.hint.showNames') : t('map.hint.hideNames'), 'V'], [t('map.hint.overview'), 'Q'], [t('map.hint.toGalaxy'), 'Esc']]
+      : [[t('map.hint.clickStar'), 'LMB'], [t('map.hint.dragMap'), 'LMB'], [t('map.hint.wheelZoom'), '↕'], [t('map.hint.reset'), 'Q'], [t('map.hint.back'), 'Esc']];
     this.els.controls.replaceChildren();
     for (const [label, key] of hints) {
       const action = this.mode === 'system' && ['Q', 'V', 'Esc'].includes(key);
@@ -1246,6 +1252,20 @@ export class StarMap {
       if (action) el.addEventListener('click', () => this.handleKey({ code: key === 'Esc' ? 'Escape' : 'Key' + key }));
       this.els.controls.appendChild(el);
     }
+  }
+
+  // Words drawn from data are laid down again in the new language.
+  relabel() {
+    this.updateRail();
+    this.updateHints();
+    this.sysview?.relabel();
+    if (!this.renderer) return;
+    this.buildGalaxy(false);
+    if (!this.selectedStar) return;
+    const body = this.selectedPlanet;
+    this.selectStar(this.selectedStar, false);
+    this.selectedPlanet = null;
+    this.onBodySelect(body);
   }
 
   // ---- data -------------------------------------------------------------------
@@ -1288,17 +1308,17 @@ export class StarMap {
     const profile = bodyProfile(body, 100);
     const atmosphere = body.atmosphere?.composition
       ? `${body.atmosphere.composition.slice(0, 3).join(' / ')}${body.atmosphere.pressureBar == null ? '' : ` · ${body.atmosphere.pressureBar.toFixed(2)} bar`}`
-      : '近真空';
+      : t('map.vacuum');
     const moons = preview.bodies.filter((entry) => entry.isMoon && entry.parentSpec === body.index).length;
     return {
-      name: body.name,
-      system: preview.properName || preview.name,
+      name: localName(body.name),
+      system: localName(preview.properName || preview.name),
       catalog: preview.catalogId || '',
       type: profile.type,
       gravity: profile.gravity,
       temperature: profile.temperature,
       atmosphere,
-      moons: moons ? `${moons} 颗` : '无',
+      moons: moons ? t('map.moonCount', { n: moons }) : t('map.life.none'),
     };
   }
 
@@ -1326,7 +1346,7 @@ export class StarMap {
       const preview = this.systemPreview(star);
       const types = preview.bodies.filter((body) => !body.isMoon).map((body) => body.type);
       const dist = star.pos.distanceTo(nav.pos);
-      if (query && !preview.name.toLocaleLowerCase().includes(query) && !star.id.includes(query)) return false;
+      if (query && !preview.name.toLocaleLowerCase().includes(query) && !localName(preview.name).toLocaleLowerCase().includes(query) && !star.id.includes(query)) return false;
       if (this.filter === 'habitable' && !types.some((type) => type === 'lush' || type === 'ocean')) return false;
       if (this.filter === 'anomaly' && !types.some((type) => type === 'exotic' || type === 'lava' || type === 'toxic' || type === 'blackHole')) return false;
       if (this.filter === 'frontier' && dist < maxDistance * 0.58) return false;
@@ -1618,9 +1638,9 @@ export class StarMap {
       this.resetGalaxyView(focusedResult);
     }
     this.els.count.textContent = `${globalStars.filter((star) => star.kind !== 'blackHole').length} / 1024`;
-    this.els.sector.textContent = this.systemLabelIdentity(current).properName;
+    this.els.sector.textContent = localName(this.systemLabelIdentity(current).properName);
     const filtered = this.filter !== 'all' || this.els.search.value.trim();
-    this.els.match.textContent = filtered ? `${stars.length} 个星系` : '附近 ' + stars.length + ' 个星系';
+    this.els.match.textContent = filtered ? t('map.systems', { n: stars.length }) : t('map.nearby', { n: stars.length });
     this.buildGalaxyLabels(this.galaxyLabelCandidates(stars, globalStars), current);
     this.updateSelectionMarker();
     this.updateGalaxyOverview(true);
@@ -1754,22 +1774,22 @@ export class StarMap {
       button.className = 'sm-map-label';
       button.innerHTML = '<i></i><strong></strong><small></small>';
       button.children[0].style.setProperty('--label-color', `#${star.color.getHexString()}`);
-      button.children[1].textContent = identity.properName;
+      button.children[1].textContent = localName(identity.properName);
       button.children[2].textContent = star.id === current.id
-        ? '当前位置'
+        ? t('map.here')
         : identity.isBlackHoleSystem
-          ? 'BH · 唯一引力观测禁区'
+          ? t('map.labelHole')
           : star.civilizationTag
-            ? `文明 · ${civilizationLabel(star.civilizationTag)}`
+            ? t('map.labelSite', { site: civilizationLabel(star.civilizationTag) })
           : preview
-            ? `${physicalStarClass(preview.stars[0]).code} · ${preview.bodies.filter((b) => !b.isMoon).length} 行星`
+            ? `${physicalStarClass(preview.stars[0]).code} · ${t('map.planets', { n: preview.bodies.filter((b) => !b.isMoon).length })}`
             : identity.catalogId;
       button.classList.toggle('current', star.id === current.id);
       button.classList.toggle('selected', star.id === this.selectedStar?.id);
       button.classList.toggle('black-hole', identity.isBlackHoleSystem);
       button.classList.toggle('notable', priority >= 80);
       button.setAttribute('role', 'button');
-      button.setAttribute('aria-label', identity.isBlackHoleSystem ? `${identity.properName} · 唯一黑洞系统` : identity.properName);
+      button.setAttribute('aria-label', identity.isBlackHoleSystem ? `${localName(identity.properName)} · ${t('map.onlyHole')}` : localName(identity.properName));
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         this.selectStar(star, false);
@@ -1778,7 +1798,7 @@ export class StarMap {
       this.els.labelLayer.appendChild(button);
       return {
         button, position, star,
-        width: identity.isBlackHoleSystem ? 178 : Math.min(176, 26 + identity.properName.length * 12.5),
+        width: identity.isBlackHoleSystem ? 178 : Math.min(176, 26 + localName(identity.properName).length * (isChinese() ? 12.5 : 7.5)),
         height: star.id === current.id ? 36 : 32,
         compactHeight: 18,
         priority,
@@ -1890,7 +1910,7 @@ export class StarMap {
     }
     const preview = this.systemPreview(star);
     const cls = preview.isBlackHoleSystem
-      ? { code: 'BH', label: '黑洞系统', temp: '事件视界 · 相对论观测目标' }
+      ? { code: 'BH', label: t('map.holeSystem'), temp: t('map.holeTemp') }
       : physicalStarClass(preview.stars[0]);
     const distance = star.pos.distanceTo(this.getNav().pos);
     const primaryCount = preview.bodies.filter((body) => !body.isMoon && body.type !== 'blackHole').length;
@@ -1902,10 +1922,10 @@ export class StarMap {
     const survey = this.surveyPercent(preview, status);
 
     this.els.targetCode.textContent = `${preview.catalogId} // ${cls.code}-CLASS`;
-    this.els.catalog.textContent = preview.isBlackHoleSystem ? '引力观测区'
-      : preview.stars.length > 1 ? '双星系统' : '单星系统';
+    this.els.catalog.textContent = preview.isBlackHoleSystem ? t('map.gravityZone')
+      : preview.stars.length > 1 ? t('map.binary') : t('map.single');
     const siteLabel = civilizationLabel(star.civilizationTag);
-    this.els.targetName.textContent = siteLabel ? `${preview.properName} · ${siteLabel}` : preview.properName;
+    say(this.els.targetName, siteLabel ? `${localName(preview.properName)} · ${siteLabel}` : localName(preview.properName));
     this.els.classBox.textContent = cls.code;
     this.els.classBox.style.background = preview.isBlackHoleSystem
       ? '#e8bd82'
@@ -1913,16 +1933,17 @@ export class StarMap {
     this.els.classBox.style.color = '#041007';
     this.els.surveyValue.textContent = `${survey}%`;
     this.els.surveyBar.style.setProperty('--survey-progress', this.els.surveyValue.textContent);
-    this.els.surveyBar.setAttribute('aria-label', survey === 100 ? '已到访：完整星系数据' : `远程传感器覆盖 · ${status.advisory}`);
-    this.els.factionName.textContent = siteLabel ? '人类边疆共同体' : status.name;
-    const advisoryText = siteLabel ? `${siteLabel} · 已登记文明航标` : status.advisory;
-    if (this.els.factionSub) this.els.factionSub.textContent = advisoryText;
-    this.els.faction.dataset.tone = preview.isBlackHoleSystem || /高风险|禁区/.test(status.name + status.advisory)
+    this.els.surveyBar.setAttribute('aria-label', survey === 100 ? t('map.visited') : t('map.remote', { advisory: status.advisory }));
+    this.els.factionName.textContent = siteLabel ? t('map.faction') : status.name;
+    const advisoryText = siteLabel ? t('map.registered', { site: siteLabel }) : status.advisory;
+    if (this.els.factionSub) say(this.els.factionSub, advisoryText);
+    this.els.faction.dataset.tone = preview.isBlackHoleSystem || status.alert
       ? 'hazard'
       : (preview.isHome || siteLabel) ? 'core' : 'normal';
     this.buildGlyph(preview);
-    this.els.distance.textContent = isCurrent ? '当前位置' : distanceText(distance);
-    this.els.planets.textContent = `${primaryCount} 行星 / ${moonCount - compactCount} 卫星${compactCount ? ` / ${compactCount} 致密天体` : ''}`;
+    this.els.distance.textContent = isCurrent ? t('map.here') : distanceText(distance);
+    this.els.planets.textContent = [t('map.planets', { n: primaryCount }), t('map.moonsShort', { n: moonCount - compactCount }),
+      compactCount ? t('map.compact', { n: compactCount }) : ''].filter(Boolean).join(' / ');
     this.els.temperature.textContent = cls.temp;
     this.updateSelectionMarker();
     this.updateModeTabTarget();
@@ -1940,22 +1961,22 @@ export class StarMap {
     ports.hidden = !local?.length;
     if (ports.hidden) return;
     const flying = this.getState() === 'space';
-    portAction.textContent = flying ? '锁定航标' : '起飞后可导航';
+    portAction.textContent = flying ? t('map.lock') : t('map.afterTakeoff');
     for (const { site, planet, bay } of local) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.port = site.id;
       button.setAttribute('aria-pressed', String(this.getCourse()?.port?.site.id === site.id));
       button.disabled = !flying;
-      button.setAttribute('aria-label', `导航至${site.name} ${bay.id}`);
+      button.setAttribute('aria-label', t('map.navigateTo', { name: `${localName(site.name)} ${bay.id}` }));
       const icon = site.type === 'orbital-yard'
         ? '<path d="M4 10 11 5h10l7 5-2 10-5 7 2-14H9l2 14-5-7zM16 1v4m0 8v17m-3-10h6"/>'
         : '<ellipse cx="16" cy="16" rx="14" ry="6"/><path d="M2 16v3c0 8 28 8 28 0v-3M16 2v28m-3-16V7h6v7M6 17l10 2 10-2"/>';
       button.innerHTML = `<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">${icon}</svg>
         <span><strong></strong><small></small></span><b></b>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 15 15 3H5m10 0v10"/></svg>`;
-      button.querySelector('strong').textContent = site.name;
-      button.querySelector('small').textContent = `${planet.name}轨道  ·  ${site.altitude / 1000} km`;
+      button.querySelector('strong').textContent = localName(site.name);
+      button.querySelector('small').textContent = `${t('map.orbitOf', { planet: localName(planet.name) })}  ·  ${site.altitude / 1000} km`;
       button.querySelector('b').textContent = bay.id;
       button.addEventListener('pointerenter', () => { if (!button.disabled) playMapSound('ui_hover'); });
       button.addEventListener('click', () => {
@@ -1978,13 +1999,13 @@ export class StarMap {
     const parts = [];
     if (preview.isBlackHoleSystem) {
       const mainAttrs = compact
-        ? ` role="button" data-glyph-index="${compact.index}" aria-label="${compact.name}"`
+        ? ` role="button" data-glyph-index="${compact.index}" aria-label="${localName(compact.name)}"`
         : '';
       parts.push(`<i class="gMain gMainBh"${mainAttrs}></i>`);
       preview.stars.slice(0, 6).forEach((capturedStar, i) => {
         const cHex = new THREE.Color(capturedStar.color).getHexString();
         const size = 12 + Math.min(5, (capturedStar.radiusRender / 7e6) * 5);
-        parts.push(`<i class="gNode gCapturedStar" aria-label="${capturedStar.displayName || '伴星'}" style="left:${slots[i] ?? 86}%;width:${size.toFixed(0)}px;height:${size.toFixed(0)}px;background:#${cHex};border-color:#fff6e5;box-shadow:0 0 8px #${cHex}88"></i>`);
+        parts.push(`<i class="gNode gCapturedStar" aria-label="${capturedStar.displayName ? localName(capturedStar.displayName) : t('map.companion')}" style="left:${slots[i] ?? 86}%;width:${size.toFixed(0)}px;height:${size.toFixed(0)}px;background:#${cHex};border-color:#fff6e5;box-shadow:0 0 8px #${cHex}88"></i>`);
       });
     } else {
       parts.push(`<i class="gMain${binary ? ' gBinary' : ''}" style="background:#${starColor.getHexString()};${companion}"></i>`);
@@ -1993,13 +2014,13 @@ export class StarMap {
         const size = Math.min(22, 7 + Math.sqrt(body.radius / 300000) * 7);
         const color = new THREE.Color(TYPE_COLORS[body.type] || 0x9ea7aa);
         const left = 20 + (i + 0.5) * 78 / primaries.length;
-        parts.push(`<button class="gPlanet" data-glyph-index="${body.index}" aria-label="${body.name}"
+        parts.push(`<button class="gPlanet" data-glyph-index="${body.index}" aria-label="${localName(body.name)}"
           style="left:${left}%;--disc:${size.toFixed(1)}px;--type:#${color.getHexString()}">
           <i>${'<b></b>'.repeat(moons)}</i></button>`);
       });
     }
-    const summary = preview.isBlackHoleSystem ? `黑洞  ·  ${preview.stars.length} 颗伴星`
-      : `${primaries.length} 颗行星  ·  ${preview.bodies.length - primaries.length} 颗卫星`;
+    const summary = preview.isBlackHoleSystem ? t('map.holeSummary', { n: preview.stars.length })
+      : `${t('map.planetCount', { n: primaries.length })}  ·  ${t('map.moonTotal', { n: preview.bodies.length - primaries.length })}`;
     this.els.glyph.innerHTML = parts.join('') + '<div class="glyphCaption"></div>';
     this.glyphSummary = summary;
     this.updateGlyphCaption(null);
@@ -2023,12 +2044,12 @@ export class StarMap {
 
   updateGlyphCaption(body) {
     const caption = this.els.glyph.querySelector('.glyphCaption');
-    if (caption) caption.textContent = body ? `${body.name}  ·  ${TYPE_LABELS[body.type]}` : this.glyphSummary;
+    if (caption) caption.textContent = body ? `${localName(body.name)}  ·  ${typeLabel(body.type)}` : this.glyphSummary;
   }
 
   updateSystemPanel(preview) {
     // identity fields were already filled by selectStar; nothing else per-frame
-    this.els.detailSystem.textContent = preview.name;
+    this.els.detailSystem.textContent = localName(preview.name);
   }
 
   onBodySelect(body) {
@@ -2050,7 +2071,7 @@ export class StarMap {
       const id = this.selectedStar?.id;
       this.arrivals = arrivalOptions(body, id, this.getUniverse().civilizationSites,
         body ? portEntriesFor(id, body.bodyId) : []);
-      arrival.replaceChildren(...this.arrivals.map(item => new Option(item.label, item.kind)));
+      arrival.replaceChildren(...this.arrivals.map(item => new Option(localName(item.label), item.kind)));
       arrival.closest('.arrivalPicker').hidden = !this.arrivals.length;
       arrival.dispatchEvent(new Event('change'));
     }
@@ -2060,7 +2081,7 @@ export class StarMap {
     const signalBonus = body.isMoon ? -10 : (body.type === 'gasGiant' || body.type === 'iceGiant') ? 14 : 4;
     const survey = systemSurvey === 100 ? 100 : Math.round(THREE.MathUtils.clamp(systemSurvey + signalBonus, 12, 82));
     const profile = bodyProfile(body, survey);
-    this.els.detailName.textContent = body.name;
+    this.els.detailName.textContent = localName(body.name);
     this.els.detailSurveyValue.textContent = `${survey}%`;
     this.els.detailSurveyBar.style.setProperty('--survey-progress', `${survey}%`);
     this.els.detailType.textContent = profile.type;
@@ -2076,9 +2097,9 @@ export class StarMap {
       .map((value, index) => {
         const known = index < profile.knownResources;
         const cat = known ? ` data-cat="${resourceCategory(value)}"` : '';
-        return `<div class="resourceTile${known ? '' : ' unknown'}"${cat}>${known ? value : '未识别'}</div>`;
+        return `<div class="resourceTile${known ? '' : ' unknown'}"${cat}>${known ? resourceName(value) : t('map.unidentified')}</div>`;
       }).join('');
-    this.els.traitText.textContent = profile.traits;
+    say(this.els.traitText, profile.traits);
   }
 
   updateRouteAction() {
@@ -2088,11 +2109,12 @@ export class StarMap {
     const canWarp = (hasTarget || this.selectedStar && !isCurrent) && this.getState() === 'space';
     const label = this.els.routeAction.querySelector('.routeActionLabel');
     this.els.routeAction.disabled = !canWarp;
-    label.textContent = isCurrent && !hasTarget ? '选择目标星球'
-      : this.getState() !== 'space' ? '需返回飞船'
-        : !hasTarget ? '锁定航标 · 恒星近旁'
-          : this.selectedPlanet.type === 'blackHole' ? '锁定航标 · 安全观测距离' : '锁定航标';
-    if (canWarp && this.courseSelected()) label.textContent = '取消航标';
+    say(label, isCurrent && !hasTarget ? t('map.pickPlanet')
+      : this.getState() !== 'space' ? t('map.backToShip')
+        : !hasTarget ? t('map.lockNearStar')
+          : this.selectedPlanet.type === 'blackHole' ? t('map.lockSafe') : t('map.lock'));
+    if (canWarp && this.courseSelected()) label.textContent = t('map.cancelCourse');
+    delete this.els.routeAction.dataset.i18nAria;
     this.els.routeAction.setAttribute('aria-label', label.textContent);
   }
 
@@ -2208,7 +2230,7 @@ export class StarMap {
           this.systemPreview(hit.star);
         }
         this.els.hoverMark.hidden = false;
-        this.els.hoverName.textContent = this.systemLabelIdentity(hit.star).properName;
+        this.els.hoverName.textContent = localName(this.systemLabelIdentity(hit.star).properName);
         this.els.hoverMark.style.transform = `translate3d(${hit.sx.toFixed(1)}px,${hit.sy.toFixed(1)}px,0)`;
       } else if (this._lastHoverStar) {
         this._lastHoverStar = null;
@@ -2302,11 +2324,11 @@ export class StarMap {
     const stick = (side) => padGlyph(null, { stick: side });
     const here = this.selectedStar?.id === this.getUniverse().system.star.id;
     const hints = this.mode === 'system'
-      ? [['指向天体', stick('L')], ['选中', g('A')], [here ? '锁定航标' : '锁定恒星际航标', g('Y')],
-        ['旋转', stick('R')], ['缩放', g('LT') + g('RT')],
-        [this.sysview?.labelsVisible === false ? '显示名称' : '隐藏名称', g('RS')], ['总览', g('LB')], ['返回银河', g('B')]]
-      : [['选择准星下的恒星', g('A')], ['移动星图', stick('L')], ['缩放', g('LT') + g('RT')],
-        ['重置视野', g('LB')], ['返回', g('B')]];
+      ? [[t('map.hint.point'), stick('L')], [t('map.hint.select'), g('A')], [here ? t('map.lock') : t('map.lockStar'), g('Y')],
+        [t('map.hint.rotate'), stick('R')], [t('map.hint.zoom'), g('LT') + g('RT')],
+        [this.sysview?.labelsVisible === false ? t('map.hint.showNames') : t('map.hint.hideNames'), g('RS')], [t('map.hint.overview'), g('LB')], [t('map.hint.toGalaxy'), g('B')]]
+      : [[t('map.hint.pickAtReticle'), g('A')], [t('map.hint.moveMap'), stick('L')], [t('map.hint.zoom'), g('LT') + g('RT')],
+        [t('map.hint.reset'), g('LB')], [t('map.hint.back'), g('B')]];
     this.els.controls.replaceChildren();
     for (const [label, glyphs] of hints) {
       const el = document.createElement('span');

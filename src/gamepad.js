@@ -32,6 +32,7 @@ import { pad } from './pad-state.js';
 import { closeWheel, holdRing, openWheel, padToast, wheelIsOpen, wheelPoint, wheelTurnPage } from './pad-ui.js';
 import { aimAssistPull, aimAssistScale } from './aim-assist.js';
 import { wheelPages } from './pad-wheel-items.js';
+import { t } from './i18n/index.js';
 
 const TRIGGER_ON = 0.3;
 const TRIGGER_OFF = 0.16;
@@ -579,7 +580,7 @@ function playFrame(s, dt, now, ctx) {
       if (down && s.edge(i)) landHold = { down: true, at: now, fired: false };
       if (landHold.down && down && !landHold.fired) {
         const progress = (now - landHold.at) / HOVER_HOLD_MS;
-        if (progress > 0.25) holdRing('悬停跳伞', Math.min(1, progress));
+        if (progress > 0.25) holdRing(t('wheel.hoverDrop'), Math.min(1, progress));
         if (progress >= 1) {
           landHold.fired = true;
           holdRing(null);
@@ -839,7 +840,7 @@ function installDeviceSwitching() {
     // Unplugged mid-play: pause, so the ship does not fly on unattended.
     if (!activePad() && inputDevice() === 'pad' && (context === 'flight' || context === 'foot')) {
       tap('Escape');
-      padToast('手柄已断开 · 重新连接后按任意键继续', 9000);
+      padToast(t('pad.disconnected'), 9000);
       context = '';
       lostPad = true;
     }

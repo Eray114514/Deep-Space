@@ -8,6 +8,7 @@ const KEY = 'deepspace.prefs.v1';
 
 export const PREF_DEFAULTS = Object.freeze({
   game: Object.freeze({
+    language: 'auto',       // auto follows the browser; otherwise a language code
     hints: 'auto',          // auto: tutorial lines fade after a few sessions; always; off
     cameraShake: true,      // cockpit throttle and atmosphere shake
     dimLightning: false,
@@ -70,6 +71,8 @@ function sanitize(raw) {
         value = false; // saves are sealed: nothing may write one
       } else if (typeof fallback === 'boolean') {
         value = typeof value === 'boolean' ? value : fallback;
+      } else if (key === 'language') {
+        value = typeof value === 'string' && /^(auto|[a-z]{2,3}(-\w+)*)$/i.test(value) ? value : fallback;
       } else if (key === 'hints') {
         value = ['auto', 'always', 'off'].includes(value) ? value : fallback;
       } else if (key === 'padSprint') {

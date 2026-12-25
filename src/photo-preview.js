@@ -1,5 +1,6 @@
 import { nursery, raiseTrees } from './vegetation/tree-nursery.js';
 import { cheaperPhotoProfile, photoProfile } from './photo-quality.js';
+import { t } from './i18n/index.js';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const expanded = new WeakSet();
@@ -368,7 +369,7 @@ export class PhotoPreview {
       this.since = 0;
       if (this.fps < 10) {
         const lighter = cheaperPhotoProfile(this.profile, base);
-        if (!lighter) throw Error('当前场景帧率过低，已恢复原画质');
+        if (!lighter) throw Error(t('photo.previewTooSlow'));
         this.reductions++;
         this.profile = lighter;
         this.apply();

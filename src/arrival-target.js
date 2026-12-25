@@ -1,5 +1,7 @@
 import { Vector3 } from 'three';
 import { stormAxisAt } from './giant-weather.js';
+import { t } from './i18n/index.js';
+import { localName } from './i18n/names.js';
 
 // Keep a route body-relative through preview, deferred construction and
 // the warp. Never retain a live object from the departure system.
@@ -8,18 +10,18 @@ export function arrivalOptions(body, systemId, sites, ports) {
   const giant = body.type === 'gasGiant' || body.type === 'iceGiant';
   const ring = !body.isMoon && body.ringSystem?.present;
   const options = [
-    { kind: 'disk', label: ring ? '全景 · 含星环' : '全景轨道' },
-    { kind: 'low', label: giant ? '云顶上空' : '低轨掠视' },
+    { kind: 'disk', label: ring ? t('dest.diskRing') : t('dest.disk') },
+    { kind: 'low', label: giant ? t('dest.cloudTops') : t('dest.low') },
   ];
-  if (giant) options.push({ kind: 'storm', label: '主风暴中心' }, { kind: 'dayStorm', label: '向阳面风暴' });
-  if (ring) options.push({ kind: 'gap', label: '主环隙' });
+  if (giant) options.push({ kind: 'storm', label: t('dest.storm') }, { kind: 'dayStorm', label: t('dest.dayStorm') });
+  if (ring) options.push({ kind: 'gap', label: t('dest.gap') });
   const site = sites.find(s => s.systemId === systemId && s.bodyId === body.bodyId && s.landingZone?.enabled);
-  if (site) options.push({ kind: 'site', label: site.anchor === 'surface' ? '地表基地上空' : '浮空城上空',
+  if (site) options.push({ kind: 'site', label: site.anchor === 'surface' ? t('dest.base') : t('dest.city'),
     normal: site.landingZone.normal });
   for (const { site: port } of ports) {
-    options.push({ kind: 'port', label: port.name + ' · 外围', portId: port.id });
+    options.push({ kind: 'port', label: t('dest.port', { name: localName(port.name) }), portId: port.id });
   }
-  options.push({ kind: 'coordinates', label: '指定经纬度' });
+  options.push({ kind: 'coordinates', label: t('dest.coordinates') });
   return options;
 }
 

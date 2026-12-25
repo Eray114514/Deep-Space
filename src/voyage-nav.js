@@ -2,20 +2,21 @@
 // geometry is voyage-route.js; the game supplies everything it can see or say.
 import { VOYAGE, Voyage } from './voyage.js';
 import { createRoute } from './voyage-route.js';
+import { t } from './i18n/index.js';
 
 const READY_LIMIT = 20, FAR_LIMIT = 25;
 const REFUSED = {
-  structure: '航路受阻 · 请先驶离附近构件',
-  blocked: '当前航路受阻 · 请调整位置后重试',
-  gone: '目的地暂不可用 · 请在星图重新选择',
-  near: '已在目的地附近',
+  get structure() { return t('voyage.structure'); },
+  get blocked() { return t('voyage.blocked'); },
+  get gone() { return t('voyage.gone'); },
+  get near() { return t('voyage.near'); },
 };
 
 const PHASES = {
-  align: v => v.waiting ? '等待目的地数据' : v.off > .25 ? '对准航向' : '远航蓄能 ' + Math.floor(100 * v.charge) + '%',
-  climb: () => '离场爬升',
-  run: v => v.held && v.hold < .7 ? '等待目的地数据' : v.between ? '恒星际航行' : v.closing ? '减速进近' : '远航',
-  drop: () => '脱离远航',
+  align: v => v.waiting ? t('voyage.waiting') : v.off > .25 ? t('voyage.align') : t('voyage.charging', { percent: Math.floor(100 * v.charge) }),
+  climb: () => t('voyage.climb'),
+  run: v => v.held && v.hold < .7 ? t('voyage.waiting') : v.between ? t('voyage.interstellar') : v.closing ? t('voyage.closing') : t('voyage.cruising'),
+  drop: () => t('voyage.drop'),
 };
 export const voyagePhase = voyage => PHASES[voyage.phase]?.(voyage) ?? '';
 
@@ -43,7 +44,7 @@ export class Navigator {
   // No stopping and no turning between two systems.
   get committed() {
     if (!this.voyage?.between) return false;
-    this.game.hint('恒星际航行中 · 抵达目标星系后可退出');
+    this.game.hint(t('voyage.noExit'));
     return true;
   }
 
@@ -129,7 +130,7 @@ export class Navigator {
       this.waited += dt;
       if (this.waited > READY_LIMIT || game.failed(voyage.goal)) {
         voyage.leave();
-        game.hint('目的地尚未就绪 · 请稍后再试');
+        game.hint(t('voyage.notReady'));
       }
     }
     if (voyage?.held) {

@@ -9,6 +9,7 @@
 
 import { pad } from './pad-state.js';
 import { padGlyph } from './key-glyphs.js';
+import { t } from './i18n/index.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SLOW = 0.25;
@@ -79,8 +80,8 @@ function render() {
   const chosen = items[wheel.slot];
   r.querySelector('.pad-wheel-centre b').textContent = chosen ? chosen.label : page.title;
   r.querySelector('.pad-wheel-centre span').textContent = chosen
-    ? (chosen.disabled ? chosen.why || '当前不可用' : chosen.hint || '松开确认')
-    : '右摇杆选择 · 回中松开取消';
+    ? (chosen.disabled ? chosen.why || t('wheel.unavailable') : chosen.hint || t('wheel.release'))
+    : t('wheel.howTo');
   const tabs = r.querySelector('.pad-wheel-tabs');
   tabs.replaceChildren();
   if (wheel.pages.length > 1) {
@@ -90,7 +91,7 @@ function render() {
   }
   const foot = r.querySelector('.pad-wheel-foot');
   foot.innerHTML = wheel.pages.length > 1
-    ? `<span class="kg">${padGlyph('RB')}</span> 翻页`
+    ? `<span class="kg">${padGlyph('RB')}</span> ${t('wheel.page')}`
     : '';
 }
 

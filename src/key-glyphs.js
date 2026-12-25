@@ -8,6 +8,7 @@ import { boundCode, keyLabel } from './input-remap.js';
 import { gamePrefs } from './game-prefs.js';
 import { buttonForCode, buttonLabel, buttonShape, LMB, RMB, WHEEL, WHEEL_CODES } from './pad-bindings.js';
 import { pad } from './pad-state.js';
+import { t } from './i18n/index.js';
 
 let device = 'kbm';
 const listeners = new Set();
@@ -75,7 +76,7 @@ function codeFor(token) {
 
 function mouseGlyph(part) {
   const fill = (p) => (p === part ? ' class="on"' : '');
-  return `<kbd class="kc kc-mouse" aria-label="${{ l: '鼠标左键', r: '鼠标右键', m: '鼠标中键', w: '鼠标滚轮' }[part]}">`
+  return `<kbd class="kc kc-mouse" aria-label="${t('mouse.' + part)}">`
     // A zero-width text run gives the glyph the same baseline as lettered keycaps.
     + '\u200b<svg viewBox="0 0 12 16" aria-hidden="true"><rect x=".75" y=".75" width="10.5" height="14.5" rx="5.25"/>'
     + `<path${fill('l')} d="M6 .75A5.25 5.25 0 0 0 .75 6v.5H6Z"/><path${fill('r')} d="M6 .75A5.25 5.25 0 0 1 11.25 6v.5H6Z"/>`
@@ -95,7 +96,7 @@ const PS_FACE = {
 export function padGlyph(button, { stick = null } = {}) {
   const family = pad.family;
   if (stick) {
-    return `<kbd class="kc kc-pad kc-stick kc-tilt" data-pad="${stick}S" aria-label="${stick === 'L' ? '左' : '右'}摇杆">${stick}</kbd>`;
+    return `<kbd class="kc kc-pad kc-stick kc-tilt" data-pad="${stick}S" aria-label="${t('pad.stick' + stick)}">${stick}</kbd>`;
   }
   const shape = buttonShape(button);
   const label = buttonLabel(button, family);

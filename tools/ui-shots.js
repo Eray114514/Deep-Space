@@ -8,10 +8,12 @@
 //   node tools/ui-shots.js hud --size wide,phone    wide, laptop, phone, landscape
 //   node tools/ui-shots.js hud --bg shot.png        over another backdrop (or none)
 //   node tools/ui-shots.js pause --pad              with controller glyphs
+//   node tools/ui-shots.js --lang en                in another language (files end -en)
 //   node tools/ui-shots.js --list
 //
 // Output: test-results/ui/<state>-<size>.png and sheet-<size>.jpg.
-// What it cannot show: the star map, photo mode, the radio, the walking dial,
+// The star map's panels, photo mode, the radio and the ship file are shown
+// without their 3D views. What it cannot show: those views, the walking dial,
 // anything main.js writes at run time, and the way the HUD reads in motion over
 // the real picture. Check those in the game.
 import { mkdir, readFile } from 'node:fs/promises';
@@ -23,19 +25,21 @@ const SIZES = { wide: [1600, 900], laptop: [1366, 768], phone: [390, 844], lands
 const OUT = 'test-results/ui';
 
 const names = [];
-const options = { size: 'wide', bg: '.github/readme/meadow.webp', pad: false, list: false };
+const options = { size: 'wide', bg: '.github/readme/meadow.webp', pad: false, list: false, lang: 'zh-CN' };
 const args = process.argv.slice(2);
 while (args.length) {
   const arg = args.shift();
   if (arg === '--pad') options.pad = true;
   else if (arg === '--list') options.list = true;
-  else if (arg === '--size' || arg === '--bg') options[arg.slice(2)] = args.shift();
+  else if (arg === '--size' || arg === '--bg' || arg === '--lang') options[arg.slice(2)] = args.shift();
   else if (arg.startsWith('--')) throw Error('Unknown option: ' + arg);
   else names.push(arg);
 }
 const sizes = options.size.split(',');
 for (const size of sizes) if (!SIZES[size]) throw Error('Unknown size: ' + size);
 const backdrop = options.bg === 'none' ? null : await readFile(options.bg);
+
+const suffix = options.lang === 'zh-CN' ? '' : `-${options.lang}`;
 
 const { server, port } = await startServer(0);
 const browser = await chromium.launch({
@@ -46,7 +50,8 @@ let failures = 0;
 
 async function open(size) {
   const [width, height] = SIZES[size];
-  const page = await browser.newPage({ viewport: { width, height } });
+  // The game picks its language from the browser, as it would for a player.
+  const page = await browser.newPage({ viewport: { width, height }, locale: options.lang });
   page.on('pageerror', error => { failures++; console.error('page error:', String(error).split('\n')[0]); });
   page.on('response', response => {
     if (response.status() >= 400) { failures++; console.error(response.status(), response.url()); }
@@ -66,7 +71,7 @@ async function shoot(state, size) {
   await page.evaluate(() => document.fonts.ready);
   // Menu entrances and the HUD's boot sequence take up to a second and a half.
   await page.waitForTimeout(state.startsWith('hud') ? 2000 : 900);
-  const file = `${OUT}/${state}-${size}.png`;
+  const file = `${OUT}/${state}-${size}${suffix}.png`;
   await page.screenshot({ path: file });
   await page.close();
   return { state, file };
@@ -84,7 +89,7 @@ async function sheet(shots, size) {
     body { margin: 0; padding: 4px; display: grid; grid-template-columns: repeat(${columns}, ${thumb}px); gap: 8px; background: #fff; }
     figure { margin: 0; font: 14px/1.6 sans-serif; } img { display: block; width: 100%; }
   </style>${figures.join('')}`);
-  const file = `${OUT}/sheet-${size}.jpg`;
+  const file = `${OUT}/sheet-${size}${suffix}.jpg`;
   await page.screenshot({ path: file, fullPage: true, quality: 82 });
   await page.close();
   return file;

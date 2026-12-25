@@ -5,6 +5,8 @@
 // jumps on foot). Menus, the star map and the photo camera use fixed,
 // conventional buttons (A confirm, B back) and are not rebindable.
 
+import { t } from './i18n/index.js';
+
 // Standard Gamepad mapping, by button index.
 export const BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'VIEW', 'MENU', 'LS', 'RS', 'UP', 'DOWN', 'LEFT', 'RIGHT', 'HOME'];
 export const BUTTON_INDEX = Object.fromEntries(BUTTONS.map((name, i) => [name, i]));
@@ -19,7 +21,7 @@ const LABELS = {
   switch: { A: 'B', B: 'A', X: 'Y', Y: 'X', LB: 'L', RB: 'R', LT: 'ZL', RT: 'ZR', VIEW: '−', MENU: '+', LS: 'LS', RS: 'RS' },
 };
 const DPAD = { UP: '↑', DOWN: '↓', LEFT: '←', RIGHT: '→', HOME: 'HOME' };
-export const FAMILY_NAMES = { xbox: 'Xbox', playstation: 'PlayStation', switch: 'Switch', generic: '通用手柄' };
+export const familyName = (family) => ({ xbox: 'Xbox', playstation: 'PlayStation', switch: 'Switch' })[family] || t('pad.family.generic');
 
 export function familyOf(id = '') {
   const s = id.toLowerCase();
@@ -47,7 +49,7 @@ export function buttonShape(button) {
 export const LMB = 0;
 export const RMB = 2;
 
-// [action, default code, default button, label]. Every assignable button
+// [action, default code, default button]; names are under pad.action.*. Every assignable button
 // does exactly one thing per context. Codes that are not keys: WHEEL opens
 // the quick wheel, SWAP returns to the previous weapon. The flight throttle
 // and reverse are analog on a trigger and full on any other button.
@@ -60,38 +62,38 @@ export const WHEEL_CODES = new Set(['KeyT', 'KeyE', 'KeyM', 'KeyN', 'KeyK', 'Key
   'KeyL', 'BracketLeft', 'BracketRight', 'Backspace']);
 export const PAD_ACTIONS = {
   flight: [
-    ['throttle', 'KeyW', 'RT', '油门（按多深推多大，按到底助推）'],
-    ['reverse', 'KeyS', 'LT', '刹车 / 反推'],
-    ['fire', LMB, 'RB', '开火'],
-    ['freeLook', 'KeyZ', 'RS', '按住自由视角（双击锁定）'],
-    ['interact', 'KeyF', 'A', '交互 / 起身'],
-    ['pulse', 'Space', 'Y', '脉冲冲刺 / 点火起飞'],
-    ['land', 'KeyL', 'X', '自动着陆 / 停靠（按住 = 悬停跳伞）'],
-    ['view', 'KeyV', 'B', '切换视角'],
-    ['cruise', 'KeyG', 'LS', '高速航行 / 航标出发'],
-    ['photo', 'KeyP', 'UP', '拍照模式'],
-    ['brake', 'KeyX', 'DOWN', '紧急制动'],
-    ['radio', 'KeyN', 'LEFT', '舰载电台'],
-    ['radioNext', 'BracketRight', 'RIGHT', '电台下一首'],
-    ['map', 'KeyM', 'VIEW', '银河星图（按住：镜头缩放）'],
-    ['wheel', WHEEL, 'LB', '快捷轮盘（按住）'],
+    ['throttle', 'KeyW', 'RT'],
+    ['reverse', 'KeyS', 'LT'],
+    ['fire', LMB, 'RB'],
+    ['freeLook', 'KeyZ', 'RS'],
+    ['interact', 'KeyF', 'A'],
+    ['pulse', 'Space', 'Y'],
+    ['land', 'KeyL', 'X'],
+    ['view', 'KeyV', 'B'],
+    ['cruise', 'KeyG', 'LS'],
+    ['photo', 'KeyP', 'UP'],
+    ['brake', 'KeyX', 'DOWN'],
+    ['radio', 'KeyN', 'LEFT'],
+    ['radioNext', 'BracketRight', 'RIGHT'],
+    ['map', 'KeyM', 'VIEW'],
+    ['wheel', WHEEL, 'LB'],
   ],
   foot: [
-    ['interact', 'KeyF', 'A', '交互 / 入座'],
-    ['jump', 'Space', 'Y', '跳跃 / 开伞'],
-    ['crouch', 'KeyC', 'B', '蹲伏 / 滑铲'],
-    ['reload', 'KeyR', 'X', '换弹'],
-    ['grenade', 'KeyQ', 'RB', '投掷手雷'],
-    ['aim', RMB, 'LT', '瞄准'],
-    ['fire', LMB, 'RT', '开火'],
-    ['sprint', 'ShiftLeft', 'LS', '奔跑'],
-    ['swap', SWAP, 'RS', '切回上一把武器'],
-    ['recall', 'KeyT', 'UP', '召回飞船'],
-    ['holster', 'KeyG', 'DOWN', '取出 / 收起武器'],
-    ['door', 'KeyE', 'LEFT', '开关尾舱门'],
-    ['hud', 'KeyH', 'RIGHT', '隐藏界面'],
-    ['map', 'KeyM', 'VIEW', '银河星图（按住：镜头缩放）'],
-    ['wheel', WHEEL, 'LB', '快捷轮盘（按住）'],
+    ['interact', 'KeyF', 'A'],
+    ['jump', 'Space', 'Y'],
+    ['crouch', 'KeyC', 'B'],
+    ['reload', 'KeyR', 'X'],
+    ['grenade', 'KeyQ', 'RB'],
+    ['aim', RMB, 'LT'],
+    ['fire', LMB, 'RT'],
+    ['sprint', 'ShiftLeft', 'LS'],
+    ['swap', SWAP, 'RS'],
+    ['recall', 'KeyT', 'UP'],
+    ['holster', 'KeyG', 'DOWN'],
+    ['door', 'KeyE', 'LEFT'],
+    ['hud', 'KeyH', 'RIGHT'],
+    ['map', 'KeyM', 'VIEW'],
+    ['wheel', WHEEL, 'LB'],
   ],
 };
 
@@ -99,9 +101,9 @@ export const PAD_ACTIONS = {
 // Y (the top button) jumps. "classic": A jumps, X interacts and, with
 // nothing to interact with, reloads.
 export const PAD_PRESETS = {
-  standard: { label: 'A 交互 · Y 跳跃', bindings: {}, interactReload: false },
+  standard: { get label() { return t('pad.preset.standard'); }, bindings: {}, interactReload: false },
   classic: {
-    label: 'A 跳跃 · X 交互',
+    get label() { return t('pad.preset.classic'); },
     bindings: {
       'foot.jump': 'A', 'foot.interact': 'X', 'foot.swap': 'Y', 'foot.reload': 'RS',
       'flight.pulse': 'A', 'flight.interact': 'Y',
@@ -116,8 +118,6 @@ export function presetOf(bindings) {
   }
   return 'custom';
 }
-export const CONTEXT_NAMES = { flight: '驾驶', foot: '步行' };
-
 export function defaultPadLayout(context) {
   return Object.fromEntries(PAD_ACTIONS[context].map(([action, , button]) => [action, button]));
 }
@@ -153,7 +153,7 @@ export function rebindPad(bindings, context, action, button) {
 }
 
 export function actionLabel(context, action) {
-  return PAD_ACTIONS[context]?.find(([a]) => a === action)?.[3] || action;
+  return PAD_ACTIONS[context]?.some(([a]) => a === action) ? t(`pad.action.${context}.${action}`) : action;
 }
 
 // Default code (or mouse button) -> the button that sends it in a context.

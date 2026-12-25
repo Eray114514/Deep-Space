@@ -9,6 +9,8 @@ import { setRemapSuspended } from './input-remap.js';
 import { decorateStaticKeys, formatPrompt, inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
 import { gamePrefs } from './game-prefs.js';
 import { SAVES_ENABLED } from './game-save.js';
+import { formatNumber, onLanguageChange, say, t, words } from './i18n/index.js';
+import { localName } from './i18n/names.js';
 
 export class UI {
   constructor(callbacks = {}) {
@@ -82,10 +84,10 @@ export class UI {
       foldNav.hidden = detail.phase === 'clear';
       foldNav.dataset.phase = detail.phase;
       if (foldNav.hidden) return;
-      $('fold-state').textContent = open ? '航道开放 · 驶入裂口' : '定位目的地';
+      say($('fold-state'), () => (open ? t('fold.open') : t('fold.locating')));
       const [target, ...system] = (detail.label || '').split(' · ');
-      $('fold-target').textContent = target;
-      $('fold-system').textContent = system.join(' · ');
+      say($('fold-target'), () => localName(target));
+      say($('fold-system'), () => localName(system.join(' · ')));
     };
     this._abortFold = () => window.dispatchEvent(new Event('cancel-fold-route'));
     window.addEventListener('fold-nav', this._foldNav);
@@ -113,9 +115,17 @@ export class UI {
         if (el) el.innerHTML = formatPrompt(token);
       }
       this.shipHud?.captions.redraw();
-      if (this._hint) this.els.hint.innerHTML = formatPrompt(this._hint);
-      if (this._interactPrompt && this.els.interactPrompt) this.els.interactPrompt.innerHTML = formatPrompt(this._interactPrompt);
+      if (this._hint) this.els.hint.innerHTML = formatPrompt(this._hintText = words(this._hint));
+      if (this._interactPrompt && this.els.interactPrompt) this.els.interactPrompt.innerHTML = formatPrompt(words(this._interactPrompt));
     };
+    onLanguageChange(() => {
+      decorateStaticKeys();
+      redrawPrompts();
+      if (this._zoomIndicator) { const html = this._zoomIndicator; this._zoomIndicator = null; this.setZoomIndicator(html); }
+      if (this._graphicsArgs) this.setGraphicsSettings(...this._graphicsArgs);
+      if (this._dossier) this.setHeroDossier(this._dossier);
+      if (this._perfHintArgs) this.setHeroPerfHint(...this._perfHintArgs);
+    });
     decorateStaticKeys();
     onInputDevice(redrawPrompts);
     gamePrefs.subscribe(redrawPrompts);
@@ -258,10 +268,11 @@ export class UI {
     if (!this.els.touchUI) return;
     this.els.touchUI.classList.toggle('hidden', !show);
     if (show) {
-      const label = { landed: '起身', shipwalk: '交互', skydive: '开伞', walk: '跳跃' }[mode];
+      const label = () => ({ landed: t('touch.stand'), shipwalk: t('touch.use'), skydive: t('touch.chute'), walk: t('touch.jump') })[mode];
       this.els.btnJump.classList.remove('hidden');
-      this.els.btnJump.querySelector('span').textContent = label;
-      this.els.btnJump.setAttribute('aria-label', label);
+      say(this.els.btnJump.querySelector('span'), label);
+      delete this.els.btnJump.dataset.i18nAria;
+      this.els.btnJump.setAttribute('aria-label', label());
       this.els.btnTakeoff.classList.toggle('hidden', mode !== 'walk');
       this.els.joystick.classList.toggle('hidden', mode === 'landed');
     }
@@ -273,19 +284,19 @@ export class UI {
   }
 
   setSystem(name) {
-    this.els.system.textContent = name;
-    if (this.els.brandSystem) this.els.brandSystem.textContent = name;
+    say(this.els.system, () => localName(name));
+    if (this.els.brandSystem) say(this.els.brandSystem, () => localName(name));
   }
 
-  setAltitude(alt, speed, reference = '地表高度') {
+  setAltitude(alt, speed, reference = t('hud.altitudeSurface')) {
     const label = document.getElementById('altitude-reference');
-    if (label) this._setText(label, reference);
+    if (label) { delete label.dataset.i18n; this._setText(label, reference); }
     if (alt == null) {
       this._setText(this.els.altitudeValue, '—');
       this._setText(this.els.altitudeUnit, '');
       return;
     }
-    this._setText(this.els.altitudeValue, alt >= 1e6 ? Math.round(alt / 1000).toLocaleString('en-US')
+    this._setText(this.els.altitudeValue, alt >= 1e6 ? formatNumber(Math.round(alt / 1000))
       : alt > 9999 ? (alt / 1000).toFixed(1) : alt.toFixed(0));
     this._setText(this.els.altitudeUnit, alt > 9999 ? 'km' : 'm');
   }
@@ -296,11 +307,11 @@ export class UI {
     const boostK = Math.max(0, Math.min(1, boost));
     const atmoK = Math.max(0, Math.min(1, atmosphere));
     const pulseK = Math.max(0, Math.min(1, pulse));
-    this._setText(this.els.driveMode, pulseK > 0.12 ? '脉冲冲刺' : boostK > 0.12 ? '加力' : atmoK > 0.42 ? '大气内' : '巡航');
+    this._setText(this.els.driveMode, pulseK > 0.12 ? t('drive.pulseDrive') : boostK > 0.12 ? t('drive.boost') : atmoK > 0.42 ? t('drive.inAir') : t('drive.cruising'));
     this._setText(this.els.driveSpeed, speed > 1000 ? `${(speed / 1000).toFixed(1)} km/s` : `${speed.toFixed(0)} m/s`);
     this._setText(this.els.driveBoost, pulseK > 0.12
-      ? `脉冲 ${Math.round(pulseK * 100)}%`
-      : boostK > 0.12 ? `加力 ${Math.round(boostK * 100)}%` : '待命');
+      ? `${t('hud.pulse')} ${Math.round(pulseK * 100)}%`
+      : boostK > 0.12 ? `${t('drive.boost')} ${Math.round(boostK * 100)}%` : t('drive.standby'));
     this._setText(this.els.driveAtmo, `${Math.round(atmoK * 100)}%`);
     if (this.els.driveSpeedFill) this.els.driveSpeedFill.style.width = `${Math.max(3, speedK * 100).toFixed(1)}%`;
     if (this.els.driveBoostFill) this.els.driveBoostFill.style.width = `${(Math.max(boostK, pulseK) * 100).toFixed(1)}%`;
@@ -330,9 +341,13 @@ export class UI {
     body.classList.toggle('ui-space', mode === 'space');
   }
 
-  setHint(text, persistent = false) {
-    if (this._hint === text) return;
-    this._hint = text;
+  // Hints and prompts that stay up may be passed as functions, so that they
+  // can be worded again when the language changes.
+  setHint(source, persistent = false) {
+    const text = words(source);
+    this._hint = source;
+    if (this._hintText === text) return;
+    this._hintText = text;
     clearTimeout(this._hintTimer);
     this.els.hint.innerHTML = formatPrompt(text);
     this.els.hint.classList.toggle('hidden', !text);
@@ -356,20 +371,22 @@ export class UI {
       return;
     }
     this._landText = text;
-    this.els.land.innerHTML = formatPrompt(text.startsWith('FLOAT') ? '[L] 水面降落'
-      : text.startsWith('HOVER_RUGGED') ? '[L] 地形崎岖 · 悬停跳伞'
-      : text.startsWith('LAND') ? '[L] 自动驾驶着陆'
-      : text);
+    say(this.els.land, () => formatPrompt(text.startsWith('FLOAT') ? t('prompt.landWater')
+      : text.startsWith('HOVER_RUGGED') ? t('prompt.hoverRugged')
+      : text.startsWith('LAND') ? t('prompt.autoland')
+      : text), 'innerHTML');
     this.els.land.classList.toggle('hidden', !show);
   }
 
   // Contextual F/E prompt inside the ship (sit down / ramp / exit). Empty
   // string hides it; identical consecutive strings are cheap no-ops.
-  setInteractPrompt(text) {
+  setInteractPrompt(source) {
     const el = this.els.interactPrompt;
     if (!el) return;
-    if (this._interactPrompt === text) return;
-    this._interactPrompt = text;
+    const text = words(source);
+    this._interactPrompt = source;
+    if (this._interactText === text) return;
+    this._interactText = text;
     el.innerHTML = formatPrompt(text);
     el.classList.toggle('hidden', !text);
   }
@@ -383,7 +400,7 @@ export class UI {
     this._zoomPad = pad;
     // A controller resets the zoom with the map button held and R3.
     el.innerHTML = pad && html
-      ? html.replace('中键重置', `按住 <span class="kg">${padGlyph('VIEW')}</span>+ <span class="kg">${padGlyph('RS')}</span> 重置`)
+      ? html.replace(t('zoom.reset'), t('zoom.resetPad', { view: `<span class="kg">${padGlyph('VIEW')}</span>`, stick: `<span class="kg">${padGlyph('RS')}</span>` }))
       : html;
     el.classList.toggle('hidden', !html);
   }
@@ -466,7 +483,9 @@ export class UI {
     }, 620);
   }
 
-  setHeroDossier(dossier) {
+  setHeroDossier(source) {
+    this._dossier = source;
+    const dossier = words(source);
     const panel = document.getElementById('hero-dossier');
     if (!panel) return;
     panel.classList.toggle('is-empty', !dossier);
@@ -511,14 +530,14 @@ export class UI {
     button.classList.toggle('hidden', !SAVES_ENABLED);
     button.disabled = !label || !SAVES_ENABLED;
     button.setAttribute('aria-disabled', String(button.disabled));
-    this._setText(button.querySelector('small'), label || '暂无存档');
+    say(button.querySelector('small'), label || (() => t('menu.noSave')));
   }
 
   // Letterbox for authored camera shots.
   setCinematic(on) { document.body.classList.toggle('cinematic-bars', !!on); }
 
   // Hold-to-skip ring; progress null hides it.
-  setSkipProgress(progress, legend = '[SPACE] 按住跳过') {
+  setSkipProgress(progress, legend = t('prompt.holdSkip')) {
     const el = document.getElementById('skip-hold');
     if (!el) return;
     if (progress == null) { el.classList.add('hidden'); return; }
@@ -531,13 +550,13 @@ export class UI {
   }
 
   // Arrival title: where the player now stands.
-  showLocation({ eyebrow = '抵达 · ARRIVAL', title, sub = '' }) {
+  showLocation({ eyebrow = () => t('arrival.location'), title, sub = '' }) {
     const card = document.getElementById('location-card');
     if (!card || !title) return;
     this.shipHud.captions.hush(6.4);
-    card.querySelector('.location-eyebrow span').textContent = eyebrow;
-    card.querySelector('strong').textContent = title;
-    card.querySelector('small').textContent = sub;
+    say(card.querySelector('.location-eyebrow span'), eyebrow);
+    say(card.querySelector('strong'), title);
+    say(card.querySelector('small'), sub);
     card.classList.remove('hidden', 'is-shown', 'is-leaving');
     void card.offsetWidth;
     card.classList.add('is-shown');
@@ -576,17 +595,18 @@ export class UI {
   setTimeWarp(show, { label = '', progress = 0, scale = 60 } = {}) {
     this.els.timeWarp.classList.toggle('hidden', !show);
     if (!show) return;
-    this._setText(this.els.timeWarpLabel, label);
+    say(this.els.timeWarpLabel, label);
     this.els.timeWarpProgress.style.width = `${Math.max(0, Math.min(100, progress * 100)).toFixed(1)}%`;
     const rate = scale >= 1000 ? `${(scale / 1000).toFixed(scale >= 10000 ? 0 : 1)}k` : Math.round(scale);
     this._setText(this.els.timeWarpRate, `×${rate}`);
   }
 
-  setPerformanceNotice(text, timeout = 8000) {
+  setPerformanceNotice(source, timeout = 8000) {
+    const text = words(source);
     clearTimeout(this._performanceNoticeTimer);
     clearTimeout(this._performanceNoticeFadeTimer);
     const notice = this.els.performanceNotice;
-    notice.textContent = text || '';
+    say(notice, source || '');
     notice.classList.toggle('hidden', !text);
     notice.classList.remove('notice-fade');
     if (!text || timeout <= 0) return;
@@ -603,17 +623,19 @@ export class UI {
   setHeroPerfHint(visible, gpuName = '', { quality = 'auto' } = {}) {
     const hint = this.els.heroPerfHint;
     if (!hint) return;
+    this._perfHintArgs = [visible, gpuName, { quality }];
     if (visible) {
       const sub = hint.querySelector('.hero-perf-hint-sub');
       const isKnownGpu = !gpuName || /Intel|AMD|Radeon|UHD|HD\s*Graphics|Iris|SwiftShader|llvmpipe|softpipe|lavapipe|Basic Render|WARP/i.test(gpuName);
       if (sub) {
+        delete sub.dataset.i18n;
         sub.textContent = quality === 'performance'
-          ? '已设性能档（当前仍为核显）· 点击查看启用独显教程'
+          ? t('perf.hintOnPerformance')
           : quality === 'balanced' || quality === 'high' || quality === 'ultra'
-            ? '当前手动画质高于设备建议 · 点击查看启用独显教程'
+            ? t('perf.hintAboveAdvice')
             : isKnownGpu
-              ? '画面可能偏卡 · 点击查看启用独显教程'
-              : '当前设备图形性能受限 · 点击查看优化教程';
+              ? t('perf.hintSlow')
+              : t('perf.hintLimited');
       }
     }
     hint.classList.toggle('hidden', !visible);
@@ -634,23 +656,26 @@ export class UI {
     }
   }
 
-  setGraphicsSettings(settings, profile, { gpu = '', lowPowerGpu = false, recommendedQuality = profile.id, actualBackend = '', reason = '' } = {}) {
+  setGraphicsSettings(settings, profile, device = {}) {
+    const { gpu = '', lowPowerGpu = false, recommendedQuality = profile.id, actualBackend = '', reason = '' } = device;
     const panel = this.els.graphicsPanel;
     if (!panel) return;
+    this._graphicsArgs = [settings, profile, device];
     this.graphicsMenu.configure(settings, recommendedQuality, actualBackend === 'webgpu');
     // "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x…) Direct3D11 …)" → the model.
     const model = /^ANGLE \([^,]+,\s*(.+?)\s*(?:\(0x[0-9a-f]+\)|Direct3D|OpenGL|Vulkan|Metal|,|\))/i.exec(gpu)?.[1];
-    this._setText(this.els.graphicsGpu, model || gpu || '未能读取设备名称');
+    this._setText(this.els.graphicsGpu, model || gpu || t('perf.unknownGpu'));
     const backend = actualBackend === 'webgpu' ? 'WebGPU'
-      : `WebGL 2${reason && reason !== 'player-forced-webgl2' && reason !== 'webgl2-baseline' ? '（WebGPU 不可用，已回退）' : ''}`;
-    this._setText(this.els.graphicsBackend, `${backend}   /   推荐画质 · ${QUALITY_PROFILES[recommendedQuality].label}`);
+      : `WebGL 2${reason && reason !== 'player-forced-webgl2' && reason !== 'webgl2-baseline' ? t('perf.fallback') : ''}`;
+    this._setText(this.els.graphicsBackend, `${backend}   /   ${t('perf.recommended', { tier: QUALITY_PROFILES[recommendedQuality].label })}`);
     if (this.els.graphicsGpuAlert) {
       this.els.graphicsGpuAlert.classList.toggle('hidden', !lowPowerGpu);
       const alertSub = document.getElementById('graphics-gpu-alert-sub');
       if (alertSub && lowPowerGpu) {
+        delete alertSub.dataset.i18n;
         alertSub.textContent = settings.quality === 'balanced' || settings.quality === 'high' || settings.quality === 'ultra'
-          ? '当前手动画质高于核显建议（推荐“性能”或“自动”）；按教程设为高性能可启用独显。'
-          : '浏览器当前运行在核显或低性能渲染器上，按教程设为高性能可启用独显。';
+          ? t('perf.alertAboveAdvice')
+          : t('perf.alertIntegrated');
       }
     }
   }
@@ -673,7 +698,7 @@ export class UI {
     const button = this.els.routeWarp;
     const label = button.querySelector('.route-card-index');
     if (!label) return;
-    label.textContent = preparing ? '正在同步目的地…' : '01 // AUTO TRANSIT';
+    say(label, preparing ? () => t('route.syncing') : '01 // AUTO TRANSIT');
     button.setAttribute('aria-busy', String(preparing));
   }
 
@@ -682,14 +707,14 @@ export class UI {
     this.els.routeChoice.classList.toggle('hidden', !show);
     document.body.classList.toggle('route-choice-active', show);
     if (show) {
-      this._setText(this.els.routeChoiceName, name || '未命名星系');
+      say(this.els.routeChoiceName, () => localName(name) || t('route.unnamed'));
       this._selectRouteCard(0, { sound: false });
     }
   }
 
 
   setFoldActivity(text) {
-    this._setText(document.getElementById('fold-state'), text);
+    say(document.getElementById('fold-state'), text);
   }
 
   beginTravel() {
@@ -703,15 +728,15 @@ export class UI {
     document.body.classList.add('travel-cinematic');
   }
 
-  showArrival(name, systemName = '', kicker = '抵达') {
+  showArrival(name, systemName = '', kicker = () => t('arrival.kicker')) {
     clearTimeout(this._arrivalTimer);
     clearTimeout(this._arrivalHideTimer);
     cancelAnimationFrame(this._arrivalRaf);
     document.body.classList.add('travel-cinematic');
     this.shipHud.captions.hush(0);
-    this._setText(this.els.arrivalKicker, kicker);
-    this._setText(this.els.arrivalName, name || systemName || '未知星域');
-    this._setText(this.els.arrivalSystem, systemName && systemName !== name ? systemName : '航行坐标已确认');
+    say(this.els.arrivalKicker, kicker);
+    say(this.els.arrivalName, () => localName(name || systemName) || t('arrival.unknown'));
+    say(this.els.arrivalSystem, () => (systemName && systemName !== name ? localName(systemName) : t('arrival.confirmed')));
     this.els.arrivalTitle.classList.remove('hidden');
     this.els.arrivalTitle.classList.remove('arrival-visible');
     this._arrivalRaf = requestAnimationFrame(() => this.els.arrivalTitle.classList.add('arrival-visible'));
@@ -757,7 +782,7 @@ export class UI {
 
   setLoading(show, text) {
     this.els.loading.classList.toggle('hidden', !show);
-    if (text) this.els.loadingText.textContent = text;
+    if (text) say(this.els.loadingText, text);
   }
 
   // Drives the loading bar from the per-frame startup readiness check in

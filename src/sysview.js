@@ -11,6 +11,8 @@ import { weatherTexture } from './giant-deck.js';
 import { computeBlackHoleBasis, makeBlackHoleVolumeMaterial } from './black-hole.js';
 import { resolveRingSpec, RING_PROFILE_GLSL } from './rings.js';
 import { CHART_FOV, openingView, chartOrbits, planetRadius } from './sysview-layout.js';
+import { isChinese } from './i18n/index.js';
+import { localName } from './i18n/names.js';
 
 const ORBIT_PLANE_Y = 0.18;
 const STAR_CENTER_Y = 1.12;
@@ -1139,11 +1141,18 @@ export class SystemView {
     this.moons.push({ body: moon, mesh, parent });
   }
 
+  relabel() {
+    for (const { record, el } of this.markers) {
+      el.querySelector('b').textContent = localName(record.body?.name || '');
+      el.querySelector('small').textContent = this.describeBody(record.body) || '';
+    }
+  }
+
   _addMarker(record) {
     const el = document.createElement('div');
     el.className = record.body?.type === 'blackHole' ? 'worldLabel blackHole' : 'worldLabel';
     el.innerHTML = '<div class="diamond"></div><div class="wlText"><b></b><small></small></div>';
-    el.querySelector('b').textContent = record.body?.name || '';
+    el.querySelector('b').textContent = localName(record.body?.name || '');
     el.querySelector('small').textContent = this.describeBody(record.body) || '';
     this.labelHost.appendChild(el);
     this.markers.push({ record, el });
@@ -1308,7 +1317,7 @@ export class SystemView {
       if (!this.labelsVisible) continue;
       if (m.visible) {
         const half = record === this.selected ? 19 : 12;
-        const width = 32 + Math.max(record.body.name.length * 15, record === this.selected ? 62 : 0);
+        const width = 32 + Math.max(localName(record.body.name).length * (isChinese() ? 15 : 8), record === this.selected ? 62 : 0);
         const offset = (record.body.type === 'blackHole' ? r * 2.45 : r) + half + 7;
         const left = THREE.MathUtils.clamp(x - 9, 8, w - width - 8);
         const candidates = [[left, y-offset], [x-width+9, y-offset], [x+r+10, y],

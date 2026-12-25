@@ -76,19 +76,3 @@ export function writeSave(save) {
     return false;
   }
 }
-
-function ago(ms) {
-  const minutes = Math.round(ms / 60000);
-  if (minutes < 1) return '刚刚';
-  if (minutes < 60) return minutes + ' 分钟前';
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return hours + ' 小时前';
-  return Math.round(hours / 24) + ' 天前';
-}
-
-// "NOVA-7 · 地表 · 3 分钟前"
-export function describeSave(save, now = Date.now()) {
-  if (!save) return '暂无存档';
-  const where = save.bodyName ? save.bodyName + (save.mode === 'surface' ? ' · 地表' : save.mode === 'giant' ? ' · 云内' : ' · 轨道') : save.systemName;
-  return [where || '未知位置', ago(Math.max(0, now - (save.savedAt || now)))].join(' · ');
-}

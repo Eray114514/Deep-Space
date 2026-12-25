@@ -5,6 +5,7 @@
 
 import { injectKey } from './input-remap.js';
 import { pad } from './pad-state.js';
+import { t } from './i18n/index.js';
 
 function tap(code, options) {
   injectKey(code, true, options);
@@ -23,17 +24,17 @@ function weaponPage() {
     sub: w.ammo != null && w.mag != null ? `${w.ammo} / ${w.mag}` : '',
     active: i === current && !holstered,
     disabled: !usable,
-    why: '此处不能使用武器',
-    hint: i === current && holstered ? '松开拔枪' : '松开装备',
+    why: t('wheel.noWeapons'),
+    hint: i === current && holstered ? t('wheel.releaseDraw') : t('wheel.releaseEquip'),
     run: () => weapons.choose(i),
   }));
   items.push({
-    label: holstered ? '拔出武器' : '收起武器',
+    label: holstered ? t('wheel.draw') : t('wheel.holster'),
     disabled: !usable,
-    why: '此处不能使用武器',
+    why: t('wheel.noWeapons'),
     run: () => weapons.holster(),
   });
-  return { title: '武器', items };
+  return { title: t('wheel.weapons'), items };
 }
 
 export function wheelPages(ctx) {
@@ -41,41 +42,41 @@ export function wheelPages(ctx) {
     return [
       weaponPage(),
       {
-        title: '功能',
+        title: t('wheel.actions'),
         items: [
-          key('召回飞船', 'KeyT'),
-          key('开关舱门', 'KeyE'),
-          key('银河星图', 'KeyM'),
-          key('舰载电台', 'KeyN'),
-          key('电台下一首', 'BracketRight'),
-          key('拍照模式', 'KeyP'),
-          key('隐藏界面', 'KeyH'),
-          key('重置镜头', 'Backspace'),
+          key(t('wheel.recall'), 'KeyT'),
+          key(t('wheel.hatch'), 'KeyE'),
+          key(t('menu.starMap'), 'KeyM'),
+          key(t('menu.radio'), 'KeyN'),
+          key(t('wheel.radioNext'), 'BracketRight'),
+          key(t('menu.photo'), 'KeyP'),
+          key(t('wheel.hideHud'), 'KeyH'),
+          key(t('wheel.resetView'), 'Backspace'),
         ],
       },
     ].filter(Boolean);
   }
   return [
     {
-      title: '功能',
+      title: t('wheel.actions'),
       items: [
-        key('高速航行', 'KeyG'),
-        key('紧急制动', 'KeyX'),
-        key('悬停跳伞', 'KeyL', { options: { shift: true } }),
-        key('切换视角', 'KeyV'),
-        key('银河星图', 'KeyM'),
-        key('拍照模式', 'KeyP'),
-        key('隐藏界面', 'KeyH'),
-        key('重置镜头', 'Backspace'),
+        key(t('wheel.cruise'), 'KeyG'),
+        key(t('wheel.brake'), 'KeyX'),
+        key(t('wheel.hoverDrop'), 'KeyL', { options: { shift: true } }),
+        key(t('wheel.view'), 'KeyV'),
+        key(t('menu.starMap'), 'KeyM'),
+        key(t('menu.photo'), 'KeyP'),
+        key(t('wheel.hideHud'), 'KeyH'),
+        key(t('wheel.resetView'), 'Backspace'),
       ],
     },
     {
-      title: '电台',
+      title: t('wheel.radio'),
       items: [
-        key('电台面板', 'KeyN'),
-        key('下一首', 'BracketRight'),
-        key('电台开关', 'KeyK'),
-        key('上一首', 'BracketLeft'),
+        key(t('wheel.radioPanel'), 'KeyN'),
+        key(t('wheel.next'), 'BracketRight'),
+        key(t('wheel.radioPower'), 'KeyK'),
+        key(t('wheel.previous'), 'BracketLeft'),
       ],
     },
   ];

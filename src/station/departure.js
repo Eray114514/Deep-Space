@@ -4,6 +4,8 @@ import { PACE, movementIntent, stepDistance } from '../locomotion.js';
 import { GEAR_GROUND_Y } from '../ship-landing.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../halcyon/ship/ships/halcyon.js';
 import { berthUniforms } from '../halcyon/ship/exterior-light.js';
+import { t } from '../i18n/index.js';
+import { localName } from '../i18n/names.js';
 
 const smooth = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
 const { clamp, smootherstep, damp } = THREE.MathUtils;
@@ -165,23 +167,23 @@ export function dockGuidance(port,nav,view) {
   worldToBerth(port,approach.copy(nav.pos).sub(pose.applyQuaternion(nav.quat)),approach);
   const {x,y,z}=approach;
   if (approach.lengthSq()>lane.range**2) return null;
-  if (port.retryBerth) return '[L] '+id+'  ·  重新加载泊位';
+  if (port.retryBerth) return '[L] '+id+'  ·  '+t('berth.retry');
   if (z<lane.near || z>lane.far)
-    return '飞至 '+id+' 舱门正前方  ·  '+lane.near+'–'+lane.far+' m';
+    return t('dock.approach', { id, near: lane.near, far: lane.far });
   berthQuaternion(port,frame);
   nose.set(0,0,-1).applyQuaternion(nav.quat).applyQuaternion(inverse.copy(frame).invert());
-  if (nose.z>-.72) return '将船首转向 '+id+' 舱门';
-  if (nav.vel.length()>lane.speed) return id+'  ·  [X] 减速至 '+lane.speed+' m/s 以下';
+  if (nose.z>-.72) return t('dock.turn', { id });
+  if (nav.vel.length()>lane.speed) return t('dock.slow', { id, speed: lane.speed });
   if (Math.hypot(x,y)>Math.min(lane.radius,lane.cone*z)) {
     // Resolve the miss in the pilot's axes, including roll. Only give
     // trim cues once facing the port, not while circling behind it.
     pose.set(-x,-y,0).applyQuaternion(frame)
       .applyQuaternion(inverse.copy(nav.quat).invert());
     const vertical=Math.abs(pose.y)>Math.abs(pose.x);
-    const dir=vertical ? (pose.y>0?'上移':'下移') : (pose.x>0?'右移':'左移');
-    return id+'  ·  '+dir+'对正进港通道';
+    const dir=vertical ? (pose.y>0?'up':'down') : (pose.x>0?'right':'left');
+    return id+'  ·  '+t('dock.align.'+dir);
   }
-  if (!port.hall) return id+'  ·  正在准备泊位';
+  if (!port.hall) return id+'  ·  '+t('port.preparing');
   return '';
 }
 const position = (port,x,y,z,out) => berthToWorld(port,out.set(x,y,z),out);
@@ -334,16 +336,16 @@ export class Departure {
   }
 
   prompt(touch) {
-    if (this.atDispatch()) return touch ? '交互  ·  查看飞船档案' : '[F] 查看飞船档案';
-    const key=touch?'交互':'[F]';
+    if (this.atDispatch()) return touch ? t('dock.fileTouch') : t('dock.file');
+    const key=touch?t('touch.use'):'[F]';
     if (this.nearRamp()) return this.view.rampTarget>.5
-      ? '沿尾部坡道登船  ·  '+key+' 关闭尾舱门' : key+' 打开尾舱门';
+      ? t('dock.boardRamp', { key }) : t('dock.openRamp', { key });
     // Let the player inspect their suit, cargo or the ship without a
     // permanent instruction strip across the bottom of the view.
     const {bay}=this;
     if (Math.abs(this.pitch)>.65 || Math.cos(this.yaw)<.2 || this.eye.z>bay.walk.guide) return '';
-    return touch ? this.port.site.name+'  /  '+bay.id+'    沿引导线前往飞船尾部'
-      : bay.id+'  ·  沿引导线登船     [WASD] 行走   [Shift] 奔跑   [滚轮] 放大';
+    return touch ? localName(this.port.site.name)+'  /  '+bay.id+'    '+t('dock.followTouch')
+      : bay.id+'  ·  '+t('dock.follow');
   }
 
   // Keep the walker's planted feet in HALCYON's frame across the ramp.
@@ -512,14 +514,14 @@ export class Departure {
   flightPrompt(touch) {
     const {id}=this.bay;
     if (this.returning) {
-      if (this.elapsed<this.alignTime) return id+'  ·  对正泊位';
-      if (this.touched) return id+'  ·  锁定';
-      return this.elapsed<this.alignTime+this.reverseTime ? id+'  ·  引导入库' : id+'  ·  着陆中';
+      if (this.elapsed<this.alignTime) return id+'  ·  '+t('dock.aligning');
+      if (this.touched) return id+'  ·  '+t('dock.locked');
+      return this.elapsed<this.alignTime+this.reverseTime ? id+'  ·  '+t('dock.guiding') : id+'  ·  '+t('dock.landing');
     }
-    if (this.elapsed<.76) return '尾舱密封中';
-    if (this.elapsed<6.85) return id+'  ·  舱门开启中';
-    if (this.elapsed<hoverTime) return id+'  ·  抬升中';
-    return touch ? '航向锁定  ·  摇杆前推离港，后拉制动' : '[W] 推进离港   [Shift] 加力   [S] 制动';
+    if (this.elapsed<.76) return t('dock.sealing');
+    if (this.elapsed<6.85) return id+'  ·  '+t('dock.doorOpening');
+    if (this.elapsed<hoverTime) return id+'  ·  '+t('dock.lifting');
+    return touch ? t('dock.leaveTouch') : t('dock.leave');
   }
 
   moveHull(gear) {

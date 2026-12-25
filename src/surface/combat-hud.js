@@ -1,3 +1,5 @@
+import { applyDom } from '../i18n/index.js';
+
 // Walk-mode tactical HUD overlay (dynamic spread crosshair, hitmarker,
 // directional damage indicator, explorer suit shield bar, and grenade/stance
 // readout): line-art HUD directly over the viewport with dark halo
@@ -232,7 +234,7 @@ export class CombatHud {
       <div class="nms-dmg-ring" data-dmg-ring></div>
       <div class="nms-suit-shield" data-shield>
         <div class="nms-suit-shield-head">
-          <span>护盾 · SUIT</span><strong data-shield-pct>100%</strong>
+          <span data-i18n="combat.shield">护盾 · SUIT</span><strong data-shield-pct>100%</strong>
         </div>
         <div class="nms-suit-shield-track">
           <div class="nms-suit-shield-fill" data-shield-fill></div>
@@ -240,6 +242,7 @@ export class CombatHud {
       </div>
     `;
     document.body.appendChild(root);
+    applyDom(root);
     this.root = root;
     this.els = {
       vignette: root.querySelector('[data-vignette]'),

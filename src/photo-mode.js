@@ -9,17 +9,18 @@ import {
   focalLengthFromFov,
   photoFileName,
 } from './photo-camera.js';
+import { onLanguageChange, say, t } from './i18n/index.js';
 
 const TABS = [
-  { id: 'lens', label: '镜头', key: '1' },
-  { id: 'light', label: '光影', key: '2' },
-  { id: 'color', label: '色彩', key: '3' },
-  { id: 'frame', label: '构图', key: '4' },
-  { id: 'director', label: '观景', key: '5' },
+  { id: 'lens', get label() { return t('photo.tab.lens'); }, key: '1' },
+  { id: 'light', get label() { return t('photo.tab.light'); }, key: '2' },
+  { id: 'color', get label() { return t('photo.tab.color'); }, key: '3' },
+  { id: 'frame', get label() { return t('photo.tab.frame'); }, key: '4' },
+  { id: 'director', get label() { return t('photo.tab.director'); }, key: '5' },
 ];
 
 export const ASPECT_OPTIONS = [
-  { key: 'native', label: '原生', ratio: null },
+  { key: 'native', get label() { return t('photo.aspect.native'); }, ratio: null },
   { key: '16:9', label: '16:9', ratio: 16 / 9 },
   { key: '2.39:1', label: '2.39:1', ratio: 2.39 },
   { key: '4:3', label: '4:3', ratio: 4 / 3 },
@@ -29,64 +30,64 @@ export const ASPECT_OPTIONS = [
 ];
 
 export const GRID_OPTIONS = [
-  { key: 'none', label: '无' },
-  { key: 'thirds', label: '三分线' },
-  { key: 'center', label: '中心' },
-  { key: 'diagonal', label: '对角线' },
+  { key: 'none', get label() { return t('photo.grid.none'); } },
+  { key: 'thirds', get label() { return t('photo.grid.thirds'); } },
+  { key: 'center', get label() { return t('photo.grid.center'); } },
+  { key: 'diagonal', get label() { return t('photo.grid.diagonal'); } },
 ];
 
 const SPEED_OPTIONS = [
-  { value: 0.4, label: '慢' },
-  { value: 1, label: '标准' },
-  { value: 2.5, label: '快' },
+  { value: 0.4, get label() { return t('photo.speed.slow'); } },
+  { value: 1, get label() { return t('photo.speed.normal'); } },
+  { value: 2.5, get label() { return t('photo.speed.fast'); } },
 ];
 
 export const PRESETS = [
   {
     id: 'original',
-    label: '原片',
+    get label() { return t('photo.preset.original'); },
     swatch: 'linear-gradient(90deg, #1f2428, #7b8790, #e6ebee)',
     values: {},
   },
   {
     id: 'cinema',
-    label: '电影',
+    get label() { return t('photo.preset.cinema'); },
     swatch: 'linear-gradient(90deg, #0d1d26, #3c6b78, #d89b5e)',
     values: { contrast: 0.30, saturation: -0.08, temperature: 0.10, tint: 0.02, fade: 0.06, vignette: 0.55, grain: 0.03 },
   },
   {
     id: 'warm',
-    label: '暖阳',
+    get label() { return t('photo.preset.warm'); },
     swatch: 'linear-gradient(90deg, #3b2313, #b56c2a, #f2cf8d)',
     values: { temperature: 0.45, tint: 0.06, saturation: 0.12, contrast: 0.15, vignette: 0.4 },
   },
   {
     id: 'night',
-    label: '冷夜',
+    get label() { return t('photo.preset.cold'); },
     swatch: 'linear-gradient(90deg, #0b1627, #2c4c70, #8cb3d9)',
     values: { temperature: -0.42, tint: -0.03, saturation: -0.15, contrast: 0.22, fade: 0.08 },
   },
   {
     id: 'film',
-    label: '胶片',
+    get label() { return t('photo.preset.film'); },
     swatch: 'linear-gradient(90deg, #27221d, #8a7c66, #dcd1b8)',
     values: { fade: 0.28, saturation: -0.18, temperature: 0.12, grain: 0.07, contrast: 0.1, vignette: 0.5 },
   },
   {
     id: 'vivid',
-    label: '鲜明',
+    get label() { return t('photo.preset.vivid'); },
     swatch: 'linear-gradient(90deg, #1b4f72, #28b463, #f39c12)',
     values: { saturation: 0.35, contrast: 0.25 },
   },
   {
     id: 'mono',
-    label: '黑白',
+    get label() { return t('photo.preset.mono'); },
     swatch: 'linear-gradient(90deg, #111111, #777777, #f0f0f0)',
     values: { mono: 1, contrast: 0.40, grain: 0.05, vignette: 0.6 },
   },
   {
     id: 'faded',
-    label: '褪色',
+    get label() { return t('photo.preset.faded'); },
     swatch: 'linear-gradient(90deg, #323437, #797e82, #bfc4c7)',
     values: { fade: 0.45, saturation: -0.30, contrast: 0.05 },
   },
@@ -107,7 +108,7 @@ const PRESET_KEYS = [
 export const SETTING_DEFS = [
   {
     key: 'fov',
-    label: '焦距 / 视场',
+    get label() { return t('photo.setting.fov'); },
     tab: 'lens',
     kind: 'range',
     range: [FOV_MIN, FOV_MAX],
@@ -117,7 +118,7 @@ export const SETTING_DEFS = [
   },
   {
     key: 'roll',
-    label: '镜头滚转',
+    get label() { return t('photo.setting.roll'); },
     tab: 'lens',
     kind: 'range',
     range: [-45, 45],
@@ -127,16 +128,16 @@ export const SETTING_DEFS = [
   },
   {
     key: 'speed',
-    label: '移动速度',
+    get label() { return t('photo.setting.speed'); },
     tab: 'lens',
     kind: 'segment',
     options: SPEED_OPTIONS,
     default: 1,
-    format: (v) => SPEED_OPTIONS.find((o) => Math.abs(o.value - v) < 0.01)?.label || '标准',
+    format: (v) => SPEED_OPTIONS.find((o) => Math.abs(o.value - v) < 0.01)?.label || t('photo.speed.normal'),
   },
   {
     key: 'exposure',
-    label: '曝光补偿',
+    get label() { return t('photo.setting.exposure'); },
     tab: 'light',
     kind: 'range',
     range: [-3, 3],
@@ -146,7 +147,7 @@ export const SETTING_DEFS = [
   },
   {
     key: 'time',
-    label: '当地时间',
+    get label() { return t('photo.setting.time'); },
     tab: 'light',
     kind: 'range',
     range: [-0.5, 0.5],
@@ -156,7 +157,7 @@ export const SETTING_DEFS = [
   },
   {
     key: 'contrast',
-    label: '对比度',
+    get label() { return t('photo.setting.contrast'); },
     tab: 'light',
     kind: 'range',
     range: [0, 0.8],
@@ -166,7 +167,7 @@ export const SETTING_DEFS = [
   },
   {
     key: 'vignette',
-    label: '暗角',
+    get label() { return t('photo.setting.vignette'); },
     tab: 'light',
     kind: 'range',
     range: [0, 1.2],
@@ -176,7 +177,7 @@ export const SETTING_DEFS = [
   },
   {
     key: 'grain',
-    label: '胶片颗粒',
+    get label() { return t('photo.setting.grain'); },
     tab: 'light',
     kind: 'range',
     range: [0, 0.12],
@@ -186,7 +187,7 @@ export const SETTING_DEFS = [
   },
   {
     key: 'aberration',
-    label: '色散',
+    get label() { return t('photo.setting.aberration'); },
     tab: 'light',
     kind: 'range',
     range: [0, 0.008],
@@ -196,7 +197,7 @@ export const SETTING_DEFS = [
   },
   {
     key: 'saturation',
-    label: '饱和度',
+    get label() { return t('photo.setting.saturation'); },
     tab: 'color',
     kind: 'range',
     range: [-1, 1],
@@ -206,17 +207,17 @@ export const SETTING_DEFS = [
   },
   {
     key: 'temperature',
-    label: '冷 / 暖',
+    get label() { return t('photo.setting.temperature'); },
     tab: 'color',
     kind: 'range',
     range: [-1, 1],
     step: 0.02,
     default: 0,
-    format: (v) => (Math.abs(v) < 0.01 ? '0' : v > 0 ? `暖 +${Math.round(v * 100)}` : `冷 ${Math.round(v * 100)}`),
+    format: (v) => (Math.abs(v) < 0.01 ? '0' : v > 0 ? t('photo.warmBy', { n: Math.round(v * 100) }) : t('photo.coolBy', { n: Math.round(v * 100) })),
   },
   {
     key: 'tint',
-    label: '色调偏移',
+    get label() { return t('photo.setting.tint'); },
     tab: 'color',
     kind: 'range',
     range: [-1, 1],
@@ -226,7 +227,7 @@ export const SETTING_DEFS = [
   },
   {
     key: 'fade',
-    label: '褪色',
+    get label() { return t('photo.setting.fade'); },
     tab: 'color',
     kind: 'range',
     range: [0, 1],
@@ -236,7 +237,7 @@ export const SETTING_DEFS = [
   },
   {
     key: 'mono',
-    label: '黑白',
+    get label() { return t('photo.setting.mono'); },
     tab: 'color',
     kind: 'range',
     range: [0, 1],
@@ -246,45 +247,45 @@ export const SETTING_DEFS = [
   },
   {
     key: 'aspect',
-    label: '画幅比例',
+    get label() { return t('photo.setting.aspect'); },
     tab: 'frame',
     kind: 'segment',
-    options: ASPECT_OPTIONS.map((o) => ({ value: o.key, label: o.label })),
+    options: ASPECT_OPTIONS.map((o) => ({ value: o.key, get label() { return o.label; } })),
     default: 'native',
-    format: (v) => ASPECT_OPTIONS.find((o) => o.key === v)?.label || '原生',
+    format: (v) => ASPECT_OPTIONS.find((o) => o.key === v)?.label || t('photo.aspect.native'),
   },
   {
     key: 'grid',
-    label: '构图参考线',
+    get label() { return t('photo.setting.grid'); },
     tab: 'frame',
     kind: 'segment',
-    options: GRID_OPTIONS.map((o) => ({ value: o.key, label: o.label })),
+    options: GRID_OPTIONS.map((o) => ({ value: o.key, get label() { return o.label; } })),
     default: 'none',
-    format: (v) => GRID_OPTIONS.find((o) => o.key === v)?.label || '无',
+    format: (v) => GRID_OPTIONS.find((o) => o.key === v)?.label || t('photo.grid.none'),
   },
   {
     key: 'showPlayer',
-    label: '显示角色',
+    get label() { return t('photo.setting.showPlayer'); },
     tab: 'frame',
     kind: 'toggle',
     default: true,
-    format: (v) => (v ? '开' : '关'),
+    format: (v) => (v ? t('photo.on') : t('photo.off')),
   },
   {
     key: 'showShip',
-    label: '显示飞船',
+    get label() { return t('photo.setting.showShip'); },
     tab: 'frame',
     kind: 'toggle',
     default: true,
-    format: (v) => (v ? '开' : '关'),
+    format: (v) => (v ? t('photo.on') : t('photo.off')),
   },
   {
     key: 'stamp',
-    label: '署名水印',
+    get label() { return t('photo.setting.stamp'); },
     tab: 'frame',
     kind: 'toggle',
     default: true,
-    format: (v) => (v ? '开' : '关'),
+    format: (v) => (v ? t('photo.on') : t('photo.off')),
   },
 ];
 
@@ -317,7 +318,9 @@ function aspectRatioValue(key) {
 function createEl(tag, className, text = null) {
   const el = document.createElement(tag);
   if (className) el.className = className;
-  if (text != null) el.textContent = text;
+  // A function is worded again when the language changes.
+  if (typeof text === 'function') say(el, text);
+  else if (text != null) el.textContent = text;
   return el;
 }
 
@@ -358,7 +361,7 @@ export class PhotoMode {
 
     this._entryFov = 62;
     this._gradeBase = { contrast: 0, vignette: 0, grain: 0, aberration: 0 };
-    this._timeLabel = '轨道';
+    this._timeLabel = t('save.orbit');
     this._boundaryUntil = 0;
     this._toastTimer = 0;
     this._peekTimer = 0;
@@ -433,7 +436,7 @@ export class PhotoMode {
     const root = createEl('div', 'hidden');
     root.id = 'photo-mode';
     root.setAttribute('role', 'region');
-    root.setAttribute('aria-label', '拍照模式');
+    say(root, () => t('photo.title'), 'ariaLabel');
 
     // Input stage
     const stage = createEl('div', 'pm-stage');
@@ -455,29 +458,29 @@ export class PhotoMode {
     const readout = createEl('div', 'pm-readout');
     const readoutFocal = createEl('div', 'pm-readout-focal');
     const focalValue = createEl('strong', null, '20 mm');
-    const fovValue = createEl('span', null, '· 视场 62°');
+    const fovValue = createEl('span', null, t('photo.fov', { n: 62 }));
     readoutFocal.append(focalValue, fovValue);
-    const readoutOptics = createEl('div', 'pm-readout-optics', 'EV +0.0 · 滚转 0°');
+    const readoutOptics = createEl('div', 'pm-readout-optics', t('photo.optics', { ev: '+0.0', roll: 0 }));
     const readoutRange = createEl('div', 'pm-readout-range');
-    const rangeLabel = createEl('span', null, '范围');
+    const rangeLabel = createEl('span', null, () => t('photo.range'));
     const rangeBar = createEl('i', 'pm-range-bar');
     const rangeFill = createEl('b', 'pm-range-fill');
     rangeBar.appendChild(rangeFill);
     const rangeText = createEl('span', null, '0 / 160 m');
     readoutRange.append(rangeLabel, rangeBar, rangeText);
-    const boundaryNote = createEl('div', 'pm-boundary-note', '已到达拍摄边界');
+    const boundaryNote = createEl('div', 'pm-boundary-note', () => t('photo.boundary'));
     readout.append(readoutFocal, readoutOptics, readoutRange, boundaryNote);
     frame.append(gridSvg, corners, centerCross, readout);
 
     // Left menu panel
     const panel = createEl('aside', 'pm-panel');
-    panel.setAttribute('aria-label', '拍照控制面板');
+    say(panel, () => t('photo.panel'), 'ariaLabel');
     const header = createEl('header', 'pm-header');
     const eyebrow = createEl('span', 'pm-eyebrow');
     const stripe = createEl('i', 'brand-stripe');
     stripe.setAttribute('aria-hidden', 'true');
-    eyebrow.append(stripe, document.createTextNode('HALCYON VII · 影像记录'));
-    const title = createEl('h2', null, '拍照模式');
+    eyebrow.append(stripe, createEl('span', null, () => t('photo.eyebrow')));
+    const title = createEl('h2', null, () => t('photo.title'));
     const meta = createEl('div', 'pm-meta', '—');
     header.append(eyebrow, title, meta);
 
@@ -492,7 +495,7 @@ export class PhotoMode {
       btn.type = 'button';
       btn.setAttribute('role', 'tab');
       btn.dataset.tab = tab.id;
-      const lbl = createEl('span', null, tab.label);
+      const lbl = createEl('span', null, () => tab.label);
       const kbd = createEl('kbd', null, tab.key);
       btn.append(lbl, kbd);
       btn.addEventListener('pointerenter', () => playUi('ui_hover'));
@@ -512,8 +515,8 @@ export class PhotoMode {
     // Color preset grid sits at top of color pane
     const colorPane = this._tabPanes.get('color');
     const presetHead = createEl('div', 'pm-preset-head');
-    presetHead.appendChild(createEl('span', null, '滤镜预设'));
-    const presetBadge = createEl('strong', null, '原片');
+    presetHead.appendChild(createEl('span', null, () => t('photo.presets')));
+    const presetBadge = createEl('strong', null, t('photo.preset.original'));
     presetHead.appendChild(presetBadge);
     const presetGrid = createEl('div', 'pm-presets');
     for (const preset of PRESETS) {
@@ -522,7 +525,7 @@ export class PhotoMode {
       pBtn.dataset.preset = preset.id;
       const sw = createEl('i', 'pm-preset-swatch');
       sw.style.background = preset.swatch;
-      const nm = createEl('span', null, preset.label);
+      const nm = createEl('span', null, () => preset.label);
       pBtn.append(sw, nm);
       pBtn.addEventListener('pointerenter', () => playUi('ui_hover'));
       pBtn.addEventListener('click', () => {
@@ -545,12 +548,12 @@ export class PhotoMode {
     const footer = createEl('footer', 'pm-footer');
     const quality = createEl('button', 'pm-quality');
     quality.type = 'button';
-    quality.setAttribute('aria-label', '更高画质预览');
+    say(quality, () => t('photo.hiRes'), 'ariaLabel');
     quality.setAttribute('aria-pressed', 'false');
     quality.disabled = !this.host.preview;
-    const qualityState = createEl('span', 'pm-quality-state', quality.disabled ? '需要 WebGPU' : '关闭');
+    const qualityState = createEl('span', 'pm-quality-state', quality.disabled ? () => t('photo.needsWebgpu') : () => t('common.off'));
     qualityState.setAttribute('role', 'status');
-    quality.append(createEl('span', null, '更高画质预览'), qualityState);
+    quality.append(createEl('span', null, () => t('photo.hiRes')), qualityState);
     quality.addEventListener('click', event => {
       if (event.detail) quality.blur();
       playUi('ui_click');
@@ -559,14 +562,14 @@ export class PhotoMode {
     });
     const captureBtn = createEl('button', 'pm-capture-btn');
     captureBtn.type = 'button';
-    captureBtn.append(createEl('span', null, '拍摄'), createEl('kbd', null, 'ENTER'));
+    captureBtn.append(createEl('span', null, () => t('photo.shoot')), createEl('kbd', null, 'ENTER'));
     captureBtn.addEventListener('pointerenter', () => playUi('ui_hover'));
     captureBtn.addEventListener('click', () => void this.requestCapture({ download: true }).catch(() => {}));
 
     const footerActions = createEl('div', 'pm-footer-actions');
-    const hideBtn = this._makeGhostButton('隐藏界面', 'H', () => this.toggleUiHidden());
-    const resetBtn = this._makeGhostButton('复位镜头', 'R', () => this.resetCamera());
-    const exitBtn = this._makeGhostButton('退出', 'ESC', () => this.host.onExit?.());
+    const hideBtn = this._makeGhostButton(() => t('photo.hideUi'), 'H', () => this.toggleUiHidden());
+    const resetBtn = this._makeGhostButton(() => t('photo.resetCamera'), 'R', () => this.resetCamera());
+    const exitBtn = this._makeGhostButton(() => t('photo.exit'), 'ESC', () => this.host.onExit?.());
     footerActions.append(hideBtn, resetBtn, exitBtn);
     footer.append(quality, captureBtn, footerActions);
 
@@ -577,7 +580,7 @@ export class PhotoMode {
 
     // Filmstrip
     const strip = createEl('div', 'pm-strip hidden');
-    const stripLabel = createEl('div', 'pm-strip-label', '本次已拍 0 张');
+    const stripLabel = createEl('div', 'pm-strip-label', () => t('photo.taken'));
     const stripList = createEl('div', 'pm-strip-list');
     strip.append(stripLabel, stripList);
 
@@ -592,19 +595,19 @@ export class PhotoMode {
     const lightbox = createEl('div', 'pm-lightbox hidden');
     lightbox.setAttribute('role', 'dialog');
     lightbox.setAttribute('aria-modal', 'true');
-    lightbox.setAttribute('aria-label', '照片预览');
+    say(lightbox, () => t('photo.preview'), 'ariaLabel');
     const lbImg = createEl('img');
-    lbImg.alt = '拍摄的照片预览';
+    say(lbImg, () => t('photo.previewAlt'), 'alt');
     const lbBar = createEl('div', 'pm-lightbox-bar');
     const lbName = createEl('span', 'pm-lightbox-name');
-    const lbDownload = createEl('button', 'pm-lightbox-btn is-primary', '下载');
+    const lbDownload = createEl('button', 'pm-lightbox-btn is-primary', () => t('photo.download'));
     lbDownload.type = 'button';
     lbDownload.addEventListener('click', () => {
       if (!this._lightboxEntry) return;
       playUi('ui_click');
       this._triggerDownload(this._lightboxEntry.url, this._lightboxEntry.fileName);
     });
-    const lbClose = createEl('button', 'pm-lightbox-btn', '关闭 (ESC)');
+    const lbClose = createEl('button', 'pm-lightbox-btn', () => t('photo.close'));
     lbClose.type = 'button';
     lbClose.addEventListener('click', () => {
       playUi('ui_click');
@@ -619,6 +622,14 @@ export class PhotoMode {
 
     root.append(stage, masks, frame, panel, hints, strip, peek, flash, toast, lightbox);
     document.body.appendChild(root);
+    onLanguageChange(() => {
+      this._timeLabel = this.host.context?.()?.timeLabel || t('save.orbit');
+      this._syncAllControls();
+      this._syncPresetUi();
+      this._updateInputHints();
+      this._updateMeta();
+      if (this.rig) this._updateReadout();
+    });
 
     this.root = root;
     this._els = {
@@ -661,18 +672,18 @@ export class PhotoMode {
     if (inputDevice() === 'pad') {
       const g = (button) => padGlyph(button);
       this._els.hints.innerHTML = [
-        [padGlyph(null, { stick: 'L' }), '移动'], [padGlyph(null, { stick: 'R' }), '环视'],
-        [g('LT') + g('RT'), '降 / 升'], [g('LS'), '加速'], [g('LB') + g('RB'), '切换页'],
-        [g('UP') + g('DOWN'), '选择'], [g('LEFT') + g('RIGHT'), '调整'], [g('X'), '拍摄'],
-        [g('RS'), '复位'], [g('VIEW'), '构图线'], [g('Y'), '隐藏界面'], [g('B'), '退出'],
-      ].map(([keys, label]) => `<span class="kg">${keys}</span>${label}`).join(' · ');
-      this._els.peek.innerHTML = `按 <span class="kg">${g('Y')}</span>显示界面`;
+        [padGlyph(null, { stick: 'L' }), 'move'], [padGlyph(null, { stick: 'R' }), 'look'],
+        [g('LT') + g('RT'), 'height'], [g('LS'), 'fast'], [g('LB') + g('RB'), 'page'],
+        [g('UP') + g('DOWN'), 'choose'], [g('LEFT') + g('RIGHT'), 'adjust'], [g('X'), 'shoot'],
+        [g('RS'), 'reset'], [g('VIEW'), 'grid'], [g('Y'), 'hide'], [g('B'), 'exit'],
+      ].map(([keys, id]) => `<span class="kg">${keys}</span>${t(`photo.pad.${id}`)}`).join(' · ');
+      this._els.peek.innerHTML = t('photo.padPeek', { key: g('Y') });
       return;
     }
     this._els.hints.innerHTML = this._isTouch
-      ? '<b>单指</b> 环视 · <b>双指</b> 平移/缩放 · <b>轻点</b> 显示/隐藏界面'
-      : '<kbd>拖动</kbd> 环视 · <kbd>WASD</kbd> 移动 · <kbd>Q/E</kbd> 降/升 · <kbd>SHIFT</kbd> 加速 · <kbd>ALT</kbd> 精细 · <kbd>滚轮</kbd> 焦距 · <kbd>Z/C</kbd> 滚转 · <kbd>R</kbd> 复位 · <kbd>G</kbd> 构图线 · <kbd>H</kbd> 隐藏界面 · <kbd>ENTER</kbd> 拍摄 · <kbd>ESC</kbd> 退出';
-    this._els.peek.textContent = this._isTouch ? '轻点屏幕显示界面' : '按 H 显示界面';
+      ? t('photo.touchHints')
+      : t('photo.keyHints');
+    this._els.peek.textContent = this._isTouch ? t('photo.touchPeek') : t('photo.keyPeek');
   }
 
   _makeGhostButton(label, keyText, onClick) {
@@ -693,7 +704,7 @@ export class PhotoMode {
 
     if (def.kind === 'toggle') {
       row.classList.add('pm-toggle-row');
-      const label = createEl('span', 'pm-row-label', def.label);
+      const label = createEl('span', 'pm-row-label', () => def.label);
       const btn = createEl('button', 'pm-toggle-btn');
       btn.type = 'button';
       btn.addEventListener('pointerenter', () => playUi('ui_hover'));
@@ -707,7 +718,7 @@ export class PhotoMode {
     }
 
     const head = createEl('div', 'pm-row-head');
-    const label = createEl('span', 'pm-row-label', def.label);
+    const label = createEl('span', 'pm-row-label', () => def.label);
     const valueEl = createEl('span', 'pm-row-value');
     head.append(label, valueEl);
     row.appendChild(head);
@@ -715,7 +726,7 @@ export class PhotoMode {
     if (def.kind === 'segment') {
       const segs = createEl('div', 'pm-segments');
       const buttons = def.options.map((opt) => {
-        const btn = createEl('button', 'pm-seg-btn', opt.label);
+        const btn = createEl('button', 'pm-seg-btn', () => def.options.find(o => o.value === opt.value).label);
         btn.type = 'button';
         btn.addEventListener('pointerenter', () => playUi('ui_hover'));
         btn.addEventListener('click', () => {
@@ -739,7 +750,7 @@ export class PhotoMode {
     input.min = String(def.range[0]);
     input.max = String(def.range[1]);
     input.step = String(def.step);
-    input.setAttribute('aria-label', def.label);
+    say(input, () => def.label, 'ariaLabel');
     input.addEventListener('input', () => {
       this.setSettings({ [def.key]: Number(input.value) });
     });
@@ -756,7 +767,7 @@ export class PhotoMode {
 
     let noteEl = null;
     if (def.key === 'time') {
-      noteEl = createEl('div', 'pm-row-note hidden', '仅在行星表面可调');
+      noteEl = createEl('div', 'pm-row-note hidden', t('photo.timeOnSurface'));
       row.appendChild(noteEl);
     }
 
@@ -981,7 +992,7 @@ export class PhotoMode {
     this._resetSettingsToDefaults();
     const initialRollDeg = (this.rig.roll * 180) / Math.PI;
     this.settings.roll = Math.abs(initialRollDeg) < 0.25 ? 0 : clamp(initialRollDeg, -45, 45);
-    this._timeLabel = this.host.context?.()?.timeLabel || '轨道';
+    this._timeLabel = this.host.context?.()?.timeLabel || t('save.orbit');
 
     for (const k in this._keys) delete this._keys[k];
     this._debugInput = { forward: 0, right: 0, up: 0, boost: false, fine: false, rollDir: 0 };
@@ -1139,7 +1150,7 @@ export class PhotoMode {
 
   _syncPresetUi() {
     const current = PRESETS.find((p) => p.id === this.preset);
-    this._els.presetBadge.textContent = current ? current.label : '自定义';
+    this._els.presetBadge.textContent = current ? current.label : t('photo.custom');
     for (const [id, btn] of this._presetBtns) {
       btn.classList.toggle('is-active', id === this.preset);
     }
@@ -1157,7 +1168,7 @@ export class PhotoMode {
       timeCtrl.row.classList.toggle('is-disabled', !avail);
       timeCtrl.input.disabled = !avail;
       if (timeCtrl.noteEl) {
-        timeCtrl.noteEl.textContent = avail ? '' : (this.host.timeDisabledReason?.() || '仅在行星表面可调');
+        timeCtrl.noteEl.textContent = avail ? '' : (this.host.timeDisabledReason?.() || t('photo.timeOnSurface'));
         timeCtrl.noteEl.classList.toggle('hidden', avail);
       }
     }
@@ -1176,13 +1187,13 @@ export class PhotoMode {
 
     if (def.kind === 'toggle') {
       ctrl.toggleBtn.classList.toggle('is-on', Boolean(val));
-      ctrl.toggleBtn.textContent = val ? '开' : '关';
+      ctrl.toggleBtn.textContent = val ? t('photo.on') : t('photo.off');
       return;
     }
 
     if (ctrl.valueEl) {
       if (key === 'time' && !this.host.timeAvailable?.()) {
-        ctrl.valueEl.textContent = '不可用';
+        ctrl.valueEl.textContent = t('photo.unavailableValue');
       } else {
         ctrl.valueEl.textContent = def.format(val, { timeLabel: this._timeLabel });
       }
@@ -1217,7 +1228,7 @@ export class PhotoMode {
   _updateMeta() {
     const ctx = this.host.context?.() || {};
     const parts = [ctx.system, ctx.body, this._timeLabel || ctx.timeLabel].filter(Boolean);
-    this._els.meta.textContent = parts.join(' · ') || '深空记录';
+    this._els.meta.textContent = parts.join(' · ') || t('photo.record');
   }
 
   _updateLayout() {
@@ -1250,8 +1261,8 @@ export class PhotoMode {
     const ratio = radius > 0 ? clamp(dist / radius, 0, 1) : 0;
 
     this._els.focalValue.textContent = `${focal} mm`;
-    this._els.fovValue.textContent = `· 视场 ${fov}°`;
-    this._els.readoutOptics.textContent = `EV ${ev >= 0 ? '+' : ''}${ev.toFixed(1)} · 滚转 ${rollDeg > 0 ? '+' : ''}${rollDeg}°`;
+    this._els.fovValue.textContent = t('photo.fov', { n: fov });
+    this._els.readoutOptics.textContent = t('photo.optics', { ev: `${ev >= 0 ? '+' : ''}${ev.toFixed(1)}`, roll: `${rollDeg > 0 ? '+' : ''}${rollDeg}` });
     this._els.rangeFill.style.width = `${(ratio * 100).toFixed(1)}%`;
     this._els.rangeText.textContent = `${Math.round(dist)} / ${Math.round(radius)} m`;
     this._els.readoutRange.classList.toggle('is-near-limit', ratio >= 0.85);
@@ -1342,7 +1353,7 @@ export class PhotoMode {
   async _startPreview() {
     const preview = this._preview = {};
     this._els.quality.setAttribute('aria-pressed', 'true');
-    this._els.qualityState.textContent = '正在提高画质';
+    say(this._els.qualityState, () => t('photo.raising'));
     // Make the state visible before even a cached module can change GPU resources.
     await new Promise(requestAnimationFrame);
     if (this._preview !== preview) return;
@@ -1363,13 +1374,13 @@ export class PhotoMode {
     preview.cover?.remove();
     preview.controller?.close();
     this._els.quality.setAttribute('aria-pressed', 'false');
-    this._els.qualityState.textContent = '关闭';
+    say(this._els.qualityState, () => t('common.off'));
     if (this._pendingCapture) {
       clearTimeout(this._pendingCapture.timer);
       this._pendingCapture.reject(error || new Error('Preview cancelled'));
       this._pendingCapture = null;
     }
-    if (error) this._showToast(error.message || '暂时无法提高画质');
+    if (error) this._showToast(error.message || t('photo.cannotRaise'));
   }
 
   _drawPreview(canvas) {
@@ -1396,8 +1407,8 @@ export class PhotoMode {
       preview.cover = null;
     }
     if (p.ready) preview.shown = true;
-    const label = this._pendingCapture && !p.ready ? '正在等待画面稳定'
-      : !preview.shown ? '正在提高画质' : p.profile.label + (p.reductions ? ' · 已调节' : ' · 开启');
+    const label = this._pendingCapture && !p.ready ? t('photo.settling')
+      : !preview.shown ? t('photo.raising') : p.profile.label + (p.reductions ? t('photo.reduced') : t('photo.isOn'));
     if (this._els.qualityState.textContent !== label) this._els.qualityState.textContent = label;
     return p.ready;
   }
@@ -1429,7 +1440,7 @@ export class PhotoMode {
     const timer = setTimeout(() => {
       if (this._pendingCapture?.promise !== promise) return;
       this._pendingCapture = null;
-      this._showToast('画面尚未就绪，请稍后重试');
+      this._showToast(t('photo.notReady'));
       rejectFn(new Error('Scene not ready'));
     }, this._preview ? 120000 : 14000);
 
@@ -1463,7 +1474,7 @@ export class PhotoMode {
     clearTimeout(pending.timer);
 
     const fail = (message) => {
-      this._showToast('拍摄失败');
+      this._showToast(t('photo.failed'));
       pending.reject(new Error(message));
     };
 
@@ -1508,7 +1519,7 @@ export class PhotoMode {
         const entry = { url: thumbUrl, fileName, width: rect.w, height: rect.h, blob, view: meta.view };
         this._addCaptureEntry(entry);
         this.director.save(entry);
-        this._showToast(`已保存 · ${fileName}`);
+        this._showToast(t('photo.saved', { name: fileName }));
 
         if (pending.download) {
           const dlUrl = URL.createObjectURL(blob);
@@ -1614,7 +1625,7 @@ export class PhotoMode {
   _renderStrip() {
     const { strip, stripLabel, stripList } = this._els;
     strip.classList.toggle('hidden', this.captures.length === 0);
-    stripLabel.textContent = `本机相册 · ${this.captures.length} 张`;
+    say(stripLabel, () => t('photo.album', { n: this.captures.length }));
     stripList.replaceChildren();
     for (const entry of this.captures) {
       const btn = createEl('button', 'pm-thumb');

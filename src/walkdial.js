@@ -1,3 +1,5 @@
+import { applyDom, onLanguageChange } from './i18n/index.js';
+
 // Walk-mode instrument dial (仪表盘): replaces the old bottom-left surface
 // HUD with a survey watch — local solar time, mission sol, the body underfoot
 // with a live day/night terminator, suit integrity, ship-cell charge, heading
@@ -191,9 +193,13 @@ class SpaceExplorationDial extends HTMLElement {
       <div class="wrap">
         <svg class="dialSvg" viewBox="0 0 932 932" aria-hidden="true"></svg>
         <canvas class="planetCanvas" width="420" height="420"></canvas>
-        <svg class="frontSvg" viewBox="0 0 932 932" role="img" aria-label="地表探索表盘"></svg>
+        <svg class="frontSvg" viewBox="0 0 932 932" role="img" aria-label="地表探索表盘" data-i18n-aria="dial.label"></svg>
         <div class="scan"></div>
       </div>`;
+
+    // The page-wide pass cannot see into a shadow root.
+    applyDom(this.shadowRoot);
+    onLanguageChange(() => applyDom(this.shadowRoot));
 
     const back = this.shadowRoot.querySelector('.dialSvg');
     const front = this.shadowRoot.querySelector('.frontSvg');
@@ -311,11 +317,17 @@ class SpaceExplorationDial extends HTMLElement {
     this.monthText.textContent = String(this.state.date.month || '').toUpperCase();
     this.dateText.textContent = String(this.state.date.date ?? '');
     const name = String(this.state.planet.name || '—').toUpperCase();
-    this.planetText.textContent = name;
-    // keep long survey names inside the dial instead of spilling over the bezel
-    if (name.length > 6) this.planetText.setAttribute('textLength', String(Math.min(330, 40 + name.length * 47)));
-    else this.planetText.removeAttribute('textLength');
-    this.planetText.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+    if (name !== this.fittedName) {
+      // keep long survey names inside the dial instead of spilling over the bezel
+      this.planetText.removeAttribute('textLength');
+      this.planetText.textContent = name;
+      const width = this.planetText.getComputedTextLength?.() || 0;
+      if (width > 330) {
+        this.planetText.setAttribute('textLength', '330');
+        this.planetText.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+      }
+      if (width) this.fittedName = name; // no width yet while the dial is hidden
+    }
 
     const apEnd = 180 - 90 * clamp(this.state.ap);
     const batStart = 90 - 90 * (1 - clamp(this.state.battery));
