@@ -1306,7 +1306,8 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
     var bankBreakup = 0.0;
     var patchDrift = vec3f(0.0);
     var rockLedge = 0.0;
-    var landRain = 0.0;          // rainforest floor: wet litter and dark earth, nothing gone to straw
+    var landRain = 0.0;          // rainforest floor: wet litter and dark earth
+    var landSteam = 0.0;         // how far this is rainforest country, its clearings with it: nothing here goes to straw
     var landHigh = 0.0;          // above the meadows: bare ground of the high country
     var cragK = 0.0;             // bedrock that cragAt gives its shape
     if (U.uHasSea > 0.5 && hgt < U.uT0) {
@@ -1355,9 +1356,10 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       let t = cover.high * 0.71;   // woods turn grey toward their own upper edge
       let open = (1.0 - cover.rock) * (1.0 - cover.scree);
       landForest = smoothstep(0.26, 0.72, vExtra.w);
-      landRain = vExtra.y;
-      landWet = max(smoothstep(0.10, 0.50, ground.moist), landRain);
-      landDry = clamp(cover.dry * 0.8 + cover.heath * 0.35, 0.0, 1.0) * (1.0 - landRain);
+      // (the floor of a rainforest lies under its trees: a clearing in it is a meadow)
+      landRain = vExtra.y * smoothstep(0.10, 0.42, vExtra.w); landSteam = vExtra.y;
+      landWet = max(smoothstep(0.10, 0.50, ground.moist), landSteam);
+      landDry = clamp(cover.dry * 0.8 + cover.heath * 0.35, 0.0, 1.0) * (1.0 - landSteam);
       landHigh = smoothstep(0.62, 0.86, cover.high);
       gMeadow = open * smoothstep(0.05, 0.5, cover.green) * (1.0 - 0.7 * cover.heath) * (1.0 - cover.strand);
       let grassy = U.uEarthLike * open * (1.0 - cover.strand) * (1.0 - cover.bar) * (1.0 - cover.snow) * (1.0 - smoothstep(0.15, 0.6, vExtra.w)) * (1.0 - landRain)
@@ -1365,7 +1367,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
       if (grassy > 0.01) {
         // whose country it is, as the planted cells have it (countryAt in cell-sampling.js)
         let sway = terrainField(vLocalPos * 0.013 + 3.7) - 0.5; let damp = ground.moist - 0.1 * ground.crease; let high_ = smoothstep(0.50, 0.80, cover.high);
-        let c = clamp(vec3f(max(1.0 - smoothstep(-0.30, 0.24, damp + 0.4 * sway), 0.5 * smoothstep(0.16, 0.46, climb) * (1.0 - high_)),
+        let c = clamp(vec3f(max(1.0 - smoothstep(-0.30, 0.24, damp + 0.4 * sway), 0.5 * smoothstep(0.16, 0.46, climb) * (1.0 - high_)) * (1.0 - landSteam),
           (1.0 - high_) * smoothstep(0.62, 0.98, damp + 0.7 * sway) * (1.0 - smoothstep(0.05, 0.20, climb)), high_), vec3f(0.0), vec3f(1.0));
         // (close by the blades themselves have the heights)
         let depth = clamp(vExtra.z, 0.0, 1.0); let tall = 0.46 * select(1.0 + 2.9 * (depth - 0.5), 0.42 + 1.16 * depth, depth < 0.5) * smoothstep(60.0, 180.0, viewDist);
@@ -1447,7 +1449,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
         landForest = clamp(smoothstep(0.26, 0.72, vExtra.w) * (1.0 - chill), 0.0, 1.0);
         // A rainforest's ground is darker and a deeper green than a temperate
         // wood's: it never dries, and little light reaches it.
-        landRain = vExtra.y;
+        landRain = vExtra.y; landSteam = vExtra.y;
         base = mix(base, base * vec3f(0.60, 0.86, 0.58), landRain * 0.7);
         landDry = clamp(dryW * 0.25 + aridW + chill * 0.6, 0.0, 1.0) * (1.0 - landRain);
         landWet = max(wetW, landRain);
@@ -2229,7 +2231,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
           let thatchField = patchNoise * 0.50 + terrainField(vLocalPos.yzx * 0.12 + 3.9) * 0.22 + patchField * 0.28;
           thatch = mix(smoothstep(0.585, 0.70, thatchField + thatchBias), thatchShare, smoothstep(450.0, 2000.0, viewDist));
         }
-        thatch *= 1.0 - landRain;
+        thatch *= 1.0 - landSteam;
         let soil = max(wear,clamp(smoothstep(0.76 - 0.2 * landRain, 0.90 - 0.14 * landRain, patchField) * 0.7
           + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0));
         let sand = beach * (1.0 - gShoreStony);

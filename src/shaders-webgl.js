@@ -589,7 +589,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               float wetW = smoothstep(0.46, 0.7, moisture);
               base = mix(base, base * vec3(0.72, 0.9, 0.78), wetW * 0.6);
               // rainforest ground: darker, a deeper green
-              base = mix(base, base * vec3(0.60, 0.86, 0.58), vExtra.y * 0.7);
+              base = mix(base, base * vec3(0.60, 0.86, 0.58), vExtra.y * smoothstep(0.10, 0.42, vExtra.w) * 0.7);
             } else {
               base *= 0.86 + 0.28 * moisture;
               forestW *= 0.85;

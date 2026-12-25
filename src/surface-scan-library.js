@@ -12,7 +12,7 @@ export function scanManifest(section, directory, request = globalThis.fetch) {
         if (response.status === 408 || response.status >= 500) continue;
         if (!response.ok) return null;
         const json = await response.json();
-        return json?.[section] ? { base, [section]: json[section], loaded: new Map() } : null;
+        return json?.[section] ? { base, [section]: json[section], cards: json.cards, loaded: new Map() } : null;
       } catch (error) {
         if (error instanceof SyntaxError) return null;
       }

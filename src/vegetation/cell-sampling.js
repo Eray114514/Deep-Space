@@ -4,7 +4,7 @@ import * as THREE from '../../vendor/three.core.js';
 import { colonyAt, standAt } from './mineral-stands.js';
 import { direction, mixBits } from './cell-grid.js';
 import { riverBank, rootedAt, WADES } from './river-bank.js';
-import { blowdown } from './woodland-pattern.js';
+import { blowdown, underTrees } from './woodland-pattern.js';
 import { landColourAt } from '../landform/palette.js';
 import { SCRUB_DENSITY, SCRUB_MOST, SCRUB_WALL, growsScrub, scrubChance, scrubDry, scrubFoot, scrubKind } from './scrub-country.js';
 import { coldAt, treeCountry, wetAt } from './tree-country.js';
@@ -384,7 +384,9 @@ export function describe(p,cell,field) {
   dx.toArray(data,4); dy.toArray(data,8);
   corners[3].sub(origin).sub(dx).sub(dy).toArray(data,12);
   // Rainforest floor (0..1): little grass grows under it, and what does is deep green.
-  const rain=!wood && !shrub && temperate ? p.rainforestAt(centre,h) : 0;
+  // It is under its trees only: a clearing in the same country is a meadow, and a deep one.
+  const beneath=wood || shrub || !temperate || biome!=='forest' ? 0 : solved ? underTrees(p.woodlandCover(centre,p.landT(h),p.landMoisture(centre),p.fullMaxFreq)) : 1;
+  const belt=!wood && !shrub && temperate ? p.rainforestAt(centre,h) : 0, rain=belt*(solved ? beneath : 1);
   data[7]=Math.min(1,(grass[biome]||0)/400*area)*(1-0.6*rain);
   // the four corners' ground, which neighbouring cells share
   const land=solved ? {dry:0,wet:0,high:0,grow:0,stock:0} : null;
@@ -400,7 +402,8 @@ export function describe(p,cell,field) {
   }
   if (solved) {
     if (land.grow<0.03) return null;
-    const rate=(biome==='forest' ? 0.68 : 0.92)*land.stock;
+    land.dry*=1-belt;   // (nothing dries out in rainforest country)
+    const rate=(0.92-0.24*beneath)*land.stock;
     data[7]=packCountry(Math.min(1,rate*area)*(1-0.6*rain)*ramp(0,0.55,land.grow),land);
   }
   data[11]=(shrubs[biome]||0)*area;
@@ -467,8 +470,8 @@ export function describe(p,cell,field) {
       }
       depths.set(key,dry);
     }
-    const depth=dry*(biome==='forest' ? 0.55 : 1);
-    data[11+4*j]=rain>0 ? p.rainSward(depth,p.rainforestAt(dir,h)) : depth;
+    const depth=dry*(1-0.45*beneath);
+    data[11+4*j]=belt>0 ? p.rainSward(depth,p.rainforestAt(dir,h),solved ? beneath : 1) : depth;
   }
   return {origin,data,seed,woodland:biome==='forest'};
 }

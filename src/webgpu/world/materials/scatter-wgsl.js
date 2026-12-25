@@ -44,6 +44,7 @@ import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, w
 import { SLOT_SHRUB, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
 import { LAMBERT_PARS_WGSL } from './farflora-wgsl.js';
 import { SHIP_WASH_WGSL } from '../ship-wash-wgsl.js';
+import { CARD_HEAD, CARD_MODELS, CARD_ROW } from '../../../plant-cards.js';
 import { SILK_WGSL } from '../plume-sward-wgsl.js';
 import { BAND_COLOUR_WGSL, BAND_FRAGMENT_WGSL, BAND_VARYINGS_WGSL, BAND_VERTEX_WGSL, BLADE_THROUGH, GRASS_LIE_WGSL, SWARD_BAND_WGSL } from '../sward-band-wgsl.js';
 import { LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
@@ -154,8 +155,8 @@ fn leafLight(in: LeafVOut, n: vec3f, pixel: vec2f) -> BladeLight {
 });
 
 /** card: shrub (atlas map, alpha test, shadow caster); leaf: grass. */
-export function buildScatterWGSL(card, morph = false, fern = false, patchWind = false, sprig = false, leaves = false, band = false, hand = 0) {
-  const key = hand ? 'hand' + hand : band ? 'band' : leaves ? 'leaves' : sprig ? 'sprig' : patchWind ? (morph ? 'patchMorph' : 'patch') : fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
+export function buildScatterWGSL(card, morph = false, fern = false, patchWind = false, sprig = false, leaves = false, band = false, hand = 0, beyond = false) {
+  const key = beyond ? 'beyond' : hand ? 'hand' + hand : band ? 'band' : leaves ? 'leaves' : sprig ? 'sprig' : patchWind ? (morph ? 'patchMorph' : 'patch') : fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
   const cached = codeCache.get(key);
   if (cached) return cached;
   const keep = (code) => { codeCache.set(key, code); return code; };
@@ -178,7 +179,8 @@ export function buildScatterWGSL(card, morph = false, fern = false, patchWind = 
   const uvParam = card ? 'uv: vec2f, ' : morph ? 'leafCode: f32, ' : '';
 
   // what the wind, a ship and passing feet do to a plant: its cards and its real leaves alike
-  const motionCode = /* wgsl */`
+  const swayed = beyond ? 'cardSway' : 'U.uSway';
+  const motionCode = /* wgsl */`${beyond ? '\nvar<private> cardSway: f32;' : ''}
 // What the ship does to this plant (ship-wash-wgsl.js), once windSway has asked.
 var<private> washed: ShipWash;
 
@@ -309,7 +311,7 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f
     let own = fract((ph + U.uWindPhase.x) * 0.159154943);
     washed = shipWash(ip, own);
     let h = max(transformed.y, 0.0);
-    let k = U.uSway * h * (U.uWind.z * (1.0 - 0.9 * max(washed.press, washed.shake)));
+    let k = ${swayed} * h * (U.uWind.z * (1.0 - 0.9 * max(washed.press, washed.shake)));
     ${patchWind ? '' : 'let gust = gustAt(ph, U.uTime, U.uWindPhase, U.uWindFlutterPhase, U.uWind.w);'}
     let along = gust.x${patchWind ? '' : ' + 0.34 * U.uWind.z'};
     let across = gust.y;
@@ -343,7 +345,7 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f
 }
 `;
   if (leaves) return keep(leafShader(motionCode));
-  const shadowCode = card ? /* wgsl */`
+  const shadowCode = card && !beyond ? /* wgsl */`
 struct ShadowVOut {
   @builtin(position) position: vec4f,
   @location(0) vMapUv: vec2f,
@@ -381,7 +383,7 @@ ${struct('ScatterUniforms', SCATTER_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: ScatterUniforms;
 ${card ? `@group(2) @binding(1) var mapTex: texture_2d<f32>;
 @group(2) @binding(2) var mapSampler: sampler;` : ''}${sprig ? '\n@group(2) @binding(15) var leafDetail: texture_2d<f32>;\n@group(2) @binding(10) var leafTable: texture_2d<f32>;' : ''}
-@group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
+${beyond ? '@group(2) @binding(10) var cardTable: texture_2d<f32>;\n' : ''}@group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
 ${WOOD_LIGHT_WGSL}${WOOD_SUN_WGSL}${patchWind ? '' : woodChartBindings(2, 4) + woodChartWGSL('U')}
 ${SHIP_WASH_WGSL}${patchWind ? SILK_WGSL + GRASS_LIE_WGSL : ''}
 
@@ -508,7 +510,23 @@ ${!card ? `  // A low runner can emerge into the sun only a few cm above
   return out;
 }`}
 
-@vertex fn vs(
+${beyond ? /* wgsl */`
+// A plant beyond the CPU's: so many cards of its model out of the table of plant-cards.js.
+// position: which card, and which corner of it. The bottom row of its matrix, as SHOW_PASS in
+// distant-ground-plants-wgsl.js writes it: the roof of the wood over it; which model, and how
+// far it is from having come in; its colour.
+fn cardTexel(i: i32) -> vec4f { return textureLoad(cardTable, vec2i(i % ${CARD_ROW}, i / ${CARD_ROW}), 0); }
+@vertex fn vs(@location(0) position: vec3f, @location(1) im0: vec4f, @location(2) im1: vec4f, @location(3) im2: vec4f, @location(4) im3: vec4f) -> VOut {
+  let model = i32(floor(im2.w)) * ${CARD_HEAD}; let head = cardTexel(model); let bands = cardTexel(model + 1);
+  let placed = mat4x4f(vec4f(im0.xyz, bands.x), vec4f(im1.xyz, bands.y), vec4f(im2.xyz, fract(im2.w) / 0.98), vec4f(im3.xyz, 1.0));
+  var gone = position.x >= head.y; var over = 0.0;
+  if (bands.w > 0.0) { over = scatterKeep(placed, vec3f(bands.zw, 0.0)).x; gone = gone || over >= 1.0; }
+  if (gone || scatterKeep(placed, vec3f(bands.xy, 0.0)).x <= 0.0) { var none: VOut; none.position = vec4f(0.0); return none; }
+  let o = ${CARD_MODELS * CARD_HEAD} + (i32(head.x) + i32(position.x)) * 8 + i32(position.y) * 2; let place = cardTexel(o); let face = cardTexel(o + 1);
+  let blue = floor(im3.w / 65536.0); let green = floor((im3.w - 65536.0 * blue) / 256.0); cardSway = head.z;
+  var out = scatterVertex(place.xyz, face.xyz, vec2f(place.w, face.w), cardTexel(model + 2).rgb, placed, vec3f(im3.w - 65536.0 * blue - 256.0 * green, green, blue) / 127.5);
+  out.vScatterKeep.y = 1.0 - over; out.vWood.x = woodRoofAt(im3.xyz - U.uScatterCam, im0.w); return out;
+}` : /* wgsl */`@vertex fn vs(
 ${vertexIndex}  @location(0) position: vec3f,
   @location(1) normal: vec3f,${uvInput}
   @location(${colorLoc}) color: vec${hand ? 4 : 3}f,${targets}
@@ -525,7 +543,7 @@ ${matrixInputs}
   @location(${m0 + 4}) instanceColor: ${patchWind ? 'vec4f' : 'vec3f'},
 ) -> VOut {
   ${returns}scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), ${patchWind ? 'instanceColor.rgb, instanceColor.a' : 'instanceColor'})${hand ? handArgs('instanceColor.rgb') : ''};${ends}
-}
+}`}
 
 ${sprig ? REED_SKIN_WGSL + GREAT_LEAF_WGSL : ''}${sprig ? `// The sprig's own picture, or, until that has come, the coarse one that does
 // duty for it, frayed (leafTexel in farflora-wgsl.js).
@@ -596,7 +614,12 @@ ${morph ? `  // Evaluate fine venation only while resolvable. Measure the footpr
       + vec3f(0.28, 0.19, 0.10) * smoothstep(0.63, 1.0, x);
     diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), tint, detail), diffuseColor.a);
   }` : ''}
-${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
+${card && !sprig ? `  // What is finer than a texel shows as so many pixels of it, not as nothing or as a sheet without
+  // a gap in it: which, goes with the place in the picture, so that they stay where they are on the plant
+  let texel = in.vMapUv * vec2f(textureDimensions(mapTex)); let across = max(length(dpdx(texel)), length(dpdy(texel)));
+  let dice = 0.04 + 0.92 * scatterGrain(floor(texel / exp2(floor(log2(max(across, 1.0))))));
+  if (diffuseColor.a < ${beyond ? 'dice' : 'mix(U.alphaTest, dice, smoothstep(1.1, 2.6, across))'}) { discard; }`
+  : card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
 ${fern ? `  // Local contrast follows the actual pinnae and ribs in the scan.
   // Discard the wide sample near gaps so it cannot draw a bright outline.
   let resolved = 1.0 - smoothstep(2.4, 7.5, length(in.vViewPosition));
@@ -747,6 +770,8 @@ const identityMat3 = new THREE.Matrix3();
 export function portScatter(material, beforeBind = null) {
   if (!material?.isMeshLambertMaterial) return material;
   const card = Boolean(material.map);
+  // the cards of plants that the graphics card has sown (distant-ground-plants.js): { table }
+  const beyond = material.userData.beyond;
   const band = !card && Boolean(material.userData.swardBand);
   // the leaves within reach: 1, or 2 where heads of silver grass are among them. Without
   // those not a pixel of them is discarded, and what they hide is not shaded.
@@ -792,28 +817,30 @@ export function portScatter(material, beforeBind = null) {
     // (leaf-sprigs.js sets both when it has leaves for this plant)
     uLeafReach: { value: new THREE.Vector4(0, 0, 0, 0) },
     leafTable: { value: null },
+    ...(beyond ? { cardTable: { get value() { return beyond.table; } }, uCamL: { get value() { return uniforms.uScatterCam?.value ?? material.userData.beyond.eye; } } } : {}),
   };
 
   material.userData.wgslWorld = {
     patchWind: material.userData.patchWind,
-    code: buildScatterWGSL(card, morph, Boolean(material.userData.fernEnd), material.userData.patchWind, sprig, false, band, hand),
+    code: buildScatterWGSL(card, morph, Boolean(material.userData.fernEnd), material.userData.patchWind, sprig, false, band, hand, Boolean(beyond)),
     // Scanned understory uses one plant frame throughout a synchronous
     // cascade draw. Each slice still culls and binds its own instances.
     cascadeInvariant: card && Boolean(beforeBind),
     beforeBind,
     layout: SCATTER_LAYOUT,
     uniforms,
-    attributes: card
+    attributes: beyond ? [['position', 'vec3f']] : card
       ? [['position', 'vec3f'], ['normal', 'vec3f'], ['uv', 'vec2f'], ['color', 'vec3f']]
       : [['position', 'vec3f'], ['normal', 'vec3f'], ['color', hand ? 'vec4f' : 'vec3f'],
         ...(morph ? [['lodPosition', 'vec4f'], ['lodNormal', 'vec4f'], ['lodColor', 'vec3f']] : []), ...(hand ? HAND_ATTRIBUTES : [])],
     instanceVertex: 'vs',
-    instanceColorVertex: 'vsColor',
+    ...(beyond ? {} : { instanceColorVertex: 'vsColor' }),
     textures: card
       ? [
           { binding: 1, uniform: 'map', kind: '2d', sampler: { binding: 2 } },
           { binding: 3, uniform: 'uWash', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
           ...woodChartTextures(4),
+          ...(beyond ? [{ binding: 10, uniform: 'cardTable', kind: '2d', sampleType: 'unfilterable-float', texelData: true }] : []),
           ...(sprig ? [{ binding: 15, uniform: 'leafDetail', kind: '2d' },
             { binding: 10, uniform: 'leafTable', kind: '2d', sampleType: 'unfilterable-float', texelData: true }] : []),
         ]
@@ -827,8 +854,8 @@ export function portScatter(material, beforeBind = null) {
     phase: 'opaque',
     // Grass meshes set castShadow = false themselves; the shrub casts with
     // its customDepthMaterial's deformation and alpha test.
-    castShadow: card,
-    ...(card ? { shadowVertex: 'vs_shadow', shadowEntry: 'fs_shadow', shadowLocations: [0, 2] } : {}),
+    castShadow: card && !beyond,
+    ...(card && !beyond ? { shadowVertex: 'vs_shadow', shadowEntry: 'fs_shadow', shadowLocations: [0, 2] } : {}),
     get state() {
       return {
         depthTest: material.depthTest !== false,

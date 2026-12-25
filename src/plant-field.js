@@ -43,6 +43,8 @@ import { excludedRoot, fieldFootprints } from './vegetation/plant-footprints.js'
 import { buildPlantCell, CELL, plantRules, plantSnapshot, SETS, thickness } from './plant-placement.js';
 export { plantAxes } from './plant-placement.js';
 import { publishScanBatch } from './vegetation/scan-batch.js';
+import { DistantGroundPlants } from './webgpu/world/distant-ground-plants.js';
+import { CARD_KINDS } from './plant-cards.js';
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -53,21 +55,22 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //   sway             how far it moves in the wind
 //   shade            how many of its levels cast a shadow
 //   scan             it is a scan, not one of the grown
+//   carded           how bright its cards are (plant-cards.js), where they are not of the same plant
 //   tone, gain       how bright: a leaf is as dark as a leaf is, and the grass it
 //                    stands in is the world's own. The plant is made up to `tone`
 //                    times as bright as that grass, a flower `gain` times as bright
 //                    as it was grown. The colours stay the plant's own.
 const DRAWN = [
-  { id: 'lady_fern', near: 4, mid: 26, far: 95, sway: 0.045, shade: 2, tone: 0.52 },
-  { id: 'bracken_fern', near: 5, mid: 28, far: 95, sway: 0.05, shade: 2, tone: 0.56 },
-  { id: 'leather_fern', near: 3.5, mid: 20, far: 60, sway: 0.04, shade: 1, tone: 0.5 },
-  { id: 'leafy_weeds', near: 3.5, mid: 14, far: 40, sway: 0.02, shade: 1, tone: 0.78 },
-  { id: 'grass_clumps', near: 4.5, mid: 16, far: 55, sway: 0.07, shade: 1, tone: 0.8 },
-  { id: 'tundra_grass', near: 4.5, mid: 15, far: 60, sway: 0.07, shade: 1, tone: 1.0 },
-  { id: 'field_poppy', scan: true, near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1 },
-  { id: 'white_windflower', near: 4.5, mid: 13, far: 100, sway: 0.07, shade: 1, gain: 0.9 },
-  { id: 'money_plant', near: 3, mid: 11, far: 40, sway: 0.02, shade: 1, tone: 0.6 },
-  { id: 'xanadu', near: 7, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
+  { id: 'lady_fern', near: 9, mid: 26, far: 95, sway: 0.045, shade: 2, tone: 0.52 },
+  { id: 'bracken_fern', near: 10, mid: 28, far: 95, sway: 0.05, shade: 2, tone: 0.56 },
+  { id: 'leather_fern', near: 8, mid: 24, far: 60, sway: 0.04, shade: 1, tone: 0.5 },
+  { id: 'leafy_weeds', near: 7.5, mid: 20, far: 40, sway: 0.02, shade: 1, tone: 0.78 },
+  { id: 'grass_clumps', near: 8, mid: 22, far: 55, sway: 0.07, shade: 1, tone: 0.8 },
+  { id: 'tundra_grass', near: 8, mid: 22, far: 60, sway: 0.07, shade: 1, tone: 1.0 },
+  { id: 'field_poppy', scan: true, near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1, carded: 1.6 },
+  { id: 'white_windflower', near: 7.5, mid: 20, far: 100, sway: 0.07, shade: 1, gain: 0.9 },
+  { id: 'money_plant', near: 5.5, mid: 14, far: 40, sway: 0.02, shade: 1, tone: 0.6 },
+  { id: 'xanadu', near: 10, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
 ];
 
 const STEP = 1.5;            // the walker goes this far before the plants are handed out again
@@ -76,10 +79,11 @@ const STEP = 1.5;            // the walker goes this far before the plants are h
 const margin = (band) => (band[1] - band[0]) * 0.24 + STEP + 0.5;
 const SHOW_BELOW = 150;      // metres above the ground: higher than this none can be made out
 const CAPACITY = [700, 2600, 9000];   // plants one variant can show at once: near mesh, mid mesh, pictures
+const AHEAD = 24;            // metres past the last of its meshes that cells are held ready
 const ARRIVE_MS = 700;       // a cell made late, in plain sight, comes in through the screen's grain over this long
 const LEAD_S = 0.8;          // cells are made about where the eye will be this many seconds on
 const LATE_MS = 3.2;         // what a frame may spend on cells that should already be there
-const EXACT_WITHIN = 24;     // no plant waits to come nearer than this before it is set on the ground under its own root
+const EXACT_WITHIN = 40;     // no plant waits to come nearer than this before it is set on the ground under its own root
 function writeAxes(m, at, axes, i, growth) {
   const k = i * 9;
   for (let j = 0; j < 3; j++) {
@@ -110,7 +114,7 @@ const manifest = () => Promise.all([grown(), withinLanding(scanned(), SCANS_MS)]
     const lib = scan ? scans : own;
     if (lib?.plants[id]) plants[id] = { ...lib.plants[id], lib };
   }
-  return Object.keys(plants).length ? { plants } : null;
+  return Object.keys(plants).length ? { plants, cards: own?.cards && { ...own.cards, base: own.base, lib: own } } : null;
 });
 
 // One plant of the catalogue: its variants, each a list of geometries from near to far.
@@ -152,6 +156,20 @@ function loadPlant({ plants }, id) {
   return lib.loaded.get(id);
 }
 
+// The cards of all plants: their picture, and where each lies.
+function loadCards({ lib, base, file, picture, models }) {
+  if (!lib.loaded.has(file)) {
+    lib.loaded.set(file, Promise.all([
+      fetch(base + file).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
+      new THREE.TextureLoader().loadAsync(base + picture),
+    ]).then(([corners, map]) => {
+      map.flipY = false; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4; map.name = 'cards of ground plants';
+      return { models, corners: new Float32Array(corners), map };
+    }).catch(() => { lib.loaded.delete(file); return null; }));
+  }
+  return lib.loaded.get(file);
+}
+
 export class PlantField {
   constructor({ reach = 1, streamBudgetMs = 1 } = {}) {
     this.reach = reach;
@@ -181,6 +199,7 @@ export class PlantField {
     this.trail = 0;
     this.seenAt = 0;
     this.late = 0;               // cells made after they could already be seen, since the field was made
+    this.beyond = null;          // those the graphics card sows past the meshes, where it can
   }
 
   // Levels that change over the same stretches share their uniforms. rim: where
@@ -222,6 +241,7 @@ export class PlantField {
     // Only the WGSL scatter material exchanges two levels pixel by pixel; under
     // WebGL one gives way to the next at a line.
     this.grain = Boolean(webgpuPort('scatter'));
+    const beyond = this.beyond = this.grain && lib.cards && DistantGroundPlants.suits(planet) ? new DistantGroundPlants(planet, { scale: this.reach }) : null;
     drawn.forEach(spec => {
       const row = lib.plants[spec.id];
       if (!row) return;
@@ -250,11 +270,19 @@ export class PlantField {
         // under WebGL no shader knows the roof of a wood: what grows there is made darker
         roofLoss: this.grain ? 0 : 0.5,
         index: this.kinds.length };
+      // from where its meshes end the graphics card has it
+      if (beyond && CARD_KINDS.some(({ id }) => id === spec.id)) { kind.beyond = true; kind.far = kind.close; }
       this.kinds.push(kind);
-      this.radius = Math.max(this.radius, far);
+      this.radius = Math.max(this.radius, kind.far + (kind.beyond ? AHEAD : 0));
       load(lib, spec.id).then(asset => {
         if (token === this.token && asset?.variants.length) this.incoming.push({ kind, asset, thick });
       }, () => {});
+    });
+    if (beyond) loadCards(lib.cards).then((cards) => {
+      if (token !== this.token) return;
+      if (cards) { this.cards = cards; this.toned = null; return; }
+      // without them the CPU goes on by itself
+      delete lib.cards; this.setPlanet(null); this.setPlanet(planet);
     });
     this.rules = plantRules(planet, this.kinds);
     this.ready = this.kinds.length > 0;
@@ -303,7 +331,7 @@ export class PlantField {
       mesh.count = 0;
       mesh.visible = false;
       mesh.frustumCulled = false;
-      mesh.castShadow = !pictures && level < spec.shade;
+      mesh.castShadow = !pictures && (this.grain || level < spec.shade);
       mesh.receiveShadow = true;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.setColorAt(0, _colour.setRGB(1, 1, 1));
@@ -325,6 +353,22 @@ export class PlantField {
     this.toned = null;
   }
 
+  // The plants past the meshes, once their cards have come and what they look like is known.
+  growBeyond(meadow) {
+    const { beyond, cards } = this; if (!beyond || !cards) return;
+    const luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], looks = {};
+    for (const kind of this.kinds) if (kind.beyond) {
+      const mean = kind.asset?.about.mean; if (!kind.asset) return;
+      looks[kind.id] = { sway: kind.sway, band: kind.midBand ?? kind.nearBand, tone: kind.carded ?? kind.gain ?? (mean ? Math.min(6, Math.max(1, kind.tone * meadow / luma(mean))) : 1) };
+    }
+    for (const { id } of CARD_KINDS) looks[id] ??= { sway: 0, band: [0, 1], tone: 1 };
+    const table = beyond.publish(cards, looks); if (beyond.meshes.length) return;
+    const frame = this.frame(null, null), { planet } = this;
+    let material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, map: cards.map, alphaTest: 0.5 });
+    material.userData.beyond = { table, eye: new THREE.Vector3() }; material = applyWindSway(material, 0.05, true, frame);
+    webgpuPort('scatter')(material, () => frame.syncInteractions(planet.bodyId || planet.seed)); beyond.grow(material); this.dirty = true;
+  }
+
   // Set the plants' brightness by this world's grass.
   tone(grass) {
     this.toned = grass;
@@ -336,10 +380,12 @@ export class PlantField {
         material.color.setScalar(kind.gain ?? Math.min(6, Math.max(1, kind.tone * meadow / luma(mean))));
       }
     }
+    this.growBeyond(meadow);
   }
 
   clear() {
     this.incoming.length = 0;
+    this.beyond?.meshes[0]?.material.dispose(); this.beyond?.dispose(); this.beyond = this.cards = null;
     this.stopWorker();
     this.wanted.clear();
     this.seenAt = 0;
@@ -447,6 +493,12 @@ export class PlantField {
     if (this.incoming.length) this.publishPlant(this.incoming.shift());
     // the grass has its colour once the world's flora is made
     if (this.toned !== (p.flora?.grassTint ?? false)) this.tone(p.flora?.grassTint ?? false);
+    if (this.beyond?.meshes.length) {
+      // (what the frames go by has to follow the eye as long as any plant is seen)
+      if (this.origin.distanceToSquared(camLocal) > 900 * 900) this.recentre(camLocal);
+      const seen = alt < this.beyond.end; if (seen) for (const frame of this.frames.values()) { frame.uniforms.uScatterCam.value.copy(camLocal).sub(this.origin); frame.syncInteractions(p.bodyId || p.seed); }
+      this.beyond.show(p.terrainMaterial?.userData.wgslWorld?.ground, camLocal, alt, this.origin);
+    }
     const visible = alt <= SHOW_BELOW;
     if (!visible && this.count) {
       for (const mesh of this.meshes) { mesh.count = 0; mesh.visible = false; }
@@ -584,6 +636,18 @@ export class PlantField {
     return batches;
   }
 
+  // Lay everything out about another place, for the sake of its last few millimetres.
+  recentre(camLocal) {
+    this.origin.copy(camLocal);
+    this.stamp++;
+    this.assigned.set(Infinity, 0, 0);
+    for (const mesh of this.meshes) mesh.position.copy(this.origin);
+    for (const frame of this.frames.values()) {
+      frame.setOrigin(this.origin);
+      frame.uniforms.uScatterCam.value.copy(camLocal).sub(this.origin);
+    }
+  }
+
   // Hand every plant in reach to the meshes of the levels it is seen at.
   assign(camLocal, align = 0) {
     const grove = groveAt(this.planet);
@@ -592,15 +656,7 @@ export class PlantField {
     this.dirty = false;
     this.assignedAt = now;
     this.assigned.copy(camLocal);
-    if (this.origin.distanceToSquared(camLocal) > 900 * 900) {
-      this.origin.copy(camLocal);
-      this.stamp++;
-      for (const mesh of this.meshes) mesh.position.copy(this.origin);
-      for (const frame of this.frames.values()) {
-        frame.setOrigin(this.origin);
-        frame.uniforms.uScatterCam.value.copy(camLocal).sub(this.origin);
-      }
-    }
+    if (this.origin.distanceToSquared(camLocal) > 900 * 900) this.recentre(camLocal);
     for (const mesh of this.meshes) mesh.count = 0;
     const ox = this.origin.x, oy = this.origin.y, oz = this.origin.z;
     const cx = camLocal.x, cy = camLocal.y, cz = camLocal.z;
@@ -643,9 +699,10 @@ export class PlantField {
       // tall plants over it are still drawn as meshes.
       for (const span of plants.spans) {
         if (!span.kind.variants[0]) continue;
-        const kind = span.kind, seen = kind.far * 1.08 + 1;
+        const kind = span.kind, seen = kind.beyond ? kind.far : kind.far * 1.08 + 1;
         if (away > seen + plants.reach) continue;
         if (away > span.zone && grown === 1) {
+          if (kind.beyond) continue;
           if (span.batches?.stamp !== this.stamp) span.batches = this.pictures(plants, span);
           for (const batch of span.batches) {
             const mesh = batch.mesh, n = mesh.count, take = Math.min(batch.count, mesh.instanceMatrix.count - n);
@@ -685,14 +742,15 @@ export class PlantField {
           let vigour = 1;
           if (grove && d2 < 36*36) {
             const gain = undergrowth(grove, _v.set(x,y,z), kind.id);
-            vigour += (gain - 1) * (1 - THREE.MathUtils.smoothstep(d2, 14*14, 36*36));
+            vigour += (gain - 1) * (1 - THREE.MathUtils.smoothstep(d2, 11*11, 21*21));
             if (vigour < 0.075) continue;
           }
           const levels = kind.variants[plants.variant[i]];
           // Under WebGL a cell that arrives late still grows up out of the ground: there is no grain to bring it in by.
           const red = plants.shade[i * 3], green = plants.shade[i * 3 + 1], blue = plants.shade[i * 3 + 2];
-          const last = levels.length - 1, far = plants.far[i], light = last === 1 || (far & 2) !== 0;
-          for (let level = 0; level <= last; level++) {
+          // (where the graphics card has them from here on, every one comes to it by way of the mesh between)
+          const last = levels.length - 1, far = plants.far[i], light = last === 1 || (!kind.beyond && (far & 2) !== 0);
+          for (let level = 0; level <= (kind.beyond ? last - 1 : last); level++) {
             // A level is handed out from a step before the band it comes in over to past the one it gives way over.
             // The band it comes in over goes with the plant, in the bottom row of its matrix (scatterKeep).
             let band = null;
@@ -732,9 +790,9 @@ export class PlantField {
     const h = p.height(dir, p.fullMaxFreq);
     if (p.hasLiquid && h < p.seaLevel + 1.6) return 0;
     p.extrasAt(dir, h, p.fullMaxFreq, _extras);
-    const r = p.R + h, moist = p.landMoisture(dir);
+    const moist = p.landMoisture(dir);
     return rule.suit({ wood: _extras.w, moist, snow: p.snowWeightAt(dir, h), rain: p.rainforestAt?.(dir, h, moist) ?? 0, t: p.landT(h), slope: 0.08,
-      bank: p.hasLiquid ? 1 - smooth(2.5, 9, h - p.seaLevel) : 0 }) * thickness(rule, dir.x * r, dir.y * r, dir.z * r);
+      bank: p.hasLiquid ? 1 - smooth(2.5, 9, h - p.seaLevel) : 0 }) * thickness(rule, dir.x * p.R, dir.y * p.R, dir.z * p.R);
   }
 
   debugStats() {
