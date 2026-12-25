@@ -113,12 +113,18 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
 
   // ---- beaches where the shore is low and the sea shallow, no wider than the
   // waves reach. The bed of a river lies as low a long way inland, between its own banks.
+  // Its upper edge runs in and out by half its width. (shingle-bed.js has the rule twice more)
   let ashore = max(h, g.shore); if (ashore < 8.0) {
     let sheltered = terrainField(p * 0.00071 + 13.6); let top = mix(1.7, 6.0, 1.0 - sheltered);
-    out.strand = (1.0 - smoothstep(top * 0.5, top, ashore + broken * 1.6)) * (1.0 - smoothstep(0.22, 0.46, tilt)) * min(1.0, 120.0 / metres)
+    out.strand = (1.0 - smoothstep(top * 0.26, top * 1.12, ashore + broken * (1.6 + 0.9 * top))) * (1.0 - smoothstep(0.22, 0.46, tilt)) * min(1.0, 120.0 / metres)
       * max(smoothstep(30.0, 190.0, g.river * (1.0 + 1.1 * broken)), (1.0 - smoothstep(0.0, 0.9, h)) * smoothstep(-6.0, 70.0, g.river));
     out.stony = saturate(smoothstep(0.10, 0.26, tilt + 0.10 * (sheltered - 0.5)) + 0.8 * smoothstep(top * 0.3, top * 0.55, ashore) * smoothstep(0.5, 0.7, c));
-    out.colour = mix(out.colour, mix(U.uLand[LAND_BEACH] * (0.86 + 0.28 * c), rubble * 1.05, out.stony), out.strand);
+    // Behind the beach bleached grass on sand; down at the water it stays wet, and
+    // where the shore is flat and no surf gets at it, it is mud.
+    let wash = 1.0 - smoothstep(0.02, 0.22, (ashore + broken) / top); let flat_ = smoothstep(0.42, 0.62, sheltered + 0.3 * (b - 0.5)) * (1.0 - smoothstep(0.04, 0.12, tilt));
+    var sand = mix(U.uLand[LAND_BEACH] * (0.86 + 0.28 * c), rubble * 1.05, out.stony);
+    sand = mix(sand, mix(U.uLand[LAND_BEACH], U.uLand[LAND_EARTH], 0.55) * (0.62 + 0.24 * c), flat_ * (1.0 - smoothstep(0.10, 0.62, (ashore + 1.6 * broken) / top))) * mix(1.0, 0.70, wash);
+    out.colour = mix(mix(out.colour, U.uLand[LAND_STRAW] * (0.84 + 0.32 * d), 2.2 * out.strand * (1.0 - out.strand)), sand, smoothstep(0.12, 0.88, out.strand));
   }
   // What a river keeps bare with its floods: its bed, and beside it all that
   // stands low over the water. On the inside of a bend that is a whole beach
@@ -181,10 +187,13 @@ fn seenFromAbove(scan: vec3f, slope: f32) -> vec3f { return scan; }
 // The floor of the sea: sand in the bays, weed and dark stone off the rocky
 // shores, mud below. The water in front dims it (ocean-wgsl.js); where a pixel
 // is too wide for that, the floor is given the look of the water over it.
-fn seaFloor(up: vec3f, n: vec3f, depth: f32, metres: f32) -> vec3f {
+// lee: how far the land shuts it off from the open sea. There no surf washes
+// the sand clean: the flats are mud, green with what grows in it.
+fn seaFloor(up: vec3f, n: vec3f, depth: f32, metres: f32, lee: f32) -> vec3f {
   let p = up * U.uPlanetR; let level = max(dot(n, up), 0.05); let tilt = sqrt(max(0.0, 1.0 - level * level)) / level;
   let sheltered = terrainField(p * 0.00071 + 13.6);
-  var b = 0.5; if (metres < 90.0) { b = mix(terrainField(p * 0.011 + 3.1), 0.5, smoothstep(22.0, 90.0, metres)); }
+  let bend = (terrainField(p.zxy * 0.0046 + 6.1) - 0.5) * (1.0 - smoothstep(45.0, 170.0, metres));
+  var b = 0.5; if (metres < 90.0) { b = mix(terrainField(p * 0.011 + 3.1 + bend * vec3f(2.6, -2.1, 1.7)), 0.5, smoothstep(22.0, 90.0, metres)); }
   var c = 0.5; if (metres < 7.0) { c = mix(terrainField(p.yzx * 0.12 + b * 1.4), 0.5, smoothstep(1.6, 7.0, metres)); }
   // (weed grows in ragged beds that thin out to all sides)
   if (metres < 30.0) { b += 0.42 * (mix(terrainField(p.zxy * 0.037 + 8.3), 0.5, smoothstep(8.0, 30.0, metres)) - 0.5); }
@@ -192,7 +201,12 @@ fn seaFloor(up: vec3f, n: vec3f, depth: f32, metres: f32) -> vec3f {
   let sand = U.uLand[LAND_BEACH] * (0.62 + 0.24 * c) * mix(1.0, 0.72, smoothstep(0.0, 1.5, depth));
   let reef = mix(U.uLand[LAND_DARK], vec3f(0.052, 0.058, 0.026), 0.62) * (0.8 + 0.5 * c);
   let mud = vec3f(0.095, 0.086, 0.062);
-  let floor_ = mix(mix(sand, reef, stony), mud, smoothstep(14.0, 70.0, depth) * 0.8);
+  // (sedge stands in the first hand of water, eelgrass from the knee down)
+  // (mud lies off the same flats as on the land, landCover's: else the waterline is drawn as with a pen)
+  let quiet = max(smoothstep(0.15, 0.65, lee), smoothstep(0.42, 0.62, sheltered + 0.3 * (b - 0.5)) * (1.0 - smoothstep(0.04, 0.12, tilt)) * (1.0 - smoothstep(0.4, 3.2, depth + 1.6 * (b - 0.5) + 1.2 * bend))) * (1.0 - smoothstep(9.0, 22.0, depth));
+  let at = depth + 0.9 * (b - 0.5) + 0.5 * bend; let sedge = 1.0 - smoothstep(0.02, 0.34, at); let eel = smoothstep(0.45, 1.5, at) * smoothstep(0.36, 0.66, b + 0.9 * bend + 0.3 * (c - 0.5));
+  let silt = mix(mix(U.uLand[LAND_BEACH], U.uLand[LAND_EARTH], 0.52) * (0.44 + 0.22 * c + 0.20 * b), mix(U.uLand[LAND_TURF], U.uLand[LAND_EARTH], 0.45) * 0.62, 0.8 * sedge);
+  let floor_ = mix(mix(mix(sand, mix(silt, vec3f(0.040, 0.054, 0.024) * (0.8 + 0.5 * c), 0.85 * eel), quiet), reef, stony), mud, smoothstep(14.0, 70.0, depth) * 0.8);
   let far = smoothstep(3.0, 24.0, metres);
   return mix(floor_, floor_ * exp(-vec3f(0.80, 0.24, 0.19) * depth) + vec3f(0.006, 0.026, 0.036) * (1.0 - exp(-0.3 * depth)), far);
 }
@@ -312,7 +326,7 @@ fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32, calm: f32, inside: f32
 }
 
 // The floor of its lakes: salt has set on it, then sulphur, then iron.
-fn seaFloor(up: vec3f, n: vec3f, depth: f32, metres: f32) -> vec3f {
+fn seaFloor(up: vec3f, n: vec3f, depth: f32, metres: f32, lee: f32) -> vec3f {
   let p = up * U.uPlanetR;
   var b = 0.5; if (metres < 90.0) { b = mix(terrainField(p * 0.011 + 3.1), 0.5, smoothstep(22.0, 90.0, metres)); }
   var c = 0.5; if (metres < 7.0) { c = mix(terrainField(p.yzx * 0.12 + b * 1.4), 0.5, smoothstep(1.6, 7.0, metres)); }

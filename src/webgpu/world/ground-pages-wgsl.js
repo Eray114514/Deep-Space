@@ -475,7 +475,7 @@ fn groundAt(at: GroundPlace, d: vec3f) -> GroundSample {
   if (ripe < 0.999 && level > 0) { u = groundTexels(level - 1, at); if (u.age >= 0.0) { A0 = mix(u.a, A0, ripe); B0 = mix(u.b, B0, ripe); } }
   let up = normalize(d); let b1 = normalize(along - up * dot(up, along)); let b2 = cross(up, b1); let s = (A0.xy - 0.5) * ${2 * STEEP}; let e = A0.w * 2.0 - 1.0;
   out.slope = b1 * s.x + b2 * s.y; out.rock = saturate((A0.z - 0.1) / 0.9); out.marsh = saturate(1.04 - 11.0 * A0.z); out.height = groundHeight(e); out.crease = (B0.x - 0.5) * 4.0; out.trees = B0.y; out.moist = B0.z * 2.0 - 1.0; let r = B0.w * 2.0 - 1.0; out.river = ${BANKS}.0 * r / max(1.0 - abs(r), 0.004); out.weight = 1.0;
-  let beside = B0.w < ${(0.5 + 0.5 * 60 / (60 + 12)).toFixed(4)}; if (beside || abs(out.height - 4.0) < 5.0) {
+  let beside = B0.w < ${(0.5 + 0.5 * 60 / (60 + 12)).toFixed(4)}; if (beside || abs(out.height - 1.0) < 8.0) {
     var C0 = groundBrook(t.uv, at.dx * t.k, at.dy * t.k); if (u.age >= 0.0) { C0 = mix(groundBrook(u.uv, at.dx * u.k, at.dy * u.k), C0, ripe); }
     // (beside a river it is only known how much the water is the sea's)
     // (nor is any land as low as the sea but at the sea, whatever water there is off it)

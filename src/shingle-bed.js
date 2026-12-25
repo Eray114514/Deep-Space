@@ -104,7 +104,7 @@ export function beachAt(field, x, y, z, h, tilt) {
   const a = 1.6 * f(x * 0.00041 + 5.3, y * 0.00041 + 5.3, z * 0.00041 + 5.3), b = f(y * 0.0027 + a, z * 0.0027 + a, x * 0.0027 + a);
   const c = f(z * 0.017 + b * 1.3, x * 0.017 + b * 1.3, y * 0.017 + b * 1.3), d = f(x * 0.094 + c * 1.1, y * 0.094 + c * 1.1, z * 0.094 + c * 1.1);
   const sheltered = f(x * 0.00071 + 13.6, y * 0.00071 + 13.6, z * 0.00071 + 13.6), top = 1.7 + 4.3 * (1 - sheltered);
-  const strand = h < 0 ? 1 : (1 - ramp(top * 0.5, top, h + 1.6 * ((b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (d - 0.5) * 0.45))) * (1 - ramp(0.22, 0.46, tilt));
+  const strand = h < 0 ? 1 : (1 - ramp(top * 0.26, top * 1.12, h + (1.6 + 0.9 * top) * ((b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (d - 0.5) * 0.45))) * (1 - ramp(0.22, 0.46, tilt));
   return [strand, ramp(0.25, 0.75, ramp(0.10, 0.26, tilt + 0.10 * (sheltered - 0.5)) + 0.8 * ramp(top * 0.3, top * 0.55, h) * ramp(0.5, 0.7, c))];
 }
 export function stonyBeach(...at) { const [strand, stony] = beachAt(...at); return strand * stony; }
@@ -112,7 +112,7 @@ export const STONY_BEACH_WGSL = /* wgsl */`
 fn stonyBeach(p: vec3f, h: f32, tilt: f32) -> f32 {
   let b = terrainField(p.yzx * 0.0027 + terrainField(p * 0.00041 + 5.3) * 1.6); let c = terrainField(p.zxy * 0.017 + b * 1.3); let d = terrainField(p * 0.094 + c * 1.1);
   let sheltered = terrainField(p * 0.00071 + 13.6); let top = 1.7 + 4.3 * (1.0 - sheltered);
-  let strand = select((1.0 - smoothstep(top * 0.5, top, h + 1.6 * ((b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (d - 0.5) * 0.45))) * (1.0 - smoothstep(0.22, 0.46, tilt)), 1.0, h < 0.0);
+  let strand = select((1.0 - smoothstep(top * 0.26, top * 1.12, h + (1.6 + 0.9 * top) * ((b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (d - 0.5) * 0.45))) * (1.0 - smoothstep(0.22, 0.46, tilt)), 1.0, h < 0.0);
   return strand * smoothstep(0.25, 0.75, smoothstep(0.10, 0.26, tilt + 0.10 * (sheltered - 0.5)) + 0.8 * smoothstep(top * 0.3, top * 0.55, h) * smoothstep(0.5, 0.7, c));
 }
 `;
