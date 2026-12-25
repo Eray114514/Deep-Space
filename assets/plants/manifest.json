@@ -54,5 +54,1159 @@
       "variants": 5,
       "name": "fingered philodendron"
     }
+  },
+  "cards": {
+    "file": "cards.f53fad39.bin",
+    "picture": "cards.06045870.webp",
+    "models": [
+      {
+        "id": "lady_fern",
+        "variant": 0,
+        "tier": 0,
+        "first": 0,
+        "cards": 16,
+        "tint": [
+          0.9837,
+          0.9731,
+          0.9787
+        ],
+        "reach": 0.839,
+        "height": 0.926
+      },
+      {
+        "id": "lady_fern",
+        "variant": 0,
+        "tier": 1,
+        "first": 16,
+        "cards": 6,
+        "tint": [
+          0.993,
+          0.9729,
+          0.9822
+        ],
+        "reach": 0.839,
+        "height": 0.926
+      },
+      {
+        "id": "lady_fern",
+        "variant": 1,
+        "tier": 0,
+        "first": 22,
+        "cards": 16,
+        "tint": [
+          0.9864,
+          0.9819,
+          0.9857
+        ],
+        "reach": 0.658,
+        "height": 0.455
+      },
+      {
+        "id": "lady_fern",
+        "variant": 1,
+        "tier": 1,
+        "first": 38,
+        "cards": 6,
+        "tint": [
+          0.9956,
+          0.9793,
+          0.9927
+        ],
+        "reach": 0.658,
+        "height": 0.455
+      },
+      {
+        "id": "lady_fern",
+        "variant": 2,
+        "tier": 0,
+        "first": 44,
+        "cards": 16,
+        "tint": [
+          0.9953,
+          0.9857,
+          0.9886
+        ],
+        "reach": 0.784,
+        "height": 0.821
+      },
+      {
+        "id": "lady_fern",
+        "variant": 2,
+        "tier": 1,
+        "first": 60,
+        "cards": 6,
+        "tint": [
+          0.9948,
+          0.9704,
+          0.9798
+        ],
+        "reach": 0.784,
+        "height": 0.821
+      },
+      {
+        "id": "lady_fern",
+        "variant": 3,
+        "tier": 0,
+        "first": 66,
+        "cards": 16,
+        "tint": [
+          0.9983,
+          0.9886,
+          1.0098
+        ],
+        "reach": 0.459,
+        "height": 0.554
+      },
+      {
+        "id": "lady_fern",
+        "variant": 3,
+        "tier": 1,
+        "first": 82,
+        "cards": 6,
+        "tint": [
+          1.0013,
+          0.9899,
+          1.0174
+        ],
+        "reach": 0.459,
+        "height": 0.554
+      },
+      {
+        "id": "lady_fern",
+        "variant": 4,
+        "tier": 0,
+        "first": 88,
+        "cards": 16,
+        "tint": [
+          0.9931,
+          0.9859,
+          0.9848
+        ],
+        "reach": 0.646,
+        "height": 0.575
+      },
+      {
+        "id": "lady_fern",
+        "variant": 4,
+        "tier": 1,
+        "first": 104,
+        "cards": 6,
+        "tint": [
+          1.022,
+          0.9809,
+          1.0038
+        ],
+        "reach": 0.646,
+        "height": 0.575
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 0,
+        "tier": 0,
+        "first": 110,
+        "cards": 16,
+        "tint": [
+          1.0289,
+          1.0218,
+          1.036
+        ],
+        "reach": 0.78,
+        "height": 1.023
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 0,
+        "tier": 1,
+        "first": 126,
+        "cards": 6,
+        "tint": [
+          1.0236,
+          1.0156,
+          1.0259
+        ],
+        "reach": 0.78,
+        "height": 1.023
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 1,
+        "tier": 0,
+        "first": 132,
+        "cards": 16,
+        "tint": [
+          1.0293,
+          1.0218,
+          1.0301
+        ],
+        "reach": 0.83,
+        "height": 0.764
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 1,
+        "tier": 1,
+        "first": 148,
+        "cards": 6,
+        "tint": [
+          1.0178,
+          1.0092,
+          1.0131
+        ],
+        "reach": 0.83,
+        "height": 0.764
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 2,
+        "tier": 0,
+        "first": 154,
+        "cards": 16,
+        "tint": [
+          1.0172,
+          1.0473,
+          1.0477
+        ],
+        "reach": 0.72,
+        "height": 0.514
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 2,
+        "tier": 1,
+        "first": 170,
+        "cards": 6,
+        "tint": [
+          1.0304,
+          1.0244,
+          1.0666
+        ],
+        "reach": 0.72,
+        "height": 0.514
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 3,
+        "tier": 0,
+        "first": 176,
+        "cards": 16,
+        "tint": [
+          1.0236,
+          0.9865,
+          1.0235
+        ],
+        "reach": 0.578,
+        "height": 0.609
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 3,
+        "tier": 1,
+        "first": 192,
+        "cards": 6,
+        "tint": [
+          1.0364,
+          0.9974,
+          1.0461
+        ],
+        "reach": 0.578,
+        "height": 0.609
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 4,
+        "tier": 0,
+        "first": 198,
+        "cards": 16,
+        "tint": [
+          1.0076,
+          1.0332,
+          1.0282
+        ],
+        "reach": 0.771,
+        "height": 0.734
+      },
+      {
+        "id": "bracken_fern",
+        "variant": 4,
+        "tier": 1,
+        "first": 214,
+        "cards": 6,
+        "tint": [
+          1.0089,
+          1.0167,
+          1.0318
+        ],
+        "reach": 0.771,
+        "height": 0.734
+      },
+      {
+        "id": "leather_fern",
+        "variant": 0,
+        "tier": 0,
+        "first": 220,
+        "cards": 16,
+        "tint": [
+          1.003,
+          0.9967,
+          0.9975
+        ],
+        "reach": 0.662,
+        "height": 0.573
+      },
+      {
+        "id": "leather_fern",
+        "variant": 0,
+        "tier": 1,
+        "first": 236,
+        "cards": 6,
+        "tint": [
+          0.9952,
+          0.9743,
+          0.983
+        ],
+        "reach": 0.662,
+        "height": 0.573
+      },
+      {
+        "id": "leather_fern",
+        "variant": 1,
+        "tier": 0,
+        "first": 242,
+        "cards": 16,
+        "tint": [
+          0.9947,
+          0.9883,
+          0.9879
+        ],
+        "reach": 0.631,
+        "height": 0.494
+      },
+      {
+        "id": "leather_fern",
+        "variant": 1,
+        "tier": 1,
+        "first": 258,
+        "cards": 6,
+        "tint": [
+          0.9873,
+          0.9618,
+          0.9798
+        ],
+        "reach": 0.631,
+        "height": 0.494
+      },
+      {
+        "id": "leather_fern",
+        "variant": 2,
+        "tier": 0,
+        "first": 264,
+        "cards": 16,
+        "tint": [
+          0.9972,
+          0.9928,
+          0.9988
+        ],
+        "reach": 0.395,
+        "height": 0.342
+      },
+      {
+        "id": "leather_fern",
+        "variant": 2,
+        "tier": 1,
+        "first": 280,
+        "cards": 6,
+        "tint": [
+          1.0198,
+          0.9954,
+          1.0077
+        ],
+        "reach": 0.395,
+        "height": 0.342
+      },
+      {
+        "id": "leather_fern",
+        "variant": 3,
+        "tier": 0,
+        "first": 286,
+        "cards": 16,
+        "tint": [
+          1.0101,
+          0.9998,
+          1.018
+        ],
+        "reach": 0.296,
+        "height": 0.244
+      },
+      {
+        "id": "leather_fern",
+        "variant": 3,
+        "tier": 1,
+        "first": 302,
+        "cards": 6,
+        "tint": [
+          1.0049,
+          0.9959,
+          1.0168
+        ],
+        "reach": 0.296,
+        "height": 0.244
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 0,
+        "tier": 0,
+        "first": 308,
+        "cards": 16,
+        "tint": [
+          0.9991,
+          1.004,
+          1.0097
+        ],
+        "reach": 0.26,
+        "height": 0.136
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 0,
+        "tier": 1,
+        "first": 324,
+        "cards": 6,
+        "tint": [
+          1.0101,
+          1.0065,
+          1.0366
+        ],
+        "reach": 0.26,
+        "height": 0.136
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 1,
+        "tier": 0,
+        "first": 330,
+        "cards": 16,
+        "tint": [
+          1.006,
+          1.0008,
+          1.0298
+        ],
+        "reach": 0.214,
+        "height": 0.12
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 1,
+        "tier": 1,
+        "first": 346,
+        "cards": 6,
+        "tint": [
+          1.0138,
+          1.0104,
+          1.0454
+        ],
+        "reach": 0.214,
+        "height": 0.12
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 2,
+        "tier": 0,
+        "first": 352,
+        "cards": 16,
+        "tint": [
+          0.9994,
+          0.9946,
+          1.0287
+        ],
+        "reach": 0.159,
+        "height": 0.122
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 2,
+        "tier": 1,
+        "first": 368,
+        "cards": 6,
+        "tint": [
+          1.0189,
+          0.9883,
+          1.099
+        ],
+        "reach": 0.159,
+        "height": 0.122
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 3,
+        "tier": 0,
+        "first": 374,
+        "cards": 16,
+        "tint": [
+          0.9954,
+          1.0047,
+          1.0058
+        ],
+        "reach": 0.24,
+        "height": 0.089
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 3,
+        "tier": 1,
+        "first": 390,
+        "cards": 6,
+        "tint": [
+          1.0034,
+          1.014,
+          1.0073
+        ],
+        "reach": 0.24,
+        "height": 0.089
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 4,
+        "tier": 0,
+        "first": 396,
+        "cards": 16,
+        "tint": [
+          1.0056,
+          1.0014,
+          0.9971
+        ],
+        "reach": 0.185,
+        "height": 0.09
+      },
+      {
+        "id": "leafy_weeds",
+        "variant": 4,
+        "tier": 1,
+        "first": 412,
+        "cards": 6,
+        "tint": [
+          1.0161,
+          1.0017,
+          1.0275
+        ],
+        "reach": 0.185,
+        "height": 0.09
+      },
+      {
+        "id": "grass_clumps",
+        "variant": 0,
+        "tier": 0,
+        "first": 418,
+        "cards": 16,
+        "tint": [
+          1.0328,
+          1.0144,
+          1.0447
+        ],
+        "reach": 0.37,
+        "height": 0.305
+      },
+      {
+        "id": "grass_clumps",
+        "variant": 0,
+        "tier": 1,
+        "first": 434,
+        "cards": 6,
+        "tint": [
+          1.0312,
+          1.0181,
+          1.0433
+        ],
+        "reach": 0.37,
+        "height": 0.305
+      },
+      {
+        "id": "grass_clumps",
+        "variant": 1,
+        "tier": 0,
+        "first": 440,
+        "cards": 16,
+        "tint": [
+          1.0041,
+          1.0009,
+          0.9947
+        ],
+        "reach": 0.254,
+        "height": 0.279
+      },
+      {
+        "id": "grass_clumps",
+        "variant": 1,
+        "tier": 1,
+        "first": 456,
+        "cards": 6,
+        "tint": [
+          1.0049,
+          1.012,
+          0.9925
+        ],
+        "reach": 0.254,
+        "height": 0.279
+      },
+      {
+        "id": "grass_clumps",
+        "variant": 2,
+        "tier": 0,
+        "first": 462,
+        "cards": 16,
+        "tint": [
+          1.0642,
+          1.0139,
+          1.0905
+        ],
+        "reach": 0.346,
+        "height": 0.412
+      },
+      {
+        "id": "grass_clumps",
+        "variant": 2,
+        "tier": 1,
+        "first": 478,
+        "cards": 6,
+        "tint": [
+          1.0368,
+          1.017,
+          1.051
+        ],
+        "reach": 0.346,
+        "height": 0.412
+      },
+      {
+        "id": "grass_clumps",
+        "variant": 3,
+        "tier": 0,
+        "first": 484,
+        "cards": 16,
+        "tint": [
+          1.0886,
+          1.0348,
+          1.1313
+        ],
+        "reach": 0.421,
+        "height": 0.452
+      },
+      {
+        "id": "grass_clumps",
+        "variant": 3,
+        "tier": 1,
+        "first": 500,
+        "cards": 6,
+        "tint": [
+          1.105,
+          1.0378,
+          1.1605
+        ],
+        "reach": 0.421,
+        "height": 0.452
+      },
+      {
+        "id": "tundra_grass",
+        "variant": 0,
+        "tier": 0,
+        "first": 506,
+        "cards": 16,
+        "tint": [
+          1.0307,
+          1.0282,
+          1.0436
+        ],
+        "reach": 0.302,
+        "height": 0.183
+      },
+      {
+        "id": "tundra_grass",
+        "variant": 0,
+        "tier": 1,
+        "first": 522,
+        "cards": 6,
+        "tint": [
+          1.0488,
+          1.0454,
+          1.0684
+        ],
+        "reach": 0.302,
+        "height": 0.183
+      },
+      {
+        "id": "tundra_grass",
+        "variant": 1,
+        "tier": 0,
+        "first": 528,
+        "cards": 16,
+        "tint": [
+          1.07,
+          1.0542,
+          1.0908
+        ],
+        "reach": 0.354,
+        "height": 0.501
+      },
+      {
+        "id": "tundra_grass",
+        "variant": 1,
+        "tier": 1,
+        "first": 544,
+        "cards": 6,
+        "tint": [
+          1.0549,
+          1.0532,
+          1.0627
+        ],
+        "reach": 0.354,
+        "height": 0.501
+      },
+      {
+        "id": "tundra_grass",
+        "variant": 2,
+        "tier": 0,
+        "first": 550,
+        "cards": 16,
+        "tint": [
+          1.043,
+          1.0203,
+          1.0584
+        ],
+        "reach": 0.25,
+        "height": 0.214
+      },
+      {
+        "id": "tundra_grass",
+        "variant": 2,
+        "tier": 1,
+        "first": 566,
+        "cards": 6,
+        "tint": [
+          0.996,
+          1.0022,
+          0.994
+        ],
+        "reach": 0.25,
+        "height": 0.214
+      },
+      {
+        "id": "tundra_grass",
+        "variant": 3,
+        "tier": 0,
+        "first": 572,
+        "cards": 16,
+        "tint": [
+          1.1108,
+          1.0927,
+          1.1811
+        ],
+        "reach": 0.324,
+        "height": 0.376
+      },
+      {
+        "id": "tundra_grass",
+        "variant": 3,
+        "tier": 1,
+        "first": 588,
+        "cards": 6,
+        "tint": [
+          1.0615,
+          1.0717,
+          1.126
+        ],
+        "reach": 0.324,
+        "height": 0.376
+      },
+      {
+        "id": "field_poppy",
+        "variant": 0,
+        "tier": 0,
+        "first": 594,
+        "cards": 16,
+        "tint": [
+          1.0481,
+          0.9888,
+          1.0313
+        ],
+        "reach": 0.214,
+        "height": 0.554
+      },
+      {
+        "id": "field_poppy",
+        "variant": 0,
+        "tier": 1,
+        "first": 610,
+        "cards": 6,
+        "tint": [
+          1.0373,
+          0.96,
+          1.0484
+        ],
+        "reach": 0.214,
+        "height": 0.554
+      },
+      {
+        "id": "field_poppy",
+        "variant": 1,
+        "tier": 0,
+        "first": 616,
+        "cards": 16,
+        "tint": [
+          1.0181,
+          0.9919,
+          1.0636
+        ],
+        "reach": 0.202,
+        "height": 0.621
+      },
+      {
+        "id": "field_poppy",
+        "variant": 1,
+        "tier": 1,
+        "first": 632,
+        "cards": 6,
+        "tint": [
+          0.9841,
+          0.9834,
+          1.0619
+        ],
+        "reach": 0.202,
+        "height": 0.621
+      },
+      {
+        "id": "field_poppy",
+        "variant": 2,
+        "tier": 0,
+        "first": 638,
+        "cards": 16,
+        "tint": [
+          1.0421,
+          0.9797,
+          1.0283
+        ],
+        "reach": 0.221,
+        "height": 0.437
+      },
+      {
+        "id": "field_poppy",
+        "variant": 2,
+        "tier": 1,
+        "first": 654,
+        "cards": 6,
+        "tint": [
+          1.0359,
+          0.9993,
+          1.0873
+        ],
+        "reach": 0.221,
+        "height": 0.437
+      },
+      {
+        "id": "field_poppy",
+        "variant": 3,
+        "tier": 0,
+        "first": 660,
+        "cards": 16,
+        "tint": [
+          1.1016,
+          0.9507,
+          1.0153
+        ],
+        "reach": 0.337,
+        "height": 0.624
+      },
+      {
+        "id": "field_poppy",
+        "variant": 3,
+        "tier": 1,
+        "first": 676,
+        "cards": 6,
+        "tint": [
+          1.1164,
+          0.9539,
+          1.0525
+        ],
+        "reach": 0.337,
+        "height": 0.624
+      },
+      {
+        "id": "field_poppy",
+        "variant": 4,
+        "tier": 0,
+        "first": 682,
+        "cards": 16,
+        "tint": [
+          1.0446,
+          0.9859,
+          1.0332
+        ],
+        "reach": 0.176,
+        "height": 0.529
+      },
+      {
+        "id": "field_poppy",
+        "variant": 4,
+        "tier": 1,
+        "first": 698,
+        "cards": 6,
+        "tint": [
+          1.1612,
+          0.9343,
+          1.0429
+        ],
+        "reach": 0.176,
+        "height": 0.529
+      },
+      {
+        "id": "white_windflower",
+        "variant": 0,
+        "tier": 0,
+        "first": 704,
+        "cards": 16,
+        "tint": [
+          0.9464,
+          0.9476,
+          0.9382
+        ],
+        "reach": 0.31,
+        "height": 0.417
+      },
+      {
+        "id": "white_windflower",
+        "variant": 0,
+        "tier": 1,
+        "first": 720,
+        "cards": 6,
+        "tint": [
+          0.7943,
+          0.8022,
+          0.7737
+        ],
+        "reach": 0.31,
+        "height": 0.417
+      },
+      {
+        "id": "white_windflower",
+        "variant": 1,
+        "tier": 0,
+        "first": 726,
+        "cards": 16,
+        "tint": [
+          1.0638,
+          1.0547,
+          1.0721
+        ],
+        "reach": 0.338,
+        "height": 0.408
+      },
+      {
+        "id": "white_windflower",
+        "variant": 1,
+        "tier": 1,
+        "first": 742,
+        "cards": 6,
+        "tint": [
+          0.8463,
+          0.8537,
+          0.8247
+        ],
+        "reach": 0.338,
+        "height": 0.408
+      },
+      {
+        "id": "white_windflower",
+        "variant": 2,
+        "tier": 0,
+        "first": 748,
+        "cards": 16,
+        "tint": [
+          1.019,
+          1.0133,
+          1.0152
+        ],
+        "reach": 0.241,
+        "height": 0.345
+      },
+      {
+        "id": "white_windflower",
+        "variant": 2,
+        "tier": 1,
+        "first": 764,
+        "cards": 6,
+        "tint": [
+          0.9423,
+          0.9426,
+          0.9298
+        ],
+        "reach": 0.241,
+        "height": 0.345
+      },
+      {
+        "id": "white_windflower",
+        "variant": 3,
+        "tier": 0,
+        "first": 770,
+        "cards": 16,
+        "tint": [
+          0.9741,
+          0.9742,
+          0.9651
+        ],
+        "reach": 0.388,
+        "height": 0.426
+      },
+      {
+        "id": "white_windflower",
+        "variant": 3,
+        "tier": 1,
+        "first": 786,
+        "cards": 6,
+        "tint": [
+          0.8441,
+          0.8511,
+          0.8273
+        ],
+        "reach": 0.388,
+        "height": 0.426
+      },
+      {
+        "id": "xanadu",
+        "variant": 0,
+        "tier": 0,
+        "first": 792,
+        "cards": 16,
+        "tint": [
+          1.0018,
+          1.0077,
+          1.0297
+        ],
+        "reach": 0.704,
+        "height": 0.474
+      },
+      {
+        "id": "xanadu",
+        "variant": 0,
+        "tier": 1,
+        "first": 808,
+        "cards": 6,
+        "tint": [
+          1.0574,
+          1.0147,
+          1.0656
+        ],
+        "reach": 0.704,
+        "height": 0.474
+      },
+      {
+        "id": "xanadu",
+        "variant": 1,
+        "tier": 0,
+        "first": 814,
+        "cards": 16,
+        "tint": [
+          1.0184,
+          1.0087,
+          1.0366
+        ],
+        "reach": 0.572,
+        "height": 0.464
+      },
+      {
+        "id": "xanadu",
+        "variant": 1,
+        "tier": 1,
+        "first": 830,
+        "cards": 6,
+        "tint": [
+          1.0005,
+          1.0084,
+          1.0628
+        ],
+        "reach": 0.572,
+        "height": 0.464
+      },
+      {
+        "id": "xanadu",
+        "variant": 2,
+        "tier": 0,
+        "first": 836,
+        "cards": 16,
+        "tint": [
+          0.9934,
+          0.9983,
+          1.0038
+        ],
+        "reach": 0.479,
+        "height": 0.266
+      },
+      {
+        "id": "xanadu",
+        "variant": 2,
+        "tier": 1,
+        "first": 852,
+        "cards": 6,
+        "tint": [
+          0.9783,
+          0.9956,
+          1.0262
+        ],
+        "reach": 0.479,
+        "height": 0.266
+      },
+      {
+        "id": "xanadu",
+        "variant": 3,
+        "tier": 0,
+        "first": 858,
+        "cards": 16,
+        "tint": [
+          0.9848,
+          0.9957,
+          1.0219
+        ],
+        "reach": 0.595,
+        "height": 0.377
+      },
+      {
+        "id": "xanadu",
+        "variant": 3,
+        "tier": 1,
+        "first": 874,
+        "cards": 6,
+        "tint": [
+          0.9927,
+          1.0004,
+          1.0318
+        ],
+        "reach": 0.595,
+        "height": 0.377
+      },
+      {
+        "id": "xanadu",
+        "variant": 4,
+        "tier": 0,
+        "first": 880,
+        "cards": 16,
+        "tint": [
+          0.9918,
+          1.0053,
+          0.99
+        ],
+        "reach": 0.587,
+        "height": 0.446
+      },
+      {
+        "id": "xanadu",
+        "variant": 4,
+        "tier": 1,
+        "first": 896,
+        "cards": 6,
+        "tint": [
+          1.0029,
+          1.0111,
+          1.0786
+        ],
+        "reach": 0.587,
+        "height": 0.446
+      }
+    ]
   }
 }

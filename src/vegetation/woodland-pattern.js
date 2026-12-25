@@ -4,6 +4,10 @@ const ramp = (a, b, x) => {
   return t*t*(3-2*t);
 };
 
+// How far the ground is a wood's, by the share of it that crowns cover: what lies
+// and grows under trees is there, and not in a clearing (terrain-wgsl.js has the same line).
+export const underTrees = (cover) => ramp(0.10, 0.42, cover);
+
 // An old blowdown leaves an elongated break, with regrowth at the rim.
 // The long axes of fallen trees in a swath turn together.
 export function blowdown(x, y, z, seed) {

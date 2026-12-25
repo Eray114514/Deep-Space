@@ -50,6 +50,8 @@ function kitOf(device, recipe) {
  *   whole, thin     how many pages of either sort there is room for
  *   crowns          what the plants rise above their roots, metres
  *   rush            how many missing pages it takes to sow sixteen or eight at a time
+ *   work            how many calls of `plant` there are to a cell, where it is more than one
+ *   fulls, ends     `full` and `end` of each kind by itself, where they differ
  *   tell(planet, page, F, o)   writes the rule's own words of a page from F[o] on
  */
 export class DistantPlants {
@@ -107,7 +109,8 @@ export class DistantPlants {
           const key = (face * 65536 + y) * 65536 + x; let page = this.pages.get(key);
           if (!page) {
             const n = land.n, h = land.levels[0][(face * n + Math.min(n - 1, Math.floor((y + 0.5) / N * n))) * n + Math.min(n - 1, Math.floor((x + 0.5) / N * n))] * 0.5;
-            page = { key, face, x, y, ux, uy, uz, high: R + Math.max(h, 0), radius: corner + crowns, whole: null, thin: null, born: 0 };
+            // (what is seen no further than a hill is wide goes by the ground under the eye, until its own is known)
+            page = { key, face, x, y, ux, uy, uz, high: this.floor ?? R + Math.max(h, 0), radius: corner + crowns + (this.floor ? 0.35 * this.end : 0), whole: null, thin: null, born: 0 };
           }
           const nearest = Math.max(0, Math.hypot(ux * page.high - eye.x, uy * page.high - eye.y, uz * page.high - eye.z) - page.radius); if (nearest > this.end) continue;
           this.pages.set(key, page); page.nearest = nearest; page.seen = stamp; this.wanted.push(page);
@@ -165,7 +168,7 @@ export class DistantPlants {
     device.queue.writeBuffer(this.orders, 0, this.scratch, 0, batch.length * SOW_BYTES);
     const encoder = this.ground.survey(batch.map((slot) => slot.page), this.across, (pass, i) => {
       pass.setBindGroup(0, this.land, [i * PAGE_BYTES]); pass.setBindGroup(1, this.seed, [i * SOW_BYTES]);
-      const hold = batch[i].whole ? HOLD : thinHold, groups = { fresh: Math.ceil(tallyOf(this.groups) / 64), plant: Math.ceil(I[i * SOW_BYTES / 4 + 19] / 16), order: 1, sort: Math.ceil(hold / 64) };
+      const hold = batch[i].whole ? HOLD : thinHold, groups = { fresh: Math.ceil(tallyOf(this.groups) / 64), plant: Math.ceil(I[i * SOW_BYTES / 4 + 19] * (recipe.work ?? 1) / 16), order: 1, sort: Math.ceil(hold / 64) };
       for (const step of SOW_STEPS) { pass.setPipeline(kit[step]); pass.dispatchWorkgroups(groups[step]); }
     });
     const { row } = this, bytes = row * 4, staging = device.createBuffer({ label: name + ' read', size: batch.length * bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
@@ -202,16 +205,19 @@ export class DistantPlants {
       if (Math.abs(clip[0] * x + clip[4] * y + clip[8] * z + clip[12]) > cw + wide[0] * r || Math.abs(clip[1] * x + clip[5] * y + clip[9] * z + clip[13]) > cw + wide[1] * r) continue;
       if (clip[2] * x + clip[6] * y + clip[10] * z + clip[14] < -wide[2] * r) continue;
       const come = clamp((now - page.born) / COME, 0, 1), near = Math.max(0, away - r), most = slot.whole ? 1 : SHARE;
-      const share = Math.min(1, (this.full / Math.max(this.full, near)) ** power * band / most); slot.away = away; slot.need = Math.ceil(share * PARTS);
+      const share = Math.min(1, (this.full / Math.max(this.full, near)) ** power * band / most); slot.away = away; slot.close = near; slot.need = Math.ceil(share * PARTS);
       const o = 4 * slot.index; at[0] = page.ux * this.planet.R - ox; at[1] = page.uy * this.planet.R - oy; at[2] = page.uz * this.planet.R - oz;
       places[o] = at[0]; places[o + 1] = at[1]; places[o + 2] = at[2]; places[o + 3] = (slot.whole ? 1 : SHARE / band) + 2 * Math.max(1, Math.round(come * 64)); shown.push(slot);
     }
     shown.sort((a, b) => a.away - b.away);
     const spans = this.spans ??= Array.from({ length: kinds }, () => ({ first: 0, runs: 0, trees: 0 }));
+    const { fulls, ends } = this.recipe, scale = this.full / this.recipe.full;
     for (let kind = 0; kind < kinds; kind++) {
       const span = spans[kind]; span.first = count; span.trees = 0;
       for (const slot of shown) {
-        const from = slot.parts[kind * PARTS], to = slot.parts[kind * PARTS + slot.need]; span.trees += to - from;
+        let { need } = slot;
+        if (fulls) { const full = fulls[kind] * scale; if (slot.close > ends[kind] * scale) continue; need = Math.ceil(Math.min(1, (full / Math.max(full, slot.close)) ** power * band / (slot.whole ? 1 : SHARE)) * PARTS); }
+        const from = slot.parts[kind * PARTS], to = slot.parts[kind * PARTS + need]; span.trees += to - from;
         for (let i = from; i < to; i += RUN) {
           if (4 * count === this.runs.length) { const more = new Uint32Array(2 * this.runs.length); more.set(this.runs); this.runs = more; }
           this.runs[4 * count] = slot.start + i; this.runs[4 * count + 1] = Math.min(RUN, to - i); this.runs[4 * count + 2] = slot.index; count++;

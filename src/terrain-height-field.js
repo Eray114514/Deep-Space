@@ -1,7 +1,7 @@
 // Exact, renderer-independent terrain authority. Snapshot copies own their
 // parameters and permutations; reconstruction consumes no RNG or renderer state.
 import { treesBeside, WADES } from './vegetation/river-bank.js';
-import { forestRelief } from './vegetation/woodland-pattern.js';
+import { forestRelief, underTrees } from './vegetation/woodland-pattern.js';
 import { clamp, frequencyBlend, lerp, smoothstep } from './noise.js';
 import { hash3i, hashFloat } from './rng.js';
 import { regolithCover } from './rock-geology.js';
@@ -449,7 +449,7 @@ export class TerrainHeightField {
       out.z = Math.sin(d * this.stripeFreq + this.nA.noise(x * 4, y * 4, z * 4) * 1.9) * 0.5 + 0.5;
     } else if (this.type === 'lush' || this.type === 'ocean') {
       // a temperate world has no stripes: the slot carries the depth of its grass
-      out.z = this.rainSward(this.swardDepth(dir, maxFreq), out.y);
+      out.z = this.rainSward(this.swardDepth(dir, maxFreq), out.y, underTrees(out.w));
     }
     if (this.liquid === 'lava') {
       out.w = this.meltAt(dir, h);
@@ -479,9 +479,10 @@ export class TerrainHeightField {
     return clamp(0.5 + d, 0, 1);
   }
 
-  // Nothing goes to seed and pales in a rainforest: its grass stays short and green.
-  rainSward(depth, rain) {
-    return depth - rain * Math.max(0, depth - 0.42);
+  // Nothing goes to seed and pales in a rainforest: its grass stays green, and short
+  // under its trees (underTrees: 1 there, 0 in a clearing, where it stands to the waist).
+  rainSward(depth, rain, beneath = 1) {
+    return depth - rain * (0.9 + 0.1 * beneath) * Math.max(0, depth - 0.56 + 0.14 * beneath);
   }
 
   // Only terrain tiles need the material palette. Water, plant and rock

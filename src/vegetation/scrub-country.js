@@ -13,7 +13,8 @@ import { REED_WGSL, reedChance } from './reed-bed.js';
 // firm sand behind a beach. Nowhere is it strewn evenly: a shrub catches soil and
 // shade for the next, so in poor country they stand by the handful, bare ground
 // round each. A rainforest alone has it under the trees as well, as high as it
-// gets, and is walled up with it where a river lets the light in.
+// gets, and is walled up with it where a river lets the light in. Its clearings
+// are closing again: saplings and great-leaved herbs stand about them in islands.
 
 // Metres to a cell of the lattice, places to its side, and the metres across of
 // a district of scrub, of a thicket and of the handful of shrubs it is made of
@@ -116,8 +117,9 @@ export function scrubChance(p, dir, ground, moist, cover, steep) {
   // behind a beach: none that the sea still reaches, then a belt of its own
   const dune = 1 - ramp(7, 15, sea);
   chance = Math.max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
-  const jungle = cover > 0.08 ? p.rainforestAt(dir, ground.h, moist) * ramp(0.08, 0.40, cover) : 0, wall = jungle * (1 - ramp(12, 44, ground.river));
-  chance = Math.max(chance, jungle * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall);
+  const rain = p.rainforestAt(dir, ground.h, moist), roof = ramp(0.08, 0.40, cover), glade = rain * (1 - roof), isle = ramp(-0.06, 0.36, lie) * (0.30 + 0.70 * knot);
+  const jungle = rain * roof + 0.42 * glade * isle, wall = rain * roof * (1 - ramp(12, 44, ground.river));
+  chance = Math.max(chance, rain * roof * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall, glade * (0.05 + 0.52 * isle));
   scrubChance.deep = Math.max(ramp(0.10, 0.56, chance), jungle) * holds; scrubChance.jungle = jungle;
   return Math.min(mix(SCRUB_MOST, SCRUB_WALL, wall), chance) * holds;
 }
@@ -144,13 +146,14 @@ export function scrubKind(p, dir, ground, moist, jungle, roll) {
   return at - (0.84 * grey + 0.08 * arid + 0.14 * green + 0.12 * dune) < 0 ? 1 : 0;
 }
 
-export const SCRUB_WGSL = /* wgsl */`${REED_WGSL}// rainforestAt in terrain-height-field.js; land: how high it is, 0 to 1 (landT)
+export const RAINFOREST_WGSL = /* wgsl */`// rainforestAt in terrain-height-field.js; land: how high it is, 0 to 1 (landT)
 fn rainforest(d: vec3f, land: f32, moist: f32) -> f32 {
   if (abs(d.y) > 0.38 || land >= 0.34) { return 0.0; }
   let lat = abs(d.y) + noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0)) * 0.07;
   return (1.0 - smoothstep(0.2, 0.3, lat)) * smoothstep(0.2, 0.3, moist) * (1.0 - smoothstep(0.24, 0.34, land));
 }
-// ground: the height over the sea, the metres from a river, how rocky and how hollow it is;
+`;
+export const SCRUB_WGSL = /* wgsl */`${REED_WGSL}${RAINFOREST_WGSL}// ground: the height over the sea, the metres from a river, how rocky and how hollow it is;
 // above: the metres over the water of that river, whose floods keep its bars bare; fall: how fast it runs
 struct Scrub { chance: f32, deep: f32, jungle: f32 }
 fn scrubChance(d: vec3f, ground: vec4f, above: f32, fall: f32, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> Scrub {
@@ -176,9 +179,9 @@ fn scrubChance(d: vec3f, ground: vec4f, above: f32, fall: f32, moist: f32, cover
   chance = max(chance, brim * (0.14 + 0.56 * ramp(-0.42, 0.12, lie) * (0.4 + 0.6 * knot)));
   let dune = 1.0 - ramp(7.0, 15.0, sea);
   chance = max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
-  var jungle = 0.0; if (cover > 0.08) { jungle = rainforest(d, land, moist) * ramp(0.08, 0.40, cover); }
-  let wall = jungle * (1.0 - ramp(12.0, 44.0, ground.y));
-  chance = max(chance, jungle * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall);
+  let rain = rainforest(d, land, moist); let roof = ramp(0.08, 0.40, cover); let glade = rain * (1.0 - roof); let isle = ramp(-0.06, 0.36, lie) * (0.30 + 0.70 * knot);
+  let jungle = rain * roof + 0.42 * glade * isle; let wall = rain * roof * (1.0 - ramp(12.0, 44.0, ground.y));
+  chance = max(max(chance, rain * roof * (0.22 + 0.32 * ramp(-0.30, 0.30, lie)) + 0.56 * wall), glade * (0.05 + 0.52 * isle));
   return Scrub(min(mix(${SCRUB_MOST}, ${SCRUB_WALL}, wall), chance) * holds, max(ramp(0.10, 0.56, chance), jungle) * holds, jungle);
 }
 // (scrubKind above; ground as for scrubChance)

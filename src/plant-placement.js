@@ -31,6 +31,9 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //                    (rise over run), snow, rain (0 temperate .. 1 rainforest),
 //                    bank (1 at the water's edge, 0 a few metres above it),
 //                    bar (1 on the gravel a river has laid)
+// (The graphics card sows the plants beyond the processor's by these very rules, which are read
+// off the functions themselves (webgpu/world/distant-ground-plants-wgsl.js): sums, products,
+// Math.max of two and smooth of what is in `e`, and nothing else.)
 const open = (e) => 1 - smooth(0.03, 0.14, e.wood);
 // The belt's edge: the temperate plants thin out as the rainforest's thicken.
 const jungle = (e) => smooth(0.12, 0.8, e.rain);
@@ -40,6 +43,8 @@ const parched = (e) => temperate(e) * (1 - smooth(-0.3, -0.06, e.moist));
 // where one has fallen the light brings up everything tall.
 const under = (e) => 0.3 + 0.7 * smooth(0.08, 0.5, e.wood);
 const gap = (e) => smooth(0.04, 0.2, e.wood) * (1 - smooth(0.55, 0.9, e.wood));
+export const COUNTRY = { open, jungle, temperate, parched, under, gap };
+// `rich`: how many times its peak the best of its ground may bear
 const GROWN = [
   { plant: 'lady_fern', size: [0.75, 1.25], peak: 0.4, drift: [17, 0.44, 0.62], stray: 0.05,
     suit: (e) => temperate(e) * smooth(0.28, 0.6, e.wood) * smooth(0.02, 0.26, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
@@ -53,7 +58,7 @@ const GROWN = [
     suit: (e) => (1 - 0.7 * jungle(e)) * (1 - smooth(0.25, 0.55, e.wood)) * (1 - smooth(0.5, 0.6, e.t)) * (0.5 + 0.5 * smooth(0.06, 0.2, e.slope)) * (1 - parched(e)) },
   { plant: 'tundra_grass', size: [0.9, 1.6], peak: 0.9, drift: [13, 0.4, 0.58], stray: 0.1,
     // (and in dry country, where those above would be the one dark green thing)
-    suit: (e) => temperate(e) * Math.max(smooth(0.47, 0.58, e.t), smooth(0.02, 0.12, e.snow), 0.62 * parched(e) * (1 - smooth(0.25, 0.55, e.wood)))
+    suit: (e) => temperate(e) * Math.max(Math.max(smooth(0.47, 0.58, e.t), smooth(0.02, 0.12, e.snow)), 0.62 * parched(e) * (1 - smooth(0.25, 0.55, e.wood)))
       * (1 - smooth(0.34, 0.6, e.snow)) },
   { plant: 'field_poppy', size: [0.8, 1.2], peak: 1.2, drift: [64, 0.6, 0.72], fine: [8, 0.3, 0.62], stray: 0.004,
     suit: (e) => temperate(e) * open(e) * smooth(-0.34, -0.12, e.moist) * (1 - smooth(0.16, 0.34, e.moist)) * smooth(0.03, 0.07, e.t)
@@ -82,7 +87,7 @@ const GROWN = [
   // to the knee and the waist
   { name: 'rain:fern', plant: 'lady_fern', size: [1.0, 1.9], peak: 0.7, drift: [14, 0.32, 0.52], stray: 0.15, vary: 0.4, light: 0.5,
     suit: (e) => jungle(e) * under(e) },
-  { name: 'rain:philodendron', plant: 'xanadu', size: [1.3, 2.6], peak: 0.34, drift: [11, 0.32, 0.52], stray: 0.12, vary: 0.5, light: 0.4,
+  { name: 'rain:philodendron', plant: 'xanadu', size: [1.3, 2.6], peak: 0.34, rich: 1.5, drift: [11, 0.32, 0.52], stray: 0.12, vary: 0.5, light: 0.4,
     suit: (e) => jungle(e) * under(e) * (1 + 0.5 * e.bank) },
   // to the chest, in the gaps: what stands over the head there are saplings and
   // big-leaved herbs (vegetation/scrub-country.js)
@@ -92,7 +97,7 @@ const GROWN = [
 export const SETS = { lush: GROWN, ocean: GROWN };
 
 export const CELL = 16;             // metres across a cell of plants
-const GRID = 4;              // the ground under a cell is sampled on a grid this many squares across
+export const GRID = 4;       // the ground under a cell is sampled on a grid this many squares across
 const RECORD = 14;
 
 // Keep the same posture at every level, including the cached distant cards.
@@ -114,7 +119,7 @@ const _nodes = new Float64Array((GRID + 1) * (GRID + 1) * 4);
 const _climate = new Float64Array((GRID + 1) * (GRID + 1) * 8);
 const _river = new Float64Array((GRID + 1) * (GRID + 1)), _above = new Float64Array((GRID + 1) * (GRID + 1));
 const _thick = new Float64Array((GRID + 1) * (GRID + 1));
-const _corner = new Float64Array(16);
+const _corner = new Float64Array(16), _plain = new Float64Array((GRID + 1) * (GRID + 1) * 3);
 const unit = (seed, k) => (mixBits((seed + Math.imul(k, 0x9e3779b9)) >>> 0) >>> 8) / 16777216;
 
 // Smooth noise over metres, the same wherever it is asked.
@@ -130,17 +135,24 @@ function noise(x, y, z, salt) {
   return mix(mix(mix(at(0, 0, 0), at(1, 0, 0), ux), mix(at(0, 1, 0), at(1, 1, 0), ux), uy),
     mix(mix(at(0, 0, 1), at(1, 0, 1), ux), mix(at(0, 1, 1), at(1, 1, 1), ux), uy), uz);
 }
+// The lattices of these fields go into 256 metres a whole number of times. From the middle of a world
+// a graphics card can say no better than to a hand's breadth where a place is; so it is told its
+// metres apart from the rest, and finds the same square of the lattice and the same place in it.
+export const steps = (metres) => Math.round(256 / metres);
 // A drift has a ragged edge: a second, finer field frays the first.
-const drifted = (x, y, z, scale, salt) => 0.68 * noise(x / scale, y / scale, z / scale, salt)
-  + 0.32 * noise(x / (scale * 0.29), y / (scale * 0.29), z / (scale * 0.29), salt ^ 0x5bd1e995);
+const field = (x, y, z, many, salt) => noise(x * many / 256, y * many / 256, z * many / 256, salt);
+const drifted = (x, y, z, scale, salt) => 0.68 * field(x, y, z, steps(scale), salt) + 0.32 * field(x, y, z, steps(scale * 0.29), salt ^ 0x5bd1e995);
 
 // How thick a plant stands at a place for the drifts of its rule alone, 0..1:
-// thick in the middle of one, a stray plant or none between them.
+// thick in the middle of one, a stray plant or none between them. The place is
+// that at the level of the world's radius, whatever stands there.
 export function thickness(rule, x, y, z) {
   let thick = smooth(rule.drift[1], rule.drift[2], drifted(x, y, z, rule.drift[0], rule.salt));
-  if (rule.fine && thick > 0) thick *= smooth(rule.fine[1], rule.fine[2], noise(x / rule.fine[0], y / rule.fine[0], z / rule.fine[0], rule.salt ^ 0x2545f491));
+  if (rule.fine && thick > 0) thick *= smooth(rule.fine[1], rule.fine[2], field(x, y, z, steps(rule.fine[0]), rule.salt ^ 0x2545f491));
   return Math.min(1, thick + rule.stray);
 }
+
+export const cellSeedOf = (face, x, y, seed) => mixBits((Math.imul(face + 1, 0x9e3779b1) ^ Math.imul(x, 0x85ebca77) ^ Math.imul(y, 0xc2b2ae3d) ^ seed) >>> 0);
 
 export function plantRules(planet, kinds) {
   const rules = [];
@@ -160,6 +172,9 @@ function strandAt(p, dir, shore, river) {
   return (1 - smooth(1.8, 6, shore + 4 * sway)) * Math.max(smooth(30, 190, river * (1 + 1.1 * sway)), 1 - smooth(0, 0.9, shore));
 }
 
+// Places to the side of a cell for the plants of a rule, each for one plant at most.
+export const lanesOf = (rule, area) => Math.max(1, Math.ceil(Math.sqrt(rule.peak * (rule.rich ?? 1) * area)));
+
 // Every plant of one cell. The ground is sampled on a grid across the cell:
 // how thick each rule's plant stands is worked out at the grid's nodes, and a plant
 // stands on the plane between the nodes about it. One that the walker comes
@@ -172,6 +187,7 @@ export function buildPlantCell(p, rules, cell, exclusions) {
     for (let i = 0; i <= G; i++) {
       direction(cell.face, cell.x + i / G, cell.y + j / G, cell.n, _v);
       const h = p.height(_v, full), o = (j * W + i) * 4;
+      _plain[o / 4 * 3] = _v.x * p.R; _plain[o / 4 * 3 + 1] = _v.y * p.R; _plain[o / 4 * 3 + 2] = _v.z * p.R;
       nodes[o] = _v.x * (p.R + h); nodes[o + 1] = _v.y * (p.R + h); nodes[o + 2] = _v.z * (p.R + h); nodes[o + 3] = h;
       // metres to running water, below zero in it
       const at = p.landform ? p.groundAt(_v, full) : null, river = _river[j * W + i] = at ? at.river : 1e3; _above[j * W + i] = at ? at.rel : 1e3;
@@ -191,7 +207,7 @@ export function buildPlantCell(p, rules, cell, exclusions) {
     _corner[4 + k] = moist; _corner[8 + k] = snow;
     _corner[12 + k] = p.rainforestAt?.(_v, h, moist) ?? 0;
   }
-  const side = Math.hypot(nodes[G * 4] - nodes[0], nodes[G * 4 + 1] - nodes[1], nodes[G * 4 + 2] - nodes[2]);
+  const side = Math.hypot(_plain[G * 3] - _plain[0], _plain[G * 3 + 1] - _plain[1], _plain[G * 3 + 2] - _plain[2]);
   const step = side / G, area = side * side;
   // and at every node: cover, wet, snow, rainforest, height of the land, slope, the water's edge, its gravel
   for (let j = 0; j <= G; j++) {
@@ -227,7 +243,7 @@ export function buildPlantCell(p, rules, cell, exclusions) {
   _north.crossVectors(up, _east);
   // camps, pads and buildings keep their ground clear
   const blocked = exclusions?.(plants.centre);
-  const cellSeed = mixBits((Math.imul(cell.face + 1, 0x9e3779b1) ^ Math.imul(cell.x, 0x85ebca77) ^ Math.imul(cell.y, 0xc2b2ae3d) ^ p.intSeed) >>> 0);
+  const cellSeed = cellSeedOf(cell.face, cell.x, cell.y, p.intSeed);
   const env = { wood: 0, moist: 0, snow: 0, rain: 0, t: 0, slope: 0, bank: 0, bar: 0 };
   const list = [], spans = [];
   for (const rule of rules) {
@@ -238,12 +254,11 @@ export function buildPlantCell(p, rules, cell, exclusions) {
       env.wood = _climate[n]; env.moist = _climate[W * W + n]; env.snow = _climate[2 * W * W + n]; env.rain = _climate[3 * W * W + n];
       env.t = _climate[4 * W * W + n]; env.slope = _climate[5 * W * W + n]; env.bank = _climate[6 * W * W + n]; env.bar = _climate[7 * W * W + n];
       const suited = rule.suit(env) * (1 - 0.94 * env.bar);
-      _thick[n] = suited > 0.01 ? suited * thickness(rule, nodes[n * 4], nodes[n * 4 + 1], nodes[n * 4 + 2]) : 0;
+      _thick[n] = suited > 0.01 ? suited * thickness(rule, _plain[n * 3], _plain[n * 3 + 1], _plain[n * 3 + 2]) : 0;
       if (_thick[n] > most) most = _thick[n];
     }
     if (most < 0.003) continue;
-    // ground that suits better than well is given more lanes, so each still holds one plant at most
-    const lanes = Math.max(1, Math.ceil(Math.sqrt(rule.peak * Math.max(1, most) * area)));
+    const lanes = lanesOf(rule, area);
     const each = rule.peak * area / (lanes * lanes);          // chance of a lane in the middle of a drift on perfect ground
     const kindSeed = mixBits((cellSeed ^ rule.salt) >>> 0), from = list.length / RECORD;
     const fern = kind.id.endsWith('_fern');
