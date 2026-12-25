@@ -120,7 +120,7 @@ try {
     const horizonScale=[0.8,0.5,0.7,0.4];
     const stageOf=plant=>roster[plant.species].stages===1 ? 0 : treeStage(plant);
     const {mixBits,treeStage:stageFor}=await import('/src/vegetation/surface-cells.js');
-    const {crowdAt:closedAt,familyRoll,treePick}=await import('/src/vegetation/tree-lanes.js'), {KINDS}=await import('/src/vegetation/tree-country.js');
+    const {crowdAt:closedAt,familyRoll,footOf,treePick}=await import('/src/vegetation/tree-lanes.js'), {KINDS}=await import('/src/vegetation/tree-country.js');
     const crowdAt=lane=>closedAt(new Uint32Array(field.data.buffer),0,lane,field.stride,field.data[19]);
     const treeStage=plant=>{
       // the stage roll again, as the field made it: lane 8 of the plant's seed
@@ -152,8 +152,10 @@ try {
             throw Error('Tree variation or reveal lost during compaction');
           }
           // its own crown, and as much of a wood as it stands in
-          const roof=matrix[i*16+11], crowd=-100-birth;
-          if (!(roof>=crowd && roof<=1 && roof>0.3)) throw Error('Tree lost the roof over it');
+          // (a picture has it in steps, and the lie of the land with it, which is level here)
+          const {roof,climb}=footOf(matrix[i*16+11]), crowd=-100-birth;
+          if (!(roof>=crowd-0.01 && roof<=1 && roof>0.3)) throw Error('Tree lost the roof over it');
+          if (matrix[i*16+11]>=2!==horizon || climb.some(v=>Math.abs(v)>0.005)) throw Error('Tree lost the lie of its land');
           const stage=horizon ? stageOf(plant) : 0;
           const tall=horizon && stage ? horizonScale[1+stage] : 1;
           maxError=Math.max(maxError,root.distanceTo(plant.root),Math.abs(matrix[i*16+5]-plant.height*tall));

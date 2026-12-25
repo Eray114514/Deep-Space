@@ -3,6 +3,7 @@ import { behindDepthWGSL } from './occlusion-depth.js';
 // keep the sphere around their pivot. Test before the perspective divide.
 import { placementBindings, generatePlant, plantTransform } from './vegetation-placement-wgsl.js';
 import { TREE_LOD } from '../../vegetation/tree-lod.js';
+import { FOOT_LANE_WGSL } from '../../vegetation/tree-lanes.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
 
 // How many strips deep the sward is where nothing shows between them, and how high the leaves
@@ -70,7 +71,7 @@ fn struckBy(seed: u32) -> u32 {
 }` : ''}
 
 ${behindDepthWGSL}
-
+${placed ? FOOT_LANE_WGSL : ''}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -189,18 +190,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     placedMatrix[1].w = birth;
     placedMatrix[2].w = woodRoof(woodStandAt(root-u.eye.xyz,crowd),1.0,1.0);
     let row=2.0*f32(struck&2047u)-1.0;
+    // how the ground climbs along its own x and z
+    let n=cross(cell.dx.xyz+cell.twist.xyz*t,cell.dy.xyz+cell.twist.xyz*s);
+    let climb=clamp(-vec2f(dot(n,axis),dot(n,side))/dot(n,up),vec2f(-${TREE_LOD.climb}),vec2f(${TREE_LOD.climb}));
     if (!meshed) {
       // A mesh is one individual of one stage. The pictures of a species are
       // drawn as one mesh, and need to be told which of its trees this is.
       let kin=f32(stage)+min(randomLane(seed,11u),0.99999);
       placedMatrix[3].w = select(kin,-4.0*(row+select(0.0,1.0,(struck&2048u)!=0u))-kin,struck!=0u);
+      placedMatrix[2].w = footLane(placedMatrix[2].w,climb);
     } else if (struck!=0u) {
       placedMatrix[3].w = -row;
     } else {
-      // A mesh meets the hill it stands on: how the ground climbs along its
-      // own x and z, eleven bits each (groundClimb in farflora-wgsl.js).
-      let n=cross(cell.dx.xyz+cell.twist.xyz*t,cell.dy.xyz+cell.twist.xyz*s);
-      let climb=clamp(-vec2f(dot(n,axis),dot(n,side))/dot(n,up),vec2f(-${TREE_LOD.climb}),vec2f(${TREE_LOD.climb}));
+      // A mesh meets the hill it stands on, by eleven bits each (groundClimb in farflora-wgsl.js).
       let steps=round((climb/${(2*TREE_LOD.climb).toFixed(1)}+0.5)*2046.0);
       placedMatrix[3].w = 4096.0+steps.x*2048.0+steps.y;
     }

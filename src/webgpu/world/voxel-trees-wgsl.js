@@ -1,6 +1,6 @@
 // The shaders of voxel-trees.js: the layout of what they share, the passes that
 // put voxels on the screen, and what a material reads a pixel's voxel with.
-import { GROVE_SPREAD } from '../../vegetation/tree-lanes.js';
+import { FOOT_LANE_WGSL, GROVE_SPREAD } from '../../vegetation/tree-lanes.js';
 import { STANDS } from '../../vegetation/tree-impostor.js';
 import { BATCH } from './voxel-bake.js';
 export { STANDS };
@@ -86,14 +86,14 @@ struct Plant {
 @group(1) @binding(0) var<uniform> kind: Kind;
 @group(1) @binding(1) var<storage, read> matrices: array<mat4x4f>;
 @group(1) @binding(2) var<storage, read> drawn: array<u32>;      // the instances' draw arguments
-${own}
+${FOOT_LANE_WGSL}${own}
 @compute @workgroup_size(64) fn claim(@builtin(global_invocation_id) g: vec3u) {
   let i = g.y * ${ACROSS * 64}u + g.x; if (i >= min(kind.stages.w, drawn[1])) { return; }
   let m = matrices[i]; let packed = -m[1].w - 100.0; let gone = floor(packed * 0.5 + 0.001); let presence = 1.0 - gone / 31.0;
   // which plant of its species (pictureStand in farflora-wgsl.js)
   let lane = m[3].w; let kin = select(lane, -lane - 4.0 * floor(-lane * 0.25), lane < 0.0); let stage = u32(kin); let n = kind.stages;
   let first = select(select(0u, n.x, stage == 1u), n.x + n.y, stage > 1u); let count = select(select(n.x, n.y, stage == 1u), n.z, stage > 1u); let stand = kind.stands[first + min(u32(fract(kin) * f32(count)), count - 1u)];
-  let pack = u32(stand.x); let k = &packs[pack]; var t = Plant(m[3].xyz + kind.shift.xyz, m[0].xyz * (stand.y * presence), m[1].xyz * (stand.z * presence), m[0].w, m[2].w, clamp(packed - 2.0 * gone, 0.0, 1.0), vec3f(1.0), vec2f(0.0), 1.0);
+  let pack = u32(stand.x); let k = &packs[pack]; var t = Plant(m[3].xyz + kind.shift.xyz, m[0].xyz * (stand.y * presence), m[1].xyz * (stand.z * presence), m[0].w, footRoof(m[2].w), clamp(packed - 2.0 * gone, 0.0, 1.0), vec3f(1.0), vec2f(0.0), 1.0);
   growPlant(&t, lane, pack);
   let wide = length(t.x); let tall = length(t.y); if (tall <= 0.0 || t.there <= 0.0) { return; } let up = t.y / tall; let high = (*k).origin.w * tall;
   let middle = t.root + up * (0.5 * high); let radius = max(0.5 * high, 0.5 * max((*k).box.x, (*k).box.z) * wide * ${f(1 + GROVE_SPREAD)});

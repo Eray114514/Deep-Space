@@ -43,6 +43,7 @@ import './tree-debris-wgsl.js';
 import { GROVE_SPREAD } from '../../../vegetation/surface-cells.js';
 import { SCRUB_TONE_WGSL } from '../../../vegetation/scrub-country.js';
 import { TREE_LOD } from '../../../vegetation/tree-lod.js';
+import { FOOT_LANE_WGSL } from '../../../vegetation/tree-lanes.js';
 import { IMPOSTOR_GRID, IMPOSTOR_SPAN } from '../../../vegetation/tree-picture.js';
 import { STANDS } from '../../../vegetation/tree-impostor.js';
 import { CROWN_FAR, CROWN_NEAR, STAND_TONE_WGSL } from '../../../vegetation/stand-tone.js';
@@ -900,7 +901,7 @@ ${TREE_STRIKE_WGSL}
 ${MAP_SHADE_WGSL}${LIGHT_WGSL}
 ${DITHER_WGSL}
 ${SCRUB_TONE_WGSL}const OF_SCRUB = ${Boolean(tier.scrub)};
-${PICTURE_WGSL}
+${FOOT_LANE_WGSL}${PICTURE_WGSL}
 
 struct VOut {
   @builtin(position) position: vec4f,
@@ -948,7 +949,7 @@ struct VOut {
   out.vLocal = card.local;
   out.vSheet = vec4f(card.sheet, card.tall);
   out.vViews = card.views;
-  out.vThird = vec4f(card.third, aRand, im2.w);
+  out.vThird = vec4f(card.third, aRand, footRoof(im2.w));
   out.vAxisX = card.axisX;
   out.vAxisY = card.axisY;
   // it comes in from the meshes as they go out, by how tall the tree stands on the screen
