@@ -1945,7 +1945,7 @@ export const cloudCompositeTextures = {
   1: { uniform: 'tBase', kind: '2d', sampler: true },
   3: { uniform: 'tSceneDepth', kind: 'depth' },
   4: { uniform: 'tCloud', kind: '2d', sampler: true },
-  6: { uniform: 'tShaft', kind: '2d', sampler: true },
+  6: { uniform: 'tShaft', kind: '2d' },
   8: { uniform: 'tShadow', kind: '2d', sampler: true },
   10: { uniform: 'uSurfaceTex', kind: '2d' },
 };
@@ -1960,7 +1960,6 @@ ${wgslStructFromLayout('CloudCompositeUniforms', cloudCompositeUniformLayout)}
 @group(0) @binding(4) var tCloud: texture_2d<f32>;
 @group(0) @binding(5) var sCloud: sampler;
 @group(0) @binding(6) var tShaft: texture_2d<f32>;
-@group(0) @binding(7) var sShaft: sampler;
 @group(0) @binding(8) var tShadow: texture_2d<f32>;
 @group(0) @binding(9) var sShadow: sampler;
 @group(0) @binding(10) var uSurfaceTex: texture_2d<f32>;
@@ -2050,6 +2049,36 @@ fn cloudOfKind(uv: vec2f, sky: bool, away: f32) -> Kin {
   return Kin(vec4f(near.rgb, max(near.a, 0.0)), false);
 }
 
+// What the shade of the clouds takes out of the air ahead grows with the way through
+// it: to the sky it is many times all the light of a tree that stands before it. Taken
+// from the cells round about without a look at them, it left every crown and ridge a
+// black rim, and the sky behind a pale one. A pixel goes by the cells that see about as
+// far as it does, and takes of any other only its own part of the way.
+const SHAFT_REACH: f32 = 24000.0;
+fn shaftReach(uv: vec2f, slant: f32) -> f32 {
+  let depth = sampleDepthNearest(tSceneDepth, uv);
+  if (isSkyDepth(depth)) { return SHAFT_REACH; }
+  return clamp(decodeLinearDepth(depth, U.uInvProjection, U.uCameraFar) * slant, 1.0, SHAFT_REACH);
+}
+fn shaftAhead(cloudUv: vec2f, reach: f32, slant: f32) -> vec4f {
+  let turn = vec2f(U.uSubpixel.x, -U.uSubpixel.y);
+  let st = cloudUv / U.uCloudTexel - turn - 0.5;
+  let corner = floor(st);
+  let last = vec2i(textureDimensions(tShaft)) - 1;
+  var sum = vec4f(0.0);
+  var total = 0.0;
+  for (var i = 0; i < 16; i++) {
+    let cell = corner + vec2f(f32(i & 3), f32(i >> 2u)) - 1.0;
+    let there = shaftReach((cell + 0.5 + turn) * U.uCloudTexel + U.uSceneJitterUv, slant);
+    let alike = min(reach, there) / max(reach, there);
+    let d = cell - st;
+    let w = exp(-0.6 * dot(d, d)) * (0.01 + smoothstep(0.45, 0.85, alike));
+    sum += w * min(1.0, reach / there) * textureLoad(tShaft, clamp(vec2i(cell), vec2i(0), last), 0);
+    total += w;
+  }
+  return sum / total;
+}
+
 fn cloudRing(uv: vec2f, offset: vec2f) -> vec4f {
   let cross = vec2f(offset.x, -offset.y);
   return 0.25 * (textureSampleLevel(tCloud, sCloud, uv + offset, 0.0)
@@ -2130,13 +2159,8 @@ fn cloudRing(uv: vec2f, offset: vec2f) -> vec4f {
   let color = base.rgb * shade * mix(1.0, cloud.a, coverage) + cloud.rgb * coverage;
   if (shaftMask <= 0.0) { return vec4f(max(color, vec3f(0.0)), base.a); }
   // Shafts use the current march grid, not the reprojected cloud grid.
-  let shaftUv = cloudUv - vec2f(U.uSubpixel.x, -U.uSubpixel.y) * U.uCloudTexel;
-  let so = U.uCloudTexel * 1.12;
-  let shaftAvg = (textureSampleLevel(tShaft, sShaft, shaftUv, 0.0) * 2.0
-    + textureSampleLevel(tShaft, sShaft, shaftUv + so, 0.0)
-    + textureSampleLevel(tShaft, sShaft, shaftUv - so, 0.0)
-    + textureSampleLevel(tShaft, sShaft, shaftUv + vec2f(so.x, -so.y), 0.0)
-    + textureSampleLevel(tShaft, sShaft, shaftUv + vec2f(-so.x, so.y), 0.0)) / 6.0;
+  let slant = 1.0 / max(-directionView.z, 0.0005);
+  let shaftAvg = shaftAhead(cloudUv, shaftReach(vUv, slant), slant);
   // Alpha of the air pass: how much of the air ahead the sun reaches past the hills.
   // Taken from air that lies in a hill's shadow already, a beam's loss turns it violet.
   let taken = shaftAvg.rgb * shaftMask;
