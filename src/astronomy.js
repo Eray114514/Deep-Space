@@ -294,9 +294,11 @@ export function derivePlanetaryEnvironment(body) {
   const moisture = wet && (body.type === 'lush' || body.type === 'ocean')
     ? clamp(.68 + .62 * wet.rain + .12 * (wet.sea?.coverage ?? 0), .72, 1.15) : 1;
   const cloudChance = clamp((CLOUD_CHANCE[body.type] ?? 0.08) * pressureSupport * moisture, 0, 1);
-  const hasClouds = giant || rand() < cloudChance;
+  const drawn = giant || rand() < cloudChance;
+  // Where there are seas and woods there is weather. A dry one of them has less of it.
+  const hasClouds = drawn || (body.type === 'lush' && pressureSupport > 0.5);
   const coverage = hasClouds
-    ? clamp((giant ? 0.66 : 0.18) + rand() * (giant ? 0.18 : 0.55) * (0.55 + pressureSupport * 0.45), 0, 0.85)
+    ? clamp((giant ? 0.66 : 0.18) + rand() * (giant ? 0.18 : drawn ? 0.55 : 0.3) * (0.55 + pressureSupport * 0.45), 0, 0.85)
     : 0;
   const clouds = {
     coverage,
