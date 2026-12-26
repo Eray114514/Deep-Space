@@ -148,8 +148,8 @@ function addTruss(group, mats, length, radius = 5) {
   return truss;
 }
 
-// Build an open-front command/habitation pavilion furnished with prototype
-// interior items so outposts feel inhabited up close.
+// Build an open-front command/habitation pavilion with furniture in it, so
+// outposts feel inhabited up close.
 function buildCommandPavilion(parent, mats, colliders, x, y, z, yaw = 0) {
   const bay = new THREE.Group();
   bay.name = 'command-pavilion';

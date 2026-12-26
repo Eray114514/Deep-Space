@@ -50,7 +50,7 @@ function brownNoise(len, rng) {
   return out;
 }
 
-// Zero-delay-feedback State Variable Filter (`rn` from the earlier prototype):
+// Zero-delay-feedback State Variable Filter:
 // mode: 0 = LP, 1 = HP, 2 = BP, 3 = Peaking
 const SVF_LP = 0;
 const SVF_HP = 1;
@@ -167,7 +167,7 @@ function fadeEdges(buf, sr, fadeInSec = 0.0003, fadeOutSec = 0.014) {
   return buf;
 }
 
-// ------------------------------------------------ prototype gun profiles (`gu` / `I$`)
+// ------------------------------------------------ Gun profiles
 
 const GUN_PROFILES = {
   ar: {
@@ -457,7 +457,7 @@ function synthGunshotMS(sr, gunKey, mode, variant) {
 }
 
 // ------------------------------------------------ Offline Foley Voice Builder
-// Offline PCM port of the earlier prototype's procedural WebAudio voice (`T` + `F`, `P`, `z`, `k`, `G`, `Z0`).
+// A procedural voice worked out offline as PCM, in the manner of a WebAudio graph.
 
 function createOfflineVoice(sr, durSec, rng) {
   const len = Math.max(64, Math.floor(sr * durSec));
@@ -593,7 +593,7 @@ function createOfflineVoice(sr, durSec, rng) {
   return voice;
 }
 
-// ------------------------------------------------ Glass & Explosion (`H$` / `F$`)
+// ------------------------------------------------ Glass & Explosion
 
 function synthGlass(sr, mode, variant) {
   const rng = makePrng(hashSeed(`glass:${mode}:${variant}`));

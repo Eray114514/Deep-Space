@@ -25,8 +25,8 @@ import { SEAT_PHASE, SEAT_SLIDE, SHIP_WALK_EYE_HEIGHT, seatSlideAt, seatTurnAt }
 import { waterInteraction } from '../water-interaction.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
-// The frontier camp is a prop showcase carried over from earlier prototypes,
-// not a game-world fixture: it no longer pops up beside every parked ship.
+// The frontier camp is a prop showcase, not a game-world fixture: it no longer
+// pops up beside every parked ship.
 // `?camp=1` deploys it for prop review and the arsenal/outpost test.
 const CAMP_ENABLED = new URLSearchParams(globalThis.location?.search ?? '').get('camp') === '1';
 

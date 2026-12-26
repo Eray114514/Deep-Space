@@ -1093,7 +1093,7 @@ export class WalkControls {
     const crouchPressed = crouchHeld && !this._wasCrouchKey;
     this._wasCrouchKey = crouchHeld;
 
-    // Sprint-slide (prototype feel): pressing crouch while sprinting on ground
+    // Sprint-slide: pressing crouch while sprinting on ground
     // launches a low momentum slide that settles into crouch.
     if (crouchPressed && this.grounded && !this.sliding && this.running && this.hSpeed.length() > PACE.run * 0.6) {
       this.sliding = true;
