@@ -1188,6 +1188,18 @@ export class SurfaceGameplay {
     });
   }
 
+  /** The colour of the land about a place, for what mirrors it. Asked again some way on. */
+  _landColour(planet, local, reach) {
+    const known = this._landSeen ??= { planet: null, at: new THREE.Vector3(), colour: new THREE.Color() };
+    if (known.planet !== planet || known.at.distanceToSquared(local) > reach * reach) {
+      known.planet = planet;
+      known.at.copy(local);
+      const up = _v2.copy(local).normalize(), height = planet.height(up, 64);
+      planet.colorAt(up, height, .04, 64, known.colour);
+    }
+    return known.colour;
+  }
+
   updateFirstPersonBody(dt, {
     departure = null,
     external = false,
@@ -1212,7 +1224,10 @@ export class SurfaceGameplay {
       const { rig, eyeHeight, deployT, pitch, glideYaw, yaw } = skydiveCtl;
       this.fpBody.setLayer(WORLD_LAYER);
       this.fpBody.castShadow = true;
-      this.fpBody.setLighting({ envMap: radiance?.outdoorEnvironment });
+      this.fpBody.setLighting({
+        envMap: radiance?.outdoorEnvironment,
+        land: external ? this._landColour(skydiveCtl.planet, skydiveCtl.posLocal, 80) : null,
+      });
       this.fpBody.update(paused ? 0 : dt, {
         state, external, foregroundArms: true, pitch, lookYaw: glideYaw - yaw, frameQuat: rig.root.quaternion,
         frameOrigin: rig.root.position, localPos: [0, -eyeHeight, 0],
@@ -1256,6 +1271,7 @@ export class SurfaceGameplay {
         envMap: radiance?.outdoorEnvironment || null,
         envMapIntensity: radiance?.environmentIntensity ?? 1,
         clouded,
+        land: external ? this._landColour(planet, walkCtl.posLocal, 4) : null,
       });
       this.fpBody.update(paused ? 0 : dt, {
         state: 'walk',
