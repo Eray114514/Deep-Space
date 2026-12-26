@@ -45,6 +45,21 @@ const plain = (code) => code.replaceAll('atomic<u32>', 'u32');
 
 // Where a voxel is. A crown reaches for the gaps beside it in a closed wood, and the
 // wind bends the stem (crownSpread and treeWind in farflora-wgsl.js).
+//
+// A plant changes from one size of voxel to the next over HAND of an octave of its distance either
+// way, voxel by voxel, each in a WAY-th of that time: both sizes of it are drawn meanwhile. Changed
+// in one frame, every crown of a hillside that is flown over flickered once as its turn came.
+const HAND = 0.24, WAY = 0.35;
+const SIZES = /* wgsl */`
+// the size of voxel that a place this far off wants, over the finest there is, in doublings
+fn voxelWants(k: ptr<storage, Pack>, l: vec4f, eye: vec4f, away: f32, size: f32, rand: f32) -> f32 { return log2(max(l.z * away / eye.w / ((*k).box.w * size), 1e-6)) + 0.5 * (rand - 0.5); }
+// how much of a voxel of that level is drawn where so much is wanted; lot: its own, 0 to 1
+fn voxelShare(k: ptr<storage, Pack>, level: u32, wants: f32, lot: f32) -> f32 {
+  let turn = saturate((vec2f(wants) - vec2f(f32(level)) + vec2f(0.5, -0.5)) * ${f(0.5 / HAND)} + 0.5);     // from the finer to this, from this to the coarser
+  let done = saturate((turn * ${f(1 + WAY)} - lot) * ${f(1 / WAY)}); let last = level == ${LEVELS - 1}u || (*k).levels[min(level + 1u, ${LEVELS - 1}u)].y == 0u;
+  return select(done.x, 1.0, level == 0u) * select(1.0 - done.y, 1.0, last);
+}
+`;
 const PLACE = /* wgsl */`
 fn voxelOwn(k: ptr<storage, Pack>, w: u32) -> vec3f { return (*k).origin.xyz + (*k).box.xyz * vec3f(f32(w & 1023u) / 1023.0, f32((w >> 10u) & 4095u) / 4095.0, f32(w >> 22u) / 1023.0); }
 fn voxelSpread(t: Tree, high: f32) -> f32 { return 1.0 + ${f(GROVE_SPREAD)} * f32(t.what >> 24u) / 255.0 * smoothstep(0.12, 0.42, high); }
@@ -65,7 +80,7 @@ fn voxelPlace(t: Tree, own: vec3f, high: f32) -> vec3f {
  */
 export const claimWGSL = (own = /* wgsl */`
 fn growPlant(plant: ptr<function, Plant>, lane: f32, pack: u32) {}`) => /* wgsl */`
-${STRUCTS}
+${STRUCTS}${SIZES}
 struct Kind {
   stages: vec4u,      // how many plants of each stage; w: instances at most
   shift: vec4f,       // from the frame of its instances to that of the look; w: from where on it is drawn from voxels, for growPlant
@@ -99,18 +114,24 @@ ${FOOT_LANE_WGSL}${own}
   let middle = t.root + up * (0.5 * high); let radius = max(0.5 * high, 0.5 * max((*k).box.x, (*k).box.z) * wide * ${f(1 + GROVE_SPREAD)});
   let c = look.clip * vec4f(middle, 1.0); let sun = look.size.w > 0.5; if (!sun && c.w < -radius) { return; }
   if (any(abs(c.xy) > vec2f(max(c.w, 0.0)) + 2.6 * radius * look.eye.w / look.size.xy)) { return; }
-  // As large a voxel as wanted, in pixels. Neighbours do not all change over at one distance.
-  let wanted = look.size.z * select(max(distance(look.eye.xyz, middle), 1.0), 1.0, sun) / look.eye.w;
-  var level = i32(round(log2(wanted / ((*k).box.w * 0.5 * (wide + tall))) + 0.5 * (t.rand - 0.5))); level = clamp(level, 0, ${LEVELS - 1}); while (level > 0 && (*k).levels[level].y == 0u) { level--; }
-  let span = (*k).levels[level].y; let slot = atomicAdd(&args.trees, 1u); if (slot >= look.room.x) { return; }
+  // As large a voxel as wanted, in pixels. Neighbours do not all change over at one distance, and a plant
+  // that is changing has both of its sizes in the list (the sun looks from one distance only).
+  let away = select(max(distance(look.eye.xyz, middle), 1.0), 1.0, sun); let wants = voxelWants(k, look.size, look.eye, away, 0.5 * (wide + tall), t.rand);
+  let slack = select(${f(HAND)} + 0.01 + 1.45 * radius / max(away - radius, 0.25 * radius), 0.0, sun);
+  var low = i32(round(wants)); var most = low; if (!sun) { low = i32(floor(wants - 0.5 - slack)) + 1; most = i32(ceil(wants + 0.5 + slack)) - 1; }
+  var last = ${LEVELS - 1}; while (last > 0 && (*k).levels[last].y == 0u) { last--; } low = clamp(low, 0, last); most = clamp(most, low, last);
   // how it is turned to whoever looks, and what of a voxel's faces that shows
   let z = cross(t.x, up); let d = select((look.eye.xyz - middle) / max(distance(look.eye.xyz, middle), 1e-3), look.eye.xyz, sun); let turned = abs(vec3f(dot(d, t.x), dot(d, up), dot(d, z)));
-  let crown = 1.0 + ${f(0.9 * GROVE_SPREAD)} * t.cover; let half = 0.5 * (*k).box.w * f32(1u << u32(level)) * look.eye.w;
+  let crown = 1.0 + ${f(0.9 * GROVE_SPREAD)} * t.cover;
+  for (var level = low; level <= most; level++) {
+  let span = (*k).levels[level].y; let slot = atomicAdd(&args.trees, 1u); if (slot >= look.room.x) { return; }
+  let half = 0.5 * (*k).box.w * f32(1u << u32(level)) * look.eye.w;
   let face = half * sqrt(saturate(t.there) * look.how.y / 63.0 * vec2f((turned.x + turned.z) * crown * tall, turned.y * wide * wide * crown * crown));
   let what = pack | (u32(level) << 8u) | (u32(saturate(t.roof) * 255.0 + 0.5) << 16u) | (u32(saturate(t.cover) * 255.0 + 0.5) << 24u);
   trees[slot] = Tree(t.root, what, t.x, pack4x8unorm(vec4f(sqrt(t.tone) * 0.5, t.rand)), t.y, pack2x16float(t.bend), z, pack2x16float(face));
   if (sun || distance(look.eye.xyz, middle) < look.how.z) { let to = atomicAdd(&args.batches, span); for (var q = to; q < min(to + span, look.room.y); q++) { batches[q] = slot | ((q - to) << ${PLANT}u); } }
   else { let to = atomicAdd(&args.later, span); for (var q = to; q < min(to + span, look.room.y); q++) { batches[look.room.y - 1u - q] = slot | ((q - to) << ${PLANT}u); } }
+  }
 }
 fn turnsFor(n: u32) { atomicStore(&args.x, min(n, ${ACROSS}u)); atomicStore(&args.y, (n + ${ACROSS - 1}u) / ${ACROSS}u); atomicStore(&args.z, 1u); }
 // before the first splat, and before that of what the sift has left
@@ -151,7 +172,7 @@ const SPOTS = { 1: ['vec2f(0.0, 0.0)'], 2: ['vec2f(-0.25, -0.25)', 'vec2f(0.25, 
  */
 export const splatWGSL = (way, samples = 1) => /* wgsl */`
 ${way === 'wide' ? 'enable atomic_vec2u_min_max;' : ''}
-${plain(STRUCTS)}${PLACE}${NAMED}${way === 'sun' ? GAPS : ''}
+${plain(STRUCTS)}${SIZES}${PLACE}${NAMED}${way === 'sun' ? GAPS : ''}
 const SAMPLES = ${samples}; const SPOTS = array<vec2f, ${samples}>(${SPOTS[samples].join(', ')});
 @group(0) @binding(0) var<uniform> look: Look;
 @group(0) @binding(1) var<storage, read> packs: array<Pack>;
@@ -167,11 +188,13 @@ ${way === 'name' ? '@group(0) @binding(7) var<storage, read_write> names: array<
   let sun = look.size.w > 0.5; let own = voxelOwn(k, v.x); let place = voxelPlace(t, own, own.y / (*k).origin.w);
   let c = look.clip * vec4f(place, 1.0); if (c.w < 0.5) { return; } let near = c.z / c.w; if (near <= 0.0 || near >= 1.0) { return; }
   ${way === 'sun' ? 'if (((v.y >> 12u) & 15u) > 7u && look.how.x < 1.0) { let root = look.clip * vec4f(t.root, 1.0); if (gapNoise((c.xy - root.xy) * look.size.xy * (0.375 / look.eye.w) + vec2f(61.0, 37.0) * f32(t.tone >> 24u) / 255.0) > look.how.x) { return; } }' : ''}
-  let face = unpack2x16float(t.face); let half = sqrt(dot(face * face, vec2f(f32(v.y & 63u), f32((v.y >> 6u) & 63u)))) / c.w; let across = i32(look.size.x);
+  var h = (v.x ^ (v.x >> 15u)) * 2654435769u; h = (h ^ (h >> 13u)) * 3266489917u; h ^= h >> 16u;
+  let wide = length(t.x); let tall = length(t.y); var share = 1.0;
+  if (!sun) { share = voxelShare(k, levelOf(t), voxelWants(k, look.size, look.eye, max(distance(look.eye.xyz, place), 1.0), 0.5 * (wide + tall), f32(t.tone >> 24u) / 255.0), f32((h >> 8u) & 65535u) / 65535.0); if (share <= 0.0) { return; } }
+  let face = unpack2x16float(t.face); let half = sqrt(share * dot(face * face, vec2f(f32(v.y & 63u), f32((v.y >> 6u) & 63u)))) / c.w; let across = i32(look.size.x);
   // What a voxel is not full of lies about its leaves anyhow, not evenly round them: with every one in the
   // middle of its own, a crown that stands square to the eye had the gaps of all its rows in line, as bars.
-  let cell = (*k).box.w * f32(1u << levelOf(t)) * look.eye.w / c.w * vec2f(length(t.x) * voxelSpread(t, own.y / (*k).origin.w), length(t.y));
-  var h = (v.x ^ (v.x >> 15u)) * 2654435769u; h = (h ^ (h >> 13u)) * 3266489917u; h ^= h >> 16u;
+  let cell = (*k).box.w * f32(1u << levelOf(t)) * look.eye.w / c.w * vec2f(wide * voxelSpread(t, own.y / (*k).origin.w), tall);
   let loose = (vec2f(f32(h & 65535u), f32(h >> 16u)) / 65535.0 - 0.5) * max(cell - 2.0 * half, 0.7 * cell);
   let at = (c.xy / c.w * vec2f(0.5, -0.5) + 0.5) * look.size.xy + loose;
   let name = (n << 6u) | i; let key = bitcast<u32>(select(near, 1.0 - near, sun));
