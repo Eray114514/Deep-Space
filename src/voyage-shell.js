@@ -179,8 +179,8 @@ export const SHELL_LAYOUT = [
   ['uTintA', 'vec4f'], ['uTintB', 'vec4f'],
 ];
 
-/* Each backend gives: sceneAt(ndc), hullAt(unit), fogAt(unit), waterAt(uv, lod). */
-export const shellSource = /* wgsl */`
+/** Metres from a point to the hull; the backend gives hullAt(unit). */
+export const hullDistanceSource = /* wgsl */`
 fn hullDistance(p: vec3f) -> f32 {
   // Astern the outline is drawn out, so the skin closes in a long tail.
   let z: f32 = min(p.z, ${STERN}) + max(0.0, p.z - ${STERN})*.30;
@@ -189,7 +189,11 @@ fn hullDistance(p: vec3f) -> f32 {
   let over: vec3f = max(vec3f(0.0), abs(q - vec3f(.5)) - vec3f(.5))*size;
   return hullAt(clamp(q, vec3f(0.0), vec3f(1.0)))*${SPAN.toFixed(1)} + ${NEAREST.toFixed(1)} + length(over);
 }
-// Metres outside the skin. h: metres outside the hull. It is a sheet a hand's
+`;
+
+/* Each backend gives: sceneAt(ndc), hullAt(unit), fogAt(unit), waterAt(uv, lod). */
+export const shellSource = /* wgsl */`
+${hullDistanceSource}// Metres outside the skin. h: metres outside the hull. It is a sheet a hand's
 // breadth off her, laid on from the bow aft behind a lip that stands higher.
 fn skinForm(p: vec3f, h: f32) -> f32 {
   let run: f32 = U.uFlow.x;

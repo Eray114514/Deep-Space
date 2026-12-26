@@ -11,6 +11,8 @@ import { webgpuPort } from './webgpu/registry.js';
 import { buildEnvironment } from './halcyon/materials.js';
 import { createFlightFlow } from './halcyon/ship/flight-flow.js';
 import { createVoyageWake } from './voyage-wake.js';
+import { hullSampler } from './voyage-shell.js';
+import { createEntryPlasma, entrySparks } from './entry-plasma.js';
 import { assembleShip } from './halcyon/ship/model.js';
 import { installCabinFitout } from './halcyon/ship/cabin-props.js';
 import { shipAmbient, shipEngine } from './halcyon/ship/surfaces.js';
@@ -275,10 +277,12 @@ export class Ship {
       }
     }
 
-    this.flow = createFlightFlow();
-    this.ext.group.add(this.flow.mesh);
     this.wake = createVoyageWake(this.voyageHull());
     this.ext.group.add(this.wake.mesh);
+    const field = this.wake.shell.uniforms.uHull.value, hull = hullSampler(field);
+    this.plasma = createEntryPlasma(field, hull);
+    this.flow = createFlightFlow(entrySparks(hull, 260));
+    this.ext.group.add(this.flow.mesh);
     this.group.add(this.ext.group);
     this.group.add(this.int.group);
     /* night watch lighting: dim red fill that takes over when the cabin
@@ -945,7 +949,8 @@ export class Ship {
     // on a world with an atmosphere. Leave a swept outer panel visible in
     // cruise instead of burying the wing tips behind the drives.
     const inAir = this.airDensity > 0.025;
-    const target = !inAir ? VACUUM_SWEEP_DEG
+    const burning = state === 'space' && this.lastInput?.heat > .12;
+    const target = !inAir || burning ? VACUUM_SWEEP_DEG
       : mode === 'boost' ? 30 : mode === 'hover' ? 10 : 0;
     // Close the heat shutters before leaving their protected cruise configuration.
     const sweepTarget = inAir && this.radiatorOpen > 0.16 ? this.sweepAngle : target;
@@ -1253,6 +1258,7 @@ export class Ship {
     this.updateGear(dt);
     this.updateMotion(dt, state, state === 'warp' || warp > 0.05 || boost > 0.6);
     this.flow?.update(dt, state === 'space' ? flightInput : null, this.sweepAngle);
+    this.plasma?.update(dt, state === 'space' ? flightInput : null);
     this.wake?.update(dt, state === 'space' ? flightInput?.voyage : null, flightInput?.lens, this.sweepAngle);
     // the cabin probes are baked in ship space: turn them with the hull,
     // and publish live ship-up / ship-forward vectors for cockpit window light.

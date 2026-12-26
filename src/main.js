@@ -1887,6 +1887,7 @@ voyageVeil.steps = { performance: 14, balanced: 22, ultra: 38 }[QUALITY_PROFILE.
 const voyageStars = createVoyageStars(scene);
 voyageStars.steps = { performance: 32, balanced: 52, ultra: 76 }[QUALITY_PROFILE.id] || 60;
 nodePipeline.setVoyageShell(ship.wake.shell);
+nodePipeline.setEntryPlasma?.(ship.plasma);
 if (parallelOpening) {
   await yieldOpening();
   prewarmPostPipelines();
@@ -2627,12 +2628,13 @@ function applyTransitVisuals(dt = 1 / 60) {
     }
   }
   if (state === 'space' && spaceCtl.heat > .005) {
-    const heat = spaceCtl.heat;
-    transitHullLight.position.set(0, 6, -23).applyQuaternion(nav.quat).add(ship.group.position);
-    transitHullLight.color.setRGB(1, .22, .045);
-    transitHullLight.intensity = heat * (3.4 + .12 * Math.sin(clock.elapsedTime * 13));
-    transitHullAmbient.color.setRGB(1, .28, .09);
-    transitHullAmbient.intensity = .45 * heat;
+    // Lit from the shock under her bow, and faintly all round by the gas going by.
+    const heat = spaceCtl.heat, gust = ship.plasma.gust;
+    transitHullLight.position.set(0, -11, -31).applyQuaternion(nav.quat).add(ship.group.position);
+    transitHullLight.color.setRGB(1, .46, .34);
+    transitHullLight.intensity = 2.0 * heat * (.86 + .28 * gust);
+    transitHullAmbient.color.setRGB(1, .30, .30);
+    transitHullAmbient.intensity = .20 * heat * (.9 + .2 * gust);
   }
   veilSuns.length = 0;
   if (state === 'space') for (const view of universe.system?.starViews || []) {
@@ -2640,6 +2642,14 @@ function applyTransitVisuals(dt = 1 / 60) {
   }
   voyageStars.update(dt, crossing, { camera, axis: transitAxisWorld, pixel: voyageLens().pixel, suns: crossing ? starBeacons(crossing.goal) : [] });
   voyageVeil.update(dt, state === 'space' ? spaceCtl.voyage : null, { camera, axis: transitAxisWorld, suns: veilSuns });
+  if (ship.plasma?.active) {
+    ship.ext.group.updateWorldMatrix(true, false);
+    camera.updateMatrixWorld();
+    const reach = nearest ? _v.copy(nav.pos).sub(nearest.posUniv).length() : 0;
+    ship.plasma.view(camera, ship.ext.group.matrixWorld, {
+      cockpit: shipView.isCockpit(), day: envDay, up: nearest && _v.divideScalar(reach), rim: -Math.sqrt(Math.max(0, 1 - (nearest?.R / reach) ** 2)),
+    });
+  }
   if (ship.wake?.shell.active) {
     ship.ext.group.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
@@ -9970,7 +9980,9 @@ function updateFrame(rafTs) {
     const cockpitScale = shipView.isCockpit() ? 0.18 : 1;
     const freeLookScale = shipView.chaseLookActive() ? 0.3 : 1;
     const speedK = Math.min(1, (flightSpd - 180) / 3000);
-    const amp = speedK * envInAtmo * (.084 + boostVisual * .048) * cockpitScale * freeLookScale;
+    // In a burning entry the blows come with the flaring of the gas.
+    const blows = state === 'space' ? 1 + spaceCtl.heat * (1.5 * (ship.plasma?.gust ?? .5) - .45) : 1;
+    const amp = speedK * envInAtmo * (.084 + boostVisual * .048) * cockpitScale * freeLookScale * blows;
     const t = clock.elapsedTime;
     camera.position.x += Math.sin(t * 17.3) * amp;
     camera.position.y += Math.sin(t * 21.7 + 1.2) * amp * 0.65;
@@ -10186,7 +10198,7 @@ function updateFrame(rafTs) {
     brake: Math.max(skydiveCtl.brakeLeft || 0, skydiveCtl.brakeRight || 0),
     boosting: boostVisual > 0.12 && !spaceCtl.voyage,
     voyage: state === 'space' ? spaceCtl.voyage : null,
-    field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat,
+    field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat, gust: ship.plasma?.gust,
     warp: Math.max(warpIntensity, pulseVisual * 0.68),
     jets: engineScript && { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() } || motorPool?.jets || null,
     rift: riftRoute ? riftPortal.openness * (riftRoute.arrived ? 0.35 : 1) : 0,
