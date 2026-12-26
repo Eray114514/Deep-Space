@@ -720,9 +720,6 @@ export default {
     'sky.lightRain': 'Light rain',
     'sky.storm': 'Storm',
     'sky.clear': 'Clear',
-    'sky.fewClouds': 'Mostly clear',
-    'sky.cloudy': 'Cloudy',
-    'sky.overcast': 'Overcast',
     'sky.sunrise': 'Sunrise',
     'sky.sunset': 'Sunset',
 

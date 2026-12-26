@@ -6722,11 +6722,31 @@ function bodyHere() {
   return best;
 }
 
+// The forecast knows the great masses of air. What stands overhead, and whether
+// its rain gets down, is asked of the clouds as they are drawn.
+const skySpot = new THREE.Vector3(), skyEast = new THREE.Vector3(), skyNorth = new THREE.Vector3(), skyAt = new THREE.Vector3();
+function skyHere(planet) {
+  if (planet !== nearest || !activeWeather) return null;
+  const clouds = nodePipeline.cloudPass;
+  if (RAIN_OVERRIDE !== null || activeWeather.fixture || !clouds?.enabled || clouds.activePlanet !== planet) return activeWeather;
+  const overhead = clouds.weatherSampleAt(planet.worldPositionToLocal(nav.pos, skySpot));
+  if (!overhead) return activeWeather;
+  skyEast.set(skySpot.z, 0, -skySpot.x);
+  if (skyEast.lengthSq() < 1) skyEast.set(1, 0, 0);
+  skyNorth.crossVectors(skySpot, skyEast.normalize()).normalize();
+  let coverage = overhead.cover;   // the most of it within a few miles
+  for (const [east, north] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    coverage = Math.max(coverage, clouds.weatherSampleAt(skyAt.copy(skySpot).addScaledVector(skyEast, east * 6000).addScaledVector(skyNorth, north * 6000)).cover);
+  }
+  return Object.assign(Object.create(activeWeather), { coverage,
+    precipitation: (activeWeather.precipitation || 0) * smoothstep(.55, .80, overhead.cover) });
+}
+
 function hereWords() {
   const body = captionBody = bodyHere();
   if (!body) return systemPlace(universe.system, nav.pos);
   const local = body.worldPositionToLocal(nav.pos, captionDir), radius = local.length(), near = body === nearest;
-  const at = { direction: local.divideScalar(radius), hours: localSolarTimeAt(body, nav.pos), weather: near ? activeWeather : null,
+  const at = { direction: local.divideScalar(radius), hours: localSolarTimeAt(body, nav.pos), weather: near ? skyHere(body) : null,
     home: body.isMoon ? body.parentPlanet?.name : universe.system.name };
   if (near && !body.isGasGiant && nearestAlt < 12000) {
     at.height = body.height(captionDir, body.fullMaxFreq);
@@ -6784,8 +6804,8 @@ function updateWalkHud(dt) {
   walkGround.up.copy(planet.localPositionToWorld(walkCtl.posLocal, _v2)).sub(planet.posUniv).normalize();
   if ((walkGround.wait -= dt) <= 0) {
     walkGround.wait = .5;
-    walkGround.place = groundPlace(planet, { direction, height: planet.height(direction, 64), hours: localSolarTimeAt(planet, nav.pos) ?? 12,
-      weather: planet === nearest ? activeWeather : null });
+    walkGround.place = groundPlace(planet, { direction, height: planet.height(direction, planet.fullMaxFreq), hours: localSolarTimeAt(planet, nav.pos) ?? 12,
+      weather: skyHere(planet) });
   }
 
   const shipFar = parkedShipDistance(), parked = Number.isFinite(shipFar) && !recallInFlight;

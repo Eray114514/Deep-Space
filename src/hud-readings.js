@@ -99,8 +99,9 @@ export function skyName(planet, weather) {
   if (kind === 'snow' && wet > .06) return wet > .45 ? t('sky.heavySnow') : t('sky.snow');
   if (kind === 'rain' && wet > .06) return weather.storm > .55 ? t('sky.thunderstorm') : wet > .5 ? t('sky.heavyRain') : wet > .2 ? t('sky.rain') : t('sky.lightRain');
   if (weather.storm > .7) return t('sky.storm');
-  const cover = weather.coverage ?? 0;
-  return cover < .12 ? t('sky.clear') : cover < .38 ? t('sky.fewClouds') : cover < .7 ? t('sky.cloudy') : t('sky.overcast');
+  // Clear is certain where there is nothing to make cloud of. How much of the sky
+  // the rest covers hangs on more than its cover, and anyone can look up.
+  return (weather.coverage ?? 0) < .12 ? t('sky.clear') : null;
 }
 
 // ---- left: here ---------------------------------------------------------------

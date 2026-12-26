@@ -720,9 +720,6 @@ export default {
     'sky.lightRain': '小雨',
     'sky.storm': '风暴',
     'sky.clear': '晴',
-    'sky.fewClouds': '少云',
-    'sky.cloudy': '多云',
-    'sky.overcast': '阴',
     'sky.sunrise': '日出',
     'sky.sunset': '日落',
 

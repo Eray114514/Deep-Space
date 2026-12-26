@@ -6,7 +6,7 @@ import { generateSystemSpec, orbitalPosition } from '../src/astronomy.js';
 import { buildGalaxyCatalog } from '../src/galaxy-layout.js';
 import { CaptionDirector, captionHtml, captionWidth } from '../src/hud-captions.js';
 import { celsius, clock, coursePlace, daylight, distanceText, groundPlace, groundProfile, groundShape, landingPlace,
-  systemPlace, timeFigure, voyagePlace, worldKind, worldPlace } from '../src/hud-readings.js';
+  systemPlace, timeFigure, voyagePlace, worldKind, worldPlace, skyName } from '../src/hud-readings.js';
 import { Planet } from '../src/planet.js';
 import { CallTeller, PlaceTeller } from '../src/walk-hud.js';
 
@@ -163,5 +163,13 @@ for (let i = 0; i < 40; i++) {
   sound({ size: 'open', ...worldPlace(planet, reading).open });
   const country = groundPlace(planet, reading);
   if (country) sound({ size: 'mid', ...country.mid });
+}
+// The sky is named only where the word is sure to be true.
+{
+  const air = { atmosphere: { pressureBar: 1 } }, rain = { precipitation: .4, precipitationKind: 'rain', storm: 0 };
+  assert.ok(skyName(air, { coverage: .05 }), 'an empty sky is clear');
+  assert.equal(skyName(air, { coverage: .6 }), null, 'some cloud goes unsaid');
+  assert.equal(skyName(air, { coverage: 1 }), null, 'a great cover may still show blue');
+  assert.ok(skyName(air, { coverage: 1, ...rain }), 'rain is said');
 }
 console.log(`HUD captions: ${stars.length} stars sampled, ${seen.size} kinds of world, ground section ${(spent / count).toFixed(2)} ms, steepest ${steepest.toFixed(0)}°`);
