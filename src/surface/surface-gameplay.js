@@ -1182,10 +1182,6 @@ export class SurfaceGameplay {
       spread: activeVm ? activeVm.spread : 0.015,
       isShotgun: Boolean(activeDef?.isShotgun),
       shield: this.suitShield / this.maxSuitShield,
-      grenades: this.grenadeCount,
-      stance: walkCtl ? walkCtl.stance : 'stand',
-      weapons: weaponsList,
-      weaponIndex: activeIdx,
     });
   }
 

@@ -57,6 +57,7 @@ export default {
     'touch.jump': 'Jump',
     'touch.boardLabel': 'Board ship',
     'touch.board': 'Board',
+    'touch.call': 'Call',
     'touch.stand': 'Stand',
     'touch.use': 'Use',
     'touch.chute': 'Chute',
@@ -83,9 +84,13 @@ export default {
     'route.unnamed': 'Unnamed system',
     'route.chooseHint': 'Route locked · Choose a star jump or a rift passage',
 
-    'walk.statusLabel': 'Surface status',
-    'walk.dialLabel': 'Surface dial',
-    'walk.weaponLabel': 'Weapon',
+    'walk.callRover': 'Call the rover',
+    'walk.bringRover': 'Bring the rover here',
+    'walk.roverComing': 'Rover on its way',
+    'walk.callShip': 'Call the ship',
+    'walk.shipComing': 'Ship on its way',
+    'walk.boardRamp': 'Board by the rear ramp',
+    'walk.drawWeapon': 'Draw weapon',
 
     'arrival.kicker': 'Arrived',
     'arrival.location': 'ARRIVAL',
@@ -718,6 +723,8 @@ export default {
     'sky.fewClouds': 'Mostly clear',
     'sky.cloudy': 'Cloudy',
     'sky.overcast': 'Overcast',
+    'sky.sunrise': 'Sunrise',
+    'sky.sunset': 'Sunset',
 
     'reading.noSurface': 'No surface',
     'reading.vacuum': 'Near vacuum',
@@ -906,7 +913,8 @@ export default {
     'hint.approachAbort': 'Auto approach… <b>Esc</b> Abort',
     'hint.landingCockpit': 'Landing in first person… <b>RMB</b> Look around',
     'hint.landing': 'Auto landing…',
-    'hint.walk': '<b>WASD</b> Move · <b>WHEEL</b> Zoom · <b>G</b> Draw / Holster weapon · <b>T</b> Recall ship · <b>Y</b> Call the rover',
+    'hint.walk': '<b>WASD</b> Move · <b>WHEEL</b> Zoom · <b>G</b> Draw / Holster weapon',
+    'hint.swim': '<b>WASD</b> Swim · <b>Shift</b> Front crawl',
     'hint.cabin': '<b>WASD</b> Move in the cabin · <b>WHEEL</b> Zoom in · <b>MMB</b> Reset · <b>F</b> Take the pilot seat / Rear ramp',
     'hint.takeoffView': 'Engines lit, lifting off… <b>V</b> Change view',
     'hint.launched': '<b>W / S</b> Thrust and reverse · Release to coast · <b>R/C</b> Up/Down · <b>A/D</b> Strafe · <b>X</b> Stop · <b>Z</b> Look back',
@@ -922,8 +930,6 @@ export default {
     'port.preparing': 'Preparing berth',
     'port.docking': 'Auto docking',
 
-    'rover.offer': 'Press <b>Y</b> to call the rover',
-    'rover.offerCome': 'Rover {distance} m away · Press <b>Y</b> to bring it here',
     'rover.promptSend': '[F] Set it down here · [Y] Cancel',
     'rover.promptBoard': '[F] Get in',
     'rover.promptLeave': '[F] Get out',
@@ -952,14 +958,6 @@ export default {
     'ship.distanceUnknown': 'unknown',
     'ship.tooFar': 'Ship {distance} away · Press <b>T</b> to recall it',
     'ship.walkToRamp': 'Walk to the rear ramp to leave the ship',
-    'ship.standby': 'Your ship is circling overhead · Face open ground and press <b>T</b> to call it in',
-    'ship.boardSwim': 'Swim to the rear ramp to board · <b>F</b> Ramp',
-    'ship.boardHover': 'Run up the hovering ramp to board',
-    'ship.boardWalk': 'Walk to the rear of the ship and press <b>F</b> to open the ramp',
-    'ship.away': '{distance} away',
-    'ship.swimming': '<b>WASD</b> Swim · <b>Shift</b> Front crawl · Ship {distance} away · Press <b>T</b> to call it down onto the water',
-    'ship.drawWeapon': ' · <b>G</b> Draw weapon',
-    'ship.callHint': 'Ship {distance} away · Face open ground and press <b>T</b> to call it',
 
     'rift.cancelled': 'Rift passage cancelled',
     'rift.noView': 'Could not open a view of the destination · Passage closed',
@@ -1407,7 +1405,6 @@ export default {
     'dock.align.right': 'Move right into the approach lane',
     'dock.align.left': 'Move left into the approach lane',
 
-    'combat.shield': 'SHIELD · SUIT',
 
     'dial.label': 'Surface exploration dial',
 

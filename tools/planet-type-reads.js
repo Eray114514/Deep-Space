@@ -7,7 +7,7 @@ import { TYPES } from '../src/planet.js';
 
 function owner(file) {
   if (/^(planet|astronomy|universe-scale|galaxy|world-config|arrival-target)\./.test(file)) return 'formation and assembly';
-  if (/^(sysview|starmap|ui|photo|hud|walkdial)/.test(file)) return 'map and UI';
+  if (/^(sysview|starmap|ui|photo|hud|walk-hud)/.test(file)) return 'map and UI';
   if (/^(vegetation|scatter|plant|rock|farflora|flora)/.test(file)) return 'ecology and rocks';
   if (/^(cloud|weather|atmosphere|ocean|water|ring|gas-giant)/.test(file)) return 'environment';
   if (/^(terrain|quadtree|webgpu|shader|material)/.test(file)) return 'terrain and rendering';

@@ -214,7 +214,7 @@ body.ui-space #crosshair { display: none !important; }
    Words over the picture, no plate: the corner itself falls off a little, as a
    lens does. Drawn at 1920x1080 and scaled with the ring, though never as far
    down on a small screen. */
-#hud-captions {
+:is(#hud-captions, #walk-hud) {
   --hc-scale: max(calc(var(--ship-hud-scale, 1) / 1.052), .72);
   position: fixed; inset: 0; z-index: 9; pointer-events: none; transition: opacity .3s ease;
 }
@@ -507,67 +507,136 @@ body.route-choice-active #dev-fps {
   .route-card { transition: none; }
 }
 
-/* ---- walk mode: the survey watch + line-art weapon HUD ---------------------- */
-#walk-hud { display: none; }
-.ui-walk #walk-hud { display: block; }
-.ui-walk #surface-weapon { display: block; }
+/* ---- on foot (src/walk-hud.js) ------------------------------------------------
+   No plates and nothing that stands for its own sake: the country when it is
+   news, the keys that bring the rover and the ship, where those two are, and
+   what the gun has left. Drawn at 1920x1080, scaled like the flight corners. */
 .ui-walk #flight-telemetry, .ui-walk #hud, .ui-walk #ship-integrity, .ui-walk #resource-strip,
 .ui-walk #destination-marker, .ui-walk #route-choice,
 .ui-walk #compass { display: none; }
 .ui-walk #brand { opacity: .62; }
 #walk-hud {
-  position: fixed; z-index: 10;
-  left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom));
-  width: min(220px, 20vw, 25vh); aspect-ratio: 1; pointer-events: none;
+  --wh-shade: 0 0 1px rgba(0, 8, 12, .8), 0 1px 3px rgba(0, 8, 12, .65), 0 0 14px rgba(0, 8, 12, .55);
+  color: #f6f3e8; font-family: var(--font-hud); font-variant-numeric: tabular-nums; text-shadow: var(--wh-shade);
 }
-#walk-dial { display: block; width: 100%; height: 100%; filter: drop-shadow(0 6px 20px rgba(0, 4, 8, .55)); }
-#surface-weapon {
-  --weapon-ink: #e9f4f6;
-  --weapon-cyan: #9fd4df;
-  --weapon-signal: #ece8d4;
-  display: none; position: fixed; z-index: 10;
-  right: max(24px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom));
-  width: clamp(216px, 15vw, 268px); min-width: 0; padding: 10px 4px 6px 14px;
-  border: 0; border-top: 1px solid rgba(159, 212, 223, .42);
-  color: var(--weapon-ink); text-align: right; pointer-events: none;
-  background: transparent;
-  font-family: var(--font-hud);
-  text-shadow: 0 0 3px rgba(0, 8, 12, .92), 0 1px 6px rgba(0, 8, 12, .72);
+#walk-hud:not(.is-up) { opacity: 0; visibility: hidden; }
+#walk-hud .hc-l { bottom: calc(116px * var(--hc-scale)); }
+#walk-hud .hc-fall-r { width: 30vw; }
+#walk-hud .kc { text-shadow: none; }
+#walk-hud img { display: block; }
+
+/* The two calls. The key and the shape stay, the words come and go. */
+.wh-fall { position: absolute; bottom: 0; width: 600px; height: 190px; opacity: 0; transition: opacity .7s ease; }
+.wh-fall.is-on { opacity: var(--hc-fall, .45); }
+.wh-fall-l { left: 0; background: radial-gradient(100% 100% at 14% 100%, rgba(0, 9, 14, .84), rgba(0, 9, 14, .6) 34%, rgba(0, 9, 14, .2) 70%, transparent); }
+.wh-fall-r { right: 0; background: radial-gradient(100% 100% at 86% 100%, rgba(0, 9, 14, .84), rgba(0, 9, 14, .6) 34%, rgba(0, 9, 14, .2) 70%, transparent); }
+.wh-calls {
+  position: absolute; bottom: calc(56px * var(--hc-scale)); height: 30px; display: flex; align-items: center;
+  transform: scale(var(--hc-scale)); font: 500 17px/1 var(--font-latin); letter-spacing: .1em; white-space: nowrap;
 }
-#surface-weapon::before {
-  content: 'SRF // ' attr(data-active-slot); position: absolute; left: 4px; top: 11px;
-  color: rgba(159, 212, 223, .82); font: 600 10px/1 var(--font-hud); letter-spacing: .16em;
+.wh-calls.wh-l { left: calc(68px * var(--hc-scale)); transform-origin: 0 100%; }
+.wh-calls.wh-r { right: calc(68px * var(--hc-scale)); transform-origin: 100% 100%; }
+.wh-call {
+  display: flex; align-items: center; max-width: 460px; margin-right: 30px; opacity: .78;
+  transition: opacity .5s ease, max-width .6s var(--ease-out), margin .6s var(--ease-out), visibility 0s;
 }
-.surface-weapon-label {
-  min-height: 12px; padding-left: 66px; overflow: hidden; color: var(--weapon-cyan);
-  font: 600 11px/1 var(--font-hud); letter-spacing: .16em; text-overflow: ellipsis; white-space: nowrap;
+.wh-r .wh-call { margin-right: 0; }
+.wh-call.is-loud { opacity: 1; }
+.wh-call.is-off { max-width: 0; margin-right: 0; opacity: 0; visibility: hidden; transition-delay: 0s, .3s, .3s, .5s; }
+.wh-key { margin-right: 9px; line-height: 0; }
+.wh-key .kc { margin: 0; }
+.wh-call.is-keyless .wh-key { display: none; }
+.wh-call img { flex: none; filter: drop-shadow(0 0 1px rgba(0, 8, 12, .8)) drop-shadow(0 1px 4px rgba(0, 8, 12, .55)); }
+.wh-word { display: grid; grid-template-columns: 0fr; opacity: 0; transition: grid-template-columns .6s var(--ease-out), opacity .4s ease; }
+.wh-word > span { min-width: 0; overflow: hidden; line-height: 1.7; }
+.wh-word > span::before { content: ''; display: inline-block; width: 13px; }
+.wh-call.is-loud .wh-word { grid-template-columns: 1fr; opacity: 1; }
+.wh-call.is-coming img { animation: wh-coming 1.6s ease-in-out infinite; }
+@keyframes wh-coming { 50% { opacity: .35; } }
+
+/* Where the ship and the rover are. */
+.wm {
+  position: absolute; opacity: 0; transition: opacity .28s ease; white-space: nowrap;
+  font: 500 calc(18px * var(--hc-scale))/1 var(--font-hud); letter-spacing: .05em;
+  text-shadow: 0 0 1px rgba(0, 8, 12, 1), 0 0 2px rgba(0, 8, 12, .85), 0 1px 4px rgba(0, 8, 12, .6), 0 0 14px rgba(0, 8, 12, .4);
 }
-.surface-weapon-ammo {
-  display: flex; align-items: baseline; justify-content: flex-end; gap: 12px; margin-top: 8px;
-  color: var(--weapon-ink); font: 700 32px/.92 var(--font-hud); font-variant-numeric: tabular-nums;
-  letter-spacing: .03em;
+.wm.is-on { opacity: 1; }
+body.surface-ads .wm.is-on { opacity: .22; }
+.wm svg { overflow: visible; }
+.wm i { margin-left: 3px; font: 500 .84em/1 var(--font-latin); letter-spacing: .04em; opacity: .86; }
+.wm-text { display: flex; align-items: center; gap: 9px; }
+.wm-text img { width: auto; height: calc(12px * var(--hc-scale)); filter: drop-shadow(0 0 1px rgba(0, 8, 12, .85)) drop-shadow(0 1px 3px rgba(0, 8, 12, .5)); }
+.wm-text img[src*='rover'] { height: calc(15px * var(--hc-scale)); }
+.wm-pin { left: 0; top: 0; will-change: transform; }
+.wm-pin::before {
+  content: ''; position: absolute; left: -70px; top: -92px; width: 300px; height: 130px;
+  background: radial-gradient(50% 50%, rgba(0, 9, 14, .13), rgba(0, 9, 14, .07) 42%, rgba(0, 9, 14, .02) 74%, transparent);
 }
-.surface-weapon-ammo::before {
-  content: attr(data-state); margin-right: auto; padding-left: 4px; color: rgba(159, 212, 223, .82);
-  font: 600 10px/1 var(--font-hud); letter-spacing: .18em;
+.wm-pin > * { position: absolute; }
+.wm-pin > svg { left: 0; top: 0; }
+.wm-pin .wm-text { left: 14px; bottom: 28px; height: 18px; }
+.wm-act { left: 14px; top: -22px; opacity: 0; font: 500 calc(16px * var(--hc-scale))/1 var(--font-latin); letter-spacing: .12em; transition: opacity .25s ease; }
+.wm-pin.is-looked .wm-act { opacity: 1; }
+.wm-side { right: calc(28px * var(--hc-scale)); }
+.wm-side.is-left { right: auto; left: calc(28px * var(--hc-scale)); }
+.wm-row { position: relative; display: flex; align-items: center; gap: 12px; flex-direction: row-reverse; transform: translateY(-50%); }
+.wm-side.is-left .wm-row { flex-direction: row; }
+.wm-side.is-left .wm-row > svg { transform: scaleX(-1); }
+.wm-fall {
+  position: absolute; right: calc(-28px * var(--hc-scale)); top: 0; width: 300px; height: 190px; transform: translateY(-50%);
+  background: radial-gradient(100% 50% at 100% 50%, rgba(0, 9, 14, .3), rgba(0, 9, 14, .16) 38%, rgba(0, 9, 14, .04) 74%, transparent);
 }
-.surface-weapon-slots {
-  display: grid; grid-template-columns: repeat(4, auto); justify-content: end; gap: 10px;
-  margin-top: 9px; padding-top: 7px; border-top: 1px solid rgba(159, 212, 223, .28);
-  color: rgba(159, 212, 223, .62); font: 600 10px/1 var(--font-hud); letter-spacing: .08em;
+.wm-side.is-left .wm-fall { right: auto; left: calc(-28px * var(--hc-scale)); scale: -1 1; }
+
+/* What the gun has left. */
+.wg {
+  position: absolute; right: calc(62px * var(--hc-scale)); bottom: calc(58px * var(--hc-scale)); transform: scale(var(--hc-scale)); transform-origin: 100% 100%;
+  display: flex; align-items: flex-end; gap: 20px; opacity: 0; transition: opacity .25s ease;
 }
-.surface-weapon-slots span { position: relative; opacity: .65; }
-.surface-weapon-slots .active { color: var(--weapon-signal); opacity: 1; }
-.surface-weapon-slots .active::before {
-  content: ''; position: absolute; left: 0; right: 0; top: -8px; height: 2px;
-  background: var(--weapon-signal);
+.wg.is-on { opacity: 1; }
+.wg svg { display: block; overflow: visible; }
+.wg-text { display: flex; flex-direction: column; align-items: flex-end; }
+.wg-count { margin-bottom: 1px; font: 500 58px/.74 var(--font-hud); letter-spacing: .01em; }
+.wg-frags { display: flex; align-items: center; gap: 6px; margin-top: 15px; height: 23px; }
+.wg-frags .kc { margin-right: 6px; font-size: 13px; }
+.wg-frags svg { transition: opacity .3s ease; }
+.wg-frags .spent { opacity: .32; }
+.wg.is-low .wg-count { color: #ffb677; }
+.wg-magazine path { fill: #d6e6ea; fill-opacity: .26; transition: fill-opacity .12s ease; }
+.wg-magazine .u { fill: #00080c; fill-opacity: .16; }
+.wg-magazine .in path, .wg-magazine .new path { fill: #f6f3e8; fill-opacity: 1; }
+.wg-magazine .in .u, .wg-magazine .new .u { fill: #00080c; fill-opacity: .34; }
+.wg.is-low .wg-magazine .in path:not(.u) { fill: #ffb677; }
+
+/* Changing guns: all six from the side, for as long as it takes. */
+.wh-pick-fall {
+  position: absolute; inset: 0; opacity: 0; transition: opacity .35s ease;
+  background: radial-gradient(26vw 44vh at 100% 70%, rgba(0, 9, 14, .56), rgba(0, 9, 14, .32) 45%, rgba(0, 9, 14, .08) 78%, transparent);
 }
-#surface-weapon.reloading { --weapon-signal: #e0a15a; }
-#surface-weapon.reloading .surface-weapon-ammo::before { color: #e0a15a; }
-#surface-weapon.holstered { opacity: .65; --weapon-signal: #8e9599; }
-#surface-weapon.mining-laser { --weapon-ink: #e9f4f6; --weapon-signal: #9fd4df; }
-body.surface-ads #crosshair { transform: translate(-50%, -50%) scale(.62); }
-body.surface-ads #crosshair::after { opacity: 1; }
+.wh-pick-fall.is-on { opacity: 1; transition-duration: .12s; }
+.ws {
+  position: absolute; right: calc(62px * var(--hc-scale)); bottom: calc(238px * var(--hc-scale)); transform: scale(var(--hc-scale)); transform-origin: 100% 100%;
+  display: grid; justify-items: end; gap: 15px; opacity: 0; transition: opacity .35s ease;
+}
+.ws.is-on { opacity: 1; transition-duration: .1s; }
+.ws > div { display: flex; align-items: center; justify-content: flex-end; gap: 16px; }
+.ws img { opacity: .66; filter: drop-shadow(0 0 1px rgba(0, 8, 12, .7)) drop-shadow(0 1px 5px rgba(0, 8, 12, .5)); }
+.ws b { width: 11px; text-align: center; font: 500 16px/1 var(--font-hud); opacity: .9; }
+.ws span:empty { display: none; }
+.ws .on { margin: 7px 0 9px; }
+.ws .on img, .ws .on b { opacity: 1; }
+.ws .on span { font: 500 19px/1 var(--font-latin); letter-spacing: .12em; }
+@media (prefers-reduced-motion: reduce) {
+  #walk-hud :is(.wh-call, .wh-word, .wh-call img) { animation: none; transition: none; }
+}
+@media (max-width: 900px), (max-height: 520px) {
+  .wh-calls.wh-l { left: max(20px, env(safe-area-inset-left)); }
+  .wh-calls.wh-r, .wg, .ws { right: max(20px, env(safe-area-inset-right)); }
+}
+
+/* A dot to look with; the gun brings its own sights (src/surface/combat-hud.js). */
+.ui-walk #crosshair::after { opacity: 0; }
+body.weapon-out.ui-walk #crosshair { opacity: 0; }
 
 /* ---- centre-bottom prompts --------------------------------------------------------- */
 #bottom {
@@ -694,7 +763,7 @@ body.rover-seat #bottom { bottom: auto; top: 30px; }
 .travel-cinematic #hud, .travel-cinematic #ship-integrity, .travel-cinematic #star-map-btn,
 .travel-cinematic #destination-marker, .travel-cinematic #route-choice,
 .travel-cinematic #resource-strip, .travel-cinematic #walk-hud,
-.travel-cinematic #surface-weapon, .travel-cinematic #bottom,
+.travel-cinematic #bottom,
 .travel-cinematic #crosshair, .travel-cinematic #stats, .travel-cinematic #dev-fps,
 .travel-cinematic #version, .travel-cinematic #performance-notice,
 .travel-cinematic #touch-ui { display: none !important; }
@@ -705,13 +774,13 @@ body.rover-seat #bottom { bottom: auto; top: 30px; }
    the cloak so the opacity transition fires. Elements that carry their own
    .hidden stay display:none and are unaffected. */
 #brand, #star-map-btn, #destination-marker, #route-choice,
-#walk-hud, #surface-weapon, #bottom, #crosshair, #stats, #dev-fps,
+#walk-hud, #bottom, #crosshair, #stats, #dev-fps,
 #version, #time-warp-indicator, #touch-ui, #performance-notice {
   transition: opacity .8s cubic-bezier(.22, .61, .36, 1);
 }
 body.hud-cloaked #brand, body.hud-cloaked #star-map-btn,
 body.hud-cloaked #destination-marker, body.hud-cloaked #route-choice, body.hud-cloaked #walk-hud,
-body.hud-cloaked #surface-weapon, body.hud-cloaked #bottom, body.hud-cloaked #crosshair,
+body.hud-cloaked #bottom, body.hud-cloaked #crosshair,
 body.hud-cloaked #stats, body.hud-cloaked #dev-fps, body.hud-cloaked #version,
 body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloaked #performance-notice {
   opacity: 0 !important;
@@ -814,7 +883,7 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloa
    frame — the menu owns the screen, the live planet owns the backdrop. */
 body.hero-active #brand, body.hero-active #star-map-btn,
 body.hero-active #destination-marker, body.hero-active #route-choice,
-body.hero-active #walk-hud, body.hero-active #surface-weapon, body.hero-active #bottom,
+body.hero-active #walk-hud, body.hero-active #bottom,
 body.hero-active #crosshair, body.hero-active #stats,
 body.hero-active #performance-notice, body.hero-active #touch-ui,
 body.hero-active #version, body.hero-active #dev-fps { display: none !important; }
@@ -1359,13 +1428,10 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 body.walking #app, body.walking #app * { cursor: none !important; }
 
 .hide-hud #brand, .hide-hud #bottom,
-.hide-hud #stats, .hide-hud #crosshair, .hide-hud #walk-hud, .hide-hud #surface-weapon, .hide-hud #star-map-btn { display: none !important; }
+.hide-hud #stats, .hide-hud #crosshair, .hide-hud #walk-hud, .hide-hud #star-map-btn { display: none !important; }
 
 @media (max-width: 900px) {
   .hero-dossier { display: none; }
-  #walk-hud { left: max(10px, env(safe-area-inset-left)); bottom: max(10px, env(safe-area-inset-bottom)); width: min(190px, 32vw, 25vh); }
-  #surface-weapon { right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); width: min(224px, 34vw); }
-  .ui-walk #bottom { bottom: calc(min(190px, 32vw, 25vh) + 22px); }
   #joystick { bottom: calc(min(210px, 38vw, 30vh) + 20px); }
   #btn-jump { bottom: calc(min(210px, 38vw, 30vh) + 22px); }
   #btn-takeoff { bottom: calc(min(210px, 38vw, 30vh) + 100px); }
@@ -1392,14 +1458,8 @@ body.walking #app, body.walking #app * { cursor: none !important; }
   .route-choice-footer > span:last-child { display: none; }
   #destination-marker span { max-width: 116px; }
   #bottom { bottom: 88px; }
-  .ui-walk #bottom { bottom: calc(min(160px, 38vw, 24vh) + 18px); }
   #interact-prompt { padding: 6px 12px; font-size: 11px; }
   #hint { max-width: 88vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #walk-hud { left: max(6px, env(safe-area-inset-left)); bottom: max(6px, env(safe-area-inset-bottom)); width: min(160px, 38vw, 24vh); }
-  #surface-weapon { right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: min(198px, 46vw); padding: 8px 4px 4px 10px; }
-  .surface-weapon-label { padding-left: 52px; font-size: 9px; }
-  .surface-weapon-ammo { font-size: 24px; }
-  .surface-weapon-slots { gap: 6px; font-size: 9px; }
   #joystick { left: 16px; width: 100px; height: 100px; bottom: calc(min(174px, 42vw, 27vh) + 22px); }
   #joystick-knob { left: 28px; top: 28px; width: 44px; height: 44px; }
   #btn-jump { bottom: calc(min(174px, 42vw, 27vh) + 18px); }
@@ -1538,7 +1598,7 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 @media (pointer: fine) {
   #star-map-btn, #ship-radio-btn { display: none !important; }
 }
-.hud-dimmed :is(#ship-hud-stage, #hud-captions, #walk-hud, #surface-weapon, #destination-marker,
+.hud-dimmed :is(#ship-hud-stage, #hud-captions, #walk-hud, #destination-marker,
   #dispatch-marker, #berth-marker, #crosshair, #ship-radio-mini) {
   filter: opacity(var(--hud-opacity, 1));
 }

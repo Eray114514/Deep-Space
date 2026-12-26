@@ -1,5 +1,5 @@
-// What the two lower corners of the flight HUD say, and when: on the CPU, over
-// real star systems and real ground.
+// What the lower corners of the HUD say, in flight and on foot, and when: on the
+// CPU, over real star systems and real ground.
 import assert from 'node:assert/strict';
 import { Quaternion, Vector3 } from 'three';
 import { generateSystemSpec, orbitalPosition } from '../src/astronomy.js';
@@ -8,6 +8,7 @@ import { CaptionDirector, captionHtml, captionWidth } from '../src/hud-captions.
 import { celsius, clock, coursePlace, daylight, distanceText, groundPlace, groundProfile, groundShape, landingPlace,
   systemPlace, timeFigure, voyagePlace, worldKind, worldPlace } from '../src/hud-readings.js';
 import { Planet } from '../src/planet.js';
+import { CallTeller, PlaceTeller } from '../src/walk-hud.js';
 
 // Figures.
 assert.deepEqual([0, 940, 2883, 49018, 293813, 5.25e6, 3.11e8, 2.4e9, 1.8e11].map(distanceText),
@@ -56,6 +57,50 @@ const course = { key: 'there', mid: { name: 'there' }, rest: { name: 'there' } }
   assert.equal(d.update(1.3, { ...at, ground: pad }).right.key, 'ground');
   assert.equal(d.update(.5, at).right.key, 'ground', 'nor a moment away from it the end of one');
   assert.equal(d.update(2, at).right, null);
+}
+
+// On foot: the country is said on stepping out and when it is news, and then not at all.
+{
+  const at = (name, hour = 12, air = 'dry') => ({ key: 'ground:a', name, air, mid: { eyebrow: ['A', 'clear'], name, line: { hour, rise: 6, set: 18 } } });
+  const d = new PlaceTeller(), pass = (seconds, place, hold) => { let said = null; for (let s = 0; s < seconds; s += .2) said = d.update(.2, place, hold); return said; };
+  // Whether it began to say something new in that time.
+  const spoke = (seconds, place) => { const { from } = d; pass(seconds, place); return d.from !== from; };
+  d.begin();
+  assert.equal(d.update(.2, at('grass')), null, 'not in the first instant');
+  assert.equal(pass(3, at('grass')).name, 'grass');
+  assert.equal(pass(9, at('grass')), null, 'and then it is gone altogether');
+  assert.ok(!spoke(120, at('grass')), 'nothing new, nothing said');
+  assert.ok(!spoke(3, at('forest')) && !spoke(20, at('grass')), 'a few trees are not a forest');
+  assert.equal(pass(7, at('forest')).name, 'forest');
+  assert.ok(!spoke(30, at('shore')), 'not one after the other');
+  assert.ok(spoke(40, at('shore')), 'but in its time');
+  assert.ok(!spoke(70, at('forest')), 'back where one has just been is no news');
+  assert.ok(spoke(20, at('forest', 12, 'rain')), 'it begins to rain');
+  pass(120, at('forest', 17.9));
+  assert.equal(pass(1, at('forest', 18.1)).eyebrow[1], '日落');
+  pass(60, at('forest', 18.1));
+  assert.ok(!spoke(20, at('forest', 12)), 'hours jumped over are not a sunrise');
+  assert.equal(pass(20, at('sand'), true), null, 'never while something presses');
+  assert.equal(pass(1, at('sand')).name, 'sand', 'and as soon as nothing does');
+}
+// The keys that bring the rover and the ship are always there; the words stay until they have been used.
+{
+  const kept = [], c = new CallTeller(new Set(), used => kept.push([...used]));
+  const rover = { key: 'Y', say: 'rover' }, ship = far => ({ key: 'T', say: 'ship', far });
+  c.begin();
+  assert.deepEqual(Object.keys(c.update(.2, { rover, ship: null })), ['rover'], 'beside the ship only the rover is to be called');
+  assert.ok(c.update(60, { rover, ship: ship(80) }).rover.loud, 'never used: the words stay');
+  assert.ok(c.update(1, { rover: { say: 'coming', coming: true }, ship: ship(80) }).rover.loud);
+  assert.deepEqual(kept, [['rover']], 'used once, and remembered');
+  c.update(1, { rover, ship: ship(80) });
+  const later = c.update(30, { rover, ship: ship(80) });
+  assert.deepEqual([later.rover.loud, later.rover.key, later.ship.loud], [false, 'Y', true], 'the key and the shape stay for good');
+  assert.ok(c.update(1, { rover, ship: ship(310) }).rover.loud, 'far from the ship it is said again');
+  assert.ok(!c.update(30, { rover, ship: ship(500) }).rover.loud);
+  assert.ok(c.update(1, { rover, ship: ship(640) }).rover.loud, 'and again twice as far');
+  c.use('ship');
+  assert.ok(c.update(1, { rover, ship: { say: 'ramp' } }).ship.loud);
+  assert.equal(c.update(20, { rover, ship: { say: 'ramp' } }).ship, undefined, 'without a key the words are all there is');
 }
 
 // Every kind of system the galaxy has: nothing without a name, nothing unread.

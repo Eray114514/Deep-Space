@@ -1,7 +1,7 @@
-// Screenshots of the menus and the flight HUD without booting the game: the
-// real index.html, style sheets and UI modules, with tools/ui-stage.js in
-// place of src/main.js. No world and no GPU, so it runs in seconds beside
-// other work that is holding the memory.
+// Screenshots of the menus and the HUD, in flight and on foot, without booting
+// the game: the real index.html, style sheets and UI modules, with
+// tools/ui-stage.js in place of src/main.js. No world and no GPU, so it runs in
+// seconds beside other work that is holding the memory.
 //
 //   node tools/ui-shots.js                          every state, 1600×900
 //   node tools/ui-shots.js pause settings           states by name or prefix
@@ -13,9 +13,9 @@
 //
 // Output: test-results/ui/<state>-<size>.png and sheet-<size>.jpg.
 // The star map's panels, photo mode, the radio and the ship file are shown
-// without their 3D views. What it cannot show: those views, the walking dial,
-// anything main.js writes at run time, and the way the HUD reads in motion over
-// the real picture. Check those in the game.
+// without their 3D views. What it cannot show: those views, anything main.js
+// writes at run time, and the way the HUD reads in motion over the real
+// picture. Check those in the game.
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from './server.js';
@@ -70,7 +70,7 @@ async function shoot(state, size) {
   await page.evaluate(([state, pad]) => window.uiStage.show(state, { pad }), [state, options.pad]);
   await page.evaluate(() => document.fonts.ready);
   // Menu entrances and the HUD's boot sequence take up to a second and a half.
-  await page.waitForTimeout(state.startsWith('hud') ? 2000 : 900);
+  await page.waitForTimeout(/^(hud|walk)/.test(state) ? 2000 : 900);
   const file = `${OUT}/${state}-${size}${suffix}.png`;
   await page.screenshot({ path: file });
   await page.close();

@@ -7,7 +7,9 @@ import { installGamepad } from '../src/gamepad.js';
 import { installGameShell } from '../src/game-shell.js';
 import { coursePlace, groundPlace, landingPlace, systemPlace, voyagePlace, worldPlace } from '../src/hud-readings.js';
 import { QUALITY_PROFILES, resolveGraphicsSettings } from '../src/graphics-settings.js';
-import { setInputDevice } from '../src/key-glyphs.js';
+import { setInputDevice, setPromptContext } from '../src/key-glyphs.js';
+import { WalkHud } from '../src/walk-hud.js';
+import { CombatHud } from '../src/surface/combat-hud.js';
 import { VERSION } from '../src/version.js';
 import { isChinese } from '../src/i18n/index.js';
 import { localName } from '../src/i18n/names.js';
@@ -111,6 +113,56 @@ function fly(readings, corner = CORNERS.cruise, deck = false) {
 }
 const CRUISE = { speed: 420, pulseFuel: 96 };
 
+// On foot: the walking HUD's own module, fed the way main.js feeds it.
+const GUNS = ['PAC-9', 'KR-7', 'VANTAGE', 'VESPER 9', 'M12', 'STRIX 9'];
+const CALL = { rover: { key: 'Y', say: said('呼叫全地形车', 'Call the rover') }, bring: { key: 'Y', say: said('叫全地形车过来', 'Bring the rover here') },
+  roverComing: { say: said('全地形车正在过来', 'Rover on its way'), coming: true }, ship: { key: 'T', say: said('呼叫飞船', 'Call the ship') },
+  shipComing: { say: said('飞船正在飞来', 'Ship on its way'), coming: true }, gun: { key: 'G', say: said('取出武器', 'Draw weapon') } };
+const mark = (x, y, distance, act = '') => ({ eye: { x, y, z: -1 }, distance, act });
+const PISTOL = { index: 0, names: GUNS, ammo: 24, size: 30, load: null, frags: 3, maxFrags: 3, key: 'Q' };
+const country = (hours, weather = AIR, biome = 'grass') => groundPlace(world('瑞亚星', 'lush', { biomeAt: () => biome }), here(hours, weather));
+const WALKS = {
+  out: { place: country(10.4), calls: { rover: CALL.rover, gun: CALL.gun } },
+  afar: { calls: { rover: CALL.rover, ship: { ...CALL.ship, far: 320 } }, marks: { ship: mark(.5, -.02, 320) } },
+  quiet: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, marks: { ship: mark(.5, -.02, 953) } },
+  look: { used: true, after: 30, calls: { rover: CALL.bring, ship: CALL.ship }, marks: { ship: mark(.02, .01, 480, `[T] ${CALL.ship.say}`), rover: mark(-.55, -.06, 86) } },
+  behind: { used: true, after: 30, calls: { rover: CALL.bring, ship: CALL.ship }, marks: { ship: { ...mark(1, 0, 1240), eye: { x: 1, y: 0, z: 1 } }, rover: { ...mark(1, 0, 210), eye: { x: 1, y: 0, z: .2 } } } },
+  coming: { used: true, after: 30, calls: { rover: CALL.roverComing, ship: CALL.shipComing } },
+  dawn: { used: true, place: country(7.05), dawn: true, calls: { rover: CALL.rover, ship: CALL.ship }, marks: { ship: { ...mark(-1, 0, 1240), eye: { x: -1, y: 0, z: .3 } } } },
+  gun: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: PISTOL, sights: {} },
+  low: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 5, frags: 1, key: '' }, sights: {} },
+  reload: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 5, load: .62, key: '' }, sights: { reloading: true } },
+  pick: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, key: '' }, pick: { ...PISTOL, index: 3, size: 36, ammo: 36, key: '' }, sights: {} },
+  shells: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, index: 4, size: 8, ammo: 5, key: '' }, sights: { isShotgun: true, spread: .05 } },
+  hurt: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, gun: { ...PISTOL, ammo: 17, frags: 1, key: '' }, sights: { shield: .62, spread: .03 }, blow: 2.05 },
+};
+
+function walk({ used, after = 2, place = country(10.4), calls, marks = {}, gun = null, pick, dawn, sights, blow }) {
+  document.body.classList.toggle('weapon-out', !!gun);
+  setPromptContext('foot');
+  ui.setHudMode('walk');
+  ui.setCrosshair(true);
+  const hud = new WalkHud(undefined, { used: new Set(used ? ['ship', 'rover', 'gun'] : []), keep() {} });
+  const combat = new CombatHud(), lens = [1.02, 1.81];
+  const view = { place, light: .8, calls, marks, lens, gun, hold: false };
+  hud.update(.2, dawn ? { ...view, place: country(6.6) } : view);
+  // Let its clock run ahead to the moment the state is about.
+  for (let at = 0; at < (dawn ? 70 : after); at += .5) hud.update(.5, dawn ? { ...view, place: country(6.6) } : view);
+  let last = performance.now(), told = false;
+  if (dawn) for (let at = 0; at < 1; at += .5) hud.update(.5, view);
+  const tick = now => {
+    const dt = (now - last) / 1000;
+    hud.update(dt, pick ? { ...view, gun: pick } : view);
+    if (blow && !told) { told = true; combat.triggerDamage(blow, .3); combat.damageArcs[0].life = combat.damageArcs[0].max = 60; combat.vignette = 1; }
+    if (blow) combat.vignette = .6;
+    combat.update(dt, { active: true, holstered: !gun, ...sights });
+    if (pick) hud.gun.picked = 1;
+    last = now;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
 function hero() {
   ui.showHero(true);
   ui.setHeroDossier(DOSSIER);
@@ -184,6 +236,7 @@ const states = {
   'hud-low-pulse': () => fly({ ...CRUISE, pulseFuel: 20 }),
   'hud-deck': () => fly(CRUISE, CORNERS.cruise, true),
   ...Object.fromEntries(Object.entries(CORNERS).map(([name, corner]) => ['hud-' + name, () => fly({ speed: corner.speed, pulseFuel: 140 }, corner)])),
+  ...Object.fromEntries(Object.entries(WALKS).map(([name, scene]) => ['walk-' + name, () => walk(scene)])),
   pause,
   ...Object.fromEntries(tabs.map(tab => ['settings-' + tab, () => settings(tab)])),
   starmap: () => starMap(false),

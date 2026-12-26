@@ -90,6 +90,8 @@ export function groundName(planet, direction, height) {
   return GROUND.includes(biome) ? t('ground.' + biome) : null;
 }
 
+/** What is coming down: that it starts or stops is worth a word, a cloud more or less is not. */
+const fallingKind = weather => (!((weather?.precipitation || 0) > .06) || weather.precipitationKind === 'none' ? 'dry' : weather.precipitationKind);
 const airless = planet => !((planet.atmosphere?.pressureBar ?? 1) >= .005);
 export function skyName(planet, weather) {
   if (!weather || airless(planet)) return null;
@@ -135,7 +137,7 @@ export function groundPlace(planet, { direction, height, hours, weather }) {
   const facts = [celsius(weather?.temperatureK ?? surfaceTemperatureK(planet)),
     !airless(planet) && weather && { value: String(Math.round(weather.sustained || 0)), unit: 'm/s', before: t('reading.wind') }].filter(Boolean);
   return {
-    key: 'ground:' + planet.bodyId, name,
+    key: 'ground:' + planet.bodyId, name, air: airless(planet) ? 'dry' : fallingKind(weather),
     mid: { eyebrow: [localName(planet.name), sky].filter(Boolean), name, figure, line, facts },
     rest: { name, figure, line, facts: sky ? [...facts, { value: sky }] : facts },
   };

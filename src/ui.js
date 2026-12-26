@@ -264,6 +264,16 @@ export class UI {
 
   }
 
+  /** The same button brings the ship when it stands too far off to board. */
+  setTouchShip(far) {
+    const { btnTakeoff } = this.els;
+    if (!btnTakeoff || this.touchShipFar === far) return;
+    this.touchShipFar = far;
+    say(btnTakeoff.querySelector('span'), () => t(far ? 'touch.call' : 'touch.board'));
+    delete btnTakeoff.dataset.i18nAria;
+    btnTakeoff.setAttribute('aria-label', t(far ? 'walk.callShip' : 'touch.boardLabel'));
+  }
+
   showTouchUI(show, mode = 'walk') {
     if (!this.els.touchUI) return;
     this.els.touchUI.classList.toggle('hidden', !show);

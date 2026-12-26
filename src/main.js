@@ -89,7 +89,7 @@ import { createVoyageStars } from './voyage-stars.js';
 import { createVoyageVeil } from './voyage-veil.js';
 import { Navigator, etaText } from './voyage-nav.js';
 import { coursePlace, distanceText, groundPlace, landingPlace, systemPlace, voyagePlace, worldPlace } from './hud-readings.js';
-import { keyText } from './key-glyphs.js';
+import { keyText, onInputDevice } from './key-glyphs.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
@@ -100,7 +100,7 @@ import { BackgroundMusic } from './music.js';
 import { ShipRadio } from './radio.js';
 import { ShipRadioUI } from './radio-ui.js';
 import { StarMap } from './starmap.js';
-import './walkdial.js';
+import { WalkHud } from './walk-hud.js';
 import { SpacePortal, lanePortalProfile, lanePortalSize } from './portal/space-portal.js';
 import { manualCrossing } from './portal/navigation.js';
 import { PortalView } from './portal/portal-view.js';
@@ -1429,7 +1429,7 @@ const riftTargetUniv = new THREE.Vector3();
 const riftPreviewOriginUniv = new THREE.Vector3();
 const riftOrientation = new THREE.Quaternion();
 const riftAssistQuat = new THREE.Quaternion();
-let dialAcc = 0;
+let snowAcc = 0;
 // Snow coverage at the player's current foot position, refreshed by the walk
 // dial pass (~7 Hz). Consumed by the music director to switch to the alpine
 // theme on habitable snowfields.
@@ -1442,27 +1442,6 @@ function cloudBeforeSun({ planet, posLocal }) {
   const rise = _v4.copy(posLocal).normalize().dot(planet.sunDirLocal);
   const over = clouds.weatherSampleAt(_v4.copy(posLocal).addScaledVector(planet.sunDirLocal, 1500 / Math.max(rise, .2)));
   return over ? smoothstep(.35, .70, over.cover) : 0;
-}
-
-function walkWeatherFor(planet, localUp, sunLocal) {
-  if (!planet) return 'clear';
-  const terrainHeight = planet.height(localUp, 64);
-  if (RAIN_OVERRIDE !== null && RAIN_OVERRIDE > 0.045) return 'rain';
-  const weather = planet.weatherAt?.(localUp);
-  if (weather) {
-    if (planet === walkCtl.planet && weatherEffects.state) {
-      if (weather.kind === 'storm' && weatherEffects.state.rainVisible) return 'storm';
-      if (weatherEffects.state.snowVisible) return 'snow';
-      if (weatherEffects.state.rainVisible) return 'rain';
-      return 'clear';
-    }
-    if (weather.kind === 'storm') return 'storm';
-    if (weather.precipitationKind === 'snow' && weather.precipitation > 0.14) return 'snow';
-    if (weather.precipitationKind === 'rain' && weather.precipitation > 0.14) return 'rain';
-    return 'clear';
-  }
-  if (planet.type === 'ice' || planet.snowWeightAt?.(localUp, terrainHeight) > 0.32) return 'snow';
-  return 'clear';
 }
 
 // ---- world ------------------------------------------------------------------
@@ -1792,23 +1771,11 @@ function unlockAudio() {
 }
 // ARGALI and its hoist (?rover=0 leaves them in orbit)
 let motorPool = null;
-const surfaceWeaponHud = document.getElementById('surface-weapon');
 const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
   cascadeShadows: Boolean(sunCascades),
   worldFill: { hemi, ambient },
   canUse: () => state === 'walk' && !paused && !starMap?.isOpen && !motorPool?.aboard && !motorPool?.picking
     && (document.pointerLockElement === renderer.domElement || window.NMS_NOLOCK),
-  onChange: ({ index, weapon, ammo, reloading, holstered }) => {
-    if (!surfaceWeaponHud) return;
-    surfaceWeaponHud.querySelector('[data-weapon-name]').textContent = weapon.name;
-    const ammoReadout = surfaceWeaponHud.querySelector('[data-weapon-ammo]');
-    ammoReadout.textContent = `${ammo} / ${weapon.magSize}`;
-    ammoReadout.dataset.state = holstered ? 'HOLSTERED' : reloading ? 'RELOADING' : 'READY';
-    surfaceWeaponHud.dataset.activeSlot = String(index + 1).padStart(2, '0');
-    surfaceWeaponHud.classList.toggle('reloading', reloading);
-    surfaceWeaponHud.classList.toggle('holstered', !!holstered);
-    for (const item of surfaceWeaponHud.querySelectorAll('[data-weapon-slot]')) item.classList.toggle('active', Number(item.dataset.weaponSlot) === index);
-  },
   // gunshot, reload foley and dry click are procedural synthesized sounds
   onEvent: (type, data, def) => audio.weaponEvent(type, data, def),
   renderer,
@@ -2817,7 +2784,8 @@ const ui = new UI({
     else if (state === 'shipwalk') shipView.interact(nav);
     else if (state === 'landed' && shipView.seatT >= 1 && shipView.standUp(nav, { landed: true })) setState('shipwalk');
   },
-  onTakeoff: () => departure && state==='landed' ? launchParkedShip() : boardShip(),
+  onTakeoff: () => departure && state==='landed' ? launchParkedShip()
+    : state === 'walk' && parkedShipDistance() > BOARD_DISTANCE ? recallShip() : boardShip(),
   onContinue: () => continueVoyage(),
   onApplyGraphics: (settings) => {
     const restart = graphicsRestartNeeded(graphicsSettings, settings);
@@ -2906,7 +2874,6 @@ starMap = new StarMap({
     setPendingRoute(star, bodyId, destination);
   },
 });
-const walkDial = document.getElementById('walk-dial');
 function requestBrake() {
   if (state !== 'space' || paused || starMap?.isOpen || pendingRoute) return;
   if (riftRoute && !riftRoute.arrived) cancelRiftRoute();
@@ -4155,6 +4122,7 @@ function spaceControlHint() {
 let landedRequireKeyRelease = false;
 let takeoffEngineBoost = 0;
 let recallInFlight = false;
+let footWords = '';
 let portApproach = null;
 // UI redraws the hint's children when bindings or input devices change.
 ui.els.hint.addEventListener('click', event => {
@@ -4202,8 +4170,7 @@ function setState(s, keepView = false) {
     ui.showTouchUI(true,'shipwalk');
     ui.els.btnJump.classList.add('hidden');
   }
-  walkDial?.setActive(s === 'walk');
-  if (s === 'walk') dialAcc = 1;
+  if (s === 'walk') snowAcc = 1;
   // Landing, parked cockpit/chase, cabin walk, warp and takeoff all preserve
   // whichever camera mode the pilot chose. A scripted berth may still need chase.
   if (s === 'flyto' && !keepView) shipView.forceChase();
@@ -5296,8 +5263,8 @@ function updateMotorPool(dt) {
   if (aboard) ui.setCrosshair(false);
   else if (roverScene.aboard && state === 'walk' && !paused) ui.setCrosshair(true);
   roverScene.aboard = aboard;
-  // in the cab its own instruments say it all, and the dial would lie across them
-  if (walkDial && roverScene.dash !== (roverScene.dash = aboard && motorPool.ride.view === 'cab')) { walkDial.style.transition = 'opacity .35s'; walkDial.style.opacity = roverScene.dash ? '0' : ''; }
+  // in the cab its own instruments say it all
+  roverScene.dash = aboard && motorPool.ride.view === 'cab';
 }
 
 // Debug/capture utility (NMS.takeoff, used by screenshot.js and seamtest.js):
@@ -6791,6 +6758,80 @@ function updateCaptions(dt, overGround) {
     ground: flying && overGround && performance.now() > groundWordsAfter ? groundWords(activeWeather) : null,
   }, envDay * Math.max(envInAtmo, .7 * over));
 }
+
+// ---- on foot: where one is, how to get the rover and the ship, what the gun has ----
+const walkHud = new WalkHud();
+onInputDevice(() => walkHud.redraw());
+onLanguageChange(() => walkHud.redraw());
+const walkGround = { wait: 0, place: null, up: new THREE.Vector3() };
+const shipMark = { eye: new THREE.Vector3() }, roverMark = { eye: new THREE.Vector3() };
+let shipLeft = false;
+
+/** `mark.eye` from the universe to the lens; the mark stands `lift` metres over the place. */
+function seenFromLens(mark, lift) {
+  mark.eye.addScaledVector(walkGround.up, lift).sub(nav.pos).sub(camera.position).applyQuaternion(_q.copy(camera.quaternion).invert());
+  return mark;
+}
+
+function updateWalkHud(dt) {
+  const planet = state === 'walk' ? walkCtl.planet : null;
+  document.body.classList.toggle('weapon-out', !!planet && surfaceWeapons.armed && !motorPool?.aboard && !walkCtl.swimming);
+  if (!planet) { shipLeft = false; walkGround.place = null; walkGround.wait = 0; return walkHud.update(dt, null); }
+  if (paused) return;
+  const { aboard = false, picking = false } = motorPool ?? {}, cab = aboard && roverScene.dash, key = !touchHints;
+  const direction = _v.copy(walkCtl.posLocal).normalize();
+  walkGround.up.copy(planet.localPositionToWorld(walkCtl.posLocal, _v2)).sub(planet.posUniv).normalize();
+  if ((walkGround.wait -= dt) <= 0) {
+    walkGround.wait = .5;
+    walkGround.place = groundPlace(planet, { direction, height: planet.height(direction, 64), hours: localSolarTimeAt(planet, nav.pos) ?? 12,
+      weather: planet === nearest ? activeWeather : null });
+  }
+
+  const shipFar = parkedShipDistance(), parked = Number.isFinite(shipFar) && !recallInFlight;
+  // Back beside it, or it beside the walker: the way in is worth a word again.
+  if (recallInFlight || shipFar > BOARD_DISTANCE) shipLeft = true;
+  const callShip = { key: 'T', say: t('walk.callShip'), far: parked ? shipFar : 0 };
+  if (!key) ui.setTouchShip(shipFar > BOARD_DISTANCE);
+  const rover = key ? motorPool?.calling : null;
+  if (surfaceWeapons.armed) walkHud.calls.use('gun');
+  const calls = cab ? {} : {
+    ship: recallInFlight ? { say: t('walk.shipComing'), coming: true }
+      : shipFar > BOARD_DISTANCE ? key ? callShip : null : shipLeft ? { say: t('walk.boardRamp') } : null,
+    rover: rover === 'coming' ? { say: t('walk.roverComing'), coming: true }
+      : rover ? { key: 'Y', say: t(rover === 'call' ? 'walk.callRover' : 'walk.bringRover') } : null,
+    gun: key && !surfaceWeapons.armed && !aboard && !walkCtl.swimming && tutorialHintsEnabled() && !walkHud.calls.used.has('gun')
+      ? { key: 'G', say: t('walk.drawWeapon') } : null,
+  };
+
+  const marks = {};
+  if (parked && shipFar > BOARD_DISTANCE && ship.parkedPlanet === planet) {
+    shipMark.eye.copy(ship.parkedPosUniv);
+    shipMark.distance = shipFar;
+    shipMark.act = key ? `[T] ${t('walk.callShip')}` : '';
+    marks.ship = seenFromLens(shipMark, 7);
+  }
+  const roverFar = aboard ? 0 : motorPool?.distanceTo(planet, walkCtl.posLocal) ?? Infinity;
+  if (roverFar > 14 && Number.isFinite(roverFar)) {
+    planet.localPositionToWorld(motorPool.stand.local, roverMark.eye);
+    roverMark.distance = roverFar;
+    roverMark.act = rover === 'bring' ? `[Y] ${t('walk.bringRover')}` : '';
+    marks.rover = seenFromLens(roverMark, 3.2);
+  }
+
+  let gun = null;
+  if (surfaceWeapons.armed && !aboard && !walkCtl.swimming) {
+    const index = surfaceWeapons.pendingIndex >= 0 ? surfaceWeapons.pendingIndex : surfaceWeapons.index;
+    const def = SURFACE_WEAPONS[index], model = surfaceWeapons.models[index], vm = model?.viewmodel;
+    gun = { index, names: GUN_NAMES, size: def.magSize, ammo: model?.ammo ?? def.magSize,
+      // shells go in one by one and are counted as they do
+      load: vm?.isReloading() && !def.isShotgun ? smoothstep(.3, .85, vm.reloadProgress()) : null,
+      frags: surfaceGameplay.grenadeCount, maxFrags: surfaceGameplay.maxGrenades, key: key && tutorialHintsEnabled() ? 'Q' : '' };
+  }
+  const { elements } = camera.projectionMatrix;
+  walkHud.update(dt, { place: walkGround.place, light: envDay * envInAtmo, calls, marks, lens: [elements[0], elements[5]], gun,
+    hold: cab || picking || surfaceWeapons.ads || surfaceGameplay.hud.hurt || document.getElementById('location-card')?.classList.contains('is-shown') });
+}
+const GUN_NAMES = SURFACE_WEAPONS.map(({ short }) => short);
 
 function finishRiftCrossing() {
   const route = riftRoute;
@@ -9365,31 +9406,15 @@ function updateFrame(rafTs) {
   const roverHint = state === 'walk' ? motorPool?.hint(t) ?? null : null;
   document.body.classList.toggle('rover-ride', atRoverWheel());
   document.body.classList.toggle('rover-seat', state === 'walk' && motorPool?.ride.stage === 'drive' && motorPool.ride.view !== 'chase');
-  if (state === 'walk') {
-    if (roverHint !== null) {
-      ui.setHint(roverHint, !!roverHint);
-    } else if (exteriorRampPrompt()) {
-      ui.setHint('', false);
-    } else if (recallInFlight) {
-      // keep the active fly-in hint while the ship sweeps in overhead
-    } else if (ship.orbitalStandby) {
-      ui.setHint(t('ship.standby'), true);
-    } else {
-      const shipDist = parkedShipDistance();
-      // how to get the rover is said as steadily as how to get the ship
-      const wheels = !touchHints && motorPool?.offer(t) || '';
-      if (shipDist <= BOARD_DISTANCE) {
-        const modeNote = ship.afloat ? t('ship.boardSwim')
-          : ship.hoverMode === 'extract' ? t('ship.boardHover') : t('ship.boardWalk');
-        ui.setHint(`${modeNote} · ${t('ship.away', { distance: `${Math.max(0, Math.round(shipDist))} m` })}${wheels}`, true);
-      } else if (walkCtl.swimming) {
-        ui.setHint(t('ship.swimming', { distance: Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : t('ship.distanceUnknown') }), true);
-      } else {
-        const arms = !surfaceWeapons.armed && !touchHints && tutorialHintsEnabled() ? t('ship.drawWeapon') : '';
-        ui.setHint(t('ship.callHint', { distance: Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : t('ship.distanceUnknown') }) + wheels + arms, true);
-      }
-    }
+  // How to call the rover and the ship stands in the corner (updateWalkHud).
+  // Down here is only what is going on just now.
+  const footing = state !== 'walk' ? '' : roverHint !== null ? 'rover' : recallInFlight ? 'recall' : walkCtl.swimming ? 'swim' : '';
+  if (footing === 'rover') ui.setHint(roverHint, !!roverHint);
+  else if (state === 'walk' && footing !== footWords) {
+    if (footing === 'swim' && !touchHints && tutorialHintsEnabled()) ui.setHint(() => t('hint.swim'), false);
+    else if (footing !== 'recall') ui.setHint('', false);
   }
+  footWords = footing;
 
   // chunk builds: a per-frame millisecond budget (overridable for slow
   // software-rendered test environments via ?buildms=)
@@ -9902,6 +9927,7 @@ function updateFrame(rafTs) {
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
   updateDispatchMarker();
   updateBerthMarker(framePort);
+  updateWalkHud(dt);
   const interactText = paused ? ''
     : state === 'hangar' ? departure.prompt(touchHints)
     : departure && state==='takeoff' ? departure.flightPrompt(touchHints)
@@ -10240,51 +10266,16 @@ function updateFrame(rafTs) {
     }
   }
 
-  // the survey watch owns the bottom-left corner while on foot: local solar
-  // time, day/night terminator, local atmospheric pressure / cell charge and
-  // a true spherical bearing home to the parked ship
-  if (state === 'walk' && walkCtl.planet) {
-    dialAcc += dt;
-    if (dialAcc >= 0.15) {
-      dialAcc = 0;
-      const p = walkCtl.planet;
-      _up.copy(walkCtl.posLocal).normalize();
-      // Reproduce WalkControls' local east/north basis, including its polar
-      // fallback. This keeps heading and ship bearing correct anywhere.
-      if (Math.abs(_up.y) < 0.93) _v3.crossVectors(_v.set(0, 1, 0), _up).normalize();
-      else _v3.crossVectors(_v.set(1, 0, 0), _up).normalize();
-      _v.crossVectors(_up, _v3).normalize();
-      let bearing = null;
-      if (ship.parkedPosUniv) {
-        p.worldPositionToLocal(ship.parkedPosUniv, _v2).sub(walkCtl.posLocal).projectOnPlane(_up);
-        if (_v2.lengthSq() > 4) bearing = Math.atan2(_v2.dot(_v3), _v2.dot(_v)) * 180 / Math.PI;
-      }
-      const sunLocal = p.sunDirLocal || _up;
-      const pressure = Math.max(0, Number(p.atmosphere?.pressureBar) || 0);
-      const missionSol = Math.floor(celestialClock.hours / 24);
-      walkDial?.setState({
-        time: { seconds: (nearest ? localSolarTimeAt(nearest, nav.pos) : 12) * 3600 },
-        date: { day: 'SOL', month: 'UT', date: missionSol },
-        planet: {
-          name: localName(p.name),
-          phase: clamp(_up.dot(sunLocal), -0.98, 0.98),
-          rotation: p.rotationPeriodHours ? (celestialClock.hours / p.rotationPeriodHours) * Math.PI * 2 : 0,
-          lightTilt: Math.atan2(sunLocal.dot(_v), sunLocal.dot(_v3)),
-          selected: true,
-        },
-        ap: pressure / (pressure + 1),
-        battery: clamp(pulseFuel / PULSE_FUEL_MAX, 0, 1),
-        heading: walkCtl.yaw * 180 / Math.PI,
-        destinationBearing: bearing,
-        weather: walkWeatherFor(p, _up, sunLocal),
-      });
-      // Refresh snow coverage for the music director. Alpine theme is only
-      // eligible on habitable worlds (handled in pickTrack); on other types we
-      // keep the value at 0 so their own ambience takes precedence.
-      currentWalkSnowWeight = (p.type === 'lush' || p.type === 'ocean')
-        ? Math.max(0, p.snowWeightAt?.(_up, p.height(_up, 64)) || 0)
-        : 0;
-    }
+  // Snow about the walker, for the music director. The alpine theme is only
+  // eligible on habitable worlds (handled in pickTrack); on other types the
+  // value stays at 0 so their own ambience takes precedence.
+  if (state === 'walk' && walkCtl.planet && (snowAcc += dt) >= .15) {
+    snowAcc = 0;
+    const p = walkCtl.planet;
+    _up.copy(walkCtl.posLocal).normalize();
+    currentWalkSnowWeight = (p.type === 'lush' || p.type === 'ocean')
+      ? Math.max(0, p.snowWeightAt?.(_up, p.height(_up, 64)) || 0)
+      : 0;
   }
   // Only the opaque tunnel between the system hand-off and the exit may drop
   // the local medium. During the spool the departure planet is still in full

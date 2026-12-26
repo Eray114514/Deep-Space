@@ -57,6 +57,7 @@ export default {
     'touch.jump': '跳跃',
     'touch.boardLabel': '登上飞船',
     'touch.board': '登舰',
+    'touch.call': '呼叫',
     'touch.stand': '起身',
     'touch.use': '交互',
     'touch.chute': '开伞',
@@ -83,9 +84,13 @@ export default {
     'route.unnamed': '未命名星系',
     'route.chooseHint': '航线已锁定 · 选择恒星跃迁或弦界航道',
 
-    'walk.statusLabel': '地表探索状态',
-    'walk.dialLabel': '地表探索仪表盘',
-    'walk.weaponLabel': '地表武器',
+    'walk.callRover': '呼叫全地形车',
+    'walk.bringRover': '叫全地形车过来',
+    'walk.roverComing': '全地形车正在过来',
+    'walk.callShip': '呼叫飞船',
+    'walk.shipComing': '飞船正在飞来',
+    'walk.boardRamp': '从尾舱登船',
+    'walk.drawWeapon': '取出武器',
 
     'arrival.kicker': '抵达',
     'arrival.location': '抵达 · ARRIVAL',
@@ -718,6 +723,8 @@ export default {
     'sky.fewClouds': '少云',
     'sky.cloudy': '多云',
     'sky.overcast': '阴',
+    'sky.sunrise': '日出',
+    'sky.sunset': '日落',
 
     'reading.noSurface': '无固体地表',
     'reading.vacuum': '近真空',
@@ -906,7 +913,8 @@ export default {
     'hint.approachAbort': '自动接近中… <b>Esc</b> 中止',
     'hint.landingCockpit': '第一人称着陆程序中… <b>RMB</b> 自由环视',
     'hint.landing': '自动着陆程序中…',
-    'hint.walk': '<b>WASD</b> 移动 · <b>滚轮</b> 缩放视野 · <b>G</b> 取出 / 收起武器 · <b>T</b> 召回飞船 · <b>Y</b> 呼叫全地形车',
+    'hint.walk': '<b>WASD</b> 移动 · <b>滚轮</b> 缩放视野 · <b>G</b> 取出 / 收起武器',
+    'hint.swim': '<b>WASD</b> 游泳 · <b>Shift</b> 自由泳加速',
     'hint.cabin': '<b>WASD</b> 舱内移动 · <b>滚轮</b> 放大细看 · <b>中键</b> 复位 · <b>F</b> 坐入驾驶座 / 开关尾舱门',
     'hint.takeoffView': '引擎点火升空中… <b>V</b> 切换视角',
     'hint.launched': '<b>W / S</b> 推进与反推 · 松手滑行 · <b>R/C</b> 升降 · <b>A/D</b> 侧移 · <b>X</b> 刹停 · <b>Z</b> 回看',
@@ -922,8 +930,6 @@ export default {
     'port.preparing': '正在准备泊位',
     'port.docking': '自动进港',
 
-    'rover.offer': '按 <b>Y</b> 呼叫全地形车',
-    'rover.offerCome': '全地形车 {distance} m · 按 <b>Y</b> 叫它过来',
     'rover.promptSend': '[F] 送到这里 · [Y] 取消',
     'rover.promptBoard': '[F] 上车',
     'rover.promptLeave': '[F] 下车',
@@ -952,14 +958,6 @@ export default {
     'ship.distanceUnknown': '未知',
     'ship.tooFar': '飞船距离 {distance} · 按 <b>T</b> 召回飞船',
     'ship.walkToRamp': '请走到尾舱坡道处再离船',
-    'ship.standby': '飞船正在高空巡弋待命 · 面朝空地按 <b>T</b> 呼叫飞船进场接应',
-    'ship.boardSwim': '游到飞船尾舱坡道上登舰 · <b>F</b> 开关舱门',
-    'ship.boardHover': '跑上悬停尾舱门登舰',
-    'ship.boardWalk': '走至飞船尾舱按 <b>F</b> 开启舱门登舰',
-    'ship.away': '距离 {distance}',
-    'ship.swimming': '<b>WASD</b> 游泳 · <b>Shift</b> 自由泳加速 · 飞船距离 {distance} · 按 <b>T</b> 呼叫飞船降落到水面',
-    'ship.drawWeapon': ' · <b>G</b> 取出武器',
-    'ship.callHint': '飞船距离 {distance} · 面朝空地按 <b>T</b> 呼叫飞船',
 
     'rift.cancelled': '弦界航道已取消',
     'rift.noView': '目的地视野未能建立 · 航道已关闭',
@@ -1407,7 +1405,6 @@ export default {
     'dock.align.right': '右移对正进港通道',
     'dock.align.left': '左移对正进港通道',
 
-    'combat.shield': '护盾 · SUIT',
 
     'dial.label': '地表探索表盘',
 
