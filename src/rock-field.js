@@ -56,7 +56,8 @@ const SANDSTONE = {
   wall: ['layered_wall', 'sandstone_wall', 'sharp_wall'],
   stone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b'],
   boulder: ['sandstone_boulder_c', 'sandstone_boulder_a', 'sandstone_boulder_b'],
-  ledge: ['desert_ledge'], outcrop: ['sandstone_butte'],
+  // (no butte: a piece of a cliff stands about on a plain like a stack of crates)
+  ledge: ['desert_ledge'], outcrop: ['sandstone_boulder_c', 'sandstone_boulder_a'],
   pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'],
 };
 const VOLCANIC = {
