@@ -22,7 +22,7 @@ import { LEAF_LEVELS, LEAF_PLANTS, LEAF_VIEW_BYTES, leafChooseWGSL, leafGatherWG
 // many pixels. A tree's leaves cast shadows of their own as far as `shade`.
 export const leafSprigs = {
   on: new URLSearchParams(globalThis.location?.search).get('leaves') !== 'cards',
-  reach: { tree: 72, hazel: 14, hopea: 15, schefflera: 15 },
+  reach: { tree: 72, hazel: 38, hopea: 38, schefflera: 38 },
   shade: 18,
   levels: [1.6, 4, 9],
   pixels: [9, 5.5, 5.5],
