@@ -376,12 +376,12 @@ ${airLit ? `    gAirLit = ${airLit}(previous, next);\n` : ''}    airSample(posit
 ${airLit ? '  gAirLit = 1.0;\n' : ''}}
 
 // What of the light of the air in front of ground or cloud counts for an eye that
-// looks down on it from the height of an airliner or from space, through air that
-// lets this much by.
+// looks down on it from the height of an airliner or more, through air that lets
+// this much by.
 fn veilSeen(origin: vec3f, through: vec3f) -> vec3f {
-  let out = smoothstep(2000.0, 14000.0, length(origin) - U.uGroundR);
-  if (out <= 0.0) { return vec3f(1.0); }
-  return mix(vec3f(1.0), ${veilShare('through.g', 'U.uBetaRayleigh.g * U.uRayleighScaleHeight * U.uDensityScale', 'vec3f')}, out);
+  let height = length(origin) - U.uGroundR;
+  if (height <= 2000.0) { return vec3f(1.0); }
+  return ${veilShare('through.g', 'U.uBetaRayleigh.g * U.uRayleighScaleHeight * U.uDensityScale', 'height', 'vec3f')};
 }
 
 // Cells that hold a ray within one percent: the quadrature already puts them

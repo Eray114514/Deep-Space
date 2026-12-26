@@ -4,13 +4,16 @@
 // WebGL fallback, for ground, sea and cloud decks alike. The loose constants
 // are fitted to the pass, so a world keeps its look when the pass takes it over.
 
-// From space, eyes and every true-colour picture of a planet discount the even
-// blue veil over the disc, down to these shares of it. Where the air is too deep
-// to see through, and at the rim, the veil is the view and stays whole; and so
-// it does on worlds under much more air than ours, or their snow turns yellow
-// and their seas violet. overhead: green depth of the gas straight up.
+// From the height of an airliner up to the edge of space the eye discounts the even
+// blue veil over the land, down to these shares of it. Where the air is too deep
+// to see through the veil is the view and stays whole; and so it does on worlds
+// under much more air than ours, or their snow turns yellow and their seas violet.
+// From orbit it is what the open sea shines with, and stays whole as well: without
+// it the seas were all but black. overhead: green depth of the gas straight up;
+// height: of the eye, in metres.
 const VEIL = [0.7, 0.57, 0.45], CLEAR = [0.35, 0.75], MUCH = [0.08, 0.17];
-export const veilShare = (through, overhead, vec3) => `mix(${vec3}(1.0), ${vec3}(${VEIL.join(', ')}), smoothstep(${CLEAR.join(', ')}, ${through}) * (1.0 - smoothstep(${MUCH.join(', ')}, ${overhead})))`;
+export const veilShare = (through, overhead, height, vec3) => `mix(${vec3}(1.0), ${vec3}(${VEIL.join(', ')}), smoothstep(${CLEAR.join(', ')}, ${through}) * (1.0 - smoothstep(${MUCH.join(', ')}, ${overhead}))
+  * smoothstep(2000.0, 14000.0, ${height}) * (1.0 - smoothstep(50000.0, 320000.0, ${height})))`;
 
 export function ownAirShader(wgsl) {
   const f = wgsl ? 'let' : 'float', v = wgsl ? 'let' : 'vec3';
@@ -102,8 +105,7 @@ export function ownAirShader(wgsl) {
       ${v} both = max(seen * left + way, ${v3}(1e-5));
       ${v} once = (gas * gasPhase + dust * dustPhase) * (${v3}(1.0) - exp(-both)) / both * exp(-airOzone(air, lit));
       ${v} often = (gas + dust) * airGlow(air, lit, 0.35) * (${v3}(1.0) - exp(-seen)) / seen;
-      ${v} clear = exp(-seen);
-      return (once + often) * exp(-airOzone(air, mu)) * ${veilShare('clear.g', 'air.gas.g * air.shape.y', v3)};
+      return (once + often) * exp(-airOzone(air, mu));
     }
     // Dust on an airless world sends light back the way it came. A full disc
     // stays bright right to its edge and a phase only darkens toward the
