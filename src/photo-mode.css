@@ -1,6 +1,6 @@
 /* 拍照模式样式：面板沿用菜单语言（--menu-plate + 反相选中），取景器沿用 HUD 语言（冷白线稿 + --hud-halo） */
 
-body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(script):not(link):not(style) {
+body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#graphics-notice):not(script):not(link):not(style) {
   visibility: hidden !important;
   pointer-events: none !important;
   transition: none !important;

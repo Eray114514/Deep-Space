@@ -69,7 +69,7 @@ export const DETAIL_GROUPS = ['terrain', 'trees', 'grass', 'shrubs', 'reach', 't
   'clouds', 'shadows', 'shadowRange', 'lighting', 'reflections'];
 export const SWITCHES = ['ao', 'bloom'];
 
-const RENDERER_VALUES = new Set(['auto', 'webgl', 'webgpu']);
+const RENDERER_VALUES = new Set(['auto', 'webgpu']);
 
 export function resolveIndirectLight(profile, detailStage = 0) {
   const { stride, taps, traceSteps } = profile.indirectLight;

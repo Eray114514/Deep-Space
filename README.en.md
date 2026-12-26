@@ -60,7 +60,7 @@ Leave Tianque Port in the HALCYON VII, drop through the clouds, skim the forest 
 
 ## Play
 
-Open **[dp.eray.top](https://dp.eray.top)**. Desktop Chrome or Edge with a dedicated GPU works best. The game uses WebGPU and falls back to WebGL 2 in browsers without it. In the pause menu you can leave quality on Auto or pick Performance, Balanced or Ultra.
+Open **[dp.eray.top](https://dp.eray.top)**. You need a browser with WebGPU; desktop Chrome or Edge with a dedicated GPU works best. In the pause menu you can leave quality on Auto or pick Performance, Balanced or Ultra.
 
 > **Phones and tablets aren't supported yet.** The game hasn't been adapted for mobile: on a phone the page often reloads itself as soon as loading starts (the game needs several gigabytes of memory to boot), it is too demanding even when it gets in, and the interface isn't designed for small screens. Please play on a computer. If you can make it work well on mobile, [pull requests](CONTRIBUTING.md) are very welcome.
 
@@ -116,7 +116,7 @@ npm run build       # Run the tests, then build a deployable dist/
 ## Under the hood
 
 - **Every planet is a pair of pure functions.** Terrain LOD, the ground under your feet, the water, and where trees and rocks stand all sample the same `height` and `colorAt`. The mountain you saw from orbit is the one you climb, and if you leave and come back, the same rock is still there.
-- **WebGPU first.** Terrain, vegetation, clouds, atmosphere and post-processing are hand-written WGSL pipelines, with vegetation culled and placed on the GPU. WebGL 2 is the fallback.
+- **WebGPU only.** Terrain, vegetation, clouds, atmosphere and post-processing are hand-written WGSL pipelines, with vegetation culled and placed on the GPU.
 - **Procedural shapes, scanned surfaces.** The shape of the universe and how it varies are procedural. Surfaces you can see clearly within a few metres (ground, plants, rocks and bark) are Quixel Megascans scans that the code places, blends and tints for each planet.
 - **Precision at planetary scale.** Universe coordinates are float64, rendering is camera-relative, and a logarithmic depth buffer keeps millimetre precision on planets hundreds of kilometres across.
 - **Deterministic.** One seed makes the whole galaxy, and the same seed always makes the same galaxy. Saves store only IDs and player state.

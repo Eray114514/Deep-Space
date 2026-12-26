@@ -112,6 +112,7 @@ import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTu
 import { setVolumetricCloudsEnabled } from './planet.js';
 import { resolveRendererPolicy } from './renderer-policy.js';
 import { createGameRenderer, installDeviceRecovery } from './renderer-runtime.js';
+import { showGraphicsNotice } from './graphics-notice.js';
 import { programsComing } from './webgpu/shader-lease.js';
 import { GameLegacyPipeline } from './legacy-render-pipeline.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
@@ -239,82 +240,14 @@ window.addEventListener('keydown', () => { touchHints = false; }, true);
 
 // ---- renderer ---------------------------------------------------------------
 const rendererOptions = {
-  antialias: graphicsSettings.quality !== 'performance',
-  // Layer passes share the renderer clear state. A transparent drawing buffer
-  // gives the volume/foreground passes a zero-alpha background so compositing
-  // them cannot replace the main scene with an opaque black rectangle.
-  alpha: true,
-  // Skipped/preparation-only submitFrame turns leave the default framebuffer
-  // untouched; keep the prior presented frame instead of letting the compositor
-  // expose an uninitialized black buffer.
-  preserveDrawingBuffer: true,
-  logarithmicDepthBuffer: true,
   powerPreference: qs.get('gpu') === 'low' ? 'low-power' : 'high-performance',
 };
-function showWebGLRecoveryScreen(error) {
-  const loadingEl = document.getElementById('loading');
-  if (loadingEl) loadingEl.classList.add('hidden');
-  const panel = document.getElementById('webgl-error');
-  if (!panel) return;
-  const titleEl = document.getElementById('webgl-error-title');
-  const summaryEl = document.getElementById('webgl-error-summary');
-  const stepsEl = document.getElementById('webgl-error-steps');
-  const detailEl = document.getElementById('webgl-error-detail');
-  const retryBtn = document.getElementById('webgl-retry-btn');
-  const safeBtn = document.getElementById('webgl-safe-btn');
-
-  const blocked = error?.code === 'webgl-domain-blocked';
-  const disabled = error?.code === 'webgl-disabled';
-
-  if (titleEl) {
-    titleEl.textContent = blocked
-      ? t('gl.title.blocked')
-      : disabled
-        ? t('gl.title.disabled')
-        : t('gl.title.failed');
-  }
-  if (summaryEl) {
-    summaryEl.textContent = blocked
-      ? t('gl.summary.blocked')
-      : disabled
-        ? t('gl.summary.disabled')
-        : t('gl.summary.failed');
-  }
-  const steps = blocked
-    ? [
-      [t('gl.restart.title'), t('gl.restart.body')],
-      [t('gl.lighter.title'), t('gl.lighter.body')],
-      [t('gl.check.title'), t('gl.check.body')],
-    ]
-    : [
-      [t('gl.enable.title'), t('gl.enable.body')],
-      [t('gl.tabs.title'), t('gl.tabs.body')],
-      [t('gl.low.title'), t('gl.low.body')],
-    ];
-  if (stepsEl) {
-    stepsEl.innerHTML = steps.map(([heading, body], idx) => (
-      `<li><span class="step-num">0${idx + 1}</span><div class="step-body"><b>${heading}</b><p>${body}</p></div></li>`
-    )).join('');
-  }
-  if (detailEl) {
-    const reason = error?.statusMessage || error?.message || 'Unknown WebGL creation error';
-    detailEl.textContent = t('gl.detail', { reason });
-  }
-  retryBtn?.addEventListener('click', () => location.reload(), { once: true });
-  safeBtn?.addEventListener('click', () => {
-    const url = new URL(location.href);
-    url.searchParams.set('quality', 'performance');
-    location.href = url.toString();
-  }, { once: true });
-  panel.classList.remove('hidden');
-}
-
 let rendererRuntime;
 try {
   rendererRuntime = await createGameRenderer(rendererPolicy, rendererOptions);
 } catch (error) {
-  console.error('Failed to initialize WebGL 2 renderer:', error?.statusMessage || error?.message, error);
-  showWebGLRecoveryScreen(error);
+  console.error('The game cannot be drawn:', error);
+  showGraphicsNotice(error.code, error.message);
   await new Promise(() => {});
 }
 const renderer = rendererRuntime.renderer;
@@ -379,21 +312,23 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 document.getElementById('app').appendChild(renderer.domElement);
 console.info(`Renderer: ${renderer.constructor.name}/${actualRendererBackend}`, gpuName);
 
-// WebGL context-loss safety net. The renderer auto-restores most GPU
-// resources on the next render after restore, but without an explicit
-// preventDefault the canvas stays black and silent. WebGPU loss reconstructs
-// the deterministic scene after one guarded reload; WebGL 2 resumes in-place.
+// A driver reset, or the machine waking up, can take the graphics device away
+// for good. The world is made again by loading the page again; should that not
+// hold for long, the player is told instead of going round in circles.
 let contextLost = false;
-installDeviceRecovery(renderer, (state, detail) => {
-  contextLost = state === 'lost';
-  if (state === 'lost') getCloudResourceManager()?.handleDeviceLost();
+installDeviceRecovery(renderer, (reason) => {
+  if (contextLost) return;
+  contextLost = true;
+  console.error('graphics device lost:', reason);
+  getCloudResourceManager()?.handleDeviceLost();
+  if (captureDriver) return;
+  const KEY = 'deep-space-device-lost';
+  let last = 0;
+  try { last = Number(sessionStorage.getItem(KEY)) || 0; sessionStorage.setItem(KEY, String(Date.now())); } catch { /* storage is shut */ }
+  if (Date.now() - last < 180000) { showGraphicsNotice('webgpu-lost', reason); return; }
   const notice = document.getElementById('performance-notice');
-  if (notice && state === 'lost') {
-    notice.textContent = t('gl.lost');
-    notice.classList.remove('hidden');
-  }
-  if (notice && state === 'restored') notice.classList.add('hidden');
-  console.info(`graphics device ${state}`, detail || '');
+  if (notice) { notice.textContent = t('gpu.reloading'); notice.classList.remove('hidden'); }
+  setTimeout(() => location.reload(), 1200);
 });
 
 // Release auxiliary WebGL contexts cleanly on tab close / reload so repeated
@@ -3008,9 +2943,7 @@ ui.setGraphicsSettings(graphicsSettings, QUALITY_PROFILE, {
   gpu: gpuName,
   lowPowerGpu: LOW_POWER_GPU,
   recommendedQuality: RECOMMENDED_QUALITY,
-  requestedBackend: rendererPolicy.requested,
   actualBackend: actualRendererBackend,
-  reason: rendererRuntime.reason,
 });
 starMap = new StarMap({
   getUniverse: () => universe,

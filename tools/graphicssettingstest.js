@@ -4,6 +4,7 @@ import { adaptiveFrameBudgetMs, adaptationPlan, FSR_SCALES, initialScaleStage, g
   resolveGraphicsSettings, resolveQualityProfile, resolveIndirectLight, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from '../src/environment-state.js';
 import { resolveRendererPolicy } from '../src/renderer-policy.js';
+import { createGameRenderer } from '../src/renderer-runtime.js';
 import * as THREE from 'three';
 import { WaterInteractionField } from '../src/water-interaction.js';
 
@@ -33,13 +34,13 @@ const overridden = resolveGraphicsSettings({ params: new URLSearchParams('qualit
 assert.equal(overridden.quality, 'performance');
 assert.equal(overridden.renderer, 'webgpu');
 assert.equal(overridden.source.quality, 'url');
-// WebGPU is the default wherever the browser exposes it; ?renderer=webgl forces WebGL 2.
+// WebGPU is the only renderer; an old ?renderer=webgl address asks for nothing.
 const gpu = {};
-assert.equal(resolveRendererPolicy(new URLSearchParams(), gpu).backend, 'webgpu');
+assert.equal(resolveRendererPolicy(new URLSearchParams(), gpu).webgpuAvailable, true);
 assert.equal(resolveRendererPolicy(new URLSearchParams('renderer=auto'), gpu).reason, 'webgpu-default');
-assert.equal(resolveRendererPolicy(new URLSearchParams('renderer=webgl'), gpu).backend, 'webgl2');
-assert.equal(resolveRendererPolicy(new URLSearchParams(), undefined).backend, 'webgl2');
-assert.equal(resolveRendererPolicy(new URLSearchParams('renderer=webgpu'), undefined).reason, 'webgpu-unavailable-webgl2');
+assert.equal(resolveRendererPolicy(new URLSearchParams('renderer=webgl'), gpu).requested, 'auto');
+assert.equal(resolveRendererPolicy(new URLSearchParams(), undefined).webgpuAvailable, false);
+await assert.rejects(createGameRenderer(resolveRendererPolicy(new URLSearchParams(), undefined)), { code: 'webgpu-missing' });
 assert.equal(chooseAutomaticQuality('Intel(R) Arc(TM) Graphics'), 'performance');
 assert.equal(resolveQualityProfile({ quality: 'auto' }, 'NVIDIA RTX 5080 Laptop GPU').id, 'ultra');
 assert.equal(QUALITY_PROFILES.performance.dprMin, 0.85);

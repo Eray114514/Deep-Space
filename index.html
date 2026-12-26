@@ -431,21 +431,17 @@
   </div>
   <div id="err" class="hidden"></div>
 
-  <section id="webgl-error" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="webgl-error-title">
-    <div class="webgl-error-panel">
-      <header class="webgl-error-header">
-        <div class="webgl-error-titleblock">
-          <span class="webgl-error-eyebrow">AF/S9 · GRAPHICS RECOVERY</span>
-          <h2 data-i18n="gl.titleCreate" id="webgl-error-title">无法创建 WebGL 2 图形上下文</h2>
-        </div>
-      </header>
-      <p id="webgl-error-summary" class="webgl-error-summary"></p>
-      <ol id="webgl-error-steps" class="webgl-error-steps"></ol>
-      <div class="webgl-error-actions">
-        <button data-i18n="gl.reload" id="webgl-retry-btn" class="webgl-error-btn is-primary" type="button">重新加载</button>
-        <button data-i18n="gl.safeMode" id="webgl-safe-btn" class="webgl-error-btn" type="button">低负载模式重试</button>
+  <section id="graphics-notice" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="graphics-notice-title" aria-describedby="graphics-notice-summary">
+    <div class="graphics-notice-panel">
+      <span class="graphics-notice-eyebrow">DEEP SPACE</span>
+      <h2 id="graphics-notice-title"></h2>
+      <p id="graphics-notice-summary"></p>
+      <ol id="graphics-notice-steps"></ol>
+      <div class="graphics-notice-actions">
+        <button data-i18n="gpu.copy" id="graphics-notice-copy" type="button">复制网址</button>
+        <button data-i18n="gpu.retry" id="graphics-notice-retry" type="button">重新加载</button>
       </div>
-      <footer class="webgl-error-footer"><code id="webgl-error-detail"></code></footer>
+      <footer><code id="graphics-notice-detail"></code></footer>
     </div>
   </section>
 

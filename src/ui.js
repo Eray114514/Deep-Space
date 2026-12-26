@@ -657,7 +657,7 @@ export class UI {
   }
 
   setGraphicsSettings(settings, profile, device = {}) {
-    const { gpu = '', lowPowerGpu = false, recommendedQuality = profile.id, actualBackend = '', reason = '' } = device;
+    const { gpu = '', lowPowerGpu = false, recommendedQuality = profile.id, actualBackend = '' } = device;
     const panel = this.els.graphicsPanel;
     if (!panel) return;
     this._graphicsArgs = [settings, profile, device];
@@ -665,9 +665,7 @@ export class UI {
     // "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x…) Direct3D11 …)" → the model.
     const model = /^ANGLE \([^,]+,\s*(.+?)\s*(?:\(0x[0-9a-f]+\)|Direct3D|OpenGL|Vulkan|Metal|,|\))/i.exec(gpu)?.[1];
     this._setText(this.els.graphicsGpu, model || gpu || t('perf.unknownGpu'));
-    const backend = actualBackend === 'webgpu' ? 'WebGPU'
-      : `WebGL 2${reason && reason !== 'player-forced-webgl2' && reason !== 'webgl2-baseline' ? t('perf.fallback') : ''}`;
-    this._setText(this.els.graphicsBackend, `${backend}   /   ${t('perf.recommended', { tier: QUALITY_PROFILES[recommendedQuality].label })}`);
+    this._setText(this.els.graphicsBackend, `WebGPU   /   ${t('perf.recommended', { tier: QUALITY_PROFILES[recommendedQuality].label })}`);
     if (this.els.graphicsGpuAlert) {
       this.els.graphicsGpuAlert.classList.toggle('hidden', !lowPowerGpu);
       const alertSub = document.getElementById('graphics-gpu-alert-sub');

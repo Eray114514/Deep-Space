@@ -1,5 +1,6 @@
 // The page side of tools/ui-shots.js: stands where src/main.js stands, drives
 // the game's own UI class with made-up readings and builds no world.
+import { showGraphicsNotice } from '../src/graphics-notice.js';
 import { Color, Group, Quaternion, Vector3 } from 'three';
 import { UI } from '../src/ui.js';
 import { installGamepad } from '../src/gamepad.js';
@@ -171,6 +172,9 @@ function radio() {
 
 const tabs = [...document.querySelectorAll('#graphics-settings-panel [data-tab]')].map(b => b.dataset.tab);
 const states = {
+  'notice-missing': () => showGraphicsNotice('webgpu-missing'),
+  'notice-failed': () => showGraphicsNotice('webgpu-failed', 'no WebGPU adapter'),
+  'notice-lost': () => showGraphicsNotice('webgpu-lost', 'device removed'),
   loading: () => { ui.setLoading(true, said('加载中', 'Loading')); ui.setLoadingProgress(0.62); },
   splash: () => ui.showSplash(true),
   hero,
