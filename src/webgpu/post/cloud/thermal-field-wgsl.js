@@ -613,10 +613,22 @@ fn forecastAtUV(uv: vec2f, q: vec3f) -> Column {
   if (U.uIsolated > 0.0) {
     return Column(vec4f(0.0, 1.0, 0.0, 0.0), vec4f(0.0), vec4f(-1500.0, 145.0, -3000.0, 0.0), vec3f(0.0), -1.0, 0.0, NO_STORM, NO_STORM);
   }
-  let last = textureSampleLevel(tForecast, sNoise, uv, 5, 0);
-  return stormedAt(Column(textureSampleLevel(tForecast, sNoise, uv, 0, 0),
-    textureSampleLevel(tForecast, sNoise, uv, 1, 0), textureSampleLevel(tForecast, sNoise, uv, 2, 0),
-    64.0 * last.xyz, -1.0, 0.0, NO_STORM, NO_STORM), q, uv, last.w);
+  // Between two texels, which lie miles apart, a sampler knows 256 places and no more.
+  // The clouds would stand in steps of thirty metres, and their faces be striped.
+  let size = vec2i(textureDimensions(tForecast, 0));
+  let place = uv * vec2f(size) - 0.5;
+  let corner = vec2i(floor(place));
+  let f = place - floor(place);
+  let x = ((vec2i(corner.x, corner.x + 1) % size.x) + size.x) % size.x;
+  let y = clamp(vec2i(corner.y, corner.y + 1), vec2i(0), vec2i(size.y - 1));
+  let part = vec4f((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+  var made: array<vec4f, 4>;
+  for (var k = 0; k < 4; k++) {
+    let layer = select(k, 5, k == 3);
+    made[k] = part.x * textureLoad(tForecast, vec2i(x.x, y.x), layer, 0) + part.y * textureLoad(tForecast, vec2i(x.y, y.x), layer, 0)
+      + part.z * textureLoad(tForecast, vec2i(x.x, y.y), layer, 0) + part.w * textureLoad(tForecast, vec2i(x.y, y.y), layer, 0);
+  }
+  return stormedAt(Column(made[0], made[1], made[2], 64.0 * made[3].xyz, -1.0, 0.0, NO_STORM, NO_STORM), q, uv, made[3].w);
 }
 fn thermalWeather(q: vec3f) -> Column { return forecastAtUV(forecastUV(q), q); }
 
