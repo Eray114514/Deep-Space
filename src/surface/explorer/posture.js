@@ -58,7 +58,8 @@ export function hangArm(pose, i, { raise = 0, out = .2, bend = .3, inward = .15,
 /** Off the ground: gathered on the way up, reaching for it on the way down. */
 export function airborne(pose, { vy, speed, side, time, air, hip }, chest) {
   const push = 1 - smoothstep(air, .08, .30);
-  const up = smoothstep(vy, -.6, 2.6), down = smoothstep(-vy, .4, 4), stride = smoothstep(speed, 1.2, 3.2);
+  // always on the way from the one to the other: nothing hangs still
+  const up = smoothstep(vy, -3.4, 4.6), down = smoothstep(-vy, -1.4, 4.4), stride = smoothstep(speed, 1.2, 3.2);
   const lean = lerp(.10, .16, stride) + .10 * down - .05 * up;
   turned(pose.pelvisQ, lean * .5); turned(pose.waistQ, lean * .3 + .06 * (1 - up)); turned(pose.chestQ, lean * .2);
   pose.pelvis.set(0, hip + .05, .02);
@@ -69,7 +70,7 @@ export function airborne(pose, { vy, speed, side, time, air, hip }, chest) {
     // one knee drives up out of a run; from a stand both legs trail
     const ahead = lerp((lead ? -.04 : .06) - .10 * down, lerp(lead ? -.30 : .34, lead ? -.36 : .24, down), stride);
     // the toes are the last to leave
-    const low = lerp(lerp(lerp(.75, lead ? .56 : .70, stride), lerp(.80, lead ? .765 : .66, stride), down), .855, push * (1 - stride * lead));
+    const low = lerp(lerp(lerp(lead ? .765 : .80, lead ? .56 : .70, stride), lerp(.80, lead ? .765 : .66, stride), down), .855, push * (1 - stride * lead));
     pose.ankle[i].set(s * lerp(.10, .125, down), hip - low, ahead);
     const point = lerp(lerp(lerp(.50, lead ? .30 : .95, stride), lerp(.20, lead ? -.05 : .80, stride), down), .95, push * (1 - stride * lead));
     pose.foot[i].setFromAxisAngle(Y, -s * .10).multiply(_q.setFromAxisAngle(X, -point));
@@ -121,10 +122,10 @@ export function seated(pose, seat, floor, time, chest) {
   turned(pose.pelvisQ, -.27); turned(pose.waistQ, -.05); turned(pose.chestQ, .02 - .006 * breath);
   pose.pelvis.set(0, .625, -.10);
   const tuck = clamp(slide * .85 + turn * .5, 0, 1), drive = (1 - smoothstep(slide, 0, .65)) * (1 - smoothstep(turn, 0, .25));
-  const up = Math.sin(Math.PI * turn) * .055;
+  const up = Math.sin(Math.PI * turn) * .055, under = smoothstep(turn, .5, 1);   // and back below the knees, to get up from
   for (let i = 0; i < 2; i++) {
     const s = i ? 1 : -1;
-    pose.ankle[i].set(s * lerp(.205, .14, tuck), floor + .095 + .032 * (1 - tuck) + up, -lerp(.80 + s * rudder * .045 * drive, .46, tuck));
+    pose.ankle[i].set(s * lerp(.205, .14, tuck), floor + .095 + .032 * (1 - tuck) + up, -lerp(lerp(.80 + s * rudder * .045 * drive, .46, tuck), .33 + s * .035, under));
     pose.foot[i].setFromAxisAngle(Y, -s * .07).multiply(_q.setFromAxisAngle(X, .30 * (1 - tuck) - 2.2 * up));
     pose.knee[i].set(s * .11, .22, -1);
     pose.toe[i] = 0;
@@ -133,11 +134,13 @@ export function seated(pose, seat, floor, time, chest) {
 }
 
 /** Under the harness: arched on the air, then hanging from the canopy. */
-export function harnessed(pose, { open, time, eye }, chest) {
+export function harnessed(pose, { open, time, eye, external }, chest) {
   const fall = 1 - open, sway = Math.sin(time * .9) * .05 * open;
   turned(pose.pelvisQ, 1.22 * fall + .05 * open, 0, sway); turned(pose.waistQ, -.14 * fall); turned(pose.chestQ, -.16 * fall + .03 * open);
   spine(pose, _c);
-  pose.pelvis.set(0, eye - .10, .11).sub(_c);
+  // Seen from outside it hangs nearer the toggles, or the arms would be stretched out to them.
+  const near = external ? open : 0;
+  pose.pelvis.set(0, eye - .10 - .05 * near, .11 - .13 * near).sub(_c);
   for (let i = 0; i < 2; i++) {
     const s = i ? 1 : -1, flutter = Math.sin(time * 5.3 + i * 2.2) * .022 * fall;
     // thighs in line with the back and out, shins up in the stream
@@ -147,6 +150,14 @@ export function harnessed(pose, { open, time, eye }, chest) {
     pose.knee[i].set(s * .30, -.35 * fall, -1).applyQuaternion(pose.pelvisQ);
     pose.foot[i].copy(pose.pelvisQ).multiply(_q.setFromAxisAngle(Y, -s * .18)).multiply(_q.setFromAxisAngle(X, 1.05 * fall * .9 - .42 * open - 1.35 * fall));
     pose.toe[i] = 0;
+    // The arms lie out on the air as well, elbows square, until there is a toggle to take.
+    const buffet = Math.sin(time * 6.1 + i * 1.7) * .05;
+    _u.set(s * .95, .10 + buffet, .20).normalize();
+    _f.set(s * .10, .96, -.12 + buffet).normalize();
+    pose.wrist[i].copy(_u).multiplyScalar(REST.upper).addScaledVector(_f, REST.fore);
+    pose.elbow[i].subVectors(_u, _f);
+    handTurn(pose.palm[i], _f, Z);
+    pose.curl[i] = .16;
   }
   chestTurn(pose, chest);
 }

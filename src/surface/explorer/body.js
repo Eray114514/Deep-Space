@@ -3,11 +3,12 @@ import { Rig, Pose, REST } from './rig.js';
 import { Gait, TAU, wrap, ease, under } from './gait.js';
 import { airborne, chestTurn, hangArm, handTurn, harnessed, seated, sliding, spine, turned } from './posture.js';
 import { swimming } from './swim.js';
-import { Hands } from './hands.js';
+import { Hands, reaching } from './hands.js';
 import { explorerModel } from './model.js';
 import { explorerSuitMaterial, paintForWebGL } from './suit-finish.js';
 import { webgpuPort } from '../../webgpu/registry.js';
 import { PACE } from '../../locomotion.js';
+import { BODY_SHADE_LAYER } from '../../render-layers.js';
 
 // The player's own body: seen looking down, from photo mode, and as a shadow.
 
@@ -90,12 +91,13 @@ export class FirstPersonBody {
     this.drop = this.dropVel = 0;
     this.airTime = 0;
     this.airSide = 1;
+    this.swimLie = this.treadPhase = 0;
     this.air = { vy: 0, speed: 0, air: 0, side: 1 };
     this.fallSpeed = 0;
     this.back = EYE;
     this.lean = this.bank = 0;
     this.down = 0;
-    this.raise = 0;
+    this.raise = this.rise = this.sway = 0;
     this._hasAnchor = false;
     this.gait.reset();
   }
@@ -105,6 +107,7 @@ export class FirstPersonBody {
     if (this._layer === next) return;
     this._layer = next;
     this.root.traverse((o) => { o.layers.set(next); });
+    for (const model of this.hands.models.values()) model.mask = this.root.layers.mask;
   }
 
   setLighting({ indoor = false, deckFill = 0, cabinLight = 1, daylight = 0, inCockpit = false, envMap = null, envMapRotation = null, envMapIntensity = 1 } = {}) {
@@ -200,12 +203,17 @@ export class FirstPersonBody {
     }
     this.root.visible = true;
     this.external = external;
+    this.framed = framed;
     this.wSwim = swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0;
     this.motion = { held, seat, pitch, lookYaw, dive, reach, release, swim: this.wSwim > 1e-3 ? swim : null };
     // the seat's back has the place of the pack
-    this.upper.visible = external;
+    // Seen from within, the head and the arms a tool is drawn with are shadow only.
+    const armed = !external && (held || foregroundArms);
+    this.upper.visible = external || !framed;
+    this.upper.layers.set(external ? this._layer : BODY_SHADE_LAYER);
     this.pack.visible = sit < .5;
-    this.arms.visible = external || (!held && !foregroundArms);
+    this.arms.visible = !armed || !framed;
+    this.arms.layers.set(armed ? BODY_SHADE_LAYER : this._layer);
     this.arms.castShadow = this.upper.castShadow = this.pack.castShadow = this.mesh.castShadow;
 
     const paused = !(dt > 1e-6 && Number.isFinite(dt)), step = paused ? 0 : Math.min(dt, .1);
@@ -254,9 +262,8 @@ export class FirstPersonBody {
     if (dive) {
       this.facing = yaw;
       const eye = -this._localPos.y;
-      harnessed(pose, { open: smoothstep(dive.deployT, 0, 1), time: this.time, eye }, _chest);
+      harnessed(pose, { open: smoothstep(dive.deployT, 0, 1), time: this.time, eye, external }, _chest);
       turned(pose.headQ, -clamp(pitch * .7, -.8, .6), clamp(-lookYaw, -1.1, 1.1));
-      for (let i = 0; i < 2; i++) hangArm(pose, i, { raise: .4, out: .6, bend: .6 }, _q.identity(), _chest);
       this._lay(yaw, _a.set(0, 0, 0));
       return;
     }
@@ -369,7 +376,10 @@ export class FirstPersonBody {
       let aside = 0;
       if (speed > .3) { const off = wrap(Math.atan2(-this.vel.x, -this.vel.z) - yaw); aside = clamp(Math.abs(off) > 1.9 ? 0 : off, -1, 1) * .8 * (swim.move || 0); }
       this.swimAside = (this.swimAside || 0) + (aside - (this.swimAside || 0)) * ease(4, step);
-      swimming(o, { ...swim, surface: Number.isFinite(swim.surface) ? swim.surface : eye - .20, eyeZ: -this.back, pitch, external, aside: this.swimAside }, _chest);
+      // It takes a kick to lie flat, and a moment to sit up again.
+      this.swimLie = this._live && this.wSwim > .05 ? this.swimLie + ((swim.move || 0) - this.swimLie) * ease(5.5, step) : swim.move || 0;
+      this.treadPhase = (this.treadPhase + step * .55) % 1;
+      swimming(o, { ...swim, move: this.swimLie, tread: this.treadPhase, surface: Number.isFinite(swim.surface) ? swim.surface : eye - .20, eyeZ: -this.back, pitch, external, aside: this.swimAside }, _chest);
       pose.mix(o, this.wSwim);
     }
     if (sit > 0) {
@@ -418,6 +428,8 @@ export class FirstPersonBody {
     const amount = walk * clamp(speed / 2.1, .3, 1) + run * clamp(speed / 5.6, .55, 1);
     const way = 1 - 2 * g.back, low = k * (1 - g.kneel), kneel = k * g.kneel;
 
+    const press = reaching(this.motion.reach, this._localPos, yaw), thrown = this.motion.release || 0;
+
     // Lean: into the pace, the slope, and against being pushed
     const fwd = this.vel.x * -Math.sin(yaw) + this.vel.z * -Math.cos(yaw);
     const push = this.acc.x * -Math.sin(yaw) + this.acc.z * -Math.cos(yaw), aside = this.acc.x * Math.cos(yaw) - this.acc.z * Math.sin(yaw);
@@ -430,6 +442,7 @@ export class FirstPersonBody {
     const climb = Math.max(0, g.slope), descend = Math.max(0, -g.slope);
     let lean = .015 + way * (.045 * walk + .155 * run * clamp(speed / 5.6, .6, 1)) + clamp(push * .016, -.21, .17)
       + climb * .42 * m - descend * .22 * m + .74 * low + .24 * kneel + this.drop * 1.5;
+    lean += .06 * press.w + .10 * thrown;
     if (external) lean += Math.max(0, -pitch - .5) * .30 * (1 - k);
     this.lean += (lean - this.lean) * ease(9, dt);
     this.bank += (clamp(aside * .020 + g.turn * speed * .012, -.20, .20) - this.bank) * ease(7, dt);
@@ -441,7 +454,8 @@ export class FirstPersonBody {
     const L = this.lean, share = lerp(.40, .52, k);
     turned(pose.pelvisQ, L * share + .02 * run, g.hipYaw + hipTwist, hipDrop + this.bank * .5 + .070 * shift * rest);
     // The ribs answer the hips and keep to the way the eyes go
-    const ribs = (.075 * walk + .145 * run) * twist * way * amount;
+    // (and a shoulder goes after the hand that reaches or throws)
+    const ribs = (.075 * walk + .145 * run) * twist * way * amount + g.hipYaw * .32 + (press.i ? .24 : -.24) * press.w - .34 * thrown;
     const wy = lerp(g.hipYaw + hipTwist, ribs, .5), wz = this.bank * .8 + hipDrop * .25 - .018 * shift * rest;
     _r.copy(pose.pelvisQ).invert();
     turned(_chest, L * lerp(.74, .86, k), wy, wz);
@@ -451,13 +465,14 @@ export class FirstPersonBody {
     pose.chestQ.copy(_r).multiply(_chest);
 
     // Hips: as high as walking leaves them, never higher than the legs reach
+    this.rise = -Math.cos(2 * p - lerp(.60, TAU * duty, g.run)); this.sway = sway;   // how the head goes, for the view
     const v = clamp(speed / 2.1, 0, 1.15);
     const walkHip = .951 - .014 * v - .024 * v * v * (1 + Math.cos(2 * (p - .30)));
     const runHip = .896 - .030 * Math.cos(2 * p - TAU * duty);
     let hip = lerp(lerp(.941, walkHip, walk / Math.max(m, 1e-4)), runHip, g.run) * m + .951 * (1 - m);
     hip = lerp(hip, .545 - .018 * Math.cos(2 * p) * m, low);
     hip = lerp(hip, .515, kneel);
-    hip -= this.drop + descend * .06 * m + climb * .03 * m + clamp(-this.lean * .35, 0, .06);
+    hip -= this.drop + descend * .06 * m + climb * .13 * m + clamp(-this.lean * .35, 0, .06);
     const dip = Math.max(0, lerp(PACE.eye, CROUCH_EYE, k) - eye - .015) * (1 - this.wSlide);
     hip -= dip * .8;
     pose.pelvis.set(-lerp(.024, .010, g.run) * sway * amount + .050 * shift * rest, hip + .05 + .0025 * breath * rest, (.10 * Math.sin(L) + .045 * k));
@@ -505,15 +520,15 @@ export class FirstPersonBody {
       const side = i ? 1 : -1, drive = side * Math.cos(p - .16) * way, ahead = Math.max(0, drive);
       const idle = Math.sin(t * .9 + i * 2.1) * .014;
       const joints = {
-        raise: (-.05 + idle) * (1 - m) + walk * (-.03 + .36 * drive * amount) + run * (-.16 + .74 * drive),
+        raise: (-.05 + idle) * (1 - m) + walk * (-.05 + .42 * drive * amount) + run * (-.16 + .74 * drive),
         out: .125 * (1 - m) + .012 * breath * rest + .18 * walk + .23 * run - .03 * side * shift * rest,
-        bend: .30 * (1 - m) + walk * (.24 + .24 * ahead * amount) + run * (1.60 + .22 * drive),
+        bend: .30 * (1 - m) + walk * (.20 + .28 * ahead * amount) + run * (1.60 + .22 * drive),
         inward: .10 * (1 - m) + walk * .16 + run * (.30 + .22 * ahead),
-        roll: lerp(.12, .20, run), curl: lerp(lerp(.46, .44, walk), .82, run),
+        roll: lerp(.12, .20, run), curl: lerp(lerp(.46, .46, walk), .95, run),
       };
       // Low, the hands come up before the body; on the knee one rests on it
       const crouched = { raise: .20 + .22 * drive * m, out: .24, bend: .98 + .1 * drive * m, inward: .34, roll: .55, curl: .5 };
-      const knee = i ? { raise: .34, out: .24, bend: .60, inward: .30, roll: .6, curl: .35 } : { raise: .74, out: .16, bend: .62, inward: .06, roll: 1.2, curl: .20 };
+      const knee = i ? { raise: .34, out: .24, bend: .60, inward: .30, roll: .6, curl: .35 } : { raise: .12, out: .17, bend: 1.16, inward: .02, roll: 1.25, curl: .22 };
       const wade = { raise: .20 + .16 * drive * m, out: 1.08, bend: .72, inward: -.62, roll: 1.35, curl: .22 };
       for (const key in joints) joints[key] = lerp(lerp(lerp(joints[key], crouched[key], low), knee[key], kneel), wade[key], this.raise);
       joints.out += this.drop * 1.3; joints.bend += this.drop * 1.5; joints.raise += this.drop * .5;

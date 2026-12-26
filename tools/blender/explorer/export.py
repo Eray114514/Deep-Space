@@ -235,6 +235,17 @@ def main():
     print('parts', len(chunks), 'triangles', sum(len(c['f']) for c in chunks), f'{time.time() - t0:.0f}s', flush=True)
     for c in [c for c in chunks if c['key'] == 'suit']:
         sleeves(c, chunks)
+    for c in chunks:
+        # A corner whose faces look every way has no normal left: the shader would divide by it.
+        lost = np.linalg.norm(c['n'], axis=1) < .9
+        if lost.any():
+            g = np.cross(c['v'][c['f'][:, 1]] - c['v'][c['f'][:, 0]], c['v'][c['f'][:, 2]] - c['v'][c['f'][:, 0]])
+            g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-14)
+            n = c['n'] = c['n'].copy()
+            n[lost] = [0, 1, 0]
+            for k in range(3):
+                on = lost[c['f'][:, k]] & (np.abs(g).sum(1) > .5)
+                n[c['f'][on, k]] = g[on]
     base, vs, fs = 0, [], []
     for c in chunks:
         vs.append(c['v'])

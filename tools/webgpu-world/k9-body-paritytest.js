@@ -5,14 +5,13 @@
 //   - gh-k9-main-4 + shadow: deformed K9 casting sun shadow onto ground catcher
 //   - gh-k9-fx-3 (`k9:fx`): visor glass + glow cards (isolated and composited over k9:main)
 //   - gh-operator-5 (`Wk`): posed ColonistRig + deformed shadow onto ground catcher
-//   - gh-operator-5 (`FP_BODY`): FirstPersonBody lower-body shader branch
 //   - gh-operator-5 (`WN`): transparent fade clone over ground backdrop
 //   node tools/webgpu-world/k9-body-paritytest.js [case-substring]
 import { runWorldParity, report } from './world-parity.js';
 import { makeSynthEnv } from './synthetic-pmrem.js';
 
 // Land on planet 0 meadow, ensure camp assets exist, and preload deterministic
-// ColonistRig / FirstPersonBody constructors plus portStandardMaterial for the
+// the ColonistRig constructor plus portStandardMaterial for the
 // shadow-catching ground plane on WebGPU.
 const k9View = `(() => {
   NMS.land(0, 0, 'meadow');
@@ -239,39 +238,6 @@ function selectOperator({ mode = 'colonist', withGround = false }) {
   host.rotation.set(0, 0, 0);
   host.visible = true;
 
-  if (${JSON.stringify(mode)} === 'fpbody') {
-    // Fresh FirstPersonBody shares the cached live FP_BODY material (Gk[0]) while
-    // guaranteeing 100% deterministic bone matrices independent of boot timing.
-    const fp = new mod.FirstPersonBody({ role: 'explorer', groundHeight: () => 0 });
-    host.add(fp.root);
-    fp.reset();
-    for (let i = 0; i < 16; i++) {
-      fp.update(0.025, {
-        state: 'walk',
-        pos: [0, 0, 0],
-        renderPos: [0, 0, 0],
-        yaw: 0.25,
-        pitch: 0.12,
-        up: [0, 1, 0],
-        forward: [0, 0, -1],
-        velocity: [0, 0, -2.4],
-        grounded: true,
-        groundHeight: () => 0,
-      });
-    }
-    fp.mesh.visible = true;
-    fp.mesh.castShadow = false;
-    fp.mesh.receiveShadow = true;
-    fp.mesh.frustumCulled = false;
-    host.updateMatrixWorld(true);
-    fp.skeleton.update();
-
-    camera.position.set(1.05, 0.95, 1.35);
-    camera.lookAt(0, 0.62, 0);
-    camera.updateMatrixWorld(true);
-    return [fp.mesh];
-  }
-
   // Fresh ColonistRig shares the cached live gh-operator-5 material (Vk[1])
   // with 100% deterministic walking/idle pose independent of boot timing.
   const col = new mod.ColonistRig({
@@ -361,12 +327,6 @@ const CASES = [
     view: k9View,
     settle: 3500,
     select: selectOperator({ mode: 'colonist', withGround: true }),
-  },
-  {
-    name: 'g17-operator-fpbody',
-    view: k9View,
-    settle: 3500,
-    select: selectOperator({ mode: 'fpbody', withGround: false }),
   },
   {
     name: 'g17-operator-fade',

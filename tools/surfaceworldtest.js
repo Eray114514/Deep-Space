@@ -1,13 +1,16 @@
 // Pure-Node verification suite for surface outpost & world systems:
 //   1. src/surface/furniture.js     — 44 procedural furniture/habitation props & materials
 //   2. src/surface/destructibles.js — shattering Voronoi glass panes & Verlet physics props
-//   3. src/surface/k9-and-body.js   — SurveyK9, ColonistRig, FirstPersonBody
+//   3. src/surface/k9-and-body.js   — SurveyK9, ColonistRig
+//   4. src/surface/explorer/        — the player's own body and suit
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { createHabitatMaterials, createHabitatFurniture } from '../src/surface/furniture.js';
 import { OutpostDestructibles } from '../src/surface/destructibles.js';
-import { SurveyK9, ColonistRig, FirstPersonBody } from '../src/surface/k9-and-body.js';
+import { SurveyK9, ColonistRig } from '../src/surface/k9-and-body.js';
+import { FirstPersonBody } from '../src/surface/explorer/body.js';
 
 let failures = 0;
 const test = (name, work) => {
@@ -239,7 +242,7 @@ test('OutpostDestructibles raycasts, cracks & shatters glass into tumbling shard
 });
 
 // -----------------------------------------------------------------------------
-// 3. SurveyK9, ColonistRig & FirstPersonBody
+// 3. SurveyK9, ColonistRig & the player's body
 // -----------------------------------------------------------------------------
 
 test('SurveyK9 instantiates halcyon & rogue variants, raycasts head weakpoint, barks, walks/trots/gallops over 60 steps without NaN', () => {
@@ -349,88 +352,89 @@ test('ColonistRig instantiates explorer, engineer & security palettes and animat
   }
 });
 
-test('Explorer shares one skeleton across perspectives, locomotion, cockpit and harness poses', () => {
-  const fp = new FirstPersonBody({
-    groundHeight: slopedGround,
-  });
+// The suit comes as a file: hand it over as the page would get it.
+const suitBytes = readFileSync(new URL('../assets/explorer/explorer.glb', import.meta.url));
+globalThis.fetch = async () => new Response(suitBytes);
+const explorer = new FirstPersonBody({ groundHeight: slopedGround });
+await explorer.ready;
 
-  assert.ok(fp.mesh.isSkinnedMesh && fp.skeleton instanceof THREE.Skeleton);
-  // Compare the first-person cut with the same suit, independently of NPC detail.
-  const sections = [fp.mesh, fp.arms, fp.upper];
-  const fullTris = sections.reduce((sum, mesh) => sum + mesh.geometry.index.count / 3, 0);
-  assert.ok(fp.triangles > 10000 && fp.triangles < fullTris - 8000);
-  const { position, normal, skinWeight, skinIndex, aux2 } = fp.mesh.geometry.attributes;
-  const centreSeam = new Map();
-  assertFiniteArray(position.array, 'suit vertices');
-  assertFiniteArray(normal.array, 'suit normals');
-  for (let i = 0; i < skinWeight.count; i++) {
-    let sum = 0;
-    for (let j = 0; j < skinWeight.itemSize; j++) {
-      const w = skinWeight.getComponent(i, j);
-      assert.ok(w >= 0 && w <= 1 && skinIndex.getComponent(i, j) < fp.skeleton.bones.length);
-      sum += w;
-    }
-    assert.ok(Math.abs(sum - 1) < 1e-5, 'suit vertex must follow the skeleton');
-    // Both halves of the trouser rise must coincide and follow the same
-    // bone, including when a single knee is raised.
-    const y = position.getY(i);
-    if (aux2.getY(i) < 0 && Math.abs(position.getX(i)) < 1e-6 && y > .85 && y < 1.05) {
-      const key = [Math.round(y * 1e5), Math.round(position.getZ(i) * 1e5), skinIndex.getX(i)].join('/');
-      assert.equal(skinWeight.getX(i), 1);
-      centreSeam.set(key, (centreSeam.get(key) || 0) + 1);
-    }
-  }
-  assert.ok(centreSeam.size > 2 && [...centreSeam.values()].every(count => count % 2 === 0),
-    'centre seam closes from front to back');
+test('Explorer suit: one skeleton, sound weights, and within its budget', () => {
+  const sections = [explorer.mesh, explorer.arms, explorer.upper, explorer.pack];
+  assert.ok(explorer.loaded && suitBytes.length < 4e6, `suit is ${(suitBytes.length / 1e6).toFixed(2)} MB`);
+  assert.ok(explorer.triangles > 1e5 && explorer.triangles < 3e5, `${explorer.triangles} triangles`);
   for (const mesh of sections) {
-    assert.equal(mesh.skeleton, fp.skeleton);
-    assert.equal(mesh.geometry.attributes.position, fp.mesh.geometry.attributes.position);
-    assert.ok(mesh.geometry.index.count > 0);
+    assert.ok(mesh.isSkinnedMesh && mesh.skeleton === explorer.skeleton && mesh.geometry.index.count > 0);
+    const { position, normal, skinWeight, skinIndex } = mesh.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = skinWeight.getComponent(i, k);
+        assert.ok(w >= 0 && skinIndex.getComponent(i, k) < explorer.skeleton.bones.length);
+        sum += w;
+      }
+      const at = Math.hypot(position.getX(i), position.getY(i) - .95, position.getZ(i));
+      if (!(Math.abs(sum - 1) < .02 && at < 1.4 && Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < .5)) {
+        assert.fail(`${mesh.name} vertex ${i}: weights ${sum}, ${at.toFixed(2)} m from the middle`);
+      }
+    }
   }
-  for (const glove of fp.hands.gloves) {
+  for (const glove of explorer.hands.gloves) {
     const g = glove.geometry;
     assert.equal(g.morphAttributes.position[0].count, g.attributes.position.count);
-    assertFiniteArray(g.morphAttributes.position[0].array, 'curled glove');
-    assertFiniteArray(g.morphAttributes.normal[0].array, 'curled glove normals');
+    assertFiniteArray(g.morphAttributes.position[0].array, 'closed glove');
+    assertFiniteArray(g.morphAttributes.normal[0].array, 'closed glove normals');
   }
+});
 
-  // Tilted spherical-planet local surface normal
+test('Explorer keeps its feet, whatever it does and wherever up is', () => {
+  const fp = new FirstPersonBody({ groundHeight: () => 0 });
+  const up = new THREE.Vector3(0.31, 0.91, -0.27).normalize(), level = new THREE.Vector3(0, 1, 0);
+  const pos = new THREE.Vector3(10, 4, -5), step = new THREE.Vector3();
+  const { at } = fp.rig, dt = 1 / 60, was = [0, 1].map(() => new THREE.Vector3());
+  let vy = 0, height = 0, slip = 0, counted = 0;
+  for (let n = 0; n < 600; n++) {
+    const t = n * dt;
+    const run = t > 3 && t < 6, jump = Math.abs(t - 6.5) < dt / 2, crouch = t > 8;
+    const speed = t < .5 ? 0 : run ? 5.6 : crouch ? 1.2 : 2.1;
+    if (jump) vy = 4.2;
+    if (vy || height > 0) { vy -= 9.8 * dt; height = Math.max(0, height + vy * dt); if (!height) vy = 0; }
+    const velocity = step.set(0, 0, -speed).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(level, up)).clone();
+    pos.addScaledVector(velocity, dt);
+    fp.update(dt, {
+      state: 'walk', pos, up, velocity, yaw: 0, onGround: height === 0, vy, sprint: run, crouch,
+      groundHeight: () => -height,
+    });
+    assertFiniteObject3D(fp.root, `stride at ${t.toFixed(2)} s`);
+    for (let i = 0; i < 2; i++) {
+      const hip = at.hip[i], knee = at.knee[i], ankle = at.ankle[i];
+      assert.ok(ankle.y > -height + .03, `foot ${i} is ${ankle.y.toFixed(3)} m up at ${t.toFixed(2)} s`);
+      // ahead of the line from hip to ankle, or the knee is bent backwards
+      const k = (knee.y - ankle.y) / (hip.y - ankle.y);
+      assert.ok(knee.z < THREE.MathUtils.lerp(ankle.z, hip.z, k) + .015, `knee ${i} turns back at ${t.toFixed(2)} s`);
+      const boot = fp.gait.boots[i];
+      // flat on the ground, between the heel coming down and leaving it
+      const flat = run ? boot.stood > .04 && boot.stood < .09 : boot.stood > .16 && boot.stood < .26;
+      if (height === 0 && !boot.swing && flat) { slip += Math.hypot(ankle.x - was[i].x, ankle.z - was[i].z - speed * dt); counted++; }
+      was[i].copy(ankle);
+    }
+  }
+  assert.ok(counted > 80 && slip / counted < .002, `${counted} frames: planted feet slide ${(slip / counted * 1000).toFixed(1)} mm a frame`);
+  assert.ok(new THREE.Vector3(0, 1, 0).applyQuaternion(fp.root.quaternion).distanceTo(up) < 1e-4, 'the body stands along the local up');
+  fp.dispose();
+});
+
+test('Explorer across perspectives, cockpit and harness poses', () => {
+  const fp = explorer;
   const planetUp = new THREE.Vector3(0.31, 0.91, -0.27).normalize();
   const pos = new THREE.Vector3(10, 4, -5);
-
-  for (let step = 0; step < 60; step++) {
-    const sprint = step >= 15 && step < 30;
-    const airborne = step >= 30 && step < 40;
-    const crouch = step >= 40 && step < 50;
-    const slide = step >= 50;
-    const speed = slide ? 6.5 : sprint ? 5.8 : crouch ? 1.8 : 3.2;
-    pos.z -= speed * (1 / 60);
-
-    fp.update(1 / 60, {
-      state: 'walk',
-      pos,
-      yaw: 0.35,
-      pitch: -0.55,
-      up: planetUp,
-      onGround: !airborne,
-      vy: airborne ? 2.4 - (step - 30) * 0.5 : 0,
-      sprint,
-      crouch,
-      slide,
-      groundHeight: slopedGround,
-    });
-  }
-
-  assert.equal(fp.root.visible, true, 'FirstPersonBody visible while walking on foot');
-  assert.equal(fp.upper.visible, false, 'the camera never sees the inside of its own helmet');
-  assert.equal(fp.arms.visible, true);
-  const rootUp = new THREE.Vector3(0, 1, 0).applyQuaternion(fp.root.quaternion);
-  assert.ok(rootUp.distanceTo(planetUp) < 1e-4, 'FirstPersonBody +Y aligns with planet local up normal');
-  assertFiniteObject3D(fp.root, 'FirstPersonBody');
+  const drawn = (mesh) => mesh.visible && mesh.layers.isEnabled(0);
+  fp.update(1 / 60, { state: 'walk', pos, up: planetUp, pitch: -.55 });
+  assert.ok(fp.upper.visible && !drawn(fp.upper), 'the camera never sees the inside of its own helmet, the ground has its shadow');
+  assert.ok(drawn(fp.arms) && fp.hands.gloves.every(drawn));
   fp.update(1 / 60, { state: 'walk', pos, up: planetUp, external: true, hasScope: true, ads: 1 });
-  assert.ok(sections.every(section => section.visible) && fp.root.visible);
+  assert.ok([fp.mesh, fp.arms, fp.upper, fp.pack].every(drawn) && fp.root.visible);
   fp.update(1 / 60, { state: 'walk', pos, up: planetUp, foregroundArms: true });
-  assert.ok(!fp.arms.visible && fp.hands.gloves.every(hand => !hand.visible));
+  assert.ok(!drawn(fp.arms) && !fp.hands.gloves.some(drawn));
 
   // Auto-hide gates: cockpit, skydiving, non-walk flight state, magnified scope ADS
   fp.update(1 / 60, { state: 'walk', pos, inCockpit: true });
@@ -498,21 +502,16 @@ test('Explorer shares one skeleton across perspectives, locomotion, cockpit and 
   assert.equal(fp.wSeat, 1, 'wSeat equals 1 when fully seated');
   assert.ok(fp.hands.gloves[1].morphTargetInfluences[0] > .85, 'right hand grasps the stick');
   assert.ok(fp.hands.gloves[0].morphTargetInfluences[0] < .15, 'left hand rests on the keypad');
-  for (const [i, joint] of [6, 9].entries()) {
-    const wrist = new THREE.Vector3().fromArray(fp.joints, joint * 3);
+  const { at } = fp.rig;
+  for (const [i, wrist] of at.wrist.entries()) {
     const hand = fp.hands.gloves[i];
     const seal = new THREE.Vector3(0, 0, .022).applyQuaternion(hand.quaternion).add(hand.position);
     assert.ok(seal.distanceTo(wrist) < .001, 'wrist stays attached to the sleeve');
     assert.ok(Math.abs(wrist.x) > .3 && wrist.y > .7 && wrist.y < .9);
   }
-  // In local joints array (relative to localPos = [0, 1.058, -7.10]):
-  // pelvis sits ~0.60m above floor, knees extend forward (-Z) ~0.40-0.55m, feet sit near floor
-  const pelvisRelY = fp.joints[3 * 3 + 1];
-  const lKneeRelZ = fp.joints[11 * 3 + 2];
-  const lFootRelY = fp.joints[12 * 3 + 1];
-  assert.ok(pelvisRelY > 0.50 && pelvisRelY < 0.72, `seated pelvis height above deck sensible: ${pelvisRelY}`);
-  assert.ok(lKneeRelZ < -0.35 && lKneeRelZ > -0.65, `seated knee extends forward over seat pan: ${lKneeRelZ}`);
-  assert.ok(lFootRelY > 0.05 && lFootRelY < 0.25, `seated foot sits above deck near pedals: ${lFootRelY}`);
+  assert.ok(at.pelvis.y > .5 && at.pelvis.y < .72, `seated pelvis height above deck: ${at.pelvis.y}`);
+  assert.ok(at.knee[0].z < -.35 && at.knee[0].z > -.65, `seated knee over the edge of the pan: ${at.knee[0].z}`);
+  assert.ok(at.ankle[0].y > .05 && at.ankle[0].y < .25, `seated foot by the pedals: ${at.ankle[0].y}`);
   assertFiniteObject3D(fp.root, 'FirstPersonBody.seated');
 
   // Mid sit/stand transition: swiveling & rising out of turned seat
@@ -536,7 +535,7 @@ test('Explorer shares one skeleton across perspectives, locomotion, cockpit and 
     },
   });
   assert.equal(fp.root.visible, true, 'FirstPersonBody visible during seat stand/sit transition');
-  assert.ok(fp.joints[11 * 3 + 2] > 0.0 || fp.joints[3 * 3 + 1] > 0.65, 'turned rise transition moves legs toward cabin');
+  assert.ok(at.knee[0].z > 0 || at.pelvis.y > .65, 'turned rise transition moves legs toward cabin');
   assertFiniteObject3D(fp.root, 'FirstPersonBody.seatTransition');
 
   for (const deployT of [0, .35, .57, .81, 1]) {
@@ -550,7 +549,7 @@ test('Explorer shares one skeleton across perspectives, locomotion, cockpit and 
       localPos: [0, -1.7, 0], frameOrigin: shipOrigin, frameQuat: shipQuat,
       dive: { deployT, hands },
     });
-    assert.ok(fp.joints[1] > 1.45 && fp.joints[1] < 1.85, 'head at harness eye level');
+    assert.ok(at.head.y > 1.45 && at.head.y < 1.85, 'head at harness eye level');
     assert.ok(fp.upper.visible && fp.root.visible);
     assertFiniteObject3D(fp.root, 'parachute deployment');
   }

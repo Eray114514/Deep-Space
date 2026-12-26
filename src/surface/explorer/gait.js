@@ -163,7 +163,7 @@ export class Gait {
       this.back += ((astern ? 1 : 0) - this.back) * ease(8, dt);
       this.heading = way;
       const meet = astern ? wrap(off + Math.PI) : off;
-      this.hipYaw += (clamp(meet * .50, -.66, .66) - this.hipYaw) * ease(9, dt);
+      this.hipYaw += (clamp(meet * .40, -.50, .50) - this.hipYaw) * ease(9, dt);
     } else {
       this.back += (0 - this.back) * ease(5, dt);
       // Standing, the hips are between what the feet and the eyes face.
@@ -171,9 +171,11 @@ export class Gait {
       this.hipYaw += (clamp(feet * .72, -.62, .62) - this.hipYaw) * ease(10, dt);
     }
 
+    this.rising = clamp(this.slope, 0, .4) * (1 - this.run * .5);
+    this.falling = clamp(-this.slope * 2, 0, .8);     // downhill the feet stay low
     const step = stride || strideAt(speed, crouch), rate = clamp(speed / (2 * step), .55, 1.75);
     this.rate = rate;
-    const duty = this.duty = lerp(lerp(.60, .555, clamp(speed / 2.1, 0, 1)), lerp(.36, .275, smoothstep(speed, 3, 5.6)), this.run) + .07 * crouch;
+    const duty = this.duty = lerp(lerp(.60, .555, clamp(speed / 2.1, 0, 1)), lerp(.36, .275, smoothstep(speed, 3, 5.6)), this.run) + .07 * crouch - .05 * this.falling * (1 - this.run);
     const swingTime = (1 - duty) / rate;
 
     if (go && !this.on) {
@@ -229,13 +231,14 @@ export class Gait {
           const wait = .20 * (1 - Math.min(1, Math.abs(this.turn) / 1.8));
           const settled = b.stood > wait + .05 && other.stood > wait && !other.swing;
           // The one that is worse placed goes; small faults are left alone
-          // and in a turn the inside one leads, or the toes would cross.
-          const lead = clamp(b.side * -this.turn * .12, -.2, .2);
+          // and in a turn the inside one leads, or the toes would cross. Then
+          // they take it in turns.
+          const lead = Math.min(b.stood, other.stood) < .45 ? clamp((b.stood - other.stood) * 2, -.2, .2) : clamp(b.side * -this.turn * .12, -.2, .2);
           const fault = far + round * .30 + lead;
           this.home(other, root, yaw + this.turn * .16, crouch, _q);
           const rest = Math.hypot(_q.x - other.at.x, _q.z - other.at.z) + Math.abs(wrap(other.toDir - other.dir)) * .30 - lead;
-          if (settled && fault >= rest && (far > .10 || round > .36) && speed < 1.2) {
-            this.lift(b, clamp(.27 + far * .30, .28, .44) - Math.min(.09, Math.abs(this.turn) * .04), .035 + far * .07);
+          if (settled && fault >= rest && (far > .10 || round > .38 - .07 * Math.min(2, Math.abs(this.turn))) && speed < 1.2) {
+            this.lift(b, clamp(.27 + far * .30, .28, .44) - Math.min(.13, Math.abs(this.turn) * .055), .035 + far * .07);
             this.home(b, root, yaw + this.turn * .10, crouch, b.to);
           }
         }
@@ -261,8 +264,8 @@ export class Gait {
   roll(b, q, dt) {
     const { run, back, speed } = this, k = clamp(speed / 1.4, .25, 1);
     const land = lerp(lerp(.31, .07, run), -.42, back) * k;
-    const leave = lerp(lerp(-1.02, -1.12, run), .10, back) * lerp(.45, 1, k);
-    const flat = lerp(lerp(.13, .10, run), .30, back), rise = lerp(lerp(.54, .36, run), .80, back);
+    const leave = lerp(lerp(-1.02, -1.12, run), .10, back) * lerp(.45, 1, k) * (1 - .45 * this.falling * (1 - run));
+    const flat = lerp(lerp(.13, .10, run), .30, back), rise = lerp(lerp(.54 - .35 * this.rising, .36, run), .80, back);
     const pitch = q > 1 ? 0 : q < flat ? land * (1 - smoothstep(q, 0, flat)) : q > rise ? leave * Math.pow((q - rise) / (1 - rise), 1.45) : 0;
     b.pitch += (pitch - b.pitch) * ease(45, dt);
     b.toPitch = 0;
@@ -272,7 +275,7 @@ export class Gait {
   aim(b, root, vel, yaw, left, stance, crouch) {
     const { speed, run, back, heading, hipYaw } = this;
     const reach = speed * stance;
-    const ahead = Math.min(reach * lerp(lerp(.43, .335, run), .52, Math.max(back, crouch * .4)), lerp(.385, .34, run));
+    const ahead = Math.min(reach * (1 + .9 * this.rising) * lerp(lerp(.43, .335, run), .52, Math.max(back, crouch * .4)), lerp(.385, .34, run) + .36 * this.rising) * lerp(.72, 1, this.moving);
     const wide = lerp(lerp(.080, .062, run), .115, crouch), hips = yaw + hipYaw + this.turn * left * .8;
     const cos = Math.cos(hips), sin = Math.sin(hips);
     _p.set(root.x + vel.x * left - Math.sin(heading) * ahead * (speed > .2 ? 1 : 0) + b.side * wide * cos, 0,
@@ -323,11 +326,13 @@ export class Gait {
       ? lerp(lerp(curve(SWING_PITCH.walk, u) * lerp(.5, 1, clamp(this.speed / 1.6, 0, 1)), curve(SWING_PITCH.run, u) * lerp(.6, 1, clamp(this.speed / 5, 0, 1)), run), curve(SWING_PITCH.back, u), this.back)
       : lerp(-.30 * Math.sin(Math.PI * Math.min(1, u * 1.5)) * (u < .667 ? 1 : 0), 0, 0) + b.toPitch * smoothstep(u, .5, 1);
     b.pitch = lerp(b.fromPitch, lerp(free, b.toPitch, smoothstep(u, .82, 1)), smoothstep(u, 0, .16));
-    const lift = this.on ? lerp(curve(SWING_LIFT.walk, u) * lerp(.7, 1, clamp(this.speed / 2, 0, 1)), curve(SWING_LIFT.run, u) * clamp(this.speed / 5.6, .4, 1.1), run) : b.lift * Math.sin(Math.PI * u) ** 1.2;
+    if (this.on) b.pitch *= 1 - .35 * this.falling * (1 - run);
+    const lift = this.on ? (1 - .85 * this.falling * (1 - run)) * lerp(curve(SWING_LIFT.walk, u) * lerp(.7, 1, clamp(this.speed / 2, 0, 1)), curve(SWING_LIFT.run, u) * clamp(this.speed / 5.6, .4, 1.1), run) : b.lift * Math.sin(Math.PI * u) ** 1.2;
     place(b, b.at, b.dir, b.pitch, b.tilt);        // for the turn of it
     b.toe *= 1 - smoothstep(u, .02, .30) + smoothstep(u, .78, 1);
     b.ankle.lerpVectors(_a, _b, s);
-    b.ankle.y = lerp(_a.y, _b.y, smoothstep(u, 0, .85)) + lift;
+    // (downhill it drops along the slope, and is not drawn up behind)
+    b.ankle.y = lerp(_a.y, _b.y, lerp(smoothstep(u, 0, .85), Math.min(1, u * 1.7), this.falling)) + lift;
     // Whatever is lowest clears the ground
     b.ankle.y += Math.max(0, under(b.ankle, b.quat, b.toe, (v) => ground(v.x, v.z)) + .012 * Math.sin(Math.PI * u));
   }

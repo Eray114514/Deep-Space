@@ -15,3 +15,7 @@ export const WEAPON_FOREGROUND_LAYER = 7;
 // Jump harness, gloves, sleeves and canopy lines. Drawn through their own
 // view camera so ultra-wide windows do not stretch limbs at the screen edge.
 export const SKYDIVE_RIG_LAYER = 8;
+
+// What of the walker's own body the eye is inside of: it is not drawn, and has
+// its shadow on the ground (scene.userData.shadowLayers).
+export const BODY_SHADE_LAYER = 9;

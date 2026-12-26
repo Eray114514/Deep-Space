@@ -1118,6 +1118,8 @@ export class WalkControls {
     // rolls the shoulders, and the head with them.
     const inputMag = Math.min(1, Math.hypot(fIn, rIn));
     const stroking = inputMag > 0.05;
+    // Out of treading water the first thing is a kick.
+    if (stroking && this.swimMove < 0.04) this.swimPhase = 0.52;
     this.swimMove += ((stroking ? 1 : 0) - this.swimMove) * (1 - Math.exp(-dt * 5));
     this.swimSprint += ((run && stroking && fIn > 0 ? 1 : 0) - this.swimSprint) * (1 - Math.exp(-dt * 3.5));
     if (swimK > 0.01) {

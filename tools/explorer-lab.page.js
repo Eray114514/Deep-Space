@@ -7,10 +7,9 @@ import { WgslWorldRenderer } from '/src/webgpu/world/wgsl-mesh.js';
 import { portStandardMaterial } from '/src/webgpu/world/standard-wgsl.js';
 import { WalkControls, keys } from '/src/controls.js';
 import { PACE } from '/src/locomotion.js';
+import { createSkydiveRig } from '/src/skydive-rig.js';
 
-const found = async (...paths) => { for (const p of paths) { const r = await fetch(p, { method: 'HEAD' }).catch(() => null); if (r?.ok) return p; } return null; };
-const fresh = await found('/src/surface/explorer/body.js');
-const { FirstPersonBody } = await import(fresh || '/src/surface/k9-and-body.js');
+const { FirstPersonBody } = await import('/src/surface/explorer/body.js');
 
 const renderer = new WebGPURenderer({ antialias: false, reversedDepthBuffer: true, alpha: false });
 console.log('init'); await renderer.init(); console.log('renderer');
@@ -113,6 +112,8 @@ const GROUNDS = {
   up: (x, z) => Math.max(0, -z - 1) * Math.tan(18 * Math.PI / 180),
   down: (x, z) => -Math.max(0, -z - 1) * Math.tan(18 * Math.PI / 180),
   rough: (x, z) => .08 * Math.sin(x * 2.1 + 1) * Math.cos(z * 1.7) + .05 * Math.sin(z * 4.3 + x),
+  // the ship's: a lip to step on to, a slope, and the deck
+  ramp: (x, z) => (z > -1.2 ? 0 : .05 + Math.min(5.2, -z - 1.2) * Math.tan(16 * Math.PI / 180)),
   deep: () => -4,
   // a beach that comes up out of the sea ahead
   shore: (x, z) => Math.max(-4, Math.min(1.2, (-z - 9) * .28)),
@@ -144,7 +145,39 @@ const walker = new WalkControls(document.createElement('div'));
 const body = new FirstPersonBody({ scene });
 await body.ready; console.log('body');
 const up = new THREE.Vector3(), east = new THREE.Vector3(), north = new THREE.Vector3(), forward = new THREE.Vector3(), foot = new THREE.Vector3();
-let extra = {};
+// (as main.js does: the head the eye is in has a shadow only)
+scene.userData.shadowLayers = new THREE.Layers(); scene.userData.shadowLayers.set(9);
+let extra = {}, scene0 = null, jump = null;
+const still = new THREE.Quaternion(), nowhere = new THREE.Vector3(), chair = new THREE.Group();
+for (const [w, h, d, y, z] of [[.46, .10, .46, .47, -.12], [.46, .72, .10, .86, .17], [.18, .42, .18, .21, -.08]]) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: 0x39424a, roughness: .8 }));
+  portStandardMaterial(m.material, true); m.position.set(0, y, z); m.castShadow = m.receiveShadow = true; chair.add(m);
+}
+chair.visible = false; scene.add(chair);
+const inBetween = (x, a, b) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * t * (t * (t * 6 - 15) + 10); };
+// What the game hands the body when something other than walking has it.
+const SCENES = {
+  // out of the pilot's chair, as ship-view.js moves the eye: back, round, up, and clear
+  seat(t) {
+    const p = Math.min(1, Math.max(0, (t - 1) / 4.6)), slide = inBetween(p, 0, .24), turn = inBetween(p, .24, .56), rise = inBetween(p, .56, .80), clear = inBetween(p, .80, 1);
+    const a = Math.PI * turn, z = slide * .48, eye = [0, 1.22, .02], lean = Math.sin(Math.PI * rise);
+    const at = [eye[2] * Math.sin(a), eye[1] + (1.7 - eye[1]) * inBetween(rise, .18, 1) - .045 * lean, z + eye[2] * Math.cos(a) + .30 * inBetween(rise, 0, .7)];
+    at[2] += (1.35 - at[2]) * clear; at[0] *= 1 - clear;
+    chair.visible = true; chair.position.set(0, 0, z); chair.rotation.y = a;
+    return { state: 'shipwalk', frameQuat: still, frameOrigin: nowhere, localPos: rise <= .001 ? [0, 0, z] : [at[0], 0, at[2]], eyeHeight: Math.max(1.15, at[1]), yaw: a, pitch: -.24 * lean, forward: null, velocity: null, groundHeight: null, onGround: true,
+      seatPose: { pivot: [0, -.018, z], floorY: 0, yaw: a, slide, turn, rudder: 0, blend: 1 - rise } };
+  },
+  // off the ramp, through the air, and under the canopy: skydive.js in short, eye at the middle of it
+  dive(t) {
+    if (!jump) { jump = createSkydiveRig(); jump.root.position.set(0, 3, 0); jump.root.userData.external = true; scene.add(jump.root); }
+    const deploy = Math.min(1, Math.max(0, (t - 3) / 1.8)), turn = t > 6 ? Math.min(1, (t - 6) / .8) * (t < 8 ? 1 : 0) : 0;
+    jump.update({ planet: { frameOrientation: still }, quat: still, posLocal: new THREE.Vector3(0, 1, 0), deployT: deploy, phase: t > 3 ? 'canopy' : 'freefall', time: t, airspeed: t > 4.5 ? 14 : 55, dive: 0, agl: 900, brakeLeft: .1 + .75 * turn, brakeRight: .1, collapse: 0 }, still, 1.6);
+    jump.root.visible = true;
+    return { state: 'skydive', foregroundArms: true, pitch: 0, lookYaw: 0, frameQuat: jump.root.quaternion, frameOrigin: jump.root.position, localPos: [0, -PACE.eye, 0], forward: null, velocity: null, groundHeight: null, dive: { deployT: deploy, hands: jump.hands } };
+  },
+  switch: (t) => ({ reach: { x: body._localPos.x + .16, z: body._localPos.z - .52, age: t - 1 } }),
+  throw: (t) => ({ release: t < 1 ? 0 : Math.max(0, 1 - Math.abs(t - 1.25) / .25) }),
+};
 let clock = 0;
 function step(dt) {
   walker.update(dt);
@@ -159,11 +192,12 @@ function step(dt) {
     groundHeight: (x, z) => { const c = body._localPos, q = new THREE.Vector3(x - c.x, 0, z - c.z).applyQuaternion(body.root.quaternion); return c.y + height(foot.x + q.x, foot.z + q.z) - foot.y; },
     renderPos: foot, up, forward, pitch: walker.pitch, eyeHeight: walker.eyeHeight, velocity: walker.hSpeed, vy: walker.vR,
     onGround: walker.grounded, crouch: walker.crouching, slide: walker.sliding, slideDir: walker.sliding ? walker.slideDir : null,
-    sprint: walker.running, water: sea === null ? 0 : Math.max(0, sea - foot.y), ...extra,
+    sprint: walker.running, water: sea === null ? 0 : Math.max(0, sea - foot.y), ...extra, ...scene0?.(clock),
   });
 }
 // The script is a list of [seconds, 'KeyW ShiftLeft', { yaw rate, pitch }].
-function begin({ ground: place = 'flat', water: level = null, at = [0, 0], heading = 0, pitch = 0, more = {} } = {}) {
+function begin({ ground: place = 'flat', water: level = null, at = [0, 0], heading = 0, pitch = 0, more = {}, scene: play = null } = {}) {
+  scene0 = SCENES[play] || null; chair.visible = false; if (jump) jump.root.visible = false;
   sea = level; extra = more; layGround(place);
   water.visible = level !== null; water.position.y = level ?? 0;
   for (const k in keys) keys[k] = false;
