@@ -739,7 +739,7 @@ ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight fol
     let live = smoothstep(0.90, 1.32, diffuseColor.g / max(diffuseColor.r, 1e-4));
     let sssTint = diffuseColor.rgb * ${BLADE_THROUGH};
     let through = sssTint * ((0.17 + 1.38 * backScatter) * tipW);
-    reflectedLight.directDiffuse += ${band ? 'select(through, diffuseColor.rgb * silkThrough(dot(fView, -U.uFoliageSunDir)) * in.vBandHead.y, bandSilk)' : patchWind ? 'select(through, diffuseColor.rgb * silkThrough(dot(fView, -U.uFoliageSunDir)) * (in.vColor.a - 1.0), in.vColor.a > 1.01)' : 'through'} * U.uFoliageSunRadiance
+    reflectedLight.directDiffuse += ${band ? 'select(through, diffuseColor.rgb * silkThrough(dot(fView, -U.uFoliageSunDir)) * (in.vBandHead.y * mix(0.80, 1.45, seen.pale)), bandSilk)' : patchWind ? 'select(through, diffuseColor.rgb * silkThrough(dot(fView, -U.uFoliageSunDir)) * (in.vColor.a - 1.0), in.vColor.a > 1.01)' : 'through'} * U.uFoliageSunRadiance
       * mix(0.56, 1.0, sunVis) * sunShadow;`}
 ${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
     // reflection on the side turned away from the sun.

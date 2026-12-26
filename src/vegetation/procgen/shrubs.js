@@ -148,7 +148,7 @@ export const SHRUBS = {
     crown: {
       ...STILL, form: 'reeds', reeds: {
         count: [78, 84], apart: 1.05, tall: [0.62, 0.92], lean: 5, splay: 9, nod: 15, girth: 0.0105, leaves: [5, 7], bare: 0.2, swing: 58, stand: [24, 52], arch: [34, 92], flower: 0.62, head: [0.26, 0.38], straw: 0.12,
-        cane: [1.35, 1.15, 0.92], dryCane: [2.5, 1.62, 1.15], silk: [[0.205, 0.150, 0.128], [0.470, 0.415, 0.345]],
+        cane: [1.35, 1.15, 0.92], dryCane: [2.5, 1.62, 1.15], silk: [[0.190, 0.157, 0.122], [0.455, 0.420, 0.345]],
       },
     },
     leaves: { card: 'spruce', wants: 'reed', size: 0.6, width: 0.08, fold: 0, normals: 0.25, roll: 0.5, deep: 0.45, variants: [0.24, 0.42, 0.28, 0.06] },

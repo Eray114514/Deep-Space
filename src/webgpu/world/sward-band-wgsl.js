@@ -46,25 +46,27 @@ struct BandSeen {
 // A head of silver grass over the leaves: a spindle of silk on a stem, each as high and as far
 // over as it likes, and as many in one as a pixel is wide. share: of the stems that have one.
 // Along the ground they top the strip; from above (over: 1) one sees them all the way down it,
-// for those of the plants before and behind. Returned is how far along it one is, 0 for none.
-fn bandHead(u: f32, y: f32, tall: f32, seed: u32, pixel: vec2f, grain: f32, share: f32, over: f32) -> f32 {
-  let level = max(0.0, log2(1.6 * pixel.x / 0.16));
+// for those of the plants before and behind. Returned is how far along it one is, 0 for none;
+// how pale this one is beside the others; and how far out in its hairs, where one half sees through it.
+fn bandHead(u: f32, y: f32, tall: f32, seed: u32, pixel: vec2f, grain: f32, share: f32, over: f32) -> vec3f {
+  let level = max(0.0, log2(1.6 * pixel.x / 0.16)); let one = 1.0 - saturate(0.5 * level);
   for (var row = 0; row < 3; row++) {
     let back = f32(row); let many = exp2(floor(level + fract(grain * 5.17 + 0.37 * back))); let apart = 0.16 * many;
     let way = bandHash(row, seed ^ 0x71c3u) - 0.5; let x = (u - 0.55 * way.x * y * tall) / apart + 0.37 * back + way.y; let at = floor(x); let r = bandHash(i32(at), seed + 104729u * u32(row + 1));
     if (r.x >= share) { continue; }
     let t = (y - mix(0.62, 0.02, over) - mix(0.17, 0.76, over) * r.y) * tall / 0.31; if (t <= 0.0 || t >= 1.0) { continue; }
-    let half_ = 0.034 * many * 2.6 * sqrt(t) * (1.0 - t); let nod = (fract(r.x * 41.7) - 0.5 + 0.9 * way.x) * 0.30 * t * t * sqrt(many); let off = abs((x - at - 0.5 + (0.5 - fract(r.x * 17.3)) * 0.5) * apart - nod); let wide = 0.5 * max(pixel.x, 1e-3);
-    if ((min(half_, off + wide) - max(-half_, off - wide)) / (2.0 * wide) > grain) { return max(t, 0.01); }
+    let half_ = mix(0.034, 0.025, one) * many * 2.6 * sqrt(t) * (1.0 - t); let nod = (fract(r.x * 41.7) - 0.5 + 0.9 * way.x) * 0.30 * t * t * sqrt(many); let off = abs((x - at - 0.5 + (0.5 - fract(r.x * 17.3)) * 0.5) * apart - nod); let wide = 0.5 * max(pixel.x, 1e-3);
+    let rim = saturate(off / max(half_, 1e-4));
+    if ((min(half_, off + wide) - max(-half_, off - wide)) / (2.0 * wide) * (1.0 - 0.62 * one * smoothstep(0.25, 1.0, rim)) > grain) { return vec3f(max(t, 0.01), 0.78 + 0.44 * fract(r.x * 91.3), rim * one); }
   }
-  return 0.0;
+  return vec3f(0.0);
 }
 // u: metres along the strip; end: 0 at its middle, 1 where it stops; y: how far up it, 1 the
 // top; tall: metres it stands; pixel: metres of it in one, along and up; grain: a number of the
 // pixel's own, 0 to 1; thin: how far its tufts stand alone on open ground, not in a row; live: how green it is
 fn bandSeen(u: f32, end: f32, y: f32, tall: f32, seed: u32, pixel: vec2f, grain: f32, habit: BandHabit, heads: f32, over: f32, thin: f32, live: f32) -> BandSeen {
   if (heads > 0.0 && end < 0.92 - 0.3 * y) {
-    let head = bandHead(u, y, tall, seed, pixel, grain, heads, over); if (head > 0.0) { return BandSeen(1.0, 1.0, 1.0, 1.0, 0.0, 0.0, head); }
+    let head = bandHead(u, y, tall, seed, pixel, grain, heads, over); if (head.x > 0.0) { return BandSeen(1.0, 1.0, 1.0, head.y, head.z, 0.0, head.x); }
   }
   let apart = 0.12 + 0.50 * tall; let broad = bandRise(u / (4.6 * apart), seed ^ 0x5bd1u).x; let tuft = bandRise(u / apart, seed ^ 0x1b87u);
   let seeTuft = 1.0 - smoothstep(0.25, 0.80, pixel.x / apart); let t = mix(0.5, tuft.x, seeTuft);
@@ -333,5 +335,5 @@ export const BAND_FRAGMENT_WGSL = /* wgsl */`
   let bandTip = mix(clamp(in.vBand.w * 2.2, 0.0, 1.0), smoothstep(0.012, 0.15, in.vBand.w), 0.43);`;
 export const BAND_COLOUR_WGSL = /* wgsl */`
   let bandSilk = seen.head > 0.0;
-  if (bandSilk) { diffuseColor = vec4f(mix(${vec(SILK[0])}, ${vec(SILK[1])}, 0.08 + 0.36 * seen.head), 1.0); }
+  if (bandSilk) { diffuseColor = vec4f(mix(${vec(SILK[0])}, ${vec(SILK[1])}, saturate(0.10 + 0.50 * seen.head + 0.6 * (seen.tone - 1.0))) * (seen.tone * mix(0.70, 1.12, seen.head) * mix(0.90, 1.16, seen.pale)), 1.0); }
   else { diffuseColor = vec4f(diffuseColor.rgb * mix(mix(0.86, 1.04, seen.v) * seen.tone * seen.shade, 1.0, select((0.20 + 0.45 * in.vBandHead.z) * bandThin, 0.30 + 0.35 * in.vBandHead.z, in.vBandId.y == ${SILVER}u)) * (1.0 + seen.pale * vec3f(0.46, 0.16, -0.06)), diffuseColor.a); }`;

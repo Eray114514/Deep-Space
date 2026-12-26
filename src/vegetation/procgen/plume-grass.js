@@ -25,7 +25,7 @@ const TOP = 1.12;
 // what a leaf is over the colour of the sward: green, ripened, dead
 const LEAF = [[0.92, 0.98, 0.98], [1.20, 1.05, 0.86], [1.72, 1.28, 1.02]];
 // silk (linear albedo), fresh and tawny to old and silver
-export const SILK = [[0.27, 0.165, 0.112], [0.42, 0.352, 0.268]];
+export const SILK = [[0.236, 0.190, 0.134], [0.440, 0.404, 0.330]];
 
 const LEVELS = {
   near: { spread: 0.50, tufts: 7, leaves: [9, 12], width: [0.008, 0.013], under: 26, heads: 4 },
