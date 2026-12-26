@@ -5,7 +5,14 @@
 // Imported by ../index.js, which only loads on the WebGPU backend.
 // import { registerWebGPUPort } from '../../registry.js';
 import { registerWebGPUPort, registerWorldProgram } from '../../registry.js';
+import { portRoverSurface } from './rover-wgsl.js';
+import { portRoverDust, portRoverMarker, portRoverPlume, portRoverShade } from './rover-fx-wgsl.js';
 import { portStarPhotosphere, portStarProminences, portStarCorona } from './star-wgsl.js';
+registerWebGPUPort('rover-surface', portRoverSurface);
+registerWebGPUPort('rover-dust', portRoverDust);
+registerWebGPUPort('rover-marker', portRoverMarker);
+registerWebGPUPort('rover-shade', portRoverShade);
+registerWebGPUPort('rover-plume', portRoverPlume);
 registerWebGPUPort('star-photosphere', portStarPhotosphere);
 registerWebGPUPort('star-prominences', portStarProminences);
 registerWebGPUPort('star-corona', portStarCorona);

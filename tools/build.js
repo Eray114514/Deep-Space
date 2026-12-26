@@ -43,7 +43,7 @@ for await (const name of glob('assets/**/*', { cwd: OUT })) {
   const { size } = await stat(file);
   const url = '/' + name.replaceAll('\\', '/');
   const large = size > 25 * 1024 * 1024;
-  if (!/^\/assets\/((station\/[^/]+|zhenhai\/zhenhai-[^/]+)\.(glb|bin)|halcyon\/halcyon\.glb|explorer\/explorer\.glb|virtual-geometry\/[a-f0-9]{32}\.glb)$/.test(url)) {
+  if (!/^\/assets\/((station\/[^/]+|zhenhai\/zhenhai-[^/]+)\.(glb|bin)|halcyon\/halcyon\.glb|explorer\/explorer\.glb|rover\/[^/]+\.glb|virtual-geometry\/[a-f0-9]{32}\.glb)$/.test(url)) {
     if (large) throw new Error('No split asset loader for ' + url);
     continue;
   }

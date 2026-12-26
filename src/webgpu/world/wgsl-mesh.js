@@ -544,7 +544,8 @@ export class WgslWorldRenderer {
         }
         const layout = this.vertexLayout(state, mesh.geometry);
         const queueLayout = stream => {
-          for (const source of stream.sources) if (source) work.push([source, GPUBufferUsage.VERTEX]);
+          // What stands in for a missing attribute is made for each draw.
+          for (const source of stream.sources) if (source && source !== stream.constants?.source) work.push([source, GPUBufferUsage.VERTEX]);
           // Skin indices can require a format conversion. Do it before
           // consuming the versioned stream, never for a whole rig at once.
           if (stream.updates.length) work.push([stream.updates, 0]);

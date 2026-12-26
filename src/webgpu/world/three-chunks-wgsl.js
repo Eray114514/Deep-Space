@@ -103,6 +103,13 @@ fn getPointLightInfo(pointLight: PointLight, geometryPosition: vec3f) -> Inciden
   let lightDistance = length(lVector);
   light.color = pointLight.color * (1.0 - pointLight.withSun);
   light.color *= getDistanceAttenuation(lightDistance, pointLight.distance, pointLight.decay);
+  let cone = vec3f(pointLight.coneX, pointLight.coneY, pointLight.coneZ); let wide = length(cone);
+  if (wide > 0.5) {
+    // a reflector: brightest down the middle, a soft edge, and a little that spills
+    let off = -dot(light.direction, cone) / wide; let rim = wide - 1.0;
+    let beam = smoothstep(rim, mix(rim, 1.0, 0.55), off);
+    light.color *= beam * (0.35 + 0.65 * pow4(saturate((off - rim) / (1.0 - rim)))) + 0.012 * smoothstep(-0.2, 0.6, off);
+  }
   light.visible = any(light.color != vec3f(0.0));
   return light;
 }

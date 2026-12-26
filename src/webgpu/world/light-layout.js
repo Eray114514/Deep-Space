@@ -26,6 +26,9 @@ struct PointLight {
   color: vec3f,
   distance: f32,
   decay: f32,
+  coneX: f32,        // the way a lamp with a cone looks, in view axes, as long as 1 + the cosine of its half angle; 0: it shines all round
+  coneY: f32,
+  coneZ: f32,
 }
 struct HemisphereLight {
   direction: vec3f,
