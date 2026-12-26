@@ -362,16 +362,11 @@ try {
     }, deepOceanDir);
     // The position changes immediately. Terrain publication and the next
     // admitted frame can take longer than a fixed wall-clock delay.
-    await page.waitForFunction(() => {
-      const prompt = document.getElementById('land-btn');
-      return !prompt.classList.contains('hidden') && prompt.textContent.includes('水面降落');
-    }, null, { timeout: 10000 });
-    const divePrompt = await page.evaluate(() => ({
-      seabedAlt: NMS.alt(),
-      visible: !document.getElementById('land-btn').classList.contains('hidden'),
-      text: document.getElementById('land-btn').textContent.trim(),
-    }));
-    check(divePrompt.visible && divePrompt.text.includes('水面降落'),
+    // (the flight captions say it; the button is only for a touch screen)
+    const offered = await page.waitForFunction(() => [...document.querySelectorAll('.hc-action, #land-btn:not(.hidden)')]
+      .some((el) => el.textContent.includes('水面降落')), null, { timeout: 20000 }).then(() => true, () => false);
+    const divePrompt = await page.evaluate(() => ({ seabedAlt: NMS.alt() }));
+    check(offered,
       `deep ocean hover at 150 m sea clearance shows the water-landing [L] prompt (${Math.round(divePrompt.seabedAlt)} m above seabed)`);
     await page.keyboard.press('KeyL');
     check(['landing', 'landed'].includes(await page.evaluate(() => window.NMS.state)),

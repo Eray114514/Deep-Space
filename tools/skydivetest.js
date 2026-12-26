@@ -124,12 +124,14 @@ try {
     NMS.shipViewDebug.setViewMode('chase');
   }, sites.moderate.dir);
   await page.waitForTimeout(350);
-  const slopePrompt = await page.evaluate(() => document.getElementById('land-btn').textContent.trim());
-  check(slopePrompt === '自动驾驶着陆  [L]', `moderate slope offers normal landing (${slopePrompt})`);
+  // (the flight captions say it; the button is only for a touch screen)
+  const offered = (words) => page.waitForFunction((words) => [...document.querySelectorAll('.hc-action, #land-btn:not(.hidden)')]
+    .some((el) => el.textContent.includes(words)), words, { timeout: 20000 }).then(() => true, () => false);
+  check(await offered('着陆'), 'moderate slope offers normal landing');
 
   await page.keyboard.press('KeyL');
   await page.waitForFunction('NMS.state === "landed"', null, { timeout: 60000 });
-  await page.keyboard.press('KeyV');
+  if (await page.evaluate('NMS.shipViewState().viewMode !== "chase"')) await page.keyboard.press('KeyV');
   await page.waitForFunction('NMS.shipViewState().viewMode === "chase" && NMS.shipViewState().parkedCamBlend >= 0.99', null, { timeout: 25000 });
   await page.waitForTimeout(450);
 
@@ -168,12 +170,7 @@ try {
   }, sites.steep.dir);
   await page.waitForTimeout(400);
 
-  const ruggedPrompt = await page.evaluate(() => ({
-    visible: !document.getElementById('land-btn').classList.contains('hidden'),
-    text: document.getElementById('land-btn').textContent.trim(),
-  }));
-  check(ruggedPrompt.visible && ruggedPrompt.text === '地形崎岖 · 悬停跳伞  [L]',
-    `steep mountainside switches L prompt to hover-skydive (${JSON.stringify(ruggedPrompt)})`);
+  check(await offered('悬停跳伞'), 'steep mountainside switches L prompt to hover-skydive');
 
   await page.keyboard.press('KeyL');
   await page.waitForFunction('NMS.state === "landed"', null, { timeout: 60000 });

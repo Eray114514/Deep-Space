@@ -11926,7 +11926,8 @@ window.NMS = {
     const candidate = new THREE.Vector3();
     let waterDir = null;
     let bestWaterDepth = 0;
-    waterSearch: for (let radius = 360; radius <= 18000; radius += 360) {
+    // (a shelf can be wide: look farther out by longer steps)
+    waterSearch: for (let radius = 360; radius <= 160000; radius += Math.max(360, 0.06 * radius)) {
       for (let sample = 0; sample < 48; sample++) {
         const angle = sample / 48 * Math.PI * 2;
         candidate.copy(up)
