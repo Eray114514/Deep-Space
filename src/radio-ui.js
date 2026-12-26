@@ -76,6 +76,8 @@ export class ShipRadioUI {
     this.isOpen = false;
     this.showLyrics = false;
     this.available = false;
+    this.inRover = false;
+    this.quiet = false;       // the dash in front of the driver shows what is on
     this.cursorIndex = Math.max(0, radio.tracks.findIndex((t) => t.id === radio.currentId));
     this._draggingSeek = false;
     this._dragRatio = 0;
@@ -174,7 +176,7 @@ export class ShipRadioUI {
       <header class="radio-header">
         <div class="radio-titleblock">
           <div class="radio-eyebrow">
-            <span>HALCYON VII // RADIO</span>
+            <span data-vessel>HALCYON VII // RADIO</span>
             <span class="radio-freq-badge" data-channel>CH 01</span>
             <span class="radio-freq-badge" data-freq>101.3 MHz</span>
           </div>
@@ -452,6 +454,20 @@ export class ShipRadioUI {
     this.available = next;
     document.body.classList.toggle('radio-unavailable', !next);
     if (!next && this.isOpen) this.close({ restoreInput: false });
+    this._syncMiniVisibility(this.radio.getState());
+  }
+
+  /** Whose set it is: the ship's, or the rover's; `quiet` where the dash itself says what is on. */
+  setPlace(inRover, quiet = false) {
+    if (inRover === this.inRover && quiet === this.quiet) return;
+    this.quiet = quiet;
+    if (inRover !== this.inRover) {
+      this.inRover = inRover;
+      const { btn, panel } = this.els, key = inRover ? 'radio.titleRover' : 'radio.title';
+      for (const el of [btn.querySelector('span'), panel.querySelector('#ship-radio-title')]) el.dataset.i18n = key;
+      for (const root of [btn, panel]) applyDom(root);
+      panel.querySelector('[data-vessel]').textContent = inRover ? 'ARGALI // RADIO' : 'HALCYON VII // RADIO';
+    }
     this._syncMiniVisibility(this.radio.getState());
   }
 
@@ -768,7 +784,7 @@ export class ShipRadioUI {
 
   _syncMiniVisibility(state) {
     const show = this.available && !this.isOpen && (
-      state.powerOn || performance.now() < this._miniToastUntil
+      (state.powerOn && !this.quiet) || performance.now() < this._miniToastUntil
     );
     this.els.mini.classList.toggle('is-hidden', !show);
     this.els.mini.classList.toggle('is-playing', state.audible);

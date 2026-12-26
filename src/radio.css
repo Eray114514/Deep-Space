@@ -141,7 +141,7 @@ body.hide-hud #ship-radio-mini,
 body.travel-cinematic #ship-radio-mini,
 body.photo-mode #ship-radio-mini,
 body.photo-mode-active #ship-radio-mini,
-body.ui-walk #ship-radio-mini,
+body.ui-walk:not(.rover-ride) #ship-radio-mini,
 body.ui-skydive #ship-radio-mini,
 body.radio-open #ship-radio-mini,
 body.radio-unavailable #ship-radio-mini {

@@ -3,7 +3,8 @@
 // (0 bytes at startup), routes through FlightAudio's shared AudioContext with
 // optional cockpit-speaker acoustic shaping and a live AnalyserNode, and
 // coordinates cleanly with BackgroundMusic so turning the radio on fades out
-// scene BGM while turning it off (or stepping outside the ship) restores BGM.
+// scene BGM while turning it off (or stepping outside) restores BGM. The rover
+// has the same set in its dash: `inShip` is true in either.
 
 import { mixBus } from './audio-mix.js';
 import { loadEmbeddedTrackMeta } from './audio/id3-cover.js';

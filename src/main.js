@@ -2752,7 +2752,7 @@ window.addEventListener('keydown', (e) => {
     radioUI.handleKey(e);
     return;
   }
-  if (!e.repeat && e.code === 'KeyN' && !pendingRoute && !photoMode.active && canUseShipRadio()) {
+  if (!e.repeat && e.code === 'KeyN' && !pendingRoute && !photoMode.active && canUseRadio()) {
     const gfxHidden = document.getElementById('graphics-settings-panel')?.classList.contains('hidden') !== false;
     if (!paused || (!pauseOverlay.classList.contains('hidden') && gfxHidden)) {
       e.preventDefault();
@@ -2761,7 +2761,7 @@ window.addEventListener('keydown', (e) => {
       return;
     }
   }
-  if (!e.repeat && !paused && !pendingRoute && !photoMode.active && canUseShipRadio()) {
+  if (!e.repeat && !paused && !pendingRoute && !photoMode.active && canUseRadio()) {
     if (e.code === 'BracketLeft') {
       e.preventDefault();
       unlockAudio();
@@ -2781,7 +2781,7 @@ window.addEventListener('keydown', (e) => {
       unlockAudio();
       const on = radio.togglePower();
       radioUI.flashMiniDeck();
-      if (!on) ui.setHint(() => t('radio.offHint'), false);
+      if (!on && state !== 'walk') ui.setHint(() => t('radio.offHint'), false);
       return;
     }
   }
@@ -3074,11 +3074,15 @@ const photoButton = document.getElementById('pause-photo-btn');
 function isShipRadioState(s = state) {
   return ['space', 'flyto', 'landing', 'landed', 'takeoff', 'warp', 'shipwalk'].includes(s);
 }
-function canUseShipRadio() {
+/** At the wheel of the rover, which has the same set in its dash. */
+function atRoverWheel() {
+  return state === 'walk' && motorPool?.ride.stage === 'drive';
+}
+function canUseRadio() {
   return loadingCleared
     && !document.body.classList.contains('hero-active')
     && !arrival && !fleet.isOpen && !starMap?.isOpen && !photoMode.active
-    && isShipRadioState(state);
+    && (isShipRadioState(state) || atRoverWheel());
 }
 let radioEscHeld = false;
 const radioUI = new ShipRadioUI({
@@ -3130,7 +3134,7 @@ window.addEventListener('keyup', (e) => {
 }, true);
 window.addEventListener('blur', () => { radioEscHeld = false; });
 radioButton?.addEventListener('click', () => {
-  if (!canUseShipRadio()) return;
+  if (!canUseRadio()) return;
   unlockAudio();
   radioUI.open();
 });
@@ -3903,8 +3907,11 @@ function pauseGame({ overlay = true } = {}) {
     hoverButton.disabled = !canStartJumpHover();
     hoverButton.classList.toggle('hidden', hoverButton.disabled);
     if (radioButton) {
-      radioButton.disabled = !canUseShipRadio();
+      radioButton.disabled = !canUseRadio();
       radioButton.classList.toggle('hidden', radioButton.disabled);
+      const label = radioButton.querySelector('[data-i18n]');
+      label.dataset.i18n = atRoverWheel() ? 'menu.radioRover' : 'menu.radio';
+      label.textContent = t(label.dataset.i18n);
     }
     if (photoButton) {
       photoButton.disabled = !canEnterPhotoMode();
@@ -5399,7 +5406,8 @@ function launchParkedShip() {
   return true;
 }
 
-const roverScene = { state: '', paused: false, front: false, nav, light: null, night: 0, air: 0, rain: 0, environment: null, intensity: 1, zoom: 1, distance: 0, temperature: 12,
+const NO_KEYS = Object.freeze({});
+const roverScene = { radio, state: '', paused: false, front: false, nav, light: null, night: 0, air: 0, rain: 0, environment: null, intensity: 1, zoom: 1, distance: 0, temperature: 12,
   clock: () => { const h = localSolarTimeAt(motorPool.patch.planet, nav.pos) ?? 12; return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor(h % 1 * 60)).padStart(2, '0')}`; } };
 // Where the hall of the home port keeps them: left of the way to the ramp, nose to whoever comes in.
 const hallPlaces = new Map();
@@ -9186,7 +9194,8 @@ function updateFrame(rafTs) {
     }
   } else if (!paused && state === 'walk') {
     cancelPulseBurst();
-    if (!motorPool?.carry(dt, keys)) walkCtl.update(dt);
+    // (with the radio's panel open its keys are not the car's: she rolls on by herself)
+    if (!motorPool?.carry(dt, radioUI.isOpen ? NO_KEYS : keys)) walkCtl.update(dt);
     walkCtl.planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
     nav.quat.copy(walkCtl.planet.frameOrientation).multiply(walkCtl.quat);
     if (skydiveCtl.collapsing) {
@@ -9543,6 +9552,7 @@ function updateFrame(rafTs) {
     berthAction ? framePort.bay.id+'  ·  '+berthAction : landPromptCode);
 
   const roverHint = state === 'walk' ? motorPool?.hint(t) ?? null : null;
+  document.body.classList.toggle('rover-ride', atRoverWheel());
   document.body.classList.toggle('rover-seat', state === 'walk' && motorPool?.ride.stage === 'drive' && motorPool.ride.view !== 'chase');
   if (state === 'walk') {
     if (roverHint !== null) {
@@ -10302,8 +10312,9 @@ function updateFrame(rafTs) {
     );
 
     radio.setHeroActive(heroActive);
-    radio.setInShip(isShipRadioState(state) && !arrival);
-    radioUI.setAvailable(canUseShipRadio());
+    radio.setInShip((isShipRadioState(state) && !arrival) || (state === 'walk' && Boolean(motorPool?.aboard)));
+    radioUI.setPlace(atRoverWheel(), atRoverWheel() && motorPool.ride.view === 'cab');
+    radioUI.setAvailable(canUseRadio());
     music.setExternalOverride(radio.isOverridingBgm());
     music.update({
       dt: rawDt,

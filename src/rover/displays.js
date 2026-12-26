@@ -53,7 +53,7 @@ export class RoverDisplays {
   /**
    * s: speed m/s, top, gear, grade and roll in degrees, heading in degrees,
    * wheels [{ q, load, slip }] with load as a share of its rest, charge %, power kW, temp °C,
-   * ship { bearing (from the nose), distance } | null, channel, at { x, z }, ground(x, z) for the survey.
+   * ship { bearing (from the nose), distance } | null, radio (the set of src/radio.js while it is on),  at { x, z }, ground(x, z) for the survey.
    */
   update(dt, s) {
     this.wait -= dt;
@@ -63,7 +63,9 @@ export class RoverDisplays {
     this.cluster(s);
     this.turn++;
     if (this.turn % 3 === 0) this.survey(s);
-    if (this.turn % 6 === 1) { this.radio(s); this.small(s); }
+    // (music moves its bars at every look, a carrier does not)
+    if (s.radio) this.music(s.radio); else if (this.turn % 6 === 1) this.radio(s);
+    if (this.turn % 6 === 1) this.small(s);
     this.texture.needsUpdate = true;
     return true;
   }
@@ -231,6 +233,32 @@ export class RoverDisplays {
       for (let i = 0; i < 6; i++) { g.fillStyle = i < s.link * 6 ? ICE : ice(.16); g.fillRect(w - 118 + i * 16, 112 - 10 - i * 9, 10, 16 + i * 9); }
       g.fillStyle = ice(.25); g.fillRect(22, h - 40, w - 44, 1.5);
       this.text('INTERCOM  OPEN', 22, h - 8, 28, ice(.75)); this.text('SQ 3', w - 22, h - 8, 28, ice(.75), 'right');
+    });
+  }
+
+  /** The same screen while the radio plays. */
+  music(set) {
+    this.panel('radio', (g, w, h) => {
+      const track = set.getTrack(), playing = set.isAudible() && !set.muted, bars = set.getSpectrum(14), long = set.getDuration(), title = track?.title ?? '';
+      this.text('FM', 22, 44, 34, AMBER, 'left', 600);
+      this.text(track?.freq ?? '--.-', 74, 44, 40, WHITE, 'left', 600);
+      this.text('MHz', 166, 44, 26, ice(.65));
+      this.text(set.muted ? 'MUTE' : playing ? 'STEREO' : 'PAUSED', w - 22, 42, 25, playing ? ICE : AMBER, 'right');
+      // a name too long for the glass runs through it
+      g.save(); g.beginPath(); g.rect(22, 54, w - 44, 46); g.clip();
+      g.font = `600 40px ${FACE}`;
+      const wide = g.measureText(title).width, room = w - 44;
+      if (wide <= room) this.text(title, 22, 91, 40, WHITE, 'left', 600);
+      else {
+        const loop = wide + 70, at = this.run = track.id === this.runs ? ((this.run ?? 0) + 5) % loop : 0;
+        this.runs = track.id;
+        for (const x of [22 - at, 22 - at + loop]) this.text(title, x, 91, 40, WHITE, 'left', 600);
+      }
+      g.restore();
+      const each = (w - 44) / bars.length;
+      bars.forEach((b, i) => { const tall = 3 + 42 * b; g.fillStyle = b > .05 ? ICE : ice(.25); g.fillRect(22 + i * each, 156 - tall, each - 6, tall); });
+      g.fillStyle = ice(.22); g.fillRect(22, h - 10, w - 44, 4);
+      g.fillStyle = AMBER; g.fillRect(22, h - 10, (w - 44) * (long > 0 ? clamp(set.getCurrentTime() / long, 0, 1) : 0), 4);
     });
   }
 

@@ -718,6 +718,7 @@ export class MotorPool {
     }
     const each = MASS * chassis.gravity / 6, { input } = chassis;
     displays.update(dt, {
+      radio: ctx.radio?.powerOn ? ctx.radio : null,
       speed: chassis.speed, gear: input.hand && Math.abs(chassis.speed) < .5 ? 'P' : chassis.speed < -.3 || input.throttle < 0 ? 'R' : 'D', mode: chassis.afloat ? 'FLOAT' : input.boost ? 'SPRINT' : 'TRAVERSE', clock: ctx.clock?.() ?? '--:--',
       grade, roll, heading, wheels: chassis.wheels.map((w) => ({ q: w.q, load: w.load / each, slip: w.slip, contact: w.contact, angle: w.angle })), slip: Math.max(...chassis.wheels.map((w) => w.slip)), hand: input.hand, afloat: chassis.afloat,
       charge: this.charge, power: this.power, temp: ctx.temperature ?? 12, air: `${(patch.planet.atmoDensity || 0).toFixed(2)} bar`, elevation: stand.local.length() - patch.planet.R - (patch.planet.hasLiquid ? patch.planet.seaLevel : 0),
