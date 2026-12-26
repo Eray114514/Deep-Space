@@ -8,6 +8,7 @@ import { portStandardMaterial } from '/src/webgpu/world/standard-wgsl.js';
 import { WalkControls, keys } from '/src/controls.js';
 import { PACE } from '/src/locomotion.js';
 import { createSkydiveRig } from '/src/skydive-rig.js';
+import { SKYDIVE_RIG_LAYER } from '/src/render-layers.js';
 
 const { FirstPersonBody } = await import('/src/surface/explorer/body.js');
 
@@ -169,7 +170,8 @@ const SCENES = {
   },
   // off the ramp, through the air, and under the canopy: skydive.js in short, eye at the middle of it
   dive(t) {
-    if (!jump) { jump = createSkydiveRig(); jump.root.position.set(0, 3, 0); jump.root.userData.external = true; scene.add(jump.root); }
+    if (!jump) { jump = createSkydiveRig(); jump.root.position.set(0, 3, 0); scene.add(jump.root); }
+    jump.root.userData.external = extra.external !== false;
     const deploy = Math.min(1, Math.max(0, (t - 3) / 1.8)), turn = t > 6 ? Math.min(1, (t - 6) / .8) * (t < 8 ? 1 : 0) : 0;
     jump.update({ planet: { frameOrientation: still }, quat: still, posLocal: new THREE.Vector3(0, 1, 0), deployT: deploy, phase: t > 3 ? 'canopy' : 'freefall', time: t, airspeed: t > 4.5 ? 14 : 55, dive: 0, agl: 900, brakeLeft: .1 + .75 * turn, brakeRight: .1, collapse: 0 }, still, 1.6);
     jump.root.visible = true;
@@ -240,6 +242,7 @@ async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, expo
   if (view.eye) {
     // the player's own eyes
     camera.position.copy(walker.posLocal); camera.position.y -= R; camera.quaternion.copy(walker.quat); camera.fov = view.fov || 62;
+    if (scene0 === SCENES.dive) { camera.layers.enable(SKYDIVE_RIG_LAYER); camera.position.copy(jump.root.position); camera.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), view.pitch || 0); }
   } else {
     // round the body: 0 is ahead of it, a quarter turn is its left side
     const { side = 0, distance = 3.5, height: at = .95, rise = 0, across = 0 } = view;
