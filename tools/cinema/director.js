@@ -244,7 +244,7 @@ async function settle(d, p, cut) {
     // The full pair for this exact ephemeris is available before presentation.
     const stream = p.weatherStream;
     stream.held = null;
-    stream.advance(d.celestialClock.hours, true);
+    stream.advance(d.celestialClock.hours + (d.weatherShift || 0), true);
   }
   return count;
 }
@@ -272,6 +272,13 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
   }
   NMS.setCloudsVisible(s.clouds !== false, i);
   const base = choreography(d, p, s, seed);
+  // The sky of another hour than the sun's: what was found under one light is kept under the next.
+  delete p.setWeatherTime;
+  d.weatherShift = s.weatherHours === undefined ? 0 : s.weatherHours - d.hours(0);
+  if (d.weatherShift) {
+    const set = p.setWeatherTime.bind(p);
+    p.setWeatherTime = hours => set(hours + d.weatherShift);
+  }
   if (d.flock) {
     if (!d.migration) throw Error('A flock shot needs goose rendering enabled');
     await d.migration.preload();

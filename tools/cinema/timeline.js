@@ -75,6 +75,7 @@ export function timeline(s, seed = 'cinema') {
   check(s.ship || (s.look !== 'ship' && s.relative !== 'ship'), 'missing ship');
   check(s.pad === undefined || typeof s.pad === 'boolean' && (!s.pad || s.ship), 'landing pad');
   check(s.clouds === undefined || typeof s.clouds === 'boolean', 'cloud visibility');
+  check(s.weatherHours === undefined || finite(s.weatherHours), 'weather hour');
   check(finite(s.hours ?? 0) && finite(s.sun ?? 0) && Math.abs(s.sun ?? 0) <= 90, 'light');
   check(!s.phase || ['morning','evening'].includes(s.phase), 'sun phase');
   check(finite(s.handheld ?? 0) && (s.handheld ?? 0) >= 0, 'handheld');
