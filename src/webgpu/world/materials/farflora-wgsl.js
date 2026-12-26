@@ -38,7 +38,7 @@ import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { SCAR_CAP, SCAR_PATCH_RES, SCAR_PATCH_HALF, vegetationDisturbance } from '../../../vegetation/disturbance.js';
-import { SPLINTER_WGSL, STRIKE_LAYOUT, TREE_STRIKE_WGSL } from './tree-strike-wgsl.js';
+import { IN_CAB_WGSL, SPLINTER_WGSL, STRIKE_LAYOUT, TREE_STRIKE_WGSL } from './tree-strike-wgsl.js';
 import './tree-debris-wgsl.js';
 import { GROVE_SPREAD } from '../../../vegetation/surface-cells.js';
 import { SCRUB_TONE_WGSL } from '../../../vegetation/scrub-country.js';
@@ -1057,7 +1057,7 @@ const treeLeafWGSL = (vertexCode) => buildLeafWGSL({
 ${struct('FarFloraUniforms', FARFLORA_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: FarFloraUniforms;
 @group(2) @binding(7) var uStrikes: texture_2d<f32>;
-${TREE_STRIKE_WGSL}${WIND_WGSL}${SPREAD_WGSL}${SLOPE_WGSL}${ROOT_PLATE_WGSL}${MAP_SHADE_WGSL}${LIGHT_WGSL}
+${TREE_STRIKE_WGSL}${IN_CAB_WGSL}${WIND_WGSL}${SPREAD_WGSL}${SLOPE_WGSL}${ROOT_PLATE_WGSL}${MAP_SHADE_WGSL}${LIGHT_WGSL}
 ${vertexCode}`,
   host: /* wgsl */`
 fn leafPlace(at: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> vec4f {
@@ -1077,14 +1077,16 @@ fn leafStand(at: vec3f, n: vec3f, t: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f
   let v = treeVertex(at, n, vec2f(0.5), s.tone, fract(im0.w) / 0.999, im1.w, im0, im1, im2, im3);
   var out: LeafStand;
   var place = -v.vViewPosition;
+  var here = v.vTreeFade.x > 0.5 && v.vTreeFade.y > 0.5;
   if (im3.w < 0.0) {
     // What lies crushed, or is pushed along a hull, moves each point by its own
     // way: a leaf is carried by its twig, and is no longer than it grew.
     let foot = -treeVertex(s.base, n, vec2f(0.5), s.tone, fract(im0.w) / 0.999, im1.w, im0, im1, im2, im3).vViewPosition;
     let long = length((at - s.base) * vec3f(length(im0.xyz), length(im1.xyz), length(im2.xyz)));
     place = foot + (place - foot) * min(1.0, long / max(length(place - foot), 1e-4));
+    here = here && !inCab(-foot) && !inCab(-place);
   }
-  out.place = vec4f(place, select(0.0, 1.0, v.vTreeFade.x > 0.5 && v.vTreeFade.y > 0.5));
+  out.place = vec4f(place, select(0.0, 1.0, here));
   out.normal = v.vNormal;
   out.along = normalize(object.normalMatrix * (im0.xyz * t.x + im1.xyz * t.y + im2.xyz * t.z));
   let rA = v.vTreeSeed - 0.5;
@@ -1388,7 +1390,7 @@ fn horizonKeep(d: f32) -> f32 {
 }
 
 ${TREE_STRIKE_WGSL}
-${SPLINTER_WGSL}
+${SPLINTER_WGSL}${IN_CAB_WGSL}
 ${WIND_WGSL}
 ${SPREAD_WGSL}${SLOPE_WGSL}${tier.name === 'near' ? ROOT_PLATE_WGSL : ''}
 ${MAP_SHADE_WGSL}${LIGHT_WGSL}
@@ -1520,7 +1522,7 @@ fn leafCoverage(alpha: f32, dist: f32, edge: f32) {
   let edge = cardEdge(in.place);
   let sprig = sprigAt(in.uv, in.place);
   treeCoverage(in.position, in.fade);
-  if (in.cut < 1.0 && tornOff(in.cut, in.tree.x)) { discard; }
+  if ((in.cut < 1.0 && tornOff(in.cut, in.tree.x)) || inCab(in.place)) { discard; }
   if (in.tree.x >= 0.0) {
     leafCoverage(U.opacity * leafTexel(sprig.xy).a * sprig.z, in.distanceToEye, edge);
   }${tier.name === 'near' ? ` else {
@@ -1546,7 +1548,7 @@ fn leafCoverage(alpha: f32, dist: f32, edge: f32) {
   let edge = cardEdge(in.vViewPosition);
   let sprig = sprigAt(in.vMapUv, in.vViewPosition);
   treeCoverage(in.position, in.vTreeFade);
-  if (in.vCut < 1.0 && tornOff(in.vCut, in.vTreeUv.x)) { discard; }
+  if ((in.vCut < 1.0 && tornOff(in.vCut, in.vTreeUv.x)) || inCab(in.vViewPosition)) { discard; }
   let isLeaf = in.vTreeUv.x >= 0.0;
   let leafK = select(0.0, 1.0, isLeaf);
   var diffuseColor = vec4f(U.diffuse, U.opacity);

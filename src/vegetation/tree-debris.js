@@ -6,6 +6,7 @@
 // costs the processor nothing.
 import * as THREE from 'three';
 import { webgpuPort } from '../webgpu/registry.js';
+import { LEAF_SPRIGS } from './procgen/leaf-sprig.js';
 
 export const PIECES = 12288;
 const LEAF = 0, SPRIG = 1, NEEDLES = 2, SPLINTER = 3, BARK = 4;
@@ -14,7 +15,7 @@ const HOLD = [0.11, 0.26, 0.24, 0.62, 0.38];
 const PER_FRAME = 260;
 const RAW_WOOD = new THREE.Color(0.56, 0.4, 0.23), LITTER = new THREE.Color(0.13, 0.082, 0.045);
 
-const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Color();
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Color(), _bark = new THREE.Color();
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 export class TreeDebris {
@@ -47,7 +48,7 @@ export class TreeDebris {
     });
     g.instanceCount = PIECES;
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
-    this.uniforms = { uTime: { value: 0 }, uPull: { value: 9.8 }, uUp: { value: new THREE.Vector4(0, 1, 0, 0) }, uWind: { value: new THREE.Vector4() } };
+    this.uniforms = { uTime: { value: 0 }, uPull: { value: 9.8 }, uUp: { value: new THREE.Vector4(0, 1, 0, 0) }, uWind: { value: new THREE.Vector4() }, uCarAt: { value: new THREE.Vector4() }, uCarTurn: { value: new THREE.Vector4(0, 0, 0, 1) } };
     const material = this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, side: THREE.DoubleSide });
     material.name = 'tree-debris';
     const port = webgpuPort('tree-debris');
@@ -86,34 +87,37 @@ export class TreeDebris {
     const { tree } = e, a = this.anchor;
     const x = e.at[0] - a.x, y = e.at[1] - a.y, z = e.at[2] - a.z, r = () => this.random() - 0.5;
     const away = Math.hypot(x - this.eye.x, y - this.eye.y, z - this.eye.z), share = Math.min(1, 70 / Math.max(35, away));
+    // (from a car one sees them at arm's length: no larger than they grew on this tree, and more of them)
+    const close = e.strike.driven, blade = close && this.blade(tree), many = close ? 2.4 * Math.min(1.8, Math.max(1, 0.07 / blade)) : 1;
+    this.long = blade;
     const leaf = this.leaves(tree), conifer = tree.conifer, sprig = conifer ? NEEDLES : SPRIG;
     const ground = (px, py, pz) => this.ground(e.strike, px, py, pz);
     const v = e.velocity, fast = Math.min(1, 34 / Math.max(1, Math.hypot(v[0], v[1], v[2])));
     if (e.kind === 'brush' || e.kind === 'hit') {
       // torn out of the crown where the hull goes through it, dragged along and whirled about
-      const n = Math.round((e.kind === 'brush' ? 7 + 9 * e.size : 9) * share), wide = 0.5 + 0.7 * e.size;
+      const n = Math.round((e.kind === 'brush' ? 7 + 9 * e.size : 9) * share * many), wide = 0.5 + 0.7 * e.size;
       for (let i = 0; i < n && this.room(); i++) {
         const k = 0.12 + 0.5 * this.random(), big = this.random() < 0.34;
         const px = x + r() * 2 * wide + e.dir[0] * 0.5, py = y + r() * 2 * wide, pz = z + r() * 2 * wide + e.dir[2] * 0.5;
         this.throw(big ? sprig : LEAF, px, py, pz, v[0] * fast * k + e.dir[0] * 5 + r() * 9, v[1] * fast * k + e.dir[1] * 5 + r() * 9, v[2] * fast * k + e.dir[2] * 5 + r() * 9,
-          big ? 0.24 + 0.4 * this.random() : conifer ? 0.05 : 0.055 + 0.05 * this.random(), leaf, 1, ground(px, py, pz), 9);
+          this.size(big, conifer, 0.24, 0.4), leaf, 1, ground(px, py, pz), 9);
       }
     }
     if (e.kind === 'hit' || e.kind === 'break' || e.kind === 'tear') {
       // the wood itself: long pale splinters, and plates of bark
-      const n = Math.round((e.kind === 'hit' ? 5 : 8 + 46 * e.size) * share), along = e.along;
+      const n = Math.round((e.kind === 'hit' ? 5 : 8 + 46 * e.size) * share * many * many), along = e.along;
       for (let i = 0; i < n && this.room(); i++) {
         const k = 0.1 + 0.5 * this.random(), l = r() * 1.6, bark = e.kind === 'hit' || this.random() < 0.42;
         const px = x + along[0] * l + r() * e.size, py = y + along[1] * l + r() * e.size, pz = z + along[2] * l + r() * e.size;
         this.throw(bark ? BARK : SPLINTER, px, py, pz, v[0] * fast * k + e.dir[0] * 4 + r() * 8, v[1] * fast * k + e.dir[1] * 4 + r() * 8 + this.up[1] * 2, v[2] * fast * k + e.dir[2] * 4 + r() * 8,
-          bark ? 0.05 + 0.09 * this.random() : 0.09 + 0.3 * this.random() * (0.6 + e.size), bark ? tree.bark || LITTER : RAW_WOOD, 1, ground(px, py, pz), 12);
+          bark ? (0.05 + 0.09 * this.random()) * (close ? 0.6 : 1) : (0.09 + 0.3 * this.random() * (0.6 + e.size)) * (close ? 0.55 : 1), bark ? this.bark(tree) : RAW_WOOD, 1, ground(px, py, pz), 12);
       }
     }
-    if (e.kind === 'break') this.shake(e, tree, leaf, sprig, 22 * share, 3, ground);
-    if (e.kind === 'shake') this.shake(e, tree, leaf, sprig, 40 * e.size * share, 2, ground);
+    if (e.kind === 'break') this.shake(e, tree, leaf, sprig, 22 * share * many, 3, ground);
+    if (e.kind === 'shake') this.shake(e, tree, leaf, sprig, 40 * e.size * share * many, 2, ground);
     if (e.kind === 'land') {
       // what the crown throws up where it comes down: its own leaves, and the litter that lay there
-      this.shake(e, tree, leaf, sprig, 26 * share, 5, ground);
+      this.shake(e, tree, leaf, sprig, 26 * share * many, 5, ground);
       const n = Math.round(34 * share), len = e.length, s = e.along, rod = e.rod;
       for (let i = 0; i < n && this.room(); i++) {
         const l = (0.25 + 0.75 * this.random()) * len, side = r() * 2 * tree.crown;
@@ -133,7 +137,7 @@ export class TreeDebris {
       const l = (0.35 + 0.62 * this.random()) * rod.length, wide = tree.crown * 0.85, big = this.random() < 0.3;
       const px = tree.root.x + rod.p0[0] + s[0] * l - a.x + r() * 2 * wide, py = tree.root.y + rod.p0[1] + s[1] * l - a.y + r() * 1.2 * wide, pz = tree.root.z + rod.p0[2] + s[2] * l - a.z + r() * 2 * wide;
       this.throw(big ? sprig : LEAF, px, py, pz, rod.v1[0] * 0.5 + r() * 2 * speed, rod.v1[1] * 0.4 + r() * 2 * speed, rod.v1[2] * 0.5 + r() * 2 * speed,
-        big ? 0.2 + 0.36 * this.random() : tree.conifer ? 0.05 : 0.055 + 0.05 * this.random(), leaf, 1, ground(px, py, pz), 9);
+        this.size(big, tree.conifer, 0.2, 0.36), leaf, 1, ground(px, py, pz), 9);
     }
   }
 
@@ -155,6 +159,20 @@ export class TreeDebris {
 
   room() { return this.thrown < PER_FRAME; }
   leaves(tree) { return tree.leaf || _c.setRGB(0.08, 0.13, 0.04); }
+  // The colour a species gives its bark is only laid over the scan of one, which has the brown in it.
+  bark(tree) {
+    if (!tree.bark) return LITTER;
+    const light = 0.2126 * tree.bark.r + 0.7152 * tree.bark.g + 0.0722 * tree.bark.b;
+    return _bark.setRGB(1.3 * light, 0.96 * light, 0.64 * light);
+  }
+
+  // metres from the foot of a leaf to its tip, on this tree
+  blade(tree) { const of = LEAF_SPRIGS[tree.card]?.blade; return Math.min(0.2, Math.max(0.025, (of ? (of[0] + of[1]) / 2 : 0.07) * tree.wide)); }
+  // half the length of a sprig, or of a leaf by itself
+  size(big, conifer, least, more) {
+    if (this.long) return big ? this.long * (conifer ? 1.6 : 1.1 + 0.8 * this.random()) : conifer ? 0.025 : this.long * (0.4 + 0.25 * this.random());
+    return big ? least + more * this.random() : conifer ? 0.05 : 0.055 + 0.05 * this.random();
+  }
 
   // the ground under a piece, along the anchor's own up
   ground(strike, x, y, z) {
@@ -209,6 +227,7 @@ export class TreeDebris {
     const u = this.uniforms;
     u.uTime.value = this.time; u.uPull.value = this.pull; u.uUp.value.set(this.up[0], this.up[1], this.up[2], 0);
     if (wood?.uTreeWindAxis) { const a = wood.uTreeWindAxis.value, k = 0.8 + 6 * wood.uTreeWind.value.w; u.uWind.value.set(a.x * k, a.y * k, a.z * k, 0); }
+    u.uCarAt.value.copy(trees.carRelative(this.anchor)); u.uCarTurn.value.copy(trees.carTurn);
     place(this.anchor, this.mesh);
     this.mesh.visible = true;
   }

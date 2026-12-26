@@ -341,7 +341,7 @@ export class LeafSprigs {
       view[23] = shadow && tree ? port.uniforms.uLeafReach.value.y : plant.reach;
       view.set([viewport[0], viewport[1], Number(Boolean(pyramid)), coarser], 24);
       view.set([...stepsOf(plant).map((d) => d * this.lens), 1e9, 1e9], 28);
-      view.set([port.uniforms.uTreeSize?.value.x ?? 0, tree ? GROVE_SPREAD : 0, tree ? 0.5 : 0.2, Number(tree)], 36);
+      view.set([port.uniforms.uTreeSize?.value.x ?? 0, tree ? GROVE_SPREAD : 0, tree ? 0.5 : 0.2, tree ? 1 + (port.uniforms.uStrikeTurn?.value ?? 0) : 0], 36);
       view.set([...plant.box.low, plant.eager, ...plant.box.high, plant.finest], 40);
       device.queue.writeBuffer(buffers.view, 0, view);
       if (plant.gatheredFrom !== source.matrix) {
@@ -356,7 +356,8 @@ export class LeafSprigs {
     const depths = pyramid || (this.noDepth ??= device.createTexture({ size: [1, 1], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING }).createView());
     pass.setPipeline(this.choosePipeline);
     for (const plant of chosen) {
-      const { mesh, buffers } = plant, source = records.get(mesh);
+      const { mesh, buffers, port } = plant, source = records.get(mesh);
+      const struck = plant.tree && port.uniforms.uStrikes?.value, strikes = struck ? world.gpuTexture(struck, true) : world.emptyTexture('unfilterable-float', '2d');
       for (const leaves of plant.draws) {
         const record = records.get(leaves), { pick, most, level, span, shown } = leaves.userData;
         if (!record?.matrix || !shown) continue;
@@ -364,7 +365,7 @@ export class LeafSprigs {
         if (!group) {
           const list = [buffers.view, pick, buffers.places, buffers.close, source.matrix, source.prior, record.matrix, record.prior, record.args];
           group = device.createBindGroup({ layout: this.choosePipeline.getBindGroupLayout(0),
-            entries: [...list.map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 9, resource: depths }, { binding: 10, resource: { buffer: most } }] });
+            entries: [...list.map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 9, resource: depths }, { binding: 10, resource: { buffer: most } }, { binding: 11, resource: strikes.createView() }] });
           if (record.groups.size >= 3) record.groups.clear();
           record.groups.set(depths, group);
         }

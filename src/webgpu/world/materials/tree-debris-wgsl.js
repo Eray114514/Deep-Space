@@ -3,10 +3,11 @@
 // ends, and is gone some seconds later. What it is is cut out of its card here.
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { registerWebGPUPort } from '../../registry.js';
+import { CAR_ROOM_WGSL } from './tree-strike-wgsl.js';
 
-const LAYOUT = [['uTime', 'f32'], ['uPull', 'f32'], ['uUp', 'vec4f'], ['uWind', 'vec4f']];
+const LAYOUT = [['uTime', 'f32'], ['uPull', 'f32'], ['uUp', 'vec4f'], ['uWind', 'vec4f'], ['uCarAt', 'vec4f'], ['uCarTurn', 'vec4f']];
 
-const code = THREE_LIGHTING_WGSL + /* wgsl */`
+const code = THREE_LIGHTING_WGSL + CAR_ROOM_WGSL + /* wgsl */`
 struct DebrisUniforms {
 ${LAYOUT.map(([n, t]) => `  ${n}: ${t},`).join('\n')}
 }
@@ -47,6 +48,11 @@ fn spun(axis: vec3f, angle: f32, v: vec3f) -> vec3f {
   let swing = light * (1.0 - exp(-1.6 * t)) * saturate((aFate.x - t) * 1.5) * (0.2 + 0.4 * lot.y);
   let beat = t * (3.4 + 3.0 * lot.z) + lot.w * 6.0;
   at += (east * sin(beat) + cross(up, east) * cos(beat * 0.71)) * swing + up * (abs(cos(beat)) * swing * 0.4);
+  if (U.uCarAt.w > 0.5) {
+    // nothing flies through the cab of the car
+    let q = U.uCarTurn; let d = at - U.uCarAt.xyz;
+    if (carRoom(d + 2.0 * cross(-q.xyz, cross(-q.xyz, d) + q.w * d))) { out.position = vec4f(2.0, 2.0, 2.0, 1.0); return out; }
+  }
   // how it is turned: over and over in the air, and flat once it is down
   let flat = smoothstep(aFate.x - 0.2, aFate.x + 0.05, age);
   let axis = normalize(lot.xyz - 0.5 + vec3f(0.01, 0.02, 0.0));
@@ -123,6 +129,8 @@ fn leafShape(p: vec2f) -> f32 { return (1.0 - p.y * p.y) * (0.86 - 0.3 * p.y) - 
   let place = -in.vViewPosition;
   var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
   for (var i = 0u; i < lights.numHemisphereLights; i++) { irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], normal); }
+  // (what flies through a wood has more about it than blue sky: leaves and the ground send theirs back)
+  irradiance = mix(irradiance, dot(irradiance, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(1.04, 1.02, 0.72), 0.7);
   var light = irradiance * colour * RECIPROCAL_PI;
   for (var i = 0u; i < lights.numDirectionalLights; i++) {
     let sun = getDirectionalLightInfo(lights.directionalLights[i]);

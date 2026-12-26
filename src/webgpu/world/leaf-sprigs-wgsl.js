@@ -18,7 +18,7 @@ struct View {
   eye: vec3f, reach: f32,
   viewport: vec4f,    // its size, whether there is a pyramid of depths, by how many levels a shadow is coarser
   levels: array<vec4f, 2>,   // the metres at which leaves change level
-  plant: vec4f,       // as grown: height, how far a crown spreads in a grove, how far wind may carry it; 1 for a tree
+  plant: vec4f,       // as grown: height, how far a crown spreads in a grove, how far wind may carry it; 0 for a shrub, 1 for a tree, 2 where struck trees have their second pose
   low: vec4f,         // the box its sprigs stand in, as grown; how much further than it has got the eye may get before this is asked again
   high: vec4f,        // and the finest level there is
 }
@@ -65,8 +65,11 @@ struct Tally { close: array<atomic<u32>, 7>, near: atomic<u32> }
   var tone = vec3f(1.0);
   if (u.plant.w < 0.5) { tone = vec3f(colours[3u * id.x], colours[3u * id.x + 1u], colours[3u * id.x + 2u]); }
   let c = vec3u(clamp(tone * 255.75, vec3f(0.0), vec3f(1023.0)) + 0.5);
-  let end = levelAt(last, up, u.high.w);
-  for (var level = levelAt(first, up, u.high.w); level <= end; level++) {
+  // (one that was struck may have come any way towards the eye: each of its sprigs is asked)
+  let struck = u.plant.w > 0.5 && m[3].w < 0.0;
+  if (struck) { atomicOr(&tally.near, ${2 ** LEAF_LEVELS - 1}u); }
+  let end = select(levelAt(last, up, u.high.w), ${LEAF_LEVELS - 1}u, struck);
+  for (var level = select(levelAt(first, up, u.high.w), levelAt(0.0, up, u.high.w), struck); level <= end; level++) {
     let slot = atomicAdd(&close.count[level], 1u);
     atomicMax(&tally.close[level], slot + 1u);
     if (slot < ${LEAF_PLANTS}u) { close.rows[level * ${LEAF_PLANTS}u + slot] = vec2u(id.x, c.r | (c.g << 10u) | (c.b << 20u)); }
@@ -86,6 +89,16 @@ struct Pick { first: u32, count: u32, level: u32, room: u32 }
 @group(0) @binding(8) var<storage, read_write> draw: array<atomic<u32>, 5>;
 @group(0) @binding(9) var pyramid: texture_2d<f32>;
 @group(0) @binding(10) var<storage, read_write> most: atomic<u32>;      // how full this draw has been
+@group(0) @binding(11) var strikes: texture_2d<f32>;       // of trees (vegetation/tree-strikes.js)
+// How far from the eye a sprig of a struck tree is, that grew p from its root: as
+// near as its stem tells (struckTree and struckVertex in tree-strike-wgsl.js).
+fn struckAway(lane: f32, root: vec3f, p: vec3f) -> f32 {
+  let code = i32(round(-lane)) - 1;
+  let at = 8 + 8 * i32(u.plant.w > 1.5) + 4 * (code & 1);
+  let q = textureLoad(strikes, vec2i(at, code >> 1u), 0);
+  let shift = textureLoad(strikes, vec2i(at + 1, code >> 1u), 0).xyz;
+  return distance(root + p + 2.0 * cross(q.xyz, cross(q.xyz, p) + q.w * p) + shift, u.eye);
+}
 ${behindDepthWGSL}
 ${LEAF_REAL_WGSL}${LEAF_LANE_WGSL}
 @compute @workgroup_size(64) fn choose(@builtin(global_invocation_id) id: vec3u) {
@@ -105,9 +118,16 @@ ${LEAF_REAL_WGSL}${LEAF_LANE_WGSL}
   let d = distance(p, u.eye);
   if (!leafIsReal(d, b.x, u.reach)) { return; }
   let size = length(m[1].xyz);
-  if (levelAt(d, size, u.high.w) != pick.level) { return; }
+  // (whether it is real the cards ask of where it grew; how fine it has to be is another matter)
+  var away = d;
+  if (u.plant.w > 0.5 && m[3].w < 0.0) {
+    away = struckAway(m[3].w, m[3].xyz, p - m[3].xyz);
+    // what sweeps over the lens itself would only blind it
+    if (away < 0.75) { return; }
+  }
+  if (levelAt(away, size, u.high.w) != pick.level) { return; }
   // While the blades of a kind are still being made ready it is all flakes, which are not to be seen against the lens
-  if (u.high.w > 0.5 && u.viewport.w < 0.5 && d < 1.4 + 0.5 * a.w * size) { return; }
+  if (u.high.w > 0.5 && u.viewport.w < 0.5 && away < 1.4 + 0.5 * a.w * size) { return; }
   // a tree that was struck stands somewhere else than it grew: leave it in
   if (u.plant.w < 0.5 || m[3].w >= 0.0) {
     let r = a.w * size * 0.64 + u.plant.z;
