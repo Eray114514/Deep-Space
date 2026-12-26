@@ -6,7 +6,7 @@
 // The emblem is the character 空 in a circle: its dot is a star, its roof the
 // sky, the two strokes under it a spire, and 工 a pillar on the ground. Every
 // corner of the star faces one thing, across one gap. The title is letters
-// alone: the emblem is a small sign beside small type, never a part of it.
+// alone: the emblem is the page icon, and does not stand with them.
 // Capitals are 100 high; the emblem's rim has a radius of 93 about (100, 100).
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -80,7 +80,6 @@ export const files = {
 const symbols = `<!-- brand: written by tools/brand.mjs -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="brand-title" viewBox="${TITLE_BOX.join(' ')}">${word.marks}</symbol>
-    <symbol id="brand-emblem" viewBox="${EMBLEM_BOX.join(' ')}">${emblem(BOLD)}</symbol>
   </svg>
   <!-- /brand -->`;
 const page = html => html.replace(/<!-- brand: [^]*?<!-- \/brand -->/, () => html.includes('\r\n') ? symbols.replace(/\n/g, '\r\n') : symbols);

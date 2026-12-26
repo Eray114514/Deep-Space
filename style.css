@@ -810,10 +810,9 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloa
 #loading { z-index: 50; }
 .title-card { width: max-content; max-width: calc(100vw - 48px); display: grid; color: var(--menu-ink); }
 .title-card-eyebrow {
-  display: flex; align-items: center; gap: 11px;
+  display: flex; align-items: center; gap: 12px;
   color: var(--menu-dim); font: 600 11px/1 var(--font-hud); letter-spacing: .34em;
 }
-.title-card-eyebrow .brand-emblem { width: 25px; height: 26px; color: var(--menu-ink); }
 .brand-stripe {
   flex: 0 0 auto; width: 28px; height: 6px;
   background: linear-gradient(90deg, var(--brand-1) 0 25%, var(--brand-2) 25% 50%, var(--brand-3) 50% 75%, var(--brand-4) 75%);
@@ -821,10 +820,9 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloa
 .title-card-mark {
   width: clamp(420px, 31.25vw, 680px); max-width: 100%; margin: 17px 0 0; color: var(--menu-ink); line-height: 0;
 }
-/* The title and the emblem are drawings (tools/brand.mjs), not type. */
+/* The title is a drawing (tools/brand.mjs), not type. */
 .title-mark { display: block; width: 100%; aspect-ratio: 7.6; fill: none; overflow: visible; }
-.brand-emblem { flex: 0 0 auto; width: 1.7em; height: 1.8em; fill: none; }
-.title-card-bar { position: relative; height: 2px; margin-top: 22px; overflow: hidden; background: rgba(255, 255, 255, .1); }
+.title-card-bar { position: relative; height: 3px; margin-top: 22px; overflow: hidden; background: rgba(255, 255, 255, .1); }
 .title-card-bar i {
   position: absolute; inset: 0; display: block; background: var(--menu-ink);
   transform-origin: left; transform: scaleX(var(--loading-progress, 0));
@@ -933,7 +931,6 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 .hero-card .title-card-bar { margin-top: 20px; }
 .hero-card .title-mark { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .55)); }
 .hero-card .title-card-eyebrow { color: rgba(236, 238, 239, .82); }
-.hero-card .title-card-eyebrow .brand-emblem { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .5)); }
 .hero-menu { margin-top: 10px; }
 .hero-menu .menu-item { min-height: 50px; font-size: 18px; text-shadow: none; }
 .hero-card-foot {
@@ -1070,7 +1067,7 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 .gfx-shell button:focus-visible { outline: 1px solid currentColor; outline-offset: -3px; }
 .gfx-shell button:disabled { cursor: var(--cursor); }
 .gfx-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 20px; padding: clamp(18px, 3.2vh, 40px) 0; }
-.gfx-header small { display: flex; align-items: center; gap: .8em; color: #a4aaad; font: var(--gfx-label); letter-spacing: .21em; }
+.gfx-header small { display: block; color: #a4aaad; font: var(--gfx-label); letter-spacing: .21em; }
 .gfx-header h2 { margin: 8px 0 0; font: 500 clamp(30px, 2.85vw, 52px)/1.18 var(--font-latin); letter-spacing: .1em; white-space: nowrap; }
 .gfx-device { text-align: right; min-width: 0; }
 .gfx-device strong { display: block; font: 500 clamp(15px, 1.24vw, 21px)/1.35 var(--font-hud); letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
