@@ -55,7 +55,8 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //   sway             how far it moves in the wind
 //   shade            how many of its levels cast a shadow
 //   scan             it is a scan, not one of the grown
-//   carded           how bright its cards are (plant-cards.js), where they are not of the same plant
+//   carded           how bright its cards are (plant-cards.js), where they are not of the same plant: one number,
+//                    or three where leaves would grey what a stand of flowers is seen as
 //   tone, gain       how bright: a leaf is as dark as a leaf is, and the grass it
 //                    stands in is the world's own. The plant is made up to `tone`
 //                    times as bright as that grass, a flower `gain` times as bright
@@ -71,8 +72,8 @@ const DRAWN = [
   { id: 'white_windflower', near: 7.5, mid: 20, far: 100, sway: 0.07, shade: 1, gain: 0.9 },
   { id: 'money_plant', near: 5.5, mid: 14, far: 40, sway: 0.02, shade: 1, tone: 0.6 },
   { id: 'xanadu', near: 15, mid: 36, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
-  { id: 'hill_lupin', near: 5.5, mid: 20, far: 110, sway: 0.05, shade: 2, gain: 0.95, carded: 1.3 },
-  { id: 'rosebay', near: 6, mid: 21, far: 110, sway: 0.06, shade: 2, gain: 0.95, carded: 1.2 },
+  { id: 'hill_lupin', near: 5.5, mid: 20, far: 110, sway: 0.05, shade: 2, gain: 0.95, carded: [1.34, 1.14, 1.58] },
+  { id: 'rosebay', near: 6, mid: 21, far: 110, sway: 0.06, shade: 2, gain: 0.95, carded: [1.34, 1.0, 1.42] },
 ];
 
 const STEP = 1.5;            // the walker goes this far before the plants are handed out again
