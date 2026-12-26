@@ -80,7 +80,8 @@ export const WORLD_CONFIG = Object.freeze({
             bathymetryScale: 0.24,
             atmosphere: Object.freeze({
               composition: Object.freeze(['N₂', 'O₂', 'H₂O']),
-              pressureBar: 2.7,
+              // (more air than this and its seas and clouds lie under blue milk)
+              pressureBar: 0.8,
               greenhouseK: 48,
               state: '稳定湿润温室层',
             }),
