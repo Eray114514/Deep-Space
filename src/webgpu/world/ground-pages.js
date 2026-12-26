@@ -21,8 +21,9 @@ export const axes = [
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const keyOf = (level, face, x, y) => (((level * 6 + face) * 65536) + y) * 65536 + x;
 
-// The renderer's own view of the last frame: pixels to a radian.
-export const groundView = { focal: 0 };
+// The renderer's own view of the last frame: pixels to a radian, and how many pages the
+// world the camera is at still waits for. `most`: how many of them a frame makes.
+export const groundView = { focal: 0, missing: 0, most: 6 };
 
 // Three layers of pages shared by every world of a device, the page seen
 // longest ago giving way to the next.
@@ -142,7 +143,7 @@ export class GroundPages {
   }
 
   // `eye` from the middle of this world in its own frame
-  update(eye, lod, focused, budget = 6) {
+  update(eye, lod, focused, budget = groundView.most) {
     if (!this.device || !this.atlas.open || !eye) return;
     const now = ++this.frame, atlas = this.atlas, stamp = performance.now();
     this.params.z = (stamp - this.born) / 1000; this.params.w = 1;
@@ -157,6 +158,7 @@ export class GroundPages {
       }
     }
     if (this.missing.length) this.make(this.missing.splice(0, Math.min(budget, BATCH)), stamp);
+    if (focused) groundView.missing = this.missing.length;
     this.upload();
   }
 

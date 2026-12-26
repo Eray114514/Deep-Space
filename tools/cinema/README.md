@@ -67,6 +67,10 @@ node tools/cinema/qualitytest.js
 | hours、sun、phase | 宇宙小时，默认 0。指定太阳高度后从 hours 开始搜寻一天中最接近的时刻，phase 可限 morning 或 evening，返回实际高度 |
 | rate | 每秒推进的天文秒数，默认 60，0 固定天体时间。也可传按时间升序的 [秒, 倍率] 数组，首项从 0 秒开始，按曲线精确积分 |
 | weatherHours | 自然天气按哪个时刻算，缺省等于 hours。先在某个时刻看中一片天空、再换太阳高度时用它把云留住，之后云仍随 rate 流动 |
+| stars | 星空（银河和星点）单独多曝光几倍，缺省 1，即游戏里眼睛看到的亮度。画面里有明亮的星球时仍会自动压暗 |
+| high | 指定天气里高空薄冰云的多少（0 到 1）。约 0.7 以上、太阳低时，太阳周围会出现日晕和幻日 |
+| aperture | 光圈（f 值，如 2）。配合镜头关键帧里的 focus（对焦距离，米）得到真实的景深：每帧的多次曝光各从镜头的不同位置拍，samples 要给到 48 以上 |
+| low | 镜头离地最低多少米，缺省 0.45。拍贴地近景时调小 |
 | weather、coverage、clouds | 缺省沿用自然天气。可设 clear、cumulus、stratus、storm、snow、fog。coverage 为 0 至 1 的天气预设覆盖率，单独使用基于 cumulus。clouds 设 false 隐藏云 |
 | camera、ship | 相机和可选的飞船关键帧数组。省略 ship 时隐藏船 |
 | relative、station | surface 使用星球坐标，ship 和 station 使用对应物体自身的 XYZ 轴，飞船机首为 -Z。station 是空间站下标，默认 0 |

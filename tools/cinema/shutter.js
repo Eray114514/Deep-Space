@@ -7,6 +7,15 @@ export function exposure(fps, samples, shutter) {
   return Array.from({ length: samples }, (_, k) => ({ at: k * step, dt: k ? step : (1 - shutter) / fps + step }));
 }
 
+// Where in the open lens each step of a frame is taken, in parts of its radius: along a
+// spiral that is as dense everywhere, so that one step lies beside the next.
+export function pupil(samples) {
+  return Array.from({ length: samples }, (_, k) => {
+    const r = Math.sqrt((k + 0.5) / samples), turn = 2 * Math.sqrt(Math.PI * (k + 0.5));
+    return [r * Math.cos(turn), r * Math.sin(turn)];
+  });
+}
+
 // The steps of one frame added up as light, not as the codes that stand for it.
 // One picture drawn once has edges like stairs, and a lens that moves blurs.
 export function exposer(device, width, height) {

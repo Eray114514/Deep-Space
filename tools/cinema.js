@@ -63,6 +63,15 @@ async function render(config, args) {
       if (first >= cut.start + cut.n || still !== undefined && first < cut.start) continue;
       const info = await prepare({ shot: cut.shot, fps, warmup, samples, shutter, seed: cut.seed });
       meta.cuts.push({ start: cut.start, ...info });
+      // Pictures are packed beside the drawing of the next ones, and put down in their order
+      const packing = [];
+      const settle = async (most) => {
+        while (packing.length > most) {
+          const { frame, data, png } = packing.shift();
+          out.put(still === undefined ? frame : 0, await png, data);
+          if (still === undefined && !(frame % fps)) console.log(`${frame + 1}/${count}  ${data.ms.toFixed(0)} ms  ${data.waits} stream passes`);
+        }
+      };
       // Reconstruct ALL state (including feedback textures, simulation and
       // dither phases) from the last cut. Only read back the seam and new frames.
       for (let i = 0; i < cut.n; i++) {
@@ -70,15 +79,16 @@ async function render(config, args) {
         const seam = still === undefined && frame === first - 1;
         const { data, png } = await tick(i, frame >= first || seam);
         if (seam) {
-          meta.seam = match(png, out.previous(frame));
+          meta.seam = match(await png, out.previous(frame));
           console.log('Resume overlap', meta.seam);
           if (meta.seam.mae > 1 || meta.seam.rms > 4) throw Error('Resume seam mismatch. Restart from the cut.');
         }
         if (frame < first) continue;
-        out.put(still === undefined ? frame : 0, png, data);
+        packing.push({ frame, data, png });
+        await settle(4);
         if (still !== undefined) break;
-        if (!(frame % fps)) console.log(`${frame + 1}/${count}  ${data.ms.toFixed(0)} ms  ${data.waits} stream passes`);
       }
+      await settle(0);
     }
   });
   out.finish(meta);

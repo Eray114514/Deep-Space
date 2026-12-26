@@ -214,7 +214,8 @@ export class SpaceRadiance {
   }
 
   setDimming(value) {
-    this.material.uniforms.uDim.value = THREE.MathUtils.clamp(value, 0, 1);
+    // (below nothing is a sky brighter than it is)
+    this.material.uniforms.uDim.value = Math.min(value, 1);
   }
 
   setSkyView(view) {

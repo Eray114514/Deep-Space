@@ -5,6 +5,9 @@ import { vertexRequest } from './terrain-vertices.js';
 // What the workers are timed by. Where the page's clock is made to stand, as for a
 // film that is drawn frame by frame, theirs has to go on: they seem to have died else.
 export const workerClock = { now: () => performance.now() };
+// And how many may sample at once while nothing but the ground is waited for. None says
+// so in a game, which has frames to draw meanwhile; a film takes most of the machine.
+export const wholeMachine = { lanes: 0 };
 
 // Speculation only. The scheduler still selects and commits every node on
 // the main thread in priority order, even when a worker misses its deadline.
@@ -308,8 +311,9 @@ export class TerrainPrefetch {
     this.current = current;
     if (queue.length < 4 && !this.slots.length && !this.jobs.size) return;
     let held = this.held;
-    let lanes = queue.length >= 12 ? this.limit : Math.min(this.limit, 3);
-    if (this.flightLimit > lanes && queue.length >= 48 && held < capacity - this.flightLimit
+    const all = this.opening ? wholeMachine.lanes : 0, room = all ? 6 * all : capacity;
+    let lanes = queue.length >= 12 ? all || this.limit : Math.min(this.limit, 3);
+    if (this.flightLimit > lanes && queue.length >= 48 && held < room - this.flightLimit
       && queue.some(({ lod }) => lod.focused && !lod.startupPriority && !lod.planet.depthField && rapidApproach(lod.motion))) {
       lanes = this.flightLimit;
     }
@@ -332,7 +336,7 @@ export class TerrainPrefetch {
       // Worker results can wait a full frame for the main thread. While the
       // queue is long keep one successor in the FIFO of each land lane,
       // leaving lane zero free to pivot to urgent splits or water.
-      const ahead = queue.length >= 24 && lanes >= 4 && held < capacity - lanes;
+      const ahead = queue.length >= 24 && lanes >= 4 && held < room - lanes;
       for (let k = 0; k < (ahead ? 2*lanes-1 : lanes); k++) {
         const second = k >= lanes;
         const i = second ? k-lanes+1 : k;
@@ -341,7 +345,7 @@ export class TerrainPrefetch {
         if (second) {
           const lod = slot?.busy?.node.lod;
           if (!lod || slot.next || slot.slow || lod.startupPriority || lod.planet.depthField
-            || held >= capacity-lanes) continue;
+            || held >= room-lanes) continue;
         } else if (slot?.busy) continue;
         // The foreground builder prioritizes land. Let reserved lanes work
         // ahead on signed water depth even while the land ladder refines.
@@ -370,7 +374,7 @@ export class TerrainPrefetch {
           // building land synchronously while all the workers sit idle.
           // Keep two waves of land work free, even on a water-only pass
           // just before a new set of terrain children enters the queue.
-          const limit = p.depthField ? capacity - 2 * Math.max(this.limit, lanes) : capacity;
+          const limit = p.depthField ? room - 2 * Math.max(this.limit, lanes) : room;
           if (!cached && !urgent && held >= limit) continue;
           const sibling = current?.parent && node.parent === current.parent;
           const distance = rank(node, urgent);
@@ -385,7 +389,7 @@ export class TerrainPrefetch {
         // the next set of children even exists. Reclaim only a completed,
         // non-blocking result, never a busy worker or a live dependency.
         const samples = this.jobs.get(next)?.values;
-        if (!samples && held >= capacity) {
+        if (!samples && held >= room) {
           for (const [node, job] of this.jobs) {
             if (job.values && !job.told && !blocksGround(node)) {
               this.jobs.delete(node);
@@ -393,7 +397,7 @@ export class TerrainPrefetch {
               break;
             }
           }
-          if (held >= capacity) return;
+          if (held >= room) return;
         }
         if (!samples) held++;
         this.send(slot ?? this.enlist(), next, samples);

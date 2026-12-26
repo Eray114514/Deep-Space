@@ -559,9 +559,11 @@ export class Universe {
     }
     if (!view) return transitSky;
     const gain = sky.adapt(camera, origin, this.system, dt);
-    this.spaceRadiance.setDimming(1 - (1 - this._starDim) * gain * transitSky);
+    // How long the film is held open for the sky alone (tools/cinema): 1 is what the eye sees.
+    const open = this.skyExposure ?? 1;
+    this.spaceRadiance.setDimming(1 - (1 - this._starDim) * gain * transitSky * open);
     // Resolved stars stay visible a little longer than the diffuse band.
-    return transitSky * Math.pow(gain, .82);
+    return transitSky * Math.pow(gain, .82) * Math.sqrt(open);
   }
 
   dispose() {

@@ -2,11 +2,12 @@ import { Vector3, Quaternion, Matrix4, Euler } from 'three';
 import { TIME } from '../../src/shaders.js';
 import { createWeatherFixture } from '../../src/weather-field.js';
 import { findLandingSite, GEAR_GROUND_Y } from '../../src/ship-landing.js';
-import { workerClock } from '../../src/terrain-prefetch.js';
+import { wholeMachine, workerClock } from '../../src/terrain-prefetch.js';
 import { treesGrown } from '../../src/vegetation/tree-nursery.js';
+import { groundView } from '../../src/webgpu/world/ground-pages.js';
 import { flockSettings, prepareRoute } from '../../src/life/flock.js';
 import { timeline } from './timeline.js';
-import { exposure, exposer } from './shutter.js';
+import { exposure, exposer, pupil } from './shutter.js';
 
 const v = (...a) => new Vector3(...a);
 const rad = Math.PI / 180;
@@ -103,7 +104,7 @@ function driver(pool, p, places) {
 
 function choreography(d, p, given, seed) {
   const s = levelled(p, given);
-  const sample = timeline(s, seed);
+  const sample = timeline(s, seed), least = s.low ?? 0.45;
   let { up, north, at } = surface(p, s);
   let pad;
   if (s.pad) {
@@ -138,13 +139,13 @@ function choreography(d, p, given, seed) {
       : s.relative === 'ship' ? craft.clone().add(v(...cam.pos).applyQuaternion(turn))
       : s.relative === 'rover' ? planetPoint(v(...cam.pos).applyQuaternion(pose(car.up, car.dir)).add(car.pos))
       : s.relative === 'station' ? station().add(v(...cam.pos).applyQuaternion(port.group.quaternion))
-        : planetPoint(at(cam.pos, 0.45));
+        : planetPoint(at(cam.pos, least));
     const here = p.worldPositionToLocal(eye, v()), n = here.clone().normalize();
     const sea = p.hasLiquid && here.length() < p.seaRadius + 40
       ? p.sampleWaterSurface(here, d.celestialClock.hours, { normal: false }) : null;
-    const safe = Math.max(floor(p, n), sea?.wet ? sea.surfaceRadius : -Infinity) + 0.45;
+    const safe = Math.max(floor(p, n), sea?.wet ? sea.surfaceRadius : -Infinity) + least;
     if (here.length() < safe) eye.copy(planetPoint(here.copy(n).multiplyScalar(safe)));
-    return { cam, hull, local, turn, craft, eye, here, clearance: here.length() - safe + 0.45 };
+    return { cam, hull, local, turn, craft, eye, here, clearance: here.length() - safe + least };
   }
   const { nav, camera, ship } = d;
   d.steer = s.rover ? driver(NMS.rover, p, s.rover.path.map(([x, z]) => at([x, 0, z]))) : null;
@@ -165,6 +166,7 @@ function choreography(d, p, given, seed) {
     if (target && target.lengthSq() < 1e-14) throw Error('Empty look ray. Check camera path.');
     nav.quat.copy(target ? pose(upWorld, target.normalize()) : ref).multiply(angles(cam));
     d.fov = 2 * Math.atan(12 / cam.mm) / rad;
+    d.focus = s.aperture ? cam.focus : 0;
     d.position = here.toArray();
     d.clearance = clearance;
     d.orientation = p.frameOrientation.clone().invert().multiply(nav.quat).toArray();
@@ -197,6 +199,15 @@ function choreography(d, p, given, seed) {
     camera.position.setScalar(0);
     camera.quaternion.copy(nav.quat);
     camera.fov = d.fov;
+    // An open lens sees the world from all of its width at once: every step of the exposure
+    // from another place in it, turned so that what is in focus stays where it is.
+    if (d.focus > 0 && d.pupil) {
+      const wide = 0.0005 * 24 / (2 * Math.tan(d.fov * rad / 2)) / s.aperture;
+      const [x, y] = d.pupil.map(c => c * wide);
+      camera.position.set(x, y, 0).applyQuaternion(nav.quat);
+      camera.quaternion.multiply(new Quaternion().setFromEuler(
+        new Euler(-Math.atan(y / d.focus), Math.atan(x / d.focus), 0)));
+    }
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld(true);
   };
@@ -236,20 +247,32 @@ function pending(d, p) {
   return stats;
 }
 
-// A drawn frame takes one baked plant to the card. After a cut there may be scores.
-async function hand(draw, device) {
-  const left = () => NMS._ff.voxels?.packs.filter(q => q.baked).length ?? 0;
-  for (let had = Infinity, now = left(); now && now < had;) {
-    had = now;
+// What only drawn frames bring in: one baked plant each, and a few pages of the ground.
+// After a cut there may be hundreds. Programs still being compiled are waited for as well:
+// until theirs are there the trees are not taken in at all, however many frames are drawn.
+const undrawn = d => (NMS._ff.voxels?.packs.filter(q => q.baked).length ?? 0) + groundView.missing + d.busy;
+// Some never come in, for there is no place for them in this view (trees, from high up).
+// Once that has been found out, the frames after it need not find it out again.
+async function hand(d, draw, device) {
+  const most = groundView.most;
+  groundView.most = 24;
+  const until = wall() + 180000;
+  let left = 0;
+  for (let had = Infinity, stuck = 0, now; (now = left = undrawn(d)) && stuck < (now <= d.idle ? 1 : 40) && wall() < until; had = Math.min(had, now)) {
+    stuck = now < had || d.busy ? 0 : stuck + 1;
+    if (d.busy) await sleep(25);
     draw();
     await device.queue.onSubmittedWorkDone();
-    now = left();
   }
+  d.idle = left;
+  groundView.most = most;
 }
 
 // A wait only pumps producers. No call to updateFrame, renderWorldFrame,
 // FSR, exposure, rigid motion or the gameplay clock belongs in this loop.
 async function settle(d, p, cut) {
+  // Nothing is drawn after a cut before all is there: every thread works on the ground.
+  wholeMachine.lanes = Math.max(8, (navigator.hardwareConcurrency || 8) - 4);
   const start = wall(), local = p.worldPositionToLocal(d.nav.pos, v());
   const offset = d.nav.pos.clone().sub(p.posUniv), alt = p.altitudeAt(offset);
   d.nearTrees = alt < 26000;
@@ -260,6 +283,16 @@ async function settle(d, p, cut) {
     if (wall() > next) {
       console.info('cinema loading', JSON.stringify({ ...jobs, count, elapsed: Math.round(wall() - start) }));
       next = wall() + 15000;
+    }
+    if (cut) {
+      const now = wall(), tell = d.told ??= {}, spent = now - (d.toldAt ?? start), names = Object.keys(jobs);
+      d.toldAt = now;
+      for (const name of names) tell[name] = (tell[name] ?? 0) + spent;
+      if (names.length === 1) tell['only ' + names[0]] = (tell['only ' + names[0]] ?? 0) + spent;
+      if (jobs.tiles) for (const body of d.universe.planets()) for (const key of ['lod', 'waterLod']) {
+        const n = body[key]?.update ? d.pendingChunks(body[key]) : 0;
+        if (n) tell[(body === p ? 'own ' : 'other ') + key] = (tell[(body === p ? 'own ' : 'other ') + key] ?? 0) + spent;
+      }
     }
     if (!Object.keys(jobs).length) {
       if (++quiet >= (cut ? 4 : count ? 2 : 1)) break;
@@ -283,7 +316,7 @@ async function settle(d, p, cut) {
       // this synchronous slice. Never yield the page with this clock.
       const fixed = performance.now, stamp = fixed();
       performance.now = () => stamp + wall() - start;
-      try { d.flushChunkQueue(cut ? 24 : 8); }
+      try { d.flushChunkQueue(cut ? 40 : 8, cut); }
       finally { performance.now = fixed; }
     }
     if (!p.isGasGiant) {
@@ -307,6 +340,10 @@ async function settle(d, p, cut) {
 
 export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter = 0.5 }) {
   const d = window.__NMS_CAPTURE__, pipeline = NMS._pipeline;
+  d.told = {};
+  d.toldAt = undefined;
+  d.idle = undefined;
+  const spent = { place: wall(), cut: 0, hand: 0, step: 0, gpu: 0, copy: 0, hands: 0 };
   if (!NMS._renderer.isWebGPURenderer) throw Error('Hardware WebGPU required');
   d.hold = true;
   while (!d.manual) await sleep(5);
@@ -331,11 +368,16 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
   NMS.setBuildBudget(80);
   NMS.shipViewDebug.setViewMode('chase');
   NMS.shipVisible(!!s.ship);
-  if (s.weather || s.coverage !== undefined) {
-    const override = s.coverage === undefined ? {} : { coverage: s.coverage };
+  if (s.weather || s.coverage !== undefined || s.high !== undefined) {
+    const override = {
+      ...(s.coverage === undefined ? {} : { coverage: s.coverage }),
+      // (a thin even sheet of ice, which the sun shows through)
+      ...(s.high === undefined ? {} : { highMask: s.high, highType: 0.1 }),
+    };
     NMS.setWeatherFixture(i, createWeatherFixture(s.weather || 'cumulus', override));
   }
   NMS.setCloudsVisible(s.clouds !== false, i);
+  d.universe.skyExposure = s.stars ?? 1;
   if (s.rover) await NMS.rover.load(); else if (d.steer) NMS.rover.stow();
   const base = choreography(d, p, s, seed);
   d.ride = d.steer?.ride;
@@ -360,7 +402,10 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
   d.ship.liftOpen = 0;
   const canvas = NMS._renderer.domElement, steps = exposure(fps, samples, shutter);
   const plate = samples > 1 ? exposer(device, innerWidth, innerHeight) : null;
-  const step = async (index, { at, dt }) => {
+  const pupils = pupil(samples);
+  const step = async (index, { at, dt }, k = -1) => {
+    // (there and back again, or the last step of a frame lay across the lens from the next)
+    d.pupil = k < 0 ? null : pupils[index % 2 ? samples - 1 - k : k];
     const now = index / fps + at, seconds = since + warmup / fps * !!d.since + now;
     d.dt = dt;
     d.t = Math.max(0, now);
@@ -378,7 +423,10 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
     performance.now = () => stamp;
     d.steer?.step(dt);
     d.updateFrame(stamp);
+    const from = wall();
+    if (index === -warmup) spent.place = from - spent.place;
     const waits = await settle(d, p, index === -warmup);
+    if (index === -warmup) spent.cut = wall() - from;
     if (index === -warmup) pipeline.invalidateTemporalHistory('cinema-cut');
     let drawn = d.renderWorldFrame();
     // A cut to another kind of world may still be compiling its programs in the pre-roll.
@@ -387,7 +435,11 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
       drawn = d.renderWorldFrame();
     }
     if (!drawn) throw Error('World draw rejected at frame ' + index);
-    if (index < 0) await hand(() => d.renderWorldFrame(), device);
+    if (index < 0) {
+      const from = wall();
+      await hand(d, () => { spent.hands++; d.renderWorldFrame(); }, device);
+      spent.hand += wall() - from;
+    }
     if (canvas.width !== innerWidth || canvas.height !== innerHeight) throw Error('Canvas resolution mismatch');
     return waits;
   };
@@ -395,23 +447,32 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
     const start = wall();
     let waits = 0;
     if (!plate || index < 0) waits = await step(index, { at: 0, dt: 1 / fps });
-    else for (const part of steps) {
-      waits += await step(index, part);
+    else for (const [k, part] of steps.entries()) {
+      const from = wall();
+      waits += await step(index, part, k);
       if (save) plate.expose(canvas);
+      const drawn = wall();
       await device.queue.onSubmittedWorkDone();
+      spent.step += drawn - from;
+      spent.gpu += wall() - drawn;
     }
+    const from = wall();
     if (save) await d.copy(plate ? plate.print() : canvas, index);
     await device.queue.onSubmittedWorkDone();
+    spent.copy += wall() - from;
     if (NMS._renderer._isDeviceLost) throw Error('GPU lost');
     return { index, waits, hours: d.celestialClock.hours, position: d.position, fov: d.fov,
       clearance: d.clearance, orientation: d.orientation,
-      speed: d.speed, ms: wall() - start, sequence: pipeline.frameState.sequence };
+      speed: d.speed, ms: wall() - start, spent: { step: spent.step, gpu: spent.gpu, copy: spent.copy }, sequence: pipeline.frameState.sequence };
   };
+  const roll = wall();
   for (let i = -warmup; i < 0; i++) await d.tick(i, false);
+  spent.roll = wall() - roll;
   d.since = since + warmup / fps + s.duration;
-  return { base, planet: p.name, radius: p.R, altitude: NMS.stats().alt, gpu: NMS.stats().gpu,
+  const round = o => Object.fromEntries(Object.entries(o).map(([k, n]) => [k, Math.round(n) / 1000]));
+  return { spent: { ...round(spent), hands: spent.hands }, told: round(d.told), base, planet: p.name, radius: p.R, altitude: NMS.stats().alt, gpu: NMS.stats().gpu,
     renderer: 'webgpu', quality: d.profile ? 'cinema' : NMS.stats().quality, baseQuality: NMS.stats().quality,
     shadowSize: pipeline.world.shadow?.size?.[0], voxels: NMS._ff.voxels?.revision,
     cloudSize: pipeline.cloudPass && [pipeline.cloudPass.target.width, pipeline.cloudPass.target.height],
-    sun: Math.asin(p.sunDirLocal.dot(v(...s.dir).normalize())) / rad, ready: pending(d, p) };
+    sun: Math.asin(p.sunDirLocal.dot(v(...s.dir).normalize())) / rad, ready: { ...pending(d, p), ...(undrawn(d) ? { undrawn: undrawn(d) } : {}) } };
 }

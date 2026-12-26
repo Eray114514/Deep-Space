@@ -51,11 +51,12 @@ function track(keys, ship, duration, flow) {
     return [k.t, k.pos[j], k.velocity?.[j]];
   }), flow));
   const defaults = ship ? { yaw: 0, pitch: 0, roll: 0, gear: 0, drive: 0.6, lift: 0 }
-    : { yaw: 0, pitch: 0, roll: 0, mm: 24 };
+    : { yaw: 0, pitch: 0, roll: 0, mm: 24, focus: 0 };
   for (const k of keys) {
     for (const name of Object.keys(k)) check(name in defaults || ['pos','velocity','t'].includes(name), 'key field ' + name);
     for (const name of ['gear', 'drive', 'lift']) if (name in k) check(unit(k[name]), name);
     if ('mm' in k) check(finite(k.mm) && k.mm >= 6 && k.mm <= 600, 'lens');
+    if ('focus' in k) check(finite(k.focus) && k.focus >= 0, 'focus');
   }
   const fields = Object.entries(defaults).map(([name, value]) => {
     const pts = keys.filter(k => name in k).map(k => [k.t, k[name]]);
@@ -83,10 +84,14 @@ export function timeline(s, seed = 'cinema') {
   check(s.pad === undefined || typeof s.pad === 'boolean' && (!s.pad || s.ship), 'landing pad');
   check(s.clouds === undefined || typeof s.clouds === 'boolean', 'cloud visibility');
   check(s.weatherHours === undefined || finite(s.weatherHours), 'weather hour');
+  check(s.stars === undefined || finite(s.stars) && s.stars > 0, 'star exposure');
   check(finite(s.hours ?? 0) && finite(s.sun ?? 0) && Math.abs(s.sun ?? 0) <= 90, 'light');
   check(!s.phase || ['morning','evening'].includes(s.phase), 'sun phase');
   check(finite(s.handheld ?? 0) && (s.handheld ?? 0) >= 0, 'handheld');
   check(s.coverage === undefined || unit(s.coverage), 'coverage');
+  check(s.high === undefined || unit(s.high), 'high cloud');
+  check(s.aperture === undefined || finite(s.aperture) && s.aperture >= 0.7, 'aperture');
+  check(s.low === undefined || finite(s.low) && s.low >= 0.05, 'least height');
   check(!s.weather || ['clear','cumulus','stratus','storm','snow','fog'].includes(s.weather), 'weather');
   const camera = track(s.camera, false, s.duration, s.flow), ship = s.ship && track(s.ship, true, s.duration, s.flow);
   const rates = Array.isArray(s.rate) ? s.rate : [[0, s.rate ?? 60]];
