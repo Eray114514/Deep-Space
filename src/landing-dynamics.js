@@ -47,6 +47,9 @@ const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const FEEL = 0.45, SLOW = 1.3, CATCH = 7.6, TOUCH = 0.95, WALK = 1.7;
 // With the hull's origin this far over the pad all three legs hang free.
 const CLEAR = 2.2;
+// Skimming the ground it may be on its way up over a rise. Close to it the ship stops that
+// as hard as it does in flight (flight-terrain-follow.js), m/s², instead of sailing on up.
+const HOLD_DOWN = 32;
 // Down among trees no faster than this, and slower for one that is among them already.
 const WADE = 8, WADE_LOW = 4.5;
 
@@ -205,7 +208,7 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     // a tilt shrinks, what it does stays. On the ground the hull is what it is.
     const low = smooth(8, 2.5, y), trimP = flare * low, trimR = hang * low, swivel = down ? 1 : 1 + 1.8 * smooth(14, 3.5, y);
     const nose = trimP + (pitch - trimP) / swivel, bank = trimR + (roll - trimR) / swivel;
-    samples.push(x, y, z, yaw, nose, bank, lean, strut[0], strut[1], strut[2], lift, 0);
+    samples.push(x, y, z, yaw, nose, bank, lean, strut[0], strut[1], strut[2], Math.max(0, lift), 0);
     if (touch >= 0 && t - touch >= settle) break;
     if (hover && touch < 0 && t > 1 && Math.abs(y) < 0.25 && Math.abs(vy) < 0.5 && r < 0.6 && speed < 0.6) touch = t;
 
@@ -283,7 +286,8 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
       if (held < sink) { sink = held; slope1 = above > 0 ? CATCH * haste : 0; }
     }
     let ay = 2.4 * (-sink - vy) + (vy < 0 && sink > 0 ? slope1 * clamp(-vy / Math.max(sink, 0.5), 0, 1.1) : 0);
-    ay = clamp(ay, -fall, 0.84 * G0 * haste);
+    const stop = vy > 0 && !hover ? mix(Math.max(HOLD_DOWN, fall), fall, smooth(24, 90, y)) : fall;
+    ay = clamp(ay, -stop, 0.84 * G0 * haste);
     // Jets splashing back off the ground push up under the belly.
     const cushion = down || hover ? 0 : 0.075 * g * Math.exp(-Math.max(0, y - foot) / 2.2);
     // The pilot has felt it before, but not quite in time.

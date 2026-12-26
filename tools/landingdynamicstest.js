@@ -275,6 +275,13 @@ for (const gravity of [2, 9.8, 16]) for (const y of [2.2, 5.7, 12, 40, 200]) for
   }
   assert.ok(top < Math.max(y, 8) + 0.5 && low > 1.2, `from ${y} m at ${-vy} m/s down, gravity ${gravity}: between ${low.toFixed(2)} and ${top.toFixed(1)} m`);
 }
+// The cushion that carries a low flight over a rise may be throwing it upward as it is told
+// to land. That is stopped in a few metres, as in flight, not flown out to treetop height.
+for (const gravity of [2, 9.8, 16]) for (const vy of [7, 15, 24, 30]) for (const v of [0, 40, 80]) {
+  const track = flyDescent({ start: { x: 0, y: 0.8, z: 4 + v, vx: 0, vy, vz: -v, yaw: 0, pitch: 0.06, roll: 0 }, gravity });
+  let top = -Infinity; for (let i = 0; i < track.count; i++) top = Math.max(top, track.data[i * STRIDE + Y]);
+  assert.ok(top < 8.5 + vy * 0.2 + vy * vy / 60, `rising at ${vy} m/s as it is told to land, gravity ${gravity}: up to ${top.toFixed(1)} m`);
+}
 // Skimming a slope towards a pad farther up, it starts below it. It climbs over the pad and
 // settles: legs that count as pressed into the hill would throw it away.
 for (const gravity of [2, 9.8, 16]) for (const y of [-40, -12, -3, 0, 1.5]) for (const far of [12, 30, 90, 260]) for (const v of [0, 30, 80]) {

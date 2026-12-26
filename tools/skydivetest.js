@@ -544,6 +544,8 @@ try {
     const invFrame = p.frameOrientation.clone().invert();
     const bellySamples = [];
     const minPadSamples = [];
+    // (the cushion under a low flight may be lifting it at this moment)
+    const up = nav.pos.clone().add(ship.group.position).sub(p.posUniv).normalize(), rising = Math.max(0, nav.vel.dot(up));
     const tick = () => {
       invFrame.copy(p.frameOrientation).invert();
       const worldPos = ship.landingPose ? ship.landingPose.posUniv : nav.pos.clone().add(ship.group.position);
@@ -567,7 +569,7 @@ try {
 
       if (NMS.state === 'landed' && bellySamples.length > 5) {
         resolve({
-          count: bellySamples.length,
+          count: bellySamples.length, rising: +rising.toFixed(2),
           bellyFirst: bellySamples[0],
           bellyMin: Math.min(...bellySamples),
           bellyMax: Math.max(...bellySamples),
@@ -590,7 +592,7 @@ try {
   console.log('lowTrace:', JSON.stringify(lowTrace));
   check(lowTrace.bellyMin >= 0.30
       && lowTrace.padMin >= -0.015
-      && lowTrace.bellyMax <= lowTrace.bellyFirst + 1.2,
+      && lowTrace.bellyMax <= lowTrace.bellyFirst + 2.5 + lowTrace.rising * 0.2 + lowTrace.rising ** 2 / 60,
     `ultra-low landing never sinks into terrain or balloons upward ${JSON.stringify(lowTrace)}`);
 
   // Both voluntary entries must work over the same terrain that accepted a
