@@ -38,11 +38,7 @@ assert.equal(sharedMaterial.envMap, sharedEnvironment,
 assert.equal(localProbeMaterial.envMap, localEnvironment,
   'shared environment traversal overwrote a zone-owned local probe');
 
-const [spaceSource, halcyonSource] = await Promise.all([
-  readFile(new URL('../src/space-radiance.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/halcyon/materials.js', import.meta.url), 'utf8'),
-]);
+const spaceSource = await readFile(new URL('../src/space-radiance.js', import.meta.url), 'utf8');
 assert(!spaceSource.includes('Math.random('), 'space background is not deterministic');
-assert(!halcyonSource.includes('Math.random('), 'ship reflection fallback is not deterministic');
 console.log(`PASS: deterministic non-black space radiance ${first.stats.fingerprint}; `
   + `Milky Way/outside ${(first.stats.bandMeanLuma / first.stats.outsideMeanLuma).toFixed(2)}x`);

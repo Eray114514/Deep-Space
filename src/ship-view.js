@@ -1,10 +1,8 @@
 // Ship view & interior controller — the HALCYON's first-person & parked-view layer.
 //
-// Ported from the early flight prototype, engine.ts (cockpit /
-// walk / seat-move / ramp logic), re-pointed at 深空's camera-centric model:
-// there, the ship was the flight body and the camera hung off it; here the
-// camera (nav) is the flight body and the ship is a camera-relative model.
-// The two are bridged with a ship-local camera pose:
+// The cockpit view, walking about inside, getting in and out of the seat, and
+// the ramp. The camera (nav) is the flight body and the ship is a
+// camera-relative model; the two are bridged with a ship-local camera pose:
 //
 //     nav  = anchor ∘ localCam        (anchor = the hull's universe pose)
 //
@@ -1308,7 +1306,7 @@ export class ShipView {
   /* ---- camera & hull pose --------------------------------------------- */
 
   /**
-   * Cockpit-only camera dressing: free look plus the demo's throttle shake
+   * Cockpit-only camera dressing: free look plus throttle shake
    * and rotational sway. Applied after main.js copies nav.quat.
    */
   applyCockpitLook(camera, drive, atmosphere = 0) {

@@ -153,9 +153,6 @@ if (window.deepSpaceGate) await window.deepSpaceGate;
 import { PlanetLife } from './life/index.js';
 import { Waterfalls } from './waterfalls/index.js';
 const qs = new URLSearchParams(location.search);
-// The unified look is the production baseline. `renderlook=legacy` remains a
-// deterministic developer A/B path, not a second player-facing renderer.
-const RENDER_LOOK_NEXT = qs.get('renderlook') !== 'legacy';
 // The materials of trees and grass add a light of the sky from every side to that of
 // the hemisphere, as much again: their shaded sides were as light as the lit ones.
 const PLANT_SKY = 0.3;
@@ -206,7 +203,6 @@ function createUniverse(seed, { deferSecondaryHomeBodies = false } = {}) {
     }),
     renderer,
     spaceRadianceResolution: QUALITY_PROFILE.spaceRadianceResolution,
-    renderLook: RENDER_LOOK_NEXT,
     deferSecondaryHomeBodies,
     initialHomeBodies: initialPlanetIdx + 1,
   });
@@ -297,7 +293,7 @@ renderer.setPixelRatio(useFsr ? displayDpr() : renderDpr);
 // Water can disable its transmission, but cockpit glass still needs a valid
 // shared transmission target. Zero here creates a 0×0 framebuffer for glass.
 renderer.transmissionResolutionScale = QUALITY_PROFILE.waterTransmissionScale || 0.5;
-renderer.toneMapping = RENDER_LOOK_NEXT ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.AgXToneMapping;
 renderer.toneMappingExposure = 1.1;
 renderer.shadowMap.enabled = true;
 // r183 aliases the removed PCFSoft path to PCF on the first shadow render.
@@ -697,7 +693,7 @@ function prewarmAboard() {
   ship.setForegroundOnly(true);
   configureShipForegroundLightingLayers();
   body?.setLayer(ship.separateInterior ? SHIP_INTERIOR_LAYER : SHIP_FOREGROUND_LAYER);
-  foregroundPass.setLayers(RENDER_LOOK_NEXT ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER] : [SHIP_FOREGROUND_LAYER]);
+  foregroundPass.setLayers([SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]);
   try {
     return nodePipeline.prewarm(scene, camera, { programsOnly: true });
   } finally {
@@ -744,10 +740,10 @@ function prewarmLoadedShipPipelines() {
       for (const texture of textures) renderer.initTexture(texture);
     }, options);
     await compileLayer(SHIP_FOREGROUND_LAYER, 'readBuffer');
-    if (RENDER_LOOK_NEXT) await compileLayer(SHIP_INTERIOR_LAYER, 'readBuffer');
+    await compileLayer(SHIP_INTERIOR_LAYER, 'readBuffer');
     // Parked hull/interior need the production WORLD light and HDR families too.
     await compileLayer(0, 'writeBuffer');
-    if (RENDER_LOOK_NEXT) await compileLayer(SHIP_INTERIOR_LAYER, 'writeBuffer');
+    await compileLayer(SHIP_INTERIOR_LAYER, 'writeBuffer');
     await nodePipeline.prepare(prewarmAboard, options);
   };
   void prepare().then(() => {
@@ -1117,9 +1113,9 @@ async function prewarmGameplayPipelines() {
   if (ship.heroLoaded && !shipPipelinesWarmed && !shipPipelineWarmPending) {
     const shipVariants = [
       [SHIP_FOREGROUND_LAYER, 'readBuffer'],
-      ...(RENDER_LOOK_NEXT ? [[SHIP_INTERIOR_LAYER, 'readBuffer']] : []),
+      [SHIP_INTERIOR_LAYER, 'readBuffer'],
       [0, 'writeBuffer'],
-      ...(RENDER_LOOK_NEXT ? [[SHIP_INTERIOR_LAYER, 'writeBuffer']] : []),
+      [SHIP_INTERIOR_LAYER, 'writeBuffer'],
     ];
     for (const [layer, buffer] of shipVariants) {
       if (parallelOpening) await yieldOpening();
@@ -1164,18 +1160,6 @@ function prewarmVoyageWake(isCurrent = () => !startupPrewarmExpired) {
 }
 
 function configureShipForegroundLightingLayers() {
-  if (!RENDER_LOOK_NEXT) {
-    for (const light of [ambient, hemi, headlamp, sunShadow]) {
-      light.layers.enable(SHIP_FOREGROUND_LAYER);
-    }
-    for (const view of universe.system?.starViews || []) {
-      view.light.layers.enable(SHIP_FOREGROUND_LAYER);
-    }
-    for (const view of universe.fadingSystem?.starViews || []) {
-      view.light.layers.enable(SHIP_FOREGROUND_LAYER);
-    }
-    return;
-  }
   // The ship owns a calibrated exterior rig driven by the shared LightingFrame
   // and outdoor/space PMREM. Keeping world ambient, hemi, headlamp, terrain
   // shadow lights or star points on its foreground pass double-lights the hull
@@ -1207,14 +1191,14 @@ const MAIN_PIPELINE_OPTIONS = Object.freeze({
   liteClouds: CLOUDS_ENABLED,
   liteCloudOptions: QUALITY_PROFILE.liteClouds,
   bloomEnabled: qs.get('post') !== '0' && QUALITY_PROFILE.bloom,
-  bloomStrength: RENDER_LOOK_NEXT ? (IS_TOUCH ? 0.18 : 0.21) : (IS_TOUCH ? 0.35 : 0.5),
-  bloomRadius: RENDER_LOOK_NEXT ? 0.32 : 0.4,
-  bloomThreshold: RENDER_LOOK_NEXT ? 1.38 : 1.05,
-  gtaoEnabled: RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0' && QUALITY_PROFILE.ao,
+  bloomStrength: IS_TOUCH ? 0.18 : 0.21,
+  bloomRadius: 0.32,
+  bloomThreshold: 1.38,
+  gtaoEnabled: qs.get('post') !== '0' && qs.get('gtao') !== '0' && QUALITY_PROFILE.ao,
   foregroundLayer: SHIP_FOREGROUND_LAYER,
-  interiorLayer: RENDER_LOOK_NEXT ? SHIP_INTERIOR_LAYER : null,
+  interiorLayer: SHIP_INTERIOR_LAYER,
   foregroundMsaa: (QUALITY_LOW || window.matchMedia('(pointer: coarse)').matches || qs.get('fgmsaa') === '0') ? 0 : 4,
-  realisticGrade: RENDER_LOOK_NEXT,
+  realisticGrade: true,
   starGlare: true,
 });
 const nodePipeline = new WebGPUFramePipeline(renderer, scene, camera, MAIN_PIPELINE_OPTIONS);
@@ -1480,7 +1464,7 @@ if (parallelOpening) for (const planet of universe.system.planets) primeOpeningG
 universe.timeHours = celestialClock.hours;
 universe.system.updateCelestial(celestialClock.hours);
 const sceneRadiance = new SceneRadianceState(renderer, scene, universe, {
-  enabled: RENDER_LOOK_NEXT,
+  enabled: true,
   probeResolution: QUALITY_PROFILE.reflectionProbeResolution,
 });
 const sceneBuildBudget=new FrameWorkBudget();
@@ -1974,7 +1958,6 @@ const _horC = new THREE.Color();
 const _cloudCol = new THREE.Color();
 const _warmA = new THREE.Color();
 const _warmB = new THREE.Color();
-const _warmC = new THREE.Color();
 let envSunset = 0;
 let skyOvercast = 0;
 let sunShaftDebug = { reason: 'not-updated', strength: 0 };
@@ -2809,8 +2792,7 @@ const ui = new UI({
     if (detailChanged) {
       QUALITY_PROFILE = resolveQualityProfile(saved, gpuName, qualityDisplay);
       setTerrainScreenError(QUALITY_PROFILE.terrainScreenError);
-      if (QUALITY_PROFILE.ao && !nodePipeline.gtaoPass &&
-          RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0') {
+      if (QUALITY_PROFILE.ao && !nodePipeline.gtaoPass && qs.get('post') !== '0' && qs.get('gtao') !== '0') {
         nodePipeline.gtaoPass = nodePipeline.post.ensureGtao(camera);
       }
       // Preserve current adaptive reductions. Switching a light must not
@@ -3420,7 +3402,7 @@ function canEnterPhotoMode() {
 // (including collision queries) still use these same bindings.
 function photoQualityContext() {
   const base = QUALITY_PROFILE, stage = adaptiveStage, locked = adaptiveQualityLocked;
-  const effects = RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0';
+  const effects = qs.get('post') !== '0' && qs.get('gtao') !== '0';
   return {
     base, overrides: graphicsSettings.overrides, pipeline: nodePipeline, camera, effects,
     fields: { scatter, farFlora, rockField, plantField },
@@ -4527,7 +4509,7 @@ const landingWash = new LandingWash(scene, SHIP_FOREGROUND_LAYER);
 const washLight = { sun: new THREE.Vector3(), key: new THREE.Color(), sky: new THREE.Color(), bounce: new THREE.Color(), lamp: 0 };
 // The very lights the ground is drawn with, for what drifts over it.
 function outdoorLight() {
-  washLight.sun.copy(RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : sunDirCam);
+  washLight.sun.copy(lightingFrame.keyDirectionWorld);
   washLight.key.copy(sunShadow.color).multiplyScalar(sunShadow.intensity);
   washLight.sky.copy(hemi.color).multiplyScalar(hemi.intensity); washLight.bounce.copy(hemi.groundColor).multiplyScalar(hemi.intensity);
   _warmA.copy(ambient.color).multiplyScalar(ambient.intensity); washLight.sky.add(_warmA); washLight.bounce.add(_warmA);
@@ -8013,7 +7995,7 @@ function ambience(dt = 1 / 60) {
       hemi.intensity = underwaterEnv.hemiIntensity;
       hemi.color.setRGB(...underwaterEnv.hemiSky);
       hemi.groundColor.setRGB(...underwaterEnv.hemiGround);
-    } else if (RENDER_LOOK_NEXT) {
+    } else {
       const atmoRoot = Math.sqrt(Math.max(0, Math.min(inAtmo, 1.2)));
       const shadowMax = Math.max(
         lightingFrame.shadowTint.r, lightingFrame.shadowTint.g, lightingFrame.shadowTint.b, 0.001,
@@ -8028,15 +8010,6 @@ function ambience(dt = 1 / 60) {
       shapeDaylightFill(hemi, lightingFrame);
       // where there is no haze, sunlit dust is all that lights a shaded side
       if (p.bare) hemi.groundColor.multiplyScalar(lerp(2.6, 1, clamp(inAtmo, 0, 1)));
-    } else {
-      hemi.intensity = (0.055 + (1 - day) * 0.06) * clearSpace
-        + Math.sqrt(Math.max(0, inAtmo)) * (0.018
-          + day * environmentState.directTransmittance * 0.36
-          + environmentState.skyIrradiance * 0.18
-          + envSunset * 0.11);
-      hemi.color.copy(p.skyColorLin || _sky)
-        .lerp(_warmC.setRGB(0.72, 0.24, 0.16), envSunset * 0.42);
-      hemi.groundColor.copy(p.pal.land[Math.min(2, p.pal.land.length - 1)].c);
     }
 
     // the sky dome: horizon glow, deeper zenith, sun halo
@@ -8060,7 +8033,7 @@ function ambience(dt = 1 / 60) {
       smoothstep(0.28, 0.72, altitudeFraction), p.stellarLightField);
   } else {
     orientSkyLight(hemi, null);
-    hemi.intensity = RENDER_LOOK_NEXT ? 0.014 : 0.035;
+    hemi.intensity = 0.014;
     hemi.color.setRGB(0.18, 0.24, 0.38);
     hemi.groundColor.setRGB(0.035, 0.045, 0.07);
     envSunset = 0;
@@ -8103,18 +8076,13 @@ function ambience(dt = 1 / 60) {
   // Subtle short-range personal work-light on foot at night: softly fills
   // boots/ground right at the player without washing out HALCYON VII or moonlight
   headlamp.intensity = devHeadlampEnabled && state === 'walk' && !motorPool?.aboard && day < 0.4
-    ? (0.4 - day) * (RENDER_LOOK_NEXT ? 6.5 : 80) : 0;
+    ? (0.4 - day) * 6.5 : 0;
   const atmosphereRoot = Math.sqrt(Math.max(0, inAtmo));
-  if (RENDER_LOOK_NEXT) {
-    // Keep isotropic ambient minimal; directional hemi + IBL + GTAO provide sculptural fill
-    const nightStarFloor = lightingFrame.night * smoothstep(0.35, 0.88, lightingFrame.proximity) * 0.016;
-    ambient.intensity = 0.008 * (1 - atmosphereRoot)
-      + atmosphereRoot * (0.012 + day * 0.036 + envSunset * 0.016)
-      + nightStarFloor;
-  } else {
-    ambient.intensity = (0.045 + (1 - day) * 0.035) * (1 - atmosphereRoot)
-      + atmosphereRoot * (0.012 + day * 0.153 + envSunset * 0.038);
-  }
+  // Keep isotropic ambient minimal; directional hemi + IBL + GTAO provide sculptural fill
+  const nightStarFloor = lightingFrame.night * smoothstep(0.35, 0.88, lightingFrame.proximity) * 0.016;
+  ambient.intensity = 0.008 * (1 - atmosphereRoot)
+    + atmosphereRoot * (0.012 + day * 0.036 + envSunset * 0.016)
+    + nightStarFloor;
   envInAtmo = inAtmo;
   envDay = day;
   // hand the sun over to the shadow-casting light near the ground
@@ -8123,75 +8091,66 @@ function ambience(dt = 1 / 60) {
     : nearestAlt;
   shadowBlend = nearest && !nearest.isGasGiant ? 1 - smoothstep(3200, 7200, shadowSurfaceAlt) : 0;
   if (nearest && shadowBlend > 0) {
-    sunDirCam.copy(RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : nearest.sunDirWorld);
+    sunDirCam.copy(lightingFrame.keyDirectionWorld);
   }
   lightWorlds(inAtmo, shadowSurfaceAlt);
-  if (RENDER_LOOK_NEXT) {
-    const radianceMode = eyeAboard() ? state === 'shipwalk' || shipView.shipwalk ? 'interior' : 'cockpit'
-      : nearest ? 'planet' : 'space';
-    const stellarField = nearest?.stellarLightField
-      || universe.system.stellarLightFieldFrom(nav.pos);
-    sceneRadiance.update(dt, {
-      environment: environmentState,
-      stellarField,
-      lightingFrame,
-      mode: radianceMode,
-    });
-    // The meter reads linear HDR before the display transform. Give it the
-    // baseline only, never the adapted exposure from the previous frame.
-    // (from aboard: for the world beyond the glass and the open door, not for the cabin)
-    const within = (radianceMode === 'cockpit' || radianceMode === 'interior') && Boolean(nearest) && !envUnderwater && Boolean(nodePipeline.windowExposure);
-    const outside = within ? 'planet' : radianceMode;
-    const opened = Math.max(outdoorExposureGain(lightingFrame, outside), bareGroundGain(outside));
-    const reference = sceneRadiance.exposure * opened;
-    // Exposure opens for a dusk sky, not for the stars behind it.
-    universe.setStarDimming(clamp(1 - (1 - skyVeil * (1 - starsThrough)) / opened, 0, 1), nearest);
-    const atmosphere = clamp(inAtmo * day, 0, 1);
-    const openAir = outside === 'planet' && !envUnderwater
-      ? clamp(environmentState.atmosphere * 1.6, 0, 1) * day : 0;
-    const daylight = within ? 0 : openAir;
-    // Above the air the film is exposed for the lit side of the world below:
-    // dark seas, white cloud, few stars beside it. That is for the world alone.
-    // A ship, a station and its halls keep their own tones, except down on
-    // ground without air, where all stands in the one light.
-    const orbitPrint = outside === 'planet' && !envUnderwater ? sunlitWorldBelow() * (1 - clamp(environmentState.atmosphere * 1.6, 0, 1)) : 0;
-    const dayPrint = Math.max(0, openAir * smoothstep(0.95, 0.995, lightingFrame.proximity) * (1 - 0.7 * lightingFrame.sunset) - orbitPrint);
-    const grounded = 1 - smoothstep(200, 3000, nearestAlt);
-    // Down the ramp the eye goes over to the light outside, and the picture to its print.
-    const door = !within ? 1 : radianceMode === 'interior' ? shipView.outOfDoor() : 0;
-    if (gradePass_?.uniforms.uDaylight) {
-      gradePass_.uniforms.uDaylight.value = door * (dayPrint + orbitPrint * grounded);
-      gradePass_.uniforms.uOrbit.value = door * orbitPrint * grounded;
-    }
-    const film = nodePipeline.windowExposure?.(dt, within ? { reference, cabin: sceneRadiance.exposure, door, daylight: openAir,
-      day: dayPrint, orbit: orbitPrint, reach: nearestAlt, near: grounded } : null) ?? reference;
-    renderer.toneMappingExposure = film
-      * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight }) ?? 1);
-    nodePipeline.worldPrint?.(gradePass_?.enabled && orbitPrint > 0
-      ? { dt, exposure: renderer.toneMappingExposure, orbit: orbitPrint * (1 - grounded), reach: nearestAlt } : null);
-    const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
-    surfaceWeapons.updateLighting(sceneRadiance, environmentState,
-      nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
-      { keepProbeWarm, opened, roof: state === 'walk' ? woodCharts.uniforms.uWoodStand.value.w : 0 });
-    skydiveCtl.lightingFrame = lightingFrame;
-    // Moonlight and night sky of the ground underfoot, not of a world the
-    // pass draws for its size in the view.
-    atmospherePass.setLightingFrame?.(atmospherePass.activePlanet === nearest ? lightingFrame : null, {
-      sunShadowPreTransmitted: shadowBlend > 0.02,
-    });
-    if (nodePipeline.gtaoPass) {
-      const gtaoActive = usePost && QUALITY_PROFILE.ao && Boolean(nearest) && !nearest.isGasGiant
-        && !envUnderwater && nearestAlt < 420;
-      nodePipeline.gtaoPass.enabled = gtaoActive;
-      if (gtaoActive) nodePipeline.gtaoPass.setLightingFrame(lightingFrame);
-    }
-  } else {
-    renderer.toneMappingExposure = environmentState.exposure;
-    shipSunDir.copy(nearest?.sunDirWorld || universe.system.sunDirFrom(nav.pos, _v));
-    surfaceWeapons.updateLighting({
-      sources: [{ direction: shipSunDir, color: new THREE.Color(1, 0.94, 0.82), irradiance: 1 }],
-      directScale: 1, environmentIntensity: 0,
-    }, environmentState, nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null);
+  const radianceMode = eyeAboard() ? state === 'shipwalk' || shipView.shipwalk ? 'interior' : 'cockpit'
+    : nearest ? 'planet' : 'space';
+  const stellarField = nearest?.stellarLightField
+    || universe.system.stellarLightFieldFrom(nav.pos);
+  sceneRadiance.update(dt, {
+    environment: environmentState,
+    stellarField,
+    lightingFrame,
+    mode: radianceMode,
+  });
+  // The meter reads linear HDR before the display transform. Give it the
+  // baseline only, never the adapted exposure from the previous frame.
+  // (from aboard: for the world beyond the glass and the open door, not for the cabin)
+  const within = (radianceMode === 'cockpit' || radianceMode === 'interior') && Boolean(nearest) && !envUnderwater && Boolean(nodePipeline.windowExposure);
+  const outside = within ? 'planet' : radianceMode;
+  const opened = Math.max(outdoorExposureGain(lightingFrame, outside), bareGroundGain(outside));
+  const reference = sceneRadiance.exposure * opened;
+  // Exposure opens for a dusk sky, not for the stars behind it.
+  universe.setStarDimming(clamp(1 - (1 - skyVeil * (1 - starsThrough)) / opened, 0, 1), nearest);
+  const atmosphere = clamp(inAtmo * day, 0, 1);
+  const openAir = outside === 'planet' && !envUnderwater
+    ? clamp(environmentState.atmosphere * 1.6, 0, 1) * day : 0;
+  const daylight = within ? 0 : openAir;
+  // Above the air the film is exposed for the lit side of the world below:
+  // dark seas, white cloud, few stars beside it. That is for the world alone.
+  // A ship, a station and its halls keep their own tones, except down on
+  // ground without air, where all stands in the one light.
+  const orbitPrint = outside === 'planet' && !envUnderwater ? sunlitWorldBelow() * (1 - clamp(environmentState.atmosphere * 1.6, 0, 1)) : 0;
+  const dayPrint = Math.max(0, openAir * smoothstep(0.95, 0.995, lightingFrame.proximity) * (1 - 0.7 * lightingFrame.sunset) - orbitPrint);
+  const grounded = 1 - smoothstep(200, 3000, nearestAlt);
+  // Down the ramp the eye goes over to the light outside, and the picture to its print.
+  const door = !within ? 1 : radianceMode === 'interior' ? shipView.outOfDoor() : 0;
+  if (gradePass_?.uniforms.uDaylight) {
+    gradePass_.uniforms.uDaylight.value = door * (dayPrint + orbitPrint * grounded);
+    gradePass_.uniforms.uOrbit.value = door * orbitPrint * grounded;
+  }
+  const film = nodePipeline.windowExposure?.(dt, within ? { reference, cabin: sceneRadiance.exposure, door, daylight: openAir,
+    day: dayPrint, orbit: orbitPrint, reach: nearestAlt, near: grounded } : null) ?? reference;
+  renderer.toneMappingExposure = film
+    * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight }) ?? 1);
+  nodePipeline.worldPrint?.(gradePass_?.enabled && orbitPrint > 0
+    ? { dt, exposure: renderer.toneMappingExposure, orbit: orbitPrint * (1 - grounded), reach: nearestAlt } : null);
+  const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
+  surfaceWeapons.updateLighting(sceneRadiance, environmentState,
+    nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
+    { keepProbeWarm, opened, roof: state === 'walk' ? woodCharts.uniforms.uWoodStand.value.w : 0 });
+  skydiveCtl.lightingFrame = lightingFrame;
+  // Moonlight and night sky of the ground underfoot, not of a world the
+  // pass draws for its size in the view.
+  atmospherePass.setLightingFrame?.(atmospherePass.activePlanet === nearest ? lightingFrame : null, {
+    sunShadowPreTransmitted: shadowBlend > 0.02,
+  });
+  if (nodePipeline.gtaoPass) {
+    const gtaoActive = usePost && QUALITY_PROFILE.ao && Boolean(nearest) && !nearest.isGasGiant
+      && !envUnderwater && nearestAlt < 420;
+    nodePipeline.gtaoPass.enabled = gtaoActive;
+    if (gtaoActive) nodePipeline.gtaoPass.setLightingFrame(lightingFrame);
   }
   // Player brightness: up to half a stop of exposure compensation.
   renderer.toneMappingExposure *= 2 ** (gamePrefs.get().display.brightness / 20);
@@ -8205,7 +8164,6 @@ function ambience(dt = 1 / 60) {
     renderer.toneMappingExposure = devWaterWakeFixture.heldExposure;
   }
 }
-const shipSunDir = new THREE.Vector3();
 
 // Seen from aboard: from the seat, or on foot in the cabin. (The view keeps its
 // seat while the pilot walks about outside.) A camera with a way of its own is
@@ -9058,8 +9016,8 @@ function updateFrame(rafTs) {
     }
   } else if (!paused && state === 'shipwalk') {
     // Interior walk: flight input is locked (spaceCtl disabled); while
-    // airborne the hull keeps drifting on its standing velocity — the demo's
-    // behaviour — and a parked hull stays put with the pad.
+    // airborne the hull keeps drifting on its standing velocity, and a parked
+    // hull stays put with the pad.
     shipView.integrateDrift(dt, nav);
   } else if (!paused && state === 'skydive') {
     cancelPulseBurst();
@@ -9526,9 +9484,9 @@ function updateFrame(rafTs) {
     surfaceWeapons,
     weaponsList: SURFACE_WEAPONS,
     rainWetness: surfaceWeapons.wetness,
-    sunDirWorld: RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : sunDirCam,
-    sunColor: RENDER_LOOK_NEXT ? lightingFrame.keyColor : sunShadow.color,
-    skyColor: RENDER_LOOK_NEXT ? lightingFrame.shadowTint : hemi.color,
+    sunDirWorld: lightingFrame.keyDirectionWorld,
+    sunColor: lightingFrame.keyColor,
+    skyColor: lightingFrame.shadowTint,
     deferFpBody: true,
   });
   document.body.classList.toggle('surface-ads', state === 'walk' && surfaceWeapons.ads);
@@ -9544,7 +9502,7 @@ function updateFrame(rafTs) {
     sunCascades.approaching = false;
     if (nearest && !nearest.isGasGiant && shadowBlend <= .02 && nearestAlt < 10500
         && sunCascades.terrainRange > 0) {
-      sunDirCam.copy(RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : nearest.sunDirWorld);
+      sunDirCam.copy(lightingFrame.keyDirectionWorld);
       if (_v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(sunDirCam) > -.02) {
         sunCascades.approaching = true;
         sunCascades.origin = nav.pos;
@@ -9562,14 +9520,9 @@ function updateFrame(rafTs) {
     sunShadow.shadow.autoUpdate = true;
     const dominantView = universe.system.dominantStarFrom(nearest?.posUniv || nav.pos);
     const sysLight = dominantView.light;
-    if (RENDER_LOOK_NEXT) {
-      sunDirCam.copy(lightingFrame.keyDirectionWorld);
-      sunShadow.intensity = lightingFrame.keyIntensity * shadowBlend;
-      sunShadow.color.copy(lightingFrame.keyColor);
-    } else {
-      sunShadow.intensity = sysLight.intensity * shadowBlend;
-      sunShadow.color.copy(sysLight.color);
-    }
+    sunDirCam.copy(lightingFrame.keyDirectionWorld);
+    sunShadow.intensity = lightingFrame.keyIntensity * shadowBlend;
+    sunShadow.color.copy(lightingFrame.keyColor);
     // Hysteresis-stabilized 2x octave shadow radius steps keep SurfaceShadowGrid's
     // sub-texel phase locked within each altitude band while covering 0..6.5 km flight.
     // On foot / landed, tighten the frustum to 110..180 m so tree shadows get
@@ -9629,7 +9582,7 @@ function updateFrame(rafTs) {
     // In binary/multi-star systems, secondary star point lights stay on Layer 0
     // and would shine straight through the planet onto parked ships/trees unless
     // horizon-gated and attenuated near the surface.
-    if (RENDER_LOOK_NEXT && nearest && universe.system?.starViews?.length > 1) {
+    if (nearest && universe.system?.starViews?.length > 1) {
       const localUp = _v.copy(nav.pos).sub(nearest.posUniv).normalize();
       for (const view of universe.system.starViews) {
         if (view === dominantView || !view?.light) continue;
@@ -9671,34 +9624,20 @@ function updateFrame(rafTs) {
     const sunElevDot = _v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(nearest.sunDirWorld);
     const daySun = smoothstep(-0.08, 0.20, sunElevDot);
     FOLIAGE_DAY.value = daySun;
-    if (RENDER_LOOK_NEXT) {
-      FOLIAGE_SUN_DIR.value.copy(lightingFrame.keyDirectionWorld).normalize();
-      _foliageRadTmp.copy(lightingFrame.keyColor)
-        .multiplyScalar(clamp(lightingFrame.keyIntensity / 2.2, 0, 1.45));
-      FOLIAGE_SUN_RADIANCE.value.copy(_foliageRadTmp);
-      FOLIAGE_SKY_FILL.value.copy(lightingFrame.shadowTint)
-        .multiplyScalar(PLANT_SKY * (0.35 + 0.65 * Math.min(1, lightingFrame.atmosphere)));
-    } else {
-      FOLIAGE_SUN_DIR.value.copy(nearest.sunDirWorld).normalize();
-      FOLIAGE_SUN_RADIANCE.value.setRGB(daySun, daySun * 0.94, daySun * 0.82);
-      FOLIAGE_SKY_FILL.value.copy(hemi.color).multiplyScalar(hemi.intensity);
-    }
+    FOLIAGE_SUN_DIR.value.copy(lightingFrame.keyDirectionWorld).normalize();
+    _foliageRadTmp.copy(lightingFrame.keyColor)
+      .multiplyScalar(clamp(lightingFrame.keyIntensity / 2.2, 0, 1.45));
+    FOLIAGE_SUN_RADIANCE.value.copy(_foliageRadTmp);
+    FOLIAGE_SKY_FILL.value.copy(lightingFrame.shadowTint)
+      .multiplyScalar(PLANT_SKY * (0.35 + 0.65 * Math.min(1, lightingFrame.atmosphere)));
     if (FARFLORA && farFlora.planet === nearest && typeof farFlora.setEnvironment === 'function') {
-      if (RENDER_LOOK_NEXT) {
-        const keyDirLocal = nearest.worldOffsetToLocal
-          ? nearest.worldOffsetToLocal(lightingFrame.keyDirectionWorld, _v2).normalize()
-          : nearest.sunDirLocal;
-        const rawKeyFlux = clamp(lightingFrame.keyIntensity / 2.4, 0, 1.35);
-        const keyFlux = lightingFrame.keyIsMoon ? rawKeyFlux * 0.50 : rawKeyFlux;
-        farFlora.setEnvironment(keyDirLocal, lightingFrame.keyColor, hemi.color, hemi.groundColor,
-          keyFlux, PLANT_SKY * hemi.intensity);
-      } else {
-        const dominantStar = universe.system.dominantStarFrom(nearest.posUniv);
-        const sunColor = dominantStar?.light?.color || sunShadow.color;
-        const starFlux = Math.max(0, Math.min(1, (sunShadow.intensity + (dominantStar?.light?.intensity || 0)) / 2.2));
-        farFlora.setEnvironment(nearest.sunDirLocal, sunColor, hemi.color, hemi.groundColor,
-          starFlux * daySun, hemi.intensity * (0.10 + 0.90 * daySun));
-      }
+      const keyDirLocal = nearest.worldOffsetToLocal
+        ? nearest.worldOffsetToLocal(lightingFrame.keyDirectionWorld, _v2).normalize()
+        : nearest.sunDirLocal;
+      const rawKeyFlux = clamp(lightingFrame.keyIntensity / 2.4, 0, 1.35);
+      const keyFlux = lightingFrame.keyIsMoon ? rawKeyFlux * 0.50 : rawKeyFlux;
+      farFlora.setEnvironment(keyDirLocal, lightingFrame.keyColor, hemi.color, hemi.groundColor,
+        keyFlux, PLANT_SKY * hemi.intensity);
     }
   } else {
     FOLIAGE_DAY.value = 1;
@@ -9819,16 +9758,12 @@ function updateFrame(rafTs) {
   strikeTrees(dt);
   // Place the ship lights and their shadow camera from this frame's final
   // hull, including any scripted landing or flight formation offsets.
-  if (RENDER_LOOK_NEXT) {
-    ship.updateAmbient(environmentState,
-      nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
-      nearest ? nearest.R / Math.max(nearest.R, nav.pos.distanceTo(nearest.posUniv)) : 0,
-      lightingFrame);
-    ship.updateLighting(sceneRadiance);
-    if (departure) departure.illuminate();
-  } else {
-    ship.updateSun(shipSunDir, clamp(envDay + 0.08, 0, 1));
-  }
+  ship.updateAmbient(environmentState,
+    nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
+    nearest ? nearest.R / Math.max(nearest.R, nav.pos.distanceTo(nearest.posUniv)) : 0,
+    lightingFrame);
+  ship.updateLighting(sceneRadiance);
+  if (departure) departure.illuminate();
   // Third-person chase camera: elastic spring lag, acceleration surge, and
   // free-look orbit (decoupled from nav.quat while ship physics follow nav.quat).
   updateWaterInteraction(dt);
@@ -10347,34 +10282,25 @@ function updateFrame(rafTs) {
   foregroundPass.clearDepth = !keepSceneDepth;
   updateLandingWash(paused ? 0 : dt, keepSceneDepth && foregroundPass.enabled);
   roverScene.front = keepSceneDepth && foregroundPass.enabled;
-  if (RENDER_LOOK_NEXT) {
-    // The cabin is fully occluded by the hull in a settled chase view. Keeping
-    // its independent light layer alive there paid for every cabin material
-    // and fixture without contributing a pixel. Keep it for interior views and
-    // during hover ingress, when the canopy reveals the cabin before the HUD switches.
-    const insideView = shipView.isCockpit() || shipView.shipwalk || shipView.viewBlend < 1 || shipView.rampT > 0.01
-      || state === 'landing';
-    const canopyReveal = shipView.canopyReveal ?? 0;
-    const needsForegroundInterior = ship.foregroundOnly && (insideView || canopyReveal > 0.001);
-    // The canopy shows the real flight deck whenever it is drawn behind it and
-    // its baked stand-in otherwise (see GLASS_COAT).
-    const canopyStandIn = ship.mats?.glassCoat?.userData.glassInterior;
-    if (canopyStandIn) canopyStandIn.value = !ship.foregroundOnly || insideView ? 0 : 1 - canopyReveal;
-    ship.setCanopyBehindDrawn?.(!ship.foregroundOnly || needsForegroundInterior);
-    const foregroundLayers = needsForegroundInterior
-      ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]
-      : [SHIP_FOREGROUND_LAYER];
-    if (!explorerObserver && !photoMode.active && surfaceWeapons.rig.visible) foregroundLayers.push(WEAPON_FOREGROUND_LAYER);
-    if (skydiveCtl.rig?.root.visible) foregroundLayers.push(SKYDIVE_RIG_LAYER);
-    foregroundPass.setLayers(foregroundLayers);
-  } else {
-    const legacyLayers = !explorerObserver && !photoMode.active && surfaceWeapons.rig.visible
-      ? [SHIP_FOREGROUND_LAYER, WEAPON_FOREGROUND_LAYER] : [SHIP_FOREGROUND_LAYER];
-    if (skydiveCtl.rig?.root.visible) legacyLayers.push(SKYDIVE_RIG_LAYER);
-    foregroundPass.setLayers(legacyLayers);
-    const canopyStandIn = ship.mats?.glassCoat?.userData.glassInterior;
-    if (canopyStandIn) canopyStandIn.value = 0;
-  }
+  // The cabin is fully occluded by the hull in a settled chase view. Keeping
+  // its independent light layer alive there paid for every cabin material
+  // and fixture without contributing a pixel. Keep it for interior views and
+  // during hover ingress, when the canopy reveals the cabin before the HUD switches.
+  const insideView = shipView.isCockpit() || shipView.shipwalk || shipView.viewBlend < 1 || shipView.rampT > 0.01
+    || state === 'landing';
+  const canopyReveal = shipView.canopyReveal ?? 0;
+  const needsForegroundInterior = ship.foregroundOnly && (insideView || canopyReveal > 0.001);
+  // The canopy shows the real flight deck whenever it is drawn behind it and
+  // its baked stand-in otherwise (see GLASS_COAT).
+  const canopyStandIn = ship.mats?.glassCoat?.userData.glassInterior;
+  if (canopyStandIn) canopyStandIn.value = !ship.foregroundOnly || insideView ? 0 : 1 - canopyReveal;
+  ship.setCanopyBehindDrawn?.(!ship.foregroundOnly || needsForegroundInterior);
+  const foregroundLayers = needsForegroundInterior
+    ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]
+    : [SHIP_FOREGROUND_LAYER];
+  if (!explorerObserver && !photoMode.active && surfaceWeapons.rig.visible) foregroundLayers.push(WEAPON_FOREGROUND_LAYER);
+  if (skydiveCtl.rig?.root.visible) foregroundLayers.push(SKYDIVE_RIG_LAYER);
+  foregroundPass.setLayers(foregroundLayers);
   syncSkydiveViewCamera();
   if (parkedInteriorPass) parkedInteriorPass.enabled = !ship.foregroundOnly;
   configureShipForegroundLightingLayers();
@@ -10967,7 +10893,7 @@ window.NMS = {
       }
     }
     return {
-      production: RENDER_LOOK_NEXT,
+      production: true,
       toneMapping: renderer.toneMapping,
       exposure: renderer.toneMappingExposure,
       grade: gradePass_ ? {
@@ -10981,7 +10907,7 @@ window.NMS = {
     };
   },
   setRenderLookIsolation(mode = 'all') {
-    if (!DEV_SERVER || !RENDER_LOOK_NEXT) return null;
+    if (!DEV_SERVER) return null;
     return sceneRadiance.setIsolation(mode);
   },
   setBuildBudget(milliseconds = 0) {

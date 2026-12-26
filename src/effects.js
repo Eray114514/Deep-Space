@@ -8,7 +8,6 @@ import * as THREE from 'three';
 import { SHIP_INTERIOR_LAYER, SKY_BACKDROP_LAYER } from './render-layers.js';
 import { webgpuPort } from './webgpu/registry.js';
 
-import { buildEnvironment } from './halcyon/materials.js';
 import { createFlightFlow } from './halcyon/ship/flight-flow.js';
 import { createVoyageWake } from './voyage-wake.js';
 import { hullSampler } from './voyage-shell.js';
@@ -18,8 +17,7 @@ import { installCabinFitout } from './halcyon/ship/cabin-props.js';
 import { shipAmbient, shipEngine } from './halcyon/ship/surfaces.js';
 import { applyInteriorIrradiance, bakeInteriorIrradiance } from './halcyon/gfx/interior-irradiance.js';
 import { applyProbeParallax, probeFrame } from './halcyon/gfx/probe-parallax.js';
-import { SHIPS } from './halcyon/ship/registry.js';
-import { VACUUM_SWEEP_DEG } from './halcyon/ship/ships/halcyon.js';
+import { HALCYON, VACUUM_SWEEP_DEG } from './halcyon/ship/ships/halcyon.js';
 import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z, SEAT_SLIDE, seatSlideAt, seatTurnAt } from './ship-view.js';
 import { t } from './i18n/index.js';
@@ -174,7 +172,7 @@ export class Ship {
     this.heroLoadFailed = false;
 
     // The flown vessel. HALCYON VII — long range exploration corvette.
-    this.def = SHIPS[0];
+    this.def = HALCYON;
     this.rampT = 0;
     this.rampTarget = 0;
     this.enginePower = 0.1;
@@ -228,16 +226,6 @@ export class Ship {
     this.bakedLight = built.bakedLight;
     // nozzle positions come from the model (engine-N empties), not the def
     this.def.engines = this.ext.engines;
-    if (renderer && !radiance?.enabled) {
-      // The demo's deep-space PMREM probe drives all hull specular. It is
-      // assigned per-material rather than as scene.environment so the rest
-      // of this project's universe materials are untouched.
-      this.envMap = buildEnvironment(renderer, this.def.id || this.def.name);
-      for (const v of Object.values(this.mats)) {
-        if (v instanceof THREE.Material) v.envMap = this.envMap;
-        else if (Array.isArray(v)) v.forEach((m) => { if (m instanceof THREE.Material) m.envMap = this.envMap; });
-      }
-    }
 
     this.wake = createVoyageWake(this.voyageHull());
     this.ext.group.add(this.wake.mesh);
@@ -402,7 +390,7 @@ export class Ship {
    * follows the hull, a cool fill from the opposite side, and a weak
    * ambient. 深空's own sun/terrain lights are planet-scale and live on the
    * default layer, so they can neither shadow nor tint the foreground ship;
-   * these are the demo's exact light recipe (materials.ts review), driven
+   * these are driven
    * each frame by the active star instead of a fixed world direction.
    */
   buildShipLights(scene) {
@@ -459,23 +447,6 @@ export class Ship {
       this.group.add(hp);
       this.hardpoints.push(hp);
     }
-  }
-
-  /** Backward-compatible single-star adapter for isolated tests. */
-  updateSun(dir, intensity) {
-    if (!this.sun) return;
-    const origin = this.group.position;
-    this.sun.color.copy(_fallbackSunColor);
-    this.sun.intensity = 1.4 * intensity;
-    this.sun.position.copy(origin).addScaledVector(dir, 80);
-    this.sun.target.position.copy(origin);
-    this.secondarySun.intensity = 0;
-    this.secondarySun.visible = false;
-    this.ambient.intensity = 0.20;
-    this.fill.intensity = 0.40;
-    _sv.set(0.62, -0.26, 0.80).normalize();
-    this.fill.position.copy(origin).addScaledVector(_sv, 60);
-    this.fill.target.position.copy(origin);
   }
 
   /**
@@ -754,7 +725,7 @@ export class Ship {
 
   /**
    * Engine power for the plume / halo / core emissive, mapped from 深空's
-   * flight state onto the demo's 0..1.7 throttle-power scale.
+   * flight state onto a 0..1.7 throttle-power scale.
    */
   updateEngineFx(dt, warp, boost) {
     // the FX rig is absent on headless test doubles

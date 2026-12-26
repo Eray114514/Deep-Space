@@ -115,7 +115,7 @@ function cloudTexture(rand, size = 256, band = false) {
 export class Universe {
   constructor(seedStr, scene, {
     galaxyId = 'milky-way', bodyTuning = null, blackHoleSystem = null,
-    renderer = null, spaceRadianceResolution = 1024, renderLook = true,
+    renderer = null, spaceRadianceResolution = 1024,
     deferSecondaryHomeBodies = false, initialHomeBodies = 1,
   } = {}) {
     this.seed = seedStr;
@@ -130,9 +130,8 @@ export class Universe {
 
     this.glowTex = glowTexture();
     this.glowTexTight = glowTexture(128, 0, true);
-    this.spaceRadiance = renderer && renderLook ? new SpaceRadiance(renderer, seedStr, {
+    this.spaceRadiance = renderer ? new SpaceRadiance(renderer, seedStr, {
       width: spaceRadianceResolution,
-      visible: renderLook,
     }) : null;
     if (this.spaceRadiance) scene.add(this.spaceRadiance.mesh);
     this.buildSkybox();
