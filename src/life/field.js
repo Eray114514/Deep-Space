@@ -115,7 +115,8 @@ export function meshFor(parent, name, geo, port, uniforms = {}) {
   material.name = 'life-' + name;
   material.userData.wgslWorld = {
     uniforms, textures: [], phase: 'transparent', castShadow: false,
-    state: { depthTest: true, depthWrite: false, cullMode: 'none', blend }, ...port,
+    // (what one sees through takes nothing from the light that the ground behind it is given)
+    state: { depthTest: true, depthWrite: false, cullMode: 'none', blend, decal: true }, ...port,
   };
   const mesh = new THREE.Mesh(geo, material);
   mesh.name = material.name;
@@ -138,7 +139,7 @@ export class Batch {
     this.mesh = meshFor(parent, name, shape, {
       attributes: ['position','origin','along','over','motion','pigment',
         ...(shape.attributes.detail ? ['detail'] : [])].map(key => [key]), code: lit + shader + finish,
-      layout: [['up', 'vec4f']], state: { depthTest: true, depthWrite: write, cullMode: 'none', blend },
+      layout: [['up', 'vec4f']], state: { depthTest: true, depthWrite: write, cullMode: 'none', blend, decal: !write },
     }, { up: { value: new THREE.Vector4() } });
     this.max = max;
     this.count = 0;
