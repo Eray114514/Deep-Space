@@ -173,6 +173,7 @@ function oceanUniforms(body) {
   const palette = oceanVisualPalette(createOceanClimate(body.seed, {
     type: body.type,
     equilibriumK: body.equilibriumK,
+    water: body.tuning?.seaWater || body.seaWater,
     oceanClass: body.tuning?.oceanClass || body.tuning?.oceanProfile || body.oceanProfile || null,
   }));
   const linear = (rgb) => new THREE.Color().fromArray(rgb).multiplyScalar(1/255).convertSRGBToLinear();

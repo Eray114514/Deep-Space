@@ -227,6 +227,7 @@ export class Planet extends TerrainHeightField {
         gravity: this.gravity,
         oceanClass: this.tuning.oceanClass || this.tuning.oceanProfile,
         equilibriumK,
+        water: this.tuning.seaWater,
       }) : null;
     const archetype = this.oceanClimate?.archetype;
     this.waterStyle = archetype === 'pelagic-storm'
