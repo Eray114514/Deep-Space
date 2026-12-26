@@ -167,6 +167,9 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
   }
   const cap = Math.max(speedFor(far, room) * 1.3, 6);
   if (v0 > cap) { vx *= cap / v0; vz *= cap / v0; }
+  // Nor does it fall faster than the lift can still catch: the legs are springs, and
+  // a hull driven into them is thrown back into the sky.
+  if (!hover) vy = Math.max(vy, -0.6 - Math.sqrt(2 * 0.6 * G0 * Math.max(0, y - 2.4)));
   if (curve) vy = -0.6 * (y - 3) / Math.max(r0, 1) * Math.hypot(vx, vz);
   // From high up there is a long way to go: fall and brake harder, still by lift alone.
   const haste = 1 + 0.65 * smooth(90, 380, y), fall = clamp(0.92 * g, 0.6 * G0, 0.68 * G0) * haste;

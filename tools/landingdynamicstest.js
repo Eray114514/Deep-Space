@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createHoverEntrySequence, createLandingSequence, createRecallFlyInSequence, createTakeoffSequence, evaluateTripodPad, findLandingSite, findRecallSite } from '../src/ship-landing.js';
 import { aroundParked, chooseObserver, comeDown, hiddenShare, turnTo, viewOfParked } from '../src/landing-camera.js';
+import { STRIDE, X, Y, Z, flyDescent } from '../src/landing-dynamics.js';
 import { beyondHull, laidFlat, takes, wayOver } from '../src/landing-clearing.js';
 import { hullDistance } from '../src/vegetation/ship-hull-shape.js';
 
@@ -263,4 +264,16 @@ for (const [gap, keep] of [[10, 0.35], [7, 0.6], [6, 0.9]]) for (let seed = 1; s
   const blind = hiddenShare(post.x, post.y, post.z, trees.map((tree) => ({ ...tree, from: Math.hypot(tree.x, tree.z), foot: -2.26 })));
   assert.ok(blind < 0.25, `trees leave the hull in view (${(100 * blind).toFixed(0)} % hidden, gap ${gap} seed ${seed})`);
 }
+// Told to land in the middle of a dive close to the ground, it catches itself. The legs
+// are springs: a hull driven into them on the way in is thrown back into the sky.
+for (const gravity of [2, 9.8, 16]) for (const y of [2.2, 5.7, 12, 40, 200]) for (const z of [0, 20, 150]) for (const vy of [-5, -20, -90]) {
+  const track = flyDescent({ start: { x: 0, y, z, vx: 0, vy, vz: -60, yaw: 0, pitch: -0.3, roll: 0 }, gravity });
+  let top = 0, low = Infinity;
+  for (let i = 0; i < track.count; i++) {
+    const at = track.data[i * STRIDE + Y]; top = Math.max(top, at);
+    if (Math.hypot(track.data[i * STRIDE + X], track.data[i * STRIDE + Z]) > 6) low = Math.min(low, at);
+  }
+  assert.ok(top < Math.max(y, 8) + 0.5 && low > 1.2, `from ${y} m at ${-vy} m/s down, gravity ${gravity}: between ${low.toFixed(2)} and ${top.toFixed(1)} m`);
+}
+
 console.log('PASS landing: time, touchdown, legs, nose, no jumps, ground clearance, seat, slopes, hover, ice, recall, view in a wood');
