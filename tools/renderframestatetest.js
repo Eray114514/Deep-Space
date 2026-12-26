@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { RenderFrameState } from '../src/render-frame-state.js';
 import { CelestialClock } from '../src/astronomy.js';
-import { surfaceCloudUniforms, bindSurfaceClouds } from '../src/cloud/surface-clouds.js';
 
 const camera = new THREE.PerspectiveCamera(65, 1.6, .12, 1.2e11);
 camera.position.set(3, 2, -4);
@@ -89,22 +88,6 @@ begin();frame.commit();begin();assert.equal(frame.stationaryBodyView(), true);fr
 camera.position.x += 1e-8;begin();assert.equal(frame.stationaryBodyView(), false, 'Tiny real motion is not snapped to stationary');frame.commit();
 camera.fov += 1e-8;camera.updateProjectionMatrix();begin();
 assert.equal(frame.stationaryBodyView(), false, 'Projection changes keep real reprojection');frame.commit();
-
-// Surface receivers can belong to an inactive body or a second camera. Their
-// eye uniform must not alias/mutate that body's borrowed cloud field uniforms.
-body.group = new THREE.Group();
-body.group.position.copy(body.posUniv).sub(origin);body.group.quaternion.copy(body.frameOrientation);body.group.updateMatrixWorld(true);
-body.volCloudMat = { uniforms: { uCameraLocal: { value: new THREE.Vector3(1, 2, 3) } } };
-const surface = surfaceCloudUniforms(body), surface2 = surfaceCloudUniforms(body);
-begin();const localEye = frame.localEye(body, new THREE.Vector3());
-bindSurfaceClouds(surface, body, null, camera);
-assert.ok(surface.cloud_uCameraLocal.value.distanceTo(localEye) < 1e-7);
-assert.notEqual(surface.cloud_uCameraLocal.value, body.volCloudMat.uniforms.uCameraLocal.value);
-const surfaceEye = surface.cloud_uCameraLocal.value.clone();
-camera.position.x += 20;camera.updateMatrixWorld(true);bindSurfaceClouds(surface2, body, null, camera);
-assert.ok(surface2.cloud_uCameraLocal.value.distanceTo(surfaceEye) > 19);
-assert.ok(surface.cloud_uCameraLocal.value.equals(surfaceEye));
-assert.deepEqual(body.volCloudMat.uniforms.uCameraLocal.value.toArray(), [1, 2, 3]);frame.commit();
 
 const clock = new CelestialClock('frame-state-control', { persist: false, initialHours: 2 });
 clock.update(.1);clock.update(.1, false);assert.equal(clock.epoch, 0);

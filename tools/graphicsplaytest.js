@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { PNG } from 'pngjs';
 import { startServer } from './server.js';
-import { launchBrowser } from './browser.js';
+import { launchTestBrowser } from './test-renderer.js';
 
 const out = 'test-results/graphics-upgrade';
 await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
-const browser = await launchBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 page.on('pageerror', (error) => errors.push(String(error)));
@@ -34,7 +34,7 @@ function skyMean(buffer) {
 
 try {
   const url = `http://127.0.0.1:${port}/?worldlab=1&seed=ASTRO-0&nolock=1&nohero=1`
-    + '&quality=performance&renderer=webgl&farflora=0&post=0&freeze=1&buildms=25';
+    + '&quality=performance&farflora=0&post=0&freeze=1&buildms=25';
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
 
@@ -101,7 +101,7 @@ try {
 
   const stats = await page.evaluate(() => NMS.stats());
   assert.equal(stats.quality, 'performance');
-  assert.equal(stats.rendererBackend, 'webgl2');
+  assert.equal(stats.rendererBackend, 'webgpu');
   assert.ok(stats.dpr >= 0.85, 'performance tier keeps the main canvas clear');
   assert.ok(stats.cloudSteps >= 24 && stats.cloudSteps <= 48,
     'performance cloud budget stays inside its adaptive range');
@@ -110,7 +110,7 @@ try {
   assert.equal(await page.locator('#graphics-settings-panel').evaluate((element) => element.classList.contains('hidden')), false);
   await page.locator('[data-tab="display"]').click();
   await page.locator('[data-setting="quality"]').click();
-  assert.equal(await page.locator('[data-setting="fsr"]').count(), 0, 'WebGL has no FSR');
+  assert.equal(await page.locator('[data-setting="fsr"]').count(), 1, 'FSR is offered');
   const applied = await page.evaluate(() => {
     document.querySelector('#graphics-settings-apply').click();
     return {

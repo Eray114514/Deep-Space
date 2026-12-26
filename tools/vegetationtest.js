@@ -16,12 +16,12 @@ page.on('console', (message) => {
 
 try {
   const url = `http://127.0.0.1:${port}/?worldlab=1&seed=NAVEMI-382&nolock=1&nohero=1`
-    + '&scene=walk&planet=0&bias=meadow&quality=performance&renderer=webgl&farflora=1&post=0&buildms=45';
+    + '&scene=walk&planet=0&bias=meadow&quality=performance&farflora=1&post=0&buildms=45';
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
   await page.waitForTimeout(8000);
   const diagnostic = await page.evaluate(() => NMS.stats());
-  assert.equal(diagnostic.rendererBackend, 'webgl2');
+  assert.equal(diagnostic.rendererBackend, 'webgpu');
   console.log(JSON.stringify({ planetType: diagnostic.planetType, grass: diagnostic.grassField,
     terrainQueue: diagnostic.terrainQueue, adaptiveStage: diagnostic.adaptiveStage }));
   await page.waitForFunction(() => NMS.stats().grassField.total > 20, null, { timeout: 30000 });

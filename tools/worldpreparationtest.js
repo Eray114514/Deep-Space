@@ -60,13 +60,17 @@ function fixture({programs=false}={}) {
     world.artificialSites.push({group:city,parentBody:activeBody},{group:orphan,parentBody:null},{group:orphan,parentBody:null},{group:authoredHidden,parentBody:null});
   }});
   const hdr=new THREE.WebGLRenderTarget(32,32,{type:THREE.HalfFloatType,colorSpace:THREE.LinearSRGBColorSpace});resources.add(hdr);
-  const caller={name:'caller-cube'};let target=caller,face=4,mip=2,ready=false,throwCompile=false,compileError,versionNoise=false,events=0;
+  const caller={name:'caller-cube'};let target=caller,face=4,mip=2,ready=false,done=false,throwCompile=false,compileError,versionNoise=false,events=0;
   const properties=new Map(),program={program:{},isReady:()=>ready};
   const renderer={domElement:new EventTarget(),shadowMap:{enabled:true,type:THREE.PCFShadowMap},toneMapping:THREE.NoToneMapping,outputColorSpace:THREE.SRGBColorSpace,
     getContext:()=>({isContextLost:()=>false}),properties:{has:value=>properties.has(value),get:value=>properties.get(value)},
     getRenderTarget:()=>target,getActiveCubeFace:()=>face,getActiveMipmapLevel:()=>mip,
     setRenderTarget(value,nextFace=0,nextMip=0){target=value;face=nextFace;mip=nextMip;},
-    compile(source,compileCamera,lighting){
+    compileAsync(source,compileCamera,lighting){
+      const used=this.inspect(source,compileCamera,lighting);if(!used.size)return Promise.resolve();
+      return new Promise(resolve=>{const poll=()=>ready||done?resolve():setTimeout(poll,4);poll();});
+    },
+    inspect(source,compileCamera,lighting){
       const selected=[],sourceLights=[],lights=[],lightingRenderables=[];
       source.traverse(object=>{if(renderable(object))selected.push(object);if(object.isLight)sourceLights.push(object);});
       source.traverseVisible(object=>{if(object.isLight)sourceLights.push(object);});

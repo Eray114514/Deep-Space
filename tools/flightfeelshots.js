@@ -27,7 +27,7 @@ const waitFrames = (n = 8) => page.evaluate((count) => new Promise((resolve) => 
 }), n);
 
 try {
-  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=35`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?nohero=1&nolock=1&farflora=0&buildms=35`);
 
   // 1. Land on the sunlit atmospheric home planet, then take off into active flight.
   await page.evaluate(() => {

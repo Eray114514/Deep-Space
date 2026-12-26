@@ -9,7 +9,7 @@ const out = 'test-results/webgpu-world/foreground';
 await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
 try {
-  for (const backend of process.argv.slice(2).length ? process.argv.slice(2) : ['webgl', 'webgpu']) {
+  for (const backend of process.argv.slice(2).length ? process.argv.slice(2) : ['webgpu']) {
     const browser = backend === 'webgpu' ? await launchWebGPUHardwareBrowser()
       : await launchHardwareBrowser({ executablePath: resolveSystemChromePath() });
     try {

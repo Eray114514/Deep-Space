@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sampleOceanWakePacket, oceanWakePacketGLSL } from '../src/ocean-wake-packet.js';
+import { sampleOceanWakePacket } from '../src/ocean-wake-packet.js';
 
 const at = (along, lateral, age, speed = 8.8) => sampleOceanWakePacket({ along, lateral, age, speed });
 for (const along of [-2, -8, -12]) {
@@ -57,5 +57,4 @@ assert.ok(at(-30, 15, 8 - 0.001).armEnvelope < 1e-8);
 assert.deepEqual(at(-10, 12, 2), at(-10, 12, 2));
 assert.equal(at(-10, 12, 2).armEnvelope, at(-10, -12, 2).armEnvelope);
 assert.throws(() => at(0, 0, NaN), RangeError);
-assert.ok(oceanWakePacketGLSL.includes('struct OceanWakePacket'));
 console.log('Wake packet: propagating Kelvin shoulders, widening core, finite support and integrated energy decay passed.');

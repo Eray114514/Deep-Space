@@ -24,12 +24,12 @@ const offsets = [0, 256, 400, 540, 700, 1000, 1100]; // Includes 60/30 FPS fixed
 const radii = [0, 5, 20, 100];
 const candidateCore = Number(process.env.NEAR_WATER_CORE || 640);
 assert.ok([640, 800].includes(candidateCore));
-const sources = Object.fromEntries(['near-water-patch.js', 'shaders-webgl.js', 'ocean-surface.js',
+const sources = Object.fromEntries(['near-water-patch.js', 'webgpu/world/materials/ocean-wgsl.js', 'ocean-surface.js',
   'ocean-wave-field.js'].map((file) => {
   const content = readFileSync(new URL(`../src/${file}`, import.meta.url));
   return [file, createHash('sha256').update(content).digest('hex')];
 }));
-const shaderSource = readFileSync(new URL('../src/shaders-webgl.js', import.meta.url), 'utf8');
+const shaderSource = readFileSync(new URL('../src/webgpu/world/materials/ocean-wgsl.js', import.meta.url), 'utf8');
 const usesCellAttribute = /max\(4\.0,\s*aWaterCell\)/.test(shaderSource);
 assert.ok(usesCellAttribute || /mix\(4\.0, 88\.0, pow\(clamp\(length\(transformed\) \/ 8192\.0/.test(shaderSource),
   'Unknown shader footprint: update this baseline rather than silently measuring an old formula.');

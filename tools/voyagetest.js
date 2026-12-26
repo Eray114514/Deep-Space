@@ -14,7 +14,6 @@ import { hullField, shellSource, voyageWater } from '../src/voyage-shell.js';
 import { veilSource } from '../src/voyage-veil.js';
 import { wakeSource } from '../src/voyage-wake.js';
 import { linesSource } from '../src/voyage-lines.js';
-import { toGLSL } from '../src/halcyon/ship/exhaust-shader.js';
 
 const catalog = buildGalaxyCatalog('MILKY-038');
 const stars = Array.isArray(catalog) ? catalog : Object.values(catalog).find(Array.isArray);
@@ -309,7 +308,7 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
   const s = trips.map(t => t.seconds).sort((x, y) => x - y);
   console.log(trips.length + ' live voyages, seconds ' + [0, .5, .9, 1].map(f => s[Math.floor((s.length - 1) * f)].toFixed(1)).join(' / '));
 }
-// The skin's idea of the hull, the water it wears, and shaders that both renderers can read.
+// The skin's idea of the hull, the water it wears, and its shaders.
 {
   const { image: { data, width, height, depth } } = hullField([{ geometry: new BoxGeometry(8, 4, 20), matrix: new Matrix4() }]);
   const at = (x, y, z) => data[(Math.round((z + 25) * 2 - .5) * height + Math.round((y + 5) * 2 - .5)) * width + Math.round((x + 18) * 2 - .5)] / 25.5 - 2;
@@ -317,7 +316,6 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
   for (const [x, y, z, want] of [[0, 0, 0, -1.7], [7.25, .25, .25, 3], [.25, 6.25, .25, 4], [.25, .25, -15.25, 5], [3, 1, 14.25, 4]]) {
     assert.ok(Math.abs(at(x, y, z) - want) < .7, [x, y, z] + ' is ' + at(x, y, z).toFixed(2) + ' m off the hull, not ' + want);
   }
-  for (const source of [veilSource, wakeSource, shellSource, linesSource]) assert.ok(toGLSL(source).length > 1000);
   // Light is gathered into threads, not made: the tile keeps its average.
   const { data: tile } = voyageWater().image;
   let light = 0, bright = 0;

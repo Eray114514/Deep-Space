@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createOceanDetailFrame, oceanDetailOffsets, oceanDetailCoordinates, oceanDetailGLSL } from '../src/ocean-detail-frame.js';
+import { createOceanDetailFrame, oceanDetailOffsets, oceanDetailCoordinates } from '../src/ocean-detail-frame.js';
 
 const frame = createOceanDetailFrame(0.0397);
 assert.deepEqual(frame, createOceanDetailFrame(0.0397));
@@ -29,8 +29,4 @@ for (const delta of [0, 1024, -1024, 4096]) {
 }
 assert.ok(worstDouble < 1e-8, `double phase error ${worstDouble}`);
 assert.ok(worstFloat < 0.0003, `float boundary phase error ${worstFloat}`);
-const glsl = oceanDetailGLSL(frame);
-assert.ok(glsl.includes('uOceanDetailOffsets[8]'));
-assert.ok(!glsl.includes('fract('), 'Do not break texture mip derivatives at wrap seams.');
-assert.ok(!glsl.includes('uNearPatchCenter'), 'Shader never reconstructs million-metre coordinates.');
 console.log(JSON.stringify({ status: 'pass', channels: frame.channels.length, worstDouble, worstFloat }));

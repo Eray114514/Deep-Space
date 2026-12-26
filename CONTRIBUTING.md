@@ -13,7 +13,7 @@ npm install
 npm run dev        # http://127.0.0.1:8000
 ```
 
-开发时直接改 `src/` 下的 ES 模块，刷新浏览器就生效，不需要构建。地址栏加 `?renderer=webgl` 可以强制走 WebGL 2 回退，`?quality=performance` 固定画质。浏览器控制台里的 `window.NMS` 是调试接口，比如 `NMS.land(0)` 降落到母星、`NMS.teleport(0, 0.5)` 飞到半个半径的高度、`NMS.warpToStar(id)` 跃迁。
+开发时直接改 `src/` 下的 ES 模块，刷新浏览器就生效，不需要构建。游戏只用 WebGPU；`?quality=performance` 固定画质。浏览器控制台里的 `window.NMS` 是调试接口，比如 `NMS.land(0)` 降落到母星、`NMS.teleport(0, 0.5)` 飞到半个半径的高度、`NMS.warpToStar(id)` 跃迁。
 
 ## 提交之前
 
@@ -54,7 +54,7 @@ npm install
 npm run dev        # http://127.0.0.1:8000
 ```
 
-Edit the ES modules in `src/` and reload; there is no build step. Add `?renderer=webgl` to force the WebGL 2 fallback, or `?quality=performance` to pin the quality. `window.NMS` in the console is the debug API: `NMS.land(0)` lands on the homeworld, `NMS.teleport(0, 0.5)` puts you half a radius up, `NMS.warpToStar(id)` warps.
+Edit the ES modules in `src/` and reload; there is no build step. The game runs on WebGPU only; add `?quality=performance` to pin the quality. `window.NMS` in the console is the debug API: `NMS.land(0)` lands on the homeworld, `NMS.teleport(0, 0.5)` puts you half a radius up, `NMS.warpToStar(id)` warps.
 
 ### Before you open a pull request
 

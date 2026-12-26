@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { aerosolLoad, AtmospherePass, atmosphereRenderProfile, createAtmosphereOpticalDepthLut }
+import { aerosolLoad, atmosphereRenderProfile, createAtmosphereOpticalDepthLut }
   from '../src/atmosphere-pass-webgl.js';
+import { AtmospherePassWebGPU } from '../src/webgpu/post/atmosphere/atmosphere-pass.js';
 import { levelAir } from '../src/atmosphere-physics.js';
 import { ATMOSPHERE_VIEW_STEPS, atmosphereSampleBoundary } from '../src/atmosphere-quadrature.js';
 import { referenceColumn, columnFixtures } from './atmosphere-reference.js';
@@ -82,7 +83,14 @@ const oldUniform = Array.from({ length: 20 }, (_, i) =>
 assert.ok(Math.abs(oldUniform / exactMie - 1) > 0.4, 'bad control must fail the 2% column gate');
 
 // Texture disposal ownership, including revisits and full-session teardown.
-const pass = new AtmospherePass(new THREE.PerspectiveCamera());
+// The pass only builds objects on construction: a device that hands back
+// placeholders is enough for its CPU-side table ownership.
+globalThis.GPUBufferUsage ??= new Proxy({}, { get: () => 1 });
+globalThis.GPUShaderStage ??= globalThis.GPUBufferUsage;
+globalThis.GPUTextureUsage ??= globalThis.GPUBufferUsage;
+const placeholder = () => ({ destroy() {}, getCompilationInfo: async () => ({ messages: [] }) });
+const device = new Proxy({}, { get: () => placeholder });
+const pass = new AtmospherePassWebGPU({ backend: { device } }, new THREE.PerspectiveCamera());
 const bodies = Array.from({ length: 7 }, (_, i) => ({ R: 6000000 + i, atmoMesh: { visible: true },
   posUniv: new THREE.Vector3(), _invFrame: new THREE.Quaternion(), sunDirLocal: new THREE.Vector3(0, 1, 0),
   worldOffsetToLocal: (offset, out) => out.copy(offset) }));

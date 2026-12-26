@@ -226,7 +226,6 @@ try {
   const portalOcclusion = await page.evaluate(async () => {
     const THREE = NMS._THREE;
     const renderer = NMS._renderer;
-    const { PortalCompositePass } = await import('/src/portal/portal-composite-pass.js');
     const width = 128, height = 128;
     const cam = new THREE.PerspectiveCamera(60, 1, 0.5, 10000);
     cam.position.set(0, 0, 0);
@@ -241,9 +240,8 @@ try {
     baseTarget.depthTexture.format = THREE.DepthFormat;
     const farTarget = new THREE.WebGLRenderTarget(width, height);
     const outTarget = new THREE.WebGLRenderTarget(width, height);
-    const pass = renderer.isWebGPURenderer
-      ? new (await import('/src/webgpu/post/portal/portal-composite-pass.js')).PortalCompositePassWebGPU(renderer, cam)
-      : new PortalCompositePass(cam);
+    const { PortalCompositePassWebGPU } = await import('/src/webgpu/post/portal/portal-composite-pass.js');
+    const pass = new PortalCompositePassWebGPU(renderer, cam);
     pass.enabled = true;
     pass.renderToScreen = false;
     const u = pass.uniforms;

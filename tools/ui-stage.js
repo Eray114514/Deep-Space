@@ -27,7 +27,7 @@ installGameShell();
 installGamepad();
 const ui = new UI({ galaxyName: localName('银河系') });
 ui.setGraphicsSettings(resolveGraphicsSettings({}), QUALITY_PROFILES.ultra,
-  { gpu: said('示例显卡', 'Sample GPU'), recommendedQuality: 'ultra', actualBackend: 'webgpu' });
+  { gpu: said('示例显卡', 'Sample GPU'), recommendedQuality: 'ultra' });
 
 const DOSSIER = { catalog: 'MW-0038', name: said('示例行星', 'Sample Planet'), system: said('示例星系', 'Sample System'), type: said('繁茂类地', 'Lush world'),
   gravity: '0.98 g', temperature: '17 °C', atmosphere: said('氮氧 · 可呼吸', 'N₂ / O₂ · Breathable'), moons: '2' };

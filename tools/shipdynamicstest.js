@@ -5,15 +5,13 @@ import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z, VACUUM_SWEEP_DEG } from '../src/halcyon/ship/ships/halcyon.js';
 import { CHEVRON, EXHAUST_SHAPE } from '../src/halcyon/ship/exhaust-shape.js';
-import { launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
+
 
 const review = process.env.SHIP_REVIEW === '1';
 const out = review ? 'test-results/halcyon-flight-review' : 'test-results/halcyon-flight';
 await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
-const browser = process.env.SHIP_GPU
-  && !testRenderer ? await launchHardwareBrowser({ executablePath: resolveSystemChromePath() })
-  : await launchTestBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 page.on('pageerror', e => { errors.push(String(e)); console.error(e); });
@@ -66,7 +64,7 @@ try {
   const shipAssets = process.env.SHIP_ASSETS
     ? `&shipassets=/${process.env.SHIP_ASSETS.replace(/^\/+|\/+$/g, '')}/` : '';
   const quality = review ? '&quality=ultra' : '';
-  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=25${shipAssets}${quality}`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?nohero=1&nolock=1&farflora=0&buildms=25${shipAssets}${quality}`);
   if (review) await page.evaluate(() => NMS.setAdaptiveQualityLocked());
   await shot('01-chase');
   // Sample the centre of each injector through the assembled GLB. The volume

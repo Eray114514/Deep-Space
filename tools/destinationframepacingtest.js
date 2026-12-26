@@ -32,7 +32,7 @@ async function test(name, work) { try { await work();results.push({ name, passed
 const microtasks = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 
 function fixture(options = {}) {
-  const { mrt = true, volume = true, fault = null, renderResult = true, portalResult = true } = options;
+  const { mrt = true, volume = false, fault = null, renderResult = true, portalResult = true } = options;
   const error = Object.hasOwn(options, 'error') ? options.error : Error(`expected ${fault}`);
   let active = true, executing = false, target = { name: 'player-target' }, face = 3, mip = 2, currentMrt = { name: 'player-mrt' }, faultUsed = false;
   let volumePlanet = { name: 'live-volume', syncAtmoMaterial() {}, syncVolCloudMaterial() {} }, atmospherePlanet = { name: 'live-atmosphere' };
@@ -67,10 +67,8 @@ function fixture(options = {}) {
     render() { assert.fail('Private preparation must use the admitted one-use draw capability'); },
     prepare(work, options) { let resolve, reject;const promise = new Promise((yes, no) => { resolve = yes;reject = no; });jobs.push({ work, options, resolve, reject, promise });return promise; },
     setActiveAtmosphere(body, origin) { borrow('atmosphere-owner.write');assert.ok(origin === route.target.entry || origin === context.nav.pos);atmospherePlanet = body; },
-    bindVolumeDepth(body) { borrow('volume-depth');events.push(body === targetBody ? 'private-depth' : 'restore-depth');fail(body === targetBody ? 'private-depth' : 'restore-depth'); },
-    invalidateVolumeHistory(reason) { borrow('history');assert.equal(reason, 'private-prewarm');events.push('history'); },
   };
-  const context = { THREE, universe, camera, sunShadow, renderer, volumePass, atmospherePass, nodePipeline: pipeline, warpCompile: new AbortController(),
+  const context = { manualCrossing: true, THREE, universe, camera, sunShadow, renderer, volumePass, atmospherePass, nodePipeline: pipeline, warpCompile: new AbortController(),
     nav: { pos: new THREE.Vector3(20, 30, 40), quat: new THREE.Quaternion() }, surfaceBootstrapTarget: { name: 'private-target' },
     spatialRift: { group: visible('rift', true), setTransform() { events.push('rift-transform'); } },
     lookQuatAt(_from, _to, out) { return out.setFromAxisAngle(new THREE.Vector3(1, 0, 0), .6); },
@@ -140,21 +138,21 @@ await test('a queued private frame retains its captured signal rather than a new
 });
 await test('queue admission failure preserves its identity without borrowing or invalidating history', async () => {
   const f = fixture(), error = Error('native queue unavailable'), pending = f.run();f.jobs.shift().reject(error);
-  await assert.rejects(pending, cause => cause === error);assert.equal(f.touches.length, 0);assert.equal(f.events.includes('history'), false);
+  await assert.rejects(pending, cause => cause === error);assert.equal(f.touches.length, 0);
 });
 await test('signal abort while queued rejects before private leases', async () => {
   const f = fixture(), pending = f.run();f.context.warpCompile.abort();f.admit();await assert.rejects(pending, cause => cause.code === 'aborted');assert.equal(f.touches.length, 0);
 });
-for (const fault of ['target-atmosphere', 'target-volume', 'private-depth', 'private-target', 'private-mrt', 'draw']) await test(`private ${fault} failure restores all finally-owned state and invalidates private history`, async () => {
+for (const fault of ['private-target', 'private-mrt', 'draw']) await test(`private ${fault} failure restores all finally-owned state`, async () => {
   const error = Error(`expected ${fault}`), f = fixture({ fault, error }), before = f.capture(), pending = f.run();f.admit();await assert.rejects(pending, cause => cause === error);
-  f.restored(before);assert.equal(f.events.filter(event => event === 'history').length, 1);
+  f.restored(before);
 });
 for (const error of [null, undefined, false, 0]) await test(`private draw preserves a falsy original throw (${String(error)})`, async () => {
   const f = fixture({ fault: 'draw', error }), before = f.capture(), pending = f.run();let caught = false, value;
   const settled = pending.catch(cause => { caught = true;value = cause; });f.admit();await settled;assert.equal(caught, true);assert.equal(value, error);f.restored(before);
 });
 await test('false private production result rejects and cannot count as a completed warm frame', async () => {
-  const f = fixture({ renderResult: false }), before = f.capture(), pending = f.run();f.admit();await assert.rejects(pending, /was not submitted/);f.restored(before);assert.equal(f.events.filter(event => event === 'history').length, 1);
+  const f = fixture({ renderResult: false }), before = f.capture(), pending = f.run();f.admit();await assert.rejects(pending, /was not submitted/);f.restored(before);
 });
 await test('optional MRT and absent volume retain complete restoration', async () => {
   const f = fixture({ mrt: false, volume: false }), before = f.capture(), pending = f.run();f.admit();assert.equal(await pending, true);f.restored(before);

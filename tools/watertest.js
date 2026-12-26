@@ -79,7 +79,7 @@ async function watchSwim(milliseconds) {
 
 try {
   const lean = shotsDir ? '' : '&post=0&farflora=0&quality=performance';
-  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&buildms=25${lean}`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&buildms=25${lean}`);
 
   const oceanDir = await page.evaluate(() => {
     const p = NMS._planet(0);

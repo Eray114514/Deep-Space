@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createReactionJets } from '../src/halcyon/ship/reaction-jets.js';
 import { CHEVRON, EXHAUST_SHAPE, PROXY_STATIONS, exhaustBounds, exhaustLook } from '../src/halcyon/ship/exhaust-shape.js';
-import { EXHAUST_CORE, EXHAUST_LAYOUT, EXHAUST_SHAPE_FN, toGLSL } from '../src/halcyon/ship/exhaust-shader.js';
+import { EXHAUST_CORE, EXHAUST_LAYOUT, EXHAUST_SHAPE_FN } from '../src/halcyon/ship/exhaust-shader.js';
 
 // ---- the chevron passes through the slit faces measured off the hull mesh
 const chevron = (x) => Math.min(...CHEVRON.map(([z0, slope, x0]) => z0 + slope * (x - x0)));
@@ -63,22 +63,15 @@ for (const air of [0, 1]) {
   }
 }
 
-// ---- one shader source, two dialects
+// ---- shader source
 const wgsl = EXHAUST_SHAPE_FN + EXHAUST_CORE;
-const glsl = toGLSL(wgsl);
-assert.ok(!/\b(let|var|fn)\b|\bvec[234]f\b|\bf32\b|\bi32\b|\bU\./.test(glsl), 'no WGSL left in the GLSL translation');
 const balance = (text, open, close) => text.split(open).length - text.split(close).length;
-for (const text of [wgsl, glsl]) {
-  assert.equal(balance(text, '{', '}'), 0, 'braces balance');
-  assert.equal(balance(text, '(', ')'), 0, 'parentheses balance');
-}
+assert.equal(balance(wgsl, '{', '}'), 0, 'braces balance');
+assert.equal(balance(wgsl, '(', ')'), 0, 'parentheses balance');
 for (const [name, type] of EXHAUST_LAYOUT) {
-  assert.equal(type, 'vec4f', `${name} is a vec4f, so both backends pack it identically`);
+  assert.equal(type, 'vec4f', `${name} is a vec4f, so it packs without padding`);
   assert.ok(wgsl.includes(`U.${name}`), `${name} is read by the shader`);
 }
-// every `let` in the shared source is typed: the translator relies on it
-assert.ok(!/\b(?:let|var)\s+\w+\s*=/.test(wgsl), 'every binding in the shared source carries its type');
-assert.ok(/for \(int i = 0; i < STEPS; i\+\+\)/.test(glsl), 'the march loop translated');
 
 // The rig consumes body rates, not steering direction. Spin up and arrest
 // must light opposite diagonals, with no firing during a steady rotation.

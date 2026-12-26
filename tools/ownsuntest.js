@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { Planet, setVolumetricCloudsEnabled } from '../src/planet.js';
+import { Planet } from '../src/planet.js';
 import { resolveAtmosphereModel } from '../src/atmosphere-chemistry.js';
 import { brightestNeighbour } from '../src/atmosphere-radiometry.js';
 import { cloudDeckLightUniforms } from '../src/cloud-deck-light.js';
@@ -19,7 +19,6 @@ const sources = [
   { direction: [0, 1, 0], color: [1, 0.9, 0.8], distance: 1e12, radius: 2e10, irradianceFraction: 0.7 },
   { direction: [1, 0, 0], color: [0.6, 0.8, 1], distance: 2e12, radius: 3e10, irradianceFraction: 0.3 },
 ];
-setVolumetricCloudsEnabled(false); // as the game does
 // The home world has an air of its own, but gets its name only once built.
 // Take a world whose air does depend on that name.
 const air = (body) => {

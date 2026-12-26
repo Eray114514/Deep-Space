@@ -6,12 +6,13 @@
 // Output: screenshots/star/<label>/star-<factor>R.png
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { launchHardwareBrowser } from './browser.js';
+import { launchTestBrowser } from './test-renderer.js';
+
 
 const label = process.argv[2] || 'current';
 const factors = process.env.STAR_FACTORS ? process.env.STAR_FACTORS.split(",").map(Number) : [1.7, 2.6, 5, 14, 60];
 const { server, port } = await startServer(0);
-const browser = await launchHardwareBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR:', String(e).split('\n')[0]));
 page.on('console', (m) => { if (m.type() === 'error') console.error('CONSOLE:', m.text().slice(0, 300)); });
@@ -23,7 +24,7 @@ const frames = (n = 2) => page.evaluate((count) => new Promise((resolve) => {
 }), n);
 
 try {
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0${process.env.STAR_QS || ''}`);
+  await page.goto(`http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0${process.env.STAR_QS || ''}`);
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 180000 });
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   await page.waitForTimeout(2500);

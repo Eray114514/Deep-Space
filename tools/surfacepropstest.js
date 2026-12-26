@@ -2,9 +2,9 @@
 //  1. src/surface/props.js (+ src/surface/props-engine.js): all 36 industrial props +
 //     5 standalone backdrop megastructures across palettes
 //  2. src/surface/fx.js: surface impacts, sparks, muzzleSmoke, explosion,
-//     dynamic lighting, floating-origin shiftOrigin, logdepth shader contract
-//  3. src/weather/wet-ground.js: RAIN_WET_UNIFORMS, RAIN_RIPPLE_GLSL, and
-//     patchShaderWithRainWetness on standard & planet-terrain shaders
+//     dynamic lighting, floating-origin shiftOrigin
+//  3. src/weather/wet-ground.js: RAIN_WET_UNIFORMS and
+//     patchShaderWithRainWetness
 
 import * as THREE from 'three';
 import {
@@ -15,7 +15,6 @@ import {
 import { createSurfaceFx } from '../src/surface/fx.js';
 import {
   RAIN_WET_UNIFORMS,
-  RAIN_RIPPLE_GLSL,
   createRainWetUniforms,
   patchShaderWithRainWetness,
 } from '../src/weather/wet-ground.js';
@@ -201,7 +200,7 @@ function validatePropGroup(group, expectedName, expectedScale = 1) {
   const fx = createSurfaceFx({ scene, maxParticles: 512, maxDecals: 120, seed: 42 });
   check(fx.root.parent === scene, 'createSurfaceFx attaches fx.root to scene');
 
-  // Check logarithmic depth buffer chunks & frustumCulled=false
+  // Shader meshes are never culled
   let shaderMeshesChecked = 0;
   let allCulledFalse = true;
   fx.root.traverse((obj) => {
@@ -209,13 +208,6 @@ function validatePropGroup(group, expectedName, expectedScale = 1) {
       if (obj.frustumCulled !== false) allCulledFalse = false;
       if (obj.material?.isShaderMaterial) {
         shaderMeshesChecked++;
-        const vs = obj.material.vertexShader;
-        const fs = obj.material.fragmentShader;
-        check(
-          vs.includes('#include <logdepthbuf_pars_vertex>') && vs.includes('#include <logdepthbuf_vertex>')
-          && fs.includes('#include <logdepthbuf_pars_fragment>') && fs.includes('#include <logdepthbuf_fragment>'),
-          `FX shader "${obj.name}" includes WebGL2 logarithmic depth buffer chunks`,
-        );
       }
     }
   });
@@ -291,107 +283,19 @@ function validatePropGroup(group, expectedName, expectedScale = 1) {
 // ============================================================================
 // 3. Test Ground Rain-Wetness & Ripples (`src/weather/wet-ground.js`)
 // ============================================================================
-function braceCounts(glsl) {
-  let curly = 0;
-  let paren = 0;
-  let valid = true;
-  for (let i = 0; i < glsl.length; i++) {
-    const ch = glsl[i];
-    if (ch === '{') curly++;
-    else if (ch === '}') { curly--; if (curly < 0) valid = false; }
-    else if (ch === '(') paren++;
-    else if (ch === ')') { paren--; if (paren < 0) valid = false; }
-  }
-  return { curly, paren, valid };
-}
-
-function hasBalancedBraces(glsl) {
-  const b = braceCounts(glsl);
-  return b.valid && b.curly === 0 && b.paren === 0;
-}
-
-function expandIncludes(glsl) {
-  return glsl.replace(/^[ \t]*#include <([\w]+)>/gm, (_m, name) => THREE.ShaderChunk[name] || '');
-}
-
 {
   check(
     RAIN_WET_UNIFORMS.uRainWet?.value === 0 && RAIN_WET_UNIFORMS.uRainTime?.value === 0,
     'RAIN_WET_UNIFORMS exports { uRainWet: { value: 0 }, uRainTime: { value: 0 } }',
   );
-  check(
-    RAIN_RIPPLE_GLSL.includes('vec2 rainRippleSlope(vec2 uv, float time, float strength)')
-    && hasBalancedBraces(RAIN_RIPPLE_GLSL),
-    'RAIN_RIPPLE_GLSL defines balanced vec2 rainRippleSlope(vec2 uv, float time, float strength)',
-  );
-
   const customUniforms = createRainWetUniforms({ wet: 0.75, time: 4.2 });
-  const baseStandardFsCounts = braceCounts(expandIncludes(THREE.ShaderLib.standard.fragmentShader));
-  const mockShader = {
-    uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.standard.uniforms),
-    vertexShader: THREE.ShaderLib.standard.vertexShader,
-    fragmentShader: THREE.ShaderLib.standard.fragmentShader,
-  };
+  const mockShader = { uniforms: {} };
 
   patchShaderWithRainWetness(mockShader, customUniforms);
-  // Call a second time to verify idempotency
-  patchShaderWithRainWetness(mockShader, customUniforms);
-
   check(
     mockShader.uniforms.uRainWet === customUniforms.uRainWet
     && mockShader.uniforms.uRainTime === customUniforms.uRainTime,
     'patchShaderWithRainWetness binds uRainWet and uRainTime uniforms by reference',
-  );
-
-  const vs = mockShader.vertexShader;
-  const fs = mockShader.fragmentShader;
-  check(
-    vs.includes('varying vec3 vSlRainWorldPos;') && fs.includes('varying vec3 vSlRainWorldPos;'),
-    'patched vertex & fragment shaders declare matching vSlRainWorldPos varying',
-  );
-  check(
-    fs.includes('diffuseColor.rgb *= mix(1.0, 0.58, wet);')
-    && fs.includes('roughnessFactor = mix(roughnessFactor, 0.08, puddle);')
-    && fs.includes('rainRippleSlope(slRainUv, uRainTime, uRainWet)'),
-    'patched fragment shader applies porous darkening, puddle roughness sheen, and rainRippleSlope normal perturbation',
-  );
-  check(
-    (fs.match(/vec2 rainRippleSlope\(/g) || []).length === 1,
-    'patchShaderWithRainWetness is idempotent when invoked twice on the same shader',
-  );
-
-  const expandedVs = expandIncludes(vs);
-  const expandedFs = expandIncludes(fs);
-  const expFsCounts = braceCounts(expandedFs);
-  check(
-    hasBalancedBraces(vs) && hasBalancedBraces(fs)
-    && hasBalancedBraces(expandedVs)
-    && expFsCounts.valid
-    && expFsCounts.curly === baseStandardFsCounts.curly
-    && expFsCounts.paren === baseStandardFsCounts.paren
-    && !expandedVs.includes('undefined') && !expandedFs.includes('undefined'),
-    'patched & expanded MeshStandardMaterial vertex/fragment GLSL has balanced braces/parens and zero undefined tokens',
-  );
-
-  // Also test composing AFTER a spherical planet terrain shader (like shaders-webgl.js)
-  const planetShader = {
-    uniforms: {},
-    vertexShader: THREE.ShaderLib.standard.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;'),
-    fragmentShader: THREE.ShaderLib.standard.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nvec3 terrainDetailPosition() { return vLocalPos; }')
-      .replace('#include <color_fragment>', '#include <color_fragment>\n{ diffuseColor.rgb = vec3(0.4, 0.38, 0.35); }')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = 0.82;'),
-  };
-  patchShaderWithRainWetness(planetShader);
-  const pFs = planetShader.fragmentShader;
-  check(
-    pFs.indexOf('diffuseColor.rgb = vec3(0.4, 0.38, 0.35)') < pFs.indexOf('diffuseColor.rgb *= mix(1.0, 0.58, wet)')
-    && pFs.indexOf('roughnessFactor = 0.82;') < pFs.indexOf('roughnessFactor = mix(roughnessFactor, 0.08, puddle);')
-    && pFs.includes('slRainUp = normalize(vLocalPos);')
-    && pFs.includes('vec3 slRainCoord = terrainDetailPosition();')
-    && hasBalancedBraces(pFs),
-    'patchShaderWithRainWetness composes cleanly AFTER spherical-planet terrain replacements',
   );
 }
 

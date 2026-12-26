@@ -30,10 +30,6 @@ for (let i = 0; i < CLASSES.length; i++) {
   });
   assert.ok(visual.mesh && visual.prominences && visual.glow && visual.light);
   for (const part of [visual.mesh, visual.prominences, visual.glow]) {
-    assert.ok(part.material.vertexShader.includes('#include <logdepthbuf_vertex>'),
-      `${spec.spectralClass} ${part.name} missing logdepthbuf_vertex`);
-    assert.ok(part.material.fragmentShader.includes('#include <logdepthbuf_fragment>'),
-      `${spec.spectralClass} ${part.name} missing logdepthbuf_fragment`);
     const pos = part.geometry.attributes.position.array;
     assert.ok(pos.length > 0 && pos.every(Number.isFinite),
       `${spec.spectralClass} ${part.name} non-finite positions`);

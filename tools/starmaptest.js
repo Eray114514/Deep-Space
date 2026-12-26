@@ -11,7 +11,7 @@ const errors = [];
 page.on('pageerror', (error) => errors.push(String(error)));
 
 try {
-  await openTestGame(page, `http://127.0.0.1:${port}/?quality=low&nolock=1&nohero=1&renderer=webgl&farflora=0&vclouds=0&freeze=1`, {
+  await openTestGame(page, `http://127.0.0.1:${port}/?quality=low&nolock=1&nohero=1&farflora=0&vclouds=0&freeze=1`, {
     waitUntil: 'domcontentloaded',
   });
   await page.evaluate(() => NMS.openStarMap());

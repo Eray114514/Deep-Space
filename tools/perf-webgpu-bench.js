@@ -51,7 +51,7 @@ const argv = Object.fromEntries(process.argv.slice(2).map((a) => {
   const [k, ...v] = a.replace(/^--/, '').split('=');
   return [k, v.length ? v.join('=') : true];
 }));
-const backends = argv.backend && argv.backend !== 'both' ? [argv.backend] : ['webgl', 'webgpu'];
+const backends = argv.backend && argv.backend !== 'both' ? [argv.backend] : ['webgpu'];
 const WARM = Number(argv.warm) || 6000;
 const SAMPLE = Number(argv.sample) || 6000;
 const TRACE = Number(argv.trace) || 15000;

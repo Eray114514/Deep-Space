@@ -42,7 +42,6 @@ node tools/planet-compare.js $d "$old/similarity.json"
 node tools/planet-migration.js $old $d
 node tools/planet-transects.js "$d/routes" "$old/routes/routes.json"
 node tools/planet-views.js "$d/views" "$d/routes/routes.json" . "1000,3000@24" webgpu
-node tools/planet-views.js "$d/fallback" "$d/routes/routes.json" ordinary 1000 webgl
 node tools/planet-landmarks.js "$d/quiz" "$d/routes/routes.json"
 npm run test:planets
 node tools/planet-journeytest.js

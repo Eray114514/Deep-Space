@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  DISTURBANCE_GLSL,
   HULL_SLOT,
   SCAR_CAP,
   SETTLED_AGE,
@@ -431,12 +430,5 @@ for (const [thrust, aside] of [[0, 0], [30, 0], [30, 1.5], [30, 12]]) {
   field.setDownwash(middle, 36, 1); field.update(1 / 60); told();
   assert.equal(uDistPos.value[WASH_SLOT].w, 1, 'a ship that hovers blows as well');
 }
-
-// 6. Shared WebGL fallback GLSL sanity.
-assert.match(DISTURBANCE_GLSL, /float plantPadCrush\(vec3 base, vec3 upW, float r, float innerFrac, float outerFrac\)/,
-  'shared disturbance GLSL exposes hull-pad clear helper');
-assert.match(DISTURBANCE_GLSL, /vec3 distShipFootprint\(/, 'GLSL exposes oriented ship footprint');
-assert.match(DISTURBANCE_GLSL, /vec4 distSampleTerrain\(/, 'GLSL exposes CPU terrain patch sampler');
-assert.match(DISTURBANCE_GLSL, /vec4 plantWash\(/); assert.match(DISTURBANCE_GLSL, /float plantUnderHull\(/);
 
 console.log(`PASS: vegetation disturbance (${SCAR_CAP} scars/planet, ${TOTAL_PERSISTED_SCARS_CAP} global persisted, CPU slope patch; struck trees: time scale, none missed at 12-60 fps, clear of hull and ground, kept and restored, ${STRIKE_ROWS} rows)`);

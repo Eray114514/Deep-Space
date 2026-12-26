@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { SpacePortal, createPortalProfile, doorPortalProfile, lanePortalProfile, portalClosing, portalOpening, wormholePortalProfile }
   from '../src/portal/space-portal.js';
 import { PortalView } from '../src/portal/portal-view.js';
-import { LiteCloudPass } from '../src/cloud/lite-cloud-pass.js';
+import { LiteCloudPassWebGPU } from '../src/webgpu/post/cloud/lite-cloud-pass.js';
 
 let failures = 0;
 const test = (name, work) => {
@@ -72,28 +72,27 @@ test('profiles are independent and a person-sized door is a profile, not a diffe
 
 test('the far view keeps the production media and drops every display transform', () => {
   const pass = (name) => ({ name, enabled: true });
-  const passes = { warp: pass('warp'), foregroundPass: pass('fg'), parkedInteriorPass: null, temporalAA: pass('taa'),
+  const passes = { warp: pass('warp'), foregroundPass: pass('fg'), parkedInteriorPass: null,
     rift: null, bloom: pass('bloom'), grade: pass('grade'), smaa: pass('smaa'), portalComposite: pass('portal') };
-  class OutputPass { constructor() { this.enabled = true; } }
-  const output = new OutputPass();
   const media = [pass('render'), pass('atmosphere'), pass('clouds')];
-  const pipeline = { ...passes, outputPass: output, composer: { passes: [...media, output], renderToScreen: true }, setSize() {} };
+  const pipeline = { ...passes, composer: { passes: media, renderToScreen: true }, setSize() {} };
   const view = new PortalView({ mainCamera: new THREE.PerspectiveCamera(), createPipeline: () => pipeline });
   view.ensure();
-  for (const key of ['warp', 'foregroundPass', 'temporalAA', 'bloom', 'grade', 'smaa', 'portalComposite']) {
+  for (const key of ['warp', 'foregroundPass', 'bloom', 'grade', 'smaa', 'portalComposite']) {
     assert.equal(passes[key].enabled, false, key);
   }
-  assert.equal(output.enabled, false);
   assert.ok(media.every((p) => p.enabled));
   assert.equal(pipeline.composer.renderToScreen, false);
 });
 
 test('crossing exchanges cloud reconstruction state between the two views', () => {
   const make = (name) => {
-    const o = Object.create(LiteCloudPass.prototype);
+    const o = Object.create(LiteCloudPassWebGPU.prototype);
     Object.assign(o, { name, history: [name + '0', name + '1'], historyIndex: name === 'a' ? 0 : 1, historyValid: true,
       frame: name === 'a' ? 3 : 9, previousCamera: name, previousPlanet: name, previousSun: name, previousLocalToView: name,
-      previousDeck: name, settleFrames: 0, subpixelIndex: 0, historyRatio: 2, activePlanet: { bodyId: name } });
+      previousDeck: name, settleFrames: 0, subpixelIndex: 0, historyRatio: 2, activePlanet: { bodyId: name },
+      target: { textures: [name + 'r', name + 'd', name + 's'] }, resolveUniforms: { tCurrent: {}, tCurrentAux: {} },
+      compositeUniforms: { tShaft: {} } });
     o.setActivePlanet = function (planet) { this.activePlanet = planet; };
     return o;
   };

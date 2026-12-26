@@ -8,18 +8,18 @@
 //
 //   node tools/rainceilingtest.js [--gpu]
 import assert from 'node:assert/strict';
-import { launchBrowser } from './browser.js';
 import { startServer } from './server.js';
+import { launchTestBrowser } from './test-renderer.js';
 
 const gpu = process.argv.includes('--gpu');
 const { server, port } = await startServer(0);
-const browser = await launchBrowser(gpu ? { args: ['--use-angle=d3d11', '--enable-gpu'] } : {});
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 
 try {
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0&buildms=25`);
+  await page.goto(`http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&buildms=25`);
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
   await page.waitForTimeout(2500);
 

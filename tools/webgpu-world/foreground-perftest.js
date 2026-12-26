@@ -35,7 +35,7 @@ async function sampleThroughput() {
 const { server, port } = await startServer(0);
 const rows = [];
 try {
-  for (const backend of ['webgl', 'webgpu']) {
+  for (const backend of ['webgpu']) {
     const options = { headless: true, args: ['--disable-gpu-vsync', '--disable-frame-rate-limit', '--enable-webgpu-developer-features'] };
     const browser = backend === 'webgpu' ? await launchWebGPUHardwareBrowser(options)
       : await launchHardwareBrowser({ ...options, executablePath: resolveSystemChromePath() });

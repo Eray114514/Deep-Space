@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
-import { terrainDetailDomains, terrainDetailPhase, terrainDetailGLSL,
+import { terrainDetailDomains, terrainDetailPhase, 
   bindTerrainDetailFrame } from '../src/terrain-detail-frame.js';
 
 const domains = terrainDetailDomains(0.0397, 0.3125);
@@ -33,7 +33,6 @@ assert.ok(maxDouble < 2e-9);
 assert.ok(maxFloat < 0.0002, `phase error ${maxFloat}`);
 assert.ok(oldError > 0.1, 'Control must expose original planet-scale precision loss.');
 assert.ok(wrongRockPhase > 0.1, 'Control must detect reducing before the final rock scale.');
-assert.ok(!terrainDetailGLSL(domains).includes('fract('), 'Keep implicit mip derivatives continuous.');
 
 // Same owner references survive shader variants; the actual eye and complete
 // body transform own the phases, not nav.pos or the last chunk drawn.

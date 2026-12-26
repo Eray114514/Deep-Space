@@ -73,7 +73,6 @@ assert.deepEqual(savedSettings().overrides, {
 for (const key of ['terrain', 'shadows', 'shadowRange', 'lighting', 'reflections', 'ao', 'bloom']) {
   const change = { ...manual, overrides: { [key]: ['ao', 'bloom'].includes(key) ? false : 'balanced' } };
   assert.equal(graphicsRestartNeeded(manual, change), false, key);
-  assert.equal(graphicsRestartNeeded(manual, change, false), key === 'ao', key);
 }
 const custom = writeGraphicsSettings({ ...manual, fsr: 'balanced', adaptive: 'full', target: 45,
   overrides: { trees: 'ultra', grass: 'performance', lighting: 'balanced', clouds: 'ultra',

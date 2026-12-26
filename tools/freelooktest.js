@@ -60,7 +60,7 @@ const quatAngle = (a, b) => page.evaluate(([qa, qb]) => {
 
 try {
   // Boot without nolock so real Pointer Lock relays mouse movement.
-  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&quality=low&post=0&farflora=0&buildms=25`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?nohero=1&quality=low&post=0&farflora=0&buildms=25`);
 
   // Place ship in clean high orbit (outside lowOrbit frame rotation and horizonAssist)
   // so nav.quat invariance under free-look can be asserted strictly.

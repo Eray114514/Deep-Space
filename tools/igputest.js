@@ -13,7 +13,7 @@ const browser = await launchHardwareBrowser({
 const captureDir = new URL('../test-results/renderers/', import.meta.url);
 await mkdir(captureDir, { recursive: true });
 try {
-  for (const requested of ['webgl', 'auto']) {
+  for (const requested of ['webgpu', 'auto']) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));

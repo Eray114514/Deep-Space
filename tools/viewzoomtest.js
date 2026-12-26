@@ -53,7 +53,7 @@ const readState = () => page.evaluate(() => {
 });
 
 try {
-  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&quality=low&post=0&farflora=0&buildms=25`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?nohero=1&quality=low&post=0&farflora=0&buildms=25`);
 
   await page.evaluate(() => {
     window.NMS.teleport(0, 1.8);

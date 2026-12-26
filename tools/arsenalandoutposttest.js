@@ -11,10 +11,9 @@
 //
 // Usage:
 //   node tools/arsenalandoutposttest.js [--gpu] [--out screenshots/arsenal-outpost]
-
 import { mkdirSync } from 'node:fs';
-import { launchBrowser, launchHardwareBrowser } from './browser.js';
 import { startServer } from './server.js';
+import { launchTestBrowser } from './test-renderer.js';
 
 const argv = process.argv.slice(2);
 const gpu = argv.includes('--gpu');
@@ -29,7 +28,7 @@ const check = (ok, label) => {
 };
 
 const { server, port } = await startServer(0);
-const browser = gpu ? await launchHardwareBrowser() : await launchBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const pageErrors = [];
 const shaderErrors = [];
@@ -56,7 +55,7 @@ const shot = async (name) => {
 };
 
 try {
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0&buildms=25&camp=1`);
+  await page.goto(`http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&buildms=25&camp=1`);
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
   await page.evaluate(() => {
     NMS.setLocalSunAltitude?.(0, 34);

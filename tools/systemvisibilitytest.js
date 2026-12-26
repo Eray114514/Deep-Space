@@ -122,7 +122,7 @@ await test('far view lease hides the near worlds, shows only the far target, mov
   assert.equal(f.destination.orphan.visible, false);assert.equal(f.destination.body.group.visible, false);assert.equal(f.destination.starViews[0].light.visible, false);
   assert.equal(f.context.ship.group.visible, true);assert.equal(f.context.sunShadow.visible, true);assert.equal(f.context.riftPortalAmbient.visible, false);
   assert.equal(f.scene.fog.color.getHex(), 0x123456);assert.deepEqual(f.stars.position.toArray(), [-1, -2, -3]);assert.deepEqual(f.backdrop.position.toArray(), [-4, -5, -6]);
-  assert.equal(f.live.synced, 1, 'the near medium is rebound after the far draw');
+
 });
 
 function adoptionFixture() {
@@ -237,7 +237,7 @@ await test('direct planar lane crossing swaps immediately off-axis, keeps free l
   assert.equal(f.destination.orphan.visible, true);assert.equal(f.destination.body.group.visible, true);assert.equal(f.destination.other.group.visible, false);
   assert.equal(f.context.deferredSystemWarmQueue.length, 1);
   assert.equal(exchanged, 1);assert.equal(cloudReset, 0, 'swapped LiteCloudPass history is preserved');assert.equal(mainCloud.historyValid, true);
-  assert.equal(frameInvalidated, 1);assert.equal(taaReset, 1);
+  assert.equal(frameInvalidated, 1);
   assert.ok(f.context.nav.pos.distanceTo(expectedPos) < 1e-4, 'off-axis position maps continuously');
   assert.ok(f.context.prevNavPos.distanceTo(expectedPrev) < 1e-4, 'prevNavPos maps continuously');
   assert.ok(f.context.nav.vel.distanceTo(expectedVel) < 1e-8, 'off-axis velocity magnitude and direction are preserved');

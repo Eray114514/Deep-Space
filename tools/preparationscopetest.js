@@ -313,10 +313,8 @@ function shipFixture(fault = 'none') {
 }
 await test('ship texture and all four pass variants select live resources after admission and restore before readiness', async () => {
   const f = shipFixture(), capturedSignal = f.context.startupCompile.signal;
-  const space = f.context.sceneRadiance.spaceEnvironment, sky = {};
+  const space = f.context.sceneRadiance.spaceEnvironment;
   f.context.arrival = {};
-  f.context.renderer.isWebGLRenderer = true;
-  f.context.sceneRadiance.outdoorProbe = { target: { texture: sky } };
   f.ship.env = space;
   f.ship.setExteriorEnvironment = env => { assert.equal(f.queue.executing, true);f.ship.env = env; };
   load('prewarmLoadedShipPipelines', f.context)();assert.equal(f.textureReads, 0);assert.equal(f.uploads.length, 0);assert.equal(f.lightConfigurations, 0);
@@ -328,7 +326,7 @@ await test('ship texture and all four pass variants select live resources after 
     f.context.nodePipeline.composer.readBuffer = readBuffer;f.context.nodePipeline.composer.writeBuffer = writeBuffer;
     f.queue.admit();const capture = f.captures[index];assert.equal(capture.layer, layer);assert.equal(capture.target, index < 2 ? readBuffer : writeBuffer);
     assert.equal(capture.signal, capturedSignal);assert.equal(capture.foreground, layer !== 0);assert.equal(capture.sunVisible, layer === 0);
-    assert.equal(capture.env, layer === 0 ? sky : space);assert.equal(f.ship.env, space);
+    assert.equal(capture.env, space);assert.equal(f.ship.env, space);
     assert.equal(capture.shadowLight, layer === 0 ? f.context.sunShadow : null);assert.equal(f.ship.foregroundOnly, true);assert.equal(f.context.sunShadow.visible, false);
     assert.equal(f.context.shipPipelinesWarmed, false);f.readiness[index].resolve();await microtasks();
   }

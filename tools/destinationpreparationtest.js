@@ -107,7 +107,7 @@ function fixture({separateInterior=true,stars=2,shadows=false,programs=false}={}
   const ship={group:shipRoot,separateInterior,int:{group:interior}},body={group:targetGroup};
   const destination={starViews,artificialSites:[{group:siteRoot,parentBody:null},{group:attachedRoot,parentBody:otherBody}]};
   const initialTarget={name:'caller-cube'},hdr={name:'live-hdr-target'};let target=initialTarget,face=4,mip=2,ready=false,compileCalls=0;
-  let compileFailed=false,compileError,bindFailed=false,bindError,restoreFailed=false,restoreError;
+  let done=false,compileFailed=false,compileError,bindFailed=false,bindError,restoreFailed=false,restoreError;
   const properties=new Map(),program={program:{},isReady:()=>ready};
   const renderer={domElement:canvas,getContext:()=>({isContextLost:()=>false}),properties:{get:material=>properties.get(material),has:material=>properties.has(material)},
     getRenderTarget:()=>target,getActiveCubeFace:()=>face,getActiveMipmapLevel:()=>mip,
@@ -116,7 +116,11 @@ function fixture({separateInterior=true,stars=2,shadows=false,programs=false}={}
       if(value===hdr&&bindFailed)throw bindError;
       if(value===initialTarget&&restoreFailed)throw restoreError;
     },
-    compile(source,compileCamera,lighting){
+    compileAsync(source,compileCamera,lighting){
+      const used=this.inspect(source,compileCamera,lighting);if(!used.size)return Promise.resolve();
+      return new Promise(resolve=>{const poll=()=>ready||done?resolve():setTimeout(poll,4);poll();});
+    },
+    inspect(source,compileCamera,lighting){
       compileCalls++;const selected=[],sourceLights=[],lights=[],lightingRenderables=[];
       source.traverse(object=>{if(renderable(object))selected.push(object);if(object.isLight)sourceLights.push(object);});
       source.traverseVisible(object=>{if(object.isLight)sourceLights.push(object);});
@@ -162,7 +166,7 @@ function fixture({separateInterior=true,stars=2,shadows=false,programs=false}={}
     restored(){assert.equal(target,initialTarget);assert.equal(face,4);assert.equal(mip,2);},
     setPlayerTarget(value,nextFace=1,nextMip=3){target=value;face=nextFace;mip=nextMip;},
     currentTarget(){return {target,face,mip};},
-    dispose(){recording=false;controller.abort();scene.environment.dispose();for(const resource of [...geometries,...materials])resource.dispose();},
+    dispose(){recording=false;done=true;controller.abort();scene.environment.dispose();for(const resource of [...geometries,...materials])resource.dispose();},
   };fixtures.push(f);return f;
 }
 
@@ -301,9 +305,9 @@ await test('the existing startup compileRenderVariant path also avoids cloning a
   const renderer={domElement:new EventTarget(),getContext:()=>({isContextLost:()=>false}),properties:{},
     getRenderTarget:()=>target,getActiveCubeFace:()=>face,getActiveMipmapLevel:()=>mip,
     setRenderTarget(value,nextFace=0,nextMip=0){target=value;face=nextFace;mip=nextMip;},
-    compile(group,compileCamera){calls++;assert.equal(compileCamera.children.length,0);assert.equal(compileCamera.layers.mask,8);
+    async compileAsync(group,compileCamera){calls++;assert.equal(compileCamera.children.length,0);assert.equal(compileCamera.layers.mask,8);
       const selected=[];group.traverse(object=>{if(object.isMesh)selected.push(object);});assert.equal(selected.length,1);
-      assert.equal(selected[0].geometry,geometry);assert.equal(selected[0].material,material);return new Set();},
+      assert.equal(selected[0].geometry,geometry);assert.equal(selected[0].material,material);},
   };
   try {
     const pending=compileRenderVariant(renderer,source,camera,scene,{layer:3,target:'hdr'});
@@ -311,13 +315,13 @@ await test('the existing startup compileRenderVariant path also avoids cloning a
     assert.equal(calls,1);assert.equal(rig.parent,camera);assert.equal(source.parent,scene);assert.equal(camera.layers.mask,originalMask);
   } finally {rig.dispose();geometry.dispose();material.dispose();}
 });
-await test('HDR target/face/mip restore before shader readiness and delayed cancellation does not roll back later player state',async()=>{
+await test('HDR target/face/mip restore before shader readiness and late completion does not roll back later player state',async()=>{
   const f=fixture({programs:true}),before=f.snapshot(),pending=f.run();f.restored();assert.deepEqual(f.snapshot(),before);
   const playerTarget={name:'next-player'};f.camera.layers.set(5);f.bodyOpaque.visible=true;f.setPlayerTarget(playerTarget,2,1);
-  f.controller.abort();await assert.rejects(pending,{code:'aborted'});assert.deepEqual(f.currentTarget(),{target:playerTarget,face:2,mip:1});
+  f.ready=true;await pending;assert.deepEqual(f.currentTarget(),{target:playerTarget,face:2,mip:1});
   assert.equal(f.camera.layers.mask,32);assert.equal(f.bodyOpaque.visible,true);
 });
-await test('actual adapter readiness completes only after retained program becomes ready, after all source leases ended',async()=>{
+await test('preparation completes only after compileAsync does, after all source leases ended',async()=>{
   const f=fixture({programs:true});let settled=false;const pending=f.run().then(()=>{settled=true;});
   f.restored();await new Promise(resolve=>setTimeout(resolve,18));assert.equal(settled,false);f.ready=true;await pending;assert.equal(settled,true);
   assert.equal(f.records[0].lighting.children.length,0);assert.equal(f.unexpectedDisposals,0);

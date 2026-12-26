@@ -5,17 +5,17 @@
 //   4. Out-of-sight cinematic fly-in recall (T): Steep-slope Hot Extraction hover & flat-pad open-ramp landing
 //
 //   node tools/skydivetest.js [--gpu]
-
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { launchBrowser, launchHardwareBrowser } from './browser.js';
+import { launchTestBrowser } from './test-renderer.js';
+
 
 const gpu = process.argv.includes('--gpu') || !!process.env.SHIP_GPU;
 const OUT = 'screenshots/skydive';
 await mkdir(OUT, { recursive: true });
 
 const { server, port } = await startServer(0);
-const browser = gpu ? await launchHardwareBrowser() : await launchBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 
 const errors = [];
@@ -42,7 +42,7 @@ async function shot(name) {
 }
 
 try {
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
+  await page.goto(`http://127.0.0.1:${port}/?nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
   console.log('booted');
 

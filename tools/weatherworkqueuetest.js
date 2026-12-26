@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { PlanetWeatherStream } from '../src/cloud/planet-weather-stream.js';
-import { captureWeatherSources, weatherSourcesCurrent } from '../src/cloud/weather-sources.js';
 
 const originalWorker=globalThis.Worker,workers=[],results=[],fixtures=[];
 class WorkerFixture {
@@ -89,10 +88,10 @@ try {
   });
 
   test('a distant jump retires its active worker and ignores its late response',()=>{
-    const f=fixture();f.update(0);const old=f.worker,job=old.queue[0],source=captureWeatherSources(f.stream,[0]);
+    const f=fixture();f.update(0);const old=f.worker,job=old.queue[0];
     f.update(8.1*f.F);assert.notEqual(f.stream,f.initial);assert.equal(old.terminated,true);f.bounded();
     const active=f.worker.queue[0];old.emit(frame(job,99));
-    assert.equal(f.stream.frames.size,0);assert.equal(f.worker.queue[0],active);assert.equal(weatherSourcesCurrent(source,f.stream),false);
+    assert.equal(f.stream.frames.size,0);assert.equal(f.worker.queue[0],active);
     f.drain();assert.equal(f.stream.ready,true);assert.deepEqual(f.stream.desired,[8*f.F,9*f.F,10*f.F]);
   });
 
@@ -193,10 +192,9 @@ try {
   });
 
   test('a drained frozen bracket neither reposts nor dirties its exact published transaction',()=>{
-    const f=fixture();f.update(.25*f.F);f.drain();const versions=f.versions(),sources=captureWeatherSources(f.stream,[0,f.F]);
+    const f=fixture();f.update(.25*f.F);f.drain();const versions=f.versions();
     for(let count=0;count<500;count++){f.update(.25*f.F,true);f.bounded();}
     assert.equal(f.posts().length,3);assert.equal(f.stream.pending.size,0);assert.deepEqual(f.versions(),versions);
-    assert.equal(weatherSourcesCurrent(sources,f.stream),true);
   });
 
   test('forecast leases accept only object/function owners and fixed two-or-three-step requests',()=>{
@@ -243,13 +241,13 @@ try {
   test('d completion preserves current a/b bytes, texture versions and revision witnesses',()=>{
     const f=fixture({withBounds:true}),owner={};f.stream.retainForecast(owner,3);f.update(0);
     f.worker.reply();f.worker.reply();f.worker.reply();assert.equal(f.worker.queue[0].hours,3*f.F);
-    const sources=captureWeatherSources(f.stream,[0,f.F]),versions=[...f.versions(),f.p.cloudBoundsTex.version];
+    const versions=[...f.versions(),f.p.cloudBoundsTex.version];
     const bytes=[f.p.cloudShadowTex.image.data.slice(),f.p.cloudWeatherHiTex.image.data.slice(),f.p.cloudBoundsTex.image.data.slice()];
     const first=f.stream.committedFirst,second=f.stream.committedSecond;f.worker.reply();
     assert.deepEqual([...f.versions(),f.p.cloudBoundsTex.version],versions);
     assert.deepEqual([f.p.cloudShadowTex.image.data,f.p.cloudWeatherHiTex.image.data,f.p.cloudBoundsTex.image.data],bytes);
     assert.equal(f.stream.committedFirst,first);assert.equal(f.stream.committedSecond,second);
-    assert.equal(weatherSourcesCurrent(sources,f.stream),true);assert.notEqual(f.stream.revisionAt(3*f.F),null);
+    assert.notEqual(f.stream.revisionAt(3*f.F),null);
     assert.equal(f.stream.ready,true);
   });
 

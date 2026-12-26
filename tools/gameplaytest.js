@@ -22,7 +22,7 @@ try {
   // SwiftShader selects the performance tier automatically; hardware GPUs
   // (now the local default) pick a higher tier, so pin it explicitly.
   const tier = '&quality=performance';
-  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25${tier}`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&post=0&farflora=0&buildms=25${tier}`);
 
   // A trusted keyboard gesture both unlocks WebAudio and invokes boarding.
   await page.evaluate('NMS.land(0)');
@@ -315,7 +315,7 @@ try {
 
   // Exercise the real desktop Pointer Lock path. The regression was a half-
   // locked state: cursor hidden, but the flight controller still disabled.
-  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&quality=performance&post=0&vclouds=0&farflora=0&buildms=25`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?nohero=1&quality=performance&post=0&vclouds=0&farflora=0&buildms=25`);
   await page.locator('#app canvas').click({ position: { x: 550, y: 350 } });
   await page.waitForFunction(() => document.pointerLockElement === document.querySelector('#app canvas'));
   await page.keyboard.press('Escape');
@@ -387,7 +387,7 @@ try {
   // Local `npm run dev` sessions (`startDevServer`) enable infinite pulse
   // energy on localhost/127.0.0.1 while keeping `?infinitePulse=0` as opt-out.
   devServer = await startDevServer(18000, 30);
-  await openTestGame(page, `http://127.0.0.1:${devServer.port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
+  await openTestGame(page, `http://127.0.0.1:${devServer.port}/?nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
   await page.evaluate(() => {
     const { universe, nav } = NMS._internals;
     const p = universe.system.planets[0];
@@ -427,7 +427,7 @@ try {
   const climb = devAfter.radius - devInit.radius;
   check(devAfter.fuel === 140 && devAfter.hudText === '∞' && climb > 2000,
     `infinite pulse taps and charged holds spend zero fuel (${Math.round(climb)} m, fuel=${devAfter.fuel})`);
-  await openTestGame(page, `http://127.0.0.1:${devServer.port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25&infinitePulse=0`);
+  await openTestGame(page, `http://127.0.0.1:${devServer.port}/?nolock=1&nohero=1&post=0&farflora=0&buildms=25&infinitePulse=0`);
   await page.waitForFunction(() => document.getElementById('pulse-fuel')?.textContent === '140/140',
     null, { timeout: 10000 });
   check(await page.evaluate(() => NMS.stats().pulseInfinite === false && document.getElementById('pulse-fuel')?.textContent === '140/140'),
