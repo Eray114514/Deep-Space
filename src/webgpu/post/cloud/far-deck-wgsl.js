@@ -300,7 +300,8 @@ fn deckOrbit(w: Column, air: DeckAir) -> Deck {
   let heart = smoothstep(0.5, 0.95, air.moist);
   let combed = 0.5 * air.strand.r + 0.35 * air.strand.b + 0.2 * air.rows.r;
   let front = 4.4 * air.moist - 3.1 - 1.6 * deep - 0.8 * air.fair + (1.0 - 0.75 * heart) * (0.6 * combed + 0.4 * middle) + 0.5 * large;
-  let sheets = 6.0 * (1.0 - 0.85 * deep) * exp(min(1.2 * front, 0.7 + 0.7 * front)) * smoothstep(-3.0, 0.2, front);
+  // (not in the damp tropics: thinned out there it lay on the sea like smoke)
+  let sheets = 6.0 * (1.0 - deep) * exp(min(1.2 * front, 0.7 + 0.7 * front)) * smoothstep(-3.0, 0.2, front);
   // Under a lid the air turns over in cells: closed ones, white and round with narrow clefts
   // between them, and where the deck gives out open ones, dark, with walls of cloud. In the
   // midst of it they are drowned in one white blanket.
@@ -316,13 +317,13 @@ fn deckOrbit(w: Column, air: DeckAir) -> Deck {
   // each under the ice that it has thrown up and the wind draws out. The great ones are one
   // white shield. The small ones stand about them, and hardly any out in the open.
   let crowd = 1.5 * (min(w.bounds.w, 1.0) - 0.8) - 1.2 * (1.0 - air.moist) - 0.5 * air.fair;
-  let mass = 0.9 * air.wide.g + 0.45 * folds.r + 0.2 * middle + crowd - 0.35;
+  let mass = 0.9 * air.wide.g + 0.45 * folds.r + 0.2 * middle + crowd - 0.15;
   let clump = vec2f(mass + 0.16 * grain, 0.9 * folds.g + 0.35 * grain - 1.05 + 0.8 * clamp(mass + 0.3, -1.5, 0.7));
   let grown = smoothstep(vec2f(0.0), vec2f(1.1, 1.4), clump);
   let core = grown.x * grown.x;
   // (the ice is thick by the clumps and gives out down the wind, in threads with sky between)
-  let ice = max(clump.x, clump.y - 0.1) + 0.7 * combed + 0.2 * folds.a;
-  let plume = 1.1 * exp(1.5 * clamp(ice, -1.0, 1.1)) * smoothstep(-0.7, 0.9, ice);
+  let ice = max(clump.x, clump.y - 0.1) + 0.8 * combed + 0.35 * folds.a;
+  let plume = 1.5 * exp(1.3 * clamp(ice, 0.0, 1.2)) * smoothstep(-0.25, 1.1, ice);
   let towers = deep * (plume + dot(grown, vec2f(34.0, 22.0)) * exp(0.3 * grain * (1.0 - 0.8 * core)));
   // Fair weather: crumbs in patches and rows, most of them smaller than can be seen.
   let some = air.level + 0.55 * large + 0.6 * middle - 0.5 * deckPlate(folds.b, air.left.x) + 0.8 * grain - 1.1 - 2.2 * air.fair;
