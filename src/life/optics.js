@@ -34,7 +34,7 @@ struct Ray {
   let edge=f32(id%2u);
   var angle=mix(35.0,56.0,edge);
   var axis=-U.star.xyz;
-  if(kind==1u){angle=mix(17.5,35.0,edge);axis=-axis;}
+  if(kind==1u){angle=mix(17.5,48.0,edge);axis=-axis;}
   if(kind==2u){angle=8.5*edge;}
   let radial=U.east.xyz*cos(a)+U.high.xyz*sin(a);
   let dir=axis*cos(radians(angle))+radial*sin(radians(angle));
@@ -53,6 +53,19 @@ fn gaussian(x:f32)->f32 {return exp(-x*x);}
 fn spectrum(x:f32)->vec3f {
   let d=(vec3f(x)-vec3f(0.91,0.5,0.15))/vec3f(0.32,0.37,0.36);
   return exp(-d*d)+0.13*vec3f(1,0,1)*gaussian((x-0.1)*4.0);
+}
+// Ice turns light by no less than this, in degrees, through two of its faces that stand at sixty: red, green,
+// blue. slant: how far the ray leans along the edge between them, its sine squared.
+const ICE=vec3f(1.3066,1.311,1.3175);
+fn least(slant:f32)->vec3f {
+  let n=sqrt((ICE*ICE-slant)/max(1.0-slant,0.0001));
+  return 2.0*degrees(asin(min(vec3f(1.0),0.5*n)))-60.0;
+}
+// Most light leaves near the least turn: a sharp edge toward the sun, a long fall away from it.
+// Each colour begins at its own, and past the first red they lie over one another as white.
+fn gathered(past:vec3f,soft:f32,fall:f32,ends:f32)->vec3f {
+  let far=max(past,vec3f(0.0));
+  return smoothstep(vec3f(-soft),vec3f(soft),past)*exp(-far/ends)/sqrt(1.0+far/fall);
 }
 @fragment fn fs(i:Ray)->@location(0) vec4f {
   let z=textureLoad(terrain,vec2i(i.clip.xy),0);
@@ -97,12 +110,28 @@ fn spectrum(x:f32)->vec3f {
     light=rain*day*streak*shower*(primary+secondary)*0.086;
     shade=rain*day*shower*0.068*smoothstep(42.08,42.92,d)*(1.0-smoothstep(50.05,50.9,d));
   } else if(i.kind==1u){
-    let rim=vec3f(0.68,0.79,0.91)*gaussian((d-22.66)/1.13)+vec3f(0.69,0.31,0.12)*gaussian((d-21.94)/0.48);
-    let ice=0.54+0.46*smoothstep(0.0,1.0,0.55+0.37*sin(x*11.3-y*4.8+U.star.w)+0.27*cos(y*18.2+x*7.9));
-    let dog=degrees(acos(clamp(dot(normalize(dir-U.up.xyz*mu),normalize(U.star.xyz-U.up.xyz*U.up.w)),-1.0,1.0)))-U.east.w;
-    let core=vec3f(0.8,0.56,0.34)*gaussian(dog/0.85)+vec3f(0.6,0.72,0.86)*gaussian((dog-1.72)/2.86);
-    let dots=core*gaussian((mu-U.up.w)/0.023)*(1.0-smoothstep(0.46,0.59,U.up.w));
-    light=day*ice*streak*(1.0-smoothstep(0.22,0.84,deck))*(0.102*rim+0.38*dots)*(1.0-smoothstep(32.0,34.9,d));
+    // Crystals that tumble turn it any way: the ring.
+    var ice=0.17*gathered(vec3f(d)-least(0.0),0.62,1.5,8.0);
+    // Plates that float level turn it along the horizon: a mock sun on either side, with a tail.
+    let tilt=degrees(asin(clamp(mu,-1.0,1.0))-asin(clamp(U.up.w,-1.0,1.0)));
+    let flat_=dir-U.up.xyz*mu;let sunward=U.star.xyz-U.up.xyz*U.up.w;
+    let turn=degrees(acos(clamp(dot(normalize(flat_),normalize(sunward)),-1.0,1.0)));
+    ice+=(1.0-smoothstep(0.46,0.62,U.up.w))*1.7*gathered(vec3f(turn)-least(U.up.w*U.up.w),0.42,0.75,6.0)
+      *(gaussian(tilt/0.95)+0.2*gaussian(tilt/2.6));
+    // From their sides it comes back white, at the height of the sun all the way round.
+    ice+=vec3f(0.05*gaussian(tilt/0.32)*exp(-max(0.0,d-24.0)/16.0));
+    // Columns lie level too, their edges pointing anywhere: two wings on top of the ring, and below it.
+    // The one that sends light here lies square to the way from the sun to here.
+    let edge=normalize(cross(U.up.xyz,flat_-sunward));
+    let lean=dot(U.star.xyz,edge);let slant=min(lean*lean,0.9);
+    // (none lies quite level: the farther out along the wings, the more that blurs them)
+    let loose=0.4+4.5*slant;
+    let round_=degrees(acos(clamp((dot(dir,U.star.xyz)-slant)/(1.0-slant),-1.0,1.0)));
+    ice+=0.095/sqrt(U.up.w*U.up.w+slant+0.004)*gathered(vec3f(round_)-least(slant),loose,1.1,3.4)*exp(-5.0*slant)/(1.0+1.6*slant);
+    // There is as much of it as there is thin high cloud on the way, and none behind a thick one.
+    let veil=mix(0.45,1.0,smoothstep(0.015,0.24,deck))*(1.0-smoothstep(0.4,0.88,deck));
+    let warm=exp(-vec3f(0.03,0.07,0.15)/(0.07+max(0.0,U.up.w)));
+    light=day*veil*streak*warm*ice*0.42*smoothstep(17.6,19.4,d)*(1.0-smoothstep(36.0,47.6,d));
   } else {
     let v=d/U.high.w;
     let ring=spectrum((v-0.69)/0.48)+0.44*spectrum((v-1.49)/0.69)+0.14*spectrum((v-2.51)/0.75);
@@ -147,7 +176,7 @@ export class Optics {
     let bow=0, ring=0, glory=0, distance=1000;
     const sample = shell && (r || above) ? clouds.weatherSampleAt(eye) : null;
     const base = sample?.cloudBaseAlt??w.cloudBaseMeters??1400;
-    if ((r && h<base+150 && see(-facing,0.61,0.98)) || (halo && see(facing,0.3,0.62))) {
+    if ((r && h<base+150 && see(-facing,0.61,0.98)) || (halo && see(facing,0.3,0.84))) {
       // The forecast at the sun intercept may differ from the shower here.
       const towards = (height)=>{
         const travel=max(0,height-h)/max(sun,0.065);
@@ -160,7 +189,7 @@ export class Optics {
         // Test the actual background in fs, not the cover above the camera.
         bow = direct*r*(1-ramp(base-160,base+150,h));
       }
-      if (halo && direct>0.001 && see(facing,0.3,0.62)) {
+      if (halo && direct>0.001 && see(facing,0.3,0.84)) {
         const ice = w.fixture ? w : towards(ceiling+0.41*depth);
         ring=direct*ramp(0.29,0.69,ice.highMask||0)*(1-ramp(0.55,0.91,ice.highType||0));
       }
