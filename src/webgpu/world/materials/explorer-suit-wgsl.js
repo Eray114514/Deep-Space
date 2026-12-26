@@ -20,6 +20,7 @@ const LAYOUT = [
   ['sky', 'vec3f'],
   ['gnd', 'vec3f'],
   ['sun', 'f32'],
+  ['cloud', 'f32'],    // how much of the sun is behind one
   ['room', 'f32'],     // 1 under a roof that people built, where the environment is that of the room
 ];
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -175,10 +176,11 @@ fn landAbout(ray: vec3f, eye: vec3f, sun: vec3f, sunColor: vec3f, spread: f32, r
   let hemi = lights.hemisphereLights[0];
   let skyline = skyToward(normalize(along + up * 0.06), 0.2);
   // what the ground gives back of the sun, and of the sky when there is none
-  let earth = RECIPROCAL_PI * (hemi.groundColor + hemi.skyColor * mix(vec3f(0.14), 0.21 * hemi.groundColor / max(max(hemi.groundColor.r, max(hemi.groundColor.g, hemi.groundColor.b)), 1e-5), 0.8));
+  let bounce = hemi.groundColor * (1.0 - 0.60 * U.cloud);
+  let earth = RECIPROCAL_PI * (bounce + hemi.skyColor * mix(vec3f(0.14), 0.21 * hemi.groundColor / max(max(hemi.groundColor.r, max(hemi.groundColor.g, hemi.groundColor.b)), 1e-5), 0.8));
   let facing = saturate(0.5 - 0.5 * dot(along, sun));
   let high = saturate(dot(sun, up) * 4.0 + 0.2);
-  let lit = RECIPROCAL_PI * (hemi.skyColor * 0.9 + hemi.groundColor * 0.7 + sunColor * high * (0.16 + 0.75 * facing * facing));
+  let lit = RECIPROCAL_PI * (hemi.skyColor * 0.9 + bounce * 0.7 + sunColor * (1.0 - 0.92 * U.cloud) * high * (0.16 + 0.75 * facing * facing));
   let leaves = vec3f(0.112, 0.140, 0.066) * lit;
   let bark = vec3f(0.120, 0.106, 0.088) * lit;
   let course = placeOnChart(along) - placeOnChart(vec3f(0.0));
@@ -473,9 +475,10 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   }
   let shone = reflectedLight.indirectSpecular;
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
-  // The sky and the ground are in the picture already, and not laid over it again.
+  // The sky is in the picture already, and not laid over it again: in a wood it
+  // would make dark paint blue.
   let both = radiance + getIndirectLightRadiance(geometryViewDir, geometryNormal, material.roughness);
-  if (mirrors) {
+  if (U.room < 0.5 && U.useEnvMap > 0.5) {
     reflectedLight.indirectSpecular = shone + (reflectedLight.indirectSpecular - shone) * radiance / max(both, vec3f(1e-6));
   }
   // A cloud takes the sun off whatever is on record, to a floor that is brighter
@@ -524,7 +527,7 @@ export const portExplorerSuit = worldMaterialPort(function (material) {
     uniforms: {
       fog: { get value() { return material.fog ? 1 : 0; } },
       useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
-      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room,
+      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room, cloud: light.cloud,
       textiles: { get value() { return material.normalMap; } },
       page: { value: page },
       envMap: { get value() { return pmrem(); } },
