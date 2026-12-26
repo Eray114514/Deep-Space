@@ -78,7 +78,7 @@ function crawl(s, t) {
   for (let i = 0; i < 2; i++) {
     const side = i ? 1 : -1, a = (t + (i ? .5 : 0)) % 1, kick = TAU * (2 * t + i * .5);
     // the thigh leads, the shin whips after
-    const thigh = .06 + .20 * Math.sin(kick), knee = .24 + .22 * Math.cos(kick + .75);
+    const thigh = .06 + .165 * Math.sin(kick), knee = .24 + .22 * Math.cos(kick + .75);
     s.ankle[i].set(-.02, .44 * Math.cos(thigh) + .418 * Math.cos(thigh - knee), -.44 * Math.sin(thigh) - .418 * Math.sin(thigh - knee));
     s.knee[i].set(side * .08, 0, -1);
     s.point[i] = 1.05 + .16 * Math.sin(kick + .4); s.splay[i] = -.12;
@@ -134,9 +134,9 @@ const A = state(), B = state(), C = state();
 const _q = new Q(), _r = new Q(), _chest = new Q(), _p = new V(), _hip = new V(), _mid = new V(), _end = new V(), _x = new V(), _y = new V(), _z = new V(), _m = new THREE.Matrix4();
 
 /** `surface` is the waterline's height in the body's space, `eyeZ` where the eye is behind or ahead of it. */
-export function swimming(pose, { phase = 0, move = 0, sprint = 0, surface, eyeZ, pitch, external, aside = 0 }, chest) {
+export function swimming(pose, { phase = 0, tread: still = phase, move = 0, sprint = 0, surface, eyeZ, pitch, external, aside = 0 }, chest) {
   const t = ((phase % 1) + 1) % 1;
-  tread(A, t);
+  tread(A, still);
   if (move > .001) {
     breast(B, t);
     if (sprint > .001) { crawl(C, t); blend(B, C, smoothstep(sprint, 0, 1)); }

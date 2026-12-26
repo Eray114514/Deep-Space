@@ -29,6 +29,7 @@ class HeldModel {
         this.crops.push(geometry);
       }
       const copy = node.isMesh ? new THREE.Mesh(geometry, node.material) : new THREE.Group();
+      copy.castShadow = !!node.isMesh && !node.material.transparent;
       copy.frustumCulled = false;
       copy.matrixAutoUpdate = false;
       parent.add(copy);
@@ -52,6 +53,13 @@ class HeldModel {
     }
     this.root.updateMatrixWorld(true);
   }
+}
+
+/** Which hand goes to a switch, and how far it has gone. */
+export function reaching(reach, at, yaw) {
+  const w = reach ? smoothstep(reach.age, 0, .24) * (1 - smoothstep(reach.age, .30, .58)) : 0;
+  const left = w > 0 && Number.isFinite(reach.x) && (reach.x - at.x) * Math.cos(yaw) - (reach.z - at.z) * Math.sin(yaw) < 0;
+  return { w, i: left ? 0 : 1 };
 }
 
 export class Hands {
@@ -87,14 +95,19 @@ export class Hands {
     if (this.current) this.current.root.visible = false;
     this.current = null;
     this.release = 0;
-    if (held && external && body.loaded) {
+    // From within the tool is drawn by its own pass, and this one is its shadow.
+    if (held && body.loaded && (external || !body.framed)) {
       if (!this.models.has(held)) {
         const model = new HeldModel(held);
-        model.root.traverse((node) => { node.layers.mask = body.mesh.layers.mask; });
         this.models.set(held, model);
         this.root.add(model.root);
       }
       this.current = this.models.get(held);
+      const { mask } = body.arms.layers;
+      if (this.current.mask !== mask) {
+        this.current.mask = mask;
+        this.current.root.traverse((node) => { node.layers.mask = mask; });
+      }
       this.current.root.visible = true;
       _p.set(.015, 1.47 - 1.005, -.05).applyQuaternion(_q.copy(pose.pelvisQ).multiply(pose.waistQ)).add(pose.pelvis).applyQuaternion(base).add(origin);
       this.current.sync(_p, base, pitch);
@@ -110,11 +123,9 @@ export class Hands {
         g.pole.set((i ? 1 : -1) * .52, -1, .35).applyQuaternion(base);
       }
     }
-    const press = reach ? smoothstep(reach.age, 0, .24) * (1 - smoothstep(reach.age, .30, .58)) : 0;
+    const { w: press, i } = reaching(reach, at, yaw);
     if (press > 0 && !held) {
-      const known = Number.isFinite(reach.x);
-      const left = known && (reach.x - at.x) * Math.cos(yaw) - (reach.z - at.z) * Math.sin(yaw) < 0;
-      const i = left ? 0 : 1, g = this.grips[i];
+      const known = Number.isFinite(reach.x), g = this.grips[i];
       g.p.set((i ? 1 : -1) * .19, 1.42, -.51).applyQuaternion(base).add(origin);
       if (known) { g.p.x = reach.x - at.x; g.p.z = reach.z - at.z; }
       handTurn(g.q, _a.set(0, .15, -1).applyQuaternion(base), _b.set((i ? 1 : -1) * .35, 1, 0).applyQuaternion(base));
@@ -152,22 +163,24 @@ export class Hands {
     if (dive) {
       for (let i = 0; i < 2; i++) {
         const handle = dive.hands[i], g = this.grips[i];
-        g.w = 1;
+        // (the free fall of the view from within holds its hands where the eye has them)
+        g.w = external ? smoothstep(dive.deployT, .10, .55) : 1;
         g.p.set(0, 0, WRIST).applyQuaternion(handle.quaternion).add(handle.position).sub(at);
         g.q.copy(handle.quaternion);
         g.pole.set((i ? 1 : -1), -.28, .42);
-        pose.curl[i] = handle.morphTargetInfluences[0];
+        pose.curl[i] = lerp(pose.curl[i], handle.morphTargetInfluences[0], g.w);
       }
     }
   }
 
   /** After: the gloves go on the wrists. */
   follow(body) {
-    const { rig, pose, arms, motion } = body;
+    const { rig, pose, arms } = body;
     for (let i = 0; i < 2; i++) {
       const mesh = this.gloves[i], socket = this.current?.wrists[i];
       const free = i === 0 && this.release > 0;
-      mesh.visible = !!this.dressed && arms.visible && (!motion.held || free);
+      mesh.visible = !!this.dressed && arms.visible && (!this.current || free);
+      mesh.layers.mask = arms.layers.mask;
       if (free && socket) socket.visible = false;
       mesh.castShadow = body.mesh.castShadow;
       mesh.quaternion.copy(rig.turn.hand[i]);

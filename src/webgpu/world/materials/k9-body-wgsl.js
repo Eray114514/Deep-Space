@@ -1,14 +1,13 @@
 // Line-for-line WGSL translations of the three onBeforeCompile-patched skinned
 // MeshStandardMaterials in src/surface/k9-and-body.js:
-//   1. Wk (`gh-operator-5`): ColonistRig / FirstPersonBody (`FP_BODY`) / fade
-//      variant (compiled WebGL #185 regular, #200 FP_BODY).
+//   1. Wk (`gh-operator-5`): ColonistRig / fade variant (compiled WebGL #185).
 //   2. Yt0 (`gh-k9-main-4`): SurveyK9 main chassis & stencils (`k9:main`,
 //      compiled WebGL #187).
 //   3. Qt0 (`gh-k9-fx-3`): SurveyK9 smoked visor glass & lens/beacon/electrode
 //      glow cards (`k9:fx`, compiled WebGL #186).
 //
 // Source: compiled WebGL programs saved to
-// test-results/webgpu-world/programs/g17-gh-{operator-185,operator-200,k9-main-187,k9-fx-186}.active.{vert,frag}.
+// test-results/webgpu-world/programs/g17-gh-{operator-185,k9-main-187,k9-fx-186}.active.{vert,frag}.
 // Reuses THREE_LIGHTING_WGSL (../three-chunks-wgsl.js), world deformation
 // chunks (`deformation: true`), and PMREM chunks (./three-extra-chunks-wgsl.js).
 // Logarithmic depth lines are dropped (reversed depth, see ../wgsl-mesh.js).
@@ -77,7 +76,7 @@ function mapTransformGetter(material, prop, identity) {
 }
 
 /* ============================================================================
- * 1. Wk (`gh-operator-5`): ColonistRig, FirstPersonBody (FP_BODY), fade clone
+ * 1. Wk (`gh-operator-5`): ColonistRig, fade clone
  * ============================================================================ */
 
 const OPERATOR_BASE_LAYOUT = [
@@ -98,15 +97,6 @@ const OPERATOR_BASE_LAYOUT = [
   ...PMREM_LAYOUT,
 ];
 
-const OPERATOR_FP_LAYOUT = [
-  ...OPERATOR_BASE_LAYOUT,
-  ['ghFpFill', 'vec3f'],
-  ['ghFpRim', 'vec3f'],
-  ['ghFpSky', 'vec3f'],
-  ['ghFpGnd', 'vec3f'],
-  ['ghFpSun', 'f32'],
-];
-
 const operatorCodeCache = new Map();
 
 // Under trees a machine has the light the ground and the trunks beside it have
@@ -125,19 +115,13 @@ const WOOD_INDIRECT = /* wgsl */`irradiance *= wood.sky;
     irradiance += lights.directionalLights[0].color * sunOnRoof(in.vDirectionalShadowCoord0) * wood.leaves;
   }`;
 
-export function buildOperatorBodyWGSL({ fpBody, transparent, doubleSide }) {
-  const key = `${fpBody ? 1 : 0}|${transparent ? 1 : 0}|${doubleSide ? 1 : 0}`;
+export function buildOperatorBodyWGSL({ transparent, doubleSide }) {
+  const key = `${transparent ? 1 : 0}|${doubleSide ? 1 : 0}`;
   const cached = operatorCodeCache.get(key);
   if (cached) return cached;
 
-  const layout = fpBody ? OPERATOR_FP_LAYOUT : OPERATOR_BASE_LAYOUT;
-  const ghCharacterFill = fpBody ? /* wgsl */`
-fn ghCharacterFill(N: vec3f, V: vec3f, albedo: vec3f, ao: f32) -> vec3f {
-  let f = saturate(dot(N, vec3f(0.332, 0.730, 0.597)));
-  let r = saturate(dot(N, vec3f(-0.684, 0.456, 0.570)));
-  return albedo * (U.ghFpFill * f + U.ghFpRim * r + mix(U.ghFpGnd, U.ghFpSky, 0.5 + 0.5 * N.y)) * RECIPROCAL_PI * mix(1.0, ao, 0.8);
-}
-` : /* wgsl */`
+  const layout = OPERATOR_BASE_LAYOUT;
+  const ghCharacterFill = /* wgsl */`
 fn ghCharacterFill(N: vec3f, V: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   let nv = saturate(dot(N, V));
   let up = 0.5 + 0.5 * inverseTransformDirection(N, frame.viewMatrix).y;
@@ -286,26 +270,6 @@ struct VOut {
   // @lighting exportMade(false);
   let mirrored = max(reflectedLight.indirectSpecular, vec3f(1e-5));
 
-  ${fpBody ? /* wgsl */`
-  reflectedLight.directDiffuse *= U.ghFpSun;
-  reflectedLight.directSpecular *= U.ghFpSun;
-  if (in.vAux2.y < 0.0 && in.vAux2.z < 0.5) {
-    let pile = pow(1.0 - saturate(dot(normal, normalize(in.vViewPosition))), 3.0);
-    reflectedLight.indirectDiffuse += U.ghFpSky * sqrt(diffuseColor.rgb) * (.17 * pile * in.vAux.w);
-  }
-  if (in.vAux2.z > 1.5) {
-    let V = normalize(in.vViewPosition);
-    let edge = 1.0 - saturate(dot(normal, V));
-    let radial = abs(in.vMapUv.x - .5) * 2.0;
-    let gasket = min(1.0 - radial, min(in.vMapUv.y, 1.0 - in.vMapUv.y) * 1.7);
-    let film = smoothstep(.025,.52,edge);
-    let tint = mix(vec3f(.55,.35,.15), vec3f(.20,.56,.67), film);
-    let rim = smoothstep(.014,.11,gasket);
-    let interference = .5 + .5 * cos(42.0 * edge + .5);
-    reflectedLight.indirectSpecular *= mix(vec3f(2.08,1.56,1.23), vec3f(.93,1.2,1.36), film) * (.36 + .64 * rim);
-    reflectedLight.indirectSpecular += radiance * tint * (.139 + .27 * edge) * rim;
-    reflectedLight.indirectSpecular += U.ghFpSky * tint * (.10 + (1.38 + .29 * interference) * edge * edge) * rim;
-  }` : ''}
   reflectedLight.indirectDiffuse *= in.vAux.w;
   reflectedLight.indirectSpecular *= mix(1.0, in.vAux.w, 0.85);
   // (what near reflections take the place of is what is left of it here, not all of it)
@@ -329,17 +293,15 @@ struct VOut {
   return code;
 }
 
-/** Port Wk (`gh-operator-5`): ColonistRig, FirstPersonBody (`FP_BODY`), fade clone. */
+/** Port Wk (`gh-operator-5`): ColonistRig, fade clone. */
 export const portOperatorBody = worldMaterialPort(function (material) {
   if (!material?.isMeshStandardMaterial) return material;
-  const fpBody = Boolean(material.defines?.FP_BODY);
   const transparent = Boolean(material.transparent);
   const doubleSide = material.side === THREE.DoubleSide;
   const emissive = new THREE.Color();
   const normalScale = new THREE.Vector2();
   const identityMat3 = new THREE.Matrix3();
   const pmrem = () => (material.envMap?.isPMREMTexture ? material.envMap : null);
-  const fp = material.userData.fp || {};
 
   const uniforms = {
     diffuse: { get value() { return material.color; } },
@@ -362,13 +324,6 @@ export const portOperatorBody = worldMaterialPort(function (material) {
     normalMapTransform: mapTransformGetter(material, 'normalMap', identityMat3),
     ghRim: material.userData.rim || ZERO_V4,
     ghFill: material.userData.fill || ZERO_V3,
-    ...(fpBody ? {
-      ghFpFill: fp.fill || ZERO_V3,
-      ghFpRim: fp.rim || ZERO_V3,
-      ghFpSky: fp.sky || ZERO_V3,
-      ghFpGnd: fp.gnd || ZERO_V3,
-      ghFpSun: fp.sun || ONE_F,
-    } : {}),
     map: { get value() { return material.map; } },
     normalMap: { get value() { return material.normalMap; } },
     envMap: { get value() { return pmrem(); } },
@@ -376,9 +331,9 @@ export const portOperatorBody = worldMaterialPort(function (material) {
   };
 
   material.userData.wgslWorld = {
-    code: buildOperatorBodyWGSL({ fpBody, transparent, doubleSide }),
+    code: buildOperatorBodyWGSL({ transparent, doubleSide }),
     deformation: true,
-    layout: fpBody ? OPERATOR_FP_LAYOUT : OPERATOR_BASE_LAYOUT,
+    layout: OPERATOR_BASE_LAYOUT,
     uniforms,
     attributes: [
       ['position', 'vec3f'],
@@ -405,13 +360,13 @@ export const portOperatorBody = worldMaterialPort(function (material) {
     onCompile(mat, renderer) {
       const shader = runOnBeforeCompile(mat, renderer);
       mat.userData.shader = shader;
-      for (const k of ['ghRim', 'ghFill', 'ghFpFill', 'ghFpRim', 'ghFpSky', 'ghFpGnd', 'ghFpSun']) {
+      for (const k of ['ghRim', 'ghFill']) {
         if (shader.uniforms[k]) uniforms[k] = shader.uniforms[k];
       }
     },
   };
   return material;
-}, { userData: ['rim', 'fill', 'fp'] });
+}, { userData: ['rim', 'fill'] });
 
 /* ============================================================================
  * 2. Yt0 (`gh-k9-main-4`): SurveyK9 main chassis & stencils (`k9:main`)

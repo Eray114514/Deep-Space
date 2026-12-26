@@ -38,8 +38,8 @@ try {
     const result = await page.evaluate(() => {
       const body = NMS._internals.surfaceGameplay.fpBody;
       return {
-        full: body.upper.visible, visible: body.root.visible,
-        finite: body.joints.every(Number.isFinite), seated: body.wSeat,
+        full: body.upper.visible && body.upper.layers.mask === body.mesh.layers.mask, visible: body.root.visible && body.loaded,
+        finite: body.bones.every(b => b.matrixWorld.elements.every(Number.isFinite)), seated: body.wSeat,
       };
     });
     assert.ok(result.visible && result.finite, name);
@@ -51,7 +51,7 @@ try {
   await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&buildms=25&quality=performance`);
   if (out) await page.evaluate(() => document.body.classList.add('hide-hud'));
   await page.evaluate(() => NMS.land(0));
-  await until(() => NMS.state === 'walk');
+  await until(() => NMS.state === 'walk' && NMS._internals.surfaceGameplay.fpBody.loaded);
   await page.evaluate(() => NMS.surfaceWeapon(0));
   await until(() => NMS.surfaceWeaponState().equip === 'ready');
   await pose('gloves', null);

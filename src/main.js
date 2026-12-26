@@ -69,7 +69,7 @@ import { crownBase } from './vegetation/tree-strikes.js';
 import { LandingWash } from './landing-wash.js';
 import { ShipFloat, evaluateFloatPad, hasFloatableSea, hullSeaLift, seaLiftAt } from './ship-float.js';
 import { SkydiveController } from './skydive.js';
-import { WEAPON_FOREGROUND_LAYER, SKYDIVE_RIG_LAYER } from './render-layers.js';
+import { WEAPON_FOREGROUND_LAYER, SKYDIVE_RIG_LAYER, BODY_SHADE_LAYER } from './render-layers.js';
 import {
   FOLIAGE_DAY, FOLIAGE_SUN_DIR, FOLIAGE_SUN_RADIANCE, FOLIAGE_SKY_FILL,
   setWeatherWind, tickShaders,
@@ -402,6 +402,7 @@ window.addEventListener('pagehide', (event) => {
 });
 
 const scene = new THREE.Scene();
+const shadowOnlyLayers = new THREE.Layers();
 const planetLife = renderer.isWebGPURenderer ? new PlanetLife(scene, qs.get('life')) : null;
 scene.fog = new THREE.FogExp2(0x000000, 0.0);
 // The native lens is 62°; the player may widen or narrow it in Settings.
@@ -9940,10 +9941,9 @@ function updateFrame(rafTs) {
     // View-only motion, driven by the same planted feet indoors and out.
     const weight = explorer.wMove * (1 - explorer.wSlide) * (1 - explorer.wAir)
       * (state === 'walk' && surfaceWeapons.ads ? .15 : 1);
-    const phase = explorer.phase * Math.PI * 2;
     camera.position.addScaledVector(_v.set(0, 1, 0).applyQuaternion(explorer.root.quaternion),
-      .013 * weight * Math.sin(2 * phase));
-    camera.rotateZ(.003 * weight * Math.sin(phase));
+      .013 * weight * explorer.rise);
+    camera.rotateZ(.003 * weight * explorer.sway);
   }
   if (shot) shot.lens();
   else if (photoMode.active) applyPhotoCamera(realDt);
@@ -10390,8 +10390,11 @@ function updateFrame(rafTs) {
   // The dust of a landing goes there too, in front of the clouds.
   const washInFront = landingWash.active && state !== 'space' && (state === 'walk' || !shipView.isCockpit());
   // Its shadow is on the ground all the same, from low flight on: it must not pop up when a landing starts.
-  scene.userData.shadowLayers = ship.foregroundOnly && (aboardOnPad || (state === 'walk' || !shipView.isCockpit())
-    && (ship.landingPose ? !ship.hoverMode : state === 'space' && nearestAlt < 160)) ? ship.group.layers : null;
+  // So is that of the walker's head, which the eye is inside of.
+  shadowOnlyLayers.set(BODY_SHADE_LAYER);
+  if (ship.foregroundOnly && (aboardOnPad || (state === 'walk' || !shipView.isCockpit())
+    && (ship.landingPose ? !ship.hoverMode : state === 'space' && nearestAlt < 160))) shadowOnlyLayers.mask |= ship.group.layers.mask;
+  scene.userData.shadowLayers = shadowOnlyLayers;
   foregroundPass.enabled = ship.foregroundOnly || washInFront || surfaceWeapons.rig.visible || !!skydiveCtl.rig?.root.visible;
   // During scripted surface manoeuvres (recall fly-in, landing, liftoff, hover
   // departure) keep the ship on ForegroundPass AFTER LiteCloudPass so clouds

@@ -138,14 +138,14 @@ export function explorerSuitMaterial() {
   const light = { fill: { value: new THREE.Vector3() }, rim: { value: new THREE.Vector3() }, sky: { value: new THREE.Vector3() }, gnd: { value: new THREE.Vector3() }, sun: { value: 1 } };
   const material = new THREE.MeshStandardMaterial({ roughness: .6, metalness: 0 });
   material.name = 'explorer suit';
-  material.normalMap = suitTextiles();
   material.userData.light = light;
-  material.userData.print = printPage();
   const port = webgpuPort('explorer-suit');
-  if (port) port(material);
-  else {
+  if (port) {
+    material.normalMap = suitTextiles();
+    material.userData.print = printPage();
+    port(material);
+  } else {
     // The WebGL renderer has the plain colours, laid on by paintForWebGL.
-    material.normalMap = null;
     material.vertexColors = true;
   }
   return material;
