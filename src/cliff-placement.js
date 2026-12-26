@@ -12,6 +12,7 @@
 import { Vector3 } from '../vendor/three.core.js';
 import { direction, mixBits } from './vegetation/cell-grid.js';
 import { packCover, packGround } from './rock-lanes.js';
+import { behindFall, fallNear, sprayAt } from './landform/fall-stones.js';
 
 // Three sizes of piece, in metres across. The largest are the wall as it is
 // seen from kilometres off; the others clad what is too small or too bent for
@@ -21,6 +22,10 @@ export const WALL_TIERS = [
   { least: 30, most: 60, cell: 256, radius: 2200, salt: 0x1f83d9ab },
   { least: 15, most: 31, cell: 128, radius: 1100, salt: 0x5be0cd19 },
 ];
+// The gorge of a waterfall is a dozen metres from its brink to its foot as the map
+// has it, which the cells of those miss half of. It is looked at more closely, cell by
+// cell of the smallest, for smaller pieces between the others.
+export const GORGE_TIER = { least: 9, most: 19, cell: 64, salt: 0x6a09e667, turn: 0.8, rows: 0.2 };
 const STEPS = 9;         // contours are looked for along this many steps of a cell's side
 const GENTLE = 0.80;     // rise over run where the first rock shows, 39 degrees
 const SHEER = 1.18;      // and where nothing else does, 50
@@ -119,6 +124,11 @@ class Lattice {
 export function buildWallCell(p, walls, tier, cell) {
   const pieces = [];
   if (!walls.length) return pieces;
+  if (tier.salt === WALL_TIERS[2].salt && p.landform?.flow && fallNear(p, direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _up), 170))
+    for (let k = 0; k < 4; k++) pieces.push(...buildWallCell(p, walls, GORGE_TIER, { face: cell.face, n: 2 * cell.n, x: 2 * cell.x + (k & 1), y: 2 * cell.y + (k >> 1) }));
+  // A solved landform (landform/) breaks its slopes into ribs and beds of its own: everywhere
+  // else on it a slab looks stuck on, for its outline is square
+  if (p.landform && tier !== GORGE_TIER) return pieces;
   const ground = new Lattice(p, cell), step = tier.cell / STEPS;
   // A wall that takes a piece this size shows between samples three steps
   // apart. Most ground is dismissed here.
@@ -135,7 +145,7 @@ export function buildWallCell(p, walls, tier, cell) {
   const country = seedOf(p, cell.face, Math.floor(cell.x / wide), Math.floor(cell.y / wide), 0x2545f491);
   const living = p.type === 'lush' || p.type === 'ocean';
   const damp = living ? smooth(0, 0.45, p.landMoisture(direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _up))) : 0;
-  const band = 0.3 * Math.sqrt(tier.least * tier.most);
+  const band = (tier.rows ?? 0.3) * Math.sqrt(tier.least * tier.most);
 
   for (let edge = 0; edge < 2 * STEPS * STEPS; edge++) {
     const down = edge % 2, i = 2 * ((edge >> 1) % STEPS), j = 2 * Math.floor((edge >> 1) / STEPS);
@@ -154,7 +164,9 @@ export function buildWallCell(p, walls, tier, cell) {
       if (!piece) continue;
       const h = piece[PIECE.height], snow = living ? p.snowWeightAt(_up, h) : 0;
       if (p.hasLiquid && h < p.seaLevel - 3) continue;
-      piece[PIECE.cover] = packCover(snow, damp * (0.3 + 0.6 * unit(own, 21)) * (1 - snow), (living ? 0.62 : 0.4) * (1 - snow));
+      // (moss in the spray of a fall, whatever the country is like)
+      const spray = living && p.landform?.flow ? sprayAt(p, _up) : 0;
+      piece[PIECE.cover] = packCover(snow, Math.max(damp, spray) * (0.3 + 0.6 * unit(own, 21)) * (1 - snow), (living ? 0.62 : 0.4) * (1 - snow));
       pieces.push(...piece);
     }
   }
@@ -172,7 +184,7 @@ function lay(p, walls, tier, own, country, ground, x, y, level) {
   ground.stand(...ground.place(Math.min(reach, Math.max(-reach, (level - ground.off(0, aside)) / ground.slope)), aside), reach);
   if (ground.slope < GENTLE * 0.8) return null;
   // Where a larger piece finds a place this one would only roughen it.
-  if (tier !== WALL_TIERS[0] && unit(own, 8) < 0.93) {
+  if (tier !== WALL_TIERS[0] && tier !== GORGE_TIER && unit(own, 8) < 0.93) {
     const larger = 1.38 * tier.most, rise = ground.rise(0.3 * larger / Math.hypot(1, ground.slope));
     if (unit(own, 8) < 0.93 * smooth(GENTLE, SHEER, rise) && settle(ground, Math.atan(rise), 0.3 * larger, 0.34 * larger, 0.8 * RELIEF * larger) < Infinity) return null;
   }
@@ -225,6 +237,9 @@ function fit(p, walls, tier, own, country, ground, size, need) {
   // The slope over all of its height, not just at its middle.
   const slope = ground.rise(Math.max(1.5, 0.84 * high / Math.hypot(1, ground.slope)));
   if (slope < need) return null;
+  // Behind falling water the wall is worn flat: what stood out there would part it.
+  // (nor are the walls of its gorge so high that a slab as large as they would sit on them)
+  const fall = p.landform?.flow ? fallNear(p, _up) : null; if (fall && (size > 0.5 * fall.high || behindFall(p, _up, 0.3 * size))) return null;
   // On a slope that nearly holds its soil it only breaks the surface.
   const bare = 0.34 + 0.2 * smooth(GENTLE, 1.5, slope) + 0.46 * unit(own, 13) ** 1.6;
   // What stands out does so at its head, as a ledge: its foot stays in the
@@ -240,7 +255,7 @@ function fit(p, walls, tier, own, country, ground, size, need) {
   const stands = p.height(_v.copy(_up), p.fullMaxFreq), from = p.R + stands;
   // The lattice is too wide to answer for the ends of the larger ones, and
   // one that hangs in the air shows where the scan was cut off.
-  if (tier !== WALL_TIERS[2]) for (const [u, v] of ENDS) {
+  if (tier.least > 20) for (const [u, v] of ENDS) {
     _v.copy(_up).multiplyScalar(from).addScaledVector(_rise, 0.9 * v * high).addScaledVector(_level, 0.84 * u * side).addScaledVector(_out, -sunk);
     const r = _v.length();
     sunk += Math.max(0, (r - p.R - p.height(_v.divideScalar(r), p.fullMaxFreq)) / (Math.cos(pitch) + slope * Math.sin(pitch)));
@@ -248,7 +263,7 @@ function fit(p, walls, tier, own, country, ground, size, need) {
   }
   const proud = depth * deep * (bare - 0.5) - sunk;
   // The beds of a country all dip one way.
-  const dip = 0.16 * (unit(country, 2) - 0.5) + (wall.beds ? 0.13 : 0.36) * (unit(own, 10) - 0.5);
+  const dip = 0.16 * (unit(country, 2) - 0.5) + (tier.turn ?? (wall.beds ? 0.13 : 0.36)) * (unit(own, 10) - 0.5);
   const roll = dip + (lies ? (way > 0.86 ? 0.5 : -0.5) * Math.PI : way > 0.44 ? Math.PI : 0), cos = Math.cos(roll), sin = Math.sin(roll);
   _along.copy(_level).multiplyScalar(cos).addScaledVector(_rise, sin);
   _rise.multiplyScalar(cos).addScaledVector(_level, -sin);
