@@ -41,7 +41,11 @@ export const TERRAIN_FOLLOW_CONFIG = {
   liftResponse: 9,
   liftAccel: 26,
   liftAccelUrgent: 70,
-  liftRelease: 22,
+  // Once a rise has passed, the climb the cushion lent the ship is taken back:
+  // at this rate (1/s), never harder than liftRelease. Nothing else would stop
+  // it, because a ship keeps the velocity it has.
+  liftReturn: 5,
+  liftRelease: 34,
   // A rise steeper than this climb ratio cannot be taken at speed: the ship
   // eases off along its track instead of meeting it.
   maxClimbRatio: 1.1,
@@ -157,6 +161,9 @@ export class TerrainFollow {
   constructor() {
     this.liftW = 0;
     this.lifting = false;
+    this.lentLift = 0;           // of the climb the ship has, what the cushion gave it (m/s)
+    this.spentSpeed = 0;         // the speed along the track it took for that
+    this.lastW = 0;
     this.pitchDebt = 0;
     this.pitchRate = 0;
     this.lastNose = null;
@@ -174,6 +181,9 @@ export class TerrainFollow {
   reset() {
     this.liftW = 0;
     this.lifting = false;
+    this.lentLift = 0;           // of the climb the ship has, what the cushion gave it (m/s)
+    this.spentSpeed = 0;         // the speed along the track it took for that
+    this.lastW = 0;
     this.pitchDebt = 0;
     this.pitchRate = 0;
     this.lastNose = null;
@@ -302,6 +312,7 @@ export class TerrainFollow {
       // Clear air: forget any assist without moving the nose.
       this.liftW = w;
       this.lifting = false;
+      this.lentLift = this.spentSpeed = 0;
       this.pitchDebt = 0;
       this.pitchRate = 0;
       this.floatW = 0;
@@ -364,6 +375,7 @@ export class TerrainFollow {
       }
       this.liftW = w;
       this.lifting = false;
+      this.lentLift = this.spentSpeed = 0;
       this.pitchDebt = 0;
       this.pitchRate = 0;
       const st = this.stats;
@@ -393,7 +405,7 @@ export class TerrainFollow {
         _dir.copy(_up).addScaledVector(_hdir, along / r).normalize();
         const ground = planet.surfaceRadius(_dir);
         const deficit = Math.max(ground + clearance, liquidFloor) - lowZ - r;
-        const t = x / Math.max(s, 1);
+        const t = x / Math.max(s, 1e-3);   // at rest nothing ahead is coming closer
         wCmd = Math.max(wCmd, deficit / Math.max(t, C.minLeadTime));
         if (deficit > 0) needSlope = Math.max(needSlope, deficit / Math.max(x, 1));
       }
@@ -403,6 +415,14 @@ export class TerrainFollow {
     // every frame as a floor on the actual vertical speed, so the losses to
     // aerodynamic alignment in the controller do not need to be re-earned.
     const engage = 1 - smoothstep(C.engageFull, C.engageNone, keelClearance);
+    // What the ship has lost of its climb since the last frame, to the air or
+    // to its pilot, comes off the loan first; a pilot who climbs keeps it all.
+    if (liftCommand > 0.05) this.lentLift = this.spentSpeed = 0;
+    else if (this.lentLift > 0) {
+      const left = clamp(Math.min(this.lentLift - Math.max(0, this.lastW - w), w), 0, this.lentLift);
+      this.spentSpeed *= left / this.lentLift;
+      this.lentLift = left;
+    }
     if (!this.lifting) this.liftW = w;
     if (wCmd > w) {
       const urgent = floorDeficit > 0;
@@ -411,10 +431,7 @@ export class TerrainFollow {
       const step = (wCmd - base) * (1 - Math.exp(-dt * C.liftResponse));
       this.liftW = base + Math.min(Math.max(step, 0), limit);
       this.lifting = true;
-    } else if (this.lifting) {
-      this.liftW -= C.liftRelease * dt;
-      if (this.liftW <= w) { this.liftW = w; this.lifting = false; }
-    }
+    } else this.lifting = false;
     if (this.lifting && this.liftW > w) {
       // Bend the path rather than add energy: trade along-track speed for the
       // climb, keeping at least half of it.
@@ -425,7 +442,22 @@ export class TerrainFollow {
         k = clamp(Math.sqrt(speed * speed - wNew * wNew) / s, 0.5, 1);
       } else if (s > 1e-3) k = 0.5;
       _vel.copy(_vh).multiplyScalar(k).addScaledVector(_up, wNew);
+      this.lentLift = Math.min(this.lentLift + wNew - w, Math.max(0, wNew));
+      this.spentSpeed += s * (1 - k);
+    } else if (this.lentLift > 0) {
+      // The rise has passed: give the path back, climb for speed, down to what
+      // the ground still asks for.
+      const back = Math.min(this.lentLift, w - wCmd);
+      const take = Math.min(back * (1 - Math.exp(-dt * C.liftReturn)), C.liftRelease * dt);
+      const share = take / this.lentLift;
+      _vel.addScaledVector(_up, -take);
+      if (s > 1) _vel.addScaledVector(_vh, this.spentSpeed * share / s);
+      this.spentSpeed *= 1 - share;
+      this.lentLift -= take;
+      if (this.lentLift < 0.02) this.lentLift = this.spentSpeed = 0;
+      this.liftW = w - take;
     }
+    this.lastW = _vel.dot(_up);
 
     // A rise steeper than the ship can climb at this speed: ease off along
     // the track instead of meeting it.
@@ -478,6 +510,7 @@ export class TerrainFollow {
     st.floorDeficit = floorDeficit;
     st.wCmd = wCmd;
     st.liftW = this.lifting ? this.liftW : w;
+    st.lentLift = this.lentLift;
     st.pitchDebt = this.pitchDebt;
     st.braking = braking;
     return st;
