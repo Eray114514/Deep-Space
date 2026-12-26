@@ -110,7 +110,7 @@ assert.equal(field.heightOver({}, root), -Infinity);
 assert.equal(field.clearPad(planet, root), false);
 assert.equal(field.clearPad(planet, root.clone().add(new Vector3(0, 0, 60))), true);
 
-// ---- drawing them: whole from the first frame, by a dither at the far edge
+// ---- drawing them: whole and full size, sunk into the hillside at the far edge
 {
   const wide = new CliffField(), group = new THREE.Group(), geometry = new THREE.BoxGeometry(), material = new THREE.MeshStandardMaterial();
   material.userData.wgslWorld = {};
@@ -133,12 +133,14 @@ assert.equal(field.clearPad(planet, root.clone().add(new Vector3(0, 0, 60))), tr
   const size = (m) => Math.hypot(m[0], m[1], m[2]) + Math.hypot(m[4], m[5], m[6]);
   const spread = new Set(seen.map((m) => size(m).toFixed(4)));
   let part = 0;
+  const stands = new Set(), spot = (x, y, z) => [x, y, z].map((v) => v.toFixed(1)).join();
+  for (const tier of wide.tiers) for (const { data, count } of tier.cells.values()) for (let k = 0; k < count; k++) stands.add(spot(...data.slice(k * PIECE.stride + 1, k * PIECE.stride + 4)));
   for (let x = -500; x > -9000; x -= 500) for (const m of draw(new Vector3(x, R + FOOT + 60, 300))) {
     assert.ok(spread.has(size(m).toFixed(4)) || size(m) > 1, 'full size');
-    assert.ok(m[3] >= 0 && m[3] < 1);
-    if (m[3] > 0) part++;
+    assert.equal(m[3], 0, 'every pixel of it is there');
+    if (!stands.has(spot(m[12] + wide.origin.x, m[13] + wide.origin.y, m[14] + wide.origin.z))) part++;
   }
-  assert.ok(part > 50, 'some are part way in at the edge of sight');
+  assert.ok(part > 50, `some are part way out at the edge of sight: ${part}`);
   // far ground drawn ten metres low takes its walls with it, straight back
   const before = draw(new Vector3(-900, R + FOOT + 60, 300));
   offset = -10;

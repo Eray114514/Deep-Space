@@ -1,7 +1,8 @@
 // The walls of a planet's steep ground: scanned rock faces laid over one
 // another wherever a hillside is too steep for soil (src/cliff-placement.js
 // says where). They are standing from as far off as they can be made out, and
-// at the edge of that distance they come in by a dither, never by growing.
+// at the edge of that distance they come out of the hillside, never by growing. (Nor
+// by a dither: the eye that stays at such a distance would look at a sieve.)
 //
 // src/rock-field.js owns this: it finds the scans, shares its worker, and
 // passes on what a walker or a ship asks of the rocks about them.
@@ -272,8 +273,9 @@ export class CliffField {
         if (!scan.meshes) continue;
         const distance = Math.hypot(data[o + 1] - camLocal.x, data[o + 2] - camLocal.y, data[o + 3] - camLocal.z), reach = data[o + PIECE.reach];
         const rim = Math.min(tier.radius, reach * SEEN);
-        let shown = age * (1 - smooth(rim * 0.76, rim, distance));
-        if (shown < 0.02) continue;
+        const stands = 1 - smooth(rim * 0.76, rim, distance);
+        let shown = scan.fades ? age : age * stands;
+        if (shown < 0.02 || stands < 0.02) continue;
         // Without the dither (WebGL) they come in whole, each at its own distance.
         if (!scan.fades) { if (shown < 0.06 + 0.88 * data[o + PIECE.own]) continue; shown = 1; }
         const ratio = distance / reach, held = cell.level[k];
@@ -283,7 +285,9 @@ export class CliffField {
         const { next } = scan.meshes[level].userData, i = next.count;
         if (i >= CAPACITY[level]) continue;
         cell.level[k] = level;
-        const lift = this.drawnLift(cell, k, distance, turn), m = next.matrix, at = i * 16;
+        // (all of it that stands out, in lengths of its own way out)
+        const sunk = scan.fades && stands < 1 ? (1 - stands) * Math.max(0, data[o + PIECE.proud] / Math.hypot(data[o + 10], data[o + 11], data[o + 12]) + 0.5 * scan.about.size[2]) : 0;
+        const lift = this.drawnLift(cell, k, distance, turn) - sunk, m = next.matrix, at = i * 16;
         for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) m[at + c * 4 + r] = data[o + PIECE.axes + c * 3 + r];
         m[at + 12] = data[o + 1] - origin.x + data[o + 10] * lift;
         m[at + 13] = data[o + 2] - origin.y + data[o + 11] * lift;
@@ -295,7 +299,7 @@ export class CliffField {
         for (let c = 0; c < 3; c++) next.colour[i * 3 + c] = cell.colour[k * 3 + c];
         next.count = i + 1;
         drawn++;
-        if (shown > 0.9 && distance < reach + 1500) {
+        if (shown * stands > 0.9 && distance < reach + 1500) {
           // (a ship asks for what is under it, however far down)
           const over = (data[o + 1] - camLocal.x) * _up.x + (data[o + 2] - camLocal.y) * _up.y + (data[o + 3] - camLocal.z) * _up.z;
           if (distance * distance - over * over < (reach + BENEATH) ** 2) near.push({ data, o, grid: scan.about.grid, touch: distance < reach + TOUCH });
