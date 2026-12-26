@@ -886,6 +886,7 @@ export class WalkControls {
     this.slideDir = new THREE.Vector3();
     this._wasCrouchKey = false;
     this._stepPhase = 0;
+    this.strideScale = 1;     // shorter down a slope, as the body steps it
     this._rollTilt = 0;
     this.landDip = 0;
     this._landHold = 0;
@@ -1273,7 +1274,7 @@ export class WalkControls {
     } else if (this.grounded && !this.sliding) {
       const horizSpeed = this.hSpeed.length();
       if (horizSpeed > 0.55) {
-        const stride = stepDistance(this.running, this.crouching);
+        const stride = stepDistance(this.running, this.crouching) * this.strideScale;
         this._stepPhase += (horizSpeed * dt) / stride;
         if (this._stepPhase >= 1) {
           this._stepPhase -= Math.floor(this._stepPhase);

@@ -88,6 +88,7 @@ export class Gait {
     this.duty = .6;
     this.kneel = 0;
     this.slope = 0;
+    this.shorten = 1;         // of the stride, going down a slope
     this.turn = 0;            // rad/s
   }
 
@@ -173,7 +174,8 @@ export class Gait {
 
     this.rising = clamp(this.slope, 0, .4) * (1 - this.run * .5);
     this.falling = clamp(-this.slope * 2, 0, .8);     // downhill the feet stay low
-    const step = stride || strideAt(speed, crouch), rate = clamp(speed / (2 * step), .55, 1.75);
+    this.shorten = 1 - .38 * this.falling * (1 - .7 * this.run);
+    const step = (stride || strideAt(speed, crouch)) * this.shorten, rate = clamp(speed / (2 * step), .55, 1.75);
     this.rate = rate;
     const duty = this.duty = lerp(lerp(.60, .555, clamp(speed / 2.1, 0, 1)), lerp(.36, .275, smoothstep(speed, 3, 5.6)), this.run) + .07 * crouch - .05 * this.falling * (1 - this.run);
     const swingTime = (1 - duty) / rate;
@@ -274,8 +276,9 @@ export class Gait {
   // Where a boot in the air will come down: ahead of where the hips will be.
   aim(b, root, vel, yaw, left, stance, crouch) {
     const { speed, run, back, heading, hipYaw } = this;
-    const reach = speed * stance;
-    const ahead = Math.min(reach * (1 + .9 * this.rising) * lerp(lerp(.43, .335, run), .52, Math.max(back, crouch * .4)), lerp(.385, .34, run) + .36 * this.rising) * lerp(.72, 1, this.moving);
+    const reach = speed * stance, down = this.falling * (1 - run) * (1 - back);
+    // (downhill it is put out in front, or the one behind is folded under)
+    const ahead = Math.min(reach * (1 + .9 * this.rising) * (lerp(lerp(.43, .335, run), .52, Math.max(back, crouch * .4)) + .17 * down), lerp(.385, .34, run) + .36 * this.rising + .09 * down) * lerp(.72, 1, this.moving);
     const wide = lerp(lerp(.080, .062, run), .115, crouch), hips = yaw + hipYaw + this.turn * left * .8;
     const cos = Math.cos(hips), sin = Math.sin(hips);
     _p.set(root.x + vel.x * left - Math.sin(heading) * ahead * (speed > .2 ? 1 : 0) + b.side * wide * cos, 0,

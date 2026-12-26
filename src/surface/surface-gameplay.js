@@ -1285,6 +1285,7 @@ export class SurfaceGameplay {
         ads: curVm?.ads || 0,
         hasScope: !!curWeaponDef?.hasScope,
       });
+      walkCtl.strideScale = this.fpBody.gait.shorten;
       this.fpBodyMode = this.fpBody.root.visible ? 'walk' : 'hidden';
       return;
     }
