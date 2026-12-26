@@ -24,8 +24,10 @@ fn clearSky(altitude: f32, up: vec3f, ray: vec3f, blur: f32) -> vec3f {
     let lobe = max(0.025, 1.0 + g * g - 2.0 * g * cosine);
     let phaseM = mix((1.0 - g * g) / (12.5663706 * lobe * sqrt(lobe)), phaseR, 0.6 * ${haze} / (1.0 + ${haze}));
     let whole = select(1.0, select(gStarVis1, gStarVis0, star == 0), star < U.uLocalStarCount);
-    let lowGlow = air_multipleRadiance(0.3 * scale, ground);
-    let highGlow = air_multipleRadiance(1.5 * scale, ground);
+    // In the shadow of a moon most of the air around has lost the sun as well.
+    let around = mix(0.1, 1.0, whole);
+    let lowGlow = air_multipleRadiance(0.3 * scale, ground) * around;
+    let highGlow = air_multipleRadiance(1.5 * scale, ground) * around;
     var found = vec3f(0.0);
     var clear = vec3f(1.0);
     for (var i = 0; i < 4; i++) {

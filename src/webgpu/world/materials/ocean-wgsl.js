@@ -536,11 +536,11 @@ fn cloudGlow(altitude: f32, up: vec3f, ray: vec3f) -> vec3f {
     let sunMu = dot(up, sun);
     let path = air_sunlightOpticalDepth(altitude + 1400.0, sunMu).rgb
       * vec3f(U.air_uRayleighScaleHeight, U.air_uMieScaleHeight, U.air_uOzoneHalfWidth) * U.air_uDensityScale;
+    let whole = select(1.0, select(gStarVis1, gStarVis0, star == 0), star < U.uLocalStarCount);
     let arrives = exp(-min(U.air_uBetaRayleigh * path.r + U.air_uBetaMieExtinction * path.g
-      + U.air_uBetaOzone * path.b, vec3f(40.0))) * smoothstep(-0.04, 0.02, sunMu)
-      * select(1.0, select(gStarVis1, gStarVis0, star == 0), star < U.uLocalStarCount);
+      + U.air_uBetaOzone * path.b, vec3f(40.0))) * smoothstep(-0.04, 0.02, sunMu) * whole;
     glow += (arrives * (0.02 + 0.06 * max(sunMu, 0.0) + 0.05 * (0.5 - 0.5 * dot(ray, sun)))
-      + air_multipleRadiance(altitude + 1400.0, sunMu) * 0.4)
+      + air_multipleRadiance(altitude + 1400.0, sunMu) * 0.4 * mix(0.1, 1.0, whole))
       * select(U.air_uSunColor1, U.air_uSunColor0, star == 0) * energy;
   }
   return glow * U.air_uRadianceScale;
