@@ -43,7 +43,10 @@ fn plate(uv: vec2f) -> vec3f {
     radiance = plate(uv);
   } else if (U.uSkyMode < 1.5) {
     let c = plate(vec2f(uv.x, (uv.y - .5) * (8.0 / 3.0) + .5));
-    radiance = c * c * .25;
+    // The plate ends at thirty-four degrees and its light with it, in a line. Let the disc thin out
+    // on its own long before that, as it does for an eye inside it.
+    let away = abs(uv.y - .5) * 180.0;
+    radiance = c * c * .34 * exp(-pow(away / 15.0, 1.3));
   } else {
     let light = textureSampleLevel(uLight, uLightSampler, uv, 0.0);
     let lat = (uv.y - .5) / RECIP_PI + light.a;
