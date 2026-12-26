@@ -368,12 +368,14 @@ try {
     const divePrompt = await page.evaluate(() => ({ seabedAlt: NMS.alt() }));
     check(offered,
       `deep ocean hover at 150 m sea clearance shows the water-landing [L] prompt (${Math.round(divePrompt.seabedAlt)} m above seabed)`);
+    const viewBefore = await page.evaluate(() => window.NMS.shipViewState().viewMode);
     await page.keyboard.press('KeyL');
     check(['landing', 'landed'].includes(await page.evaluate(() => window.NMS.state)),
       'KeyL over deep ocean begins the water landing sequence');
     await page.waitForFunction(() => window.NMS.state === 'landed', null, { timeout: 120000 });
-    check(await page.evaluate(() => window.NMS.state === 'landed' && window.NMS.shipViewState().viewMode === 'cockpit'),
-      'KeyL over deep ocean completes seamless landing into pilot seat');
+    const viewAfter = await page.evaluate(() => ({ state: window.NMS.state, ...window.NMS.shipViewState() }));
+    check(viewAfter.state === 'landed' && viewAfter.viewMode === viewBefore && !viewAfter.shipwalk,
+      `KeyL over deep ocean lands with the pilot seated and the view as it was (${viewBefore} → ${viewAfter.viewMode})`);
     const floatLanding = await page.evaluate(() => window.NMS.shipLandingState());
     check(floatLanding.afloat && Math.abs(floatLanding.aboveSea - 0.65) < 0.9,
       `the hull rests afloat on the surface, not the seabed ${JSON.stringify(floatLanding)}`);
@@ -423,9 +425,9 @@ try {
   check(devAfter.fuel === 140 && devAfter.hudText === '∞' && climb > 2000,
     `infinite pulse taps and charged holds spend zero fuel (${Math.round(climb)} m, fuel=${devAfter.fuel})`);
   await openTestGame(page, `http://127.0.0.1:${devServer.port}/?nolock=1&nohero=1&post=0&farflora=0&buildms=25&infinitePulse=0`);
-  await page.waitForFunction(() => document.getElementById('pulse-fuel')?.textContent === '140/140',
+  await page.waitForFunction(() => document.getElementById('pulse-fuel')?.textContent === '140',
     null, { timeout: 10000 });
-  check(await page.evaluate(() => NMS.stats().pulseInfinite === false && document.getElementById('pulse-fuel')?.textContent === '140/140'),
+  check(await page.evaluate(() => NMS.stats().pulseInfinite === false && document.getElementById('pulse-fuel')?.textContent === '140'),
     'infinitePulse=0 restores standard finite pulse fuel on dev server');
 } finally {
   await browser.close();
