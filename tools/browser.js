@@ -113,10 +113,13 @@ export async function launchWebGPUHardwareBrowser(opts = {}) {
 
 // WEBGPU_PROFILE_DIR names a profile to keep between runs, for the compiled
 // pipelines in it: a cold start spends most of its time compiling them. What a
-// page may have stored there is thrown away, so every run still starts afresh.
+// page may have stored there is thrown away, so every run still starts afresh;
+// but for what WEBGPU_PROFILE_KEEP names, such as IndexedDB with the baked trees.
 // One browser at a time can use a profile.
 async function launchKept(dir, options) {
+  const kept = (process.env.WEBGPU_PROFILE_KEEP || '').split(',');
   for (const stored of ['Local Storage', 'Session Storage', 'IndexedDB', 'Service Worker', 'File System', 'WebStorage']) {
+    if (kept.includes(stored)) continue;
     rmSync(join(dir, 'Default', stored), { recursive: true, force: true });
   }
   mkdirSync(dir, { recursive: true });

@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { launchWebGPUHardwareBrowser } from '../browser.js';
 import { startServer } from '../server.js';
 import { GRAPHICS_SETTINGS_KEY } from '../../src/graphics-settings.js';
@@ -40,8 +41,15 @@ async function receiver(origin, limit) {
   };
 }
 
+// Compiled pipelines and baked trees outlive a run: they take minutes to make. The
+// trees are stored by the page's address, so that has to be the same each time.
+const PORT = 8971;
+process.env.WEBGPU_PROFILE_DIR ||= fileURLToPath(new URL('../../test-results/_profiles/cinema', import.meta.url));
+process.env.WEBGPU_PROFILE_KEEP ||= 'IndexedDB';
+
 export async function inStudio({ width, height, quality }, work) {
-  const { server, port } = await startServer(0, { cacheAssets: true });
+  const { server, port } = await startServer(PORT, { cacheAssets: true })
+    .catch(() => startServer(0, { cacheAssets: true }));
   let browser, sink;
   try {
     const origin = 'http://127.0.0.1:' + port;
