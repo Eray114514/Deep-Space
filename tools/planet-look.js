@@ -464,6 +464,7 @@ async function holdings() {
   await cdp.detach();
 }
 await writeFile(`${out}/report.json`, JSON.stringify({ query, sun, body, seen, errors }, null, 1));
-await browser.close();
+// (a browser whose graphics process hangs never says it has closed)
+await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]);
 server.close();
 process.exit(errors.length ? 1 : 0);

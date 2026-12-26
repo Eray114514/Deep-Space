@@ -4,6 +4,8 @@ import { startServer } from './server.js';
 import { launchBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 import { evidenceFingerprint } from './evidence-fingerprint.js';
 
+// (on a machine that Windows has slowed down everything takes some times as long)
+const patience = Number(process.env.TEST_PATIENCE) || 1;
 const out = 'test-results/vegetation-player';
 await mkdir(out, { recursive: true });
 const fingerprint = await evidenceFingerprint('tools/vegetationplaytest.js');
@@ -18,13 +20,13 @@ try {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.goto(`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=walk&planet=0&bias=meadow`
     + '&quality=balanced&freeze=1&time=9.5&farflora=1&vclouds=0&post=1&buildms=35');
-  await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 150000 });
+  await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 150000 * patience });
   await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.setLocalSunAltitude(0,35); NMS.lookPitch(-20); });
   const settled = async () => page.waitForFunction(() => {
     const s = NMS.stats();
     return s.grassField.total > 20 && !s.grassField.pending && s.terrainPending === 0
       && s.waterPending === 0 && NMS._ff.pending() === 0;
-  }, null, { timeout: 120000 });
+  }, null, { timeout: 120000 * patience });
   await settled();
   const initial = await page.evaluate(() => {
     const p = NMS.referenceState().playerLocal;
@@ -57,12 +59,12 @@ try {
     return up.addScaledVector(tangent,42/NMS.referenceState().terrainRadius).normalize().toArray();
   },initial.direction);
   assert.equal(await page.evaluate(direction => NMS.setWalkDirection(direction),away),true);
-  await page.waitForFunction(signature => NMS.stats().grassField.signature !== signature,initial.field.signature,{ timeout: 90000 });
+  await page.waitForFunction(signature => NMS.stats().grassField.signature !== signature,initial.field.signature,{ timeout: 90000 * patience });
   await settled(); await capture('42m-away');
   await page.screenshot({ path: `${out}/away.png` });
   assert.equal(await page.evaluate(direction => NMS.setWalkDirection(direction),initial.direction),true);
   await settled();
-  await page.waitForFunction(signature => NMS.stats().grassField.signature === signature,initial.field.signature,{ timeout: 90000 });
+  await page.waitForFunction(signature => NMS.stats().grassField.signature === signature,initial.field.signature,{ timeout: 90000 * patience });
   await capture('return');
   await page.keyboard.down('KeyW'); await page.waitForTimeout(500); await page.keyboard.up('KeyW');
   await page.waitForTimeout(80);
