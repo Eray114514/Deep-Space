@@ -177,7 +177,7 @@ function pending(d, p) {
   const voxels = forest.voxels;
   if (voxels?.failed) throw Error('Tree voxel worker failed');
   if (voxels && !forest.suspended) {
-    add('voxels', voxels.packs.filter(q => !q.there && !q.baked &&
+    add('voxels', voxels.packs.filter(q => (!q.whole || q.baked) &&
       (q.lead || q.species?.seen || q.species?.near)).length);
   }
   add('pages', d.geometryPages.pending || d.geometryPages.stats.missing);

@@ -217,7 +217,7 @@ function loading({ scatter: grass, farFlora: trees, rockField: rocks, plantField
       grass.wideField?.job || grass.crestField?.job || grass.job)) return 'grass';
   if (trees.pending()) return 'trees';
   if (!trees.suspended && trees.voxels?.packs.some(p =>
-    !p.there && !p.baked && (p.lead || p.species?.seen || p.species?.near))) return 'voxels';
+    (!p.whole || p.baked) && (p.lead || p.species?.seen || p.species?.near))) return 'voxels';
   if (plants.planet && plants.ready && (plants.pending.size || plants.queue.length || plants.incoming.length)) return 'plants';
   if (rocks.planet && rocks.ready && (rocks.pendingScans || rocks.decoded.length ||
       rocks.tiers.some(t => t.pending.size || t.queue.length || t.local.length))) return 'rocks';
