@@ -1,6 +1,6 @@
 MIT License with Additional Attribution Requirement
 
-Copyright (c) 2026 Eray114514
+Copyright (c) 2026 Eray114514 and contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -30,7 +30,8 @@ https://github.com/Eray114514/Deep-Space
 
 Acceptable locations include the project's README, its documentation, an about
 or credits page, or a third-party notices file shipped with the product. The
-attribution must not suggest that the author endorses the project.
+attribution must not suggest that the authors endorse the project. It stands for
+everyone who has contributed; contributors need not be named one by one.
 
 Parts of this repository that come from others stay under their own licenses,
 listed in THIRD_PARTY_NOTICES.md.

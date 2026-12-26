@@ -37,7 +37,10 @@ PR 里请写清楚玩家能看到什么变化、动了哪些系统、跑了哪�
 
 ## 许可
 
-你提交的代码以项目的[许可](LICENSE)发布：MIT，外加署名要求。
+你写的代码，版权仍然是你的。提交 PR 就表示你同意它按项目的[许可](LICENSE)发布：MIT，外加署名要求。
+
+- **不用改许可文件，也不用把名字加进去。** 别人署名时写 Deep Space 并链接到本仓库，这一行就代表所有贡献者。你的名字留在提交记录和 GitHub 的贡献者列表里。
+- **PR 里有别人的代码或素材时**，在 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 写明来源、许可，以及改了多少。
 
 ---
 
@@ -78,4 +81,7 @@ It only takes translating; no game code changes.
 
 ### License
 
-Your contributions are released under the project's [license](LICENSE): MIT with an attribution requirement.
+What you write stays yours. By opening a pull request you agree to release it under the project's [license](LICENSE): MIT with an attribution requirement.
+
+- **You don't need to touch the license or add your name to it.** People credit Deep Space and link to this repository, and that one line stands for everyone who has contributed. Your name stays in the commit history and in GitHub's list of contributors.
+- **If a pull request brings in someone else's code or assets**, say in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) where they come from, under what license, and how much was changed.
