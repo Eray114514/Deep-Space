@@ -748,6 +748,15 @@ export class MotorPool {
   /** Standing for a moment: not at every bend where it slows down. */
   settled() { const still = Math.abs(this.chassis.speed) < .5; this.stillFrom = still ? this.stillFrom ?? this.time : null; return still && this.time - this.stillFrom > .8; }
 
+  /** What the key would do now, behind the walker's own words; '' while it is on its way or at hand. */
+  offer(t) {
+    if (this.flight || this.errand || this.aboard || this.walk.swimming || this.walk.swimBlend > .3) return '';
+    if (this.where === 'orbit') return ' · ' + t('rover.offer');
+    if (this.where !== 'ground' || this.patch.planet !== this.walk.planet) return '';
+    const far = this.stand.local.distanceTo(this.walk.posLocal);
+    return far < 12 ? '' : ' · ' + t('rover.offerCome', { distance: Math.round(far) });
+  }
+
   /** null: nothing to say, the walker's own words stand. */
   hint(t) {
     if (this.picking) return t('rover.hintPick');

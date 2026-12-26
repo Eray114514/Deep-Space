@@ -926,6 +926,8 @@ export default {
     'port.preparing': 'Preparing berth',
     'port.docking': 'Auto docking',
 
+    'rover.offer': 'Press <b>Y</b> to call the rover',
+    'rover.offerCome': 'Rover {distance} m away · Press <b>Y</b> to bring it here',
     'rover.promptSend': '[F] Set it down here · [Y] Cancel',
     'rover.promptBoard': '[F] Get in',
     'rover.promptLeave': '[F] Get out',
@@ -961,7 +963,6 @@ export default {
     'ship.away': '{distance} away',
     'ship.swimming': '<b>WASD</b> Swim · <b>Shift</b> Front crawl · Ship {distance} away · Press <b>T</b> to call it down onto the water',
     'ship.drawWeapon': ' · <b>G</b> Draw weapon',
-    'ship.callRover': ' · <b>Y</b> Call the rover',
     'ship.callHint': 'Ship {distance} away · Face open ground and press <b>T</b> to call it',
 
     'rift.cancelled': 'Rift passage cancelled',

@@ -9555,11 +9555,12 @@ function updateFrame(rafTs) {
       ui.setHint(t('ship.standby'), true);
     } else {
       const shipDist = parkedShipDistance();
-      const wheels = motorPool?.where === 'orbit' && !motorPool.flight && !touchHints && tutorialHintsEnabled() ? t('ship.callRover') : '';
+      // how to get the rover is said as steadily as how to get the ship
+      const wheels = !touchHints && motorPool?.offer(t) || '';
       if (shipDist <= BOARD_DISTANCE) {
         const modeNote = ship.afloat ? t('ship.boardSwim')
           : ship.hoverMode === 'extract' ? t('ship.boardHover') : t('ship.boardWalk');
-        ui.setHint(`${modeNote} · ${t('ship.away', { distance: `${Math.max(0, Math.round(shipDist))} m` })}${shipDist > 6 ? wheels : ''}`, true);
+        ui.setHint(`${modeNote} · ${t('ship.away', { distance: `${Math.max(0, Math.round(shipDist))} m` })}${wheels}`, true);
       } else if (walkCtl.swimming) {
         ui.setHint(t('ship.swimming', { distance: Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : t('ship.distanceUnknown') }), true);
       } else {

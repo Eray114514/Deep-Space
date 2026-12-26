@@ -926,6 +926,8 @@ export default {
     'port.preparing': '正在准备泊位',
     'port.docking': '自动进港',
 
+    'rover.offer': '按 <b>Y</b> 呼叫全地形车',
+    'rover.offerCome': '全地形车 {distance} m · 按 <b>Y</b> 叫它过来',
     'rover.promptSend': '[F] 送到这里 · [Y] 取消',
     'rover.promptBoard': '[F] 上车',
     'rover.promptLeave': '[F] 下车',
@@ -961,7 +963,6 @@ export default {
     'ship.away': '距离 {distance}',
     'ship.swimming': '<b>WASD</b> 游泳 · <b>Shift</b> 自由泳加速 · 飞船距离 {distance} · 按 <b>T</b> 呼叫飞船降落到水面',
     'ship.drawWeapon': ' · <b>G</b> 取出武器',
-    'ship.callRover': ' · <b>Y</b> 呼叫全地形车',
     'ship.callHint': '飞船距离 {distance} · 面朝空地按 <b>T</b> 呼叫飞船',
 
     'rift.cancelled': '弦界航道已取消',
