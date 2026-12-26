@@ -5,9 +5,9 @@
 //
 // The emblem is the character 空 in a circle: its dot is a star, its roof the
 // sky, the two strokes under it a spire, and 工 a pillar on the ground. Every
-// corner of the star faces one thing, across one gap. The rim, the spire's
-// feet and the letters all have the same stroke. Capitals are 100 high; the
-// emblem's rim has a radius of 93 about (100, 100).
+// corner of the star faces one thing, across one gap. The title is letters
+// alone: the emblem is a small sign beside small type, never a part of it.
+// Capitals are 100 high; the emblem's rim has a radius of 93 about (100, 100).
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -47,24 +47,25 @@ export function emblem({ stroke, star: [high, wide], gap, tip, foot, neck, pilla
     + (pillar ? line(`M${100 - pillar[0]} ${pillar[1]}H${100 + pillar[0]}M100 ${pillar[1]}V${horizon + 3}`, stroke) : '');
 }
 
-// The words, with the emblem between them. The letters are lines of the emblem's stroke; spaces are set by eye, pair by pair.
-export function title(weight = LIGHT) {
-  const w = weight.stroke, a = w / 2, b = 100 - a, bowl = 50 - a, s = (50 - a) / 2, lean = Math.hypot(100, 40) / 100 * w;
+// The words. Spaces are set by eye, pair by pair; `air` is added to every one of them, `gap` stands between the words.
+export function title({ stroke: w, air = 0, gap }) {
+  const a = w / 2, b = 100 - a, bowl = 50 - a, s = (50 - a) / 2, lean = Math.hypot(100, 40) / 100 * w;
   const D = [72, line(`M${n(a)} ${n(a)}H22A${n(bowl)} ${n(bowl)} 0 0 1 22 ${n(b)}H${n(a)}Z`, w)];
   const E = [50, line(`M50 ${n(a)}H${n(a)}V${n(b)}H50M${n(a)} 50H43`, w)];
   const P = [54, line(`M${n(a)} 100V${n(a)}H27A${n(27 - a)} ${n(27 - a)} 0 0 1 27 ${n(54 - a)}H${n(a)}`, w)];
   const S = [54, line(`M50 ${n(a)}H27A${n(s)} ${n(s)} 0 0 0 27 50A${n(s)} ${n(s)} 0 0 1 27 ${n(b)}H3`, w)];
   const A = [80, solid(`M0 100L40 0L80 100H${n(80 - lean)}L40 ${n(lean * 2.5)}L${n(lean)} 100Z`)];
   const C = [70, line(`M66 ${n(50 - bowl * .94)}A${n(bowl)} ${n(bowl)} 0 1 0 66 ${n(50 + bowl * .94)}`, w)];
-  let x = 0, marks = '';
-  const put = ([wide, drawing], after) => { marks += `<g transform="translate(${n(x)} 0)">${drawing}</g>`; x += wide + after; };
-  put(D, 27); put(E, 27); put(E, 26); put(P, 39);
-  marks += `<g transform="translate(${n(x - 7)} -51)">${emblem(weight)}</g>`; x += 186 + 39;
-  put(S, 22); put(P, 10); put(A, 12); put(C, 19); put(E, 0);
-  return { width: x, marks };
+  let x = 0;
+  const letters = [[D, 27 + air], [E, 27 + air], [E, 26 + air], [P, gap], [S, 22 + air], [P, 10 + air], [A, 12 + air], [C, 19 + air], [E, 0]]
+    .map(([[wide, drawing], after]) => { const letter = { x, wide, drawing }; x += wide + after; return letter; });
+  return { width: x, letters, marks: letters.map(({ x, drawing }) => `<g transform="translate(${n(x)} 0)">${drawing}</g>`).join('') };
 }
+// As it stands over the game, and as it stands over a film: as light as the emblem, and set wide.
+export const TITLE = { stroke: 12, air: 3, gap: 62 };
+export const FILM_TITLE = { stroke: 7, air: 62, gap: 150 };
 
-const word = title(), TITLE_BOX = [-1, -59, n(word.width + 2), 203], EMBLEM_BOX = [4, -8.5, 192, 204];
+const word = title(TITLE), TITLE_BOX = [0, 0, n(word.width), 100], EMBLEM_BOX = [4, -8.5, 192, 204];
 const svg = (box, body, more = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}"${more}>${body}</svg>\n`;
 const NAME = '<title>Deep Space</title>', INK = ' color="#eef2f4"';
 // The page icon: the emblem on a night-dark tile, so that it shows on a light tab and on a dark one.

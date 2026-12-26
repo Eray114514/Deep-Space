@@ -809,15 +809,20 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloa
 #loading, #hero-splash { position: fixed; inset: 0; display: grid; place-items: center; background: #090a0b; }
 #loading { z-index: 50; }
 .title-card { width: max-content; max-width: calc(100vw - 48px); display: grid; color: var(--menu-ink); }
+.title-card-eyebrow {
+  display: flex; align-items: center; gap: 11px;
+  color: var(--menu-dim); font: 600 11px/1 var(--font-hud); letter-spacing: .34em;
+}
+.title-card-eyebrow .brand-emblem { width: 25px; height: 26px; color: var(--menu-ink); }
 .brand-stripe {
   flex: 0 0 auto; width: 28px; height: 6px;
   background: linear-gradient(90deg, var(--brand-1) 0 25%, var(--brand-2) 25% 50%, var(--brand-3) 50% 75%, var(--brand-4) 75%);
 }
 .title-card-mark {
-  width: clamp(420px, 36vw, 760px); max-width: 100%; margin: 0; color: var(--menu-ink); line-height: 0;
+  width: clamp(420px, 31.25vw, 680px); max-width: 100%; margin: 17px 0 0; color: var(--menu-ink); line-height: 0;
 }
 /* The title and the emblem are drawings (tools/brand.mjs), not type. */
-.title-mark { display: block; width: 100%; aspect-ratio: 943 / 203; fill: none; overflow: visible; }
+.title-mark { display: block; width: 100%; aspect-ratio: 7.6; fill: none; overflow: visible; }
 .brand-emblem { flex: 0 0 auto; width: 1.7em; height: 1.8em; fill: none; }
 .title-card-bar { position: relative; height: 2px; margin-top: 22px; overflow: hidden; background: rgba(255, 255, 255, .1); }
 .title-card-bar i {
@@ -900,7 +905,6 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 #mobile-gate { position: fixed; z-index: 70; inset: 0; display: grid; place-items: center; padding: 28px; overflow: auto; color: var(--menu-ink); background: #090a0b; }
 #mobile-gate.hidden { display: none; }
 .mobile-gate-panel { display: grid; gap: 14px; width: min(360px, 100%); }
-.mobile-gate-panel .title-mark, .graphics-notice-panel .title-mark { width: 232px; color: var(--menu-ink); }
 .mobile-gate-panel h2 { font: 500 30px/1.2 var(--font-latin); letter-spacing: .08em; }
 .mobile-gate-panel p { color: var(--menu-dim); font: 400 14px/1.8 var(--font-latin); }
 .mobile-gate-panel p[lang="en"] { font-size: 12px; line-height: 1.6; }
@@ -912,6 +916,8 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
   .mobile-gate-panel { gap: 8px; }
   .mobile-gate-panel h2 { font-size: 22px; }
   .mobile-gate-panel button { min-height: 38px; }
+  /* The slow-card notice takes the height the small line stood in. */
+  .hero-card:has(.hero-perf-hint:not(.hidden)) .title-card-eyebrow { display: none; }
 }
 /* The way to the source, for players who know what GitHub is: quiet until pointed at. */
 .repo-link { display: inline-flex; align-items: center; gap: 7px; color: var(--menu-dim); text-decoration: none; }
@@ -920,12 +926,14 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 .repo-link:hover span, .repo-link:focus-visible span { text-decoration: underline; text-underline-offset: 4px; }
 .pause-repo { display: flex; justify-content: center; margin-top: 12px; font: 400 11px/1.4 var(--font-latin); letter-spacing: .06em; }
 
-/* The hero card IS the boot title card (same title / bar), parked
+/* The hero card IS the boot title card (same eyebrow / title / bar), parked
    low-left; the menu unfolds under the bar where the status line was. */
 .hero-content { position: absolute; z-index: 2; left: 56px; bottom: max(96px, 14vh); }
 .hero-card { text-shadow: 0 1px 3px rgba(0, 0, 0, .5); }
 .hero-card .title-card-bar { margin-top: 20px; }
 .hero-card .title-mark { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .55)); }
+.hero-card .title-card-eyebrow { color: rgba(236, 238, 239, .82); }
+.hero-card .title-card-eyebrow .brand-emblem { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .5)); }
 .hero-menu { margin-top: 10px; }
 .hero-menu .menu-item { min-height: 50px; font-size: 18px; text-shadow: none; }
 .hero-card-foot {
@@ -1368,7 +1376,7 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
   color: var(--menu-ink); background: var(--menu-plate);
   border-top: 2px solid var(--menu-ink); box-shadow: 0 24px 60px rgba(0, 0, 0, .55);
 }
-.graphics-notice-panel h2 { margin-top: 20px; font: 500 clamp(22px, 3vw, 30px)/1.2 var(--font-latin); letter-spacing: .04em; }
+.graphics-notice-panel h2 { margin-top: 14px; font: 500 clamp(22px, 3vw, 30px)/1.2 var(--font-latin); letter-spacing: .04em; }
 #graphics-notice-summary { margin-top: 14px; color: var(--menu-muted); font: 400 14px/1.65 var(--font-latin); }
 #graphics-notice-steps { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 4px; }
 #graphics-notice-steps > li {
@@ -1480,13 +1488,14 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 }
 
 @media (max-height: 620px) and (min-width: 641px) {
-  .title-card-mark { width: clamp(300px, 38vw, 420px); }
+  .title-card-mark { width: clamp(280px, 36vw, 400px); }
 }
 
 @media (max-height: 620px) {
   .hero-topline { top: 20px; }
   .hero-bottomline { bottom: 16px; padding-top: 10px; }
   .hero-content { bottom: 52px; }
+  .title-card-mark { margin-top: 13px; }
   .hero-card .title-card-bar { margin-top: 16px; }
   .hero-menu .menu-item { min-height: 42px; font-size: 16px; }
   .hero-card .hero-perf-hint { margin-top: 10px; padding: 10px 12px; }
