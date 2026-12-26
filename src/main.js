@@ -8254,7 +8254,22 @@ function bareGroundGain(mode) {
   if (!nearest?.bare || mode !== 'planet') return 1;
   const sun = lightingFrame.sunDirectionWorld.dot(lightingFrame.worldUp);
   const opened = clamp((0.72 / Math.max(0.05, sun)) ** 0.6, 1.12, 2.3) ** (1 - 0.6 * clamp(lightingFrame.atmosphere * 1.6, 0, 1));
-  return 1 + (opened - 1) * smoothstep(-0.12, 0.03, sun) * (1 - smoothstep(40000, 260000, nearestAlt));
+  const gain = 1 + (opened - 1) * smoothstep(-0.12, 0.03, sun) * (1 - smoothstep(40000, 260000, nearestAlt));
+  return gain + (0.62 - gain) * brightWorldAhead();
+}
+
+// Dust sends back a tenth of the light and cloud two thirds: exposed for the dust, a great
+// world over the horizon is a white disc. Whoever looks up at one sees it, and the ground dark.
+function brightWorldAhead() {
+  camera.getWorldDirection(_v2);
+  let most = 0;
+  for (const world of universe.system.planets) {
+    if (world === nearest || world.bare) continue;
+    const to = _v.copy(world.posUniv).sub(nav.pos), far = to.length(), size = world.R / far;
+    const lit = smoothstep(-0.7, 0.2, -to.dot(world.sunDirWorld) / far);
+    most = Math.max(most, lit * smoothstep(0.06, 0.3, size) * smoothstep(0.3, 0.85, _v2.dot(to) / far + 0.5 * size));
+  }
+  return most;
 }
 
 let previousWaterSeconds = null;
