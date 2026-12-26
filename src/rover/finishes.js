@@ -8,13 +8,15 @@
 // wear    how readily proud edges lose their finish; bare: what is under it
 // dust    how much of the ground it takes on
 // lamp    which of the lamp levels lights it (LAMPS)
-export const RELIEF = { none: 0, grain: 1, brushed: 2, weave: 3 };
+export const RELIEF = { none: 0, grain: 1, brushed: 2, weave: 3, hide: 4, pitted: 5 };
 export const LAMPS = ['none', 'head', 'work', 'tail', 'amber', 'cabin', 'legend', 'plume'];
 
 const peel = ['grain', .010, .05];
 const cast = ['grain', .0042, .11];
 const moulded = ['grain', .0026, .10];
-const hide = ['grain', .0034, .20];
+const pitted = ['pitted', .0012, .045];
+const hide = ['hide', .0021, .11];
+const softened = ['hide', .0017, .06];              // the skin of a foam pad, embossed finer than hide
 
 const FINISHES = {
   // outside
@@ -43,14 +45,14 @@ const FINISHES = {
   stencil: ['26282b', 0, .62, { dust: .8 }],
   lens: ['10161a', .2, .08, { dust: .35 }],
   // inside
-  panel: ['56585a', .06, .58, { relief: moulded, wear: .35, bare: 'pale', dust: .08 }],
-  trim: ['2c2e30', 0, .74, { relief: moulded, dust: .08 }],
+  panel: ['5b5c5a', 0, .56, { relief: pitted, wear: .35, bare: 'pale', dust: .08 }],
+  trim: ['303132', 0, .70, { relief: softened, dust: .08 }],
   liner: ['85817a', 0, .84, { relief: ['weave', .0024, .16], dust: .05 }],
   cage: ['3a3d40', .15, .46, { relief: peel, wear: .18, bare: 'alloy', dust: .06 }],
-  leather: ['2d2f31', 0, .56, { relief: hide, wear: .4, bare: 'pale', dust: .05 }],
-  suede: ['3b4142', 0, .88, { relief: moulded, dust: .05 }],
+  leather: ['37322e', 0, .60, { relief: hide, wear: .12, bare: 'pale', dust: .05 }],
+  suede: ['474846', 0, .92, { relief: ['weave', .0021, .14], dust: .05 }],
   weave: ['363a3c', 0, .88, { relief: ['weave', .0030, .3], dust: .05 }],
-  stitch: ['b98a4e', 0, .66, {}],
+  stitch: ['9c7f58', 0, .74, {}],
   // lamps
   lamp: ['eaf2ff', 0, .3, { lamp: 'head' }],
   'lamp warm': ['ffd9a0', 0, .3, { lamp: 'work' }],
@@ -66,14 +68,14 @@ const FINISHES = {
 const METAL = { relief: ['brushed', .0012, .02], wear: .15, bare: 'alloy', dust: .03 };
 const SOFT = { relief: moulded, dust: .04 };
 const LIT = { lamp: 'legend' };
-const small = (more, list) => { for (const [name, hex, metal, rough] of list) FINISHES[name] = [hex, metal, rough, more]; };
+const small = (more, list) => { for (const [name, hex, metal, rough, relief] of list) FINISHES[name] = [hex, metal, rough, relief ? { ...more, relief } : more]; };
 small(METAL, [
-  ['magnesium', '41474c', .67, .38], ['case', '262d32', .3, .42], ['plate', '6b7479', .83, .32], ['machined', 'b4b8b9', .91, .28], ['brightcut', 'd8d9d4', .94, .2],
-  ['copper', 'b37542', .82, .32], ['crown', '293137', .7, .30], ['press', '383e41', .25, .45], ['iron', '3c444a', .5, .42], ['nickel', '636667', .86, .32],
+  ['magnesium', '565a5c', .62, .40, cast], ['case', '2a2d2f', 0, .44, pitted], ['plate', '6b7479', .83, .32], ['machined', 'b4b8b9', .91, .28], ['brightcut', 'd8d9d4', .94, .2],
+  ['copper', 'b37542', .82, .32], ['crown', '3a4044', .7, .34], ['press', '3a3d3e', 0, .50, pitted], ['iron', '3c444a', .5, .42], ['nickel', '636667', .86, .32],
   ['alloy', 'a0a5a3', .88, .3], ['edge', 'cdd2d0', .95, .24], ['piston', 'd8dcde', 1, .16], ['brass', 'b98044', .79, .32], ['ink', '23292e', .3, .44], ['onyx', '15191c', .2, .46],
 ]);
 small(SOFT, [
-  ['face', '15181a', 0, .56], ['charcoal', '0d1012', 0, .46], ['knob', '232425', 0, .54], ['potting', '101317', 0, .66], ['wheel', '202124', 0, .50], ['void', '060708', 0, .6],
+  ['face', '15181a', 0, .56], ['charcoal', '0d1012', 0, .46], ['knob', '2b2c2c', 0, .60, pitted], ['potting', '101317', 0, .66], ['wheel', '2a2a2a', 0, .58, softened], ['void', '060708', 0, .6],
   ['enamel', 'b9762a', 0, .42], ['sun', 'b9762a', 0, .45], ['clay', 'b9762a', 0, .45], ['fibre', '1c2022', .1, .42], ['mold', '2b2c2c', 0, .6],
   ['filter', '081218', 0, .16], ['oled', '081317', 0, .16], ['quartz', '10161a', 0, .1], ['red', '8a1a14', 0, .34], ['salt', '8f8b81', 0, .5], ['chalk', 'c9c6ba', 0, .5], ['dove', '7d827f', 0, .5], ['lug', '1f2021', 0, .7],
 ]);

@@ -76,6 +76,25 @@ def cage():
             for c in (a+d*-.02, b+d*.03):
                 rows.append([c+n*h+u*k*w/2 for h, k in ((.026, -1.0), (.050, -.80), (.060, -.45), (.060, .45), (.050, .80), (.026, 1.0))])
             loft('Pillar | cover', rows, 'panel', .003)
+            # a pad let into it where a head would meet it, held at its ends
+            long = (b-a).length
+            for t0, t1, kw, m, hs in ((.075, .925, .64, 'seal', (.0585, .0606)), (.080, .920, .60, 'leather', (.0590, .0650, .0672))):
+                rows = []
+                for i, h in enumerate(hs):
+                    by = (0, 0, .0045)[i]
+                    e0, e1, ew = t0*long+by, t1*long-by, w/2*kw-by
+                    r = .010
+                    rows.append([a+d*(e0 if q[0] < 0 else e1)+d*(r-r*cos(q[2]))*(1 if q[0] < 0 else -1)+n*h+u*q[1]*(ew-r+r*sin(q[2])) for q in
+                                 [(-1, k1, g) for k1, gs in ((-1, (rad(90), rad(45), 0)), (1, (0, rad(45), rad(90)))) for g in gs]+
+                                 [(1, k1, g) for k1, gs in ((1, (rad(90), rad(45), 0)), (-1, (0, rad(45), rad(90)))) for g in gs]])
+                shade(loft('Pillar | pad', rows, m), .5)
+            for k in SIDES:
+                count = int(long*.80/.0075)
+                for i in range(count):
+                    c = a+d*(long*(.10+.80*(i+.5)/count))+n*.0674+u*k*(w/2*.60-.0085)
+                    beam('Pillar | stitch', c-d*.0024, c+d*.0024, .0008, .0009, 'stitch', 0)
+            for t in (.035, .965):
+                disc('Pillar | cap', a+d*long*t+n*.0605, n, .0085, .003, 'cage', .0009, 24)
         # grab handle on the pillar the driver climbs in by
         a, b = S(1.077, -1.467, 1.685), S(.958, -1.354, 2.050)
         n = (V((0, -.95, 1.9))-(a+b)/2)
@@ -98,6 +117,14 @@ def dash():
         f = Frame.of(slot, s)
         for i in range(10):
             f.box('Defrost | vane', (-.225+.05*i, 0, .020), (.004, .046, .016), 'panel', 0)
+    # a tray with a soft bed on either side of the glareshield, where things are put down
+    for s in SIDES:
+        with group('Dash | tray', V((s*.905, -1.985, DASH(-1.985)+.002)), (atan2(.09, 1), 0, 0)):
+            w, l = .30, .30
+            loft('Tray | rim', [[(x, y, z) for x, y in rect(w+2*e, l+2*e, .030+e, 0, 0, 5)] for e, z in ((.010, -.004), (.010, .005), (.006, .009), (.001, .009), (-.002, .004), (-.002, -.004))], 'cage', loop=True)
+            loft('Tray | bed', [[(x, y, z) for x, y in rect(w, l, .030, 0, 0, 5)] for z in (-.003, .0015)], 'rubber')
+            for i in range(15):
+                box('Tray | rib', (0, -.126+.018*i, .0026), (w-(.034 if abs(i-7) < 6.5 else .056), .0055, .0034), 'rubber', .001)
     # the padded roll across the front of the dash
     prof = [(-1.805, 1.560), (-1.790, 1.576), (-1.745, 1.585), (-1.690, 1.582), (-1.635, 1.565), (-1.597, 1.535), (-1.580, 1.495),
             (-1.582, 1.452), (-1.602, 1.418), (-1.640, 1.400), (-1.805, 1.392)]
@@ -109,6 +136,19 @@ def dash():
         rows.append([(x, c.y+(y-c.y)*k, c.z+(z-c.z)*k) for y, z in prof])
     o = loft('Dash | roll', rows, 'leather')
     shade(o, 1.0)
+    # the hide is let in as lengths: a valley where two meet, a row of thread to either side
+    from instruments import smooth
+    for x in (-.735, -.135, .135, .735):
+        run = smooth(prof, 4)
+        run = [q for q in run if q[1] > 1.425 and q[0] > -1.80]
+        run.sort(key=lambda q: atan2(q[1]-c.z, q[0]-c.y))
+        wire('Dash | valley', [V((x, y, z)) for y, z in run], .0011, 'seal', res=1)
+        for k in (-.0075, .0075):
+            for (y0, z0), (y1, z1) in zip(run, run[1:]):
+                a, b = V((x+k, y0, z0)), V((x+k, y1, z1))
+                m = max(1, round((b-a).length/.0077))
+                for i in range(m):
+                    beam('Dash | stitch', a.lerp(b, (i+.16)/m), a.lerp(b, (i+.84)/m), .0010, .0011, 'stitch', 0)
     for a, b in ((-1.10, -.135), (.135, 1.10)):
         for z, y in ((1.4365, -1.5905), (1.5510, -1.6135)):
             n = 128

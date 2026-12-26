@@ -1,5 +1,6 @@
 """Fitted flight instruments, sealed switch packs and the rover's field yoke."""
 from form import *
+from plating import shade
 
 def rimbox(name,w,h,r,y,depth,wall,m,x=0,z=0):
     def pts(w,h,r):return [(x+u,y,z+v) for u,v in rect(w,h,r)]
@@ -27,20 +28,51 @@ def display():
         auxiliary.survey()
 
 def yoke():
-    # Drawn out along the column until a driver sitting back in the bucket has it with bent elbows.
-    a=V((-.477,-1.695,1.272));b=V((-.477,-1.169,1.666));v=(b-a).normalized();sleeve=a+v*.405
-    cyl('Column | sleeve',a,sleeve,.047,'iron',.006)
-    cyl('Column | slider',sleeve-v*.02,b,.034,'alloy',.003)
-    for k in range(6):disc('Steering bellows',sleeve-v*(.115+k*.021),v,.066+.003*k,.018,'rubber',.004)
-    for d,r,w,m in ((-.004,.055,.030,'ink'),(-.024,.050,.008,'brass'),(-.050,.052,.016,'nickel')):
-        disc('Reach clamp',sleeve+v*d,v,r,w,m,.003)
-    # the lever that frees reach and tilt, on the door side
-    pin=sleeve-v*.010+V((-.050,0,-.012));grip=pin+V((-.052,.074,-.030))
-    cyl('Reach lever | arm',pin,grip,.0065,'nickel',.001)
-    cyl('Reach lever | grip',grip-(pin-grip).normalized()*-.004,grip+(grip-pin).normalized()*.044,.0105,'rubber',.004)
-    for r,d,w,m in ((.050,.050,.016,'ink'),(.044,.036,.010,'nickel')):
-        disc('Tilt collar',b-v*d,v,r,w,m,.003)
-    with moving('yoke',b,(.487,0,0)):
+    """The column comes out from under the instruments and ends where a driver sitting back has the yoke before the
+    chest, with bent elbows and well clear of the knees."""
+    a = V((-.477, -1.660, 1.506)); b = V((-.477, -1.100, 1.812))
+    v = (b-a).normalized(); n = X.cross(v).normalized()
+    if n.z < 0: n = -n
+    # a cowl in two shells, screwed together from below, that the column runs in
+    rings = [(0, .064, .056), (.090, .064, .056), (.300, .058, .051), (.440, .050, .045), (.462, .045, .040), (.468, .036, .032)]
+    for k in SIDES:
+        rows = []
+        for t, w, h in rings:
+            row = []
+            for i in range(17):
+                q = pi*i/16
+                row.append(a+v*t+X*(w*abs(cos(q))**.62*(1 if cos(q) >= 0 else -1))+n*k*(.0011+h*sin(q)**.62))
+            rows.append(row)
+        shade(loft('Column | cowl', rows, 'case', .0022), .6)
+    rows = [[a+v*t+X*((w-.0030)*cos(tau*i/28))+n*((h-.010)*sin(tau*i/28)) for i in range(28)] for t, w, h in rings]
+    loft('Column | seam', rows, 'seal')
+    for t in (.17, .38):
+        for x in SIDES:
+            c = a+v*t+X*(x*.026)-n*(.0515 if t < .3 else .0462)
+            disc('Column | screw', c, -n, .0052, .003, 'nickel', .0008)
+    # where it leaves the dash
+    rows = [[a+v*t+X*((.064+g)*cos(tau*i/32))+n*((.056+g)*sin(tau*i/32)) for i in range(32)] for t, g in ((.050, .004), (.052, .016), (.078, .018), (.094, .010), (.097, .001))]
+    loft('Column | gaiter', rows, 'rubber')
+    cyl('Column | slider', a+v*.44, b, .0300, 'alloy', .002)
+    for d, r, w, m in ((.128, .0385, .012, 'ink'), (.110, .0355, .006, 'nickel')):
+        disc('Column | ring', b-v*d, v, r, w, m, .002)
+    # lamps and washer to one side, the drive's hold to the other: stalks a finger reaches from the grips
+    for s in SIDES:
+        root = a+v*.405+X*(s*.046)+n*.010
+        tip = root+X*(s*.074)+n*.016+v*.012
+        d = (tip-root).normalized()
+        disc('Stalk | boot', root+d*.004, d, .0130, .016, 'rubber', .004)
+        cyl('Stalk | arm', root, tip, .0056, 'ink', .001)
+        cyl('Stalk | grip', tip-d*.030, tip+d*.010, .0098, 'panel', .0035)
+        disc('Stalk | collar', tip-d*.032, d, .0090, .004, 'nickel', .0008)
+    # the lever underneath that frees reach and tilt
+    pin = a+v*.300-n*.050
+    grip = pin-n*.020+v*.080-X*.012
+    cyl('Reach lever | arm', pin, grip, .0062, 'nickel', .001)
+    cyl('Reach lever | grip', grip, grip+(grip-pin).normalized()*.040, .0100, 'rubber', .004)
+    for r, d, w, m in ((.046, .050, .016, 'ink'), (.040, .036, .010, 'nickel')):
+        disc('Tilt collar', b-v*d, v, r, w, m, .003)
+    with moving('yoke', b, (.487, 0, 0)):
         import yoke as hand
         hand.assembly()
 

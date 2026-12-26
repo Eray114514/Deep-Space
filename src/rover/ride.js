@@ -3,9 +3,9 @@
 // walker's eye (WalkControls), so all that follows the walker follows the driver.
 import * as THREE from 'three';
 import { movementIntent } from '../locomotion.js';
+import { EYE } from './seat.js';
 
 const { clamp, lerp, smoothstep, smootherstep, damp } = THREE.MathUtils;
-export const EYE = new THREE.Vector3(.477, 2.159, -.652);
 const CAB_PITCH = -.17;                         // the look from the seat takes in the wheel and the instruments
 const IN = 2.1, OUT = 1.7;                      // seconds to climb in, and out
 const STAND = { x: 2.35, z: -.62 };             // where one stands at a door

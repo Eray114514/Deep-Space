@@ -33,11 +33,28 @@ export const noiseFunctions = (wgsl) => signature(wgsl, 'rvHash', 'float', [['q'
              mix(mix(rvHash(i + vec3(0.0, 0.0, 1.0)), rvHash(i + vec3(1.0, 0.0, 1.0)), f.x),
                  mix(rvHash(i + vec3(0.0, 1.0, 1.0)), rvHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
 }
-`, wgsl) + /* the height of a finish under the hand, in metres */ signature(wgsl, 'rvRelief', 'float', [['p', 'vec3'], ['n', 'vec3'], ['pitch', 'float'], ['height', 'float'], ['kind', 'float']]) + port(`{
+`, wgsl) + (wgsl ? `
+// cells with valleys between them, as hide has: 0 in a valley, 1 on a cushion
+fn rvHide(q: vec2f) -> f32 {
+  let c = floor(q); let f = q - c; var a = 8.0; var b = 8.0;
+  for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
+    let g = vec2f(f32(i), f32(j));
+    let d = g + 0.10 + 0.80 * vec2f(rvHash(vec3f(c + g, 3.1)), rvHash(vec3f(c + g, 7.7))) - f;
+    let l = dot(d, d); if (l < a) { b = a; a = l; } else if (l < b) { b = l; }
+  } }
+  return smoothstep(0.02, 0.40, sqrt(b) - sqrt(a));
+}
+` : '') + /* the height of a finish under the hand, in metres */ signature(wgsl, 'rvRelief', 'float', [['p', 'vec3'], ['n', 'vec3'], ['pitch', 'float'], ['height', 'float'], ['kind', 'float']]) + port(`{
   vec3 an = abs(n);
   vec2 q = p.xy;
   if (an.x > an.y && an.x > an.z) { q = p.zy; } else if (an.y > an.z) { q = p.xz; }
-  if (kind > 2.5) { return height * sin(q.x * 6.2832 / pitch) * sin(q.y * 6.2832 / pitch); }
+${wgsl ? `  // (eroded: the pits of a moulding tool)
+  if (kind > 4.5) { return height * smoothstep(0.30, 0.62, rvNoise(p / pitch * 1.6)); }
+  if (kind > 3.5) {
+    let bent = q + (vec2f(rvNoise(p / pitch * 0.35), rvNoise(p / pitch * 0.35 + 9.0)) - 0.5) * pitch * 1.6;
+    return height * (0.80 * rvHide(bent / pitch * vec2f(1.0, 0.82)) + 0.20 * rvNoise(p / pitch * 3.1));
+  }
+` : ''}  if (kind > 2.5) { return height * sin(q.x * 6.2832 / pitch) * sin(q.y * 6.2832 / pitch); }
   if (kind > 1.5) { return height * rvNoise(vec3(q.x / pitch * 0.09, q.y / pitch, 1.7)); }
   return height * (rvNoise(p / pitch) * 0.66 + rvNoise(p / pitch * 2.3 + 5.1) * 0.34);
 }
@@ -102,7 +119,15 @@ export const surfaceBody = (wgsl) => port(`
   float rvReach = rvB.y * 0.45;
   float rvHeight = 0.0;
   if (rvFoot < rvReach && rvC.w > 0.5) {
-    rvHeight = rvRelief(rvPos, rvNrm, rvB.y, rvB.z, rvC.w) * (1.0 - smoothstep(rvReach * 0.35, rvReach, rvFoot)) * (1.0 - 0.6 * rvFilm);
+    float rvClose = 1.0 - smoothstep(rvReach * 0.35, rvReach, rvFoot);
+    rvHeight = rvRelief(rvPos, rvNrm, rvB.y, rvB.z, rvC.w);
+    // what lies low in hide or in a moulding is darker and duller than what the hand has gone over
+    if (rvC.w > 3.5) {
+      float rvDeep = (1.0 - rvHeight / max(rvB.z, 1e-6)) * rvClose;
+      rvAlbedo *= 1.0 - (0.30 - 0.20 * step(4.5, rvC.w)) * rvDeep;
+      rvRough = min(rvRough + 0.16 * rvDeep, 0.97);
+    }
+    rvHeight = rvHeight * rvClose * (1.0 - 0.6 * rvFilm);
   }
 `, wgsl);
 

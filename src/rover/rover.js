@@ -9,7 +9,9 @@ import { DOCK } from './dock.js';
 import { GroundPatch, RELAY } from './patch.js';
 import { setDown, pickUp, deliveryPose, inbound, HANDOVER, LIFTED, FALL } from './delivery.js';
 import { Pilot } from './pilot.js';
-import { Ride, EYE } from './ride.js';
+import { Ride } from './ride.js';
+import { rumble } from '../gamepad.js';
+import { seatedIn } from './seat.js';
 import { Marker } from './marker.js';
 import { WheelDust } from './dust.js';
 import { RoverSound } from './sound.js';
@@ -25,8 +27,6 @@ const REACH_DOOR = 1.5;                         // how near a door one has to st
 const STEEP = 33, NEAREST = 7, FURTHEST = 42;   // degrees; metres from the player a pad may be
 const DRIVES = 420;                             // metres it comes by itself
 const PODS = [[3.35, .24, 3.15], [-3.35, .24, 3.15], [3.35, .24, -3.15], [-3.35, .24, -3.15]];
-// the seat as the driver's body knows it: its hinge and the floor before it; and a hand on the yoke, from its hub
-const SEAT = { pivot: [.477, .862, -.665], floorY: .983 }, GRIP = [.178, .004, .0];
 const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _q = new Q(), _q2 = new Q(), _m = new M(), _m2 = new M();
 
 /** Where a script plays: a frame on the ground of a planet that nobody lays anew. */
@@ -65,7 +65,6 @@ export class MotorPool {
     this.nudge = 0;
     this.link = 1;
     this.ready = false;
-    this.grips = [new V(), new V()]; this.wheelTurn = new Q();
   }
 
   say(key, vars) { this.words = { key, vars, until: this.time + 5.5 }; }
@@ -480,15 +479,9 @@ export class MotorPool {
   /** What the driver's own body has to know, or null when nobody sits in it. */
   driver() {
     if (!this.aboard || !this.ready) return null;
-    const { ride, car, grips, wheelTurn } = this, seated = ride.stage === 'drive';
-    // hands on the yoke, wherever it is turned
-    const { yoke } = car.hands, node = yoke.parent;
-    _m.compose(node.position, node.quaternion, node.scale).multiply(_m2.compose(yoke.position, yoke.quaternion, yoke.scale));
-    grips[0].set(-GRIP[0], GRIP[1], GRIP[2]).applyMatrix4(_m); grips[1].set(...GRIP).applyMatrix4(_m);
-    wheelTurn.setFromRotationMatrix(_m);
-    return this.seatInfo = Object.assign(this.seatInfo ?? { place: [EYE.x, SEAT.floorY, SEAT.pivot[2]], seatPose: { ...SEAT, yaw: 0, slide: 0, turn: 0, rudder: 0, stick: null, blend: 1, grips, wheel: wheelTurn } }, {
-      root: car.root, seated, outside: ride.view === 'chase', lookYaw: ride.view === 'cab' ? -ride.off : 0, pitch: ride.view === 'cab' ? this.walk.pitch : 0,
-    });
+    const { ride } = this;
+    this.seat ??= seatedIn(this.car);
+    return Object.assign(this.seat(), { seated: ride.stage === 'drive', outside: ride.view === 'chase', lookYaw: ride.view === 'cab' ? -ride.off : 0, pitch: ride.view === 'cab' ? this.walk.pitch : 0 });
   }
 
   view() { if (this.ride.stage !== 'drive') return false; this.ride.asked = this.ride.toggle(); this.cut?.(); return true; }
@@ -642,8 +635,8 @@ export class MotorPool {
       this.lit = (this.lit ?? 0) + ((seat || open > .02 ? 1 : 0) - (this.lit ?? 0)) * Math.min(1, dt * 3);
       u.uLampLow.value.set(0, lamps.on * lerp(60, 26, night), lamps.on * lerp(24, 10, night), (.4 + 3.2 * lamps.on + 14 * stop) * lerp(1, .17, night));
       u.uLampHigh.value.set(.5 + beat * lerp(26, 9, night), this.lit * lerp(1.6, .55, night), .2 + this.lit * dim * .6, back * lerp(30, 7, night));
-      u.uGlowA.value.set(1, .9, .74).multiplyScalar(this.lit * lerp(.7, .10, night) * (inside ? 1 : 1.5));
-      u.uGlowB.value.set(.6, .85, 1).multiplyScalar(this.lit * lerp(.28, .05, night));
+      u.uGlowA.value.set(1, .9, .74).multiplyScalar(this.lit * lerp(.7, .20, night) * (inside ? 1 : 1.5));
+      u.uGlowB.value.set(.6, .85, 1).multiplyScalar(this.lit * lerp(.28, .11, night));
       u.uGlowC.value.set(1, .97, .92).multiplyScalar(lamps.on * lerp(6, 1.4, night)); u.uGlowD.value.set(1, .10, .05).multiplyScalar((lamps.on * 1.2 + stop * 2.5) * lerp(1, .35, night));
       u.uScreenGain.value = lerp(.62, .17, night) * (.35 + .65 * this.lit);
       car.setEnvironment(ctx.environment, ctx.intensity);

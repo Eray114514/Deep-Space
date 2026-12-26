@@ -14,6 +14,8 @@ import { RoverDisplays } from '/src/rover/displays.js';
 import { Chassis } from '/src/rover/chassis.js';
 import { woodCharts } from '/src/vegetation/understorey-light.js';
 import { berthUniforms } from '/src/halcyon/ship/exterior-light.js';
+import { FirstPersonBody } from '/src/surface/explorer/body.js';
+import { GRIP, seatedIn } from '/src/rover/seat.js';
 
 registerWebGPUPort('rover-surface', portRoverSurface);
 registerWebGPUPort('rover-plume', portRoverPlume);
@@ -107,11 +109,16 @@ const displays = new RoverDisplays();
 const [carKit, hoistKit] = await Promise.all([loadKit('argali'), loadKit('stork')]);
 const car = new Argali(carKit, displays.texture), hoist = new Stork(hoistKit);
 scene.add(car.root, hoist.root);
+const body = new FirstPersonBody({ scene }), seat = seatedIn(car);
+await body.ready;
+scene.userData.shadowLayers = new THREE.Layers(); scene.userData.shadowLayers.set(9);
+// a lamp of the hoist or the car, to see what it does to whoever stands or sits in it
+const beam = new THREE.PointLight(0xffffff, 0, 60, 1.2); beam.userData.cone = new THREE.Vector3(0, -1, 0); beam.userData.half = .62; scene.add(beam);
 
 const canvas = document.createElement('canvas'), cx = canvas.getContext('2d');
 let target, plumes;
 const curve = (v) => { const a = v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14); return Math.pow(Math.min(1, Math.max(0, a)), 1 / 2.2); };
-window.shoot = async ({ light = 'clear', w = 1500, h = 900, ss = 1, ground: place = 'flat', eye = [-7, 2.2, -7], look = [0, 1.1, 0], fov = 36, exposure = 1, dust = .4, wet = 0, lamps = 0, cabin = 0, door = 0, steer = 0, show = 'car', drive = 0, legs = 1, level = null, plume = 0, burn = 0, air = 1, lift = 0, inside = false, park = {} }) => {
+window.shoot = async ({ grip = null, driver = null, flood = 0, light = 'clear', w = 1500, h = 900, ss = 1, ground: place = 'flat', eye = [-7, 2.2, -7], look = [0, 1.1, 0], fov = 36, exposure = 1, dust = .4, wet = 0, lamps = 0, cabin = 0, door = 0, steer = 0, show = 'car', drive = 0, legs = 1, level = null, plume = 0, burn = 0, air = 1, lift = 0, inside = false, park = {} }) => {
   bad.length = 0;
   lay(place);
   const inHall = light === 'hall' ? 1 : 0;
@@ -129,6 +136,13 @@ window.shoot = async ({ light = 'clear', w = 1500, h = 900, ss = 1, ground: plac
   car.follow(chassis); car.pose({ yoke: steer, charge: 82, power: 64 });
   car.setDoor(1, door); car.setDoor(-1, 0);
   hoist.root.position.set(0, show === 'hoist' ? 2.9 : DOCK.y + (lift ? 7.5 : 0) + car.root.position.y, show === 'hoist' ? 0 : DOCK.z); hoist.setLegs(legs);
+  // who sits in it: 'eye' as they see themselves, 'side' as others see them
+  if (grip) { Object.assign(GRIP, grip); seat().seatPose.curl = GRIP.curl; }
+  scene.updateMatrixWorld(true);
+  body.setLighting({ envMap: env, envMapIntensity: .5 });
+  for (let i = 0; i < 20; i++) body.update(1 / 60, driver ? { state: 'seated', external: driver !== 'eye', lookYaw: 0, pitch: 0, frameQuat: car.root.quaternion, frameOrigin: car.root.position, localPos: seat().place, yaw: 0, seatPose: seat().seatPose } : { state: 'none' });
+  if (driver) window.bones = Object.fromEntries(['shoulder', 'elbow', 'wrist', 'hip', 'knee'].map((k) => [k, body.rig.at[k]?.map((v) => v.clone().add(body._localPos).toArray().map((n) => +n.toFixed(3)))]));
+  beam.intensity = flood; beam.position.set(0, car.root.position.y + 9, -1.2);
   scene.updateMatrixWorld(true);
   hoist.reel(show === 'both' ? hoist.root.matrixWorld.clone().invert().multiply(car.root.matrixWorld) : null);
   const at = new THREE.Vector3(...eye), aim = new THREE.Vector3(...look);

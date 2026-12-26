@@ -22,6 +22,7 @@ try {
     const began = Date.now(), { png, bad } = await page.evaluate((j) => window.shoot(j), job);
     for (const b of bad) console.log('GPU', b.slice(0, 1200));
     await sharp(Buffer.from(png, 'base64')).jpeg({ quality: 92 }).toFile(`${out}/${name}.jpg`);
+    if (job.driver) console.log(JSON.stringify(await page.evaluate(() => window.bones)));
     console.log(name, ((Date.now() - began) / 1000).toFixed(1) + 's');
   }
   writeFileSync(`${out}/screens.png`, Buffer.from(await page.evaluate(() => window.screens()), 'base64'));

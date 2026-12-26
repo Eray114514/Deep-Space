@@ -11,104 +11,174 @@ def spline(controls,steps=3):
                 for k,b,c,e in zip(a[max(j-1,0)],a[j],a[j+1],a[min(len(a)-1,j+2)])))
     return out+[a[-1]]
 
+# ---- what the hands hold ----
+
+STATIONS = [(136,-93,-6,8,9.5),(147,-90,-4,14.5,17.5),(163,-79,-1,18.6,21.8),
+    (176,-56,2,20.6,23.6),(181,-28,6,19.8,22.8),(182,5,9.5,18.2,22.4),
+    (182,28,11,19.4,23.2),(178.5,46,10,21.4,25.0),(174.5,58,9,21.0,24.4),       # and it ends round and full, as a thumb does
+    (171,67.5,8.2,18.8,21.8),(168.4,74.8,7.6,14.6,16.8),(166.8,79.2,7.2,8.8,10.2),(166.1,81.2,7.0,2.2,2.6)]
+
 def grip(s):
-    # The thumb wings flare at the upper end. The inner edge tucks under the control paddle.
-    stations=[(138,-92,-5,9,12),(147,-90,-4,16,19),(163,-79,-1,20,23),
-        (176,-56,2,22,25),(181,-28,6,21,24),(182,5,9.5,19,23.5),
-        (182,29,11,20,24.1),(177,51,9,24,28.5),(169,66,8,24.7,28.7),
-        (158,78,2,22.5,20.1),(151,83,-3,14,13),(149,85,-4,7,7),(147,85.7,-4,1.4,1.4)]
-    path=spline(stations,3)
-    def hand(i,a,off=0):
-        i=min(len(path)-1.001,max(0,i));j=int(i);x,z,d,r,h=(a1+(b1-a1)*(i-j) for a1,b1 in zip(path[j],path[j+1]))
-        # Sections normal to the tangent just at the top, then vertical broad palm.
-        return p(s*(x+(r+off)*sin(a)),z,d+(h+off)*cos(a))
-    loft('Glove | grip core',[[hand(j,i*tau/20) for i in range(20)] for j in range(len(path))],'leather',0,True)
-    for k in (-1,1):
-        wire('Leather welt',[hand(i,.682*k,.24) for i in range(3,28)],.00093,'wheel')
-        for i in range(5,55):
-            a=hand(i/2,.527*k,.48).lerp(hand(i/2+.5,.527*k,.48),0);b=hand((i+1)/2,.527*k,.48)
-            wire('Hand stitch',[a.lerp(b,t) for t in (.055,.725)],.00053,'stitch',res=2)
-    # Front and rear halves meet around a cast torque skeleton.
-    q=[(11,-71),(54,-103),(121,-109),(147,-101),(169,-78),(174,-49),
-        (148,-71),(123,-83),(61,-77),(32,-49),(31,-34),(11,-27)]
-    plaque('Centre fork',[(x*s,z) for x,z in q],-16,26,'magnesium',3.3)
-    q=[(16,-69),(56,-98),(119,-104),(146,-97),(161,-80),(143,-90),(124,-92),(57,-85),(31,-60)]
-    plaque('Spoke | milled facet',[(x*s,z) for x,z in q],8,3.8,'plate',.84)
-    q=[(54,-95),(120,-101),(141,-95),(124,-90),(58,-83)]
-    plaque('Spoke | cut carbon',[(x*s,z) for x,z in q],11,2.4,'fibre',.64)
-    for a,b in [(63,-92),(130,-95)]:fastener(a*s,b,13.2,3.15)
-    for i in range(3):block('Witness bar',s*(86+i*8),-94+i*.0,13.57,3.9,8,.6,'enamel' if i==0 else 'plate',.147,-s*16)
+    path = spline(STATIONS, 3)
+    def hand(i, a, off=0):
+        i = min(len(path)-1.001, max(0, i)); j = int(i)
+        x, z, d, r, h = (a1+(b1-a1)*(i-j) for a1, b1 in zip(path[j], path[j+1]))
+        return p(s*(x+(r+off)*sin(a)), z, d+(h+off)*cos(a))
+    # hide in front and behind, and where the palm closes round it a panel of something with more hold
+    n = 32
+    shade(loft('Glove | grip core', [[hand(j, i*tau/n) for i in range(n)] for j in range(len(path))], 'leather'), 1.2)
+    a0, a1 = .30*pi, .82*pi
+    for j0, j1 in ((7, 29),):
+        rows = []
+        for j in range(j0*2, j1*2+1):
+            t = (j/2-j0)/(j1-j0)
+            ease = min(1, 6*t, 6*(1-t))**.5 if 0 < t < 1 else 0
+            lo, hi = a0+.30*(1-ease), a1-.30*(1-ease)
+            row = [hand(j/2, lo+(hi-lo)*k/10, .75*min(1, 4*k/10, 4*(1-k/10))**.5*ease+.02) for k in range(11)]
+            rows.append(row+[hand(j/2, lo+(hi-lo)*k/10, -1.2) for k in range(10, -1, -1)])
+        shade(loft('Palm | panel', rows, 'suede'), 1.2)
+    # two seams run down the front of it, each a valley with a row of thread to either side
+    for k in (-1, 1):
+        wire('Leather | valley', [hand(i/2, .60*k, -.10) for i in range(8, 62)], .00062, 'seal', res=1)
+        for side_ in (-1, 1):
+            at = .60*k+side_*.105
+            for i in range(14, 118):
+                a = hand(i/4, at, .10); b = hand((i+1)/4, at, .10)
+                wire('Hand stitch', [a.lerp(b, .14), a.lerp(b, .5)+(b-a).cross(X).normalized()*.00012, a.lerp(b, .80)], .00036, 'stitch', res=1)
 
-def shuttle(s):
-    # Recessed spring-centred thumbwheel, with capped axle, sitting between two moulded cheeks.
-    with group('Trim control',p(s*117,26,34)):
-        pane('Roller | gutter',0,0,-6,39,26,8,7.6,'charcoal',1.22)
+# ---- what carries it ----
+
+HUB = smooth([(0,46),(30,45.4),(53,40),(65,24),(64,4),(54,-20),(38,-43),(20,-56),(0,-59),(-20,-56),(-38,-43),(-54,-20),(-64,4),(-65,24),(-53,40),(-30,45.4)], 6)
+
+def crown(u, v):
+    """How high the cap stands at a place on it."""
+    a = atan2(v, u)
+    far = min(HUB, key=lambda q: abs(remainder_(atan2(q[1], q[0])-a)))
+    f = min(1, sqrt(u*u+v*v)/sqrt(far[0]**2+far[1]**2))
+    return 43.2-8.4*f**2.6
+
+def remainder_(a):
+    return (a+pi) % tau-pi
+
+def spoke(s):
+    # one casting from the hub out to the foot of the grip, waisted in the middle
+    line = spline([(26,-36,-14,15,10),(44,-60,-10,11.5,8.6),(70,-81,-6,8.6,7.2),(100,-92,-5,7.6,6.8),(126,-95,-5,7.8,7.0),(142,-92,-5,8.4,8.4)], 4)
+    rows = []
+    for j, (x, z, d, r, h) in enumerate(line):
+        b, c = line[max(0, j-1)], line[min(len(line)-1, j+1)]
+        dx, dz = c[0]-b[0], c[1]-b[1]
+        l = sqrt(dx*dx+dz*dz)
+        nx, nz = -dz/l, dx/l
+        ring_ = []
+        for i in range(24):
+            a = tau*i/24
+            u, w = cos(a), sin(a)
+            u, w = abs(u)**.72*(1 if u >= 0 else -1), abs(w)**.72*(1 if w >= 0 else -1)
+            ring_.append(p(s*(x+nx*u*r), z+nz*u*r, d+w*h))
+        rows.append(ring_)
+    shade(loft('Spoke | casting', rows, 'magnesium'), .7)
+    # a flush inlay along the face, let into it with a gap round it
+    strip = [(x, z, d+h*.985, -(c[1]-b[1]), c[0]-b[0], r) for (x, z, d, r, h), b, c in zip(line[5:18], line[4:17], line[6:19])]
+    for k, m, up in ((.60, 'seal', .05), (.50, 'case', .34)):
+        rim = []
+        for q in (1, -1):
+            for x, z, d, nx, nz, r in (strip if q > 0 else strip[::-1]):
+                l = sqrt(nx*nx+nz*nz)
+                rim.append(p(s*(x+q*nx/l*r*k), z+q*nz/l*r*k, d+up))
+        half = len(rim)//2
+        mesh('Spoke | inlay', rim, [(i, i+1, len(rim)-2-i, len(rim)-1-i) for i in range(half-1)], m)
+    # the collar the hide ends under
+    x, z, d, r, h = STATIONS[0]
+    c, e = p(s*(x-2), z-.6, d+.6), p(s*(x+8), z+2.2, d+1.2)
+    v = (e-c).normalized()
+    for t, r1, w, m in ((.000, 10.6, 5.2, 'potting'), (-.0036, 9.9, 1.5, 'plate')):
+        disc('Grip | collar', c+v*t, v, r1*.001, w*.001, m, .0009, 40)
+    fastener(s*48, -63.5, -.6, 1.9)
+
+POD = [(73,28),(70,8),(76,-10),(94,-19),(120,-20),(143,-15),(155,0),(157,22),(150,42),(134,51),(110,50),(86,43)]
+
+def pod(s):
+    out = smooth([(s*x, z) for x, z in POD], 5)
+    root = smooth([(s*x, z) for x, z in [(44,26),(46,2),(58,-14),(84,-25),(120,-26),(150,-20),(168,0),(170,26),(158,50),(134,58),(104,57),(70,46),(52,40)]], 5)
+    slab('Yoke | spar', root, [(-3,-26),(-.4,-24),(0,-21),(0,2),(-.6,5),(-2.6,7.4)], 'potting')
+    # a dark reveal, then the face: one moulding, its edge as round as a pebble's
+    slab('Thumb | reveal', out, [(1.5,4),(1.5,10.4),(.9,11),(-1.5,11)], 'seal')
+    slab('Thumb | pod', out, [(-.2,6),(0,9),(0,15.4),(-.35,17.6),(-1.3,19.2),(-2.9,20.2),(-5.4,20.7)], 'case')
+    face = 20.7
+    # a hat the thumb rocks four ways, with a press in the middle
+    with group('Hat', p(s*122, 25, face)):
+        badge('Hat | well', 0, 0, -.5, 15.4, 1.3, 'seal', 0, 48)
+        turn('Hat | ring', (0,0,0), Y, [(-.0004,.0150),(.0011,.0150),(.0016,.0145),(.0013,.0138),(-.0004,.0136)], 'crown', 56)
+        turn('Hat | dish', (0,0,0), Y, [(.0000,.0131),(.0030,.0131),(.0039,.0126),(.0042,.0117),(.0036,.0094),(.0027,.0072),(.0024,.0060),(.0010,.0058)], 'press', 56)
+        turn('Hat | press', (0,0,0), Y, [(.0010,.0051),(.0036,.0051),(.0042,.0047),(.0044,.0036),(.0043,0)], 'knob', 40)
+        for k in range(4):
+            a = k*pi/2
+            def at(x, z): return (x*cos(a)-z*sin(a), x*sin(a)+z*cos(a))
+            trace([at(-1.7,9.5), at(0,10.8), at(1.7,9.5)], 4.12, 'inked', .22, name='Legend')
+    # a roller for the finger that does not have to be looked at
+    with group('Roller', p(s*86, 21, face)):
+        pane('Roller | well', 0, 0, -.6, 11.6, 25, 4.2, 1.3, 'seal', 0)
+        surround('Roller | lip', 0, 0, -.2, 13.2, 26.6, 5, .8, 1.0, 'crown', .22)
+        cyl('Roller | barrel', p(-3.9, 0, -3.6), p(3.9, 0, -3.6), .0092, 'knob', .0008, 48)
+        for k in range(30):
+            a = tau*k/30
+            box('Roller | knurl', p(0, 9.2*sin(a), -3.6+9.2*cos(a)), (.0066, .00078, .00074), 'rubber', .0002, (a, 0, 0))
         for t in SIDES:
-            block('Axis yoke',t*16,0,1.3,4,19,6,'magnesium',1.6)
-            block('Roller | bearing',t*13.4,0,1.7,2.4,17,5,'machined',.8)
-        cyl('Thumbwheel | barrel',p(-13.5,0,.7),p(13.5,0,.7),.0093,'knob',.001,40)
-        for k in range(18):
-            a=tau*k/18
-            box('Thumbwheel | serration',p(0,9.23*sin(a),.7+9.23*cos(a)),(.021,.00173,.00145),'crown',.00049,(a,0,0))
-        for t in SIDES:
-            ring('Thumbwheel | polished rim',p(t*10.4,0,.7),X,.009,.00084,'machined',36)
-        block('Scroll index',0,0,10.43,4.2,1.24,.81,'chalk',.32)
-        for k in SIDES:
-            trace([(-3.2,13*k),(0,15.2*k),(3.2,13*k)],1,'inked',.58)
+            ring('Roller | rim', p(t*3.9, 0, -3.6), X, .0091, .00042, 'machined', 48)
+    # two keys in one well
+    pane('Key | well', s*117, -6, face-.5, 40.5, 12.4, 4, 1.3, 'seal', 0)
     for j in SIDES:
-        u=s*(114+j*15.3)
-        v=-3.9+j*2
-        pane('Key | return seal',u,v,30.92,29,20.2,6,3,'charcoal',.92)
-        pane('Key | cap',u,v,33.2,25,17.1,5,4.32,'press',1.1)
-        if s<0 and j<0:letter('SET',u,v,37.78,5.51,'inked')
-        elif s>0 and j<0:letter('OK',u,v,37.78,5.92,'inked')
-        elif s<0:
-            arc(4,-95,95,37.8,'inked',.57,u,v)
-            trace([(u-4,v),(u-4,v-2),(u+3.99,v-2),(u+3.99,v)],37.68,'inked',.6)
-            trace([(u-3.1,v),(u-1,v),(u+1.6,v+2.7)],37.84,'inked',.55)
+        u = s*(117+j*9.95)
+        slab('Key | cap', rounded(18.6, 10.8, 3, u, -6, 5), [(0,face),(0,face+1.5),(-.3,face+2.2),(-1.1,face+2.6)], 'press')
+        d = face+2.74
+        if s < 0 and j > 0:                         # the hold it is driving in
+            arc(2.5, -100, 100, d, 'inked', .2, u, -6.8); trace([(u, -6.8), (u+1.3, -4.9)], d, 'inked', .2, name='Legend')
+        elif s < 0:
+            letter('SET', u, -6, d, 2.9, 'inked', 600, 1.10)
+        elif j > 0:                                 # back
+            trace([(u-2.4,-4.6),(u+1.3,-4.6),(u+2.3,-5.6),(u+2.3,-6.8),(u+1.3,-7.8),(u-1,-7.8)], d, 'inked', .2, name='Legend')
+            trace([(u-1.2,-3.3),(u-2.5,-4.6),(u-1.2,-5.9)], d, 'inked', .2, name='Legend')
         else:
-            trace([(u-4,v+3),(u+2,v+3),(u+3,v+2),(u+3,v-1),(u+2,v-2),(u-4,v-2)],37.82,'inked',.58)
-            trace([(u-1,v),(u-4,v-2),(u-1,v-4)],37.8,'inked',.58)
-    letter('PACE' if s<0 else 'VIEW',s*91,27,34.34,4.48,'inked',500,1.14)
+            letter('OK', u, -6, d, 2.9, 'inked', 600, 1.10)
+    letter('PACE' if s < 0 else 'VIEW', s*122, 43.2, face+.06, 2.5, 'inked', 500, 1.2)
+    badge('Lamp | pip', s*86, 4.4, face-.1, .8, .4, 'aqua' if s < 0 else 'plate', 0, 14)
 
-def controls(s):
-    q=[(30,-29),(82,-36),(146,-21),(177,15),(160,57),(138,59),(66,41),(35,27)]
-    plaque('Yoke | forged spar',[(s*x,z) for x,z in q],-23,42,'plate',4.35)
-    q=[(37,-25),(82,-30),(148,-16),(171,13),(158,56),(132,56),(82,46),(62,36),(38,24)]
-    plaque('Thumb | cladding',[(s*x,z) for x,z in q],14,11,'potting',2.14)
-    q=[(69,-16),(81,-25),(146,-17),(158,-4),(155,31),(141,50),(125,52),(84,43),(70,33)]
-    plaque('Thumb | bezel',[(s*x,z) for x,z in q],24,4.45,'machined',1.07)
-    q=[(71,-15),(82,-23),(145,-15),(156,-4),(153,29),(140,48),(124,50),(85,41),(72,32)]
-    plaque('Thumb | pod',[(s*x,z) for x,z in q],28,6.1,'case',2.3)
-    for j in (-1,1):
-        fastener(s*81,8+14*j,34,2.58)
-    shuttle(s)
-    # Hand-operated brake and regen levers sit aft of the grips, on bosses cast into the armature.
-    q=[(106,-43),(114,-33),(118,-2),(121,49),(137,69),(148,60),(147,6),(137,-36),(127,-51)]
-    plaque('Paddle | spine',[(s*x,z) for x,z in q],-48,8,'plate',2.1)
-    q=[(128,14),(129,59),(137,67),(146,58),(145,14)]
-    plaque('Paddle | contact',[(s*x,z) for x,z in q],-50,11,'enamel' if s>0 else 'knob',2.1)
-    cyl('Paddle | pivot',p(s*124,10,-47),p(s*124,10,-15),.011,'case',.001)
+def paddle(s):
+    # brake and regeneration, for the fingers behind the grip
+    q = smooth([(s*x, z) for x, z in [(112,-14),(117,-4),(121,14),(124,44),(134,62),(146,56),(149,24),(145,-6),(134,-18),(120,-20)]], 4)
+    slab('Paddle | blade', q, [(-1.2,-49),(0,-47.6),(0,-44.4),(-1.2,-43)], 'case')
+    q = smooth([(s*x, z) for x, z in [(129,8),(130,40),(137,60),(146,54),(147,22),(143,4)]], 4)
+    slab('Paddle | pad', q, [(-1.6,-52),(0,-50.6),(0,-48)], 'rubber')
+    cyl('Paddle | pivot', p(s*122, 6, -47), p(s*122, 6, -20), .0085, 'case', .001)
+
+def hub():
+    slab('Centre | housing', HUB, [(-16,-62),(-9,-58),(-3,-44),(0,-22),(0,19),(-.8,21)], 'potting')
+    # a hair of satin metal round the cap, and the cap itself: skin over foam, higher in the middle
+    slab('Centre | trim', HUB, [(-2.4,20),(-.1,20),(.25,21),(.25,23.6),(-.2,24.6),(-.9,24.8),(-1.3,24)], 'plate')
+    slab('Centre | shut line', HUB, [(-2.6,23),(-1.3,23)], 'seal')
+    rows = [[p(u, v, d) for u, v in swell(HUB, by)] for by, d in ((-2.3,20),(-2.2,29),(-2.5,31.6),(-3.4,33.6),(-5.0,34.9))]
+    for f in (.90, .80, .66, .50, .34, .18, .06):
+        rows.append([p(u*f, v*f, 43.2-8.4*f**2.6) for u, v in HUB])
+    shade(loft('Centre | cap', rows, 'wheel'), 1.2)
+    # the seam across it, where the lower part is pressed for the horn
+    def on(u, v, up=0): return p(u, v, crown(u, v)+up)
+    dip = lambda x: -17-9*(1-(x/47)**2)
+    wire('Centre | seam', [on(x, dip(x), -.12) for x in [-47+94*i/30 for i in range(31)]], .00046, 'seal', res=1)
+    # the maker's mark is small, and let in
+    for i in (-1, 0, 1):
+        q = [(i*5.2+x, v) for x, v in [(-3.0,12.4),(.3,12.4),(3.1,5),(-.2,5)]]
+        plaque('Mark | inlay', q, crown(i*5.2, 9)-.30, .5, 'enamel' if i == 1 else 'machined', .1)
+    letter('ARGALI', 0, -2.6, crown(0, -3)+.05, 3.1, 'plate', 600, 1.5)
+    # what the machine does by itself: five pips behind one dark window along the top edge
+    d = crown(0, 31)
+    slab('Assist | window', rounded(34, 3.6, 1.7, 0, 31, 5), [(0,d-1.6),(0,d+.1),(-.3,d+.35)], 'filter')
+    for i in range(-2, 3):
+        pane('Assist | pip', 5.6*i, 31, d+.36, 3.6, 1.0, .45, .1, 'aqua' if abs(i) < 2 else 'crown', 0)
 
 def assembly():
     for s in SIDES:
         grip(s)
-        controls(s)
-    outline=[(-75,24),(-65,45),(-49,54),(49,54),(65,45),(75,24),(68,-25),(39,-62),(18,-69),(-18,-69),(-39,-62),(-68,-25)]
-    def path(f,d):return [p(u*f,v*f,d) for u,v in outline]
-    loft('Centre | steering boss',[path(f,d) for f,d in ((.663,-62),(.882,-45),(1,-16),(1,23),(.969,32))],'crown',.0043)
-    loft('Boss | milled bevel',[path(f,d) for f,d in ((.989,26),(.986,31),(.951,35),(.898,36),(.865,33))],'machined',.0013,loop=True)
-    loft('Horn | rubber isolator',[path(f,d) for f,d in ((.926,29),(.943,33),(.908,41))],'potting',.0019)
-    loft('Horn | wrapped cap',[path(f,d) for f,d in ((.868,34),(.882,40),(.844,46),(.778,48))],'wheel',.0036)
-    for t in SIDES:
-        fastener(t*52,11,48,3.54)
-        trace([(t*52,-5),(t*47,-14),(t*31,-35)],48.1,'potting',.61,False,'Horn break')
-    # Cast badge and raised lettering on a recessed pressure pad.
-    for i in (-1,0,1):
-        plaque('Type | enamel inlay',[(i*9+x,v) for x,v in [(-6,21),(.3,21),(5.85,7),(-.3,7)]],47.95,1.56,'enamel' if i==1 else 'machined',.32)
-    letter('ARGALI',0,-6,48.47,8.48,'machined',600,1.62,.525)
-    trace([(-7,-27),(-4,-27),(0,-24),(0,-32),(-4,-29),(-7,-29)],48.16,'charcoal',.55,True,'Horn mark')
-    for r in (3.4,6.5):arc(r,54,126,48.21,'charcoal',.55,1,-28)
-    pane('Recovery | window',0,33,47.91,61,7.3,2.1,1.46,'charcoal',.5)
-    for i in range(-4,5):pane('Recovery | pipe',6.19*i,33,49.29,4.52,3.34,.76,.53,'aqua' if abs(i)<2 else 'magnesium',.224)
-
+        spoke(s)
+        pod(s)
+        paddle(s)
+    hub()

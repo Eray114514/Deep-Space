@@ -4,6 +4,7 @@ the driver's right, v is up and depth projects out of the case toward the driver
 """
 from form import *
 import form
+from plating import shade
 import random
 
 def p(u,v,d):
@@ -20,6 +21,35 @@ def band(name,pts,m,n=144):
 
 def bead(name,d,r,t,m,n=128):
     return ring(name,p(0,0,d),Y,r*.001,t*.001,m,n,10)
+
+def smooth(points, n=4):
+    """A closed outline with no corner in it, through these points."""
+    m = len(points)
+    out = []
+    for j in range(m):
+        k, b, c, e = (V((*points[(j+o) % m], 0)) for o in (-1, 0, 1, 2))
+        for i in range(n):
+            t = i/n
+            q = .5*(2*b+(c-k)*t+(2*k-5*b+4*c-e)*t*t+(3*(b-c)+e-k)*t*t*t)
+            out.append((q.x, q.y))
+    return out
+
+def swell(points, by):
+    """The same outline, wider by so many millimetres all round."""
+    m = len(points)
+    turn_ = sum(points[i][0]*points[(i+1) % m][1]-points[(i+1) % m][0]*points[i][1] for i in range(m))
+    k = by if turn_ > 0 else -by
+    out = []
+    for i, (x, z) in enumerate(points):
+        a, b = points[i-1], points[(i+1) % m]
+        dx, dz = b[0]-a[0], b[1]-a[1]
+        l = sqrt(dx*dx+dz*dz) or 1
+        out.append((x+dz/l*k, z-dx/l*k))
+    return out
+
+def slab(name, points, steps, m, limit=.6, loop=False):
+    """An outline run through (how much wider, how high), so that its edge is as round as it is asked to be."""
+    return shade(loft(name, [[p(u, v, d) for u, v in swell(points, by)] for by, d in steps], m, loop=loop), limit)
 
 def trace(points,d,m,w=.35,closed=False,name='Screen | line'):
     return wire(name,[p(u,v,d) for u,v in points],w*.001,m,closed,1)
@@ -222,6 +252,7 @@ def centre():
 def housing():
     outline=[(-322,-75),(-294,-125),(-261,-137),(261,-137),(294,-125),(322,-75),(329,23),
         (322,81),(302,119),(269,137),(106,146),(-106,146),(-269,137),(-302,119),(-322,81),(-329,23)]
+    outline=smooth(outline,3)
     def path(f,d):return [p(u*f,v*f,d) for u,v in outline]
     loft('Binnacle | integrated hood',[path(f,d) for f,d in [(.824,-178),(.976,-66),(1,4),(1,24)]],'case',.010)
     loft('Cluster | cushioned mouth',[path(f,d) for f,d in [(1.025,-32),(1.024,-19),(1.019,24),(1,34),(.973,37),(.97,9)]],'leather',.0036,loop=True)

@@ -243,7 +243,7 @@ export class Argali extends Machine {
 
   /** yoke: -1..1, right positive; charge: percent; power: kW */
   pose({ yoke, charge, power }) {
-    this.hands.yoke.rotation.z = -yoke * 1.9;
+    this.hands.yoke.rotation.z = -yoke * .80;
     this.hands['needle-charge'].rotation.z = -(-133 + clamp(charge, 0, 100) * 2.66) * Math.PI / 180;
     this.hands['needle-power'].rotation.z = -(-133 + (clamp(power, -100, 300) + 100) * .665) * Math.PI / 180;
   }
