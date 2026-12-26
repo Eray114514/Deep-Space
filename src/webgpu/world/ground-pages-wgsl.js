@@ -274,7 +274,7 @@ fn coverOf(d: vec3f, g: Ground, moist: f32) -> f32 {
   // (a marsh rises by inches and sweeps nothing away: the woods about it come down to its water)
   let wide_ = page.out_.w; let dry_ = mix(smoothstep(0.7, 1.4, g.rel), smoothstep(0.0, 0.3, g.rel), told * smoothstep(0.1, 0.6, g.carr));
   let beside = select(smoothstep(0.3, 1.3, g.river) * dry_, smoothstep(-0.55, 0.55, g.river / wide_) * select(dry_, 1.0, g.rel < 0.0), wide_ > 6.0);
-  return cover * mix(smoothstep(-20.0, 14.0, g.h), mix(smoothstep(3.0, 14.0, g.shore) * smoothstep(0.1, 0.9, g.h) * beside, smoothstep(${-WADES[0]}, ${-WADES[1]}, g.rel), swamp), told) * (1.0 - upper * smoothstep(0.45, 0.95, g.rock)) * (1.0 - smoothstep(holds - 0.10, holds + 0.34, length(g.grad)))
+  return cover * mix(smoothstep(-20.0, 14.0, g.h), mix(smoothstep(3.0, 14.0, g.shore) * smoothstep(0.1, 0.9, g.h) * beside, smoothstep(${-WADES[0]}, ${-WADES[1]}, g.rel), swamp), told) * (1.0 - smoothstep(0.42, 0.7, g.fell)) * (1.0 - upper * smoothstep(0.45, 0.95, g.rock)) * (1.0 - smoothstep(holds - 0.10, holds + 0.34, length(g.grad)))
     * (1.0 - smoothstep(-0.4, 0.4, (g.h - 0.70 * snow) / 300.0 - district));
 }
 

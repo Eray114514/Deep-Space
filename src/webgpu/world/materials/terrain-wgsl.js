@@ -231,6 +231,7 @@ var<private> gSlopeBreak: f32 = 0.0;
 var<private> gPatch: f32 = 0.0;
 var<private> gShoreWet: f32 = 0.0;
 var<private> gIce: f32 = 0.0;            // share of the pixel that is bare ice over a river
+var<private> gFell: f32 = 0.0;           // how much of the ground is the bare wall of a waterfall's gorge
 var<private> gBankWet: f32 = 0.0;        // the same beside a river, laid over the finished ground
 var<private> gSand: f32 = 0.0;
 var<private> gLeaves: f32 = 0.0;         // fallen leaves, as far as they are what is seen here
@@ -1314,6 +1315,11 @@ override distantLand: bool = false;
   let vMat = in.vMat;
   let vExtra = vec4f(in.vExtra.xyz, mix(in.vExtra.w, ground.trees, groundK));
   var cover: LandCover;
+  // Where the triangles of a wall that a fall comes down reach out over its pool, they are the wall and no water
+  let plumb = normalize(vLocalPos); var facing_ = U.uTerrainViewToLocal * cross(dpdx(vViewPosition), dpdy(vViewPosition)); facing_ *= select(-1.0, 1.0, dot(facing_, plumb) > 0.0) / max(length(facing_), 1e-12);
+  let wallFoot = ground.weight * smoothstep(0.30, 0.55, ground.white) * smoothstep(0.18, 0.34, 1.0 - dot(facing_, plumb));
+  if (wallFoot > 0.0) { ground.river = mix(ground.river, max(ground.river, 26.0), wallFoot); }
+  gFell = max(wallFoot, ground.weight * smoothstep(0.90, 0.99, ground.white) * smoothstep(0.20, 0.24, ground.fall) * smoothstep(0.90, 1.0, ground.rock) * smoothstep(0.45, 0.60, 1.0 - dot(vLocalNrm, plumb)));   // (on such a wall the pages have all of these at their most)
 //#old
   let vLocalNrm = in.vLocalNrm;
   let vMat = in.vMat;
@@ -1450,7 +1456,7 @@ override distantLand: bool = false;
         gSink = cragSink(rise, terrainDetailPosition(), dx, dy) * smoothstep(0.2, 0.8, craggy);
         crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres);
       }
-      cover = landCover(nd, normalize(rise + crag.tilt * (0.55 * craggy)), hgt - U.uT0, ground, pixelMetres);
+      cover = landCover(nd, normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy)), hgt - U.uT0, ground, pixelMetres);
       // (and a hand's breadth away the scans of blocks are out of focus)
       cragK = craggy * cover.rock * mix(0.35, 1.0, smoothstep(1.0, 7.0, viewDist));
       base = cover.colour * mix(1.0, mix(0.74 + 0.30 * crag.open, 0.42 + 0.68 * crag.open, smoothstep(10.0, 60.0, viewDist)), cragK);
@@ -1998,6 +2004,8 @@ override distantLand: bool = false;
       if (cover.bar > 0.0) { gBankWet = mix(gBankWet, shingleWet(shingleDamp(plot.xy, max(ground.rel, 0.0), ground.river), 0.0, 0.03 + 0.4 * pixelMetres) * ground.weight, cover.bar * U.uNearReady); }
       gBankWet *= 1.0 - smoothstep(0.3, 0.9, cover.snow);
     }
+    // the wall that stands in the spray of a fall never dries
+    if (ground.white > 0.0 && ground.weight > 0.0) { gBankWet = max(gBankWet, 0.9 * ground.weight * smoothstep(0.85, 0.97, ground.white) * max(smoothstep(0.30, 0.55, slope) * (1.0 - smoothstep(6.0, 22.0, ground.river)), wallFoot) * (1.0 - smoothstep(4.0, 16.0, pixelMetres))); }
 //#old
     if (U.uEarthLike > 0.5 && U.uHasSea > 0.5 && abs(shoreHeight) < 36.0) {
       let exposure = terrainField(vLocalPos * 0.00071 + 13.6);
@@ -3128,6 +3136,7 @@ override distantLand: bool = false;
     - gShoreWet * 0.38 + gPatch * 0.12, 0.24, 1.0);
   roughnessFactor = mix(roughnessFactor, clamp(gSurfaceRoughness, 0.30, 1.0), gNearK * 0.8);
   roughnessFactor *= 1.0 - mix(0.52, 0.10, smoothstep(12.0, 60.0, length(vViewPosition))) * gBankWet;
+  if (gFell > 0.0) { let c = diffuseColor.rgb; let grey = dot(c, vec3f(0.30, 0.59, 0.11)); diffuseColor = vec4f(mix(c, grey * vec3f(1.04, 1.0, 0.92), 0.65 * gFell * smoothstep(0.02, 0.15, c.r / max(c.g, 1e-4) - 1.0)), diffuseColor.a); }
   diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.40, 0.41, 0.39), gBankWet), diffuseColor.a);
 //#land
   // (mud shines in its puddles, and hardly between them)
