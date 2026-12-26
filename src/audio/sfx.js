@@ -4,15 +4,17 @@
 import { renderSound, SOUND_TABLE } from './sfx-generators.js';
 import { renderWeaponSound, WEAPON_SOUND_TABLE } from '../weapons/weapon-sfx.js';
 import { renderTreeSound, TREE_SOUND_TABLE } from './tree-sfx.js';
+import { renderRoverSound, ROVER_SOUND_TABLE } from './rover-sfx.js';
 import { makeRng } from '../rng.js';
 
 function lookupSoundDef(name) {
-  return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || TREE_SOUND_TABLE[name] || null;
+  return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || TREE_SOUND_TABLE[name] || ROVER_SOUND_TABLE[name] || null;
 }
 
 export function synthesizeSound(name, variant) {
   if (SOUND_TABLE[name]) return renderSound(name, variant);
   if (WEAPON_SOUND_TABLE[name]) return renderWeaponSound(name, variant);
+  if (ROVER_SOUND_TABLE[name]) return renderRoverSound(name, variant);
   return renderTreeSound(name, variant);
 }
 

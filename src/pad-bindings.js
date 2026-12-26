@@ -58,7 +58,7 @@ export const SWAP = 'PadSwap';
 export const ANALOG_ACTIONS = new Set(['flight.throttle', 'flight.reverse']);
 // Default codes the quick wheel also offers (pad-wheel-items.js): a prompt
 // for one with no button of its own names the wheel button.
-export const WHEEL_CODES = new Set(['KeyT', 'KeyE', 'KeyM', 'KeyN', 'KeyK', 'KeyP', 'KeyH', 'KeyG', 'KeyX', 'KeyV',
+export const WHEEL_CODES = new Set(['KeyT', 'KeyY', 'KeyE', 'KeyM', 'KeyN', 'KeyK', 'KeyP', 'KeyH', 'KeyG', 'KeyX', 'KeyV',
   'KeyL', 'BracketLeft', 'BracketRight', 'Backspace']);
 export const PAD_ACTIONS = {
   flight: [

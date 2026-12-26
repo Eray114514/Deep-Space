@@ -66,6 +66,15 @@ export class WorldLights {
     console.warn(`WGSL world lights: ${count} ${kind} lights, only ${max} are passed to WGSL materials`);
   }
 
+  /** Of more point lights than fit: the ones that do least where the camera is. */
+  #spare(list, camera) {
+    const lit = list.filter((l) => l.isPointLight && l.intensity > 0);
+    if (lit.length <= MAX_POINT) return null;
+    _t.setFromMatrixPosition(camera.matrixWorld);
+    const worth = new Map(lit.map((l) => [l, l.intensity / Math.max(4, _v.setFromMatrixPosition(l.matrixWorld).distanceToSquared(_t))]));
+    return new Set(lit.sort((a, b) => worth.get(b) - worth.get(a)).slice(MAX_POINT));
+  }
+
   /** Gather and pack the lights the WebGL renderer would use for this camera. */
   collect(scene, camera, list, borrowedSun = null) {
     list.sort(byShadowCastingFirst);
@@ -76,6 +85,7 @@ export class WorldLights {
     const view = camera.matrixWorldInverse;
     let ambientR = 0, ambientG = 0, ambientB = 0;
     let dir = 0, dirShadows = 0, point = 0, hemi = 0;
+    const spare = this.#spare(list, camera);
     this.sun = null;
     for (const light of list) {
       const intensity = light.intensity;
@@ -112,6 +122,7 @@ export class WorldLights {
         }
         dir++;
       } else if (light.isPointLight) {
+        if (!(intensity > 0) || spare?.has(light)) continue;
         if (point >= MAX_POINT) { this.#overflow('point', point + 1, MAX_POINT); continue; }
         const o = (OFFSET.point + point * OFFSET.pointStride) / 4;
         _v.setFromMatrixPosition(light.matrixWorld).applyMatrix4(view);
@@ -120,6 +131,9 @@ export class WorldLights {
         f[o + 4] = _c.r; f[o + 5] = _c.g; f[o + 6] = _c.b;
         f[o + 7] = light.distance;
         f[o + 8] = light.decay;
+        const { cone, half } = light.userData;
+        if (cone) _v.copy(cone).transformDirection(view).multiplyScalar(1 + Math.cos(half)); else _v.set(0, 0, 0);
+        f[o + 9] = _v.x; f[o + 10] = _v.y; f[o + 11] = _v.z;
         f[o + 3] = light.userData.withSun || 0;
         point++;
       } else if (light.isHemisphereLight) {

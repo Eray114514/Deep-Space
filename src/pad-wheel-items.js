@@ -45,6 +45,7 @@ export function wheelPages(ctx) {
         title: t('wheel.actions'),
         items: [
           key(t('wheel.recall'), 'KeyT'),
+          key(t('wheel.rover'), 'KeyY'),
           key(t('wheel.hatch'), 'KeyE'),
           key(t('menu.starMap'), 'KeyM'),
           key(t('menu.radio'), 'KeyN'),

@@ -127,6 +127,7 @@ import { waterInteraction } from './water-interaction.js';
 import { oceanSeconds, oceanClockJumped } from './ocean-clock.js';
 import { surfaceInteraction } from './surface-interaction.js';
 import { groundTracks } from './ground-tracks.js';
+import { MotorPool } from './rover/rover.js';
 import { treadGround } from './tread-ground.js';
 import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { TreeDebris } from './vegetation/tree-debris.js';
@@ -1927,11 +1928,13 @@ function unlockAudio() {
   if (audio.ctx && !music.ready) music.attach(audio.ctx);
   if (audio.ctx && !radio.ready) radio.attach(audio.ctx);
 }
+// ARGALI and its hoist (?rover=0 leaves them in orbit)
+let motorPool = null;
 const surfaceWeaponHud = document.getElementById('surface-weapon');
 const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
   cascadeShadows: Boolean(sunCascades),
   worldFill: { hemi, ambient },
-  canUse: () => state === 'walk' && !paused && !starMap?.isOpen
+  canUse: () => state === 'walk' && !paused && !starMap?.isOpen && !motorPool?.aboard && !motorPool?.picking
     && (document.pointerLockElement === renderer.domElement || window.NMS_NOLOCK),
   onChange: ({ index, weapon, ammo, reloading, holstered }) => {
     if (!surfaceWeaponHud) return;
@@ -2341,6 +2344,7 @@ const walkCtl = new WalkControls(renderer.domElement, {
     farFlora.resolveTrees?.(ctl);
     rockField.resolveWalk(ctl);
     surfaceGameplay.resolveWalkCollision(ctl);
+    motorPool?.keepOut(ctl);
   },
   onStep: (info) => { surfaceGameplay.onWalkStep({ ...info, planet: walkCtl.planet }); treadGround(walkCtl, info.running ? 'run' : info.crouching ? 'crouch' : 'walk'); },
   onJump: () => surfaceGameplay.onWalkJump(),
@@ -2704,6 +2708,15 @@ renderer.domElement.addEventListener('pointerdown', () => {
   }
 });
 
+if (qs.get('rover') !== '0') {
+  motorPool = new MotorPool({
+    scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees,
+    grass: surfaceInteraction, water: waterInteraction, tracks: groundTracks, webgl: !renderer.isWebGPURenderer && !renderer.backend?.isWebGPUBackend,
+    ship: () => (ship.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby && !recallInFlight && ship.parkAmt > 0.98
+      ? { planet: ship.parkedPlanet, local: ship.parkedLocal, turn: ship.parkedLocalQuat } : null),
+    cut: () => nodePipeline.invalidateTemporalHistory('rover-view-cut'),
+  });
+}
 window.addEventListener('keydown', (e) => {
   unlockAudio();
   if (arrival || fleet.isOpen) return;
@@ -2773,7 +2786,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (!e.repeat && state === 'landing' && !paused && (e.code === 'KeyL' || e.code === 'KeyV')) landingHurried = true;
-  else if (!e.repeat && e.code === 'KeyL') tryLand({ hover: e.shiftKey });
+  else if (!e.repeat && e.code === 'KeyL' && !(state === 'walk' && motorPool?.lights())) tryLand({ hover: e.shiftKey });
+  if (!e.repeat && e.code === 'KeyY' && state === 'walk' && !paused) motorPool?.call(state);
+  if (!e.repeat && e.code === 'KeyV' && state === 'walk' && !paused) motorPool?.view();
   if (!e.repeat && e.code === 'Space' && state === 'space') {
     e.preventDefault();
     triggerPulse({ hold: true });
@@ -2799,6 +2814,7 @@ window.addEventListener('keydown', (e) => {
     if (state === 'space') ui.setHint(spaceControlHint, false);
   }
   if (!e.repeat && e.code === 'KeyF' && !paused) {
+    if (state === 'walk' && motorPool?.use()) return;
     if (state === 'hangar' && departure.atDispatch()) return openDispatch();
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
     else if (state === 'space' && spaceCtl.voyage) {
@@ -2830,7 +2846,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (!e.repeat && e.code === 'KeyE' && !paused) {
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
-    else if (state === 'walk' && isNearExteriorRamp()) shipView.toggleRamp();
+    else if (state === 'walk' && !motorPool?.aboard && isNearExteriorRamp()) shipView.toggleRamp();
     else if (state === 'shipwalk' && shipView.walkPos.z > ship.def.dims.rampControlZ) shipView.toggleRamp();
   }
   if (!e.repeat && e.code === 'KeyT' && state === 'walk') recallShip();
@@ -2923,6 +2939,7 @@ const ui = new UI({
   onJump: (down) => {
     if (state === 'walk') walkCtl.touchJump = down;
     if (!down || paused) return;
+    if (state === 'walk' && motorPool?.use()) { walkCtl.touchJump = false; return; }
     if (state === 'hangar' && departure.atDispatch()) return openDispatch();
     if (state === 'skydive') skydiveCtl.deployParachute();
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
@@ -5290,6 +5307,7 @@ function exitShip() {
 // Preserves whichever view (1st-person cockpit or 3rd-person chase) is active,
 // seals the cargo ramp, retracts landing gear and hands off smoothly to `space`.
 function launchParkedShip() {
+  motorPool?.farewell();
   if (departure && state==='landed') {
     if (!departure.launch()) return false;
     setState('takeoff');
@@ -5371,9 +5389,46 @@ function launchParkedShip() {
   return true;
 }
 
+const roverScene = { state: '', paused: false, front: false, nav, light: null, night: 0, air: 0, rain: 0, environment: null, intensity: 1, zoom: 1, distance: 0, temperature: 12,
+  clock: () => { const h = localSolarTimeAt(motorPool.patch.planet, nav.pos) ?? 12; return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor(h % 1 * 60)).padStart(2, '0')}`; } };
+// Where the hall of the home port keeps them: left of the way to the ramp, nose to whoever comes in.
+const hallPlaces = new Map();
+function roverHall() {
+  const port = departure?.port, bay = port?.bay;
+  if (!port?.group || !port.hall || bay.id !== 'A01') return null;
+  let place = hallPlaces.get(port);
+  if (!place) {
+    place = { group: port.group, gate: port.gatePose(bay.id), sill: bay.sill, x: 18.5, z: -149, yaw: 0 };
+    hallPlaces.set(port, place);
+    const block = (x0, z0, x1, z1) => bay.walk.blocks.push({ min: [place.x + x0, place.z + z0], max: [place.x + x1, place.z + z1] });
+    if (!bay.walk.blocks.length) { block(-2.15, -3.8, 2.15, 3.8); for (const x of [-2.45, 2.45]) for (const z of [-2.37, 3.53]) block(x - .8, z - .8, x + .8, z + .8); }
+  }
+  return place;
+}
+function updateMotorPool(dt) {
+  if (!motorPool?.ready) { if (motorPool && (state === 'walk' || departure && loadingCleared)) motorPool.load(); return; }
+  const planet = motorPool.patch.planet, c = roverScene;
+  if (planet && !universe.system?.planets?.includes(planet) && !universe.system?.bodies?.includes?.(planet)) motorPool.stow();
+  c.state = state; c.paused = paused; c.light = outdoorLight(); c.hall = roverHall();
+  if (planet) {
+    const high = _v.copy(planet.sunDirLocal).dot(_v2.copy(motorPool.stand.local).normalize());
+    c.night = 1 - clamp((high + 0.04) / 0.2, 0, 1); c.air = Math.min(1, planet.atmoDensity || 0);
+  }
+  c.rain = weatherFilm.uFilm.value.x; c.environment = sceneRadiance.outdoorEnvironment || sceneRadiance.spaceEnvironment || null; c.intensity = sceneRadiance.environmentIntensity ?? 1;
+  c.zoom = Math.tan(BASE_FOV * Math.PI / 360) / Math.tan(camera.fov * Math.PI / 360);
+  motorPool.update(dt, c);
+  const aboard = motorPool.aboard && state === 'walk';
+  if (aboard) ui.setCrosshair(false);
+  else if (roverScene.aboard && state === 'walk' && !paused) ui.setCrosshair(true);
+  roverScene.aboard = aboard;
+  // in the cab its own instruments say it all, and the dial would lie across them
+  if (walkDial && roverScene.dash !== (roverScene.dash = aboard && motorPool.ride.view === 'cab')) { walkDial.style.transition = 'opacity .35s'; walkDial.style.opacity = roverScene.dash ? '0' : ''; }
+}
+
 // Debug/capture utility (NMS.takeoff, used by screenshot.js and seamtest.js):
 // launches straight up from the camera's current position or parked ship.
 function takeoff(planet = walkCtl.planet ?? skydiveCtl.planet ?? ship.parkedPlanet, launchPos = nav.pos.clone(), launchUp = null) {
+  motorPool?.farewell();
   if (state === 'landed' && ship.parkedPlanet && !launchUp) return launchParkedShip();
   if (!planet) return false;
   if (walkCtl.active) walkCtl.exit();
@@ -7503,6 +7558,16 @@ function stageStaticMesh(world, root, budget) {
   return false;
 }
 
+// ARGALI and its hoist are fetched on the way down, and are on the card before anybody calls them.
+function stageRover(world, budget) {
+  if (!motorPool || isSoftwareWebGL(renderer)) return true;
+  if (!motorPool.ready) { motorPool.load(); return true; }
+  for (const root of [motorPool.car.root, motorPool.hoist.root]) {
+    if (!prepareExterior(root) || !stageStaticMesh(world, root, budget)) return false;
+  }
+  return true;
+}
+
 function prepareExterior(root) {
   const warm = exteriorWarmups.get(root);
   if (warm) return !warm.pending;
@@ -7624,7 +7689,8 @@ function stageApproachResources(ports, world, planet, alt) {
     const suit = surfaceGameplay.fpBody;
     if ((suit?.loaded && !stageStaticMesh(world, suit.root, budget))
         || !stageStaticMesh(world, surfaceWeapons.models[surfaceWeapons.index]?.group, budget)
-        || !stageStaticMesh(world, surveyUnits.fleet && surveyUnits.root, budget)) return;
+        || !stageStaticMesh(world, surveyUnits.fleet && surveyUnits.root, budget)
+        || !stageRover(world, budget)) return;
   }
   // With the immediate approach clear, compile one representative of
   // the system's shared weather program. No texture or mesh uploads here.
@@ -8140,7 +8206,7 @@ function ambience(dt = 1 / 60) {
     ? clamp(envSunset + (1 - environmentState.directTransmittance) * 0.18, 0, 1) : 0);
   // Subtle short-range personal work-light on foot at night: softly fills
   // boots/ground right at the player without washing out HALCYON VII or moonlight
-  headlamp.intensity = devHeadlampEnabled && state === 'walk' && day < 0.4
+  headlamp.intensity = devHeadlampEnabled && state === 'walk' && !motorPool?.aboard && day < 0.4
     ? (0.4 - day) * (RENDER_LOOK_NEXT ? 6.5 : 80) : 0;
   const atmosphereRoot = Math.sqrt(Math.max(0, inAtmo));
   if (RENDER_LOOK_NEXT) {
@@ -9108,13 +9174,13 @@ function updateFrame(rafTs) {
     }
   } else if (!paused && state === 'walk') {
     cancelPulseBurst();
-    walkCtl.update(dt);
+    if (!motorPool?.carry(dt, keys)) walkCtl.update(dt);
     walkCtl.planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
     nav.quat.copy(walkCtl.planet.frameOrientation).multiply(walkCtl.quat);
     if (skydiveCtl.collapsing) {
       skydiveCtl.updateCollapse(dt, walkCtl.planet, walkCtl.posLocal, walkCtl.quat);
     }
-    boardedViaRamp = tryEnterShipFromRamp();
+    boardedViaRamp = !motorPool?.aboard && tryEnterShipFromRamp();
   }
   // Export parked-seat and interior-walk nav BEFORE stepTweens, LOD, scatter,
   // farFlora and ambience read nav.pos; otherwise planetary orbital motion
@@ -9464,8 +9530,12 @@ function updateFrame(rafTs) {
   ui.showLand(!paused && (inLowLandBand && !captionsSpeak() || (berthAction && touchHints)),
     berthAction ? framePort.bay.id+'  ·  '+berthAction : landPromptCode);
 
+  const roverHint = state === 'walk' ? motorPool?.hint(t) ?? null : null;
+  document.body.classList.toggle('rover-seat', state === 'walk' && motorPool?.ride.stage === 'drive' && motorPool.ride.view !== 'chase');
   if (state === 'walk') {
-    if (exteriorRampPrompt()) {
+    if (roverHint !== null) {
+      ui.setHint(roverHint, !!roverHint);
+    } else if (exteriorRampPrompt()) {
       ui.setHint('', false);
     } else if (recallInFlight) {
       // keep the active fly-in hint while the ship sweeps in overhead
@@ -9473,15 +9543,16 @@ function updateFrame(rafTs) {
       ui.setHint(t('ship.standby'), true);
     } else {
       const shipDist = parkedShipDistance();
+      const wheels = motorPool?.where === 'orbit' && !motorPool.flight && !touchHints && tutorialHintsEnabled() ? t('ship.callRover') : '';
       if (shipDist <= BOARD_DISTANCE) {
         const modeNote = ship.afloat ? t('ship.boardSwim')
           : ship.hoverMode === 'extract' ? t('ship.boardHover') : t('ship.boardWalk');
-        ui.setHint(`${modeNote} · ${t('ship.away', { distance: `${Math.max(0, Math.round(shipDist))} m` })}`, true);
+        ui.setHint(`${modeNote} · ${t('ship.away', { distance: `${Math.max(0, Math.round(shipDist))} m` })}${shipDist > 6 ? wheels : ''}`, true);
       } else if (walkCtl.swimming) {
         ui.setHint(t('ship.swimming', { distance: Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : t('ship.distanceUnknown') }), true);
       } else {
         const arms = !surfaceWeapons.armed && !touchHints && tutorialHintsEnabled() ? t('ship.drawWeapon') : '';
-        ui.setHint(t('ship.callHint', { distance: Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : t('ship.distanceUnknown') }) + arms, true);
+        ui.setHint(t('ship.callHint', { distance: Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : t('ship.distanceUnknown') }) + wheels + arms, true);
       }
     }
   }
@@ -9544,7 +9615,7 @@ function updateFrame(rafTs) {
     });
   }
   // A walk starts with empty hands and its end puts any weapon away; pausing only freezes.
-  surfaceWeapons.update(dt, state === 'walk' && walkCtl.swimBlend < 0.25, surfaceShotDistance, {
+  surfaceWeapons.update(dt, state === 'walk' && walkCtl.swimBlend < 0.25 && !motorPool?.aboard, surfaceShotDistance, {
     paused,
     onFoot: state === 'walk',
     speed: walkCtl.hSpeed.length(),
@@ -9553,10 +9624,11 @@ function updateFrame(rafTs) {
     sprinting: walkCtl.running,
     crouching: walkCtl.crouching,
     move: walkCtl.moveInput,
-    baseFov: applyOpticalZoomFov(BASE_FOV, shipView.fpZoom),
+    baseFov: applyOpticalZoomFov(BASE_FOV + (motorPool?.ride.fov ?? 0), shipView.fpZoom),
   });
   surfaceGameplay.update(dt, {
     state,
+    aboard: !!motorPool?.aboard,
     paused,
     planet: walkCtl.planet || nearest,
     navPos: nav.pos,
@@ -9930,6 +10002,7 @@ function updateFrame(rafTs) {
     ship.sweepAngle = scenicVisit.sweep;
     ship.group.updateMatrixWorld(true);
   }
+  updateMotorPool(dt);
   // Sync the player after ship.update & shipView.applyShipPose so
   // ship-local seated/shipwalk poses match the final hull transform & layer.
   surfaceGameplay.updateFirstPersonBody(dt, {
@@ -9950,11 +10023,12 @@ function updateFrame(rafTs) {
     rudder: clamp((spaceCtl.lookInput.yaw || 0) + spaceCtl.strafeCommand * 0.6, -1, 1),
     daylight: clamp(envDay * envInAtmo, 0, 1),
     sprinting: Boolean(keys.ShiftLeft || keys.ShiftRight),
+    rover: state === 'walk' ? motorPool?.driver() ?? null : null,
   });
   const explorer = surfaceGameplay.fpBody;
   if (explorerObserver && explorer.root.visible) {
     placeExplorerCamera(explorer, explorerObserver);
-  } else if (explorer.root.visible && (state === 'hangar' || state === 'walk' || (state === 'shipwalk' && shipView.seatT >= 1))) {
+  } else if (explorer.root.visible && !motorPool?.aboard && (state === 'hangar' || state === 'walk' || (state === 'shipwalk' && shipView.seatT >= 1))) {
     // View-only motion, driven by the same planted feet indoors and out.
     const weight = explorer.wMove * (1 - explorer.wSlide) * (1 - explorer.wAir)
       * (state === 'walk' && surfaceWeapons.ads ? .15 : 1);
@@ -10004,7 +10078,7 @@ function updateFrame(rafTs) {
       ? (ship.hoverMode === 'high'
         ? t('prompt.seatHigh')
         : t('prompt.seatLanded'))
-    : state === 'walk' ? exteriorRampPrompt()
+    : state === 'walk' ? motorPool?.prompt(t) || (motorPool?.aboard ? '' : exteriorRampPrompt())
     : '';
   ui.setInteractPrompt(interactText);
   let zoomText = '';
@@ -10114,7 +10188,7 @@ function updateFrame(rafTs) {
     voyage: state === 'space' ? spaceCtl.voyage : null,
     field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat,
     warp: Math.max(warpIntensity, pulseVisual * 0.68),
-    jets: engineScript && { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() },
+    jets: engineScript && { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() } || motorPool?.jets || null,
     rift: riftRoute ? riftPortal.openness * (riftRoute.arrived ? 0.35 : 1) : 0,
     water: waterContact,
     underwater: envUnderwater,
@@ -10407,7 +10481,7 @@ function updateFrame(rafTs) {
   // still owns this pass; tying it only to ship.foregroundOnly hid all four
   // weapon models after landing.
   // The dust of a landing goes there too, in front of the clouds.
-  const washInFront = landingWash.active && state !== 'space' && (state === 'walk' || !shipView.isCockpit());
+  const washInFront = (landingWash.active || motorPool?.stirring) && state !== 'space' && (state === 'walk' || !shipView.isCockpit());
   // Its shadow is on the ground all the same, from low flight on: it must not pop up when a landing starts.
   // So is that of the walker's head, which the eye is inside of.
   shadowOnlyLayers.set(BODY_SHADE_LAYER);
@@ -10429,6 +10503,7 @@ function updateFrame(rafTs) {
   const keepSceneDepth = keepSceneDepthForShip || washInFront && !nodePipeline.portalComposite.enabled && !nodePipeline.warp.enabled;
   foregroundPass.clearDepth = !keepSceneDepth;
   updateLandingWash(paused ? 0 : dt, keepSceneDepth && foregroundPass.enabled);
+  roverScene.front = keepSceneDepth && foregroundPass.enabled;
   if (RENDER_LOOK_NEXT) {
     // The cabin is fully occluded by the hull in a settled chase view. Keeping
     // its independent light layer alive there paid for every cabin material
@@ -11746,6 +11821,12 @@ window.NMS = {
     walkCtl.pitch = clamp(Math.atan2(_v.dot(_up), Math.max(dh, 1)) + 0.05, -0.9, 0.35);
     walkCtl.update(0.001);
     return true;
+  },
+  get rover() { return motorPool; },
+  /** Sets ARGALI down by the walker at once: metres ahead, metres to the right, turned by degrees from where they look. */
+  parkRover({ ahead = 9, right = 0, turn = 90 } = {}) {
+    if (state !== 'walk' || !motorPool) return false;
+    return motorPool.load().then(() => motorPool.put(ahead, right, turn * Math.PI / 180));
   },
   lookYaw(deg) {
     if (state === 'walk') { walkCtl.yaw += deg * Math.PI / 180; walkCtl.update(0.001); }

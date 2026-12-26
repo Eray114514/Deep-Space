@@ -155,9 +155,14 @@ export class Hands {
         _p.z -= .145 * off;
         _p.applyQuaternion(turn).add(_a.fromArray(seat.pivot)).sub(at);
         _q.setFromEuler(_euler.set(-.12, 0, i ? -1.57 + smoothstep(seat.slide || 0, 0, .85) * 1.27 : .20, 'YXZ')).premultiply(turn);
+        if (seat.grips) {
+          // both hands on a yoke, and round with it
+          _p.copy(seat.grips[i]).sub(at);
+          _q.setFromEuler(_euler.set(-.30, s * .16, -s * 1.42, 'YXZ')).premultiply(seat.wheel);
+        }
         if (g.w > 0) { g.p.lerp(_p, wSeat); g.q.slerp(_q, wSeat); g.w = Math.max(g.w, wSeat); } else { g.p.copy(_p); g.q.copy(_q); g.w = wSeat; }
         g.pole.set(.45 * s, -.6, 1).applyQuaternion(turn);
-        pose.curl[i] = lerp(pose.curl[i], i ? .95 - .8 * off : .06, wSeat);
+        pose.curl[i] = lerp(pose.curl[i], seat.grips ? .9 : i ? .95 - .8 * off : .06, wSeat);
       }
     }
     if (dive) {

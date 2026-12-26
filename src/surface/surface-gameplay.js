@@ -991,6 +991,7 @@ export class SurfaceGameplay {
     sunColor = null,
     skyColor = null,
     deferFpBody = false,
+    aboard = false,
   } = {}) {
     // Update shared rain-wetness uniforms for outposts & pads
     RAIN_WET_UNIFORMS.uRainWet.value = rainWetness;
@@ -1173,7 +1174,7 @@ export class SurfaceGameplay {
     const activeDef = weaponsList ? weaponsList[activeIdx] : null;
     const activeVm = surfaceWeapons?.models?.[activeIdx]?.viewmodel;
     this.hud.update(dt, {
-      active: walking,
+      active: walking && !aboard,
       paused,
       holstered: Boolean(activeVm && (activeVm.isHolstered() || activeVm.isHolstering())),
       reloading: Boolean(activeVm && activeVm.isReloading()),
@@ -1218,7 +1219,20 @@ export class SurfaceGameplay {
     daylight = 0,
     clouded = 0,
     sprinting = false,
+    rover = null,
   } = {}) {
+    if (rover) {
+      this.fpBody.setLayer(WORLD_LAYER);
+      this.fpBody.castShadow = true;
+      this.fpBody.setLighting({ envMap: radiance?.outdoorEnvironment || null, envMapIntensity: (radiance?.environmentIntensity ?? 1) * .5, clouded });
+      this.fpBody.update(paused ? 0 : dt, {
+        state: 'seated', external: external || rover.outside, lookYaw: rover.lookYaw, pitch: rover.pitch,
+        frameQuat: rover.root.quaternion, frameOrigin: rover.root.position, localPos: rover.place, yaw: 0, seatPose: rover.seatPose,
+      });
+      if (!rover.seated) this.fpBody.root.visible = this.fpBody.arms.visible = false;
+      this.fpBodyMode = 'rover';
+      return;
+    }
     const walking = state === 'walk' && !!planet && !!walkCtl && !!navPos;
     if (state === 'skydive' && skydiveCtl?.rig) {
       const { rig, eyeHeight, deployT, pitch, glideYaw, yaw } = skydiveCtl;

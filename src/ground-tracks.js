@@ -44,6 +44,13 @@ export class GroundTracks {
   pad({ at, radius = 0.5, deep = 0.035, crisp = 0.5, lasts = Infinity, rise = Infinity }) {
     return this.press({ place: [at.x, at.y, at.z], point: null, kind: 0, deep, crisp, lasts, rise, radius: radius + 0.09, pad: radius });
   }
+  /** A length of rut, from one planet-local place on the ground to the next; half: half its width. */
+  rut({ from, to, half = 0.19, ground = 'sand', rise = Infinity, slip = 0 }) {
+    const wet = typeof ground === 'number' ? Math.min(Math.max(ground, 0), 1) : 0, a = typeof ground === 'number' ? GROUND.sand : GROUND[ground]; if (!a) return null;
+    const mix = (k) => a[k] + (GROUND.damp[k] - a[k]) * wet, way = [to.x - from.x, to.y - from.y, to.z - from.z], long = Math.hypot(...way); if (!(long > 0.05)) return null;
+    return this.press({ place: [(from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2], point: way.map((v) => v / long), kind: 0, long: Math.min(long / 2 + 0.03, 1.5), half,
+      deep: Math.min(mix('deep') * (1.45 + 0.8 * slip), 0.041), crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: long / 2 + half });
+  }
   press(mark) {
     mark.age = 0; mark.gone = 0; this.marks.push(mark); if (this.marks.length > this.cap) this.marks.shift(); this.revision++; return mark;
   }
@@ -66,6 +73,17 @@ export class GroundTracks {
       const m = marks[i], x = m.place[0] - eye.x, y = m.place[1] - eye.y, z = m.place[2] - eye.z, off = x * x + y * y + z * z; if (off > FAR * FAR || (off > CLOSE * CLOSE) !== (turn === 1)) continue;
       const u = x * e[0] + y * e[1] + z * e[2], v = x * e[3] + y * e[4] + z * e[5], old = filled > this.cap - LAST ? Math.min((i + 1) / LAST, 1) : 1, deep = m.deep * Math.exp(-m.gone) * old; if (deep < 0.0004) continue;
       const k = n++; at[k * 4] = u; at[k * 4 + 1] = v;
+      if (m.long) {
+        const a = m.point[0] * e[0] + m.point[1] * e[1] + m.point[2] * e[2], b = m.point[0] * e[3] + m.point[1] * e[4] + m.point[2] * e[5], l = Math.hypot(a, b) || 1;
+        at[k * 4 + 2] = a / l * deep; at[k * 4 + 3] = b / l * deep; kind[k] = 4 + Math.max(1, Math.round(m.long / 0.05)) + 0.9 * Math.max(m.crisp * Math.exp(-0.6 * m.gone), 0.1);
+        // only the cells it truly crosses: a rut is long and thin
+        const r = m.long + m.half + MARGIN, reach = 0.75 * TRACK_CELL;
+        for (let cy = Math.floor((v - r) / TRACK_CELL); cy <= Math.floor((v + r) / TRACK_CELL); cy++) for (let cx = Math.floor((u - r) / TRACK_CELL); cx <= Math.floor((u + r) / TRACK_CELL); cx++) {
+          const p = (cx + 0.5) * TRACK_CELL - u, q = (cy + 0.5) * TRACK_CELL - v; if (Math.abs(p * a + q * b) / l > m.long + reach || Math.abs(q * a - p * b) / l > m.half + MARGIN + reach) continue;
+          const c = ((cy & (TRACK_SIDE - 1)) * TRACK_SIDE + (cx & (TRACK_SIDE - 1))) * TRACK_SLOTS; for (let s = 0; s < TRACK_SLOTS; s++) if (!cells[c + s]) { cells[c + s] = k + 1; break; }
+        }
+        continue;
+      }
       if (m.pad) { at[k * 4 + 2] = deep; at[k * 4 + 3] = m.pad; kind[k] = 2 + m.crisp; }
       else { const a = m.point[0] * e[0] + m.point[1] * e[1] + m.point[2] * e[2], b = m.point[0] * e[3] + m.point[1] * e[4] + m.point[2] * e[5], l = Math.hypot(a, b) || 1; at[k * 4 + 2] = a / l * deep; at[k * 4 + 3] = b / l * deep; kind[k] = m.kind * Math.max(m.crisp * Math.exp(-0.6 * m.gone), 0.1); }
       const r = m.radius + MARGIN;

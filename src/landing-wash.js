@@ -193,7 +193,9 @@ export class WashBits {
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
 
 export class LandingWash {
-  constructor(scene, layer) {
+  /** nozzles: where they are on the craft; drop: metres they are below its origin; strength: of its jets against the ship's. */
+  constructor(scene, layer, { nozzles = NOZZLES, drop = 1.55, glow = 1 } = {}) {
+    this.nozzles = nozzles; this.drop = drop; this.glow = glow;
     this.scene = scene; this.shipLayer = layer; this.active = false; this.flow = new WashFlow(); this.time = 0; this.thrust = 0;
     this.burn = 0; this.day = 1; this.lit = [0.12, 0.13, 0.15]; this.colour = new THREE.Color(); this.padLocal = new THREE.Vector3(); this.frameLocal = new THREE.Quaternion();
     // What the jets throw on the ground. Out of the scene while they are off:
@@ -251,7 +253,7 @@ export class LandingWash {
     chaff.name = 'landing-bits'; webgpuPort('landing-bits')(chaff);
     const pieces = this.pieces = new THREE.Mesh(quad, chaff);
     const box = new THREE.InstancedBufferGeometry().copy(new THREE.BoxGeometry(1, 1, 1));
-    box.setAttribute('aNozzle', new THREE.InstancedBufferAttribute(new Float32Array(NOZZLES.flatMap((at, i) => [...at, i * 1.7])), 4)); box.instanceCount = NOZZLES.length;
+    box.setAttribute('aNozzle', new THREE.InstancedBufferAttribute(new Float32Array(this.nozzles.flatMap((at, i) => [...at, i * 1.7])), 4)); box.instanceCount = this.nozzles.length;
     const stream = new THREE.ShaderMaterial({ uniforms: { uJet: V(), uGnd: V(), uLit: V(), uNoise: { value: liteCloudNoiseTexture() } }, transparent: true, depthWrite: false });
     stream.name = 'lift-jets'; webgpuPort('lift-jets')(stream);
     const jets = this.jets = new THREE.Mesh(box, stream);
@@ -300,7 +302,7 @@ export class LandingWash {
     // nozzles above the pad, from where the hull is: callers measure height in their own ways
     planet.localOffsetToWorld(_v.set(0, 1, 0).applyQuaternion(this.frameLocal), _y);
     planet.localPositionToWorld(this.padLocal, _x).sub(nav.pos);
-    this.#stream(ship, this.thrust, _v.copy(ship.group.position).sub(_x).dot(_y) - 1.55, this.time, flow.airless ? 0 : 1, inFront);
+    this.#stream(ship, this.thrust, _v.copy(ship.group.position).sub(_x).dot(_y) - this.drop, this.time, flow.airless ? 0 : 1, inFront);
     if (!script && flow.total < 0.03 && this.time > 2) { this.stop(); return; }
     mesh.visible = flow.total > 0.02; this.pieces.visible = this.bits.live > 0;
     if (!mesh.visible && !this.pieces.visible) return;
@@ -345,7 +347,7 @@ export class LandingWash {
     this.burn = on ? thrust : 0;
     this.day = 1 - clamp(ship.approachLight ?? 0, 0, 1);
     const near = 1 - smoothstep(3, 11, ground);
-    this.lamp.intensity = thrust * near * (16 - 11 * this.day);
+    this.lamp.intensity = thrust * near * (16 - 11 * this.day) * this.glow;
     this.lamp.visible = this.lamp.intensity > 0.05;
     if (this.lamp.visible) this.lamp.position.set(0, -1.6 - Math.min(1.1, Math.max(0, ground - 0.8)), 0.6)
       .applyQuaternion(ship.group.quaternion).add(ship.group.position);

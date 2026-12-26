@@ -574,6 +574,8 @@ body.surface-ads #crosshair::after { opacity: 1; }
   position: fixed; z-index: 14; left: 50%; bottom: 26px; transform: translateX(-50%);
   display: flex; flex-direction: column; align-items: center; gap: 9px; pointer-events: none;
 }
+/* at the wheel of the rover its instruments stand there: the words go up under the roof */
+body.rover-seat #bottom { bottom: auto; top: 30px; }
 #hint {
   padding: 0; color: rgba(232, 240, 242, .86); background: transparent; border: 0;
   font: 500 max(11px, calc(15px * var(--ship-hud-scale, .72)))/1.45 var(--font-latin);

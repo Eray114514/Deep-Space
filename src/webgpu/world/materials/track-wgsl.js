@@ -9,7 +9,7 @@ export const TRACK_CAP = 240, TRACK_SIDE = 16, TRACK_CELL = 0.8, TRACK_SLOTS = 8
 export const TRACK_LAYOUT = [
   // where, and how the print points times how deep it is, in metres (of a pad: how deep, and its radius)
   ['uTrackAt', `array<vec4f, ${TRACK_CAP}>`],
-  // four to one: which foot by its sign and by its size how sharp the edge is, 0.1 to 1; over 2 a round pad
+  // four to one: which foot by its sign and by its size how sharp the edge is, 0.1 to 1; over 2 a round pad; over 4 a length of rut: twenty times half its length more, and nine tenths of how sharp it is
   ['uTrackKind', `array<vec4f, ${TRACK_CAP / 4}>`],
   ['uTrackCells', `array<vec4u, ${TRACK_SIDE * TRACK_SIDE / 2}>`],
   ['uTrackCount', 'f32'],
@@ -29,7 +29,16 @@ fn trackAt(p: vec2f, who: vec2u) -> vec2f {
     let k = (who[i >> 2u] >> (8u * (i & 3u))) & 255u; if (k == 0u) { break; }
     let at = U.uTrackAt[k - 1u]; let kind = U.uTrackKind[(k - 1u) >> 2u][(k - 1u) & 3u]; let d = p - at.xy;
     var edge = 9.0; var deep = at.z; var crisp = saturate(abs(kind)); var floor_ = 1.0; var behind = 0.0;
-    if (kind > 1.5) { crisp = saturate(kind - 2.0); edge = length(d) - at.w; }
+    if (kind > 3.9) {
+      let long = floor(kind - 4.0) * 0.05; deep = length(at.zw); let e = at.zw / max(deep, 1e-5); let u = dot(d, e); let v = dot(d, vec2f(-e.y, e.x));
+      if (abs(u) > long) { continue; }
+      crisp = fract(kind) / 0.9; edge = abs(v) - 0.185; let own = dot(p, vec2f(7.1, 5.3));
+      edge += (1.0 - crisp) * 0.006 * (sin(23.0 * u + own) + 0.6 * sin(51.0 * u - 1.7 * own));
+      // the lugs: two rows of slanting blocks and a broken line down the middle
+      let row = abs(fract((u - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let gap = abs(abs(v) - 0.055);
+      floor_ = 0.74 + 0.42 * smoothstep(0.13, 0.13 + mix(0.22, 0.07, crisp), row) * smoothstep(0.004, 0.004 + mix(0.03, 0.010, crisp), gap);
+    }
+    else if (kind > 1.5) { crisp = saturate(kind - 2.0); edge = length(d) - at.w; }
     else {
       if (dot(d, d) > 0.056) { continue; }
       deep = length(at.zw); let e = at.zw / max(deep, 1e-5); let u = dot(d, e); let v = dot(d, vec2f(-e.y, e.x)) * sign(kind);
