@@ -1,0 +1,249 @@
+// The explorer by itself: the game's own walker, body, materials and world
+// renderer over a made-up piece of ground, without the rest of the game.
+import * as THREE from 'three';
+import { WebGPURenderer, PMREMGenerator, RenderTarget, DepthTexture, FloatType, HalfFloatType } from 'three/webgpu';
+import '/src/webgpu/world/index.js';
+import { WgslWorldRenderer } from '/src/webgpu/world/wgsl-mesh.js';
+import { portStandardMaterial } from '/src/webgpu/world/standard-wgsl.js';
+import { WalkControls, keys } from '/src/controls.js';
+import { PACE } from '/src/locomotion.js';
+
+const found = async (...paths) => { for (const p of paths) { const r = await fetch(p, { method: 'HEAD' }).catch(() => null); if (r?.ok) return p; } return null; };
+const fresh = await found('/src/surface/explorer/body.js');
+const { FirstPersonBody } = await import(fresh || '/src/surface/k9-and-body.js');
+
+const renderer = new WebGPURenderer({ antialias: false, reversedDepthBuffer: true, alpha: false });
+console.log('init'); await renderer.init(); console.log('renderer');
+const bad = [];
+renderer.backend.device.addEventListener('uncapturederror', (e) => bad.push(e.error.message));
+const world = new WgslWorldRenderer(renderer);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, 1, .03, 400);
+scene.add(camera);
+
+// Light ------------------------------------------------------------------
+// [sun colour x intensity, sun elevation, sky zenith, horizon, ground, exposure]
+const LIGHTS = {
+  clear: { sun: [3.4, 3.1, 2.7], up: 38, zenith: [.16, .30, .62], horizon: [.72, .80, .92], ground: [.20, .19, .15], exposure: .92 },
+  low: { sun: [3.4, 2.2, 1.25], up: 11, zenith: [.13, .20, .38], horizon: [.95, .66, .44], ground: [.13, .11, .09], exposure: 1.1 },
+  overcast: { sun: [.22, .22, .22], up: 55, zenith: [.62, .66, .72], horizon: [.42, .46, .50], ground: [.17, .17, .15], exposure: 1.0 },
+  wood: { sun: [.12, .12, .09], up: 60, zenith: [.26, .36, .20], horizon: [.10, .15, .09], ground: [.07, .07, .045], exposure: 2.6 },
+  night: { sun: [.05, .07, .11], up: 42, zenith: [.008, .012, .024], horizon: [.016, .022, .036], ground: [.005, .006, .008], exposure: 9 },
+};
+const pmrem = new PMREMGenerator(renderer);
+const skies = new Map();
+const azimuth = 0.9;
+function sunDirection(light) {
+  const e = light.up * Math.PI / 180;
+  return new THREE.Vector3(Math.cos(e) * Math.sin(azimuth), Math.sin(e), -Math.cos(e) * Math.cos(azimuth));
+}
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function skyAt(name, d) {
+  const L = LIGHTS[name], sun = sunDirection(L), out = [0, 0, 0];
+  const k = Math.pow(1 - Math.max(0, d.y), 3.2), below = smooth(.01, -.05, d.y);
+  // a tree line, some cloud: something with edges for a visor to show
+  const az = Math.atan2(d.x, -d.z);
+  const trees = .075 + .03 * Math.sin(az * 9) + .02 * Math.sin(az * 23 + 1) + .012 * Math.sin(az * 61);
+  const wood = name === 'wood' ? .55 : 1;
+  const tree = smooth(trees * (name === 'wood' ? 6 : 1) + .012, trees * (name === 'wood' ? 6 : 1) - .012, d.y) * (1 - below);
+  const billow = Math.sin(d.x * 5 / (d.y + .35) + 2) * Math.sin(d.z * 4 / (d.y + .35)) + .5 * Math.sin(d.x * 13 / (d.y + .3) + d.z * 9);
+  const cloud = name === 'clear' || name === 'low' ? smooth(.45, 1.1, billow) * smooth(.03, .25, d.y) * .55 : 0;
+  const halo = Math.pow(Math.max(0, d.dot(sun)), 60) * .5 + Math.pow(Math.max(0, d.dot(sun)), 6) * .12;
+  for (let c = 0; c < 3; c++) {
+    let v = L.zenith[c] * (1 - k) + L.horizon[c] * k;
+    v += (L.horizon[c] * 1.25 - v) * cloud + halo * L.sun[c] * .5;
+    v += (L.ground[c] * .5 * wood * [.75, 1, .55][c] - v) * tree;
+    v += (L.ground[c] - v) * below;
+    out[c] = v;
+  }
+  return out;
+}
+async function sky(name) {
+  if (skies.has(name)) return skies.get(name);
+  const w = 1024, h = 512, data = new Float32Array(w * h * 4), d = new THREE.Vector3();
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const phi = ((x + .5) / w - .5) * 2 * Math.PI, th = ((y + .5) / h - .5) * Math.PI;
+    d.set(Math.cos(th) * Math.cos(phi), Math.sin(th), Math.cos(th) * Math.sin(phi));
+    data.set([...skyAt(name, d), 1], (y * w + x) * 4);
+  }
+  const map = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
+  map.mapping = THREE.EquirectangularReflectionMapping;
+  map.minFilter = map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  const env = pmrem.fromEquirectangular(map).texture;
+  skies.set(name, env);
+  return env;
+}
+const sun = new THREE.DirectionalLight(0xffffff, 1);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -1.7, right: 1.7, top: 1.7, bottom: -1.7, near: 1, far: 30 });
+sun.shadow.bias = -.00012;
+sun.shadow.normalBias = .006;
+sun.shadow.radius = 2;
+scene.add(sun, sun.target);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x404040, 0);
+scene.add(hemi);
+
+// Ground -----------------------------------------------------------------
+// Half-metre squares, so that a foot that slides is seen to.
+const tile = document.createElement('canvas');
+tile.width = tile.height = 512;
+{
+  const x = tile.getContext('2d');
+  x.fillStyle = '#6d6a60'; x.fillRect(0, 0, 512, 512);
+  let s = 77; const r = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
+  for (let i = 0; i < 9000; i++) { x.fillStyle = `rgba(${r() < .5 ? '40,38,32' : '150,146,134'},${.05 + .2 * r()})`; x.fillRect(r() * 512, r() * 512, 1 + 3 * r(), 1 + 3 * r()); }
+  x.strokeStyle = '#3c3a35'; x.lineWidth = 5; x.strokeRect(0, 0, 512, 512);
+}
+const tileMap = new THREE.CanvasTexture(tile);
+tileMap.wrapS = tileMap.wrapT = THREE.RepeatWrapping; tileMap.colorSpace = THREE.SRGBColorSpace; tileMap.anisotropy = 8; tileMap.generateMipmaps = true; tileMap.minFilter = THREE.LinearMipmapLinearFilter;
+const groundMaterial = new THREE.MeshStandardMaterial({ map: tileMap, roughness: .95, metalness: 0 });
+portStandardMaterial(groundMaterial, true);
+const ground = new THREE.Mesh(new THREE.BufferGeometry(), groundMaterial);
+ground.receiveShadow = true; ground.frustumCulled = false;
+scene.add(ground);
+const waterMaterial = new THREE.MeshStandardMaterial({ color: 0x18414a, roughness: .16, metalness: 0, transparent: true, opacity: .42, depthWrite: false, side: THREE.DoubleSide });
+portStandardMaterial(waterMaterial, true);
+const water = new THREE.Mesh(new THREE.PlaneGeometry(60, 60, 1, 1).rotateX(-Math.PI / 2), waterMaterial);
+water.renderOrder = 5; water.visible = false; water.frustumCulled = false;
+scene.add(water);
+const GROUNDS = {
+  flat: () => 0,
+  up: (x, z) => Math.max(0, -z - 1) * Math.tan(18 * Math.PI / 180),
+  down: (x, z) => -Math.max(0, -z - 1) * Math.tan(18 * Math.PI / 180),
+  rough: (x, z) => .08 * Math.sin(x * 2.1 + 1) * Math.cos(z * 1.7) + .05 * Math.sin(z * 4.3 + x),
+  deep: () => -4,
+  // a beach that comes up out of the sea ahead
+  shore: (x, z) => Math.max(-4, Math.min(1.2, (-z - 9) * .28)),
+};
+let height = GROUNDS.flat, sea = null;
+function layGround(name) {
+  height = GROUNDS[name] || GROUNDS.flat;
+  const n = 160, size = 40, p = [], uv = [], idx = [], z0 = -34;
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+    const x = (i / n - .5) * size, z = z0 + j / n * size;
+    p.push(x, height(x, z), z); uv.push(x * 2, z * 2);
+    if (i && j) { const a = j * (n + 1) + i; idx.push(a - n - 2, a - 1, a, a - n - 2, a, a - n - 1); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  ground.geometry.dispose(); ground.geometry = g;
+}
+
+// Walker -----------------------------------------------------------------
+const R = 2e5;
+const planet = {
+  R, fullMaxFreq: 1, gravity: 9.6, liquid: 'water', seaLevel: -1e4, weatherHours: 0,
+  get hasLiquid() { return sea !== null; },
+  height: (d) => height(d.x / d.y * R, d.z / d.y * R),
+  surfaceRadius(d) { return R + this.height(d); },
+  sampleWaterSurface: (p) => ({ wet: sea > height(p.x, p.z), surfaceRadius: R + sea }),
+};
+const walker = new WalkControls(document.createElement('div'));
+const body = new FirstPersonBody({ scene });
+await body.ready; console.log('body');
+const up = new THREE.Vector3(), east = new THREE.Vector3(), north = new THREE.Vector3(), forward = new THREE.Vector3(), foot = new THREE.Vector3();
+let extra = {};
+let clock = 0;
+function step(dt) {
+  walker.update(dt);
+  clock += dt;
+  up.copy(walker.posLocal).normalize();
+  walker.frame(up, east, north);
+  forward.copy(north).multiplyScalar(Math.cos(walker.yaw)).addScaledVector(east, Math.sin(walker.yaw));
+  foot.copy(walker.posLocal).addScaledVector(up, -walker.eyeHeight); foot.y -= R;
+  body.update(dt, {
+    state: 'walk', external: true, held: null, release: 0, reach: null,
+    swim: walker.swimBlend > 1e-3 ? { blend: walker.swimBlend, phase: walker.swimPhase, move: walker.swimMove, sprint: walker.swimSprint, surface: walker.eyeHeight + (R + (sea ?? 0)) - walker.posLocal.length() } : null,
+    groundHeight: (x, z) => { const c = body._localPos, q = new THREE.Vector3(x - c.x, 0, z - c.z).applyQuaternion(body.root.quaternion); return c.y + height(foot.x + q.x, foot.z + q.z) - foot.y; },
+    renderPos: foot, up, forward, pitch: walker.pitch, eyeHeight: walker.eyeHeight, velocity: walker.hSpeed, vy: walker.vR,
+    onGround: walker.grounded, crouch: walker.crouching, slide: walker.sliding, slideDir: walker.sliding ? walker.slideDir : null,
+    sprint: walker.running, ...extra,
+  });
+}
+// The script is a list of [seconds, 'KeyW ShiftLeft', { yaw rate, pitch }].
+function begin({ ground: place = 'flat', water: level = null, at = [0, 0], heading = 0, pitch = 0, more = {} } = {}) {
+  sea = level; extra = more; layGround(place);
+  water.visible = level !== null; water.position.y = level ?? 0;
+  for (const k in keys) keys[k] = false;
+  const h = Math.max(height(...at), level === null ? -1e9 : level - 1.5);
+  walker.enter(planet, new THREE.Vector3(at[0], R + h + PACE.eye, at[1]), new THREE.Vector3(Math.sin(heading), Math.sin(pitch), -Math.cos(heading)));
+  walker.grounded = level === null;
+  body.reset(); clock = 0;
+}
+function run(script, until, each) {
+  const dt = 1 / 60;
+  let edge = 0, k = 0;
+  while (clock < until - 1e-6) {
+    let t = 0; k = 0;
+    while (k < script.length - 1 && clock >= t + script[k][0] - 1e-6) t += script[k++][0];
+    const [, held = '', turn = {}] = script[k] || [0];
+    for (const code in keys) keys[code] = false;
+    for (const code of held.split(' ')) if (code) keys[code] = true;
+    walker.yaw += (turn.yaw || 0) * dt;
+    if (turn.pitch !== undefined) walker.pitch = turn.pitch;
+    step(dt); each?.(clock);
+  }
+}
+
+// Picture ----------------------------------------------------------------
+const canvas = document.createElement('canvas'), cx = canvas.getContext('2d');
+let target;
+const curve = (v) => { const a = v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14); return Math.pow(Math.min(1, Math.max(0, a)), 1 / 2.2); };
+async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, exposure = 1, lamp = 0 }) {
+  const L = LIGHTS[light], env = await sky(light), W = w * ss, H = h * ss;
+  if (!target || target.width !== W || target.height !== H) { target?.dispose(); target = new RenderTarget(W, H, { type: FloatType, depthTexture: new DepthTexture(W, H, FloatType) }); }
+  const base = body.root.position;
+  sun.color.setRGB(...L.sun); sun.intensity = 1;
+  sun.target.position.copy(base).add(new THREE.Vector3(0, .9, 0));
+  sun.position.copy(sun.target.position).addScaledVector(sunDirection(L), 12);
+  groundMaterial.envMap = waterMaterial.envMap = env;
+  body.setLighting({ envMap: env, envMapIntensity: 1 });
+  camera.aspect = W / H; camera.fov = view.fov || 34;
+  if (view.eye) {
+    // the player's own eyes
+    camera.position.copy(walker.posLocal); camera.position.y -= R; camera.quaternion.copy(walker.quat); camera.fov = view.fov || 62;
+  } else {
+    // round the body: 0 is ahead of it, a quarter turn is its left side
+    const { side = 0, distance = 3.5, height: at = .95, rise = 0, across = 0 } = view;
+    const a = -(body.facing ?? 0) , s = side;
+    const ahead = new THREE.Vector3(Math.sin(a), 0, -Math.cos(a)), right = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+    const aim = base.clone().add(new THREE.Vector3(0, at, 0)).addScaledVector(ahead, -.12 + (view.ahead || 0)).addScaledVector(right, across);
+    camera.position.copy(aim).addScaledVector(ahead, distance * Math.cos(s)).addScaledVector(right, -distance * Math.sin(s));
+    camera.position.y += rise; camera.lookAt(aim);
+  }
+  camera.updateProjectionMatrix(); scene.updateMatrixWorld(true);
+  renderer.setRenderTarget(target); renderer.setClearColor(0x000000, 0); renderer.clear();
+  world.beginFrame(scene, camera); world.draw(scene, camera, target, 'opaque'); world.draw(scene, camera, target, 'transparent');
+  const px = await renderer.readRenderTargetPixelsAsync(target, 0, 0, W, H);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const im = cx.createImageData(w, h), row = px.length / H, d = new THREE.Vector3(), e = L.exposure * exposure;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let j = 0; j < ss; j++) for (let i = 0; i < ss; i++) {
+      const o = (y * ss + j) * row + (x * ss + i) * 4;
+      if (px[o + 3] > .5) { r += curve(px[o] * e); g += curve(px[o + 1] * e); b += curve(px[o + 2] * e); }
+      else {
+        d.set((x + .5) / w * 2 - 1, 1 - (y + .5) / h * 2, .5).unproject(camera).sub(camera.position).normalize();
+        const c = skyAt(light, d); r += curve(c[0] * e); g += curve(c[1] * e); b += curve(c[2] * e);
+      }
+      n++;
+    }
+    const o = (y * w + x) * 4; im.data[o] = r / n * 255; im.data[o + 1] = g / n * 255; im.data[o + 2] = b / n * 255; im.data[o + 3] = 255;
+  }
+  cx.putImageData(im, 0, 0);
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+  const bytes = new Uint8Array(await blob.arrayBuffer()); let t = ''; for (let i = 0; i < bytes.length; i += 32768) t += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(t);
+}
+
+// One job: play the script and take a picture at each of `times`.
+window.play = async ({ start = {}, script = [[1, '']], times = [1], shot = {}, views = [{}] }) => {
+  begin(start); bad.length = 0;
+  const out = [];
+  for (const t of times) { run(script, t); for (const v of views) out.push(await draw({ ...shot, ...v, view: { ...shot.view, ...v.view } })); }
+  return { png: out, bad: [...new Set(bad)], triangles: body.triangles };
+};
+window.lab = { body, walker, scene, camera, renderer, world, begin, run, draw, THREE };
+window.ready = true;

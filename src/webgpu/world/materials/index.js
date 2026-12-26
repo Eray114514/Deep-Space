@@ -111,6 +111,8 @@ import { portSkydiveRig } from './skydive-rig-wgsl.js';
 registerWebGPUPort('skydive-rig', portSkydiveRig);
 import { portRobotCone } from './robots-wgsl.js';
 registerWebGPUPort('robot-cone', portRobotCone);
+import { portExplorerSuit } from './explorer-suit-wgsl.js';
+registerWebGPUPort('explorer-suit', portExplorerSuit);
 import { portOperatorBody, portK9Main, portK9Fx } from './k9-body-wgsl.js';
 registerWebGPUPort('k9-operator-body', portOperatorBody);
 registerWebGPUPort('k9-main', portK9Main);

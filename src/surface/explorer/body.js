@@ -1,0 +1,548 @@
+import * as THREE from 'three';
+import { Rig, Pose, REST } from './rig.js';
+import { Gait, TAU, wrap, ease } from './gait.js';
+import { airborne, chestTurn, hangArm, handTurn, harnessed, seated, sliding, spine, turned } from './posture.js';
+import { swimming } from './swim.js';
+import { Hands } from './hands.js';
+import { explorerModel } from './model.js';
+import { explorerSuitMaterial, paintForWebGL } from './suit-finish.js';
+import { webgpuPort } from '../../webgpu/registry.js';
+import { PACE } from '../../locomotion.js';
+
+// The player's own body: seen looking down, from photo mode, and as a shadow.
+
+const V = THREE.Vector3, Q = THREE.Quaternion;
+const { clamp, lerp, smoothstep } = THREE.MathUtils;
+const Y = new V(0, 1, 0), X = new V(1, 0, 0);
+const CROUCH_EYE = 1.08;
+const EYE = .125;                 // the eyes are this far ahead of the helmet's ball
+const read = (v, out) => (Array.isArray(v) ? out.fromArray(v) : v ? out.copy(v) : out.set(0, 0, 0));
+
+export class FirstPersonBody {
+  constructor({ scene = null, groundHeight = null } = {}) {
+    this.enabled = true;
+    this.groundHeight = typeof groundHeight === 'function' ? groundHeight : null;
+    this.root = new THREE.Group();
+    this.root.name = 'fpbody';
+    this.root.visible = false;
+    scene?.add(this.root);
+    this.rig = new Rig();
+    this.root.add(...this.rig.bones);
+    this.skeleton = this.rig.skeleton;
+    this.bones = this.rig.bones;
+    this.material = explorerSuitMaterial();
+    this.light = this.material.userData.light;
+
+    // The pieces are there from the start, empty until the suit has come.
+    const section = (name) => {
+      const mesh = new THREE.SkinnedMesh(blank, this.material);
+      mesh.name = name;
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      mesh.receiveShadow = true;
+      mesh.visible = false;
+      mesh.bind(this.skeleton, new THREE.Matrix4());
+      this.root.add(mesh);
+      return mesh;
+    };
+    this.mesh = section('explorer-suit');
+    this.mesh.castShadow = true;
+    this.arms = section('explorer-sleeves');
+    this.upper = section('explorer-helmet');
+    this.pack = section('explorer-pack');
+    this.hands = new Hands(this.root, this.material);
+    this.triangles = 0;
+    this.ready = explorerModel().then((parts) => {
+      if (!webgpuPort('explorer-suit')) for (const g of Object.values(parts)) paintForWebGL(g);
+      this.mesh.geometry = parts.lower;
+      this.arms.geometry = parts.arms;
+      this.upper.geometry = parts.upper;
+      this.pack.geometry = parts.pack;
+      this.hands.dress(parts);
+      this.loaded = true;
+      this.root.traverse((o) => { if (o.isMesh) this.triangles += (o.geometry.index?.count || 0) / 3; });
+    });
+    this.ready.catch((error) => console.warn('Explorer suit failed to load', error));
+
+    this.external = false;
+    this.gait = new Gait();
+    this.pose = new Pose();
+    this.other = new Pose();
+    this._up = new V(0, 1, 0);
+    this._basisQuat = new Q();
+    this._invBasisQuat = new Q();
+    this._anchorWorld = new V();
+    this._localPos = new V();        // the walker's feet, in the flat frame
+    this._root = new V();            // the ground under the hips, likewise
+    this._prevRoot = new V();
+    this.vel = new V();
+    this.acc = new V();
+    this.motion = {};
+    this._layer = 0;
+    this._frameMode = 'tangent';
+    this.reset();
+  }
+
+  reset() {
+    this._live = false;
+    this.time = 0;
+    this.wCrouch = this.wSlide = this.wSeat = this.wSwim = this.wSprint = this.wAir = this.wMove = 0;
+    this.phase = 0;
+    this.drop = this.dropVel = 0;
+    this.airTime = 0;
+    this.airSide = 1;
+    this.fallSpeed = 0;
+    this.back = EYE;
+    this.lean = this.bank = 0;
+    this.down = 0;
+    this.raise = 0;
+    this._hasAnchor = false;
+    this.gait.reset();
+  }
+
+  setLayer(layer) {
+    const next = layer | 0;
+    if (this._layer === next) return;
+    this._layer = next;
+    this.root.traverse((o) => { o.layers.set(next); });
+  }
+
+  setLighting({ indoor = false, deckFill = 0, cabinLight = 1, daylight = 0, inCockpit = false, envMap = null, envMapRotation = null, envMapIntensity = 1 } = {}) {
+    const { fill, rim, sky, gnd, sun } = this.light;
+    if (!indoor) {
+      // Out of doors the sky and the ground are light enough.
+      fill.value.set(.020, .022, .026); rim.value.set(.010, .014, .020);
+      sky.value.set(.012, .014, .018); gnd.value.set(.006, .006, .006);
+      sun.value = 1;
+    } else {
+      const cabin = .12 + .88 * clamp(Number(cabinLight) || 0, 0, 1), day = inCockpit ? clamp(Number(daylight) || 0, 0, 1) : 0;
+      const k = inCockpit ? .28 * cabin + .34 * day : .34 * cabin + deckFill;
+      fill.value.set(.24 * k, .25 * k, .28 * k);
+      rim.value.set(.09 * k + .08 * day, .11 * k + .11 * day, .15 * k + .15 * day);
+      sky.value.set(.11 * k + .10 * day, .13 * k + .12 * day, .16 * k + .16 * day);
+      gnd.value.set(.04 * k, .04 * k, .05 * k);
+      sun.value = .90;
+    }
+    const m = this.material;
+    if (m.envMap !== envMap) { m.envMap = envMap; m.needsUpdate = true; }
+    m.envMapIntensity = envMap ? envMapIntensity : 1;
+    if (envMap && envMapRotation) m.envMapRotation.copy(envMapRotation);
+    else m.envMapRotation.set(0, 0, 0);
+  }
+
+  // The flat frame is carried round the planet with the walker.
+  _carry(up) {
+    if (up) {
+      read(up, _a);
+      if (_a.lengthSq() > 1e-8) {
+        _a.normalize();
+        if (this._up.dot(_a) < -.999) {
+          _b.set(1, 0, 0);
+          if (Math.abs(this._up.dot(_b)) > .9) _b.set(0, 0, 1);
+          _b.addScaledVector(this._up, -_b.dot(this._up)).normalize();
+          _q.setFromAxisAngle(_b, Math.PI);
+        } else _q.setFromUnitVectors(this._up, _a);
+        this._basisQuat.premultiply(_q).normalize();
+        this._up.copy(_a);
+      }
+    }
+    this._invBasisQuat.copy(this._basisQuat).invert();
+  }
+
+  _ground = (x, z) => {
+    const flat = this._localPos.y;
+    if (!this.groundHeight) return flat;
+    const h = this.groundHeight(x, z);
+    return Number.isFinite(h) && h > flat - .9 && h < flat + .7 ? h : flat;
+  };
+
+  // The frame's origin has moved: the boots stay where they are in the world.
+  _rebase(offset, turn) {
+    const yaw = 2 * Math.atan2(turn.y, turn.w);
+    for (const b of this.gait.boots) {
+      for (const p of [b.at, b.from, b.to]) p.applyQuaternion(turn).add(offset);
+      b.dir += yaw; b.fromDir += yaw; b.toDir += yaw;
+    }
+    this.gait.yaw += yaw; this.gait.heading += yaw;
+    for (const p of [this._root, this._prevRoot, this._localPos]) p.applyQuaternion(turn).add(offset);
+    this.vel.applyQuaternion(turn); this.acc.applyQuaternion(turn);
+  }
+
+  update(dt, {
+    state = 'walk', pos = null, external = false, foregroundArms = false, reach = null, release = 0, held = null, dive = null,
+    lookYaw = 0, renderPos = null, frameQuat = null, frameSpace = 'ship', frameOrigin = null, localPos = null, seatPose = null,
+    swim = null, eyeHeight = null, yaw = 0, pitch = 0, up = null, forward = null, velocity = null, onGround, grounded = true,
+    crouch, crouching = false, sprint, sprinting = false, slide, sliding: slides = false, slideDir = null, vy = 0,
+    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, water = 0,
+  } = {}) {
+    const seat = seatPose?.pivot ? seatPose : null;
+    const sit = seat ? clamp(seat.blend !== undefined ? Number(seat.blend) : 1, 0, 1) : 0;
+    const framed = !!(frameQuat && frameOrigin && localPos), mode = framed ? frameSpace || 'ship' : 'tangent';
+    const changed = mode !== this._frameMode;
+    if (changed) {
+      this._frameMode = mode;
+      this._live = this._live && !!velocity && !dive && this.wSeat === 0;
+      this._hasAnchor = false;
+      this.groundHeight = null;
+    }
+    if (typeof groundHeight === 'function') this.groundHeight = groundHeight;
+    else if (framed) this.groundHeight = null;
+
+    // Nothing of the body is in a magnified sight; whoever watches keeps it all.
+    const scoped = !external && (Number(ads) || 0) > .6 && !!hasScope;
+    const shown = this.enabled && (state === 'walk' || state === 'shipwalk' || dive || (seat && sit > 1e-3))
+      && !(inCockpit && !seat) && !skydiving && !scoped;
+    if (!shown) {
+      this.root.visible = false;
+      this._live = false;
+      this.wSeat = 0;
+      return;
+    }
+    this.root.visible = true;
+    this.external = external;
+    this.wSwim = swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0;
+    this.motion = { held, seat, pitch, lookYaw, dive, reach, release, swim: this.wSwim > 1e-3 ? swim : null };
+    this.mesh.visible = this.loaded;
+    this.upper.visible = this.loaded && external;
+    this.pack.visible = this.loaded && (sit < .5 || external && !seat);
+    this.arms.visible = this.loaded && (external || (!held && !foregroundArms));
+    this.arms.castShadow = this.upper.castShadow = this.pack.castShadow = this.mesh.castShadow;
+
+    const paused = !(dt > 1e-6 && Number.isFinite(dt)), step = paused ? 0 : Math.min(dt, .1);
+    this.time += step;
+
+    if (framed) {
+      if (changed && this._live) {
+        _q.copy(frameQuat).invert().multiply(this._basisQuat);
+        read(localPos, _a).addScaledVector(velocity, -step).sub(_b.copy(this._localPos).applyQuaternion(_q));
+        this._rebase(_a, _q);
+      }
+      read(localPos, this._localPos);
+      this._basisQuat.copy(frameQuat).normalize();
+      this._invBasisQuat.copy(this._basisQuat).invert();
+      this._up.set(0, 1, 0).applyQuaternion(this._basisQuat).normalize();
+      this.root.quaternion.copy(this._basisQuat);
+      this.root.position.copy(this._localPos).applyQuaternion(this._basisQuat).add(frameOrigin);
+    } else {
+      const world = read(pos, _c);
+      this._carry(up);
+      if (velocity) {
+        read(velocity, _a).applyQuaternion(this._invBasisQuat);
+        if (!paused && this._live) { this._localPos.x += _a.x * step; this._localPos.z += _a.z * step; }
+      } else {
+        if (!this._hasAnchor) { this._anchorWorld.copy(world); this._hasAnchor = true; }
+        this._localPos.subVectors(world, this._anchorWorld).applyQuaternion(this._invBasisQuat);
+      }
+      if (this._localPos.lengthSq() > 4096) {
+        this._anchorWorld.copy(world);
+        this._rebase(_a.copy(this._localPos).negate(), _q.identity());
+        this._localPos.set(0, 0, 0);
+      }
+      this.root.position.copy(renderPos ? read(renderPos, _a) : world);
+      this.root.quaternion.copy(this._basisQuat);
+    }
+
+    if (forward) {
+      read(forward, _a).applyQuaternion(this._invBasisQuat);
+      if (_a.x * _a.x + _a.z * _a.z > 1e-8) yaw = Math.atan2(-_a.x, -_a.z);
+    }
+    pitch = clamp(Number(pitch) || 0, -1.5, 1.5);
+    const pose = this.pose;
+    this.wSeat = sit;
+    for (let i = 0; i < 2; i++) pose.shrug[i].identity();
+
+    if (dive) {
+      this.facing = yaw;
+      const eye = -this._localPos.y;
+      harnessed(pose, { open: smoothstep(dive.deployT, 0, 1), time: this.time, eye }, _chest);
+      turned(pose.headQ, -clamp(pitch * .7, -.8, .6), clamp(-lookYaw, -1.1, 1.1));
+      for (let i = 0; i < 2; i++) hangArm(pose, i, { raise: .4, out: .6, bend: .6 }, _q.identity(), _chest);
+      this._lay(yaw, _a.set(0, 0, 0));
+      return;
+    }
+
+    const onFoot = onGround !== undefined ? !!onGround : !!grounded;
+    const isSlide = (slide !== undefined ? !!slide : !!slides) && !framed;
+    const isCrouch = (crouch !== undefined ? !!crouch : !!crouching) && !isSlide;
+    const eye = eyeHeight !== null && eyeHeight !== undefined ? Number(eyeHeight) : lerp(PACE.eye, CROUCH_EYE, this.wCrouch);
+    this.facing = yaw;
+    this.wCrouch += ((isCrouch ? 1 : 0) - this.wCrouch) * ease(11, step);
+    this.wSlide += ((isSlide ? 1 : 0) - this.wSlide) * ease(isSlide ? 15 : 9, step);
+
+    // The hips are set back from the eye by as much as the body leans.
+    const sin = Math.sin(yaw), cos = Math.cos(yaw);
+    this._root.set(this._localPos.x + sin * this.back, this._localPos.y, this._localPos.z + cos * this.back);
+    if (!this._live || this._root.distanceToSquared(this._prevRoot) > 4) {
+      this._prevRoot.copy(this._root);
+      this.vel.set(0, 0, 0); this.acc.set(0, 0, 0);
+      this.gait.reset();
+      this.gait.stand(this._root, yaw, this._ground, this.wCrouch);
+      this.gait.yaw = yaw;
+      this._live = true;
+    }
+    if (!paused) {
+      // The walker's own speed; without one, how far it came
+      if (velocity) read(velocity, _a).applyQuaternion(this._invBasisQuat).setY(0);
+      else _a.subVectors(this._root, this._prevRoot).divideScalar(step).setY(0);
+      if (sit > 0) _a.set(0, 0, 0);
+      _b.copy(this.vel);
+      this.vel.lerp(_a, ease(velocity ? 40 : 22, step));
+      _b.subVectors(this.vel, _b).divideScalar(step).clampLength(0, 30);
+      this.acc.lerp(_b, ease(7, step));
+    }
+    this._prevRoot.copy(this._root);
+    const speed = Math.hypot(this.vel.x, this.vel.z);
+
+    // Off the ground and on to it again
+    const flying = !onFoot && this.wSwim < .5 && sit <= 0;
+    if (flying) {
+      if (this.airTime === 0) this.airSide = this.gait.boots[0].at.distanceToSquared(this._root) > 0 && this._ahead(this.gait.boots[0], yaw) > this._ahead(this.gait.boots[1], yaw) ? -1 : 1;
+      this.airTime += step;
+      this.fallSpeed = Math.min(this.fallSpeed, Number(vy) || 0);
+    } else if (this.airTime > 0) {
+      if (this.wSwim < .5 && this.airTime > .09) {
+        this._plant(yaw);
+        this.dropVel += clamp(-this.fallSpeed * .72, 0, 4.6);
+      }
+      this.airTime = 0;
+      this.fallSpeed = 0;
+    }
+    this.wAir += ((flying && this.airTime > .05 ? 1 : 0) - this.wAir) * ease(flying ? 14 : 22, step);
+    this.dropVel += (-150 * this.drop - 21 * this.dropVel) * step;
+    this.drop = clamp(this.drop + this.dropVel * step, -.03, .34);
+
+    if (sit > 0) {
+      this._seat(seat);
+      for (let i = 0; i < 2; i++) {
+        const b = this.gait.boots[i];
+        b.at.copy(this.other.ankle[i]).setY(0).applyAxisAngle(Y, Number(seat.yaw) || 0).add(_a.fromArray(seat.pivot));
+        b.at.y = this._localPos.y;
+        b.dir = Number(seat.yaw) || 0; b.pitch = 0; b.swing = false; b.stood = 1;
+      }
+      this.gait.on = false;
+    } else if (!flying && this.wSwim < .9 && !isSlide) {
+      if (!paused) this.gait.update(step, { root: this._root, vel: this.vel, yaw, ground: this._ground, crouch: this.wCrouch, beat });
+    } else {
+      this.gait.stand(this._root, yaw, this._ground, 0);
+      this.gait.yaw = yaw;
+    }
+    if (sit > 0) for (const b of this.gait.boots) this.gait.solve(b, this._ground, step, 0);
+
+    const g = this.gait;
+    this.phase = g.phase;
+    this.wMove = g.moving;
+    this.wSprint = g.run;
+    const down = external ? 0 : smoothstep(-pitch, .35, 1.25);
+    this.down += (down - this.down) * ease(12, step);
+
+    this._upright(step, { yaw, pitch, lookYaw, speed, eye, sit, water });
+    if (this.wAir > .002) {
+      const o = this.other.copy(pose);
+      airborne(o, { vy, speed, side: this.airSide, time: this.time, hip: eye - PACE.eye + .940 }, _chest);
+      if (!external) this._underEye(o, eye, 0);
+      pose.mix(o, this.wAir);
+    }
+    if (this.wSlide > .002) {
+      const o = this.other.copy(pose);
+      const way = slideDir ? read(slideDir, _a).applyQuaternion(this._invBasisQuat) : null;
+      const aside = way && way.lengthSq() > .05 ? clamp(wrap(Math.atan2(-way.x, -way.z) - yaw), -1.1, 1.1) : 0;
+      sliding(o, { aside, speed, time: this.time, eye, ground: this._under(yaw) }, _chest);
+      turned(o.headQ, -clamp(pitch * .8, -.9, .6));
+      pose.mix(o, this.wSlide);
+    }
+    if (this.wSwim > .002) {
+      const o = this.other.copy(pose);
+      let aside = 0;
+      if (speed > .3) { const off = wrap(Math.atan2(-this.vel.x, -this.vel.z) - yaw); aside = clamp(Math.abs(off) > 1.9 ? 0 : off, -1, 1) * .8 * (swim.move || 0); }
+      this.swimAside = (this.swimAside || 0) + (aside - (this.swimAside || 0)) * ease(4, step);
+      swimming(o, { ...swim, surface: Number.isFinite(swim.surface) ? swim.surface : eye - .20, eyeZ: -this.back, pitch, external, aside: this.swimAside }, _chest);
+      pose.mix(o, this.wSwim);
+    }
+    if (sit > 0) {
+      // Up out of the chair: the body goes over the feet, then straightens
+      this._seat(seat, pitch);
+      _b.fromArray(seat.pivot).sub(this._root);
+      _q.setFromAxisAngle(Y, (Number(seat.yaw) || 0) - yaw);
+      const o = this.other;
+      _b.applyAxisAngle(Y, -yaw);
+      for (const p of [o.pelvis, ...o.ankle]) p.applyQuaternion(_q).add(_b);
+      for (const p of o.knee) p.applyQuaternion(_q);
+      for (const r of [o.pelvisQ, o.headQ, ...o.foot]) r.premultiply(_q);
+      const lift = smoothstep(sit, 0, 1);
+      const fold = Math.sin(Math.PI * lift) * .42;
+      pose.mix(o, lift);
+      if (fold > .01) pose.waistQ.multiply(_q.setFromAxisAngle(X, -fold));
+    }
+    this._lay(yaw, _a.subVectors(this._root, this._localPos));
+  }
+
+  _ahead(b, yaw) { return -(b.at.x - this._root.x) * Math.sin(yaw) - (b.at.z - this._root.z) * Math.cos(yaw); }
+  _under(yaw) {
+    return (v) => {
+      const x = this._root.x + v.x * Math.cos(yaw) + v.z * Math.sin(yaw), z = this._root.z - v.x * Math.sin(yaw) + v.z * Math.cos(yaw);
+      return clamp(this._ground(x, z) - this._localPos.y, -.35, .35);
+    };
+  }
+
+  // Come down on the feet as they are held, not where they left from.
+  _plant(yaw) {
+    const g = this.gait;
+    for (let i = 0; i < 2; i++) {
+      const b = g.boots[i], a = this.pose.ankle[i];
+      b.at.set(this._root.x + a.x * Math.cos(yaw) + a.z * Math.sin(yaw), 0, this._root.z - a.x * Math.sin(yaw) + a.z * Math.cos(yaw));
+      b.dir = yaw - b.side * .1; b.pitch = 0; b.swing = false; b.u = 1; b.stood = .1;
+      g.level(b, b.at, this._ground, b.tilt);
+    }
+    g.on = false;
+    g.yaw = yaw;
+  }
+
+  // Walking, running, standing and going low: feet first, then the rest.
+  _upright(dt, { yaw, pitch, lookYaw, speed, eye, sit, water }) {
+    const { pose, gait: g, wCrouch: k, external } = this;
+    const m = g.moving, run = g.run * m, walk = (1 - g.run) * m, p = g.phase * TAU, duty = g.duty, t = this.time;
+    const amount = walk * clamp(speed / 2.1, .3, 1) + run * clamp(speed / 5.6, .55, 1);
+    const way = 1 - 2 * g.back, low = k * (1 - g.kneel), kneel = k * g.kneel;
+
+    // Lean: into the pace, the slope, and against being pushed
+    const fwd = this.vel.x * -Math.sin(yaw) + this.vel.z * -Math.cos(yaw);
+    const push = this.acc.x * -Math.sin(yaw) + this.acc.z * -Math.cos(yaw), aside = this.acc.x * Math.cos(yaw) - this.acc.z * Math.sin(yaw);
+    let slope = 0;
+    if (speed > .4 && this.groundHeight) {
+      const dx = this.vel.x / speed * .45, dz = this.vel.z / speed * .45;
+      slope = clamp((this._ground(this._root.x + dx, this._root.z + dz) - this._ground(this._root.x - dx, this._root.z - dz)) / .9, -.8, .8);
+    }
+    g.slope += (slope - g.slope) * ease(6, dt);
+    const climb = Math.max(0, g.slope), descend = Math.max(0, -g.slope);
+    let lean = .015 + way * (.045 * walk + .155 * run * clamp(speed / 5.6, .6, 1)) + clamp(push * .016, -.13, .17)
+      + climb * .42 * m - descend * .22 * m + .74 * low + .24 * kneel + this.drop * 1.5;
+    if (external) lean += Math.max(0, -pitch - .5) * .30 * (1 - k);
+    this.lean += (lean - this.lean) * ease(9, dt);
+    this.bank += (clamp(aside * .020 + g.turn * speed * .012, -.20, .20) - this.bank) * ease(7, dt);
+
+    const sway = Math.cos(p - TAU * duty / 2), twist = Math.cos(p), hang = Math.sin(p);
+    const breath = Math.sin(t * 1.55), shift = Math.sin(t * .31) * .7 + Math.sin(t * .13 + 1) * .3, rest = (1 - m) * (1 - k);
+    const hipTwist = -(.105 * walk + .15 * run) * twist * way * amount, hipDrop = -(.070 * walk + .085 * run) * hang * amount;
+    const L = this.lean, share = lerp(.40, .52, k);
+    turned(pose.pelvisQ, L * share + .02 * run, g.hipYaw + hipTwist, hipDrop + this.bank * .5 + .022 * shift * rest);
+    // The ribs answer the hips and keep to the way the eyes go
+    const ribs = (.075 * walk + .145 * run) * twist * way * amount;
+    const wy = lerp(g.hipYaw + hipTwist, ribs, .5), wz = this.bank * .8 + hipDrop * .25 - .010 * shift * rest;
+    _r.copy(pose.pelvisQ).invert();
+    turned(_chest, L * lerp(.74, .86, k), wy, wz);
+    pose.waistQ.copy(_r).multiply(_chest);
+    _r.copy(_chest).invert();
+    turned(_chest, L * (1 - .10 * k) - .008 * breath * (1 - m * .5), ribs, this.bank - hipDrop * .45 - .020 * shift * rest);
+    pose.chestQ.copy(_r).multiply(_chest);
+
+    // Hips: as high as walking leaves them, never higher than the legs reach
+    const v = clamp(speed / 2.1, 0, 1.15);
+    const walkHip = lerp(.941, .941 - .036 * v * v * (1 + Math.cos(2 * (p - .30))), 1);
+    const runHip = .896 - .030 * Math.cos(2 * p - TAU * duty);
+    let hip = lerp(lerp(.941, walkHip, walk / Math.max(m, 1e-4)), runHip, g.run) * m + .941 * (1 - m);
+    hip = lerp(hip, .545 - .018 * Math.cos(2 * p) * m, low);
+    hip = lerp(hip, .515, kneel);
+    hip -= this.drop + descend * .06 * m + climb * .03 * m;
+    const dip = Math.max(0, lerp(PACE.eye, CROUCH_EYE, k) - eye - .015) * (1 - this.wSlide);
+    hip -= dip * .8;
+    pose.pelvis.set(-lerp(.024, .010, g.run) * sway * amount + .014 * shift * rest, hip + .05, (.10 * Math.sin(L) + .045 * k) * 1);
+    // where the sockets are, in the flat frame, to see what the boots allow
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    for (let i = 0; i < 2; i++) {
+      _a.set((i ? 1 : -1) * REST.hip.x, -.05, 0).applyQuaternion(pose.pelvisQ).add(pose.pelvis);
+      _hips[i].set(this._root.x + _a.x * c + _a.z * s, _a.y - pose.pelvis.y, this._root.z - _a.x * s + _a.z * c);
+    }
+    const want = pose.pelvis.y + this._localPos.y, top = sit > 0 ? want : g.ceiling(_hips, want + .05), d = top - want;
+    // eased where the one takes over from the other
+    let over = d < -.02 ? d : d > .02 ? 0 : -((.02 - d) ** 2) / .08;
+    this.sink = (this.sink || 0) + (over - (this.sink || 0)) * ease(over < (this.sink || 0) ? 45 : 14, dt || 1);
+    pose.pelvis.y = want + this.sink - this._localPos.y;
+
+    // Seen from inside, the shoulders keep under and behind the eye.
+    let back = EYE + this._spineAhead(pose) - pose.pelvis.z * 0;
+    if (!external) { this._underEye(pose, eye, this.down); back = EYE + .13; }
+    back = clamp(back, .08, .55);
+    this.back += (lerp(EYE + .10 * run, back, Math.max(k, .5)) - this.back) * (this._live ? ease(5, dt) : 1);
+
+    // Head: on what is looked at, with a little of the body in it
+    chestTurn(pose, _chest);
+    const nod = -.010 * Math.cos(2 * p - .6) * amount + .012 * breath * rest;
+    turned(pose.headQ, -clamp(pitch * .86 + nod, -1.15, .85), clamp(-lookYaw, -1.2, 1.2) - clamp(g.turn * .02, -.12, .12) + .02 * Math.sin(t * .43) * rest, this.bank * .35);
+
+    // Feet
+    for (let i = 0; i < 2; i++) {
+      const b = g.boots[i];
+      _a.copy(b.ankle).sub(this._root);
+      pose.ankle[i].set(_a.x * c - _a.z * s, _a.y, _a.x * s + _a.z * c);
+      pose.foot[i].setFromAxisAngle(Y, -yaw).multiply(b.quat);
+      pose.toe[i] = b.toe;
+      const turnOut = wrap(b.dir - yaw) * .55 + g.hipYaw * .45;
+      const side = i ? 1 : -1;
+      pose.knee[i].set(-Math.sin(turnOut) + side * lerp(lerp(.05, .015, run), .22, k), 0, -Math.cos(turnOut));
+      if (k > .01 && !i) pose.knee[i].y += .1 * kneel;
+    }
+
+    // Arms swing from the shoulder against the legs; running, folded
+    const lift = smoothstep(water, .75, 1.25) * (1 - this.wSwim);
+    this.raise += (lift - this.raise) * ease(5, dt);
+    turned(_level, L * .25, ribs * .6);
+    for (let i = 0; i < 2; i++) {
+      const side = i ? 1 : -1, drive = side * Math.cos(p - .16) * way, ahead = Math.max(0, drive);
+      const idle = Math.sin(t * .9 + i * 2.1) * .014;
+      const joints = {
+        raise: (.07 + idle) * (1 - m) + walk * (.03 + .37 * drive * amount) + run * (-.16 + .74 * drive),
+        out: .20 + .012 * breath * rest + .02 * walk + .03 * run,
+        bend: .24 * (1 - m) + walk * (.30 + .24 * ahead * amount) + run * (1.60 + .22 * drive),
+        inward: .10 * (1 - m) + walk * .16 + run * (.30 + .22 * ahead),
+        roll: lerp(.34, .20, run), curl: lerp(lerp(.40, .44, walk), .82, run),
+      };
+      // Low, the hands come up before the body; on the knee one rests on it
+      const crouched = { raise: .62 + .16 * drive * m, out: .26, bend: 1.05 + .1 * drive * m, inward: .32, roll: .5, curl: .45 };
+      const knee = i ? { raise: .34, out: .24, bend: .60, inward: .30, roll: .6, curl: .35 } : { raise: .74, out: .16, bend: .62, inward: .06, roll: 1.2, curl: .20 };
+      const wade = { raise: .55 + .10 * drive * m, out: 1.02, bend: .95, inward: -.10, roll: 1.35, curl: .22 };
+      for (const key in joints) joints[key] = lerp(lerp(lerp(joints[key], crouched[key], low), knee[key], kneel), wade[key], this.raise);
+      joints.out += this.drop * 1.3; joints.bend += this.drop * 1.5; joints.raise += this.drop * .5;
+      hangArm(pose, i, joints, _level, _chest);
+    }
+  }
+
+  _spineAhead(pose) { return -spine(pose, _b).z - pose.pelvis.z + REST.head.z; }
+
+  _underEye(pose, eye, down) {
+    spine(pose, _b);
+    const high = pose.pelvis.y + _b.y + .075 - eye;
+    if (high > 0) pose.pelvis.y -= high;
+    pose.pelvis.z = -this.back + .115 + .10 * down - _b.z;
+  }
+
+  _seat(seat, pitch = 0) {
+    const o = this.other;
+    seated(o, seat, (Number.isFinite(seat.floorY) ? seat.floorY : seat.pivot[1] ?? seat.pivot.y) - (seat.pivot[1] ?? seat.pivot.y), this.time, _chest);
+    turned(o.headQ, -clamp(pitch * .7, -.7, .5), clamp(-this.motion.lookYaw, -1.2, 1.2));
+    for (let i = 0; i < 2; i++) hangArm(o, i, { raise: .5, out: .2, bend: 1.1, inward: .1, roll: 1.2, curl: .2 }, _q.identity(), _chest);
+  }
+
+  _lay(yaw, origin) {
+    this.hands.hold(this, this.pose, origin, yaw);
+    this.rig.lay(this.pose, origin, yaw, this.hands.grips);
+    this.hands.follow(this);
+    this.root.updateMatrixWorld(true);
+  }
+
+  dispose() {
+    this.root.parent?.remove(this.root);
+    this.hands.dispose();
+    this.skeleton.dispose();
+  }
+}
+
+const blank = new THREE.BufferGeometry();
+blank.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+blank.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
+blank.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
+blank.setAttribute('kind', new THREE.BufferAttribute(new Uint8Array(12), 4, true));
+blank.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(12), 4));
+blank.setAttribute('skinWeight', new THREE.BufferAttribute(new Uint8Array(12).fill(64), 4, true));
+blank.setIndex([0, 1, 2]);
+
+const _a = new V(), _b = new V(), _c = new V(), _q = new Q(), _r = new Q(), _chest = new Q(), _level = new Q(), _hips = [new V(), new V()];
