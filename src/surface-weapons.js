@@ -276,7 +276,7 @@ export class SurfaceWeapons {
       viewCamera: this.viewCamera,
       material: (name) => this.materials?.get(name, {
         triplanar: true, vertexColors: true, scale: VIEWMODEL_MATERIAL_SCALE[name] || 1,
-        color: name === 'glove_fabric' ? 0x221f1a : undefined,
+        color: name === 'glove_fabric' ? 0x1c2024 : undefined,   // the suit's own gloves
       }) || null,
       emit: (type, data) => {
         if (type === 'weapon:fire') this.onShot?.(def);

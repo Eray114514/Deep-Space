@@ -29,7 +29,7 @@ class HeldModel {
         this.crops.push(geometry);
       }
       const copy = node.isMesh ? new THREE.Mesh(geometry, node.material) : new THREE.Group();
-      copy.castShadow = !!node.isMesh && !node.material.transparent;
+      copy.castShadow = copy.receiveShadow = !!node.isMesh && !node.material.transparent;
       copy.frustumCulled = false;
       copy.matrixAutoUpdate = false;
       parent.add(copy);

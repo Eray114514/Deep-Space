@@ -1204,6 +1204,7 @@ export class SurfaceGameplay {
     weaponsList = null,
     rudder = 0,
     daylight = 0,
+    clouded = 0,
     sprinting = false,
   } = {}) {
     const walking = state === 'walk' && !!planet && !!walkCtl && !!navPos;
@@ -1236,6 +1237,9 @@ export class SurfaceGameplay {
       const curVm = surfaceWeapons?.models?.[surfaceWeapons.index]?.viewmodel;
       const body = this.fpBody;
       const footRadius = walkCtl.posLocal.length() - walkCtl.eyeHeight;
+      // On a rock, a trunk or the foot of the ramp the field is what lies below:
+      // the boots are level with what holds the walker up.
+      const raised = walkCtl.grounded && footRadius - planet.R - planet.height(upLocal, planet.fullMaxFreq) > .04;
       const surfaceAt = (x, z) => {
         // Sample the CPU collision field in the current transported tangent
         // frame. Local gait space is recentered independently of the planet.
@@ -1243,13 +1247,15 @@ export class SurfaceGameplay {
         const delta = _v1.set(x - centre.x, 0, z - centre.z).applyQuaternion(body.root.quaternion);
         planet.worldOffsetToLocal(delta, _v2);
         _v2.add(walkCtl.posLocal).normalize();
-        return centre.y + planet.R + planet.height(_v2, planet.fullMaxFreq) - footRadius;
+        const over = planet.R + planet.height(_v2, planet.fullMaxFreq) - footRadius;
+        return centre.y + (raised ? Math.max(0, over) : over);
       };
       this.fpBody.setLayer(WORLD_LAYER);
       this.fpBody.castShadow = true;
       this.fpBody.setLighting({
         envMap: radiance?.outdoorEnvironment || null,
         envMapIntensity: radiance?.environmentIntensity ?? 1,
+        clouded,
       });
       this.fpBody.update(paused ? 0 : dt, {
         state: 'walk',

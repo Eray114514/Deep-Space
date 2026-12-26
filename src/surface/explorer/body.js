@@ -126,9 +126,10 @@ export class FirstPersonBody {
     for (const model of this.hands.models.values()) model.mask = this.root.layers.mask;
   }
 
-  setLighting({ indoor = false, deckFill = 0, cabinLight = 1, daylight = 0, inCockpit = false, envMap = null, envMapRotation = null, envMapIntensity = 1 } = {}) {
-    const { fill, rim, sky, gnd, sun, room } = this.light;
+  setLighting({ indoor = false, deckFill = 0, cabinLight = 1, daylight = 0, inCockpit = false, envMap = null, envMapRotation = null, envMapIntensity = 1, clouded = 0 } = {}) {
+    const { fill, rim, sky, gnd, sun, room, cloud } = this.light;
     room.value = indoor ? 1 : 0;
+    cloud.value = clouded;
     if (!indoor) {
       // Out of doors the sky and the ground are light enough.
       for (const { value } of [fill, rim, sky, gnd]) value.set(0, 0, 0);

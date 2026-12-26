@@ -1569,6 +1569,16 @@ let dialAcc = 0;
 // dial pass (~7 Hz). Consumed by the music director to switch to the alpine
 // theme on habitable snowfields.
 let currentWalkSnowWeight = 0;
+// How much of the sun a cloud takes from where the walker stands. The shade
+// itself is laid over the picture; what is mirrored in it has to be told.
+function cloudBeforeSun({ planet, posLocal }) {
+  const clouds = nodePipeline.cloudPass;
+  if (!planet?.sunDirLocal || !clouds?.enabled || clouds.activePlanet !== planet) return 0;
+  const rise = _v4.copy(posLocal).normalize().dot(planet.sunDirLocal);
+  const over = clouds.weatherSampleAt(_v4.copy(posLocal).addScaledVector(planet.sunDirLocal, 1500 / Math.max(rise, .2)));
+  return over ? smoothstep(.35, .70, over.cover) : 0;
+}
+
 function walkWeatherFor(planet, localUp, sunLocal) {
   if (!planet) return 'clear';
   const terrainHeight = planet.height(localUp, 64);
@@ -9918,6 +9928,7 @@ function updateFrame(rafTs) {
   // ship-local seated/shipwalk poses match the final hull transform & layer.
   surfaceGameplay.updateFirstPersonBody(dt, {
     departure,
+    clouded: state === 'walk' && (explorerObserver || photoMode.active) ? cloudBeforeSun(walkCtl) : 0,
     external: !!explorerObserver || photoMode.active,
     radiance: sceneRadiance,
     skydiveCtl,
