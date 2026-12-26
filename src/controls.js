@@ -836,6 +836,10 @@ export class SpaceControls {
 const CRAWL_BEATS = [[0.02, 0.62, -0.17], [0.52, 0.62, 0.17]];
 const BREAST_BEATS = [[0.24, 0.45, 0], [0.76, -1.35, 0]];
 
+// The fine water about the eye is drawn at .07 over the sea's own height, where the planet
+// tells of .18 as further off (ocean-wgsl.js): how far under the one the other lies (m).
+export const waterDropAt = (planet) => (planet?.liquidMat?.userData.seaRing?.ready ? .11 : 0);
+
 export class WalkControls {
   constructor(dom, {
     lookScale = () => 1,
@@ -1004,10 +1008,18 @@ export class WalkControls {
     if (!planet?.hasLiquid || (planet.liquid !== 'water' && planet.liquid !== 'toxic')) return null;
     const sample = planet.sampleWaterSurface?.(localPosition, planet.weatherHours, { normal: false });
     if (!sample?.wet || !Number.isFinite(sample.surfaceRadius)) return null;
-    // The fine water about the eye is drawn at .07 over the sea's own height,
-    // where the planet tells of .18 as further off (ocean-wgsl.js).
-    if (planet.liquidMat?.userData.seaRing?.ready) sample.surfaceRadius -= .11;
+    const drop = waterDropAt(planet);
+    sample.surfaceRadius -= drop;
+    sample.clearance += drop;
     return sample;
+  }
+
+  // Aboard a floating ship the foot of the ramp lies in the water, and the swell can come over
+  // whoever stands there. The eye is held over it as a swimmer's is. Changes `localPosition`.
+  keepOverWater(planet, localPosition) {
+    const water = this.sampleWater(planet, localPosition), r = localPosition.length();
+    if (water && r < water.surfaceRadius + SWIM.minEye) localPosition.setLength(water.surfaceRadius + SWIM.minEye);
+    return localPosition;
   }
 
   // How deep a river or a lake is at a place. Its surface is the ground the

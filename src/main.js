@@ -21,7 +21,7 @@ import { DRIVE } from './flight-drive.js';
 import { GiantOcclusion, giantApproachRange, prepareGiantVolume } from './giant-volume.js';
 import { driveClearance, giantCruiseFrame, giantRingFrame } from './giant-environment.js';
 import { SpaceControls, WalkControls, keys,
-  pulseBurstDistance } from './controls.js';
+  pulseBurstDistance, waterDropAt } from './controls.js';
 import { TerrainFollow } from './flight-terrain-follow.js';
 import { PULSE_TIMING, emptyTransitChannels, pulseChannels, pulseChargeFromHold, pulseChargeScaling,
   pulseDisplacement, transitIntensity,
@@ -7854,6 +7854,7 @@ function ambience(dt = 1 / 60) {
       + (activeWeather?.coverage ?? 0) * 0.45 + (activeWeather?.precipitation ?? 0) * 0.8, 0, 3);
     const eyeWater = p.sampleWaterSurface?.(p.worldPositionToLocal(nav.pos, _v2),
       p.weatherHours, { normal: false });
+    if (eyeWater) eyeWater.clearance += waterDropAt(p);   // the water that is drawn there
     envUnderwater = !!eyeWater?.wet && eyeWater.clearance < (wasUnderwater ? 0.12 : -0.08);
     envSubDepth = envUnderwater ? Math.max(0, -(eyeWater?.clearance || 0)) : 0;
     if (wasUnderwater !== envUnderwater && prevUnderwaterPlanet === p.seed
@@ -9091,6 +9092,10 @@ function updateFrame(rafTs) {
     seatedOnPad: state === 'landed',
     planet: ship.parkedPlanet,
   });
+  if (state === 'shipwalk' && ship.afloat && ship.parkedPlanet) {
+    const body = ship.parkedPlanet;
+    body.localPositionToWorld(walkCtl.keepOverWater(body, body.worldPositionToLocal(nav.pos, _v)), nav.pos);
+  }
   if (!skydiveCtl.active && skydiveCtl.rig) {
     skydiveCtl.showRampPose(state === 'shipwalk' && shipView.shipwalk && shipView.seatT >= 1 && ship.hoverMode === 'high'
       ? shipView.rampPush : 0, ship.parkedPlanet, nav, nearestAlt);
