@@ -50,14 +50,18 @@ try {
       atlas.set([128 + 18 * Math.sin(a * 3 + y), 176 + 78 * Math.cos(a * 2 - y * 0.4),
         128, 120 + 100 * Math.sin(y * 0.3 + a)], (y * width + x) * 4);
     }
-    const forecast = { userData: { weatherAtlas: { width, height, northFirst: true, data: atlas } } };
+    // two lows that wind the bands up, as packLows() writes them
+    const lows = new Float32Array(32);
+    lows.set([0.21, 0.14, 0.05, 1.1, -0.06, -0.13, 0.17, -0.8]);
+    const forecast = { userData: { weatherAtlas: { width, height, northFirst: true, data: atlas, lows } } };
+    const matrix = (from) => `mat4x4f(${[...lows.subarray(from, from + 16)].map(v => v.toFixed(6)).join()})`;
     const pass = Object.create(LiteCloudPassWebGPU.prototype);
     pass.activePlanet = { R: 1200000, cloudSpin: 0.63, weatherHours: 3.92,
       cloudShadowTex: forecast, cloudWeatherHiTex: forecast, weatherField: { synoptic: true } };
     pass.terrainLift = true;
     pass.marchUniforms = { uLiftBase: { value: 1800 }, uLiftMax: { value: 5000 },
       uSurfaceRange: { value: 7000 }, uShellDepth: { value: 11000 },
-      uNoise: { value: { image: { width: n, data: noise } } } };
+      uDetailNoise: { value: { image: { width: n, data: noise } } } };
     const reference = points.map(p => pass.weatherSampleAt(p));
     const c = Math.cos(0.63), s = Math.sin(0.63);
     // Identical directions, noise and potential isolate the climate response.
@@ -66,10 +70,11 @@ try {
       struct Params {
         uCloudMat: mat3x3f, uSynoptic: f32, uShellBase: f32, uShellDepth: f32,
         uSurfaceRange: f32, uLiftOn: f32, uLiftBase: f32, uLiftMax: f32, uEvolve: f32, uHasHiAtlas: f32,
-        uClimate: vec3f, uWarp: f32,
+        uClimate: vec3f, uWarp: f32, uLowsA: mat4x4f, uLowsB: mat4x4f,
       }
       var<private> U = Params(mat3x3f(${c},0.0,${s}, 0.0,1.0,0.0, ${-s},0.0,${c}),
-        1.0, 1201800.0, 11000.0, 7000.0, 1.0, 1800.0, 5000.0, 0.28, 1.0, vec3f(0.0), 11000.0);
+        1.0, 1201800.0, 11000.0, 7000.0, 1.0, 1800.0, 5000.0, 0.28, 1.0, vec3f(0.0), 11000.0,
+        ${matrix(0)}, ${matrix(16)});
       @group(0) @binding(0) var uCloudTex: texture_2d<f32>;
       @group(0) @binding(1) var uSurfaceTex: texture_2d<f32>;
       @group(0) @binding(2) var uNoise: texture_3d<f32>;
@@ -92,7 +97,7 @@ try {
           let tower = id.y >= 6u && !layered;
           let weather = WeatherSample(0.84, 0.0, select(0.8, 0.05, tower),
             select(0.10, 0.82, tower), 0.0, select(0.4, 1.0, layered),
-            select(0.04, 0.95, front), select(0.58, 0.86, tower));
+            select(0.04, 0.95, front), select(0.58, 0.86, tower), select(0.0, 0.5, front));
           applyCloudWeather(weather);
           var column = vec4f(0.0);
           for (var k = 0; k < 32; k++) {
@@ -115,16 +120,30 @@ try {
         data[id.x] = vec4f(w.cov, U.uLiftBase + w.lift + w.lclShift, split, wisp);
       }
     `;
-    const texture = (data, size, dimension) => {
-      const tex = device.createTexture({ format: 'rgba8unorm', size, dimension,
+    const texture = (data, size, dimension, mipLevelCount = 1) => {
+      const tex = device.createTexture({ format: 'rgba8unorm', size, dimension, mipLevelCount,
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-      device.queue.writeTexture({ texture: tex }, data, { bytesPerRow: size[0] * 4, rowsPerImage: size[1] }, size);
+      for (let mipLevel = 0, level = data, s = size; mipLevel < mipLevelCount; mipLevel++) {
+        device.queue.writeTexture({ texture: tex, mipLevel }, level, { bytesPerRow: s[0] * 4, rowsPerImage: s[1] }, s);
+        if (mipLevel + 1 < mipLevelCount) { level = halve(level, s[0]); s = s.map(v => v >> 1); }
+      }
       return tex.createView();
     };
+    // the wide folds of the air are read from the third mip
+    const halve = (from, n) => {
+      const m = n >> 1, next = new Uint8Array(m ** 3 * 4);
+      for (let i = 0; i < next.length; i++) {
+        const texel = i >> 2, x = texel % m, y = Math.floor(texel / m) % m, z = Math.floor(texel / m / m);
+        let sum = 0;
+        for (let c = 0; c < 8; c++) sum += from[(((2 * z + (c >> 2)) * n + 2 * y + (c >> 1 & 1)) * n + 2 * x + (c & 1)) * 4 + (i & 3)];
+        next[i] = Math.round(sum / 8);
+      }
+      return next;
+    };
     const weather = texture(atlas, [width, height], '2d');
-    const volume = texture(noise, [n, n, n], '3d');
+    const volume = texture(noise, [n, n, n], '3d', 3);
     const cells = texture(buildCloudCells(64), [64, 64, 64], '3d');
-    const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear',
+    const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear',
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
     const size = points.length * 16 * (1 + climates.length);
     const buffer = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
@@ -133,8 +152,12 @@ try {
     const input = new Float32Array(size / 4);
     for (let i = 0; i <= climates.length; i++) input.set(directions, i * directions.length);
     device.queue.writeBuffer(buffer, 0, input);
+    const module = device.createShaderModule({ code });
+    const faults = (await module.getCompilationInfo()).messages.filter(m => m.type === 'error')
+      .map(m => `${m.message} | ${code.split('\n')[m.lineNum - 1]?.trim().slice(0, 120)}`);
+    if (faults.length) throw new Error(faults.join('; '));
     const pipeline = await device.createComputePipelineAsync({ layout: 'auto',
-      compute: { module: device.createShaderModule({ code }), entryPoint: 'main' } });
+      compute: { module, entryPoint: 'main' } });
     const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
       entries: [weather, weather, volume, sampler, { buffer }, volume, sampler, cells].map((resource, binding) => ({ binding, resource })) });
     const encoder = device.createCommandEncoder();

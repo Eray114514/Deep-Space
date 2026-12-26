@@ -121,6 +121,8 @@ async function launchKept(dir, options) {
   }
   mkdirSync(dir, { recursive: true });
   const context = await chromium.launchPersistentContext(dir, options);
+  const pid = await context.browser()?.newBrowserCDPSession().then((cdp) => cdp.send('SystemInfo.getProcessInfo'))
+    .then(({ processInfo }) => processInfo.find(({ type }) => type === 'browser')?.id).catch(() => null);
   // Pages with settings of their own need a context of their own, which only an ordinary browser gives.
   let other = null;
   const ordinary = () => other ??= chromium.launch(options);
@@ -138,6 +140,10 @@ async function launchKept(dir, options) {
     version: () => context.browser()?.version() ?? 'kept profile',
     isConnected: () => true,
     on: (event, listener) => context.on(event === 'disconnected' ? 'close' : event, listener),
-    async close() { await Promise.all([context.close(), other?.then((browser) => browser.close())]); },
+    // A browser whose graphics process hangs on its way out never says that it has closed.
+    async close() {
+      const stuck = setTimeout(() => { if (pid) try { process.kill(pid); } catch {} }, 12000);
+      try { await Promise.all([context.close(), other?.then((browser) => browser.close())]); } finally { clearTimeout(stuck); }
+    },
   };
 }

@@ -7,6 +7,9 @@ if (testRenderer && !['default', 'webgl', 'webgpu'].includes(testRenderer)) {
   throw new Error('Unsupported TEST_RENDERER: ' + testRenderer);
 }
 
+// (on a machine that Windows has slowed down everything takes some times as long)
+export const patience = Number(process.env.TEST_PATIENCE) || 1;
+
 export async function launchTestBrowser(options = {}) {
   if (testRenderer === 'webgpu' || testRenderer === 'default') {
     const hardware = await launchWebGPUHardwareBrowser(options);
@@ -33,7 +36,7 @@ export async function openTestGame(page, address, options) {
   if (testRenderer === 'default') url.searchParams.delete('renderer');
   else if (testRenderer) url.searchParams.set('renderer', testRenderer);
   await page.goto(url.href, options);
-  await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 90000 });
+  await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 90000 * patience });
   const { rendererBackend, rendererRequested } = await page.evaluate(() => NMS.stats());
   if (testRenderer === 'default' && rendererRequested !== 'auto') throw new Error('Default boot selected ' + rendererRequested);
   const expected = testRenderer === 'webgl' ? 'webgl2' : testRenderer === 'webgpu' ? 'webgpu' : '';
