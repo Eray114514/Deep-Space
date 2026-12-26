@@ -159,7 +159,7 @@ function step(dt) {
     groundHeight: (x, z) => { const c = body._localPos, q = new THREE.Vector3(x - c.x, 0, z - c.z).applyQuaternion(body.root.quaternion); return c.y + height(foot.x + q.x, foot.z + q.z) - foot.y; },
     renderPos: foot, up, forward, pitch: walker.pitch, eyeHeight: walker.eyeHeight, velocity: walker.hSpeed, vy: walker.vR,
     onGround: walker.grounded, crouch: walker.crouching, slide: walker.sliding, slideDir: walker.sliding ? walker.slideDir : null,
-    sprint: walker.running, ...extra,
+    sprint: walker.running, water: sea === null ? 0 : Math.max(0, sea - foot.y), ...extra,
   });
 }
 // The script is a list of [seconds, 'KeyW ShiftLeft', { yaw rate, pitch }].
@@ -244,6 +244,51 @@ window.play = async ({ start = {}, script = [[1, '']], times = [1], shot = {}, v
   const out = [];
   for (const t of times) { run(script, t); for (const v of views) out.push(await draw({ ...shot, ...v, view: { ...shot.view, ...v.view } })); }
   return { png: out, bad: [...new Set(bad)], triangles: body.triangles };
+};
+// What pictures do not show: boots that slip while they bear, or go into the
+// ground, knees and elbows bent the wrong way, and joints that jump.
+window.audit = ({ start = {}, script = [[1, '']], seconds = 6, after = .5, trace = null }) => {
+  begin(start);
+  const V3 = THREE.Vector3, bones = body.rig.bones, points = [[0, -.095, .066], [0, -.071, -.125], [0, -.095, -.214]].map((p) => new V3(...p));
+  const worst = {}, note = (kind, value, what) => { if (clock > after && value > (worst[kind]?.value ?? 0)) worst[kind] = { value: +value.toFixed(3), at: +clock.toFixed(2), what }; };
+  const rows = [];
+  const last = [], spin = [], was = [[], []], q = new THREE.Quaternion(), m = new THREE.Matrix4(), a = new V3(), b = new V3(), c = new V3();
+  let head;
+  run(script, seconds, () => {
+    const g = body.gait, at = body.rig.at;
+    for (let i = 0; i < 2; i++) {
+      const foot = bones[25 + i * 7], boot = g.boots[i], bears = !boot.swing && body.wAir < .01 && body.wSlide < .01 && body.wSwim < .01;
+      let low = 1e9, lowest = -1;
+      points.forEach((p, k) => {
+        const w = p.clone().applyMatrix4(foot.matrixWorld);
+        // the toes stay on the ground when the heel comes up
+        if (k === 2) w.set(0, -.024, -.089).applyMatrix4(bones[26 + i * 7].matrixWorld);
+        const over = w.y - height(w.x, w.z);
+        if (over < low) { low = over; lowest = k; }
+        if (bears && was[i][k] && was[i].bears && Math.abs(over) < .012 && was[i].over[k] < .012) note('slip m/s', Math.hypot(w.x - was[i][k].x, w.z - was[i][k].z) * 60, `${i ? 'right' : 'left'} ${['heel', 'ball', 'toe'][k]}`);
+        was[i][k] = w; (was[i].over ||= [])[k] = Math.abs(over);
+      });
+      was[i].bears = bears;
+      if (body.wSwim < .5) note('under m', -low, `${i ? 'right' : 'left'} ${['heel', 'ball', 'toe'][lowest]}`);
+      a.subVectors(at.hip[i], at.ankle[i]); note('leg m', a.length(), i ? 'right' : 'left');
+      if (bears && boot.stood > .05) { a.copy(boot.ankle).sub(body._localPos).applyQuaternion(body.root.quaternion).add(body.root.position); note('ankle off m', a.distanceTo(b.copy(at.ankle[i]).applyMatrix4(body.root.matrixWorld)), i ? 'right' : 'left'); }
+    }
+    bones.forEach((bone, k) => {
+      q.setFromRotationMatrix(m.extractRotation(bone.matrixWorld));
+      if (last[k]) {
+        const d = last[k].clone().invert().multiply(q), turn = 2 * Math.acos(Math.min(1, Math.abs(d.w))) * 60;
+        if (spin[k] !== undefined) note('jerk rad/s', Math.abs(turn - spin[k]), bone.name);
+        note('turn rad/s', turn, bone.name);
+        spin[k] = turn;
+      }
+      (last[k] ||= new THREE.Quaternion()).copy(q);
+    });
+    c.copy(at.head).applyMatrix4(body.root.matrixWorld);
+    if (trace && clock >= trace[0] && clock <= trace[1]) { const f = (v) => v.map((n) => n.toFixed(3)).join(' '); rows.push(`${clock.toFixed(3)} head ${c.y.toFixed(3)} hip ${f([body.pose.pelvis.y, body.pose.pelvis.z])} sink ${f([body.sink, body.drop])} w ${f([body.wAir, body.wSlide, body.wCrouch, g.moving, g.run])} ph ${g.phase.toFixed(2)} ` + [0, 1].map((i) => { const o = g.boots[i]; return `| ${o.swing ? 'air' : 'on'} u${o.u.toFixed(2)} at ${f(body.pose.ankle[i].toArray())} foot ${f(body.pose.foot[i].toArray())} toe ${o.toe.toFixed(2)} held ${o.held.toFixed(2)} wrist ${f(body.pose.wrist[i].toArray())} elbow ${f(body.pose.elbow[i].toArray())} at ${f(at.elbow[i].toArray())}`; }).join(' ')); }
+    if (head) note('head m/s up', Math.abs(c.y - head.y) * 60, ''); else head = new V3();
+    head.copy(c);
+  });
+  return { worst, rows };
 };
 window.lab = { body, walker, scene, camera, renderer, world, begin, run, draw, THREE };
 window.ready = true;

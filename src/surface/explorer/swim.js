@@ -23,18 +23,19 @@ const X = new V(1, 0, 0), Y = new V(0, 1, 0);
 // Hands from their shoulders: [clock, ahead, out from the midline's side, up]
 const rows = (list) => [1, 2, 3].map((k) => list.map((r) => [r[0], r[k]]));
 const BREAST = rows([
-  [0, .565, -.115, .02], [.17, .565, -.110, .02], [.27, .50, .10, -.03], [.35, .36, .27, -.12], [.43, .17, .20, -.27],
-  [.50, .13, -.05, -.25], [.57, .22, -.125, -.15], [.66, .42, -.125, -.05], [.75, .565, -.115, .02], [1, .565, -.115, .02],
+  [0, .565, -.115, .02], [.17, .565, -.110, .02], [.27, .50, .10, -.03], [.35, .385, .27, -.11], [.43, .235, .15, -.24],
+  [.50, .195, -.07, -.22], [.57, .27, -.125, -.13], [.66, .44, -.125, -.04], [.75, .565, -.115, .02], [1, .565, -.115, .02],
 ]);
 const CRAWL = rows([
-  [0, .47, -.02, .02], [.12, .565, -.02, -.07], [.24, .47, .02, -.26], [.36, .20, .03, -.44], [.48, -.10, -.01, -.45], [.60, -.38, .05, -.30],
-  [.67, -.47, .10, -.08], [.76, -.26, .25, .15], [.88, .16, .19, .20], [1, .47, -.02, .02],
+  [0, .48, -.02, -.02], [.12, .565, -.02, -.07], [.24, .47, .02, -.26], [.36, .20, .03, -.44], [.48, -.10, -.01, -.45], [.60, -.38, .05, -.30],
+  [.67, -.45, .12, -.10], [.76, -.22, .25, .02], [.88, .18, .17, .05], [1, .48, -.02, -.02],
 ]);
 // Ankles from their hips, along the trunk: [clock, out, down the leg, behind]
 const FROG = rows([
-  [0, -.045, .845, .03], [.40, -.045, .845, .03], [.50, .00, .72, .16], [.60, .06, .47, .29], [.665, .15, .36, .27],
-  [.72, .32, .48, .12], [.775, .27, .70, .03], [.83, .08, .82, .01], [.875, -.045, .845, .02], [1, -.045, .845, .03],
+  [0, -.045, .856, .02], [.40, -.045, .856, .02], [.50, .00, .72, .12], [.60, .06, .47, .215], [.665, .15, .36, .20],
+  [.72, .32, .48, .10], [.775, .27, .70, .03], [.83, .08, .82, .01], [.875, -.045, .852, .01], [1, -.045, .856, .02],
 ]);
+const CRAWL_TIP = [[0, .22], [.13, .50], [.24, 1.15], [.36, 1.52], [.48, 1.60], [.59, 2.15], [.67, 2.55], [.78, 1.75], [.89, .85], [1, .22]];
 const at3 = (r, t, out) => out.set(curve(r[0], t), curve(r[1], t), curve(r[2], t));
 const bump = (t, a, b, c, d) => smoothstep(t, a, b) * (1 - smoothstep(t, c, d));
 
@@ -44,7 +45,7 @@ const state = () => ({
   rise: 0, ahead: 0,                      // the helmet's ball from the waterline and the eye
   look: 0,
   ankle: [new V(), new V()], knee: [new V(), new V()], point: [0, 0], splay: [0, 0],
-  hand: [new V(), new V()], dorsal: [new V(), new V()], elbow: [new V(), new V()], curl: 0,
+  hand: [new V(), new V()], fingers: [new V(), new V()], dorsal: [new V(), new V()], elbow: [new V(), new V()], curl: 0,
 });
 
 function breast(s, t) {
@@ -63,26 +64,30 @@ function breast(s, t) {
     at3(BREAST, t, s.hand[i]);
     s.dorsal[i].set(side * (-.62 * pull + .70 * gather), 1 - .35 * pull, -.55 * pull - .35 * gather);
     s.elbow[i].set(side * .9, .35 + .5 * pull, .15);
+    follow(s, i, side);
   }
   s.curl = .06;
 }
 
 function crawl(s, t) {
   const roll = -Math.cos(TAU * (t - .20));
-  s.chest = 1.44; s.waist = 1.48; s.pelvis = 1.50;
+  s.chest = 1.43; s.waist = 1.44; s.pelvis = 1.42;
   s.chestRoll = roll * .66; s.hipRoll = roll * .40;
   s.rise = -.115; s.ahead = -.02;
   s.look = -.70;
   for (let i = 0; i < 2; i++) {
     const side = i ? 1 : -1, a = (t + (i ? .5 : 0)) % 1, kick = TAU * (2 * t + i * .5);
     // the thigh leads, the shin whips after
-    const thigh = .05 + .20 * Math.sin(kick), knee = .30 + .30 * Math.cos(kick + .75);
+    const thigh = .06 + .20 * Math.sin(kick), knee = .24 + .22 * Math.cos(kick + .75);
     s.ankle[i].set(-.02, .44 * Math.cos(thigh) + .418 * Math.cos(thigh - knee), -.44 * Math.sin(thigh) - .418 * Math.sin(thigh - knee));
     s.knee[i].set(side * .08, 0, -1);
     s.point[i] = 1.05 + .16 * Math.sin(kick + .4); s.splay[i] = -.12;
     at3(CRAWL, a, s.hand[i]);
     const under = bump(a, .10, .24, .56, .68), over = bump(a, .64, .74, .86, .98);
-    s.dorsal[i].set(side * (.25 * under + .5 * over), 1 - .85 * under, -1.1 * under + .35 * over);
+    // the hand tips over into the catch, sweeps to the thigh, and hangs on the way back
+    const tip = curve(CRAWL_TIP, a);
+    s.fingers[i].set(side * .12 * over, -Math.sin(tip), -Math.cos(tip));
+    s.dorsal[i].set(side * (.25 * under + .35 * over), Math.cos(tip), -Math.sin(tip));
     s.elbow[i].set(side * (.75 - .25 * over), .55 * under + 1.6 * over + .25, .10 + .25 * over);
   }
   s.curl = .08;
@@ -104,15 +109,22 @@ function tread(s, t) {
     s.hand[i].set(.335 + .035 * Math.cos(2 * w), .115 + .165 * sweep, -.235 + .012 * Math.sin(2 * w));
     s.dorsal[i].set(side * -.50 * turn, 1, -.12);
     s.elbow[i].set(side * .9, -.35, .45);
+    follow(s, i, side);
   }
   s.curl = .12;
+}
+
+// The hand goes on from the forearm.
+function follow(s, i, side) {
+  const h = s.hand[i], e = s.elbow[i];
+  s.fingers[i].set(side * h.y * 1.6 - .12 * e.x, h.z * 1.6 - .12 * e.y, -h.x * 1.6 - .12 * e.z).normalize();
 }
 
 function blend(a, b, t) {
   if (t <= 0) return a;
   for (const k of ['pelvis', 'waist', 'chest', 'hipRoll', 'chestRoll', 'rise', 'ahead', 'look', 'curl']) a[k] = lerp(a[k], b[k], t);
   for (let i = 0; i < 2; i++) {
-    for (const k of ['ankle', 'knee', 'hand', 'dorsal', 'elbow']) a[k][i].lerp(b[k][i], t);
+    for (const k of ['ankle', 'knee', 'hand', 'fingers', 'dorsal', 'elbow']) a[k][i].lerp(b[k][i], t);
     a.point[i] = lerp(a.point[i], b.point[i], t); a.splay[i] = lerp(a.splay[i], b.splay[i], t);
   }
   return a;
@@ -163,9 +175,7 @@ export function swimming(pose, { phase = 0, move = 0, sprint = 0, surface, eyeZ,
     _p.set(side * (s.hand[i].y + .02 * near), s.hand[i].z + .13 * near, -s.hand[i].x - .08 * near);
     pose.wrist[i].copy(_p).applyQuaternion(_r);
     pose.elbow[i].copy(s.elbow[i]).applyQuaternion(_r);
-    // the hand goes on from the forearm, and the palm is turned to its work
-    _x.copy(s.elbow[i]).multiplyScalar(.12);
-    handTurn(pose.palm[i], _y.copy(_p).multiplyScalar(1.6).sub(_x), s.dorsal[i]).premultiply(_r);
+    handTurn(pose.palm[i], s.fingers[i], s.dorsal[i]).premultiply(_r);
     pose.curl[i] = s.curl;
     pose.shrug[i].identity();
   }

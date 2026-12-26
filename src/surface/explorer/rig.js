@@ -20,7 +20,7 @@ const ARM = [4, 12], LEG = [20, 27];
 
 const S = Math.SQRT1_2;
 export const REST = {
-  pelvis: new V(0, 1.005, 0), waist: new V(0, 1.105, .012), chest: new V(0, 1.250, .016), head: new V(0, 1.642, .006),
+  pelvis: new V(0, 1.005, 0), waist: new V(0, 1.105, .012), chest: new V(0, 1.250, .016), head: new V(0, 1.596, .014),
   clavicle: new V(.035, 1.450, .010), shoulder: new V(.19, 1.485, 0), upper: .30, fore: .278,
   hip: new V(.095, .955, 0), knee: new V(.095, .515, 0), ankle: new V(.095, .095, 0), ball: new V(.095, .024, -.125), thigh: .44, shin: .42,
 };
@@ -155,8 +155,11 @@ export class Rig {
     _q.copy(cq).invert().multiply(hq);
     if (_q.w < 0) _q.set(-_q.x, -_q.y, -_q.z, -_q.w);
     _euler.setFromQuaternion(_q, 'YXZ');
-    _euler.x = soft(_euler.x, -.52, .52); _euler.y = soft(_euler.y, -1.15, 1.15); _euler.z = soft(_euler.z, -.30, .30);
+    _euler.x = soft(_euler.x, -.52, .40); _euler.y = soft(_euler.y, -1.15, 1.15); _euler.z = soft(_euler.z, -.30, .30);
     hq.copy(cq).multiply(_q.setFromEuler(_euler));
+    // a neck bends from below the collar, and carries the head out over it
+    const nod = _euler.x;
+    at.neck.add(_v.set(0, .030 * Math.max(0, nod), -.055 * Math.abs(nod)).applyQuaternion(cq));
     put(3, at.neck, hq);
     at.head.set(0, .080, -.010).applyQuaternion(hq).add(at.neck);
 

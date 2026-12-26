@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Rig, Pose, REST } from './rig.js';
-import { Gait, TAU, wrap, ease } from './gait.js';
+import { Gait, TAU, wrap, ease, under } from './gait.js';
 import { airborne, chestTurn, hangArm, handTurn, harnessed, seated, sliding, spine, turned } from './posture.js';
 import { swimming } from './swim.js';
 import { Hands } from './hands.js';
@@ -40,7 +40,6 @@ export class FirstPersonBody {
       mesh.frustumCulled = false;
       mesh.matrixAutoUpdate = false;
       mesh.receiveShadow = true;
-      mesh.visible = false;
       mesh.bind(this.skeleton, new THREE.Matrix4());
       this.root.add(mesh);
       return mesh;
@@ -53,12 +52,12 @@ export class FirstPersonBody {
     this.hands = new Hands(this.root, this.material);
     this.triangles = 0;
     this.ready = explorerModel().then((parts) => {
-      if (!webgpuPort('explorer-suit')) for (const g of Object.values(parts)) paintForWebGL(g);
+      if (!webgpuPort('explorer-suit')) for (const g of Object.values(parts).flat()) paintForWebGL(g);
       this.mesh.geometry = parts.lower;
       this.arms.geometry = parts.arms;
       this.upper.geometry = parts.upper;
       this.pack.geometry = parts.pack;
-      this.hands.dress(parts);
+      this.hands.dress(parts.gloves);
       this.loaded = true;
       this.root.traverse((o) => { if (o.isMesh) this.triangles += (o.geometry.index?.count || 0) / 3; });
     });
@@ -86,11 +85,12 @@ export class FirstPersonBody {
   reset() {
     this._live = false;
     this.time = 0;
-    this.wCrouch = this.wSlide = this.wSeat = this.wSwim = this.wSprint = this.wAir = this.wMove = 0;
+    this.wCrouch = this.wSlide = this.wSeat = this.wSwim = this.wSprint = this.wAir = this.wMove = this.wReach = 0;
     this.phase = 0;
     this.drop = this.dropVel = 0;
     this.airTime = 0;
     this.airSide = 1;
+    this.air = { vy: 0, speed: 0, air: 0, side: 1 };
     this.fallSpeed = 0;
     this.back = EYE;
     this.lean = this.bank = 0;
@@ -173,7 +173,7 @@ export class FirstPersonBody {
     lookYaw = 0, renderPos = null, frameQuat = null, frameSpace = 'ship', frameOrigin = null, localPos = null, seatPose = null,
     swim = null, eyeHeight = null, yaw = 0, pitch = 0, up = null, forward = null, velocity = null, onGround, grounded = true,
     crouch, crouching = false, sprint, sprinting = false, slide, sliding: slides = false, slideDir = null, vy = 0,
-    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, water = 0,
+    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, stride = null, water = 0,
   } = {}) {
     const seat = seatPose?.pivot ? seatPose : null;
     const sit = seat ? clamp(seat.blend !== undefined ? Number(seat.blend) : 1, 0, 1) : 0;
@@ -202,10 +202,10 @@ export class FirstPersonBody {
     this.external = external;
     this.wSwim = swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0;
     this.motion = { held, seat, pitch, lookYaw, dive, reach, release, swim: this.wSwim > 1e-3 ? swim : null };
-    this.mesh.visible = this.loaded;
-    this.upper.visible = this.loaded && external;
-    this.pack.visible = this.loaded && (sit < .5 || external && !seat);
-    this.arms.visible = this.loaded && (external || (!held && !foregroundArms));
+    // the seat's back has the place of the pack
+    this.upper.visible = external;
+    this.pack.visible = sit < .5;
+    this.arms.visible = external || (!held && !foregroundArms);
     this.arms.castShadow = this.upper.castShadow = this.pack.castShadow = this.mesh.castShadow;
 
     const paused = !(dt > 1e-6 && Number.isFinite(dt)), step = paused ? 0 : Math.min(dt, .1);
@@ -267,7 +267,7 @@ export class FirstPersonBody {
     const eye = eyeHeight !== null && eyeHeight !== undefined ? Number(eyeHeight) : lerp(PACE.eye, CROUCH_EYE, this.wCrouch);
     this.facing = yaw;
     this.wCrouch += ((isCrouch ? 1 : 0) - this.wCrouch) * ease(11, step);
-    this.wSlide += ((isSlide ? 1 : 0) - this.wSlide) * ease(isSlide ? 15 : 9, step);
+    this.wSlide += ((isSlide ? 1 : 0) - this.wSlide) * ease(isSlide ? 11 : 9, step);
 
     // The hips are set back from the eye by as much as the body leans.
     const sin = Math.sin(yaw), cos = Math.cos(yaw);
@@ -298,16 +298,20 @@ export class FirstPersonBody {
     if (flying) {
       if (this.airTime === 0) this.airSide = this.gait.boots[0].at.distanceToSquared(this._root) > 0 && this._ahead(this.gait.boots[0], yaw) > this._ahead(this.gait.boots[1], yaw) ? -1 : 1;
       this.airTime += step;
+      Object.assign(this.air, { vy: Number(vy) || 0, speed, air: this.airTime, side: this.airSide });
       this.fallSpeed = Math.min(this.fallSpeed, Number(vy) || 0);
     } else if (this.airTime > 0) {
       if (this.wSwim < .5 && this.airTime > .09) {
         this._plant(yaw);
-        this.dropVel += clamp(-this.fallSpeed * .72, 0, 4.6);
+        const going = speed > 1.2;
+        if (going) this.gait.land(this.airSide > 0 ? 1 : 0, this._root, this.vel);
+        this.dropVel += clamp(-this.fallSpeed * (going ? .55 : .92), 0, 5.4);
       }
       this.airTime = 0;
       this.fallSpeed = 0;
     }
     this.wAir += ((flying && this.airTime > .05 ? 1 : 0) - this.wAir) * ease(flying ? 14 : 22, step);
+    this.wReach += ((flying && this.airTime > .05 ? 1 : 0) - this.wReach) * ease(flying ? 9 : 6.5, step);
     this.dropVel += (-150 * this.drop - 21 * this.dropVel) * step;
     this.drop = clamp(this.drop + this.dropVel * step, -.03, .34);
 
@@ -321,10 +325,14 @@ export class FirstPersonBody {
       }
       this.gait.on = false;
     } else if (!flying && this.wSwim < .9 && !isSlide) {
-      if (!paused) this.gait.update(step, { root: this._root, vel: this.vel, yaw, ground: this._ground, crouch: this.wCrouch, beat });
+      if (!paused) this.gait.update(step, { root: this._root, vel: this.vel, yaw, ground: this._ground, crouch: this.wCrouch, beat, stride });
     } else {
+      // In the air the stride is held as it was, and otherwise let go of.
+      const { moving, run } = this.gait, keep = flying ? 1 : Math.exp(-9 * step);
       this.gait.stand(this._root, yaw, this._ground, 0);
       this.gait.yaw = yaw;
+      this.gait.moving = moving * keep;
+      this.gait.run = run * keep;
     }
     if (sit > 0) for (const b of this.gait.boots) this.gait.solve(b, this._ground, step, 0);
 
@@ -335,12 +343,13 @@ export class FirstPersonBody {
     const down = external ? 0 : smoothstep(-pitch, .35, 1.25);
     this.down += (down - this.down) * ease(12, step);
 
+    this.stands = !flying && !isSlide && this.wSwim < .5;
     this._upright(step, { yaw, pitch, lookYaw, speed, eye, sit, water });
-    if (this.wAir > .002) {
+    if (this.wAir > .002 || this.wReach > .002) {
       const o = this.other.copy(pose);
-      airborne(o, { vy, speed, side: this.airSide, time: this.time, hip: eye - PACE.eye + .940 }, _chest);
+      airborne(o, { ...this.air, time: this.time, hip: eye - PACE.eye + .940 }, _chest);
       if (!external) this._underEye(o, eye, 0);
-      pose.mix(o, this.wAir);
+      pose.mix(o, this.wAir, { arms: this.wReach });
     }
     if (this.wSlide > .002) {
       const o = this.other.copy(pose);
@@ -349,6 +358,11 @@ export class FirstPersonBody {
       sliding(o, { aside, speed, time: this.time, eye, ground: this._under(yaw) }, _chest);
       turned(o.headQ, -clamp(pitch * .8, -.9, .6));
       pose.mix(o, this.wSlide);
+    }
+    if (sit <= 0 && this.wSwim < .002) {
+      // Between one way of holding the feet and another they may not go under.
+      const at = this._under(yaw);
+      for (let i = 0; i < 2; i++) pose.ankle[i].y += Math.max(0, under(pose.ankle[i], pose.foot[i], pose.toe[i], at));
     }
     if (this.wSwim > .002) {
       const o = this.other.copy(pose);
@@ -414,52 +428,53 @@ export class FirstPersonBody {
     }
     g.slope += (slope - g.slope) * ease(6, dt);
     const climb = Math.max(0, g.slope), descend = Math.max(0, -g.slope);
-    let lean = .015 + way * (.045 * walk + .155 * run * clamp(speed / 5.6, .6, 1)) + clamp(push * .016, -.13, .17)
+    let lean = .015 + way * (.045 * walk + .155 * run * clamp(speed / 5.6, .6, 1)) + clamp(push * .016, -.21, .17)
       + climb * .42 * m - descend * .22 * m + .74 * low + .24 * kneel + this.drop * 1.5;
     if (external) lean += Math.max(0, -pitch - .5) * .30 * (1 - k);
     this.lean += (lean - this.lean) * ease(9, dt);
     this.bank += (clamp(aside * .020 + g.turn * speed * .012, -.20, .20) - this.bank) * ease(7, dt);
 
     const sway = Math.cos(p - TAU * duty / 2), twist = Math.cos(p), hang = Math.sin(p);
-    const breath = Math.sin(t * 1.55), shift = Math.sin(t * .31) * .7 + Math.sin(t * .13 + 1) * .3, rest = (1 - m) * (1 - k);
+    // one leg carries most of it, and now and then the other takes over
+    const breath = Math.sin(t * 1.55), shift = Math.tanh(2.6 * Math.sin(t * .16 + .9)) + .06 * Math.sin(t * .47), rest = (1 - m) * (1 - k);
     const hipTwist = -(.105 * walk + .15 * run) * twist * way * amount, hipDrop = -(.070 * walk + .085 * run) * hang * amount;
     const L = this.lean, share = lerp(.40, .52, k);
-    turned(pose.pelvisQ, L * share + .02 * run, g.hipYaw + hipTwist, hipDrop + this.bank * .5 + .022 * shift * rest);
+    turned(pose.pelvisQ, L * share + .02 * run, g.hipYaw + hipTwist, hipDrop + this.bank * .5 + .070 * shift * rest);
     // The ribs answer the hips and keep to the way the eyes go
     const ribs = (.075 * walk + .145 * run) * twist * way * amount;
-    const wy = lerp(g.hipYaw + hipTwist, ribs, .5), wz = this.bank * .8 + hipDrop * .25 - .010 * shift * rest;
+    const wy = lerp(g.hipYaw + hipTwist, ribs, .5), wz = this.bank * .8 + hipDrop * .25 - .018 * shift * rest;
     _r.copy(pose.pelvisQ).invert();
     turned(_chest, L * lerp(.74, .86, k), wy, wz);
     pose.waistQ.copy(_r).multiply(_chest);
     _r.copy(_chest).invert();
-    turned(_chest, L * (1 - .10 * k) - .008 * breath * (1 - m * .5), ribs, this.bank - hipDrop * .45 - .020 * shift * rest);
+    turned(_chest, L * (1 - .10 * k) - .008 * breath * (1 - m * .5), ribs, this.bank - hipDrop * .45 - .048 * shift * rest);
     pose.chestQ.copy(_r).multiply(_chest);
 
     // Hips: as high as walking leaves them, never higher than the legs reach
     const v = clamp(speed / 2.1, 0, 1.15);
-    const walkHip = lerp(.941, .941 - .036 * v * v * (1 + Math.cos(2 * (p - .30))), 1);
+    const walkHip = .951 - .014 * v - .024 * v * v * (1 + Math.cos(2 * (p - .30)));
     const runHip = .896 - .030 * Math.cos(2 * p - TAU * duty);
-    let hip = lerp(lerp(.941, walkHip, walk / Math.max(m, 1e-4)), runHip, g.run) * m + .941 * (1 - m);
+    let hip = lerp(lerp(.941, walkHip, walk / Math.max(m, 1e-4)), runHip, g.run) * m + .951 * (1 - m);
     hip = lerp(hip, .545 - .018 * Math.cos(2 * p) * m, low);
     hip = lerp(hip, .515, kneel);
-    hip -= this.drop + descend * .06 * m + climb * .03 * m;
+    hip -= this.drop + descend * .06 * m + climb * .03 * m + clamp(-this.lean * .35, 0, .06);
     const dip = Math.max(0, lerp(PACE.eye, CROUCH_EYE, k) - eye - .015) * (1 - this.wSlide);
     hip -= dip * .8;
-    pose.pelvis.set(-lerp(.024, .010, g.run) * sway * amount + .014 * shift * rest, hip + .05, (.10 * Math.sin(L) + .045 * k) * 1);
+    pose.pelvis.set(-lerp(.024, .010, g.run) * sway * amount + .050 * shift * rest, hip + .05 + .0025 * breath * rest, (.10 * Math.sin(L) + .045 * k));
     // where the sockets are, in the flat frame, to see what the boots allow
     const c = Math.cos(yaw), s = Math.sin(yaw);
     for (let i = 0; i < 2; i++) {
       _a.set((i ? 1 : -1) * REST.hip.x, -.05, 0).applyQuaternion(pose.pelvisQ).add(pose.pelvis);
       _hips[i].set(this._root.x + _a.x * c + _a.z * s, _a.y - pose.pelvis.y, this._root.z - _a.x * s + _a.z * c);
     }
-    const want = pose.pelvis.y + this._localPos.y, top = sit > 0 ? want : g.ceiling(_hips, want + .05), d = top - want;
+    const want = pose.pelvis.y + this._localPos.y, top = sit > 0 || !this.stands ? want : g.ceiling(_hips, want + .05), d = top - want;
     // eased where the one takes over from the other
     let over = d < -.02 ? d : d > .02 ? 0 : -((.02 - d) ** 2) / .08;
     this.sink = (this.sink || 0) + (over - (this.sink || 0)) * ease(over < (this.sink || 0) ? 45 : 14, dt || 1);
     pose.pelvis.y = want + this.sink - this._localPos.y;
 
     // Seen from inside, the shoulders keep under and behind the eye.
-    let back = EYE + this._spineAhead(pose) - pose.pelvis.z * 0;
+    let back = EYE + this._spineAhead(pose);
     if (!external) { this._underEye(pose, eye, this.down); back = EYE + .13; }
     back = clamp(back, .08, .55);
     this.back += (lerp(EYE + .10 * run, back, Math.max(k, .5)) - this.back) * (this._live ? ease(5, dt) : 1);
@@ -483,23 +498,23 @@ export class FirstPersonBody {
     }
 
     // Arms swing from the shoulder against the legs; running, folded
-    const lift = smoothstep(water, .75, 1.25) * (1 - this.wSwim);
+    const lift = smoothstep(water, .62, 1.05) * (1 - this.wSwim);
     this.raise += (lift - this.raise) * ease(5, dt);
     turned(_level, L * .25, ribs * .6);
     for (let i = 0; i < 2; i++) {
       const side = i ? 1 : -1, drive = side * Math.cos(p - .16) * way, ahead = Math.max(0, drive);
       const idle = Math.sin(t * .9 + i * 2.1) * .014;
       const joints = {
-        raise: (.07 + idle) * (1 - m) + walk * (.03 + .37 * drive * amount) + run * (-.16 + .74 * drive),
-        out: .20 + .012 * breath * rest + .02 * walk + .03 * run,
-        bend: .24 * (1 - m) + walk * (.30 + .24 * ahead * amount) + run * (1.60 + .22 * drive),
+        raise: (-.05 + idle) * (1 - m) + walk * (-.03 + .36 * drive * amount) + run * (-.16 + .74 * drive),
+        out: .125 * (1 - m) + .012 * breath * rest + .18 * walk + .23 * run - .03 * side * shift * rest,
+        bend: .30 * (1 - m) + walk * (.24 + .24 * ahead * amount) + run * (1.60 + .22 * drive),
         inward: .10 * (1 - m) + walk * .16 + run * (.30 + .22 * ahead),
-        roll: lerp(.34, .20, run), curl: lerp(lerp(.40, .44, walk), .82, run),
+        roll: lerp(.12, .20, run), curl: lerp(lerp(.46, .44, walk), .82, run),
       };
       // Low, the hands come up before the body; on the knee one rests on it
-      const crouched = { raise: .62 + .16 * drive * m, out: .26, bend: 1.05 + .1 * drive * m, inward: .32, roll: .5, curl: .45 };
+      const crouched = { raise: .20 + .22 * drive * m, out: .24, bend: .98 + .1 * drive * m, inward: .34, roll: .55, curl: .5 };
       const knee = i ? { raise: .34, out: .24, bend: .60, inward: .30, roll: .6, curl: .35 } : { raise: .74, out: .16, bend: .62, inward: .06, roll: 1.2, curl: .20 };
-      const wade = { raise: .55 + .10 * drive * m, out: 1.02, bend: .95, inward: -.10, roll: 1.35, curl: .22 };
+      const wade = { raise: .20 + .16 * drive * m, out: 1.08, bend: .72, inward: -.62, roll: 1.35, curl: .22 };
       for (const key in joints) joints[key] = lerp(lerp(lerp(joints[key], crouched[key], low), knee[key], kneel), wade[key], this.raise);
       joints.out += this.drop * 1.3; joints.bend += this.drop * 1.5; joints.raise += this.drop * .5;
       hangArm(pose, i, joints, _level, _chest);
@@ -510,7 +525,7 @@ export class FirstPersonBody {
 
   _underEye(pose, eye, down) {
     spine(pose, _b);
-    const high = pose.pelvis.y + _b.y + .075 - eye;
+    const high = pose.pelvis.y + _b.y + .107 - eye;
     if (high > 0) pose.pelvis.y -= high;
     pose.pelvis.z = -this.back + .115 + .10 * down - _b.z;
   }

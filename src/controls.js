@@ -831,6 +831,10 @@ export class SpaceControls {
 
 // ============================================================================
 
+// Of a stroke: when, and where from the eyes (metres ahead, and to the right).
+const CRAWL_BEATS = [[0.02, 0.62, -0.17], [0.52, 0.62, 0.17]];
+const BREAST_BEATS = [[0.24, 0.45, 0], [0.76, -1.35, 0]];
+
 export class WalkControls {
   constructor(dom, {
     lookScale = () => 1,
@@ -1120,10 +1124,13 @@ export class WalkControls {
       const rate = lerp(SWIM.treadRate, lerp(SWIM.strokeRate, SWIM.sprintRate, this.swimSprint), this.swimMove);
       const before = this.swimPhase;
       this.swimPhase = (before + dt * rate) % 1;
-      // The hands catch the water twice in a crawl cycle, once in a breaststroke.
-      const beats = this.swimSprint > 0.5 ? 2 : 1;
-      if (this.swimMove > 0.5 && Math.floor(before * beats + 0.7) !== Math.floor(this.swimPhase * beats + 0.7)) {
-        this.onStroke?.({ sprint: this.swimSprint, speed: this.hSpeed.length(), posLocal: this.posLocal });
+      // What the water is struck by, as the body is drawn (explorer/swim.js):
+      // in a crawl each hand going in, in a breaststroke the pull and the kick.
+      if (this.swimMove > 0.5) for (const [at, ahead, side] of this.swimSprint > 0.5 ? CRAWL_BEATS : BREAST_BEATS) {
+        const now = this.swimPhase;
+        if (now < before ? before < at || now >= at : before < at && now >= at) {
+          this.onStroke?.({ sprint: this.swimSprint, speed: this.hSpeed.length(), posLocal: this.posLocal, ahead, side });
+        }
       }
     } else {
       this.swimPhase = 0;

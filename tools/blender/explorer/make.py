@@ -35,8 +35,8 @@ def reduce(v, f, target):
 
 
 # What is looked at first gets more of the triangles.
-FINE = {'helmet-shell': 1.7, 'helmet-band': 1.7, 'helmet-visor': 1.3, 'chest-plate': 1.6, 'pauldron': 1.8, 'pauldron-lame': 1.5, 'collar': 1.7, 'tank': 1.5, 'neck-ring': 1.3,
-        'gauntlet': 1.4, 'knee': 1.4, 'thigh-plate': 1.3, 'shin': 1.3, 'boot-shell': 1.3, 'pack-side': 1.3, 'pack-cover': 1.3, 'chest-panel': 1.4}
+FINE = {'helmet-shell': 1.7, 'helmet-band': 1.7, 'helmet-visor': 1.3, 'chest-plate': 1.6, 'pauldron': 1.8, 'pauldron-lame': 1.5, 'collar': 1.7, 'tank': 1.5, 
+        'gauntlet': 1.4, 'gauntlet-under': 1.5, 'wrist-ring': 1.8, 'neck-ring': 1.6, 'belt-buckle': 1.6, 'knee': 1.4, 'thigh-plate': 1.3, 'shin': 1.3, 'boot-shell': 1.3, 'pack-side': 1.3, 'pack-cover': 1.3, 'chest-panel': 1.4}
 
 
 def build(p, detail=1.):

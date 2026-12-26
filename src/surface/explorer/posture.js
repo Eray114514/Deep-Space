@@ -56,7 +56,8 @@ export function hangArm(pose, i, { raise = 0, out = .2, bend = .3, inward = .15,
 }
 
 /** Off the ground: gathered on the way up, reaching for it on the way down. */
-export function airborne(pose, { vy, speed, side, time, hip }, chest) {
+export function airborne(pose, { vy, speed, side, time, air, hip }, chest) {
+  const push = 1 - smoothstep(air, .08, .30);
   const up = smoothstep(vy, -.6, 2.6), down = smoothstep(-vy, .4, 4), stride = smoothstep(speed, 1.2, 3.2);
   const lean = lerp(.10, .16, stride) + .10 * down - .05 * up;
   turned(pose.pelvisQ, lean * .5); turned(pose.waistQ, lean * .3 + .06 * (1 - up)); turned(pose.chestQ, lean * .2);
@@ -66,17 +67,18 @@ export function airborne(pose, { vy, speed, side, time, hip }, chest) {
   for (let i = 0; i < 2; i++) {
     const s = i ? 1 : -1, lead = s === side ? 1 : 0;
     // one knee drives up out of a run; from a stand both legs trail
-    const ahead = lerp(lead ? -.04 : .06, lead ? -.30 : .34, stride * (1 - .55 * down)) - .10 * down;
-    const low = lerp(lerp(.72, lead ? .56 : .70, stride), lerp(.70, .78, stride * .3), down) + .08 * up * (1 - stride);
+    const ahead = lerp((lead ? -.04 : .06) - .10 * down, lerp(lead ? -.30 : .34, lead ? -.36 : .24, down), stride);
+    // the toes are the last to leave
+    const low = lerp(lerp(lerp(.75, lead ? .56 : .70, stride), lerp(.80, lead ? .765 : .66, stride), down), .855, push * (1 - stride * lead));
     pose.ankle[i].set(s * lerp(.10, .125, down), hip - low, ahead);
-    const point = lerp(lerp(.62, lead ? .30 : .95, stride), .16, down);
+    const point = lerp(lerp(lerp(.50, lead ? .30 : .95, stride), lerp(.20, lead ? -.05 : .80, stride), down), .95, push * (1 - stride * lead));
     pose.foot[i].setFromAxisAngle(Y, -s * .10).multiply(_q.setFromAxisAngle(X, -point));
     pose.toe[i] = .10;
     pose.knee[i].set(s * .14, .15, -1);
     const drive = stride * (lead ? -1 : 1);
     hangArm(pose, i, {
-      raise: lerp(.55 + .55 * drive, .12 + .16 * drive, down) * lerp(.7, 1, up), out: lerp(.34, .86, down) + .04 * Math.sin(time * 5 + i * 2.4) * down,
-      bend: lerp(1.15, .72, down), inward: lerp(.30, -.10, down), roll: lerp(.3, .9, down), curl: .30,
+      raise: lerp(lerp(.22, .10, push) + .55 * drive, .10 + .16 * drive, down), out: lerp(lerp(.46, .30, stride), .80, down) + .04 * Math.sin(time * 5 + i * 2.4) * down,
+      bend: lerp(lerp(.80, 1.20, stride), .62, down), inward: lerp(lerp(.05, .28, stride), -.10, down), roll: lerp(.5, .9, down), curl: .34,
     }, level, chest);
   }
 }
@@ -103,7 +105,8 @@ export function sliding(pose, { aside, speed, time, eye, ground }, chest) {
   // the hand behind skims the ground, the other is out for balance
   spine(pose, _c).add(pose.pelvis);
   const reach = _d.copy(_c); reach.y -= .16;
-  pose.wrist[0].set(-.27, -reach.y + .075 + shake(39, .008), .20).applyQuaternion(_r);
+  _r.copy(chest).invert();
+  pose.wrist[0].set(-.27, -reach.y + .112 + shake(39, .008), .20).applyQuaternion(_r);
   pose.elbow[0].set(-.5, .3, 1).applyQuaternion(_r);
   handTurn(pose.palm[0], _u.set(-.35, -.35, .6), _f.set(0, 1, .35)).premultiply(_r);
   pose.curl[0] = .12;
