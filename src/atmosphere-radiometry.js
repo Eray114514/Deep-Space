@@ -277,7 +277,10 @@ export function planetSelfShadowVisibility(planet, camPosUniv, sunDirWorld) {
     const perpSq = Math.max(0, rObs * rObs - along * along);
     const perp = Math.sqrt(perpSq);
     const penumbra = Math.max(planet.R * 0.018, 2500);
-    return smoothstep(planet.R - penumbra * 0.35, planet.R + penumbra * 1.25, perp);
+    const vis = smoothstep(planet.R - penumbra * 0.35, planet.R + penumbra * 1.25, perp);
+    // Low over the ground the limb is the horizon itself: the shadow comes up as the star
+    // goes under. Taken whole from there it put out seven eighths of a sunset in one frame.
+    return 1 - (1 - vis) * smoothstep(0, 0.045, -along / rObs);
   }
   return 1;
 }
