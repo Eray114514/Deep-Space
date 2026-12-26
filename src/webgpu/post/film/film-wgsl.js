@@ -85,6 +85,7 @@ export const filmLayout = [
   // much of what is beyond them, and the most it moves
   ['high', 'f32'], ['highShare', 'f32'], ['highMost', 'f32'],
   ['low', 'f32'], ['lowShare', 'f32'], ['lowMost', 'f32'],
+  ['toe', 'f32'],       // how much less steep the curve is in the dark
   ['detail', 'f32'], ['night', 'f32'], ['shade', 'f32'], ['warmth', 'f32'],
   ['leaf', 'f32'],      // how far green leaves are taken to where a camera has them
   ['glow', 'f32'],      // how much more chroma what is bright keeps, while a sun is low
@@ -106,9 +107,13 @@ fn agxAt(x: vec3f) -> vec3f {
   return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
 fn agxCurve(light: vec3f) -> vec3f { return agxAt(saturate((log2(max(light, vec3f(1e-10))) + 12.47393) / 16.5)); }
+// In stops, a straight line that bends over where it is bright, and eases off by the
+// toe where it is dark: what lies in the shade keeps its shapes and its own colour.
 fn filmCurve(light: vec3f) -> vec3f {
   let k = (1.0 - u.middle) / u.middle;
-  return pow(1.0 / (1.0 + k * pow(max(light, vec3f(1e-9)) / 0.18, vec3f(-u.contrast))), vec3f(1.0 / 2.2));
+  let at = log2(max(light, vec3f(1e-9)) / 0.18);
+  let eased = u.toe * log2(1.0 + exp2(-1.5 * (at + 1.6))) / 1.5;
+  return pow(1.0 / (1.0 + k * exp2(-u.contrast * at - eased)), vec3f(1.0 / 2.2));
 }
 fn drawnIn(over: f32, share: f32, most: f32) -> f32 {
   return most * tanh(share * max(over, 0.0) / max(most, 1e-4));

@@ -11,7 +11,7 @@ const STEP = 8;            // pixels to a texel of the base
 const REACH = 12, EVEN = 6; // texels: how far a place reaches, and how far its line is evened out
 
 export const FILM = {
-  contrast: 1.78, middle: 0.2, chroma: 0.95, shade: 0.15, warmth: 0, leaf: 1,
+  contrast: 1.78, toe: 0.55, middle: 0.2, chroma: 0.95, shade: 0.15, warmth: 0, leaf: 1,
   high: 0.6, highShare: 0.33, highMost: 1.4,
   low: -1.6, lowShare: 0.14, lowMost: 1.5,
   duskLow: -0.8, duskShare: 0.5, // of a land in dusk, under a sky that is still bright
