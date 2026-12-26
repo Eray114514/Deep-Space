@@ -60,6 +60,11 @@ import { SCAN_SCALES } from '../../../terrain-detail-frame.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { GRAVEL, PLOT_WGSL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
 import { SAND_WGSL } from './sand-wgsl.js';
+import { SNOW_WGSL } from './snow-wgsl.js';
+import { SOIL_WGSL } from './soil-wgsl.js';
+import { SOD_WGSL } from './sod-wgsl.js';
+import { LITTER_WGSL } from './litter-wgsl.js';
+import { MOSS_WGSL } from './moss-wgsl.js';
 import { TRACK_LAYOUT, TRACK_WGSL } from './track-wgsl.js';
 import { TUFT_WGSL } from './tuft-foot-wgsl.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
@@ -163,6 +168,17 @@ var<private> gOver: f32 = 1e3;           // metres the ground stands over it
 var<private> gShingle: f32 = 0.0;        // share of the ground that is a bar or a beach of stones
 var<private> gSandy: f32 = 0.0;          // share of the ground that is sand, and
 var<private> gSandSpot: SandSpot;
+var<private> gEarthy: f32 = 0.0;         // how much of that is plain earth instead, and
+var<private> gSoilSpot: SoilSpot;        // what kind
+var<private> gSoddy: f32 = 0.0;          // share of it that is turf or last year's grass, and
+var<private> gSodSpot: SodSpot;          // what kind
+var<private> gSodEarth: vec3f;           // what that stands in
+var<private> gMossy: f32 = 0.0;          // share of it that is moss
+var<private> gStrewn: f32 = 0.0;         // share of it that dead leaves cover, and
+var<private> gLitter: LitterSpot;        // what kind
+var<private> gSnowy: f32 = 0.0;          // share of it that is snow, near enough to be worked out
+var<private> gSnowCalm: f32 = 0.0;       // how far the trees keep the wind off that
+var<private> gSnowSpark: f32 = 0.0;
 var<private> gSandFilm: f32 = 0.0;       // how much of it stands under a film of water
 var<private> gShingleSea: vec3f = vec3f(0.0); // share that is a beach of stones; how high that lies over the sea, and how far from it
 //#old
@@ -212,6 +228,7 @@ var<private> gMeadow: f32 = 0.0;
 var<private> gSlopeBreak: f32 = 0.0;
 var<private> gPatch: f32 = 0.0;
 var<private> gShoreWet: f32 = 0.0;
+var<private> gIce: f32 = 0.0;            // share of the pixel that is bare ice over a river
 var<private> gBankWet: f32 = 0.0;        // the same beside a river, laid over the finished ground
 var<private> gSand: f32 = 0.0;
 var<private> gLeaves: f32 = 0.0;         // fallen leaves, as far as they are what is seen here
@@ -431,7 +448,17 @@ fn stoneLayer(i: i32) -> f32 {
 // Sand is no scan: it is worked out where it is seen (sand-wgsl.js).
 fn shoreDrained(rise: f32, fall: f32) -> f32 { return smoothstep(0.25, 1.1, rise / clamp(26.0 * fall, 0.12, 0.42)); }
 fn sandMade(i: i32) -> bool { return (i == NEAR_SAND || i == NEAR_WET_SAND) && U.uExtraMode != 2.0; }
+// Nor is snow (snow-wgsl.js).
+fn snowMade(i: i32) -> bool { return i == NEAR_SNOW; }
+// Nor the floor of a meadow (sod-wgsl.js).
+fn sodMade(i: i32) -> bool { return (i == NEAR_TURF || i == NEAR_DRY) && U.uEarthLike > 0.5 && U.uExtraMode != 2.0; }
+// Nor that of a wood (litter-wgsl.js).
+fn litterMade(i: i32) -> bool { return i == NEAR_LITTER && U.uEarthLike > 0.5 && U.uExtraMode != 2.0; }
+fn mossMade(i: i32) -> bool { return i == NEAR_MOSS && U.uEarthLike > 0.5 && U.uExtraMode != 2.0; }   // (moss-wgsl.js)
 //#old
+fn sodMade(i: i32) -> bool { return false; }
+fn litterMade(i: i32) -> bool { return false; }
+fn mossMade(i: i32) -> bool { return false; }
 fn stoneLayer(i: i32) -> f32 { return 0.0; }
 fn sandMade(i: i32) -> bool { return false; }
 //#end
@@ -515,6 +542,11 @@ ${rainFilmWGSL}
 ${TRACK_WGSL}
 ${TUFT_WGSL}
 ${SAND_WGSL}
+${SNOW_WGSL}
+${SOIL_WGSL}
+${SOD_WGSL}
+${LITTER_WGSL}
+${MOSS_WGSL}
 //#old
 //#end
 ${terrainFieldShader(true)}
@@ -1925,6 +1957,19 @@ override distantLand: bool = false;
     if (ground.river > 62.0) {
       let level = clamp(1.0 - slope, 0.05, 1.0); gShingleSea = vec3f(gStrand * smoothstep(0.25, 0.75, gShoreStony) * smoothstep(-6.0, -3.0, shoreHeight) * U.uNearReady, shoreHeight, shingleStrand(shoreHeight, sqrt(1.0 - level * level) / level));
     }
+    // Where snow lies the water is shut: ice grows out from the banks, and it snows on that
+    // as on the land. The wind keeps some of it swept, and down the middle, where it runs
+    // too quick to freeze, a dark thread of water stays open.
+    if (cover.snow > 0.004 && ground.weight > 0.0 && (ground.river < 1.0 || ground.marsh > 0.0)) {
+      let inland = ground.river / max(pixelMetres, 0.35); let bog = smoothstep(0.0, 0.25, ground.marsh); let rough = marshRough(pixelMetres);
+      let under = ground.weight * mix(1.0 - smoothstep(-0.55, 0.55, inland), 1.0 - smoothstep(-rough, rough, ground.rel), bog);
+      let fine = 1.0 - smoothstep(0.8, 3.0, pixelMetres);
+      let sway = 0.55 * (terrainField(plot * 0.027 + 5.0) - 0.5) + 0.36 * (terrainField(plot * 0.11 + 11.0) - 0.5) + 0.22 * fine * (terrainField(plot * 0.47 + 2.0) - 0.5);
+      let swept = 0.6 * (terrainField(plot * 0.041 + 23.0) - 0.5) + 0.42 * (terrainField(plot * 0.19 + 31.0) - 0.5) + 0.2 * fine * (terrainField(plot * 0.83 + 7.0) - 0.5);
+      let lead = smoothstep(0.0, 0.05, sway - mix(0.085, -0.03, smoothstep(0.003, 0.045, ground.fall))) * smoothstep(0.35, 1.25, -ground.river) * (1.0 - bog);
+      gIce = under * smoothstep(0.35, 0.85, cover.snow) * (1.0 - lead) * smoothstep(0.03, 0.15, swept + 0.5 * max(lead, smoothstep(-0.10, 0.0, sway) * (1.0 - bog) * smoothstep(0.0, 1.0, -ground.river)));
+      cover.snow *= 1.0 - under * lead;
+    }
     gBrink = ground.weight * smoothstep(-0.45, -0.35, hgt - U.uT0) * (1.0 - cover.snow);
     // (from further off than its grass is drawn, what grows on a bank still hides
     // the water behind it from whoever looks across)
@@ -1941,6 +1986,7 @@ override distantLand: bool = false;
       gBankWet = (1.0 - smoothstep(0.3 * lap, lap, ground.rel)) * ground.weight * (1.0 - smoothstep(4.0, 16.0, pixelMetres));
       // (between stones as they are)
       if (cover.bar > 0.0) { gBankWet = mix(gBankWet, shingleWet(shingleDamp(plot.xy, max(ground.rel, 0.0), ground.river), 0.0, 0.03 + 0.4 * pixelMetres) * ground.weight, cover.bar * U.uNearReady); }
+      gBankWet *= 1.0 - smoothstep(0.3, 0.9, cover.snow);
     }
 //#old
     if (U.uEarthLike > 0.5 && U.uHasSea > 0.5 && abs(shoreHeight) < 36.0) {
@@ -2325,7 +2371,13 @@ override distantLand: bool = false;
           thatch = mix(smoothstep(0.585, 0.70, thatchField + thatchBias), thatchShare, smoothstep(450.0, 2000.0, viewDist));
         }
         thatch *= 1.0 - landSteam;
-        let soil = max(wear,clamp(smoothstep(0.76 - 0.2 * landRain, 0.90 - 0.14 * landRain, patchField) * 0.7
+//#land
+        // (the grass gives way at its edge blade by blade, not along a curve)
+        let frayed = select(0.0, 0.26 * (terrainField(vLocalPos * 0.27 + 5.7) - 0.5) + 0.20 * (terrainField(vLocalPos.zxy * 0.83 + 2.9) - 0.5), viewDist < 1400.0);
+//#old
+        let frayed = 0.0;
+//#end
+        let soil = max(wear,clamp(smoothstep(0.76 - 0.2 * landRain, 0.90 - 0.14 * landRain, patchField + frayed) * 0.7
           + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0));
         let sand = beach * (1.0 - gShoreStony);
         lw[NEAR_SAND] = sand * (1.0 - dampSand);
@@ -2356,7 +2408,7 @@ override distantLand: bool = false;
           lw[NEAR_MOSS] += cushions;
           lw[NEAR_ALPINE] = high - cushions - mat;
         }
-        let loose = (lw[NEAR_SOIL] + 0.5 * lw[NEAR_LITTER]) * smoothstep(0.10, 0.24, slope) * 0.85;
+        let loose = (lw[NEAR_SOIL] + 0.15 * lw[NEAR_LITTER]) * smoothstep(0.10, 0.24, slope) * 0.85;
         if (loose > 0.0) { lw[NEAR_SCREE] += loose; lw[NEAR_SOIL] = max(lw[NEAR_SOIL] - loose, 0.0); }
         // Poor ground is never covered. The grass leaves the same places free
         // (vegetation-placement-wgsl.js); there lie earth, grit and small stones.
@@ -2419,6 +2471,11 @@ override distantLand: bool = false;
 //#old
       diffuseColor = vec4f(diffuseColor.rgb * (1.0 - 0.06 * beside.x), diffuseColor.a);
 //#end
+//#land
+      let snowLies = smoothstep(0.30, 0.70, gSnowW); gSnowCalm = smoothstep(0.10, 0.55, landForest);
+      for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= 1.0 - snowLies; }
+      lw[NEAR_SNOW] += snowLies;
+//#old
       // Snow does not end at a line: below the unbroken snow lies a belt where
       // it has thawed to patches and the grass shows through.
       let snowLies = smoothstep(0.04, 0.34, gSnowW);
@@ -2426,6 +2483,7 @@ override distantLand: bool = false;
       for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= 1.0 - snowLies; }
       lw[NEAR_SNOW] += snowLies * snowDeep;
       lw[NEAR_THAW] = snowLies * (1.0 - snowDeep);
+//#end
       // How bright the palette takes each layer's ground to be. A patch in a
       // meadow is lit as the turf about it is, and so keeps its own brightness
       // beside it: straw paler than the green, not the green's dark in brown.
@@ -2438,9 +2496,15 @@ override distantLand: bool = false;
         var sum = 0.0;
         var share = 0.0;
         var taken = 0.0;
+        var bared = 0.0;
         for (var i = 0; i < NEAR_LAYERS; i++) {
           // from above a wood shows its crowns; its floor shows only along the ground
           let seen = lw[i] * select(0.85, mix(0.2, 0.8, grazing), i == NEAR_LITTER || i == NEAR_MOSS) * (1.0 - stoneLayer(i));
+//#land
+          // (earth is not as pale as the sand that this calls it, nor green for lying among grass)
+          if (sandMade(i)) { bared += lw[i]; sum += lw[i]; continue; }
+//#old
+//#end
           hue += U.uNearMean[i] * seen;
           taken += lumaOf[i] * seen;
           share += seen;
@@ -2459,6 +2523,12 @@ override distantLand: bool = false;
 //#end
         diffuseColor = vec4f(mix(diffuseColor.rgb, hue * clamp(lit, 0.6, 1.5),
           farK * share / max(sum, 1e-4) * (1.0 - canopyPaint) * (1.0 - region)), diffuseColor.a);
+//#land
+        // (what is no shore and no bar; that has its colour already)
+        bared *= saturate(1.0 - cover.strand - cover.bar) * U.uEarthLike;
+        diffuseColor = vec4f(mix(diffuseColor.rgb, cover.earth, 0.9 * farK * bared / max(sum, 1e-4) * (1.0 - canopyPaint) * (1.0 - region)), diffuseColor.a);
+//#old
+//#end
       }
       if (nearK > 0.001) {
 
@@ -2515,7 +2585,7 @@ override distantLand: bool = false;
       // It sinks slowly, or the picture would fold over itself on the way.
 //#land
       // (the bed of a river has its water to part it from the eye)
-      let reliefK = (1.0 - smoothstep(7.0, 19.0, viewDist)) * (1.0 - gStream) * settled * smoothstep(0.05, 0.60, (lw[lead] - next) / max(lw[lead] + next, 1e-3)) * select(1.0, 0.0, sandMade(lead));
+      let reliefK = (1.0 - smoothstep(7.0, 19.0, viewDist)) * (1.0 - gStream) * settled * smoothstep(0.05, 0.60, (lw[lead] - next) / max(lw[lead] + next, 1e-3)) * select(1.0, 0.0, sandMade(lead) || sodMade(lead) || litterMade(lead) || mossMade(lead));
 //#old
       let reliefK = (1.0 - smoothstep(7.0, 19.0, viewDist)) * settled * smoothstep(0.05, 0.60, (lw[lead] - next) / max(lw[lead] + next, 1e-3));
 //#end
@@ -2612,11 +2682,23 @@ override distantLand: bool = false;
         // On a beach it is that of the country's shores, on a bar what the river brought,
         // elsewhere what the earth there is ground down to.
         let beach = select(gStrand, 1.0, underwater) * (1.0 - gShoreStony); let bar = cover.bar * (1.0 - beach); let earth = saturate(1.0 - beach - bar); let alive = U.uEarthLike;
-        let desert = earth * smoothstep(0.35, 0.80, landDry) * (1.0 - landForest) * alive; let fresh = lw[NEAR_SAND] / (lw[NEAR_SAND] + lw[NEAR_WET_SAND]); let over = select(1e3, hgt - U.uT0, U.uHasSea > 0.5);
-        gSandSpot.tone = U.uLand[LAND_BEACH] * beach + mix(U.uLand[LAND_BEACH], U.uLand[LAND_PALE], 0.45) * bar + cover.earth * earth;
+        // (sand gathers where it is dry and flat: elsewhere the bare ground is earth, soil-wgsl.js)
+        let desert = earth * smoothstep(0.62, 0.92, landDry) * (1.0 - landForest) * (1.0 - landHigh) * (1.0 - smoothstep(0.012, 0.05, slope)) * alive;
+        gEarthy = saturate(earth * alive - desert);
+        // (where nothing grows it lies in the flats and leaves the slopes and whole plains to stones)
+        if (alive < 0.5) { gEarthy = earth * max(smoothstep(0.012, 0.05, slope), smoothstep(0.47, 0.60, 0.65 * terrainField(vLocalPos * 0.0021 + 8.1) + 0.35 * terrainField(vLocalPos.yzx * 0.013 + 3.3))); }
+        gSoilSpot = SoilSpot(saturate(max(gBankWet, (0.10 + 0.75 * landWet * (1.0 - landDry)) * alive) + 0.25 * landForest), saturate(mix(0.55, 0.25, alive) + 0.55 * landHigh + 0.7 * smoothstep(0.02, 0.16, slope) - 0.3 * landWet), saturate(0.75 * gMeadow + 0.35 * landForest + 0.25 * landDry) * (1.0 - 0.6 * landHigh) * alive, mix(cover.rubble, vec3f(dot(cover.rubble, vec3f(0.3, 0.6, 0.1))), 0.25)); let fresh = lw[NEAR_SAND] / (lw[NEAR_SAND] + lw[NEAR_WET_SAND]); let over = select(1e3, hgt - U.uT0, U.uHasSea > 0.5);
+        // (earth is ground down from the rock near by, and the higher up the less has become of it since)
+        let loam = mix(mix(cover.earth, dot(cover.earth, SCAN_LUMA) * vec3f(1.24, 0.96, 0.72), 0.55 * alive) * mix(1.0, 0.78, alive), cover.rubble * 0.62, alive * (0.30 + 0.42 * landHigh));
+        gSandSpot.tone = U.uLand[LAND_BEACH] * beach + mix(mix(U.uLand[LAND_BEACH], U.uLand[LAND_PALE], 0.45), U.uLand[LAND_EARTH] * 0.8, 0.85 * cover.silt) * bar + loam * earth;
         gSandSpot.dry = mix(mix(1.0, fresh, saturate(earth + bar)), 0.85 - 0.5 * landWet * (1.0 - landDry), earth * alive) * (1.0 - gBankWet) * select(1.0, 0.0, underwater);
         gSandSpot.wind = saturate(0.80 * beach + 0.25 * bar + mix(0.70, 0.30 + 0.70 * desert, alive) * earth); gSandSpot.flow = saturate(beach + 0.65 * bar);
         gSandSpot.tide = select(0.0, smoothstep(0.2, 0.6, beach), U.uHasSea > 0.5); gSandSpot.rise = over; gSandSpot.shells = 0.6 * beach;
+      }
+      if (lw[NEAR_TURF] + lw[NEAR_DRY] + lw[NEAR_MOSS] > 0.004) { gSodSpot.thick = saturate(0.50 + 0.38 * gMeadow + 0.15 * landForest - 0.25 * landHigh); gSodSpot.wet = saturate(0.7 * landWet * (1.0 - landDry) - 0.15); gSodEarth = cover.earth * 0.85; }
+      if (lw[NEAR_LITTER] > 0.004) {
+        // (under conifers, which stand where it is cold: treeCountry in vegetation/tree-country.js)
+        let cold = cover.high + 0.6 * smoothstep(0.35, 0.9, abs(normalize(vLocalPos).y)); gLitter = LitterSpot(vec3f(0.0), smoothstep(0.42, 0.68, cold + 0.10 * (patchField - 0.5)), saturate(0.55 + 0.35 * landForest), saturate(0.55 * landRain + 0.35 * landWet - 0.10)); gSodEarth = cover.earth * 0.85;
       }
 //#old
 //#end
@@ -2627,6 +2709,9 @@ override distantLand: bool = false;
       for (var i = 0; i < NEAR_LAYERS; i++) {
         if (lw[i] < 0.004) { lw[i] = 0.0; continue; }
         if (sandMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.36 + 0.30 * fineGrain); lw[i] *= 0.55 + col[i].a; best = max(best, lw[i]); continue; }
+        if (mossMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.34 + 0.36 * fineGrain); lw[i] *= 0.55 + col[i].a; best = max(best, lw[i]); continue; }
+        if (sodMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.40 + 0.26 * fineGrain); lw[i] *= 0.55 + col[i].a; best = max(best, lw[i]); continue; }
+        if (litterMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.30 + 0.45 * fineGrain); lw[i] *= 0.55 + col[i].a; if (fallen > 0.98) { best = max(best, lw[i]); } continue; }
         let repeats = U.uNearLay[i].x;
         var c = vec4f(0.0);
         for (var j = 0; j < 3; j++) {
@@ -2653,8 +2738,8 @@ override distantLand: bool = false;
       // Leaves do not thin out as a mist does. Each of them lies there or not, and
       // towards their edge there are fewer, what stands up most of them to the last.
       if (strewn) {
-        let lies = col[NEAR_LITTER].a + 0.55 * (fineGrain - 0.5) - 0.94 * (1.0 - fallen); let soft = 0.03 + 0.25 * smoothstep(4.0, 30.0, viewDist);
-        let on = smoothstep(-soft, soft, lies); rim = smoothstep(-0.12, 0.0, lies) * (1.0 - on) * (1.0 - smoothstep(4.0, 16.0, viewDist));
+        let lies = col[NEAR_LITTER].a + 0.55 * (fineGrain - 0.5) - 0.94 * (1.0 - fallen); let soft = select(0.03 + 0.25 * smoothstep(4.0, 30.0, viewDist), 0.30, litterMade(NEAR_LITTER));
+        let on = smoothstep(-soft, soft, lies); rim = smoothstep(-0.12, 0.0, lies) * (1.0 - on) * (1.0 - smoothstep(4.0, 16.0, viewDist)) * select(1.0, 0.0, litterMade(NEAR_LITTER));
         for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= (1.0 - on) / max(total, 1e-4); }
         lw[NEAR_LITTER] = on; total = 1.0;
       }
@@ -2700,7 +2785,17 @@ override distantLand: bool = false;
         body += mix(tinted, col[i].rgb * brightness, U.uEarthLike * scans) * k;
         stand += col[i].a * k;
         stony += mineral * k;
+//#land
         if (sandMade(i)) { gSandy += k * nearK; detail += vec4f(0.5, 0.5, 0.9, 1.0) * k; continue; }
+//#old
+//#end
+//#land
+        if (sodMade(i)) { gSoddy += k * nearK; gSodSpot.dry += select(0.0, k * nearK, i == NEAR_DRY); detail += vec4f(0.5, 0.5, 0.92, 1.0) * k; continue; }
+        if (mossMade(i)) { gMossy += k * nearK; detail += vec4f(0.5, 0.5, 0.92, 1.0) * k; continue; }
+        if (litterMade(i)) { gStrewn += k * nearK; detail += vec4f(0.5, 0.5, 0.92, 1.0) * k; continue; }
+        if (snowMade(i)) { gSnowy += k * nearK; detail += vec4f(0.5, 0.5, 0.9, 1.0) * k; continue; }
+//#old
+//#end
         let lay = U.uNearLay[i];
         for (var j = 0; j < 3; j++) {
           let p = planes[j];
@@ -3027,15 +3122,65 @@ override distantLand: bool = false;
 //#land
   // (mud shines in its puddles, and hardly between them)
   let mire = smoothstep(0.1, 0.5, gMarsh) * (1.0 - gStream); roughnessFactor = max(roughnessFactor, 0.56 * mire);
+  let groundTone = diffuseColor.rgb;
+  if (gSoddy > 0.003) {
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
+    spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
+    // (its leaves are in each other's shade: together they come to the colour the place has from afar)
+    var sod = gSodSpot; sod.dry = saturate(sod.dry / max(gSoddy, 1e-3)); let own = groundTone * 1.5;
+    sod.live = own * mix(vec3f(0.84, 1.04, 0.80), vec3f(0.62, 0.92, 0.58), sod.dry); sod.dead = own * mix(vec3f(2.05, 1.55, 1.30), vec3f(1.12, 1.03, 0.94), sod.dry);
+    // (straw bleaches: whatever colour the country has, what has dried in it is much the same)
+    sod.dead = mix(sod.dead, dot(sod.dead, SCAN_LUMA) * vec3f(1.20, 0.98, 0.64), 0.62);
+    let k = saturate(gSoddy / max(1.0 - saturate(gSandy + gSnowy + gStrewn + gMossy), max(gSoddy, 1e-3))) * (1.0 - gCanopyFar) * (1.0 - gSnowW); let laid = sodLaid(spot, sod);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, laid.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, laid.rough, k);
+    gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gSunContact * laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
+  }
+  if (gMossy > 0.003) {
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
+    spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
+    let k = saturate(gMossy / max(1.0 - saturate(gSandy + gSnowy + gStrewn), max(gMossy, 1e-3))) * (1.0 - gCanopyFar) * (1.0 - gSnowW);
+    let laid = mossLaid(spot, MossSpot(mix(groundTone * vec3f(0.84, 1.02, 0.68), dot(groundTone, SCAN_LUMA) * vec3f(0.74, 1.06, 0.40), 0.65), 0.45 + 0.45 * smoothstep(0.1, 0.7, k), gSodSpot.wet, dot(groundTone, SCAN_LUMA) * vec3f(1.62, 1.18, 0.74)));
+    diffuseColor = vec4f(mix(diffuseColor.rgb, laid.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, laid.rough, k);
+    gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gSunContact * laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
+  }
   if (gSandy > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot = gSandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy;
     // (through water one looks nearly straight down at it)
     spot.chart = (scanChart + gSink * U.uScanFrame).xy; spot.away = length(scanChart);
     spot.eye = select(vec3f(toEye.xy, max(dot(toEye, facing), 0.02)), vec3f(0.0, 0.0, 1.0), (spot.rise < 0.0 && spot.tide > 0.0) || gStream > 0.5); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
-    let sand = sandLaid(spot); let k = saturate(gSandy) * (1.0 - gCanopyFar) * (1.0 - gSnowW); gSandFilm = sand.film * k;
+    if (gEarthy > 0.01) {
+      let bare = saturate(gSandy) * (1.0 - gCanopyFar) * (1.0 - gSnowW); let k = bare * select(1.0, saturate(gEarthy / max(1.0 - bare * (1.0 - gEarthy), 1e-3)), gEarthy < 0.99); let soil = soilLaid(spot, gSoilSpot);
+      diffuseColor = vec4f(mix(diffuseColor.rgb, soil.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, soil.rough, k);
+      gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-soil.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, soil.sun, k); gStand = mix(gStand, 0.45 + soil.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - soil.sky) * k);
+    }
+    if (gEarthy < 0.99) {
+    let sand = sandLaid(spot); let k = saturate(gSandy) * (1.0 - gEarthy) * (1.0 - gCanopyFar) * (1.0 - gSnowW); gSandFilm = sand.film * k;
     diffuseColor = vec4f(mix(diffuseColor.rgb, sand.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, sand.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-sand.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, sand.sun, k); gStand = mix(gStand, 0.45 + sand.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - sand.sky) * k);
+    }
+  }
+  if (gStrewn > 0.003) {
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
+    spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
+    var strewn = gLitter; strewn.tone = 1.45 * mix(groundTone, dot(groundTone, SCAN_LUMA) * mix(vec3f(1.24, 0.96, 0.64), vec3f(1.20, 0.96, 0.72), gLitter.needles), 0.80); strewn.thick *= mix(0.35, 1.0, gStrewn); let laid = litterLaid(spot, strewn);
+    // (where there are fewer of them each still lies there or not, and the ground shows between)
+    let k = saturate(max(smoothstep(0.55, 0.95, gStrewn), gLeafHere * smoothstep(0.0, 0.20, gStrewn))) * (1.0 - gCanopyFar) * (1.0 - gSnowW);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, laid.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, laid.rough, k);
+    gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
+  }
+  if (gSnowy > 0.003) {
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    var spot: SandSpot; spot.at = scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart);
+    spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
+    let k = saturate(gSnowy) * (1.0 - gCanopyFar); let snow = snowLaid(spot, SnowSpot(gSnowCalm, smoothstep(0.55, 0.95, gSnowW), U.uLand[LAND_SNOW]));
+    diffuseColor = vec4f(mix(diffuseColor.rgb, snow.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, snow.rough, k); gSnowSpark = snow.spark * k;
+    gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-snow.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, snow.sun, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - snow.sky) * k);
+    // (it ends in an edge a few fingers high)
+    gAlpineRelief += 0.07 * smoothstep(0.25, 0.85, gSnowW) * (1.0 - smoothstep(12.0, 45.0, spot.away));
   }
   if (gSnowW > 0.35 && U.uTrackCount > 0.5) {
     let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)) * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame; let wide = 0.7 * max(length(scanDx), length(scanDy));
@@ -3141,6 +3286,17 @@ override distantLand: bool = false;
     let collar = (1.0 - smoothstep(0.25 * lapped, lapped, brink)) * gBrink * (1.0 - smoothstep(0.02, 0.10, size)) * (1.0 - gStream);
     diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, mix(0.42, 0.62, gBankWet), collar), diffuseColor.a); roughnessFactor = max(roughnessFactor * (1.0 - 0.45 * collar * (1.0 - gMarsh)), 0.24 * collar);
     climb = lean / steep * (0.65 * exp(-max(0.004 - brink, 0.0) / (0.012 * steep)) * (1.0 - smoothstep(0.004, 0.016, size))) * (1.0 - 0.85 * gMarsh);
+  }
+  if (gIce > 0.003) {
+    // Black where it froze still and clear, white where it holds air or has melted once,
+    // and crazed all through.
+    let cloudy = smoothstep(0.30, 0.72, 0.6 * terrainField(plot * 0.62 + 3.0) + 0.4 * terrainField(plot * 2.9 + 17.0)); let close = 1.0 - smoothstep(0.012, 0.07, size);
+    let a = abs(terrainField(plot * 0.27 + 41.0) - 0.5); let b = abs(terrainField(plot * 0.71 + 53.0) - 0.5); let wide = 0.45 * size;
+    let crazed = max(1.0 - smoothstep(0.003, 0.007 + wide, a), 0.7 * (1.0 - smoothstep(0.004, 0.010 + 2.0 * wide, b))) * close;
+    var tone = mix(vec3f(0.070, 0.125, 0.145), vec3f(0.42, 0.52, 0.56), 0.15 + 0.65 * cloudy); tone = mix(tone, vec3f(0.66, 0.74, 0.77), 0.6 * crazed);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, tone, 0.92 * gIce), diffuseColor.a); roughnessFactor = mix(roughnessFactor, 0.13 + 0.26 * cloudy, gIce);
+    let up = normalize(vLocalPos); normal = normalize(mix(normal, normalize((up + U.uScanFrame * vec3f(0.03 * (terrainField(plot * 1.3) - 0.5), 0.03 * (terrainField(plot * 1.3 + 9.0) - 0.5), 0.0)) * U.uTerrainViewToLocal), 0.85 * gIce));
+    gSnowSpark *= 1.0 - gIce; gSnowW *= 1.0 - gIce;
   }
   if (gStream > 0.003) {
     let up = normalize(vLocalPos); let time = U.uGroundPage.z; let fall = ground.fall; let stream = gRun; let span = max(length(dpdx(vViewPosition)), length(dpdy(vViewPosition)));
@@ -3259,6 +3415,10 @@ ${SURFACE_LIGHTING_WGSL}
 //#end
   reflectedLight.directSpecular *= gSparks;
 //#land
+  reflectedLight.directSpecular += reflectedLight.directDiffuse * gSnowSpark;
+//#old
+//#end
+//#land
   // (half water, half leaves is no surface half as smooth, but one that half of it glitters)
   reflectedLight.directSpecular *= mix(1.0 - 0.9 * gAfloat, 0.1, step(0.5, gAfloat));
 //#old
@@ -3286,7 +3446,10 @@ ${SURFACE_LIGHTING_WGSL}
   // the crowns: a shadow map's texels are wider there than the gaps in them.
   if (gRoof > 0.001 && lights.numDirectionalLights > 0u) {
     let zenith = normalize(vLocalPos) * U.uTerrainViewToLocal;
-    let wood = woodLight(gRoof, leafGlowToward(dot(normal, zenith), dot(zenith, lights.directionalLights[0].direction), dot(normal, lights.directionalLights[0].direction)));
+    var wood = woodLight(gRoof, leafGlowToward(dot(normal, zenith), dot(zenith, lights.directionalLights[0].direction), dot(normal, lights.directionalLights[0].direction)));
+    // What stands in snow are needles, and they let no green through to it.
+    wood.leaves = mix(wood.leaves, vec3f(0.5 * dot(wood.leaves, vec3f(0.3, 0.6, 0.1))), 0.9 * gSnowW);
+    wood.sky = mix(wood.sky, vec3f(dot(wood.sky, vec3f(0.3, 0.6, 0.1))) * vec3f(0.97, 1.0, 1.05), 0.9 * gSnowW);
     let flecks = woodSun(gRoof, flecksRun(length(vViewPosition)));
     reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * wood.sky + BRDF_Lambert(material.diffuseColor)
       * lights.directionalLights[0].color * sunOnRoof(in.vDirectionalShadowCoord0) * wood.leaves;
@@ -3333,7 +3496,7 @@ ${SURFACE_LIGHTING_WGSL}
     fragColor = vec4f(mix(fragColor.rgb, dome, pool * (0.02 + 0.9 * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 5.0))), 1.0);
   }
   if (gSandy > 0.003 && gStream < 0.5) {
-    let gloss = max(gSandFilm, 0.24 * saturate(gSandy) * (1.0 - smoothstep(0.34, 0.60, roughnessFactor)));
+    let gloss = max(gSandFilm, 0.24 * saturate(gSandy) * (1.0 - gEarthy) * (1.0 - smoothstep(0.34, 0.60, roughnessFactor)));
     if (gloss > 0.004) {
       let up = normalize(vLocalPos); let toEye = normalize(vViewPosition); let q = reflect(normalize(terrainDetailPosition()), U.uTerrainViewToLocal * normal); let ray = normalize(q + up * max(0.02 - dot(q, up), 0.0));
       let sky = mix(clearSky(max(length(vLocalPos) - U.air_uGroundR, 0.0), up, ray, 1.0), reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3f(0.004)), 0.3);
@@ -3351,6 +3514,10 @@ ${SURFACE_LIGHTING_WGSL}
     // (and goes on record as water, for what stands on the screen to be mirrored in it: reflection-wgsl.js)
     // (a puddle thins out over a hand's breadth, and trees are mirrored in all of that)
     // @lighting if (gStream * (1.0 - gFoam) > mix(0.6, 0.15, smoothstep(0.2, 0.6, gMarsh))) { exportMaterial(normal, sqrt(0.008 + 1.3 * gChop), 1.0 / 255.0, material.diffuseColor); lightingEnvironment = packMirror(gSkyOver * mirror, gSkyLeft); lightingMaterial.y = packWater(material.diffuseColor, mirrored - gSkyOver * gSkyLeft, gSkyOver); }
+  }
+  if (gIce > 0.003) {
+    let grazing = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 5.0); let dome = reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3f(0.01));
+    fragColor = vec4f(mix(fragColor.rgb, dome, gIce * (0.02 + 0.75 * grazing)), 1.0);
   }
 //#old
   if (pool > 0.001) {
