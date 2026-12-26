@@ -12,15 +12,16 @@ const vec = a => Array.isArray(a) && a.length===3 && a.every(Number.isFinite);
 export function flockSettings(f, seed='cinema') {
   const fail = field => { throw Error('Invalid cinema flock '+field); };
   if (!f || typeof f!=='object' || Array.isArray(f)) fail('description');
-  const spec = { species:'goose', count:21, formation:'v', speed:17.1, seed, follow:0, ...f };
+  const spec = { species:'goose', count:21, formation:'v', speed:17.1, seed, follow:0, soar:0, ...f };
   for (const k in spec) {
-    if (!['species','count','formation','speed','seed','follow','start','heading','path'].includes(k)) fail(k);
+    if (!['species','count','formation','speed','seed','follow','soar','start','heading','path'].includes(k)) fail(k);
   }
   if (spec.species!=='goose') fail('species');
   if (!Number.isInteger(spec.count) || spec.count<15 || spec.count>40) fail('count');
   if (!['v','line','uneven'].includes(spec.formation)) fail('formation');
   if (!Number.isFinite(spec.speed) || spec.speed<10 || spec.speed>28) fail('speed');
   if (!Number.isInteger(spec.follow) || spec.follow<0 || spec.follow>=spec.count) fail('follow');
+  if (!Number.isFinite(spec.soar) || spec.soar<0 || spec.soar>1) fail('soar');
   if (typeof spec.seed!=='string' && !Number.isFinite(spec.seed)) fail('seed');
   if (spec.path!==undefined) {
     if (f.start!==undefined || f.heading!==undefined || !Array.isArray(spec.path)
@@ -189,6 +190,11 @@ class Flyway {
       b.phase = tau*this.freq*(t-depth/spec.speed) + 1.03*Math.sin(0.96*t+b.seed)+0.57*Math.sin(b.seed+wave);
       const glide = Math.abs((t+b.glide)%b.period-b.period*0.5);
       b.beat = (0.95+0.05*Math.cos(b.seed+0.7*t))*ease(saturate((glide-0.24)/0.35));
+      // On rising air most of them hold their wings out, and a few beats now and then run back along the line.
+      if (spec.soar) {
+        const turn = (t+0.052*depth+0.5*Math.sin(b.seed))/9.4+0.31, part = turn-Math.floor(turn), some = (1-spec.soar)*0.5+0.09;
+        b.beat *= 1-spec.soar*(1-ease(saturate(part/0.05))*ease(saturate((some-part)/0.05)));
+      }
       b.aim = 0.070*Math.sin(0.81*t+b.seed);
     }
     return birds[spec.follow];

@@ -63,7 +63,46 @@ function daylight(d, p, s, up) {
   return best;
 }
 
-function choreography(d, p, s, seed) {
+// The heights of a path counted from the ground under each of its keys, and an even line between them:
+// a low camera then rides the lie of the land and not every bump of it.
+function levelled(p, s) {
+  if (s.above !== 'path') return s;
+  const { up, at } = surface(p, { ...s, above: 'ground' }), zero = floor(p, up);
+  const rise = keys => keys?.map(k => ({ ...k, pos: [k.pos[0], at(k.pos).length() - zero, k.pos[2]] }));
+  return { ...s, above: 'plane', camera: s.relative && s.relative !== 'surface' ? s.camera : rise(s.camera), ship: rise(s.ship) };
+}
+
+// ARGALI finds its own way along the given places, as it does when it is called; the picture follows
+// a line drawn evenly through where its springs have thrown it.
+function driver(pool, p, places) {
+  const { patch, chassis } = pool, ahead = places[1].clone().sub(places[0]);
+  pool.flight = pool.errand = null;
+  patch.lay(p, places[0], ahead);
+  patch.gather(0, 0, 0, null);
+  chassis.gravity = p.gravity || 9.8;
+  chassis.up.set(0, 1, 0);
+  chassis.settle(0, 0, 0);
+  for (let i = 0; i < 120; i++) chassis.update(1 / 60);
+  chassis.takeHit();
+  pool.where = 'ground';
+  pool.pilot.begin();
+  let leg = 1;
+  const ride = { pos: places[0].clone(), dir: ahead.normalize(), up: places[0].clone().normalize() };
+  return { ride, step(dt) {
+    const here = pool.stand.local.lengthSq() ? pool.stand.local : places[0];
+    if (leg < places.length - 1 && here.distanceTo(places[leg]) < 9) { leg++; pool.pilot.begin(); }
+    pool.errand = 'come';
+    pool.target = { planet: p, local: places[leg] };
+    pool.goal.copy(places[leg]);
+    const k = 1 - Math.exp(-dt * 5), nose = v(0, 0, -1).applyQuaternion(pool.stand.quat);
+    ride.pos.lerp(here, k);
+    ride.up.copy(ride.pos).normalize();
+    ride.dir.lerp(nose, 1 - Math.exp(-dt * 1.6)).addScaledVector(ride.up, -ride.dir.dot(ride.up)).normalize();
+  } };
+}
+
+function choreography(d, p, given, seed) {
+  const s = levelled(p, given);
   const sample = timeline(s, seed);
   let { up, north, at } = surface(p, s);
   let pad;
@@ -93,9 +132,11 @@ function choreography(d, p, s, seed) {
     if (weight) turn.slerp(p.frameOrientation.clone().multiply(pad.parkedLocalQuat), weight);
     const craft = hull && planetPoint(local);
     const focus = d.flock?.at(t);
+    const car = s.rover && d.ride;
     const eye = s.relative === 'flock' ? planetPoint(focus.pos.clone()
       .add(v(...cam.pos).applyQuaternion(pose(focus.up, focus.dir))))
       : s.relative === 'ship' ? craft.clone().add(v(...cam.pos).applyQuaternion(turn))
+      : s.relative === 'rover' ? planetPoint(v(...cam.pos).applyQuaternion(pose(car.up, car.dir)).add(car.pos))
       : s.relative === 'station' ? station().add(v(...cam.pos).applyQuaternion(port.group.quaternion))
         : planetPoint(at(cam.pos, 0.45));
     const here = p.worldPositionToLocal(eye, v()), n = here.clone().normalize();
@@ -106,6 +147,7 @@ function choreography(d, p, s, seed) {
     return { cam, hull, local, turn, craft, eye, here, clearance: here.length() - safe + 0.45 };
   }
   const { nav, camera, ship } = d;
+  d.steer = s.rover ? driver(NMS.rover, p, s.rover.path.map(([x, z]) => at([x, 0, z]))) : null;
   d.velocity = v();
   d.hours = t => base + sample(t).hours;
   d.place = () => {
@@ -113,7 +155,7 @@ function choreography(d, p, s, seed) {
     const { cam, hull, local, turn, craft, eye, here, clearance } = positions(t);
     const a = Math.max(0, t - 0.002), b = Math.min(s.duration, t + 0.002);
     const ref = transform(here), upWorld = v(0,1,0).applyQuaternion(ref);
-    const target = s.look === 'flock' ? planetPoint(d.flock.at(t).pos).sub(eye)
+    const target = s.look === 'rover' ? planetPoint(d.ride.pos.clone().addScaledVector(d.ride.up, 1.1)).sub(eye) : s.look === 'flock' ? planetPoint(d.flock.at(t).pos).sub(eye)
       : Array.isArray(s.look) ? planetPoint(at(s.look)).sub(eye)
       : s.look === 'station' ? station().sub(eye) : s.look === 'sun' ? p.sunDirWorld.clone()
         : s.look === 'ship' ? craft.clone().sub(eye)
@@ -225,7 +267,7 @@ async function settle(d, p, cut) {
     await sleep(3);
     const refine = !count || jobs.tiles || quiet;
     if (refine) for (const body of d.universe.planets()) {
-      if (body === p || d.pendingChunks(body.lod) || body.waterLod && d.pendingChunks(body.waterLod)) {
+      if (body.lod?.update && (body === p || d.pendingChunks(body.lod) || body.waterLod && d.pendingChunks(body.waterLod))) {
         const eye = body === p ? local : body.worldPositionToLocal(d.nav.pos, v());
         // Re-running Planet.update would feed a zero-length timestamp to
         // SurfaceMotion and erase the look-ahead of a descending camera.
@@ -274,6 +316,15 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
   }
   await device.queue.onSubmittedWorkDone();
   const i = s.planet ?? 0, p = NMS._planet(i);
+  // A game that has already made a shot: its clocks run on. Every sky is laid anew, the first
+  // one too: what the game had been showing before is no part of the shot.
+  const since = d.since ? d.since + 10 : 100;
+  d.universe.planets().forEach((body, k) => {
+    if (!d.since && k !== i) return;
+    delete body.setWeatherTime;
+    NMS.setWeatherFixture(k, null);
+    NMS.setCloudsVisible(true, k);
+  });
   if (!p || !NMS.teleport(i, 0.2, { dir: s.dir })) throw Error('Invalid planet ' + i);
   NMS.setAdaptiveQualityLocked(true);
   NMS.setTimeFrozen(true);
@@ -285,7 +336,9 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
     NMS.setWeatherFixture(i, createWeatherFixture(s.weather || 'cumulus', override));
   }
   NMS.setCloudsVisible(s.clouds !== false, i);
+  if (s.rover) await NMS.rover.load(); else if (d.steer) NMS.rover.stow();
   const base = choreography(d, p, s, seed);
+  d.ride = d.steer?.ride;
   // The sky of another hour than the sun's: what was found under one light is kept under the next.
   delete p.setWeatherTime;
   d.weatherShift = s.weatherHours === undefined ? 0 : s.weatherHours - d.hours(0);
@@ -308,7 +361,7 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
   const canvas = NMS._renderer.domElement, steps = exposure(fps, samples, shutter);
   const plate = samples > 1 ? exposer(device, innerWidth, innerHeight) : null;
   const step = async (index, { at, dt }) => {
-    const now = index / fps + at, seconds = 100 + now;
+    const now = index / fps + at, seconds = since + warmup / fps * !!d.since + now;
     d.dt = dt;
     d.t = Math.max(0, now);
     d.settling = index < 0;
@@ -323,6 +376,7 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
     // Keep the smaller shader clock separate for float precision.
     const stamp = 3600000 + seconds * 1000;
     performance.now = () => stamp;
+    d.steer?.step(dt);
     d.updateFrame(stamp);
     const waits = await settle(d, p, index === -warmup);
     if (index === -warmup) pipeline.invalidateTemporalHistory('cinema-cut');
@@ -354,6 +408,7 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
       speed: d.speed, ms: wall() - start, sequence: pipeline.frameState.sequence };
   };
   for (let i = -warmup; i < 0; i++) await d.tick(i, false);
+  d.since = since + warmup / fps + s.duration;
   return { base, planet: p.name, radius: p.R, altitude: NMS.stats().alt, gpu: NMS.stats().gpu,
     renderer: 'webgpu', quality: d.profile ? 'cinema' : NMS.stats().quality, baseQuality: NMS.stats().quality,
     shadowSize: pipeline.world.shadow?.size?.[0], voxels: NMS._ff.voxels?.revision,
