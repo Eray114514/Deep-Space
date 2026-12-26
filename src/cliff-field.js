@@ -10,6 +10,7 @@ import { discover } from './vegetation/surface-cells.js';
 import { publishScanBatch } from './vegetation/scan-batch.js';
 import { WALL_TIERS, PIECE, buildWallCell } from './cliff-placement.js';
 import { groundColour, bedrockColour } from './rock-cover.js';
+import { landRockAt } from './landform/palette.js';
 import { packSoil } from './rock-lanes.js';
 import { webgpuPort } from './webgpu/registry.js';
 
@@ -153,9 +154,11 @@ export class CliffField {
       const o = k * PIECE.stride, scan = this.scans[data[o]], look = this.look(data[o + 1], data[o + 2], data[o + 3], data[o + PIECE.height]);
       cell.soil[k] = look.soil;
       const shade = 0.9 + 0.2 * data[o + PIECE.own];
-      cell.colour[k * 3] = shade * look.rock.r / scan.mean.r;
-      cell.colour[k * 3 + 1] = shade * look.rock.g / scan.mean.g;
-      cell.colour[k * 3 + 2] = shade * look.rock.b / scan.mean.b;
+      // (each by its own height up the wall: one block of country has a dozen beds in it)
+      const rock = this.planet.landform ? landRockAt(this.planet, _up.set(data[o + 1], data[o + 2], data[o + 3]).normalize(), data[o + PIECE.height], _colour) : look.rock;
+      cell.colour[k * 3] = shade * rock.r / scan.mean.r;
+      cell.colour[k * 3 + 1] = shade * rock.g / scan.mean.g;
+      cell.colour[k * 3 + 2] = shade * rock.b / scan.mean.b;
     }
   }
 
