@@ -8,6 +8,7 @@ import { blowdown, underTrees } from './woodland-pattern.js';
 import { landColourAt } from '../landform/palette.js';
 import { SCRUB_DENSITY, SCRUB_MOST, SCRUB_WALL, growsScrub, scrubChance, scrubDry, scrubFoot, scrubKind } from './scrub-country.js';
 import { coldAt, treeCountry, wetAt } from './tree-country.js';
+import { packStand, stature } from './stand-age.js';
 
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
 const corners = Array.from({length:4},()=>new THREE.Vector3());
@@ -443,7 +444,7 @@ export function describe(p,cell,field) {
     }
   }
   data[15]=treeDensity*area;
-  centre.toArray(data,16); data[19]=cover;
+  centre.toArray(data,16); data[19]=wood ? packStand(cover,stature(p,centre)) : cover;
   // A tree cell has no grass or shrubs: those two slots hold the grove bits.
   if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=strays ? openDensity : openDensity*area; }
   if (!wood && !shrub) {

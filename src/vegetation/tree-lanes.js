@@ -156,7 +156,7 @@ export function treeSorts(d, base, cellSeed, stride) {
   for (let lane=0;lane<sorts.length;lane++) {
     const seed=plantSeed(cellSeed,lane,1), grove=groveBit(words,base,lane);
     const kind=treeKind(d,base,cellSeed,lane,stride,grove,seed);
-    sorts[lane]=kind | treeStage(treeAge(kind,cellSeed,lane,stride,seed),crowdAt(words,base,lane,stride,d[base+19]))<<6;
+    sorts[lane]=kind | treeStage(treeAge(kind,cellSeed,lane,stride,seed),crowdAt(words,base,lane,stride,d[base+19]%2))<<6;   // (what more there is of it: packStand in stand-age.js)
   }
   return sorts;
 }
