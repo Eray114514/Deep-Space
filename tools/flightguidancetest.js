@@ -169,6 +169,28 @@ for (const hz of [10, 30, 60, 120]) {
   assert.ok(ctl.fieldSpeed < 10);
 }
 
+// A world with 6 km summits and a ship diving at its plains: the held burn
+// carries her down to the handover without a stop in mid-air. A mountain that
+// really stands in the way still stops her.
+const plain = { name: 'plain', R: 600000, hAmp: 6000, posUniv: new Vector3(), summit: 0, altitudeAt(p) { return p.length() - this.R - this.summit; } };
+for (const hz of [30, 60]) for (const summit of [0, 5900]) {
+  plain.summit = summit;
+  launch(plain.R + 40000, plain);
+  ctl.fieldSpeed = 0;
+  keys.ShiftLeft = true;
+  ctl.surfaceUp.set(0, 0, 1);
+  let stops = 0;
+  for (let i = 0; i < hz * 60 && ctl.cruise && !stops; i++) {
+    ctl.altitude = nav.pos.z - plain.R; // open country below, the summit ahead
+    ctl.update(1 / hz);
+    if (ctl.braking) stops++;
+  }
+  const height = nav.pos.z - plain.R - summit;
+  for (let i = 0; summit && i < hz * 20; i++) ctl.update(1 / hz);
+  if (summit) assert.ok(stops && !ctl.speed && nav.pos.z - plain.R - summit > 0, JSON.stringify({ hz, height, stops }));
+  else assert.ok(!stops && !ctl.blockedInputs && height > 5000 && height < 5600, JSON.stringify({ hz, height, stops }));
+}
+
 const c = new FlightCourse();
 nav.pos.setScalar(0);
 const moon = { R: 3000, posUniv: new Vector3(10000, 0, -60000), frameVelocity: new Vector3(-5000, 0, 0) };

@@ -507,11 +507,11 @@ export class SpaceControls {
     // Emergency braking is reserved for a late intercept, e.g. after a
     // turn. Normal arrivals are constrained continuously by limitAt().
     const reserve = this.speed * (dt + .12) + 60;
-    if (course.solid <= this.stopDistance + reserve) {
+    if (course.wall <= this.stopDistance + reserve) {
       if (!this.braking) this.toggleBrake();
       // A late turn can reveal a nearer intersection than the nominal X
       // corridor. Tighten only the field collapse, never jump the hull.
-      const available = course.solid - reserve - stoppingDistance(nav.vel.length());
+      const available = course.wall - reserve - stoppingDistance(nav.vel.length());
       this.exitBrake = Math.max(this.exitBrake, this.fieldSpeed ** 2 / (2 * Math.max(1, available)));
     }
   }
