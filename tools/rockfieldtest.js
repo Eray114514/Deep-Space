@@ -306,9 +306,9 @@ for (const flat of [true, false]) {
     draw(cut * 1.1, level + 1);
   }
   assert.deepEqual(boulder.root.toArray(), [0, 100, 0]);
-  // Approached from out of sight, a rock is its full size from the first
-  // frame that draws it. Only the share of its pixels changes.
-  let shares = 0;
+  // Approached from out of sight, a rock comes up out of the ground, whole: every
+  // pixel of it is there at whatever distance the eye stops (a share of them is a sieve).
+  let sizes = 0;
   const cell = stream.tiers[0].cells.get(1);
   cell.since = asset.since = -1e6;
   for (const fades of [true, false]) {
@@ -319,16 +319,15 @@ for (const flat of [true, false]) {
       const mesh = stream.meshes.find(m => m.count);
       if (!mesh) { assert.equal(before, 0, 'a rock that has come in stays'); continue; }
       const m = mesh.instanceMatrix.array;
-      assert.deepEqual([m[0], m[5], m[10]], [1, 1, 1]);
-      const share = 1 - m[3];
-      assert.ok(share >= before && share <= 1);
-      if (!fades) assert.equal(share, 1);
-      else if (share < 1) shares++;
-      before = share;
+      assert.equal(m[3], 0);
+      assert.ok(m[0] === m[5] && m[0] === m[10], 'it keeps its shape');
+      assert.ok(m[0] >= before && m[0] <= 1);
+      if (m[0] < 1) sizes++;
+      before = m[0];
     }
     assert.equal(before, 1);
   }
-  assert.ok(shares > 5, 'the dither covers a stretch of the approach');
+  assert.ok(sizes > 5, 'it takes a stretch of the approach');
   // One whose scan only arrives when it is already in sight does the same, by the clock.
   asset.fades = true;
   asset.since = performance.now() - 350;

@@ -127,8 +127,9 @@ fn stoneShadow(reach: vec3f, middle: vec3f, turn: f32, axes: mat3x3f, ground: ve
   return vec4f(foot, 1.0);
 }
 
-fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, own: vec3f, uv: vec2f) -> VOut {
+fn stoneVertex(position: vec3f, normal: vec3f, placed: mat4x4f, color: vec3f, own: vec3f, uv: vec2f) -> VOut {
   var out: VOut;
+  var m = placed;
   let away = length((object.modelViewMatrix * vec4f(m[3].xyz, 1.0)).xyz);
   var tint = color;
   var missing = m[0].w;
@@ -144,8 +145,13 @@ fn stoneVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, own: ve
     tint = farTint(color.x, color.z);
     // (on open regolith, as the walker's own do: rock-field.js)
     if (kin != 2u) { tint *= 1.0 + U.uDust * smoothstep(36.0, 235.0, away / sight); }
-    missing = max(smoothstep(0.72 * rim, rim, away), 1.0 - smoothstep(0.0, 0.7, U.uNow - color.y));
-    gone = away < hand || missing > 0.98;
+    missing = 1.0 - smoothstep(0.0, 0.7, U.uNow - color.y);
+    // Out there it is as large as there is of it. (Thinned by the grain instead, a stone the
+    // eye stays at that distance from is a sieve for as long.)
+    let grown = 1.0 - smoothstep(0.72 * rim, rim, away);
+    gone = away < hand || missing > 0.98 || grown < 0.04;
+    let much = max(grown, 0.04);
+    for (var i = 0; i < 3; i++) { m[i] = vec4f(m[i].xyz * much, m[i].w); }
     if (gone && uv.x > -50.0) { out.position = absent(vec4f((m * vec4f(position, 1.0)).xyz, 1.0)); return out; }
   }
   if (m[3].w == 0.0) { out.position = vec4f(0.0, 0.0, -1.0, 1.0); return out; }

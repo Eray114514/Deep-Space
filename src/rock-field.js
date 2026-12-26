@@ -812,9 +812,10 @@ export class RockField {
           if (!rock.asset.meshes) continue;
           const distance = rock.root.distanceTo(camLocal), twin = this.beyond && rock.asset.fades && !rock.asset.wood;
           // A rock is drawn as far as it can be made out, and comes in over the last stretch.
-          let shown = rockPresence(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith);
+          // (Larger and larger, for the eye that stays at such a distance would see through a grain.)
+          let grown = rockPresence(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith);
           if (grove && rock.asset.role === 'log' && distance < 76 && grove.intersectsTrunk(rock)) {
-            shown *= smooth(52,76,distance);
+            grown *= smooth(52,76,distance);
           }
           // A ship comes down on its pad whatever lay there: rocks under the hull go into the ground as it settles.
           let raised = 1;
@@ -828,9 +829,9 @@ export class RockField {
             come = smooth(0, SETTLED, age);
             this.dirty = true;
           }
-          shown *= come;
-          if (distance < 540 && !rock.asset.flat && rock.footprint * raised * shown > 0.45) {
-            const r = rock.footprint * raised * shown;
+          let shown = come;
+          if (distance < 540 && !rock.asset.flat && rock.footprint * raised * grown * shown > 0.45) {
+            const r = rock.footprint * raised * grown * shown;
             if (this.groundContacts[contacts] !== rock || Math.abs(rock.contactRadius - r) > 0.1) {
               changed = true;
               rock.contactRadius = r;
@@ -839,8 +840,8 @@ export class RockField {
           }
           // Its far one has taken over from it out there.
           const hand = twin ? handAt(rock.sight, tier.radius) : Infinity;
-          if (twin) shown = distance < hand * 1.05 + slack ? come : 0;
-          if (shown < 0.02 || raised < 0.02) continue;
+          if (twin) { shown = distance < hand * 1.05 + slack ? come : 0; grown = 1; }
+          if (shown < 0.02 || raised * grown < 0.04) continue;
           // Without the dither (WebGL) they come in whole, each at its own distance.
           if (shown < 1 && !rock.asset.fades) {
             if (shown < (rock.turn + 0.5) / 8) continue;
@@ -857,7 +858,7 @@ export class RockField {
           rock.level = level;
           if (distance < HEAP_REACH && rock.asset.fades && raised === 1 && distance < heapReach(rock, rocks.biome)) this.footed.set(rock, rocks.biome);
           _m.compose(_v.copy(rock.root).sub(this.origin).addScaledVector(rock.up, lift), rock.quaternion,
-            _s.set(rock.scale * raised, rock.tall * raised, rock.scale * raised));
+            _s.set(rock.scale * raised, rock.tall * raised, rock.scale * raised).multiplyScalar(grown));
           if (rock.asset.fades) {   // (rock-lanes.js)
             _m.elements[3] = 1 - shown;
             _m.elements[7] = rock.soil;
@@ -873,7 +874,7 @@ export class RockField {
             .toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
           count++;
-          if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35 && raised * shown > 0.6) {
+          if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35 && raised * grown * shown > 0.6) {
             rock.renderScale = raised;
             rock.renderLift = lift;
             this.close.push(rock);
