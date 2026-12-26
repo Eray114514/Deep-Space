@@ -1207,8 +1207,8 @@ export class WalkControls {
       // Whoever lies on the water lies along the swell.
       this.frame(_u, _swellR, _swellF);
       _swellF.multiplyScalar(Math.cos(this.yaw)).addScaledVector(_swellR, Math.sin(this.yaw));
-      const behind = this.sampleWater(p, _swellR.copy(this.posLocal).addScaledVector(_swellF, -1.5));
-      const swell = behind ? clamp(Math.atan2(surfaceR - behind.surfaceRadius, 1.5), -.45, .45) : 0;
+      const behind = this.sampleWater(p, _swellR.copy(this.posLocal).addScaledVector(_swellF, -1.7));
+      const swell = behind ? clamp(Math.atan2(surfaceR - behind.surfaceRadius, 1.7), -.45, .45) : 0;
       this.swimSwell += (swell - this.swimSwell) * (1 - Math.exp(-6 * step));
       this.vR += (-SWIM.spring * (r - floatR) - SWIM.damping * this.vR) * step;
       r += this.vR * step;

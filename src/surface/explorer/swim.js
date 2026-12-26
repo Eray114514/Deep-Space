@@ -179,12 +179,17 @@ export function swimming(pose, { phase = 0, tread: still = phase, move = 0, spri
     pose.curl[i] = s.curl;
     pose.shrug[i].identity();
   }
-  if (!swell || move < .001) return;
+  if (move < .001) return;
   // Lying along the swell: turned whole about the eyes.
   _q.setFromAxisAngle(X, swell * move);
   _p.set(0, surface, eyeZ);
   for (const at of [pose.pelvis, ...pose.ankle]) at.sub(_p).applyQuaternion(_q).add(_p);
   for (const turn of [pose.pelvisQ, ...pose.foot]) turn.premultiply(_q);
   for (const knee of pose.knee) knee.applyQuaternion(_q);
+  // The heels break the water, and are not waved about over it.
+  for (const at of pose.ankle) {
+    const over = at.y - (surface - (at.z - eyeZ) * Math.tan(swell * move)) - .03;
+    if (over > 0) at.y -= over * .85 * move;
+  }
   chestTurn(pose, chest);
 }

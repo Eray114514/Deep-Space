@@ -158,7 +158,9 @@ struct VOut {
 // neither, only a sky. sun, ray, up in the world; spread: of the ray, to a pixel.
 const SIGHT = array<f32, 10>(3.0, 5.5, 9.0, 14.0, 22.0, 35.0, 56.0, 90.0, 150.0, 260.0);
 fn skyToward(ray: vec3f, rough: f32) -> vec3f {
-  return samplePMREM(envMap, envMapSampler, U.envMapRotation * ray, rough).rgb * U.envMapIntensity;
+  let h = saturate(0.5 + 1.5 * dot(ray, U.uWoodUp));
+  return samplePMREM(envMap, envMapSampler, U.envMapRotation * ray, rough).rgb * U.envMapIntensity
+    + lights.hemisphereLights[0].skyColor * RECIPROCAL_PI * h;
 }
 fn placeOnChart(place: vec3f) -> vec2f {
   let size = 1.0 / max(length(U.uWoodStandU.xyz), 1e-7);
@@ -172,54 +174,64 @@ fn landAbout(ray: vec3f, eye: vec3f, sun: vec3f, sunColor: vec3f, spread: f32, r
   let slope = rise / level;
   let hemi = lights.hemisphereLights[0];
   let skyline = skyToward(normalize(along + up * 0.06), 0.2);
+  // what the ground gives back of the sun, and of the sky when there is none
+  let earth = RECIPROCAL_PI * (hemi.groundColor + hemi.skyColor * mix(vec3f(0.14), 0.21 * hemi.groundColor / max(max(hemi.groundColor.r, max(hemi.groundColor.g, hemi.groundColor.b)), 1e-5), 0.8));
   let facing = saturate(0.5 - 0.5 * dot(along, sun));
   let high = saturate(dot(sun, up) * 4.0 + 0.2);
   let lit = RECIPROCAL_PI * (hemi.skyColor * 0.9 + hemi.groundColor * 0.7 + sunColor * high * (0.16 + 0.75 * facing * facing));
-  let leaves = vec3f(0.066, 0.088, 0.036) * lit;
-  let bark = vec3f(0.085, 0.070, 0.054) * lit;
+  let leaves = vec3f(0.112, 0.140, 0.066) * lit;
+  let bark = vec3f(0.120, 0.106, 0.088) * lit;
   let course = placeOnChart(along) - placeOnChart(vec3f(0.0));
   var seen = vec3f(0.0);
   var through = 1.0;
+  var beyond = 0.0;
   for (var i = 0; i < 10; i++) {
     let d = SIGHT[i];
     let h = 1.62 + slope * d;
     if (h < 0.0) { break; }
-    if (h > 27.0) { continue; }
+    if (h > 27.0 && d < 50.0) { continue; }
     let place = eye + along * d;
     let roof = woodRoofAt(place, U.uWoodStand.w);
+    if (d > 50.0) { beyond = max(beyond, roof); }
     if (roof < 0.02) { continue; }
     let m = placeOnChart(place);
     let clear = 1.0 - smoothstep(0.25, 1.0, spread * d);
     let haze = 1.0 - exp(-d / 700.0);
-    // one stem to a square of ground
-    let square = floor(m / 4.4);
-    let own = hash2(square + 11.0);
-    let off = (square + 0.2 + 0.6 * own) * 4.4 - m;
-    let beside = abs(off.x * course.y - off.y * course.x);
+    // one stem to every five metres round
+    let stems = round(1.2566 * d);
+    let turn = (atan2(course.y, course.x) / 6.28319 + 0.5) * stems;
+    let own = hash2(vec2f(floor(turn), f32(i) * 7.0 + 11.0));
+    let beside = abs(fract(turn) - 0.25 - 0.5 * own.x) * 6.28319 * d / stems;
     let girth = mix(0.12, 0.34, own.x * own.x);
     let stem = (1.0 - smoothstep(girth, girth + max(0.03, spread * d), beside)) * step(own.y, roof) * step(h, 14.0) * min(1.0, girth / max(spread * d, 0.01));
     seen += through * stem * mix(bark * (0.6 + 0.8 * own.x), skyline, haze);
     through *= 1.0 - stem;
     let sprays = mix(0.5, grainAt(vec3f(m * 1.7, h * 1.4)), clear);
     let ragged = 0.6 * grainAt(vec3f(m * 0.5, h * 0.42)) + 0.4 * sprays;
+    let fleck = mix(0.5, grainAt((along + up * slope) * 21.0 + f32(i) * 3.0), 1.0 - smoothstep(0.012, 0.05, spread));
     let top = (8.0 + 17.0 * grainAt(vec3f(m * 0.16, 5.0))) * (0.55 + 0.45 * roof);
     let leafy = smoothstep(1.5, 5.0, h + 2.5 * (ragged - 0.5)) * (1.0 - smoothstep(top * 0.70, top, h + 7.0 * (ragged - 0.5)));
-    let thick = leafy * smoothstep(0.42, 0.62, ragged * 0.90 + roof * 0.17) * min(1.0, roof * 1.6);
-    seen += through * thick * mix(leaves * (0.15 + 1.9 * ragged * ragged * 2.0), skyline, haze);
+    let thick = leafy * smoothstep(0.42, 0.62, ragged * 0.90 + roof * 0.17) * max(min(1.0, roof * 1.6), 1.0 - exp(-roof * d * 0.05));
+    seen += through * thick * mix(leaves * (0.10 + 1.0 * smoothstep(0.32, 0.66, ragged) + 1.5 * smoothstep(0.38, 0.72, fleck)), skyline, haze);
     through *= 1.0 - thick;
   }
   if (slope >= 0.0) {
     // the last of the land stands a little over the level
     let ridge = 0.010 + 0.050 * grainAt(along * 3.1 + 7.0) + 0.012 * grainAt(along * 17.0);
-    let hill = 1.0 - smoothstep(ridge - max(spread, 0.004), ridge + max(spread, 0.004), slope);
-    return seen + through * mix(skyToward(ray, rough), mix(hemi.groundColor * RECIPROCAL_PI, skyline, 0.55), hill);
+    let soft = max(spread, 0.004);
+    let hill = 1.0 - smoothstep(ridge - soft, ridge + soft, slope);
+    var far = mix(skyToward(ray, rough), mix(earth, skyline, 0.55), hill);
+    // and the wood that stands on it
+    let crowns = (0.055 + 0.085 * grainAt(along * 8.0 + 3.0) + 0.050 * grainAt(along * 29.0)) * smoothstep(0.02, 0.22, beyond);
+    far = mix(far, mix(leaves * (0.7 + 1.3 * grainAt(along * 23.0 + up * slope * 60.0)), skyline, 0.18), 1.0 - smoothstep(crowns - soft, crowns + soft, slope));
+    return seen + through * far;
   }
   let d = min(1.62 / -slope, 5000.0);
   let place = eye + along * d;
   let roof = woodRoofAt(place, U.uWoodStand.w);
   let m = placeOnChart(place);
   let patches = 0.55 * smoothstep(0.30, 0.68, grainAt(vec3f(m * 0.17, 9.0))) + 0.25 * grainAt(vec3f(m * 0.55, 4.0)) + 0.20 * mix(0.5, grainAt(vec3f(m * 1.9, 2.0)), 1.0 - smoothstep(0.35, 1.2, spread * d));
-  var ground = hemi.groundColor * RECIPROCAL_PI * (0.35 + 1.90 * patches) * mix(1.0, 0.45, roof);
+  var ground = earth * (0.35 + 1.90 * patches) * mix(1.0, 0.70, roof);
   if (lights.numPointLights > 0u) { ground += lights.pointLights[0].color * 0.018 / (2.6 + d * d); }
   // and the wearer stands in the light of the nearest of it
   ground *= mix(0.30, 1.0, smoothstep(0.4, 2.4, d));
@@ -391,7 +403,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   var outside = 1.0;
   if (U.room < 0.5 && lights.numHemisphereLights > 0u) {
     let day = smoothstep(0.01, 0.12, dot(lights.hemisphereLights[0].skyColor, vec3f(0.333)));
-    outside = mix(mix(0.62, 0.40, day), 1.0, metalnessFactor);
+    outside = mix(mix(1.0, 0.40, day), 1.0, metalnessFactor);
   }
   let diffuseColor = vec4f(albedo * outside, 1.0);
   var material: PhysicalMaterial;
@@ -450,7 +462,8 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   radiance *= wood.sky;
   let ray = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir, geometryNormal), frame.viewMatrix);
   let bend = fwidth(ray);
-  if (kind == ${KIND.visor}u && U.room < 0.5 && U.useEnvMap > 0.5 && lights.numHemisphereLights > 0u && lights.numDirectionalLights > 0u) {
+  let mirrors = kind == ${KIND.visor}u && U.room < 0.5 && U.useEnvMap > 0.5 && lights.numHemisphereLights > 0u && lights.numDirectionalLights > 0u;
+  if (mirrors) {
     let key = lights.directionalLights[0];
     radiance = landAbout(ray, (vec4f(geometryPosition, 0.0) * frame.viewMatrix).xyz, transformDirectionByInverseViewMatrix(key.direction, frame.viewMatrix),
       key.color, max(bend.x, max(bend.y, bend.z)), material.roughness);
@@ -458,8 +471,16 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   if (in.vRoof > 0.01 && lights.numDirectionalLights > 0u) {
     irradiance += lights.directionalLights[0].color * sunOnRoof(in.vDirectionalShadowCoord0) * wood.leaves;
   }
+  let shone = reflectedLight.indirectSpecular;
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
-  // @lighting exportMade(false);
+  // The sky and the ground are in the picture already, and not laid over it again.
+  let both = radiance + getIndirectLightRadiance(geometryViewDir, geometryNormal, material.roughness);
+  if (mirrors) {
+    reflectedLight.indirectSpecular = shone + (reflectedLight.indirectSpecular - shone) * radiance / max(both, vec3f(1e-6));
+  }
+  // A cloud takes the sun off whatever is on record, to a floor that is brighter
+  // than a wood in a mirror. But for the sun's own glint the visor is not lit by it.
+  // @lighting exportMade(mirrors && dot(reflectedLight.directSpecular, vec3f(1.0)) < 0.02);
   // a screen is as bright as the light about it asks for
   if (U.room < 0.5 && lights.numHemisphereLights > 0u) { glow *= clamp(dot(lights.hemisphereLights[0].skyColor, vec3f(0.14)), 0.015, 0.7); }
   // and the lamps burn when the light at the brow does
