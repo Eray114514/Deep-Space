@@ -44,7 +44,7 @@ def held(v):
     for at in (.172, UPPER - .044, UPPER + .038):
         h = np.maximum(h, on_arm * strap(t - at, .010))
     h = np.maximum(h, on_arm * np.clip((t - .372) / .01, 0, 1))
-    for at in (.792, .690, .578, .462):
+    for at in (.748, .578, .462):
         h = np.maximum(h, on_leg * strap(y - at, .010))
     h = np.maximum(h, on_leg * np.clip((.430 - y) / .01, 0, 1))
     h = np.maximum(h, ~on_arm * strap(y - 1.006, .020))
@@ -62,6 +62,15 @@ def ceiling(p):
     front = np.where((y > 1.155) & (y < 1.475) & (z < 0) & (ax < .20), torso.breast(p) + F(.0150), F(-.2))
     back = np.where((y > 1.105) & (y < 1.475) & (z > .06) & (ax < .115), z - F(.112), F(-.2))
     return np.maximum(front, back)
+
+
+def creased(v):
+    """The hollows that a joint folds the cloth into: elbow, knee and armpit."""
+    s, q, t, on_arm, on_leg = places(v)
+    elbow = on_arm * np.exp(-((t - UPPER) / .055)**2) * ramp(.030, -.020, q[:, 2])
+    knee = on_leg * np.exp(-((v[:, 1] - .525) / .060)**2) * ramp(-.015, .030, v[:, 2])
+    pit = np.exp(-(((s - np.array([.165, 1.395, .0])) / np.array([.060, .065, .11]))**2).sum(1))
+    return np.maximum(np.maximum(elbow, knee), pit)
 
 
 def cut(v, i, j):
@@ -85,6 +94,9 @@ def cut(v, i, j):
     hip = np.exp(-((y - .90) / .06)**2) * ~on_arm
     long += hip * .05
     wide += hip * .03
+    deep = creased(m)
+    long += deep * .20
+    wide += deep * .05
     # no cloth is evenly loose: patches of more and less, on the slant
     rng = np.random.default_rng(11)
     f = rng.normal(size=(18, 3)) * 17
@@ -127,7 +139,8 @@ def settle(v, quads, tris, rounds):
     p = v - nrm * (.0036 * hold)[:, None]
     f = rng.normal(size=(40, 3)) * 38
     p += nrm * (np.abs(np.sin(v @ f.T + rng.uniform(0, 6.28, 40)).mean(1)) * .012 * free)[:, None]
-    inner = -.004
+    deep = creased(v)
+    inner = -.004 - .004 * deep
     vel = np.zeros_like(p)
     d0 = g0 = p0 = None
     fall = np.array([0, -1, 0]) * float(os.environ.get('FALL', 1.2e-6))
@@ -156,7 +169,7 @@ def settle(v, quads, tris, rounds):
         p -= np.clip(c0 + ((p - p0) * h0).sum(1), 0, .0015)[:, None] * h0
         p += np.clip(inner - gap, 0, .003)[:, None] * g0
         # and it cannot stand off further than the cut allows
-        p -= np.clip(gap - .011, 0, .003)[:, None] * g0
+        p -= np.clip(gap - .011 - .006 * deep, 0, .003)[:, None] * g0
         vel = p - old
         # what lies on the body does not slide along it
         rest = np.clip(1 - (gap + .004) / .005, 0, 1)[:, None] * .6

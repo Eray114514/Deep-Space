@@ -2347,8 +2347,14 @@ const walkCtl = new WalkControls(renderer.domElement, {
     const planet = walkCtl.planet;
     if (!planet) return;
     waterInteraction.setPlanet(planet.seed);
-    waterInteraction.inject(_v4.copy(walkCtl.posLocal).normalize().multiplyScalar(planet.seaRadius),
-      { strength: 0.34 + 0.2 * info.sprint, speed: 4.6 + info.speed, foam: 0.3 + 0.3 * info.sprint });
+    // The ring opens where the hand or the feet are.
+    walkCtl.frame(_up.copy(walkCtl.posLocal).normalize(), _v2, _v3);
+    const { yaw } = walkCtl, { ahead = 0, side = 0 } = info;
+    _v4.copy(walkCtl.posLocal)
+      .addScaledVector(_v3, ahead * Math.cos(yaw) - side * Math.sin(yaw))
+      .addScaledVector(_v2, ahead * Math.sin(yaw) + side * Math.cos(yaw));
+    waterInteraction.inject(_v4.normalize().multiplyScalar(planet.seaRadius),
+      { strength: 0.34 + 0.1 * info.sprint, speed: 4.6 + info.speed, foam: 0.3 + 0.3 * info.sprint });
   },
 });
 
@@ -7598,7 +7604,8 @@ function stageApproachResources(ports, world, planet, alt) {
   if (planet && !planet.isGasGiant && planet.landable !== false && alt < 320000 && state === 'space') {
     // The survey suit and the active weapon have immutable bind-pose
     // geometry. Prepare only the sections used on first exit.
-    if (!stageStaticMesh(world, surfaceGameplay.fpBody?.mesh, budget)
+    const suit = surfaceGameplay.fpBody;
+    if ((suit?.loaded && !stageStaticMesh(world, suit.root, budget))
         || !stageStaticMesh(world, surfaceWeapons.models[surfaceWeapons.index]?.group, budget)
         || !stageStaticMesh(world, surveyUnits.fleet && surveyUnits.root, budget)) return;
   }

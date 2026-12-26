@@ -3,14 +3,18 @@ one band of second shell running from the chin round to the back."""
 from field import *
 
 PARTS = {}
-CENTRE = V(0, 1.722, .004)
+CENTRE = V(0, 1.676, .014)
 SCALE = F(1.03)
-PIVOT = V(0, 1.642, .006)          # the head turns about this; the seal is a ball round it
+PIVOT = V(0, 1.596, .014)          # the head turns about this; the seal is a ball round it
+
+
+# The parts' boxes were drawn before the head was let down into the collar.
+DOWN = np.array([0, CENTRE[1] - 1.708, CENTRE[2] - .004])
 
 
 def part(name, material, lo, hi, tris, h=.0010, mirror=False):
     def keep(fn):
-        PARTS[name] = dict(fn=fn, material=material, lo=lo, hi=hi, tris=tris, h=h, bone='head', mirror=mirror)
+        PARTS[name] = dict(fn=fn, material=material, lo=tuple(np.add(lo, DOWN)), hi=tuple(np.add(hi, DOWN)), tris=tris, h=h, bone='head', mirror=mirror)
         return fn
     return keep
 
@@ -227,7 +231,7 @@ def rail(p):
     return np.maximum(d, -(body(p) + F(.0046)))
 
 
-@part('helmet-seal', 'rubber', (-.11, 1.545, -.10), (.11, 1.65, .11), 3600, .0010)
+@part('helmet-seal', 'rubber', (-.11, 1.535, -.11), (.11, 1.65, .11), 3600, .0010)
 def seal(p):
     """The ball that turns in the collar's ring, whichever way the head goes."""
     q = p - PIVOT

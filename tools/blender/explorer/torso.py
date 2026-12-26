@@ -245,18 +245,18 @@ def ringed(p, y0, rx, rz, zc=.010, tilt=.10):
     return q, p[:, 1] - F(y0) - F(tilt) * (p[:, 2] - F(zc))
 
 
-@part('collar', 'pearl', (-.17, 1.45, -.15), (.17, 1.65, .17), 7000, .0012)
+@part('collar', 'pearl', (-.17, 1.43, -.15), (.17, 1.65, .18), 11000, .0012)
 def collar(p):
     ax, y, z = split(p)
-    q, h = ringed(p, 1.5460, .1030, .1010, .008, .16)
+    q, h = ringed(p, 1.5460, .1070, .1060, .016, .10)
     # leans outward, stands highest behind, dips for the chin
-    out = q - F(.10) * h
-    top = F(.022) + .024 * ramp(-.03, .07, z) - .010 * ramp(-.02, -.075, z)
-    d = np.maximum(np.abs(out) - F(.0052), -h - F(.030) - .02 * ramp(.06, .13, ax))
+    out = q - F(.10) * h - F(.20) * np.maximum(h, 0) * ramp(-.06, .03, z) + F(.55) * np.maximum(-h - F(.012), 0) * ramp(-.01, .06, z)
+    top = F(.019) + .025 * ramp(-.050, .055, z) - .004 * ramp(-.03, -.085, z)
+    d = np.maximum(np.abs(out) - F(.0052), -h - F(.030) - .02 * ramp(.06, .13, ax) - .034 * ramp(.03, .09, z))
     d = cmax(d, h - top, .0035, .0010)
     # its broad facets
-    d = smax(d, plane(np.stack([ax, z - F(.012)], 1), (.80, -.60), .1065), .008)
-    d = smax(d, plane(np.stack([ax, z - F(.012)], 1), (.80, .60), .1095), .008)
+    d = smax(d, plane(np.stack([ax, z - F(.016)], 1), (.80, -.60), .1105), .008)
+    d = smax(d, plane(np.stack([ax, z - F(.020)], 1), (.80, .60), .1165 + .10 * np.maximum(h, 0)), .008)
     d = seam(d, z - F(.030) + ax * .25, .0022, .0045)
     d = seam(d, z + F(.052) + ax * .15, .0022, .0045)
     band = np.abs(h - F(.004)) - F(.0045)
@@ -264,19 +264,19 @@ def collar(p):
     return d
 
 
-@part('collar-inner', 'rubber', (-.14, 1.49, -.13), (.14, 1.61, .14), 3500, .0014)
+@part('collar-inner', 'rubber', (-.14, 1.47, -.13), (.14, 1.59, .15), 3500, .0014)
 def inner(p):
     """The gasketed shoulder of the neck, under the ring."""
-    q, h = ringed(p, 1.5560, .0885, .0885, .006, .05)
+    q, h = ringed(p, 1.5330, .0920, .0920, .012, .05)
     # bellows, so that it gives when the head goes down
     d = np.maximum(q - F(.0016) * np.cos(h * F(2 * np.pi / .0092)), np.abs(h - F(.001)) - F(.030)) * F(.8)
     lip = np.hypot(q + F(.004), h - F(.026)) - F(.0062)
     return smin(d, lip, .004)
 
 
-@part('neck-ring', 'titanium', (-.11, 1.565, -.10), (.11, 1.61, .11), 6000, .0008)
+@part('neck-ring', 'titanium', (-.11, 1.535, -.105), (.11, 1.58, .125), 6000, .0008)
 def ring(p):
-    q, h = ringed(p, 1.5870, .0815, .0815, .006, .05)
+    q, h = ringed(p, 1.5560, .0860, .0860, .012, .05)
     d = cmax(np.abs(q) - F(.0070), np.abs(h) - F(.0075), .0022, .0006)
     a = np.arctan2(p[:, 0], -(p[:, 2] - F(.010)))
     k = a / F(2 * np.pi / 14)

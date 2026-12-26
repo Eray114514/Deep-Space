@@ -28,6 +28,18 @@ SECTION = {'helmet': 'upper', 'collar': 'upper', 'neck': 'upper', 'pack': 'pack'
            'harness': 'upper', 'pauldron': 'upper', 'arm-tag': 'upper'}
 
 
+# What is knocked against things loses its paint; the broad plates hardly do.
+KNOCKED = {'pauldron': 1., 'pauldron-lame': .9, 'elbow': 1., 'gauntlet': 1., 'knee': 1., 'knee-lames': .8, 'shin': .9, 'boot-shell': 1., 'pack-base': .8, 'tank': .7}
+PAINTED = ('pearl', 'petrol', 'sand', 'orange', 'graphite')
+
+
+# In the dark until the head goes back or the chin comes up.
+UNDER = ('helmet-seal', 'helmet-core', 'collar-inner', 'neck-ring', 'helmet-band', 'collar')
+
+
+STILL = [INDEX[b] for b in ('chest', 'shin:left', 'shin:right')]
+
+
 def hats(x, stops):
     """Weights that pass from one bone to the next at the given places."""
     w = np.zeros((len(x), len(stops) + 1))
@@ -99,8 +111,22 @@ def flexed(v):
 SOFT = {'suit', 'braces', 'brace-buckles', 'arm-band', 'elbow-strap', 'thigh-straps', 'knee-strap', 'harness', 'belt', 'zip', 'zip-teeth', 'cinch', 'thigh-pocket'}
 
 
+def hinged(v, down, above, on, below, side, share):
+    """A guard over a joint gives at both ends, with the limb on either side."""
+    W = np.zeros((len(v), len(BONES)))
+    up, lo = share * ramp(.006, .062, -down), share * ramp(.006, .062, down)
+    W[:, INDEX[f'{above}:{side}']] = up
+    W[:, INDEX[f'{below}:{side}']] = lo
+    W[:, INDEX[f'{on}:{side}']] = 1 - up - lo
+    return W
+
+
 def weigh(key, r, v, side):
     bone = r['bone']
+    if key == 'elbow':
+        return hinged(v, ARM.to(soma.mirrored(v))[:, 1] - soma.UPPER, 'upperTwist', 'elbow', 'forearm', side, .62)
+    if key in ('knee', 'knee-lames'):
+        return hinged(v, .515 - v[:, 1], 'thighTwist', 'knee', 'shin', side, .62 if key == 'knee-lames' else .22)
     if key in SOFT:
         return soft(v)
     if key in ('boot', 'boot-sole', 'boot-shell', 'boot-strap', 'boot-ratchet'):
@@ -204,7 +230,7 @@ def main():
                 sides = [('right', slice(0, k), slice(0, m)), ('left', slice(k, None), slice(m, None))]
             for side, vs, fs in sides:
                 vv, ff = v[vs], f[fs] - (vs.start or 0)
-                chunks.append(dict(key=key, side=side, v=vv, n=n[vs], f=ff, wear=r['wear'][vs], dirt=r['dirt'][vs], uv=r['uv'][vs] if 'uv' in r else np.tile([[1., 200.]], (len(vv), 1)),
+                chunks.append(dict(key=key, side=side, v=vv, n=n[vs], f=ff, wear=r['wear'][vs] * (KNOCKED.get(key, .55) if r['material'] in PAINTED else 1), dirt=r['dirt'][vs], uv=r['uv'][vs] if 'uv' in r else np.tile([[1., 200.]], (len(vv), 1)),
                                    w=weigh(key, r, r['start'][vs] if 'start' in r else vv, side), m=palette.INDEX[r['material']], s=section(key)))
     print('parts', len(chunks), 'triangles', sum(len(c['f']) for c in chunks), f'{time.time() - t0:.0f}s', flush=True)
     for c in [c for c in chunks if c['key'] == 'suit']:
@@ -219,7 +245,16 @@ def main():
     for c in chunks:
         c['ao'] = open_sky(c['v'].astype(float), c['n'].astype(float), tree)
         dark = c['ao'] < .012
+        if c['key'] == 'suit':
+            # and is not as dark, once it is out, as where it lay
+            c['ao'] = np.maximum(c['ao'], .34 * (1 - (c['w'][:, STILL].max(1) > .985)))
+        if c['key'] in UNDER:
+            c['ao'] = np.maximum(c['ao'], .16)
+            dark[:] = False
         gone = dark[c['f']].all(1)
+        if c['key'] == 'suit':
+            # what a joint may yet uncover is kept
+            gone &= (c['w'][:, STILL].max(1) > .985)[c['f']].all(1)
         c['f'] = c['f'][~gone]
         used = np.zeros(len(c['v']), bool)
         used[c['f'].ravel()] = True

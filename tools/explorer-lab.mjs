@@ -19,6 +19,14 @@ try {
   await page.goto(`http://127.0.0.1:${port}/tools/explorer-lab.html`);
   await page.waitForFunction(() => window.ready, null, { timeout: 90000 });
   for (const job of jobs) {
+    if (process.env.AUDIT) {
+      const { script = [[1, '']], start, name } = job, seconds = Math.max(...(job.times || [6])) + .5;
+      const trace = process.env.TRACE?.split(',').map(Number) || null, after = Number(process.env.AFTER) || .5;
+      const { worst, rows } = await page.evaluate((j) => window.audit(j), { script, start, seconds, trace, after });
+      for (const r of rows) console.log(r);
+      console.log(name.padEnd(16), Object.entries(worst).map(([k, w]) => `${k} ${w.value} (${w.what} ${w.at}s)`).join(' | '));
+      continue;
+    }
     const began = Date.now(), { png, bad, triangles } = await page.evaluate((j) => window.play(j), job);
     for (const b of bad.slice(0, 3)) console.log('GPU', b.slice(0, 900));
     const { w = 640, h = 640 } = job.shot || {}, cols = job.cols || png.length, times = job.times || [1], n = job.views?.length || 1;

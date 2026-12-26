@@ -289,13 +289,11 @@ def snaps(p):
     return cmax(np.abs(g) - F(.0022), c - F(.0056), .0010, .0004)
 
 
-@part('thigh-straps', 'webbing', (.0, .62, -.13), (.24, .86, .13), 3600, .0014, 'thigh')
+@part('thigh-straps', 'webbing', (.0, .70, -.13), (.24, .80, .13), 2200, .0014, 'thigh')
 def thigh_straps(p):
     y = p[:, 1] + (p[:, 0] - F(.095)) * F(.10)
     g = leg(p)
-    a = cmax(np.abs(g - F(.0040)) - F(.0024), np.abs(y - F(.792)) - F(.0140), .0012, .0006)
-    b = cmax(np.abs(g - F(.0040)) - F(.0024), np.abs(y - F(.690)) - F(.0140), .0012, .0006)
-    return np.minimum(a, b)
+    return cmax(np.abs(g - F(.0040)) - F(.0024), np.abs(y - F(.748)) - F(.0125), .0012, .0006)
 
 
 # Knee ------------------------------------------------------------------------

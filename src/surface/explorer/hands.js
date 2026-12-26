@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { gloveGeometry } from './gloves.js';
 import { handTurn } from './posture.js';
 
 // The two gloves, and what they are on: a tool, a switch, the ship's stick,
@@ -72,9 +71,9 @@ export class Hands {
     this.grips = [0, 1].map(() => ({ w: 0, p: new V(), q: new Q(), pole: new V() }));
   }
 
-  dress() {
+  dress(gloves) {
     this.gloves.forEach((mesh, i) => {
-      mesh.geometry = gloveGeometry(i ? 1 : -1);
+      mesh.geometry = gloves[i];
       mesh.updateMorphTargets();
     });
     this.dressed = true;

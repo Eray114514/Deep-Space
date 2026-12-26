@@ -233,15 +233,17 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     q = select(q, p.xz, w.y > max(w.x, w.z));
     let hair = hairlines(q, px) * (0.55 + 0.9 * broad);
     albedo *= mix(0.93, 1.05, broad) * mix(0.97, 1.03, patch0);
-    let rub = crest + (patch0 - 0.5) * 0.7 + (fine - 0.5) * 0.7 + (speck - 0.5) * 0.25 + (broad - 0.5) * 0.7;
-    let chip = smoothstep(1.06, 1.12, rub) * make.w;
-    let bare = smoothstep(1.24, 1.30, rub) * make.w;
+    let rub = crest + (patch0 - 0.5) * 0.7 + (grainAt(p * 270.0) - 0.5) * 0.95 + (speck - 0.5) * 0.55 + (broad - 0.5) * 0.7;
+    let chip = smoothstep(1.26, 1.30, rub) * make.w;
+    let bare = smoothstep(1.36, 1.41, rub) * make.w;
     let pale = f32(dot(stuff.rgb, vec3f(0.333)) > 0.2);
     // the rubbed zone round a chip is polished before it goes
-    rough = mix(rough, rough * 0.72, smoothstep(0.55, 1.0, rub));
-    albedo = mix(albedo, albedo * mix(1.7, 0.96, pale), smoothstep(0.75, 1.05, rub) * 0.5);
-    albedo = mix(albedo, mix(vec3f(0.17, 0.165, 0.15), vec3f(0.055, 0.06, 0.063), pale), chip);
-    albedo = mix(albedo, vec3f(0.40, 0.39, 0.37), bare);
+    rough = mix(rough, rough * 0.76, smoothstep(0.65, 1.15, rub));
+    albedo = mix(albedo, albedo * mix(1.5, 1.04, pale), smoothstep(0.85, 1.2, rub) * 0.5);
+    // the paint is feathered pale where it breaks, then primer, then the metal
+    albedo = mix(albedo, albedo * mix(1.9, 1.12, pale) + 0.05, smoothstep(1.19, 1.25, rub) * make.w);
+    albedo = mix(albedo, mix(vec3f(0.150, 0.152, 0.146), vec3f(0.235, 0.232, 0.220), pale), chip);
+    albedo = mix(albedo, vec3f(0.44, 0.43, 0.41), bare);
     metal = mix(metal, 1.0, bare);
     rough = mix(rough, 0.46, chip);
     height -= 0.00012 * chip + 0.00006 * bare;
@@ -252,8 +254,8 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   } else if (kind == ${KIND.titanium}u) {
     let turned = grainAt(p * vec3f(90.0, 700.0, 90.0));
     albedo *= mix(0.72, 1.08, broad) * mix(0.90, 1.04, turned);
-    albedo = mix(albedo, vec3f(0.60, 0.59, 0.56), crest * (0.35 + 0.5 * patch0));
-    rough += 0.16 * (turned - 0.5) + 0.18 * (patch0 - 0.5) - 0.10 * crest;
+    albedo = mix(albedo, vec3f(0.60, 0.59, 0.56), crest * (0.10 + 0.25 * patch0));
+    rough += 0.16 * (turned - 0.5) + 0.18 * (patch0 - 0.5);
   } else if (kind == ${KIND.rubber}u || kind == ${KIND.leather}u) {
     albedo *= mix(0.80, 1.22, broad);
     albedo = mix(albedo, albedo * 2.3 + 0.006, crest * (0.25 + 0.75 * patch0) * 0.75);
@@ -299,7 +301,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   if (kind == ${KIND.visor}u) {
     // A dark coat, bronze low down and going to petrol towards the brow, with
     // the thin film's turn of colour at the rim of it. Nothing shows through.
-    let high = smoothstep(1.655, 1.785, p.y);
+    let high = smoothstep(1.609, 1.739, p.y);
     let film = smoothstep(0.30, 0.95, edge);
     let coat = mix(vec3f(0.205, 0.135, 0.078), vec3f(0.060, 0.098, 0.112), high);
     let turn = 0.5 + 0.5 * cos(vec3f(0.0, 2.1, 4.2) + edge * 9.0 + p.y * 14.0);

@@ -20,8 +20,8 @@ const LEG = (REST.thigh + REST.shin) * .9975;
 
 /** Metres from one footfall to the next at a pace. Footsteps are heard by it too. */
 export function strideAt(speed, crouch) {
-  const walk = .84 * Math.sqrt(clamp(speed / 2.1, .12, 1.6)), run = 1.82 * Math.pow(clamp(speed / 5.6, .3, 1.4), .62);
-  return lerp(lerp(walk, run, smoothstep(speed, 2.4, 3.6)), .60 * Math.sqrt(clamp(speed / 1.2, .2, 2)), crouch);
+  const walk = .96 * Math.sqrt(clamp(speed / 2.1, .12, 1.6)), run = 1.82 * Math.pow(clamp(speed / 5.6, .3, 1.4), .62);
+  return lerp(lerp(walk, run, smoothstep(speed, 2.4, 3.6)), .68 * Math.sqrt(clamp(speed / 1.2, .2, 2)), crouch);
 }
 
 /** Piecewise smooth curve through [t, value] rows. */
@@ -140,9 +140,10 @@ export class Gait {
   /**
    * One step of time. `root` is the ground under the hips, `vel` how it moves,
    * `yaw` the way the body faces, `ground` the height under a place.
-   * `beat`, if known, runs 0..1 between the footfalls that are heard.
+   * `beat`, if known, runs 0..1 between the footfalls that are heard, `stride`
+   * apart.
    */
-  update(dt, { root, vel, yaw, ground, crouch, beat }) {
+  update(dt, { root, vel, yaw, ground, crouch, beat, stride }) {
     if (!this.live) { this.stand(root, yaw, ground, crouch); this.yaw = yaw; }
     const speed = this.speed = Math.hypot(vel.x, vel.z);
     const spin = wrap(yaw - this.yaw) / Math.max(dt, 1e-4);
@@ -162,7 +163,7 @@ export class Gait {
       this.back += ((astern ? 1 : 0) - this.back) * ease(8, dt);
       this.heading = way;
       const meet = astern ? wrap(off + Math.PI) : off;
-      this.hipYaw += (clamp(meet * .62, -.92, .92) - this.hipYaw) * ease(9, dt);
+      this.hipYaw += (clamp(meet * .50, -.66, .66) - this.hipYaw) * ease(9, dt);
     } else {
       this.back += (0 - this.back) * ease(5, dt);
       // Standing, the hips are between what the feet and the eyes face.
@@ -170,7 +171,7 @@ export class Gait {
       this.hipYaw += (clamp(feet * .72, -.62, .62) - this.hipYaw) * ease(10, dt);
     }
 
-    const step = strideAt(speed, crouch), rate = clamp(speed / (2 * step), .55, 1.75);
+    const step = stride || strideAt(speed, crouch), rate = clamp(speed / (2 * step), .55, 1.75);
     this.rate = rate;
     const duty = this.duty = lerp(lerp(.60, .555, clamp(speed / 2.1, 0, 1)), lerp(.36, .275, smoothstep(speed, 3, 5.6)), this.run) + .07 * crouch;
     const swingTime = (1 - duty) / rate;
@@ -205,7 +206,7 @@ export class Gait {
         const p = (this.phase + i * .5) % 1;
         b.held = b.swing ? smoothstep(b.u, .86, 1) : 1 - smoothstep(p, duty * .84, duty);
         if (!b.swing) {
-          if (p >= duty && p < duty + .5 * (1 - duty)) this.lift(b, swingTime, 0);
+          if (p >= duty && p < duty + .7 * (1 - duty)) this.lift(b, swingTime, 0);
           else this.roll(b, p / duty, dt);
         }
         if (b.swing) {
@@ -225,13 +226,16 @@ export class Gait {
           this.home(b, root, yaw + this.turn * .16, crouch, _p);
           const far = Math.hypot(_p.x - b.at.x, _p.z - b.at.z), round = Math.abs(wrap(b.toDir - b.dir));
           b.pitch += (b.toPitch * (far < .1 ? 1 : 0) - b.pitch) * ease(12, dt);
-          const settled = b.stood > .22 && other.stood > .16 && !other.swing;
+          const wait = .20 * (1 - Math.min(1, Math.abs(this.turn) / 1.8));
+          const settled = b.stood > wait + .05 && other.stood > wait && !other.swing;
           // The one that is worse placed goes; small faults are left alone
-          const fault = far + round * .30;
+          // and in a turn the inside one leads, or the toes would cross.
+          const lead = clamp(b.side * -this.turn * .12, -.2, .2);
+          const fault = far + round * .30 + lead;
           this.home(other, root, yaw + this.turn * .16, crouch, _q);
-          const rest = Math.hypot(_q.x - other.at.x, _q.z - other.at.z) + Math.abs(wrap(other.toDir - other.dir)) * .30;
-          if (settled && fault >= rest && (far > .10 || round > .42) && speed < 1.2) {
-            this.lift(b, clamp(.27 + far * .30, .28, .44) - Math.min(.08, Math.abs(this.turn) * .025), .035 + far * .07);
+          const rest = Math.hypot(_q.x - other.at.x, _q.z - other.at.z) + Math.abs(wrap(other.toDir - other.dir)) * .30 - lead;
+          if (settled && fault >= rest && (far > .10 || round > .36) && speed < 1.2) {
+            this.lift(b, clamp(.27 + far * .30, .28, .44) - Math.min(.09, Math.abs(this.turn) * .04), .035 + far * .07);
             this.home(b, root, yaw + this.turn * .10, crouch, b.to);
           }
         }
@@ -240,13 +244,26 @@ export class Gait {
     }
   }
 
+  /** Down out of a jump on boot `i` at a pace, the other already on its way. */
+  land(i, root, vel) {
+    const b = this.boots[i], { x, z } = vel, speed = Math.max(Math.hypot(x, z), .1);
+    const far = Math.min(.34, .06 * speed) - ((b.at.x - root.x) * x + (b.at.z - root.z) * z) / speed;
+    b.at.x += x / speed * far; b.at.z += z / speed * far;
+    this.on = true;
+    this.moving = 1;
+    this.phase = i * .5;
+    const other = this.boots[1 - i], duty = lerp(.56, .285, this.run);
+    this.lift(other, .4, 0);
+    other.u = Math.max(0, (.5 - duty) / (1 - duty));
+  }
+
   // A boot on the ground rolls over it as the body goes by.
   roll(b, q, dt) {
     const { run, back, speed } = this, k = clamp(speed / 1.4, .25, 1);
     const land = lerp(lerp(.31, .07, run), -.42, back) * k;
     const leave = lerp(lerp(-1.02, -1.12, run), .10, back) * lerp(.45, 1, k);
     const flat = lerp(lerp(.13, .10, run), .30, back), rise = lerp(lerp(.54, .36, run), .80, back);
-    const pitch = q < flat ? land * (1 - smoothstep(q, 0, flat)) : q > rise ? leave * Math.pow((q - rise) / (1 - rise), 1.45) : 0;
+    const pitch = q > 1 ? 0 : q < flat ? land * (1 - smoothstep(q, 0, flat)) : q > rise ? leave * Math.pow((q - rise) / (1 - rise), 1.45) : 0;
     b.pitch += (pitch - b.pitch) * ease(45, dt);
     b.toPitch = 0;
   }
@@ -255,7 +272,7 @@ export class Gait {
   aim(b, root, vel, yaw, left, stance, crouch) {
     const { speed, run, back, heading, hipYaw } = this;
     const reach = speed * stance;
-    const ahead = Math.min(reach * lerp(lerp(.43, .335, run), .52, Math.max(back, crouch * .4)), lerp(.42, .34, run));
+    const ahead = Math.min(reach * lerp(lerp(.43, .335, run), .52, Math.max(back, crouch * .4)), lerp(.385, .34, run));
     const wide = lerp(lerp(.080, .062, run), .115, crouch), hips = yaw + hipYaw + this.turn * left * .8;
     const cos = Math.cos(hips), sin = Math.sin(hips);
     _p.set(root.x + vel.x * left - Math.sin(heading) * ahead * (speed > .2 ? 1 : 0) + b.side * wide * cos, 0,
@@ -308,13 +325,11 @@ export class Gait {
     b.pitch = lerp(b.fromPitch, lerp(free, b.toPitch, smoothstep(u, .82, 1)), smoothstep(u, 0, .16));
     const lift = this.on ? lerp(curve(SWING_LIFT.walk, u) * lerp(.7, 1, clamp(this.speed / 2, 0, 1)), curve(SWING_LIFT.run, u) * clamp(this.speed / 5.6, .4, 1.1), run) : b.lift * Math.sin(Math.PI * u) ** 1.2;
     place(b, b.at, b.dir, b.pitch, b.tilt);        // for the turn of it
-    b.toe *= 1 - smoothstep(u, .02, .30);
+    b.toe *= 1 - smoothstep(u, .02, .30) + smoothstep(u, .78, 1);
     b.ankle.lerpVectors(_a, _b, s);
     b.ankle.y = lerp(_a.y, _b.y, smoothstep(u, 0, .85)) + lift;
     // Whatever is lowest clears the ground
-    const low = Math.min(lowest(b.quat, HEEL), lowest(b.quat, b.toe > .05 ? BALL : TIP));
-    const clear = ground(b.ankle.x, b.ankle.z) + .012 * Math.sin(Math.PI * u) - low;
-    if (b.ankle.y < clear) b.ankle.y = clear;
+    b.ankle.y += Math.max(0, under(b.ankle, b.quat, b.toe, (v) => ground(v.x, v.z)) + .012 * Math.sin(Math.PI * u));
   }
 
   /** The highest the hips can be and still reach every boot that is down. */
@@ -330,7 +345,16 @@ export class Gait {
   }
 }
 
-function lowest(q, point) { return _v.copy(point).applyQuaternion(q).y; }
+/** How far a boot held like this is under the ground, at the heel or ahead of it. */
+export function under(ankle, q, toe, ground) {
+  let deep = -Infinity;
+  _toe.subVectors(TIP, BALL).applyQuaternion(_r.setFromAxisAngle(X, toe)).add(BALL);
+  for (const point of SOLE) {
+    _v.copy(point).applyQuaternion(q).add(ankle);
+    deep = Math.max(deep, ground(_v) - _v.y);
+  }
+  return deep;
+}
 
 /** Set a boot down flat at `at` and roll it: back on the heel, or up on the ball and then the toes. */
 function place(b, at, dir, pitch, tilt) {
@@ -355,5 +379,6 @@ function place(b, at, dir, pitch, tilt) {
 }
 
 const X = new V(1, 0, 0), Y = new V(0, 1, 0);
-const _n = new V(), _p = new V(), _q = new V(), _a = new V(), _b = new V(), _v = new V(), _w = new V(), _root = new V(), _r = new Q(), _q0 = new Q(), _q1 = new Q();
+const SOLE = [HEEL, BALL, null];
+const _toe = SOLE[2] = new V(), _n = new V(), _w = new V(), _p = new V(), _q = new V(), _a = new V(), _b = new V(), _v = new V(), _root = new V(), _r = new Q(), _q0 = new Q(), _q1 = new Q();
 export { LEG, TAU, wrap, ease };

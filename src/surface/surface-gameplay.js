@@ -17,7 +17,9 @@ import { SurveyUnits } from './robots.js';
 import { CombatHud } from './combat-hud.js';
 import { createHabitatFurniture } from './furniture.js';
 import { OutpostDestructibles } from './destructibles.js';
-import { SurveyK9, ColonistRig, FirstPersonBody } from './k9-and-body.js';
+import { SurveyK9, ColonistRig } from './k9-and-body.js';
+import { FirstPersonBody } from './explorer/body.js';
+import { stepDistance } from '../locomotion.js';
 import { WORLD_LAYER, FOREGROUND_LAYER, SHIP_INTERIOR_LAYER } from '../render-layers.js';
 import { SEAT_PHASE, SEAT_SLIDE, SHIP_WALK_EYE_HEIGHT, seatSlideAt, seatTurnAt } from '../ship-view.js';
 import { waterInteraction } from '../water-interaction.js';
@@ -1261,7 +1263,11 @@ export class SurfaceGameplay {
           phase: walkCtl.swimPhase,
           move: walkCtl.swimMove,
           sprint: walkCtl.swimSprint,
+          surface: walkCtl._swimSurfaceR - footRadius,
         } : null,
+        water: walkCtl.grounded ? walkCtl.waterDepth : 0,
+        beat: walkCtl.grounded ? walkCtl._stepPhase : null,
+        stride: stepDistance(walkCtl.running, walkCtl.crouching),
         groundHeight: surfaceAt,
         renderPos: footWorld,
         up: upWorld,
