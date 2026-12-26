@@ -273,8 +273,9 @@ const landingTrace = await page.evaluate(() => {
   };
 });
 console.log('landed from chase:', JSON.stringify(landingTrace));
-check(landingTrace.state === 'landed' && landingTrace.shipView.viewMode === 'cockpit',
-  `3rd-person landing finishes seated in 1st-person cockpit (${landingTrace.state}, ${landingTrace.shipView.viewMode})`);
+// Watched from outside, a landing ends outside, looking at the parked ship.
+check(landingTrace.state === 'landed' && landingTrace.shipView.viewMode === 'chase',
+  `3rd-person landing ends outside, on the parked ship (${landingTrace.state}, ${landingTrace.shipView.viewMode})`);
 check(landingTrace.trace.maxAngRadPerFrame < 0.45 && landingTrace.trace.maxPosStepLocal < 28,
   `zero camera cut across 3rd-person landing -> cockpit glide (max dPos=${landingTrace.trace.maxPosStepLocal.toFixed(2)} m, max dAngle=${landingTrace.trace.maxAngRadPerFrame.toFixed(3)} rad)`);
 check(!landingTrace.weapon.rendered && landingTrace.weapon.equip === 'holstered' && !landingTrace.hudWalkClass,
