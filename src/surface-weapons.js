@@ -105,10 +105,15 @@ export class SurfaceWeapons {
     this.scopeCamera = new THREE.PerspectiveCamera(4.2, 1, 0.01, camera.far);
     this.scopeCamera.layers.enable(SKY_BACKDROP_LAYER);
     this._skyDomeMesh = null;
-    this.scopeTarget = new THREE.WebGLRenderTarget(512, 512, {
+    // The same colour and depth formats as the world's own picture (webgpu/frame.js): in any
+    // other every material in sight has to be built again, which held the first look through
+    // the scope for many seconds. Bright skies keep their light, too.
+    this.scopeTarget = new THREE.RenderTarget(512, 512, {
+      type: THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
+      depthTexture: new THREE.DepthTexture(512, 512, THREE.FloatType),
     });
     this.scopeTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
 

@@ -94,8 +94,8 @@ try {
     await shot(`weapon-${slot + 1}-${st.weaponId.toLowerCase()}-ads`);
 
     if (st.weaponId === 'KR7_VANTAGE') {
-      const scope = await page.evaluate(() => ({
-        sample: NMS.surfaceScopeSample(),
+      const scope = await page.evaluate(async () => ({
+        sample: await NMS.surfaceScopeSample(),
         eyeBox: NMS.surfaceWeaponState().scopeEyeBox,
       }));
       check(scope.sample && scope.sample.litPixels > 16, `KR-7 VANTAGE live 2.5x scope renders planetary scene (litPixels=${scope.sample?.litPixels}, lum=${scope.sample?.luminance?.toFixed(1)}, eyeBox=${scope.eyeBox?.toFixed(2)})`);

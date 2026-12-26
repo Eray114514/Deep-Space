@@ -200,10 +200,20 @@ export function installUnmigratedMaterialGuard(renderer) {
       world.time = performance.now() / 1000;
       if (!world.frameGroup) world.beginFrame(scene, camera);
       else world.updateLights(scene, camera);
-      world.draw(scene, camera, target, 'background');
-      world.draw(scene, camera, target, 'opaque');
+      // The programs of the main view write its motion and masks too. An own set of
+      // those images lets this view be drawn with the same ones: others would all have
+      // to be compiled first, and the picture stood still for a quarter of a minute.
+      const main = owner.viewInputs, like = main && world.gpuTexture(owner.sceneTarget.texture).format === world.gpuTexture(target.texture).format;
+      const aside = like ? owner.asideInputs ??= new TemporalInputs(renderer.backend.device) : null;
+      if (aside) {
+        aside.aside = true;
+        aside.begin(target.width, target.height, false, new THREE.Vector2(), main.lighting, true);
+      }
+      const options = aside ? { temporal: aside } : undefined;
+      world.draw(scene, camera, target, 'background', options);
+      world.draw(scene, camera, target, 'opaque', options);
       renderThree(scene, camera);
-      world.draw(scene, camera, target, 'transparent');
+      world.draw(scene, camera, target, 'transparent', options);
       return;
     }
     return renderThree(scene, camera);
@@ -613,6 +623,7 @@ export class WebGPUFramePipeline {
     }
     const inputs = temporal || lighting ? this.temporalInputs ??= new TemporalInputs(renderer.backend.device) : null;
     const drawOptions = inputs ? { temporal: inputs } : undefined;
+    if (present) this.viewInputs = inputs;
     try {
       if (inputs) {
         inputs.begin(this.sceneTarget.width, this.sceneTarget.height, state.valid, state.current.jitterPixels, lighting, true);
@@ -745,6 +756,7 @@ export class WebGPUFramePipeline {
     this.world?.dispose();
     this.temporalSurface?.dispose();
     this.temporalInputs?.dispose();
+    this.asideInputs?.dispose();
     this.indirectLight.dispose();
     this.foregroundPass.dispose();
     this.parkedInteriorPass?.dispose();

@@ -1750,7 +1750,7 @@ export class WgslWorldRenderer {
   draw(scene, camera, target, phase, { clipDepth = false, temporal = null } = {}) {
     if (!this.frameGroup) this.beginFrame(scene, camera);
     // only the eye's own pass resolves motion: probes and shadows do not
-    if (temporal && phase === 'opaque') groundView.focal = 0.5 * target.height * camera.projectionMatrix.elements[5];
+    if (temporal && !temporal.aside && phase === 'opaque') groundView.focal = 0.5 * target.height * camera.projectionMatrix.elements[5];
     // Production calls background, opaque and transparent in order. A draw
     // issued on its own still sees current visibility and camera matrices.
     let lists = this.colorLists;

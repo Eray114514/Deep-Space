@@ -12649,22 +12649,21 @@ window.NMS = {
       scopeEyeBox: activeModel.opticGlass?.material?.uniforms?.eyeBox?.value ?? null,
     };
   },
-  surfaceScopeSample() {
+  async surfaceScopeSample() {
     if (!SURFACE_WEAPONS[surfaceWeapons.index].hasScope) return null;
-    const size = 16;
-    const pixels = new Uint8Array(size * size * 4);
-    renderer.readRenderTargetPixels(
+    const size = 32;
+    const pixels = await renderer.readRenderTargetPixelsAsync(
       surfaceWeapons.scopeTarget,
       (surfaceWeapons.scopeTarget.width - size) / 2,
       (surfaceWeapons.scopeTarget.height - size) / 2,
       size,
       size,
-      pixels,
     );
     let luminance = 0;
     let litPixels = 0;
     for (let i = 0; i < pixels.length; i += 4) {
-      const value = pixels[i] * 0.2126 + pixels[i + 1] * 0.7152 + pixels[i + 2] * 0.0722;
+      const [r, g, b] = [0, 1, 2].map((k) => 255 * THREE.DataUtils.fromHalfFloat(pixels[i + k]));
+      const value = r * 0.2126 + g * 0.7152 + b * 0.0722;
       luminance += value;
       if (value > 4) litPixels++;
     }
