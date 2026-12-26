@@ -161,11 +161,11 @@ fn starScatterWithPhase(
   }
 
   var direct = vec3f(0.0);
+  var eclipse = 1.0;
+  if (U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5) {
+    eclipse = eclipseVisibility(position, sunDirection);
+  }
   if (visibility > 0.0) {
-    var eclipse = 1.0;
-    if (U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5) {
-      eclipse = eclipseVisibility(position, sunDirection);
-    }
     if (eclipse > 0.0) {
       let lightDepth = sunlightOpticalDepth(altitude, sunMu);
       let sunDepth = vec3f(
@@ -185,7 +185,7 @@ fn starScatterWithPhase(
   var indirect = vec3f(0.0);
   if (U.uMultipleEnabled >= 0.5) {
     indirect = (U.uBetaRayleigh * rayleighDensity + U.uBetaMieScatter * mieDensity)
-      * multipleRadiance(altitude, sunMu);
+      * multipleRadiance(altitude, sunMu) * mix(0.1, 1.0, eclipse);   // (what the air around hands on is as short of the sun)
   }
   return (direct + indirect) * sunRadiance;
 }
