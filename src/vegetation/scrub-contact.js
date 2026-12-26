@@ -116,7 +116,7 @@ export class ScrubContact {
     // wood here; a world whose woods are never charted has nothing to bridge)
     const planet = scatter.planet, wood = planet && standStrength(planet) ? forestFields.get(planet)?.field : null;
     woodCharts.height = altitude;
-    woodCharts.update(planet, camera, wood?.distances[0] < wood?.size ? wood.cells[0].data[19] : 0);
+    woodCharts.update(planet, camera, wood?.distances[0] < wood?.size ? wood.cells[0].data[19] % 2 : 0);   // (packStand in stand-age.js)
   }
 
   refresh(scatter, rocks, camera, altitude) {

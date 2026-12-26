@@ -1,6 +1,7 @@
 import { Vector3 } from '../../vendor/three.core.js';
 import { CELL_FLOATS, TREE_LANES, groveBit, plantSeed, randomLane } from './cell-sampling.js';
 import { GROVE_SPREAD, RAIN_KIND, crowdAt, entryFor, individualRoll, treeAge, treeKind, treeStage } from './tree-lanes.js';
+import { coverIn, statureIn } from './stand-age.js';
 import { treeForm } from './tree-form.js';
 import { excludedRoot } from './plant-footprints.js';
 
@@ -30,14 +31,14 @@ export function aggregateCanopy({ cells, entries, density, u, v, size, pitch, bo
       for (let k = b; k < b+3; k++) {
         root.setComponent(k-b,d[k] + d[k+4]*s + d[k+8]*t + d[k+12]*s*t);
       }
-      const crowd = crowdAt(words,b,lane,TREE_LANES,d[b+19]);
+      const crowd = crowdAt(words,b,lane,TREE_LANES,coverIn(d[b+19]));
       const kind = treeKind(d,b,id,lane,TREE_LANES,grove,seed);
-      const rain = kind >= RAIN_KIND, form = treeForm(kind,crowd,(k) => randomLane(seed,k));
+      const rain = kind >= RAIN_KIND, form = treeForm(kind,crowd,(k) => randomLane(seed,k),statureIn(d[b+19]));
       if (count && excludedRoot(boxes,count,root,form.width)) continue;
       const stage = treeStage(treeAge(kind,id,lane,TREE_LANES,seed),crowd);
       const roll = individualRoll(kind,randomLane(seed,11),crowd), e = entries[entryFor(trees,kind,stage,roll)];
       // one tree nobody can name is left out; the wood round it is not to go with it
-      if (!e) { stray ??= { kind, stage, roll, crowd, cover:d[b+19], entries:entries.length }; continue; }
+      if (!e) { stray ??= { kind, stage, roll, crowd, cover:coverIn(d[b+19]), entries:entries.length }; continue; }
       const height = e.height * form.height;
       // The billboard bounds include the tips of the longest branches.
       // Count the occupied ellipse inside them, not the whole square.

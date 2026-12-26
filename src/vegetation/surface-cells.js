@@ -8,6 +8,7 @@ import { TreePrefetch } from './tree-prefetch.js';
 import { SCRUB_CELL, SCRUB_LANES, growsScrub, scrubDeep, scrubKindOf, scrubSize } from './scrub-country.js';
 import { crowdAt, entryFor, GROVE_GROWTH, GROVE_SPREAD, individualRoll, treeAge, treeKind, treeSorts, treeStage } from './tree-lanes.js';
 import { KINDS } from './tree-country.js';
+import { coverIn, statureIn } from './stand-age.js';
 import { treeForm } from './tree-form.js';
 export { GROVE_GROWTH, GROVE_SPREAD, treeStage };
 import {
@@ -650,8 +651,8 @@ export class SurfaceCells {
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
         const sort=kind===1 ? treeKind(d,base,this.cells[c].seed,lane,stride,grove,seed) : 0;
-        const crowd=kind===1 ? crowdAt(words,base,lane,stride,d[base+19]) : 0;
-        const form=kind===1 ? treeForm(sort,crowd,sample) : null;
+        const crowd=kind===1 ? crowdAt(words,base,lane,stride,coverIn(d[base+19])) : 0;
+        const form=kind===1 ? treeForm(sort,crowd,sample,statureIn(d[base+19])) : null;
         const scale=form ? form.width : kind===2 ? scrubSize(scrubKindOf(offset),variation,scrubDeep(offset)) : 0.78+0.14*variation;
         // no grass stands in running water
         if (kind===0 && (d[base+11]*(1-s)+d[base+15]*s)*(1-t)+(d[base+19]*(1-s)+d[base+23]*s)*t<0) continue;

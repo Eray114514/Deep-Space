@@ -115,7 +115,7 @@ export const generatePlant = /* wgsl */`
     // no grass or shrubs, and those two density slots hold the bits.
     let low=bitcast<u32>(cell.dx.w); let high=bitcast<u32>(cell.dy.w);
     grove=groveAt(low,high,lane); if (!grove) { density=cell.tint.x; }
-    crowd=crowdAt(low,high,lane,stride,crowd);
+    crowd=crowdAt(low,high,lane,stride,coverIn(crowd));
   }
   if (randomLane(seed,0u)>=density*u.range.z) { return; }
   if (tree) {
@@ -180,7 +180,7 @@ export const generatePlant = /* wgsl */`
   if (tree) {
     // Its crown reaches for the gaps beside it (GROVE_SPREAD): the tree's
     // material spreads the crown, the trunk keeps its girth.
-    let form=treeForm(seed,species,crowd);
+    let form=treeForm(seed,species,crowd,statureIn(cell.up.w));
     girth=form.x;
     spread=1.0+${GROVE_SPREAD}*crowd;
     width=form.x*select(1.0,select(u.stage.x,u.stage.y,stage==2u),stage>0u);
