@@ -109,7 +109,7 @@ for (const first of Object.keys(QUALITY_PROFILES)) {
 }
 assert.deepEqual(resolveGraphicsSettings({ params: new URLSearchParams('quality=ultra'), storage }).overrides, {});
 assert.equal(savedSettings().target, 45);
-assert.equal(QUALITY_PROFILES.ultra.cloudSteps, 124);
+assert.ok(QUALITY_PROFILES.ultra.liteClouds.steps > QUALITY_PROFILES.performance.liteClouds.steps);
 assert.equal(QUALITY_PROFILES.performance.spaceRadianceResolution, 512);
 assert.equal(QUALITY_PROFILES.balanced.spaceRadianceResolution, 1024);
 assert.equal(QUALITY_PROFILES.ultra.reflectionProbeResolution, 256);

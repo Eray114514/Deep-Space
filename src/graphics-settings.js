@@ -6,7 +6,7 @@ export const GRAPHICS_SETTINGS_VERSION = 1;
 export const QUALITY_PROFILES = Object.freeze({
   performance: Object.freeze({
     id: 'performance', liteClouds: Object.freeze({ scale: 0.34, steps: 56, maxPixels: 260000 }), get label() { return t('quality.performance'); }, dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
-    volumeScale: 0.45, cloudSteps: 48, cloudStepsWebGPU: 24, shadowMap: 1024, shadowDistance: 180,
+    shadowMap: 1024, shadowDistance: 180,
     sunCascades: Object.freeze({ splits: Object.freeze([32, 720]), resolution: 768, terrainRange: 6000 }),
     indirectLight: Object.freeze({ stride: 0, taps: 0, traceSteps: 0 }),
     terrainScreenError: 1.35, grassRadius: 28, grassDensity: 0.62,
@@ -15,12 +15,10 @@ export const QUALITY_PROFILES = Object.freeze({
     waterReflectionScale: 0.35, waterTransmissionScale: 0,
     parallaxDistance: 0, analyticSkyFallback: true,
     spaceRadianceResolution: 512, reflectionProbeResolution: 64,
-    adaptiveOrder: ['volumeScale', 'cloudSteps', 'waterReflectionHz', 'grassDensity',
-      'shadowDistance', 'treeDensity', 'dpr'],
   }),
   balanced: Object.freeze({
     id: 'balanced', liteClouds: Object.freeze({ scale: 0.42, steps: 80, maxPixels: 400000 }), get label() { return t('quality.balanced'); }, dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
-    volumeScale: 0.6, cloudSteps: 80, cloudStepsWebGPU: 40, shadowMap: 2048, shadowDistance: 350,
+    shadowMap: 2048, shadowDistance: 350,
     sunCascades: Object.freeze({ splits: Object.freeze([24, 192, 1440]), resolution: 1024, terrainRange: 9000 }),
     indirectLight: Object.freeze({ stride: 3, taps: 5, traceSteps: 32 }),
     terrainScreenError: 1.0, grassRadius: 45, grassDensity: 0.82,
@@ -29,12 +27,10 @@ export const QUALITY_PROFILES = Object.freeze({
     waterReflectionScale: 0.5, waterTransmissionScale: 0,
     parallaxDistance: 0, analyticSkyFallback: false,
     spaceRadianceResolution: 1024, reflectionProbeResolution: 128,
-    adaptiveOrder: ['volumeScale', 'cloudSteps', 'waterReflectionHz', 'grassDensity',
-      'shadowDistance', 'treeDensity', 'dpr'],
   }),
   high: Object.freeze({
     id: 'high', liteClouds: Object.freeze({ scale: 0.46, steps: 88, maxPixels: 640000 }), get label() { return t('quality.high'); }, dprMin: 0.95, dprTarget: 1, dprMax: 1.4,
-    volumeScale: 0.68, cloudSteps: 104, cloudStepsWebGPU: 48, shadowMap: 2048, shadowDistance: 500,
+    shadowMap: 2048, shadowDistance: 500,
     sunCascades: Object.freeze({ close: 3.5, splits: Object.freeze([20, 160, 1920]), resolution: 1280, terrainRange: 10500 }),
     indirectLight: Object.freeze({ stride: 2, taps: 6, traceSteps: 40 }),
     terrainScreenError: 0.85, grassRadius: 58, grassDensity: 0.91,
@@ -46,7 +42,7 @@ export const QUALITY_PROFILES = Object.freeze({
   }),
   ultra: Object.freeze({
     id: 'ultra', liteClouds: Object.freeze({ scale: 0.5, steps: 96, maxPixels: 940000 }), get label() { return t('quality.ultra'); }, dprMin: 0.9, dprTarget: 1.0, dprMax: 1.5,
-    volumeScale: 0.75, cloudSteps: 124, cloudStepsWebGPU: 56, shadowMap: 2048, shadowDistance: 650,
+    shadowMap: 2048, shadowDistance: 650,
     sunCascades: Object.freeze({ close: 3.5, splits: Object.freeze([16, 112, 520, 2304]), resolution: 1536, terrainRange: 12000 }),
     indirectLight: Object.freeze({ stride: 2, taps: 8, traceSteps: 48 }),
     terrainScreenError: 0.72, grassRadius: 70, grassDensity: 1,
@@ -55,8 +51,6 @@ export const QUALITY_PROFILES = Object.freeze({
     waterReflectionScale: 0.75, waterTransmissionScale: 0,
     parallaxDistance: 15, analyticSkyFallback: false,
     spaceRadianceResolution: 1024, reflectionProbeResolution: 256,
-    adaptiveOrder: ['volumeScale', 'cloudSteps', 'waterReflectionHz', 'grassDensity',
-      'shadowDistance', 'treeDensity', 'dpr'],
   }),
 });
 
@@ -315,8 +309,7 @@ export function resolveQualityProfile(settings, gpuName = '', display = {}) {
     grassRadius: reach.grassRadius, grassDensity: grass.grassDensity, treeDensity: trees.treeDensity,
     terrainScreenError: group('terrain').terrainScreenError,
     rockReach: { performance: 0.65, balanced: 1, high: 1.1, ultra: 1.2 }[group('rocks').id],
-    cloudQuality: clouds.id, liteClouds: clouds.liteClouds, volumeScale: clouds.volumeScale,
-    cloudSteps: clouds.cloudSteps, cloudStepsWebGPU: clouds.cloudStepsWebGPU,
+    cloudQuality: clouds.id, liteClouds: clouds.liteClouds,
     sunCascades, shadowMap: shadows.shadowMap, shadowDistance: range.shadowDistance,
     indirectLight: Object.freeze({ stride, taps: gi.taps, traceSteps: ssr.traceSteps }),
     ao: overrides.ao ?? id !== 'performance', bloom: overrides.bloom ?? id !== 'performance',
