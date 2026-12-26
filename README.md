@@ -15,7 +15,7 @@
 <p align="center">
   <a href="package.json"><img alt="版本" height="20" src="https://img.shields.io/github/package-json/v/Eray114514/Deep-Space?label=%E7%89%88%E6%9C%AC&color=536a7c"></a>
   <img alt="WebGPU · Three.js" height="20" src="https://img.shields.io/badge/WebGPU-Three.js-267494?logo=threedotjs">
-  <a href="LICENSE"><img alt="MIT" height="20" src="https://img.shields.io/github/license/Eray114514/Deep-Space?label=%E8%AE%B8%E5%8F%AF&color=536a7c"></a>
+  <a href="LICENSE"><img alt="许可：MIT 加署名要求" height="20" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT%20%2B%20%E7%BD%B2%E5%90%8D-536a7c"></a>
   <a href="https://github.com/Eray114514/Deep-Space/stargazers"><img alt="Stars" height="20" src="https://img.shields.io/github/stars/Eray114514/Deep-Space?style=flat&label=Stars&logo=github&color=c08532"></a>
 </p>
 
@@ -141,7 +141,13 @@ npm run build       # 测试后生成可直接部署的 dist/
 
 ## 致谢与许可
 
-代码以 [MIT 许可](LICENSE)发布。以下内容不在 MIT 范围内，详见 [第三方说明](THIRD_PARTY_NOTICES.md)：
+代码可以自由使用、修改和商用，许可是 [MIT 加一条署名要求](LICENSE)：公开发布的作品或服务用了这里的代码，要在使用者找得到的地方（README、文档或「关于」页都行）写明出处，并链接到本仓库。可以直接用这一行：
+
+```md
+基于 Eray114514 的 [深空 Deep Space](https://github.com/Eray114514/Deep-Space)
+```
+
+以下内容不在这份许可范围内，详见 [第三方说明](THIRD_PARTY_NOTICES.md)：
 
 - **配乐与电台**（`assets/audio/`）：由 Google DeepMind Lyria 与 Suno 生成，仅限非商业使用。Fork 后如需商用，请替换为自有或 CC0 曲目；删掉这个目录，游戏照常运行。
 - **Quixel Megascans 扫描素材**：许可禁止单独再分发，所以不在本仓库里，由独立资源站 `dp-assets.eray.top` 提供。缺失时游戏回退到 CC0 或程序化效果。

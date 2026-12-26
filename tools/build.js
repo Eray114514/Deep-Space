@@ -17,7 +17,7 @@ if (relative(ROOT, OUT) !== 'dist') throw new Error(`Refusing to replace unexpec
 await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT, { recursive: true });
 
-for (const file of ['index.html', 'style.css']) {
+for (const file of ['index.html', 'style.css', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) {
   await cp(join(ROOT, file), join(OUT, file));
 }
 // assets/fab holds locally converted Megascans. They are not in the repository

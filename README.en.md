@@ -15,7 +15,7 @@
 <p align="center">
   <a href="package.json"><img alt="Version" height="20" src="https://img.shields.io/github/package-json/v/Eray114514/Deep-Space?label=Version&color=536a7c"></a>
   <img alt="WebGPU · Three.js" height="20" src="https://img.shields.io/badge/WebGPU-Three.js-267494?logo=threedotjs">
-  <a href="LICENSE"><img alt="MIT" height="20" src="https://img.shields.io/github/license/Eray114514/Deep-Space?label=License&color=536a7c"></a>
+  <a href="LICENSE"><img alt="License: MIT with attribution" height="20" src="https://img.shields.io/badge/License-MIT%20%2B%20attribution-536a7c"></a>
   <a href="https://github.com/Eray114514/Deep-Space/stargazers"><img alt="Stars" height="20" src="https://img.shields.io/github/stars/Eray114514/Deep-Space?style=flat&label=Stars&logo=github&color=c08532"></a>
 </p>
 
@@ -143,7 +143,13 @@ All kinds of help are welcome:
 
 ## Credits and license
 
-The code is released under the [MIT license](LICENSE). The following are not covered by it; see the [third-party notices](THIRD_PARTY_NOTICES.md):
+You may use, change and sell the code freely. The license is [MIT with an attribution requirement](LICENSE): if you publish a work or run a service that uses this code, say where it comes from and link to this repository, somewhere people can find it, such as your README, your documentation or an About page. This line will do:
+
+```md
+Based on [Deep Space](https://github.com/Eray114514/Deep-Space) by Eray114514
+```
+
+The following are not covered by it; see the [third-party notices](THIRD_PARTY_NOTICES.md):
 
 - **Score and radio** (`assets/audio/`): generated with Google DeepMind Lyria and Suno, for non-commercial use only. If you fork for commercial use, replace them with your own or CC0 tracks. The game runs fine without this folder.
 - **Quixel Megascans scans**: their licence forbids redistributing them on their own, so they aren't in this repository. A separate host, `dp-assets.eray.top`, serves them, and without them the game falls back to CC0 or procedural looks.

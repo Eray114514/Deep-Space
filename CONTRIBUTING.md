@@ -37,7 +37,7 @@ PR 里请写清楚玩家能看到什么变化、动了哪些系统、跑了哪�
 
 ## 许可
 
-你提交的代码以 [MIT 许可](LICENSE)发布。
+你提交的代码以项目的[许可](LICENSE)发布：MIT，外加署名要求。
 
 ---
 
@@ -78,4 +78,4 @@ It only takes translating; no game code changes.
 
 ### License
 
-Your contributions are released under the [MIT license](LICENSE).
+Your contributions are released under the project's [license](LICENSE): MIT with an attribution requirement.

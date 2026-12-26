@@ -92,16 +92,43 @@ and then cached by the browser via the immutable `Cache-Control` header on
 `/assets/`.
 
 **Fork / redistribution notice:** AI-generated music copyright status varies by
-jurisdiction and service terms. These tracks are NOT released under MIT. Anyone
+jurisdiction and service terms. These tracks are NOT covered by this repository's license. Anyone
 forking or redistributing this repository must obtain their own authorization
 for commercial use, or replace the tracks under `assets/audio/` with their own
 royalty-free / CC0 audio. The game runs normally with the directory removed
 (audio load failures are swallowed silently by `src/music.js`).
 
-## Three.js
+## Code from other projects
 
-Vendored under `vendor/`. Copyright (c) 2010-2026 Three.js Authors. Distributed
-under the MIT License.
+All of it is under the MIT License, whose text follows the table or stands in
+the file named.
+
+| Project | Copyright | What is here |
+| --- | --- | --- |
+| [Three.js](https://github.com/mrdoob/three.js) | (c) 2010-2026 Three.js Authors | `vendor/` |
+| [EZ-Tree](https://github.com/dgreenheck/ez-tree) | (c) 2024 Daniel Greenheck | `vendor/ez-tree/` (its `LICENSE` is there) |
+| [Solstice](https://github.com/SamG-Coder/solstice) | (c) 2026 SamG-Coder | Parts of the tree, bark and meadow generators: `src/vegetation/procgen/`, `src/vegetation/tree-atlas.js` |
+| [The Long Silence](https://github.com/achimala/TheLongSilence) | (c) 2026 Anshu Chimala | The cockpit's holographic material: `src/halcyon/ship/cockpit/holo.js` |
+| [three-geospatial](https://github.com/takram-design-engineering/three-geospatial) | (c) 2024 Shota Matsuda | Parts of the cloud shape (`src/cloud/THIRD-PARTY-NOTICES.md`) |
+| [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | (c) 2026 Advanced Micro Devices, Inc. | FSR upscaling: `src/webgpu/post/fsr/` (`LICENSE-FSR.txt`) |
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
 
 ## Quixel Megascans
 
