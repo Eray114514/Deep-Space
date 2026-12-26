@@ -1126,6 +1126,13 @@ ${tidal ? /* wgsl */`
     let eyeX = U.uOceanViewToLocal[0];
     normal = normalize(normal - (localSlope * U.uOceanViewToLocal) * inverseSqrt(dot(eyeX, eyeX)));
   }
+  // What the land leaves of the sun here: for the light in the water, and for its image on it.
+  var sunPastLand = 1.0;
+  if (lights.numDirectionalShadows > 0u && object.receiveShadow > 0.5 && U.uOwnSun < 0.5) {
+    let maps = lights.directionalLightShadows[0];
+    sunPastLand = getShadow(maps.shadowMapSize, maps.shadowIntensity, maps.shadowBias, maps.shadowRadius,
+      in.vDirectionalShadowCoord0, fragCoordGL(in.position));
+  }
   {
     let viewDir = normalize(vViewPosition);
     let sunDirV = normalize(vSunDirView);
@@ -1194,7 +1201,21 @@ ${tidal ? /* wgsl */`
       let waveFace = upLight * (0.015 + 0.28 * waterDay);
       var coast = 0.0;
       if (inshore > 0.0) { coast = shoreHorizon(skyLocal, max(reflUp, 0.0), length(vViewPosition)) * inshore; }
-      let landLight = U.uShoreTint * (0.008 + waterDay * (0.26 + 0.46 * max(0.0, -dot(skySampleDir, sunDirV))));
+      // The land the water shows is lit as land is: a slope that faces this way, by the
+      // suns that stand behind the eye and by the sky. With the sun beyond it it is dark.
+      var landLight = vec3f(0.0);
+      if (coast > 0.0) {
+        let bank = normalize(waveUp * 0.75 - skySampleDir * 0.66);
+        landLight = 0.6 * (surfaceSkyIrradiance(normalize(vLocalPos), U.uShoreTint) * (1.0 - lights.deckLight.a) + lights.deckLight.rgb)
+          + U.uSunColor * sunTrans * (U.uSunEnergy * U.air_uRadianceScale * max(0.0, dot(bank, sunDirV)));
+        if (U.uSecondarySunEnergy > 0.0001) {
+          let second = normalize(vSecondarySunDirView);
+          landLight += U.uSecondarySunColor * surfaceStellarTransmission(normalize(U.uSurfaceViewToLocal * second))
+            * (U.uSecondarySunEnergy * U.air_uRadianceScale * max(0.0, dot(bank, second)));
+        }
+        // (woods and hollows keep a good part of it)
+        landLight *= U.uShoreTint * 0.13;
+      }
       let horizon = mix(sampledSky, landLight + sampledSky * 0.13, coast);
       // That face mirrors less of the horizon the further down the ray strikes it.
       let reflection = mix(waveFace + horizon * (0.45 * smoothstep(-0.3, 0.1, reflUp)), horizon, visibleSky);
@@ -1207,7 +1228,7 @@ ${tidal ? /* wgsl */`
         if (max(beam.r, max(beam.g, beam.b)) > 0.0001) {
           let glitter = sunGlitter(normal, viewDir, sunDirV, gWaterVariance, seen.x) * sunward * (1.0 - coast);
           if (glitter > 0.0002) {
-            mirrored += beam * glitter * sunThroughCloud(vLocalPos, normalize(U.uSurfaceViewToLocal * sunDirV));
+            mirrored += beam * (glitter * sunPastLand) * sunThroughCloud(vLocalPos, normalize(U.uSurfaceViewToLocal * sunDirV));
           }
         }
       }
@@ -1215,7 +1236,9 @@ ${tidal ? /* wgsl */`
         let second = normalize(vSecondarySunDirView);
         mirrored += U.uSecondarySunColor * (U.uSecondarySunEnergy * U.air_uRadianceScale)
           * surfaceStellarTransmission(normalize(U.uSurfaceViewToLocal * second))
-          * sunGlitter(normal, viewDir, second, gWaterVariance, seen.x) * sunward;
+          * (sunGlitter(normal, viewDir, second, gWaterVariance, seen.x) * sunward
+            // (the maps are the first sun's, and good for one that stands beside it)
+            * mix(1.0, sunPastLand, smoothstep(0.90, 0.98, dot(second, sunDirV))));
       }
       // Hold the brightest facets where the eye and the bloom clip anyway.
       mirrored /= 1.0 + max(mirrored.r, max(mirrored.g, mirrored.b)) * 0.025;
@@ -1231,7 +1254,7 @@ ${tidal ? /* wgsl */`
       let lip = 1.0 - smoothstep(0.25, 1.6, gWaterFootprint);
       let lift = gWaterCrest * (0.18 + gWaterFacetLight * 0.82) * smoothstep(0.05, 0.3, length(gWaterMacroSlope) + length(gWaterWind) * 0.5);
       let tint = mix(U.uWaterSssColor, U.uShallowC, 0.24 + gWaterShallow * 0.34);
-      inner += tint * U.uWaterSssStrength * sunTrans * waterDay
+      inner += tint * U.uWaterSssStrength * sunTrans * (waterDay * mix(0.25, 1.0, sunPastLand))
         * (lift * lip * (0.02 + backlight * 0.23) + gWaterShallow * 0.025);
       inner *= 1.0 - 0.8 * gUnderDeck;
 
@@ -1275,7 +1298,7 @@ ${tidal ? /* wgsl */`
   material.specularColor = min(pow2((U.ior - 1.0) / (U.ior + 1.0)) * specularColorFactor, vec3f(1.0)) * specularIntensityFactor;
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
 
-${SURFACE_LIGHTING_WGSL}
+${SURFACE_LIGHTING_WGSL.replace(/getShadow\([^;]*\)/, 'sunPastLand')}
   var fragColor = vec4f(outgoingLight, diffuseColor.a);
   if (U.fog > 0.5) { fragColor = vec4f(applyFog(fragColor.rgb, in.vFogDepth), fragColor.a); }
   return fragColor;
