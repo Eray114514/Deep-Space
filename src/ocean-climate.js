@@ -236,11 +236,11 @@ export function resolveOceanArchetype(seed, {
 }
 
 export function createOceanClimate(seed, {
-  type = 'lush', gravity = 9.81, oceanClass = null, equilibriumK = null,
+  type = 'lush', gravity = 9.81, oceanClass = null, equilibriumK = null, water = null,
 } = {}) {
   const rng = makeRng(`${seed}:ocean-climate:v1`);
   const choice = rng();
-  const composition = type === 'lush'
+  const composition = COMPOSITIONS[water] ? water : type === 'lush'
     ? (choice < 0.18 ? 'jade-shelf' : 'temperate-blue')
     : type === 'toxic' ? (choice < 0.5 ? 'copper-brine' : 'sulphur-brine')
     : Object.keys(COMPOSITIONS)[Math.min(4, Math.floor(choice * 5))];

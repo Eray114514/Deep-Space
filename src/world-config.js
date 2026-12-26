@@ -77,6 +77,7 @@ export const WORLD_CONFIG = Object.freeze({
             seaLevelOffset: 210,
             cloudCoverage: 0.72,
             oceanProfile: 'pelagic-storm',
+            seaWater: 'temperate-blue',
             bathymetryScale: 0.24,
             atmosphere: Object.freeze({
               composition: Object.freeze(['N₂', 'O₂', 'H₂O']),
@@ -160,6 +161,7 @@ export function applySystemBodyTuning(spec, resolveTuning, scale = ACTIVE_SCALE)
     if (typeof tuning.type === 'string') tuned.type = tuning.type;
     if (Number.isFinite(tuning.radiusMeters)) tuned.radius = Math.max(1000, tuning.radiusMeters);
     if (typeof tuning.oceanProfile === 'string') tuned.oceanProfile = tuning.oceanProfile;
+    if (typeof tuning.seaWater === 'string') tuned.seaWater = tuning.seaWater;
     if (typeof tuning.oceanClass === 'string') tuned.oceanClass = tuning.oceanClass;
     if (tuning.atmosphere) tuned.atmosphere = { ...tuning.atmosphere };
     if (tuning.clouds) tuned.clouds = { ...tuning.clouds };
