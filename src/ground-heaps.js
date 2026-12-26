@@ -107,7 +107,7 @@ export class Under {
   find(dir) {
     const { face, u, v } = directionToCubeFaceUV(dir, _chart);
     let node = this.node;
-    if (!node || node.face !== face || u < node.u0 || u > node.u1 || v < node.v0 || v > node.v1) {
+    if (!node?.mesh || node.face !== face || u < node.u0 || u > node.u1 || v < node.v0 || v > node.v1) {
       node = this.lod.roots?.[face];
       while (node?.splitActive && node.children) node = node.children[(v >= (node.v0 + node.v1) / 2 ? 2 : 0) + (u >= (node.u0 + node.u1) / 2 ? 1 : 0)];
       while (node && !node.mesh?.visible) node = node.parent;
