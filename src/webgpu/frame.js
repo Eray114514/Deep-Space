@@ -523,6 +523,11 @@ export class WebGPUFramePipeline {
     if (this.post) this.post.voyage.shell = shell;
   }
 
+  /** The burning air of an entry (src/entry-plasma.js). */
+  setEntryPlasma(plasma) {
+    if (this.post) this.post.entry.plasma = plasma;
+  }
+
   async prewarmPostPasses() {
     this.world ||= webgpuPort('world-renderer')?.(this.renderer);
     this.world?.vegetation?.prewarm();
@@ -530,6 +535,7 @@ export class WebGPUFramePipeline {
     await Promise.all([this.post?.cloud?.prewarm(), this.post?.atmosphere?.prewarm(), this.indirectLight?.prewarm?.(),
       LOOK.mist && this.post?.mist?.prewarm(),
       this.post?.voyage.shell && this.post.voyage.prewarm(),
+      this.post?.entry.plasma && this.post.entry.prewarm(),
       (LOOK.landsky || LOOK.mist) && prewarmLandSky(this.renderer.backend.device),
       LOOK.sea && prewarmSeaWaves(this.renderer.backend.device)]);
   }

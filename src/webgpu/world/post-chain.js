@@ -15,6 +15,7 @@ import { BlackHolePassWebGPU } from '../post/black-hole/black-hole-pass.js';
 import { PortalCompositePassWebGPU } from '../post/portal/portal-composite-pass.js';
 import { TransitPassWebGPU } from '../post/transit/transit-pass.js';
 import { VoyageShellPassWebGPU } from '../post/voyage-shell-pass.js';
+import { EntryPlasmaPassWebGPU } from '../post/entry-plasma-pass.js';
 import { BloomPassWebGPU } from '../post/bloom-pass.js';
 import { GradePassWebGPU } from '../post/grade/grade-pass.js';
 import { FilmPassWebGPU } from '../post/film/film-pass.js';
@@ -47,6 +48,7 @@ export class WebGPUPostChain {
     this.portal = new PortalCompositePassWebGPU(renderer, camera);
     this.warp = new TransitPassWebGPU(renderer);
     this.voyage = new VoyageShellPassWebGPU(renderer);
+    this.entry = new EntryPlasmaPassWebGPU(renderer);
     this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
     this.film = realisticGrade && LOOK.film ? new FilmPassWebGPU(renderer) : null;
     this.filmShare = 0;   // frame.js: how far the view is out of doors
@@ -173,7 +175,17 @@ export class WebGPUPostChain {
       read = write;
       write = read === this.a ? this.b : this.a;
     }
+    if (present && this.entry.before) {
+      this.entry.render(read, write, sceneDepth);
+      read = write;
+      write = read === this.a ? this.b : this.a;
+    }
     read = drawForeground(read, true) ?? read;
+    // The air that burns round her is laid over ship and sky by her own depth.
+    if (present && this.entry.after && read !== sceneTarget && read.depthTexture && !(read.samples > 1)) {
+      write = read === this.a ? this.b : this.a;
+      read = this.entry.render(read, write, read.depthTexture);
+    }
     // WebGL's TAA resolve goes here when enabled. UnrealBloomPass adds
     // directly into the current HDR readBuffer and never swaps the pair.
     if (resolve) {
@@ -227,7 +239,7 @@ export class WebGPUPostChain {
   }
 
   dispose() {
-    for (const pass of [this.atmosphere, this.mist, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.voyage, this.bloom, this.glare, this.window, this.smaa, this.grade, this.film]) pass?.dispose?.();
+    for (const pass of [this.atmosphere, this.mist, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.voyage, this.entry, this.bloom, this.glare, this.window, this.smaa, this.grade, this.film]) pass?.dispose?.();
     this.a.dispose();
     this.b.dispose();
     this.reconstructed.dispose();

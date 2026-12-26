@@ -580,7 +580,7 @@ export class FlightAudio {
   }
 
   update({ state, speed, atmosphere, boosting, warp, rift = 0, water = 0, underwater = false,
-    canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, jets = null, voyage = null, paused }) {
+    canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, gust = .5, jets = null, voyage = null, paused }) {
     if (this.disposed) return;
     if (!this.ready || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -615,8 +615,8 @@ export class FlightAudio {
       boostK ? 0.22 : jets ? 0.16 : this.hadJets && !boosting ? 1.1 : 0.38);
     if (jets) this.hadJets = true; else if (state === 'space') this.hadJets = false;
     set(this.engineFilter.frequency, underwater ? 150 : 220 + speedK * 190 + boostK * 540 + load * 420 * (0.4 + 0.6 * near), jets ? 0.14 : 0.32);
-    set(this.airGain.gain, jumping ? 0 : active * (atmosphere * (flight ? driveGain : 1) * (0.02 + speedK * 0.25 + boostK * 0.12 + heat * .42) + blow * 0.2), 0.1);
-    set(this.airFilter.frequency, 480 + (speedK * 3200 + boostK * 1200) * (1 - 0.8 * Math.min(1, blow)) + blow * 260, 0.08);
+    set(this.airGain.gain, jumping ? 0 : active * (atmosphere * (flight ? driveGain : 1) * (0.02 + speedK * 0.25 + boostK * 0.12 + heat * (.30 + .30 * gust)) + blow * 0.2), 0.1);
+    set(this.airFilter.frequency, 480 + (speedK * 3200 + boostK * 1200) * (1 - 0.8 * Math.min(1, blow)) * (1 - heat * (.72 - .16 * gust)) + blow * 260, 0.08);
     set(this.warpGain.gain, active * (warpK * .26 + field * .08), 0.05);
     set(this.warpFilter.frequency, 900 + warpK * 4800 + field * 640, 0.05);
     set(this.warpToneGain.gain, active * (warpK * .12 + field * .044 + spool * (1 - spool) * .31), .18);
