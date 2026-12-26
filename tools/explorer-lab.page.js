@@ -6,7 +6,7 @@ import '/src/webgpu/world/index.js';
 import { WgslWorldRenderer } from '/src/webgpu/world/wgsl-mesh.js';
 import { portStandardMaterial } from '/src/webgpu/world/standard-wgsl.js';
 import { WalkControls, keys } from '/src/controls.js';
-import { PACE } from '/src/locomotion.js';
+import { PACE, movementIntent } from '/src/locomotion.js';
 import { createSkydiveRig } from '/src/skydive-rig.js';
 import { SKYDIVE_RIG_LAYER } from '/src/render-layers.js';
 
@@ -175,12 +175,24 @@ const SCENES = {
     const deploy = Math.min(1, Math.max(0, (t - 3) / 1.8)), turn = t > 6 ? Math.min(1, (t - 6) / .8) * (t < 8 ? 1 : 0) : 0;
     jump.update({ planet: { frameOrientation: still }, quat: still, posLocal: new THREE.Vector3(0, 1, 0), deployT: deploy, phase: t > 3 ? 'canopy' : 'freefall', time: t, airspeed: t > 4.5 ? 14 : 55, dive: 0, agl: 900, brakeLeft: .1 + .75 * turn, brakeRight: .1, collapse: 0 }, still, 1.6);
     jump.root.visible = true;
-    return { state: 'skydive', foregroundArms: true, pitch: 0, lookYaw: 0, frameQuat: jump.root.quaternion, frameOrigin: jump.root.position, localPos: [0, -PACE.eye, 0], forward: null, velocity: null, groundHeight: null, dive: { deployT: deploy, hands: jump.hands } };
+    return { state: 'skydive', foregroundArms: true, pitch: extra.pitch || 0, lookYaw: 0, frameQuat: jump.root.quaternion, frameOrigin: jump.root.position, localPos: [0, -PACE.eye, 0], forward: null, velocity: null, groundHeight: null, dive: { deployT: deploy, hands: jump.hands } };
+  },
+  // aboard and in the hangar: the same pace, in a frame that is carried along
+  deck(t, dt) {
+    if (t <= dt * 1.01 || !deck) deck = { p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 2.1, 0)), o: new THREE.Vector3(0, 0, 0) };
+    const { forward: f, side, scale } = movementIntent(keys, { x: 0, y: 0 }), sin = Math.sin(walker.yaw), cos = Math.cos(walker.yaw), k = 1 - Math.exp(-PACE.response * dt);
+    // (the game's yaw is about the up axis, the walker's round it the other way)
+    const yaw = -walker.yaw, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    deck.v.x += ((fx * f - fz * side) * scale - deck.v.x) * k; deck.v.z += ((fz * f + fx * side) * scale - deck.v.z) * k;
+    deck.p.addScaledVector(deck.v, dt);
+    walker.posLocal.copy(deck.p).applyQuaternion(deck.q).add(deck.o); walker.posLocal.y = R + PACE.eye; foot.set(walker.posLocal.x, 0, walker.posLocal.z); walker.vR = 0;
+    walker.quat.copy(deck.q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(walker.pitch, yaw, 0, 'YXZ')));
+    return { state: 'shipwalk', frameQuat: deck.q, frameOrigin: deck.o, localPos: deck.p, velocity: deck.v, eyeHeight: PACE.eye, yaw, forward: null, up: null, pitch: walker.pitch, onGround: true, swim: null, crouch: false, slide: false, groundHeight: () => 0, ...(extra.deck || {}) };
   },
   switch: (t) => ({ reach: { x: body._localPos.x + .16, z: body._localPos.z - .52, age: t - 1 } }),
   throw: (t) => ({ release: t < 1 ? 0 : Math.max(0, 1 - Math.abs(t - 1.25) / .25) }),
 };
-let clock = 0;
+let clock = 0, deck = null;
 function step(dt) {
   walker.update(dt);
   clock += dt;
@@ -194,7 +206,7 @@ function step(dt) {
     groundHeight: (x, z) => { const c = body._localPos, q = new THREE.Vector3(x - c.x, 0, z - c.z).applyQuaternion(body.root.quaternion); return c.y + height(foot.x + q.x, foot.z + q.z) - foot.y; },
     renderPos: foot, up, forward, pitch: walker.pitch, eyeHeight: walker.eyeHeight, velocity: walker.hSpeed, vy: walker.vR,
     onGround: walker.grounded, crouch: walker.crouching, slide: walker.sliding, slideDir: walker.sliding ? walker.slideDir : null,
-    sprint: walker.running, water: sea === null ? 0 : Math.max(0, sea - foot.y), ...extra, ...scene0?.(clock),
+    sprint: walker.running, water: sea === null ? 0 : Math.max(0, sea - foot.y), ...extra, ...scene0?.(clock, dt),
   });
 }
 // The script is a list of [seconds, 'KeyW ShiftLeft', { yaw rate, pitch }].
@@ -225,6 +237,14 @@ function run(script, until, each) {
 
 // Picture ----------------------------------------------------------------
 const canvas = document.createElement('canvas'), cx = canvas.getContext('2d');
+// The player's own eyes, as main.js has them.
+function eyeCamera(fov = 62, near = .12, pitch = 0) {
+  camera.position.copy(walker.posLocal); camera.position.y -= R; camera.quaternion.copy(walker.quat); camera.fov = fov; camera.near = near;
+  if (scene0 === SCENES.dive) { camera.layers.enable(SKYDIVE_RIG_LAYER); camera.position.copy(jump.root.position); camera.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch); return; }
+  const weight = body.wMove * (1 - body.wSlide) * (1 - body.wAir);
+  camera.position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(body.root.quaternion), .013 * weight * body.rise); camera.rotateZ(.003 * weight * body.sway);
+  camera.updateMatrixWorld(true);
+}
 let target;
 const curve = (v) => { const a = v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14); return Math.pow(Math.min(1, Math.max(0, a)), 1 / 2.2); };
 async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, exposure = 1, lamp = 0 }) {
@@ -238,11 +258,9 @@ async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, expo
   body.setLighting({ envMap: env, envMapIntensity: 1 });
   // the page is a studio: its light is all in the picture round it, as in a room
   body.light.room.value = 1;
-  camera.aspect = W / H; camera.fov = view.fov || 34;
+  camera.aspect = W / H; camera.fov = view.fov || 34; camera.near = .03;
   if (view.eye) {
-    // the player's own eyes
-    camera.position.copy(walker.posLocal); camera.position.y -= R; camera.quaternion.copy(walker.quat); camera.fov = view.fov || 62;
-    if (scene0 === SCENES.dive) { camera.layers.enable(SKYDIVE_RIG_LAYER); camera.position.copy(jump.root.position); camera.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), view.pitch || 0); }
+    eyeCamera(view.fov, view.near, view.pitch);
   } else {
     // round the body: 0 is ahead of it, a quarter turn is its left side
     const { side = 0, distance = 3.5, height: at = .95, rise = 0, across = 0 } = view;
@@ -328,6 +346,45 @@ window.audit = ({ start = {}, script = [[1, '']], seconds = 6, after = .5, trace
     head.copy(c);
   });
   return { worst, rows };
+};
+// Where the suit is open under the helmet and the shoulder caps, which the
+// player's own eyes are not shown: how far that comes into their picture, in
+// halves of its height, and what of the suit the near plane cuts open there.
+let rims = null;
+function openRims() {
+  const out = [];
+  for (const mesh of [body.mesh, body.arms]) {
+    const g = mesh.geometry, p = g.attributes.position, index = g.index.array, ids = new Map(), of = new Int32Array(p.count), v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const key = [v.x, v.y, v.z].map((n) => Math.round(n * 2e4)).join(); if (!ids.has(key)) ids.set(key, i); of[i] = ids.get(key); }
+    const edges = new Map();
+    for (let t = 0; t < index.length; t += 3) for (let k = 0; k < 3; k++) { const a = of[index[t + k]], b = of[index[t + (k + 1) % 3]]; if (a === b) continue; const key = a < b ? a * 1e6 + b : b * 1e6 + a; edges.set(key, (edges.get(key) || 0) + 1); }
+    const rim = new Set(); for (const [key, n] of edges) if (n === 1) { rim.add(Math.floor(key / 1e6)); rim.add(key % 1e6); }
+    const all = [];
+    for (let i = 0; i < p.count; i++) if (of[i] === i) { v.fromBufferAttribute(p, i); if (v.y > 1.25 && Math.abs(v.x) < .33 && (!rim.has(i) || v.y > 1.395 && Math.round(g.attributes.kind.getX(i) * 255) === 9)) (rim.has(i) ? out : all).push({ mesh, i, rim: rim.has(i), rest: v.clone() }); }
+    out.push(...all.filter((_, k) => k % 3 === 0));
+  }
+  return out;
+}
+function seen(camera, wide, aspect = 21 / 9) {
+  rims ||= openRims();
+  const view = camera.matrixWorldInverse.copy(camera.matrixWorld).invert(), t = Math.tan(wide * Math.PI / 360), v = new THREE.Vector3(), most = { rim: -9, cut: -9 };
+  for (const r of rims) {
+    v.fromBufferAttribute(r.mesh.geometry.attributes.position, r.i); r.mesh.applyBoneTransform(r.i, v); v.applyMatrix4(r.mesh.matrixWorld).applyMatrix4(view);
+    const depth = -v.z; if (depth < .02 || Math.abs(v.x) > depth * t * aspect) continue;
+    const y = v.y / (depth * t);
+    if (r.rim ? y > most.rim : depth < .12 && y > most.cut) { most[r.rim ? 'rim' : 'cut'] = y; most[r.rim ? 'rimAt' : 'cutAt'] = r.rest.toArray().map((n) => +n.toFixed(3)); }
+  }
+  return most;
+}
+window.hollow = ({ start = {}, script = [[1, '']], times = [], wide = 62 }) => {
+  start = { ...start, more: { ...start.more, fov: wide } }; begin(start); const worst = { rim: -9, cut: -9, sink: 0, behind: 0 }, until = times[times.length - 1], from = times[0]; let last = 0;
+  run(script, until, (now) => {
+    if (now < from - .1 || now - last < .03) return; last = now;
+    eyeCamera(); scene.updateMatrixWorld(true); const s = seen(camera, wide);
+    worst.sink = Math.min(worst.sink, body.sink || 0); worst.behind = Math.max(worst.behind, body.behind || 0);
+    for (const k of ['rim', 'cut']) if (s[k] > worst[k]) { worst[k] = s[k]; worst[k + 'At'] = `${now.toFixed(2)}s ${s[k + 'At']}`; }
+  });
+  return worst;
 };
 window.lab = { body, walker, scene, camera, renderer, world, begin, run, draw, THREE };
 window.ready = true;

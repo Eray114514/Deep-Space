@@ -27,6 +27,7 @@ try {
       console.log(name.padEnd(16), Object.entries(worst).map(([k, w]) => `${k} ${w.value} (${w.what} ${w.at}s)`).join(' | '));
       continue;
     }
+    if (process.env.HOLLOW) { const line = []; for (const wide of [62, 78]) { const w = await page.evaluate((j) => window.hollow(j), { ...job, wide }); line.push(`${wide}: open ${w.rim.toFixed(2).padStart(6)} ${(w.rimAt || '').padEnd(26)} cut ${w.cut.toFixed(1)} sink ${w.sink.toFixed(2)} behind ${w.behind.toFixed(2)}`); } console.log(job.name.padEnd(17), line.join(' | ')); continue; }
     const began = Date.now(), { png, bad, triangles } = await page.evaluate((j) => window.play(j), job);
     for (const b of bad.slice(0, 3)) console.log('GPU', b.slice(0, 900));
     const { w = 640, h = 640 } = job.shot || {}, cols = job.cols || png.length, times = job.times || [1], n = job.views?.length || 1;

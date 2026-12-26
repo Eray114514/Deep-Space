@@ -17,6 +17,7 @@ const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
 // Of the boot, from the ankle in rest: where it rolls on.
 const HEEL = new V(0, -.095, .066), TIP = new V(0, -.095, -.214), BALL = new V(0, REST.ball.y - REST.ankle.y, REST.ball.z);
 const LEG = (REST.thigh + REST.shin) * .9975;
+const GONE = .72;                 // the body never gets further from a boot that bears it
 
 /** Metres from one footfall to the next at a pace. Footsteps are heard by it too. */
 export function strideAt(speed, crouch) {
@@ -66,6 +67,7 @@ class Boot {
     this.toe = 0;
     this.stood = 1;           // seconds since it came down
     this.held = 1;            // how surely the leg must reach it
+    this.early = false;       // off the ground before the clock's time
   }
 }
 
@@ -99,7 +101,7 @@ export class Gait {
       b.at.y = ground(b.at.x, b.at.z);
       b.dir = b.toDir;
       b.pitch = b.toPitch;
-      b.swing = false;
+      b.swing = b.early = false;
       b.u = 1;
       b.stood = 1;
       this.level(b, b.at, ground, b.tilt);
@@ -210,13 +212,18 @@ export class Gait {
         const p = (this.phase + i * .5) % 1;
         b.held = b.swing ? smoothstep(b.u, .86, 1) : 1 - smoothstep(p, duty * .84, duty);
         if (!b.swing) {
-          if (p >= duty && p < duty + .7 * (1 - duty)) this.lift(b, swingTime, 0);
-          else this.roll(b, p / duty, dt);
+          // It leaves by the clock, or before that when the travel has turned
+          // about and the body is as far from it as a stride ever is.
+          const gone = ((root.x - b.at.x) * vel.x + (root.z - b.at.z) * vel.z) / Math.max(speed, .1) / GONE;
+          b.early = gone > 1 && p < duty;
+          if (b.early || (p >= duty && p < duty + .7 * (1 - duty))) this.lift(b, swingTime, 0);
+          else this.roll(b, Math.max(p / duty, gone), dt);
         }
         if (b.swing) {
           // A swing keeps its own time and eases on to the clock's
-          const want = p >= duty ? (p - duty) / (1 - duty) : b.u > .5 ? 1 : 0;
+          b.early &&= p < duty;
           b.u = Math.min(1, b.u + dt / swingTime);
+          const want = p >= duty ? (p - duty) / (1 - duty) : b.early ? b.u : b.u > .5 ? 1 : 0;
           b.u += clamp(want - b.u, -.3, .3) * ease(10, dt);
           const left = (1 - b.u) * swingTime;
           this.aim(b, root, vel, yaw, left, duty / rate, crouch);

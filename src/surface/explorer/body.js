@@ -17,6 +17,9 @@ const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const Y = new V(0, 1, 0), X = new V(1, 0, 0);
 const CROUCH_EYE = 1.08;
 const EYE = .125;                 // the eyes are this far ahead of the helmet's ball
+// Behind the breastplate and round the shoulders the suit is open, where the
+// collar and the caps are that nobody sees of themselves (from the ribs).
+const OPEN = [[0, 1.424, -.115], [-.13, 1.465, -.100], [.13, 1.465, -.100], [-.23, 1.441, -.095], [.23, 1.441, -.095], [-.28, 1.461, -.100], [.28, 1.461, -.100]].map((p) => new V(...p).sub(REST.chest));
 const read = (v, out) => (Array.isArray(v) ? out.fromArray(v) : v ? out.copy(v) : out.set(0, 0, 0));
 
 export class FirstPersonBody {
@@ -105,6 +108,7 @@ export class FirstPersonBody {
     this.air = { vy: 0, speed: 0, air: 0, side: 1 };
     this.fallSpeed = 0;
     this.back = EYE;
+    this.behind = 0;
     this.lean = this.bank = 0;
     this.down = 0;
     this.raise = this.rise = this.sway = 0;
@@ -194,7 +198,7 @@ export class FirstPersonBody {
     lookYaw = 0, renderPos = null, frameQuat = null, frameSpace = 'ship', frameOrigin = null, localPos = null, seatPose = null,
     swim = null, eyeHeight = null, yaw = 0, pitch = 0, up = null, forward = null, velocity = null, onGround, grounded = true,
     crouch, crouching = false, sprint, sprinting = false, slide, sliding: slides = false, slideDir = null, vy = 0,
-    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, stride = null, water = 0,
+    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, stride = null, water = 0, fov = 62,
   } = {}) {
     const seat = seatPose?.pivot ? seatPose : null;
     const sit = seat ? clamp(seat.blend !== undefined ? Number(seat.blend) : 1, 0, 1) : 0;
@@ -310,7 +314,8 @@ export class FirstPersonBody {
     }
     if (!paused) {
       // The walker's own speed; without one, how far it came
-      if (velocity) read(velocity, _a).applyQuaternion(this._invBasisQuat).setY(0);
+      // (aboard, it is told in the frame that carries both, as the place is)
+      if (velocity) { read(velocity, _a); if (!framed) _a.applyQuaternion(this._invBasisQuat); _a.setY(0); }
       else _a.subVectors(this._root, this._prevRoot).divideScalar(step).setY(0);
       if (sit > 0) _a.set(0, 0, 0);
       _b.copy(this.vel);
@@ -376,7 +381,7 @@ export class FirstPersonBody {
     if (this.wAir > .002 || this.wReach > .002) {
       const o = this.other.copy(pose);
       airborne(o, { ...this.air, time: this.time, hip: eye - PACE.eye + .940 }, _chest);
-      if (!external) this._underEye(o, eye, 0);
+      if (!external) this._underEye(o, eye, this.down);
       pose.mix(o, this.wAir, { arms: this.wReach });
     }
     if (this.wSlide > .002) {
@@ -403,6 +408,7 @@ export class FirstPersonBody {
       swimming(o, { ...swim, move: this.swimLie, tread: this.treadPhase, surface: Number.isFinite(swim.surface) ? swim.surface : eye - .20, eyeZ: -this.back, pitch, external, aside: this.swimAside }, _chest);
       pose.mix(o, this.wSwim);
     }
+    if (!external && sit <= 0) this._outOfSight(pose, step, eye, pitch, fov);
     if (sit > 0) {
       // Up out of the chair: the body goes over the feet, then straightens
       this._seat(seat, pitch);
@@ -564,6 +570,23 @@ export class FirstPersonBody {
     const high = pose.pelvis.y + _b.y + .107 - eye;
     if (high > 0) pose.pelvis.y -= high;
     pose.pelvis.z = -this.back + .115 + .10 * down - _b.z;
+  }
+
+  // The body keeps far enough behind the eye that the lower edge of the
+  // picture, once past straight down, does not come to where the suit is open.
+  _outOfSight(pose, dt, eye, pitch, fov) {
+    spine(pose, _b);
+    chestTurn(pose, _q);
+    _c.subVectors(REST.head, REST.chest).applyQuaternion(_q);
+    const past = clamp(-pitch + (fov / 2 + 1.5) * Math.PI / 180 - Math.PI / 2, 0, .8), tan = Math.tan(past);
+    let need = 0;
+    for (const p of OPEN) {
+      _a.copy(p).applyQuaternion(_q).add(_b).sub(_c).add(pose.pelvis);
+      need = Math.max(need, Math.max(0, eye - _a.y) * tan - (_a.z + this.back));
+    }
+    need = past > 0 ? Math.min(need, .45) : 0;
+    this.behind += (need - this.behind) * (need > this.behind ? 1 : ease(6, dt));
+    pose.pelvis.z += this.behind;
   }
 
   _seat(seat, pitch = 0) {

@@ -12,6 +12,7 @@ import { OutpostDestructibles } from '../src/surface/destructibles.js';
 import { SurveyK9, ColonistRig } from '../src/surface/k9-and-body.js';
 import { FirstPersonBody } from '../src/surface/explorer/body.js';
 import { explorerModel } from '../src/surface/explorer/model.js';
+import { PACE } from '../src/locomotion.js';
 
 let failures = 0;
 const test = (name, work) => {
@@ -428,6 +429,99 @@ test('Explorer keeps its feet, whatever it does and wherever up is', () => {
   assert.ok(counted > 80 && slip / counted < .002, `${counted} frames: planted feet slide ${(slip / counted * 1000).toFixed(1)} mm a frame`);
   assert.ok(new THREE.Vector3(0, 1, 0).applyQuaternion(fp.root.quaternion).distanceTo(up) < 1e-4, 'the body stands along the local up');
   fp.dispose();
+});
+
+// A ship or a berth points anywhere, and tells the body its place and its pace in its own frame.
+const aboard = (fp, { frame = new THREE.Quaternion(), pitch = 0, fov = 62, external = false, seconds = 2.4, pace, each }) => {
+  const dt = 1 / 60, eye = new THREE.Object3D(), place = new THREE.Vector3(), velocity = new THREE.Vector3(), origin = new THREE.Vector3(2.5, -1.2, -4);
+  fp.update(dt, { state: 'fly' });
+  for (let n = 0; n < seconds / dt; n++) {
+    const t = n * dt;
+    const [x, z] = pace(t);
+    velocity.x = THREE.MathUtils.damp(velocity.x, x, PACE.response, dt);
+    velocity.z = THREE.MathUtils.damp(velocity.z, z, PACE.response, dt);
+    place.addScaledVector(velocity, dt);
+    fp.update(dt, {
+      state: 'shipwalk', external, frameQuat: frame, frameOrigin: origin, localPos: place, velocity, eyeHeight: 1.7,
+      yaw: 0, pitch, fov, onGround: true, sprint: true, groundHeight: () => 0,
+    });
+    eye.position.copy(place).setY(1.7).applyQuaternion(frame).add(origin);
+    eye.quaternion.copy(frame).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch));
+    each(t, eye);
+  }
+};
+
+test('Explorer runs aboard as on open ground, whichever way the ship is parked', () => {
+  const paces = { ahead: [0, -5.6], back: [0, 4.2], left: [-4.6, 0], right: [4.6, 0] };
+  for (const [name, going] of Object.entries(paces)) {
+    const joints = [0, 2.1, -1.3, Math.PI].map((turn) => {
+      const seen = [], fp = new FirstPersonBody({ groundHeight: () => 0 }), { at } = fp.rig;
+      aboard(fp, {
+        frame: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn), external: true,
+        pace: (t) => (t < .4 ? [0, 0] : going),
+        each: (t) => {
+          if (t > 1) assert.ok(at.pelvis.y > .74, `running ${name}, the hips are at ${at.pelvis.y.toFixed(2)} m, ${t.toFixed(2)} s, ship turned ${turn}`);
+          seen.push(...[at.pelvis, at.head, ...at.knee, ...at.ankle].flatMap((v) => v.toArray()));
+        },
+      });
+      fp.dispose();
+      return seen;
+    });
+    for (const turned of joints.slice(1)) {
+      const off = Math.max(...turned.map((v, i) => Math.abs(v - joints[0][i])));
+      assert.ok(off < 1e-3, `running ${name} in a turned ship, a joint is ${off.toFixed(3)} m from where it is otherwise`);
+    }
+  }
+  // About turn at a run: a boot left behind lets go, and nobody sits down
+  const fp = new FirstPersonBody({ groundHeight: () => 0 }), { at } = fp.rig;
+  let low = 9;
+  aboard(fp, { external: true, pace: (t) => [0, t < 1.2 ? -5.6 : 4.2], each: (t) => { if (t > 1) low = Math.min(low, at.pelvis.y); } });
+  assert.ok(low > .55, `turning about, the hips come down to ${low.toFixed(2)} m`);
+  fp.dispose();
+});
+
+test('Explorer looking straight down never sees where the suit is open', () => {
+  const fp = explorer;
+  // The edges of the cloth that the collar and the shoulder caps cover for everyone else
+  const open = [];
+  for (const mesh of [fp.mesh, fp.arms]) {
+    const { position, kind } = mesh.geometry.attributes, index = mesh.geometry.index.array;
+    const first = new Map(), same = new Int32Array(position.count), edges = new Map();
+    for (let i = 0; i < position.count; i++) {
+      const key = [position.getX(i), position.getY(i), position.getZ(i)].map((n) => Math.round(n * 2e4)).join();
+      if (!first.has(key)) first.set(key, i);
+      same[i] = first.get(key);
+    }
+    for (let i = 0; i < index.length; i++) {
+      const a = same[index[i]], b = same[index[i % 3 === 2 ? i - 2 : i + 1]];
+      if (a !== b) { const key = Math.min(a, b) * 1e6 + Math.max(a, b); edges.set(key, (edges.get(key) || 0) + 1); }
+    }
+    const rim = new Set([...edges].filter(([, n]) => n === 1).flatMap(([key]) => [Math.floor(key / 1e6), key % 1e6]));
+    for (const i of rim) if (position.getY(i) > 1.395 && Math.abs(position.getX(i)) < .33 && Math.round(kind.getX(i) * 255) === 9) open.push([mesh, i]);
+  }
+  assert.ok(open.length > 40, `${open.length} points round the opening`);
+  const v = new THREE.Vector3(), inverse = new THREE.Matrix4();
+  const frame = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 2.1);
+  const paces = {
+    standing: () => [0, 0], running: (t) => (t < .4 ? [0, 0] : [0, -5.6]), stopping: (t) => [0, t < 1.4 ? -5.6 : 0],
+    left: () => [-4.6, 0], right: () => [4.6, 0], back: () => [0, 4.2], about: (t) => [0, t < 1.2 ? -5.6 : 4.2],
+  };
+  for (const fov of [62, 78]) {
+    const half = Math.tan(fov * Math.PI / 360);
+    for (const [name, pace] of Object.entries(paces)) {
+      let n = 0;
+      aboard(fp, { frame, fov, pitch: -1.45, pace, each: (t, eye) => {
+        if (t < .5 || n++ % 3) return;
+        fp.root.updateMatrixWorld(true); fp.skeleton.update(); eye.updateMatrixWorld(true);
+        inverse.copy(eye.matrixWorld).invert();
+        for (const [mesh, i] of open) {
+          v.fromBufferAttribute(mesh.geometry.attributes.position, i);
+          mesh.applyBoneTransform(i, v).applyMatrix4(mesh.matrixWorld).applyMatrix4(inverse);
+          assert.ok(-v.z < .02 || Math.abs(v.x) > -v.z * half * 2.4 || v.y < v.z * half, `${name}, ${t.toFixed(2)} s, ${fov} degrees: the opening is ${(v.y / (-v.z * half)).toFixed(2)} in the picture`);
+        }
+      } });
+    }
+  }
 });
 
 test('Explorer across perspectives, cockpit and harness poses', () => {

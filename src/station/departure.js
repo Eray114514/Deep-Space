@@ -433,7 +433,7 @@ export class Departure {
     this.bodyPos.set(-x,floorY,stand-z);
     if (dt>0) this.bodyVelocity.set((eye.x-x)/dt,0,(eye.z-z)/dt);
     else this.bodyVelocity.copy(velocity).negate();
-    eye.set(x,cabin+PACE.eye+floorY+.024*Math.sin(6.283185*this.phase)*Math.min(1,velocity.length()/2),z);
+    eye.set(x,cabin+PACE.eye+floorY,z);
     position(port,x,eye.y,z,nav.pos);
     nav.quat.copy(ship.parkedQuat).multiply(rotation.setFromEuler(euler.set(this.pitch,this.yaw,0,'YXZ')));
     if (aligned && stand-z<toe-.41 && stand-z>14.1) {
