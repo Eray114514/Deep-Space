@@ -337,9 +337,10 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
   // The stones that were scanned had moss and lichen on them. Where nothing lives
   // only the light and dark of that is left, on stone of the colour of the bedrock,
   // and of the hues of its own grain a little: the stronger one is, the less of it.
-  if (U.uLife < 1.0) {
+  // So too on the slabs of a cliff, which are one rock with the ground between them.
+  if (U.uLife * (1.0 - U.uCliff) < 1.0) {
     let of_ = scan / U.uMean; let tone = dot(of_, vec3f(0.30, 0.46, 0.24)); let hue = of_ / max(tone, 0.02) - 1.0;
-    scan = mix(U.uMean * tone * (1.0 + hue * 0.30 / (1.0 + 5.0 * length(hue))), scan, U.uLife);
+    scan = mix(U.uMean * tone * (1.0 + hue * 0.30 / (1.0 + 5.0 * length(hue))), scan, U.uLife * (1.0 - U.uCliff));
   }
   var albedo = U.diffuse * in.vColor.rgb * U.uMean * pow(max(scan / U.uMean, vec3f(0.01)), vec3f(0.78));
   var rough = U.roughness * textureSample(roughnessMap, roughnessMapSampler, in.vUv).g;

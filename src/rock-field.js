@@ -360,7 +360,7 @@ export class RockField {
     }
     for (const asset of natural) this.roles[asset.role].push(asset);
     // where the landform has bare cliffs of its own, scans laid over them would hide it
-    this.walls.begin(planet, (planet.landform || planet.bare?.sheds ? [] : set.wall || []).filter((id) => entries[id]?.size && entries[id].mean)
+    this.walls.begin(planet, (planet.bare?.sheds ? [] : set.wall || []).filter((id) => entries[id]?.size && entries[id].mean)
       .map((id) => ({ ...rockInfo(id, entries[id]), beds: BEDDED.has(id) })), (id) => loadRock(lib, id));
     if (!this.roles.shore.length) this.roles.shore = this.roles.boulder;
     if (!this.roles.woodStone.length) this.roles.woodStone = this.roles.stone;

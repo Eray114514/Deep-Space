@@ -48,7 +48,7 @@ export function landPalette(pal) {
 }
 
 const [TURF, STRAW, HEATH, EARTH, DESERT, PALE, DARK, RUST, BEACH] = LAND.keys();
-const a = [0, 0, 0], b = [0, 0, 0], LEAN = [0.48, 0.35, 0.16], SAND = [0.16, 0.12, 0.04], RED = [0.08, -0.14, -0.30];
+const a = [0, 0, 0], b = [0, 0, 0], LEAN = [0.48, 0.35, 0.16], SAND = [0.16, 0.12, 0.04], RED = [0.08, -0.14, -0.30], VARNISH = [1.22, 0.92, 0.70], LICHEN = [0.72, 0.78, 0.66];
 const mix = (out, p, q, t) => { for (let i = 0; i < 3; i++) out[i] = p[i] + (q[i] - p[i]) * t; return out; };
 
 // How much of the ground is beach: all of a low shore that the waves reach (`shore`
@@ -91,6 +91,20 @@ export function landColourAt(field, dir, h, slope, out, leaves = false) {
   if (h < 6) mix(a, a, p[leaves ? STRAW : BEACH], (leaves ? 0.8 : 1) * strandAt(field, x, y, z, h, tilt, river, g.shore));
   if (river < 60 && !leaves) { const top = floodLine(river); mix(a, a, p[PALE], 0.5 * (1 - smoothstep(top - 0.1, top + 0.16, g.rel))); }
   return out.setRGB(a[0], a[1], a[2]);
+}
+
+// The bed of rock that a cliff there is of, as landCover (land-cover-wgsl.js) draws it on the
+// ground about it: pale and dark by turns up the wall, varnished in deserts, and dull with
+// lichen where it rains.
+export function landRockAt(field, dir, h, out) {
+  if (field.pal.mineral) return mineralColourAt(field, dir, h, 0.6, out);
+  const x = dir.x * field.R, y = dir.y * field.R, z = dir.z * field.R, F = (u, v, w, k, o) => field.fieldAt(u * k + o, v * k + o, w * k + o);
+  const p = field._land ??= landPalette(field.pal), country = F(x, y, z, 0.00041, 5.3), slope = F(y, z, x, 0.0027, country * 1.6), hummock = F(z, x, y, 0.017, slope * 1.3);
+  const dip = 700 * (F(x, y, z, 0.000043, 2.7) - 0.5) + 170 * (country - 0.5) + 46 * (slope - 0.5), region = F(x, y, z, 0.0000215, 7.7);
+  const kind = field.fieldAt((h + dip + 0.031 * x - 0.022 * y + 0.026 * z) * 0.0061, country * 1.7, 4.1);
+  mix(b, p[DARK], p[PALE], smoothstep(0.26, 0.70, kind + 0.30 * (region - 0.5))); mix(b, b, p[RUST], smoothstep(0.55, 0.80, region) * smoothstep(0.35, 0.65, kind) * 0.8);
+  const moist = field.landMoisture(dir), dry = 0.75 * (1 - smoothstep(-0.72, -0.34, moist)), worn = (1 - smoothstep(0.74, 1.04, h / field.snowLineAt(Math.abs(dir.y)))) * smoothstep(-0.05, 0.45, moist) * (0.45 + 0.55 * hummock);
+  return out.setRGB(...b.map((v, i) => v * (1 + (VARNISH[i] - 1) * dry) * (1 + (LICHEN[i] - 1) * worn)));
 }
 
 const [SULPHUR, TUFF, OCHRE, SILT, RHYOLITE, BASALT, IRON, SALT] = [STRAW, HEATH, EARTH, DESERT, PALE, DARK, RUST, BEACH];
