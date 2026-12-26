@@ -1196,7 +1196,7 @@ ${tidal ? /* wgsl */`
       let visibleSky = select((3.535 + 2.181 * climb) * climb / (1.0 + (2.276 + 2.577 * climb) * climb), 1.0, climb > 1.6);
       let sunward = smoothstep(-0.31, 0.05, reflUp);
       let sunElevation = dot(sunDirV, waveUp);
-      let waterDay = smoothstep(-0.14, 0.23, sunElevation);
+      let waterDay = smoothstep(-0.14, 0.23, sunElevation) * mix(0.06, 1.0, gStarVis0);
       let upLight = mix(U.uDeepC, U.uShelfC, gWaterShallow * 0.78);
       let waveFace = upLight * (0.015 + 0.28 * waterDay);
       var coast = 0.0;
