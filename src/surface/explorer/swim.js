@@ -133,8 +133,8 @@ function blend(a, b, t) {
 const A = state(), B = state(), C = state();
 const _q = new Q(), _r = new Q(), _chest = new Q(), _p = new V(), _hip = new V(), _mid = new V(), _end = new V(), _x = new V(), _y = new V(), _z = new V(), _m = new THREE.Matrix4();
 
-/** `surface` is the waterline's height in the body's space, `eyeZ` where the eye is behind or ahead of it. */
-export function swimming(pose, { phase = 0, tread: still = phase, move = 0, sprint = 0, surface, eyeZ, pitch, external, aside = 0 }, chest) {
+/** `surface` is the waterline's height in the body's space, `eyeZ` where the eye is behind or ahead of it, `swell` how the water rises ahead. */
+export function swimming(pose, { phase = 0, tread: still = phase, move = 0, sprint = 0, surface, eyeZ, pitch, external, aside = 0, swell = 0 }, chest) {
   const t = ((phase % 1) + 1) % 1;
   tread(A, still);
   if (move > .001) {
@@ -179,4 +179,12 @@ export function swimming(pose, { phase = 0, tread: still = phase, move = 0, spri
     pose.curl[i] = s.curl;
     pose.shrug[i].identity();
   }
+  if (!swell || move < .001) return;
+  // Lying along the swell: turned whole about the eyes.
+  _q.setFromAxisAngle(X, swell * move);
+  _p.set(0, surface, eyeZ);
+  for (const at of [pose.pelvis, ...pose.ankle]) at.sub(_p).applyQuaternion(_q).add(_p);
+  for (const turn of [pose.pelvisQ, ...pose.foot]) turn.premultiply(_q);
+  for (const knee of pose.knee) knee.applyQuaternion(_q);
+  chestTurn(pose, chest);
 }
