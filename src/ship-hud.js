@@ -33,7 +33,8 @@ function courseLabel(ctl, exitDistance, speed) {
     event = t('flight.ringCrossing');
     distance = c.ring;
   }
-  if (!Number.isFinite(distance)) return first;
+  // Among the summits her height is the figure to go by.
+  if (!(distance > 0 && distance < Infinity)) return first;
   const seconds = Math.ceil(estimateCourse(c, distance, ctl.fieldSpeed, ctl.nav.vel.length(),
     ctl.requestedSpeed, ctl.fieldTime));
   const eta = seconds > 3600 ? (seconds / 3600).toFixed(1) + ' h'

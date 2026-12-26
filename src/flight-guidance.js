@@ -3,7 +3,7 @@ import { DRIVE, transitAccel } from './flight-drive.js';
 import { t } from './i18n/index.js';
 import { localName } from './i18n/names.js';
 
-const delta = new Vector3(), relative = new Vector3(), normal = new Vector3();
+const delta = new Vector3(), relative = new Vector3(), normal = new Vector3(), probe = new Vector3();
 const { cruiseLimit, transitLimit, deepLimit, bank } = DRIVE;
 
 // A normal approach has a long, gentle final glide. Above that envelope
@@ -44,6 +44,24 @@ function solidRange(body, axis, radius, speed, frame, timeScale) {
   return seconds < 6 ? Math.min(fixed, seconds * speed) : fixed;
 }
 
+// A world's sphere clears its highest summit, kilometres over its plains. Once
+// at that height, walk on along the course to the ground or sea really there.
+// A walk that runs out returns how far the way was found clear.
+function groundRange(body, axis, radius, range) {
+  if (!body.altitudeAt || body.deckTop || !(range < 20000)) return range;
+  let t = range;
+  for (let i = 0; i < 14; i++) {
+    probe.copy(axis).multiplyScalar(t).sub(delta); // delta: ship to centre
+    const r = probe.length();
+    if (i && r > radius) return Infinity;
+    const sea = body.hasLiquid && body.seaRadius ? r - body.seaRadius : Infinity;
+    const height = Math.min(body.altitudeAt(probe), sea) - 60;
+    if (height <= 0) return t;
+    t += Math.max(60, height * .7);
+  }
+  return t;
+}
+
 // One reusable forecast per ship. Do not retain world objects after leaving G.
 export class FlightCourse {
   constructor() {
@@ -52,14 +70,16 @@ export class FlightCourse {
   }
 
   reset() {
-    this.solid = this.entry = this.exit = this.ring = Infinity;
+    // solid sets the pace of an arrival, wall is what she would really hit.
+    this.solid = this.wall = this.entry = this.exit = this.ring = Infinity;
     this.solidName = this.giantName = this.reason = '';
     this.giantRadius = 0;
     this.departure = 0;
     this.port = false;
   }
 
-  obstacle(distance, name, port = false) {
+  obstacle(distance, name, port = false, wall = distance) {
+    this.wall = Math.min(this.wall, wall);
     if (distance >= this.solid) return;
     this.solid = distance;
     this.solidName = name;
@@ -118,7 +138,8 @@ export class FlightCourse {
       }
       if (!body.isGasGiant) {
         const radius = body.R + Math.max(body.hAmp ?? 0, body.deckTop ?? 0, 0) + 60;
-        this.obstacle(solidRange(body, axis, radius, speed, frame, timeScale), localName(body.name) || t('flight.solidBody'));
+        const range = solidRange(body, axis, radius, speed, frame, timeScale);
+        this.obstacle(range, localName(body.name) || t('flight.solidBody'), false, groundRange(body, axis, radius, range));
         continue;
       }
       this.giant(delta, body.R, body.name);
