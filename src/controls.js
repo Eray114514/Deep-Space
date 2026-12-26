@@ -1003,7 +1003,11 @@ export class WalkControls {
   sampleWater(planet, localPosition) {
     if (!planet?.hasLiquid || (planet.liquid !== 'water' && planet.liquid !== 'toxic')) return null;
     const sample = planet.sampleWaterSurface?.(localPosition, planet.weatherHours, { normal: false });
-    return sample?.wet && Number.isFinite(sample.surfaceRadius) ? sample : null;
+    if (!sample?.wet || !Number.isFinite(sample.surfaceRadius)) return null;
+    // The fine water about the eye is drawn at .07 over the sea's own height,
+    // where the planet tells of .18 as further off (ocean-wgsl.js).
+    if (planet.liquidMat?.userData.seaRing?.ready) sample.surfaceRadius -= .11;
+    return sample;
   }
 
   // How deep a river or a lake is at a place. Its surface is the ground the
