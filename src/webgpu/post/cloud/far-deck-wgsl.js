@@ -80,6 +80,7 @@ struct DeckAir {
   raise: f32,  // metres that the bank lifts its top
   wide: vec4f,
   at: vec3f,   // where the wind has carried it from
+  place: vec3f,
   flow: vec3f,
   // How it turns over there, for each spot (deckTurn).
   body: f32,   // above or below what the forecast has for the place, in spreads of the noise
@@ -97,6 +98,15 @@ struct DeckAir {
   grain: vec4f,
   paved: f32,  // how far it is that deck instead which has no gaps, and how that lies there
   paving: Paving,
+  moist: f32,  // what a front or a low has brought there, as the forecast has it, 0 to 1
+  strand: vec4f, // drawn out for hundreds of miles along the winds of a low
+  // Noise of a hundred miles, of thirty and of seven, for the view from orbit alone.
+  folds: vec4f,
+  crumb: vec4f,
+  haze: f32,   // how far the single heads of cloud run together
+  mote: vec4f,
+  left: vec2f, // what the sieve has left of the cells of folds and of crumb
+  fair: f32,   // how far the air sinks there
 }
 fn deckPlace(q: vec3f, w: Column, width: f32) -> DeckAir {
   var air: DeckAir;
@@ -127,15 +137,34 @@ fn deckPlace(q: vec3f, w: Column, width: f32) -> DeckAir {
   // The eddies draw out the broad bands.
   air.flow = flowAt(q) + 0.6 * w.drift.xyz;
   air.at = foldedAir(air.flow).at;
+  air.place = q;
   air.wide = deckNoise(air.at, 470000.0, max(width, 9000.0));
   air.rows = deckNoise(cloudRotate1((air.flow + safeZonal(normalize(air.flow)) * (1.1 * q.y)) * vec3f(0.19, 1.0, 0.19))
     + 2600.0 * air.wide.gba, 61000.0, width);
+  if (air.afar > 0.0) {
+    air.moist = w.layers.y;
+    air.haze = smoothstep(400.0, 1300.0, width);
+    // Whole countries lie under air that sinks: no crumb of cloud in them.
+    let sinks = deckNoise(cloudRotate1(q) + vec3f(1370000.0, 2210000.0, 410000.0), 5300000.0, 9000.0);
+    air.fair = smoothstep(-0.5, 1.1, sinks.r + 0.5 * sinks.g) * (1.0 - smoothstep(0.35, 0.8, w.layers.y));
+    air.strand = deckNoise(cloudRotate2((air.flow + safeZonal(normalize(air.flow)) * (1.1 * q.y)) * vec3f(0.24, 1.0, 0.24))
+      + 21000.0 * air.wide.gba, 330000.0, width);
+  }
   return air;
 }
 // Single cells live too short a time to be drawn out, and are as round there as
 // anywhere: noise that is bent by more than a fraction of its own size turns from
 // heads of cloud into hair.
 fn deckTurn(q: vec3f, air: ptr<function, DeckAir>, width: f32) {
+  if ((*air).afar > 0.0) {
+    // (nothing that is less than some pixels wide: that would be sand)
+    let sieve = width * (1.0 + 1.3 * (*air).haze);
+    (*air).folds = deckNoise(cloudRotate2(q) + 5000.0 * (*air).wide.rgb, 163000.0, sieve);
+    (*air).crumb = deckNoise(cloudRotate1(q) + 1100.0 * (*air).folds.rgb, 52000.0, sieve);
+    if (width < 1600.0) { (*air).mote = deckNoise(cloudRotate2(q) + 300.0 * (*air).crumb.rgb, 11700.0, sieve); }
+    (*air).left = vec2f(deckKept(163000.0, sieve).z, deckKept(52000.0, sieve).y);
+    if ((*air).afar >= 1.0) { return; }
+  }
   if ((*air).paved > 0.0) {
     (*air).paving = pavingAt(q, (*air).paved, width);
     if ((*air).paved >= 0.7) { return; }
@@ -246,6 +275,77 @@ fn deckHeaps(air: DeckAir, throng: f32) -> vec3f {
 
 // The cloud that this air makes, but for the shields of the great storms and the ice.
 fn deckForm(w: Column, air: DeckAir) -> Deck {
+  if (air.afar <= 0.0) { return deckClose(w, air); }
+  let far = deckOrbit(w, air);
+  if (air.afar >= 1.0) { return far; }
+  let near = deckClose(w, air);
+  let cover = mix(near.cover, far.cover, air.afar);
+  let part = air.afar * far.cover / max(cover, 0.0001);
+  return Deck(cover, mix(near.tau, far.tau, part), mix(near.top, far.top, part), near.base, 0.0, mix(near.loose, far.loose, part));
+}
+// The same from orbit, where a pixel is a mile and more. No cloud of its own is left to be
+// seen, only how deep the cloud of a country is, from a breath of it over dark sea to solid
+// white, and how it is made there: that is not the same in any two climates.
+fn deckOrbit(w: Column, air: DeckAir) -> Deck {
+  let tropo = U.uShellDepth / 11000.0;
+  // (the damp air near the equator, of which the cover alone tells nothing)
+  let deep = max(air.deep, smoothstep(0.48, 0.72, w.bounds.y));
+  let folds = air.folds;
+  let crumb = air.crumb;
+  let large = 0.75 * air.wide.r + 0.35 * air.wide.b;
+  let middle = 0.6 * folds.r + 0.3 * folds.g + 0.25 * folds.b;
+  // A front, the arms of a low: sheets on sheets, miles deep, combed out along the wind.
+  // Towards the heart of it they close to one smooth white face, outwards they thin to a
+  // gauze that the sea shows through.
+  let heart = smoothstep(0.5, 0.95, air.moist);
+  let combed = 0.5 * air.strand.r + 0.35 * air.strand.b + 0.2 * air.rows.r;
+  let front = 4.4 * air.moist - 3.1 - 1.6 * deep - 0.8 * air.fair + (1.0 - 0.75 * heart) * (0.6 * combed + 0.4 * middle) + 0.5 * large;
+  let sheets = 6.0 * (1.0 - 0.85 * deep) * exp(min(1.2 * front, 0.7 + 0.7 * front)) * smoothstep(-3.0, 0.2, front);
+  // Under a lid the air turns over in cells: closed ones, white and round with narrow clefts
+  // between them, and where the deck gives out open ones, dark, with walls of cloud. In the
+  // midst of it they are drowned in one white blanket.
+  let big = smoothstep(-0.6, 0.8, air.wide.a + 0.6 * air.wide.g);
+  let cells = mix(deckPlate(crumb.g, air.left.y), deckPlate(folds.b, air.left.x), big);
+  let grain = 0.45 * crumb.r + 0.3 * crumb.g + 0.35 * crumb.b + 0.25 * crumb.a + dot(air.mote, vec4f(0.25, 0.25, 0.16, 0.1));
+  let bed = 4.6 * air.paved - 2.5 - 0.7 * air.fair + 0.6 * large + 0.45 * middle;
+  let midst = smoothstep(-0.1, 1.7, bed);
+  let rough = 1.0 - 0.75 * midst;
+  let lid = bed + 0.45 * grain;
+  let blanket = 4.0 * exp(1.1 * midst + 0.4 * large + 0.3 * middle + rough * (mix(0.25, -0.5, 1.0 - midst) * cells + 0.35 * grain)) * smoothstep(-1.6, 1.8, lid - 0.3 * (1.0 - midst) * cells) * smoothstep(0.02, 0.2, air.paved);
+  // Where the air is unstable to a great height it breaks through in clumps of all sizes,
+  // each under the ice that it has thrown up and the wind draws out. The great ones are one
+  // white shield. The small ones stand about them, and hardly any out in the open.
+  let crowd = 1.5 * (min(w.bounds.w, 1.0) - 0.8) - 1.2 * (1.0 - air.moist) - 0.5 * air.fair;
+  let mass = 0.9 * air.wide.g + 0.45 * folds.r + 0.2 * middle + crowd - 0.35;
+  let clump = vec2f(mass + 0.16 * grain, 0.9 * folds.g + 0.35 * grain - 1.05 + 0.8 * clamp(mass + 0.3, -1.5, 0.7));
+  let grown = smoothstep(vec2f(0.0), vec2f(1.1, 1.4), clump);
+  let core = grown.x * grown.x;
+  // (the ice is thick by the clumps and gives out down the wind, in threads with sky between)
+  let ice = max(clump.x, clump.y - 0.1) + 0.7 * combed + 0.2 * folds.a;
+  let plume = 1.1 * exp(1.5 * clamp(ice, -1.0, 1.1)) * smoothstep(-0.7, 0.9, ice);
+  let towers = deep * (plume + dot(grown, vec2f(34.0, 22.0)) * exp(0.3 * grain * (1.0 - 0.8 * core)));
+  // Fair weather: crumbs in patches and rows, most of them smaller than can be seen.
+  let some = air.level + 0.55 * large + 0.6 * middle - 0.5 * deckPlate(folds.b, air.left.x) + 0.8 * grain - 1.1 - 2.2 * air.fair;
+  let share = 0.6 * deckBelow(some / 0.7);
+  let heaps = share * (1.2 + 7.0 * smoothstep(0.0, 2.4, some));
+  let solid = sheets + blanket + towers;
+  let tau = solid + heaps;
+  var deck: Deck;
+  deck.cover = 1.0 - (1.0 - smoothstep(0.0, 0.5, solid)) * (1.0 - share);
+  deck.tau = tau / max(deck.cover, 0.02);
+  deck.base = w.bounds.x;
+  // Its shape is that of the great swells. What is finer is a shade of the water in it.
+  let lift = 2800.0 * large + 2100.0 * middle;
+  let high = 3800.0 + 2800.0 * air.moist + 700.0 * front + lift * (1.0 - 0.5 * heart) + 220.0 * grain * (1.0 - heart);
+  let low = 1500.0 + 0.36 * lift + rough * (420.0 * cells + 260.0 * grain);
+  let tall = 5000.0 + 4600.0 * grown.x + 2600.0 * grown.y * (1.0 - core) + 0.5 * lift * core + 420.0 * grain * (1.0 - 0.8 * core);
+  let puff = 900.0 + 1500.0 * max(some, 0.0);
+  deck.top = w.bounds.x + max(300.0, (sheets * high + blanket * low + towers * tall + heaps * puff) / max(tau, 0.001)) * tropo;
+  deck.ice = 0.0;
+  deck.loose = heaps / max(tau, 0.001);
+  return deck;
+}
+fn deckClose(w: Column, air: DeckAir) -> Deck {
   if (air.paved <= 0.0) { return deckBroken(w, air); }
   let made = air.paving;
   // From afar its border is where the lid gives out, over tens of miles: it thins, and the
@@ -421,13 +521,16 @@ fn deckLie(q: vec3f, star: vec3f, w: Column, air: DeckAir, face: f32, width: f32
   let up = normalize(q);
   let level = star - up * dot(up, star);
   let along = level / max(length(level), 0.0001);
-  let pace = max(750.0, 1.5 * width);
+  let pace = max(750.0 + 450.0 * air.afar, (1.5 + 0.7 * air.afar) * width);
   var there = air;
   let steps = vec3f(pace, max(DECK_NEAR, 2.2 * pace), max(DECK_FAR, 5.0 * pace));
-  let widths = vec3f(width, max(width, 1100.0), max(width, 2900.0));
+  let widths = vec3f(width * (1.0 + 0.8 * air.afar), max(width * (1.0 + 0.8 * air.afar), 1100.0), max(width, 2900.0));
   var rise = vec3f(0.0);
   for (var k = 0; k < 3; k++) { rise[k] = deckRise(q + along * steps[k], w, &there, widths[k], part); }
-  return DeckLie(along, (rise.x - face) / pace, rise.y, rise.z);
+  // (the wider the view, the greater the swells that show it: light on each head of cloud, a
+  // pixel or two wide, would be sand)
+  let slope = mix((rise.x - face) / pace, (rise.y - rise.x) / (steps.y - steps.x), air.afar * smoothstep(400.0, 1300.0, width));
+  return DeckLie(along, slope, rise.y, rise.z);
 }
 
 // Cosine at which starlight strikes the cloud here, less what stands in its way.
@@ -435,14 +538,18 @@ fn deckLie(q: vec3f, star: vec3f, w: Column, air: DeckAir, face: f32, width: f32
 // throws its shadow over tens of kilometres.
 // (how far they are specks too small to have sides, or to hide one another)
 var<private> gSpecks: f32 = 0.0;
+// Near the edge of night, seen from orbit, each heap would be a spark or a hole in the dark, and
+// all of it rust. There the light dies away over the whole of a weather system.
+fn deckDusk(high: f32, width: f32) -> f32 { return smoothstep(110.0, 420.0, width) * (1.0 - smoothstep(0.04, 0.36, high)); }
 fn deckFacing(q: vec3f, star: vec3f, w: Column, lie: DeckLie, top: f32, width: f32, steep: f32, soft: f32) -> f32 {
   let up = normalize(q);
   let high = dot(up, star);
   let level = star - up * high;
   let run = max(length(level), 0.0001);
-  let slope = clamp(steep * lie.slope * dot(lie.along, level / run), -1.5, 1.5);
+  let dusk = deckDusk(high, width);
+  let slope = clamp(steep * (1.0 - 0.72 * dusk) * lie.slope * dot(lie.along, level / run), -1.5, 1.5);
   let face = (high - slope * run) / sqrt(1.0 + slope * slope);
-  let open = mix(max(face, 0.0), deckTurrets(high), soft);
+  let open = mix(max(face, 0.0), deckTurrets(high), mix(soft, max(soft, 0.62), dusk));
   let pace = max(1100.0, 1.5 * width);
   let tropo = U.uShellDepth / 11000.0;
   var under = 1.0;
@@ -456,7 +563,7 @@ fn deckFacing(q: vec3f, star: vec3f, w: Column, lie: DeckLie, top: f32, width: f
   }
   let steps = vec2f(max(DECK_NEAR, 2.2 * pace), max(DECK_FAR, 5.0 * pace));
   let over = vec2f(lie.near, lie.far) - top - steps * (high / run);
-  let hides = smoothstep(-0.05 * steps - 60.0, 0.16 * steps + 120.0, over) * smoothstep(0.1, 0.3, run);
+  let hides = smoothstep((-0.05 - 0.2 * dusk) * steps - 60.0, (0.16 + 0.45 * dusk) * steps + 120.0, over) * (smoothstep(0.1, 0.3, run) * (1.0 - 0.35 * dusk));
   var shade = 0.0;
   let reach = array<f32, ${reaches.length}>(${reaches.map(x => x.toFixed(1)).join(', ')});
   for (var i = 0; i < ${reaches.length}; i++) {
@@ -467,7 +574,10 @@ fn deckFacing(q: vec3f, star: vec3f, w: Column, lie: DeckLie, top: f32, width: f
     let cover = min(1.0, there.bounds.w);
     let deep = smoothstep(0.95, 1.65, there.bounds.y);
     let above = there.bounds.x + mix(1500.0, 7600.0 * there.bounds.y, deep) * tropo;
-    shade = max(shade, cover * smoothstep(-400.0, 1300.0, above - height));
+    // (a front is a wall of cloud six miles high)
+    let front = there.bounds.x + (3200.0 + 4200.0 * there.layers.y) * tropo;
+    shade = max(shade, max(cover * smoothstep(-400.0, 1300.0, above - height),
+      smoothstep(0.35, 0.8, there.layers.y) * smoothstep(-900.0, 1600.0, front - height)));
   }
   return max(open, 0.0) * under * (1.0 - 0.8 * shade) * (1.0 - (0.8 - 0.5 * gSpecks) * max(hides.x, hides.y)) * 0.92;
 }
@@ -528,7 +638,8 @@ fn deckLit(p: vec3f, w: Column, air: DeckAir, deck: Deck, width: f32, part: i32)
   let soft = select(0.36, 0.15, part == DECK_SHIELD);
   // (a cloud no wider than a pixel or two is a white speck. It has no sides to show)
   gSpecks = select(deck.loose * smoothstep(150.0, 500.0, width), 0.0, part == DECK_SHIELD);
-  let steep = select(mix(1.7, 0.35, gSpecks), mix(1.4, 1.0, smoothstep(220.0, 620.0, width)), part == DECK_SHIELD);
+  let dusk = deckDusk(dot(up, star), width);
+  let steep = select(mix(1.7, 0.35, gSpecks) * (1.0 + 0.9 * air.afar), mix(1.4, 1.0, smoothstep(220.0, 620.0, width)), part == DECK_SHIELD);
   let lie = deckLie(q, U.uCloudMat * star, w, air, face, width, part);
   // What the air has taken out of the beam comes down with the light of the sky. Without
   // that every low cloud would be yellow.
@@ -539,6 +650,7 @@ fn deckLit(p: vec3f, w: Column, air: DeckAir, deck: Deck, width: f32, part: i32)
     var beam = select(U.uSunColor1 * U.uSunEnergy1, U.uSunColor0 * U.uSunEnergy0, k == 0) * U.uRadianceScale * sunAt(p, toward);
     if (k == 0) { beam *= ecl; sun = beam; } else if (eclipsing) { beam *= eclipseVisibility(p, toward); }
     if (all(beam <= vec3f(0.0))) { continue; }
+    beam = mix(beam, vec3f(1.13, 1.0, 0.84) * dot(beam, vec3f(0.2126, 0.7152, 0.0722)), 0.55 * dusk);
     // (a shield is of ice and thin for its width: its far side is not dark)
     let through = select(0.0, 0.55 * smoothstep(700.0, 2500.0, width) * max(dot(up, star), 0.0), part == DECK_SHIELD && k == 0);
     let mu = max(through, deckFacing(q, U.uCloudMat * toward, w, lie, face, width, steep, soft));
@@ -551,7 +663,7 @@ fn deckLit(p: vec3f, w: Column, air: DeckAir, deck: Deck, width: f32, part: i32)
   let sky = skyLight(max(0.0, length(p) - U.uGroundR), up) * (0.74 * DECK_SKY);
   let full = dot(sky + sun * (0.24 * mix(high, deckTurrets(high), 0.45)), vec3f(0.2126, 0.7152, 0.0722));
   let share = clamp(dot(lit, vec3f(0.2126, 0.7152, 0.0722)) / max(full, 1.0e-6), 0.12, 1.3);
-  lit *= DECK_SHINE * pow(share, DECK_DRAWN * smoothstep(0.02, 0.15, dot(up, star)));
+  lit *= DECK_SHINE * (1.0 + 0.24 * air.afar * smoothstep(0.55, 1.0, share)) * pow(share, DECK_DRAWN * smoothstep(0.02, 0.15, dot(up, star)));
   let night = nightShare(max(dot(up, star), select(-1.0, dot(up, star1), U.uSunEnergy1 > 0.001)));
   // An eye that has the day side in view makes little of the night side.
   let dark = vec3f(0.0032, 0.0048, 0.0085) + U.uMoonColor * (0.4 * U.uMoonEnergy);
@@ -620,24 +732,41 @@ fn farView(rd: vec3f, t0: f32, t1: f32) -> FarView {
       w = deckWeather(q);
       let lid = deckLid(q, w, 30000.0 * smoothstep(110.0, 420.0, width));
       w.drift.w = mix(min(w.drift.w, 1.0), 1.0, smoothstep(0.0, 0.1, lid)) + lid;
-      var air = deckAir(q, w, width);
-      var deck = deckForm(w, air);
-      t = shellHits(ro, rd, U.uShellBase + deck.top).x;
-      p = ro + rd * t;
-      q = U.uCloudMat * p;
-      deckTurn(q, &air, width);
-      deck = deckForm(w, air);
+      let star = U.uCloudMat * normalize(U.uSunDirection0);
+      var turned = deckPlace(q, w, width);
+      var air: DeckAir;
+      var deck: Deck;
+      var rise = 0.0;
+      var small = 0.0;
+      var dark = 0.0;
+      var at = q;
+      // Roughly, then where its top is, then the cloud toward the star that keeps the sun from
+      // the sea there. (One loop: written out three times it takes the card's compiler so much
+      // the longer.)
+      for (var k = 0; k < 3; k++) {
+        deckTurn(at, &turned, select(width, max(width, 700.0), k == 2));
+        let form = deckForm(w, turned);
+        if (k == 0) {
+          t = shellHits(ro, rd, U.uShellBase + form.top).x;
+          p = ro + rd * t;
+          q = U.uCloudMat * p;
+          at = q;
+        } else if (k == 1) {
+          air = turned;
+          deck = form;
+          // The charts of the ground hold no cloud of a mile's width from this far. Beside each
+          // lies its shadow on the sea, away from the star.
+          rise = dot(q, star) / length(q);
+          small = smoothstep(200.0, 380.0, width) * smoothstep(0.04, 0.2, rise) * (1.0 - smoothstep(2500.0, 5000.0, width));
+          if (small <= 0.0 || deckSheer(form.tau) * deckHides(form, slant) >= 0.9) { break; }
+          at = q + (star - q * (rise / length(q))) * (mix(1300.0, 3600.0, air.afar) * U.uShellDepth / 11000.0 / max(rise, mix(0.2, 0.08, air.afar)));
+        } else {
+          dark = (0.5 + 0.35 * air.afar) * small * form.cover * (1.0 - exp(-DECK_LOSS * form.tau / max(rise, 0.2)));
+        }
+      }
       let sheer = deckSheer(deck.tau);
       view = FarView(deckLit(p, w, air, deck, width, DECK_REST) / sheer, sheer * deckHides(deck, slant), t);
-      // The charts of the ground hold no cloud of a mile's width from this far. Beside each
-      // lies its shadow on the sea, away from the star.
-      let star = U.uCloudMat * normalize(U.uSunDirection0);
-      let rise = dot(q, star) / length(q);
-      let small = smoothstep(200.0, 380.0, width) * smoothstep(0.04, 0.2, rise) * (1.0 - smoothstep(2500.0, 5000.0, width));
-      if (view.opacity < 0.9 && small > 0.0) {
-        deckTurn(q + (star - q * (rise / length(q))) * (1300.0 * U.uShellDepth / 11000.0 / max(rise, 0.2)), &air, max(width, 700.0));
-        let there = deckForm(w, air);
-        let dark = (0.5 - 0.22 * air.afar) * small * there.cover * (1.0 - exp(-DECK_LOSS * there.tau / max(rise, 0.2)));
+      if (dark > 0.0) {
         let whole = view.opacity + (1.0 - view.opacity) * dark;
         view.light *= view.opacity / max(whole, 0.0001);
         view.opacity = whole;
