@@ -446,7 +446,7 @@ export function createTreeAtlas(seed, styles, weights = []) {
   detail.generateMipmaps = true;
   sendTexture(detail, { keep: true });
   let disposed = false;
-  atlas.addEventListener('dispose', () => { disposed = true; dropTexture(atlas); dropTexture(detail); detail.dispose(); });
+  atlas.addEventListener('dispose', () => { disposed = atlas.userData.gone = true; dropTexture(atlas); dropTexture(detail); detail.dispose(); });
   const n = ATLAS_SIZE / LEAF_BLOCK, m = ATLAS_TALL / LEAF_BLOCK, small = new Float32Array(n * m * 4);
   Object.assign(atlas.userData, { key, seed, leafDetail: detail, cellMean: [], waiting: [], small: { data: small, n, m } });
 
@@ -507,7 +507,7 @@ export function createTreeAtlas(seed, styles, weights = []) {
 // entry: { width, height, impostor: { clumps, footprint, trunk } }
 export function paintImpostors(atlas, index, entry) {
   const data = atlas.mipmaps[0].data, cell = index % IMPOSTORS, seed = (atlas.userData.seed | 0) + index;
-  if (!data) return; // sent off for good, by a renderer that has pictures of the trees instead
+  if (!data || atlas.userData.gone) return; // sent off for good, by a renderer that has pictures of the trees instead; or its planet was left while the tree grew
   const { clumps, trunk, footprint: { x, z, span } } = entry.impostor;
   const [x0, y0] = smallCorner(cell), [x1, y1] = smallCorner(IMPOSTORS + cell);
   for (let side = 0; side < 2; side++) {

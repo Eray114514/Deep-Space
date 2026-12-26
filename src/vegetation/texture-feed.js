@@ -30,7 +30,7 @@ export function sendTexture(texture, { arrived = null, keep = false, parts = nul
   for (let level = levels.length - 1; level >= from; level--) {
     for (const part of parts || [[0, 0, levels[0].width, levels[0].height]]) pieces.push([level, ...part.map((v) => v >> level)]);
   }
-  line.push({ texture, levels, pieces, row: 0, arrived, keep });
+  line.push({ texture, levels, pieces, row: 0, arrived, keep, whole: !parts });
 }
 
 export function dropTexture(texture) {
@@ -51,6 +51,12 @@ export function feedTextures(renderer, budget = 4 << 20) {
   fed = true;
   while (budget > 0 && line.length) {
     const job = line[0], { texture, levels, pieces } = job;
+    // Let go of since it was made, as when one leaves a system for another: a part
+    // of it that comes late has nowhere to go, and would hold up all behind it.
+    if (made.has(texture) && !backend.get(texture).texture) {
+      if (!job.whole) { line.shift(); continue; }
+      made.delete(texture); whole.delete(texture);
+    }
     if (!made.has(texture)) {
       // have three make the texture and remember it, without copying anything
       // (unless it was told to before there was a line to wait in)
