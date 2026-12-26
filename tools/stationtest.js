@@ -15,6 +15,7 @@ import { readFile } from 'node:fs/promises';
 import { TIME_SCALE } from '../src/astronomy.js';
 import { Districts } from '../src/station/districts.js';
 import { Fittings } from '../src/station/fittings.js';
+import { FarLamps, farLit } from '../src/station/far-lamps.js';
 import { PortSun, casterOrder, casterMask, deckRanges, deckMask } from '../src/station/sun.js';
 import { fitCargo } from '../src/station/hangar.js';
 import { StationArrival } from '../src/station/arrival.js';
@@ -154,6 +155,35 @@ const catalogue=await readFile(new URL('../assets/station/districts.bin',import.
 const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalogue.byteOffset,catalogue.byteOffset+catalogue.length));
 const places=await readFile(new URL('../assets/station/kit.bin',import.meta.url));
 const fittings=new Fittings(frames[1].templates,places.buffer.slice(places.byteOffset,places.byteOffset+places.length));
+// The points of light that stand in for the lamps from afar hold the light of
+// just those lamps that make way for them, each on the frame it turns with.
+{
+  const table=await readFile(new URL('../assets/station/lamps.bin',import.meta.url));
+  const lamps=new FarLamps(table.buffer.slice(table.byteOffset,table.byteOffset+table.length),{uniforms:{}});
+  const held=lamps.frames.map(({geometry:{attributes:{position,aLamp}}})=>{
+    let area=0;
+    for (let i=0;i<position.count;i++) {
+      assert.ok(Math.hypot(position.getX(i),position.getY(i),position.getZ(i))<54000);
+      area+=aLamp.getW(i);
+    }
+    return area;
+  });
+  const lit=[0,0,0], [a,b,c]=[v(),v(),v()];
+  let marked=0;
+  for (const {name,geometry:{attributes:{position,aCoat},index}} of frames[1].root.children) {
+    const frame=name.startsWith('Residence') ? 1 : name.startsWith('Train') ? 2 : 0;
+    for (let i=0;i<index.count;i+=3) {
+      const w=aCoat.getW(index.getX(i));
+      if (w<-.5 && w>-11.4) assert.ok(!farLit.test(name),name);
+      if (w>-40) continue;
+      marked++;
+      [a,b,c].forEach((p,k)=>p.fromBufferAttribute(position,index.getX(i+k)));
+      lit[frame]+=b.sub(a).cross(c.sub(a)).length()/2;
+    }
+  }
+  assert.ok(marked>10000);
+  lit.forEach((area,i)=>assert.ok(Math.abs(held[i]/area-1)<.01,'run tools/blender/tianque/lamps.mjs: '+held[i]+' of '+area));
+}
 {
   const caster={geometry:{boundingBox:new THREE.Box3(v(-2,-.25,-.1),v(2,.25,.1))}};
   const transform=new THREE.Matrix4().makeRotationZ(Math.PI/2);

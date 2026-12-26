@@ -367,7 +367,8 @@ export class WebGPUFramePipeline {
       transparencyMask, depth, cameraNear: camera.near, cameraFar: camera.far,
       cameraFovVertical: camera.fov * Math.PI / 180, jitter: current.jitterPixels.toArray(),
       frameTimeDelta: frameState.valid ? 1000 * (current.deformationTime - previous.deformationTime) : 16.67,
-      reset: !frameState.valid, sharpness: this.fsrSharpness });
+      reset: !frameState.valid, sharpness: this.fsrSharpness,
+      lens: this.post.window?.orbit > 0 ? this.post.window.reach : 0 });
     const device = renderer.backend.device;
     if (['history', 'motion', 'reactive', 'composition'].includes(this.fsrDebug)) {
       renderer.setRenderTarget(null);

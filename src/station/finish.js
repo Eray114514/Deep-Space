@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { windowTexture, signs } from './surfaces.js';
 import { envelope, envelopeTextures, panelVertex } from './envelope.js';
 import { worldMaterialPort } from '../webgpu/registry.js';
+import { LIT_TWICE, takenOver } from './far-lamps.js';
 
 // The two backends share the same arithmetic. Only local declarations,
 // texture sampling and built-in vector type names differ here.
@@ -101,7 +102,7 @@ const shading = /* glsl */`
     if (emitter>9.0) {
       emitter = 0.14+9.0*pow(max(0.0,cos(phase)),44.0);
     }
-    glow = albedo*emitter*0.39;
+    glow = albedo*emitter*0.39*(1.0-farLit*${takenOver('length(eye)')});
     albedo *= 0.12;
   } else if (coat.w<0.5) {
     albedo = enamelRGB*(.92-.28*turned);
@@ -647,8 +648,10 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   let uv = i.uv;
   // Work light is stored below the material number. A sample past the edge of
   // a sheet must not extrapolate it into some other material.
-  var coat = vec4f(i.coat.rgb,select(i.coat.w,clamp(i.coat.w,-28.0,-22.0),i.kind < -21.5));
-  let kind = i.kind;
+  // (far-lamps.js: a lamp that has a point of light far off is numbered lower still)
+  let farLit = step(i.kind,-${LIT_TWICE}.0);
+  let kind = i.kind+${LIT_TWICE}.0*farLit;
+  var coat = vec4f(i.coat.rgb,select(i.coat.w+${LIT_TWICE}.0*farLit,clamp(i.coat.w,-28.0,-22.0),kind < -21.5));
   let sun = U.sun;
   let flux = U.flux;
   let phase = U.phase;
@@ -675,7 +678,7 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   return vec4f(radiance,i.coverage);
 }`;
 
-const vary = 'varying vec3 eye, norm, lightPos, lightNorm, tangentU, localPos, panel; varying vec2 st; varying vec4 vCoat; flat varying float kind;';
+const vary = 'varying vec3 eye, norm, lightPos, lightNorm, tangentU, localPos, panel; varying vec2 st; varying vec4 vCoat; flat varying float number;';
 const port = worldMaterialPort((material) => {
   material.userData.wgslWorld = {
     code: wgsl, layout, uniforms: material.uniforms, instanceVertex:'district',
@@ -773,7 +776,7 @@ export function stationFinish(plan,images) {
           }
         #endif
         vCoat=coat;
-        kind=coat.w;
+        number=coat.w;
         eye = cameraPosition - (modelMatrix*vec4(p,1.0)).xyz;
         norm = mat3(modelMatrix)*n;
         lightPos = (lightView*modelMatrix*vec4(p,1.0)).xyz;
@@ -814,7 +817,8 @@ export function stationFinish(plan,images) {
       void main() {
         #include <logdepthbuf_fragment>
         vec2 uv = st;
-        vec4 coat = vec4(vCoat.rgb,kind<-21.5 ? clamp(vCoat.w,-28.0,-22.0) : vCoat.w);
+        float farLit = step(number,-${LIT_TWICE}.0), kind = number+${LIT_TWICE}.0*farLit;
+        vec4 coat = vec4(vCoat.rgb,kind<-21.5 ? clamp(vCoat.w,-28.0,-22.0) : vCoat.w+${LIT_TWICE}.0*farLit);
         ${farPaint}
         ${shadowFilter}
         ${shading}

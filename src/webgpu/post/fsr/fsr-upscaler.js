@@ -21,6 +21,7 @@
 // THE SOFTWARE.
 
 import { bindings } from './bindings.js';
+import { lensLayout, withFarLens } from './far-lens.js';
 
 export function jitterPhaseCount(renderWidth, displayWidth) {
   return Math.floor(8 * (displayWidth / renderWidth) ** 2);
@@ -61,6 +62,7 @@ export class FsrUpscaler {
       if (!file.ok) throw new Error('Cannot load FSR shader ' + name);
       const code = await file.text();
       pipelines[name] = await makePipeline(device, name, code);
+      if (name === 'rcas') pipelines.lens = await makePipeline(device, 'rcas.lens', withFarLens(code));
       if (name === 'accumulate') pipelines.sharpen = await makePipeline(device, 'accumulate.sharpen', code, { applySharpening: true });
       if (name === 'prepare-inputs') {
         // A depth attachment returns a scalar, an R32Float color copy returns
@@ -82,6 +84,7 @@ export class FsrUpscaler {
     this.constants = uniform('FSR constants', 160);
     this.spd = uniform('SPD constants', 32);
     this.rcas = uniform('RCAS constants', 16);
+    this.lens = uniform('far lens', lensLayout.length * 4);
   }
 
   setSize(renderW, renderH, displayW, displayH, output = null) {
@@ -162,10 +165,12 @@ export class FsrUpscaler {
   // Optional masks: render-resolution red [0,1]. frameTimeDelta in ms,
   // cameraFovVertical in radians. Omit exposure for AMD's auto exposure.
   // sharpness=null disables RCAS. timestampWrites(name) may return a WebGPU
-  // compute-pass timestampWrites descriptor for external profiling.
+  // compute-pass timestampWrites descriptor for external profiling. lens: the
+  // height above the ground, in metres, where things far off are to be softened
+  // instead of sharpened (far-lens.js); 0 elsewhere.
   dispatch({ color, depth, motionVectors, jitter, reactiveMask, transparencyMask, exposure,
     preExposure = 1, cameraNear, cameraFar, cameraFovVertical, frameTimeDelta, reset = false,
-    sharpness = null, timestampWrites }) {
+    sharpness = null, lens = 0, timestampWrites }) {
     if (!this.size) throw new Error('Call setSize before dispatch');
     const [w, h, dw, dh] = this.size;
     for (const t of [color, depth, motionVectors, reactiveMask, transparencyMask].filter(Boolean)) {
@@ -189,7 +194,9 @@ export class FsrUpscaler {
     const { device } = this;
     device.queue.writeBuffer(this.constants, 0, packed);
     if (exposure != null) device.queue.writeTexture({ texture: this.exposure }, new Float32Array([exposure, 0, 0, 0]), {}, [1, 1]);
-    if (sharpness != null) device.queue.writeBuffer(this.rcas, 0, new Float32Array([2 ** (2 * sharpness - 2), 0, 0, 0]));
+    device.queue.writeBuffer(this.rcas, 0, new Float32Array([sharpness == null ? 0 : 2 ** (2 * sharpness - 2), 0, 0, 0]));
+    const soften = lens > 0, finish = soften || sharpness != null;
+    if (soften) device.queue.writeBuffer(this.lens, 0, new Float32Array([cameraNear, Math.min(cameraFar, 1e12), lens, 0, ...jitter, w / dw, h / dh]));
     const i = this.frame % 2, prev = 1 - i;
     const encoder = device.createCommandEncoder({ label: 'FSR 3.1.5' });
     const clear = (texture, clearValue = [0, 0, 0, 0]) => encoder.beginRenderPass({
@@ -203,7 +210,7 @@ export class FsrUpscaler {
     encoder.clearBuffer(this.depthBuffer);
     // Each ping-pong direction reuses its groups while the supplied textures
     // and shader variants stay the same. A resize releases both records.
-    const inputs = [color, depth, motionVectors, reactiveMask, transparencyMask, exposure == null, sharpness != null];
+    const inputs = [color, depth, motionVectors, reactiveMask, transparencyMask, exposure == null, finish, soften];
     let record = this.groups[i];
     if (!record || inputs.some((input, index) => input !== record.inputs[index])) {
       const r = { ...this.resources, r_input_color_jittered: color.createView(), r_input_depth: depth.createView(),
@@ -220,8 +227,12 @@ export class FsrUpscaler {
       for (const name of Object.keys(bindings)) {
         let pipeline = this.pipelines[name];
         if (name === 'prepare-inputs' && depth.format.startsWith('depth')) pipeline = this.pipelines.depth;
-        if (name === 'accumulate' && sharpness != null) pipeline = this.pipelines.sharpen;
+        if (name === 'accumulate' && finish) pipeline = this.pipelines.sharpen;
         const entries = bindings[name].map((key, binding) => ({ binding, resource: r[key] }));
+        if (name === 'rcas' && soften) {
+          pipeline = this.pipelines.lens;
+          entries.push({ binding: 4, resource: { buffer: this.lens } }, { binding: 5, resource: r.r_input_depth });
+        }
         const group = device.createBindGroup({ label: name, layout: pipeline.getBindGroupLayout(0), entries });
         record.passes[name] = { pipeline, group };
       }
@@ -243,7 +254,7 @@ export class FsrUpscaler {
     run('prepare-reactivity', w, h);
     run('luma-instability', w, h);
     run('accumulate', dw, dh);
-    if (sharpness != null) run('rcas', dw, dh, 16);
+    if (finish) run('rcas', dw, dh, 16);
     device.queue.submit([encoder.finish()]);
     this.lastJitter = [...jitter];
     this.lastPreExposure = preExposure;
@@ -262,7 +273,7 @@ export class FsrUpscaler {
 
   dispose() {
     this.releaseImages();
-    for (const buffer of [this.constants, this.spd, this.rcas]) buffer.destroy();
+    for (const buffer of [this.constants, this.spd, this.rcas, this.lens]) buffer.destroy();
   }
 }
 

@@ -12,6 +12,7 @@ import { PortSun, ShellSun } from './sun.js';
 import { guardExterior } from './contact.js';
 import { Districts } from './districts.js';
 import { Fittings } from './fittings.js';
+import { FarLamps, farLit, LIT_TWICE } from './far-lamps.js';
 import { fitHangar, fitCargo } from './hangar.js';
 import { createOutpostProps } from '../surface/props.js';
 import { TIANQUE } from './sites.js';
@@ -34,7 +35,8 @@ const instanced = ['districts','fittings'];
 // to their pivots. The two entrances retain small coordinates for close flight.
 export const stationShell = ['crown','orbital'];
 export const stationTrim = ['interchange','commercial','residential','industrial','terminals','a01','b01','districts','kit'];
-function prepareStationGeometry(g, door) {
+function prepareStationGeometry(g, name) {
+  const door = name.startsWith('Leaf'), marked = farLit.test(name);
   // Keep the four signed bytes. xyz is the chart tangent; w describes
   // the usable face width, decided before the mesh was split into pages.
   const axis = g.getAttribute('_axis');
@@ -46,6 +48,7 @@ function prepareStationGeometry(g, door) {
   for (let i=0;i<data.length;i++) {
     data[i] = packed.array[i]/(i%4===3 ? 1024 : 32767);
   }
+  if (marked) for (let i=3;i<data.length;i+=4) if (data[i]<-.5 && data[i]>-11.1) data[i] -= LIT_TWICE;
   g.setAttribute('aCoat',new THREE.BufferAttribute(data,4));
   g.deleteAttribute('_coat');
   if (door) {
@@ -63,8 +66,8 @@ export async function decodeStation(files, material) {
   const glbs = await Promise.all(files.map(async asset => {
     const glb = await loader.parseAsync(asset.bytes ?? asset, '');
     if (asset.report) for (const mesh of glb.scene.children) {
-      const door = mesh.name.startsWith('Leaf');
-      geometryPages.bind(mesh, asset, g => prepareStationGeometry(g, door));
+      const { name } = mesh;
+      geometryPages.bind(mesh, asset, g => prepareStationGeometry(g, name));
     }
     return glb;
   }));
@@ -80,7 +83,7 @@ export async function decodeStation(files, material) {
       // The port's rigid shells and service structures use their original
       // index buffers. Repeated templates have a separate cut.
       if (!prototype) registerRigidMesh(mesh, true);
-      prepareStationGeometry(g, mesh.name.startsWith('Leaf'));
+      prepareStationGeometry(g, mesh.name);
       mesh.material.dispose();
       mesh.material = material;
       if (prototype) templates.push(mesh);
@@ -156,12 +159,12 @@ export class HomePort extends OrbitalPort {
     const packages = trim ? stationTrim : stationShell;
     const images = new THREE.ImageLoader();
     this.surfaceImage ??= Promise.all([images.loadAsync('/assets/station/halcyon-plan.png'), loadEnvelope(images)]);
-    const names=trim ? [...packages,'districts.bin','kit.bin'] : packages;
+    const names=trim ? [...packages,'districts.bin','kit.bin','lamps.bin'] : packages;
     const [[plan,finishImages],...files] = await Promise.all([this.surfaceImage,...names.map(name =>
       name.endsWith('.bin') ? releaseTable('/assets/station/'+name) : geometryAsset('/assets/station/'+name+'.glb'))]);
     if (this.disposed) return;
     const finish = this.finish ??= stationFinish(plan,finishImages);
-    const [mounts,places]=trim ? files.splice(-2) : [];
+    const [mounts,places,lamps]=trim ? files.splice(-3) : [];
     const surface = trim ? trimFinish(finish) : finish;
     const [structure,services] = await decodeStation(files,surface);
     if (this.disposed) {
@@ -192,6 +195,10 @@ export class HomePort extends OrbitalPort {
         this.group.add(layer.root);
         finish.addEventListener('dispose',()=>layer.dispose());
       }
+      this.farLamps=new FarLamps(lamps,surface);
+      this.farLamps.root.visible=false;
+      this.group.add(this.farLamps.root);
+      finish.addEventListener('dispose',()=>this.farLamps.dispose());
       this.trimReadyAt = performance.now();
       this.services = services;
       this.trimMaterial = surface;
@@ -280,6 +287,7 @@ export class HomePort extends OrbitalPort {
     if (range > 14000000) {
       for (const key of instanced) if (this[key]) this[key].root.visible=false;
       if (this.hall) this.hall.visible=false;
+      if (this.farLamps) this.farLamps.root.visible=false;
       if (this.structure) this.structure.root.visible = false;
       if (this.services) this.services.root.visible = false;
       return;
@@ -374,6 +382,7 @@ export class HomePort extends OrbitalPort {
     if (this.services) {
       this.services.rotor.rotation.y = spin;
       this.services.shuttle.rotation.y = (this.seconds * this.railRate) % (2*Math.PI);
+      this.farLamps?.update(this.services.root.visible && !this.inBay,spin,this.services.shuttle.rotation.y);
       for (const [i,obj] of this.services.leaves.entries()) {
         obj.visible=this.services.gates[0].visible;
         const side=i===0?-1:1;
