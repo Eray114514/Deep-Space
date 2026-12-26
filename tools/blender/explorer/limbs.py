@@ -47,6 +47,19 @@ def pauldron(p):
     return smax(d, -(cap(q, -.0052)), .001)
 
 
+@part('pauldron-pad', 'canvas', (.13, 1.38, -.11), (.26, 1.62, .11), 2600, .0012, 'shoulder')
+def pad(p):
+    """The bolster the shell rests on, which closes its side toward the neck."""
+    q, x, t, z = along(p)
+    az = np.abs(z)
+    a = np.arctan2(az, x) * F(.090)
+    edge = rounded(t, a, [(-.074, -.4), (-.074, .104), (-.043, .165), (.011, .169), (.030, .150), (.030, -.4)], .006)
+    d = smax(cap(q, -.0056), edge, .006)
+    d = smax(d, F(.1450) - p[:, 0], .010)
+    d = seam(d, az - F(.040), .0018, .0026)
+    return smax(d, p[:, 0] - F(.215), .004)
+
+
 @part('pauldron-lame', 'petrol', (.18, 1.34, -.10), (.40, 1.56, .10), 4000, .0012, 'shoulder')
 def lame(p):
     q, x, t, z = along(p)
