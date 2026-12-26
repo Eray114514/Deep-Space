@@ -45,6 +45,12 @@ function bough(root, way, length, from, to, ease = 1.7) {
   return (t) => { const x = Math.min(N - 1e-6, Math.max(0, t * N)), i = Math.floor(x); return lerp(at[i], at[i + 1], x - i); };
 }
 
+// The same way and a share `more` of it straight on
+const onward = (along, more) => {
+  const end = along(1), back = along(0.95), go = [0, 1, 2].map((k) => (end[k] - back[k]) / 0.05);
+  return (t) => { const s = t * (1 + more); return s <= 1 ? along(s) : add(end, scale(go, s - 1)); };
+};
+
 const ahead = (along, t) => { const p = along(Math.max(0, t - 0.03)), q = along(Math.min(1, t + 0.03)); return norm([q[0] - p[0], q[1] - p[1], q[2] - p[2]]); };
 // the way across a ribbon along it that turns about itself as it goes
 const breadth = (go, a) => { const across = norm(cross(Math.abs(go[1]) > 0.97 ? [1, 0, 0.2] : Y, go)); return norm(add(scale(across, Math.cos(a)), scale(cross(go, across), Math.sin(a)))); };
@@ -109,11 +115,13 @@ export function buildPlumePatch(rng, levelName, target) {
       const r = Math.sqrt(rng()) * level.spread, a = turn();
       blade([Math.cos(a) * r, -0.02, Math.sin(a) * r], flat(turn()), 0.3 + 0.5 * rng(), range(level.width), 0.05 + 0.3 * rng(), 0.5 + 0.9 * rng(), [0, 0.5], i < 8 ? 1 : 0);
     }
-    // the stems: they are leaf and not silk, and end where the head begins
+    // the stems: they are leaf and not silk, dry as straw, and run on into the head: a
+    // strip comes to a point, and one that did so where the head begins let it float
     for (const [foot, tall] of stems) {
       const way = flat(turn()), lean = 0.05 + 0.10 * rng(), length = TOP * tall, along = bough(add(foot, [0, -0.02, 0]), way, length, 0.02, lean, 1.2);
-      strokes.push(stroke('stem', along, 0, { rows: [0, 0.6], tone: scale(LEAF[1], 1.25), half: 0.0028 }));
-      ribbon(b, along, [0, 0.6], (t) => 0.0028 - 0.0008 * t, (t, c) => scale(LEAF[1], 1.25 * light(t, c[1])), { keep: 1 });
+      const whole = onward(along, 0.14), rows = [0, 0.45, 0.86], straw = [1.95, 1.50, 1.05];
+      strokes.push(stroke('stem', whole, 0, { rows, tone: straw, half: 0.0028 }));
+      ribbon(b, whole, rows, (t) => 0.0028 - 0.0008 * t, (t, c) => scale(straw, light(t, c[1])), { keep: 1 });
       foot.head = { from: along(1), way, lean };
     }
     shelterPatch(b);
