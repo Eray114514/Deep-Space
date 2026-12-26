@@ -2,19 +2,23 @@
 // the horizon and into the shadow maps (webgpu/world/plant-voxels.js draws them).
 //
 // Every plant of the roster is baked from its nearest mesh, by several threads and
-// those first of which there are most in sight. Until a plant is there another of
-// its species stands in for it, or for the first seconds one of its height.
+// those first of which there are most in sight. Of each species one is baked in the
+// rough before anything else, a twentieth of the work: a fir wood is one of firs from
+// its first second. Until a plant is there another of its species stands in for it.
 import * as THREE from '../../vendor/three.core.js';
 import { barkLibrary } from './bark-library.js';
 import { STANDS, plainMesh } from './tree-impostor.js';
 import { pictureFrame } from './tree-picture.js';
 import { LEVEL_LIGHT } from './stand-tone.js';
+import { isConifer } from './tree-country.js';
 import { TREE_LOD } from './tree-lod.js';
 
 // Metres from which on a tree of TREE_LOD.ref is drawn from voxels
 export const VOXELS_FROM = 160;
 // Metres to its finest voxel, as wide as a pixel or two there; and to that of a shrub
 const FINEST = 0.25, FINEST_SHRUB = 0.12;
+// how much wider the voxels of a plant in the rough are
+const ROUGH = 4;
 // what the scan of its bark makes of the wood's own colour (fs of the pictures in farflora-wgsl.js)
 const BARK = 0.8;
 const luma = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -34,7 +38,7 @@ export function treeVoxels(rosters, { fine = 1.2 } = {}) {
   for (const { entries, atlas, shrub = false, storey = () => 1 } of rosters) {
     const own = new Map(entries.map((entry) => {
       const mean = atlas.userData.cellMean?.[entry.slot] ?? [1, 1, 1], light = shrub ? 1 : LEVEL_LIGHT.near;
-      const pack = { index: packs.length, entry, atlas, shrub, species: null, lead: false, baked: null, there: false,
+      const pack = { index: packs.length, entry, atlas, shrub, species: null, lead: false, rough: false, whole: false, baked: null, there: false,
         look: { paint: [0, 0, 0], open: (entry.leafOpen ?? 1) / light / Math.max(1e-3, luma(...mean)), storey: storey(entry.kind), scrub: shrub,
           bend: shrub ? 0 : Math.min(1.8, Math.max(0.6, 0.012 * entry.height / Math.max(0.05, entry.trunkRadius || 0.3))) } };
       paint(pack); packs.push(pack); waiting.add(pack); return [entry, pack];
@@ -56,19 +60,30 @@ export function treeVoxels(rosters, { fine = 1.2 } = {}) {
     }
   }
 
-  const next = () => { let best = null, most = 0; for (const pack of waiting) { const need = pack.lead ? 1e9 : (pack.species?.seen ?? 0) + Number(Boolean(pack.species?.near)); if (need > most) { most = need; best = pack; } } waiting.delete(best); return best; };
+  // What a plant's turn goes by. The first of every species in the rough, then the first of those in sight in full,
+  // then the others of those; and the first of the species that there are elsewhere.
+  const need = ({ lead, rough, species, shrub }) => {
+    const seen = (species?.seen ?? 0) + Number(Boolean(species?.near)); if (!lead) return seen;
+    return rough ? (seen ? 1e9 + seen : 0.5) : 3e9 - 1e9 * Number(shrub) + seen;
+  };
+  const next = () => {
+    let best = null, most = 0; for (const pack of waiting) { const now = need(pack); if (now > most) { most = now; best = pack; } }
+    if (!best) return null; if (best.lead && !best.rough) { best.rough = true; return { pack: best, rough: true }; }
+    waiting.delete(best); return { pack: best, rough: false };
+  };
   const hire = () => {
     while (workers.size < hands()) {
-      const pack = next(); if (!pack) return;
+      const first = next(); if (!first) return;
       const worker = new Worker(new URL('./tree-voxel-worker.js', import.meta.url), { type: 'module' }); workers.add(worker);
-      const order = ({ index, entry, atlas, shrub }) => worker.postMessage({ id: index, mesh: plainMesh(entry.geometries.near), leaves: atlas.userData.small,
-        options: { size: shrub ? FINEST_SHRUB : FINEST * Math.min(TREE_LOD.max, Math.max(TREE_LOD.min, entry.height / TREE_LOD.ref)) } });
-      worker.onmessage = ({ data: { id, baked, kept, ms } }) => {
-        packs[id].baked = baked; const { baked: sum } = set; sum.plants++; sum.kept += Number(kept); sum.ms += ms; sum.bytes += baked.records.byteLength; sum.took = performance.now() - sum.began;
+      const order = ({ pack: { index, entry, atlas, shrub }, rough }) => worker.postMessage({ id: index, rough, mesh: plainMesh(entry.geometries.near), leaves: atlas.userData.small,
+        options: { size: (rough ? ROUGH : 1) * (shrub ? FINEST_SHRUB : FINEST * Math.min(TREE_LOD.max, Math.max(TREE_LOD.min, entry.height / TREE_LOD.ref))) } });
+      worker.onmessage = ({ data: { id, baked, kept, ms, rough } }) => {
+        // (one in the rough that comes after all of it is of no more use)
+        if (!rough) packs[id].whole = true; if (!rough || !packs[id].whole) packs[id].baked = baked; const { baked: sum } = set; sum.plants++; sum.kept += Number(kept); sum.ms += ms; sum.bytes += baked.records.byteLength; sum.took = performance.now() - sum.began;
         const more = next(); if (more) order(more); else { worker.terminate(); workers.delete(worker); }
       };
       worker.onerror = (event) => { event.preventDefault?.(); console.warn('far trees: no voxels', event.message); set.failed = true; stop(); };
-      order(pack);
+      order(first);
     }
   };
   const stop = () => { for (const worker of workers) worker.terminate(); workers.clear(); waiting.clear(); };
@@ -76,9 +91,9 @@ export function treeVoxels(rosters, { fine = 1.2 } = {}) {
   return Object.assign(set, {
     see(species, trees) { species.seen = trees; },
     // Of each plant of the species, those of its first stage first: whose voxels, and how much wider and higher they are
-    // drawn than its matrix says. As long as there is nothing of that species, those of the one nearest to it in height.
+    // drawn than its matrix says. As long as there is nothing of that species, those of the one nearest to it in height, a conifer for a conifer.
     standsOf({ plants }) {
-      const { entry: like, shrub } = plants[0].pack, off = ({ entry }) => Math.abs(Math.log(entry.height / like.height));
+      const { entry: like, shrub } = plants[0].pack, off = ({ entry }) => Math.abs(Math.log(entry.height / like.height)) + 9 * Number(!shrub && isConifer(entry.kind) !== isConifer(like.kind));
       const own = plants.filter(({ pack }) => pack.there), there = own.length ? own : packs.filter((p) => p.there && p.shrub === shrub).sort((a, b) => off(a) - off(b)).slice(0, 1).map((pack) => ({ pack }));
       if (!there.length) return there;
       return plants.map(({ pack, stage, wide, tall }) => {

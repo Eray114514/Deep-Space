@@ -37,8 +37,11 @@ async function keep(name, baked) {
   } catch { /* no room: it is baked again next time */ }
 }
 
-self.onmessage = async ({ data: { id, mesh, leaves, options } }) => {
-  const started = performance.now(), name = nameOf([mesh.position, mesh.normal, mesh.uv, mesh.color, mesh.index, leaves.data], JSON.stringify(options));
+self.onmessage = async ({ data: { id, rough = false, mesh, leaves, options } }) => {
+  const started = performance.now();
+  // (what is wanted at once is not looked for: it would take as long to find)
+  if (rough) { const baked = bakeVoxels(mesh, leaves, options); self.postMessage({ id, rough, baked, kept: false, ms: performance.now() - started }, [baked.records.buffer, baked.bounds.buffer]); return; }
+  const name = nameOf([mesh.position, mesh.normal, mesh.uv, mesh.color, mesh.index, leaves.data], JSON.stringify(options));
   let baked = await recall(name); const kept = Boolean(baked); if (!kept) baked = bakeVoxels(mesh, leaves, options);
   if (!kept) await keep(name, baked);
   self.postMessage({ id, baked, kept, ms: performance.now() - started }, [baked.records.buffer, baked.bounds.buffer]);
