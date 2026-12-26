@@ -19,6 +19,8 @@ export const CARD_KINDS = [
   { id: 'field_poppy', variants: 5, size: 1.0, full: 70, end: 340 },
   { id: 'white_windflower', variants: 4, size: 0.7, full: 60, end: 260 },
   { id: 'xanadu', variants: 5, size: 1.8, full: 74, end: 340 },
+  { id: 'hill_lupin', variants: 5, size: 1.2, full: 84, end: 340 },
+  { id: 'rosebay', variants: 5, size: 1.1, full: 84, end: 340 },
 ];
 // cards to a plant, and texels to a metre of it; the finer gives way to the coarser between these
 export const CARD_TIERS = [{ cards: 16, texels: 84 }, { cards: 6, texels: 30 }];

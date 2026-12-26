@@ -3,7 +3,7 @@ import { V, ramp } from './field.js';
 const tops = new WeakMap(), scanning = new WeakMap();
 const relative = new V(), x = new V(), z = new V();
 const normal = new V();
-const plants = /^plant:(white_windflower|field_poppy|grass_clumps|tundra_grass|leafy_weeds):\d+:0$/;
+const plants = /^plant:(white_windflower|field_poppy|grass_clumps|tundra_grass|leafy_weeds|hill_lupin|rosebay):\d+:0$/;
 
 // Look for the supported centre of the highest flower or leaf. Windflower
 // hearts are tessellated by standHearts. Only accept their interior UVs.

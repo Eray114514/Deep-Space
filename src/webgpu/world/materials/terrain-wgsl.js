@@ -48,6 +48,8 @@ import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surface
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { GROUND_COVER_WGSL } from '../ground-cover-wgsl.js';
 import { SWARD_GROUND_WGSL } from '../sward-band-wgsl.js';
+import { FLOWERING_LAYOUT, FLOWERING_WGSL, floweringUniforms } from '../flowering-wgsl.js';
+import { HEM } from '../../../plant-placement.js';
 import { emptyContact } from '../../../vegetation/woodland-floor.js';
 import { TerrainPageCache, PAGE_WGSL } from '../terrain-page-cache.js';
 import { GroundPages } from '../ground-pages.js';
@@ -94,7 +96,7 @@ export const TERRAIN_LAYOUT = [
   ['uTime', 'f32'], ['uSeaCausticK', 'f32'], ['uSeaAbsorption', 'vec3f'], ['uEarthLike', 'f32'],
   ['uSeaScatter', 'vec3f'], ['uDetailK', 'f32'],
   ['uTerrainViewToLocal', 'mat3x3f'], ['uTerrainDomains', 'array<vec4f, 14>'],
-  ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'], ['uMeadowReach', 'f32'], ['uMeadowWind', 'vec4f'],
+  ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'], ['uMeadowReach', 'f32'], ['uMeadowWind', 'vec4f'], ...FLOWERING_LAYOUT,
   ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
   ['uScrubU', 'vec4f'], ['uScrubV', 'vec4f'],
   ['uStandU', 'vec4f'], ['uStandV', 'vec4f'], ['uStandRange', 'vec4f'], ['uTreesOut', 'f32'], ['uWoodRise', 'vec4f'], ...WOOD_CHART_LAYOUT,
@@ -252,6 +254,7 @@ var<private> gCrag: vec3f = vec3f(0.0);  // that of bare rock, in the planet's f
 ${SURFACE_ATMOSPHERE_WGSL}
 ${GROUND_COVER_WGSL}
 ${SWARD_GROUND_WGSL}
+${FLOWERING_WGSL}
 
 // Two heights in the same stand. At grazing angles a pixel may span tens
 // of metres of bare ground lengthwise while still resolving metre-wide
@@ -1489,6 +1492,13 @@ override distantLand: bool = false;
             base = mix(base, seen.colour, gSilver); gSilverGlow = seen.glow * gSilver; gSilverTilt = seen.tilt * gSilver;
           }
         }
+      }
+      // a hillside in flower, from where its plants thin out (plant-placement.js has the rules)
+      let flowers = U.uEarthLike * open * (1.0 - cover.strand) * (1.0 - cover.bar) * (1.0 - smoothstep(14.0, 60.0, pixelMetres)) * flBeyond(viewDist);
+      if (flowers > 0.01) {
+        let seen = flowering(nd * U.uPlanetR, Env(vExtra.w, ground.moist, max(cover.snow, smoothstep(${HEM[0].toFixed(2)}, ${HEM[1].toFixed(2)}, (hgt - U.uT0) * (1.0 - 1.0 / max(cover.high, 0.001)) / U.uSnowBand)), vExtra.y, pow(clamp((hgt - U.uT0) / U.uTSpan, 0.0, 1.0), U.uTCurve), climb, 0.0, cover.bar), pixelMetres);
+        let level = abs(dot(rise, normalize(U.uTerrainViewToLocal * vViewPosition)));
+        base = mix(base, seen.rgb, flowers * (1.0 - exp(-seen.a * mix(2.6, 1.0, level))));
       }
 //#old
       let t = pow(clamp((hgt - U.uT0) / U.uTSpan, 0.0, 1.0), U.uTCurve);
@@ -3629,6 +3639,7 @@ export function portTerrainMaterial(material, planet) {
       uniforms.uLandingPad = { value: landingPad };
       uniforms.uGroundPage = { value: land?.params ?? zero };
       uniforms.uLand = { value: landColours(planet?.pal ?? {}) };
+      Object.assign(uniforms, floweringUniforms(planet));
       uniforms.uSkyDust = skyDust(uniforms, planet); uniforms.uSkyHaze = { get value() { return hazeOver(planet); } };
       uniforms.uGround = { get value() { return land?.atlas.map; } };
       uniforms.uGroundTable = { get value() { return land?.tableMap; } };
