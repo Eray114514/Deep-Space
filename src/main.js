@@ -154,6 +154,7 @@ import { localName } from './i18n/names.js';
 if (window.deepSpaceGate) await window.deepSpaceGate;
 
 import { PlanetLife } from './life/index.js';
+import { Waterfalls } from './waterfalls/index.js';
 const qs = new URLSearchParams(location.search);
 // The unified look is the production baseline. `renderlook=legacy` remains a
 // deterministic developer A/B path, not a second player-facing renderer.
@@ -404,6 +405,7 @@ window.addEventListener('pagehide', (event) => {
 const scene = new THREE.Scene();
 const shadowOnlyLayers = new THREE.Layers();
 const planetLife = renderer.isWebGPURenderer ? new PlanetLife(scene, qs.get('life')) : null;
+const waterfalls = renderer.isWebGPURenderer && qs.get('falls') !== '0' ? new Waterfalls(scene) : null;
 scene.fog = new THREE.FogExp2(0x000000, 0.0);
 // The native lens is 62°; the player may widen or narrow it in Settings.
 let BASE_FOV = 62;
@@ -4664,14 +4666,18 @@ let engineScript = null;
 let landingAfter = null;
 const landingWash = new LandingWash(scene, SHIP_FOREGROUND_LAYER);
 const washLight = { sun: new THREE.Vector3(), key: new THREE.Color(), sky: new THREE.Color(), bounce: new THREE.Color(), lamp: 0 };
-function updateLandingWash(dt, inFront) {
-  if (!landingWash.active) return;
-  // the very lights the ground around it is drawn with
+// The very lights the ground is drawn with, for what drifts over it.
+function outdoorLight() {
   washLight.sun.copy(RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : sunDirCam);
   washLight.key.copy(sunShadow.color).multiplyScalar(sunShadow.intensity);
   washLight.sky.copy(hemi.color).multiplyScalar(hemi.intensity); washLight.bounce.copy(hemi.groundColor).multiplyScalar(hemi.intensity);
   _warmA.copy(ambient.color).multiplyScalar(ambient.intensity); washLight.sky.add(_warmA); washLight.bounce.add(_warmA);
   washLight.lamp = ship.approachLight ?? 0;
+  return washLight;
+}
+function updateLandingWash(dt, inFront) {
+  if (!landingWash.active) return;
+  outdoorLight();
   landingWash.update(dt, engineScript, { nav, ship, light: washLight, inFront });
 }
 let _landingProbe = null;
@@ -10046,6 +10052,7 @@ function updateFrame(rafTs) {
     ? jumpCloudPass.listenerDensity : environmentState.cloudDensity;
   planetLife?.update(nearest, weatherHeight, envUnderwater ? null : activeWeather, celestialClock.hours,
     nav.pos, camera, ship.group, flightSpd, state === 'walk', Boolean(shot || photoMode.active), walkCtl.running, jumpCloudPass, treesNear, shot, plantField);
+  if (!envUnderwater) waterfalls?.update(nearest, { nav: nav.pos, camera, time: oceanSeconds(celestialClock.hours), wind: activeWeather?.wind, light: outdoorLight(), dt, whole: Boolean(shot) });
   const rain = weatherEffects.rainFx;
   const shelter = rain.bindShip(ship, rain.group.visible && ship.group.position.lengthSq() < 96 * 96
     ? getShipCollisionShape(ship) : null, aboardWeather && state !== 'walk');
@@ -10079,6 +10086,7 @@ function updateFrame(rafTs) {
     ? smoothstep(36, 185, rainMotion.length())
       * clamp(volumeMist * (0.82 + 1.88 * activeWeather.gust) + rain.level * (0.09 + 0.85 * squall), 0, 1) : 0;
   shipView.buffet = THREE.MathUtils.damp(shipView.buffet || 0, buffet, 5, dt);
+  waterfalls?.hear(audio, camera, cabin, paused || state === 'title');
   audio.weather({
     dt, body: localWeather || giantAir ? nearest : null, cabin, covered: Math.max(shelter,rainFrame.leaf || 0), seated: shipView.isCockpit(),
     rain: localWeather ? rain.level : 0, turbulence: shipView.buffet, squall,
