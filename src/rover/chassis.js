@@ -6,6 +6,7 @@
 // on the ground under its middle when it stands at rest. The world it moves in
 // is a flat patch with the same handedness, y up.
 import { Quaternion, Vector3 } from 'three';
+import { CAR_SHEARS } from '../vegetation/car-hull-shape.js';
 import { THIN, gives, speedAfter } from './timber.js';
 
 export const AXLES = [-2.25, .85, 2.25];
@@ -16,6 +17,7 @@ export const STEER = .56;                   // most a front wheel turns
 export const MASS = 4200;
 const COM = new Vector3(0, .92, AXLES.reduce((a, b) => a + b) / 3);
 const HALF = new Vector3(1.62, .95, 3.2);   // plan of the hull, for trunks and walls
+const LEANS = .75;                          // metres she pushes a stem before it goes over by itself
 const INERTIA = new Vector3(MASS * .92, MASS * 1.35, MASS * .50); // pitch, yaw, roll
 const STEP = 1 / 240;
 const PIVOT = AXLES[1];                     // turns about a point level with the fixed axle, so nothing scrubs
@@ -250,10 +252,27 @@ export class Chassis {
       if (run > .3) this.scrape = Math.max(this.scrape, Math.min(1, run / 6));
     }
 
+    // brushwood and the crowns of trees that lie drag at her
+    if (ground.thicket > 0) {
+      const run = vel.length();
+      if (run > .1) this.push(_r.set(0, 0, 0), _a.copy(vel).multiplyScalar(-MASS * ground.thicket * Math.min(2.6, .5 + .3 * run) / run * Math.min(1, run)));
+    }
+
     // trunks: what is too thick for the way she has on stops her
     for (const t of ground.trunks || []) {
       const dx = t.x - pos.x, dz = t.z - pos.z;
       if (t.gone || dx * dx + dz * dz > 25) continue;
+      if (t.given) {
+        // its roots are letting go: she has to work for every hand's breadth she leans it over
+        t.given += dt;
+        const far = (pos.x - t.fromX) * t.way.x + (pos.z - t.fromZ) * t.way.z, into = vel.dot(t.way);
+        if (far > LEANS || far < -.2 || t.given > 2.6) { t.gone = true; continue; }
+        if (into > 0) {
+          _r.copy(t.way).multiplyScalar(HALF.z).addScaledVector(Y, .8).add(pos).sub(com);
+          this.push(_r, _a.copy(t.way).multiplyScalar(-MASS * Math.min(15, into * 105 * t.r * (1 - .7 * Math.max(0, far) / LEANS))));
+        }
+        continue;
+      }
       const lx = dx * X.x + dz * X.z, lz = dx * Z.x + dz * Z.z;
       const cx = clamp(lx, -HALF.x, HALF.x), cz = clamp(lz, -HALF.z, HALF.z);
       let ox = lx - cx, oz = lz - cz, d = Math.hypot(ox, oz);
@@ -269,7 +288,9 @@ export class Chassis {
         t.leant = push ? (t.leant ?? 0) + dt : 0;
         if ((into > .3 || push) && gives(t.r, MASS, Math.max(0, into), t.leant)) {
           // it goes, and takes some of the way with it
-          t.gone = true; t.speed = Math.max(into, .6); (t.way ??= new Vector3()).copy(_n).negate();
+          t.given = dt; t.speed = Math.max(into, .6); (t.way ??= new Vector3()).copy(_n).negate();
+          t.gone = t.r < THIN || into > CAR_SHEARS;
+          t.fromX = pos.x; t.fromZ = pos.z;
           const lost = into > 0 ? into - speedAfter(t.r, MASS, into) : 0;
           vel.addScaledVector(_n, lost);
           spin.addScaledVector(_a.crossVectors(_r, _n), clamp(lost * .10, 0, .5) / Math.max(1, _r.length()));

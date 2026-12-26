@@ -159,13 +159,22 @@ export class GroundPatch {
       const top = skin(s.grid, _v.x / s.wide, _v.z / s.wide) * s.tall - _v.y;
       if (top > 0 && top < 9) h += top;
     }
+    let limbs = 0;
     for (const l of this.logs) {
       const dx = x - l.x, dz = z - l.z, t = Math.min(l.long, Math.max(0, dx * l.dx + dz * l.dz)), ex = dx - t * l.dx, ez = dz - t * l.dz, r = l.r * (1.05 - .62 * t / l.long) * l.down, d = ex * ex + ez * ez;
-      if (d >= r * r) continue;
+      if (d >= r * r) {
+        // the limbs beside it crack and give, and she jolts over them
+        if (this.thicket > 0 && l.down > .9) {
+          const u = dx * l.dx + dz * l.dz;
+          if (u > l.limbs && u < l.far && d < l.crown * l.crown) limbs = Math.max(limbs, .035 + .035 * Math.sin(x * 7.3 + 2 * Math.sin(z * 3.1)) * Math.sin(z * 6.7 + 1.3 * Math.sin(x * 4.3)));
+        }
+        continue;
+      }
       // (one that is propped up, on its own limbs or on the car, is not stood on)
       const top = l.y + t * l.dy - l.r * (1 - l.down) + Math.sqrt(r * r - d) - h;
-      if (top > 0 && top < 2 * l.r + .12) h += top;
+      if (top > 0 && top < 2 * l.r + .12) { h += top; limbs = 0; }
     }
+    h += limbs;
     for (const w of this.walls) {
       const dx = x - w.x, dz = z - w.z;
       if (dx * dx + dz * dz < w.reach) h = Math.max(h, w.y);
@@ -191,11 +200,12 @@ export class GroundPatch {
     }
     // stems that lie are driven over, if they are not too thick for the wheels
     this.logs.length = 0;
+    this.thicket = this.struck?.thicket || 0;
     if (this.struck?.count && this.flora?.planet === planet) for (const log of this.struck.logsNear(at)) {
       if (!log.down || log.radius < .04) continue;
       const a = this.toPatch(log.basePos, new THREE.Vector3()), b = this.toPatch(log.tipPos, _w).sub(a), flat = Math.hypot(b.x, b.z);
       if (flat < 1) continue;
-      this.logs.push({ x: a.x, y: a.y, z: a.z, dx: b.x / flat, dy: b.y / flat, dz: b.z / flat, long: flat * (log.kind === SNAP ? .5 : .64), r: log.radius, down: log.down });
+      this.logs.push({ x: a.x, y: a.y, z: a.z, dx: b.x / flat, dy: b.y / flat, dz: b.z / flat, long: flat * (log.kind === SNAP ? .5 : .64), far: flat, r: log.radius, down: log.down, limbs: log.kind === SNAP ? log.base * .5 : log.base, crown: log.crown * .7 });
     }
     // the great walls beside a cliff: too steep to be ground, so a handful of looks round the hull will do
     this.walls.length = 0;
@@ -233,15 +243,15 @@ export class GroundPatch {
   }
 
   stems(at, ship) {
-    const { planet, flora, struck } = this, held = this.trunks.filter((t) => t.leant > 0);
+    const { planet, flora, struck } = this, held = this.trunks.filter((t) => t.leant > 0 || (t.given && !t.gone));
     this.trunks.length = 0;
-    const add = (local, r, ship = false, plant = null) => { const p = this.toPatch(local, _w); this.trunks.push({ x: p.x, z: p.z, r, ship, plant, leant: held?.find((t) => t.plant?.id === plant?.id && plant)?.leant ?? 0 }); };
+    const add = (local, r, ship = false, plant = null) => { const p = this.toPatch(local, _w); const was = plant && held.find((t) => t.plant.id === plant.id); this.trunks.push(was ? Object.assign(was, { x: p.x, z: p.z }) : { x: p.x, z: p.z, r, ship, plant, leant: 0 }); };
     if (flora?.field?.nearby && flora.planet === planet && flora.field.cells?.length) {
       const kinds = flora.speciesForField(planet);
       for (const plant of flora.field.nearby(at, 9, 1, flora.density)) {
         const pose = struck?.poseOf(plant.id);
         // of what went over there is nothing left to hit, of what broke the stump, if it is taller than she is off the ground
-        if (pose && !(pose.kind === SNAP && pose.broke > .5 && pose.a.rest[0] * plant.up.x + pose.a.rest[1] * plant.up.y + pose.a.rest[2] * plant.up.z > .6)) continue;
+        if (pose && !held.some((t) => t.given && t.plant.id === plant.id) && !(pose.kind === SNAP && pose.broke > .5 && pose.a.rest[0] * plant.up.x + pose.a.rest[1] * plant.up.y + pose.a.rest[2] * plant.up.z > .6)) continue;
         const r = (kinds[plant.species]?.trunkRadius ?? .3) * plant.width;
         // brushwood gives way under six wheels
         if (r > .075) add(plant.root, r, false, plant);

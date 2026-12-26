@@ -3,7 +3,7 @@
 // placement shader left in the instance's last lane. Trees nothing has
 // happened to carry a positive number there and pay for one comparison.
 import { HULL_LOFT, HULL_WING } from '../../../vegetation/ship-hull-shape.js';
-import { CAR_BOXES } from '../../../vegetation/car-hull-shape.js';
+import { CAR_BOXES, CAR_ROOM } from '../../../vegetation/car-hull-shape.js';
 
 const num = (x) => x.toFixed(3), vec = (v) => `vec4f(${v.map(num).join(', ')})`;
 // a corner of one of the car's boxes, low or high
@@ -24,7 +24,15 @@ export const STRIKE_LAYOUT = [
   ['uDownwashPush', 'f32'],
 ];
 
-export const TREE_STRIKE_WGSL = /* wgsl */`
+// whether a place in the car's own frame is inside her cab
+export const CAR_ROOM_WGSL = /* wgsl */`
+fn carRoom(p: vec3f) -> bool {
+  return abs(p.x) < ${num(CAR_ROOM.half)} && p.y > ${num(CAR_ROOM.floor)} && p.y < ${num(CAR_ROOM.roof)} && p.z < ${num(CAR_ROOM.back)}
+    && p.z > ${num(CAR_ROOM.foot)} + ${num(CAR_ROOM.rake)} * max(p.y - ${num(CAR_ROOM.sill)}, 0.0);
+}
+`;
+
+export const TREE_STRIKE_WGSL = CAR_ROOM_WGSL + /* wgsl */`
 struct Struck {
   row: i32,          // -1: nothing has happened to it
   part: i32,         // 0 what stands or went over whole, 1 the top that broke off
@@ -36,7 +44,7 @@ struct Struck {
   tall: f32,
   turn: vec4f,
   shift: vec3f,
-  settle: f32,       // 1 when its crown lies on the ground
+  settle: f32,       // 1 when its crown lies on the ground, up to 2 when that was driven over
   lag: vec3f,        // where its limbs are behind the stem, metres
   thrash: f32,
   rigid: f32,        // 0 it bends from the foot, 1 it turns as a log
@@ -123,21 +131,14 @@ fn hullOut(p: vec3f) -> vec4f {
   return vec4f(out, d);
 }
 
-// The car, a box on a box: the way out of her and how far off her skin that is.
-fn carOut(p: vec3f) -> vec4f {
-  var best = vec4f(0.0, 1.0, 0.0, 1e3);
+// The car, a box on a box: how far off her skin a place is, below 0 inside.
+fn carOut(p: vec3f) -> f32 {
+  var best = 1e3;
   for (var i = 0; i < 2; i++) {
     let low = select(${vec3(CAR_BOXES[1], 0)}, ${vec3(CAR_BOXES[0], 0)}, i == 0);
     let high = select(${vec3(CAR_BOXES[1], 1)}, ${vec3(CAR_BOXES[0], 1)}, i == 0);
-    let q = p - 0.5 * (low + high);
-    let d = abs(q) - 0.5 * (high - low);
-    let far = max(d.x, max(d.y, d.z));
-    if (far >= best.w) { continue; }
-    best.w = far;
-    // (never down: under her is the ground)
-    if (d.y > max(d.x, d.z) && q.y > 0.0) { best = vec4f(0.0, 1.0, 0.0, far); }
-    else if (d.x > d.z) { best = vec4f(select(-1.0, 1.0, q.x > 0.0), 0.0, 0.0, far); }
-    else { best = vec4f(0.0, 0.0, select(-1.0, 1.0, q.z > 0.0), far); }
+    let d = abs(p - 0.5 * (low + high)) - 0.5 * (high - low);
+    best = min(best, max(d.x, max(d.y, d.z)));
   }
   return best;
 }
@@ -191,8 +192,9 @@ fn struckVertex(s: Struck, base: vec3f, up: vec3f, p: vec3f, n: vec3f, high: f32
     let deep = max(0.08 - above, 0.0);
     let grew = p - n * core;
     let heap = 0.5 + 0.5 * sin(grew.x * 1.5 + 1.4 * sin(grew.y * 0.8 + rand * 6.0)) * cos(grew.z * 1.3 + 1.2 * sin(grew.x * 0.7 - grew.y * 0.5));
-    let tall = max(above - 1.2, 0.0);
-    at += up * (((deep + (0.2 + 2.2 * heap) * (1.0 - exp(-0.4 * deep))) - tall * 0.24 * s.settle) * wood);
+    let trod = saturate(s.settle - 1.0);
+    let tall = max(above - mix(1.2, 0.45, trod), 0.0);
+    at += up * (((deep + (0.2 + 2.2 * heap) * (1.0 - exp(-0.4 * deep))) - tall * mix(0.24 * min(s.settle, 1.0), 0.8, trod)) * wood);
     let away = at - stem;
     let flat = away - up * dot(away, up);
     at += flat * (min(deep * 0.26, 1.2) * wood / max(length(flat), 1.0));
@@ -213,12 +215,19 @@ fn struckVertex(s: Struck, base: vec3f, up: vec3f, p: vec3f, n: vec3f, high: f32
   }
   if (U.uCarAt.w > 0.5) {
     let q = vec4f(-U.uCarTurn.xyz, U.uCarTurn.w);
-    let place = turnBy(q, base + at - normal * core - U.uCarAt.xyz);
-    if (dot(place, place) < 20.0) {
-      let car = carOut(place);
-      let inside = 0.05 + core - car.w;
-      if (inside > 0.0 && place.y > 0.3) {
-        at += turnBy(U.uCarTurn, car.xyz) * min(inside, 0.8);
+    let thick = (1.0 - leaf) * clamp(0.5 * s.radius * (1.0 - arm / (0.36 * s.tall)), 0.02, 0.25);
+    let place = turnBy(q, base + at - normal * thick - U.uCarAt.xyz);
+    if (dot(place, place) < 22.0) {
+      let inside = 0.05 + thick - carOut(place);
+      // Wood does not fold over an edge: it begins to give before she touches it, and which way
+      // it goes turns gradually from one side of her to the next. What that leaves inside her is
+      // hidden by her own skin (and by inCab). Its leaves go the same way with it.
+      let soft = clamp(inside + 0.35, 0.0, 0.7);
+      if (soft > 0.0 && place.y > 0.2) {
+        let ends = 1.5 * sign(place.z) * smoothstep(2.0, 3.2, abs(place.z)) * (1.0 - smoothstep(1.2, 1.9, place.y));
+        let way = normalize(vec3f(place.x / 1.4, max(place.y - 1.1, 0.0) + 0.12, ends));
+        let far = min(soft * soft / 1.4 + max(inside - 0.35, 0.0), 0.8) * smoothstep(0.2, 0.6, place.y);
+        at += turnBy(U.uCarTurn, way) * (far * mix(0.75, 1.0, leaf));
         cut = min(cut, 0.8 - inside);
       }
     }
@@ -268,4 +277,17 @@ fn splinter(around: f32) -> f32 {
   return (coarse * coarse * 1.5 + fine * 0.55 - 0.75) * clamp(U.uTreeSize.z * 2.6, 0.22, 1.0);
 }
 fn tornOff(cut: f32, around: f32) -> bool { return cut < select(0.0, splinter(around), around < 0.0); }
+`;
+
+// for the pixels of what TREE_STRIKE_WGSL has placed
+export const IN_CAB_WGSL = /* wgsl */`
+// A limb between two points that are both outside the car can still go through her cab: what
+// is in there is left out, pixel by pixel. view is the way from the point to the eye.
+fn inCab(view: vec3f) -> bool {
+  if (U.uCarAt.w < 0.5 || dot(view, view) > 400.0) { return false; }
+  let m = object.modelViewMatrix;
+  let d = -view - m[3].xyz;
+  let p = vec3f(dot(m[0].xyz, d), dot(m[1].xyz, d), dot(m[2].xyz, d));
+  return carRoom(turnBy(vec4f(-U.uCarTurn.xyz, U.uCarTurn.w), p - U.uCarAt.xyz));
+}
 `;

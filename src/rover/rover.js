@@ -405,9 +405,10 @@ export class MotorPool {
     }
     this.#print(chassis);
     // what stood in the way: down, or shaken
+    if (this.struck?.knock) { chassis.hit = Math.max(chassis.hit, this.struck.knock); this.struck.knock = 0; }
     for (const t of patch.trunks) {
       if (!t.plant || !this.struck) { t.struck = 0; continue; }
-      if (t.gone && !t.told) {
+      if (t.given && !t.told) {
         t.told = true;
         this.struck.fell(t.plant, _a.copy(t.way).applyQuaternion(patch.turn), t.speed);
         if (this.aboard && t.r > .05) rumble(clamp(.15 + t.r * 3, 0, .8), 90 + 400 * t.r, clamp(.2 + t.r * 2, 0, .7));

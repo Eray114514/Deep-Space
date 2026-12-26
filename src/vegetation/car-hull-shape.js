@@ -5,6 +5,14 @@ export const CAR_SILL = 0.5;                    // what is lower than this goes 
 // half width, underside, top, front, back
 export const CAR_BOXES = [[1.45, CAR_SILL, 1.42, -3.3, 3.3], [1.28, 1.42, 2.5, -1.75, 3.1]];
 
+// Where whoever drives her sits: half width, floor, roof, back wall, and the foot of the
+// windscreen with how far it comes back for every metre up. No twig is drawn in there.
+export const CAR_ROOM = { half: 1.2, floor: 0.6, roof: 2.42, back: 0.9, foot: -2.32, sill: 1.42, rake: 0.72 };
+
+// metres a second: from here on a stem breaks at the bumper and turns over backwards;
+// slower, she leans it over before her until its roots let go
+export const CAR_SHEARS = 5;
+
 const MET = { box: null, at: 0, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, wood: 0 };
 
 /**

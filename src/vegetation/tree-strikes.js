@@ -13,7 +13,7 @@ import { laidFlat, beyondHull, wayOver } from '../landing-clearing.js';
 import { plantSeed } from './cell-sampling.js';
 import { HULL_PLANE, bodyDistance, hullDistance, rampDistance, wingEdge } from './ship-hull-shape.js';
 import { TREE_LOD } from './tree-lod.js';
-import { CAR_SILL, carExit, carMeets } from './car-hull-shape.js';
+import { CAR_SHEARS, CAR_SILL, carExit, carMeets } from './car-hull-shape.js';
 
 export const STRIKE_ROWS = 1024, STRIKE_TEXELS = 24;
 export const STRIKE_SLOTS = 4096, STRIKE_PROBES = 12;
@@ -32,6 +32,7 @@ const SAVED_PER_WORLD = 160, SAVED_IN_ALL = 480;
 const WHIP = 17; // metres a second at which the middle of a crown can still be swung round with its stem
 const LOOSE = 0.35; // the share of the ship's speed that broken wood leaves it with
 const PERCUSSION = 0.58; // of a tapering stem with a crown on it; two thirds would be a plain stick
+const BUMPER = 0.85; // metres up, where the car meets a stem
 const CLEARED = 58; // metres round a pad in which the wind of a landing can fell a tree
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -199,6 +200,8 @@ export class TreeStrikes {
     this.beat = 0;
     this.events.length = 0;
     this.blows = [];          // which stems the car went into since the last sweep
+    this.thicket = 0;         // how deep she is in a crown that lies, 0..1
+    this.knock = 0;           // how hard a stem came down on her roof: whoever takes it sets it back
     this.report = { slow: 0, push: [0, 0, 0], shift: [0, 0, 0], held: false, broken: 0, brushed: 0, impulse: 0, at: null };
   }
 
@@ -296,7 +299,7 @@ export class TreeStrikes {
     s.loss = Math.max(s.loss, 0.1 + 0.1 * tree.rand);
     this.emit('hit', s, 0.8, push, tree.radius * clamp(speed / 9, 0.4, 1.4), pose);
     if (tree.radius < 0.1) this.tread(s, push);
-    else this.breakAt(s, 0.8, push, speed, Infinity, speed > 5.5 + 7 * (tree.rand * 7.31 % 1) ? 'foot' : 'roots');
+    else this.breakAt(s, 0.8, push, speed, Infinity, speed > CAR_SHEARS ? 'foot' : 'roots');
   }
 
   treeOf(plant) {
@@ -350,6 +353,40 @@ export class TreeStrikes {
     }
   }
 
+  // A crown that lies in the way is driven through: its limbs crack under the
+  // wheels, the leaves fly, it stays pressed flat, and it holds her back meanwhile.
+  plough(car, dt) {
+    const { m, at } = car;
+    this.thicket = 0;
+    for (const tree of car.near) {
+      const s = this.bySeed.get(tree.seed), rod = s && (s.b || s.a);
+      if (!rod?.landed || s.kind === STAND || s.kind === BEND || dot(rod.s, s.up) > 0.6) continue;
+      let deep = 0, where = 0;
+      for (let f = 0.15; f < 1; f += 0.2) {
+        const l = f * rod.length, wide = 0.8 * crownAt(tree, (rod.foot + l) / tree.height);
+        if (wide < 0.3) continue;
+        const x = tree.root.x + rod.p0[0] + rod.s[0] * l - at.x, y = tree.root.y + rod.p0[1] + rod.s[1] * l - at.y, z = tree.root.z + rod.p0[2] + rod.s[2] * l - at.z;
+        if (Math.abs(m[3] * x + m[4] * y + m[5] * z) > 2.4) continue;
+        const out = Math.hypot(Math.max(0, Math.abs(m[0] * x + m[1] * y + m[2] * z) - 1.45), Math.max(0, Math.abs(m[6] * x + m[7] * y + m[8] * z) - 3.2));
+        if (wide - out > deep) { deep = wide - out; where = l; }
+      }
+      if (deep < 0.15) continue;
+      this.thicket = Math.max(this.thicket, Math.min(1, deep / 1.4));
+      const gone = car.speed * dt;
+      if (gone < 1e-3) continue;
+      // no more of it than she is wide
+      const most = 1 + Math.min(1, 1.9 / tree.crown);
+      if (rod.settle < most) rod.settle = Math.min(most, rod.settle + 0.34 * gone);
+      s.loss = Math.max(s.loss, Math.min(0.5, s.loss + 0.05 * gone));
+      this.wake(s);
+      s.trod = (s.trod || 0) + gone;
+      if (s.trod > 0.9) {
+        s.trod = 0;
+        this.emit('brush', s, rod.foot + where, scale(car.v.slice(), 1 / Math.max(1e-3, car.speed)), clamp(0.5 * deep + 0.07 * car.speed, 0.3, 1.6), car, rod);
+      }
+    }
+  }
+
   describe(p, species) {
     if (!species) return null;
     const [cell, , lane] = p.id.split('/');
@@ -357,7 +394,7 @@ export class TreeStrikes {
       seed: plantSeed(parseInt(cell, 16), Number(lane), 1) >>> 0, root: p.root, up: p.up.toArray(), species: p.species,
       height: species.height * p.height, radius: species.trunkRadius * p.width, crown: species.width * p.width * 0.5,
       base: crownBase(species), yaw: p.yaw, rand: p.variation,
-      leaf: species.leafColor, bark: species.barkColor, conifer: species.card === 'needle' || /pine|spruce|fir/.test(species.name),
+      card: species.card, wide: p.width, leaf: species.leafColor, bark: species.barkColor, conifer: species.card === 'needle' || /pine|spruce|fir/.test(species.name),
     };
   }
 
@@ -424,7 +461,8 @@ export class TreeStrikes {
       car.speed = len(car.v);
       matrixOf(car);
       this.brushPast(car);
-    }
+      this.plough(car, dt);
+    } else this.thicket = 0;
     for (const s of this.live) {
       s.byCar = drives && this.besideCar(s, car);
       s.onCar = false;
@@ -717,6 +755,16 @@ export class TreeStrikes {
     this.breakAt(s, up, add(add([0, 0, 0], pose.v, 0.78 / Math.max(1e-3, pose.speed)), out, 0.62), closing + 0.3 * pose.speed, belly);
   }
 
+  // Which way a stem glances off the bumper: to the side of the middle it stood on, the further out the more.
+  // One that is leaned over rolls off to that side, and does not lie down square before her.
+  glance(s, side, leaned) {
+    const { car } = this, { root, rand } = s.tree, wild = rand * 5.77 % 1 - 0.5;
+    if (!car) return 0.4 * wild;
+    const off = side[0] * (root.x - car.at.x) + side[1] * (root.y - car.at.y) + side[2] * (root.z - car.at.z);
+    if (leaned) return (Math.abs(off) > 0.15 ? Math.sign(off) : Math.sign(wild) || 1) * (0.3 + 0.16 * Math.min(1.4, Math.abs(off)) + 0.16 * Math.abs(wild));
+    return clamp(0.26 * off, -0.4, 0.4) + 0.12 * wild;
+  }
+
   // A stem gives way. `push` which way it is driven, `force` how fast, both of
   // the ship; `up` where along it. A blow snaps the wood where it lands: tonnes of
   // crown do not follow it. A slow shove, or one low down, works on the roots.
@@ -727,7 +775,7 @@ export class TreeStrikes {
     if (len(way) < 1e-3) add(way, s.bias, 1);
     norm(way);
     // no two are thrown quite the same way (those the jets fell keep out of the camera's)
-    const yaw = (tree.rand * 5.77 % 1 - 0.5) * (s.gale ? 0.2 : 0.8), side = cross(s.up, way);
+    const side = cross(s.up, way), yaw = how ? this.glance(s, side, how === 'roots') : (tree.rand * 5.77 % 1 - 0.5) * (s.gale ? 0.2 : 0.8);
     const dir = norm(add(add([0, 0, 0], way, Math.cos(yaw)), side, Math.sin(yaw)));
     if (this.person) this.pass(s, dir);
     s.dir = dir;
@@ -761,6 +809,15 @@ export class TreeStrikes {
       b.pinned = force < 20;
       b.hinge = 0.7 + 0.45 * roll;
       b.spin = (tree.rand * 3.17 % 1 - 0.5) * Math.min(1.6, 0.06 * force);
+      if (how) {
+        // Off at the foot, it is a stick struck near its end: that end leaves as fast as the
+        // bumper that met it, scooped up a little, while the crown has hardly heard of it.
+        // So it turns over backwards, and the car goes on under it.
+        const k = clamp((BUMPER - at) / b.l, 0.03, 0.4), w = (1 - k) * (1 - k) * b.w0 + k * k * b.w1;
+        b.pinned = false;
+        set(b.v0, 0, 0, 0); add(add(b.v0, dir, force * (1 - k) * b.w0 / w), s.up, 0.1 * force + 0.6);
+        set(b.v1, 0, 0, 0); add(b.v1, dir, force * k * b.w1 / w);
+      }
       // what is left standing is short and stiff, and springs back most of the way
       const stump = makeRod(at, [0, 0, 0], a.s, 0);
       turnBetween(s.up, a.s, stump.q); add(stump.v1, a.v1, stump.l / a.l);
@@ -950,7 +1007,8 @@ export class TreeStrikes {
       if (drop > 1.5) this.emit('land', s, rod.foot + l, NOW, treeMass(tree.height, tree.radius) * drop, null, rod);
       if (free && !rod.pinned) rod.spin = (rod.spin || 0) + (tree.rand * 9.1 % 1 - 0.5) * 2.4;
     }
-    if (rod.landed) rod.settle = Math.min(1, rod.settle + h * 2.6);
+    // (past 1 it has been driven over: plough)
+    if (rod.landed && rod.settle < 1) rod.settle = Math.min(1, rod.settle + h * 2.6);
     // Limbs come after the stem that carries them: they bend back in the wind
     // of the fall, slap forward when it stops, and swing out.
     const beat = 2 * Math.PI * clamp(5 / (tree.crown + 3.4), 0.5, 1.25), slack = 1 / (1 + 0.42 * beat * h);
@@ -1124,7 +1182,9 @@ export class TreeStrikes {
     if (!met) return;
     s.onCar = true;
     const flat = Math.hypot(dx, dz);
-    if (rod.pinned && y < CAR_SILL && Math.abs(x) < 1.5 && Math.abs(z) < 3.4) {
+    // (one she leans over keeps its roots in the ground, and goes over the way it is going)
+    const leaned = s.kind === UPROOT && s.driven && rod.pinned;
+    if (rod.pinned && y < CAR_SILL && Math.abs(x) < 1.5 && Math.abs(z) < (leaned ? 2.9 : 3.4)) {
       // its foot is under the car already: it lies as low as the sill it comes out below
       const dir = s.dir || s.bias, gx = m[0] * dir[0] + m[1] * dir[1] + m[2] * dir[2], gz = m[6] * dir[0] + m[7] * dir[1] + m[8] * dir[2];
       let wx = flat > 0.2 * rod.l ? dx / flat : gx, wz = flat > 0.2 * rod.l ? dz / flat : gz;
@@ -1134,7 +1194,7 @@ export class TreeStrikes {
       const tx = wx * c - dx, ty = u - dy, tz = wz * c - dz, far = Math.hypot(tx, ty, tz);
       if (far < 1e-5) return;
       // torn from the ground if it has to go faster than wood can
-      if (s.kind === UPROOT && far > 14 * h * rod.l && s.tree.radius > 0.12) { rod.pinned = false; return; }
+      if (s.kind === UPROOT && !leaned && far > 14 * h * rod.l && s.tree.radius > 0.12) { rod.pinned = false; return; }
       const go = Math.min(1, (0.9 * car.speed + 2.4) * h * 2.2 * rod.l / far);
       outward(m, set(AT, tx, ty, tz), OUT); add(X1, OUT, go);
       this.pressed ||= 1; MET[0][3] = 0;
@@ -1143,11 +1203,28 @@ export class TreeStrikes {
     const deep = carExit(met, car.m, car.v, Math.abs(dy) > 0.5 * rod.l, NEAR);
     outward(m, NEAR, OUT);
     const k = met.at * long;
-    if (rod.pinned && !rod.stand && deep > (rod.foot > 0 ? 1.3 * car.speed + 5 : 24) * h * k) rod.pinned = false;
-    this.shove(rod, k, OUT, Math.min(deep, most));
+    if (!leaned && rod.pinned && !rod.stand && deep > (rod.foot > 0 ? 1.3 * car.speed + 5 : 24) * h * k) rod.pinned = false;
+    const goes = leaned ? dot(OUT, s.dir) : 0;
+    if (goes > 0.4) {
+      // no faster than she goes herself, or its crown would be flung over
+      const { p1 } = rod, gone = k * ((X1[0] - p1[0]) * s.dir[0] + (X1[1] - p1[1]) * s.dir[1] + (X1[2] - p1[2]) * s.dir[2]);
+      this.shove(rod, k, s.dir, clamp((1.05 * car.speed + 0.1) * h / goes - gone, 0, deep)); set(OUT, s.dir[0], s.dir[1], s.dir[2]);
+    }
+    else this.shove(rod, k, OUT, Math.min(deep, most));
     const c = MET[this.pressed < MET.length ? this.pressed++ : 0];
     c[0] = OUT[0]; c[1] = OUT[1]; c[2] = OUT[2]; c[3] = k;
     s.pushed = met.at * rod.length + rod.foot;
+    // the stem comes down on her roof, once
+    if (s.b === rod && !rod.pinned && !s.knocked && met.box[2] > 2 && deep > 1.2 * h) {
+      s.knocked = true;
+      this.knock = clamp(4 * s.tree.radius * Math.min(9, deep / h), 0.8, 4);
+      this.emit('hit', s, s.pushed, OUT, s.tree.radius * 0.8, car, rod);
+    }
+    // and leaves its leaves there as it slides off
+    if (s.b === rod && !rod.pinned && (s.scraped = (s.scraped || 0) + h) > 0.09) {
+      s.scraped = 0;
+      this.emit('brush', s, Math.min(0.8 * s.tree.height, s.pushed + 0.35 * rod.length), OUT, 0.9, car, rod);
+    }
     // what lies across the bonnet slides off the side it is heavier on
     if (!rod.pinned && car.speed > 1.5) {
       s.carried += h;
@@ -1355,7 +1432,7 @@ export class TreeStrikes {
       if (!s || (s.kind !== UPROOT && s.kind !== SNAP)) continue;
       const rod = s.b || s.a, r = s.tree.root, x = r.x + rod.p0[0], y = r.y + rod.p0[1], z = r.z + rod.p0[2];
       if ((x - foot.x) ** 2 + (y - foot.y) ** 2 + (z - foot.z) ** 2 > (rod.length + 3) ** 2 || dot(rod.s, s.up) > 0.75) continue;
-      logs.push({ kind: s.kind, length: rod.length, down: rod.landed ? Math.max(rod.settle, rod.still > 0.5 ? 1 : 0) : 0, radius: stemAt(s.tree, rod.foot / s.tree.height), basePos: new THREE.Vector3(x, y, z),
+      logs.push({ kind: s.kind, length: rod.length, down: rod.landed ? Math.max(Math.min(1, rod.settle), rod.still > 0.5 ? 1 : 0) : 0, crown: s.tree.crown, base: s.tree.base * s.tree.height, radius: stemAt(s.tree, rod.foot / s.tree.height), basePos: new THREE.Vector3(x, y, z),
         tipPos: new THREE.Vector3(x + rod.s[0] * rod.length, y + rod.s[1] * rod.length, z + rod.s[2] * rod.length) });
     }
     return logs;
