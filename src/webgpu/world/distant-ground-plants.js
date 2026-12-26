@@ -36,7 +36,7 @@ export class DistantGroundPlants extends DistantPlants {
     models.forEach((model, k) => {
       const kind = CARD_KINDS.find(({ id }) => id === model.id), number = kind.first + model.variant * CARD_TIERS.length + model.tier, look = looks[model.id], o = 4 * CARD_HEAD * number, near = look.band;
       if (number !== k) throw new Error('the cards are out of order'); nearest = Math.min(nearest, near[0]);
-      table.image.data.set([model.first, model.cards, look.sway, 0, ...(model.tier ? CARD_SPLIT : near), ...(model.tier ? [0, 0] : CARD_SPLIT), ...model.tint.map((v) => v * look.tone), 0], o);
+      table.image.data.set([model.first, model.cards, look.sway, 0, ...(model.tier ? CARD_SPLIT : near), ...(model.tier ? [0, 0] : CARD_SPLIT), ...model.tint.map((v, i) => v * (look.tone[i] ?? look.tone)), 0], o);
     });
     table.needsUpdate = true;
     // (each plant's own band is ragged by a quarter of its width either way)
