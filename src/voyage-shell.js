@@ -9,7 +9,6 @@
 // HALCYON body coordinates, metres, nose at -Z.
 // One source runs on both renderers, see exhaust-shader.js for the subset.
 import * as THREE from 'three';
-import { toGLSL } from './halcyon/ship/exhaust-shader.js';
 import { liteCloudNoiseTexture } from './cloud/lite-cloud-noise.js';
 
 const CELL = .5, SIZE = [72, 30, 96], ORIGIN = [-18, -5, -25], NEAREST = -2, SPAN = 10;
@@ -472,22 +471,3 @@ export function createVoyageShell(parts) {
   };
 }
 
-/** The same picture pass for the WebGL 2 chain. */
-export function shellShader(uniforms) {
-  return {
-    name: 'VoyageShell', uniforms,
-    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
-    fragmentShader: `
-      precision highp sampler3D;
-      uniform sampler2D tDiffuse, uWater;
-      uniform sampler3D uHull, uFog;
-      ${SHELL_LAYOUT.map(([name]) => `uniform vec4 ${name};`).join('\n')}
-      varying vec2 vUv;
-      vec3 sceneAt(vec2 at) { return textureLod(tDiffuse, clamp(at * .5 + .5, vec2(.001), vec2(.999)), 0.).rgb; }
-      float hullAt(vec3 q) { return textureLod(uHull, q, 0.).r; }
-      vec4 fogAt(vec3 q) { return textureLod(uFog, q, 0.); }
-      vec4 waterAt(vec2 q, float lod) { return textureLod(uWater, q, lod); }
-      ${toGLSL(shellSource)}
-      void main() { gl_FragColor = shellLight(vUv * 2. - 1.); }`,
-  };
-}

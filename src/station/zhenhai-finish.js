@@ -399,7 +399,6 @@ struct Out {
   return vec4f(radiance,1.0);
 }`;
 
-const vary = 'varying vec3 eye, norm, lightPos, lightNorm, tangentU, localPos, panel; varying vec2 st; varying vec4 coat, light;';
 const port = worldMaterialPort((material) => {
   material.userData.wgslWorld = {
     code: wgsl, layout, uniforms: material.uniforms,
@@ -436,60 +435,6 @@ export function yardFinish(images) {
       midTile: { value: new THREE.Vector4() },
       farSun: { value: null }, nearSun: { value: null }, midSun: { value: null },
     },
-    vertexShader: /* glsl */`
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      attribute vec4 aCoat;
-      attribute vec4 aLight;
-      attribute vec4 aAxis;
-      uniform mat4 lightView;
-      ${vary}
-      void main() {
-        st = uv;
-        localPos = position;
-        eye = cameraPosition - (modelMatrix*vec4(position,1.0)).xyz;
-        norm = mat3(modelMatrix)*normalize(normal);
-        lightPos = (lightView*modelMatrix*vec4(position,1.0)).xyz;
-        lightNorm = mat3(lightView)*norm;
-        tangentU = mat3(modelMatrix)*normalize(aAxis.xyz);
-        float axisW = aAxis.w;
-        ${panelVertex}
-        panel = chart;
-        vec3 paint = aCoat.rgb;
-        coat = vec4(paint*paint,aCoat.w*31.9990234375);
-        light = aLight;
-        gl_Position = projectionMatrix*(modelViewMatrix*vec4(position,1.0));
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: /* glsl */`
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform sampler2D enamelTex, signs, finishTex, apronTex, deckTex;
-      uniform highp sampler2D farSun, nearSun, midSun;
-      uniform vec4 farTile, nearTile, midTile;
-      uniform vec3 sun, flux, up, shine;
-      uniform float phase, bounce, shadowWeight, planetCos, seamDetail;
-      ${vary}
-      vec3 rolled(vec2 p) { return texture2D(enamelTex,p).rgb; }
-      vec3 apronLight(vec2 p,vec2 x,vec2 y) { return textureGrad(apronTex,p,x,y).rgb; }
-      vec3 wear(vec2 p,vec2 x,vec2 y) { return textureGrad(deckTex,p,x,y).rgb; }
-      vec3 grain(vec2 p) { return texture2D(finishTex,p).rgb; }
-      vec4 lettering(vec2 p) { return texture2D(signs,p); }
-      float sunlight(vec2 p,float edge,float res,float z) {
-        return step(z,edge<0.5 ? texture2D(nearSun,p).r : edge<1.5 ? texture2D(midSun,p).r : texture2D(farSun,p).r);
-      }
-      float filterSun(vec3 lightPos, vec3 lightNorm, float level, float softness) {
-        ${sampleTile}
-      }
-      void main() {
-        #include <logdepthbuf_fragment>
-        vec2 uv = st;
-        ${shadowFilter}
-        ${shading}
-        gl_FragColor = vec4(radiance,1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
   });
   mat.addEventListener('dispose', () => { enamel.dispose(); markings.dispose(); grain.dispose(); });
   return port(mat);

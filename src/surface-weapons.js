@@ -18,18 +18,6 @@ import {
 // dye is local to the close-up fabric variant in the material cache.
 const VIEWMODEL_MATERIAL_SCALE = { anodized_black: 2, gunmetal: 2, brass: 4, glove_fabric: 1.25, rubber: 4 };
 
-export function isSoftwareWebGL(renderer) {
-  try {
-    const gl = renderer?.getContext?.();
-    if (!gl) return false;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const name = `${ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''} ${gl.getParameter(gl.RENDERER) || ''}`;
-    return /swiftshader|llvmpipe|software|basic render/i.test(name);
-  } catch {
-    return false;
-  }
-}
-
 // First-person surface arsenal:
 //  - Slot 1: PAC-9 LONGSHORE (9mm PDW)
 //  - Slot 2: KR-7 CARBINE (5.56 carbine w/ Halo holo & foregrip)
@@ -134,7 +122,7 @@ export class SurfaceWeapons {
 
     this.materials = null;
     if (renderer) {
-      const texSize = isSoftwareWebGL(renderer) ? 256 : 1024;
+      const texSize = 1024;
       try { this.materials = createSurfaceMaterials({ renderer, params: { tex: texSize, wet: 0 } }); }
       catch (error) { console.warn('[weapons] material library unavailable', error); }
     }

@@ -209,63 +209,6 @@ export class UnderwaterSystem {
         uOpacity: { value: 0 },
         uPixelRatio: { value: 1 },
       },
-      vertexShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute vec4 aMeta;
-        uniform float uTime, uOpacity, uPixelRatio;
-        uniform vec3 uBox, uScroll, uUp, uRight, uForward;
-        varying float vAlpha;
-        varying float vBubble;
-        varying float vSpark;
-        void main() {
-          vec3 p = position - uScroll;
-          // Bubbles rise gently along local up; marine snow sways lazily in current
-          p.y += uTime * aMeta.w * mix(0.22, 1.0, aMeta.y);
-          p.x += sin(uTime * 0.65 + aMeta.z) * 0.42;
-          p.z += cos(uTime * 0.52 + aMeta.z * 1.37) * 0.42;
-          // Wrap toroidally inside camera-local cube
-          p = mod(p + uBox * 0.5, uBox) - uBox * 0.5;
-          vec3 worldOffset = uRight * p.x + uUp * p.y + uForward * p.z;
-          vec4 mvPosition = modelViewMatrix * vec4(worldOffset, 1.0);
-          float dist = max(length(mvPosition.xyz), 0.6);
-          float edgeFade = smoothstep(2.4, 5.2, dist) * (1.0 - smoothstep(uBox.x * 0.34, uBox.x * 0.49, dist));
-          float pulse = 0.72 + 0.28 * sin(uTime * 2.2 + aMeta.z * 3.1);
-          vAlpha = edgeFade * uOpacity * pulse;
-          vBubble = aMeta.y;
-          vSpark = fract(aMeta.z * 1.713);
-          gl_PointSize = clamp(aMeta.x * uPixelRatio * (11.5 / dist), 1.2, 6.8);
-          gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform vec3 uColor, uBiolumColor;
-        uniform float uBiolumGlow;
-        varying float vAlpha;
-        varying float vBubble;
-        varying float vSpark;
-        void main() {
-          vec2 uv = gl_PointCoord * 2.0 - 1.0;
-          float r2 = dot(uv, uv);
-          if (r2 > 1.0) discard;
-          float r = sqrt(r2);
-          // Micro-bubbles have a crisp specular rim + bright off-center glint;
-          // marine snow is a soft bokeh mote.
-          float mote = exp(-r2 * 3.8);
-          float rim = smoothstep(0.42, 0.88, r) * (1.0 - smoothstep(0.88, 1.0, r));
-          float spec = exp(-dot(uv - vec2(-0.32, -0.34), uv - vec2(-0.32, -0.34)) * 18.0);
-          float shape = mix(mote * 0.62, rim * 0.68 + spec * 0.95 + mote * 0.22, vBubble);
-          float bioSelect = smoothstep(0.45, 0.9, vSpark) * uBiolumGlow;
-          vec3 col = mix(uColor, uBiolumColor * 1.65, clamp(bioSelect, 0.0, 1.0));
-          float alpha = shape * vAlpha * mix(0.65, 1.25, bioSelect);
-          if (alpha < 0.004) discard;
-          gl_FragColor = vec4(col * alpha, alpha);
-          #include <logdepthbuf_fragment>
-        }
-      `,
     });
     webgpuPort('underwater-snow')?.(this.snowMat);
     this.snowPoints = new THREE.Points(snowGeo, this.snowMat);
@@ -323,51 +266,6 @@ export class UnderwaterSystem {
         uColor: { value: new THREE.Color(0.28, 0.78, 0.88) },
         uStrength: { value: 0 },
       },
-      vertexShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute float aSeed;
-        uniform float uTime;
-        varying vec2 vUv;
-        varying float vSeed;
-        varying float vDistFade;
-        void main() {
-          vUv = uv;
-          vSeed = aSeed;
-          vec3 p = position;
-          // Gentle horizontal wave refraction sway near the top of each shaft
-          p.x += sin(uTime * 0.85 + aSeed + uv.y * 2.4) * 0.65 * uv.y;
-          p.z += cos(uTime * 0.72 + aSeed * 1.4 - uv.y * 2.0) * 0.65 * uv.y;
-          vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-          float d = length(mvPosition.xyz);
-          vDistFade = smoothstep(2.0, 5.5, d) * (1.0 - smoothstep(20.0, 34.0, d));
-          gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform float uTime, uStrength;
-        uniform vec3 uColor;
-        varying vec2 vUv;
-        varying float vSeed;
-        varying float vDistFade;
-        void main() {
-          // Soft horizontal beam envelope with animated multi-ribbon wave modulation
-          float xEdge = sin(vUv.x * 3.14159265);
-          float beam = pow(max(xEdge, 0.0), 2.2);
-          float ribbon = 0.55 + 0.45 * sin(vUv.x * 11.0 + uTime * 1.4 + vSeed * 2.0)
-            * cos(vUv.x * 6.5 - uTime * 0.95 + vSeed);
-          // Brightest toward surface (vUv.y -> 1), tapering softly downward & fading at top cap
-          float vert = smoothstep(0.0, 0.68, vUv.y) * (1.0 - smoothstep(0.88, 1.0, vUv.y));
-          float shimmer = 0.65 + 0.35 * sin(uTime * 1.15 + vSeed * 3.1);
-          float alpha = beam * ribbon * vert * shimmer * vDistFade * uStrength * 0.24;
-          if (alpha < 0.002) discard;
-          gl_FragColor = vec4(uColor * alpha, alpha);
-          #include <logdepthbuf_fragment>
-        }
-      `,
     });
     webgpuPort('underwater-shaft')?.(this.shaftMat);
     this.shaftMesh = new THREE.Mesh(shaftGeo, this.shaftMat);
@@ -400,44 +298,6 @@ export class UnderwaterSystem {
         uJet: { value: makeSprayTexture() },
         uPixelRatio: { value: 1 },
       },
-      vertexShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute float aLife;
-        attribute float aSize;
-        attribute vec3 aVelocity;
-        uniform float uPixelRatio;
-        varying float vLife;
-        varying vec2 vJet;
-        void main() {
-          vLife = aLife;
-          vec2 vel = (modelViewMatrix * vec4(aVelocity, 0.0)).xy;
-          // Give each jet its own shear angle while following the fan.
-          float shear = fract(aSize * 17.73) - 0.5;
-          vJet = normalize(vec2(vel.x, -vel.y) + shear * vec2(vel.y, vel.x) + vec2(0.0, 0.001));
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          float dist = max(length(mvPosition.xyz), 0.5);
-          gl_PointSize = aLife > 0.001 ? clamp(aSize * uPixelRatio * (600.0 / dist), 1.35, 155.0) : 0.0;
-          gl_Position = projectionMatrix * mvPosition;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform vec3 uColor;
-        uniform sampler2D uJet;
-        varying vec2 vJet;
-        varying float vLife;
-        void main() {
-          vec2 uv = gl_PointCoord * 2.0 - 1.0;
-          vec2 sampleUV = vec2(dot(uv, vec2(vJet.y, -vJet.x)), dot(uv, vJet));
-          float alpha = texture2D(uJet, 0.5 + 0.5 * sampleUV).r * vLife * 0.64;
-          if (alpha < 0.004) discard;
-          gl_FragColor = vec4(uColor, alpha);
-          #include <logdepthbuf_fragment>
-        }
-      `,
     });
     webgpuPort('underwater-spray')?.(this.sprayMat);
     this.sprayPoints = new THREE.Points(sprayGeo, this.sprayMat);

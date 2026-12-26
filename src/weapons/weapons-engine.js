@@ -677,18 +677,7 @@ function ao() {
     S.font = R(22, 700), [10, 20, 30].forEach((L, A) => S.fillText(String(L), 6, 24 + A * 48));
   });
   let C = makeCanvasTexture(T);
-  return C.anisotropy = 8, C.colorSpace = THREE.SRGBColorSpace, M.mark = new THREE.MeshStandardMaterial({ map: C, color: 11843773, transparent: true, roughness: 0.5, metalness: 0.2, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), M.mark.userData = { base: new THREE.Color(6974576), wear: 1, cells: E }, M.markRed = M.mark.clone(), M.markRed.color.set(12728874), M.markRed.userData = M.mark.userData, M.lens = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true, uniforms: { uDot: { value: 27e-4 }, uColor: { value: new THREE.Vector3(6, 0.3, 0.2) } }, vertexShader: `varying vec3 vView; varying vec3 vFwd; varying vec3 vN;
-      void main(){ vec4 p = modelViewMatrix * vec4(position, 1.0); vView = p.xyz;
-        vFwd = normalize((modelViewMatrix * vec4(0.0, 0.0, -1.0, 0.0)).xyz); vN = normalMatrix * normal;
-        gl_Position = projectionMatrix * p; }`, fragmentShader: `uniform float uDot; uniform vec3 uColor; varying vec3 vView; varying vec3 vFwd; varying vec3 vN;
-      void main(){ vec3 d = normalize(vView); vec3 f = normalize(vFwd);
-        float fres = pow(1.0 - abs(dot(d, normalize(vN))), 3.0); vec3 col; float a;
-        if (dot(d, f) > 0.0) {
-          a = 0.035 + 0.3 * fres; col = vec3(0.03, 0.07, 0.08) * a;
-          vec2 dl = d.xy / max(-d.z, 1e-4) - f.xy / max(-f.z, 1e-4); float r = length(dl);
-          col += uColor * ((1.0 - smoothstep(uDot * 0.5, uDot, r)) + 0.09 * exp(-r * r / (uDot * uDot * 16.0)));
-        } else { a = 0.42 + 0.5 * fres; col = vec3(1.1, 0.32, 0.10) * a * 0.55; }
-        gl_FragColor = vec4(col, a); }` }), M.lens.userData = { base: new THREE.Color(3149834), wear: 1, keep: "lens" }, QR = M;
+  return C.anisotropy = 8, C.colorSpace = THREE.SRGBColorSpace, M.mark = new THREE.MeshStandardMaterial({ map: C, color: 11843773, transparent: true, roughness: 0.5, metalness: 0.2, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), M.mark.userData = { base: new THREE.Color(6974576), wear: 1, cells: E }, M.markRed = M.mark.clone(), M.markRed.color.set(12728874), M.markRed.userData = M.mark.userData, M.lens = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true, uniforms: { uDot: { value: 27e-4 }, uColor: { value: new THREE.Vector3(6, 0.3, 0.2) } } }), M.lens.userData = { base: new THREE.Color(3149834), wear: 1, keep: "lens" }, QR = M;
 }
 function x4(o, t, e, s, n, i, a, r) {
   let l = ao(), c = l.mark.userData.cells[o], h = new THREE.PlaneGeometry(t, e), f = h.attributes.uv;
@@ -1005,57 +994,11 @@ function nA(o, t) {
   }
   return o;
 }
-var Xr = (o) => new THREE.Color(o), NQ = { steel: { c: Xr(2829359), m: 0.88, r: 0.4, wear: 2 }, oxide: { c: Xr(1513498), m: 0.85, r: 0.44, wear: 2.6 }, bright: { c: Xr(9409174), m: 1, r: 0.27, wear: 1.25 }, alu: { c: Xr(2434602), m: 0.62, r: 0.44, wear: 2.6 }, aluLt: { c: Xr(3421755), m: 0.62, r: 0.42, wear: 2.2 }, black: { c: Xr(263172), m: 1, r: 1, wear: 1 }, matte: { c: Xr(657931), m: 0.75, r: 0.8, wear: 1.5 }, rubber: { c: Xr(855310), m: 0.5, r: 0.84, wear: 1.15 }, poly: { c: Xr(1447447), m: 0, r: 0.6, wear: 1.3 }, brass: { c: Xr(12159548), m: 1, r: 0.28, wear: 1.15 }, ti: { c: Xr(9078144), m: 0.95, r: 0.34, wear: 1.2 }, soot: { c: Xr(789517), m: 0.35, r: 0.88, wear: 1.6 }, glass: { c: Xr(263946), m: 0, r: 0.05, wear: 1 }, amber: { c: Xr(2757126), m: 0, r: 0.06, wear: 1 }, redGlass: { c: Xr(3802371), m: 0, r: 0.08, wear: 1 }, white: { c: Xr(14211282), m: 0, r: 0.6, wear: 1 }, redPaint: { c: Xr(11871772), m: 0, r: 0.5, wear: 1 } }, v4 = (o, t) => ({ c: Xr(o), m: 0, r: 0.4, wear: 1, e: t }), BQ = `
-#ifdef USE_NORMALMAP_TANGENTSPACE
-{
-	vec2 kq = vK.xy;
-	float kfw = max( fwidth( kq.x ), fwidth( kq.y ) ) + 1e-5;
-	mat3 ktb = getTangentFrame( - vViewPosition, normal, kq );
-	if ( vK.z > 0.5 ) {
-		float kfade = 1.0 - smoothstep( 0.28, 0.85, kfw );
-		float kw = kfw * 1.2 + 0.03;
-		vec2 kg = vec2( 0.0 ); float kh = 0.5;
-		if ( vK.z < 1.5 ) {
-			vec2 kp = vec2( kq.x + kq.y, kq.x - kq.y );
-			vec2 kt = fract( kp ) - 0.5; vec2 ka = abs( kt );
-			kh = 1.0 - 2.0 * max( ka.x, ka.y );
-			vec2 ks = clamp( kt / kw, -1.0, 1.0 ) * clamp( ( 0.5 - ka ) / kw, 0.0, 1.0 );
-			vec2 gp = ka.x > ka.y ? vec2( -ks.x, 0.0 ) : vec2( 0.0, -ks.y );
-			kg = vec2( gp.x + gp.y, gp.x - gp.y );
-		} else if ( vK.z < 2.5 ) {
-			float kt = fract( kq.x ) - 0.5; kh = 1.0 - 2.0 * abs( kt );
-			kg = vec2( -clamp( kt / kw, -1.0, 1.0 ) * clamp( ( 0.5 - abs( kt ) ) / kw, 0.0, 1.0 ), 0.0 ) * 1.3;
-		} else if ( vK.z < 3.5 ) {
-			float kt = fract( kq.y ) - 0.5; kh = 1.0 - 2.0 * abs( kt );
-			kg = vec2( 0.0, -clamp( kt / kw, -1.0, 1.0 ) * clamp( ( 0.5 - abs( kt ) ) / kw, 0.0, 1.0 ) ) * 1.3;
-		} else {
-			vec2 kc = kq; kc.x += 0.5 * mod( floor( kc.y ), 2.0 );
-			vec2 kt = fract( kc ) - 0.5; float kd = length( kt );
-			kh = 1.0 - smoothstep( 0.10, 0.44, kd );
-			kg = kd > 1e-4 ? -( kt / kd ) * smoothstep( 0.06, 0.2, kd ) * ( 1.0 - smoothstep( 0.36, 0.46, kd ) ) * 1.5 : vec2( 0.0 );
-		}
-		normal = normalize( normal - ( ktb[ 0 ] * kg.x + ktb[ 1 ] * kg.y ) * kfade );
-		diffuseColor.rgb *= mix( 1.0, 0.62 + 0.78 * kh * kh, kfade );
-	}
-}
-#endif
-`, eA = null;
+var Xr = (o) => new THREE.Color(o), NQ = { steel: { c: Xr(2829359), m: 0.88, r: 0.4, wear: 2 }, oxide: { c: Xr(1513498), m: 0.85, r: 0.44, wear: 2.6 }, bright: { c: Xr(9409174), m: 1, r: 0.27, wear: 1.25 }, alu: { c: Xr(2434602), m: 0.62, r: 0.44, wear: 2.6 }, aluLt: { c: Xr(3421755), m: 0.62, r: 0.42, wear: 2.2 }, black: { c: Xr(263172), m: 1, r: 1, wear: 1 }, matte: { c: Xr(657931), m: 0.75, r: 0.8, wear: 1.5 }, rubber: { c: Xr(855310), m: 0.5, r: 0.84, wear: 1.15 }, poly: { c: Xr(1447447), m: 0, r: 0.6, wear: 1.3 }, brass: { c: Xr(12159548), m: 1, r: 0.28, wear: 1.15 }, ti: { c: Xr(9078144), m: 0.95, r: 0.34, wear: 1.2 }, soot: { c: Xr(789517), m: 0.35, r: 0.88, wear: 1.6 }, glass: { c: Xr(263946), m: 0, r: 0.05, wear: 1 }, amber: { c: Xr(2757126), m: 0, r: 0.06, wear: 1 }, redGlass: { c: Xr(3802371), m: 0, r: 0.08, wear: 1 }, white: { c: Xr(14211282), m: 0, r: 0.6, wear: 1 }, redPaint: { c: Xr(11871772), m: 0, r: 0.5, wear: 1 } }, v4 = (o, t) => ({ c: Xr(o), m: 0, r: 0.4, wear: 1, e: t }), eA = null;
 function rF() {
   if (eA) return eA;
   let o = ao(), t = new THREE.MeshStandardMaterial({ color: 16777215, metalness: 1, roughness: 1, vertexColors: true, normalMap: o.steel.normalMap, roughnessMap: o.steel.roughnessMap, normalScale: new THREE.Vector2(0.2, 0.2) });
   return t.onBeforeCompile = (e) => {
-    e.vertexShader = e.vertexShader.replace("#include <common>", `#include <common>
-attribute vec3 aMR;
-attribute vec3 aK;
-varying vec3 vMR;
-varying vec3 vK;`).replace("#include <begin_vertex>", `#include <begin_vertex>
-vMR = aMR; vK = aK;`), e.fragmentShader = e.fragmentShader.replace("#include <common>", `#include <common>
-varying vec3 vMR;
-varying vec3 vK;`).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-roughnessFactor = clamp( roughnessFactor * vMR.y, 0.03, 1.0 );`).replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-metalnessFactor = vMR.x;`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-` + BQ).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-totalEmissiveRadiance += vColor.rgb * vMR.z;`);
   }, t.customProgramCacheKey = () => "gh-att-hard-1", t.name = "att:hardware", t.userData = { base: new THREE.Color(2829359), wear: 1 }, webgpuPort('weapon-finish')?.(t, 'att-hard'), eA = t;
 }
 var nT = "#b9bdc2", ua = "#e6e3da", eF = "#c9412f", oT = "#e2b320", sA = null;
@@ -1371,138 +1314,12 @@ function S5(o, t, e = {}) {
   }
   return fF(r, 2);
 }
-var UQ = `
-attribute float aGlass;
-uniform vec3 uCenter;
-varying vec3 vView; varying vec3 vN; varying vec3 vF; varying vec3 vR; varying vec3 vU; varying vec3 vC; varying vec3 vLocal; varying float vGlass;
-void main() {
-	vec4 p = modelViewMatrix * vec4( position, 1.0 );
-	vView = p.xyz;
-	vF = normalize( ( modelViewMatrix * vec4( 0.0, 0.0, -1.0, 0.0 ) ).xyz );
-	vR = normalize( ( modelViewMatrix * vec4( 1.0, 0.0, 0.0, 0.0 ) ).xyz );
-	vU = normalize( ( modelViewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
-	vC = ( modelViewMatrix * vec4( uCenter, 1.0 ) ).xyz;
-	vN = normalMatrix * normal;
-	vLocal = position; vGlass = aGlass;
-	gl_Position = projectionMatrix * p;
-}`, VQ = `
-uniform vec3 uColor; uniform float uBright; uniform vec4 uTint; uniform vec4 uCoat; uniform vec4 uRet; uniform vec4 uScope; uniform vec3 uCenter; uniform float uObjR;
-varying vec3 vView; varying vec3 vN; varying vec3 vF; varying vec3 vR; varying vec3 vU; varying vec3 vC; varying vec3 vLocal; varying float vGlass;
-// what the glass mirrors, in the gun's own frame (x right, y up, z back): teal sky, warm horizon, a low orange sun
-// behind the shooter's left shoulder
-vec3 envMap( vec3 r ) {
-	vec3 c = mix( vec3( 0.075, 0.055, 0.042 ), vec3( 0.15, 0.25, 0.36 ), smoothstep( -0.3, 0.6, r.y ) );
-	// a run of tall sunset-lit windows all around (bright panes, dark mullions), strongest towards the sun
-	float az = atan( r.x, r.z );
-	float pane = smoothstep( 0.15, 0.5, sin( az * 7.0 + 0.9 ) );
-	float band = smoothstep( -0.16, -0.05, r.y ) * ( 1.0 - smoothstep( 0.38, 0.5, r.y ) );
-	float sunSide = 0.22 + 0.78 * max( 0.0, dot( normalize( r.xz + 1e-5 ), vec2( -0.464, 0.886 ) ) );
-	c += vec3( 1.9, 1.1, 0.52 ) * pane * band * sunSide;
-	c += vec3( 0.5, 0.56, 0.62 ) * smoothstep( 0.80, 0.9, r.y ) * 0.5;                  // soft ceiling light
-	float sun = max( dot( r, vec3( -0.44, 0.31, 0.84 ) ), 0.0 );
-	c += vec3( 5.2, 2.7, 1.1 ) * ( pow( sun, 70.0 ) + 0.08 * pow( sun, 6.0 ) );
-	return c;
-}
-float seg( vec2 p, vec2 a, vec2 b ) { vec2 pa = p - a, ba = b - a; return length( pa - ba * clamp( dot( pa, ba ) / dot( ba, ba ), 0.0, 1.0 ) ); }
-float hash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
-void main() {
-	vec3 d = normalize( vView ), f = normalize( vF ), rr = normalize( vR ), uu = normalize( vU );
-	vec3 n = normalize( vN ); if ( ! gl_FrontFacing ) n = -n;
-	float ndv = clamp( -dot( d, n ), 0.0, 1.0 ), fres = pow( 1.0 - ndv, 4.0 );
-	vec3 rv = reflect( d, n );
-	vec3 E = envMap( vec3( dot( rv, rr ), dot( rv, uu ), -dot( rv, f ) ) );
-	float fz = dot( d, f );
-	vec2 ang = vec2( dot( d, rr ), dot( d, uu ) ) / max( abs( fz ), 1e-4 );      // tan-angles off the optical axis
-	vec2 fwa = fwidth( ang ); float px = 0.7 * max( fwa.x, fwa.y ) + 1e-6;
-	float rad = length( ang );
-	vec3 col = vec3( 0.0 ); float a = 0.0;
-	if ( vGlass > 1.5 && vGlass < 2.5 ) {
-		// ground edge: frosted, greenish, catches the light
-		a = 0.62 + 0.3 * fres;
-		col = vec3( 0.035, 0.07, 0.062 ) * ( 0.25 + 0.9 * E.g ) + E * ( 0.05 + 0.5 * fres );
-	} else if ( vGlass > 2.5 ) {
-		// objective: you look into a black tube through multi-coated glass
-		float t = 1.0 - ndv;
-		vec3 coat = mix( vec3( 0.16, 0.85, 0.42 ), vec3( 0.78, 0.22, 0.95 ), smoothstep( 0.03, 0.55, t ) );
-		float lr = length( vLocal.xy - uCenter.xy ) / uObjR;
-		vec3 rv2 = reflect( d, normalize( n + f * 1.35 ) );                        // ghost off the inner elements
-		vec3 E2 = envMap( vec3( dot( rv2, rr ), dot( rv2, uu ), -dot( rv2, f ) ) );
-		col = vec3( 0.004, 0.005, 0.007 ) + E * coat * ( 0.05 + 0.8 * fres ) + E2 * coat.zxy * 0.025 * ( 1.0 - lr * lr );
-		col += coat * 0.01 * smoothstep( 0.55, 1.0, lr );
-		a = 1.0;
-	} else if ( fz > 0.0 ) {
-		// looking down-range through the glass
-#if RET == 2
-		if ( vGlass < 0.5 ) {
-			vec3 e = vec3( -dot( vC, rr ), -dot( vC, uu ), dot( vC, f ) );          // eye in the scope's frame, metres; e.z = behind the ocular
-			float fs = 1.0 - smoothstep( uScope.z - 0.016, uScope.z, rad );          // field stop
-			vec2 bp = e.xy + ang * ( e.z - uScope.x );                               // where this field angle's beam passes the eye
-			float ep = 1.0 - smoothstep( uScope.y * 0.5, uScope.y, length( bp ) );   // exit pupil (scope shadow)
-			float vis = fs * ep * step( 0.0, e.z );
-#ifdef NO_PORTAL
-			vis = 0.0;
-#endif
-			vis *= 1.0 - 0.32 * smoothstep( uScope.z * 0.62, uScope.z, rad );        // falloff towards the edge of the field
-			vec2 p = ang / uRet.x;
-			// etched glass reticle
-			float chev = min( seg( p, vec2( 0.0 ), vec2( -0.0105, -0.0185 ) ), seg( p, vec2( 0.0 ), vec2( 0.0105, -0.0185 ) ) ) - 0.0016;
-			float pa = atan( p.x, -p.y ), pr = length( p ), g0 = 0.72;
-			float shoe = abs( pr - 0.052 ) - 0.0024;
-			if ( abs( pa ) < g0 ) shoe = min( length( p - 0.052 * vec2( sin( g0 ), -cos( g0 ) ) ), length( p - 0.052 * vec2( -sin( g0 ), -cos( g0 ) ) ) ) - 0.0024;
-			float lit = min( chev, shoe );
-			float etch = seg( p, vec2( 0.0, -0.030 ), vec2( 0.0, -0.152 ) ) - 0.0008;
-			etch = min( etch, seg( p, vec2( -0.020, -0.047 ), vec2( 0.020, -0.047 ) ) - 0.0010 );
-			etch = min( etch, seg( p, vec2( -0.016, -0.072 ), vec2( 0.016, -0.072 ) ) - 0.0010 );
-			etch = min( etch, seg( p, vec2( -0.0125, -0.100 ), vec2( 0.0125, -0.100 ) ) - 0.0010 );
-			etch = min( etch, seg( p, vec2( -0.0095, -0.131 ), vec2( 0.0095, -0.131 ) ) - 0.0010 );
-			vec2 q = abs( p );
-			etch = min( etch, max( abs( q.y ) - 0.0042 * smoothstep( 0.098, 0.125, q.x ) - 0.0006, 0.100 - q.x ) );      // side posts, tapered tips
-			etch = min( etch, max( abs( p.x ) - 0.0042 * smoothstep( 0.168, 0.195, -p.y ) - 0.0006, 0.170 + p.y ) );     // bottom post
-			float w = px / uRet.x;
-			float mEtch = 1.0 - smoothstep( -w, w, min( etch, lit ) );
-			float mLit = 1.0 - smoothstep( -w, w, lit );
-			float glow = exp( -max( lit, 0.0 ) / 0.0045 ) * 0.16;
-			float clearA = uTint.a;
-			a = 1.0 - vis * ( 1.0 - clearA ) * ( 1.0 - 0.95 * mEtch );
-			col = uTint.rgb * clearA * vis;
-			col += uColor * uBright * uScope.w * vis * ( mLit + glow * ( 1.0 - mLit ) );
-			col += E * vec3( 0.55, 0.36, 0.8 ) * ( 0.006 + 0.5 * ( 1.0 - ndv ) * ( 1.0 - ndv ) );   // coating sheen on the eyepiece
-		} else
-#endif
-		{
-			a = uTint.a + 0.22 * fres;
-			col = uTint.rgb * a + E * ( 0.004 + 0.34 * fres );
-			if ( vGlass < 0.5 ) {
-#if RET == 0
-				float core = 1.0 - smoothstep( uRet.x - px, uRet.x + px, rad );
-				float halo = 0.11 * exp( -rad * rad / ( uRet.x * uRet.x * 14.0 ) ) + 0.018 * exp( -rad / ( uRet.x * 7.0 ) );
-				col += uColor * uBright * ( core + halo );
-#elif RET == 1
-				float ring = abs( rad - uRet.x ) - uRet.y;
-				vec2 q = abs( ang ); vec2 t = q.x > q.y ? q : q.yx;
-				float tick = max( t.y - uRet.y * 0.9, max( uRet.x - t.x, t.x - uRet.x - uRet.z ) );
-				float m = 1.0 - smoothstep( -px, px, min( ring, tick ) );
-				float core = 1.0 - smoothstep( uRet.w - px, uRet.w + px, rad );
-				float sp = 0.74 + 0.5 * hash( floor( ang * 4200.0 ) );                 // laser speckle
-				float halo = 0.07 * exp( -max( min( ring, tick ), 0.0 ) / ( uRet.y * 3.0 ) ) + 0.10 * exp( -rad * rad / ( uRet.w * uRet.w * 12.0 ) );
-				col += uColor * uBright * ( ( m * 0.82 + core ) * sp + halo );
-#endif
-			}
-		}
-	} else {
-		// from the muzzle side: the coating mirrors the world
-		a = uCoat.a + ( 1.0 - uCoat.a ) * fres;
-		col = uCoat.rgb * ( E * 0.9 + 0.035 ) * a;
-	}
-	gl_FragColor = vec4( col, a );
-	#include <tonemapping_fragment>
-	#include <colorspace_fragment>
-}`, GQ = { reflex: { ret: 0, color: [6.5, 0.32, 0.2], tint: [0.03, 0.07, 0.08, 0.045], coat: [1.05, 0.36, 0.13, 0.46], dims: [21e-4, 0, 0, 0] }, microdot: { ret: 0, color: [6.5, 0.32, 0.2], tint: [0.03, 0.07, 0.08, 0.04], coat: [1.05, 0.36, 0.13, 0.46], dims: [24e-4, 0, 0, 0] }, holo: { ret: 1, color: [6, 0.36, 0.22], tint: [0.03, 0.06, 0.045, 0.04], coat: [0.36, 0.62, 0.5, 0.34], dims: [0.015, 85e-5, 36e-4, 12e-4] }, prism: { ret: 2, color: [5, 0.42, 0.16], tint: [0.05, 0.05, 0.07, 0.03], coat: [0.5, 0.4, 0.8, 1], dims: [1, 0, 0, 0] } }, hF = /* @__PURE__ */ new Map();
+var GQ = { reflex: { ret: 0, color: [6.5, 0.32, 0.2], tint: [0.03, 0.07, 0.08, 0.045], coat: [1.05, 0.36, 0.13, 0.46], dims: [21e-4, 0, 0, 0] }, microdot: { ret: 0, color: [6.5, 0.32, 0.2], tint: [0.03, 0.07, 0.08, 0.04], coat: [1.05, 0.36, 0.13, 0.46], dims: [24e-4, 0, 0, 0] }, holo: { ret: 1, color: [6, 0.36, 0.22], tint: [0.03, 0.06, 0.045, 0.04], coat: [0.36, 0.62, 0.5, 0.34], dims: [0.015, 85e-5, 36e-4, 12e-4] }, prism: { ret: 2, color: [5, 0.42, 0.16], tint: [0.05, 0.05, 0.07, 0.03], coat: [0.5, 0.4, 0.8, 1], dims: [1, 0, 0, 0] } }, hF = /* @__PURE__ */ new Map();
 function vy(o, t = {}) {
   let e = o === "prism" && t.portal !== false, s = o + (o === "prism" && !e ? ":solid" : ""), n = hF.get(s);
   if (n) return n;
   let i = GQ[o];
-  return n = new THREE.ShaderMaterial({ defines: o === "prism" && !e ? { RET: i.ret, NO_PORTAL: 1 } : { RET: i.ret }, uniforms: { uColor: { value: new THREE.Vector3(...i.color) }, uBright: { value: 1 }, uTint: { value: new THREE.Vector4(...i.tint) }, uCoat: { value: new THREE.Vector4(...i.coat) }, uRet: { value: new THREE.Vector4(...i.dims) }, uScope: { value: new THREE.Vector4(t.relief || 0.05, t.pupil || 75e-4, t.field || 0.24, 1) }, uCenter: { value: new THREE.Vector3(...t.center || [0, 0, 0]) }, uObjR: { value: t.objective && t.objective.r || 0.014 } }, vertexShader: UQ, fragmentShader: VQ, ...e ? { transparent: false, depthWrite: true, side: THREE.FrontSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor } : { transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true } }), n.name = "att:lens:" + s, n.userData = { base: new THREE.Color(3149834), wear: 1, keep: "lens", portal: e }, webgpuPort('weapon-lens')?.(n), hF.set(s, n), n;
+  return n = new THREE.ShaderMaterial({ defines: o === "prism" && !e ? { RET: i.ret, NO_PORTAL: 1 } : { RET: i.ret }, uniforms: { uColor: { value: new THREE.Vector3(...i.color) }, uBright: { value: 1 }, uTint: { value: new THREE.Vector4(...i.tint) }, uCoat: { value: new THREE.Vector4(...i.coat) }, uRet: { value: new THREE.Vector4(...i.dims) }, uScope: { value: new THREE.Vector4(t.relief || 0.05, t.pupil || 75e-4, t.field || 0.24, 1) }, uCenter: { value: new THREE.Vector3(...t.center || [0, 0, 0]) }, uObjR: { value: t.objective && t.objective.r || 0.014 } }, ...e ? { transparent: false, depthWrite: true, side: THREE.FrontSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor } : { transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true } }), n.name = "att:lens:" + s, n.userData = { base: new THREE.Color(3149834), wear: 1, keep: "lens", portal: e }, webgpuPort('weapon-lens')?.(n), hF.set(s, n), n;
 }
 function My(o, t, e, s, n = 0.9, i = 0, a = "black") {
   let r = new THREE.PlaneGeometry(s, n);
@@ -2428,37 +2245,7 @@ function iJ(o) {
 var DF = { value: 0 }, AF = /* @__PURE__ */ new Map();
 function aJ(o, t, e) {
   o.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, t), s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
-uniform sampler2D uDetailMap; uniform vec3 uDetail; uniform vec3 uWear; uniform vec3 uUnderCol; uniform vec3 uBareCol; uniform vec4 uWearRM; uniform vec2 uRoughMA; uniform float uCamoTime; uniform vec4 uEmber;`).replace("#include <color_fragment>", `
-vec4 camoD = texture2D( uDetailMap, vNormalMapUv * uDetail.x );
-float camoEdge = 0.0;
-float camoWorn = 0.0;
-#ifdef USE_COLOR
-	camoEdge = step( 1.05, vColor.r );
-#endif`).replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-{
-	float cw = texelRoughness.r;
-	float lvl = mix( uWear.x, uWear.y, camoEdge );
-	float t1 = smoothstep( 0.96 - lvl, 1.03 - lvl, cw ) * step( 0.001, lvl );
-	float l2 = lvl * uWear.z;
-	float t2 = smoothstep( 0.955 - l2, 1.045 - l2, cw ) * step( 0.001, l2 );
-	roughnessFactor = clamp( roughnessFactor * uRoughMA.x + uRoughMA.y + ( camoD.b - 0.5 ) * uDetail.z, 0.03, 1.0 );
-	diffuseColor.rgb = mix( diffuseColor.rgb, uUnderCol, t1 );
-	roughnessFactor = mix( roughnessFactor, uWearRM.x, t1 ); metalnessFactor = mix( metalnessFactor, uWearRM.y, t1 );
-	diffuseColor.rgb = mix( diffuseColor.rgb, uBareCol, t2 );
-	roughnessFactor = mix( roughnessFactor, uWearRM.z, t2 ); metalnessFactor = mix( metalnessFactor, uWearRM.w, t2 );
-	camoWorn = t1;
-}`).replace("#include <normal_fragment_maps>", `
-vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
-mapN.xy *= normalScale;
-mapN.xy += ( camoD.xy * 2.0 - 1.0 ) * uDetail.y * ( 1.0 - 0.7 * camoWorn );
-normal = normalize( tbn * mapN );`), e && (s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", `
-vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
-float cph = 0.5 + 0.5 * sin( 6.2831853 * ( emissiveColor.a * uEmber.x - uCamoTime * uEmber.y ) );
-cph = cph * cph * ( 3.0 - 2.0 * cph );
-float cbr = 0.84 + 0.16 * sin( uCamoTime * uEmber.z );
-// cooler embers are redder: green and blue fall away first
-totalEmissiveRadiance *= emissiveColor.rgb * vec3( 1.0, mix( 0.5, 1.0, cph ), mix( 0.25, 1.0, cph ) ) * mix( uEmber.w, 1.0, cph ) * cbr;`));
+    Object.assign(s.uniforms, t);
   }, o.customProgramCacheKey = () => "gh-camo-2" + (e ? "-ember" : "");
 }
 function xl(o, t = "metal") {
@@ -2864,43 +2651,13 @@ var gT = (o, t) => {
 function MA(o, t, e) {
   let s = new THREE.MeshStandardMaterial({ color: t.color, metalness: t.metal, roughness: t.rough, vertexColors: true, normalMap: gT(t.n, t.nRep), roughnessMap: gT(t.r, 14), normalScale: new THREE.Vector2(t.ns, t.ns) }), n = { uWearMap: { value: e }, uWear: { value: new THREE.Vector4(t.wear[0], t.wear[1], t.wear[2], t.wearTile / t.nRep) }, uBareCol: { value: new THREE.Color(t.bare) }, uBareRM: { value: new THREE.Vector2(t.bareRM[0], t.bareRM[1]) }, uAltCol: { value: new THREE.Color(t.alt ?? t.color) }, uAltBare: { value: new THREE.Color(t.altBare ?? t.bare) }, uEdge: { value: new THREE.Vector2(t.edge[0], t.edge[1]) } };
   return s.onBeforeCompile = (i) => {
-    Object.assign(i.uniforms, n), i.fragmentShader = i.fragmentShader.replace("#include <common>", `#include <common>
-uniform sampler2D uWearMap; uniform vec4 uWear; uniform vec3 uBareCol; uniform vec2 uBareRM; uniform vec3 uAltCol; uniform vec3 uAltBare; uniform vec2 uEdge;`).replace("#include <color_fragment>", `
-float krEdge = 0.0; float krAO = 1.0; float krAlt = 0.0;
-#ifdef USE_COLOR
-	krEdge = smoothstep( 1.05, 1.9, vColor.r ); krAO = clamp( vColor.g, 0.0, 1.0 ); krAlt = clamp( vColor.b, 0.0, 1.0 );
-	diffuseColor.rgb = mix( diffuseColor.rgb, uAltCol, krAlt );
-#endif`).replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-{
-	vec4 kw = texture2D( uWearMap, vNormalMapUv * uWear.w );
-	vec4 kv = texture2D( uWearMap, vNormalMapUv * uWear.w * 0.27 + vec2( 0.37, 0.11 ) );
-	float lvl = mix( uWear.x, uWear.y, krEdge );
-	float kt = smoothstep( 0.98 - lvl, 1.08 - lvl, kw.r * 0.8 + kv.r * 0.2 ) * step( 0.001, lvl ) * uWear.z;
-	// burnished edges: a little lighter and smoother even where the finish has not worn through
-	diffuseColor.rgb *= 1.0 + uEdge.x * krEdge;
-	roughnessFactor *= 1.0 - uEdge.y * krEdge;
-	diffuseColor.rgb *= 0.88 + 0.24 * kv.b;
-	roughnessFactor = clamp( roughnessFactor * ( 0.86 + 0.28 * kv.g ), 0.04, 1.0 );
-	diffuseColor.rgb = mix( diffuseColor.rgb, mix( uBareCol, uAltBare, krAlt ), kt );
-	roughnessFactor = mix( roughnessFactor, uBareRM.x, kt ); metalnessFactor = mix( metalnessFactor, uBareRM.y, kt );
-	diffuseColor.rgb *= mix( 0.3, 1.0, krAO );
-	roughnessFactor = mix( min( 1.0, roughnessFactor + 0.35 ), roughnessFactor, krAO );
-}`);
+    Object.assign(i.uniforms, n);
   }, s.customProgramCacheKey = () => "kr7-body-1", s.name = "kr7:" + o, s.userData = { base: new THREE.Color(t.color), wear: 1, kr: n }, webgpuPort('weapon-finish')?.(s, 'kr7-body'), s;
 }
 function SJ(o, t) {
   let e = new THREE.MeshStandardMaterial({ color: 16777215, metalness: 1, roughness: 1, vertexColors: true, normalMap: gT(o.steel.normalMap, 80), roughnessMap: gT(o.steel.roughnessMap, 14), normalScale: new THREE.Vector2(0.22, 0.22) }), s = { uWearMap: { value: t } };
   return e.onBeforeCompile = (n) => {
-    Object.assign(n.uniforms, s), n.vertexShader = n.vertexShader.replace("#include <common>", `#include <common>
-attribute vec3 aMR;
-varying vec3 vMR;`).replace("#include <begin_vertex>", `#include <begin_vertex>
-vMR = aMR;`), n.fragmentShader = n.fragmentShader.replace("#include <common>", `#include <common>
-varying vec3 vMR;
-uniform sampler2D uWearMap;`).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-vec4 kv = texture2D( uWearMap, vNormalMapUv * 0.045 + vec2( 0.2, 0.6 ) );
-roughnessFactor = clamp( roughnessFactor * vMR.y * ( 0.88 + 0.26 * kv.g ), 0.04, 1.0 );
-diffuseColor.rgb *= 0.9 + 0.2 * kv.b;`).replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-metalnessFactor = vMR.x;`);
+    Object.assign(n.uniforms, s);
   }, e.customProgramCacheKey = () => "kr7-hard-1", e.name = "kr7:hardware", e.userData = { base: new THREE.Color(3881786), wear: 1 }, webgpuPort('weapon-finish')?.(e, 'kr7-hard'), e;
 }
 var pT = "#c9ccd1", $r = "#ecebe4", k5 = "#d6432e", mT = "#8d9096";
@@ -3614,7 +3371,7 @@ function ak(o = {}) {
   return d;
 }
 function qJ(o, t) {
-  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, fog: false, uniforms: { uHeat: { value: 0 }, uZ: { value: new THREE.Vector2(o, t) } }, vertexShader: "uniform vec2 uZ; varying float vK; varying vec3 vN; varying vec3 vV; void main(){ vK = clamp((uZ.x - position.z) / uZ.y, 0.0, 1.0); vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }", fragmentShader: "uniform float uHeat; varying float vK; varying vec3 vN; varying vec3 vV; void main(){ float f = 0.5 + 0.5 * abs(dot(normalize(vN), normalize(vV))); float k = smoothstep(0.1, 1.0, vK); vec3 c = mix(vec3(0.85, 0.05, 0.01), vec3(2.4, 0.62, 0.1), k * uHeat) * uHeat * (0.16 + 0.84 * k) * f; gl_FragColor = vec4(c, 1.0); }" });
+  return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, fog: false, uniforms: { uHeat: { value: 0 }, uZ: { value: new THREE.Vector2(o, t) } } });
 }
 var Cs = 0.036, vo = 0.0585, ii = 0.011, Mo = 0.019, Iy = 0.016, Ml = 0.0505, sr = Ml + Mo, Ac = 0.0865, Pa = -0.031, M2 = 0.172, I5 = 0.305, Tr = 0.0205, zO = 28e-4, F1 = 0.292, kc = 150, mk = 0.08, gk = Ze(-34), i1 = 0.066, wf = 0.12, I1 = 0.03, a1 = 0.053, H5 = -8e-3, s00 = 0.046, Sr = 0.1165, Hy = 1.35, Cp = -0.022, za = 0.034, nr = 0.0212, Dy = 0.012, NO = -0.034, Pp = { std: -0.158, ext: -0.218, fast: -0.158 }, Hn = 0.083, Rp = 0.3525, Vu = Cs - Tr - 7e-3, BO = { vgrip: 0.226, laser: 0.288 }, H1 = (o) => o.map((t) => [t[0], t[1]]), RT = (o, t, e, s, n, i) => Array.from({ length: i + 1 }, (a, r) => {
   let l = Ze(s + (n - s) * r / i);
@@ -3774,27 +3531,7 @@ function u00() {
 function H4(o, t, e) {
   let s = new THREE.MeshStandardMaterial({ color: t.color, metalness: t.metal, roughness: t.rough, vertexColors: true, normalMap: t.n.normalMap, roughnessMap: t.n.roughnessMap, normalScale: new THREE.Vector2(t.ns, t.ns) }), n = { uWearMap: { value: e }, uWear: { value: new THREE.Vector4(t.wear[0], t.wear[1], t.wear[2] ?? 1, 1 / (t.tile || 0.09)) }, uBareCol: { value: new THREE.Color(t.bare) }, uBareRM: { value: new THREE.Vector2(t.bareRM[0], t.bareRM[1]) }, uEdge: { value: new THREE.Vector2(t.edge[0], t.edge[1]) }, uVar: { value: new THREE.Vector3(t.tone ?? 0.3, t.sheen ?? 0.45, t.scratch ?? 0.25) } };
   return s.onBeforeCompile = (i) => {
-    Object.assign(i.uniforms, n), i.vertexShader = i.vertexShader.replace("#include <common>", `#include <common>
-varying vec3 vSmgP; varying vec3 vSmgN;`).replace("#include <begin_vertex>", `#include <begin_vertex>
-vSmgP = position; vSmgN = normal;`), i.fragmentShader = i.fragmentShader.replace("#include <common>", `#include <common>
-varying vec3 vSmgP; varying vec3 vSmgN; uniform sampler2D uWearMap; uniform vec4 uWear; uniform vec3 uBareCol; uniform vec2 uBareRM; uniform vec2 uEdge; uniform vec3 uVar;
-vec4 smgTri( vec3 p, vec3 w ) { return texture2D( uWearMap, p.zy ) * w.x + texture2D( uWearMap, p.zx ) * w.y + texture2D( uWearMap, p.xy ) * w.z; }`).replace("#include <color_fragment>", `float smgEdge = 0.0;
-#ifdef USE_COLOR
-	smgEdge = smoothstep( 1.05, 1.9, vColor.r );
-#endif`).replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-{
-	vec3 sw = pow( abs( normalize( vSmgN ) ), vec3( 4.0 ) ); sw /= ( sw.x + sw.y + sw.z );
-	vec4 kw = smgTri( vSmgP * uWear.w, sw );
-	vec4 kv = smgTri( vSmgP * uWear.w * 0.23 + vec3( 0.37, 0.11, 0.53 ), sw );
-	float lvl = mix( uWear.x, uWear.y, smgEdge );
-	float kt = smoothstep( 0.98 - lvl, 1.08 - lvl, kw.r * 0.8 + kv.r * 0.2 ) * step( 0.001, lvl ) * uWear.z;
-	diffuseColor.rgb *= 1.0 + uEdge.x * smgEdge;                                  // burnished edges even where the finish holds
-	roughnessFactor *= 1.0 - uEdge.y * smgEdge;
-	diffuseColor.rgb *= 1.0 - 0.5 * uVar.x + uVar.x * kv.b;                        // tone drifts across a panel
-	roughnessFactor = clamp( roughnessFactor * ( 1.0 - 0.5 * uVar.y + uVar.y * kv.g ) - uVar.z * kw.a * 0.5, 0.05, 1.0 );   // sheen: handled areas, scratches
-	diffuseColor.rgb = mix( diffuseColor.rgb, uBareCol, kt );
-	roughnessFactor = mix( roughnessFactor, uBareRM.x, kt ); metalnessFactor = mix( metalnessFactor, uBareRM.y, kt );
-}`);
+    Object.assign(i.uniforms, n);
   }, s.customProgramCacheKey = () => "smg-finish-1", s.name = "smg:" + o, s.userData = { base: new THREE.Color(t.color).lerp(new THREE.Color(t.bare), 0.06), wear: t.worldWear ?? 1.5, finish: true, U: n }, webgpuPort('weapon-finish')?.(s, 'smg'), s;
 }
 var hk = null;

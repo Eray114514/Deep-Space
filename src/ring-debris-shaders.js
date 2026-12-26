@@ -1,5 +1,4 @@
 import { CLOSE_RATIO } from './ring-chip-hull.js';
-import { RING_PROFILE_GLSL, RING_NOISE_GLSL, planetUmbra } from './ring-optics.js';
 
 // Keep both renderers on the same cell positions, radii, spin and lighting.
 // The snippets only use immutable locals, scalar swizzles and common builtins.
@@ -125,61 +124,6 @@ export function particleSurface(gpu, distant) {
   `, gpu);
 }
 
-const varyings = `
-varying vec4 vAxes;
-varying vec3 vDelta;
-varying vec4 vChip;
-varying vec3 vGrain;
-uniform vec3 uBeltEye;
-`;
-
-export const debrisVertex = close => /* glsl */`
-#include <common>
-#include <logdepthbuf_pars_vertex>
-attribute vec4 cell, spin;
-attribute vec3 alternate, normalB;
-${close ? 'attribute vec3 parentA, parentB;' : ''}
-uniform vec3 uCell;
-uniform float uInnerR, uOuterR, uTime, uSeed, uOpticalDepth, uOpacity;
-uniform vec2 uGaps;
-${varyings}
-${RING_PROFILE_GLSL}
-void main() {
-  ${particleMotion(false, close)}
-  vDelta = delta;
-  vChip = vec4(surface, spin.w);
-  vGrain = local;
-  vAxes = axes;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(delta, 1.0);
-  #include <logdepthbuf_vertex>
-}
-`;
-
-export const debrisFragment = distant => /* glsl */`
-#include <common>
-#include <logdepthbuf_pars_fragment>
-${distant ? '' : 'uniform sampler2D rockNormal, rockColor;'}
-uniform vec3 uRingRight, uRingNormal, uRingForward, uPlanetTint;
-uniform vec3 uStarDir0, uStarDir1, uStarColor0, uStarColor1;
-uniform float uStarEnergy0, uStarEnergy1, uPlanetR, uAtmoRimStrength, uIceFraction;
-uniform vec2 uStarAngularRadius;
-${planetUmbra(false)}
-${varyings}
-vec3 illuminate(vec3 p, vec3 n, vec3 view, float frost, float crystal, vec3 sun, vec3 flux, float starSize) {
-  ${particleLight(false)}
-}
-void main() {
-  #include <logdepthbuf_fragment>
-  vec3 delta = vDelta;
-  vec4 chip = vChip;
-  vec3 grain = vGrain;
-  vec4 axes = vAxes;
-  ${particleSurface(false, distant)}
-  gl_FragColor = vec4(col, 1.0);
-}
-`;
-
-
 // Integrate the unresolved dust between the camera and the distant
 // optical model. Clip the ray to a finite slab even for horizontal views.
 // Noise coordinates stay planet-fixed, with a different shear per height.
@@ -226,36 +170,4 @@ export function dustIllumination(gpu) {
   `, gpu);
 }
 
-export const dustVertex = /* glsl */`
-#include <common>
-#include <logdepthbuf_pars_vertex>
-varying vec3 direction;
-void main() {
-  direction = position;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  #include <logdepthbuf_vertex>
-}
-`;
 
-export const dustFragment = /* glsl */`
-#include <common>
-#include <logdepthbuf_pars_fragment>
-varying vec3 direction;
-uniform vec3 uBeltEye, uRingRight, uRingNormal, uRingForward;
-uniform vec3 uStarDir0, uStarDir1, uStarColor0, uStarColor1;
-uniform float uStarEnergy0, uStarEnergy1, uPlanetR, uAtmoRimStrength, uIceFraction;
-uniform vec2 uStarAngularRadius;
-${planetUmbra(false)}
-uniform float uInnerR, uOuterR, uSeed, uOpticalDepth, uOpacity;
-uniform vec2 uGaps;
-${RING_PROFILE_GLSL}
-${RING_NOISE_GLSL}
-vec3 dustLight(vec3 p, vec3 ray, vec3 sun, vec3 flux, float starSize) {
-  ${dustIllumination(false)}
-}
-void main() {
-  #include <logdepthbuf_fragment>
-  ${dustVolume(false)}
-  gl_FragColor = vec4(color, alpha);
-}
-`;

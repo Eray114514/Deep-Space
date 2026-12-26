@@ -1,7 +1,6 @@
 // HALCYON's chine nozzles. Hull space is right, up, aft. Axes point
 // down the gas stream, opposite to the force on the ship.
 import * as THREE from 'three';
-import { toGLSL } from './exhaust-shader.js';
 
 const { clamp, damp } = THREE.MathUtils;
 const along = new THREE.Vector3(0, 0, 1);
@@ -73,32 +72,6 @@ function jetMaterial() {
   const material = new THREE.ShaderMaterial({
     name: 'Chine gas', uniforms, transparent: true, depthWrite: false,
     blending: THREE.AdditiveBlending, toneMapped: false,
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 p, ray;
-      varying vec2 drive;
-      void main() {
-        vec4 anchor = instanceMatrix[3];
-        mat3 basis = mat3(instanceMatrix);
-        p = position*vec3(4.8,4.8,4.0+14.0*anchor.w);
-        vec4 world = modelMatrix*vec4(basis*p+anchor.xyz,1.0);
-        ray = (world.xyz-cameraPosition)*(mat3(modelMatrix)*basis);
-        drive = vec2(anchor.w,anchor.x+anchor.z);
-        gl_Position = projectionMatrix*viewMatrix*world;
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform float tick;
-      varying vec3 p, ray;
-      varying vec2 drive;
-      ${toGLSL(volume)}
-      void main() {
-        #include <logdepthbuf_fragment>
-        gl_FragColor = vec4(gas(p,ray,drive.x,tick+drive.y),1.0);
-      }`,
   });
   material.userData.wgslWorld = {
     code: wgsl, layout: [['tick','f32']], uniforms, attributes: [['position']],

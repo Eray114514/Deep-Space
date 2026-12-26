@@ -56,30 +56,6 @@ function buildTacticalLaser(originVec, { color = 0x38ff7a, length = 2.6 } = {}) 
       uColor: { value: new THREE.Color(color) },
       uAlpha: { value: 0.52 },
     },
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec2 vUv;
-      void main(){
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      varying vec2 vUv;
-      uniform vec3 uColor;
-      uniform float uAlpha;
-      void main(){
-        #include <logdepthbuf_fragment>
-        float core = exp(-pow((vUv.x - 0.5) * 5.2, 2.0));
-        float fade = smoothstep(0.0, 0.03, 1.0 - vUv.y) * exp(-(1.0 - vUv.y) * 3.4);
-        vec3 col = uColor * core * fade * uAlpha * 2.4;
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
   });
   webgpuPort('viewmodel-tactical-laser')?.(beamMat);
 

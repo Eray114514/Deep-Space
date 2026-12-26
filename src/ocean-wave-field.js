@@ -95,34 +95,3 @@ export function sampleOceanWaveField(field, position, seconds, {
 // The draw owner supplies phases reduced on the CPU at its sampling anchor.
 // relativePosition must be relative to that SAME anchor, in the same axes as
 // the modes. This keeps metre-scale waves stable on million-metre planets.
-export const oceanWaveGLSL = /* glsl */ `
-uniform vec4 uOceanModes[12];
-uniform vec2 uOceanPhases[12];
-uniform float uOceanHeight;
-uniform float uOceanNormalization;
-float oceanWaveFilter(float k, float footprint) {
-  float t = clamp((max(0.0, footprint) * k / 6.283185307179586 - 0.125) * 8.0, 0.0, 1.0);
-  return 1.0 - t * t * (3.0 - 2.0 * t);
-}
-vec4 oceanWaveField(vec3 relativePosition, float footprint) {
-  vec4 result = vec4(0.0);
-  for (int i = 0; i < 12; i++) {
-    vec4 mode = uOceanModes[i];
-    float phase = mode.w * dot(relativePosition, mode.xyz) + uOceanPhases[i].x;
-    float fundamental = oceanWaveFilter(mode.w, footprint);
-    float harmonic = 0.22 * oceanWaveFilter(2.0 * mode.w, footprint);
-    float sn = sin(phase);
-    float cs = cos(phase);
-    float height = sn * (fundamental + 2.0 * harmonic * cs);
-    float slope = mode.w * (fundamental * cs + 2.0 * harmonic * (2.0 * cs * cs - 1.0));
-    result += vec4(height, mode.xyz * slope) * uOceanPhases[i].y;
-  }
-  result *= uOceanNormalization;
-  float skew = 0.48 * smoothstep(8.0, 38.0, uOceanHeight);
-  float tail = min(0.0, result.x + 0.75);
-  float mean = 0.0625 * oceanWaveFilter(uOceanModes[0].w, footprint);
-  result.yzw *= 1.0 + 2.0 * skew * max(-0.75, result.x);
-  result.x += skew * (result.x * result.x - tail * tail - mean);
-  return result * max(0.0, uOceanHeight);
-}
-`;

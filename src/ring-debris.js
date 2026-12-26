@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { CloseChips, refineHull, shapeHull } from './ring-chip-hull.js';
 import { makeRng } from './rng.js';
 import { webgpuPort } from './webgpu/registry.js';
-import { dustVertex, dustFragment, debrisVertex, debrisFragment } from './ring-debris-shaders.js';
 
 // Independent populations, in metres. The long radii carry distant parallax,
 // not enlarged copies of the foreground rocks. Periods deliberately differ.
@@ -108,7 +107,7 @@ export class RingDebrisField {
       uBeltEye: { value: this.camera },
     };
     const material = new THREE.ShaderMaterial({
-      uniforms, vertexShader: debrisVertex(!!base), fragmentShader: debrisFragment(distant),
+      uniforms,
     });
     webgpuPort('ring-debris')?.(material, !!base, distant);
     const geometry = base
@@ -165,8 +164,7 @@ export class RingDebrisField {
 
   addDust(uniforms) {
     const material = new THREE.ShaderMaterial({
-      uniforms, vertexShader: dustVertex, fragmentShader: dustFragment,
-      transparent: true, depthWrite: false, side: THREE.BackSide,
+      uniforms, transparent: true, depthWrite: false, side: THREE.BackSide,
     });
     webgpuPort('ring-dust')?.(material);
     const dust = new THREE.Mesh(new THREE.BoxGeometry(110000, 110000, 110000), material);

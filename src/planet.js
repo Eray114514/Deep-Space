@@ -1,7 +1,7 @@
 import { SurfaceMotion } from './surface-motion.js';
 import { seedMoonRadius, seedPlanetRadius, surfaceGravity } from './universe-scale.js';
 import { bindStellarOcclusion, softShadeAngle } from './stellar-occlusion.js';
-import { buildPlanetaryRing, bindRingShadow } from './rings.js';
+import { buildPlanetaryRing } from './rings.js';
 // Planet: a fully procedural world defined by ONE seeded height function and
 // ONE color function over unit-sphere directions. Terrain chunks at every LOD,
 // the walking controller, the landing logic and the scatter system all sample
@@ -24,18 +24,11 @@ import { ChunkedLOD, GRID_CELLS } from './quadtree.js';
 import { NearWaterPatch } from './near-water-patch.js';
 import {
   applyTerrainDetail, applyWaterWaves, applyCloudField,
-  cloudBaseDensityCPU, cloudDensityCPU, detailTexture, terrainDepthMaterial,
-} from './shaders.js';
-import { makeCloudVolumeMaterial } from './clouds.js';
-import { getCloudResourceManager } from './cloud/cloud-resource-manager.js';
+  cloudBaseDensityCPU, cloudDensityCPU, terrainDepthMaterial } from './shaders.js';
 import { sampleWeatherAtlas, decodeSynopticCoverage } from './cloud/weather-atlas.js';
 import { createPlanetWeatherField, weatherTerrainRows } from './cloud/planet-weather.js';
 import { PlanetWeatherStream } from './cloud/planet-weather-stream.js';
-import { buildProductionBands, CANDIDATE_WIDTH, CANDIDATE_HEIGHT, CANDIDATE_LAYERS } from './cloud/production-bands.js';
-import { sampleProductionMedium } from './cloud/production-shape.js';
-import { nearProductionCloudGLSL, productionCloudGLSL } from './cloud/production-medium-glsl.js';
 import { CLOUD_TROPOSPHERE_TOP_METERS } from './cloud/cloud-species.js';
-import { VOLUME_LAYER } from './volumetric-pass.js';
 import { WORLD_LAYER } from './render-layers.js';
 import { floraPalette } from './flora.js';
 import { crustFor } from './crust.js';
@@ -59,27 +52,7 @@ const rendererParams = typeof location !== 'undefined' ? new URLSearchParams(loc
 const DEV_WEATHER_FIXTURE = typeof window !== 'undefined' && window.__NMS_DEV_SERVER__ === true
   ? rendererParams.get('weather') : null;
 
-// Volumetric clouds are the primary cloud representation in every runtime
-// quality tier. Low quality changes only the ray budget and volume-buffer
-// resolution; it never swaps to a different flat weather rendering.
-let volumetricCloudsEnabled = typeof location !== 'undefined'
-  && new URLSearchParams(location.search).get('vclouds') !== '0';
 let sharedLocalAtmosphereMaterial = null;
-let volumetricCloudProfile = typeof location !== 'undefined'
-  && new URLSearchParams(location.search).get('quality') === 'low'
-  ? { quality: 'performance', steps: 48 } : { quality: 'ultra', steps: 124 };
-
-// GPU auto-tiering happens after the WebGL renderer identifies the adapter,
-// but before the first Universe is constructed. Keeping this as a runtime
-// capability (rather than URL-only constants) also covers the auto-low iGPU
-// path selected after renderer creation.
-export function setVolumetricCloudsEnabled(enabled, profile = volumetricCloudProfile) {
-  volumetricCloudsEnabled = !!enabled;
-  volumetricCloudProfile = typeof profile === 'string'
-    ? { quality: profile === 'low' ? 'performance' : 'ultra', steps: profile === 'low' ? 48 : 124 }
-    : { quality: profile.quality || 'balanced', steps: Math.max(8, Math.min(124, profile.steps || 80)) };
-}
-
 export const TYPES = {
   lush:   { label: '繁茂', weight: 3.0, relief: 0.034, liquid: 'water', seaQ: -0.05, atmo: 0x69b4ff, sky: 0x7fc3ff, atmoDensity: 1.0, clouds: 0.62 },
   ocean:  { label: '海洋', weight: 2.0, relief: 0.020, liquid: 'water', seaQ: 0.30,  atmo: 0x55aaff, sky: 0x6fb9ff, atmoDensity: 1.0, clouds: 0.7 },
@@ -1078,23 +1051,20 @@ export class Planet extends TerrainHeightField {
       // Small moons and <400 km outer bodies resolve 3–12 km per texel at 128×64
       // (finer than 256×128 on the 1,200 km homeworld) at 1/4 the startup CPU cost.
       this.cloudAtlasWidth = this.weatherField.synoptic
-        ? (R < 400000 && !volumetricCloudsEnabled ? 128 : 256)
+        ? (R < 400000 ? 128 : 256)
         : clamp(2 ** Math.ceil(Math.log2(
           Math.max(1, (Math.PI * 2 * R) / 8000),
         )), 256, 512);
       // Deferred bodies stay hidden until publication. Their forecast worker
       // can fill the original texture pair directly, avoiding a synchronous
       // hour-zero bake which would be overwritten on the next weather tick.
-      const forecast = this.streamWeather && this.weatherField.synoptic && !volumetricCloudsEnabled
+      const forecast = this.streamWeather && this.weatherField.synoptic
         && typeof Worker !== 'undefined' && typeof document !== 'undefined';
       const weatherAtlases = forecast ? forecastTextures(this.cloudAtlasWidth) : makeCloudTextures(
-        this.nD, coverage, o1, this.weatherField, this.cloudAtlasWidth, volumetricCloudsEnabled);
+        this.nD, coverage, o1, this.weatherField, this.cloudAtlasWidth);
       if (forecast) this.weatherDeadline = performance.now() + 4000;
       this.cloudShadowTex = weatherAtlases.low;
       this.cloudWeatherHiTex = weatherAtlases.high;
-      this.cloudSpeciesTex = weatherAtlases.bands;
-      this.cloudBoundsTex = weatherAtlases.bounds;
-      this.cloudCandidatesTex = weatherAtlases.candidates;
       this.cloudCoverageStats = weatherAtlases.stats;
       const terrainCloudNode = this.terrainMaterial.userData.cloudShadowTextureNode;
       if (terrainCloudNode) terrainCloudNode.value = this.cloudShadowTex;
@@ -1177,41 +1147,8 @@ export class Planet extends TerrainHeightField {
         cov0: 0.55 - coverage * 0.24, cov1: 0.86 - coverage * 0.14,
         ox: o1[0], oy: o1[1], oz: o1[2],
       });
-      // the second deck's dice roll ALWAYS happens (the rng stream must not
-      // depend on render flags), but with volumetrics on we spend it there
       const o2 = coverage > 0.45
         ? [rand() * 7, rand() * 7, rand() * 7, rand() * Math.PI * 2] : null;
-      if (volumetricCloudsEnabled) {
-        // The far deck supplies global weather; deterministic spatial cloud
-        // clusters supply close parallax and real separation through the
-        // atmosphere without a screen-space raymarch curtain.
-        const band = {
-          rIn: cloudR, rOut: cloudR + thick,
-          localWeather: !!this.weatherField.synoptic,
-          cov0: 0.55 - coverage * 0.24, cov1: 0.86 - coverage * 0.14,
-          ox: o1[0], oy: o1[1], oz: o1[2],
-          tint: this.type === 'toxic' ? 0xf0e7cf : 0xffffff,
-        };
-        this.volCloudMat = makeCloudVolumeMaterial(
-          this, band, detailTexture(), this.cloudShadowTex,
-          this.cloudWeatherHiTex,
-          {...volumetricCloudProfile,nearEmptyRuns:true});
-        this.volCloudUniforms ||= this.volCloudMat.uniforms;
-        this.volCloudBand ||= band;
-        this.volCloudFarMat=this.volCloudMat.clone();
-        this.volCloudFarMat.fragmentShader=this.volCloudMat.fragmentShader.replace(nearProductionCloudGLSL,productionCloudGLSL);
-        this.volCloudFarMat.defines.CLOUD_FAR_VIEW=1;
-        this.volCloudFarMat.uniforms=this.volCloudMat.uniforms;
-        this.volCloudUniforms.uAmbC.value
-          .copy(this.skyColor).multiplyScalar(0.58);
-        this.volCloudMesh = new THREE.Mesh(
-          new THREE.SphereGeometry(band.rOut, 192, 128), this.volCloudMat);
-        this.volCloudMesh.renderOrder = 2;
-        this.volCloudMesh.layers.set(VOLUME_LAYER);
-        this.volCloudMesh.frustumCulled = false;
-        this.volCloudMesh.visible = false;
-        this.group.add(this.volCloudMesh);
-      }
       if (o2) {
         // A physically separate upper deck remains visible from space. Its
         // offset pattern and altitude make cloud edges parallax against the
@@ -1270,7 +1207,6 @@ export class Planet extends TerrainHeightField {
       this.ringNormalLocal = this.ring.normalLocal;
       this.group.add(this.ring.mesh);
       this.group.add(this.ring.debris.mesh);
-      if (this.volCloudMat?.uniforms) bindRingShadow(this.volCloudMat.uniforms, this);
     }
   }
 
@@ -1345,35 +1281,7 @@ export class Planet extends TerrainHeightField {
     if (water?.uSecondarySunEnergy) {
       water.uSecondarySunEnergy.value = secondary?.irradianceFraction ?? 0;
     }
-    const clouds = this.volCloudUniforms || this.volCloudMat?.uniforms;
-    if (clouds) {
-      clouds.uSunDir?.value.copy(primary.localDirection);
-      clouds.uSunC?.value.copy(primary.colorValue);
-      if (clouds.uSunEnergy) {
-        clouds.uSunEnergy.value = primary.irradianceFraction ?? 1;
-      }
-      if (clouds.uStellarRadianceScale) clouds.uStellarRadianceScale.value = this.stellarLightField.radianceScale ?? 3.2;
-      clouds.uSecondarySunDir?.value.copy(secondary?.localDirection || primary.localDirection);
-      clouds.uSecondarySunC?.value.copy(secondary?.colorValue || primary.colorValue);
-      if (clouds.uSecondarySunEnergy) {
-        clouds.uSecondarySunEnergy.value = secondary?.irradianceFraction ?? 0;
-      }
-      clouds.uStellarDirections0?.value.copy(primary.localDirection);
-      clouds.uStellarRadiance0?.value.copy(primary.colorValue);
-      if (clouds.uStarIrradiance0) {
-        clouds.uStarIrradiance0.value = primary.irradianceFraction ?? 1;
-      }
-      if (secondary) {
-        clouds.uStellarDirections1?.value.copy(secondary.localDirection);
-        clouds.uStellarRadiance1?.value.copy(secondary.colorValue);
-        if (clouds.uStarIrradiance1) {
-          clouds.uStarIrradiance1.value = secondary.irradianceFraction ?? 0;
-        }
-      } else if (clouds.uStarIrradiance1) {
-        clouds.uStarIrradiance1.value = 0;
-      }
-    }
-    for (const uniforms of [this.volCloudMat?.uniforms, this.terrainMaterial?.userData?.shader?.uniforms,
+    for (const uniforms of [this.terrainMaterial?.userData?.shader?.uniforms,
       this.liquidMat?.userData?.shader?.uniforms]) bindStellarOcclusion(uniforms, this);
     this.ring?.setStellarLights(this.stellarLightField, this.sunDirLocal);
     return this.stellarLightField;
@@ -1469,9 +1377,9 @@ export class Planet extends TerrainHeightField {
   setStellarOccluders(occluders) {
     if (!occluders.length && this.stellarOccluders?.length === 0) return;
     this.stellarOccluders = occluders.map((b) => ({ ...b, centerLocal: b.centerLocal.clone() }));
-    for (const uniforms of [this.volCloudMat?.uniforms, this.terrainMaterial?.userData?.shader?.uniforms,
+    for (const uniforms of [this.terrainMaterial?.userData?.shader?.uniforms,
       this.liquidMat?.userData?.shader?.uniforms]) bindStellarOcclusion(uniforms, this);
-    for (const material of [this.volCloudMat, this.terrainMaterial, this.liquidMat]) {
+    for (const material of [this.terrainMaterial, this.liquidMat]) {
       if (material) bindStellarOcclusion(material.uniforms || material.userData?.shader?.uniforms, this, material);
     }
   }
@@ -1486,7 +1394,6 @@ export class Planet extends TerrainHeightField {
       this.terrainMaterial?.userData?.shader?.uniforms,
       this.liquidMat?.userData?.shader?.uniforms,
       this.atmoUniforms || this.atmoMesh?.material?.uniforms,
-      this.volCloudUniforms || this.volCloudMat?.uniforms,
     ];
     for (const uniforms of targets) {
       if (!uniforms?.uEclipseEnabled) continue;
@@ -1505,24 +1412,6 @@ export class Planet extends TerrainHeightField {
     return this.setStellarLights(field);
   }
 
-  getDirectCloudMaterial() {
-    const near = this.volCloudMat;
-    if (!near) return null;
-    // Direct views bypass the volume pass and use the original candidate mask.
-    if (!this.volCloudDirectMat) {
-      this.volCloudDirectMat = near.clone();
-      this.volCloudDirectMat.uniforms = near.uniforms;
-      this.volCloudDirectMat.fragmentShader = near.fragmentShader.replace(nearProductionCloudGLSL, productionCloudGLSL);
-    }
-    const direct = this.volCloudDirectMat;
-    if (this.volCloudDirectVersion !== near.version) {
-      this.volCloudDirectVersion = near.version;
-      direct.defines = { ...near.defines };
-      direct.needsUpdate = true;
-    }
-    return direct;
-  }
-
   waitingForWeather() {
     if (!this.weatherDeadline) return false;
     const stream = this.weatherStream;
@@ -1531,7 +1420,7 @@ export class Planet extends TerrainHeightField {
       // Worker unavailable or interrupted. Preserve the texture identities
       // held by terrain, water and cloud materials, including row order.
       const initial = makeCloudTextures(this.nD, this.cloudCoverage, this.cloudOffsets,
-        this.weatherField, this.cloudAtlasWidth, false);
+        this.weatherField, this.cloudAtlasWidth);
       for (const [texture, source] of [[this.cloudShadowTex, initial.low], [this.cloudWeatherHiTex, initial.high]]) {
         texture.image.data.set(source.image.data);
         texture.userData = source.userData;
@@ -1553,70 +1442,7 @@ export class Planet extends TerrainHeightField {
       this.weatherStream.update(this.weatherHours);
     }
     this.weatherState = advanceWeatherField(this.weatherField, this.weatherHours);
-    const uniforms = this.volCloudUniforms || this.volCloudMat?.uniforms;
-    if (uniforms?.uWeatherTime) uniforms.uWeatherTime.value = this.weatherHours;
     return this.weatherState;
-  }
-
-  cloudResourceDescriptor() {
-    return {
-      seed: this.seed,
-      weatherOptions: {
-        targetCoverage: this.cloudCoverage || 0.5,
-        radiusMeters: this.R,
-        temperatureK: this.weatherProfile?.temperatureK || 286,
-        windSpeed: this.weatherProfile?.windSpeed || 15,
-        weatherSpeed: this.weatherProfile?.weatherSpeed || 1,
-        rotationPeriodHours: this.rotationPeriodHours || 24,
-        sunDirection: {
-          x: this.sunDirLocal.x,
-          y: this.sunDirLocal.y,
-          z: this.sunDirLocal.z,
-        },
-      },
-      fieldOptions: {
-        hours: 0,
-        groundR: this.R,
-        maxTerrainMeters: Math.max(1000, Math.ceil(this.hAmp * 1.15)),
-      },
-      occupancyOptions: {},
-    };
-  }
-
-  ensureCloudResources() {
-    if (this.volCloudState?.rewrite !== 'phase4-A') return null;
-    if (this.cloudResourceLease) return this.cloudResourceLease.promise;
-    const manager = getCloudResourceManager();
-    if (!manager?.enabled) return null;
-    const key = `${this.seed}:cloud-rewrite-v2`;
-    const lease = manager.acquire(key, this.cloudResourceDescriptor());
-    if (!lease) return null;
-    this.cloudResourceLease = lease;
-    this.cloudResourceStatus = 'generating';
-    this.cloudResourceUnsubscribe = lease.onCommit((resource) => {
-      if (this.cloudResourceLease !== lease || !resource?.textures) return;
-      this.cloudResource = resource;
-      this.cloudResourceStatus = 'ready';
-      const state = this.volCloudState;
-      state.bindResource(resource);
-      const actualOuterRadius = this.R + resource.occupancy.shellTop + 500;
-      state.band.rIn = this.R + resource.occupancy.shellFloor;
-      state.band.rOut = actualOuterRadius;
-      this.volCloudBand = state.band;
-      const currentRadius = this.volCloudMesh?.geometry?.parameters?.radius || 0;
-      if (this.volCloudMesh && Math.abs(currentRadius - actualOuterRadius) > 1) {
-        const previous = this.volCloudMesh.geometry;
-        this.volCloudMesh.geometry = new THREE.SphereGeometry(actualOuterRadius, 192, 128);
-        previous.dispose();
-      }
-      this.syncVolCloudMaterial?.();
-    });
-    lease.promise.catch((error) => {
-      if (this.cloudResourceLease !== lease) return;
-      this.cloudResourceStatus = 'failed';
-      this.cloudResourceError = String(error?.message || error);
-    });
-    return lease.promise;
   }
 
   weatherAt(localDirection, hours = this.weatherHours) {
@@ -1666,10 +1492,6 @@ export class Planet extends TerrainHeightField {
     this.weatherStream?.dispose(); this.weatherStream = null;
     this.macroReliefTex?.dispose(); this.macroReliefTex = null;
     this.cloudWeatherPublication = null;
-    this.cloudColumnMap?.dispose(); this.cloudColumnMap = null;
-    this.cloudSpeciesTex?.dispose();
-    this.cloudBoundsTex?.dispose();
-    this.cloudCandidatesTex?.dispose();
     this.weatherField = createPlanetWeatherField(this, {
       profile: this.weatherProfile,
       fixture: name || undefined,
@@ -1679,12 +1501,9 @@ export class Planet extends TerrainHeightField {
       const previousHi = this.cloudWeatherHiTex;
       const weatherAtlases = makeCloudTextures(
         this.nD, this.cloudCoverage || 0.5, this.cloudOffsets,
-        this.weatherField, this.cloudAtlasWidth || 512, volumetricCloudsEnabled);
+        this.weatherField, this.cloudAtlasWidth || 512);
       this.cloudShadowTex = weatherAtlases.low;
       this.cloudWeatherHiTex = weatherAtlases.high;
-      this.cloudSpeciesTex = weatherAtlases.bands;
-      this.cloudBoundsTex = weatherAtlases.bounds;
-      this.cloudCandidatesTex = weatherAtlases.candidates;
       this.cloudCoverageStats = weatherAtlases.stats;
       const terrainNode = this.terrainMaterial.userData.cloudShadowTextureNode;
       if (terrainNode) terrainNode.value = this.cloudShadowTex;
@@ -1710,38 +1529,6 @@ export class Planet extends TerrainHeightField {
         if (uniforms?.uSurfaceRange) {
           uniforms.uSurfaceRange.value = this.weatherField.surfaceRangeMeters || 1;
         }
-      }
-      const volumeState = this.volCloudState;
-      const volumeLoNode = volumeState?.weatherLoTextureNode
-        || this.volCloudMat?.userData.weatherLoTextureNode;
-      const volumeHiNode = volumeState?.weatherHiTextureNode
-        || this.volCloudMat?.userData.weatherHiTextureNode;
-      if (volumeLoNode) volumeLoNode.value = this.cloudShadowTex;
-      if (volumeHiNode) volumeHiNode.value = this.cloudWeatherHiTex;
-      if (this.volCloudMat?.uniforms.uWeatherMap) {
-        this.volCloudMat.uniforms.uWeatherMap.value = this.cloudShadowTex;
-        this.volCloudMat.uniforms.uWeatherMapHi.value = this.cloudWeatherHiTex;
-        this.volCloudMat.uniforms.uSpeciesMap.value = this.cloudSpeciesTex;
-        this.volCloudMat.uniforms.uBandBounds.value = this.cloudBoundsTex;
-        this.volCloudMat.uniforms.uBandCandidates.value = this.cloudCandidatesTex;
-        this.volCloudMat.uniforms.uCandidatesReady.value = this.cloudCandidatesTex ? 1 : 0;
-        this.volCloudMat.uniforms.uBandsReady.value = this.cloudSpeciesTex ? 1 : 0;
-        this.volCloudMat.uniforms.uColumnsReady.value = 0;
-        this.volCloudMat.uniforms.uLocalBands.value = this.weatherField.synoptic ? 1 : 0;
-        this.volCloudMat.defines.PRODUCTION_CLOUD_MEDIUM = this.weatherField.synoptic ? 1 : 0;
-        this.volCloudMat.needsUpdate = true;
-        if(this.volCloudFarMat) {
-          this.volCloudFarMat.defines.PRODUCTION_CLOUD_MEDIUM=this.weatherField.synoptic?1:0;
-          this.volCloudFarMat.needsUpdate=true;
-        }
-        this.volCloudMat.uniforms.uSurfaceRange.value = this.weatherField.surfaceRangeMeters || 1;
-      }
-      if (volumeState) {
-        volumeState.weatherLoMap = this.cloudShadowTex;
-        volumeState.weatherHiMap = this.cloudWeatherHiTex;
-      } else if (this.volCloudMat?.userData) {
-        this.volCloudMat.userData.weatherLoTexture = this.cloudShadowTex;
-        this.volCloudMat.userData.weatherHiTexture = this.cloudWeatherHiTex;
       }
       previous.dispose();
       previousHi?.dispose();
@@ -1811,7 +1598,6 @@ export class Planet extends TerrainHeightField {
     const camR = camLocal.length();
     const altitude = camR - this.R;
     if (this.weatherField?.synoptic && camR > 0) {
-      if(this.cloudSpeciesTex) return clamp(sampleProductionMedium(this,camLocal).density,0,1);
       _dir.copy(camLocal).multiplyScalar(1 / camR);
       const weather = this.weatherAt(_dir);
       if (weather.coverage < 0.01 && weather.highMask < 0.01) return 0;
@@ -1950,9 +1736,6 @@ export class Planet extends TerrainHeightField {
       // Nobody sees the difference from space, so it need not hold a frame up there.
       this.ensureMacroReliefTexture(camLocal.length() > 1.2 * this.R ? performance.now() + 1.5 : Infinity);
     }
-    if (focused && this.volumeActive && this.volCloudState?.rewrite === 'phase4-A') {
-      this.ensureCloudResources();
-    }
     camLocal = this.worldOffsetToLocal(camLocal, _msp);
     const camR = camLocal.length();
     this.shadeSoft = smoothstep(0.03, 0.4, camR / this.R - 1);
@@ -2034,66 +1817,6 @@ export class Planet extends TerrainHeightField {
       if (waterShader?.uniforms.uCloudMat) {
         waterShader.uniforms.uCloudMat.value.setFromMatrix4(_m4);
       }
-      if (this.volCloudMesh) {
-        // Legacy WebGL keeps the pre-rewrite contract: the raymarched shell is
-        // the primary cloud image for the focused planet at EVERY viewing
-        // distance; the analytic deck is strictly a distant-body LOD. The
-        // 720–1050 km proximity gate below belongs to the shelved WebGPU
-        // rewrite world — on the 6,000 km curated homeworld it silenced the
-        // volume from orbit and left only the analytic texture deck. The
-        // legacy chain also never sets volumeActive (that flag belongs to the
-        // node-graph pass), so it must not gate the legacy shell.
-        const band = this.volCloudBand || this.volCloudMat.userData.band;
-        let target;
-        let meshGate;
-        if (this.volCloudState?.rewrite === 'phase4-A') {
-          // S4's authored camera is ~2.2R from the centre. The new occupancy
-          // march is the space-view implementation too; falling back to the
-          // legacy analytic deck at that distance would reintroduce a second
-          // cloud authority and break space-to-surface consistency.
-          const distanceToShell = camR < band.rIn
-            ? band.rIn - camR
-            : camR > band.rOut ? camR - band.rOut : 0;
-          const volumeProximity = 1 - smoothstep(Math.max(720000, this.R * 1.3),
-            Math.max(1050000, this.R * 1.65), distanceToShell);
-          const resourceReady
-            = this.volCloudState.nodes.uResourceReady.value > 0.5;
-          target = focused && this.volumeActive && resourceReady
-            ? volumeProximity : 0;
-          meshGate = this.volumeActive && resourceReady;
-        } else {
-          target = focused ? 1 : 0;
-          meshGate = true;
-        }
-        // Initialize directly in the correct ownership state. Fading from the
-        // analytic deck after the first controllable frame exposed a visible
-        // flat-to-volume cloud replacement during startup.
-        if (this.volumeBlend === undefined) this.volumeBlend = target;
-        else this.volumeBlend += (target - this.volumeBlend) * (1 - Math.exp(-dt * 5));
-        const e = clamp(this.volumeBlend, 0, 1);
-        const u = this.volCloudUniforms || this.volCloudMat.uniforms;
-        u.uEngage.value = e;
-        u.uCameraLocal.value.copy(camLocal);
-        u.uSpin.value.setFromMatrix4(_m4);
-        u.uCloudAdvectionPhase.value=this.weatherHours*this.weatherField.windRadiansPerHour;
-        u.uFrame.value = (u.uFrame.value + 1) % 4096;
-        // The legacy volume material lights clouds from the live planet-local
-        // sun direction. Losing this copy (during the WebGPU rewrite) left the
-        // uniform at its (0,1,0) default — every cloud shaded from the wrong
-        // side, reading as dead black from orbit.
-        if (this.sunDirLocal) u.uSunDir.value.copy(this.sunDirLocal);
-        // Distance-adaptive cloud morphology: 1 while individual billows are
-        // resolvable, 0 once they are sub-pixel. Matches the span-adaptive
-        // step stride in the volume ray so far frames stay cheap without the
-        // limb collapsing to the old locked 20-sample budget.
-        if (u.uCamProx) u.uCamProx.value = 1 - smoothstep(2.0, 5.0, camR / band.rOut);
-        if (u.uWeatherTime) u.uWeatherTime.value = this.weatherHours;
-        this.volCloudMesh.visible = meshGate && e > 0.01;
-        this.cloudMesh.material.opacity = 1 - e;
-        if (this.cloudMesh.material.userData.opacityNodeUniform) {
-          this.cloudMesh.material.userData.opacityNodeUniform.value = this.cloudMesh.material.opacity;
-        }
-      }
     }
     if (this.cloudMesh2) {
       this.cloudSpin2 = this.cloudSpin2Base
@@ -2104,17 +1827,7 @@ export class Planet extends TerrainHeightField {
         _m4.makeRotationFromQuaternion(this.cloudMesh2.quaternion);
         upperDeckShader.uniforms.uSurfaceSpin.value.setFromMatrix4(_m4);
       }
-      if (this.volCloudMesh) {
-        const e = clamp(this.volumeBlend || 0, 0, 1);
-        this.cloudMesh2.material.opacity = HIGH_CLOUD_OPACITY * (1 - e);
-        if (this.cloudMesh2.material.userData.opacityNodeUniform) {
-          this.cloudMesh2.material.userData.opacityNodeUniform.value = this.cloudMesh2.material.opacity;
-        }
-      } else {
-        // Headless generation and explicit ?vclouds=0 retain the analytic
-        // deck; runtime high/low quality both construct the shared volume.
-        this.cloudMesh2.material.opacity = HIGH_CLOUD_OPACITY;
-      }
+      this.cloudMesh2.material.opacity = HIGH_CLOUD_OPACITY;
     }
     if (this.cloudMeshNoctilucent) {
       this.cloudMeshNoctilucent.quaternion.setFromAxisAngle(
@@ -2131,7 +1844,6 @@ export class Planet extends TerrainHeightField {
     for (const mesh of [this.cloudMesh, this.cloudMesh2, this.cloudMeshNoctilucent]) {
       if (mesh) mesh.visible = decksShown && mesh.material.opacity > 0.005;
     }
-    if (!decksShown && this.volCloudMesh) this.volCloudMesh.visible = false;
   }
 
   altitudeAt(camLocal) {
@@ -2202,11 +1914,6 @@ export class Planet extends TerrainHeightField {
 
   dispose() {
     this.plumes?.dispose();
-    this.cloudResourceUnsubscribe?.();
-    this.cloudResourceLease?.release?.();
-    this.cloudResourceUnsubscribe = null;
-    this.cloudResourceLease = null;
-    this.cloudResource = null;
     this.terrainMaterial.userData.wgslWorld?.pages?.stop();
     this.terrainMaterial.userData.wgslWorld?.tiles?.dispose();
     this.terrainMaterial.userData.wgslWorld?.ground?.dispose();
@@ -2217,16 +1924,9 @@ export class Planet extends TerrainHeightField {
     this.liquidMat?.dispose();
     this.waterUnderlayMaterial?.dispose();
     this.weatherStream?.dispose();
-    this.cloudColumnMap?.dispose();
     if (this.cloudShadowTex) this.cloudShadowTex.dispose();
     if (this.cloudWeatherHiTex) this.cloudWeatherHiTex.dispose();
     this.macroReliefTex?.dispose();
-    this.cloudSpeciesTex?.dispose();
-    this.cloudBoundsTex?.dispose();
-    this.cloudCandidatesTex?.dispose();
-    this.volCloudMat?.dispose();
-    this.volCloudFarMat?.dispose();
-    this.volCloudDirectMat?.dispose();
     if (this.cloudShadowTex2) this.cloudShadowTex2.dispose();
     if (this.flora) {
       for (const k in this.flora) if (this.flora[k] && this.flora[k].dispose) this.flora[k].dispose();
@@ -2316,7 +2016,7 @@ function cloudAtlasTexture(data, width, height) {
 }
 
 function makeCloudTextures(simplex, coverage, offsets = [0, 0, 0],
-  weatherField = null, width = 512, includeProductionBands = true) {
+  weatherField = null, width = 512) {
   // 256–512×half-width preserves the authored 20–60 km structures at each
   // body's physical scale. The volume shader adds its own fine 3D erosion;
   // larger fixed atlases spent millions of noise evaluations on sub-pixel
@@ -2471,21 +2171,5 @@ function makeCloudTextures(simplex, coverage, offsets = [0, 0, 0],
   weatherField?.bindAtlases?.(low.userData.weatherAtlas, high.userData.weatherAtlas);
   low.userData.coverageStats = stats;
   high.userData.coverageStats = stats;
-  let bands = null,bounds=null,candidates=null;
-  if (weatherField?.synoptic && includeProductionBands) {
-    const packed=buildProductionBands(d=>weatherField.sampleRaw(d,0),128,weatherField.streamDescriptor.terrain);
-    bands = new THREE.DataArrayTexture(packed.data, packed.width, packed.height, packed.layers);
-    bands.format = THREE.RGBAFormat; bands.type = THREE.FloatType;
-    bands.minFilter = bands.magFilter = THREE.LinearFilter;
-    bands.wrapS = THREE.RepeatWrapping; bands.wrapT = THREE.ClampToEdgeWrapping;
-    bands.colorSpace = THREE.NoColorSpace; bands.needsUpdate = true;
-    bounds=new THREE.DataTexture(packed.bounds,packed.width,packed.height,THREE.RGBAFormat,THREE.FloatType);
-    bounds.wrapS=THREE.RepeatWrapping;bounds.minFilter=bounds.magFilter=THREE.NearestFilter;
-    bounds.colorSpace=THREE.NoColorSpace;bounds.needsUpdate=true;
-    candidates=new THREE.DataArrayTexture(packed.candidates,CANDIDATE_WIDTH,CANDIDATE_HEIGHT,CANDIDATE_LAYERS);
-    candidates.format=THREE.RedIntegerFormat;candidates.type=THREE.UnsignedShortType;
-    candidates.internalFormat='R16UI';candidates.minFilter=candidates.magFilter=THREE.NearestFilter;
-    candidates.needsUpdate=true;
-  }
-  return { low, high, bands, bounds, candidates, stats };
+  return { low, high, stats };
 }

@@ -3,7 +3,6 @@
 // leading edges when they burn. The burning air itself is src/entry-plasma.js.
 // Both renderers use the same deformation and radiance functions.
 import * as THREE from 'three';
-import { toGLSL } from './exhaust-shader.js';
 import { webgpuPort } from '../../webgpu/registry.js';
 
 const SPARKS = 260, SPARK = 200;
@@ -127,27 +126,8 @@ export function createFlightFlow(seeds = []) {
   geometry.setAttribute('seed', new THREE.Float32BufferAttribute(from, 3));
   geometry.setIndex(indices);
   const flow = new THREE.Vector4(), state = new THREE.Vector4();
-  const common = 'uniform vec4 uFlow, uState; varying vec3 vParam, vView;\n' + toGLSL(flowSource);
   const material = new THREE.ShaderMaterial({
     uniforms: { uFlow: { value: flow }, uState: { value: state } },
-    vertexShader: common + `
-      attribute vec3 seed;
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      void main() {
-        vec3 eye = (cameraPosition - modelMatrix[3].xyz) * mat3(modelMatrix);
-        vec3 local = flowPoint(position, seed, eye);
-        vParam = position;
-        vView = eye - local;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(local, 1.);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: common + `
-      #include <logdepthbuf_pars_fragment>
-      void main() {
-        #include <logdepthbuf_fragment>
-        gl_FragColor = flowLight(vParam, vView);
-      }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });
   material.forceSinglePass = true;

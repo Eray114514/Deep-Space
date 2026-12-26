@@ -96,39 +96,6 @@ export class FarLamps {
       name: 'Tianque / lamps from afar',
       uniforms: { flux, phase, layerCoverage, height: { value: 1080 } },
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      vertexShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        attribute vec4 aLamp, aGlow;
-        uniform vec3 flux;
-        uniform float phase, layerCoverage, height;
-        varying vec3 colour;
-        void main() {
-          vec3 toEye = cameraPosition-(modelMatrix*vec4(position,1.0)).xyz;
-          float range = max(length(toEye),1.0);
-          vec3 away = toEye/range;
-          vec3 facing = mat3(modelMatrix)*aLamp.xyz;
-          float area = aLamp.w, brightness = aGlow.w;
-          float scale = projectionMatrix[1][1]*height*0.5;
-          ${light}
-          vec4 mv = modelViewMatrix*vec4(position,1.0);
-          mv.xyz *= 1.0-min(0.5,3.0/range+4.0/scale);
-          gl_Position = projectionMatrix*mv;
-          gl_PointSize = power>0.0 ? ${SIZE.toFixed(1)} : 0.0;
-          colour = aGlow.rgb*power;
-          #include <logdepthbuf_vertex>
-        }`,
-      fragmentShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        varying vec3 colour;
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec2 p = gl_PointCoord*2.0-1.0;
-          gl_FragColor = vec4(colour*${disc},1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
     }));
     this.frames = [0, 1, 2].map((frame) => {
       const rows = [];

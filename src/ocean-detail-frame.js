@@ -48,28 +48,8 @@ export function oceanDetailCoordinates(frame, index, relative, offsets, drift = 
   return uv.map((v, i) => v + offsets[index][i]);
 }
 
-const scalar = (n) => Number(n).toPrecision(17);
-const vector = (a) => `vec3(${a.map(scalar).join(', ')})`;
 
 // Eight vec4 uniforms (128 bytes), fixed axes/frequencies compiled as literals.
 // Drift is in the OLD waterFbm2 input units, after the authored spatial scale.
 // The caller owns uDetailTex (RepeatWrapping with mipmaps), the same anchor as
 // vOceanRelative, and propagating offsets to every material shader variant.
-export function oceanDetailGLSL(frame) {
-  return `uniform vec4 uOceanDetailOffsets[${frame.channels.length}];\n` + frame.channels.map((channel, index) => {
-    const scales = Array.isArray(channel.scale) ? channel.scale : [channel.scale, channel.scale];
-    const projection = `vec2(dot(relativePosition, ${vector(channel.axes[0])}) * ${scalar(scales[0])}, dot(relativePosition, ${vector(channel.axes[1])}) * ${scalar(scales[1])})`;
-    if (channel.kind === 'fbm') return `
-float ocean${channel.name}(vec3 relativePosition, vec2 drift) {
-  vec2 p = ${projection} + drift;
-  vec4 offset = uOceanDetailOffsets[${index}];
-  float a = texture2D(uDetailTex, p * 0.04 + offset.xy).r;
-  float b = texture2D(uDetailTex, mat2(0.8, -0.6, 0.6, 0.8) * p * 0.067 + offset.zw).g;
-  return clamp(0.5 + ((a * 0.65 + b * 0.35) - 0.5) * 2.0, 0.0, 1.0);
-}`;
-    return `
-vec2 ocean${channel.name}(vec3 relativePosition, vec2 drift) {
-  return ${projection} + drift + uOceanDetailOffsets[${index}].xy;
-}`;
-  }).join('\n');
-}

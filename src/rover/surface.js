@@ -6,7 +6,7 @@
 // The body below is written once and serves both renderers (toWGSL).
 import * as THREE from 'three';
 import { webgpuPort } from '../webgpu/registry.js';
-import { berthFunctions, berthGLSL, berthUniforms } from '../halcyon/ship/exterior-light.js';
+import { berthUniforms } from '../halcyon/ship/exterior-light.js';
 
 
 const toWGSL = (source) => source
@@ -149,9 +149,6 @@ export function surfaceUniforms() {
   };
 }
 
-const rowsGLSL = (rows) => `const vec4 RV[${rows.length}] = vec4[${rows.length}](${rows.map((r) => `vec4(${r.map((v) => v.toFixed(5)).join(',')})`).join(',')});`;
-
-
 /** kind: 'body' | 'glass' | 'screen' */
 export function createSurface({ rows, uniforms, kind = 'body', screen = null, turning = false, more = null }) {
   const glass = kind === 'glass';
@@ -165,87 +162,6 @@ export function createSurface({ rows, uniforms, kind = 'body', screen = null, tu
   material.userData.rover = { rows, uniforms: own, kind };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, own);
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
-attribute vec4 _paint;
-attribute vec4 _glow;
-uniform vec3 uGlowA, uGlowB, uGlowC, uGlowD, uUp;
-flat varying vec4 rvA, rvB, rvC;
-varying vec3 rvPaint, rvPos, rvNrm, rvLit, rvUpward;
-${rowsGLSL(rows)}`).replace('#include <begin_vertex>', `#include <begin_vertex>
-  int row = int(_paint.y * 255.0 + 0.5) * 3;
-  rvA = RV[row]; rvB = RV[row + 1]; rvC = RV[row + 2];
-  rvPaint = _paint.xzw; rvPos = position; rvNrm = normal; rvUpward = uUp * mat3(modelMatrix);
-  vec4 glow = _glow * _glow;
-  rvLit = glow.x * uGlowA + glow.y * uGlowB + glow.z * uGlowC + glow.w * uGlowD;`);
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-flat varying vec4 rvA, rvB, rvC;
-varying vec3 rvPaint, rvPos, rvNrm, rvLit, rvUpward;
-uniform vec4 uDust, uLampLow, uLampHigh;
-uniform vec3 uUp;
-uniform float uWet, uScreenGain, uOpen, uPane;
-${berthGLSL}
-${berthFunctions(false)}
-${noiseFunctions(false)}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-  float rvFoot = length(fwidth(rvPos));
-  vec3 rvUp = rvUpward;
-  ${surfaceBody(false)}
-  diffuseColor.rgb = rvAlbedo;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rvRough;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = rvMetal;')
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-  {
-    vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
-    float det = dot(sx, r1);
-    normal = normalize(abs(det) * normal - sign(det) * (dFdx(rvHeight) * r1 + dFdy(rvHeight) * r2));
-  }`)
-      .replace('#include <emissivemap_fragment>', kind === 'screen' ? `#include <emissivemap_fragment>
-  totalEmissiveRadiance *= uScreenGain;` : `totalEmissiveRadiance = vec3(0.0);
-  if (rvC.y > 0.5) totalEmissiveRadiance += rvA.rgb * (1.0 - 0.7 * rvFilm) * (rvC.y > 3.5 ? uLampHigh[int(rvC.y) - 4] : uLampLow[int(rvC.y)]);`)
-      .replace('#include <lights_fragment_end>', `
-  #if defined( RE_IndirectDiffuse ) && defined( RE_IndirectSpecular )
-  {
-    float tint = ${glass ? '0.45' : 'mix(0.22, 0.50, rvPaint.y)'}; vec3 grey = vec3(0.2126, 0.7152, 0.0722);
-    irradiance = mix(vec3(dot(irradiance, grey)), irradiance, tint);
-    radiance = mix(vec3(dot(radiance, grey)), radiance, ${glass ? 'tint' : '0.16 + 0.60 * tint'}) * ${glass ? '1.0' : 'mix(1.0, 0.42, smoothstep(0.55, 0.72, rvRough) * (1.0 - rvMetal) * rvPaint.y)'};
-    #if NUM_DIR_LIGHTS > 0
-    vec3 sky = normalize((viewMatrix * vec4(uUp, 0.0)).xyz);
-    irradiance += uDust.rgb * directionalLights[0].color * (0.50 * max(dot(sky, directionalLights[0].direction), 0.0) * (0.5 - 0.5 * dot(normal, sky)));
-    #endif
-  }
-  #endif
-  #include <lights_fragment_end>
-  {
-    float open = ${glass ? '1.0' : 'max(mix(0.20, 1.0, pow(rvPaint.y, 0.72)), 0.62 * uOpen)'};
-    float pocket = ${glass ? '1.0' : 'max(smoothstep(0.004, 0.05, rvPaint.y), uOpen)'};
-    reflectedLight.directDiffuse *= pocket * uPane; reflectedLight.directSpecular *= pocket * uPane;
-    if (uBerthLight.x > 0.0) {
-      // Under a hall's roof no one lamp stands out: rows of wide ones overhead, lit walls, a dark deck.
-      reflectedLight.directDiffuse *= 1.0 - uBerthLight.x; reflectedLight.directSpecular *= 1.0 - uBerthLight.x;
-      vec3 p = uBerthOrigin + berthLocal(cameraPosition - vViewPosition * mat3(viewMatrix));
-      vec3 facet = berthLocal(inverseTransformDirection(normal, viewMatrix));
-      float over = max(facet.y, 0.0), under = max(-facet.y, 0.0);
-      vec3 bounce = vec3(0.72, 0.715, 0.69) + vec3(0.82, 0.835, 0.84) * over - vec3(0.57, 0.55, 0.52) * under * (1.6 - 0.6 * under) + vec3(0.10, 0.05, -0.02) * facet.x - 0.10 * facet.z;
-      reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, material.diffuseContribution * bounce * uBerthLight.y, uBerthLight.x);
-      // paint shows the room as a sheen; only bare metal and glass show what is in it
-      float keen = max(smoothstep(0.30, 0.12, material.roughness), metalnessFactor);
-      vec3 room = berthRadiance(p, inverseTransformDirection(reflect(-geometryViewDir, normal), viewMatrix), mix(max(material.roughness, 0.50), material.roughness, keen));
-      room = mix(vec3(dot(room, vec3(0.2126, 0.7152, 0.0722))), room, 0.62 + 0.38 * keen); room *= 1.0 + 0.5 * (1.0 - keen); room /= 1.0 + 0.22 * (1.0 - keen) * room;
-      reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, room * EnvironmentBRDF(normal, geometryViewDir, material.specularColorBlended, material.specularF90, material.roughness) * uBerthLight.z, uBerthLight.x);
-    }
-    float seen = clamp(dot(normal, geometryViewDir), 0.0, 1.0);
-    float mirror = clamp(pow(seen + open, exp2(-9.0 * material.roughness - 0.6)) - 1.0 + open, 0.0, 1.0);
-    reflectedLight.indirectDiffuse *= open * uPane;
-    reflectedLight.indirectSpecular *= mirror * uPane;
-    reflectedLight.indirectDiffuse += rvLit * mix(diffuseColor.rgb, material.specularColorBlended, 0.35 * metalnessFactor) * 0.31831;
-  }`)
-      .replace('#include <opaque_fragment>', glass ? `
-  {
-    float seen = clamp(dot(normal, geometryViewDir), 0.0, 1.0);
-    float body = 1.0 - pow(0.56, 1.0 / max(seen, 0.35));
-    float film = clamp(rvFilm * 0.55, 0.0, 0.7);
-    gl_FragColor = vec4(totalSpecular + totalDiffuse * film, body + film * (1.0 - body));
-  }` : '#include <opaque_fragment>');
   };
   material.customProgramCacheKey = () => `rover-surface-${kind}-${rows.length}`;
   material.defaultAttributeValues = { ...(material.defaultAttributeValues || {}), _paint: [.5, 0, 1, 0], _glow: [0, 0, 0, 0] };

@@ -5,10 +5,9 @@
 // all is the sky's part (voyage-veil.js).
 // One source runs on both renderers, see exhaust-shader.js for the subset.
 import * as THREE from 'three';
-import { toGLSL } from './halcyon/ship/exhaust-shader.js';
 import { createVoyageLines } from './voyage-lines.js';
 import { createVoyageShell, hullSampler } from './voyage-shell.js';
-import { layoutGLSL, voyageNoise } from './voyage-veil.js';
+import { voyageNoise } from './voyage-veil.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 // Strips are told apart by the third coordinate of their vertices: the light
@@ -234,32 +233,9 @@ export function createVoyageWake(hull) {
   for (const [name] of WAKE_LAYOUT) uniforms[name] = { value: new THREE.Vector4() };
   uniforms.uAhead = shell.uniforms.uAhead;
   const [time, tip, trail, dust] = WAKE_LAYOUT.map(([name]) => uniforms[name].value);
-  const common = `
-    ${layoutGLSL(WAKE_LAYOUT)}
-    uniform sampler2D uNoise;
-    varying vec2 vAt; varying vec4 vTint; varying float vKind;
-    vec4 noiseAt(vec2 uv, vec2 dx, vec2 dy) { return textureGrad(uNoise, uv, dx, dy); }
-    ${toGLSL(wakeSource).replaceAll('atan2(', 'atan(')}`;
   const material = new THREE.ShaderMaterial({
     name: 'voyage wake',
     uniforms,
-    vertexShader: common + `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      void main() {
-        vec3 eye = (cameraPosition - modelMatrix[3].xyz) * mat3(modelMatrix);
-        vAt = position.xy;
-        vKind = position.z;
-        vTint = wakeTint(position, eye);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(wakePoint(position, eye), 1.);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: common + `
-      #include <logdepthbuf_pars_fragment>
-      void main() {
-        #include <logdepthbuf_fragment>
-        gl_FragColor = wakeLight(vAt, vTint, vKind, dFdx(vAt), dFdy(vAt));
-      }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });
   material.forceSinglePass = true;

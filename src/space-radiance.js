@@ -198,64 +198,6 @@ export class SpaceRadiance {
         uPhase: { value: 0 },
         uHalo: { value: 0 },
       },
-      vertexShader: /* glsl */`
-        varying vec3 vDirection;
-        void main() {
-          vDirection = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: /* glsl */`
-        uniform sampler2D uMap;
-        uniform float uDim;
-        uniform float uSkyMode;
-        uniform sampler2D uLight;
-        uniform sampler2D uCap;
-        uniform float uPhase;
-        uniform float uHalo;
-        varying vec3 vDirection;
-        const float RECIP_PI = 0.31830988618;
-        const float RECIP_PI2 = 0.15915494309;
-        vec3 plate(vec2 uv) {
-          // Choose the short derivative across the longitude seam.
-          vec2 dx = dFdx(uv), dy = dFdy(uv);
-          dx.x -= floor(dx.x + .5);
-          dy.x -= floor(dy.x + .5);
-          return textureGrad(uMap, uv, dx, dy).rgb;
-        }
-        void main() {
-          vec3 dir = normalize(vDirection);
-          vec2 uv = vec2(atan(dir.z, dir.x) * RECIP_PI2 + 0.5,
-            asin(clamp(dir.y, -1.0, 1.0)) * RECIP_PI + 0.5);
-          vec3 radiance;
-          if (uSkyMode < .5) {
-            radiance = plate(uv);
-          } else if (uSkyMode < 1.5) {
-            vec3 c = plate(vec2(uv.x, (uv.y - .5) * (8.0 / 3.0) + .5));
-            radiance = c * c * .25;
-          } else {
-            vec4 light = textureLod(uLight, uv, 0.0);
-            float lat = (uv.y - .5) / RECIP_PI + light.a;
-            float warp = .07 * (dir.z * cos(13.0 * uPhase) + dir.x * sin(13.0 * uPhase));
-            float v = .5 + .85 * (lat + warp * .48);
-            float w = .5 - .92 * (lat - warp - .06);
-            vec3 a = plate(vec2(uv.x + uPhase, v));
-            vec3 b = plate(vec2(uv.x - uPhase * .71 + .24, w));
-            // Neutral plate exposure is 0.012, encoded as sqrt(4 * L).
-            // Two independently moving sheets soften edge-on extinction
-            // when the observer can look down on the spiral arms.
-            vec3 dust = mix(a, b, .24 + uHalo * .28) / vec3(.209, .225, .238);
-            // Stereographic caps preserve point shapes at both poles.
-            float spin = uPhase * 6.2831853;
-            vec2 p = dir.xz * (.497 / (1.0 + abs(dir.y)));
-            vec2 capUV = vec2(p.x * cos(spin) - p.y * sin(spin), p.x * sin(spin) + p.y * cos(spin));
-            vec3 cap = texture2D(uCap, .5 + capUV).rgb / vec3(.209, .225, .238);
-            float blend = max(.94 * uHalo, smoothstep(.19, .41, abs(lat)));
-            dust = mix(dust, cap, blend);
-            radiance = light.rgb * dust * dust;
-          }
-          if (uSkyMode > .5) radiance += vec3(.00016, .0002, .00032);
-          gl_FragColor = vec4(radiance * (1.0 - uDim), 1.0);
-        }`,
       side: THREE.BackSide,
       depthWrite: false,
       depthTest: false,

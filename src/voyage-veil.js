@@ -5,7 +5,6 @@
 // and a handful of needles (voyage-wake.js), not from a fan of lines.
 // One source runs on both renderers, see exhaust-shader.js for the subset.
 import * as THREE from 'three';
-import { toGLSL } from './halcyon/ship/exhaust-shader.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 export const VEIL_LAYOUT = [
@@ -151,7 +150,6 @@ export function voyageNoise() {
   return shared;
 }
 
-export const layoutGLSL = layout => layout.map(([name]) => `uniform vec4 ${name};`).join('\n');
 const FORWARD = new THREE.Vector3(0, 0, -1), _axis = new THREE.Vector3(), _q = new THREE.Quaternion(), _v = new THREE.Vector3();
 
 export function createVoyageVeil(scene) {
@@ -161,28 +159,6 @@ export function createVoyageVeil(scene) {
   const material = new THREE.ShaderMaterial({
     name: 'voyage veil',
     uniforms,
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vDir;
-      void main() {
-        vDir = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `
-      #include <logdepthbuf_pars_fragment>
-      uniform sampler2D uNoise;
-      ${layoutGLSL(VEIL_LAYOUT)}
-      varying vec3 vDir;
-      vec4 noiseAt(vec2 uv, vec2 dx, vec2 dy) { return textureGrad(uNoise, uv, dx, dy); }
-      ${toGLSL(veilSource).replaceAll('atan2(', 'atan(')}
-      void main() {
-        #include <logdepthbuf_fragment>
-        vec3 d = normalize(vDir);
-        float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uGear.y, vec2(.06711056, .00583715))));
-        gl_FragColor = veilLight(d, dFdx(d), dFdy(d), grain);
-      }`,
     transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.BackSide,
   });
   webgpuPort('voyage-veil')?.(material);

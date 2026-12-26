@@ -336,20 +336,6 @@ class GlDepth {
     this.camera=new THREE.OrthographicCamera();
     this.matrix=new THREE.Matrix4();
     this.material=new THREE.ShaderMaterial({
-      vertexShader:`varying float coverage;
-      void main(){
-        vec4 p=vec4(position,1.0);
-        #ifdef USE_INSTANCING
-          p=vec4((instanceMatrix*p).xyz,instanceMatrix[3].w);
-        #endif
-        coverage=p.w;
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(p.xyz,1.0);
-      }`,
-      fragmentShader:`varying float coverage;
-      void main(){
-        if (coverage<1.0 && coverage<=fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))))) discard;
-        gl_FragColor=vec4(0.0);
-      }`,
       colorWrite:false,side:THREE.DoubleSide,
     });
     for (const obj of objects) {

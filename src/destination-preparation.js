@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { WORLD_LAYER } from './render-layers.js';
 import { compilePrograms } from './program-preparation.js';
-import { createCompileCamera, withSurfaceWarmupVariant } from './render-prewarm.js';
+import { createCompileCamera } from './render-prewarm.js';
 
 const renderable = object => object.isMesh || object.isPoints || object.isLine || object.isSprite;
 
@@ -25,7 +25,7 @@ function worldMatrix(object) {
   return matrix;
 }
 
-function compileSelection(renderer, { scene, compileCamera, target, selected, lights, signal, includeClearSky = false }) {
+function compileSelection(renderer, { scene, compileCamera, target, selected, lights, signal }) {
   const source = new THREE.Group();
   source.traverse = work => { work(source);for (const object of selected) work(object); };
   source.traverseVisible = () => {};
@@ -54,26 +54,7 @@ function compileSelection(renderer, { scene, compileCamera, target, selected, li
   };
   try {
     renderer.setRenderTarget(target);
-    const compile = () => compilePrograms(renderer, source, compileCamera, lighting, { signal });
-    compilation = withSurfaceWarmupVariant(source, compile);
-    // Arrival can first draw this same terrain while the opaque warp suppresses
-    // the active cloud receiver. Only surface materials whose program key varies
-    // with setScreenClouds need that second compile pass.
-    if (includeClearSky) {
-      const clearSkyObjects = [...selected].filter((object) => [object.material].flat()
-        .some((material) => typeof material?.userData?.setScreenClouds === 'function'));
-      if (clearSkyObjects.length) {
-        const clearSkySource = new THREE.Group();
-        clearSkySource.traverse = work => { work(clearSkySource);for (const object of clearSkyObjects) work(object); };
-        clearSkySource.traverseVisible = () => {};
-        const clearCompile = () => compilePrograms(renderer, clearSkySource, compileCamera, lighting, { signal });
-        try {
-          compilation = Promise.all([compilation, withSurfaceWarmupVariant(clearSkySource, clearCompile, false)]);
-        } finally {
-          clearSkySource.traverse = () => {};
-        }
-      }
-    }
+    compilation = compilePrograms(renderer, source, compileCamera, lighting, { signal });
   } catch (error) { failed = true;failure = error; }
   attempt(() => renderer.setRenderTarget(saved, face, mip));
   source.traverse = () => {};
@@ -135,7 +116,7 @@ export function compileDestinationVariant(renderer, {
   }, true);
 
   lights.delete(undefined);lights.delete(null);
-  return compileSelection(renderer, { scene, compileCamera, target, selected, lights, signal, includeClearSky: shadows });
+  return compileSelection(renderer, { scene, compileCamera, target, selected, lights, signal });
 }
 
 function publicationSelection({ scene, universeRoot, ship, shadowLight, shadows = false, publication }) {

@@ -41,8 +41,8 @@ export class MotorPool {
    * grass: SurfaceInteraction; water: WaterInteraction; ship: () => { planet, local, turn } | null, where it is parked;
    * cut(): the picture has jumped.
    */
-  constructor({ scene, front = 0, walk, audio, rocks, flora, struck, grass, water, tracks, ship, cut, webgl = false }) {
-    Object.assign(this, { scene, front, walk, audio, rocks, flora, struck, grass, water, tracks, parkedShip: ship, cut, webgl });
+  constructor({ scene, front = 0, walk, audio, rocks, flora, struck, grass, water, tracks, ship, cut }) {
+    Object.assign(this, { scene, front, walk, audio, rocks, flora, struck, grass, water, tracks, parkedShip: ship, cut });
     this.where = 'orbit';                       // orbit | slung | ground
     this.errand = null;                         // null | 'come': it drives itself
     this.flight = null;                         // what the hoist is doing
@@ -698,8 +698,6 @@ export class MotorPool {
     lamp.intensity = power;
     lamp.userData.cone = (lamp.userData.cone ?? new V()).copy(way);
     lamp.userData.half = half;
-    // the other renderer knows no cones: there it stands off the ground ahead, and dimmer
-    if (this.webgl) { lamp.position.addScaledVector(way, 5); lamp.intensity = power * .25; }
     lamp.updateMatrixWorld(true);
   }
 

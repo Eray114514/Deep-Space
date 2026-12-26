@@ -11,15 +11,3 @@ export function atmosphereSampleBoundary(t0, t1, closest, fraction) {
   const q = -left + (left + right) * fraction;
   return center + q * Math.abs(q);
 }
-
-// The browser regression evaluates this production GLSL against an independent
-// dense uniform reference, including grazing rays and reversed paths.
-export const atmosphereQuadratureGLSL = /* glsl */`
-  float atmosphereSampleBoundary(float t0, float t1, float closest, float fraction) {
-    float center = clamp(closest, t0, t1);
-    float left = sqrt(max(center - t0, 0.0));
-    float right = sqrt(max(t1 - center, 0.0));
-    float q = mix(-left, right, fraction);
-    return center + q * abs(q);
-  }
-`;

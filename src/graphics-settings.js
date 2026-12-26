@@ -125,14 +125,14 @@ export function sanitizeGraphicsSettings(value = {}) {
 // Resource-backed changes rebuild the surface fields or the cloud shader.
 // WebGL inserts GTAO into the composer at startup. WebGPU can add it lazily.
 const rebuildGroups = ['trees', 'grass', 'shrubs', 'treeReach', 'reach', 'lod', 'rocks', 'clouds'];
-export function needsGraphicsRebuild(key, webgpu) {
-  return key === 'quality' || key === 'method' || rebuildGroups.includes(key) || (!webgpu && key === 'ao');
+export function needsGraphicsRebuild(key) {
+  return key === 'quality' || key === 'method' || rebuildGroups.includes(key);
 }
 
-export function graphicsRestartNeeded(before, after, webgpu = true) {
+export function graphicsRestartNeeded(before, after) {
   return before.quality !== after.quality || (before.fsr === 'off') !== (after.fsr === 'off')
     || [...DETAIL_GROUPS, ...SWITCHES].some(key =>
-      needsGraphicsRebuild(key, webgpu) && before.overrides[key] !== after.overrides[key]);
+      needsGraphicsRebuild(key) && before.overrides[key] !== after.overrides[key]);
 }
 
 export function adaptationPlan(settings, useFsr) {

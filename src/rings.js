@@ -1,4 +1,4 @@
-import { RING_PROFILE_GLSL, RING_NOISE_GLSL, ringStructure, ringTransmission, planetUmbra, ringLighting } from './ring-optics.js';
+import { RING_PROFILE_GLSL } from './ring-optics.js';
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
 import { RingDebrisField } from './ring-debris.js';
@@ -300,102 +300,6 @@ export function createRingMaterial(spec, {
     depthWrite: false,
     side: THREE.DoubleSide,
     fog: false,
-    vertexShader: /* glsl */`
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      uniform vec3 uRingRight;
-      uniform vec3 uRingForward;
-      varying vec3 vPlanetPos;
-      varying vec2 vRingXY;
-      void main() {
-        // RingGeometry lives in XY plane; map deterministically into planet-local 3D coordinates.
-        vRingXY = position.xy;
-        vPlanetPos = uRingRight * position.x + uRingForward * position.y;
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */`
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform float uInnerR;
-      uniform float uOuterR;
-      uniform float uPlanetR;
-      uniform float uOpticalDepth;
-      uniform float uIceFraction;
-      uniform float uSeed;
-      uniform vec2 uGaps;
-      uniform vec3 uPlanetTint;
-      uniform vec3 uAtmoRimColor;
-      uniform float uAtmoRimStrength;
-      uniform float uOpacity;
-      uniform float uTime;
-      uniform vec3 uCameraLocal;
-      uniform vec3 uRingNormal;
-      uniform vec3 uStarDir0;
-      uniform vec3 uStarColor0;
-      uniform float uStarEnergy0;
-      uniform vec3 uStarDir1;
-      uniform vec3 uStarColor1;
-      uniform float uStarEnergy1;
-      uniform vec2 uStarAngularRadius;
-      uniform float uArc;
-      varying vec3 vPlanetPos;
-      varying vec2 vRingXY;
-
-      ${RING_PROFILE_GLSL}
-
-      ${RING_NOISE_GLSL}
-
-      ${planetUmbra(false)}
-      ${ringLighting(false)}
-
-      void main() {
-        float r = length(vRingXY);
-        float span = max(uOuterR - uInnerR, 1.0);
-        float u = (r - uInnerR) / span;
-        float phi = atan(vRingXY.y, vRingXY.x);
-        ${ringStructure(false)}
-
-        // Composition-driven multi-band ring color with crisp alternating mineral contrast
-        float s1 = uSeed * 62.8318;
-        float r1 = 0.5 + 0.5 * sin(uPerturbed * 34.0 + s1);
-        float r2 = 0.5 + 0.5 * sin(uPerturbed * 89.0 - s1 * 1.73 + r1 * 1.4);
-        float r3 = 0.5 + 0.5 * sin(uPerturbed * 235.0 + s1 * 2.7);
-        vec3 rockA = vec3(0.42, 0.32, 0.24);
-        vec3 rockB = vec3(0.72, 0.55, 0.40);
-        vec3 midA = vec3(0.64, 0.55, 0.44);
-        vec3 midB = vec3(0.92, 0.86, 0.76);
-        vec3 iceA = vec3(0.66, 0.78, 0.91);
-        vec3 iceB = vec3(0.95, 0.97, 1.0);
-        float ice = uIceFraction;
-        vec3 loCol = ice < 0.5
-          ? mix(rockA, midA, ice * 2.0)
-          : mix(midA, iceA, (ice - 0.5) * 2.0);
-        vec3 hiCol = ice < 0.5
-          ? mix(rockB, midB, ice * 2.0)
-          : mix(midB, iceB, (ice - 0.5) * 2.0);
-        float bandMix = clamp(r1 * 0.40 + r2 * 0.32 + r3 * 0.24 + (u > uGaps.x ? 0.14 : 0.0) - (u < 0.21 ? 0.26 : 0.0), 0.0, 1.0);
-        vec3 albedo = mix(loCol, hiCol, bandMix);
-        albedo = mix(albedo, albedo * normalize(max(uPlanetTint, vec3(0.18))) * 1.32, 0.14);
-        float crepeDark = 1.0 - 0.42 * (1.0 - smoothstep(0.16, 0.25, u));
-        albedo *= crepeDark * clamp(0.82 + 0.42 * relief + 0.34 * wakes, 0.34, 1.26);
-
-        vec3 viewDir = normalize(uCameraLocal - vPlanetPos);
-        vec3 N = normalize(uRingNormal);
-        vec3 color = shadeRingStar(vPlanetPos, viewDir, N, albedo, tauDetail,
-          normalize(uStarDir0), uStarColor0, uStarEnergy0, uStarAngularRadius.x);
-        color += shadeRingStar(vPlanetPos, viewDir, N, albedo, tauDetail,
-          normalize(uStarDir1), uStarColor1, uStarEnergy1, uStarAngularRadius.y);
-        // Subtle galactic starlight floor so night-side rings are still gently legible
-        color += albedo * vec3(0.016, 0.020, 0.028);
-
-        ${ringTransmission(false)}
-        gl_FragColor = vec4(color, alpha);
-        #include <logdepthbuf_fragment>
-      }
-    `,
   });
   material.forceSinglePass = true;
   material.userData.ringSpec = spec;
@@ -440,7 +344,6 @@ export function buildPlanetaryRing(body, {
   if (body.isGasGiant) {
     const near = new THREE.ShaderMaterial({
       uniforms: { ...material.uniforms, uArc: { value: 1 } },
-      vertexShader: material.vertexShader, fragmentShader: material.fragmentShader,
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
     });
     near.forceSinglePass = true;

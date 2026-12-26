@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { webgpuPort } from '../webgpu/registry.js';
-import { rainGLSL } from './rain-shader.js';
 import { RainRoof, weatherFilm } from './precipitation.js';
 
 function quadGeometry(count, rand) {
@@ -56,7 +55,7 @@ export class RainSystem {
     };
     this.uniforms = shared;
     const material = splash => new THREE.ShaderMaterial({
-      uniforms: shared, ...rainGLSL(splash), transparent: true, depthWrite: false,
+      uniforms: shared, transparent: true, depthWrite: false,
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, forceSinglePass: true,
     });
     this.drops = new THREE.Mesh(quadGeometry(drops, rand), material(false));

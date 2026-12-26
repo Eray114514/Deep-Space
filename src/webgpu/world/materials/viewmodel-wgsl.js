@@ -561,16 +561,15 @@ ${windowDepth ? webglWindowFragmentWGSL() : '@fragment fn fs(in: VOut) -> @locat
 export const muzzleFlashWGSL = buildMuzzleFlashWGSL(false);
 export const muzzleFlashSuppressedWGSL = buildMuzzleFlashWGSL(true);
 
-// The PAC-9 and viewmodel-kit share the colour calculation. Only the kit
-// includes three's logarithmic depth chunks.
+// The PAC-9 and viewmodel-kit share the colour calculation. Only the PAC-9
+// asks for window depth.
 const pac9MuzzleFlashWGSL = buildMuzzleFlashWGSL(false, true);
 const pac9MuzzleFlashSuppressedWGSL = buildMuzzleFlashWGSL(true, true);
 
-export function portViewmodelMuzzleFlash(material, suppressed = false) {
-  const usesLogDepth = material.fragmentShader.includes('<logdepthbuf_fragment>');
-  const code = usesLogDepth
-    ? (suppressed ? muzzleFlashSuppressedWGSL : muzzleFlashWGSL)
-    : (suppressed ? pac9MuzzleFlashSuppressedWGSL : pac9MuzzleFlashWGSL);
+export function portViewmodelMuzzleFlash(material, suppressed = false, windowDepth = false) {
+  const code = windowDepth
+    ? (suppressed ? pac9MuzzleFlashSuppressedWGSL : pac9MuzzleFlashWGSL)
+    : (suppressed ? muzzleFlashSuppressedWGSL : muzzleFlashWGSL);
   material.userData.wgslWorld = {
     code,
     layout: MUZZLE_FLASH_LAYOUT,

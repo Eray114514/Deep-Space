@@ -360,28 +360,3 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
 
 const TYPES = { f32: 'float', i32: 'int', bool: 'bool', vec2f: 'vec2', vec3f: 'vec3', vec4f: 'vec4' };
 
-/** Translate the restricted WGSL above to GLSL ES 3.00. */
-export function toGLSL(source) {
-  const type = (name) => {
-    if (!TYPES[name]) throw new Error(`exhaust shader: no GLSL type for ${name}`);
-    return TYPES[name];
-  };
-  const code = source
-    .replace(/\bconst\s+(\w+)\s*:\s*(\w+)\s*=/g, (_, name, t) => `const ${type(t)} ${name} =`)
-    .replace(/\bfn\s+(\w+)\s*\(([^)]*)\)\s*->\s*(\w+)\s*\{/g, (_, name, params, result) => {
-      const list = params.split(',').map((p) => p.trim()).filter(Boolean).map((p) => {
-        const [n, t] = p.split(':').map((part) => part.trim());
-        return `${type(t)} ${n}`;
-      });
-      return `${type(result)} ${name}(${list.join(', ')}) {`;
-    })
-    .replace(/\b(?:let|var)\s+(\w+)\s*:\s*(\w+)\s*=/g, (_, name, t) => `${type(t)} ${name} =`)
-    .replace(/\bvec([234])f\(/g, 'vec$1(')
-    .replace(/\bf32\(/g, 'float(')
-    .replace(/\bi32\(/g, 'int(')
-    .replace(/\binverseSqrt\(/g, 'inversesqrt(')
-    .replace(/\bU\./g, '');
-  const stray = /\b(?:let|var|fn)\b|\bselect\(|:\s*(?:f32|i32|vec[234]f)\b/.exec(code);
-  if (stray) throw new Error(`exhaust shader: untranslated WGSL near "${code.slice(stray.index, stray.index + 40)}"`);
-  return code;
-}

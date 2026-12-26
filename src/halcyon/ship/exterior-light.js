@@ -11,7 +11,6 @@ export const berthUniforms = {
   uBerthPad: { value: new THREE.Vector3() }, // longitudinal station, lift, aperture
 };
 
-export const berthGLSL = Object.keys(berthUniforms).map(name => 'uniform vec3 ' + name + ';').join('\n');
 
 // One lighting model for both renderers. Only the local declarations and
 // constructors differ. Use inverse-square soft edges to integrate the source

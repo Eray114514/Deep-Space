@@ -657,11 +657,11 @@ export class UI {
   }
 
   setGraphicsSettings(settings, profile, device = {}) {
-    const { gpu = '', lowPowerGpu = false, recommendedQuality = profile.id, actualBackend = '' } = device;
+    const { gpu = '', lowPowerGpu = false, recommendedQuality = profile.id } = device;
     const panel = this.els.graphicsPanel;
     if (!panel) return;
     this._graphicsArgs = [settings, profile, device];
-    this.graphicsMenu.configure(settings, recommendedQuality, actualBackend === 'webgpu');
+    this.graphicsMenu.configure(settings, recommendedQuality);
     // "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x…) Direct3D11 …)" → the model.
     const model = /^ANGLE \([^,]+,\s*(.+?)\s*(?:\(0x[0-9a-f]+\)|Direct3D|OpenGL|Vulkan|Metal|,|\))/i.exec(gpu)?.[1];
     this._setText(this.els.graphicsGpu, model || gpu || t('perf.unknownGpu'));

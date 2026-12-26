@@ -110,43 +110,6 @@ export function yardLights(bytes) {
     name: 'Zhenhai / yard lights',
     uniforms: { tick: { value: 0 }, night: { value: 0 }, height: { value: 1080 }, gain: { value: 1 } },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: /* glsl */`
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      attribute vec4 aLamp, aGlow;
-      uniform float tick, night, height, gain;
-      varying vec3 colour;
-      varying float level;
-      void main() {
-        vec3 world = (modelMatrix*vec4(position,1.0)).xyz;
-        vec3 toEye = cameraPosition-world;
-        float range = max(length(toEye),1.0);
-        vec3 away = toEye/range;
-        vec4 lamp = vec4(mat3(modelMatrix)*aLamp.xyz,aLamp.w);
-        vec4 glow = aGlow;
-        float scale = projectionMatrix[1][1]*height*0.5;
-        ${glare}
-        vec4 mv = modelViewMatrix*vec4(position,1.0);
-        mv.xyz *= 1.0-min(0.5,(3.0+glow.w*3.0)/range);
-        gl_Position = projectionMatrix*mv;
-        gl_PointSize = size;
-        colour = glow.rgb;
-        level = power;
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: /* glsl */`
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      varying vec3 colour;
-      varying float level;
-      void main() {
-        #include <logdepthbuf_fragment>
-        vec2 p = gl_PointCoord*2.0-1.0;
-        ${disc}
-        gl_FragColor = vec4(radiance,1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
   });
   const points = new THREE.Points(geometry, port(material));
   points.name = 'Zhenhai / lights';

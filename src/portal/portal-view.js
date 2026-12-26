@@ -33,7 +33,7 @@ export class PortalView {
     // Everything after the participating media is a display transform owned
     // by the main view, plus the ship, which only exists on the viewer's side.
     for (const pass of [pipeline.warp, pipeline.foregroundPass, pipeline.parkedInteriorPass,
-      pipeline.temporalAA, pipeline.bloom, pipeline.outputPass, pipeline.grade, pipeline.smaa,
+      pipeline.bloom, pipeline.grade, pipeline.smaa,
       pipeline.portalComposite]) {
       if (pass) pass.enabled = false;
     }

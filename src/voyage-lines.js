@@ -6,7 +6,6 @@
 // HALCYON body coordinates, metres, nose at -Z.
 // One source runs on both renderers, see exhaust-shader.js for the subset.
 import * as THREE from 'three';
-import { toGLSL } from './halcyon/ship/exhaust-shader.js';
 import { makeRng } from './rng.js';
 import { webgpuPort } from './webgpu/registry.js';
 
@@ -161,32 +160,9 @@ export function createVoyageLines(field, shared) {
   const geometry = ribbons(tracePaths(field)), uniforms = {};
   for (const [name] of LINES_LAYOUT) uniforms[name] = { value: new THREE.Vector4() };
   uniforms.uAhead = shared;
-  const common = `
-    ${LINES_LAYOUT.map(([name]) => `uniform vec4 ${name};`).join('\n')}
-    varying vec4 vRun; varying vec4 vTint;
-    ${toGLSL(linesSource)}`;
   const material = new THREE.ShaderMaterial({
     name: 'voyage lines',
     uniforms,
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      attribute vec3 aAhead; attribute vec4 aRun;
-      ${common}
-      void main() {
-        vec3 eye = (cameraPosition - modelMatrix[3].xyz) * mat3(modelMatrix);
-        vRun = aRun;
-        vTint = sparkTint(position, aRun, eye);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(sparkPoint(position, aAhead, aRun, eye), 1.);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `
-      #include <logdepthbuf_pars_fragment>
-      ${common}
-      void main() {
-        #include <logdepthbuf_fragment>
-        gl_FragColor = sparkLight(vRun, vTint, fwidth(vRun.x));
-      }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });
   material.forceSinglePass = true;

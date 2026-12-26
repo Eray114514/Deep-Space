@@ -368,53 +368,7 @@ function buildRedDotLens(i, e) {
     let u = n.attributes.position, h = n.attributes.uv;
     for (let f = 0; f < u.count; f++) h.setXY(f, (u.getX(f) - r) / (a - r), (u.getY(f) - l) / (c - l));
   }
-  let s = new THREE.ShaderMaterial({ transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uBright: { value: 7 }, uSun: { value: LENS_SUN.dir }, uSunCol: { value: LENS_SUN.color }, uUp: { value: LENS_SUN.up }, uZen: { value: LENS_SKY.zenith }, uHor: { value: LENS_SKY.horizonAway }, uHeld: SHARED_LENS_HELD, uTilt: { value: 0.1 } }, vertexShader: `
-      varying vec3 vView, vFwd, vRight, vUp, vWPos, vWN; varying vec2 vUv;
-      uniform float uTilt;
-      void main(){
-        vUv = uv;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0); vView = mv.xyz;
-        vFwd = (modelViewMatrix * vec4(0.0, 0.0, -1.0, 0.0)).xyz; vRight = (modelViewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz; vUp = (modelViewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
-        vWPos = (modelMatrix * vec4(position, 1.0)).xyz;
-        vWN = normalize(mat3(modelMatrix) * normalize(vec3(0.0, -uTilt, 1.0)));   // real sights tilt the glass a few degrees
-        gl_Position = projectionMatrix * mv;
-      }`, fragmentShader: `
-      varying vec3 vView, vFwd, vRight, vUp, vWPos, vWN; varying vec2 vUv;
-      uniform float uBright, uHeld; uniform vec3 uSun, uSunCol, uUp, uZen, uHor;
-      void main(){
-        vec3 d = normalize(vView), fw = normalize(vFwd);
-        float k = max(dot(d, fw), 1e-3);
-        vec2 a = vec2(dot(d, normalize(vRight)), dot(d, normalize(vUp))) / k;      // tangent of the angle off the bore axis
-        float r = length(a), px = max(fwidth(r), 1e-5);
-        float dotR = max(0.0011, px * 0.9), ringW = max(0.00045, px * 0.6);
-        float dotI = 1.0 - smoothstep(dotR - px, dotR + px, r);
-        float ring = 1.0 - smoothstep(ringW - px * 0.5, ringW + px, abs(r - 0.0128));
-        float ang = atan(a.y, a.x);
-        float tick = (1.0 - smoothstep(0.0, px * 1.2 + 0.0004, min(abs(a.x), abs(a.y)))) * step(0.0128, r) * (1.0 - smoothstep(0.0165, 0.0175, r));
-        float ret = clamp(dotI + ring * 0.8 + tick * 0.8, 0.0, 1.0);
-        // faint halo so the bloom has something to hold on to
-        ret += 0.05 * exp(-r * r / 0.00002);
-        vec3 retCol = vec3(1.0, 0.11, 0.045) * ret * uBright;
-        // coated glass: sky/sun reflection through a ruby-teal dichroic coating, stronger at grazing angles
-        vec3 wv = normalize(vWPos - cameraPosition); vec3 n = normalize(vWN); if (dot(n, wv) > 0.0) n = -n;
-        vec3 rf = reflect(wv, n);
-        float fres = pow(1.0 - abs(dot(wv, n)), 3.0);
-        vec3 sky = mix(uHor, uZen, clamp(dot(rf, uUp) * 1.4 + 0.2, 0.0, 1.0));
-        float sd = max(dot(rf, uSun), 0.0);
-        sky += uSunCol * (pow(sd, 6.0) * 0.6 + pow(sd, 90.0) * 6.0);
-        // blue -> amber dichroic coating across the glass, a soft diagonal sheen band, and a thin dark edge
-        float band = smoothstep(0.25, 0.5, vUv.x * 0.6 + vUv.y) * (1.0 - smoothstep(0.62, 0.95, vUv.x * 0.6 + vUv.y));
-        vec3 coat = mix(vec3(0.30, 0.50, 0.95), vec3(1.0, 0.62, 0.28), clamp(fres * 2.2 + vUv.y * 0.75 - 0.15, 0.0, 1.0));
-        vec2 e = abs(vUv - 0.5) * 2.0; float edge = smoothstep(0.90, 1.0, max(e.x, e.y));
-        float refl = 0.12 + 0.60 * fres + 0.07 * band;
-        // faint emitter glow that stays visible off-axis (what you see of a powered sight from the hip)
-        vec2 eg = (vUv - vec2(0.5, 0.16)) * vec2(1.0, 1.6); retCol += vec3(1.0, 0.10, 0.04) * 0.20 * exp(-dot(eg, eg) * 60.0) * (1.0 - smoothstep(0.985, 0.9995, k));
-        vec3 col = (sky * 1.5 + vec3(0.03, 0.035, 0.045) * uHeld) * coat * refl * (1.0 - edge) + retCol * uHeld;
-        float alpha = clamp(0.20 + 0.32 * fres + 0.05 * band + 0.6 * edge, 0.0, 0.94);
-        gl_FragColor = vec4(col, alpha);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }` }), o = new THREE.Mesh(n, s);
+  let s = new THREE.ShaderMaterial({ transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uBright: { value: 7 }, uSun: { value: LENS_SUN.dir }, uSunCol: { value: LENS_SUN.color }, uUp: { value: LENS_SUN.up }, uZen: { value: LENS_SKY.zenith }, uHor: { value: LENS_SKY.horizonAway }, uHeld: SHARED_LENS_HELD, uTilt: { value: 0.1 } } }), o = new THREE.Mesh(n, s);
   webgpuPort('viewmodel-pac9-reddot')?.(s);
   return o.renderOrder = 5, o;
 }
@@ -433,94 +387,14 @@ function buildMuzzleFlash() {
   s([-l, -c, u], [l, -c, u], [l, c, u], [-l, c, u], 2), s([-l, 0, u + c], [l, 0, u + c], [l, 0, u - c], [-l, 0, u - c], 2), s([-0.05, -0.05, -0.01], [0.05, -0.05, -0.01], [0.05, 0.05, -0.01], [-0.05, 0.05, -0.01], 3), s([-0.03, -0.03, 0.02], [0.03, -0.03, 0.02], [0.03, 0.03, 0.02], [-0.03, 0.03, 0.02], 4);
   let h = new THREE.BufferGeometry();
   h.setAttribute("position", new THREE.Float32BufferAttribute(i, 3)), h.setAttribute("uv", new THREE.Float32BufferAttribute(e, 2)), h.setAttribute("aType", new THREE.Float32BufferAttribute(t, 1)), h.setIndex(n);
-  let f = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uSeed: { value: 0 }, uInt: { value: 0 }, uHeat: { value: 0 }, uJet: { value: 1 } }, vertexShader: `attribute float aType; varying vec2 vUv; varying float vType;
-      void main(){ vUv = uv; vType = aType; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`, fragmentShader: `varying vec2 vUv; varying float vType; uniform float uSeed, uInt, uHeat, uJet;
-      float h1(float n){ return fract(sin(n * 127.1 + uSeed * 311.7) * 43758.5453); }
-      void main(){
-        vec2 p = vUv * 2.0 - 1.0; float r = length(p), a = atan(p.y, p.x); float I = 0.0; vec3 tintc = vec3(1.0, 0.50, 0.16);
-        if (vType < 0.5) {
-          float n1 = 3.0 + floor(h1(1.0) * 3.0), n2 = 5.0 + floor(h1(2.0) * 4.0);
-          float pet = pow(abs(cos(a * n1 * 0.5 + h1(3.0) * 6.283)), 5.0) * (0.55 + 0.45 * h1(4.0));
-          pet += pow(abs(cos(a * n2 * 0.5 + h1(5.0) * 6.283)), 14.0) * 0.55;
-          float reach = 0.35 + 0.65 * pet;
-          I = (0.25 + pet) * smoothstep(reach, reach * 0.15, r) * (0.75 + 0.25 * sin(r * 26.0 + h1(6.0) * 20.0));
-        } else if (vType < 1.5) {
-          float y = vUv.y, x = p.x * (1.0 + 0.5 * sin(y * 17.0 + h1(7.0) * 30.0) * y);
-          float wdt = mix(0.20, 0.75, smoothstep(0.0, 0.35, y)) * (1.0 - y * 0.75);
-          I = exp(-x * x / (wdt * wdt * 0.35)) * pow(1.0 - y, 1.4) * (0.7 + 0.3 * sin(y * 31.0 + h1(8.0) * 9.0)) * 0.9;
-        } else if (vType < 2.5) {
-          float u = abs(p.x), len = 0.55 + 0.45 * h1(9.0 + step(0.0, p.x));
-          float wv = p.y * (1.0 + u * 3.0) + 0.12 * sin(u * 14.0 + h1(10.0) * 20.0) * u;
-          I = exp(-wv * wv * 22.0) * smoothstep(len, 0.06, u) * smoothstep(0.02, 0.10, u) * 0.85 * uJet;
-        } else if (vType < 3.5) {
-          I = exp(-r * r * 5.0) * 2.4 * smoothstep(1.0, 0.6, r); tintc = vec3(1.0, 0.82, 0.58);
-        } else {
-          gl_FragColor = vec4(vec3(1.0, 0.28, 0.06) * exp(-r * r * 4.0) * smoothstep(1.0, 0.5, r) * uHeat, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-          return;
-        }
-        vec3 col = mix(tintc, vec3(1.0, 0.90, 0.70), clamp(I * I * 0.7, 0.0, 1.0)) * I * uInt;
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }` }), p = new THREE.Mesh(h, f);
-  webgpuPort('viewmodel-muzzle-flash')?.(f, false);
+  let f = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uSeed: { value: 0 }, uInt: { value: 0 }, uHeat: { value: 0 }, uJet: { value: 1 } } }), p = new THREE.Mesh(h, f);
+  webgpuPort('viewmodel-muzzle-flash')?.(f, false, true);
   return p.renderOrder = 10, p.frustumCulled = false, p;
 }
-var RAIN_WETNESS = { value: 1 }, DETAIL_COMMON_GLSL = `
-varying vec3 vObjP; varying vec3 vWNrm; varying vec3 vONrm; uniform float uKind; uniform float uRain;
-float dh3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-float dn3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(dh3(i), dh3(i + vec3(1,0,0)), f.x), mix(dh3(i + vec3(0,1,0)), dh3(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(dh3(i + vec3(0,0,1)), dh3(i + vec3(1,0,1)), f.x), mix(dh3(i + vec3(0,1,1)), dh3(i + vec3(1,1,1)), f.x), f.y), f.z); }
-vec2 dh2(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
-vec2 dDrops(vec2 uv, float cell, float seed){ vec2 g = uv / cell, i = floor(g), f = fract(g); float best = 0.0;
-  for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) { vec2 o = vec2(float(a), float(b)); vec2 r = dh2(i + o + seed);
-    float keep = step(0.70, fract(r.x * 7.31 + r.y * 3.17)); vec2 c = o + 0.2 + 0.6 * r; float rad = (0.16 + 0.22 * fract(r.x * 13.7)) * keep;
-    float d = length(f - c); best = max(best, sqrt(max(rad * rad - d * d, 0.0))); }
-  return vec2(best * cell, step(1e-6, best)); }
-vec3 dBump(vec3 N, float h){ vec3 dpdx = dFdx(-vViewPosition), dpdy = dFdy(-vViewPosition); float dhx = dFdx(h), dhy = dFdy(h);
-  vec3 r1 = cross(dpdy, N), r2 = cross(N, dpdx); float det = dot(dpdx, r1); vec3 g = sign(det) * (dhx * r1 + dhy * r2);
-  return normalize(abs(det) * N - g); }
-`, DETAIL_ROUGHNESS_GLSL = `
-vec3 dP = vObjP; vec3 dAn = abs(vONrm);
-vec2 dUV = (dAn.y > dAn.x && dAn.y > dAn.z) ? dP.xz : (dAn.x > dAn.z ? dP.zy : dP.xy);
-float dSm = dn3(dP * 36.0), dSm2 = dn3(dP * 150.0 + 7.0), dFine = dn3(dP * 2400.0);
-float dHt = 0.0, dR = 0.0;
-if (uKind < 0.5) {
-  float scuff = smoothstep(0.70, 0.9, dn3(dP * vec3(420.0, 420.0, 26.0) + 3.0));
-  float smudge = smoothstep(0.55, 0.8, dn3(dP * 55.0 + 11.0));
-  dR = (dSm - 0.5) * 0.20 + (dSm2 - 0.5) * 0.10 + (dFine - 0.5) * 0.08 + scuff * 0.18 - smudge * 0.12;
-  dHt = dFine * 0.000010 - scuff * 0.000015;
-} else if (uKind < 1.5) {
-  float ring = sin(dP.z * 5200.0) * 0.5 + 0.5, streak = dn3(vec3(dP.z * 950.0, 1.0, 2.0));
-  dR = (streak - 0.5) * 0.26 + (dSm - 0.5) * 0.14 + (dFine - 0.5) * 0.10;
-  dHt = ring * 0.000014 + dFine * 0.000010;
-} else {
-  float st = dn3(dP * 1500.0) * 0.6 + dn3(dP * 3100.0 + 5.0) * 0.4;
-  dR = (dSm - 0.5) * 0.18 + (st - 0.5) * 0.14 - smoothstep(0.6, 0.85, dSm2) * 0.10;
-  dHt = st * 0.000075;
-}
-float dUp = smoothstep(0.30, 0.75, vWNrm.y) * uRain;
-vec2 dD1 = dDrops(dUV, 0.0046, 3.0), dD2 = dDrops(dUV + 0.31, 0.0023, 9.0);
-float dDrop = max(dD1.y, dD2.y) * dUp, dDropH = max(dD1.x, dD2.x) * dUp;
-float dWet = dUp * (0.5 + 0.5 * smoothstep(0.3, 0.7, dSm));
-roughnessFactor = clamp(roughnessFactor + dR, 0.10, 1.0);
-roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.5, dWet);
-roughnessFactor = mix(roughnessFactor, 0.10, dDrop);
-diffuseColor.rgb *= 1.0 - 0.18 * dWet;
-`, DETAIL_NORMAL_GLSL = `
-normal = dBump(normal, dHt + dDropH * 0.32);
-`;
+var RAIN_WETNESS = { value: 1 };
 function applyDetailShader(i, e) {
   return i.onBeforeCompile = (t) => {
-    t.uniforms.uKind = { value: e }, t.uniforms.uRain = RAIN_WETNESS, t.vertexShader = t.vertexShader.replace("#include <common>", `#include <common>
-varying vec3 vObjP; varying vec3 vWNrm; varying vec3 vONrm;`).replace("#include <begin_vertex>", `#include <begin_vertex>
-vObjP = position; vONrm = normal; vWNrm = normalize(mat3(modelMatrix) * normal);`), t.fragmentShader = t.fragmentShader.replace("#include <common>", `#include <common>
-` + DETAIL_COMMON_GLSL).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-` + DETAIL_ROUGHNESS_GLSL).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-` + DETAIL_NORMAL_GLSL);
+    t.uniforms.uKind = { value: e }, t.uniforms.uRain = RAIN_WETNESS;
   }, i.customProgramCacheKey = () => "pac9-detail-" + e, webgpuPort('viewmodel-pac9-detail')?.(i, e), i;
 }
 var Vec3 = THREE.Vector3, Quaternion = THREE.Quaternion, MAG_SIZE = 30, RESERVE = 150, RPM = 720, DAMAGE = 26, RANGE = 300, POSE_HIP = { p: [0.118, -0.122, -0.275], r: [0.034, 0.085, -0.03] }, POSE_ADS = { p: [0, -PAC9.sightY, -0.135], r: [0, 0, 0] }, POSE_SPRINT = { p: [-0.035, 4e-3, 0.03], r: [-0.04, 0.62, 0.26] }, POSE_RELOAD = { p: [-0.03, 0.1, -0.02], r: [0.46, 0.22, -0.8] }, RELOAD_TIME = 2.1, RELOAD_EMPTY_TIME = 2.72, smootherstep = (i) => (i = saturate(i), i * i * i * (i * (6 * i - 15) + 10)), spring = (i, e) => ({ x: 0, v: 0, k: i, c: e });

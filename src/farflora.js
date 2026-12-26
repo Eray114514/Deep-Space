@@ -25,7 +25,7 @@ import * as THREE from 'three';
 import { hash3i, hashFloat } from './rng.js';
 import { buildFlora } from './flora.js';
 import { TIME, WIND, WIND_AXIS } from './shaders.js';
-import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
+import { disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
 import { barkOf } from './vegetation/bark-catalog.js';
 import { nursery, treesGrown } from './vegetation/tree-nursery.js';
 import { SCRUB_KINDS } from './vegetation/scrub-country.js';
@@ -36,7 +36,7 @@ import { VOXELS_FROM, treeVoxels } from './vegetation/tree-voxels.js';
 import { growCanopy } from './vegetation/canopy-texture.js';
 import { TREE_LOD } from './vegetation/tree-lod.js';
 import { treePick } from './vegetation/tree-lanes.js';
-import { CROWN_DEPTH, CROWN_FAR, CROWN_NEAR, LEVEL_LIGHT, standHeights, standStrength } from './vegetation/stand-tone.js';
+import { LEVEL_LIGHT, standHeights, standStrength } from './vegetation/stand-tone.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 export const FAR_FLORA_ENABLED = true;
@@ -125,250 +125,11 @@ const Y = new THREE.Vector3(0, 1, 0);
 // hemisphere + backlit foliage shading on the GPU.
 // `aRand` is the tree's stable random number; `aBorn` is its tile reveal epoch.
 function applyTreeField(material, uniforms, tier, depthOnly = false) {
-  const lo = tier.lo.toFixed(1), hi = Number.isFinite(tier.hi) ? tier.hi.toFixed(1) : '1.0e9';
-  const hasHi = Number.isFinite(tier.hi), hasLo = tier.lo > 0;
-  const loFrac = BAND_LO_FRAC.toFixed(2);
-  const shMid = SHADOW_MID_FRAC.toFixed(2);
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-          uniform vec3 uCamL;
-          uniform float uAltK;
-          uniform float uTreeTime;
-          uniform float uRevealTime;
-          uniform vec4 uTreeWind;
-          uniform vec3 uTreeWindAxis;
-          uniform vec2 uTreeWindPhase;
-          uniform vec3 uTreeSunDir;
-          attribute float aRand;
-          attribute float aBorn;
-          ${depthOnly ? 'varying float vTreeLeaf;' : `
-          varying vec2 vTreeFade;
-          varying vec2 vTreeUv;
-          varying vec3 vTreeShading;
-          varying float vTreeDist;`}
-          // share of horizon trees kept at distance d; mirrored on the CPU
-          float horizonKeep(float d) {
-            return mix(1.0, ${HORIZON_KEEP_RIM.toFixed(2)}, smoothstep(${HORIZON_THIN_FROM.toFixed(1)}, ${RIM_M.toFixed(1)}, d));
-          }
-          ${DISTURBANCE_GLSL}
-          // a blown-over tree pivots about its base, away from the downwash;
-          // interior hull trees slide clear rather than scaling to zero.
-          mat3 treeBend() {
-            #ifdef USE_INSTANCING
-              vec4 dist = plantDisturbance(instanceMatrix[3].xyz, normalize(instanceMatrix[1].xyz),
-                aRand, 1.53, 1.0);
-              return plantBendMatrix(dist, mat3(instanceMatrix));
-            #else
-              return mat3(1.0);
-            #endif
-          }
-          vec3 treeHullSlide(vec3 base, mat3 instRot) {
-            vec3 worldSlide = vec3(0.0);
-            for (int i = 0; i < 8; i++) {
-              if (uDistRight[i].w <= 0.5 || (uDistData[i].x <= 1e-4 && uDistData[i].z <= 1e-4)) continue;
-              vec3 off = base - uDistPos[i].xyz;
-              vec3 fwd = uDistFwd[i].xyz;
-              vec3 right = uDistRight[i].xyz;
-              float sx = dot(off, right);
-              float sz = -dot(off, fwd);
-              if (sx * sx + sz * sz > 1600.0) continue;
-              vec3 fp = distShipFootprint(sx, sz, aRand);
-              float clearMargin = 2.2 + 1.4 * aRand;
-              if (fp.z < clearMargin) {
-                float slideDist = clearMargin - fp.z;
-                float tFail = 0.12 + 0.16 * aRand;
-                float u = (uDistData[i].z - tFail) / 1.0;
-                float slideT = smoothstep(0.0, 0.65, u);
-                vec3 upS = normalize(cross(right, fwd));
-                float dy = 0.0;
-                if (uDistFwd[i].w > 0.5) {
-                  float h0 = distSampleTerrain(i, sx, sz).x;
-                  float h1 = distSampleTerrain(i, sx + fp.x * slideDist, sz + fp.y * slideDist).x;
-                  dy = (h1 - h0) * slideT;
-                }
-                worldSlide += (right * fp.x - fwd * fp.y) * (slideDist * slideT) + upS * dy;
-              }
-            }
-            return inverse(instRot) * worldSlide;
-          }`)
-      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-          objectNormal = treeBend() * objectNormal;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-          #ifdef USE_INSTANCING
-          {
-            vec3 treeBase = instanceMatrix[3].xyz;
-            float d = distance(treeBase, uCamL);
-            float jitter = 1.0 + (aRand - 0.5) * ${(BAND_JITTER * 2).toFixed(2)};
-            float lo = ${lo} * jitter, hi = ${hi} * jitter;
-            float tileReveal = smoothstep(0.0, 0.65, uRevealTime - aBorn);
-            ${depthOnly ? `
-            vTreeLeaf = step(0.0, uv.x);
-            // Shadow casters switch cleanly at one deterministic distance per
-            // tree — zero overlapping double casters and zero shadow-map dither
-            // noise when moving across texels.
-            float g = uAltK * ${hasLo ? `step(lo * ${shMid}, d)` : '1.0'} * ${hasHi ? `step(d, hi * ${shMid})` : '1.0'} * step(0.35, tileReveal);` : `
-            vTreeUv = uv;
-            vTreeDist = d;
-            // x: fading in from the coarser side (and newly streamed tile reveal),
-            // y: fading out to the finer side. Strictly ordered smoothstep edges.
-            vTreeFade = vec2(${hasHi ? `1.0 - smoothstep(hi * ${loFrac}, hi, d)` : '1.0'} * tileReveal, ${hasLo ? `smoothstep(lo * ${loFrac}, lo, d)` : '1.0'});
-            float g = uAltK * ${hasLo ? `step(lo * ${loFrac}, d)` : '1.0'} * ${hasHi ? 'step(d, hi)' : '1.0'} * (0.86 + 0.14 * tileReveal);`}
-            ${tier.name === 'horizon' ? `
-            float r2 = fract(aRand * 7.13);
-            float rim = ${RIM_M.toFixed(1)} * (0.72 + 0.28 * r2);
-            g *= 1.0 - smoothstep(rim * 0.82, rim, d);
-            // thin the horizon out with distance, one tree at a time
-            float keep = horizonKeep(d);
-            g *= 1.0 - smoothstep(keep - 0.07, keep, r2);` : ''}
-            vec4 treeView = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-            if (!isOrthographic && treeView.z > 55.0) g = 0.0;
-            // wind: the crown leans gently, the trunk base stays put.
-            // Origin-rebased wind phase prevents sway snaps on tile crossings;
-            // shadow pass omits the high-frequency flutter harmonic to avoid
-            // sub-texel shadow-edge sparkling under leafy canopies.
-            float crush = plantPadCrush(treeBase, normalize(instanceMatrix[1].xyz), aRand, 0.46, 0.58);
-            float lift = max(transformed.y, 0.0);
-            float basePhase = treeBase.x * 0.37 + treeBase.z * 0.29;
-            float p1 = basePhase + uTreeWindPhase.x + aRand * 6.283185;
-            ${depthOnly ? `
-            float sway = (0.62 * sin(uTreeTime * 0.85 + p1)) * (0.35 + uTreeWind.w) + 0.36;` : `
-            float p2 = basePhase * 1.67 + uTreeWindPhase.y + aRand * 10.4929;
-            float sway = (0.62 * sin(uTreeTime * 0.85 + p1) + 0.26 * sin(uTreeTime * 1.95 + p2))
-              * (0.35 + uTreeWind.w) + 0.36;`}
-            float bend = lift * lift * 0.00105 * uTreeWind.z * (1.0 - crush * 0.85) * ${tier.name === 'horizon' ? '0.0' : '1.0'};
-            vec2 flow = vec2(dot(uTreeWindAxis, normalize(instanceMatrix[0].xyz)),
-                             dot(uTreeWindAxis, normalize(instanceMatrix[2].xyz)));
-            transformed.xz += flow * sway * bend;
-            ${depthOnly && tier.name === 'far' ? `
-            // At 230..850 m a shadow-map texel is 1.2..2.5 m across; pad the
-            // lower trunk slightly in the shadow pass so it never falls between
-            // texels and leaves the crown shadow detached from its root.
-            float stemMask = smoothstep(5.5, 0.8, max(transformed.y, 0.0)) * step(length(transformed.xz), 0.75) * step(uv.x, 0.0);
-            if (stemMask > 0.001) {
-              vec2 radialXZ = length(transformed.xz) > 1e-4 ? normalize(transformed.xz) : vec2(1.0, 0.0);
-              transformed.xz += radialXZ * (0.48 * stemMask);
-            }` : ''}
-            mat3 bent = treeBend();
-            transformed = bent * transformed + treeHullSlide(treeBase, mat3(instanceMatrix));
-            ${depthOnly ? '' : `
-            vec3 instUp = normalize(instanceMatrix[1].xyz);
-            vec3 worldN = normalize(mat3(instanceMatrix) * objectNormal);
-            float upFactor = clamp(dot(worldN, instUp) * 0.5 + 0.5, 0.0, 1.0);
-            float trunkRootAo = smoothstep(0.0, 2.2, max(transformed.y, 0.0));
-            vec3 localVert = (instanceMatrix * vec4(transformed * g, 1.0)).xyz;
-            vec3 toCam = normalize(uCamL - localVert + vec3(1e-5));
-            float backlit = pow(clamp(dot(toCam, -uTreeSunDir), 0.0, 1.0), 3.0);
-            vTreeShading = vec3(aRand, upFactor * (0.72 + 0.28 * trunkRootAo), backlit);`}
-            transformed *= g;
-          }
-          #endif`);
     if (depthOnly) {
       // wood is solid; a leaf card is cut to its picture
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>
-            varying float vTreeLeaf;`)
-        .replace('#include <alphatest_fragment>', `#ifdef USE_ALPHATEST
-            if ( vTreeLeaf > 0.5 && diffuseColor.a < alphaTest ) discard;
-            #endif`);
     } else {
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>
-            uniform highp sampler2DArray uBarkColor;
-            uniform vec4 uBark;
-            uniform vec3 uBarkMean;
-            uniform vec3 uTreeSunColor;
-            uniform vec3 uTreeSkyColor;
-            uniform vec3 uTreeGroundColor;
-            uniform vec2 uTreeEnvParams;
-            varying vec2 vTreeFade;
-            varying vec2 vTreeUv;
-            varying vec3 vTreeShading;
-            varying float vTreeDist;
-            // Crisp 4x4 Bayer ordered matrix: complementary across adjacent LODs
-            // without salt-and-pepper noise shimmer during walking transitions.
-            float treeDither(vec2 p) {
-              vec2 c = mod(floor(p), 4.0);
-              int idx = int(c.x) + int(c.y) * 4;
-              float b = 0.0;
-              if (idx == 0) b = 0.0; else if (idx == 1) b = 8.0; else if (idx == 2) b = 2.0; else if (idx == 3) b = 10.0;
-              else if (idx == 4) b = 12.0; else if (idx == 5) b = 4.0; else if (idx == 6) b = 14.0; else if (idx == 7) b = 6.0;
-              else if (idx == 8) b = 3.0; else if (idx == 9) b = 11.0; else if (idx == 10) b = 1.0; else if (idx == 11) b = 9.0;
-              else if (idx == 12) b = 15.0; else if (idx == 13) b = 7.0; else if (idx == 14) b = 13.0; else b = 5.0;
-              return (b + 0.5) / 16.0;
-            }`)
-        .replace('void main() {', `void main() {
-            if (vTreeFade.x < 0.999 || vTreeFade.y < 0.999) {
-              float n = treeDither(gl_FragCoord.xy);
-              if (n > vTreeFade.x || n <= 1.0 - vTreeFade.y) discard;
-            }`)
-        // Wood (u < 0) wears the scanned bark, at a luminance of one under the
-        // tree's own colour; this fallback renderer takes its colour only.
-        .replace('#include <map_fragment>', `
-            if (vTreeUv.x >= 0.0) {
-              diffuseColor *= texture2D( map, vMapUv );
-            } else {
-              vec3 barkRgb = texture(uBarkColor, vec3(-vTreeUv.x - 1.0, vTreeUv.y, uBark.x)).rgb;
-              diffuseColor.rgb *= barkRgb / max(dot(uBarkMean, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
-            }`)
-        .replace('#include <alphatest_fragment>', `#ifdef USE_ALPHATEST
-            float isLeafA = step(0.0, vTreeUv.x);
-            // Gently lower foliage cutoff at distance to preserve mipmap crown volume.
-            float effAlphaTest = mix(0.05, alphaTest * mix(1.0, 0.72, smoothstep(55.0, 260.0, vTreeDist)), isLeafA);
-            if ( diffuseColor.a < effAlphaTest ) discard;
-            #endif`)
-        .replace('#include <color_fragment>', `#include <color_fragment>
-            #ifdef USE_COLOR
-              float isLeafC = step(0.0, vTreeUv.x);
-              float rA = vTreeShading.x - 0.5;
-              float rB = fract(vTreeShading.x * 13.73) - 0.5;
-              vec3 treeVar = mix(
-                vec3(1.0 + rB * 0.08, 1.0 + rB * 0.06, 1.0 + rB * 0.04),
-                vec3(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10),
-                isLeafC
-              );
-              diffuseColor.rgb *= treeVar;
-              // leaves in each other's shade, once they run together (stand-tone.js)
-              diffuseColor.rgb *= mix(1.0, ${CROWN_DEPTH}, smoothstep(${CROWN_NEAR}.0, ${CROWN_FAR}.0, vTreeDist) * isLeafC);
-            #endif`)
-        // Foliage normals describe the crown as one rounded volume. Flipping
-        // them on back faces would shade the far side of every card as if it
-        // faced into the tree, turning half the canopy black.
-        .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-            #ifdef DOUBLE_SIDED
-              normal *= faceDirection;
-            #endif`)
-        // Grounded canopy AO (breathable shaded understory, brighter sky-facing crown)
-        // + shadow-respecting backlit leaf subsurface translucency driven strictly by
-        // live atmospherically-transmitted sunlight (ZERO fake constant self-emission!).
-        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-            #ifdef USE_COLOR
-              float isLeafE = step(0.0, vTreeUv.x);
-              float upK = vTreeShading.y;
-              float backlit = vTreeShading.z;
-              // Gentle self-occlusion on indirect fill only (preserves bright forest readability)
-              float crownAo = mix(0.78, 1.12, upK);
-              reflectedLight.indirectDiffuse *= crownAo;
-              // Soft sky-tinted wrap bounce through foliage & dappled understory bounce on trunks
-              vec3 envFillCol = mix(uTreeGroundColor, uTreeSkyColor, mix(0.35, 0.88, upK));
-              float bounceGain = mix(0.32, 0.44, isLeafE) * uTreeEnvParams.y * crownAo;
-              reflectedLight.indirectDiffuse += diffuseColor.rgb * envFillCol * bounceGain;
-              // Overhead leaf diffuse sky/sun transmission: lets sunlit emerald light
-              // filter through the underside of a dense daytime forest canopy (zero at night!)
-              float underCanopy = (1.0 - upK) * isLeafE;
-              vec3 canopyTrans = diffuseColor.rgb * vec3(1.18, 1.34, 0.68)
-                * (uTreeSkyColor * (0.30 * uTreeEnvParams.y) + uTreeSunColor * (0.22 * uTreeEnvParams.x));
-              reflectedLight.indirectDiffuse += canopyTrans * (0.30 + 0.70 * underCanopy) * isLeafE;
-              // Sunlit leaf subsurface transmission: warm chartreuse-gold glow when real
-              // transmitted sunlight hits the crown (scales to 0 automatically at twilight/night!)
-              float directLit = smoothstep(0.004, 0.09, dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722)));
-              float outerCrown = mix(0.45, 1.0, upK);
-              vec3 sssTint = diffuseColor.rgb * vec3(1.28, 1.22, 0.48);
-              vec3 leafTrans = sssTint * uTreeSunColor * ((0.08 + 0.50 * backlit) * uTreeEnvParams.x)
-                * isLeafE * mix(0.46 * outerCrown, 1.0, directLit);
-              reflectedLight.directDiffuse += leafTrans;
-            #endif`);
     }
   };
   material.customProgramCacheKey = () => 'tree-field-v8-bark-' + tier.name + (depthOnly ? '-depth' : '');

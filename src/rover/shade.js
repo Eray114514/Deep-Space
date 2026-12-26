@@ -40,10 +40,7 @@ function sheet(across, along, shells) {
 export class Shade {
   #mesh(geometry) {
     const uniforms = { uAmount: { value: new THREE.Vector4(1, 1, 0, 0) } };
-    const material = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false,
-      vertexShader: 'attribute vec3 aPlan; varying vec3 v; void main() { v = aPlan; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec4 uAmount; varying vec3 v; float sh(vec2 d, float b) { float r = length(max(d, 0.0)) / b; return exp(-r * r); }
-        void main() { vec2 p = vec2(abs(v.x), v.y); gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - pow(max(1e-3, ${shadeBody('vec2')}), uAmount.x * v.z)); }` });
+    const material = new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false });
     material.name = 'rover-shade'; webgpuPort('rover-shade')?.(material);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'rover-shade'; mesh.castShadow = false; mesh.renderOrder = 1; mesh.frustumCulled = false;

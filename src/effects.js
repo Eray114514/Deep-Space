@@ -97,44 +97,6 @@ export class SkyDome {
         uHorizonOnly: { value: 0 },
         uSunset: { value: 0 },
       },
-      vertexShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          #include <logdepthbuf_vertex>
-        }`,
-      fragmentShader: /* glsl */`
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform vec3 uUp, uSunDir, uHorizon, uZenith, uSunTint;
-        uniform vec3 uSecondarySunDir, uSecondarySunTint;
-        uniform float uAlpha, uHorizonOnly, uSecondarySunEnergy, uSunset;
-        varying vec3 vDir;
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec3 dir = normalize(vDir);
-          float u = dot(dir, uUp);
-          float t = pow(clamp(1.0 - max(u, 0.0), 0.0, 1.0), 3.2);
-          vec3 col = mix(uZenith, uHorizon * 0.92, t);
-          float sd = max(dot(dir, uSunDir), 0.0);
-          float duskBand = uSunset * pow(clamp(1.0 - abs(u), 0.0, 1.0), 1.7);
-          float forwardDusk = pow(sd, 2.2);
-          float antiDusk = pow(max(dot(dir, -uSunDir), 0.0), 1.5);
-          vec3 dusk = mix(vec3(0.105, 0.018, 0.075),
-            vec3(1.05, 0.13, 0.012), forwardDusk);
-          dusk += vec3(0.055, 0.014, 0.105) * antiDusk;
-          col = mix(col, dusk, duskBand * 0.68);
-          col += uSunTint * (pow(sd, 700.0) * 1.3 + pow(sd, 16.0) * 0.16);
-          float sd2 = max(dot(dir, uSecondarySunDir), 0.0);
-          col += uSecondarySunTint * (pow(sd2, 700.0) * 1.3
-            + pow(sd2, 16.0) * 0.16) * uSecondarySunEnergy;
-          float directional = mix(1.0, pow(1.0 - abs(u), 3.0), uHorizonOnly);
-          float a = uAlpha * directional * (u < 0.0 ? max(0.0, 1.0 + u * 2.4) : 1.0);
-          gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
-        }`,
       side: THREE.BackSide,
       transparent: true,
       depthWrite: false,

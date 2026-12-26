@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { webgpuPort } from '../../webgpu/registry.js';
 import { EXHAUST_SHAPE, PROXY_STATIONS, exhaustBounds, exhaustLook } from './exhaust-shape.js';
-import { EXHAUST_CORE, EXHAUST_LAYOUT, EXHAUST_SHAPE_FN, toGLSL } from './exhaust-shader.js';
+import { EXHAUST_LAYOUT } from './exhaust-shader.js';
 
 // The engine marker is on the crown of the chevron, 31 cm outboard of centre.
 const NODE_TO_ORIGIN = [-0.31, 0, 0];
@@ -121,7 +121,6 @@ function noiseTexture() {
   return texture;
 }
 
-const UNIFORM_GLSL = EXHAUST_LAYOUT.map(([name, type]) => `uniform ${type.replace('f', '')} ${name};`).join('\n');
 
 function exhaustMaterial(noise) {
   const uniforms = { uNoise: { value: noise } };
@@ -136,86 +135,6 @@ function exhaustMaterial(noise) {
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     forceSinglePass: true,
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      ${UNIFORM_GLSL}
-      varying vec3 vLocal;
-      varying vec3 vCamLocal;
-      varying float vSide;
-      ${toGLSL(EXHAUST_SHAPE_FN)}
-      void main() {
-        float toMid = clamp(position.z * 2.0, 0.0, 1.0);
-        float toFar = clamp(position.z * 2.0 - 1.0, 0.0, 1.0);
-        float xn = position.x * BX0;
-        vec3 nearP = vec3(xn, position.y * BY0, chevron(clamp(xn, -HW, HW)) - CAP_INSET);
-        float zm = TAPER * uBox.z;
-        float fm = (zm - Z_NEAR) / (uBox.z - Z_NEAR);
-        vec3 midP = vec3(position.x * mix(BX0, uBox.x, fm), position.y * mix(BY0, uBox.y, fm), zm);
-        vec3 farP = vec3(position.x * uBox.x, position.y * uBox.w, uBox.z);
-        vec3 local = mix(mix(nearP, midP, toMid), farP, toFar);
-        vec4 world = modelMatrix * vec4(local, 1.0);
-        vec3 bx = modelMatrix[0].xyz;
-        vec3 by = modelMatrix[1].xyz;
-        vec3 bz = modelMatrix[2].xyz;
-        vec3 delta = cameraPosition - modelMatrix[3].xyz;
-        vCamLocal = vec3(dot(delta, bx), dot(delta, by), dot(delta, bz))
-          / max(vec3(dot(bx, bx), dot(by, by), dot(bz, bz)), vec3(1e-8));
-        vLocal = local;
-        // -1 on the mirrored port nacelle: world-space bends flip with it;
-        // magnitude 2 signals that the camera sits inside the frustum.
-        float len = uBox.z;
-        float kx = (uBox.x - BX0) / (len - Z_NEAR);
-        float ky = (uBox.y - BY0) / (len - Z_NEAR);
-        float kt = (BY0 + ky * (zm - Z_NEAR) - uBox.w) / (len - zm);
-        float cx = BX0 + kx * (vCamLocal.z - Z_NEAR);
-        float cy = min(BY0 + ky * (vCamLocal.z - Z_NEAR), uBox.w + kt * (len - vCamLocal.z));
-        bool camInside = vCamLocal.z >= Z_NEAR - 0.08 && vCamLocal.z <= len + 0.08
-          && abs(vCamLocal.x) <= cx + 0.08 && abs(vCamLocal.y) <= cy + 0.08;
-        vSide = sign(dot(cross(bx, by), bz)) * (camInside ? 2.0 : 1.0);
-        vec4 clip = projectionMatrix * viewMatrix * world;
-        gl_Position = clip;
-        #include <logdepthbuf_vertex>
-        /* A camera inside the plume sees the bay through the near cap, which
-           lies just behind the slit faces: test it a little nearer the camera,
-           so the gas between the two is not lost against the hull. */
-        vec3 toCamLocal = vCamLocal - local;
-        float axial = abs(toCamLocal.z) / max(length(toCamLocal), 1e-4);
-        float pull = (1.0 - toMid) * CAP_BIAS * smoothstep(0.35, 0.8, axial);
-        vec3 toCam = cameraPosition - world.xyz;
-        float camDistance = length(toCam);
-        pull = min(pull, 0.5 * camDistance);
-        vec4 pulled = projectionMatrix * viewMatrix
-          * vec4(world.xyz + toCam / max(camDistance, 1e-4) * pull, 1.0);
-        #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-          vFragDepth = 1.0 + pulled.w;
-        #else
-          gl_Position.z = pulled.z / pulled.w * clip.w;
-        #endif
-      }`,
-    fragmentShader: `
-      #include <logdepthbuf_pars_fragment>
-      uniform sampler2D uNoise;
-      ${UNIFORM_GLSL}
-      varying vec3 vLocal;
-      varying vec3 vCamLocal;
-      varying float vSide;
-      vec4 noiseAt(vec2 uv, float lod) {
-        return textureLod(uNoise, uv, lod);
-      }
-      ${toGLSL(EXHAUST_SHAPE_FN + EXHAUST_CORE)}
-      void main() {
-        #include <logdepthbuf_fragment>
-        if (!gl_FrontFacing && abs(vSide) < 1.5) discard;
-        vec3 ray = vLocal - vCamLocal;
-        float rayLength = length(ray);
-        if (rayLength < 1e-4) discard;
-        float lod = clamp(log2(max(rayLength, 1.0) * 0.025), 0.0, 5.0);
-        vec4 radiance = exhaustRadiance(vCamLocal, ray / rayLength, gl_FragCoord.xy, lod, sign(vSide),
-          gl_FrontFacing ? 0.0 : 1.0);
-        if (max(radiance.r, max(radiance.g, radiance.b)) < 2e-4) discard;
-        gl_FragColor = radiance;
-      }`,
   });
   webgpuPort('ship-exhaust')?.(material);
   return material;

@@ -678,7 +678,6 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   return vec4f(radiance,i.coverage);
 }`;
 
-const vary = 'varying vec3 eye, norm, lightPos, lightNorm, tangentU, localPos, panel; varying vec2 st; varying vec4 vCoat; flat varying float number;';
 const port = worldMaterialPort((material) => {
   material.userData.wgslWorld = {
     code: wgsl, layout, uniforms: material.uniforms, instanceVertex:'district',
@@ -708,7 +707,6 @@ export function trimFinish(shell) {
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     blendSrcAlpha: THREE.One, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     uniforms: { ...shell.uniforms, layerCoverage: { value: 1 } },
-    vertexShader: shell.vertexShader, fragmentShader: shell.fragmentShader,
   }));
   // Blend over the shell, still writing opaque depth and motion for the
   // foremost fitting. Noise-based coverage sparkles under optical zoom.
@@ -741,91 +739,6 @@ export function stationFinish(plan,images) {
       midTile: { value: new THREE.Vector4() },
       farSun: { value: null }, nearSun: { value: null }, midSun: { value: null },
     },
-    vertexShader: /* glsl */`
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      attribute vec4 aCoat;
-      attribute vec4 aAxis;
-      uniform mat4 lightView;
-      uniform float layerCoverage;
-      varying float coverage;
-      ${vary}
-      void main() {
-        vec3 p=position, n=normal, t=aAxis.xyz;
-        float axisW = aAxis.w;
-        ${panelVertex}
-        panel = chart;
-        st=uv;
-        localPos=position;
-        coverage=layerCoverage;
-        vec4 coat=aCoat;
-        #ifdef USE_INSTANCING
-          coverage*=instanceMatrix[3].w;
-          mat3 m=mat3(instanceMatrix);
-          p=m*position+instanceMatrix[3].xyz;
-          localPos=p;
-          n=normalize(m*(normal/vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]))));
-          t=normalize(m*aAxis.xyz);
-          float ident=instanceMatrix[1].w, shade=instanceMatrix[0].w;
-          vec2 shift=(ident>0.0 ? floor(ident*vec2(977.0,353.0)) : floor(instanceMatrix[3].xz/vec2(4.2,4.8)))*vec2(4.2,4.8);
-          if (aCoat.w<3.5) st=uv*vec2(length(m*aAxis.xyz),length(m*cross(normal,aAxis.xyz)))+shift;
-          if (aCoat.w<-21.5 || abs(aCoat.w)<.5) {
-            float warm=.13*smoothstep(.4,.9,shade);
-            coat.rgb*=(1.0+shade)*vec3(1.0+warm,1.0,1.0-warm);
-            if (aCoat.w<-21.5) coat.w-=instanceMatrix[2].w;
-          }
-        #endif
-        vCoat=coat;
-        number=coat.w;
-        eye = cameraPosition - (modelMatrix*vec4(p,1.0)).xyz;
-        norm = mat3(modelMatrix)*n;
-        lightPos = (lightView*modelMatrix*vec4(p,1.0)).xyz;
-        lightNorm = mat3(lightView)*norm;
-        tangentU = mat3(modelMatrix)*t;
-        gl_Position = projectionMatrix*(modelViewMatrix*vec4(p,1.0));
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: /* glsl */`
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      uniform sampler2D hull, signs, finishTex, shadeTex, freightShade, enamelTex;
-      vec3 rolled(vec2 st) { return texture2D(enamelTex,st).rgb; }
-      float cargoShadow(vec2 st) { return textureLod(freightShade,st,0.0).r; }
-      vec3 pad(vec2 st,float lod) { return textureLod(shadeTex,st,lod).rgb; }
-      vec3 grain(vec2 st) { return texture2D(finishTex,st).rgb; }
-      vec3 satin(vec2 st,float lod) { return textureLod(finishTex,st,lod).rgb; }
-      uniform highp sampler2D farSun, nearSun, midSun;
-      uniform vec4 farTile, nearTile, midTile;
-      uniform vec3 sun, flux, up, flightDeck, gateLight;
-      uniform float phase, bounce, warning, shadowWeight, shellWeight, seamDetail;
-      uniform mat4 toHall;
-      varying float coverage;
-      ${vary}
-      vec4 floorPlan(vec2 p) { return texture2D(hull,p); }
-      float roomsAt(vec2 p,float lod) { return textureLod(hull,p,lod).a; }
-      vec4 lettering(vec2 p) { return texture2D(signs,p); }
-      float sunlight(vec2 p,float edge,float res,float z) {
-        return step(z,edge<0.5 ? texture2D(nearSun,p).r : edge<1.5 ? texture2D(midSun,p).r : texture2D(farSun,p).r);
-      }
-      float sunDepth(vec2 p,float edge) { return edge<1.5 ? texture2D(midSun,p).r : texture2D(farSun,p).r; }
-      vec2 wideSun(vec3 lightPos, vec3 lightNorm, float level) {
-        ${wideSun}
-      }
-      float filterSun(vec3 lightPos, vec3 lightNorm, float level, float softness) {
-        ${sampleTile}
-      }
-      void main() {
-        #include <logdepthbuf_fragment>
-        vec2 uv = st;
-        float farLit = step(number,-${LIT_TWICE}.0), kind = number+${LIT_TWICE}.0*farLit;
-        vec4 coat = vec4(vCoat.rgb,kind<-21.5 ? clamp(vCoat.w,-28.0,-22.0) : vCoat.w+${LIT_TWICE}.0*farLit);
-        ${farPaint}
-        ${shadowFilter}
-        ${shading}
-        gl_FragColor = vec4(radiance,coverage);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
   });
   mat.addEventListener('dispose', () => {
     hull.dispose(); markings.dispose(); grain.dispose(); shadow.dispose(); freight.dispose(); enamel.dispose();

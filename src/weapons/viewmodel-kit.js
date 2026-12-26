@@ -114,86 +114,6 @@ export function setLensEnvironment({
 
 export const SHARED_RAIN_WETNESS = { value: 0 };
 
-const DETAIL_COMMON_GLSL = `
-varying vec3 vVmObjP;
-varying vec3 vVmWNrm;
-varying vec3 vVmONrm;
-uniform float uVmDetailKind;
-uniform float uRain;
-uniform vec3 uVmWorldUp;
-float vmDh3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-float vmDn3(vec3 p){
-  vec3 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(vmDh3(i), vmDh3(i + vec3(1,0,0)), f.x), mix(vmDh3(i + vec3(0,1,0)), vmDh3(i + vec3(1,1,0)), f.x), f.y),
-    mix(mix(vmDh3(i + vec3(0,0,1)), vmDh3(i + vec3(1,0,1)), f.x), mix(vmDh3(i + vec3(0,1,1)), vmDh3(i + vec3(1,1,1)), f.x), f.y),
-    f.z
-  );
-}
-vec2 vmDh2(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
-vec2 vmDrops(vec2 uv, float cell, float seed){
-  vec2 g = uv / cell, i = floor(g), f = fract(g);
-  float best = 0.0;
-  for (int a = -1; a <= 1; a++) {
-    for (int b = -1; b <= 1; b++) {
-      vec2 o = vec2(float(a), float(b));
-      vec2 r = vmDh2(i + o + seed);
-      float keep = step(0.70, fract(r.x * 7.31 + r.y * 3.17));
-      vec2 c = o + 0.2 + 0.6 * r;
-      float rad = (0.16 + 0.22 * fract(r.x * 13.7)) * keep;
-      float d = length(f - c);
-      best = max(best, sqrt(max(rad * rad - d * d, 0.0)));
-    }
-  }
-  return vec2(best * cell, step(1e-6, best));
-}
-vec3 vmBump(vec3 N, float h){
-  vec3 dpdx = dFdx(-vViewPosition), dpdy = dFdy(-vViewPosition);
-  float dhx = dFdx(h), dhy = dFdy(h);
-  vec3 r1 = cross(dpdy, N), r2 = cross(N, dpdx);
-  float det = dot(dpdx, r1);
-  vec3 g = sign(det) * (dhx * r1 + dhy * r2);
-  return normalize(abs(det) * N - g);
-}
-`;
-
-const DETAIL_ROUGHNESS_GLSL = `
-vec3 vmDP = vVmObjP;
-vec3 vmDAn = abs(vVmONrm);
-vec2 vmDUV = (vmDAn.y > vmDAn.x && vmDAn.y > vmDAn.z) ? vmDP.xz : (vmDAn.x > vmDAn.z ? vmDP.zy : vmDP.xy);
-float vmDSm = vmDn3(vmDP * 36.0), vmDSm2 = vmDn3(vmDP * 150.0 + 7.0), vmDFine = vmDn3(vmDP * 2400.0);
-float vmDHt = 0.0, vmDR = 0.0;
-if (uVmDetailKind >= 0.0) {
-  if (uVmDetailKind < 0.5) {
-    float scuff = smoothstep(0.70, 0.9, vmDn3(vmDP * vec3(420.0, 420.0, 26.0) + 3.0));
-    float smudge = smoothstep(0.55, 0.8, vmDn3(vmDP * 55.0 + 11.0));
-    vmDR = (vmDSm - 0.5) * 0.20 + (vmDSm2 - 0.5) * 0.10 + (vmDFine - 0.5) * 0.08 + scuff * 0.18 - smudge * 0.12;
-    vmDHt = vmDFine * 0.000010 - scuff * 0.000015;
-  } else if (uVmDetailKind < 1.5) {
-    float ring = sin(vmDP.z * 5200.0) * 0.5 + 0.5, streak = vmDn3(vec3(vmDP.z * 950.0, 1.0, 2.0));
-    vmDR = (streak - 0.5) * 0.26 + (vmDSm - 0.5) * 0.14 + (vmDFine - 0.5) * 0.10;
-    vmDHt = ring * 0.000014 + vmDFine * 0.000010;
-  } else {
-    float st = vmDn3(vmDP * 1500.0) * 0.6 + vmDn3(vmDP * 3100.0 + 5.0) * 0.4;
-    vmDR = (vmDSm - 0.5) * 0.18 + (st - 0.5) * 0.14 - smoothstep(0.6, 0.85, vmDSm2) * 0.10;
-    vmDHt = st * 0.000075;
-  }
-  roughnessFactor = clamp(roughnessFactor + vmDR, 0.10, 1.0);
-}
-float vmDUp = smoothstep(0.28, 0.75, dot(normalize(vVmWNrm), normalize(uVmWorldUp))) * uRain;
-vec2 vmDD1 = vmDrops(vmDUV, 0.0046, 3.0), vmDD2 = vmDrops(vmDUV + 0.31, 0.0023, 9.0);
-float vmDDrop = max(vmDD1.y, vmDD2.y) * vmDUp, vmDDropH = max(vmDD1.x, vmDD2.x) * vmDUp;
-float vmDWet = vmDUp * (0.5 + 0.5 * smoothstep(0.3, 0.7, vmDSm));
-roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.5, vmDWet);
-roughnessFactor = mix(roughnessFactor, 0.10, vmDDrop);
-diffuseColor.rgb *= 1.0 - 0.18 * vmDWet;
-`;
-
-const DETAIL_NORMAL_GLSL = `
-normal = vmBump(normal, vmDHt + vmDDropH * 0.32);
-`;
-
 // Patch a MeshStandardMaterial / MeshPhysicalMaterial with procedural
 // micro-detail (kind 0 = anodised, 1 = machined steel, 2 = polymer, -1 = wetness
 // & rain beads only, preserving existing wear/camo shaders). Safe to chain onto
@@ -221,29 +141,6 @@ export function applyDetailShader(material, kind = 0, wetUniform = SHARED_RAIN_W
     shader.uniforms.uVmDetailKind = { value: kind };
     shader.uniforms.uRain = material.userData._vmWetUniform || wetUniform;
     shader.uniforms.uVmWorldUp = { value: SHARED_LENS_SUN.up };
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying vec3 vVmObjP; varying vec3 vVmWNrm; varying vec3 vVmONrm;'
-      )
-      .replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\nvVmObjP = position; vVmONrm = normal; vVmWNrm = normalize(mat3(modelMatrix) * normal);'
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + DETAIL_COMMON_GLSL)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + DETAIL_ROUGHNESS_GLSL);
-    if (shader.fragmentShader.includes('#include <normal_fragment_maps>')) {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <normal_fragment_maps>',
-        '#include <normal_fragment_maps>\n' + DETAIL_NORMAL_GLSL
-      );
-    } else {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <clearcoat_normal_fragment_begin>',
-        DETAIL_NORMAL_GLSL + '\n#include <clearcoat_normal_fragment_begin>'
-      );
-    }
   };
   material.customProgramCacheKey = () => {
     const base = prevCacheKey ? prevCacheKey() : '';
@@ -1080,7 +977,6 @@ export function buildMuzzleFlash({ suppressed = false } = {}) {
   geo.setAttribute('aType', new THREE.Float32BufferAttribute(types, 1));
   geo.setIndex(idx);
 
-  const tintVec = suppressed ? 'vec3(0.76, 0.64, 0.52)' : 'vec3(1.0, 0.50, 0.16)';
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -1092,59 +988,6 @@ export function buildMuzzleFlash({ suppressed = false } = {}) {
       uHeat: { value: 0 },
       uJet: { value: suppressed ? 0.18 : 1 },
     },
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      attribute float aType;
-      varying vec2 vUv;
-      varying float vType;
-      void main(){
-        vUv = uv;
-        vType = aType;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      varying vec2 vUv;
-      varying float vType;
-      uniform float uSeed, uInt, uHeat, uJet;
-      float h1(float n){ return fract(sin(n * 127.1 + uSeed * 311.7) * 43758.5453); }
-      void main(){
-        #include <logdepthbuf_fragment>
-        vec2 p = vUv * 2.0 - 1.0;
-        float r = length(p), a = atan(p.y, p.x);
-        float I = 0.0;
-        vec3 tintc = ${tintVec};
-        if (vType < 0.5) {
-          float n1 = 3.0 + floor(h1(1.0) * 3.0), n2 = 5.0 + floor(h1(2.0) * 4.0);
-          float pet = pow(abs(cos(a * n1 * 0.5 + h1(3.0) * 6.283)), 5.0) * (0.55 + 0.45 * h1(4.0));
-          pet += pow(abs(cos(a * n2 * 0.5 + h1(5.0) * 6.283)), 14.0) * 0.55;
-          float reach = 0.35 + 0.65 * pet;
-          I = (0.25 + pet) * smoothstep(reach, reach * 0.15, r) * (0.75 + 0.25 * sin(r * 26.0 + h1(6.0) * 20.0));
-        } else if (vType < 1.5) {
-          float y = vUv.y, x = p.x * (1.0 + 0.5 * sin(y * 17.0 + h1(7.0) * 30.0) * y);
-          float wdt = mix(0.20, 0.75, smoothstep(0.0, 0.35, y)) * (1.0 - y * 0.75);
-          I = exp(-x * x / (wdt * wdt * 0.35)) * pow(1.0 - y, 1.4) * (0.7 + 0.3 * sin(y * 31.0 + h1(8.0) * 9.0)) * 0.9;
-        } else if (vType < 2.5) {
-          float u = abs(p.x), len = 0.55 + 0.45 * h1(9.0 + step(0.0, p.x));
-          float wv = p.y * (1.0 + u * 3.0) + 0.12 * sin(u * 14.0 + h1(10.0) * 20.0) * u;
-          I = exp(-wv * wv * 22.0) * smoothstep(len, 0.06, u) * smoothstep(0.02, 0.10, u) * 0.85 * uJet;
-        } else if (vType < 3.5) {
-          I = exp(-r * r * 5.0) * 2.4 * smoothstep(1.0, 0.6, r);
-          tintc = vec3(1.0, 0.82, 0.58);
-        } else {
-          gl_FragColor = vec4(vec3(1.0, 0.28, 0.06) * exp(-r * r * 4.0) * smoothstep(1.0, 0.5, r) * uHeat, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-          return;
-        }
-        vec3 col = mix(tintc, vec3(1.0, 0.90, 0.70), clamp(I * I * 0.7, 0.0, 1.0)) * I * uInt;
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
   });
   webgpuPort('viewmodel-muzzle-flash')?.(mat, suppressed);
 
@@ -1220,102 +1063,6 @@ export function buildOpticLens(
       uHorAway: { value: SHARED_LENS_SKY.horizonAway },
       uHeld: SHARED_LENS_HELD,
     },
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vView, vFwd, vRight, vUp, vWPos, vWN;
-      varying vec2 vUv;
-      uniform float uTilt;
-      void main(){
-        vUv = uv;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vView = mv.xyz;
-        vFwd = (modelViewMatrix * vec4(0.0, 0.0, -1.0, 0.0)).xyz;
-        vRight = (modelViewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz;
-        vUp = (modelViewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
-        vWPos = (modelMatrix * vec4(position, 1.0)).xyz;
-        vWN = normalize(mat3(modelMatrix) * normalize(vec3(0.0, -uTilt, 1.0)));
-        gl_Position = projectionMatrix * mv;
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      varying vec3 vView, vFwd, vRight, vUp, vWPos, vWN;
-      varying vec2 vUv;
-      uniform float uBright, uReticleMode, uHeld;
-      uniform vec3 uRetCol, uSun, uSunCol, uUp, uZen, uHor, uHorAway;
-      void main(){
-        #include <logdepthbuf_fragment>
-        vec3 d = normalize(vView), fw = normalize(vFwd);
-        float k = max(dot(d, fw), 1e-3);
-        vec2 a = vec2(dot(d, normalize(vRight)), dot(d, normalize(vUp))) / k;
-        float r = length(a), px = max(fwidth(r), 1e-5);
-        float ret = 0.0;
-        if (uReticleMode < 0.5) {
-          // 'dot': crisp 2 MOA red dot
-          float dotR = max(0.00095, px * 0.95);
-          ret = 1.0 - smoothstep(dotR - px, dotR + px, r);
-          ret += 0.045 * exp(-r * r / 0.000016);
-        } else if (uReticleMode < 1.5) {
-          // 'holo': 65 MOA outer ring + cardinal stadia ticks + 1 MOA center dot
-          float dotR = max(0.00072, px * 0.85);
-          float ringW = max(0.00046, px * 0.65);
-          float dotI = 1.0 - smoothstep(dotR - px, dotR + px, r);
-          float ring = 1.0 - smoothstep(ringW - px * 0.5, ringW + px, abs(r - 0.0138));
-          float tick = (1.0 - smoothstep(0.0, px * 1.2 + 0.00042, min(abs(a.x), abs(a.y))))
-            * step(0.0138, r) * (1.0 - smoothstep(0.0176, 0.0186, r));
-          ret = clamp(dotI + ring * 0.88 + tick * 0.88, 0.0, 1.0);
-          ret += 0.05 * exp(-r * r / 0.000022);
-        } else if (uReticleMode < 2.5) {
-          // 'chevron': tactical inverted V tip at (0, 0) + BDC ticks
-          float slope = abs(a.x) * 1.15 + a.y;
-          float leg = 1.0 - smoothstep(0.00045, 0.00045 + px * 1.2, abs(slope));
-          float span = step(-0.0065, a.y) * step(a.y, 0.0004) * step(abs(a.x), 0.0058);
-          float bdc = (1.0 - smoothstep(0.00035, 0.00035 + px, abs(a.x)))
-            * step(-0.016, a.y) * step(a.y, -0.0085);
-          ret = clamp(leg * span + bdc * 0.65, 0.0, 1.0);
-          ret += 0.04 * exp(-r * r / 0.000018);
-        } else {
-          // 'microdot': 3.25 MOA compact pistol dot
-          float dotR = max(0.00125, px * 1.05);
-          ret = 1.0 - smoothstep(dotR - px, dotR + px, r);
-          ret += 0.055 * exp(-r * r / 0.000024);
-        }
-
-        // Window edge mask so reticle never bleeds into the housing bezel
-        vec2 edgeDist = abs(vUv - 0.5) * 2.0;
-        float edge = smoothstep(0.90, 1.0, max(edgeDist.x, edgeDist.y));
-        vec3 retCol = uRetCol * ret * uBright * (1.0 - edge);
-
-        // Dichroic coated glass reflecting live planetary sun & sky
-        vec3 wv = normalize(vWPos - cameraPosition);
-        vec3 n = normalize(vWN);
-        if (dot(n, wv) > 0.0) n = -n;
-        vec3 rf = reflect(wv, n);
-        float fres = pow(1.0 - abs(dot(wv, n)), 3.0);
-        vec3 upN = normalize(uUp);
-        vec3 sunN = normalize(uSun);
-        float sunAz = clamp(dot(rf, sunN) * 0.5 + 0.5, 0.0, 1.0);
-        vec3 horCol = mix(uHorAway, uHor, pow(sunAz, 2.2));
-        vec3 sky = mix(horCol, uZen, clamp(dot(rf, upN) * 1.4 + 0.2, 0.0, 1.0));
-        float sd = max(dot(rf, sunN), 0.0);
-        sky += uSunCol * (pow(sd, 6.0) * 0.6 + pow(sd, 90.0) * 6.0);
-
-        float band = smoothstep(0.25, 0.5, vUv.x * 0.6 + vUv.y)
-          * (1.0 - smoothstep(0.62, 0.95, vUv.x * 0.6 + vUv.y));
-        vec3 coat = mix(vec3(0.30, 0.50, 0.95), vec3(1.0, 0.62, 0.28),
-          clamp(fres * 2.2 + vUv.y * 0.75 - 0.15, 0.0, 1.0));
-        float refl = 0.12 + 0.60 * fres + 0.07 * band;
-
-        vec2 eg = (vUv - vec2(0.5, 0.14)) * vec2(1.0, 1.6);
-        retCol += uRetCol * 0.20 * exp(-dot(eg, eg) * 60.0) * (1.0 - smoothstep(0.985, 0.9995, k));
-        vec3 col = (sky * 1.45 + vec3(0.025, 0.03, 0.04) * uHeld) * coat * refl * (1.0 - edge) + retCol * uHeld;
-        float alpha = clamp(0.18 + 0.32 * fres + 0.05 * band + 0.62 * edge, 0.0, 0.94);
-        gl_FragColor = vec4(col, alpha);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
   });
   webgpuPort('viewmodel-optic-lens')?.(mat);
 
@@ -1364,108 +1111,6 @@ export function buildMagnifiedScopeDisplay({
     depthWrite: true,
     side: THREE.FrontSide,
     uniforms,
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec2 vUv;
-      varying vec3 vWPos, vWN;
-      void main(){
-        vUv = uv;
-        vWPos = (modelMatrix * vec4(position, 1.0)).xyz;
-        vWN = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `
-      #include <common>
-      #include <logdepthbuf_pars_fragment>
-      varying vec2 vUv;
-      varying vec3 vWPos, vWN;
-      uniform sampler2D tScope;
-      uniform float uHasScope, eyeBox, ads;
-      uniform vec2 uEyeOffset;
-      uniform vec3 uRetCol, uSun, uSunCol, uUp, uZen, uHor, uHorAway;
-
-      void main(){
-        #include <logdepthbuf_fragment>
-        vec2 p = vUv * 2.0 - 1.0;
-        float r = length(p);
-        float px = max(fwidth(r), 0.002);
-        float rim = smoothstep(0.955, 1.0, r);
-
-        // Live magnified scope picture with subtle edge pincushion & chromatic dispersion
-        float distK = 1.0 + 0.045 * r * r;
-        vec2 suv = clamp(0.5 + p * 0.5 * distK, vec2(0.002), vec2(0.998));
-        float ca = 0.0038 * smoothstep(0.35, 1.0, r);
-        vec2 caDir = r > 1e-4 ? p / r : vec2(0.0);
-        vec3 scopeImg = vec3(
-          texture2D(tScope, clamp(suv + caDir * ca, vec2(0.002), vec2(0.998))).r,
-          texture2D(tScope, suv).g,
-          texture2D(tScope, clamp(suv - caDir * ca, vec2(0.002), vec2(0.998))).b
-        );
-        // Subtle optical emerald-cyan glass edge tint
-        scopeImg *= mix(vec3(1.0), vec3(0.86, 0.98, 0.95), smoothstep(0.58, 0.98, r));
-
-        // Etched first-focal-plane mil-dot & rangefinder reticle
-        float lineW = max(0.0032, px * 0.65);
-        float gap = 0.055;
-        float hLine = (1.0 - smoothstep(lineW * 0.6, lineW + px * 0.6, abs(p.y)))
-          * step(gap, abs(p.x)) * (1.0 - smoothstep(0.88, 0.92, abs(p.x)));
-        float vLine = (1.0 - smoothstep(lineW * 0.6, lineW + px * 0.6, abs(p.x)))
-          * ((step(gap, -p.y) * (1.0 - smoothstep(0.88, 0.92, abs(p.y))))
-           + (step(0.14, p.y) * (1.0 - smoothstep(0.62, 0.66, p.y))));
-        // Heavy outer duplex posts
-        float postW = lineW * 2.6;
-        float hPost = (1.0 - smoothstep(postW * 0.7, postW + px, abs(p.y))) * step(0.52, abs(p.x)) * step(abs(p.x), 0.94);
-        float vPost = (1.0 - smoothstep(postW * 0.7, postW + px, abs(p.x))) * step(0.52, -p.y) * step(-p.y, 0.94);
-
-        // Mil-dots at 0.16, 0.28, 0.40 on horizontal and lower vertical axes
-        float dots = 0.0;
-        for (int i = 1; i <= 3; i++) {
-          float m = float(i) * 0.12 + 0.04;
-          dots = max(dots, 1.0 - smoothstep(0.010, 0.010 + px, length(vec2(abs(p.x) - m, p.y))));
-          dots = max(dots, 1.0 - smoothstep(0.010, 0.010 + px, length(vec2(p.x, p.y + m))));
-        }
-        float etched = clamp(max(max(hLine, vLine), max(max(hPost, vPost), dots)), 0.0, 1.0);
-
-        // Illuminated center horseshoe + 1 MOA dot / chevron
-        float cDot = 1.0 - smoothstep(0.014, 0.014 + px, r);
-        float cRing = (1.0 - smoothstep(0.005, 0.005 + px, abs(r - 0.044))) * step(-0.75, p.y / max(r, 1e-4));
-        float illum = clamp(cDot + cRing * 0.9, 0.0, 1.0);
-
-        scopeImg = mix(scopeImg, vec3(0.02), etched * 0.9);
-        scopeImg += uRetCol * illum * (1.35 + 0.6 * ads);
-
-        // Physical eye-box shadow vignette (crescent shadow when off-axis or eyeBox < 1)
-        float boxOpen = clamp(eyeBox, 0.0, 1.0) * smoothstep(0.08, 0.88, ads);
-        float boxRad = mix(0.14, 1.06, boxOpen);
-        vec2 shadowCenter = uEyeOffset * mix(1.5, 0.55, boxOpen);
-        float dEye = length(p - shadowCenter);
-        float softness = mix(0.28, 0.085, boxOpen);
-        float clearMask = 1.0 - smoothstep(boxRad - softness, boxRad + softness * 0.5, dEye);
-        clearMask *= uHasScope;
-
-        // Multi-coated ocular glass reflection (visible at hip & lightly across dark regions)
-        vec3 wv = normalize(vWPos - cameraPosition);
-        vec3 n = normalize(vWN);
-        if (dot(n, wv) > 0.0) n = -n;
-        vec3 rf = reflect(wv, n);
-        float fres = pow(1.0 - abs(dot(wv, n)), 3.0);
-        vec3 upN = normalize(uUp), sunN = normalize(uSun);
-        float sunAz = clamp(dot(rf, sunN) * 0.5 + 0.5, 0.0, 1.0);
-        vec3 horCol = mix(uHorAway, uHor, pow(sunAz, 2.0));
-        vec3 sky = mix(horCol, uZen, clamp(dot(rf, upN) * 1.35 + 0.2, 0.0, 1.0));
-        float sd = max(dot(rf, sunN), 0.0);
-        sky += uSunCol * (pow(sd, 7.0) * 0.5 + pow(sd, 96.0) * 4.5);
-        vec3 coat = mix(vec3(0.16, 0.52, 0.44), vec3(0.58, 0.26, 0.72), clamp(fres * 2.0 + vUv.y * 0.5, 0.0, 1.0));
-        vec3 darkTube = vec3(0.008, 0.009, 0.011) + sky * coat * (0.14 + 0.55 * fres);
-
-        vec3 col = mix(darkTube, scopeImg + sky * coat * 0.05 * fres, clearMask);
-        col = mix(col, vec3(0.005, 0.006, 0.007), rim);
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
   });
   webgpuPort('viewmodel-scope-display')?.(mat);
 

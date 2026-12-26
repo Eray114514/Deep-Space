@@ -35,14 +35,3 @@ export class OceanRenderFrame {
   }
 }
 
-export const oceanRenderFrameGLSL = /* glsl */`
-uniform mat3 uOceanViewToLocal;
-uniform vec3 uOceanCameraToAnchor;
-uniform vec3 uOceanAnchorToPatch;
-vec3 oceanRelativeFromView(vec3 viewPosition) {
-  return uOceanViewToLocal * viewPosition + uOceanCameraToAnchor;
-}
-float oceanPatchDistance(vec3 relativePosition) {
-  return length(relativePosition + uOceanAnchorToPatch);
-}
-`;

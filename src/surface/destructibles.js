@@ -75,76 +75,7 @@ export function createDestructibleGlassMaterial() {
   });
 
   mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-attribute float crack;
-varying float vCrack;
-varying vec2 vGuv;`
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-vCrack = crack;
-vGuv = uv;`
-      );
 
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-varying float vCrack;
-varying vec2 vGuv;
-vec2 ghGlassHash2(vec2 p) {
-  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-  return fract(sin(p) * 43758.5453);
-}
-float ghGlassEdge(vec2 x) {
-  vec2 n = floor(x), f = fract(x);
-  vec2 mg = vec2(0.0), mr = vec2(0.0);
-  float md = 8.0;
-  for (int j = -1; j <= 1; j++) {
-    for (int i = -1; i <= 1; i++) {
-      vec2 g = vec2(float(i), float(j));
-      vec2 r = g + ghGlassHash2(n + g) - f;
-      float d = dot(r, r);
-      if (d < md) { md = d; mr = r; mg = g; }
-    }
-  }
-  md = 8.0;
-  for (int j = -2; j <= 2; j++) {
-    for (int i = -2; i <= 2; i++) {
-      vec2 g = mg + vec2(float(i), float(j));
-      vec2 r = g + ghGlassHash2(n + g) - f;
-      if (dot(mr - r, mr - r) > 0.00001) {
-        md = min(md, dot(0.5 * (mr + r), normalize(r - mr)));
-      }
-    }
-  }
-  return md;
-}`
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-float gCk = 0.0;
-if (vCrack > 0.01) {
-  vec2 gq = vGuv * 5.5;
-  float e = min(ghGlassEdge(gq), ghGlassEdge(gq * 2.7 + 3.7) * 0.75);
-  float aw = fwidth(gq.x) + fwidth(gq.y) + 0.004;
-  float ln = (1.0 - smoothstep(aw * 0.5, aw * 1.6 + 0.012, e)) * smoothstep(1.2, 0.25, aw);
-  gCk = vCrack * (0.06 + 0.94 * ln);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.97, 1.0), gCk);
-  diffuseColor.a = clamp(diffuseColor.a + vCrack * (0.04 + 0.82 * ln), 0.0, 1.0);
-}`
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        `float gFres = pow(clamp(1.0 - abs(dot(normalize(vViewPosition), normal)), 0.0, 1.0), 4.0);
-float gA = clamp(diffuseColor.a + gFres * 0.45, 0.0, 1.0);
-gl_FragColor = vec4(totalDiffuse * mix(0.14, 0.65, gCk) + totalEmissiveRadiance + totalSpecular / max(gA, 0.06), gA);`
-      );
   };
 
   mat.customProgramCacheKey = () => 'ds-gh-destructible-glass-v1';

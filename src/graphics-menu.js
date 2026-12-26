@@ -9,7 +9,7 @@ import { ACTIONS, BINDABLE, actionText as keyActionLabel, keyLabel, rebind } fro
 import { BUTTONS, PAD_ACTIONS, PAD_PRESETS, actionLabel, familyName, buttonLabel, defaultPadLayout, padLayout, presetOf, rebindPad } from './pad-bindings.js';
 import { inputDevice, onInputDevice, padFamily, padGlyph } from './key-glyphs.js';
 import { padReadout, setPadCapture } from './gamepad.js';
-import { LANGUAGES, formatNumber, onLanguageChange, t } from './i18n/index.js';
+import { LANGUAGES, onLanguageChange, t } from './i18n/index.js';
 
 // The settings page. Graphics keep their own draft (a change there may need
 // a pipeline rebuild); player preferences preview live while the page is
@@ -84,11 +84,8 @@ const help = {
   clouds: ['sky', 3],
   bloom: ['sky', 1],
 };
-// [label, scene, cost, description]; WebGL 2 has simpler grass and shadows.
-const helpFor = (key, webgpu) => {
-  const variant = !webgpu && (key === 'reach' || key === 'shadows') ? '.webgl' : '';
-  return [t('settings.' + key + (key === 'reach' && variant ? variant : '') + '.label'), ...help[key], t('settings.' + key + variant + '.desc')];
-};
+// [label, scene, cost, description]
+const helpFor = (key) => [t('settings.' + key + '.label'), ...help[key], t('settings.' + key + '.desc')];
 
 const onOff = { values: [false, true], get labels() { return [t('common.off'), t('common.on')]; } };
 const percent = (v) => v + '%';
@@ -192,10 +189,9 @@ export class GraphicsMenu {
     });
   }
 
-  configure(settings, recommended, webgpu) {
+  configure(settings, recommended) {
     this.saved = sanitizeGraphicsSettings(settings);
     this.recommended = recommended;
-    this.webgpu = webgpu;
   }
 
   // Reopening returns to the page the player last used this session.
@@ -229,9 +225,7 @@ export class GraphicsMenu {
       case 'quality':
         return [['auto', ...tiers], [t('settings.quality.auto'), ...tierNames()], d.quality, custom ? t('settings.quality.custom', { tier: QUALITY_PROFILES[this.base].label }) : null];
       case 'adaptive':
-        return this.webgpu
-          ? [['off', 'resolution', 'full'], [t('common.off'), t('settings.adaptive.resolution'), t('settings.adaptive.full')], d.adaptive]
-          : [['off', 'full'], [t('common.off'), t('settings.adaptive.full')], d.adaptive === 'resolution' ? 'off' : d.adaptive];
+        return [['off', 'resolution', 'full'], [t('common.off'), t('settings.adaptive.resolution'), t('settings.adaptive.full')], d.adaptive];
       case 'target':
         return [[0, 30, 45, 60], [t('settings.target.preset'), '30 FPS', '45 FPS', '60 FPS'], d.target];
       case 'method':
@@ -269,7 +263,7 @@ export class GraphicsMenu {
     if (key === 'quality') {
       d.quality = value;
       d.overrides = {};
-      d.adaptive = defaultAdaptation(value, this.webgpu ? d.fsr : 'off');
+      d.adaptive = defaultAdaptation(value, d.fsr);
     } else if (key === 'method' || key === 'fsr') {
       d.fsr = value;
       if (value !== 'auto' && d.adaptive === 'resolution') d.adaptive = 'off';
@@ -277,7 +271,7 @@ export class GraphicsMenu {
     } else if (key === 'adaptive') {
       d.adaptive = value;
       if (value === 'resolution') d.fsr = 'auto';
-      if (value === 'off' && d.fsr === 'auto' && this.webgpu) d.fsr = 'native';
+      if (value === 'off' && d.fsr === 'auto') d.fsr = 'native';
     } else if (DETAIL_GROUPS.includes(key) || SWITCHES.includes(key)) {
       d.overrides[key] = value;
       if (value === (SWITCHES.includes(key) ? this.base !== 'performance' : this.base)) delete d.overrides[key];
@@ -328,12 +322,10 @@ export class GraphicsMenu {
       this.updatePadStatus();
     }
     for (const [title, ...keys] of tab === 'controls' ? controlSections() : sections[tab]) {
-      const shown = keys.filter(key => this.webgpu || !['fsr', 'method', 'sharpness', 'lighting', 'reflections', 'lod', 'treeReach', 'shrubs'].includes(key));
-      if (!shown.length) continue;
       const heading = document.createElement('h3');
       heading.textContent = t(title);
       this.list.append(heading);
-      for (const key of shown) {
+      for (const key of keys) {
         const kind = isBind(key) ? 'bind' : isPadBind(key) ? 'padbind'
           : (key === 'sharpness' || PREFS[key]?.[0] === 'slider') ? 'slider' : 'cycle';
         const row = document.createElement(kind === 'slider' ? 'label' : 'button');
@@ -377,7 +369,7 @@ export class GraphicsMenu {
     if (isBind(key)) return actionText(key.slice(5));
     if (isPadBind(key)) return actionLabel(...padKey(key));
     if (isPref(key)) return prefFor(key)[0];
-    return helpFor(key, this.webgpu)[0];
+    return helpFor(key)[0];
   }
 
   boundCode(code) {
@@ -525,7 +517,7 @@ export class GraphicsMenu {
       guide.querySelector('.gfx-tip').textContent = tip || t('settings.previewTip');
       return;
     }
-    const [label, scene, impact, description] = helpFor(key, this.webgpu);
+    const [label, scene, impact, description] = helpFor(key);
     const value = this.draft.overrides[key] ?? this.base;
     const previewTier = typeof value === 'boolean' ? (value ? 'ultra' : 'performance') : value;
     this.comparison.preview(guide.querySelector('figure'), scene, previewTier);
@@ -537,18 +529,18 @@ export class GraphicsMenu {
     const field = tier.gpuVegetation;
     const tips = {
       // (a full wood to four kilometres and thinning from there: DISTANT in distant-trees-wgsl.js, SCRUB in distant-scrub-wgsl.js)
-      treeReach: this.webgpu ? t('settings.tips.treeReach', { dense: (field.treeReach / 1100).toFixed(1), far: Math.round(field.treeReach / 4400 * 17) }) : t('settings.tips.treeRadius', { m: formatNumber(field.treeReach) }),
-      reach: this.webgpu ? t('settings.tips.reach', { blades: field.grassReach, meadow: Math.round(field.grassWideReach * 2.08), shrubs: (field.shrubReach / 520 * 2.2).toFixed(1) }) : '',
-      shadowRange: this.webgpu ? t('settings.tips.shadowRange', { trees: tier.sunCascades.splits.at(-1), mountains: tier.sunCascades.terrainRange / 1000 }) : '',
-      shadows: this.webgpu ? t('settings.tips.shadows', { n: tier.sunCascades.splits.length, px: tier.sunCascades.resolution }) : '',
+      treeReach: t('settings.tips.treeReach', { dense: (field.treeReach / 1100).toFixed(1), far: Math.round(field.treeReach / 4400 * 17) }),
+      reach: t('settings.tips.reach', { blades: field.grassReach, meadow: Math.round(field.grassWideReach * 2.08), shrubs: (field.shrubReach / 520 * 2.2).toFixed(1) }),
+      shadowRange: t('settings.tips.shadowRange', { trees: tier.sunCascades.splits.at(-1), mountains: tier.sunCascades.terrainRange / 1000 }),
+      shadows: t('settings.tips.shadows', { n: tier.sunCascades.splits.length, px: tier.sunCascades.resolution }),
       target: t('settings.tips.target'),
-      quality: this.webgpu ? t('settings.tips.quality') : t('settings.tips.needsWebgpu'),
+      quality: t('settings.tips.quality'),
       method: t('settings.tips.method'),
-      adaptive: this.webgpu ? t('settings.tips.adaptive') : t('settings.tips.needsWebgpu'),
+      adaptive: t('settings.tips.adaptive'),
       fsr: t('settings.tips.fsr'),
     };
     guide.querySelector('.gfx-tip').textContent = tips[key] ||
-      (needsGraphicsRebuild(key, this.webgpu) ? t('settings.tips.restart') : t('settings.tips.immediate'));
+      (needsGraphicsRebuild(key) ? t('settings.tips.restart') : t('settings.tips.immediate'));
   }
 
   refresh() {
@@ -568,7 +560,7 @@ export class GraphicsMenu {
         row.toggleAttribute('data-custom', bound !== defaultPadLayout(context)[action]);
         continue;
       }
-      const disabled = (key === 'target' && (d.adaptive === 'off' || (!this.webgpu && d.adaptive === 'resolution')))
+      const disabled = (key === 'target' && (d.adaptive === 'off'))
         || (['fsr', 'sharpness'].includes(key) && d.fsr === 'off');
       row.classList.toggle('unavailable', disabled);
       row.toggleAttribute('data-custom', key in d.overrides);
@@ -589,7 +581,7 @@ export class GraphicsMenu {
     this.describe();
     const graphicsChanged = !same(this.saved, d);
     const prefsChanged = !same(this.prefsSaved, this.prefs);
-    this.restart = graphicsChanged && graphicsRestartNeeded(this.saved, d, this.webgpu);
+    this.restart = graphicsChanged && graphicsRestartNeeded(this.saved, d);
     this.submit.disabled = !graphicsChanged && !prefsChanged;
     this.submit.querySelector('span').textContent = this.restart ? t('settings.applyRestart') : t('settings.apply');
     const custom = Object.keys(d.overrides).length;

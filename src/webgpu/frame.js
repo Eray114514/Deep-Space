@@ -297,7 +297,6 @@ export class WebGPUFramePipeline {
     const queue = renderer.backend?.device?.queue;
     this.framePacer = queue?.onSubmittedWorkDone ? new WebGPUFramePacer(queue) : null;
     this.profiler = null;
-    this.cloudProgramsEnabled = false;
 
     // Offscreen HDR pair: compile targets for prewarm and private draws.
     const readBuffer = hdrTarget('webgpu.frame.read');
@@ -325,24 +324,10 @@ export class WebGPUFramePipeline {
       portalComposite: post.portal, warp: post.warp, grade: post.grade, bloom: post.bloom,
     } : {};
     for (const name of ['atmospherePass', 'cloudPass', 'gtaoPass', 'blackHolePass', 'portalComposite',
-      'warp', 'grade', 'bloom', 'renderPass', 'sunShafts']) {
+      'warp', 'grade', 'bloom', 'renderPass']) {
       this[name] = name in real ? real[name] : inertPass(name);
     }
-    this.volumePass = null;        // legacy volume stack: not migrated
-    this.temporalAA = null;        // rebuilt on the new architecture (C6)
-    this.smaa = post?.smaa ?? null; // prewarm and portal views toggle it like WebGL
-    this.outputPass = null;
-
-    this.preparations = {
-      hasQueued: false,
-      submit: () => {},
-      noteForeground: () => {},
-      snapshot: () => ({ backend: 'webgpu', queued: 0 }),
-    };
-    this.cloudPrograms = {
-      ensure: () => true,
-      snapshot: () => ({ backend: 'webgpu' }),
-    };
+    this.smaa = post?.smaa ?? null; // prewarm and portal views toggle it
     this.activePlanet = null;
     this._viewportWidth = 0;
     this._viewportHeight = 0;
@@ -401,8 +386,6 @@ export class WebGPUFramePipeline {
     this.invalidateTemporalHistory('resize');
   }
 
-  setVolumeScale() {}
-
   /**
    * Eye adaptation to the visible star (default star look): the exposure
    * multiplier for this frame. atmosphere: 0 in space .. 1 in a sunlit sky.
@@ -440,21 +423,11 @@ export class WebGPUFramePipeline {
     this.cloudPass?.setActivePlanet?.(this.atmospherePass.activePlanet ?? planet);
   }
 
-  bindVolumeDepth() {}
-  primeCloudPrograms() {}
-  prefetchCloudReceiverProgram() {}
-  prefetchCloudLightingPrograms() {}
-  updateCloudLighting() {}
-
   /* ---- temporal state */
   invalidateTemporalHistory(reason = 'explicit') {
     this.frameState.invalidate(reason);
     this.frameState.sequence = 0;
     this.post?.resetHistory();
-  }
-
-  invalidateVolumeHistory(reason = 'explicit') {
-    this.invalidateTemporalHistory(reason);
   }
 
   setTemporalAAEnabled() { return this.temporalState(); }
@@ -757,16 +730,7 @@ export class WebGPUFramePipeline {
     return true;
   }
 
-  /* ---- profiling and lifecycle (WebGL-only facilities are rebuilt later) */
-  startFramePacing() {}
-  stopFramePacing() {}
-  profilePhase(_name, work) { return work(); }
-  startProfiling() { return null; }
-  stopProfiling() { return null; }
-  performanceSnapshot() { return null; }
-  startColumnWork() {}
-  stopColumnWork() {}
-  releaseCloudLightPrograms() {}
+  /* ---- lifecycle */
   async compileAsync() { return this.renderer.compileAsync(this.scene, this.camera); }
 
   dispose() {

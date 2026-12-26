@@ -50,11 +50,7 @@ export class Marker {
     g.setIndex(index);
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 9);
     this.uniforms = { uTint: { value: new THREE.Vector4() }, uBeat: { value: new THREE.Vector4() } };
-    const material = new THREE.ShaderMaterial({ uniforms: this.uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-      vertexShader: 'attribute vec4 aLook; varying vec4 v; void main() { v = aLook; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec4 uTint, uBeat; varying vec4 v; void main() {
-        float a = (1.0 - v.x * v.x); if (v.w > 1.5) a *= pow(1.0 - v.z, 1.6) * 1.3; else a *= 0.55 + 0.9 * exp(-6.0 * fract(uBeat.y - v.y / 6.0)) * step(v.w, 0.5) + 0.35 * step(0.5, v.w);
-        gl_FragColor = vec4(uTint.rgb * a * uTint.a, 1.0); }` });
+    const material = new THREE.ShaderMaterial({ uniforms: this.uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
     material.name = 'rover-marker';
     webgpuPort('rover-marker')?.(material);
     this.mesh = new THREE.Mesh(g, material);

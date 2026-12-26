@@ -551,7 +551,7 @@ export class PhotoMode {
     say(quality, () => t('photo.hiRes'), 'ariaLabel');
     quality.setAttribute('aria-pressed', 'false');
     quality.disabled = !this.host.preview;
-    const qualityState = createEl('span', 'pm-quality-state', quality.disabled ? () => t('photo.needsWebgpu') : () => t('common.off'));
+    const qualityState = createEl('span', 'pm-quality-state', () => t('common.off'));
     qualityState.setAttribute('role', 'status');
     quality.append(createEl('span', null, () => t('photo.hiRes')), qualityState);
     quality.addEventListener('click', event => {

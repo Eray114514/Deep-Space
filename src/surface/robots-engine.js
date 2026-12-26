@@ -691,29 +691,7 @@ function createRobotFleet(i) {
   r.color.setRGB(1, 1, 1), r.vertexColors = true, r.needsUpdate = true;
   let a = i.mats.emissive(16752704, 6), l = a && a.isMeshBasicMaterial ? a : new THREE.MeshBasicMaterial({ color: 16752704 }), c = o && o.toneMapped !== void 0 ? o.toneMapped : true;
   let bakedReady = typeof i.mats.hasBaked !== "function" || (i.mats.hasBaked("armor_white") && i.mats.hasBaked("gunmetal"));
-  let u = { shell: bakedReady ? i.mats.get("armor_white", { triplanar: true, vertexColors: true }) : new THREE.MeshStandardMaterial({ color: 14212320, roughness: 0.42, metalness: 0.25, vertexColors: true }), metal: bakedReady ? i.mats.get("gunmetal", { triplanar: true, vertexColors: true }) : new THREE.MeshStandardMaterial({ color: 3817542, roughness: 0.38, metalness: 0.82, vertexColors: true }), glow: r, lensBase: l, disc: new THREE.MeshBasicMaterial({ color: 789775, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, toneMapped: c }), cone: new THREE.ShaderMaterial({ uniforms: { uColor: { value: new THREE.Color(1, 0.9, 0.74) }, uGain: { value: 0.085 } }, vertexShader: `
-        #include <common>
-        #include <skinning_pars_vertex>
-        varying float vT; varying vec3 vN; varying vec3 vV;
-        void main() {
-          #include <beginnormal_vertex>
-          #include <skinbase_vertex>
-          #include <skinnormal_vertex>
-          #include <begin_vertex>
-          #include <skinning_vertex>
-          vec4 mv = modelViewMatrix * vec4(transformed, 1.0);
-          vN = normalMatrix * objectNormal; vV = -mv.xyz; vT = 1.0 - uv.y;
-          gl_Position = projectionMatrix * mv;
-        }`, fragmentShader: `
-        uniform vec3 uColor; uniform float uGain;
-        varying float vT; varying vec3 vN; varying vec3 vV;
-        void main() {
-          float f = abs(dot(normalize(vN), normalize(vV)));
-          f = f * f * (3.0 - 2.0 * f);
-          float t = clamp(vT, 0.0, 1.0);
-          float k = pow(1.0 - t, 1.7) * (0.35 + 0.65 * smoothstep(0.0, 0.06, t));
-          gl_FragColor = vec4(uColor * (uGain * f * k), 1.0);
-        }`, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }) }, h = { G: i, rng: e, list: t, t: 0, playerSpeed: 0, tokens: 0, tokenT: -9, lastType: "", wantT: { gull: -9, hound: -9 }, mergeSimple: (T) => sa(T, false), requestToken(T) {
+  let u = { shell: bakedReady ? i.mats.get("armor_white", { triplanar: true, vertexColors: true }) : new THREE.MeshStandardMaterial({ color: 14212320, roughness: 0.42, metalness: 0.25, vertexColors: true }), metal: bakedReady ? i.mats.get("gunmetal", { triplanar: true, vertexColors: true }) : new THREE.MeshStandardMaterial({ color: 3817542, roughness: 0.38, metalness: 0.82, vertexColors: true }), glow: r, lensBase: l, disc: new THREE.MeshBasicMaterial({ color: 789775, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, toneMapped: c }), cone: new THREE.ShaderMaterial({ uniforms: { uColor: { value: new THREE.Color(1, 0.9, 0.74) }, uGain: { value: 0.085 } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }) }, h = { G: i, rng: e, list: t, t: 0, playerSpeed: 0, tokens: 0, tokenT: -9, lastType: "", wantT: { gull: -9, hound: -9 }, mergeSimple: (T) => sa(T, false), requestToken(T) {
     if (T.hasToken) return true;
     let D = 0;
     for (let Q of t) Q.alive && D++;

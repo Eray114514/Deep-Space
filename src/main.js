@@ -36,7 +36,7 @@ import { GpuScatter, GpuFarFlora } from './vegetation/gpu-field.js';
 import { feedTextures } from './vegetation/texture-feed.js';
 import { updatePlantFootprints } from './vegetation/plant-footprints.js';
 import { createSurfaceWarmupScene } from './surface-warmup.js';
-import { compileRenderVariant, createCompileCamera, withSurfaceWarmupVariant } from './render-prewarm.js';
+import { compileRenderVariant, createCompileCamera } from './render-prewarm.js';
 import { compilePrograms } from './program-preparation.js';
 import { compileDestinationVariant, compileWorldPublicationVariant, worldPublicationRevision } from './destination-preparation.js';
 import { captureWorldPublication } from './world-publication.js';
@@ -104,17 +104,15 @@ import './walkdial.js';
 import { SpacePortal, lanePortalProfile, lanePortalSize } from './portal/space-portal.js';
 import { manualCrossing } from './portal/navigation.js';
 import { PortalView } from './portal/portal-view.js';
-import { SurfaceWeapons, SURFACE_WEAPONS, isSoftwareWebGL } from './surface-weapons.js';
+import { SurfaceWeapons, SURFACE_WEAPONS } from './surface-weapons.js';
 import { SurveyUnits } from './surface/robots.js';
 import { SurfaceGameplay } from './surface/surface-gameplay.js';
 import { buildFragGrenade } from './weapons/weapons-engine.js';
 import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from './world-config.js';
-import { setVolumetricCloudsEnabled } from './planet.js';
 import { resolveRendererPolicy } from './renderer-policy.js';
 import { createGameRenderer, installDeviceRecovery } from './renderer-runtime.js';
 import { showGraphicsNotice } from './graphics-notice.js';
 import { programsComing } from './webgpu/shader-lease.js';
-import { GameLegacyPipeline } from './legacy-render-pipeline.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
 import { adaptationPlan, FSR_SCALES, FSR_SCALE_STEPS, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
@@ -142,9 +140,6 @@ import { rainDrift, weatherClearance } from './weather/wind.js';
 import { GlassRain } from './weather/glass-rain.js';
 import { orientSkyLight, shapeDaylightFill, outdoorExposureGain } from './webgpu/world/daylight-fill.js';
 import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js';
-import {
-  configureCloudResourceManager, getCloudResourceManager,
-} from './cloud/cloud-resource-manager.js';
 import { atmosphereBody } from './cloud/atmosphere-body.js';
 import { ASPECT_OPTIONS, PhotoMode } from './photo-mode.js';
 import { composeFlightShot, encodeView, decodeView, viewLink, shotOptics } from './flight-shot.js';
@@ -251,8 +246,8 @@ try {
   await new Promise(() => {});
 }
 const renderer = rendererRuntime.renderer;
-if (renderer.isWebGPURenderer) installUnmigratedMaterialGuard(renderer);
-vegetationDisturbance.patches = !renderer.isWebGPURenderer;
+installUnmigratedMaterialGuard(renderer);
+vegetationDisturbance.patches = false;
 renderer.debug.checkShaderErrors = qs.get('shaderchecks') === '1';
 const actualRendererBackend = rendererRuntime.backend;
 const gpuName = rendererRuntime.gpuName;
@@ -278,7 +273,7 @@ setTerrainScreenError(QUALITY_PROFILE.terrainScreenError);
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 const MAX_DPR = QUALITY_PROFILE.dprMax;
 const DESKTOP_DPR_FLOOR = QUALITY_PROFILE.dprMin;
-const useFsr = renderer.isWebGPURenderer && graphicsSettings.fsr !== 'off';
+const useFsr = graphicsSettings.fsr !== 'off';
 const displayDpr = () => window.devicePixelRatio || 1;
 const startupStage = useFsr ? initialScaleStage(graphicsSettings, QUALITY_PROFILE,
   window.innerWidth * window.innerHeight * displayDpr() ** 2) : 0;
@@ -320,7 +315,6 @@ installDeviceRecovery(renderer, (reason) => {
   if (contextLost) return;
   contextLost = true;
   console.error('graphics device lost:', reason);
-  getCloudResourceManager()?.handleDeviceLost();
   if (captureDriver) return;
   const KEY = 'deep-space-device-lost';
   let last = 0;
@@ -340,8 +334,8 @@ window.addEventListener('pagehide', (event) => {
 
 const scene = new THREE.Scene();
 const shadowOnlyLayers = new THREE.Layers();
-const planetLife = renderer.isWebGPURenderer ? new PlanetLife(scene, qs.get('life')) : null;
-const waterfalls = renderer.isWebGPURenderer && qs.get('falls') !== '0' ? new Waterfalls(scene) : null;
+const planetLife = new PlanetLife(scene, qs.get('life'));
+const waterfalls = qs.get('falls') !== '0' ? new Waterfalls(scene) : null;
 scene.fog = new THREE.FogExp2(0x000000, 0.0);
 // The native lens is 62°; the player may widen or narrow it in Settings.
 let BASE_FOV = 62;
@@ -386,7 +380,7 @@ scene.add(ambient, hemi, headlamp);
 // near a surface the (shadowless) point sun crossfades into this
 // shadow-casting directional light that follows the camera
 const sunShadow = new THREE.DirectionalLight(0xffffff, 0);
-const sunCascades = renderer.isWebGPURenderer && qs.get('csm') !== '0' ? {
+const sunCascades = qs.get('csm') !== '0' ? {
   active: false, ...resolveSunCascades(QUALITY_PROFILE),
   debug: { index: 1, density: 2 }[qs.get('csmdebug')] || 0,
 } : null;
@@ -431,7 +425,7 @@ let heroTransitionActive = false;
 let arrival = null;
 let startupWarmStartedAt = performance.now();
 const STARTUP_WARM_BUDGET_MS = QUALITY_LOW ? 1800 : 24000;
-const STARTUP_SHADER_BUDGET_MS = isSoftwareWebGL(renderer) ? STARTUP_WARM_BUDGET_MS : 24000;
+const STARTUP_SHADER_BUDGET_MS = 24000;
 const startupCompile = new AbortController();
 // Shader compilation may consume most of the general warm-up deadline on a
 // cold browser profile.  Give the visible terrain/water LOD a separate,
@@ -506,7 +500,7 @@ function finishSurfaceBootstrap() {
     renderer.autoClear = true;
     renderer.setRenderTarget(surfaceBootstrapTarget);
     renderer.clear(true, true, false);
-    withSurfaceWarmupVariant(surfaceBootstrapGroup, () => renderer.render(warmup.scene, camera));
+    renderer.render(warmup.scene, camera);
   } catch (error) {
     console.warn('surface bootstrap render failed', error);
   } finally {
@@ -673,8 +667,7 @@ function prewarmSurfacePipelines(planet, extraPlanets = null) {
       // The private warm draw and the composer use linear offscreen programs.
       // A default-framebuffer compile prepares a different output/tone-map key.
       renderer.setRenderTarget(surfaceBootstrapTarget);
-      return withSurfaceWarmupVariant(surfaceBootstrapGroup,
-        () => compilePrograms(renderer, surfaceBootstrapGroup, camera, scene, {signal}));
+      return compilePrograms(renderer, surfaceBootstrapGroup, camera, scene, {signal});
     } finally {
       renderer.setRenderTarget(savedTarget, savedFace, savedMip);
       sunShadow.visible = lightWasVisible;
@@ -727,23 +720,12 @@ function prewarmLoadedShipPipelines() {
     // queued job could still be invalidated by resize or a later simulation.
     configureShipForegroundLightingLayers();
     const foreground = ship.foregroundOnly, sunVisible = sunShadow.visible;
-    const parkedProbe = layer === 0 && arrival && renderer.isWebGLRenderer && sceneRadiance.outdoorProbe;
-    const previousEnv = sceneRadiance.outdoorEnvironment || sceneRadiance.spaceEnvironment;
     try {
       if (layer === 0) { ship.setForegroundOnly(false);sunShadow.visible = true; }
-      if (parkedProbe) {
-        // WebGL bakes the PMREM atlas height into the program. The first
-        // parked draw uses the near-planet probe, even high above Rhea.
-        // Compilation can run before the first admitted world frame.
-        const sky = parkedProbe.target?.texture
-          || parkedProbe.update(renderer, environmentState, new THREE.Vector3(0, 1, 0));
-        ship.setExteriorEnvironment(sky);
-      }
       return compileRenderVariant(renderer, ship.group, camera, scene, {
         layer, target: nodePipeline.composer[buffer], shadowLight: layer === 0 ? sunShadow : null, signal,
       });
     } finally {
-      if (parkedProbe) ship.setExteriorEnvironment(previousEnv);
       ship.setForegroundOnly(foreground);
       sunShadow.visible = sunVisible;
     }
@@ -825,7 +807,6 @@ async function prewarmGameplayPipelines() {
     if (!startupPrewarmExpired) console.warn('sky prewarm failed', error);
   });
 
-  if (QUALITY_LOW && isSoftwareWebGL(renderer)) return;
   if (parallelOpening) await yieldOpening();
   if (!weaponPipelinesWarmed && !weaponPipelinesWarmPending && surfaceWeapons?.rig) {
     weaponPipelinesWarmPending = true;
@@ -833,7 +814,7 @@ async function prewarmGameplayPipelines() {
       if (parallelOpening) await weaponModels;
       if (!isCurrent()) return;
       await nodePipeline.prepare(() => {
-        if (!parallelOpening && !isSoftwareWebGL(renderer)) surfaceWeapons.prewarmModels();
+        if (!parallelOpening) surfaceWeapons.prewarmModels();
         const rigVis = surfaceWeapons.rig.visible;
         const lightVis = surfaceWeapons.lighting?.root?.visible;
         const prevModelVis = surfaceWeapons.models.map((m) => m?.group?.visible ?? false);
@@ -952,7 +933,7 @@ async function prewarmGameplayPipelines() {
     }, { signal, label: 'startup-skydive', isCurrent }).catch(() => {});
   }
 
-  if (!isSoftwareWebGL(renderer) && !walkGameplayWarmPending && surfaceGameplay?.campRoot && surveyUnits?.root) {
+  if (!walkGameplayWarmPending && surfaceGameplay?.campRoot && surveyUnits?.root) {
     walkGameplayWarmPending = true;
     const warmWalkGameplay = async () => {
       await surveyUnits.materials?.prepareAsync?.(['armor_white', 'gunmetal']);
@@ -1215,55 +1196,16 @@ function configureShipForegroundLightingLayers() {
   }
 }
 
-// ---- renderer-specific post chain -------------------------------------------
-// Clouds: the lite shell march is the default renderer. ?clouds=legacy brings
-// back the retired production stack for comparison; ?vclouds=0 disables both.
+// ---- post chain -------------------------------------------
+// ?vclouds=0 shows the plain cloud decks instead of the marched clouds.
 const CLOUDS_ENABLED = qs.get('vclouds') !== '0';
-const VOLUME_ENABLED = CLOUDS_ENABLED && qs.get('clouds') === 'legacy';
-const LITE_CLOUDS = CLOUDS_ENABLED && !VOLUME_ENABLED;
-const VOLUME_SCALE = QUALITY_PROFILE.volumeScale;
-// Start at the actual orbital pixel budget. Constructing the pipeline at the
-// generic 0.75 Ultra scale and shrinking it on the first live frame allocated
-// two complete volume target sets during the cold-start shader storm.
-const initialVolumePixels = Math.max(1,
-  window.innerWidth * renderDpr * window.innerHeight * renderDpr);
-const INITIAL_VOLUME_SCALE = Math.min(
-  VOLUME_SCALE,
-  0.46,
-  Math.sqrt(1150000 / initialVolumePixels),
-);
-let effectiveVolumeScale = INITIAL_VOLUME_SCALE;
-const PROFILE_CLOUD_STEPS = QUALITY_PROFILE.cloudSteps;
-let effectiveCloudSteps = PROFILE_CLOUD_STEPS;
-let effectiveCloudLightSteps = PROFILE_CLOUD_STEPS >= 44 ? 5
-  : PROFILE_CLOUD_STEPS >= 30 ? 3 : 2;
-let effectiveAtmosphereSteps = 20;
-let localVolumeBudgetKey = '';
 let effectiveWaterReflectionHz = QUALITY_PROFILE.waterReflectionHz;
 let effectiveShadowDistance = QUALITY_PROFILE.shadowDistance;
-setVolumetricCloudsEnabled(VOLUME_ENABLED, {
-  quality: QUALITY_PROFILE.cloudQuality,
-  steps: PROFILE_CLOUD_STEPS,
-});
-const cloudResourceManager = configureCloudResourceManager({
-  renderer,
-  enabled: VOLUME_ENABLED,
-  maxEntries: 2,
-});
-const CLOUD_FAR_SPLIT = qs.get('cloudsplit') !== '0';
-const CLOUD_PROGRAM_PREP = qs.get('cloudprograms') !== '0';
-const CLOUD_LIGHT_BATCHES = qs.get('cloudbatches') !== '0';
-const TEMPORAL_AA_INITIAL = qs.get('taa') === '1';
-const TEMPORAL_AA_DEBUG = qs.get('taadebug') || 'off';
 const MAIN_PIPELINE_OPTIONS = Object.freeze({
   indirectLight: { ...resolveIndirectLight(QUALITY_PROFILE), debug: qs.get('lightdebug'),
     diffuse: qs.get('post')!=='0' && qs.get('ssgi')!=='0', reflections: qs.get('post')!=='0' && qs.get('ssr')!=='0' },
-  volume: VOLUME_ENABLED,
-  liteClouds: LITE_CLOUDS,
+  liteClouds: CLOUDS_ENABLED,
   liteCloudOptions: QUALITY_PROFILE.liteClouds,
-  cloudProgramPreparation: CLOUD_PROGRAM_PREP,
-  cloudFarSplit: CLOUD_FAR_SPLIT,
-  volumeScale: effectiveVolumeScale,
   bloomEnabled: qs.get('post') !== '0' && QUALITY_PROFILE.bloom,
   bloomStrength: RENDER_LOOK_NEXT ? (IS_TOUCH ? 0.18 : 0.21) : (IS_TOUCH ? 0.35 : 0.5),
   bloomRadius: RENDER_LOOK_NEXT ? 0.32 : 0.4,
@@ -1271,29 +1213,14 @@ const MAIN_PIPELINE_OPTIONS = Object.freeze({
   gtaoEnabled: RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0' && QUALITY_PROFILE.ao,
   foregroundLayer: SHIP_FOREGROUND_LAYER,
   interiorLayer: RENDER_LOOK_NEXT ? SHIP_INTERIOR_LAYER : null,
-  foregroundMsaa: (QUALITY_LOW || window.matchMedia('(pointer: coarse)').matches || isSoftwareWebGL(renderer) || qs.get('fgmsaa') === '0') ? 0 : 4,
+  foregroundMsaa: (QUALITY_LOW || window.matchMedia('(pointer: coarse)').matches || qs.get('fgmsaa') === '0') ? 0 : 4,
   realisticGrade: RENDER_LOOK_NEXT,
   starGlare: true,
-  temporalAA: TEMPORAL_AA_INITIAL,
 });
-// WebGPU runtime under migration (docs/engine-webgpu.md): its own frame
-// pipeline; WebGL 2 keeps the production chain as the parity reference.
-const createFramePipeline = (viewCamera, options) => (renderer.isWebGPURenderer
-  ? new WebGPUFramePipeline(renderer, scene, viewCamera, options)
-  : new GameLegacyPipeline(renderer, scene, viewCamera, options));
-const nodePipeline = createFramePipeline(camera, MAIN_PIPELINE_OPTIONS);
+const nodePipeline = new WebGPUFramePipeline(renderer, scene, camera, MAIN_PIPELINE_OPTIONS);
 if (useFsr) {
   await nodePipeline.enableFsr(qs.get('fsrdebug'));
   nodePipeline.fsrSharpness = graphicsSettings.sharpness ? graphicsSettings.sharpness / 100 : null;
-}
-if (TEMPORAL_AA_DEBUG !== 'off') nodePipeline.temporalAA?.setDebugMode(TEMPORAL_AA_DEBUG);
-const volumePass = nodePipeline.volumePass;
-if (volumePass && CLOUD_LIGHT_BATCHES) {
-  volumePass.setLightBatchesEnabled(true, {
-    budgetBytes: 32 * 1024 * 1024,
-    maxBatchTiles: 128,
-    fusedDensity: false,
-  });
 }
 const atmospherePass = nodePipeline.atmospherePass;
 atmospherePass.setVisualEnabled(qs.get('atmosphere') !== '0');
@@ -1556,7 +1483,7 @@ shipAssets.catch(() => {});
 // Give the compositor and terrain workers a turn even when a busy graphics
 // queue is holding up animation frames.
 const yieldOpening = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
-const parallelOpening = !!renderer.isWebGPURenderer && !QUALITY_LOW;
+const parallelOpening = !QUALITY_LOW;
 async function buildOpeningRoots() {
   while (pendingChunks()) {
     if (flushChunkQueue(12, true)) await yieldOpening();
@@ -1579,7 +1506,7 @@ const sceneRadiance = new SceneRadianceState(renderer, scene, universe, {
 });
 const sceneBuildBudget=new FrameWorkBudget();
 const PLANT_STREAM_FLOOR_MS = 0.6;
-const gpuVegetation=renderer.isWebGPURenderer && qs.get('gpuveg')!=='0';
+const gpuVegetation=qs.get('gpuveg')!=='0';
 let scatter = new (gpuVegetation ? GpuScatter : Scatter)({
   profile: QUALITY_PROFILE.gpuVegetation,
   grassRadius: QUALITY_PROFILE.grassRadius,
@@ -1835,10 +1762,9 @@ portalView = new PortalView({
   // reconstruction buffers, which only works when both are the same size.
   resolutionScale: 1,
   createPipeline: (viewCamera) => {
-    // Same production chain and quality as the main view; the legacy volume
-    // stack is never the far side's owner.
-    const pipeline = createFramePipeline(viewCamera,
-      { ...MAIN_PIPELINE_OPTIONS, volume: false, temporalAA: false, gtaoEnabled: false });
+    // Same production chain and quality as the main view.
+    const pipeline = new WebGPUFramePipeline(renderer, scene, viewCamera,
+      { ...MAIN_PIPELINE_OPTIONS, gtaoEnabled: false });
     if (pipeline.cloudPass && nodePipeline.cloudPass) {
       pipeline.cloudPass.setQuality({
         scale: nodePipeline.cloudPass.scale,
@@ -1930,9 +1856,8 @@ surfaceWeapons.onGrenade = () => surfaceGameplay.throwGrenade({
   playerVelLocal: walkCtl.hSpeed,
 });
 // Build the robots in idle time after startup on hardware GPUs so the first
-// landing does not stall; software rasterizers (SwiftShader CI) skip eager
-// background bakes and build lazily on deploy().
-if (!isSoftwareWebGL(renderer)) {
+// landing does not stall.
+{
   const scheduleSurveyPrewarm = (delayMs = 8000) => {
     setTimeout(() => {
       if (surveyUnits.fleet || surveyUnits.prewarming) return;
@@ -2656,7 +2581,7 @@ renderer.domElement.addEventListener('pointerdown', () => {
 if (qs.get('rover') !== '0') {
   motorPool = new MotorPool({
     scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees,
-    grass: surfaceInteraction, water: waterInteraction, tracks: groundTracks, webgl: !renderer.isWebGPURenderer && !renderer.backend?.isWebGPUBackend,
+    grass: surfaceInteraction, water: waterInteraction, tracks: groundTracks,
     ship: () => (ship.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby && !recallInFlight && ship.parkAmt > 0.98
       ? { planet: ship.parkedPlanet, local: ship.parkedLocal, turn: ship.parkedLocalQuat } : null),
     cut: () => nodePipeline.invalidateTemporalHistory('rover-view-cut'),
@@ -2895,7 +2820,7 @@ const ui = new UI({
   onTakeoff: () => departure && state==='landed' ? launchParkedShip() : boardShip(),
   onContinue: () => continueVoyage(),
   onApplyGraphics: (settings) => {
-    const restart = graphicsRestartNeeded(graphicsSettings, settings, !!renderer.isWebGPURenderer);
+    const restart = graphicsRestartNeeded(graphicsSettings, settings);
     const saved = writeGraphicsSettings(settings);
     // An explicit player change takes precedence over a launch shortcut.
     const url = new URL(location.href);
@@ -2915,7 +2840,7 @@ const ui = new UI({
     if (detailChanged) {
       QUALITY_PROFILE = resolveQualityProfile(saved, gpuName, qualityDisplay);
       setTerrainScreenError(QUALITY_PROFILE.terrainScreenError);
-      if (QUALITY_PROFILE.ao && !nodePipeline.gtaoPass && renderer.isWebGPURenderer &&
+      if (QUALITY_PROFILE.ao && !nodePipeline.gtaoPass &&
           RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0') {
         nodePipeline.gtaoPass = nodePipeline.post.ensureGtao(camera);
       }
@@ -2943,7 +2868,6 @@ ui.setGraphicsSettings(graphicsSettings, QUALITY_PROFILE, {
   gpu: gpuName,
   lowPowerGpu: LOW_POWER_GPU,
   recommendedQuality: RECOMMENDED_QUALITY,
-  actualBackend: actualRendererBackend,
 });
 starMap = new StarMap({
   getUniverse: () => universe,
@@ -3556,7 +3480,7 @@ const photoMode = new PhotoMode({
     validateView: validateScenery,
     cut: () => { cutFrame = frameNo; nodePipeline.invalidateTemporalHistory('shot-cut'); },
     ready: photoReady,
-    preview: renderer.isWebGPURenderer ? photoQualityContext : null,
+    preview: photoQualityContext,
     track: startTracking,
     context: () => {
       const body = photoEntry?.body || nearest || null;
@@ -5785,14 +5709,13 @@ async function renderPreparedDestinationWarmFrame(targetBody, route, prepared, t
         intensity: sunShadow.intensity,
         autoUpdate: sunShadow.shadow?.autoUpdate,
       };
-      const previousVolumePlanet = volumePass?.activePlanet || null;
       const previousAtmospherePlanet = atmospherePass.activePlanet || null;
       const oldTarget = renderer.getRenderTarget();
       const oldFace = renderer.getActiveCubeFace(), oldMip = renderer.getActiveMipmapLevel();
       const oldMrt = renderer.getMRT?.();
       const presentationPasses = [nodePipeline.foregroundPass, nodePipeline.parkedInteriorPass,
         nodePipeline.gtaoPass, nodePipeline.warp, nodePipeline.bloom, nodePipeline.grade,
-        nodePipeline.outputPass, nodePipeline.smaa, nodePipeline.temporalAA].filter(pass => pass?.enabled);
+        nodePipeline.smaa].filter(pass => pass?.enabled);
       const targetQuat = lookQuatAt(route.target.entry, route.target.center, new THREE.Quaternion());
 
       try {
@@ -5807,11 +5730,7 @@ async function renderPreparedDestinationWarmFrame(targetBody, route, prepared, t
         sunShadow.visible = true;
         sunShadow.intensity = 0;
         if (sunShadow.shadow) sunShadow.shadow.autoUpdate = false;
-        volumePass?.setActivePlanet(targetBody, route.target.entry, 0);
         nodePipeline.setActiveAtmosphere(targetBody, route.target.entry);
-        targetBody.syncAtmoMaterial?.();
-        targetBody.syncVolCloudMaterial?.();
-        nodePipeline.bindVolumeDepth?.(targetBody);
         renderer.setRenderTarget(surfaceBootstrapTarget);
         renderer.setMRT?.(null);
         // Program linking does not allocate the complete production attachments
@@ -5823,15 +5742,10 @@ async function renderPreparedDestinationWarmFrame(targetBody, route, prepared, t
         // into a private target with most of the scene masked out. Its pixels are a
         // valid warm-up for the GPU pipeline and complete nonsense as temporal
         // history for the frame the player actually sees next.
-        if (!renderer.isWebGPURenderer) nodePipeline.invalidateVolumeHistory('private-prewarm');
         try {
           renderer.setRenderTarget(oldTarget, oldFace, oldMip);
           renderer.setMRT?.(oldMrt);
-          volumePass?.setActivePlanet(previousVolumePlanet, nav.pos, 0);
           nodePipeline.setActiveAtmosphere(previousAtmospherePlanet, nav.pos);
-          previousVolumePlanet?.syncAtmoMaterial?.();
-          previousVolumePlanet?.syncVolCloudMaterial?.();
-          nodePipeline.bindVolumeDepth?.(previousVolumePlanet);
         } finally {
           camera.position.copy(cameraState.position);
           camera.quaternion.copy(cameraState.quaternion);
@@ -5869,7 +5783,7 @@ async function prewarmPreparedRiftPortal(targetBody, token, route, prepared) {
     // WebGPU already compiled the live temporal variants above. A private
     // colour-only draw would synchronously compile a second set of terrain
     // and water pipelines that stellar flight never presents.
-    if (!renderer.isWebGPURenderer || manualCrossing) {
+    if (manualCrossing) {
       await renderPreparedDestinationWarmFrame(targetBody, route, prepared, token);
     }
     if (!preparedDestinationIsActive(token, route, prepared)) return;
@@ -6094,10 +6008,7 @@ async function prewarmPreparedWater(targetBody, token, route, prepared) {
         if (renderer.setRenderTarget && nodePipeline.composer?.readBuffer) {
           renderer.setRenderTarget(nodePipeline.composer.readBuffer);
         }
-        const runCompile = () => compilePrograms(renderer, mesh, camera, scene, {signal});
-        compilation = typeof withSurfaceWarmupVariant === 'function'
-          ? withSurfaceWarmupVariant(mesh, runCompile)
-          : runCompile();
+        compilation = compilePrograms(renderer, mesh, camera, scene, {signal});
       } finally {
         if (renderer.setRenderTarget && nodePipeline.composer?.readBuffer) {
           renderer.setRenderTarget(savedTarget, savedFace, savedMip);
@@ -6339,8 +6250,6 @@ function setupRiftFarScene(pipeline, far, farCamera, focusBody) {
     // The far view borrowed medium bindings; hand the near planet's back
     // before the main view consumes them.
     const live = atmospherePass?.activePlanet;
-    live?.syncAtmoMaterial?.();
-    live?.syncVolCloudMaterial?.();
   };
   try {
     for (const system of [universe.system, universe.fadingSystem]) {
@@ -6369,7 +6278,6 @@ function setupRiftFarScene(pipeline, far, farCamera, focusBody) {
     restoreSky = universe.borrowArrivalSky(portalView.camera, farCamera, far);
     pipeline.setActiveAtmosphere(focusBody?.isGasGiant || focusBody?.type === 'artificialHabitat'
       ? null : focusBody, farCamera);
-    focusBody?.syncAtmoMaterial?.();
   } catch (error) {
     restore();
     throw error;
@@ -7008,12 +6916,10 @@ function finishRiftCrossing() {
   } else {
     nodePipeline.setActiveAtmosphere?.(mainAtmoBody, nav.pos);
   }
-  // Reset frame correspondence / TAA / legacy volume across the fold jump
+  // Reset frame correspondence across the fold jump
   // without calling invalidateTemporalHistory(), which would wipe the
   // swapped LiteCloudPass temporal history.
   nodePipeline.frameState?.invalidate?.('rift-handoff');
-  nodePipeline.temporalAA?.resetHistory?.();
-  nodePipeline.volumePass?.resetHistory?.();
   if (!farPipeline?.cloudPass) nodePipeline.cloudPass?.resetHistory?.();
   riftSpill.copy(riftBackSystem?.starViews?.[0]?.light?.color || new THREE.Color(1, 1, 1));
   route.arrived = true;
@@ -7276,7 +7182,6 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
     // The camera pose jumps across the galaxy while the tunnel is opaque;
     // temporal history from the departure frame must not be reprojected.
     nodePipeline.invalidateTemporalHistory?.('warp-handoff');
-    nodePipeline.invalidateVolumeHistory?.('warp-handoff');
   };
 
   addTween(plan.total, (k) => {
@@ -7511,7 +7416,7 @@ function stageStaticMesh(world, root, budget) {
 
 // ARGALI and its hoist are fetched on the way down, and are on the card before anybody calls them.
 function stageRover(world, budget) {
-  if (!motorPool || isSoftwareWebGL(renderer)) return true;
+  if (!motorPool) return true;
   if (!motorPool.ready) { motorPool.load(); return true; }
   for (const root of [motorPool.car.root, motorPool.hoist.root]) {
     if (!prepareExterior(root) || !stageStaticMesh(world, root, budget)) return false;
@@ -7533,41 +7438,18 @@ function prepareExterior(root) {
   return false;
 }
 
-function prepareGiantWebGL(planet, volume) {
-  // WebGL links the ray marcher on first draw otherwise. Compile the
-  // actual HDR variant on approach and cancel polling on disposal.
-  if (exteriorWarmups.has(volume)) return;
-  const warm = { pending: true };
-  exteriorWarmups.set(volume, warm);
-  const signal = nodePipeline.programPreparation.signal;
-  nodePipeline.prepare(() => {
-    const target = renderer.getRenderTarget();
-    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
-    try {
-      renderer.setRenderTarget(nodePipeline.composer.readBuffer);
-      return compilePrograms(renderer, volume, camera, scene, { signal });
-    } finally {
-      renderer.setRenderTarget(target, face, mip);
-    }
-  }, { signal, label: 'giant-volume', isCurrent: () => planet.volume === volume })
-    .catch(error => {
-      if (planet.volume === volume && !signal.aborted) console.warn('Giant preparation failed', error);
-    })
-    .finally(() => { warm.pending = false; });
-}
-
 // Only speculate after a playable frame. Process at most one resource
 // layer at a time, yielding to terrain, water and plant uploads.
 function stageApproachResources(ports, world, planet, alt) {
-  const budget = world ? Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes) : 0;
-  if (world && budget < 4) return;
+  const budget = Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
+  if (budget < 4) return;
   // An explicit course gives us several seconds before the yard comes into
   // view. Use that time for its static buffers, including the sealed hall.
   // Waiting for visible meshes would upload the whole deck as the door opens.
   const inbound = portApproach?.port || spaceCtl.voyage?.goal.port;
   if (inbound) {
     const port = inbound;
-    if (!world || port.disposed) return;
+    if (port.disposed) return;
     // Taking the carriage from chase view also reveals the cabin and pilot
     // for the first time on a cold approach. Stage their bind poses too.
     for (const root of [port.structure?.root, port.services?.root, port.lights, port.hall,
@@ -7581,7 +7463,7 @@ function stageApproachResources(ports, world, planet, alt) {
   // Compile the shared disk before it fills the view, even if the player
   // is facing away. Allow the fastest approach time to prepare the volume
   // without holding up a visible ring while its pipeline is compiling.
-  if (world && state === 'space' && planet?.isGasGiant && !exteriorWarmups.has(planet.mesh)) {
+  if (state === 'space' && planet?.isGasGiant && !exteriorWarmups.has(planet.mesh)) {
     prepareExterior(planet.mesh);
     return;
   }
@@ -7591,7 +7473,7 @@ function stageApproachResources(ports, world, planet, alt) {
   if (state === 'space' && universe.system) for (const body of universe.system.planets) {
     if (!body.isGasGiant || !body.group.visible) continue;
     if (body.volume?.visible) {
-      if (world && !exteriorWarmups.has(body.volume)) {
+      if (!exteriorWarmups.has(body.volume)) {
         prepareExterior(body.volume);
         return;
       }
@@ -7602,10 +7484,8 @@ function stageApproachResources(ports, world, planet, alt) {
     const closing = -radial.dot(spaceCtl.travelVelocity) / Math.max(1, distance);
     if (distance - body.R >= giantApproachRange(body.R, closing)) continue;
     const volume = prepareGiantVolume(body);
-    if (!world) return prepareGiantWebGL(body, volume);
     if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
   }
-  if (!world) return;
   if (state === 'space' && planet?.ring?.debris?.stageApproach(prepareExterior,
       part => stageStaticMesh(world, part, budget))) return;
   const cloud = nodePipeline.post?.cloud;
@@ -8080,7 +7960,7 @@ function ambience(dt = 1 / 60) {
         * (0.045 + lightingFrame.moonIntensity * 0.14);
       const spaceFill = (0.018 + (lightingFrame.inPlanetUmbra ? 0 : 0.012)) * clearSpace;
       hemi.intensity = spaceFill + atmoRoot * shadowMax * 0.72 + moonSkyFill;
-      if (renderer.isWebGPURenderer) shapeDaylightFill(hemi, lightingFrame);
+      shapeDaylightFill(hemi, lightingFrame);
       // where there is no haze, sunlit dust is all that lights a shaded side
       if (p.bare) hemi.groundColor.multiplyScalar(lerp(2.6, 1, clamp(inAtmo, 0, 1)));
     } else {
@@ -8649,7 +8529,6 @@ function renderWorldFrame() {
     finishSurfaceBootstrap();
     if (pipelineResizePending && !pipelineResourcesBusy()) sizePost();
     if (!surfacePipelinesReady || shipPipelineWarmPending) {
-      nodePipeline.primeCloudPrograms?.({ origin: nav.pos });
       return;
     }
     const photoActive = typeof photoMode !== 'undefined' && photoMode.active;
@@ -8717,7 +8596,6 @@ function updateFrame(rafTs) {
   }
   const frameCpuStart = performance.now();
   if (nodePipeline.world) nodePipeline.world.uploadBytes = 0;
-  cloudResourceManager.tickFrame();
   const realDt = shot ? shot.dt : clock.getDelta();
   // Paused: the full-page pause surface floats over a LIVE world. Simulation
   // time freezes (dt=0) but the render pipeline runs exactly as in play, so
@@ -10421,20 +10299,6 @@ function updateFrame(rafTs) {
   nodePipeline.setActiveAtmosphere(localAtmospherePlanet?.isGasGiant
     || localAtmospherePlanet?.type === 'artificialHabitat' || voyaging && !airReady(localAtmospherePlanet)
     ? null : localAtmospherePlanet, nav.pos);
-  if (volumePass) {
-    const motion = clamp(trueSpd / Math.max(nearest?.R || 1, 60000) * 18 + boostVisual * 0.22, 0, 1);
-    const volumePlanet = (warpMediumHidden || envUnderwater) ? null : nearest;
-    volumePass.setActivePlanet(volumePlanet?.isGasGiant
-      || volumePlanet?.type === 'artificialHabitat' ? null : volumePlanet, nav.pos, motion);
-    nodePipeline.bindVolumeDepth?.(volumePass.activePlanet);
-    // Local cloud ownership is exclusive. Refresh the active planet state just
-    // before the single volume-layer draw so destination weather and lighting
-    // are warm before the warp reveal.
-    volumePass.activePlanet?.syncAtmoMaterial?.();
-    volumePass.activePlanet?.syncVolCloudMaterial?.();
-    // Only a successful production draw can publish history. The pipeline
-    // captures the real camera/origin/body pose once for all temporal consumers.
-  }
   // The cockpit hull and the first-person weapon rig share the depth-cleared
   // foreground layer. Walking parks the ship back in world space, but the gun
   // still owns this pass; tying it only to ship.foregroundOnly hid all four
@@ -10549,15 +10413,14 @@ function updateFrame(rafTs) {
     if (startupDeferWorldDraw) {
       nodePipeline.submitFrame(() => {
         finishSurfaceBootstrap();
-        nodePipeline.primeCloudPrograms?.({ origin: nav.pos });
       });
     } else if (!nodePipeline.framePacer?.canSubmit || nodePipeline.framePacer.canSubmit()) {
       worldRendered = frameGpuTimer.measure(() => renderWorldFrame(), {
-        skip: Boolean(nodePipeline.profiler || VOLUME_ENABLED),
+        skip: Boolean(nodePipeline.profiler),
       });
       if (worldRendered) {
         if (loadingCleared && !arrival && !paused && (state === 'space' || state === 'walk' || portApproach)
-            && (nodePipeline.world?.stageStaticGeometry || (renderer.isWebGLRenderer && state === 'space'))) {
+            && nodePipeline.world?.stageStaticGeometry) {
           if (exteriorGraceFrames > 0) exteriorGraceFrames--;
           else stageApproachResources(livePorts, nodePipeline.world, nearest, nearestAlt);
         } else if (loadingCleared && arrival && nodePipeline.world?.stageStaticGeometry) stageHall(nodePipeline.world, arrival.port);
@@ -10633,7 +10496,6 @@ function updateFrame(rafTs) {
     >= STARTUP_WARM_BUDGET_MS + STARTUP_TERRAIN_GRACE_MS;
   const startupSystemReady = Boolean(universe.system?.built)
     && pendingChunks() === 0;
-  const cloudPreparation = nodePipeline.cloudPrograms.snapshot();
   // High/Ultra never hands control over with an active opening-planet build
   // queue. The old timeout merely hid the loading screen while hundreds of
   // GPU uploads moved into the hero shot. Performance tier keeps a bounded
@@ -10655,7 +10517,6 @@ function updateFrame(rafTs) {
       if (loadingProgress > target) loadingProgress = target;
     }
     ui.setLoadingProgress(loadingProgress);
-    if (cloudPreparation.failed) ui.setLoading(true, () => t('loading.failed'));
   }
   if (!loadingCleared && menuReady && frameNo >= 3 && surfacePipelinesReady
     && !postPipelinesWarmPending && !weaponPipelinesWarmPending && !walkGameplayWarmPending
@@ -10672,7 +10533,7 @@ function updateFrame(rafTs) {
     loadingCleared = true;
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
-  } else if (!loadingCleared && (!arrival || arrival.ready) && !cloudPreparation.blocked && Boolean(universe.system?.built)
+  } else if (!loadingCleared && (!arrival || arrival.ready) && Boolean(universe.system?.built)
     && performance.now() - startupWarmStartedAt
       > STARTUP_SHADER_BUDGET_MS + STARTUP_TERRAIN_GRACE_MS + 3000
     && !startupStillCompiling()) {
@@ -10805,18 +10666,9 @@ if (bootstrapSurfacePlanet && !bootstrapSurfacePlanet.isGasGiant) {
     prewarmSurfacePipelines(bootstrapSurfacePlanet, universe.system?.planets || null);
   }
 }
-if (volumePass && bootstrapSurfacePlanet) {
-  volumePass.setActivePlanet(bootstrapSurfacePlanet.isGasGiant ? null : bootstrapSurfacePlanet, nav.pos, 0);
-  nodePipeline.primeCloudPrograms?.({ origin: nav.pos });
-}
 skydiveCtl.prepareRig();
 await prewarmGameplayPipelines();
 prewarmLoadedShipPipelines();
-// Submit all queued async shader compilations onto ANGLE C++ worker threads
-// BEFORE building the remaining secondary bodies so JS and FXC run in parallel!
-for (let pump = 0; pump < 24 && nodePipeline.preparations?.hasQueued; pump++) {
-  nodePipeline.preparations.submit?.();
-}
 while (universe.system && !universe.system.built) {
   universe.system.buildNext({ deferRoots: parallelOpening });
   const latest = universe.system.planets.at(-1);
@@ -11112,71 +10964,6 @@ window.NMS = {
     if (!DEV_SERVER || !RENDER_LOOK_NEXT) return null;
     return sceneRadiance.setIsolation(mode);
   },
-  volumeState() {
-    const planet = volumePass?.activePlanet || null;
-    const uniforms = planet?.volCloudUniforms || planet?.volCloudMat?.uniforms;
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    return {
-      activeBodyId: planet?.bodyId || null,
-      cloudDepthReady: uniforms?.uDepthReady?.value || 0,
-      steps: uniforms?.uMaxSteps?.value || 0,
-      maximumViewSteps: planet?.volCloudMat?.defines?.CLOUD_VIEW_MAX_STEPS || 124,
-      cloudLightSteps: uniforms?.uCloudLightSteps?.value || 0,
-      scale: effectiveVolumeScale,
-      drawingBuffer: [size.x, size.y],
-      weatherTime: planet?.weatherHours ?? null,
-      productionShapeVersion:planet?.volCloudMat?.userData.productionShapeVersion ?? null,
-      speciesMask:uniforms?.uSpeciesMask?.value ?? null,
-      advectionPhase:uniforms?.uCloudAdvectionPhase?.value ?? null,
-      committedWeatherTime: planet?.cloudSpeciesTex?.userData?.hours ?? null,
-      weatherReady: planet?.weatherStream?.ready ?? false,
-      columnsReady: uniforms?.uColumnsReady?.value || 0,
-      sunlightCacheReady:uniforms?.uSunCacheReady?.value || 0,
-      sunlightCacheMix:uniforms?.uSunCacheMix?.value ?? null,
-      sunlightCacheFields:[...(planet?.cloudLightBank?.maps?.values() || [])]
-        .map(cache=>({hours:cache.hours,ready:cache.ready,field:cache.field,layer:cache.layer,
-          available:cache.available,margins:cache.interiorMargins})),
-      columnGenerations: [...(planet?.cloudColumnMap?.maps?.values() || [])]
-        .map(map=>({hours:map.generation,ready:map.ready,rows:map.row,totalRows:map.height})),
-      representation: planet?.volCloudMesh?.material?.defines?.CLOUD_FAR_VIEW ? 'far-column' : 'near-volume',
-      lightQuadratureSamples: uniforms?.uLightQuadratureSteps?.value ?? null,
-      sunShaftStrength: nodePipeline.sunShafts?.uniforms?.uStrength?.value || 0,
-      sunShaftUv: nodePipeline.sunShafts?.uniforms?.uSunUv?.value?.toArray?.() || null,
-      sunShaftDebug: { ...sunShaftDebug },
-    };
-  },
-  cloudResourceState(i = 0) {
-    const planet = universe.system.planets[i];
-    const telemetry = cloudResourceManager.telemetry();
-    return {
-      planet: planet ? {
-        key: planet.cloudResource?.key || null,
-        status: planet.cloudResourceStatus || 'idle',
-        error: planet.cloudResourceError || null,
-        cpuBytes: planet.cloudResource?.cpuBytes || 0,
-        gpuBytes: planet.cloudResource?.gpuBytes || 0,
-        shellTopMeters: planet.cloudResource?.fields?.shellTopMeters || null,
-        occupancy: planet.cloudResource ? [
-          planet.cloudResource.occupancy.lonCount,
-          planet.cloudResource.occupancy.latCount,
-          planet.cloudResource.occupancy.altCount,
-        ] : null,
-        timings: planet.cloudResource?.generationTimings || null,
-      } : null,
-      telemetry,
-    };
-  },
-  setCloudSamples(samples = PROFILE_CLOUD_STEPS) {
-    if (!DEV_SERVER) return null;
-    const value = clamp(Math.round(Number(samples) || PROFILE_CLOUD_STEPS), 16, 124);
-    for (const planet of universe.planets()) {
-      const uniform = planet.volCloudUniforms?.uMaxSteps
-        || planet.volCloudMat?.uniforms?.uMaxSteps;
-      if (uniform) uniform.value = value;
-    }
-    effectiveCloudSteps = value;
-    return value;
-  },
   setBuildBudget(milliseconds = 0) {
     if (!DEV_SERVER) return null;
     debugBuildBudgetMs = clamp(Number(milliseconds) || 0, 0, 1000);
@@ -11234,11 +11021,6 @@ window.NMS = {
       adaptiveTargetMs: adaptiveGovernor.targetFrameMs,
       fsrScale: useFsr ? fsrScale : null, fsrSharpness: useFsr ? nodePipeline.fsrSharpness : null,
       qualityAutomatic: QUALITY_PROFILE.automatic,
-      volumeScale: effectiveVolumeScale,
-      cloudSteps: effectiveCloudSteps,
-      cloudLightSteps: effectiveCloudLightSteps,
-      atmosphereSteps: effectiveAtmosphereSteps,
-      localVolumeBudget: localVolumeBudgetKey,
       shadowMap: QUALITY_PROFILE.shadowMap,
       shadowDistance: effectiveShadowDistance,
       sunCascades: sunCascades?.active ? { splits: sunCascades.splits, resolution: sunCascades.resolution,
@@ -11268,8 +11050,6 @@ window.NMS = {
         .reduce((sum, [, mesh]) => sum + (mesh?.count || 0), 0) : 0,
       ...performanceSnapshot(),
       renderPacing: nodePipeline.framePacer?.snapshot() || null,
-      renderPreparation: nodePipeline.preparations.snapshot(),
-      cloudPreparation: { enabled: nodePipeline.cloudProgramsEnabled, ...nodePipeline.cloudPrograms.snapshot() },
       worldPublication: deferredWorldPublication?.snapshot() || lastWorldPublicationSnapshot,
       far: farFlora.meshes ? farFlora.meshes[0].count + farFlora.meshes[1].count : 0,
     };
@@ -11331,7 +11111,7 @@ window.NMS = {
       departure=null;
     }
     abortTransits();
-    nodePipeline.invalidateVolumeHistory('teleport');
+    nodePipeline.invalidateTemporalHistory('teleport');
     tweens.length = 0;
     if (walkCtl.active) walkCtl.exit();
     setState('space');
@@ -11371,7 +11151,7 @@ window.NMS = {
     const view = universe.system?.starViews?.[index];
     if (!view) return false;
     abortTransits();
-    nodePipeline.invalidateVolumeHistory('teleport');
+    nodePipeline.invalidateTemporalHistory('teleport');
     tweens.length = 0;
     if (walkCtl.active) walkCtl.exit();
     setState('space');
@@ -11434,7 +11214,7 @@ window.NMS = {
       if (w) seaward.addScaledVector(e1, cx).addScaledVector(e2, cy);
     });
     if (seaward.lengthSq() < 0.01) seaward.copy(e1);
-    nodePipeline.invalidateVolumeHistory('teleport');
+    nodePipeline.invalidateTemporalHistory('teleport');
     p.localPositionToWorld(best.clone().multiplyScalar(p.R + p.seaLevel + alt), nav.pos);
     nav.vel.set(0, 0, 0);
     nav.quat.copy(p.frameOrientation).multiply(horizonQuat(best, seaward, new THREE.Quaternion()));
@@ -11463,7 +11243,7 @@ window.NMS = {
     const p = universe.system.planets[i];
     if (!p || p.isGasGiant || p.landable === false) return false;
     abortTransits();
-    nodePipeline.invalidateVolumeHistory('teleport');
+    nodePipeline.invalidateTemporalHistory('teleport');
     window.NMS_NOLOCK = true;
     tweens.length = 0;
     if (p.type === 'artificialHabitat') {
@@ -11642,7 +11422,7 @@ window.NMS = {
     const p = universe.system.planets[i];
     if (!p || p.isGasGiant || p.landable === false || !Array.isArray(dirArray)) return false;
     abortTransits();
-    nodePipeline.invalidateVolumeHistory('teleport');
+    nodePipeline.invalidateTemporalHistory('teleport');
     window.NMS_NOLOCK = true;
     tweens.length = 0;
     const dir = new THREE.Vector3().fromArray(dirArray).normalize();
@@ -12654,7 +12434,7 @@ window.NMS = {
   // park the camera anywhere in universe coords (testing manual flight)
   setPosition(x, y, z, lookX, lookY, lookZ) {
     abortTransits();
-    nodePipeline.invalidateVolumeHistory('teleport');
+    nodePipeline.invalidateTemporalHistory('teleport');
     tweens.length = 0;
     if (walkCtl.active) walkCtl.exit();
     setState('space');

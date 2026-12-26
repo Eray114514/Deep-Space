@@ -430,59 +430,6 @@ struct Out {
   return vec4f(radiance, alpha);
 }`;
 
-const vary = 'varying vec3 vPos, vNrm, vEye; varying vec4 vBase, vLit, vAux;';
-const vertexShader = /* glsl */`
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  attribute vec4 aBase, aLight, aAux;
-  ${vary}
-  void main() {
-    vec4 view = modelViewMatrix * vec4(position, 1.0);
-    float code = floor(aBase.a * 255.0 + 0.5);
-    float decal = step(95.5, code) * step(code, 111.5) + 0.6 * step(127.5, code) * step(code, 143.5);
-    view.xyz = view.xyz * (1.0 - decal * 0.0006) - normalize(view.xyz) * (decal * 0.006);
-    gl_Position = projectionMatrix * view;
-    float scale = dot(modelViewMatrix[0].xyz, modelViewMatrix[0].xyz);
-    vec3 eye = -vec3(dot(modelViewMatrix[0].xyz, modelViewMatrix[3].xyz), dot(modelViewMatrix[1].xyz, modelViewMatrix[3].xyz),
-      dot(modelViewMatrix[2].xyz, modelViewMatrix[3].xyz)) / scale;
-    vPos = position;
-    vNrm = normal;
-    vEye = eye - position;
-    vBase = aBase;
-    vLit = aLight;
-    vAux = aAux;
-    #include <logdepthbuf_vertex>
-  }`;
-const fragmentShader = /* glsl */`
-  #include <common>
-  #include <logdepthbuf_pars_fragment>
-  uniform sampler2D deckMap, deckNormalMap, treadMap, treadNormalMap, grainMap, probeMap;
-  uniform vec3 sunLocal, flux, exterior, deck;
-  uniform sampler2D shadeTex;
-  uniform vec4 dials;
-  ${vary}
-  vec3 deckDetail(vec2 st) { return texture2D(deckMap, st).rgb; }
-  vec3 deckNormal(vec2 st) { return texture2D(deckNormalMap, st).rgb; }
-  vec3 treadDetail(vec2 st) { return texture2D(treadMap, st).rgb; }
-  vec3 treadNormal(vec2 st) { return texture2D(treadNormalMap, st).rgb; }
-  vec3 finishGrain(vec2 st) { return texture2D(grainMap, st).rgb; }
-  vec3 probeTexel(vec2 st) { return textureLod(probeMap, st, 0.0).rgb; }
-  vec3 shadowSample(vec2 st, float lod) { return textureLod(shadeTex, st, lod).rgb; }
-  float arc(float y, float x) { return atan(y, x); }
-  ${helpers}
-  void main() {
-    #include <logdepthbuf_fragment>
-    vec3 pos = vPos;
-    vec3 nrm = vNrm;
-    vec3 eyeVec = vEye;
-    vec4 base = vBase;
-    vec4 lit = vLit;
-    vec4 aux = vAux;
-    ${shading}
-    gl_FragColor = vec4(radiance, alpha);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }`;
 
 const port = worldMaterialPort((material, glazing) => {
   material.userData.wgslWorld = {
@@ -527,7 +474,7 @@ function hallMaterials(probe, deckMap) {
   for (const [key, value] of Object.entries(textures)) uniforms[key] = { value };
   const make = glazing => port(new THREE.ShaderMaterial({
     name: glazing ? 'Zhenhai / D04 glazing' : 'Zhenhai / D04 hall',
-    uniforms, vertexShader, fragmentShader, side: THREE.DoubleSide,
+    uniforms, side: THREE.DoubleSide,
     transparent: glazing, depthWrite: !glazing,
   }), glazing);
   const hall = make(false);

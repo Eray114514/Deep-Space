@@ -1168,185 +1168,7 @@ function aD(o2, { w: t, h: e, color: s, bg: n, font: i }) {
   let d = Math.min(1024 * 0.92 / Math.max(1, c.measureText(o2).width), r * 0.74 / f);
   return f *= d, u(), c.textAlign = "center", c.textBaseline = "middle", c.fillStyle = s, c.fillText(o2, 1024 / 2, r / 2 + f * 0.04), R9(l);
 }
-var A9 = { marbleFloor: "marble", marbleDark: "marble", oakFloor: "wood", carpetLobby: "carpet", carpetHall: "carpet", terraceStone: "stone", poolTile: "tile", kitchenFloor: "tile", kitchenTile: "tile", plaster: "plaster", plasterDark: "plaster", walnut: "wood", woodDark: "wood", woodLight: "wood", concrete: "concrete", ceiling: "plaster", ceilingTile: "plaster", exterior: "metal", brass: "metal", steel: "metal", chrome: "metal", blackMetal: "metal", leatherTan: "fabric", leatherBlack: "fabric", velvetTeal: "fabric", fabricCream: "fabric", fabricCharcoal: "fabric", bedLinen: "fabric", onyx: "stone", lampShade: "fabric", bulbWarm: "glass", bulbCool: "glass", ledStrip: "plastic", screenOn: "glass", screenOff: "glass", foliage: "foliage", soil: "foliage", terracotta: "ceramic", ceramicWhite: "ceramic", ceramicBlack: "ceramic", rubber: "plastic", plasticBlack: "plastic", plasticWhite: "plastic", paper: "fabric", bottleGreen: "glass", bottleAmber: "glass", bottleClear: "glass", art1: "fabric", art2: "fabric", art3: "fabric", art4: "fabric", brassAged: "metal", marbleHoned: "marble", oakPlank: "wood", travertineWall: "stone" }, Aj = `
-varying vec2 vGhUv;
-varying vec2 vGhW;
-`, kj = `
-	vGhUv = uv;
-	{
-		vec4 ghWp = vec4( transformed, 1.0 );
-		vec3 ghWn = objectNormal;
-		#ifdef USE_INSTANCING
-			ghWp = instanceMatrix * ghWp; ghWn = mat3( instanceMatrix ) * ghWn;
-		#endif
-		vGhW = vec2( ( modelMatrix * ghWp ).y, normalize( mat3( modelMatrix ) * ghWn ).y );
-	}
-`, Cj = `
-uniform sampler2D ghMacro;
-#ifdef HAB_DETAIL
-	uniform sampler2D ghDetail;
-#endif
-uniform vec4 ghP, ghT, ghL, ghX, ghD, ghD2, ghJ, ghJc, ghC, ghW0, ghW1, ghW2, ghFl;
-uniform vec3 ghWc;
-varying vec2 vGhUv;
-varying vec2 vGhW;
-float ghHash( vec2 p ) { vec3 p3 = fract( vec3( p.xyx ) * 0.1031 ); p3 += dot( p3, p3.yzx + 33.33 ); return fract( ( p3.x + p3.y ) * p3.z ); }
-`, Pj = `
-	vec2 ghM = vGhUv, ghDxM = dFdx( vGhUv ), ghDyM = dFdy( vGhUv );
-	vec2 ghUv = ghM * ghT.xy, ghDx = ghDxM * ghT.xy, ghDy = ghDyM * ghT.xy;
-	mat2 ghR = mat2( 1.0, 0.0, 0.0, 1.0 );
-	vec3 ghH = vec3( 0.5 );
-	vec2 ghEn = vec2( 0.0 ), ghCc = vec2( 0.0 );
-	float ghE = 1.0, ghLod = 1.0, ghJt = 0.0, ghBv = 0.0, ghAO = 1.0;
-	if ( ghL.x > 0.5 ) {
-		// ghL.x: 1 grid \xB7 2 boards along V \xB7 3 herringbone \xB7 4 strips along U
-		vec2 gId, gL0, gAx = vec2( 1.0, 0.0 ), gAy = vec2( 0.0, 1.0 );
-		float gCs = ghT.z;
-		bool gHerr = ghL.x > 2.5 && ghL.x < 3.5;
-		if ( ghL.x < 1.5 ) {
-			// rectangular tiles, optional rounded corners (ghL.z = radius)
-			vec2 gt = ghM / ghT.zw, gf = fract( gt );
-			gId = floor( gt );
-			vec2 ed = min( gf, 1.0 - gf ) * ghT.zw, sg = vec2( gf.x < 0.5 ? -1.0 : 1.0, gf.y < 0.5 ? -1.0 : 1.0 ), rk = max( ghL.z - ed, 0.0 );
-			bool crn = rk.x > 0.0 && rk.y > 0.0;
-			ghE = crn ? ghL.z - length( rk ) : min( ed.x, ed.y );
-			ghEn = ( crn ? normalize( rk ) : ( ed.x < ed.y ? vec2( 1.0, 0.0 ) : vec2( 0.0, 1.0 ) ) ) * sg;
-			ghCc = gf * 2.0 - 1.0;
-			gL0 = ( gf - 0.5 ) * ghT.zw;
-			gCs = min( ghT.z, ghT.w );
-		} else if ( gHerr ) {
-			// 45\xB0 herringbone: planks ghT.z wide, ghL.w widths long; texture U follows each plank
-			vec2 hp = ghM / ghT.z;
-			float hX = ( hp.x + hp.y ) * 0.70710678, hY = ( hp.x - hp.y ) * 0.70710678, hn = ghL.w;
-			float hrow = floor( hY ), hxs = hX - hrow, hm = mod( floor( hxs ), 2.0 * hn ), ha, hc;
-			if ( hm < hn ) {
-				float hb = floor( hxs / ( 2.0 * hn ) ) * 2.0 * hn;
-				ha = hxs - hb; hc = hY - hrow; gId = vec2( hb + hrow, hrow );
-				gAx = vec2( 0.70710678, 0.70710678 ); gAy = vec2( 0.70710678, -0.70710678 );
-			} else {
-				float hcx = floor( hX ), hj = 2.0 * hn - 1.0 - hm;
-				ha = hj + ( hY - hrow ); hc = hX - hcx; gId = vec2( hcx + 0.5, hrow - hj );
-				gAx = vec2( 0.70710678, -0.70710678 ); gAy = vec2( 0.70710678, 0.70710678 );
-			}
-			vec2 ed = vec2( min( ha, hn - ha ), min( hc, 1.0 - hc ) ) * ghT.z;
-			ghE = min( ed.x, ed.y );
-			ghEn = ed.x < ed.y ? gAx * ( ha < hn * 0.5 ? -1.0 : 1.0 ) : gAy * ( hc < 0.5 ? -1.0 : 1.0 );
-			gL0 = vec2( ha - hn * 0.5, hc - 0.5 ) * ghT.z;
-		} else {
-			// boards: running along V (wall panelling) or along U (furniture staves); texture U follows the board
-			bool gU = ghL.x > 3.5;
-			float gt = ( gU ? ghM.y : ghM.x ) / ghT.z, gi = floor( gt ), gf = gt - gi;
-			vec2 gAc = gU ? vec2( 0.0, 1.0 ) : vec2( 1.0, 0.0 );
-			gId = vec2( gi, 7.0 );
-			ghE = min( gf, 1.0 - gf ) * ghT.z;
-			ghEn = gAc * ( gf < 0.5 ? -1.0 : 1.0 );
-			ghCc = gAc * ( gf * 2.0 - 1.0 );
-			gAx = gU ? vec2( 1.0, 0.0 ) : vec2( 0.0, 1.0 ); gAy = gAc;
-			gL0 = vec2( gU ? ghM.x : ghM.y, ( gf - 0.5 ) * ghT.z );
-		}
-		// every cell crops its own window of the slab: random offset, mirror / half turn, optional quarter turn
-		ghH = vec3( ghHash( gId + 17.0 ), ghHash( gId.yx + vec2( 59.0, 3.0 ) ), ghHash( gId * 1.31 + 113.5 ) );
-		float gSx = ghH.z > 0.5 ? -1.0 : 1.0;
-		float gSy = ghL.x < 1.5 ? ( fract( ghH.z * 2.0 ) > 0.5 ? -1.0 : 1.0 ) : ( gHerr ? gSx : 1.0 );
-		gL0 *= vec2( gSx, gSy ); gAx *= gSx; gAy *= gSy;
-		if ( fract( ghH.z * 4.0 ) < ghL.y ) { gL0 = gL0.yx; vec2 gsw = gAx; gAx = gAy; gAy = gsw; }
-		ghUv = gL0 * ghT.xy + ghH.xy * vec2( 7.31, 5.77 );
-		ghDx = vec2( dot( ghDxM, gAx ), dot( ghDxM, gAy ) ) * ghT.xy;
-		ghDy = vec2( dot( ghDyM, gAx ), dot( ghDyM, gAy ) ) * ghT.xy;
-		ghR = mat2( gAx, gAy );
-		// per-cell variation fades once cells approach a pixel (geometric-mean footprint: survives grazing views)
-		ghLod = clamp( 1.5 - 1.6 * sqrt( length( ghDxM ) * length( ghDyM ) ) / gCs, 0.0, 1.0 );
-		// tiny cells (mosaic): as they shrink to a pixel each one samples a wider average of the slab (no sparkle)
-		float gCb = 1.0 + ( 1.0 - ghLod ) * ghX.z;
-		ghDx *= gCb; ghDy *= gCb;
-		// analytic joint: grout line, bevelled arris, contact AO \u2014 all box-filtered by the pixel footprint
-		float gAa = abs( dot( ghDxM, ghEn ) ) + abs( dot( ghDyM, ghEn ) ) + 1e-5, gBw = max( ghJ.y, 1e-6 );
-		ghJt = clamp( ( ghJ.x - ghE ) / gAa + 0.5, 0.0, 1.0 ) * min( 1.0, 2.0 * ghJ.x / ( ghJ.x + 0.5 * gAa ) );
-		ghBv = clamp( ( ghE - ghJ.x ) / gAa + 0.5, 0.0, 1.0 ) * clamp( ( ghJ.x + ghJ.y - ghE ) / gAa + 0.5, 0.0, 1.0 )
-			* min( 1.0, ghJ.y / gAa ) * ( 1.0 - 0.6 * clamp( ( ghE - ghJ.x ) / gBw, 0.0, 1.0 ) );
-		float gAw = ghJ.x + 2.5 * ghJ.y + 1e-6;
-		ghAO *= 1.0 - ghJ.w * ( 1.0 - smoothstep( 0.0, gAw + gAa, ghE ) ) * min( 1.0, gAw / ( 0.5 * gAw + gAa ) );
-	}
-	vec4 ghMc = texture2D( ghMacro, ghM * ghP.z );
-	if ( ghX.x > 0.0 ) {
-		vec2 gWs = vec2( ghP.z * 1.7 );
-		ghUv += ( textureGrad( ghMacro, ghM * gWs + 0.31, ghDxM * gWs, ghDyM * gWs ).rg - 0.5 ) * ghX.x;
-	}
-	float ghPa = 0.0, ghRim = 0.0, ghSt = 0.0, ghBd = 0.0;
-	#ifdef HAB_WEAR
-		vec4 ghWr = texture2D( ghMacro, ghM * ghP.w + vec2( 0.37, 0.61 ) );
-		ghPa = smoothstep( ghW0.x, ghW0.y, ghWr.b + ( ghMc.g - 0.5 ) * ghW0.z );
-		ghSt = ghWr.a - 0.5;
-		if ( ghFl.z + ghFl.w > 0.0 ) {
-			// height above the floor it stands on: grime line at the skirting, hand polish at rail height
-			float gHt = vGhW.x - ( vGhW.x > ghFl.y - 0.06 ? ghFl.y : ghFl.x );
-			float gWall = 1.0 - smoothstep( 0.35, 0.75, abs( vGhW.y ) );
-			float gSc = textureGrad( ghMacro, vec2( gHt * 2.3 + 0.11, ghM.x * 0.21 ), vec2( 0.0, length( ghDxM ) * 0.21 ), vec2( 0.0, length( ghDyM ) * 0.21 ) ).a;
-			ghBd = ghFl.z * gWall * ( exp( - max( gHt, 0.0 ) * 13.0 ) * ( 0.3 + 1.4 * ghWr.b )
-				+ 0.5 * smoothstep( 0.9, 0.97, gSc ) * smoothstep( 0.0, 0.03, gHt ) * ( 1.0 - smoothstep( 0.1, 0.3, gHt ) ) );
-			ghPa *= 1.0 - ghFl.w * exp( - ( gHt - 1.0 ) * ( gHt - 1.0 ) * 14.0 );
-		}
-		ghRim = ghPa * ( 1.0 - ghPa ) * 4.0;
-	#endif
-	vec4 ghOrm = textureGrad( roughnessMap, ghUv, ghDx, ghDy );
-	vec4 ghDt = vec4( 0.5 );
-	#ifdef HAB_DETAIL
-		ghDt = texture2D( ghDetail, ghM * ghD.xy );
-	#endif
-	float ghDm = mix( 1.0, ghOrm.b, ghD2.y ) * ( 1.0 - ghJt );
-	ghAO *= ghOrm.r;
-`, zj = `
-	vec4 sampledDiffuseColor = textureGrad( map, ghUv, ghDx, ghDy );
-	if ( ghX.y > 0.0 ) {
-		// second, rotated + rescaled sample max-blended in (bright veins on dark stone never line up)
-		mat2 gDu = mat2( 0.57524, 0.44968, -0.44968, 0.57524 );
-		sampledDiffuseColor.rgb = max( sampledDiffuseColor.rgb, textureGrad( map, gDu * ( ghM * ghT.xy ) + vec2( 0.37, 0.61 ), gDu * ( ghDxM * ghT.xy ), gDu * ( ghDyM * ghT.xy ) ).rgb * ghX.y );
-	}
-	diffuseColor *= sampledDiffuseColor;
-	diffuseColor.rgb *= ( 1.0 + ( ghH.x - 0.5 ) * ghC.x * ghLod ) * ( 1.0 + ( ghMc.r - 0.5 ) * 2.0 * ghP.x ) * ( 1.0 + ( ghDt.a - 0.5 ) * ghD2.x * ghDm );
-#ifdef HAB_WEAR
-	diffuseColor.rgb *= mix( vec3( 1.0 ), ghWc, ghPa ) * ( 1.0 + ghW1.y * ghRim + ghW2.x * ghSt ) * ( 1.0 - ghW1.x * ghBd );
-	diffuseColor.rgb *= 1.0 - ghOrm.a * ghW0.w * smoothstep( 0.84, 0.92, ghMc.b );
-#endif
-	diffuseColor.rgb *= 1.0 + ghD2.w * ghBv;
-	diffuseColor.rgb = mix( diffuseColor.rgb, ghJc.rgb * ( 0.7 + 0.6 * ghDt.a ) * ( 1.0 - 0.3 * ghPa ), ghJt );
-`, Lj = `
-float roughnessFactor = roughness * ghOrm.g;
-roughnessFactor *= ( 1.0 + ( ghH.y - 0.5 ) * ghC.w * ghLod ) * ( 1.0 + ( ghMc.g - 0.5 ) * 2.0 * ghP.y );
-roughnessFactor += ghW1.z * ghPa + ghW1.w * ghRim + ghW2.y * ghSt + ghW2.z * ghBd;
-roughnessFactor += ( ghDt.b - 0.5 ) * ghD.w * ghDm * ( 1.0 + ghD2.z * ghPa ) - 0.5 * ghD2.w * ghBv;
-roughnessFactor = clamp( mix( roughnessFactor, ghJc.a, ghJt ), 0.04, 1.0 );
-`, Dj = THREE.ShaderChunk.normal_fragment_begin.replace("vNormalMapUv", "vGhUv"), Ij = `
-	vec3 mapN = textureGrad( normalMap, ghUv, ghDx, ghDy ).xyz * 2.0 - 1.0;
-	mapN.xy *= normalScale;
-	mapN.xy = ghR * mapN.xy + ( ghDt.rg - 0.5 ) * 2.0 * ghD.z * ghDm;
-	mapN.xy += ( ( ghH.xy - 0.5 ) * ghC.y + ghCc * ghCc * ghCc * ghC.z ) * ghLod;
-	mapN.xy = mapN.xy * ( 1.0 - ghJt ) + ghEn * ( ghJ.z * ghBv );
-	normal = normalize( tbn * mapN );
-`, Hj = `
-#ifdef USE_EMISSIVEMAP
-	vec4 emissiveColor = textureGrad( emissiveMap, ghUv, ghDx, ghDy );
-	#ifdef HAB_DEPTH
-	{
-		// back-lit stone: a deeper layer of the same slab, seen through the surface, slides with the eye
-		vec3 ghV = normalize( vViewPosition );
-		vec2 ghPx = vec2( dot( ghV, tbn[ 0 ] ), dot( ghV, tbn[ 1 ] ) ) / max( dot( ghV, nonPerturbedNormal ), 0.3 );
-		vec2 ghUd = ( ghUv - ghPx * ghT.xy * HAB_DEPTH ) * 0.57 + vec2( 0.31, 0.67 );
-		vec3 ghDeep = textureGrad( emissiveMap, ghUd, ghDx * 0.57, ghDy * 0.57 ).rgb;
-		vec2 ghUe = ( ghUv - ghPx * ghT.xy * HAB_DEPTH * 0.4 ) * 1.31 + vec2( 0.13, 0.41 );
-		vec3 ghMid = textureGrad( emissiveMap, ghUe, ghDx * 1.31, ghDy * 1.31 ).rgb;
-		emissiveColor.rgb = emissiveColor.rgb * ( 0.34 + 0.66 * ghOrm.b ) * ( 0.46 + 1.0 * ghDeep.g + 0.3 * ghMid.r ) + ghDeep * 0.05;
-		emissiveColor.rgb *= 1.0 + ( ghMc.r - 0.5 ) * 0.5;
-	}
-	#endif
-	totalEmissiveRadiance *= emissiveColor.rgb;
-#endif
-`, Fj = `
-	reflectedLight.indirectDiffuse *= ghAO;
-	reflectedLight.indirectSpecular *= ghAO;
-	reflectedLight.directDiffuse *= 0.55 + 0.45 * ghAO;
-	reflectedLight.directSpecular *= ghAO;
-`, Oj = { grid: 1, boards: 2, herringbone: 3, strips: 4 }, rD = (o2) => {
+var A9 = { marbleFloor: "marble", marbleDark: "marble", oakFloor: "wood", carpetLobby: "carpet", carpetHall: "carpet", terraceStone: "stone", poolTile: "tile", kitchenFloor: "tile", kitchenTile: "tile", plaster: "plaster", plasterDark: "plaster", walnut: "wood", woodDark: "wood", woodLight: "wood", concrete: "concrete", ceiling: "plaster", ceilingTile: "plaster", exterior: "metal", brass: "metal", steel: "metal", chrome: "metal", blackMetal: "metal", leatherTan: "fabric", leatherBlack: "fabric", velvetTeal: "fabric", fabricCream: "fabric", fabricCharcoal: "fabric", bedLinen: "fabric", onyx: "stone", lampShade: "fabric", bulbWarm: "glass", bulbCool: "glass", ledStrip: "plastic", screenOn: "glass", screenOff: "glass", foliage: "foliage", soil: "foliage", terracotta: "ceramic", ceramicWhite: "ceramic", ceramicBlack: "ceramic", rubber: "plastic", plasticBlack: "plastic", plasticWhite: "plastic", paper: "fabric", bottleGreen: "glass", bottleAmber: "glass", bottleClear: "glass", art1: "fabric", art2: "fabric", art3: "fabric", art4: "fabric", brassAged: "metal", marbleHoned: "marble", oakPlank: "wood", travertineWall: "stone" }, Oj = { grid: 1, boards: 2, herringbone: 3, strips: 4 }, rD = (o2) => {
   let t = new THREE.Color(o2);
   return [t.r, t.g, t.b];
 };
@@ -1357,9 +1179,7 @@ function Nj(o2, t, e = {}) {
   let h = l ? Array.isArray(l.tile) ? l.tile : [l.tile, l.tile] : [1, 1], f = a ? rD(a.color ?? 2105376) : [0, 0, 0], u = c && c.tint !== void 0 ? Array.isArray(c.tint) ? c.tint : rD(c.tint) : [1, 1, 1], d = (v, y, M, w) => ({ value: new THREE.Vector4(v, y, M, w) }), m = { ghMacro: { value: t.macro }, ghDetail: { value: l ? l.map : t.anyDetail }, ghP: d(e.macro || 0, e.macroRough || 0, 1 / (e.period || 13.7), c ? 1 / (c.period || 6.3) : 1), ghT: d(1 / s[0], 1 / s[1], i[0], i[1]), ghL: d(e.layout ? Oj[e.layout] : 0, e.layout === "grid" && e.turn || 0, e.round || 0, e.herr || 5), ghX: d(e.warp || 0, e.dual ? 0.9 : 0, e.chips ? 15 : 0, 0), ghD: l ? d(1 / h[0], 1 / h[1], l.normal ?? 0.3, l.rough ?? 0.1) : d(1, 1, 0, 0), ghD2: d(l ? l.albedo ?? 0 : 0, l ? l.mask ?? 0 : 0, l ? l.boost ?? 0 : 0, a && a.burnish || 0), ghJ: a ? d(a.w ?? 1e-3, a.bevel ?? 2e-3, a.slope ?? 0.6, a.ao ?? 0.5) : d(0, 0, 0, 0), ghJc: d(f[0], f[1], f[2], a ? a.rough ?? 0.85 : 1), ghC: d(r.tone || 0, r.tilt || 0, r.pillow || 0, r.rough || 0), ghW0: c ? d(c.lo ?? 0.55, c.hi ?? 0.7, c.breakup ?? 0.3, c.crack || 0) : d(2, 3, 0, 0), ghW1: c ? d(c.baseAlbedo ?? 0.45, c.rim || 0, c.rough || 0, c.rimRough || 0) : d(0, 0, 0, 0), ghW2: c ? d(c.streak || 0, c.streakRough || 0, c.baseRough ?? 0.25, 0) : d(0, 0, 0, 0), ghFl: d(t.floors[0], t.floors[1], c && e.world !== false && c.base || 0, c && c.hand || 0), ghWc: { value: new THREE.Vector3(u[0], u[1], u[2]) } };
   Object.defineProperty(o2, "ghUniforms", { value: m, configurable: true });
   let p = (v) => {
-    Object.assign(v.uniforms, m), v.vertexShader = v.vertexShader.replace("#include <common>", `#include <common>
-` + Aj).replace("#include <project_vertex>", `#include <project_vertex>
-` + kj), v.fragmentShader = v.fragmentShader.replace("void main() {", Cj + "void main() {" + Pj).replace("#include <map_fragment>", zj).replace("#include <roughnessmap_fragment>", Lj).replace("#include <normal_fragment_begin>", Dj).replace("#include <normal_fragment_maps>", Ij).replace("#include <emissivemap_fragment>", Hj).replace("#include <aomap_fragment>", Fj);
+    Object.assign(v.uniforms, m);
   }, x = o2.onBeforeCompile, g = Object.prototype.hasOwnProperty.call(o2, "onBeforeCompile");
   o2.onBeforeCompile = g ? (v, y) => {
     x(v, y), p(v);
@@ -1398,14 +1218,6 @@ function lD({ anisotropy: o2 = 8, floors: t = [0, 3.8], detail: e = false } = {}
   p.fabricCream = w(15129282, n.weave), p.fabricCharcoal = w(4145479, n.weave);
   let T = { map: m(n.weave.map, 0.045), normalMap: m(n.weave.normalMap, 0.045), roughnessMap: m(n.weave.roughnessMap, 0.045), tile: [0.045, 0.045] };
   p.bedLinen = w(15328733, T, { roughness: 0.9, normalScale: c(0.45) }), p.onyx = r(f({ color: 13816530, map: n.onyx.map, emissiveMap: n.onyx.map, emissive: 16777215, emissiveIntensity: 2.5, roughness: 1, metalness: 0, normalMap: n.onyx.normalMap, normalScale: c(0.6), roughnessMap: n.onyx.roughnessMap }), { warp: 0.28, depth: 0.045, detail: { map: l.polish, tile: 0.31, normal: 0.03, rough: 0.07 }, wear: { period: 2.3, lo: 0.5, hi: 0.8, rough: 0.07, streakRough: 0.04 } }), p.lampShade = f({ color: 15783590, map: n.shade.map, emissive: 16757866, emissiveMap: n.shade.emissiveMap, emissiveIntensity: 1.6, roughness: 0.9, metalness: 0, normalMap: n.shade.normalMap, normalScale: c(0.7), side: THREE.DoubleSide }), p.bulbWarm = f({ color: 2759696, emissive: 16757866, emissiveIntensity: 8, roughness: 0.4, metalness: 0 }), p.bulbCool = f({ color: 1843752, emissive: 13625599, emissiveIntensity: 6, roughness: 0.4, metalness: 0 }), p.ledStrip = f({ color: 2757640, emissive: 16747068, emissiveIntensity: 5, roughness: 0.5, metalness: 0 }), p.screenOn = f({ color: 0, emissive: 16777215, emissiveMap: n.screen, emissiveIntensity: 2.2, roughness: 0.22, metalness: 0 }), p.screenOff = v({ color: 2500137, roughness: 0.06, envMapIntensity: 1.3 }, { detail: { map: l.smudge, tile: 0.29, normal: 0, rough: 0.14 }, wear: { period: 0.8, ...y(0.05, { tint: [1.12, 1.12, 1.12] }) } }), p.foliage = f({ color: 4156717, roughness: 0.52, metalness: 0, side: THREE.DoubleSide }), p.foliage.onBeforeCompile = (C) => {
-    C.fragmentShader = C.fragmentShader.replace("#include <lights_physical_pars_fragment>", `#include <lights_physical_pars_fragment>
-void RE_Direct_Leaf( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
-	RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
-	float back = saturate( dot( -geometryNormal, directLight.direction ) );
-	reflectedLight.directDiffuse += back * directLight.color * material.diffuseColor * vec3( 0.95, 1.0, 0.3 ) * ( 0.62 * RECIPROCAL_PI );
-}
-#undef RE_Direct
-#define RE_Direct RE_Direct_Leaf`);
   }, p.foliage.customProgramCacheKey = () => "gh-foliage", webgpuPort('furniture-foliage')?.(p.foliage), p.soil = v({ color: 4995371, roughness: 1, normalMap: n.soil.normalMap, normalScale: c(1.3), map: n.soil.map }, { tile: n.soil.tile, detail: { map: l.grit, tile: 0.13, normal: 0.6, rough: 0, albedo: 0.5 } }), p.terracotta = v({ color: 11624506, roughness: 0.84, normalMap: n.speckle.normalMap, normalScale: c(0.8) }, { tile: n.speckle.tile, detail: { map: l.grit, tile: 0.17, normal: 0.35, rough: 0.1, albedo: 0.3 }, wear: { period: 0.6, lo: 0.4, hi: 0.85, breakup: 0.6, tint: [0.94, 0.935, 0.93], rim: 0.06, rough: 0.05, streak: 0.04 } });
   let S = (C, L) => v({ color: C, roughness: L }, { detail: { map: l.smudge, tile: 0.33, normal: 0, rough: 0.08 }, wear: { period: 0.7, ...y(0.04) } });
   p.ceramicWhite = S(15328731, 0.14), p.ceramicBlack = S(3158068, 0.16), p.rubber = v({ color: 3158064, roughness: 0.9, normalMap: n.speckle.normalMap, normalScale: c(0.5) }, { tile: n.speckle.tile, detail: { map: l.grit, tile: 0.11, normal: 0.25, rough: 0.06, albedo: 0.2 }, wear: { lo: 0.5, hi: 0.8, tint: [1.25, 1.22, 1.18], rough: 0.06 } }), p.plasticBlack = v({ color: 3158065, roughness: 0.46, roughnessMap: n.speckle.roughnessMap, normalMap: n.speckle.normalMap, normalScale: c(0.4) }, { tile: n.speckle.tile, detail: { map: l.smudge, tile: 0.31, normal: 0, rough: 0.12 }, wear: { ...y(-0.07, { tint: [1.08, 1.08, 1.08] }) } }), p.plasticWhite = v({ color: 15131612, roughness: 0.4, roughnessMap: n.speckle.roughnessMap, normalMap: n.speckle.normalMap, normalScale: c(0.3) }, { tile: n.speckle.tile, detail: { map: l.smudge, tile: 0.31, normal: 0, rough: 0.1 }, wear: { ...y(0.06, { tint: [0.97, 0.965, 0.95] }) } }), p.paper = v({ color: 15525332, roughness: 0.92 }, { detail: { map: l.fibre, tile: 0.045, normal: 0.1, rough: 0, albedo: 0.07 } });
@@ -2404,18 +2216,6 @@ function $j() {
 }
 var D9 = class extends THREE.MeshStandardMaterial {
   onBeforeCompile(t) {
-    t.fragmentShader = t.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-	{
-		vec3 ghT = inverseTransformDirection( refract( - normalize( vViewPosition ), normal, 0.64 ), viewMatrix );
-		vec3 ghK = vec3( dot( ghT, vec3( 31.0, 17.0, 23.0 ) ), dot( ghT, vec3( -13.0, 37.0, 19.0 ) ), dot( ghT, vec3( 21.0, -11.0, 41.0 ) ) );
-		vec3 ghF = vec3( 0.0 );
-		for ( int i = 0; i < 3; i ++ ) {
-			float sc = 0.99 + 0.01 * float( i );
-			float gq = sin( ghK.x * sc ) * sin( ghK.y * sc + 1.7 ) * sin( ghK.z * sc + 0.6 );
-			ghF[ i ] = 0.12 + 0.55 * smoothstep( -0.2, 0.4, gq ) + 7.0 * pow( max( gq, 0.0 ), 3.0 );
-		}
-		totalEmissiveRadiance *= ghF;
-	}`);
   }
   customProgramCacheKey() {
     return "gh-crystal";
@@ -2997,23 +2797,6 @@ function TD({ M: o2, def: t, lib: e }) {
   let s = () => e("leaf", () => {
     let r = s$(), l = new THREE.MeshStandardMaterial({ map: r.map, normalMap: r.normalMap, normalScale: new THREE.Vector2(1, 1), roughness: 1, metalness: 0, alphaTest: 0.5, side: THREE.DoubleSide });
     return l.alphaToCoverage = true, l.onBeforeCompile = (c) => {
-      c.fragmentShader = c.fragmentShader.replace("#include <lights_physical_pars_fragment>", `#include <lights_physical_pars_fragment>
-void RE_Direct_Leaf( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
-	RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
-	float back = saturate( dot( -geometryNormal, directLight.direction ) );
-	vec3 dc = material.diffuseColor;
-	float green = saturate( ( dc.g - max( dc.r, dc.b ) ) / max( dc.g, 0.001 ) * 4.0 );
-	vec3 tint = mix( vec3( 1.0, 0.82, 0.55 ), vec3( 0.95, 1.0, 0.3 ), green );
-	reflectedLight.directDiffuse += back * directLight.color * dc * tint * ( 0.62 * RECIPROCAL_PI ) * step( 0.126, vMapUv.y );
-}
-#undef RE_Direct
-#define RE_Direct RE_Direct_Leaf`).replace("#include <map_fragment>", `#include <map_fragment>
-	{
-		vec2 ghT = vMapUv * vec2( ${la}.0, ${gr}.0 ), ghDx = dFdx( ghT ), ghDy = dFdy( ghT );
-		diffuseColor.a *= 1.0 + max( 0.0, 0.5 * log2( max( dot( ghDx, ghDx ), dot( ghDy, ghDy ) ) ) ) * 0.3;
-		if ( gl_FrontFacing && vMapUv.y > 0.126 ) diffuseColor.rgb = mix( diffuseColor.rgb, vec3( dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) ) * vec3( 1.05, 1.12, 0.9 ) + 0.012, 0.35 );
-	}`).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-	roughnessFactor *= texture2D( normalMap, vNormalMapUv ).a;`);
     }, l.customProgramCacheKey = () => "gh-leaf-atlas", l;
   });
   function n(r, l) {

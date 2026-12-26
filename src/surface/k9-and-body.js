@@ -1152,40 +1152,6 @@ function ut0(o2, t) {
 function Wk(o2) {
   return o2.onBeforeCompile = (t) => {
     t.uniforms.ghRim = o2.userData.rim, t.uniforms.ghFill = o2.userData.fill;
-    t.vertexShader = t.vertexShader.replace("#include <common>", `#include <common>
-attribute vec4 aux;
-attribute vec3 aux2;
-varying vec4 vAux;
-varying vec3 vAux2;`).replace("#include <begin_vertex>", `#include <begin_vertex>
-vAux = aux; vAux2 = aux2;`), t.fragmentShader = t.fragmentShader.replace("#include <common>", `#include <common>
-varying vec4 vAux;
-varying vec3 vAux2;
-uniform vec4 ghRim;
-uniform vec3 ghFill;
-vec3 ghCharacterFill( vec3 N, vec3 V, vec3 albedo, float ao ) {
-  float nv = saturate( dot( N, V ) );
-  float up = 0.5 + 0.5 * inverseTransformDirection( N, viewMatrix ).y;
-  return ( albedo * ghFill * ( 0.3 + 0.7 * nv ) * ( 0.55 + 0.45 * up ) + ghRim.rgb * pow( 1.0 - nv, ghRim.w ) * ( 0.35 + 0.65 * up ) ) * ao;
-}`).replace("#include <map_fragment>", `
-        float ghGrime = 0.5;
-        #ifdef USE_MAP
-          vec4 ghCamo = texture2D( map, vMapUv );
-          diffuseColor.rgb *= vAux2.y < 0.0 ? vec3(.43 + 1.14 * ghCamo.a)
-            : mix( vec3( 1.0 ), ghCamo.rgb, vAux2.y );
-          ghGrime = ghCamo.a;
-        #endif
-        diffuseColor.rgb *= mix( 1.0, vAux.w, 0.5 ) * mix( 0.9, 1.08, ghGrime );`).replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp( roughness * vAux.y * mix( 0.86, 1.12, ghGrime ), 0.04, 1.0 );").replace("#include <metalnessmap_fragment>", "float metalnessFactor = metalness * vAux.z;").replace("#include <normal_fragment_maps>", `
-        #ifdef USE_NORMALMAP_TANGENTSPACE
-          vec4 ghN = texture2D( normalMap, vNormalMapUv );
-          vec2 ghXY = ( mix( ghN.rg, ghN.ba, min(vAux2.z, 1.0) ) * 2.0 - 1.0 ) * normalScale * vAux2.x;
-          normal = normalize( tbn * vec3( ghXY, sqrt( max( 1.0 - dot( ghXY, ghXY ), 0.05 ) ) ) );
-        #endif`).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-totalEmissiveRadiance += vColor.rgb * vAux.x;`).replace("#include <aomap_fragment>", `
-        reflectedLight.indirectDiffuse *= vAux.w;
-        reflectedLight.indirectSpecular *= mix( 1.0, vAux.w, 0.85 );
-        // character light: a soft camera-side fill and a cool sky rim keep operators readable in unlit rooms
-        // (both are tiny next to real sunlight, so lit areas are unaffected)
-        reflectedLight.indirectDiffuse += ghCharacterFill( normal, normalize( vViewPosition ), diffuseColor.rgb * ( 1.0 - metalnessFactor ), vAux.w );`);
   }, o2.customProgramCacheKey = () => "gh-operator-7", webgpuPort('k9-operator-body')?.(o2), o2;
 }
 var qk = { value: new THREE.Vector3(0.34, 0.39, 0.43) }, Kk = { value: new THREE.Vector4(0.05, 0.064, 0.078, 2.8) }, dt0 = typeof document > "u", Vk = [null, null, null];
@@ -2510,155 +2476,15 @@ function EB(o2) {
 var TB = [
   { glow: 0x35e0ff, hot: 0xd8f8ff, shell: 0xd8e2ec, stripe: 0x1b8ec7, k: 1.05 },
   { glow: 0xff591e, hot: 0xffd978, shell: 0x38363a, stripe: 0xc93b28, k: 1.25 }
-], Gt0 = `
-attribute vec4 aMat; attribute vec4 aMat2; attribute vec4 aFx; attribute vec4 aFx2;
-varying vec4 vMat; varying vec4 vMat2; varying vec4 vFx; varying vec4 vFx2;
-`, Wt0 = `
-varying vec4 vMat; varying vec4 vMat2; varying vec4 vFx; varying vec4 vFx2;
-uniform sampler2D uK9Mask; uniform vec4 uK9State; uniform vec3 uK9Team, uK9Hot, uK9Shell, uK9Paint; uniform float uK9Glow; uniform vec2 uK9Zap; uniform float uK9Fade;
-uniform vec4 ghRim; uniform vec3 ghFill;
-vec3 k9Fill( vec3 N, vec3 V, vec3 albedo, float ao ) {
-  float nv = saturate( dot( N, V ) );
-  float up = 0.5 + 0.5 * inverseTransformDirection( N, viewMatrix ).y;
-  return ( albedo * ghFill * ( 0.3 + 0.7 * nv ) * ( 0.55 + 0.45 * up ) + ghRim.rgb * pow( 1.0 - nv, ghRim.w ) * ( 0.35 + 0.65 * up ) ) * ao;
-}
-`, qt0 = `
-  vec3 kAlb = vColor.rgb * ( 1.0 - 0.86 * step( 0.01, vFx.w ) );       // self-lit lenses are dark until they are powered
-  float kMetal = vMat.x, kRough = vMat.y, kAO = vMat.z, kNrm = vMat.w;
-  float kWear = vMat2.x, kDust = vMat2.y, kWeave = vMat2.z, kPaint = vMat2.w;
-  float kPower = uK9State.x, kAlert = uK9State.y, kDamage = uK9State.z, kTime = uK9State.w;
-  vec2 kUv = vec2( 0.0 );
-  #ifdef USE_NORMALMAP
-    kUv = vNormalMapUv;
-  #endif
-  vec4 kA = texture2D( uK9Mask, kUv * 4.3 );
-  vec4 kB = texture2D( uK9Mask, kUv * 26.0 + vec2( 0.37, 0.61 ) );
-  // shell paint, team stripe, tonal breakup
-  kAlb = mix( kAlb, kAlb * uK9Shell, kPaint );
-  kAlb = mix( kAlb, uK9Paint, vFx2.z );
-  kAlb *= mix( 1.0, 0.84 + 0.32 * kA.r, max( kPaint, vFx2.z ) );
-  kRough *= mix( 1.0, ( 0.84 + 0.32 * kB.r ) * mix( 1.0, 0.78 + 0.44 * kA.b, kPaint ), step( 0.01, kNrm ) );
-  // stencils / plates / labels
-  #ifdef USE_MAP
-    vec4 kDec = texture2D( map, vMapUv );
-    kAlb = kAlb * ( 1.0 - kDec.a ) + kDec.rgb; kMetal *= 1.0 - kDec.a; kRough = mix( kRough, 0.6, kDec.a );
-  #endif
-  // wear: chips and scratches down to the substrate (primer on composite, bright metal on anodising)
-  vec4 kC = texture2D( uK9Mask, kUv * 63.0 + vec2( 0.13, 0.71 ) );
-  float kWearE = kWear * ( 0.45 + 1.1 * kA.r );
-  float kChip = smoothstep( 1.0 - kWearE, 1.07 - kWearE, kB.g * 0.6 + kC.g * 0.4 + 0.06 );
-  float kSubM = step( 0.45, kMetal );
-  kAlb = mix( kAlb, mix( kAlb * 1.9 + vec3( 0.035, 0.034, 0.032 ), vec3( 0.36, 0.355, 0.345 ), kSubM ), kChip * 0.85 );
-  kMetal = mix( kMetal, kSubM, kChip ); kRough = mix( kRough, mix( 0.66, 0.36, kSubM ), kChip );
-  // dust settles in recesses and low on the legs
-  float kD = clamp( kDust * 2.0 * smoothstep( 0.62, 1.15, kA.r * 0.42 + kB.r * 0.16 + ( 1.0 - kAO ) * 1.25 ), 0.0, 1.0 );
-  kAlb = mix( kAlb, vec3( 0.17, 0.155, 0.135 ), kD * 0.5 ); kRough = mix( kRough, 0.93, kD * 0.8 ); kMetal *= 1.0 - kD * 0.6;
-  // battle damage: scorch spreading from the hit sites, cracked coat, embers in the cores
-  float kBurn = kDamage * 1.5 - ( 1.0 - vFx2.x ) * 1.08 - ( 1.0 - ( kA.b * 0.7 + kB.b * 0.3 ) ) * 1.2;
-  float kSoot = smoothstep( 0.0, 0.22, kBurn ), kCore = smoothstep( 0.24, 0.5, kBurn );
-  float kRing = smoothstep( -0.2, 0.0, kBurn ) * ( 1.0 - kSoot );
-  float kCrack = kA.a * smoothstep( -0.32, 0.02, kBurn ) * step( 0.001, kDamage );
-  kAlb = mix( kAlb, kAlb * vec3( 0.62, 0.44, 0.3 ), kRing );
-  kAlb = mix( kAlb, vec3( 0.034, 0.031, 0.029 ), max( kSoot * 0.93, kCrack * 0.85 ) );
-  kRough = mix( kRough, 0.96, max( kSoot, kCrack ) ); kMetal *= 1.0 - 0.85 * kSoot;
-  float kHot = smoothstep( 0.55, 0.9, kA.r ) * kCore;                                  // only some cores still burn
-  float kEmber = ( kHot * kCrack * 2.2 + kCore * smoothstep( 0.93, 0.99, kB.b * 0.5 + kC.r * 0.5 ) * 3.0 ) * ( 0.6 + 0.4 * sin( kTime * 7.0 + kA.r * 40.0 + kA.g * 17.0 ) );
-  diffuseColor.rgb = kAlb;
-  #ifdef K9_DEBUG_AO
-    diffuseColor.rgb = vec3( kAO * 0.5 ); kMetal = 0.0; kRough = 1.0;
-  #endif
-  // lights: boot sequence by order, breathing when calm, hard and hot when hostile
-  float kT = kPower - vFx.y * 0.82;
-  float kOn = clamp( kT / 0.09, 0.0, 1.0 );
-  float kFlash = 1.0 + 2.2 * kOn * ( 1.0 - smoothstep( 0.09, 0.3, kT ) ) * ( 1.0 - smoothstep( 0.86, 1.0, kPower ) );
-  float kBreath = mix( 0.74 + 0.26 * sin( kTime * 2.1 - vFx.y * 3.0 ), 1.0 + 0.05 * sin( kTime * 37.0 ), kAlert );
-  vec3 kEmis = mix( uK9Team, uK9Hot, max( kAlert * 0.55, uK9Zap.y ) ) * ( vFx.x * kOn * kFlash * kBreath * mix( 2.1, 7.0, kAlert ) * ( 1.0 + 1.2 * uK9Zap.y ) * uK9Glow );
-  // electrodes (and, faintly, the mouth they light): a hint when hostile, heating while they charge, a flash per discharge
-  kEmis += vec3( 0.5, 0.78, 1.0 ) * ( vFx.z * kOn * ( 0.35 * kAlert * kAlert + uK9Zap.x * uK9Zap.x * ( 6.0 + 2.5 * sin( kTime * 53.0 ) ) + uK9Zap.y * 13.0 ) );
-  kEmis += vColor.rgb * ( vFx.w * kOn * kFlash * 5.0 );
-  kEmis += vec3( 5.0, 1.15, 0.14 ) * kEmber * ( 0.4 + 0.6 * kPower );
-  // a wreck being cleared away burns out along its own grain: holes open from the scorched patches, a hot edge ahead of them
-  if ( uK9Fade < 0.999 ) {
-    float kDis = 0.05 + 0.9 * clamp( ( kA.b * 0.5 + kB.r * 0.34 + kC.r * 0.16 - 0.24 ) / 0.52, 0.0, 1.0 );
-    float kEdge = uK9Fade - kDis;
-    if ( kEdge < 0.0 ) discard;
-    kEmis += vec3( 7.0, 1.7, 0.2 ) * ( 1.0 - smoothstep( 0.0, 0.05, kEdge ) ) + vec3( 1.1, 0.18, 0.02 ) * ( 1.0 - smoothstep( 0.0, 0.15, kEdge ) );
-  }
-`, Kt0 = `
-  #ifdef USE_NORMALMAP_TANGENTSPACE
-    vec2 kXY = mix( ( texture2D( normalMap, vNormalMapUv * 57.0 ).rg * 2.0 - 1.0 ) * kNrm, ( texture2D( normalMap, vNormalMapUv * 41.666 ).ba * 2.0 - 1.0 ) * 0.5, kWeave ) * normalScale * ( 1.0 - 0.7 * kChip );
-    normal = normalize( tbn * vec3( kXY, sqrt( max( 1.0 - dot( kXY, kXY ), 0.05 ) ) ) );
-  #endif
-`, Xt0 = `
-  reflectedLight.indirectDiffuse *= kAO; reflectedLight.indirectSpecular *= mix( 1.0, kAO, 0.9 );
-  reflectedLight.directDiffuse *= mix( 1.0, kAO, 0.35 ); reflectedLight.directSpecular *= mix( 1.0, kAO, 0.6 );
-  reflectedLight.indirectDiffuse += k9Fill( normal, normalize( vViewPosition ), diffuseColor.rgb * ( 1.0 - metalnessFactor ), kAO );
-`;
+];
 function Yt0(o2) {
   return o2.onBeforeCompile = (t) => {
-    Object.assign(t.uniforms, o2.userData.u), t.vertexShader = t.vertexShader.replace("#include <common>", `#include <common>
-` + Gt0).replace("#include <begin_vertex>", `#include <begin_vertex>
-vMat = aMat; vMat2 = aMat2; vFx = aFx; vFx2 = aFx2;`).replace("#include <project_vertex>", `#include <project_vertex>
-mvPosition.xyz *= 1.0 - 0.0018 * aFx2.y; gl_Position = projectionMatrix * mvPosition;`), t.fragmentShader = t.fragmentShader.replace("#include <common>", `#include <common>
-` + Wt0).replace("#include <map_fragment>", "").replace("#include <color_fragment>", qt0).replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp( kRough, 0.045, 1.0 );").replace("#include <metalnessmap_fragment>", "float metalnessFactor = clamp( kMetal, 0.0, 1.0 );").replace("#include <normal_fragment_maps>", Kt0).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-totalEmissiveRadiance += kEmis;`).replace("#include <aomap_fragment>", Xt0);
+    Object.assign(t.uniforms, o2.userData.u);
   }, typeof window < "u" && window.K9_DEBUG_AO && (o2.defines = { ...o2.defines || {}, K9_DEBUG_AO: 1 }), o2.customProgramCacheKey = () => "gh-k9-main-4" + (o2.defines && o2.defines.K9_DEBUG_AO ? "ao" : ""), webgpuPort('k9-main')?.(o2), o2;
 }
-var jt0 = `
-attribute vec4 aCard; varying vec4 vCard; varying vec2 vCuv;
-`, $t0 = `
-varying vec4 vCard; varying vec2 vCuv;
-uniform vec4 uK9State; uniform vec3 uK9Team, uK9Hot; uniform float uK9Glow; uniform vec2 uK9Zap; uniform float uK9Fade;
-`, Zt0 = `
-  {
-    float kPower = uK9State.x, kAlert = uK9State.y, kTime = uK9State.w;
-    vec3 kTeam = mix( uK9Team, uK9Hot, kAlert * 0.5 ) * uK9Glow;
-    if ( vCard.x < 0.5 ) {
-      // visor glass: smoked, glossy; behind it a light guide that boots from the centre outwards
-      vec3 kV = normalize( vViewPosition );
-      float kF = pow( 1.0 - saturate( dot( normalize( vNormal ), kV ) ), 4.0 );
-      float kA = mix( 0.8, 0.98, kF );
-      float u = vCuv.x, v = vCuv.y;
-      float kOn = clamp( ( kPower * 1.25 - abs( u ) * 0.8 - 0.12 ) / 0.1, 0.0, 1.0 );
-      float kFlick = 1.0 - ( 1.0 - smoothstep( 0.8, 1.0, kPower ) ) * 0.5 * step( 0.5, fract( sin( floor( kTime * 31.0 ) * 12.9898 + floor( u * 6.0 ) ) * 43758.5453 ) );
-      float kBreath = mix( 0.7 + 0.3 * sin( kTime * 2.1 ), 1.0, kAlert );
-      float kW = mix( 0.42, 0.2, kAlert );
-      v -= kAlert * 0.3 * ( abs( u ) - 0.45 );      // hostile: the slit knits into a shallow V, a scowl
-      float kBand = exp( - v * v / ( kW * kW ) );
-      float kSeg = 0.82 + 0.18 * smoothstep( 0.04, 0.12, abs( fract( u * 5.5 + 0.5 ) - 0.5 ) );
-      vec3 kGlow = kTeam * kBand * kSeg * ( 1.0 - 0.35 * u * u ) * mix( 0.16, 2.2, kAlert ) * kBreath;
-      // the light slit itself (the lamps behind the smoked glass are only a hint of depth)
-      kGlow += kTeam * ( 1.0 - smoothstep( 0.075, 0.115, abs( vCuv.y ) ) ) * ( 1.0 - smoothstep( 0.4, 0.43, abs( u ) ) ) * ( 0.75 + 0.25 * smoothstep( 0.03, 0.06, abs( fract( u * 5.72 + 0.5 ) - 0.5 ) ) ) * 2.0 * kBreath * ( 1.0 - kAlert );
-      // hostile: a hard white-hot slit with a burning core
-      float kSlit = exp( - v * v / 0.012 ) * ( 0.25 + 0.75 * exp( - u * u / 0.22 ) );
-      kGlow += mix( kTeam, vec3( 1.0 ), 0.75 ) * kSlit * kAlert * kAlert * 14.0;
-      // calm: a soft pupil that drifts a little
-      float kPu = u - 0.12 * sin( kTime * 0.6 );
-      kGlow += kTeam * exp( - ( kPu * kPu * 7.0 + v * v * 3.5 ) ) * 0.22 * ( 1.0 - kAlert ) * kBreath;
-      kGlow += vec3( 0.75, 0.88, 1.0 ) * ( uK9Zap.y * ( 1.2 * exp( - v * v / 0.2 ) + 6.0 * kSlit ) + uK9Zap.x * uK9Zap.x * 1.6 * kSlit );      // discharge: the visor flares white
-      kGlow *= kOn * kFlick;
-      gl_FragColor = vec4( outgoingLight * kA + kGlow, kA );
-    } else {
-      float r2 = dot( vCuv, vCuv );
-      float kFall = exp( - r2 * 4.2 ) * ( 1.0 - smoothstep( 0.75, 1.0, r2 ) );
-      float kFace = saturate( dot( normalize( vNormal ), normalize( vViewPosition ) ) * 1.6 + 0.25 ), kFar = smoothstep( 2.0, 9.0, length( vViewPosition ) );
-      float kOn = clamp( ( kPower - 0.55 ) / 0.3, 0.0, 1.0 );
-      vec3 c;
-      if ( vCard.x < 1.5 ) c = uK9Team * uK9Glow * kFace * kFar * mix( 0.24, 0.85, kAlert ) * mix( 0.8 + 0.2 * sin( kTime * 2.1 ), 1.0, kAlert );
-      else if ( vCard.x < 2.5 ) { float kBl = smoothstep( 0.86, 0.9, fract( kTime * 0.55 + vCard.w ) ) + 0.6 * smoothstep( 0.86, 0.9, fract( kTime * 0.55 + vCard.w + 0.12 ) ); c = kTeam * ( 0.12 + 1.6 * kBl ) * ( 0.25 + 0.75 * kFar ); }
-      else c = vec3( 0.5, 0.78, 1.0 ) * ( 0.4 + 0.6 * kFace ) * ( 0.05 * kAlert * kAlert + uK9Zap.x * uK9Zap.x * ( 0.5 + 0.3 * sin( kTime * 53.0 + vCard.w * 9.0 ) ) + uK9Zap.y * 1.1 );
-      gl_FragColor = vec4( c * kFall * kOn, 0.0 );
-    }
-    gl_FragColor *= smoothstep( 0.25, 0.8, uK9Fade );
-  }
-`;
 function Qt0(o2) {
   return o2.onBeforeCompile = (t) => {
-    Object.assign(t.uniforms, o2.userData.u), t.vertexShader = t.vertexShader.replace("#include <common>", `#include <common>
-` + jt0).replace("#include <begin_vertex>", `#include <begin_vertex>
-vCard = aCard; vCuv = uv;`).replace("#include <project_vertex>", `#include <project_vertex>
-        if ( aCard.x > 0.5 ) { mvPosition.xyz -= normalize( mvPosition.xyz ) * min( 0.07, aCard.y * 0.6 ); mvPosition.xy += uv * aCard.yz; gl_Position = projectionMatrix * mvPosition; }`), t.fragmentShader = t.fragmentShader.replace("#include <common>", `#include <common>
-` + $t0).replace("#include <opaque_fragment>", Zt0).replace("#include <premultiplied_alpha_fragment>", "");
+    Object.assign(t.uniforms, o2.userData.u);
   }, o2.customProgramCacheKey = () => "gh-k9-fx-3", webgpuPort('k9-fx')?.(o2), o2;
 }
 function SB() {

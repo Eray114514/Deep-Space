@@ -1,6 +1,5 @@
 // Both backends run the same particle trajectory twice: first as a falling
 // drop, then as the impact of that drop. All distances are tangent metres.
-import { toGLSL } from '../halcyon/ship/exhaust-shader.js';
 import { DROP_FALL_SPEED } from './wind.js';
 
 export const rainLayout = [
@@ -197,37 +196,3 @@ ${splash ? `  let px = fwidth(i.uv.x) * 2.0;
 }`;
 }
 
-export function rainGLSL(splash) {
-  const varying = 'varying vec4 vRain; varying vec4 vRainUV;';
-  return {
-    vertexShader: `
-#include <common>
-#include <logdepthbuf_pars_vertex>
-uniform vec4 uGround[13];
-uniform vec3 uOffset, uSunDir, uSunCol, uAmb, uVel, uDrift, uEyeVel;
-uniform float uTime, uRain, uGroundSpan, uGroundValid, uPix, uHull, uResidue, uLeaf;
-uniform float uHasRocks;
-uniform highp sampler2D uRoof, uRocks;
-uniform mat4 uToHull;
-attribute vec4 aSeed;
-${varying}
-${toGLSL(motion).replaceAll('textureLoad(', 'texelFetch(').replaceAll('vec2i(', 'ivec2(')}
-void main(){
-  vec4 pt = rainPoint(aSeed,position.xy,${splash});
-  vRainUV = vec4(position.xy,aSeed.xy);
-  vRain = vec4(rainColor(pt.xyz,${splash}),pt.w);
-  gl_Position = pt.w <= 0.0 ? vec4(2.0,2.0,2.0,1.0) : projectionMatrix * modelViewMatrix * vec4(pt.xyz,1.0);
-  #include <logdepthbuf_vertex>
-}`,
-    fragmentShader: `
-#include <logdepthbuf_pars_fragment>
-${varying}
-${toGLSL(profile)}
-void main(){
-  #include <logdepthbuf_fragment>
-${splash ? `  float px = fwidth(vRainUV.x) * 2.0;
-  if (vRain.a >= 1.0) { gl_FragColor = vec4(vRain.rgb,fract(vRain.a) * beads(vRainUV,(floor(vRain.a) - 0.5) / 32.0,px)); return; }
-` : ''}  gl_FragColor = vec4(vRain.rgb,vRain.a * rainProfile(vRainUV,${splash}));
-}`,
-  };
-}

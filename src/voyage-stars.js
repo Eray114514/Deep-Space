@@ -9,9 +9,7 @@
 // One source runs on both renderers, see exhaust-shader.js for the subset.
 import * as THREE from 'three';
 import { liteCloudNoiseTexture } from './cloud/lite-cloud-noise.js';
-import { toGLSL } from './halcyon/ship/exhaust-shader.js';
 import { makeRng } from './rng.js';
-import { layoutGLSL } from './voyage-veil.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 const COUNT = 26000;
@@ -239,31 +237,9 @@ export function createVoyageStars(scene) {
   const uniforms = {};
   for (const [name] of STARS_LAYOUT) uniforms[name] = { value: new THREE.Vector4() };
   const [flow, sunA, sunB, toneA, toneB] = STARS_LAYOUT.map(([name]) => uniforms[name].value);
-  const common = `
-    ${layoutGLSL(STARS_LAYOUT)}
-    varying vec4 vSeg; varying vec4 vTint;
-    ${toGLSL(starsSource)}`;
   const material = new THREE.ShaderMaterial({
     name: 'voyage stars',
     uniforms,
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      attribute vec4 aStar;
-      ${common}
-      void main() {
-        vSeg = starSeg(position, aStar);
-        vTint = starTint(aStar);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(starPoint(position, aStar), 1.);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `
-      #include <logdepthbuf_pars_fragment>
-      ${common}
-      void main() {
-        #include <logdepthbuf_fragment>
-        gl_FragColor = starLight(vSeg, vTint);
-      }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });
   material.forceSinglePass = true;
@@ -280,28 +256,6 @@ export function createVoyageStars(scene) {
   const gasMaterial = new THREE.ShaderMaterial({
     name: 'voyage clouds',
     uniforms: gasUniforms,
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vDir;
-      void main() {
-        vDir = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `
-      precision highp sampler3D;
-      #include <logdepthbuf_pars_fragment>
-      uniform sampler3D uVolume;
-      ${layoutGLSL(CLOUDS_LAYOUT)}
-      varying vec3 vDir;
-      vec4 volumeAt(vec3 p) { return textureLod(uVolume, p, 0.); }
-      ${toGLSL(cloudsSource)}
-      void main() {
-        #include <logdepthbuf_fragment>
-        float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uDrift.w, vec2(.06711056, .00583715))));
-        gl_FragColor = gasLight(normalize(vDir), grain);
-      }`,
     transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.BackSide,
   });
   webgpuPort('voyage-clouds')?.(gasMaterial);

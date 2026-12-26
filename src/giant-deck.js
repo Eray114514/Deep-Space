@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
-import { RING_SHADOW_GLSL, ringShadowUniforms } from './rings.js';
-import { weatherFunctions, weatherUniformsGLSL } from './giant-cloud-belts.js';
+import { ringShadowUniforms } from './rings.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 // A single 128 KiB periodic lattice for every giant, including their near
@@ -21,38 +20,6 @@ export function weatherTexture() {
   return lattice;
 }
 
-const vertexShader = /* glsl */`
-#include <common>
-#include <logdepthbuf_pars_vertex>
-varying vec3 vLocal, vSight;
-void main() {
-  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-  vLocal = position;
-  vSight = mvPosition.xyz * mat3(modelViewMatrix);
-  gl_Position = projectionMatrix * mvPosition;
-  #include <logdepthbuf_vertex>
-}
-`;
-
-const fragmentShader = /* glsl */`
-#include <common>
-#include <logdepthbuf_pars_fragment>
-varying vec3 vLocal, vSight;
-${weatherUniformsGLSL}
-${RING_SHADOW_GLSL}
-${weatherFunctions(false)}
-void main() {
-  #include <logdepthbuf_fragment>
-  vec3 d = normalize(vLocal);
-  vec3 ray = normalize(vSight);
-  float footprint = max(length(dFdx(d)), length(dFdy(d)));
-  Deck deck = weatherDeck(d, footprint);
-  vec3 color = remoteCloud(d, ray, deck.color);
-  gl_FragColor = vec4(color * (giantSun(d * (1.0 + deck.height), ray, footprint) + vec3(0.008))
-    + deckOval(d, ray, footprint), uAppear);
-}
-`;
-
 export function makeGiantDeck(giant, fadeIn) {
   const env = giant.environment;
   const uniforms = {
@@ -69,7 +36,7 @@ export function makeGiantDeck(giant, fadeIn) {
     uniforms['uCenter' + i] = { value: v.center };
     uniforms['uShape' + i] = { value: v.shape };
   });
-  const material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, transparent: fadeIn });
+  const material = new THREE.ShaderMaterial({ uniforms, transparent: fadeIn });
   webgpuPort('gas-giant')?.(material);
   return material;
 }

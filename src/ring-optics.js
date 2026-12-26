@@ -92,24 +92,6 @@ export function ringTransmission(wgsl) {
   `;
 }
 
-export const RING_NOISE_GLSL = /* glsl */`
-float ringHash(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-float ringNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(ringHash(i), ringHash(i + vec2(1.0, 0.0)), f.x),
-    mix(ringHash(i + vec2(0.0, 1.0)), ringHash(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
-}
-`;
 
 // Shared by the unresolved belt, its resolved fragments and the dust.
 // The cloud tops start occulting the stellar disk before the reference

@@ -114,13 +114,6 @@ export function terrainDetailPhase(domain, anchor, target = [0, 0, 0]) {
   return target;
 }
 
-export function terrainDetailGLSL(domains) {
-  return `uniform mat3 uTerrainViewToLocal;
-uniform vec4 uTerrainDomains[${domains.length}];
-vec3 terrainDetailPosition() { return uTerrainViewToLocal * -vViewPosition; }
-` + domains.map((domain, index) =>
-    `#define terrain${domain.name} uTerrainDomains[${index}]`).join('\n') + '\n';
-}
 
 export function bindTerrainDetailFrame(material, planet, domains) {
   const frame = new SurfaceViewFrame(planet), tracks = trackUniforms();
