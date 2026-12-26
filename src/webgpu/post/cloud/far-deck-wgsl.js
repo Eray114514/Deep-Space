@@ -451,9 +451,11 @@ fn deckShield(q: vec3f, w: Column, width: f32) -> Deck {
   deck.top = w.bounds.x + (w.layers.w + form.crest) * tropo;
   deck.base = deck.top - 2.0 * form.half * tropo;
   // (all of its lee is a veil, seen from there)
-  // (and from farther still white in the midst alone: with a rim it is a chip of stone)
-  let round = 0.55 * smoothstep(400.0, 1300.0, width);
-  deck.tau = max(form.tau * mix(1.0, 0.03 + 0.97 * smoothstep(-0.02, 0.2 + 0.4 * w.seat.z + round, form.rim / w.seat.w), afar), 0.01);
+  // (and where it is but some pixels long, white in the midst alone: with a rim to it, it is a
+  // chip of stone)
+  let small = 1.0 - smoothstep(100.0, 350.0, w.seat.w / width);
+  let within = smoothstep(-0.02, 0.2 + 0.4 * w.seat.z + 0.4 * small, form.rim / w.seat.w);
+  deck.tau = max(form.tau * mix(1.0, mix(0.03 + 0.97 * within, within * within, small), afar), 0.01);
   deck.ice = 0.0;
   return deck;
 }
