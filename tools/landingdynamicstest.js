@@ -297,4 +297,18 @@ for (const gravity of [2, 9.8, 16]) for (const y of [-40, -12, -3, 0, 1.5]) for 
   assert.ok(top < 14 + (v * rise) ** 2 / 10 && low > -0.3 && Math.abs(end) < 0.05 && track.touchdown > 0, `from ${-y} m below, ${z} m out at ${v} m/s, gravity ${gravity}: ${low.toFixed(1)} to ${top.toFixed(1)} m (over the hill, over the pad), ends at ${end.toFixed(2)}`);
 }
 
+// Skimming the ground with the nose held down, over the level and up a slope: the hull is taken
+// over as it is, levels, and goes to its pad. It is not thrown up, nor off across the country.
+for (const rise of [0, 0.135]) for (const pitch of [0, -0.17, -0.35]) for (const vz of [0, -20]) {
+  const hill = (x, z) => -2.26 - rise * z, over = (o, d) => d[o + Y] + rise * d[o + Z], points = [[0, -1.7, -17.7], [0, -1.1, 15.2], [0, -2.26, -7.6], [6.15, -2.26, 9.7], [-6.15, -2.26, 9.7]];
+  const track = flyDescent({ start: { x: 1, y: 2.4 + rise * 4.4, z: -4.4, vz, pitch, roll: 0.1 }, slope: [Math.atan(rise), 0] }), d = track.data;
+  clearGround(track, hill, points);
+  let top = 0, far = 0, turn = 0;
+  for (let i = 0; i < track.count; i++) { const o = i * STRIDE; top = Math.max(top, over(o, d)); far = Math.max(far, Math.hypot(d[o + X], d[o + Z])); if (i && i < 240) turn = Math.max(turn, Math.abs(d[o + 4] - d[o + 4 - STRIDE]) * 120 * 57.3); }
+  const name = `skimming with the nose ${(-pitch * 57.3).toFixed(0)} degrees down at ${-vz} m/s, rise ${rise}`;
+  assert.ok(Math.abs(d[4] - pitch) < 1e-3 && Math.abs(d[5] - 0.1) < 1e-3 && turn < 40, `${name}: the attitude is taken over as it is (${(d[4] * 57.3).toFixed(1)} degrees, then ${turn.toFixed(0)} a second)`);
+  assert.ok(top < (rise && vz ? 5.6 : 5.2), `${name}: it is not thrown up (${top.toFixed(1)} m)`);
+  assert.ok(far < (vz ? 36 : 12), `${name}: nor off across the country (${far.toFixed(0)} m)`);
+}
+
 console.log('PASS landing: time, touchdown, legs, nose, no jumps, ground clearance, seat, slopes, hover, ice, recall, view in a wood');

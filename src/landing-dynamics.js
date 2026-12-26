@@ -178,8 +178,9 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
   if (curve) vy = -0.6 * (y - 3) / Math.max(r0, 1) * Math.hypot(vx, vz);
   // From high up there is a long way to go: fall and brake harder, still by lift alone.
   const haste = 1 + 0.65 * smooth(90, 380, y), fall = clamp(0.92 * g, 0.6 * G0, 0.68 * G0) * haste;
-  // Already below the glide path it comes in level instead of climbing to meet it.
-  const shelf = Math.max(8, y * 0.85), tops = typeof over === 'function' ? over : () => over, drop = curve ? (y - 3) / Math.max(r0, 1) : 0;
+  // Already below the glide path it comes in level instead of climbing to meet it: from close over
+  // the ground, just high enough for its legs. Crowns on the way still get their height.
+  const shelf = Math.max(clamp(y + 0.5, 4, 8), y * 0.85), overWood = Math.max(8, y * 0.85), tops = typeof over === 'function' ? over : () => over, drop = curve ? (y - 3) / Math.max(r0, 1) : 0;
   // (out of the crowns there is further to go)
   const gently = hover || tops(24) > 10 ? 0.55 : 0.34;
   let wx = 0, wy = 0, wz = 0, lift = 1, lean = 0, touch = -1, settled = 0, held = 0, gx0 = 0, gz0 = 0, cp = pitch, cr = roll;
@@ -194,6 +195,10 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
   // under its shoes: it has to come over the pad before it can stand on it.
   let clear = afloat || hover || y > CLEAR;
   // Uphill legs meet the ground first: the hull hangs back towards level.
+  // In flight a player close over the ground may hold the nose down without being driven along by
+  // it. The attitude the hull is taken over with is only levelled: it is shown as it is, and what
+  // is left of it neither pushes nor is hidden by the nozzles.
+  const skims = hover ? 0 : smooth(16, 5, y), pitch0 = pitch, roll0 = roll, TAKEN = 2.3;
   const flare = hover ? 0 : 3.2 * DEG + clamp(-0.25 * slope[0], -2 * DEG, 2 * DEG), hang = clamp(-0.25 * slope[1], -2.2 * DEG, 2.2 * DEG);
 
   for (let n = 0; n < 60 / dt; n++) {
@@ -206,7 +211,7 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     const ux = vx + LEAD * (gx0 + LEAD * jx / 2), uz = vz + LEAD * (gz0 + LEAD * jz / 2), r = Math.hypot(qx, qz);
     // Close to the ground the nozzles turn and the hull need not: what is seen of
     // a tilt shrinks, what it does stays. On the ground the hull is what it is.
-    const low = smooth(8, 2.5, y), trimP = flare * low, trimR = hang * low, swivel = down ? 1 : 1 + 1.8 * smooth(14, 3.5, y);
+    const low = smooth(8, 2.5, y), trimP = flare * low, trimR = hang * low, taken = smoother(t / TAKEN), swivel = down ? 1 : 1 + 1.8 * smooth(14, 3.5, y) * (hover ? 1 : taken);
     const nose = trimP + (pitch - trimP) / swivel, bank = trimR + (roll - trimR) / swivel;
     samples.push(x, y, z, yaw, nose, bank, lean, strut[0], strut[1], strut[2], Math.max(0, lift), 0);
     if (touch >= 0 && t - touch >= settle) break;
@@ -270,7 +275,7 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     const line = curve ? 3 + drop * off * (1.4 - 0.4 * left) : Math.min(3.0 + 0.40 * (r - 1.6) * smooth(1.6, 4, r), shelf), top = tops(off) * smooth(5, 19, off);
     // (from the curve onto the height over the crowns it eases off in time)
     const soft = curve ? 4 * smooth(0, 12, top) : 0, part = soft > 0.01 ? Math.exp(clamp((line - top) / soft, -30, 30)) : 0;
-    const glide = r < 1.6 && clear ? -1e3 : part ? top + soft * Math.log(1 + part) : Math.max(line, Math.min(top, shelf));
+    const glide = r < 1.6 && clear ? -1e3 : part ? top + soft * Math.log(1 + part) : Math.max(line, Math.min(top, overWood));
     let sink = hover ? Math.sign(y) * Math.min(sinkRate(SLOW + Math.abs(y), haste) - 1.4, 0.9 * Math.abs(y)) : sinkRate(near, haste);
     const above = y - glide;
     let slope1 = easing(near, haste);
@@ -301,7 +306,8 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     if (down) {
       const grip = Math.exp(-dt * (afloat ? 1.2 : 9)); vx *= grip; vz *= grip;
     } else {
-      const gp = tilt * Math.tan(clamp(pitch - trimP, -0.6, 0.6)), gr = -tilt * Math.tan(clamp(roll - trimR, -0.6, 0.6));
+      const own = skims * (1 - taken);
+      const gp = tilt * Math.tan(clamp(pitch - trimP - own * (pitch0 - trimP), -0.6, 0.6)), gr = -tilt * Math.tan(clamp(roll - trimR - own * (roll0 - trimR), -0.6, 0.6));
       gx0 = c * gr + s * gp; gz0 = -s * gr + c * gp;
       vx += gx0 * dt; vz += gz0 * dt;
     }
@@ -415,22 +421,26 @@ export function stiffenLegs(track, floor, points) {
  * Keep the hull over whatever lies between here and the pad. `floor(x, z)` is
  * the ground in the pad frame; `points` the hull's lowest places. The lift this
  * asks for is spread over the seconds around it, so it reads as a pilot who saw
- * the hill, not as a bump.
+ * the hill, not as a bump. A ship that starts closer to the ground than `margin` is not
+ * thrown up to it: it keeps the room it has, and gains the rest on its way.
  */
 export function clearGround(track, floor, points, margin = 2.6) {
   const d = track.data, n = track.count, every = 12, m = Math.ceil(n / every) + 1, up = new Float32Array(m);
   const last = track.touchdown > 0 ? Math.round(track.touchdown / STEP) : n;
-  let worst = 0;
+  let worst = 0, room = margin;
   for (let j = 0; j < m; j++) {
     const i = Math.min(n - 1, j * every); if (i >= last) break;
+    // What no lift can reach in the first second does not say how far it goes up.
+    const least = mix(room, margin, smoother(i * STEP / 3.5)), late = smoother(i * STEP / 1.2);
     const o = i * STRIDE, far = Math.hypot(d[o + X], d[o + Z]), over = smooth(0.8, 9, far);
     // Straight above the pad the gear has the last word, not the margin.
-    if (over <= 0) continue;
+    if (over <= 0 && j) continue;
     const c = Math.cos(d[o + YAW]), s = Math.sin(d[o + YAW]);
     for (const [px, py, pz] of points) {
       const yy = py - pz * Math.sin(d[o + PITCH]) + px * Math.sin(d[o + ROLL]);
-      const gap = d[o + Y] + yy - floor(d[o + X] + c * px + s * pz, d[o + Z] - s * px + c * pz) - margin * over;
-      if (gap < 0) up[j] = Math.max(up[j], -gap);
+      const gap = d[o + Y] + yy - floor(d[o + X] + c * px + s * pz, d[o + Z] - s * px + c * pz);
+      if (!j) room = Math.min(room, Math.max(0.3, gap));
+      else if (over > 0 && gap < least * over) up[j] = Math.max(up[j], (least * over - gap) * late);
     }
     worst = Math.max(worst, up[j]);
   }

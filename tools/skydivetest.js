@@ -532,6 +532,16 @@ try {
   check(preLandClearance >= 0.8,
     `3rd-person ground-effect keeps low-flying hull belly above ground before L (${preLandClearance} m belly clearance)`);
 
+  // Put down this low the ship is thrown up by the cushion under it. A pilot lands from where
+  // it has come to rest, and it has to: it keeps no speed it was only lent.
+  const climb = () => page.evaluate(() => {
+    const { nav } = NMS._internals;
+    return nav.vel.dot(nav.pos.clone().sub(NMS._planet(0).posUniv).normalize());
+  });
+  let rest = await climb();
+  for (let i = 0; i < 40 && Math.abs(rest) > 0.2; i++) { await page.waitForTimeout(200); rest = await climb(); }
+  check(Math.abs(rest) <= 0.2, `a low flight left alone comes to rest over the ground (${rest.toFixed(2)} m/s up)`);
+
   // Sample hull belly clearance & 3 gear footpads on EVERY animation frame from KeyL to landed!
   const gearPads = await page.evaluate(async () => {
     const { GEAR_PADS, GEAR_GROUND_Y } = await import('/src/ship-landing.js');
@@ -544,9 +554,8 @@ try {
     const invFrame = p.frameOrientation.clone().invert();
     const bellySamples = [];
     const minPadSamples = [];
-    // The cushion under a low flight throws up a ship put down this low: how fast, up to the
-    // moment the landing takes over.
-    let rising = 0;
+    // How fast it still goes up, to the moment the landing takes over.
+    let rising = Math.max(0, nav.vel.dot(nav.pos.clone().sub(p.posUniv).normalize()));
     const tick = () => {
       invFrame.copy(p.frameOrientation).invert();
       const worldPos = ship.landingPose ? ship.landingPose.posUniv : nav.pos.clone().add(ship.group.position);
