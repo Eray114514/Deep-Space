@@ -5,6 +5,7 @@
 import { JITTER, seams, STEP_I, STEP_J } from './lattice.js';
 import { CHANNEL_WGSL } from './channel-wgsl.js';
 import { SWAMP_WGSL } from './swamp.js';
+import { FALLS_WGSL } from './falls-wgsl.js';
 import { CLIFF, DRIFT, EDGE, EDGES, LAKES, LOOP, MARSH, MERGE, RIM, STEPS, TORRENT } from './channel.js';
 import { ASHORE, ASIDE, AXES, BAYS, BEDS, BOGGY, BROOK, COAST, CRAGS, CROWN, DEFAULTS, DROWNS, DRY, FAR, FINER, GIVE, GONE, JOINTS, LATE, MOUTH, NEAR, PACE, PARTED, PASSED, PAST, RAGGED, RAGGED_TO, RISES, SANDS, SEEKS, STRAND, SWELLS, TOLD, WANDER, WANES, WASHED, WINDS } from './landform.js';
 
@@ -316,9 +317,10 @@ fn valley(tier: i32, p: vec3f, up: vec3f, n: Near, ls: vec2f, bank: f32) -> Vall
 // steeply it falls and which way it runs. Where a texel is far wider than a
 // river it is drawn wider.
 ${CHANNEL_WGSL}
+${FALLS_WGSL}
 fn strays(steep: f32) -> f32 { return min(150.0, 0.9 / (steep + 0.002)); }
 fn wildness(fall: vec3f) -> f32 { return smoothstep(${f(TORRENT[0])}, ${f(TORRENT[1])}, length(fall)); }
-struct Water { edge: f32, half_: f32, level: f32, rel: f32, fall: f32, white: f32, way: vec3f, off: f32, side: f32, seed: f32, meets: f32, from_: f32, ends: f32, far: f32, out_: f32, near_: f32, own: f32, still: f32, calm: f32, bog: f32, rag: f32, lay: vec3f }
+struct Water { edge: f32, half_: f32, level: f32, rel: f32, fall: f32, white: f32, way: vec3f, off: f32, side: f32, seed: f32, meets: f32, from_: f32, ends: f32, far: f32, out_: f32, near_: f32, own: f32, still: f32, calm: f32, bog: f32, rag: f32, lay: vec3f, cut: f32, bare: f32 }
 fn beyond(s: vec2f, end: f32, swing: f32) -> f32 { return length(max(vec2f(max(-s.x, s.x - end), abs(s.y) - swing), vec2f(0.0))); }
 fn apart(edge: f32, half_: f32, low: f32) -> f32 { return min(edge, 8.0) + max(0.0, edge - 8.0) * (1.0 + ${f(SANDS[2])} * low * (1.0 - smoothstep(1.5, 6.0, half_))); }
 // (all of it, and of the widest bays alone)
@@ -387,6 +389,7 @@ fn riverAt(n: Near, raw: vec3f, p: vec3f, up: vec3f, at: vec2f, bank: f32, stray
       for (var k = 0; k < ${EDGES.length}; k++) { let e = R / EDGES[k]; let u = admit(e, page.see); if (u > 0.0) { edges[k] = u * noise(0u, up * e + vec3f(0.0, 7.0, 3.0 * f32(k))); } }
     }
     if (count >= ${NEAR}) { continue; } let ways = nearest(W, s);
+    let F = fallFrom(u32(round(fract(c.w) / 0.4 * 1023.0)), len, select(len, stop, met), -c.x, water + 0.5 * change, b.w, lakes.x != 0.0 || lakes.z != 0.0 || page.see <= R / 1800.0); var brink: Course; if (F.high > 0.0) { brink = course(W, F.at); }
     for (var lap = 0; lap < 2 && count < ${NEAR}; lap++) {
     let at_ = select(ways.x, ways.y, lap == 1); if (at_ < 0.0) { break; }
     var e = course(W, at_); let tangent_ = normalize(e.d); let gap = s - e.at; let left_ = tangent_.x * gap.y - tangent_.y * gap.x; let off = length(gap) * select(1.0, -1.0, left_ < 0.0); let side = clamp(1.1 * left_ / (abs(off) + 1e-6), -1.0, 1.0);
@@ -398,12 +401,22 @@ fn riverAt(n: Near, raw: vec3f, p: vec3f, up: vec3f, at: vec2f, bank: f32, stray
       let l = select(lakes.zw, lakes.xy, k == 0); let a_ = l.x * smoothstep(0.45, 0.8, rain); if (!(a_ > 1.0)) { continue; } let long = min(${f(LAKES.long)} * a_, len / 1.5); let at1 = select(len - e.s, e.s, k == 0) / long; if (at1 * long >= len) { continue; }
       half_ = max(half_, a_ * sqrt(max(0.0, 1.0 - at1 * at1)) * clamp(1.0 + 0.42 * R * drift[2].x + 0.30 * edges[0] + 0.14 * edges[1], 0.4, 1.4)); still = 1.0 - smoothstep(1.0, len / long, at1); calm = 1.0 - smoothstep(1.0, 1.5, at1); if (!sounded) { sounded = true; rag = rags(raw, page.see); } stands = unragged(l.y, rag.x);
     }
+    var fell: Gorge;
+    if (F.high > 0.0) {
+      let way = normalize(brink.d); let to_ = s - brink.at; let away_ = smoothstep(60.0, 160.0, length(to_)); let down_ = mix(dot(to_, way), e.s - F.at, away_); let aside = mix(way.x * to_.y - way.y * to_.x, off, away_);
+      let much = admit(R / (0.2 * W.lam), page.see); let u = descent(W, brink, wild, much).x; let v = descent(W, course(W, F.end), wild, much).x; let x = descent(W, e, wild, much).x;
+      fell = gorge(F, down_, aside, select(saturate((v - x) / (v - u)), 0.0, lap == 1), own_, vec3f(edges[2], edges[3], edges[4])); half_ = fell.half_;
+    }
     wild *= 1.0 - calm; pool = mix(pool, 0.5, calm);
     var edge = 0.0; for (var k = 0; k < ${EDGES.length}; k++) { edge += min(${f(EDGE[0])} * EDGES[k], ${f(EDGE[1])} * half_ + ${f(EDGE[2])}) * edges[k]; }
     let steps = admit(R / (0.2 * W.lam), page.see); let slope = max(0.0, -c.x / len); let down = descent(W, e, wild, steps); let bed = b.w + c.x * down.x;
     let bar = smoothstep(1.5, 5.0, mix(from_, to, t) / half_) * (1.0 - wild) * clamp(0.85 + 1.2 * edges[0], 0.2, 1.6);
     found[count] = Water(abs(off) - half_ - edge, half_, mix(bed - min(bankHeight(own_), max(0.3, 0.5 * bed)), stands, still), profile(off, side, half_, clamp(5.0 * turn * half_, -1.0, 1.0) * (1.0 - calm), pool, bar, edge, wild * clamp(0.7 + side * (0.9 * edges[1] + 0.9 * edges[2]), 0.1, 1.6)), slope * down.y * (1.0 - calm),
-      (1.0 - calm) * whitewater(W, e, wild, steps, slope, half_, clamp(off / half_, -1.0, 1.0), min(14.0, 0.9 * half_) * edges[2] + min(8.0, half_) * edges[3] + min(3.0, 0.5 * half_) * edges[4]), along * tangent_.x + left * tangent_.y, off, side, round(fract(c.w) / 0.4 * 1023.0), select(-1.0, round(fract(abs(code)) * 1024.0 - 0.5), met), sign(code), select(0.0, smoothstep(stop + ${f(PAST - 25)}, stop + ${f(PAST)}, e.s), met), told, smoothstep(0.5, 1.0, out_ / reach_), 0.0, own_, still, calm, 0.0, 0.0, vec3f(0.0));
+      (1.0 - calm) * whitewater(W, e, wild, steps, slope, half_, clamp(off / half_, -1.0, 1.0), min(14.0, 0.9 * half_) * edges[2] + min(8.0, half_) * edges[3] + min(3.0, 0.5 * half_) * edges[4]), along * tangent_.x + left * tangent_.y, off, side, round(fract(c.w) / 0.4 * 1023.0), select(-1.0, round(fract(abs(code)) * 1024.0 - 0.5), met), sign(code), select(0.0, smoothstep(stop + ${f(PAST - 25)}, stop + ${f(PAST)}, e.s), met), told, smoothstep(0.5, 1.0, out_ / reach_), 0.0, own_, still, calm, 0.0, 0.0, vec3f(0.0), 0.0, 0.0);
+    if (F.high > 0.0 && lap == 0) {
+      found[count].cut = fell.cut; found[count].bare = fell.bare; found[count].white = max(found[count].white, fell.white); let wall = -fell.out_;
+      if (wall > -6.0) { let fine = admit(R / 20.0, page.see); let dry = select(0.0, 1.0, wall > 0.0); found[count].edge = max(found[count].edge, mix(found[count].edge, wall, fine)); found[count].rel = max(found[count].rel, mix(found[count].rel, fell.lift, fine * dry)); found[count].fall = max(found[count].fall, dry); found[count].white = max(found[count].white, dry); }
+    }
     // the other arm of a bend counts for the less the further off it is
     if (lap == 1) { let less = min(1.0, ways.z * ways.z + 4.0 * (1.0 - abs(side))); found[count].rel += ${f(RISES)} * less; found[count].edge += ${f(MERGE)} * less; found[count].seed = -2.0; }
     count++;
@@ -421,14 +434,14 @@ fn riverAt(n: Near, raw: vec3f, p: vec3f, up: vec3f, at: vec2f, bank: f32, stray
     found[i].ends = e * (1.0 - smoothstep(${f(PASSED[0])}, ${f(PASSED[1])}, found[i].edge)); found[i].edge = select(1e5, found[i].edge + 2.2 * e * (found[i].half_ + 3.0), e < 1.0); found[i].rel = select(1e3, found[i].rel + ${f(RISES)} * e, e < 1.0);
   }
   let stands_ = select(0.0, smoothstep(-RIM, 0.0, deepest), pools > 0.0); let level_ = pool / max(pools, 1e-30); lay = select(vec3f(0.0), lay / max(length(lay), 1e-30), pools > 0.0);
-  if (count == 0) { return Water(far, 0.0, level_, 1e3, 0.0, 0.0, vec3f(0.0), 1e5, 0.0, 0.0, -1.0, 0.0, 0.0, far, 1.0, far, 0.0, 0.0, 0.0, select(-RIM, deepest, stands_ > 0.0), rag.x, lay); }
+  if (count == 0) { return Water(far, 0.0, level_, 1e3, 0.0, 0.0, vec3f(0.0), 1e5, 0.0, 0.0, -1.0, 0.0, 0.0, far, 1.0, far, 0.0, 0.0, 0.0, select(-RIM, deepest, stands_ > 0.0), rag.x, lay, 0.0, 0.0); }
   for (var i = 1; i < count; i++) { if (found[i].edge < found[own].edge) { own = i; } }
   // a small one comes down to a great one at its mouth
-  var best = found[own]; best.half_ = 0.0; best.still = 0.0; best.calm = 0.0; best.level = 0.0; best.rel = 1e4; best.fall = 0.0; best.white = 0.0; best.way = vec3f(0.0); best.ends = 0.0; best.far = far; best.near_ = 1e5; var all_ = 0.0;
+  var best = found[own]; best.half_ = 0.0; best.still = 0.0; best.calm = 0.0; best.level = 0.0; best.rel = 1e4; best.fall = 0.0; best.white = 0.0; best.way = vec3f(0.0); best.ends = 0.0; best.cut = 0.0; best.bare = 0.0; best.far = far; best.near_ = 1e5; var all_ = 0.0;
   for (var i = 0; i < count; i++) {
     let r = found[i]; var h = r.level; for (var k = 0; k < count; k++) { if (found[k].half_ > 1.4 * r.half_ || found[k].seed == r.meets) { h = min(h, found[k].level + ${f(MOUTH)} * max(0.0, found[k].edge)); } } h = mix(h, level_, stands_);
     let u = max(0.0, 1.0 - (r.edge - best.edge) / ${f(MERGE)}); let w = u * u; all_ += w; best.rel = min(best.rel, r.rel + h); best.near_ = min(best.near_, apart(r.edge, r.half_, low));
-    best.half_ += w * r.own; best.still += w * r.still; best.calm += w * r.calm; best.level += w * h; best.fall += w * r.fall; best.white += w * r.white; best.way += w * r.way; best.ends += w * r.ends;
+    best.half_ += w * r.own; best.still += w * r.still; best.calm += w * r.calm; best.level += w * h; best.fall += w * r.fall; best.white += w * r.white; best.way += w * r.way; best.ends += w * r.ends; best.cut = max(best.cut, r.cut * (1.0 - r.ends)); best.bare = max(best.bare, r.bare * (1.0 - r.ends));
   }
   all_ = 1.0 / all_; best.half_ *= all_; best.still *= all_; best.calm *= all_; best.level *= all_; best.fall *= all_; best.white *= all_; best.way = best.way / sqrt(dot(best.way, best.way) + 1e-12); best.ends *= all_; best.rel -= best.level; best.bog = deepest; best.rag = rag.x; best.lay = lay;
   return best;
@@ -507,8 +520,8 @@ fn rock(d: vec3f, p: vec3f, see: f32, h: f32, tilt: f32, v: Valley, steep: f32, 
 
 // rel is how high the ground stands over the water of a river beside it, or
 // how deep that is; way is where it runs
-struct Ground { h: f32, crease: f32, steep: f32, floor_: f32, rock: f32, wet: f32, river: f32, rel: f32, way: vec3f, fall: f32, white: f32, grad: vec3f, land: f32, marsh: f32, carr: f32, shore: f32, open: f32 }
-fn blank() -> Ground { return Ground(0.0, 0.0, 0.0, 1e3, 0.0, 0.0, 1e5, 1e3, vec3f(0.0), 0.0, 0.0, vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0); }
+struct Ground { h: f32, crease: f32, steep: f32, floor_: f32, rock: f32, wet: f32, river: f32, rel: f32, way: vec3f, fall: f32, white: f32, grad: vec3f, land: f32, marsh: f32, carr: f32, shore: f32, open: f32, fell: f32 }
+fn blank() -> Ground { return Ground(0.0, 0.0, 0.0, 1e3, 0.0, 0.0, 1e5, 1e3, vec3f(0.0), 0.0, 0.0, vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
 
 // Rivers and divides wander a little off their straight courses: where on
 // them a place is found, from the middle of the page.
@@ -601,7 +614,7 @@ fn sampleGround(d: vec3f, p: vec3f, texel: vec2f, st: vec2f) -> Ground {
           }
           if (rel > 0.0) { to = max(min(near, r.level + rel), r.level + min(rel, 0.35) - 0.12 * max(0.0, edge - 3.0)); to = mix(to, r.level + rel, bog * (1.0 - gone)); }
           out.river = min(seen.x, r.far); out.rel = seen.y; out.way = r.way; out.fall = r.fall; out.white = r.white;
-          let was = near; near = mix(near, to, admit(R / 1800.0, see) * (1.0 - gone)); above = near - r.level; cut = was - near; bed = min(rel, 0.0);
+          let was = near; near = mix(near, to, admit(R / 1800.0, see) * (1.0 - gone)); above = near - r.level; if (r.cut + r.bare > 0.0) { near -= admit(R / 1800.0, see) * r.cut; out.rock = max(out.rock, r.bare); out.fell = r.bare; } cut = was - near; bed = min(rel, 0.0);
         } else { out.river = r.far; }
       }
       laid = near - firm;

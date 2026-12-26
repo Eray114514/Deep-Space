@@ -278,6 +278,7 @@ export class TerrainHeightField {
       const pitch = Math.sqrt(g.gx * g.gx + g.gy * g.gy + g.gz * g.gz), upper = smoothstep(0.34, 0.62, g.h / this.snowLineAt(Math.abs(dir.y)));
       const holds = lerp(0.98, 0.72, upper);
       const dry = swamp < 1 ? smoothstep(3, 14, g.shore) * smoothstep(0.1, 0.9, g.h) * treesBeside(g.river, g.rel, told * smoothstep(0.1, 0.6, g.carr)) : 0;
+      if (g.fell > 0) cover *= 1 - smoothstep(0.42, 0.7, g.fell);   // nothing roots on the wall of a fall
       return cover * lerp(smoothstep(-20, 14, g.h), swamp ? lerp(dry, smoothstep(-WADES[0], -WADES[1], g.rel), swamp) : dry, told) * (1 - upper * smoothstep(0.45, 0.95, g.rock)) * (1 - smoothstep(holds - 0.10, holds + 0.34, pitch))
         * (1 - smoothstep(-0.4, 0.4, (g.h - 0.70 * this.snowLineAt(Math.abs(dir.y))) / 300 - district));
     }
