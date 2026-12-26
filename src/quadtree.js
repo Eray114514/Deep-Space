@@ -367,7 +367,7 @@ export function flushChunkQueue(budgetMs = 7, opening = false) {
         // another many-frame noise job just before their next delivery.
         // A ground blocker or a stalled pool always gets a fallback.
         else if (!task && Number.isFinite(budgetMs) && (told || (node.lod.parallelSampling && !blocksGround(node)
-          && (built || prefetch.delivering(node.lod, t0))))) break;
+          && (built || prefetch.delivering(node.lod))))) break;
       }
       if (begun && performance.now() >= deadline && !meshed(node)) break;
       // Bound the publication burst by vertex footprint as well as tile
@@ -402,7 +402,7 @@ export function flushChunkQueue(budgetMs = 7, opening = false) {
     // Yield the foreground generator sooner only while the pool is live.
     const lod = job.node.lod;
     const racing = !job.prepared && budgetMs <= 8 && rapidApproach(lod.motion)
-      && lod.parallelSampling && prefetch.delivering(lod, t0);
+      && lod.parallelSampling && prefetch.delivering(lod);
     const slice = racing ? Math.min(deadline, t0 + (blocksGround(job.node) ? 2.4 : 1.2)) : deadline;
     if (job.node.lod.stepBuildJob(job, slice)) {
       preferredBuildParent = job.node.parent;

@@ -2,6 +2,10 @@ import { rimOffset } from './terrain-grid.js';
 import { rapidApproach, streamDistance } from './surface-motion.js';
 import { vertexRequest } from './terrain-vertices.js';
 
+// What the workers are timed by. Where the page's clock is made to stand, as for a
+// film that is drawn frame by frame, theirs has to go on: they seem to have died else.
+export const workerClock = { now: () => performance.now() };
+
 // Speculation only. The scheduler still selects and commits every node on
 // the main thread in priority order, even when a worker misses its deadline.
 const capacity = 48;
@@ -122,7 +126,7 @@ export class TerrainPrefetch {
   // Whether the workers are getting anywhere: while they are, a mesh that is theirs
   // to make is sooner here from them than from the main thread
   get working() {
-    const now = performance.now();
+    const now = workerClock.now();
     return this.slots.some(slot => slot.busy && now - slot.headSince < 500);
   }
 
@@ -196,17 +200,17 @@ export class TerrainPrefetch {
     if (!job.told || job.values.vertices) return true;
     if (node.parent && !node.parent.mesh) return false;
     if (!this.slots.length) return true;
-    job.due ??= performance.now();
-    return performance.now() - job.due > 160 && !this.working;
+    job.due ??= workerClock.now();
+    return workerClock.now() - job.due > 160 && !this.working;
   }
 
   // Tiles underway may be waited for this long before the frame samples them itself
   waiting(node, urgent) {
     const job = this.jobs.get(node);
     if (!job) return false;
-    if (job.square) return performance.now() - job.square.sent < 900;
+    if (job.square) return workerClock.now() - job.square.sent < 900;
     if (job.told && this.working) return true;
-    return performance.now() - (job.started ?? job.due ?? job.told ?? -Infinity) < (urgent ? 120 : 650);
+    return workerClock.now() - (job.started ?? job.due ?? job.told ?? -Infinity) < (urgent ? 120 : 650);
   }
 
   // Once a frame: have the card sample the most pressing of the tiles that wait,
@@ -235,7 +239,7 @@ export class TerrainPrefetch {
     }
     if (!best.length) return;
     best.sort((a, b) => a.cost - b.cost);
-    const sent = performance.now();
+    const sent = workerClock.now();
     card.ask(best.map(({ parent }) => {
       const { face, u0, v0, u1, v1, children } = parent, [cells, frequency] = sampling(children[0]);
       const square = { face, u0, v0, u1, v1, cells, frequency, bed: children[0].lod.planet.depthField?.seaLevel ?? null,
@@ -246,7 +250,7 @@ export class TerrainPrefetch {
   }
 
   hear(square, tiles) {
-    const told = performance.now();
+    const told = workerClock.now();
     square.nodes.forEach((node, q) => {
       const job = this.jobs.get(node), wanted = job?.square === square;
       // The card has gone. The workers take over.
@@ -290,7 +294,7 @@ export class TerrainPrefetch {
     return values;
   }
 
-  delivering(lod, now) {
+  delivering(lod, now = workerClock.now()) {
     // Defer only while this exact body is receiving work. A silent
     // worker or a pool occupied by water must not starve the CPU path.
     return now - lod.lastGridDelivery < 110 && this.slots.some(slot => slot.busy?.node.lod === lod);
@@ -439,7 +443,7 @@ export class TerrainPrefetch {
     worker.onerror = event => { event.preventDefault(); this.stop(true); };
     worker.onmessageerror = () => this.stop(true);
     worker.onmessage = ({ data }) => {
-      const now = performance.now(), told = Array.isArray(data) ? data : [data];
+      const now = workerClock.now(), told = Array.isArray(data) ? data : [data];
       // A second queued tile can't be overtaken by an urgent ground
       // split. Keep all workers busy, but stop speculating one job
       // ahead on lanes slower than the foreground fallback window.
@@ -499,7 +503,7 @@ export class TerrainPrefetch {
       }
     }
     slot.field = new WeakRef(field);
-    const job = { node, started: performance.now(), reused: !!samples, told: this.jobs.get(node)?.told,
+    const job = { node, started: workerClock.now(), reused: !!samples, told: this.jobs.get(node)?.told,
       rim: !depth && (field.pal || field.hAmp > 2) ? cells * 12 : 0, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth,
       extra: !!field.pal && !!field.createGridSnapshot && !depth };
     if (!slot.busy) {

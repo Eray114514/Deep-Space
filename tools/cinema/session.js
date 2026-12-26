@@ -100,7 +100,7 @@ export async function inStudio({ width, height, quality }, work) {
           if (!res.ok) throw Error('Frame transfer failed');
         };
         return begin(opts);
-      }, { ...options, sink: sink.url }), 720, 'pre-roll');
+      }, { ...options, sink: sink.url }), 1800, 'pre-roll');
       check();
       console.log(info);
       return info;
