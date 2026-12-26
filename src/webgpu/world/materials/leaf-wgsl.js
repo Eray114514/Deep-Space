@@ -153,7 +153,7 @@ fn leafFlutter(p: vec3f, hinge: vec4f, lot: f32, time: f32, wind: f32) -> vec3f 
 //   leafAir(in, shown) -> vec3f                  the air of the wood before it
 // (metres over which the bough takes over; what of the sun and of the sky a
 // leaf gets on its far side, and how much more on its near side)
-const MASS = { from: '2.5', to: '10.0', sun: ['0.6', '0.7'], sky: ['0.3', '0.9'] };
+const MASS = { from: '2.5', to: '10.0', sun: ['0.6', '0.7'], sky: ['0.55', '0.65'] };
 const corner = '@location(0) position: vec3f, @location(1) normal: vec4f, @location(2) along: vec4f, @location(3) uv: vec2f, @location(4) hinge: vec4f, @location(5) kind: vec4u';
 const inputs = [0, 1, 2, 3].map((i) => `@location(${6 + i}) im${i}: vec4f`).join(', ');
 export function buildLeafWGSL({ head, clock, host }) {
@@ -309,7 +309,7 @@ fn leafSeen(in: LeafVOut, blade: Blade, wooden: bool, pixel: vec2f) -> LeafSeen 
   let face = n * select(-1.0, 1.0, look);
   skyUp = in.own.xyz;
   var light = leafLight(in, face, pixel);
-  light.open = in.open * mix(0.04, 1.0, pow(in.tone.w, 1.25));
+  light.open = in.open * mix(0.18, 1.0, pow(in.tone.w, 0.9));
   // deep in the plant the gaps are finer than the shadow maps
   light.sun *= mix(0.45, 1.0, smoothstep(0.05, 0.6, in.tone.w));
   // Some steps off no leaf is seen for itself, only the bough: that has a side
@@ -319,7 +319,7 @@ fn leafSeen(in: LeafVOut, blade: Blade, wooden: bool, pixel: vec2f) -> LeafSeen 
   light.sun *= mix(1.0, ${MASS.sun[0]} + ${MASS.sun[1]} * clamp((in.mass.x + 0.35) / 1.35, 0.0, 1.0), off);
   light.open *= mix(1.0, ${MASS.sky[0]} + ${MASS.sky[1]} * (0.5 + 0.5 * in.mass.y), off);
   // what the leaves about it throw on it
-  light.bounce = tone * vec3f(1.1, 1.2, 0.7) * (0.16 + 0.5 * in.tone.w) * (leafSky(skyUp) + light.bounce);
+  light.bounce = tone * vec3f(1.1, 1.2, 0.7) * (0.30 + 0.5 * in.tone.w) * (leafSky(skyUp) + light.bounce);
   let body = bladeBody(front, tone, b);
   var shown = bladeShade(select(n, face, wooden), v, look, tone, glow, b, light);
   for (var i = 0u; i < lights.numPointLights; i++) {
