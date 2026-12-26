@@ -20,6 +20,7 @@ const LAYOUT = [
   ['sky', 'vec3f'],
   ['gnd', 'vec3f'],
   ['sun', 'f32'],
+  ['room', 'f32'],     // 1 under a roof that people built, where the environment is that of the room
 ];
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 const f = (x) => (Number.isInteger(x) ? x + '.0' : String(x));
@@ -150,6 +151,79 @@ struct VOut {
   out.vRoof = woodRoofAt(worldPosition.xyz - frame.cameraPosition, U.uWoodStand.w);
   out.vFogDepth = -mvPosition.z;
   return out;
+}
+
+// What stands about the wearer, for the mirror before the face: the wood by its
+// charts and the ground by the light it gives back. The environment map knows
+// neither, only a sky. sun, ray, up in the world; spread: of the ray, to a pixel.
+const SIGHT = array<f32, 10>(3.0, 5.5, 9.0, 14.0, 22.0, 35.0, 56.0, 90.0, 150.0, 260.0);
+fn skyToward(ray: vec3f, rough: f32) -> vec3f {
+  return samplePMREM(envMap, envMapSampler, U.envMapRotation * ray, rough).rgb * U.envMapIntensity;
+}
+fn placeOnChart(place: vec3f) -> vec2f {
+  let size = 1.0 / max(length(U.uWoodStandU.xyz), 1e-7);
+  return vec2f(dot(U.uWoodStandU, vec4f(place, 1.0)), dot(U.uWoodStandV, vec4f(place, 1.0))) * size;
+}
+fn landAbout(ray: vec3f, eye: vec3f, sun: vec3f, sunColor: vec3f, spread: f32, rough: f32) -> vec3f {
+  let up = U.uWoodUp;
+  let rise = dot(ray, up);
+  let level = max(length(ray - up * rise), 0.02);
+  let along = (ray - up * rise) / level;
+  let slope = rise / level;
+  let hemi = lights.hemisphereLights[0];
+  let skyline = skyToward(normalize(along + up * 0.06), 0.2);
+  let facing = saturate(0.5 - 0.5 * dot(along, sun));
+  let high = saturate(dot(sun, up) * 4.0 + 0.2);
+  let lit = RECIPROCAL_PI * (hemi.skyColor * 0.9 + hemi.groundColor * 0.7 + sunColor * high * (0.16 + 0.75 * facing * facing));
+  let leaves = vec3f(0.066, 0.088, 0.036) * lit;
+  let bark = vec3f(0.085, 0.070, 0.054) * lit;
+  let course = placeOnChart(along) - placeOnChart(vec3f(0.0));
+  var seen = vec3f(0.0);
+  var through = 1.0;
+  for (var i = 0; i < 10; i++) {
+    let d = SIGHT[i];
+    let h = 1.62 + slope * d;
+    if (h < 0.0) { break; }
+    if (h > 27.0) { continue; }
+    let place = eye + along * d;
+    let roof = woodRoofAt(place, U.uWoodStand.w);
+    if (roof < 0.02) { continue; }
+    let m = placeOnChart(place);
+    let clear = 1.0 - smoothstep(0.25, 1.0, spread * d);
+    let haze = 1.0 - exp(-d / 700.0);
+    // one stem to a square of ground
+    let square = floor(m / 4.4);
+    let own = hash2(square + 11.0);
+    let off = (square + 0.2 + 0.6 * own) * 4.4 - m;
+    let beside = abs(off.x * course.y - off.y * course.x);
+    let girth = mix(0.12, 0.34, own.x * own.x);
+    let stem = (1.0 - smoothstep(girth, girth + max(0.03, spread * d), beside)) * step(own.y, roof) * step(h, 14.0) * min(1.0, girth / max(spread * d, 0.01));
+    seen += through * stem * mix(bark * (0.6 + 0.8 * own.x), skyline, haze);
+    through *= 1.0 - stem;
+    let sprays = mix(0.5, grainAt(vec3f(m * 1.7, h * 1.4)), clear);
+    let ragged = 0.6 * grainAt(vec3f(m * 0.5, h * 0.42)) + 0.4 * sprays;
+    let top = (8.0 + 17.0 * grainAt(vec3f(m * 0.16, 5.0))) * (0.55 + 0.45 * roof);
+    let leafy = smoothstep(1.5, 5.0, h + 2.5 * (ragged - 0.5)) * (1.0 - smoothstep(top * 0.70, top, h + 7.0 * (ragged - 0.5)));
+    let thick = leafy * smoothstep(0.42, 0.62, ragged * 0.90 + roof * 0.17) * min(1.0, roof * 1.6);
+    seen += through * thick * mix(leaves * (0.15 + 1.9 * ragged * ragged * 2.0), skyline, haze);
+    through *= 1.0 - thick;
+  }
+  if (slope >= 0.0) {
+    // the last of the land stands a little over the level
+    let ridge = 0.010 + 0.050 * grainAt(along * 3.1 + 7.0) + 0.012 * grainAt(along * 17.0);
+    let hill = 1.0 - smoothstep(ridge - max(spread, 0.004), ridge + max(spread, 0.004), slope);
+    return seen + through * mix(skyToward(ray, rough), mix(hemi.groundColor * RECIPROCAL_PI, skyline, 0.55), hill);
+  }
+  let d = min(1.62 / -slope, 5000.0);
+  let place = eye + along * d;
+  let roof = woodRoofAt(place, U.uWoodStand.w);
+  let m = placeOnChart(place);
+  let patches = 0.55 * smoothstep(0.30, 0.68, grainAt(vec3f(m * 0.17, 9.0))) + 0.25 * grainAt(vec3f(m * 0.55, 4.0)) + 0.20 * mix(0.5, grainAt(vec3f(m * 1.9, 2.0)), 1.0 - smoothstep(0.35, 1.2, spread * d));
+  var ground = hemi.groundColor * RECIPROCAL_PI * (0.35 + 1.90 * patches) * mix(1.0, 0.45, roof);
+  if (lights.numPointLights > 0u) { ground += lights.pointLights[0].color * 0.018 / (2.6 + d * d); }
+  // and the wearer stands in the light of the nearest of it
+  ground *= mix(0.30, 1.0, smoothstep(0.4, 2.4, d));
+  return seen + through * mix(ground, skyline, 0.55 * (1.0 - exp(-d / 900.0)));
 }
 
 fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
@@ -303,23 +377,30 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     // the thin film's turn of colour at the rim of it. Nothing shows through.
     let high = smoothstep(1.609, 1.739, p.y);
     let film = smoothstep(0.30, 0.95, edge);
-    let coat = mix(vec3f(0.205, 0.135, 0.078), vec3f(0.060, 0.098, 0.112), high);
+    let coat = mix(vec3f(0.300, 0.215, 0.135), vec3f(0.120, 0.165, 0.180), high);
     let turn = 0.5 + 0.5 * cos(vec3f(0.0, 2.1, 4.2) + edge * 9.0 + p.y * 14.0);
-    albedo = mix(coat, vec3f(0.16, 0.42, 0.50), film * 0.62) * (0.86 + 0.28 * turn);
+    albedo = mix(coat, vec3f(0.20, 0.40, 0.46), film * 0.55) * (0.93 + 0.14 * turn);
     let smear = smoothstep(0.35, 0.9, broad * 0.6 + patch0 * 0.5);
     rough = 0.050 + 0.055 * smear + 0.20 * hairlines(p.xy, px);
     metal = 1.0;
   }
 
-  let diffuseColor = vec4f(albedo, 1.0);
   let metalnessFactor = saturate(metal);
+  // Out of doors the eye is opened for leaves and wet earth, which give back a
+  // twentieth of the light: paint measured in a studio would burn out beside them.
+  var outside = 1.0;
+  if (U.room < 0.5 && lights.numHemisphereLights > 0u) {
+    let day = smoothstep(0.01, 0.12, dot(lights.hemisphereLights[0].skyColor, vec3f(0.333)));
+    outside = mix(mix(0.62, 0.40, day), 1.0, metalnessFactor);
+  }
+  let diffuseColor = vec4f(albedo * outside, 1.0);
   var material: PhysicalMaterial;
   material.diffuseColor = diffuseColor.rgb;
   material.diffuseContribution = diffuseColor.rgb * (1.0 - metalnessFactor);
   material.metalness = metalnessFactor;
   let dxy = max(abs(dpdx(baseNormal)), abs(dpdy(baseNormal)));
   material.roughness = min(clamp(rough, 0.045, 1.0) + min(max(max(dxy.x, dxy.y), dxy.z), 0.35), 1.0);
-  material.specularColor = vec3f(0.04);
+  material.specularColor = vec3f(0.04 * mix(0.65, 1.0, U.room));
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
   material.specularF90 = 1.0;
 
@@ -333,6 +414,8 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
+    // the lamp on the brow shines past the one who wears it
+    directLight.color *= mix(0.45 * smoothstep(0.40, 1.15, length(pointLight.position - geometryPosition)), 1.0, U.room);
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {
@@ -352,17 +435,37 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   }
   var radiance = vec3f(0.0);
   if (U.useEnvMap > 0.5) {
-    iblIrradiance += getIBLIrradiance(geometryNormal);
+    // Out of doors the hemisphere already is the light of this sky.
+    iblIrradiance += getIBLIrradiance(geometryNormal) * U.room;
     radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }
   irradiance *= wood.sky;
+  // The sky is brighter toward the sun, and a wood toward its edge: without a
+  // side that is lighter a figure in the shade has no shape.
+  if (U.room < 0.5 && lights.numDirectionalLights > 0u) {
+    let side = dot(geometryNormal, normalize(lights.directionalLights[0].direction * 0.8 + woodUp * 0.5));
+    irradiance *= mix(0.55, 1.30, smoothstep(-0.9, 1.0, side));
+  }
   iblIrradiance *= wood.sky;
   radiance *= wood.sky;
+  let ray = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir, geometryNormal), frame.viewMatrix);
+  let bend = fwidth(ray);
+  if (kind == ${KIND.visor}u && U.room < 0.5 && U.useEnvMap > 0.5 && lights.numHemisphereLights > 0u && lights.numDirectionalLights > 0u) {
+    let key = lights.directionalLights[0];
+    radiance = landAbout(ray, (vec4f(geometryPosition, 0.0) * frame.viewMatrix).xyz, transformDirectionByInverseViewMatrix(key.direction, frame.viewMatrix),
+      key.color, max(bend.x, max(bend.y, bend.z)), material.roughness);
+  }
   if (in.vRoof > 0.01 && lights.numDirectionalLights > 0u) {
     irradiance += lights.directionalLights[0].color * sunOnRoof(in.vDirectionalShadowCoord0) * wood.leaves;
   }
   RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
   // @lighting exportMade(false);
+  // a screen is as bright as the light about it asks for
+  if (U.room < 0.5 && lights.numHemisphereLights > 0u) { glow *= clamp(dot(lights.hemisphereLights[0].skyColor, vec3f(0.14)), 0.015, 0.7); }
+  // and the lamps burn when the light at the brow does
+  if (kind == ${KIND.lamp}u && lights.numPointLights > 0u) {
+    glow += min(lights.pointLights[0].color, vec3f(1.0)) * 0.6 * step(length(lights.pointLights[0].position - geometryPosition), 0.6);
+  }
   let mirrored = max(reflectedLight.indirectSpecular, vec3f(1e-5));
 
   reflectedLight.directDiffuse *= U.sun;
@@ -370,7 +473,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   // the nap of the cloth takes light from beside it
   if (make.y > 0.0) {
     let pile = pow(edge, 3.0);
-    reflectedLight.indirectDiffuse += (iblIrradiance * 0.055 + U.sky * 0.10) * sqrt(diffuseColor.rgb) * pile * ao;
+    reflectedLight.indirectDiffuse += ((iblIrradiance + irradiance) * 0.045 + U.sky * 0.10) * sqrt(diffuseColor.rgb) * pile * ao;
   }
   // light that comes off the cloth beside a fold is of its own colour
   let open = mix(vec3f(ao), pow(vec3f(ao), vec3f(1.0) - 0.45 * sqrt(diffuseColor.rgb)), 0.8);
@@ -400,7 +503,7 @@ export const portExplorerSuit = worldMaterialPort(function (material) {
     uniforms: {
       fog: { get value() { return material.fog ? 1 : 0; } },
       useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
-      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun,
+      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room,
       textiles: { get value() { return material.normalMap; } },
       page: { value: page },
       envMap: { get value() { return pmrem(); } },

@@ -1263,6 +1263,7 @@ export class SurfaceGameplay {
           phase: walkCtl.swimPhase,
           move: walkCtl.swimMove,
           sprint: walkCtl.swimSprint,
+          swell: walkCtl.swimSwell,
           surface: walkCtl._swimSurfaceR - footRadius,
         } : null,
         water: walkCtl.grounded ? walkCtl.waterDepth : 0,

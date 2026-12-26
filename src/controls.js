@@ -25,6 +25,7 @@ const _r = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _swellF = new THREE.Vector3(), _swellR = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const identityRotation = new THREE.Quaternion();
@@ -989,6 +990,7 @@ export class WalkControls {
     this.buoyant = true;
     this.swimming = false;
     this._swimSurfaceR = NaN;
+    this.swimSwell = 0;
     this.swimBlend = 0;
     this.swimPhase = 0;
     this.swimMove = 0;
@@ -1201,6 +1203,12 @@ export class WalkControls {
         r += clamp(surfaceR - this._swimSurfaceR, -0.5, 0.5);
       }
       this._swimSurfaceR = surfaceR;
+      // Whoever lies on the water lies along the swell.
+      this.frame(_u, _swellR, _swellF);
+      _swellF.multiplyScalar(Math.cos(this.yaw)).addScaledVector(_swellR, Math.sin(this.yaw));
+      const behind = this.sampleWater(p, _swellR.copy(this.posLocal).addScaledVector(_swellF, -1.5));
+      const swell = behind ? clamp(Math.atan2(surfaceR - behind.surfaceRadius, 1.5), -.45, .45) : 0;
+      this.swimSwell += (swell - this.swimSwell) * (1 - Math.exp(-6 * step));
       this.vR += (-SWIM.spring * (r - floatR) - SWIM.damping * this.vR) * step;
       r += this.vR * step;
       const floor = Math.max(surfaceR + SWIM.minEye, groundR);

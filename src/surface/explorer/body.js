@@ -111,11 +111,11 @@ export class FirstPersonBody {
   }
 
   setLighting({ indoor = false, deckFill = 0, cabinLight = 1, daylight = 0, inCockpit = false, envMap = null, envMapRotation = null, envMapIntensity = 1 } = {}) {
-    const { fill, rim, sky, gnd, sun } = this.light;
+    const { fill, rim, sky, gnd, sun, room } = this.light;
+    room.value = indoor ? 1 : 0;
     if (!indoor) {
       // Out of doors the sky and the ground are light enough.
-      fill.value.set(.020, .022, .026); rim.value.set(.010, .014, .020);
-      sky.value.set(.012, .014, .018); gnd.value.set(.006, .006, .006);
+      for (const { value } of [fill, rim, sky, gnd]) value.set(0, 0, 0);
       sun.value = 1;
     } else {
       const cabin = .12 + .88 * clamp(Number(cabinLight) || 0, 0, 1), day = inCockpit ? clamp(Number(daylight) || 0, 0, 1) : 0;
