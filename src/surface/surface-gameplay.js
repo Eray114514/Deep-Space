@@ -1210,7 +1210,7 @@ export class SurfaceGameplay {
     if (state === 'skydive' && skydiveCtl?.rig) {
       const { rig, eyeHeight, deployT, pitch, glideYaw, yaw } = skydiveCtl;
       this.fpBody.setLayer(WORLD_LAYER);
-      this.fpBody.mesh.castShadow = true;
+      this.fpBody.castShadow = true;
       this.fpBody.setLighting({ envMap: radiance?.outdoorEnvironment });
       this.fpBody.update(paused ? 0 : dt, {
         state, external, foregroundArms: true, pitch, lookYaw: glideYaw - yaw, frameQuat: rig.root.quaternion,
@@ -1246,7 +1246,7 @@ export class SurfaceGameplay {
         return centre.y + planet.R + planet.height(_v2, planet.fullMaxFreq) - footRadius;
       };
       this.fpBody.setLayer(WORLD_LAYER);
-      this.fpBody.mesh.castShadow = true;
+      this.fpBody.castShadow = true;
       this.fpBody.setLighting({
         envMap: radiance?.outdoorEnvironment || null,
         envMapIntensity: radiance?.environmentIntensity ?? 1,
@@ -1311,7 +1311,7 @@ export class SurfaceGameplay {
       _shipProbeEuler.setFromQuaternion(_shipInvQuat.copy(ship.group.quaternion).invert());
 
       this.fpBody.setLayer(shipLayer);
-      this.fpBody.mesh.castShadow = false;
+      this.fpBody.castShadow = false;
       this.fpBody.setLighting({
         indoor: true,
         // Broad white light from the hangar ceiling falls away as the

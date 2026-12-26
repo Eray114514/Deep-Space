@@ -182,7 +182,7 @@ export class Hands {
       mesh.visible = !!this.dressed && arms.visible && (!this.current || free);
       mesh.layers.mask = arms.layers.mask;
       if (free && socket) socket.visible = false;
-      mesh.castShadow = body.mesh.castShadow;
+      mesh.castShadow = body.castShadow;
       mesh.quaternion.copy(rig.turn.hand[i]);
       mesh.position.set(0, 0, -WRIST).applyQuaternion(mesh.quaternion).add(rig.at.wrist[i]);
       if (mesh.morphTargetInfluences) mesh.morphTargetInfluences[0] = pose.curl[i];

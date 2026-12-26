@@ -11,6 +11,7 @@ import { createHabitatMaterials, createHabitatFurniture } from '../src/surface/f
 import { OutpostDestructibles } from '../src/surface/destructibles.js';
 import { SurveyK9, ColonistRig } from '../src/surface/k9-and-body.js';
 import { FirstPersonBody } from '../src/surface/explorer/body.js';
+import { explorerModel } from '../src/surface/explorer/model.js';
 
 let failures = 0;
 const test = (name, work) => {
@@ -358,6 +359,7 @@ globalThis.fetch = async () => new Response(suitBytes);
 const explorer = new FirstPersonBody({ groundHeight: slopedGround });
 await explorer.ready;
 
+const suitParts = await explorerModel();
 test('Explorer suit: one skeleton, sound weights, and within its budget', () => {
   const sections = [explorer.mesh, explorer.arms, explorer.upper, explorer.pack];
   assert.ok(explorer.loaded && suitBytes.length < 4e6, `suit is ${(suitBytes.length / 1e6).toFixed(2)} MB`);
@@ -377,6 +379,11 @@ test('Explorer suit: one skeleton, sound weights, and within its budget', () => 
         assert.fail(`${mesh.name} vertex ${i}: weights ${sum}, ${at.toFixed(2)} m from the middle`);
       }
     }
+  }
+  for (const name of ['lower', 'arms', 'upper', 'pack']) {
+    const full = suitParts[name], shade = suitParts[`${name}-shade`];
+    assert.ok(shade.attributes.position === full.attributes.position && shade.attributes.skinWeight === full.attributes.skinWeight, `the shadow of ${name} has its own copy of the vertices`);
+    assert.ok(shade.index.count > 300 && shade.index.count < full.index.count / 5, `${name} casts ${shade.index.count / 3} triangles`);
   }
   for (const glove of explorer.hands.gloves) {
     const g = glove.geometry;

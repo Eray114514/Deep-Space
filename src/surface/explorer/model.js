@@ -8,7 +8,11 @@ const FILE = '/assets/explorer/explorer.glb';
 const NAMES = { position: 'position', _normal4: 'normal', uv: 'uv', _kind: 'kind', skinindex: 'skinIndex', skinweight: 'skinWeight' };
 
 let loading;
-/** The pieces of the suit: { lower, arms, upper, pack, gloves: [left, right] }. Fetched once. */
+/**
+ * The pieces of the suit: { lower, arms, upper, pack, gloves: [left, right] },
+ * and for all but the gloves the outline that casts the shadow, `lower-shade`
+ * and so on, over the same vertices. Fetched once.
+ */
 export function explorerModel() {
   loading ||= (async () => {
     const bytes = await binaryAsset(FILE);

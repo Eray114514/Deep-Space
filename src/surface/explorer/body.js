@@ -46,21 +46,31 @@ export class FirstPersonBody {
       return mesh;
     };
     this.mesh = section('explorer-suit');
-    this.mesh.castShadow = true;
     this.arms = section('explorer-sleeves');
     this.upper = section('explorer-helmet');
     this.pack = section('explorer-pack');
+    // What casts the shadow: an outline of far fewer triangles, which no eye is
+    // shown. (WebGL has no layer for that, and casts the suit itself.)
+    const shades = ['lower', 'arms', 'upper', 'pack'];
+    this.shades = webgpuPort('explorer-suit') ? shades.map((name) => {
+      const mesh = section(`explorer-${name}-shade`);
+      mesh.receiveShadow = false;
+      mesh.layers.set(BODY_SHADE_LAYER);
+      return mesh;
+    }) : null;
+    this.castShadow = true;
     this.hands = new Hands(this.root, this.material);
     this.triangles = 0;
     this.ready = explorerModel().then((parts) => {
-      if (!webgpuPort('explorer-suit')) for (const g of Object.values(parts).flat()) paintForWebGL(g);
+      if (!this.shades) for (const [name, g] of Object.entries(parts)) if (!name.endsWith('-shade')) [g].flat().forEach(paintForWebGL);
       this.mesh.geometry = parts.lower;
       this.arms.geometry = parts.arms;
       this.upper.geometry = parts.upper;
       this.pack.geometry = parts.pack;
       this.hands.dress(parts.gloves);
+      this.shades?.forEach((mesh, i) => { mesh.geometry = parts[`${shades[i]}-shade`]; });
       this.loaded = true;
-      this.root.traverse((o) => { if (o.isMesh) this.triangles += (o.geometry.index?.count || 0) / 3; });
+      this.root.traverse((o) => { if (o.isMesh && !this.shades?.includes(o)) this.triangles += (o.geometry.index?.count || 0) / 3; });
     });
     this.ready.catch((error) => console.warn('Explorer suit failed to load', error));
 
@@ -102,11 +112,17 @@ export class FirstPersonBody {
     this.gait.reset();
   }
 
+  get castShadow() { return this._casts; }
+  set castShadow(on) {
+    this._casts = !!on;
+    for (const mesh of this.shades || [this.mesh, this.arms, this.upper, this.pack]) mesh.castShadow = this._casts;
+  }
+
   setLayer(layer) {
     const next = layer | 0;
     if (this._layer === next) return;
     this._layer = next;
-    this.root.traverse((o) => { o.layers.set(next); });
+    this.root.traverse((o) => { if (!this.shades?.includes(o)) o.layers.set(next); });
     for (const model of this.hands.models.values()) model.mask = this.root.layers.mask;
   }
 
@@ -214,7 +230,10 @@ export class FirstPersonBody {
     this.pack.visible = sit < .5;
     this.arms.visible = !armed || !framed;
     this.arms.layers.set(armed ? BODY_SHADE_LAYER : this._layer);
-    this.arms.castShadow = this.upper.castShadow = this.pack.castShadow = this.mesh.castShadow;
+    if (this.shades) {
+      const [, arms, upper, pack] = this.shades;
+      arms.visible = this.arms.visible; upper.visible = this.upper.visible; pack.visible = this.pack.visible;
+    }
 
     const paused = !(dt > 1e-6 && Number.isFinite(dt)), step = paused ? 0 : Math.min(dt, .1);
     this.time += step;

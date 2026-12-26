@@ -234,6 +234,8 @@ async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, expo
   sun.position.copy(sun.target.position).addScaledVector(sunDirection(L), 12);
   groundMaterial.envMap = waterMaterial.envMap = env;
   body.setLighting({ envMap: env, envMapIntensity: 1 });
+  // the page is a studio: its light is all in the picture round it, as in a room
+  body.light.room.value = 1;
   camera.aspect = W / H; camera.fov = view.fov || 34;
   if (view.eye) {
     // the player's own eyes

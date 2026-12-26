@@ -43,6 +43,24 @@ function glove(target) {
   const uv = new Float32Array(from.length * 2).map((_, i) => (i % 2 ? 300 : 1));
   return { index: out, position: gather(open.position, 3), normal: gather(open.normal, 3), uv, kind, closed: gather(shut.position, 3), closedNormal: gather(shut.normal, 3) };
 }
+// A shadow has only an outline: the same vertices, and the few triangles that
+// keep it within some millimetres, however the joints are bent.
+function shade(index, position, joints, weights) {
+  const n = position.length / 3, first = new Map(), to = new Uint32Array(n), bend = new Float32Array(n * 4);
+  const toss = (a) => { const x = Math.sin(a * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
+  for (let i = 0; i < n; i++) {
+    const key = [position.subarray(i * 3, i * 3 + 3), joints.subarray(i * 4, i * 4 + 4), weights.subarray(i * 4, i * 4 + 4)].join();
+    if (!first.has(key)) first.set(key, i);
+    to[i] = first.get(key);
+    for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) bend[i * 4 + k] += weights[i * 4 + j] / 255 * toss(joints[i * 4 + j] * 4 + k);
+  }
+  const welded = Uint32Array.from(index, (i) => to[i]);
+  const few = MeshoptSimplifier.simplifyWithAttributes(welded, position, 3, bend, 4, [.03, .03, .03, .03], null, 0, .004, ['ErrorAbsolute', 'Prune', 'Permissive'])[0];
+  // in the order the card likes, and still by the numbers of the whole mesh
+  const [remap] = MeshoptEncoder.reorderMesh(few, true, false), back = new Uint32Array(n);
+  remap.forEach((to, from) => { if (to !== 0xffffffff) back[to] = from; });
+  return few.map((i) => back[i]);
+}
 for (const name of [...Object.keys(meta.sections), 'glove']) {
   const hand = name === 'glove' ? glove(9000) : null;
   const part = (key, type) => (hand ? hand[key] : read(name, key, type));
@@ -66,6 +84,16 @@ for (const name of [...Object.keys(meta.sections), 'glove']) {
 }
 scene.setExtras({ bones: meta.bones });
 await doc.transform(reorder({ encoder: MeshoptEncoder }));
+let shaded = 0;
+for (const node of scene.listChildren()) {
+  const full = node.getMesh().listPrimitives()[0], array = (key) => full.getAttribute(key)?.getArray();
+  if (!array('JOINTS_0')) continue;
+  const few = shade(full.getIndices().getArray(), array('POSITION'), array('JOINTS_0'), array('WEIGHTS_0'));
+  const outline = doc.createPrimitive().setIndices(doc.createAccessor().setType('SCALAR').setArray(few).setBuffer(buffer));
+  for (const key of full.listSemantics()) outline.setAttribute(key, full.getAttribute(key));
+  scene.addChild(doc.createNode(`${node.getName()}-shade`).setMesh(doc.createMesh(`${node.getName()}-shade`).addPrimitive(outline)));
+  shaded += few.length / 3;
+}
 doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.QUANTIZE });
 await io.write(output, doc);
-console.log(output, triangles, 'triangles', (readFileSync(output).length / 1e6).toFixed(2), 'MB');
+console.log(output, triangles, 'triangles', shaded, 'in the shadow', (readFileSync(output).length / 1e6).toFixed(2), 'MB');
