@@ -97,6 +97,9 @@ export class BarePages {
 
   cellOf({ level, face, x, y }) { return ((level * RING + (y & RING - 1)) * 6 * RING + face * RING + (x & RING - 1)) * 2; }
 
+  // Pages asked for that are not on the card yet.
+  get waiting() { return this.missing.length + this.making.size + this.arrived.length; }
+
   // Pages the eye needs, coarse ones first.
   select(eye, lod, focused) {
     const { R } = this, out = [], r = eye.length(), up = [eye.x / r, eye.y / r, eye.z / r], alt = Math.max(1.5, r - R);

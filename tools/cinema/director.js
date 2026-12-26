@@ -250,7 +250,10 @@ function pending(d, p) {
 // What only drawn frames bring in: one baked plant each, and a few pages of the ground.
 // After a cut there may be hundreds. Programs still being compiled are waited for as well:
 // until theirs are there the trees are not taken in at all, however many frames are drawn.
-const undrawn = d => (NMS._ff.voxels?.packs.filter(q => q.baked).length ?? 0) + groundView.missing + d.busy;
+// So are the pages of a world without rivers, which threads work out (bare-pages.js): it
+// would go from soft to sharp while the camera runs.
+const baking = d => d.universe.planets().reduce((sum, p) => sum + (p.terrainMaterial?.userData.wgslWorld?.ground?.waiting ?? 0), 0);
+const undrawn = d => (NMS._ff.voxels?.packs.filter(q => q.baked).length ?? 0) + groundView.missing + d.busy + baking(d);
 // Some never come in, for there is no place for them in this view (trees, from high up).
 // Once that has been found out, the frames after it need not find it out again.
 async function hand(d, draw, device) {
@@ -258,9 +261,11 @@ async function hand(d, draw, device) {
   groundView.most = 24;
   const until = wall() + 180000;
   let left = 0;
-  for (let had = Infinity, stuck = 0, now; (now = left = undrawn(d)) && stuck < (now <= d.idle ? 1 : 40) && wall() < until; had = Math.min(had, now)) {
-    stuck = now < had || d.busy ? 0 : stuck + 1;
-    if (d.busy) await sleep(25);
+  for (let had = Infinity, stuck = 0, low = wall(), now; (now = left = undrawn(d)) && stuck < (now <= d.idle ? 1 : 40) && wall() < until; had = Math.min(had, now)) {
+    if (now < had) low = wall();
+    const threads = baking(d) && !(now <= d.idle) && wall() - low < 8000;
+    stuck = now < had || d.busy || threads ? 0 : stuck + 1;
+    if (d.busy || threads) await sleep(25);
     draw();
     await device.queue.onSubmittedWorkDone();
   }
