@@ -803,26 +803,23 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloa
 #arrival-system { color: rgba(224, 237, 235, .62); font: 500 12px/1.2 var(--font-hud); letter-spacing: .2em; }
 
 /* ---- loading / hero / pause --------------------------------------------------------- */
-/* Shared boot title card: wordmark sits directly on the progress bar. Fully
+/* Shared boot title card: the title sits directly on the progress bar. Fully
    static; the loading veil and the splash draw it identically so the hand-off
    from "loading" to "click to enter" only changes the status line. */
 #loading, #hero-splash { position: fixed; inset: 0; display: grid; place-items: center; background: #090a0b; }
 #loading { z-index: 50; }
 .title-card { width: max-content; max-width: calc(100vw - 48px); display: grid; color: var(--menu-ink); }
-.title-card-eyebrow {
-  display: flex; align-items: center; gap: 12px;
-  color: var(--menu-dim); font: 600 11px/1 var(--font-hud); letter-spacing: .34em;
-}
 .brand-stripe {
   flex: 0 0 auto; width: 28px; height: 6px;
   background: linear-gradient(90deg, var(--brand-1) 0 25%, var(--brand-2) 25% 50%, var(--brand-3) 50% 75%, var(--brand-4) 75%);
 }
 .title-card-mark {
-  margin: 14px 0 0 -3px; color: var(--menu-ink);
-  font: 500 clamp(46px, 6.4vw, 78px)/.9 var(--font-latin); letter-spacing: .045em;
-  white-space: nowrap;
+  width: clamp(420px, 36vw, 760px); max-width: 100%; margin: 0; color: var(--menu-ink); line-height: 0;
 }
-.title-card-bar { position: relative; height: 3px; margin-top: 26px; overflow: hidden; background: rgba(255, 255, 255, .1); }
+/* The title and the emblem are drawings (tools/brand.mjs), not type. */
+.title-mark { display: block; width: 100%; aspect-ratio: 943 / 203; fill: none; overflow: visible; }
+.brand-emblem { flex: 0 0 auto; width: 1.7em; height: 1.8em; fill: none; }
+.title-card-bar { position: relative; height: 2px; margin-top: 22px; overflow: hidden; background: rgba(255, 255, 255, .1); }
 .title-card-bar i {
   position: absolute; inset: 0; display: block; background: var(--menu-ink);
   transform-origin: left; transform: scaleX(var(--loading-progress, 0));
@@ -903,6 +900,7 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 #mobile-gate { position: fixed; z-index: 70; inset: 0; display: grid; place-items: center; padding: 28px; overflow: auto; color: var(--menu-ink); background: #090a0b; }
 #mobile-gate.hidden { display: none; }
 .mobile-gate-panel { display: grid; gap: 14px; width: min(360px, 100%); }
+.mobile-gate-panel .title-mark, .graphics-notice-panel .title-mark { width: 232px; color: var(--menu-ink); }
 .mobile-gate-panel h2 { font: 500 30px/1.2 var(--font-latin); letter-spacing: .08em; }
 .mobile-gate-panel p { color: var(--menu-dim); font: 400 14px/1.8 var(--font-latin); }
 .mobile-gate-panel p[lang="en"] { font-size: 12px; line-height: 1.6; }
@@ -922,11 +920,12 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 .repo-link:hover span, .repo-link:focus-visible span { text-decoration: underline; text-underline-offset: 4px; }
 .pause-repo { display: flex; justify-content: center; margin-top: 12px; font: 400 11px/1.4 var(--font-latin); letter-spacing: .06em; }
 
-/* The hero card IS the boot title card (same eyebrow / mark / bar), parked
+/* The hero card IS the boot title card (same title / bar), parked
    low-left; the menu unfolds under the bar where the status line was. */
 .hero-content { position: absolute; z-index: 2; left: 56px; bottom: max(96px, 14vh); }
 .hero-card { text-shadow: 0 1px 3px rgba(0, 0, 0, .5); }
-.hero-card .title-card-bar { margin-top: 24px; }
+.hero-card .title-card-bar { margin-top: 20px; }
+.hero-card .title-mark { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .55)); }
 .hero-menu { margin-top: 10px; }
 .hero-menu .menu-item { min-height: 50px; font-size: 18px; text-shadow: none; }
 .hero-card-foot {
@@ -1063,7 +1062,7 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 .gfx-shell button:focus-visible { outline: 1px solid currentColor; outline-offset: -3px; }
 .gfx-shell button:disabled { cursor: var(--cursor); }
 .gfx-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 20px; padding: clamp(18px, 3.2vh, 40px) 0; }
-.gfx-header small { display: block; color: #a4aaad; font: var(--gfx-label); letter-spacing: .21em; }
+.gfx-header small { display: flex; align-items: center; gap: .8em; color: #a4aaad; font: var(--gfx-label); letter-spacing: .21em; }
 .gfx-header h2 { margin: 8px 0 0; font: 500 clamp(30px, 2.85vw, 52px)/1.18 var(--font-latin); letter-spacing: .1em; white-space: nowrap; }
 .gfx-device { text-align: right; min-width: 0; }
 .gfx-device strong { display: block; font: 500 clamp(15px, 1.24vw, 21px)/1.35 var(--font-hud); letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1369,8 +1368,7 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
   color: var(--menu-ink); background: var(--menu-plate);
   border-top: 2px solid var(--menu-ink); box-shadow: 0 24px 60px rgba(0, 0, 0, .55);
 }
-.graphics-notice-eyebrow { color: var(--menu-dim); font: 600 11px/1 var(--font-hud); letter-spacing: .22em; }
-.graphics-notice-panel h2 { margin-top: 12px; font: 500 clamp(22px, 3vw, 30px)/1.2 var(--font-latin); letter-spacing: .04em; }
+.graphics-notice-panel h2 { margin-top: 20px; font: 500 clamp(22px, 3vw, 30px)/1.2 var(--font-latin); letter-spacing: .04em; }
 #graphics-notice-summary { margin-top: 14px; color: var(--menu-muted); font: 400 14px/1.65 var(--font-latin); }
 #graphics-notice-steps { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 4px; }
 #graphics-notice-steps > li {
@@ -1471,7 +1469,8 @@ body.walking #app, body.walking #app * { cursor: none !important; }
   .hero-card { width: 100%; }
   .hero-card-foot > span:last-child { display: none; }
   .hero-dossier { display: none; }
-  .title-card-mark { font-size: clamp(38px, 12vw, 64px); }
+  .title-card { max-width: none; }
+  .title-card-mark { width: calc(100vw - 32px); }
   .hero-perf-hint-sub { font-size: 10px; }
   .graphics-gpu-alert { flex-direction: column; align-items: stretch; gap: 10px; }
   .pause-panel { left: 16px; width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow: auto; padding: 20px 16px 14px; }
@@ -1480,11 +1479,14 @@ body.walking #app, body.walking #app * { cursor: none !important; }
   .pause-panel footer > span:last-child { display: none; }
 }
 
+@media (max-height: 620px) and (min-width: 641px) {
+  .title-card-mark { width: clamp(300px, 38vw, 420px); }
+}
+
 @media (max-height: 620px) {
   .hero-topline { top: 20px; }
   .hero-bottomline { bottom: 16px; padding-top: 10px; }
   .hero-content { bottom: 52px; }
-  .hero-card .title-card-mark { font-size: clamp(36px, 5.5vw, 56px); }
   .hero-card .title-card-bar { margin-top: 16px; }
   .hero-menu .menu-item { min-height: 42px; font-size: 16px; }
   .hero-card .hero-perf-hint { margin-top: 10px; padding: 10px 12px; }

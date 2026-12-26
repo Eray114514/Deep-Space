@@ -1,15 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <title>深空 · Deep Space</title>
-  <defs>
-    <linearGradient id="limb" x1="0" y1="0" x2=".6" y2="1">
-      <stop stop-color="#fff5d8"/>
-      <stop offset=".45" stop-color="#effaff"/>
-      <stop offset="1" stop-color="#639eba"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="14" fill="#091420"/>
-  <path fill="url(#limb)" d="M37 12A21 21 0 1 0 52 33C49 44 39 50 30 47C12 41 16 16 37 12Z"/>
-  <path fill="#091420" d="M2 50Q27 44 61 19Q41 48 3 57Z"/>
-  <path fill="#f3f9ff" d="M3 52Q34 42 60 21Q43 46 8 56Z"/>
-  <path fill="#ffb452" d="M46 4Q48 15 58 17Q48 19 46 30Q44 19 34 17Q44 15 46 4Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" color="#eef2f4"><title>Deep Space</title><rect width="64" height="64" rx="14" fill="#0a0f16"/><g transform="translate(32 33.79) scale(0.27449999999999997) translate(-100 -93.5)"><path d="M125 19.28A84.5 84.5 0 1 1 75 19.28" fill="none" stroke="currentColor" stroke-width="17"/><path d="M100 -9L114 16L100 41L86 16Z" fill="currentColor"/><path d="M100 50A96 68 0 0 1 17.3 117.34L22.9 134.59A88.86 47 0 0 0 100 88A88.86 47 0 0 0 177.1 134.59L182.7 117.34A96 68 0 0 1 100 50Z" fill="currentColor"/><path d="M29.62 160.79A200 200 0 0 1 170.38 160.79A93 93 0 0 1 29.62 160.79Z" fill="currentColor"/></g></svg>

@@ -7,11 +7,11 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/deep-space-32.png" />
   <link rel="icon" type="image/svg+xml" sizes="any" href="assets/deep-space.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/deep-space-180.png" />
-  <link rel="stylesheet" href="style.css?v=0.88.1" />
-  <link rel="stylesheet" href="src/starmap.css?v=0.88.1" />
-  <link rel="stylesheet" href="src/photo-mode.css?v=0.88.1" />
-  <link rel="stylesheet" href="src/radio.css?v=0.88.1" />
-  <link rel="stylesheet" href="src/station/fleet.css?v=0.88.1" />
+  <link rel="stylesheet" href="style.css?v=0.89.0" />
+  <link rel="stylesheet" href="src/starmap.css?v=0.89.0" />
+  <link rel="stylesheet" href="src/photo-mode.css?v=0.89.0" />
+  <link rel="stylesheet" href="src/radio.css?v=0.89.0" />
+  <link rel="stylesheet" href="src/station/fleet.css?v=0.89.0" />
   <script>
     // Keeps other languages from flashing Chinese before src/i18n has loaded.
     try {
@@ -37,11 +37,17 @@
   </script>
 </head>
 <body class="ui-space">
+  <!-- brand: written by tools/brand.mjs -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="brand-title" viewBox="-1 -59 943 203"><g transform="translate(0 0)"><path d="M3.5 3.5H22A46.5 46.5 0 0 1 22 96.5H3.5Z" fill="none" stroke="currentColor" stroke-width="7"/></g><g transform="translate(99 0)"><path d="M50 3.5H3.5V96.5H50M3.5 50H43" fill="none" stroke="currentColor" stroke-width="7"/></g><g transform="translate(176 0)"><path d="M50 3.5H3.5V96.5H50M3.5 50H43" fill="none" stroke="currentColor" stroke-width="7"/></g><g transform="translate(252 0)"><path d="M3.5 100V3.5H27A23.5 23.5 0 0 1 27 50.5H3.5" fill="none" stroke="currentColor" stroke-width="7"/></g><g transform="translate(338 -51)"><path d="M119.5 12.65A89.5 89.5 0 1 1 80.5 12.65" fill="none" stroke="currentColor" stroke-width="7"/><path d="M100 -7.5L110.5 13.5L100 34.5L89.5 13.5Z" fill="currentColor"/><path d="M100 42A96 82 0 0 1 13.66 123.58L15.93 130.71A93.06 63 0 0 0 100 68A93.06 63 0 0 0 184.07 130.71L186.34 123.58A96 82 0 0 1 100 42Z" fill="currentColor"/><path d="M37.53 168.89A170 170 0 0 1 162.47 168.89A93 93 0 0 1 37.53 168.89Z" fill="currentColor"/><path d="M80 128H120M100 128V160" fill="none" stroke="currentColor" stroke-width="7"/></g><g transform="translate(570 0)"><path d="M50 3.5H27A23.25 23.25 0 0 0 27 50A23.25 23.25 0 0 1 27 96.5H3" fill="none" stroke="currentColor" stroke-width="7"/></g><g transform="translate(646 0)"><path d="M3.5 100V3.5H27A23.5 23.5 0 0 1 27 50.5H3.5" fill="none" stroke="currentColor" stroke-width="7"/></g><g transform="translate(710 0)"><path d="M0 100L40 0L80 100H72.46L40 18.85L7.54 100Z" fill="currentColor"/></g><g transform="translate(802 0)"><path d="M66 6.29A46.5 46.5 0 1 0 66 93.71" fill="none" stroke="currentColor" stroke-width="7"/></g><g transform="translate(891 0)"><path d="M50 3.5H3.5V96.5H50M3.5 50H43" fill="none" stroke="currentColor" stroke-width="7"/></g></symbol>
+    <symbol id="brand-emblem" viewBox="4 -8.5 192 204"><path d="M120 15.84A86.5 86.5 0 1 1 80 15.84" fill="none" stroke="currentColor" stroke-width="13"/><path d="M100 -7.5L111 13.5L100 34.5L89 13.5Z" fill="currentColor"/><path d="M100 42A96 78 0 0 1 15.71 119.42L19.88 132.61A90.54 58.5 0 0 0 100 74.5A90.54 58.5 0 0 0 180.12 132.61L184.29 119.42A96 78 0 0 1 100 42Z" fill="currentColor"/><path d="M36.02 167.5A170 170 0 0 1 163.98 167.5A93 93 0 0 1 36.02 167.5Z" fill="currentColor"/><path d="M79 124H121M100 124V158" fill="none" stroke="currentColor" stroke-width="13"/></symbol>
+  </svg>
+  <!-- /brand -->
   <!-- Phones and tablets are not adapted yet. main.js builds nothing until the
        player insists, so the page does not download a universe and then reload. -->
   <section id="mobile-gate" class="hidden" role="dialog" aria-modal="true" aria-labelledby="mobile-gate-title">
     <div class="mobile-gate-panel">
-      <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>DEEP SPACE</span></div>
+      <svg class="title-mark" role="img" aria-label="Deep Space"><use href="#brand-title"/></svg>
       <h2 data-i18n="mobileGate.title" id="mobile-gate-title">请用电脑游玩</h2>
       <p data-i18n="mobileGate.body">深空还没有适配手机和平板：加载时内存不够，网页会自己刷新，运行也很吃性能，界面也没有为小屏幕设计。</p>
       <p lang="en">Phones and tablets aren't supported yet. Please open this page on a computer.</p>
@@ -221,8 +227,7 @@
        underneath reads "点击进入". Nothing moves. -->
   <div id="loading">
     <div class="title-card">
-      <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>ASTERION FRONTIER</span></div>
-      <div class="title-card-mark">DEEP SPACE</div>
+      <div class="title-card-mark"><svg class="title-mark" role="img" aria-label="Deep Space"><use href="#brand-title"/></svg></div>
       <div class="title-card-bar loading-ring"><i></i></div>
       <div class="title-card-status"><span data-i18n="loading.label" id="loading-text">加载中</span><b id="loading-percent">0%</b></div>
     </div>
@@ -230,8 +235,7 @@
 
   <section data-i18n-aria="title.enterLabel" id="hero-splash" class="hidden" role="button" tabindex="0" aria-label="点击进入深空">
     <div class="title-card">
-      <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>ASTERION FRONTIER</span></div>
-      <h1 class="title-card-mark">DEEP SPACE</h1>
+      <h1 class="title-card-mark"><svg class="title-mark" role="img" aria-label="Deep Space"><use href="#brand-title"/></svg></h1>
       <div class="title-card-bar is-full"><i></i></div>
       <div class="title-card-status"><span data-i18n="title.clickToEnter" class="title-card-cta">点击进入</span><b data-i18n="app.tagline">深空 · 连续宇宙</b></div>
     </div>
@@ -246,8 +250,7 @@
          one object from boot to main menu. -->
     <div class="hero-content">
       <div class="hero-card title-card">
-        <div class="title-card-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span>ASTERION FRONTIER</span></div>
-        <h1 class="title-card-mark">DEEP SPACE</h1>
+        <h1 class="title-card-mark"><svg class="title-mark" role="img" aria-label="Deep Space"><use href="#brand-title"/></svg></h1>
         <div class="title-card-bar is-full"><i></i></div>
         <nav data-i18n-aria="menu.main" class="hero-menu menu-list" aria-label="主菜单">
           <button id="hero-start-btn" class="hero-menu-item menu-item">
@@ -308,7 +311,7 @@
   <section id="graphics-settings-panel" class="graphics-settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="graphics-settings-title">
     <div class="gfx-shell">
       <header class="gfx-header">
-        <div><small>DEEP SPACE &nbsp; / &nbsp; SETTINGS</small><h2 data-i18n="menu.settings" id="graphics-settings-title">设置</h2></div>
+        <div><small><svg class="brand-emblem" aria-hidden="true"><use href="#brand-emblem"/></svg><span>DEEP SPACE &nbsp; / &nbsp; SETTINGS</span></small><h2 data-i18n="menu.settings" id="graphics-settings-title">设置</h2></div>
         <div class="gfx-device">
           <strong id="graphics-gpu"></strong>
           <small id="graphics-backend"></small>
@@ -426,7 +429,7 @@
 
   <section id="graphics-notice" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="graphics-notice-title" aria-describedby="graphics-notice-summary">
     <div class="graphics-notice-panel">
-      <span class="graphics-notice-eyebrow">DEEP SPACE</span>
+      <svg class="title-mark" role="img" aria-label="Deep Space"><use href="#brand-title"/></svg>
       <h2 id="graphics-notice-title"></h2>
       <p id="graphics-notice-summary"></p>
       <ol id="graphics-notice-steps"></ol>
@@ -480,7 +483,7 @@
     </div>
   </section>
 
-  <script type="module" src="src/i18n/boot.js?v=0.88.1"></script>
-  <script type="module" src="src/main.js?v=0.88.1"></script>
+  <script type="module" src="src/i18n/boot.js?v=0.89.0"></script>
+  <script type="module" src="src/main.js?v=0.89.0"></script>
 </body>
 </html>
