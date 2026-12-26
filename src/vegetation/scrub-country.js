@@ -108,8 +108,9 @@ export function scrubChance(p, dir, ground, moist, cover, steep) {
   const wet = ramp(-0.10, 0.42, moist), desert = 1 - ramp(-0.74, -0.42, moist);
   const hollow = ramp(0.1, 1.0, -ground.crease), rich = ramp(-0.14, 0.32, lie + 0.34 * hollow);
   const dry = (0.012 + 0.84 * knot) * (0.08 + 0.92 * rich) + 0.24 * hollow * ramp(-0.35, 0.15, lie);
-  let chance = mix(mix(dry, 0.016 + 0.46 * ramp(0.16, 0.50, lie), wet), 0.005 + (0.02 + 0.50 * knot) * (0.05 + 0.95 * ramp(0.0, 0.42, lie + 0.4 * hollow)), desert);
-  chance = mix(chance, 0.02 + 0.62 * knot * ramp(-0.16, 0.36, lie), ramp(0.48, 0.68, high));
+  let chance = mix(mix(dry, 0.007 + 0.46 * ramp(0.16, 0.50, lie), wet), 0.005 + (0.02 + 0.50 * knot) * (0.05 + 0.95 * ramp(0.0, 0.42, lie + 0.4 * hollow)), desert);
+  // (up there each patch keeps to a hollow and to soil: strewn over the rock they are so many black dots)
+  chance = mix(chance, (0.003 + 0.72 * knot * ramp(-0.08, 0.34, lie + 0.42 * hollow - 0.10)) * (1 - 0.92 * ramp(0.12, 0.42, ground.rock)), ramp(0.42, 0.62, high));
   // under trees there is little of it, and at their edge most
   const wood = ramp(0.22, 0.62, cover);
   const hem = ramp(0.04, 0.24, cover) * (1 - ramp(0.42, 0.72, cover));
@@ -174,8 +175,8 @@ fn scrubChance(d: vec3f, ground: vec4f, above: f32, fall: f32, moist: f32, cover
   let wet = ramp(-0.10, 0.42, moist); let desert = 1.0 - ramp(-0.74, -0.42, moist);
   let hollow = ramp(0.1, 1.0, -ground.w); let rich = ramp(-0.14, 0.32, lie + 0.34 * hollow);
   let dry = (0.012 + 0.84 * knot) * (0.08 + 0.92 * rich) + 0.24 * hollow * ramp(-0.35, 0.15, lie);
-  var chance = mix(mix(dry, 0.016 + 0.46 * ramp(0.16, 0.50, lie), wet), 0.005 + (0.02 + 0.50 * knot) * (0.05 + 0.95 * ramp(0.0, 0.42, lie + 0.4 * hollow)), desert);
-  chance = mix(chance, 0.02 + 0.62 * knot * ramp(-0.16, 0.36, lie), ramp(0.48, 0.68, high));
+  var chance = mix(mix(dry, 0.007 + 0.46 * ramp(0.16, 0.50, lie), wet), 0.005 + (0.02 + 0.50 * knot) * (0.05 + 0.95 * ramp(0.0, 0.42, lie + 0.4 * hollow)), desert);
+  chance = mix(chance, (0.003 + 0.72 * knot * ramp(-0.08, 0.34, lie + 0.42 * hollow - 0.10)) * (1.0 - 0.92 * ramp(0.12, 0.42, ground.z)), ramp(0.42, 0.62, high));
   let wood = ramp(0.22, 0.62, cover);
   let hem = ramp(0.04, 0.24, cover) * (1.0 - ramp(0.42, 0.72, cover));
   chance = mix(chance, 0.045 + 0.17 * ramp(-0.10, 0.40, lie), wood) + hem * (0.09 + 0.26 * ramp(-0.30, 0.25, lie));

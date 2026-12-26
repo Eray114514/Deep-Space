@@ -20,6 +20,7 @@ struct LandCover {
   high: f32,                            // height over the local snow line
   pale: f32,                            // how pale the bed of rock here is
   bar: f32,                             // stones and silt of a river: its bed, and the bars beside it
+  silt: f32,                            // how much of that is silt
   mire: f32,                            // bare peat of a marsh
   rubble: vec3f,                        // the colour of a loose stone here
   earth: vec3f,                         // and of bare soil
@@ -72,6 +73,8 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   let bare = 1.0 - smoothstep(-0.72, -0.34, moist + 0.12 * torn);
   out.heath = smoothstep(0.52, 0.82, out.high + 0.25 * (a.w - 0.5) + 0.12 * broken);
   var turf = mix(U.uLand[LAND_STRAW], U.uLand[LAND_TURF], out.green);
+  // (half straw, half green is a dull olive: straight between the two lies mustard)
+  turf = mix(turf, vec3f(dot(turf, vec3f(0.2126, 0.7152, 0.0722))), 1.1 * out.green * out.dry);
   turf *= vec3f(1.0) + (a.w - 0.5) * vec3f(0.42, 0.28, 0.04) + (b - 0.5) * vec3f(0.27, 0.21, 0.11) + (province - 0.5 + 0.7 * torn) * vec3f(0.48, 0.35, 0.16);
   // where little grows the soil shows, pale and stony on the rises
   var soil = mix(U.uLand[LAND_EARTH], U.uLand[LAND_DESERT], 1.0 - smoothstep(-0.74, -0.44, moist));
@@ -139,8 +142,10 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
     let edge_ = smoothstep(-0.45, -0.10, g.rel); let torn_ = max(smoothstep(0.50, 0.95, bank_), smoothstep(0.26, 0.42, tilt) * edge_) * (1.0 - smoothstep(0.9, 2.2, g.rel)) * near_;
     out.colour = mix(out.colour, U.uLand[LAND_EARTH] * (0.62 + 0.4 * d), 0.8 * torn_);
     out.bar = (1.0 - smoothstep(top - 0.10, top + 0.16, g.rel)) * far_ * (1.0 - max(smoothstep(0.15, 0.31, bank_), smoothstep(0.17, 0.32, tilt) * edge_) * near_);
-    // (by the sea there is mud, no stones)
-    out.colour = mix(out.colour, mix(mix(U.uLand[LAND_PALE], U.uLand[LAND_BEACH], 0.12) * (0.50 + 0.34 * d), U.uLand[LAND_EARTH] * (0.70 + 0.35 * d), 0.85 * (1.0 - smoothstep(1.2, 5.0, h))), 0.94 * out.bar);
+    // (by the sea there is mud, no stones, and little but silt and dead leaves where a wood
+    // stands over slow water: pale stones there would line it like a road)
+    out.silt = max(1.0 - smoothstep(1.2, 5.0, h), 0.85 * (1.0 - smoothstep(0.0015, 0.009, g.fall)) * smoothstep(0.10, 0.45, g.trees));
+    out.colour = mix(out.colour, mix(mix(U.uLand[LAND_PALE], U.uLand[LAND_BEACH], 0.12) * (0.50 + 0.34 * d), U.uLand[LAND_EARTH] * (0.62 + 0.35 * d), 0.85 * out.silt), 0.94 * out.bar);
     out.rock *= 1.0 - out.bar; out.scree *= 1.0 - out.bar;
   }
   // A marsh: sedge, red where moss has the better of it, on black peat, which shows
@@ -231,7 +236,7 @@ struct LandCover {
   rock: f32, scree: f32, snow: f32,
   green: f32, dry: f32, heath: f32,
   strand: f32, stony: f32,
-  high: f32, pale: f32, bar: f32,
+  high: f32, pale: f32, bar: f32, silt: f32,
   rubble: vec3f, earth: vec3f,
   crust: f32, fine: f32,                // salts that have set hard, and silt
   mire: f32,
