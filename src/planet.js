@@ -953,7 +953,7 @@ export class Planet extends TerrainHeightField {
           // triangle with one wet corner interpolate positive water across
           // most of the beach; the fragment shader now cuts the exact zero
           // contour and the opaque terrain owns every inland sample.
-          ? (dir, _, lvl) => this.seaLevel - this.height(dir, this.depthFrequency(waterRootCell / 2 ** lvl))
+          ? (dir, _, lvl) => this.seaLevel - this.bedHeight(dir, this.depthFrequency(waterRootCell / 2 ** lvl))
           : null,
         group: this.group,
         terrainMaterial: mat,

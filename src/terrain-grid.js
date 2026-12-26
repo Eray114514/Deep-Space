@@ -101,7 +101,7 @@ export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, dept
         }
       }
       project(u0 + (u1 - u0) * (i / cells), v, dir);
-      const height = field.height(dir, frequency, material);
+      const height = depth && field.bedHeight ? field.bedHeight(dir, frequency) : field.height(dir, frequency, material);
       if (lowland) lowland[index] = material.lowland;
       if (extra) {
         field.extrasAt(dir, height, frequency, mask, material);

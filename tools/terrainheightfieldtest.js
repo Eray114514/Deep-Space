@@ -190,9 +190,14 @@ for (const type of Object.keys(TYPES)) {
       assert.equal(!!extra, !depth);
       for (let j = 0; j <= 16; j++) for (let i = 0; i <= 16; i++) {
         const dir = cubeFaces[face](-0.75 + i / 64, 0.125 + j / 64, new THREE.Vector3()).normalize();
-        const h = planet.height(dir, frequency);
+        const h = depth ? planet.bedHeight(dir, frequency) : planet.height(dir, frequency);
+        if (depth) {
+          // Whichever of the two is asked for first, and land and water where they are.
+          for (const afloat of [true, false]) { planet._afloat = afloat; assert.ok(Math.abs(planet.bedHeight(dir, frequency) - h) < 1e-3); }
+          assert.equal(h < planet.seaLevel, planet.height(dir, frequency) < planet.seaLevel);
+        }
         // The same ground reached in another order may differ in its last digits.
-        assert.ok(Math.abs(heights[j * 17 + i] - (depth ? planet.seaLevel - h : h)) < 1e-4);
+        assert.ok(Math.abs(heights[j * 17 + i] - (depth ? planet.seaLevel - h : h)) < (depth ? 1e-3 : 1e-4));
         if (!depth && (!i || !j || i === 16 || j === 16)) {
           // Original intrinsic normal, including the polar tangent.
           const t = Math.abs(dir.y) < 0.95

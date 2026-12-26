@@ -108,6 +108,25 @@ export class TerrainHeightField {
     return cell > 2600 ? 1.2 * this.landform.n : Math.min(this.fullMaxFreq, this.R / 240);
   }
 
+  // The bed under a water mesh. The great valleys alone tell what is land for sure, for a
+  // twentieth of the cost: over sixty seas nothing that stood more than 125 m above the
+  // water in them was water in full detail. There the exact height is of no use to the sea.
+  bedHeight(dir, frequency) {
+    const broad = this.landform ? 1.2 * this.landform.n : Infinity;
+    if (frequency <= broad) return this.height(dir, frequency);
+    // (out at sea the full detail is the cheaper of the two. The answer is the same either way)
+    let bed = NaN;
+    if (this._afloat) {
+      bed = this.height(dir, frequency);
+      if (bed < this.seaLevel) return bed;
+    }
+    const land = this.height(dir, broad);
+    if (land > this.seaLevel + 250) { this._afloat = false; return land; }
+    if (!(bed >= this.seaLevel)) bed = this.height(dir, frequency);
+    this._afloat = bed < this.seaLevel;
+    return bed;
+  }
+
   // Valley floors, and the fans of rubble where steep ground runs out on
   // them, each from 0 to 1.
   valleyAt(dir, maxFreq = this.fullMaxFreq) {
