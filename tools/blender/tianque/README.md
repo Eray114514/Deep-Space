@@ -72,6 +72,7 @@
 node tools/blender/tianque/profiles.mjs
 blender -b -t 10 --python-exit-code 1 -P tools/blender/tianque/build.py
 node tools/blender/tianque/pack.mjs
+node tools/blender/tianque/lamps.mjs
 ```
 
 只改一部分时用 `-- --only=A01,Passenger`，几组可以同时跑，然后打包受影响的包。改过船壳要按顺序往下走，后一步读前一步的结果：
@@ -81,6 +82,7 @@ node tools/blender/tianque/pack.mjs
 3. `Mounts`：汇总所有落座，剔除看不见的，写出 `districts.bin`。
 4. `SmallPassenger`：在泊位上重铺小件。
 5. 打包，最后总要带上 `fittings`。
+6. 跑 `lamps.mjs`：把大总成上的灯汇总成 `lamps.bin`，十几公里外由光点代替灯具（`src/station/far-lamps.js`）。漏跑会被 `stationtest` 拦下。
 
 | 总成 | 要打的包 |
 | --- | --- |
