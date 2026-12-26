@@ -50,6 +50,7 @@ export class Pilot {
           const deep = ground.water(px, pz) - y; if (deep > .5) cost += (deep > 1.4 ? 5 : 1.2) / Math.sqrt(d);
           h = y;
           for (const t of ground.trunks) {
+            if (t.gone) continue;
             const gap = Math.hypot(px - t.x, pz - t.z) - t.r; if (gap > 2.8) continue;
             cost += (2.8 - gap) * (gap < 2.05 ? 14 : 1.5) / Math.max(d, 3); if (gap < 2.05) free = Math.min(free, d);
           }

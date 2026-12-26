@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { Quaternion, Vector3 } from 'three';
 import { Chassis, RADIUS } from '../src/rover/chassis.js';
 import { GroundPatch } from '../src/rover/patch.js';
+import { BEND, SNAP, STAND, TreeStrikes, UPROOT } from '../src/vegetation/tree-strikes.js';
+import { carMeets } from '../src/vegetation/car-hull-shape.js';
 
 const flat = () => 0;
 const make = (height, extra = {}) => new Chassis({ height, trunks: [], ...extra });
@@ -155,5 +157,43 @@ for (const fps of [60, 12]) { // on to land that is still drawn roughly, over a 
   drive(3);
   assert.ok(Math.abs(c.position.y - bend()) < .3 && c.lean < .3, `and comes down again: ${c.position.y}`);
   log(`rough land at ${fps} fps`, 'in it for', under.toFixed(2), 's, lost', jolt.toFixed(1), 'm/s');
+}
+// into the trees: [height, radius of the stem, speed, what becomes of it]
+for (const [height, trunkRadius, fast, kinds, keeps] of [
+  [3, .03, 6, [BEND], .9], [6, .07, 3, [BEND], .7], [11, .12, 3, [UPROOT], 0], [11, .12, 9, [UPROOT, SNAP], .75], [16, .2, 15, [UPROOT, SNAP], .5], [22, .4, 20, [STAND], 0],
+]) for (const fps of [60, 20]) {
+  const R = 6e6, planet = { R, gravity: 9.81, fullMaxFreq: 1, height: () => 0, surfaceRadius: () => R }, up = new Vector3(0, 1, 0);
+  const trees = Array.from({ length: 5 }, (_, k) => ({ id: `${(k + 1).toString(16)}/0/0`, species: 0, root: new Vector3(.9 * Math.sin(2.1 * k), R, -14 - 26 * k), up, width: 1, height: 1, yaw: k, variation: (k * .755 + .1) % 1 }));
+  const flora = { planet, density: 1, speciesForField: () => [{ name: 'none', height, trunkRadius, width: height * .4 }],
+    field: { cells: [1], revision: 1, boxVersion: 0, job: null, nearby: (at, reach) => trees.filter((t) => t.root.distanceTo(at) < reach) } };
+  const strikes = new TreeStrikes(false); strikes.setWorld('', planet); strikes.attach(flora);
+  const patch = new GroundPatch({ trees: flora, struck: strikes });
+  patch.lay(planet, new Vector3(0, R, 0), new Vector3(0, 0, -1));
+  const c = g(new Chassis(patch), 9.81); c.settle(0, 0, 0);
+  const stand = new Vector3(), quat = new Quaternion(), dt = 1 / fps, inv = new Quaternion(), way = new Vector3(), p = new Vector3(), d = new Vector3();
+  let deep = 0, least = 99, first = null, before = 0, high = 0, into = 0;
+  for (let t = 0; t < 9; t += dt) {
+    patch.gather(c.position.x, c.position.y, c.position.z, null, dt);
+    Object.assign(c.input, { throttle: c.speed < fast ? 1 : 0, steer: 0, brake: 0, hand: false, boost: fast > 12 });
+    const was = c.speed; c.update(dt);
+    if (first === null && was - c.speed > .4) { first = was; before = c.speed; }
+    high = Math.max(high, c.position.y);
+    for (const q of patch.trunks) if (q.gone && !q.told) { q.told = true; strikes.fell(q.plant, way.copy(q.way).applyQuaternion(patch.turn), q.speed); } else if (q.struck > 1.4) { strikes.shake(q.plant, way.copy(q.way).applyQuaternion(patch.turn), q.struck); q.struck = 0; }
+    patch.toLocal(p.copy(c.position).addScaledVector(c.velocity, c.spare), stand); quat.copy(patch.turn).multiply(c.quaternion);
+    strikes.drive(stand, quat); strikes.sweep(null, null, dt);
+    // nothing that stands or lies is seen in the cab
+    inv.copy(quat).invert();
+    for (const s of strikes.rows) for (const rod of s ? [s.a, s.b] : []) {
+      if (!rod) continue;
+      p.set(...rod.p0).add(s.tree.root).sub(stand).applyQuaternion(inv); d.set(...rod.s).multiplyScalar(rod.length).applyQuaternion(inv);
+      const met = carMeets(p.x, p.y, p.z, d.x, d.y, d.z, -.25);
+      if (met) { deep += dt; into = Math.max(into, Math.hypot(met.x1 - met.x0, met.y1 - met.y0, met.z1 - met.z0)); }
+    }
+  }
+  const seen = trees.filter((q) => q.root.z > c.position.z + 2).map((q) => strikes.poseOf(q.id)?.kind ?? STAND);
+  log(`stem of ${(200 * trunkRadius).toFixed(0)} cm at ${fast} m/s`, `${fps} fps:`, `${seen.length} passed`, seen.join(''), `went ${(-c.position.z).toFixed(0)} m, ${first === null ? 'not felt' : `${first.toFixed(1)} -> ${before.toFixed(1)} m/s`}, wood in the cab ${deep.toFixed(2)} s, ${into.toFixed(1)} m, rose ${high.toFixed(2)}`);
+  if (kinds[0] === STAND) assert.ok(-c.position.z < 11.8, `a grown tree holds: ${c.position.z}`);
+  else { assert.ok(seen.length >= 1 && seen.every((k) => kinds.includes(k)), `what is driven through goes down: ${seen}`); }
+  assert.ok(deep < 1.2, `the stems keep out of the car: ${deep} s`);
 }
 console.log('rover: ok, wheel', RADIUS);

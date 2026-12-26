@@ -370,6 +370,11 @@ export class MotorPool {
     this.#touch(dt);
   }
 
+  /** The car as the trees of `planet` meet it, or null. */
+  among(planet) { return this.ready && this.where === 'ground' && this.patch.planet === planet ? this.stand : null; }
+  /** Whether what is heard is heard from inside the cab. */
+  get shut() { return this.aboard && this.ride.stage === 'drive' && this.ride.view === 'cab'; }
+
   /** Where it is, in the planet's own axes. */
   #stood() {
     const { patch, chassis, stand } = this;
@@ -394,8 +399,20 @@ export class MotorPool {
       }
     }
     this.#print(chassis);
-    // the trunks it leaned on answer
-    for (const t of patch.trunks) if (t.struck) t.struck = 0;
+    // what stood in the way: down, or shaken
+    for (const t of patch.trunks) {
+      if (!t.plant || !this.struck) { t.struck = 0; continue; }
+      if (t.gone && !t.told) {
+        t.told = true;
+        this.struck.fell(t.plant, _a.copy(t.way).applyQuaternion(patch.turn), t.speed);
+        if (this.aboard && t.r > .05) rumble(clamp(.15 + t.r * 3, 0, .8), 90 + 400 * t.r, clamp(.2 + t.r * 2, 0, .7));
+      } else if (t.struck > 1.4 && !(this.time < t.quiet)) {
+        t.quiet = this.time + .5;
+        this.struck.shake(t.plant, _a.copy(t.way).applyQuaternion(patch.turn), t.struck);
+        if (this.aboard) rumble(clamp(.2 + t.struck / 12, 0, 1), 180, clamp(t.struck / 12, 0, .9));
+      }
+      t.struck = 0;
+    }
   }
 
   /** Two ruts of the rear wheels, a length at a time. */

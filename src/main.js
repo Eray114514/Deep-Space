@@ -8566,6 +8566,8 @@ function strikeTrees(dt) {
     hullTurnLocal.copy(p._invFrame).multiply(ship.group.quaternion).normalize();
   }
   if (vegetationDisturbance.wash.follow(flying ? hullLocal : null, shipView.rampTipLocal())) vegetationDisturbance.revision++;
+  const car = p ? motorPool?.among(p) : null;
+  trees.drive(car?.local ?? null, car?.quat);
   const hit = trees.sweep(flying ? hullLocal : null, hullTurnLocal, paused ? 0 : dt, state === 'space');
   // every stem takes a little of the ship's way, and a great one that holds throws it back
   if (flying && state === 'space') {
@@ -8577,7 +8579,7 @@ function strikeTrees(dt) {
   }
   if (p) p.worldPositionToLocal(_v.copy(nav.pos).add(camera.position), eyeLocal);
   const inside = shipView.isCockpit() && state !== 'walk';
-  if (p) treesFelt.update(paused ? 0 : dt, trees, eyeLocal, _v.setFromMatrixColumn(camera.matrixWorld, 0).applyQuaternion(p._invFrame), { inside, afoot: state === 'walk' });
+  if (p) treesFelt.update(paused ? 0 : dt, trees, eyeLocal, _v.setFromMatrixColumn(camera.matrixWorld, 0).applyQuaternion(p._invFrame), { inside: inside || Boolean(motorPool?.shut), afoot: state === 'walk' });
   if (flying && !inside && !ship.parkedPlanet) treesFelt.knock(ship.group);
   treeDebris.update(paused ? 0 : dt, trees, vegetationDisturbance.downwash, p?.isGasGiant ? null : p, eyeLocal, (anchor, mesh) => {
     p.localPositionToWorld(anchor, mesh.position).sub(nav.pos);

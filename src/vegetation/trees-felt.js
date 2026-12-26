@@ -35,7 +35,8 @@ export class TreesFelt {
     if (!(dt > 0)) return;
     this.time += dt;
     for (const e of trees.events) {
-      if (e.kind === 'hit' && trees.hull) this.blow(e, trees.hull);
+      // (what the car runs into shakes the car: its own springs see to that)
+      if (e.kind === 'hit' && trees.hull && !e.strike.driven) this.blow(e, trees.hull);
       this.hear(e, ear, right, inside);
       if (e.kind === 'land' && afoot) this.ground = Math.max(this.ground, clamp(0.0016 * e.size ** 0.4 * 14 / Math.max(6, _v.set(...e.at).distanceTo(ear)), 0, 0.012));
     }

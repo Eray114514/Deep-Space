@@ -1794,6 +1794,8 @@ export function farFloraUniforms(material, fieldUniforms) {
     uStrikeTurn: { get value() { return trees.turn.value; } },
     uHullAt: { get value() { return trees.hullRelative(uniforms.uTreeOrigin.value); } },
     uHullTurn: { get value() { return trees.hullTurn; } },
+    uCarAt: { get value() { return trees.carRelative(uniforms.uTreeOrigin.value); } },
+    uCarTurn: { get value() { return trees.carTurn; } },
     uDownwash: { get value() { return uniforms.uDistPos.value[SCAR_CAP]; } },
     uDownwashPush: { get value() { return uniforms.uDistData.value[SCAR_CAP].y; } },
   };

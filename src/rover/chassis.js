@@ -6,6 +6,7 @@
 // on the ground under its middle when it stands at rest. The world it moves in
 // is a flat patch with the same handedness, y up.
 import { Quaternion, Vector3 } from 'three';
+import { THIN, gives, speedAfter } from './timber.js';
 
 export const AXLES = [-2.25, .85, 2.25];
 export const TRACK = 1.42;
@@ -33,7 +34,10 @@ const _q = new Quaternion(), _a = new Vector3(), _b = new Vector3(), _c = new Ve
 const _f = new Vector3(), _long = new Vector3(), _lat = new Vector3(), _axle = new Vector3(), _force = new Vector3(), _torque = new Vector3();
 
 export class Chassis {
-  /** ground: { height(x, z) -> y, water(x, z) -> y | -Infinity, grip(x, z) -> 0..1, trunks: [{ x, z, r }] } */
+  /**
+   * ground: { height(x, z) -> y, water(x, z) -> y | -Infinity, grip(x, z) -> 0..1, trunks: [{ x, z, r, plant }] }
+   * A trunk with a `plant` can be felled (timber.js): it is marked `gone`, with the way and the speed it was hit at.
+   */
   constructor(ground) {
     this.ground = ground;
     this.position = new Vector3();
@@ -241,10 +245,10 @@ export class Chassis {
       if (run > .3) this.scrape = Math.max(this.scrape, Math.min(1, run / 6));
     }
 
-    // trunks: too thick to go under the nose
+    // trunks: what is too thick for the way she has on stops her
     for (const t of ground.trunks || []) {
       const dx = t.x - pos.x, dz = t.z - pos.z;
-      if (dx * dx + dz * dz > 25) continue;
+      if (t.gone || dx * dx + dz * dz > 25) continue;
       const lx = dx * X.x + dz * X.z, lz = dx * Z.x + dz * Z.z;
       const cx = clamp(lx, -HALF.x, HALF.x), cz = clamp(lz, -HALF.z, HALF.z);
       let ox = lx - cx, oz = lz - cz, d = Math.hypot(ox, oz);
@@ -255,7 +259,22 @@ export class Chassis {
       _r.copy(X).multiplyScalar(cx).addScaledVector(Z, cz).addScaledVector(Y, .8).add(pos).sub(com);
       _v.copy(vel).add(_a.crossVectors(spin, _r));
       const into = -_v.dot(_n);
-      if (into > .6) { this.hit = Math.max(this.hit, into); t.struck = into; }
+      if (t.plant) {
+        const push = throttle * ahead >= 0 && Math.abs(throttle) > .3 && into > -.4;
+        t.leant = push ? (t.leant ?? 0) + dt : 0;
+        if ((into > .3 || push) && gives(t.r, MASS, Math.max(0, into), t.leant)) {
+          // it goes, and takes some of the way with it
+          t.gone = true; t.speed = Math.max(into, .6); (t.way ??= new Vector3()).copy(_n).negate();
+          const lost = into > 0 ? into - speedAfter(t.r, MASS, into) : 0;
+          vel.addScaledVector(_n, lost);
+          spin.addScaledVector(_a.crossVectors(_r, _n), clamp(lost * .10, 0, .5) / Math.max(1, _r.length()));
+          if (t.r >= THIN) this.hit = Math.max(this.hit, 1 + lost * 1.4);
+          continue;
+        }
+      }
+      if (into > .6) { this.hit = Math.max(this.hit, into); if (!(t.struck > into)) { t.struck = into; (t.way ??= new Vector3()).copy(_n).negate(); } }
+      // half a metre of bumper and bonnet takes up the blow, whatever the speed
+      if (into > 0) vel.addScaledVector(_n, into * Math.min(1, dt * 42));
       this.push(_r, _a.copy(_n).multiplyScalar(clamp((t.r - (d === 1 ? 0 : d)) * 90000 + into * 26000, 0, 240000)));
     }
 

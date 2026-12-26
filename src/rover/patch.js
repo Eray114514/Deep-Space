@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { topAt } from '../rock-surface.js';
 import { groundUnder } from '../tread-ground.js';
+import { SNAP } from '../vegetation/tree-strikes.js';
 
 const CELL = .25, SIDE = 64, MASK = SIDE - 1;     // heights are kept for sixteen metres about it
 export const RELAY = 40;                          // how far it may go before the frame is laid again
@@ -40,6 +41,7 @@ export class GroundPatch {
     this.turnOf = 0;
     this.lift = 0; this.lifting = 0;                 // how far the whole of it is raised to land that is still drawn roughly, and how fast
     this.trunks = [];
+    this.logs = [];
     this.stones = [];
     this.walls = [];
     this.waterTilt = { x: 0, z: 0 };
@@ -157,6 +159,13 @@ export class GroundPatch {
       const top = skin(s.grid, _v.x / s.wide, _v.z / s.wide) * s.tall - _v.y;
       if (top > 0 && top < 9) h += top;
     }
+    for (const l of this.logs) {
+      const dx = x - l.x, dz = z - l.z, t = Math.min(l.long, Math.max(0, dx * l.dx + dz * l.dz)), ex = dx - t * l.dx, ez = dz - t * l.dz, r = l.r * (1.05 - .62 * t / l.long) * l.down, d = ex * ex + ez * ez;
+      if (d >= r * r) continue;
+      // (one that is propped up, on its own limbs or on the car, is not stood on)
+      const top = l.y + t * l.dy - l.r * (1 - l.down) + Math.sqrt(r * r - d) - h;
+      if (top > 0 && top < 2 * l.r + .12) h += top;
+    }
     for (const w of this.walls) {
       const dx = x - w.x, dz = z - w.z;
       if (dx * dx + dz * dz < w.reach) h = Math.max(h, w.y);
@@ -179,6 +188,14 @@ export class GroundPatch {
       const p = this.toPatch(rock.root, new THREE.Vector3());
       this.stones.push({ x: p.x, y: p.y, z: p.z, reach: reach * reach, grid: rock.asset.about.grid, wide: rock.scale, tall: rock.tall,
         into: _q.copy(rock.inverse).multiply(this.turn).clone() });
+    }
+    // stems that lie are driven over, if they are not too thick for the wheels
+    this.logs.length = 0;
+    if (this.struck?.count && this.flora?.planet === planet) for (const log of this.struck.logsNear(at)) {
+      if (!log.down || log.radius < .04) continue;
+      const a = this.toPatch(log.basePos, new THREE.Vector3()), b = this.toPatch(log.tipPos, _w).sub(a), flat = Math.hypot(b.x, b.z);
+      if (flat < 1) continue;
+      this.logs.push({ x: a.x, y: a.y, z: a.z, dx: b.x / flat, dy: b.y / flat, dz: b.z / flat, long: flat * (log.kind === SNAP ? .5 : .64), r: log.radius, down: log.down });
     }
     // the great walls beside a cliff: too steep to be ground, so a handful of looks round the hull will do
     this.walls.length = 0;
@@ -216,17 +233,18 @@ export class GroundPatch {
   }
 
   stems(at, ship) {
-    const { planet, flora, struck } = this;
+    const { planet, flora, struck } = this, held = this.trunks.filter((t) => t.leant > 0);
     this.trunks.length = 0;
-    const add = (local, r, ship = false) => { const p = this.toPatch(local, _w); this.trunks.push({ x: p.x, z: p.z, r, ship }); };
+    const add = (local, r, ship = false, plant = null) => { const p = this.toPatch(local, _w); this.trunks.push({ x: p.x, z: p.z, r, ship, plant, leant: held?.find((t) => t.plant?.id === plant?.id && plant)?.leant ?? 0 }); };
     if (flora?.field?.nearby && flora.planet === planet && flora.field.cells?.length) {
       const kinds = flora.speciesForField(planet);
       for (const plant of flora.field.nearby(at, 9, 1, flora.density)) {
         const pose = struck?.poseOf(plant.id);
-        if (pose) continue;                       // of what went over there is nothing left to hit
+        // of what went over there is nothing left to hit, of what broke the stump, if it is taller than she is off the ground
+        if (pose && !(pose.kind === SNAP && pose.broke > .5 && pose.a.rest[0] * plant.up.x + pose.a.rest[1] * plant.up.y + pose.a.rest[2] * plant.up.z > .6)) continue;
         const r = (kinds[plant.species]?.trunkRadius ?? .3) * plant.width;
         // brushwood gives way under six wheels
-        if (r > .075) add(plant.root, r);
+        if (r > .075) add(plant.root, r, false, plant);
       }
     }
     if (ship?.local && ship.planet === planet && ship.local.distanceToSquared(at) < 34 * 34) {

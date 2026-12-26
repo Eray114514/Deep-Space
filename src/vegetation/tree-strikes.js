@@ -13,6 +13,7 @@ import { laidFlat, beyondHull, wayOver } from '../landing-clearing.js';
 import { plantSeed } from './cell-sampling.js';
 import { HULL_PLANE, bodyDistance, hullDistance, rampDistance, wingEdge } from './ship-hull-shape.js';
 import { TREE_LOD } from './tree-lod.js';
+import { CAR_SILL, carExit, carMeets } from './car-hull-shape.js';
 
 export const STRIKE_ROWS = 1024, STRIKE_TEXELS = 24;
 export const STRIKE_SLOTS = 4096, STRIKE_PROBES = 12;
@@ -165,6 +166,10 @@ export class TreeStrikes {
     this.hullAt = new THREE.Vector4(0, 0, 0, 0);
     this.hullTurn = new THREE.Vector4(0, 0, 0, 1);
     this.hullFrom = new THREE.Vector4();
+    // and the car, that goes through a wood on its wheels
+    this.carAt = new THREE.Vector4(0, 0, 0, 0);
+    this.carTurn = new THREE.Vector4(0, 0, 0, 1);
+    this.carFrom = new THREE.Vector4();
     this.saved = new Map();   // by world: what has come to rest there
     this.pads = [];           // where a ship stands that nobody saw come down
     this.told = 0;
@@ -187,9 +192,13 @@ export class TreeStrikes {
     this.asks = [];           // whose strip of ground has yet to be looked at
     this.moored = null;       // and where that was
     this.hull = null;
+    this.car = null;
+    this.rests = [];          // what came to rest against the car
+    this.carAt.w = 0;
     this.way = 0.07;
     this.beat = 0;
     this.events.length = 0;
+    this.blows = [];          // which stems the car went into since the last sweep
     this.report = { slow: 0, push: [0, 0, 0], shift: [0, 0, 0], held: false, broken: 0, brushed: 0, impulse: 0, at: null };
   }
 
@@ -199,6 +208,11 @@ export class TreeStrikes {
   hullRelative(origin) {
     const h = this.hullAt;
     return this.hullFrom.set(h.x - origin.x, h.y - origin.y, h.z - origin.z, h.w);
+  }
+
+  carRelative(origin) {
+    const c = this.carAt;
+    return this.carFrom.set(c.x - origin.x, c.y - origin.y, c.z - origin.z, c.w);
   }
 
   setWorld(id, planet) {
@@ -228,6 +242,114 @@ export class TreeStrikes {
     this.nearAt = { at: at.clone(), revision: field.revision, boxes: field.boxVersion, density: forest.density };
   }
 
+  // ---- the car ----
+
+  // Once a frame before the sweep: where the car stands, in the frame of the
+  // planet, or null. What the car runs into it finds out by itself, with what it
+  // weighs (src/rover/timber.js), and tells `fell` or `shake`; what is thinner
+  // than that, and its crowns, are met here.
+  drive(position, quaternion = null) {
+    const { forest } = this, field = forest?.field;
+    if (!position || !this.planet) { this.car = null; this.carAt.w = 0; return; }
+    const car = this.car ??= { at: position.clone(), turn: quaternion.clone(), from: position.clone(), m: new Float64Array(9), v: [0, 0, 0], speed: 0, near: [], about: null, sinks: false, ramp: false };
+    car.from.copy(car.at);
+    if (car.from.distanceToSquared(position) > 400) car.from.copy(position);
+    car.at.copy(position); car.turn.copy(quaternion);
+    this.carAt.set(position.x, position.y, position.z, 1);
+    this.carTurn.set(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+    const known = car.about;
+    if (!field?.cells?.length || forest.planet !== this.planet) { car.near = []; car.about = null; return; }
+    if (known && known.revision === field.revision && known.boxes === field.boxVersion && known.density === forest.density && known.at.distanceToSquared(position) < 6 * 6) return;
+    const species = forest.speciesForField(this.planet);
+    car.near = field.nearby(position, 26, 1, forest.density).map((p) => this.describe(p, species[p.species])).filter(Boolean);
+    car.about = { at: position.clone(), revision: field.revision, boxes: field.boxVersion, density: forest.density };
+  }
+
+  // The car went into a stem: `plant` as the field has it, `way` which way it was
+  // driven, `speed` how fast. One that gives goes over by the roots if it was
+  // shoved; a blow breaks it off below the bumper, and the crown comes down where
+  // it stood. One that holds is shaken to its last twig. (In the next sweep.)
+  fell(plant, way, speed) { this.blows.push({ plant, push: way.toArray(), speed, gives: true }); }
+  shake(plant, way, speed) { this.blows.push({ plant, push: way.toArray(), speed, gives: false }); }
+
+  blow_({ plant, push, speed, gives }) {
+    const tree = this.treeOf(plant), s = tree && (this.bySeed.get(tree.seed) || this.strike(tree));
+    if (s?.kind === SNAP && gives) {
+      // a stump that is in the way is pushed over
+      this.wake(s);
+      s.a.rest = norm(add(level(push.slice(), s.up), s.up, 0.12)); s.a.omega = 9; s.a.zeta = 0.6;
+      this.emit('hit', s, 0.6, push, tree.radius, { v: scale(push.slice(), speed), speed });
+      return;
+    }
+    if (!s || s.kind !== STAND) return;
+    const pose = { v: scale(push.slice(), speed), speed };
+    this.wake(s);
+    s.hit = s.driven = true;
+    if (!gives) {
+      const stiff = 0.12 / Math.max(0.12, tree.radius);
+      add(s.a.v1, push, Math.min(3.2, 0.5 * speed) * stiff); add(s.a.lagV, push, Math.min(9, 0.9 * speed)); s.a.thrash = 1;
+      s.loss = Math.max(s.loss, Math.min(0.2, 0.012 * speed));
+      this.emit('hit', s, 0.9, push, tree.radius * clamp(speed / 10, 0.3, 1.2), pose);
+      this.emit('shake', s, 0.7 * tree.height, push, clamp(speed / 8, 0.3, 1.8), null);
+      return;
+    }
+    s.loss = Math.max(s.loss, 0.1 + 0.1 * tree.rand);
+    this.emit('hit', s, 0.8, push, tree.radius * clamp(speed / 9, 0.4, 1.4), pose);
+    if (tree.radius < 0.1) this.tread(s, push);
+    else this.breakAt(s, 0.8, push, speed, Infinity, speed > 5.5 + 7 * (tree.rand * 7.31 % 1) ? 'foot' : 'roots');
+  }
+
+  treeOf(plant) {
+    const { forest } = this;
+    if (forest?.planet !== this.planet) return null;
+    return this.describe(plant, forest.speciesForField(this.planet)[plant.species]);
+  }
+
+  // A sapling goes down under the car, the way that goes.
+  tread(s, way) {
+    s.kind = BEND; s.a.zeta = 0.2;
+    s.dir = norm(level(way.slice(), s.up));
+    this.aim(s, scale(s.dir.slice(), -2), s.dir, s.tree.height * 1.12 + 2);
+    this.stale = true;
+  }
+
+  // Thin stems at the bumper, and crowns that hang low enough to be driven through.
+  brushPast(car) {
+    const { m, at } = car;
+    for (const tree of car.near) {
+      const x = tree.root.x - at.x, y = tree.root.y - at.y, z = tree.root.z - at.z, side = 4.2 + tree.crown;
+      const bx = m[0] * x + m[1] * y + m[2] * z, bz = m[6] * x + m[7] * y + m[8] * z;
+      if (Math.abs(bx) > side || Math.abs(bz) > side + 1.2) continue;
+      const known = this.bySeed.get(tree.seed);
+      if (known && known.kind !== STAND) continue;
+      const by = m[3] * x + m[4] * y + m[5] * z, [ux, uy, uz] = tree.up;
+      const dx = m[0] * ux + m[1] * uy + m[2] * uz, dy = m[3] * ux + m[4] * uy + m[5] * uz, dz = m[6] * ux + m[7] * uy + m[8] * uz;
+      if (tree.radius < 0.1 && carMeets(bx, by, bz, dx * tree.height, dy * tree.height, dz * tree.height, tree.radius)) {
+        if (car.speed < 0.15) continue;
+        const s = known || this.strike(tree), way = scale(car.v.slice(), 1 / Math.max(1e-3, car.speed));
+        this.wake(s); s.hit = s.driven = true;
+        this.tread(s, way);
+        s.loss = Math.max(s.loss, 0.08 + 0.12 * tree.rand);
+        if (tree.height > 1.6 && car.speed > 1.5) this.emit('hit', s, 0.6, way, tree.radius * clamp(car.speed / 9, 0.4, 1.4), car);
+        continue;
+      }
+      if (car.speed < 0.8) continue;
+      // the crown, at the height of the roof
+      let deep = 0, where = 0;
+      for (const up of [0.9, 1.6, 2.3]) {
+        const c = up < tree.height ? crownAt(tree, up / tree.height) : 0;
+        if (c <= 0) continue;
+        const px = bx + dx * up, pz = bz + dz * up, out = Math.hypot(Math.max(0, Math.abs(px) - 1.3), Math.max(0, Math.abs(pz) - 3.1));
+        if (c - out > deep) { deep = c - out; where = up; }
+      }
+      if (deep < 0.2) continue;
+      if (!known && ++this.fresh > 4) continue;
+      const s = known || this.strike(tree), out = norm(outward(m, set(AT, bx, 0, Math.min(-0.2, bz)), OUT));
+      // (a twig in passing: the ship's own blow at this would shake the whole tree)
+      this.brush(s, where, out, deep, car);
+    }
+  }
+
   describe(p, species) {
     if (!species) return null;
     const [cell, , lane] = p.id.split('/');
@@ -254,6 +376,11 @@ export class TreeStrikes {
     if (!(dt > 2e-4)) return report;
     if (!this.planet) { this.rehearse(); return report; }
     this.stage();
+    for (const b of this.blows.splice(0)) this.blow_(b);
+    const { car } = this;
+    if (this.rests.length && (!car || !(car.at.distanceToSquared(this.restsAt) < 0.0025))) {
+      for (const s of this.rests.splice(0)) if (this.rows[s.row] === s) this.wake(s);
+    }
     if (this.leaning.length) {
       this.moored ??= position?.clone();
       if (!position || position.distanceToSquared(this.moored ??= position.clone()) > 0.04) {
@@ -273,9 +400,10 @@ export class TreeStrikes {
     }
     if (this.clearing) this.blow(dt);
     const busy = now && this.near.length;
-    if (!busy && !this.live.length && !this.asks.length) { this.rehearse(); return report; }
-    const travel = was && busy ? was.at.distanceTo(now.at) : 0;
-    const steps = clamp(Math.ceil(Math.max(travel / 2.4, dt * 58)), 1, 12), h = dt / steps;
+    const drives = car && car.near.length > 0 && (this.live.length > 0 || car.at.distanceToSquared(car.from) > 1e-6);
+    if (!busy && !drives && !this.live.length && !this.asks.length) { this.rehearse(); return report; }
+    const travel = was && busy ? was.at.distanceTo(now.at) : 0, rolled = drives ? car.from.distanceTo(car.at) : 0;
+    const steps = clamp(Math.ceil(Math.max(travel / 2.4, rolled / 0.4, dt * 58)), 1, 12), h = dt / steps;
     this.beat ^= 1; this.fresh = 0;
     const pose = busy ? this.hullPose ??= { at: new THREE.Vector3(), turn: new THREE.Quaternion(), m: new Float64Array(9), v: [0, 0, 0], speed: 0, sinks: false, ramp: false, free: false } : null;
     this.way = Math.min(this.way + 0.24 * dt, 0.07);
@@ -291,8 +419,18 @@ export class TreeStrikes {
       pose.ramp = this.settlesAt(pose);
       this.muster(pose, travel);
     }
+    if (drives) {
+      set(car.v, (car.at.x - car.from.x) / dt, (car.at.y - car.from.y) / dt, (car.at.z - car.from.z) / dt);
+      car.speed = len(car.v);
+      matrixOf(car);
+      this.brushPast(car);
+    }
     for (const s of this.live) {
-      s.close = pose !== null && (this.reaches(s, s.a, pose, travel) || (s.b !== null && this.reaches(s, s.b, pose, travel)));
+      s.byCar = drives && this.besideCar(s, car);
+      s.onCar = false;
+      // (a sapling held down by a car that stood there comes up when that goes on)
+      if (s.atCar && !(car?.speed < 0.05)) { s.atCar = false; if (s.a.home) { s.a.rest = s.a.home; s.a.home = null; } }
+      s.close = s.byCar || pose !== null && (this.reaches(s, s.a, pose, travel) || (s.b !== null && this.reaches(s, s.b, pose, travel)));
       if (s.close) { s.owed = 0; continue; }
       // Out of the hull's way there is no need for its small steps, and far
       // from it every other frame will do.
@@ -303,15 +441,19 @@ export class TreeStrikes {
       for (let i = 0; i < parts; i++) this.step(s, s.owed / parts, null);
       s.owed = 0;
     }
-    if (pose) for (let i = 1; i <= steps; i++) {
-      if (was) {
+    const stands = drives ? this.carNow ??= new THREE.Vector3() : null;
+    if (stands) stands.copy(car.at);
+    if (pose || drives) for (let i = 1; i <= steps; i++) {
+      if (drives) car.at.lerpVectors(car.from, stands, i / steps);
+      if (pose && was) {
         pose.at.lerpVectors(was.at, now.at, i / steps); pose.turn.slerpQuaternions(was.turn, now.turn, i / steps);
         if (report.held) shiftBy(pose.at, report.shift);
         matrixOf(pose);
       }
-      this.touch(pose);
+      if (pose) this.touch(pose);
       for (const s of this.live) if (s.close) this.step(s, h, pose);
     }
+    if (stands) car.at.copy(stands);
     if (report.held) { shiftBy(now.at, report.shift); shiftBy(this.hullAt, report.shift); }
     this.finish();
     return report;
@@ -426,6 +568,17 @@ export class TreeStrikes {
     const { at, m } = pose, { root } = s.tree, k = rod.length * 0.5, r = k + 1.5;
     const x = root.x + rod.p0[0] + rod.s[0] * k - at.x, y = root.y + rod.p0[1] + rod.s[1] * k - at.y, z = root.z + rod.p0[2] + rod.s[2] * k - at.z;
     return Math.abs(m[0] * x + m[1] * y + m[2] * z) < 18.5 + r && Math.abs(m[3] * x + m[4] * y + m[5] * z) < 5 + r && Math.abs(m[6] * x + m[7] * y + m[8] * z) < 21 + r + travel;
+  }
+
+  besideCar(s, car) {
+    const { root } = s.tree;
+    for (const rod of [s.a, s.b]) {
+      if (!rod) continue;
+      const k = clamp((car.at.x - root.x - rod.p0[0]) * rod.s[0] + (car.at.y - root.y - rod.p0[1]) * rod.s[1] + (car.at.z - root.z - rod.p0[2]) * rod.s[2], 0, rod.length);
+      const x = root.x + rod.p0[0] + rod.s[0] * k - car.at.x, y = root.y + rod.p0[1] + rod.s[1] * k - car.at.y, z = root.z + rod.p0[2] + rod.s[2] * k - car.at.z;
+      if (x * x + y * y + z * z < 7 * 7) return true;
+    }
+    return false;
   }
 
   // Which trees the hull has come up against since the last step.
@@ -567,7 +720,8 @@ export class TreeStrikes {
   // A stem gives way. `push` which way it is driven, `force` how fast, both of
   // the ship; `up` where along it. A blow snaps the wood where it lands: tonnes of
   // crown do not follow it. A slow shove, or one low down, works on the roots.
-  breakAt(s, up, push, force, belly = Infinity) {
+  // `how`: by the 'roots', or off at the 'foot', if that is settled already.
+  breakAt(s, up, push, force, belly = Infinity, how = null) {
     const { tree, a } = s, roll = tree.rand * 7.31 % 1;
     const way = level(push.slice(), s.up);
     if (len(way) < 1e-3) add(way, s.bias, 1);
@@ -582,7 +736,7 @@ export class TreeStrikes {
     const whip = force * a.l / Math.max(up, 1);
     // (a stem is no stiff lever: struck low, its crown does not go faster than what struck it)
     scale(a.v1, Math.min(1, (force + 3) / Math.max(1, len(a.v1))));
-    if (whip < WHIP && (up < Math.max(2.3, 0.11 * tree.height) || (roll < mix(0.45, 0.08, smooth(9, 38, force)) && tree.radius < 0.5 && up < 0.5 * tree.height))) {
+    if (how ? how === 'roots' : whip < WHIP && (up < Math.max(2.3, 0.11 * tree.height) || (roll < mix(0.45, 0.08, smooth(9, 38, force)) && tree.radius < 0.5 && up < 0.5 * tree.height))) {
       s.kind = UPROOT;
       a.stand = false; a.hinge = 0;
       const lean = add(add([0, 0, 0], dir, tree.radius * 0.64), s.up, 0.25 + tree.radius * 0.18);
@@ -593,7 +747,7 @@ export class TreeStrikes {
       this.aim(s, scale(dir.slice(), -3), dir, tree.height * 1.12 + 3);
       this.emit('break', s, 0.4, push, tree.radius, null);
     } else {
-      const at = clamp(Math.min(up * (0.84 + 0.2 * roll), belly + 0.5 * roll), 0.9, 0.74 * tree.height), length = tree.height - at;
+      const at = how ? 0.26 + 0.12 * roll : clamp(Math.min(up * (0.84 + 0.2 * roll), belly + 0.5 * roll), 0.9, 0.74 * tree.height), length = tree.height - at;
       s.kind = SNAP; s.broke = at;
       const b = s.b = makeRod(length, scale(a.s.slice(), at), a.s, at);
       b.origin = scale(s.up.slice(), at);
@@ -610,6 +764,7 @@ export class TreeStrikes {
       // what is left standing is short and stiff, and springs back most of the way
       const stump = makeRod(at, [0, 0, 0], a.s, 0);
       turnBetween(s.up, a.s, stump.q); add(stump.v1, a.v1, stump.l / a.l);
+      if (how) scale(stump.v1, 0);
       stump.omega = 2 * Math.PI * clamp(5 / at, 0.7, 2.6); stump.zeta = 0.17; stump.give = 0.1; stump.most = Math.cos(0.1); stump.rigid = 1;
       stump.rest = norm(add(s.up.slice(), dir, 0.03 + Math.min(0.24, 0.009 * force) * (0.4 + tree.rand)));
       add(stump.v1, dir, Math.min(5, 0.12 * force));
@@ -638,8 +793,8 @@ export class TreeStrikes {
   lineUp(s) {
     const { tree, dir } = s;
     s.falls = [];
-    for (const other of this.near) {
-      if (other === tree || this.bySeed.get(other.seed)?.kind) continue;
+    for (const other of s.driven && this.car ? this.car.near : this.near) {
+      if (other.seed === tree.seed || this.bySeed.get(other.seed)?.kind) continue;
       const to = [other.root.x - tree.root.x, other.root.y - tree.root.y, other.root.z - tree.root.z];
       const along = dot(to, dir), aside = Math.abs(dot(to, cross(s.up, dir)));
       if (along < 1 || along > tree.height || aside > 1 + 0.4 * (tree.crown + other.crown)) continue;
@@ -756,15 +911,16 @@ export class TreeStrikes {
     if (!rod.pinned) add(X0, v0, h);
     let touched = false;
     this.pressed = 0;
-    if (pose || low) for (let pass = 0; pass < 2; pass++) {
+    if (pose || low || s.byCar) for (let pass = 0; pass < 2; pass++) {
       this.hold(rod);
       if (pose) this.fend(s, rod, pose, h);
+      if (s.byCar) this.fendCar(s, rod, this.car, h);
       if (low && this.lay(s, rod)) touched = true;
     }
     this.hold(rod);
     this.settleEnd(X1, p1, v1, h);
     if (rod.pinned) set(v0, 0, 0, 0); else this.settleEnd(X0, p0, v0, h);
-    if (this.pressed) this.part(rod, pose);
+    if (this.pressed) this.part(rod, s.onCar ? this.car : pose);
     // which way it points now, and how it has turned about itself
     norm(set(NOW, p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]));
     if (rod.stand) turnBetween(up, NOW, rod.q);
@@ -781,8 +937,8 @@ export class TreeStrikes {
     if (rod.stand) {
       this.yields(s, rod);
       // pressed aside by a ship that stands, it stays so until that is gone
-      if (s.leans && pose !== null && pose.speed < 0.02) {
-        if (!rod.home) { rod.home = rod.rest; rod.rest = [0, 0, 0]; }
+      if ((s.leans && pose !== null && pose.speed < 0.02) || (s.onCar && this.car?.speed < 0.05)) {
+        if (!rod.home) { rod.home = rod.rest; rod.rest = [0, 0, 0]; s.atCar = s.onCar; }
         set(rod.rest, NOW[0], NOW[1], NOW[2]);
       }
     }
@@ -809,7 +965,7 @@ export class TreeStrikes {
     if (far > most) { scale(lag, most / far); scale(lagV, 0.5); }
     rod.thrash += (Math.min(1, speed / 14 + wag / 9) - rod.thrash) * Math.min(1, h * 7);
     // wedged between the ground and a ship that stands, wood grinds to a halt
-    if (s.leans && pose !== null && pose.speed < 0.02) { s.wedged += h; if (s.wedged > 1.5) { scale(v1, 1 / (1 + 9 * h)); scale(v0, 1 / (1 + 9 * h)); } } else s.wedged = 0;
+    if ((s.leans && pose !== null && pose.speed < 0.02) || (s.onCar && this.car?.speed < 0.05)) { s.wedged += h; if (s.wedged > 1.5) { scale(v1, 1 / (1 + 9 * h)); scale(v0, 1 / (1 + 9 * h)); } } else s.wedged = 0;
     const quiet = wag < 0.2 && (s.wedged > 5 || (speed < (free ? 0.12 : 0.24) && len(v0) < 0.12)) && (free || rod.landed || dot(NOW, rest) > 0.9999);
     rod.still = quiet ? rod.still + h : 0;
   }
@@ -954,6 +1110,56 @@ export class TreeStrikes {
     }
   }
 
+  // Keeps a rod out of the car: a stem still held by its roots goes down before the
+  // bumper until the sills pass over it, what is loose is pushed ahead or slides
+  // off over the roof.
+  fendCar(s, rod, car, h) {
+    // (what stands holds the car, not the car it: src/rover/chassis.js)
+    if (!car || s.kind === STAND) return;
+    const { m, at } = car, { root } = s.tree, long = rod.length / rod.l, most = (1.3 * car.speed + 5) * h;
+    const x0 = X0[0] + root.x - at.x, y0 = X0[1] + root.y - at.y, z0 = X0[2] + root.z - at.z, x1 = X1[0] - X0[0], y1 = X1[1] - X0[1], z1 = X1[2] - X0[2];
+    const x = m[0] * x0 + m[1] * y0 + m[2] * z0, y = m[3] * x0 + m[4] * y0 + m[5] * z0, z = m[6] * x0 + m[7] * y0 + m[8] * z0;
+    const dx = m[0] * x1 + m[1] * y1 + m[2] * z1, dy = m[3] * x1 + m[4] * y1 + m[5] * z1, dz = m[6] * x1 + m[7] * y1 + m[8] * z1;
+    const wood = 0.8 * stemAt(s.tree, rod.foot / s.tree.height), met = carMeets(x, y, z, dx * long, dy * long, dz * long, wood);
+    if (!met) return;
+    s.onCar = true;
+    const flat = Math.hypot(dx, dz);
+    if (rod.pinned && y < CAR_SILL && Math.abs(x) < 1.5 && Math.abs(z) < 3.4) {
+      // its foot is under the car already: it lies as low as the sill it comes out below
+      const dir = s.dir || s.bias, gx = m[0] * dir[0] + m[1] * dir[1] + m[2] * dir[2], gz = m[6] * dir[0] + m[7] * dir[1] + m[8] * dir[2];
+      let wx = flat > 0.2 * rod.l ? dx / flat : gx, wz = flat > 0.2 * rod.l ? dz / flat : gz;
+      const w = Math.hypot(wx, wz) || 1; wx /= w; wz /= w;
+      const off = Math.min(wx ? (Math.sign(wx) * 1.45 - x) / wx : 99, wz ? (Math.sign(wz) * 3.3 - z) / wz : 99);
+      const rise = Math.max(0.04, Math.min(1.5, Math.atan2(CAR_SILL - 0.04 - y, Math.max(0.12, off)))), c = Math.cos(rise) * rod.l, u = Math.sin(rise) * rod.l;
+      const tx = wx * c - dx, ty = u - dy, tz = wz * c - dz, far = Math.hypot(tx, ty, tz);
+      if (far < 1e-5) return;
+      // torn from the ground if it has to go faster than wood can
+      if (s.kind === UPROOT && far > 14 * h * rod.l && s.tree.radius > 0.12) { rod.pinned = false; return; }
+      const go = Math.min(1, (0.9 * car.speed + 2.4) * h * 2.2 * rod.l / far);
+      outward(m, set(AT, tx, ty, tz), OUT); add(X1, OUT, go);
+      this.pressed ||= 1; MET[0][3] = 0;
+      return;
+    }
+    const deep = carExit(met, car.m, car.v, Math.abs(dy) > 0.5 * rod.l, NEAR);
+    outward(m, NEAR, OUT);
+    const k = met.at * long;
+    if (rod.pinned && !rod.stand && deep > (rod.foot > 0 ? 1.3 * car.speed + 5 : 24) * h * k) rod.pinned = false;
+    this.shove(rod, k, OUT, Math.min(deep, most));
+    const c = MET[this.pressed < MET.length ? this.pressed++ : 0];
+    c[0] = OUT[0]; c[1] = OUT[1]; c[2] = OUT[2]; c[3] = k;
+    s.pushed = met.at * rod.length + rod.foot;
+    // what lies across the bonnet slides off the side it is heavier on
+    if (!rod.pinned && car.speed > 1.5) {
+      s.carried += h;
+      if (s.carried > 0.25) {
+        const mid = x + dx * 0.6;
+        norm(outward(m, set(AT, mid < 0 ? -1 : 1, 0.35, 0.7), OUT));
+        const go = Math.min(16 * h, 5 - (dot(rod.v0, OUT) + dot(rod.v1, OUT)) * 0.5 + dot(car.v, OUT)) * h;
+        if (go > 0) { add(X0, OUT, go); add(X1, OUT, go); }
+      }
+    }
+  }
+
   // What it had to be moved out of the hull is no speed to fly off with: nothing
   // leaves the hull faster than the hull itself comes on there, and loose wood,
   // which slides along it and is crushed, a good deal slower.
@@ -1050,7 +1256,7 @@ export class TreeStrikes {
       s.resting = still;
       this.write(s, turn);
       first = Math.min(first, s.row); last = Math.max(last, s.row);
-      if (done) { s.live = false; s.resting = false; came = came || s.kind !== STAND; if (s.leans) this.leaning.push(s); }
+      if (done) { s.live = false; s.resting = false; came = came || s.kind !== STAND; if (s.onCar && this.car) { this.rests.push(s); (this.restsAt ??= new THREE.Vector3()).copy(this.car.at); } else if (s.leans) this.leaning.push(s); }
       return !done;
     });
     if (this.stale) this.index();
@@ -1149,7 +1355,7 @@ export class TreeStrikes {
       if (!s || (s.kind !== UPROOT && s.kind !== SNAP)) continue;
       const rod = s.b || s.a, r = s.tree.root, x = r.x + rod.p0[0], y = r.y + rod.p0[1], z = r.z + rod.p0[2];
       if ((x - foot.x) ** 2 + (y - foot.y) ** 2 + (z - foot.z) ** 2 > (rod.length + 3) ** 2 || dot(rod.s, s.up) > 0.75) continue;
-      logs.push({ kind: s.kind, length: rod.length, radius: stemAt(s.tree, rod.foot / s.tree.height), basePos: new THREE.Vector3(x, y, z),
+      logs.push({ kind: s.kind, length: rod.length, down: rod.landed ? Math.max(rod.settle, rod.still > 0.5 ? 1 : 0) : 0, radius: stemAt(s.tree, rod.foot / s.tree.height), basePos: new THREE.Vector3(x, y, z),
         tipPos: new THREE.Vector3(x + rod.s[0] * rod.length, y + rod.s[1] * rod.length, z + rod.s[2] * rod.length) });
     }
     return logs;

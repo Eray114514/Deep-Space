@@ -3,8 +3,11 @@
 // placement shader left in the instance's last lane. Trees nothing has
 // happened to carry a positive number there and pay for one comparison.
 import { HULL_LOFT, HULL_WING } from '../../../vegetation/ship-hull-shape.js';
+import { CAR_BOXES } from '../../../vegetation/car-hull-shape.js';
 
 const num = (x) => x.toFixed(3), vec = (v) => `vec4f(${v.map(num).join(', ')})`;
+// a corner of one of the car's boxes, low or high
+const vec3 = ([w, low, high, front, back], k) => `vec3f(${(k ? [w, high, back] : [-w, low, front]).map(num).join(', ')})`;
 
 // for the uniforms of whoever includes this
 export const STRIKE_LAYOUT = [
@@ -13,6 +16,9 @@ export const STRIKE_LAYOUT = [
   // where the hull is (w: whether there is one) and how it is turned
   ['uHullAt', 'vec4f'],
   ['uHullTurn', 'vec4f'],
+  // and the same of the car
+  ['uCarAt', 'vec4f'],
+  ['uCarTurn', 'vec4f'],
   // the wind it stands on: the place under it and how far that reaches, and how hard it blows
   ['uDownwash', 'vec4f'],
   ['uDownwashPush', 'f32'],
@@ -117,6 +123,25 @@ fn hullOut(p: vec3f) -> vec4f {
   return vec4f(out, d);
 }
 
+// The car, a box on a box: the way out of her and how far off her skin that is.
+fn carOut(p: vec3f) -> vec4f {
+  var best = vec4f(0.0, 1.0, 0.0, 1e3);
+  for (var i = 0; i < 2; i++) {
+    let low = select(${vec3(CAR_BOXES[1], 0)}, ${vec3(CAR_BOXES[0], 0)}, i == 0);
+    let high = select(${vec3(CAR_BOXES[1], 1)}, ${vec3(CAR_BOXES[0], 1)}, i == 0);
+    let q = p - 0.5 * (low + high);
+    let d = abs(q) - 0.5 * (high - low);
+    let far = max(d.x, max(d.y, d.z));
+    if (far >= best.w) { continue; }
+    best.w = far;
+    // (never down: under her is the ground)
+    if (d.y > max(d.x, d.z) && q.y > 0.0) { best = vec4f(0.0, 1.0, 0.0, far); }
+    else if (d.x > d.z) { best = vec4f(select(-1.0, 1.0, q.x > 0.0), 0.0, 0.0, far); }
+    else { best = vec4f(0.0, 0.0, select(-1.0, 1.0, q.z > 0.0), far); }
+  }
+  return best;
+}
+
 // Where a point of a struck tree is now: p from the root and n, as the tree was
 // grown, high along its stem and arm out from it, in metres.
 fn struckVertex(s: Struck, base: vec3f, up: vec3f, p: vec3f, n: vec3f, high: f32, arm: f32, leaf: f32, flutter: f32, rand: f32) -> TreeDeform {
@@ -183,6 +208,18 @@ fn struckVertex(s: Struck, base: vec3f, up: vec3f, p: vec3f, n: vec3f, high: f32
       if (inside > 0.0) {
         at += turnBy(U.uHullTurn, hull.xyz) * min(inside, 1.5);
         cut = min(cut, 1.5 - inside);
+      }
+    }
+  }
+  if (U.uCarAt.w > 0.5) {
+    let q = vec4f(-U.uCarTurn.xyz, U.uCarTurn.w);
+    let place = turnBy(q, base + at - normal * core - U.uCarAt.xyz);
+    if (dot(place, place) < 20.0) {
+      let car = carOut(place);
+      let inside = 0.05 + core - car.w;
+      if (inside > 0.0 && place.y > 0.3) {
+        at += turnBy(U.uCarTurn, car.xyz) * min(inside, 0.8);
+        cut = min(cut, 0.8 - inside);
       }
     }
   }
