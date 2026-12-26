@@ -748,7 +748,7 @@ fn columnTop(w: Column) -> f32 {
   let moisture = w.bounds.z - 460.0 * (1.0 - smoothstep(-605.0, 135.0, w.bounds.z)) * (1.0 - smoothstep(0.53, 1.18, w.bounds.y));
   let short = deficit - 553.0 - min(65.0, moisture) - 0.28 * max(0.0, moisture - 65.0);
   let tower = select(0.0, (min(6565.0 - 1.2 * short, 6875.0 - 2.1 * short)) * w.bounds.y, short < 1200.0);
-  return min(10700.0, max(max(sheet, tower), select(select(0.0, PAVED_TOP, w.drift.w > 1.0), fairTop(w), fair > 0.0)));
+  return min(10700.0, max(max(sheet, tower), max(select(0.0, PAVED_TOP, w.drift.w > 1.0), select(0.0, fairTop(w), fair > 0.0))));
 }
 
 // How much of the cloud at a height belongs to the raised middle sheet, 0 to 1.
