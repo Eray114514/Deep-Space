@@ -59,6 +59,7 @@ export class Chassis {
     this.wading = 0;
     this.grounded = 0;
     this.asleep = false;
+    this.lost = 0;                           // of the hold its wheels ask for, the share there is not
     this.spare = 0;
     this.speed = 0;
   }
@@ -93,8 +94,10 @@ export class Chassis {
     this.spare = Math.min(this.spare + dt, .1);
     while (this.spare >= STEP) { this.spare -= STEP; this.step(STEP); }
     // parked and still: leave it be, so it never creeps down a slope overnight
-    this.still = this.velocity.lengthSq() < .003 && this.spin.lengthSq() < .002 && this.grounded > 3 ? (this.still ?? 0) + dt : 0;
-    if (this.still > 1.2 && input.hand && !input.throttle && !this.afloat) { this.asleep = true; this.velocity.set(0, 0, 0); this.spin.set(0, 0, 0); }
+    // (tyres that ask for no more than the ground gives stand on a slope, though those uphill are light and slip; what is left of its speed there is only the give of them)
+    const stands = input.hand && !input.throttle && this.lost < .25;
+    this.still = this.velocity.lengthSq() < (stands ? .03 : .003) && this.spin.lengthSq() < .002 && this.grounded > 3 ? (this.still ?? 0) + dt : 0;
+    if (this.still > (stands ? .35 : 1.2) && input.hand && !input.throttle && !this.afloat) { this.asleep = true; this.velocity.set(0, 0, 0); this.spin.set(0, 0, 0); }
     this.disturbed = false;
   }
 
@@ -123,7 +126,7 @@ export class Chassis {
     if (throttle * ahead < 0 && v > .8) { brake = Math.max(brake, Math.abs(throttle)); throttle = 0; }
     const limit = throttle < 0 ? 9 : top;
     const pull = throttle * share * Math.min(input.boost ? 8.4 : 6.6, (input.boost ? 118 : 72) / Math.max(v, 1)) * (1 - smooth(limit * .9, limit, v));
-    let down = 0, load = 0, bite = 0;
+    let down = 0, load = 0, bite = 0, short = 0;
     this.scrape = 0;
 
     for (const w of this.wheels) {
@@ -209,6 +212,7 @@ export class Chassis {
       let fs = -across * share * (Math.abs(across) < .4 ? 60 : 26);
       const total = Math.hypot(fl, fs), scale = total > most ? most / total : 1;
       const lost = total > most ? 1 - scale : 0;
+      short += lost;
       w.slip += (Math.max(lost, Math.min(1, Math.abs(across) / 5)) * Math.min(1, Math.abs(along) / 3 + Math.abs(fl) / Math.max(most, 1)) - w.slip) * Math.min(1, dt * 12);
       fl *= scale; fs *= scale;
       _a.copy(_n).multiplyScalar(press);
@@ -222,6 +226,7 @@ export class Chassis {
     }
     this.grounded = load;
     if (load) this.bite = bite / load;
+    this.lost = load ? short / load : 1;
 
     // the hull on the ground
     for (const [x, y, z, rub] of HULL) {

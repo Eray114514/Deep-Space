@@ -78,6 +78,15 @@ for (const deg of [25, 38, 45]) {
   assert.ok(c.position.z < -50 && lean < .6, `crosses boulders: ${c.position.z}, lean ${lean}`);
   log('boulders to 57 cm', 'crossed', (-c.position.z).toFixed(0), 'm, leaned', (lean * 57.3).toFixed(0), 'deg, worst jolt', (jolt / 9.81).toFixed(1), 'g');
 }
+// left on a slope it stays where it was left, on whatever it still has a hold of (src/rover/rover.js sets it down up to 33 degrees)
+for (const [deg, grip] of [[20, .62], [28, .62], [31, .72], [33, .86], [33, 1]]) for (const across of [false, true]) {
+  const k = Math.tan(deg * Math.PI / 180), c = g(make(across ? (x) => x * k : (x, z) => -z * k, { grip: () => grip }), 9.81);
+  c.settle(0, 0, 0); run(c, 1.5, { hand: true });
+  const at = c.position.clone(); run(c, 20, { hand: true });
+  const crept = c.position.distanceTo(at);
+  if (!across) log(`parked on ${deg} degrees`, `grip ${grip}, crept ${(100 * crept).toFixed(1)} cm in 20 s`);
+  assert.ok(crept < .05, `stays put on ${deg} degrees at grip ${grip}: ${crept}`);
+}
 { // a wall two metres high stops it
   const c = g(make((x, z) => (z < -12 ? 2 : 0)), 3.14);
   c.settle(0, 0, 0);

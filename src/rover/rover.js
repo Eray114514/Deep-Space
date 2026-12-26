@@ -22,7 +22,7 @@ const { clamp, lerp, smoothstep, smootherstep } = THREE.MathUtils;
 const V = THREE.Vector3, Q = THREE.Quaternion, M = THREE.Matrix4;
 const UP = new V(0, 1, 0), RIGHT = new V(1, 0, 0);
 const REACH_DOOR = 1.5;                         // how near a door one has to stand
-const STEEP = 17, NEAREST = 7, FURTHEST = 42;   // degrees; metres from the player a pad may be
+const STEEP = 33, NEAREST = 7, FURTHEST = 42;   // degrees; metres from the player a pad may be
 const DRIVES = 420;                             // metres it comes by itself
 const PODS = [[3.35, .24, 3.15], [-3.35, .24, 3.15], [3.35, .24, -3.15], [-3.35, .24, -3.15]];
 // the seat as the driver's body knows it: its hinge and the floor before it; and a hand on the yoke, from its hub
@@ -173,7 +173,9 @@ export class MotorPool {
     }
     const mean = sy / n, gx = sxy / sxx, gz = szy / szz;
     if (deep > .35) return 'water';
-    if (Math.atan(Math.hypot(gx, gz)) * 180 / Math.PI > STEEP) return 'steep';
+    // what its brakes hold it on, with some to spare: less on ice and loose sand than on turf
+    const slope = Math.atan(Math.hypot(gx, gz)) * 180 / Math.PI;
+    if (slope > Math.min(STEEP, Math.atan(.86 * patch.grip()) * 180 / Math.PI)) return 'steep';
     if (hs.some(([x, z, y]) => Math.abs(y - mean - gx * x - gz * z) > .62)) return 'rough';
     const me = patch.toPatch(walk.posLocal, _a);
     if (Math.hypot(me.x, me.z) < NEAREST) return 'close';
