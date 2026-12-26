@@ -225,10 +225,27 @@ const BREAKUP_CLOSE = vec3f(${BREAKUP.close.join(', ')});
 // bank is a round lump, as far from the next one as that is from the one after.
 // They are read coarse: their own detail would tear the air to hair.
 struct Folds { at: vec3f, eddies: vec4f }
+// Between two texels a sampler knows 256 places and no more. These lie tens of miles
+// apart and tell how many hundred miles the air has come: whole banks of cloud would
+// leap by a quarter of a mile whenever the weather moved on by one such step.
+fn stirredAt(p: vec3f) -> vec4f {
+  let size = vec3i(textureDimensions(uDetailNoise, 2));
+  let at = fract(p) * vec3f(size) - 0.5;
+  let f = fract(at);
+  let a = (vec3i(floor(at)) + size) % size;
+  let b = (a + 1) % size;
+  let low = mix(
+    mix(textureLoad(uDetailNoise, a, 2), textureLoad(uDetailNoise, vec3i(b.x, a.yz), 2), f.x),
+    mix(textureLoad(uDetailNoise, vec3i(a.x, b.y, a.z), 2), textureLoad(uDetailNoise, vec3i(b.xy, a.z), 2), f.x), f.y);
+  let high = mix(
+    mix(textureLoad(uDetailNoise, vec3i(a.xy, b.z), 2), textureLoad(uDetailNoise, vec3i(b.x, a.y, b.z), 2), f.x),
+    mix(textureLoad(uDetailNoise, vec3i(a.x, b.yz), 2), textureLoad(uDetailNoise, b, 2), f.x), f.y);
+  return mix(low, high, f.z);
+}
 fn foldedAir(flow: vec3f) -> Folds {
   let place = cloudRotate1(flow);
-  let stir = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate2(flow) / ${FOLDS.stir}.0 + 0.61, 2.0).rgb - 0.496;
-  let eddies = textureSampleLevel(uDetailNoise, sDetailNoise, (place + ${FOLDS.bend}.0 * stir) / ${FOLDS.eddies}.0 + 0.37, 2.0) - 0.496;
+  let stir = stirredAt(cloudRotate2(flow) / ${FOLDS.stir}.0 + 0.61).rgb - 0.496;
+  let eddies = stirredAt((place + ${FOLDS.bend}.0 * stir) / ${FOLDS.eddies}.0 + 0.37) - 0.496;
   return Folds(place + ${FOLDS.carry[0]}.0 * stir + ${FOLDS.carry[1]}.0 * eddies.gbr, eddies);
 }
 
