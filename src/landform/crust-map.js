@@ -103,7 +103,9 @@ export function createCrustMap({ seed, land = 0.36, shelf = 0.09, activity = 0.6
     let volcano = 0;
     for (const c of cones) {
       const q = 2 - 2 * (x * c.x + y * c.y + z * c.z), r2 = c.r * c.r * 2.4; if (q > r2) continue;
-      volcano = Math.max(volcano, (1 - Math.sqrt(q / r2)) * (1 - 0.5 * c.age));
+      // (no mountain in the sea is a round one: slides, rifts and lesser vents have shaped its shore)
+      const lobe = 0.8 * B.noise(x * 15, y * 15 + 9 * c.age, z * 15) + A.noise(x * 27 + 9 * c.age, y * 27, z * 27) + 0.62 * B.noise(x * 61, y * 61, z * 61) + 0.4 * C.noise(x * 140, y * 140, z * 140);
+      volcano = Math.max(volcano, (1 - Math.sqrt(q / r2) * (1 + 0.66 * lobe)) * (1 - 0.5 * c.age));
     }
     out.arc = arc * smooth(-0.05, 0.55, A.noise(x * 31, y * 31, z * 31 + 4) + 0.35 * strand);
     out.volcano = volcano;
