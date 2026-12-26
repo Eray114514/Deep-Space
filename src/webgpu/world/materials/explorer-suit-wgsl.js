@@ -425,11 +425,16 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   let wood = woodLight(in.vRoof, leafGlowToward(dot(normal, woodUp), dot(woodUp, lights.directionalLights[0].direction), dot(normal, lights.directionalLights[0].direction)));
   material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(geometryNormal, geometryViewDir))));
   var directLight: IncidentLight;
+  var lit = vec3f(0.0);
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
-    // the lamp on the brow shines past the one who wears it
-    directLight.color *= mix(0.45 * smoothstep(0.40, 1.15, length(pointLight.position - geometryPosition)), 1.0, U.room);
+    // The lamp on the brow shines past the one who wears it. Seen from beside
+    // them it would only rake the cloth: what lights the legs is the lit ground.
+    let below = length(pointLight.position - geometryPosition);
+    let aside = smoothstep(0.35, 0.90, length(pointLight.position));
+    directLight.color *= mix(0.45 * smoothstep(0.40, 1.15, below) * mix(1.0, 0.06, aside), 1.0, U.room);
+    lit += pointLight.color * (0.055 * aside * (1.0 - U.room) * smoothstep(0.1, 1.6, below) * (0.60 - 0.40 * dot(geometryNormal, woodUp)));
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {
@@ -460,6 +465,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     let side = dot(geometryNormal, normalize(lights.directionalLights[0].direction * 0.8 + woodUp * 0.5));
     irradiance *= mix(0.55, 1.30, smoothstep(-0.9, 1.0, side));
   }
+  irradiance += lit;
   iblIrradiance *= wood.sky;
   radiance *= wood.sky;
   let ray = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir, geometryNormal), frame.viewMatrix);
