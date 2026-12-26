@@ -1,3 +1,10 @@
+// How much cloud stands at a point of the sky, for each kind of cloud.
+//
+// Two things in it are reworked from three-geospatial's clouds.glsl
+// (https://github.com/takram-design-engineering/three-geospatial, MIT License,
+// Copyright (c) 2024 Shota Matsuda): the rounding of a cloud's top ("rounded")
+// and cover setting the threshold its shape has to pass. The weather, the kinds
+// of cloud, the scales in metres and the light are this project's.
 import { CLOUD_SPECIES } from './cloud-species.js';
 import { sampleWeatherAtlas } from './weather-atlas.js';
 import { cloudNoiseDistribution } from './cloud-noise.js';

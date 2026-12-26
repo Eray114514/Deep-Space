@@ -353,7 +353,8 @@ const SCAN_LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 
 // An aerial scan laid without a repeat: each cell of a hexagonal grid takes
 // the scan from its own random place and the three nearest cells are blended
-// (Heitz & Neyret; Mikkelsen's hex tiling). The tile argument is the absolute tile of the
+// (Heitz & Neyret; the weights of the three are from Mikkelsen's hextile-demo,
+// MIT License, Copyright (c) 2022 mmikk). The tile argument is the absolute tile of the
 // chart origin, so the cells stay put when the eye crosses a tile.
 fn scanHash(p: vec2f) -> vec2f {
   let q = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));

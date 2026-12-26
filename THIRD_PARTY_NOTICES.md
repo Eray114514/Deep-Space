@@ -100,17 +100,44 @@ royalty-free / CC0 audio. The game runs normally with the directory removed
 
 ## Code from other projects
 
-All of it is under the MIT License, whose text follows the table or stands in
-the file named.
+What of other people's code is in here, and how much of it is left as it was.
+Unless a row says otherwise it is under the MIT License, whose text follows.
 
-| Project | Copyright | What is here |
+**Used as it is**
+
+| Project | Copyright | What for |
 | --- | --- | --- |
-| [Three.js](https://github.com/mrdoob/three.js) | (c) 2010-2026 Three.js Authors | `vendor/` |
-| [EZ-Tree](https://github.com/dgreenheck/ez-tree) | (c) 2024 Daniel Greenheck | `vendor/ez-tree/` (its `LICENSE` is there) |
-| [Solstice](https://github.com/SamG-Coder/solstice) | (c) 2026 SamG-Coder | Parts of the tree, bark and meadow generators: `src/vegetation/procgen/`, `src/vegetation/tree-atlas.js` |
-| [The Long Silence](https://github.com/achimala/TheLongSilence) | (c) 2026 Anshu Chimala | The cockpit's holographic material: `src/halcyon/ship/cockpit/holo.js` |
-| [three-geospatial](https://github.com/takram-design-engineering/three-geospatial) | (c) 2024 Shota Matsuda | Parts of the cloud shape (`src/cloud/THIRD-PARTY-NOTICES.md`) |
-| [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | (c) 2026 Advanced Micro Devices, Inc. | FSR upscaling: `src/webgpu/post/fsr/` (`LICENSE-FSR.txt`) |
+| [Three.js](https://github.com/mrdoob/three.js) | (c) 2010-2026 Three.js Authors | The 3D library, in `vendor/`, with the loaders the build adds |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) | (c) 2016-2026 Arseny Kapoulkine | Its decoder comes with Three.js and unpacks the models |
+| [Basis Universal](https://github.com/BinomialLLC/basis_universal) | (c) Binomial LLC, Apache License 2.0 | Its transcoder, `assets/vendor/basis/`, unpacks textures (`LICENSE` beside it) |
+
+**Translated to this game's renderer**
+
+| Project | Copyright | What was done with it |
+| --- | --- | --- |
+| [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | (c) 2026 Advanced Micro Devices, Inc. | FSR upscaling, `src/webgpu/post/fsr/`: AMD's shaders rewritten in WGSL and regrouped into fewer passes (`LICENSE-FSR.txt`) |
+| [SMAA](https://github.com/iryoku/smaa) | (c) 2013 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro, Diego Gutierrez | Edge smoothing, `src/webgpu/post/smaa/`: Three.js's version rewritten in WGSL, with its lookup textures unchanged |
+| [Three.js](https://github.com/mrdoob/three.js) | as above | Its standard lighting, `src/webgpu/world/standard-wgsl.js` and `three-chunks-wgsl.js`: rewritten in WGSL, then extended |
+
+**Started from, and changed since**
+
+| Project | Copyright | What is left of it |
+| --- | --- | --- |
+| [Solstice](https://github.com/SamG-Coder/solstice) | (c) 2026 SamG-Coder | Grass (`src/vegetation/procgen/meadow.js`): the numbers of the first four breeds, the flower colours and the way a tuft fans out. The curve of a blade, the other breeds, the leaves seen close up and the levels of detail are this project's. Trees (`src/vegetation/procgen/`): the growers were written anew; from the first version there remain the step by which a shoot wanders, turns up and sags, the ridges of a root flare and some leaf colours. Bark (`src/vegetation/tree-atlas.js`): the painted oak, pine, birch, beech and fir, reworked as maps of brightness |
+| [three-geospatial](https://github.com/takram-design-engineering/three-geospatial) | (c) 2024 Shota Matsuda | The function that rounds the top of a cloud and the way cover sets its threshold, a few lines of `src/cloud/production-shape.js` |
+| [hextile-demo](https://github.com/mmikk/hextile-demo) | (c) 2022 mmikk | How three neighbouring cells share a point, a few lines of `src/webgpu/world/materials/terrain-wgsl.js` |
+| [Hash without Sine](https://www.shadertoy.com/view/4djSRW) | (c) 2014 David Hoskins | One-line random functions in several shaders |
+
+**Ideas only, no code**
+
+Written here from what the papers and talks describe: light scattered more than
+once in air (Hillaire), bloom and the colour of light in crevices (Jimenez),
+textures laid without a repeat (Heitz and Neyret), how the sea reflects
+(Bruneton), choppy waves (Tessendorf), simplex noise (Gustavson), ridges that
+erode as they build (Inigo Quilez), and the spacing of a flock of geese (Maeng
+and others).
+
+The MIT License:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy
 > of this software and associated documentation files (the "Software"), to deal
@@ -129,6 +156,11 @@ the file named.
 > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
+
+## Typeface
+
+Barlow and Barlow Semi Condensed, (c) 2017 The Barlow Project Authors, under the
+SIL Open Font License 1.1 (`assets/fonts/OFL-Barlow.txt`).
 
 ## Quixel Megascans
 

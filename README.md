@@ -151,4 +151,5 @@ npm run build       # 测试后生成可直接部署的 dist/
 
 - **配乐与电台**（`assets/audio/`）：由 Google DeepMind Lyria 与 Suno 生成，仅限非商业使用。Fork 后如需商用，请替换为自有或 CC0 曲目；删掉这个目录，游戏照常运行。
 - **Quixel Megascans 扫描素材**：许可禁止单独再分发，所以不在本仓库里，由独立资源站 `dp-assets.eray.top` 提供。缺失时游戏回退到 CC0 或程序化效果。
-- **CC0 贴图**来自 [Poly Haven](https://polyhaven.com/) 和 [ambientCG](https://ambientcg.com/)；[Three.js](https://threejs.org/) 以 MIT 许可内置于 `vendor/`。
+- **CC0 贴图**来自 [Poly Haven](https://polyhaven.com/) 和 [ambientCG](https://ambientcg.com/)。
+- **用到的开源代码**：[Three.js](https://threejs.org/) 等库原样使用；抗锯齿和超分辨率由 SMAA、AMD FSR 移植而来；草、树皮和树的一小部分由 [Solstice](https://github.com/SamG-Coder/solstice) 改写而来。每一处留下了多少、改了什么，都写在第三方说明里。

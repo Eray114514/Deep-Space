@@ -1,6 +1,6 @@
 // Meshes a grown plant (./tree-grower.js): its wood as tubes, its sprigs as
 // folded cards. The ridges of the root flare and the swellings of thick stems
-// go back to a port of Solstice's tree.rs
+// are reworked from Solstice's tree.rs
 // (https://github.com/SamG-Coder/solstice, MIT License, Copyright (c) Sam G).
 import { fbm3, smoothstep, vnoise3 } from './noise.js';
 import { UP, add, cross, dot, lerp3, len, madd, norm, perpendicular, rotate, scale, sub } from './vec3.js';

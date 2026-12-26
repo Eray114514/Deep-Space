@@ -3,12 +3,15 @@
 // odd flower. One patch is instanced many times per square metre by the
 // scatter / GPU field, which tints each instance with the ground colour.
 //
-// Method and numbers are ported from Solstice
+// It began as a port of Solstice
 // (https://github.com/SamG-Coder/solstice, crates/solstice-procgen/src/foliage/
 // grass.rs, weed.rs and grass/*.grass), MIT License, Copyright (c) Sam G.
-// Changed for this engine: blades are untextured strips (two vertices a row,
-// the fold carried by the normals), colours are vertex multipliers about the
-// instance tint, and the patch is a small disc so it can be instanced.
+// Kept from it: the numbers of the first four breeds, the flower colours and the
+// way a tuft fans out. Changed since: how a blade curves and twists, the other
+// breeds, the leaves close by (hand-blades.js, hand-weeds.js), the levels of
+// detail; blades are untextured strips (two vertices a row, the fold carried by
+// the normals), colours are vertex multipliers about the instance tint, and the
+// patch is a small disc so it can be instanced.
 
 import * as THREE from 'three';
 import { handPatch } from './hand-blades.js';

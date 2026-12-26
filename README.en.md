@@ -153,4 +153,5 @@ The following are not covered by it; see the [third-party notices](THIRD_PARTY_N
 
 - **Score and radio** (`assets/audio/`): generated with Google DeepMind Lyria and Suno, for non-commercial use only. If you fork for commercial use, replace them with your own or CC0 tracks. The game runs fine without this folder.
 - **Quixel Megascans scans**: their licence forbids redistributing them on their own, so they aren't in this repository. A separate host, `dp-assets.eray.top`, serves them, and without them the game falls back to CC0 or procedural looks.
-- **CC0 textures** come from [Poly Haven](https://polyhaven.com/) and [ambientCG](https://ambientcg.com/). [Three.js](https://threejs.org/) is vendored in `vendor/` under its MIT license.
+- **CC0 textures** come from [Poly Haven](https://polyhaven.com/) and [ambientCG](https://ambientcg.com/).
+- **Open source code**: [Three.js](https://threejs.org/) and the libraries that come with it are used as they are; anti-aliasing and upscaling are ported from SMAA and AMD FSR; parts of the grass, the bark and, to a small extent, the trees were reworked from [Solstice](https://github.com/SamG-Coder/solstice). The notices say what is left of each and what was changed.
