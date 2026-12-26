@@ -59,8 +59,6 @@ registerWebGPUPort('waterfall', portWaterfall);
 registerWebGPUPort('fall-mist', portFallMist);
 registerWebGPUPort('landing-bits', portLandingBits);
 registerWebGPUPort('lift-jets', portLiftJets);
-import { portShipHolo } from './ship-holo-wgsl.js';
-registerWebGPUPort('ship-holo', portShipHolo);
 import { portShipGlass } from './ship-glass-wgsl.js';
 registerWebGPUPort('ship-glass', portShipGlass);
 import { portGlassDrops, portGlassMist } from './glass-rain-wgsl.js';
