@@ -954,7 +954,7 @@ export class SurfaceGameplay {
 
   // One hand (or both, in a breaststroke) catching the water.
   onSwimStroke({ sprint = 0 } = {}) {
-    this._playSfx('step_water', { gain: 0.15 + 0.09 * sprint, pitch: 0.8 + Math.random() * 0.1 });
+    this._playSfx('swim_stroke', { gain: 0.19 + 0.09 * sprint, pitch: 0.96 + 0.11 * sprint });
   }
 
   onWalkJump() {
@@ -1166,7 +1166,8 @@ export class SurfaceGameplay {
           if (shoreAlt < 26) seaGain = (1 - shoreAlt / 26) * 0.36;
         }
       }
-      audio.sfx.loop('sea', seaGain, 1.1);
+      const surf = audio.samples?.bed('surf', seaGain, 1.1);
+      audio.sfx.loop('sea', surf ? 0 : seaGain, 1.1);
     }
 
     // Update Walk-Mode Tactical HUD

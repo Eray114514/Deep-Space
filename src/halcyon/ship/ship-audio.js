@@ -1,4 +1,4 @@
-// HALCYON VII ship sounds, synthesized like the rest of the game's audio.
+// HALCYON VII ship sounds, placed relative to the listener.
 //
 // Two layers on the flight audio context:
 //   bed     the cabin itself: life-support hum, air through the vents (louder
@@ -93,7 +93,8 @@ export class ShipAudio {
     const live = s.paused ? 0 : 1;
     const aboard = s.aboard ? 1 : 0;
     const level = 0.45 + 0.55 * (s.cabin ?? 1);
-    set(this.bed.gain, live * aboard * 0.045 * level, 0.6);
+    const cabin = this.flight.samples?.bed('cabin', live * aboard * .15 * level, .6, 1, this.bus);
+    set(this.bed.gain, live * aboard * (cabin ? .009 : .045) * level, .6);
     let nearFan = 0;
     if (s.listener) {
       for (const [x, , z] of FANS) {
@@ -181,6 +182,12 @@ export class ShipAudio {
         break;
       case 'ramp-open':
       case 'ramp-close': {
+        const ramp = this.flight.samples?.play(event.type, .66, { out });
+        if (ramp) {
+          this.ramp?.stop(.07);
+          this.ramp = ramp;
+          break;
+        }
         // The ramp is the aft pressure door: magnetic locks, an electric
         // drive, and in vacuum the containment field that holds the air.
         // Timed to ship-view.js: RAMP_TRAVEL_SECONDS (5.2 s) with the swing

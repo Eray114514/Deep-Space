@@ -1,7 +1,7 @@
-// Procedural ship and traversal audio. Every sound is synthesized at runtime:
-// no downloaded samples, no copyright/licensing dependency, and engine tone can
-// follow actual simulation state continuously.
-
+// Flight and traversal mix. One-shots follow control events and sustained
+// sounds follow the simulation, with synth voices available during loading.
+import { Samples } from './audio/samples.js';
+import { PULSE_TIMING } from './transit.js';
 import { mixBus } from './audio-mix.js';
 import { makeRng } from './rng.js';
 import { ProceduralSfx } from './audio/sfx.js';
@@ -43,6 +43,8 @@ export class FlightAudio {
     this.disposed = false;
     this._stepRng = makeRng('audio:footstep:v1');
     this._stepFoot = 0;
+    this.forestRng = makeRng('audio:woodland:v1');
+    this.callIn = 3;
   }
 
   async unlock() {
@@ -83,6 +85,7 @@ export class FlightAudio {
 
     // Procedural synthesized foley (footsteps, weapon, rain, thunder) on its own bus.
     this.sfx = new ProceduralSfx();
+    this.samples = this.sfx.samples = new Samples(ctx, this.master);
     this.sfx.attach(ctx, this.master, 1.15);
     this.sfx.prewarm(['step_deck', 'step_hangar', 'step_metal', 'step_concrete',
       'step_grass', 'step_sand', 'step_snow', 'step_water',
@@ -299,17 +302,27 @@ export class FlightAudio {
   pulseCharge(k) {
     if (this.disposed || !this.ready || !this.ctx || !this.chargeGain) return;
     const now = this.ctx.currentTime;
-    if (k < 0) {
+    // Zero is the tap window. Start only once there is charge, and never
+    // restart the attack when the input stays down at full charge.
+    if (k <= 0 || this.paused) {
+      this.charging?.stop();
+      this.charging = null;
       this.chargeGain.gain.setTargetAtTime(0, now, 0.04);
       this.chargeLevel = -1;
       return;
     }
     const level = Math.max(0, Math.min(1, k));
-    this.chargeGain.gain.setTargetAtTime(this.paused ? 0 : 0.035 + 0.11 * level, now, 0.06);
+    if (!this.charging) {
+      this.charging = this.samples.play('pulse-charge', .9, {
+        loop: true, loopStart: PULSE_TIMING.fullCharge, offset: level * PULSE_TIMING.fullCharge,
+      });
+    }
+    this.chargeGain.gain.setTargetAtTime(this.charging ? 0 : .035 + .11 * level, now, .03);
+    this.chargeLevel = level;
+    if (this.charging) return;
     this.chargeOsc.frequency.setTargetAtTime(46 + 70 * level, now, 0.08);
     this.chargeBeat.frequency.setTargetAtTime(93 + 147 * level + 2.5, now, 0.08);
     this.chargeFilter.frequency.setTargetAtTime(380 + 2600 * level * level, now, 0.08);
-    this.chargeLevel = level;
   }
 
   voyageVoice() {
@@ -335,15 +348,21 @@ export class FlightAudio {
       this.noiseBurst({ duration: 0.30, gain: 0.076 * gain, from: 430, to: 940, q: 0.55 });
       this.tone({ from: 74, to: 42, duration: 0.48, gain: 0.078 * gain, type: 'sine', delay: 0.055 });
     } else if (kind === 'pulse') {
-      // inhale -> low thump on the fold -> airy release; a charged fold is
-      // deeper, louder and longer
-      const p = Math.max(1, options.power || 1), k = p - 1;
-      this.noiseBurst({ duration: 0.2, gain: 0.07, from: 2600, to: 420, q: 0.8 });
-      this.tone({ from: 140, to: 62, duration: 0.2, gain: 0.07, type: 'triangle', lowpass: 700 });
-      this.tone({ from: 74 - k * 30, to: 31 - k * 10, duration: 0.55 + k * 0.9, gain: 0.26 + k * 0.12, type: 'sine', lowpass: 180, delay: 0.2 });
-      this.noiseBurst({ duration: 0.75 + k * 1.1, gain: 0.12 + k * 0.08, from: 380, to: 3600 + k * 2000, q: 0.45, delay: 0.22 });
-      this.tone({ from: 260, to: 520, duration: 0.6, gain: 0.03, type: 'sine', lowpass: 1600, delay: 0.28 });
+      const charge = clamp01(options.charge ?? ((options.power || 1) - 1) / .55);
+      const delay = options.delay ?? PULSE_TIMING.jumpStart;
+      this.pulseThrust?.stop();
+      this.pulseGrains?.stop();
+      this.pulseThrust = this.samples.play('pulse-thrust', .9 * (.82 + .13 * charge), { delay });
+      if (this.pulseThrust) {
+        this.pulseGrains = charge > .001 ? this.samples.play('pulse-grains', .9 * 1.05 * charge, { delay }) : null;
+      } else {
+        this.noiseBurst({ duration: .32, gain: .16, from: 5800, to: 680, q: .7, delay });
+      }
     } else if (kind.startsWith('voyage-')) {
+      if (kind === 'voyage-charge' || kind === 'voyage-enter' || kind === 'voyage-exit') {
+        this.voyageLayer?.stop(.13);
+        this.voyageLayer = kind === 'voyage-exit' ? null : this.samples.play(kind, .84);
+      }
       this.voyageVoice()[kind.slice(7)]();
     } else if (kind === 'warp-spool') {
       // reactor spool over the 3 s spool phase
@@ -409,6 +428,9 @@ export class FlightAudio {
       this.tone({ from: 1160, to: 390, duration: 0.078, gain: 0.065, type: 'sawtooth', lowpass: 3400 });
       this.noiseBurst({ duration: 0.045, gain: 0.026, from: 3600, to: 1300, q: 1.25 });
     } else if (kind === 'water-splash') {
+      if (this.ctx.currentTime - (this.lastSplash ?? -Infinity) < .25) return;
+      this.lastSplash = this.ctx.currentTime;
+      if (this.samples.play('splash', .4)) return;
       this.noiseBurst({ duration: 0.32, gain: 0.085, from: 1600, to: 420, q: 0.48 });
     } else if (kind === 'chute-exit') {
       this.tone({ from: 114, to: 51, duration: .13, gain: .15, lowpass: 380 });
@@ -416,9 +438,12 @@ export class FlightAudio {
       this.noiseBurst({ duration: .34, from: 550, to: 2400, gain: .26, q: .6 });
       this.noiseBurst({ duration: .16, from: 2200, to: 570, gain: .16, delay: .14 });
     } else if (kind === 'chute-open') {
+      this.canopyOpen = this.samples.play('chute', 1.45);
+      if (this.canopyOpen) return;
       this.noiseBurst({ duration: .15, gain: .39, from: 3400, to: 1250, q: .83 });
       this.noiseBurst({ duration: .34, gain: .32, from: 620, to: 3100, q: .68, delay: .10 });
     } else if (kind === 'chute-load') {
+      if (this.canopyOpen) { this.canopyOpen = null; return; }
       this.noiseBurst({ duration: .17, gain: .57, from: 1350, to: 290, q: .65 });
       this.tone({ from: 108, to: 38, duration: .29, gain: .31, type: 'sine', lowpass: 240 });
       this.noiseBurst({ duration: .51, gain: .31, from: 2600, to: 720, delay: .07 });
@@ -447,7 +472,9 @@ export class FlightAudio {
     if (type === 'weapon:fire') {
       if (id === 'KR7') {
         this.sfx.play('kr7_shot', { pitch: jitter() });
-        this.sfx.play('rifle_tail_out', { gain: data.ads > 0.5 ? 0.72 : 0.92, pitch: 0.94 });
+        if (!this.samples?.buffers.has('kr7')) {
+          this.sfx.play('rifle_tail_out', { gain: data.ads > 0.5 ? 0.72 : 0.92, pitch: 0.94 });
+        }
         if (Math.random() < 0.55) this.sfx.play('shell_bounce', { delay: 0.42 + Math.random() * 0.25, gain: 0.7, pitch: jitter() });
       } else if (id === 'KR7_VANTAGE') {
         this.sfx.play('suppressed_shot', { pitch: jitter() });
@@ -521,7 +548,7 @@ export class FlightAudio {
 
   // Delays run on simulation time. Never schedule a distant thunderclap
   // directly on the audio clock: the pilot may pause or leave the planet.
-  weather({ dt = 0, body, rain = 0, cabin = 0, covered = 0, seated = false,
+  weather({ dt = 0, body, forest = 0, rain = 0, cabin = 0, covered = 0, seated = false,
     lightning = 0, distance = 0, pan = 0, turbulence = 0, wind = 0, squall = 0, pressure = 0 } = {}) {
     if (this.disposed || !this.ready || !this.sfx) return;
     if (this.stormBody !== body || !this.echoes) {
@@ -534,9 +561,23 @@ export class FlightAudio {
     const audible = body && !this.paused;
     const shower = audible ? Math.min(1, rain) * (0.85 + 0.25 * squall) : 0;
     const windGain = audible ? Math.min(0.5, wind * 0.027) * (1 - 0.78 * cabin) * (1 - 0.31 * covered) : 0;
-    this.sfx.loop('wind', windGain, 0.48);
+    const woodland = audible ? clamp01(forest) * (1 - .8 * shower) : 0;
+    this.sfx.loop('wind', windGain * (1 - .96 * woodland), .48);
     this.sfx.loop('rain', shower * (1 - 0.94 * cabin) * (0.85 - 0.44 * covered), 0.27);
-    this.sfx.loop('rain_interior', shower * cabin * (seated ? 0.65 : 0.46), 0.38);
+    const interior = shower * cabin * (seated ? .65 : .46);
+    const rainBed = this.samples?.bed('rain', interior * 1.25, .38);
+    this.sfx.loop('rain_interior', rainBed ? 0 : interior, .38);
+    this.samples?.bed('forest', woodland * .24, 1.1);
+    // Keep an identifiable call out of the short insect and foliage loop.
+    if (woodland < .15 || this.callBody !== body) {
+      this.forestCall?.stop(.3);
+      this.forestCall = null;
+      this.callBody = body;
+    }
+    if (woodland >= .15 && dt > 0 && (this.callIn -= dt) <= 0) {
+      this.forestCall = this.samples?.play('forest-call', .16 * woodland);
+      this.callIn = 21 + 36 * this.forestRng();
+    }
     if (!audible || dt <= 0) {
       this.rumble?.amp.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
       return;
@@ -580,7 +621,7 @@ export class FlightAudio {
   }
 
   update({ state, speed, atmosphere, boosting, warp, rift = 0, water = 0, underwater = false,
-    canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, gust = .5, jets = null, voyage = null, paused }) {
+    cockpit = false, canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, gust = .5, jets = null, voyage = null, paused }) {
     if (this.disposed) return;
     if (!this.ready || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -601,21 +642,28 @@ export class FlightAudio {
     const jumping = state === 'skydive';
     if (jumping) {
       this.jumpWind ??= new SkydiveAudio(this.ctx, this.master);
-      this.jumpWind.update(speed, canopy, cloud, brake, paused);
+      this.jumpWind.update(speed, canopy, cloud, brake, paused, this.samples.buffers.has('chute'));
     } else this.jumpWind?.release();
     if (voyage) this.voyageVoice();
     this.voyageBed?.update(voyage, paused);
     set(this.master.gain, active * 0.34, 0.05);
     const driveGain = flightGain(atmosphere);
+    const flying = !paused && state === 'space' && !voyage && !jets;
+    const power = clamp01(speed / 540);
+    const drive = flying ? driveGain * (cockpit ? .65 : 1) * (1 - .75 * heat) : 0;
+    const sampledDrive = this.samples.bed('drive', drive * (.08 + .48 * power) * (1 - .75 * boostK), .25, .78 + .3 * power);
+    this.samples.bed('boost', drive * boostK * .39, boostK ? .13 : .34, .87 + .16 * power);
+    const entry = this.samples.bed('entry', active * heat * (.58 + .28 * gust), .18, .75 + .28 * heat);
     // Coming down or lifting off the engines are heard for the weight they carry,
     // nearer the ground also for what they blow along it; they wind down slowly.
     const near = jets ? 1 / (1 + (jets.distance / 70) ** 2) : 0;
     const load = jets ? Math.min(1.5, jets.load) * near : 0, blow = jets ? load * Math.exp(-Math.max(0, jets.height) / 13) * atmosphere : 0;
-    set(this.engineBus.gain, active * driveGain * ((flight ? 0.065 + speedK * 0.065 + boostK * 0.070 : 0) * (jets ? 0.4 : 1) + load * 0.16),
+    const motor = flight ? (.065 + speedK * .065 + boostK * .070) * (flying && sampledDrive ? .28 : 1) : 0;
+    set(this.engineBus.gain, active * driveGain * (motor * (jets ? .4 : 1) + load * .16),
       boostK ? 0.22 : jets ? 0.16 : this.hadJets && !boosting ? 1.1 : 0.38);
     if (jets) this.hadJets = true; else if (state === 'space') this.hadJets = false;
     set(this.engineFilter.frequency, underwater ? 150 : 220 + speedK * 190 + boostK * 540 + load * 420 * (0.4 + 0.6 * near), jets ? 0.14 : 0.32);
-    set(this.airGain.gain, jumping ? 0 : active * (atmosphere * (flight ? driveGain : 1) * (0.02 + speedK * 0.25 + boostK * 0.12 + heat * (.30 + .30 * gust)) + blow * 0.2), 0.1);
+    set(this.airGain.gain, jumping ? 0 : active * (atmosphere * (flight ? driveGain : 1) * (0.02 + speedK * 0.25 + boostK * 0.12 + heat * (entry ? .08 : .30 + .30 * gust)) + blow * 0.2), 0.1);
     set(this.airFilter.frequency, 480 + (speedK * 3200 + boostK * 1200) * (1 - 0.8 * Math.min(1, blow)) * (1 - heat * (.72 - .16 * gust)) + blow * 260, 0.08);
     set(this.warpGain.gain, active * (warpK * .26 + field * .08), 0.05);
     set(this.warpFilter.frequency, 900 + warpK * 4800 + field * 640, 0.05);
@@ -656,6 +704,11 @@ export class FlightAudio {
   setPaused(paused) {
     if (this.disposed) return;
     this.paused = paused;
+    if (paused) {
+      this.pulseCharge(-1);
+      this.pulseThrust?.stop();
+      this.pulseGrains?.stop();
+    }
     if (!this.ready || !this.ctx) return;
     this.master.gain.setTargetAtTime(paused ? 0 : 0.34, this.ctx.currentTime, 0.04);
   }
@@ -670,6 +723,9 @@ export class FlightAudio {
       if (!node) return;
       try { node.stop(); } catch { /* already stopped or never started */ }
     };
+    this.samples?.dispose();
+    this.sfx?.dispose();
+    this.uiSfx?.dispose();
     stop(this.rumble?.osc);
     stop(this.drivePressure);
     stop(this.sub);

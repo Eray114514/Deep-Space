@@ -8,6 +8,7 @@ import { renderRoverSound, ROVER_SOUND_TABLE } from './rover-sfx.js';
 import { makeRng } from '../rng.js';
 
 function lookupSoundDef(name) {
+  if (name === 'swim_stroke') return { n: 3, max: 3, shuffle: true };
   return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || TREE_SOUND_TABLE[name] || ROVER_SOUND_TABLE[name] || null;
 }
 
@@ -86,6 +87,9 @@ export class ProceduralSfx {
   }
 
   buffer(name, variant) {
+    const take = this.samples?.variant(name, variant);
+    if (take) return take;
+    if (name === 'swim_stroke') name = 'step_water';
     const key = name + '#' + variant;
     if (this.buffers.has(key) || !this.ctx) return this.buffers.get(key) || null;
     const rendered = synthesizeSound(name, variant);

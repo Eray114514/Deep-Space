@@ -36,12 +36,14 @@ export class RoverSound {
     });
     const drive = Math.abs(chassis.input.throttle), n = this.near, awake = chassis.asleep ? 0 : 1;
     this.effort = (this.effort ?? 0) + ((awake * (.25 + .75 * drive)) * smoothstep(spin + drive * 2, .05, 1.2) - (this.effort ?? 0)) * Math.min(1, dt * 7);
-    this.#loop('rover_motor', n * .30 * this.effort, .55 + spin * .062 + drive * .10);
-    this.#loop('rover_whine', n * .035 * this.effort * smoothstep(spin, 1, 9), .45 + spin * .058);
-    const rolls = on * smoothstep(spin, .3, 9);
-    this.#loop('rover_roll', n * .42 * rolls, .72 + Math.min(.5, spin * .022));
     const hard = ground === 'rock' || ground === 'dry' ? 1 : ground === 'snow' ? .35 : .55;
-    this.#loop('rover_gravel', n * (.22 * rolls + .5 * slip * on * smoothstep(spin, .2, 3)) * hard, .8 + Math.min(.45, spin * .02));
+    // The rolling take already carries the motor under the stones.
+    const gravel = this.audio.sfx?.samples?.variant('rover_gravel', 0) ? hard : 0;
+    this.#loop('rover_motor', n * .30 * this.effort * (1 - .8 * gravel), .55 + spin * .062 + drive * .10);
+    this.#loop('rover_whine', n * .035 * this.effort * (1 - .7 * gravel) * smoothstep(spin, 1, 9), .45 + spin * .058);
+    const rolls = on * smoothstep(spin, .3, 9);
+    this.#loop('rover_roll', n * (.42 - .39 * gravel) * rolls, .72 + Math.min(.5, spin * .022));
+    this.#loop('rover_gravel', n * ((.22 + .48 * gravel) * rolls + .5 * slip * on * smoothstep(spin, .2, 3)) * hard, .8 + Math.min(.45, spin * .02));
     this.#loop('rover_winch', winch * .30 * n, .9 + .25 * winch);
     this.thumped -= dt;
     const knock = chassis.takeHit();

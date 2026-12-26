@@ -1879,6 +1879,7 @@ function syncSkydiveViewCamera() {
 let warpIntensity = 0;
 let envInAtmo = 0;       // exported by the ambience pass for audio/effects
 let envDay = 1;
+let forestCover = 0;
 let activeWeather = null;
 let weatherHeight = Infinity;
 let envUnderwater = false;
@@ -2298,7 +2299,7 @@ function releasePulseCharge() {
     pulseRechargeDelay = 1.4;
   }
   audio.pulseCharge?.(-1);
-  audio.cue('pulse', { power: scaling.power });
+  audio.cue('pulse', { power: scaling.power, charge, delay: Math.max(0, PULSE_TIMING.jumpStart - burst.elapsed) });
 }
 
 const TRANSIT_REST = Object.freeze(emptyTransitChannels());
@@ -7791,6 +7792,7 @@ function ambience(dt = 1 / 60) {
   envUnderwater = false;
   envSubDepth = 0;
   activeWeather = null;
+  forestCover = 0;
   weatherHeight = Infinity;
   scene.fog.density = 0;
   if (nearest) {
@@ -7876,6 +7878,7 @@ function ambience(dt = 1 / 60) {
         canopyCover = 0.88 * (1 - smoothstep(12, 34, Math.max(0, nearestAlt)));
       }
     }
+    forestCover = canopyCover;
     const selfVis = planetSelfShadowVisibility(p, nav.pos, sunDir);
     updateEnvironmentState(environmentState, {
       // The gas column is referenced to the body's datum, not the seabed.
@@ -10025,6 +10028,7 @@ function updateFrame(rafTs) {
   waterfalls?.hear(audio, camera, cabin, paused || state === 'title');
   audio.weather({
     dt, body: localWeather || giantAir ? nearest : null, cabin, covered: Math.max(shelter,rainFrame.leaf || 0), seated: shipView.isCockpit(),
+    forest: state === 'walk' && !envUnderwater ? forestCover * envDay * envInAtmo : 0,
     rain: localWeather ? rain.level : 0, turbulence: shipView.buffet, squall,
     pressure: giantAir?.pressure ?? 0,
     wind: giantAir ? 11 * giantAir.shearLoad + 9 * load * giantAir.immersion
@@ -10049,7 +10053,7 @@ function updateFrame(rafTs) {
     boosting: boostVisual > 0.12 && !spaceCtl.voyage,
     voyage: state === 'space' ? spaceCtl.voyage : null,
     field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat, gust: ship.plasma?.gust,
-    warp: Math.max(warpIntensity, pulseVisual * 0.68),
+    warp: warpIntensity, cockpit: shipView.isCockpit(),
     jets: engineScript && { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() } || motorPool?.jets || null,
     rift: riftRoute ? riftPortal.openness * (riftRoute.arrived ? 0.35 : 1) : 0,
     water: waterContact,
