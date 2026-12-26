@@ -52,7 +52,23 @@ fn clearSky(altitude: f32, up: vec3f, ray: vec3f, blur: f32) -> vec3f {
     }
     light += found * select(U.air_uSunColor1, U.air_uSunColor0, star == 0) * energy;
   }
-  return light * U.air_uRadianceScale;
+  light *= U.air_uRadianceScale;
+  // After dark, what moon and stars leave in the air, as atmosphere-transport-wgsl.js adds it up.
+  let late = 1.0 - smoothstep(-0.26, -0.07, dot(up, normalize(U.air_uSunDirection0)));
+  if (late > 0.001) {
+    let moon = normalize(U.air_uMoonDirection);
+    let near = dot(ray, moon);
+    let slant = min(40.0, inverseSqrt(mu * mu + (1.0 - mu * mu) * 2.0 * scale / U.air_uGroundR));
+    let gas = U.air_uBetaRayleigh * (scale * base * slant);
+    let grains = U.air_uBetaMieScatter * (U.air_uMieScaleHeight * base * slant);
+    let halo = 0.5376 / (12.5663706 * pow(max(0.06, 1.4624 - 1.36 * near), 1.5));
+    let source = (gas * (0.0596831 * (1.0 + near * near)) + grains * (halo * 0.85))
+      * U.air_uMoonColor * (U.air_uMoonEnergy * (0.28 + 0.72 * smoothstep(-0.08, 0.14, dot(up, moon))))
+      + (gas * 0.095 + grains * 0.045) * vec3f(0.32, 0.52, 0.96) * U.air_uNightSkyEnergy;
+    let deep = gas + grains;
+    light += source * (vec3f(1.0) - exp(-deep)) / max(deep, vec3f(1e-6)) * (late * late);
+  }
+  return light;
 }
 `;
 

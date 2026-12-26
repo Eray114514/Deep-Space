@@ -607,15 +607,14 @@ fn surfaceWaterReflectedSky(localPos: vec3f, rDir: vec3f, variance: f32, inshore
     let fade = max(smoothstep(0.08, 0.38, muR), smoothstep(55000.0, 120000.0, length(vViewPosition)));
     skyRadiance *= mix(coastOcc, 1.0, fade);
   }
-  // Night-sky & moonlight reflection on dark-side ocean waters
+  // The moon's glade on dark-side ocean waters
   let sunMuW = dot(radial, normalize(U.air_uSunDirection0));
   let nightWater = 1.0 - smoothstep(-0.14, 0.08, sunMuW);
-  if (nightWater > 0.001 && (U.air_uMoonEnergy > 0.0001 || U.air_uNightSkyEnergy > 0.0001)) {
+  if (nightWater > 0.001 && U.air_uMoonEnergy > 0.0001) {
     let moonDirW = normalize(U.air_uMoonDirection);
-    let moonRefl = pow(max(dot(rDir, moonDirW), 0.0), mix(180.0, 14.0, clamp(sqrt(variance), 0.0, 1.0)));
-    let nightSkyRefl = mix(vec3f(0.022, 0.038, 0.076), vec3f(0.008, 0.015, 0.034), pow(muR, 0.55))
-      * (0.55 + 2.2 * U.air_uMoonEnergy + 1.8 * U.air_uNightSkyEnergy) * (1.0 - 0.92 * smoothstep(30000.0, 400000.0, length(vViewPosition)));
-    skyRadiance += (nightSkyRefl + U.air_uMoonColor * moonRefl * U.air_uMoonEnergy * 4.5) * nightWater;
+    let moonRefl = pow(max(dot(rDir, moonDirW), 0.0), mix(180.0, 14.0, clamp(sqrt(variance), 0.0, 1.0)))
+      * smoothstep(-0.02, 0.06, dot(radial, moonDirW)) * (1.0 - reflCloud);
+    skyRadiance += U.air_uMoonColor * (moonRefl * U.air_uMoonEnergy * 4.5 * nightWater);
   }
   if (U.uAurora.x > 0.001 && muR > 0.0) {
     let v = radial * U.uAurora.w;
