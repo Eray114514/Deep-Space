@@ -66,6 +66,7 @@ node tools/cinema/qualitytest.js
 | above | ground 随当地地面或海面，sea 相对海平面，plane 相对起点的固定半径。相机始终留有 0.45 米地表净空。陡峭地形用 plane 并留足高度 |
 | hours、sun、phase | 宇宙小时，默认 0。指定太阳高度后从 hours 开始搜寻一天中最接近的时刻，phase 可限 morning 或 evening，返回实际高度 |
 | rate | 每秒推进的天文秒数，默认 60，0 固定天体时间。也可传按时间升序的 [秒, 倍率] 数组，首项从 0 秒开始，按曲线精确积分 |
+| weatherHours | 自然天气按哪个时刻算，缺省等于 hours。先在某个时刻看中一片天空、再换太阳高度时用它把云留住，之后云仍随 rate 流动 |
 | weather、coverage、clouds | 缺省沿用自然天气。可设 clear、cumulus、stratus、storm、snow、fog。coverage 为 0 至 1 的天气预设覆盖率，单独使用基于 cumulus。clouds 设 false 隐藏云 |
 | camera、ship | 相机和可选的飞船关键帧数组。省略 ship 时隐藏船 |
 | relative、station | surface 使用星球坐标，ship 和 station 使用对应物体自身的 XYZ 轴，飞船机首为 -Z。station 是空间站下标，默认 0 |
