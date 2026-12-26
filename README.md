@@ -3,7 +3,7 @@
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/hero.jpg">
       <source type="image/avif" srcset=".github/readme/hero.avif">
-      <img src=".github/readme/hero.webp" width="100%" alt="深空：从轨道一路降落到行星表面，没有加载画面">
+      <img src=".github/readme/hero.webp" width="100%" alt="深空：群山、云海、森林、海洋和行星，都由程序生成">
     </picture>
   </a>
 </h1>
@@ -25,42 +25,48 @@
   <a href="README.en.md"><kbd>EN</kbd>&nbsp;English</a>
 </p>
 
-**深空是一个跑在浏览器里的程序化宇宙。** 银河里有 1,024 个恒星系，每颗行星的地形、海洋、云层和森林都由种子生成。从轨道到草叶之间没有加载画面：你在太空里看到的那颗星球，就是能降落、能走上去的那颗。
+**深空是一个跑在浏览器里的程序化宇宙。** 银河里有 1,024 个恒星系、一万多颗能降落的星球，每一颗的山脉、河流、海洋、云层和森林都由种子生成。从轨道到草叶之间没有加载画面：你在太空里看到的那颗星球，就是能降落、能走上去的那颗。
 
-从天阙港出发，驾驶 HALCYON VII 穿过云层，贴着林海低飞，停下来走进草原；或者打开星图，跃迁到另一个恒星系。打开网页就能玩，不用安装。
+从天阙港出发，驾驶 HALCYON VII 穿过云层，贴着林海低飞，停下来走进草原；或者打开星图，锁定另一颗恒星，一路飞过去。打开网页就能玩，不用安装。
 
 ## 画廊
 
 <table>
   <tr>
-    <td width="50%"><img src=".github/readme/high.webp" alt="30 公里高空，云层和行星的弧线"><br><sub>30 公里高空，行星的弧线</sub></td>
-    <td width="50%"><img src=".github/readme/clouds.webp" alt="6,000 米，夕照下的积云"><br><sub>6,000 米，夕照下的积云</sub></td>
+    <td width="50%"><img src=".github/readme/range.webp" alt="雪山一路伸到海边"><br><sub>雪山一路伸到海边</sub></td>
+    <td width="50%"><img src=".github/readme/cloudsea.webp" alt="日落前的云海"><br><sub>日落前的云海</sub></td>
   </tr>
   <tr>
-    <td><img src=".github/readme/meadow.webp" alt="黄昏的草原"><br><sub>黄昏的草原，逆光里的草</sub></td>
-    <td><img src=".github/readme/forest.webp" alt="林地边缘"><br><sub>林地边缘，每颗星球有自己的树种</sub></td>
+    <td width="50%"><img src=".github/readme/shafts.webp" alt="阳光斜进林谷"><br><sub>阳光斜进林谷</sub></td>
+    <td width="50%"><img src=".github/readme/reeds.webp" alt="近看苇穗，枝叶都由程序长出"><br><sub>近看苇穗，枝叶都由程序长出</sub></td>
   </tr>
   <tr>
-    <td><img src=".github/readme/ship.webp" alt="HALCYON VII 掠过林海"><br><sub>HALCYON VII 掠过林海</sub></td>
-    <td><img src=".github/readme/cockpit.webp" alt="驾驶舱视角"><br><sub>驾驶舱视角</sub></td>
+    <td width="50%"><img src=".github/readme/ringrise.webp" alt="树林上空的带环行星"><br><sub>树林上空的带环行星</sub></td>
+    <td width="50%"><img src=".github/readme/halo.webp" alt="太阳周围的日晕和幻日"><br><sub>太阳周围的日晕和幻日</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src=".github/readme/moon.webp" alt="从荒月看出去"><br><sub>从荒月看出去</sub></td>
+    <td width="50%"><img src=".github/readme/sunsea.webp" alt="海上日落"><br><sub>海上日落</sub></td>
   </tr>
 </table>
 
-<sub>以上画面都是游戏实机渲染，由 <code>node tools/readme-media.js</code> 在本机显卡上生成。</sub>
+<sub>顶部短片和以上画面都是游戏引擎的实机渲染，取自项目的 4K 宣传片，由仓库里的<a href="tools/cinema/README.md">离线拍片工具</a>逐帧拍成。</sub>
 
 ## 可以做什么
 
-- **从轨道一路降到地面**：滚轮就是油门，速度随高度自动调整，从行星全貌到树梢中间没有加载。
+- **从轨道一路降到地面**：滚轮就是油门，速度随高度自动调整，从行星全貌到树梢中间没有加载。突入大气时，空气会沿着船身的真实外形烧起来。
 - **1,024 个恒星系**：八种类地行星（繁茂、海洋、荒漠、冰封、火山、荒芜、剧毒、异相），可以一头扎进风暴里的气态巨行星，还有银心的黑洞。
 - **同一片天空**：云、雨和地面湿度来自同一个天气场；日出日落、雾气和远景的空气感来自同一套大气。
-- **走下飞船**：步行、游泳，从云顶跳伞，或者带上枪去转转。
-- **星图与远航**：在两级银河星图里选目的地。别的恒星系直接跃迁过去；本星系内的星球和空间站先锁定航标，按 <kbd>G</kbd> 一路飞过去。
+- **会变的风景**：森林、沼泽、苇荡、野花坡、瀑布和雪山，各处长着不同的植物；大雁成队飞过山谷，低低的太阳旁边会出现日晕和幻日。
+- **走下飞船**：步行、游泳，从云顶跳伞，或者按 <kbd>Y</kbd> 让吊运艇从轨道上送一辆全地形车下来，边开边听电台。
+- **星图与远航**：在两级银河星图里锁定目的地，按 <kbd>G</kbd> 出发。去旁边的行星和去别的恒星是同一段连续的飞行。
 - **两座轨道港**：从瑞亚星的天阙港出发，飞入居里星上空的三臂船坞，在镇海 D04 停靠、下船。
-- **拍照模式**：按 <kbd>P</kbd> 定格画面，自由取景、调色。
+- **拍照模式**：按 <kbd>P</kbd> 定格画面，自由取景、调色，还能临时提高一档画质。
+- **中文与英文**：默认跟随浏览器语言，也可以在设置里切换。想加别的语言，只需要翻译一个文件。
 
 ## 开始玩
 
-打开 **[dp.eray.top](https://dp.eray.top)**。需要支持 WebGPU 的浏览器，推荐桌面版 Chrome 或 Edge 搭配独立显卡。画质可以在暂停菜单里设成自动，或固定为性能、均衡、极致。
+打开 **[dp.eray.top](https://dp.eray.top)**。需要支持 WebGPU 的浏览器，推荐桌面版 Chrome 或 Edge 搭配独立显卡。画质可以在暂停菜单里设成自动，或固定为性能、均衡、高、极致。
 
 > **暂不支持手机和平板。** 项目还没有做移动端适配：目前在手机上网页常常刚开始加载就自己刷新（游戏启动要占几个 GB 内存），即使能进去，性能开销也太大，界面也没有为小屏幕优化过。请用电脑游玩。如果你能把移动端适配好，非常欢迎[提 Pull Request](CONTRIBUTING.md)。
 
@@ -74,7 +80,8 @@
 | 下船、交互、入座 | <kbd>F</kbd> |
 | 切换视角 | <kbd>V</kbd> |
 | 银河星图 | <kbd>M</kbd> |
-| 本星系远航（出发 / 退出） | <kbd>G</kbd> |
+| 远航（出发 / 退出） | <kbd>G</kbd> |
+| 召回飞船 / 呼叫全地形车 | <kbd>T</kbd> / <kbd>Y</kbd> |
 | 拍照模式 / 隐藏界面 | <kbd>P</kbd> / <kbd>H</kbd> |
 | 暂停菜单 | <kbd>Esc</kbd> |
 
@@ -103,7 +110,7 @@ npm install
 npm run dev
 ```
 
-然后在浏览器里打开 <http://127.0.0.1:8000>。地表扫描素材从单独的资源站流式加载，所以本地运行也需要联网；连不上时游戏会改用程序化材质，不会报错。
+然后在浏览器里打开 <http://127.0.0.1:8000>。一部分扫描素材从单独的资源站流式加载，所以本地运行也需要联网；连不上时游戏会改用程序化材质，不会报错。
 
 ```sh
 npm test            # 纯 Node 契约检查
@@ -115,7 +122,7 @@ npm run build       # 测试后生成可直接部署的 dist/
 
 - **每颗行星是一对纯函数。** 地形 LOD、步行时脚下的高度、水面、树和石头的摆放，都从同一对 `height` / `colorAt` 取样，所以从轨道看到的山就是脚下踩的山。离开再回来，同一块石头还在原地。
 - **只用 WebGPU。** 地形、植被、云、大气和后处理都是手写的 WGSL 管线，植被在 GPU 上剔除和摆放。
-- **程序化加扫描素材。** 宇宙的形状和变化全部程序化；人眼几米内看得清的表面（地表、植物、岩石、树皮）用 Quixel Megascans 扫描素材，由程序负责摆放、混合和按星球染色。
+- **绝大部分是程序化的。** 从大陆、河网、云和天气，到树木、灌木、花草的枝叶，再到沙滩、鹅卵石和月壤，都由代码生成，凑近了看也有真实的体量。岩石、枯木、部分树皮和林地、岩地的表面目前还用着扫描素材，之后会逐步换成程序化。
 - **行星尺度的精度。** 宇宙坐标用 float64，渲染以相机为原点，加上对数深度缓冲，在几百公里的行星上依然保持毫米级精度。
 - **确定性。** 整个宇宙由一个种子生成，同样的种子永远是同一个银河；存档只保存 ID 和玩家状态。
 

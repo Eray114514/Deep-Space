@@ -18,7 +18,7 @@ npm run dev        # http://127.0.0.1:8000
 ## 提交之前
 
 - **测试跟改动大小走。** 小改动跑 `npm test` 加一条相关的专项（专项命令见 `package.json`）；跨系统的改动再跑 `npm run test:smoke`。浏览器测试默认用本机 Chrome 和显卡。
-- **看过画面再提交。** 测试通过不代表画面对。视觉改动请自己截图看过，并附在 PR 里；`node tools/readme-media.js candidates` 可以一次拍一组固定机位。
+- **看过画面再提交。** 测试通过不代表画面对。视觉改动请自己截图看过，并附在 PR 里；`node tools/visual-audit.js` 可以一次拍一组固定机位。
 - **保持确定性。** 宇宙由种子生成，不要用 `Math.random()`；新内容从种子和 `src/rng.js` 派生，尽量用新的 RNG 命名空间，免得改写已有的星系。
 - **不提交扫描素材。** Quixel Megascans 的原始文件和转换结果都不能进仓库（`assets-src/`、`assets/fab/` 已在 `.gitignore` 里）。缺这些文件时游戏必须能回退，不能报错。
 - **代码风格**：ES 模块，两空格缩进，分号，单引号；变量和函数用 `camelCase`，类用 `PascalCase`，文件名用 kebab-case。
@@ -62,7 +62,7 @@ Edit the ES modules in `src/` and reload; there is no build step. The game runs 
 ### Before you open a pull request
 
 - **Test in proportion.** For a small change, run `npm test` plus one related suite (see `package.json`); for changes across systems, also run `npm run test:smoke`. Browser tests use your local Chrome and GPU.
-- **Look at the result.** Passing tests don't mean it looks right. Screenshot visual changes yourself and attach them; `node tools/readme-media.js candidates` shoots a fixed set of views.
+- **Look at the result.** Passing tests don't mean it looks right. Screenshot visual changes yourself and attach them; `node tools/visual-audit.js` shoots a fixed set of views.
 - **Stay deterministic.** The universe grows from a seed, so never use `Math.random()`. Derive new content from the seed through `src/rng.js`, ideally in a new RNG namespace so existing systems don't change.
 - **Never commit scanned assets.** Quixel Megascans source files and anything converted from them stay out of git (`assets-src/` and `assets/fab/` are ignored). The game must fall back without them, not fail.
 - **Style:** ES modules, two-space indent, semicolons, single quotes; `camelCase` for variables and functions, `PascalCase` for classes, kebab-case file names.

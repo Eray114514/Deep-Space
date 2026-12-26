@@ -25,7 +25,7 @@ const SIZES = { wide: [1600, 900], laptop: [1366, 768], phone: [390, 844], lands
 const OUT = 'test-results/ui';
 
 const names = [];
-const options = { size: 'wide', bg: '.github/readme/meadow.webp', pad: false, list: false, lang: 'zh-CN' };
+const options = { size: 'wide', bg: '.github/readme/shafts.webp', pad: false, list: false, lang: 'zh-CN' };
 const args = process.argv.slice(2);
 while (args.length) {
   const arg = args.shift();
