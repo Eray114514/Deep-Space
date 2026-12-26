@@ -2,6 +2,7 @@ import { Vector3, Quaternion, Matrix4, Euler } from 'three';
 import { TIME } from '../../src/shaders.js';
 import { createWeatherFixture } from '../../src/weather-field.js';
 import { findLandingSite, GEAR_GROUND_Y } from '../../src/ship-landing.js';
+import { workerClock } from '../../src/terrain-prefetch.js';
 import { treesGrown } from '../../src/vegetation/tree-nursery.js';
 import { flockSettings, prepareRoute } from '../../src/life/flock.js';
 import { timeline } from './timeline.js';
@@ -11,6 +12,7 @@ const v = (...a) => new Vector3(...a);
 const rad = Math.PI / 180;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const wall = performance.now.bind(performance);
+workerClock.now = wall;
 const pose = (up, forward) => new Quaternion().setFromRotationMatrix(
   new Matrix4().lookAt(v(), forward, up));
 const angles = k => new Quaternion().setFromEuler(new Euler(k.pitch * rad, -k.yaw * rad, k.roll * rad, 'YXZ'));
@@ -177,7 +179,8 @@ function pending(d, p) {
   const voxels = forest.voxels;
   if (voxels?.failed) throw Error('Tree voxel worker failed');
   if (voxels && !forest.suspended) {
-    add('voxels', voxels.packs.filter(q => (!q.whole || q.baked) &&
+    // (what is baked goes to the card with the frames that are drawn: see hand())
+    add('voxels', voxels.packs.filter(q => !q.whole &&
       (q.lead || q.species?.seen || q.species?.near)).length);
   }
   add('pages', d.geometryPages.pending || d.geometryPages.stats.missing);
@@ -191,6 +194,17 @@ function pending(d, p) {
   return stats;
 }
 
+// A drawn frame takes one baked plant to the card. After a cut there may be scores.
+async function hand(draw, device) {
+  const left = () => NMS._ff.voxels?.packs.filter(q => q.baked).length ?? 0;
+  for (let had = Infinity, now = left(); now && now < had;) {
+    had = now;
+    draw();
+    await device.queue.onSubmittedWorkDone();
+    now = left();
+  }
+}
+
 // A wait only pumps producers. No call to updateFrame, renderWorldFrame,
 // FSR, exposure, rigid motion or the gameplay clock belongs in this loop.
 async function settle(d, p, cut) {
@@ -200,7 +214,7 @@ async function settle(d, p, cut) {
   let count = 0, quiet = 0, next = start + 5000;
   for (;;) {
     const jobs = pending(d, p);
-    if (wall() - start > (cut ? 420000 : 210000)) throw Error('Stream timeout ' + JSON.stringify(jobs));
+    if (wall() - start > (cut ? 900000 : 210000)) throw Error('Stream timeout ' + JSON.stringify(jobs));
     if (wall() > next) {
       console.info('cinema loading', JSON.stringify({ ...jobs, count, elapsed: Math.round(wall() - start) }));
       next = wall() + 15000;
@@ -227,7 +241,7 @@ async function settle(d, p, cut) {
       // this synchronous slice. Never yield the page with this clock.
       const fixed = performance.now, stamp = fixed();
       performance.now = () => stamp + wall() - start;
-      try { d.flushChunkQueue(8); }
+      try { d.flushChunkQueue(cut ? 24 : 8); }
       finally { performance.now = fixed; }
     }
     if (!p.isGasGiant) {
@@ -319,6 +333,7 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
       drawn = d.renderWorldFrame();
     }
     if (!drawn) throw Error('World draw rejected at frame ' + index);
+    if (index < 0) await hand(() => d.renderWorldFrame(), device);
     if (canvas.width !== innerWidth || canvas.height !== innerHeight) throw Error('Canvas resolution mismatch');
     return waits;
   };
