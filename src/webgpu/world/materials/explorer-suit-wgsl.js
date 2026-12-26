@@ -437,8 +437,12 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     // them it would only rake the cloth: what lights the legs is the lit ground.
     let below = length(pointLight.position - geometryPosition);
     let aside = smoothstep(0.35, 0.90, length(pointLight.position));
-    directLight.color *= mix(0.45 * smoothstep(0.40, 1.15, below) * mix(1.0, 0.06, aside), 1.0, U.room);
-    lit += pointLight.color * (0.055 * aside * (1.0 - U.room) * smoothstep(0.1, 1.6, below) * (0.60 - 0.40 * dot(geometryNormal, woodUp)));
+    // (that lamp is never further from a boot than this, and has no cone: a
+    // headlight or a flood is a light like any other)
+    let cone = vec3f(pointLight.coneX, pointLight.coneY, pointLight.coneZ);
+    let worn = (1.0 - U.room) * (1.0 - smoothstep(2.2, 3.0, below)) * (1.0 - step(0.25, dot(cone, cone)));
+    directLight.color *= mix(1.0, 0.45 * smoothstep(0.40, 1.15, below) * mix(1.0, 0.06, aside), worn);
+    lit += pointLight.color * (0.055 * aside * worn * smoothstep(0.1, 1.6, below) * (0.60 - 0.40 * dot(geometryNormal, woodUp)));
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {

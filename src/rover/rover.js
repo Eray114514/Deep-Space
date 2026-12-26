@@ -57,7 +57,7 @@ export class MotorPool {
     this.dust = new WheelDust(scene);
     this.sound = new RoverSound(audio);
     this.goal = new V();
-    this.lamps = { want: null, on: 0, head: null, flood: null };
+    this.lamps = { want: null, on: 0, head: null, flood: null, burn: [] };
     this.grime = .34; this.wet = 0; this.charge = 91; this.power = 0; this.rolled = 0; this.yoke = 0;
     this.pose = deliveryPose();
     this.stand = { local: new V(), quat: new Q() };
@@ -82,8 +82,11 @@ export class MotorPool {
       this.scene.add(this.car.root, this.hoist.root);
       // (a reflector throws its light ahead: it thins out more slowly than a bare bulb's)
       const lamp = (name, colour, reach, thin) => { const l = new THREE.PointLight(new THREE.Color().setRGB(...colour), 0, reach, thin); l.name = name; l.visible = false; this.scene.add(l); return l; };
-      this.lamps.head = lamp('argali-head', [1, .97, .91], 180, .8);
-      this.lamps.flood = lamp('stork-flood', [1, .95, .86], 60, 1.2);
+      this.lamps.head = lamp('argali-head', [.82, .93, 1], 180, .8);
+      this.lamps.flood = lamp('stork-flood', [.90, .96, 1], 60, 1.2);
+      // what the engines burn is the light the whole thing is seen by at night: a pair of fires to each side
+      // (a flame metres long, not a point: close by its light falls off with the distance and not with its square)
+      this.lamps.burn = [-1, 1].map((side) => Object.assign(lamp('stork-burn', [.34, .60, 1], 64, .75), { side }));
       this.wash = new LandingWash(this.scene, this.front, { nozzles: PODS, drop: 0 });
       this.shade = new Shade();
       this.plumes = new Plumes(this.scene, PODS.map(([x, , z]) => [x, .12, z]));
@@ -272,9 +275,10 @@ export class MotorPool {
     this.where = 'orbit'; this.flight = null; this.errand = null; this.picking = false; this.ride.stage = null;
     if (!this.ready) return;
     this.car.root.visible = this.hoist.root.visible = false;
-    this.lamps.head.visible = this.lamps.flood.visible = false;
+    this.#dark();
     this.wash.stop();
   }
+  #dark() { const { head, flood, burn } = this.lamps; for (const l of [head, flood, ...burn]) l.visible = false; }
 
   #fly(dt) {
     const { flight, chassis, patch, pose } = this;
@@ -548,7 +552,7 @@ export class MotorPool {
       hoist.setLegs(1);
       for (const root of [car.root, hoist.root]) { root.visible = true; root.updateMatrixWorld(true); }
       hoist.reel(_m.copy(hoist.root.matrixWorld).invert().multiply(car.root.matrixWorld), 0);
-      this.lamps.head.visible = this.lamps.flood.visible = false;
+      this.#dark();
       for (const m of [car, hoist]) {
         const u = m.uniforms;
         u.uDust.value.set(.33, .30, .26, .10); u.uWet.value = 0;
@@ -602,7 +606,7 @@ export class MotorPool {
     const { car, hoist, chassis, patch, flight, pose, lamps, ride } = this, { nav, night, light } = ctx;
     car.root.visible = this.where !== 'orbit';
     hoist.root.visible = !!flight;
-    if (!car.root.visible && !flight) { lamps.head.visible = lamps.flood.visible = false; this.plumes?.update(dt, null, 0, 0, 0); this.shade?.drape(null, null); this.dust.update(dt, null, patch, light, 9); this.wash?.active && this.#blow(dt, ctx, null); return; }
+    if (!car.root.visible && !flight) { this.#dark(); this.plumes?.update(dt, null, 0, 0, 0); this.shade?.drape(null, null); this.dust.update(dt, null, patch, light, 9); this.wash?.active && this.#blow(dt, ctx, null); return; }
     const planet = patch.planet;
     if (car.root.visible) {
       planet.localPositionToWorld(this.stand.local, car.root.position).sub(nav.pos);
@@ -627,7 +631,7 @@ export class MotorPool {
       u.uUp.value.copy(car.root.position).add(nav.pos).sub(planet.posUniv).normalize();
       // lamps
       lamps.auto = night > .45;
-      const on = awake || this.where === 'slung' ? Number(lamps.want ?? lamps.auto) : 0;
+      const on = awake ? Number(lamps.want ?? lamps.auto) : 0;             // (what hangs under the hoist is cargo, and dark)
       lamps.on += (on - lamps.on) * Math.min(1, dt * 9);
       const beat = this.errand || this.where === 'slung' ? (Math.sin(this.time * 7) > .2 ? 1 : 0) : 0, stop = awake && (chassis.input.brake > .1 || chassis.input.hand) ? 1 : 0;
       const back = awake && (chassis.speed < -.3 || chassis.input.throttle < 0) ? 1 : 0;
@@ -640,7 +644,7 @@ export class MotorPool {
       u.uGlowC.value.set(1, .97, .92).multiplyScalar(lamps.on * lerp(6, 1.4, night)); u.uGlowD.value.set(1, .10, .05).multiplyScalar((lamps.on * 1.2 + stop * 2.5) * lerp(1, .35, night));
       u.uScreenGain.value = lerp(.62, .17, night) * (.35 + .65 * this.lit);
       car.setEnvironment(ctx.environment, ctx.intensity);
-      this.#beam(lamps.head, car.root, _a.set(0, 1.18, -3.32), _b.set(0, -.015, -1), .56, lamps.on * 46, far < 160);
+      this.#beam(lamps.head, car.root, _a.set(0, 1.18, -3.32), _b.set(0, -.022, -1), .60, lamps.on * 78, far < 160);
       if (this.lit > .01 && far < 12) this.#screens(dt, ctx);
     } else lamps.head.visible = false;
     if (flight) {
@@ -655,8 +659,9 @@ export class MotorPool {
       u.uLampLow.value.set(0, lerp(40, 22, night), lerp(30, 14, night), 3); u.uLampHigh.value.set(blink * lerp(40, 14, night), 0, 1, pose.thrust * lerp(105, 58, night));
       u.uGlowA.value.set(.75, .88, 1).multiplyScalar(pose.thrust * lerp(1.2, .13, night)); u.uGlowC.value.set(1, .96, .9).multiplyScalar(lerp(1.5, .5, night));
       hoist.setEnvironment(ctx.environment, ctx.intensity);
-      this.#beam(lamps.flood, hoist.root, _a.set(0, .1, -1.2), _b.set(0, -1, .08), .62, night * 120 * (1 - smoothstep(pose.height, 14, 90)), pose.height < 90);
-    } else lamps.flood.visible = false;
+      this.#beam(lamps.flood, hoist.root, _a.set(0, .1, -1.2), _b.set(0, -1, .08), .80, night * 34 * (1 - smoothstep(pose.height, 10, 45)), pose.height < 45);
+      this.#fires(hoist.root, night);
+    } else { lamps.flood.visible = false; for (const l of lamps.burn) l.visible = false; }
     this.plumes.update(dt, flight ? hoist.root : null, pose.thrust, planet.atmoDensity || 0, night, pose.height, ctx.front ? this.front : 0);
     this.#place(this.dust.mesh ?? _nobody, patch, _a.set(0, 0, 0), _q.identity(), nav);
     const shade = this.shade.drape(this.scene, this.where === 'ground' && car.root.position.length() < 160 ? chassis : null, patch, light);
@@ -669,6 +674,18 @@ export class MotorPool {
     const { hoist } = this;
     this.wash.update(dt, script, { nav: ctx.nav, ship: { group: hoist.root, liftOpen: 1, approachLight: ctx.night * .6 }, light: ctx.light, inFront: ctx.front });
     if (this.wash.jets) this.wash.jets.visible = false;       // those are the ship's, with its glowing grilles; the hoist has its own (plume.js)
+  }
+
+  /** The light of the engines, from the middle of their flames: on the country, on what hangs between them and on their own craft. */
+  #fires(root, night) {
+    const push = this.plumes.thrust, near = root.position.length() < 500;
+    for (const l of this.lamps.burn) {
+      const beat = 1 + .05 * Math.sin(this.time * 29 + l.side * 2) + .035 * Math.sin(this.time * 47 + l.side);
+      l.visible = near && push > .04;
+      l.intensity = push ** 1.4 * beat * lerp(3, 4.6, night);
+      l.position.set(l.side * 3.6, -1.1 - .9 * push, 0).applyQuaternion(root.quaternion).add(root.position);
+      l.updateMatrixWorld(true);
+    }
   }
 
   /** A lamp with a cone: `half` its half angle in radians. */

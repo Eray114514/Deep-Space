@@ -45,6 +45,6 @@ export class Plumes {
     const thick = smoothstep(air, 0, .35), far = root.position.length();
     this.uniforms.uJet.value.set(this.thrust, lerp(9, 2.4, thick) + lerp(7, 5.2, thick) * this.thrust, this.time, thick);
     // seen from far off it is never less than a point of light
-    this.uniforms.uLook.value.set(Math.max(1, far * .0013 / MOUTH), lerp(1, .10, clamp(night, 0, 1)), Math.max(.3, ground), 0);
+    this.uniforms.uLook.value.set(Math.max(1, far * .0013 / MOUTH), lerp(1, .17, clamp(night, 0, 1)), Math.max(.3, ground), clamp(night, 0, 1));
   }
 }

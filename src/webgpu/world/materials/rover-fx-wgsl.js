@@ -103,7 +103,7 @@ export function portRoverShade(material) {
 
 // The plumes of the hoist (src/rover/plume.js), marched inside a box under each mouth.
 export const plumeWGSL = /* wgsl */`
-struct PlumeUniforms { uJet: vec4f, uLook: vec4f }   // thrust, reach, time, air; how much wider than life, gain, metres to the ground
+struct PlumeUniforms { uJet: vec4f, uLook: vec4f }   // thrust, reach, time, air; how much wider than life, gain, metres to the ground, night
 @group(2) @binding(0) var<uniform> U: PlumeUniforms;
 @group(2) @binding(1) var uNoise: texture_3d<f32>;
 @group(2) @binding(2) var uWrap: sampler;
@@ -161,6 +161,8 @@ fn plumeGirth(d: f32) -> f32 { return mix(MOUTH + 0.62 * pow(d, 0.82), MOUTH * 0
     let blue = mix(mix(vec3f(0.44, 0.68, 1.12), vec3f(0.30, 0.60, 1.28), air), mix(vec3f(0.36, 0.42, 0.62), vec3f(0.44, 0.50, 0.66), air), smoothstep(0.02, 0.40, s));
     light += (blue * shell * 1.55 + vec3f(3.6, 4.6, 5.6) * core + vec3f(8.5, 8.6, 8.4) * shock) * len;
   }
+  // an eye used to the dark sees the colour of it, which by day drowns in its brightness
+  light *= mix(vec3f(1.0), vec3f(0.34, 0.74, 1.30), U.uLook.w * (1.0 - 0.6 * smoothstep(3.0, 9.0, light.g)));
   light *= (0.35 + 0.75 * thrust) * beat * U.uLook.y * smoothstep(0.0, 0.25, thrust);
   let lum = dot(light, vec3f(0.25, 0.55, 0.20));
   // (in the dark the eye is wide open: what is dropped has to be nothing there as well)
