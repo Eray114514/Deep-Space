@@ -45,6 +45,8 @@ const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 // half metre; above that the ship drops and is caught late, as hard as a loaded
 // hull is caught (m/s2).
 const FEEL = 0.45, SLOW = 1.3, CATCH = 7.6, TOUCH = 0.95, WALK = 1.7;
+// With the hull's origin this far over the pad all three legs hang free.
+const CLEAR = 2.2;
 // Down among trees no faster than this, and slower for one that is among them already.
 const WADE = 8, WADE_LOW = 4.5;
 
@@ -185,6 +187,9 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
   const damp = stiff.map((k, i) => 2 * 0.30 * Math.sqrt(k * LOAD[i]));
   const strut = [-sag[0], -sag[1], -sag[2]], rate = [0, 0, 0];
   const DRAFT = 0.95, buoy = g / DRAFT;
+  // On the way up a slope it may start lower than the pad. The ground there is not yet
+  // under its shoes: it has to come over the pad before it can stand on it.
+  let clear = afloat || hover || y > CLEAR;
   // Uphill legs meet the ground first: the hull hangs back towards level.
   const flare = hover ? 0 : 3.2 * DEG + clamp(-0.25 * slope[0], -2 * DEG, 2 * DEG), hang = clamp(-0.25 * slope[1], -2.2 * DEG, 2.2 * DEG);
 
@@ -205,7 +210,10 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     if (hover && touch < 0 && t > 1 && Math.abs(y) < 0.25 && Math.abs(vy) < 0.5 && r < 0.6 && speed < 0.6) touch = t;
 
     // Horizontal: the speed that can still be taken off in the distance left.
-    const want = speedFor(far, r) * (r < 1 ? Math.sqrt(r) : 1), slow = braking(want, peak);
+    // (from below it stays out by the edge of the pad until it is high enough)
+    clear ||= y > CLEAR;
+    const away = clear ? r : Math.max(0, r - 14 * (1 - smooth(-2, CLEAR, y)));
+    const want = speedFor(far, away) * (away < 1 ? Math.sqrt(away) : 1), slow = braking(want, peak);
     const ex = r > 1e-4 ? -qx / r : 0, ez = r > 1e-4 ? -qz / r : 0, closing = ux * ex + uz * ez;
     const ff = -slow * clamp(closing / Math.max(want, 0.5), 0, 1.2);
     let ax = 1.25 * (want * ex - ux) + ff * ex, az = 1.25 * (want * ez - uz) + ff * ez;
@@ -235,7 +243,7 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
         mp = (-7.6 * pitch - 2 * 0.24 * 2.75 * wx) * load;
         mr = (-9.0 * roll - 2 * 0.20 * 3.0 * wz) * load;
       }
-    } else if (lean > 0.98 && !hover) {
+    } else if (lean > 0.98 && !hover && clear) {
       for (let i = 0; i < 3; i++) {
         const [gx, gz] = GEAR[i], d = y - gz * nose + gx * bank, v = vy - (gz * wx - gx * wz) / swivel, close = sag[i] - d;
         if (close <= 0) { strut[i] += (-sag[i] - strut[i]) * Math.min(1, dt * 14); rate[i] = 0; continue; }
@@ -259,7 +267,7 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
     const line = curve ? 3 + drop * off * (1.4 - 0.4 * left) : Math.min(3.0 + 0.40 * (r - 1.6) * smooth(1.6, 4, r), shelf), top = tops(off) * smooth(5, 19, off);
     // (from the curve onto the height over the crowns it eases off in time)
     const soft = curve ? 4 * smooth(0, 12, top) : 0, part = soft > 0.01 ? Math.exp(clamp((line - top) / soft, -30, 30)) : 0;
-    const glide = r < 1.6 ? -1e3 : part ? top + soft * Math.log(1 + part) : Math.max(line, Math.min(top, shelf));
+    const glide = r < 1.6 && clear ? -1e3 : part ? top + soft * Math.log(1 + part) : Math.max(line, Math.min(top, shelf));
     let sink = hover ? Math.sign(y) * Math.min(sinkRate(SLOW + Math.abs(y), haste) - 1.4, 0.9 * Math.abs(y)) : sinkRate(near, haste);
     const above = y - glide;
     let slope1 = easing(near, haste);
@@ -267,7 +275,7 @@ export function flyDescent({ start, slope = [0, 0], gravity = G0, afloat = false
       // down the curve as fast as it comes along it, and the last metres ever more slowly
       const steep = drop * (1.4 - 0.8 * left) * (part ? part / (1 + part) : 1), go = r < 1.6 ? 1e3 : steep * on + 0.9 * above, end = 1.3 + gently * Math.max(0, near);
       if (Math.min(go, end) < sink) { sink = Math.min(go, end); slope1 = go > end ? gently * end : steep * slow; }
-    } else if (above < 60 && !hover) sink = Math.min(sink, above > 0 ? Math.sqrt(2 * CATCH * haste * above + 0.1) : Math.max(-9, above * 0.9));
+    } else if (above < 60 && !hover) sink = Math.min(sink, above > 0 ? Math.sqrt(2 * CATCH * haste * above + 0.1) : Math.max(-9 - 0.5 * speed, above * 0.9, -Math.sqrt(-0.8 * fall * above)));
     // Drifting over the pad, wait for it before going down the last metres.
     sink *= y > 1.5 && !hover ? 1 - 0.7 * smooth(1.8, 5.5, r) * smooth(10, 4, y) : 1;
     if (wood > 0) {

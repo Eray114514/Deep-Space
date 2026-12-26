@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createHoverEntrySequence, createLandingSequence, createRecallFlyInSequence, createTakeoffSequence, evaluateTripodPad, findLandingSite, findRecallSite } from '../src/ship-landing.js';
 import { aroundParked, chooseObserver, comeDown, hiddenShare, turnTo, viewOfParked } from '../src/landing-camera.js';
-import { STRIDE, X, Y, Z, flyDescent } from '../src/landing-dynamics.js';
+import { STRIDE, X, Y, Z, clearGround, flyDescent } from '../src/landing-dynamics.js';
 import { beyondHull, laidFlat, takes, wayOver } from '../src/landing-clearing.js';
 import { hullDistance } from '../src/vegetation/ship-hull-shape.js';
 
@@ -274,6 +274,20 @@ for (const gravity of [2, 9.8, 16]) for (const y of [2.2, 5.7, 12, 40, 200]) for
     if (Math.hypot(track.data[i * STRIDE + X], track.data[i * STRIDE + Z]) > 6) low = Math.min(low, at);
   }
   assert.ok(top < Math.max(y, 8) + 0.5 && low > 1.2, `from ${y} m at ${-vy} m/s down, gravity ${gravity}: between ${low.toFixed(2)} and ${top.toFixed(1)} m`);
+}
+// Skimming a slope towards a pad farther up, it starts below it. It climbs over the pad and
+// settles: legs that count as pressed into the hill would throw it away.
+for (const gravity of [2, 9.8, 16]) for (const y of [-40, -12, -3, 0, 1.5]) for (const far of [12, 30, 90, 260]) for (const v of [0, 30, 80]) {
+  const z = Math.max(far, -y * 4), rise = Math.max(0, -y) / z, hill = (_, at) => -Math.max(0, at) * rise;
+  const track = flyDescent({ start: { x: 0, y, z, vx: 0, vy: v * rise, vz: -v, yaw: 0, pitch: -0.3, roll: 0 }, gravity });
+  clearGround(track, hill, [[0, -2.2, 0], [0, -1.8, -14], [0, -1.8, 12]]);
+  let top = -Infinity, low = Infinity;
+  for (let i = 144; i < track.count; i++) {
+    const at = track.data[i * STRIDE + Y], out = Math.hypot(track.data[i * STRIDE + X], track.data[i * STRIDE + Z]);
+    top = Math.max(top, at); if (out > 1) low = Math.min(low, at - hill(0, track.data[i * STRIDE + Z]));
+  }
+  const end = track.data[(track.count - 1) * STRIDE + Y];
+  assert.ok(top < 14 + (v * rise) ** 2 / 10 && low > -0.3 && Math.abs(end) < 0.05 && track.touchdown > 0, `from ${-y} m below, ${z} m out at ${v} m/s, gravity ${gravity}: ${low.toFixed(1)} to ${top.toFixed(1)} m (over the hill, over the pad), ends at ${end.toFixed(2)}`);
 }
 
 console.log('PASS landing: time, touchdown, legs, nose, no jumps, ground clearance, seat, slopes, hover, ice, recall, view in a wood');
