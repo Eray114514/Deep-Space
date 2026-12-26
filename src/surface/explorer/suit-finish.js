@@ -135,7 +135,7 @@ function drawPage(c) {
 
 /** The suit's one material. Its light is set by the body that wears it. */
 export function explorerSuitMaterial() {
-  const light = { fill: { value: new THREE.Vector3() }, rim: { value: new THREE.Vector3() }, sky: { value: new THREE.Vector3() }, gnd: { value: new THREE.Vector3() }, sun: { value: 1 }, room: { value: 0 }, cloud: { value: 0 } };
+  const light = { fill: { value: new THREE.Vector3() }, rim: { value: new THREE.Vector3() }, sky: { value: new THREE.Vector3() }, gnd: { value: new THREE.Vector3() }, sun: { value: 1 }, room: { value: 0 }, cloud: { value: 0 }, land: { value: new THREE.Color(0, 0, 0) } };
   const material = new THREE.MeshStandardMaterial({ roughness: .6, metalness: 0 });
   material.name = 'explorer suit';
   material.userData.light = light;

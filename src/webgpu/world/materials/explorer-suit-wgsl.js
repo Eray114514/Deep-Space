@@ -21,6 +21,7 @@ const LAYOUT = [
   ['gnd', 'vec3f'],
   ['sun', 'f32'],
   ['cloud', 'f32'],    // how much of the sun is behind one
+  ['land', 'vec3f'],   // the colour of the ground about, or nothing where it is not known
   ['room', 'f32'],     // 1 under a roof that people built, where the environment is that of the room
 ];
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -177,7 +178,10 @@ fn landAbout(ray: vec3f, eye: vec3f, sun: vec3f, sunColor: vec3f, spread: f32, r
   let skyline = skyToward(normalize(along + up * 0.06), 0.2);
   // what the ground gives back of the sun, and of the sky when there is none
   let bounce = hemi.groundColor * (1.0 - 0.60 * U.cloud);
-  let earth = RECIPROCAL_PI * (bounce + hemi.skyColor * mix(vec3f(0.14), 0.21 * hemi.groundColor / max(max(hemi.groundColor.r, max(hemi.groundColor.g, hemi.groundColor.b)), 1e-5), 0.8));
+  var earth = RECIPROCAL_PI * (bounce + hemi.skyColor * mix(vec3f(0.14), 0.21 * hemi.groundColor / max(max(hemi.groundColor.r, max(hemi.groundColor.g, hemi.groundColor.b)), 1e-5), 0.8));
+  let weights = vec3f(0.2126, 0.7152, 0.0722);
+  let known = dot(U.land, weights);
+  if (known > 1e-3) { earth = mix(earth, U.land * dot(earth, weights) / known, 0.85); }
   let facing = saturate(0.5 - 0.5 * dot(along, sun));
   let high = saturate(dot(sun, up) * 4.0 + 0.2);
   let lit = RECIPROCAL_PI * (hemi.skyColor * 0.9 + bounce * 0.7 + sunColor * (1.0 - 0.92 * U.cloud) * high * (0.16 + 0.75 * facing * facing));
@@ -533,7 +537,7 @@ export const portExplorerSuit = worldMaterialPort(function (material) {
     uniforms: {
       fog: { get value() { return material.fog ? 1 : 0; } },
       useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
-      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room, cloud: light.cloud,
+      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room, land: light.land, cloud: light.cloud,
       textiles: { get value() { return material.normalMap; } },
       page: { value: page },
       envMap: { get value() { return pmrem(); } },

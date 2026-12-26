@@ -216,6 +216,10 @@ ${glove ? /* wgsl */`
   let twill = sin(630.0 * patternUV.x + 332.0 * patternUV.y);
   grain += .21 * twill * (1.0 - smoothstep(.0012, .005, length(fwidth(patternUV)))) * smoothstep(.046, .065, in.tex.x);
   let inset = smoothstep(5.5, 9.0, in.tint.r);
+  // Past the cuff it is the suit's own cloth, but for the band sewn on it.
+  let sleeve = smoothstep(.066, .069, in.tex.x)
+    * (1.0 - smoothstep(.1195, .1210, in.tex.x) * (1.0 - smoothstep(.1590, .1605, in.tex.x)));
+  base = mix(base, vec3f(.181, .189, .194) * in.tint.g / 4.56, sleeve);
   base *= vec3f(1.13, 1.06, .94) * (1.0 + grain * .69);
   rough = clamp(mix(.84, .61 - .12 * inset, leather) - .42 * lock + .35 * grain, .34, .94);
   sheenAmt = mix(.49, .24, leather) * (1.0 - lock);

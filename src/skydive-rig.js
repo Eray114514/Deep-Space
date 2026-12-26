@@ -291,6 +291,10 @@ function rigMaterial(light, {
         float twill = sin(630.0 * patternUV.x + 332.0 * patternUV.y);
         grain += .21 * twill * (1.0 - smoothstep(.0012, .005, length(fwidth(patternUV)))) * smoothstep(.046, .065, tex.x);
         float inset = smoothstep(5.5, 9.0, tint.r);
+        // Past the cuff it is the suit's own cloth, but for the band sewn on it.
+        float sleeve = smoothstep(.066, .069, tex.x)
+          * (1.0 - smoothstep(.1195, .1210, tex.x) * (1.0 - smoothstep(.1590, .1605, tex.x)));
+        base = mix(base, vec3(.181, .189, .194) * tint.g / 4.56, sleeve);
         base *= vec3(1.13, 1.06, .94) * (1.0 + grain * .69);
         rough = clamp(mix(.84, .61 - .12 * inset, leather) - .42 * lock + .35 * grain, .34, .94);
         sheenAmt = mix(.49, .24, leather) * (1.0 - lock);
