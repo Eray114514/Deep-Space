@@ -735,6 +735,8 @@ fn fairTop(w: Column) -> f32 {
     select(0.0, SCRAP_TOP, scrapFeed(w) > SCRAP_LEAST));
 }
 
+fn bankTop(bank: f32) -> f32 { return 2163.0 + 0.48 * clamp(bank, -620.0, 2100.0); }
+
 // Height that no cloud of this column passes, before the troposphere is scaled.
 // A sheet stays under its lid. How far a tower gets is a matter of its moisture:
 // the plumes of the population are at their widest up to 4300 m and end at 8200.
@@ -742,7 +744,7 @@ fn columnTop(w: Column) -> f32 {
   let deficit = coverDeficit(w.bounds.w);
   let fair = fairShare(w);
   let bank = w.layers.x - deficit - 166.0 - 1900.0 * fair * fair;
-  let sheet = select(0.0, 2163.0 + 0.48 * clamp(bank, -620.0, 2100.0), bank > -1150.0);
+  let sheet = select(0.0, bankTop(bank), bank > -1150.0);
   let moisture = w.bounds.z - 460.0 * (1.0 - smoothstep(-605.0, 135.0, w.bounds.z)) * (1.0 - smoothstep(0.53, 1.18, w.bounds.y));
   let short = deficit - 553.0 - min(65.0, moisture) - 0.28 * max(0.0, moisture - 65.0);
   let tower = select(0.0, (min(6565.0 - 1.2 * short, 6875.0 - 2.1 * short)) * w.bounds.y, short < 1200.0);
@@ -750,9 +752,9 @@ fn columnTop(w: Column) -> f32 {
 }
 
 // How much of the cloud at a height belongs to the raised middle sheet, 0 to 1.
-// Above the reach of the towers there is no other, however weak it may be.
+// Above the reach of the towers there is no other, however weak it may be, if there is one.
 fn sheetShare(above: f32, w: Column) -> f32 {
-  let alone = smoothstep(-100.0, 300.0, above - columnTop(w));
+  let alone = smoothstep(-100.0, 300.0, above - columnTop(w)) * smoothstep(RAISED_LEAST, RAISED_LEAST + 150.0, w.layers.z);
   let off = above - w.layers.w;
   return (1.0 - smoothstep(855.0, 1870.0, max(off - stormShare(w) * (1000.0 + 1900.0 * smoothstep(0.3, 0.5, w.storm)), -off)))
     * max(max(alone, stormShare(w)), smoothstep(-940.0, -640.0, w.layers.z)
@@ -1170,8 +1172,10 @@ fn thermalShape(q: vec3f, w: Column, width: f32) -> f32 {
       let heaps = boil * mix(1.0, mix(0.35, 1.45, smoothstep(0.3, 0.75, core)), 1.0 - broad) * (950.0 * (billow.b - 0.493) + 420.0 * (billow.a - 0.494));
       var ceiling = 750.0 + 0.48 * clamp(bank, -620.0, 2100.0) + lid * 277.0
         + ridge + 351.0 * (billow.r - 0.5) + heaps;
-      // (no bank reaches higher than this. Cut off there, the tallest would end in tables)
-      ceiling = min(ceiling, 2300.0) + 800.0 * (1.0 - exp(-max(ceiling - 2300.0, 0.0) / 800.0));
+      // (none reaches past the height that columnTop() reckons for its bank. Cut off there,
+      // the tallest would end in tables)
+      let open = bankTop(bank) - 870.0;
+      ceiling = min(ceiling, open) + 800.0 * (1.0 - exp(-max(ceiling - open, 0.0) / 800.0));
       // (and its edge is made of them, not drawn with one line)
       // (it closes in one place and breaks up in the next)
       let spare = level * min(200.0, 2300.0 * (0.45 * sheet.b + 0.55 * eddies.b - 0.5) - 120.0);
