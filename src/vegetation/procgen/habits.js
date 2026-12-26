@@ -160,7 +160,7 @@ export const HABITS = {
   // of it, and on them a few flat clouds of needles with sky between.
   scots: {
     height: 24, width: 11.5, bark: 'pine', cards: 3300, dead: 7, thin: 'heads',
-    trunk: { radius: 0.32, flare: 0.5, gnarl: 0.03, lean: 0.07, sway: 0.24, taper: 0.2, upper: { from: 0.24, to: 0.5, tone: [1.9, 1.12, 0.68] } },
+    trunk: { radius: 0.32, flare: 0.5, gnarl: 0.03, lean: 0.07, sway: 0.24, taper: 0.2, upper: { from: 0.24, to: 0.5, tone: [1.66, 1.12, 0.6] } },
     bole: 0.5, trunkTop: 0.85,
     profile: [1],
     limbs: { count: [6, 9], angle: [88, 34], upturn: 0.12 },
