@@ -107,6 +107,18 @@ ${deckCloudShader(true)}
 ${makeFarDeckWGSL([16000, 60000])}
 fn deckWeather(q: vec3f) -> Column { return forecastAt(q); }
 fn deckStorm(q: vec3f, w: Column) -> Column { return stormed(w, q, gStorms); }
+// The closed deck round a place as the cloud pass takes it from orbit (deckLid there): the
+// mean of some twenty miles. Spot by spot its border is so ragged that from a moon every
+// notch in it stood out as a hard round chip.
+fn deckLids(q: vec3f, w: Column, round: f32) -> vec4f {
+  let up = normalize(q);
+  let east = safeZonal(up);
+  let north = cross(up, east);
+  let country = select(vec3f(0.5, 0.35, 0.75), weatherAtlasSampleUV(uCloudTex, weatherAtlasUV(q)).rgb, U.uSynoptic > 0.5);
+  let open = 1.0 - smoothstep(-0.35, 0.05, w.storm) * min(1.0, 2.5 * w.core.w);
+  return open * vec4f(pavedBed(q + round * east, country), pavedBed(q - round * east, country),
+    pavedBed(q + round * north, country), pavedBed(q - round * north, country));
+}
 
 // Starlight at a cloud top, reddened by the air it came through.
 fn deckStar(point: vec3f, star: vec3f, flux: vec3f) -> vec3f {
@@ -243,10 +255,16 @@ fn cloudAmount(d: vec3f) -> f32 {
     var light = vec3f(0.0);
     var cover = 0.0;
     var mu = 0.0;
+    var lids = 0.0;
     for (var i = 0; i < count; i++) {
       let spot = spread * (fract(0.5 + f32(i) * vec2f(0.7549, 0.5698)) - 0.5);
       let at = normalize(nd + across * spot.x + along * spot.y) * U.uShellBase;
-      let weather = forecastAt(at);
+      var weather = forecastAt(at);
+      // (as good as the same for all spots of a pixel)
+      let here = pavedShare(weather);
+      if (i == 0) { lids = 0.2 * dot(deckLids(at, weather, 30000.0 * smoothstep(110.0, 420.0, 0.55 * width)), vec4f(1.0)); }
+      let lid = max(0.2 * here + lids, 0.55 * here);
+      weather.drift.w = mix(min(weather.drift.w, 1.0), 1.0, smoothstep(0.0, 0.1, lid)) + lid;
       let air = deckAir(at, weather, 0.55 * width);
       let deck = deckWhole(at, weather, air, 0.55 * width);
       let share = deckHides(deck, slant);
