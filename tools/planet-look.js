@@ -105,9 +105,10 @@ if (gpu) await page.addInitScript(() => {
     return device;
   };
 });
+const patience = Number(process.env.TEST_PATIENCE) || 1;
 const query = `nohero=1&renderer=webgpu&time=0&freeze=1&quality=${arg('quality', 'ultra')}&fsr=native${arg('query', '') ? '&' + arg('query') : ''}`;
 await page.goto(`http://127.0.0.1:${port}/?${query}`);
-await page.waitForFunction(() => window.NMS?.booted && NMS.startupGates().systemBuilt && NMS.frame() > 10, null, { timeout: 300000 });
+await page.waitForFunction(() => window.NMS?.booted && NMS.startupGates().systemBuilt && NMS.frame() > 10, null, { timeout: 300000 * patience });
 await page.addStyleTag({ content: 'body > *:not(#app){visibility:hidden!important}' });
 await page.waitForTimeout(1500);
 
