@@ -14,6 +14,7 @@ by hand; its name carries a hash of what is in it.
 | `xanadu` | a philodendron with fingered leaves | `leaf-kinds.js` |
 | `white_windflower` | wood anemone, by the patch | `flower-kinds.js` |
 | `grass_clumps`, `tundra_grass` | tussocks, with plumes, spikes or cotton | `flower-kinds.js` |
+| `hill_lupin`, `rosebay` | a garden's worth of lupin spikes, rosebay willowherb | `raceme-kinds.js` |
 
 A file holds four or five plants of its kind. Each has three levels of detail: every
 leaf and pinna; a frond or a leaf to a sheet; two or three crossed pictures of the

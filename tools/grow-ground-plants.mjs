@@ -18,6 +18,7 @@ import { makeRng } from '../src/rng.js';
 import { crown, dressFern, FERNS } from './ground-plants/fern-kinds.js';
 import { LEAFY } from './ground-plants/leaf-kinds.js';
 import { FLOWERS } from './ground-plants/flower-kinds.js';
+import { RACEMES } from './ground-plants/raceme-kinds.js';
 import { packPlant } from './ground-plants/pack.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), args = process.argv.slice(2), to = args.indexOf('--out');
@@ -30,7 +31,7 @@ const GROWN = {
     return { id, name: id.replace('_', ' '), sheet, plants: grown.map((g, i) => crown(kind, makeRng(`ground-plant:${id}:${i}`), g)) };
   }])),
   // the same numbers twice: every leaf bent and stalked, then with few faces
-  ...Object.fromEntries(Object.entries({ ...LEAFY, ...FLOWERS }).map(([id, { name, grow, sheet, grown, ...how }]) => [id, () => {
+  ...Object.fromEntries(Object.entries({ ...LEAFY, ...FLOWERS, ...RACEMES }).map(([id, { name, grow, sheet, grown, ...how }]) => [id, () => {
     const dressed = sheet(makeRng(`ground-plant:${id}:sheet`));
     const at = (i, fine) => {
       const G = grown[i], art = G.wears ? { ...dressed.art, leaf: dressed.art[G.wears] } : dressed.art;

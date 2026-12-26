@@ -3,6 +3,7 @@
 //
 //   node tools/grow-ground-cards.mjs                 all that are sown at a distance
 //   node tools/grow-ground-cards.mjs --look <dir>    and pictures of them beside the plants they stand for
+//   node tools/grow-ground-cards.mjs --dir <dir>     of the plants in another folder than assets/plants/
 //
 // A plant's leaves are sorted by where they are and which way they lie; each
 // lot gets the plane that fits it best and is drawn on it as it stands. So a
@@ -25,8 +26,8 @@ import { makeRng } from '../src/rng.js';
 import { CARD_KINDS, CARD_TIERS } from '../src/plant-cards.js';
 import { clamp, picture, Sheet, viewFrom } from './ground-plants/sheet.js';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), plantsDir = path.join(root, 'assets', 'plants');
-const args = process.argv.slice(2), lookAt = args.indexOf('--look') >= 0 ? path.resolve(args[args.indexOf('--look') + 1]) : null;
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), args = process.argv.slice(2), plantsDir = args.indexOf('--dir') >= 0 ? path.resolve(args[args.indexOf('--dir') + 1]) : path.join(root, 'assets', 'plants');
+const lookAt = args.indexOf('--look') >= 0 ? path.resolve(args[args.indexOf('--look') + 1]) : null;
 const WIDTH = 2048, GAP = 5, CUT = 0.38;
 const io = new NodeIO().registerExtensions([EXTTextureWebP]);
 const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);

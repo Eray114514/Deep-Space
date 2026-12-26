@@ -9,21 +9,21 @@ import { WOOD_LIGHT_WGSL } from '../../vegetation/understorey-light.js';
 import { RAINFOREST_WGSL } from '../../vegetation/scrub-country.js';
 import { FLOOD } from '../../landform/channel.js';
 import { STRIKE_SLOTS } from '../../vegetation/tree-strikes.js';
-import { COUNTRY, GRID, SETS, steps } from '../../plant-placement.js';
+import { COUNTRY, GRID, HEM, SETS, VALLEY, steps } from '../../plant-placement.js';
 import { CARD_KINDS, CARD_TIERS } from '../../plant-cards.js';
 
 // Cells of the plants to a side of a page, and the parts of a kind that are sorted by how early in thinning out they go
 export const TILE = 8, KINDS = CARD_KINDS.length, PARTS = 8;
 // Of all the rules those whose plants there are cards for
 const RULES = SETS.lush.map((rule, index) => ({ rule, index, kind: CARD_KINDS.findIndex(({ id }) => id === rule.plant) })).filter(({ kind }) => kind >= 0);
-export const WORK = RULES.length, HOLD = 49152;
+export const WORK = RULES.length, HOLD = 77824;
 export const THIN = { full: 74, end: 340, power: 1.6, band: 0.16, widest: 1.9, tall: 1.25 };
 const W = GRID + 1, NODES = W * W, OWN = SOW_HEAD_WORDS;
 
 // The rules themselves, read off plant-placement.js
 const inWGSL = (fn) => { const body = /^\(?e\)?\s*=>\s*([\s\S]*)$/.exec(String(fn))[1]; return body.replace(/\bMath\.max\(/g, 'max(').replace(/\bsmooth\(/g, 'ramp(').replace(/\b(\w+)\(e\)/g, '$1_(e)'); };
 const COUNTRY_WGSL = Object.entries(COUNTRY).map(([name, fn]) => `fn ${name}_(e: Env) -> f32 { return ${inWGSL(fn)}; }`).join('\n');
-const one = ({ rule: r, index, kind }) => `Rule(${[r.peak, r.rich ?? 1, r.drift[1], r.drift[2], r.stray, r.fine?.[1] ?? 0, r.fine?.[2] ?? 1].map(f).join(', ')}, ${steps(r.drift[0])}, ${steps(r.drift[0] * 0.29)}, ${r.fine ? steps(r.fine[0]) : 0}, ${(Math.imul(index + 1, 0x3c6ef372) >>> 0)}u, ${kind}u)`;
+const one = ({ rule: r, index, kind }) => `Rule(${[r.peak, r.rich ?? 1, r.drift[1], r.drift[2], r.stray, r.fine?.[1] ?? 0, r.fine?.[2] ?? 1].map(f).join(', ')}, ${steps(r.drift[0])}, ${steps(r.drift[0] * 0.29)}, ${r.fine ? steps(r.fine[0]) : 0}, ${(Math.imul(index + 1, 0x3c6ef372) >>> 0)}u, ${kind}u, vec2f(${(r.valley ?? [0, 0]).map(f).join(', ')}))`;
 const kindsWith = (test) => `(${CARD_KINDS.map(({ id }, k) => (test(id) ? `kind == ${k}u` : null)).filter(Boolean).join(' || ')})`;
 
 export const SOW_PASSES = sowPasses(KINDS * PARTS, /* wgsl */`
@@ -35,7 +35,7 @@ struct Sow {${SOW_HEAD}
 ${TERRAIN_FIELD_WGSL}
 ${RAINFOREST_WGSL}
 struct Env { wood: f32, moist: f32, snow: f32, rain: f32, t: f32, slope: f32, bank: f32, bar: f32 }
-struct Rule { peak: f32, rich: f32, lo: f32, hi: f32, stray: f32, fineLo: f32, fineHi: f32, many: i32, frayed: i32, fine: i32, salt: u32, kind: u32 }
+struct Rule { peak: f32, rich: f32, lo: f32, hi: f32, stray: f32, fineLo: f32, fineHi: f32, many: i32, frayed: i32, fine: i32, salt: u32, kind: u32, valley: vec2f }
 const RULES = array<Rule, ${WORK}>(${RULES.map(one).join(',\n  ')});
 ${COUNTRY_WGSL}
 fn suited(rule: u32, e: Env) -> f32 {
@@ -53,13 +53,27 @@ fn fieldOf(at: vec3f, many: i32, salt: u32) -> f32 {
   return mix(mix(mix(latticeAt(i.x, i.y, i.z, salt), latticeAt(i.x + 1, i.y, i.z, salt), k.x), mix(latticeAt(i.x, i.y + 1, i.z, salt), latticeAt(i.x + 1, i.y + 1, i.z, salt), k.x), k.y),
     mix(mix(latticeAt(i.x, i.y, i.z + 1, salt), latticeAt(i.x + 1, i.y, i.z + 1, salt), k.x), mix(latticeAt(i.x, i.y + 1, i.z + 1, salt), latticeAt(i.x + 1, i.y + 1, i.z + 1, salt), k.x), k.y), k.z);
 }
+// (and of the field of countries, whose squares are longer than that)
+fn countryOf(at: vec3f, salt: u32) -> f32 {
+  let whole = sow.metres.xyz; let q = (vec3f(whole & vec3i(${VALLEY - 1})) + sow.part.xyz + at) / ${f(VALLEY)};
+  let i = (whole >> vec3u(${Math.log2(VALLEY)}u)) + vec3i(floor(q)); let g = fract(q); let k = g * g * (3.0 - 2.0 * g);
+  return mix(mix(mix(latticeAt(i.x, i.y, i.z, salt), latticeAt(i.x + 1, i.y, i.z, salt), k.x), mix(latticeAt(i.x, i.y + 1, i.z, salt), latticeAt(i.x + 1, i.y + 1, i.z, salt), k.x), k.y),
+    mix(mix(latticeAt(i.x, i.y, i.z + 1, salt), latticeAt(i.x + 1, i.y, i.z + 1, salt), k.x), mix(latticeAt(i.x, i.y + 1, i.z + 1, salt), latticeAt(i.x + 1, i.y + 1, i.z + 1, salt), k.x), k.y), k.z);
+}
 fn thickness(rule: Rule, salt: u32, at: vec3f) -> f32 {
+  var country = 1.0; if (rule.valley.y > 0.0) { country = ramp(rule.valley.x, rule.valley.y, countryOf(at, salt ^ 0x6a09e667u)); if (country <= 0.0) { return 0.0; } }
   var thick = ramp(rule.lo, rule.hi, 0.68 * fieldOf(at, rule.many, salt) + 0.32 * fieldOf(at, rule.frayed, salt ^ 0x5bd1e995u));
   if (rule.fine > 0 && thick > 0.0) { thick *= ramp(rule.fineLo, rule.fineHi, fieldOf(at, rule.fine, salt ^ 0x2545f491u)); }
-  return min(1.0, thick + rule.stray);
+  return min(1.0, thick + rule.stray) * country;
 }
 fn landOf(h: f32) -> f32 { return pow(saturate((h - sow.land.y) / sow.land.z), sow.land.w); }
 // snowWeightAt in terrain-height-field.js
+// (hemOf in plant-placement.js)
+fn hemOf(d: vec3f, h: f32) -> f32 {
+  if (sow.snow.w < 0.5) { return 0.0; }
+  let lat = abs(d.y); let line = sow.snow.x * (1.0 - 0.65 * ramp(0.45, 0.95, lat) - 0.33 * ramp(0.88, 0.99, lat));
+  return ramp(${f(HEM[0])}, ${f(HEM[1])}, (h - line) / sow.snow.y);
+}
 fn snowOf(d: vec3f, h: f32) -> f32 {
   if (sow.snow.w < 0.5) { return 0.0; }
   let lat = abs(d.y) + noise(2u, d * 2.0) * 0.06; let line = sow.snow.x * (1.0 - 0.65 * ramp(0.45, 0.95, lat) - 0.33 * ramp(0.88, 0.99, lat)); let band = sow.snow.y;
@@ -89,7 +103,8 @@ fn cellSeedOf(at: vec2i) -> u32 { return mixBits((u32(sow.face + 1) * 0x9e3779b1
   var corners: array<vec4f, 4>;
   for (var j = 0; j < 4; j++) {
     let t = texelOf(corner + vec2f(f32(j & 1), f32(j >> 1))); let soil = soilAt(t); let d = normalize(page.centre.xyz + placeOf(t)); let land = landOf(soil.h); let snow = snowOf(d, soil.h);
-    corners[j] = vec4f(select(soil.cover, 0.0, land >= 0.6 || snow > 0.28 || soil.h < sow.land.x), soil.moist, snow, rainforest(d, land, soil.moist));
+    var lying = snow; if (rule.valley.y > 0.0) { lying = max(snow, hemOf(d, soil.h)); }
+    corners[j] = vec4f(select(soil.cover, 0.0, land >= 0.6 || snow > 0.28 || soil.h < sow.land.x), soil.moist, lying, rainforest(d, land, soil.moist));
   }
   var climate: array<vec4f, ${NODES}>; var soils: array<vec3f, ${NODES}>; var at: array<vec3f, ${NODES}>;      // soils: height, metres from a river, metres over it
   for (var n = 0; n < ${NODES}; n++) {

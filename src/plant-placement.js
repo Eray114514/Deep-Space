@@ -17,6 +17,8 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //                    the field a drift's edge thickens to its middle
 //   fine             clumps inside a drift, the same three numbers
 //   stray            share of that density found anywhere the ground suits
+//   valley           whole countries of it, two kilometres across, and none between them: the
+//                    values of that field between which it comes in
 //   vary             how far one plant's green may lean from the next one's, toward
 //                    the yellow of a new leaf or the blue of an old one
 //   keep             share of its plants still drawn as pictures in the distance.
@@ -93,6 +95,14 @@ const GROWN = [
   // big-leaved herbs (vegetation/scrub-country.js)
   { name: 'rain:frond', plant: 'bracken_fern', size: [1.0, 1.65], peak: 0.22, drift: [26, 0.38, 0.56], stray: 0.06, vary: 0.4,
     suit: (e) => jungle(e) * (0.45 + 0.55 * gap(e)) },
+
+  // Hillsides in flower. (A rule's place in this list is its seed: new ones come last.)
+  // Lupins on the open, damp floors and lower slopes of some valleys, thick as a crop
+  { plant: 'hill_lupin', size: [1.0, 1.4], peak: 3.7, valley: [0.46, 0.56], drift: [256, 0.4, 0.55], fine: [14, 0.16, 0.5], stray: 0.004, vary: 0.12,
+    suit: (e) => temperate(e) * (1 - smooth(0.05, 0.3, e.wood)) * smooth(-0.26, -0.04, e.moist) * (1 - smooth(0.48, 0.6, e.t)) * (1 - smooth(0.4, 0.55, e.slope)) * (1 - e.snow) },
+  // willowherb where a wood thins out, up its slopes and about its clearings
+  { plant: 'rosebay', size: [0.85, 1.25], peak: 3.2, valley: [0.45, 0.55], drift: [128, 0.4, 0.55], fine: [9, 0.16, 0.48], stray: 0.004, vary: 0.12,
+    suit: (e) => temperate(e) * (0.5 + 0.5 * smooth(0.02, 0.08, e.wood)) * (1 - smooth(0.2, 0.5, e.wood)) * smooth(-0.24, -0.04, e.moist) * (1 - smooth(0.46, 0.58, e.t)) * (1 - e.snow) },
 ];
 export const SETS = { lush: GROWN, ocean: GROWN };
 
@@ -116,10 +126,10 @@ export function plantAxes(out, at, east, north, up, yaw, size, height, spread, l
 const _v = new Vector3(), _up = new Vector3();
 const _east = new Vector3(), _north = new Vector3();
 const _nodes = new Float64Array((GRID + 1) * (GRID + 1) * 4);
-const _climate = new Float64Array((GRID + 1) * (GRID + 1) * 8);
+const _climate = new Float64Array((GRID + 1) * (GRID + 1) * 9);
 const _river = new Float64Array((GRID + 1) * (GRID + 1)), _above = new Float64Array((GRID + 1) * (GRID + 1));
 const _thick = new Float64Array((GRID + 1) * (GRID + 1));
-const _corner = new Float64Array(16), _plain = new Float64Array((GRID + 1) * (GRID + 1) * 3);
+const _corner = new Float64Array(20), _plain = new Float64Array((GRID + 1) * (GRID + 1) * 3);
 const unit = (seed, k) => (mixBits((seed + Math.imul(k, 0x9e3779b9)) >>> 0) >>> 8) / 16777216;
 
 // Smooth noise over metres, the same wherever it is asked.
@@ -143,13 +153,21 @@ export const steps = (metres) => Math.round(256 / metres);
 const field = (x, y, z, many, salt) => noise(x * many / 256, y * many / 256, z * many / 256, salt);
 const drifted = (x, y, z, scale, salt) => 0.68 * field(x, y, z, steps(scale), salt) + 0.32 * field(x, y, z, steps(scale * 0.29), salt ^ 0x5bd1e995);
 
+export const VALLEY = 2048;
+// Flowers in stands thin out under the snow and are gone where its lowest drifts lie,
+// which is lower than snowWeightAt knows: in heights of the band over which it closes
+export const HEM = [-0.45, -0.27];
+const hemOf = (p, dir, h) => (p.pal.snow && p.pal.snowLine < 1e8 ? smooth(...HEM, (h - p.snowLineAt(Math.abs(dir.y))) / (0.1 * p.hAmp)) : 0);
+
 // How thick a plant stands at a place for the drifts of its rule alone, 0..1:
 // thick in the middle of one, a stray plant or none between them. The place is
 // that at the level of the world's radius, whatever stands there.
 export function thickness(rule, x, y, z) {
+  const country = rule.valley ? smooth(rule.valley[0], rule.valley[1], noise(x / VALLEY, y / VALLEY, z / VALLEY, rule.salt ^ 0x6a09e667)) : 1;
+  if (country <= 0) return 0;
   let thick = smooth(rule.drift[1], rule.drift[2], drifted(x, y, z, rule.drift[0], rule.salt));
   if (rule.fine && thick > 0) thick *= smooth(rule.fine[1], rule.fine[2], field(x, y, z, steps(rule.fine[0]), rule.salt ^ 0x2545f491));
-  return Math.min(1, thick + rule.stray);
+  return Math.min(1, thick + rule.stray) * country;
 }
 
 export const cellSeedOf = (face, x, y, seed) => mixBits((Math.imul(face + 1, 0x9e3779b1) ^ Math.imul(x, 0x85ebca77) ^ Math.imul(y, 0xc2b2ae3d) ^ seed) >>> 0);
@@ -206,6 +224,7 @@ export function buildPlantCell(p, rules, cell, exclusions) {
     _corner[k] = p.treeCoverAt(_v, h, p.landT(h), moist, snow, full);
     _corner[4 + k] = moist; _corner[8 + k] = snow;
     _corner[12 + k] = p.rainforestAt?.(_v, h, moist) ?? 0;
+    _corner[16 + k] = Math.max(snow, hemOf(p, _v, h));
   }
   const side = Math.hypot(_plain[G * 3] - _plain[0], _plain[G * 3 + 1] - _plain[1], _plain[G * 3 + 2] - _plain[2]);
   const step = side / G, area = side * side;
@@ -217,6 +236,7 @@ export function buildPlantCell(p, rules, cell, exclusions) {
         _climate[f * W * W + n] = (_corner[f * 4] * (1 - s) + _corner[f * 4 + 1] * s) * (1 - t) + (_corner[f * 4 + 2] * (1 - s) + _corner[f * 4 + 3] * s) * t;
       }
       const i0 = Math.max(0, i - 1), i1 = Math.min(G, i + 1), j0 = Math.max(0, j - 1), j1 = Math.min(G, j + 1);
+      _climate[8 * W * W + n] = (_corner[16] * (1 - s) + _corner[17] * s) * (1 - t) + (_corner[18] * (1 - s) + _corner[19] * s) * t;
       _climate[4 * W * W + n] = p.landT(nodes[n * 4 + 3]);
       _climate[5 * W * W + n] = Math.hypot((nodes[(j * W + i1) * 4 + 3] - nodes[(j * W + i0) * 4 + 3]) / ((i1 - i0) * step),
         (nodes[(j1 * W + i) * 4 + 3] - nodes[(j0 * W + i) * 4 + 3]) / ((j1 - j0) * step));
@@ -251,7 +271,7 @@ export function buildPlantCell(p, rules, cell, exclusions) {
     // how thick it stands at each node: nothing of it grows in a cell where that is nowhere
     let most = 0;
     for (let n = 0; n < W * W; n++) {
-      env.wood = _climate[n]; env.moist = _climate[W * W + n]; env.snow = _climate[2 * W * W + n]; env.rain = _climate[3 * W * W + n];
+      env.wood = _climate[n]; env.moist = _climate[W * W + n]; env.snow = _climate[(rule.valley ? 8 : 2) * W * W + n]; env.rain = _climate[3 * W * W + n];
       env.t = _climate[4 * W * W + n]; env.slope = _climate[5 * W * W + n]; env.bank = _climate[6 * W * W + n]; env.bar = _climate[7 * W * W + n];
       const suited = rule.suit(env) * (1 - 0.94 * env.bar);
       _thick[n] = suited > 0.01 ? suited * thickness(rule, _plain[n * 3], _plain[n * 3 + 1], _plain[n * 3 + 2]) : 0;

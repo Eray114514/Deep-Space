@@ -25,7 +25,7 @@ export function undergrowth(grove, p, id) {
   if (!grove) return 1;
   const [mat, moss, wear, shade] = grove.sample(p, bed);
   const fern = id.endsWith('_fern') || id === 'xanadu';
-  const bloom = id === 'field_poppy' || id === 'white_windflower';
+  const bloom = id === 'field_poppy' || id === 'white_windflower' || id === 'hill_lupin' || id === 'rosebay';
   const shelter = fern ? 0.56*moss + 0.16*shade : bloom ? 0.18 - 0.56*shade : -0.22*shade;
   const sparse = 1 - 0.78*mat + shelter;
   return Math.max(.03, sparse * (1 - smooth(.15,.91,wear)));
