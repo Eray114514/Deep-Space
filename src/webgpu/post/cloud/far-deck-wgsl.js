@@ -306,25 +306,28 @@ fn deckOrbit(w: Column, air: DeckAir) -> Deck {
   // between them, and where the deck gives out open ones, dark, with walls of cloud. In the
   // midst of it they are drowned in one white blanket.
   let big = smoothstep(-0.6, 0.8, air.wide.a + 0.6 * air.wide.g);
-  let cells = mix(deckPlate(crumb.g, air.left.y), deckPlate(folds.b, air.left.x), big);
-  let grain = 0.45 * crumb.r + 0.3 * crumb.g + 0.35 * crumb.b + 0.25 * crumb.a + dot(air.mote, vec4f(0.25, 0.25, 0.16, 0.1));
+  let cells = (1.0 - 0.55 * air.haze) * mix(deckPlate(crumb.g, air.left.y), deckPlate(folds.b, air.left.x), big);
+  let grain = 0.45 * crumb.r + 0.3 * crumb.g + 0.35 * crumb.b + 0.25 * crumb.a + dot(air.mote, vec4f(0.25, 0.25, 0.16, 0.1))
+    + air.haze * (0.35 * folds.a + 0.3 * crumb.r);
   let bed = 4.6 * air.paved - 2.5 - 0.7 * air.fair + 0.6 * large + 0.45 * middle;
   let midst = smoothstep(-0.1, 1.7, bed);
   let rough = 1.0 - 0.75 * midst;
   let lid = bed + 0.45 * grain;
-  let blanket = 4.0 * exp(1.1 * midst + 0.4 * large + 0.3 * middle + rough * (mix(0.25, -0.5, 1.0 - midst) * cells + 0.35 * grain)) * smoothstep(-1.6, 1.8, lid - 0.3 * (1.0 - midst) * cells) * smoothstep(0.02, 0.2, air.paved);
+  var blanket = 4.0 * exp(1.1 * midst + 0.4 * large + 0.3 * middle + rough * (mix(0.25, -0.5, 1.0 - midst) * cells + 0.35 * grain)) * smoothstep(0.02, 0.2, air.paved);
+  // (its rim is a mile or two of thin cloud, and no edge)
+  blanket *= pow(smoothstep(-1.8, 1.8, lid - 0.3 * (1.0 - midst) * cells), 1.0 + air.haze);
   // Where the air is unstable to a great height it breaks through in clumps of all sizes,
   // each under the ice that it has thrown up and the wind draws out. The great ones are one
   // white shield. The small ones stand about them, and hardly any out in the open.
   let crowd = 1.5 * (min(w.bounds.w, 1.0) - 0.8) - 1.2 * (1.0 - air.moist) - 0.5 * air.fair;
   let mass = 0.9 * air.wide.g + 0.45 * folds.r + 0.2 * middle + crowd - 0.15;
-  let clump = vec2f(mass + 0.16 * grain, 0.9 * folds.g + 0.35 * grain - 1.05 + 0.8 * clamp(mass + 0.3, -1.5, 0.7));
+  let clump = vec2f(mass + 0.16 * grain, 0.6 * folds.g + 0.3 * folds.a + 0.45 * grain - 1.05 + 0.8 * clamp(mass + 0.3, -1.5, 0.7));
   let grown = smoothstep(vec2f(0.0), vec2f(1.1, 1.4), clump);
   let core = grown.x * grown.x;
   // (the ice is thick by the clumps and gives out down the wind, in threads with sky between)
   let ice = max(clump.x, clump.y - 0.1) + 0.8 * combed + 0.35 * folds.a;
   let plume = 1.5 * exp(1.3 * clamp(ice, 0.0, 1.2)) * smoothstep(-0.25, 1.1, ice);
-  let towers = deep * (plume + dot(grown, vec2f(34.0, 22.0)) * exp(0.3 * grain * (1.0 - 0.8 * core)));
+  let towers = deep * (plume + dot(grown * grown, vec2f(36.0, 26.0)) * exp(0.3 * grain * (1.0 - 0.8 * core)));
   // Fair weather: crumbs in patches and rows, most of them smaller than can be seen.
   let some = air.level + 0.55 * large + 0.6 * middle - 0.5 * deckPlate(folds.b, air.left.x) + 0.8 * grain - 1.1 - 2.2 * air.fair;
   let share = 0.6 * deckBelow(some / 0.7);
@@ -448,7 +451,9 @@ fn deckShield(q: vec3f, w: Column, width: f32) -> Deck {
   deck.top = w.bounds.x + (w.layers.w + form.crest) * tropo;
   deck.base = deck.top - 2.0 * form.half * tropo;
   // (all of its lee is a veil, seen from there)
-  deck.tau = max(form.tau * mix(1.0, 0.03 + 0.97 * smoothstep(-0.02, 0.2 + 0.4 * w.seat.z, form.rim / w.seat.w), afar), 0.01);
+  // (and from farther still white in the midst alone: with a rim it is a chip of stone)
+  let round = 0.55 * smoothstep(400.0, 1300.0, width);
+  deck.tau = max(form.tau * mix(1.0, 0.03 + 0.97 * smoothstep(-0.02, 0.2 + 0.4 * w.seat.z + round, form.rim / w.seat.w), afar), 0.01);
   deck.ice = 0.0;
   return deck;
 }
@@ -664,7 +669,7 @@ fn deckLit(p: vec3f, w: Column, air: DeckAir, deck: Deck, width: f32, part: i32)
   let sky = skyLight(max(0.0, length(p) - U.uGroundR), up) * (0.74 * DECK_SKY);
   let full = dot(sky + sun * (0.24 * mix(high, deckTurrets(high), 0.45)), vec3f(0.2126, 0.7152, 0.0722));
   let share = clamp(dot(lit, vec3f(0.2126, 0.7152, 0.0722)) / max(full, 1.0e-6), 0.12, 1.3);
-  lit *= DECK_SHINE * (1.0 + 0.24 * air.afar * smoothstep(0.55, 1.0, share)) * pow(share, DECK_DRAWN * smoothstep(0.02, 0.15, dot(up, star)));
+  lit *= DECK_SHINE * (1.0 + 0.24 * smoothstep(110.0, 420.0, width) * smoothstep(0.55, 1.0, share)) * pow(share, DECK_DRAWN * smoothstep(0.02, 0.15, dot(up, star)));
   let night = nightShare(max(dot(up, star), select(-1.0, dot(up, star1), U.uSunEnergy1 > 0.001)));
   // An eye that has the day side in view makes little of the night side.
   let dark = vec3f(0.0032, 0.0048, 0.0085) + U.uMoonColor * (0.4 * U.uMoonEnergy);
