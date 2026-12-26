@@ -320,8 +320,7 @@ export class AtmospherePass extends Pass {
           vec3 radiance, transmittance;
           airIntegrateSteps(uCameraLocal, direction, t0, t1, steps, radiance, transmittance);
           if (sceneDepth < 0.999999 && t1 < outer.y) {
-            radiance *= mix(vec3(1.0), ${veilShare('transmittance.g', 'uBetaRayleigh.g * uRayleighScaleHeight * uDensityScale', 'vec3')},
-              smoothstep(2000.0, 14000.0, length(uCameraLocal) - uGroundR));
+            radiance *= ${veilShare('transmittance.g', 'uBetaRayleigh.g * uRayleighScaleHeight * uDensityScale', '(length(uCameraLocal) - uGroundR)', 'vec3')};
           }
           gl_FragColor = vec4(radiance + base.rgb * transmittance, base.a);
         }`,
