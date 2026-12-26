@@ -1,6 +1,6 @@
 import { SurfaceMotion } from './surface-motion.js';
 import { seedMoonRadius, seedPlanetRadius, surfaceGravity } from './universe-scale.js';
-import { bindStellarOcclusion } from './stellar-occlusion.js';
+import { bindStellarOcclusion, softShadeAngle } from './stellar-occlusion.js';
 import { buildPlanetaryRing, bindRingShadow } from './rings.js';
 // Planet: a fully procedural world defined by ONE seeded height function and
 // ONE color function over unit-sphere directions. Terrain chunks at every LOD,
@@ -1479,7 +1479,7 @@ export class Planet extends TerrainHeightField {
     this.eclipseOccluder = occluder ? {
       centerLocal: occluder.centerLocal.clone(),
       radius: Math.max(1, occluder.radius || 1),
-      starAngularRadius: Math.max(0, occluder.starAngularRadius || 0),
+      starAngularRadius: Math.max(0, occluder.starAngularRadius || 0, softShadeAngle(this, occluder.centerLocal, occluder.radius || 1)),
     } : null;
     const targets = [
       this.terrainMaterial?.userData?.shader?.uniforms,
@@ -1495,7 +1495,7 @@ export class Planet extends TerrainHeightField {
       }
       uniforms.uEclipseCenter.value.copy(occluder.centerLocal);
       uniforms.uEclipseRadius.value = Math.max(1, occluder.radius || 1);
-      uniforms.uEclipseStarAngle.value = Math.max(0, occluder.starAngularRadius || 0);
+      uniforms.uEclipseStarAngle.value = this.eclipseOccluder.starAngularRadius;
       uniforms.uEclipseEnabled.value = 1;
     }
   }
@@ -1954,6 +1954,7 @@ export class Planet extends TerrainHeightField {
     }
     camLocal = this.worldOffsetToLocal(camLocal, _msp);
     const camR = camLocal.length();
+    this.shadeSoft = smoothstep(0.03, 0.4, camR / this.R - 1);
     if (focused) {
       this.lod.motion ??= new SurfaceMotion();
       this.lod.motion.update(camLocal, this.R, performance.now());

@@ -1,4 +1,4 @@
-import { selectStellarOccluders } from './stellar-occlusion.js';
+import { selectStellarOccluders, SOFT_SHADE } from './stellar-occlusion.js';
 // Entry point: renderer, the state machine (space flight → fly-to → landing →
 // walking → takeoff → warp), camera-relative rendering (the camera never
 // leaves the origin — the universe moves around it, so float precision holds
@@ -7783,7 +7783,7 @@ function shadeByNeighbours(p, system) {
     const along = offset.dot(sunward);
     if (along <= body.R || along >= starDistance) continue;
     const perpendicular = _v.copy(offset).addScaledVector(sunward, -along).length();
-    if (perpendicular > p.R + body.R + along * starAngle) continue;
+    if (perpendicular > p.R + body.R * (1 + SOFT_SHADE * (p.shadeSoft || 0)) + along * starAngle) continue;
     const score = (perpendicular - body.R - along * starAngle) / p.R;
     if (score >= bestScore) continue;
     bestScore = score;
