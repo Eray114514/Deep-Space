@@ -383,6 +383,10 @@ export async function begin({ shot: s, fps, seed, warmup, samples = 1, shutter =
   }
   NMS.setCloudsVisible(s.clouds !== false, i);
   d.universe.skyExposure = s.stars ?? 1;
+  // A star is drawn a set number of pixels wide. It keeps the width it has in a picture 1080
+  // pixels high: in a finer one it would shrink, and half the sky would be gone at 4K.
+  const { starflowUniforms } = await import('/src/starflow.js'), field = starflowUniforms.uViewport.value;
+  field.divideScalar(Math.max(1, field.y / 1080));
   if (s.rover) await NMS.rover.load(); else if (d.steer) NMS.rover.stow();
   const base = choreography(d, p, s, seed);
   d.ride = d.steer?.ride;
