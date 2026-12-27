@@ -456,10 +456,10 @@ function tile(loader, name, directory = SURFACING) {
   return texture;
 }
 
-function hallMaterials(probe, deckMap) {
+function hallMaterials(probe) {
   const loader = new THREE.TextureLoader();
   const textures = {
-    deckMap: deckMap ?? tile(loader, 'deck.jpg', ASSETS), deckNormalMap: tile(loader, 'deck-normal.jpg', ASSETS),
+    deckMap: tile(loader, 'deck.jpg', ASSETS), deckNormalMap: tile(loader, 'deck-normal.jpg', ASSETS),
     treadMap: tile(loader, 'tread-plate-detail.jpg'), treadNormalMap: tile(loader, 'tread-plate-normal.jpg'),
     grainMap: tile(loader, 'finish-grain.jpg'), probeMap: probe,
     shadeTex: loader.load('/assets/station/pad-shadow.png'),
@@ -482,9 +482,7 @@ function hallMaterials(probe, deckMap) {
   // The system tears down meshes and materials on warp. Shader uniforms
   // are not ordinary material map properties; retire these with the hall.
   hall.addEventListener('dispose', () => {
-    // At the port the exterior owns the deck scan. The standalone preview
-    // supplies no deckMap, so the hall owns its copy there.
-    for (const texture of Object.values(textures)) if (texture !== deckMap) texture.dispose();
+    for (const texture of Object.values(textures)) texture.dispose();
   });
   const dispose = () => {
     hall.dispose();
@@ -508,7 +506,7 @@ async function loadProbe(assets) {
 // radiance: a fraction of the sunlight, tinted by the ocean world below.
 const PLANET_SHINE = new THREE.Vector3(0.055, 0.085, 0.13);
 
-export async function loadZhenhaiHall({ assets = ASSETS, deckMap } = {}) {
+export async function loadZhenhaiHall({ assets = ASSETS } = {}) {
   const gltf = new GLTFLoader();
   gltf.setMeshoptDecoder(MeshoptDecoder);
   const [manifest, probe, walk] = await Promise.all([
@@ -517,7 +515,7 @@ export async function loadZhenhaiHall({ assets = ASSETS, deckMap } = {}) {
     fetch(assets + 'hangar-walk.json').then(response => response.json()),
   ]);
   const parts = await Promise.all(manifest.files.map(file => gltf.loadAsync(assets + file)));
-  const materials = hallMaterials(probe, deckMap);
+  const materials = hallMaterials(probe);
   const group = new THREE.Group();
   group.name = 'Zhenhai D04 hall';
   const doors = { upper: null, lower: null };

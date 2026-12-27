@@ -4317,7 +4317,8 @@ function prepareCourse(goal) {
   systemBuildResumeAt = 0;
 }
 
-// Free sky out of a yard: the nose first, then straight out, then any axis.
+// Free sky out of a yard: the nose first, then the berth's own ways out, then
+// straight away from it, then any axis.
 // Null away from ports, false when every way is closed.
 function departureCorridor() {
   const port = universe.system.ports.find(p => p.posUniv.distanceTo(nav.pos) < portReach(p));
@@ -4325,7 +4326,9 @@ function departureCorridor() {
   const length = portReach(port) * 1.4;
   const axes = [[0, 0, -1], [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1]]
     .map(axis => new THREE.Vector3(...axis).applyQuaternion(nav.quat));
-  axes.splice(1, 0, nav.pos.clone().sub(port.posUniv).normalize());
+  const gate = berthToWorld(port, new THREE.Vector3(), new THREE.Vector3());
+  axes.splice(1, 0, ...(port.bay?.exits ?? []).map(way => berthToWorld(port, new THREE.Vector3(...way), new THREE.Vector3()).sub(gate).normalize()),
+    nav.pos.clone().sub(port.posUniv).normalize());
   for (const direction of axes) {
     if (portPulseRange(port, nav, direction, length, shipView.isCockpit(), 'step') >= length) return { direction, length };
   }
@@ -7496,7 +7499,7 @@ function stageApproachResources(ports, world, planet, alt) {
     if (port.disposed) return;
     // Taking the carriage from chase view also reveals the cabin and pilot
     // for the first time on a cold approach. Stage their bind poses too.
-    for (const root of [port.structure?.root, port.services?.root, port.lights, port.hall,
+    for (const root of [port.structure?.root, port.services?.root, port.hall,
       ship.group, surfaceGameplay.fpBody?.root]) {
       if (!root || stagedMeshes.has(root)) continue;
       if (prepareExterior(root)) stageStaticMesh(world, root, budget);
@@ -7582,7 +7585,7 @@ function stageApproachResources(ports, world, planet, alt) {
 function stageHall(world, port) {
   const budget = Math.min(2 * 1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
   if (budget < 4) return;
-  for (const root of [port.hall, port.services?.root, port.structure?.root, port.lights, ship.group]) {
+  for (const root of [port.hall, port.services?.root, port.structure?.root, ship.group]) {
     if (!stageStaticMesh(world, root, budget)) return;
   }
 }

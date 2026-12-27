@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { windowTexture, signs } from './surfaces.js';
+import { windowTexture } from './surfaces.js';
 import { envelope, envelopeTextures, panelVertex } from './envelope.js';
 import { worldMaterialPort } from '../webgpu/registry.js';
 import { LIT_TWICE, takenOver } from './far-lamps.js';
@@ -715,8 +715,9 @@ export function trimFinish(shell) {
   return trim;
 }
 
-export function stationFinish(plan,images) {
-  const hull = windowTexture(), markings = signs(plan);
+/** `markings`: the chart of legends, 16 lines of 1024 x 256 for codes 4 to 19. */
+export function stationFinish(markings,images) {
+  const hull = windowTexture();
   const { enamel, grain } = envelopeTextures(images);
   const shadow = new THREE.TextureLoader().load('/assets/station/pad-shadow.png');
   shadow.flipY = false;

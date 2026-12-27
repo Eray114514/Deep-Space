@@ -29,6 +29,9 @@
  * @property {{pos:number[], aim?:number[], up?:number[], seconds?:number}[]} fairway
  *   Waypoints in berth metres, from outside the station's reach to the
  *   handoff in the capture cone. Aim defaults to the centre of the gate.
+ * @property {number[][]} [exits]  Headings in berth axes that clear the whole
+ *   station in a straight line from anywhere off the gate, for a voyage that
+ *   starts there. For berths whose own axis runs into something further out.
  * @property {{x:number, z:number, yaw:number, pitch:number}} [spawn]  Available
  *   with the hall. Where a walker starts on arrival. Yaw 0 looks along +Z.
  * @property {{zones:WalkZone[], blocks:{min:[number,number], max:[number,number]}[], guide:number}} [walk]
@@ -212,6 +215,8 @@ export const D04 = Object.freeze({
     { pos: [0, 0, 8600], seconds: 2.5 },
     { pos: [0, 0, 620] },
   ],
+  // Past the tie beam 41 km ahead.
+  exits: [[.121, .102, .987], [-.152, .106, .983]],
   wash: {
     key: [-21, 38, -14, 3.25, .78, .91, 1],
     fill: [35, 18, -33, 1.48, 1, .72, .46],

@@ -22,7 +22,7 @@ try {
     errors.push(`${text.slice(0, 500)} ${message.location().url}`);
   });
   page.on('request', request => {
-    if (request.url().endsWith('/zhenhai-hulls.glb')) hull++;
+    if (request.url().endsWith('/zhenhai-harbour.glb')) hull++;
     if (request.url().endsWith('/station/crown.glb')) crown++;
   });
   for (const file of downloads.keys()) {

@@ -3,8 +3,6 @@
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { HALCYON, CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../src/halcyon/ship/ships/halcyon.js';
 import { A01, B01, D04 } from '../src/station/port.js';
 import { portPulseRange } from '../src/station/contact.js';
@@ -13,6 +11,7 @@ import { DRIVE, stoppingDistance } from '../src/flight-drive.js';
 import { HomePort, TIANQUE, decodeStation, stationShell, stationTrim } from '../src/station/tianque.js';
 import { readFile } from 'node:fs/promises';
 import { TIME_SCALE } from '../src/astronomy.js';
+import { decodeAssemblies } from '../src/station/exterior.js';
 import { Districts } from '../src/station/districts.js';
 import { Fittings } from '../src/station/fittings.js';
 import { FarLamps, farLit } from '../src/station/far-lamps.js';
@@ -125,13 +124,6 @@ assert.equal(locks.length,2);
   for (const mesh of [...leaves,...locks,frames[0].root.getObjectByName('Equator_Shell')]) {
     checkAxis(mesh,mesh.geometry.attributes.aAxis);
   }
-  const gate = await readFile(new URL('../assets/zhenhai/zhenhai-gate.glb',import.meta.url));
-  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const { scene } = await loader.parseAsync(gate.buffer.slice(gate.byteOffset,gate.byteOffset+gate.length),'');
-  for (const name of ['Gate','DoorUpper','DoorLower']) {
-    const mesh = scene.getObjectByName(name);
-    checkAxis(mesh,mesh.geometry.attributes._axis);
-  }
 }
 // A broad highlight should reveal local scuffs without repeating the
 // light and dark bands of the source plate across the whole wall.
@@ -151,10 +143,14 @@ assert.equal(locks.length,2);
   for (const means of [rows,columns]) assert.ok(means.every(n=>Math.abs(n-mean)<4),'directional tiling');
 }
 const meshes = frames.flatMap(({root}) => root.children);
+const [,{templates}] = await decodeAssemblies(await Promise.all(['districts','kit'].map(async name => {
+  const file = await readFile(new URL('../assets/station/'+name+'.glb',import.meta.url));
+  return file.buffer.slice(file.byteOffset,file.byteOffset+file.length);
+})),material,'Catalogue');
 const catalogue=await readFile(new URL('../assets/station/districts.bin',import.meta.url));
-const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalogue.byteOffset,catalogue.byteOffset+catalogue.length));
+const districts=new Districts(templates,catalogue.buffer.slice(catalogue.byteOffset,catalogue.byteOffset+catalogue.length));
 const places=await readFile(new URL('../assets/station/kit.bin',import.meta.url));
-const fittings=new Fittings(frames[1].templates,places.buffer.slice(places.byteOffset,places.byteOffset+places.length));
+const fittings=new Fittings(templates,places.buffer.slice(places.byteOffset,places.byteOffset+places.length));
 // The points of light that stand in for the lamps from afar hold the light of
 // just those lamps that make way for them, each on the frame it turns with.
 {
@@ -249,7 +245,7 @@ for (let s=0;s<2;s++) {
 }
 cargo.geometry.dispose();
 assert.equal(leaves.length,2);
-assert.equal(frames[1].templates.filter(t=>t.name.startsWith('District')).length,3*TYPES);
+assert.equal(templates.filter(t=>t.name.startsWith('District')).length,3*TYPES);
 // The orbital draw must be the same geometry seen at close range. The
 // collision mesh keeps every triangle regardless of visual coverage.
 {
@@ -348,7 +344,7 @@ assert.equal(frames[1].templates.filter(t=>t.name.startsWith('District')).length
 // cumulative layers must already be fully visible at the old switching
 // distances. The CPU contact transform never receives the GPU fade value.
 {
-  const probe=new Districts(frames[1].templates,new Float32Array([
+  const probe=new Districts(templates,new Float32Array([
     0,0,1,0,0,0,1,0,0,0,1,0,0,0,
   ]).buffer);
   const part=probe.cells[0].get(0).parts[0];
@@ -409,7 +405,7 @@ for (let i=0;i<3;i++) {
   new Uint32Array(bin,0,1)[0]=1;
   new Int16Array(bin,16,4)[3]=32767;
   new Uint8Array(bin,24,4).set([0,0,100,0]);
-  const single=new Fittings(frames[1].templates,bin);
+  const single=new Fittings(templates,bin);
   const [kind]=single.kinds;
   for (const [i,far] of kind.far.entries()) for (const dir of [1,-1]) {
     const batch=kind.batches[i];

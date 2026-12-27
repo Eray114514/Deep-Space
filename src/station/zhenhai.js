@@ -3,147 +3,47 @@
 // Geometry comes from tools/blender/zhenhai. Implements the Port contract
 // in port.js. Station frame: +Z nadir, +Y up in berth D04, +X starboard.
 import * as THREE from 'three';
-import { eclipseFraction, TIME_SCALE } from '../astronomy.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { binaryAsset, releaseTable } from '../binary-asset.js';
+import { TIME_SCALE } from '../astronomy.js';
+import { geometryAsset } from '../geometry-pages.js';
+import { releaseTable } from '../binary-asset.js';
 import { D04, OrbitalPort } from './port.js';
-import { PortSun } from './sun.js';
+import { PortSun, ShellSun } from './sun.js';
 import { guardExterior } from './contact.js';
-import { yardFinish } from './zhenhai-finish.js';
+import { stationFinish, trimFinish } from './finish.js';
 import { loadEnvelope } from './envelope.js';
-import { yardLights } from './zhenhai-lights.js';
-
+import { Districts } from './districts.js';
+import { Fittings } from './fittings.js';
+import { FarLamps } from './far-lamps.js';
+import { yardSigns } from './zhenhai-surfaces.js';
+import { addWorks, decodeAssemblies, hideWorks, inPicture, lightExterior, placeWorks, stationCatalogue } from './exterior.js';
 import { ZHENHAI } from './sites.js';
 export { ZHENHAI };
 
-// D04 opens on the nadir face of the harbour keep opposite arm 0.
-// Keep in step with GATE in tools/blender/zhenhai/yard.py.
+// D04 opens at the head of the harbour basin opposite arm 0.
+// Keep in step with GX, GY, GZ in tools/blender/zhenhai/layout.py.
 const GATE = new THREE.Vector3(210, -5700, 1910);
 // Each leaf of the berth door clears half the portal and its own seal.
 const LEAF_TRAVEL = 16.3;
 const X = new THREE.Vector3(1, 0, 0);
 // The yard hangs on the gravity gradient: the rail and the three arms
-// point at Curie, so a pilot leaving the keeps flies down the claw with the
+// point at Curie, so a pilot leaving the harbour flies down the claw with the
 // sea framed between the tines.
 const attitude = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
   new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0)));
 const tmp = new THREE.Vector3(), bayPoint = new THREE.Vector3(), sunLocal = new THREE.Vector3();
 const inverse = new THREE.Quaternion();
-// The capital ships silhouette against the sky even at several hundred
-// kilometres. Keep them with the arms so their cradles never appear empty.
-const packages = [['crown', 'arms', 'hulls'], ['keeps', 'gate']];
+const { smoothstep } = THREE.MathUtils;
 
-// Meshopt pads every vertex stream to four bytes, so the loader may hand a
-// stream back interleaved. Returns its array and the step between vertices.
-function stream(attribute) {
-  return attribute.isInterleavedBufferAttribute
-    ? [attribute.data.array, attribute.data.stride, attribute.offset] : [attribute.array, attribute.itemSize, 0];
-}
+// The outline of everything, hulls in the cradles included, then what stands
+// on it. tools/blender/zhenhai/pack.mjs writes both.
+export const yardShell = ['frame', 'arms', 'harbour'];
+export const yardTrim = ['city', 'rail', 'ways', 'ships', 'berths'];
+const BERTH = /^(Gate|Door)/;
 
-function copy(target, at, attribute, count) {
-  const [array, step, offset] = stream(attribute);
-  if (step === 4 && !offset) target.set(array.subarray(0, count * 4), at * 4);
-  else for (let i = 0; i < count; i++) for (let j = 0; j < 4; j++) target[(at + i) * 4 + j] = array[i * step + offset + j];
-}
-
-// The packer stores each assembly as cells of 16-bit positions. Flight
-// contact, shadows and drawing all want one float mesh in station metres.
-function assemble(scenes, material, boxes) {
-  const parts = new Map();
-  for (const scene of scenes) for (const mesh of [...scene.children]) {
-    if (!mesh.isMesh) continue;
-    const name = mesh.userData.assembly ?? mesh.name;
-    if (!parts.has(name)) parts.set(name, []);
-    parts.get(name).push(mesh);
-  }
-  const meshes = [];
-  for (const [name, cells] of parts) {
-    let vertices = 0, indices = 0;
-    for (const { geometry } of cells) {
-      vertices += geometry.attributes.position.count;
-      indices += geometry.index.count;
-    }
-    const position = new Float32Array(vertices * 3), uv = new Float32Array(vertices * 2);
-    const normal = new Int8Array(vertices * 4), axis = new Int8Array(vertices * 4);
-    const coat = new Int16Array(vertices * 4), light = new Uint8Array(vertices * 4);
-    const index = new Uint32Array(indices);
-    // Berth parts keep their own frame and move as rigid leaves.
-    const fixed = !/^(Gate|Door)/.test(name);
-    let v = 0, t = 0;
-    for (const cell of cells) {
-      const g = cell.geometry, n = g.attributes.position.count;
-      const [p, step, first] = stream(g.attributes.position);
-      copy(coat, v, g.attributes._coat, n);
-      const [sheet, sheetStep, sheetFirst] = stream(g.attributes._sheet);
-      const k = cell.scale.x, { x, y, z } = cell.position;
-      const box = new THREE.Box3();
-      for (let i = 0; i < n; i++) {
-        const o = (v + i) * 3;
-        const q = i * step + first;
-        position[o] = p[q] * k + x;
-        position[o + 1] = p[q + 1] * k + y;
-        position[o + 2] = p[q + 2] * k + z;
-        box.expandByPoint(tmp.fromArray(position, o));
-        // Stencil charts are 0..1; plate coordinates are metres.
-        const chart = coat[(v + i) * 4 + 3] > 3584;
-        const c = i * sheetStep + sheetFirst;
-        uv[(v + i) * 2] = chart ? sheet[c + 2] / 16384 : sheet[c] * 512 + sheet[c + 2] / 32;
-        uv[(v + i) * 2 + 1] = chart ? sheet[c + 3] / 16384 : sheet[c + 1] * 512 + sheet[c + 3] / 32;
-      }
-      copy(normal, v, g.attributes._normal, n);
-      copy(axis, v, g.attributes._axis, n);
-      copy(light, v, g.attributes._light, n);
-      const source = g.index.array;
-      for (let i = 0; i < source.length; i++) index[t + i] = source[i] + v;
-      // Long members span the yard. Their box says nothing about clearance.
-      if (fixed && boxes && !cell.name.endsWith('_span')) boxes.push(box);
-      v += n;
-      t += source.length;
-      g.dispose();
-      cell.material.dispose();
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 4, true));
-    geometry.setAttribute('aAxis', new THREE.BufferAttribute(axis, 4, true));
-    geometry.setAttribute('aCoat', new THREE.BufferAttribute(coat, 4, true));
-    geometry.setAttribute('aLight', new THREE.BufferAttribute(light, 4, true));
-    // Stencils float clear of the plating. Drawn as a child, they neither
-    // shade it nor stop a hull: shadows and contact read the parents only.
-    const solid = new Uint32Array(indices), marks = new Uint32Array(indices);
-    let s = 0, m = 0;
-    for (let i = 0; i < indices; i += 3) {
-      const stencil = coat[index[i] * 4 + 3] > 3584;
-      const list = stencil ? marks : solid, at = stencil ? m : s;
-      list[at] = index[i];
-      list[at + 1] = index[i + 1];
-      list[at + 2] = index[i + 2];
-      if (stencil) m += 3;
-      else s += 3;
-    }
-    geometry.setIndex(new THREE.BufferAttribute(solid.slice(0, s), 1));
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = name;
-    if (m) {
-      const stencils = new THREE.BufferGeometry();
-      for (const [key, attribute] of Object.entries(geometry.attributes)) stencils.setAttribute(key, attribute);
-      stencils.setIndex(new THREE.BufferAttribute(marks.slice(0, m), 1));
-      stencils.boundingBox = geometry.boundingBox;
-      stencils.boundingSphere = geometry.boundingSphere;
-      const legends = new THREE.Mesh(stencils, material);
-      legends.name = name + ' / stencils';
-      mesh.add(legends);
-    }
-    if (!fixed) {
-      mesh.position.copy(GATE);
-    }
-    meshes.push(mesh);
-  }
-  return meshes;
+export async function decodeYard(files, material) {
+  const layers = await decodeAssemblies(files, material, 'Zhenhai', name => BERTH.test(name));
+  for (const { root } of layers) for (const mesh of root.children) if (BERTH.test(mesh.name)) mesh.position.copy(GATE);
+  return layers;
 }
 
 export class ZhenhaiYard extends OrbitalPort {
@@ -159,12 +59,13 @@ export class ZhenhaiYard extends OrbitalPort {
     this.blockers = [{ position: planet.posUniv, radius: planet.R }];
     // Sail tip to rail tip, with a guard band.
     this.reach = 88000;
+    // Cloud and open sea fill the sky under this port.
+    this.shine = 1.4;
     this.shadowExtent = 88000;
     this.framing = [90000, 220000];
     this.spinRate = 0;
     this.railRate = 0;
     this.aperture = 0;
-    this.boxes = [];
     this.update(hours);
   }
 
@@ -186,46 +87,45 @@ export class ZhenhaiYard extends OrbitalPort {
     return id === this.bay.id ? { position: GATE.clone(), quaternion: new THREE.Quaternion() } : null;
   }
 
-  async load(detail) {
-    const names = packages[Number(detail)];
+  async load(trim) {
     const images = new THREE.ImageLoader();
     this.surfaceImage ??= loadEnvelope(images);
-    const [finishImages, files, lamps, apronImage, deckImage] = await Promise.all([
+    const tables = trim ? ['districts', 'kit', 'lamps'] : ['bounds'];
+    const [finishImages, bytes, files] = await Promise.all([
       this.surfaceImage,
-      Promise.all(names.map(name => binaryAsset('/assets/zhenhai/zhenhai-' + name + '.glb'))),
-      detail && releaseTable('/assets/zhenhai/zhenhai-lights.bin'),
-      detail && images.loadAsync('/assets/zhenhai/apron.png'),
-      detail && images.loadAsync('/assets/zhenhai/deck.jpg'),
+      Promise.all(tables.map(name => releaseTable('/assets/zhenhai/zhenhai-' + name + '.bin'))),
+      Promise.all((trim ? yardTrim : yardShell).map(name => geometryAsset('/assets/zhenhai/zhenhai-' + name + '.glb'))),
     ]);
     if (this.disposed) return;
-    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    const scenes = (await Promise.all(files.map(bytes => loader.parseAsync(bytes, '')))).map(glb => glb.scene);
-    if (this.disposed) return; // still CPU-only, no textures or GPU uploads
-    const finish = this.material ??= yardFinish(finishImages);
-    const root = new THREE.Group();
-    root.name = detail ? 'Zhenhai / harbour keeps' : 'Zhenhai / crown, arms and hulls';
-    const boxes = [];
-    root.add(...assemble(scenes, finish, boxes));
-    root.visible = false;
-    this.boxes.push(...boxes);
-    if (!detail) {
-      finish.addEventListener('dispose', () => this.shadows?.dispose());
-      this.structure = { root };
-    } else {
-      const find = name => root.getObjectByName(name);
-      const apron = new THREE.Texture(apronImage), deck = new THREE.Texture(deckImage);
-      apron.flipY = false;
-      deck.wrapS = deck.wrapT = THREE.RepeatWrapping;
-      apron.anisotropy = deck.anisotropy = 8;
-      apron.needsUpdate = deck.needsUpdate = true;
-      finish.uniforms.apronTex.value = apron;
-      finish.uniforms.deckTex.value = deck;
-      finish.addEventListener('dispose', () => { apron.dispose(); deck.dispose(); });
-      this.lights = yardLights(lamps);
-      this.lights.visible = false;
-      this.group.add(this.lights);
-      this.services = { root, gates: [find('Gate')].filter(Boolean), leaves: [find('DoorUpper'), find('DoorLower')] };
+    const finish = this.material ??= stationFinish(yardSigns(), finishImages);
+    const surface = trim ? trimFinish(finish) : finish;
+    const [[structure, services], templates] = await Promise.all([decodeYard(files, surface), trim && stationCatalogue(surface)]);
+    if (this.disposed) {
+      for (const mesh of [...structure.root.children, ...services.root.children, ...templates || []]) mesh.geometry.dispose();
+      finish.dispose();
+      return;
     }
+    if (!trim) {
+      finish.addEventListener('dispose', () => { this.shadows?.dispose(); this.shellSun?.dispose(); });
+      this.bounds = new Float32Array(bytes[0]);
+      structure.root.visible = false;
+      this.structure = { root: structure.root };
+      this.group.add(structure.root);
+      return;
+    }
+    const { root } = services, [mounts, places, lamps] = bytes;
+    root.visible = false;
+    for (const mesh of root.children) mesh.renderOrder = 1;
+    addWorks(this, new Districts(templates, mounts), new Fittings(templates, places), finish);
+    this.lampCoverage = { value: 1 };
+    this.farLamps = new FarLamps(lamps, { uniforms: { ...surface.uniforms, layerCoverage: this.lampCoverage } });
+    this.farLamps.root.visible = false;
+    this.group.add(this.farLamps.root);
+    finish.addEventListener('dispose', () => this.farLamps.dispose());
+    const find = name => root.getObjectByName(name + '_Trim');
+    this.trimReadyAt = performance.now();
+    this.trimMaterial = surface;
+    this.services = { root, gates: [find('Gate')], leaves: [find('DoorUpper'), find('DoorLower')] };
     this.group.add(root);
   }
 
@@ -236,7 +136,7 @@ export class ZhenhaiYard extends OrbitalPort {
     if (this.disposed || !this.structure || !this.services) return;
     const { loadZhenhaiHall } = await import('./zhenhai-hall.js');
     if (this.disposed) return;
-    const interior = await loadZhenhaiHall({ deckMap: this.material.uniforms.deckTex.value });
+    const interior = await loadZhenhaiHall();
     if (this.disposed) {
       interior.dispose();
       return;
@@ -262,10 +162,16 @@ export class ZhenhaiYard extends OrbitalPort {
     if (!this.material) return;
     const u = this.material.uniforms;
     u.farTile.value.w = 0;
-    if (!u.shadowWeight.value || !this.services?.root.visible || !this.structure?.root.visible || !this.group.visible
-      || !this.services.gates.length || u.flux.value.lengthSq() < 0.0001) return;
-    this.shadows ??= new PortSun(renderer, this, world);
-    this.shadows.draw(this, camera);
+    u.shellWeight.value = 0;
+    if (!this.structure?.root.visible || !this.group.visible || u.flux.value.lengthSq() < 0.0001) return;
+    if (this.services?.root.visible) {
+      this.shadows ??= new PortSun(renderer, this, world);
+      this.shadows.draw(this, camera);
+    }
+    if (this.orbitalShade > 0 && u.shadowWeight.value < 1) {
+      this.shellSun ??= new ShellSun(renderer, this, world);
+      this.shellSun.draw(this, this.orbitalShade);
+    }
   }
 
   // A flight proximity estimate from the kilometre cells of the model, not
@@ -273,81 +179,76 @@ export class ZhenhaiYard extends OrbitalPort {
   // freighters stay available to fast traffic.
   clearance(position) {
     if (this.posUniv.distanceToSquared(position) > 120000 ** 2) return Infinity;
-    this.localPoint(position, tmp);
-    if (!this.boxes.length) return Math.max(0, tmp.length() - 86000);
+    const { x, y, z } = this.localPoint(position, tmp), b = this.bounds;
+    if (!b) return Math.max(0, tmp.length() - 86000);
     let best = Infinity;
-    for (const box of this.boxes) best = Math.min(best, box.distanceToPoint(tmp));
-    return best;
+    for (let i = 0; i < b.length; i += 6) {
+      const dx = Math.max(b[i] - x, 0, x - b[i + 3]), dy = Math.max(b[i + 1] - y, 0, y - b[i + 4]), dz = Math.max(b[i + 2] - z, 0, z - b[i + 5]);
+      best = Math.min(best, dx * dx + dy * dy + dz * dz);
+    }
+    return Math.sqrt(best);
   }
 
-  place(camPos, stars, magnification = 1, camera = null) {
+  place(camPos, stars, magnification = 1, camera = null, now = performance.now()) {
     const centre = this.group.position.copy(this.posUniv).sub(camPos);
     const range = centre.length();
     // Child visibility only. System publication and rift previews own the root.
-    if (range > 9000000) {
-      if (this.hall) this.hall.visible = false;
-      if (this.lights) this.lights.visible = false;
-      if (this.structure) this.structure.root.visible = false;
-      if (this.services) this.services.root.visible = false;
+    if (range > 14000000) {
+      hideWorks(this);
+      for (const layer of [this.structure?.root, this.services?.root, this.farLamps?.root, this.hall]) if (layer) layer.visible = false;
       return;
     }
     if (!this.structure) this.prepareStructure();
-    const apparent = range / (magnification > 1.001 ? Math.min(magnification, 4) : 1);
+    let zoom = magnification > 1.001 ? Math.min(magnification, 4) : 1;
+    // Do not draw the whole district layer when looking elsewhere.
+    const inView = !camera || range < 120000 || inPicture(centre, camera, 100000);
+    if (!inView && range > 320000) zoom = 1;
+    const apparent = range / zoom;
+    // Shade of the whole yard on itself, before any district map is there.
+    this.orbitalShade = inView ? smoothstep(range, 100000, 160000) * (1 - smoothstep(apparent, 505000, 1100000)) : 0;
     if (!this.services && apparent < 620000) this.prepareExterior();
     if (this.exterior && !this.ready && range < 35000) this.prepare();
     if (!this.structure) return;
-    this.structure.root.visible = true;
     const u = this.material.uniforms;
-    u.shadowWeight.value = this.services ? 1 - THREE.MathUtils.smoothstep(apparent, 230000, 360000) : 0;
-    const local = this.localPoint(camPos, tmp);
+    let sealed = false;
+    u.shadowWeight.value = 0;
     if (this.services) {
+      // Ease in a late arrival's lighting and geometry together. Never fade
+      // the harbour once a ship is within the yard's working volume.
+      const arrived = 1 - smoothstep(range, 82000, 142000) * (1 - smoothstep(now - this.trimReadyAt, 0, 560));
+      const coverage = arrived * (1 - smoothstep(apparent, 340000, 430000));
+      // Pipes, windows and rails are far below a pixel from here on, and as dear
+      // as all the plating under them. The lamps among them have their own points.
+      const fine = coverage * (1 - smoothstep(apparent, 42000, 58000));
+      this.trimMaterial.uniforms.layerCoverage.value = fine;
+      this.lampCoverage.value = coverage;
+      u.shadowWeight.value = coverage;
       // Only a sealed lock can occlude the yard. Keep the arms, lights and
       // their shadows visible from the first crack until the leaves meet.
-      bayPoint.copy(local).sub(GATE);
+      bayPoint.copy(this.localPoint(camPos, tmp)).sub(GATE);
       const { min, max } = D04.reserve;
       this.inBay = bayPoint.z < -.6 && bayPoint.z > min[2] && Math.abs(bayPoint.x) < max[0]
         && bayPoint.y > min[1] && bayPoint.y < max[1];
-      const sealed = this.inBay && this.hall && this.aperture === 0;
-      this.structure.root.visible = !sealed;
-      this.services.root.visible = !sealed && apparent < 620000;
-      this.lights.visible = !sealed && apparent < 340000;
+      sealed = this.inBay && !!this.hall && this.aperture === 0;
+      this.services.root.visible = !sealed && coverage > 0;
+      for (const mesh of this.services.root.children) mesh.visible = fine > 0;
+      for (const mesh of [...this.services.gates, ...this.services.leaves]) mesh.visible = bayPoint.lengthSq() < 28000 ** 2;
       if (this.hall) this.hall.visible = this.inBay || (this.aperture > 0 && bayPoint.lengthSq() < 5200 ** 2);
       // Release the seal, then run both leaves. One reversible stroke also
       // covers an interrupted closure.
       const travel = Math.max(0, (this.aperture - .045) / .955);
-      const slide = travel * THREE.MathUtils.smoothstep(travel, 0, .09) * LEAF_TRAVEL;
-      const seat = .22 * THREE.MathUtils.smoothstep(this.aperture, 0, .045);
-      for (const [i, leaf] of this.services.leaves.entries()) {
-        if (leaf) leaf.position.set(GATE.x, GATE.y + (i ? -slide : slide), GATE.z - seat);
-      }
+      const slide = travel * smoothstep(travel, 0, .09) * LEAF_TRAVEL;
+      const seat = .22 * smoothstep(this.aperture, 0, .045);
+      for (const [i, leaf] of this.services.leaves.entries()) leaf.position.set(GATE.x, GATE.y + (i ? -slide : slide), GATE.z - seat);
       this.interior?.doors.upper?.position.set(0, slide, -seat);
       this.interior?.doors.lower?.position.set(0, -slide, -seat);
     }
-    u.up.value.copy(X).applyQuaternion(this.planet.frameOrientation);
-    u.sun.value.setScalar(0);
-    u.flux.value.setScalar(0);
-    // The binary is a close pair. Weight the common penumbra direction by
-    // true stellar flux and test each source separately against Curie's limb.
-    let total = 0;
-    for (const star of stars) {
-      const d = tmp.copy(star.positionUniv).sub(this.posUniv);
-      const power = star.spec.luminositySolar / d.lengthSq();
-      const light = eclipseFraction(this.posUniv, star.positionUniv, star.spec.radiusRender, this.blockers);
-      u.sun.value.addScaledVector(d.normalize(), power);
-      const { r, g, b } = star.light.color;
-      u.flux.value.addScaledVector(tmp.set(r, g, b), power * light);
-      total += power;
-    }
-    u.sun.value.normalize();
-    u.flux.value.multiplyScalar(1.42 / Math.max(1e-30, total));
-    // Sunlit ocean and cloud below fill the shadows; the night side does not.
-    u.bounce.value = THREE.MathUtils.smoothstep(u.up.value.dot(u.sun.value), -.85, .46) * .84 + .16;
-    u.phase.value = (this.seconds % 2) * Math.PI;
-    if (this.lights) {
-      const l = this.lights.material.uniforms;
-      l.tick.value = this.seconds % 3600;
-      l.night.value = 1 - THREE.MathUtils.smoothstep(u.flux.value.y, .03, 1.2);
-      l.gain.value = 1 - THREE.MathUtils.smoothstep(apparent, 140000, 340000);
+    this.structure.root.visible = !sealed;
+    lightExterior(this, stars);
+    if (this.services) {
+      const shown = this.services.root.visible;
+      this.farLamps.update(shown, 0, 0);
+      placeWorks(this, shown, camPos, camera, 0, zoom);
     }
     if (this.interior && this.hall.visible) {
       sunLocal.copy(u.sun.value).applyQuaternion(inverse.copy(this.group.quaternion).invert());

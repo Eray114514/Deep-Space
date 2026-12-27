@@ -68,6 +68,8 @@
 
 在仓库根目录执行，使用 Blender 5.3 和项目 npm 依赖。生成目录在 assets-src/station，游戏只读 assets/station。
 
+量化、封缝、灯位表和小件摆放的打包代码在 `../station-pack.mjs`，和镇海船坞共用；设备段目录 `districts.glb` 与小件目录 `kit.glb` 两座站也共用一份，改目录时两站都要重新看。
+
 ```sh
 node tools/blender/tianque/profiles.mjs
 blender -b -t 10 --python-exit-code 1 -P tools/blender/tianque/build.py

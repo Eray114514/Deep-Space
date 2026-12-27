@@ -2,14 +2,14 @@
 // wide and a pixel there is a hundred: whether a frame hits it is luck, and the
 // port glitters without end. From where a lamp grows smaller than a pixel on, a soft
 // point of the same light stands in for it, wide enough that every frame sees it.
-// The records come from tools/blender/tianque/lamps.mjs.
+// The records come from packLamps in tools/blender/station-pack.mjs.
 import * as THREE from 'three';
 import { worldMaterialPort } from '../webgpu/registry.js';
 
 const COLUMNS = 12;
 const FROM = [16000, 40000]; // metres: from where on, and from where on alone
 /** The assemblies whose lamps are in the table. */
-export const farLit = /^(Spindle|Equator|Residence|Works|Passenger|Capital|Freight|Train)_Trim$/;
+export const farLit = /^(Spindle|Equator|Residence|Works|Passenger|Capital|Freight|Train|Crown|Pylons|Sail|Vanes|Rail|Ties|Arm\d|Cradles|Hull[ABC]|Keep\d)_Trim$/;
 /** What marks them in the paint: that much below the number of any material. */
 export const LIT_TWICE = 40;
 

@@ -300,7 +300,7 @@ async function run() {
         assert.ok(await page.evaluate(()=>{
           const port=NMS._internals.departure.port;
           return port.inBay && port.hall.visible && port.structure.root.visible && port.services.root.visible
-            && port.structure.root.children.every(mesh=>mesh.visible) && port.lights.visible;
+            && port.structure.root.children.every(mesh=>mesh.visible);
         }),'the yard is visible through the opening from inside the hall');
       }
       if (s.ramp>.01) assert.ok(s.engine<.01);
