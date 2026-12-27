@@ -65,6 +65,72 @@ export class VegetationDraws {
 
   get counts() { return this.visibility?.counts; }
 
+  // The card writes a new list and indirect count for every view. Only
+  // record which buffers to read, never the number or identity of plants.
+  // Keep different shadow slices and the camera on independent slots.
+  bundle(world, mesh, entry, layout, objects, slot, objectGroup, first, shade, color, depth, formats, shadow) {
+    const geometry = mesh.geometry, index = geometry.index;
+    if (!first || !index || mesh.count <= 0 || !layout.maxInstances || layout.constants || layout.instanceColor
+        || geometry.isInstancedBufferGeometry || geometry.drawRange.count <= 0 || geometry.drawRange.start >= index.count) return null;
+    const record = this.meshes.get(mesh.userData.shadeOf ?? mesh);
+    if (!record?.matrix) return null;
+    const type = index.array instanceof Uint32Array ? 'uint32' : 'uint16';
+    if (type === 'uint16' && !(index.array instanceof Uint16Array)) return null;
+    const frame = shadow ? world.shadowPassFrameGroup : world.frameGroup;
+    let cache;
+    if (shadow) {
+      const byEntry = shadow.plantCommands ??= new WeakMap();
+      cache = byEntry.get(entry);
+      if (!cache) byEntry.set(entry, cache = { vertices: [] });
+    } else cache = entry.plantCommands ??= { vertices: [] };
+    const indices = world.gpuBuffer(index, GPUBufferUsage.INDEX);
+    const { matrix, args } = record, material = entry.materialGroup;
+    let changed = cache.first !== first || cache.shade !== shade || cache.frame !== frame ||
+      cache.layout !== layout || cache.slot !== slot || cache.objectGroup !== objectGroup ||
+      cache.material !== material || cache.indices !== indices || cache.type !== type ||
+      cache.matrix !== matrix || cache.args !== args;
+    for (const update of layout.updates) update();
+    for (let i = 0; i < layout.sources.length; i++) {
+      const source = layout.sources[i];
+      const vertex = !source ? world.defaultVertexBuffer
+        : record.aux && source === geometry.attributes.aRand ? record.aux
+        : record.born && source === geometry.attributes.aBorn ? record.born
+        : world.gpuBuffer(source, GPUBufferUsage.VERTEX);
+      if (vertex !== cache.vertices[i]) {
+        cache.vertices[i] = vertex;
+        changed = true;
+      }
+    }
+    if (changed) {
+      cache.vertices.length = layout.sources.length;
+      Object.assign(cache, { layout, first, shade, frame, slot, objectGroup, material,
+        indices, type, matrix, args, draw: null, late: null });
+      return null;
+    }
+    if (!cache.draw) {
+      const count = shade ? 2 : 1;
+      if (world.recordingsLeft < count) return null;
+      world.recordingsLeft -= count;
+      const descriptor = { label: 'wgsl-world.plants', colorFormats: shadow ? [] : [color.format, ...formats],
+        depthStencilFormat: depth.format, sampleCount: depth.sampleCount };
+      const encode = pipeline => {
+        const encoder = this.device.createRenderBundleEncoder(descriptor);
+        encoder.setPipeline(pipeline);
+        encoder.setBindGroup(0, frame);
+        encoder.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
+        encoder.setBindGroup(2, material);
+        for (let i = 0; i < cache.vertices.length; i++) encoder.setVertexBuffer(i, cache.vertices[i]);
+        encoder.setVertexBuffer(layout.instanceSlot, matrix);
+        encoder.setIndexBuffer(indices, type);
+        encoder.drawIndexedIndirect(args, 0);
+        return encoder.finish();
+      };
+      cache.draw = encode(first);
+      if (shade) cache.late = encode(shade);
+    }
+    return cache;
+  }
+
   draw(pass, mesh) {
     const { args } = this.meshes.get(mesh);
     if (mesh.geometry.index) pass.drawIndexedIndirect(args, 0);

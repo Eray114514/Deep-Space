@@ -1,7 +1,7 @@
 // Draw order changes with depth and visibility. Keep surviving chunks
 // in the same dynamic uniform slots without changing that draw order.
 // Scratch belongs to the leased batch so nested cameras cannot overwrite it.
-export function chunkSlots(owner, batch, items) {
+export function chunkSlots(owner, batch, items, plants = false) {
   const count = items.length;
   if (!count) return null;
   const previous = owner.chunkSlots ??= new WeakMap();
@@ -22,7 +22,7 @@ export function chunkSlots(owner, batch, items) {
     if (slots[i] >= 0) continue;
     while (taken[next]) next++;
     slots[i] = next++;
-    if (items[i].geometry?.isStreamedGrid) previous.set(items[i], slots[i]);
+    if (items[i].geometry?.isStreamedGrid || (plants && items[i].userData?.vegetationKind)) previous.set(items[i], slots[i]);
   }
   return slots;
 }

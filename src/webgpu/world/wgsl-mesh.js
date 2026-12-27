@@ -316,6 +316,7 @@ export class WgslWorldRenderer {
     this.groupShadowTiles = true;
     this.shareGroundDraws = true;
     this.batchPlantUniforms = true;
+    this.bundlePlants = true;
     this.materials = new WeakMap();   // material -> { version, module, layouts, pipelines }
     this.draws = new WeakMap();       // mesh -> per-mesh buffers and bind groups
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
@@ -1229,7 +1230,8 @@ export class WgslWorldRenderer {
         binding.pair ??= new Uint32Array(words.length * 2);
         binding.pair.set(words);
         binding.pair.set(previous, words.length);
-        if (this.batchPlantUniforms && mesh.userData.vegetationKind && desc.bindingScope === 'pass'
+        if (this.batchPlantUniforms && binding.pair.byteLength >= 1024
+            && mesh.userData.vegetationKind && desc.bindingScope === 'pass'
             && state.varyingPass !== this.passId) {
           this.plantUniforms ??= new PlantUniforms(this.device);
           this.plantUniforms.stage(binding, binding.pair, desc.phase);
@@ -1653,7 +1655,7 @@ export class WgslWorldRenderer {
     this.vegetation?.visibility?.voxels?.cast(pass);
     this.passId++;
     const objects = this.#acquireObjects(casters.length);
-    const slots = cascadeDraws && chunkSlots(shadow, objects, casters);
+    const slots = cascadeDraws && chunkSlots(shadow, objects, casters, this.bundlePlants);
     const bundles = [];
     let activeFrame, activePipeline, activeMaterial;
     for (let i = 0; i < casters.length; i++) {
@@ -1687,6 +1689,15 @@ export class WgslWorldRenderer {
         if (reusable && !shadow.terrainOnly) cascadeDraws.set(mesh, { state, layout, pipeline, entry });
       }
       const slot = slots ? slots[i] : objects.count;
+      if (this.bundlePlants && slots && reusable && instanced && mesh.userData.vegetationKind && !state.deformationLayout) {
+        const cached = this.vegetation?.bundle(this, mesh, entry, layout, objects, slot, objects.group,
+          pipeline, null, null, shadowDepth, null, shadow);
+        if (cached) {
+          this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, null, null, slot);
+          bundles.push(cached.draw);
+          continue;
+        }
+      }
       if (slots && reusable && desc.terrainCaster && mesh.geometry.isStreamedGrid && !instanced && !state.deformationLayout) {
         const bundle = chunkBundle(this, entry, mesh.geometry, layout, objects, pipeline, null,
           null, shadowDepth, null, objects.group, slot, shadow);
@@ -2026,6 +2037,20 @@ export class WgslWorldRenderer {
         ? this.streams.objectGroup(objects, mesh, entry, camera, temporal.frame, streamMask,
           (plants || mesh.userData.shadeOf) && this.vegetation.meshes.get(mesh.userData.shadeOf ?? mesh)?.prior)
         : objects.group;
+      const coverage = plants && first && desc.depthEntry && !group && !split && this.depthVariants?.get(first);
+      if (this.bundlePlants && temporal && instanced && (plants || mesh.userData.shadeOf)
+          && !group && !split && !state.deformationLayout && !rigid
+          && mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender) {
+        const cached = this.vegetation.bundle(this, mesh, entry, layout, objects, slot, objectGroup,
+          coverage ? coverage.depth : first, coverage?.shade, colorTexture, depthTexture, temporal.formats);
+        if (cached) {
+          this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, temporal, camera, slot);
+          bundles.push(cached.draw);
+          if (cached.late) crowns.push(cached);
+          this.stats.drawn++;
+          continue;
+        }
+      }
       if (desc.chunkBundles && mesh.userData.lodMorph !== undefined && !group && !instanced && !mesh.isPoints
           && !geometry.isInstancedBufferGeometry && !state.deformationLayout && (!split || second)
           && mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender
@@ -2061,7 +2086,6 @@ export class WgslWorldRenderer {
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId, temporal, camera);
       if (first) {
-        const coverage = plants && desc.depthEntry && !group && !split && this.depthVariants?.get(first);
         if (coverage) crowns.push({ mesh, layout, entry, objectGroup, first: coverage.shade, slot: objects.count - 1 });
         const pipeline = coverage ? coverage.depth : first;
         if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
@@ -2077,7 +2101,24 @@ export class WgslWorldRenderer {
     }
     // All close crowns now occlude distant leaves and one another. Shade
     // against that depth without re-running visibility, hooks or history.
-    if (crowns) for (const { mesh, layout, entry, objectGroup, first, slot } of crowns) {
+    if (bundles.length && crowns?.length) {
+      pass.executeBundles(bundles);
+      bundles.length = 0;
+      activeFrame = activePipeline = null;
+    }
+    if (crowns) for (const crown of crowns) {
+      if (crown.late) {
+        bundles.push(crown.late);
+        this.stats.drawn++;
+        continue;
+      }
+      if (bundles.length) {
+        pass.executeBundles(bundles);
+        bundles.length = 0;
+        activeFrame = activePipeline = null;
+      }
+      const { mesh, layout, entry, objectGroup, first, slot } = crown;
+      if (!activeFrame) pass.setBindGroup(0, activeFrame = this.frameGroup);
       pass.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
       pass.setBindGroup(2, entry.materialGroup);
       if (first !== activePipeline) pass.setPipeline(activePipeline = first);
