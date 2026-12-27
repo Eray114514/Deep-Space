@@ -84,7 +84,7 @@ fn flowLight(p: vec3f, view: vec3f) -> vec4f {
     let edge: f32 = max(0.0, 1.0 - abs(2.0*p.x - 1.0));
     let line: f32 = edge*sin(clamp(t*1.25, 0.0, 1.0)*2.2)*(1.0 - cool)*smoothstep(0.0, .06, cool);
     let tint: vec3f = mix(vec3f(1.0, .66, .38), vec3f(1.0, .17, .035), smoothstep(.0, .75, cool));
-    return vec4f(tint*(2.0 + 5.0*hashFlow(p.z + 77.0)), on*line*smoothstep(.02, .35, heat)*smoothstep(7.0, 26.0, length(view)));
+    return vec4f(tint*(2.0 + 5.0*hashFlow(p.z + 77.0)), on*line*smoothstep(.02, .35, heat)*smoothstep(16.0, 40.0, length(view)));
   }
   if (p.z > 2.5) {
     let phase: f32 = fract(hashFlow(p.z) + time * (.52 + hashFlow(p.z+71.0)*.62));
@@ -141,7 +141,7 @@ export function createFlightFlow(seeds = []) {
     update(dt, input, sweep) {
       const { heat = 0, vapour = 0, field = 0 } = input || {};
       mesh.visible = Math.max(heat, vapour, field) > .005;
-      flow.set(flow.x + dt, heat, vapour, field * (1 - heat));
+      flow.set(flow.x + dt, heat, vapour, field * Math.max(0, 1 - heat * 2.5));
       state.x = THREE.MathUtils.degToRad(sweep);
     },
   };

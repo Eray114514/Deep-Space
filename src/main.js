@@ -9840,6 +9840,7 @@ function updateFrame(rafTs) {
     skim: waterContact,
     boost: boostVisual,
     boostKick: spaceCtl.boostKick,
+    heat: spaceCtl.heat,
     throttle: spaceCtl.throttleInput,
     strafe: spaceCtl.strafeCommand,
   });

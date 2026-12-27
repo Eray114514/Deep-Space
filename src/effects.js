@@ -766,7 +766,8 @@ export class Ship {
       input.power = power + .38 * (this.lastInput?.field || 0);
       input.boost = this.engineBoostSmoothed;
       input.surge = this.engineSurge;
-      input.air = this.airDensity ?? 0;
+      // The gas packed round her in an entry pinches the plumes long before the air is thick.
+      input.air = Math.max(this.airDensity ?? 0, this.lastInput?.heat || 0);
       // The voyage drive carries the ship itself; the engines only glow, and kick once.
       const voyage = this.lastInput?.voyage;
       if (voyage?.phase === 'run') {

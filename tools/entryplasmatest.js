@@ -1,7 +1,7 @@
 // The air found round a hull (src/entry-plasma.js): node tools/entryplasmatest.js
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { entryField, entrySparks, plasmaSource, PLASMA_LAYOUT } from '../src/entry-plasma.js';
+import { entryField, entrySparks, entryTips, plasmaSource, PLASMA_LAYOUT } from '../src/entry-plasma.js';
 import { hullDistanceSource } from '../src/voyage-shell.js';
 
 // A plain body, blunt at the bow: 5 m across, 3 m high, 38 m long.
@@ -31,6 +31,14 @@ const seeds = entrySparks(hull, 120);
 assert.equal(seeds.length, 360);
 for (let i = 0; i < seeds.length; i += 3) assert.ok(hull(...seeds.slice(i, i + 3)) <= .35 && seeds[i + 2] < 0, 'sparks come off the skin that faces the air');
 assert.deepEqual(entrySparks(hull, 120), seeds);
+
+// A wing 14 m out to z = 4 and a fin 7 m high to z = 12, on the same body.
+const slab = (x, y, z, a, b) => Math.max(a[0] - x, x - b[0], a[1] - y, y - b[1], a[2] - z, z - b[2]);
+const winged = (x, y, z) => Math.min(hull(x, y, z), slab(Math.abs(x), y, z, [0, -.4, -6], [14, .4, 4]), slab(Math.abs(x), y, z, [3.4, 0, 6], [4, 7, 12]));
+const [wing, fin, stern] = entryTips(winged);
+assert.ok(Math.hypot(wing[0] - 14, wing[2] - 4) < .6, 'one streamer leaves the aft corner of the wing tip: ' + wing);
+assert.ok(Math.hypot(fin[1] - 7, fin[2] - 12) < .6, 'one leaves the top of the fin: ' + fin);
+assert.ok(stern[2] > 4 && stern[1] < 0, 'one leaves low at the stern: ' + stern);
 
 const code = plasmaSource(hullDistanceSource);
 for (const [, name] of code.matchAll(/U\.(\w+)/g)) assert.ok(PLASMA_LAYOUT.some(([field]) => field === name), name);

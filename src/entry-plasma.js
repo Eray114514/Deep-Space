@@ -128,6 +128,19 @@ export function entrySparks(hull, count) {
   return seeds;
 }
 
+/** Where her outline ends in points: wing tip, fin tip and the lower corner of the
+    stern on her right side. x, y, z and strength for each, twelve numbers. */
+export function entryTips(hull) {
+  const best = [[-1e9], [-1e9], [-1e9]];
+  for (let z = -24; z < 24; z += .5) for (let y = -8; y < 12; y += .25) for (let x = 0; x < 20; x += .25) {
+    if (hull(x, y, z) > .12) continue;
+    // The aftmost of equals: that is where the air leaves her.
+    const scores = [x + .06 * z, x > 3 ? y + .06 * z : -1e9, .5 * x - y + .8 * z];
+    scores.forEach((score, i) => { if (score > best[i][0]) best[i] = [score, x, y, z]; });
+  }
+  return best.map(([, x = 0, y = 0, z = 0], i) => [x, y, z, [1, .72, .55][i]]);
+}
+
 export const PLASMA_LAYOUT = [
   ['uEye', 'vec4f'],     // camera, metres in front of it that stay clear
   ['uRight', 'vec4f'],   // camera axes scaled to the edge of the picture
@@ -136,6 +149,9 @@ export const PLASMA_LAYOUT = [
   ['uDepth', 'vec4f'],   // two terms of the projection, share of the glow over the hull, and outside the canopy
   ['uHeat', 'vec4f'],    // glow of the air, heat in the skin, metres the air has run, gust
   ['uSky', 'vec4f'],     // away from the ground, and how high the horizon stands along it
+  ['uTip0', 'vec4f'],    // where a streamer leaves her right side, and how strong it is
+  ['uTip1', 'vec4f'],
+  ['uTip2', 'vec4f'],
 ];
 
 /* Each backend gives: sceneAt(ndc), hullAt(unit), fogAt(unit), flowAt(unit), heatAt(unit), and
@@ -145,12 +161,45 @@ ${hullDistance}
 fn plasmaHash(p: vec2f) -> f32 {
   return fract(52.9829189*fract(dot(p, vec2f(.06711056, .00583715))));
 }
-// Hot gas goes from white through rose to violet as it cools.
+// Hot gas goes from pale gold through orange and crimson to violet as it cools.
 // Against lit ground it has to be deeper, or it bleaches to a pale haze.
 fn plasmaTint(warm: f32, lit: f32) -> vec3f {
-  let cool: vec3f = mix(vec3f(.30, .085, .33), vec3f(1.0, .20, .21), smoothstep(.03, .30, warm));
-  let tint: vec3f = mix(cool, vec3f(1.0, .47, .27), smoothstep(.30, .80, warm));
-  return tint*mix(vec3f(1.0), vec3f(2.55, 1.38, .88), lit);
+  let cool: vec3f = mix(vec3f(.26, .070, .30), vec3f(.95, .15, .13), smoothstep(.04, .30, warm));
+  let tint: vec3f = mix(mix(cool, vec3f(1.0, .33, .090), smoothstep(.26, .60, warm)), vec3f(1.0, .60, .28), smoothstep(.66, 1.0, warm));
+  return tint*mix(vec3f(1.0), vec3f(2.2, 1.25, .70), lit);
+}
+// 1 when she is looked at along the stream, from behind.
+fn astern(way: vec3f) -> f32 {
+  return smoothstep(.45, .85, -(way.y*${RISE.toFixed(2)} + way.z));
+}
+// A streamer torn off one of her points: a thread of hot gas in a frayed sleeve.
+// Worked out where the line of sight passes it, so it never breaks into steps.
+fn streamer(eye: vec3f, way: vec3f, tip: vec4f, side: f32, solid: f32, lit: f32) -> vec4f {
+  let axis: vec3f = normalize(vec3f(0.0, ${RISE.toFixed(2)}, 1.0));
+  let root: vec3f = vec3f(tip.x*side, tip.y, tip.z);
+  let b: f32 = dot(way, axis);
+  let open: f32 = max(.004, 1.0 - b*b);
+  let along: f32 = (b*dot(way, root - eye) - dot(axis, root - eye))/open;
+  let s: f32 = clamp(along, 0.0, 95.0);
+  let run: f32 = U.uHeat.z;
+  let sway: vec4f = fogAt(vec3f((s - run*.9)*.0085, .31*side + tip.y*.07, .5));
+  let core: vec3f = root + axis*s + vec3f((sway.x - .5)*side, sway.z - .5, 0.0)*(s*.050);
+  let t: f32 = dot(way, core - eye);
+  if (t < 0.0 || t > solid) { return vec4f(0.0); }
+  let off: vec3f = eye + way*t - core;
+  let fray: vec4f = fogAt(vec3f(off.xy*.09 + vec2f(tip.x*.03, .2), (s - run)*.0135));
+  let curl: vec4f = fogAt(vec3f(off.xy*.31 + vec2f(.6, tip.y*.05) + fray.xy*.12, (s - run*1.1)*.036));
+  let wide: f32 = (.13 + .021*s)*(.40 + 1.25*fray.x);
+  let r: f32 = length(off)/wide;
+  let reach: f32 = exp(-s/27.0)*smoothstep(U.uEye.w*.45, U.uEye.w*1.25, t)*smoothstep(-6.0, .5, along);
+  // It burns in shreds: whole at the root, more gap than flame at the end.
+  let shred: f32 = smoothstep(.30 + .006*s, .56 + .006*s, .5*fray.x + .5*curl.x);
+  let thread: f32 = exp(-r*r)*mix(1.0, 1.7*shred, smoothstep(1.0, 14.0, s));
+  let sleeve: f32 = exp(-r*r*.13)*shred;
+  let deep: f32 = min(2.6, inverseSqrt(open))*tip.w*reach*mix(.42, 1.0, astern(way));
+  let warm: f32 = U.uHeat.x*exp(-s/21.0);
+  let glow: vec3f = plasmaTint(min(1.0, warm + .16), lit)*(thread*1.25) + plasmaTint(warm*.62, lit)*(sleeve*.20);
+  return vec4f(glow*deep, (thread*.8 + sleeve*.10)*deep);
 }
 // What the pilot sees go by: tongues of gas that part at the bow and run back
 // over the canopy, on a few sleeves of air round the seat.
@@ -197,6 +246,11 @@ fn plasmaLight(at: vec2f, pixel: vec2f) -> vec4f {
   var t: f32 = first + .9*plasmaHash(pixel);
   var light: vec3f = vec3f(0.0);
   var thick: f32 = 0.0;
+  // Seen from astern the wake is looked through end to end. Take each sheet of it
+  // for what it is across, or the whole of it adds up to a fog before the eye.
+  let down: vec3f = normalize(vec3f(0.0, ${RISE.toFixed(2)}, 1.0));
+  let across: f32 = min(1.0, length(way - down*dot(way, down))*1.25);
+  let behind: f32 = outside*astern(way);
   var skin: vec3f = vec3f(0.0);
   var warp: vec2f = vec2f(0.0);
   for (var i: i32 = 0; i < 112; i++) {
@@ -211,10 +265,13 @@ fn plasmaLight(at: vec2f, pixel: vec2f) -> vec4f {
     let air: vec4f = flowAt(cell);
     let shock: f32 = air.w - .08*aft + length((unit - cell)*size);
     var ds: f32 = .30 + .0040*t + .012*max(0.0, p.z - 14.0);
-    if (shock > 1.7) {
-      t = t + max(ds, (shock - 1.3)*.85);
+    let skirt: f32 = 1.7 + 5.5*behind*smoothstep(-26.0, -4.0, p.z)*(1.0 - smoothstep(17.0, 23.0, p.z));
+    if (shock > skirt) {
+      t = t + max(ds, (shock - skirt + .4)*.85);
       continue;
     }
+    // Out among the tongues nothing is thin.
+    if (shock > 1.7) { ds = ds*2.0; }
     if (outside < .5) {
       if (hullDistance(p) < .02) { t = t + .4; continue; }
     }
@@ -223,14 +280,16 @@ fn plasmaLight(at: vec2f, pixel: vec2f) -> vec4f {
     // Streaks lie along the paths the air took round her.
     let path: vec2f = vec2f(air.x*clamp(p.x*4.0, -1.0, 1.0), air.y);
     let calm: f32 = max(mark.z, .75*(1.0 - outside))*grain;
-    let broad: vec4f = fogAt(vec3f(path*.031, (p.z - run)*.0036));
-    let fine: vec4f = fogAt(vec3f(path*.092 + broad.xy*.06, (p.z - run*1.24)*.0060));
-    let hair: vec4f = fogAt(vec3f(path*.27 + fine.xy*.05, (p.z - run*1.1)*.0038));
+    let broad: vec4f = fogAt(vec3f(path*.031, (p.z - run)*.0052));
+    let fine: vec4f = fogAt(vec3f(path*.092 + broad.xy*.07, (p.z - run*1.24)*.0098));
+    let hair: vec4f = fogAt(vec3f(path*.27 + fine.xy*.06, (p.z - run*1.1)*.0070));
     let body: f32 = mix(.5, .55*broad.w + .45*broad.z, .25 + .75*calm);
     let thread: f32 = mix(.5, .30*fine.x + .18*fine.w + .52*hair.x, calm);
     let mesh: f32 = .46*body + .54*thread;
-    let strand: f32 = smoothstep(.39, .61, mesh);
     let age: f32 = mark.y*40.0 + aft;
+    // Tongues: the older the gas, the less of it still burns, so each ends in a point.
+    let cut: f32 = .40 + .0052*age;
+    let strand: f32 = smoothstep(cut, cut + .17, mesh);
     var hot: f32 = 0.0;
     if (mark.x > .10 && aft <= 0.0) {
       let off: f32 = max(0.0, hullDistance(p))/.50;
@@ -240,15 +299,39 @@ fn plasmaLight(at: vec2f, pixel: vec2f) -> vec4f {
     let wall: vec3f = min(unit*size + vec3f(9.0, 0.0, 9.0), (vec3f(1.0) - unit)*size);
     let inner: f32 = smoothstep(.5, 5.0, min(wall.x, wall.y));
     let bow: f32 = exp(-edge*edge)*exp(-max(0.0, p.z + 22.0)/15.0)*(1.0 - smoothstep(-4.0, 24.0, p.z))*(.55 + .9*body)*inner;
-    let sheet: f32 = air.z*exp(-aft/26.0)*(.05 + 2.3*strand*mix(strand, strand*strand*1.25, lit))*(1.0 - .5*min(1.0, hot))*exp(-age/34.0)*inner;
+    let far: f32 = mix(1.0, across, outside*smoothstep(2.0, 20.0, p.z));
+    let sheet: f32 = air.z*exp(-aft/22.0)*(2.7*strand*strand)*(1.0 - .5*min(1.0, hot))*exp(-age/34.0)*inner*far;
+    // The layer between hull and shock flares in clumps that lick out past her outline.
+    // Seen best from astern, where it stands round her against the ground.
+    let clear0: f32 = max(0.0, hullDistance(p));
+    let room: f32 = (1.4 + .34*clamp(p.z + 25.0, 0.0, 32.0))*mix(.45, 1.0, behind);
+    let lobe: f32 = .5*broad.w + .3*fine.x + .2*fine.w;
+    let tongue: f32 = room*smoothstep(.36, .74, lobe) + .05;
+    let flare: f32 = (1.0 - smoothstep(.10, 1.0, clear0/tongue));
+    var licks: f32 = 0.0;
+    if (flare > .01) {
+      let silk: vec4f = fogAt(vec3f(path*.62 + hair.xy*.10, (p.z - run*1.15)*.0085));
+      licks = .08 + .95*smoothstep(.40, .64, .55*hair.x + .45*fine.w) + 1.15*smoothstep(.52, .74, .7*silk.x + .3*hair.w);
+    }
+    let lick: f32 = flare*licks*exp(-clear0/(.52*room))*smoothstep(-26.0, -12.0, p.z)*(1.0 - smoothstep(2.0, 22.0, p.z))*(.62 + .38*smoothstep(-6.0, 5.0, -p.y))*inner*grain*mix(.35, 1.0, behind);
     let clear: f32 = smoothstep(U.uEye.w*.35, U.uEye.w, t);
-    let warm: f32 = U.uHeat.x*(exp(-age/8.5)*.86 + .22*strand);
+    let warm: f32 = U.uHeat.x*(exp(-age/9.5)*.80 + .30*strand);
     // The last stride ends at her skin, or each one more would show as a contour.
     let gain: f32 = min(ds, solid - t)*clear;
-    light = light + gain*(vec3f(1.0, .50, .34)*(hot*(2.8 + .5*lit)*U.uHeat.x) + plasmaTint(warm, lit)*(sheet*.82) + vec3f(.60, .36, .78)*(bow*.075));
-    thick = thick + gain*(hot*.30 + sheet*(.20 + .32*lit) + bow*.02);
+    light = light + gain*(vec3f(1.0, .50, .34)*(hot*(2.8 + .5*lit)*U.uHeat.x) + plasmaTint(warm, lit)*(sheet*.82) + plasmaTint(U.uHeat.x*(.16 + .55*flare*exp(-clear0/3.0)), lit)*(lick*.15) + vec3f(.60, .36, .78)*(bow*.075));
+    thick = thick + gain*(hot*.30 + sheet*(.20 + .32*lit) + lick*(.05 + .16*lit) + bow*.02);
     warp = warp + (fine.xy - vec2f(.5))*(gain*(sheet + hot)*.0011);
     t = t + ds;
+  }
+  if (outside > .5) {
+    for (var i: i32 = 0; i < 6; i++) {
+      var tip: vec4f = U.uTip0;
+      if (i/2 == 1) { tip = U.uTip1; }
+      if (i/2 == 2) { tip = U.uTip2; }
+      let one: vec4f = streamer(eye, way, tip, 1.0 - 2.0*f32(i%2), solid, lit);
+      light = light + one.rgb;
+      thick = thick + one.a*(.15 + .5*lit);
+    }
   }
   // Leading edges glow themselves, and cool more slowly than the air.
   if (solid < 1e5 && U.uHeat.y > .003) {
@@ -276,6 +359,7 @@ export function createEntryPlasma(field, distance) {
   const uniforms = { tDiffuse: { value: null }, tDepth: { value: null }, uHull: { value: field }, uFog: { value: liteCloudNoiseTexture() }, uAir: { value: flow }, uStruck: { value: heat } };
   for (const [name] of PLASMA_LAYOUT) uniforms[name] = { value: new THREE.Vector4() };
   const u = name => uniforms[name].value;
+  entryTips(distance).forEach((tip, i) => u('uTip' + i).fromArray(tip));
   let active = false, inside = false, clock = 0, gust = .5;
   return {
     uniforms,
@@ -302,7 +386,7 @@ export function createEntryPlasma(field, distance) {
       _m.copy(hull).invert().multiply(camera.matrixWorld).extractBasis(_right, _up, _back);
       const p = camera.projectionMatrix.elements, x = 1 / p[0], y = 1 / p[5];
       _v.setFromMatrixPosition(_m);
-      u('uEye').set(_v.x, _v.y, _v.z, cockpit ? 11 : 15);
+      u('uEye').set(_v.x, _v.y, _v.z, cockpit ? 11 : 34);
       u('uRight').set(_right.x * x, _right.y * x, _right.z * x, x);
       u('uUp').set(_up.x * y, _up.y * y, _up.z * y, day);
       if (up) {

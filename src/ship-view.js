@@ -104,6 +104,7 @@ export const CHASE_CAMERA_CONFIG = {
   rotLagResponse: 7.4,
   followOrbit: .68,           // rotate most of the arm with the lens
   boostPullBack: .85,
+  entryPullBack: 6.5,         // room round her for the fire of an entry
   boostKickPullBack: .95,
   throttlePullBack: .54,
   brakePushIn: .88,
@@ -1398,6 +1399,7 @@ export class ShipView {
     angVel = null,
     boost = 0,
     boostKick = 0,
+    heat = 0,
     throttle = 0,
     strafe = 0,
   } = {}) {
@@ -1425,6 +1427,7 @@ export class ShipView {
         * (1 - smoothstep(Math.abs(this.chaseZoom - 1), 0, 0.28));
       const targetSurgeZ = boost * C.boostPullBack + waterPull
         + boostKick * C.boostKickPullBack
+        + heat * C.entryPullBack
         + Math.max(0, throttle) * C.throttlePullBack
         - Math.max(0, -throttle) * C.brakePushIn;
       const targetStrafeX = -strafe * C.strafeOffset;
