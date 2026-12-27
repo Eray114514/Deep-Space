@@ -12,7 +12,8 @@ import { stormCells, stormLight } from '../src/cloud/planet-weather.js';
 import { TIME_SCALE } from '../src/astronomy.js';
 import { thermalBudget } from '../src/webgpu/post/cloud/thermal-budget.js';
 import { makeCloudMarchWGSL } from '../src/webgpu/post/cloud/lite-cloud-wgsl.js';
-import { QUALITY_PROFILES } from '../src/graphics-settings.js';
+import { photoProfile, cheaperPhotoProfile } from '../src/photo-quality.js';
+import { QUALITY_PROFILES, resolveQualityProfile } from '../src/graphics-settings.js';
 
 // The forecast uses south-first rows. Test the wrapped longitude,
 // pole footprint and the same cloud pulse from flight and ground.
@@ -88,6 +89,23 @@ for (const [id, { liteClouds }] of Object.entries(QUALITY_PROFILES)) {
   const shade = makeCloudMarchWGSL({ steps, stage: 'shade' });
   assert.ok(shade.includes('fn solarTail('));
   assert.equal(shade.includes('unpack2x16float(bitcast<u32>(halfNode.y))'), packed);
+}
+
+// An independent cloud override survives a preview, including its
+// slow-frame fallback, without applying that tier to the whole game.
+for (const [clouds, raised] of [['performance', 'balanced'], ['balanced', 'high'], ['high', 'ultra'], ['ultra', 'photo']]) {
+  const overrides = { clouds };
+  const base = resolveQualityProfile({ quality: 'balanced', overrides });
+  assert.equal(base.id, 'balanced');
+  assert.equal(base.liteClouds, QUALITY_PROFILES[clouds].liteClouds);
+  let preview = photoProfile(base, overrides);
+  if (raised === 'photo') assert.equal(preview.liteClouds.scale, 0.55);
+  else assert.equal(preview.liteClouds, QUALITY_PROFILES[raised].liteClouds);
+  assert.ok(preview.liteClouds.scale > base.liteClouds.scale);
+  for (let i = 0; i < 2 && preview.liteClouds !== base.liteClouds; i++) {
+    preview = cheaperPhotoProfile(preview, base);
+  }
+  assert.equal(preview.liteClouds, base.liteClouds);
 }
 
 // 3. Structural shader invariants of the march and its resolve.
