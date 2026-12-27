@@ -208,7 +208,8 @@ try {
     NMS.photo.open();
     NMS.photo.input({ forward: -1, up: 0.25, boost: true });
   });
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => NMS.photo.state().distance >= 15, null, { timeout: 60000 }).catch(() => {});
+  await page.waitForTimeout(300);
   await page.evaluate(() => {
     NMS.photo.input({ forward: 0, up: 0, boost: false });
     NMS.photo.look(0, 35);
