@@ -1,7 +1,7 @@
 import { DRIVE } from './flight-drive.js';
 import { estimateCourse } from './flight-guidance.js';
 import { HudCaptions } from './hud-captions.js';
-import { keyText } from './key-glyphs.js';
+import { formatPrompt, keyText } from './key-glyphs.js';
 import { etaText, voyagePhase } from './voyage-nav.js';
 import { onLanguageChange, t } from './i18n/index.js';
 import { localName } from './i18n/names.js';
@@ -92,6 +92,11 @@ export class ShipHUD {
     this.drive = document.getElementById('flight-drive');
     this.track = document.getElementById('flight-track');
     this.course = document.getElementById('giant-course');
+    this.driveSay = document.getElementById('ship-hud-drive-say');
+    this.driveNote = document.getElementById('ship-hud-drive-note');
+    this.driveLabel = document.getElementById('ship-hud-drive');
+    this.driveCall = null;
+    this.driveLevel = this.driveNews = 0;
     this.scale = 1;
     this.lastWidth = 0;
     this.lastHeight = 0;
@@ -199,6 +204,12 @@ export class ShipHUD {
       d: this.arc(radius, from, to), fill: 'none', stroke: color,
       'stroke-width': width, opacity, 'stroke-linecap': 'butt',
     }, 60 + index * 70));
+
+    // The crown is the gauge of the cruise drive: it closes from both ends to
+    // the top as the ship climbs clear, and again as the drive charges.
+    this.crown = [[116, 90], [64, 90]].map(([from, to]) => this.svgElement('path', {
+      d: this.arc(outerRadius, from, to), pathLength: 1, 'stroke-dasharray': '0 2', fill: 'none', class: 'hud-crown',
+    }));
 
     const topAngle = -5;
     const bottomAngle = 20;
@@ -481,14 +492,51 @@ export class ShipHUD {
       + 'px) rotate(' + (offset > d ? angle : 0) + 'rad)';
   }
 
+  /** `call` from DriveTeller (drive-call.js), or null while the drive key does nothing. */
+  setDriveCall(call, key = true) {
+    const { driveCall: old, stage, driveLabel, driveNote } = this;
+    if (!driveLabel) return;
+    this.driveCall = call;
+    if (call?.tone !== old?.tone) {
+      driveLabel.classList.toggle('is-out', !call);
+      if (call) stage.dataset.drive = call.tone; else delete stage.dataset.drive;
+      document.getElementById('ship-hud-key-g').classList.toggle('is-on', call?.tone === 'charge' || call?.tone === 'on');
+      this.nameBoost();
+    }
+    if (driveNote.dataset.text !== (call?.note || '')) {
+      driveNote.dataset.text = call?.note || '';
+      driveNote.classList.toggle('is-up', !!call?.note);
+      // What is leaving keeps its words while it fades.
+      if (call?.note) driveNote.innerHTML = formatPrompt(call.note);
+    }
+    if (!call) return;
+    driveLabel.classList.toggle('no-key', !key);
+    if (this.driveSay.textContent !== call.say) this.driveSay.textContent = call.say;
+    if (call.news !== this.driveNews) {
+      this.driveNews = call.news;
+      stage.classList.remove('drive-news');
+      void stage.offsetWidth;
+      stage.classList.add('drive-news');
+    }
+  }
+
+  /** The key glyphs changed. */
+  redrawDrive() { if (this.driveNote) this.driveNote.dataset.text = ''; }
+
+  // The boost key does something else on the flight deck, and at cruise.
+  nameBoost() {
+    if (!this.boostLabel) return;
+    const key = this.cockpitView ? 'hud.lookAround' : this.driveCall?.tone === 'on' ? 'hud.fast' : 'hud.boost';
+    if (this.boostLabel.dataset.i18n === key) return;
+    this.boostLabel.dataset.i18n = key;
+    this.boostLabel.textContent = t(key);
+  }
+
   setCockpitView(active) {
     const leaving = this.cockpitView && !active;
     this.cockpitView = !!active;
     this.stage?.classList.toggle('on-flight-deck', this.cockpitView);
-    if (this.boostLabel) {
-      this.boostLabel.dataset.i18n = active ? 'hud.lookAround' : 'hud.boost';
-      this.boostLabel.textContent = t(this.boostLabel.dataset.i18n);
-    }
+    this.nameBoost();
     if (leaving) this.layoutControlLabels();
   }
 
@@ -590,6 +638,7 @@ export class ShipHUD {
   }
 
   tick(now) {
+    const passed = Math.max(0, now - this.lastFrame) / 1000;
     this.lastFrame = now;
     const time = now / 1000;
     // Hidden (any HUD_HIDDEN_CLASSES state): skip the per-frame SVG rewrite.
@@ -599,6 +648,15 @@ export class ShipHUD {
     }
 
     const boot = this.bootProgress(now);
+    const wanted = this.driveCall?.level ?? 0;
+    this.driveLevel += (wanted - this.driveLevel) * (1 - Math.exp(-9 * passed));
+    if (Math.abs(wanted - this.driveLevel) < .002) this.driveLevel = wanted;
+    const closed = (this.driveLevel * boot).toFixed(3);
+    if (this.crownClosed !== closed) {
+      this.crownClosed = closed;
+      for (const half of this.crown) half.setAttribute('stroke-dasharray', closed + ' 2');
+      this.stage.style.setProperty('--drive', closed);
+    }
     const speedRatio = clamp(this.speed / this.speedLimit) * boot;
     for (let index = 0; index < this.rows.length; index++) {
       const row = this.rows[index];

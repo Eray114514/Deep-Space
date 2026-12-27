@@ -1,0 +1,83 @@
+// The key that crosses real distances (G), kept in sight for the whole flight:
+// what it would do now, how near it is to being of use, and when to say so
+// louder. Drawn by ship-hud.js on the crown of the ring, which is its gauge.
+import { DRIVE } from './flight-drive.js';
+import { t } from './i18n/index.js';
+
+const LOUD = 9;            // s the line under the name stays
+const LEARNT = 3;          // times used before that line is only for reminders
+const SLOW = 12;           // s of crossing space the slow way before a reminder
+const SLOW_SPEED = 400;    // m/s
+const STORE = 'deepspace.cruised.v1';
+
+function remembered() {
+  try { return Number(localStorage.getItem(STORE)) || 0; } catch { return 0; }
+}
+function remember(uses) {
+  try { localStorage.setItem(STORE, String(uses)); } catch { /* private mode */ }
+}
+const share = v => Math.max(0, Math.min(1, v));
+
+/** What the key does now: { tone, say, note, level }, or null when it does nothing. */
+export function driveCall({ ctl, clearance = Infinity, goal = '' }) {
+  const { voyage } = ctl, name = t('flight.cruise');
+  if (voyage) return voyage.flying ? null : { tone: 'charge', say: t('drive.callCancel'), note: '', level: share(voyage.charge) };
+  if (ctl.cruise) {
+    return ctl.charge < 1 ? { tone: 'charge', say: t('drive.callCancel'), note: '', level: share(ctl.charge) }
+      : { tone: 'on', say: t('drive.callLeave'), note: ctl.fast ? '' : t('drive.holdFaster'), level: 1 };
+  }
+  // A voyage climbs out by itself, from any height.
+  if (goal) return { tone: 'ready', say: t('drive.callGoal', { name: goal }), note: '', level: 1 };
+  if (ctl.fieldSpeed > 0) return { tone: 'off', say: name, note: '', level: share(ctl.fieldSpeed / DRIVE.cruiseLimit) };
+  if (clearance < DRIVE.takeover) {
+    return { tone: 'low', say: name, note: t('drive.needClear', { km: DRIVE.takeover / 1000 }), level: share(clearance / DRIVE.takeover) };
+  }
+  return { tone: 'ready', say: name, note: t('drive.gain'), level: 1 };
+}
+
+/**
+ * The name and the key are always there. The line under it says why, or why
+ * not: each time that changes until the key has been used a few times, when it
+ * was pressed in vain, and when a long way is being flown without it. `news`
+ * goes up by one whenever the instrument should draw the eye.
+ */
+export class DriveTeller {
+  constructor(uses = remembered(), keep = remember) {
+    this.uses = uses;
+    this.keep = keep;
+    this.time = this.until = this.news = 0;
+    this.rest();
+  }
+
+  rest() {
+    this.tone = this.goal = null;
+    this.slow = 0;
+    this.patience = SLOW;
+  }
+
+  /** Pressed, and it could not. */
+  refused() { this.until = this.time + LOUD; }
+
+  update(dt, reading) {
+    const now = this.time += dt, call = reading && driveCall(reading);
+    if (!call) { this.rest(); return null; }
+    const { tone } = call, goal = reading.goal || '';
+    if (tone !== this.tone || goal !== this.goal) {
+      if (tone === 'on') this.keep(++this.uses);
+      if (tone === 'on' || goal) { this.slow = 0; this.patience = SLOW; }
+      this.until = this.uses < LEARNT || tone === 'on' && this.uses === LEARNT ? now + LOUD : 0;
+      if (tone === 'ready' && (goal || this.tone === 'low' || this.until)) this.news++;
+      this.tone = tone;
+      this.goal = goal;
+    }
+    if (tone === 'ready' && !goal && reading.speed > SLOW_SPEED) {
+      if ((this.slow += dt) > this.patience) {
+        this.slow = 0;
+        this.patience *= 3;
+        this.until = now + LOUD;
+        this.news++;
+      }
+    }
+    return { ...call, note: now < this.until ? call.note : '', news: this.news };
+  }
+}

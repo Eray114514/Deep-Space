@@ -108,13 +108,14 @@ export class UI {
     this.els.heroSettings?.addEventListener('click', () => this.showGraphicsSettings(true));
     this.els.pauseSettings?.addEventListener('click', () => this.showGraphicsSettings(true));
     // Prompts redraw their key glyphs when bindings or the input device change.
-    const hudKeys = { 'ship-hud-key-lmb': '[LMB]', 'ship-hud-key-rmb': '[RMB]', 'ship-hud-key-ws': '[W/S]', 'ship-hud-key-space': '[SPACE]' };
+    const hudKeys = { 'ship-hud-key-lmb': '[LMB]', 'ship-hud-key-rmb': '[RMB]', 'ship-hud-key-ws': '[W/S]', 'ship-hud-key-space': '[SPACE]', 'ship-hud-key-g': '[G]' };
     const redrawPrompts = () => {
       for (const [id, token] of Object.entries(hudKeys)) {
         const el = document.getElementById(id);
         if (el) el.innerHTML = formatPrompt(token);
       }
       this.shipHud?.captions.redraw();
+      this.shipHud?.redrawDrive();
       if (this._hint) this.els.hint.innerHTML = formatPrompt(this._hintText = words(this._hint));
       if (this._interactPrompt && this.els.interactPrompt) this.els.interactPrompt.innerHTML = formatPrompt(words(this._interactPrompt));
     };

@@ -5,6 +5,8 @@ import { Color, Group, Quaternion, Vector3 } from 'three';
 import { UI } from '../src/ui.js';
 import { installGamepad } from '../src/gamepad.js';
 import { installGameShell } from '../src/game-shell.js';
+import { DriveTeller } from '../src/drive-call.js';
+import { FlightCourse } from '../src/flight-guidance.js';
 import { coursePlace, groundPlace, landingPlace, systemPlace, voyagePlace, worldPlace } from '../src/hud-readings.js';
 import { QUALITY_PROFILES, resolveGraphicsSettings } from '../src/graphics-settings.js';
 import { setInputDevice, setPromptContext } from '../src/key-glyphs.js';
@@ -83,8 +85,21 @@ const CORNERS = {
   sea: { place: () => groundPlace(HOME, { ...here(8.47), height: -38 }), after: 20, ground: () => landingPlace(sea, { pad: { ...pad(HOME, 0), afloat: true }, weather: AIR }), altitude: 95, speed: 38 },
 };
 
+// The drive key: `uses` past three and it only gives its name; `drive` is what
+// the flight controls read. A goal is taken from the corner that names it.
+const IDLE = { cruise: false, charge: 0, fieldSpeed: 0, voyage: null };
+const FAST = { ...IDLE, cruise: true, charge: 1, fieldSpeed: 32000, fieldTime: 9, setSpeed: 32000, targetSpeed: 32000, stopDistance: 71200,
+  requestedSpeed: 32000, nav: { vel: new Vector3(0, 0, -900) }, course: Object.assign(new FlightCourse(), { solidName: '瑞亚星', solid: 2.94e6 }) };
+Object.assign(CORNERS, {
+  'drive-low': { ...CORNERS.low, after: 20, uses: 0, altitude: 7400, speed: 480 },
+  'drive-ready': { ...CORNERS.cruise, uses: 0, altitude: 12600, speed: 900 },
+  'drive-charge': { ...CORNERS.cruise, altitude: 293813, speed: 900, drive: { ...FAST, charge: .56, fieldSpeed: 0 } },
+  'drive-on': { ...CORNERS.cruise, uses: 0, altitude: 2.94e6, speed: 32000, drive: FAST },
+  'drive-off': { ...CORNERS.cruise, altitude: 2.94e6, speed: 14000, drive: { ...IDLE, fieldSpeed: 13000 } },
+});
+
 // Flight readings keep coming, as they do in play, so the instruments draw.
-function fly(readings, corner = CORNERS.cruise, deck = false) {
+function fly(readings, corner = CORNERS.cruise, deck = false, name = '') {
   ui.setHudMode('space');
   ui.setCockpitView(deck);
   ui.setSystem(said('示例星系', 'Sample System'));
@@ -103,7 +118,13 @@ function fly(readings, corner = CORNERS.cruise, deck = false) {
     if (rest.ground) for (let i = 0; i < 2; i++) captions.director.update(1.3, { place, ground: rest.ground });
   }
   let last = performance.now();
+  const teller = new DriveTeller(corner.uses ?? 3, () => {});
+  const drive = { ctl: corner.drive ?? { ...IDLE, voyage: corner.voyage ? { flying: name !== 'spool', charge: .43 } : null },
+    clearance: corner.altitude ?? Infinity, goal: corner.course ? localName('居里星') : '', speed: 0 };
+  const lens = { projectionMatrix: { elements: [0, 0, 0, 0, 0, 1.81] } }, bow = new Vector3(0, 0, -readings.speed);
   const tick = now => {
+    ui.shipHud.setDriveCall(teller.update((now - last) / 1000, drive));
+    if (corner.drive?.course) ui.shipHud.setFlightPath(true, bow, lens, corner.drive, false);
     ui.setFlightTelemetry({ speedLimit: 1200, pulseFuelMax: 140, ...readings });
     if (captions.due((now - last) / 1000, !deck)) captions.update(words(), .7);
     last = now;
@@ -246,7 +267,8 @@ const states = {
   hud: () => fly(CRUISE),
   'hud-low-pulse': () => fly({ ...CRUISE, pulseFuel: 20 }),
   'hud-deck': () => fly(CRUISE, CORNERS.cruise, true),
-  ...Object.fromEntries(Object.entries(CORNERS).map(([name, corner]) => ['hud-' + name, () => fly({ speed: corner.speed, pulseFuel: 140 }, corner)])),
+  ...Object.fromEntries(Object.entries(CORNERS).map(([name, corner]) => ['hud-' + name, () => fly({ speed: corner.speed, pulseFuel: 140 }, corner, false, name)])),
+  ...Object.fromEntries(['low', 'ready', 'on', 'charge'].map(name => ['hud-deck-' + name, () => fly({ speed: CORNERS['drive-' + name].speed, pulseFuel: 140 }, CORNERS['drive-' + name], true)])),
   ...Object.fromEntries(Object.entries(WALKS).map(([name, scene]) => ['walk-' + name, () => walk(scene)])),
   pause,
   ...Object.fromEntries(tabs.map(tab => ['settings-' + tab, () => settings(tab)])),

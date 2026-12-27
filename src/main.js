@@ -18,6 +18,7 @@ import { computeBlackHoleBasis } from './black-hole.js';
 import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, setPxPerRad,
   setTerrainScreenError } from './quadtree.js';
 import { DRIVE } from './flight-drive.js';
+import { DriveTeller } from './drive-call.js';
 import { GiantOcclusion, giantApproachRange, prepareGiantVolume } from './giant-volume.js';
 import { driveClearance, giantCruiseFrame, giantRingFrame } from './giant-environment.js';
 import { SpaceControls, WalkControls, keys,
@@ -2669,15 +2670,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
   if (!e.repeat && e.code === 'KeyX') requestBrake();
-  if (!e.repeat && e.code === 'KeyG' && state === 'space' && !paused
-      && spaceCtl.enabled && !pulseBurst && !riftRoute && !pendingRoute) {
-    if (!spaceCtl.cruise && voyageNav.toggle()) return;
-    if (!spaceCtl.cruise && driveClearance(nearest, nearestAlt) < DRIVE.takeover) ui.setHint(() => t('hint.needClearance'), false);
-    else {
-      spaceCtl.toggleCruise();
-      ui.setHint(spaceControlHint, false);
-    }
-  }
+  if (!e.repeat && e.code === 'KeyG' && pressDrive()) return;
   if (!e.repeat && e.code === 'KeyE' && !paused) {
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
     else if (state === 'walk' && !motorPool?.aboard && isNearExteriorRamp()) shipView.toggleRamp();
@@ -2880,10 +2873,24 @@ function requestBrake() {
   }
 }
 document.getElementById('touch-brake').addEventListener('click', requestBrake);
+// The drive key: to the locked destination when there is one, else straight
+// ahead at cruise. True when the navigator answered it.
+const driveTeller = new DriveTeller();
+const driveClear = () => driveClearance(nearest, nearestAlt);
+function pressDrive() {
+  if (state !== 'space' || paused || !spaceCtl.enabled || pulseBurst || riftRoute || pendingRoute) return false;
+  if (!spaceCtl.cruise && voyageNav.toggle()) return true;
+  if (!spaceCtl.cruise && driveClear() < DRIVE.takeover) {
+    ui.setHint(() => t('hint.needClearance'), false);
+    driveTeller.refused();
+  } else {
+    spaceCtl.toggleCruise();
+    ui.setHint(spaceControlHint, false);
+  }
+  return false;
+}
 const touchVoyage = document.getElementById('touch-voyage');
-touchVoyage.addEventListener('click', () => {
-  if (state === 'space' && !paused && spaceCtl.enabled && !pulseBurst && !riftRoute) voyageNav.toggle();
-});
+touchVoyage.addEventListener('click', pressDrive);
 const pauseOverlay = document.getElementById('pause-overlay');
 const pausePanel = pauseOverlay.querySelector('.pause-panel');
 const pauseStatus = document.getElementById('pause-status');
@@ -6641,8 +6648,10 @@ function syncRiftDestination() {
 }
 
 function updateDestinationMarker() {
-  touchVoyage.hidden = state !== 'space' || spaceCtl.voyage?.between || !(voyageNav.goal || spaceCtl.voyage);
-  if (!touchVoyage.hidden) say(touchVoyage, spaceCtl.voyage ? () => t('touch.leave') : () => t('touch.go'));
+  const underway = spaceCtl.voyage || spaceCtl.cruise;
+  touchVoyage.hidden = state !== 'space' || spaceCtl.voyage?.between
+    || !(underway || voyageNav.goal || driveClear() >= DRIVE.takeover);
+  if (!touchVoyage.hidden) say(touchVoyage, underway ? () => t('touch.leave') : voyageNav.goal ? () => t('touch.go') : () => t('touch.cruise'));
   const { goal } = voyageNav, { voyage } = spaceCtl;
   const target = goal && (goal.body || goal.hole || goal.port || goal.star && farTarget(goal));
   // Between two systems the star itself shows the way.
@@ -10209,6 +10218,11 @@ function updateFrame(rafTs) {
   ui.shipHud.setGiantCourse(showDrive && diving ? giantTelemetry : null, giantRadial, gamePrefs.get().game.giantExit);
   ui.shipHud.setFlightPath(showDrive, flightPath, camera, spaceCtl, structureAhead,
     diving ? giantTelemetry.exit : null);
+  // A pulse is over in a moment; the key stands where it stood.
+  if (!pulseBurst) {
+    ui.shipHud.setDriveCall(driveTeller.update(dt, showDrive && spaceCtl.enabled ? { ctl: spaceCtl, clearance: driveClear(),
+      goal: voyageNav.goal ? localName(voyageNav.goal.label) : '', speed: spd } : null), !touchHints);
+  }
   ui.setFlightTelemetry({
     speed: spd,
     speedLimit: boostSpeedLimit,

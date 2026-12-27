@@ -151,8 +151,37 @@ kbd {
 
 #ship-hud-pulse.is-low { animation: hud-low 1.1s ease-in-out infinite; }
 @keyframes hud-low { 50% { opacity: .45; } }
+/* The drive key stands on the crown of the ring, and the crown is its gauge:
+   closed when it can be used. The line that says why hangs just inside. */
+#ship-hud-drive {
+  left: 800px; top: 157px; height: 24px; transform: translateX(-50%); gap: 10px;
+  font: 600 17px/1 var(--font-latin); letter-spacing: .12em; color: #f6f4ea;
+}
+#ship-hud-drive.is-out { opacity: 0; }
+#ship-hud-drive.no-key .ship-hud-key { display: none; }
+#ship-hud-drive .ship-hud-key { font-size: 18px; opacity: 1; }
+#ship-hud-drive-note {
+  position: absolute; left: 800px; top: 217px; transform: translate(-50%, -50%);
+  display: flex; align-items: center; white-space: nowrap;
+  font: 600 14px/1 var(--font-latin); letter-spacing: .08em; color: #f4f8f8;
+  text-shadow: 0 0 2px rgba(0, 8, 12, .95), 0 1px 5px rgba(0, 8, 12, .8), 0 0 14px rgba(0, 8, 12, .6);
+  opacity: 0; transition: opacity .6s ease;
+}
+#ship-hud-drive-note.is-up { opacity: 1; }
+#ship-hud-drive-note .kg { margin: 0 .4em; vertical-align: 0; }
+.hud-crown { stroke: var(--ship-cream); stroke-width: 3.6; opacity: 0; transition: opacity .5s ease, stroke .4s ease, stroke-width .4s ease; }
+[data-drive=low] .hud-crown { opacity: .7; stroke-width: 2.8; }
+[data-drive=ready] .hud-crown { opacity: 1; }
+[data-drive=charge] .hud-crown, [data-drive=on] .hud-crown { stroke: #cdf3fb; stroke-width: 4.2; opacity: 1; }
+[data-drive=off] .hud-crown { stroke: #cdf3fb; opacity: .6; }
+:is([data-drive=low], [data-drive=off]) #ship-hud-drive:not(.is-out) { opacity: .92; color: #dbe5e7; font-weight: 500; }
+.drive-news .hud-crown { animation: drive-crown 1.5s var(--ease-out); }
+.drive-news #ship-hud-drive .kc { animation: drive-key 1.5s ease-out; }
+@keyframes drive-crown { 0% { stroke-width: 3.6; } 18% { stroke-width: 8; stroke: #fffbe9; } }
+@keyframes drive-key { 0%, 30% { color: #10181b; background: var(--ship-cream); } }
+@media (prefers-reduced-motion: reduce) { .drive-news .hud-crown, .drive-news #ship-hud-drive .kc { animation: none; } }
 #ship-hud-altitude {
-  left: 800px; top: 128px; transform: translateX(-50%);
+  left: 800px; top: 104px; transform: translateX(-50%);
   gap: 9px; font: 500 14px/1 var(--font-latin); letter-spacing: .12em;
 }
 #ship-hud-altitude strong { font: 600 22px/1 var(--font-hud); letter-spacing: .03em; font-variant-numeric: tabular-nums; color: #f2f8f9; }
@@ -198,7 +227,7 @@ body.hero-active #ship-hud-stage, .hide-hud #ship-hud-stage,
 .hud-boot .hud-pop { animation: hud-pop .2s ease-out backwards; animation-delay: var(--d, 0ms); }
 @keyframes hud-pop { from { opacity: 0; } }
 .hud-boot .ship-hud-label { animation: hud-wipe .32s var(--ease-out) backwards; animation-delay: var(--d, 280ms); }
-#ship-hud-gun { --d: 260ms; } #ship-hud-boost { --d: 300ms; } #ship-hud-speed { --d: 360ms; } #ship-hud-pulse { --d: 400ms; }
+#ship-hud-gun { --d: 260ms; } #ship-hud-boost { --d: 300ms; } #ship-hud-speed { --d: 360ms; } #ship-hud-pulse { --d: 400ms; } #ship-hud-drive { --d: 460ms; }
 @keyframes hud-wipe { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
 .hud-boot #ship-hud-altitude { animation: hud-pop .4s ease-out 520ms backwards; }
 @media (prefers-reduced-motion: reduce) {
@@ -208,7 +237,7 @@ body.hero-active #ship-hud-stage, .hide-hud #ship-hud-stage,
 body.ui-space #crosshair { display: none !important; }
 /* The dial of a voyage is the corner's; the ring has nothing to say. */
 :is(#ship-hud-svg, #ship-hud-altitude, .ship-hud-label) { transition: opacity .6s ease, transform .3s var(--ease-out); }
-.on-voyage :is(#ship-hud-svg, #ship-hud-altitude, .ship-hud-label) { opacity: 0; }
+.on-voyage :is(#ship-hud-svg, #ship-hud-altitude, #ship-hud-drive-note, .ship-hud-label) { opacity: 0; }
 
 /* ---- the two lower corners (src/hud-captions.js) -----------------------------
    Words over the picture, no plate: the corner itself falls off a little, as a
@@ -294,7 +323,10 @@ body.ui-space #crosshair { display: none !important; }
 @media (max-width: 900px), (max-height: 520px) {
   .ship-hud-label, #ship-hud-altitude { scale: calc(.76 / var(--ship-hud-scale, .76)); }
   #ship-hud-gun, #ship-hud-speed { transform-origin: 100% 50%; }
-  #ship-hud-boost, #ship-hud-pulse, #ship-hud-altitude { transform-origin: 0 50%; }
+  #ship-hud-boost, #ship-hud-pulse { transform-origin: 0 50%; }
+  #ship-hud-drive, #ship-hud-altitude { transform-origin: 0 100%; }
+  #ship-hud-altitude { top: calc(158px - 26px / var(--ship-hud-scale, .76)); }
+  #ship-hud-drive-note { display: none; }
   .hc { bottom: 48px; }
   .hc-l { left: max(20px, env(safe-area-inset-left)); }
   .hc-r { right: max(20px, env(safe-area-inset-right)); }
@@ -1592,8 +1624,17 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 #flight-track.off-axis path:first-child { display: none; }
 .flight-director-pip { display: none; }
 .on-flight-deck #ship-hud-svg > :not(.flight-director-pip),
-.on-flight-deck .ship-hud-label:not(#ship-hud-speed),
+.on-flight-deck .ship-hud-label:not(#ship-hud-speed, #ship-hud-drive),
 .on-flight-deck #ship-hud-key-ws { display: none; }
+/* No ring on the flight deck: the same gauge is a line under the name. */
+.on-flight-deck #ship-hud-drive { top: 596px; }
+.on-flight-deck #ship-hud-drive::after {
+  content: ''; position: absolute; left: 50%; bottom: -9px; width: 168px; height: 2px; margin-left: -84px;
+  --half: calc(var(--drive, 0) * 50%);
+  background: linear-gradient(90deg, currentColor var(--half), rgba(190, 214, 220, .34) 0 calc(100% - var(--half)), currentColor 0);
+  box-shadow: 0 0 5px rgba(0, 8, 12, .7);
+}
+.on-flight-deck #ship-hud-drive-note { top: 645px; }
 .on-flight-deck .flight-director-pip { display: block; }
 .on-flight-deck #ship-hud-speed, .on-flight-deck #ship-hud-altitude {
   top: 486px; height: 28px; align-items: center; transform: none;

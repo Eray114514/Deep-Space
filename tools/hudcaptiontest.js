@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { Quaternion, Vector3 } from 'three';
 import { generateSystemSpec, orbitalPosition } from '../src/astronomy.js';
 import { buildGalaxyCatalog } from '../src/galaxy-layout.js';
+import { DriveTeller } from '../src/drive-call.js';
+import { DRIVE } from '../src/flight-drive.js';
 import { CaptionDirector, captionHtml, captionWidth } from '../src/hud-captions.js';
 import { celsius, clock, coursePlace, daylight, distanceText, groundPlace, groundProfile, groundShape, landingPlace,
   systemPlace, timeFigure, voyagePlace, worldKind, worldPlace, skyName } from '../src/hud-readings.js';
@@ -171,5 +173,49 @@ for (let i = 0; i < 40; i++) {
   assert.equal(skyName(air, { coverage: .6 }), null, 'some cloud goes unsaid');
   assert.equal(skyName(air, { coverage: 1 }), null, 'a great cover may still show blue');
   assert.ok(skyName(air, { coverage: 1, ...rain }), 'rain is said');
+}
+// The drive key is in sight for the whole flight, and says what it would do.
+{
+  const idle = { cruise: false, charge: 0, fieldSpeed: 0, voyage: null };
+  let kept = 0;
+  const teller = new DriveTeller(0, uses => { kept = uses; });
+  const say = (more = {}, ctl = {}, dt = .1) => teller.update(dt, { ctl: { ...idle, ...ctl }, clearance: 3e5, speed: 0, ...more });
+  const at = (...reading) => { const { tone, level } = say(...reading); return [tone, Math.round(level * 100)]; };
+
+  assert.deepEqual(at({ clearance: 3000 }), ['low', 25], 'the crown closes as the ship climbs');
+  assert.ok(say({ clearance: 3000 }).note, 'a new pilot is told what it waits for');
+  const before = say({ clearance: DRIVE.takeover - 1 }).news;
+  assert.deepEqual(at({ clearance: DRIVE.takeover }), ['ready', 100]);
+  assert.equal(say().news, before + 1, 'coming within reach draws the eye once');
+  assert.ok(say().note && !say({}, {}, 20).note, 'the reason is said and then goes');
+  assert.ok(say().say, 'the name stays');
+
+  for (let use = 1; use <= 3; use++) {
+    assert.deepEqual(at({}, { cruise: true, charge: .4 }), ['charge', 40]);
+    const on = say({}, { cruise: true, charge: 1 });
+    assert.ok(on.tone === 'on' && on.note, 'how to go faster still');
+    assert.equal(say({}, { cruise: true, charge: 1, fast: true }).note, '', 'not while it is being done');
+    assert.equal(kept, use);
+    assert.deepEqual(at({}, { fieldSpeed: DRIVE.cruiseLimit / 2 }), ['off', 50]);
+  }
+  assert.equal(say().note, '', 'learnt by now');
+  assert.equal(say({ clearance: 900 }).note, '');
+  teller.refused();
+  assert.ok(say({ clearance: 900 }).note, 'pressed in vain, it says why');
+
+  say({}, {}, 20);
+  const quiet = say().news;
+  for (let s = 0; s < 11; s++) assert.equal(say({ speed: 1500 }, {}, 1).note, '');
+  let reminded = null;
+  for (let s = 0; s < 3; s++) reminded = say({ speed: 1500 }, {}, 1);
+  assert.ok(reminded.note && reminded.news === quiet + 1, 'a long way flown slowly brings the reminder back');
+
+  const bound = say({ goal: '居里星', clearance: 900 });
+  assert.ok(bound.tone === 'ready' && bound.say.includes('居里星'), 'a voyage leaves from any height');
+  assert.equal(at({ goal: '居里星' }, { voyage: { flying: false, charge: .5 } })[0], 'charge');
+  assert.equal(say({}, { voyage: { flying: true, charge: 1 } }), null, 'under way the corner has the key');
+  assert.equal(teller.update(.1, null), null);
+  const ratio = DRIVE.cruiseLimit / DRIVE.boostLimit;
+  assert.ok(ratio >= 20 && ratio < 25, `the words promise twenty times, it is ${ratio.toFixed(1)}`);
 }
 console.log(`HUD captions: ${stars.length} stars sampled, ${seen.size} kinds of world, ground section ${(spent / count).toFixed(2)} ms, steepest ${steepest.toFixed(0)}°`);
