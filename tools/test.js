@@ -34,6 +34,14 @@ if (!runtimeVersion || pkg.version !== runtimeVersion || lock.version !== runtim
   throw new Error(`Version mismatch: package=${pkg.version}, lock=${lock.version}, runtime=${runtimeVersion}, html=${cacheVersion}, css=${cssCacheVersions.join(',')}`);
 }
 
+// README 徽章写死版本号：现查的徽章在 GitHub 图片代理里会超时，首次打开是裂的。
+for (const name of ['README.md', 'README.en.md']) {
+  const readme = await readFile(join(ROOT, name), 'utf8');
+  if (!readme.includes(`-${runtimeVersion}-536a7c`)) {
+    throw new Error(`Version badge in ${name} is not ${runtimeVersion}`);
+  }
+}
+
 const THREE = await import('three');
 const { startDevServer, startServer } = await import('./server.js');
 const { DRIVE } = await import('../src/flight-drive.js');
