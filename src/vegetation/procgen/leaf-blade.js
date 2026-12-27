@@ -104,6 +104,27 @@ export function bladeFlake(kind, individual, bend) {
   return { points: points.map((p) => p.map((v, k) => middle[k] + (v - middle[k]) * grow)), normals, along, flat, index: [0, 1, 2] };
 }
 
+/**
+ * The same of a leaf as long as an arm, which is no flake at any distance its veins are not to be seen
+ * from: folded, arched, and with an outline of its own, as wide at each of `rows` as the leaf is there.
+ */
+export function bladePaddle(kind, individual, bend, rows) {
+  const hull = hullOf(kind, individual), E = 0.02, points = [], normals = [], along = [], flat = [], index = [];
+  const put = (x, y) => {
+    const at = (dx, dy) => bladePoint(x + dx, y + dy, bend, hull.rib(y + dy)), dy = sub(at(0, E), at(0, -E));
+    points.push(at(0, 0)); normals.push(norm(cross(sub(at(E, 0), at(-E, 0)), dy))); along.push(norm(dy)); flat.push([x, y]);
+  };
+  const edge = (side, y) => { const i = clamp((y - hull.y0) / hull.h * hull.N, 0, hull.N - 1), k = Math.floor(i); return mix(side[k], side[k + 1], i - k); };
+  put(hull.rib(hull.low), hull.low);
+  for (const t of rows) { const y = mix(hull.low, hull.high, t); put(edge(hull.left, y), y); put(hull.rib(y), y); put(edge(hull.right, y), y); }
+  put(hull.rib(hull.high), hull.high);
+  index.push(0, 2, 1, 0, 3, 2);
+  for (let j = 0; j + 1 < rows.length; j++) for (const k of [1, 2]) { const a = 3 * j + k; index.push(a, a + 1, a + 4, a, a + 4, a + 3); }
+  const last = 3 * rows.length - 2, tip = last + 3;
+  index.push(last, last + 1, tip, last + 1, last + 2, tip);
+  return { points, normals, along, flat, index };
+}
+
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };

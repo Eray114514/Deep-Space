@@ -31,6 +31,9 @@ export const BARKS = [
     name: 'Palm Tree Bark', url: 'https://polyhaven.com/a/palm_tree_bark' },
   { id: 'kapok', width: 1.2, length: 1.2, relief: 0.012, span: [0, 1], open: 0.87, fallback: 'beech', grown: true, name: 'Kapok Bark' },
   { id: 'fig', width: 1.2, length: 1.2, relief: 0.011, span: [0, 1], open: 0.81, fallback: 'beech', grown: true, name: 'Fig Bark' },
+  // (two of stranger worlds: the hide of a dragon tree, and the peeling gold of a tree aloe)
+  { id: 'hide', width: 1.1, length: 1.1, relief: 0.0042, span: [0, 1], open: 0.9, fallback: 'beech', grown: true, name: 'Dragon Tree Bark' },
+  { id: 'flake', width: 1, length: 1, relief: 0.0094, span: [0, 1], open: 0.88, fallback: 'birch', grown: true, name: 'Tree Aloe Bark' },
 ];
 
 // Which of them each bark style of a habit (./procgen/species.js) wears, and for those of the
@@ -40,7 +43,7 @@ export const BARKS = [
 const STYLE_BARK = {
   oak: 'oak', furrowed: 'oak', willow: 'oak', ash: 'ash', beech: 'beech', smooth: 'beech',
   birch: 'birch', ringed: 'birch', pine: 'pine', fir: 'pine', palm: 'palm',
-  kapok: 'kapok', fig: 'fig', furrows: ['ash', 0.75], scales: ['pine', 0.62, 0.55], cracks: ['oak', 0.8],
+  kapok: 'kapok', fig: 'fig', furrows: ['ash', 0.75], scales: ['pine', 0.62, 0.55], cracks: ['oak', 0.8], hide: 'hide', skin: ['hide', 2.1], flake: 'flake',
 };
 const worn = Object.fromEntries(Object.entries(STYLE_BARK).map(([style, bark]) => {
   const [id, size, deep = 1] = Array.isArray(bark) ? bark : [bark, 1], layer = Math.max(0, BARKS.findIndex((b) => b.id === id)), { width, length, dye = [1, 1, 1] } = BARKS[layer];

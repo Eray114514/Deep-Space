@@ -34,6 +34,7 @@ import {
 } from './tree-atlas.js';
 import { barkOf } from './bark-catalog.js';
 import { LEAVES, LEAF_SPRIGS } from './leaf-catalog.js';
+import { strangeRoom, strangeWoods } from './strange-woods.js';
 import { disposeTreeImpostors } from './tree-impostor.js';
 import { disposeCanopy } from './canopy-texture.js';
 import { CROWN_DEPTH, LEVEL_LIGHT } from './stand-tone.js';
@@ -50,13 +51,13 @@ import { meshDress } from './procgen/trunk-dress.js';
 // water: what stands in any one place goes by its climate (./tree-country.js).
 const TYPE_TREES = {
   toxic: { veil: [.92, .37, .16], frond: [.08, .63, .84] },
-  exotic: { chalice: [.94, .46, .88], veil: [.06, .54, .12], [SNAG]: [SNAGS, SNAGS, SNAGS] },
+  // (an exotic one has a wood of its own: ./strange-woods.js)
 };
 // What grows under and between them beside hazel (./procgen/shrubs.js), and in the shade of a rainforest
 const UNDERGROWTH = ['maquis', 'thorn', 'heath', 'dune', 'reed'], RAIN_UNDERGROWTH = ['sapling', 'broadleaf'];
-// and under those of a strange world: cushions of hard leaves, and thorn, some of it all but dead.
+// and under those of a strange world: cushions of hard leaves, desert roses, and thorn that is all but dead.
 // The first stands in for hazel, which wants a mild wet wood.
-const STRANGE_UNDERGROWTH = [['maquis', 0], ['thorn', 0], ['maquis', 2], ['thorn', 1]];
+const STRANGE_UNDERGROWTH = [['maquis', 0], ['rose', 0], ['rose', 1], ['thorn', 1]];
 // what climbs its trees wears the leaf of its commonest
 const CLIMBER = 'fig';
 const DEFAULT_TREES = { oak: [0.6, 0.5, 0.3], spruce: [0.4, 0.5, 0.7] };
@@ -119,11 +120,12 @@ const ROSTER = {
     lime: [['tall', 1, [0, 3]], ['mid', 6, 1]], poplar: [['tall', 1, 1], ['mid', 6, 1]], cypress: [['tall', 1, 1], ['mid', 6, 1]],
     spruce: [['tall', 1, [0, 2, 3]], ['mid', 2, 1], ['young', 4, 1]], scots: [['tall', 1, [0, 3]], ['mid', 6, 1]], larch: [['tall', 1, [0, 2]], ['mid', 6, 1]],
     acacia: [['tall', 1, [0, 3]], ['mid', 6, 1]], holm: [['tall', 1, [0, 3]], ['mid', 6, 1]], stonepine: [['tall', 1, [0, 3]], ['mid', 6, 1]],
-    snag: [['tall', 7, [0, 1, 3, 4]]],
+    snag: [['tall', 7, [0, 1, 3, 4]]], bones: [['tall', 7, 4]],
     // (a swamp has one tree more than all others together, and it is walked through under their roots)
     stilt: [['tall', 1, [0, 1, 2, 3]], ['mid', 6, 1]],
-    // (a strange world has two kinds and no more, and can have all their lives)
+    // (a strange world has two or three kinds and no more, and can have all their lives)
     veil: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]], chalice: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]],
+    dragon: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]], bottle: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]], quiver: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]], groundsel: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]],
     // (what stands over a rainforest is seen from all round, one by one; and its canopy is most of what is seen from the air)
     // (and the last of each, or the last two, fill the rim of every clearing: ./tree-lanes.js)
     kapok: [['tall', 1, [0, 1, 3]], ['mid', 6, 1]], hopea: [['tall', 1, [0, 1, 3]], ['mid', 6, 1]],
@@ -146,6 +148,8 @@ const BARK_TONE = {
   // a kapok's bole is pale grey whatever it stands on (but no paler than this: in the
   // shade of a wood the feet of a whole stand of them looked sawn off under the leaves)
   smooth: [0.152, 0.4], kapok: [0.152, 0.4], fig: [0.135, 0.75], furrows: [0.108, 0.9], scales: [0.138, 0.95], cracks: [0.118, 1],
+  // (pale whatever they stand on as well: silver, rose grey and gold)
+  hide: [0.185, 0.35], skin: [0.175, 0.45], flake: [0.225, 0.2],
 };
 // What the old painted atlas and its gain made of a bark tint: the shrub's
 // stems still go that way (BARK_TONE above is for bark in the bark arrays).
@@ -165,10 +169,11 @@ const LEAF_TONE = {
   // (needles from near black to the light green of a larch, the greys and olives of
   // dry country, the yellow greens of limes and poplars; what hangs on a snag is lichen)
   larch: [0.8, -0.050, -0.16, 0.156], scots: [0.4, 0.034, -0.36, 0.098], cypress: [0.2, 0.020, -0.28, 0.062], stonepine: [0.6, -0.010, -0.28, 0.104],
-  acacia: [0.6, -0.036, -0.34, 0.128], holm: [0.2, 0.016, -0.46, 0.088], lime: [0.5, -0.044, -0.12, 0.160], poplar: [0.9, -0.028, -0.24, 0.158], snag: [0, -0.150, -0.56, 0.070],
+  acacia: [0.6, -0.036, -0.34, 0.128], holm: [0.2, 0.016, -0.46, 0.088], lime: [0.5, -0.044, -0.12, 0.160], poplar: [0.9, -0.028, -0.24, 0.158], snag: [0, -0.150, -0.56, 0.070], bones: [0, -0.150, -0.56, 0.070],
   // (what stands in a swamp is a dark olive under a grey light)
   stilt: [0.35, -0.022, -0.30, 0.100],
   willow: [0.7, -0.004, -0.50, 0.170], frond: [0, 0, 0, 0.144], veil: [0, 0, 0, 0.16], chalice: [0, 0, 0, 0.16],
+  dragon: [0, 0, 0, 0.128], bottle: [0, 0, 0, 0.14], quiver: [0, 0, 0, 0.15], groundsel: [0, 0, 0, 0.115],
   // A rainforest is a deeper, more saturated green than a temperate wood, and
   // no two of its kinds are the same: figs near black, dipterocarps toward blue,
   // the storeyed ones and what stands under them a light yellow green.
@@ -177,7 +182,7 @@ const LEAF_TONE = {
   palm: [0.5, -0.030, -0.20, 0.155], treefern: [0.5, -0.030, -0.20, 0.165], bamboo: [0.7, -0.040, -0.16, 0.178],
   // The undergrowth: grey olive on dry hills, yellower in a desert, near black with
   // brown in it on a mountain, silver by the sea; in a rainforest's shade a full green.
-  maquis: [0.5, -0.034, -0.54, 0.112], thorn: [0.7, -0.060, -0.42, 0.126], heath: [0.4, -0.040, -0.44, 0.072], dune: [0.3, 0.006, -0.56, 0.146],
+  maquis: [0.5, -0.034, -0.54, 0.112], rose: [0.4, -0.02, -0.34, 0.110], thorn: [0.7, -0.060, -0.42, 0.126], heath: [0.4, -0.040, -0.44, 0.072], dune: [0.3, 0.006, -0.56, 0.146],
   sapling: [0.5, -0.012, -0.12, 0.120], broadleaf: [0.4, 0.014, -0.16, 0.112], climber: [0.4, 0.004, -0.14, 0.104],
   reed: [0.6, -0.022, -0.34, 0.150],
 };
@@ -189,7 +194,7 @@ const BROAD = [[0.040, 0.085, 0.016], [0.056, 0.106, 0.020], [0.080, 0.130, 0.02
 const ROUND = [[0.070, 0.120, 0.020], [0.091, 0.142, 0.022], [0.116, 0.162, 0.028], [0.172, 0.200, 0.030]];
 const LANCE = [[0.062, 0.115, 0.024], [0.083, 0.138, 0.028], [0.110, 0.164, 0.034], [0.158, 0.194, 0.042]];
 const VARIANTS = {
-  beech: BROAD, ash: BROAD, oak: BROAD, robur: BROAD, fagus: BROAD, hazel: BROAD, aspen: ROUND, birch: ROUND, betula: ROUND, willow: LANCE, palm: LANCE,
+  beech: BROAD, ash: BROAD, oak: BROAD, robur: BROAD, fagus: BROAD, hazel: BROAD, aspen: ROUND, birch: ROUND, betula: ROUND, willow: LANCE, palm: LANCE, dracaena: LANCE, aloe: LANCE, groundsel: LANCE,
   spruce: [[0.022, 0.050, 0.020], [0.030, 0.062, 0.030], [0.040, 0.075, 0.045], [0.060, 0.085, 0.030]],
   // evergreen: deep greens and the paler green of a new flush, no autumn in it
   fig: [[0.034, 0.080, 0.018], [0.048, 0.100, 0.021], [0.066, 0.122, 0.025], [0.110, 0.160, 0.034]],
@@ -235,6 +240,9 @@ const LOD = {
     minRadius: 0.012, wood: 0.14, keep: 0.21, grow: 2, folded: false, upright: 0.4,
   },
 };
+// Undergrowth is rods, for which three to five sides do. One that is all foot has up to `stout`
+// of them, and as many rings as that takes.
+const stoutness = (level) => level?.stout ? { sides: (r) => Math.max(3, Math.min(level.stout, Math.round(2 * Math.PI * r / 0.055))), step: (r) => Math.min(0.6, Math.max(level.fine ? 0.1 : 0.2, r * (level.fine ? 1.6 : 2.6))) } : null;
 // What each level keeps of a crown and how much larger it draws it (keep *
 // grow² stays close to the leaf there was), by how the habit thins out
 // (`thin`): a crown closed by leaves, the small one of a younger tree, withes
@@ -257,6 +265,14 @@ const THINNING = {
   sheet: { near: { wood: 0.45 }, mid: { keep: 0.33, grow: 1.95, upright: 0.42 }, far: { keep: 0.115, grow: 2.78, upright: 0.5, wood: 0.2 } },
   // stiff tufts on bare wood: the wood is half of what there is to see
   tufts: { near: { wood: 0.5 }, mid: { keep: 0.39, grow: 1.52, upright: 0, wood: 0.42 }, far: { keep: 0.136, grow: 2.3, upright: 0, wood: 0.32 } },
+  // an umbrella: a thin sheet of them on bare ribs, and closed when seen from over it
+  umbrella: { near: { wood: 0.67 }, mid: { keep: 0.46, grow: 1.46, upright: 0, wood: 0.42 }, far: { keep: 0.153, grow: 2.12, upright: 0.34, wood: 0.15 } },
+  rosette: { near: { wood: 0.5 }, mid: { keep: 1, grow: 0.86 }, far: { keep: 0.75, grow: 1.1, upright: 0 } },
+  // some great heads, each of them a thing to see by itself
+  cabbage: { near: { wood: 0.5 }, mid: { keep: 0.6, grow: 1.22, upright: 0, wood: 0.36 }, far: { keep: 0.34, grow: 1.6, upright: 0, wood: 0.24 } },
+  // a few small heads on a great bole, or on arms as stout: the wood is nearly all there is. (And it is
+  // walked under: cut short of its twigs it had arms that ended in the air like horns, and heads on nothing)
+  bottle: { near: { wood: 0.88 }, mid: { keep: 0.5, grow: 1.4, upright: 0, wood: 0.5 }, far: { keep: 0.29, grow: 1.95, upright: 0, wood: 0.3 } },
   // dead: all of it is wood
   bare: { near: { wood: 0.97 }, mid: { keep: 1, grow: 1, wood: 0.94, minRadius: 0.008 }, far: { keep: 0.7, grow: 1.2, wood: 0.85, minRadius: 0.03 } },
   forks: { near: { wood: 0.46 }, mid: { keep: 0.36, grow: 1.58, wood: 0.48 }, far: { keep: 0.2, grow: 1.95, wood: 0.32 } },
@@ -626,13 +642,14 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
   // what a tree brings up with it when it is blown over: a mesh of its own, for
   // the few that are (a younger or a slighter one bends flat under the ship)
   const plate = !bush && habit.trunk.radius > 0.14 && hi[1] > 8 ? new MeshBuilder() : null;
+  // (the bark of a shrub is drawn for rods: round a foot as thick as a barrel it was knitted)
   const build = (lod, keepSubset, light = 1) => {
     const b = new MeshBuilder();
     meshWood(b, plant, habit, {
       sides: lod.sides, step: lod.step, rootStep: lod.rootStep, minRadius: lod.minRadius, fine: lod.fine, collar: lod.collar, flare: lod.flare,
       plate: lod.fine ? plate : null,
       budget: lod.budget ?? woodBudget(lod, keepSubset.length), color: woodColor,
-      ...(bush ? { barkRect: BARK_RECT, tileAround: BARK_TILE_AROUND, tileAlong: BARK_TILE_ALONG }
+      ...(bush ? { barkRect: BARK_RECT, tileAround: BARK_TILE_AROUND * (lod.stout ? 3.2 : 1), tileAlong: BARK_TILE_ALONG * (lod.stout ? 2.2 : 1) }
         : { bark: skin, skin: plant.dress?.skin }),
     }, seed);
     if (lod.fine) collar = b.collar;
@@ -654,9 +671,9 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
   const geometries = {};
   let midSubset;
   if (bush) {
-    geometries.near = build({ ...LOD.bush, ...habit.levels?.near }, nearSubset);
+    geometries.near = build({ ...LOD.bush, ...habit.levels?.near, ...stoutness(habit.levels?.near) }, nearSubset);
     geometries.mid = geometries.near;
-    const coarse = { ...LOD.bushFar, ...habit.levels?.far };
+    const coarse = { ...LOD.bushFar, ...habit.levels?.far, ...stoutness(habit.levels?.far) };
     midSubset = subset(coarse.keep);
     geometries.far = build(coarse, midSubset);
   } else {
@@ -691,7 +708,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     name, stage, slot, height, width, geometries, card: kind, bark: habit.bark, barkLayer: layer, barkColor, leafColor, cards: nearCount,
     trunkRadius: habit.trunk.radius, collar, waterline: name === STILT ? WATERLINE - 0.25 : 0,
     leafOpen: 1 / (lightGain * (0.2126 * leafColor.r + 0.7152 * leafColor.g + 0.0722 * leafColor.b)),
-    crown,
+    crown, ...(habit.crown?.umbrella ? { solid: true } : {}),   // (its bole and arms are bare, and thick: fillWalls in ./tree-voxels.js)
   };
   if (impostor < 0) return entry;
 
@@ -777,16 +794,16 @@ export function planTrees(planet, palette, { names: wanted = null, detail = null
   // the rainforest's own only where the world has one (a tool that chooses the species gets none)
   const rain = Boolean(!wanted && palette.crownRain && hasRainforest(planet));
   const shares = wanted ? Object.fromEntries(wanted.map((name) => [name, [1, 1, 1].map((v) => v / wanted.length)]))
-    : temperate ? { ...temperateShares(), [SNAG]: [SNAGS, SNAGS, SNAGS], ...(rain ? rainShares() : {}), ...(planet.landform ? { [STILT]: [0, 0, 0] } : {}) } : TYPE_TREES[planet.type] || DEFAULT_TREES;
+    : temperate ? { ...temperateShares(), [SNAG]: [SNAGS, SNAGS, SNAGS], ...(rain ? rainShares() : {}), ...(planet.landform ? { [STILT]: [0, 0, 0] } : {}) } : planet.type === 'exotic' ? strangeWoods(planet).shares : TYPE_TREES[planet.type] || DEFAULT_TREES;
   const kinds = [], styles = [], weights = [];
   Object.entries(shares).forEach(([name, share], nth) => {
-    const index = KINDS.indexOf(name), jungle = index >= RAIN_KIND, card = speciesByName(HABITS[name] ?? name).leaves.card;
+    const index = KINDS.indexOf(name), jungle = index >= RAIN_KIND, own = alien && name === SNAG ? 'bones' : name, card = speciesByName(HABITS[own] ?? own).leaves.card;
     // kinds with the same sort of leaf have it from the same pictures
     let slot = styles.indexOf(card); if (slot < 0) { slot = styles.length; styles.push(card); weights.push(0); }
     if (slot >= SLOT_SHRUB) throw new Error('more kinds of leaf than the atlas holds');
     weights[slot] += Math.max(...share, 0.02) * (jungle ? 0.4 : 1);
-    kinds[index] = { index, nth, name, share, slot, rain: jungle, storey: STOREY[name] || 1,
-      colors: { bark: palette.trunk.clone(), barkTint: alien ? 0.85 : 0.3, leaf: leafColorOf(name, nth, palette, alien) } };
+    kinds[index] = { index, nth, name, form: own, share, slot, rain: jungle, storey: STOREY[name] || 1,
+      colors: { bark: palette.trunk.clone(), barkTint: alien ? 0.85 : 0.3, leaf: leafColorOf(own, nth, palette, alien) } };
   });
   styles[SLOT_SHRUB] = speciesByName('bush').leaves.card;
   // (every world has shrubs, and theirs is one small sheet)
@@ -816,7 +833,7 @@ export function planTrees(planet, palette, { names: wanted = null, detail = null
 
 export function rosterOf(kind, detail) {
   const plan = ROSTER[detail] || ROSTER.full, trees = [];
-  (plan[kind.name] || plan.common).forEach(([stage, stages, which], group) => {
+  (plan[kind.form ?? kind.name] || plan.common).forEach(([stage, stages, which], group) => {
     const lives = Array.isArray(which) ? which : Array.from({ length: which }, (_, k) => k);
     lives.forEach((life, variant) => trees.push({ group, stage, stages, count: lives.length, variant, life }));
   });
@@ -831,9 +848,9 @@ function orderOf(plan, kind, group, stage, variant) {
   // a young tree stands in the shade of the wood: thin leaves of a deeper green
   if (stage === 'young') leaf = leaf.clone().offsetHSL(0.008, 0, 0).multiplyScalar(0.86);
   if (kind.rain && variant > 0) leaf = leaf.clone().offsetHSL(...RAIN_VARIANT_TONE[(variant - 1) % RAIN_VARIANT_TONE.length]);
-  return { key: `${kind.index}:${stage}:${variant}`, name: kind.name, stage, variant, seed: `${plan.seed}:tree-v3:${kind.name}:${stage}:${variant}`, slot: kind.slot,
+  return { key: `${kind.index}:${stage}:${variant}`, name: kind.form, stage, variant, seed: `${plan.seed}:tree-v3:${kind.form}:${stage}:${variant}`, slot: kind.slot,
     // one horizon level a species, drawn for every tree of it (treeEntries)
-    impostor: variant === 0 && group === 0 ? kind.nth : -1, bark: kind.colors.bark.toArray(), barkTint: kind.colors.barkTint, leaf: leaf.toArray(), climber: kind.rain || kind.name === 'stilt' ? plan.climber : null };
+    impostor: variant === 0 && group === 0 ? kind.nth : -1, bark: kind.colors.bark.toArray(), barkTint: kind.colors.barkTint, leaf: leaf.toArray(), climber: kind.rain || kind.form === 'stilt' ? plan.climber : null };
 }
 export const growOrder = ({ name, stage, variant, seed, slot, impostor, bark, barkTint, leaf, climber }) =>
   growSpecies(name, stage, makeRng(seed), { bark: new THREE.Color(...bark), barkTint, leaf: new THREE.Color(...leaf) }, slot, impostor, variant, climber);
@@ -880,8 +897,9 @@ export function unpackTree(tree) {
 // The colour of one species' lit leaves on this planet.
 function leafColorOf(name, index, palette, alien) {
   const [second, turn, saturation, reflectance] = LEAF_TONE[name] || LEAF_TONE.oak;
-  // an alien world's two canopy colours are far apart: its species take one or the other
-  const base = alien ? (index % 2 ? palette.canopy2 : palette.canopy).clone()
+  // an alien world's two canopy colours are far apart: its commonest kind has the one, and the
+  // next goes only half the way to the other, or it looks brought there from elsewhere
+  const base = alien ? palette.canopy.clone().lerp(palette.canopy2, index % 2 ? 0.5 : 0)
     : palette.canopy.clone().lerp(palette.canopy2, second).offsetHSL(turn, saturation, 0);
   return lift(base, reflectance);
 }
@@ -907,7 +925,7 @@ export function buildTreeSpecies(planet, palette, { names = null, nursery = null
   const atlas = createTreeAtlas(planet.intSeed | 0, styles, weights);
   const trees = { seed: planet.seed, kinds, atlas, brush: plan.brush, climber: plan.climber, grown: new Map(), raised: nursery?.grown ?? null, entries: null,
     // the colour of the rainforest from above, for the ground painted as its canopy
-    rain };
+    rain, room: strangeRoom(planet) };
   trees.species = plan.first.map((kind) => entryOf(trees, kind, 0, 'tall', 0));
   trees.shrub = trees.raised?.get('bush') || growOrder(plan.orders[0]);
   shadeShrub(trees, trees.shrub);

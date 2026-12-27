@@ -6,7 +6,7 @@
 // picture on the card is this same sprig seen straight on, so a card and the
 // sprig that takes its place are one plant.
 import { makeRng } from '../../rng.js';
-import { BLADE_LEVELS, bladeFlake, bladeMesh } from './leaf-blade.js';
+import { BLADE_LEVELS, bladeFlake, bladeMesh, bladePaddle } from './leaf-blade.js';
 import { LEAF_FORMS, LEAF_SHAPES } from './leaf-form.js';
 
 const add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
@@ -26,6 +26,7 @@ const LIGHT = [0, 0, 1];
 
 // Lengths in metres on a card `span` metres long. `sound`: the share of its old leaves that nothing has eaten.
 // `form`: whose blade it wears (leaf-form.js) where it has none of its own, `wide` times as wide.
+// `rows`: for leaves so large that the nearest of their flakes have an outline (bladePaddle in leaf-blade.js).
 export const LEAF_SPRIGS = {
   hazel: {
     span: 0.36, card: { fold: 0.5, twist: 0.16 },
@@ -227,6 +228,33 @@ export const LEAF_SPRIGS = {
     leave: [1, 1.3], face: 0.9, roll: 0.24, sag: [0, 0.4],
     bend: { fold: [0.02, 0.2], curl: [0, 0.2], arch: [0, 0.3], ripple: [0, 0.004], waves: [1, 2], twist: [-0.15, 0.15] },
     wood: [0.7, 0.6, 0.46], stalkColour: [1.1, 1.1, 0.6], forks: 0,
+  },
+  // Part of a head of stiff swords, spread like a hand from the end of the wood they clasp
+  dracaena: {
+    span: 0.7, form: 'sword', card: { fold: 0.34, twist: 0.12 },
+    nodes: [15, 16], gap: [0.0024, 0.0048], zigzag: 0, bow: 0, radius: [0.007, 0.005], even: true, flakes: [96, 40, 11],
+    sound: 0.85, blade: [0.5, 0.68], half: 0.04, stalk: [0.001, 0.002], stalkRadius: 0.004,
+    leave: [0.03, 0.9], face: 0.62, roll: 0.42, sag: [-0.12, 0.2],
+    bend: { fold: [0.25, 0.65], curl: [0, 0.2], arch: [0.02, 0.3], ripple: [0, 0.001], waves: [1, 2], twist: [-0.35, 0.35] },
+    clasped: true, wood: [0.8, 0.72, 0.56], stalkColour: [1.6, 1.2, 0.8], forks: 0,
+  },
+  // The same of a tree aloe: fewer, thick and hollowed, and curved up at their ends
+  aloe: {
+    span: 0.44, form: 'aloe', card: { fold: 0.4, twist: 0.12 },
+    nodes: [5, 6], gap: [0.006, 0.012], zigzag: 0, bow: 0, radius: [0.01, 0.008], even: true, flakes: [96, 40, 6],
+    sound: 0.8, blade: [0.27, 0.38], half: 0.088, stalk: [0.001, 0.002], stalkRadius: 0.006,
+    leave: [0.05, 1.05], face: 0.8, roll: 0.3, sag: [0, 0.3],
+    bend: { fold: [0.45, 0.8], curl: [0, 0.2], arch: [-0.6, -0.1], ripple: [0, 0.001], waves: [1, 2], twist: [-0.2, 0.2] },
+    clasped: true, wood: [0.8, 0.72, 0.56], stalkColour: [1.4, 1.2, 0.8], forks: 0,
+  },
+  // Out of a cabbage as wide as a table: broad felted paddles, one behind the other
+  groundsel: {
+    span: 0.6, form: 'terminalia', card: { fold: 0.36, twist: 0.12 }, rows: [0.46, 0.84],
+    nodes: [5, 6], gap: [0.012, 0.02], zigzag: 0, bow: 0, radius: [0.012, 0.009], even: true, flakes: [96, 40, 11],
+    sound: 0.75, blade: [0.4, 0.54], half: 0.24, stalk: [0.004, 0.012], stalkRadius: 0.006,
+    leave: [0.06, 0.8], face: 0.72, roll: 0.34, sag: [-0.1, 0.25],
+    bend: { fold: [0.2, 0.55], curl: [0, 0.4], arch: [-0.35, 0.3], ripple: [0.002, 0.012], waves: [1.5, 3], twist: [-0.2, 0.2] },
+    clasped: true, wood: [0.8, 0.74, 0.58], stalkColour: [1.5, 1.3, 0.9], forks: 0,
   },
 };
 /** Whose blade a kind of sprig wears. */
@@ -479,7 +507,7 @@ export function sprigMesh(sprig, level, { fold = 0, twist = 0, flat = [0.5, 0.5]
   if (level >= BLADE_LEVELS.length) {
     for (const { leaf, area, open } of handfuls(sprig, level - BLADE_LEVELS.length)) {
       const { angle, point } = onWing(leaf.hinge, fold, twist), way = yaw(leaf.way, angle), face = yaw(leaf.face, angle), across = cross(way, face), size = Math.sqrt(area * APART[level - BLADE_LEVELS.length]);
-      const flake = bladeFlake(form, leaf.shape, leaf.bend), base = out.position.length / 3, age = Math.round(leaf.age * 255), all = { ...leaf, open };
+      const flake = level === BLADE_LEVELS.length && S.rows ? bladePaddle(form, leaf.shape, leaf.bend, S.rows) : bladeFlake(form, leaf.shape, leaf.bend), base = out.position.length / 3, age = Math.round(leaf.age * 255), all = { ...leaf, open };
       // (it grows about its middle: from the hinge it would stand out of the sprig)
       const foot = add(point, way, (leaf.length - size) * 0.5), lay = (v, s = 1) => add(add(scale(across, v[0] * s), way, v[1] * s), face, v[2] * s);
       flake.points.forEach((p, i) => put(add(foot, lay([p[0] * wide, p[1], p[2]], size)), lay(flake.normals[i]), lay(flake.along[i]), flat, [...point, leaf.seed], [leaf.shape, age, ...[0, 1].map((side) => Math.round(255 * openAt(all, side, flake.flat[i][0] * wide, flake.flat[i][1])))]));
@@ -514,7 +542,7 @@ export function sprigMesh(sprig, level, { fold = 0, twist = 0, flat = [0.5, 0.5]
 const THROUGH = 0.87;
 
 // How large a flake of a mesh is, as the side of a square, by the part of the picture it takes up.
-function grainOf({ position, index }) {
+function grainOf({ position, index }, share = 1) {
   const at = (i) => [position[i * 3], position[i * 3 + 1], position[i * 3 + 2]];
   let sum = 0, weight = 0;
   for (let i = 0; i < index.length; i += 3) {
@@ -522,7 +550,7 @@ function grainOf({ position, index }) {
     sum += area * Math.sqrt(area);
     weight += area;
   }
-  return weight ? sum / weight : 0;
+  return weight ? sum / weight * Math.sqrt(share) : 0;
 }
 
 /** One sprig of a kind at one level as a graphics card takes it: plain arrays, four numbers to a direction. */
@@ -534,7 +562,7 @@ export function packSprig(kind, variant, level) {
     return out;
   };
   return { position: new Float32Array(mesh.position), normal: way(mesh.normal), along: way(mesh.along), uv: Uint16Array.from(mesh.uv, (v) => Math.round(65535 * clamp(v))),
-    hinge: new Float32Array(mesh.hinge), kind: new Uint8Array(mesh.kind), grain: new Float32Array([grainOf(mesh)]), index: count > 65535 ? new Uint32Array(mesh.index) : new Uint16Array(mesh.index) };
+    hinge: new Float32Array(mesh.hinge), kind: new Uint8Array(mesh.kind), grain: new Float32Array([grainOf(mesh, level === BLADE_LEVELS.length && LEAF_SPRIGS[kind].rows ? 4 * LEAF_SPRIGS[kind].rows.length : 1)]), index: count > 65535 ? new Uint32Array(mesh.index) : new Uint16Array(mesh.index) };
 }
 
 export const sprigTriangles = (kind, level) => { const { cols, rows } = BLADE_LEVELS[level]; return cols * rows * 4; };

@@ -29,6 +29,7 @@ const RELIEF = {
   birch: [0.008, 0.14, 0.22], beech: [0.006, 0.2, 0.3], smooth: [0.01, 0.3, 0.5], ringed: [0.008, 0.3, 0.11],
   palm: [0.01, 0.5, 0.12],
   kapok: [0.012, 0.3, 0.6], fig: [0.012, 0.24, 0.34], furrows: [0.03, 0.1, 0.6], scales: [0.024, 0.14, 0.24], cracks: [0.02, 0.1, 0.5],
+  hide: [0.007, 0.4, 0.2], skin: [0.03, 0.9, 0.26], flake: [0.008, 0.16, 0.3],
 };
 const ROOT_DEPTH = 1.5;
 // Thinner wood than this just starts inside its parent: its collar is not seen.
@@ -74,7 +75,8 @@ const swing = (root, spread) => 0.17 * Math.sin(3 * root.at + spread * 2.4) * sp
 // climb the bole, `swell` how far the bole thickens between them, and `sharp` how
 // thin a ridge is, with `sides` the facets its near level needs to show that, or
 // `thick` for plates with columns of their own (./buttress.js) and `bend` how far
-// those turn aside as they run out.
+// those turn aside as they run out. `reach` is how far its roots show on the ground, over what is
+// usual (0: not at all), and `trunk.lumps` how uneven the bole is, likewise.
 export function meshWood(builder, plant, habit, lod, seed) {
   const { stems } = plant;
   const order = [];
@@ -132,7 +134,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
       for (let a = last; ;) {
         const here = stem.at(a / stem.length), r = here.radius, y = here.point[1];
         // the relief of the bark is lost to the eye some metres up
-        a += y < zone ? (shape.thick && y > 1 ? 0.27 : 0.15) : y < 3.4 ? 0.2 : Math.min(0.8, 0.3 + (y - 3.4) * 0.06);
+        a += y < zone ? (shape.thick && y > 1 ? 0.27 : 0.15) : y < 3.4 ? 0.2 : Math.min(habit.crown?.umbrella?.girth ? 0.5 : 0.8, 0.3 + (y - 3.4) * 0.06);
         if (a > stem.length - lod.step(r, trunk) * 0.35) break;
         arcs.push(a);
       }
@@ -160,6 +162,8 @@ export function meshWood(builder, plant, habit, lod, seed) {
         if (since >= (trunk && stem.points[i][1] < zone ? Math.min(lod.rootStep || step, step) : step)) { arcs.push(stem.arc[i]); since = 0; }
       }
     }
+    // (a bottle keeps its shoulders however far off it is, or it runs to a point there)
+    if (trunk && !lod.fine && habit.crown?.umbrella?.along) { const a = stem.length - r0 * 0.75; while (arcs.at(-1) > a - r0 * 0.5) arcs.pop(); arcs.push(a); }
     arcs.push(stem.length);
     let sides = lod.sides(r0, trunk);
     if (stem.prop && lod.fine) sides = Math.max(5, Math.min(22, Math.round(2 * Math.PI * r0 / 0.062)));
@@ -250,8 +254,9 @@ export function meshWood(builder, plant, habit, lod, seed) {
       before = p;
       normal = normal ? norm(sub(normal, scale(tangent, dot(normal, tangent))), perpendicular(tangent, 0)) : perpendicular(tangent, 0);
       const binormal = cross(tangent, normal);
-      // the tip hands over to the sprigs; a snapped stub ends blunt
-      if (k === arcs.length - 1 && !carriesOn) radius *= stem.snapped ? 0.72 : 0.35;
+      // the tip hands over to the sprigs; a snapped stub ends blunt, and so does wood that bears
+      // a rosette straight on its end (run out to a point it was a thorn, with leaves floating about it)
+      if (k === arcs.length - 1 && !carriesOn) radius *= stem.snapped ? 0.72 : habit.crown?.umbrella?.blunt ?? 0.35;
       // From some way off a fork is not modelled: the stem narrows to the arm that carries it on, or it would end in a flat stump there.
       else if (k === arcs.length - 1 && !lod.fine) radius = Math.min(radius, heir * 1.1);
       const fl = flare * Math.pow(1 - smoothstep(-0.3, zone, p[1]), 2.4);
@@ -279,7 +284,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
           // ridges of the bark: sampled on the cylinder itself, so they close round it
           const cx = c * radius / cutAround, cz = sn * radius / cutAround;
           const groove = Math.abs(vnoise3(cx, distance / cutAlong + bulge0, cz, 211)) + 0.4 * Math.abs(vnoise3(cx * 2.1, distance / cutAlong * 2.3, cz * 2.1, 212));
-          r += thick * (radius * (lump * knots + plank * (2 * outward[1] * outward[1] - 0.7)) + cut * Math.min(1, radius * 3.2) * (Math.min(1, groove * 1.5) - 0.62));
+          r += thick * (radius * (lump * (trunk ? habit.trunk.lumps ?? 1 : knots) + plank * (2 * outward[1] * outward[1] - 0.7)) + cut * Math.min(1, radius * 3.2) * (Math.min(1, groove * 1.5) - 0.62));
           if (trunk) for (const scar of scars) {
             const dy = p[1] - scar.y;
             if (Math.abs(dy) > scar.size * 2) continue;
@@ -333,7 +338,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
       if (lod.fine) builder.collar = rings.filter((ring) => ring.p[1] < 1.65).map((ring) => ring.points);
     }
     ringMesh(builder, rings, { sides, wraps, perWrap, along, vOffset, shaped: flare > 0 || thick > 0, lod });
-    if (trunk && rooted && lod.fine && !buttressed && !palm && habit.trunk.radius > 0.09) meshRoots(builder, roots, stem, habit, lod, zone, rings.filter((ring) => ring.arc >= 0));
+    if (trunk && rooted && lod.fine && !buttressed && !palm && habit.trunk.radius > 0.09 && shape.reach !== 0) meshRoots(builder, roots, stem, habit, lod, zone, rings.filter((ring) => ring.arc >= 0));
     // (what stands on legs in the water has no plate of earth to tear up)
     if (trunk && lod.plate && !habit.trunk.props) {
       const spread = spreadAt(SOIL, zone), bole = lod.color([0, 1, 0], stem);
@@ -491,8 +496,8 @@ function meshRoots(builder, roots, trunk, habit, lod, zone, wood) {
   // a slender stem hardly lifts the ground round it
   const lift = 0.2 + 0.8 * smoothstep(0.12, 0.45, r);
   for (const root of roots) {
-    const s0 = r * 0.5, reach = Math.min(2.9, r * (2.1 + 4.6 * root.strength)) - s0;
-    const width = r * (0.17 + 0.19 * root.strength);
+    const show = habit.trunk.roots?.reach ?? 1, s0 = r * 0.5, reach = (Math.min(2.9, r * (2.1 + 4.6 * root.strength)) - s0) * show;
+    const width = r * (0.17 + 0.19 * root.strength) * (0.4 + 0.6 * show);
     let heading = root.at + swing(root, spreadAt(SOIL, zone));
     const away = () => [-Math.sin(heading), 0, -Math.cos(heading)]; // as the rings of the trunk turn
     const skin = dot(sub(skinAt(wood, foot.k, madd(foot.point, away(), r)).point, foot.point), away());
@@ -610,7 +615,8 @@ export function layoutBoughs(limbs, habit, rng) {
 // towards facing out of the crown, so the few big cards of a distant level are
 // not seen edge-on from the side. Those of a crown made of clumps (`lay`) are
 // laid along the outside of their clump instead, which from above is its top:
-// stood up like the others they were a comb of slivers there, with holes in it.
+// stood up like the others they were a comb of slivers there, with holes in it. (One
+// with a `roof`, the way out of a crown that is all one surface, goes by that.)
 /** The way out of a card's bough, and a little out of the crown, from a place on it. */
 export function cardOutward(card, at = card.centre, otherwise = card.face) {
   const own = norm(sub(at, card.shade.centre), otherwise), whole = norm(sub(at, card.shade.crown), otherwise);
@@ -629,7 +635,7 @@ export function meshCards(builder, cards, opts, subset = null) {
     const length = card.length * grow, half = card.width * 0.5 * grow;
     let { axis, face } = card;
     if (opts.upright && card.lay) {
-      const out = cardOutward(card);
+      const out = card.roof ?? cardOutward(card);
       axis = norm(sub(axis, scale(out, dot(axis, out) * Math.min(1, 2.4 * opts.upright))), axis);
       face = add(scale(face, 1 - opts.upright), scale(out, 2.4 * opts.upright));
       face = norm(sub(face, scale(axis, dot(face, axis))), card.face);

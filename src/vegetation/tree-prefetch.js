@@ -14,7 +14,7 @@ export class TreePrefetch {
     try {
       const url = new URL('./tree-cell-worker.js', import.meta.url);
       url.search = new URL(import.meta.url).search;
-      const { kinds, rain } = planet.flora?.trees ?? {};
+      const { kinds, rain, room } = planet.flora?.trees ?? {};
       const snapshot = planet.createGridSnapshot();
       snapshot.material.pal.slopeLo = planet.pal.slopeLo;
       snapshot.material.pal.slopeHi = planet.pal.slopeHi;
@@ -26,7 +26,7 @@ export class TreePrefetch {
         worker.onmessageerror = () => this.stop();
         worker.onmessage = ({ data }) => this.receive(lane, data);
         worker.postMessage({ snapshot, size: field.size, shrub: field.shrub, stride: field.stride, trees: {
-          kinds: kinds?.map(kind => kind && { share: kind.share, rain: kind.rain }), rain: !!rain,
+          kinds: kinds?.map(kind => kind && { share: kind.share, rain: kind.rain }), rain: !!rain, room,
         } });
       }
     } catch { this.stop(); }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildTreeSpecies, disposeTreeSpecies, entryFor, growOrder, packTree, rosterOf, shrubEntries, treeEntries } from '../src/vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, entryFor, growOrder, packTree, planTrees, rosterOf, shrubEntries, treeEntries } from '../src/vegetation/tree-species.js';
 import { nursery, raiseTrees, treesGrown } from '../src/vegetation/tree-nursery.js';
 import { FarFlora } from '../src/farflora.js';
 import { SurfaceCells, CELL_FLOATS } from '../src/vegetation/surface-cells.js';
@@ -17,9 +17,24 @@ import { KINDS, SNAG_KIND } from '../src/vegetation/tree-country.js';
 import { STANDS } from '../src/vegetation/tree-impostor.js';
 
 // a tree that serves more than one age has a place in the list of each
+const placesOf = (kind, detail) => rosterOf(kind, detail).reduce((sum, { stages }) => sum + [0, 1, 2].filter((bit) => (stages ?? 7) >> bit & 1).length, 0);
 for (const name of KINDS) for (const detail of ['full', 'lean']) {
-  const places = rosterOf({ name }, detail).reduce((sum, { stages }) => sum + [0, 1, 2].filter((bit) => (stages ?? 7) >> bit & 1).length, 0);
+  const places = placesOf({ name }, detail);
   assert.ok(places > 0 && places <= STANDS, `${name}, ${detail}: ${places} places, and a species has ${STANDS}`);
+}
+// and so it is with what does grow on a world, where a kind may have the form of another: one over
+// the limit, and that world has neither trees nor rocks
+{
+  const palette = { trunk: new THREE.Color(0.3, 0.2, 0.15), canopy: new THREE.Color(0.2, 0.4, 0.2), canopy2: new THREE.Color(0.3, 0.3, 0.5), crownRain: new THREE.Color(0.1, 0.3, 0.1) }, forms = new Set();
+  for (const type of ['exotic', 'lush', 'ocean', 'desert', 'toxic', 'ice']) for (let world = 0; world < (type === 'exotic' ? 120 : 6); world++) for (const detail of ['full', 'lean']) {
+    const plan = planTrees({ type, seed: `${type}-${world}` }, palette, { detail });
+    assert.ok(plan.styles.length <= LEAF_SLOTS, `${type} ${world}: ${plan.styles.length} kinds of leaf`);
+    for (const kind of plan.kinds) if (kind) {
+      const places = placesOf(kind, detail); forms.add(kind.form);
+      assert.ok(places > 0 && places <= STANDS, `${type} ${world}, ${detail}: ${kind.name} as ${kind.form} has ${places} places, and a species has ${STANDS}`);
+    }
+  }
+  for (const form of ['dragon', 'bottle', 'quiver', 'groundsel', 'chalice', 'veil', 'frond', 'bones', 'snag']) assert.ok(forms.has(form), `no world had a ${form}`);
 }
 
 // Changing the shoot density during fitting must not change the path of
@@ -258,8 +273,11 @@ for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
       assert.ok(tris(sp.geometries.far) <= 1050, `${sp.name} far ${tris(sp.geometries.far)} triangles`);
 
       // The crown as seen from overhead, for whoever paints woodland.
-      // (what dead limbs a snag has left may reach less than a metre)
-      assert.ok(sp.crown.radius > (sp.kind === SNAG_KIND ? 0.5 : 1) && sp.crown.height > sp.crown.base && sp.crown.cover > 0.3 && sp.crown.cover <= 1,
+      // (what dead limbs a snag has left may reach less than a metre, and so may the one
+      // rosette that a tree of the umbrella kind is until it first flowers; the sky is all there is
+      // to see through the crown of one that has been bare for a hundred years)
+      const oneShoot = sp.stage === 'young' && speciesByName(sp.name).crown.umbrella;
+      assert.ok(sp.crown.radius > (oneShoot ? 0.4 : sp.kind === SNAG_KIND ? 0.5 : 1) && sp.crown.height > sp.crown.base && sp.crown.cover > (sp.name === 'bones' ? 0.05 : 0.3) && sp.crown.cover <= 1,
         `${sp.name}: crown measurements ${JSON.stringify(sp.crown)}`);
       assert.ok(sp.crown.color.length === 3 && sp.crown.color.every((v) => v > 0 && v < 1), `${sp.name}: crown colour`);
     }

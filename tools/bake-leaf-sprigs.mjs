@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { makeRng } from '../src/rng.js';
 import { EDGE_REACH, LEAF_PX, LEAF_SHAPES, SLOPE_REACH, TINT_REACH, drawLeafForm } from '../src/vegetation/procgen/leaf-form.js';
-import { LEAF_SPRIGS, growLeafSprig, sprigMesh } from '../src/vegetation/procgen/leaf-sprig.js';
+import { LEAF_SPRIGS, formOf, growLeafSprig, sprigMesh } from '../src/vegetation/procgen/leaf-sprig.js';
 
 const sharp = createRequire(import.meta.url)('sharp');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -316,7 +316,7 @@ const BARK = [1.05, 0.74, 0.5].map((v, i) => v * (0.45 * GREY + 0.045) / USUAL[i
 // A sprig set down in the picture: `put` takes its points to metres on the
 // card, `lay` its directions; `light` is how far forward it hangs.
 function drawGrown(canvas, kind, variant, level, metres, put, lay, light) {
-  const mesh = sprigMesh(growLeafSprig(kind, variant), level), all = formsOf(kind);
+  const mesh = sprigMesh(growLeafSprig(kind, variant), level), all = formsOf(formOf(kind));
   const texels = (LEAF_SPRIGS[kind].blade[1] * metres / LEAF_SPRIGS[kind].span) * canvas.sy;
   const mip = clamp(Math.round(Math.log2(LEAF_PX * 0.9 / Math.max(1, texels))), 0, 4);
   let map = null, tint = null, wooden = 0;
@@ -350,7 +350,8 @@ function drawGrown(canvas, kind, variant, level, metres, put, lay, light) {
   for (let k = 0; k < mesh.index.length; k += 3) {
     const i = mesh.index[k], shape = mesh.kind[i * 4], age = mesh.kind[i * 4 + 1] / 255;
     wooden = shape > 200;
-    if (shape === 255) tint = BARK;
+    // (leaves that clasp their shoot hide the wood of it: what shows between them is the pale foot of a leaf)
+    if (shape === 255) tint = LEAF_SPRIGS[kind].clasped ? [1.25, 1.1, 1.05] : BARK;
     else {
       const seed = mesh.hinge[i * 4 + 3], hue = (seed + 0.31) % 1 - 0.5, old = smoothstep(0.1, 0.75, age);
       tint = [1.75, 1.35, 1.05].map((v, c) => mixed(v, 1, old) * (1 + 0.34 * [0.7, 0.4, -0.6][c] * hue) * (wooden ? GROWN_STALK[c] : 1));
@@ -434,6 +435,9 @@ const STYLES = {
   betula: { grown: 'birch', span: LEAF_SPRIGS.birch.span, wide: 0.9, bright: 0.374, boughs: 8 },
   hopea: { grown: 'hopea', span: LEAF_SPRIGS.hopea.span, wide: 0.96, bright: 0.413, boughs: 8 },
   schefflera: { grown: 'schefflera', span: LEAF_SPRIGS.schefflera.span, wide: 0.96, bright: 0.371, boughs: 8 },
+  dracaena: { grown: 'dracaena', span: LEAF_SPRIGS.dracaena.span, wide: 0.96, bright: 0.42, boughs: 0 },
+  aloe: { grown: 'aloe', span: LEAF_SPRIGS.aloe.span, wide: 0.96, bright: 0.42, boughs: 0 },
+  groundsel: { grown: 'groundsel', span: LEAF_SPRIGS.groundsel.span, wide: 0.96, bright: 0.42, boughs: 0 },
   oak: { scans: ['oak'], span: 0.68, wide: 0.94, leaf: 0.115, petiole: 0.008, gap: 0.018, set: 'spiral', bunch: 0.45, shoots: 8, reach: 0.44, angle: 0.85, open: 0.95, tilt: 0.5, droop: 0.5, fold: 0.16, r: 0.0032, bright: 0.405, boughs: 9 },
   ash: { scans: ['serrate'], span: 0.7, wide: 0.94, leaf: 0.092, petiole: 0.05, gap: 0.08, set: 'pinnate', leaflets: 4, bunch: 0.2, shoots: 5, reach: 0.4, angle: 0.8, open: 0.85, tilt: 0.36, droop: 0.4, fold: 0.2, squash: 0.74, r: 0.0036, bright: 0.369, boughs: 8 },
   beech: { scans: ['beech'], span: 0.7, wide: 0.94, leaf: 0.086, petiole: 0.008, gap: 0.026, set: 'alternate', bunch: 0.08, shoots: 11, reach: 0.48, angle: 0.88, open: 0.82, tilt: 0.3, droop: 0.35, fold: 0.18, r: 0.0026, bright: 0.348, boughs: 10 },

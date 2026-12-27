@@ -328,6 +328,87 @@ export const HABITS = {
     leaves: { card: 'palm', size: 2.9, width: 1.05, fold: -0.62, normals: 0.4, roll: 0.42, deep: 0.3, variants: [0.35, 0.3, 0.25, 0.1] },
   },
 
+  // Dry uplands, one by one or in open stands: a dragon tree. Pale stout wood that has
+  // forked and forked again up to one low dome, closed above and bare to its ribs below.
+  dragon: {
+    height: 9.4, width: 12.2, bark: 'hide', cards: 2800, thin: 'umbrella',
+    trunk: { radius: 0.56, flare: 0.2, gnarl: 0.05, lean: 0.1, sway: 0.16, taper: 0.3, roots: { reach: 0 } },
+    bole: 0.37, trunkTop: 0.44,
+    profile: [1],
+    limbs: { count: [3, 5], angle: [44, 30], upturn: 0.3 },
+    crown: {
+      form: 'umbrella', ...NO_CLUMPS,
+      umbrella: { tips: 390, arms: [2, 3], rim: 0.22, round: 2.2, uneven: 0.24, even: 0.54, out: 0.88, knots: 0.2, twig: 0.025, leaves: [6, 10], lean: [10, 90], depth: 0.1, low: 0.42, patch: 15 },
+    },
+    leaves: { card: 'dracaena', sprig: 'dracaena', size: 0.74, width: 0.96, fold: 0.34, normals: 0.6, roll: 0.5, deep: 0.2, dome: 0.8, variants: [0.34, 0.36, 0.22, 0.08] },
+  },
+
+  // Dry plains: a bottle of a tree. All it is goes into the bole, a smooth grey tower as thick
+  // as a room, and out of its shoulders come a few short arms with a handful of leaves each.
+  bottle: {
+    height: 17, width: 11.5, bark: 'skin', cards: 1150, thin: 'bottle',
+    trunk: { radius: 1.55, flare: 0.1, gnarl: 0.02, lean: 0.04, sway: 0.08, taper: 0.2, lumps: 0.38, roots: { reach: 0 } },
+    bole: 0.8, trunkTop: 0.82,
+    profile: [1],
+    limbs: { count: [3, 5], angle: [44, 30], upturn: 0.3 },
+    crown: {
+      form: 'umbrella', ...NO_CLUMPS,
+      umbrella: { tips: 150, arms: [7, 10], wood: 0.8, along: [0.86, 0.965], girth: [1.12, 1, 0.98, 1, 1, 0.97, 0.93, 0.86, 0.66], rim: 0.08, round: 2, uneven: 0.75, even: 0.42, out: 0.66, knots: 0.12, twig: 0.024, leaves: [5, 9], lean: [16, 96], depth: 0.3, low: 0.8, patch: 9 },
+    },
+    leaves: { card: 'kapok', sprig: 'kapok', size: 0.8, width: 0.96, fold: -0.3, normals: 0.62, roll: 0.7, deep: 0.3, dome: 0.5, variants: [0.34, 0.36, 0.22, 0.08] },
+    // (no two are of one shape: a column, a bottle with a neck, a squat old barrel, a skittle)
+    individuals: [
+      {},
+      { height: 14, trunk: { radius: 1.45 }, crown: { umbrella: { girth: [0.98, 1.06, 1.24, 1.3, 1.16, 0.88, 0.64, 0.52, 0.42] } } },
+      { height: 19.5, trunk: { radius: 1.3 }, crown: { umbrella: { girth: [1.24, 1.04, 0.96, 0.95, 0.98, 0.97, 0.9, 0.8, 0.56] } } },
+      { height: 12.5, width: 13, bole: 0.7, trunk: { radius: 1.62 }, crown: { umbrella: { arms: [8, 11], wood: 0.84, along: [0.74, 0.93], girth: [1.04, 1.04, 1.08, 1.12, 1.1, 1.03, 0.94, 0.84, 0.7] } } },
+      { height: 15.5, trunk: { radius: 1.4 }, crown: { umbrella: { girth: [1.18, 1.1, 1.02, 0.94, 0.86, 0.8, 0.76, 0.7, 0.52] } } },
+    ],
+  },
+  // Stony slopes: a tree aloe. A cone of a bole in peeling gold, white arms that fork in two and
+  // in two again to a round head, and at the end of each a rosette of thick leaves.
+  quiver: {
+    height: 7.6, width: 6.6, bark: 'flake', cards: 820, thin: 'bottle',
+    trunk: { radius: 0.46, flare: 0.3, gnarl: 0.03, lean: 0.07, sway: 0.1, taper: 0.4, lumps: 0.8, roots: { reach: 0 }, upper: { from: 0.36, to: 0.7, tone: [0.94, 1.06, 1.55] } },
+    bole: 0.42, trunkTop: 0.45,
+    profile: [1],
+    limbs: { count: [3, 5], angle: [44, 30], upturn: 0.3 },
+    crown: {
+      form: 'umbrella', ...NO_CLUMPS,
+      umbrella: { tips: 128, arms: [2, 3], wood: 0.42, girth: [1.18, 1.03, 0.9, 0.8, 0.72], rim: 0.36, round: 2.1, uneven: 0.12, even: 0.5, out: 0.9, knots: 0.1, twig: 0.034, blunt: 1.1, flank: 0.84, leaves: [6, 8], lean: [12, 82], depth: 0.09, low: 0.5, patch: 6 },
+    },
+    leaves: { card: 'aloe', sprig: 'aloe', size: 0.5, width: 0.96, fold: 0.4, normals: 0.6, roll: 0.3, deep: 0.24, dome: 0.6, variants: [0.34, 0.36, 0.22, 0.08] },
+  },
+  // What is left of a tree of a strange world when its water went: all its wood, scorched
+  // nearly black by the sun, down to the twigs, and not a leaf on it for some hundred years.
+  bones: {
+    height: 7.4, width: 8.6, bark: 'oak', cards: 60, bare: true, thin: 'bare', pipe: 1.7,
+    trunk: { radius: 0.3, flare: 0.5, gnarl: 0.16, lean: 0.24, sway: 0.4, taper: 0.4, roots: { reach: 0.6 }, upper: { from: -1, to: -0.9, tone: [0.35, 0.33, 0.345] } },
+    bole: 0.3, trunkTop: 0.3,
+    profile: [1],
+    limbs: { count: [2, 4], angle: [50, 30], upturn: 0.3 },
+    crown: {
+      form: 'umbrella', ...NO_CLUMPS,
+      umbrella: { tips: 34, arms: [2, 3], wood: 0.27, rim: 0.42, round: 1.7, uneven: 1.5, even: 0.52, out: 0.72, knots: 0.1, twig: 0.028, bend: 0.24, crook: 0.09, leaves: [1, 2], lean: [10, 60], depth: 0.1, low: 0.6, patch: 4, withered: { twigs: 3, long: [0.5, 1.3], hue: [0.075, 0.058, 0.05] } },
+    },
+    leaves: { card: 'willow', size: 0.15, width: 0.8, fold: 0.2, normals: 0.4, roll: 0.6, deep: 0.2, variants: [0.4, 0.4, 0.2, 0] },
+  },
+
+  // Cold heights: a groundsel grown to a tree. A few arms as thick as a leg, held up like those
+  // of a candlestick, each in a sleeve of its own dead leaves with one great cabbage on its end.
+  groundsel: {
+    height: 5.6, width: 3.8, bark: 'cracks', cards: 620, thin: 'cabbage',
+    trunk: { radius: 0.21, flare: 0.3, gnarl: 0.08, lean: 0.1, sway: 0.16, taper: 0.3, roots: { reach: 0 } },
+    bole: 0.36, trunkTop: 0.4,
+    profile: [1],
+    limbs: { count: [3, 5], angle: [44, 30], upturn: 0.3 },
+    crown: {
+      form: 'umbrella', ...NO_CLUMPS,
+      umbrella: { tips: 15, arms: [3, 4], wood: 0.3, rim: 0.14, round: 2, uneven: 0.7, even: 0.5, out: 0.4, knots: 0.06, twig: 0.066, blunt: 0.95, leaves: [16, 20], lean: [4, 98], depth: 0.1, low: 0.6, patch: 1, bend: 0.13, sleeve: { long: [0.7, 1.3], leaves: 17 } },
+    },
+    leaves: { card: 'groundsel', sprig: 'groundsel', size: 0.62, width: 0.96, fold: 0.36, normals: 0.6, roll: 0.3, deep: 0.2, dome: 0.5, variants: [0.34, 0.36, 0.22, 0.08] },
+  },
+
   // ---- dead, and still standing ----
   snag: {
     height: 14, width: 6, bark: 'oak', cards: 60, bare: true, thin: 'bare',

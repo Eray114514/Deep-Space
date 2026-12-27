@@ -126,6 +126,35 @@ export const LEAF_FORMS = {
     rough: 0.36,
     lit: 0.3,
   },
+  // A sword: broadest where it clasps the wood, stiff, whole, drawn out evenly to a point, its veins
+  // running along it side by side with no midrib to speak of: a dragon tree.
+  sword: {
+    frame: [-0.056, -0.03, 0.112, 1.09],
+    outline: [[0, 0.002], [0.026, 0.004], [0.0325, 0.05], [0.0315, 0.16], [0.0295, 0.32], [0.0265, 0.48], [0.0222, 0.63], [0.0166, 0.77], [0.0102, 0.885], [0.0046, 0.965], [0.0014, 1.01], [0, 1.03]],
+    wander: 0.03,
+    teeth: { depth: 0.0004, minor: 1, lean: 0.1, share: 0.2 },
+    veins: { along: 6, pairs: 12, first: 0.06, last: 0.9, rise: 0.08, arc: 0, forks: 0 },
+    ladder: { step: 0.3, bow: 0, even: 0.3, wave: 0 },
+    net: 0.05,
+    width: { rib: 0.004, side: 0.0016, rung: 0.0003 },
+    swell: { side: 0.0007, sideOver: 0.003, rung: 0, rungOver: 0.003, net: 0, groove: 0.0004 },
+    rough: 0.42,
+    lit: 0.12,
+  },
+  // Thick, hollowed like a gutter and toothed along its edge, from a broad foot to a blunt point: a tree aloe.
+  aloe: {
+    frame: [-0.13, -0.03, 0.26, 1.08],
+    outline: [[0, 0.002], [0.066, 0.004], [0.088, 0.05], [0.0885, 0.15], [0.082, 0.3], [0.0725, 0.45], [0.06, 0.6], [0.0445, 0.74], [0.0275, 0.86], [0.0125, 0.95], [0.004, 1], [0, 1.025]],
+    wander: 0.03,
+    teeth: { depth: 0.009, minor: 1, lean: 0.9, share: 0.6 },
+    veins: { along: 5, pairs: 15, first: 0.06, last: 0.9, rise: 0.08, arc: 0, forks: 0 },
+    ladder: { step: 0.3, bow: 0, even: 0.3, wave: 0 },
+    net: 0.05,
+    width: { rib: 0.003, side: 0.0016, rung: 0.0003 },
+    swell: { side: 0.0006, sideOver: 0.012, rung: 0, rungOver: 0.006, net: 0, groove: 0.0002 },
+    rough: 0.36,
+    lit: 0.05,
+  },
 };
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -258,7 +287,12 @@ export function leafLines(kind, individual) {
     const total = along.at(-1);
     // side veins run nearly straight to the edge, each into a tooth of its own
     const veins = [], ends = [], shift = side * 0.012 + between(-0.008, 0.008);
-    for (let i = 0; i < V.pairs; i++) {
+    // (or they run side by side from the foot to the tip, as in a lily: then none of them ends in a tooth)
+    for (let i = 0; i < (V.along ?? 0); i++) {
+      const f = (i + 1) / (V.along + 0.6), at = (t) => [rib(t) + side * f * widthAt(form, t), t], from = at(0.03), to = at(0.985), mid = at(0.5);
+      veins.push({ from, to, control: [2 * mid[0] - (from[0] + to[0]) / 2, 2 * mid[1] - (from[1] + to[1]) / 2], hit: 0 });
+    }
+    for (let i = 0; i < (V.along ? 0 : V.pairs); i++) {
       const u = i / (V.pairs - 1), t = V.first + (V.last - V.first) * u ** 0.93 + (i ? shift + between(-0.008, 0.008) : side * 0.004);
       const start = [rib(t), t], lift = V.rise * mix(0.55, 1, smooth(u * 2.2)) * mix(1, 0.72, u), slope = [0.94, 0.34 + lift * 1.7];
       let hit = envelope.length - 1;
@@ -325,12 +359,12 @@ export function drawLeafForm(kind, individual, size = LEAF_PX) {
   const M = 2, m = n * M, mask = new Uint8Array(m * m);
   const nibbles = [], holes = [];
   // the first individuals of a kind are whole, the later ones worn
-  const worn = [0, 0, 0.25, 0.45, 0.75, 1][individual % 6];
-  for (let i = 0; i < Math.round(worn * 3.2); i++) {
+  const worn = [0, 0, 0.25, 0.45, 0.75, 1][individual % 6], hard = Boolean(form.veins.along);
+  for (let i = 0; i < (hard ? 0 : Math.round(worn * 3.2)); i++) {
     const t = between(0.18, 0.86), side = rng() < 0.5 ? -1 : 1, out = between(0.12, 0.62) * widthAt(form, t);
     holes.push({ x: rib(t) + side * out, y: t, r: between(0.011, 0.034), k: between(3, 7), ph: rng() * 6 });
   }
-  for (let i = 0; i < Math.round(worn * 2.4); i++) {
+  for (let i = 0; i < (hard ? 0 : Math.round(worn * 2.4)); i++) {
     const t = between(0.2, 0.9), side = rng() < 0.5 ? -1 : 1;
     nibbles.push({ x: rib(t) + side * widthAt(form, t) * between(0.97, 1.05), y: t, r: between(0.022, 0.055), k: between(3, 6), ph: rng() * 6 });
   }
@@ -391,7 +425,8 @@ export function drawLeafForm(kind, individual, size = LEAF_PX) {
     if (bite(holes, x, y) < 0 || bite(nibbles, x, y) < 0) mask[o] = 0;
   }
   const inside = distanceTo(mask, m, m, 0), outside = distanceTo(mask, m, m, 1);
-  const unit = Math.sqrt(fw / m * (fh / m));   // the texels are not quite square: near enough for an edge
+  // the texels are not quite square: near enough for an edge (of a sword they are many times as long as wide, and its edges run along it)
+  const unit = form.veins.along ? fw / m : Math.sqrt(fw / m * (fh / m));
   const edge = new Float32Array(count), margin = new Float32Array(count);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     let e = 0, w = 0;
@@ -503,7 +538,8 @@ export function drawLeafForm(kind, individual, size = LEAF_PX) {
     // dead tissue round a bite, in spots and creeping in from the edge
     let dead = 0;
     if (bites.length) dead = 1 - smooth((bite(bites, x, y) - 0.002) / 0.011);
-    if (burn) { const deep = burn * 0.24 * smooth(noise(x * 2.1 + burnAt, y * 2.1) * 2.4 - 0.62); if (deep > 0) dead = Math.max(dead, 1 - smooth((margin[o] - deep * (0.8 + 0.4 * noise(x * 22, y * 22))) / 0.012)); }
+    // (nothing eats a hard leaf: it dies back from its point)
+    if (hard) { if (worn) dead = smooth((y - 1.03 + 0.3 * worn * worn + 0.05 * noise(x * 60 + burnAt, y * 9)) / 0.03); } else if (burn) { const deep = burn * 0.24 * smooth(noise(x * 2.1 + burnAt, y * 2.1) * 2.4 - 0.62); if (deep > 0) dead = Math.max(dead, 1 - smooth((margin[o] - deep * (0.8 + 0.4 * noise(x * 22, y * 22))) / 0.012)); }
     for (const p of spots) { const d = Math.hypot(x - p.x, y - p.y); if (d < p.r * 2) dead = Math.max(dead, 0.85 * (1 - smooth((d - p.r * 0.5) / (p.r * 0.9)))); }
     if (dead > 0) {
       const dry = 1 + 0.25 * noise(x * 30 + 9, y * 30), rim = dead * (1 - dead) * 2.2;

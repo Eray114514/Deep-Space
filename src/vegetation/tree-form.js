@@ -25,6 +25,9 @@ const FORM_OF = {
   snag: [0.60, 1.40, 1.3, 1.00, 0.10, 0.16, 0.6],
   // (the arches it stands on are for a man to walk under, not for a mouse)
   stilt: [0.74, 1.42, 1.4, 0.62, 0.16, 0.10, 0.6],
+  // (these divide by their age and keep their figure: the old are larger, not leaner)
+  dragon: [0.66, 1.36, 1.2, 0.70, 0.12, 0.08, 0.3], bottle: [0.62, 1.34, 1.3, 0.90, 0.10, 0.10, 0.3], quiver: [0.66, 1.42, 1.3, 0.85, 0.12, 0.08, 0.4],
+  groundsel: [0.70, 1.30, 1.1, 0.95, 0.08, 0.10, 0.3],
   kapok: EMERGENT, hopea: EMERGENT, fig: CANOPY, tier: CANOPY, lobed: CANOPY,
   // (a palm is anywhere between the fern under the canopy and the canopy)
   palm: [0.50, 1.16, 1.0, 1.00, 0.10, 0.08, 0.5], treefern: [0.70, 1.30, 1.0, 0.90, 0.12, 0.12, 0.6], bamboo: [0.72, 1.30, 1.0, 0.70, 0.14, 0.08, 0.6],

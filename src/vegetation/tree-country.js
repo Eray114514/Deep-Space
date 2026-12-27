@@ -62,7 +62,7 @@ export const STOREY = { kapok: 0.6, hopea: 0.6, palm: 1.3, treefern: 5, bamboo: 
 const WOODS = [...Object.keys(COUNTRY), SNAG];
 export const WOOD_KINDS = WOODS.length;
 // a stranger world's own: tree-species.js has which of them grow together, and how often
-const STRANGE = ['veil', 'chalice', 'frond'];
+const STRANGE = ['veil', 'chalice', 'frond', 'dragon', 'bottle', 'quiver', 'groundsel'];
 // from here up they are the rainforest's
 export const RAIN_KIND = WOOD_KINDS + STRANGE.length + 1;
 export const KINDS = [...WOODS, ...STRANGE, STILT, ...STOREYS.flatMap(({ kinds }) => Object.keys(kinds))];
@@ -88,8 +88,9 @@ export function countryOf(kind, { cold, wet, inside, river, sea, marsh = 0 }) {
   return common * (LAST + within(c0, c1, cold) * within(w0, w1, wet)) * mix(edge, 1, inside)
     * mix(bank, 1, ramp(14, 60, river)) * mix(coast, 1, ramp(8, 34, sea)) * mix(1, wades, marsh);
 }
-// (each kind has a field of luck of its own, and kept it when another was put in before it)
-const FIELD = KINDS.map((_, kind) => (kind > STILT_KIND ? kind - 1 : kind === STILT_KIND ? KINDS.length - 1 : kind));
+// (each kind has a field of luck of its own, and keeps it when another is put in before it: those that
+// came later have the numbers after all the others)
+const LATER = [STILT, ...STRANGE.slice(3)], FIELD = KINDS.map((name, kind) => (LATER.includes(name) ? KINDS.length - LATER.length + LATER.indexOf(name) : kind - LATER.filter((other) => KINDS.indexOf(other) < kind).length));
 function luck(p, at, kind) {
   let sum = 0; const own = FIELD[kind];
   for (const [metres, power] of STANDS) {

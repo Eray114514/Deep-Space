@@ -1,6 +1,7 @@
 // Grows a plant from a habit (./species.js). Broad crowns are ./crown-grower.js,
 // crowns in storeys ./tier-grower.js, crowns on one leader ./spire-grower.js, a
-// clump of canes ./cane-grower.js, leaves in tufts on bare wood ./tuft-grower.js, dead
+// clump of canes ./cane-grower.js, leaves in tufts on bare wood ./tuft-grower.js, an umbrella of
+// them ./umbrella-grower.js, dead
 // trees ./snag-grower.js, the undergrowth ./shrub-grower.js, ./blade-grower.js and ./reed-grower.js; here are
 // the plants built in orders of side shoots. ./tree-mesh.js meshes them all.
 //
@@ -38,6 +39,7 @@ import { Stem, pipeRadii, taperBole } from './stem.js';
 import { growTiers } from './tier-grower.js';
 import { growDress } from './trunk-dress.js';
 import { growTufts } from './tuft-grower.js';
+import { growUmbrella } from './umbrella-grower.js';
 import { layoutBoughs, layoutCards } from './tree-mesh.js';
 import { GOLDEN_ANGLE, UP, add, cross, madd, norm, perpendicular, rotate, scale, sub } from './vec3.js';
 
@@ -105,7 +107,7 @@ function trainLeader(points, habit, form) {
 const CROWNS = {
   tiers: growTiers, canes: growCanes, spire: growSpire, snag: growSnag, tufts: growTufts,
   cushion: growCushion, sparse: growSparse, sapling: growSapling, blades: growBlades,
-  reeds: growReeds,
+  reeds: growReeds, umbrella: growUmbrella,
 };
 export function growPlant(habit, rng, { sink = 0.45, density = 1, seed = 0, variant } = {}) {
   if (habit.crown) {

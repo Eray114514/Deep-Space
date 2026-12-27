@@ -19,6 +19,7 @@ scans themselves are not shipped; they are kept in `assets-src/leaf/`, outside g
 | `kapok.webp` | [Pachira Aquatica 01](https://polyhaven.com/a/pachira_aquatica_01) | Rob Tuytel, Rico Cilliers | kapok, chalice |
 | `fallen.webp` | LeafSet016, LeafSet024, LeafSet014, LeafSet022 | ambientCG | single fallen leaves on the woodland floor (`tools/bake-fallen-leaves.mjs`): colour with cover in its alpha |
 | `hazel.webp`, `robur.webp`, `fagus.webp`, `betula.webp`, `hopea.webp`, `schefflera.webp` | none: drawn from the grown leaves of `src/vegetation/procgen/leaf-sprig.js` (`--only hazel,robur,fagus,betula,hopea,schefflera`, no scans needed) | this project | shrubs; oak; beech; birch; the young trees under a rainforest |
+| `dracaena.webp`, `aloe.webp`, `groundsel.webp` | none, in the same way (`--only dracaena,aloe,groundsel`) | this project | dragon trees; quiver trees; giant groundsels, all of strange worlds |
 
 A file has four rows, each picture 512 px a side with the stalk at the top:
 

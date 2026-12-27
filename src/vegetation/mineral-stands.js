@@ -14,6 +14,8 @@ export function colonyAt(p, { x, y, z }, bloom) {
 export function standAt(p, dir, bloom, colony = colonyAt(p, dir, bloom)) {
   // the country first: groves some hundreds of metres long, and plains with next to nothing
   const { x, y, z } = dir, at = (noise, metres, a, b) => { const f = p.R / metres; return noise.noise(x * f + a, y * f + b, z * f - a); };
-  const land = 0.62 * at(p.nD, 1150, 3, 8) + 0.38 * at(p.nA, 390, 21, 2), clump = 0.7 * at(p.nA, 74, 9, 0) + 0.45 * at(p.nB, 27, 0, 3);
+  // (on a world without rivers they stand in its meadows)
+  const soil = p.bare?.turf ? p.soilAt(dir, p.fullMaxFreq) : null; if (soil?.salt > 0.2) return 0;
+  const land = soil ? 0.75 * (soil.grass - 0.35) : 0.62 * at(p.nD, 1150, 3, 8) + 0.38 * at(p.nA, 390, 21, 2), clump = 0.7 * at(p.nA, 74, 9, 0) + 0.45 * at(p.nB, 27, 0, 3);
   return ramp(0.10, 0.52, 0.95 * land + 0.30 * colony - 0.21 + 0.62 * clump);
 }

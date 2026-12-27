@@ -92,6 +92,59 @@ const BARKS = {
     },
     relief: 0.020, rough: 0.92,
   },
+  // The hide of a dragon tree: smooth and silver, drawn round it in fine broken rings where each year's
+  // leaves sat, with a graze here and there that has healed over raised lips and bled a little.
+  hide: {
+    height(x, y) {
+      const wx = x + 0.018 * noise(x, y, 4, 4, 311) + 0.005 * noise(x, y, 15, 13, 312), wy = y + 0.012 * noise(x, y, 5, 3, 313) + 0.0042 * noise(x, y, 13, 11, 314) + 0.0012 * noise(x, y, 48, 40, 315);
+      // scars of leaves: rows of short arcs, each row set over the gaps of the one below
+      const rows = 58, Y = wy * rows, row = Math.floor(Y), v = Y - row, lane = 11, X = wx * lane + 0.5 * (wrap(row, rows) % 2) + 0.7 * roll(wrap(row, rows), 0, 321), col = Math.floor(X), u = X - col;
+      const own = roll(wrap(col, lane), wrap(row, rows), 322), arc = v - 0.5 - 0.34 * (4 * u * (1 - u) - 0.6) - 0.3 * (own - 0.5), here = step(0, 0.16, u) * step(0, 0.16, 1 - u);
+      const kept = step(-0.25, 0.4, noise(x, y, 3, 4, 323) + 0.35 * noise(x, y, 11, 13, 324)) * (0.35 + 0.65 * own), ring = here * kept * (1 - step(0.02, 0.2, Math.abs(arc))), lip = here * kept * step(0.0, 0.12, arc) * (1 - step(0.12, 0.55, arc));
+      const fold = 1 - Math.abs(noise(wx, wy, 3, 19, 331)), folds = step(0.82, 1, fold) * step(-0.05, 0.5, noise(x, y, 4, 3, 332));
+      const torn = 0.74 * noise(x, y, 5, 4, 341) + 0.42 * noise(wx, wy, 17, 15, 342) + 0.16 * noise(x, y, 60, 60, 343), graze = step(0.54, 0.60, torn), rim = step(0.42, 0.53, torn) * (1 - graze);
+      const seam = Math.max(splits(wx, wy, 9, 5, 2.6, 0.34, 351), 0.55 * splits(wx + 0.4, wy, 37, 15, 1.3, 0.3, 361)), pit = step(0.50, 0.66, noise(wx, wy, 78, 92, 371)) * step(0, 0.5, noise(x, y, 6, 5, 372));
+      const swell = fbm(x, y, 3, 2, 381, 3), rough = fbm(x, y, 36, 44, 382, 4), grain = fbm(x, y, 140, 180, 383, 3);
+      return { h: 6 + 2.4 * swell + 0.34 * rough + 0.15 * grain - 1.0 * ring + 0.55 * lip - 1.9 * folds + 0.9 * rim - 1.5 * graze - 2.8 * seam - 0.6 * pit, ring, folds, graze, rim, seam, pit, swell, rough, grain };
+    },
+    colour(it, low, shade, x, y) {
+      let c = blend(rgb(0x9c9282), rgb(0xb9b09f), clamp(0.5 + 0.42 * it.rough + 0.4 * it.swell));
+      c = blend(c, rgb(0x857a68), 0.55 * step(-0.1, 0.6, noise(x, y, 3, 3, 391) * 0.62 + noise(x, y, 12, 10, 392) * 0.45));
+      c = blend(c, rgb(0xcac4b6), 0.5 * step(0.2, 0.42, noise(x, y, 7, 5, 393) * 0.5 + noise(x, y, 26, 24, 394) * 0.42 + 0.3 * noise(x, y, 95, 90, 395)));
+      c = blend(c, rgb(0x6d5f4e), clamp(0.62 * it.ring + 0.6 * it.folds + 0.5 * it.pit)); c = blend(c, blend(rgb(0x8a7258), rgb(0xa58d70), clamp(0.5 + it.rough)), 0.6 * it.graze);
+      c = blend(c, rgb(0x3a2a20), clamp(0.9 * it.seam)); c = blend(c, rgb(0x6b2f22), 0.4 * it.graze * step(0.25, 0.6, noise(x, y, 11, 8, 396)));
+      return c.map((v) => v * (0.95 + 0.14 * it.grain + 0.09 * it.rough));
+    },
+    relief: 0.014, rough: 0.8,
+  },
+  // A tree aloe's: sheet over sheet as thin as card, each split into plates with edges like knives, that
+  // curl and drop, so that every age of it is to be seen at once, from old grey through gold to cream.
+  flake: {
+    height(x, y) {
+      const wx = x + 0.020 * noise(x, y, 4, 4, 411) + 0.0035 * noise(x, y, 30, 26, 412), wy = y + 0.026 * noise(x, y, 4, 3, 413) + 0.004 * noise(x, y, 26, 30, 414);
+      let h = 0, age = 0, edge = 0, lift = 0;
+      // A sheet is scattered patches of it that hold on, run together where they meet: only its outer rim is an edge.
+      for (let s = 0; s < 4; s++) {
+        const nx = [6, 5, 7, 9][s], ny = [3, 3, 4, 5][s], bend = 0.012 * noise(x, y, 11, 6, 416 + s) + 0.004 * noise(x, y, 46, 21, 456 + s), X = (wx + 0.37 * s + bend) * nx, Y = (wy + 0.61 * s) * ny, i = Math.floor(X), j = Math.floor(Y); let held = 9, shed = 9, who = 0;
+        for (let q = -2; q <= 2; q++) for (let p = -2; p <= 2; p++) { const I = wrap(i + p, nx), J = wrap(j + q, ny), d = Math.max(Math.abs(X - i - p - 0.15 - 0.7 * roll(I, J, 421 + s)) * 1.05, Math.abs(Y - j - q - 0.15 - 0.7 * roll(I, J, 431 + s)) * 0.8) * 0.7 + 0.3 * Math.hypot(X - i - p - 0.15 - 0.7 * roll(I, J, 421 + s), Y - j - q - 0.15 - 0.7 * roll(I, J, 431 + s)), own = roll(I, J, 441 + s);
+          if (own < [0.1, 0.42, 0.56, 0.7][s]) shed = Math.min(shed, d); else if (d < held) { held = d; who = own; } }
+        const in_ = (shed - held) / nx * 1200, there = step(0, 1.4, in_);
+        // (the rim has come away and stands up a little; what lies just below it is in its shade)
+        const rim = there * (1 - step(1, 20, in_)); h += there * (1.3 + 0.4 * s) + rim * (0.3 + 1.1 * roll(Math.round(who * 997), s, 455));
+        if (there > 0.5) { age = (s + 1) / 4; lift = roll(Math.round(who * 997), s, 456); edge = 0; } edge = Math.max(edge, (1 - there) * (1 - step(0, 5, -in_)));
+      }
+      const crack = Math.max(splits(wx, wy, 13, 5, 1.8, 0.3, 461), 0.6 * splits(wx + 0.2, wy, 43, 19, 1.0, 0.3, 471)), rough = fbm(x, y, 34, 26, 481, 4), grain = fbm(x, y, 130, 100, 482, 3), swell = fbm(x, y, 3, 2, 483, 3);
+      return { h: 4 + 1.6 * swell + h + 0.26 * rough + 0.12 * grain - 1.8 * crack, age, lift, edge, crack, rough, grain, swell };
+    },
+    colour(it, low, shade, x, y) {
+      const n = noise(x, y, 9, 7, 491) * 0.5 + noise(x, y, 31, 27, 492) * 0.35;
+      let c = it.age < 0.2 ? rgb(0xdccba2) : it.age < 0.45 ? blend(rgb(0xd0b17a), rgb(0xdccba6), it.lift) : it.age < 0.7 ? blend(rgb(0xbe9656), rgb(0xcdab70), it.lift) : it.age < 0.9 ? blend(rgb(0xae854c), rgb(0xbf9f6a), it.lift) : blend(rgb(0x9f845b), rgb(0xb09c78), it.lift);
+      c = blend(c, rgb(0x94866c), clamp(0.42 * it.age * step(-0.1, 0.5, n) + 0.2 * step(0.1, 0.5, it.swell))); c = blend(c, rgb(0xefe4c8), 0.35 * step(0.2, 0.5, -n) * (1 - it.age));
+      c = blend(c, rgb(0x5a3b1f), clamp(0.4 * it.edge + 0.7 * it.crack));
+      return c.map((v) => v * (0.94 + 0.16 * it.grain + 0.12 * it.rough) * (0.8 + 0.2 * shade));
+    },
+    relief: 0.016, rough: 0.72,
+  },
 };
 
 // the mean over a box of `r` texels to each side, round the edge; twice over it is soft enough

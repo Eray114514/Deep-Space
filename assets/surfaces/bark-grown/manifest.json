@@ -17,6 +17,24 @@
         0.1392
       ],
       "grown": "tools/grow-bark.mjs"
+    },
+    "hide": {
+      "file": "hide.0263d1d7.bark",
+      "mean": [
+        0.3605,
+        0.3158,
+        0.2478
+      ],
+      "grown": "tools/grow-bark.mjs"
+    },
+    "flake": {
+      "file": "flake.6a6caac3.bark",
+      "mean": [
+        0.4215,
+        0.2843,
+        0.1285
+      ],
+      "grown": "tools/grow-bark.mjs"
     }
   }
 }

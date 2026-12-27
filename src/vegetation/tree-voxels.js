@@ -79,6 +79,7 @@ export function treeVoxels(rosters, { fine = 1.2 } = {}) {
         options: { size: (rough ? ROUGH : 1) * (shrub ? FINEST_SHRUB : FINEST * Math.min(TREE_LOD.max, Math.max(TREE_LOD.min, entry.height / TREE_LOD.ref))) } });
       worker.onmessage = ({ data: { id, baked, kept, ms, rough } }) => {
         // (one in the rough that comes after all of it is of no more use)
+        if (packs[id].entry.solid) fillWalls(baked, packs[id].entry);
         if (!rough) packs[id].whole = true; if (!rough || !packs[id].whole) packs[id].baked = baked; const { baked: sum } = set; sum.plants++; sum.kept += Number(kept); sum.ms += ms; sum.bytes += baked.records.byteLength; sum.took = performance.now() - sum.began;
         const more = next(); if (more) order(more); else { worker.terminate(); workers.delete(worker); }
       };
@@ -104,6 +105,17 @@ export function treeVoxels(rosters, { fine = 1.2 } = {}) {
     start: hire,
     dispose() { stop(); set.release?.(); set.release = null; },
   });
+}
+
+// A voxel is told how much of its side is covered by the mean of what is seen of it along x and along z. That is right
+// for leaves, and for a twig; of a bole wider than some voxels it holds a piece of wall, all there one way and nothing
+// the other: drawn at half its size, and the meadow showed through a bottle tree. Of wood whose normals agree it is the whole.
+const WALL = 0.55, BATCH = 64;
+export function fillWalls({ levels, records }, { trunkRadius }) {
+  for (const { size, batches, first } of levels) if (size < 2 * trunkRadius) for (let b = first; b < first + batches; b++) for (let i = 0; i < BATCH; i++) {
+    const at = (b * 2 * BATCH + i) * 2 + 1, told = records[at]; if (!told || told >>> 12 & 15 || (records[at + 2 * BATCH] & 31) / 31 < WALL) continue;
+    records[at] = told & ~63 | Math.min(63, 2 * (told & 63));
+  }
 }
 
 // The hue of a plant's bark comes with its scan. Says whether it has changed.

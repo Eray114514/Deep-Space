@@ -47,8 +47,9 @@ for (const kind of Object.keys(LEAF_SPRIGS)) {
     let last = Infinity;
     for (let level = 0; level < SPRIG_LEVELS; level++) {
       const sprig = growLeafSprig(kind, variant), mesh = sprigMesh(sprig, level, LEAF_SPRIGS[kind].card), triangles = mesh.index.length / 3, points = mesh.position.length / 3;
-      // (a sprig of a dozen leaves has none to spare past one flake to each)
-      assert.ok(triangles < 0.75 * last || (level > 4 && triangles <= last && (LEAF_SPRIGS[kind].flakes || sprig.leaves.length < 48)), `${kind} ${variant}: level ${level} is no lighter than the one before`);
+      // (a sprig of a dozen leaves has none to spare past one flake to each, and the first flakes of leaves as long as
+      // an arm stand in for their blades while those are being drawn: they have an outline, and pay for it)
+      assert.ok(triangles < 0.75 * last || (level === 4 && LEAF_SPRIGS[kind].rows && triangles <= 2 * last) || (level > 4 && triangles <= last && (LEAF_SPRIGS[kind].flakes || sprig.leaves.length < 48)), `${kind} ${variant}: level ${level} is no lighter than the one before`);
       last = triangles;
       assert.ok(mesh.position.every((v) => Number.isFinite(v) && Math.abs(v) < 1.6));
       assert.ok(mesh.index.every((i) => i < points));

@@ -43,6 +43,21 @@ export const SHRUBS = {
     ],
   },
 
+  // Strange worlds: a desert rose. It keeps its water in a foot as fat as a barrel, out of
+  // which come a few short arms, each with a tuft of leaves and, if it blooms, roses on it.
+  rose: {
+    ...ANY, height: 1.9, width: 1.6, bark: 'skin', cards: 170, bole: 0.44, pipe: 1.25,
+    trunk: { radius: 0.27, flare: 0.1, gnarl: 0.1, lean: 0.12, sway: 0.1, taper: 0.2, roots: { reach: 0 }, upper: { from: -1, to: -0.9, tone: [0.80, 0.90, 1.04] } },
+    crown: { ...STILL, form: 'umbrella', umbrella: { tips: 20, arms: [3, 5], wood: 0.27, girth: [1.6, 1.5, 1.12, 0.78, 0.62], rim: 0.3, round: 2, uneven: 0.3, even: 0.42, out: 0.5, knots: 0.05, twig: 0.024, bend: 0.12, leaves: [6, 9], lean: [16, 84], depth: 0.05, patch: 6, bloom: { share: 0.6, many: [3, 6], size: 0.07, hue: [0.5, 0.075, 0.19] } } },
+    leaves: { card: 'groundsel', size: 0.17, width: 0.9, fold: 0.4, normals: 0.5, roll: 0.3, deep: 0.2, variants: [0.34, 0.36, 0.22, 0.08] },
+    levels: { near: { wood: 0.85, fine: true, stout: 11 }, far: { keep: 0.4, grow: 1.5, wood: 0.5, minRadius: 0.01, upright: 0, stout: 7 } },
+    individuals: [
+      {},
+      // low and broad, and not in flower
+      { height: 1.35, width: 1.5, bole: 0.4, trunk: { radius: 0.34 }, crown: { umbrella: { girth: [1.5, 1.46, 1.16, 0.74, 0.5], tips: 15, bloom: { share: 0 } } } },
+    ],
+  },
+
   // High ground and the cold: prostrate juniper, heather. Mats a hand or a knee high
   // that hug the stones, dark, with brown in them.
   heath: {

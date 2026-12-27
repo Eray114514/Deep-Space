@@ -274,6 +274,11 @@ export function speciesByName(name, stage = 'tall', variant = undefined) {
       h.crown.tuft.run[0] *= s.height;
       if (stage === 'young') h.thin = 'fronds';
     }
+    if (h.crown.umbrella) {
+      // half grown it has divided half as often, and is rounder for that
+      h.crown.umbrella.tips = Math.round(h.crown.umbrella.tips * s.cards); h.crown.umbrella.rim = Math.max(h.crown.umbrella.rim, Math.min(0.4, h.crown.umbrella.rim * 1.6)); if (h.crown.umbrella.wood) h.crown.umbrella.wood *= s.radius;
+      if (stage === 'young') h.thin = h.crown.umbrella.along ? 'bottle' : 'rosette';
+    }
     return h;
   }
   if (h.limbs.fork) h.limbs.fork.chance = (h.limbs.fork.chance ?? 1) * (1 - 0.6 * s.leader);

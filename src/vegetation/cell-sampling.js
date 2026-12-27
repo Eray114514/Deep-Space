@@ -7,7 +7,7 @@ import { riverBank, rootedAt, WADES } from './river-bank.js';
 import { blowdown, underTrees } from './woodland-pattern.js';
 import { landColourAt } from '../landform/palette.js';
 import { SCRUB_DENSITY, SCRUB_MOST, SCRUB_WALL, growsScrub, scrubChance, scrubDry, scrubFoot, scrubKind } from './scrub-country.js';
-import { coldAt, treeCountry, wetAt } from './tree-country.js';
+import { SNAG_KIND, coldAt, treeCountry, wetAt } from './tree-country.js';
 import { packStand, stature } from './stand-age.js';
 
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
@@ -51,6 +51,14 @@ function woodOf(p,centre,h,cover,jungle,data) {
     place.river=p.landform ? p.groundAt(centre).river : 1e5; place.marsh=swampAt(p,centre); place.sea=p.hasLiquid ? h-p.seaLevel : 1e5;
   }
   treeCountry(p,kinds,centre,place,Math.round(RAIN_STEPS*jungle),data,21);
+}
+
+// The belt where a salt pan gives out had trees once. The salt killed them, and in air so
+// dry they stand there still: some together, wide apart, and nothing alive among them.
+const DEADWOOD=[0.2,0.9], ALL_DEAD=SNAG_KIND*(1+64+4096+262144);
+function deadwoodAt(p,{x,y,z}) {
+  const f=p.R/170, g=p.R/61;
+  return ramp(-0.02,0.42,p.nB.noise(x*f+31,y*f-6,z*f)+0.4*p.nA.noise(x*g,y*g+19,z*g));
 }
 
 // A rainforest and a temperate wood do not meet at a line. A tree cell says
@@ -181,9 +189,9 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
     // (a trunk stands clear of what a river floods, but close to the edge of a bank)
     const beside=planet.landform ? planet.groundAt(soilDirection) : null, bank=beside ? beside.river : 9, beach=planet.hasLiquid ? h-planet.seaLevel : 9;
     if (!wood) h-=4*(1-ramp(-0.2,0.7,bank)*ramp(0,0.5,beach));
-    // (nor out of the bare rock of a cliff)
+    // (nor out of the bare rock of a cliff, or out of salt)
     if (tops) tops[lane]=h;
-    if (!wood && planet.bare) h-=4*ramp(0.27,0.36,planet.soilAt(soilDirection,planet.fullMaxFreq).rock);
+    if (!wood && planet.bare) { const soil=planet.soilAt(soilDirection,planet.fullMaxFreq); h-=4*Math.max(ramp(0.27,0.36,soil.rock),ramp(0.05,0.3,soil.salt ?? 0)); }
     const swamp=wood && beside?.marsh>0.5;
     contact[lane]=wood ? (swamp ? beside.rel<-WADES[0] || beach<0.3 : beach<0.45 || (beside?.carr>0.5 ? beside.rel<0.15 : bank<0.5 || beside?.rel<0.8)) ? DROWNED : planet.R+h-r-(swamp ? rootedAt(beside.marsh,beside.rel) : 0.25) : shrub ? scrubFoot(planet.R+h-r,0.2) : planet.R+h-r;
   }
@@ -299,7 +307,7 @@ export function describe(p,cell,field) {
   const temperate=p.type==='lush' || p.type==='ocean';
   const mineral=wood && (biome==='slime' || biome==='weird') ? p.mineralBloom(centre,h,p.fullMaxFreq) : null;
   const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
-  let strays=null, treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xffffffff, jungle=0;
+  let dead=false, strays=null, treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xffffffff, jungle=0;
   if (wood && !treeDensity && !sown) return null;
   if (wood && temperate) {
     // A grove's edge is far finer than a cell. Each tree asks whether its
@@ -355,19 +363,22 @@ export function describe(p,cell,field) {
     // None roots in a cliff, nor in what still falls from it.
     let inside=0, stand=0;
     const cliff=Boolean(p.bare) && p.soilAt(centre,p.fullMaxFreq).near;
+    const lie=p.bare?.turf ? p.soilAt(centre,p.fullMaxFreq) : null, loners=!lie ? 1 : lie.salt>.04 ? 0 : .3+.9*lie.grass;
+    dead=Boolean(lie) && lie.salt>DEADWOOD[0] && lie.salt<DEADWOOD[1];
     groveLow=groveHigh=0;
     for (let lane=0;lane<TREE_LANES*TREE_LANES;lane++) {
       const laneSeed=plantSeed(seed,lane,1);
       direction(face,x+(lane%TREE_LANES+randomLane(laneSeed,1))/TREE_LANES,
         y+(Math.floor(lane/TREE_LANES)+randomLane(laneSeed,2))/TREE_LANES,n,dir);
-      const c=standAt(p,dir,mineral);
+      const c=dead ? deadwoodAt(p,dir) : standAt(p,dir,mineral);
       if (c<=.12+.5*randomLane(laneSeed,9)) continue;
-      if (cliff) { const soil=p.soilAt(dir,p.fullMaxFreq); if (soil.rock>.3 || soil.fell>.12) continue; }
+      if (cliff) { const soil=p.soilAt(dir,p.fullMaxFreq); if (soil.rock>.3 || soil.fell>.12 || (!dead && soil.salt>.05)) continue; }
       inside++; stand+=c;
       if (lane<32) groveLow=(groveLow|1<<lane)>>>0; else groveHigh|=1<<lane-32;
     }
-    cover=inside ? stand/inside : 0;
-    openDensity=treeDensity*(.10+.55*colonyAt(p,centre,mineral)); treeDensity=.84;
+    cover=dead ? 0.1 : inside ? stand/inside : 0;
+    const room=p.flora?.trees?.room ?? {close:1,lone:1};   // (strangeRoom, strange-woods.js)
+    openDensity=treeDensity*(.10+.55*colonyAt(p,centre,mineral))*loners*room.lone; treeDensity=dead ? .34 : .84*room.close;
   } else if (wood) openDensity=treeDensity;
   // Open country carries isolated trees. Sample their occurrence before
   // requesting four terrain heights, preserving expected coverage.
@@ -395,6 +406,22 @@ export function describe(p,cell,field) {
     if (rooted<0.02) return null;
     treeDensity*=rooted; openDensity*=rooted;
   }
+  // A world with grass but no rivers has it in meadows (landform/bare.js), and none on its cliffs.
+  const turf=!wood && !shrub && p.bare?.turf ? [0,0,0,0] : null;
+  let swathe=0;
+  if (turf) {
+    const steep=1-Math.abs(dir.normalize().dot(centre));
+    if (steep>0.3) return null;
+    const known=field.lands??=new Map();
+    for (let j=0;j<4;j++) {
+      const key=(face*2097152+y+(j>>1))*2097152+x+(j&1);
+      let much=known.get(key);
+      if (much===undefined) { much=p.soilAt(direction(face,x+(j&1),y+(j>>1),n,dir),p.fullMaxFreq).grass; known.set(key,much); }
+      turf[j]=much; swathe+=much/4;
+    }
+    swathe*=1-ramp(0.10,0.3,steep);
+    if (swathe<0.03) return null;
+  }
   const data=new Float32Array(CELL_FLOATS);
   const words=new Uint32Array(data.buffer);
   words[3]=seed;
@@ -405,6 +432,7 @@ export function describe(p,cell,field) {
   const beneath=wood || shrub || !temperate || biome!=='forest' ? 0 : solved ? underTrees(p.woodlandCover(centre,p.landT(h),p.landMoisture(centre),p.fullMaxFreq)) : 1;
   const belt=!wood && !shrub && temperate ? p.rainforestAt(centre,h) : 0, rain=belt*(solved ? beneath : 1);
   data[7]=Math.min(1,(grass[biome]||0)/400*area)*(1-0.6*rain);
+  if (turf) data[7]=Math.min(1,0.9*area)*ramp(0,0.16,swathe);
   // the four corners' ground, which neighbouring cells share
   const land=solved ? {dry:0,wet:0,high:0,grow:0,stock:0} : null;
   if (solved) for (let j=0;j<4;j++) {
@@ -448,7 +476,7 @@ export function describe(p,cell,field) {
   // A tree cell has no grass or shrubs: those two slots hold the grove bits.
   if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=strays ? openDensity : openDensity*area; }
   if (!wood && !shrub) {
-    if (solved) landColourAt(p,centre,h,0.08,tint,true); else p.colorAt(centre,h,0.08,64,tint);
+    if (solved) landColourAt(p,centre,h,0.08,tint,true); else if (turf) p.bare.colour(p.soilAt(centre,64),tint); else p.colorAt(centre,h,0.08,64,tint);
     if (solved) {
       // the leaves are those of the soil that carries them, not of the stones between
       const heath=p._land[2], k=0.85*land.high;
@@ -465,6 +493,7 @@ export function describe(p,cell,field) {
     // Keep tree count and placement stable. The relative abundance of
     // each growth habit follows the same exposed salts as the ground.
     woodOf(p,centre,h,mineral ?? cover,jungle,data);
+    if (dead && p.flora?.trees?.kinds?.[SNAG_KIND]) { data[21]=0xffffff; data[22]=ALL_DEAD; }
   }
   // A grass cell has no shrubs, trees or species split: those four slots
   // hold the depth of the sward (planet.swardDepth) at its corners, where
@@ -487,7 +516,7 @@ export function describe(p,cell,field) {
       }
       depths.set(key,dry);
     }
-    const depth=dry*(1-0.45*beneath);
+    const depth=turf ? dry-0.9*(1-ramp(0.04,0.34,turf[j])) : dry*(1-0.45*beneath);
     data[11+4*j]=belt>0 ? p.rainSward(depth,p.rainforestAt(dir,h),solved ? beneath : 1) : depth;
   }
   return {origin,data,seed,woodland:biome==='forest',strays};
