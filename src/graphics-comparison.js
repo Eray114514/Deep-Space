@@ -3,7 +3,7 @@ import { t, onLanguageChange } from './i18n/index.js';
 
 // One pair of registered captures. Swap the pair together, including labels,
 // so a slow load cannot mix two viewpoints or mislabel the previous frame.
-const scenes = ['canopy', 'grove', 'grass', 'ridge', 'sky'];
+const scenes = ['canopy', 'grove', 'grass', 'ridge', 'sky', 'marsh'];
 const sceneName = scene => t('compare.scene.' + scene);
 const levels = Object.keys(QUALITY_PROFILES);
 const next = (choices, item, step = 1) => choices[(choices.indexOf(item) + step + choices.length) % choices.length];

@@ -80,9 +80,9 @@ const help = {
   shadowRange: ['canopy', 3],
   ao: ['grove', 2],
   lighting: ['grove', 3],
-  reflections: ['sky', 3],
+  reflections: ['marsh', 3],
   clouds: ['sky', 3],
-  bloom: ['sky', 1],
+  bloom: ['marsh', 1],
 };
 // [label, scene, cost, description]
 const helpFor = (key) => [t('settings.' + key + '.label'), ...help[key], t('settings.' + key + '.desc')];
