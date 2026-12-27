@@ -7,6 +7,9 @@ import {mkdir} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {startServer} from './server.js';
 import {launchTestBrowser,openTestGame} from './test-renderer.js';
+import {CelestialClock} from '../src/astronomy.js';
+import {getGalaxyConfig} from '../src/world-config.js';
+import {TITLE_HOURS} from '../src/station/arrival.js';
 
 const out=process.env.SHOT_OUT || 'test-results/tianque/departure';
 const width=Number(process.env.WIDTH || 1440);
@@ -32,13 +35,16 @@ async function run() {
   page.on('request', request => {
     if (request.url().includes('/assets/audio/')) musicRequests.add(new URL(request.url()).pathname);
   });
-  if (hero) await page.addInitScript(() => {
+  const clockKey=new CelestialClock(getGalaxyConfig().seed,{persist:false}).key;
+  if (hero) await page.addInitScript(key => {
+    // Last session ended over the night side of Rhea.
+    localStorage.setItem(key,'6.37');
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function (...args) {
       if (this.src.endsWith('/orbital-shipyard.mp3')) window.yardTrack = this;
       return play.apply(this,args);
     };
-  });
+  },clockKey);
   function report(msg) {
     if (errors.length<6) console.error(msg.slice(0,1000));
     if (errors.length<6) errors.push(msg.slice(0,1000));
@@ -73,13 +79,14 @@ async function run() {
       throw error;
     }
   };
-  const mode=hero?'':'&scene=hangar&nohero=1&nolock=1';
-  await openTestGame(page,`http://127.0.0.1:${port}/?quality=${survey?'ultra':'performance'}&buildms=22&time=1.5${mode}${portQuery}`);
+  const mode=hero?'':'&scene=hangar&nohero=1&nolock=1&time=1.5';
+  await openTestGame(page,`http://127.0.0.1:${port}/?quality=${survey?'ultra':'performance'}&buildms=22${mode}${portQuery}`);
   if (hero) {
     await page.locator('#hero-splash').click();
     await wait(()=>!document.querySelector('#hero-overlay').classList.contains('hero-settling')
       && NMS._internals.arrival?.ready);
     await photo('menu');
+    assert.equal(await page.evaluate(()=>NMS.time().hours),TITLE_HOURS,'menu holds the new departure clock');
     await page.evaluate(()=>{
       window.shotTimes=[];
       document.querySelector('#hero-start-btn').addEventListener('click',()=>{
@@ -117,6 +124,9 @@ async function run() {
   const stand=berth.stand;
   if (hero) {
     const shots=await page.evaluate(()=>window.shotTimes);
+    const hours=await page.evaluate(()=>NMS.time().hours);
+    assert.ok(hours>TITLE_HOURS && hours<TITLE_HOURS+.5,'time runs from daylight after the cut');
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),clockKey),'6.37','leave the old clock untouched');
     console.log('Opening',JSON.stringify(shots));
     assert.deepEqual(shots.filter(s=>!['threshold','done'].includes(s.shot)).map(s=>s.shot),
       ['orbit','gate','stores','control']);

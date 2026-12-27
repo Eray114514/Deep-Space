@@ -5,8 +5,8 @@ const vertical = new THREE.Vector3(0, 1, 0);
 const forward = new THREE.Vector3(0, 0, 1);
 const pitch = new THREE.Vector3(1, 0, 0);
 
-// Title lighting belongs to this establishing shot only. The saved clock
-// takes over behind the closed lock before the first warehouse frame.
+// A fresh departure starts in the same daylight as the establishing shot.
+// The menu and approach never count towards the time spent on board.
 const orbitTime = 3.35;
 const approachTime = 5.65;
 export const TITLE_HOURS = 1.3;

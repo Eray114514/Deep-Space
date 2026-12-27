@@ -1439,10 +1439,17 @@ let scenicVisit = null, visitError = '';
 if (location.hash.startsWith('#view=')) {
   try { scenicVisit = decodeView(location.hash); } catch (e) { visitError = e.message; }
 }
+const SHOW_HERO = !scenicVisit && qs.get('nohero') !== '1' && !window.NMS_NOLOCK;
+const stationOpening = SHOW_HERO && !qs.has('scene');
 const fixedTime = scenicVisit?.hours ?? (qs.has('time') ? Number(qs.get('time')) : null);
+// With voyage saves disabled every launch starts a new shift at Tianque.
+// Carry the title's daylight into the hangar without reading or overwriting
+// the previous voyage's clock. Time runs normally once the preview ends.
+const openingHours = stationOpening && !SAVES_ENABLED ? TITLE_HOURS : null;
+const initialHours = Number.isFinite(fixedTime) ? fixedTime : openingHours;
 let celestialClock = new CelestialClock(SEED, {
-  initialHours: Number.isFinite(fixedTime) ? fixedTime : null,
-  persist: !Number.isFinite(fixedTime),
+  initialHours,
+  persist: initialHours === null,
   frozen: FREEZE || !!scenicVisit,
 });
 let universe = createUniverse(SEED, { deferSecondaryHomeBodies: true });
@@ -8663,7 +8670,7 @@ function updateFrame(rafTs) {
     return;
   }
 
-  // Advance the persistent universe clock only during active play. The world
+  // Advance the universe clock only during active play. The world
   // is updated before controls so a walker remains attached to the moving body.
   const preview = arrival && (arrival.shot === 'orbit' || arrival.shot === 'gate');
   if (arrival && !document.hidden) arrival.tick(dt);
@@ -10535,7 +10542,6 @@ for (let i = 1; i < (universe.system?.planets?.length || 0); i++) {
   universe.system.planets[i].deferWeatherStream = true;
 }
 wireUniverse(universe);
-const SHOW_HERO = !scenicVisit && qs.get('nohero') !== '1' && !window.NMS_NOLOCK;
 spawn(SHOW_HERO);
 if (scenicVisit) {
   try { restoreScenery(scenicVisit); }
@@ -10564,7 +10570,7 @@ ui.setContinue(SHOW_HERO && readSave() ? () => describeSave(readSave()) : null);
 if (SHOW_HERO) {
   spaceCtl.enabled = false;
   const port = universe.system?.homePort;
-  if (port && !qs.has('scene')) {
+  if (port && stationOpening) {
     const dossier = document.getElementById('hero-dossier');
     dossier.classList.add('orbital');
     dossier.querySelector('.hero-port').hidden = false;
