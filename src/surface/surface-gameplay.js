@@ -1436,7 +1436,7 @@ export class SurfaceGameplay {
       let bodyFrameQuat = ship.group.quaternion;
       let bodyFrameSpace = 'ship';
       let bodyLocalPos = [p.x, floorY, p.z];
-      let bodyVelocity = onPad ? departure.bodyVelocity : shipView.walkVelocity;
+      let bodyVelocity = shipView.walkVelocity;
       let bodyReach = shipView.reach && { ...shipView.reach, age: shipView.t - shipView.reach.start };
       let bodyGroundHeight = onPad
         ? (x, z) => departure.floorAt(x, z)
@@ -1489,7 +1489,7 @@ export class SurfaceGameplay {
         fov: this.camera.fov,
         onGround: !onPad || departure.grounded,
         vy: onPad ? departure.verticalSpeed : 0,
-        sprint: onPad ? sprinting : shipView.running ?? Boolean(sprinting),
+        sprint: shipView.running ?? Boolean(sprinting),
         groundHeight: bodyGroundHeight,
       });
       this.fpBodyMode = this.fpBody.root.visible ? state : 'hidden';

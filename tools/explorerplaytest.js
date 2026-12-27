@@ -90,20 +90,27 @@ try {
   async function cross(key, destination, speed) {
     await page.keyboard.down(key);
     const trace = await page.evaluate(destination => new Promise(resolve => {
-      const { ship, shipView, camera, walkCtl, nav, surfaceGameplay } = NMS._internals;
+      const { ship, shipView, camera, walkCtl, nav, surfaceGameplay, nodePipeline } = NMS._internals;
       const pos = nav.pos.clone(), inv = ship.parkedLocalQuat.clone().invert();
       const samples = [];
-      let after = 0;
+      let after = 0, crossedAt;
       const sample = () => {
+        // The compositor can call RAF more than once for the same game
+        // tick. Measure acceleration in simulation seconds, once per tick.
+        const time = shipView.t;
+        if (time === samples.at(-1)?.time) return requestAnimationFrame(sample);
         const aboard = NMS.state === 'shipwalk';
-        if (NMS.state === destination) after++;
+        if (NMS.state === destination) {
+          after++;
+          crossedAt ??= time;
+        }
         ship.parkedPlanet.worldPositionToLocal(nav.pos, pos).sub(ship.parkedLocal).applyQuaternion(inv);
         samples.push({
-          state: NMS.state, z: pos.z, y: pos.y, fov: camera.fov,
+          time, epoch: nodePipeline.frameState.epoch, state: NMS.state, z: pos.z, y: pos.y, fov: camera.fov,
           speed: (aboard ? shipView.walkVelocity : walkCtl.hSpeed).length(),
           phase: surfaceGameplay.fpBody.phase,
         });
-        if (samples.length > 500 || after >= 12) resolve(samples);
+        if (samples.length > 500 || (after >= 12 && time - crossedAt >= .3)) resolve(samples);
         else requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
@@ -115,6 +122,7 @@ try {
     const near = trace.slice(n - 1);
     console.log(`${a.state} -> ${destination}   ${a.speed.toFixed(3)} -> ${b.speed.toFixed(3)} m/s   ${b.fov.toFixed(2)} deg`);
     assert.ok(near.every(s => Math.abs(s.fov - 62) < .15), 'lens stays constant');
+    assert.equal(b.epoch, a.epoch, 'crossing the ramp keeps the same camera history');
     assert.ok(Math.abs(b.speed - a.speed) < .21, 'no acceleration impulse');
     assert.ok(Math.abs(near.at(-1).speed - speed) < .05, 'same steady pace');
     assert.ok((1 + b.phase - a.phase) % 1 < .25, 'gait stays in phase');

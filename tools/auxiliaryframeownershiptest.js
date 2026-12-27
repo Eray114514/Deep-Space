@@ -8,6 +8,7 @@ import { SurfaceWeapons, SURFACE_WEAPONS } from '../src/surface-weapons.js';
 import { WeaponLighting } from '../src/weapon-lighting.js';
 import { WeaponSkyProbe } from '../src/weapon-sky-probe.js';
 import { GiantOcclusion } from '../src/giant-volume.js';
+import { IndirectLight } from '../src/webgpu/post/indirect-light.js';
 
 const main = await readFile('src/main.js', 'utf8');
 let passed = 0;
@@ -36,7 +37,7 @@ function worldFixture({ busy = false, ready = true, shipPending = false, bootstr
     usePost: true, QUALITY_LOW: false, QUALITY_PROFILE: { bloom: true }, DEV_SERVER: true, FREEZE: false, devWaterWakeFixture: null, clock: { elapsedTime: 12 },
     nav: { pos: {} }, universe: { system: {} }, celestialClock: { epoch: 5 },
     giantOcclusion: new GiantOcclusion(), nearest: null, arrival: null, riftRoute: null,
-    state: 'space', shipView: { viewMode: 'chase' }, envUnderwater: false,
+    state: 'space', shipView: { viewMode: 'chase', isCockpit() { return this.viewMode === 'cockpit'; } }, envUnderwater: false,
     ship: { group: {}, foregroundOnly: true }, foregroundPass: {}, rigidWorldObjects: new Map(),
   };
   context.nodePipeline = { renderPass: {}, submitFrame(work) {
@@ -46,7 +47,7 @@ function worldFixture({ busy = false, ready = true, shipPending = false, bootstr
       events.push('graph');assert.equal(options.origin, context.nav.pos);
       assert.equal(options.context, context.universe.system);assert.equal(options.timeEpoch, 5);
       assert.equal(options.underwater, context.envUnderwater);
-      assert.equal(options.cameraMode, context.state + '/' + context.shipView.viewMode);
+      context.view = [options.cameraMode, options.enclosure];
       assert.equal(options.parkedShip, context.state === 'walk' && !context.envUnderwater ? context.ship : null);
       assert.equal(options.rigidObjects.get(context.ship.group), context.ship.foregroundOnly
         ? context.foregroundPass : context.nodePipeline.renderPass);
@@ -66,12 +67,37 @@ test(() => {
 });
 test(() => {
   const f = worldFixture();assert.equal(f.run(), true);
+  assert.deepEqual(f.context.view, ['space/chase', null]);
   assert.deepEqual(f.events, ['admitted', 'reset', 'lighting', 'portal', 'scope', 'bootstrap', 'resize', 'graph', 'fence']);
   assert.equal(f.context.gradePass_.uniforms.uTime.value, 12);
   f.context.ship.foregroundOnly = false;assert.equal(f.run(), true);
   f.context.shipView.viewMode = 'cockpit';assert.equal(f.run(), true);
+  assert.deepEqual(f.context.view, ['space/cockpit', 'cockpit']);
   f.context.state = 'walk';assert.equal(f.run(), true);
   f.context.envUnderwater = true;assert.equal(f.run(), true);
+});
+test(() => {
+  const f = worldFixture();
+  for (const mount of ['chase', 'cockpit']) {
+    f.context.shipView.viewMode = mount;
+    for (const [state, enclosure] of [['hangar', 'cabin'], ['shipwalk', 'cabin'], ['walk', null]]) {
+      f.context.state = state;
+      assert.equal(f.run(), true);
+      assert.deepEqual(f.context.view, ['foot', enclosure], 'one pedestrian camera, independent of flight mount');
+    }
+  }
+});
+test(() => {
+  const light = new IndirectLight({}, { diffuse: true, reflections: true, stride: 0, taps: 0, traceSteps: 0 });
+  const scan = () => assert.fail('disabled local light requested a scene scan');
+  for (const enclosure of [null, 'cabin', 'cabin', 'cockpit']) {
+    assert.equal(light.beginView({}, enclosure, false, scan), false);
+    assert.equal(light.indoor, enclosure !== null, 'the film still knows whether the eye is inside');
+  }
+  light.setQuality({ stride: 2, taps: 4, traceSteps: 24 });
+  let requests = 0;
+  assert.equal(light.beginView({}, 'cabin', false, () => { requests++;return true; }), true);
+  assert.equal(requests, 1, 'preparation is retained when the pass is enabled');
 });
 test(() => {
   const f = worldFixture({ ready: false, bootstrapReady: true });assert.equal(f.run(), true);

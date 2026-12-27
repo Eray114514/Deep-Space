@@ -581,7 +581,8 @@ export class WebGPUFramePipeline {
     desc.landingRadius.value = Math.max(length, 3 * sample.cellSize);
   }
 
-  #renderScene({ origin = this.camera.position, context = this.scene, timeEpoch = null, underwater = false, parkedShip = null, cameraMode = null } = {}, privateFrame) {
+  #renderScene({ origin = this.camera.position, context = this.scene, timeEpoch = null, underwater = false,
+    parkedShip = null, cameraMode = null, enclosure = null } = {}, privateFrame) {
     const renderer = this.renderer, camera = this.camera;
     const saved = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
@@ -598,7 +599,7 @@ export class WebGPUFramePipeline {
     }
     const present = this.composer.renderToScreen && !privateFrame;
     const temporal = present && this.fsrEnabled;
-    const lighting = present && !!this.post && this.indirectLight.beginView(camera,cameraMode,
+    const lighting = present && !!this.post && this.indirectLight.beginView(camera, enclosure,
       underwater || this.post.warp.enabled || this.post.portal.enabled, () => this.#fullLightReady(camera));
     const state = this.frameState;
     renderer._updateCamera(camera);

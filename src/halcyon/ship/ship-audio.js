@@ -80,7 +80,7 @@ export class ShipAudio {
   }
 
   /**
-   * @param {object} s  aboard, seated, listener {x, z, yaw} in ship space,
+   * @param {object} s  aboard (0 at the ramp foot to 1 inside), seated, listener {x, z, yaw} in ship space,
    *                    night (0..1 cabin dimming), paused, events (array)
    */
   update(s) {
@@ -91,7 +91,7 @@ export class ShipAudio {
     const now = this.ctx.currentTime;
     const set = (param, value, tau = 0.25) => param.setTargetAtTime(value, now, tau);
     const live = s.paused ? 0 : 1;
-    const aboard = s.aboard ? 1 : 0;
+    const aboard = Number(s.aboard ?? 0);
     const level = 0.45 + 0.55 * (s.cabin ?? 1);
     const cabin = this.flight.samples?.bed('cabin', live * aboard * .15 * level, .6, 1, this.bus);
     set(this.bed.gain, live * aboard * (cabin ? .009 : .045) * level, .6);
@@ -109,12 +109,13 @@ export class ShipAudio {
 
   /** gain and pan for a ship-local source, heard from the listener */
   place(pos, s) {
-    if (!pos || !s.listener) return { gain: s.aboard ? 1 : 0.35, pan: 0 };
+    const level = 0.35 + 0.65 * Number(s.aboard ?? 0);
+    if (!pos || !s.listener) return { gain: level, pan: 0 };
     const dx = pos[0] - s.listener.x, dz = pos[2] - s.listener.z;
     const d = Math.hypot(dx, dz);
     const yaw = s.listener.yaw;
     const right = dx * Math.cos(yaw) - dz * Math.sin(yaw);
-    const gain = (s.aboard ? 1 : 0.35) / (1 + (d / 3.2) ** 2);
+    const gain = level / (1 + (d / 3.2) ** 2);
     return { gain, pan: d > 0.05 ? Math.max(-1, Math.min(1, right / d)) * 0.75 : 0 };
   }
 

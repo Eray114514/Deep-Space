@@ -1684,7 +1684,7 @@ function jumpOnDeck() {
 function openDispatch() {
   if (arrival || paused || fleet.isOpen || state !== 'hangar' || !departure.atDispatch()) return;
   clearFlightInput();
-  stationTouch = null;
+  deckTouch = null;
   shipView.touchMove.set(0, 0);
   departure.velocity.setScalar(0);
   dispatchMarker.hidden = true;
@@ -2524,20 +2524,24 @@ document.addEventListener('mousemove',e=>{
     departure.aimExit(e.movementX,e.movementY);
   }
 });
-let stationTouch=null;
+// Keep the same captured finger while walking through the cargo door.
+let deckTouch=null;
 renderer.domElement.addEventListener('pointerdown',e=>{
-  if (arrival || state!=='hangar' || e.pointerType!=='touch' || stationTouch) return;
-  stationTouch={id:e.pointerId,x:e.clientX,y:e.clientY};
+  if (arrival || (state!=='hangar' && state!=='shipwalk') || e.pointerType!=='touch' || deckTouch) return;
+  deckTouch={id:e.pointerId,x:e.clientX,y:e.clientY};
   renderer.domElement.setPointerCapture(e.pointerId);
 });
 renderer.domElement.addEventListener('pointermove',e=>{
-  if (state!=='hangar' || paused || stationTouch?.id!==e.pointerId) return;
-  departure.look(e.clientX-stationTouch.x,e.clientY-stationTouch.y);
-  stationTouch.x=e.clientX;
-  stationTouch.y=e.clientY;
+  if (deckTouch?.id!==e.pointerId) return;
+  const dx=e.clientX-deckTouch.x, dy=e.clientY-deckTouch.y;
+  deckTouch.x=e.clientX;
+  deckTouch.y=e.clientY;
+  if (paused) return;
+  if (state==='hangar') departure.look(dx,dy);
+  else if (state==='shipwalk' && shipView.seatT>=1) shipView.lookOnDeck(dx,dy);
 });
 renderer.domElement.addEventListener('lostpointercapture',e=>{
-  if (e.pointerId===stationTouch?.id) stationTouch=null;
+  if (e.pointerId===deckTouch?.id) deckTouch=null;
 });
 renderer.domElement.addEventListener('pointerdown', () => {
   unlockAudio();
@@ -2659,7 +2663,7 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyF' && !paused) {
     if (state === 'walk' && motorPool?.use()) return;
     if (state === 'hangar' && departure.atDispatch()) return openDispatch();
-    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
+    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp(departure.bodyPos);
     else if (state === 'space' && spaceCtl.voyage) {
       ui.setHint(() => t('voyage.noLeaveSeat'), false);
     } else if (state === 'space' && shipView.isCockpit()) {
@@ -2680,7 +2684,7 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyX') requestBrake();
   if (!e.repeat && e.code === 'KeyG' && pressDrive()) return;
   if (!e.repeat && e.code === 'KeyE' && !paused) {
-    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
+    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp(departure.bodyPos);
     else if (state === 'walk' && !motorPool?.aboard && isNearExteriorRamp()) shipView.toggleRamp();
     else if (state === 'shipwalk' && shipView.walkPos.z > ship.def.dims.rampControlZ) shipView.toggleRamp();
   }
@@ -2777,7 +2781,7 @@ const ui = new UI({
     if (state === 'walk' && motorPool?.use()) { walkCtl.touchJump = false; return; }
     if (state === 'hangar') {
       if (departure.atDispatch()) return openDispatch();
-      if (departure.nearRamp()) return shipView.toggleRamp();
+      if (departure.nearRamp()) return shipView.toggleRamp(departure.bodyPos);
       return jumpOnDeck();
     }
     if (state === 'skydive') skydiveCtl.deployParachute();
@@ -4210,7 +4214,7 @@ function setState(s, keepView = false) {
   }
   if (s !== 'skydive' && skydiveCtl.active) skydiveCtl.exit();
   if (s !== 'walk' && skydiveCtl.collapsing) skydiveCtl.endCollapse();
-  if (s !== 'shipwalk' && s !== 'landed' && s !== 'walk' && s !== 'skydive') ui.setInteractPrompt('');
+  if (s !== 'shipwalk' && s !== 'hangar' && s !== 'landed' && s !== 'walk' && s !== 'skydive') ui.setInteractPrompt('');
   const landed = !!ship.parkedPosUniv && ship.parkAmt > 0.98;
   const hover = ship.hoverMode, cockpit = shipView.isCockpit();
   const jumpHint = () => (hover === 'high'
@@ -4844,7 +4848,8 @@ function isNearExteriorRamp() {
   if (state !== 'walk' || recallInFlight || ship.orbitalStandby || ship.parkAmt < 0.98) return false;
   const p = playerShipLocal();
   if (!p) return false;
-  return Math.abs(p.x) < 3.4 && p.z > ship.def.dims.rampHingeZ - 0.8 && p.z < ship.def.dims.rampHingeZ + 8.6 && Math.abs(p.y) < 4.5;
+  return Math.abs(p.x) < 3.4 && p.z > ship.def.dims.rampHingeZ - 0.8 && p.z < ship.def.dims.rampHingeZ + 8.6
+    && Math.abs(p.y) < 4.5 && !shipView.rampOccupied(p);
 }
 
 function exteriorRampPrompt() {
@@ -4869,14 +4874,10 @@ function tryEnterShipFromRamp() {
     return false;
   }
   const p = playerShipLocal();
-  if (!p) return false;
-  const tip = shipView.rampTipLocal();
-  const deckY = shipView.rampFloorY(p.z);
+  if (!p || !shipView.canBoardRamp(p.x, p.z)) return false;
+  const deckY = shipView.rampFloorY(p.z, p.x);
   const feet = p.y - walkCtl.eyeHeight;
-  const rampWalkHalfW = Math.max(1.2, (ship.def.dims.rampHalfW ?? 2.18) - 0.36);
-  if (Math.abs(p.x) > rampWalkHalfW + 0.10 || p.z > tip.z - 0.38 || p.z < ship.def.dims.rampHingeZ - 0.8 || Math.abs(feet - deckY) > 0.95) {
-    return false;
-  }
+  if (Math.abs(feet - deckY) > 0.95) return false;
   const planet = walkCtl.planet;
   planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
   nav.quat.copy(planet.frameOrientation).multiply(walkCtl.quat);
@@ -4890,14 +4891,14 @@ function tryEnterShipFromRamp() {
 
   walkCtl.exit();
   shipView.enterFromRamp(ship.parkedPosUniv, ship.parkedQuat, {
-    x: clamp(p.x, -rampWalkHalfW, rampWalkHalfW),
-    z: Math.max(2.6, p.z),
+    x: p.x, z: p.z,
     yaw: _rampEuler.y,
     pitch: _rampEuler.x,
     roll: _rampEuler.z,
     eyeOffset,
     velocity,
     stepPhase: walkCtl._stepPhase,
+    running: walkCtl.running,
   });
   setState('shipwalk');
   return true;
@@ -8131,7 +8132,8 @@ function ambience(dt = 1 / 60) {
     sunDirCam.copy(lightingFrame.keyDirectionWorld);
   }
   lightWorlds(inAtmo, shadowSurfaceAlt);
-  const radianceMode = eyeAboard() ? state === 'shipwalk' || shipView.shipwalk ? 'interior' : 'cockpit'
+  const radianceMode = state === 'hangar' ? 'interior'
+    : eyeAboard() ? state === 'shipwalk' || shipView.shipwalk ? 'interior' : 'cockpit'
     : nearest ? 'planet' : 'space';
   const stellarField = nearest?.stellarLightField
     || universe.system.stellarLightFieldFrom(nav.pos);
@@ -8162,7 +8164,7 @@ function ambience(dt = 1 / 60) {
   const dayPrint = Math.max(0, openAir * smoothstep(0.95, 0.995, lightingFrame.proximity) * (1 - 0.7 * lightingFrame.sunset) - orbitPrint);
   const grounded = 1 - smoothstep(200, 3000, nearestAlt);
   // Down the ramp the eye goes over to the light outside, and the picture to its print.
-  const door = !within ? 1 : radianceMode === 'interior' ? shipView.outOfDoor() : 0;
+  const door = !within || state === 'hangar' ? 1 : radianceMode === 'interior' ? shipView.outOfDoor() : 0;
   if (gradePass_?.uniforms.uDaylight) {
     gradePass_.uniforms.uDaylight.value = door * (dayPrint + orbitPrint * grounded);
     gradePass_.uniforms.uOrbit.value = door * orbitPrint * grounded;
@@ -8605,8 +8607,14 @@ function renderWorldFrame() {
       if (nearest?.isGasGiant && state === 'space' && !photoActive && !arrival && !riftRoute) {
         giantOcclusion.begin(universe, nearest);
       }
+      // Changing what supports the feet isn't a cut. The berth and the hold
+      // also share their light passes from the first covered arrival frame.
+      const indoors = state === 'hangar' || state === 'shipwalk';
+      const onFoot = indoors || state === 'walk';
+      const enclosure = indoors ? 'cabin' : !onFoot && state !== 'skydive' && shipView.isCockpit() ? 'cockpit' : null;
       rendered = draw({ origin: nav.pos, context: universe.system, timeEpoch: celestialClock.epoch,
-        cameraMode: state + '/' + shipView.viewMode, rigidObjects: rigidWorldObjects, underwater: envUnderwater,
+        cameraMode: onFoot ? 'foot' : state + '/' + shipView.viewMode, enclosure,
+        rigidObjects: rigidWorldObjects, underwater: envUnderwater,
         parkedShip: state === 'walk' && !envUnderwater ? ship : null });
     } finally {
       giantOcclusion.restore();
@@ -9703,7 +9711,7 @@ function updateFrame(rafTs) {
   // From aboard, the parked ship too is drawn over the land outside, which has an
   // exposure of its own (post/glare/window-exposure.js).
   ship.eyeAboard = Boolean(nodePipeline.windowExposure && ship.parkedPosUniv) && !ship.landingPose
-    && (state === 'landed' || state === 'shipwalk') && eyeAboard();
+    && (state === 'hangar' || (state === 'landed' || state === 'shipwalk') && eyeAboard());
   const aboardOnPad = ship.eyeAboard && ship.hoverMode !== 'high';
   // Its own lights turn into those of the place before it is handed over to them.
   ship.worldShare = engineScript?.worldShare ?? (aboardOnPad ? 1 : 0);
@@ -9897,6 +9905,11 @@ function updateFrame(rafTs) {
     // View-only motion, driven by the same planted feet indoors and out.
     const weight = explorer.wMove * (1 - explorer.wSlide) * (1 - explorer.wAir)
       * (state === 'walk' && surfaceWeapons.ads ? .15 : 1);
+    if (shipLanded && (state === 'hangar' || state === 'shipwalk')) {
+      const p = state === 'hangar' ? departure.bodyPos : shipView.walkPos;
+      const lift = shipView.rampEyeLift(p.x, p.z, departure ? GEAR_GROUND_Y : null);
+      camera.position.addScaledVector(_v.set(0, 1, 0).applyQuaternion(ship.group.quaternion), lift * (1 - explorer.wAir));
+    }
     camera.position.addScaledVector(_v.set(0, 1, 0).applyQuaternion(explorer.root.quaternion),
       .013 * weight * explorer.rise);
     camera.rotateZ(.003 * weight * explorer.sway);
@@ -10023,8 +10036,9 @@ function updateFrame(rafTs) {
   const giantAir = nearest?.isGasGiant && nearestAlt < .023 * nearest.R && state === 'space' ? nearest.air : null;
   const cell = giantAir ? nearest.environment.interior : null;
   const load = giantAir ? smoothstep(25, 1200, flightSpd) : 0;
+  const insideHull = state === 'shipwalk' ? 1 - shipView.outOfDoor() : 0;
   const cabin = giantAir ? (shipView.isCockpit() ? .84 : .37)
-    : state === 'shipwalk' ? 1 - .73 * ship.rampT : state !== 'walk' && aboardWeather ? .85 : 0;
+    : state === 'shipwalk' ? insideHull * (1 - .73 * ship.rampT) : state !== 'walk' && aboardWeather ? .85 : 0;
   const squall = weatherFilm.uSquall.value;
   const buffet = giantAir ? giantAir.shearLoad * (.16 + .76 * load) + .21 * cell.energy
     : localWeather && state === 'space' && !ship.hoverMode
@@ -10070,10 +10084,12 @@ function updateFrame(rafTs) {
   {
     const seated = shipView.isCockpit() && !shipView.shipwalk;
     const inPilotFlow = state === 'space' || state === 'landed' || state === 'landing' || state === 'takeoff';
-    const aboard = state === 'shipwalk' || (inPilotFlow && seated);
+    const aboard = inPilotFlow && seated ? 1 : insideHull;
     let listener = { x: 0, z: ship.def.dims.eyeZ, yaw: 0 };
     if (shipView.shipwalk) {
       listener = { x: shipView.walkPos.x, z: shipView.walkPos.z, yaw: shipView.walkYaw };
+    } else if (state === 'hangar') {
+      listener = { x: departure.bodyPos.x, z: departure.bodyPos.z, yaw: departure.yaw };
     } else if (state === 'walk' && ship.parkedPosUniv) {
       const p = playerShipLocal();
       if (p) {
@@ -10328,7 +10344,7 @@ function updateFrame(rafTs) {
       || (aboardOnPad && shipView.rampT > 0.01))
     && !nodePipeline.portalComposite.enabled
     && !nodePipeline.warp.enabled
-    && (state === 'walk' || state === 'skydive' || !shipView.isCockpit());
+    && (state === 'hangar' || state === 'walk' || state === 'skydive' || !shipView.isCockpit());
   const keepSceneDepth = keepSceneDepthForShip || washInFront && !nodePipeline.portalComposite.enabled && !nodePipeline.warp.enabled;
   foregroundPass.clearDepth = !keepSceneDepth;
   updateLandingWash(paused ? 0 : dt, keepSceneDepth && foregroundPass.enabled);

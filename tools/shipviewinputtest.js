@@ -228,6 +228,85 @@ view.walk(.1, true);
 assert.ok(Math.abs(view.walkPos.z - (7.999 + PACE.run * .1)) < 1e-6, 'uninterrupted sprint off lip');
 keys.KeyW = keys.ShiftLeft = false;
 
+// Walk the full step in either direction, including the fraction beyond the
+// lip. A fixed exit position can look smooth at one frame rate and jump at
+// another. Measure in the moving hull's frame, not world coordinates.
+{
+  const { Departure } = await import('../src/station/departure.js');
+  const { HALCYON } = await import('../src/halcyon/ship/ships/halcyon.js');
+  const { GEAR_GROUND_Y } = await import('../src/ship-landing.js');
+  const { rampWalkHalfWidth } = await import('../src/ship-view.js');
+  const ship = {
+    def: HALCYON, introOffset: new THREE.Vector3(), group: new THREE.Group(),
+    setParked(p, q) { this.parkedPosUniv = p.clone(); this.parkedQuat = q.clone(); },
+    finishLanding() { this.parkAmt = 1; },
+  };
+  const port = {
+    group: new THREE.Group(), posUniv: new THREE.Vector3(100, 200, 300),
+    bay: { stand: -94, sill: -22, spawn: { x: 0, z: -130, yaw: 0, pitch: -.15 },
+      walk: { zones: [{ min: [-20, -200], max: [20, 0] }], blocks: [] } },
+    gatePose: () => ({ position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }),
+  };
+  const walker = new ShipView(ship, camera);
+  const crew = new Departure(port, ship, walker, nav);
+  const tip = walker.rampTipLocal().z;
+  const localEye = new THREE.Vector3(), inverse = new THREE.Quaternion();
+  for (const [dt, speed, x] of [[1 / 144, PACE.walk, 0], [1 / 60, PACE.run, .64], [.1, PACE.run, rampWalkHalfWidth(HALCYON.dims)]]) {
+    keys.ShiftLeft = speed === PACE.run;
+    for (const sign of [-1, 1]) {
+      keys.KeyW = sign < 0;
+      keys.KeyS = sign > 0;
+      const start = tip + (sign < 0 ? 1 : -5);
+      if (sign < 0) {
+        crew.eye.set(-x, 0, crew.stand - start);
+        crew.velocity.set(0, 0, speed);
+      } else {
+        walker.walkPos.set(x, 0, start);
+        walker.walkVelocity.set(0, 0, speed);
+      }
+      const distance = speed * dt;
+      for (let i = 1; i <= Math.ceil(6 / distance); i++) {
+        port.group.rotation.y += .001;
+        crew.attach();
+        const boardedViaRamp = !walker.shipwalk && crew.walk(dt, keys);
+        walker.tick(dt, { nav, landed: true, boardedViaRamp });
+        if (walker.pendingSurfaceExit) {
+          crew.leaveShip();
+          walker.shipwalk = false;
+        }
+        localEye.copy(nav.pos).sub(ship.parkedPosUniv).applyQuaternion(inverse.copy(ship.parkedQuat).invert());
+        assert.ok(Math.abs(localEye.z - (start + sign * i * distance)) < 1e-8, 'one complete stride per tick');
+        assert.ok(Math.abs(localEye.x - x) < 1e-8, 'no sideways correction at the rail');
+        assert.ok(Math.abs(walker.walkVelocity.z - sign * speed) < 1e-8, 'speed survives the threshold');
+      }
+      assert.equal(walker.shipwalk, sign < 0);
+    }
+  }
+  keys.KeyW = keys.KeyS = keys.ShiftLeft = false;
+  const eye = z => (z < tip ? walker.rampFloorY(z) : crew.floorAt(0, z))
+    + walker.rampEyeLift(0, z, GEAR_GROUND_Y);
+  for (const joint of [tip, HALCYON.dims.rampHingeZ]) {
+    for (let z = joint - .75; z <= joint + .75; z += .01) {
+      const rise = eye(z - .01) - eye(z);
+      const next = eye(z) - eye(z + .01);
+      assert.ok(rise >= -1e-8 && rise <= .0061 && Math.abs(next - rise) < .0001,
+        `continuous eye slope at z=${z}, successive rises ${rise}, ${next}`);
+    }
+  }
+  walker.toggleRamp({ x: 0, z: tip - .1 });
+  assert.equal(walker.rampTarget, 1, 'a walker straddling the lip keeps the ramp down');
+  walker.enterFromRamp(ship.parkedPosUniv, ship.parkedQuat, { z: tip - 1.6 });
+  assert.equal(walker.interactPrompt(true), '', 'no close prompt while standing on the moving floor');
+  walker.interact(nav);
+  assert.equal(walker.rampTarget, 1, 'operating the door underfoot cannot take away the floor');
+  keys.KeyW = true;
+  for (let i = 0; i < 100; i++) walker.tick(1 / 60, { nav, landed: true });
+  keys.KeyW = false;
+  assert.ok(walker.walkPos.z < walker.vol.rampGate[0].z0, 'still free to walk into the hold');
+  walker.interact(nav);
+  assert.equal(walker.rampTarget, 0, 'the door can close behind the walker');
+}
+
 // Sloped planetary landing: standing cabin walk aligns camera up to local
 // planet gravity regardless of hull roll/pitch or planet rotation, while space
 // and hangar (no parkedPlanet) remain hull-aligned.

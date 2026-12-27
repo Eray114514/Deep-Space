@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DRIVE } from '../flight-drive.js';
-import { PACE, movementIntent, stepDistance } from '../locomotion.js';
+import { PACE } from '../locomotion.js';
+import { rampWalkHalfWidth } from '../ship-view.js';
 import { GEAR_GROUND_Y } from '../ship-landing.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../halcyon/ship/ships/halcyon.js';
 import { berthUniforms } from '../halcyon/ship/exterior-light.js';
@@ -8,7 +9,7 @@ import { t } from '../i18n/index.js';
 import { localName } from '../i18n/names.js';
 
 const smooth = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
-const { clamp, smootherstep, damp } = THREE.MathUtils;
+const { clamp, smootherstep } = THREE.MathUtils;
 const ahead = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI);
 const euler = new THREE.Euler(0,0,0,'YXZ');
 const pose = new THREE.Vector3();
@@ -206,7 +207,6 @@ export class Departure {
     this.grounded=true;
     this.verticalSpeed=0;
     this.bodyPos=new THREE.Vector3();
-    this.bodyVelocity=new THREE.Vector3();
     this.yaw=bay.spawn.yaw;
     this.pitch=bay.spawn.pitch;
     this.elapsed=0;
@@ -216,7 +216,7 @@ export class Departure {
     this.exitStick=new THREE.Vector2();
     this.speed=0;
     this.returning=returning;
-    this.phase=0;
+    view.stepPhase=0;
     // What the hull does about its berth pose: nose up and left wing down in
     // radians, metres sideways; and what the lift jets carry.
     this.trim={pitch:0,roll:0,sway:0};
@@ -341,9 +341,12 @@ export class Departure {
 
   prompt(touch) {
     if (this.atDispatch()) return touch ? t('dock.fileTouch') : t('dock.file');
-    const key=touch?t('touch.use'):'[F]';
-    if (this.nearRamp()) return this.view.rampTarget>.5
-      ? t('dock.boardRamp', { key }) : t('dock.openRamp', { key });
+    if (this.nearRamp()) {
+      if (this.view.rampOccupied(this.bodyPos)) return '';
+      const key=touch?t('touch.use'):'[F]';
+      if (this.view.rampTarget<=.5) return t('dock.openRamp', { key });
+      return Math.cos(this.yaw)>.2 ? t('dock.boardRamp', { key }) : t('cabin.closeRamp');
+    }
     // Let the player inspect their suit, cargo or the ship without a
     // permanent instruction strip across the bottom of the view.
     const {bay}=this;
@@ -354,7 +357,7 @@ export class Departure {
 
   // Keep the walker's planted feet in HALCYON's frame across the ramp.
   floorAt(x,z) {
-    return Math.abs(x)<1.86 && z>14.1 && z<this.view.rampTipLocal().z
+    return Math.abs(x)<=rampWalkHalfWidth(this.ship.def.dims) && z>this.view.vol.threshold && z<this.view.rampTipLocal().z
       && this.view.rampWalkable(true) ? this.view.rampFloorY(z,x) : GEAR_GROUND_Y;
   }
 
@@ -407,25 +410,25 @@ export class Departure {
 
   walk(dt,keys) {
     const {view,eye,velocity,ship,nav,port,stand,cabin}=this;
-    const {forward,side,scale,run}=movementIntent(keys,view.touchMove);
-    const s=Math.sin(this.yaw), c=Math.cos(this.yaw);
-    velocity.x=damp(velocity.x,(s*forward-c*side)*scale,PACE.response,dt);
-    velocity.z=damp(velocity.z,(c*forward+s*side)*scale,PACE.response,dt);
-    const zone=this.confine(stride.set(eye.x+velocity.x*dt,eye.z+velocity.z*dt));
+    // The berth faces aft. Only the floor plan needs berth coordinates.
+    view.walkVelocity.copy(velocity).negate();
+    if (dt>0) view.beginDeckStep(dt,keys,this.yaw,false);
+    const zone=this.confine(stride.set(eye.x-view.walkVelocity.x*dt,eye.z-view.walkVelocity.z*dt));
     let x=stride.x, z=stride.y;
     const dz=stand-z, previousZ=stand-eye.z;
     const ramp=view.rampWalkable(true);
     const toe=view.rampTipLocal().z;
+    const halfWidth=rampWalkHalfWidth(ship.def.dims), threshold=view.vol.threshold;
     // Keep a jumping walker between the rails until landing. If the ramp
     // retracts, slide back onto the deck instead of out beside an engine.
-    const overRamp=Math.abs(eye.x)<1.86 && previousZ<toe-.33 && previousZ>14.1;
-    if (overRamp && ramp && dz<toe-.33) x=clamp(x,-1.85,1.85);
-    const aligned=Math.abs(x)<1.86 && ramp;
+    const overRamp=Math.abs(eye.x)<=halfWidth && previousZ<toe-.33 && previousZ>threshold;
+    if (overRamp && ramp && dz<toe-.33) x=clamp(x,-halfWidth,halfWidth);
+    const aligned=Math.abs(x)<=halfWidth && ramp;
     if (dz<toe-.33 && dz>-18) {
       // The central strip is the real lowered cargo ramp. The outer two
       // corridors skirt the engines and landing gear.
       const wx=dz>13 ? 9.2 : dz>0 ? 14.6 : dz>-10 ? 9.6 : 4.7;
-      if (Math.abs(x)<wx && !(aligned && dz>14.1)) {
+      if (Math.abs(x)<wx && !(aligned && dz>threshold)) {
         if (previousZ>=toe-.33 || overRamp) z=stand-toe+.33;
         else if (previousZ<=-18) z=stand+18;
         else x=(Math.sign(eye.x)||1)*wx;
@@ -443,32 +446,20 @@ export class Departure {
         feetY=floorY;
         this.verticalSpeed=0;
         this.grounded=true;
-        this.phase=0;
+        view.stepPhase=0;
       }
     }
-    const moved=Math.hypot(x-eye.x,z-eye.z);
-    const groundSpeed=dt>0 ? moved/dt : 0;
-    if (wasGrounded && groundSpeed>.45) {
-      this.phase+=moved/stepDistance(run,false);
-      if (this.phase>=1) {
-        this.phase%=1;
-        const onRamp=aligned && dz>14.1 && dz<toe;
-        const surface=onRamp ? 'metal' : zone?.surface ?? 'hangar';
-        view.onStep?.({ running:run, speed:groundSpeed, surface });
-      }
-    } else if (wasGrounded && groundSpeed<.12) {
-      this.phase=Math.min(this.phase,.65);
-    }
+    const onRamp=aligned && stand-z>threshold && stand-z<toe;
+    const surface=onRamp ? 'metal' : zone?.surface ?? 'hangar';
+    view.finishDeckStep(dt,eye.x-x,eye.z-z,wasGrounded ? surface : null);
+    velocity.copy(view.walkVelocity).negate();
     this.bodyPos.set(-x,feetY,stand-z);
-    if (dt>0) this.bodyVelocity.set((eye.x-x)/dt,0,(eye.z-z)/dt);
-    else this.bodyVelocity.copy(velocity).negate();
     eye.set(x,cabin+PACE.eye+feetY,z);
     position(port,x,eye.y,z,nav.pos);
     nav.quat.copy(ship.parkedQuat).multiply(rotation.setFromEuler(euler.set(this.pitch,this.yaw,0,'YXZ')));
-    if (dt>0 && this.grounded && aligned && stand-z<toe-.41 && stand-z>14.1) {
+    if (dt>0 && this.grounded && view.canBoardRamp(-x,stand-z)) {
       view.enterFromRamp(ship.parkedPosUniv,ship.parkedQuat,{
         x:-x,z:stand-z,yaw:this.yaw,pitch:this.pitch,
-        velocity:pose.copy(velocity).negate(),stepPhase:this.phase,
       });
       return true;
     }
@@ -478,11 +469,10 @@ export class Departure {
   leaveShip() {
     const {view,stand}=this;
     view.pendingSurfaceExit=false;
-    this.eye.set(-view.walkPos.x,this.bay.sill+PACE.eye,stand-view.rampTipLocal().z-.08);
+    this.eye.set(-view.walkPos.x,this.bay.sill+PACE.eye,stand-view.walkPos.z);
     this.yaw=view.walkYaw;
     this.pitch=view.walkPitch;
     this.velocity.copy(view.walkVelocity).negate();
-    this.phase=view.stepPhase;
     this.walk(0,{});
   }
 

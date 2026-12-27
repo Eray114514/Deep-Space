@@ -33,13 +33,12 @@ export class IndirectLight {
   }
 
   // ready: asked only when this view would be the first to be lit in full.
-  beginView(camera, cameraMode, suspended, ready = null) {
+  beginView(camera, enclosure, suspended, ready = null) {
     this.mainCamera = camera;
     const proximity = this.lightingFrame?.proximity ?? 0;
     const t = Math.min(1,Math.max(0,(proximity-0.90)/0.08));
-    const cabin = cameraMode?.startsWith('shipwalk/');
-    const indoor = this.indoor = cabin || (cameraMode?.endsWith('/cockpit')
-      && !cameraMode.startsWith('walk/') && !cameraMode.startsWith('skydive/'));
+    const cabin = enclosure === 'cabin';
+    const indoor = this.indoor = cabin || enclosure === 'cockpit';
     let target = suspended ? 0 : indoor ? 1 : t*t*(3-2*t);
     // Switched off it never becomes active, and would ask again on every frame.
     if (target > 0 && this.enabled && !this.active && ready && !ready()) target = this.fade = 0;

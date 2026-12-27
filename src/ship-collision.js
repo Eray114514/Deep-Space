@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { GEAR_GROUND_Y, GEAR_PADS } from './ship-landing.js';
-import { RAMP_MAX_SWING, RAMP_RUNOUT } from './ship-view.js';
+import { RAMP_MAX_SWING, RAMP_RUNOUT, rampWalkHalfWidth } from './ship-view.js';
 import { SHIP_LANDING_PROFILE } from './effects.js';
 
 const GRID_STEP = 0.25;
@@ -632,7 +632,7 @@ export function resolveParkedShipCollision(ship, shipView, controller, previousP
   const origZ = _curr.z;
 
   // 1. Open cargo ramp: smooth walkable deck leading into/out of the hold.
-  const rampWalkHalfW = Math.max(1.2, (ship.def?.dims?.rampHalfW ?? 2.18) - 0.30);
+  const rampWalkHalfW = rampWalkHalfWidth(ship.def?.dims);
   if (rampOpen
       && Math.abs(_curr.x) <= rampWalkHalfW + 0.20
       && _curr.z >= hingeZ - 0.7
