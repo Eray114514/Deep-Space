@@ -25,7 +25,7 @@ import { webgpuPort } from './webgpu/registry.js';
 import { buildRockCell } from './rock-placement.js';
 import { layered } from './rock-geology.js';
 import { rockSnapshot } from './rock-stream.js';
-import { discover } from './vegetation/surface-cells.js';
+import { CellWindow, discover } from './vegetation/surface-cells.js';
 import { excludedRoot, fieldFootprints } from './vegetation/plant-footprints.js';
 import { publishScanBatch } from './vegetation/scan-batch.js';
 import { setRockCountry, bedrockColour, groundScans, rockCountry } from './rock-cover.js';
@@ -239,6 +239,7 @@ const askShingle = () => { shingle = {}; import('./webgpu/world/shingle-stones.j
 
 export class RockField {
   constructor({ reach = 1, streamBudgetMs = 1 } = {}) {
+    this.reuseCells = true;
     this.reach = reach;
     this.streamBudgetMs = streamBudgetMs;
     this.planet = null;
@@ -655,16 +656,21 @@ export class RockField {
     // the next discovery, plus a strip in the direction of travel.
     const offset = lead * 0.5;
     _centre.copy(up).addScaledVector(this.drift, offset / (Math.max(1, speed) * p.R)).normalize();
-    const cells = discover(_centre, p, tier.cell, tier.radius + tier.padding + offset + stride, false);
-    const keep = tier.wanted;
-    keep.clear();
-    tier.queue.length = 0;
-    for (const cell of cells) {
-      keep.add(cell.key);
-      if (!tier.cells.has(cell.key) && !tier.pending.has(cell.key)) tier.queue.push(cell);
+    const radius = tier.radius + tier.padding + offset + stride;
+    if (this.reuseCells) {
+      if (!(tier.wanted instanceof CellWindow)) tier.wanted = new CellWindow();
+      tier.wanted.refresh(_centre, p, tier.cell, radius, tier.cells, tier.pending, tier.queue);
+    } else {
+      if (!(tier.wanted instanceof Set)) tier.wanted = new Set();
+      tier.wanted.clear();
+      tier.queue.length = 0;
+      for (const cell of discover(_centre, p, tier.cell, radius, false)) {
+        tier.wanted.add(cell.key);
+        if (!tier.cells.has(cell.key) && !tier.pending.has(cell.key)) tier.queue.push(cell);
+      }
     }
     for (const key of tier.cells.keys()) {
-      if (!keep.has(key)) { tier.cells.delete(key); this.dirty = true; }
+      if (!tier.wanted.has(key)) { tier.cells.delete(key); this.dirty = true; }
     }
     // Sort only the unbuilt fringe. The projected centre puts incoming
     // cells ahead of equal-distance ones already behind the ship.

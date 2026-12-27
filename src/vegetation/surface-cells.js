@@ -99,6 +99,88 @@ export function discover(up,planet,size,radius,ordered=true) {
   return scanCells(up,planet,size,radius,ordered,false).next().value;
 }
 
+function cellRange(up, face, reach, n) {
+  const axis = face >> 1, major = up.getComponent(axis) * (face & 1 ? -1 : 1);
+  if (major < 1 / Math.sqrt(3) - reach || major <= 0) return null;
+  const uv = k => (Math.atan(up.getComponent((axis + k) % 3) / major) / quarter + 1) * n / 2;
+  const cx = uv(1), cy = uv(2);
+  // On the cube the angle of either projected coordinate changes by at
+  // most arc length / its shortest projected radius.
+  const span = Math.ceil(reach * n / (2 * quarter * Math.max(0.15, major - reach))) + 2;
+  const x0 = Math.max(0, Math.floor(cx) - span), x1 = Math.min(n, Math.ceil(cx) + span);
+  const y0 = Math.max(0, Math.floor(cy) - span), y1 = Math.min(n, Math.ceil(cy) + span);
+  return x1 > x0 && y1 > y0 ? { x0, x1, y0, y1 } : null;
+}
+
+// A sliding footprint for streams that only need jobs for missing cells.
+// The grid wraps in x and y. Overlapping scans keep their exact directions,
+// while a generation number replaces rebuilding a set of every resident key.
+// Keys and normalized coordinates stay in double precision across cube seams.
+export class CellWindow {
+  constructor() {
+    this.faces = [];
+    this.stamp = 0;
+    this.size = 0;
+  }
+
+  clear() {
+    this.size = 0;
+    this.stamp++;
+  }
+
+  has(key) {
+    const row = Math.floor(key / 2097152), face = this.faces[Math.floor(row / 2097152)];
+    if (!face) return false;
+    const { width, data } = face, mask = width - 1;
+    const offset = ((row & mask) * width + (key & mask)) * 5;
+    return data[offset] === key + 1 && data[offset + 4] === this.stamp;
+  }
+
+  refresh(up, planet, size, radius, cells, pending, queue) {
+    this.clear();
+    const n = Math.ceil(planet.R * Math.PI / (2 * size));
+    const reach = (radius + size * 1.5) / planet.R;
+    let count = 0;
+    for (let face = 0; face < 6; face++) {
+      const bounds = cellRange(up, face, reach, n);
+      if (!bounds) continue;
+      const { x0, x1, y0, y1 } = bounds, extent = Math.max(x1 - x0, y1 - y0);
+      let grid = this.faces[face];
+      if (!grid || grid.width < extent || grid.n !== n) {
+        const width = 2 ** Math.ceil(Math.log2(extent));
+        grid = this.faces[face] = { n, width, data: new Float64Array(5 * width * width) };
+      }
+      const { width, data } = grid, mask = width - 1;
+      for (let y = y0; y < y1; y++) {
+        const row = (y & mask) * width, base = (face * 2097152 + y) * 2097152;
+        for (let x = x0; x < x1; x++) {
+          const offset = (row + (x & mask)) * 5, key = base + x;
+          if (data[offset] !== key + 1) {
+            direction(face, x + 0.5, y + 0.5, n, dir);
+            data[offset] = key + 1;
+            dir.toArray(data, offset + 1);
+          }
+          const dx = data[offset + 1] - up.x, dy = data[offset + 2] - up.y, dz = data[offset + 3] - up.z;
+          const distance = Math.sqrt(dx * dx + dy * dy + dz * dz) * planet.R;
+          if (distance > radius + size) continue;
+          data[offset + 4] = this.stamp;
+          this.size++;
+          if (cells.has(key) || pending.has(key)) continue;
+          // A dispatched job was already removed from this queue. Never
+          // mutate anything the worker or the active field still owns.
+          const job = queue[count++];
+          if (!job) queue.push({ face, x, y, n, distance, key });
+          else {
+            job.face = face; job.x = x; job.y = y; job.n = n;
+            job.distance = distance; job.key = key;
+          }
+        }
+      }
+    }
+    queue.length = count;
+  }
+}
+
 // A moving wood or wide meadow can span thousands of cells. Sort its
 // concentric rings independently while the last full field stays visible.
 // Each ring retains the usual tie breaks.
@@ -108,19 +190,13 @@ function* scanCells(up,planet,size,radius,ordered,sliced,spare) {
   const reach = (radius+size*1.5)/planet.R;
   const cells = [];
   for (let face=0;face<6;face++) {
-    const axis=face>>1, major=up.getComponent(axis)*(face&1 ? -1 : 1);
-    if (major < 1/Math.sqrt(3)-reach || major <= 0) continue;
-    const uv = k => (Math.atan(up.getComponent((axis+k)%3)/major)/quarter+1)*n/2;
-    const cx=uv(1), cy=uv(2);
-    // On the cube the angle of either projected coordinate changes by at
-    // most arc length / its shortest projected radius.
-    const span=Math.ceil(reach*n/(2*quarter*Math.max(0.15,major-reach)))+2;
-    const x0=Math.max(0,Math.floor(cx)-span), x1=Math.min(n,Math.ceil(cx)+span);
-    if (x1<=x0) continue;
+    const bounds = cellRange(up, face, reach, n);
+    if (!bounds) continue;
+    const { x0, x1, y0, y1 } = bounds, axis = face >> 1;
     const u=(axis+1)%3, v=(axis+2)%3;
     const columns=new Float64Array(x1-x0);
     for (let x=x0;x<x1;x++) columns[x-x0]=Math.tan((2*(x+0.5)/n-1)*quarter);
-    for (let y=Math.max(0,Math.floor(cy)-span);y<Math.min(n,Math.ceil(cy)+span);y++) {
+    for (let y=y0;y<y1;y++) {
       const row=Math.tan((2*(y+0.5)/n-1)*quarter);
       for (let x=x0;x<x1;x++) {
         dir.setComponent(axis,face&1 ? -1 : 1).setComponent(u,columns[x-x0]).setComponent(v,row).normalize();
