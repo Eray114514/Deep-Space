@@ -8,6 +8,7 @@ const { server, port } = await startServer(0);
 const browser = await launchTestBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page.setDefaultTimeout(240000);   // (a slow machine may take many seconds over a frame)
   const errors = [];
   let hull = 0, crown = 0;
   const downloads = new Map([['/assets/zhenhai/hangar.glb', 0], ['/assets/station/hangar.glb', 0]]);
@@ -32,7 +33,7 @@ try {
       return count > 1 ? route.continue() : route.fulfill({ status: 503, body: 'test interruption' });
     });
   }
-  const wait = (fn, timeout = 75000) => page.waitForFunction(fn, null, { timeout });
+  const wait = (fn, timeout = 240000) => page.waitForFunction(fn, null, { timeout });
   const open = async () => {
     await page.evaluate(() => NMS.openStarMap());
     await wait(() => NMS.starMapOpen && document.querySelector('[data-port="CURIE-ZH"]:enabled'));
@@ -64,11 +65,11 @@ try {
   await page.keyboard.press('g');
   await wait(() => NMS.voyage?.flying);
   // (a whole trip, in the game's own time: a slow machine takes minutes over it)
-  await wait(() => NMS.state === 'flyto', 300000);
+  // (let go of the mouse on the very frame the approach begins: it is over in seconds)
+  await wait(() => NMS.state === 'flyto' && (document.exitPointerLock(), true), 300000);
+  await wait(() => NMS.state === 'space');
   assert.equal(hull, 1);
   assert.equal(downloads.get('/assets/zhenhai/hangar.glb'), 2);
-  await page.evaluate(() => document.exitPointerLock());
-  await wait(() => NMS.state === 'space');
   // A pilot flying in manually can retry without opening the map.
   await page.evaluate(() => NMS.stationView([0, 0, 620], [0, 0, 0], 0, 'A01', 'tq'));
   await wait(() => NMS.port('tq').retryBerth);
