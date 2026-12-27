@@ -185,6 +185,7 @@ export class DistantPlants {
   settle(slot, row) {
     const { page, parts } = slot, { groups } = this, { R } = this.planet; let sum = 0;
     for (let g = 0; g < groups; g++) { parts[g] = sum; sum += row[g]; } parts[groups] = sum; slot.ready = true;
+    if (slot.kinds) slot.kinds.length = 0;
     if (sum) { const low = row[groups] / 4 - 20000, high = row[groups + 1] / 4 - 20000; page.high = R + (low + high) / 2; page.radius = Math.hypot(this.corner, (high - low) / 2) + this.recipe.crowns; }
     // one that something stood for already is taken over by it unseen
     const other = slot.whole ? page.thin : page.whole; if (!other?.ready) page.born = performance.now();
@@ -194,27 +195,55 @@ export class DistantPlants {
 
   // The runs of plants of each kind that a camera may see, the nearest first.
   // `clip` and `wide` are the camera's, from `origin`; `cut` where they begin.
-  gather(clip, wide, origin, eye, cut) {
+  gather(clip, wide, origin, eye, cut, indexed = true) {
     const now = performance.now(), { places, shown, groups } = this, { kinds, parts: PARTS, share: SHARE, power } = this.recipe, band = 1 + this.recipe.band; let count = 0; shown.length = 0;
     const [ox, oy, oz] = origin, at = [0, 0, 0];
     for (const page of this.wanted ?? []) {
       const slot = page.whole?.ready && (page.full || !page.thin?.ready) ? page.whole : page.thin?.ready ? page.thin : null; if (!slot || !slot.parts[groups]) continue;
-      const x = page.ux * page.high - ox, y = page.uy * page.high - oy, z = page.uz * page.high - oz, r = page.radius, away = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
-      if (away + r < 0.94 * cut || away - r > this.end) continue;
+      const x = page.ux * page.high - ox, y = page.uy * page.high - oy, z = page.uz * page.high - oz, r = page.radius;
+      let away;
+      if (!indexed) {
+        away = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
+        if (away + r < 0.94 * cut || away - r > this.end) continue;
+      }
       const cw = clip[3] * x + clip[7] * y + clip[11] * z + clip[15] + wide[3] * r;
       if (Math.abs(clip[0] * x + clip[4] * y + clip[8] * z + clip[12]) > cw + wide[0] * r || Math.abs(clip[1] * x + clip[5] * y + clip[9] * z + clip[13]) > cw + wide[1] * r) continue;
       if (clip[2] * x + clip[6] * y + clip[10] * z + clip[14] < -wide[2] * r) continue;
+      if (indexed) {
+        away = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
+        if (away + r < 0.94 * cut || away - r > this.end) continue;
+      }
       const come = clamp((now - page.born) / COME, 0, 1), near = Math.max(0, away - r), most = slot.whole ? 1 : SHARE;
       const share = Math.min(1, (this.full / Math.max(this.full, near)) ** power * band / most); slot.away = away; slot.close = near; slot.need = Math.ceil(share * PARTS);
       const o = 4 * slot.index; at[0] = page.ux * this.planet.R - ox; at[1] = page.uy * this.planet.R - oy; at[2] = page.uz * this.planet.R - oz;
       places[o] = at[0]; places[o + 1] = at[1]; places[o + 2] = at[2]; places[o + 3] = (slot.whole ? 1 : SHARE / band) + 2 * Math.max(1, Math.round(come * 64)); shown.push(slot);
     }
     shown.sort((a, b) => a.away - b.away);
+    // Few of a world's tree species normally grow together on a page.
+    // Index the occupied ranges once when the slot changes. Appending them
+    // after sorting preserves both species order and nearest-first ties.
+    const lists = indexed && kinds >= 8 && shown.length >= 16
+      ? this.byKind ??= Array.from({ length: kinds }, () => ({ slots: [], count: 0 })) : null;
+    if (lists) {
+      for (const list of lists) list.count = 0;
+      for (const slot of shown) {
+        const present = slot.kinds ??= [];
+        if (!present.length) for (let k = 0; k < kinds; k++) {
+          if (slot.parts[k * PARTS] < slot.parts[(k + 1) * PARTS]) present.push(k);
+        }
+        for (let i = 0; i < present.length; i++) {
+          const list = lists[present[i]];
+          list.slots[list.count++] = slot;
+        }
+      }
+    }
     const spans = this.spans ??= Array.from({ length: kinds }, () => ({ first: 0, runs: 0, trees: 0 }));
     const { fulls, ends } = this.recipe, scale = this.full / this.recipe.full;
     for (let kind = 0; kind < kinds; kind++) {
       const span = spans[kind]; span.first = count; span.trees = 0;
-      for (const slot of shown) {
+      const slots = lists ? lists[kind].slots : shown, length = lists ? lists[kind].count : shown.length;
+      for (let i = 0; i < length; i++) {
+        const slot = slots[i];
         let { need } = slot;
         if (fulls) { const full = fulls[kind] * scale; if (slot.close > ends[kind] * scale) continue; need = Math.ceil(Math.min(1, (full / Math.max(full, slot.close)) ** power * band / (slot.whole ? 1 : SHARE)) * PARTS); }
         const from = slot.parts[kind * PARTS], to = slot.parts[kind * PARTS + need]; span.trees += to - from;

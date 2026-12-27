@@ -317,6 +317,7 @@ export class WgslWorldRenderer {
     this.shareGroundDraws = true;
     this.batchPlantUniforms = true;
     this.bundlePlants = true;
+    this.indexDistant = true;
     this.materials = new WeakMap();   // material -> { version, module, layouts, pipelines }
     this.draws = new WeakMap();       // mesh -> per-mesh buffers and bind groups
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }

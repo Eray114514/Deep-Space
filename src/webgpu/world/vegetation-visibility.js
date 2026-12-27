@@ -203,7 +203,8 @@ export class VegetationVisibility {
     if (temporal) { const old = previousValues(trees, camera, temporal.frame, origin); for (let i = 0; i < 3; i++) out[28 + i] = origin[i] - old[i]; }
     out.set([viewport[0], viewport[1], Number(Boolean(pyramid)), Number(vegetationDisturbance.trees.count > 0)], 36);
     out.set([trees.full, trees.power, trees.fade, trees.end], 44); words[42] = field.data && field.boxCount || 0;
-    const spans = trees.gather(c, out.subarray(16, 20), origin, out.subarray(20, 23), trees.cut), boxes = field.data && field.boxData ? this.fieldBuffers(field).boxes : this.empty;
+    const spans = trees.gather(c, out.subarray(16, 20), origin, out.subarray(20, 23), trees.cut, world.indexDistant);
+    const boxes = field.data && field.boxData ? this.fieldBuffers(field).boxes : this.empty;
     if (!trees.listed) return;
     pass.setPipeline(kit.show);
     for (const mesh of meshes) {
