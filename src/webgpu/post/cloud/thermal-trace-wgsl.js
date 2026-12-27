@@ -1,7 +1,7 @@
 // The cloud pass shares ray generation, atmospheric transport, eclipses,
 // scene depth, shafts, precipitation and temporal reprojection between models.
 import {
-  fillSize, horizonPitch, leapSide, sightColumns, sightFirst, sightRows, solarStep, solarWidth,
+  horizonPitch, leapSide, sightColumns, sightFirst, sightRows, solarStep, solarWidth,
 } from './thermal-volume.js';
 
 export const solarLookupWGSL = /* wgsl */`
@@ -22,7 +22,7 @@ fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 {
 }
 `;
 
-export const thermalTraceWGSL = /* wgsl */`
+export const thermalTraceWGSL = ({ pitches: [outer, middle, inner], fill: fillSize, stride }) => /* wgsl */`
 
 // Diagnostic reference. Trace both stars through the same analytic field
 // as the eye. Specializing the pipeline keeps this loop out of real time.
@@ -54,16 +54,16 @@ fn grid(tex: texture_3d<f32>, q: vec3f, spacing: f32) -> vec4f {
 fn lookup(q: vec3f, t: f32, scale: f32) -> vec4f {
   let u = t / scale;
   if (u < 1120.0) {
-    let a = grid(tCloudField, q, 20.0 * scale);
+    let a = grid(tCloudField, q, ${inner}.0 * scale);
     if (u < 840.0) { return a; }
-    return mix(a, grid(tCloudLight, q, 100.0 * scale), smoothstep(840.0, 1120.0, u));
+    return mix(a, grid(tCloudLight, q, ${middle}.0 * scale), smoothstep(840.0, 1120.0, u));
   }
   if (u < 9040.0) {
-    let a = grid(tCloudLight, q, 100.0 * scale);
+    let a = grid(tCloudLight, q, ${middle}.0 * scale);
     if (u < 7470.0) { return a; }
-    return mix(a, grid(tThermalFar, q, 288.0 * scale), smoothstep(7470.0, 9040.0, u));
+    return mix(a, grid(tThermalFar, q, ${outer}.0 * scale), smoothstep(7470.0, 9040.0, u));
   }
-  return grid(tThermalFar, q, 288.0 * scale);
+  return grid(tThermalFar, q, ${outer}.0 * scale);
 }
 
 fn illumination(q: vec3f, step: f32, layer: f32) -> vec4f {
@@ -77,15 +77,15 @@ fn illumination(q: vec3f, step: f32, layer: f32) -> vec4f {
 const FILL_REACH = ${fillSize}.0 - 8.0;
 fn fillAt(q: vec3f, t: f32, scale: f32) -> vec4f {
   let u = t / scale;
-  let far = illumination(q, 288.0 * scale, 0.0);
-  if (u > (100.0 * FILL_REACH)) { return far; }
-  let mid = illumination(q, 100.0 * scale, 1.0);
+  let far = illumination(q, ${outer}.0 * scale, 0.0);
+  if (u > (${middle}.0 * FILL_REACH)) { return far; }
+  let mid = illumination(q, ${middle}.0 * scale, 1.0);
   var local = mid;
-  if (u < (20.0 * FILL_REACH)) {
-    let close = illumination(q, 20.0 * scale, 2.0);
-    local = mix(close, mid, 0.27 + 0.73 * smoothstep(410.0, (20.0 * FILL_REACH), u));
+  if (u < (${inner}.0 * FILL_REACH)) {
+    let close = illumination(q, ${inner}.0 * scale, 2.0);
+    local = mix(close, mid, 0.27 + 0.73 * smoothstep(410.0, (${inner}.0 * FILL_REACH), u));
   }
-  return mix(local, far, 0.19 + 0.81 * smoothstep(1640.0, (100.0 * FILL_REACH), u));
+  return mix(local, far, 0.19 + 0.81 * smoothstep(1640.0, (${middle}.0 * FILL_REACH), u));
 }
 
 fn tauFromGrid(b: f32) -> f32 { return 4.0 * (1.0 / max(b, 0.032) - 1.0); }
@@ -441,9 +441,9 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
   var bounce = 0.0;
   var diffusion = 0.0;
   var open = sky;
-  if (scale > 0.0 && ts < (288.0 * FILL_REACH) * scale) {
+  if (scale > 0.0 && ts < (${outer}.0 * FILL_REACH) * scale) {
     let angles = fillAt(q, ts, scale);
-    let influence = 1.0 - smoothstep(7800.0, (288.0 * FILL_REACH), ts / scale);
+    let influence = 1.0 - smoothstep(${Math.min(7800, outer * (fillSize - 8) * 0.68)}, (${outer}.0 * FILL_REACH), ts / scale);
     open = mix(sky, angles.w, influence);
     let diffuseSky = 0.35 * angles.x + 0.10 * angles.z;
     diffusion = influence * angles.z;
@@ -697,14 +697,14 @@ fn skipAir(t: f32, interval: f32, distance: f32, cell: f32, ceiling: f32, compac
     }
   }
   if (reach < 2.0 * interval) { return interval; }
-  let rate = growth * compact;
+  let rate = growth * compact * select(${stride}, 1.0, fine);
   let f = rate * (1.44269504 + rate * (-0.72134752 + 0.48089835 * rate));
   let n = floor(log2(1.0 + reach * rate / interval) / f);
   return interval * ((exp2(n * f) - 1.0) / rate);
 }
 `;
 
-export function thermalMarchWGSL(deferred) {
+export function thermalMarchWGSL(deferred, stride) {
   const weatherHere = /* wgsl */`if (fine || abs(at - asked) > 2000.0) {
           chart = forecastUV(q);
           asked = at;
@@ -787,7 +787,7 @@ export function thermalMarchWGSL(deferred) {
         spacingCap = 69.0 + min(0.76 * pixelWidth, 820.0)
           + (1.0 - steep) * 290.0 * smoothstep(95000.0, 230000.0, span);
         let segment = min(cell, spacingCap);
-        interval = select(segment, min(295.0, 0.28 * cell), fine) * compact;
+        interval = select(segment * ${stride}, min(295.0, 0.28 * cell), fine) * compact;
         dt = min(interval * onset, t1 - t);
         let seek = select(0.0, seen.y, t >= seen.x);
         if (t + 3.0 * interval < seek) {

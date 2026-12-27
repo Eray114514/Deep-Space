@@ -64,10 +64,7 @@ async function run() {
     if (drawn.join() !== '0,1,2') throw Error('Skipped cloud lighting on first visible frame');
   }
   const { ThermalVolume } = await import('/src/webgpu/post/cloud/thermal-volume.js');
-  const volume = Object.create(ThermalVolume.prototype);
-  const uniforms = Object.fromEntries(['tCloudLight', 'tCloudField', 'tThermalFar', 'tThermalFill',
-    'tSolarBeam', 'uSolarOrigin', 'tForecast', 'tThermalBounds'].map(k => [k, { value: {} }]));
-  Object.assign(volume, { renderer, uniforms, grids: [] });
+  const volume = new ThermalVolume(renderer, {});
   volume.stageGrid();
   volume.releaseTargets();
   if (volume.pendingGrids.size || volume.touchBuffer) throw Error('Partial grid leak');

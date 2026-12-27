@@ -51,7 +51,9 @@ function exchangeClouds(pipeline, next) {
     next.setActivePlanet(null);
     next.releaseTargets();
     next._disposeListener();
-    if (next.volume) next.marchUniforms.uCells.value?.dispose();
+    // The form texture is shared with the live pass, even across presets.
+    const cells = next.marchUniforms?.uCells?.value;
+    if (cells && cells !== previous.marchUniforms?.uCells?.value) cells.dispose();
     previous.setVisualEnabled(previous.visualEnabled);
     previous.resetHistory();
   };

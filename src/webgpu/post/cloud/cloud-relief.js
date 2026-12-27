@@ -13,10 +13,9 @@ import {
 import { dispatch, kernel, print, printer } from './cloud-kernel.js';
 
 // The light and the veils are drawn with texels two cells wide.
-const half = reliefSide / 2;
 const chartLayout = [
   ['uEast', 'vec3f'], ['uCell', 'f32'], ['uNorth', 'vec3f'], ['uCount', 'f32'], ['uUp', 'vec3f'], ['uRing', 'f32'],
-  ['uFirst', 'vec2f'],
+  ['uFirst', 'vec2f'], ['uSide', 'f32'],
 ];
 const layout = [...cloudFieldUniformLayout, ...thermalLayout, ...chartLayout, ['uExtinction', 'f32']];
 const packed = computeUniformLayout(layout);
@@ -25,7 +24,7 @@ const sunLayout = [
 ];
 const packedSun = computeUniformLayout(sunLayout);
 const chartWGSL = /* wgsl */`
-${reliefFrameWGSL}
+${reliefFrameWGSL('U.uSide')}
 fn chartHere() -> ReliefChart {
   return ReliefChart(U.uEast, 0.0, U.uNorth, U.uCell, U.uUp, 1.0, U.uFirst, vec2f(0.0));
 }
@@ -201,7 +200,7 @@ const shadowCode = start => /* wgsl */`
 ${sunHeader}
 fn stored(chart: ReliefChart, cells: vec2f) -> vec4f {
   if (chartRoom(chart, cells) < 1.0) { return vec4f(-10000.0, -10000.0, 0.0, 0.0); }
-  let there = textureSampleLevel(source, linear, cells / RELIEF_SIDE, 0.0);
+  let there = textureSampleLevel(source, linear, cells / U.uSide, 0.0);
   ${start ? /* wgsl */`let edge = mix(-10000.0, there.x, smoothstep(-190.0, 10.0, there.y));
   let solid = smoothstep(-200.0, 200.0, there.y);
   return vec4f(edge, edge, there.x * solid, solid);` : 'return there;'}
@@ -245,13 +244,13 @@ fn beyond(u: vec3f, cells: vec2f, star: vec3f) -> vec2f {
   let chart = charts[ring];
   let here = chartHere();
   let way = towards(here, u, star);
-  let ahead = select(cells - here.first, here.first + RELIEF_SIDE - cells, way.xy > vec2f(0.0));
+  let ahead = select(cells - here.first, here.first + U.uSide - cells, way.xy > vec2f(0.0));
   let room = (ahead - 2.0) / max(abs(way.xy), vec2f(0.000001));
   let metres = clamp(min(room.x, room.y), 0.0, 2.0 * U.uStep * U.uCell);
   let level = star - dot(u, star) * u;
   let place = chartPlace(chart, normalize(u + level * (metres / (U.uShellBase * max(length(level), 0.0001)))));
   if (chartRoom(chart, place) < 1.0) { return vec2f(-10000.0); }
-  return textureSampleLevel(wider, linear, place / RELIEF_SIDE, 0.0).xy - climb(way.z, metres);
+  return textureSampleLevel(wider, linear, place / U.uSide, 0.0).xy - climb(way.z, metres);
 }
 @compute @workgroup_size(8,8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -280,7 +279,8 @@ const leash = 1.1e6;
 const _place = new THREE.Vector3();
 
 export class CloudRelief {
-  constructor(renderer) {
+  constructor(renderer, side = reliefSide) {
+    this.side = side;
     const device = this.device = renderer.backend.device;
     this.passes = {
       tops: printer(device, 'CloudReliefTops', topsCode, 'rg16float'),
@@ -305,11 +305,11 @@ export class CloudRelief {
     const view = (texture, layer, level = 0) => texture.createView({
       dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1,
     });
-    this.tops = sheet('cloud.relief', reliefSide, layers, 'rg16float', RENDER_ATTACHMENT);
-    this.veil = sheet('cloud.relief.veil', half, layers, 'rgba16float', RENDER_ATTACHMENT);
-    this.sun = sheet('cloud.relief.sun', half, layers, 'rgba16float', STORAGE_BINDING);
-    this.reach = sheet('cloud.relief.reach', reliefSide / reachBlock, layers, 'r32float', RENDER_ATTACHMENT, reachLevels);
-    this.scratch = sheet('cloud.relief.scratch', half, 2, 'rgba16float', STORAGE_BINDING);
+    this.tops = sheet('cloud.relief', this.side, layers, 'rg16float', RENDER_ATTACHMENT);
+    this.veil = sheet('cloud.relief.veil', this.side / 2, layers, 'rgba16float', RENDER_ATTACHMENT);
+    this.sun = sheet('cloud.relief.sun', this.side / 2, layers, 'rgba16float', STORAGE_BINDING);
+    this.reach = sheet('cloud.relief.reach', this.side / reachBlock, layers, 'r32float', RENDER_ATTACHMENT, reachLevels);
+    this.scratch = sheet('cloud.relief.scratch', this.side / 2, 2, 'rgba16float', STORAGE_BINDING);
     this.scratchViews = [0, 1].map(i => view(this.scratch, i));
     this.spare = Array.from({ length: layers }, (_, i) => ({
       layer: i, tops: view(this.tops, i), veil: view(this.veil, i), sun: view(this.sun, i),
@@ -335,14 +335,14 @@ export class CloudRelief {
     east.normalize();
     return {
       sheet: this.spare.pop(), up, east, north: new THREE.Vector3().crossVectors(up, east),
-      first: new THREE.Vector2(-reliefSide / 2, -reliefSide / 2),
+      first: new THREE.Vector2(-this.side / 2, -this.side / 2),
     };
   }
 
   #chartUniforms({ ring, cell }, part) {
     return {
       uEast: { value: part.east }, uNorth: { value: part.north }, uUp: { value: part.up }, uFirst: { value: part.first },
-      uCell: { value: cell }, uCount: { value: ring < 2 ? 1 : 2 }, uRing: { value: ring },
+      uSide: { value: this.side }, uCell: { value: cell }, uCount: { value: ring < 2 ? 1 : 2 }, uRing: { value: ring },
     };
   }
 
@@ -356,8 +356,8 @@ export class CloudRelief {
     print(device, encoder, passes.veil, field, inputs.slice(0, 8), part.sheet.veil, 'Cloud veils ' + chart.cell,
       rects.map(rect => rect.map(x => x / 2)));
     let from = part.sheet.tops;
-    let blocks = rects.flatMap(([x, y, width, height]) => touched(x, width, reliefSide / reachBlock)
-      .flatMap(([x0, x1]) => touched(y, height, reliefSide / reachBlock).map(([y0, y1]) => [x0, y0, x1, y1])));
+    let blocks = rects.flatMap(([x, y, width, height]) => touched(x, width, this.side / reachBlock)
+      .flatMap(([x0, x1]) => touched(y, height, this.side / reachBlock).map(([y0, y1]) => [x0, y0, x1, y1])));
     part.sheet.reach.forEach((to, level) => {
       if (level) blocks = blocks.map(([x0, y0, x1, y1]) => [x0 >> 1, y0 >> 1, (x1 + 1) >> 1, (y1 + 1) >> 1]);
       print(device, encoder, level ? passes.widen : passes.reach, null, [from], to, 'Cloud relief reach',
@@ -375,7 +375,7 @@ export class CloudRelief {
         uSun: { value: this.star }, uSun1: { value: this.star1 }, uStep: { value: step }, uBlur: { value: blur },
       }));
       dispatch(device, encoder, pass, { buffer: this.params, offset, size: packedSun.byteSize }, inputs, output,
-        'Cloud relief light', [half / 8, half / 8, 1]);
+        'Cloud relief light', [this.side / 16, this.side / 16, 1]);
     };
     const rounds = 8 - chart.ring;
     let from = part.sheet.tops;
@@ -413,16 +413,16 @@ export class CloudRelief {
     const scale = 2 * this.uniforms.uShellBase.value / (chart.cell * (1 + u.dot(part.up)));
     const rects = [];
     const old = part.first.clone();
-    const to = ['x', 'y'].map((axis, i) => stride * Math.round((u.dot(i ? part.north : part.east) * scale - reliefSide / 2) / stride));
+    const to = ['x', 'y'].map((axis, i) => stride * Math.round((u.dot(i ? part.north : part.east) * scale - this.side / 2) / stride));
     if (to[0] === old.x && to[1] === old.y) return false;
     const strip = (from, count, across) => {
-      const at = ((from % reliefSide) + reliefSide) % reliefSide, first = Math.min(count, reliefSide - at);
-      rects.push(across ? [at, 0, first, reliefSide] : [0, at, reliefSide, first]);
-      if (count > first) rects.push(across ? [0, 0, count - first, reliefSide] : [0, 0, reliefSide, count - first]);
+      const at = ((from % this.side) + this.side) % this.side, first = Math.min(count, this.side - at);
+      rects.push(across ? [at, 0, first, this.side] : [0, at, this.side, first]);
+      if (count > first) rects.push(across ? [0, 0, count - first, this.side] : [0, 0, this.side, count - first]);
     };
     for (const [i, axis] of ['x', 'y'].entries()) {
       const moved = to[i] - old[axis];
-      if (moved) strip(moved > 0 ? old[axis] + reliefSide : to[i], Math.min(reliefSide, Math.abs(moved)), !i);
+      if (moved) strip(moved > 0 ? old[axis] + this.side : to[i], Math.min(this.side, Math.abs(moved)), !i);
     }
     part.first.set(...to);
     this.#draw(encoder, chart, part, rects);
@@ -453,7 +453,7 @@ export class CloudRelief {
     const star1 = this.star1 = new THREE.Vector3().copy(uniforms.uSunDirection1.value).applyMatrix3(uniforms.uCloudMat.value).normalize();
     if (this.key !== key) {
       this.key = key;
-      for (const chart of this.charts) chart.due = reliefSide;
+      for (const chart of this.charts) chart.due = this.side;
     }
     const lit = new Set();
     // The widest first: the light of the others goes on from there.
@@ -464,10 +464,10 @@ export class CloudRelief {
     const chart = this.#choose(eye, base);
     if (chart) {
       const part = chart.next || chart.now;
-      const rows = Math.min(chart.now ? pace : 8 * pace, reliefSide - chart.row);
-      this.#draw(encoder, chart, part, [[0, chart.row, reliefSide, rows]]);
+      const rows = Math.min(chart.now ? pace : 8 * pace, this.side - chart.row);
+      this.#draw(encoder, chart, part, [[0, chart.row, this.side, rows]]);
       chart.due -= rows;
-      chart.row = (chart.row + rows) % reliefSide;
+      chart.row = (chart.row + rows) % this.side;
       if (!chart.row && chart.next) {
         if (chart.now) this.spare.push(chart.now.sheet);
         chart.now = chart.next;
@@ -494,7 +494,7 @@ export class CloudRelief {
       if (chart.next) this.spare.push(chart.next.sheet);
       chart.next = this.#open(eye);
       chart.row = 0;
-      chart.due = reliefSide;
+      chart.due = this.side;
       return chart;
     }
     const due = this.charts.filter(chart => chart.due > 0);

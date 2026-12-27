@@ -1,3 +1,4 @@
+import { thermalBudget } from './thermal-budget.js';
 // Three nested, toroidally addressed grids. Voxels are fixed to the wind
 // frame, not the eye. Every view of a location reads the same eight cells.
 import * as THREE from 'three';
@@ -10,7 +11,6 @@ import { dispatch as run, kernel } from './cloud-kernel.js';
 import { CloudRelief } from './cloud-relief.js';
 
 export const thermalSize = 160;
-const solarSide = 208;
 const layout = [
   ...cloudFieldUniformLayout, ...thermalLayout,
   ['uSolarFrame', 'mat3x3f'], ['uSolarOrigin', 'vec4f'],
@@ -46,11 +46,20 @@ ${cloudFieldBindingsWGSL}
 ${gatheredForecastWGSL}
 @compute @workgroup_size(8,8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  let size = textureDimensions(result);
+  var size = textureDimensions(result);
   let index = vec2i(id.xy);
-  let lon = ((f32(id.x) + 0.5) / f32(size.x) - 0.5) * 6.28318530718;
-  let angle = f32(id.y) / f32(size.y - 1u) * 3.14159265359;
-  let r = select(sin(angle), 0.0, id.y == 0u || id.y == size.y - 1u);
+  var cell = id.xy;
+  let window = U.uForecastWindow;
+  if (window.z > 0.0) {
+    size = vec2u(window.z * vec2f(1.0, 0.5));
+    let at = vec2i(id.xy) - vec2i(0, i32(window.y / 3.0));
+    let fine = clamp(at, vec2i(0), vec2i(window.w * vec2f(1.0, 0.5)));
+    let globalCell = vec2i(window.xy) + fine + 3 * (at - fine);
+    cell = vec2u(globalCell) % size;
+  }
+  let lon = ((f32(cell.x) + 0.5) / f32(size.x) - 0.5) * 6.28318530718;
+  let angle = f32(cell.y) / f32(size.y - 1u) * 3.14159265359;
+  let r = select(sin(angle), 0.0, cell.y == 0u || cell.y == size.y - 1u);
   let q = vec3f(-r * cos(lon), cos(angle), -r * sin(lon)) * U.uShellBase;
   let whole = forecastAt(q);
   let column = gathered(q, whole);
@@ -212,7 +221,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) k:
 }
 `;
 
-const lightCode = /* wgsl */`
+const lightCode = pitch => /* wgsl */`
 ${header}
 @group(0) @binding(1) var field: texture_3d<f32>;
 @group(0) @binding(2) var linearRepeat: sampler;
@@ -225,8 +234,9 @@ fn mass(uv: vec3f) -> f32 {
 // The last density ring extends the light rays past the shaded
 // volumes. At low sun a separate cloud bank can cast across the gap.
 fn horizon(uv: vec3f, s: vec3f, thickness: f32) -> f32 {
-  let k = 288.0 / ${horizonPitch}.0;
-  let start = (uv + 18.0 * s) * k;
+  let k = ${pitch}.0 / ${horizonPitch}.0;
+  let stretch = f32(side()) / f32(textureDimensions(parent).x);
+  let start = (uv + 18.0 * s) * k * stretch;
   // A low sun sees a long path through the same horizontal sheet.
   // Allow for correlated holes along that path. The correction vanishes
   // as the ray rises through separate layers.
@@ -235,14 +245,14 @@ fn horizon(uv: vec3f, s: vec3f, thickness: f32) -> f32 {
   let spread = mix(30.0, 7.5, vertical);
   var tau = 0.0;
   for (var i = 0; i < 25; i++) {
-    let point = start + s * (0.50 + f32(i));
+    let point = start + s * stretch * (0.50 + f32(i));
     let v = textureSampleLevel(parent, linearRepeat, point, 0.0);
     let t = thickness * v.b / k;
     tau += t * (0.005 + 0.73 * t / (spread + t));
     // A ray entering from below can start in empty air and encounter
     // a bank farther on. Only exit past the outer edge of the shell.
     if (tau > 54.0) { break; }
-    if (v.a < 0.006 && length(point) * (f32(side()) * U.uGrid.w / k) > U.uShellTop) { break; }
+    if (v.a < 0.006 && length(point) * (f32(textureDimensions(parent).x) * U.uGrid.w / k) > U.uShellTop) { break; }
   }
   return tau;
 }
@@ -300,8 +310,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 // six-cell stencil remains inside the visibility guard band. The three
 // levels share one texture. Unlike the rolling primary fields these small
 // volumes are addressed relative to the snapped centre, with a border.
-export const fillSize = 48;
-const fillCode = /* wgsl */`
+const fillCode = fillSize => /* wgsl */`
 ${header}
 @group(0) @binding(1) var lightGrid: texture_3d<f32>;
 @group(0) @binding(3) var densityGrid: texture_3d<f32>;
@@ -364,7 +373,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 // exposed tops and neighbouring walls. Diffuse the incident flux, not
 // the line-of-sight opacity or the sharp single-scattering visibility.
 // Both shells are inside the two-probe margin at the grid handoff.
-const diffusionCode = /* wgsl */`
+const diffusionCode = fillSize => /* wgsl */`
 ${header}
 @group(0) @binding(1) var source: texture_3d<f32>;
 @group(0) @binding(2) var linearRepeat: sampler;
@@ -520,28 +529,32 @@ function dispatch(device, encoder, pass, buffer, bindings, output, label, n = th
   run(device, encoder, pass, buffer, bindings, output, label, Array.isArray(n) ? n : [n / 4, n / 4, n / 4]);
 }
 
-const gridTargets = [
-  ['thermal.horizon'], ['thermal.field.0'], ['thermal.probes.0'],
-  ['thermal.field.1', 224], ['thermal.probes.1', 224],
-  ['thermal.field.2'], ['thermal.probes.2'], ['thermal.sun', solarSide, 128],
-  ['thermal.scattering', fillSize, fillSize * 3], ['thermal.incident', fillSize, fillSize],
-];
+function gridTargets({ sizes, solar, fill }) {
+  return [
+    ['thermal.horizon'],
+    ...sizes.flatMap((n, i) => [['thermal.field.' + i, n], ['thermal.probes.' + i, n]]),
+    ['thermal.sun', solar, 128],
+    ['thermal.scattering', fill, fill * 3], ['thermal.incident', fill, fill],
+  ];
+}
 
 export class ThermalVolume {
-  constructor(renderer, uniforms) {
+  constructor(renderer, uniforms, budget = thermalBudget(96)) {
+    this.budget = budget;
+    this.targets = gridTargets(budget);
     this.uniforms = uniforms;
     this.renderer = renderer;
     const device = renderer.backend.device;
-    this.size = thermalSize;
-    this.passes = [kernel(device, 'ThermalDensity', densityCode), kernel(device, 'ThermalVisibility', lightCode),
-      kernel(device, 'ThermalScattering', fillCode), kernel(device, 'ThermalForecast', forecastCode),
-      kernel(device, 'ThermalDiffusion', diffusionCode), kernel(device, 'ThermalSolar', solarCode),
+    this.size = budget.sizes[0];
+    this.passes = [kernel(device, 'ThermalDensity', densityCode), kernel(device, 'ThermalVisibility', lightCode(budget.pitches[0])),
+      kernel(device, 'ThermalScattering', fillCode(budget.fill)), kernel(device, 'ThermalForecast', forecastCode),
+      kernel(device, 'ThermalDiffusion', diffusionCode(budget.fill)), kernel(device, 'ThermalSolar', solarCode),
       kernel(device, 'ThermalPatches', patchCode),
       ...[0, 1, 2].map(round => kernel(device, 'ThermalReach' + round, widenCode(round))),
       kernel(device, 'ThermalBlocks', blockCode),
       ...[0, 1, 2].map(round => kernel(device, 'ThermalClear' + round, clearCode(round))),
       kernel(device, 'ThermalSight', sightCode)];
-    this.relief = new CloudRelief(renderer);
+    this.relief = new CloudRelief(renderer, budget.relief);
     this.sampler = device.createSampler({
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
@@ -606,11 +619,30 @@ export class ThermalVolume {
     this.relief.open(u);
     const low = u.uCloudTex.value;
     const high = u.uSurfaceTex.value;
-    const key = [planet, low, low.version, high, high.version, u.uShellBase.value, u.uLiftOn.value,
+    const columns = Math.min(2048, Math.max(512, 16 * Math.ceil(planet.R * 0.000182)));
+    const width = Math.min(columns, this.budget.forecast);
+    const window = u.uForecastWindow.value;
+    if (width < columns) {
+      // Keep native samples round the observer, with longitude wrapped.
+      // Moving a window by multiples of three leaves the outer lattice
+      // still too. Recenter only after crossing half the inner radius.
+      const span = (3 * width - columns) / 2;
+      const { x, y, z } = this.eye.copy(u.uCameraLocal.value).applyMatrix3(u.uCloudMat.value);
+      const lon = columns * (0.5 + Math.atan2(-z, -x) / (2 * Math.PI)) - 0.5;
+      const lat = (columns / 2 - 1) * Math.atan2(Math.hypot(x, z), y) / Math.PI;
+      const start = lon - span / 2;
+      const top = THREE.MathUtils.clamp(lat - span / 4, 0, (columns - span) / 2);
+      let dx = start - window.x;
+      dx -= columns * Math.round(dx / columns);
+      if (window.z !== columns || Math.abs(dx) > span / 4 || Math.abs(top - window.y) > span / 8) {
+        const first = 3 * Math.round(start / 3);
+        window.set((first + columns) % columns, 3 * Math.round(top / 3), columns, span);
+      }
+    } else window.setScalar(0);
+    const key = [planet, window.x, window.y, low, low.version, high, high.version, u.uShellBase.value, u.uLiftOn.value,
       u.uIsolated.value, u.uReference.value, u.uCells.value];
     if (this.forecastKey && key.every((v, i) => v === this.forecastKey[i])) return;
     this.forecastKey = key;
-    const width = Math.min(2048, Math.max(512, 16 * Math.ceil(planet.R * 0.000182)));
     const height = width / 2;
     if (this.forecast?.width !== width) {
       this.forecast?.destroy();
@@ -649,8 +681,8 @@ export class ThermalVolume {
       this.forecastView, 'Cloud forecast', [width / 8, height / 8, 1]);
     const chart = { buffer: this.chart };
     const patches = [Math.ceil(width / 16), Math.ceil(height / 16), 1];
-    const columns = [null, null, null, null, null, null, null, this.forecastView];
-    dispatch(device, encoder, this.passes[6], this.forecastBuffer, columns, chart, 'Cloud patches', patches);
+    const neighbours = [null, null, null, null, null, null, null, this.forecastView];
+    dispatch(device, encoder, this.passes[6], this.forecastBuffer, neighbours, chart, 'Cloud patches', patches);
     dispatch(device, encoder, this.passes[7], this.forecastBuffer, [], chart, 'Cloud reach 1', patches);
     dispatch(device, encoder, this.passes[8], this.forecastBuffer, [], chart, 'Cloud reach 4', patches);
     dispatch(device, encoder, this.passes[9], this.forecastBuffer, [null, null, null, null, null, null, null, null, chart],
@@ -665,7 +697,7 @@ export class ThermalVolume {
     if (this.grids.length) return false;
     const device = this.renderer.backend.device;
     const pending = this.pendingGrids ??= new Map();
-    const spec = gridTargets[pending.size];
+    const spec = this.targets[pending.size];
     if (!spec) return false;
     const texture = voxelTexture(device, ...spec);
     pending.set(spec[0], texture);
@@ -678,7 +710,7 @@ export class ThermalVolume {
 
   takeGrid(label) {
     const texture = this.pendingGrids?.get(label);
-    if (!texture) return voxelTexture(this.renderer.backend.device, ...gridTargets.find(spec => spec[0] === label));
+    if (!texture) return voxelTexture(this.renderer.backend.device, ...this.targets.find(spec => spec[0] === label));
     this.pendingGrids.delete(label);
     return texture;
   }
@@ -695,7 +727,7 @@ export class ThermalVolume {
       field: outer, fieldView: outer.createView(), densityBuffer: buffer(),
       previous: new THREE.Vector4(), center: new THREE.Vector3(), pitch: horizonPitch,
     };
-    for (const [i, pitch] of [288, 100, 20].entries()) {
+    for (const [i, pitch] of this.budget.pitches.entries()) {
       const field = this.takeGrid('thermal.field.' + i);
       const light = this.takeGrid('thermal.probes.' + i);
       this.grids.push({
@@ -730,7 +762,7 @@ export class ThermalVolume {
       const frame = u.uSolarFrame.value;
       frame.set(x.x, y.x, axis.x, x.y, y.y, axis.y, x.z, y.z, axis.z);
       device.queue.writeBuffer(this.solarBuffer, 0, packUniforms(packed, u));
-      dispatch(device, encoder, this.passes[5], this.solarBuffer, this.inputs, this.solarView, 'Cloud sun columns', [solarSide, solarSide, 1]);
+      dispatch(device, encoder, this.passes[5], this.solarBuffer, this.inputs, this.solarView, 'Cloud sun columns', [this.budget.solar, this.budget.solar, 1]);
     }
   }
 
@@ -767,6 +799,7 @@ export class ThermalVolume {
         minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, anisotropy: 1,
         origin: new THREE.Vector4(), shell: new THREE.Vector2() };
       probe.origin.copy(u.uLightOrigin.value);
+      probe.origin.w *= far.pitch / 288;
       probe.shell.set(u.uShellBase.value,u.uShellDepth.value);
       this.water.userData.reflectionGrid = probe;
     }
@@ -815,9 +848,9 @@ export class ThermalVolume {
       dispatch(device, encoder, this.passes[1], g.lightBuffer,
         [g.fieldView, this.sampler, parent?.lightView || this.horizon.fieldView], g.lightView, 'Cloud lighting ' + g.pitch, g.field.width);
       dispatch(device, encoder, this.passes[2], g.lightBuffer,
-        [g.lightView, this.sampler, g.fieldView], this.incidentView, 'Cloud scattering ' + g.pitch, fillSize);
+        [g.lightView, this.sampler, g.fieldView], this.incidentView, 'Cloud scattering ' + g.pitch, this.budget.fill);
       dispatch(device, encoder, this.passes[4], g.lightBuffer,
-        [this.incidentView, this.sampler], this.fillView, 'Cloud diffusion ' + g.pitch, fillSize);
+        [this.incidentView, this.sampler], this.fillView, 'Cloud diffusion ' + g.pitch, this.budget.fill);
       parent = g;
     }
   }

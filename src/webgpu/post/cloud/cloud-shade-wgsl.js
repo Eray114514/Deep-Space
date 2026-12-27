@@ -25,10 +25,10 @@ export const cloudShadeLayout = [
 ];
 
 export const cloudShadeWGSL = /* wgsl */`
-const SHADE_SIDE: f32 = ${shadeSide}.0;
 // The part of the light of a star that comes through to p. The footprint of the pixel
 // on the ground is so many metres across and as long as the vector tells.
 fn cloudShade(charts: texture_2d_array<f32>, linear: sampler, p: vec3f, star: vec3f, across: f32, along: vec3f) -> f32 {
+  let side = f32(textureDimensions(charts).x);
   let shell = U.uShadeShell;
   if (shell <= 0.0) { return 1.0; }
   // All that lies on one ray of light has the same shadow. It is written down where the
@@ -52,20 +52,20 @@ fn cloudShade(charts: texture_2d_array<f32>, linear: sampler, p: vec3f, star: ve
     let cells = vec2f(dot(u, east.xyz), dot(u, north.xyz)) * scale;
     let corners = U.uShadeCharts[i + 3u];
     let now = cells - corners.zw;
-    let room = min(min(now.x, now.y), SHADE_SIDE - max(now.x, now.y));
+    let room = min(min(now.x, now.y), side - max(now.x, now.y));
     if (room < 2.0) { continue; }
     let before = cells - corners.xy;
-    let known = min(min(before.x, before.y), SHADE_SIDE - max(before.x, before.y)) > 1.0;
+    let known = min(min(before.x, before.y), side - max(before.x, before.y)) > 1.0;
     let turn = select(1.0, up.w, known);
     let layers = vec2i(U.uShadeCharts[i + 4u].xy);
     let reach = vec2f(dot(along, east.xyz), dot(along, north.xyz)) * (scale / shell);
     var seen = 0.0;
     for (var k = 0; k < 4; k++) {
       let off = reach * (0.25 * f32(k) - 0.375);
-      seen += mix(textureSampleLevel(charts, linear, (before + off) / SHADE_SIDE, layers.x, 0.0).r,
-        textureSampleLevel(charts, linear, (now + off) / SHADE_SIDE, layers.y, 0.0).r, turn);
+      seen += mix(textureSampleLevel(charts, linear, (before + off) / side, layers.x, 0.0).r,
+        textureSampleLevel(charts, linear, (now + off) / side, layers.y, 0.0).r, turn);
     }
-    let share = rest * north.w * fit * smoothstep(2.0, 0.08 * SHADE_SIDE, room);
+    let share = rest * north.w * fit * smoothstep(2.0, 0.08 * side, room);
     light += share * 0.25 * seen;
     rest -= share;
   }

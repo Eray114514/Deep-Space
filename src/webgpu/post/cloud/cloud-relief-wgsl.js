@@ -20,7 +20,7 @@ const towerFoot = ['4200.0', '6400.0'];
 
 // A chart is the stereographic view of the sphere from the point opposite its
 // middle: true to shape, and neither way needs an angle.
-export const reliefFrameWGSL = /* wgsl */`
+export const reliefFrameWGSL = side => /* wgsl */`
 struct ReliefChart {
   east: vec3f,
   layer: f32,
@@ -32,7 +32,6 @@ struct ReliefChart {
   spare: vec2f,
 }
 
-const RELIEF_SIDE: f32 = ${reliefSide}.0;
 
 // Cells from the middle of a chart to where this direction meets it, and back.
 fn chartPlace(chart: ReliefChart, u: vec3f) -> vec2f {
@@ -53,20 +52,20 @@ fn chartCourse(chart: ReliefChart, u: vec3f, t: vec3f) -> vec2f {
 }
 // Cells from there to the nearest border of what is in store, below zero outside.
 fn chartRoom(chart: ReliefChart, cells: vec2f) -> f32 {
-  let room = min(cells - chart.first, chart.first + RELIEF_SIDE - cells);
+  let room = min(cells - chart.first, chart.first + ${side} - cells);
   return min(room.x, room.y);
 }
 // The cell in store at a texel of a texture with this many cells to the texel.
 fn chartCell(chart: ReliefChart, texel: vec2f, size: f32) -> vec2f {
   let at = texel * size - chart.first;
-  return chart.first + at - RELIEF_SIDE * floor(at / RELIEF_SIDE);
+  return chart.first + at - ${side} * floor(at / ${side});
 }
 `;
 
 // first: the binding of the charts of the tops. The light on them, the highest tops,
 // the frames of the charts and what floats above them follow.
 export const reliefLookupWGSL = first => /* wgsl */`
-${reliefFrameWGSL}
+${reliefFrameWGSL('reliefWidth()')}
 @group(0) @binding(${first}) var tRelief: texture_2d_array<f32>;
 @group(0) @binding(${first + 1}) var tReliefSun: texture_2d_array<f32>;
 @group(0) @binding(${first + 2}) var tReliefReach: texture_2d_array<f32>;
@@ -77,6 +76,7 @@ ${reliefFrameWGSL}
 // middle there, and how far the next one has taken over, for a wider place or at
 // the border.
 struct ReliefSpot { ring: i32, share: f32, cells: vec2f }
+fn reliefWidth() -> f32 { return 2.0 * f32(textureDimensions(tReliefSun).x); }
 fn reliefSpot(u: vec3f, width: f32) -> ReliefSpot {
   let fit = clamp(log2(max(width, 1.0) / ${reliefCell}.0) + 0.2, 0.0, ${reliefRings - 1}.0);
   let first = i32(floor(fit));
@@ -86,14 +86,14 @@ fn reliefSpot(u: vec3f, width: f32) -> ReliefSpot {
     let cells = chartPlace(chart, u);
     let room = chartRoom(chart, cells);
     if (room > 4.0) {
-      return ReliefSpot(ring, max(1.0 - smoothstep(4.0, 0.06 * RELIEF_SIDE, room),
+      return ReliefSpot(ring, max(1.0 - smoothstep(4.0, 0.06 * reliefWidth(), room),
         select(0.0, smoothstep(0.6, 1.0, fract(fit)), ring == first)), cells);
     }
   }
   return ReliefSpot(-1, 0.0, vec2f(0.0));
 }
 fn reliefTexel(tex: texture_2d_array<f32>, ring: i32, cells: vec2f) -> vec4f {
-  return textureSampleLevel(tex, sNoise, cells / RELIEF_SIDE, i32(reliefCharts[ring].layer), 0.0);
+  return textureSampleLevel(tex, sNoise, cells / reliefWidth(), i32(reliefCharts[ring].layer), 0.0);
 }
 // The same from both charts that share a spot at u, so many metres to the side.
 fn reliefShared(tex: texture_2d_array<f32>, spot: ReliefSpot, u: vec3f, push: vec3f) -> vec4f {
@@ -534,7 +534,7 @@ fn cloudView(rd: vec3f, t0: f32, t1: f32, met: ptr<function, array<vec2f, 3>>) -
     if (!inside) {
       let size = f32(${reachBlock} << u32(level));
       let block = floor(spot.cells / size);
-      let many = f32(${reliefSide / reachBlock} >> u32(level));
+      let many = f32(textureDimensions(tReliefReach, level).x);
       let most = textureLoad(tReliefReach, vec2i(block - many * floor(block / many)), i32(chart.layer), level).x + 260.0;
       if (h > most) {
         let edge = (block + step(vec2f(0.0), course)) * size;

@@ -1,3 +1,4 @@
+import { thermalBudget } from './thermal-budget.js';
 import { gamePrefs } from '../../../game-prefs.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 // The WebGPU presets share temporal ownership, atmospheric transport and
@@ -14,7 +15,7 @@ import { ThermalMarchPass } from './thermal-march-pass.js';
 import { thermalLayout, thermalShadow, thermalFieldTextures, thermalShadowTextures } from './thermal-field-wgsl.js';
 import { thermalNoise } from './thermal-noise.js';
 import { thermalTexture } from './thermal-forms.js';
-import { CloudLightVolume, gridSize } from './cloud-light-volume.js';
+import { CloudLightVolume } from './cloud-light-volume.js';
 import { CloudShade } from './cloud-shade.js';
 import { HillShade } from './hill-shade.js';
 import { OcclusionDepth } from '../../world/occlusion-depth.js';
@@ -274,6 +275,7 @@ export class LiteCloudPassWebGPU {
       uDetailNoise: { value: null },
       uCells: { value: null },
       tForecast: { value: null },
+      uForecastWindow: { value: new THREE.Vector4() },
       uParcelShift: { value: new THREE.Vector3() },
       uStudyAxis: { value: new THREE.Vector3() },
       uIsolated: { value: 0 },
@@ -423,7 +425,7 @@ export class LiteCloudPassWebGPU {
     };
 
     // The clouds' shadows on what lies below them, for the passes and materials there.
-    this.shade = new CloudShade(renderer);
+    this.shade = new CloudShade(renderer, thermalBudget(steps).shade);
     this.surfaceUniforms = { ...this.compositeUniforms, ...this.shade.uniforms, uShadowOn: shadow.uShadowOn, shade: this.shade.lent };
 
     // Material-like aliases for callers/diagnostics inspecting `.marchMaterial.uniforms` etc.
@@ -458,7 +460,7 @@ export class LiteCloudPassWebGPU {
 
   _createVolume(steps) {
     const model = new URLSearchParams(globalThis.location?.search || '').get('cloudModel');
-    this.volume = steps >= 96 && model !== 'classic' ? new ThermalVolume(this.renderer, this.marchUniforms) : null;
+    this.volume = (steps === 80 || steps >= 96) && model !== 'classic' ? new ThermalVolume(this.renderer, this.marchUniforms, thermalBudget(steps)) : null;
     this.compositeUniforms.uSmoothDeck.value = this.volume ? 0 : 1;
     this.resolveUniforms.uThermal.value = this.volume ? 1 : 0;
     this.lightVolume = this.volume || new CloudLightVolume(this.renderer, this.marchUniforms, steps);
@@ -524,10 +526,13 @@ export class LiteCloudPassWebGPU {
     }
     if (Number.isFinite(baseScale)) this.baseScale = THREE.MathUtils.clamp(baseScale, 0.2, 1);
     if (Number.isInteger(steps) && steps !== this.steps) {
-      if (gridSize(steps) !== this.lightVolume.size || (this.steps >= 96) !== (steps >= 96)) {
+      if (thermalBudget(this.steps) !== thermalBudget(steps) || steps === 80 || this.steps === 80) {
+        this.shade.dispose();
+        this.shade = new CloudShade(this.renderer, thermalBudget(steps).shade);
+        Object.assign(this.surfaceUniforms, this.shade.uniforms, { shade: this.shade.lent });
         this.historyValid = false;
         this._disposeListener();
-        this.lightVolume.releaseTargets();
+        if (!this.volume) this.lightVolume.releaseTargets();
         this.lightVolume.dispose();
         this.marchUniforms.uIsolated.value = 0;
         this.marchUniforms.uReference.value = 0;

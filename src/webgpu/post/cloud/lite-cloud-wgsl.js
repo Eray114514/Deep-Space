@@ -1,3 +1,4 @@
+import { thermalBudget } from './thermal-budget.js';
 // WGSL shaders for the WebGPU Lite Cloud pass:
 //   1. shadowShader    (sun-aligned cloud transmittance map, 1024x1024 with mipmaps)
 //   2. marchShader     (low-res 3-MRT shell march: radiance, aux depth-range, shaft loss)
@@ -286,7 +287,7 @@ fn hgPhase(mu: f32, g: f32) -> f32 {
 
 ${!thermal ? '' : !trace ? solarLookupWGSL : 'fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 { return cached; }'}
 ${shade ? hillSunWGSL(31) : thermal ? 'fn hillSun(p: vec3f) -> vec2f { return vec2f(1.0); }' : ''}
-${thermal ? thermalTraceWGSL : ''}
+${thermal ? thermalTraceWGSL(thermalBudget(steps)) : ''}
 
 fn cloudPhase(mu: f32, spread: f32) -> f32 {
   let broad = mix(hgPhase(mu, -0.26 * spread), hgPhase(mu, 0.74 * spread), 0.58);
@@ -856,7 +857,7 @@ ${shade ? /* wgsl */`
     let farEnd = min(outer.y, t0 + 900000.0);
     let span = t1 - t0 + select(0.0, farEnd - inner.y, farBank);
 
-${thermal ? thermalMarchWGSL(trace) : /* wgsl */`
+${thermal ? thermalMarchWGSL(trace, thermalBudget(steps).stride) : /* wgsl */`
     var weatherA: WeatherSample;
     var weatherB: WeatherSample;
     var weatherCell: i32 = -2;

@@ -184,8 +184,8 @@ try {
       maxBase: Math.max(...base) };
   });
   const { masks, columns, grids, models, ...errors } = result;
-  assert.deepEqual(models, [true, false, false, true], 'Only Ultra should use the volumetric cache');
-  assert.deepEqual(grids, [160 ** 3, 48 ** 3, 48 ** 3, 160 ** 3]);
+  assert.deepEqual(models, [true, false, true, true], 'Balanced must also use the volumetric cache');
+  assert.deepEqual(grids, [160 ** 3, 48 ** 3, 128 ** 3, 160 ** 3]);
   console.table(columns);
   const { temperate, marine, polar, arid, front, storm, desertStorm, layered } = columns;
   assert.ok(layered.upper > 0.02 && layered.gap < 0.001

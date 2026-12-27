@@ -17,7 +17,7 @@ export const QUALITY_PROFILES = Object.freeze({
     spaceRadianceResolution: 512, reflectionProbeResolution: 64,
   }),
   balanced: Object.freeze({
-    id: 'balanced', liteClouds: Object.freeze({ scale: 0.42, steps: 80, maxPixels: 400000 }), get label() { return t('quality.balanced'); }, dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
+    id: 'balanced', liteClouds: Object.freeze({ scale: 0.305, steps: 80, maxPixels: 244000 }), get label() { return t('quality.balanced'); }, dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
     shadowMap: 2048, shadowDistance: 350,
     sunCascades: Object.freeze({ splits: Object.freeze([24, 192, 1440]), resolution: 1024, terrainRange: 9000 }),
     indirectLight: Object.freeze({ stride: 3, taps: 5, traceSteps: 32 }),

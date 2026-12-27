@@ -7,6 +7,7 @@ import { cloudFieldBindingsWGSL, cloudFieldTextures, cloudWeatherWGSL } from './
 import { reliefLookupWGSL, reliefTextures } from './cloud-relief-wgsl.js';
 
 export const thermalLayout = [
+  ['uForecastWindow', 'vec4f'],
   ['uParcelShift', 'vec3f'],
   ['uIsolated', 'f32'],
   ['uStudyAxis', 'vec3f'],
@@ -593,6 +594,17 @@ ${thermalForecastWGSL}
 
 fn forecastUV(q: vec3f) -> vec2f {
   let chart = weatherAtlasUV(q);
+  let window = U.uForecastWindow;
+  if (window.z > 0.0) {
+    // Inside the window even the interpolation weights agree with the
+    // full forecast. Outside it only every third column is resident.
+    let size = vec2f(textureDimensions(tForecast, 0));
+    let place = chart * vec2f(window.z, window.z * 0.5 - 1.0) - vec2f(0.5, 0.0);
+    var delta = place - window.xy;
+    delta.x -= floor(delta.x / window.z) * window.z;
+    let whole = clamp(delta, vec2f(0.0), window.w * vec2f(1.0, 0.5));
+    return (whole + (delta - whole + vec2f(0.0, window.y)) / 3.0 + 0.5) / size;
+  }
   let rows = f32(textureDimensions(tForecast, 0).y);
   return vec2f(chart.x, (chart.y * (rows - 1.0) + 0.5) / rows);
 }
@@ -799,12 +811,13 @@ fn clearRun(q: vec3f, climb: f32) -> f32 {
   if (U.uIsolated > 0.0) { return 0.0; }
   let size = vec2f(textureDimensions(tForecast, 0));
   let chart = weatherAtlasUV(q);
-  let at = vec2i(0.5 * vec2f(chart.x * size.x, chart.y * (size.y - 1.0) + 0.5));
+  var at = vec2i(0.5 * vec2f(chart.x * size.x, chart.y * (size.y - 1.0) + 0.5));
+  if (U.uForecastWindow.z > 0.0) { at = vec2i(0.5 * forecastUV(q) * size); }
   let near = textureLoad(tForecast, min(at, vec2i(size) / 2 - 1), 3, 0);
   let r = length(q);
   let height = r - U.uShellBase;
   // Meridians draw together towards the poles.
-  let angle = vec3f(1.0, 4.0, 13.0) * (12.56637061 / size.x);
+  let angle = vec3f(1.0, 4.0, 13.0) * (12.56637061 / max(size.x, U.uForecastWindow.z));
   let reach = U.uShellBase * angle * max(vec3f(0.0), length(q.xz) / r - angle);
   let over = height - near.xyz - 485.0;
   let bend = climb * climb - 2.0 * over / r;
