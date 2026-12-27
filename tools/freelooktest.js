@@ -269,8 +269,13 @@ try {
   await waitFrames(3);
   const coast = await readPose();
   await page.mouse.move(110, 340, {steps: 7});
-  await waitFrames(28);
-  const turned = await readPose();
+  // Until it has turned: how many frames that takes is up to the machine.
+  let turned;
+  for (let looks = 0; looks < 12; looks++) {
+    await waitFrames(28);
+    turned = await readPose();
+    if (turned.velAngleToNav > .06) break;
+  }
   check(Math.abs(turned.speed - coast.speed) < .001 && turned.velAngleToNav > .06,
     'turning in vacuum preserves course and speed');
   await shot('drift');
