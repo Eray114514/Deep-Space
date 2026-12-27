@@ -1551,8 +1551,6 @@ fn water(p: vec3f, w: Column, width: f32) -> f32 {
   let d = water(U.uCameraLocal, thermalWeather(U.uCloudMat * U.uCameraLocal), 2.0);
   return vec4f(d, 0.0, 0.0, 1.0);` : /* wgsl */`
   let xy = U.uShadowCenter + (in.vUv * 2.0 - 1.0) * U.uShadowExtent;
-  let point = vec3f(xy, 1.0);
-  if (min(dot(U.uClipLeft, point), dot(U.uClipRight, point)) < 0.0) { return vec4f(1.0); }
   let sun = normalize(U.uSunDirection0);
   let origin = U.uShadowX * xy.x + U.uShadowY * xy.y;
   let top = shellHits(origin, sun, U.uShellTop);

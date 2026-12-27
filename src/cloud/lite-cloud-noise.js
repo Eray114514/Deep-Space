@@ -4,17 +4,11 @@
 //     G: high-frequency Worley for edge erosion
 //     B: low-frequency value noise for thickness and coverage breakup
 //     A: mid-frequency Perlin-Worley for orbital & mesoscale band continuity
-//   Detail noise (liteCloudDetailNoiseTexture):
-//     R: cotton Perlin turbulence (zero-centered folding)
-//     G: crisp multi-octave Worley billows (cauliflower lobes)
-//     B: curling 3D wisp filaments (trailing vapour tendrils)
-//     A: fine Perlin-Worley micro-erosion & cirrus fibres
 // Seeded and deterministic. It only shapes pixels: nothing in the canonical
 // universe (terrain, weather, names) reads it, so it owns its own RNG.
 import * as THREE from 'three';
 
 export const LITE_CLOUD_NOISE_SIZE = 64;
-export const LITE_CLOUD_DETAIL_SIZE = 64;
 
 function makeSeededRng(initialSeed) {
   let seed = initialSeed | 0;
@@ -146,66 +140,6 @@ export function buildLiteCloudNoise(N = LITE_CLOUD_NOISE_SIZE) {
   return normalizeChannelsToRGBA(channels, n);
 }
 
-export function buildLiteCloudDetailNoise(N = LITE_CLOUD_DETAIL_SIZE) {
-  const rnd = makeSeededRng(0x91e7a24f);
-  const { valueField, pointField, sampleValue } = makeNoiseSamplers(rnd);
-  const p3 = valueField(3), p6 = valueField(6), p12 = valueField(12);
-  const p4a = valueField(4), p4b = valueField(4), b2x = valueField(2), b2y = valueField(2), b2z = valueField(2);
-  const w4 = pointField(4, N), w8 = pointField(8, N), w16 = pointField(16, N);
-  const n = N * N * N;
-  const channels = [new Float32Array(n), new Float32Array(n), new Float32Array(n), new Float32Array(n)];
-  let idx = 0;
-  for (let k = 0; k < N; k++) {
-    for (let j = 0; j < N; j++) {
-      for (let i = 0; i < N; i++, idx++) {
-        const x = (i + 0.5) / N, y = (j + 0.5) / N, z = (k + 0.5) / N;
-        // R: Cottony multi-octave turbulence (folds smooth shapes into cumulus edges)
-        const v3 = sampleValue(p3, 3, x, y, z);
-        const v6 = sampleValue(p6, 6, x, y, z);
-        const v12 = sampleValue(p12, 12, x, y, z);
-        channels[0][idx] = v3 * 0.52 + v6 * 0.31 + v12 * 0.17;
-
-        // G: Crisp multi-scale cauliflower Worley billows
-        const wg4 = w4[idx];
-        const wg8 = w8[idx];
-        const wg16 = w16[idx];
-        channels[1][idx] = wg4 * 0.54 + wg8 * 0.31 + wg16 * 0.15;
-
-        // B: Curling 3D wisp filaments formed by intersection of two domain-warped sheets
-        const wx = sampleValue(b2x, 2, x + 0.31, y + 0.11, z + 0.73) - 0.5;
-        const wy = sampleValue(b2y, 2, x + 0.67, y + 0.43, z + 0.19) - 0.5;
-        const wz = sampleValue(b2z, 2, x + 0.13, y + 0.89, z + 0.47) - 0.5;
-        const px = x + wx * 0.14, py = (y + wy * 0.14) * 2.0, pz = z + wz * 0.14;
-        const sA = (sampleValue(p4a, 4, px, py, pz) - 0.5) * 2.0;
-        const sB = (sampleValue(p4b, 4, px + 0.37, py + 0.71, pz + 0.19) - 0.5) * 2.0;
-        const dist = Math.hypot(sA, sB);
-        channels[2][idx] = Math.max(0, 1.0 - dist / 0.42);
-
-        // A: Fine Perlin-Worley micro-erosion & cirrus fibres
-        channels[3][idx] = v6 * 0.42 + wg8 * 0.36 + wg16 * 0.22;
-      }
-    }
-  }
-  return normalizeChannelsToRGBA(channels, n);
-}
-
-// F2 - F1 vanishes where neighbouring cells meet. Bake two scales of
-// wall distance and core strength so the entire sun march can reuse them.
-export function buildCloudCells(n = LITE_CLOUD_NOISE_SIZE) {
-  const { pointField } = makeNoiseSamplers(makeSeededRng(0x7312acde));
-  const data = new Uint8Array(n ** 3 * 4);
-  for (const [channel, count] of [[0, 5], [2, 9]]) {
-    const second = new Float64Array(n ** 3).fill(Infinity);
-    const cores = pointField(count, n, second);
-    for (let i = 0; i < cores.length; i++) {
-      const wall = Math.sqrt(second[i]) - (1 - cores[i]);
-      data[i * 4 + channel] = Math.round(Math.min(1, wall * 2.5) * 255);
-      data[i * 4 + channel + 1] = Math.round(Math.max(0, cores[i]) * 255);
-    }
-  }
-  return data;
-}
-
 function noiseTexture(name, build, size) {
   const texture = new THREE.Data3DTexture(build(size), size, size, size);
   texture.name = name;
@@ -220,16 +154,8 @@ function noiseTexture(name, build, size) {
   return texture;
 }
 
-let shared, sharedDetail, sharedCells;
+let shared;
 
 export function liteCloudNoiseTexture() {
   return shared ??= noiseTexture('lite-cloud.noise', buildLiteCloudNoise, LITE_CLOUD_NOISE_SIZE);
-}
-
-export function liteCloudDetailNoiseTexture() {
-  return sharedDetail ??= noiseTexture('lite-cloud.detail-noise', buildLiteCloudDetailNoise, LITE_CLOUD_DETAIL_SIZE);
-}
-
-export function liteCloudCellTexture() {
-  return sharedCells ??= noiseTexture('lite-cloud.cells', buildCloudCells, LITE_CLOUD_NOISE_SIZE);
 }

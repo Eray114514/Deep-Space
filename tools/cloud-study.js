@@ -20,7 +20,6 @@ const options = {
   hours: Number(option('time', 53.039775160270636)),
   planet: Number(option('planet', 0)),
   quality: option('quality', 'ultra'),
-  engine: option('engine', ''),
   fsr: option('fsr', flag('plain') ? 'off' : 'native'),
   plain: flag('plain'),
   sun: flag('sun') ? Number(option('sun')) : null,
@@ -81,7 +80,6 @@ try {
     time: options.hours, freeze: options.live ? 0 : 1,
   });
   if (options.plain) query.set('post', '0');
-  if (options.engine) query.set('cloudModel', options.engine);
   await page.goto(`http://127.0.0.1:${port}/?${query}`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 180000 });
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility:hidden !important; }' });

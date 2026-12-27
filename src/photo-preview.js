@@ -297,7 +297,6 @@ export class PhotoPreview {
       const { steps, baseScale, maxPixels, scale } = cloud;
       this.cloud = { steps, baseScale, maxPixels, scale };
       this.hadShade = !!cloud.shade?.map;
-      this.hadVolume = !!cloud.volume;
     }
     if (this.grown) fields.farFlora.planet.flora.trees.raised = this.grown;
     this.grown = null;
@@ -415,11 +414,9 @@ export class PhotoPreview {
     this.restoreCloud?.();
     if (this.cloud) {
       const cloud = pipeline.cloudPass;
-      const cells = !this.hadVolume && cloud.volume && cloud.marchUniforms.uCells.value;
       cloud.maxPixels = this.cloud.maxPixels;
       cloud.setQuality(this.cloud);
       if (!this.hadShade) cloud.shade?.releaseTargets();
-      if (cells && cells !== cloud.marchUniforms.uCells.value) cells.dispose();
     }
     this.context.apply(base, fields);
     this.fields = null;

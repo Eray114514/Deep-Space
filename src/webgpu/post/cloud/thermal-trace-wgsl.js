@@ -1,5 +1,5 @@
 // The cloud pass shares ray generation, atmospheric transport, eclipses,
-// scene depth, shafts, precipitation and temporal reprojection between models.
+// scene depth, shafts, precipitation and temporal reprojection.
 import {
   horizonPitch, leapSide, sightColumns, sightFirst, sightRows, solarStep, solarWidth,
 } from './thermal-volume.js';
@@ -1188,7 +1188,7 @@ export const thermalFarWGSL = packed => /* wgsl */`
 // motion actually separates the old and new ray. Camera rotation alone
 // does not shear a column of translucent water.
 export const thermalResolveWGSL = /* wgsl */`
-  if (U.uThermal > 0.0) {
+  {
     var old = sampleHistoryCatmullRom(uv, 0.0, 0.010);
     if (old.a < 0.0) { return spatial; }
     let displacement = max(length(cross(U.uDeckCameraDelta, rd)), 0.15 * length(U.uDeckCameraDelta));

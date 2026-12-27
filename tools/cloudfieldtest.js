@@ -2,12 +2,13 @@
 // without relying on the player's current quality or GPU.
 import assert from 'node:assert/strict';
 import { Vector3 } from 'three';
-import { buildLiteCloudNoise, buildLiteCloudDetailNoise } from '../src/cloud/lite-cloud-noise.js';
+import { buildLiteCloudNoise } from '../src/cloud/lite-cloud-noise.js';
 import { decodeSynopticCoverage } from '../src/cloud/weather-atlas.js';
 import { BREAKUP } from '../src/webgpu/post/cloud/cloud-field-wgsl.js';
 import { LiteCloudPassWebGPU } from '../src/webgpu/post/cloud/lite-cloud-pass.js';
 
-for (const build of [buildLiteCloudNoise, buildLiteCloudDetailNoise]) {
+{
+  const build = buildLiteCloudNoise;
   const n = 17;
   const data = build(n);
   assert.equal(data.length, n ** 3 * 4);

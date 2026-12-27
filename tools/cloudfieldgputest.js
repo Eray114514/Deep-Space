@@ -15,24 +15,18 @@ try {
   const result = await page.evaluate(async () => {
     const { Vector3 } = await import('three');
     const { LiteCloudPassWebGPU } = await import('/src/webgpu/post/cloud/lite-cloud-pass.js');
-    const { cloudFieldWGSL, frontCoverageWGSL } = await import('/src/webgpu/post/cloud/cloud-field-wgsl.js');
-    const { buildLiteCloudNoise, buildCloudCells } = await import('/src/cloud/lite-cloud-noise.js');
+    const { cloudWeatherWGSL, frontCoverageWGSL } = await import('/src/webgpu/post/cloud/cloud-field-wgsl.js');
+    const { buildLiteCloudNoise } = await import('/src/cloud/lite-cloud-noise.js');
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
-    // Both the atlas writer and the ray lookup specialize their slice
-    // addressing. Exercise a live quality switch in both directions.
+    // A photo preview may switch the grid and ray storage in either direction.
     const clouds = new LiteCloudPassWebGPU({ backend: { device } }, null, null);
     const grids = [];
-    const models = [];
-    for (const steps of [96, 56, 80, 96]) {
+    const layers = [];
+    for (const steps of [96, 56, 80, 88, 96]) {
       clouds.setQuality({ steps });
       await clouds.checkCompilation();
-      models.push(Boolean(clouds.volume));
-      if (clouds.volume) {
-        grids.push(clouds.volume.size ** 3);
-      } else {
-        const { width, height } = clouds.lightVolume.targets[0];
-        grids.push(width * height);
-      }
+      grids.push(clouds.volume.size);
+      layers.push(clouds.marchPass.layers);
     }
     clouds.dispose();
     const points = [new Vector3(0, 1, 0), new Vector3(0, -1, 0),
@@ -64,8 +58,6 @@ try {
       uDetailNoise: { value: { image: { width: n, data: noise } } } };
     const reference = points.map(p => pass.weatherSampleAt(p));
     const c = Math.cos(0.63), s = Math.sin(0.63);
-    // Identical directions, noise and potential isolate the climate response.
-    const climates = ['temperate', 'marine', 'polar', 'arid', 'front', 'storm', 'desertStorm', 'layered'];
     const code = /* wgsl */`
       struct Params {
         uCloudMat: mat3x3f, uSynoptic: f32, uShellBase: f32, uShellDepth: f32,
@@ -77,41 +69,13 @@ try {
         ${matrix(0)}, ${matrix(16)});
       @group(0) @binding(0) var uCloudTex: texture_2d<f32>;
       @group(0) @binding(1) var uSurfaceTex: texture_2d<f32>;
-      @group(0) @binding(2) var uNoise: texture_3d<f32>;
-      @group(0) @binding(3) var sNoise: sampler;
-      @group(0) @binding(4) var<storage, read_write> data: array<vec4f>;
-      @group(0) @binding(5) var uDetailNoise: texture_3d<f32>;
-      @group(0) @binding(6) var sDetailNoise: sampler;
-      @group(0) @binding(7) var uCells: texture_3d<f32>;
-      ${cloudFieldWGSL}
+      @group(0) @binding(2) var<storage, read_write> data: array<vec4f>;
+      @group(0) @binding(3) var uDetailNoise: texture_3d<f32>;
+      @group(0) @binding(4) var sDetailNoise: sampler;
+      ${cloudWeatherWGSL}
       ${frontCoverageWGSL}
       @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
-        let index = id.y * ${points.length}u + id.x;
-        let p = normalize(data[index].xyz);
-        if (id.y > 0u) {
-          let desert = id.y == 4u || id.y == 7u;
-          // Compare identical marine columns with and without upper moisture.
-          let layered = id.y == 8u;
-          U.uClimate = vec3f(vec3<bool>(id.y == 2u || layered, id.y == 3u, desert));
-          let front = id.y >= 5u && !layered;
-          let tower = id.y >= 6u && !layered;
-          let weather = WeatherSample(0.84, 0.0, select(0.8, 0.05, tower),
-            select(0.10, 0.82, tower), 0.0, select(0.4, 1.0, layered),
-            select(0.04, 0.95, front), select(0.58, 0.86, tower), select(0.0, 0.5, front));
-          applyCloudWeather(weather);
-          var column = vec4f(0.0);
-          for (var k = 0; k < 32; k++) {
-            let h = (f32(k) + 0.5) / 32.0;
-            let pos = p * (U.uShellBase + h * U.uShellDepth);
-            let d = cloudDensity(pos, weather.cov, 2, 1.0, 0.0);
-            column.x += d;
-            if (h > 0.30) { column.y += d; }
-            if (h > 0.30 && h < 0.47) { column.w += d; }
-            if (d > 0.03) { column.z = h; }
-          }
-          data[index] = column;
-          return;
-        }
+        let p = normalize(data[id.x].xyz);
         let w = weatherSampleAt(p * (U.uShellBase + liftAt(p)));
         let distance = 66000.0 + f32(id.x) * 64.0;
         // A cirrus sheet in front of low clouds, and an isolated thin wisp.
@@ -142,15 +106,13 @@ try {
     };
     const weather = texture(atlas, [width, height], '2d');
     const volume = texture(noise, [n, n, n], '3d', 3);
-    const cells = texture(buildCloudCells(64), [64, 64, 64], '3d');
     const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear',
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
-    const size = points.length * 16 * (1 + climates.length);
+    const size = points.length * 16;
     const buffer = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     const read = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const directions = points.flatMap(p => [...p.toArray(), 0]);
-    const input = new Float32Array(size / 4);
-    for (let i = 0; i <= climates.length; i++) input.set(directions, i * directions.length);
+    const input = new Float32Array(directions);
     device.queue.writeBuffer(buffer, 0, input);
     const module = device.createShaderModule({ code });
     const faults = (await module.getCompilationInfo()).messages.filter(m => m.type === 'error')
@@ -159,12 +121,12 @@ try {
     const pipeline = await device.createComputePipelineAsync({ layout: 'auto',
       compute: { module, entryPoint: 'main' } });
     const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
-      entries: [weather, weather, volume, sampler, { buffer }, volume, sampler, cells].map((resource, binding) => ({ binding, resource })) });
+      entries: [weather, weather, { buffer }, volume, sampler].map((resource, binding) => ({ binding, resource })) });
     const encoder = device.createCommandEncoder();
     const compute = encoder.beginComputePass();
     compute.setPipeline(pipeline);
     compute.setBindGroup(0, group);
-    compute.dispatchWorkgroups(points.length / 64, 1 + climates.length);
+    compute.dispatchWorkgroups(points.length / 64);
     compute.end();
     encoder.copyBufferToBuffer(buffer, 0, read, 0, size);
     device.queue.submit([encoder.finish()]);
@@ -173,32 +135,14 @@ try {
     const cover = reference.map((w, i) => Math.abs(w.cover - data[i * 4]));
     const base = reference.map((w, i) => Math.abs(w.cloudBaseAlt - data[i * 4 + 1]));
     const masks = [2, 3].map(channel => reference.map((_, i) => data[i * 4 + channel]));
-    const columns = Object.fromEntries(climates.map((key, j) => {
-      const mean = channel => points.reduce((sum, _, i) =>
-        sum + data[4 * ((j + 1) * points.length + i) + channel], 0) / points.length;
-      return [key, { density: mean(0), upper: mean(1), height: mean(2), gap: mean(3) }];
-    }));
     read.unmap();
     device.destroy();
-    return { masks, columns, grids, models, maxCover: Math.max(...cover), meanCover: cover.reduce((a, b) => a + b) / cover.length,
+    return { masks, grids, layers, maxCover: Math.max(...cover), meanCover: cover.reduce((a, b) => a + b) / cover.length,
       maxBase: Math.max(...base) };
   });
-  const { masks, columns, grids, models, ...errors } = result;
-  assert.deepEqual(models, [true, true, true, true], 'Balanced must also use the volumetric cache');
-  assert.deepEqual(grids, [160 ** 3, 128 ** 3, 128 ** 3, 160 ** 3]);
-  console.table(columns);
-  const { temperate, marine, polar, arid, front, storm, desertStorm, layered } = columns;
-  assert.ok(layered.upper > 0.02 && layered.gap < 0.001
-    && Math.abs(layered.density - layered.upper - marine.density) < 0.001,
-    'A detached middle deck should leave a clear interval and preserve the marine layer below');
-  assert.ok(marine.density > polar.density * 1.4 && polar.density > 0.1,
-    'Marine banks should be denser than cold broken sheets');
-  assert.ok(arid.density > 0 && arid.density < temperate.density * 0.4,
-    'Dry weather should leave scattered low clouds');
-  assert.ok(front.height > 1.5 * marine.height && front.density > marine.density * 1.5,
-    'Wet frontal overcast must be thicker than a marine inversion');
-  assert.ok(storm.upper > 0.6 && desertStorm.upper > 0.5 && front.upper < storm.upper * 0.2,
-    'Moist convection should break through the cap even on a dry world');
+  const { masks, grids, layers, ...errors } = result;
+  assert.deepEqual(grids, [160, 128, 128, 160, 160]);
+  assert.deepEqual(layers, [6, 4, 4, 6, 6]);
   console.log('CPU vs WebGPU weather errors', errors);
   assert.ok(result.meanCover < 0.004 && result.maxCover < 0.025 && result.maxBase < 12);
   for (const mask of masks) {

@@ -26,7 +26,7 @@ export class ThermalMarchPass extends WgslPass {
   constructor(renderer, options, steps, volume) {
     const layers = thermalBudget(steps).packed ? 4 : 6;
     const shared = { ...options, layout: thermalMarchLayout };
-    const source = stage => makeCloudMarchWGSL({ steps, thermal: true, stage });
+    const source = stage => makeCloudMarchWGSL({ steps, stage });
     const data = { value: null };
     super(renderer, {
       ...shared,
