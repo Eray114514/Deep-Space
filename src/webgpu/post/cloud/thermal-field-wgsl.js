@@ -589,12 +589,13 @@ fn gathered(place: vec3f, whole: Column) -> Column {
 }
 `;
 
-export const thermalFieldWGSL = /* wgsl */`
+// Full-size forecasts never move. Keep the extra address calculation
+// out of the density loop on tiers that always hold the entire atlas.
+export const makeThermalFieldWGSL = windowed => /* wgsl */`
 ${thermalForecastWGSL}
 
-fn forecastUV(q: vec3f) -> vec2f {
-  let chart = weatherAtlasUV(q);
-  let window = U.uForecastWindow;
+fn chartUV(chart: vec2f) -> vec2f {
+  ${windowed ? /* wgsl */`let window = U.uForecastWindow;
   if (window.z > 0.0) {
     // Inside the window even the interpolation weights agree with the
     // full forecast. Outside it only every third column is resident.
@@ -604,10 +605,11 @@ fn forecastUV(q: vec3f) -> vec2f {
     delta.x -= floor(delta.x / window.z) * window.z;
     let whole = clamp(delta, vec2f(0.0), window.w * vec2f(1.0, 0.5));
     return (whole + (delta - whole + vec2f(0.0, window.y)) / 3.0 + 0.5) / size;
-  }
+  }` : ''}
   let rows = f32(textureDimensions(tForecast, 0).y);
   return vec2f(chart.x, (chart.y * (rows - 1.0) + 0.5) / rows);
 }
+fn forecastUV(q: vec3f) -> vec2f { return chartUV(weatherAtlasUV(q)); }
 // The same column with the storms of another place not far from it.
 fn stormedAt(column: Column, q: vec3f, uv: vec2f, near: f32) -> Column {
   var w = column;
@@ -811,13 +813,14 @@ fn clearRun(q: vec3f, climb: f32) -> f32 {
   if (U.uIsolated > 0.0) { return 0.0; }
   let size = vec2f(textureDimensions(tForecast, 0));
   let chart = weatherAtlasUV(q);
-  var at = vec2i(0.5 * vec2f(chart.x * size.x, chart.y * (size.y - 1.0) + 0.5));
-  if (U.uForecastWindow.z > 0.0) { at = vec2i(0.5 * forecastUV(q) * size); }
+  ${windowed ? /* wgsl */`let at = vec2i(0.5 * chartUV(chart) * size);
+  let columns = max(size.x, U.uForecastWindow.z);` : /* wgsl */`let at = vec2i(0.5 * vec2f(chart.x * size.x, chart.y * (size.y - 1.0) + 0.5));
+  let columns = size.x;`}
   let near = textureLoad(tForecast, min(at, vec2i(size) / 2 - 1), 3, 0);
   let r = length(q);
   let height = r - U.uShellBase;
   // Meridians draw together towards the poles.
-  let angle = vec3f(1.0, 4.0, 13.0) * (12.56637061 / max(size.x, U.uForecastWindow.z));
+  let angle = vec3f(1.0, 4.0, 13.0) * (12.56637061 / columns);
   let reach = U.uShellBase * angle * max(vec3f(0.0), length(q.xz) / r - angle);
   let over = height - near.xyz - 485.0;
   let bend = climb * climb - 2.0 * over / r;
@@ -1513,6 +1516,8 @@ fn vapourInColumn(q: vec3f, field: f32, width: f32, column: Column) -> f32 {
 }
 
 `;
+
+export const thermalFieldWGSL = makeThermalFieldWGSL(true);
 
 // The per-column forecast replaces both input atlases in the field
 // evaluator. Only the producer and precipitation sample the raw pair.

@@ -4,7 +4,7 @@ import {
   horizonPitch, leapSide, sightColumns, sightFirst, sightRows, solarStep, solarWidth,
 } from './thermal-volume.js';
 
-export const solarLookupWGSL = /* wgsl */`
+export const solarLookupWGSL = columns => /* wgsl */`
 @group(0) @binding(25) var tSolarBeam: texture_3d<f32>;
 
 fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 {
@@ -12,7 +12,7 @@ fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 {
   let reach = t / max(scale, 0.001);
   if (scale <= 0.0 || reach > 10800.0) { return cached; }
   let coords = transpose(U.uSolarFrame) * q;
-  let width = ${solarWidth * 208}.0 / f32(textureDimensions(tSolarBeam).x);
+  let width = f32(${solarWidth(columns)});
   let pitch = scale * vec3f(width, width, ${solarStep}.0);
   let uv = (coords / pitch - U.uSolarOrigin.xyz) / vec3f(textureDimensions(tSolarBeam)) + 0.5;
   let border = 0.5 - max(max(abs(uv.x - 0.5), abs(uv.y - 0.5)), abs(uv.z - 0.5));

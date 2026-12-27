@@ -18,7 +18,7 @@ import {
   surfaceShadow,
   frontCoverageWGSL,
 } from './cloud-field-wgsl.js';
-import { thermalFieldWGSL, thermalLayout } from './thermal-field-wgsl.js';
+import { makeThermalFieldWGSL, thermalLayout } from './thermal-field-wgsl.js';
 import { farViewWGSL } from './far-deck-wgsl.js';
 import { reliefLookupWGSL, reliefViewWGSL } from './cloud-relief-wgsl.js';
 import { DROP_FALL_SPEED } from '../../../weather/wind.js';
@@ -131,7 +131,7 @@ ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
 ${makeAtmosphereTransportWGSL()}
 ${ringShadowWGSL}
-${thermalFieldWGSL}
+${makeThermalFieldWGSL(budget.forecast < 2048)}
 ${shadowLookupWGSL}
 var<private> gOverhead: f32;
 
@@ -147,7 +147,7 @@ fn hgPhase(mu: f32, g: f32) -> f32 {
   return ((1.0 - g2) / (4.0 * PI)) * r * r * r;
 }
 
-${!trace ? solarLookupWGSL : 'fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 { return cached; }'}
+${!trace ? solarLookupWGSL(budget.solar) : 'fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 { return cached; }'}
 ${shade ? hillSunWGSL(31) : 'fn hillSun(p: vec3f) -> vec2f { return vec2f(1.0); }'}
 ${thermalTraceWGSL(budget)}
 

@@ -174,7 +174,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 // The last part of the solar ray can pass through a narrow gap in a
 // separate bank. Integrating down the sun axis avoids filtering the
 // gap shut at each handoff between the three view-centred grids.
-export const solarWidth = 112;
+export const solarWidth = columns => 112 * 208 / columns;
 export const solarStep = 185;
 const solarCode = width => /* wgsl */`
 ${header}
@@ -550,7 +550,7 @@ export class ThermalVolume {
   constructor(renderer, uniforms, budget = thermalBudget(96)) {
     this.budget = budget;
     // Keep the sunward extent fixed as the sampling grid changes.
-    const width = solarWidth * 208 / budget.solar;
+    const width = solarWidth(budget.solar);
     this.targets = gridTargets(budget);
     this.uniforms = uniforms;
     this.renderer = renderer;
