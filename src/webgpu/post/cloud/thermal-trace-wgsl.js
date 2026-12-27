@@ -707,9 +707,12 @@ fn skipAir(t: f32, interval: f32, distance: f32, cell: f32, ceiling: f32, compac
 
 export function thermalMarchWGSL(deferred, stride) {
   // Neighbouring density samples in the near volume share the slowly
-  // varying weather, never the erosion or the updraft. Limit the hold
+  // varying weather, never the erosion or the updraft. Limit the extra hold
   // to two percent of a forecast cell on the equator and 128 m.
-  const reuse = stride === 1 ? '0.02 * at' : 'max(0.02 * at, min(128.0, 0.00006 * U.uShellBase))';
+  // At full precision, stop extending the interval within 2.4 km of a pole.
+  const reuse = stride === 1
+    ? 'max(0.02 * at, min(48.0, 0.000024 * max(0.0, length((U.uCloudMat * ro).xz) - 2400.0)))'
+    : 'max(0.02 * at, min(128.0, 0.00006 * U.uShellBase))';
   const weatherHere = /* wgsl */`if (fine || abs(at - asked) > 2000.0) {
           chart = forecastUV(q);
           asked = at;
