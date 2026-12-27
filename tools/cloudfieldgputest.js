@@ -28,6 +28,24 @@ try {
       grids.push(clouds.volume.size);
       layers.push(clouds.marchPass.layers);
     }
+    // Compilation alone cannot detect an extra statically-used texture
+    // missing from the automatic pipeline layout at draw time.
+    device.pushErrorScope('validation');
+    const tiny = (dimension, depth, usage = GPUTextureUsage.TEXTURE_BINDING) =>
+      device.createTexture({ dimension, size: [1, 1, depth], format: 'rgba8unorm', usage });
+    const output = tiny('2d', 1, GPUTextureUsage.RENDER_ATTACHMENT);
+    const field = tiny('3d', 1);
+    const chart = tiny('2d', 7);
+    const frames = device.createBuffer({ size: 1024, usage: GPUBufferUsage.STORAGE });
+    const shadow = clouds.shadowPass;
+    for (const key of ['uNoise', 'uDetailNoise', 'uCells']) shadow.uniforms[key].value = field;
+    for (const key of ['tForecast', 'tReliefSun', 'tReliefVeil']) shadow.uniforms[key].value = chart;
+    shadow.uniforms.tReliefCharts.value = frames;
+    await shadow.prewarmAsync('rgba8unorm');
+    shadow.render(output);
+    const error = await device.popErrorScope();
+    if (error) throw new Error(error.message);
+    for (const item of [output, field, chart, frames]) item.destroy();
     clouds.dispose();
     const points = [new Vector3(0, 1, 0), new Vector3(0, -1, 0),
       new Vector3(1, 0, 1e-6), new Vector3(1, 0, -1e-6)];
