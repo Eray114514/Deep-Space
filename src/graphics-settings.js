@@ -5,7 +5,7 @@ export const GRAPHICS_SETTINGS_VERSION = 1;
 
 export const QUALITY_PROFILES = Object.freeze({
   performance: Object.freeze({
-    id: 'performance', liteClouds: Object.freeze({ scale: 0.2, steps: 56, maxPixels: 94000 }), get label() { return t('quality.performance'); }, dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
+    id: 'performance', liteClouds: Object.freeze({ scale: 0.2, steps: 56, maxPixels: 82944 }), get label() { return t('quality.performance'); }, dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
     shadowMap: 1024, shadowDistance: 180,
     sunCascades: Object.freeze({ splits: Object.freeze([32, 720]), resolution: 768, terrainRange: 6000 }),
     indirectLight: Object.freeze({ stride: 0, taps: 0, traceSteps: 0 }),
