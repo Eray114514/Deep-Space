@@ -11,6 +11,7 @@ import {
 import { openSky } from '../../../atmosphere-sky-light.js';
 import { WgslPass } from '../wgsl-pass.js';
 import { bindSurfaceLight } from '../common/surface-light.js';
+import { bindHaze, hazeUniforms } from '../common/haze-in-air.js';
 import { landSkyUniforms } from '../../world/land-sky.js';
 import { LOOK } from '../common/look.js';
 import { chartedLightingLayout } from '../cloud/cloud-field-wgsl.js';
@@ -65,6 +66,7 @@ export class AtmospherePassWebGPU {
       tSurfaceDepth: { value: null },
       lights: { value: null },
       ...landSkyUniforms(),
+      ...hazeUniforms(),
       uShadowTint: { value: new THREE.Color() },
       uAoStrength: { value: 0 },
       uWhiten: { value: 0 },
@@ -173,6 +175,7 @@ export class AtmospherePassWebGPU {
     u.uBetaRayleigh.value.fromArray(profile.rayleigh);
     u.uBetaOzone.value.fromArray(profile.ozoneAbsorption);
     u.uMieAsymmetry.value = profile.mie.asymmetry ?? 0.8;
+    u.uNeedles.value = this.activePlanet.type === 'ice' ? 1 : 0;
     u.uDensityScale.value = densityScale;
     u.uLevelPath.value = profile.levelPath;
     u.uGroundAlbedo.value.copy(groundAlbedo(this.activePlanet));
@@ -325,6 +328,7 @@ export class AtmospherePassWebGPU {
     u.uAoStrength.value = ao?.uAoStrength.value ?? 0;
     if (ao) u.uShadowTint.value.copy(ao.uShadowTint.value);
     bindSurfaceLight(this.renderer, u);
+    bindHaze(this.renderer, u, readBuffer?.width ?? 0, readBuffer?.height ?? 0);
     for (const key of surfaceInputs) this.pass.uniforms[key] = surface?.[key];
     this.pass.render(writeBuffer, { encoder });
   }

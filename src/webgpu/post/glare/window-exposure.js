@@ -142,12 +142,13 @@ export class WindowExposure {
    * gone out to the world, and the whole picture over to its exposure and print; day and
    * orbit: how much of the print for daylight, and of that for a world from
    * above its air; reach: the height above it, in metres; near: 1 on its ground;
-   * sun: how far the sun is up, for the film's meter. Returns what to expose at.
+   * sun: how far the sun is up, for the film's meter; deep: how much darker than most
+   * the land is by nature. Returns what to expose at.
    */
-  follow(dt, { reference, cabin, daylight, sun, door = 0, day = 0, orbit = 0, reach = 1, near = 0 }) {
+  follow(dt, { reference, cabin, daylight, sun, deep = 0, door = 0, day = 0, orbit = 0, reach = 1, near = 0 }) {
     if (!this.active) this.scene = this.bright = 0;
     this.active = true;
-    if (this.scene > 0) this.stops = approachExposure(this.stops, printBias(this.scene, reference, daylight, this.printed, sun, this.bright), dt);
+    if (this.scene > 0) this.stops = approachExposure(this.stops, printBias(this.scene, reference, daylight, this.printed, sun, this.bright, deep), dt);
     this.exposure = reference * 2 ** this.stops;
     this.#holdBack(dt, orbit);
     const film = Math.max(cabin, 1e-6) * (this.exposure / Math.max(cabin, 1e-6)) ** door;

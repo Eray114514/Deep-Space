@@ -242,7 +242,7 @@ export class GlarePassWebGPU {
    * atmosphere: 0 in space .. 1 inside a sunlit atmosphere (the lit sky
    * raises the adaptation key and takes over the long glare tail).
    */
-  adapt(dt, { atmosphere = 0, reference = 1, daylight = 0, film = 0, sun } = {}) {
+  adapt(dt, { atmosphere = 0, reference = 1, daylight = 0, film = 0, sun, deep = 0 } = {}) {
     const air = Math.min(1, Math.max(0, atmosphere));
     this.air = air;
     this.tailScale = 1 - 0.8 * air;
@@ -261,7 +261,7 @@ export class GlarePassWebGPU {
     this.logExposure += (targetLog - this.logExposure) * k;
     // (after a cut hold the iris until the first reading is in)
     if (this.meteredScene > 0 || !(daylight > 0)) {
-      this.sceneStops = approachExposure(this.sceneStops, printBias(this.meteredScene, reference, daylight, film, sun, this.meteredBright), dt);
+      this.sceneStops = approachExposure(this.sceneStops, printBias(this.meteredScene, reference, daylight, film, sun, this.meteredBright, deep), dt);
     }
     return Math.exp(this.logExposure) * 2 ** this.sceneStops;
   }

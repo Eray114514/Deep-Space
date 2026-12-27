@@ -64,12 +64,14 @@ export const sunUp = (frame) => !frame?.worldUp ? undefined
 // a bright snowfield and a dark wood. Never compensate for darkness in space,
 // nor for the night, which has its own exposure (world/daylight-fill.js).
 // daylight goes with the sun and with the air; sun, if given, with the sun alone,
-// or thin air at noon would pass for a dusk.
-export function exposureBias(luminance, reference, daylight, meter = METER, sun = daylight) {
+// or thin air at noon would pass for a dusk. deep: by how many stops a land is
+// darker than most by nature (Bare.deep), and is to stay so: opened up to middle
+// grey, fresh lava would pass for dried mud.
+export function exposureBias(luminance, reference, daylight, meter = METER, sun = daylight, deep = 0) {
   if (!(luminance > 0 && reference > 0 && daylight > 0)) return 0;
   const some = Math.min(1, daylight * 5);
   const dusk = Math.min(1, Math.max(0, (1 - sun) * 2)), mix = (day, low) => day + (low - day) * dusk;
-  const stops = Math.log2(0.18 / (reference * luminance)) + mix(meter.aim, meter.duskAim);
+  const stops = Math.log2(0.18 / (reference * luminance)) + mix(meter.aim, meter.duskAim) - deep;
   if (stops < 0) return -some * Math.min(meter.closeMost, Math.max(0, -stops - meter.closeSlack) * meter.close) || 0;
   // In full daylight, preserve the drop in light under a canopy.
   return some * Math.min(mix(meter.openMost, meter.duskMost), Math.max(0, stops - mix(meter.slack, meter.duskSlack)) * mix(meter.open, meter.duskOpen));
@@ -85,10 +87,10 @@ export function highlightBias(bright, reference, white = HOLD.white) {
 }
 
 /** The same for a picture of which so much (film, 0..1) is printed on the film and the rest by AgX. */
-export function printBias(luminance, reference, daylight, film, sun, bright = 0) {
-  const plain = exposureBias(luminance, reference, daylight);
+export function printBias(luminance, reference, daylight, film, sun, bright = 0, deep = 0) {
+  const plain = exposureBias(luminance, reference, daylight, METER, daylight, deep);
   if (!(film > 0)) return plain;
-  let print = exposureBias(luminance, reference, daylight, FILM_METER, sun);
+  let print = exposureBias(luminance, reference, daylight, FILM_METER, sun, deep);
   // (where the land lies in shade, what is bright is the sky, and may be white)
   const light = smoothstep(-0.8, 0.2, Math.log2(reference * luminance / 0.18));
   const held = highlightBias(bright, reference * 2 ** Math.max(0, print));

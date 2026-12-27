@@ -40,7 +40,7 @@ const GAS = {
   ocean: { mass: 28, scatter: 1 }, // N2, O2, water vapour
   desert: { mass: 33, scatter: 1.1 }, // N2, CO2, Ar
   ice: { mass: 27, scatter: 1.05 }, // N2, CH4
-  lava: { mass: 44, scatter: 0.45 }, // N2, CO2, SO2, which keeps some of the blue it turns aside
+  lava: { mass: 44, scatter: 0.07 }, // CO2, SO2: they keep nearly all the blue they turn aside
   toxic: { mass: 42, scatter: 0.15 }, // N2, CO2, Cl2, SO2: they keep most of the blue they turn aside
   barren: { mass: 41, scatter: 1.4 }, // Ar, CO2
   exotic: { mass: 30, scatter: 1.1 }, // N2, CH4, Xe
@@ -71,15 +71,17 @@ const AIRS = {
     { name: 'marine-aquamarine', ozone: 1.0, skyHex: 0x5ccbe8, atmoHex: 0x3eb9db,
       haze: { depth: 0.055, slope: 0.3, albedo: [0.99, 0.99, 0.98], forward: 0.78, height: 0.17 } },
   ],
+  // (Gas that scatters blue under grains that take it makes olive. Where dust or smog fills the
+  // sky `gas` says how little of the light the gas itself turns aside.)
   // Iron oxide: coarse dust stirred through most of the air, and rust fine as
   // smoke. From a few kilometres up the ground still has to show through it.
   desert: [
-    { name: 'martian-ochre', stain: [0, 0.07, 0.36], skyHex: 0xdca06b, atmoHex: 0xe89b5a,
-      haze: { depth: 0.1, slope: -0.2, albedo: [0.97, 0.88, 0.66], forward: 0.7, height: 0.9 } },
-    { name: 'arrakis-gold', stain: [0, 0.036, 0.31], skyHex: 0xe5b978, atmoHex: 0xf0be6e,
-      haze: { depth: 0.095, slope: -0.1, albedo: [0.98, 0.92, 0.72], forward: 0.72, height: 0.9 } },
-    { name: 'sienna-dusk', stain: [0, 0.12, 0.38], skyHex: 0xd48562, atmoHex: 0xe07a52,
-      haze: { depth: 0.1, slope: -0.2, albedo: [0.96, 0.82, 0.6], forward: 0.68, height: 0.85 } },
+    { name: 'martian-ochre', gas: 0.13, stain: [0, 0.03, 0.09], skyHex: 0xdca06b, atmoHex: 0xe89b5a,
+      haze: { depth: 0.17, slope: -0.2, albedo: [0.98, 0.78, 0.52], forward: 0.66, height: 0.9 } },
+    { name: 'arrakis-gold', gas: 0.11, stain: [0, 0.02, 0.09], skyHex: 0xe5b978, atmoHex: 0xf0be6e,
+      haze: { depth: 0.15, slope: -0.1, albedo: [0.99, 0.85, 0.62], forward: 0.68, height: 0.9 } },
+    { name: 'sienna-dusk', gas: 0.10, stain: [0, 0.05, 0.10], skyHex: 0xd48562, atmoHex: 0xe07a52,
+      haze: { depth: 0.17, slope: -0.2, albedo: [0.97, 0.72, 0.48], forward: 0.64, height: 0.85 } },
   ],
   // Ice needles and little else. Radiation makes some ozone from the ice.
   ice: [
@@ -90,13 +92,15 @@ const AIRS = {
     { name: 'cryo-indigo', ozone: 1.6, skyHex: 0x72a8e4, atmoHex: 0x5c96de,
       haze: { depth: 0.012, slope: 1, albedo: [0.99, 0.99, 0.99], forward: 0.78, height: 0.2 } },
   ],
-  // Ash, and sulphur vapour that takes the blue. Black ground shows every
-  // veil laid over it, so there is little of either.
+  // Ash, low and brown, and sulphur vapour that takes the blue. Black ground gives
+  // back a fiftieth of the light: a veil that no other world would show lies over it
+  // like paint, and gas that scatters blue under vapour that takes it makes olive.
+  // So there is little of any: a dim brown sky, and red where the sun is low.
   lava: [
-    { name: 'volcanic-ember', stain: [0, 0.06, 0.28], skyHex: 0xc96c40, atmoHex: 0xe86b35,
-      haze: { depth: 0.08, slope: 0, albedo: [0.94, 0.80, 0.62], forward: 0.68, height: 0.9 } },
-    { name: 'smoky-bronze', stain: [0.01, 0.055, 0.25], skyHex: 0xb97a4a, atmoHex: 0xd68042,
-      haze: { depth: 0.09, slope: 0.2, albedo: [0.92, 0.80, 0.66], forward: 0.66, height: 0.9 } },
+    { name: 'volcanic-ember', stain: [0, 0.042, 0.095], skyHex: 0x8a4a30, atmoHex: 0xd8602e,
+      haze: { depth: 0.011, slope: 0, albedo: [0.92, 0.57, 0.33], forward: 0.62, height: 0.42 } },
+    { name: 'smoky-bronze', stain: [0.004, 0.05, 0.12], skyHex: 0x86604a, atmoHex: 0xc87640,
+      haze: { depth: 0.016, slope: 0.1, albedo: [0.90, 0.70, 0.48], forward: 0.62, height: 0.45 } },
   ],
   // Sulphuric droplets and salt dust, held aloft: a bright pale sky like a day
   // of blown sand, over clear enough ground. The chlorine or the sulphur in it
@@ -116,8 +120,8 @@ const AIRS = {
   ],
   exotic: [
     // Tholins, the orange smog of Titan.
-    { name: 'titan-amber', stain: [0, 0.07, 0.42], skyHex: 0xdfa662, atmoHex: 0xeb9e4c,
-      haze: { depth: 0.11, slope: 0.6, albedo: [0.98, 0.9, 0.62], forward: 0.66, height: 1.1 } },
+    { name: 'titan-amber', gas: 0.13, stain: [0, 0.07, 0.24], skyHex: 0xdfa662, atmoHex: 0xeb9e4c,
+      haze: { depth: 0.17, slope: 0.6, albedo: [0.99, 0.82, 0.48], forward: 0.66, height: 1.1 } },
     // Methane takes the red.
     { name: 'methane-jade', stain: [0.25, 0.015, 0.07], skyHex: 0x58d4b8, atmoHex: 0x42d6b4,
       haze: { depth: 0.055, slope: 0.6, albedo: [0.99, 0.99, 0.98], forward: 0.76, height: 0.6 } },
@@ -236,9 +240,12 @@ export function resolveAtmosphereModel(planet) {
   const levelPath = clamp(roundness ** 0.75, 1, 2.4);
   // No two worlds of a kind carry quite the same haze.
   const grain = seed && air !== AIRS.lush[0] ? 0.7 + 0.6 * seedFloat(seed, 29) : 1;
-  const stained = seed ? 0.85 + 0.3 * seedFloat(seed, 47) : 1;
-  const rayleigh = rayleighCoefficients().map((v) => v * gas.scatter * AIR.scaleHeight / scaleHeight);
-  const extinctionAt550 = haze.depth * grain / hazeHeight;
+  const densityScale = visiblePressure(pressure);
+  // What dust the wind can hold aloft does not grow with the air above it.
+  const held = air.gas === undefined ? 1 : 1 / Math.max(1, densityScale);
+  const stained = (seed ? 0.85 + 0.3 * seedFloat(seed, 47) : 1) * held;
+  const rayleigh = rayleighCoefficients().map((v) => v * (air.gas ?? gas.scatter) * AIR.scaleHeight / scaleHeight);
+  const extinctionAt550 = haze.depth * grain * held / hazeHeight;
   const { extinction } = mieCoefficients({ extinctionAt550, angstromExponent: haze.slope });
   const scattering = extinction.map((v, i) => v * haze.albedo[i]);
   // One slot for what only absorbs, a triangle over altitude: the ozone layer,
@@ -250,7 +257,6 @@ export function resolveAtmosphereModel(planet) {
     : { center: Math.min(25000, scaleHeight * 3.125), half: Math.min(15000, scaleHeight * 1.875) };
   layer.absorption ??= OZONE_ABSORPTION.map((v) => v * (air.ozone || 0) * 15000 / layer.half);
 
-  const densityScale = visiblePressure(pressure);
   return {
     profile: createAtmosphereProfile({
       groundRadiusMeters: radius,

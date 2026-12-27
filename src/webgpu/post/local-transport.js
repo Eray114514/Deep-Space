@@ -53,14 +53,14 @@ export class LocalTransport {
     if (camera===pass.mainCamera && valid) this.previousView.multiply(state.groundBefore(this.originShift));
     this.previousView.multiply(camera.matrixWorld);
     data.set(this.previousView.elements,32);
-    const ground=light?.groundBounce;
+    const ground=light?.groundBounce, air=light?.airOverhead;
     data.set([ground?.r||0,ground?.g||0,ground?.b||0,layer===null ? pass.groundShare : 0.10],48);
     this.up.copy(light?.worldUp || camera.up).transformDirection(camera.matrixWorldInverse);
     data.set([this.up.x,this.up.y,this.up.z,Number(layer!==null)],52);
     data.set([stride,pass.taps,(inputs.frame.id%8)*0.125,pass.fade],56);
-    data.set([previous.jitterPixels.x-current.jitterPixels.x,previous.jitterPixels.y-current.jitterPixels.y,Number(valid),0],60);
+    data.set([previous.jitterPixels.x-current.jitterPixels.x,previous.jitterPixels.y-current.jitterPixels.y,Number(valid),air?.r||0],60);
     const reflect=pass.reflections && pass.debug!=='diffuse';
-    data.set([pass.diffuse && pass.debug!=='reflection' ? 0.70 : 0,Number(reflect),pass.traceSteps,0],64);
+    data.set([pass.diffuse && pass.debug!=='reflection' ? 0.70 : 0,Number(reflect),pass.traceSteps,air?.g||0],64);
     const { uWoodStandU, uWoodStandV, uWoodStand, woodStand }=woodCharts.world;
     this.turn.setFromRotationMatrix(camera.matrixWorldInverse);
     for (const [i,{ value }] of [uWoodStandU,uWoodStandV].entries()) {
@@ -69,7 +69,7 @@ export class LocalTransport {
     }
     // (over the crowns nothing is near enough to be lit here but the ship)
     const among=Math.min(1,Math.max(0,(130-(woodCharts.height ?? 1e4))/70));
-    data.set([uWoodStand.value.x,uWoodStand.value.y,among,0],76);
+    data.set([uWoodStand.value.x,uWoodStand.value.y,among,air?.b||0],76);
     const stands=(uWoodStand.value.x>0 && world.gpuTexture(woodStand.value,true)) || (this.blank ??= gpu.createTexture({
       label:'no stands',format:'r8unorm',size:[1,1],usage:GPUTextureUsage.TEXTURE_BINDING}));
     gpu.queue.writeBuffer(this.uniforms,0,data);

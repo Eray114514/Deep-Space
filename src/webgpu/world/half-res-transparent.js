@@ -15,6 +15,7 @@
 //   3. Full-res bilateral composite: fast hardware-bilinear path in the interior
 //      of the plume, falling back to 4-tap depth-aware weights on hull edges.
 import * as THREE from 'three';
+import { forgetHaze, hazeWaits, noteHaze } from '../post/common/haze-in-air.js';
 
 const DEPTH_DOWNSAMPLE_WGSL = /* wgsl */`
 @group(0) @binding(0) var fullDepth: texture_depth_2d;
@@ -240,6 +241,8 @@ export class HalfResTransparent {
     this.colorFormat = null;
     this.halfColor = null;
     this.halfPlumeDepth = null;
+    this.other = null;      // a second pair of those, once one frame has needed it
+    this.inAir = false;
     this.halfMinDepth = null;
     this.halfColorView = null;
     this.halfPlumeDepthView = null;
@@ -276,22 +279,31 @@ export class HalfResTransparent {
     this.height = hh;
     this.colorFormat = colorFormat;
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
-    this.halfColor = this.device.createTexture({
-      label: 'half-res-transparent.color', size: [hw, hh], format: colorFormat, usage,
-    });
-    this.halfPlumeDepth = this.device.createTexture({
-      label: 'half-res-transparent.plume-depth', size: [hw, hh], format: 'r16float', usage,
-    });
+    this.#plumeTargets();
     this.halfMinDepth = this.device.createTexture({
       label: 'half-res-transparent.min-depth', size: [hw, hh], format: 'r16float', usage,
     });
-    this.halfColorView = this.halfColor.createView();
-    this.halfPlumeDepthView = this.halfPlumeDepth.createView();
     this.halfMinDepthView = this.halfMinDepth.createView();
     this.minDepthGroup = this.device.createBindGroup({
       layout: this.depthBindLayout,
       entries: [{ binding: 0, resource: this.halfMinDepthView }],
     });
+  }
+
+  #plumeTargets() {
+    const size = [this.width, this.height], usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+    this.halfColor = this.device.createTexture({ label: 'half-res-transparent.color', size, format: this.colorFormat, usage });
+    this.halfPlumeDepth = this.device.createTexture({ label: 'half-res-transparent.plume-depth', size, format: 'r16float', usage });
+    this.halfColorView = this.halfColor.createView();
+    this.halfPlumeDepthView = this.halfPlumeDepth.createView();
+  }
+
+  // Smoke that the air pass has not looked at yet (haze-in-air.js) is not drawn over:
+  // the next of these layers in the same frame goes into textures of its own.
+  #turnOver() {
+    const { halfColor, halfPlumeDepth, halfColorView, halfPlumeDepthView } = this;
+    if (this.other) Object.assign(this, this.other); else this.#plumeTargets();
+    this.other = { halfColor, halfPlumeDepth, halfColorView, halfPlumeDepthView };
   }
 
   // Before the first of these layers is in view, or its frame waits for both programs.
@@ -338,6 +350,7 @@ export class HalfResTransparent {
   }
 
   computeScissor(items, camera, fullWidth, fullHeight) {
+    this.inAir = items.some(item => item.material.userData.wgslWorld?.inAir);
     return projectBoundsRect(items, camera, fullWidth, fullHeight, this.scissor);
   }
 
@@ -368,6 +381,7 @@ export class HalfResTransparent {
   }
 
   beginHalfPass(encoder) {
+    if (hazeWaits(this.device, this.halfColor)) this.#turnOver();
     const [sx, sy, sw, sh] = this.scissor;
     const hx0 = Math.max(0, (sx >> 1) - 2);
     const hy0 = Math.max(0, (sy >> 1) - 2);
@@ -416,11 +430,13 @@ export class HalfResTransparent {
     pass.setBindGroup(0, this.compositeBind.group);
     pass.draw(3);
     pass.end();
+    if (this.inAir) noteHaze(this.device, this.halfColor, this.halfPlumeDepth);
   }
 
   releaseTargets() {
-    this.halfColor?.destroy();
-    this.halfPlumeDepth?.destroy();
+    forgetHaze(this.device);
+    for (const pair of [this, this.other]) { pair?.halfColor?.destroy(); pair?.halfPlumeDepth?.destroy(); }
+    this.other = null;
     this.halfMinDepth?.destroy();
     this.halfColor = this.halfPlumeDepth = this.halfMinDepth = null;
     this.halfColorView = this.halfPlumeDepthView = this.halfMinDepthView = null;

@@ -7,6 +7,7 @@ struct Params {
   projection: mat4x4f, inverse: mat4x4f, priorView: mat4x4f,
   ground: vec4f, up: vec4f, sampling: vec4f, history: vec4f, options: vec4f,
   // the chart of the stands (understorey-light.js), its axes in the view: where across it a place lies;
+  // (in the fourth of history, options and wood: how thick the air is overhead, in red, green and blue)
   // x how far it has come in, y one over its reach, z how far the eye is down among the trees
   woodU: vec4f, woodV: vec4f, wood: vec4f,
 }

@@ -22,6 +22,7 @@ export const atmosphereTransportUniformLayout = [
   ['uOzoneCenter', 'f32'],
   ['uOzoneHalfWidth', 'f32'],
   ['uMieAsymmetry', 'f32'],
+  ['uNeedles', 'f32'],
   ['uDensityScale', 'f32'],
   ['uLevelPath', 'f32'],
   ['uBetaRayleigh', 'vec3f'],
@@ -242,6 +243,19 @@ fn nightShare(sunMu: f32) -> f32 {
 var<private> gAirOpen: f32 = 0.0;
 fn aureole(mu: f32) -> f32 { return gAirOpen * 0.1 * 0.04937 / (4.0 * PI * pow(1.950625 - 1.95 * mu, 1.5)); }
 
+// Needles of ice in it bend the light by 22 degrees or more: a ring with a sharp inner edge, and where they
+// float level, as most do, a bright spot on either side of the star and a pillar over it.
+fn needles(direction: vec3f, star: vec3f, up: vec3f) -> f32 {
+  if (U.uNeedles <= 0.0 || gAirOpen <= 0.0) { return 0.0; }
+  let turn = 57.29578 * acos(clamp(dot(direction, star), -1.0, 1.0)); if (turn > 60.0) { return 0.0; }
+  let s = clamp(dot(star, up), -1.0, 1.0); let d = clamp(dot(direction, up), -1.0, 1.0); let level = sqrt(max(1.0 - s * s, 1e-4)); let mine = sqrt(max(1.0 - d * d, 1e-4));
+  let above = 57.29578 * (asin(d) - asin(s)); let beside = 57.29578 * acos(clamp((dot(direction, star) - d * s) / (mine * level), -1.0, 1.0));
+  let ring = smoothstep(21.2, 22.2, turn) * exp(-max(turn - 22.2, 0.0) / 2.6);
+  let out = 22.0 / (level * level); let spot = exp(-above * above / 2.9) * smoothstep(out - 0.9, out + 0.3, beside) * exp(-max(beside - out, 0.0) / 3.2) * smoothstep(0.60, 0.90, level);
+  let pillar = exp(-beside * beside * mine * mine / 1.1) * exp(-abs(above) / 5.5) * smoothstep(0.90, 0.985, level);
+  return U.uNeedles * gAirOpen * (0.32 * ring + 1.9 * spot + 0.9 * pillar);
+}
+
 var<private> gAirPhasesReady: bool = false;
 var<private> gAirHasSun0: bool = false;
 var<private> gAirHasSun1: bool = false;
@@ -332,11 +346,11 @@ fn airIntegrateSteps(origin: vec3f, direction: vec3f, t0: f32, t1: f32, steps: i
   let g2 = g * g;
   let mu0 = dot(direction, gAirSunDir0);
   gAirRayleighPhase0 = 3.0 / (16.0 * PI) * (1.0 + mu0 * mu0);
-  gAirMiePhase0 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu0), 1.5)) + aureole(mu0);
+  gAirMiePhase0 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu0), 1.5)) + aureole(mu0) + needles(direction, gAirSunDir0, normalize(origin));
   gAirSunRad0 = U.uSunColor0 * (U.uSunEnergy0 * U.uRadianceScale);
   let mu1 = dot(direction, gAirSunDir1);
   gAirRayleighPhase1 = 3.0 / (16.0 * PI) * (1.0 + mu1 * mu1);
-  gAirMiePhase1 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu1), 1.5)) + aureole(mu1);
+  gAirMiePhase1 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu1), 1.5)) + aureole(mu1) + needles(direction, gAirSunDir1, normalize(origin));
   gAirSunRad1 = U.uSunColor1 * (U.uSunEnergy1 * U.uRadianceScale);
   if (gAirHasNight) {
     gAirMoonDir = normalize(U.uMoonDirection);

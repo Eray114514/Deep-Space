@@ -70,6 +70,15 @@ fn nearestIn(spot: vec2i,level: i32) -> f32 {
   if (level<0) { return textureLoad(depth,spot,0); }
   return textureLoad(pyramid,spot>>vec2u(u32(level+1)),level).x;
 }
+// How near the level water that p lies on comes within the cell of the pyramid round a pixel
+fn waterIn(cell: vec2i,level: i32,p: vec3f,z: f32,dims: vec2f) -> f32 {
+  let l=u32(level+1); let low=vec2f((cell>>vec2u(l))<<vec2u(l)); let down=dot(p,u.up.xyz); var nearest=0.0;
+  for (var i=0u;i<4u;i++) {
+    let at=positionAt((low+vec2f(vec2u(i&1u,i>>1u)<<vec2u(l)))/dims,z); let k=down/dot(at,u.up.xyz);
+    if (k>0.0) { nearest=max(nearest,projected(at*k).z); }
+  }
+  return nearest;
+}
 // Beside the screen the bank goes on much as it does along its edge, and over it
 // the crowns do: what water mirrors from there is taken from the picture folded
 // back over that edge, and gives way slowly to what the water makes up itself.
@@ -77,6 +86,24 @@ const ASIDE=0.5; const ABOVE=0.4;
 fn folded(uv: vec2f) -> vec2f { return vec2f(1.0-abs(1.0-abs(uv.x)),abs(uv.y)); }
 fn brink(uv: vec2f) -> f32 {
   return smoothstep(0.0,0.15,ASIDE-max(-uv.x,uv.x-1.0))*smoothstep(0.0,ABOVE,ABOVE+uv.y)*smoothstep(0.0,0.08,1.0-uv.y);
+}
+// What shines from beyond the air: worlds at any hour, and once it is dark the stars.
+// (The water had the sky to mirror from its own shader, but of these it knows nothing;
+// the sun it had, as a light.)
+fn beyondTheAir(ray: vec3f,rise: f32,sky: vec3f,rough: f32,dims: vec2f) -> vec3f {
+  let calm=1.0-smoothstep(0.14,0.30,rough);
+  if (calm<=0.0 || ray.z>-0.02) { return vec3f(0); }
+  let c=projected(ray*1.0e5).xy;
+  if (any(c<vec2f(-ASIDE,-ABOVE)) || any(c>vec2f(1.0+ASIDE,1.0))) { return vec3f(0); }
+  let cell=vec2i(folded(c)*dims-0.5); let last=vec2i(dims)-1; var sum=vec3f(0);
+  let dark=1.0-smoothstep(0.006,0.05,max(sky.r,max(sky.g,sky.b)));
+  for (var i=0;i<4;i++) {
+    let at=clamp(cell+vec2i(i&1,i>>1u),vec2i(0),last); let z=textureLoad(depth,at,0);
+    if (z>0.0 && -positionAt((vec2f(at)+0.5)/dims,z).z<1.5e5) { continue; }
+    let light=max(textureLoad(color,at,0).rgb,vec3f(0)); let peak=max(light.r,max(light.g,light.b));
+    sum+=light*select(dark*min(1.0,6.0/max(peak,1e-4)),1.0-smoothstep(1.5,4.0,peak),z>0.0);
+  }
+  return calm*brink(c)*0.25*sum*exp(-vec3f(u.history.w,u.options.w,u.wood.w)/(max(rise,0.0)+0.05));
 }
 // The light of what a water mirrors, by how sure that is, and in a how sure.
 fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec4f {
@@ -105,8 +132,9 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec4f {
   let stride=length(direction*end*dims)/steps;
   let level=clamp(i32(floor(log2(max(stride,1.0))))-2,-1,min(2,i32(textureNumLevels(pyramid))-1));
   let jitter=fract(52.9829189*fract(dot(vec2f(xy),vec2f(0.06711056,0.00583715)))+u.sampling.z*4.854);
-  // (and every ray sees the cells lie a little differently, or their squares show in the water)
-  let slip=select(vec2f(0),(fract(vec2f(jitter*11.0+0.37,jitter*23.0+f32(xy.y&7)*0.125))-0.5)*exp2(f32(level+1)),level>=0);
+  // (and every ray sees the cells lie a little differently, or their squares show in the water:
+  // those of single pixels too, where a ripple spreads a few of them over a yard of it)
+  let slip=(fract(vec2f(jitter*11.0+0.37,jitter*23.0+f32(xy.y&7)*0.125))-0.5)*select(1.6,exp2(f32(level+1)),level>=0);
   var before=0.0; var was=-origin.z;
   for (var i=0.0;i<steps;i+=1.0) {
     let t=end*min((i+jitter)/steps,0.999);
@@ -126,8 +154,10 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec4f {
     let q=mix(a,b,hi); let spot=folded(q.xy)*dims+slip; let cell=vec2i(spot); let z=nearestIn(cell,level); let hit=positionAt(q.xy,z);
     let past=max(0.0,-positionAt(q.xy,q.z).z+hit.z);
     if (z<=0.0 || past>thick || dot(hit-p,u.up.xyz)<0.0) { before=t; continue; }
-    // (not the water itself, further on)
-    if (isWater(unpack4x8unorm(textureLoad(surface,cell,0).x)) && textureLoad(tag,cell,0).x>=z*0.99999) { before=t; continue; }
+    // (not the water itself, further on. A cell of many pixels has the depth of that at its
+    // near edge: taken for something that stands there, all water close by mirrored itself)
+    if (isWater(unpack4x8unorm(textureLoad(surface,cell,0).x))
+      && (textureLoad(tag,cell,0).x>=z*0.99999 || (level>=0 && z<=1.02*waterIn(cell,level,p,z,dims)))) { before=t; continue; }
     var incoming=clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8));
     var sure=brink(q.xy)*(1.0-smoothstep(0.6*thick,thick,past));
     if (level>=0) {
@@ -144,7 +174,9 @@ fn mirroredByWater(p: vec3f,n: vec3f,xy: vec2i,dims: vec2f,m: vec4f) -> vec4f {
   if (any(c.xy<vec2f(-ASIDE,-ABOVE)) || any(c.xy>vec2f(1.0+ASIDE,1.0)) || low<=0.0) { return vec4f(0); }
   let cell=vec2i(folded(c.xy)*dims); let z=textureLoad(depth,cell,0);
   // (where the water had it for the sky already, that is as fine as the ripples are)
-  if (z<=0.0) { return low*brink(c.xy)*smoothstep(0.0,0.3,1.0-given.a)*vec4f(sky,1.0); }
+  if (z<=0.0 || -positionAt(c.xy,z).z>1.5e5) {
+    let open=smoothstep(0.0,0.3,1.0-given.a); return low*vec4f(brink(c.xy)*open*sky+beyondTheAir(ray,dot(ray,u.up.xyz),sky,m.z,dims),brink(c.xy)*open);
+  }
   if (z>c.z || isWater(unpack4x8unorm(textureLoad(surface,cell,0).x))) { return vec4f(0); }
   return low*brink(c.xy)*vec4f(throughAir(clamp(textureLoad(color,cell,0).rgb,vec3f(0),vec3f(8)),sky,length(positionAt(c.xy,z)-p)),1.0);
 }

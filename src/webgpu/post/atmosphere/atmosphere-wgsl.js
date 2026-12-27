@@ -1,5 +1,6 @@
 // Full-resolution aerial perspective and sky.
 import { gtaoApplyWGSL } from '../gtao/gtao-wgsl.js';
+import { HAZE_WGSL } from '../common/haze-in-air.js';
 import { SKY_SHARE_WGSL } from '../common/sky-share.js';
 import { LAND_SKY_WGSL, landSkyLayout } from '../../world/land-sky.js';
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
@@ -9,7 +10,7 @@ import { chartedLightingLayout, cloudLiftWGSL, surfaceShadow, weatherAtlasWGSL }
 export const atmospherePassUniformLayout = [...atmosphereTransportUniformLayout, ...chartedLightingLayout,
   ['uShadowTint', 'vec3f'], ['uAoStrength', 'f32'], ['uWhiten', 'f32'],
   ['uLandMatrix', 'mat4x4f'], ['uLandLayer', 'i32'], ['uLandBias', 'f32'], ['uLandShade', 'f32'], ['uLandPhase', 'f32'],
-  ...landSkyLayout];
+  ...landSkyLayout, ['uPlume', 'f32']];
 
 export const atmospherePassTextures = {
   1: { uniform: 'tBase', kind: '2d', sampler: true },
@@ -26,6 +27,9 @@ export const atmospherePassTextures = {
   17: { uniform: 'lights', kind: 'buffer' },
   18: { uniform: 'tLandSky', kind: '2d', viewDescriptor: { dimension: '2d-array' } },
   19: { kind: 'sampler', sampler: {} },
+  20: { uniform: 'tPlume', kind: '2d' },
+  21: { kind: 'sampler', sampler: {} },
+  22: { uniform: 'tPlumeDepth', kind: '2d' },
 };
 
 export const atmospherePassWGSL = /* wgsl */`
@@ -51,6 +55,9 @@ ${wgslStructFromLayout('AtmosphereUniforms', atmospherePassUniformLayout)}
 @group(0) @binding(17) var<uniform> lights: Lights;
 @group(0) @binding(18) var tLandSky: texture_2d_array<f32>;
 @group(0) @binding(19) var sLandSky: sampler;
+@group(0) @binding(20) var tPlume: texture_2d<f32>;
+@group(0) @binding(21) var sPlume: sampler;
+@group(0) @binding(22) var tPlumeDepth: texture_2d<f32>;
 
 ${weatherAtlasWGSL}
 ${cloudLiftWGSL}
@@ -127,12 +134,16 @@ fn whitened(air: vec3f, through: vec3f) -> vec3f {
   return mix(air, grey, U.uWhiten * blue * smoothstep(0.0, 0.5, through.b));
 }
 
+${HAZE_WGSL}
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let vUv = in.vUv;
   var base = textureSampleLevel(tBase, sBase, vUv, 0.0);
   if (isNonFinite3(base.rgb)) { base = vec4f(0.0, 0.0, 0.0, base.a); }
   base = vec4f(max(base.rgb, vec3f(0.0)), base.a);
   let sceneDepth = sampleDepthNearest(tSceneDepth, vUv);
+  // (smoke and steam are taken out, and laid over what is behind them again once there is air before both)
+  var haze = Haze(vec4f(0.0), 0.0); if (U.uEnabled >= 0.5) { haze = hazeAt(in.pos.xy, sceneDepth); }
+  base = vec4f(max(base.rgb - haze.light.rgb, vec3f(0.0)), base.a);
   // Of the sky and of the sun, what is left by all that stands near.
   var open = vec2f(1.0);
   let part = skyPart(base.rgb, vec2i(in.pos.xy), sceneDepth);
@@ -148,7 +159,7 @@ fn whitened(air: vec3f, through: vec3f) -> vec3f {
   let direction = normalize((U.uWorldToLocal * vec4f(directionWorld, 0.0)).xyz);
   let outer = sphereHits(U.uCameraLocal, U.uTopR, direction);
   if (outer.y <= 0.0) {
-    return vec4f(mix(unknown, relight(base.rgb, part, open, -directionView), part.known), base.a);
+    return vec4f(mix(unknown, relight(base.rgb, part, open, -directionView), part.known) + haze.light.rgb, base.a);
   }
   let t0 = max(outer.x, 0.0);
   var t1 = outer.y;
@@ -184,7 +195,7 @@ fn whitened(air: vec3f, through: vec3f) -> vec3f {
     base = vec4f(mix(unknown * shade, lit, part.known), base.a);
   }
   if (t1 <= t0) {
-    return base;
+    return base + vec4f(haze.light.rgb, 0.0);
   }
 
   var radiance: vec3f;
@@ -208,6 +219,14 @@ fn whitened(air: vec3f, through: vec3f) -> vec3f {
   }
   // The clouds come next and take their shadows out of this air. Alpha tells them
   // how much of it had sun to take: none where a hill had already shaded it.
-  return vec4f(radiance + behind, select(1.0, gLandLit.x / gLandLit.y, gLandLit.y > 0.0));
+  let sunny = select(1.0, gLandLit.x / gLandLit.y, gLandLit.y > 0.0);
+  if (haze.light.a > 0.0) {
+    let ahead = clamp(unliftedDistance(U.uCameraLocal, direction, haze.ahead / max(-directionView.z, 0.0005), U.uGroundR), t0, t1);
+    var before: vec3f; var clear: vec3f; gAirOpen = 0.0;
+    airIntegrateSteps(U.uCameraLocal, direction, t0, ahead, airCells(ahead - t0, false), &before, &clear);
+    before = whitened(before * veilSeen(U.uCameraLocal, clear), clear);
+    radiance = mix(radiance, before, haze.light.a) + haze.light.rgb * clear;
+  }
+  return vec4f(radiance + behind, sunny);
 }
 `;

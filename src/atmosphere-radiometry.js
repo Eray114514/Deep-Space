@@ -219,6 +219,7 @@ export function createLightingFrame() {
     sunDirectionLocal: new THREE.Vector3(0, 1, 0),
     sunRawColor: new THREE.Color(1, 0.95, 0.88),
     sunTransmittance: new THREE.Color(1, 1, 1),
+    airOverhead: new THREE.Color(0, 0, 0),    // optical depth of all the air above
     sunColor: new THREE.Color(1, 0.95, 0.88),
     sunIntensity: 3.2,
     sunElevation: 1,
@@ -297,6 +298,7 @@ export function updateLightingFrame(frame, {
   stellarField = null,
   environment = null,
   eclipseVis = 1,
+  primaryVis = eclipseVis,
   overcast = 0,
   cameraAltitude = Infinity,
 } = {}) {
@@ -356,20 +358,25 @@ export function updateLightingFrame(frame, {
   const altitude = Number.isFinite(cameraAltitude) ? Math.max(0, cameraAltitude) : Infinity;
   if (planet && model && altitude < model.profile.topAltitudeMeters * 1.15) {
     computeSolarTransmittance(model, altitude, sunElev, frame.sunTransmittance, aerosolLoad(planet, altitude));
+    // (and how much of it stands overhead, for what is seen through it and not computed there: a world mirrored in water)
+    const over = computeSolarTransmittance(model, altitude, 0.4, frame.airOverhead, aerosolLoad(planet, altitude));
+    for (const key of ['r', 'g', 'b']) over[key] = -0.45 * Math.log(Math.max(over[key], 1e-4));
   } else if (planet) {
     // Airless body or orbital space: geometric horizon cutoff near surface, umbra in orbit
     const hVis = altitude < planet.R * 0.08
       ? smoothstep(-0.02, 0.03, sunElev)
       : 1;
-    frame.sunTransmittance.setRGB(hVis, hVis, hVis);
+    frame.sunTransmittance.setRGB(hVis, hVis, hVis); frame.airOverhead.setRGB(0, 0, 0);
   } else {
-    frame.sunTransmittance.setRGB(1, 1, 1);
+    frame.sunTransmittance.setRGB(1, 1, 1); frame.airOverhead.setRGB(0, 0, 0);
   }
 
   // Overcast cloud damping of direct sun
   const cloudDirectDamp = 1 - frame.overcast * 0.52;
   const primaryFrac = primary?.irradianceFraction ?? 1;
-  const rawSunFlux = radScale * primaryFrac * combinedEclipseVis * cloudDirectDamp;
+  // (eclipseVis never falls to nothing, and is of all the stars together. What the first of them
+  // throws straight down does: with that left in, trees stood lit on ground as black as night)
+  const rawSunFlux = radScale * primaryFrac * clamp(primaryVis, 0, 1) * selfBodyVis * cloudDirectDamp;
 
   // Full linear direct sun radiance arriving at the observer
   frame.sunColor.copy(frame.sunRawColor).multiply(frame.sunTransmittance);

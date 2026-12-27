@@ -327,22 +327,34 @@ fn cascadeTaps(matrix: mat4x4f, params: vec4f, layer: u32, position: vec4f, slop
     plane = vec2f(cy.z * cx.y - cx.z * cy.y, cy.z * cx.x - cx.z * cy.x) / det;
     // In the distant terrain cascade a single texel can span a cliff.
     // Hardware PCF compares four different heights to one depth. Compare
-    // each centre to its own receiver plane instead, then interpolate the
-    // four results. This avoids both striping and a cliff-sized depth bias.
+    // each centre to its own receiver plane instead, and weigh the results.
+    // This avoids both striping and a cliff-sized depth bias. Weighed over
+    // no more than the nearest four, the edge of a mountain's shade kept the
+    // steps of the map it was drawn in, one tooth to every sixteen metres.
+    // From as far as that the sun, being half a degree wide, draws no edge
+    // finer than a texel or two in any case.
     if (params.y > 6.0) {
       let grid = uv * lights.cascadeResolution - 0.5;
       let f = fract(grid);
-      let centre = (floor(grid) + 0.5) * texel;
+      let first = vec2i(floor(grid)) - 1;
+      let last = vec2i(i32(lights.cascadeResolution) - 1);
       let dz = plane * texel;
       let lift = dz * min(1.0, 12.0 * params.y * params.z / max(length(dz), 1e-12));
-      // Allow some curvature between the fragment and the sample centre.
-      let z00 = coord.z - bias - 0.14 * length(lift) - dot(f, lift);
-      let layerId = i32(layer);
-      let a = textureSampleCompareLevel(directionalShadowMap, shadowSampler, centre, layerId, z00);
-      let b = textureSampleCompareLevel(directionalShadowMap, shadowSampler, centre + vec2f(texel, 0), layerId, z00 + lift.x);
-      let c = textureSampleCompareLevel(directionalShadowMap, shadowSampler, centre + vec2f(0, texel), layerId, z00 + lift.y);
-      let d = textureSampleCompareLevel(directionalShadowMap, shadowSampler, centre + texel, layerId, z00 + lift.x + lift.y);
-      return mix(1.0, mix(mix(a, b, f.x), mix(c, d, f.x), f.y), params.w);
+      let steep = 0.14 * length(lift);
+      let g = 1.0 - f;
+      let wx = vec4f(g.x * g.x * g.x, 4.0 + f.x * f.x * (3.0 * f.x - 6.0), 4.0 + g.x * g.x * (3.0 * g.x - 6.0), f.x * f.x * f.x) / 6.0;
+      let wy = vec4f(g.y * g.y * g.y, 4.0 + f.y * f.y * (3.0 * f.y - 6.0), 4.0 + g.y * g.y * (3.0 * g.y - 6.0), f.y * f.y * f.y) / 6.0;
+      var clear = 0.0;
+      for (var j = 0; j < 4; j++) {
+        for (var i = 0; i < 4; i++) {
+          let off = vec2f(f32(i), f32(j)) - 1.0 - f;
+          // Allow some curvature between the fragment and the sample centre.
+          let here = coord.z - bias - steep * max(1.0, length(off)) + dot(off, lift);
+          let map = textureLoad(directionalShadowMap, clamp(first + vec2i(i, j), vec2i(0), last), i32(layer), 0);
+          clear += wx[i] * wy[j] * step(here, map);
+        }
+      }
+      return mix(1.0, clear, params.w);
     }
     // no steeper than the slope the old bias allowed for, three texels of depth per texel
     let steepest = 3.0 * params.y * params.z * lights.cascadeResolution;

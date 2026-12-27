@@ -4,6 +4,7 @@
 //   3. resolveShader   (2x temporal Catmull-Rom upsampling & variance clamping)
 //   4. compositeShader (full-res blend over lit scene + surface cloud shadow)
 //   5. listenerProbe   (1x1 audio density probe at camera position)
+import { HAZE_WGSL } from '../common/haze-in-air.js';
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
 import { ringShadowUniformLayout, ringShadowWGSL } from '../common/ring-shadow-wgsl.js';
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from '../atmosphere/atmosphere-transport-wgsl.js';
@@ -1938,6 +1939,7 @@ export const cloudCompositeUniformLayout = [
   ['uCloudTexel', 'vec2f'],
   ['uSceneJitterUv', 'vec2f'],
   ['uGroundR', 'f32'],
+  ['uPlume', 'f32'],
   ...shadowLookupUniformLayout,
 ];
 
@@ -1948,6 +1950,9 @@ export const cloudCompositeTextures = {
   6: { uniform: 'tShaft', kind: '2d' },
   8: { uniform: 'tShadow', kind: '2d', sampler: true },
   10: { uniform: 'uSurfaceTex', kind: '2d' },
+  11: { uniform: 'tPlume', kind: '2d' },
+  12: { kind: 'sampler', sampler: {} },
+  13: { uniform: 'tPlumeDepth', kind: '2d' },
 };
 
 export const cloudCompositeWGSL = /* wgsl */`
@@ -1963,9 +1968,13 @@ ${wgslStructFromLayout('CloudCompositeUniforms', cloudCompositeUniformLayout)}
 @group(0) @binding(8) var tShadow: texture_2d<f32>;
 @group(0) @binding(9) var sShadow: sampler;
 @group(0) @binding(10) var uSurfaceTex: texture_2d<f32>;
+@group(0) @binding(11) var tPlume: texture_2d<f32>;
+@group(0) @binding(12) var sPlume: sampler;
+@group(0) @binding(13) var tPlumeDepth: texture_2d<f32>;
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
+${HAZE_WGSL}
 ${weatherAtlasWGSL}
 ${cloudHelpersWGSL}
 ${surfaceShadow(false)}
@@ -2155,6 +2164,10 @@ fn cloudRing(uv: vec2f, offset: vec2f) -> vec4f {
         + textureSampleLevel(tCloud, sCloud, cloudUv + vec2f(-o.x, o.y), 0.0)) / 6.0;
       cloud = mix(cloud, blurred, far * grazing * 0.12);
     }
+  }
+  // (smoke and steam under the clouds are before them)
+  if (r0 < U.uShellBase && coverage > 0.0) {
+    let haze = hazeAt(in.pos.xy, sceneDepth); if (haze.light.a > 0.0 && haze.ahead < deck) { coverage *= 1.0 - haze.light.a; }
   }
   let color = base.rgb * shade * mix(1.0, cloud.a, coverage) + cloud.rgb * coverage;
   if (shaftMask <= 0.0) { return vec4f(max(color, vec3f(0.0)), base.a); }
