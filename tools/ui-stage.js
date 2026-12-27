@@ -11,7 +11,7 @@ import { setInputDevice, setPromptContext } from '../src/key-glyphs.js';
 import { WalkHud } from '../src/walk-hud.js';
 import { CombatHud } from '../src/surface/combat-hud.js';
 import { VERSION } from '../src/version.js';
-import { isChinese } from '../src/i18n/index.js';
+import { isChinese, t } from '../src/i18n/index.js';
 import { localName } from '../src/i18n/names.js';
 import { StarMap } from '../src/starmap.js';
 import { PhotoMode } from '../src/photo-mode.js';
@@ -227,6 +227,17 @@ const states = {
   'notice-missing': () => showGraphicsNotice('webgpu-missing'),
   'notice-failed': () => showGraphicsNotice('webgpu-failed', 'no WebGPU adapter'),
   'notice-lost': () => showGraphicsNotice('webgpu-lost', 'device removed'),
+  'notice-narrow': () => showGraphicsNotice('memory-narrow'),
+  'notice-low': () => showGraphicsNotice('memory-low', '', { memory: 4 }),
+  'notice-loading': () => showGraphicsNotice('memory-loading', 'loading balanced'),
+  'notice-playing': () => showGraphicsNotice('memory-playing', 'playing performance', { light: false }),
+  'loading-wait': () => { ui.setLoading(true, () => t('loading.wait')); ui.setLoadingProgress(0.37); },
+  'loading-stuck': () => {
+    ui.setLoading(true, () => t('loading.wait')); ui.setLoadingProgress(0.37);
+    const help = document.getElementById('loading-help'), [words, button, code] = help.children;
+    words.textContent = t('loading.stuck'); button.textContent = t('loading.tryAgain'); code.textContent = '37% · 0.91.3 · ' + navigator.userAgent;
+    help.classList.remove('hidden');
+  },
   loading: () => { ui.setLoading(true, said('加载中', 'Loading')); ui.setLoadingProgress(0.62); },
   splash: () => ui.showSplash(true),
   hero,
@@ -251,7 +262,7 @@ window.uiStage = {
   states: Object.keys(states),
   show(name, { pad = false } = {}) {
     if (pad) setInputDevice('pad', 'xbox');
-    if (name !== 'loading') ui.setLoading(false);
+    if (!name.startsWith('loading')) ui.setLoading(false);
     states[name]();
   },
 };

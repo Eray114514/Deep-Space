@@ -35,7 +35,11 @@ export async function createGameRenderer(policy, options = {}) {
       powerPreference: options.powerPreference || 'high-performance',
       reversedDepthBuffer: true,
     });
-    await withVoxelDevice(() => renderer.init());
+    // A graphics process that hangs never answers at all.
+    let timer;
+    await Promise.race([withVoxelDevice(() => renderer.init()), new Promise((_, fail) => {
+      timer = setTimeout(() => fail(new Error('the graphics card did not answer for a minute')), 60000);
+    })]).finally(() => clearTimeout(timer));
     // three turns to WebGL by itself when there is no adapter.
     if (!renderer.backend?.isWebGPUBackend) throw new Error('no WebGPU adapter');
     const { adapter, device } = renderer.backend;

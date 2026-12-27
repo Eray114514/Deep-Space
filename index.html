@@ -7,11 +7,11 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/deep-space-32.png" />
   <link rel="icon" type="image/svg+xml" sizes="any" href="assets/deep-space.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/deep-space-180.png" />
-  <link rel="stylesheet" href="style.css?v=0.91.2" />
-  <link rel="stylesheet" href="src/starmap.css?v=0.91.2" />
-  <link rel="stylesheet" href="src/photo-mode.css?v=0.91.2" />
-  <link rel="stylesheet" href="src/radio.css?v=0.91.2" />
-  <link rel="stylesheet" href="src/station/fleet.css?v=0.91.2" />
+  <link rel="stylesheet" href="style.css?v=0.91.3" />
+  <link rel="stylesheet" href="src/starmap.css?v=0.91.3" />
+  <link rel="stylesheet" href="src/photo-mode.css?v=0.91.3" />
+  <link rel="stylesheet" href="src/radio.css?v=0.91.3" />
+  <link rel="stylesheet" href="src/station/fleet.css?v=0.91.3" />
   <script>
     // Keeps other languages from flashing Chinese before src/i18n has loaded.
     try {
@@ -234,6 +234,28 @@
     </div>
   </div>
   <script>
+    // Written for browsers of any age: the scripts below do not even parse in an
+    // old one, and the card would stand at 0% for good. src/graphics-notice.js
+    // says the same at more length wherever it can run.
+    (function () {
+      var modern = false;
+      try {
+        new Function('a', 'return a?.b ?? 1');
+        modern = HTMLScriptElement.supports('importmap') && 'noModule' in HTMLScriptElement.prototype;
+      } catch (e) {}
+      if (modern && navigator.gpu) return;
+      window.deepSpaceUnfit = true;
+      var help = document.getElementById('loading-help'), words = help.getElementsByTagName('p')[0];
+      words.innerHTML = /^zh/i.test(navigator.language || navigator.userLanguage || '')
+        ? '这个浏览器运行不了《深空》。请在电脑上用最新版的 Chrome 或 Edge 打开；已经在用它们，就先更新一下。'
+        : 'This browser can’t run Deep Space. Please use the latest Chrome or Edge on a computer. Already using one of them? Update it first.';
+      help.getElementsByTagName('button')[0].style.display = 'none';
+      help.getElementsByTagName('code')[0].innerHTML = location.host;
+      help.className = '';
+      document.getElementById('loading-text').parentNode.style.display = 'none';
+    })();
+  </script>
+  <script>
     // Watches everything that has to arrive before the game can say how it is
     // doing: hundreds of modules, then the ship. On a slow or broken line this
     // is minutes, and one lost file stops the module graph without a word. So:
@@ -241,6 +263,7 @@
     // stays in the cache), and after that say what is wrong. Classic and inline,
     // because the parts it watches may be the ones that never come.
     (() => {
+      if (window.deepSpaceUnfit) return;
       const card = document.getElementById('loading'), label = document.getElementById('loading-text');
       const percent = document.getElementById('loading-percent'), help = document.getElementById('loading-help');
       const KEY = 'deep-space-load-retry', TRIES = 3;
@@ -287,18 +310,31 @@
       // How far the downloads carry the bar before the game fills the rest.
       const share = () => (begun ? 0.1 : total && 0.1 * arrived / total)
         + (due ? 0.2 * Math.min(1, got / due) : 0);
-      let shown = 0;
-      const at = progress => { const s = share(); return shown = Math.max(shown, s + (1 - s) * progress); };
+      let shown = 0, moved = performance.now();
+      const at = progress => {
+        const s = share(), p = s + (1 - s) * progress;
+        if (p > shown + 0.002) moved = performance.now();
+        return shown = Math.max(shown, p);
+      };
+      // Nothing moves in a page that is not in front, or while a question is up.
+      const waiting = () => document.hidden || ['graphics-notice', 'mobile-gate']
+        .some(id => document.getElementById(id)?.classList.contains('hidden') === false);
       const draw = () => {
         if (over || !total) return;
         const quiet = performance.now() - seen;
+        if (waiting()) moved = performance.now();
         if (!begun) {
           // Everything still on its way first: the next load finds it here.
           if ((failure || lost.length) && arrived + lost.length === total) { again(failure, lost.length > 0); return; }
           if (quiet > 60000) { again('nothing arrived for a minute'); return; }
           label.textContent = say(quiet > 12000 ? 'loading.slow' : 'loading.code', { n: arrived, total });
         } else if (got < due) label.textContent = say('loading.assets', { got: mega(got), total: mega(due) }) ?? '';
-        else label.textContent = say('loading.prepare') ?? '';
+        else {
+          // The graphics driver is at work and does not say how far it is.
+          const still = performance.now() - moved;
+          label.textContent = say(still > 15000 ? 'loading.wait' : 'loading.prepare') ?? '';
+          if (still > 300000 && help.classList.contains('hidden')) offer('loading.stuck', `${Math.floor(shown * 100)}%`);
+        }
         const p = at(0);
         card.style.setProperty('--loading-progress', p.toFixed(4));
         percent.textContent = Math.floor(p * 100) + '%';
@@ -322,15 +358,18 @@
           return;
         }
         try { sessionStorage.removeItem(KEY); } catch {}
+        label.parentElement.classList.add('hidden');
+        offer(line ? 'loading.broken' : 'loading.stopped', reason, ...lost.slice(0, 3));
+      };
+      function offer(key, ...reasons) {
         const [words, button, detail] = help.children;
-        words.textContent = say(line ? 'loading.broken' : 'loading.stopped');
+        words.textContent = say(key);
         button.textContent = say('loading.tryAgain');
         button.onclick = () => location.reload();
-        detail.textContent = [reason, ...lost.slice(0, 3)].filter(Boolean).join(' · ');
-        label.parentElement.classList.add('hidden');
+        detail.textContent = [...reasons, document.querySelector('script[src*="src/main.js"]')?.src.split('=')[1], navigator.userAgent].filter(Boolean).join(' · ');
         help.classList.remove('hidden');
         button.focus({ preventScroll: true });
-      };
+      }
 
       window.deepSpaceBoot = {
         at,
@@ -555,10 +594,7 @@
       <h2 id="graphics-notice-title"></h2>
       <p id="graphics-notice-summary"></p>
       <ol id="graphics-notice-steps"></ol>
-      <div class="graphics-notice-actions">
-        <button data-i18n="gpu.copy" id="graphics-notice-copy" type="button">复制网址</button>
-        <button data-i18n="gpu.retry" id="graphics-notice-retry" type="button">重新加载</button>
-      </div>
+      <div id="graphics-notice-actions" class="graphics-notice-actions"></div>
       <footer><code id="graphics-notice-detail"></code></footer>
     </div>
   </section>
@@ -605,7 +641,7 @@
     </div>
   </section>
 
-  <script type="module" src="src/i18n/boot.js?v=0.91.2"></script>
-  <script type="module" src="src/main.js?v=0.91.2"></script>
+  <script type="module" src="src/i18n/boot.js?v=0.91.3"></script>
+  <script type="module" src="src/main.js?v=0.91.3"></script>
 </body>
 </html>

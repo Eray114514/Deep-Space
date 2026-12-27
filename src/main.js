@@ -261,6 +261,7 @@ const AUTO_LOW_GPU = graphicsSettings.quality === 'auto' && LOW_POWER_GPU;
 const qualityDisplay = { touch: IS_TOUCH, width: window.innerWidth, height: window.innerHeight };
 let QUALITY_PROFILE = captureDriver?.profile ?? resolveQualityProfile(graphicsSettings, gpuName, qualityDisplay);
 const QUALITY_LOW = QUALITY_PROFILE.id === 'performance';
+window.deepSpaceRun?.({ quality: QUALITY_PROFILE.id });
 // Chunk vertex density is never a performance-tier casualty. The scheduler
 // reduces distant screen error and effect ranges while the player's near field
 // retains the authored highest LOD.
@@ -10490,6 +10491,7 @@ function updateFrame(rafTs) {
     ui.setLoadingProgress(1);
     loadingCleared = true;
     window.deepSpaceBoot?.done();
+    window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
   } else if (!loadingCleared && (!arrival || arrival.ready) && Boolean(universe.system?.built)
@@ -10509,6 +10511,7 @@ function updateFrame(rafTs) {
     ui.setLoadingProgress(1);
     loadingCleared = true;
     window.deepSpaceBoot?.done();
+    window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
   }

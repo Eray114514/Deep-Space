@@ -829,9 +829,11 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloa
 }
 .title-card-bar.is-full i { transform: none; }
 .title-card-status {
-  display: flex; justify-content: space-between; align-items: baseline; margin-top: 12px;
+  display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-top: 12px;
+  width: 0; min-width: 100%;
   color: var(--menu-dim); font: 500 12px/1 var(--font-latin); letter-spacing: .16em;
 }
+#loading-text { line-height: 1.6; }
 .title-card-status b { color: var(--menu-faint); font: 600 11px/1 var(--font-hud); letter-spacing: .14em; font-variant-numeric: tabular-nums; }
 .title-card-cta { color: var(--menu-ink); }
 #loading-help { width: 0; min-width: 100%; margin-top: 26px; }

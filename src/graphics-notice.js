@@ -1,23 +1,38 @@
-// Shown in place of the game when it cannot be drawn. There is no lesser
-// renderer to fall back to: a browser without WebGPU is sent to one that has
-// it, and one whose graphics card did not answer is told what to look at.
+// Shown in place of the game when it cannot be drawn, or before it when it may
+// not hold. There is no lesser renderer to fall back to: a browser without
+// WebGPU is sent to one that has it, and one whose graphics card did not answer
+// is told what to look at.
 import { t } from './i18n/index.js';
+import { VERSION } from './version.js';
 
 const NOTICES = {
-  'webgpu-missing': { text: 'missing', steps: ['browser', 'update', 'apple'], copy: true },
-  'webgpu-failed': { text: 'failed', steps: ['restart', 'acceleration', 'driver'] },
-  'webgpu-lost': { text: 'lost', steps: ['restart', 'tabs', 'driver'] },
+  'webgpu-missing': { text: 'gpu.missing', steps: ['browser', 'update', 'apple'], actions: ['copy', 'retry'] },
+  'webgpu-failed': { text: 'gpu.failed', steps: ['restart', 'acceleration', 'driver'], actions: ['retry'] },
+  'webgpu-lost': { text: 'gpu.lost', steps: ['restart', 'tabs', 'driver'], actions: ['retry'] },
+  // Questions of start-guard.js: the game waits for the answer.
+  'memory-narrow': { text: 'memory.narrow', steps: ['browser'], actions: ['copy', 'anyway'] },
+  'memory-low': { text: 'memory.low', steps: ['programs', 'browser'], actions: ['light', 'go'] },
+  'memory-loading': { text: 'memory.loading', steps: ['programs', 'browser'], actions: ['light', 'go'] },
+  'memory-playing': { text: 'memory.playing', steps: ['programs', 'browser'], actions: ['light', 'go'] },
 };
 
-export function showGraphicsNotice(code, reason = '') {
+// What a player's screenshot has to tell: which release, browser and system.
+const browserName = () => navigator.userAgent
+  .replace(/Mozilla\/5\.0 |AppleWebKit\/[\d.]+ |\(KHTML, like Gecko\) | Safari\/[\d.]+/g, '');
+
+/** Resolves with the answer to a question ('light' or 'go'); a verdict has none. */
+export function showGraphicsNotice(code, reason = '', { memory, light = true } = {}) {
   const panel = document.getElementById('graphics-notice');
-  if (!panel) return;
-  document.getElementById('loading')?.classList.add('hidden');
-  window.deepSpaceBoot?.done();
-  const { text, steps, copy = false } = NOTICES[code] ?? NOTICES['webgpu-failed'];
+  if (!panel) return Promise.resolve('go');
+  const { text, steps, actions } = NOTICES[code] ?? NOTICES['webgpu-failed'];
+  const asks = code.startsWith('memory-');
+  if (!asks) {
+    document.getElementById('loading')?.classList.add('hidden');
+    window.deepSpaceBoot?.done();
+  }
   const el = (id) => document.getElementById('graphics-notice-' + id);
-  el('title').textContent = t(`gpu.${text}.title`);
-  el('summary').textContent = t(`gpu.${text}.summary`);
+  el('title').textContent = t(`${text}.title`);
+  el('summary').textContent = t(`${text}.summary`, { memory });
   el('steps').replaceChildren(...steps.map((step, index) => {
     const item = document.createElement('li');
     const number = document.createElement('span');
@@ -29,21 +44,34 @@ export function showGraphicsNotice(code, reason = '') {
     item.append(number, body);
     return item;
   }));
-  el('detail').textContent = reason ? t('gpu.detail', { reason }) : '';
-  el('detail').parentElement.classList.toggle('hidden', !reason);
+  el('detail').textContent = t('gpu.detail', {
+    reason: [reason, `v${VERSION}`, browserName(), navigator.deviceMemory && `${navigator.deviceMemory} GB`].filter(Boolean).join(' · '),
+  });
 
-  // Another browser needs the address; this one needs another try.
-  const copyButton = el('copy'), retryButton = el('retry');
-  copyButton.classList.toggle('hidden', !copy);
-  copyButton.classList.toggle('is-primary', copy);
-  retryButton.classList.toggle('is-primary', !copy);
-  copyButton.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(location.origin + location.pathname);
-      copyButton.textContent = t('gpu.copied');
-    } catch { /* the address bar still has it */ }
-  };
-  retryButton.onclick = () => location.reload();
-  panel.classList.remove('hidden');
-  (copy ? copyButton : retryButton).focus({ preventScroll: true });
+  return new Promise((answer) => {
+    const choose = choice => () => { panel.classList.add('hidden'); answer(choice); };
+    const run = {
+      // Another browser needs the address.
+      async copy({ target }) {
+        try {
+          await navigator.clipboard.writeText(location.origin + location.pathname);
+          target.textContent = t('gpu.copied');
+        } catch { /* the address bar still has it */ }
+      },
+      retry: () => location.reload(),
+      light: choose('light'), go: choose('go'), anyway: choose('go'),
+    };
+    const buttons = actions.filter(name => name !== 'light' || light).map((name, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.id = `graphics-notice-${name}`;
+      button.textContent = t(`gpu.${name}`);
+      button.classList.toggle('is-primary', !index);
+      button.onclick = run[name];
+      return button;
+    });
+    el('actions').replaceChildren(...buttons);
+    panel.classList.remove('hidden');
+    buttons[0].focus({ preventScroll: true });
+  });
 }

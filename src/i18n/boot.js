@@ -2,6 +2,7 @@
 // own module graph has arrived.
 import { applyDom, t } from './index.js';
 import { showGraphicsNotice } from '../graphics-notice.js';
+import { startGuard } from '../start-guard.js';
 
 applyDom();
 document.documentElement.classList.remove('i18n-pending');
@@ -9,3 +10,5 @@ document.documentElement.classList.remove('i18n-pending');
 window.deepSpaceText = t;
 // Said at once, not after the whole game has been fetched.
 if (!navigator.gpu) showGraphicsNotice('webgpu-missing');
+// main.js waits for this before it makes anything.
+else window.deepSpaceGate = startGuard(window.deepSpaceGate);
