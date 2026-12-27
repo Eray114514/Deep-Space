@@ -229,7 +229,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) k:
 }
 `;
 
-const lightCode = pitch => /* wgsl */`
+const lightCode = (pitch, compact) => /* wgsl */`
 ${header}
 @group(0) @binding(1) var field: texture_3d<f32>;
 @group(0) @binding(2) var linearRepeat: sampler;
@@ -281,7 +281,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (all(abs(vec3f(cell) + 0.5 - U.uReuse.xyz) < vec3f(U.uReuse.w))) { return; }
   let here = textureLoad(field, index, 0);
   let offset = vec3f(id) + 0.5 - f32(side() / 2);
-  if (any(abs(offset) > vec3f(f32(side() / 2 - 20)))) { return; }
+  if (any(abs(offset) > vec3f(f32(side() / 2 - 20)))) {
+    ${compact ? /* wgsl */`// The density is valid through the guard band even where the
+    // lighting stencil would run off the grid. Keep that channel.
+    if (U.uPrevious.x == 1.0) { textureStore(result, index, vec4f(here.r, 0.0, 0.0, 0.0)); }` : ''}
+    return;
+  }
   let coord = vec3f(cell) + 0.5;
   let uv = coord / f32(side());
   let s = normalize(U.uCloudMat * U.uSunDirection0) / f32(side());
@@ -556,7 +561,7 @@ export class ThermalVolume {
     this.renderer = renderer;
     const device = renderer.backend.device;
     this.size = budget.sizes[0];
-    this.passes = [kernel(device, 'ThermalDensity', densityCode), kernel(device, 'ThermalVisibility', lightCode(budget.pitches[0])),
+    this.passes = [kernel(device, 'ThermalDensity', densityCode), kernel(device, 'ThermalVisibility', lightCode(budget.pitches[0], budget.packed)),
       kernel(device, 'ThermalScattering', fillCode(budget.fill)), kernel(device, 'ThermalForecast', forecastCode),
       kernel(device, 'ThermalDiffusion', diffusionCode(budget.fill)), kernel(device, 'ThermalSolar', solarCode(width)),
       kernel(device, 'ThermalPatches', patchCode),

@@ -83,7 +83,9 @@ for (const [id, { liteClouds }] of Object.entries(QUALITY_PROFILES)) {
   assert.equal(pass.scale, liteClouds.scale * 0.88);
   const { sizes, pitches, forecast, packed, stride } = thermalBudget(steps);
   const reach = sizes.map((n, i) => (n / 2 - 20) * pitches[i]);
-  assert.ok(reach[0] >= 16000 && reach[1] >= 9000 && reach[2] >= 1200, id);
+  assert.ok(reach[0] >= 16000 && reach[1] >= (packed ? 5750 : 9040) && reach[2] >= 1200, id);
+  assert.equal(pitches[1], 100, 'The same small updrafts must survive every preset');
+  assert.ok((sizes[1] / 2 - 1) * pitches[1] >= (packed ? 7800 : 9040), id);
   assert.ok(forecast % 16 === 0 && forecast * 3 > 2048);
   assert.equal(packed, ['performance', 'balanced'].includes(id));
   assert.ok(stride >= 1 && stride <= 2.1);

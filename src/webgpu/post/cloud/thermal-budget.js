@@ -6,8 +6,10 @@ const full = {
   relief: 2048, shade: 1024, forecast: 2048, stride: 1, packed: false,
 };
 const compact = {
-  sizes: [128, 128, 112], pitches: [384, 216, 34], fill: 32, solar: 144,
-  relief: 512, shade: 512, forecast: 896, stride: 2.1, packed: true,
+  // Keep the full midrange lattice. Interpolating a coarser one can
+  // dissolve whole fair-weather cumuli between neighbouring samples.
+  sizes: [128, 160, 112], pitches: [384, 100, 34], fill: 32, solar: 144,
+  relief: 512, shade: 512, forecast: 800, stride: 2.1, packed: true,
 };
 
 const high = { ...full, stride: 1.9 };

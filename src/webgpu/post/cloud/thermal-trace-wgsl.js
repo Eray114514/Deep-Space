@@ -23,7 +23,12 @@ fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 {
 }
 `;
 
-export const thermalTraceWGSL = ({ pitches: [outer, middle, inner], fill: fillSize, stride }) => /* wgsl */`
+export const thermalTraceWGSL = ({ pitches: [outer, middle, inner], fill: fillSize, stride, packed }) => /* wgsl */`
+
+// A compact middle grid ends at 8 km. Its two-kilometre guard
+// holds the same updraft as the full grid, but no visibility.
+const SHAPE_START = ${packed ? 6500 : 7120}.0;
+const SHAPE_END = ${packed ? 7650 : 8880}.0;
 
 // Diagnostic reference. Trace both stars through the same analytic field
 // as the eye. Specializing the pipeline keeps this loop out of real time.
@@ -59,10 +64,13 @@ fn lookup(q: vec3f, t: f32, scale: f32) -> vec4f {
     if (u < 840.0) { return a; }
     return mix(a, grid(tCloudLight, q, ${middle}.0 * scale), smoothstep(840.0, 1120.0, u));
   }
-  if (u < 9040.0) {
+  if (u < ${packed ? 7800 : 9040}.0) {
     let a = grid(tCloudLight, q, ${middle}.0 * scale);
-    if (u < 7470.0) { return a; }
-    return mix(a, grid(tThermalFar, q, ${outer}.0 * scale), smoothstep(7470.0, 9040.0, u));
+    ${packed ? /* wgsl */`if (u < 4200.0) { return a; }
+    let b = grid(tThermalFar, q, ${outer}.0 * scale);
+    return vec4f(mix(a.r, b.r, smoothstep(6770.0, 7800.0, u)),
+      mix(a.gba, b.gba, smoothstep(4200.0, 5750.0, u)));` : /* wgsl */`if (u < 7470.0) { return a; }
+    return mix(a, grid(tThermalFar, q, ${outer}.0 * scale), smoothstep(7470.0, 9040.0, u));`}
   }
   return grid(tThermalFar, q, ${outer}.0 * scale);
 }
@@ -105,7 +113,7 @@ var<private> gTone: vec4f = TOWER_TONE;
 // what lies farther on in the way of each.
 fn localShadow(q: vec3f, s: vec3f, t: f32, d: f32, scale: f32, width: f32, adjust: f32, w: Column) -> vec2f {
   let u = t / scale;
-  let outside = smoothstep(7120.0, 8880.0, u);
+  let outside = smoothstep(SHAPE_START, SHAPE_END, u);
   var depths = vec2f(0.0);
   if (outside < 1.0) {
     var depth = 0.0;
@@ -390,7 +398,7 @@ fn scatterAt(rd: vec3f, ts: f32, filtered: f32, d: f32, base: f32, w: Column, pr
   if (scale > 0.0) {
     sky = probe.a;
     let zenith = normalize(q);
-    let outside = smoothstep(7120.0, 8880.0, ts / scale);
+    let outside = smoothstep(SHAPE_START, SHAPE_END, ts / scale);
     let sheeted = deckShare(w);
     if (outside < 1.0) {
       var distance = 0.0;
@@ -602,9 +610,9 @@ fn shadeMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   if (scale > 0.0 && u < 13950.0) { probe = lookup(q, ts, scale); }
   var base = probe.r;
   let w = thermalWeather(q);
-  if (scale <= 0.0 || u > 7120.0) {
+  if (scale <= 0.0 || u > SHAPE_START) {
     let shape = encodeParcel(thermalShape(q, w, filtered));
-    base = mix(base, shape, select(smoothstep(7120.0, 8880.0, u), 1.0, scale <= 0.0));
+    base = mix(base, shape, select(smoothstep(SHAPE_START, SHAPE_END, u), 1.0, scale <= 0.0));
   }
   return scatterAt(rd, ts, filtered, d, base, w, probe);
 }
@@ -840,7 +848,7 @@ export function thermalMarchWGSL(deferred, stride) {
       // Beyond the middle grid, leave the large voxels for lighting
       // and empty-space traversal. They do not describe the profile of
       // the updraft accurately enough to decide which lobes survive.
-      let query = smoothstep(7120.0, 8880.0, at / max(scale, 0.01));
+      let query = smoothstep(SHAPE_START, SHAPE_END, at / max(scale, 0.01));
       if (scale <= 0.0 || distant > 0.0 || fine || (query > 0.0 && base > 0.210)) {
         ${weatherHere}
         let alt = r - U.uShellBase - w.bounds.x;
