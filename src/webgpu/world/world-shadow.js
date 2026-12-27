@@ -38,6 +38,12 @@ function within(object, root) {
   return false;
 }
 
+function staticStandard(object) {
+  return object.material?.isMeshStandardMaterial && !object.isSkinnedMesh && !object.isInstancedMesh &&
+    !object.morphTargetInfluences && !object.geometry.isInstancedBufferGeometry &&
+    object.geometry.attributes.position?.usage === THREE.StaticDrawUsage;
+}
+
 // All slices of one view see the same rigid terrain. Group adjacent tiles
 // without sorting them, transform their bounds once, and let a slice reject
 // a whole run before it has to visit any of its meshes. Keep only numbers
@@ -46,6 +52,7 @@ export class ShadowTiles {
   constructor() {
     this.blocks = [];
     this.spheres = [];
+    this.diameters = [];
   }
 
   prepare(candidates, hull) {
@@ -59,7 +66,7 @@ export class ShadowTiles {
           mesh.onBeforeShadow !== THREE.Object3D.prototype.onBeforeShadow) continue;
       const material = mesh.material, desc = material?.userData?.wgslWorld;
       if (!desc?.terrainCaster || !desc.cascadeInvariant || desc.castShadow === false ||
-          !material.visible || material.isMeshStandardMaterial || (hull && within(mesh, hull))) continue;
+          !material.visible || (hull && within(mesh, hull))) continue;
       if (!block || block.end !== i || i - block.start === 16) {
         block = this.blocks[this.count++] ??= { box: new THREE.Box3() };
         block.start = i;
@@ -68,6 +75,7 @@ export class ShadowTiles {
       block.end = i + 1;
       const sphere = this.spheres[i] ??= new THREE.Sphere();
       sphere.copy(g.boundingSphere).applyMatrix4(mesh.matrixWorld);
+      this.diameters[i] = staticStandard(mesh) ? 2 * sphere.radius : Infinity;
       block.box.expandByPoint(sphere.center);
       if (i === block.start) block.radius = sphere.radius;
       else block.radius = Math.max(block.radius, sphere.radius);
@@ -144,6 +152,7 @@ class ShadowSlice {
     casters.length = 0;
     this.stats.culled = 0;
     let next = 0;
+    const minDiameter = this.sampleMatrix && this.outer ? 0.6 * this.texel : 0;
     let block = tiles?.count ? tiles.blocks[0] : null;
     for (let i = 0; i < candidates.length;) {
       if (block && i === block.start) {
@@ -156,8 +165,8 @@ class ShadowSlice {
           this.stats.culled += end - i;
           i = end;
         } else for (; i < end; i++) {
-          if (this.frustum.intersectsSphere(tiles.spheres[i])) casters.push(candidates[i]);
-          else this.stats.culled++;
+          if (tiles.diameters[i] < minDiameter || !this.frustum.intersectsSphere(tiles.spheres[i])) this.stats.culled++;
+          else casters.push(candidates[i]);
         }
         continue;
       }
@@ -170,9 +179,7 @@ class ShadowSlice {
         if (object.userData.cascadeCasterMin > this.split + this.treeReach) continue;
         // The camp disables colour-camera culling for its props. Rigid PBR
         // meshes still have exact geometry bounds in the light's frustum.
-        if (object.material?.isMeshStandardMaterial && !object.isSkinnedMesh && !object.isInstancedMesh &&
-            !object.morphTargetInfluences && !object.geometry.isInstancedBufferGeometry &&
-            object.geometry.attributes.position?.usage === THREE.StaticDrawUsage) {
+        if (staticStandard(object)) {
           if (!object.frustumCulled && !this.frustum.intersectsObject(object)) {
             this.stats.culled++;
             continue;

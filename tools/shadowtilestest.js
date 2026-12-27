@@ -13,12 +13,14 @@ const root = new THREE.Group(), hull = new THREE.Group();
 root.add(hull);
 const material = new THREE.ShaderMaterial();
 material.userData.wgslWorld = { terrainCaster: true, cascadeInvariant: true };
+const terrain = new THREE.MeshStandardMaterial();
+terrain.userData.wgslWorld = material.userData.wgslWorld;
 const geometry = new THREE.BoxGeometry(1, 2, 1);
 geometry.computeBoundingSphere();
 geometry.isStreamedGrid = true;
 const candidates = [];
 for (let i = 0; i < 512; i++) {
-  const mesh = new THREE.Mesh(geometry, i % 79 ? material : Array(6).fill(material));
+  const mesh = new THREE.Mesh(geometry, i % 79 ? (i % 5 ? terrain : material) : Array(6).fill(material));
   mesh.position.set(i % 64 - 32, Math.floor(i / 64), -12);
   mesh.scale.set(1 + i % 3, 1, 1);
   mesh.castShadow = true;
@@ -56,6 +58,8 @@ for (let frame = 0; frame < 19; frame++) {
     slice.skip = width === 1 ? null : hull;
     slice.sampleMatrix = !slice.only;
     slice.split = width;
+    slice.outer = width > 3;
+    slice.texel = width / 4;
     slice.treeReach = 0;
     slice.terrainOnly = width === 80;
     assert.deepEqual(read(tiles), read(null));
