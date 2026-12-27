@@ -1690,7 +1690,19 @@ export class ShipView {
     // gear would stand, a slipway reaching about a swimmer's depth of water.
     const afloat = Boolean(this.ship.afloat);
 
+    // The ground itself does not change under a parked ship, only the mesh that
+    // is drawn of it: each point of each angle is asked for once.
+    const place = [pad.x, pad.y, pad.z, q.x, q.y, q.z, q.w, hingeX, hingeY, hingeZ, planet.fullMaxFreq].join();
+    if (this._rampGroundAt !== place || this._rampGroundPlanet !== planet || this._rampGroundEnvelope !== envelope) {
+      this._rampGroundAt = place;
+      this._rampGroundPlanet = planet;
+      this._rampGroundEnvelope = envelope;
+      this._rampGround = new Map();
+    }
+
     const swingClear = (t) => {
+      let ground = this._rampGround.get(t);
+      if (!ground) this._rampGround.set(t, ground = new Float64Array(envelope.length).fill(NaN));
       const theta = clamp(t, 0, 1) * RAMP_MAX_SWING;
       const c = Math.cos(theta);
       const s = Math.sin(theta);
@@ -1705,7 +1717,8 @@ export class ShipView {
         _v.set(hingeX + pt.x, sy, sz).applyQuaternion(q).add(pad);
         const dist = _v.length();
         _v2.copy(_v).multiplyScalar(1 / Math.max(dist, 1));
-        let groundR = planet.surfaceRadius(_v2);
+        let groundR = ground[i];
+        if (Number.isNaN(groundR)) groundR = ground[i] = planet.surfaceRadius(_v2);
         if (hasRenderedRadius) {
           const meshR = lod.renderedRadiusAt(_v2);
           if (Number.isFinite(meshR) && meshR > groundR) groundR = meshR;
