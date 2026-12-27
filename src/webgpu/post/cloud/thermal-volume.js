@@ -38,21 +38,16 @@ fn wrapped(cell: vec3i) -> vec3i {
 }
 `;
 
-const forecastCode = /* wgsl */`
-${wgslStructFromLayout('ThermalUniforms', layout)}
-@group(0) @binding(0) var<uniform> U: ThermalUniforms;
-${cloudFieldBindingsWGSL}
-@group(0) @binding(10) var result: texture_storage_2d_array<rgba16float, write>;
-${gatheredForecastWGSL}
-@compute @workgroup_size(8,8)
-fn main(@builtin(global_invocation_id) id: vec3u) {
-  var size = textureDimensions(result);
-  let index = vec2i(id.xy);
-  var cell = id.xy;
+// The storm envelope must be evaluated at the same geographical point
+// as its stored column, including the coarse cells outside the window.
+const forecastPosition = /* wgsl */`
+fn forecastPosition(index: vec2u, resolution: vec2u) -> vec3f {
+  var size = resolution;
+  var cell = index;
   let window = U.uForecastWindow;
   if (window.z > 0.0) {
     size = vec2u(window.z * vec2f(1.0, 0.5));
-    let at = vec2i(id.xy) - vec2i(0, i32(window.y / 3.0));
+    let at = vec2i(index) - vec2i(0, i32(window.y / 3.0));
     let fine = clamp(at, vec2i(0), vec2i(window.w * vec2f(1.0, 0.5)));
     let globalCell = vec2i(window.xy) + fine + 3 * (at - fine);
     cell = vec2u(globalCell) % size;
@@ -60,7 +55,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let lon = ((f32(cell.x) + 0.5) / f32(size.x) - 0.5) * 6.28318530718;
   let angle = f32(cell.y) / f32(size.y - 1u) * 3.14159265359;
   let r = select(sin(angle), 0.0, cell.y == 0u || cell.y == size.y - 1u);
-  let q = vec3f(-r * cos(lon), cos(angle), -r * sin(lon)) * U.uShellBase;
+  return vec3f(-r * cos(lon), cos(angle), -r * sin(lon)) * U.uShellBase;
+}
+`;
+
+const forecastCode = /* wgsl */`
+${wgslStructFromLayout('ThermalUniforms', layout)}
+@group(0) @binding(0) var<uniform> U: ThermalUniforms;
+${cloudFieldBindingsWGSL}
+@group(0) @binding(10) var result: texture_storage_2d_array<rgba16float, write>;
+${gatheredForecastWGSL}
+${forecastPosition}
+@compute @workgroup_size(8,8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let index = vec2i(id.xy);
+  let q = forecastPosition(id.xy, textureDimensions(result));
   let whole = forecastAt(q);
   let column = gathered(q, whole);
   textureStore(result, index, 0, column.bounds);
@@ -82,6 +91,7 @@ ${cloudFieldBindingsWGSL}
 @group(0) @binding(8) var tForecast: texture_2d_array<f32>;
 @group(0) @binding(10) var<storage, read_write> chart: array<vec2f>;
 ${thermalFieldWGSL}
+${forecastPosition}
 @compute @workgroup_size(8,8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2i(U.uGrid.xy);
@@ -98,9 +108,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     most.drift.w = max(most.drift.w, textureLoad(tForecast, texel, 1, 0).w);
     if (textureLoad(tForecast, texel, 5, 0).w > 0.0) {
       // (a storm may be stronger between two columns than in either)
-      let lon = ((f32(texel.x) + 0.5) / f32(2 * size.x) - 0.5) * 6.28318530718;
-      let angle = f32(texel.y) / f32(2 * size.y - 1) * 3.14159265359;
-      let place = vec3f(-sin(angle) * cos(lon), cos(angle), -sin(angle) * sin(lon)) * U.uShellBase;
+      let place = forecastPosition(vec2u(texel), vec2u(2 * size));
       most.storm = max(most.storm, stormAt(place, textureLoad(tForecast, texel, 6, 0)).level + 0.6);
     }
     least = min(least, bounds.x);
@@ -608,7 +616,7 @@ export class ThermalVolume {
     u.uStudyAxis.value.copy(up).addScaledVector(fw, 6000 / radius).normalize().applyMatrix3(u.uCloudMat.value);
   }
 
-  // Only rebuild the global columns when the forecast pair is published.
+  // Rebuild on publication or when the compact forecast has to recenter.
   // Advect them with the same deck frame as the 3D hierarchy between those
   // updates. Re-entering the planet must not pick a different wind phase.
   prepare(planet) {
