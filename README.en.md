@@ -54,7 +54,7 @@ Leave Tianque Station in the HALCYON VII, drop through the clouds, skim the fore
 
 ## What you can do
 
-- **Fly from orbit to the ground.** The scroll wheel is your throttle and speed follows your altitude, from the whole planet down to the treetops with nothing to load. On the way in, the air burns along the real shape of the hull.
+- **Fly from orbit to the ground.** <kbd>W</kbd> is thrust and <kbd>G</kbd> engages high-speed cruise for the long legs, with a speed limit that follows your altitude, from the whole planet down to the treetops with nothing to load. On the way in, the air burns along the real shape of the hull.
 - **Visit 1,024 star systems.** Eight kinds of rocky world (lush, ocean, desert, ice, volcanic, barren, toxic and anomalous), gas giants you can dive into, storms and all, and a black hole at the galactic core.
 - **One sky.** Clouds, rain and wet ground come from one weather field; sunrise, sunset, haze and distant air come from one atmosphere.
 - **Find a view.** Forests, marshes, reed beds, flowering slopes, waterfalls and snow peaks each grow their own plants. Geese cross the valleys in formation, and a low sun can wear a halo and sundogs.
@@ -75,7 +75,7 @@ Open **[dp.eray.top](https://dp.eray.top)**. You need a browser with WebGPU; des
 | Action | Keyboard and mouse |
 | --- | --- |
 | Steer / thrust and strafe | <kbd>Mouse</kbd> / <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> |
-| Throttle, from orbit to treetop | <kbd>Scroll</kbd> |
+| Boost / high-speed cruise / full stop | <kbd>Shift</kbd> / <kbd>G</kbd> / <kbd>X</kbd> |
 | Land automatically | <kbd>L</kbd> |
 | Leave the seat, interact, sit down | <kbd>F</kbd> |
 | Change view | <kbd>V</kbd> |
