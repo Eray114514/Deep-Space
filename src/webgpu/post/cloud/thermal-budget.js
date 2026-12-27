@@ -3,13 +3,15 @@
 // integration interval. The light grids need a 20-cell guard on each face.
 const full = {
   sizes: [160, 224, 160], pitches: [288, 100, 20], fill: 48, solar: 208,
-  relief: 2048, shade: 1024, forecast: 2048, stride: 1,
+  relief: 2048, shade: 1024, forecast: 2048, stride: 1, packed: false,
 };
 const compact = {
-  sizes: [128, 128, 112], pitches: [384, 216, 34], fill: 24, solar: 112,
-  relief: 512, shade: 512, forecast: 896, stride: 1.65,
+  sizes: [128, 128, 112], pitches: [384, 216, 34], fill: 32, solar: 144,
+  relief: 512, shade: 512, forecast: 896, stride: 1.65, packed: true,
 };
 
+const high = { ...full, stride: 1.3 };
+
 export function thermalBudget(steps) {
-  return steps <= 80 ? compact : full;
+  return steps <= 80 ? compact : steps < 96 ? high : full;
 }

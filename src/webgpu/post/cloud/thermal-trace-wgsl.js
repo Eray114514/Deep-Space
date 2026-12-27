@@ -12,7 +12,8 @@ fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 {
   let reach = t / max(scale, 0.001);
   if (scale <= 0.0 || reach > 10800.0) { return cached; }
   let coords = transpose(U.uSolarFrame) * q;
-  let pitch = scale * vec3f(${solarWidth}.0, ${solarWidth}.0, ${solarStep}.0);
+  let width = ${solarWidth * 208}.0 / f32(textureDimensions(tSolarBeam).x);
+  let pitch = scale * vec3f(width, width, ${solarStep}.0);
   let uv = (coords / pitch - U.uSolarOrigin.xyz) / vec3f(textureDimensions(tSolarBeam)) + 0.5;
   let border = 0.5 - max(max(abs(uv.x - 0.5), abs(uv.y - 0.5)), abs(uv.z - 0.5));
   let valid = smoothstep(0.011, 0.045, border);
@@ -1048,23 +1049,42 @@ export function thermalMarchWGSL(deferred, stride) {
 `;
 }
 
-export const thermalStoreWGSL = /* wgsl */`
+// Distances stay in metres at full precision. Only opacity and water,
+// both in [0,1], go to half precision. Bias the high half so the enclosing
+// floating point word is always finite and normal, even for an empty node.
+export const thermalStoreWGSL = packed => /* wgsl */`
   }
   // Each layer holds one quadrature node (distance, opacity, water).
   // The spare components carry the two depth moments and flash energy.
   // Empty rays only write the range. Never read old nodes for those rays. In place
   // of the nearest cloud they note, below zero, how far there is none.
   if (weight > 0.0) {
+    ${packed ? /* wgsl */`for (var k = 0; k < 3; k++) {
+      let a = nodes[k * 2];
+      let b = nodes[k * 2 + 1];
+      let pair = vec4f(a.x, bitcast<f32>(pack2x16float(a.yz + vec2f(0.0, 1.0))),
+                       b.x, bitcast<f32>(pack2x16float(b.yz + vec2f(0.0, 1.0))));
+      textureStore(rayNodes, vec2i(in.pos.xy), k, pair);
+    }
+    // A flash always has the same spectrum.
+    textureStore(rayNodes, vec2i(in.pos.xy), 3, vec4f(weighted, parallax, flashLight.r, 0.0));` : /* wgsl */`
     let aux = array<f32, 6>(weighted, parallax, flashLight.r, flashLight.g, flashLight.b, 0.0);
     for (var k = 0; k < 6; k++) {
       textureStore(rayNodes, vec2i(in.pos.xy), k, vec4f(nodes[k], aux[k]));
-    }
+    }`}
   }
   return vec4f(select(tFront, -max(1.0, t1), tFront < 0.0), tBack, T, select(weight, -1.0, hidden));
 }
 `;
 
-export const thermalShadeWGSL = /* wgsl */`
+function readNode(packed) {
+  return packed ? /* wgsl */`let pair = textureLoad(rayNodes, vec2i(in.pos.xy), k / 2 + 1, 0);
+        let halfNode = select(pair.xy, pair.zw, (k & 1) == 1);
+        let sampleNode = vec4f(halfNode.x, unpack2x16float(bitcast<u32>(halfNode.y)) - vec2f(0.0, 1.0), 0.0);`
+    : 'let sampleNode = textureLoad(rayNodes, vec2i(in.pos.xy), k + 1, 0);';
+}
+
+export const thermalShadeWGSL = packed => /* wgsl */`
     tFront = ray.x;
     tBack = ray.y;
     T = ray.z;
@@ -1072,7 +1092,10 @@ export const thermalShadeWGSL = /* wgsl */`
     if (weight > 0.0) {
       let within = select(0.0, 1.0 - smoothstep(3.0, 25.0, tFront), U.uLightOrigin.w > 0.0);
       var nodes: array<vec4f, 6>;
-      for (var k = 0; k < 6; k++) { nodes[k] = textureLoad(rayNodes, vec2i(in.pos.xy), k + 1, 0); }
+      for (var k = 0; k < 6; k++) {
+        ${readNode(packed)}
+        nodes[k] = sampleNode;
+      }
       for (var k = 0; k < 6; k++) {
         let node = nodes[k];
         let here = 1.0 - remoteShare(node.x);
@@ -1090,12 +1113,16 @@ export const thermalShadeWGSL = /* wgsl */`
           if (inner > 0.0) { L += node.y * inner * lightWithin(rd, node.x, node.z); }
         }
       }
+      ${packed ? /* wgsl */`let aux = textureLoad(rayNodes, vec2i(in.pos.xy), 4, 0);
+      weighted = aux.x;
+      parallax = aux.y;
+      flashLight = vec3f(0.96, 1.34, 2.38) * (aux.z / 0.96);` : /* wgsl */`
       weighted = nodes[0].w;
       parallax = nodes[1].w;
-      flashLight = vec3f(nodes[2].w, nodes[3].w, nodes[4].w);
+      flashLight = vec3f(nodes[2].w, nodes[3].w, nodes[4].w);`}
     }
     far = farShare(t0, r0);
-    let glow = textureLoad(rayNodes, vec2i(in.pos.xy), 7, 0);
+    let glow = textureLoad(rayNodes, vec2i(in.pos.xy), ${packed ? 5 : 7}, 0);
     L = (1.0 - far) * L + glow.rgb;
     if (far > 0.0) {
       let share = far * floor(glow.a / 4096.0) / 4095.0;
@@ -1114,7 +1141,7 @@ export const thermalShadeWGSL = /* wgsl */`
 // The light of what the trace has met beyond the grids, and all of the clouds that
 // are too far for the trace. The opacity of those and their distance, on a scale of
 // 256 steps to the octave from a kilometre on, are packed into the last component.
-export const thermalFarWGSL = /* wgsl */`
+export const thermalFarWGSL = packed => /* wgsl */`
     let ray = textureLoad(rayNodes, vec2i(in.pos.xy), 0, 0);
     var glow = vec3f(0.0);
     far = farShare(t0, r0);
@@ -1132,7 +1159,8 @@ export const thermalFarWGSL = /* wgsl */`
     for (var k = select(6, 0, traced); k < select(6, 9, clouds.opacity > 0.0); k++) {
       var node = vec3f(0.0);
       if (k < 6) {
-        node = textureLoad(rayNodes, vec2i(in.pos.xy), k + 1, 0).xyz;
+        ${readNode(packed)}
+        node = sampleNode.xyz;
         node.y *= remoteShare(node.x) * (1.0 - far);
       } else if (met[k - 6].x > 0.0) {
         node = vec3f(met[k - 6].y / met[k - 6].x, met[k - 6].x / clouds.opacity, 1.0);

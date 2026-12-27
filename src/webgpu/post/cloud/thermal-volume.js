@@ -168,7 +168,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 // gap shut at each handoff between the three view-centred grids.
 export const solarWidth = 112;
 export const solarStep = 185;
-const solarCode = /* wgsl */`
+const solarCode = width => /* wgsl */`
 ${header}
 ${cloudFieldBindingsWGSL}
 @group(0) @binding(8) var tForecast: texture_2d_array<f32>;
@@ -177,7 +177,7 @@ ${thermalFieldWGSL}
 var<workgroup> prefix: array<f32, 256>;
 
 fn solarMass(cell: vec3f) -> f32 {
-  let pitch = vec3f(${solarWidth}.0, ${solarWidth}.0, ${solarStep}.0) * U.uSolarOrigin.w;
+  let pitch = vec3f(${width}, ${width}, ${solarStep}.0) * U.uSolarOrigin.w;
   let q = U.uSolarFrame * ((cell + 0.5) * pitch);
   let r = length(q);
   if (r < U.uShellBase || r >= U.uShellTop) { return 0.0; }
@@ -541,6 +541,8 @@ function gridTargets({ sizes, solar, fill }) {
 export class ThermalVolume {
   constructor(renderer, uniforms, budget = thermalBudget(96)) {
     this.budget = budget;
+    // Keep the sunward extent fixed as the sampling grid changes.
+    const width = solarWidth * 208 / budget.solar;
     this.targets = gridTargets(budget);
     this.uniforms = uniforms;
     this.renderer = renderer;
@@ -548,7 +550,7 @@ export class ThermalVolume {
     this.size = budget.sizes[0];
     this.passes = [kernel(device, 'ThermalDensity', densityCode), kernel(device, 'ThermalVisibility', lightCode(budget.pitches[0])),
       kernel(device, 'ThermalScattering', fillCode(budget.fill)), kernel(device, 'ThermalForecast', forecastCode),
-      kernel(device, 'ThermalDiffusion', diffusionCode(budget.fill)), kernel(device, 'ThermalSolar', solarCode),
+      kernel(device, 'ThermalDiffusion', diffusionCode(budget.fill)), kernel(device, 'ThermalSolar', solarCode(width)),
       kernel(device, 'ThermalPatches', patchCode),
       ...[0, 1, 2].map(round => kernel(device, 'ThermalReach' + round, widenCode(round))),
       kernel(device, 'ThermalBlocks', blockCode),
@@ -570,7 +572,7 @@ export class ThermalVolume {
     uniforms.uSolarFrame = { value: new THREE.Matrix3() };
     uniforms.tSolarBeam = { value: null };
     this.solarSun = new THREE.Vector3();
-    this.solarPitch = new THREE.Vector3(solarWidth, solarWidth, solarStep);
+    this.solarPitch = new THREE.Vector3(width, width, solarStep);
     this.solarDirection = new THREE.Vector3();
     this.solarX = new THREE.Vector3();
     this.solarY = new THREE.Vector3();

@@ -460,7 +460,7 @@ export class LiteCloudPassWebGPU {
 
   _createVolume(steps) {
     const model = new URLSearchParams(globalThis.location?.search || '').get('cloudModel');
-    this.volume = (steps === 80 || steps >= 96) && model !== 'classic' ? new ThermalVolume(this.renderer, this.marchUniforms, thermalBudget(steps)) : null;
+    this.volume = model !== 'classic' ? new ThermalVolume(this.renderer, this.marchUniforms, thermalBudget(steps)) : null;
     this.compositeUniforms.uSmoothDeck.value = this.volume ? 0 : 1;
     this.resolveUniforms.uThermal.value = this.volume ? 1 : 0;
     this.lightVolume = this.volume || new CloudLightVolume(this.renderer, this.marchUniforms, steps);
@@ -526,7 +526,7 @@ export class LiteCloudPassWebGPU {
     }
     if (Number.isFinite(baseScale)) this.baseScale = THREE.MathUtils.clamp(baseScale, 0.2, 1);
     if (Number.isInteger(steps) && steps !== this.steps) {
-      if (thermalBudget(this.steps) !== thermalBudget(steps) || steps === 80 || this.steps === 80) {
+      if (thermalBudget(this.steps) !== thermalBudget(steps)) {
         this.shade.dispose();
         this.shade = new CloudShade(this.renderer, thermalBudget(steps).shade);
         Object.assign(this.surfaceUniforms, this.shade.uniforms, { shade: this.shade.lent });

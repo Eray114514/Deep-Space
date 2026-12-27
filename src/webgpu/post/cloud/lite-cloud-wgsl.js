@@ -225,6 +225,7 @@ export const thermalMarchTextures = {
 };
 
 export function makeCloudMarchWGSL({ steps = 96, thermal = false, stage = 'combined' } = {}) {
+  const { packed } = thermalBudget(steps);
   const trace = thermal && stage === 'trace';
   const shade = thermal && stage === 'shade';
   const remote = thermal && stage === 'far';
@@ -1336,9 +1337,9 @@ ${thermal ? thermalMarchWGSL(trace, thermalBudget(steps).stride) : /* wgsl */`
       t += dt;
     }
 `}`;
-  if (trace) return start + integrate + thermalStoreWGSL;
-  if (remote) return start + thermalFarWGSL;
-  return start + (shade ? thermalShadeWGSL : integrate) + /* wgsl */`
+  if (trace) return start + integrate + thermalStoreWGSL(packed);
+  if (remote) return start + thermalFarWGSL(packed);
+  return start + (shade ? thermalShadeWGSL(packed) : integrate) + /* wgsl */`
   }
   // Use the actual contributing cloud depth so a beam ends at the
   // near wall and remains visible through translucent wisps.
