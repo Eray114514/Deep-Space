@@ -65,7 +65,6 @@ const openingFrame = path.join(shotDirectory, 'deep-space-rift-opening.png');
 const thresholdFrame = path.join(shotDirectory, 'deep-space-rift-threshold.png');
 const arrivalFrame = path.join(shotDirectory, 'deep-space-rift-arrival.png');
 const routeFrame = path.join(shotDirectory, 'deep-space-route-choice.png');
-const routeMobileFrame = path.join(shotDirectory, 'deep-space-route-choice-mobile.png');
 const warpTunnelFrameA = path.join(shotDirectory, 'deep-space-warp-tunnel-a.png');
 const warpTunnelFrameB = path.join(shotDirectory, 'deep-space-warp-tunnel-b.png');
 const warpArrivalFrame = path.join(shotDirectory, 'deep-space-warp-arrival.png');
@@ -117,15 +116,6 @@ try {
   check(routeHoverState.filter !== 'none' && routeHoverState.transform !== 'none',
     'hovering a route gives the chosen protocol a distinct active state');
   await page.screenshot({ path: routeFrame });
-  await page.setViewportSize({ width: 640, height: 720 });
-  const mobileRouteBounds = await page.locator('#route-choice').boundingBox();
-  check(mobileRouteBounds && mobileRouteBounds.x >= 0
-      && mobileRouteBounds.x + mobileRouteBounds.width <= 640
-      && mobileRouteBounds.y >= 0
-      && mobileRouteBounds.y + mobileRouteBounds.height <= 720,
-  'route choice remains fully inside a 640 px viewport');
-  await page.screenshot({ path: routeMobileFrame });
-  await page.setViewportSize({ width: 1280, height: 720 });
   await page.evaluate(() => {
     window.__foldNavEvents = [];
     window.addEventListener('fold-nav', (event) => {
@@ -965,7 +955,7 @@ try {
     && NMS.state === 'space', hole), 'black-hole fold closes in the selected system and resumes flight');
   check(shaderErrors.length === 0, 'rift shaders compile without browser errors');
   check(errors.length === 0, 'rift traversal produces no page errors');
-  console.log(`captures: ${routeFrame}, ${routeMobileFrame}, ${openingFrame}, ${frameA}, ${frameB}, ${thresholdFrame}, ${arrivalFrame}, ${warpTunnelFrameA}, ${warpTunnelFrameB}, ${warpArrivalFrame}, ${warpMovedFrame}`);
+  console.log(`captures: ${routeFrame}, ${openingFrame}, ${frameA}, ${frameB}, ${thresholdFrame}, ${arrivalFrame}, ${warpTunnelFrameA}, ${warpTunnelFrameB}, ${warpArrivalFrame}, ${warpMovedFrame}`);
 } finally {
   await context.close();
   await browser.close();

@@ -28,7 +28,7 @@ for (const hz of [30,60,120]) {
   for (const [zoom,power,key] of [[0,1,'ShiftRight'],[1,1,'ShiftLeft'],[2,.65,'ShiftLeft']]) {
     const d = Object.assign(Object.create(Departure.prototype), {
       exitStick:new THREE.Vector2(), elapsed:hoverTime, speed:0, orbitPitch:0, orbitYaw:0,
-      bay:A01, port:{padZ:-94,bay:A01}, view:{touchMove:{y:0}, isCockpit:()=>zoom===0, chaseZoom:zoom},
+      bay:A01, port:{padZ:-94,bay:A01}, view:{isCockpit:()=>zoom===0, chaseZoom:zoom},
       ship:{parkedPosUniv:v(), parkedQuat:new THREE.Quaternion(), group:new THREE.Group(), gearOffsets:[0,0,0]},
       nav:{pos:v(), vel:v()}, moveHull(){}, pose:{}, trim:{pitch:0,roll:0,sway:0},
     });

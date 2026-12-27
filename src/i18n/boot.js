@@ -8,7 +8,11 @@ applyDom();
 document.documentElement.classList.remove('i18n-pending');
 // The phone gate is a classic script and cannot import.
 window.deepSpaceText = t;
-// Said at once, not after the whole game has been fetched.
-if (!navigator.gpu) showGraphicsNotice('webgpu-missing');
-// main.js waits for this before it makes anything.
-else window.deepSpaceGate = startGuard(window.deepSpaceGate);
+// A phone already has its "use a computer" page up (deepSpaceGate): nothing more
+// to say or ask there.
+if (!window.deepSpaceGate) {
+  // Said at once, not after the whole game has been fetched.
+  if (!navigator.gpu) showGraphicsNotice('webgpu-missing');
+  // main.js waits for this before it makes anything.
+  else window.deepSpaceGate = startGuard();
+}

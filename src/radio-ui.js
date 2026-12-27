@@ -1,5 +1,5 @@
 // Interactive UI controller for HALCYON VII's onboard Ship Radio:
-// - HUD entry button (#ship-radio-btn) & floating top-right now-playing deck (#ship-radio-mini)
+// - Floating top-right now-playing deck (#ship-radio-mini)
 // - Full left-docked console drawer (#ship-radio-panel) with cover art read directly
 //   from each MP3's embedded ID3v2 APIC tag, timeline scrubbing, shuffle/sequential/
 //   repeat-one modes, volume/mute, hi-fi/cabin EQ, live spectrum, playlist & lyrics.
@@ -112,15 +112,7 @@ export class ShipRadioUI {
   }
 
   _mountDom() {
-    // 1. HUD Entry Button (under #star-map-btn)
-    const btn = document.createElement('button');
-    btn.id = 'ship-radio-btn';
-    btn.type = 'button';
-    btn.dataset.i18nAria = 'radio.open';
-    btn.innerHTML = '<span data-i18n="radio.title">舰载电台</span><kbd>N</kbd><i class="radio-btn-dot" aria-hidden="true"></i>';
-    document.body.appendChild(btn);
-
-    // 2. Floating Top-Right HUD Mini Now-Playing Deck
+    // 1. Floating Top-Right HUD Mini Now-Playing Deck
     const mini = document.createElement('button');
     mini.id = 'ship-radio-mini';
     mini.type = 'button';
@@ -277,8 +269,8 @@ export class ShipRadioUI {
       const track = this.radio.tracks[sub.dataset.rowSub];
       say(sub, () => `${track.subtitle} · ${track.genre}`);
     }
-    for (const root of [btn, mini, panel]) applyDom(root);
-    for (const el of [btn, mini]) el.setAttribute('aria-label', t(el.dataset.i18nAria));
+    for (const root of [mini, panel]) applyDom(root);
+    mini.setAttribute('aria-label', t(mini.dataset.i18nAria));
     onLanguageChange(() => {
       if (this._disposed) return;
       this._lastRenderedLyricsKey = null;
@@ -291,7 +283,6 @@ export class ShipRadioUI {
 
     const q = (sel) => panel.querySelector(sel);
     this.els = {
-      btn,
       mini,
       miniKicker: mini.querySelector('[data-mini-kicker]'),
       miniTitle: mini.querySelector('[data-mini-title]'),
@@ -342,14 +333,7 @@ export class ShipRadioUI {
   }
 
   _bindEvents() {
-    const { btn, mini, backdrop, panel, scrubber, volSlider } = this.els;
-
-    btn.addEventListener('pointerenter', () => playUiSound('ui_hover'));
-    btn.addEventListener('click', () => {
-      playUiSound('ui_click');
-      this.onUserGesture?.();
-      this.toggle();
-    });
+    const { mini, backdrop, panel, scrubber, volSlider } = this.els;
 
     mini.addEventListener('pointerenter', () => playUiSound('ui_hover'));
     mini.addEventListener('click', () => {
@@ -463,9 +447,9 @@ export class ShipRadioUI {
     this.quiet = quiet;
     if (inRover !== this.inRover) {
       this.inRover = inRover;
-      const { btn, panel } = this.els, key = inRover ? 'radio.titleRover' : 'radio.title';
-      for (const el of [btn.querySelector('span'), panel.querySelector('#ship-radio-title')]) el.dataset.i18n = key;
-      for (const root of [btn, panel]) applyDom(root);
+      const { panel } = this.els, key = inRover ? 'radio.titleRover' : 'radio.title';
+      panel.querySelector('#ship-radio-title').dataset.i18n = key;
+      applyDom(panel);
       panel.querySelector('[data-vessel]').textContent = inRover ? 'ARGALI // RADIO' : 'HALCYON VII // RADIO';
     }
     this._syncMiniVisibility(this.radio.getState());
@@ -886,10 +870,6 @@ export class ShipRadioUI {
     const trackIdx = track ? state.tracks.findIndex((t) => t.id === track.id) : 0;
     const modeInfo = MODE_META[state.mode] || MODE_META.shuffle;
 
-    // HUD button live dot
-    this.els.btn.classList.toggle('is-live', state.powerOn && state.playing && state.inShip);
-    this.els.btn.classList.toggle('is-standby', state.powerOn && (!state.playing || !state.inShip));
-
     // Console playing class
     this.els.panel.classList.toggle('is-playing', state.audible);
 
@@ -1030,7 +1010,6 @@ export class ShipRadioUI {
     this._unsubscribeDevice?.();
     registerPadSurface('radio', null);
     document.body.classList.remove('radio-open', 'radio-unavailable');
-    this.els.btn.remove();
     this.els.mini.remove();
     this.els.backdrop.remove();
     this.els.panel.remove();

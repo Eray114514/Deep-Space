@@ -5,7 +5,7 @@
 //   npm run test:smoke
 //
 // This is NOT a replacement for the focused browser suites (gameplaytest,
-// seamtest, touchtest, astroplaytest, starmaptest, pointerlocktest, rifttest).
+// seamtest, astroplaytest, starmaptest, pointerlocktest, rifttest).
 // Those remain the full verification layer; test:smoke is the daily
 // post-change check that runs in well under a minute once booted.
 

@@ -68,7 +68,7 @@ Leave Tianque Station in the HALCYON VII, drop through the clouds, skim the fore
 
 Open **[dp.eray.top](https://dp.eray.top)**. You need a browser with WebGPU; desktop Chrome or Edge with a dedicated GPU works best. In the pause menu you can leave quality on Auto or pick Performance, Balanced, High or Ultra.
 
-> **Phones and tablets aren't supported yet.** The game hasn't been adapted for mobile: on a phone the page often reloads itself as soon as loading starts (the game needs several gigabytes of memory to boot), it is too demanding even when it gets in, and the interface isn't designed for small screens. Please play on a computer. If you can make it work well on mobile, [pull requests](CONTRIBUTING.md) are very welcome.
+> **Phones and tablets aren't supported.** Opening the game on one only shows a page asking you to play on a computer.
 
 ### Your first minute
 

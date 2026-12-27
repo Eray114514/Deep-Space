@@ -174,10 +174,9 @@ export class SpaceControls {
   get enabled() { return this._enabled && !this.holdingPosition?.(); }
   set enabled(value) { this._enabled = value; }
 
-  constructor(dom, nav, { onClick } = {}) {
+  constructor(dom, nav) {
     this.dom = dom;
     this.nav = nav;                  // { pos, quat, vel } — pos in universe coords
-    this.onClick = onClick;
     this.enabled = true;
     this.speedScale = 1000;          // transit reach only, never manual thrust
     this.altitude = Infinity;
@@ -219,14 +218,12 @@ export class SpaceControls {
     this.canMouseBoost = () => true;
     this.steerScale = () => 1;
     this.onWheel = null;
-    this.focus = null;               // planet (for RMB orbit / two-finger orbit)
+    this.focus = null;               // planet in view
     this.padBlocked = false;         // a held stick waits for centre after a brake
     pad.flight = this;
 
-    // active pointers (multi-touch aware: 1 finger = look, 2 = pinch-fly + orbit)
+    // held pointers, for dragging the view where the pointer is not locked
     this.pointers = new Map();       // pointerId -> {x, y}
-    this._drag = null;               // primary pointer gesture (click detection)
-    this._pinchDist = 0;
 
     this._onPointerDown = (e) => this.pointerDown(e);
     this._onPointerMove = (e) => this.pointerMove(e);
@@ -237,9 +234,8 @@ export class SpaceControls {
     };
     this._onPointerCancel = (e) => {
       // Cancellation commonly has button=-1, and may target document after
-      // capture is lost. It ends the gesture without synthesizing a tap.
+      // capture is lost. It ends the drag.
       this._onGlobalPointerUp(e);
-      if (this._drag?.id === e.pointerId) this._drag = null;
       this.pointerUp(e);
     };
     this._onBlur = () => {
@@ -261,19 +257,9 @@ export class SpaceControls {
     dom.addEventListener('contextmenu', this._onContextMenu);
   }
 
-  midpointOf(ids) {
-    let mx = 0, my = 0;
-    for (const p of ids) { mx += p.x; my += p.y; }
-    return { x: mx / ids.length, y: my / ids.length };
-  }
-
-  pinchDistOf(ids) {
-    const [a, b] = ids;
-    return Math.hypot(a.x - b.x, a.y - b.y);
-  }
-
   pointerDown(e) {
-    if (!this.enabled) return;
+    // A finger on a touch screen neither flies nor fires: keys, mouse and pad do.
+    if (!this.enabled || e.pointerType === 'touch') return;
     if (e.button === 1) {
       e.preventDefault();
     }
@@ -281,58 +267,28 @@ export class SpaceControls {
       e.preventDefault();
       this.boosting = true;
     }
-    if (e.button === 0 && e.pointerType !== 'touch') {
+    if (e.button === 0) {
       this.firing = true;
       this.firePressed = true;
     }
-    if (!window.NMS_NOLOCK && e.pointerType !== 'touch' && document.pointerLockElement !== this.dom) {
+    if (!window.NMS_NOLOCK && document.pointerLockElement !== this.dom) {
       this.dom.requestPointerLock();
     }
     try { this.dom.setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (this.pointers.size === 1) {
-      this._drag = {
-        id: e.pointerId, button: e.button, touch: e.pointerType === 'touch',
-        moved: 0,
-      };
-    } else {
-      this._drag = null;             // a second finger means it's not a tap
-      if (this.pointers.size === 2) {
-        this._pinchDist = this.pinchDistOf([...this.pointers.values()]);
-        this._pinchMid = this.midpointOf([...this.pointers.values()]);
-      }
-    }
   }
 
   pointerMove(e) {
     if (!this.enabled || !this.pointers.has(e.pointerId)) return;
-    if (e.pointerType !== 'touch') {
-      this.boosting = !!(e.buttons & 2);
-      this.firing = !!(e.buttons & 1);
-    }
-    if (document.pointerLockElement === this.dom && e.pointerType !== 'touch') return;
+    this.boosting = !!(e.buttons & 2);
+    this.firing = !!(e.buttons & 1);
+    if (document.pointerLockElement === this.dom) return;
     const prev = this.pointers.get(e.pointerId);
     const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
     prev.x = e.clientX; prev.y = e.clientY;
 
-    if (this.pointers.size === 2) {
-      // pinch: spread = fly forward, squeeze = fly back (the touch "wheel")
-      const pts = [...this.pointers.values()];
-      const dist = this.pinchDistOf(pts);
-      this.wheelImpulse += (dist - this._pinchDist) * 1.0;
-      this._pinchDist = dist;
-      // two-finger drag orbits the focused planet
-      const mid = this.midpointOf(pts);
-      if (this.focus) this.orbit((mid.x - this._pinchMid.x) * 0.7, (mid.y - this._pinchMid.y) * 0.7);
-      this._pinchMid = mid;
-      return;
-    }
-
-    if (this._drag && this._drag.id === e.pointerId) {
-      this._drag.moved += Math.abs(dx) + Math.abs(dy);
-      // drag-look fallback for nolock mode and touch.
-      if (this.canSteer()) this.captureSteering(dx, dy, 0.0036);
-    }
+    // drag-look fallback for nolock mode.
+    if (this.canSteer()) this.captureSteering(dx, dy, 0.0036);
   }
 
   lockedMove(e) {
@@ -669,40 +625,10 @@ export class SpaceControls {
     this._wasBoosting = false;
   }
 
-  orbit(dx, dy) {
-    const center = _v.copy(this.focus.posUniv);
-    _v2.copy(this.nav.pos).sub(center);
-    _u.set(0, 1, 0).applyQuaternion(this.nav.quat);
-    _r.set(1, 0, 0).applyQuaternion(this.nav.quat);
-    _v2.applyQuaternion(_q.setFromAxisAngle(_u, -dx * 0.004));
-    _v2.applyQuaternion(_q.setFromAxisAngle(_r, -dy * 0.004));
-    this.nav.pos.copy(center).add(_v2);
-    _m.lookAt(this.nav.pos, center, _u);
-    this.nav.quat.setFromRotationMatrix(_m);
-  }
-
   pointerUp(e) {
     if (e.button === 2) this.boosting = false;
     if (e.button === 0) this.firing = false;
     this.pointers.delete(e.pointerId);
-    if (this.pointers.size === 2) {
-      this._pinchDist = this.pinchDistOf([...this.pointers.values()]);
-      this._pinchMid = this.midpointOf([...this.pointers.values()]);
-    }
-    if (!this._drag || this._drag.id !== e.pointerId) return;
-    // press-and-release without movement IS a click, however long it took —
-    // time-based windows get inflated by slow frames and eat valid taps
-    const thresh = this._drag.touch ? 14 : 7;        // fingers wobble more than mice
-    const wasClick = this._drag.moved < thresh;
-    const wasTouch = this._drag.touch;
-    const btn = this._drag.button;
-    this._drag = null;
-    // Desktop LMB belongs exclusively to weapons. Keeping the old target-click
-    // side effect here could switch to fly-to before a quick shot reached the
-    // next simulation frame. Touch taps still mark/select planets.
-    if (wasClick && btn === 0 && wasTouch && this.onClick) {
-      this.onClick(e.clientX, e.clientY);
-    }
   }
 
   wheel(e) {
@@ -903,10 +829,6 @@ export class WalkControls {
     this.quat = new THREE.Quaternion();
     this.previousPosLocal = new THREE.Vector3();
 
-    // analog input (virtual joystick): x strafe, y forward, set by the UI
-    this.touchMove = { x: 0, y: 0 };
-    this.touchJump = false;
-
     this._drag = null;
     this._onMove = (e) => {
       if (!this.active) return;
@@ -1089,7 +1011,7 @@ export class WalkControls {
     const swimK = this.swimBlend;
     // Nobody ducks under: afloat, the crouch key does nothing.
     const crouchHeld = Boolean(keys.KeyC || keys.ControlLeft) && swimK < 0.5;
-    const { forward: fIn, side: rIn, scale, run } = movementIntent(keys, this.touchMove, crouchHeld);
+    const { forward: fIn, side: rIn, scale, run } = movementIntent(keys, crouchHeld);
     const crouchPressed = crouchHeld && !this._wasCrouchKey;
     this._wasCrouchKey = crouchHeld;
 
@@ -1236,19 +1158,17 @@ export class WalkControls {
       }
       this.swimming = true;
       this.grounded = false;
-      this.touchJump = false;
     } else {
       this.swimming = false;
       this._swimSurfaceR = NaN;
       this.vR -= p.gravity * dt;
-      if (this.grounded && (keys.Space || this.touchJump)) {
+      if (this.grounded && keys.Space) {
         if (this.sliding) {
           this.sliding = false;
           this.onSlide?.('stop');
         }
         this.vR = Math.sqrt(2 * p.gravity * 1.4);
         this.grounded = false;
-        this.touchJump = false;   // latched: a quick tap survives slow frames
         this.onJump?.();
       }
       r += this.vR * dt;

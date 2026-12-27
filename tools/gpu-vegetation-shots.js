@@ -78,7 +78,7 @@ try {
       const ctx = canvas.getContext('2d',{alpha:false}), frames = [];
       const start = NMS.referenceState()?.playerLocal, yaw = walkCtl.yaw;
       for (let i=0; i<24; i++) {
-        if (pose.endsWith('noon')) walkCtl.touchMove.y = 0.9;
+        if (pose.endsWith('noon')) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
         if (pose.endsWith('sunset')) walkCtl.yaw = yaw + i * 0.019;
         if (pose === 'lowflight') nav.vel.set(0,0,-72).applyQuaternion(nav.quat);
         if (pose === 'descent') {
@@ -91,7 +91,7 @@ try {
           resolve();
         })));
       }
-      walkCtl.touchMove.y = 0;
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }));
       return { frames, info: { start, end:NMS.referenceState()?.playerLocal, state:NMS.state, site:window.vegSite,
         grass:NMS.stats().grassField, trees:NMS._ff.debugStats(), gpu:NMS._pipeline.world.vegetation?.counts } };
     }, pose);

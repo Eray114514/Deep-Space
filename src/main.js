@@ -149,7 +149,7 @@ import { onLanguageChange, say, t, words } from './i18n/index.js';
 import { localName } from './i18n/names.js';
 
 window.deepSpaceBoot?.begun();
-// Phones and tablets stop here until the player insists (#mobile-gate in index.html).
+// Phones and tablets stop here for good (#mobile-gate in index.html).
 if (window.deepSpaceGate) await window.deepSpaceGate;
 
 import { PlanetLife } from './life/index.js';
@@ -220,18 +220,12 @@ const FREEZE = qs.get('freeze') === '1';
 document.getElementById('version').textContent = 'v' + VERSION;
 console.info(`深空 v${VERSION}`);
 
-// touch-first device? (gestures replace wheel/keys, virtual stick for walking)
-const IS_TOUCH = qs.get('desktop') !== '1'
-  && (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
-// Hybrid Windows devices can report touch support while the player is using a
-// mouse. Pointer Lock follows the active input modality, not hardware support.
-let pointerLockInput = !IS_TOUCH;
-let touchHints = IS_TOUCH && window.matchMedia('(pointer: coarse)').matches;
+// Hybrid Windows devices report a touch screen while the player is using a
+// mouse. Pointer Lock follows what was last pressed, not what the hardware has.
+let pointerLockInput = true;
 window.addEventListener('pointerdown', (event) => {
   pointerLockInput = event.pointerType !== 'touch';
-  touchHints = !pointerLockInput;
 }, true);
-window.addEventListener('keydown', () => { touchHints = false; }, true);
 
 // ---- renderer ---------------------------------------------------------------
 const rendererOptions = {
@@ -259,7 +253,7 @@ const RECOMMENDED_QUALITY = chooseAutomaticQuality(gpuName, {
 const LOW_POWER_GPU = isLowPowerGpu(gpuName);
 const AUTO_LOW_GPU = graphicsSettings.quality === 'auto' && LOW_POWER_GPU;
 // Keep the initial device recommendation stable across viewport resizes.
-const qualityDisplay = { touch: IS_TOUCH, width: window.innerWidth, height: window.innerHeight };
+const qualityDisplay = { width: window.innerWidth, height: window.innerHeight };
 let QUALITY_PROFILE = captureDriver?.profile ?? resolveQualityProfile(graphicsSettings, gpuName, qualityDisplay);
 const QUALITY_LOW = QUALITY_PROFILE.id === 'performance';
 window.deepSpaceRun?.({ quality: QUALITY_PROFILE.id });
@@ -1198,13 +1192,13 @@ const MAIN_PIPELINE_OPTIONS = Object.freeze({
   liteClouds: CLOUDS_ENABLED,
   liteCloudOptions: QUALITY_PROFILE.liteClouds,
   bloomEnabled: qs.get('post') !== '0' && QUALITY_PROFILE.bloom,
-  bloomStrength: IS_TOUCH ? 0.18 : 0.21,
+  bloomStrength: 0.21,
   bloomRadius: 0.32,
   bloomThreshold: 1.38,
   gtaoEnabled: qs.get('post') !== '0' && qs.get('gtao') !== '0' && QUALITY_PROFILE.ao,
   foregroundLayer: SHIP_FOREGROUND_LAYER,
   interiorLayer: SHIP_INTERIOR_LAYER,
-  foregroundMsaa: (QUALITY_LOW || window.matchMedia('(pointer: coarse)').matches || qs.get('fgmsaa') === '0') ? 0 : 4,
+  foregroundMsaa: (QUALITY_LOW || qs.get('fgmsaa') === '0') ? 0 : 4,
   realisticGrade: true,
   starGlare: true,
 });
@@ -1684,8 +1678,6 @@ function jumpOnDeck() {
 function openDispatch() {
   if (arrival || paused || fleet.isOpen || state !== 'hangar' || !departure.atDispatch()) return;
   clearFlightInput();
-  deckTouch = null;
-  shipView.touchMove.set(0, 0);
   departure.velocity.setScalar(0);
   dispatchMarker.hidden = true;
   fleet.open(departure.port);
@@ -1709,7 +1701,6 @@ shipView.onStep = (info) => audio.cabinStep(info);
 const skydiveCtl = new SkydiveController(renderer.domElement, scene, {
   onDeploy: () => {
     audio.cue('chute-open');
-    if (IS_TOUCH) ui.els.btnJump.classList.add('hidden');
   },
   onLoad: () => audio.cue('chute-load'),
   onAadWarning: () => audio.cue('aad-warn'),
@@ -2035,51 +2026,9 @@ function stepTweens(dt) {
 const easeInOut = (t) => t * t * (3 - 2 * t);
 
 // ---- controls -----------------------------------------------------------------
-const touchPickRaycaster = new THREE.Raycaster();
-const touchPickNdc = new THREE.Vector2();
-const touchPickSphere = new THREE.Sphere();
-
-function touchPickPlanet(clientX, clientY) {
-  if (state !== 'space' || paused || !universe?.system) return false;
-  const rect = renderer.domElement.getBoundingClientRect();
-  touchPickNdc.set(
-    ((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1,
-    -((clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1,
-  );
-  camera.updateMatrixWorld(true);
-  touchPickRaycaster.setFromCamera(touchPickNdc, camera);
-  let target = null;
-  let nearestHit = Infinity;
-  for (const planet of universe.system.planets) {
-    // Camera-relative rendering keeps each planet group's translation in the
-    // same coordinate space as the camera ray. An analytic sphere avoids
-    // raycasting thousands of procedural LOD triangles on a touch tap.
-    touchPickSphere.center.copy(planet.group.position);
-    touchPickSphere.radius = planet.R + Math.max(planet.hAmp || 0,
-      planet.atmoHeight || 0, planet.cloudAlt || 0);
-    const hit = touchPickRaycaster.ray.intersectSphere(touchPickSphere, _v);
-    if (!hit) continue;
-    const distance = hit.distanceTo(touchPickRaycaster.ray.origin);
-    if (distance < nearestHit) {
-      nearestHit = distance;
-      target = planet;
-    }
-  }
-  window.__lastClick = {
-    x: clientX, y: clientY,
-    bodyId: target?.bodyId || null,
-    distance: Number.isFinite(nearestHit) ? nearestHit : null,
-  };
-  if (!target) return false;
-  setCourse({ body: target });
-  return true;
-}
-
 const voyageStep = new THREE.Vector3();
-const spaceCtl = new SpaceControls(renderer.domElement, nav, {
-  onClick: (x, y) => touchPickPlanet(x, y),
-});
-// A course picked on the map or by touch, and the voyage that follows it.
+const spaceCtl = new SpaceControls(renderer.domElement, nav);
+// A course picked on the map, and the voyage that follows it.
 const voyageWorld = {
   system: null,
   scale: celestialClock.scale,
@@ -2528,25 +2477,6 @@ document.addEventListener('mousemove',e=>{
     departure.aimExit(e.movementX,e.movementY);
   }
 });
-// Keep the same captured finger while walking through the cargo door.
-let deckTouch=null;
-renderer.domElement.addEventListener('pointerdown',e=>{
-  if (arrival || (state!=='hangar' && state!=='shipwalk') || e.pointerType!=='touch' || deckTouch) return;
-  deckTouch={id:e.pointerId,x:e.clientX,y:e.clientY};
-  renderer.domElement.setPointerCapture(e.pointerId);
-});
-renderer.domElement.addEventListener('pointermove',e=>{
-  if (deckTouch?.id!==e.pointerId) return;
-  const dx=e.clientX-deckTouch.x, dy=e.clientY-deckTouch.y;
-  deckTouch.x=e.clientX;
-  deckTouch.y=e.clientY;
-  if (paused) return;
-  if (state==='hangar') departure.look(dx,dy);
-  else if (state==='shipwalk' && shipView.seatT>=1) shipView.lookOnDeck(dx,dy);
-});
-renderer.domElement.addEventListener('lostpointercapture',e=>{
-  if (e.pointerId===deckTouch?.id) deckTouch=null;
-});
 renderer.domElement.addEventListener('pointerdown', () => {
   unlockAudio();
   if ((state === 'hangar' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || state === 'landed') && !document.pointerLockElement
@@ -2769,32 +2699,9 @@ const ui = new UI({
     await lockAttempt;
   },
   onLand: () => { if (state === 'landing') landingHurried = true; else tryLand(); },
-  onStarMap: () => starMap?.isOpen ? closeStarMap() : openStarMap(),
   onRouteWarp: () => beginSelectedWarp(),
   onRouteRift: () => beginSelectedRift(),
   onRouteCancel: () => clearPendingRoute(),
-  onJoystick: (x, y) => {
-    walkCtl.touchMove.x = x;
-    walkCtl.touchMove.y = y;
-    skydiveCtl.touchMove.set(x, y);
-    shipView.touchMove.set(x, y);
-  },
-  onJump: (down) => {
-    if (state === 'walk') walkCtl.touchJump = down;
-    if (!down || paused) return;
-    if (state === 'walk' && motorPool?.use()) { walkCtl.touchJump = false; return; }
-    if (state === 'hangar') {
-      if (departure.atDispatch()) return openDispatch();
-      if (departure.nearRamp()) return shipView.toggleRamp(departure.bodyPos);
-      return jumpOnDeck();
-    }
-    if (state === 'skydive') skydiveCtl.deployParachute();
-    else if (state === 'landing' && ship.hoverMode === 'high') standAfterHover = true;
-    else if (state === 'shipwalk') shipView.interact(nav);
-    else if (state === 'landed' && shipView.seatT >= 1 && shipView.standUp(nav, { landed: true })) setState('shipwalk');
-  },
-  onTakeoff: () => departure && state==='landed' ? launchParkedShip()
-    : state === 'walk' && parkedShipDistance() > BOARD_DISTANCE ? recallShip() : boardShip(),
   onContinue: () => continueVoyage(),
   onApplyGraphics: (settings) => {
     const restart = graphicsRestartNeeded(graphicsSettings, settings);
@@ -2891,7 +2798,6 @@ function requestBrake() {
     if (cruise) ui.setHint(spaceControlHint, false);
   }
 }
-document.getElementById('touch-brake').addEventListener('click', requestBrake);
 // The drive key: to the locked destination when there is one, else straight
 // ahead at cruise. True when the navigator answered it.
 const driveTeller = new DriveTeller();
@@ -2908,8 +2814,6 @@ function pressDrive() {
   }
   return false;
 }
-const touchVoyage = document.getElementById('touch-voyage');
-touchVoyage.addEventListener('click', pressDrive);
 const pauseOverlay = document.getElementById('pause-overlay');
 const pausePanel = pauseOverlay.querySelector('.pause-panel');
 const pauseStatus = document.getElementById('pause-status');
@@ -2983,9 +2887,6 @@ radioButton?.addEventListener('click', () => {
   if (!canUseRadio()) return;
   unlockAudio();
   radioUI.open();
-});
-document.getElementById('touch-flight-menu').addEventListener('click', () => {
-  if (state === 'space' && !starMap?.isOpen) pauseGame();
 });
 hoverButton.addEventListener('click', async () => {
   if (paused && await resumeGame()) tryLand({ hover: true });
@@ -3379,7 +3280,7 @@ function startTracking() {
   notice.addEventListener('click',stopTracking);
   document.body.append(notice);
   tracking.notice = notice;
-  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => notice.remove(),2400);
+  setTimeout(() => notice.remove(),2400);
 }
 
 function restoreScenery(v) {
@@ -4129,8 +4030,7 @@ function wireUniverse(u) {
 // Full control legends are a tutorial: first sessions only (Settings > 游戏).
 function spaceControlHint() {
   if (!tutorialHintsEnabled()) return '';
-  if (spaceCtl.voyage) return touchHints ? '' : (spaceCtl.voyage.between ? '' : t('hint.leaveVoyage')) + t('hint.voyage');
-  if (touchHints) return t('hint.touchFlight');
+  if (spaceCtl.voyage) return (spaceCtl.voyage.between ? '' : t('hint.leaveVoyage')) + t('hint.voyage');
   if (spaceCtl.cruise) {
     const fast = shipView.isCockpit() ? 'SHIFT' : 'RMB/SHIFT';
     return t('hint.cruise', { fast });
@@ -4146,11 +4046,6 @@ let takeoffEngineBoost = 0;
 let recallInFlight = false;
 let footWords = '';
 let portApproach = null;
-// UI redraws the hint's children when bindings or input devices change.
-ui.els.hint.addEventListener('click', event => {
-  if (portApproach && event.target.closest('.abort-port')) setState('space');
-});
-
 function setState(s, keepView = false) {
   if (s !== 'flyto' && portApproach) {
     portApproach.cancel();
@@ -4172,9 +4067,6 @@ function setState(s, keepView = false) {
     || s === 'walk' || prevState === 'walk' || prevState === 'shipwalk')) {
     shipView.resetZoom({ immediate: s === 'warp' || s === 'flyto' });
   }
-  document.getElementById('touch-flight-menu').hidden = s !== 'space';
-  document.getElementById('touch-brake').hidden = s !== 'space';
-  ui.els.starMapBtn.classList.toggle('hidden',!!departure);
   if (s !== 'space' && riftRoute && !riftRoute.arrived) cancelRiftRoute();
   document.body.classList.toggle('walking', s === 'walk');
   if (s !== 'space') {
@@ -4186,12 +4078,6 @@ function setState(s, keepView = false) {
   }
   spaceCtl.enabled = s === 'space' && !starMap?.isOpen;
   ui.setCrosshair(s === 'walk' || s === 'space');
-  ui.showTouchUI(IS_TOUCH && ['hangar','walk', 'skydive', 'shipwalk', 'landed'].includes(s), s);
-  if (IS_TOUCH && s==='landed' && departure) ui.els.btnTakeoff.classList.remove('hidden');
-  if (IS_TOUCH && s==='takeoff' && departure && !departure.returning) {
-    ui.showTouchUI(true,'shipwalk');
-    ui.els.btnJump.classList.add('hidden');
-  }
   if (s === 'walk') snowAcc = 1;
   // Landing, parked cockpit/chase, cabin walk, warp and takeoff all preserve
   // whichever camera mode the pilot chose. A scripted berth may still need chase.
@@ -4224,19 +4110,9 @@ function setState(s, keepView = false) {
   const jumpHint = () => (hover === 'high'
     ? t('hint.rampJump')
     : (landed ? t('hint.rampWalk') : ''));
-  const takeoffWords = () => t('hint.takeoff');
   const boardingWords = () => t('hint.boarding');
   const warpWords = () => t('hint.warp');
-  const hints = IS_TOUCH ? {
-    space: spaceControlHint,
-    flyto: () => t('hint.approach'),
-    landing: () => (hover === 'high' ? t('hint.hovering') : t('hint.settling')),
-    walk: () => t('hint.touchWalk'),
-    shipwalk: () => t('hint.touchCabin') + jumpHint(),
-    boarding: boardingWords,
-    takeoff: takeoffWords,
-    warp: warpWords,
-  } : {
+  const hints = {
     space: spaceControlHint,
     flyto: () => t('hint.approachAbort'),
     landing: () => (hover === 'high'
@@ -4268,7 +4144,7 @@ function setCourse(goal, depart = false) {
   if (!voyageNav.lock(goal)) return;
   focusPlanet = spaceCtl.focus = body || port?.planet || null;
   if (depart) voyageNav.engage();
-  else ui.setHint(captionsSpeak() ? spaceControlHint : () => t('course.locked', { name: localName(goal.label), action: touchHints ? t('course.tapGo') : t('course.pressG') }), false);
+  else ui.setHint(captionsSpeak() ? spaceControlHint : () => t('course.locked', { name: localName(goal.label), action: t('course.pressG') }), false);
 }
 
 // The same for another star. Its system is built from now on, also under way.
@@ -4289,7 +4165,7 @@ function setFarCourse(star, bodyId = null, destination = null, depart = false) {
   if (!voyageNav.lock(goal)) return;
   focusPlanet = spaceCtl.focus = null;
   if (depart) voyageNav.engage();
-  else ui.setHint(captionsSpeak() ? spaceControlHint : () => t('course.locked', { name: localName(goal.label), action: touchHints ? t('course.tapGo') : t('course.pressG') }), false);
+  else ui.setHint(captionsSpeak() ? spaceControlHint : () => t('course.locked', { name: localName(goal.label), action: t('course.pressG') }), false);
 }
 
 function releaseFarCourse(goal) {
@@ -4391,8 +4267,7 @@ function flyToPort(port, velocity = null) {
   let waiting = false;
   const show = () => {
     ui.setHint(() => {
-      const action = touchHints ? `<button type="button" class="abort-port">${t('port.abort')}</button>` : t('port.abortKey');
-      return `${waiting ? t('port.preparing') : t('port.docking')} · ${localName(label)}　${action}`;
+      return `${waiting ? t('port.preparing') : t('port.docking')} · ${localName(label)}　${t('port.abortKey')}`;
     }, true);
   };
   const cancel = addTween(route.duration, k => {
@@ -5087,7 +4962,7 @@ function recallShip() {
   return true;
 }
 
-// Assisted ramp boarding (touch UI button & NMS.board debug helper): opens the
+// Assisted ramp boarding (NMS.board debug helper): opens the
 // cargo ramp and glides into the hold.
 function boardShip() {
   if (state !== 'walk' || !walkCtl.planet) return false;
@@ -6665,10 +6540,6 @@ function syncRiftDestination() {
 }
 
 function updateDestinationMarker() {
-  const underway = spaceCtl.voyage || spaceCtl.cruise;
-  touchVoyage.hidden = state !== 'space' || spaceCtl.voyage?.between
-    || !(underway || voyageNav.goal || driveClear() >= DRIVE.takeover);
-  if (!touchVoyage.hidden) say(touchVoyage, underway ? () => t('touch.leave') : voyageNav.goal ? () => t('touch.go') : () => t('touch.cruise'));
   const { goal } = voyageNav, { voyage } = spaceCtl;
   const target = goal && (goal.body || goal.hole || goal.port || goal.star && farTarget(goal));
   // Between two systems the star itself shows the way.
@@ -6695,7 +6566,7 @@ function updateDestinationMarker() {
     show: true,
     name: localName(pendingRoute?.label || goal.label),
     distance: distanceText(distance - (pendingRoute ? 0 : target.R || 0))
-      + (pendingRoute || captionsSpeak() ? '' : voyage?.flying ? ' · ' + etaText(voyage.remaining) : voyage || touchHints ? '' : ' · ' + t('marker.go', { key: keyText('KeyG') })),
+      + (pendingRoute || captionsSpeak() ? '' : voyage?.flying ? ' · ' + etaText(voyage.remaining) : voyage ? '' : ' · ' + t('marker.go', { key: keyText('KeyG') })),
     x: (nx * 0.5 + 0.5) * window.innerWidth,
     y: (-ny * 0.5 + 0.5) * window.innerHeight,
     behind,
@@ -6707,7 +6578,7 @@ const captionDir = new THREE.Vector3(), captionBow = new THREE.Vector3(), captio
 const eta = { goal: null, at: 0, from: new THREE.Vector3(), seconds: null };
 const ground = { pad: undefined, body: null, from: new THREE.Vector3(), words: null };
 let captionBody = null, captionLow = false;
-const captionsSpeak = () => ui.shipHud.captions.live && !touchHints;
+const captionsSpeak = () => ui.shipHud.captions.live;
 
 // Planning a voyage takes a few milliseconds and the answer hardly changes.
 function secondsTo(goal, distance) {
@@ -6729,7 +6600,7 @@ function groundWords(weather) {
     ground.pad = pad;
     ground.from.copy(nav.pos);
     captionQuat.copy(nearest.frameOrientation).invert().multiply(nav.quat);
-    ground.words = landingPlace(nearest, { pad, weather, key: !touchHints,
+    ground.words = landingPlace(nearest, { pad, weather,
       below: nearest.worldPositionToLocal(nav.pos, captionDir), ahead: captionBow.set(0, 0, -1).applyQuaternion(captionQuat) });
   }
   return ground.words;
@@ -6784,7 +6655,7 @@ function updateCaptions(dt, overGround) {
   const outside = ['space', 'landed', 'takeoff'].includes(state) && !shipView.isCockpit() && !departure && !riftRoute && !pendingRoute
     && !document.body.classList.contains('station-orbit');
   if (!ui.shipHud.captions.due(dt, outside)) return;
-  const key = !touchHints, { voyage } = spaceCtl, { goal } = voyageNav, flying = state === 'space';
+  const { voyage } = spaceCtl, { goal } = voyageNav, flying = state === 'space';
   // As far as the marker says; between two systems there is only the drive's own count.
   const far = to => {
     const mark = to.body || to.hole || to.port || farTarget(to);
@@ -6793,13 +6664,13 @@ function updateCaptions(dt, overGround) {
   let course = null;
   if (flying && goal && !voyage) {
     const distance = far(goal);
-    course = coursePlace(goal, { distance, seconds: secondsTo(goal, distance), key });
+    course = coursePlace(goal, { distance, seconds: secondsTo(goal, distance) });
   }
   // Bright behind the corners by day in the air, and over the lit side of a world.
   const over = nearest ? 1 - smoothstep(.5, 3, nearestAlt / nearest.R) : 0;
   ui.shipHud.captions.update({
     place: hereWords(), course,
-    voyage: flying && voyage?.plan ? voyagePlace(voyage, { distance: voyage.between ? voyage.distance : far(voyage.goal), key }) : null,
+    voyage: flying && voyage?.plan ? voyagePlace(voyage, { distance: voyage.between ? voyage.distance : far(voyage.goal) }) : null,
     ground: flying && overGround && performance.now() > groundWordsAfter ? groundWords(activeWeather) : null,
   }, envDay * Math.max(envInAtmo, .7 * over));
 }
@@ -6823,7 +6694,7 @@ function updateWalkHud(dt) {
   document.body.classList.toggle('weapon-out', !!planet && surfaceWeapons.armed && !motorPool?.aboard && !walkCtl.swimming);
   if (!planet) { shipLeft = false; walkGround.place = null; walkGround.wait = 0; return walkHud.update(dt, null); }
   if (paused) return;
-  const { aboard = false, picking = false } = motorPool ?? {}, cab = aboard && roverScene.dash, key = !touchHints;
+  const { aboard = false, picking = false } = motorPool ?? {}, cab = aboard && roverScene.dash;
   const direction = _v.copy(walkCtl.posLocal).normalize();
   walkGround.up.copy(planet.localPositionToWorld(walkCtl.posLocal, _v2)).sub(planet.posUniv).normalize();
   if ((walkGround.wait -= dt) <= 0) {
@@ -6836,15 +6707,14 @@ function updateWalkHud(dt) {
   // Back beside it, or it beside the walker: the way in is worth a word again.
   if (recallInFlight || shipFar > BOARD_DISTANCE) shipLeft = true;
   const callShip = { key: 'T', say: t('walk.callShip'), far: parked ? shipFar : 0 };
-  if (!key) ui.setTouchShip(shipFar > BOARD_DISTANCE);
-  const rover = key ? motorPool?.calling : null;
+  const rover = motorPool?.calling;
   if (surfaceWeapons.armed) walkHud.calls.use('gun');
   const calls = cab ? {} : {
     ship: recallInFlight ? { say: t('walk.shipComing'), coming: true }
-      : shipFar > BOARD_DISTANCE ? key ? callShip : null : shipLeft ? { say: t('walk.boardRamp') } : null,
+      : shipFar > BOARD_DISTANCE ? callShip : shipLeft ? { say: t('walk.boardRamp') } : null,
     rover: rover === 'coming' ? { say: t('walk.roverComing'), coming: true }
       : rover ? { key: 'Y', say: t(rover === 'call' ? 'walk.callRover' : 'walk.bringRover') } : null,
-    gun: key && !surfaceWeapons.armed && !aboard && !walkCtl.swimming && tutorialHintsEnabled() && !walkHud.calls.used.has('gun')
+    gun: !surfaceWeapons.armed && !aboard && !walkCtl.swimming && tutorialHintsEnabled() && !walkHud.calls.used.has('gun')
       ? { key: 'G', say: t('walk.drawWeapon') } : null,
   };
 
@@ -6852,7 +6722,7 @@ function updateWalkHud(dt) {
   if (parked && shipFar > BOARD_DISTANCE && ship.parkedPlanet === planet) {
     shipMark.eye.copy(ship.parkedPosUniv);
     shipMark.distance = shipFar;
-    shipMark.act = key ? `[T] ${t('walk.callShip')}` : '';
+    shipMark.act = `[T] ${t('walk.callShip')}`;
     marks.ship = seenFromLens(shipMark, 7);
   }
   const roverSpot = aboard ? null : motorPool?.spot(planet), roverFar = roverSpot?.distanceTo(walkCtl.posLocal) ?? 0;
@@ -6870,7 +6740,7 @@ function updateWalkHud(dt) {
     gun = { index, names: GUN_NAMES, size: def.magSize, ammo: model?.ammo ?? def.magSize,
       // shells go in one by one and are counted as they do
       load: vm?.isReloading() && !def.isShotgun ? smoothstep(.3, .85, vm.reloadProgress()) : null,
-      frags: surfaceGameplay.grenadeCount, maxFrags: surfaceGameplay.maxGrenades, key: key && tutorialHintsEnabled() ? 'Q' : '' };
+      frags: surfaceGameplay.grenadeCount, maxFrags: surfaceGameplay.maxGrenades, key: tutorialHintsEnabled() ? 'Q' : '' };
   }
   const { elements } = camera.projectionMatrix;
   walkHud.update(dt, { place: walkGround.place, light: envDay * envInAtmo, calls, marks, lens: [elements[0], elements[5]], gun,
@@ -9059,7 +8929,7 @@ function updateFrame(rafTs) {
       takeoffEngineBoost=scriptedFlightSpd=0;
       setState('space');
       spaceCtl.resumeLaunch(throttle,boost,exitStick);
-      if (!touchHints && !shipView.isCockpit() && tutorialHintsEnabled()) {
+      if (!shipView.isCockpit() && tutorialHintsEnabled()) {
         ui.setHint(() => t('hint.launched'));
       }
     }
@@ -9445,7 +9315,7 @@ function updateFrame(rafTs) {
   const retryBerth = berth !== null && framePort.retryBerth;
   const berthAction = retryBerth ? t('berth.retry') : berth === '' ? t('berth.land') : '';
   if (!paused) updateCaptions(dt, inLowLandBand);
-  ui.showLand(!paused && (inLowLandBand && !captionsSpeak() || (berthAction && touchHints)),
+  ui.showLand(!paused && inLowLandBand && !captionsSpeak(),
     berthAction ? framePort.bay.id+'  ·  '+berthAction : landPromptCode);
 
   const roverHint = state === 'walk' ? motorPool?.hint(t) ?? null : null;
@@ -9456,7 +9326,7 @@ function updateFrame(rafTs) {
   const footing = state !== 'walk' ? '' : roverHint !== null ? 'rover' : recallInFlight ? 'recall' : walkCtl.swimming ? 'swim' : '';
   if (footing === 'rover') ui.setHint(roverHint, !!roverHint);
   else if (state === 'walk' && footing !== footWords) {
-    if (footing === 'swim' && !touchHints && tutorialHintsEnabled()) ui.setHint(() => t('hint.swim'), false);
+    if (footing === 'swim' && tutorialHintsEnabled()) ui.setHint(() => t('hint.swim'), false);
     else if (footing !== 'recall') ui.setHint('', false);
   }
   footWords = footing;
@@ -9954,18 +9824,15 @@ function updateFrame(rafTs) {
   }
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
   updateDispatchMarker();
-  if (IS_TOUCH && state === 'hangar') {
-    ui.setTouchAction(departure.atDispatch() || departure.nearRamp() ? 'shipwalk' : 'hangar');
-  }
   updateBerthMarker(framePort);
   updateWalkHud(dt);
   const interactText = paused ? ''
-    : state === 'hangar' ? departure.prompt(touchHints)
-    : departure && state==='takeoff' ? departure.flightPrompt(touchHints)
-    : berthAction ? (touchHints ? '' : '[L] '+framePort.bay.id+'  ·  '+berthAction)
+    : state === 'hangar' ? departure.prompt()
+    : departure && state==='takeoff' ? departure.flightPrompt()
+    : berthAction ? '[L] '+framePort.bay.id+'  ·  '+berthAction
     : berth && (!berthMarker.hidden || performance.now() < berthPromptUntil) ? berth
     : departure && state==='landed' ? t('prompt.berthed')
-    : state === 'skydive' ? skydiveCtl.interactPrompt(touchHints)
+    : state === 'skydive' ? skydiveCtl.interactPrompt()
     : state === 'shipwalk' ? shipView.interactPrompt(shipLanded)
     : state === 'landed' && shipView.seatT >= 1
       ? (ship.hoverMode === 'high'
@@ -10268,7 +10135,7 @@ function updateFrame(rafTs) {
   // A pulse is over in a moment; the key stands where it stood.
   if (!pulseBurst) {
     ui.shipHud.setDriveCall(driveTeller.update(dt, showDrive && spaceCtl.enabled ? { ctl: spaceCtl, clearance: driveClear(),
-      goal: voyageNav.goal ? localName(voyageNav.goal.label) : '', speed: spd, deck: shipView.isCockpit() } : null), !touchHints);
+      goal: voyageNav.goal ? localName(voyageNav.goal.label) : '', speed: spd, deck: shipView.isCockpit() } : null));
   }
   ui.setFlightTelemetry({
     speed: spd,
@@ -12520,7 +12387,6 @@ window.NMS = {
   pos: () => nav.pos.toArray(),
   quat: () => nav.quat.toArray(),
   alt: () => nearestAlt,
-  isTouch: IS_TOUCH,
   walkSpeed: () => walkCtl.hSpeed.length(),
   ...(DEV_SERVER ? {
     // Poses are in the station frame, or in a berth's frame when `bay` names

@@ -42,7 +42,7 @@ try {
       const portalDistance = name === 'rift' ? 3.5 * NMS.riftState().halfWidth : 0;
       let crossed = false;
       for(let f=0;f<18;f++) {
-        if(name==='meadow'||name==='forest') walkCtl.touchMove.y=f<9?0.65:1;
+        if(name==='meadow'||name==='forest') {for(const [code,held] of [['KeyW',true],['ShiftLeft',f>=9]]) window.dispatchEvent(new KeyboardEvent(held?'keydown':'keyup',{code}));}
         if(name==='turn') walkCtl.yaw=turn+f*0.085;
         if(name==='ship'||name==='cockpit') nav.quat.copy(dir).multiply(new NMS._THREE.Quaternion().setFromAxisAngle(axis,Math.sin(f/12)*0.32));
         if(name==='ads') surfaceWeapons.ads=f>=4;
@@ -59,7 +59,8 @@ try {
         })));
         if (name === 'rift') crossed ||= NMS.riftState().arrived;
       }
-      walkCtl.touchMove.y=0;surfaceWeapons.trigger=false;
+      for(const code of ['KeyW','ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup',{code}));
+      surfaceWeapons.trigger=false;
       return {frames, crossed};
     },name);
     const path=dir+'/'+name;

@@ -362,7 +362,7 @@ try {
     }, deepOceanDir);
     // The position changes immediately. Terrain publication and the next
     // admitted frame can take longer than a fixed wall-clock delay.
-    // (the flight captions say it; the button is only for a touch screen)
+    // (the flight captions say it, so the button stays hidden)
     const offered = await page.waitForFunction(() => [...document.querySelectorAll('.hc-action, #land-btn:not(.hidden)')]
       .some((el) => el.textContent.includes('水面降落')), null, { timeout: 20000 * patience }).then(() => true, () => false);
     const divePrompt = await page.evaluate(() => ({ seabedAlt: NMS.alt() }));

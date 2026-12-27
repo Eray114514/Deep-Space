@@ -46,17 +46,6 @@ try {
   check(errors.length === 0, `no runtime errors during boot${errors.length ? `: ${errors[0]}` : ''}`);
   check(radioRequests.length === 0, `zero eager radio network fetches at boot (${radioRequests.length})`);
 
-  // The clickable corner entry is touch-only; keyboard play opens it with N
-  // or from the pause menu.
-  const btnState = await page.evaluate(() => {
-    const btn = document.getElementById('ship-radio-btn');
-    if (!btn) return null;
-    const fine = matchMedia('(pointer: fine)').matches;
-    const shown = getComputedStyle(btn).display !== 'none';
-    return { fine, shown };
-  });
-  check(btnState && btnState.shown === !btnState.fine, `HUD entry button #ship-radio-btn shows only on touch (${JSON.stringify(btnState)})`);
-
   // Open Radio Console with N key
   await page.keyboard.press('KeyN');
   await page.waitForFunction(() => NMS.radio.isOpen(), null, { timeout: 5000 });

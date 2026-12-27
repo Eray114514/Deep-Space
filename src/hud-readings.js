@@ -175,10 +175,10 @@ function target(goal) {
   return { name: localName(spec.name), kind: starKind(starClass(spec.stars[0])), facts: worlds ? [{ value: String(worlds), unit: t('reading.planets', { n: worlds }) }] : [] };
 }
 
-/** A locked destination. `seconds` is the flight there when it is known; `key` hides the key where there is none. */
-export function coursePlace(goal, { distance, seconds = null, key = true }) {
+/** A locked destination. `seconds` is the flight there when it is known. */
+export function coursePlace(goal, { distance, seconds = null }) {
   const { name, kind, facts } = target(goal), line = { kind: 'route', progress: 0 }, figure = distanceFigure(distance);
-  const eta = seconds && { ...timeFigure(seconds), before: t('reading.about') }, action = key ? t('prompt.depart') : '';
+  const eta = seconds && { ...timeFigure(seconds), before: t('reading.about') }, action = t('prompt.depart');
   return {
     key: goal.label,
     mid: { eyebrow: [t('reading.course'), kind], name, figure, line, facts: [...facts, eta].filter(Boolean), action },
@@ -187,7 +187,7 @@ export function coursePlace(goal, { distance, seconds = null, key = true }) {
 }
 
 /** On the way. The line runs with the clock, not the distance: that goes in the last seconds. */
-export function voyagePlace(voyage, { distance = voyage.distance, key = true } = {}) {
+export function voyagePlace(voyage, { distance = voyage.distance } = {}) {
   const { goal, flying, plan } = voyage, { remaining } = voyage;
   voyage.total = Math.max(voyage.total || 0, flying ? remaining : 0);
   const leaving = voyage.phase === 'drop' || voyage.phase === 'done';
@@ -197,7 +197,7 @@ export function voyagePlace(voyage, { distance = voyage.distance, key = true } =
       figure: plan && !leaving ? { before: flying ? t('reading.remaining') : t('reading.flightTime'), ...timeFigure(remaining) } : undefined,
       line: { kind: 'route', progress: leaving ? 1 : flying && voyage.total ? clamp(1 - remaining / voyage.total, 0, 1) : 0 },
       facts: [distanceFigure(distance), speedFigure(voyage.shown)],
-      action: !key || voyage.between || leaving ? '' : flying ? t('prompt.exit') : t('prompt.cancel') },
+      action: voyage.between || leaving ? '' : flying ? t('prompt.exit') : t('prompt.cancel') },
   };
 }
 
@@ -238,14 +238,14 @@ export function groundShape(profile) {
  * Where the ship would come down. `pad` is what the landing search found, or
  * null; then it is the ground straight below, `below` in the body's frame.
  */
-export function landingPlace(planet, { pad, below, ahead, weather, key = true }) {
+export function landingPlace(planet, { pad, below, ahead, weather }) {
   const eyebrow = [t('landing.below')];
   const bow = pad ? _side.set(0, 0, -1).applyQuaternion(pad.parkedLocalQuat).clone() : ahead;
   if (pad?.afloat) {
     const depth = Math.max(0, planet.seaRadius - planet.surfaceRadius(_at.copy(pad.padLocal).normalize()));
     return { mid: { eyebrow, name: t('landing.canSplash'), figure: { before: t('landing.depth'), value: depth < 10 ? depth.toFixed(1) : formatNumber(Math.round(depth)), unit: 'm' },
       line: { kind: 'ground', water: true, ship: { height: -SHIP_WATERLINE_Y, pitch: 0 }, profile: Array.from({ length: 2 * REACH / STEP + 1 }, (_, i) => [i * STEP - REACH, 0]) },
-      facts: weather ? [{ value: String(Math.round(weather.sustained || 0)), unit: 'm/s', before: t('reading.wind') }] : [], action: key ? t('prompt.landWater') : '' } };
+      facts: weather ? [{ value: String(Math.round(weather.sustained || 0)), unit: 'm/s', before: t('reading.wind') }] : [], action: t('prompt.landWater') } };
   }
   const origin = pad ? pad.padLocal : below.clone().setLength(planet.surfaceRadius(_at.copy(below).normalize()));
   const raw = groundProfile(planet, origin, bow), shape = groundShape(raw);
@@ -254,7 +254,7 @@ export function landingPlace(planet, { pad, below, ahead, weather, key = true })
   if (pad) {
     const pitch = Math.asin(clamp(bow.dot(_at.copy(origin).normalize()), -1, 1));
     return { mid: { eyebrow, name: t('landing.canLand'), figure: { before: t('landing.slope'), value: pad.slopeDeg.toFixed(1) + '°' },
-      line: { kind: 'ground', profile, ship: { height: -shape.middle, pitch } }, facts, action: key ? t('prompt.land') : '' } };
+      line: { kind: 'ground', profile, ship: { height: -shape.middle, pitch } }, facts, action: t('prompt.land') } };
   }
   const steep = [];
   for (let i = 1; i < profile.length; i++) {
@@ -262,5 +262,5 @@ export function landingPlace(planet, { pad, below, ahead, weather, key = true })
     if (Math.atan2(Math.abs(b[1] - a[1]), b[0] - a[0]) * 180 / Math.PI > MAX_LANDING_SLOPE_DEG) steep.push([a, b]);
   }
   return { mid: { eyebrow, name: shape.slope > MAX_LANDING_SLOPE_DEG ? t('landing.tooSteep') : t('landing.tooRough'), figure: { before: t('landing.slope'), value: shape.slope.toFixed(1) + '°' },
-    line: { kind: 'ground', profile, steep }, facts, action: key ? t('prompt.hoverDrop') : '' } };
+    line: { kind: 'ground', profile, steep }, facts, action: t('prompt.hoverDrop') } };
 }

@@ -86,7 +86,7 @@ try {
       const right = new NMS._THREE.Vector3(), up = new NMS._THREE.Vector3();
       let maxBankDegrees = 0;
       for (let i = 0; i < (debug ? 1 : 24); i++) {
-        if (motion === 'walk') walkCtl.touchMove.y = 0.8;
+        if (motion === 'walk') window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
         if (motion === 'turn') walkCtl.yaw = yaw + i * 0.019;
         if (motion === 'sway' || motion === 'pan') {
           const amplitude = motion === 'pan' ? 13 : 6;
@@ -114,7 +114,7 @@ try {
           resolve();
         })));
       }
-      walkCtl.touchMove.y = 0;
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }));
       if (motion === 'bank' && !debug && maxBankDegrees < 12) throw Error('The rendered flight did not bank');
       return { frames, maxBankDegrees: motion === 'bank' ? maxBankDegrees : undefined,
         state: NMS.state, ads: surfaceWeapons.ads, rain: NMS.weatherState()?.effects?.rainVisible,

@@ -828,7 +828,6 @@ export class StarMap {
     this.controls.panSpeed = 1.05;
     this.controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
     this.controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
-    this.controls.touches.ONE = THREE.TOUCH.PAN;
     this.controls.zoomSpeed = 1.35;
     this.controls.minDistance = GALAXY_MIN_DISTANCE;
     this.controls.maxDistance = 170;
@@ -2372,13 +2371,11 @@ export class StarMap {
     this.root.classList.toggle('hudNarrow', w < 1080);
 
     // detail panels pin their bottom edge to the safety line above the hints
-    const portrait = w <= 600 && h >= w;
-    const short = h <= 490 && w > h;
-    const detailsBottom = short ? h - 48 : Math.max(top + 540 * hudScale, h - Math.max(66, 74 * hudScale));
+    const detailsBottom = Math.max(top + 540 * hudScale, h - Math.max(66, 74 * hudScale));
     const localBottom = (detailsBottom - top) / hudScale;
-    const leftDetailTop = portrait ? localBottom - 362 : short ? 210 : 278;
-    const leftDetailHeight = portrait ? 236 : THREE.MathUtils.clamp(localBottom - leftDetailTop, short ? 110 : 338, 560);
-    const rightDetailHeight = portrait ? 122 : h < 760 ? 196 : 208;
+    const leftDetailTop = 278;
+    const leftDetailHeight = THREE.MathUtils.clamp(localBottom - leftDetailTop, 338, 560);
+    const rightDetailHeight = h < 760 ? 196 : 208;
     const rightDetailTop = Math.max(112, localBottom - rightDetailHeight);
     this.els.planetLeft.style.top = `${leftDetailTop}px`;
     this.els.planetLeft.style.height = `${leftDetailHeight}px`;

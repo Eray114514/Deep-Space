@@ -369,10 +369,6 @@ export class PhotoMode {
     this._pendingCapture = null;
     this._lightboxOpen = false;
     this._lightboxEntry = null;
-    this._isTouch = typeof window !== 'undefined'
-      && Boolean(window.matchMedia?.('(pointer: coarse)').matches)
-      && !window.matchMedia?.('(pointer: fine)').matches;
-
     this._keys = Object.create(null);
     this._debugInput = { forward: 0, right: 0, up: 0, boost: false, fine: false, rollDir: 0 };
     this._pointers = new Map();
@@ -680,10 +676,8 @@ export class PhotoMode {
       this._els.peek.innerHTML = t('photo.padPeek', { key: g('Y') });
       return;
     }
-    this._els.hints.innerHTML = this._isTouch
-      ? t('photo.touchHints')
-      : t('photo.keyHints');
-    this._els.peek.textContent = this._isTouch ? t('photo.touchPeek') : t('photo.keyPeek');
+    this._els.hints.innerHTML = t('photo.keyHints');
+    this._els.peek.textContent = t('photo.keyPeek');
   }
 
   _makeGhostButton(label, keyText, onClick) {
@@ -793,63 +787,21 @@ export class PhotoMode {
     });
     stage.addEventListener('pointerdown', (e) => {
       if (!this.active || this._lightboxOpen) return;
-      const touch = e.pointerType === 'touch';
-      if (touch !== this._isTouch) {
-        this._isTouch = touch;
-        this._updateInputHints();
-      }
       e.preventDefault();
       try { stage.setPointerCapture(e.pointerId); } catch { /* noop */ }
-      this._pointers.set(e.pointerId, {
-        x: e.clientX,
-        y: e.clientY,
-        startX: e.clientX,
-        startY: e.clientY,
-        startTime: performance.now(),
-        type: e.pointerType,
-      });
-      if (e.pointerType !== 'touch') stage.classList.add('is-dragging');
+      this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      stage.classList.add('is-dragging');
     });
     stage.addEventListener('pointermove', (e) => {
       if (!this.active || !this._pointers.has(e.pointerId)) return;
       const cur = this._pointers.get(e.pointerId);
-      if (this._pointers.size === 1) {
-        const dx = e.clientX - cur.x;
-        const dy = e.clientY - cur.y;
-        if (dx || dy) this.rig.look(dx, dy, window.innerHeight);
-        cur.x = e.clientX;
-        cur.y = e.clientY;
-        return;
-      }
-      if (this._pointers.size >= 2) {
-        const ids = [...this._pointers.keys()];
-        const otherId = ids[0] === e.pointerId ? ids[1] : ids[0];
-        const other = this._pointers.get(otherId);
-        if (!other) return;
-        const oldMidX = (cur.x + other.x) * 0.5;
-        const oldMidY = (cur.y + other.y) * 0.5;
-        const oldDist = Math.hypot(cur.x - other.x, cur.y - other.y);
-        cur.x = e.clientX;
-        cur.y = e.clientY;
-        const newMidX = (cur.x + other.x) * 0.5;
-        const newMidY = (cur.y + other.y) * 0.5;
-        const newDist = Math.hypot(cur.x - other.x, cur.y - other.y);
-        if (oldDist > 4 && newDist > 4) {
-          this.rig.zoomBy(oldDist / newDist);
-          this.settings.fov = this.rig.fov;
-          this._syncControl('fov');
-        }
-        this.rig.pan(newMidX - oldMidX, newMidY - oldMidY);
-      }
+      const dx = e.clientX - cur.x;
+      const dy = e.clientY - cur.y;
+      if (dx || dy) this.rig.look(dx, dy, window.innerHeight);
+      cur.x = e.clientX;
+      cur.y = e.clientY;
     });
     const endPointer = (e) => {
-      const entry = this._pointers.get(e.pointerId);
-      if (entry && this._pointers.size === 1 && this.uiHidden && e.pointerType === 'touch') {
-        const moved = Math.hypot(e.clientX - entry.startX, e.clientY - entry.startY);
-        if (moved < 6 && performance.now() - entry.startTime < 250) {
-          this.toggleUiHidden(false);
-        }
-      }
       this._pointers.delete(e.pointerId);
       if (this._pointers.size === 0) stage.classList.remove('is-dragging');
     };
@@ -873,10 +825,6 @@ export class PhotoMode {
 
   _onKeyDown(event) {
     if (!this.active) return;
-    if (this._isTouch) {
-      this._isTouch = false;
-      this._updateInputHints();
-    }
     event.stopImmediatePropagation();
 
     if (this._lightboxOpen) {

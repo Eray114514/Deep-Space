@@ -346,7 +346,6 @@ export class ShipView {
     this.walkPos = new THREE.Vector3(0, 0, -6.4);
     this.walkVelocity = new THREE.Vector3();
     this.running = false;
-    this.touchMove = new THREE.Vector2();
     this.walkYaw = Math.PI;
     this.walkPitch = 0;
     this.rollCarry = 0;
@@ -1287,7 +1286,7 @@ export class ShipView {
   // Both the berth and the ship use this stride in hull axes. Between these
   // two calls each floor constrains the requested displacement to its plan.
   beginDeckStep(dt, input, yaw, landed) {
-    const { forward: f, side: s, scale, run, moving } = movementIntent(input, this.touchMove);
+    const { forward: f, side: s, scale, run, moving } = movementIntent(input);
     this.running = run && moving;
     const dirX = Math.sin(yaw), dirZ = Math.cos(yaw);
     let fwdX = -dirX, fwdZ = -dirZ;

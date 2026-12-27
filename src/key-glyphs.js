@@ -166,7 +166,7 @@ function glyph(token) {
 }
 
 // "W/S", "SPACE / W", "RMB/Z/中键" -> glyphs joined by a thin slash; null if
-// any part is not a key (so "<b>1.5×</b>" or "<b>单指</b>" stay text).
+// any part is not a key (so "<b>1.5×</b>" stay text).
 function keyGroup(inner) {
   const parts = inner.split('/');
   const glyphs = parts.map(glyph);
@@ -192,10 +192,10 @@ const STATIC_PAD = {
   '↑': 'UP', '↓': 'DOWN', '←': 'LEFT', '→': 'RIGHT',
 };
 // Legends shown during flight, not in a menu.
-const STATIC_FLIGHT = { '#fold-abort kbd': 'KeyX', '#star-map-btn kbd': 'KeyM' };
+const STATIC_FLIGHT = { '#fold-abort kbd': 'KeyX' };
 // Legends whose controller button is fixed by the screen they sit on.
 const STATIC_BUTTON = { '#sm-routeAction kbd': 'Y' };
-const STATIC_SCOPE = '.menu-item kbd, .hero-card-foot kbd, #pause-overlay footer kbd, .gfx-tabs > kbd, #graphics-settings-panel footer kbd, #fold-abort kbd, #star-map-btn kbd, #sm-back kbd, #sm-routeAction kbd, .gfx-compare kbd, [data-pad-legend] kbd';
+const STATIC_SCOPE = '.menu-item kbd, .hero-card-foot kbd, #pause-overlay footer kbd, .gfx-tabs > kbd, #graphics-settings-panel footer kbd, #fold-abort kbd, #sm-back kbd, #sm-routeAction kbd, .gfx-compare kbd, [data-pad-legend] kbd';
 
 function relabelStaticKeys(root = document) {
   for (const kbd of root.querySelectorAll?.('kbd.kc-static[data-pad]') || []) {

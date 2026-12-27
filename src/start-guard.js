@@ -58,17 +58,16 @@ function startRun() {
   window.deepSpaceRun = (now) => { Object.assign(run, now); note(); };
 }
 
-/** Resolves when the game may start. `before` is the gate for phones, if it is up. */
-export async function startGuard(before) {
+/** Resolves when the game may start. */
+export async function startGuard() {
   try {
     const last = await brokenOff(), narrow = await narrowBrowser();
-    await before;
     const asked = read(ASKED);
     const settings = readGraphicsSettings();
     const lightest = (last?.quality || settings.quality) === 'performance';
     const code = narrow ? (last || !asked) && 'memory-narrow'
       : last ? `memory-${last.phase === 'playing' ? 'playing' : 'loading'}`
-        : !before && !asked && shortOfMemory() && 'memory-low';
+        : !asked && shortOfMemory() && 'memory-low';
     if (code) {
       const choice = await showGraphicsNotice(code, last ? `${last.phase} ${last.quality}`.trim() : '',
         { memory: navigator.deviceMemory, light: !lightest });

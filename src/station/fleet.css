@@ -13,7 +13,6 @@
   border-top: 3px solid currentColor;
   overflow: hidden;
   user-select: none;
-  touch-action: none;
 }
 .fleet::backdrop { background: rgb(0 0 0 / 78%); }
 .fleet[open] {
@@ -80,7 +79,6 @@
   height: 100%;
   outline: 0;
   cursor: var(--cursor-grab);
-  touch-action: none;
 }
 .fleet-stage canvas:active { cursor: var(--cursor-grab); }
 .fleet-title, .fleet-index, .fleet-zoom, .fleet dl { position: absolute; }
@@ -114,37 +112,10 @@
 .fleet [data-status] { position: absolute; inset: 50% 0 auto; text-align: center; }
 .fleet nav { gap: 3px; }
 .fleet-input { margin-left: auto; font-size: 13px; color: #a7afb3; letter-spacing: .08em; }
-@media (pointer:coarse), (max-width:980px) {
+@media (max-width:980px) {
   .fleet { width: 100vw; height: 100dvh; }
   .fleet kbd, .fleet-input, .fleet [data-close] span { display: none; }
   .fleet [data-close] svg { display: block; }
-}
-@media (max-width:650px), (max-height:520px) {
-  .fleet { --pad: 14px; }
-  .fleet header, .fleet footer { padding-block: 4px; gap: 4px; }
-  .fleet header { font-size: 13px; }
-  .fleet-id { gap: 8px; }
-  .fleet small, .fleet [data-reg] { font-size: 11px; }
-  .fleet-id small { padding-left: 9px; }
-  .fleet button { font-size: 13px; padding: 6px clamp(4px, 1.8vw, 12px); gap: 4px; }
-  .fleet h1 { font-size: 26px; margin: 5px 0 9px; }
-  .fleet-index { font-size: 14px; }
-  .fleet-index span span { margin: 0 .1em; }
-  .fleet-zoom { font-size: 13px; }
-  .fleet dl { gap: 14px; }
-  .fleet dd { font-size: 17px; }
-  .fleet dt, .fleet dd small { font-size: 11px; }
-  .fleet [data-reset] svg { display: none; }
-}
-@media (max-width:540px) {
-  .fleet-index { top: auto; bottom: calc(var(--pad) + 56px); left: var(--pad); right: auto; }
-  .fleet-zoom { bottom: calc(var(--pad) + 56px); }
-  .fleet dl { gap: 8vw; }
-}
-@media (max-height:520px) {
-  .fleet kbd, .fleet-input { display: none; }
-  .fleet { --pad: 10px; }
-  .fleet header, .fleet footer { padding-block: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .fleet[open] { animation: none; }

@@ -102,7 +102,7 @@ $env:PORT='zhenhai'; node tools/station-shots.js hero,orbit,crown,claw,keep,basi
 
 `$env:TIME` 可以改时刻：0 从王冠一侧照亮，21 门区有直射光，24 行星全食。开发服用 `?scene=station&port=zhenhai` 到站外，`?scene=hangar&port=zhenhai` 到机库；`?twinport=1` 用天阙的模型代替船坞，供排查多站逻辑。
 
-流程测试：`node tools/station-approachtest.js` 按星历检查航路，`node tools/station-routetest.js` 在浏览器里往返两座站，`node tools/station-inputtest.js` 检查选站、触屏和下载中断。
+流程测试：`node tools/station-approachtest.js` 按星历检查航路，`node tools/station-routetest.js` 在浏览器里往返两座站，`node tools/station-inputtest.js` 检查选站和下载中断。
 
 ## 涂层和名牌
 

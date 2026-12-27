@@ -148,11 +148,6 @@ try {
   check(Math.abs(await page.evaluate('NMS.alt()') + gas.R * 0.2) < 1,
     'stationary ship remains inside the giant below the old pressure limit');
   await page.screenshot({ path: join(proofDir, 'gas-giant-clouds.png') });
-
-  await page.evaluate((index) => NMS.teleport(index, 1.35), gasIndex);
-  await page.setViewportSize({ width: 430, height: 900 });
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(proofDir, 'mobile-hud.png') });
 } finally {
   await browser.close();
   server.close();

@@ -64,7 +64,7 @@ export class Ride {
   /** What the player asks for, into `input`. */
   command(keys, input) {
     if (this.stage !== 'drive') { input.throttle = 0; input.steer = 0; input.brake = 1; input.hand = true; input.boost = false; return; }
-    const want = movementIntent(keys, this.walk.touchMove, false);
+    const want = movementIntent(keys);
     input.throttle = clamp(want.forward, -1, 1);
     input.steer = clamp(want.side, -1, 1);
     input.boost = want.run && want.forward > .3;

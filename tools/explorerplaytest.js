@@ -6,13 +6,11 @@ import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 import { movementIntent, PACE } from '../src/locomotion.js';
 
-for (const [keys, stick, expected] of [
-  [{ KeyW: true, KeyA: true }, [0, 0], PACE.walk],
-  [{ KeyW: true, ShiftRight: true }, [0, 0], PACE.run],
-  [{}, [.5, 0], .5 * PACE.walk],
-  [{}, [.8, .8], PACE.run],
+for (const [keys, expected] of [
+  [{ KeyW: true, KeyA: true }, PACE.walk],
+  [{ KeyW: true, ShiftRight: true }, PACE.run],
 ]) {
-  const { forward, side, scale } = movementIntent(keys, { x: stick[0], y: stick[1] });
+  const { forward, side, scale } = movementIntent(keys);
   assert.ok(Math.abs(Math.hypot(forward, side) * scale - expected) < 1e-6);
 }
 

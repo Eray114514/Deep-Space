@@ -155,7 +155,7 @@ try {
       const frames = [];
       const yaw = walkCtl.yaw;
       for (let i = 0; i < (debug ? 1 : 24); i++) {
-        if (motion === 'walk') walkCtl.touchMove.y = 0.8;
+        if (motion === 'walk') window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
         if (motion === 'turn') walkCtl.yaw = yaw + i * 0.019;
         if (motion === 'flight') nav.vel.set(0, 0, -72).applyQuaternion(nav.quat);
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -164,7 +164,7 @@ try {
           resolve();
         })));
       }
-      walkCtl.touchMove.y = 0;
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW' }));
       const maps = NMS._pipeline.world.shadow;
       const batches = maps.cascades.slice(0, maps.count).map(slice => {
         const byKind = {};

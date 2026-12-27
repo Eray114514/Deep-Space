@@ -26,7 +26,7 @@ export const DEFAULT_ARGS = [
 ];
 
 // Resolve the Chrome binary. Honours PLAYWRIGHT_EXECUTABLE_PATH (the env name
-// already used by screenshot.js / seamtest.js / touchtest.js), and falls back
+// already used by screenshot.js / seamtest.js), and falls back
 // to whatever Playwright's bundled chromium points at — never to a Windows
 // hard-coded path that would explode on Linux CI.
 export function resolveExecutablePath() {

@@ -5,14 +5,13 @@ import { padWalkStick } from './pad-state.js';
 export const PACE = Object.freeze({ eye: 1.70, walk: 2.1, run: 5.6, crouch: 1.2, response: 10 });
 
 // A controller's left stick adds its analog tilt (a light push walks
-// slowly); it sprints by its sprint button, never by tilt alone as the
-// touch stick does.
-export function movementIntent(keys, stick, crouch = false) {
+// slowly); it sprints by its sprint button, never by tilt alone.
+export function movementIntent(keys, crouch = false) {
   const pad = padWalkStick();
-  const forward = Number(!!keys.KeyW) - Number(!!keys.KeyS) + stick.y + (pad?.y || 0);
-  const side = Number(!!keys.KeyD) - Number(!!keys.KeyA) + stick.x + (pad?.x || 0);
+  const forward = Number(!!keys.KeyW) - Number(!!keys.KeyS) + (pad?.y || 0);
+  const side = Number(!!keys.KeyD) - Number(!!keys.KeyA) + (pad?.x || 0);
   const magnitude = Math.hypot(forward, side);
-  const run = !crouch && !!(keys.ShiftLeft || keys.ShiftRight || Math.hypot(stick.x, stick.y) > 0.92);
+  const run = !crouch && !!(keys.ShiftLeft || keys.ShiftRight);
   const scale = (crouch ? PACE.crouch : run ? PACE.run : PACE.walk) / Math.max(1, magnitude);
   return { forward, side, scale, run, moving: magnitude > 0 };
 }

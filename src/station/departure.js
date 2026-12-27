@@ -339,11 +339,11 @@ export class Departure {
     return out.applyQuaternion(berthQuaternion(this.port,frame));
   }
 
-  prompt(touch) {
-    if (this.atDispatch()) return touch ? t('dock.fileTouch') : t('dock.file');
+  prompt() {
+    if (this.atDispatch()) return t('dock.file');
     if (this.nearRamp()) {
       if (this.view.rampOccupied(this.bodyPos)) return '';
-      const key=touch?t('touch.use'):'[F]';
+      const key='[F]';
       if (this.view.rampTarget<=.5) return t('dock.openRamp', { key });
       return Math.cos(this.yaw)>.2 ? t('dock.boardRamp', { key }) : t('cabin.closeRamp');
     }
@@ -351,8 +351,7 @@ export class Departure {
     // permanent instruction strip across the bottom of the view.
     const {bay}=this;
     if (Math.abs(this.pitch)>.65 || Math.cos(this.yaw)<.2 || this.eye.z>bay.walk.guide) return '';
-    return touch ? localName(this.port.site.name)+'  /  '+bay.id+'    '+t('dock.followTouch')
-      : bay.id+'  ·  '+t('dock.follow');
+    return bay.id+'  ·  '+t('dock.follow');
   }
 
   // Keep the walker's planted feet in HALCYON's frame across the ramp.
@@ -530,7 +529,7 @@ export class Departure {
     this.exitStick.y=clamp(this.exitStick.y+dy,-210,210);
   }
 
-  flightPrompt(touch) {
+  flightPrompt() {
     const {id}=this.bay;
     if (this.returning) {
       if (this.elapsed<this.alignTime) return id+'  ·  '+t('dock.aligning');
@@ -540,7 +539,7 @@ export class Departure {
     if (this.elapsed<.76) return t('dock.sealing');
     if (this.elapsed<6.85) return id+'  ·  '+t('dock.doorOpening');
     if (this.elapsed<hoverTime) return id+'  ·  '+t('dock.lifting');
-    return touch ? t('dock.leaveTouch') : t('dock.leave');
+    return t('dock.leave');
   }
 
   moveHull(gear) {
@@ -622,7 +621,7 @@ export class Departure {
     this.exitStick.multiplyScalar(Math.exp(-(crossing ? .58 : 1.55)*dt));
     if (t>=hoverTime) {
       const step=Math.min(dt,t-hoverTime);
-      const input=keys.KeyS ? -1 : clamp(Number(!!keys.KeyW)+view.touchMove.y,-1,1);
+      const input=keys.KeyS ? -1 : Number(!!keys.KeyW);
       const boost=!!(keys.ShiftLeft || keys.ShiftRight) && input>0;
       // The launch assist blends into the flight engine's acceleration
       // before release. Never park on a scripted speed plateau.

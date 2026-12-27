@@ -55,7 +55,7 @@
   background: radial-gradient(ellipse 90% 86% at 50% 50%, transparent 62%, rgba(0, 0, 0, .42) 100%);
 }
 #sm-canvas, #sm-sysview { z-index: 1; will-change: opacity; }
-#sm-canvas canvas, #sm-sysview canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#sm-canvas canvas, #sm-sysview canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 #sm-canvas canvas:active, #sm-sysview canvas:active { cursor: grabbing; }
 #sm-label-layer { position: absolute; z-index: 4; inset: 0; overflow: hidden; pointer-events: none; }
 
@@ -313,26 +313,6 @@
 #sm-portList button:is(:hover, :focus-visible):enabled { background: var(--ink); color: var(--plate); outline: none; }
 #sm-portList button:disabled { opacity: .62; }
 #sm-portList button:disabled svg:last-child { visibility: hidden; }
-@media (pointer: coarse) {
-  #sm-portList button { height: 72px; }
-}
-@media (max-width: 510px) {
-  #sm-rightHud #sm-ports { width: min(360px, calc(161vw - 460px)); padding: 0 6px 6px; }
-  #sm-portList button { grid-template-columns: 1fr auto; gap: 4px; padding: 0 6px; }
-  #sm-portList svg, #sm-portAction { display: none; }
-}
-@media (max-width: 390px) {
-  #sm-ports .portHead, #sm-portList small { display: none; }
-  #sm-rightHud #sm-ports { width: calc(161vw - 442px); padding: 0; }
-  .mode-system #sm-rightHud #sm-ports { top: 0; }
-  .mode-system #sm-rightHud:has(#sm-ports:not([hidden])) #sm-faction { display: none; }
-  #sm-portList button { grid-template-columns: 1fr; text-align: center; gap: 0; height: 78px; padding: 5px 0; }
-  #sm-portList strong { font-size: 15px; }
-}
-@media (max-height: 410px) and (orientation: landscape) {
-  .mode-system #sm-rightHud #sm-ports { top: 0; }
-  .mode-system #sm-rightHud:has(#sm-ports:not([hidden])) #sm-faction, .mode-system #sm-ports .portHead { display: none; }
-}
 
 /* ---- planet detail panels ----------------------------------------------------- */
 .planetInfo { visibility: hidden; opacity: 0; transform: translateY(8px); transition: opacity .18s var(--ease-out), transform .18s var(--ease-out), visibility .18s; overflow: hidden; }
@@ -564,42 +544,13 @@
 .starmap-open #brand, .starmap-open #compass, .starmap-open #flight-ring, .starmap-open #hud,
 .starmap-open #ship-integrity, .starmap-open #resource-strip,
 .starmap-open #bottom, .starmap-open #stats, .starmap-open #crosshair,
-.starmap-open #vignette, .starmap-open #touch-ui, .starmap-open #walk-hud,
-.starmap-open #star-map-btn { display: none !important; }
+.starmap-open #vignette, .starmap-open #walk-hud { display: none !important; }
 
 @media (max-width: 900px) {
   #sm-controls { font-size: 12px; gap: 8px; }
   #sm-controls .key { min-width: 24px; height: 22px; }
   #sm-controls .hint:nth-child(-n+2) { display: none; }
   .sysName { font-size: 19px; }
-}
-
-@media (max-width: 600px) and (orientation: portrait) {
-  .mode-system #sm-rightHud #sm-faction {
-    width: min(360px, calc(161vw - 460px)); padding: 10px;
-  }
-  .mode-system #sm-faction .big { white-space: normal; font-size: 15px; }
-  .mode-system #sm-faction .small, .mode-system #sm-faction .panelRule { display: none; }
-  .mode-system #sm-faction .factionSub { font-size: 12px; white-space: normal; }
-  .mode-system #sm-leftHud #sm-planetLeft,
-  .mode-system #sm-rightHud #sm-planetRight { width: calc(161.29vw - 68px); min-height: 0; }
-  .mode-system #sm-planetLeft .detailTitle { flex-basis: 50px; height: 50px; padding: 11px 14px; }
-  .mode-system .detailTitle .system, .mode-system .detailSurvey { display: none; }
-  .mode-system .detailRows { grid-template: repeat(4, 1fr) / repeat(2, minmax(0, 1fr)); }
-  .mode-system #sm-planetRight { padding: 7px 14px; }
-  .mode-system .resourceTiles { margin-top: 4px; }
-  .mode-system .traitSection { padding: 4px 0 0; }
-  .mode-system .traitHead { display: none; }
-  .mode-system #sm-controls .hint:nth-child(-n+4) { display: none; }
-  .mode-system #sm-controls button.hint { padding: 14px 5px; font-size: 17px; }
-}
-
-@media (max-height: 490px) and (orientation: landscape) {
-  .mode-system #sm-leftHud #sm-planetLeft { min-height: 0; }
-  .mode-system #sm-planetLeft .detailTitle, .mode-system .detailSurvey { display: none; }
-  .mode-system #sm-planetLeft .detailRows { overflow-y: auto; grid-auto-rows: 30px; grid-template-rows: none; }
-  .mode-system #sm-leftHud #sm-sysPanel { min-height: 0; }
-  .mode-system #sm-survey { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

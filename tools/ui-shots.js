@@ -5,7 +5,7 @@
 //
 //   node tools/ui-shots.js                          every state, 1600×900
 //   node tools/ui-shots.js pause settings           states by name or prefix
-//   node tools/ui-shots.js hud --size wide,phone    wide, laptop, phone, landscape
+//   node tools/ui-shots.js hud --size wide,small    small, hd, laptop, wide
 //   node tools/ui-shots.js hud --bg shot.png        over another backdrop (or none)
 //   node tools/ui-shots.js pause --pad              with controller glyphs
 //   node tools/ui-shots.js --lang en                in another language (files end -en)
@@ -21,7 +21,9 @@ import { chromium } from 'playwright';
 import { startServer } from './server.js';
 import { resolveSystemChromePath } from './browser.js';
 
-const SIZES = { wide: [1600, 900], laptop: [1366, 768], phone: [390, 844], landscape: [844, 390] };
+const SIZES = {
+  small: [1024, 640], hd: [1280, 720], laptop: [1366, 768], wide: [1600, 900],
+};
 const OUT = 'test-results/ui';
 
 const names = [];

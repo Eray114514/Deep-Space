@@ -493,7 +493,7 @@ export class ShipHUD {
   }
 
   /** `call` from DriveTeller (drive-call.js), or null while the drive key does nothing. */
-  setDriveCall(call, key = true) {
+  setDriveCall(call) {
     const { driveCall: old, stage, driveLabel, driveNote } = this;
     if (!driveLabel) return;
     this.driveCall = call;
@@ -513,7 +513,6 @@ export class ShipHUD {
         + (note.value ? `<b>${note.value}</b><small>${note.unit}</small>` : '');
     }
     if (!call) return;
-    driveLabel.classList.toggle('no-key', !key);
     if (this.driveSay.textContent !== call.say) this.driveSay.textContent = call.say;
     if (call.news !== this.driveNews) {
       this.driveNews = call.news;

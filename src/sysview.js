@@ -449,14 +449,9 @@ export class SystemView {
   _bindInput() {
     const el = this.renderer.domElement;
     const pointers = this._pointers;
-    const span = () => {
-      const [a, b] = pointers.values();
-      return Math.max(8, Math.hypot(a.x - b.x, a.y - b.y));
-    };
     el.addEventListener('pointerdown', e => {
-      if (e.button !== 0 || pointers.size >= 2) return;
+      if (e.button !== 0 || pointers.size) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: false });
-      if (pointers.size === 2) for (const p of pointers.values()) p.moved = true;
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', e => {
@@ -469,13 +464,8 @@ export class SystemView {
       if (!p.moved && Math.hypot(dx, dy) < 5) return;
       p.moved = true;
       this.setHover(null);
-      const oldSpan = pointers.size === 2 ? span() : 0;
       p.x = e.clientX;
       p.y = e.clientY;
-      if (oldSpan) {
-        this._zoom(oldSpan / span());
-        return;
-      }
       this.atOverview = false;
       if (this.selected && this._cameraTween) this.cameraTarget.copy(this.selected.group.position);
       this._cameraTween = null;
@@ -598,7 +588,7 @@ export class SystemView {
     for (const m of this.markers) {
       if (!m.visible) continue;
       const d = Math.hypot(m.x - x, m.y - y);
-      if (d < Math.max(event.pointerType === 'touch' ? 23 : 15, m.r + 4) && d < best) {
+      if (d < Math.max(15, m.r + 4) && d < best) {
         nearest = m.record.body;
         best = d;
       }

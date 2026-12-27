@@ -180,7 +180,7 @@ try {
   );
 
   // Verify real parked shipwalk state: nav.pos <-> ship.parkedPosUniv invariance on time shift
-  await page.evaluate(() => document.getElementById('btn-takeoff')?.click());
+  await page.evaluate(() => NMS.board());
   await page.waitForFunction(() => NMS.state === 'shipwalk', null, { timeout: 5000 });
   await page.waitForTimeout(250);
   const shipwalkDrift = await page.evaluate(async () => {

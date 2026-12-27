@@ -275,7 +275,7 @@ export class FleetViewer {
     }, { passive: false });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('pointerdown', e => {
-      if (![0, 2].includes(e.button) || this.pointers.size >= 2) return;
+      if (![0, 2].includes(e.button) || this.pointers.size) return;
       canvas.setPointerCapture(e.pointerId);
       this.pointers.set(e.pointerId, e);
       canvas.focus({ preventScroll: true });
@@ -285,15 +285,9 @@ export class FleetViewer {
       const last = this.pointers.get(e.pointerId);
       if (!last) return;
       this.pointers.set(e.pointerId, e);
-      if ((e.buttons & 2) || this.pointers.size === 2) {
-        this.panX += (e.clientX - last.clientX) / (this.pointers.size * canvas.clientWidth);
-        this.panY += (e.clientY - last.clientY) / (this.pointers.size * canvas.clientHeight);
-      }
-      if (this.pointers.size === 2) {
-        const other = [...this.pointers.values()].find(p => p !== e);
-        const length = p => Math.max(1, Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY));
-        this.magnify(length(e) / length(last));
-      } else if (e.buttons & 2) {
+      if (e.buttons & 2) {
+        this.panX += (e.clientX - last.clientX) / canvas.clientWidth;
+        this.panY += (e.clientY - last.clientY) / canvas.clientHeight;
         this.scheduleDraw();
       } else {
         const scale = 200 / Math.max(320, Math.min(canvas.clientWidth, canvas.clientHeight));

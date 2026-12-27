@@ -983,7 +983,7 @@ async function runBackend(backend) {
       if (argv['profile-vegetation'] && ['meadow', 'short', 'forest-sunset', 'home-forest'].includes(pose)) {
         const start = await page.evaluate(() => {
           const w = NMS._internals.walkCtl;
-          w.touchMove.y = 1;
+          for (const code of ['KeyW', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keydown', { code }));
           return w.posLocal.toArray();
         });
         try {
@@ -991,7 +991,7 @@ async function runBackend(backend) {
         } finally {
           entry.walkDistance = await page.evaluate(origin => {
             const w = NMS._internals.walkCtl;
-            w.touchMove.y = 0;
+            for (const code of ['KeyW', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup', { code }));
             return w.posLocal.distanceTo(w.posLocal.clone().fromArray(origin));
           }, start);
         }

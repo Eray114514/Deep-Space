@@ -64,7 +64,6 @@ export class SkydiveController {
     this.eyeHeight = 1.70;
     this.quat = new THREE.Quaternion();
 
-    this.touchMove = new THREE.Vector2();
     this.frameAxis = Y_AXIS;
     this.rig = null;
     this.lightingFrame = null;
@@ -174,7 +173,6 @@ export class SkydiveController {
     this.phase = 'idle';
     this.rig.root.visible = false;
     this.rig.canopy.visible = false;
-    this.touchMove.set(0, 0);
     this._drag = null;
     this.airspeed = 0;
   }
@@ -216,16 +214,16 @@ export class SkydiveController {
     return lerp(11.5, 3.0, settle);
   }
 
-  interactPrompt(touch = false) {
+  interactPrompt() {
     if (!this.active) return '';
     const meters = Math.max(0, Math.round(this.agl));
     const altitude = `${meters} m AGL`;
-    if (this.phase === 'freefall') return `${altitude}   ·   ${touch ? t('dive.touchDive') : t('dive.keys')}`;
+    if (this.phase === 'freefall') return `${altitude}   ·   ${t('dive.keys')}`;
     if (this.aadTriggered && this.deployT < 0.95) {
       return t('dive.aad', { m: meters });
     }
-    if (meters < 25) return `${altitude}   ·   ${touch ? t('dive.touchFlare') : t('dive.flare')}`;
-    return `${altitude}   ·   ${touch ? t('dive.touchSteer') : t('dive.steer')}`;
+    if (meters < 25) return `${altitude}   ·   ${t('dive.flare')}`;
+    return `${altitude}   ·   ${t('dive.steer')}`;
   }
 
   updateQuat() {
@@ -303,8 +301,8 @@ export class SkydiveController {
     const g = clamp(p.gravity || 9.8, 6.8, 14.2);
 
     const padStick = padWalkStick();
-    const fIn = clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + this.touchMove.y + (padStick?.y || 0), -1, 1);
-    const rIn = clamp((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + this.touchMove.x + (padStick?.x || 0), -1, 1);
+    const fIn = clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + (padStick?.y || 0), -1, 1);
+    const rIn = clamp((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + (padStick?.x || 0), -1, 1);
 
     let r = this.posLocal.length();
     _u.copy(this.posLocal).multiplyScalar(1 / Math.max(r, 1));

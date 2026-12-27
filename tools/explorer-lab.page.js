@@ -180,7 +180,7 @@ const SCENES = {
   // aboard and in the hangar: the same pace, in a frame that is carried along
   deck(t, dt) {
     if (t <= dt * 1.01 || !deck) deck = { p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 2.1, 0)), o: new THREE.Vector3(0, 0, 0) };
-    const { forward: f, side, scale } = movementIntent(keys, { x: 0, y: 0 }), sin = Math.sin(walker.yaw), cos = Math.cos(walker.yaw), k = 1 - Math.exp(-PACE.response * dt);
+    const { forward: f, side, scale } = movementIntent(keys), sin = Math.sin(walker.yaw), cos = Math.cos(walker.yaw), k = 1 - Math.exp(-PACE.response * dt);
     // (the game's yaw is about the up axis, the walker's round it the other way)
     const yaw = -walker.yaw, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     deck.v.x += ((fx * f - fz * side) * scale - deck.v.x) * k; deck.v.z += ((fz * f + fx * side) * scale - deck.v.z) * k;

@@ -124,12 +124,10 @@ dispatch('pointercancel', { button: -1, buttons: 0 });
 assert.equal(view.rmb, false);
 assert.equal(controls.boosting, false, 'pointer cancellation clears held boost');
 assert.equal(controls.pointers.size, 0, 'document cancellation releases the captured gesture');
-let taps = 0;
-controls.onClick = () => { taps++; };
 dispatch('pointerdown', { pointerType: 'touch', button: 0, buttons: 1 });
-dispatch('pointercancel', { pointerType: 'touch', button: -1, buttons: 0 });
-assert.equal(taps, 0, 'a canceled touch gesture must not select a destination');
+assert.equal(controls.pointers.size, 0, 'a finger on the canvas is ignored');
 assert.equal(controls.firing, false);
+dispatch('pointerup', { pointerType: 'touch', button: 0, buttons: 0 });
 
 // Wheel must never propel the ship; it zooms first-person FOV or third-person chase distance.
 view.shipwalk = false;

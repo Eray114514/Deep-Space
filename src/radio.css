@@ -1,66 +1,11 @@
 /* ============================================================================
    HALCYON VII — Onboard Ship Radio UI
    Follows Deep Space's two visual languages (docs/ui-design-language.md):
-   - HUD (#ship-radio-btn, #ship-radio-mini): plateless line art & type over
+   - HUD (#ship-radio-mini): plateless line art & type over
      the world with cool white/cyan/cream accents and dark legibility halo.
    - Console (#ship-radio-panel): opaque neutral charcoal (--menu-plate),
      white top rule, monochrome hierarchy, white-bg/black-ink inverse focus.
    ============================================================================ */
-
-/* ---- HUD entry button (paired under #star-map-btn) ------------------------- */
-#ship-radio-btn {
-  position: fixed; z-index: 13; left: 24px; top: 108px;
-  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
-  color: rgba(230, 239, 241, .84); background: transparent;
-  border: 0; opacity: .88;
-  text-shadow: 0 0 3px rgba(0, 8, 12, .92), 0 1px 6px rgba(0, 8, 12, .68);
-  cursor: inherit; font: 600 12px/1 var(--font-latin); letter-spacing: .1em;
-  transition: background .14s ease, color .14s ease, opacity .14s ease;
-}
-#ship-radio-btn kbd { background: rgba(0, 8, 12, .38); border-color: rgba(226, 236, 238, .48); }
-#ship-radio-btn .radio-btn-dot {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: rgba(159, 212, 223, .35);
-  box-shadow: 0 0 0 1px rgba(0, 8, 12, .65);
-  transition: background .2s ease, box-shadow .2s ease;
-}
-#ship-radio-btn.is-live .radio-btn-dot {
-  background: var(--ship-cream, #ece8d4);
-  box-shadow: 0 0 6px rgba(236, 232, 212, .7);
-  animation: radio-dot-pulse 2.2s ease-in-out infinite;
-}
-#ship-radio-btn.is-standby .radio-btn-dot { background: var(--menu-warn, #e0a15a); }
-#ship-radio-btn:hover, #ship-radio-btn:focus-visible {
-  color: var(--menu-select-ink); background: var(--menu-select); opacity: 1;
-  text-shadow: none; outline: 0;
-}
-#ship-radio-btn:hover kbd, #ship-radio-btn:focus-visible kbd {
-  color: var(--menu-select-ink); background: transparent; border-color: rgba(15, 17, 19, .35);
-}
-#ship-radio-btn:hover .radio-btn-dot, #ship-radio-btn:focus-visible .radio-btn-dot {
-  background: var(--menu-select-ink); box-shadow: none;
-}
-
-@keyframes radio-dot-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .42; }
-}
-
-/* Hide HUD button & mini deck in non-ship or full-screen overlay states */
-body.hero-active #ship-radio-btn,
-body.route-choice-active #ship-radio-btn,
-body.starmap-open #ship-radio-btn,
-body.hide-hud #ship-radio-btn,
-body.travel-cinematic #ship-radio-btn,
-body.photo-mode #ship-radio-btn,
-body.photo-mode-active #ship-radio-btn,
-body.ui-walk #ship-radio-btn,
-body.ui-skydive #ship-radio-btn,
-body.radio-open #ship-radio-btn,
-body.radio-open #star-map-btn,
-body.radio-unavailable #ship-radio-btn {
-  display: none !important;
-}
 
 /* ---- Floating top-right HUD mini now-playing strip (HUD language) ---------- */
 #ship-radio-mini {
@@ -532,12 +477,8 @@ body:has(#performance-notice:not(.hidden)) #ship-radio-mini { top: 82px; }
   .radio-mini-meta { max-width: 165px; }
   .radio-mini-rail { width: 70px; }
 }
-@media (pointer: coarse) {
-  #ship-radio-mini { top: 14px; right: 64px; }
-}
 @media (prefers-reduced-motion: reduce) {
   #ship-radio-panel, #ship-radio-backdrop,
-  #ship-radio-btn.is-live .radio-btn-dot,
   #ship-radio-panel.is-playing .radio-track-row.is-active .radio-row-eq i { animation: none; }
   #ship-radio-mini, .radio-spectrum i, .radio-mini-bars i,
   .radio-mini-rail b, .radio-cover-frame img, .radio-row-thumb img { transition: none; }

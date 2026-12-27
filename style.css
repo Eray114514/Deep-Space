@@ -67,7 +67,7 @@ button { color: inherit; }
 .hidden { display: none !important; }
 
 /* A game, not a page: one drawn cursor everywhere (no hand-over-link), no
-   text selection or image dragging, no tap flash. Text fields keep their
+   text selection or image dragging. Text fields keep their
    caret and selection. */
 :root {
   --cursor: url("/assets/ui/cursor.svg?v=2") 2 2, default;
@@ -76,8 +76,6 @@ button { color: inherit; }
 html { cursor: var(--cursor); }
 body {
   -webkit-user-select: none; user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  -webkit-touch-callout: none;
 }
 button, a, label, summary, select, [role="button"], input[type="range"] { cursor: var(--cursor); }
 img, svg, canvas { -webkit-user-drag: none; user-drag: none; }
@@ -93,6 +91,7 @@ input[type="text"], input[type="search"], textarea, [contenteditable="true"] {
    (one frame before a world draw), and a stale inline width/height would then
    pin the world to the pre-fullscreen size — black bands on F11/resize while
    the DOM HUD, which follows the viewport, keeps scaling. */
+/* (touch-action: a finger on a touch-screen laptop must not pinch the page) */
 #app canvas { width: 100%; height: 100%; touch-action: none; }
 
 kbd {
@@ -158,7 +157,6 @@ kbd {
   font: 600 17px/1 var(--font-latin); letter-spacing: .12em; color: #f6f4ea;
 }
 #ship-hud-drive.is-out { opacity: 0; }
-#ship-hud-drive.no-key .ship-hud-key { display: none; }
 #ship-hud-drive .ship-hud-key { font-size: 18px; opacity: 1; }
 /* A reading beside the name, written as the altitude above it is. */
 #ship-hud-drive-note {
@@ -321,25 +319,19 @@ body.ui-space #crosshair { display: none !important; }
   .hc, .hc * { animation: none !important; transition: none !important; }
 }
 
-/* Held upright it has no room beside the ring for keys it does not have, nor for readings over it. */
-@media (max-width: 480px) { .ship-hud-label .ship-hud-key, #ship-hud-drive-note { display: none; } }
-/* A phone: words keep a size that can be read, and say less. */
-@media (max-width: 900px), (max-height: 520px) {
+/* A narrow window: words keep a size that can be read, and say less. */
+@media (max-width: 900px) {
   .ship-hud-label, #ship-hud-altitude { scale: calc(.76 / var(--ship-hud-scale, .76)); }
   #ship-hud-gun, #ship-hud-speed { transform-origin: 100% 50%; }
   #ship-hud-boost, #ship-hud-pulse { transform-origin: 0 50%; }
   #ship-hud-drive, #ship-hud-altitude { transform-origin: 0 100%; }
   #ship-hud-altitude { top: calc(158px - 26px / var(--ship-hud-scale, .76)); }
   .hc { bottom: 48px; }
-  .hc-l { left: max(20px, env(safe-area-inset-left)); }
-  .hc-r { right: max(20px, env(safe-area-inset-right)); }
+  .hc-l { left: 20px; }
+  .hc-r { right: 20px; }
   .hc.is-open .hc-head strong { font-size: 32px; }
   .hc.is-open .hc-facts b { font-size: 17px; }
   .hc.is-open .hc-facts small { display: none; }
-}
-@media (max-width: 700px) and (orientation: portrait) {
-  .hc-l { bottom: 118px; }
-  .hc-r { bottom: 206px; }
 }
 
 /* ---- brand plate ------------------------------------------------------------ */
@@ -384,24 +376,6 @@ body.weapon-firing #crosshair { box-shadow: 0 0 0 4px rgba(7, 17, 26, .2), 0 0 1
   opacity: .82;
 }
 
-
-#star-map-btn {
-  position: fixed; z-index: 13; left: 24px; top: 72px;
-  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
-  color: rgba(230, 239, 241, .84); background: transparent;
-  border: 0; opacity: .88;
-  text-shadow: 0 0 3px rgba(0, 8, 12, .92), 0 1px 6px rgba(0, 8, 12, .68);
-  cursor: inherit; font: 600 12px/1 var(--font-latin); letter-spacing: .1em;
-  transition: background .14s ease, color .14s ease, opacity .14s ease;
-}
-#star-map-btn kbd { background: rgba(0, 8, 12, .38); border-color: rgba(226, 236, 238, .48); }
-#star-map-btn:hover, #star-map-btn:focus-visible {
-  color: var(--menu-select-ink); background: var(--menu-select); opacity: 1;
-  text-shadow: none; outline: 0;
-}
-#star-map-btn:hover kbd, #star-map-btn:focus-visible kbd {
-  color: var(--menu-select-ink); background: transparent; border-color: rgba(15, 17, 19, .35);
-}
 
 /* ---- committed route: HUD line-art world marker + MENU route dialog --------- */
 #destination-marker {
@@ -519,7 +493,6 @@ body.weapon-firing #crosshair { box-shadow: 0 0 0 4px rgba(7, 17, 26, .2), 0 0 1
 .route-choice-footer kbd { min-width: 18px; padding: 2px 4px; margin: 0 1px; font-size: 9px; color: var(--menu-dim); }
 
 body.route-choice-active #brand,
-body.route-choice-active #star-map-btn,
 body.route-choice-active #destination-marker,
 body.route-choice-active #resource-strip,
 body.route-choice-active #bottom,
@@ -664,9 +637,9 @@ body.surface-ads .wm.is-on { opacity: .22; }
 @media (prefers-reduced-motion: reduce) {
   #walk-hud :is(.wh-call, .wh-word, .wh-call img) { animation: none; transition: none; }
 }
-@media (max-width: 900px), (max-height: 520px) {
-  .wh-calls.wh-l { left: max(20px, env(safe-area-inset-left)); }
-  .wh-calls.wh-r, .wg, .ws { right: max(20px, env(safe-area-inset-right)); }
+@media (max-width: 900px) {
+  .wh-calls.wh-l { left: 20px; }
+  .wh-calls.wh-r, .wg, .ws { right: 20px; }
 }
 
 /* A dot to look with; the gun brings its own sights (src/surface/combat-hud.js). */
@@ -689,12 +662,6 @@ body.rover-seat #bottom { bottom: auto; top: 30px; }
 }
 #hint b { color: #ece8d4; font-weight: 600; }
 #hint.hint-faded { opacity: 0; }
-#hint .abort-port {
-  pointer-events: auto; min-height: 44px; padding: 0 12px;
-  background: transparent; border: 0; color: var(--ship-cream);
-  font: 600 14px/1 var(--font-hud); text-shadow: var(--hud-halo);
-}
-#hint .abort-port:is(:active, :focus-visible) { text-decoration: underline; }
 #land-btn {
   pointer-events: auto; padding: 9px 12px;
   color: rgba(231, 239, 239, .78); background: transparent; border: 0;
@@ -761,21 +728,11 @@ body.rover-seat #bottom { bottom: auto; top: 30px; }
 }
 #zoom-indicator b { color: var(--ship-cream); font-weight: 600; }
 #zoom-indicator.hidden { display: none; }
-#touch-flight-menu, #touch-brake, #touch-voyage { display: none; }
-@media (pointer: coarse) {
-  body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) :is(#touch-flight-menu, #touch-brake, #touch-voyage):not([hidden]) {
-    display: block; position: fixed; z-index: 14; right: 15px; top: 54px;
-    width: 44px; height: 44px; color: var(--ship-cream); background: transparent;
-    border: 0; font: 600 18px/1 var(--font-hud); text-shadow: var(--hud-halo);
-  }
-  body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) #touch-brake:not([hidden]) { top: 100px; font-size: 15px; }
-  body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) #touch-voyage:not([hidden]) { top: 146px; font-size: 15px; }
-}
 .ui-skydive #interact-prompt {
   color: var(--ship-cream);
   text-shadow: var(--hud-halo); font: 500 13px/1.4 var(--font-hud); letter-spacing: .08em;
 }
-.ui-skydive #star-map-btn, .ui-skydive #brand, .ui-skydive #crosshair { display: none; }
+.ui-skydive #brand, .ui-skydive #crosshair { display: none; }
 
 #stats { position: fixed; z-index: 12; left: 10px; bottom: 20px; display: none; color: rgba(200, 220, 220, .42); font: 9px/1.4 var(--ui-mono); white-space: pre; }
 .debug-hud #stats { display: block; }
@@ -795,29 +752,28 @@ body.rover-seat #bottom { bottom: auto; top: 30px; }
    out of the way until the destination identity has landed. */
 .travel-cinematic, .travel-cinematic #app canvas { cursor: none !important; }
 .travel-cinematic #brand, .travel-cinematic #compass, .travel-cinematic #flight-telemetry,
-.travel-cinematic #hud, .travel-cinematic #ship-integrity, .travel-cinematic #star-map-btn,
+.travel-cinematic #hud, .travel-cinematic #ship-integrity,
 .travel-cinematic #destination-marker, .travel-cinematic #route-choice,
 .travel-cinematic #resource-strip, .travel-cinematic #walk-hud,
 .travel-cinematic #bottom,
 .travel-cinematic #crosshair, .travel-cinematic #stats, .travel-cinematic #dev-fps,
-.travel-cinematic #version, .travel-cinematic #performance-notice,
-.travel-cinematic #touch-ui { display: none !important; }
+.travel-cinematic #version, .travel-cinematic #performance-notice { display: none !important; }
 
 /* Flight cockpit chrome fades in after the hero pull-back / warp arrival
    instead of snapping on. hud-cloaked holds opacity 0 for one frame while a
    hiding class (hero-active / travel-cinematic) is lifted, then a rAF removes
    the cloak so the opacity transition fires. Elements that carry their own
    .hidden stay display:none and are unaffected. */
-#brand, #star-map-btn, #destination-marker, #route-choice,
+#brand, #destination-marker, #route-choice,
 #walk-hud, #bottom, #crosshair, #stats, #dev-fps,
-#version, #time-warp-indicator, #touch-ui, #performance-notice {
+#version, #time-warp-indicator, #performance-notice {
   transition: opacity .8s cubic-bezier(.22, .61, .36, 1);
 }
-body.hud-cloaked #brand, body.hud-cloaked #star-map-btn,
+body.hud-cloaked #brand,
 body.hud-cloaked #destination-marker, body.hud-cloaked #route-choice, body.hud-cloaked #walk-hud,
 body.hud-cloaked #bottom, body.hud-cloaked #crosshair,
 body.hud-cloaked #stats, body.hud-cloaked #dev-fps, body.hud-cloaked #version,
-body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloaked #performance-notice {
+body.hud-cloaked #time-warp-indicator, body.hud-cloaked #performance-notice {
   opacity: 0 !important;
 }
 
@@ -927,11 +883,11 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloa
 #hero-overlay.hero-faded { opacity: 0; }
 /* While the start page is up, every piece of flight chrome stays out of the
    frame — the menu owns the screen, the live planet owns the backdrop. */
-body.hero-active #brand, body.hero-active #star-map-btn,
+body.hero-active #brand,
 body.hero-active #destination-marker, body.hero-active #route-choice,
 body.hero-active #walk-hud, body.hero-active #bottom,
 body.hero-active #crosshair, body.hero-active #stats,
-body.hero-active #performance-notice, body.hero-active #touch-ui,
+body.hero-active #performance-notice,
 body.hero-active #version, body.hero-active #dev-fps { display: none !important; }
 
 .hero-topline, .hero-bottomline {
@@ -1213,7 +1169,7 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 .gfx-split { position: relative; aspect-ratio: 16/9; overflow: hidden; background: #08090a; }
 .gfx-split img, .gfx-split input { position: absolute; inset: 0; width: 100%; height: 100%; }
 .gfx-split img + img { clip-path: inset(0 calc(100% - var(--split)) 0 0); }
-.gfx-split input { opacity: 0; cursor: ew-resize; touch-action: none; }
+.gfx-split input { opacity: 0; cursor: ew-resize; }
 .gfx-split i { position: absolute; height: 100%; width: 2px; left: var(--split); transform: translateX(-50%); background: white; box-shadow: 0 0 5px #0009; }
 .gfx-split i::before {
   content: '‹  ›'; white-space: pre; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
@@ -1224,13 +1180,6 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 @media (max-width: 1050px) {
   .gfx-tabs { gap: 1.7vw; }
   .gfx-summary { font-size: 12px; }
-}
-@media (max-width: 700px), (max-height: 520px) {
-  .gfx-compare { width: min(100vw, (100dvh - 100px) * 16 / 9); }
-  .gfx-compare header { padding: 4px 8px; }
-  .gfx-compare header span, .gfx-compare p, .gfx-compare kbd { display: none; }
-  .gfx-compare button { padding: 8px; font-size: 12px; }
-  .gfx-compare-controls { padding: 5px; gap: 2px; }
 }
 .gfx-info { padding: clamp(16px,2.5vh,32px) 6%; }
 .gfx-info h3 { font: 500 clamp(19px,1.54vw,28px)/1.2 var(--font-latin); letter-spacing: .07em; margin: 0; }
@@ -1269,41 +1218,6 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
   .gfx-shell kbd, .gfx-tabs svg, .gfx-summary { display: none; }
   #graphics-settings-apply { padding: 11px 14px; }
   .gfx-shell footer { gap: 14px; }
-}
-@media (max-width: 700px), (max-height: 520px) {
-  .gfx-shell { overflow-y: auto; }
-  .gfx-body { flex: 1 0 auto; display: flex; flex-direction: column; padding: 16px 0; }
-  .gfx-header { padding-block: 13px; }
-  .gfx-list .gfx-row { height: 44px; }
-  .gfx-list h3 { margin: 8px 0 4px; }
-  .gfx-guide figure { min-height: 0; height: 0; overflow: visible; }
-  .gfx-shell .gfx-compare-open { top: 4px; bottom: auto; right: 8px; }
-  .gfx-guide img, .gfx-guide figcaption, .gfx-impact { display: none; }
-  .gfx-tabs button { font-size: clamp(11px,3vw,13px); padding: 0 .25em; letter-spacing: 0; }
-  .gfx-info { padding: 12px; }
-  .gfx-info h3 { font-size: 15px; }
-  .gfx-info p, .gfx-tip { margin: 5px 0 0; font-size: 12px; }
-  .gfx-shell footer { position: sticky; bottom: 0; background: #111315; justify-content: space-between; padding: 8px; }
-  .gfx-device small { white-space: normal; }
-  .gfx-row { scroll-margin-block-end: 60px; }
-  #graphics-settings-note { display: none; }
-  .gfx-shell footer:has(#graphics-settings-apply:not(:disabled)) { flex-wrap: wrap; row-gap: 4px; }
-  .gfx-shell footer:has(#graphics-settings-apply:not(:disabled)) #graphics-settings-note {
-    display: block; flex-basis: 100%; order: -1; font-size: 11px; text-align: right;
-  }
-}
-@media (max-height: 520px) and (min-width: 701px) {
-  .gfx-shell { overflow: hidden; }
-  .gfx-header { padding-block: 6px; }
-  .gfx-header > div:first-child small { display: none; }
-  .gfx-header h2 { font-size: 20px; margin: 0; }
-  .gfx-tabs button { height: 36px; }
-  .gfx-body { display: grid; flex: 1; padding-block: 8px; }
-  .gfx-shell footer { position: static; padding: 3px 0; background: none; }
-  .gfx-shell footer:has(#graphics-settings-apply:not(:disabled)) #graphics-settings-note {
-    flex-basis: auto; order: 0;
-  }
-  .gfx-row { scroll-margin-block-end: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .gfx-list .gfx-row { animation: none; transition: none; }
@@ -1442,92 +1356,14 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
   color: var(--menu-dim); font: 400 11px/1.5 var(--ui-mono); word-break: break-word;
 }
 
-#touch-ui { position: fixed; z-index: 20; inset: 0; pointer-events: none; }
-/* Touch devices keep the stick; mouse/desktop play should leave this corner clean. */
-#joystick {
-  position: absolute; left: 26px; bottom: calc(min(250px, 24vw, 30vh) + 24px);
-  width: 116px; height: 116px; border-radius: 50%;
-  border: 1.5px solid rgba(226, 236, 238, .42); background: rgba(9, 14, 17, .34);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .35);
-  pointer-events: auto; touch-action: none;
-}
-#joystick-knob {
-  position: absolute; left: 34px; top: 34px; width: 48px; height: 48px; border-radius: 50%;
-  border: 1.5px solid #ece8d4; background: rgba(236, 232, 212, .16);
-}
-.touch-action-btn {
-  position: absolute; right: max(22px, env(safe-area-inset-right));
-  width: 64px; height: 64px; display: grid; place-items: center;
-  color: #edf5f7; background: rgba(9, 14, 17, .52);
-  border: 1.5px solid rgba(220, 238, 242, .56); border-radius: 50%;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .4);
-  font: 600 12px/1 var(--font-hud); letter-spacing: .12em;
-  pointer-events: auto; touch-action: manipulation; user-select: none;
-  transition: transform .1s ease, background .1s ease, color .1s ease, border-color .1s ease;
-}
-.touch-action-btn::before { content: ''; position: absolute; inset: 5px; border: 1px solid rgba(220, 238, 242, .18); border-radius: 50%; }
-.touch-action-btn:active { color: #0f1113; border-color: #eceeef; background: #eceeef; transform: scale(.95); }
-#btn-jump { bottom: calc(min(250px, 24vw, 30vh) + 26px); }
-#btn-takeoff { bottom: calc(min(250px, 24vw, 30vh) + 104px); }
-@media (pointer: fine) {
-  #touch-ui { display: none !important; }
-}
-
 /* walking owns the mouse as a look input even before pointer lock is granted */
 body.walking #app, body.walking #app * { cursor: none !important; }
 
 .hide-hud #brand, .hide-hud #bottom,
-.hide-hud #stats, .hide-hud #crosshair, .hide-hud #walk-hud, .hide-hud #star-map-btn { display: none !important; }
+.hide-hud #stats, .hide-hud #crosshair, .hide-hud #walk-hud { display: none !important; }
 
 @media (max-width: 900px) {
   .hero-dossier { display: none; }
-  #joystick { bottom: calc(min(210px, 38vw, 30vh) + 20px); }
-  #btn-jump { bottom: calc(min(210px, 38vw, 30vh) + 22px); }
-  #btn-takeoff { bottom: calc(min(210px, 38vw, 30vh) + 100px); }
-}
-
-@media (max-width: 640px) {
-  #brand { top: 12px; left: 12px; transform: scale(.86); transform-origin: top left; }
-  #star-map-btn { left: auto; right: 12px; top: 13px; }
-  #star-map-btn span { display: none; }
-  #route-choice {
-    width: calc(100vw - 24px); padding: 18px 18px 14px;
-  }
-  .route-choice-header { padding-bottom: 12px; gap: 12px; }
-  .route-choice-titleblock { gap: 7px; }
-  .route-choice-eyebrow { font-size: 10px; letter-spacing: .18em; }
-  #route-choice-name { font-size: clamp(18px, 4.2vw, 22px); }
-  .route-choice-actions { gap: 8px; margin-top: 12px; }
-  .route-card { padding: 12px 12px 13px; gap: 9px; }
-  .route-card-schematic { height: 42px; }
-  .route-card-heading b { font-size: 16px; }
-  .route-card-heading small { font-size: 10px; }
-  .route-card em { font-size: 11px; line-height: 1.35; }
-  .route-choice-footer { margin-top: 12px; padding-top: 10px; font-size: 10px; }
-  .route-choice-footer > span:last-child { display: none; }
-  #destination-marker span { max-width: 116px; }
-  #bottom { bottom: 88px; }
-  #interact-prompt { padding: 6px 12px; font-size: 11px; }
-  #hint { max-width: 88vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #joystick { left: 16px; width: 100px; height: 100px; bottom: calc(min(174px, 42vw, 27vh) + 22px); }
-  #joystick-knob { left: 28px; top: 28px; width: 44px; height: 44px; }
-  #btn-jump { bottom: calc(min(174px, 42vw, 27vh) + 18px); }
-  #btn-takeoff { bottom: calc(min(174px, 42vw, 27vh) + 96px); }
-  .hero-topline { left: 16px; right: 16px; top: 22px; }
-  .hero-bottomline { left: 16px; right: 16px; bottom: 18px; }
-  .hero-bottomline > span:nth-child(2), .hero-bottomline > span:nth-child(3) { display: none; }
-  .hero-content { left: 16px; right: 16px; bottom: 56px; }
-  .hero-card { width: 100%; }
-  .hero-card-foot > span:last-child { display: none; }
-  .hero-dossier { display: none; }
-  .title-card { max-width: none; }
-  .title-card-mark { width: calc(100vw - 32px); }
-  .hero-perf-hint-sub { font-size: 10px; }
-  .graphics-gpu-alert { flex-direction: column; align-items: stretch; gap: 10px; }
-  .pause-panel { left: 16px; width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow: auto; padding: 20px 16px 14px; }
-  .pause-panel h2 { font-size: 28px; }
-  .pause-state { display: none; }
-  .pause-panel footer > span:last-child { display: none; }
 }
 
 @media (max-height: 620px) and (min-width: 641px) {
@@ -1542,14 +1378,6 @@ body.walking #app, body.walking #app * { cursor: none !important; }
   .hero-card .title-card-bar { margin-top: 16px; }
   .hero-menu .menu-item { min-height: 42px; font-size: 16px; }
   .hero-card .hero-perf-hint { margin-top: 10px; padding: 10px 12px; }
-}
-
-@media (max-width: 480px) {
-  #route-choice { width: calc(100vw - 20px); padding: 16px 14px 12px; }
-  .route-choice-actions { grid-template-columns: 1fr; gap: 8px; }
-  .route-card { padding: 11px 12px; gap: 6px; }
-  .route-card-schematic { height: 34px; }
-  .route-card em { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1653,13 +1481,9 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 .on-flight-deck #altitude-unit { font-size: 14px; }
 
 /* ---- game chrome, not page chrome ------------------------------------------
-   Keyboard / mouse play reaches the star map, radio and menus through keys and
-   the pause menu; clickable corner buttons and the build tag only belong on
-   touch screens (where they are the only way in) and on the title screens. */
+   The star map, radio and menus are reached through keys and the pause menu;
+   the build tag only belongs on the title screens. */
 #brand, #version { display: none !important; }
-@media (pointer: fine) {
-  #star-map-btn, #ship-radio-btn { display: none !important; }
-}
 .hud-dimmed :is(#ship-hud-stage, #hud-captions, #walk-hud, #destination-marker,
   #dispatch-marker, #berth-marker, #crosshair, #ship-radio-mini) {
   filter: opacity(var(--hud-opacity, 1));

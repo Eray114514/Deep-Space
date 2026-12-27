@@ -28,14 +28,11 @@ export class UI {
       altitudeValue: $('altitude-value'), altitudeUnit: $('altitude-unit'),
       speedValue: $('speed-value'), speedUnit: $('speed-unit'),
       headingCardinal: $('heading-cardinal'), headingDegrees: $('heading-degrees'),
-      starMapBtn: $('star-map-btn'),
       destinationMarker: $('destination-marker'), destinationMarkerName: $('destination-marker-name'),
       destinationMarkerDistance: $('destination-marker-distance'),
       routeChoice: $('route-choice'), routeChoiceName: $('route-choice-name'),
       routeWarp: $('route-warp-btn'), routeRift: $('route-rift-btn'), routeCancel: $('route-cancel-btn'),
       brandSystem: $('brand-system'),
-      touchUI: $('touch-ui'), joystick: $('joystick'), knob: $('joystick-knob'),
-      btnJump: $('btn-jump'), btnTakeoff: $('btn-takeoff'),
       performanceNotice: $('performance-notice'), hero: $('hero-overlay'), heroStart: $('hero-start-btn'),
       heroSettings: $('hero-settings-btn'), pauseSettings: $('pause-settings-btn'),
       graphicsPanel: $('graphics-settings-panel'),
@@ -57,8 +54,6 @@ export class UI {
     this._playUiSound = playUiSound;
     this.els.land.addEventListener('pointerenter', () => playUiSound('ui_hover'));
     this.els.land.addEventListener('click', () => { playUiSound('ui_click'); this.cb.onLand && this.cb.onLand(); });
-    this.els.starMapBtn.addEventListener('pointerenter', () => playUiSound('ui_hover'));
-    this.els.starMapBtn.addEventListener('click', () => { playUiSound('ui_click'); this.cb.onStarMap && this.cb.onStarMap(); });
     this._routeSelectedIndex = 0;
     this._routeCards = [this.els.routeWarp, this.els.routeRift].filter(Boolean);
     this._selectRouteCard = (index, { sound = true, focus = false } = {}) => {
@@ -220,85 +215,6 @@ export class UI {
       link.addEventListener('mousedown', (e) => e.preventDefault());
       link.addEventListener('click', () => playUiSound('ui_click'));
     }
-    this.setupTouch();
-  }
-
-  setupTouch() {
-    const { joystick, knob, btnJump, btnTakeoff } = this.els;
-    if (!joystick || !knob) return;
-    let pid = null;
-    const R = 36;                      // knob travel radius (px)
-    const emit = (x, y) => this.cb.onJoystick && this.cb.onJoystick(x, y);
-    const move = (e) => {
-      if (e.pointerId !== pid) return;
-      const r = joystick.getBoundingClientRect();
-      let dx = e.clientX - (r.left + r.width / 2);
-      let dy = e.clientY - (r.top + r.height / 2);
-      const len = Math.hypot(dx, dy);
-      if (len > R) { dx *= R / len; dy *= R / len; }
-      knob.style.transform = `translate(${dx}px, ${dy}px)`;
-      emit(dx / R, -dy / R);           // stick up = forward
-    };
-    const end = (e) => {
-      if (e.pointerId !== pid) return;
-      pid = null;
-      knob.style.transform = '';
-      emit(0, 0);
-    };
-    joystick.addEventListener('pointerdown', (e) => {
-      pid = e.pointerId;
-      try { joystick.setPointerCapture(pid); } catch { /* synthetic pointers */ }
-      move(e);
-    });
-    joystick.addEventListener('pointermove', move);
-    joystick.addEventListener('pointerup', end);
-    joystick.addEventListener('pointercancel', end);
-
-    const jump = (down) => this.cb.onJump?.(down);
-    btnJump?.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      jump(true);
-    });
-    btnJump?.addEventListener('pointerup', () => jump(false));
-    btnJump?.addEventListener('pointercancel', () => jump(false));
-    btnTakeoff?.addEventListener('click', () => this.cb.onTakeoff?.());
-
-  }
-
-  /** The same button brings the ship when it stands too far off to board. */
-  setTouchShip(far) {
-    const { btnTakeoff } = this.els;
-    if (!btnTakeoff || this.touchShipFar === far) return;
-    this.touchShipFar = far;
-    say(btnTakeoff.querySelector('span'), () => t(far ? 'touch.call' : 'touch.board'));
-    delete btnTakeoff.dataset.i18nAria;
-    btnTakeoff.setAttribute('aria-label', t(far ? 'walk.callShip' : 'touch.boardLabel'));
-  }
-
-  setTouchAction(mode) {
-    if (this.touchAction === mode) return;
-    this.touchAction = mode;
-    const label = () => ({ landed: t('touch.stand'), shipwalk: t('touch.use'), skydive: t('touch.chute') })[mode] ?? t('touch.jump');
-    const { btnJump } = this.els;
-    say(btnJump.querySelector('span'), label);
-    delete btnJump.dataset.i18nAria;
-    btnJump.setAttribute('aria-label', label());
-  }
-
-  showTouchUI(show, mode = 'walk') {
-    if (!this.els.touchUI) return;
-    this.els.touchUI.classList.toggle('hidden', !show);
-    if (show) {
-      this.els.btnJump.classList.remove('hidden');
-      this.setTouchAction(mode);
-      this.els.btnTakeoff.classList.toggle('hidden', mode !== 'walk');
-      this.els.joystick.classList.toggle('hidden', mode === 'landed');
-    }
-    if (!show) {
-      if (this.els.knob) this.els.knob.style.transform = '';
-      if (this.cb.onJoystick) this.cb.onJoystick(0, 0);
-      if (this.cb.onJump) this.cb.onJump(false);
-    }
   }
 
   setSystem(name) {
@@ -383,7 +299,7 @@ export class UI {
     }
     const now = performance.now();
     if (!this._landHintUntil) this._landHintUntil = now + 5500;
-    if (now > this._landHintUntil && !window.matchMedia('(pointer: coarse)').matches
+    if (now > this._landHintUntil
         && !this.els.land.matches(':hover, :focus-visible')) {
       this.els.land.classList.add('hidden');
       return;
