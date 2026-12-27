@@ -43,7 +43,7 @@ export function portRoverDust(material) {
   material.userData.wgslWorld = {
     code: dustWGSL, layout: [['uSun', 'vec4f'], ['uKey', 'vec4f'], ['uSky', 'vec4f'], ['uTint', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aAt'], ['aLook']],
     textures: [{ binding: 1, uniform: 'uNoise', kind: '3d', sampler: { binding: 2 } }],
-    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied' }, castShadow: false,
+    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied', decal: true }, castShadow: false,
     onCompile(mat, renderer) {
       const noise = mat.uniforms.uNoise.value;
       mat.userData.wgslWorld.uniforms = { ...mat.uniforms, uNoise: { value: sharedVolume(renderer, noise) } };
@@ -71,11 +71,13 @@ struct MOut { @builtin(position) position: vec4f, @location(0) v: vec4f }
 export function portRoverMarker(material) {
   material.userData.wgslWorld = {
     code: markerWGSL, layout: [['uTint', 'vec4f'], ['uBeat', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aLook']], textures: [],
-    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied' }, castShadow: false,
+    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied', decal: true }, castShadow: false,
   };
 }
 
-// The dark the pair makes on the deck of a hall (src/rover/shade.js).
+// The dark the pair makes on the deck of a hall (src/rover/shade.js) and on the land.
+// (A decal, as all of these: the sheet is wider than its shade, and what is on record of
+// the ground under it is what the air and the clouds light it by.)
 export const shadeWGSL = () => {
   const open = shadeBody('vec2f').replaceAll('uAmount', 'U.uAmount');
   return /* wgsl */`
@@ -97,7 +99,7 @@ fn sh(d: vec2f, b: f32) -> f32 { let r = length(max(d, vec2f(0.0))) / b; return 
 export function portRoverShade(material) {
   material.userData.wgslWorld = {
     code: shadeWGSL(), layout: [['uAmount', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aPlan']], textures: [],
-    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'back', blend: 'premultiplied' }, castShadow: false,
+    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'back', blend: 'premultiplied', decal: true }, castShadow: false,
   };
 }
 
