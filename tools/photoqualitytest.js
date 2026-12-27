@@ -104,7 +104,7 @@ try {
   delete globalThis.document;
 }
 // A repeated High -> Ultra session must drop only its own field storage,
-// shadow views, thermal texture and terrain subdivisions.
+// shadow views and terrain subdivisions. Shared forms must stay resident.
 class Field {
   constructor() { this.field = {}; }
   clear() {}
@@ -134,16 +134,12 @@ const lod = {
 };
 let freed = 0;
 const release = () => freed++;
-const texture = { dispose: release };
-const uCells = { value: null };
+const texture = { dispose() { assert.fail('Released shared thermal forms'); } };
+const uCells = { value: texture };
 const clouds = {
   ...high.liteClouds, baseScale: high.liteClouds.scale,
-  marchUniforms: { uCells }, shade: { releaseTargets: release },
-  setQuality(values) {
-    Object.assign(this, values);
-    this.volume = values.steps === 96;
-    uCells.value = this.volume ? texture : null;
-  },
+  volume: {}, marchUniforms: { uCells }, shade: { releaseTargets: release },
+  setQuality(values) { Object.assign(this, values); },
 };
 const radius = 110, ring = { radius };
 const rocks = { planet: {}, reach: high.rockReach, tiers: [ring], walls: { tiers: [] } };
@@ -165,11 +161,12 @@ for (let i = 1; i <= 10; i++) {
   tip.splitActive = true;
   tip.mesh.visible = false;
   view.close();
-  assert.equal(freed, i * 6);
+  assert.equal(freed, i * 5);
+  assert.equal(uCells.value, texture);
   assert.equal(ring.radius, radius);
   assert.deepEqual(suns, [sun]);
   assert.deepEqual([...table.keys()], [resident.field]);
-  assert.ok(!clouds.volume && applied === high);
+  assert.ok(clouds.volume && clouds.steps === high.liteClouds.steps && applied === high);
   assert.ok(!tip.children && tip.mesh.visible && pool.budget === 128);
   assert.equal(sources.size, 1);
   assert.equal(tip.childPeak, undefined);
@@ -184,6 +181,8 @@ class Cloud {
     this.renderer = renderer;
     this.activePlanet = null;
     Object.assign(this, options);
+    this.marchUniforms = { uCells };
+    this.surfaceUniforms = {};
     this.shadowPass = this.marchPass = { prewarmAsync: async () => {} };
   }
   async checkCompilation() { compiled++; await compilation; }
@@ -196,6 +195,7 @@ class Cloud {
 }
 const live = new Cloud({}, camera, {}, high.liteClouds);
 live.activePlanet = {};
+live.shadedWater = { cloudShade: live.surfaceUniforms };
 const post = { cloud: live };
 const context = { base: high, terrain: [], fields: original, pipeline: { cloudPass: live, post },
   apply(profile) { applied = profile; } };
@@ -216,6 +216,8 @@ for (let i = 0; i < 2; i++) {
   assert.equal(post.cloud, context.pipeline.cloudPass);
   assert.equal(post.cloud.activePlanet, live.activePlanet);
   assert.equal(post.cloud.steps, 96);
+  post.cloud.shadedWater = live.shadedWater;
+  live.shadedWater.cloudShade = post.cloud.surfaceUniforms;
   if (!i) {
     view.profile = cheaperPhotoProfile(view.profile, high);
     view.apply();
@@ -224,6 +226,7 @@ for (let i = 0; i < 2; i++) {
   view.close();
   assert.equal(post.cloud, live);
   assert.equal(live.steps, 88);
+  assert.equal(live.shadedWater.cloudShade, live.surfaceUniforms);
   assert.equal(released, i + 1);
 }
 // Enabling lighting for the first time requires a separate world pipeline

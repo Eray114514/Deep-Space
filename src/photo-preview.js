@@ -46,14 +46,15 @@ function exchangeClouds(pipeline, next) {
   return () => {
     pipeline.post.cloud = pipeline.cloudPass = previous;
     const water = next.shadedWater;
-    if (water && water.cloudShade === next.surfaceUniforms) water.cloudShade = null;
+    if (water && water.cloudShade === next.surfaceUniforms) {
+      // The live pass still remembers this sea and will not bind it again.
+      water.cloudShade = previous.shadedWater === water ? previous.surfaceUniforms : null;
+    }
     next.shadedWater = null;
     next.setActivePlanet(null);
     next.releaseTargets();
     next._disposeListener();
-    // The form texture is shared with the live pass, even across presets.
-    const cells = next.marchUniforms?.uCells?.value;
-    if (cells && cells !== previous.marchUniforms?.uCells?.value) cells.dispose();
+    // The form texture belongs to all cloud passes, including the live view.
     previous.setVisualEnabled(previous.visualEnabled);
     previous.resetHistory();
   };
