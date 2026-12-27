@@ -4,6 +4,7 @@
 // stones and light that must match the ground ask for the plain mixture here.
 import { clamp, smoothstep } from '../noise.js';
 import { floodLine } from './channel.js';
+import { springAt } from './springs.js';
 
 // Linear, with the part of the world's own palette it leans on and how far.
 export const LAND = [
@@ -110,6 +111,7 @@ export function landRockAt(field, dir, h, out) {
 const [SULPHUR, TUFF, OCHRE, SILT, RHYOLITE, BASALT, IRON, SALT] = [STRAW, HEATH, EARTH, DESERT, PALE, DARK, RUST, BEACH];
 // what is left of rhyolite where steam has boiled the iron out of it
 export const CLAY = [0.56, 0.61, 0.60];
+const spring = {}, sinter = [0, 0, 0];
 export const OWN = [0.000371, 0.000577, 0.000929];
 const b1 = [0, 0, 0], b2 = [0, 0, 0], clay = [0, 0, 0], beds = [0, 0, 0], lerp = (p, q, t) => p + (q - p) * t;
 
@@ -121,7 +123,9 @@ export function mineralColourAt(field, dir, h, slope, out, metres = 4, g = field
   // realms, countries, belts and districts, and patches down to a few paces; the
   // radius tells one world from the next, as no two are to a metre the same
   const [ox, oy, oz] = field._own ??= OWN.map((k) => { const v = Math.fround(Math.fround(R) * Math.fround(k)); return (v - Math.floor(v)) * 40; });
-  const turned = N((x * 0.36 + y * 0.48 - z * 0.8) * 0.0000137 + oz, (y * 0.6 - x * 0.8) * 0.0000137 + ox, (x * 0.48 + y * 0.64 + z * 0.6) * 0.0000137 + oy) - 0.5;
+  const sx = x * 0.36 + y * 0.48 - z * 0.8, sy = y * 0.6 - x * 0.8, sz = x * 0.48 + y * 0.64 + z * 0.6, lx = x * 0.6 + z * 0.8, ly = x * 0.48 + y * 0.8 - z * 0.36, lz = y * 0.6 - x * 0.64 + z * 0.48;
+  const patchy = (k, o) => 0.5 + 0.66 * (N(sx * k + o, sy * k + o, sz * k + o) + N(lx * 1.31 * k + o + 9, ly * 1.31 * k + o + 9, lz * 1.31 * k + o + 9) - 1);
+  const turned = N(sx * 0.0000137 + oz, sy * 0.0000137 + ox, sz * 0.0000137 + oy) - 0.5;
   const shield = N(x * 0.0000031 + oy + 0.24 * turned, y * 0.0000031 + oz - 0.24 * turned, z * 0.0000031 + ox + 0.15 * turned) - 0.5;
   const patch = 0.62 * (N(y * 0.0000078 + shield * 1.6 + oz, z * 0.0000078 - shield * 1.3 + ox, x * 0.0000078 + shield + oy) - 0.5) + 0.5 * turned, q = patch * 1.4;
   const weave = fade(N(z * 0.000019 + q, x * 0.000019 + q, y * 0.000019 + q), 10000, 26000), r = weave * 1.7;
@@ -129,8 +133,8 @@ export function mineralColourAt(field, dir, h, slope, out, metres = 4, g = field
   // seen from space the great provinces tell, and what lies within one hardly
   const afield = smoothstep(1500, 6000, metres), tall = afield * (clamp(h / 1500, 0, 1.6) - 0.5), province = patch * (1 - 0.84 * afield), belt = weave * (1 - 0.72 * afield);
   const district = fade(N(z * 0.000071 + r, x * 0.000071 + r, y * 0.000071 + r), 2600, 7000), vein = fade(N(y * 0.000063 + q + 17.7, z * 0.000063 + q + 17.7, x * 0.000063 + q + 17.7), 2900, 8000);
-  const a = fade(N(x * 0.00041 + 5.3, y * 0.00041 + 5.3, z * 0.00041 + 5.3), 500, 1500), t = a * 1.9 + 11.9, e = fade(N(y * 0.00057 + t, z * 0.00057 + t, x * 0.00057 + t), 360, 1100);
-  const b = fade(N(y * 0.0027 + a * 1.6, z * 0.0027 + a * 1.6, x * 0.0027 + a * 1.6), 110, 420), c = fade(N(z * 0.017 + b * 1.3, x * 0.017 + b * 1.3, y * 0.017 + b * 1.3), 12, 45), d = fade(N(x * 0.094 + c * 1.1, y * 0.094 + c * 1.1, z * 0.094 + c * 1.1), 2, 9);
+  const a = fade(N(sx * 0.00041 + 5.3, sy * 0.00041 + 5.3, sz * 0.00041 + 5.3), 500, 1500), t = a * 1.9 + 11.9, e = fade(N(lx * 0.00057 + t, ly * 0.00057 + t, lz * 0.00057 + t), 360, 1100);
+  const b = fade(patchy(0.0027, a * 1.6), 110, 420), c = fade(patchy(0.017, b * 1.3), 12, 45), d = fade(N(sx * 0.094 + c * 1.1, sy * 0.094 + c * 1.1, sz * 0.094 + c * 1.1), 2, 9);
   const broken = b * 0.55 + c * 0.6 + d * 0.45, far = smoothstep(400, 4000, metres), soft = 0.07 * far + 0.05 * afield, cut = (lo, hi, v) => smoothstep(lo - soft, hi + soft, v);
   const worn = 0.48 - 0.22 * tall + 0.5 * clime + 0.8 * realm + 0.8 * province + 0.4 * belt + 0.9 * district + 0.7 * a + 0.45 * broken;
   const high = smoothstep(350, 1300, h), iron = 0.38 + 0.22 * high + 0.20 * tall - 0.6 * clime - 0.6 * realm + 1.0 * shield + 0.4 * belt + 1.0 * vein + 0.9 * e - 0.4 * broken - 0.08 * crease;
@@ -149,7 +153,7 @@ export function mineralColourAt(field, dir, h, slope, out, metres = 4, g = field
   const salt = cut(0.60, 0.67, brine), flow = cut(0.56, 0.68, tract);
   mix(b2, b2, p[SULPHUR], (0.8 - 0.4 * far) * cut(0.50, 0.57, brine) * (1 - cut(0.62, 0.68, brine))); mix(b2, b2, p[SALT], 0.9 * salt); mix(b2, b2, p[BASALT], 0.92 * flow);
   // a river spreads dark sand over its valley, and slime keeps to the wet beside it
-  const spread = (1 - smoothstep(0.25, 1, Math.min(g.river, 9000) / (440 + 700 * a) + 0.8 * broken)) * (1 - far), slime = 1 - smoothstep(6, 34, Math.min(g.river, 9000) + 40 * broken + metres * 0.5);
+  const spread = (1 - smoothstep(0.20, 1, Math.min(g.river, 9000) / (95 + 190 * clamp(0.5 + 1.7 * e + 0.9 * b, 0, 1)) + 0.9 * broken)) * (1 - far), slime = 1 - smoothstep(6, 34, Math.min(g.river, 9000) + 40 * broken + metres * 0.5);
   mix(beds, p[BASALT], p[SILT], clamp(0.30 + 0.9 * b + 0.5 * c, 0, 0.8)); mix(b2, b2, beds, 0.8 * spread); mix(b2, b2, p[TURF], 0.8 * slime);
   // (from far off nothing tells hills from plains but how high the country is)
   const hills = lerp(smoothstep(0.05, 0.20, tilt + 0.10 * broken), 0.25 + 0.65 * smoothstep(150, 1500, h), far); mix(b1, b2, b1, hills);
@@ -168,6 +172,11 @@ export function mineralColourAt(field, dir, h, slope, out, metres = 4, g = field
   if (h < 14) {
     const ring = h + broken * 4, flat = (1 - smoothstep(0.25, 0.5, tilt)) * Math.min(1, 160 / metres);
     mix(b1, b1, p[IRON], 0.75 * flat * (1 - smoothstep(6, 11, ring))); mix(b1, b1, p[SULPHUR], flat * (1 - smoothstep(3.2, 5, ring))); mix(b1, b1, p[SALT], flat * (1 - smoothstep(1.6, 2.6, ring)));
+  }
+  // the floor of a basin of hot springs (springs-wgsl.js)
+  if (metres < 90 && tilt < 0.13 && h > 9 && g.river > 40 && springAt(field, dir, spring).floor > 0) {
+    for (let i = 0; i < 3; i++) sinter[i] = 0.92 * lerp(p[SALT][i], [0.49, 0.455, 0.41][i], 0.6);
+    mix(b1, b1, sinter, 0.88 * spring.floor * (1 - smoothstep(0.05, 0.13, tilt)) * smoothstep(9, 16, h) * smoothstep(40, 110, g.river) * (1 - smoothstep(0.1, 0.5, rock)));
   }
   // what a river lays beside itself: dark sand, and iron along the water
   if (g.river < 30) { const bar = (1 - smoothstep(4, 26, g.river)) * (1 - smoothstep(0.12, 0.45, tilt)) * (1 - smoothstep(12, 55, metres)); mix(b1, b1, p[BASALT], 0.6 * bar); mix(b1, b1, p[IRON], 0.8 * bar * (1 - smoothstep(1, 4, g.river))); }

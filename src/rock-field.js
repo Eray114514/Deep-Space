@@ -80,8 +80,8 @@ const ALIEN = { ...DEAD,
 const BEDS = { ...SANDSTONE, ...DEAD, wall: [], stone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b', 'sharp_granite'] };
 const SETS = {
   lush: TEMPERATE, ocean: TEMPERATE, desert: SANDSTONE, barren: HIGHLAND, lava: VOLCANIC,
-  // an ice world's rocks stand in snow
-  ice: { ...VOLCANIC, stone: ['granite_rock', 'sharp_granite', 'dolerite_rock_b'],
+  // an ice world's rocks stand in snow, and its cliffs are of ice: no scan of stone goes on those
+  ice: { ...VOLCANIC, wall: [], stone: ['granite_rock', 'sharp_granite', 'dolerite_rock_b'],
     boulder: ['snowy_rocks', 'rocky_snow_pile', 'icelandic_boulder'] },
   toxic: ALIEN, exotic: BEDS,
 };

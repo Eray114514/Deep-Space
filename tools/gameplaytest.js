@@ -1,5 +1,5 @@
 // Focused regression for boarding, procedural audio unlock and RMB boost.
-import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
+import { launchTestBrowser, openTestGame, patience, testRenderer } from './test-renderer.js';
 import { startDevServer, startServer } from './server.js';
 import { SURFACE_WEAPONS } from '../src/surface-weapons.js';
 import { DRIVE } from '../src/flight-drive.js';
@@ -64,7 +64,7 @@ try {
     // than the old GLB did, and the switch animation is frame-bound. Give the
     // software renderer enough room to land the committed index.
     await page.waitForFunction((slot) => NMS.surfaceWeaponState().index === slot,
-      index, { timeout: 9000 });
+      index, { timeout: 9000 * patience });
     surfaceWeaponVisibility.push(await page.evaluate('NMS.surfaceWeaponState()'));
   }
   check(surfaceWeaponVisibility.every((weapon) => weapon.rendered && weapon.assetLoaded),
@@ -94,10 +94,10 @@ try {
   await page.keyboard.press('KeyF');
   check(await page.evaluate(() => NMS.shipViewState().rampTarget > 0.5),
     'F at exterior tail opens the cargo ramp');
-  await page.waitForFunction('NMS.shipViewState().rampWalkable', null, { timeout: 60000 });
+  await page.waitForFunction('NMS.shipViewState().rampWalkable', null, { timeout: 60000 * patience });
   await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyW');
-  await page.waitForFunction('NMS.state === "shipwalk"', null, { timeout: 60000 });
+  await page.waitForFunction('NMS.state === "shipwalk"', null, { timeout: 60000 * patience });
   await page.keyboard.up('KeyW');
   await page.keyboard.up('ShiftLeft');
   check(await page.evaluate(() => {
@@ -108,7 +108,7 @@ try {
   await page.evaluate('NMS.takeoff()');
   // SwiftShader needs ~50 s for the debug takeoff since the HALCYON moving-parts
   // build (measured 2026-11-16 on unmodified HEAD); a GPU takes ~2 s.
-  await page.waitForFunction('NMS.state === "space"', null, { timeout: 90000 });
+  await page.waitForFunction('NMS.state === "space"', null, { timeout: 90000 * patience });
   check(await page.evaluate('NMS.stats().audio'), 'user gesture unlocks procedural WebAudio');
 
   const canvas = page.locator('canvas').first();
@@ -152,7 +152,7 @@ try {
     await page.waitForFunction(() => NMS.stats().boost > .65);
     duringBoost = await page.evaluate('NMS.stats().boost');
     await page.waitForFunction(() => window.shipHUD?.getTelemetry().speedRatio > 0.9999,
-      null, { timeout: 90000 });
+      null, { timeout: 90000 * patience });
   } catch (error) {
     console.log('boost timeout diagnostics', await page.evaluate(() => ({
       stats: NMS.stats(),
@@ -202,7 +202,7 @@ try {
   await page.waitForTimeout(120);
   const pulseBefore = await page.evaluate(() => ({ alt: NMS.alt(), fuel: NMS.pulseFuel() }));
   await page.keyboard.press('Space');
-  await page.waitForFunction('NMS.stats().pulseVisual > 0.25', null, { timeout: 15000 });
+  await page.waitForFunction('NMS.stats().pulseVisual > 0.25', null, { timeout: 15000 * patience });
   const pulseDuring = await page.evaluate('NMS.stats().pulse');
   const pulseGauge = await page.evaluate('shipHUD.getTelemetry()');
   check(pulseGauge.speed > pulseGauge.speedLimit
@@ -211,7 +211,7 @@ try {
   `pulse raises the numeric speed above the governor without over-driving the pointer (${pulseGauge.speed.toFixed(0)} > ${pulseGauge.speedLimit.toFixed(0)} m/s)`);
   // Wait for the simulation-owned burst state instead of assuming 620 ms of
   // wall time also contained the full 560 ms of rendered simulation time.
-  await page.waitForFunction(() => !window.NMS.stats().pulse, null, { timeout: 15000 });
+  await page.waitForFunction(() => !window.NMS.stats().pulse, null, { timeout: 15000 * patience });
   const pulseAfter = await page.evaluate(() => ({
     alt: NMS.alt(), fuel: NMS.pulseFuel(), active: NMS.stats().pulse,
   }));
@@ -267,7 +267,7 @@ try {
       const pathError = nav.vel.lengthSq() > 1 ? nav.vel.angleTo(forward) * 180 / Math.PI : 0;
       return nav.pos.distanceTo(p.posUniv) - p.R < initialAltitude
         && pathError < 28 && forward.angleTo(toCenter) * 180 / Math.PI < 2;
-    }, { initialAltitude: startAlt }, { timeout: 25000 });
+    }, { initialAltitude: startAlt }, { timeout: 25000 * patience });
     await page.keyboard.up('w');
     const result = await page.evaluate(() => {
       const { universe, nav } = NMS._internals;
@@ -306,7 +306,7 @@ try {
     check((await page.evaluate('NMS.stats().timeScale')) > 60,
       'sunset command resumes play and engages accelerated ephemeris time');
     await page.waitForFunction(() => document.getElementById('time-warp-indicator').classList.contains('hidden'),
-      null, { timeout: 90000 });
+      null, { timeout: 90000 * patience });
   } else {
     check(true, 'sunset command resumes play (warp window unavailable on this clock)');
   }
@@ -364,7 +364,7 @@ try {
     // admitted frame can take longer than a fixed wall-clock delay.
     // (the flight captions say it; the button is only for a touch screen)
     const offered = await page.waitForFunction(() => [...document.querySelectorAll('.hc-action, #land-btn:not(.hidden)')]
-      .some((el) => el.textContent.includes('水面降落')), null, { timeout: 20000 }).then(() => true, () => false);
+      .some((el) => el.textContent.includes('水面降落')), null, { timeout: 20000 * patience }).then(() => true, () => false);
     const divePrompt = await page.evaluate(() => ({ seabedAlt: NMS.alt() }));
     check(offered,
       `deep ocean hover at 150 m sea clearance shows the water-landing [L] prompt (${Math.round(divePrompt.seabedAlt)} m above seabed)`);
@@ -372,7 +372,7 @@ try {
     await page.keyboard.press('KeyL');
     check(['landing', 'landed'].includes(await page.evaluate(() => window.NMS.state)),
       'KeyL over deep ocean begins the water landing sequence');
-    await page.waitForFunction(() => window.NMS.state === 'landed', null, { timeout: 120000 });
+    await page.waitForFunction(() => window.NMS.state === 'landed', null, { timeout: 120000 * patience });
     const viewAfter = await page.evaluate(() => ({ state: window.NMS.state, ...window.NMS.shipViewState() }));
     check(viewAfter.state === 'landed' && viewAfter.viewMode === viewBefore && !viewAfter.shipwalk,
       `KeyL over deep ocean lands with the pilot seated and the view as it was (${viewBefore} → ${viewAfter.viewMode})`);
@@ -396,7 +396,7 @@ try {
     nav.vel.set(0, 0, 0);
   });
   await page.waitForFunction(() => document.getElementById('pulse-fuel')?.textContent === '∞',
-    null, { timeout: 10000 });
+    null, { timeout: 10000 * patience });
   // setPosition moves the ship immediately. The nearest-body HUD altitude
   // is refreshed on the next admitted frame and can still describe spawn.
   const pulseTelemetry = () => {
@@ -412,21 +412,21 @@ try {
   check(devInit.infinite === true && devInit.fuel === 140 && devInit.hudText === '∞',
     `startDevServer enables infinite pulse on localhost (fuel=${devInit.fuel}, hud=${devInit.hudText})`);
   await page.keyboard.press('Space');
-  await page.waitForFunction('NMS.stats().pulseVisual > 0.25', null, { timeout: 15000 });
-  await page.waitForFunction(() => !window.NMS.stats().pulse, null, { timeout: 15000 });
+  await page.waitForFunction('NMS.stats().pulseVisual > 0.25', null, { timeout: 15000 * patience });
+  await page.waitForFunction(() => !window.NMS.stats().pulse, null, { timeout: 15000 * patience });
   await page.keyboard.down('Space');
-  await page.waitForFunction(() => window.NMS.stats().pulse, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.NMS.stats().pulse, null, { timeout: 15000 * patience });
   await page.waitForTimeout(350);
   await page.keyboard.up('Space');
-  await page.waitForFunction('NMS.stats().pulseVisual > 0.25', null, { timeout: 15000 });
-  await page.waitForFunction(() => !window.NMS.stats().pulse, null, { timeout: 15000 });
+  await page.waitForFunction('NMS.stats().pulseVisual > 0.25', null, { timeout: 15000 * patience });
+  await page.waitForFunction(() => !window.NMS.stats().pulse, null, { timeout: 15000 * patience });
   const devAfter = await page.evaluate(pulseTelemetry);
   const climb = devAfter.radius - devInit.radius;
   check(devAfter.fuel === 140 && devAfter.hudText === '∞' && climb > 2000,
     `infinite pulse taps and charged holds spend zero fuel (${Math.round(climb)} m, fuel=${devAfter.fuel})`);
   await openTestGame(page, `http://127.0.0.1:${devServer.port}/?nolock=1&nohero=1&post=0&farflora=0&buildms=25&infinitePulse=0`);
   await page.waitForFunction(() => document.getElementById('pulse-fuel')?.textContent === '140',
-    null, { timeout: 10000 });
+    null, { timeout: 10000 * patience });
   check(await page.evaluate(() => NMS.stats().pulseInfinite === false && document.getElementById('pulse-fuel')?.textContent === '140'),
     'infinitePulse=0 restores standard finite pulse fuel on dev server');
 } finally {

@@ -119,7 +119,7 @@ export class Dunes {
   // stand through.
   sample(x, y, z, see = 1e12, out = null, ground = this.clear) {
     const R = this.R, near = this.near, form = this.form; near.find(locate(x, y, z, this.at));
-    let bed = 0, left = 1, full = 0, small = 0; form.slip = 0;
+    let bed = 0, left = 1, full = 0, small = 0, shade = 0, held = 0, told = 1, fray = 0; form.slip = 0;
     const slope = Math.sqrt(ground.gx * ground.gx + ground.gy * ground.gy + ground.gz * ground.gz), hold = 1 - smooth(0.16, 0.42, slope);
     for (let n = 0; n < near.count && left > 0.01; n++) {
       const a = this.seas, w = near.list[near.from + n] * STRIDE, dx = x - a[w], dy = y - a[w + 1], dz = z - a[w + 2], size = a[w + SIZE],
@@ -143,6 +143,10 @@ export class Dunes {
         if (side > 0) h = Math.max(h, side * this.along(p, q, key, tall, spacing, sand, bend));
         if (star > 0) h = Math.max(h, star * this.stars(p, q, key, tall, spacing, sand));
       }
+      // the wind sorts it over many leagues: dark grains stay where it blows hardest, pale dust settles in its lee
+      if (out) { const seen = admit(5 * R / (26 * spacing), see), wide_ = grain(p * 0.0027, q * 0.0066, key + 51), fine_ = seen > 0 ? seen * grain(p * 0.0062, q * 0.19, key + 52) : 0, thin_ = seen > 0 ? seen * grain(p * 0.021, q * 0.52, key + 53) : 0; shade += own * (0.26 * wide_ + 0.22 * fine_ + 0.13 * thin_); held += own * smooth(0.02, 0.66, rim * a[w + SAND] * 1.05 - 0.08 + 0.20 * wide_ + 0.36 * fine_ + 0.20 * thin_); told = Math.min(told, lod);
+        // at the foot of its windward side it runs out in streaks
+        const near_ = admit(R / 45, see); if (near_ > 0) fray += near_ * own * (0.62 * grain(u / 190, v / 26, key + 54) + 0.38 * grain(u / 52, v / 7.5, key + 55)); }
       h *= smooth(0.03, 0.14, sand); if (lod < 1) h = mix(0.32 * tall * smooth(0.1, 0.9, sand), h, lod);
       // a sheet of sand lies under the dunes where there is enough of it
       const sheet = tall * 0.16 * smooth(0.5, 0.95, sand + 0.2 * grain(p * 0.7, q * 0.5, key + 36));
@@ -160,8 +164,9 @@ export class Dunes {
       top = bed > 0 ? full * Math.max(0, upper(bed + small - 3 * (1 - smooth(0, 0.12, bed / this.tall)), knob + 0.4, 1.2) - knob - 0.4) : 0,
       thick = Math.max(0, top - 0.15);
     if (out) {
-      const cover = smooth(0, 1.2, thick); out.sand = cover; out.rock = 1 - cover; out.slip = form.slip * cover;
-      out.albedo = 1 + 0.06 * cover * smooth(0.1, 0.8, bed / this.tall); out.thickness = thick;
+      // (from where no dune can be told from the next, the ground between them still has its share)
+      const loose = 1 - form.slip, cover = mix(Math.min(1, held), smooth(0.02 * loose, 1.2 + 0.055 * this.tall * loose, thick * Math.max(0, 1 + 1.5 * fray * loose)), told); out.sand = cover; out.rock = 1 - cover; out.slip = form.slip * cover;
+      out.albedo = (1 + 0.06 * cover * smooth(0.1, 0.8, bed / this.tall)) * (1 + clamp(shade, -0.42, 0.3)); out.dusty = clamp(1.3 * shade - 0.06); out.thickness = thick;
     }
     return top;
   }

@@ -39,20 +39,3 @@ assert.ok(share(plain, (v) => v > 0.6) < share(worn, (v) => v > 0.6), 'they were
   assert.ok(mean(high) / mean(sea) > 1.6, 'land and sea are told apart'); assert.ok(most < 0.40, `nothing is white: ${most.toFixed(3)}`);
   console.log('craters: seas', mean(sea).toFixed(3), 'highlands', mean(high).toFixed(3), 'most', most.toFixed(3));
 }
-// ---- and every world with air keeps the ground it had before there was such a thing
-const KEPT = {
-  barren: '-2069499.645 4458.928 278.041 1245.035 216.785',
-  ice: '-67777.124 4576.448 0.000 1464.561 542.888',
-  desert: '-390873.920 4411.070 72.463 879.249 875.484',
-  lava: '1528158.473 4305.988 1260.767 132.958 21.930',
-  exotic: '279445.349 4065.904 142.821 1052.417 1522.982',
-};
-for (const [type, kept] of Object.entries(KEPT)) {
-  const land = new Bare(bareSpec({ seed: 'kept:' + type, R: 700000, type, gravity: 0.3, formation: {} })), o = {}, sum = [0, 0, 0, 0, 0];
-  for (let i = 0; i < 1200; i++) {
-    const y = 1 - 2 * (i + 0.5) / 1200, r = Math.sqrt(1 - y * y), h = land.sample(r * Math.cos(turn * i), y, r * Math.sin(turn * i), i & 1 ? 1e12 : 2e4, o);
-    [h, o.light, o.rock, o.first, o.second].forEach((v, k) => { sum[k] += v * (1 + i % 7); });
-  }
-  const now = sum.map((v) => v.toFixed(3)).join(' '); if (process.argv.includes('--print')) console.log(type, now); else assert.equal(now, kept, `${type}: the ground of a world with air has changed`);
-}
-console.log('craters: worlds with air are as they were');

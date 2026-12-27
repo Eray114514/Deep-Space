@@ -29,7 +29,7 @@ assert.equal(homeTuning.clouds.coverage, homeTuning.cloudCoverage,
   'the home world dossier and weather simulation share a cloud cover target');
 assert.deepEqual(resolveBodyTuning({
   galaxyId: galaxy.id, seed: galaxy.seed, systemId: HOME_SYSTEM_ID, bodyId: 'planet-0-moon-0',
-}), { orbitRadiusMeters: 4320000 }, 'the home moon remains outside the enlarged planet');
+}), { orbitRadiusMeters: 4320000, trees: ['dragon', 'chalice'] }, 'the home moon remains outside the enlarged planet, and has the trees chosen for it');
 const labTuning = resolveBodyTuning({
   galaxyId: galaxy.id, seed: galaxy.seed, systemId: HOME_SYSTEM_ID, bodyId: 'planet-0',
   worldLabParams: new URLSearchParams('system=0,0,0&body=planet-0&sea=-610&clouds=0.58'),

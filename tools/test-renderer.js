@@ -28,7 +28,7 @@ export async function openTestGame(page, address, options) {
   const url = new URL(address);
   if (testRenderer === 'default') url.searchParams.delete('renderer');
   else if (testRenderer || softwareRenderer) url.searchParams.set('renderer', 'webgpu');
-  await page.goto(url.href, options);
+  await page.goto(url.href, { timeout: 30000 * patience, ...options });
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 90000 * patience });
   const { rendererBackend, rendererRequested } = await page.evaluate(() => NMS.stats());
   if (testRenderer === 'default' && rendererRequested !== 'auto') throw new Error('Default boot selected ' + rendererRequested);

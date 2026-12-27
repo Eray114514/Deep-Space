@@ -65,6 +65,9 @@ export const WORLD_CONFIG = Object.freeze({
           // larger planetary curation. StarSystem scales its period with r^1.5.
           'planet-0-moon-0': Object.freeze({
             orbitRadiusMeters: 4320000,
+            // Dragon trees in its meadows: the strange world nearest home shows the strangest tree
+            // (src/vegetation/strange-woods.js).
+            trees: Object.freeze(['dragon', 'chalice']),
           }),
           // The original prompt explicitly calls for a water-dominated world
           // with violent open seas, shallow shelves and only scattered land.

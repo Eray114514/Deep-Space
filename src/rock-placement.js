@@ -7,6 +7,9 @@ import { direction, mixBits } from './vegetation/cell-grid.js';
 import { packCover, packGround } from './rock-lanes.js';
 import { stonyBeach } from './shingle-bed.js';
 import { fallNear, fallenAt } from './landform/fall-stones.js';
+import { springAt } from './landform/springs.js';
+
+const _spring = {};
 
 const _v = new Vector3(), _east = new Vector3(), _north = new Vector3();
 const _normal = new Vector3(), _up = new Vector3(), _centre = new Vector3();
@@ -120,7 +123,7 @@ export const SEAT = { granite_rock: [.09, .13], beach_rock: [.11, .17], volcanic
 // and how far, in radians, it has come to rest off the way it was scanned
 const TIP = { stone: .3, woodStone: .3, shoreStone: .26, barStone: .22, cobble: .34, boulder: .17, shore: .15 };
 // Blown sand, dust, ash and firn, or in a wood the duff, on what stands in it.
-const DUST = { grass: .1, forest: .17, dryland: .34, rock: .24, shore: .3, snow: 0, sand: .72,
+const DUST = { grass: .1, forest: .17, dryland: .34, rock: .24, shore: .3, snow: 0, sand: .42,
   ice: .8, ember: .5, ash: .5, regolith: .56, slime: .35, weird: .3 };
 const STRETCH = [0.4, 3.2];   // no scan is laid smaller or larger than this many times its own size
 const TALLEST = 0.88 + 0.26;   // the most a rock is stretched upwards
@@ -286,8 +289,12 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     if (!ghost && (tier.ring ? sight <= tier.least || sight > tier.most : tier.least && (asset.flat || asset.wood || reach_ <= tier.least))) return null;
     const h = p.height(_up, full, impact);
     if (p.hasLiquid && h < p.seaLevel - (role === 'log' ? 1.4 : 0.4)) return null;
+    // (what fell on a salt pan has sunk into the mud under it)
+    if (p.bare && p.soilAt(_up, full).salt > 0.25) return null;
     // A river goes round its stones. What is light, or small, it has taken along.
     // (And there are none in a swamp, which is mud all the way down.)
+    // Nor does any lie in a hot spring or in what runs off it, and few on the sinter round about.
+    if (p.type === 'toxic' && p.landform && springAt(p, _up, _spring).floor > 0.3 && (_spring.clear < 1.2 * _spring.radius + reach_ || unit(seed, 41) < 0.8 * _spring.floor)) return null;
     if (p.landform) { const { river, marsh, rel } = p.groundAt(_up); if (river < (asset.wood ? 1.2 : asset.flat || role === 'cobble' ? 0.2 : -1e9) || (marsh > 0.2 && (!asset.wood || rel < 0.05))) return null; }
     let washed = false;
     if (living && p.landform) {
@@ -372,7 +379,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     rock.bed = packGround((_run.y - slopeX * _run.x - slopeZ * _run.z) / (asset.about.size[1] * tall), slopeX, slopeZ);
     const snow = living ? p.snowWeightAt(_up, h) : 0;
     // (neither moss nor dust stays on what the floods go over)
-    rock.cover = packCover(snow, washed ? 0 : damp * (.55 + .9 * unit(laneSeed, 19)), washed ? 0 : dust * (asset.flat && !asset.wood ? 1.7 : 1) * (.6 + .8 * unit(laneSeed, 21)) * (1 - snow));
+    rock.cover = packCover(snow, washed ? 0 : damp * (.55 + .9 * unit(laneSeed, 19)), washed ? 0 : dust * (asset.flat && !asset.wood && biome !== 'sand' ? 1.7 : 1) * (.6 + .8 * unit(laneSeed, 21)) * (1 - snow));
     if (impact) rock.shade *= 1 + .52 * impact.ejecta - .32 * impact.floor;
     if (!ghost) rocks.push(rock);
     return rock;

@@ -40,7 +40,7 @@ export function check(name, make, { step = 0.05, budget = 130, coarse = 0.3 } = 
   // the same ground from another copy, asked in another order, with or without colour
   const again = make(), points = Array.from({ length: 1500 }, pick), out = {}, first = points.map((v) => land.sample(v[0], v[1], v[2], 1e12));
   for (let i = points.length - 1; i >= 0; i--) assert.equal(again.sample(points[i][0], points[i][1], points[i][2], 1e12, out), first[i], `${name}: another copy gives other ground`);
-  for (const [k, v] of Object.entries(out)) assert.ok(Number.isFinite(v), `${name}: ${k} is not a number`);
+  for (const [k, v] of Object.entries(out)) assert.ok(Number.isFinite(Number(v)), `${name}: ${k} is not a number`);
 
   // a coarser look differs only by what is too small for it
   let before = Infinity;

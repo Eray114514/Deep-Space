@@ -242,6 +242,11 @@ struct LandCover {
   mire: f32,
 }
 
+// The lattice that a noise is made on shows wherever the ground lies along it, as
+// rows of squares: these stand turned to it, and to each other, so that nowhere do both.
+fn askew(p: vec3f) -> vec3f { return vec3f(dot(p, vec3f(0.36, 0.48, -0.8)), dot(p, vec3f(-0.8, 0.6, 0.0)), dot(p, vec3f(0.48, 0.64, 0.6))); }
+fn aslant(p: vec3f) -> vec3f { return vec3f(dot(p, vec3f(0.6, 0.0, 0.8)), dot(p, vec3f(0.48, 0.8, -0.36)), dot(p, vec3f(-0.64, 0.6, 0.48))); }
+fn patchy(p: vec3f, k: f32, lift: f32) -> f32 { return 0.5 + 0.66 * (terrainField(askew(p) * k + lift) + terrainField(aslant(p) * (1.31 * k) + lift + 9.0) - 1.0); }
 fn away(v: f32, lo: f32, hi: f32, metres: f32) -> f32 { return (v - 0.5) * (1.0 - smoothstep(lo, hi, metres)); }
 
 fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandCover {
@@ -250,7 +255,7 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   // realms, countries, belts and districts, and patches down to a few paces; the
   // radius tells one world from the next, as no two are to a metre the same
   let own = fract(U.uPlanetR * vec3f(${OWN.join(', ')})) * 40.0;
-  let turned = terrainField(vec3f(dot(p, vec3f(0.36, 0.48, -0.8)), dot(p, vec3f(-0.8, 0.6, 0.0)), dot(p, vec3f(0.48, 0.64, 0.6))) * 0.0000137 + own.zxy) - 0.5;
+  let turned = terrainField(askew(p) * 0.0000137 + own.zxy) - 0.5;
   let shield = terrainField(p * 0.0000031 + own.yzx + turned * vec3f(0.24, -0.24, 0.15)) - 0.5;
   let patch_ = 0.62 * (terrainField(p.yzx * 0.0000078 + shield * vec3f(1.6, -1.3, 1.0) + own.zxy) - 0.5) + 0.5 * turned; let q = patch_ * 1.4;
   let weave = away(terrainField(p.zxy * 0.000019 + q), 10000.0, 26000.0, metres);
@@ -258,10 +263,10 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   // seen from space the great provinces tell, and what lies within one hardly
   let afield = smoothstep(1500.0, 6000.0, metres); let tall = afield * (clamp(h / 1500.0, 0.0, 1.6) - 0.5); let province = patch_ * (1.0 - 0.84 * afield); let belt = weave * (1.0 - 0.72 * afield);
   let district = away(terrainField(p.zxy * 0.000071 + weave * 1.7), 2600.0, 7000.0, metres); let vein = away(terrainField(p.yzx * 0.000063 + q + 17.7), 2900.0, 8000.0, metres);
-  let a = away(terrainField(p * 0.00041 + 5.3), 500.0, 1500.0, metres); let e = away(terrainField(p.yzx * 0.00057 + a * 1.9 + 11.9), 360.0, 1100.0, metres);
-  var b = 0.0; if (metres < 420.0) { b = away(terrainField(p.yzx * 0.0027 + a * 1.6), 110.0, 420.0, metres); }
-  var c = 0.0; if (metres < 45.0) { c = away(terrainField(p.zxy * 0.017 + b * 1.3), 12.0, 45.0, metres); }
-  var d = 0.0; if (metres < 9.0) { d = away(terrainField(p * 0.094 + c * 1.1), 2.0, 9.0, metres); }
+  let a = away(terrainField(askew(p) * 0.00041 + 5.3), 500.0, 1500.0, metres); let e = away(terrainField(aslant(p) * 0.00057 + a * 1.9 + 11.9), 360.0, 1100.0, metres);
+  var b = 0.0; if (metres < 420.0) { b = away(patchy(p, 0.0027, a * 1.6), 110.0, 420.0, metres); }
+  var c = 0.0; if (metres < 45.0) { c = away(patchy(p, 0.017, b * 1.3), 12.0, 45.0, metres); }
+  var d = 0.0; if (metres < 9.0) { d = away(terrainField(askew(p) * 0.094 + c * 1.1), 2.0, 9.0, metres); }
   let broken = b * 0.55 + c * 0.6 + d * 0.45; let far = smoothstep(400.0, 4000.0, metres); let soft = 0.07 * far + 0.05 * afield;
   let worn = 0.48 - 0.22 * tall + 0.5 * clime + 0.8 * realm + 0.8 * province + 0.4 * belt + 0.9 * district + 0.7 * a + 0.45 * broken;
   let iron = 0.38 + 0.22 * smoothstep(350.0, 1300.0, h) + 0.20 * tall - 0.6 * clime - 0.6 * realm + 1.0 * shield + 0.4 * belt + 1.0 * vein + 0.9 * e - 0.4 * broken - 0.08 * crease;
@@ -278,8 +283,9 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   var plain = mix(U.uLand[SILT], U.uLand[OCHRE], 0.60 * smoothstep(0.40 - soft, 0.68 + soft, iron)); plain = mix(plain, U.uLand[TUFF], 0.7 * (1.0 - smoothstep(0.30 - soft, 0.52 + soft, worn)));
   let salt = smoothstep(0.60 - soft, 0.67 + soft, brine); let flow = smoothstep(0.56 - soft, 0.68 + soft, tract); let sulphur = smoothstep(0.50 - soft, 0.57 + soft, brine) * (1.0 - smoothstep(0.62 - soft, 0.68 + soft, brine));
   plain = mix(plain, U.uLand[SULPHUR], (0.8 - 0.4 * far) * sulphur); plain = mix(plain, U.uLand[SALT], 0.9 * salt); plain = mix(plain, U.uLand[BASALT], 0.92 * flow);
-  // a river spreads dark sand over its valley, and slime keeps to the wet beside it
-  let river = min(g.river, 9000.0); let spread = (1.0 - smoothstep(0.25, 1.0, river / (440.0 + 700.0 * a) + 0.8 * broken)) * (1.0 - far); let slime = 1.0 - smoothstep(6.0, 34.0, river + 40.0 * broken + metres * 0.5);
+  // a river spreads dark sand over its valley, wide here and hardly any there (further off than
+  // 200 m nobody can tell where it is), and slime keeps to the wet beside it
+  let river = min(g.river, 9000.0); let spread = (1.0 - smoothstep(0.20, 1.0, river / (95.0 + 190.0 * clamp(0.5 + 1.7 * e + 0.9 * b, 0.0, 1.0)) + 0.9 * broken)) * (1.0 - far); let slime = 1.0 - smoothstep(6.0, 34.0, river + 40.0 * broken + metres * 0.5);
   plain = mix(plain, mix(U.uLand[BASALT], U.uLand[SILT], clamp(0.30 + 0.9 * b + 0.5 * c, 0.0, 0.8)), 0.8 * spread); plain = mix(plain, U.uLand[SLIME], 0.8 * slime);
   // (from far off nothing tells hills from plains but how high the country is)
   let hills = mix(smoothstep(0.05, 0.20, tilt + 0.10 * broken), 0.25 + 0.65 * smoothstep(150.0, 1500.0, h), far); out.colour = mix(plain, hill, hills);

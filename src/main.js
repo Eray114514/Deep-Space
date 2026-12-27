@@ -152,6 +152,8 @@ if (window.deepSpaceGate) await window.deepSpaceGate;
 
 import { PlanetLife } from './life/index.js';
 import { Waterfalls } from './waterfalls/index.js';
+import { DustDevils } from './dust-devils.js';
+import { Fumes } from './fumes.js';
 const qs = new URLSearchParams(location.search);
 // The materials of trees and grass add a light of the sky from every side to that of
 // the hemisphere, as much again: their shaded sides were as light as the lit ones.
@@ -332,6 +334,8 @@ const scene = new THREE.Scene();
 const shadowOnlyLayers = new THREE.Layers();
 const planetLife = new PlanetLife(scene, qs.get('life'));
 const waterfalls = qs.get('falls') !== '0' ? new Waterfalls(scene) : null;
+const dustDevils = qs.get('devils') !== '0' ? new DustDevils(scene) : null;
+const fumes = qs.get('fumes') !== '0' ? new Fumes(scene) : null;
 scene.fog = new THREE.FogExp2(0x000000, 0.0);
 // The native lens is 62°; the player may widen or narrow it in Settings.
 let BASE_FOV = 62;
@@ -7949,6 +7953,7 @@ function ambience(dt = 1 / 60) {
       stellarField: stellarFieldForFrame,
       environment: environmentState,
       eclipseVis: 1 - envEclipse,
+      primaryVis: universe.system.starViews[0]?.eclipseVis,
       overcast: skyOvercast,
       cameraAltitude: Math.max(0, cameraHeight),
     });
@@ -8133,10 +8138,11 @@ function ambience(dt = 1 / 60) {
     gradePass_.uniforms.uDaylight.value = door * (dayPrint + orbitPrint * grounded);
     gradePass_.uniforms.uOrbit.value = door * orbitPrint * grounded;
   }
-  const film = nodePipeline.windowExposure?.(dt, within ? { reference, cabin: sceneRadiance.exposure, door, daylight: openAir,
+  const deep = outside === 'planet' ? nearest?.bare?.deep ?? 0 : 0;
+  const film = nodePipeline.windowExposure?.(dt, within ? { reference, deep, cabin: sceneRadiance.exposure, door, daylight: openAir,
     day: dayPrint, orbit: orbitPrint, reach: nearestAlt, near: grounded } : null) ?? reference;
   renderer.toneMappingExposure = film
-    * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight }) ?? 1);
+    * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference: film, daylight, deep }) ?? 1);
   nodePipeline.worldPrint?.(gradePass_?.enabled && orbitPrint > 0
     ? { dt, exposure: renderer.toneMappingExposure, orbit: orbitPrint * (1 - grounded), reach: nearestAlt } : null);
   const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
@@ -9955,6 +9961,8 @@ function updateFrame(rafTs) {
   planetLife?.update(nearest, weatherHeight, envUnderwater ? null : activeWeather, celestialClock.hours,
     nav.pos, camera, ship.group, flightSpd, state === 'walk', Boolean(shot || photoMode.active), walkCtl.running, jumpCloudPass, treesNear, shot, plantField);
   if (!envUnderwater) waterfalls?.update(nearest, { nav: nav.pos, camera, time: oceanSeconds(celestialClock.hours), wind: activeWeather?.wind, light: outdoorLight(), dt, whole: Boolean(shot) });
+  dustDevils?.update(nearest, { nav: nav.pos, camera, time: oceanSeconds(celestialClock.hours), light: outdoorLight(), whole: Boolean(shot) });
+  fumes?.update(nearest, { nav: nav.pos, camera, time: oceanSeconds(celestialClock.hours), wind: activeWeather?.wind, light: outdoorLight(), whole: Boolean(shot) });
   const rain = weatherEffects.rainFx;
   const shelter = rain.bindShip(ship, rain.group.visible && ship.group.position.lengthSq() < 96 * 96
     ? getShipCollisionShape(ship) : null, aboardWeather && state !== 'walk');

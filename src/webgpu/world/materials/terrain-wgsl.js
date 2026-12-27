@@ -57,12 +57,15 @@ import { GroundTiles } from '../ground-tiles.js';
 import { GROUND_LOOKUP } from '../ground-pages-wgsl.js';
 import { LAND_COVER_WGSL, LAND_LAYOUT, MINERAL_COVER_WGSL, landColours } from './land-cover-wgsl.js';
 import { clearSkyWGSL, hazeOver, skyDust } from './clear-sky-wgsl.js';
+import { SPRINGS_AT, SPRINGS_WGSL } from './springs-wgsl.js';
+import { MIRROR_RECORD_WGSL } from './mirror-record-wgsl.js';
 import { ASHORE } from '../../../landform/landform.js';
 import { SCAN_SCALES } from '../../../terrain-detail-frame.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { GRAVEL, PLOT_WGSL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
 import { SAND_WGSL } from './sand-wgsl.js';
 import { SNOW_WGSL } from './snow-wgsl.js';
+import { CRUST_WGSL } from './crust-wgsl.js';
 import { SOIL_WGSL } from './soil-wgsl.js';
 import { SOD_WGSL } from './sod-wgsl.js';
 import { LITTER_WGSL } from './litter-wgsl.js';
@@ -178,6 +181,7 @@ var<private> gSodEarth: vec3f;           // what that stands in
 var<private> gMossy: f32 = 0.0;          // share of it that is moss
 var<private> gStrewn: f32 = 0.0;         // share of it that dead leaves cover, and
 var<private> gLitter: LitterSpot;        // what kind
+var<private> gHoar: vec3f;               // what is white there: snow, or on some worlds salt
 var<private> gSnowy: f32 = 0.0;          // share of it that is snow, near enough to be worked out
 var<private> gSnowCalm: f32 = 0.0;       // how far the trees keep the wind off that
 var<private> gSnowSpark: f32 = 0.0;
@@ -945,10 +949,10 @@ fn whiteWater(at: vec2f, trail: vec2f, run: vec2f, whole: f32, deep: f32, shaken
   // so many deviations from the mean, and as much as that is
   let cover = 0.44 * white * sqrt(white); let least = log((1.0 - cover) / max(cover, 1e-3)) * 0.588;
   // (where it lies thickest it is still a web of threads, with the water between)
-  let raw = 0.72 * heap - least; let body = raw / (1.0 + 0.62 * max(raw, 0.0)); let thread = 6.0 * k1 * fibre + 5.0 * k2 * fleck + 2.1 * (lace - 0.5);
+  let raw = 0.95 * heap - least; let body = raw / (1.0 + 0.62 * max(raw, 0.0)); let thread = 6.0 * k1 * fibre + 5.0 * k2 * fleck + 2.1 * (lace - 0.5);
   // (what is too fine to be drawn makes it no less: the water only shows through
   // it evenly, where close by there are threads and gaps)
-  let wide = sqrt(0.56 + 5.0 * (0.41 * (1.0 - k1 * k1) + 0.53 * (1.0 - k2 * k2) + 0.09 * (1.0 - k3 * k3) + 0.14 * (1.0 - slim * slim)));
+  let wide = sqrt(0.56 + 1.7 * (0.41 * (1.0 - k1 * k1) + 0.53 * (1.0 - k2 * k2) + 0.09 * (1.0 - k3 * k3) + 0.14 * (1.0 - slim * slim)));
   var out: Froth; let here = smoothstep(0.0, 0.10, white);
   out.white = here * mix(cover, smoothstep(0.45 - wide, 0.45 + wide, body + thread), broad);
   out.milk = here * mix(0.6 * cover, 0.55 * smoothstep(-1.6, 0.8, body + 0.3 * thread), broad);
@@ -1167,16 +1171,7 @@ fn streamSurface(ground: GroundSample, plot: vec3f, span: f32, px: vec3f, py: ve
 // What water mirrors goes on record as the sky alone and how much of it the woods
 // and hills have left (unpackMirror in reflection-wgsl.js).
 var<private> gSkyOver: vec3f; var<private> gSkyLeft: f32 = 1.0;
-fn packMirror(sky: vec3f, share: f32) -> u32 {
-  let k = clamp(ceil(4.0 * log2(max(max(sky.r, max(sky.g, sky.b)), 1e-4))) + 48.0, 0.0, 63.0);
-  let q = vec3u(round(clamp(sky * exp2((48.0 - k) * 0.25), vec3f(0.0), vec3f(1.0)) * 63.0)); return q.r | (q.g << 6u) | (q.b << 12u) | (u32(k) << 18u) | (u32(round(sqrt(saturate(share)) * 255.0)) << 24u);
-}
-// Its own colour, and beside the sky all that it was given for a mirror (givenToWater).
-fn packWater(own: vec3f, rest: vec3f, sky: vec3f) -> u32 {
-  let a = vec3u(round(sqrt(clamp(own, vec3f(0.0), vec3f(1.0))) * 15.0)); let peak = max(max(sky.r, max(sky.g, sky.b)), 1e-4);
-  return a.r | (a.g << 4u) | (a.b << 8u) | (u32(round(sqrt(saturate(rest.g / peak)) * 255.0)) << 12u)
-    | (u32(round(saturate((rest.r / max(rest.g, 1e-5) - 0.4) / 1.2) * 15.0)) << 20u) | 0xff000000u;
-}
+${MIRROR_RECORD_WGSL}
 // What a river mirrors: the woods and the hills across it, and the sky over
 // them. dome: the mean of the whole sky with its clouds. n: the lie of the
 // water, as the eye sees it.
@@ -1202,7 +1197,9 @@ fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   let level = normalize(q - up * dot(q, up)); let ray = normalize(level * sqrt(max(1.0 - rise * rise, 1e-4)) + up * rise); let climb = rise / sqrt(max(1.0 - rise * rise, 1e-4));
   var sky = clearSky(max(length(vLocalPos) - U.air_uGroundR, 0.0), up, ray, 1.0); sky = mix(sky, dome, 0.35);
   // (under a sky shut by cloud there is no blue to mirror, whatever way one looks)
-  sky = mix(sky, lights.deckLight.rgb * (0.271 * mix(0.80, 1.20, rise)), smoothstep(0.55, 0.95, lights.deckLight.a / 0.85)); gSkyOver = sky;
+  let clear = sky; sky = mix(sky, lights.deckLight.rgb * (0.271 * mix(0.80, 1.20, rise)), smoothstep(0.55, 0.95, lights.deckLight.a / 0.85));
+  // @springs veil
+  gSkyOver = sky;
   // Crowns, uneven along the top, on ground that climbs away from the river.
   // Ripples too fine to be drawn send the sight a little higher and lower.
   var open = 1.0; var reach = 4.0; var under = 0.0; let uneven = 7.0 * (terrainField(level * 11.0 + 31.0) - 0.5) + 5.0 * (terrainField(level * 27.0 + 7.0) - 0.5);
@@ -1310,7 +1307,7 @@ override distantLand: bool = false;
 //#land
   // Close to, the mesh is finer than any page; past that the pages carry what
   // it leaves out, to the pixel.
-  var ground = groundAt(groundFrom(terrainDetailPosition(), U.uTerrainViewToLocal * dpdx(vViewPosition), U.uTerrainViewToLocal * dpdy(vViewPosition)), normalize(vLocalPos));
+  let groundSpot = groundFrom(terrainDetailPosition(), U.uTerrainViewToLocal * dpdx(vViewPosition), U.uTerrainViewToLocal * dpdy(vViewPosition)); var ground = groundAt(groundSpot, normalize(vLocalPos));
   let groundK = ground.weight * smoothstep(240.0, 700.0, length(vViewPosition));
   let vLocalNrm = normalize(mix(normalize(in.vLocalNrm), normalize(normalize(vLocalPos) - ground.slope), groundK));
   let vMat = in.vMat;
@@ -1458,6 +1455,8 @@ override distantLand: bool = false;
         crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres);
       }
       cover = landCover(nd, normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy)), hgt - U.uT0, ground, pixelMetres);
+      gHoar = U.uLand[LAND_SNOW];
+      // @springs ground
       // (and a hand's breadth away the scans of blocks are out of focus)
       cragK = craggy * cover.rock * mix(0.35, 1.0, smoothstep(1.0, 7.0, viewDist));
       base = cover.colour * mix(1.0, mix(0.74 + 0.30 * crag.open, 0.42 + 0.68 * crag.open, smoothstep(10.0, 60.0, viewDist)), cragK);
@@ -2469,6 +2468,7 @@ override distantLand: bool = false;
       } else {
 //#land
         looseGround(cover, ground, patchField, &lw);
+        // @springs near
 //#old
         let stony = smoothstep(0.35, 0.65, patchField) * 0.6;
         lw[NEAR_SCREE] += ground * stony;
@@ -2739,7 +2739,8 @@ override distantLand: bool = false;
           var s = nearLaid(i, (uv[j] + select(vec2f(0.0), sink, j == front && i == lead)) * repeats, ux[j] * near * repeats, uy[j] * near * repeats, nearLay);
           if (j == front) { place[i] = select(nearLay.a, nearLay.b, gLaid > 0.5); }
           if (wideK > 0.01) {
-            let far = nearLaid(i, uw[j], ux[j] * wide, uy[j] * wide, wideLay);
+            var far = nearLaid(i, uw[j], ux[j] * wide, uy[j] * wide, wideLay); // @springs wide
+
             s = vec4f(mix(s.rgb, far.rgb, wideK), mix(s.a, far.a, wideK * 0.5));
           }
           c += s * p.k;
@@ -3196,7 +3197,7 @@ override distantLand: bool = false;
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart);
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
-    let k = saturate(gSnowy) * (1.0 - gCanopyFar); let snow = snowLaid(spot, SnowSpot(gSnowCalm, smoothstep(0.55, 0.95, gSnowW), U.uLand[LAND_SNOW]));
+    let k = saturate(gSnowy) * (1.0 - gCanopyFar); let snow = snowLaid(spot, SnowSpot(gSnowCalm, smoothstep(0.55, 0.95, gSnowW), gHoar));
     diffuseColor = vec4f(mix(diffuseColor.rgb, snow.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, snow.rough, k); gSnowSpark = snow.spark * k;
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-snow.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, snow.sun, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - snow.sky) * k);
     // (it ends in an edge a few fingers high)
@@ -3352,7 +3353,9 @@ override distantLand: bool = false;
     // Light comes down through the water and goes back up through it.
     let eye = max(dot(normalize(terrainDetailPosition()), -up), 0.02); let sun = saturate(dot(up, U.uCanopySun));
     let path = gDepth * (inverseSqrt(1.0 - 0.5625 * (1.0 - eye * eye)) + inverseSqrt(1.0 - 0.5625 * (1.0 - sun * sun)));
-    diffuseColor = vec4f(mix(diffuseColor.rgb, mix(mix(mix(runningWater(diffuseColor.rgb, path, up, select(max(vSurfaceHeight - U.uT0, ground.shore), 4.0 - 4.0 * ground.mouth, ground.mouth > 0.0), 1.0 - smoothstep(4e-7, 3e-6, fall), -ground.river) * mix(0.80, 1.20, stream.seam), marshWater(diffuseColor.rgb, path, up), smoothstep(0.0, 0.5, gMarsh)), vec3f(0.115, 0.165, 0.150), 0.75 * milk), vec3f(0.44, 0.47, 0.47) * (0.50 + 0.75 * gFroth), gFoam), gStream), diffuseColor.a);
+    // (the sea it runs out into has no such streaks: they are gone before it is reached)
+    let overSea = select(max(vSurfaceHeight - U.uT0, ground.shore), 4.0 - 4.0 * ground.mouth, ground.mouth > 0.0);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, mix(mix(mix(runningWater(diffuseColor.rgb, path, up, overSea, 1.0 - smoothstep(4e-7, 3e-6, fall), -ground.river) * mix(1.0, mix(0.80, 1.20, stream.seam), smoothstep(0.3, 2.8, overSea)), marshWater(diffuseColor.rgb, path, up), smoothstep(0.0, 0.5, gMarsh)), vec3f(0.115, 0.165, 0.150), 0.75 * milk), vec3f(0.44, 0.47, 0.47) * (0.50 + 0.75 * gFroth), gFoam), gStream), diffuseColor.a);
     // (what is half stone, half water glitters no more than the stone, and the
     // film that is drawn up it gleams, all along: it is too narrow to show the sun)
     // (from further off, and on mud, which gleams itself, a pixel is the one or the
@@ -3366,6 +3369,7 @@ override distantLand: bool = false;
       normal = normalize(mix(normal, normalize((flat + gRipple * 0.3) * U.uTerrainViewToLocal), k)); roughnessFactor = mix(roughnessFactor, leaf.rough, step(0.5, k)); gAfloat = k; gSunBent *= 1.0 - k; gShadeDrift = gSunBent; gSparks = mix(gSparks, 1.0, k); gSunContact = mix(gSunContact, 1.0, k); gStream *= 1.0 - leaf.cover;
     }
   }
+  // @springs water
 //#old
   var pool = 0.0;
 //#end
@@ -3533,7 +3537,7 @@ ${SURFACE_LIGHTING_WGSL}
     fragColor = vec4f(mix(fragColor.rgb, mirrored, mirror), 1.0);
     // (and goes on record as water, for what stands on the screen to be mirrored in it: reflection-wgsl.js)
     // (a puddle thins out over a hand's breadth, and trees are mirrored in all of that)
-    // @lighting if (gStream * (1.0 - gFoam) > mix(0.6, 0.15, smoothstep(0.2, 0.6, gMarsh))) { exportMaterial(normal, sqrt(0.008 + 1.3 * gChop), 1.0 / 255.0, material.diffuseColor); lightingEnvironment = packMirror(gSkyOver * mirror, gSkyLeft); lightingMaterial.y = packWater(material.diffuseColor, mirrored - gSkyOver * gSkyLeft, gSkyOver); }
+    // @lighting if (gStream * (1.0 - gFoam) > mix(0.6, 0.15, smoothstep(0.2, 0.6, gMarsh))) { exportMaterial(normal, sqrt(0.008 + 1.3 * gChop), 1.0 / 255.0, material.diffuseColor); lightingEnvironment = packMirror(gSkyOver * mirror, gSkyLeft, in.position.xy); lightingMaterial.y = packWater(material.diffuseColor, mirrored - gSkyOver * gSkyLeft, gSkyOver); }
   }
   if (gIce > 0.003) {
     let grazing = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 5.0); let dome = reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3f(0.01));
@@ -3557,7 +3561,7 @@ const pick = (land) => terrainText.replace(/^\/\/#land\n([\s\S]*?)^\/\/#old\n([\
 export const terrainWGSL = THREE_LIGHTING_WGSL + declare(TEXTURES) + PAGE_WGSL + pick(false);
 export const landWGSL = THREE_LIGHTING_WGSL + declare(LAND_TEXTURES)
   + `@group(2) @binding(${GROUND_TABLE_BINDING}) var uGroundTable: texture_2d<u32>;\n` + pick(true);
-export const mineralWGSL = landWGSL.replace(LAND_COVER_WGSL, () => MINERAL_COVER_WGSL);
+export const mineralWGSL = landWGSL.replace(LAND_COVER_WGSL, () => SPRINGS_WGSL + MINERAL_COVER_WGSL + CRUST_WGSL).replace('snow = snowLaid(', 'snow = crustLaid(').replace(/\/\/ @springs (\w+)/g, (_, at) => SPRINGS_AT[at]);
 
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 /**

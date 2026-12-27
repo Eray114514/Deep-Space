@@ -32,7 +32,7 @@ import { CLOUD_TROPOSPHERE_TOP_METERS } from './cloud/cloud-species.js';
 import { WORLD_LAYER } from './render-layers.js';
 import { floraPalette } from './flora.js';
 import { crustFor } from './crust.js';
-import { bareSpec } from './landform/bare.js';
+import { SWARD, bareSpec } from './landform/bare.js';
 import { landformMap, landformSpec } from './landform/world.js';
 import { landColourAt } from './landform/palette.js';
 import { VolcanicPlumes } from './volcanic-plumes.js';
@@ -586,6 +586,7 @@ export class Planet extends TerrainHeightField {
     if (this.landform && h >= this.seaLevel) return landColourAt(this, dir, h, slope, out);
     if (this.bare) {
       const soil = this.soilAt(dir, maxFreq); this.bare.colour(soil, out);
+      if (soil.grass > 0) { const t = this.swardTint, k = soil.grass * 0.95; out.r += ((out.r + (t.r - out.r) * 0.44) * SWARD[0] - out.r) * k; out.g += ((out.g + (t.g - out.g) * 0.44) * SWARD[1] - out.g) * k; out.b += ((out.b + (t.b - out.b) * 0.44) * SWARD[2] - out.b) * k; }
       // what breaks off a shell of ice is ice
       const steep = smoothstep(p.slopeLo, p.slopeHi, slope);
       return out.lerp(this.bare.spec.form === 'ice' && soil.rock < 0.3 ? p.ice : p.rock, steep);
@@ -779,6 +780,7 @@ export class Planet extends TerrainHeightField {
     // species colours stay stable (own rng stream — planet rng untouched).
     this.flora = null;    // species geometries, built lazily on approach
     this.floraPal = floraPalette(this, makeRng(this.seed + ':flora'));
+    this.swardTint = this.floraPal.canopy.clone().offsetHSL(0, 0.08, 0.025);     // (as flora.js has it)
     // 0.3: enough to colour forests from orbit, while trees stay brighter
     // than the ground they stand on (full-strength blending camouflaged them)
     if (p.forest) p.forest = p.forest.clone().lerp(this.floraPal.canopy, 0.3);

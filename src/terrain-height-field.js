@@ -12,7 +12,7 @@ import { deform } from './crust.js';
 import { carveCoastalDrainage } from './coastal-drainage.js';
 import { erodedFlank, regionalHeight } from './regional-relief.js';
 import { carveDrainage, channelAt } from './terrain-drainage.js';
-import { Bare } from './landform/bare.js';
+import { Bare, packed } from './landform/bare.js';
 import { floodLine } from './landform/channel.js';
 import { Landform } from './landform/landform.js';
 
@@ -419,6 +419,8 @@ export class TerrainHeightField {
     const { x, y, z } = dir;
     const b = this.nD.billow(x - 17, y + 5, z, 5.5, 3, 0.5, 2.1, maxFreq);
     const growth = smoothstep(.18, .5, b)*.7;
+    // (on a world without rivers, by the shores of its salt pans)
+    if (this.bare) return Math.min(.9, growth + .55*(this.soilAt(dir, maxFreq).shore ?? 0));
     if (!this.crust || !this.hasLiquid) return growth;
     const fringe = 1 - smoothstep(25, .043*this.hAmp, Math.abs(h - this.seaLevel));
     const brine = this.drainage ? channelAt(this, dir).valley : 0;
@@ -433,7 +435,7 @@ export class TerrainHeightField {
     out.set(0, 0, 0, 0);
     if (this.bare) {
       const g = this.soilAt(dir, maxFreq);
-      return out.set(g.first, g.second, 0.5 * g.light, g.rock);
+      return out.set(g.first, g.second, 0.5 * g.light, packed(g));
     }
     if (this.type === 'barren') {
       // Only borders recovered from a height-only cache need a second visit.
