@@ -27,6 +27,7 @@ const LEVELS = 4;                      // 80, 40, 20 and 10 texels a view
 const FINE = 2;                        // samples along the side of a texel
 const SET = IMPOSTOR_GRID * IMPOSTOR_FRAME;
 const COLUMNS = 6;                     // trees across the texture
+const TALLEST = 8192;                  // what every graphics card takes
 const LEAFY = 0.2;                     // a block with this share of leaf is drawn as leaf
 
 const toLinear = new Float32Array(256);
@@ -273,8 +274,10 @@ function fillEmpty(levels, width, height) {
 }
 
 // Where the views of tree `k` of `count` go, and how large the textures are.
+// (A world of many woods grows ninety and more, and no texture may be taller
+// than TALLEST: it is made wider then.)
 export function pictureSheet(count) {
-  const columns = Math.min(COLUMNS, count), rows = Math.ceil(count / columns);
+  const columns = Math.max(Math.min(COLUMNS, count), Math.ceil(count / Math.floor(TALLEST / SET))), rows = Math.ceil(count / columns);
   return { width: columns * SET, height: rows * SET, corner: (k) => [(k % columns) * SET, Math.floor(k / columns) * SET], size: SET };
 }
 

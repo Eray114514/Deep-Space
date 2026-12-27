@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { dropTexture, feedTextures, sendTexture } from '../src/vegetation/texture-feed.js';
+import { pictureSheet } from '../src/vegetation/tree-picture.js';
 
 const there = new Map(), written = [];
 const renderer = {
@@ -37,4 +38,12 @@ sendTexture(leaves, { keep: true });
 sendTexture(leaves, { keep: true, parts: [[0, 0, 8, 8]] });
 feedTextures(renderer);
 assert.deepEqual(written.splice(0), [['leaves', 16], ['leaves', 8]]);
+
+// however many trees a world grows, the sheet of their pictures is one that every card takes, and each has a place on it
+for (let count = 1; count <= 190; count++) {
+  const { width, height, corner, size } = pictureSheet(count), places = new Set();
+  assert.ok(width <= 8192 && height <= 8192, `${count} trees: ${width} x ${height}`);
+  for (let k = 0; k < count; k++) { const [x, y] = corner(k); assert.ok(x + size <= width && y + size <= height); places.add(`${x},${y}`); }
+  assert.equal(places.size, count);
+}
 console.log('PASS pictures of the trees are fed to the card, and one that is gone holds up none');
