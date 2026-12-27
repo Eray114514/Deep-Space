@@ -22,6 +22,23 @@ if (paths.length) {
   globalThis.fetch = async () => new Response('truncated');
   await assert.rejects(binaryAsset(paths[0]), /Incomplete asset part/);
 }
+if (paths.length) {
+  // A line that drops: asked for again, and the loading card is not told twice.
+  const path = paths[0], told = { due: 0, got: 0 };
+  globalThis.deepSpaceBoot = { due: bytes => { told.due += bytes; }, got: bytes => { told.got += bytes; } };
+  let drops = 1;
+  globalThis.fetch = async url => {
+    const bytes = await read(url);
+    if (drops-- > 0) return new Response(new ReadableStream({
+      start(control) { control.enqueue(new Uint8Array(bytes.subarray(0, 1000))); setTimeout(() => control.error(new TypeError('network')), 20); },
+    }));
+    return new Response(bytes);
+  };
+  assert.ok((await readFile('.'+path)).equals(new Uint8Array(await binaryAsset(path))), 'a dropped part was not fetched again');
+  const sent = assetParts[path].reduce((sum, part) => sum + part.sent, 0);
+  assert.deepEqual(told, { due: sent, got: sent });
+  delete globalThis.deepSpaceBoot;
+}
 {
   // A table left in the browser by an older release must never be read.
   const asked = [];

@@ -13,6 +13,7 @@ export function showGraphicsNotice(code, reason = '') {
   const panel = document.getElementById('graphics-notice');
   if (!panel) return;
   document.getElementById('loading')?.classList.add('hidden');
+  window.deepSpaceBoot?.done();
   const { text, steps, copy = false } = NOTICES[code] ?? NOTICES['webgpu-failed'];
   const el = (id) => document.getElementById('graphics-notice-' + id);
   el('title').textContent = t(`gpu.${text}.title`);

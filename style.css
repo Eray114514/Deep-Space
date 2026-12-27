@@ -834,6 +834,15 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloa
 }
 .title-card-status b { color: var(--menu-faint); font: 600 11px/1 var(--font-hud); letter-spacing: .14em; font-variant-numeric: tabular-nums; }
 .title-card-cta { color: var(--menu-ink); }
+#loading-help { width: 0; min-width: 100%; margin-top: 26px; }
+#loading-help.hidden { display: none; }
+#loading-help p { color: var(--menu-muted); font: 400 14px/1.65 var(--font-latin); }
+#loading-help button {
+  min-height: 40px; margin-top: 16px; padding: 0 18px; border: 1px solid var(--menu-select);
+  background: var(--menu-select); color: var(--menu-select-ink); cursor: inherit;
+  font: 600 13px/1 var(--font-latin); letter-spacing: .08em;
+}
+#loading-help code { display: block; margin-top: 16px; color: var(--menu-dim); font: 400 11px/1.5 var(--ui-mono); word-break: break-word; }
 #hero-splash:focus-visible .title-card-cta, #hero-splash:hover .title-card-cta { text-decoration: underline; text-underline-offset: 6px; }
 
 #hero-splash { z-index: 49; cursor: inherit; outline: 0; transition: opacity .45s ease; }

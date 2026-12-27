@@ -67,7 +67,8 @@ export async function loadShipProbes(renderer, base = SHIP_ASSET_BASE) {
   if (!pmrem) return null;
   const hdr = new HDRLoader();
   const load = async (zone) => {
-    const equirect = await hdr.loadAsync(`${base}probe-${zone}.hdr`);
+    const file = URL.createObjectURL(new Blob([await binaryAsset(`${base}probe-${zone}.hdr`)]));
+    const equirect = await hdr.loadAsync(file).finally(() => URL.revokeObjectURL(file));
     equirect.mapping = THREE.EquirectangularReflectionMapping;
     // The pilot focuses through the windscreen. Reflections should resolve
     // the shapes of the console and lamps, never a second set of legends.

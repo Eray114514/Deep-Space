@@ -798,7 +798,8 @@ export class UI {
   // about regressing) and snaps to 1 just before setLoading(false) hides the
   // screen.
   setLoadingProgress(progress) {
-    const p = Math.max(0, Math.min(1, progress));
+    // The first part of the bar belongs to the downloads (index.html).
+    const p = Math.max(0, Math.min(1, window.deepSpaceBoot?.at(progress) ?? progress));
     if (this._loadingProgress === p) return;
     this._loadingProgress = p;
     this.els.loading.style.setProperty('--loading-progress', p.toFixed(4));

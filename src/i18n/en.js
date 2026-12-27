@@ -106,6 +106,14 @@ export default {
     'arrival.warp': 'Jump complete',
 
     'loading.label': 'Loading',
+    'loading.code': 'Downloading the game {n} / {total}',
+    'loading.slow': 'Slow connection, still downloading {n} / {total}',
+    'loading.assets': 'Downloading {got} / {total} MB',
+    'loading.prepare': 'Preparing the scene',
+    'loading.again': 'Download interrupted, trying again {n} / {total}',
+    'loading.broken': 'Some files did not arrive, most likely because of the connection. What has arrived is kept, and another try picks up from there.',
+    'loading.stopped': 'Something went wrong while starting. Please try again, or use the latest Chrome or Edge.',
+    'loading.tryAgain': 'Try again',
     'loading.failed': 'Rendering failed to start. Reload and try again',
     'loading.title': 'Loading',
 

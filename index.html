@@ -230,8 +230,128 @@
       <div class="title-card-mark"><svg class="title-mark" role="img" aria-label="Deep Space"><use href="#brand-title"/></svg></div>
       <div class="title-card-bar loading-ring"><i></i></div>
       <div class="title-card-status"><span data-i18n="loading.label" id="loading-text">加载中</span><b id="loading-percent">0%</b></div>
+      <div id="loading-help" class="hidden"><p></p><button type="button"></button><code></code></div>
     </div>
   </div>
+  <script>
+    // Watches everything that has to arrive before the game can say how it is
+    // doing: hundreds of modules, then the ship. On a slow or broken line this
+    // is minutes, and one lost file stops the module graph without a word. So:
+    // count what comes in, load again when something is lost (what has arrived
+    // stays in the cache), and after that say what is wrong. Classic and inline,
+    // because the parts it watches may be the ones that never come.
+    (() => {
+      const card = document.getElementById('loading'), label = document.getElementById('loading-text');
+      const percent = document.getElementById('loading-percent'), help = document.getElementById('loading-help');
+      const KEY = 'deep-space-load-retry', TRIES = 3;
+      // Every module the game starts with, by name: a build fills this in.
+      const modules = [];
+      const total = document.createElement('link').relList.supports('modulepreload') ? modules.length : 0;
+      const zh = !document.documentElement.classList.contains('i18n-pending');
+      // Until the language files are here. The keys are theirs (src/i18n).
+      const first = zh ? {
+        'loading.code': '正在下载程序 {n} / {total}',
+        'loading.slow': '网络较慢，还在下载 {n} / {total}',
+        'loading.again': '下载中断，正在重试 {n} / {total}',
+        'loading.broken': '有文件没下载下来，多半是网络问题。已经下好的会留着，再试一次会接着下。',
+        'loading.stopped': '启动时出错了。请再试一次，还是不行就换成最新版的 Chrome 或 Edge。',
+        'loading.tryAgain': '再试一次',
+      } : {
+        'loading.code': 'Downloading the game {n} / {total}',
+        'loading.slow': 'Slow connection, still downloading {n} / {total}',
+        'loading.again': 'Download interrupted, trying again {n} / {total}',
+        'loading.broken': 'Some files did not arrive, most likely because of the connection. What has arrived is kept, and another try picks up from there.',
+        'loading.stopped': 'Something went wrong while starting. Please try again, or use the latest Chrome or Edge.',
+        'loading.tryAgain': 'Try again',
+      };
+      const say = (key, data = {}) => window.deepSpaceText?.(key, data)
+        ?? first[key]?.replace(/\{(\w+)\}/g, (_, name) => data[name]);
+
+      let arrived = 0, seen = performance.now(), begun = false, over = false, got = 0, due = 0;
+      let failure = '';
+      const lost = [];
+      // A browser learns of a module only from the one that imports it, a round
+      // trip for each step down. Ask for all of them at once, and count them.
+      for (const name of modules) {
+        const link = document.createElement('link');
+        link.rel = 'modulepreload';
+        link.href = name;
+        link.onload = () => { arrived++; seen = performance.now(); };
+        link.onerror = () => { lost.push(name.split('?')[0]); seen = performance.now(); };
+        document.head.append(link);
+      }
+      // Said here, not by the language files, and so not hidden until they come.
+      if (total) label.removeAttribute('data-i18n');
+
+      const mega = bytes => (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0);
+      // How far the downloads carry the bar before the game fills the rest.
+      const share = () => (begun ? 0.1 : total && 0.1 * arrived / total)
+        + (due ? 0.2 * Math.min(1, got / due) : 0);
+      let shown = 0;
+      const at = progress => { const s = share(); return shown = Math.max(shown, s + (1 - s) * progress); };
+      const draw = () => {
+        if (over || !total) return;
+        const quiet = performance.now() - seen;
+        if (!begun) {
+          // Everything still on its way first: the next load finds it here.
+          if ((failure || lost.length) && arrived + lost.length === total) { again(failure, lost.length > 0); return; }
+          if (quiet > 60000) { again('nothing arrived for a minute'); return; }
+          label.textContent = say(quiet > 12000 ? 'loading.slow' : 'loading.code', { n: arrived, total });
+        } else if (got < due) label.textContent = say('loading.assets', { got: mega(got), total: mega(due) }) ?? '';
+        else label.textContent = say('loading.prepare') ?? '';
+        const p = at(0);
+        card.style.setProperty('--loading-progress', p.toFixed(4));
+        percent.textContent = Math.floor(p * 100) + '%';
+      };
+      const timer = setInterval(draw, 250);
+      draw();
+
+      const again = (reason, line = true) => {
+        if (over) return;
+        over = true;
+        clearInterval(timer);
+        let tries = line ? 0 : TRIES;
+        try {
+          const last = JSON.parse(sessionStorage.getItem(KEY));
+          if (last && Date.now() - last.at < 600000) tries = Math.max(tries, last.tries);
+          sessionStorage.setItem(KEY, JSON.stringify({ tries: tries + 1, at: Date.now() }));
+        } catch { tries = TRIES; }
+        if (tries < TRIES) {
+          label.textContent = say('loading.again', { n: tries + 1, total: TRIES });
+          setTimeout(() => location.reload(), 1500 * (tries + 1));
+          return;
+        }
+        try { sessionStorage.removeItem(KEY); } catch {}
+        const [words, button, detail] = help.children;
+        words.textContent = say(line ? 'loading.broken' : 'loading.stopped');
+        button.textContent = say('loading.tryAgain');
+        button.onclick = () => location.reload();
+        detail.textContent = [reason, ...lost.slice(0, 3)].filter(Boolean).join(' · ');
+        label.parentElement.classList.add('hidden');
+        help.classList.remove('hidden');
+        button.focus({ preventScroll: true });
+      };
+
+      window.deepSpaceBoot = {
+        at,
+        // The whole module graph is here and main.js has started.
+        begun() { begun = true; },
+        due(bytes) { due += bytes; },
+        got(bytes) { got += bytes; seen = performance.now(); },
+        done() { over = true; clearInterval(timer); },
+      };
+      // A module script reports neither which way it failed nor that it finished.
+      // The same module, imported once more, is the same instance and does both.
+      if (total) document.addEventListener('DOMContentLoaded', () => {
+        const main = document.querySelector('script[src*="src/main.js"]');
+        import(main.src).then(() => { try { sessionStorage.removeItem(KEY); } catch {} }, (error) => {
+          console.error('The game did not start:', error);
+          failure = String(error?.message ?? error);
+          if (begun) again(failure, /fetch|network|asset/i.test(failure));
+        });
+      });
+    })();
+  </script>
 
   <section data-i18n-aria="title.enterLabel" id="hero-splash" class="hidden" role="button" tabindex="0" aria-label="点击进入深空">
     <div class="title-card">

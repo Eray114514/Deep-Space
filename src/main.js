@@ -147,6 +147,7 @@ import { cropRect, PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
 import { onLanguageChange, say, t, words } from './i18n/index.js';
 import { localName } from './i18n/names.js';
 
+window.deepSpaceBoot?.begun();
 // Phones and tablets stop here until the player insists (#mobile-gate in index.html).
 if (window.deepSpaceGate) await window.deepSpaceGate;
 
@@ -10488,6 +10489,7 @@ function updateFrame(rafTs) {
     loadingProgress = 1;
     ui.setLoadingProgress(1);
     loadingCleared = true;
+    window.deepSpaceBoot?.done();
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
   } else if (!loadingCleared && (!arrival || arrival.ready) && Boolean(universe.system?.built)
@@ -10506,6 +10508,7 @@ function updateFrame(rafTs) {
     loadingProgress = 1;
     ui.setLoadingProgress(1);
     loadingCleared = true;
+    window.deepSpaceBoot?.done();
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
   }

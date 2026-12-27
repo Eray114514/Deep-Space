@@ -106,6 +106,14 @@ export default {
     'arrival.warp': '跃迁抵达',
 
     'loading.label': '加载中',
+    'loading.code': '正在下载程序 {n} / {total}',
+    'loading.slow': '网络较慢，还在下载 {n} / {total}',
+    'loading.assets': '正在下载 {got} / {total} MB',
+    'loading.prepare': '正在准备画面',
+    'loading.again': '下载中断，正在重试 {n} / {total}',
+    'loading.broken': '有文件没下载下来，多半是网络问题。已经下好的会留着，再试一次会接着下。',
+    'loading.stopped': '启动时出错了。请再试一次，还是不行就换成最新版的 Chrome 或 Edge。',
+    'loading.tryAgain': '再试一次',
     'loading.failed': '渲染准备失败，请刷新重试',
     'loading.title': '加载中',
 

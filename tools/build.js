@@ -37,13 +37,14 @@ await writeFile(join(OUT, 'src/geometry-catalog.js'),
 // where gzip halves most of them. Split and pack the assets with a loader that
 // understands the manifest. Fail here on a new unsupported oversize file.
 const assetParts = {};
-const partSize = 20 * 1024 * 1024;
+// Small enough that a cut line loses little, and that the parts arrive side by side.
+const partSize = 4 * 1024 * 1024;
 for await (const name of glob('assets/**/*', { cwd: OUT })) {
   const file = join(OUT, name);
   const { size } = await stat(file);
   const url = '/' + name.replaceAll('\\', '/');
   const large = size > 25 * 1024 * 1024;
-  if (!/^\/assets\/((station\/[^/]+|zhenhai\/zhenhai-[^/]+)\.(glb|bin)|halcyon\/halcyon\.glb|explorer\/explorer\.glb|rover\/[^/]+\.glb|virtual-geometry\/[a-f0-9]{32}\.glb)$/.test(url)) {
+  if (!/^\/assets\/((station\/[^/]+|zhenhai\/zhenhai-[^/]+)\.(glb|bin)|halcyon\/(halcyon\.glb|probe-[a-z]+\.hdr)|explorer\/explorer\.glb|rover\/[^/]+\.glb|virtual-geometry\/[a-f0-9]{32}\.glb)$/.test(url)) {
     if (large) throw new Error('No split asset loader for ' + url);
     continue;
   }
@@ -57,7 +58,7 @@ for await (const name of glob('assets/**/*', { cwd: OUT })) {
     const digest = createHash('sha256').update(part).digest('hex').slice(0, 16);
     const suffix = '.' + digest + '.bin';
     await writeFile(file + suffix, part);
-    parts.push({ url: url + suffix, offset, size: raw.length, ...(gzip && { gzip }) });
+    parts.push({ url: url + suffix, offset, size: raw.length, sent: part.length, ...(gzip && { gzip }) });
   }
   await rm(file);
 }
@@ -159,12 +160,14 @@ const isModuleUrl = ({ kind }) => kind !== 'worker';
 // One pass over the shipped src/ and vendor/: version relative URLs in place
 // and collect every three/addons/* entry the runtime can reach.
 const runtimeAddons = new Set(ADDON_ENTRIES);
+const shippedEdges = new Map();
 for (const [dir, workers] of [['src', true], ['vendor', false]]) {
   for await (const name of glob('**/*.js', { cwd: join(OUT, dir) })) {
     const file = join(OUT, dir, name);
     const original = await readFile(file, 'utf8');
     const { text, edges } = versionModule(original, file, { workers });
     if (text !== original) await writeFile(file, text, 'utf8');
+    shippedEdges.set(file, edges);
     for (const { value } of edges.filter(isModuleUrl)) {
       if (value.startsWith(ADDON_PREFIX)) runtimeAddons.add(stripQuery(value.slice(ADDON_PREFIX.length)));
     }
@@ -199,6 +202,7 @@ while (addonQueue.length) {
   const { text, edges } = versionModule(await readFile(source, 'utf8'), target);
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, text, 'utf8');
+  shippedEdges.set(target, edges);
   for (const { value } of edges.filter(isModuleUrl)) {
     let dep = null;
     if (isRelativeSpecifier(value)) {
@@ -243,10 +247,27 @@ const formattedImportMap = JSON.stringify(importMap, null, 2)
   .split('\n')
   .map((line) => `    ${line}`)
   .join('\n');
+// The loading card asks for all of these at once and counts them in.
+const openingModules = new Set(['src/i18n/boot.js', 'src/main.js']);
+for (const name of openingModules) {
+  const file = join(OUT, name), edges = shippedEdges.get(file);
+  if (!edges) throw new Error(`Build failed: ${name} is imported at the start but was not built.`);
+  for (const { kind, value } of edges) {
+    if (kind !== 'static') continue;
+    const target = isRelativeSpecifier(value)
+      ? relative(OUT, resolve(dirname(file), stripQuery(value)))
+      : stripQuery(imports[value] ?? imports[ADDON_PREFIX] + value.slice(ADDON_PREFIX.length)).slice(2);
+    openingModules.add(target.replaceAll('\\', '/'));
+  }
+}
 indexHtml = indexHtml.replace(
   importMapMatch[0],
   `<script type="importmap">\n${formattedImportMap}\n  </script>`,
 );
+const moduleSlot = 'const modules = [];';
+if (indexHtml.split(moduleSlot).length !== 2) throw new Error('Build failed: the loading card has no place for the list of modules.');
+indexHtml = indexHtml.replace(moduleSlot,
+  () => `const modules = ${JSON.stringify([...openingModules])}.map(name => name + "?v=${BUILD_VERSION}");`);
 // the entry module and the style sheets are named in index.html with the release number
 indexHtml = indexHtml.replaceAll(`?v=${pkg.version}"`, `?v=${BUILD_VERSION}"`);
 if (!indexHtml.includes(`src/main.js?v=${BUILD_VERSION}"`)) throw new Error('Build failed: the entry module is not versioned in index.html.');
@@ -266,6 +287,8 @@ for (const [file, dependency] of [
   }
 }
 
+// Without this page the host answers a missing file with index.html and 200.
+await writeFile(join(OUT, '404.html'), '<!doctype html><meta charset="utf-8"><title>404</title><p>404 · <a href="/">Deep Space</a></p>\n');
 await writeFile(join(OUT, 'build.json'), `${JSON.stringify({ version: BUILD_VERSION }, null, 2)}\n`);
 // Verify the actual output, including workers, nested deployments and class identity.
 await import('./three-importtest.js');
