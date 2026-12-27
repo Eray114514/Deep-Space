@@ -4,8 +4,8 @@
 import { DRIVE } from './flight-drive.js';
 import { t } from './i18n/index.js';
 
-const LOUD = 9;            // s the line under the name stays
-const LEARNT = 3;          // times used before that line is only for reminders
+const LOUD = 9;            // s the reading beside the name stays
+const LEARNT = 3;          // times used before it is only for reminders
 const SLOW = 12;           // s of crossing space the slow way before a reminder
 const SLOW_SPEED = 400;    // m/s
 const STORE = 'deepspace.cruised.v1';
@@ -18,28 +18,33 @@ function remember(uses) {
 }
 const share = v => Math.max(0, Math.min(1, v));
 
-/** What the key does now: { tone, say, note, level }, or null when it does nothing. */
-export function driveCall({ ctl, clearance = Infinity, goal = '' }) {
+/**
+ * What the key does now: { tone, say, note, level }, or null when it does nothing.
+ * `note` is a reading, { key?, text?, value?, unit? }, never a sentence. Seen
+ * from outside the ring names the boost key itself; on the `deck` nothing does.
+ */
+export function driveCall({ ctl, clearance = Infinity, goal = '', deck = false }) {
   const { voyage } = ctl, name = t('flight.cruise');
-  if (voyage) return voyage.flying ? null : { tone: 'charge', say: t('drive.callCancel'), note: '', level: share(voyage.charge) };
+  if (voyage) return voyage.flying ? null : { tone: 'charge', say: t('drive.callCancel'), note: null, level: share(voyage.charge) };
   if (ctl.cruise) {
-    return ctl.charge < 1 ? { tone: 'charge', say: t('drive.callCancel'), note: '', level: share(ctl.charge) }
-      : { tone: 'on', say: t('drive.callLeave'), note: ctl.fast ? '' : t('drive.holdFaster'), level: 1 };
+    return ctl.charge < 1 ? { tone: 'charge', say: t('drive.callCancel'), note: null, level: share(ctl.charge) }
+      : { tone: 'on', say: t('drive.callLeave'), note: deck && !ctl.fast ? { key: '[SHIFT]', text: t('hud.fast') } : null, level: 1 };
   }
   // A voyage climbs out by itself, from any height.
-  if (goal) return { tone: 'ready', say: t('drive.callGoal', { name: goal }), note: '', level: 1 };
-  if (ctl.fieldSpeed > 0) return { tone: 'off', say: name, note: '', level: share(ctl.fieldSpeed / DRIVE.cruiseLimit) };
+  if (goal) return { tone: 'ready', say: t('drive.callGoal', { name: goal }), note: null, level: 1 };
+  if (ctl.fieldSpeed > 0) return { tone: 'off', say: name, note: null, level: share(ctl.fieldSpeed / DRIVE.cruiseLimit) };
   if (clearance < DRIVE.takeover) {
-    return { tone: 'low', say: name, note: t('drive.needClear', { km: DRIVE.takeover / 1000 }), level: share(clearance / DRIVE.takeover) };
+    return { tone: 'low', say: name, note: { text: t('drive.needClear'), value: String(DRIVE.takeover / 1000), unit: 'km' }, level: share(clearance / DRIVE.takeover) };
   }
-  return { tone: 'ready', say: name, note: t('drive.gain'), level: 1 };
+  return { tone: 'ready', say: name, note: { value: String(DRIVE.cruiseLimit / 1000), unit: 'km/s' }, level: 1 };
 }
 
 /**
- * The name and the key are always there. The line under it says why, or why
- * not: each time that changes until the key has been used a few times, when it
- * was pressed in vain, and when a long way is being flown without it. `news`
- * goes up by one whenever the instrument should draw the eye.
+ * The name and the key are always there. The reading beside them, what it
+ * gives or what it waits for, comes each time that changes until the key has
+ * been used a few times, when it was pressed in vain, and when a long way is
+ * being flown without it. `news` goes up by one whenever the instrument should
+ * draw the eye.
  */
 export class DriveTeller {
   constructor(uses = remembered(), keep = remember) {
@@ -66,7 +71,7 @@ export class DriveTeller {
       if (tone === 'on') this.keep(++this.uses);
       if (tone === 'on' || goal) { this.slow = 0; this.patience = SLOW; }
       this.until = this.uses < LEARNT || tone === 'on' && this.uses === LEARNT ? now + LOUD : 0;
-      if (tone === 'ready' && (goal || this.tone === 'low' || this.until)) this.news++;
+      if (tone === 'ready' && (goal || this.tone === 'low' || this.until) || tone === 'on' && this.until) this.news++;
       this.tone = tone;
       this.goal = goal;
     }
@@ -78,6 +83,6 @@ export class DriveTeller {
         this.news++;
       }
     }
-    return { ...call, note: now < this.until ? call.note : '', news: this.news };
+    return { ...call, note: now < this.until ? call.note : null, news: this.news };
   }
 }

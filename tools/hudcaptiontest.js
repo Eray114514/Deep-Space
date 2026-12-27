@@ -193,19 +193,20 @@ for (let i = 0; i < 40; i++) {
   for (let use = 1; use <= 3; use++) {
     assert.deepEqual(at({}, { cruise: true, charge: .4 }), ['charge', 40]);
     const on = say({}, { cruise: true, charge: 1 });
-    assert.ok(on.tone === 'on' && on.note, 'how to go faster still');
-    assert.equal(say({}, { cruise: true, charge: 1, fast: true }).note, '', 'not while it is being done');
+    assert.ok(on.tone === 'on' && !on.note, 'the ring names the boost key itself');
+    assert.ok(say({ deck: true }, { cruise: true, charge: 1 }).note.key, 'on the deck nothing else does');
+    assert.equal(say({ deck: true }, { cruise: true, charge: 1, fast: true }).note, null, 'not while it is being held');
     assert.equal(kept, use);
     assert.deepEqual(at({}, { fieldSpeed: DRIVE.cruiseLimit / 2 }), ['off', 50]);
   }
-  assert.equal(say().note, '', 'learnt by now');
-  assert.equal(say({ clearance: 900 }).note, '');
+  assert.equal(say().note, null, 'learnt by now');
+  assert.equal(say({ clearance: 900 }).note, null);
   teller.refused();
   assert.ok(say({ clearance: 900 }).note, 'pressed in vain, it says why');
 
   say({}, {}, 20);
   const quiet = say().news;
-  for (let s = 0; s < 11; s++) assert.equal(say({ speed: 1500 }, {}, 1).note, '');
+  for (let s = 0; s < 11; s++) assert.equal(say({ speed: 1500 }, {}, 1).note, null);
   let reminded = null;
   for (let s = 0; s < 3; s++) reminded = say({ speed: 1500 }, {}, 1);
   assert.ok(reminded.note && reminded.news === quiet + 1, 'a long way flown slowly brings the reminder back');
@@ -215,7 +216,5 @@ for (let i = 0; i < 40; i++) {
   assert.equal(at({ goal: '居里星' }, { voyage: { flying: false, charge: .5 } })[0], 'charge');
   assert.equal(say({}, { voyage: { flying: true, charge: 1 } }), null, 'under way the corner has the key');
   assert.equal(teller.update(.1, null), null);
-  const ratio = DRIVE.cruiseLimit / DRIVE.boostLimit;
-  assert.ok(ratio >= 20 && ratio < 25, `the words promise twenty times, it is ${ratio.toFixed(1)}`);
 }
 console.log(`HUD captions: ${stars.length} stars sampled, ${seen.size} kinds of world, ground section ${(spent / count).toFixed(2)} ms, steepest ${steepest.toFixed(0)}°`);

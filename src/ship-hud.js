@@ -502,12 +502,15 @@ export class ShipHUD {
       if (call) stage.dataset.drive = call.tone; else delete stage.dataset.drive;
       document.getElementById('ship-hud-key-g').classList.toggle('is-on', call?.tone === 'charge' || call?.tone === 'on');
       this.nameBoost();
+      stage.classList.remove('drive-news');
     }
-    if (driveNote.dataset.text !== (call?.note || '')) {
-      driveNote.dataset.text = call?.note || '';
-      driveNote.classList.toggle('is-up', !!call?.note);
+    const note = call?.note, said = note ? Object.values(note).join(' ') : '';
+    if (driveNote.dataset.said !== said) {
+      driveNote.dataset.said = said;
+      driveNote.classList.toggle('is-up', !!note);
       // What is leaving keeps its words while it fades.
-      if (call?.note) driveNote.innerHTML = formatPrompt(call.note);
+      if (note) driveNote.firstElementChild.innerHTML = formatPrompt(note.key) + (note.text ? `<span>${note.text}</span>` : '')
+        + (note.value ? `<b>${note.value}</b><small>${note.unit}</small>` : '');
     }
     if (!call) return;
     driveLabel.classList.toggle('no-key', !key);
@@ -521,7 +524,7 @@ export class ShipHUD {
   }
 
   /** The key glyphs changed. */
-  redrawDrive() { if (this.driveNote) this.driveNote.dataset.text = ''; }
+  redrawDrive() { if (this.driveNote) this.driveNote.dataset.said = ''; }
 
   // The boost key does something else on the flight deck, and at cruise.
   nameBoost() {

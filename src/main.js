@@ -10238,7 +10238,7 @@ function updateFrame(rafTs) {
   // A pulse is over in a moment; the key stands where it stood.
   if (!pulseBurst) {
     ui.shipHud.setDriveCall(driveTeller.update(dt, showDrive && spaceCtl.enabled ? { ctl: spaceCtl, clearance: driveClear(),
-      goal: voyageNav.goal ? localName(voyageNav.goal.label) : '', speed: spd } : null), !touchHints);
+      goal: voyageNav.goal ? localName(voyageNav.goal.label) : '', speed: spd, deck: shipView.isCockpit() } : null), !touchHints);
   }
   ui.setFlightTelemetry({
     speed: spd,

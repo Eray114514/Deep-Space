@@ -120,7 +120,7 @@ function fly(readings, corner = CORNERS.cruise, deck = false, name = '') {
   let last = performance.now();
   const teller = new DriveTeller(corner.uses ?? 3, () => {});
   const drive = { ctl: corner.drive ?? { ...IDLE, voyage: corner.voyage ? { flying: name !== 'spool', charge: .43 } : null },
-    clearance: corner.altitude ?? Infinity, goal: corner.course ? localName('居里星') : '', speed: 0 };
+    clearance: corner.altitude ?? Infinity, deck, goal: corner.course ? localName('居里星') : '', speed: 0 };
   const lens = { projectionMatrix: { elements: [0, 0, 0, 0, 0, 1.81] } }, bow = new Vector3(0, 0, -readings.speed);
   const tick = now => {
     ui.shipHud.setDriveCall(teller.update((now - last) / 1000, drive));
