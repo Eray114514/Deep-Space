@@ -164,8 +164,18 @@ try {
 
   await page.setViewportSize({ width: 1920, height: 1016 });
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
+  // Let the flight loop consume the change in the planet's reference
+  // frame before positioning the ship relative to the new ephemeris.
+  async function changeTime(hours) {
+    const sequence = await page.evaluate(value => {
+      NMS.setTime(value);
+      return NMS._pipeline.frameState.sequence;
+    }, hours);
+    await page.waitForFunction(first => NMS._pipeline.frameState.sequence - first >= 2,
+      sequence, { timeout: 90000 });
+  }
+  await changeTime(127.2);
   await page.evaluate(() => {
-    NMS.setTime(127.2);
     NMS.shipVisible(false);
     const pose = {
       dir: [0.9927209350444639, 0.1, -0.06712037786280275],
@@ -180,6 +190,7 @@ try {
     const planet = NMS._planet(0);
     const altitude = cloudPass.previousCamera.length() - planet.R;
     return altitude > 13000 && altitude < 16000 && cloudPass.settleFrames === 0
+      && planet.weatherStream.ready && !planet.weatherStream.held
       && Math.abs(planet.cloudShadowTex.userData.weatherAtlas.hours - 127.2) < 0.001;
   }, null, { timeout: 90000 });
   // Only presented frames rebuild the history after a teleport. A fixed
@@ -194,7 +205,8 @@ try {
   // Average over multiple updrafts to distinguish screen-aligned bands from folds.
   const windows = [
     [145, 158, true, 1635, 282], [190, 410, true, 1560, 389],
-    [295, 665, true, 1355, 298], [475, 340, true, 1060, 430],
+    // Include the bright shoulder above the last bank, across jitter phases.
+    [295, 605, true, 1355, 358], [475, 340, true, 1060, 430],
   ];
   for (const [left, top, transition, span = 100, height = 80] of windows) {
     const rows = [];
@@ -216,59 +228,83 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS: distant cloud lighting is free of visible step bands at 13.8 km');
 
-  // In this orbital view the central crop contains both clear ocean gaps
-  // and a dense bank. Measure transmission before bloom and tone mapping.
-  const hours = 53.039775160270636;
-  await page.evaluate(hours => {
-    NMS.setTime(hours);
-    NMS.teleport(0, 271000 / NMS._planet(0).R, {
-      dir: [0.879267036107751, -0.017137202507462552, 0.47602079314301904],
-    });
-    NMS.shipVisible(false);
-  }, hours);
-  await page.waitForFunction(hours => {
-    const { cloudPass } = NMS._pipeline;
-    const planet = NMS._planet(0);
-    return Math.abs(cloudPass.previousCamera.length() - planet.R - 271000) < 10
-      && cloudPass.settleFrames === 0
-      && Math.abs(planet.cloudShadowTex.userData.weatherAtlas.hours - hours) < 0.001;
-  }, hours, { timeout: 90000 });
-  const gaps = await page.evaluate(async () => {
-    const { cloudPass } = NMS._pipeline;
-    for (let frame = 0; frame < 48; frame++) await new Promise(requestAnimationFrame);
-    const target = cloudPass.history[cloudPass.historyIndex];
-    const { fromHalfFloat } = NMS._THREE.DataUtils;
-    // Cover the central 63% of the width and 60% of the height in Ultra.
-    // Align half-float RGBA rows to the 256-byte readback boundary.
-    const width = Math.round(target.width * 0.63 / 32) * 32;
-    const height = Math.round(target.height * 0.60);
-    const pixels = await NMS._renderer.readRenderTargetPixelsAsync(target,
-      Math.floor((target.width - width) / 2), Math.floor((target.height - height) / 2), width, height);
-    const alpha = new Float32Array(width * height);
-    for (let i = 0; i < alpha.length; i++) alpha[i] = 1 - fromHalfFloat(pixels[i * 4 + 3]);
-    let clear = 0, opaque = 0, flecks = 0, count = 0;
-    // A disconnected fleck stands out against a mostly clear ring.
-    // Cloud edges with opaque neighbours should not count.
-    for (let y = 6; y < height - 6; y++) {
-      for (let x = 6; x < width - 6; x++) {
-        const i = y * width + x;
-        count++;
-        if (alpha[i] < 0.02) clear++;
-        if (alpha[i] > 0.9) opaque++;
-        if (alpha[i] < 0.12) continue;
-        let ring = 0;
-        for (const dy of [-5, 0, 5]) {
-          for (const dx of [-5, 0, 5]) {
-            if (dx || dy) ring += alpha[i + dy * width + dx];
+  // The original coastline now holds scattered cumuli. Keep that view
+  // and check the dense bank separately, before bloom or tone mapping.
+  await page.setViewportSize({ width: 1920, height: 1040 });
+  const orbitHour = 53.039775160270636;
+  await changeTime(orbitHour);
+  async function orbitalCoverage(dir) {
+    await page.evaluate(dir => {
+      NMS.teleport(0, 271000 / NMS._planet(0).R, { dir });
+      NMS.shipVisible(false);
+    }, dir);
+    await page.waitForFunction(hours => {
+      const { cloudPass } = NMS._pipeline;
+      const planet = NMS._planet(0);
+      return Math.abs(cloudPass.previousCamera.length() - planet.R - 271000) < 10
+        && cloudPass.settleFrames === 0
+        && planet.weatherStream.ready && !planet.weatherStream.held
+        && cloudPass.volume.relief.charts.every(c => c.now && !c.next && c.due <= 0)
+        && Math.abs(planet.cloudShadowTex.userData.weatherAtlas.hours - hours) < 0.001;
+    }, orbitHour, { timeout: 90000 });
+    const start = await page.evaluate(() => NMS._pipeline.frameState.sequence);
+    await page.waitForFunction(first => NMS._pipeline.frameState.sequence - first >= 48,
+      start, { timeout: 90000 });
+    return page.evaluate(async () => {
+      const { cloudPass } = NMS._pipeline;
+      const target = cloudPass.history[cloudPass.historyIndex];
+      const { fromHalfFloat } = NMS._THREE.DataUtils;
+      // Cover the central 63% of the width and 60% of the height in Ultra.
+      // Align half-float RGBA rows to the 256-byte readback boundary.
+      const width = Math.round(target.width * 0.63 / 32) * 32;
+      const height = Math.round(target.height * 0.60);
+      const pixels = await NMS._renderer.readRenderTargetPixelsAsync(target,
+        Math.floor((target.width - width) / 2), Math.floor((target.height - height) / 2), width, height);
+      const alpha = new Float32Array(width * height);
+      for (let i = 0; i < alpha.length; i++) alpha[i] = 1 - fromHalfFloat(pixels[i * 4 + 3]);
+      let clear = 0, opaque = 0, flecks = 0, count = 0;
+      // A disconnected fleck stands out against a mostly clear ring.
+      // Cloud edges with opaque neighbours should not count.
+      for (let y = 6; y < height - 6; y++) {
+        for (let x = 6; x < width - 6; x++) {
+          const i = y * width + x;
+          count++;
+          if (alpha[i] < 0.02) clear++;
+          if (alpha[i] > 0.9) opaque++;
+          if (alpha[i] < 0.12) continue;
+          let ring = 0;
+          for (const dy of [-5, 0, 5]) {
+            for (const dx of [-5, 0, 5]) {
+              if (dx || dy) ring += alpha[i + dy * width + dx];
+            }
           }
+          if (ring < 8 * 0.12 && alpha[i] > ring / 8 + 0.10) flecks++;
         }
-        if (ring < 8 * 0.12 && alpha[i] > ring / 8 + 0.10) flecks++;
       }
-    }
-    return { clear: clear / count, opaque: opaque / count, flecks: flecks / count };
-  });
+      // A dense lobe in the lower left of the second crop and the
+      // clear water beyond it are distinct regions of the picture.
+      // Measure the core locally, the gaps and isolated flecks across
+      // the entire view. Coordinates are relative to the readback.
+      if (width !== 1216 || height !== 624) throw new Error('Unexpected cloud readback size');
+      let core = 0;
+      for (let y = 432; y < 624; y++) {
+        for (let x = 32; x < 288; x++) {
+          if (alpha[y * width + x] > 0.9) core++;
+        }
+      }
+      return { clear: clear / count, opaque: opaque / count, flecks: flecks / count, core: core / (256 * 192) };
+    });
+  }
+
+  const coast = await orbitalCoverage([0.879267036107751, -0.017137202507462552, 0.47602079314301904]);
+  console.log({ coast });
+  assert.ok(coast.clear > 0.5 && coast.clear < 0.8, 'Expected broken low clouds at the coast');
+  assert.ok(coast.flecks < 0.015, 'Too many isolated fragments in the scattered coastal field');
+  assert.ok(coast.opaque > 0.002 && coast.opaque < 0.03, 'Expected isolated opaque cores');
+  const gaps = await orbitalCoverage([-0.2685409522713371, 0.8311495743062888, -0.4869046539967332]);
   console.log(gaps);
-  assert.ok(gaps.opaque > 0.21, 'The fixture must retain the dense bank');
+  assert.ok(gaps.opaque > 0.065, 'The orbital bank has lost its extent');
+  assert.ok(gaps.core > 0.21, 'The fixture must retain the dense bank');
   assert.ok(gaps.clear > 0.19, 'A thin sheet is filling the gaps between cloud banks');
   assert.ok(gaps.flecks < 0.007, 'Isolated cloud samples are visible in clear gaps');
   assert.deepEqual(errors, []);
