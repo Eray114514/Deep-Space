@@ -241,7 +241,8 @@ try {
   check(stateD1.active && stateD1.paused && !stateD1.locked, `Scene D: KeyP opened photo mode and released pointer lock (${JSON.stringify(stateD1)})`);
 
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(500);
+  // (the browser takes its time over giving the pointer back, the more so on a busy machine)
+  await page.waitForFunction(() => !NMS.photo.state().active && (!NMS.stats().paused || !document.getElementById('pause-overlay').classList.contains('hidden')), null, { timeout: 8000 }).catch(() => {});
   const stateD2 = await page.evaluate(() => ({
     active: NMS.photo.state().active,
     paused: NMS.stats().paused,

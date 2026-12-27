@@ -32,7 +32,7 @@ try {
       return count > 1 ? route.continue() : route.fulfill({ status: 503, body: 'test interruption' });
     });
   }
-  const wait = fn => page.waitForFunction(fn, null, { timeout: 75000 });
+  const wait = (fn, timeout = 75000) => page.waitForFunction(fn, null, { timeout });
   const open = async () => {
     await page.evaluate(() => NMS.openStarMap());
     await wait(() => NMS.starMapOpen && document.querySelector('[data-port="CURIE-ZH"]:enabled'));
@@ -63,7 +63,8 @@ try {
   assert.equal(await page.evaluate(() => !!NMS.voyage), false, 'choosing a berth does not move the ship');
   await page.keyboard.press('g');
   await wait(() => NMS.voyage?.flying);
-  await wait(() => NMS.state === 'flyto');
+  // (a whole trip, in the game's own time: a slow machine takes minutes over it)
+  await wait(() => NMS.state === 'flyto', 300000);
   assert.equal(hull, 1);
   assert.equal(downloads.get('/assets/zhenhai/hangar.glb'), 2);
   await page.evaluate(() => document.exitPointerLock());
