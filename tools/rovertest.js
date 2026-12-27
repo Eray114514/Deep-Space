@@ -5,6 +5,8 @@ import { Chassis, RADIUS } from '../src/rover/chassis.js';
 import { GroundPatch } from '../src/rover/patch.js';
 import { BEND, SNAP, STAND, TreeStrikes, UPROOT } from '../src/vegetation/tree-strikes.js';
 import { carMeets } from '../src/vegetation/car-hull-shape.js';
+import { Ride } from '../src/rover/ride.js';
+import { portRoverDust, portRoverMarker, portRoverShade } from '../src/webgpu/world/materials/rover-fx-wgsl.js';
 
 const flat = () => 0;
 const make = (height, extra = {}) => new Chassis({ height, trunks: [], ...extra });
@@ -208,5 +210,21 @@ for (const [height, trunkRadius, fast, kinds, keeps] of [
   assert.ok(deep < (trunkRadius < .1 ? 1.2 : .1), `the stems keep out of the car: ${deep} s`);
   // (she drives towards -z) struck off, the foot is knocked on and the crown comes down behind it; leaned on, it goes over before her
   for (const [kind, z] of lay.values()) if (kind === SNAP) assert.ok(z > .5, `turned over backwards: ${z}`); else if (kind === UPROOT) assert.ok(z < -.5, `leaned over forwards: ${z}`);
+}
+
+// The wheel of the mouse: nearer and further from behind, between two ends, and held at the usual distance on the way.
+{
+  const ride = new Ride({}), turn = (n, by) => { for (let i = 0; i < n; i++) ride.stretch(by); return ride.zoomTo; };
+  const far = turn(30, 120), near = turn(60, -120);
+  assert.ok(far > 2 && near < .7 && near > .5, `${near} to ${far}`);
+  ride.zoomTo = 1.1; ride.stretch(-240); assert.equal(ride.zoomTo, 1, 'stops at the usual on the way in');
+  ride.stretch(-120); assert.ok(ride.zoomTo < 1, 'and goes on from there');
+  ride.stretch(1e6); assert.ok(ride.zoomTo <= 1.1, 'one mad turn is not the whole way');
+}
+
+// What is laid over the ground leaves on record what the ground is: or the air lights the whole sheet as if nothing were there.
+for (const port of [portRoverShade, portRoverMarker, portRoverDust]) {
+  const material = { uniforms: {}, userData: {} }; port(material);
+  assert.ok(material.userData.wgslWorld.state.decal, `${port.name} is a decal`);
 }
 console.log('rover: ok, wheel', RADIUS);

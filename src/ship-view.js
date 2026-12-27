@@ -544,6 +544,7 @@ export class ShipView {
   resetZoom({ immediate = false } = {}) {
     this.fpZoomTarget = 1;
     this.chaseZoomTarget = 1;
+    this.onResetZoom?.();
     if (immediate) {
       this._fpZoom = 1;
       this._chaseZoom = 1;

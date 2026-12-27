@@ -2130,6 +2130,9 @@ shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && !radioUI
   || (shipView.isCockpit() && (state === 'warp' || state === 'landed' || state === 'takeoff' || state === 'landing'))
 );
 shipView.canResetZoom = canUseViewZoom;
+shipView.onResetZoom = () => { if (motorPool) motorPool.ride.zoomTo = 1; };
+/** The rover is driven and seen from behind: the wheel sets how far. From its seat it is a lens, as everywhere. */
+function roverFromBehind() { return state === 'walk' && motorPool?.ride.stage === 'drive' && motorPool.ride.view === 'chase'; }
 // Only G looks ahead for a clear acceleration corridor. The mechanical
 // engines never read the distance to the station.
 let cruiseFrame = null;
@@ -2161,6 +2164,7 @@ spaceCtl.canMouseBoost = () => !shipView.rmbLookActive();
 spaceCtl.steerScale = () => (shipView.isCockpit() ? shipView.fpLookScale() : 1);
 spaceCtl.onWheel = (e) => {
   if (!canUseViewZoom()) return false;
+  if (roverFromBehind()) { motorPool.ride.stretch((e.deltaY || 0) * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 120 : 1)); return true; }
   const mode = (state === 'hangar' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || shipView.isCockpit())
     ? 'fp'
     : 'chase';
@@ -2631,7 +2635,7 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && state === 'landing' && !paused && (e.code === 'KeyL' || e.code === 'KeyV')) landingHurried = true;
   else if (!e.repeat && e.code === 'KeyL' && !(state === 'walk' && motorPool?.lights())) tryLand({ hover: e.shiftKey });
   if (!e.repeat && e.code === 'KeyY' && state === 'walk' && !paused) motorPool?.call(state);
-  if (!e.repeat && e.code === 'KeyV' && state === 'walk' && !paused) motorPool?.view();
+  if (!e.repeat && e.code === 'KeyV' && state === 'walk' && !paused && motorPool?.view()) shipView.fpZoomTarget = 1;
   if (!e.repeat && e.code === 'Space' && state === 'hangar' && !paused) {
     e.preventDefault();
     jumpOnDeck();
@@ -2649,7 +2653,7 @@ window.addEventListener('keydown', (e) => {
     skydiveCtl.deployParachute({ automatic: false });
   }
   if (!e.repeat && (e.code === 'Backspace' || e.code === 'Digit0' || e.code === 'Numpad0') && canUseViewZoom()) {
-    if (shipView.isFirstPersonZoomed() || shipView.isChaseZoomed()) {
+    if (shipView.isFirstPersonZoomed() || shipView.isChaseZoomed() || roverFromBehind()) {
       shipView.resetZoom();
     }
   }
@@ -5280,6 +5284,7 @@ function updateMotorPool(dt) {
   const aboard = motorPool.aboard && state === 'walk';
   if (aboard) ui.setCrosshair(false);
   else if (roverScene.aboard && state === 'walk' && !paused) ui.setCrosshair(true);
+  if (roverScene.aboard !== aboard) shipView.fpZoomTarget = 1;
   roverScene.aboard = aboard;
   // in the cab its own instruments say it all
   roverScene.dash = aboard && motorPool.ride.view === 'cab';
@@ -9172,6 +9177,11 @@ function updateFrame(rafTs) {
     const skydiveRate = shipView.isFirstPersonZoomed() ? 16 : 7.5;
     camera.fov += (skydiveTarget - camera.fov) * (1 - Math.exp(-dt * skydiveRate));
     camera.updateProjectionMatrix();
+  } else if (state === 'walk' && motorPool?.aboard) {
+    // (on foot the lens is the weapons', which are put away in here)
+    const { ride } = motorPool, lens = ride.view === 'cab' ? shipView.fpZoom : 1;
+    camera.fov += (applyOpticalZoomFov(BASE_FOV + ride.fov, lens) - camera.fov) * (1 - Math.exp(-dt * (shipView.isFirstPersonZoomed() ? 16 : 5)));
+    camera.updateProjectionMatrix();
   } else if (state === 'space' || state === 'hangar' || state === 'shipwalk' || state === 'landed' || state === 'landing' || state === 'takeoff') {
     const riftFov = riftRoute && !riftRoute.arrived ? riftPortal.open.flash * 3.0 : 0;
     const fpLens = state === 'hangar' || shipView.shipwalk || shipView.isCockpit();
@@ -9964,7 +9974,10 @@ function updateFrame(rafTs) {
     : '';
   ui.setInteractPrompt(interactText);
   let zoomText = '';
-  if (!paused && canUseViewZoom()) {
+  if (!paused && canUseViewZoom() && roverFromBehind()) {
+    const { zoom } = motorPool.ride;
+    if (Math.abs(zoom - 1) > .03) zoomText = `${t('zoom.distance')} <b>${zoom.toFixed(2)}×</b> · ${t('zoom.reset')}`;
+  } else if (!paused && canUseViewZoom()) {
     const fpMode = state === 'hangar' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || shipView.isCockpit();
     if (fpMode && shipView.fpZoom > 1.03) {
       zoomText = `${t('zoom.view')} <b>${shipView.fpZoom.toFixed(1)}×</b> · ${t('zoom.reset')}`;

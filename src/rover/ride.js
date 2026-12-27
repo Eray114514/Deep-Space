@@ -9,6 +9,7 @@ const { clamp, lerp, smoothstep, smootherstep, damp } = THREE.MathUtils;
 const CAB_PITCH = -.17;                         // the look from the seat takes in the wheel and the instruments
 const IN = 2.1, OUT = 1.7;                      // seconds to climb in, and out
 const STAND = { x: 2.35, z: -.62 };             // where one stands at a door
+const AWAY = { nearest: .6, furthest: 2.6, notch: .0012, detent: .045 };   // the wheel of the mouse, as shares of the usual distance
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const V = THREE.Vector3, Q = THREE.Quaternion;
 const _p = new V(), _d = new V(), _u = new V(), _e = new V(), _n = new V(), _r = new V(), _q = new Q(), _q2 = new Q(), _m = new THREE.Matrix4();
@@ -25,6 +26,7 @@ export class Ride {
     this.trail = 0; this.pivot = new V(); this.reach = 8.6; this.level = new Q(); this.speedWas = 0; this.surge = 0;
     this.from = { local: new V(), quat: new Q() };
     this.fov = 0;
+    this.zoom = this.zoomTo = 1;                // how far behind, over the usual
   }
 
   get aboard() { return this.stage !== null; }
@@ -49,6 +51,14 @@ export class Ride {
   }
 
   toggle() { this.view = this.view === 'cab' ? 'chase' : 'cab'; this.settle(); return this.view; }
+  /** The wheel turned by `delta` (pixels): nearer or further, from behind. The usual distance holds it a little. */
+  stretch(delta) {
+    const was = this.zoomTo, { nearest, furthest, notch, detent } = AWAY;
+    let to = clamp(was * Math.exp(clamp(delta, -240, 240) * notch), nearest, furthest);
+    if (was > 1 && to <= 1 + detent || was < 1 && to >= 1 - detent) to = 1;
+    this.zoomTo = to;
+  }
+
   settle() { this.fresh = true; this.off = 0; this.idle = 9; this.walk.pitch = this.view === 'cab' ? CAB_PITCH : -.17; this.told = this.walk.yaw; }
 
   /** What the player asks for, into `input`. */
@@ -129,13 +139,15 @@ export class Ride {
     walk.frame(_u, _e, _n);
     _d.set(0, 0, -1).applyQuaternion(hull.quat);
     const heading = Math.atan2(_d.dot(_e), _d.dot(_n));
-    if (this.fresh) { this.trail = heading; this.pivot.copy(hull.local); this.reach = 8.6; }
+    if (this.fresh) { this.trail = heading; this.pivot.copy(hull.local); }
     this.trail = wrap(this.trail + wrap(heading - this.trail) * (1 - Math.exp(-dt * (hull.speed < -.5 ? 1.2 : 3.6))));
     // what the springs do to the hull is seen on the hull, not on the picture
     const rise = _p.copy(hull.local).sub(this.pivot).dot(_u);
     this.pivot.copy(hull.local).addScaledVector(_u, -rise * Math.exp(-dt * 7));
     const yaw = this.trail + this.off, cp = Math.cos(walk.pitch), ahead = _d.copy(_n).multiplyScalar(Math.cos(yaw) * cp).addScaledVector(_e, Math.sin(yaw) * cp).addScaledVector(_u, Math.sin(walk.pitch));
-    const want = 8.3 + Math.min(2.4, Math.abs(hull.speed) * .075) + clamp(this.surge * .09, -.5, .8);
+    const zoom = this.fresh ? this.zoomTo : damp(this.zoom, this.zoomTo, 14, dt);
+    this.reach *= zoom / this.zoom; this.zoom = zoom;
+    const want = (8.3 + Math.min(2.4, Math.abs(hull.speed) * .075)) * zoom + clamp(this.surge * .09, -.5, .8);
     const root = _r.copy(this.pivot).addScaledVector(_u, 1.95);
     let free = want;
     for (let s = 1.6; s <= want + .01; s += .85) if (hull.height(_p.copy(root).addScaledVector(ahead, -s)) < .45) { free = Math.max(3.6, s - .85); break; }
