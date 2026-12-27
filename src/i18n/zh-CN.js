@@ -958,6 +958,8 @@ export default {
     'port.docking': '自动进港',
 
     'rover.promptSend': '[F] 送到这里 · [Y] 取消',
+    'rover.promptSpare': '[F] 送到最近的空地 · {distance} m · [Y] 取消',
+    'rover.nowhere': '附近落不了车 · 往开阔处走一段再叫',
     'rover.promptBoard': '[F] 上车',
     'rover.promptLeave': '[F] 下车',
     'rover.why.steep': '坡太陡，车停不稳',

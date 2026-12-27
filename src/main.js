@@ -6849,9 +6849,9 @@ function updateWalkHud(dt) {
     shipMark.act = key ? `[T] ${t('walk.callShip')}` : '';
     marks.ship = seenFromLens(shipMark, 7);
   }
-  const roverFar = aboard ? 0 : motorPool?.distanceTo(planet, walkCtl.posLocal) ?? Infinity;
-  if (roverFar > 14 && Number.isFinite(roverFar)) {
-    planet.localPositionToWorld(motorPool.stand.local, roverMark.eye);
+  const roverSpot = aboard ? null : motorPool?.spot(planet), roverFar = roverSpot?.distanceTo(walkCtl.posLocal) ?? 0;
+  if (roverFar > 14) {
+    planet.localPositionToWorld(roverSpot, roverMark.eye);
     roverMark.distance = roverFar;
     roverMark.act = rover === 'bring' ? `[Y] ${t('walk.bringRover')}` : '';
     marks.rover = seenFromLens(roverMark, 3.2);

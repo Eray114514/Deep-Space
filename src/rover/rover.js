@@ -26,6 +26,8 @@ const UP = new V(0, 1, 0), RIGHT = new V(1, 0, 0);
 const REACH_DOOR = 1.5;                         // how near a door one has to stand
 const STEEP = 33, NEAREST = 7, FURTHEST = 42;   // degrees; metres from the player a pad may be
 const DRIVES = 420;                             // metres it comes by itself
+const SEEK = 170, LOOKS = 260;                  // metres about the walker a clearing is looked for, and heights read for it in a frame
+const room = (r) => (r > .14 ? 7.6 : 4.6) + r;  // from the middle of a pad to a trunk so thick: the hoist comes down between the crowns
 const PODS = [[3.35, .24, 3.15], [-3.35, .24, 3.15], [3.35, .24, -3.15], [-3.35, .24, -3.15]];
 const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _q = new Q(), _q2 = new Q(), _m = new M(), _m2 = new M();
 
@@ -50,6 +52,9 @@ export class MotorPool {
     this.site = { good: false, why: '', local: new V(), ahead: new V() };
     this.patch = new GroundPatch({ rocks, trees: flora, struck });
     this.survey = new GroundPatch({ rocks, trees: flora, struck });
+    this.scout = new GroundPatch({ rocks, trees: flora, struck });
+    this.search = null;                         // for the nearest clearing, while a place is being picked
+    this.spare = null;                          // that clearing: { local, ahead }
     this.chassis = new Chassis(this.patch);
     this.pilot = new Pilot();
     this.ride = new Ride(walk);
@@ -110,6 +115,7 @@ export class MotorPool {
     if (this.walk.planet.isGasGiant || this.walk.planet.landable === false) return false;
     if (this.flight && !this.flight.leaving) { this.say('rover.busy'); return true; }
     this.picking = !this.picking;
+    this.search = this.spare = null;
     if (this.picking) this.cue('ui');
     return true;
   }
@@ -117,9 +123,10 @@ export class MotorPool {
   /** The key that agrees. */
   confirm() {
     if (!this.picking) return false;
-    if (!this.site.good) { this.audio.cue('denied'); return true; }
+    const to = this.site.good ? this.site : this.spare;
+    if (!to) { this.audio.cue('denied'); return true; }
     this.picking = false;
-    this.send(this.site.local.clone(), this.site.ahead.clone());
+    this.send(to.local.clone(), to.ahead.clone());
     return true;
   }
 
@@ -164,6 +171,56 @@ export class MotorPool {
     this.marker.lay(survey);
   }
 
+  /**
+   * The nearest place it could be set down, looked for a little every frame in
+   * rings about the walker: deep in a wood or on a hillside there may be none in
+   * sight, and whoever has left it behind must still be able to have it back.
+   */
+  #seek() {
+    const { walk, scout } = this, { planet, posLocal } = walk;
+    let { search } = this;
+    if (!search || search.planet !== planet || search.from.distanceTo(posLocal) > 15) {
+      const up = posLocal.clone().normalize(), east = new V(), north = new V(), { flora } = this;
+      walk.frame(up, east, north);
+      search = this.search = { planet, from: posLocal.clone(), up, east, north, yaw: walk.yaw, r: NEAREST + 3, i: 0, over: false, trunks: [] };
+      this.spare = null;
+      if (flora?.field?.nearby && flora.planet === planet && flora.field.cells?.length) {
+        const kinds = flora.speciesForField(planet);
+        for (const plant of flora.field.nearby(posLocal, SEEK + 9, 1, flora.density)) {
+          const r = (kinds[plant.species]?.trunkRadius ?? .3) * plant.width;
+          if (r > .075 && !this.struck?.poseOf(plant.id)) search.trunks.push({ at: plant.root, near: room(r) ** 2 });
+        }
+      }
+    }
+    for (let looks = 0, tries = 0; !this.spare && !search.over && looks < LOOKS && tries < 200; tries++) {
+      const { up, east, north, r } = search, n = Math.ceil(2 * Math.PI * r / (6 + .04 * r)), i = search.i;
+      // first the way they look, then to either side of it
+      const a = search.yaw + (i & 1 ? 1 : -1) * Math.ceil(i / 2) * 2 * Math.PI / n;
+      if (++search.i >= n) { search.i = 0; search.r += 6; search.over = search.r > SEEK; }
+      const flat = _a.copy(north).multiplyScalar(Math.cos(a)).addScaledVector(east, Math.sin(a)), over = (x, z, out) => planet.surfaceRadius(out.copy(at).addScaledVector(east, x).addScaledVector(north, z).normalize());
+      const at = _b.copy(up).multiplyScalar(search.from.length()).addScaledVector(flat, r), level = planet.surfaceRadius(_c.copy(at).normalize());
+      looks++;
+      if (planet.hasLiquid && level < planet.seaRadius) continue;
+      at.setLength(level);
+      if (search.trunks.some((t) => t.at.distanceToSquared(at) < t.near)) continue;
+      looks += 5;
+      if (planet.hasLiquid && planet.sampleWaterSurface?.(at, planet.weatherHours, { normal: false })?.surfaceRadius > level + .35) continue;
+      if (Math.hypot(over(2.2, 0, _d) - over(-2.2, 0, _d), over(0, 2.2, _d) - over(0, -2.2, _d)) / 4.4 > Math.tan((STEEP + 2) * Math.PI / 180)) continue;
+      looks += 40;
+      const local = at.clone(), ahead = new V().crossVectors(flat, local).normalize();
+      scout.lay(planet, local, ahead);
+      scout.gather(0, 0, 0, this.parkedShip());
+      if (!this.#judge(scout, walk)) this.spare = { local, ahead };
+    }
+  }
+
+  /** Where it is, or where it will be set down: what somebody looking for it wants shown. */
+  spot(planet) {
+    if (this.picking && !this.site.good && this.spare && this.walk.planet === planet) return this.spare.local;
+    if (this.flight && (this.flight.again || this.where === 'slung' && this.flight.kind === 'down')) return this.target.planet === planet ? this.target.local : null;
+    return this.where === 'ground' && this.patch.planet === planet ? this.stand.local : null;
+  }
+
   #judge(patch, walk) {
     // a plane through what it would stand on, and what stands out of that plane
     let n = 0, sy = 0, sxy = 0, szy = 0, sxx = 0, szz = 0, deep = 0;
@@ -181,7 +238,7 @@ export class MotorPool {
     if (hs.some(([x, z, y]) => Math.abs(y - mean - gx * x - gz * z) > .62)) return 'rough';
     const me = patch.toPatch(walk.posLocal, _a);
     if (Math.hypot(me.x, me.z) < NEAREST) return 'close';
-    for (const t of patch.trunks) if (Math.hypot(t.x, t.z) < (t.r > .14 && !t.ship ? 7.6 : 4.6) + t.r) return t.ship ? 'ship' : 'trees';   // the hoist comes down between the crowns
+    for (const t of patch.trunks) if (Math.hypot(t.x, t.z) < (t.ship ? 4.6 + t.r : room(t.r))) return t.ship ? 'ship' : 'trees';
     if (this.rocks?.planet === patch.planet && !this.rocks.clearPad(patch.planet, patch.origin)) return 'rough';
     return '';
   }
@@ -236,7 +293,7 @@ export class MotorPool {
     const pad = new Pad(patch), seen = patch.toPatch(this.walk.posLocal, new V());
     this.flight = { kind: 'down', t: 0, pad, g: chassis.gravity, way: this.#way(pad, seen), rest: { position: rest.position.clone(), quaternion: rest.quaternion.clone() } };
     this.where = 'slung';
-    this.errand = null;
+    this.errand = null; this.refused = false;
     this.chassis.place(rest.position, rest.quaternion);
     this.#stir(pad);
   }
@@ -267,7 +324,7 @@ export class MotorPool {
   farewell() {
     this.picking = false;
     if (this.where === 'ground' && !this.aboard && !(this.flight?.kind === 'up')) this.fetch(false);
-    else if (this.where === 'slung' && this.flight) this.flight.again = false;
+    else if (this.flight) this.flight.again = false;
   }
 
   /** Out of the world at once. */
@@ -582,7 +639,7 @@ export class MotorPool {
     if (ctx.hall && this.where === 'orbit' && !this.flight) { this.#exhibit(live, ctx); return; }
     if (this.shown) this.#leaveHall();
     if (this.picking && (ctx.state !== 'walk' || this.aboard)) this.picking = false;
-    if (this.picking && live) this.#aim(live);
+    if (this.picking && live) { this.#aim(live); if (!this.site.good) this.#seek(); }
     this.#fly(live);
     if (!this.stepped) this.#drive(live); else this.stepped = false;
     if (this.where === 'slung') this.#stood();
@@ -740,7 +797,8 @@ export class MotorPool {
   // ---- words ----
 
   prompt(t, touch) {
-    if (this.picking) return this.site.good ? t('rover.promptSend') : t('rover.why.' + (this.site.why || 'rough'));
+    if (this.picking) return this.site.good ? t('rover.promptSend')
+      : this.spare ? t('rover.promptSpare', { distance: Math.round(this.spare.local.distanceTo(this.walk.posLocal)) }) : t('rover.why.' + (this.site.why || 'rough'));
     if (this.ride.stage === 'drive') return Math.abs(this.chassis.speed) < 2.5 && this.settled() && this.time - (this.shownFrom ?? this.time) > 12 ? t('rover.promptLeave') : '';
     if (this.aboard) return '';
     return this.door() ? t('rover.promptBoard') : '';
@@ -759,7 +817,7 @@ export class MotorPool {
 
   /** null: nothing to say, the walker's own words stand. */
   hint(t) {
-    if (this.picking) return t('rover.hintPick');
+    if (this.picking) return t(this.site.good || !this.site.why ? 'rover.hintPick' : this.spare ? 'rover.why.' + this.site.why : this.search?.over ? 'rover.nowhere' : 'rover.hintPick');
     if (this.words && this.time < this.words.until) return t(this.words.key, this.words.vars);
     if (this.ride.stage === 'drive') return this.chassis.lean > 1.2 && this.chassis.grounded < 3 ? t('rover.hintOver') : this.time - (this.shownFrom ??= this.time) < 12 ? t('rover.hintDrive') : '';
     return this.aboard || this.door() ? '' : null;

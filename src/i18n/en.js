@@ -958,6 +958,8 @@ export default {
     'port.docking': 'Auto docking',
 
     'rover.promptSend': '[F] Set it down here · [Y] Cancel',
+    'rover.promptSpare': '[F] Set it down at the nearest clearing · {distance} m · [Y] Cancel',
+    'rover.nowhere': 'Nowhere near for it to land · walk on to open ground',
     'rover.promptBoard': '[F] Get in',
     'rover.promptLeave': '[F] Get out',
     'rover.why.steep': 'Too steep to park on',
