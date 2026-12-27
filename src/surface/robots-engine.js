@@ -7,883 +7,883 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
-const sa = mergeGeometries;
-function seededRng(i = 1337) {
-  let e = i >>> 0, t = () => {
-    e |= 0, e = e + 1831565813 | 0;
-    let n = Math.imul(e ^ e >>> 15, 1 | e);
-    return n = n + Math.imul(n ^ n >>> 7, 61 | n) ^ n, ((n ^ n >>> 14) >>> 0) / 4294967296;
+const mergeAll = mergeGeometries;
+function seededRng(seed = 1337) {
+  let state = seed >>> 0, random = () => {
+    state |= 0, state = state + 1831565813 | 0;
+    let mixed = Math.imul(state ^ state >>> 15, 1 | state);
+    return mixed = mixed + Math.imul(mixed ^ mixed >>> 7, 61 | mixed) ^ mixed, ((mixed ^ mixed >>> 14) >>> 0) / 4294967296;
   };
-  return t.range = (n, s) => n + (s - n) * t(), t.int = (n, s) => Math.floor(n + (s - n + 1) * t()), t.pick = (n) => n[Math.floor(t() * n.length)], t.sign = () => t() < 0.5 ? -1 : 1, t.fork = () => seededRng(Math.floor(t() * 4294967296)), t;
+  return random.range = (min, max) => min + (max - min) * random(), random.int = (min, max) => Math.floor(min + (max - min + 1) * random()), random.pick = (min) => min[Math.floor(random() * min.length)], random.sign = () => random() < 0.5 ? -1 : 1, random.fork = () => seededRng(Math.floor(random() * 4294967296)), random;
 }
-var oa = new THREE.Vector3();
-function Wi(i, e, t, n = 0.02, s = "center") {
-  n = Math.min(n, i / 2 - 1e-4, e / 2 - 1e-4, t / 2 - 1e-4);
-  let o = new THREE.BoxGeometry(i, e, t, 3, 3, 3), r = o.attributes.position, a = o.attributes.normal, l = o.attributes.uv, c = i / 2, u = e / 2, h = t / 2, f = (p, d) => {
-    let v = Math.abs(p), g = Math.sign(p);
-    return v > d - 1e-5 ? g * d : g * (d - n);
+var tmpNormal = new THREE.Vector3();
+function bevelBox(width, height, depth, bevel = 0.02, origin = "center") {
+  bevel = Math.min(bevel, width / 2 - 1e-4, height / 2 - 1e-4, depth / 2 - 1e-4);
+  let geometry = new THREE.BoxGeometry(width, height, depth, 3, 3, 3), positions = geometry.attributes.position, normals = geometry.attributes.normal, uvs = geometry.attributes.uv, halfW = width / 2, halfH = height / 2, halfD = depth / 2, snapToBevel = (index, px) => {
+    let magnitude = Math.abs(index), sign = Math.sign(index);
+    return magnitude > px - 1e-5 ? sign * px : sign * (px - bevel);
   };
-  for (let p = 0; p < r.count; p++) {
-    let d = f(r.getX(p), c), v = f(r.getY(p), u), g = f(r.getZ(p), h), x = Math.max(-(c - n), Math.min(c - n, d)), y = Math.max(-(u - n), Math.min(u - n, v)), b = Math.max(-(h - n), Math.min(h - n, g));
-    if (oa.set(d - x, v - y, g - b), oa.lengthSq() > 1e-10) {
-      oa.normalize();
-      let M = a.getX(p), E = a.getY(p), w = a.getZ(p);
-      (Math.abs(d) > c - 1e-5 ? 1 : 0) + (Math.abs(v) > u - 1e-5 ? 1 : 0) + (Math.abs(g) > h - 1e-5 ? 1 : 0) >= 2 ? (d = x + oa.x * n, v = y + oa.y * n, g = b + oa.z * n, a.setXYZ(p, oa.x, oa.y, oa.z)) : a.setXYZ(p, M, E, w);
+  for (let index = 0; index < positions.count; index++) {
+    let px = snapToBevel(positions.getX(index), halfW), py = snapToBevel(positions.getY(index), halfH), pz = snapToBevel(positions.getZ(index), halfD), x = Math.max(-(halfW - bevel), Math.min(halfW - bevel, px)), y = Math.max(-(halfH - bevel), Math.min(halfH - bevel, py)), b = Math.max(-(halfD - bevel), Math.min(halfD - bevel, pz));
+    if (tmpNormal.set(px - x, py - y, pz - b), tmpNormal.lengthSq() > 1e-10) {
+      tmpNormal.normalize();
+      let nx = normals.getX(index), ny = normals.getY(index), nz = normals.getZ(index);
+      (Math.abs(px) > halfW - 1e-5 ? 1 : 0) + (Math.abs(py) > halfH - 1e-5 ? 1 : 0) + (Math.abs(pz) > halfD - 1e-5 ? 1 : 0) >= 2 ? (px = x + tmpNormal.x * bevel, py = y + tmpNormal.y * bevel, pz = b + tmpNormal.z * bevel, normals.setXYZ(index, tmpNormal.x, tmpNormal.y, tmpNormal.z)) : normals.setXYZ(index, nx, ny, nz);
     }
-    r.setXYZ(p, d, v, g);
-    let m = Math.abs(a.getX(p)), A = Math.abs(a.getY(p)), _ = Math.abs(a.getZ(p));
-    m >= A && m >= _ ? l.setXY(p, g, v) : A >= m && A >= _ ? l.setXY(p, d, g) : l.setXY(p, d, v);
+    positions.setXYZ(index, px, py, pz);
+    let ax = Math.abs(normals.getX(index)), ay = Math.abs(normals.getY(index)), az = Math.abs(normals.getZ(index));
+    ax >= ay && ax >= az ? uvs.setXY(index, pz, py) : ay >= ax && ay >= az ? uvs.setXY(index, px, pz) : uvs.setXY(index, px, py);
   }
-  return s === "bottom" && o.translate(0, e / 2, 0), o;
+  return origin === "bottom" && geometry.translate(0, height / 2, 0), geometry;
 }
-function ot(i, e, t, n = 16, s = false, o = "center") {
-  let r = new THREE.CylinderGeometry(i, e, t, n, 1, s), a = r.attributes.uv, l = r.attributes.position, c = r.attributes.normal, u = Math.PI * (i + e);
-  for (let h = 0; h < a.count; h++) Math.abs(c.getY(h)) > 0.9 ? a.setXY(h, l.getX(h), l.getZ(h)) : a.setXY(h, a.getX(h) * u, l.getY(h));
-  return o === "bottom" && r.translate(0, t / 2, 0), r;
+function cylinderGeometry(radiusTop, radiusBottom, height, segments = 16, openEnded = false, origin = "center") {
+  let geometry = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments, 1, openEnded), uvs = geometry.attributes.uv, positions = geometry.attributes.position, normals = geometry.attributes.normal, uvWidth = Math.PI * (radiusTop + radiusBottom);
+  for (let index = 0; index < uvs.count; index++) Math.abs(normals.getY(index)) > 0.9 ? uvs.setXY(index, positions.getX(index), positions.getZ(index)) : uvs.setXY(index, uvs.getX(index) * uvWidth, positions.getY(index));
+  return origin === "bottom" && geometry.translate(0, height / 2, 0), geometry;
 }
-function Fn(i, e = 0.03, t = 8, n = false, s = 0) {
-  let o = i.map((h) => h.isVector3 ? h : new THREE.Vector3(h[0], h[1], h[2])), r = new THREE.CatmullRomCurve3(o, n, "catmullrom", s), a = r.getLength(), l = Math.max(2, Math.ceil(a / Math.max(0.08, e * 3))), c = new THREE.TubeGeometry(r, Math.min(l, 400), e, t, n), u = c.attributes.uv;
-  for (let h = 0; h < u.count; h++) u.setXY(h, u.getX(h) * a, u.getY(h) * Math.PI * 2 * e);
-  return c;
+function tubeGeometry(points, radius = 0.03, radialSegments = 8, closed = false, tension = 0) {
+  let vectors = points.map((index) => index.isVector3 ? index : new THREE.Vector3(index[0], index[1], index[2])), curve = new THREE.CatmullRomCurve3(vectors, closed, "catmullrom", tension), length = curve.getLength(), tubularSegments = Math.max(2, Math.ceil(length / Math.max(0.08, radius * 3))), geometry = new THREE.TubeGeometry(curve, Math.min(tubularSegments, 400), radius, radialSegments, closed), uvs = geometry.attributes.uv;
+  for (let index = 0; index < uvs.count; index++) uvs.setXY(index, uvs.getX(index) * length, uvs.getY(index) * Math.PI * 2 * radius);
+  return geometry;
 }
-var ky = new THREE.Matrix4(), Fy = new THREE.Quaternion(), Uy = new THREE.Euler(), Ny = new THREE.Vector3(), Fg = new THREE.Vector3();
-function Dc(i, { p: e = [0, 0, 0], r: t = [0, 0, 0], s: n = 1 } = {}) {
-  return Uy.set(t[0], t[1], t[2]), Fy.setFromEuler(Uy), Ny.set(e[0], e[1], e[2]), typeof n == "number" ? Fg.set(n, n, n) : Fg.set(n[0], n[1], n[2]), ky.compose(Ny, Fy, Fg), i.applyMatrix4(ky), i;
+var placeMatrix = new THREE.Matrix4(), placeQuaternion = new THREE.Quaternion(), placeEuler = new THREE.Euler(), placePosition = new THREE.Vector3(), placeScale = new THREE.Vector3();
+function transformGeometry(geometry, { p: position = [0, 0, 0], r: rotation = [0, 0, 0], s: scale = 1 } = {}) {
+  return placeEuler.set(rotation[0], rotation[1], rotation[2]), placeQuaternion.setFromEuler(placeEuler), placePosition.set(position[0], position[1], position[2]), typeof scale == "number" ? placeScale.set(scale, scale, scale) : placeScale.set(scale[0], scale[1], scale[2]), placeMatrix.compose(placePosition, placeQuaternion, placeScale), geometry.applyMatrix4(placeMatrix), geometry;
 }
 var RigBuilder = class {
   constructor() {
     this.bones = [], this.index = {}, this.slots = {}, this.order = [];
   }
-  bone(e, t, n = 0, s = 0, o = 0) {
-    let r = t ? this.bones[this.index[t]] : null;
-    if (t && !r) throw new Error("rig: unknown parent bone " + t);
-    let a = { name: e, parent: r ? r.i : -1, local: [n, s, o], world: [n + (r ? r.world[0] : 0), s + (r ? r.world[1] : 0), o + (r ? r.world[2] : 0)], i: this.bones.length };
-    return this.index[e] = a.i, this.bones.push(a), a;
+  bone(name, parent, x = 0, y = 0, z = 0) {
+    let parentBone = parent ? this.bones[this.index[parent]] : null;
+    if (parent && !parentBone) throw new Error("rig: unknown parent bone " + parent);
+    let bone = { name: name, parent: parentBone ? parentBone.i : -1, local: [x, y, z], world: [x + (parentBone ? parentBone.world[0] : 0), y + (parentBone ? parentBone.world[1] : 0), z + (parentBone ? parentBone.world[2] : 0)], i: this.bones.length };
+    return this.index[name] = bone.i, this.bones.push(bone), bone;
   }
-  add(e, t, n, s = [1, 1, 1], o = true) {
-    let r = this.bones[this.index[t]];
-    if (!r) throw new Error("rig: unknown bone " + t);
-    let a = n;
-    a.attributes.normal || a.computeVertexNormals();
-    for (let p of Object.keys(a.attributes)) p !== "position" && p !== "normal" && p !== "uv" && a.deleteAttribute(p);
-    let l = a.attributes.position.count;
-    a.attributes.uv || a.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(l * 2), 2)), a.translate(r.world[0], r.world[1], r.world[2]);
-    let c = new Float32Array(l * 3), u = new Uint16Array(l * 4), h = new Float32Array(l * 4), f = a.attributes.normal;
-    for (let p = 0; p < l; p++) {
-      let d = o ? 0.74 + 0.26 * (f.getY(p) * 0.5 + 0.5) : 1;
-      c[p * 3] = s[0] * d, c[p * 3 + 1] = s[1] * d, c[p * 3 + 2] = s[2] * d, u[p * 4] = r.i, h[p * 4] = 1;
+  add(slot, boneName, geometry, color = [1, 1, 1], shade = true) {
+    let bone = this.bones[this.index[boneName]];
+    if (!bone) throw new Error("rig: unknown bone " + boneName);
+    let part = geometry;
+    part.attributes.normal || part.computeVertexNormals();
+    for (let index of Object.keys(part.attributes)) index !== "position" && index !== "normal" && index !== "uv" && part.deleteAttribute(index);
+    let vertexCount = part.attributes.position.count;
+    part.attributes.uv || part.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(vertexCount * 2), 2)), part.translate(bone.world[0], bone.world[1], bone.world[2]);
+    let colors = new Float32Array(vertexCount * 3), skinIndices = new Uint16Array(vertexCount * 4), skinWeights = new Float32Array(vertexCount * 4), normals = part.attributes.normal;
+    for (let index = 0; index < vertexCount; index++) {
+      let light = shade ? 0.74 + 0.26 * (normals.getY(index) * 0.5 + 0.5) : 1;
+      colors[index * 3] = color[0] * light, colors[index * 3 + 1] = color[1] * light, colors[index * 3 + 2] = color[2] * light, skinIndices[index * 4] = bone.i, skinWeights[index * 4] = 1;
     }
-    return a.setAttribute("color", new THREE.BufferAttribute(c, 3)), a.setAttribute("skinIndex", new THREE.BufferAttribute(u, 4)), a.setAttribute("skinWeight", new THREE.BufferAttribute(h, 4)), this.slots[e] || (this.slots[e] = [], this.order.push(e)), this.slots[e].push(a), this;
+    return part.setAttribute("color", new THREE.BufferAttribute(colors, 3)), part.setAttribute("skinIndex", new THREE.BufferAttribute(skinIndices, 4)), part.setAttribute("skinWeight", new THREE.BufferAttribute(skinWeights, 4)), this.slots[slot] || (this.slots[slot] = [], this.order.push(slot)), this.slots[slot].push(part), this;
   }
-  build(e) {
-    let t = (e || this.order).filter((o) => this.slots[o] && this.slots[o].length), n = t.map((o) => {
-      let r = this.slots[o], l = r.some((u) => !u.index) ? r.map((u) => u.index ? u.toNonIndexed() : u) : r, c = sa(l, false);
-      return c.index ? c.toNonIndexed() : c;
-    }), s = sa(n, true);
-    return s.computeBoundingSphere(), s.computeBoundingBox(), { geometry: s, slots: t, bones: this.bones, tris: s.attributes.position.count / 3 };
+  build(slotOrder) {
+    let slots = (slotOrder || this.order).filter((slot) => this.slots[slot] && this.slots[slot].length), parts = slots.map((slot) => {
+      let list = this.slots[slot], source = list.some((item) => !item.index) ? list.map((item) => item.index ? item.toNonIndexed() : item) : list, mergedSlot = mergeAll(source, false);
+      return mergedSlot.index ? mergedSlot.toNonIndexed() : mergedSlot;
+    }), merged = mergeAll(parts, true);
+    return merged.computeBoundingSphere(), merged.computeBoundingBox(), { geometry: merged, slots: slots, bones: this.bones, tris: merged.attributes.position.count / 3 };
   }
 };
-function instantiateRig(i, e, { castShadow: t = true, receiveShadow: n = true, radius: s = 1.5, center: o = [0, 0.5, 0], extra: r = null } = {}) {
-  let a = i.bones.map((p) => {
-    let d = new THREE.Bone();
-    return d.name = p.name, d.position.set(p.local[0], p.local[1], p.local[2]), d;
+function instantiateRig(rig, materials, { castShadow: castShadow = true, receiveShadow: receiveShadow = true, radius: boundsRadius = 1.5, center: boundsCenter = [0, 0.5, 0], extra: extra = null } = {}) {
+  let boneList = rig.bones.map((boneDef) => {
+    let bone = new THREE.Bone();
+    return bone.name = boneDef.name, bone.position.set(boneDef.local[0], boneDef.local[1], boneDef.local[2]), bone;
   });
-  i.bones.forEach((p, d) => {
-    p.parent >= 0 && a[p.parent].add(a[d]);
+  rig.bones.forEach((boneDef, bone) => {
+    boneDef.parent >= 0 && boneList[boneDef.parent].add(boneList[bone]);
   });
-  let l = new THREE.Group(), c = new THREE.SkinnedMesh(i.geometry, i.slots.map((p) => e[p]));
-  c.castShadow = t, c.receiveShadow = n, l.add(c), i.bones.forEach((p, d) => {
-    p.parent < 0 && c.add(a[d]);
-  }), l.updateMatrixWorld(true);
-  let u = new THREE.Skeleton(a);
-  c.bind(u), c.boundingSphere = new THREE.Sphere(new THREE.Vector3(o[0], o[1], o[2]), s), c.boundingBox = new THREE.Box3(new THREE.Vector3(o[0] - s, o[1] - s, o[2] - s), new THREE.Vector3(o[0] + s, o[1] + s, o[2] + s));
-  let h = {};
-  a.forEach((p) => {
-    h[p.name] = p;
+  let group = new THREE.Group(), mesh = new THREE.SkinnedMesh(rig.geometry, rig.slots.map((boneDef) => materials[boneDef]));
+  mesh.castShadow = castShadow, mesh.receiveShadow = receiveShadow, group.add(mesh), rig.bones.forEach((boneDef, bone) => {
+    boneDef.parent < 0 && mesh.add(boneList[bone]);
+  }), group.updateMatrixWorld(true);
+  let skeleton = new THREE.Skeleton(boneList);
+  mesh.bind(skeleton), mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(boundsCenter[0], boundsCenter[1], boundsCenter[2]), boundsRadius), mesh.boundingBox = new THREE.Box3(new THREE.Vector3(boundsCenter[0] - boundsRadius, boundsCenter[1] - boundsRadius, boundsCenter[2] - boundsRadius), new THREE.Vector3(boundsCenter[0] + boundsRadius, boundsCenter[1] + boundsRadius, boundsCenter[2] + boundsRadius));
+  let bonesByName = {};
+  boneList.forEach((bone) => {
+    bonesByName[bone.name] = bone;
   });
-  let f = { group: l, mesh: c, bones: h, skeleton: u, extraMesh: null };
-  if (r) {
-    let p = new THREE.SkinnedMesh(r.def.geometry, r.def.slots.map((d) => e[d]));
-    p.castShadow = false, p.receiveShadow = false, p.renderOrder = 5, l.add(p), p.updateMatrixWorld(true), p.bind(u, c.bindMatrix), p.boundingSphere = new THREE.Sphere(new THREE.Vector3(o[0], o[1], o[2]), r.radius || s), p.boundingBox = new THREE.Box3().setFromCenterAndSize(p.boundingSphere.center, new THREE.Vector3(1, 1, 1).multiplyScalar(2 * (r.radius || s))), f.extraMesh = p;
+  let instance = { group: group, mesh: mesh, bones: bonesByName, skeleton: skeleton, extraMesh: null };
+  if (extra) {
+    let extraMesh = new THREE.SkinnedMesh(extra.def.geometry, extra.def.slots.map((slot) => materials[slot]));
+    extraMesh.castShadow = false, extraMesh.receiveShadow = false, extraMesh.renderOrder = 5, group.add(extraMesh), extraMesh.updateMatrixWorld(true), extraMesh.bind(skeleton, mesh.bindMatrix), extraMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(boundsCenter[0], boundsCenter[1], boundsCenter[2]), extra.radius || boundsRadius), extraMesh.boundingBox = new THREE.Box3().setFromCenterAndSize(extraMesh.boundingSphere.center, new THREE.Vector3(1, 1, 1).multiplyScalar(2 * (extra.radius || boundsRadius))), instance.extraMesh = extraMesh;
   }
-  return f;
+  return instance;
 }
-function q_(i, e, t, n, s, o, r, a) {
-  let l = e * e + t * t, c = Math.sqrt(Math.max(l - o * o, 1e-6));
-  i.abd = Math.atan2(t, e) - Math.atan2(-c, s * o), i.abd > Math.PI ? i.abd -= 2 * Math.PI : i.abd < -Math.PI && (i.abd += 2 * Math.PI);
-  let u = Math.hypot(c, n), h = (r + a) * 0.995, f = Math.abs(r - a) + 0.03;
-  i.reach = u / (r + a), u > h ? u = h : u < f && (u = f);
-  let p = Math.atan2(n, c), d = (r * r + u * u - a * a) / (2 * r * u), v = (r * r + a * a - u * u) / (2 * r * a), g = Math.acos(d < -1 ? -1 : d > 1 ? 1 : d), x = Math.acos(v < -1 ? -1 : v > 1 ? 1 : v);
-  return i.hip = g - p, i.knee = -(Math.PI - x), i;
+function solveLegIK(pose, targetX, targetY, targetZ, side, hipOffset, upperLength, lowerLength) {
+  let planarSq = targetX * targetX + targetY * targetY, drop = Math.sqrt(Math.max(planarSq - hipOffset * hipOffset, 1e-6));
+  pose.abd = Math.atan2(targetY, targetX) - Math.atan2(-drop, side * hipOffset), pose.abd > Math.PI ? pose.abd -= 2 * Math.PI : pose.abd < -Math.PI && (pose.abd += 2 * Math.PI);
+  let distance = Math.hypot(drop, targetZ), maxReach = (upperLength + lowerLength) * 0.995, minReach = Math.abs(upperLength - lowerLength) + 0.03;
+  pose.reach = distance / (upperLength + lowerLength), distance > maxReach ? distance = maxReach : distance < minReach && (distance = minReach);
+  let aimAngle = Math.atan2(targetZ, drop), cosHip = (upperLength * upperLength + distance * distance - lowerLength * lowerLength) / (2 * upperLength * distance), cosKnee = (upperLength * upperLength + lowerLength * lowerLength - distance * distance) / (2 * upperLength * lowerLength), hipBend = Math.acos(cosHip < -1 ? -1 : cosHip > 1 ? 1 : cosHip), kneeBend = Math.acos(cosKnee < -1 ? -1 : cosKnee > 1 ? 1 : cosKnee);
+  return pose.hip = hipBend - aimAngle, pose.knee = -(Math.PI - kneeBend), pose;
 }
-var Ss = [1.15, 1.15, 1.15], vm = [0.95, 0.96, 0.97], Ts = [1, 0.34, 0.08], s0 = [0.1, 0.11, 0.12], ga = [0.035, 0.035, 0.038], Of = [1, 0.7, 0.07], As = [1, 1, 1], Yn = [2.4, 2.5, 2.6], an = [0.45, 0.46, 0.48], IC = [9, 9, 9.6], zC = [5.5, 4, 1.6], va = Math.PI / 2, ft = (i, e, t, n = 8e-3) => Wi(i, e, t, n), Ce = (i, e, t, n, s = 0, o = 0, r = 0, a = 1) => Dc(i, { p: [e, t, n], r: [s, o, r], s: a }), ds = (i, e, t, n = 12) => ot(i, e, t, n), Ro = (i, e, t, n = 12) => Dc(ot(i, e, t, n), { r: [0, 0, -va] }), Si = (i, e, t, n = 12) => Dc(ot(i, e, t, n), { r: [va, 0, 0] }), mm = new THREE.Vector3(), gm = new THREE.Vector3(), X_ = new THREE.Quaternion(), DC = new THREE.Vector3(0, 1, 0), Y_ = new THREE.Matrix4(), LC = new THREE.Vector3(1, 1, 1);
-function su(i, e, t, n = t, s = 8) {
-  mm.set(i[0], i[1], i[2]), gm.set(e[0], e[1], e[2]);
-  let o = mm.distanceTo(gm), r = ot(n, t, o, s);
-  return X_.setFromUnitVectors(DC, gm.clone().sub(mm).normalize()), Y_.compose(mm.clone().add(gm).multiplyScalar(0.5), X_, LC), r.applyMatrix4(Y_), r;
+var WHITE_PAINT = [1.15, 1.15, 1.15], OFF_WHITE_PAINT = [0.95, 0.96, 0.97], ORANGE_PAINT = [1, 0.34, 0.08], DARK_PAINT = [0.1, 0.11, 0.12], RUBBER_BLACK = [0.035, 0.035, 0.038], YELLOW_PAINT = [1, 0.7, 0.07], PLAIN_METAL = [1, 1, 1], BRIGHT_METAL = [2.4, 2.5, 2.6], DARK_METAL = [0.45, 0.46, 0.48], CHROME = [9, 9, 9.6], BRASS = [5.5, 4, 1.6], HALF_PI = Math.PI / 2, roundedBox = (width, height, depth, bevel = 8e-3) => bevelBox(width, height, depth, bevel), place = (geometry, x, y, z, rx = 0, ry = 0, rz = 0, scale = 1) => transformGeometry(geometry, { p: [x, y, z], r: [rx, ry, rz], s: scale }), uprightCylinder = (radiusTop, radiusBottom, height, segments = 12) => cylinderGeometry(radiusTop, radiusBottom, height, segments), cylinderX = (radiusTop, radiusBottom, height, segments = 12) => transformGeometry(cylinderGeometry(radiusTop, radiusBottom, height, segments), { r: [0, 0, -HALF_PI] }), cylinderZ = (radiusTop, radiusBottom, height, segments = 12) => transformGeometry(cylinderGeometry(radiusTop, radiusBottom, height, segments), { r: [HALF_PI, 0, 0] }), strutStart = new THREE.Vector3(), strutEnd = new THREE.Vector3(), strutQuaternion = new THREE.Quaternion(), Y_AXIS = new THREE.Vector3(0, 1, 0), strutMatrix = new THREE.Matrix4(), UNIT_SCALE = new THREE.Vector3(1, 1, 1);
+function strut(fromPoint, toPoint, startRadius, endRadius = startRadius, segments = 8) {
+  strutStart.set(fromPoint[0], fromPoint[1], fromPoint[2]), strutEnd.set(toPoint[0], toPoint[1], toPoint[2]);
+  let length = strutStart.distanceTo(strutEnd), geometry = cylinderGeometry(endRadius, startRadius, length, segments);
+  return strutQuaternion.setFromUnitVectors(Y_AXIS, strutEnd.clone().sub(strutStart).normalize()), strutMatrix.compose(strutStart.clone().add(strutEnd).multiplyScalar(0.5), strutQuaternion, UNIT_SCALE), geometry.applyMatrix4(strutMatrix), geometry;
 }
-var Ur = (i, e = 14, t = 10, n = 1, s = 1, o = 1) => {
-  let r = new THREE.SphereGeometry(i, e, t);
-  return r.scale(n, s, o), r;
-}, $_ = (i, e, t) => Ce(Ro(75e-4, 75e-4, 6e-3, 6), i, e, t), Yv = (i, e, t) => Ce(ds(75e-4, 75e-4, 6e-3, 6), i, e, t), kC = (i, e, t) => Ce(Si(75e-4, 75e-4, 6e-3, 6), i, e, t), $v = { stand: 0.72, L1: 0.4, L2: 0.42, l0: 0.075, hipX: 0.165, hipY: -0.01, hipZ: 0.4, footX: 0.275, footZ: [0.37, 0.37, -0.42, -0.42], legs: ["FL", "FR", "RL", "RR"], side: [1, -1, 1, -1], fore: [1, 1, -1, -1], muzzle: [0, 0, 0.43], eye: [0, 0, 0.14], footR: 0.046 };
+var ellipsoid = (radius, widthSegments = 14, heightSegments = 10, scaleX = 1, scaleY = 1, scaleZ = 1) => {
+  let geometry = new THREE.SphereGeometry(radius, widthSegments, heightSegments);
+  return geometry.scale(scaleX, scaleY, scaleZ), geometry;
+}, boltAlongX = (x, y, z) => place(cylinderX(75e-4, 75e-4, 6e-3, 6), x, y, z), boltAlongY = (x, y, z) => place(uprightCylinder(75e-4, 75e-4, 6e-3, 6), x, y, z), boltAlongZ = (x, y, z) => place(cylinderZ(75e-4, 75e-4, 6e-3, 6), x, y, z), HOUND_DIMS = { stand: 0.72, L1: 0.4, L2: 0.42, l0: 0.075, hipX: 0.165, hipY: -0.01, hipZ: 0.4, footX: 0.275, footZ: [0.37, 0.37, -0.42, -0.42], legs: ["FL", "FR", "RL", "RR"], side: [1, -1, 1, -1], fore: [1, 1, -1, -1], muzzle: [0, 0, 0.43], eye: [0, 0, 0.14], footR: 0.046 };
 function buildHoundRig() {
-  let i = $v, e = new RigBuilder();
-  e.bone("root", null, 0, 0, 0), e.bone("body", "root", 0, i.stand, 0), e.bone("neck", "body", 0, 0.06, 0.49), e.bone("head", "neck", 0, 0.13, 0.12), e.bone("turret", "body", 0, 0.152, -0.03), e.bone("gun", "turret", 0, 0.095, 0.02), e.bone("antenna", "body", -0.105, 0.15, -0.46), e.bone("beacon", "body", 0.105, 0.2, -0.455);
-  for (let n = 0; n < 4; n++) {
-    let s = i.legs[n], o = i.side[n];
-    e.bone("abd" + s, "body", o * i.hipX, i.hipY, i.fore[n] * i.hipZ), e.bone("thigh" + s, "abd" + s, o * i.l0, 0, 0), e.bone("shin" + s, "thigh" + s, 0, -i.L1, 0);
+  let dims = HOUND_DIMS, rig = new RigBuilder();
+  rig.bone("root", null, 0, 0, 0), rig.bone("body", "root", 0, dims.stand, 0), rig.bone("neck", "body", 0, 0.06, 0.49), rig.bone("head", "neck", 0, 0.13, 0.12), rig.bone("turret", "body", 0, 0.152, -0.03), rig.bone("gun", "turret", 0, 0.095, 0.02), rig.bone("antenna", "body", -0.105, 0.15, -0.46), rig.bone("beacon", "body", 0.105, 0.2, -0.455);
+  for (let index = 0; index < 4; index++) {
+    let slot = dims.legs[index], side = dims.side[index];
+    rig.bone("abd" + slot, "body", side * dims.hipX, dims.hipY, dims.fore[index] * dims.hipZ), rig.bone("thigh" + slot, "abd" + slot, side * dims.l0, 0, 0), rig.bone("shin" + slot, "thigh" + slot, 0, -dims.L1, 0);
   }
-  let t = (n, s, o, r, a) => e.add(n, s, o, r, a);
-  t("metal", "body", Ce(ft(0.27, 0.2, 0.98, 0.02), 0, -0.01, 0), an), t("shell", "body", Ce(ft(0.35, 0.05, 0.3, 0.014), 0, 0.125, 0.33), Ss), t("shell", "body", Ce(ft(0.35, 0.05, 0.36, 0.014), 0, 0.125, -0.012), Ss), t("shell", "body", Ce(ft(0.1, 0.052, 0.36, 0.01), 0, 0.126, -0.012 + 0), vm);
-  for (let n of [-0.15, 0.15]) for (let s of [0.21, 0.45, -0.17, 0.145]) t("metal", "body", Yv(n, 0.152, s), Yn);
-  t("metal", "body", Ce(ft(0.31, 0.03, 0.25, 6e-3), 0, 0.112, -0.335), As);
-  for (let n = 0; n < 10; n++) t("metal", "body", Ce(ft(7e-3, 0.062, 0.225, 2e-3), -0.126 + n * 0.028, 0.155, -0.335), Yn);
-  t("metal", "body", Ce(ft(0.3, 0.012, 0.02, 3e-3), 0, 0.186, -0.24), an), t("metal", "body", Ce(ft(0.3, 0.012, 0.02, 3e-3), 0, 0.186, -0.43), an);
-  for (let n of [1, -1]) {
-    t("shell", "body", Ce(ft(0.032, 0.15, 0.31, 0.012), n * 0.15, 0.022, -0.075), Ss), t("shell", "body", Ce(ft(0.032, 0.15, 0.135, 0.012), n * 0.15, 0.022, 0.1625), vm), t("metal", "body", Fn([[n * 0.168, 0.06, 0.125], [n * 0.182, 0.06, 0.135], [n * 0.182, 0.06, 0.19], [n * 0.168, 0.06, 0.2]], 5e-3, 5), Yn), t("shell", "body", Ce(ft(0.034, 0.016, 0.135, 4e-3), n * 0.151, -0.035, 0.1625), Of), t("shell", "body", Ce(ft(0.034, 0.042, 0.46, 8e-3), n * 0.151, -0.078, 0), Ts), t("shell", "body", Ce(ft(0.028, 0.1, 0.11, 8e-3), n * 0.146, 0.01, 0.305), s0);
-    for (let s = 0; s < 4; s++) t("metal", "body", Ce(ft(4e-3, 0.012, 0.085, 1e-3), n * 0.161, -0.02 + s * 0.022, 0.305), an);
-    for (let s of [-0.035, 0.08]) for (let o of [-0.21, 0.06, 0.115, 0.21]) t("metal", "body", $_(n * 0.167, s, o), Yn);
-    t("metal", "body", Fn([[n * 0.135, 0.148, -0.19], [n * 0.135, 0.205, -0.16], [n * 0.135, 0.212, 0], [n * 0.135, 0.205, 0.43], [n * 0.135, 0.148, 0.465]], 0.0105, 6), Yn);
-    for (let s of [0, 0.26]) t("metal", "body", Ce(ds(8e-3, 8e-3, 0.06, 6), n * 0.135, 0.178, s), Yn);
-    t("shell", "body", Fn([[n * 0.118, -0.105, -0.36], [n * 0.132, -0.118, -0.2], [n * 0.13, -0.112, 0.1], [n * 0.118, -0.1, 0.36]], 9e-3, 5), ga), t("metal", "body", Ce(new THREE.TorusGeometry(0.02, 5e-3, 5, 10), n * 0.17, 0.085, -0.335, 0, va, 0), Yn);
+  let addPart = (slot, bone, geometry, color, shade) => rig.add(slot, bone, geometry, color, shade);
+  addPart("metal", "body", place(roundedBox(0.27, 0.2, 0.98, 0.02), 0, -0.01, 0), DARK_METAL), addPart("shell", "body", place(roundedBox(0.35, 0.05, 0.3, 0.014), 0, 0.125, 0.33), WHITE_PAINT), addPart("shell", "body", place(roundedBox(0.35, 0.05, 0.36, 0.014), 0, 0.125, -0.012), WHITE_PAINT), addPart("shell", "body", place(roundedBox(0.1, 0.052, 0.36, 0.01), 0, 0.126, -0.012 + 0), OFF_WHITE_PAINT);
+  for (let index of [-0.15, 0.15]) for (let slot of [0.21, 0.45, -0.17, 0.145]) addPart("metal", "body", boltAlongY(index, 0.152, slot), BRIGHT_METAL);
+  addPart("metal", "body", place(roundedBox(0.31, 0.03, 0.25, 6e-3), 0, 0.112, -0.335), PLAIN_METAL);
+  for (let index = 0; index < 10; index++) addPart("metal", "body", place(roundedBox(7e-3, 0.062, 0.225, 2e-3), -0.126 + index * 0.028, 0.155, -0.335), BRIGHT_METAL);
+  addPart("metal", "body", place(roundedBox(0.3, 0.012, 0.02, 3e-3), 0, 0.186, -0.24), DARK_METAL), addPart("metal", "body", place(roundedBox(0.3, 0.012, 0.02, 3e-3), 0, 0.186, -0.43), DARK_METAL);
+  for (let index of [1, -1]) {
+    addPart("shell", "body", place(roundedBox(0.032, 0.15, 0.31, 0.012), index * 0.15, 0.022, -0.075), WHITE_PAINT), addPart("shell", "body", place(roundedBox(0.032, 0.15, 0.135, 0.012), index * 0.15, 0.022, 0.1625), OFF_WHITE_PAINT), addPart("metal", "body", tubeGeometry([[index * 0.168, 0.06, 0.125], [index * 0.182, 0.06, 0.135], [index * 0.182, 0.06, 0.19], [index * 0.168, 0.06, 0.2]], 5e-3, 5), BRIGHT_METAL), addPart("shell", "body", place(roundedBox(0.034, 0.016, 0.135, 4e-3), index * 0.151, -0.035, 0.1625), YELLOW_PAINT), addPart("shell", "body", place(roundedBox(0.034, 0.042, 0.46, 8e-3), index * 0.151, -0.078, 0), ORANGE_PAINT), addPart("shell", "body", place(roundedBox(0.028, 0.1, 0.11, 8e-3), index * 0.146, 0.01, 0.305), DARK_PAINT);
+    for (let slot = 0; slot < 4; slot++) addPart("metal", "body", place(roundedBox(4e-3, 0.012, 0.085, 1e-3), index * 0.161, -0.02 + slot * 0.022, 0.305), DARK_METAL);
+    for (let slot of [-0.035, 0.08]) for (let side of [-0.21, 0.06, 0.115, 0.21]) addPart("metal", "body", boltAlongX(index * 0.167, slot, side), BRIGHT_METAL);
+    addPart("metal", "body", tubeGeometry([[index * 0.135, 0.148, -0.19], [index * 0.135, 0.205, -0.16], [index * 0.135, 0.212, 0], [index * 0.135, 0.205, 0.43], [index * 0.135, 0.148, 0.465]], 0.0105, 6), BRIGHT_METAL);
+    for (let slot of [0, 0.26]) addPart("metal", "body", place(uprightCylinder(8e-3, 8e-3, 0.06, 6), index * 0.135, 0.178, slot), BRIGHT_METAL);
+    addPart("shell", "body", tubeGeometry([[index * 0.118, -0.105, -0.36], [index * 0.132, -0.118, -0.2], [index * 0.13, -0.112, 0.1], [index * 0.118, -0.1, 0.36]], 9e-3, 5), RUBBER_BLACK), addPart("metal", "body", place(new THREE.TorusGeometry(0.02, 5e-3, 5, 10), index * 0.17, 0.085, -0.335, 0, HALF_PI, 0), BRIGHT_METAL);
   }
-  t("shell", "body", Ce(ft(0.3, 0.15, 0.075, 0.018), 0, -5e-3, 0.505), Ts), t("shell", "body", Ce(ft(0.2, 0.07, 0.02, 6e-3), 0, 0.012, 0.545), s0);
-  for (let n = 0; n < 6; n++) t("shell", "body", Ce(ft(0.05, 0.034, 0.014, 3e-3), -0.125 + n * 0.05, -0.098, 0.538, 0, 0, 0), n % 2 ? s0 : Of);
-  for (let n of [-0.115, 0.115]) t("metal", "body", Ce(Si(0.021, 0.021, 0.014, 10), n, 0.012, 0.547), an), t("glow", "body", Ce(Si(0.015, 0.015, 4e-3, 10), n, 0.012, 0.556), [6.5, 4.6, 2.2], false);
-  t("metal", "body", Ce(ft(0.24, 0.095, 0.56, 0.02), 0, -0.145, 0), As), t("shell", "body", Ce(ft(0.246, 0.03, 0.09, 6e-3), 0, -0.14, 0.12), Ts), t("shell", "body", Ce(ft(0.246, 0.03, 0.09, 6e-3), 0, -0.14, -0.12), Ts), t("shell", "body", Ce(ft(0.29, 0.15, 0.05, 0.014), 0, 0, -0.495), Ss), t("shell", "body", Ce(ft(0.17, 0.05, 0.012, 4e-3), 0, 0.03, -0.523), s0), t("glow", "body", Ce(ft(0.13, 0.012, 4e-3, 1e-3), 0, 0.03, -0.531), [5, 0.3, 0.1], false), t("metal", "body", Ce(Si(0.022, 0.022, 0.02, 10), 0.085, -0.035, -0.525), Yn), t("metal", "body", Ce(new THREE.TorusGeometry(0.024, 6e-3, 5, 10), -0.07, -0.05, -0.528, va, 0, 0), Yn);
-  for (let n of [-0.125, 0.125]) for (let s of [-0.055, 0.055]) t("metal", "body", kC(n, s, -0.523), Yn);
-  t("shell", "body", Fn([[0.09, 0.15, -0.2], [0.13, 0.2, -0.16], [0.12, 0.2, -0.08], [0.09, 0.165, -0.05]], 9e-3, 5), ga), t("metal", "neck", su([0, -0.02, -0.02], [0, 0.11, 0.1], 0.045, 0.036, 10), an);
-  for (let n = 0; n < 3; n++) {
-    let s = 0.2 + n * 0.28;
-    t("shell", "neck", su([0, -0.02 + 0.13 * s - 8e-3, -0.02 + 0.12 * s - 75e-4], [0, -0.02 + 0.13 * s + 8e-3, -0.02 + 0.12 * s + 75e-4], 0.052, 0.052, 10), ga);
+  addPart("shell", "body", place(roundedBox(0.3, 0.15, 0.075, 0.018), 0, -5e-3, 0.505), ORANGE_PAINT), addPart("shell", "body", place(roundedBox(0.2, 0.07, 0.02, 6e-3), 0, 0.012, 0.545), DARK_PAINT);
+  for (let index = 0; index < 6; index++) addPart("shell", "body", place(roundedBox(0.05, 0.034, 0.014, 3e-3), -0.125 + index * 0.05, -0.098, 0.538, 0, 0, 0), index % 2 ? DARK_PAINT : YELLOW_PAINT);
+  for (let index of [-0.115, 0.115]) addPart("metal", "body", place(cylinderZ(0.021, 0.021, 0.014, 10), index, 0.012, 0.547), DARK_METAL), addPart("glow", "body", place(cylinderZ(0.015, 0.015, 4e-3, 10), index, 0.012, 0.556), [6.5, 4.6, 2.2], false);
+  addPart("metal", "body", place(roundedBox(0.24, 0.095, 0.56, 0.02), 0, -0.145, 0), PLAIN_METAL), addPart("shell", "body", place(roundedBox(0.246, 0.03, 0.09, 6e-3), 0, -0.14, 0.12), ORANGE_PAINT), addPart("shell", "body", place(roundedBox(0.246, 0.03, 0.09, 6e-3), 0, -0.14, -0.12), ORANGE_PAINT), addPart("shell", "body", place(roundedBox(0.29, 0.15, 0.05, 0.014), 0, 0, -0.495), WHITE_PAINT), addPart("shell", "body", place(roundedBox(0.17, 0.05, 0.012, 4e-3), 0, 0.03, -0.523), DARK_PAINT), addPart("glow", "body", place(roundedBox(0.13, 0.012, 4e-3, 1e-3), 0, 0.03, -0.531), [5, 0.3, 0.1], false), addPart("metal", "body", place(cylinderZ(0.022, 0.022, 0.02, 10), 0.085, -0.035, -0.525), BRIGHT_METAL), addPart("metal", "body", place(new THREE.TorusGeometry(0.024, 6e-3, 5, 10), -0.07, -0.05, -0.528, HALF_PI, 0, 0), BRIGHT_METAL);
+  for (let index of [-0.125, 0.125]) for (let slot of [-0.055, 0.055]) addPart("metal", "body", boltAlongZ(index, slot, -0.523), BRIGHT_METAL);
+  addPart("shell", "body", tubeGeometry([[0.09, 0.15, -0.2], [0.13, 0.2, -0.16], [0.12, 0.2, -0.08], [0.09, 0.165, -0.05]], 9e-3, 5), RUBBER_BLACK), addPart("metal", "neck", strut([0, -0.02, -0.02], [0, 0.11, 0.1], 0.045, 0.036, 10), DARK_METAL);
+  for (let index = 0; index < 3; index++) {
+    let slot = 0.2 + index * 0.28;
+    addPart("shell", "neck", strut([0, -0.02 + 0.13 * slot - 8e-3, -0.02 + 0.12 * slot - 75e-4], [0, -0.02 + 0.13 * slot + 8e-3, -0.02 + 0.12 * slot + 75e-4], 0.052, 0.052, 10), RUBBER_BLACK);
   }
-  t("shell", "neck", Ce(ft(0.13, 0.05, 0.1, 0.012), 0, -0.01, -0.03), Ss), t("shell", "neck", Fn([[0.05, -0.02, -0.04], [0.07, 0.05, 0.02], [0.06, 0.11, 0.07], [0.045, 0.12, 0.1]], 7e-3, 5), ga), t("shell", "head", Ce(ft(0.19, 0.118, 0.25, 0.03), 0, 0, 0), Ss), t("shell", "head", Ce(ft(0.168, 0.074, 0.03, 0.012), 0, -4e-3, 0.118), s0), t("lens", "head", Ce(ft(0.128, 0.024, 6e-3, 2e-3), 0, 6e-3, 0.1345), [1, 1, 1], false);
-  for (let n of [-0.056, 0.056]) t("metal", "head", Ce(Si(0.015, 0.015, 0.012, 10), n, -0.022, 0.132), an), t("metal", "head", Ce(Si(9e-3, 9e-3, 4e-3, 8), n, -0.022, 0.139), [0.1, 0.12, 0.2]);
-  t("shell", "head", Ce(ft(0.062, 8e-3, 0.2, 3e-3), 0, 0.06, -5e-3), Ts), t("metal", "head", Ce(Ro(0.032, 0.032, 0.214, 12), 0, 0, -0.055), an);
-  for (let n of [1, -1]) t("shell", "head", Ce(Ro(0.022, 0.022, 6e-3, 10), n * 0.108, 0, -0.055), Ts);
-  t("metal", "head", Ce(ds(0.036, 0.036, 0.026, 14), 0, 0.072, -0.05), an), t("metal", "head", Ce(ds(0.037, 0.037, 6e-3, 14), 0, 0.074, -0.05), [0.2, 0.3, 0.5]), t("metal", "head", Ce(ft(0.12, 0.03, 0.13, 8e-3), 0, -0.068, 0.02), As);
-  for (let n of [-0.08, 0.08]) for (let s of [-0.09, 0.07]) t("metal", "head", Yv(n, 0.061, s), Yn);
-  t("metal", "turret", Ce(ds(0.105, 0.118, 0.034, 18), 0, 0, 0), an), t("metal", "turret", Ce(ft(0.18, 0.02, 0.16, 5e-3), 0, 0.026, 0), As);
-  for (let n of [1, -1]) t("shell", "turret", Ce(ft(0.028, 0.115, 0.15, 0.012), n * 0.078, 0.085, 5e-3), Ss), t("metal", "turret", Ce(Ro(0.022, 0.022, 8e-3, 10), n * 0.094, 0.095, 0.02), Yn);
-  t("shell", "gun", Ce(ft(0.108, 0.086, 0.21, 0.016), 0, 0, -0.012), Ss), t("shell", "gun", Ce(ft(0.11, 0.02, 0.212, 6e-3), 0, -0.022, -0.012), Ts), t("metal", "gun", Ce(Si(0.035, 0.035, 0.11, 12), 0, 0, 0.145), an);
-  for (let n = 0; n < 4; n++) t("metal", "gun", Ce(Si(0.039, 0.039, 8e-3, 12), 0, 0, 0.105 + n * 0.026), As);
-  t("metal", "gun", Ce(Si(0.022, 0.024, 0.3, 12), 0, 0, 0.25), As), t("metal", "gun", Ce(Si(0.036, 0.036, 0.06, 10), 0, 0, 0.395), an), t("metal", "gun", Ce(ft(0.08, 0.012, 0.025, 3e-3), 0, 0, 0.395), [0.15, 0.15, 0.15]), t("metal", "gun", Ce(Ro(0.056, 0.056, 0.06, 14), 0.084, -4e-3, -0.045), an), t("metal", "gun", Ce(Ro(0.02, 0.02, 0.066, 8), 0.084, -4e-3, -0.045), zC), t("metal", "gun", Ce(ft(0.036, 0.036, 0.095, 8e-3), -0.03, 0.06, 0), an), t("glow", "gun", Ce(Si(0.011, 0.011, 3e-3, 8), -0.03, 0.06, 0.049), [1.6, 0.12, 0.05], false), t("shell", "gun", Fn([[0.05, -0.03, -0.11], [0.06, -0.07, -0.13], [0.04, -0.09, -0.1]], 8e-3, 5), ga), t("metal", "body", Ce(ds(0.022, 0.026, 0.05, 10), 0.105, 0.175, -0.455), an), t("glow", "beacon", Ce(Ur(0.02, 10, 6, 1, 1.25, 1), 0, 0.012, 0), [14, 5.5, 0.5], false), t("metal", "antenna", Ce(ds(0.011, 0.014, 0.05, 8), 0, 0.025, 0), an), t("metal", "antenna", Ce(ds(28e-4, 5e-3, 0.62, 5), 0, 0.36, 0), an), t("shell", "antenna", Ce(Ur(9e-3, 6, 4), 0, 0.67, 0), Ts);
-  for (let n = 0; n < 4; n++) {
-    let s = i.legs[n], o = i.side[n], r = "abd" + s, a = "thigh" + s, l = "shin" + s;
-    t("metal", r, Ce(Si(0.06, 0.06, 0.17, 14), -o * 0.02, 0, 0), an), t("shell", r, Ce(ft(0.11, 0.05, 0.155, 0.014), o * 0, 0.058, 0), Ss), t("metal", r, Ce(Si(0.03, 0.03, 0.18, 8), -o * 0.02, 0, 0), Yn), t("shell", a, Ce(Ro(0.078, 0.078, 0.07, 18), 0, 0, 0), Ss), t("shell", a, Ce(Ro(0.081, 0.081, 0.016, 18), o * 0.012, 0, 0), Ts), t("metal", a, Ce(Ro(0.048, 0.048, 0.082, 12), 0, 0, 0), an);
-    for (let c = 0; c < 5; c++) {
-      let u = c * 1.2566;
-      t("metal", a, $_(o * 0.039, Math.cos(u) * 0.062, Math.sin(u) * 0.062), Yn);
+  addPart("shell", "neck", place(roundedBox(0.13, 0.05, 0.1, 0.012), 0, -0.01, -0.03), WHITE_PAINT), addPart("shell", "neck", tubeGeometry([[0.05, -0.02, -0.04], [0.07, 0.05, 0.02], [0.06, 0.11, 0.07], [0.045, 0.12, 0.1]], 7e-3, 5), RUBBER_BLACK), addPart("shell", "head", place(roundedBox(0.19, 0.118, 0.25, 0.03), 0, 0, 0), WHITE_PAINT), addPart("shell", "head", place(roundedBox(0.168, 0.074, 0.03, 0.012), 0, -4e-3, 0.118), DARK_PAINT), addPart("lens", "head", place(roundedBox(0.128, 0.024, 6e-3, 2e-3), 0, 6e-3, 0.1345), [1, 1, 1], false);
+  for (let index of [-0.056, 0.056]) addPart("metal", "head", place(cylinderZ(0.015, 0.015, 0.012, 10), index, -0.022, 0.132), DARK_METAL), addPart("metal", "head", place(cylinderZ(9e-3, 9e-3, 4e-3, 8), index, -0.022, 0.139), [0.1, 0.12, 0.2]);
+  addPart("shell", "head", place(roundedBox(0.062, 8e-3, 0.2, 3e-3), 0, 0.06, -5e-3), ORANGE_PAINT), addPart("metal", "head", place(cylinderX(0.032, 0.032, 0.214, 12), 0, 0, -0.055), DARK_METAL);
+  for (let index of [1, -1]) addPart("shell", "head", place(cylinderX(0.022, 0.022, 6e-3, 10), index * 0.108, 0, -0.055), ORANGE_PAINT);
+  addPart("metal", "head", place(uprightCylinder(0.036, 0.036, 0.026, 14), 0, 0.072, -0.05), DARK_METAL), addPart("metal", "head", place(uprightCylinder(0.037, 0.037, 6e-3, 14), 0, 0.074, -0.05), [0.2, 0.3, 0.5]), addPart("metal", "head", place(roundedBox(0.12, 0.03, 0.13, 8e-3), 0, -0.068, 0.02), PLAIN_METAL);
+  for (let index of [-0.08, 0.08]) for (let slot of [-0.09, 0.07]) addPart("metal", "head", boltAlongY(index, 0.061, slot), BRIGHT_METAL);
+  addPart("metal", "turret", place(uprightCylinder(0.105, 0.118, 0.034, 18), 0, 0, 0), DARK_METAL), addPart("metal", "turret", place(roundedBox(0.18, 0.02, 0.16, 5e-3), 0, 0.026, 0), PLAIN_METAL);
+  for (let index of [1, -1]) addPart("shell", "turret", place(roundedBox(0.028, 0.115, 0.15, 0.012), index * 0.078, 0.085, 5e-3), WHITE_PAINT), addPart("metal", "turret", place(cylinderX(0.022, 0.022, 8e-3, 10), index * 0.094, 0.095, 0.02), BRIGHT_METAL);
+  addPart("shell", "gun", place(roundedBox(0.108, 0.086, 0.21, 0.016), 0, 0, -0.012), WHITE_PAINT), addPart("shell", "gun", place(roundedBox(0.11, 0.02, 0.212, 6e-3), 0, -0.022, -0.012), ORANGE_PAINT), addPart("metal", "gun", place(cylinderZ(0.035, 0.035, 0.11, 12), 0, 0, 0.145), DARK_METAL);
+  for (let index = 0; index < 4; index++) addPart("metal", "gun", place(cylinderZ(0.039, 0.039, 8e-3, 12), 0, 0, 0.105 + index * 0.026), PLAIN_METAL);
+  addPart("metal", "gun", place(cylinderZ(0.022, 0.024, 0.3, 12), 0, 0, 0.25), PLAIN_METAL), addPart("metal", "gun", place(cylinderZ(0.036, 0.036, 0.06, 10), 0, 0, 0.395), DARK_METAL), addPart("metal", "gun", place(roundedBox(0.08, 0.012, 0.025, 3e-3), 0, 0, 0.395), [0.15, 0.15, 0.15]), addPart("metal", "gun", place(cylinderX(0.056, 0.056, 0.06, 14), 0.084, -4e-3, -0.045), DARK_METAL), addPart("metal", "gun", place(cylinderX(0.02, 0.02, 0.066, 8), 0.084, -4e-3, -0.045), BRASS), addPart("metal", "gun", place(roundedBox(0.036, 0.036, 0.095, 8e-3), -0.03, 0.06, 0), DARK_METAL), addPart("glow", "gun", place(cylinderZ(0.011, 0.011, 3e-3, 8), -0.03, 0.06, 0.049), [1.6, 0.12, 0.05], false), addPart("shell", "gun", tubeGeometry([[0.05, -0.03, -0.11], [0.06, -0.07, -0.13], [0.04, -0.09, -0.1]], 8e-3, 5), RUBBER_BLACK), addPart("metal", "body", place(uprightCylinder(0.022, 0.026, 0.05, 10), 0.105, 0.175, -0.455), DARK_METAL), addPart("glow", "beacon", place(ellipsoid(0.02, 10, 6, 1, 1.25, 1), 0, 0.012, 0), [14, 5.5, 0.5], false), addPart("metal", "antenna", place(uprightCylinder(0.011, 0.014, 0.05, 8), 0, 0.025, 0), DARK_METAL), addPart("metal", "antenna", place(uprightCylinder(28e-4, 5e-3, 0.62, 5), 0, 0.36, 0), DARK_METAL), addPart("shell", "antenna", place(ellipsoid(9e-3, 6, 4), 0, 0.67, 0), ORANGE_PAINT);
+  for (let index = 0; index < 4; index++) {
+    let slot = dims.legs[index], side = dims.side[index], abdName = "abd" + slot, thighName = "thigh" + slot, shinName = "shin" + slot;
+    addPart("metal", abdName, place(cylinderZ(0.06, 0.06, 0.17, 14), -side * 0.02, 0, 0), DARK_METAL), addPart("shell", abdName, place(roundedBox(0.11, 0.05, 0.155, 0.014), side * 0, 0.058, 0), WHITE_PAINT), addPart("metal", abdName, place(cylinderZ(0.03, 0.03, 0.18, 8), -side * 0.02, 0, 0), BRIGHT_METAL), addPart("shell", thighName, place(cylinderX(0.078, 0.078, 0.07, 18), 0, 0, 0), WHITE_PAINT), addPart("shell", thighName, place(cylinderX(0.081, 0.081, 0.016, 18), side * 0.012, 0, 0), ORANGE_PAINT), addPart("metal", thighName, place(cylinderX(0.048, 0.048, 0.082, 12), 0, 0, 0), DARK_METAL);
+    for (let index = 0; index < 5; index++) {
+      let angle = index * 1.2566;
+      addPart("metal", thighName, boltAlongX(side * 0.039, Math.cos(angle) * 0.062, Math.sin(angle) * 0.062), BRIGHT_METAL);
     }
-    t("shell", a, Ce(ft(0.062, i.L1 - 0.07, 0.1, 0.022), 0, -i.L1 * 0.5 - 5e-3, 4e-3), Ss), t("metal", a, Ce(ft(0.044, i.L1 - 0.04, 0.06, 0.012), 0, -i.L1 * 0.5, -0.035), an), t("shell", a, Ce(ft(0.065, 0.045, 0.103, 0.01), 0, -0.145, 4e-3), Ts), t("shell", a, Ce(ft(0.064, 0.012, 0.102, 4e-3), 0, -0.26, 4e-3), s0), t("metal", a, su([0, -0.06, -0.082], [0, -i.L1 * 0.62, -0.078], 0.021, 0.021, 10), Yn), t("metal", a, su([0, -i.L1 * 0.62, -0.078], [0, -i.L1 + 0.025, -0.058], 9e-3, 9e-3, 6), IC), t("metal", a, Ce(ft(0.05, 0.03, 0.035, 6e-3), 0, -0.055, -0.07), As), t("shell", a, Fn([[o * 0.036, -0.02, 0.05], [o * 0.044, -0.13, 0.062], [o * 0.042, -0.28, 0.058], [o * 0.034, -i.L1 + 0.03, 0.035]], 65e-4, 5), ga), t("metal", a, Ce(Ro(0.05, 0.05, 0.086, 14), 0, -i.L1, 0), an), t("shell", a, Ce(Ro(0.036, 0.036, 0.092, 12), 0, -i.L1, 0), vm), t("metal", l, Ce(ds(0.03, 0.021, i.L2 - 0.08, 10), 0, -(i.L2 - 0.08) / 2 - 0.01, 0), an), t("shell", l, Ce(ft(0.052, 0.21, 0.04, 0.014), 0, -0.14, 0.02), Ss), t("shell", l, Ce(ft(0.054, 0.02, 0.042, 6e-3), 0, -0.215, 0.02), Ts), t("metal", l, Ce(ft(0.03, 0.06, 0.05, 8e-3), 0, -0.02, -0.03), As), t("metal", l, Ce(ds(0.024, 0.03, 0.03, 10), 0, -i.L2 + 0.085, 0), Yn), t("shell", l, Ce(Ur(i.footR + 2e-3, 12, 8, 1, 0.86, 1.08), 0, -i.L2 + i.footR * 0.86, 4e-3), ga);
+    addPart("shell", thighName, place(roundedBox(0.062, dims.L1 - 0.07, 0.1, 0.022), 0, -dims.L1 * 0.5 - 5e-3, 4e-3), WHITE_PAINT), addPart("metal", thighName, place(roundedBox(0.044, dims.L1 - 0.04, 0.06, 0.012), 0, -dims.L1 * 0.5, -0.035), DARK_METAL), addPart("shell", thighName, place(roundedBox(0.065, 0.045, 0.103, 0.01), 0, -0.145, 4e-3), ORANGE_PAINT), addPart("shell", thighName, place(roundedBox(0.064, 0.012, 0.102, 4e-3), 0, -0.26, 4e-3), DARK_PAINT), addPart("metal", thighName, strut([0, -0.06, -0.082], [0, -dims.L1 * 0.62, -0.078], 0.021, 0.021, 10), BRIGHT_METAL), addPart("metal", thighName, strut([0, -dims.L1 * 0.62, -0.078], [0, -dims.L1 + 0.025, -0.058], 9e-3, 9e-3, 6), CHROME), addPart("metal", thighName, place(roundedBox(0.05, 0.03, 0.035, 6e-3), 0, -0.055, -0.07), PLAIN_METAL), addPart("shell", thighName, tubeGeometry([[side * 0.036, -0.02, 0.05], [side * 0.044, -0.13, 0.062], [side * 0.042, -0.28, 0.058], [side * 0.034, -dims.L1 + 0.03, 0.035]], 65e-4, 5), RUBBER_BLACK), addPart("metal", thighName, place(cylinderX(0.05, 0.05, 0.086, 14), 0, -dims.L1, 0), DARK_METAL), addPart("shell", thighName, place(cylinderX(0.036, 0.036, 0.092, 12), 0, -dims.L1, 0), OFF_WHITE_PAINT), addPart("metal", shinName, place(uprightCylinder(0.03, 0.021, dims.L2 - 0.08, 10), 0, -(dims.L2 - 0.08) / 2 - 0.01, 0), DARK_METAL), addPart("shell", shinName, place(roundedBox(0.052, 0.21, 0.04, 0.014), 0, -0.14, 0.02), WHITE_PAINT), addPart("shell", shinName, place(roundedBox(0.054, 0.02, 0.042, 6e-3), 0, -0.215, 0.02), ORANGE_PAINT), addPart("metal", shinName, place(roundedBox(0.03, 0.06, 0.05, 8e-3), 0, -0.02, -0.03), PLAIN_METAL), addPart("metal", shinName, place(uprightCylinder(0.024, 0.03, 0.03, 10), 0, -dims.L2 + 0.085, 0), BRIGHT_METAL), addPart("shell", shinName, place(ellipsoid(dims.footR + 2e-3, 12, 8, 1, 0.86, 1.08), 0, -dims.L2 + dims.footR * 0.86, 4e-3), RUBBER_BLACK);
   }
-  return e.build(["shell", "metal", "glow", "lens"]);
+  return rig.build(["shell", "metal", "glow", "lens"]);
 }
-var xm = { rotors: [[0.33, 0.035, 0.3], [-0.33, 0.035, 0.3], [0.33, 0.035, -0.3], [-0.33, 0.035, -0.3]], gimbal: [0, -0.095, 0.275], ball: [0, -0.072, 0], gun: [0, -0.085, -0.1], muzzle: [0, -0.032, 0.27], lamp: [0, -0.066, 0.025] };
-function FC() {
-  let i = [[0.176, -0.036], [0.196, -0.032], [0.206, 0], [0.202, 0.03], [0.19, 0.04], [0.178, 0.032], [0.173, 0], [0.176, -0.036]].map((e) => new THREE.Vector2(e[0], e[1]));
-  return new THREE.LatheGeometry(i, 28);
+var GULL_DIMS = { rotors: [[0.33, 0.035, 0.3], [-0.33, 0.035, 0.3], [0.33, 0.035, -0.3], [-0.33, 0.035, -0.3]], gimbal: [0, -0.095, 0.275], ball: [0, -0.072, 0], gun: [0, -0.085, -0.1], muzzle: [0, -0.032, 0.27], lamp: [0, -0.066, 0.025] };
+function rotorDuctGeometry() {
+  let profile = [[0.176, -0.036], [0.196, -0.032], [0.206, 0], [0.202, 0.03], [0.19, 0.04], [0.178, 0.032], [0.173, 0], [0.176, -0.036]].map((point) => new THREE.Vector2(point[0], point[1]));
+  return new THREE.LatheGeometry(profile, 28);
 }
 function buildGullRig() {
-  let i = xm, e = new RigBuilder(), t = new RigBuilder(), n = (l, c, u, h, f) => {
-    e.bone(l, c, u, h, f), t.bone(l, c, u, h, f);
+  let dims = GULL_DIMS, bodyRig = new RigBuilder(), fxRig = new RigBuilder(), addBone = (name, parent, x, y, z) => {
+    bodyRig.bone(name, parent, x, y, z), fxRig.bone(name, parent, x, y, z);
   };
-  n("root", null, 0, 0, 0), n("body", "root", 0, 0, 0);
-  for (let l = 0; l < 4; l++) n("rotor" + l, "body", i.rotors[l][0], i.rotors[l][1], i.rotors[l][2]);
-  n("gimbalYaw", "body", i.gimbal[0], i.gimbal[1], i.gimbal[2]), n("ball", "gimbalYaw", i.ball[0], i.ball[1], i.ball[2]), n("lamp", "ball", i.lamp[0], i.lamp[1], i.lamp[2]), n("gun", "body", i.gun[0], i.gun[1], i.gun[2]), n("strobeG", "body", 0, 0, 0), n("strobeR", "body", 0, 0, 0), n("strobeW", "body", 0, 0, 0);
-  let s = (l, c, u, h, f) => e.add(l, c, u, h, f);
-  s("shell", "body", Ce(Ur(1, 20, 12, 0.118, 0.074, 0.27), 0, 0.02, 0), Ss), s("shell", "body", Ce(ot(1, 0.9, 1, 20), 0, 0.02, 0.165, va, 0, 0, [0.094, 0.05, 0.06]), Ts), s("shell", "body", Ce(ot(1, 1, 1, 20), 0, 0.02, -0.02, va, 0, 0, [0.121, 0.012, 0.0765]), s0), s("shell", "body", Ce(ft(0.118, 0.014, 0.2, 5e-3), 0, 0.089, -0.03), vm), s("shell", "body", Ce(ft(0.03, 6e-3, 0.2, 2e-3), 0, 0.0975, -0.03), Ts);
-  for (let l of [-0.05, 0.05]) for (let c of [-0.12, 0.06]) s("metal", "body", Yv(l, 0.097, c), Yn);
-  s("metal", "body", Ce(ft(0.175, 0.06, 0.37, 0.016), 0, -0.035, -5e-3), an), s("metal", "body", Ce(ft(0.12, 0.075, 0.11, 0.014), 0, 5e-3, -0.265), As), s("shell", "body", Ce(ft(0.124, 0.02, 0.03, 5e-3), 0, 0.03, -0.3), Ts), s("glow", "body", Ce(ft(0.05, 6e-3, 3e-3, 1e-3), 0, 0, -0.321), [0.3, 1.6, 0.4], false);
-  for (let l of [1, -1]) {
-    for (let c = 0; c < 4; c++) s("metal", "body", Ce(ft(4e-3, 0.01, 0.06, 1e-3), l * 0.0885, -0.045 + c * 0.016, -0.06), [0.2, 0.2, 0.2]);
-    s("metal", "body", Fn([[l * 0.075, -0.055, 0.13], [l * 0.135, -0.175, 0.16], [l * 0.135, -0.192, 0.11], [l * 0.135, -0.192, -0.14], [l * 0.135, -0.175, -0.19], [l * 0.075, -0.055, -0.15]], 85e-4, 6, false, 0.5), Yn);
-    for (let c of [0.07, -0.1]) s("shell", "body", Ce(Si(0.0135, 0.0135, 0.07, 8), l * 0.135, -0.192, c), ga);
-    s("metal", "body", su([l * 0.04, 0.07, -0.17], [l * 0.085, 0.37, -0.27], 4e-3, 2e-3, 5), an), s("metal", "body", Ce(ds(8e-3, 0.01, 0.025, 6), l * 0.04, 0.078, -0.17), Yn);
+  addBone("root", null, 0, 0, 0), addBone("body", "root", 0, 0, 0);
+  for (let rotor = 0; rotor < 4; rotor++) addBone("rotor" + rotor, "body", dims.rotors[rotor][0], dims.rotors[rotor][1], dims.rotors[rotor][2]);
+  addBone("gimbalYaw", "body", dims.gimbal[0], dims.gimbal[1], dims.gimbal[2]), addBone("ball", "gimbalYaw", dims.ball[0], dims.ball[1], dims.ball[2]), addBone("lamp", "ball", dims.lamp[0], dims.lamp[1], dims.lamp[2]), addBone("gun", "body", dims.gun[0], dims.gun[1], dims.gun[2]), addBone("strobeG", "body", 0, 0, 0), addBone("strobeR", "body", 0, 0, 0), addBone("strobeW", "body", 0, 0, 0);
+  let addPart = (rotor, parent, geometry, color, shade) => bodyRig.add(rotor, parent, geometry, color, shade);
+  addPart("shell", "body", place(ellipsoid(1, 20, 12, 0.118, 0.074, 0.27), 0, 0.02, 0), WHITE_PAINT), addPart("shell", "body", place(cylinderGeometry(1, 0.9, 1, 20), 0, 0.02, 0.165, HALF_PI, 0, 0, [0.094, 0.05, 0.06]), ORANGE_PAINT), addPart("shell", "body", place(cylinderGeometry(1, 1, 1, 20), 0, 0.02, -0.02, HALF_PI, 0, 0, [0.121, 0.012, 0.0765]), DARK_PAINT), addPart("shell", "body", place(roundedBox(0.118, 0.014, 0.2, 5e-3), 0, 0.089, -0.03), OFF_WHITE_PAINT), addPart("shell", "body", place(roundedBox(0.03, 6e-3, 0.2, 2e-3), 0, 0.0975, -0.03), ORANGE_PAINT);
+  for (let sideX of [-0.05, 0.05]) for (let offsetZ of [-0.12, 0.06]) addPart("metal", "body", boltAlongY(sideX, 0.097, offsetZ), BRIGHT_METAL);
+  addPart("metal", "body", place(roundedBox(0.175, 0.06, 0.37, 0.016), 0, -0.035, -5e-3), DARK_METAL), addPart("metal", "body", place(roundedBox(0.12, 0.075, 0.11, 0.014), 0, 5e-3, -0.265), PLAIN_METAL), addPart("shell", "body", place(roundedBox(0.124, 0.02, 0.03, 5e-3), 0, 0.03, -0.3), ORANGE_PAINT), addPart("glow", "body", place(roundedBox(0.05, 6e-3, 3e-3, 1e-3), 0, 0, -0.321), [0.3, 1.6, 0.4], false);
+  for (let sideX of [1, -1]) {
+    for (let offsetZ = 0; offsetZ < 4; offsetZ++) addPart("metal", "body", place(roundedBox(4e-3, 0.01, 0.06, 1e-3), sideX * 0.0885, -0.045 + offsetZ * 0.016, -0.06), [0.2, 0.2, 0.2]);
+    addPart("metal", "body", tubeGeometry([[sideX * 0.075, -0.055, 0.13], [sideX * 0.135, -0.175, 0.16], [sideX * 0.135, -0.192, 0.11], [sideX * 0.135, -0.192, -0.14], [sideX * 0.135, -0.175, -0.19], [sideX * 0.075, -0.055, -0.15]], 85e-4, 6, false, 0.5), BRIGHT_METAL);
+    for (let offsetZ of [0.07, -0.1]) addPart("shell", "body", place(cylinderZ(0.0135, 0.0135, 0.07, 8), sideX * 0.135, -0.192, offsetZ), RUBBER_BLACK);
+    addPart("metal", "body", strut([sideX * 0.04, 0.07, -0.17], [sideX * 0.085, 0.37, -0.27], 4e-3, 2e-3, 5), DARK_METAL), addPart("metal", "body", place(uprightCylinder(8e-3, 0.01, 0.025, 6), sideX * 0.04, 0.078, -0.17), BRIGHT_METAL);
   }
-  s("metal", "body", Ce(ds(7e-3, 7e-3, 0.04, 6), 0, 0.105, 0.1), Yn), s("shell", "body", Ce(ds(0.034, 0.036, 0.018, 14), 0, 0.132, 0.1), Ss), s("metal", "body", Ce(ft(0.07, 0.03, 0.09, 8e-3), 0, -0.075, 0.235), As);
-  let o = FC();
-  for (let l = 0; l < 4; l++) {
-    let [c, u, h] = i.rotors[l], f = Math.sign(c), p = Math.sign(h);
-    s("metal", "body", su([f * 0.07, 0, p * 0.09], [c, u - 0.05, h], 0.017, 0.015, 8), an), s("shell", "body", Ce(ft(0.07, 0.045, 0.07, 0.014), f * 0.085, 0, p * 0.1, 0, f * p * 0.74, 0), Ss), s("shell", "body", Fn([[f * 0.09, 0.02, p * 0.12], [f * 0.18, 0.012, p * 0.19], [c - f * 0.05, u - 0.03, h - p * 0.04]], 5e-3, 5), ga), s("metal", "body", Ce(ds(0.04, 0.03, 0.075, 12), c, u - 0.05, h), an), s("metal", "body", Ce(ds(0.042, 0.042, 0.012, 12), c, u - 0.02, h), Yn), s("shell", "body", Ce(o.clone(), c, u, h), Ss), s("shell", "body", Ce(new THREE.TorusGeometry(0.196, 85e-4, 6, 28), c, u + 0.036, h, va, 0, 0), Ts);
-    for (let v = 0; v < 3; v++) {
-      let g = v * 2.094 + 0.5 + l;
-      s("metal", "body", Ce(ft(0.145, 7e-3, 0.016, 2e-3), c + Math.cos(g) * 0.105, u - 0.022, h - Math.sin(g) * 0.105, 0, g, 0), an);
+  addPart("metal", "body", place(uprightCylinder(7e-3, 7e-3, 0.04, 6), 0, 0.105, 0.1), BRIGHT_METAL), addPart("shell", "body", place(uprightCylinder(0.034, 0.036, 0.018, 14), 0, 0.132, 0.1), WHITE_PAINT), addPart("metal", "body", place(roundedBox(0.07, 0.03, 0.09, 8e-3), 0, -0.075, 0.235), PLAIN_METAL);
+  let ductGeometry = rotorDuctGeometry();
+  for (let rotor = 0; rotor < 4; rotor++) {
+    let [rotorX, rotorY, rotorZ] = dims.rotors[rotor], sideX = Math.sign(rotorX), sideZ = Math.sign(rotorZ);
+    addPart("metal", "body", strut([sideX * 0.07, 0, sideZ * 0.09], [rotorX, rotorY - 0.05, rotorZ], 0.017, 0.015, 8), DARK_METAL), addPart("shell", "body", place(roundedBox(0.07, 0.045, 0.07, 0.014), sideX * 0.085, 0, sideZ * 0.1, 0, sideX * sideZ * 0.74, 0), WHITE_PAINT), addPart("shell", "body", tubeGeometry([[sideX * 0.09, 0.02, sideZ * 0.12], [sideX * 0.18, 0.012, sideZ * 0.19], [rotorX - sideX * 0.05, rotorY - 0.03, rotorZ - sideZ * 0.04]], 5e-3, 5), RUBBER_BLACK), addPart("metal", "body", place(uprightCylinder(0.04, 0.03, 0.075, 12), rotorX, rotorY - 0.05, rotorZ), DARK_METAL), addPart("metal", "body", place(uprightCylinder(0.042, 0.042, 0.012, 12), rotorX, rotorY - 0.02, rotorZ), BRIGHT_METAL), addPart("shell", "body", place(ductGeometry.clone(), rotorX, rotorY, rotorZ), WHITE_PAINT), addPart("shell", "body", place(new THREE.TorusGeometry(0.196, 85e-4, 6, 28), rotorX, rotorY + 0.036, rotorZ, HALF_PI, 0, 0), ORANGE_PAINT);
+    for (let blade = 0; blade < 3; blade++) {
+      let angle = blade * 2.094 + 0.5 + rotor;
+      addPart("metal", "body", place(roundedBox(0.145, 7e-3, 0.016, 2e-3), rotorX + Math.cos(angle) * 0.105, rotorY - 0.022, rotorZ - Math.sin(angle) * 0.105, 0, angle, 0), DARK_METAL);
     }
-    for (let v = -1; v <= 1; v++) {
-      let g = Math.atan2(p, f) + v * 0.2;
-      s("shell", "body", Ce(ft(0.012, 0.05, 0.036, 3e-3), c + Math.cos(g) * 0.205, u, h + Math.sin(g) * 0.205, 0, -g, 0), v === 0 ? s0 : Of);
+    for (let blade = -1; blade <= 1; blade++) {
+      let angle = Math.atan2(sideZ, sideX) + blade * 0.2;
+      addPart("shell", "body", place(roundedBox(0.012, 0.05, 0.036, 3e-3), rotorX + Math.cos(angle) * 0.205, rotorY, rotorZ + Math.sin(angle) * 0.205, 0, -angle, 0), blade === 0 ? DARK_PAINT : YELLOW_PAINT);
     }
-    s("metal", "rotor" + l, Ce(ds(0.017, 0.02, 0.03, 8), 0, -2e-3, 0), Yn), s("metal", "rotor" + l, Ce(ft(0.158, 35e-4, 0.03, 1e-3), 0.088, 8e-3, 0, 0.22, 0, 0), an), s("metal", "rotor" + l, Ce(ft(0.158, 35e-4, 0.03, 1e-3), -0.088, 8e-3, 0, -0.22, 0, 0), an), s("shell", "rotor" + l, Ce(ft(0.02, 4e-3, 0.031, 1e-3), 0.158, 8e-3, 0, 0.22, 0, 0), Of), s("shell", "rotor" + l, Ce(ft(0.02, 4e-3, 0.031, 1e-3), -0.158, 8e-3, 0, -0.22, 0, 0), Of);
-    let d = new THREE.RingGeometry(0.03, 0.168, 24, 1);
-    d.rotateX(-va), t.add("disc", "body", Ce(d, c, u + 8e-3, h), [1, 1, 1], false);
+    addPart("metal", "rotor" + rotor, place(uprightCylinder(0.017, 0.02, 0.03, 8), 0, -2e-3, 0), BRIGHT_METAL), addPart("metal", "rotor" + rotor, place(roundedBox(0.158, 35e-4, 0.03, 1e-3), 0.088, 8e-3, 0, 0.22, 0, 0), DARK_METAL), addPart("metal", "rotor" + rotor, place(roundedBox(0.158, 35e-4, 0.03, 1e-3), -0.088, 8e-3, 0, -0.22, 0, 0), DARK_METAL), addPart("shell", "rotor" + rotor, place(roundedBox(0.02, 4e-3, 0.031, 1e-3), 0.158, 8e-3, 0, 0.22, 0, 0), YELLOW_PAINT), addPart("shell", "rotor" + rotor, place(roundedBox(0.02, 4e-3, 0.031, 1e-3), -0.158, 8e-3, 0, -0.22, 0, 0), YELLOW_PAINT);
+    let discGeometry = new THREE.RingGeometry(0.03, 0.168, 24, 1);
+    discGeometry.rotateX(-HALF_PI), fxRig.add("disc", "body", place(discGeometry, rotorX, rotorY + 8e-3, rotorZ), [1, 1, 1], false);
   }
-  s("glow", "strobeR", Ce(Ur(0.012, 8, 6), 0.33 + 0.215, 0.035, 0.3), [10, 0.4, 0.2], false), s("glow", "strobeR", Ce(Ur(0.012, 8, 6), 0.33 + 0.215, 0.035, -0.3), [10, 0.4, 0.2], false), s("glow", "strobeG", Ce(Ur(0.012, 8, 6), -0.33 - 0.215, 0.035, 0.3), [0.3, 9, 1], false), s("glow", "strobeG", Ce(Ur(0.012, 8, 6), -0.33 - 0.215, 0.035, -0.3), [0.3, 9, 1], false), s("glow", "strobeW", Ce(Ur(0.011, 8, 6), 0, 0.05, -0.325), [9, 9, 9], false), s("metal", "gimbalYaw", Ce(ds(0.036, 0.036, 0.014, 12), 0, -4e-3, 0), an), s("metal", "gimbalYaw", Ce(ft(0.156, 0.01, 0.03, 3e-3), 0, -0.014, 0), As);
-  for (let l of [1, -1]) s("metal", "gimbalYaw", Ce(ft(9e-3, 0.075, 0.03, 3e-3), l * 0.0735, -0.05, 0), As);
-  s("metal", "ball", Ce(Ur(0.06, 18, 12), 0, 0, 0), an), s("metal", "ball", Ce(Ro(0.013, 0.013, 0.142, 8), 0, 0, 0), Yn), s("metal", "ball", Ce(Si(0.031, 0.036, 0.03, 14), 0, 4e-3, 0.048), As), s("lens", "ball", Ce(Si(0.025, 0.025, 4e-3, 14), 0, 4e-3, 0.0645), [1, 1, 1], false), s("metal", "ball", Ce(Si(0.012, 0.012, 0.01, 8), 0.03, 0.036, 0.04), [0.1, 0.12, 0.2]), s("metal", "ball", Ce(Si(0.019, 0.023, 0.045, 10), i.lamp[0], i.lamp[1], i.lamp[2] - 0.022), an), s("glow", "lamp", Ce(Si(0.016, 0.016, 3e-3, 10), 0, 0, 1e-3), [11, 9.8, 7.6], false);
+  addPart("glow", "strobeR", place(ellipsoid(0.012, 8, 6), 0.33 + 0.215, 0.035, 0.3), [10, 0.4, 0.2], false), addPart("glow", "strobeR", place(ellipsoid(0.012, 8, 6), 0.33 + 0.215, 0.035, -0.3), [10, 0.4, 0.2], false), addPart("glow", "strobeG", place(ellipsoid(0.012, 8, 6), -0.33 - 0.215, 0.035, 0.3), [0.3, 9, 1], false), addPart("glow", "strobeG", place(ellipsoid(0.012, 8, 6), -0.33 - 0.215, 0.035, -0.3), [0.3, 9, 1], false), addPart("glow", "strobeW", place(ellipsoid(0.011, 8, 6), 0, 0.05, -0.325), [9, 9, 9], false), addPart("metal", "gimbalYaw", place(uprightCylinder(0.036, 0.036, 0.014, 12), 0, -4e-3, 0), DARK_METAL), addPart("metal", "gimbalYaw", place(roundedBox(0.156, 0.01, 0.03, 3e-3), 0, -0.014, 0), PLAIN_METAL);
+  for (let rotor of [1, -1]) addPart("metal", "gimbalYaw", place(roundedBox(9e-3, 0.075, 0.03, 3e-3), rotor * 0.0735, -0.05, 0), PLAIN_METAL);
+  addPart("metal", "ball", place(ellipsoid(0.06, 18, 12), 0, 0, 0), DARK_METAL), addPart("metal", "ball", place(cylinderX(0.013, 0.013, 0.142, 8), 0, 0, 0), BRIGHT_METAL), addPart("metal", "ball", place(cylinderZ(0.031, 0.036, 0.03, 14), 0, 4e-3, 0.048), PLAIN_METAL), addPart("lens", "ball", place(cylinderZ(0.025, 0.025, 4e-3, 14), 0, 4e-3, 0.0645), [1, 1, 1], false), addPart("metal", "ball", place(cylinderZ(0.012, 0.012, 0.01, 8), 0.03, 0.036, 0.04), [0.1, 0.12, 0.2]), addPart("metal", "ball", place(cylinderZ(0.019, 0.023, 0.045, 10), dims.lamp[0], dims.lamp[1], dims.lamp[2] - 0.022), DARK_METAL), addPart("glow", "lamp", place(cylinderZ(0.016, 0.016, 3e-3, 10), 0, 0, 1e-3), [11, 9.8, 7.6], false);
   {
-    let u = new THREE.ConeGeometry(1.25, 9, 20, 6, true);
-    u.translate(0, -9 / 2, 0), u.rotateX(-va), t.add("cone", "lamp", u, [1, 1, 1], false);
+    let coneGeometry = new THREE.ConeGeometry(1.25, 9, 20, 6, true);
+    coneGeometry.translate(0, -9 / 2, 0), coneGeometry.rotateX(-HALF_PI), fxRig.add("cone", "lamp", coneGeometry, [1, 1, 1], false);
   }
-  s("metal", "gun", Ce(ft(0.05, 0.03, 0.05, 6e-3), 0, 0.012, 0), As), s("metal", "gun", Ce(Ro(0.012, 0.012, 0.07, 8), 0, -5e-3, 0), Yn), s("metal", "gun", Ce(ft(0.052, 0.046, 0.13, 8e-3), 0, -0.032, 0), As), s("shell", "gun", Ce(ft(0.054, 0.012, 0.05, 3e-3), 0, -0.02, -0.03), Ts);
-  for (let l of [-0.014, 0.014]) s("metal", "gun", Ce(Si(85e-4, 85e-4, 0.2, 8), l, -0.032, 0.16), an), s("metal", "gun", Ce(Si(0.012, 0.012, 0.03, 8), l, -0.032, 0.255), As);
-  s("metal", "gun", Ce(ft(0.045, 0.012, 0.012, 2e-3), 0, -0.032, 0.2), Yn), s("metal", "gun", Ce(ft(0.03, 0.05, 0.05, 6e-3), 0.04, -0.035, -0.02), an);
-  let r = e.build(["shell", "metal", "glow", "lens"]), a = t.build(["disc", "cone"]);
-  return r.extra = a, r;
+  addPart("metal", "gun", place(roundedBox(0.05, 0.03, 0.05, 6e-3), 0, 0.012, 0), PLAIN_METAL), addPart("metal", "gun", place(cylinderX(0.012, 0.012, 0.07, 8), 0, -5e-3, 0), BRIGHT_METAL), addPart("metal", "gun", place(roundedBox(0.052, 0.046, 0.13, 8e-3), 0, -0.032, 0), PLAIN_METAL), addPart("shell", "gun", place(roundedBox(0.054, 0.012, 0.05, 3e-3), 0, -0.02, -0.03), ORANGE_PAINT);
+  for (let barrelX of [-0.014, 0.014]) addPart("metal", "gun", place(cylinderZ(85e-4, 85e-4, 0.2, 8), barrelX, -0.032, 0.16), DARK_METAL), addPart("metal", "gun", place(cylinderZ(0.012, 0.012, 0.03, 8), barrelX, -0.032, 0.255), PLAIN_METAL);
+  addPart("metal", "gun", place(roundedBox(0.045, 0.012, 0.012, 2e-3), 0, -0.032, 0.2), BRIGHT_METAL), addPart("metal", "gun", place(roundedBox(0.03, 0.05, 0.05, 6e-3), 0.04, -0.035, -0.02), DARK_METAL);
+  let body = bodyRig.build(["shell", "metal", "glow", "lens"]), fx = fxRig.build(["disc", "cone"]);
+  return body.extra = fx, body;
 }
-var GULL_TUNE = { hp: 45, boltDamage: 7, boltSpeed: 70, burst: 3, burstGap: 0.12, telegraph: 0.55, cooldown: [1.9, 3.3], rangeMin: 12, rangeMax: 25, altMin: 4, altMax: 8, maxSpeed: 8, patrolSpeed: 3, accel: 11, spreadFar: 0.065, spreadNear: 0.018, fireRange: 42, explodeRadius: 3, explodeDamage: 30 }, Pn = GULL_TUNE, $o = new THREE.Vector3(), iz = new THREE.Vector3(), Bs = new THREE.Vector3(), Co = new THREE.Vector3(), sz = new THREE.Vector3(), ou = new THREE.Vector3(), Hf = new THREE.Vector3(0, 1, 0), J_ = new THREE.Vector3(0, -1, 0), ym = [8, 4, 0.7], UC = [14, 1, 0.35], K_ = (i, e) => {
-  let t = (i - e) % (Math.PI * 2);
-  return t > Math.PI ? t -= Math.PI * 2 : t < -Math.PI && (t += Math.PI * 2), t;
-}, bl = (i, e, t) => i < e ? e : i > t ? t : i;
-function createGull(i, e, t, n) {
-  let s = i.G, o = i.rng, r = t.lensBase.clone(), a = instantiateRig(e, { shell: t.shell, metal: t.metal, glow: t.glow, lens: r, disc: t.disc, cone: t.cone }, { radius: 0.9, center: [0, 0, 0], extra: { def: e.extra, radius: 10 } }), l = a.bones;
-  a.group.rotation.order = "YXZ", a.group.visible = false;
-  let c = s.mats.label("G-" + String(n + 11), { color: "black", font: "stencil", distress: 0.35 }), u = 0.105, h = Math.min(0.045, u / (c.aspect || 3)), f = new THREE.PlaneGeometry(u, h);
-  f.rotateX(-Math.PI / 2), f.rotateY(Math.PI);
-  let p = new THREE.Mesh(f, c.material);
-  p.position.set(0, 0.0985, -0.085), p.castShadow = false, p.receiveShadow = true, l.body.add(p);
-  let d = { id: 0, type: "gull", pos: a.group.position, alive: false, hp: Pn.hp, active: false, rig: a, lens: r, vel: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, home: new THREE.Vector3(), lastKnown: new THREE.Vector3(), sensor: new THREE.Vector3(), fwd: new THREE.Vector3(0, 0, 1), muzzle: new THREE.Vector3(), mode: "patrol", los: false, seeT: 0, noSeeT: 0, senseT: 0, exposure: 0, modeT: 0, passive: false, hasToken: false, orbitA: 0, orbitDir: 1, orbitR: 16, alt: 6, hoverY: 0, phase: 0, ceil: 1e9, ceilT: 0, flipT: 0, avoid: new THREE.Vector3(), atk: "idle", atkT: 0, cool: 1, shots: 0, smokeT: 0, feeler: 0, strobeT: 0, flare: 0, lensC: [ym[0], ym[1], ym[2]], dieT: 0, spin: 0, lostRotor: 0, gy: 0, gp: 0, loop: null, sweep: 0, thr: 1, damage(y, b, m, A) {
-    return d.alive ? (d.hp -= y, s.events.emit("enemy:hit", { enemy: d, point: b, part: A || "body" }), m && (d.vel.addScaledVector(m, Math.min(3, y * 0.09)), d.roll += (o() - 0.5) * 0.5, d.pitch += (o() - 0.5) * 0.4), i.provoke(d), d.hp <= 0 ? (v(m), true) : false) : false;
-  }, _activate(y, b = {}) {
-    d.active = true, d.alive = true, d.hp = Pn.hp, d.passive = !!b.passive, d.pos.copy(y), d.home.copy(y), d.vel.set(0, 0, 0), d.yaw = b.yaw ?? o() * 6.283, d.pitch = d.roll = 0, d.mode = b.state === "alert" ? "investigate" : "patrol", d.modeT = 8, d.lastKnown.copy(b.target || (s.player ? s.player.pos : y)), d.los = false, d.seeT = d.noSeeT = 0, d.exposure = 0, d.senseT = o() * 0.2, d.hasToken = false, d.orbitDir = o() < 0.5 ? 1 : -1, d.orbitR = Pn.rangeMin + 2 + o() * (Pn.rangeMax - Pn.rangeMin - 5), d.alt = b.hover ?? Pn.altMin + 0.8 + o() * (Pn.altMax - Pn.altMin - 1.6), d.hoverFixed = b.hover != null, d.patrolR = b.patrolRadius ?? 4 + o() * 5, d.phase = o() * 6.283, d.orbitA = o() * 6.283, d.ceil = 1e9, d.flipT = 3 + o() * 4, d.atk = "idle", d.cool = 1 + o() * 1.5, d.dieT = 0, d.spin = 0, d.lostRotor = -1, d.flare = 0, d.thr = 1;
-    for (let m = 0; m < 4; m++) l["rotor" + m].scale.setScalar(1);
-    if (l.lamp.scale.setScalar(1), l.body.rotation.set(0, 0, 0), a.group.visible = true, a.group.rotation.set(0, d.yaw, 0), s.audio && s.audio.loop && !d.loop) try {
-      d.loop = s.audio.loop("gull_rotor", { pos: d.pos, gain: 0.5 });
+var GULL_TUNE = { hp: 45, boltDamage: 7, boltSpeed: 70, burst: 3, burstGap: 0.12, telegraph: 0.55, cooldown: [1.9, 3.3], rangeMin: 12, rangeMax: 25, altMin: 4, altMax: 8, maxSpeed: 8, patrolSpeed: 3, accel: 11, spreadFar: 0.065, spreadNear: 0.018, fireRange: 42, explodeRadius: 3, explodeDamage: 30 }, gullTune = GULL_TUNE, gullPoint = new THREE.Vector3(), unusedPointA = new THREE.Vector3(), rayDirection = new THREE.Vector3(), steering = new THREE.Vector3(), unusedPointB = new THREE.Vector3(), aimPoint = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0), GULL_EYE_CALM = [8, 4, 0.7], GULL_EYE_ALERT = [14, 1, 0.35], angleDelta = (target, current) => {
+  let delta = (target - current) % (Math.PI * 2);
+  return delta > Math.PI ? delta -= Math.PI * 2 : delta < -Math.PI && (delta += Math.PI * 2), delta;
+}, clampRange = (value, min, max) => value < min ? min : value > max ? max : value;
+function createGull(fleet, rigDef, materials, index) {
+  let game = fleet.G, rng = fleet.rng, lensMaterial = materials.lensBase.clone(), instance = instantiateRig(rigDef, { shell: materials.shell, metal: materials.metal, glow: materials.glow, lens: lensMaterial, disc: materials.disc, cone: materials.cone }, { radius: 0.9, center: [0, 0, 0], extra: { def: rigDef.extra, radius: 10 } }), bones = instance.bones;
+  instance.group.rotation.order = "YXZ", instance.group.visible = false;
+  let label = game.mats.label("G-" + String(index + 11), { color: "black", font: "stencil", distress: 0.35 }), labelWidth = 0.105, labelHeight = Math.min(0.045, labelWidth / (label.aspect || 3)), labelGeometry = new THREE.PlaneGeometry(labelWidth, labelHeight);
+  labelGeometry.rotateX(-Math.PI / 2), labelGeometry.rotateY(Math.PI);
+  let labelMesh = new THREE.Mesh(labelGeometry, label.material);
+  labelMesh.position.set(0, 0.0985, -0.085), labelMesh.castShadow = false, labelMesh.receiveShadow = true, bones.body.add(labelMesh);
+  let gull = { id: 0, type: "gull", pos: instance.group.position, alive: false, hp: gullTune.hp, active: false, rig: instance, lens: lensMaterial, vel: new THREE.Vector3(), yaw: 0, pitch: 0, roll: 0, home: new THREE.Vector3(), lastKnown: new THREE.Vector3(), sensor: new THREE.Vector3(), fwd: new THREE.Vector3(0, 0, 1), muzzle: new THREE.Vector3(), mode: "patrol", los: false, seeT: 0, noSeeT: 0, senseT: 0, exposure: 0, modeT: 0, passive: false, hasToken: false, orbitA: 0, orbitDir: 1, orbitR: 16, alt: 6, hoverY: 0, phase: 0, ceil: 1e9, ceilT: 0, flipT: 0, avoid: new THREE.Vector3(), atk: "idle", atkT: 0, cool: 1, shots: 0, smokeT: 0, feeler: 0, strobeT: 0, flare: 0, lensC: [GULL_EYE_CALM[0], GULL_EYE_CALM[1], GULL_EYE_CALM[2]], dieT: 0, spin: 0, lostRotor: 0, gy: 0, gp: 0, loop: null, sweep: 0, thr: 1, damage(amount, point, impulse, part) {
+    return gull.alive ? (gull.hp -= amount, game.events.emit("enemy:hit", { enemy: gull, point: point, part: part || "body" }), impulse && (gull.vel.addScaledVector(impulse, Math.min(3, amount * 0.09)), gull.roll += (rng() - 0.5) * 0.5, gull.pitch += (rng() - 0.5) * 0.4), fleet.provoke(gull), gull.hp <= 0 ? (killGull(impulse), true) : false) : false;
+  }, _activate(position, options = {}) {
+    gull.active = true, gull.alive = true, gull.hp = gullTune.hp, gull.passive = !!options.passive, gull.pos.copy(position), gull.home.copy(position), gull.vel.set(0, 0, 0), gull.yaw = options.yaw ?? rng() * 6.283, gull.pitch = gull.roll = 0, gull.mode = options.state === "alert" ? "investigate" : "patrol", gull.modeT = 8, gull.lastKnown.copy(options.target || (game.player ? game.player.pos : position)), gull.los = false, gull.seeT = gull.noSeeT = 0, gull.exposure = 0, gull.senseT = rng() * 0.2, gull.hasToken = false, gull.orbitDir = rng() < 0.5 ? 1 : -1, gull.orbitR = gullTune.rangeMin + 2 + rng() * (gullTune.rangeMax - gullTune.rangeMin - 5), gull.alt = options.hover ?? gullTune.altMin + 0.8 + rng() * (gullTune.altMax - gullTune.altMin - 1.6), gull.hoverFixed = options.hover != null, gull.patrolR = options.patrolRadius ?? 4 + rng() * 5, gull.phase = rng() * 6.283, gull.orbitA = rng() * 6.283, gull.ceil = 1e9, gull.flipT = 3 + rng() * 4, gull.atk = "idle", gull.cool = 1 + rng() * 1.5, gull.dieT = 0, gull.spin = 0, gull.lostRotor = -1, gull.flare = 0, gull.thr = 1;
+    for (let index = 0; index < 4; index++) bones["rotor" + index].scale.setScalar(1);
+    if (bones.lamp.scale.setScalar(1), bones.body.rotation.set(0, 0, 0), instance.group.visible = true, instance.group.rotation.set(0, gull.yaw, 0), game.audio && game.audio.loop && !gull.loop) try {
+      gull.loop = game.audio.loop("gull_rotor", { pos: gull.pos, gain: 0.5 });
     } catch {
-      d.loop = null;
+      gull.loop = null;
     }
   }, _deactivate() {
-    if (d.active = false, d.alive = false, a.group.visible = false, i.releaseToken(d), d.loop) {
+    if (gull.active = false, gull.alive = false, instance.group.visible = false, fleet.releaseToken(gull), gull.loop) {
       try {
-        d.loop.stop();
+        gull.loop.stop();
       } catch {
       }
-      d.loop = null;
+      gull.loop = null;
     }
-  }, _raycast(y, b, m, A) {
-    let E = y.x - d.pos.x, w = (y.y - d.pos.y + 0.03) * 2.3, S = y.z - d.pos.z, z = b.x, H = b.y * 2.3, O = b.z, q = z * z + H * H + O * O, U = E * z + w * H + S * O, T = E * E + w * w + S * S - 0.5 * 0.5, D = U * U - q * T;
-    if (D < 0) return false;
-    let C = (-U - Math.sqrt(D)) / q;
-    return C < 0 || C > m || C >= A.dist ? false : (A.dist = C, A.part = "body", A.enemy = d, A.point.copy(y).addScaledVector(b, C), A.normal.copy(A.point).sub(d.pos), A.normal.y *= 2.3, A.normal.normalize(), true);
-  }, _update(y) {
-    d.alive ? x(y) : g(y);
+  }, _raycast(origin, direction, maxDist, hit) {
+    let ox = origin.x - gull.pos.x, oy = (origin.y - gull.pos.y + 0.03) * 2.3, oz = origin.z - gull.pos.z, vx = direction.x, vy = direction.y * 2.3, vz = direction.z, qa = vx * vx + vy * vy + vz * vz, qb = ox * vx + oy * vy + oz * vz, qc = ox * ox + oy * oy + oz * oz - 0.5 * 0.5, disc = qb * qb - qa * qc;
+    if (disc < 0) return false;
+    let hitDist = (-qb - Math.sqrt(disc)) / qa;
+    return hitDist < 0 || hitDist > maxDist || hitDist >= hit.dist ? false : (hit.dist = hitDist, hit.part = "body", hit.enemy = gull, hit.point.copy(origin).addScaledVector(direction, hitDist), hit.normal.copy(hit.point).sub(gull.pos), hit.normal.y *= 2.3, hit.normal.normalize(), true);
+  }, _update(dt) {
+    gull.alive ? updateFlight(dt) : updateFalling(dt);
   } };
-  function v(y) {
-    d.alive = false, i.releaseToken(d), d.dieT = 0, d.lostRotor = Math.floor(o() * 4), l["rotor" + d.lostRotor].scale.setScalar(1e-4), $o.set(xm.rotors[d.lostRotor][0], 0.05, xm.rotors[d.lostRotor][2]).applyAxisAngle(Hf, d.yaw).add(d.pos), s.fx.sparks($o, Hf, 14), s.fx.debris($o, { count: 3 }), s.fx.smoke($o, { size: 0.5, life: 1 }), d.spin = (o() < 0.5 ? -1 : 1) * (5 + o() * 3), d.vel.y += 1.5, y && d.vel.addScaledVector(y, 2.5), l.lamp.scale.setScalar(1e-4), l.strobeG.scale.setScalar(1e-4), l.strobeR.scale.setScalar(1e-4), l.strobeW.scale.setScalar(1e-4), r.color.setRGB(0.3, 0.05, 0.02), s.events.emit("enemy:killed", { enemy: d, pos: d.pos, type: "gull" });
+  function killGull(hitDirection) {
+    gull.alive = false, fleet.releaseToken(gull), gull.dieT = 0, gull.lostRotor = Math.floor(rng() * 4), bones["rotor" + gull.lostRotor].scale.setScalar(1e-4), gullPoint.set(GULL_DIMS.rotors[gull.lostRotor][0], 0.05, GULL_DIMS.rotors[gull.lostRotor][2]).applyAxisAngle(UP, gull.yaw).add(gull.pos), game.fx.sparks(gullPoint, UP, 14), game.fx.debris(gullPoint, { count: 3 }), game.fx.smoke(gullPoint, { size: 0.5, life: 1 }), gull.spin = (rng() < 0.5 ? -1 : 1) * (5 + rng() * 3), gull.vel.y += 1.5, hitDirection && gull.vel.addScaledVector(hitDirection, 2.5), bones.lamp.scale.setScalar(1e-4), bones.strobeG.scale.setScalar(1e-4), bones.strobeR.scale.setScalar(1e-4), bones.strobeW.scale.setScalar(1e-4), lensMaterial.color.setRGB(0.3, 0.05, 0.02), game.events.emit("enemy:killed", { enemy: gull, pos: gull.pos, type: "gull" });
   }
-  function g(y) {
-    d.dieT += y, d.vel.y -= 9.5 * y, d.vel.x *= 1 - 0.4 * y, d.vel.z *= 1 - 0.4 * y, d.spin += Math.sign(d.spin) * 7 * y, d.yaw += d.spin * y, d.roll += d.spin * 0.35 * y, d.pitch += 0.9 * y;
-    let b = d.vel.length(), m = b * y, A = d.dieT > 5 || d.pos.y < -3;
-    if (!A && b > 0.01) {
-      Bs.copy(d.vel).multiplyScalar(1 / b);
-      let _ = s.physics.raycast(d.pos, Bs, m + 0.3);
-      _ && (d.pos.copy(_.point).addScaledVector(_.normal, 0.2), A = true);
+  function updateFalling(dt) {
+    gull.dieT += dt, gull.vel.y -= 9.5 * dt, gull.vel.x *= 1 - 0.4 * dt, gull.vel.z *= 1 - 0.4 * dt, gull.spin += Math.sign(gull.spin) * 7 * dt, gull.yaw += gull.spin * dt, gull.roll += gull.spin * 0.35 * dt, gull.pitch += 0.9 * dt;
+    let speed = gull.vel.length(), step = speed * dt, crashed = gull.dieT > 5 || gull.pos.y < -3;
+    if (!crashed && speed > 0.01) {
+      rayDirection.copy(gull.vel).multiplyScalar(1 / speed);
+      let hit = game.physics.raycast(gull.pos, rayDirection, step + 0.3);
+      hit && (gull.pos.copy(hit.point).addScaledVector(hit.normal, 0.2), crashed = true);
     }
-    A || d.pos.addScaledVector(d.vel, y), a.group.rotation.set(d.pitch, d.yaw, d.roll);
-    for (let _ = 0; _ < 4; _++) _ !== d.lostRotor && (l["rotor" + _].rotation.y += (_ % 3 === 0 ? 1 : -1) * 30 * Math.max(0.2, 1 - d.dieT * 0.5) * y);
-    d.smokeT -= y, d.smokeT <= 0 && (d.smokeT = 0.045, s.fx.smoke(d.pos, { size: 0.45, life: 1.3, color: 1381914, rise: 0.6 }), o() < 0.5 && ($o.set(o() - 0.5, o(), o() - 0.5).normalize(), s.fx.sparks(d.pos, $o, 3))), d.loop && (d.loop.setPos(d.pos), d.loop.setPitch(Math.max(0.4, 1.25 - d.dieT * 0.4)), d.loop.setGain(0.5)), A && (s.fx.explosion(d.pos, 1.2), s.combat && s.combat.explode && s.combat.explode(d.pos, Pn.explodeRadius, Pn.explodeDamage, "enemy"), i.retire(d));
+    crashed || gull.pos.addScaledVector(gull.vel, dt), instance.group.rotation.set(gull.pitch, gull.yaw, gull.roll);
+    for (let index = 0; index < 4; index++) index !== gull.lostRotor && (bones["rotor" + index].rotation.y += (index % 3 === 0 ? 1 : -1) * 30 * Math.max(0.2, 1 - gull.dieT * 0.5) * dt);
+    gull.smokeT -= dt, gull.smokeT <= 0 && (gull.smokeT = 0.045, game.fx.smoke(gull.pos, { size: 0.45, life: 1.3, color: 1381914, rise: 0.6 }), rng() < 0.5 && (gullPoint.set(rng() - 0.5, rng(), rng() - 0.5).normalize(), game.fx.sparks(gull.pos, gullPoint, 3))), gull.loop && (gull.loop.setPos(gull.pos), gull.loop.setPitch(Math.max(0.4, 1.25 - gull.dieT * 0.4)), gull.loop.setGain(0.5)), crashed && (game.fx.explosion(gull.pos, 1.2), game.combat && game.combat.explode && game.combat.explode(gull.pos, gullTune.explodeRadius, gullTune.explodeDamage, "enemy"), fleet.retire(gull));
   }
-  function x(y) {
-    let b = s.player, m = i.t;
-    d.fwd.set(Math.sin(d.yaw), 0, Math.cos(d.yaw)), d.sensor.set(0, -0.17, 0.27).applyAxisAngle(Hf, d.yaw).add(d.pos), i.think(d, y, 0.4);
-    let A = d.mode === "engage", _ = d.hp < Pn.hp * 0.5, M = Pn.patrolSpeed, E, w, S;
-    if (A && b) {
-      M = Pn.maxSpeed;
-      let P = d.atk !== "idle";
-      d.flipT -= y, d.flipT <= 0 && (d.flipT = 3 + o() * 5, o() < 0.6 && (d.orbitDir = -d.orbitDir), d.orbitR = bl(d.orbitR + (o() - 0.5) * 6, Pn.rangeMin + 1, Pn.rangeMax - 2)), d.noSeeT > 1.5 ? (E = d.lastKnown.x, S = d.lastKnown.z, w = d.lastKnown.y + d.alt + 1, d.orbitA = Math.atan2(d.pos.z - d.lastKnown.z, d.pos.x - d.lastKnown.x)) : (d.orbitA += d.orbitDir * (P ? 0.9 : 3.6) / d.orbitR * y, E = b.pos.x + Math.cos(d.orbitA) * d.orbitR, S = b.pos.z + Math.sin(d.orbitA) * d.orbitR, w = b.pos.y + d.alt);
-    } else d.mode === "investigate" || d.mode === "search" ? (M = 5.5, d.orbitA += 0.5 * y, E = d.lastKnown.x + Math.cos(d.orbitA) * 4.5, S = d.lastKnown.z + Math.sin(d.orbitA) * 4.5, w = d.lastKnown.y + Math.min(d.alt, 5.5)) : (d.orbitA += 0.28 * y * d.orbitDir, E = d.home.x + Math.cos(d.orbitA) * d.patrolR, S = d.home.z + Math.sin(d.orbitA) * d.patrolR, w = d.hoverFixed ? d.alt : d.home.y);
-    w > d.ceil && (w = d.ceil), !d.hoverFixed && w < 2.2 && (w = 2.2), Co.set((E - d.pos.x) * 2.2 - d.vel.x * 2.4, (w - d.pos.y) * 5 - d.vel.y * 3.6, (S - d.pos.z) * 2.2 - d.vel.z * 2.4), d.feeler = (d.feeler + 1) % 3;
-    let z = Math.hypot(d.vel.x, d.vel.z);
-    if (d.feeler === 0 && z > 0.6) {
-      Bs.set(d.vel.x / z, 0, d.vel.z / z);
-      let P = 2.2 + z * 0.5, V = s.physics.raycast(d.pos, Bs, P);
-      if (V) {
-        let Y = 1 - V.dist / P;
-        d.avoid.copy(V.normal).multiplyScalar(26 * Y), d.avoid.y += 9 * Y, Y > 0.5 && (d.orbitDir = -d.orbitDir, d.flipT = 2.5);
+  function updateFlight(dt) {
+    let player = game.player, time = fleet.t;
+    gull.fwd.set(Math.sin(gull.yaw), 0, Math.cos(gull.yaw)), gull.sensor.set(0, -0.17, 0.27).applyAxisAngle(UP, gull.yaw).add(gull.pos), fleet.think(gull, dt, 0.4);
+    let engaged = gull.mode === "engage", damaged = gull.hp < gullTune.hp * 0.5, speedLimit = gullTune.patrolSpeed, goalX, goalY, goalZ;
+    if (engaged && player) {
+      speedLimit = gullTune.maxSpeed;
+      let attacking = gull.atk !== "idle";
+      gull.flipT -= dt, gull.flipT <= 0 && (gull.flipT = 3 + rng() * 5, rng() < 0.6 && (gull.orbitDir = -gull.orbitDir), gull.orbitR = clampRange(gull.orbitR + (rng() - 0.5) * 6, gullTune.rangeMin + 1, gullTune.rangeMax - 2)), gull.noSeeT > 1.5 ? (goalX = gull.lastKnown.x, goalZ = gull.lastKnown.z, goalY = gull.lastKnown.y + gull.alt + 1, gull.orbitA = Math.atan2(gull.pos.z - gull.lastKnown.z, gull.pos.x - gull.lastKnown.x)) : (gull.orbitA += gull.orbitDir * (attacking ? 0.9 : 3.6) / gull.orbitR * dt, goalX = player.pos.x + Math.cos(gull.orbitA) * gull.orbitR, goalZ = player.pos.z + Math.sin(gull.orbitA) * gull.orbitR, goalY = player.pos.y + gull.alt);
+    } else gull.mode === "investigate" || gull.mode === "search" ? (speedLimit = 5.5, gull.orbitA += 0.5 * dt, goalX = gull.lastKnown.x + Math.cos(gull.orbitA) * 4.5, goalZ = gull.lastKnown.z + Math.sin(gull.orbitA) * 4.5, goalY = gull.lastKnown.y + Math.min(gull.alt, 5.5)) : (gull.orbitA += 0.28 * dt * gull.orbitDir, goalX = gull.home.x + Math.cos(gull.orbitA) * gull.patrolR, goalZ = gull.home.z + Math.sin(gull.orbitA) * gull.patrolR, goalY = gull.hoverFixed ? gull.alt : gull.home.y);
+    goalY > gull.ceil && (goalY = gull.ceil), !gull.hoverFixed && goalY < 2.2 && (goalY = 2.2), steering.set((goalX - gull.pos.x) * 2.2 - gull.vel.x * 2.4, (goalY - gull.pos.y) * 5 - gull.vel.y * 3.6, (goalZ - gull.pos.z) * 2.2 - gull.vel.z * 2.4), gull.feeler = (gull.feeler + 1) % 3;
+    let groundSpeed = Math.hypot(gull.vel.x, gull.vel.z);
+    if (gull.feeler === 0 && groundSpeed > 0.6) {
+      rayDirection.set(gull.vel.x / groundSpeed, 0, gull.vel.z / groundSpeed);
+      let lookAhead = 2.2 + groundSpeed * 0.5, hit = game.physics.raycast(gull.pos, rayDirection, lookAhead);
+      if (hit) {
+        let closeness = 1 - hit.dist / lookAhead;
+        gull.avoid.copy(hit.normal).multiplyScalar(26 * closeness), gull.avoid.y += 9 * closeness, closeness > 0.5 && (gull.orbitDir = -gull.orbitDir, gull.flipT = 2.5);
       }
-    } else if (d.feeler === 1) {
-      let P = s.physics.raycast(d.pos, J_, 2.4);
-      P && !d.hoverFixed && (d.avoid.y += (2.4 - P.dist) * 10);
-    } else if (d.feeler === 2 && (d.ceilT -= y * 3, d.ceilT <= 0)) {
-      d.ceilT = 0.35;
-      let P = s.physics.raycast(d.pos, Hf, 4);
-      d.ceil = P ? d.pos.y + P.dist - 1.3 : 1e9;
+    } else if (gull.feeler === 1) {
+      let hit = game.physics.raycast(gull.pos, DOWN, 2.4);
+      hit && !gull.hoverFixed && (gull.avoid.y += (2.4 - hit.dist) * 10);
+    } else if (gull.feeler === 2 && (gull.ceilT -= dt * 3, gull.ceilT <= 0)) {
+      gull.ceilT = 0.35;
+      let hit = game.physics.raycast(gull.pos, UP, 4);
+      gull.ceil = hit ? gull.pos.y + hit.dist - 1.3 : 1e9;
     }
-    Co.add(d.avoid), d.avoid.multiplyScalar(Math.exp(-6 * y)), _ && (Co.x += Math.sin(m * 7.3 + d.phase) * 5, Co.z += Math.cos(m * 6.1 + d.phase) * 5, Co.y += Math.sin(m * 9.7) * 3);
-    let H = Co.length();
-    H > Pn.accel && Co.multiplyScalar(Pn.accel / H), d.vel.addScaledVector(Co, y);
-    let O = d.vel.length();
-    O > M && (d.vel.multiplyScalar(M / O), O = M);
-    for (let P = 0; P < 3; P++) {
-      let V = P === 0 ? d.vel.x : P === 1 ? d.vel.y : d.vel.z;
-      if (Math.abs(V) < 0.02) continue;
-      let Y = V > 0 ? 1 : -1, L = P === 1 ? 0.35 : 0.62;
-      Bs.set(P === 0 ? Y : 0, P === 1 ? Y : 0, P === 2 ? Y : 0);
-      let Z = s.physics.raycast(d.pos, Bs, Math.abs(V) * y + L);
-      Z && (d.vel.setComponent(P, -V * 0.25), d.avoid.setComponent(P, d.avoid.getComponent(P) - Y * 8), Z.dist < L && d.pos.setComponent(P, d.pos.getComponent(P) - Y * (L - Z.dist)));
+    steering.add(gull.avoid), gull.avoid.multiplyScalar(Math.exp(-6 * dt)), damaged && (steering.x += Math.sin(time * 7.3 + gull.phase) * 5, steering.z += Math.cos(time * 6.1 + gull.phase) * 5, steering.y += Math.sin(time * 9.7) * 3);
+    let steerLength = steering.length();
+    steerLength > gullTune.accel && steering.multiplyScalar(gullTune.accel / steerLength), gull.vel.addScaledVector(steering, dt);
+    let speed = gull.vel.length();
+    speed > speedLimit && (gull.vel.multiplyScalar(speedLimit / speed), speed = speedLimit);
+    for (let axis = 0; axis < 3; axis++) {
+      let axisSpeed = axis === 0 ? gull.vel.x : axis === 1 ? gull.vel.y : gull.vel.z;
+      if (Math.abs(axisSpeed) < 0.02) continue;
+      let sign = axisSpeed > 0 ? 1 : -1, clearance = axis === 1 ? 0.35 : 0.62;
+      rayDirection.set(axis === 0 ? sign : 0, axis === 1 ? sign : 0, axis === 2 ? sign : 0);
+      let hit = game.physics.raycast(gull.pos, rayDirection, Math.abs(axisSpeed) * dt + clearance);
+      hit && (gull.vel.setComponent(axis, -axisSpeed * 0.25), gull.avoid.setComponent(axis, gull.avoid.getComponent(axis) - sign * 8), hit.dist < clearance && gull.pos.setComponent(axis, gull.pos.getComponent(axis) - sign * (clearance - hit.dist)));
     }
-    if (d.pos.addScaledVector(d.vel, y), !d.hoverFixed) {
-      let P = s.physics.groundHeight(d.pos.x, d.pos.z, d.pos.y + 0.5) + 1.1;
-      d.pos.y < P && (d.pos.y = P, d.vel.y < 0 && (d.vel.y = 0));
+    if (gull.pos.addScaledVector(gull.vel, dt), !gull.hoverFixed) {
+      let floorY = game.physics.groundHeight(gull.pos.x, gull.pos.z, gull.pos.y + 0.5) + 1.1;
+      gull.pos.y < floorY && (gull.pos.y = floorY, gull.vel.y < 0 && (gull.vel.y = 0));
     }
-    let q = d.yaw;
-    if ((A || d.mode === "search" || d.mode === "investigate") && b) {
-      let P = A && d.noSeeT < 1.5 ? b.pos : d.lastKnown;
-      q = Math.atan2(P.x - d.pos.x, P.z - d.pos.z);
-    } else z > 0.4 && (q = Math.atan2(d.vel.x, d.vel.z));
-    let U = K_(q, d.yaw);
-    d.yaw += bl(U, -3.2 * y, 3.2 * y);
-    let T = Math.cos(d.yaw), D = Math.sin(d.yaw), C = Co.x * D + Co.z * T, G = Co.x * T - Co.z * D, j = bl(C * 0.04, -0.42, 0.42), N = bl(-G * 0.04, -0.42, 0.42);
-    _ && (j += Math.sin(m * 11 + d.phase) * 0.1, N += Math.cos(m * 8.7 + d.phase * 2) * 0.13);
-    let Q = 1 - Math.exp(-7 * y);
-    d.pitch += (j - d.pitch) * Q, d.roll += (N - d.roll) * Q, a.group.rotation.set(d.pitch, d.yaw, d.roll), l.body.position.y = Math.sin(m * 2.1 + d.phase) * 0.045 + Math.sin(m * 3.7 + d.phase * 1.7) * 0.018, d.thr += (1 + bl(Co.y * 0.03, -0.25, 0.4) + z * 0.02 - d.thr) * Q;
-    let K = 41 * d.thr * y;
-    l.rotor0.rotation.y += K, l.rotor1.rotation.y -= K * 1.03, l.rotor2.rotation.y -= K * 0.98, l.rotor3.rotation.y += K * 1.01;
-    let ie = (m * 0.9 + d.phase * 0.1) % 1, F = ie < 0.05 || ie > 0.13 && ie < 0.18 ? 1 : 1e-4;
-    if (l.strobeR.scale.setScalar(F), l.strobeG.scale.setScalar(F), l.strobeW.scale.setScalar(ie > 0.5 && ie < 0.56 ? 1 : 1e-4), A && b) ou.set(b.pos.x, b.pos.y + 1.1, b.pos.z);
-    else if (d.mode !== "patrol") d.sweep += y, ou.set(d.lastKnown.x + Math.sin(d.sweep * 0.9) * 3, d.lastKnown.y, d.lastKnown.z + Math.cos(d.sweep * 0.7) * 3);
+    let faceYaw = gull.yaw;
+    if ((engaged || gull.mode === "search" || gull.mode === "investigate") && player) {
+      let focus = engaged && gull.noSeeT < 1.5 ? player.pos : gull.lastKnown;
+      faceYaw = Math.atan2(focus.x - gull.pos.x, focus.z - gull.pos.z);
+    } else groundSpeed > 0.4 && (faceYaw = Math.atan2(gull.vel.x, gull.vel.z));
+    let yawError = angleDelta(faceYaw, gull.yaw);
+    gull.yaw += clampRange(yawError, -3.2 * dt, 3.2 * dt);
+    let cosYaw = Math.cos(gull.yaw), sinYaw = Math.sin(gull.yaw), forwardAccel = steering.x * sinYaw + steering.z * cosYaw, rightAccel = steering.x * cosYaw - steering.z * sinYaw, pitchTarget = clampRange(forwardAccel * 0.04, -0.42, 0.42), rollTarget = clampRange(-rightAccel * 0.04, -0.42, 0.42);
+    damaged && (pitchTarget += Math.sin(time * 11 + gull.phase) * 0.1, rollTarget += Math.cos(time * 8.7 + gull.phase * 2) * 0.13);
+    let blend = 1 - Math.exp(-7 * dt);
+    gull.pitch += (pitchTarget - gull.pitch) * blend, gull.roll += (rollTarget - gull.roll) * blend, instance.group.rotation.set(gull.pitch, gull.yaw, gull.roll), bones.body.position.y = Math.sin(time * 2.1 + gull.phase) * 0.045 + Math.sin(time * 3.7 + gull.phase * 1.7) * 0.018, gull.thr += (1 + clampRange(steering.y * 0.03, -0.25, 0.4) + groundSpeed * 0.02 - gull.thr) * blend;
+    let rotorStep = 41 * gull.thr * dt;
+    bones.rotor0.rotation.y += rotorStep, bones.rotor1.rotation.y -= rotorStep * 1.03, bones.rotor2.rotation.y -= rotorStep * 0.98, bones.rotor3.rotation.y += rotorStep * 1.01;
+    let strobePhase = (time * 0.9 + gull.phase * 0.1) % 1, strobeFlash = strobePhase < 0.05 || strobePhase > 0.13 && strobePhase < 0.18 ? 1 : 1e-4;
+    if (bones.strobeR.scale.setScalar(strobeFlash), bones.strobeG.scale.setScalar(strobeFlash), bones.strobeW.scale.setScalar(strobePhase > 0.5 && strobePhase < 0.56 ? 1 : 1e-4), engaged && player) aimPoint.set(player.pos.x, player.pos.y + 1.1, player.pos.z);
+    else if (gull.mode !== "patrol") gull.sweep += dt, aimPoint.set(gull.lastKnown.x + Math.sin(gull.sweep * 0.9) * 3, gull.lastKnown.y, gull.lastKnown.z + Math.cos(gull.sweep * 0.7) * 3);
     else {
-      d.sweep += y;
-      let P = d.yaw + Math.sin(d.sweep * 0.5 + d.phase) * 0.9;
-      ou.set(d.pos.x + Math.sin(P) * 5, d.pos.y - (d.hoverFixed ? 1.6 : 5), d.pos.z + Math.cos(P) * 5);
+      gull.sweep += dt;
+      let sweepYaw = gull.yaw + Math.sin(gull.sweep * 0.5 + gull.phase) * 0.9;
+      aimPoint.set(gull.pos.x + Math.sin(sweepYaw) * 5, gull.pos.y - (gull.hoverFixed ? 1.6 : 5), gull.pos.z + Math.cos(sweepYaw) * 5);
     }
-    $o.copy(ou).sub(d.sensor);
-    let X = $o.x * T - $o.z * D, ne = $o.x * D + $o.z * T, re = $o.y, $ = Math.atan2(X, ne), ue = bl(Math.atan2(-re, Math.hypot(X, ne)), -0.5, 1.5), me = 1 - Math.exp(-9 * y);
-    d.gy += K_($, d.gy) * me, d.gp += (ue - d.gp) * me, l.gimbalYaw.rotation.y = d.gy, l.ball.rotation.x = d.gp - d.pitch, l.gun.rotation.x = bl(d.gp, -0.2, 1.3) - d.pitch;
-    let ee = A ? UC : ym, B = 1 + d.flare * 3.2 + (A ? 0 : Math.sin(m * 3 + d.phase) * 0.15);
-    for (let P = 0; P < 3; P++) d.lensC[P] += (ee[P] - d.lensC[P]) * (1 - Math.exp(-8 * y));
-    if (r.color.setRGB(d.lensC[0] * B, d.lensC[1] * B, d.lensC[2] * B), d.flare = Math.max(0, d.flare - y * 1.5), d.muzzle.set(0, -0.12, 0.17).applyAxisAngle(Hf, d.yaw).add(d.pos), d.cool -= y, d.atk === "idle") A && d.los && d.cool <= 0 && b && b.alive && Math.abs(U) < 0.35 && d.pos.distanceTo(b.pos) < Pn.fireRange && i.requestToken(d) && (d.atk = "tele", d.atkT = Pn.telegraph, s.events.emit("enemy:telegraph", { enemy: d, type: "gull", time: Pn.telegraph, pos: d.pos }));
-    else if (d.atk === "tele") d.atkT -= y, d.flare = Math.min(1, d.flare + y * 4.5), A ? d.atkT <= 0 && (d.atk = "burst", d.shots = Pn.burst, d.atkT = 0, d.lead = 0.2 + o() * 0.65) : (d.atk = "idle", i.releaseToken(d));
-    else if (d.atk === "burst" && (d.atkT -= y, d.flare = 1, d.atkT <= 0)) {
-      if (d.atkT = Pn.burstGap, d.shots--, b) {
-        let P = d.muzzle.distanceTo(b.pos), V = P / Pn.boltSpeed;
-        ou.set(b.pos.x + b.vel.x * V * d.lead, b.pos.y + 1.05, b.pos.z + b.vel.z * V * d.lead), Bs.copy(ou).sub(d.muzzle).normalize();
-        let Y = (Pn.spreadFar + (Pn.spreadNear - Pn.spreadFar) * d.exposure) * (1 + i.playerSpeed * 0.45) * (_ ? 1.5 : 1);
-        Bs.x += (o() - 0.5) * 2 * Y, Bs.y += (o() - 0.5) * 2 * Y, Bs.z += (o() - 0.5) * 2 * Y, Bs.normalize(), i.fireBolt(d.muzzle, Bs, d), s.fx.muzzleFlash(d.muzzle, Bs, { scale: 0.55 }), s.events.emit("enemy:fire", { enemy: d, pos: d.muzzle, dir: Bs, type: "gull" }), d.vel.addScaledVector(Bs, -0.35);
+    gullPoint.copy(aimPoint).sub(gull.sensor);
+    let localX = gullPoint.x * cosYaw - gullPoint.z * sinYaw, localZ = gullPoint.x * sinYaw + gullPoint.z * cosYaw, localY = gullPoint.y, gimbalYawGoal = Math.atan2(localX, localZ), gimbalPitchGoal = clampRange(Math.atan2(-localY, Math.hypot(localX, localZ)), -0.5, 1.5), gimbalBlend = 1 - Math.exp(-9 * dt);
+    gull.gy += angleDelta(gimbalYawGoal, gull.gy) * gimbalBlend, gull.gp += (gimbalPitchGoal - gull.gp) * gimbalBlend, bones.gimbalYaw.rotation.y = gull.gy, bones.ball.rotation.x = gull.gp - gull.pitch, bones.gun.rotation.x = clampRange(gull.gp, -0.2, 1.3) - gull.pitch;
+    let eyeColor = engaged ? GULL_EYE_ALERT : GULL_EYE_CALM, eyeGain = 1 + gull.flare * 3.2 + (engaged ? 0 : Math.sin(time * 3 + gull.phase) * 0.15);
+    for (let index = 0; index < 3; index++) gull.lensC[index] += (eyeColor[index] - gull.lensC[index]) * (1 - Math.exp(-8 * dt));
+    if (lensMaterial.color.setRGB(gull.lensC[0] * eyeGain, gull.lensC[1] * eyeGain, gull.lensC[2] * eyeGain), gull.flare = Math.max(0, gull.flare - dt * 1.5), gull.muzzle.set(0, -0.12, 0.17).applyAxisAngle(UP, gull.yaw).add(gull.pos), gull.cool -= dt, gull.atk === "idle") engaged && gull.los && gull.cool <= 0 && player && player.alive && Math.abs(yawError) < 0.35 && gull.pos.distanceTo(player.pos) < gullTune.fireRange && fleet.requestToken(gull) && (gull.atk = "tele", gull.atkT = gullTune.telegraph, game.events.emit("enemy:telegraph", { enemy: gull, type: "gull", time: gullTune.telegraph, pos: gull.pos }));
+    else if (gull.atk === "tele") gull.atkT -= dt, gull.flare = Math.min(1, gull.flare + dt * 4.5), engaged ? gull.atkT <= 0 && (gull.atk = "burst", gull.shots = gullTune.burst, gull.atkT = 0, gull.lead = 0.2 + rng() * 0.65) : (gull.atk = "idle", fleet.releaseToken(gull));
+    else if (gull.atk === "burst" && (gull.atkT -= dt, gull.flare = 1, gull.atkT <= 0)) {
+      if (gull.atkT = gullTune.burstGap, gull.shots--, player) {
+        let distance = gull.muzzle.distanceTo(player.pos), leadTime = distance / gullTune.boltSpeed;
+        aimPoint.set(player.pos.x + player.vel.x * leadTime * gull.lead, player.pos.y + 1.05, player.pos.z + player.vel.z * leadTime * gull.lead), rayDirection.copy(aimPoint).sub(gull.muzzle).normalize();
+        let spread = (gullTune.spreadFar + (gullTune.spreadNear - gullTune.spreadFar) * gull.exposure) * (1 + fleet.playerSpeed * 0.45) * (damaged ? 1.5 : 1);
+        rayDirection.x += (rng() - 0.5) * 2 * spread, rayDirection.y += (rng() - 0.5) * 2 * spread, rayDirection.z += (rng() - 0.5) * 2 * spread, rayDirection.normalize(), fleet.fireBolt(gull.muzzle, rayDirection, gull), game.fx.muzzleFlash(gull.muzzle, rayDirection, { scale: 0.55 }), game.events.emit("enemy:fire", { enemy: gull, pos: gull.muzzle, dir: rayDirection, type: "gull" }), gull.vel.addScaledVector(rayDirection, -0.35);
       }
-      d.shots <= 0 && (d.atk = "idle", d.cool = Pn.cooldown[0] + o() * (Pn.cooldown[1] - Pn.cooldown[0]), i.releaseToken(d));
+      gull.shots <= 0 && (gull.atk = "idle", gull.cool = gullTune.cooldown[0] + rng() * (gullTune.cooldown[1] - gullTune.cooldown[0]), fleet.releaseToken(gull));
     }
-    _ && (d.smokeT -= y, d.smokeT <= 0 && (d.smokeT = 0.16, s.fx.smoke(d.pos, { size: 0.3, life: 1.1, color: 2500652, rise: 0.8 }), o() < 0.15 && s.fx.sparks(d.pos, J_, 2))), d.loop && (d.loop.setPos(d.pos), d.loop.setPitch(0.85 + d.thr * 0.2 + (_ ? Math.sin(m * 13) * 0.05 : 0)));
+    damaged && (gull.smokeT -= dt, gull.smokeT <= 0 && (gull.smokeT = 0.16, game.fx.smoke(gull.pos, { size: 0.3, life: 1.1, color: 2500652, rise: 0.8 }), rng() < 0.15 && game.fx.sparks(gull.pos, DOWN, 2))), gull.loop && (gull.loop.setPos(gull.pos), gull.loop.setPitch(0.85 + gull.thr * 0.2 + (damaged ? Math.sin(time * 13) * 0.05 : 0)));
   }
-  return d;
+  return gull;
 }
-var HOUND_TUNE = { hp: 140, shotDamage: 5, burst: 4, burstGap: 0.11, telegraph: 0.5, cooldown: [1.8, 3], runSpeed: 4.5, stalkSpeed: 2, patrolSpeed: 1.5, accel: 7, turnRate: 2.5, rangeMin: 8, rangeMax: 18, spreadFar: 0.12, spreadNear: 0.045, lungeRange: 3, lungeDamage: 15, lungeCooldown: 3.5, lungeSpeed: 9.5, replan: 0.6, smokeBelow: 0.4 }, Gt = HOUND_TUNE, ni = $v, ps = new THREE.Vector3(), ru = new THREE.Vector3(), Po = new THREE.Vector3(), Io = new THREE.Vector3(), eM = new THREE.Vector3(), Vf = new THREE.Vector3(), jv = new THREE.Vector3(0, 1, 0), bm = { abd: 0, hip: 0, knee: 0, reach: 0 }, _m = [8, 4, 0.7], NC = [14, 1, 0.35], Mm = (i, e) => {
-  let t = (i - e) % (Math.PI * 2);
-  return t > Math.PI ? t -= Math.PI * 2 : t < -Math.PI && (t += Math.PI * 2), t;
-}, uo = (i, e, t) => i < e ? e : i > t ? t : i, wm = [[0, 3], [1, 2]];
-function xa(i, e, t, n, s) {
-  return i.v += ((e - i.x) * t - i.v * n) * s, i.x += i.v * s, i.x;
+var HOUND_TUNE = { hp: 140, shotDamage: 5, burst: 4, burstGap: 0.11, telegraph: 0.5, cooldown: [1.8, 3], runSpeed: 4.5, stalkSpeed: 2, patrolSpeed: 1.5, accel: 7, turnRate: 2.5, rangeMin: 8, rangeMax: 18, spreadFar: 0.12, spreadNear: 0.045, lungeRange: 3, lungeDamage: 15, lungeCooldown: 3.5, lungeSpeed: 9.5, replan: 0.6, smokeBelow: 0.4 }, houndTune = HOUND_TUNE, houndDims = HOUND_DIMS, houndPoint = new THREE.Vector3(), houndPointB = new THREE.Vector3(), shotDirection = new THREE.Vector3(), probeStart = new THREE.Vector3(), tracerEnd = new THREE.Vector3(), targetPoint = new THREE.Vector3(), HOUND_UP = new THREE.Vector3(0, 1, 0), legPose = { abd: 0, hip: 0, knee: 0, reach: 0 }, HOUND_EYE_CALM = [8, 4, 0.7], HOUND_EYE_ALERT = [14, 1, 0.35], wrapAngle = (target, current) => {
+  let delta = (target - current) % (Math.PI * 2);
+  return delta > Math.PI ? delta -= Math.PI * 2 : delta < -Math.PI && (delta += Math.PI * 2), delta;
+}, clamp = (value, min, max) => value < min ? min : value > max ? max : value, DIAGONAL_PAIRS = [[0, 3], [1, 2]];
+function springStep(spring, target, stiffness, damping, dt) {
+  return spring.v += ((target - spring.x) * stiffness - spring.v * damping) * dt, spring.x += spring.v * dt, spring.x;
 }
-function createHound(i, e, t, n) {
-  let s = i.G, o = i.rng, r = t.lensBase.clone(), a = instantiateRig(e, { shell: t.shell, metal: t.metal, glow: t.glow, lens: r }, { radius: 1.5, center: [0, 0.6, 0] }), l = a.bones;
-  a.group.visible = false;
-  let c = [], u = [], h = [];
-  for (let T = 0; T < 4; T++) c.push(l["abd" + ni.legs[T]]), u.push(l["thigh" + ni.legs[T]]), h.push(l["shin" + ni.legs[T]]);
-  let f = s.mats.label("H-" + String(n + 3).padStart(2, "0"), { color: "black", font: "stencil", distress: 0.3 }), p = 0.2, d = Math.min(0.085, p / (f.aspect || 3)), v = new THREE.PlaneGeometry(p, d);
-  v.rotateY(Math.PI / 2), v.translate(0.1675, 0.03, -0.085);
-  let g = new THREE.PlaneGeometry(p, d);
-  g.rotateY(-Math.PI / 2), g.translate(-0.1675, 0.03, -0.085);
-  let x = i.mergeSimple([v, g]), y = new THREE.Mesh(x, f.material);
-  y.castShadow = false, y.receiveShadow = true, l.body.add(y);
-  let b = [0, 1, 2, 3].map(() => ({ p: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), slide: new THREE.Vector3() })), m = { id: 0, type: "hound", pos: a.group.position, alive: false, hp: Gt.hp, active: false, rig: a, lens: r, feet: b, yaw: 0, speed: 0, yawRate: 0, home: new THREE.Vector3(), lastKnown: new THREE.Vector3(), goal: new THREE.Vector3(), firePos: new THREE.Vector3(), firePlayer: new THREE.Vector3(), sensor: new THREE.Vector3(), fwd: new THREE.Vector3(0, 0, 1), muzzle: new THREE.Vector3(), headPos: new THREE.Vector3(), push: new THREE.Vector3(), mode: "patrol", los: false, seeT: 0, noSeeT: 0, senseT: 0, exposure: 0, modeT: 0, passive: false, hasToken: false, es: "move", esT: 0, cool: 1, shots: 0, bursts: 0, lungeCd: 0, path: null, wp: 0, planT: 0, hasGoal: false, waitT: 0, moveT: 0, stuckT: 0, sw: -1, swT: 0, swDur: 0.2, lastPair: 1, idleT: 0, lift: 0.08, sY: { x: 0, v: 0 }, sP: { x: 0, v: 0 }, sR: { x: 0, v: 0 }, sL: { x: 0, v: 0 }, sA: { x: 0, v: 0 }, sA2: { x: 0, v: 0 }, crouch: 0, tyaw: 0, tpitch: 0, hyaw: 0, hpitch: 0, flare: 0, lensC: [_m[0], _m[1], _m[2]], smokeT: 0, phase: 0, scan: 0, dieT: 0, vy: 0, dieRoll: 0, diePitch: 0, wreck: false, sink: 0, loop: null, prevSpeed: 0, maxSpeed: Gt.patrolSpeed, damage(T, D, C, G) {
-    if (!m.alive) return false;
-    if (m.hp -= T, s.events.emit("enemy:hit", { enemy: m, point: D, part: G || "body" }), C) {
-      let j = Math.cos(m.yaw), N = Math.sin(m.yaw), Q = Math.min(1.6, T / 28), K = C.x * N + C.z * j, ie = C.x * j - C.z * N;
-      m.sL.v += ie * 1.4 * Q, m.sR.v += -ie * 3.2 * Q, m.sP.v += K * 2.4 * Q * (G === "weak" ? 1.6 : 1), m.sY.v -= 0.5 * Q;
+function createHound(fleet, rigDef, materials, index) {
+  let game = fleet.G, rng = fleet.rng, lensMaterial = materials.lensBase.clone(), instance = instantiateRig(rigDef, { shell: materials.shell, metal: materials.metal, glow: materials.glow, lens: lensMaterial }, { radius: 1.5, center: [0, 0.6, 0] }), bones = instance.bones;
+  instance.group.visible = false;
+  let hips = [], thighs = [], shins = [];
+  for (let leg = 0; leg < 4; leg++) hips.push(bones["abd" + houndDims.legs[leg]]), thighs.push(bones["thigh" + houndDims.legs[leg]]), shins.push(bones["shin" + houndDims.legs[leg]]);
+  let label = game.mats.label("H-" + String(index + 3).padStart(2, "0"), { color: "black", font: "stencil", distress: 0.3 }), labelWidth = 0.2, labelHeight = Math.min(0.085, labelWidth / (label.aspect || 3)), rightPlate = new THREE.PlaneGeometry(labelWidth, labelHeight);
+  rightPlate.rotateY(Math.PI / 2), rightPlate.translate(0.1675, 0.03, -0.085);
+  let leftPlate = new THREE.PlaneGeometry(labelWidth, labelHeight);
+  leftPlate.rotateY(-Math.PI / 2), leftPlate.translate(-0.1675, 0.03, -0.085);
+  let labelGeometry = fleet.mergeSimple([rightPlate, leftPlate]), labelMesh = new THREE.Mesh(labelGeometry, label.material);
+  labelMesh.castShadow = false, labelMesh.receiveShadow = true, bones.body.add(labelMesh);
+  let feet = [0, 1, 2, 3].map(() => ({ p: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), slide: new THREE.Vector3() })), hound = { id: 0, type: "hound", pos: instance.group.position, alive: false, hp: houndTune.hp, active: false, rig: instance, lens: lensMaterial, feet: feet, yaw: 0, speed: 0, yawRate: 0, home: new THREE.Vector3(), lastKnown: new THREE.Vector3(), goal: new THREE.Vector3(), firePos: new THREE.Vector3(), firePlayer: new THREE.Vector3(), sensor: new THREE.Vector3(), fwd: new THREE.Vector3(0, 0, 1), muzzle: new THREE.Vector3(), headPos: new THREE.Vector3(), push: new THREE.Vector3(), mode: "patrol", los: false, seeT: 0, noSeeT: 0, senseT: 0, exposure: 0, modeT: 0, passive: false, hasToken: false, es: "move", esT: 0, cool: 1, shots: 0, bursts: 0, lungeCd: 0, path: null, wp: 0, planT: 0, hasGoal: false, waitT: 0, moveT: 0, stuckT: 0, sw: -1, swT: 0, swDur: 0.2, lastPair: 1, idleT: 0, lift: 0.08, sY: { x: 0, v: 0 }, sP: { x: 0, v: 0 }, sR: { x: 0, v: 0 }, sL: { x: 0, v: 0 }, sA: { x: 0, v: 0 }, sA2: { x: 0, v: 0 }, crouch: 0, tyaw: 0, tpitch: 0, hyaw: 0, hpitch: 0, flare: 0, lensC: [HOUND_EYE_CALM[0], HOUND_EYE_CALM[1], HOUND_EYE_CALM[2]], smokeT: 0, phase: 0, scan: 0, dieT: 0, vy: 0, dieRoll: 0, diePitch: 0, wreck: false, sink: 0, loop: null, prevSpeed: 0, maxSpeed: houndTune.patrolSpeed, damage(amount, point, impulse, part) {
+    if (!hound.alive) return false;
+    if (hound.hp -= amount, game.events.emit("enemy:hit", { enemy: hound, point: point, part: part || "body" }), impulse) {
+      let cos = Math.cos(hound.yaw), sin = Math.sin(hound.yaw), strength = Math.min(1.6, amount / 28), forwardPush = impulse.x * sin + impulse.z * cos, sidePush = impulse.x * cos - impulse.z * sin;
+      hound.sL.v += sidePush * 1.4 * strength, hound.sR.v += -sidePush * 3.2 * strength, hound.sP.v += forwardPush * 2.4 * strength * (part === "weak" ? 1.6 : 1), hound.sY.v -= 0.5 * strength;
     }
-    return i.provoke(m), m.hp <= 0 ? (q(C), true) : false;
-  }, _activate(T, D = {}) {
-    m.active = true, m.alive = true, m.wreck = false, m.hp = Gt.hp, m.passive = !!D.passive, m.sink = 0, m.pos.copy(T), m.pos.y = s.physics.groundHeight(T.x, T.z, T.y + 1), m.home.copy(m.pos), m.yaw = D.yaw ?? o() * 6.283, m.speed = 0, m.yawRate = 0, m.push.set(0, 0, 0), m.mode = D.state === "alert" ? "investigate" : "patrol", m.modeT = 10, m.modeSeen = m.mode, m.lastKnown.copy(D.target || (s.player ? s.player.pos : T)), m.los = false, m.seeT = m.noSeeT = 0, m.exposure = 0, m.senseT = o() * 0.2, m.hasToken = false, m.patrolR = D.patrolRadius ?? 7, m.patrolLine = D.patrolLine || null, m.patrolI = 0, m.es = "move", m.cool = 0.6 + o(), m.lungeCd = 0.3, m.path = null, m.hasGoal = false, m.waitT = o() * 1.5, m.planT = 0, m.sw = -1, m.idleT = 0, m.crouch = 0, m.feelT = 0, m.blocked = false, m.flare = 0, m.phase = o() * 6.283, m.dieT = 0, m.tyaw = m.hyaw = 0, m.tpitch = m.hpitch = 0;
-    for (let C of [m.sY, m.sP, m.sR, m.sL, m.sA, m.sA2]) C.x = 0, C.v = 0;
-    for (let C = 0; C < 4; C++) A(b[C].p, C, m.pos.x, m.pos.z, m.yaw);
-    if (l.neck.rotation.set(0, 0, 0), l.gun.rotation.set(0, 0, 0), a.group.visible = true, O(0.016), s.audio && s.audio.loop && !m.loop) try {
-      m.loop = s.audio.loop("hound_servo", { pos: m.pos, gain: 0 });
+    return fleet.provoke(hound), hound.hp <= 0 ? (killHound(impulse), true) : false;
+  }, _activate(position, options = {}) {
+    hound.active = true, hound.alive = true, hound.wreck = false, hound.hp = houndTune.hp, hound.passive = !!options.passive, hound.sink = 0, hound.pos.copy(position), hound.pos.y = game.physics.groundHeight(position.x, position.z, position.y + 1), hound.home.copy(hound.pos), hound.yaw = options.yaw ?? rng() * 6.283, hound.speed = 0, hound.yawRate = 0, hound.push.set(0, 0, 0), hound.mode = options.state === "alert" ? "investigate" : "patrol", hound.modeT = 10, hound.modeSeen = hound.mode, hound.lastKnown.copy(options.target || (game.player ? game.player.pos : position)), hound.los = false, hound.seeT = hound.noSeeT = 0, hound.exposure = 0, hound.senseT = rng() * 0.2, hound.hasToken = false, hound.patrolR = options.patrolRadius ?? 7, hound.patrolLine = options.patrolLine || null, hound.patrolI = 0, hound.es = "move", hound.cool = 0.6 + rng(), hound.lungeCd = 0.3, hound.path = null, hound.hasGoal = false, hound.waitT = rng() * 1.5, hound.planT = 0, hound.sw = -1, hound.idleT = 0, hound.crouch = 0, hound.feelT = 0, hound.blocked = false, hound.flare = 0, hound.phase = rng() * 6.283, hound.dieT = 0, hound.tyaw = hound.hyaw = 0, hound.tpitch = hound.hpitch = 0;
+    for (let spring of [hound.sY, hound.sP, hound.sR, hound.sL, hound.sA, hound.sA2]) spring.x = 0, spring.v = 0;
+    for (let leg = 0; leg < 4; leg++) restFootPosition(feet[leg].p, leg, hound.pos.x, hound.pos.z, hound.yaw);
+    if (bones.neck.rotation.set(0, 0, 0), bones.gun.rotation.set(0, 0, 0), instance.group.visible = true, poseBody(0.016), game.audio && game.audio.loop && !hound.loop) try {
+      hound.loop = game.audio.loop("hound_servo", { pos: hound.pos, gain: 0 });
     } catch {
-      m.loop = null;
+      hound.loop = null;
     }
   }, _deactivate() {
-    if (m.active = false, m.alive = false, m.wreck = false, a.group.visible = false, i.releaseToken(m), m.loop) {
+    if (hound.active = false, hound.alive = false, hound.wreck = false, instance.group.visible = false, fleet.releaseToken(hound), hound.loop) {
       try {
-        m.loop.stop();
+        hound.loop.stop();
       } catch {
       }
-      m.loop = null;
+      hound.loop = null;
     }
-  }, _raycast(T, D, C, G) {
-    let j = false;
-    sM(T, D, m.headPos, 0.155, C, G) && (G.part = "weak", G.enemy = m, j = true);
-    let N = Math.cos(m.yaw), Q = Math.sin(m.yaw), K = m.pos.y + ni.stand + m.sY.x - m.crouch;
-    return ps.set(m.pos.x - Q * 0.45, K + 0.03, m.pos.z - N * 0.45), ru.set(m.pos.x + Q * 0.47, K + 0.03, m.pos.z + N * 0.47), nM(T, D, ps, ru, 0.27, C, G) && (G.part = "body", G.enemy = m, j = true), ps.y = ru.y = m.pos.y + (K - m.pos.y) * 0.45, nM(T, D, ps, ru, 0.25, C, G) && (G.part = "body", G.enemy = m, j = true), j;
-  }, _update(T) {
-    m.alive ? S(T) : U(T);
+  }, _raycast(origin, direction, maxDist, hit) {
+    let hitAny = false;
+    raySphere(origin, direction, hound.headPos, 0.155, maxDist, hit) && (hit.part = "weak", hit.enemy = hound, hitAny = true);
+    let cos = Math.cos(hound.yaw), sin = Math.sin(hound.yaw), bodyY = hound.pos.y + houndDims.stand + hound.sY.x - hound.crouch;
+    return houndPoint.set(hound.pos.x - sin * 0.45, bodyY + 0.03, hound.pos.z - cos * 0.45), houndPointB.set(hound.pos.x + sin * 0.47, bodyY + 0.03, hound.pos.z + cos * 0.47), rayCapsule(origin, direction, houndPoint, houndPointB, 0.27, maxDist, hit) && (hit.part = "body", hit.enemy = hound, hitAny = true), houndPoint.y = houndPointB.y = hound.pos.y + (bodyY - hound.pos.y) * 0.45, rayCapsule(origin, direction, houndPoint, houndPointB, 0.25, maxDist, hit) && (hit.part = "body", hit.enemy = hound, hitAny = true), hitAny;
+  }, _update(origin) {
+    hound.alive ? updateAlive(origin) : updateWreck(origin);
   } };
-  function A(T, D, C, G, j) {
-    let N = ni.side[D] * ni.footX, Q = ni.footZ[D], K = Math.cos(j), ie = Math.sin(j);
-    return T.set(C + N * K + Q * ie, 0, G - N * ie + Q * K), T;
+  function restFootPosition(out, leg, centerX, centerZ, yaw) {
+    let localX = houndDims.side[leg] * houndDims.footX, localZ = houndDims.footZ[leg], cos = Math.cos(yaw), sin = Math.sin(yaw);
+    return out.set(centerX + localX * cos + localZ * sin, 0, centerZ - localX * sin + localZ * cos), out;
   }
-  function _(T, D) {
-    !D && m.hasGoal && m.goal.distanceToSquared(T) < 0.25 || (m.goal.copy(T), m.hasGoal = true, m.planT = 0, m.stuckT = 0);
+  function setGoal(point, force) {
+    !force && hound.hasGoal && hound.goal.distanceToSquared(point) < 0.25 || (hound.goal.copy(point), hound.hasGoal = true, hound.planT = 0, hound.stuckT = 0);
   }
-  function M() {
-    m.planT = Gt.replan + o() * 0.15;
-    let T = null;
+  function replanPath() {
+    hound.planT = houndTune.replan + rng() * 0.15;
+    let path = null;
     try {
-      T = s.physics.nav.findPath(m.pos, m.goal);
+      path = game.physics.nav.findPath(hound.pos, hound.goal);
     } catch {
-      T = null;
+      path = null;
     }
-    m.path = T && T.length ? T : null, m.wp = 0, m.path && m.path.length > 1 && m.path[0].distanceToSquared(m.pos) < 0.36 && (m.wp = 1);
+    hound.path = path && path.length ? path : null, hound.wp = 0, hound.path && hound.path.length > 1 && hound.path[0].distanceToSquared(hound.pos) < 0.36 && (hound.wp = 1);
   }
-  function E(T, D) {
-    if (!m.hasGoal) return m.maxSpeed = 0, true;
-    m.planT -= T, m.planT <= 0 && M();
-    let C = m.goal;
-    if (m.path) {
-      for (; m.wp < m.path.length - 1 && Math.hypot(m.path[m.wp].x - m.pos.x, m.path[m.wp].z - m.pos.z) < 0.55; ) m.wp++;
-      C = m.path[Math.min(m.wp, m.path.length - 1)];
+  function followPath(dt, speed) {
+    if (!hound.hasGoal) return hound.maxSpeed = 0, true;
+    hound.planT -= dt, hound.planT <= 0 && replanPath();
+    let waypoint = hound.goal;
+    if (hound.path) {
+      for (; hound.wp < hound.path.length - 1 && Math.hypot(hound.path[hound.wp].x - hound.pos.x, hound.path[hound.wp].z - hound.pos.z) < 0.55; ) hound.wp++;
+      waypoint = hound.path[Math.min(hound.wp, hound.path.length - 1)];
     }
-    let G = m.goal.x - m.pos.x, j = m.goal.z - m.pos.z, N = Math.hypot(G, j);
-    if (N < 0.45) return m.hasGoal = false, m.maxSpeed = 0, true;
-    let Q = C.x - m.pos.x, K = C.z - m.pos.z;
-    m.wantYaw = Math.atan2(Q, K);
-    let ie = Math.abs(Mm(m.wantYaw, m.yaw));
-    return m.maxSpeed = ie > 1.1 ? 0 : Math.min(D * (1 - ie * 0.5), 0.4 + N * 2.6), false;
+    let goalDx = hound.goal.x - hound.pos.x, goalDz = hound.goal.z - hound.pos.z, goalDist = Math.hypot(goalDx, goalDz);
+    if (goalDist < 0.45) return hound.hasGoal = false, hound.maxSpeed = 0, true;
+    let toX = waypoint.x - hound.pos.x, toZ = waypoint.z - hound.pos.z;
+    hound.wantYaw = Math.atan2(toX, toZ);
+    let yawError = Math.abs(wrapAngle(hound.wantYaw, hound.yaw));
+    return hound.maxSpeed = yawError > 1.1 ? 0 : Math.min(speed * (1 - yawError * 0.5), 0.4 + goalDist * 2.6), false;
   }
-  function w() {
-    let T = s.player;
-    if (!T) return;
-    let D = 1 / 0, C = T.eye || T.pos, G = (Q, K) => {
-      let ie = Math.hypot(Q.x - T.pos.x, Q.z - T.pos.z);
-      if (ie < Gt.rangeMin || ie > Gt.rangeMax || s.physics.nav.isWalkable && !s.physics.nav.isWalkable(Q.x, Q.z)) return;
-      let F = Math.hypot(Q.x - m.pos.x, Q.z - m.pos.z) * 0.9 + K + o() * 3, X = Q.x - T.pos.x, ne = Q.z - T.pos.z;
-      for (let re of i.list) {
-        if (re === m || !re.alive || re.type !== "hound" || re.mode !== "engage") continue;
-        let $ = re.es === "move" ? re.firePos : re.pos, ue = $.x - T.pos.x, me = $.z - T.pos.z, ee = (X * ue + ne * me) / (Math.hypot(X, ne) * Math.hypot(ue, me) + 1e-4);
-        ee > 0.86 && (F += 14 * (ee - 0.86) / 0.14), Math.hypot(Q.x - $.x, Q.z - $.z) < 3 && (F += 16);
+  function chooseFiringSpot() {
+    let player = game.player;
+    if (!player) return;
+    let bestScore = 1 / 0, playerEye = player.eye || player.pos, scoreSpot = (point, bias) => {
+      let range = Math.hypot(point.x - player.pos.x, point.z - player.pos.z);
+      if (range < houndTune.rangeMin || range > houndTune.rangeMax || game.physics.nav.isWalkable && !game.physics.nav.isWalkable(point.x, point.z)) return;
+      let score = Math.hypot(point.x - hound.pos.x, point.z - hound.pos.z) * 0.9 + bias + rng() * 3, relX = point.x - player.pos.x, relZ = point.z - player.pos.z;
+      for (let other of fleet.list) {
+        if (other === hound || !other.alive || other.type !== "hound" || other.mode !== "engage") continue;
+        let otherPos = other.es === "move" ? other.firePos : other.pos, otherX = otherPos.x - player.pos.x, otherZ = otherPos.z - player.pos.z, alignment = (relX * otherX + relZ * otherZ) / (Math.hypot(relX, relZ) * Math.hypot(otherX, otherZ) + 1e-4);
+        alignment > 0.86 && (score += 14 * (alignment - 0.86) / 0.14), Math.hypot(point.x - otherPos.x, point.z - otherPos.z) < 3 && (score += 16);
       }
-      F >= D || (Vf.set(Q.x, Q.y + 0.95, Q.z), s.physics.lineOfSight(Vf, C) || (F += 22), F < D && (D = F, m.firePos.set(Q.x, Q.y, Q.z)));
-    }, j = s.level && s.level.coverPoints;
-    if (j) for (let Q = 0; Q < j.length; Q++) G(j[Q], -2);
-    for (let Q = 0; Q < 7; Q++) {
-      let K = s.physics.nav.randomPoint(T.pos, Gt.rangeMax);
-      K && G(K, 0);
+      score >= bestScore || (targetPoint.set(point.x, point.y + 0.95, point.z), game.physics.lineOfSight(targetPoint, playerEye) || (score += 22), score < bestScore && (bestScore = score, hound.firePos.set(point.x, point.y, point.z)));
+    }, coverPoints = game.level && game.level.coverPoints;
+    if (coverPoints) for (let point = 0; point < coverPoints.length; point++) scoreSpot(coverPoints[point], -2);
+    for (let index = 0; index < 7; index++) {
+      let point = game.physics.nav.randomPoint(player.pos, houndTune.rangeMax);
+      point && scoreSpot(point, 0);
     }
-    let N = Math.atan2(m.pos.z - T.pos.z, m.pos.x - T.pos.x);
-    for (let Q = 0; Q < 5; Q++) {
-      let K = N + (o() - 0.5) * 2.6, ie = Gt.rangeMin + 1 + o() * (Gt.rangeMax - Gt.rangeMin - 2);
-      Io.set(T.pos.x + Math.cos(K) * ie, T.pos.y, T.pos.z + Math.sin(K) * ie), Io.y = s.physics.groundHeight(Io.x, Io.z, T.pos.y + 1), G(Io, 1);
+    let baseAngle = Math.atan2(hound.pos.z - player.pos.z, hound.pos.x - player.pos.x);
+    for (let point = 0; point < 5; point++) {
+      let angle = baseAngle + (rng() - 0.5) * 2.6, radius = houndTune.rangeMin + 1 + rng() * (houndTune.rangeMax - houndTune.rangeMin - 2);
+      probeStart.set(player.pos.x + Math.cos(angle) * radius, player.pos.y, player.pos.z + Math.sin(angle) * radius), probeStart.y = game.physics.groundHeight(probeStart.x, probeStart.z, player.pos.y + 1), scoreSpot(probeStart, 1);
     }
-    D === 1 / 0 && m.firePos.copy(m.pos), m.firePlayer.copy(T.pos), _(m.firePos, true), m.es = "move", m.esT = 0, m.moveT = 0, m.bursts = 0;
+    bestScore === 1 / 0 && hound.firePos.copy(hound.pos), hound.firePlayer.copy(player.pos), setGoal(hound.firePos, true), hound.es = "move", hound.esT = 0, hound.moveT = 0, hound.bursts = 0;
   }
-  function S(T) {
-    let D = s.player, C = i.t;
-    m.fwd.set(Math.sin(m.yaw), 0, Math.cos(m.yaw)), m.sensor.copy(m.headPos), i.think(m, T, 0.55), m.mode !== m.modeSeen && (m.modeSeen = m.mode, m.hasGoal = false, m.path = null, m.waitT = 0, m.mode === "engage" ? w() : (m.es === "tele" || m.es === "burst") && (i.releaseToken(m), m.es = "move")), m.wantYaw = m.yaw, m.maxSpeed = 0, m.cool -= T, m.lungeCd -= T;
-    let G = null, j = null, N = 0, Q = false, K = D ? Math.hypot(D.pos.x - m.pos.x, D.pos.z - m.pos.z) : 1e9;
-    if (m.mode === "patrol") {
-      if (m.hasGoal) E(T, Gt.patrolSpeed) && (m.waitT = 1.5 + o() * 3);
-      else if (m.waitT -= T, m.waitT <= 0) if (m.patrolLine) m.patrolI = (m.patrolI + 1) % m.patrolLine.length, _(m.patrolLine[m.patrolI], true);
+  function updateAlive(dt) {
+    let player = game.player, time = fleet.t;
+    hound.fwd.set(Math.sin(hound.yaw), 0, Math.cos(hound.yaw)), hound.sensor.copy(hound.headPos), fleet.think(hound, dt, 0.55), hound.mode !== hound.modeSeen && (hound.modeSeen = hound.mode, hound.hasGoal = false, hound.path = null, hound.waitT = 0, hound.mode === "engage" ? chooseFiringSpot() : (hound.es === "tele" || hound.es === "burst") && (fleet.releaseToken(hound), hound.es = "move")), hound.wantYaw = hound.yaw, hound.maxSpeed = 0, hound.cool -= dt, hound.lungeCd -= dt;
+    let lookAt = null, interest = null, crouchTarget = 0, lunging = false, playerDist = player ? Math.hypot(player.pos.x - hound.pos.x, player.pos.z - hound.pos.z) : 1e9;
+    if (hound.mode === "patrol") {
+      if (hound.hasGoal) followPath(dt, houndTune.patrolSpeed) && (hound.waitT = 1.5 + rng() * 3);
+      else if (hound.waitT -= dt, hound.waitT <= 0) if (hound.patrolLine) hound.patrolI = (hound.patrolI + 1) % hound.patrolLine.length, setGoal(hound.patrolLine[hound.patrolI], true);
       else {
-        let I = s.physics.nav.randomPoint(m.home, m.patrolR);
-        I ? _(I, true) : m.waitT = 1;
+        let point = game.physics.nav.randomPoint(hound.home, hound.patrolR);
+        point ? setGoal(point, true) : hound.waitT = 1;
       }
-    } else if (m.mode === "investigate" || m.mode === "search") {
-      j = m.lastKnown;
-      let I = Math.hypot(m.lastKnown.x - m.pos.x, m.lastKnown.z - m.pos.z);
-      I > 2.2 ? (_(m.lastKnown), E(T, I < 8 ? Gt.stalkSpeed : Gt.runSpeed)) : (m.hasGoal = false, m.scan += T, m.wantYaw = m.yaw + Math.sin(m.scan * 0.8) * 0.9, j = null);
-    } else if (D) {
-      G = D.pos, j = D.pos;
-      let I = Math.atan2(D.pos.x - m.pos.x, D.pos.z - m.pos.z);
-      switch ((m.es === "move" || m.es === "aim" || m.es === "cool") && K < Gt.lungeRange && m.lungeCd <= 0 && D.alive && (m.es = "wind", m.esT = 0.28, i.releaseToken(m), s.events.emit("enemy:telegraph", { enemy: m, type: "hound", time: 0.28, pos: m.pos, melee: true })), m.es) {
+    } else if (hound.mode === "investigate" || hound.mode === "search") {
+      interest = hound.lastKnown;
+      let distance = Math.hypot(hound.lastKnown.x - hound.pos.x, hound.lastKnown.z - hound.pos.z);
+      distance > 2.2 ? (setGoal(hound.lastKnown), followPath(dt, distance < 8 ? houndTune.stalkSpeed : houndTune.runSpeed)) : (hound.hasGoal = false, hound.scan += dt, hound.wantYaw = hound.yaw + Math.sin(hound.scan * 0.8) * 0.9, interest = null);
+    } else if (player) {
+      lookAt = player.pos, interest = player.pos;
+      let aimYaw = Math.atan2(player.pos.x - hound.pos.x, player.pos.z - hound.pos.z);
+      switch ((hound.es === "move" || hound.es === "aim" || hound.es === "cool") && playerDist < houndTune.lungeRange && hound.lungeCd <= 0 && player.alive && (hound.es = "wind", hound.esT = 0.28, fleet.releaseToken(hound), game.events.emit("enemy:telegraph", { enemy: hound, type: "hound", time: 0.28, pos: hound.pos, melee: true })), hound.es) {
         case "move": {
-          m.moveT += T;
-          let se = E(T, Gt.runSpeed), ae = K > Gt.rangeMin - 1 && K < Gt.rangeMax + 2;
-          se || m.moveT > 1.4 && m.los && ae && o() < T * 0.7 || m.moveT > 7 ? (m.es = "aim", m.esT = 0, m.hasGoal = false) : D.pos.distanceToSquared(m.firePlayer) > 49 && w();
+          hound.moveT += dt;
+          let arrived = followPath(dt, houndTune.runSpeed), inRange = playerDist > houndTune.rangeMin - 1 && playerDist < houndTune.rangeMax + 2;
+          arrived || hound.moveT > 1.4 && hound.los && inRange && rng() < dt * 0.7 || hound.moveT > 7 ? (hound.es = "aim", hound.esT = 0, hound.hasGoal = false) : player.pos.distanceToSquared(hound.firePlayer) > 49 && chooseFiringSpot();
           break;
         }
         case "aim":
         case "cool": {
-          m.wantYaw = I, m.esT += T, m.los ? K < Gt.rangeMin - 3 && m.esT > 0.8 ? w() : m.cool <= 0 && D.alive && Math.abs(Mm(I - m.yaw, m.tyaw)) < 0.14 && i.requestToken(m) && (m.es = "tele", m.esT = Gt.telegraph, s.events.emit("enemy:telegraph", { enemy: m, type: "hound", time: Gt.telegraph, pos: m.pos })) : (m.noSeeT > 1.1 || m.esT > 3) && w();
+          hound.wantYaw = aimYaw, hound.esT += dt, hound.los ? playerDist < houndTune.rangeMin - 3 && hound.esT > 0.8 ? chooseFiringSpot() : hound.cool <= 0 && player.alive && Math.abs(wrapAngle(aimYaw - hound.yaw, hound.tyaw)) < 0.14 && fleet.requestToken(hound) && (hound.es = "tele", hound.esT = houndTune.telegraph, game.events.emit("enemy:telegraph", { enemy: hound, type: "hound", time: houndTune.telegraph, pos: hound.pos })) : (hound.noSeeT > 1.1 || hound.esT > 3) && chooseFiringSpot();
           break;
         }
         case "tele": {
-          m.wantYaw = I, m.esT -= T, m.flare = Math.min(1, m.flare + T * 5), N = 0.05, m.esT <= 0 && (m.es = "burst", m.shots = Gt.burst, m.esT = 0);
+          hound.wantYaw = aimYaw, hound.esT -= dt, hound.flare = Math.min(1, hound.flare + dt * 5), crouchTarget = 0.05, hound.esT <= 0 && (hound.es = "burst", hound.shots = houndTune.burst, hound.esT = 0);
           break;
         }
         case "burst": {
-          m.wantYaw = I, m.esT -= T, m.flare = 1, N = 0.05, m.esT <= 0 && (m.esT = Gt.burstGap, m.shots--, z(D)), m.shots <= 0 && (i.releaseToken(m), m.cool = Gt.cooldown[0] + o() * (Gt.cooldown[1] - Gt.cooldown[0]), m.bursts++, m.bursts >= 1 + (o() < 0.4 ? 1 : 0) ? w() : (m.es = "cool", m.esT = 0));
+          hound.wantYaw = aimYaw, hound.esT -= dt, hound.flare = 1, crouchTarget = 0.05, hound.esT <= 0 && (hound.esT = houndTune.burstGap, hound.shots--, fireShot(player)), hound.shots <= 0 && (fleet.releaseToken(hound), hound.cool = houndTune.cooldown[0] + rng() * (houndTune.cooldown[1] - houndTune.cooldown[0]), hound.bursts++, hound.bursts >= 1 + (rng() < 0.4 ? 1 : 0) ? chooseFiringSpot() : (hound.es = "cool", hound.esT = 0));
           break;
         }
         case "wind": {
-          m.wantYaw = I, m.esT -= T, N = 0.16, m.sP.v += 3 * T, m.esT <= 0 && (m.es = "lunge", m.esT = 0.36, m.speed = Gt.lungeSpeed, m.yaw = I);
+          hound.wantYaw = aimYaw, hound.esT -= dt, crouchTarget = 0.16, hound.sP.v += 3 * dt, hound.esT <= 0 && (hound.es = "lunge", hound.esT = 0.36, hound.speed = houndTune.lungeSpeed, hound.yaw = aimYaw);
           break;
         }
         case "lunge": {
-          Q = true, m.esT -= T, m.wantYaw = I, m.maxSpeed = Gt.lungeSpeed, m.speed = Gt.lungeSpeed, K < 1.35 && D.alive && (D.damage(Gt.lungeDamage, m.pos), s.events.emit("enemy:melee", { enemy: m, pos: m.pos }), m.esT = 0, m.sP.v -= 4), m.esT <= 0 && (m.es = "recover", m.esT = 0.55, m.lungeCd = Gt.lungeCooldown, m.speed *= 0.3);
+          lunging = true, hound.esT -= dt, hound.wantYaw = aimYaw, hound.maxSpeed = houndTune.lungeSpeed, hound.speed = houndTune.lungeSpeed, playerDist < 1.35 && player.alive && (player.damage(houndTune.lungeDamage, hound.pos), game.events.emit("enemy:melee", { enemy: hound, pos: hound.pos }), hound.esT = 0, hound.sP.v -= 4), hound.esT <= 0 && (hound.es = "recover", hound.esT = 0.55, hound.lungeCd = houndTune.lungeCooldown, hound.speed *= 0.3);
           break;
         }
         case "recover": {
-          m.esT -= T, m.wantYaw = I, m.esT <= 0 && w();
+          hound.esT -= dt, hound.wantYaw = aimYaw, hound.esT <= 0 && chooseFiringSpot();
           break;
         }
       }
     }
-    let ie = Mm(m.wantYaw, m.yaw), F = uo(ie * 6, -Gt.turnRate, Gt.turnRate) * (Q ? 2 : 1);
-    m.yawRate += (F - m.yawRate) * (1 - Math.exp(-10 * T)), m.yaw += m.yawRate * T;
-    let X = m.maxSpeed > m.speed ? Gt.accel : -Gt.accel * 1.4;
-    m.prevSpeed = m.speed, m.speed = Q ? m.speed : uo(m.speed + X * T, 0, Math.max(m.maxSpeed, 0)), !Q && X < 0 && m.speed < m.maxSpeed && (m.speed = m.maxSpeed);
-    let ne = Math.sin(m.yaw), re = Math.cos(m.yaw);
-    for (let I of i.list) {
-      if (I === m || I.type !== "hound" || !I.active) continue;
-      let se = m.pos.x - I.pos.x, ae = m.pos.z - I.pos.z, k = Math.hypot(se, ae);
-      if (k < 1.7 && k > 1e-3) {
-        let ce = (1.7 - k) * 2.2 / k;
-        m.push.x += se * ce * T * 6, m.push.z += ae * ce * T * 6;
+    let yawError = wrapAngle(hound.wantYaw, hound.yaw), yawRateTarget = clamp(yawError * 6, -houndTune.turnRate, houndTune.turnRate) * (lunging ? 2 : 1);
+    hound.yawRate += (yawRateTarget - hound.yawRate) * (1 - Math.exp(-10 * dt)), hound.yaw += hound.yawRate * dt;
+    let accel = hound.maxSpeed > hound.speed ? houndTune.accel : -houndTune.accel * 1.4;
+    hound.prevSpeed = hound.speed, hound.speed = lunging ? hound.speed : clamp(hound.speed + accel * dt, 0, Math.max(hound.maxSpeed, 0)), !lunging && accel < 0 && hound.speed < hound.maxSpeed && (hound.speed = hound.maxSpeed);
+    let sinYaw = Math.sin(hound.yaw), cosYaw = Math.cos(hound.yaw);
+    for (let other of fleet.list) {
+      if (other === hound || other.type !== "hound" || !other.active) continue;
+      let offsetX = hound.pos.x - other.pos.x, offsetZ = hound.pos.z - other.pos.z, distance = Math.hypot(offsetX, offsetZ);
+      if (distance < 1.7 && distance > 1e-3) {
+        let force = (1.7 - distance) * 2.2 / distance;
+        hound.push.x += offsetX * force * dt * 6, hound.push.z += offsetZ * force * dt * 6;
       }
     }
-    if (D && !Q && K < 1.25 && K > 1e-3) {
-      let I = (1.25 - K) * 3 / K;
-      m.push.x += (m.pos.x - D.pos.x) * I * T * 6, m.push.z += (m.pos.z - D.pos.z) * I * T * 6;
+    if (player && !lunging && playerDist < 1.25 && playerDist > 1e-3) {
+      let force = (1.25 - playerDist) * 3 / playerDist;
+      hound.push.x += (hound.pos.x - player.pos.x) * force * dt * 6, hound.push.z += (hound.pos.z - player.pos.z) * force * dt * 6;
     }
-    m.push.multiplyScalar(Math.exp(-5 * T));
-    let $ = m.pos.x + (ne * m.speed + m.push.x) * T, ue = m.pos.z + (re * m.speed + m.push.z) * T, me = s.physics.nav;
-    if (m.feelT -= T, m.feelT <= 0 && m.speed > 0.3) {
-      m.feelT = 0.12, Io.set(m.pos.x, m.pos.y + 0.55, m.pos.z), Po.set(ne, 0, re);
-      let I = s.physics.raycast(Io, Po, 0.75 + m.speed * 0.12);
-      m.blocked = !!I;
-    } else m.speed <= 0.3 && (m.blocked = false);
-    (me.isWalkable && !me.isWalkable($, ue) || m.blocked && !Q || m.blocked && Q && m.esT < 0.3) && (m.blocked ? ($ = m.pos.x + m.push.x * T, ue = m.pos.z + m.push.z * T, m.yawRate += (m.phase > 3.14 ? 1 : -1) * 4 * T) : me.isWalkable($, m.pos.z) ? ue = m.pos.z : me.isWalkable(m.pos.x, ue) ? $ = m.pos.x : ($ = m.pos.x, ue = m.pos.z), m.speed *= 0.6, m.stuckT += T, m.stuckT > 0.5 && (m.stuckT = 0, m.planT = 0, m.mode === "engage" && m.es === "move" ? w() : m.mode === "patrol" && (m.hasGoal = false))), m.pos.x = $, m.pos.z = ue, m.pos.y += (s.physics.groundHeight($, ue, m.pos.y + 0.6) - m.pos.y) * (1 - Math.exp(-12 * T)), H(T), m.crouch += (N - m.crouch) * (1 - Math.exp(-12 * T));
-    let ee = Math.cos(m.yaw), B = Math.sin(m.yaw), P = 0, V = 0, Y = 0, L = 0.05, Z = m.pos.y + ni.stand + m.sY.x - m.crouch;
-    if (G) {
-      let I = G.x - m.pos.x, se = G.z - m.pos.z, ae = G.y + 1 - (Z + 0.25);
-      P = Math.atan2(I * ee - se * B, I * B + se * ee), V = uo(Math.atan2(-ae, Math.hypot(I, se)), -0.9, 0.35);
-    } else m.scan += T * 0.5, P = Math.sin(m.scan * 0.9 + m.phase) * 1.1;
-    if (j) {
-      let I = j.x - m.pos.x, se = j.z - m.pos.z, ae = j.y + 1.2 - (Z + 0.2);
-      Y = uo(Math.atan2(I * ee - se * B, I * B + se * ee), -1.2, 1.2), L = uo(Math.atan2(-ae, Math.hypot(I, se)), -0.6, 0.5);
-    } else Y = Math.sin(i.t * 0.7 + m.phase) * 0.5 + uo(m.yawRate * 0.25, -0.6, 0.6);
-    let J = uo(4.5 * T, 0, 1);
-    m.tyaw += uo(Mm(P, m.tyaw), -J, J), m.tpitch += (V - m.tpitch) * (1 - Math.exp(-10 * T));
-    let oe = 1 - Math.exp(-7 * T);
-    m.hyaw += (Y - m.hyaw) * oe, m.hpitch += (L - m.hpitch) * oe, O(T);
-    let fe = (i.t * (m.mode === "patrol" ? 0.8 : 2.2) + m.phase) % 1;
-    l.beacon.scale.setScalar(fe < 0.12 || fe > 0.22 && fe < 0.3 ? 1 : 1e-4);
-    let le = m.mode === "engage" ? NC : _m, R = 1 + m.flare * 3.5;
-    for (let I = 0; I < 3; I++) m.lensC[I] += (le[I] - m.lensC[I]) * (1 - Math.exp(-8 * T));
-    r.color.setRGB(m.lensC[0] * R, m.lensC[1] * R, m.lensC[2] * R), m.flare = Math.max(0, m.flare - T * 2), m.hp < Gt.hp * Gt.smokeBelow && (m.smokeT -= T, m.smokeT <= 0 && (m.smokeT = 0.2, ps.set(m.pos.x - ne * 0.3, Z + 0.2, m.pos.z - re * 0.3), s.fx.smoke(ps, { size: 0.35, life: 1.3, color: 2303272, rise: 0.9 }), o() < 0.2 && s.fx.sparks(ps, jv, 3))), m.loop && (m.loop.setPos(m.pos), m.loop.setGain(uo(0.12 + m.speed * 0.12 + Math.abs(m.yawRate) * 0.1, 0, 0.8)), m.loop.setPitch(0.8 + m.speed * 0.08));
+    hound.push.multiplyScalar(Math.exp(-5 * dt));
+    let nextX = hound.pos.x + (sinYaw * hound.speed + hound.push.x) * dt, nextZ = hound.pos.z + (cosYaw * hound.speed + hound.push.z) * dt, nav = game.physics.nav;
+    if (hound.feelT -= dt, hound.feelT <= 0 && hound.speed > 0.3) {
+      hound.feelT = 0.12, probeStart.set(hound.pos.x, hound.pos.y + 0.55, hound.pos.z), shotDirection.set(sinYaw, 0, cosYaw);
+      let hit = game.physics.raycast(probeStart, shotDirection, 0.75 + hound.speed * 0.12);
+      hound.blocked = !!hit;
+    } else hound.speed <= 0.3 && (hound.blocked = false);
+    (nav.isWalkable && !nav.isWalkable(nextX, nextZ) || hound.blocked && !lunging || hound.blocked && lunging && hound.esT < 0.3) && (hound.blocked ? (nextX = hound.pos.x + hound.push.x * dt, nextZ = hound.pos.z + hound.push.z * dt, hound.yawRate += (hound.phase > 3.14 ? 1 : -1) * 4 * dt) : nav.isWalkable(nextX, hound.pos.z) ? nextZ = hound.pos.z : nav.isWalkable(hound.pos.x, nextZ) ? nextX = hound.pos.x : (nextX = hound.pos.x, nextZ = hound.pos.z), hound.speed *= 0.6, hound.stuckT += dt, hound.stuckT > 0.5 && (hound.stuckT = 0, hound.planT = 0, hound.mode === "engage" && hound.es === "move" ? chooseFiringSpot() : hound.mode === "patrol" && (hound.hasGoal = false))), hound.pos.x = nextX, hound.pos.z = nextZ, hound.pos.y += (game.physics.groundHeight(nextX, nextZ, hound.pos.y + 0.6) - hound.pos.y) * (1 - Math.exp(-12 * dt)), updateGait(dt), hound.crouch += (crouchTarget - hound.crouch) * (1 - Math.exp(-12 * dt));
+    let cos = Math.cos(hound.yaw), sin = Math.sin(hound.yaw), turretYaw = 0, turretPitch = 0, headYaw = 0, headPitch = 0.05, bodyY = hound.pos.y + houndDims.stand + hound.sY.x - hound.crouch;
+    if (lookAt) {
+      let offsetX = lookAt.x - hound.pos.x, offsetZ = lookAt.z - hound.pos.z, offsetY = lookAt.y + 1 - (bodyY + 0.25);
+      turretYaw = Math.atan2(offsetX * cos - offsetZ * sin, offsetX * sin + offsetZ * cos), turretPitch = clamp(Math.atan2(-offsetY, Math.hypot(offsetX, offsetZ)), -0.9, 0.35);
+    } else hound.scan += dt * 0.5, turretYaw = Math.sin(hound.scan * 0.9 + hound.phase) * 1.1;
+    if (interest) {
+      let offsetX = interest.x - hound.pos.x, offsetZ = interest.z - hound.pos.z, offsetY = interest.y + 1.2 - (bodyY + 0.2);
+      headYaw = clamp(Math.atan2(offsetX * cos - offsetZ * sin, offsetX * sin + offsetZ * cos), -1.2, 1.2), headPitch = clamp(Math.atan2(-offsetY, Math.hypot(offsetX, offsetZ)), -0.6, 0.5);
+    } else headYaw = Math.sin(fleet.t * 0.7 + hound.phase) * 0.5 + clamp(hound.yawRate * 0.25, -0.6, 0.6);
+    let turnStep = clamp(4.5 * dt, 0, 1);
+    hound.tyaw += clamp(wrapAngle(turretYaw, hound.tyaw), -turnStep, turnStep), hound.tpitch += (turretPitch - hound.tpitch) * (1 - Math.exp(-10 * dt));
+    let headBlend = 1 - Math.exp(-7 * dt);
+    hound.hyaw += (headYaw - hound.hyaw) * headBlend, hound.hpitch += (headPitch - hound.hpitch) * headBlend, poseBody(dt);
+    let blinkPhase = (fleet.t * (hound.mode === "patrol" ? 0.8 : 2.2) + hound.phase) % 1;
+    bones.beacon.scale.setScalar(blinkPhase < 0.12 || blinkPhase > 0.22 && blinkPhase < 0.3 ? 1 : 1e-4);
+    let eyeTarget = hound.mode === "engage" ? HOUND_EYE_ALERT : HOUND_EYE_CALM, eyeGain = 1 + hound.flare * 3.5;
+    for (let index = 0; index < 3; index++) hound.lensC[index] += (eyeTarget[index] - hound.lensC[index]) * (1 - Math.exp(-8 * dt));
+    lensMaterial.color.setRGB(hound.lensC[0] * eyeGain, hound.lensC[1] * eyeGain, hound.lensC[2] * eyeGain), hound.flare = Math.max(0, hound.flare - dt * 2), hound.hp < houndTune.hp * houndTune.smokeBelow && (hound.smokeT -= dt, hound.smokeT <= 0 && (hound.smokeT = 0.2, houndPoint.set(hound.pos.x - sinYaw * 0.3, bodyY + 0.2, hound.pos.z - cosYaw * 0.3), game.fx.smoke(houndPoint, { size: 0.35, life: 1.3, color: 2303272, rise: 0.9 }), rng() < 0.2 && game.fx.sparks(houndPoint, HOUND_UP, 3))), hound.loop && (hound.loop.setPos(hound.pos), hound.loop.setGain(clamp(0.12 + hound.speed * 0.12 + Math.abs(hound.yawRate) * 0.1, 0, 0.8)), hound.loop.setPitch(0.8 + hound.speed * 0.08));
   }
-  function z(T) {
-    let D = Math.cos(m.yaw + m.tyaw), C = Math.sin(m.yaw + m.tyaw);
-    Io.setFromMatrixPosition(l.gun.matrixWorld), (Io.lengthSq() < 1e-6 || Math.abs(Io.x - m.pos.x) > 2) && Io.set(m.pos.x, m.pos.y + ni.stand + 0.25, m.pos.z), Vf.set(T.pos.x, T.pos.y + 1, T.pos.z), Po.copy(Vf).sub(Io).normalize(), m.muzzle.copy(Io).addScaledVector(Po, 0.43);
-    let G = (Gt.spreadFar + (Gt.spreadNear - Gt.spreadFar) * m.exposure) * (1 + i.playerSpeed * 0.3);
-    Po.x += (o() - 0.5) * 2 * G, Po.y += (o() - 0.5) * 2 * G, Po.z += (o() - 0.5) * 2 * G, Po.normalize();
-    let j = s.physics.raycast(m.muzzle, Po, 200), Q = s.combat.enemyShot(m.muzzle, Po, { damage: Gt.shotDamage, range: 200 }) ? m.muzzle.distanceTo(Vf) : j ? j.dist : 90;
-    eM.copy(m.muzzle).addScaledVector(Po, Q), s.fx.tracer(m.muzzle, eM, { color: 16760944, speed: 260, width: 0.035 }), s.fx.muzzleFlash(m.muzzle, Po, { scale: 0.9 }), s.render && s.render.lightPool && s.render.lightPool.flash(m.muzzle, 16756832, 22, 7, 0.05), s.events.emit("enemy:fire", { enemy: m, pos: m.muzzle, dir: Po, type: "hound" }), m.sP.v += 1.1, m.sY.v -= 0.25;
+  function fireShot(player) {
+    let cos = Math.cos(hound.yaw + hound.tyaw), sin = Math.sin(hound.yaw + hound.tyaw);
+    probeStart.setFromMatrixPosition(bones.gun.matrixWorld), (probeStart.lengthSq() < 1e-6 || Math.abs(probeStart.x - hound.pos.x) > 2) && probeStart.set(hound.pos.x, hound.pos.y + houndDims.stand + 0.25, hound.pos.z), targetPoint.set(player.pos.x, player.pos.y + 1, player.pos.z), shotDirection.copy(targetPoint).sub(probeStart).normalize(), hound.muzzle.copy(probeStart).addScaledVector(shotDirection, 0.43);
+    let spread = (houndTune.spreadFar + (houndTune.spreadNear - houndTune.spreadFar) * hound.exposure) * (1 + fleet.playerSpeed * 0.3);
+    shotDirection.x += (rng() - 0.5) * 2 * spread, shotDirection.y += (rng() - 0.5) * 2 * spread, shotDirection.z += (rng() - 0.5) * 2 * spread, shotDirection.normalize();
+    let wallHit = game.physics.raycast(hound.muzzle, shotDirection, 200), hitDist = game.combat.enemyShot(hound.muzzle, shotDirection, { damage: houndTune.shotDamage, range: 200 }) ? hound.muzzle.distanceTo(targetPoint) : wallHit ? wallHit.dist : 90;
+    tracerEnd.copy(hound.muzzle).addScaledVector(shotDirection, hitDist), game.fx.tracer(hound.muzzle, tracerEnd, { color: 16760944, speed: 260, width: 0.035 }), game.fx.muzzleFlash(hound.muzzle, shotDirection, { scale: 0.9 }), game.render && game.render.lightPool && game.render.lightPool.flash(hound.muzzle, 16756832, 22, 7, 0.05), game.events.emit("enemy:fire", { enemy: hound, pos: hound.muzzle, dir: shotDirection, type: "hound" }), hound.sP.v += 1.1, hound.sY.v -= 0.25;
   }
-  function H(T) {
-    let D = Math.sin(m.yaw) * m.speed + m.push.x, C = Math.cos(m.yaw) * m.speed + m.push.z, G = m.speed > 0.15 || Math.abs(m.yawRate) > 0.25;
-    if (m.sw < 0) {
-      m.idleT = G ? 0 : m.idleT + T;
-      let j = m.speed + Math.abs(m.yawRate) * 0.5, N = uo(0.27 - j * 0.026, 0.14, 0.27), Q = -1, K = 0;
-      for (let F = 0; F < 2; F++) {
-        let X = 0;
-        for (let ne of wm[F]) {
-          A(ps, ne, m.pos.x + D * N, m.pos.z + C * N, m.yaw + m.yawRate * N);
-          let re = Math.hypot(ps.x - b[ne].p.x, ps.z - b[ne].p.z);
-          re > X && (X = re);
+  function updateGait(dt) {
+    let velocityX = Math.sin(hound.yaw) * hound.speed + hound.push.x, velocityZ = Math.cos(hound.yaw) * hound.speed + hound.push.z, moving = hound.speed > 0.15 || Math.abs(hound.yawRate) > 0.25;
+    if (hound.sw < 0) {
+      hound.idleT = moving ? 0 : hound.idleT + dt;
+      let pace = hound.speed + Math.abs(hound.yawRate) * 0.5, swingTime = clamp(0.27 - pace * 0.026, 0.14, 0.27), bestPair = -1, worstError = 0;
+      for (let pair = 0; pair < 2; pair++) {
+        let error = 0;
+        for (let leg of DIAGONAL_PAIRS[pair]) {
+          restFootPosition(houndPoint, leg, hound.pos.x + velocityX * swingTime, hound.pos.z + velocityZ * swingTime, hound.yaw + hound.yawRate * swingTime);
+          let distance = Math.hypot(houndPoint.x - feet[leg].p.x, houndPoint.z - feet[leg].p.z);
+          distance > error && (error = distance);
         }
-        F !== m.lastPair && (X *= 1.25), X > K && (K = X, Q = F);
+        pair !== hound.lastPair && (error *= 1.25), error > worstError && (worstError = error, bestPair = pair);
       }
-      let ie = G ? 0.09 : m.idleT > 0.25 ? 0.035 : 1e9;
-      if (Q >= 0 && K > ie) {
-        m.sw = Q, m.swT = 0, m.swDur = N, m.lift = 0.065 + Math.min(0.09, j * 0.02);
-        for (let F of wm[Q]) {
-          let X = b[F];
-          X.from.copy(X.p), A(X.to, F, m.pos.x + D * N * 1.5, m.pos.z + C * N * 1.5, m.yaw + m.yawRate * N * 1.5), X.to.y = s.physics.groundHeight(X.to.x, X.to.z, m.pos.y + 0.6);
+      let threshold = moving ? 0.09 : hound.idleT > 0.25 ? 0.035 : 1e9;
+      if (bestPair >= 0 && worstError > threshold) {
+        hound.sw = bestPair, hound.swT = 0, hound.swDur = swingTime, hound.lift = 0.065 + Math.min(0.09, pace * 0.02);
+        for (let leg of DIAGONAL_PAIRS[bestPair]) {
+          let foot = feet[leg];
+          foot.from.copy(foot.p), restFootPosition(foot.to, leg, hound.pos.x + velocityX * swingTime * 1.5, hound.pos.z + velocityZ * swingTime * 1.5, hound.yaw + hound.yawRate * swingTime * 1.5), foot.to.y = game.physics.groundHeight(foot.to.x, foot.to.z, hound.pos.y + 0.6);
         }
       }
     } else {
-      m.swT += T / m.swDur;
-      let j = m.swT >= 1 ? 1 : m.swT, N = j * j * (3 - 2 * j);
-      for (let Q of wm[m.sw]) {
-        let K = b[Q];
-        K.p.lerpVectors(K.from, K.to, N), K.p.y += Math.sin(Math.PI * j) * m.lift;
+      hound.swT += dt / hound.swDur;
+      let progress = hound.swT >= 1 ? 1 : hound.swT, eased = progress * progress * (3 - 2 * progress);
+      for (let leg of DIAGONAL_PAIRS[hound.sw]) {
+        let foot = feet[leg];
+        foot.p.lerpVectors(foot.from, foot.to, eased), foot.p.y += Math.sin(Math.PI * progress) * hound.lift;
       }
-      if (m.swT >= 1) {
-        let Q = b[wm[m.sw][0]];
-        s.events.emit("enemy:step", { pos: Q.p, type: "hound", enemy: m, speed: m.speed }), m.sY.v -= 0.12 + m.speed * 0.03, m.lastPair = m.sw, m.sw = -1;
+      if (hound.swT >= 1) {
+        let foot = feet[DIAGONAL_PAIRS[hound.sw][0]];
+        game.events.emit("enemy:step", { pos: foot.p, type: "hound", enemy: hound, speed: hound.speed }), hound.sY.v -= 0.12 + hound.speed * 0.03, hound.lastPair = hound.sw, hound.sw = -1;
       }
     }
   }
-  function O(T) {
-    let D = Math.cos(m.yaw), C = Math.sin(m.yaw), G = (b[0].p.y + b[1].p.y) * 0.5, j = (b[2].p.y + b[3].p.y) * 0.5, N = (b[0].p.y + b[2].p.y) * 0.5, Q = (b[1].p.y + b[3].p.y) * 0.5, K = (G + j) * 0.5 - m.pos.y, ie = T > 0 ? (m.speed - m.prevSpeed) / T : 0, F = Math.atan2(j - G, 0.8) * 0.6 + uo(ie * 6e-3, -0.07, 0.07), X = Math.atan2(N - Q, 0.55) * 0.6 + uo(m.yawRate * m.speed * 0.02, -0.12, 0.12), ne = K * 0.45 - Math.min(0.05, m.speed * 0.011);
-    m.alive || (F = m.diePitch, X = m.dieRoll, ne = 0), m.alive && (xa(m.sY, ne, 160, 17, T), xa(m.sP, F, 130, 15, T), xa(m.sR, X, 130, 15, T), xa(m.sL, 0, 110, 13, T));
-    let re = m.alive ? Math.sin(i.t * 1.7 + m.phase) * 4e-3 : 0, $ = m.sL.x, ue = ni.stand + m.sY.x - m.crouch + re, me = m.sP.x, ee = m.sR.x;
-    a.group.rotation.y = m.yaw, l.body.position.set($, ue, 0), l.body.rotation.set(me, 0, ee), l.turret.rotation.y = m.tyaw, l.gun.rotation.x = m.tpitch - me * 0.5, l.head.rotation.set(m.hpitch, m.hyaw, 0), xa(m.sA, uo(-ie * 0.03 - me, -0.6, 0.6), 60, 5, T), xa(m.sA2, uo(m.yawRate * 0.12 - ee, -0.6, 0.6), 60, 5, T), l.antenna.rotation.set(m.sA.x, 0, m.sA2.x);
-    let B = Math.cos(me), P = Math.sin(me), V = Math.cos(ee), Y = Math.sin(ee);
-    for (let L = 0; L < 4; L++) {
-      let Z = b[L].p, J = Z.x - m.pos.x, oe = Z.y + ni.footR * 0.6 - m.pos.y, fe = Z.z - m.pos.z, le = J * D - fe * C - $, R = oe - ue, I = J * C + fe * D, se = R * B + I * P, ae = -R * P + I * B, k = le * V + se * Y, ce = -le * Y + se * V;
-      q_(bm, k - ni.side[L] * ni.hipX, ce - ni.hipY, ae - ni.fore[L] * ni.hipZ, ni.side[L], ni.l0, ni.L1, ni.L2 - ni.footR * 0.6), c[L].rotation.z = bm.abd, u[L].rotation.x = bm.hip, h[L].rotation.x = bm.knee;
+  function poseBody(dt) {
+    let cos = Math.cos(hound.yaw), sin = Math.sin(hound.yaw), frontY = (feet[0].p.y + feet[1].p.y) * 0.5, rearY = (feet[2].p.y + feet[3].p.y) * 0.5, leftY = (feet[0].p.y + feet[2].p.y) * 0.5, rightY = (feet[1].p.y + feet[3].p.y) * 0.5, heightOffset = (frontY + rearY) * 0.5 - hound.pos.y, accel = dt > 0 ? (hound.speed - hound.prevSpeed) / dt : 0, pitchTarget = Math.atan2(rearY - frontY, 0.8) * 0.6 + clamp(accel * 6e-3, -0.07, 0.07), rollTarget = Math.atan2(leftY - rightY, 0.55) * 0.6 + clamp(hound.yawRate * hound.speed * 0.02, -0.12, 0.12), bob = heightOffset * 0.45 - Math.min(0.05, hound.speed * 0.011);
+    hound.alive || (pitchTarget = hound.diePitch, rollTarget = hound.dieRoll, bob = 0), hound.alive && (springStep(hound.sY, bob, 160, 17, dt), springStep(hound.sP, pitchTarget, 130, 15, dt), springStep(hound.sR, rollTarget, 130, 15, dt), springStep(hound.sL, 0, 110, 13, dt));
+    let breathe = hound.alive ? Math.sin(fleet.t * 1.7 + hound.phase) * 4e-3 : 0, shiftX = hound.sL.x, height = houndDims.stand + hound.sY.x - hound.crouch + breathe, pitch = hound.sP.x, roll = hound.sR.x;
+    instance.group.rotation.y = hound.yaw, bones.body.position.set(shiftX, height, 0), bones.body.rotation.set(pitch, 0, roll), bones.turret.rotation.y = hound.tyaw, bones.gun.rotation.x = hound.tpitch - pitch * 0.5, bones.head.rotation.set(hound.hpitch, hound.hyaw, 0), springStep(hound.sA, clamp(-accel * 0.03 - pitch, -0.6, 0.6), 60, 5, dt), springStep(hound.sA2, clamp(hound.yawRate * 0.12 - roll, -0.6, 0.6), 60, 5, dt), bones.antenna.rotation.set(hound.sA.x, 0, hound.sA2.x);
+    let cosPitch = Math.cos(pitch), sinPitch = Math.sin(pitch), cosRoll = Math.cos(roll), sinRoll = Math.sin(roll);
+    for (let leg = 0; leg < 4; leg++) {
+      let foot = feet[leg].p, footDx = foot.x - hound.pos.x, footDy = foot.y + houndDims.footR * 0.6 - hound.pos.y, footDz = foot.z - hound.pos.z, localX = footDx * cos - footDz * sin - shiftX, localY = footDy - height, localZ = footDx * sin + footDz * cos, pitchedY = localY * cosPitch + localZ * sinPitch, pitchedZ = -localY * sinPitch + localZ * cosPitch, rolledX = localX * cosRoll + pitchedY * sinRoll, rolledY = -localX * sinRoll + pitchedY * cosRoll;
+      solveLegIK(legPose, rolledX - houndDims.side[leg] * houndDims.hipX, rolledY - houndDims.hipY, pitchedZ - houndDims.fore[leg] * houndDims.hipZ, houndDims.side[leg], houndDims.l0, houndDims.L1, houndDims.L2 - houndDims.footR * 0.6), hips[leg].rotation.z = legPose.abd, thighs[leg].rotation.x = legPose.hip, shins[leg].rotation.x = legPose.knee;
     }
-    a.group.updateMatrixWorld(true), m.headPos.setFromMatrixPosition(l.head.matrixWorld);
+    instance.group.updateMatrixWorld(true), hound.headPos.setFromMatrixPosition(bones.head.matrixWorld);
   }
-  function q(T) {
-    m.alive = false, i.releaseToken(m), m.dieT = 0, m.vy = 0, m.es = "move", l.beacon.scale.setScalar(1e-4), m.dieRoll = (o() < 0.5 ? -1 : 1) * (0.25 + o() * 0.3), m.diePitch = (o() - 0.5) * 0.25, m.sR.v += m.dieRoll * 3, m.sP.v += (o() - 0.5) * 2;
-    for (let D = 0; D < 4; D++) {
-      let C = b[D];
-      m.sw >= 0 && (C.p.y = m.pos.y);
-      let G = m.yaw, j = ni.side[D] * (0.16 + o() * 0.2), N = ni.fore[D] * (0.05 + o() * 0.22) + (o() - 0.5) * 0.1;
-      C.slide.set(j * Math.cos(G) + N * Math.sin(G), 0, -j * Math.sin(G) + N * Math.cos(G));
+  function killHound(hitDirection) {
+    hound.alive = false, fleet.releaseToken(hound), hound.dieT = 0, hound.vy = 0, hound.es = "move", bones.beacon.scale.setScalar(1e-4), hound.dieRoll = (rng() < 0.5 ? -1 : 1) * (0.25 + rng() * 0.3), hound.diePitch = (rng() - 0.5) * 0.25, hound.sR.v += hound.dieRoll * 3, hound.sP.v += (rng() - 0.5) * 2;
+    for (let leg = 0; leg < 4; leg++) {
+      let foot = feet[leg];
+      hound.sw >= 0 && (foot.p.y = hound.pos.y);
+      let yaw = hound.yaw, side = houndDims.side[leg] * (0.16 + rng() * 0.2), forward = houndDims.fore[leg] * (0.05 + rng() * 0.22) + (rng() - 0.5) * 0.1;
+      foot.slide.set(side * Math.cos(yaw) + forward * Math.sin(yaw), 0, -side * Math.sin(yaw) + forward * Math.cos(yaw));
     }
-    m.sw = -1, m.speed *= 0.3, ps.copy(m.headPos), s.fx.sparks(ps, jv, 16), s.fx.debris(ps, { count: 4 }), s.events.emit("enemy:killed", { enemy: m, pos: m.pos, type: "hound" }), i.addWreck(m);
+    hound.sw = -1, hound.speed *= 0.3, houndPoint.copy(hound.headPos), game.fx.sparks(houndPoint, HOUND_UP, 16), game.fx.debris(houndPoint, { count: 4 }), game.events.emit("enemy:killed", { enemy: hound, pos: hound.pos, type: "hound" }), fleet.addWreck(hound);
   }
-  function U(T) {
-    if (m.sink > 0) {
-      m.sink += T, m.pos.y -= 0.22 * T, m.sink > 3.2 && i.retire(m);
+  function updateWreck(dt) {
+    if (hound.sink > 0) {
+      hound.sink += dt, hound.pos.y -= 0.22 * dt, hound.sink > 3.2 && fleet.retire(hound);
       return;
     }
-    m.dieT += T;
-    let D = m.dieT;
-    if (D < 2.2) {
-      let C = 0.215 - ni.stand;
-      m.vy -= 9.8 * T * (D < 0.12 ? 0.3 : 1), m.sY.x += m.vy * T, m.sY.x < C && (m.sY.x = C, m.vy < -1.2 && (s.events.emit("enemy:step", { pos: m.pos, type: "hound", enemy: m, speed: 5, crash: true }), s.fx.dust(m.pos, jv)), m.vy = -m.vy * 0.22), xa(m.sP, m.diePitch, 60, 9, T), xa(m.sR, m.dieRoll, 60, 9, T), xa(m.sL, 0, 40, 8, T);
-      let G = Math.exp(-3.2 * T);
-      for (let N = 0; N < 4; N++) {
-        let Q = b[N];
-        Q.p.x += Q.slide.x * (1 - G), Q.p.z += Q.slide.z * (1 - G), Q.slide.multiplyScalar(G);
+    hound.dieT += dt;
+    let age = hound.dieT;
+    if (age < 2.2) {
+      let restHeight = 0.215 - houndDims.stand;
+      hound.vy -= 9.8 * dt * (age < 0.12 ? 0.3 : 1), hound.sY.x += hound.vy * dt, hound.sY.x < restHeight && (hound.sY.x = restHeight, hound.vy < -1.2 && (game.events.emit("enemy:step", { pos: hound.pos, type: "hound", enemy: hound, speed: 5, crash: true }), game.fx.dust(hound.pos, HOUND_UP)), hound.vy = -hound.vy * 0.22), springStep(hound.sP, hound.diePitch, 60, 9, dt), springStep(hound.sR, hound.dieRoll, 60, 9, dt), springStep(hound.sL, 0, 40, 8, dt);
+      let decay = Math.exp(-3.2 * dt);
+      for (let leg = 0; leg < 4; leg++) {
+        let foot = feet[leg];
+        foot.p.x += foot.slide.x * (1 - decay), foot.p.z += foot.slide.z * (1 - decay), foot.slide.multiplyScalar(decay);
       }
-      m.pos.x += Math.sin(m.yaw) * m.speed * T, m.pos.z += Math.cos(m.yaw) * m.speed * T, m.speed *= Math.exp(-5 * T), m.hpitch += (0.55 - m.hpitch) * (1 - Math.exp(-5 * T)), m.hyaw += (m.dieRoll - m.hyaw) * (1 - Math.exp(-3 * T)), m.tpitch += (0.3 - m.tpitch) * (1 - Math.exp(-4 * T));
-      let j = D < 1.2 ? Math.sin(D * 60) > 0.2 ? 1 - D / 1.2 : 0.05 : 0.02;
-      r.color.setRGB(6 * j + 0.05, 0.6 * j + 0.01, 0.2 * j), O(T);
+      hound.pos.x += Math.sin(hound.yaw) * hound.speed * dt, hound.pos.z += Math.cos(hound.yaw) * hound.speed * dt, hound.speed *= Math.exp(-5 * dt), hound.hpitch += (0.55 - hound.hpitch) * (1 - Math.exp(-5 * dt)), hound.hyaw += (hound.dieRoll - hound.hyaw) * (1 - Math.exp(-3 * dt)), hound.tpitch += (0.3 - hound.tpitch) * (1 - Math.exp(-4 * dt));
+      let flicker = age < 1.2 ? Math.sin(age * 60) > 0.2 ? 1 - age / 1.2 : 0.05 : 0.02;
+      lensMaterial.color.setRGB(6 * flicker + 0.05, 0.6 * flicker + 0.01, 0.2 * flicker), poseBody(dt);
     }
-    if (D < 6.5) m.smokeT -= T, m.smokeT <= 0 && (m.smokeT = D < 2 ? 0.09 : 0.2, ps.set(m.pos.x + (o() - 0.5) * 0.4, m.pos.y + 0.42, m.pos.z + (o() - 0.5) * 0.4), s.fx.smoke(ps, { size: 0.5 + o() * 0.3, life: 1.8, color: 1513499, rise: 1.1 }), D < 4 && o() < 0.55 && (ru.set(o() - 0.5, 1, o() - 0.5).normalize(), s.fx.sparks(ps, ru, D < 1 ? 8 : 3)), D < 3.5 && o() < 0.4 && s.fx.smoke(ps, { size: 0.22, life: 0.45, color: 16742946, rise: 1.6 }));
-    else if (!m.wreck && (m.wreck = true, m.loop)) {
+    if (age < 6.5) hound.smokeT -= dt, hound.smokeT <= 0 && (hound.smokeT = age < 2 ? 0.09 : 0.2, houndPoint.set(hound.pos.x + (rng() - 0.5) * 0.4, hound.pos.y + 0.42, hound.pos.z + (rng() - 0.5) * 0.4), game.fx.smoke(houndPoint, { size: 0.5 + rng() * 0.3, life: 1.8, color: 1513499, rise: 1.1 }), age < 4 && rng() < 0.55 && (houndPointB.set(rng() - 0.5, 1, rng() - 0.5).normalize(), game.fx.sparks(houndPoint, houndPointB, age < 1 ? 8 : 3)), age < 3.5 && rng() < 0.4 && game.fx.smoke(houndPoint, { size: 0.22, life: 0.45, color: 16742946, rise: 1.6 }));
+    else if (!hound.wreck && (hound.wreck = true, hound.loop)) {
       try {
-        m.loop.stop();
+        hound.loop.stop();
       } catch {
       }
-      m.loop = null;
+      hound.loop = null;
     }
-    m.loop && m.loop.setGain(Math.max(0, 0.4 - D * 0.3));
+    hound.loop && hound.loop.setGain(Math.max(0, 0.4 - age * 0.3));
   }
-  return m;
+  return hound;
 }
-function sM(i, e, t, n, s, o) {
-  let r = i.x - t.x, a = i.y - t.y, l = i.z - t.z, c = r * e.x + a * e.y + l * e.z, u = r * r + a * a + l * l - n * n, h = c * c - u;
-  if (h < 0) return false;
-  let f = -c - Math.sqrt(h);
-  return f < 0 || f > s || f >= o.dist ? false : (o.dist = f, o.point.copy(i).addScaledVector(e, f), o.normal.copy(o.point).sub(t).normalize(), true);
+function raySphere(origin, direction, center, radius, maxDist, hit) {
+  let ox = origin.x - center.x, oy = origin.y - center.y, oz = origin.z - center.z, qb = ox * direction.x + oy * direction.y + oz * direction.z, qc = ox * ox + oy * oy + oz * oz - radius * radius, disc = qb * qb - qc;
+  if (disc < 0) return false;
+  let hitDist = -qb - Math.sqrt(disc);
+  return hitDist < 0 || hitDist > maxDist || hitDist >= hit.dist ? false : (hit.dist = hitDist, hit.point.copy(origin).addScaledVector(direction, hitDist), hit.normal.copy(hit.point).sub(center).normalize(), true);
 }
-var au = new THREE.Vector3(), Jv = new THREE.Vector3(), tM = new THREE.Vector3();
-function nM(i, e, t, n, s, o, r) {
-  au.copy(n).sub(t), Jv.copy(i).sub(t);
-  let a = au.dot(au), l = au.dot(e), c = au.dot(Jv), u = e.dot(Jv), h = a - l * l, f = h > 1e-8 ? (c - l * u) / h : 0;
-  return f = f < 0 ? 0 : f > 1 ? 1 : f, tM.copy(t).addScaledVector(au, f), sM(i, e, tM, s, o, r);
+var capsuleAxis = new THREE.Vector3(), capsuleOffset = new THREE.Vector3(), capsulePoint = new THREE.Vector3();
+function rayCapsule(origin, direction, start, end, radius, maxDist, hit) {
+  capsuleAxis.copy(end).sub(start), capsuleOffset.copy(origin).sub(start);
+  let lengthSq = capsuleAxis.dot(capsuleAxis), along = capsuleAxis.dot(direction), axisDot = capsuleAxis.dot(capsuleOffset), rayDot = direction.dot(capsuleOffset), denom = lengthSq - along * along, fraction = denom > 1e-8 ? (axisDot - along * rayDot) / denom : 0;
+  return fraction = fraction < 0 ? 0 : fraction > 1 ? 1 : fraction, capsulePoint.copy(start).addScaledVector(capsuleAxis, fraction), raySphere(origin, direction, capsulePoint, radius, maxDist, hit);
 }
-var ROBOT_TUNE = { gull: GULL_TUNE, hound: HOUND_TUNE, sightRange: 45, sightCone: 200, loseSight: 4, searchTime: 8, hearRadius: 45, maxTokens: 2, maxTokensCrowd: 3, tokenGap: 1.25, exposureUp: 0.1, exposureDown: 0.45, poolGulls: 10, poolHounds: 8, maxWrecks: 5, maxBolts: 32 }, BC = Math.cos(ROBOT_TUNE.sightCone / 2 * Math.PI / 180), oM = new THREE.Vector3(), pz = new THREE.Vector3(), Qv = new THREE.Vector3(), rM = new THREE.Quaternion(), aM = new THREE.Matrix4(), lM = new THREE.Vector3(1, 1, 1), OC = new THREE.Vector3(0, 0, 1), mz = new THREE.Vector3(0, -1, 0), cM = new THREE.Vector3(), uM = new THREE.Vector3();
+var ROBOT_TUNE = { gull: GULL_TUNE, hound: HOUND_TUNE, sightRange: 45, sightCone: 200, loseSight: 4, searchTime: 8, hearRadius: 45, maxTokens: 2, maxTokensCrowd: 3, tokenGap: 1.25, exposureUp: 0.1, exposureDown: 0.45, poolGulls: 10, poolHounds: 8, maxWrecks: 5, maxBolts: 32 }, SIGHT_COS = Math.cos(ROBOT_TUNE.sightCone / 2 * Math.PI / 180), boltEnd = new THREE.Vector3(), unusedPointC = new THREE.Vector3(), beamDirection = new THREE.Vector3(), boltQuaternion = new THREE.Quaternion(), boltMatrix = new THREE.Matrix4(), boltScale = new THREE.Vector3(1, 1, 1), Z_AXIS = new THREE.Vector3(0, 0, 1), unusedPointD = new THREE.Vector3(0, -1, 0), bodyBottom = new THREE.Vector3(), bodyTop = new THREE.Vector3();
 var _cachedHoundRig = null;
 var _cachedGullRig = null;
 function getCachedHoundRig() { return _cachedHoundRig || (_cachedHoundRig = buildHoundRig()); }
 function getCachedGullRig() { return _cachedGullRig || (_cachedGullRig = buildGullRig()); }
-function createRobotFleet(i) {
-  let e = seededRng(+(i.params && i.params.eseed || 9001)), t = [], n = [], s = new THREE.Group();
-  s.name = "enemies", i.scene.add(s);
-  let o = i.mats.emissive(16777215, 1), r = o && o.isMeshBasicMaterial ? o.clone() : new THREE.MeshBasicMaterial();
-  r.color.setRGB(1, 1, 1), r.vertexColors = true, r.needsUpdate = true;
-  let a = i.mats.emissive(16752704, 6), l = a && a.isMeshBasicMaterial ? a : new THREE.MeshBasicMaterial({ color: 16752704 }), c = o && o.toneMapped !== void 0 ? o.toneMapped : true;
-  let bakedReady = typeof i.mats.hasBaked !== "function" || (i.mats.hasBaked("armor_white") && i.mats.hasBaked("gunmetal"));
-  let u = { shell: bakedReady ? i.mats.get("armor_white", { triplanar: true, vertexColors: true }) : new THREE.MeshStandardMaterial({ color: 14212320, roughness: 0.42, metalness: 0.25, vertexColors: true }), metal: bakedReady ? i.mats.get("gunmetal", { triplanar: true, vertexColors: true }) : new THREE.MeshStandardMaterial({ color: 3817542, roughness: 0.38, metalness: 0.82, vertexColors: true }), glow: r, lensBase: l, disc: new THREE.MeshBasicMaterial({ color: 789775, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, toneMapped: c }), cone: new THREE.ShaderMaterial({ uniforms: { uColor: { value: new THREE.Color(1, 0.9, 0.74) }, uGain: { value: 0.085 } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }) }, h = { G: i, rng: e, list: t, t: 0, playerSpeed: 0, tokens: 0, tokenT: -9, lastType: "", wantT: { gull: -9, hound: -9 }, mergeSimple: (T) => sa(T, false), requestToken(T) {
-    if (T.hasToken) return true;
-    let D = 0;
-    for (let Q of t) Q.alive && D++;
-    let C = D > 5 ? ROBOT_TUNE.maxTokensCrowd : ROBOT_TUNE.maxTokens, G = h.t - h.tokenT, j = T.type === "gull" ? "hound" : "gull", N = h.lastType === T.type && h.t - h.wantT[j] < 0.5 && G < ROBOT_TUNE.tokenGap * 2.2;
-    return h.tokens >= C || G < ROBOT_TUNE.tokenGap || N ? (h.wantT[T.type] = h.t, false) : (h.tokens++, h.tokenT = h.t, h.lastType = T.type, T.hasToken = true, true);
-  }, releaseToken(T) {
-    T.hasToken && (T.hasToken = false, h.tokens = Math.max(0, h.tokens - 1));
-  }, think(T, D, C) {
-    let G = i.player;
-    if (T.passive || !G) {
-      T.los = false;
+function createRobotFleet(game) {
+  let rng = seededRng(+(game.params && game.params.eseed || 9001)), robots = [], wrecks = [], group = new THREE.Group();
+  group.name = "enemies", game.scene.add(group);
+  let glowSource = game.mats.emissive(16777215, 1), glowMaterial = glowSource && glowSource.isMeshBasicMaterial ? glowSource.clone() : new THREE.MeshBasicMaterial();
+  glowMaterial.color.setRGB(1, 1, 1), glowMaterial.vertexColors = true, glowMaterial.needsUpdate = true;
+  let lensSource = game.mats.emissive(16752704, 6), lensBase = lensSource && lensSource.isMeshBasicMaterial ? lensSource : new THREE.MeshBasicMaterial({ color: 16752704 }), toneMapped = glowSource && glowSource.toneMapped !== void 0 ? glowSource.toneMapped : true;
+  let bakedReady = typeof game.mats.hasBaked !== "function" || (game.mats.hasBaked("armor_white") && game.mats.hasBaked("gunmetal"));
+  let materials = { shell: bakedReady ? game.mats.get("armor_white", { triplanar: true, vertexColors: true }) : new THREE.MeshStandardMaterial({ color: 14212320, roughness: 0.42, metalness: 0.25, vertexColors: true }), metal: bakedReady ? game.mats.get("gunmetal", { triplanar: true, vertexColors: true }) : new THREE.MeshStandardMaterial({ color: 3817542, roughness: 0.38, metalness: 0.82, vertexColors: true }), glow: glowMaterial, lensBase: lensBase, disc: new THREE.MeshBasicMaterial({ color: 789775, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, toneMapped: toneMapped }), cone: new THREE.ShaderMaterial({ uniforms: { uColor: { value: new THREE.Color(1, 0.9, 0.74) }, uGain: { value: 0.085 } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }) }, fleet = { G: game, rng: rng, list: robots, t: 0, playerSpeed: 0, tokens: 0, tokenT: -9, lastType: "", wantT: { gull: -9, hound: -9 }, mergeSimple: (robot) => mergeAll(robot, false), requestToken(robot) {
+    if (robot.hasToken) return true;
+    let attackers = 0;
+    for (let item of robots) item.alive && attackers++;
+    let limit = attackers > 5 ? ROBOT_TUNE.maxTokensCrowd : ROBOT_TUNE.maxTokens, sinceLast = fleet.t - fleet.tokenT, otherType = robot.type === "gull" ? "hound" : "gull", yielding = fleet.lastType === robot.type && fleet.t - fleet.wantT[otherType] < 0.5 && sinceLast < ROBOT_TUNE.tokenGap * 2.2;
+    return fleet.tokens >= limit || sinceLast < ROBOT_TUNE.tokenGap || yielding ? (fleet.wantT[robot.type] = fleet.t, false) : (fleet.tokens++, fleet.tokenT = fleet.t, fleet.lastType = robot.type, robot.hasToken = true, true);
+  }, releaseToken(robot) {
+    robot.hasToken && (robot.hasToken = false, fleet.tokens = Math.max(0, fleet.tokens - 1));
+  }, think(robot, dt, alertDelay) {
+    let player = game.player;
+    if (robot.passive || !player) {
+      robot.los = false;
       return;
     }
-    if (T.senseT -= D, T.senseT <= 0) {
-      T.senseT = 0.11 + e() * 0.08;
-      let j = false;
-      if (G.alive !== false) {
-        let N = G.eye || G.pos, Q = N.x - T.sensor.x, K = N.y - T.sensor.y, ie = N.z - T.sensor.z, F = Math.hypot(Q, K, ie);
-        if (F < ROBOT_TUNE.sightRange) {
-          let X = Math.hypot(Q, ie) || 1e-4, ne = (Q * T.fwd.x + ie * T.fwd.z) / X;
-          (T.mode === "engage" || ne > BC || F < 3.5) && (j = i.physics.lineOfSight(T.sensor, N));
+    if (robot.senseT -= dt, robot.senseT <= 0) {
+      robot.senseT = 0.11 + rng() * 0.08;
+      let seen = false;
+      if (player.alive !== false) {
+        let eye = player.eye || player.pos, toX = eye.x - robot.sensor.x, toY = eye.y - robot.sensor.y, toZ = eye.z - robot.sensor.z, distance = Math.hypot(toX, toY, toZ);
+        if (distance < ROBOT_TUNE.sightRange) {
+          let flatDist = Math.hypot(toX, toZ) || 1e-4, facing = (toX * robot.fwd.x + toZ * robot.fwd.z) / flatDist;
+          (robot.mode === "engage" || facing > SIGHT_COS || distance < 3.5) && (seen = game.physics.lineOfSight(robot.sensor, eye));
         }
       }
-      T.los = j;
+      robot.los = seen;
     }
-    T.los ? (T.seeT += D, T.noSeeT = 0, T.lastKnown.copy(G.pos), T.exposure = Math.min(1, T.exposure + D * ROBOT_TUNE.exposureUp)) : (T.noSeeT += D, T.seeT = Math.max(0, T.seeT - D * 0.6), T.exposure = Math.max(0, T.exposure - D * ROBOT_TUNE.exposureDown)), T.mode === "engage" ? (T.noSeeT > ROBOT_TUNE.loseSight || G.alive === false) && (T.mode = "search", T.modeT = ROBOT_TUNE.searchTime + e() * 3, h.releaseToken(T)) : T.los && T.seeT > (T.mode === "patrol" ? C : C * 0.45) ? (T.mode = "engage", T.noSeeT = 0, i.events.emit("enemy:alert", { enemy: T }), h.rally(T.pos, 18, G.pos, T)) : T.mode !== "patrol" && (T.modeT -= D, T.modeT <= 0 && (T.mode = "patrol", T.home.x = T.pos.x, T.home.z = T.pos.z));
-  }, rally(T, D, C, G) {
-    for (let j of t) j === G || !j.alive || j.passive || j.mode === "engage" || j.pos.distanceToSquared(T) > D * D || (j.lastKnown.copy(C), j.mode = "investigate", j.modeT = 9 + e() * 4);
-  }, provoke(T) {
-    let D = i.player;
-    !D || T.passive || !T.alive || (T.mode !== "engage" && (T.lastKnown.copy(D.pos), T.mode = "investigate", T.modeT = 10, T.seeT = 1, T.senseT = 0), h.rally(T.pos, 20, D.pos, T));
-  }, fireBolt(T, D, C) {
-    let G = null;
-    for (let j = 0; j < g.length; j++) if (!g[j].on) {
-      G = g[j];
+    robot.los ? (robot.seeT += dt, robot.noSeeT = 0, robot.lastKnown.copy(player.pos), robot.exposure = Math.min(1, robot.exposure + dt * ROBOT_TUNE.exposureUp)) : (robot.noSeeT += dt, robot.seeT = Math.max(0, robot.seeT - dt * 0.6), robot.exposure = Math.max(0, robot.exposure - dt * ROBOT_TUNE.exposureDown)), robot.mode === "engage" ? (robot.noSeeT > ROBOT_TUNE.loseSight || player.alive === false) && (robot.mode = "search", robot.modeT = ROBOT_TUNE.searchTime + rng() * 3, fleet.releaseToken(robot)) : robot.los && robot.seeT > (robot.mode === "patrol" ? alertDelay : alertDelay * 0.45) ? (robot.mode = "engage", robot.noSeeT = 0, game.events.emit("enemy:alert", { enemy: robot }), fleet.rally(robot.pos, 18, player.pos, robot)) : robot.mode !== "patrol" && (robot.modeT -= dt, robot.modeT <= 0 && (robot.mode = "patrol", robot.home.x = robot.pos.x, robot.home.z = robot.pos.z));
+  }, rally(position, radius, target, source) {
+    for (let other of robots) other === source || !other.alive || other.passive || other.mode === "engage" || other.pos.distanceToSquared(position) > radius * radius || (other.lastKnown.copy(target), other.mode = "investigate", other.modeT = 9 + rng() * 4);
+  }, provoke(robot) {
+    let player = game.player;
+    !player || robot.passive || !robot.alive || (robot.mode !== "engage" && (robot.lastKnown.copy(player.pos), robot.mode = "investigate", robot.modeT = 10, robot.seeT = 1, robot.senseT = 0), fleet.rally(robot.pos, 20, player.pos, robot));
+  }, fireBolt(origin, direction, shooter) {
+    let bolt = null;
+    for (let index = 0; index < bolts.length; index++) if (!bolts[index].on) {
+      bolt = bolts[index];
       break;
     }
-    G && (G.on = true, G.life = 1.3, G.pos.copy(T), G.dir.copy(D), G.from.copy(T), G.len = 0);
-  }, addWreck(T) {
-    for (n.push(T); n.length > ROBOT_TUNE.maxWrecks; ) {
-      let D = n.shift();
-      D.active && (D.sink = 1e-3);
+    bolt && (bolt.on = true, bolt.life = 1.3, bolt.pos.copy(origin), bolt.dir.copy(direction), bolt.from.copy(origin), bolt.len = 0);
+  }, addWreck(robot) {
+    for (wrecks.push(robot); wrecks.length > ROBOT_TUNE.maxWrecks; ) {
+      let oldest = wrecks.shift();
+      oldest.active && (oldest.sink = 1e-3);
     }
-  }, retire(T) {
-    T._deactivate();
-    let D = t.indexOf(T);
-    D >= 0 && t.splice(D, 1), D = n.indexOf(T), D >= 0 && n.splice(D, 1);
-  } }, f = getCachedGullRig(), p = getCachedHoundRig(), d = [], v = [];
-  webgpuPort('robot-cone')?.(u.cone);
-  webgpuPort('basic-material')?.(u.disc);
-  for (let T = 0; T < ROBOT_TUNE.poolGulls; T++) {
-    let D = createGull(h, f, u, T);
-    d.push(D), s.add(D.rig.group);
+  }, retire(robot) {
+    robot._deactivate();
+    let index = robots.indexOf(robot);
+    index >= 0 && robots.splice(index, 1), index = wrecks.indexOf(robot), index >= 0 && wrecks.splice(index, 1);
+  } }, gullRig = getCachedGullRig(), houndRig = getCachedHoundRig(), gullPool = [], houndPool = [];
+  webgpuPort('robot-cone')?.(materials.cone);
+  webgpuPort('basic-material')?.(materials.disc);
+  for (let index = 0; index < ROBOT_TUNE.poolGulls; index++) {
+    let robot = createGull(fleet, gullRig, materials, index);
+    gullPool.push(robot), group.add(robot.rig.group);
   }
-  for (let T = 0; T < ROBOT_TUNE.poolHounds; T++) {
-    let D = createHound(h, p, u, T);
-    v.push(D), s.add(D.rig.group);
+  for (let index = 0; index < ROBOT_TUNE.poolHounds; index++) {
+    let robot = createHound(fleet, houndRig, materials, index);
+    houndPool.push(robot), group.add(robot.rig.group);
   }
-  let g = [];
-  for (let T = 0; T < ROBOT_TUNE.maxBolts; T++) g.push({ on: false, life: 0, len: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), from: new THREE.Vector3() });
-  let x = new THREE.CylinderGeometry(0.016, 0.03, 1, 6, 1);
-  x.rotateX(Math.PI / 2), x.translate(0, 0, -0.5);
-  let y = i.mats.emissive(16738858, 14), b = y && y.isMeshBasicMaterial ? y : new THREE.MeshBasicMaterial({ color: new THREE.Color(16738858).multiplyScalar(14) }), m = new THREE.InstancedMesh(x, b, ROBOT_TUNE.maxBolts);
-  m.frustumCulled = false, m.castShadow = false, m.receiveShadow = false, m.count = 0, m.instanceMatrix.setUsage(THREE.DynamicDrawUsage), s.add(m);
-  let A = { point: new THREE.Vector3(), normal: new THREE.Vector3(), dist: 0, surface: "concrete", enemy: null, part: null, dir: new THREE.Vector3(), from: "enemy" };
-  function _(T) {
-    let D = i.player, C = 0;
-    for (let G = 0; G < g.length; G++) {
-      let j = g[G];
-      if (!j.on) continue;
-      let N = ROBOT_TUNE.gull.boltSpeed * T;
-      j.life -= T;
-      let Q = i.physics.raycast(j.pos, j.dir, N), K = Q ? Q.dist : N, ie = false;
-      if (D && D.alive !== false && (oM.copy(j.pos).addScaledVector(j.dir, K), cM.set(D.pos.x, D.pos.y + 0.35, D.pos.z), uM.set(D.pos.x, D.pos.y + (D.crouching ? 1 : 1.5), D.pos.z), segmentSegmentDistSq(j.pos, oM, cM, uM) < 0.36 * 0.36 && (ie = true)), ie) {
-        D.damage(ROBOT_TUNE.gull.boltDamage, j.from), j.on = false;
+  let bolts = [];
+  for (let index = 0; index < ROBOT_TUNE.maxBolts; index++) bolts.push({ on: false, life: 0, len: 0, pos: new THREE.Vector3(), dir: new THREE.Vector3(), from: new THREE.Vector3() });
+  let boltGeometry = new THREE.CylinderGeometry(0.016, 0.03, 1, 6, 1);
+  boltGeometry.rotateX(Math.PI / 2), boltGeometry.translate(0, 0, -0.5);
+  let boltSource = game.mats.emissive(16738858, 14), boltMaterial = boltSource && boltSource.isMeshBasicMaterial ? boltSource : new THREE.MeshBasicMaterial({ color: new THREE.Color(16738858).multiplyScalar(14) }), boltMesh = new THREE.InstancedMesh(boltGeometry, boltMaterial, ROBOT_TUNE.maxBolts);
+  boltMesh.frustumCulled = false, boltMesh.castShadow = false, boltMesh.receiveShadow = false, boltMesh.count = 0, boltMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage), group.add(boltMesh);
+  let impact = { point: new THREE.Vector3(), normal: new THREE.Vector3(), dist: 0, surface: "concrete", enemy: null, part: null, dir: new THREE.Vector3(), from: "enemy" };
+  function updateBolts(dt) {
+    let player = game.player, visible = 0;
+    for (let index = 0; index < bolts.length; index++) {
+      let bolt = bolts[index];
+      if (!bolt.on) continue;
+      let step = ROBOT_TUNE.gull.boltSpeed * dt;
+      bolt.life -= dt;
+      let hit = game.physics.raycast(bolt.pos, bolt.dir, step), travel = hit ? hit.dist : step, hitPlayer = false;
+      if (player && player.alive !== false && (boltEnd.copy(bolt.pos).addScaledVector(bolt.dir, travel), bodyBottom.set(player.pos.x, player.pos.y + 0.35, player.pos.z), bodyTop.set(player.pos.x, player.pos.y + (player.crouching ? 1 : 1.5), player.pos.z), segmentSegmentDistSq(bolt.pos, boltEnd, bodyBottom, bodyTop) < 0.36 * 0.36 && (hitPlayer = true)), hitPlayer) {
+        player.damage(ROBOT_TUNE.gull.boltDamage, bolt.from), bolt.on = false;
         continue;
       }
-      if (Q) {
-        A.point.copy(Q.point), A.normal.copy(Q.normal), A.dist = Q.dist, A.surface = Q.surface, A.dir.copy(j.dir), i.events.emit("impact", A), j.on = false;
+      if (hit) {
+        impact.point.copy(hit.point), impact.normal.copy(hit.normal), impact.dist = hit.dist, impact.surface = hit.surface, impact.dir.copy(bolt.dir), game.events.emit("impact", impact), bolt.on = false;
         continue;
       }
-      if (j.life <= 0) {
-        j.on = false;
+      if (bolt.life <= 0) {
+        bolt.on = false;
         continue;
       }
-      j.pos.addScaledVector(j.dir, N), j.len = Math.min(1.5, j.len + N), rM.setFromUnitVectors(OC, j.dir), lM.set(1, 1, Math.max(0.2, j.len)), aM.compose(j.pos, rM, lM), m.setMatrixAt(C++, aM);
+      bolt.pos.addScaledVector(bolt.dir, step), bolt.len = Math.min(1.5, bolt.len + step), boltQuaternion.setFromUnitVectors(Z_AXIS, bolt.dir), boltScale.set(1, 1, Math.max(0.2, bolt.len)), boltMatrix.compose(bolt.pos, boltQuaternion, boltScale), boltMesh.setMatrixAt(visible++, boltMatrix);
     }
-    (C || m.count) && (m.count = C, m.instanceMatrix.needsUpdate = true);
+    (visible || boltMesh.count) && (boltMesh.count = visible, boltMesh.instanceMatrix.needsUpdate = true);
   }
-  let M = null, E = false, w = 0, S = new THREE.Vector3(), z = 0;
-  function H(T) {
-    if (!E) {
-      E = true;
+  let beamLight = null, lightRequested = false, beamTimer = 0, beamSpot = new THREE.Vector3(), beamStrength = 0;
+  function updateSearchlight(dt) {
+    if (!lightRequested) {
+      lightRequested = true;
       try {
-        M = i.render && i.render.lightPool && i.render.lightPool.acquire ? i.render.lightPool.acquire() : null;
+        beamLight = game.render && game.render.lightPool && game.render.lightPool.acquire ? game.render.lightPool.acquire() : null;
       } catch {
-        M = null;
+        beamLight = null;
       }
-      M && M.light && (M.light.color.setRGB(1, 0.9, 0.75), M.light.distance = 9);
+      beamLight && beamLight.light && (beamLight.light.color.setRGB(1, 0.9, 0.75), beamLight.light.distance = 9);
     }
-    if (!M || !M.light) return;
-    let D = null, C = 3600, G = i.camera ? i.camera.position : null;
-    for (let N of t) {
-      if (N.type !== "gull" || !N.alive) continue;
-      let Q = G ? N.pos.distanceToSquared(G) : 0;
-      Q < C && (C = Q, D = N);
+    if (!beamLight || !beamLight.light) return;
+    let nearest = null, nearestSq = 3600, cameraPos = game.camera ? game.camera.position : null;
+    for (let drone of robots) {
+      if (drone.type !== "gull" || !drone.alive) continue;
+      let distanceSq = cameraPos ? drone.pos.distanceToSquared(cameraPos) : 0;
+      distanceSq < nearestSq && (nearestSq = distanceSq, nearest = drone);
     }
-    let j = 0;
-    if (D) {
-      if (w -= T, w <= 0) {
-        w = 0.1;
-        let N = D.yaw + D.gy, Q = Math.cos(D.gp);
-        Qv.set(Math.sin(N) * Q, -Math.sin(D.gp), Math.cos(N) * Q).normalize();
-        let K = i.physics.raycast(D.sensor, Qv, 14);
-        S.copy(D.sensor).addScaledVector(Qv, (K ? K.dist : 8) - 0.6), z = K ? 1 : 0.3;
+    let intensity = 0;
+    if (nearest) {
+      if (beamTimer -= dt, beamTimer <= 0) {
+        beamTimer = 0.1;
+        let yaw = nearest.yaw + nearest.gy, cosPitch = Math.cos(nearest.gp);
+        beamDirection.set(Math.sin(yaw) * cosPitch, -Math.sin(nearest.gp), Math.cos(yaw) * cosPitch).normalize();
+        let hit = game.physics.raycast(nearest.sensor, beamDirection, 14);
+        beamSpot.copy(nearest.sensor).addScaledVector(beamDirection, (hit ? hit.dist : 8) - 0.6), beamStrength = hit ? 1 : 0.3;
       }
-      j = 26 * z, M.light.position.lerp(S, 1 - Math.exp(-12 * T));
+      intensity = 26 * beamStrength, beamLight.light.position.lerp(beamSpot, 1 - Math.exp(-12 * dt));
     }
-    M.light.intensity += (j - M.light.intensity) * (1 - Math.exp(-8 * T));
+    beamLight.light.intensity += (intensity - beamLight.light.intensity) * (1 - Math.exp(-8 * dt));
   }
-  let O = 1, q = 0, U = { list: t, TUNE: ROBOT_TUNE, spawn(T, D, C = {}) {
-    let G = T === "gull" ? d : T === "hound" ? v : null;
-    if (!G) return null;
-    let j = null;
-    for (let N of G) if (!N.active) {
-      j = N;
+  let nextId = 1, alertCooldown = 0, api = { list: robots, TUNE: ROBOT_TUNE, spawn(type, position, options = {}) {
+    let pool = type === "gull" ? gullPool : type === "hound" ? houndPool : null;
+    if (!pool) return null;
+    let robot = null;
+    for (let item of pool) if (!item.active) {
+      robot = item;
       break;
     }
-    if (!j && T === "hound" && n.length) {
-      let N = n[0];
-      h.retire(N), j = N;
+    if (!robot && type === "hound" && wrecks.length) {
+      let item = wrecks[0];
+      fleet.retire(item), robot = item;
     }
-    return j ? (j.id = O++, t.push(j), j._activate(D, C), i.events.emit("enemy:spawn", { enemy: j }), j) : null;
-  }, raycast(T, D, C = 300) {
-    let G = null;
-    for (let j = 0; j < t.length; j++) {
-      let N = t[j];
-      if (!N.alive) continue;
-      let Q = N.pos.x - T.x, K = N.pos.y + (N.type === "hound" ? 0.6 : 0) - T.y, ie = N.pos.z - T.z, F = Q * D.x + K * D.y + ie * D.z;
-      F < -1.5 || F > C + 1.5 || Q * Q + K * K + ie * ie - F * F > 1.7 || (G || (G = { dist: 1 / 0, point: new THREE.Vector3(), normal: new THREE.Vector3(), enemy: null, part: "body" }), N._raycast(T, D, C, G));
+    return robot ? (robot.id = nextId++, robots.push(robot), robot._activate(position, options), game.events.emit("enemy:spawn", { enemy: robot }), robot) : null;
+  }, raycast(origin, direction, maxDist = 300) {
+    let best = null;
+    for (let index = 0; index < robots.length; index++) {
+      let robot = robots[index];
+      if (!robot.alive) continue;
+      let toX = robot.pos.x - origin.x, toY = robot.pos.y + (robot.type === "hound" ? 0.6 : 0) - origin.y, toZ = robot.pos.z - origin.z, along = toX * direction.x + toY * direction.y + toZ * direction.z;
+      along < -1.5 || along > maxDist + 1.5 || toX * toX + toY * toY + toZ * toZ - along * along > 1.7 || (best || (best = { dist: 1 / 0, point: new THREE.Vector3(), normal: new THREE.Vector3(), enemy: null, part: "body" }), robot._raycast(origin, direction, maxDist, best));
     }
-    return G && G.enemy ? G : null;
+    return best && best.enemy ? best : null;
   }, aliveCount() {
-    let T = 0;
-    for (let D of t) D.alive && T++;
-    return T;
+    let count = 0;
+    for (let robot of robots) robot.alive && count++;
+    return count;
   }, clear() {
-    for (let T of d) T.active && T._deactivate();
-    for (let T of v) T.active && T._deactivate();
-    t.length = 0, n.length = 0, h.tokens = 0;
-    for (let T of g) T.on = false;
-    m.count = 0, M && M.light && (M.light.intensity = 0);
-  }, alert(T, D = 40) {
-    for (let C of t) !C.alive || C.passive || C.mode === "engage" || C.pos.distanceToSquared(T) > D * D || (C.lastKnown.copy(T), C.lastKnown.y = Math.max(0, T.y - 1.6), C.mode === "patrol" && i.events.emit("enemy:alert", { enemy: C, noise: true }), C.mode = "investigate", C.modeT = 9 + e() * 4);
-  }, update(T) {
-    if (T <= 0) return;
-    T > 0.05 && (T = 0.05), h.t += T, q -= T;
-    let D = i.player;
-    if (D) {
-      let C = D.vel ? Math.hypot(D.vel.x, D.vel.z) : D.speed || 0;
-      h.playerSpeed += (C - h.playerSpeed) * (1 - Math.exp(-6 * T));
+    for (let item of gullPool) item.active && item._deactivate();
+    for (let item of houndPool) item.active && item._deactivate();
+    robots.length = 0, wrecks.length = 0, fleet.tokens = 0;
+    for (let item of bolts) item.on = false;
+    boltMesh.count = 0, beamLight && beamLight.light && (beamLight.light.intensity = 0);
+  }, alert(position, radius = 40) {
+    for (let robot of robots) !robot.alive || robot.passive || robot.mode === "engage" || robot.pos.distanceToSquared(position) > radius * radius || (robot.lastKnown.copy(position), robot.lastKnown.y = Math.max(0, position.y - 1.6), robot.mode === "patrol" && game.events.emit("enemy:alert", { enemy: robot, noise: true }), robot.mode = "investigate", robot.modeT = 9 + rng() * 4);
+  }, update(dt) {
+    if (dt <= 0) return;
+    dt > 0.05 && (dt = 0.05), fleet.t += dt, alertCooldown -= dt;
+    let player = game.player;
+    if (player) {
+      let speed = player.vel ? Math.hypot(player.vel.x, player.vel.z) : player.speed || 0;
+      fleet.playerSpeed += (speed - fleet.playerSpeed) * (1 - Math.exp(-6 * dt));
     }
-    for (let C = t.length - 1; C >= 0; C--) t[C]._update(T);
-    _(T), H(T);
-  }, debug: { ctx: h, gulls: d, hounds: v, wrecks: n, bolts: g, mats: u, tris: { gull: f.tris + f.extra.tris, hound: p.tris } } };
-  return i.events.on("weapon:fire", (T) => {
-    if (q > 0) return;
-    q = 0.3;
-    let D = T && (T.origin || T.muzzle) || i.player && i.player.pos;
-    D && U.alert(D, ROBOT_TUNE.hearRadius);
-  }), i.events.on("explosion", (T) => {
-    T && T.pos && U.alert(T.pos, 30);
-  }), i.events.on("game:state", (T) => {
-    T && T.state === "title" && U.clear();
-  }), U;
+    for (let index = robots.length - 1; index >= 0; index--) robots[index]._update(dt);
+    updateBolts(dt), updateSearchlight(dt);
+  }, debug: { ctx: fleet, gulls: gullPool, hounds: houndPool, wrecks: wrecks, bolts: bolts, mats: materials, tris: { gull: gullRig.tris + gullRig.extra.tris, hound: houndRig.tris } } };
+  return game.events.on("weapon:fire", (event) => {
+    if (alertCooldown > 0) return;
+    alertCooldown = 0.3;
+    let origin = event && (event.origin || event.muzzle) || game.player && game.player.pos;
+    origin && api.alert(origin, ROBOT_TUNE.hearRadius);
+  }), game.events.on("explosion", (event) => {
+    event && event.pos && api.alert(event.pos, 30);
+  }), game.events.on("game:state", (event) => {
+    event && event.state === "title" && api.clear();
+  }), api;
 }
-var o0 = new THREE.Vector3(), r0 = new THREE.Vector3(), a0 = new THREE.Vector3();
-function segmentSegmentDistSq(i, e, t, n) {
-  o0.copy(e).sub(i), r0.copy(n).sub(t), a0.copy(i).sub(t);
-  let s = o0.dot(o0), o = r0.dot(r0), r = r0.dot(a0), a, l;
-  if (s <= 1e-9 && o <= 1e-9) return a0.dot(a0);
-  if (s <= 1e-9) a = 0, l = Math.min(1, Math.max(0, r / o));
+var segmentDirA = new THREE.Vector3(), segmentDirB = new THREE.Vector3(), segmentOffset = new THREE.Vector3();
+function segmentSegmentDistSq(startA, endA, startB, endB) {
+  segmentDirA.copy(endA).sub(startA), segmentDirB.copy(endB).sub(startB), segmentOffset.copy(startA).sub(startB);
+  let lenSqA = segmentDirA.dot(segmentDirA), lenSqB = segmentDirB.dot(segmentDirB), dotB = segmentDirB.dot(segmentOffset), paramA, paramB;
+  if (lenSqA <= 1e-9 && lenSqB <= 1e-9) return segmentOffset.dot(segmentOffset);
+  if (lenSqA <= 1e-9) paramA = 0, paramB = Math.min(1, Math.max(0, dotB / lenSqB));
   else {
-    let f = o0.dot(a0);
-    if (o <= 1e-9) l = 0, a = Math.min(1, Math.max(0, -f / s));
+    let dotA = segmentDirA.dot(segmentOffset);
+    if (lenSqB <= 1e-9) paramB = 0, paramA = Math.min(1, Math.max(0, -dotA / lenSqA));
     else {
-      let p = o0.dot(r0), d = s * o - p * p;
-      a = d > 1e-9 ? Math.min(1, Math.max(0, (p * r - f * o) / d)) : 0, l = (p * a + r) / o, l < 0 ? (l = 0, a = Math.min(1, Math.max(0, -f / s))) : l > 1 && (l = 1, a = Math.min(1, Math.max(0, (p - f) / s)));
+      let dotAB = segmentDirA.dot(segmentDirB), denom = lenSqA * lenSqB - dotAB * dotAB;
+      paramA = denom > 1e-9 ? Math.min(1, Math.max(0, (dotAB * dotB - dotA * lenSqB) / denom)) : 0, paramB = (dotAB * paramA + dotB) / lenSqB, paramB < 0 ? (paramB = 0, paramA = Math.min(1, Math.max(0, -dotA / lenSqA))) : paramB > 1 && (paramB = 1, paramA = Math.min(1, Math.max(0, (dotAB - dotA) / lenSqA)));
     }
   }
-  let c = a0.x + o0.x * a - r0.x * l, u = a0.y + o0.y * a - r0.y * l, h = a0.z + o0.z * a - r0.z * l;
-  return c * c + u * u + h * h;
+  let gapX = segmentOffset.x + segmentDirA.x * paramA - segmentDirB.x * paramB, gapY = segmentOffset.y + segmentDirA.y * paramA - segmentDirB.y * paramB, gapZ = segmentOffset.z + segmentDirA.z * paramA - segmentDirB.z * paramB;
+  return gapX * gapX + gapY * gapY + gapZ * gapZ;
 }
 
 export { createRobotFleet, ROBOT_TUNE, buildGullRig, buildHoundRig };

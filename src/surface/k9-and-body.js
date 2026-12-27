@@ -7,376 +7,376 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
-const Vn = mergeGeometries;
-const a9 = mergeVertices;
-const th = toCreasedNormals;
+const mergeAll = mergeGeometries;
+const weldVertices = mergeVertices;
+const creaseNormals = toCreasedNormals;
 
-var Vt = Math.PI * 2, jn = Math.PI / 180, Zt = (o2, t, e) => o2 < t ? t : o2 > e ? e : o2, ns = (o2) => o2 < 0 ? 0 : o2 > 1 ? 1 : o2, Ht = (o2, t, e) => o2 + (t - o2) * e, EY = (o2, t, e) => ns((e - o2) / (t - o2));
-var Fo = (o2, t, e) => {
-  let s = EY(o2, t, e);
-  return s * s * (3 - 2 * s);
-}, Ee = (o2, t, e, s) => Ht(o2, t, 1 - Math.exp(-e * s)), TL = (o2) => 1 - Math.pow(1 - ns(o2), 3), db = (o2) => (o2 = ns(o2), o2 * o2 * (3 - 2 * o2));
-function E1(o2, t) {
-  let e = (t - o2) % Vt;
-  return e > Math.PI ? e -= Vt : e < -Math.PI && (e += Vt), e;
+var TAU = Math.PI * 2, DEG_TO_RAD = Math.PI / 180, clamp = (value, min, max) => value < min ? min : value > max ? max : value, saturate = (value) => value < 0 ? 0 : value > 1 ? 1 : value, lerp = (a, b, t) => a + (b - a) * t, linearStep = (a, b, x) => saturate((x - a) / (b - a));
+var smoothStep = (current, target, rate) => {
+  let ratio = linearStep(current, target, rate);
+  return ratio * ratio * (3 - 2 * ratio);
+}, damp = (current, target, rate, dt) => lerp(current, target, 1 - Math.exp(-rate * dt)), easeOutCubic = (value) => 1 - Math.pow(1 - saturate(value), 3), smooth01 = (value) => (value = saturate(value), value * value * (3 - 2 * value));
+function angleDelta(from, to) {
+  let delta = (to - from) % TAU;
+  return delta > Math.PI ? delta -= TAU : delta < -Math.PI && (delta += TAU), delta;
 }
-var Fm = (o2, t, e, s) => o2 + E1(o2, t) * (1 - Math.exp(-e * s));
-function Re(o2 = 1) {
-  let t = o2 >>> 0, e = () => {
-    t = t + 1831565813 >>> 0;
-    let s = t;
-    return s = Math.imul(s ^ s >>> 15, s | 1), s ^= s + Math.imul(s ^ s >>> 7, s | 61), ((s ^ s >>> 14) >>> 0) / 4294967296;
+var dampAngle = (current, target, rate, dt) => current + angleDelta(current, target) * (1 - Math.exp(-rate * dt));
+function seededRng(seed = 1) {
+  let state = seed >>> 0, random = () => {
+    state = state + 1831565813 >>> 0;
+    let n = state;
+    return n = Math.imul(n ^ n >>> 15, n | 1), n ^= n + Math.imul(n ^ n >>> 7, n | 61), ((n ^ n >>> 14) >>> 0) / 4294967296;
   };
-  return e.range = (s, n) => s + (n - s) * e(), e.int = (s, n) => Math.floor(s + (n - s + 1) * e()), e.pick = (s) => s[Math.floor(e() * s.length)], e.sign = () => e() < 0.5 ? -1 : 1, e;
+  return random.range = (min, max) => min + (max - min) * random(), random.int = (min, max) => Math.floor(min + (max - min + 1) * random()), random.pick = (list) => list[Math.floor(random() * list.length)], random.sign = () => random() < 0.5 ? -1 : 1, random;
 }
-function we(o2, t = o2) {
+function createCanvas(width, height = width) {
   if (typeof document !== 'undefined' && document && typeof document.createElement === 'function') {
-    const e = document.createElement('canvas');
-    e.width = o2;
-    e.height = t;
-    return e;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
   }
   return null;
 }
-function _n(o2 = 1) {
-  let t = Re(o2), e = new Uint8Array(512), s = Array.from({ length: 256 }, (c, h) => h);
-  for (let c = 255; c > 0; c--) {
-    let h = Math.floor(t() * (c + 1));
-    [s[c], s[h]] = [s[h], s[c]];
+function createValueNoise(seed = 1) {
+  let random = seededRng(seed), perm = new Uint8Array(512), shuffled = Array.from({ length: 256 }, (x, y) => y);
+  for (let x = 255; x > 0; x--) {
+    let y = Math.floor(random() * (x + 1));
+    [shuffled[x], shuffled[y]] = [shuffled[y], shuffled[x]];
   }
-  for (let c = 0; c < 512; c++) e[c] = s[c & 255];
-  let n = new Float32Array(256);
-  for (let c = 0; c < 256; c++) n[c] = t();
-  let i = (c, h) => n[e[(c & 255) + e[h & 255]] & 255], a = (c) => c * c * c * (c * (c * 6 - 15) + 10);
-  function r(c, h, f = 0) {
-    let u = Math.floor(c), d = Math.floor(h), m = a(c - u), p = a(h - d), x = u + 1, g = d + 1;
-    f && (u = (u % f + f) % f, d = (d % f + f) % f, x = (x % f + f) % f, g = (g % f + f) % f);
-    let b = i(u, d), v = i(x, d), y = i(u, g), M = i(x, g);
-    return Ht(Ht(b, v, m), Ht(y, M, m), p);
+  for (let x = 0; x < 512; x++) perm[x] = shuffled[x & 255];
+  let values = new Float32Array(256);
+  for (let index = 0; index < 256; index++) values[index] = random();
+  let lattice = (x, y) => values[perm[(x & 255) + perm[y & 255]] & 255], fade = (x) => x * x * x * (x * (x * 6 - 15) + 10);
+  function noise(x, y, period = 0) {
+    let ix = Math.floor(x), iy = Math.floor(y), tx = fade(x - ix), ty = fade(y - iy), ix1 = ix + 1, iy1 = iy + 1;
+    period && (ix = (ix % period + period) % period, iy = (iy % period + period) % period, ix1 = (ix1 % period + period) % period, iy1 = (iy1 % period + period) % period);
+    let v00 = lattice(ix, iy), v10 = lattice(ix1, iy), v01 = lattice(ix, iy1), v11 = lattice(ix1, iy1);
+    return lerp(lerp(v00, v10, tx), lerp(v01, v11, tx), ty);
   }
-  function l(c, h, f = 4, u = 0, d = 0.5, m = 2) {
-    let p = 0.5, x = 0, g = 0, b = u;
-    for (let v = 0; v < f; v++) x += p * r(c, h, b), g += p, c *= m, h *= m, b *= m, p *= d;
-    return x / g;
+  function fbm(x, y, octaves = 4, period = 0, gain = 0.5, lacunarity = 2) {
+    let amplitude = 0.5, sum = 0, weight = 0, wrap = period;
+    for (let octave = 0; octave < octaves; octave++) sum += amplitude * noise(x, y, wrap), weight += amplitude, x *= lacunarity, y *= lacunarity, wrap *= lacunarity, amplitude *= gain;
+    return sum / weight;
   }
-  return { noise: r, fbm: l };
+  return { noise: noise, fbm: fbm };
 }
-var wb = new THREE.Vector3();
-function ih(o2, t, e, s, n, i) {
-  let a = 2 * Math.PI * n / 4, r = Math.max(i - 2 * n, 0), l = Math.PI / 4;
-  wb.copy(t), wb[s] = 0, wb.normalize();
-  let c = 0.5 * a / (a + r), h = 1 - wb.angleTo(o2) / l;
-  return Math.sign(wb[e]) === 1 ? h * c : r / (a + r) + c + c * (1 - h);
+var roundUvTmp = new THREE.Vector3();
+function roundedUvCoord(faceDir, normal, uvAxis, projectAxis, radius, sideLength) {
+  let arcLength = 2 * Math.PI * radius / 4, centerLength = Math.max(sideLength - 2 * radius, 0), halfAngle = Math.PI / 4;
+  roundUvTmp.copy(normal), roundUvTmp[projectAxis] = 0, roundUvTmp.normalize();
+  let arcRatio = 0.5 * arcLength / (arcLength + centerLength), angleRatio = 1 - roundUvTmp.angleTo(faceDir) / halfAngle;
+  return Math.sign(roundUvTmp[uvAxis]) === 1 ? angleRatio * arcRatio : centerLength / (arcLength + centerLength) + arcRatio + arcRatio * (1 - angleRatio);
 }
-var Ll = class o extends THREE.BoxGeometry {
-  constructor(t = 1, e = 1, s = 1, n = 2, i = 0.1) {
-    let a = n * 2 + 1;
-    if (i = Math.min(t / 2, e / 2, s / 2, i), super(1, 1, 1, a, a, a), this.type = "RoundedBoxGeometry", this.parameters = { width: t, height: e, depth: s, segments: n, radius: i }, a === 1) return;
-    let r = this.toNonIndexed();
-    this.index = null, this.attributes.position = r.attributes.position, this.attributes.normal = r.attributes.normal, this.attributes.uv = r.attributes.uv;
-    let l = new THREE.Vector3(), c = new THREE.Vector3(), h = new THREE.Vector3(t, e, s).divideScalar(2).subScalar(i), f = this.attributes.position.array, u = this.attributes.normal.array, d = this.attributes.uv.array, m = f.length / 6, p = new THREE.Vector3(), x = 0.5 / a;
-    for (let g = 0, b = 0; g < f.length; g += 3, b += 2) switch (l.fromArray(f, g), c.copy(l), c.x -= Math.sign(c.x) * x, c.y -= Math.sign(c.y) * x, c.z -= Math.sign(c.z) * x, c.normalize(), f[g + 0] = h.x * Math.sign(l.x) + c.x * i, f[g + 1] = h.y * Math.sign(l.y) + c.y * i, f[g + 2] = h.z * Math.sign(l.z) + c.z * i, u[g + 0] = c.x, u[g + 1] = c.y, u[g + 2] = c.z, Math.floor(g / m)) {
+var RoundedBoxGeometry = class Box extends THREE.BoxGeometry {
+  constructor(width = 1, height = 1, depth = 1, segments = 2, radius = 0.1) {
+    let sideSegments = segments * 2 + 1;
+    if (radius = Math.min(width / 2, height / 2, depth / 2, radius), super(1, 1, 1, sideSegments, sideSegments, sideSegments), this.type = "RoundedBoxGeometry", this.parameters = { width: width, height: height, depth: depth, segments: segments, radius: radius }, sideSegments === 1) return;
+    let source = this.toNonIndexed();
+    this.index = null, this.attributes.position = source.attributes.position, this.attributes.normal = source.attributes.normal, this.attributes.uv = source.attributes.uv;
+    let position = new THREE.Vector3(), normal = new THREE.Vector3(), inner = new THREE.Vector3(width, height, depth).divideScalar(2).subScalar(radius), positions = this.attributes.position.array, normals = this.attributes.normal.array, uvs = this.attributes.uv.array, faceVertices = positions.length / 6, faceDir = new THREE.Vector3(), halfSegment = 0.5 / sideSegments;
+    for (let offset = 0, uvOffset = 0; offset < positions.length; offset += 3, uvOffset += 2) switch (position.fromArray(positions, offset), normal.copy(position), normal.x -= Math.sign(normal.x) * halfSegment, normal.y -= Math.sign(normal.y) * halfSegment, normal.z -= Math.sign(normal.z) * halfSegment, normal.normalize(), positions[offset + 0] = inner.x * Math.sign(position.x) + normal.x * radius, positions[offset + 1] = inner.y * Math.sign(position.y) + normal.y * radius, positions[offset + 2] = inner.z * Math.sign(position.z) + normal.z * radius, normals[offset + 0] = normal.x, normals[offset + 1] = normal.y, normals[offset + 2] = normal.z, Math.floor(offset / faceVertices)) {
       case 0:
-        p.set(1, 0, 0), d[b + 0] = ih(p, c, "z", "y", i, s), d[b + 1] = 1 - ih(p, c, "y", "z", i, e);
+        faceDir.set(1, 0, 0), uvs[uvOffset + 0] = roundedUvCoord(faceDir, normal, "z", "y", radius, depth), uvs[uvOffset + 1] = 1 - roundedUvCoord(faceDir, normal, "y", "z", radius, height);
         break;
       case 1:
-        p.set(-1, 0, 0), d[b + 0] = 1 - ih(p, c, "z", "y", i, s), d[b + 1] = 1 - ih(p, c, "y", "z", i, e);
+        faceDir.set(-1, 0, 0), uvs[uvOffset + 0] = 1 - roundedUvCoord(faceDir, normal, "z", "y", radius, depth), uvs[uvOffset + 1] = 1 - roundedUvCoord(faceDir, normal, "y", "z", radius, height);
         break;
       case 2:
-        p.set(0, 1, 0), d[b + 0] = 1 - ih(p, c, "x", "z", i, t), d[b + 1] = ih(p, c, "z", "x", i, s);
+        faceDir.set(0, 1, 0), uvs[uvOffset + 0] = 1 - roundedUvCoord(faceDir, normal, "x", "z", radius, width), uvs[uvOffset + 1] = roundedUvCoord(faceDir, normal, "z", "x", radius, depth);
         break;
       case 3:
-        p.set(0, -1, 0), d[b + 0] = 1 - ih(p, c, "x", "z", i, t), d[b + 1] = 1 - ih(p, c, "z", "x", i, s);
+        faceDir.set(0, -1, 0), uvs[uvOffset + 0] = 1 - roundedUvCoord(faceDir, normal, "x", "z", radius, width), uvs[uvOffset + 1] = 1 - roundedUvCoord(faceDir, normal, "z", "x", radius, depth);
         break;
       case 4:
-        p.set(0, 0, 1), d[b + 0] = 1 - ih(p, c, "x", "y", i, t), d[b + 1] = 1 - ih(p, c, "y", "x", i, e);
+        faceDir.set(0, 0, 1), uvs[uvOffset + 0] = 1 - roundedUvCoord(faceDir, normal, "x", "y", radius, width), uvs[uvOffset + 1] = 1 - roundedUvCoord(faceDir, normal, "y", "x", radius, height);
         break;
       case 5:
-        p.set(0, 0, -1), d[b + 0] = ih(p, c, "x", "y", i, t), d[b + 1] = 1 - ih(p, c, "y", "x", i, e);
+        faceDir.set(0, 0, -1), uvs[uvOffset + 0] = roundedUvCoord(faceDir, normal, "x", "y", radius, width), uvs[uvOffset + 1] = 1 - roundedUvCoord(faceDir, normal, "y", "x", radius, height);
         break;
     }
   }
-  static fromJSON(t) {
-    return new o(t.width, t.height, t.depth, t.segments, t.radius);
+  static fromJSON(data) {
+    return new Box(data.width, data.height, data.depth, data.segments, data.radius);
   }
 };
-var $Z = _n(5519), kR = Math.PI * 2, dE = new THREE.Vector3(), pE = new THREE.Vector3(), $b = new THREE.Color(), QI = new THREE.Matrix3(), xE = () => ({ p: [], n: [], uv: [], idx: [] }), Zb = [];
-function np(o2, t, e, s, { dir: n = [0, 1, 0], face: i = null, depth: a = 0.02, color: r = 2105376, shrink: l = 0, opts: c = {} } = {}) {
-  let h = [], f = [];
-  for (let u = 0; u < s; u++) {
-    let d = t + e + u;
-    h.push([o2.p[d * 3], o2.p[d * 3 + 1], o2.p[d * 3 + 2]]), f.push([o2.si[d * 4], o2.sw[d * 4], o2.si[d * 4 + 1], o2.sw[d * 4 + 1]]);
+var wearNoise = createValueNoise(5519), TWO_PI = Math.PI * 2, meshPoint = new THREE.Vector3(), meshNormal = new THREE.Vector3(), vertexColor = new THREE.Color(), normalMatrix = new THREE.Matrix3(), emptyMesh = () => ({ p: [], n: [], uv: [], idx: [] }), pendingCaps = [];
+function queueCap(part, first, offset, count, { dir: direction = [0, 1, 0], face: face = null, depth: depth = 0.02, color: color = 2105376, shrink: shrink = 0, opts: opts = {} } = {}) {
+  let ring = [], skin = [];
+  for (let index = 0; index < count; index++) {
+    let vertex = first + offset + index;
+    ring.push([part.p[vertex * 3], part.p[vertex * 3 + 1], part.p[vertex * 3 + 2]]), skin.push([part.si[vertex * 4], part.sw[vertex * 4], part.si[vertex * 4 + 1], part.sw[vertex * 4 + 1]]);
   }
-  Zb.push({ ring: h, skin: f, dir: n, face: i || n, depth: a, color: r, shrink: l, opts: c });
+  pendingCaps.push({ ring: ring, skin: skin, dir: direction, face: face || direction, depth: depth, color: color, shrink: shrink, opts: opts });
 }
-function JI(o2) {
-  for (let t of Zb) {
-    let e = t.ring.length, s = t.dir, n = 0, i = 0, a = 0;
-    for (let h of t.ring) n += h[0], i += h[1], a += h[2];
-    n /= e, i /= e, a /= e;
-    let r = 3, l = uh(r, e, (h, f, u) => {
-      let d = t.ring[f % e], m = h / r, p = Math.cos(m * Math.PI / 2) * (1 - t.shrink * Math.min(1, h)), x = t.depth * Math.sin(m * Math.PI / 2);
-      u[0] = n + (d[0] - n) * p + s[0] * x, u[1] = i + (d[1] - i) * p + s[1] * x, u[2] = a + (d[2] - a) * p + s[2] * x;
+function flushCaps(builder) {
+  for (let cap of pendingCaps) {
+    let count = cap.ring.length, dir = cap.dir, cx = 0, cy = 0, cz = 0;
+    for (let point of cap.ring) cx += point[0], cy += point[1], cz += point[2];
+    cx /= count, cy /= count, cz /= count;
+    let rings = 3, mesh = gridMesh(rings, count, (row, column, out) => {
+      let point = cap.ring[column % count], s = row / rings, scale = Math.cos(s * Math.PI / 2) * (1 - cap.shrink * Math.min(1, row)), rise = cap.depth * Math.sin(s * Math.PI / 2);
+      out[0] = cx + (point[0] - cx) * scale + dir[0] * rise, out[1] = cy + (point[1] - cy) * scale + dir[1] * rise, out[2] = cz + (point[2] - cz) * scale + dir[2] * rise;
     }, { wrapJ: true });
     {
-      let h = [l.p[0], l.p[1], l.p[2]], f = e + 1, u = [l.p[f * 3], l.p[f * 3 + 1], l.p[f * 3 + 2]], d = [l.p[3], l.p[4], l.p[5]], m = u[0] - h[0], p = u[1] - h[1], x = u[2] - h[2], g = d[0] - h[0], b = d[1] - h[1], v = d[2] - h[2], y = t.face;
-      if ((p * v - x * b) * y[0] + (x * g - m * v) * y[1] + (m * b - p * g) * y[2] < 0) {
-        for (let w = 0; w < l.idx.length; w += 3) {
-          let T = l.idx[w + 1];
-          l.idx[w + 1] = l.idx[w + 2], l.idx[w + 2] = T;
+      let center = [mesh.p[0], mesh.p[1], mesh.p[2]], stride = count + 1, ringStart = [mesh.p[stride * 3], mesh.p[stride * 3 + 1], mesh.p[stride * 3 + 2]], next = [mesh.p[3], mesh.p[4], mesh.p[5]], ax = ringStart[0] - center[0], ay = ringStart[1] - center[1], az = ringStart[2] - center[2], bx = next[0] - center[0], by = next[1] - center[1], bz = next[2] - center[2], face = cap.face;
+      if ((ay * bz - az * by) * face[0] + (az * bx - ax * bz) * face[1] + (ax * by - ay * bx) * face[2] < 0) {
+        for (let index = 0; index < mesh.idx.length; index += 3) {
+          let swap = mesh.idx[index + 1];
+          mesh.idx[index + 1] = mesh.idx[index + 2], mesh.idx[index + 2] = swap;
         }
-        for (let w = 0; w < l.n.length; w++) l.n[w] = -l.n[w];
+        for (let index = 0; index < mesh.n.length; index++) mesh.n[index] = -mesh.n[index];
       }
     }
-    let c = e + 1;
-    o2.add(l, { color: t.color, rough: 0.92, nrm: 0.6, surf: 0, ao: 0.55, ...t.opts, weights: (h, f, u, d, m) => {
-      let p = t.skin[m % c % e];
-      d[0] = p[0], d[1] = p[1], d[2] = p[2], d[3] = p[3];
+    let stride = count + 1;
+    builder.add(mesh, { color: cap.color, rough: 0.92, nrm: 0.6, surf: 0, ao: 0.55, ...cap.opts, weights: (px, py, pz, out, index) => {
+      let skin = cap.skin[index % stride % count];
+      out[0] = skin[0], out[1] = skin[1], out[2] = skin[2], out[3] = skin[3];
     } });
   }
-  Zb.length = 0;
+  pendingCaps.length = 0;
 }
-function bE(o2, t = 1) {
-  let e = xE(), s = o2.attributes.position, n = o2.attributes.normal, i = o2.attributes.uv;
-  for (let a = 0; a < s.count; a++) e.p.push(s.getX(a), s.getY(a), s.getZ(a)), e.n.push(n.getX(a), n.getY(a), n.getZ(a)), e.uv.push(i ? i.getX(a) * t : 0, i ? i.getY(a) * t : 0);
-  if (o2.index) {
-    let a = o2.index;
-    for (let r = 0; r < a.count; r++) e.idx.push(a.getX(r));
-  } else for (let a = 0; a < s.count; a++) e.idx.push(a);
-  return o2.dispose(), e;
+function toMeshData(geometry, uvScale = 1) {
+  let mesh = emptyMesh(), positions = geometry.attributes.position, normals = geometry.attributes.normal, uvs = geometry.attributes.uv;
+  for (let index = 0; index < positions.count; index++) mesh.p.push(positions.getX(index), positions.getY(index), positions.getZ(index)), mesh.n.push(normals.getX(index), normals.getY(index), normals.getZ(index)), mesh.uv.push(uvs ? uvs.getX(index) * uvScale : 0, uvs ? uvs.getY(index) * uvScale : 0);
+  if (geometry.index) {
+    let indices = geometry.index;
+    for (let index = 0; index < indices.count; index++) mesh.idx.push(indices.getX(index));
+  } else for (let index = 0; index < positions.count; index++) mesh.idx.push(index);
+  return geometry.dispose(), mesh;
 }
-function yE(o2, t) {
-  let e = t.determinant() < 0;
-  QI.getNormalMatrix(t);
-  for (let s = 0; s < o2.p.length; s += 3) dE.set(o2.p[s], o2.p[s + 1], o2.p[s + 2]).applyMatrix4(t), o2.p[s] = dE.x, o2.p[s + 1] = dE.y, o2.p[s + 2] = dE.z, pE.set(o2.n[s], o2.n[s + 1], o2.n[s + 2]).applyMatrix3(QI).normalize(), o2.n[s] = pE.x, o2.n[s + 1] = pE.y, o2.n[s + 2] = pE.z;
-  if (e) for (let s = 0; s < o2.idx.length; s += 3) {
-    let n = o2.idx[s + 1];
-    o2.idx[s + 1] = o2.idx[s + 2], o2.idx[s + 2] = n;
+function applyMeshMatrix(mesh, matrix) {
+  let mirrored = matrix.determinant() < 0;
+  normalMatrix.getNormalMatrix(matrix);
+  for (let index = 0; index < mesh.p.length; index += 3) meshPoint.set(mesh.p[index], mesh.p[index + 1], mesh.p[index + 2]).applyMatrix4(matrix), mesh.p[index] = meshPoint.x, mesh.p[index + 1] = meshPoint.y, mesh.p[index + 2] = meshPoint.z, meshNormal.set(mesh.n[index], mesh.n[index + 1], mesh.n[index + 2]).applyMatrix3(normalMatrix).normalize(), mesh.n[index] = meshNormal.x, mesh.n[index + 1] = meshNormal.y, mesh.n[index + 2] = meshNormal.z;
+  if (mirrored) for (let index = 0; index < mesh.idx.length; index += 3) {
+    let swap = mesh.idx[index + 1];
+    mesh.idx[index + 1] = mesh.idx[index + 2], mesh.idx[index + 2] = swap;
   }
-  return o2;
+  return mesh;
 }
-var ZZ = new THREE.Euler(), QZ = new THREE.Quaternion();
-function JZ(o2 = 0, t = 0, e = 0, s = 0, n = 0, i = 0, a = 1, r = 1, l = 1) {
-  return new THREE.Matrix4().compose(new THREE.Vector3(o2, t, e), QZ.setFromEuler(ZZ.set(s, n, i, "YXZ")), new THREE.Vector3(a, r, l));
+var composeEuler = new THREE.Euler(), composeQuat = new THREE.Quaternion();
+function composeMatrix(px = 0, py = 0, pz = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  return new THREE.Matrix4().compose(new THREE.Vector3(px, py, pz), composeQuat.setFromEuler(composeEuler.set(rx, ry, rz, "YXZ")), new THREE.Vector3(sx, sy, sz));
 }
-var ti = (o2, ...t) => yE(o2, JZ(...t));
-function tH(o2) {
-  let t = { p: o2.p.slice(), n: o2.n.slice(), uv: o2.uv.slice(), idx: o2.idx.slice() };
-  for (let e = 0; e < t.p.length; e += 3) t.p[e] = -t.p[e], t.n[e] = -t.n[e];
-  for (let e = 0; e < t.idx.length; e += 3) {
-    let s = t.idx[e + 1];
-    t.idx[e + 1] = t.idx[e + 2], t.idx[e + 2] = s;
+var placeMesh = (mesh, ...transform) => applyMeshMatrix(mesh, composeMatrix(...transform));
+function mirrorMesh(mesh) {
+  let copy = { p: mesh.p.slice(), n: mesh.n.slice(), uv: mesh.uv.slice(), idx: mesh.idx.slice() };
+  for (let index = 0; index < copy.p.length; index += 3) copy.p[index] = -copy.p[index], copy.n[index] = -copy.n[index];
+  for (let index = 0; index < copy.idx.length; index += 3) {
+    let swap = copy.idx[index + 1];
+    copy.idx[index + 1] = copy.idx[index + 2], copy.idx[index + 2] = swap;
   }
-  return t;
+  return copy;
 }
-function tQ(o2, t, e, s = 4e-3) {
-  s = Math.min(s, o2 * 0.4, t * 0.4, e * 0.4);
-  let n = xE(), i = o2 / 2, a = t / 2, r = e / 2, l = {}, c = (u, d, m, p) => {
-    let x = "" + u + d + m + p;
-    if (l[x] !== void 0) return l[x];
-    let g = u * (i - (p === 0 ? 0 : s)), b = d * (a - (p === 1 ? 0 : s)), v = m * (r - (p === 2 ? 0 : s));
-    return n.p.push(g, b, v), n.n.push(p === 0 ? u : 0, p === 1 ? d : 0, p === 2 ? m : 0), n.uv.push(p === 0 ? v : g, p === 1 ? v : b), l[x] = n.p.length / 3 - 1;
-  }, h = (u, d, m, p, x) => {
-    let g = n.p, b = g[d * 3] - g[u * 3], v = g[d * 3 + 1] - g[u * 3 + 1], y = g[d * 3 + 2] - g[u * 3 + 2], M = g[m * 3] - g[u * 3], w = g[m * 3 + 1] - g[u * 3 + 1], T = g[m * 3 + 2] - g[u * 3 + 2];
-    (v * T - y * w) * x[0] + (y * M - b * T) * x[1] + (b * w - v * M) * x[2] >= 0 ? (n.idx.push(u, d, m), p !== void 0 && n.idx.push(u, m, p)) : (n.idx.push(u, m, d), p !== void 0 && n.idx.push(u, p, m));
-  }, f = [-1, 1];
-  for (let u = 0; u < 3; u++) for (let d of f) {
-    let m = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, g]) => {
-      let b = [0, 0, 0];
-      return b[u] = d, b[(u + 1) % 3] = x, b[(u + 2) % 3] = g, c(b[0], b[1], b[2], u);
-    }), p = [0, 0, 0];
-    p[u] = d, h(m[0], m[1], m[2], m[3], p);
+function chamferBoxMesh(width, height, depth, chamfer = 4e-3) {
+  chamfer = Math.min(chamfer, width * 0.4, height * 0.4, depth * 0.4);
+  let mesh = emptyMesh(), halfW = width / 2, halfH = height / 2, halfD = depth / 2, cache = {}, vertex = (sx, sy, sz, face) => {
+    let key = "" + sx + sy + sz + face;
+    if (cache[key] !== void 0) return cache[key];
+    let px = sx * (halfW - (face === 0 ? 0 : chamfer)), py = sy * (halfH - (face === 1 ? 0 : chamfer)), pz = sz * (halfD - (face === 2 ? 0 : chamfer));
+    return mesh.p.push(px, py, pz), mesh.n.push(face === 0 ? sx : 0, face === 1 ? sy : 0, face === 2 ? sz : 0), mesh.uv.push(face === 0 ? pz : px, face === 1 ? pz : py), cache[key] = mesh.p.length / 3 - 1;
+  }, addFace = (sx, sy, sz, face, key) => {
+    let pos = mesh.p, e1x = pos[sy * 3] - pos[sx * 3], e1y = pos[sy * 3 + 1] - pos[sx * 3 + 1], e1z = pos[sy * 3 + 2] - pos[sx * 3 + 2], e2x = pos[sz * 3] - pos[sx * 3], e2y = pos[sz * 3 + 1] - pos[sx * 3 + 1], e2z = pos[sz * 3 + 2] - pos[sx * 3 + 2];
+    (e1y * e2z - e1z * e2y) * key[0] + (e1z * e2x - e1x * e2z) * key[1] + (e1x * e2y - e1y * e2x) * key[2] >= 0 ? (mesh.idx.push(sx, sy, sz), face !== void 0 && mesh.idx.push(sx, sz, face)) : (mesh.idx.push(sx, sz, sy), face !== void 0 && mesh.idx.push(sx, face, sz));
+  }, SIGNS = [-1, 1];
+  for (let axis = 0; axis < 3; axis++) for (let side of SIGNS) {
+    let corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([first, second]) => {
+      let corner = [0, 0, 0];
+      return corner[axis] = side, corner[(axis + 1) % 3] = first, corner[(axis + 2) % 3] = second, vertex(corner[0], corner[1], corner[2], axis);
+    }), normal = [0, 0, 0];
+    normal[axis] = side, addFace(corners[0], corners[1], corners[2], corners[3], normal);
   }
-  for (let u = 0; u < 3; u++) for (let d of f) for (let m of f) {
-    let p = (u + 1) % 3, x = (u + 2) % 3, g = [0, 0, 0], b = [0, 0, 0];
-    g[u] = -1, g[p] = d, g[x] = m, b[u] = 1, b[p] = d, b[x] = m;
-    let v = [0, 0, 0];
-    v[p] = d, v[x] = m, h(c(g[0], g[1], g[2], p), c(b[0], b[1], b[2], p), c(b[0], b[1], b[2], x), c(g[0], g[1], g[2], x), v);
+  for (let axis = 0; axis < 3; axis++) for (let side of SIGNS) for (let otherSide of SIGNS) {
+    let axisB = (axis + 1) % 3, axisC = (axis + 2) % 3, lo = [0, 0, 0], hi = [0, 0, 0];
+    lo[axis] = -1, lo[axisB] = side, lo[axisC] = otherSide, hi[axis] = 1, hi[axisB] = side, hi[axisC] = otherSide;
+    let normal = [0, 0, 0];
+    normal[axisB] = side, normal[axisC] = otherSide, addFace(vertex(lo[0], lo[1], lo[2], axisB), vertex(hi[0], hi[1], hi[2], axisB), vertex(hi[0], hi[1], hi[2], axisC), vertex(lo[0], lo[1], lo[2], axisC), normal);
   }
-  for (let u of f) for (let d of f) for (let m of f) h(c(u, d, m, 0), c(u, d, m, 1), c(u, d, m, 2), void 0, [u, d, m]);
-  return n;
+  for (let sx of SIGNS) for (let sy of SIGNS) for (let sz of SIGNS) addFace(vertex(sx, sy, sz, 0), vertex(sx, sy, sz, 1), vertex(sx, sy, sz, 2), void 0, [sx, sy, sz]);
+  return mesh;
 }
-var en = (o2, t, e, s = 8e-3, n = 1) => n === 1 && Math.max(o2, t, e) < 0.075 ? tQ(o2, t, e, s * 0.7) : bE(new Ll(o2, t, e, n, Math.min(s, o2 * 0.49, t * 0.49, e * 0.49)), Math.max(o2, t, e)), Xg = (o2, t, e) => bE(new THREE.BoxGeometry(o2, t, e), Math.max(o2, t, e)), l5 = (o2, t, e, s = 10, n = false, i = 0, a = kR) => bE(new THREE.CylinderGeometry(o2, t, e, s, 1, n, i, a), e), eH = (o2, t = 12, e = 8, s = 0, n = kR, i = 0, a = Math.PI) => bE(new THREE.SphereGeometry(o2, t, e, s, n, i, a), o2 * 3);
-var mE = [0, 0, 0], AR = [0, 0];
-function uh(o2, t, e, { wrapJ: s = false, flip: n = false, uvFn: i = null } = {}) {
-  let a = xE(), r = t + 1, l = new Float32Array((o2 + 1) * r * 3);
-  for (let g = 0; g <= o2; g++) for (let b = 0; b <= t; b++) {
-    e(g, s && b === t ? 0 : b, mE);
-    let v = (g * r + b) * 3;
-    l[v] = mE[0], l[v + 1] = mE[1], l[v + 2] = mE[2];
+var boxMesh = (width, height, depth, bevel = 8e-3, segments = 1) => segments === 1 && Math.max(width, height, depth) < 0.075 ? chamferBoxMesh(width, height, depth, bevel * 0.7) : toMeshData(new RoundedBoxGeometry(width, height, depth, segments, Math.min(bevel, width * 0.49, height * 0.49, depth * 0.49)), Math.max(width, height, depth)), plainBoxMesh = (width, height, depth) => toMeshData(new THREE.BoxGeometry(width, height, depth), Math.max(width, height, depth)), cylinderMesh = (radiusTop, radiusBottom, height, sides = 10, openEnded = false, thetaStart = 0, thetaLength = TWO_PI) => toMeshData(new THREE.CylinderGeometry(radiusTop, radiusBottom, height, sides, 1, openEnded, thetaStart, thetaLength), height), sphereMesh = (radius, widthSegments = 12, heightSegments = 8, phiStart = 0, phiLength = TWO_PI, thetaStart = 0, thetaLength = Math.PI) => toMeshData(new THREE.SphereGeometry(radius, widthSegments, heightSegments, phiStart, phiLength, thetaStart, thetaLength), radius * 3);
+var gridSample = [0, 0, 0], gridUv = [0, 0];
+function gridMesh(rows, cols, sample, { wrapJ: wrapJ = false, flip: flip = false, uvFn: uvFn = null } = {}) {
+  let mesh = emptyMesh(), stride = cols + 1, points = new Float32Array((rows + 1) * stride * 3);
+  for (let row = 0; row <= rows; row++) for (let col = 0; col <= cols; col++) {
+    sample(row, wrapJ && col === cols ? 0 : col, gridSample);
+    let offset = (row * stride + col) * 3;
+    points[offset] = gridSample[0], points[offset + 1] = gridSample[1], points[offset + 2] = gridSample[2];
   }
-  let c = (g, b, v) => {
-    let y = (g * r + b) * 3;
-    return v.set(l[y], l[y + 1], l[y + 2]);
-  }, h = new THREE.Vector3(), f = new THREE.Vector3(), u = new THREE.Vector3(), d = new THREE.Vector3(), m = new THREE.Vector3(), p = 0, x = new Float32Array(r);
-  for (let g = 0; g <= o2; g++) {
-    for (let b = 0; b <= t; b++) {
-      let v = Math.max(g - 1, 0), y = Math.min(g + 1, o2), M = b - 1, w = b + 1;
-      if (s ? (M < 0 && (M = t - 1), w > t && (w = 1)) : (M = Math.max(M, 0), w = Math.min(w, t)), u.subVectors(c(y, b, h), c(v, b, f)), d.subVectors(c(g, w, h), c(g, M, f)), m.crossVectors(u, d), m.lengthSq() < 1e-16) {
-        let S = g === 0 ? 1 : g === o2 ? o2 - 1 : g;
-        u.subVectors(c(Math.min(S + 1, o2), b, h), c(Math.max(S - 1, 0), b, f)), d.subVectors(c(S, w, h), c(S, M, f)), m.crossVectors(u, d), m.lengthSq() < 1e-16 && m.set(0, 1, 0);
+  let getPoint = (row, col, out) => {
+    let offset = (row * stride + col) * 3;
+    return out.set(points[offset], points[offset + 1], points[offset + 2]);
+  }, tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tangentU = new THREE.Vector3(), tangentV = new THREE.Vector3(), normal = new THREE.Vector3(), lengthV = 0, lengthU = new Float32Array(stride);
+  for (let row = 0; row <= rows; row++) {
+    for (let col = 0; col <= cols; col++) {
+      let prevRow = Math.max(row - 1, 0), nextRow = Math.min(row + 1, rows), prevCol = col - 1, nextCol = col + 1;
+      if (wrapJ ? (prevCol < 0 && (prevCol = cols - 1), nextCol > cols && (nextCol = 1)) : (prevCol = Math.max(prevCol, 0), nextCol = Math.min(nextCol, cols)), tangentU.subVectors(getPoint(nextRow, col, tmpA), getPoint(prevRow, col, tmpB)), tangentV.subVectors(getPoint(row, nextCol, tmpA), getPoint(row, prevCol, tmpB)), normal.crossVectors(tangentU, tangentV), normal.lengthSq() < 1e-16) {
+        let safeRow = row === 0 ? 1 : row === rows ? rows - 1 : row;
+        tangentU.subVectors(getPoint(Math.min(safeRow + 1, rows), col, tmpA), getPoint(Math.max(safeRow - 1, 0), col, tmpB)), tangentV.subVectors(getPoint(safeRow, nextCol, tmpA), getPoint(safeRow, prevCol, tmpB)), normal.crossVectors(tangentU, tangentV), normal.lengthSq() < 1e-16 && normal.set(0, 1, 0);
       }
-      m.normalize(), n && m.multiplyScalar(-1);
-      let T = (g * r + b) * 3;
-      a.p.push(l[T], l[T + 1], l[T + 2]), a.n.push(m.x, m.y, m.z), i ? (i(g, b, AR), a.uv.push(AR[0], AR[1])) : (b > 0 ? x[b] = x[b - 1] + c(g, b, h).distanceTo(c(g, b - 1, f)) : x[0] = 0, a.uv.push(x[b], p));
+      normal.normalize(), flip && normal.multiplyScalar(-1);
+      let offset = (row * stride + col) * 3;
+      mesh.p.push(points[offset], points[offset + 1], points[offset + 2]), mesh.n.push(normal.x, normal.y, normal.z), uvFn ? (uvFn(row, col, gridUv), mesh.uv.push(gridUv[0], gridUv[1])) : (col > 0 ? lengthU[col] = lengthU[col - 1] + getPoint(row, col, tmpA).distanceTo(getPoint(row, col - 1, tmpB)) : lengthU[0] = 0, mesh.uv.push(lengthU[col], lengthV));
     }
-    g < o2 && (p += c(g + 1, t >> 1, h).distanceTo(c(g, t >> 1, f)));
+    row < rows && (lengthV += getPoint(row + 1, cols >> 1, tmpA).distanceTo(getPoint(row, cols >> 1, tmpB)));
   }
-  for (let g = 0; g < o2; g++) for (let b = 0; b < t; b++) {
-    let v = g * r + b, y = v + r, M = v + 1, w = y + 1;
-    n ? a.idx.push(v, M, y, M, w, y) : a.idx.push(v, y, M, M, y, w);
+  for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
+    let a0 = row * stride + col, a1 = a0 + stride, b0 = a0 + 1, b1 = a1 + 1;
+    flip ? mesh.idx.push(a0, b0, a1, b0, b1, a1) : mesh.idx.push(a0, a1, b0, b0, a1, b1);
   }
-  return a;
+  return mesh;
 }
-function Tu(o2, t, { closed: e = false, capA: s = true, capB: n = true } = {}) {
-  let i = xE(), a = o2.length, r = [], l = 0;
-  for (let u = 0; u < a; u++) {
-    let d = o2[u], m = t(u), p = m.length;
-    u > 0 && (l += Math.hypot(d.p[0] - o2[u - 1].p[0], d.p[1] - o2[u - 1].p[1], d.p[2] - o2[u - 1].p[2]));
-    let x = 0;
-    for (let g = 0; g <= p; g++) {
-      let b = m[g % p];
-      if (g > 0) {
-        let T = m[g - 1];
-        x += Math.hypot(b[0] - T[0], b[1] - T[1]);
+function loftMesh(path, profileAt, { closed: closed = false, capA: capA = true, capB: capB = true } = {}) {
+  let mesh = emptyMesh(), pathCount = path.length, profiles = [], travelled = 0;
+  for (let index = 0; index < pathCount; index++) {
+    let node = path[index], profile = profileAt(index), profileCount = profile.length;
+    index > 0 && (travelled += Math.hypot(node.p[0] - path[index - 1].p[0], node.p[1] - path[index - 1].p[1], node.p[2] - path[index - 1].p[2]));
+    let perimeter = 0;
+    for (let point = 0; point <= profileCount; point++) {
+      let corner = profile[point % profileCount];
+      if (point > 0) {
+        let previous = profile[point - 1];
+        perimeter += Math.hypot(corner[0] - previous[0], corner[1] - previous[1]);
       }
-      i.p.push(d.p[0] + d.b[0] * b[0] + d.n[0] * b[1], d.p[1] + d.b[1] * b[0] + d.n[1] * b[1], d.p[2] + d.b[2] * b[0] + d.n[2] * b[1]);
-      let v = d.b[0] * b[2] + d.n[0] * b[3], y = d.b[1] * b[2] + d.n[1] * b[3], M = d.b[2] * b[2] + d.n[2] * b[3], w = Math.hypot(v, y, M) || 1;
-      i.n.push(v / w, y / w, M / w), i.uv.push(l, x);
+      mesh.p.push(node.p[0] + node.b[0] * corner[0] + node.n[0] * corner[1], node.p[1] + node.b[1] * corner[0] + node.n[1] * corner[1], node.p[2] + node.b[2] * corner[0] + node.n[2] * corner[1]);
+      let nx = node.b[0] * corner[2] + node.n[0] * corner[3], ny = node.b[1] * corner[2] + node.n[1] * corner[3], nz = node.b[2] * corner[2] + node.n[2] * corner[3], length = Math.hypot(nx, ny, nz) || 1;
+      mesh.n.push(nx / length, ny / length, nz / length), mesh.uv.push(travelled, perimeter);
     }
-    r.push(m);
+    profiles.push(profile);
   }
-  let c = r[0].length, h = c + 1, f = e ? a : a - 1;
-  for (let u = 0; u < f; u++) {
-    let d = (u + 1) % a;
-    for (let m = 0; m < c; m++) {
-      let p = u * h + m, x = d * h + m, g = p + 1, b = x + 1;
-      i.idx.push(p, g, x, g, b, x);
+  let ringSize = profiles[0].length, stride = ringSize + 1, spans = closed ? pathCount : pathCount - 1;
+  for (let index = 0; index < spans; index++) {
+    let next = (index + 1) % pathCount;
+    for (let profile = 0; profile < ringSize; profile++) {
+      let a0 = index * stride + profile, a1 = next * stride + profile, b0 = a0 + 1, b1 = a1 + 1;
+      mesh.idx.push(a0, b0, a1, b0, b1, a1);
     }
   }
-  if (!e) {
-    let u = (d, m) => {
-      let p = o2[d], x = r[d], g = i.p.length / 3, b = [p.b[1] * p.n[2] - p.b[2] * p.n[1], p.b[2] * p.n[0] - p.b[0] * p.n[2], p.b[0] * p.n[1] - p.b[1] * p.n[0]], v = 0, y = 0;
-      for (let w of x) v += w[0], y += w[1];
-      v /= c, y /= c;
-      let M = (w, T) => {
-        i.p.push(p.p[0] + p.b[0] * w + p.n[0] * T, p.p[1] + p.b[1] * w + p.n[1] * T, p.p[2] + p.b[2] * w + p.n[2] * T), i.n.push(b[0] * m, b[1] * m, b[2] * m), i.uv.push(w, T);
+  if (!closed) {
+    let addCap = (index, side) => {
+      let node = path[index], profile = profiles[index], base = mesh.p.length / 3, normal = [node.b[1] * node.n[2] - node.b[2] * node.n[1], node.b[2] * node.n[0] - node.b[0] * node.n[2], node.b[0] * node.n[1] - node.b[1] * node.n[0]], cx = 0, cy = 0;
+      for (let point of profile) cx += point[0], cy += point[1];
+      cx /= ringSize, cy /= ringSize;
+      let addPoint = (px, py) => {
+        mesh.p.push(node.p[0] + node.b[0] * px + node.n[0] * py, node.p[1] + node.b[1] * px + node.n[1] * py, node.p[2] + node.b[2] * px + node.n[2] * py), mesh.n.push(normal[0] * side, normal[1] * side, normal[2] * side), mesh.uv.push(px, py);
       };
-      M(v, y);
-      for (let w of x) M(w[0], w[1]);
-      for (let w = 0; w < c; w++) {
-        let T = g + 1 + w, S = g + 1 + (w + 1) % c;
-        m > 0 ? i.idx.push(g, T, S) : i.idx.push(g, S, T);
+      addPoint(cx, cy);
+      for (let point of profile) addPoint(point[0], point[1]);
+      for (let point = 0; point < ringSize; point++) {
+        let first = base + 1 + point, second = base + 1 + (point + 1) % ringSize;
+        side > 0 ? mesh.idx.push(base, first, second) : mesh.idx.push(base, second, first);
       }
     };
-    s && u(0, -1), n && u(a - 1, 1);
+    capA && addCap(0, -1), capB && addCap(pathCount - 1, 1);
   }
-  return i;
+  return mesh;
 }
-function Yg(o2, t, e, s, n, i = 2) {
-  n = Math.min(n, (t - o2) * 0.49, (s - e) * 0.49);
-  let a = [], r = (l, c, h) => {
-    for (let f = 0; f <= i; f++) {
-      let u = h + Math.PI / 2 * (f / i), d = Math.cos(u), m = Math.sin(u);
-      a.push([l + d * n, c + m * n, d, m]);
+function roundRectProfile(xMin, xMax, yMin, yMax, radius, segments = 2) {
+  radius = Math.min(radius, (xMax - xMin) * 0.49, (yMax - yMin) * 0.49);
+  let points = [], addCorner = (cx, cy, start) => {
+    for (let step = 0; step <= segments; step++) {
+      let angle = start + Math.PI / 2 * (step / segments), cos = Math.cos(angle), sin = Math.sin(angle);
+      points.push([cx + cos * radius, cy + sin * radius, cos, sin]);
     }
   };
-  return r(t - n, s - n, 0), r(o2 + n, s - n, Math.PI / 2), r(o2 + n, e + n, Math.PI), r(t - n, e + n, Math.PI * 1.5), a;
+  return addCorner(xMax - radius, yMax - radius, 0), addCorner(xMin + radius, yMax - radius, Math.PI / 2), addCorner(xMin + radius, yMin + radius, Math.PI), addCorner(xMax - radius, yMin + radius, Math.PI * 1.5), points;
 }
-function CR(o2, t = 6, e = 0, s = 0, n = 1) {
-  let i = [];
-  for (let a = 0; a < t; a++) {
-    let r = kR * a / t, l = Math.cos(r), c = Math.sin(r);
-    i.push([e + l * o2 * n, s + c * o2, l, c]);
+function circleProfile(radius, segments = 6, centerX = 0, centerY = 0, scaleX = 1) {
+  let points = [];
+  for (let index = 0; index < segments; index++) {
+    let angle = TWO_PI * index / segments, cos = Math.cos(angle), sin = Math.sin(angle);
+    points.push([centerX + cos * radius * scaleX, centerY + sin * radius, cos, sin]);
   }
-  return i;
+  return points;
 }
-function dh(o2, t, e = 6, s = true) {
-  let n = [], i = o2.length, a = new THREE.Vector3(), r = new THREE.Vector3(), l = new THREE.Vector3(), c = new THREE.Vector3(0, 1, 0);
-  for (let f = 0; f < i; f++) {
-    let u = o2[Math.max(f - 1, 0)], d = o2[Math.min(f + 1, i - 1)];
-    a.set(d[0] - u[0], d[1] - u[1], d[2] - u[2]).normalize(), f === 0 ? (Math.abs(a.y) > 0.9 && c.set(1, 0, 0), r.crossVectors(a, c).normalize()) : r.addScaledVector(a, -r.dot(a)).normalize(), l.crossVectors(a, r), n.push({ p: o2[f], b: [r.x, r.y, r.z], n: [l.x, l.y, l.z] });
+function tubeMesh(points, radius, sides = 6, capped = true) {
+  let path = [], count = points.length, tangent = new THREE.Vector3(), side = new THREE.Vector3(), normal = new THREE.Vector3(), reference = new THREE.Vector3(0, 1, 0);
+  for (let index = 0; index < count; index++) {
+    let prev = points[Math.max(index - 1, 0)], next = points[Math.min(index + 1, count - 1)];
+    tangent.set(next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]).normalize(), index === 0 ? (Math.abs(tangent.y) > 0.9 && reference.set(1, 0, 0), side.crossVectors(tangent, reference).normalize()) : side.addScaledVector(tangent, -side.dot(tangent)).normalize(), normal.crossVectors(tangent, side), path.push({ p: points[index], b: [side.x, side.y, side.z], n: [normal.x, normal.y, normal.z] });
   }
-  let h = typeof t == "function" ? t : () => t;
-  return Tu(n, (f) => CR(h(f / (i - 1)), e), { capA: s, capB: s });
+  let radiusAt = typeof radius == "function" ? radius : () => radius;
+  return loftMesh(path, (index) => circleProfile(radiusAt(index / (count - 1)), sides), { capA: capped, capB: capped });
 }
-function l2(o2) {
-  let t = o2.length, e = o2[0].length;
-  return (s, n) => {
-    let i = 0;
-    for (; i < t - 2 && s > o2[i + 1][0]; ) i++;
-    let a = o2[Math.max(i - 1, 0)], r = o2[i], l = o2[i + 1], c = o2[Math.min(i + 2, t - 1)], h = l[0] - r[0], f = Math.min(Math.max((s - r[0]) / h, 0), 1), u = f * f, d = u * f;
-    for (let m = 1; m < e; m++) {
-      let p = i > 0 ? (l[m] - a[m]) / (l[0] - a[0]) * h : l[m] - r[m], x = i < t - 2 ? (c[m] - r[m]) / (c[0] - r[0]) * h : l[m] - r[m];
-      n[m - 1] = (2 * d - 3 * u + 1) * r[m] + (d - 2 * u + f) * p + (-2 * d + 3 * u) * l[m] + (d - u) * x;
+function makeSplineTable(rows) {
+  let count = rows.length, width = rows[0].length;
+  return (at, out) => {
+    let segment = 0;
+    for (; segment < count - 2 && at > rows[segment + 1][0]; ) segment++;
+    let row0 = rows[Math.max(segment - 1, 0)], row1 = rows[segment], row2 = rows[segment + 1], row3 = rows[Math.min(segment + 2, count - 1)], span = row2[0] - row1[0], t = Math.min(Math.max((at - row1[0]) / span, 0), 1), t2 = t * t, t3 = t2 * t;
+    for (let column = 1; column < width; column++) {
+      let slope0 = segment > 0 ? (row2[column] - row0[column]) / (row2[0] - row0[0]) * span : row2[column] - row1[column], slope1 = segment < count - 2 ? (row3[column] - row1[column]) / (row3[0] - row1[0]) * span : row2[column] - row1[column];
+      out[column - 1] = (2 * t3 - 3 * t2 + 1) * row1[column] + (t3 - 2 * t2 + t) * slope0 + (-2 * t3 + 3 * t2) * row2[column] + (t3 - t2) * slope1;
     }
-    return n;
+    return out;
   };
 }
-function tf(o2, t, e, s, n, i = 2.2) {
-  let a = t >= 0 ? s : n;
-  return Math.pow(Math.pow(Math.abs(o2) / e, i) + Math.pow(Math.abs(t) / a, i), -1 / i);
+function superellipseRadius(cos, sin, halfWidth, frontDepth, backDepth, exponent = 2.2) {
+  let depth = sin >= 0 ? frontDepth : backDepth;
+  return Math.pow(Math.pow(Math.abs(cos) / halfWidth, exponent) + Math.pow(Math.abs(sin) / depth, exponent), -1 / exponent);
 }
-var gE = class {
+var MeshBuilder = class {
   constructor() {
     this.p = [], this.n = [], this.uv = [], this.col = [], this.aux = [], this.aux2 = [], this.si = [], this.sw = [], this.idx = [], this.fp = [];
   }
   get count() {
     return this.p.length / 3;
   }
-  add(t, { color: e = 8421504, rough: s = 0.85, metal: n = 0, glow: i = 0, nrm: a = 1, camo: r = 0, surf: l = 1, bone: c = 0, weights: h = null, m: f = null, ao: u = 1, mottle: d = 0.14, fp: m = 0 } = {}) {
-    let p = f ? t.p.slice() : t.p;
-    f && yE(t, f);
-    let x = this.count, g = t.p.length / 3, b = [0, 1, 0, 0], v = typeof e == "number";
-    v && $b.setHex(e);
-    for (let y = 0; y < g; y++) {
-      let M = p[y * 3], w = p[y * 3 + 1], T = p[y * 3 + 2];
-      this.p.push(t.p[y * 3], t.p[y * 3 + 1], t.p[y * 3 + 2]), this.n.push(t.n[y * 3], t.n[y * 3 + 1], t.n[y * 3 + 2]), this.uv.push(t.uv[y * 2] || 0, t.uv[y * 2 + 1] || 0), v || $b.setHex(e(M, w, T, y));
-      let S = t.p[y * 3], E = t.p[y * 3 + 1], _ = t.p[y * 3 + 2], R = i > 0 ? 1 : 1 + d * ($Z.fbm(S * 19 + _ * 11 + 3.1, E * 19 - _ * 13 + 7.7, 3) - 0.5) * 2;
-      this.col.push($b.r * R, $b.g * R, $b.b * R), this.aux.push(i, Math.min(1, s * (i > 0 ? 1 : 1.04 - 0.5 * (R - 1))), n, typeof u == "function" ? u(M, w, T, y) : u), this.aux2.push(a, r, l), this.fp.push(m), h ? (b[0] = 0, b[1] = 1, b[2] = 0, b[3] = 0, h(M, w, T, b, y), this.si.push(b[0], b[2], 0, 0), this.sw.push(b[1], b[3], 0, 0)) : (this.si.push(c, 0, 0, 0), this.sw.push(1, 0, 0, 0));
+  add(mesh, { color: color = 8421504, rough: rough = 0.85, metal: metal = 0, glow: glow = 0, nrm: normalStrength = 1, camo: camo = 0, surf: surface = 1, bone: boneIndex = 0, weights: weights = null, m: matrix = null, ao: ao = 1, mottle: mottle = 0.14, fp: fpFlag = 0 } = {}) {
+    let original = matrix ? mesh.p.slice() : mesh.p;
+    matrix && applyMeshMatrix(mesh, matrix);
+    let base = this.count, vertexCount = mesh.p.length / 3, skin = [0, 1, 0, 0], flatColor = typeof color == "number";
+    flatColor && vertexColor.setHex(color);
+    for (let index = 0; index < vertexCount; index++) {
+      let px = original[index * 3], py = original[index * 3 + 1], pz = original[index * 3 + 2];
+      this.p.push(mesh.p[index * 3], mesh.p[index * 3 + 1], mesh.p[index * 3 + 2]), this.n.push(mesh.n[index * 3], mesh.n[index * 3 + 1], mesh.n[index * 3 + 2]), this.uv.push(mesh.uv[index * 2] || 0, mesh.uv[index * 2 + 1] || 0), flatColor || vertexColor.setHex(color(px, py, pz, index));
+      let ox = mesh.p[index * 3], oy = mesh.p[index * 3 + 1], oz = mesh.p[index * 3 + 2], shade = glow > 0 ? 1 : 1 + mottle * (wearNoise.fbm(ox * 19 + oz * 11 + 3.1, oy * 19 - oz * 13 + 7.7, 3) - 0.5) * 2;
+      this.col.push(vertexColor.r * shade, vertexColor.g * shade, vertexColor.b * shade), this.aux.push(glow, Math.min(1, rough * (glow > 0 ? 1 : 1.04 - 0.5 * (shade - 1))), metal, typeof ao == "function" ? ao(px, py, pz, index) : ao), this.aux2.push(normalStrength, camo, surface), this.fp.push(fpFlag), weights ? (skin[0] = 0, skin[1] = 1, skin[2] = 0, skin[3] = 0, weights(px, py, pz, skin, index), this.si.push(skin[0], skin[2], 0, 0), this.sw.push(skin[1], skin[3], 0, 0)) : (this.si.push(boneIndex, 0, 0, 0), this.sw.push(1, 0, 0, 0));
     }
-    for (let y = 0; y < t.idx.length; y++) this.idx.push(t.idx[y] + x);
+    for (let index = 0; index < mesh.idx.length; index++) this.idx.push(mesh.idx[index] + base);
     return this;
   }
-  bakeAO({ cell: t = 0.016, strength: e = 1.25 } = {}) {
-    let s = this.p, n = this.n, i = this.count, a = 1e9, r = 1e9, l = 1e9, c = -1e9, h = -1e9, f = -1e9;
-    for (let T = 0; T < s.length; T += 3) a = Math.min(a, s[T]), c = Math.max(c, s[T]), r = Math.min(r, s[T + 1]), h = Math.max(h, s[T + 1]), l = Math.min(l, s[T + 2]), f = Math.max(f, s[T + 2]);
-    let u = 0.1;
-    a -= u, r -= u, l -= u;
-    let d = Math.ceil((c + u - a) / t), m = Math.ceil((h + u - r) / t), p = Math.ceil((f + u - l) / t), x = new Float32Array(d * m * p), g = new Float32Array(d * m * p), b = (T, S, E, _) => {
-      let R = Math.floor((T - a) / t), C = Math.floor((S - r) / t), L = Math.floor((E - l) / t);
-      R >= 0 && C >= 0 && L >= 0 && R < d && C < m && L < p && (x[(L * m + C) * d + R] += _);
-    }, v = this.idx, y = t * t;
-    for (let T = 0; T < v.length; T += 3) {
-      let S = v[T] * 3, E = v[T + 1] * 3, _ = v[T + 2] * 3, R = s[E] - s[S], C = s[E + 1] - s[S + 1], L = s[E + 2] - s[S + 2], A = s[_] - s[S], O = s[_ + 1] - s[S + 1], H = s[_ + 2] - s[S + 2], F = 0.5 * Math.hypot(C * H - L * O, L * A - R * H, R * O - C * A), P = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(F / y) * 1.5))), z = F / y / (P * (P + 1) / 2);
-      for (let k = 0; k < P; k++) for (let I = 0; I < P - k; I++) {
-        let G = (k + 0.33) / P, K = (I + 0.33) / P;
-        b(s[S] + R * G + A * K, s[S + 1] + C * G + O * K, s[S + 2] + L * G + H * K, z);
+  bakeAO({ cell: cell = 0.016, strength: strength = 1.25 } = {}) {
+    let positions = this.p, normals = this.n, vertexCount = this.count, minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+    for (let index = 0; index < positions.length; index += 3) minX = Math.min(minX, positions[index]), maxX = Math.max(maxX, positions[index]), minY = Math.min(minY, positions[index + 1]), maxY = Math.max(maxY, positions[index + 1]), minZ = Math.min(minZ, positions[index + 2]), maxZ = Math.max(maxZ, positions[index + 2]);
+    let padding = 0.1;
+    minX -= padding, minY -= padding, minZ -= padding;
+    let sizeX = Math.ceil((maxX + padding - minX) / cell), sizeY = Math.ceil((maxY + padding - minY) / cell), sizeZ = Math.ceil((maxZ + padding - minZ) / cell), density = new Float32Array(sizeX * sizeY * sizeZ), swapBuffer = new Float32Array(sizeX * sizeY * sizeZ), splat = (px, py, pz, amount) => {
+      let ix = Math.floor((px - minX) / cell), iy = Math.floor((py - minY) / cell), iz = Math.floor((pz - minZ) / cell);
+      ix >= 0 && iy >= 0 && iz >= 0 && ix < sizeX && iy < sizeY && iz < sizeZ && (density[(iz * sizeY + iy) * sizeX + ix] += amount);
+    }, indices = this.idx, cellArea = cell * cell;
+    for (let index = 0; index < indices.length; index += 3) {
+      let i0 = indices[index] * 3, i1 = indices[index + 1] * 3, i2 = indices[index + 2] * 3, e1x = positions[i1] - positions[i0], e1y = positions[i1 + 1] - positions[i0 + 1], e1z = positions[i1 + 2] - positions[i0 + 2], e2x = positions[i2] - positions[i0], e2y = positions[i2 + 1] - positions[i0 + 1], e2z = positions[i2 + 2] - positions[i0 + 2], area = 0.5 * Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x), steps = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(area / cellArea) * 1.5))), weight = area / cellArea / (steps * (steps + 1) / 2);
+      for (let row = 0; row < steps; row++) for (let col = 0; col < steps - row; col++) {
+        let s = (row + 0.33) / steps, t = (col + 0.33) / steps;
+        splat(positions[i0] + e1x * s + e2x * t, positions[i0 + 1] + e1y * s + e2y * t, positions[i0 + 2] + e1z * s + e2z * t, weight);
       }
     }
-    for (let T = 0; T < x.length; T++) x[T] = Math.min(x[T], 1.5);
-    let M = (T, S, E, _, R) => {
-      for (let C = 0; C < T.length; C++) {
-        let L = Math.floor(C / E) % _, A = L > 0 ? T[C - E] : 0, O = L < _ - 1 ? T[C + E] : 0;
-        S[C] = (A + 2 * T[C] + O) * 0.25;
+    for (let index = 0; index < density.length; index++) density[index] = Math.min(density[index], 1.5);
+    let blurAxis = (source, target, step, size, unused) => {
+      for (let index = 0; index < source.length; index++) {
+        let cursor = Math.floor(index / step) % size, before = cursor > 0 ? source[index - step] : 0, after = cursor < size - 1 ? source[index + step] : 0;
+        target[index] = (before + 2 * source[index] + after) * 0.25;
       }
     };
-    for (let T = 0; T < 2; T++) {
-      M(x, g, 1, d), M(g, x, d, m), M(x, g, d * m, p);
-      let S = x;
-      x = g, g = S;
+    for (let source = 0; source < 2; source++) {
+      blurAxis(density, swapBuffer, 1, sizeX), blurAxis(swapBuffer, density, sizeX, sizeY), blurAxis(density, swapBuffer, sizeX * sizeY, sizeZ);
+      let previous = density;
+      density = swapBuffer, swapBuffer = previous;
     }
-    let w = (T, S, E) => {
-      let _ = (T - a) / t - 0.5, R = (S - r) / t - 0.5, C = (E - l) / t - 0.5, L = Math.floor(_), A = Math.floor(R), O = Math.floor(C);
-      if (L < 0 || A < 0 || O < 0 || L >= d - 1 || A >= m - 1 || O >= p - 1) return 0;
-      let H = _ - L, F = R - A, P = C - O, z = (O * m + A) * d + L, k = d * m, I = x[z] * (1 - H) + x[z + 1] * H, G = x[z + d] * (1 - H) + x[z + d + 1] * H, K = x[z + k] * (1 - H) + x[z + k + 1] * H, $ = x[z + k + d] * (1 - H) + x[z + k + d + 1] * H;
-      return (I * (1 - F) + G * F) * (1 - P) + (K * (1 - F) + $ * F) * P;
+    let sample = (px, py, pz) => {
+      let gx = (px - minX) / cell - 0.5, gy = (py - minY) / cell - 0.5, gz = (pz - minZ) / cell - 0.5, ix = Math.floor(gx), iy = Math.floor(gy), iz = Math.floor(gz);
+      if (ix < 0 || iy < 0 || iz < 0 || ix >= sizeX - 1 || iy >= sizeY - 1 || iz >= sizeZ - 1) return 0;
+      let fx = gx - ix, fy = gy - iy, fz = gz - iz, base = (iz * sizeY + iy) * sizeX + ix, sliceStride = sizeX * sizeY, d00 = density[base] * (1 - fx) + density[base + 1] * fx, d10 = density[base + sizeX] * (1 - fx) + density[base + sizeX + 1] * fx, d01 = density[base + sliceStride] * (1 - fx) + density[base + sliceStride + 1] * fx, d11 = density[base + sliceStride + sizeX] * (1 - fx) + density[base + sliceStride + sizeX + 1] * fx;
+      return (d00 * (1 - fy) + d10 * fy) * (1 - fz) + (d01 * (1 - fy) + d11 * fy) * fz;
     };
-    for (let T = 0; T < i; T++) {
-      let S = s[T * 3], E = s[T * 3 + 1], _ = s[T * 3 + 2], R = n[T * 3], C = n[T * 3 + 1], L = n[T * 3 + 2], A = 0;
-      A += w(S + R * 0.03, E + C * 0.03, _ + L * 0.03) * 1, A += w(S + R * 0.055, E + C * 0.055, _ + L * 0.055) * 0.8, A += w(S + R * 0.09, E + C * 0.09, _ + L * 0.09) * 0.6, A += w(S + R * 0.05, E + C * 0.05 + 0.04, _ + L * 0.05) * 0.5;
-      let O = Math.max(0.3, 1 - Math.max(A - 0.1, 0) * e);
-      this.aux[T * 4 + 3] *= O;
+    for (let index = 0; index < vertexCount; index++) {
+      let px = positions[index * 3], py = positions[index * 3 + 1], pz = positions[index * 3 + 2], nx = normals[index * 3], ny = normals[index * 3 + 1], nz = normals[index * 3 + 2], occlusion = 0;
+      occlusion += sample(px + nx * 0.03, py + ny * 0.03, pz + nz * 0.03) * 1, occlusion += sample(px + nx * 0.055, py + ny * 0.055, pz + nz * 0.055) * 0.8, occlusion += sample(px + nx * 0.09, py + ny * 0.09, pz + nz * 0.09) * 0.6, occlusion += sample(px + nx * 0.05, py + ny * 0.05 + 0.04, pz + nz * 0.05) * 0.5;
+      let factor = Math.max(0.3, 1 - Math.max(occlusion - 0.1, 0) * strength);
+      this.aux[index * 4 + 3] *= factor;
     }
     return this;
   }
@@ -385,780 +385,780 @@ var gE = class {
     return t.setAttribute("position", new THREE.Float32BufferAttribute(this.p, 3)), t.setAttribute("normal", new THREE.Float32BufferAttribute(this.n, 3)), t.setAttribute("uv", new THREE.Float32BufferAttribute(this.uv, 2)), t.setAttribute("color", new THREE.Float32BufferAttribute(this.col, 3)), t.setAttribute("aux", new THREE.Float32BufferAttribute(this.aux, 4)), t.setAttribute("aux2", new THREE.Float32BufferAttribute(this.aux2, 3)), t.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(this.si, 4)), t.setAttribute("skinWeight", new THREE.Float32BufferAttribute(this.sw, 4)), t.setIndex(this.count > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1)), t.computeBoundingSphere(), t.computeBoundingBox(), t.userData.fp = Uint8Array.from(this.fp), t;
   }
 };
-var fs = { head: 0, neck: 1, chest: 2, pelvis: 3, lShoulder: 4, lElbow: 5, lHand: 6, rShoulder: 7, rElbow: 8, rHand: 9, lHip: 10, lKnee: 11, lFoot: 12, rHip: 13, rKnee: 14, rFoot: 15 }, Ue = fs, h2 = 0.34, f2 = 0.2, u5 = 0.14, Yc = 0.19, AE = 0.14, Pi = 0.095, lf = 0.05, Ca = 0.3, mh = 0.31, ey = 0.255, qr = 0.44, rf = 0.42, hp = qr + rf, Sn = 0.095, Qg = 0.058, u2 = 0.125;
-var nf = [[0, 1.685, 0], [0, 1.545, 0], [0, 1.345, 0], [0, 1.005, 0], [-Yc, 1.485, 0], [-0.21, 1.1857, 0], [-0.22, 0.8759, 0], [Yc, 1.485, 0], [0.21, 1.1857, 0], [0.22, 0.8759, 0], [-Pi, 0.955, 0], [-0.1, 0.515, 0], [-0.1, 0.095, 0], [Pi, 0.955, 0], [0.1, 0.515, 0], [0.1, 0.095, 0]], ph = Math.SQRT1_2, h5 = [[0, 1.685, 0], [0, 1.545, 0], [0, 1.345, 0], [0, 1.005, 0], [-Yc, 1.485, 0], [-Yc - Ca * ph, 1.485 - Ca * ph, 0], [-Yc - (Ca + mh) * ph, 1.485 - (Ca + mh) * ph, 0], [Yc, 1.485, 0], [Yc + Ca * ph, 1.485 - Ca * ph, 0], [Yc + (Ca + mh) * ph, 1.485 - (Ca + mh) * ph, 0], [-Pi, 0.955, 0], [-Pi, 0.515, 0], [-Pi, 0.095, 0], [Pi, 0.955, 0], [Pi, 0.515, 0], [Pi, 0.095, 0]], eQ = (o2, t) => Math.hypot(nf[o2][0] - nf[t][0], nf[o2][1] - nf[t][1], nf[o2][2] - nf[t][2]), pH = [[Ue.pelvis, Ue.chest, h2], [Ue.chest, Ue.neck, f2], [Ue.neck, Ue.head, u5], [Ue.lShoulder, Ue.lElbow, Ca], [Ue.lElbow, Ue.lHand, mh], [Ue.rShoulder, Ue.rElbow, Ca], [Ue.rElbow, Ue.rHand, mh], [Ue.lHip, Ue.lKnee, qr], [Ue.lKnee, Ue.lFoot, rf], [Ue.rHip, Ue.rKnee, qr], [Ue.rKnee, Ue.rFoot, rf], ...[[Ue.chest, Ue.lShoulder], [Ue.chest, Ue.rShoulder], [Ue.neck, Ue.lShoulder], [Ue.neck, Ue.rShoulder], [Ue.lShoulder, Ue.rShoulder], [Ue.pelvis, Ue.lHip], [Ue.pelvis, Ue.rHip], [Ue.lHip, Ue.rHip], [Ue.lShoulder, Ue.pelvis], [Ue.rShoulder, Ue.pelvis], [Ue.lHip, Ue.chest], [Ue.rHip, Ue.chest], [Ue.head, Ue.chest], [Ue.lShoulder, Ue.rHip], [Ue.rShoulder, Ue.lHip]].map(([o2, t]) => [o2, t, eQ(o2, t)])], mH = new Float32Array([0.12, 0.07, 0.16, 0.15, 0.08, 0.06, 0.055, 0.08, 0.06, 0.055, 0.1, 0.07, 0.07, 0.1, 0.07, 0.07]), Ve = { pelvis: 0, spine: 1, chest: 2, neck: 3, head: 4, shH: 5, uarm0: 6, uarm: 7, elbH: 8, farm: 9, farmTw: 10, hand: 11, hipH: 19, thigh0: 20, thigh: 21, kneeH: 22, shin: 23, foot: 24, toe: 25, mag: 33 }, Ru = 7, d5 = 7, kE = 34, gH = THREE.Vector3, dn = () => new gH(), sH = new gH(0, 1, 0), vE = dn(), Qb = dn(), ME = dn(), wE = dn(), op = dn(), c2 = dn(), nH = dn(), ef = dn(), sf = dn(), oH = dn(), PR = dn(), iH = dn(), EE = dn(), ip = dn(), zR = dn(), aH = dn(), TE = dn(), SE = dn(), of = dn(), af = dn(), ty = dn(), ja = dn(), Gr = dn(), lp = dn(), Zg = dn(), ap = dn(), rH = dn(), c5 = dn(), lH = dn(), f5 = dn(), cp = dn(), jg = dn(), A1 = dn(), Aa = dn(), Bl = dn(), cH = dn(), rp = dn(), _E = dn(), ka = dn(), hH = dn(), Vr = dn(), $g = dn(), Jb = new THREE.Quaternion(), qa0 = new THREE.Quaternion(), fH = new THREE.Matrix4();
-function Wr(o2, t, e) {
-  let s = t * 3;
-  return e.set(o2[s], o2[s + 1], o2[s + 2]);
+var JOINT = { head: 0, neck: 1, chest: 2, pelvis: 3, lShoulder: 4, lElbow: 5, lHand: 6, rShoulder: 7, rElbow: 8, rHand: 9, lHip: 10, lKnee: 11, lFoot: 12, rHip: 13, rKnee: 14, rFoot: 15 }, J = JOINT, SPINE_LENGTH = 0.34, CHEST_TO_NECK = 0.2, NECK_TO_HEAD = 0.14, SHOULDER_X = 0.19, CHEST_DEPTH = 0.14, HIP_X = 0.095, HIP_JOINT_DEPTH = 0.05, UPPER_ARM = 0.3, FOREARM = 0.31, CUFF_DISTANCE = 0.255, THIGH = 0.44, SHIN = 0.42, LEG_LENGTH = THIGH + SHIN, ANKLE_HEIGHT = 0.095, HEEL_BACK = 0.058, BALL_FORWARD = 0.125;
+var REST_POSE = [[0, 1.685, 0], [0, 1.545, 0], [0, 1.345, 0], [0, 1.005, 0], [-SHOULDER_X, 1.485, 0], [-0.21, 1.1857, 0], [-0.22, 0.8759, 0], [SHOULDER_X, 1.485, 0], [0.21, 1.1857, 0], [0.22, 0.8759, 0], [-HIP_X, 0.955, 0], [-0.1, 0.515, 0], [-0.1, 0.095, 0], [HIP_X, 0.955, 0], [0.1, 0.515, 0], [0.1, 0.095, 0]], SQRT_HALF = Math.SQRT1_2, BIND_POSE = [[0, 1.685, 0], [0, 1.545, 0], [0, 1.345, 0], [0, 1.005, 0], [-SHOULDER_X, 1.485, 0], [-SHOULDER_X - UPPER_ARM * SQRT_HALF, 1.485 - UPPER_ARM * SQRT_HALF, 0], [-SHOULDER_X - (UPPER_ARM + FOREARM) * SQRT_HALF, 1.485 - (UPPER_ARM + FOREARM) * SQRT_HALF, 0], [SHOULDER_X, 1.485, 0], [SHOULDER_X + UPPER_ARM * SQRT_HALF, 1.485 - UPPER_ARM * SQRT_HALF, 0], [SHOULDER_X + (UPPER_ARM + FOREARM) * SQRT_HALF, 1.485 - (UPPER_ARM + FOREARM) * SQRT_HALF, 0], [-HIP_X, 0.955, 0], [-HIP_X, 0.515, 0], [-HIP_X, 0.095, 0], [HIP_X, 0.955, 0], [HIP_X, 0.515, 0], [HIP_X, 0.095, 0]], restDistance = (from, to) => Math.hypot(REST_POSE[from][0] - REST_POSE[to][0], REST_POSE[from][1] - REST_POSE[to][1], REST_POSE[from][2] - REST_POSE[to][2]), RAGDOLL_LINKS = [[J.pelvis, J.chest, SPINE_LENGTH], [J.chest, J.neck, CHEST_TO_NECK], [J.neck, J.head, NECK_TO_HEAD], [J.lShoulder, J.lElbow, UPPER_ARM], [J.lElbow, J.lHand, FOREARM], [J.rShoulder, J.rElbow, UPPER_ARM], [J.rElbow, J.rHand, FOREARM], [J.lHip, J.lKnee, THIGH], [J.lKnee, J.lFoot, SHIN], [J.rHip, J.rKnee, THIGH], [J.rKnee, J.rFoot, SHIN], ...[[J.chest, J.lShoulder], [J.chest, J.rShoulder], [J.neck, J.lShoulder], [J.neck, J.rShoulder], [J.lShoulder, J.rShoulder], [J.pelvis, J.lHip], [J.pelvis, J.rHip], [J.lHip, J.rHip], [J.lShoulder, J.pelvis], [J.rShoulder, J.pelvis], [J.lHip, J.chest], [J.rHip, J.chest], [J.head, J.chest], [J.lShoulder, J.rHip], [J.rShoulder, J.lHip]].map(([from, to]) => [from, to, restDistance(from, to)])], JOINT_RADII = new Float32Array([0.12, 0.07, 0.16, 0.15, 0.08, 0.06, 0.055, 0.08, 0.06, 0.055, 0.1, 0.07, 0.07, 0.1, 0.07, 0.07]), BONE = { pelvis: 0, spine: 1, chest: 2, neck: 3, head: 4, shH: 5, uarm0: 6, uarm: 7, elbH: 8, farm: 9, farmTw: 10, hand: 11, hipH: 19, thigh0: 20, thigh: 21, kneeH: 22, shin: 23, foot: 24, toe: 25, mag: 33 }, ARM_STRIDE = 7, LEG_STRIDE = 7, BONE_COUNT = 34, Vector3 = THREE.Vector3, newVector = () => new Vector3(), UP_AXIS = new Vector3(0, 1, 0), pelvisPos = newVector(), chestPos = newVector(), neckPos = newVector(), headPos = newVector(), hipAxis = newVector(), spineAxis = newVector(), hipFront = newVector(), shoulderAxis = newVector(), chestUp = newVector(), chestFront = newVector(), waistSide = newVector(), waistFront = newVector(), neckSide = newVector(), neckUp = newVector(), neckFront = newVector(), headSide = newVector(), headUpDir = newVector(), headBack = newVector(), jointA = newVector(), jointB = newVector(), jointC = newVector(), upperDir = newVector(), lowerDir = newVector(), restDir = newVector(), restSide = newVector(), upperSide = newVector(), upperFront = newVector(), twistSide = newVector(), twistFront = newVector(), lowerSide = newVector(), lowerFront = newVector(), bendAxis = newVector(), halfDir = newVector(), tmpAxis = newVector(), tmpAxisB = newVector(), rolledFront = newVector(), flipAxis = newVector(), stretchDir = newVector(), axisX = newVector(), axisY = newVector(), axisZ = newVector(), originPos = newVector(), tmpRotation = new THREE.Quaternion(), rotationSpare = new THREE.Quaternion(), tmpBasis = new THREE.Matrix4();
+function readJoint(joints, index, out) {
+  let offset = index * 3;
+  return out.set(joints[offset], joints[offset + 1], joints[offset + 2]);
 }
-function Su(o2, t) {
-  let e = o2.lengthSq();
-  return e < 1e-12 ? o2.copy(t) : o2.multiplyScalar(1 / Math.sqrt(e));
+function safeNormalize(vector, fallback) {
+  let lengthSq = vector.lengthSq();
+  return lengthSq < 1e-12 ? vector.copy(fallback) : vector.multiplyScalar(1 / Math.sqrt(lengthSq));
 }
-function _u(o2, t, e) {
-  return o2.addScaledVector(t, -o2.dot(t)), o2.lengthSq() < 1e-6 && (o2.copy(e).addScaledVector(t, -e.dot(t)), o2.lengthSq() < 1e-6 && (o2.set(1, 0, 0).addScaledVector(t, -t.x), o2.lengthSq() < 1e-6 && o2.set(0, 0, 1).addScaledVector(t, -t.z))), o2.normalize();
+function orthonormalize(vector, axis, fallback) {
+  return vector.addScaledVector(axis, -vector.dot(axis)), vector.lengthSq() < 1e-6 && (vector.copy(fallback).addScaledVector(axis, -fallback.dot(axis)), vector.lengthSq() < 1e-6 && (vector.set(1, 0, 0).addScaledVector(axis, -axis.x), vector.lengthSq() < 1e-6 && vector.set(0, 0, 1).addScaledVector(axis, -axis.z))), vector.normalize();
 }
-function xc(o2, t, e, s, n) {
-  let i = o2.elements;
-  i[0] = t.x, i[1] = t.y, i[2] = t.z, i[3] = 0, i[4] = e.x, i[5] = e.y, i[6] = e.z, i[7] = 0, i[8] = s.x, i[9] = s.y, i[10] = s.z, i[11] = 0, i[12] = n.x, i[13] = n.y, i[14] = n.z, i[15] = 1;
+function setBasis(matrix, axisX, axisY, axisZ, origin) {
+  let m = matrix.elements;
+  m[0] = axisX.x, m[1] = axisX.y, m[2] = axisX.z, m[3] = 0, m[4] = axisY.x, m[5] = axisY.y, m[6] = axisY.z, m[7] = 0, m[8] = axisZ.x, m[9] = axisZ.y, m[10] = axisZ.z, m[11] = 0, m[12] = origin.x, m[13] = origin.y, m[14] = origin.z, m[15] = 1;
 }
-function RE(o2, t, e, s) {
-  let n = o2.dot(t);
-  if (n < -0.9995) {
-    rp.set(o2.y, -o2.x, 0), rp.lengthSq() < 1e-6 && rp.set(0, o2.z, -o2.y), rp.normalize();
-    let u = 2 * rp.dot(e);
-    return s.set(rp.x * u - e.x, rp.y * u - e.y, rp.z * u - e.z);
+function swingVector(from, to, vector, out) {
+  let dot = from.dot(to);
+  if (dot < -0.9995) {
+    flipAxis.set(from.y, -from.x, 0), flipAxis.lengthSq() < 1e-6 && flipAxis.set(0, from.z, -from.y), flipAxis.normalize();
+    let twice = 2 * flipAxis.dot(vector);
+    return out.set(flipAxis.x * twice - vector.x, flipAxis.y * twice - vector.y, flipAxis.z * twice - vector.z);
   }
-  let i = o2.y * t.z - o2.z * t.y, a = o2.z * t.x - o2.x * t.z, r = o2.x * t.y - o2.y * t.x, l = (i * e.x + a * e.y + r * e.z) / (1 + n), c = e.x * n + (a * e.z - r * e.y) + i * l, h = e.y * n + (r * e.x - i * e.z) + a * l, f = e.z * n + (i * e.y - a * e.x) + r * l;
-  return s.set(c, h, f);
+  let cx = from.y * to.z - from.z * to.y, cy = from.z * to.x - from.x * to.z, cz = from.x * to.y - from.y * to.x, scale = (cx * vector.x + cy * vector.y + cz * vector.z) / (1 + dot), rx = vector.x * dot + (cy * vector.z - cz * vector.y) + cx * scale, ry = vector.y * dot + (cz * vector.x - cx * vector.z) + cy * scale, rz = vector.z * dot + (cx * vector.y - cy * vector.x) + cz * scale;
+  return out.set(rx, ry, rz);
 }
-function LR(o2, t) {
-  let e = Math.abs(o2);
-  return e <= t ? o2 : Math.sign(o2) * t * (Math.PI - e) / (Math.PI - t);
+function foldAngle(angle, limit) {
+  let magnitude = Math.abs(angle);
+  return magnitude <= limit ? angle : Math.sign(angle) * limit * (Math.PI - magnitude) / (Math.PI - limit);
 }
-var DR = (o2, t, e) => {
-  let s = Math.min(Math.max((e - o2) / (t - o2), 0), 1);
-  return s * s * (3 - 2 * s);
+var smoothRamp = (edge0, edge1, x) => {
+  let ratio = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
+  return ratio * ratio * (3 - 2 * ratio);
 };
-function uH(o2, t, e, s, n, i, a) {
-  let r = o2.elements, l = a - 1, c = i.dot(t) * l;
-  r[0] = t.x + i.x * c, r[1] = t.y + i.y * c, r[2] = t.z + i.z * c, r[3] = 0, c = i.dot(e) * l, r[4] = e.x + i.x * c, r[5] = e.y + i.y * c, r[6] = e.z + i.z * c, r[7] = 0, c = i.dot(s) * l, r[8] = s.x + i.x * c, r[9] = s.y + i.y * c, r[10] = s.z + i.z * c, r[11] = 0, r[12] = n.x, r[13] = n.y, r[14] = n.z, r[15] = 1;
+function setStretchBasis(matrix, axisX, axisY, axisZ, origin, stretchAxis, scale) {
+  let m = matrix.elements, extra = scale - 1, along = stretchAxis.dot(axisX) * extra;
+  m[0] = axisX.x + stretchAxis.x * along, m[1] = axisX.y + stretchAxis.y * along, m[2] = axisX.z + stretchAxis.z * along, m[3] = 0, along = stretchAxis.dot(axisY) * extra, m[4] = axisY.x + stretchAxis.x * along, m[5] = axisY.y + stretchAxis.y * along, m[6] = axisY.z + stretchAxis.z * along, m[7] = 0, along = stretchAxis.dot(axisZ) * extra, m[8] = axisZ.x + stretchAxis.x * along, m[9] = axisZ.y + stretchAxis.y * along, m[10] = axisZ.z + stretchAxis.z * along, m[11] = 0, m[12] = origin.x, m[13] = origin.y, m[14] = origin.z, m[15] = 1;
 }
-function dH(o2, t, e, s, n, i, a, r) {
-  Wr(o2, t, of), Wr(o2, e, af), Wr(o2, s, ty), Su(ja.subVectors(af, of), lp), Su(Gr.subVectors(ty, af), ja), Su(A1.addVectors(lp, ja), ja), RE(lp, A1, Zg, ka), _u(ka, A1, Zg), Vr.crossVectors(ka, A1);
-  let l = Math.max(lp.dot(A1), 0.8);
-  _E.subVectors(ja, lp), _E.lengthSq() > 1e-8 ? (_E.normalize(), uH(a[r], ka, A1, Vr, of, _E, 1 / l)) : xc(a[r], ka, A1, Vr, of), RE(lp, ja, Zg, ap), _u(ap, ja, Zg), rH.crossVectors(ap, ja), xc(a[r + 1], ap, ja, rH, of), n ? jg.crossVectors(Gr, ja) : jg.crossVectors(ja, Gr);
-  let c = jg.length(), h = 0;
-  c > 1e-4 && (jg.multiplyScalar(1 / c), h = LR(Math.atan2(Aa.crossVectors(ap, jg).dot(ja), ap.dot(jg)), i) * DR(0.02, 0.2, c));
-  let f = Math.cos(h), u = Math.sin(h);
-  Aa.crossVectors(ja, ap), c5.copy(ap).multiplyScalar(f).addScaledVector(Aa, u), lH.crossVectors(c5, ja), xc(a[r + 2], c5, ja, lH, of), RE(ja, Gr, c5, f5), _u(f5, Gr, c5), cp.crossVectors(f5, Gr), Su(A1.addVectors(ja, Gr), ja), RE(ja, A1, c5, ka), _u(ka, A1, c5), Vr.crossVectors(ka, A1);
-  let d = Math.max(ja.dot(A1), 0.64);
-  uH(a[r + 3], ka, A1, Vr, af, Vr, 1 / d), xc(a[r + 4], f5, Gr, cp, af);
+function solveLimbBones(joints, rootIndex, midIndex, endIndex, isLeg, twistLimit, matrices, base) {
+  readJoint(joints, rootIndex, jointA), readJoint(joints, midIndex, jointB), readJoint(joints, endIndex, jointC), safeNormalize(upperDir.subVectors(jointB, jointA), restDir), safeNormalize(lowerDir.subVectors(jointC, jointB), upperDir), safeNormalize(halfDir.addVectors(restDir, upperDir), upperDir), swingVector(restDir, halfDir, restSide, axisX), orthonormalize(axisX, halfDir, restSide), axisZ.crossVectors(axisX, halfDir);
+  let cosHalf = Math.max(restDir.dot(halfDir), 0.8);
+  stretchDir.subVectors(upperDir, restDir), stretchDir.lengthSq() > 1e-8 ? (stretchDir.normalize(), setStretchBasis(matrices[base], axisX, halfDir, axisZ, jointA, stretchDir, 1 / cosHalf)) : setBasis(matrices[base], axisX, halfDir, axisZ, jointA), swingVector(restDir, upperDir, restSide, upperSide), orthonormalize(upperSide, upperDir, restSide), upperFront.crossVectors(upperSide, upperDir), setBasis(matrices[base + 1], upperSide, upperDir, upperFront, jointA), isLeg ? bendAxis.crossVectors(lowerDir, upperDir) : bendAxis.crossVectors(upperDir, lowerDir);
+  let bend = bendAxis.length(), twist = 0;
+  bend > 1e-4 && (bendAxis.multiplyScalar(1 / bend), twist = foldAngle(Math.atan2(tmpAxis.crossVectors(upperSide, bendAxis).dot(upperDir), upperSide.dot(bendAxis)), twistLimit) * smoothRamp(0.02, 0.2, bend));
+  let cos = Math.cos(twist), sin = Math.sin(twist);
+  tmpAxis.crossVectors(upperDir, upperSide), twistSide.copy(upperSide).multiplyScalar(cos).addScaledVector(tmpAxis, sin), twistFront.crossVectors(twistSide, upperDir), setBasis(matrices[base + 2], twistSide, upperDir, twistFront, jointA), swingVector(upperDir, lowerDir, twistSide, lowerSide), orthonormalize(lowerSide, lowerDir, twistSide), lowerFront.crossVectors(lowerSide, lowerDir), safeNormalize(halfDir.addVectors(upperDir, lowerDir), upperDir), swingVector(upperDir, halfDir, twistSide, axisX), orthonormalize(axisX, halfDir, twistSide), axisZ.crossVectors(axisX, halfDir);
+  let cosHalfLower = Math.max(upperDir.dot(halfDir), 0.64);
+  setStretchBasis(matrices[base + 3], axisX, halfDir, axisZ, jointB, axisZ, 1 / cosHalfLower), setBasis(matrices[base + 4], lowerSide, lowerDir, lowerFront, jointB);
 }
-function CE(o2, t, e) {
-  Wr(o2, Ue.pelvis, vE), Wr(o2, Ue.chest, Qb), Wr(o2, Ue.neck, ME), Wr(o2, Ue.head, wE), Su(sf.subVectors(ME, Qb), sH), Wr(o2, Ue.lShoulder, of), Wr(o2, Ue.rShoulder, af), _u(ef.subVectors(af, of), sf, Aa.set(1, 0, 0)), oH.crossVectors(ef, sf), Su(c2.subVectors(Qb, vE), sf), Wr(o2, Ue.lHip, of), Wr(o2, Ue.rHip, af), _u(op.subVectors(af, of), c2, ef), nH.crossVectors(op, c2), xc(e[Ve.pelvis], op, c2, nH, vE), Aa.copy(ef).addScaledVector(c2, -ef.dot(c2));
-  let s = Aa.length(), n = 0;
-  s > 1e-4 && (n = LR(Math.atan2(Bl.crossVectors(op, Aa).dot(c2), op.dot(Aa)), 2) * 0.5 * DR(0.05, 0.4, s)), Bl.crossVectors(c2, op), PR.copy(op).multiplyScalar(Math.cos(n)).addScaledVector(Bl, Math.sin(n)), iH.crossVectors(PR, c2), xc(e[Ve.spine], PR, c2, iH, vE), xc(e[Ve.chest], ef, sf, oH, Qb), Su(ip.subVectors(wE, ME), sf), ip.add(sf), Su(ip, sf), _u(EE.copy(ef), ip, ef), zR.crossVectors(EE, ip), xc(e[Ve.neck], EE, ip, zR, ME), t && t.headFwd ? (SE.copy(t.headFwd).multiplyScalar(-1), TE.copy(t.headUp), _u(TE, SE, ip), aH.crossVectors(TE, SE), xc(e[Ve.head], aH, TE, SE, wE)) : xc(e[Ve.head], EE, ip, zR, wE);
-  for (let i = 0; i < 2; i++) {
-    let a = i ? 1 : -1, r = Ve.shH + i * Ru;
-    lp.copy(ef).multiplyScalar(a * ph).addScaledVector(sf, -ph), Zg.copy(ef).multiplyScalar(ph).addScaledVector(sf, a * ph), dH(o2, i ? Ue.rShoulder : Ue.lShoulder, i ? Ue.rElbow : Ue.lElbow, i ? Ue.rHand : Ue.lHand, false, 2.3, e, r), ka.copy(cp).multiplyScalar(a), Vr.copy(f5).multiplyScalar(-a), $g.copy(ty);
-    let l = t ? t.handW[i] : 0;
-    l > 1e-3 ? (fH.makeBasis(ka, Gr, Vr), Jb.setFromRotationMatrix(fH), Jb.slerp(t.handQ[i], l), ka.set(1, 0, 0).applyQuaternion(Jb), hH.set(0, 1, 0).applyQuaternion(Jb), Vr.set(0, 0, 1).applyQuaternion(Jb), $g.lerp(t.handP[i], l), xc(e[r + 6], ka, hH, Vr, $g)) : xc(e[r + 6], ka, Gr, Vr, $g), Aa.copy(ka).multiplyScalar(a), Aa.addScaledVector(Gr, -Aa.dot(Gr));
-    let c = Aa.length(), h = 0;
-    c > 0.05 && (h = LR(Math.atan2(Bl.crossVectors(cp, Aa).dot(Gr), cp.dot(Aa)), 2) * 0.55 * DR(0.05, 0.4, c));
-    let f = Math.cos(h), u = Math.sin(h);
-    Bl.crossVectors(Gr, f5), ka.copy(f5).multiplyScalar(f).addScaledVector(Bl, u), Vr.crossVectors(ka, Gr), xc(e[r + 5], ka, Gr, Vr, af);
+function poseSkeleton(joints, aim, matrices) {
+  readJoint(joints, J.pelvis, pelvisPos), readJoint(joints, J.chest, chestPos), readJoint(joints, J.neck, neckPos), readJoint(joints, J.head, headPos), safeNormalize(chestUp.subVectors(neckPos, chestPos), UP_AXIS), readJoint(joints, J.lShoulder, jointA), readJoint(joints, J.rShoulder, jointB), orthonormalize(shoulderAxis.subVectors(jointB, jointA), chestUp, tmpAxis.set(1, 0, 0)), chestFront.crossVectors(shoulderAxis, chestUp), safeNormalize(spineAxis.subVectors(chestPos, pelvisPos), chestUp), readJoint(joints, J.lHip, jointA), readJoint(joints, J.rHip, jointB), orthonormalize(hipAxis.subVectors(jointB, jointA), spineAxis, shoulderAxis), hipFront.crossVectors(hipAxis, spineAxis), setBasis(matrices[BONE.pelvis], hipAxis, spineAxis, hipFront, pelvisPos), tmpAxis.copy(shoulderAxis).addScaledVector(spineAxis, -shoulderAxis.dot(spineAxis));
+  let sideLength = tmpAxis.length(), waistTwist = 0;
+  sideLength > 1e-4 && (waistTwist = foldAngle(Math.atan2(tmpAxisB.crossVectors(hipAxis, tmpAxis).dot(spineAxis), hipAxis.dot(tmpAxis)), 2) * 0.5 * smoothRamp(0.05, 0.4, sideLength)), tmpAxisB.crossVectors(spineAxis, hipAxis), waistSide.copy(hipAxis).multiplyScalar(Math.cos(waistTwist)).addScaledVector(tmpAxisB, Math.sin(waistTwist)), waistFront.crossVectors(waistSide, spineAxis), setBasis(matrices[BONE.spine], waistSide, spineAxis, waistFront, pelvisPos), setBasis(matrices[BONE.chest], shoulderAxis, chestUp, chestFront, chestPos), safeNormalize(neckUp.subVectors(headPos, neckPos), chestUp), neckUp.add(chestUp), safeNormalize(neckUp, chestUp), orthonormalize(neckSide.copy(shoulderAxis), neckUp, shoulderAxis), neckFront.crossVectors(neckSide, neckUp), setBasis(matrices[BONE.neck], neckSide, neckUp, neckFront, neckPos), aim && aim.headFwd ? (headBack.copy(aim.headFwd).multiplyScalar(-1), headUpDir.copy(aim.headUp), orthonormalize(headUpDir, headBack, neckUp), headSide.crossVectors(headUpDir, headBack), setBasis(matrices[BONE.head], headSide, headUpDir, headBack, headPos)) : setBasis(matrices[BONE.head], neckSide, neckUp, neckFront, headPos);
+  for (let side = 0; side < 2; side++) {
+    let sign = side ? 1 : -1, base = BONE.shH + side * ARM_STRIDE;
+    restDir.copy(shoulderAxis).multiplyScalar(sign * SQRT_HALF).addScaledVector(chestUp, -SQRT_HALF), restSide.copy(shoulderAxis).multiplyScalar(SQRT_HALF).addScaledVector(chestUp, sign * SQRT_HALF), solveLimbBones(joints, side ? J.rShoulder : J.lShoulder, side ? J.rElbow : J.lElbow, side ? J.rHand : J.lHand, false, 2.3, matrices, base), axisX.copy(lowerFront).multiplyScalar(sign), axisZ.copy(lowerSide).multiplyScalar(-sign), originPos.copy(jointC);
+    let weight = aim ? aim.handW[side] : 0;
+    weight > 1e-3 ? (tmpBasis.makeBasis(axisX, lowerDir, axisZ), tmpRotation.setFromRotationMatrix(tmpBasis), tmpRotation.slerp(aim.handQ[side], weight), axisX.set(1, 0, 0).applyQuaternion(tmpRotation), axisY.set(0, 1, 0).applyQuaternion(tmpRotation), axisZ.set(0, 0, 1).applyQuaternion(tmpRotation), originPos.lerp(aim.handP[side], weight), setBasis(matrices[base + 6], axisX, axisY, axisZ, originPos)) : setBasis(matrices[base + 6], axisX, lowerDir, axisZ, originPos), tmpAxis.copy(axisX).multiplyScalar(sign), tmpAxis.addScaledVector(lowerDir, -tmpAxis.dot(lowerDir));
+    let twistLength = tmpAxis.length(), twist = 0;
+    twistLength > 0.05 && (twist = foldAngle(Math.atan2(tmpAxisB.crossVectors(lowerFront, tmpAxis).dot(lowerDir), lowerFront.dot(tmpAxis)), 2) * 0.55 * smoothRamp(0.05, 0.4, twistLength));
+    let cos = Math.cos(twist), sin = Math.sin(twist);
+    tmpAxisB.crossVectors(lowerDir, lowerSide), axisX.copy(lowerSide).multiplyScalar(cos).addScaledVector(tmpAxisB, sin), axisZ.crossVectors(axisX, lowerDir), setBasis(matrices[base + 5], axisX, lowerDir, axisZ, jointB);
   }
-  for (let i = 0; i < 2; i++) {
-    let a = Ve.hipH + i * d5;
-    lp.copy(c2).multiplyScalar(-1), Zg.copy(op), dH(o2, i ? Ue.rHip : Ue.lHip, i ? Ue.rKnee : Ue.lKnee, i ? Ue.rFoot : Ue.lFoot, true, 1.75, e, a);
-    let r = 0.94, l = 0.342;
-    Aa.copy(cp).multiplyScalar(r).addScaledVector(Gr, l), Bl.copy(Gr).multiplyScalar(-r).addScaledVector(cp, l);
-    let c = 0;
-    if (t && t.footW > 1e-3) {
-      let h = t.footW;
-      Aa.lerp(t.footF[i], h), Bl.lerp(t.footU[i], h), Su(Bl, sH), c = t.toeBend[i] * h;
+  for (let side = 0; side < 2; side++) {
+    let sign = BONE.hipH + side * LEG_STRIDE;
+    restDir.copy(spineAxis).multiplyScalar(-1), restSide.copy(hipAxis), solveLimbBones(joints, side ? J.rHip : J.lHip, side ? J.rKnee : J.lKnee, side ? J.rFoot : J.lFoot, true, 1.75, matrices, sign);
+    let toeCos = 0.94, toeSin = 0.342;
+    tmpAxis.copy(lowerFront).multiplyScalar(toeCos).addScaledVector(lowerDir, toeSin), tmpAxisB.copy(lowerDir).multiplyScalar(-toeCos).addScaledVector(lowerFront, toeSin);
+    let toeBend = 0;
+    if (aim && aim.footW > 1e-3) {
+      let weight = aim.footW;
+      tmpAxis.lerp(aim.footF[side], weight), tmpAxisB.lerp(aim.footU[side], weight), safeNormalize(tmpAxisB, UP_AXIS), toeBend = aim.toeBend[side] * weight;
     }
-    if (_u(Aa, Bl, cp), Vr.copy(Aa).multiplyScalar(-1), ka.crossVectors(Bl, Vr), xc(e[a + 5], ka, Bl, Vr, ty), $g.copy(ty).addScaledVector(Aa, u2).addScaledVector(Bl, -Sn + 0.03), c !== 0) {
-      let h = Math.cos(c), f = Math.sin(c);
-      cH.copy(Aa).multiplyScalar(h).addScaledVector(Bl, f), Bl.multiplyScalar(h).addScaledVector(Aa, -f), Vr.copy(cH).multiplyScalar(-1);
+    if (orthonormalize(tmpAxis, tmpAxisB, lowerFront), axisZ.copy(tmpAxis).multiplyScalar(-1), axisX.crossVectors(tmpAxisB, axisZ), setBasis(matrices[sign + 5], axisX, tmpAxisB, axisZ, jointC), originPos.copy(jointC).addScaledVector(tmpAxis, BALL_FORWARD).addScaledVector(tmpAxisB, -ANKLE_HEIGHT + 0.03), toeBend !== 0) {
+      let cos = Math.cos(toeBend), sin = Math.sin(toeBend);
+      rolledFront.copy(tmpAxis).multiplyScalar(cos).addScaledVector(tmpAxisB, sin), tmpAxisB.multiplyScalar(cos).addScaledVector(tmpAxis, -sin), axisZ.copy(rolledFront).multiplyScalar(-1);
     }
-    xc(e[a + 6], ka, Bl, Vr, $g);
+    setBasis(matrices[sign + 6], axisX, tmpAxisB, axisZ, originPos);
   }
-  return t && t.magM ? e[Ve.mag].copy(t.magM) : e[Ve.mag].makeScale(0, 0, 0).setPosition(Qb), e;
+  return aim && aim.magM ? matrices[BONE.mag].copy(aim.magM) : matrices[BONE.mag].makeScale(0, 0, 0).setPosition(chestPos), matrices;
 }
-function PE() {
-  let o2 = new Float32Array(48);
-  for (let e = 0; e < 16; e++) o2[e * 3] = h5[e][0], o2[e * 3 + 1] = h5[e][1], o2[e * 3 + 2] = h5[e][2];
-  let t = [];
-  for (let e = 0; e < kE; e++) t.push(new THREE.Matrix4());
-  CE(o2, null, t);
-  for (let e = 0; e < 2; e++) {
-    let s = Ve.hipH + e * d5, n = h5[e ? Ue.rFoot : Ue.lFoot];
-    t[s + 5].makeTranslation(n[0], n[1], n[2]), t[s + 6].makeTranslation(n[0], n[1] - Sn + 0.03, n[2] - u2);
+function bindMatrices() {
+  let joints = new Float32Array(48);
+  for (let index = 0; index < 16; index++) joints[index * 3] = BIND_POSE[index][0], joints[index * 3 + 1] = BIND_POSE[index][1], joints[index * 3 + 2] = BIND_POSE[index][2];
+  let matrices = [];
+  for (let index = 0; index < BONE_COUNT; index++) matrices.push(new THREE.Matrix4());
+  poseSkeleton(joints, null, matrices);
+  for (let index = 0; index < 2; index++) {
+    let base = BONE.hipH + index * LEG_STRIDE, foot = BIND_POSE[index ? J.rFoot : J.lFoot];
+    matrices[base + 5].makeTranslation(foot[0], foot[1], foot[2]), matrices[base + 6].makeTranslation(foot[0], foot[1] - ANKLE_HEIGHT + 0.03, foot[2] - BALL_FORWARD);
   }
-  return t[Ve.mag].identity(), t;
+  return matrices[BONE.mag].identity(), matrices;
 }
-var LE = Math.PI * 2, ny = (o2, t, e) => o2 < t ? t : o2 > e ? e : o2, Gn = (o2, t, e) => {
-  let s = ny((e - o2) / (t - o2), 0, 1);
+var TAU2 = Math.PI * 2, clampNum = (value, min, max) => value < min ? min : value > max ? max : value, smoothEdge = (edge0, edge1, x) => {
+  let s = clampNum((x - edge0) / (edge1 - edge0), 0, 1);
   return s * s * (3 - 2 * s);
-}, d2 = (o2, t) => Math.exp(-(o2 * o2) / (t * t)), oy = _n(4107), t4 = [
+}, gaussian = (x, sigma) => Math.exp(-(x * x) / (sigma * sigma)), clothNoise = createValueNoise(4107), CAMO_SCHEMES = [
   { camoA: 0xcfd5da, camoB: 0x8d9aa5, camoC: 0xe3e7ea, camoD: 0x5d7280, shirt: 0xd4d9dd, gaiter: 0x3b4d59, mask: 0x1b242c, gear: 0x2c3e4a, gearLt: 0x455c6b, gearDk: 0x19232b, web: 0x3d515e, helmet: 0xdce2e6, hard: 0x1a222a, boot: 0x262c32, sole: 0x0d1014, glove: 0x242c34, knuckle: 0x435360, metal: 0x62707a, pad: 0x2c3c48, mag: 0x1c242b, lens: 0x35e0ff, glow: 0x35e0ff, glowK: 4.2, dust: 0x8f8a80 },
   { camoA: 0xb97e2e, camoB: 0x7a5320, camoC: 0xd1983e, camoD: 0x4e463c, shirt: 0xb57729, gaiter: 0x453d34, mask: 0x1e1c1a, gear: 0x383632, gearLt: 0x545048, gearDk: 0x1c1b18, web: 0x4a453c, helmet: 0xd69d2c, hard: 0x1d1c1a, boot: 0x332b22, sole: 0x0e0d0c, glove: 0x2e2923, knuckle: 0x4c443a, metal: 0x686258, pad: 0x36322c, mag: 0x22201d, lens: 0xffaa2b, glow: 0xffaa2b, glowK: 4.5, dust: 0x928572 },
   { camoA: 0x2b313b, camoB: 0x1b2028, camoC: 0x3a424f, camoD: 0x232830, shirt: 0x242932, gaiter: 0x2d323c, mask: 0x12151a, gear: 0x1e222a, gearLt: 0x323844, gearDk: 0x111419, web: 0x2a2f3a, helmet: 0x222730, hard: 0x101318, boot: 0x191c22, sole: 0x0a0b0e, glove: 0x1a1e24, knuckle: 0x2e3440, metal: 0x48505c, pad: 0x1f242d, mag: 0x15181f, lens: 0xff4d2a, glow: 0xff4d2a, glowK: 5.2, dust: 0x7c7872 },
-], sQ = [[0.834, 4e-3, 4e-3, 5e-3, 4e-3, 2], [0.842, 4e-3, 0.046, 0.054, 0.044, 2], [0.87, 4e-3, 0.098, 0.09, 0.072, 2.1], [0.905, 4e-3, 0.15, 0.118, 0.094, 2.2], [0.94, 4e-3, 0.174, 0.128, 0.106, 2.3], [0.99, 2e-3, 0.171, 0.12, 0.11, 2.3], [1.045, 0, 0.16, 0.106, 0.11, 2.3], [1.09, 0, 0.154, 0.1, 0.108, 2.3]], nQ = [[1.05, 0, 0.153, 0.099, 0.107, 2.3], [1.13, 0, 0.15, 0.1, 0.108, 2.3], [1.21, 2e-3, 0.157, 0.108, 0.114, 2.4], [1.29, 4e-3, 0.167, 0.116, 0.124, 2.5], [1.37, 6e-3, 0.173, 0.12, 0.128, 2.5], [1.43, 8e-3, 0.176, 0.118, 0.12, 2.4], [1.48, 0.01, 0.168, 0.108, 0.098, 2.3], [1.515, 0.01, 0.12, 0.094, 0.078, 2.2], [1.545, 8e-3, 0.074, 0.074, 0.064, 2], [1.57, 6e-3, 0.06, 0.062, 0.058, 2]], oQ = [[1.56, 4e-3, 0.056, 0.06, 0.056, 2], [1.59, -4e-3, 0.06, 0.062, 0.07, 2], [1.606, -8e-3, 0.064, 0.066, 0.09, 2.1], [1.626, -0.01, 0.07, 0.074, 0.098, 2.2], [1.65, -0.01, 0.075, 0.084, 0.101, 2.2], [1.676, -0.01, 0.078, 0.094, 0.1, 2.2], [1.705, -0.01, 0.079, 0.1, 0.099, 2.2], [1.74, -8e-3, 0.078, 0.101, 0.098, 2.1], [1.775, -6e-3, 0.068, 0.092, 0.084, 2], [1.798, -4e-3, 0.044, 0.06, 0.054, 2], [1.808, -4e-3, 4e-3, 6e-3, 6e-3, 2]], bH = l2(sQ), IR = l2(nQ), yH = l2(oQ), Lo = [0, 0, 0, 0, 0];
-function HR(o2, t, e, s, n) {
-  o2(t, Lo);
-  let i = (m, p) => {
-    let x = Math.sin(m), g = -Math.cos(m), b = tf(x, g, Lo[1], Lo[2], Lo[3], Lo[4]);
-    p[0] = b * x, p[1] = Lo[0] + b * g;
-  }, a = [0, 0], r = [0, 0], l = [0, 0];
-  i(e, a), i(e - 0.02, r), i(e + 0.02, l);
-  let c = l[0] - r[0], h = l[1] - r[1], f = Math.hypot(c, h) || 1;
-  c /= f, h /= f;
-  let u = h, d = -c;
-  return n[0] = a[0] + u * s, n[1] = t, n[2] = a[1] + d * s, n[3] = u, n[4] = d, n;
+], PELVIS_SECTIONS = [[0.834, 4e-3, 4e-3, 5e-3, 4e-3, 2], [0.842, 4e-3, 0.046, 0.054, 0.044, 2], [0.87, 4e-3, 0.098, 0.09, 0.072, 2.1], [0.905, 4e-3, 0.15, 0.118, 0.094, 2.2], [0.94, 4e-3, 0.174, 0.128, 0.106, 2.3], [0.99, 2e-3, 0.171, 0.12, 0.11, 2.3], [1.045, 0, 0.16, 0.106, 0.11, 2.3], [1.09, 0, 0.154, 0.1, 0.108, 2.3]], TORSO_SECTIONS = [[1.05, 0, 0.153, 0.099, 0.107, 2.3], [1.13, 0, 0.15, 0.1, 0.108, 2.3], [1.21, 2e-3, 0.157, 0.108, 0.114, 2.4], [1.29, 4e-3, 0.167, 0.116, 0.124, 2.5], [1.37, 6e-3, 0.173, 0.12, 0.128, 2.5], [1.43, 8e-3, 0.176, 0.118, 0.12, 2.4], [1.48, 0.01, 0.168, 0.108, 0.098, 2.3], [1.515, 0.01, 0.12, 0.094, 0.078, 2.2], [1.545, 8e-3, 0.074, 0.074, 0.064, 2], [1.57, 6e-3, 0.06, 0.062, 0.058, 2]], HEAD_SECTIONS = [[1.56, 4e-3, 0.056, 0.06, 0.056, 2], [1.59, -4e-3, 0.06, 0.062, 0.07, 2], [1.606, -8e-3, 0.064, 0.066, 0.09, 2.1], [1.626, -0.01, 0.07, 0.074, 0.098, 2.2], [1.65, -0.01, 0.075, 0.084, 0.101, 2.2], [1.676, -0.01, 0.078, 0.094, 0.1, 2.2], [1.705, -0.01, 0.079, 0.1, 0.099, 2.2], [1.74, -8e-3, 0.078, 0.101, 0.098, 2.1], [1.775, -6e-3, 0.068, 0.092, 0.084, 2], [1.798, -4e-3, 0.044, 0.06, 0.054, 2], [1.808, -4e-3, 4e-3, 6e-3, 6e-3, 2]], pelvisSpline = makeSplineTable(PELVIS_SECTIONS), torsoSpline = makeSplineTable(TORSO_SECTIONS), headSpline = makeSplineTable(HEAD_SECTIONS), sectionScratch = [0, 0, 0, 0, 0];
+function sectionPoint(spline, y, angle, offset, out) {
+  spline(y, sectionScratch);
+  let pointAt = (angle, out) => {
+    let sin = Math.sin(angle), cos = -Math.cos(angle), radius = superellipseRadius(sin, cos, sectionScratch[1], sectionScratch[2], sectionScratch[3], sectionScratch[4]);
+    out[0] = radius * sin, out[1] = sectionScratch[0] + radius * cos;
+  }, center = [0, 0], before = [0, 0], after = [0, 0];
+  pointAt(angle, center), pointAt(angle - 0.02, before), pointAt(angle + 0.02, after);
+  let tx = after[0] - before[0], ty = after[1] - before[1], length = Math.hypot(tx, ty) || 1;
+  tx /= length, ty /= length;
+  let nx = ty, ny = -tx;
+  return out[0] = center[0] + nx * offset, out[1] = y, out[2] = center[1] + ny * offset, out[3] = nx, out[4] = ny, out;
 }
-function DE(o2, t) {
-  let e = (i) => {
-    IR(i, Lo);
-    let a = t - Lo[0], r = a >= 0 ? Lo[2] : Lo[3];
-    return Math.pow(Math.abs(o2) / Lo[1], Lo[4]) + Math.pow(Math.abs(a) / r, Lo[4]) <= 1;
-  }, s = 1.4, n = 1.57;
-  if (!e(s)) return s;
-  for (let i = 0; i < 16; i++) {
-    let a = (s + n) / 2;
-    e(a) ? s = a : n = a;
+function torsoTopHeight(x, z) {
+  let isInside = (iteration) => {
+    torsoSpline(iteration, sectionScratch);
+    let dz = z - sectionScratch[0], depth = dz >= 0 ? sectionScratch[2] : sectionScratch[3];
+    return Math.pow(Math.abs(x) / sectionScratch[1], sectionScratch[4]) + Math.pow(Math.abs(dz) / depth, sectionScratch[4]) <= 1;
+  }, low = 1.4, high = 1.57;
+  if (!isInside(low)) return low;
+  for (let iteration = 0; iteration < 16; iteration++) {
+    let mid = (low + high) / 2;
+    isInside(mid) ? low = mid : high = mid;
   }
-  return s;
+  return low;
 }
-var io = (o2, t, e, s) => HR(o2 < 1.07 ? bH : IR, o2, t, e, s), vH = (o2, t, e, s) => HR(yH, o2, t, e, s);
-function ku(o2, t, e, s, n, i = null) {
-  let a = [], r = [0, 0, 0, 0, 0];
-  for (let l = 0; l <= s; l++) {
-    let c = e + (t - e) * (l / s);
-    i ? HR(i, o2, c, n, r) : io(o2, c, n, r), a.push({ p: [r[0], r[1], r[2]], b: [0, 1, 0], n: [r[3], 0, r[4]], az: c });
+var torsoPoint = (y, angle, offset, out) => sectionPoint(y < 1.07 ? pelvisSpline : torsoSpline, y, angle, offset, out), headPoint = (y, angle, offset, out) => sectionPoint(headSpline, y, angle, offset, out);
+function strapPath(angle, topY, bottomY, steps, offset, spline = null) {
+  let path = [], point = [0, 0, 0, 0, 0];
+  for (let step = 0; step <= steps; step++) {
+    let y = bottomY + (topY - bottomY) * (step / steps);
+    spline ? sectionPoint(spline, angle, y, offset, point) : torsoPoint(angle, y, offset, point), path.push({ p: [point[0], point[1], point[2]], b: [0, 1, 0], n: [point[3], 0, point[4]], az: y });
   }
-  return a;
+  return path;
 }
-var iQ = [[-0.075, -4e-3, 0, 0.084, 0.086, 0.094], [0, 4e-3, -4e-3, 0.097, 0.098, 0.106], [0.08, 4e-3, 0, 0.096, 0.1, 0.099], [0.2, 2e-3, 4e-3, 0.088, 0.095, 0.088], [0.32, 0, 4e-3, 0.077, 0.083, 0.075], [0.4, 0, 4e-3, 0.069, 0.074, 0.067], [0.44, 0, 4e-3, 0.067, 0.071, 0.065], [0.5, 0, 0, 0.065, 0.065, 0.068], [0.58, 0, -4e-3, 0.064, 0.058, 0.074], [0.68, 0, -2e-3, 0.059, 0.055, 0.066], [0.722, 0, 0, 0.058, 0.056, 0.062], [0.755, 0, 2e-3, 0.063, 0.063, 0.065], [0.775, 0, 2e-3, 0.059, 0.059, 0.06], [0.788, 0, 2e-3, 0.047, 0.047, 0.048]], aQ = [[-0.055, -0.01, 0, 0.044, 0.05, 0.05], [0, 4e-3, 0, 0.058, 0.062, 0.061], [0.06, 3e-3, 0, 0.058, 0.061, 0.06], [0.15, 0, 2e-3, 0.055, 0.058, 0.056], [0.25, 0, 0, 0.049, 0.05, 0.051], [0.3, 0, -2e-3, 0.047, 0.046, 0.051], [0.36, 0, 0, 0.047, 0.048, 0.047], [0.45, 0, 0, 0.041, 0.04, 0.04], [0.515, 0, 0, 0.036, 0.034, 0.034], [0.545, 0, 0, 0.035, 0.033, 0.033]], MH = l2(iQ), wH = l2(aQ);
-function EH(o2, t, e, s, n, i) {
-  o2(t, Lo);
-  let a = Math.cos(e), r = Math.sin(e), l = tf(a, r, Lo[2], Lo[3], Lo[4], 2.1) + n;
-  return i[0] = Lo[0] * s + l * a, i[1] = t, i[2] = Lo[1] + l * r, i[3] = a, i[4] = r, i;
+var LEG_SECTIONS = [[-0.075, -4e-3, 0, 0.084, 0.086, 0.094], [0, 4e-3, -4e-3, 0.097, 0.098, 0.106], [0.08, 4e-3, 0, 0.096, 0.1, 0.099], [0.2, 2e-3, 4e-3, 0.088, 0.095, 0.088], [0.32, 0, 4e-3, 0.077, 0.083, 0.075], [0.4, 0, 4e-3, 0.069, 0.074, 0.067], [0.44, 0, 4e-3, 0.067, 0.071, 0.065], [0.5, 0, 0, 0.065, 0.065, 0.068], [0.58, 0, -4e-3, 0.064, 0.058, 0.074], [0.68, 0, -2e-3, 0.059, 0.055, 0.066], [0.722, 0, 0, 0.058, 0.056, 0.062], [0.755, 0, 2e-3, 0.063, 0.063, 0.065], [0.775, 0, 2e-3, 0.059, 0.059, 0.06], [0.788, 0, 2e-3, 0.047, 0.047, 0.048]], ARM_SECTIONS = [[-0.055, -0.01, 0, 0.044, 0.05, 0.05], [0, 4e-3, 0, 0.058, 0.062, 0.061], [0.06, 3e-3, 0, 0.058, 0.061, 0.06], [0.15, 0, 2e-3, 0.055, 0.058, 0.056], [0.25, 0, 0, 0.049, 0.05, 0.051], [0.3, 0, -2e-3, 0.047, 0.046, 0.051], [0.36, 0, 0, 0.047, 0.048, 0.047], [0.45, 0, 0, 0.041, 0.04, 0.04], [0.515, 0, 0, 0.036, 0.034, 0.034], [0.545, 0, 0, 0.035, 0.033, 0.033]], legSpline = makeSplineTable(LEG_SECTIONS), armSpline = makeSplineTable(ARM_SECTIONS);
+function limbPoint(spline, s, angle, offset, inflate, out) {
+  spline(s, sectionScratch);
+  let cos = Math.cos(angle), sin = Math.sin(angle), radius = superellipseRadius(cos, sin, sectionScratch[2], sectionScratch[3], sectionScratch[4], 2.1) + inflate;
+  return out[0] = sectionScratch[0] * offset + radius * cos, out[1] = s, out[2] = sectionScratch[1] + radius * sin, out[3] = cos, out[4] = sin, out;
 }
-var e4 = (o2, t, e, s, n) => EH(MH, o2, t, e, s, n), iy = (o2, t, e, s, n) => EH(wH, o2, t, e, s, n), yc = (o2, t, e) => ny((e - o2) / (t - o2), 0, 1);
-function vc(o2, t, e, s) {
-  s = s * s * (3 - 2 * s), o2[0] = t, o2[1] = 1 - s, o2[2] = e, o2[3] = s;
+var legPoint = (s, angle, offset, side, out) => limbPoint(legSpline, s, angle, offset, side, out), armPoint = (s, angle, offset, side, out) => limbPoint(armSpline, s, angle, offset, side, out), rampStep = (edge0, edge1, x) => clampNum((x - edge0) / (edge1 - edge0), 0, 1);
+function setSkinPair(out, boneA, boneB, blend) {
+  blend = blend * blend * (3 - 2 * blend), out[0] = boneA, out[1] = 1 - blend, out[2] = boneB, out[3] = blend;
 }
-function FR(o2, t, e) {
-  let s = t * d5, n = qr;
-  o2 < 0 ? vc(e, Ve.pelvis, Ve.hipH + s, yc(-0.06, 0, o2)) : o2 < 0.085 ? vc(e, Ve.hipH + s, Ve.thigh0 + s, yc(0, 0.085, o2)) : o2 < n - 0.085 ? vc(e, Ve.thigh0 + s, Ve.thigh + s, yc(0.1, 0.3, o2)) : o2 < n ? vc(e, Ve.thigh + s, Ve.kneeH + s, yc(n - 0.08, n, o2)) : vc(e, Ve.kneeH + s, Ve.shin + s, yc(n, n + 0.08, o2));
+function legSkin(s, side, out) {
+  let base = side * LEG_STRIDE, thigh = THIGH;
+  s < 0 ? setSkinPair(out, BONE.pelvis, BONE.hipH + base, rampStep(-0.06, 0, s)) : s < 0.085 ? setSkinPair(out, BONE.hipH + base, BONE.thigh0 + base, rampStep(0, 0.085, s)) : s < thigh - 0.085 ? setSkinPair(out, BONE.thigh0 + base, BONE.thigh + base, rampStep(0.1, 0.3, s)) : s < thigh ? setSkinPair(out, BONE.thigh + base, BONE.kneeH + base, rampStep(thigh - 0.08, thigh, s)) : setSkinPair(out, BONE.kneeH + base, BONE.shin + base, rampStep(thigh, thigh + 0.08, s));
 }
-function OR(o2, t, e) {
-  let s = t * Ru, n = Ca;
-  o2 < -0.012 ? vc(e, Ve.shH + s, Ve.uarm0 + s, yc(-0.055, -0.012, o2)) : o2 < n - 0.07 ? vc(e, Ve.uarm0 + s, Ve.uarm + s, yc(0.09, 0.21, o2)) : o2 < n ? vc(e, Ve.uarm + s, Ve.elbH + s, yc(n - 0.065, n, o2)) : o2 < n + 0.07 ? vc(e, Ve.elbH + s, Ve.farm + s, yc(n, n + 0.065, o2)) : vc(e, Ve.farm + s, Ve.farmTw + s, yc(n + 0.08, n + 0.2, o2));
+function armSkin(s, side, out) {
+  let base = side * ARM_STRIDE, upper = UPPER_ARM;
+  s < -0.012 ? setSkinPair(out, BONE.shH + base, BONE.uarm0 + base, rampStep(-0.055, -0.012, s)) : s < upper - 0.07 ? setSkinPair(out, BONE.uarm0 + base, BONE.uarm + base, rampStep(0.09, 0.21, s)) : s < upper ? setSkinPair(out, BONE.uarm + base, BONE.elbH + base, rampStep(upper - 0.065, upper, s)) : s < upper + 0.07 ? setSkinPair(out, BONE.elbH + base, BONE.farm + base, rampStep(upper, upper + 0.065, s)) : setSkinPair(out, BONE.farm + base, BONE.farmTw + base, rampStep(upper + 0.08, upper + 0.2, s));
 }
-function xH(o2, t) {
-  o2 < 1.125 ? vc(t, Ve.pelvis, Ve.spine, yc(1.03, 1.11, o2)) : o2 < 1.5 ? vc(t, Ve.spine, Ve.chest, yc(1.2, 1.34, o2)) : vc(t, Ve.chest, Ve.neck, yc(1.525, 1.57, o2));
+function torsoSkin(y, out) {
+  y < 1.125 ? setSkinPair(out, BONE.pelvis, BONE.spine, rampStep(1.03, 1.11, y)) : y < 1.5 ? setSkinPair(out, BONE.spine, BONE.chest, rampStep(1.2, 1.34, y)) : setSkinPair(out, BONE.chest, BONE.neck, rampStep(1.525, 1.57, y));
 }
-function sy(o2, t) {
-  return (e, s) => {
-    let n = Math.sin(s), i = Math.cos(s), a = s / LE, r = (oy.fbm(e * 13 + t, a * 8, 3, 8) - 0.5) * 35e-4;
-    for (let l = 0; l < o2.length; l++) {
-      let c = o2[l], h = c.mask(e, n, i);
+function clothWrinkle(layers, phase) {
+  return (y, angle) => {
+    let sin = Math.sin(angle), cos = Math.cos(angle), turn = angle / TAU2, sum = (clothNoise.fbm(y * 13 + phase, turn * 8, 3, 8) - 0.5) * 35e-4;
+    for (let l = 0; l < layers.length; l++) {
+      let c = layers[l], h = c.mask(y, sin, cos);
       if (h < 2e-3) continue;
-      let f = (oy.noise(e * (c.wf || 9) + t * 1.7 + l * 3.1, a * 8, 8) - 0.5) * c.warp, u = 0.5 + 0.5 * Math.sin(LE * (e / c.lam + c.k * a + f));
-      r += c.amp * h * (Math.pow(u, c.sharp || 1.6) - 0.42);
+      let f = (clothNoise.noise(y * (c.wf || 9) + phase * 1.7 + l * 3.1, turn * 8, 8) - 0.5) * c.warp, u = 0.5 + 0.5 * Math.sin(TAU2 * (y / c.lam + c.k * turn + f));
+      sum += c.amp * h * (Math.pow(u, c.sharp || 1.6) - 0.42);
     }
-    return r;
+    return sum;
   };
 }
-function bc(o2, t, e) {
-  let s = [], n = Math.max(1, Math.round((t - o2) / e));
-  for (let i = 0; i <= n; i++) s.push(o2 + (t - o2) * i / n);
-  return s;
+function subdivide(from, to, step) {
+  let values = [], count = Math.max(1, Math.round((to - from) / step));
+  for (let i = 0; i <= count; i++) values.push(from + (to - from) * i / count);
+  return values;
 }
-function zE(o2, t, e, s) {
-  let n = h5[o2], i = h5[t], a = new THREE.Vector3(i[0] - n[0], i[1] - n[1], i[2] - n[2]).normalize(), r = new THREE.Vector3(0, 0, -1), l = new THREE.Vector3().crossVectors(a, r);
-  return new THREE.Matrix4().makeBasis(l, a, r).setPosition(n[0], n[1], n[2]);
+function limbFrame(jointA, jointB, e, s) {
+  let head = BIND_POSE[jointA], tail = BIND_POSE[jointB], axis = new THREE.Vector3(tail[0] - head[0], tail[1] - head[1], tail[2] - head[2]).normalize(), hint = new THREE.Vector3(0, 0, -1), side = new THREE.Vector3().crossVectors(axis, hint);
+  return new THREE.Matrix4().makeBasis(side, axis, hint).setPosition(head[0], head[1], head[2]);
 }
-var Au = { legL: zE(fs.lHip, fs.lKnee), legR: zE(fs.rHip, fs.rKnee), armL: zE(fs.lShoulder, fs.lElbow), armR: zE(fs.rShoulder, fs.rElbow) };
-function Jg(o2, t, e, { side: s = 1, seam: n = 0, disp: i = null, e: a = 2.1, torso: r = false } = {}) {
-  let l = [], c = [], h = uh(t.length - 1, e, (f, u, d) => {
-    let m = t[f];
-    o2(m, Lo);
-    let p = n + LE * u / e, x = Math.cos(p), g = Math.sin(p), b, v = 0;
-    r ? b = tf(x, g, Lo[1], Lo[2], Lo[3], Lo[4]) : b = tf(x, g, Lo[2], Lo[3], Lo[4], a), i && (v = i(m, p), b += v), r ? (d[0] = b * x, d[1] = m, d[2] = Lo[0] + b * g) : (d[0] = Lo[0] * s + b * x, d[1] = m, d[2] = Lo[1] + b * g);
+var LIMB_FRAMES = { legL: limbFrame(JOINT.lHip, JOINT.lKnee), legR: limbFrame(JOINT.rHip, JOINT.rKnee), armL: limbFrame(JOINT.lShoulder, JOINT.lElbow), armR: limbFrame(JOINT.rShoulder, JOINT.rElbow) };
+function sweepSection(spline, heights, segments, { side: side = 1, seam: seam = 0, disp: displace = null, e: exponent = 2.1, torso: torso = false } = {}) {
+  let dispList = [], heightList = [], mesh = gridMesh(heights.length - 1, segments, (row, column, out) => {
+    let y = heights[row];
+    spline(y, sectionScratch);
+    let angle = seam + TAU2 * column / segments, cos = Math.cos(angle), sin = Math.sin(angle), radius, offset = 0;
+    torso ? radius = superellipseRadius(cos, sin, sectionScratch[1], sectionScratch[2], sectionScratch[3], sectionScratch[4]) : radius = superellipseRadius(cos, sin, sectionScratch[2], sectionScratch[3], sectionScratch[4], exponent), displace && (offset = displace(y, angle), radius += offset), torso ? (out[0] = radius * cos, out[1] = y, out[2] = sectionScratch[0] + radius * sin) : (out[0] = sectionScratch[0] * side + radius * cos, out[1] = y, out[2] = sectionScratch[1] + radius * sin);
   }, { wrapJ: true });
-  for (let f = 0; f < t.length; f++) for (let u = 0; u <= e; u++) {
-    let d = t[f], m = n + LE * (u % e) / e;
-    c.push(d), l.push(i ? i(d, m) : 0);
+  for (let row = 0; row < heights.length; row++) for (let column = 0; column <= segments; column++) {
+    let out = heights[row], y = seam + TAU2 * (column % segments) / segments;
+    heightList.push(out), dispList.push(displace ? displace(out, y) : 0);
   }
-  return h.s = c, h.d = l, h;
+  return mesh.s = heightList, mesh.d = dispList, mesh;
 }
-function TH(o2, t) {
-  Zb.length = 0;
-  let e = new THREE.Color(t.shirt).multiplyScalar(0.7).getHex(), s = (i, a = 26) => (r, l, c, h) => ny(0.86 + a * i.d[h], 0.55, 1), n = (i, a, r) => {
-    let l = new THREE.Color(i), c = new THREE.Color(a);
-    return l.lerp(c, r), l.getHex();
+function buildBody(builder, colors) {
+  pendingCaps.length = 0;
+  let capColor = new THREE.Color(colors.shirt).multiplyScalar(0.7).getHex(), shadeByFold = (mesh, gain = 26) => (px, py, pz, index) => clampNum(0.86 + gain * mesh.d[index], 0.55, 1), blendHex = (colorA, colorB, amount) => {
+    let mixed = new THREE.Color(colorA), c = new THREE.Color(colorB);
+    return mixed.lerp(c, amount), mixed.getHex();
   };
   {
-    let i = sy([{ amp: 5e-3, lam: 0.045, k: 0, warp: 0.9, mask: (l, c) => Gn(0.9, 0.96, l) * Gn(1.05, 1, l) * (0.5 + 0.5 * Math.max(-c, 0)) }, { amp: 4e-3, lam: 0.06, k: 2, warp: 0.7, mask: (l) => Gn(0.86, 0.92, l) * Gn(1, 0.94, l) }], 3.3), a = Jg(bH, bc(0.834, 1.09, 0.0142), 32, { torso: true, seam: Math.PI / 2, disp: i }), r = o2.count;
-    o2.add(a, { color: 16777215, camo: 1, surf: 0, rough: 0.9, ao: s(a), weights: (l, c, h, f) => xH(c, f) }), np(o2, r, a.p.length / 3 - 33, 32, { dir: [0, -1, 0], face: [0, 1, 0], depth: 0.035, shrink: 0.06, color: e });
+    let wrinkle = clothWrinkle([{ amp: 5e-3, lam: 0.045, k: 0, warp: 0.9, mask: (py, pz) => smoothEdge(0.9, 0.96, py) * smoothEdge(1.05, 1, py) * (0.5 + 0.5 * Math.max(-pz, 0)) }, { amp: 4e-3, lam: 0.06, k: 2, warp: 0.7, mask: (py) => smoothEdge(0.86, 0.92, py) * smoothEdge(1, 0.94, py) }], 3.3), mesh = sweepSection(pelvisSpline, subdivide(0.834, 1.09, 0.0142), 32, { torso: true, seam: Math.PI / 2, disp: wrinkle }), base = builder.count;
+    builder.add(mesh, { color: 16777215, camo: 1, surf: 0, rough: 0.9, ao: shadeByFold(mesh), weights: (py, pz, px, skin) => torsoSkin(pz, skin) }), queueCap(builder, base, mesh.p.length / 3 - 33, 32, { dir: [0, -1, 0], face: [0, 1, 0], depth: 0.035, shrink: 0.06, color: capColor });
   }
   {
-    let i = sy([{ amp: 6e-3, lam: 0.038, k: 0, warp: 1, mask: (l) => Gn(1.07, 1.1, l) * Gn(1.22, 1.15, l) }, { amp: 4e-3, lam: 0.07, k: 1, warp: 0.8, mask: (l) => Gn(1.2, 1.3, l) * Gn(1.5, 1.42, l) }], 7.1), a = Jg(IR, bc(1.05, 1.57, 0.02), 30, { torso: true, seam: Math.PI / 2, disp: i }), r = o2.count;
-    o2.add(a, { color: t.shirt, camo: 0, surf: 0, rough: 0.92, nrm: 0.7, ao: s(a), weights: (l, c, h, f) => xH(c, f) }), np(o2, r, a.p.length / 3 - 31, 30, { dir: [0, 1, 0], depth: 0.02, color: t.shirt, opts: { nrm: 0.7 } });
+    let wrinkle = clothWrinkle([{ amp: 6e-3, lam: 0.038, k: 0, warp: 1, mask: (py) => smoothEdge(1.07, 1.1, py) * smoothEdge(1.22, 1.15, py) }, { amp: 4e-3, lam: 0.07, k: 1, warp: 0.8, mask: (py) => smoothEdge(1.2, 1.3, py) * smoothEdge(1.5, 1.42, py) }], 7.1), mesh = sweepSection(torsoSpline, subdivide(1.05, 1.57, 0.02), 30, { torso: true, seam: Math.PI / 2, disp: wrinkle }), base = builder.count;
+    builder.add(mesh, { color: colors.shirt, camo: 0, surf: 0, rough: 0.92, nrm: 0.7, ao: shadeByFold(mesh), weights: (py, pz, px, skin) => torsoSkin(pz, skin) }), queueCap(builder, base, mesh.p.length / 3 - 31, 30, { dir: [0, 1, 0], depth: 0.02, color: colors.shirt, opts: { nrm: 0.7 } });
   }
-  for (let i = 0; i < 2; i++) {
-    let a = i ? 1 : -1, r = qr, l = sy([{ amp: 75e-4, lam: 0.034, k: 0, warp: 0.9, sharp: 1.4, mask: (p, x) => d2(p - r, 0.085) * (0.25 + 0.75 * Gn(0.25, -0.5, x)) }, { amp: 5e-3, lam: 0.03, k: 0, warp: 0.7, mask: (p, x) => d2(p - (r - 0.1), 0.045) * Gn(0, 0.6, x) }, { amp: 55e-4, lam: 0.15, k: a, warp: 1.1, wf: 6, sharp: 2, mask: (p) => Gn(0.03, 0.12, p) * Gn(r - 0.04, r - 0.14, p) }, { amp: 6e-3, lam: 0.05, k: -2 * a, warp: 0.6, mask: (p, x, g) => Gn(-0.05, 0.02, p) * Gn(0.17, 0.08, p) * Gn(-0.2, 0.5, x) }, { amp: 5e-3, lam: 0.12, k: -a, warp: 1, wf: 6, sharp: 1.8, mask: (p) => Gn(r + 0.07, r + 0.14, p) * Gn(0.7, 0.62, p) }, { amp: 75e-4, lam: 0.027, k: 0, warp: 1.1, sharp: 1.3, mask: (p) => Gn(0.63, 0.7, p) * Gn(0.785, 0.765, p) }], 11 + i * 5.3), c = [...bc(-0.075, 0.06, 0.027), ...bc(0.078, 0.33, 0.0194), ...bc(0.345, 0.54, 0.0139), ...bc(0.556, 0.665, 0.0218), ...bc(0.68, 0.788, 0.0135)];
-    const segments = 26, h = Jg(MH, c, segments, { side: a, seam: i ? Math.PI : 0, disp: l });
-    const f = (p, x, g, b) => {
-      let v = h.s[b], y = 0.28 * d2(v - r, 0.07) * Gn(-0.02, 0.05, g) + 0.22 * Gn(0.6, 0.78, v) + 0.1 * (oy.fbm(v * 9 + i * 7, p * 30, 2) - 0.5);
-      return n(16777215, t.dust, ny(y, 0, 0.5));
-    }, u = i ? Au.legR : Au.legL, d = h.s, m = o2.count;
-    o2.add(h, { color: f, camo: 1, surf: 0,
-      rough: .9, ao: s(h), m: u, weights: (p, x, g, b, v) => FR(d[v], i, b) });
-    np(o2, m, 0, segments, { dir: [0, 1, 0], depth: 0.03, color: 16777215, opts: { camo: 1, rough: 0.9 } });
+  for (let leg = 0; leg < 2; leg++) {
+    let side = leg ? 1 : -1, knee = THIGH, wrinkle = clothWrinkle([{ amp: 75e-4, lam: 0.034, k: 0, warp: 0.9, sharp: 1.4, mask: (s, cos) => gaussian(s - knee, 0.085) * (0.25 + 0.75 * smoothEdge(0.25, -0.5, cos)) }, { amp: 5e-3, lam: 0.03, k: 0, warp: 0.7, mask: (s, cos) => gaussian(s - (knee - 0.1), 0.045) * smoothEdge(0, 0.6, cos) }, { amp: 55e-4, lam: 0.15, k: side, warp: 1.1, wf: 6, sharp: 2, mask: (s) => smoothEdge(0.03, 0.12, s) * smoothEdge(knee - 0.04, knee - 0.14, s) }, { amp: 6e-3, lam: 0.05, k: -2 * side, warp: 0.6, mask: (s, cos, sin) => smoothEdge(-0.05, 0.02, s) * smoothEdge(0.17, 0.08, s) * smoothEdge(-0.2, 0.5, cos) }, { amp: 5e-3, lam: 0.12, k: -side, warp: 1, wf: 6, sharp: 1.8, mask: (s) => smoothEdge(knee + 0.07, knee + 0.14, s) * smoothEdge(0.7, 0.62, s) }, { amp: 75e-4, lam: 0.027, k: 0, warp: 1.1, sharp: 1.3, mask: (s) => smoothEdge(0.63, 0.7, s) * smoothEdge(0.785, 0.765, s) }], 11 + leg * 5.3), heights = [...subdivide(-0.075, 0.06, 0.027), ...subdivide(0.078, 0.33, 0.0194), ...subdivide(0.345, 0.54, 0.0139), ...subdivide(0.556, 0.665, 0.0218), ...subdivide(0.68, 0.788, 0.0135)];
+    const segments = 26, mesh = sweepSection(legSpline, heights, segments, { side: side, seam: leg ? Math.PI : 0, disp: wrinkle });
+    const vertexColor = (px, py, pz, index) => {
+      let s = mesh.s[index], dust = 0.28 * gaussian(s - knee, 0.07) * smoothEdge(-0.02, 0.05, pz) + 0.22 * smoothEdge(0.6, 0.78, s) + 0.1 * (clothNoise.fbm(s * 9 + leg * 7, px * 30, 2) - 0.5);
+      return blendHex(16777215, colors.dust, clampNum(dust, 0, 0.5));
+    }, frame = leg ? LIMB_FRAMES.legR : LIMB_FRAMES.legL, heightList = mesh.s, base = builder.count;
+    builder.add(mesh, { color: vertexColor, camo: 1, surf: 0,
+      rough: .9, ao: shadeByFold(mesh), m: frame, weights: (px, py, pz, skin, index) => legSkin(heightList[index], leg, skin) });
+    queueCap(builder, base, 0, segments, { dir: [0, 1, 0], depth: 0.03, color: 16777215, opts: { camo: 1, rough: 0.9 } });
   }
-  for (let i = 0; i < 2; i++) {
-    let a = i ? 1 : -1, r = Ca, l = sy([{ amp: 6e-3, lam: 0.03, k: 0, warp: 0.9, sharp: 1.4, mask: (d, m) => d2(d - r, 0.07) * (0.3 + 0.7 * Gn(-0.3, 0.5, m)) }, { amp: 45e-4, lam: 0.11, k: a, warp: 1, wf: 7, sharp: 1.9, mask: (d) => Gn(0.04, 0.1, d) * Gn(r - 0.03, r - 0.1, d) }, { amp: 4e-3, lam: 0.09, k: -a, warp: 1, wf: 7, sharp: 1.8, mask: (d) => Gn(r + 0.05, r + 0.1, d) * Gn(0.5, 0.44, d) }, { amp: 5e-3, lam: 0.024, k: 0, warp: 1, mask: (d) => Gn(0.44, 0.48, d) * Gn(0.545, 0.525, d) }, { amp: 5e-3, lam: 0.04, k: 2 * a, warp: 0.7, mask: (d) => Gn(-0.05, 0, d) * Gn(0.09, 0.03, d) }], 23 + i * 3.7), c = [...bc(-0.055, 0.06, 0.0192), ...bc(0.076, 0.22, 0.018), ...bc(0.232, 0.37, 0.0125), ...bc(0.384, 0.545, 0.0161)];
-    const h = Jg(wH, c, 20, { side: a, seam: i ? Math.PI : 0, disp: l }), f = h.s, u = (d, m, p, x) => n(16777215, t.dust, ny(0.22 * d2(f[x] - r, 0.06) * Gn(-0.01, -0.04, p) + 0.08 * (oy.fbm(f[x] * 11 + i * 3, d * 40, 2) - 0.5), 0, 0.4));
-    o2.add(h, { color: u, camo: 1, surf: 0, rough: .9, ao: s(h), m: i ? Au.armR : Au.armL, weights: (d, m, p, x, g) => OR(f[g], i, x) });
-  }
-  {
-    let i = (r, l) => {
-      let c = -Math.sin(l), h = Math.abs(Math.cos(l)), f = Math.max(c, 0), u = 0.021 * d2(r - 1.668, 0.021) * Math.pow(f, 14);
-      return u += 4e-3 * d2(r - 1.642, 0.012) * Math.pow(f, 6), u += 6e-3 * d2(r - 1.612, 0.016) * Math.pow(f, 5), u -= 8e-3 * d2(r - 1.694, 0.016) * Math.pow(f, 2) * Gn(0.25, 0.6, h) * Gn(0.95, 0.7, h), u += 4e-3 * d2(r - 1.68, 0.03) * Gn(0.2, 0.7, f) * Gn(0.2, 0.6, h), u += (oy.fbm(r * 40, l * 3, 2, 0) - 0.5) * 2e-3, u += 18e-4 * Math.sin(r * 160 + h * 14) * d2(r - 1.63, 0.03) * Gn(0.2, 0.8, f), u;
-    }, a = Jg(yH, [...bc(1.56, 1.6, 0.02), ...bc(1.608, 1.7, 92e-4), ...bc(1.715, 1.808, 0.0155)], 30, { torso: true, seam: Math.PI / 2, disp: i });
-    o2.add(a, { fp: 1, color: t.mask, camo: 0, surf: 0, rough: 0.88, nrm: 0.8, weights: (r, l, c, h) => vc(h, Ve.neck, Ve.head, yc(1.575, 1.61, l)) });
+  for (let arm = 0; arm < 2; arm++) {
+    let side = arm ? 1 : -1, elbow = UPPER_ARM, wrinkle = clothWrinkle([{ amp: 6e-3, lam: 0.03, k: 0, warp: 0.9, sharp: 1.4, mask: (s, cos) => gaussian(s - elbow, 0.07) * (0.3 + 0.7 * smoothEdge(-0.3, 0.5, cos)) }, { amp: 45e-4, lam: 0.11, k: side, warp: 1, wf: 7, sharp: 1.9, mask: (s) => smoothEdge(0.04, 0.1, s) * smoothEdge(elbow - 0.03, elbow - 0.1, s) }, { amp: 4e-3, lam: 0.09, k: -side, warp: 1, wf: 7, sharp: 1.8, mask: (s) => smoothEdge(elbow + 0.05, elbow + 0.1, s) * smoothEdge(0.5, 0.44, s) }, { amp: 5e-3, lam: 0.024, k: 0, warp: 1, mask: (s) => smoothEdge(0.44, 0.48, s) * smoothEdge(0.545, 0.525, s) }, { amp: 5e-3, lam: 0.04, k: 2 * side, warp: 0.7, mask: (s) => smoothEdge(-0.05, 0, s) * smoothEdge(0.09, 0.03, s) }], 23 + arm * 3.7), heights = [...subdivide(-0.055, 0.06, 0.0192), ...subdivide(0.076, 0.22, 0.018), ...subdivide(0.232, 0.37, 0.0125), ...subdivide(0.384, 0.545, 0.0161)];
+    const mesh = sweepSection(armSpline, heights, 20, { side: side, seam: arm ? Math.PI : 0, disp: wrinkle }), heightList = mesh.s, dustColor = (px, py, pz, index) => blendHex(16777215, colors.dust, clampNum(0.22 * gaussian(heightList[index] - elbow, 0.06) * smoothEdge(-0.01, -0.04, pz) + 0.08 * (clothNoise.fbm(heightList[index] * 11 + arm * 3, px * 40, 2) - 0.5), 0, 0.4));
+    builder.add(mesh, { color: dustColor, camo: 1, surf: 0, rough: .9, ao: shadeByFold(mesh), m: arm ? LIMB_FRAMES.armR : LIMB_FRAMES.armL, weights: (px, py, pz, skin, index) => armSkin(heightList[index], arm, skin) });
   }
   {
-    let i = [[1.5, 6e-3, 0.086, 0.078, 0.09, 2], [1.522, 4e-3, 0.098, 0.09, 0.108, 2], [1.552, 2e-3, 0.096, 0.09, 0.11, 2], [1.582, 0, 0.086, 0.084, 0.102, 2], [1.606, -2e-3, 0.076, 0.076, 0.094, 2], [1.622, -4e-3, 0.066, 0.068, 0.084, 2]], a = sy([{ amp: 0.011, lam: 0.034, k: 1, warp: 1.5, wf: 14, sharp: 1.3, mask: () => 1 }, { amp: 6e-3, lam: 0.021, k: -2, warp: 1.2, wf: 20, mask: () => 1 }], 41), r = Jg(l2(i), bc(1.5, 1.622, 87e-4), 34, { torso: true, seam: Math.PI / 2, disp: a });
-    o2.add(r, { fp: 1, color: t.gaiter, camo: 0.55, surf: 0, rough: 0.95, ao: s(r, 22), weights: (l, c, h, f) => {
-      vc(f, Ve.chest, Ve.neck, yc(1.55, 1.64, c));
+    let facialRelief = (y, angle) => {
+      let front = -Math.sin(angle), sideness = Math.abs(Math.cos(angle)), forward = Math.max(front, 0), offset = 0.021 * gaussian(y - 1.668, 0.021) * Math.pow(forward, 14);
+      return offset += 4e-3 * gaussian(y - 1.642, 0.012) * Math.pow(forward, 6), offset += 6e-3 * gaussian(y - 1.612, 0.016) * Math.pow(forward, 5), offset -= 8e-3 * gaussian(y - 1.694, 0.016) * Math.pow(forward, 2) * smoothEdge(0.25, 0.6, sideness) * smoothEdge(0.95, 0.7, sideness), offset += 4e-3 * gaussian(y - 1.68, 0.03) * smoothEdge(0.2, 0.7, forward) * smoothEdge(0.2, 0.6, sideness), offset += (clothNoise.fbm(y * 40, angle * 3, 2, 0) - 0.5) * 2e-3, offset += 18e-4 * Math.sin(y * 160 + sideness * 14) * gaussian(y - 1.63, 0.03) * smoothEdge(0.2, 0.8, forward), offset;
+    }, mesh = sweepSection(headSpline, [...subdivide(1.56, 1.6, 0.02), ...subdivide(1.608, 1.7, 92e-4), ...subdivide(1.715, 1.808, 0.0155)], 30, { torso: true, seam: Math.PI / 2, disp: facialRelief });
+    builder.add(mesh, { fp: 1, color: colors.mask, camo: 0, surf: 0, rough: 0.88, nrm: 0.8, weights: (px, py, pz, skin) => setSkinPair(skin, BONE.neck, BONE.head, rampStep(1.575, 1.61, py)) });
+  }
+  {
+    let rows = [[1.5, 6e-3, 0.086, 0.078, 0.09, 2], [1.522, 4e-3, 0.098, 0.09, 0.108, 2], [1.552, 2e-3, 0.096, 0.09, 0.11, 2], [1.582, 0, 0.086, 0.084, 0.102, 2], [1.606, -2e-3, 0.076, 0.076, 0.094, 2], [1.622, -4e-3, 0.066, 0.068, 0.084, 2]], wrinkle = clothWrinkle([{ amp: 0.011, lam: 0.034, k: 1, warp: 1.5, wf: 14, sharp: 1.3, mask: () => 1 }, { amp: 6e-3, lam: 0.021, k: -2, warp: 1.2, wf: 20, mask: () => 1 }], 41), mesh = sweepSection(makeSplineTable(rows), subdivide(1.5, 1.622, 87e-4), 34, { torso: true, seam: Math.PI / 2, disp: wrinkle });
+    builder.add(mesh, { fp: 1, color: colors.gaiter, camo: 0.55, surf: 0, rough: 0.95, ao: shadeByFold(mesh, 22), weights: (px, py, pz, skin) => {
+      setSkinPair(skin, BONE.chest, BONE.neck, rampStep(1.55, 1.64, py));
     } });
   }
 }
-var Ze = (o2) => o2 * Math.PI / 180, Bt = (o2, t, e) => new THREE.Vector3(o2, t, e), Gt = (o2, t, e) => new THREE.Vector3(o2, t, -e), C1 = false, p4 = new THREE.Matrix4(), hr0 = new THREE.Quaternion(), fr0 = new THREE.Vector3(), ur0 = new THREE.Vector3(0, 1, 0);
-function Qe(o2) {
-  o2.index && (o2 = o2.toNonIndexed()), o2.attributes.normal || o2.computeVertexNormals();
-  let t = o2.attributes.position.count;
-  o2.attributes.uv || o2.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(t * 2), 2));
-  for (let e of Object.keys(o2.attributes)) e !== "position" && e !== "normal" && e !== "uv" && e !== "color" && o2.deleteAttribute(e);
-  return o2.attributes.color || o2.setAttribute("color", new THREE.BufferAttribute(new Float32Array(t * 3).fill(1), 3)), o2.clearGroups(), o2;
+var toRadians = (degrees) => degrees * Math.PI / 180, vec3 = (x, y, z) => new THREE.Vector3(x, y, z), vec3Forward = (x, y, z) => new THREE.Vector3(x, y, -z), LOW_DETAIL = false, extrudeMatrix = new THREE.Matrix4(), quatSpare = new THREE.Quaternion(), vectorSpareA = new THREE.Vector3(), vectorSpareB = new THREE.Vector3(0, 1, 0);
+function standardAttributes(geometry) {
+  geometry.index && (geometry = geometry.toNonIndexed()), geometry.attributes.normal || geometry.computeVertexNormals();
+  let count = geometry.attributes.position.count;
+  geometry.attributes.uv || geometry.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  for (let key of Object.keys(geometry.attributes)) key !== "position" && key !== "normal" && key !== "uv" && key !== "color" && geometry.deleteAttribute(key);
+  return geometry.attributes.color || geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3)), geometry.clearGroups(), geometry;
 }
-var KH = (o2) => {
-  let t = 0;
-  for (let e = 0; e < o2.length; e++) {
-    let s = o2[e], n = o2[(e + 1) % o2.length];
-    t += s[0] * n[1] - n[0] * s[1];
+var signedArea = (points) => {
+  let area = 0;
+  for (let index = 0; index < points.length; index++) {
+    let point = points[index], next = points[(index + 1) % points.length];
+    area += point[0] * next[1] - next[0] * point[1];
   }
-  return t;
+  return area;
 };
-function XH(o2, t) {
-  let e = t.length;
-  for (let s = 0; s < e; s++) {
-    let n = t[s], i = t[(s + e - 1) % e], a = t[(s + 1) % e], r = C1 && (n[2] || 0) < 8e-3 ? 0 : n[2] || 0;
-    if (r > 0) {
-      let l = Math.hypot(i[0] - n[0], i[1] - n[1]), c = Math.hypot(a[0] - n[0], a[1] - n[1]), h = Math.min(r, l * 0.48), f = Math.min(r, c * 0.48), u = n[0] + (i[0] - n[0]) * h / l, d = n[1] + (i[1] - n[1]) * h / l, m = n[0] + (a[0] - n[0]) * f / c, p = n[1] + (a[1] - n[1]) * f / c;
-      s === 0 ? o2.moveTo(u, d) : o2.lineTo(u, d), o2.quadraticCurveTo(n[0], n[1], m, p);
-    } else s === 0 ? o2.moveTo(n[0], n[1]) : o2.lineTo(n[0], n[1]);
+function traceRounded(path, points) {
+  let count = points.length;
+  for (let index = 0; index < count; index++) {
+    let point = points[index], prev = points[(index + count - 1) % count], next = points[(index + 1) % count], radius = LOW_DETAIL && (point[2] || 0) < 8e-3 ? 0 : point[2] || 0;
+    if (radius > 0) {
+      let lenPrev = Math.hypot(prev[0] - point[0], prev[1] - point[1]), lenNext = Math.hypot(next[0] - point[0], next[1] - point[1]), cutPrev = Math.min(radius, lenPrev * 0.48), cutNext = Math.min(radius, lenNext * 0.48), inX = point[0] + (prev[0] - point[0]) * cutPrev / lenPrev, inY = point[1] + (prev[1] - point[1]) * cutPrev / lenPrev, outX = point[0] + (next[0] - point[0]) * cutNext / lenNext, outY = point[1] + (next[1] - point[1]) * cutNext / lenNext;
+      index === 0 ? path.moveTo(inX, inY) : path.lineTo(inX, inY), path.quadraticCurveTo(point[0], point[1], outX, outY);
+    } else index === 0 ? path.moveTo(point[0], point[1]) : path.lineTo(point[0], point[1]);
   }
-  o2.closePath();
+  path.closePath();
 }
-function PQ(o2, t) {
-  KH(o2) < 0 && (o2 = o2.slice().reverse());
-  let e = new THREE.Shape();
-  if (XH(e, o2), t) for (let s of t) {
-    KH(s) > 0 && (s = s.slice().reverse());
-    let n = new THREE.Path();
-    XH(n, s), e.holes.push(n);
+function makeShape(points, holes) {
+  signedArea(points) < 0 && (points = points.slice().reverse());
+  let shape = new THREE.Shape();
+  if (traceRounded(shape, points), holes) for (let hole of holes) {
+    signedArea(hole) > 0 && (hole = hole.slice().reverse());
+    let path = new THREE.Path();
+    traceRounded(path, hole), shape.holes.push(path);
   }
-  return e;
+  return shape;
 }
-function zQ(o2) {
-  let t = o2.attributes.position, e = t.count, s = new Float32Array(e * 3).fill(1), n = new THREE.Vector3(), i = new THREE.Vector3(), a = new THREE.Vector3();
-  for (let r = 0; r < e; r += 3) {
-    n.fromBufferAttribute(t, r), i.fromBufferAttribute(t, r + 1), a.fromBufferAttribute(t, r + 2), i.sub(n), a.sub(n), i.cross(a);
-    let l = i.length();
-    if (l < 1e-12) continue;
-    let c = Math.abs(i.z / l);
-    c > 0.12 && c < 0.985 && s.fill(2, r * 3, r * 3 + 9);
+function tagBevelFaces(geometry) {
+  let position = geometry.attributes.position, count = position.count, colors = new Float32Array(count * 3).fill(1), pa = new THREE.Vector3(), pb = new THREE.Vector3(), pc = new THREE.Vector3();
+  for (let index = 0; index < count; index += 3) {
+    pa.fromBufferAttribute(position, index), pb.fromBufferAttribute(position, index + 1), pc.fromBufferAttribute(position, index + 2), pb.sub(pa), pc.sub(pa), pb.cross(pc);
+    let length = pb.length();
+    if (length < 1e-12) continue;
+    let facing = Math.abs(pb.z / length);
+    facing > 0.12 && facing < 0.985 && colors.fill(2, index * 3, index * 3 + 9);
   }
-  o2.setAttribute("color", new THREE.BufferAttribute(s, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 }
-function bp(o2, t, e) {
-  let s = C1 ? 0 : Math.min(e.b ?? 8e-4, t * 0.45), n = new THREE.ExtrudeGeometry(PQ(o2, C1 && !e.keepHoles ? null : e.holes), { depth: t - 2 * s, steps: 1, curveSegments: C1 ? 1 : e.cs ?? 4, bevelEnabled: s > 0, bevelThickness: s, bevelSize: s, bevelOffset: -s, bevelSegments: e.bs ?? 1 });
-  return s > 0 && zQ(n), e.soft && !C1 && (n = th(n, e.soft === true ? 0.85 : e.soft)), n.userData.b = s, n.userData.depth = t - 2 * s, n;
+function extrudeShape(points, depth, options) {
+  let bevel = LOW_DETAIL ? 0 : Math.min(options.b ?? 8e-4, depth * 0.45), geometry = new THREE.ExtrudeGeometry(makeShape(points, LOW_DETAIL && !options.keepHoles ? null : options.holes), { depth: depth - 2 * bevel, steps: 1, curveSegments: LOW_DETAIL ? 1 : options.cs ?? 4, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: options.bs ?? 1 });
+  return bevel > 0 && tagBevelFaces(geometry), options.soft && !LOW_DETAIL && (geometry = creaseNormals(geometry, options.soft === true ? 0.85 : options.soft)), geometry.userData.b = bevel, geometry.userData.depth = depth - 2 * bevel, geometry;
 }
-function us(o2, t, e = {}) {
-  let s = bp(o2, t, e);
-  return p4.set(0, 0, 1, (e.x || 0) - s.userData.depth / 2, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1), Qe(s.applyMatrix4(p4));
+function sidePlate(points, width, options = {}) {
+  let geometry = extrudeShape(points, width, options);
+  return extrudeMatrix.set(0, 0, 1, (options.x || 0) - geometry.userData.depth / 2, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1), standardAttributes(geometry.applyMatrix4(extrudeMatrix));
 }
-function si(o2, t, e = {}) {
-  let s = (i) => i.map((a) => [-a[0], a[1], a[2]]), n = bp(s(o2), t, { ...e, holes: e.holes ? e.holes.map(s) : null });
-  if (p4.set(-1, 0, 0, e.x || 0, 0, 1, 0, e.y || 0, 0, 0, -1, -((e.u || 0) + n.userData.b), 0, 0, 0, 1), e.swapUV) {
-    let i = n.attributes.uv;
-    for (let a = 0; a < i.count; a++) i.setXY(a, i.getY(a), i.getX(a));
+function frontPlate(points, depth, options = {}) {
+  let mirrorX = (list) => list.map((point) => [-point[0], point[1], point[2]]), geometry = extrudeShape(mirrorX(points), depth, { ...options, holes: options.holes ? options.holes.map(mirrorX) : null });
+  if (extrudeMatrix.set(-1, 0, 0, options.x || 0, 0, 1, 0, options.y || 0, 0, 0, -1, -((options.u || 0) + geometry.userData.b), 0, 0, 0, 1), options.swapUV) {
+    let uvs = geometry.attributes.uv;
+    for (let index = 0; index < uvs.count; index++) uvs.setXY(index, uvs.getY(index), uvs.getX(index));
   }
-  return Qe(n.applyMatrix4(p4));
+  return standardAttributes(geometry.applyMatrix4(extrudeMatrix));
 }
-function jc(o2, t, e = {}) {
-  let s = bp(o2, t, e);
-  return p4.set(1, 0, 0, 0, 0, 0, 1, (e.y || 0) + s.userData.b, 0, -1, 0, 0, 0, 0, 0, 1), Qe(s.applyMatrix4(p4));
+function topPlate(points, depth, options = {}) {
+  let geometry = extrudeShape(points, depth, options);
+  return extrudeMatrix.set(1, 0, 0, 0, 0, 0, 1, (options.y || 0) + geometry.userData.b, 0, -1, 0, 0, 0, 0, 0, 1), standardAttributes(geometry.applyMatrix4(extrudeMatrix));
 }
-var Hs = Math.PI / 180, Pn = Math.PI * 2, nF = new THREE.Quaternion(), JH = new THREE.Euler(), DQ = new THREE.Vector3(), IQ = new THREE.Matrix4(), tF = new THREE.Vector3(), by = new THREE.Vector3(), yy = new THREE.Vector3(), HQ = new THREE.Vector3(0, 0, -1), wr = (o2, t, e = {}) => us(o2, t, { b: 0.5, ...e }), jo = (o2, t, e = {}) => si(o2, t, { b: 0.5, ...e }), oF = (o2, t, e = {}) => jc(o2, t, { b: 0.5, ...e }), gl = (o2, t, e = 0, s = 0, n = 0) => [[s - o2 / 2, n - t / 2, e], [s + o2 / 2, n - t / 2, e], [s + o2 / 2, n + t / 2, e], [s - o2 / 2, n + t / 2, e]], yh = (o2, t, e = 0, s = 0, n = 0) => Array.from({ length: o2 }, (i, a) => [s + Math.cos(e + a / o2 * Pn) * t, n + Math.sin(e + a / o2 * Pn) * t]);
-function b4(o2, t, e) {
-  return e && (JH.set(e[0] * Hs, e[1] * Hs, e[2] * Hs, "XYZ"), o2.applyQuaternion(nF.setFromEuler(JH))), t && o2.translate(t[0], t[1], -t[2]), o2;
+var DEG = Math.PI / 180, FULL_TURN = Math.PI * 2, partQuaternion = new THREE.Quaternion(), partEuler = new THREE.Euler(), partDirection = new THREE.Vector3(), basisMatrix = new THREE.Matrix4(), basisX = new THREE.Vector3(), basisY = new THREE.Vector3(), basisZ = new THREE.Vector3(), FORWARD = new THREE.Vector3(0, 0, -1), softSidePlate = (points, depth, options = {}) => sidePlate(points, depth, { b: 0.5, ...options }), softFrontPlate = (points, depth, options = {}) => frontPlate(points, depth, { b: 0.5, ...options }), softTopPlate = (points, depth, options = {}) => topPlate(points, depth, { b: 0.5, ...options }), rectPoints = (width, height, radius = 0, cx = 0, cy = 0) => [[cx - width / 2, cy - height / 2, radius], [cx + width / 2, cy - height / 2, radius], [cx + width / 2, cy + height / 2, radius], [cx - width / 2, cy + height / 2, radius]], circlePoints = (count, radius, phase = 0, cx = 0, cy = 0) => Array.from({ length: count }, (unused, index) => [cx + Math.cos(phase + index / count * FULL_TURN) * radius, cy + Math.sin(phase + index / count * FULL_TURN) * radius]);
+function movePart(geometry, position, eulerDeg) {
+  return eulerDeg && (partEuler.set(eulerDeg[0] * DEG, eulerDeg[1] * DEG, eulerDeg[2] * DEG, "XYZ"), geometry.applyQuaternion(partQuaternion.setFromEuler(partEuler))), position && geometry.translate(position[0], position[1], -position[2]), geometry;
 }
-var FQ = { "x+": [1, 0, 0], "x-": [-1, 0, 0], "y+": [0, 1, 0], "y-": [0, -1, 0], "u+": [0, 0, -1], "u-": [0, 0, 1] };
-function _c(o2, t, e) {
-  let s = typeof t == "string" ? FQ[t] : t;
-  return o2.applyQuaternion(nF.setFromUnitVectors(HQ, DQ.set(s[0], s[1], s[2]).normalize())), e && o2.translate(e[0], e[1], -e[2]), o2;
+var AXIS_VECTORS = { "x+": [1, 0, 0], "x-": [-1, 0, 0], "y+": [0, 1, 0], "y-": [0, -1, 0], "u+": [0, 0, -1], "u-": [0, 0, 1] };
+function aimAlong(geometry, axis, position) {
+  let vector = typeof axis == "string" ? AXIS_VECTORS[axis] : axis;
+  return geometry.applyQuaternion(partQuaternion.setFromUnitVectors(FORWARD, partDirection.set(vector[0], vector[1], vector[2]).normalize())), position && geometry.translate(position[0], position[1], -position[2]), geometry;
 }
-var OQ = { L: [[-1, 0, 0], [0, 1, 0]], R: [[1, 0, 0], [0, 1, 0]], T: [[0, 1, 0], [0, 0, -1]], B: [[0, 0, 1], [0, 1, 0]], F: [[0, 0, -1], [0, 1, 0]], D: [[0, -1, 0], [0, 0, -1]] };
-function Ie(o2, t, e, s = 0) {
-  let [n, i] = typeof e == "string" ? OQ[e] : e;
-  return yy.set(n[0], n[1], n[2]).normalize(), by.set(i[0], i[1], i[2]), by.addScaledVector(yy, -by.dot(yy)).normalize(), tF.crossVectors(by, yy), s && o2.rotateZ(s * Hs), o2.applyMatrix4(IQ.makeBasis(tF, by, yy)), t && o2.translate(t[0], t[1], -t[2]), o2;
+var FACE_AXES = { L: [[-1, 0, 0], [0, 1, 0]], R: [[1, 0, 0], [0, 1, 0]], T: [[0, 1, 0], [0, 0, -1]], B: [[0, 0, 1], [0, 1, 0]], F: [[0, 0, -1], [0, 1, 0]], D: [[0, -1, 0], [0, 0, -1]] };
+function orientToFace(geometry, position, face, roll = 0) {
+  let [normal, up] = typeof face == "string" ? FACE_AXES[face] : face;
+  return basisZ.set(normal[0], normal[1], normal[2]).normalize(), basisY.set(up[0], up[1], up[2]), basisY.addScaledVector(basisZ, -basisY.dot(basisZ)).normalize(), basisX.crossVectors(basisY, basisZ), roll && geometry.rotateZ(roll * DEG), geometry.applyMatrix4(basisMatrix.makeBasis(basisX, basisY, basisZ)), position && geometry.translate(position[0], position[1], -position[2]), geometry;
 }
-var tA = [0, 0], $c = class {
+var ZERO_UV = [0, 0], TriBuilder = class {
   constructor() {
     this.p = [], this.n = [], this.t = [], this.c = [];
   }
-  tri(t, e, s, n, i, a = 1) {
-    let r = e[0] - t[0], l = e[1] - t[1], c = e[2] - t[2], h = s[0] - t[0], f = s[1] - t[1], u = s[2] - t[2], d = l * u - c * f, m = c * h - r * u, p = r * f - l * h, x = Math.hypot(d, m, p);
-    if (x < 1e-7) return;
-    this.p.push(t[0], t[1], t[2], e[0], e[1], e[2], s[0], s[1], s[2]), n ? this.n.push(n[0][0], n[0][1], n[0][2], n[1][0], n[1][1], n[1][2], n[2][0], n[2][1], n[2][2]) : (d /= x, m /= x, p /= x, this.n.push(d, m, p, d, m, p, d, m, p));
-    let g = i ? i[0] : tA, b = i ? i[1] : tA, v = i ? i[2] : tA;
-    this.t.push(g[0], g[1], b[0], b[1], v[0], v[1]), this.c.push(a, a, a, a, a, a, a, a, a);
+  tri(pa, pb, pc, normals, uvs, shade = 1) {
+    let e1x = pb[0] - pa[0], e1y = pb[1] - pa[1], e1z = pb[2] - pa[2], e2x = pc[0] - pa[0], e2y = pc[1] - pa[1], e2z = pc[2] - pa[2], nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x, length = Math.hypot(nx, ny, nz);
+    if (length < 1e-7) return;
+    this.p.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], pc[0], pc[1], pc[2]), normals ? this.n.push(normals[0][0], normals[0][1], normals[0][2], normals[1][0], normals[1][1], normals[1][2], normals[2][0], normals[2][1], normals[2][2]) : (nx /= length, ny /= length, nz /= length, this.n.push(nx, ny, nz, nx, ny, nz, nx, ny, nz));
+    let uvA = uvs ? uvs[0] : ZERO_UV, uvB = uvs ? uvs[1] : ZERO_UV, uvC = uvs ? uvs[2] : ZERO_UV;
+    this.t.push(uvA[0], uvA[1], uvB[0], uvB[1], uvC[0], uvC[1]), this.c.push(shade, shade, shade, shade, shade, shade, shade, shade, shade);
   }
-  quad(t, e, s, n, i, a, r = 1) {
-    this.tri(t, e, n, i && [i[0], i[1], i[3]], a && [a[0], a[1], a[3]], r), this.tri(e, s, n, i && [i[1], i[2], i[3]], a && [a[1], a[2], a[3]], r);
+  quad(pa, pb, pc, pd, normals, uvs, shade = 1) {
+    this.tri(pa, pb, pd, normals && [normals[0], normals[1], normals[3]], uvs && [uvs[0], uvs[1], uvs[3]], shade), this.tri(pb, pc, pd, normals && [normals[1], normals[2], normals[3]], uvs && [uvs[1], uvs[2], uvs[3]], shade);
   }
-  quadFacing(t, e, s, n, i, a = 1, r = false) {
-    let l = e[0] - t[0], c = e[1] - t[1], h = e[2] - t[2], f = n[0] - t[0], u = n[1] - t[1], d = n[2] - t[2], m = c * d - h * u, p = h * f - l * d, x = l * u - c * f;
-    m * (i[0] - t[0]) + p * (i[1] - t[1]) + x * (i[2] - t[2]) >= 0 !== r ? this.quad(t, e, s, n, null, null, a) : this.quad(t, n, s, e, null, null, a);
+  quadFacing(pa, pb, pc, pd, outward, shade = 1, flip = false) {
+    let e1x = pb[0] - pa[0], e1y = pb[1] - pa[1], e1z = pb[2] - pa[2], e2x = pd[0] - pa[0], e2y = pd[1] - pa[1], e2z = pd[2] - pa[2], nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+    nx * (outward[0] - pa[0]) + ny * (outward[1] - pa[1]) + nz * (outward[2] - pa[2]) >= 0 !== flip ? this.quad(pa, pb, pc, pd, null, null, shade) : this.quad(pa, pd, pc, pb, null, null, shade);
   }
   geo() {
-    let t = new THREE.BufferGeometry();
-    return t.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.p), 3)), t.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(this.n), 3)), t.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(this.t), 2)), t.setAttribute("color", new THREE.BufferAttribute(new Float32Array(this.c), 3)), t;
+    let geometry = new THREE.BufferGeometry();
+    return geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.p), 3)), geometry.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(this.n), 3)), geometry.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(this.t), 2)), geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(this.c), 3)), geometry;
   }
 };
-function cn(o2, t = {}) {
-  let e = t.flute || null, s = e ? e.trap ? [0, 0, 1, 1] : [0, 1] : [0], n = e ? e.n * s.length : t.seg || 24, i = o2.length, a = Math.cos((t.crease ?? 32) * Hs), r = [];
-  for (let p = 0; p < i - 1; p++) {
-    let x = o2[p + 1][0] - o2[p][0], g = o2[p + 1][1] - o2[p][1], b = Math.hypot(x, g) || 1;
-    r.push([-g / b, x / b]);
+function latheMesh(profile, options = {}) {
+  let flute = options.flute || null, fluteShape = flute ? flute.trap ? [0, 0, 1, 1] : [0, 1] : [0], segments = flute ? flute.n * fluteShape.length : options.seg || 24, count = profile.length, creaseCos = Math.cos((options.crease ?? 32) * DEG), normals = [];
+  for (let index = 0; index < count - 1; index++) {
+    let dz = profile[index + 1][0] - profile[index][0], dr = profile[index + 1][1] - profile[index][1], length = Math.hypot(dz, dr) || 1;
+    normals.push([-dr / length, dz / length]);
   }
-  let l = 0;
-  for (let p of o2) l = Math.max(l, p[1]);
-  let c = new $c(), h = t.x || 0, f = t.y || 0, u = (p, x) => {
-    let g = o2[p], b = Math.max(0, g[1] - (g[3] || 0) * s[x % s.length]), v = x / n * Pn;
-    return [h + b * Math.cos(v), f + b * Math.sin(v), -g[0]];
-  }, d = (p, x) => {
-    let g = p[0] + x[0], b = p[1] + x[1], v = Math.hypot(g, b) || 1;
-    return [g / v, b / v];
-  }, m = 0;
-  for (let p = 0; p < i - 1; p++) {
-    let x = o2[p], g = o2[p + 1], b = Math.hypot(g[0] - x[0], g[1] - x[1]), v = e && ((x[3] || 0) > 0 || (g[3] || 0) > 0), y = r[p], M = r[p];
-    p > 0 && r[p - 1][0] * r[p][0] + r[p - 1][1] * r[p][1] > a && (y = d(r[p - 1], r[p])), p < i - 2 && r[p + 1][0] * r[p][0] + r[p + 1][1] * r[p][1] > a && (M = d(r[p + 1], r[p]));
-    for (let w = 0; w < n; w++) {
-      let T = u(p, w), S = u(p + 1, w), E = u(p + 1, w + 1), _ = u(p, w + 1), R = w / n * Pn, C = (w + 1) / n * Pn, L = [[R * l, m], [R * l, m + b], [C * l, m + b], [C * l, m]], A = g[2] ? 2 : 1, O = null;
-      if (v) e.wear && s[w % s.length] === 0 && s[(w + 1) % s.length] === 0 && (A = 2);
-      else if (!t.flat) {
-        let H = Math.cos(R), F = Math.sin(R), P = Math.cos(C), z = Math.sin(C);
-        O = [[y[1] * H, y[1] * F, -y[0]], [M[1] * H, M[1] * F, -M[0]], [M[1] * P, M[1] * z, -M[0]], [y[1] * P, y[1] * z, -y[0]]];
+  let maxRadius = 0;
+  for (let point of profile) maxRadius = Math.max(maxRadius, point[1]);
+  let builder = new TriBuilder(), centerX = options.x || 0, centerY = options.y || 0, pointAt = (ring, seg) => {
+    let point = profile[ring], radius = Math.max(0, point[1] - (point[3] || 0) * fluteShape[seg % fluteShape.length]), angle = seg / segments * FULL_TURN;
+    return [centerX + radius * Math.cos(angle), centerY + radius * Math.sin(angle), -point[0]];
+  }, averageNormal = (normalA, normalB) => {
+    let nx = normalA[0] + normalB[0], ny = normalA[1] + normalB[1], length = Math.hypot(nx, ny) || 1;
+    return [nx / length, ny / length];
+  }, run = 0;
+  for (let ring = 0; ring < count - 1; ring++) {
+    let point = profile[ring], next = profile[ring + 1], length = Math.hypot(next[0] - point[0], next[1] - point[1]), v = flute && ((point[3] || 0) > 0 || (next[3] || 0) > 0), normal0 = normals[ring], normal1 = normals[ring];
+    ring > 0 && normals[ring - 1][0] * normals[ring][0] + normals[ring - 1][1] * normals[ring][1] > creaseCos && (normal0 = averageNormal(normals[ring - 1], normals[ring])), ring < count - 2 && normals[ring + 1][0] * normals[ring][0] + normals[ring + 1][1] * normals[ring][1] > creaseCos && (normal1 = averageNormal(normals[ring + 1], normals[ring]));
+    for (let segment = 0; segment < segments; segment++) {
+      let pa = pointAt(ring, segment), pb = pointAt(ring + 1, segment), pc = pointAt(ring + 1, segment + 1), pd = pointAt(ring, segment + 1), angle0 = segment / segments * FULL_TURN, angle1 = (segment + 1) / segments * FULL_TURN, uvs = [[angle0 * maxRadius, run], [angle0 * maxRadius, run + length], [angle1 * maxRadius, run + length], [angle1 * maxRadius, run]], shade = next[2] ? 2 : 1, normals = null;
+      if (v) flute.wear && fluteShape[segment % fluteShape.length] === 0 && fluteShape[(segment + 1) % fluteShape.length] === 0 && (shade = 2);
+      else if (!options.flat) {
+        let cos0 = Math.cos(angle0), sin0 = Math.sin(angle0), cos1 = Math.cos(angle1), sin1 = Math.sin(angle1);
+        normals = [[normal0[1] * cos0, normal0[1] * sin0, -normal0[0]], [normal1[1] * cos0, normal1[1] * sin0, -normal1[0]], [normal1[1] * cos1, normal1[1] * sin1, -normal1[0]], [normal0[1] * cos1, normal0[1] * sin1, -normal0[0]]];
       }
-      c.quad(T, S, E, _, O, L, A);
+      builder.quad(pa, pb, pc, pd, normals, uvs, shade);
     }
-    m += b;
+    run += length;
   }
-  return c.geo();
+  return builder.geo();
 }
-function Mh(o2, t, e = {}) {
-  let s = new THREE.CatmullRomCurve3(o2.map((i) => new THREE.Vector3(i[0], i[1], -i[2])), false, "centripetal"), n = new THREE.TubeGeometry(s, e.seg || o2.length * 4, t, e.radial || 6, false);
-  return Qe(n);
+function pipeThrough(points, radius, options = {}) {
+  let curve = new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(point[0], point[1], -point[2])), false, "centripetal"), geometry = new THREE.TubeGeometry(curve, options.seg || points.length * 4, radius, options.radial || 6, false);
+  return standardAttributes(geometry);
 }
-var _f = Math.PI * 2, lo = Math.PI, JT = (o2, t, e) => o2 < t ? t : o2 > e ? e : o2, _2 = (o2, t, e) => {
-  let s = JT((e - o2) / (t - o2), 0, 1);
-  return s * s * (3 - 2 * s);
-}, XT = (o2, t) => Math.exp(-(o2 * o2) / (t * t)), ct0 = (o2, t, e) => JT((e - o2) / (t - o2), 0, 1), ZT = (o2) => (o2 = (o2 + lo) % _f, o2 < 0 && (o2 += _f), o2 - lo), ht0 = _n(905), ro = [0, 0, 0, 0, 0], Rs = [0, 0, 0, 0, 0, 0], ON = (o2, t, e, s) => [[t, s, 0.7, 0.7], [o2, s, -0.7, 0.7], [o2, e, -0.7, -0.7], [t, e, 0.7, -0.7]];
-function mo(o2, t, e = 0, s = 0, n = 0, i = 0) {
-  return ti(o2, t[0] + t[3] * e, t[1], t[2] + t[4] * e, s, Math.atan2(-t[3], -t[4]) + i, n);
+var CIRCLE = Math.PI * 2, PI = Math.PI, clampTo = (value, min, max) => value < min ? min : value > max ? max : value, smoothBand = (edge0, edge1, x) => {
+  let ratio = clampTo((x - edge0) / (edge1 - edge0), 0, 1);
+  return ratio * ratio * (3 - 2 * ratio);
+}, bell = (distance, width) => Math.exp(-(distance * distance) / (width * width)), rampTo = (edge0, edge1, x) => clampTo((x - edge0) / (edge1 - edge0), 0, 1), wrapPi = (angle) => (angle = (angle + PI) % CIRCLE, angle < 0 && (angle += CIRCLE), angle - PI), gearNoise = createValueNoise(905), surfaceScratch = [0, 0, 0, 0, 0], skullScratch = [0, 0, 0, 0, 0, 0], quadProfile = (xMin, xMax, yMin, yMax) => [[xMax, yMax, 0.7, 0.7], [xMin, yMax, -0.7, 0.7], [xMin, yMin, -0.7, -0.7], [xMax, yMin, 0.7, -0.7]];
+function mountOnSurface(mesh, point, lift = 0, pitch = 0, roll = 0, yaw = 0) {
+  return placeMesh(mesh, point[0] + point[3] * lift, point[1], point[2] + point[4] * lift, pitch, Math.atan2(-point[3], -point[4]) + yaw, roll);
 }
-function YT(o2, t, e, s = 0) {
-  let n = new THREE.Vector3(-e[0], -e[1], -e[2]).normalize(), i = new THREE.Vector3(0, 1, 0), a = new THREE.Vector3().crossVectors(i, n).normalize(), r = new THREE.Vector3().crossVectors(n, a);
-  return yE(o2, new THREE.Matrix4().makeBasis(a, r, n).setPosition(t[0] + e[0] * s, t[1] + e[1] * s, t[2] + e[2] * s));
+function mountAlongNormal(mesh, position, normal, offset = 0) {
+  let back = new THREE.Vector3(-normal[0], -normal[1], -normal[2]).normalize(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3().crossVectors(up, back).normalize(), top = new THREE.Vector3().crossVectors(back, side);
+  return applyMeshMatrix(mesh, new THREE.Matrix4().makeBasis(side, top, back).setPosition(position[0] + normal[0] * offset, position[1] + normal[1] * offset, position[2] + normal[2] * offset));
 }
-function G5(o2, t, e, s, n, i = 0, a = _f) {
-  let r = [], l = a - i >= _f - 1e-6, c = l ? n : n + 1;
-  for (let h = 0; h < c; h++) {
-    let f = a - (a - i) * (h / n), u = o2(t, f, e, s, [0, 0, 0, 0, 0]);
-    r.push({ p: [u[0], u[1], u[2]], b: [0, 1, 0], n: [u[3], 0, u[4]] });
+function ringPath(pointAt, height, offset, extra, steps, from = 0, to = CIRCLE) {
+  let path = [], closed = to - from >= CIRCLE - 1e-6, count = closed ? steps : steps + 1;
+  for (let index = 0; index < count; index++) {
+    let angle = to - (to - from) * (index / steps), point = pointAt(height, angle, offset, extra, [0, 0, 0, 0, 0]);
+    path.push({ p: [point[0], point[1], point[2]], b: [0, 1, 0], n: [point[3], 0, point[4]] });
   }
-  return r;
+  return path;
 }
-var jl = { yc: 1.706, cz: 4e-3, a: 0.109, bb: 0.134, bf: 0.13, ry: 0.122 };
-function Sf(o2, t, e, s) {
-  let n = Math.sin(o2), i = -Math.cos(o2), a = tf(n, i, jl.a, jl.bb, jl.bf, 2.25), r = Math.pow(Math.max(Math.cos(t), 0), 0.85), l = Math.sin(t), c = a * r * n, h = jl.ry * l, f = a * r * i, u = c / (jl.a * jl.a), d = h / (jl.ry * jl.ry), m = f / (i >= 0 ? jl.bb * jl.bb : jl.bf * jl.bf), p = Math.hypot(u, d, m) || 1;
-  return u /= p, d /= p, m /= p, s[0] = c + u * e, s[1] = jl.yc + h + d * e, s[2] = jl.cz + f + m * e, s[3] = u, s[4] = d, s[5] = m, s;
+var SKULL = { yc: 1.706, cz: 4e-3, a: 0.109, bb: 0.134, bf: 0.13, ry: 0.122 };
+function skullPoint(azimuth, elevation, offset, out) {
+  let sin = Math.sin(azimuth), cos = -Math.cos(azimuth), radius = superellipseRadius(sin, cos, SKULL.a, SKULL.bb, SKULL.bf, 2.25), cosElevation = Math.pow(Math.max(Math.cos(elevation), 0), 0.85), sinElevation = Math.sin(elevation), x = radius * cosElevation * sin, y = SKULL.ry * sinElevation, z = radius * cosElevation * cos, nx = x / (SKULL.a * SKULL.a), ny = y / (SKULL.ry * SKULL.ry), nz = z / (cos >= 0 ? SKULL.bb * SKULL.bb : SKULL.bf * SKULL.bf), length = Math.hypot(nx, ny, nz) || 1;
+  return nx /= length, ny /= length, nz /= length, out[0] = x + nx * offset, out[1] = SKULL.yc + y + ny * offset, out[2] = SKULL.cz + z + nz * offset, out[3] = nx, out[4] = ny, out[5] = nz, out;
 }
-var q4 = (o2) => {
-  let t = Math.abs(ZT(o2));
-  return 1.744 - 8e-3 * _2(0.6, 1.2, t) - 0.062 * _2(1.95, 2.5, t);
-}, QT = (o2) => Math.asin(JT((o2 - jl.yc) / jl.ry, -0.99, 0.99));
-function jT(o2, t, e, s, n, i = 3, a = 4) {
-  return uh(i, a, (r, l, c) => {
-    Sf(o2 + (t - o2) * l / a, e + (s - e) * r / i, n, Rs), c[0] = Rs[0], c[1] = Rs[1], c[2] = Rs[2];
+var helmetRimHeight = (azimuth) => {
+  let absAngle = Math.abs(wrapPi(azimuth));
+  return 1.744 - 8e-3 * smoothBand(0.6, 1.2, absAngle) - 0.062 * smoothBand(1.95, 2.5, absAngle);
+}, elevationAtHeight = (y) => Math.asin(clampTo((y - SKULL.yc) / SKULL.ry, -0.99, 0.99));
+function skullPatch(azimuthFrom, azimuthTo, elevationFrom, elevationTo, offset, rows = 3, cols = 4) {
+  return gridMesh(rows, cols, (row, col, out) => {
+    skullPoint(azimuthFrom + (azimuthTo - azimuthFrom) * col / cols, elevationFrom + (elevationTo - elevationFrom) * row / rows, offset, skullScratch), out[0] = skullScratch[0], out[1] = skullScratch[1], out[2] = skullScratch[2];
   });
 }
-function $T(o2, t, e, s, n) {
-  let i = [];
-  for (let a = 0; a <= e; a++) {
-    let r = t + (o2 - t) * (a / e);
-    Sf(r, QT(s(r)), n, Rs);
-    let l = Math.hypot(Rs[3], Rs[5]) || 1;
-    i.push({ p: [Rs[0], Rs[1], Rs[2]], b: [0, 1, 0], n: [Rs[3] / l, 0, Rs[5] / l] });
+function skullPath(azimuthTo, azimuthFrom, steps, heightAt, offset) {
+  let path = [];
+  for (let index = 0; index <= steps; index++) {
+    let azimuth = azimuthFrom + (azimuthTo - azimuthFrom) * (index / steps);
+    skullPoint(azimuth, elevationAtHeight(heightAt(azimuth)), offset, skullScratch);
+    let length = Math.hypot(skullScratch[3], skullScratch[5]) || 1;
+    path.push({ p: [skullScratch[0], skullScratch[1], skullScratch[2]], b: [0, 1, 0], n: [skullScratch[3] / length, 0, skullScratch[5] / length] });
   }
-  return i;
+  return path;
 }
-var Xy = [];
-function NN(o2, t, e, s, n, i, a) {
-  let r = s + 1, l = [];
-  for (let g = 0; g <= s; g++) l.push(g);
-  for (let g = 1; g <= e; g++) l.push(g * r + s);
-  for (let g = s - 1; g >= 0; g--) l.push(e * r + g);
-  for (let g = e - 1; g >= 1; g--) l.push(g * r);
-  let c = (g) => [t.p[g * 3], t.p[g * 3 + 1], t.p[g * 3 + 2]], h = (g) => [t.n[g * 3], t.n[g * 3 + 1], t.n[g * 3 + 2]], f = 0, u = 0, d = 0;
-  for (let g of l) {
-    let b = c(g);
-    f += b[0], u += b[1], d += b[2];
+var pendingRims = [];
+function queueRim(builder, mesh, rows, cols, base, thickness, options) {
+  let stride = cols + 1, border = [];
+  for (let index = 0; index <= cols; index++) border.push(index);
+  for (let index = 1; index <= rows; index++) border.push(index * stride + cols);
+  for (let index = cols - 1; index >= 0; index--) border.push(rows * stride + index);
+  for (let index = rows - 1; index >= 1; index--) border.push(index * stride);
+  let positionAt = (index) => [mesh.p[index * 3], mesh.p[index * 3 + 1], mesh.p[index * 3 + 2]], normalAt = (index) => [mesh.n[index * 3], mesh.n[index * 3 + 1], mesh.n[index * 3 + 2]], centerX = 0, centerY = 0, centerZ = 0;
+  for (let index of border) {
+    let vertex = positionAt(index);
+    centerX += vertex[0], centerY += vertex[1], centerZ += vertex[2];
   }
-  f /= l.length, u /= l.length, d /= l.length;
-  let m = { p: [], n: [], uv: [], idx: [] }, p = [];
-  for (let g = 0; g < l.length; g++) {
-    let b = l[g], v = l[(g + 1) % l.length], y = c(b), M = c(v), w = h(b), T = h(v), S = [M[0] - T[0] * i, M[1] - T[1] * i, M[2] - T[2] * i], E = [y[0] - w[0] * i, y[1] - w[1] * i, y[2] - w[2] * i], _ = M[0] - y[0], R = M[1] - y[1], C = M[2] - y[2], L = E[0] - y[0], A = E[1] - y[1], O = E[2] - y[2], H = R * O - C * A, F = C * L - _ * O, P = _ * A - R * L, z = Math.hypot(H, F, P) || 1;
-    H /= z, F /= z, P /= z;
-    let k = H * ((y[0] + M[0]) / 2 - f) + F * ((y[1] + M[1]) / 2 - u) + P * ((y[2] + M[2]) / 2 - d) >= 0, I = k ? 1 : -1, G = m.p.length / 3;
-    for (let K of [y, M, S, E]) m.p.push(K[0], K[1], K[2]), m.n.push(H * I, F * I, P * I), m.uv.push(0, 0);
-    p.push(b, v, v, b), k ? m.idx.push(G, G + 1, G + 2, G, G + 2, G + 3) : m.idx.push(G, G + 2, G + 1, G, G + 3, G + 2);
+  centerX /= border.length, centerY /= border.length, centerZ /= border.length;
+  let rim = { p: [], n: [], uv: [], idx: [] }, sources = [];
+  for (let index = 0; index < border.length; index++) {
+    let vertex = border[index], nextVertex = border[(index + 1) % border.length], p0 = positionAt(vertex), p1 = positionAt(nextVertex), n0 = normalAt(vertex), n1 = normalAt(nextVertex), in1 = [p1[0] - n1[0] * thickness, p1[1] - n1[1] * thickness, p1[2] - n1[2] * thickness], in0 = [p0[0] - n0[0] * thickness, p0[1] - n0[1] * thickness, p0[2] - n0[2] * thickness], edgeX = p1[0] - p0[0], edgeY = p1[1] - p0[1], edgeZ = p1[2] - p0[2], downX = in0[0] - p0[0], downY = in0[1] - p0[1], downZ = in0[2] - p0[2], nx = edgeY * downZ - edgeZ * downY, ny = edgeZ * downX - edgeX * downZ, nz = edgeX * downY - edgeY * downX, length = Math.hypot(nx, ny, nz) || 1;
+    nx /= length, ny /= length, nz /= length;
+    let outward = nx * ((p0[0] + p1[0]) / 2 - centerX) + ny * ((p0[1] + p1[1]) / 2 - centerY) + nz * ((p0[2] + p1[2]) / 2 - centerZ) >= 0, sign = outward ? 1 : -1, start = rim.p.length / 3;
+    for (let point of [p0, p1, in1, in0]) rim.p.push(point[0], point[1], point[2]), rim.n.push(nx * sign, ny * sign, nz * sign), rim.uv.push(0, 0);
+    sources.push(vertex, nextVertex, nextVertex, vertex), outward ? rim.idx.push(start, start + 1, start + 2, start, start + 2, start + 3) : rim.idx.push(start, start + 2, start + 1, start, start + 3, start + 2);
   }
-  let x = p.map((g) => [o2.si[(n + g) * 4], o2.sw[(n + g) * 4], o2.si[(n + g) * 4 + 1], o2.sw[(n + g) * 4 + 1]]);
-  return { pt: m, opts: { ...a, weights: (g, b, v, y, M) => {
-    let w = x[M];
-    y[0] = w[0], y[1] = w[1], y[2] = w[2], y[3] = w[3];
+  let skins = sources.map((index) => [builder.si[(base + index) * 4], builder.sw[(base + index) * 4], builder.si[(base + index) * 4 + 1], builder.sw[(base + index) * 4 + 1]]);
+  return { pt: rim, opts: { ...options, weights: (px, py, pz, skin, index) => {
+    let source = skins[index];
+    skin[0] = source[0], skin[1] = source[1], skin[2] = source[2], skin[3] = source[3];
   } } };
 }
-function BN(o2, t) {
-  JI(o2);
-  for (let e of Xy) o2.add(e.pt, e.opts);
-  Xy.length = 0;
+function flushParts(builder, colors) {
+  flushCaps(builder);
+  for (let rim of pendingRims) builder.add(rim.pt, rim.opts);
+  pendingRims.length = 0;
 }
-function UN(o2, t) {
-  Xy.length = 0;
-  let e = PE(), s = (d, m) => o2.add(d, m), n = (d, m) => ({ color: d, rough: 0.82, surf: 1, nrm: 1, ...m }), i = (d, m) => ({ color: d, rough: 0.5, surf: 1, nrm: 0.12, ...m }), a = (d) => ({ color: t.glow, glow: t.glowK, rough: 0.3, nrm: 0, ...d }), r = { knit: 2895665, suede: 7298373, panel: 8021321, rubber: 1250067 }, l = (d, m, p, x, g, b = 4e-3, v = 1, y) => Tu(d, () => b > 0 ? Yg(m, p, x, g, b, v) : ON(m, p, x, g), y), c = { bone: Ve.chest }, h = 1.33, f = 6e-3, u = 0.032;
+function buildGear(builder, colors) {
+  pendingRims.length = 0;
+  let bind = bindMatrices(), addPart = (mesh, options) => builder.add(mesh, options), fabric = (color, extra) => ({ color: color, rough: 0.82, surf: 1, nrm: 1, ...extra }), hardSurface = (color, extra) => ({ color: color, rough: 0.5, surf: 1, nrm: 0.12, ...extra }), glowing = (extra) => ({ color: colors.glow, glow: colors.glowK, rough: 0.3, nrm: 0, ...extra }), GEAR_COLORS = { knit: 2895665, suede: 7298373, panel: 8021321, rubber: 1250067 }, strap = (path, xMin, xMax, yMin, yMax, radius = 4e-3, steps = 1, options) => loftMesh(path, () => radius > 0 ? roundRectProfile(xMin, xMax, yMin, yMax, radius, steps) : quadProfile(xMin, xMax, yMin, yMax), options), chestBone = { bone: BONE.chest }, chestHeight = 1.33, strapOffset = 6e-3, strapThickness = 0.032;
   {
-    let d = (p, x, g) => {
-      let b = ku(h, p - 1.06, p + 1.06, 16, f);
-      return Tu(b, (v) => {
-        let y = Math.abs(ZT(b[v].az - p));
-        return Yg(x - h, g - 0.085 * _2(0.45, 1.06, y) - h, 0, u, 0.011, 2);
+    let shoulderStrap = (azimuth, height, topY) => {
+      let path = strapPath(chestHeight, azimuth - 1.06, azimuth + 1.06, 16, strapOffset);
+      return loftMesh(path, (index) => {
+        let delta = Math.abs(wrapPi(path[index].az - azimuth));
+        return roundRectProfile(height - chestHeight, topY - 0.085 * smoothBand(0.45, 1.06, delta) - chestHeight, 0, strapThickness, 0.011, 2);
       });
     };
-    s(d(0, 1.15, 1.47), n(t.gear, c)), s(d(lo, 1.145, 1.474), n(t.gear, c));
-    for (let p of [1, -1]) {
-      let x = p > 0 ? 0.98 : -(lo - 0.98), g = p > 0 ? lo - 0.98 : -0.98;
-      s(l(ku(1.235, x, g, 10, 3e-3), -0.078, 0.072, 0, 0.015, 5e-3, 1), n(t.gear, c));
-      for (let b of [1.185, 1.225, 1.265]) s(l(ku(1.235, x + 0.06, g - 0.06, 8, 0.018), b - 1.235 - 0.012, b - 1.235 + 0.012, 0, 32e-4, 0), n(t.web, c));
-      s(mo(en(0.03, 0.046, 0.012, 4e-3), io(1.235, p * 1.09, 0.022, ro)), i(t.hard, c));
+    addPart(shoulderStrap(0, 1.15, 1.47), fabric(colors.gear, chestBone)), addPart(shoulderStrap(PI, 1.145, 1.474), fabric(colors.gear, chestBone));
+    for (let side of [1, -1]) {
+      let angleFrom = side > 0 ? 0.98 : -(PI - 0.98), angleTo = side > 0 ? PI - 0.98 : -0.98;
+      addPart(strap(strapPath(1.235, angleFrom, angleTo, 10, 3e-3), -0.078, 0.072, 0, 0.015, 5e-3, 1), fabric(colors.gear, chestBone));
+      for (let height of [1.185, 1.225, 1.265]) addPart(strap(strapPath(1.235, angleFrom + 0.06, angleTo - 0.06, 8, 0.018), height - 1.235 - 0.012, height - 1.235 + 0.012, 0, 32e-4, 0), fabric(colors.web, chestBone));
+      addPart(mountOnSurface(boxMesh(0.03, 0.046, 0.012, 4e-3), torsoPoint(1.235, side * 1.09, 0.022, surfaceScratch)), hardSurface(colors.hard, chestBone));
     }
-    for (let p = 0; p < 5; p++) {
-      let x = 1.185 + p * 0.042;
-      s(l(ku(h, lo - 0.9, lo + 0.9, 8, f + u), x - h - 0.0125, x - h + 0.0125, 0, 34e-4, 0), n(t.web, c));
+    for (let index = 0; index < 5; index++) {
+      let x = 1.185 + index * 0.042;
+      addPart(strap(strapPath(chestHeight, PI - 0.9, PI + 0.9, 8, strapOffset + strapThickness), x - chestHeight - 0.0125, x - chestHeight + 0.0125, 0, 34e-4, 0), fabric(colors.web, chestBone));
     }
     {
-      io(h, lo, f + u, ro);
-      let p = [];
-      for (let x = 0; x <= 8; x++) {
-        let g = x / 8, b = -0.05 + 0.1 * g, v = 0.014 * Math.sin(lo * g);
-        p.push({ p: [b, 1.432 + v * 0.5, ro[2] + 2e-3 + v], b: [0, 1, 0], n: [0, 0, 1] });
+      torsoPoint(chestHeight, PI, strapOffset + strapThickness, surfaceScratch);
+      let path = [];
+      for (let index = 0; index <= 8; index++) {
+        let t = index / 8, x = -0.05 + 0.1 * t, arch = 0.014 * Math.sin(PI * t);
+        path.push({ p: [x, 1.432 + arch * 0.5, surfaceScratch[2] + 2e-3 + arch], b: [0, 1, 0], n: [0, 0, 1] });
       }
-      s(l(p, -0.013, 0.013, 0, 5e-3, 2e-3, 1), n(t.gearDk, c)), s(mo(en(0.15, 0.04, 6e-3, 2e-3), io(1.398, lo, f + u + 3e-3, ro)), n(t.gearDk, { ...c, surf: 0 })), s(mo(Xg(0.125, 0.022, 4e-3), io(1.398, lo, f + u + 7e-3, ro)), a(c));
+      addPart(strap(path, -0.013, 0.013, 0, 5e-3, 2e-3, 1), fabric(colors.gearDk, chestBone)), addPart(mountOnSurface(boxMesh(0.15, 0.04, 6e-3, 2e-3), torsoPoint(1.398, PI, strapOffset + strapThickness + 3e-3, surfaceScratch)), fabric(colors.gearDk, { ...chestBone, surf: 0 })), addPart(mountOnSurface(plainBoxMesh(0.125, 0.022, 4e-3), torsoPoint(1.398, PI, strapOffset + strapThickness + 7e-3, surfaceScratch)), glowing(chestBone));
     }
-    s(l(ku(h, -0.6, 0.6, 8, f + u), 1.385 - h, 1.452 - h, 0, 4e-3, 2e-3, 1), n(t.gearDk, { ...c, surf: 0 })), s(mo(Xg(0.085, 0.018, 4e-3), io(1.425, 0.26, f + u + 55e-4, ro)), a(c)), s(mo(en(0.05, 0.03, 5e-3, 2e-3), io(1.418, -0.26, f + u + 55e-4, ro)), n(t.gearLt, c)), s(l(ku(h, -0.92, 0.92, 10, f + u), 1.158 - h, 1.325 - h, 0, 6e-3, 3e-3, 1), n(t.gearLt, c));
-    let m = { ...c, fp: 2 };
-    for (let p of [-0.52, 0, 0.52]) {
-      let x = f + u + 6e-3;
-      s(mo(en(0.071, 0.112, 0.036, 9e-3), io(1.222, p, x + 0.017, ro)), n(t.gear, m)), s(mo(en(0.071, 0.018, 0.038, 4e-3), io(1.174, p, x + 0.018, ro)), n(t.gearDk, m)), s(mo(en(0.058, 0.062, 0.021, 5e-3), io(1.294, p, x + 0.018, ro), 0, -0.05), i(t.mag, { ...m, rough: 0.42 })), s(mo(Xg(0.05, 4e-3, 0.0225), io(1.307, p, x + 0.018, ro), 0, -0.05), i(t.metal, { ...m, rough: 0.35, metal: 0.6 }));
-      let g = io(1.276, p, x, [0, 0, 0, 0, 0]), b = [];
-      for (let v = 0; v <= 6; v++) {
-        let y = v / 6, M = lo * y;
-        b.push([0, 0.058 * Math.sin(M) * 1.02, -0.0185 - 0.0185 * Math.cos(M)]);
+    addPart(strap(strapPath(chestHeight, -0.6, 0.6, 8, strapOffset + strapThickness), 1.385 - chestHeight, 1.452 - chestHeight, 0, 4e-3, 2e-3, 1), fabric(colors.gearDk, { ...chestBone, surf: 0 })), addPart(mountOnSurface(plainBoxMesh(0.085, 0.018, 4e-3), torsoPoint(1.425, 0.26, strapOffset + strapThickness + 55e-4, surfaceScratch)), glowing(chestBone)), addPart(mountOnSurface(boxMesh(0.05, 0.03, 5e-3, 2e-3), torsoPoint(1.418, -0.26, strapOffset + strapThickness + 55e-4, surfaceScratch)), fabric(colors.gearLt, chestBone)), addPart(strap(strapPath(chestHeight, -0.92, 0.92, 10, strapOffset + strapThickness), 1.158 - chestHeight, 1.325 - chestHeight, 0, 6e-3, 3e-3, 1), fabric(colors.gearLt, chestBone));
+    let pouchOpts = { ...chestBone, fp: 2 };
+    for (let azimuth of [-0.52, 0, 0.52]) {
+      let offset = strapOffset + strapThickness + 6e-3;
+      addPart(mountOnSurface(boxMesh(0.071, 0.112, 0.036, 9e-3), torsoPoint(1.222, azimuth, offset + 0.017, surfaceScratch)), fabric(colors.gear, pouchOpts)), addPart(mountOnSurface(boxMesh(0.071, 0.018, 0.038, 4e-3), torsoPoint(1.174, azimuth, offset + 0.018, surfaceScratch)), fabric(colors.gearDk, pouchOpts)), addPart(mountOnSurface(boxMesh(0.058, 0.062, 0.021, 5e-3), torsoPoint(1.294, azimuth, offset + 0.018, surfaceScratch), 0, -0.05), hardSurface(colors.mag, { ...pouchOpts, rough: 0.42 })), addPart(mountOnSurface(plainBoxMesh(0.05, 4e-3, 0.0225), torsoPoint(1.307, azimuth, offset + 0.018, surfaceScratch), 0, -0.05), hardSurface(colors.metal, { ...pouchOpts, rough: 0.35, metal: 0.6 }));
+      let point = torsoPoint(1.276, azimuth, offset, [0, 0, 0, 0, 0]), points = [];
+      for (let index = 0; index <= 6; index++) {
+        let t = index / 6, angle = PI * t;
+        points.push([0, 0.058 * Math.sin(angle) * 1.02, -0.0185 - 0.0185 * Math.cos(angle)]);
       }
-      s(mo(dh(b, 26e-4, 4, false), g, 0, 0, 0), n(t.hard, m)), s(mo(en(0.014, 0.024, 4e-3, 15e-4), io(1.348, p, x + 0.018, ro), 0, -0.25), n(t.web, m));
+      addPart(mountOnSurface(tubeMesh(points, 26e-4, 4, false), point, 0, 0, 0), fabric(colors.hard, pouchOpts)), addPart(mountOnSurface(boxMesh(0.014, 0.024, 4e-3, 15e-4), torsoPoint(1.348, azimuth, offset + 0.018, surfaceScratch), 0, -0.25), fabric(colors.web, pouchOpts));
     }
-    for (let p of [1, -1]) {
-      let x = p * 0.094, g = io(1.452, p * 0.62, f + u * 0.5, [0, 0, 0, 0, 0]), b = io(1.455, lo - p * 0.62, f + u * 0.5, [0, 0, 0, 0, 0]), v = [[1.44, g[2] - 4e-3], [1.476, g[2] + 0.01]];
-      for (let w = 0; w <= 7; w++) {
-        let T = g[2] + 0.034 + (b[2] - 0.034 - (g[2] + 0.034)) * w / 7;
-        v.push([DE(Math.abs(x), T) + 2e-3, T]);
+    for (let side of [1, -1]) {
+      let sideX = side * 0.094, frontPoint = torsoPoint(1.452, side * 0.62, strapOffset + strapThickness * 0.5, [0, 0, 0, 0, 0]), backPoint = torsoPoint(1.455, PI - side * 0.62, strapOffset + strapThickness * 0.5, [0, 0, 0, 0, 0]), profile = [[1.44, frontPoint[2] - 4e-3], [1.476, frontPoint[2] + 0.01]];
+      for (let index = 0; index <= 7; index++) {
+        let z = frontPoint[2] + 0.034 + (backPoint[2] - 0.034 - (frontPoint[2] + 0.034)) * index / 7;
+        profile.push([torsoTopHeight(Math.abs(sideX), z) + 2e-3, z]);
       }
-      v.push([1.48, b[2] - 0.01], [1.44, b[2] + 4e-3]);
-      let y = [];
-      for (let w = 0; w < v.length * 2 - 1; w++) {
-        let T = v[w >> 1], S = v[Math.min(w + 1 >> 1, v.length - 1)];
-        y.push({ y: (T[0] + S[0]) / 2, z: (T[1] + S[1]) / 2 });
+      profile.push([1.48, backPoint[2] - 0.01], [1.44, backPoint[2] + 4e-3]);
+      let dense = [];
+      for (let index = 0; index < profile.length * 2 - 1; index++) {
+        let from = profile[index >> 1], to = profile[Math.min(index + 1 >> 1, profile.length - 1)];
+        dense.push({ y: (from[0] + to[0]) / 2, z: (from[1] + to[1]) / 2 });
       }
-      let M = y.map((w, T) => {
-        let S = y[Math.max(T - 1, 0)], E = y[Math.min(T + 1, y.length - 1)], _ = E.y - S.y, R = E.z - S.z, C = Math.hypot(_, R) || 1;
-        _ /= C, R /= C;
-        let L = _2(1.47, 1.5, w.y), A = Math.atan((DE(Math.abs(x) + 0.02, w.z) - DE(Math.abs(x) - 0.02, w.z)) / 0.04) * p * L * 0.85, O = Math.cos(A), H = Math.sin(A);
-        return { p: [x, w.y, w.z], b: [O, H, 0], n: [-R * H, R * O, -_ * O] };
+      let path = dense.map((item, index) => {
+        let prev = dense[Math.max(index - 1, 0)], next = dense[Math.min(index + 1, dense.length - 1)], dirY = next.y - prev.y, dirZ = next.z - prev.z, length = Math.hypot(dirY, dirZ) || 1;
+        dirY /= length, dirZ /= length;
+        let blend = smoothBand(1.47, 1.5, item.y), roll = Math.atan((torsoTopHeight(Math.abs(sideX) + 0.02, item.z) - torsoTopHeight(Math.abs(sideX) - 0.02, item.z)) / 0.04) * side * blend * 0.85, cos = Math.cos(roll), sin = Math.sin(roll);
+        return { p: [sideX, item.y, item.z], b: [cos, sin, 0], n: [-dirZ * sin, dirZ * cos, -dirY * cos] };
       });
-      s(l(M, -0.028, 0.028, 0, 9e-3, 3e-3, 1), n(t.gear, c)), s(l(M.slice(5, M.length - 5), -0.031, 0.031, 6e-3, 0.015, 5e-3, 1), n(t.gearDk, c)), s(ti(en(0.044, 0.026, 0.012, 4e-3), x, 1.468, g[2] - 6e-3, -0.45, 0, 0), i(t.hard, c)), s(ti(en(0.03, 0.05, 5e-3, 2e-3), x, 1.428, g[2] - 0.017, -0.12, 0, 0), n(t.web, c));
+      addPart(strap(path, -0.028, 0.028, 0, 9e-3, 3e-3, 1), fabric(colors.gear, chestBone)), addPart(strap(path.slice(5, path.length - 5), -0.031, 0.031, 6e-3, 0.015, 5e-3, 1), fabric(colors.gearDk, chestBone)), addPart(placeMesh(boxMesh(0.044, 0.026, 0.012, 4e-3), sideX, 1.468, frontPoint[2] - 6e-3, -0.45, 0, 0), hardSurface(colors.hard, chestBone)), addPart(placeMesh(boxMesh(0.03, 0.05, 5e-3, 2e-3), sideX, 1.428, frontPoint[2] - 0.017, -0.12, 0, 0), fabric(colors.web, chestBone));
     }
     {
-      let p = io(1.275, -2.06, 0.018, [0, 0, 0, 0, 0]);
-      s(mo(en(0.064, 0.14, 0.038, 8e-3), p, 0.02), n(t.gear, c)), s(mo(en(0.056, 0.05, 0.036, 6e-3), io(1.352, -2.06, 0.018, ro), 0.02), i(t.hard, c));
-      let x = p[0] + p[3] * 0.02 - 0.012, g = p[2] + p[4] * 0.02;
-      s(ti(l5(7e-3, 8e-3, 0.03, 7), x, 1.39, g), i(t.hard, c)), s(ti(l5(6e-3, 6e-3, 0.014, 7), x + 0.03, 1.384, g), i(t.metal, { ...c, metal: 0.5 })), s(dh([[x, 1.4, g], [x - 2e-3, 1.47, g + 4e-3], [x - 8e-3, 1.56, g + 0.016], [x - 0.02, 1.66, g + 0.04]], (b) => 42e-4 - 18e-4 * b, 5), i(t.hard, { ...c, rough: 0.6, fp: 1 }));
+      let point = torsoPoint(1.275, -2.06, 0.018, [0, 0, 0, 0, 0]);
+      addPart(mountOnSurface(boxMesh(0.064, 0.14, 0.038, 8e-3), point, 0.02), fabric(colors.gear, chestBone)), addPart(mountOnSurface(boxMesh(0.056, 0.05, 0.036, 6e-3), torsoPoint(1.352, -2.06, 0.018, surfaceScratch), 0.02), hardSurface(colors.hard, chestBone));
+      let radioX = point[0] + point[3] * 0.02 - 0.012, radioZ = point[2] + point[4] * 0.02;
+      addPart(placeMesh(cylinderMesh(7e-3, 8e-3, 0.03, 7), radioX, 1.39, radioZ), hardSurface(colors.hard, chestBone)), addPart(placeMesh(cylinderMesh(6e-3, 6e-3, 0.014, 7), radioX + 0.03, 1.384, radioZ), hardSurface(colors.metal, { ...chestBone, metal: 0.5 })), addPart(tubeMesh([[radioX, 1.4, radioZ], [radioX - 2e-3, 1.47, radioZ + 4e-3], [radioX - 8e-3, 1.56, radioZ + 0.016], [radioX - 0.02, 1.66, radioZ + 0.04]], (t) => 42e-4 - 18e-4 * t, 5), hardSurface(colors.hard, { ...chestBone, rough: 0.6, fp: 1 }));
     }
-    s(mo(en(0.055, 0.095, 0.036, 0.01), io(1.245, 2.02, 0.036, ro)), n(t.gearLt, c)), s(mo(en(0.057, 0.03, 0.038, 6e-3), io(1.283, 2.02, 0.037, ro)), n(t.gear, c)), s(mo(ti(l5(0.029, 0.029, 0.105, 12), 0, 0, 0), io(1.25, 1.42, 0.047, ro)), n(t.gear, c)), s(mo(ti(l5(0.021, 0.024, 0.02, 10), 0, 0.062, 0), io(1.25, 1.42, 0.047, ro)), i(t.metal, { ...c, metal: 0.5, rough: 0.4 })), s(ti(en(0.034, 0.046, 0.02, 6e-3), -0.094, 1.405, -0.158, -0.2, 0.1, 0), i(t.hard, c));
+    addPart(mountOnSurface(boxMesh(0.055, 0.095, 0.036, 0.01), torsoPoint(1.245, 2.02, 0.036, surfaceScratch)), fabric(colors.gearLt, chestBone)), addPart(mountOnSurface(boxMesh(0.057, 0.03, 0.038, 6e-3), torsoPoint(1.283, 2.02, 0.037, surfaceScratch)), fabric(colors.gear, chestBone)), addPart(mountOnSurface(placeMesh(cylinderMesh(0.029, 0.029, 0.105, 12), 0, 0, 0), torsoPoint(1.25, 1.42, 0.047, surfaceScratch)), fabric(colors.gear, chestBone)), addPart(mountOnSurface(placeMesh(cylinderMesh(0.021, 0.024, 0.02, 10), 0, 0.062, 0), torsoPoint(1.25, 1.42, 0.047, surfaceScratch)), hardSurface(colors.metal, { ...chestBone, metal: 0.5, rough: 0.4 })), addPart(placeMesh(boxMesh(0.034, 0.046, 0.02, 6e-3), -0.094, 1.405, -0.158, -0.2, 0.1, 0), hardSurface(colors.hard, chestBone));
   }
   {
-    let d = { bone: Ve.pelvis }, m = (p) => {
-      let x = ku(1.062, -lo, lo, 40, p);
-      return x.pop(), x;
+    let waistOpts = { bone: BONE.pelvis }, beltPath = (offset) => {
+      let path = strapPath(1.062, -PI, PI, 40, offset);
+      return path.pop(), path;
     };
-    s(l(m(2e-3), -0.036, 0.036, 0, 9e-3, 4e-3, 1, { closed: true }), n(t.gearDk, d)), s(l(m(0.011), -0.024, 0.024, 0, 6e-3, 2e-3, 1, { closed: true }), n(t.gear, d)), s(mo(en(0.054, 0.042, 0.014, 5e-3), io(1.062, 0, 0.022, ro)), i(t.metal, { ...d, metal: 0.7, rough: 0.38 })), s(mo(en(0.024, 0.03, 0.017, 4e-3), io(1.062, 0, 0.023, ro)), i(t.hard, d)), s(l(ku(1.062, lo - 0.34, lo + 0.34, 5, 0.0175), -9e-3, 9e-3, 0, 3e-3, 0), a(d));
+    addPart(strap(beltPath(2e-3), -0.036, 0.036, 0, 9e-3, 4e-3, 1, { closed: true }), fabric(colors.gearDk, waistOpts)), addPart(strap(beltPath(0.011), -0.024, 0.024, 0, 6e-3, 2e-3, 1, { closed: true }), fabric(colors.gear, waistOpts)), addPart(mountOnSurface(boxMesh(0.054, 0.042, 0.014, 5e-3), torsoPoint(1.062, 0, 0.022, surfaceScratch)), hardSurface(colors.metal, { ...waistOpts, metal: 0.7, rough: 0.38 })), addPart(mountOnSurface(boxMesh(0.024, 0.03, 0.017, 4e-3), torsoPoint(1.062, 0, 0.023, surfaceScratch)), hardSurface(colors.hard, waistOpts)), addPart(strap(strapPath(1.062, PI - 0.34, PI + 0.34, 5, 0.0175), -9e-3, 9e-3, 0, 3e-3, 0), glowing(waistOpts));
     {
-      let p = io(1.03, 1.5, 0.017, [0, 0, 0, 0, 0]);
-      s(mo(en(0.07, 0.1, 0.012, 4e-3), p, 6e-3, 0, 0), i(t.hard, d)), s(mo(ti(en(0.088, 0.165, 0.042, 0.012), 8e-3, -0.085, 0, 0, 0, 0.14), p, 0.034), i(t.hard, { ...d, rough: 0.42 })), s(mo(ti(en(0.04, 0.085, 0.03, 8e-3), 0.045, 0.045, 0, 0, 0, 0.34), p, 0.034), i(t.mag, { ...d, rough: 0.55 })), s(mo(ti(en(0.105, 0.03, 0.027, 6e-3), 5e-3, 0.012, 0, 0, 0, 0.14), p, 0.034), i(t.metal, { ...d, metal: 0.6, rough: 0.35 })), s(mo(ti(en(0.02, 0.05, 0.05, 4e-3), -0.02, -0.03, 0, 0, 0, 0.14), p, 0.056), i(t.hard, d));
+      let point = torsoPoint(1.03, 1.5, 0.017, [0, 0, 0, 0, 0]);
+      addPart(mountOnSurface(boxMesh(0.07, 0.1, 0.012, 4e-3), point, 6e-3, 0, 0), hardSurface(colors.hard, waistOpts)), addPart(mountOnSurface(placeMesh(boxMesh(0.088, 0.165, 0.042, 0.012), 8e-3, -0.085, 0, 0, 0, 0.14), point, 0.034), hardSurface(colors.hard, { ...waistOpts, rough: 0.42 })), addPart(mountOnSurface(placeMesh(boxMesh(0.04, 0.085, 0.03, 8e-3), 0.045, 0.045, 0, 0, 0, 0.34), point, 0.034), hardSurface(colors.mag, { ...waistOpts, rough: 0.55 })), addPart(mountOnSurface(placeMesh(boxMesh(0.105, 0.03, 0.027, 6e-3), 5e-3, 0.012, 0, 0, 0, 0.14), point, 0.034), hardSurface(colors.metal, { ...waistOpts, metal: 0.6, rough: 0.35 })), addPart(mountOnSurface(placeMesh(boxMesh(0.02, 0.05, 0.05, 4e-3), -0.02, -0.03, 0, 0, 0, 0.14), point, 0.056), hardSurface(colors.hard, waistOpts));
     }
-    for (let p of [-0.6, -0.93]) s(mo(en(0.031, 0.082, 0.027, 6e-3), io(1.048, p, 0.031, ro)), i(t.hard, { ...d, rough: 0.45 })), s(mo(en(0.023, 0.022, 0.015, 3e-3), io(1.096, p, 0.031, ro)), i(t.mag, d));
-    s(mo(en(0.078, 0.118, 0.034, 8e-3), io(1.036, -1.52, 0.034, ro)), n(t.gear, d)), s(mo(en(0.062, 0.04, 0.022, 4e-3), io(1.108, -1.52, 0.034, ro)), i(t.mag, { ...d, rough: 0.42 })), s(mo(ti(l5(0.034, 0.034, 0.115, 10), 0, 0, 0, 0, 0, lo / 2), io(1.02, -2.5, 0.045, ro)), n(t.gearLt, d)), s(mo(en(0.03, 0.075, 6e-3, 2e-3), io(1.03, -2.5, 0.082, ro)), n(t.web, d)), s(mo(en(0.13, 0.09, 0.058, 0.016), io(1.04, 2.56, 0.046, ro)), n(t.gearLt, d)), s(mo(en(0.132, 0.02, 0.06, 6e-3), io(1.058, 2.56, 0.047, ro)), n(t.gear, d)), s(mo(en(0.022, 0.03, 4e-3, 1e-3), io(1.03, 2.56, 0.078, ro)), n(6954262, d));
+    for (let angle of [-0.6, -0.93]) addPart(mountOnSurface(boxMesh(0.031, 0.082, 0.027, 6e-3), torsoPoint(1.048, angle, 0.031, surfaceScratch)), hardSurface(colors.hard, { ...waistOpts, rough: 0.45 })), addPart(mountOnSurface(boxMesh(0.023, 0.022, 0.015, 3e-3), torsoPoint(1.096, angle, 0.031, surfaceScratch)), hardSurface(colors.mag, waistOpts));
+    addPart(mountOnSurface(boxMesh(0.078, 0.118, 0.034, 8e-3), torsoPoint(1.036, -1.52, 0.034, surfaceScratch)), fabric(colors.gear, waistOpts)), addPart(mountOnSurface(boxMesh(0.062, 0.04, 0.022, 4e-3), torsoPoint(1.108, -1.52, 0.034, surfaceScratch)), hardSurface(colors.mag, { ...waistOpts, rough: 0.42 })), addPart(mountOnSurface(placeMesh(cylinderMesh(0.034, 0.034, 0.115, 10), 0, 0, 0, 0, 0, PI / 2), torsoPoint(1.02, -2.5, 0.045, surfaceScratch)), fabric(colors.gearLt, waistOpts)), addPart(mountOnSurface(boxMesh(0.03, 0.075, 6e-3, 2e-3), torsoPoint(1.03, -2.5, 0.082, surfaceScratch)), fabric(colors.web, waistOpts)), addPart(mountOnSurface(boxMesh(0.13, 0.09, 0.058, 0.016), torsoPoint(1.04, 2.56, 0.046, surfaceScratch)), fabric(colors.gearLt, waistOpts)), addPart(mountOnSurface(boxMesh(0.132, 0.02, 0.06, 6e-3), torsoPoint(1.058, 2.56, 0.047, surfaceScratch)), fabric(colors.gear, waistOpts)), addPart(mountOnSurface(boxMesh(0.022, 0.03, 4e-3, 1e-3), torsoPoint(1.03, 2.56, 0.078, surfaceScratch)), fabric(6954262, waistOpts));
   }
-  for (let d = 0; d < 2; d++) {
+  for (let leg = 0; leg < 2; leg++) {
     const rows = 6, cols = 7;
-    const m = d ? 1 : -1, p = d ? Au.legR : Au.legL, b = [0, 0, 0, 0, 0];
-    const v = (w, T, S, E) => FR(T, d, E);
-    const pad = (scale, offset, depth) => uh(rows, cols, (row, col, out) => {
+    const side = leg ? 1 : -1, frame = leg ? LIMB_FRAMES.legR : LIMB_FRAMES.legL, surface = [0, 0, 0, 0, 0];
+    const skin = (px, py, pz, index) => legSkin(py, leg, index);
+    const pad = (scale, offset, depth) => gridMesh(rows, cols, (row, col, out) => {
       const u = -1 + 2 * col / cols, h = -1 + 2 * row / rows;
       const arch = Math.sqrt(Math.max(1 - Math.abs(u) ** 2.6, 0) * Math.max(1 - Math.abs(h) ** 2.6, 0));
       const height = depth * arch * (1 + .45 * Math.exp(-u * u / .1) * (1 - h * h));
-      e4(qr + .002 + h * .058 * scale, lo / 2 + u * .84 * scale, m, offset + height, b);
-      out[0] = b[0];
-      out[1] = b[1];
-      out[2] = b[2];
+      legPoint(THIGH + .002 + h * .058 * scale, PI / 2 + u * .84 * scale, side, offset + height, surface);
+      out[0] = surface[0];
+      out[1] = surface[1];
+      out[2] = surface[2];
     });
     {
-      let w = pad(1, 5e-3, 0.013), T = o2.count;
-      s(w, i(t.pad, { m: p, weights: v, rough: 0.62, nrm: 0.3 })), Xy.push(NN(o2, w, rows, cols, T, 9e-3, i(t.pad, { rough: 0.7, nrm: 0.3, ao: 0.7 })));
-      let S = pad(1.12, 25e-4, 6e-3), E = o2.count;
-      s(S, n(t.gearDk, { m: p, weights: v })), Xy.push(NN(o2, S, rows, cols, E, 65e-4, n(t.gearDk, { ao: 0.6 })));
+      let padOuter = pad(1, 5e-3, 0.013), base = builder.count;
+      addPart(padOuter, hardSurface(colors.pad, { m: frame, weights: skin, rough: 0.62, nrm: 0.3 })), pendingRims.push(queueRim(builder, padOuter, rows, cols, base, 9e-3, hardSurface(colors.pad, { rough: 0.7, nrm: 0.3, ao: 0.7 })));
+      let padInner = pad(1.12, 25e-4, 6e-3), innerBase = builder.count;
+      addPart(padInner, fabric(colors.gearDk, { m: frame, weights: skin })), pendingRims.push(queueRim(builder, padInner, rows, cols, innerBase, 65e-4, fabric(colors.gearDk, { ao: 0.6 })));
     }
-    s(l(G5(e4, qr + 0.074, m, 3e-3, 18), -0.011, 0.011, 0, 4e-3, 0, 1, { closed: true }), n(t.gearDk, { m: p, weights: v }));
-    let M = d ? 0 : lo;
-    s(l(G5(e4, 0.235, m, 2e-3, 7, M - 0.82, M + 0.82), -0.075, 0.075, 0, 0.02, 8e-3, 1), { color: 16777215, camo: 1, surf: 0, rough: 0.9, m: p, weights: v }), s(l(G5(e4, 0.18, m, 0.018, 7, M - 0.86, M + 0.86), -0.026, 0.026, 0, 7e-3, 3e-3, 1), { color: 15263976, camo: 1, surf: 0, rough: 0.9, m: p, weights: v }), s(l(G5(e4, 0.18, m, 0.0255, 5, M - 0.62, M + 0.62), -8e-3, 8e-3, 0, 3e-3, 0), a({ m: p, weights: v }));
+    addPart(strap(ringPath(legPoint, THIGH + 0.074, side, 3e-3, 18), -0.011, 0.011, 0, 4e-3, 0, 1, { closed: true }), fabric(colors.gearDk, { m: frame, weights: skin }));
+    let frontAngle = leg ? 0 : PI;
+    addPart(strap(ringPath(legPoint, 0.235, side, 2e-3, 7, frontAngle - 0.82, frontAngle + 0.82), -0.075, 0.075, 0, 0.02, 8e-3, 1), { color: 16777215, camo: 1, surf: 0, rough: 0.9, m: frame, weights: skin }), addPart(strap(ringPath(legPoint, 0.18, side, 0.018, 7, frontAngle - 0.86, frontAngle + 0.86), -0.026, 0.026, 0, 7e-3, 3e-3, 1), { color: 15263976, camo: 1, surf: 0, rough: 0.9, m: frame, weights: skin }), addPart(strap(ringPath(legPoint, 0.18, side, 0.0255, 5, frontAngle - 0.62, frontAngle + 0.62), -8e-3, 8e-3, 0, 3e-3, 0), glowing({ m: frame, weights: skin }));
   }
-  for (let d = 0; d < 2; d++) {
-    let m = d ? 1 : -1, p = d ? Au.armR : Au.armL, x = Ca, g = d * Ru, b = [0, 0, 0, 0, 0], v = (w, T, S, E) => OR(T, d, E), y = (w, T, S) => uh(5, 6, (E, _, R) => {
-      let C = -1 + 2 * _ / 6, L = -1 + 2 * E / 5, A = Math.pow(Math.max(1 - Math.pow(Math.abs(C), 2.6), 0), 0.5) * Math.pow(Math.max(1 - Math.pow(Math.abs(L), 2.6), 0), 0.5);
-      iy(x + 8e-3 + L * 0.046 * w, -lo / 2 + C * 0.8 * w, m, T + S * A, b), R[0] = b[0], R[1] = b[1], R[2] = b[2];
+  for (let arm = 0; arm < 2; arm++) {
+    let side = arm ? 1 : -1, frame = arm ? LIMB_FRAMES.armR : LIMB_FRAMES.armL, elbow = UPPER_ARM, stride = arm * ARM_STRIDE, surface = [0, 0, 0, 0, 0], skin = (px, py, pz, out) => armSkin(py, arm, out), armPad = (scale, radiusOffset, thickness) => gridMesh(5, 6, (row, col, out) => {
+      let across = -1 + 2 * col / 6, along = -1 + 2 * row / 5, arch = Math.pow(Math.max(1 - Math.pow(Math.abs(across), 2.6), 0), 0.5) * Math.pow(Math.max(1 - Math.pow(Math.abs(along), 2.6), 0), 0.5);
+      armPoint(elbow + 8e-3 + along * 0.046 * scale, -PI / 2 + across * 0.8 * scale, side, radiusOffset + thickness * arch, surface), out[0] = surface[0], out[1] = surface[1], out[2] = surface[2];
     });
-    s(y(1, 45e-4, 0.01), i(t.pad, { m: p, weights: v, rough: 0.62, nrm: 0.3 })), s(y(1.1, 25e-4, 5e-3), n(t.gearDk, { m: p, weights: v }));
-    let M = d ? 0 : lo;
-    s(l(G5(iy, 0.118, m, 2e-3, 7, M - 1, M + 1), -0.052, 0.052, 0, 7e-3, 3e-3, 1), { color: 15790320, camo: 1, surf: 0, rough: 0.9, m: p, weights: v }), s(l(G5(iy, 0.105, m, 9e-3, 7, M - 0.92, M + 0.92), -0.033, 0.033, 0, 3e-3, 0), n(t.gearDk, { surf: 0, m: p, weights: v })), s(l(G5(iy, 0.105, m, 0.012, 6, M - 0.8, M + 0.8), -0.021, 0.021, 0, 35e-4, 0), a({ m: p, weights: v }));
+    addPart(armPad(1, 45e-4, 0.01), hardSurface(colors.pad, { m: frame, weights: skin, rough: 0.62, nrm: 0.3 })), addPart(armPad(1.1, 25e-4, 5e-3), fabric(colors.gearDk, { m: frame, weights: skin }));
+    let frontAngle = arm ? 0 : PI;
+    addPart(strap(ringPath(armPoint, 0.118, side, 2e-3, 7, frontAngle - 1, frontAngle + 1), -0.052, 0.052, 0, 7e-3, 3e-3, 1), { color: 15790320, camo: 1, surf: 0, rough: 0.9, m: frame, weights: skin }), addPart(strap(ringPath(armPoint, 0.105, side, 9e-3, 7, frontAngle - 0.92, frontAngle + 0.92), -0.033, 0.033, 0, 3e-3, 0), fabric(colors.gearDk, { surf: 0, m: frame, weights: skin })), addPart(strap(ringPath(armPoint, 0.105, side, 0.012, 6, frontAngle - 0.8, frontAngle + 0.8), -0.021, 0.021, 0, 35e-4, 0), glowing({ m: frame, weights: skin }));
   }
   for (let d = 0; d < 2; d++) {
-    let m = e[Ve.hand + d * Ru], p = { bone: Ve.hand + d * Ru, m }, x = d ? { f: [[40, 62, 30], [62, 88, 48], [64, 90, 50], [66, 92, 52]], th: [[0.036, -0.02, -4e-3], [0.054, 4e-3, 0.016], [0.052, 0.034, 0.034], [0.042, 0.058, 0.042]] } : { f: [[52, 74, 40], [60, 82, 44], [62, 84, 46], [64, 86, 48]], th: [[0.036, -0.02, -4e-3], [0.056, 2e-3, 0.018], [0.057, 0.032, 0.038], [0.05, 0.058, 0.05]] }, g = (S) => d ? S : tH(S), b = [[0.031, 0.046], [95e-4, 0.05], [-0.0125, 0.047], [-0.033, 0.04]], v = [[0.045, 0.027, 0.023], [0.05, 0.03, 0.024], [0.046, 0.028, 0.023], [0.036, 0.022, 0.021]], y = [5, 0, -4, -10];
-    s(g(ti(en(0.088, 0.102, 0.031, 0.013), 0, -4e-3, -0.0125)), { color: (S, E, _) => _ > -0.0125 ? r.suede : r.knit, rough: 0.95, surf: 0, nrm: 0.9, ...p }), s(g(ti(en(0.078, 0.024, 8e-3, 4e-3), 0, 0.037, -0.0295)), i(r.rubber, { ...p, rough: 0.78 })), s(g(ti(en(0.05, 0.032, 5e-3, 2e-3), 2e-3, -0.02, -0.0295)), n(r.panel, { ...p, surf: 0, rough: 0.95 }));
-    for (let S = 0; S < 4; S++) {
-      let E = [], _ = 0.0125 - S * 4e-4, R = y[S] * lo / 180, C = b[S][1], L = -0.012, A = b[S][0], O = 0;
-      E.push([A, C - 0.012, L]), E.push([A, C, L]);
-      for (let H = 0; H < 3; H++) {
-        let F = O + x.f[S][H] * lo / 180, P = v[S][H], z = (O + F) / 2, k = [Math.sin(R) * Math.cos(z), Math.cos(R) * Math.cos(z), Math.sin(z)];
-        A += k[0] * 6e-3, C += k[1] * 6e-3, L += k[2] * 6e-3, E.push([A, C, L]);
-        let I = [Math.sin(R) * Math.cos(F), Math.cos(R) * Math.cos(F), Math.sin(F)];
-        A += I[0] * (P - 6e-3), C += I[1] * (P - 6e-3), L += I[2] * (P - 6e-3), E.push([A, C, L]), O = F;
+    let m = bind[BONE.hand + d * ARM_STRIDE], handOpts = { bone: BONE.hand + d * ARM_STRIDE, m }, shape = d ? { f: [[40, 62, 30], [62, 88, 48], [64, 90, 50], [66, 92, 52]], th: [[0.036, -0.02, -4e-3], [0.054, 4e-3, 0.016], [0.052, 0.034, 0.034], [0.042, 0.058, 0.042]] } : { f: [[52, 74, 40], [60, 82, 44], [62, 84, 46], [64, 86, 48]], th: [[0.036, -0.02, -4e-3], [0.056, 2e-3, 0.018], [0.057, 0.032, 0.038], [0.05, 0.058, 0.05]] }, sided = (mesh) => d ? mesh : mirrorMesh(mesh), knuckles = [[0.031, 0.046], [95e-4, 0.05], [-0.0125, 0.047], [-0.033, 0.04]], segments = [[0.045, 0.027, 0.023], [0.05, 0.03, 0.024], [0.046, 0.028, 0.023], [0.036, 0.022, 0.021]], splay = [5, 0, -4, -10];
+    addPart(sided(placeMesh(boxMesh(0.088, 0.102, 0.031, 0.013), 0, -4e-3, -0.0125)), { color: (px, py, pz) => pz > -0.0125 ? GEAR_COLORS.suede : GEAR_COLORS.knit, rough: 0.95, surf: 0, nrm: 0.9, ...handOpts }), addPart(sided(placeMesh(boxMesh(0.078, 0.024, 8e-3, 4e-3), 0, 0.037, -0.0295)), hardSurface(GEAR_COLORS.rubber, { ...handOpts, rough: 0.78 })), addPart(sided(placeMesh(boxMesh(0.05, 0.032, 5e-3, 2e-3), 2e-3, -0.02, -0.0295)), fabric(GEAR_COLORS.panel, { ...handOpts, surf: 0, rough: 0.95 }));
+    for (let finger = 0; finger < 4; finger++) {
+      let points = [], radius = 0.0125 - finger * 4e-4, spread = splay[finger] * PI / 180, py = knuckles[finger][1], pz = -0.012, px = knuckles[finger][0], curl = 0;
+      points.push([px, py - 0.012, pz]), points.push([px, py, pz]);
+      for (let joint = 0; joint < 3; joint++) {
+        let nextCurl = curl + shape.f[finger][joint] * PI / 180, length = segments[finger][joint], midCurl = (curl + nextCurl) / 2, dirA = [Math.sin(spread) * Math.cos(midCurl), Math.cos(spread) * Math.cos(midCurl), Math.sin(midCurl)];
+        px += dirA[0] * 6e-3, py += dirA[1] * 6e-3, pz += dirA[2] * 6e-3, points.push([px, py, pz]);
+        let dirB = [Math.sin(spread) * Math.cos(nextCurl), Math.cos(spread) * Math.cos(nextCurl), Math.sin(nextCurl)];
+        px += dirB[0] * (length - 6e-3), py += dirB[1] * (length - 6e-3), pz += dirB[2] * (length - 6e-3), points.push([px, py, pz]), curl = nextCurl;
       }
-      s(g(dh(E, (H) => _ * (1 - 0.2 * H), 7, true)), { color: S === 0 ? r.panel : r.knit, rough: 0.92, surf: 0, nrm: 0.9, ...p });
+      addPart(sided(tubeMesh(points, (joint) => radius * (1 - 0.2 * joint), 7, true)), { color: finger === 0 ? GEAR_COLORS.panel : GEAR_COLORS.knit, rough: 0.92, surf: 0, nrm: 0.9, ...handOpts });
     }
     {
-      let S = x.th;
-      s(g(dh([[0.02, -0.036, -0.012], S[0], S[1], S[2], S[3]], (E) => 0.0155 - 45e-4 * E, 7, true)), { color: r.suede, rough: 0.95, surf: 0, nrm: 0.8, ...p });
+      let thumb = shape.th;
+      addPart(sided(tubeMesh([[0.02, -0.036, -0.012], thumb[0], thumb[1], thumb[2], thumb[3]], (t) => 0.0155 - 45e-4 * t, 7, true)), { color: GEAR_COLORS.suede, rough: 0.95, surf: 0, nrm: 0.8, ...handOpts });
     }
-    let M = (S, E, _, R) => {
-      let C = ct0(-0.09, -0.045, E);
-      R[0] = Ve.farmTw + d * Ru, R[1] = 1 - C, R[2] = Ve.hand + d * Ru, R[3] = C;
-    }, w = l2([[-0.105, 0, 0, 0.0385, 0.037, 0.037], [-0.085, 0, 0, 0.04, 0.038, 0.038], [-0.055, 0, 0, 0.036, 0.031, 0.031], [-0.04, 0, 0, 0.038, 0.022, 0.022]]), T = uh(5, 12, (S, E, _) => {
-      let R = -0.105 + 0.065 * S / 5, C = _f * E / 12, L = [0, 0, 0, 0, 0];
-      w(R, L);
-      let A = Math.cos(C), O = Math.sin(C), H = tf(A, O, L[2], L[3], L[4], 2.2);
-      _[0] = H * A, _[1] = R, _[2] = -0.012 + H * O;
+    let wristSkin = (px, py, pz, out) => {
+      let blend = rampTo(-0.09, -0.045, py);
+      out[0] = BONE.farmTw + d * ARM_STRIDE, out[1] = 1 - blend, out[2] = BONE.hand + d * ARM_STRIDE, out[3] = blend;
+    }, wristSpline = makeSplineTable([[-0.105, 0, 0, 0.0385, 0.037, 0.037], [-0.085, 0, 0, 0.04, 0.038, 0.038], [-0.055, 0, 0, 0.036, 0.031, 0.031], [-0.04, 0, 0, 0.038, 0.022, 0.022]]), wristMesh = gridMesh(5, 12, (row, col, out) => {
+      let height = -0.105 + 0.065 * row / 5, angle = CIRCLE * col / 12, section = [0, 0, 0, 0, 0];
+      wristSpline(height, section);
+      let cos = Math.cos(angle), sin = Math.sin(angle), radius = superellipseRadius(cos, sin, section[2], section[3], section[4], 2.2);
+      out[0] = radius * cos, out[1] = height, out[2] = -0.012 + radius * sin;
     }, { wrapJ: true });
-    s(g(T), { color: r.knit, rough: 0.92, surf: 0, nrm: 1, m, weights: M }), s(g(ti(en(0.034, 0.026, 6e-3, 2e-3), 0, -0.078, -0.051)), n(r.panel, { m, weights: M, surf: 0 }));
+    addPart(sided(wristMesh), { color: GEAR_COLORS.knit, rough: 0.92, surf: 0, nrm: 1, m, weights: wristSkin }), addPart(sided(placeMesh(boxMesh(0.034, 0.026, 6e-3, 2e-3), 0, -0.078, -0.051)), fabric(GEAR_COLORS.panel, { m, weights: wristSkin, surf: 0 }));
   }
-  for (let d = 0; d < 2; d++) {
-    let m = d ? Pi : -Pi, p = d * d5, x = Ve.foot + p, g = Ve.toe + p, b = Ve.shin + p, v = (z, k, I, G) => {
-      if (k > 0.1) {
-        let K = _2(0.1, 0.165, k);
-        G[0] = x, G[1] = 1 - K, G[2] = b, G[3] = K;
+  for (let foot = 0; foot < 2; foot++) {
+    let footX = foot ? HIP_X : -HIP_X, stride = foot * LEG_STRIDE, footBone = BONE.foot + stride, toeBone = BONE.toe + stride, shinBone = BONE.shin + stride, footSkin = (px, py, pz, out) => {
+      if (py > 0.1) {
+        let blend = smoothBand(0.1, 0.165, py);
+        out[0] = footBone, out[1] = 1 - blend, out[2] = shinBone, out[3] = blend;
       } else {
-        let K = _2(-(u2 - 0.03), -(u2 + 0.03), I);
-        G[0] = x, G[1] = 1 - K, G[2] = g, G[3] = K;
+        let blend = smoothBand(-(BALL_FORWARD - 0.03), -(BALL_FORWARD + 0.03), pz);
+        out[0] = footBone, out[1] = 1 - blend, out[2] = toeBone, out[3] = blend;
       }
-    }, y = l2([[-0.214, 0.01, 0.02], [-0.198, 0.034, 0.04], [-0.165, 0.046, 0.05], [-0.115, 0.05, 0.056], [-0.065, 0.048, 0.078], [-0.025, 0.045, 0.108], [0.03, 0.043, 0.112], [0.066, 0.036, 0.104], [0.084, 0.012, 0.06]]), M = [];
-    for (let z = 0; z <= 16; z++) M.push(-0.214 + 0.298 * (z / 16));
-    let w = [0, 0], T = uh(16, 12, (z, k, I) => {
-      y(M[z], w);
-      let G = _f * k / 12, K = Math.cos(G), $ = Math.sin(G), n0 = w[1], e0 = w[0], p0 = tf(K, $, e0, n0 * 0.72, n0 * 0.28, 2.5);
-      I[0] = m + p0 * K, I[1] = 0.022 + n0 * 0.28 + p0 * $, I[2] = M[z];
-    }, { wrapJ: true, flip: true }), S = (z, k, I) => I < -0.148 + 0.01 * Math.cos((z - m) * 60) || I > 0.04 && k < 0.095 ? t.sole : t.boot;
+    }, soleSpline = makeSplineTable([[-0.214, 0.01, 0.02], [-0.198, 0.034, 0.04], [-0.165, 0.046, 0.05], [-0.115, 0.05, 0.056], [-0.065, 0.048, 0.078], [-0.025, 0.045, 0.108], [0.03, 0.043, 0.112], [0.066, 0.036, 0.104], [0.084, 0.012, 0.06]]), stations = [];
+    for (let index = 0; index <= 16; index++) stations.push(-0.214 + 0.298 * (index / 16));
+    let sole = [0, 0], bootMesh = gridMesh(16, 12, (index, col, out) => {
+      soleSpline(stations[index], sole);
+      let angle = CIRCLE * col / 12, cos = Math.cos(angle), sin = Math.sin(angle), halfHeight = sole[1], halfWidth = sole[0], radius = superellipseRadius(cos, sin, halfWidth, halfHeight * 0.72, halfHeight * 0.28, 2.5);
+      out[0] = footX + radius * cos, out[1] = 0.022 + halfHeight * 0.28 + radius * sin, out[2] = stations[index];
+    }, { wrapJ: true, flip: true }), bootColor = (px, py, pz) => pz < -0.148 + 0.01 * Math.cos((px - footX) * 60) || pz > 0.04 && py < 0.095 ? colors.sole : colors.boot;
     {
-      let z = o2.count;
-      s(T, { color: S, rough: 0.62, surf: 0, nrm: 0.45, weights: v }), np(o2, z, 0, 12, { dir: [0, 0, -1], depth: 6e-3, color: t.sole }), np(o2, z, 16 * 13, 12, { dir: [0, 0, 1], depth: 6e-3, color: t.boot });
+      let base = builder.count;
+      addPart(bootMesh, { color: bootColor, rough: 0.62, surf: 0, nrm: 0.45, weights: footSkin }), queueCap(builder, base, 0, 12, { dir: [0, 0, -1], depth: 6e-3, color: colors.sole }), queueCap(builder, base, 16 * 13, 12, { dir: [0, 0, 1], depth: 6e-3, color: colors.boot });
     }
-    let E = l2([[0.085, 0.01, 0.045, 0.052, 0.06, 2.2], [0.12, 0.011, 0.045, 0.051, 0.054, 2.2], [0.16, 0.012, 0.046, 0.05, 0.049, 2.2], [0.2, 0.012, 0.049, 0.051, 0.048, 2.2], [0.218, 0.012, 0.052, 0.054, 0.051, 2.2], [0.229, 0.012, 0.047, 0.049, 0.046, 2.2]]), _ = [0.085, 0.105, 0.125, 0.145, 0.165, 0.185, 0.2, 0.21, 0.218, 0.224, 0.229], R = [0, 0, 0, 0, 0], C = uh(_.length - 1, 14, (z, k, I) => {
-      E(_[z], R);
-      let G = _f * k / 14, K = Math.cos(G), $ = Math.sin(G), n0 = tf(K, $, R[1], R[2], R[3], R[4]);
-      I[0] = m + n0 * K, I[1] = _[z], I[2] = R[0] + n0 * $;
+    let ankleSpline = makeSplineTable([[0.085, 0.01, 0.045, 0.052, 0.06, 2.2], [0.12, 0.011, 0.045, 0.051, 0.054, 2.2], [0.16, 0.012, 0.046, 0.05, 0.049, 2.2], [0.2, 0.012, 0.049, 0.051, 0.048, 2.2], [0.218, 0.012, 0.052, 0.054, 0.051, 2.2], [0.229, 0.012, 0.047, 0.049, 0.046, 2.2]]), ankleHeights = [0.085, 0.105, 0.125, 0.145, 0.165, 0.185, 0.2, 0.21, 0.218, 0.224, 0.229], ankleSection = [0, 0, 0, 0, 0], ankleMesh = gridMesh(ankleHeights.length - 1, 14, (index, col, out) => {
+      ankleSpline(ankleHeights[index], ankleSection);
+      let angle = CIRCLE * col / 14, cos = Math.cos(angle), sin = Math.sin(angle), radius = superellipseRadius(cos, sin, ankleSection[1], ankleSection[2], ankleSection[3], ankleSection[4]);
+      out[0] = footX + radius * cos, out[1] = ankleHeights[index], out[2] = ankleSection[0] + radius * sin;
     }, { wrapJ: true });
     {
-      let z = o2.count;
-      s(C, { color: (k, I) => I > 0.205 ? t.gearDk : t.boot, rough: 0.66, surf: 0, nrm: 0.45, weights: v }), np(o2, z, (_.length - 1) * 15, 14, { dir: [0, -1, 0], face: [0, 1, 0], depth: 0.012, shrink: 0.05, color: t.gearDk });
+      let base = builder.count;
+      addPart(ankleMesh, { color: (col, height) => height > 0.205 ? colors.gearDk : colors.boot, rough: 0.66, surf: 0, nrm: 0.45, weights: footSkin }), queueCap(builder, base, (ankleHeights.length - 1) * 15, 14, { dir: [0, -1, 0], face: [0, 1, 0], depth: 0.012, shrink: 0.05, color: colors.gearDk });
     }
-    let A = [-0.218, -0.21, -0.19, -0.15, -0.1, -0.05, -0.036, -0.03, 6e-3, 0.012, 0.04, 0.07, 0.082, 0.088].slice().reverse().map((z) => ({ p: [m, 0, z], b: [-1, 0, 0], n: [0, 1, 0], z })), O = Tu(A, (z) => {
-      let k = A[z].z;
-      y(JT(k, -0.214, 0.084), w);
-      let I = Math.max(w[0] + 5e-3, 0.012) * (k < -0.212 || k > 0.085 ? 0.6 : 1), G = 0.014 * _2(-0.15, -0.218, k) + (k > -0.033 && k < 9e-3 ? 0.011 : 0);
-      return Yg(-I, I, G, 0.03 + 0.012 * _2(-0.17, -0.218, k), 6e-3, 1);
+    let outsoleStations = [-0.218, -0.21, -0.19, -0.15, -0.1, -0.05, -0.036, -0.03, 6e-3, 0.012, 0.04, 0.07, 0.082, 0.088].slice().reverse().map((pz) => ({ p: [footX, 0, pz], b: [-1, 0, 0], n: [0, 1, 0], z: pz })), outsole = loftMesh(outsoleStations, (z) => {
+      let k = outsoleStations[z].z;
+      soleSpline(clampTo(k, -0.214, 0.084), sole);
+      let halfW = Math.max(sole[0] + 5e-3, 0.012) * (k < -0.212 || k > 0.085 ? 0.6 : 1), lift = 0.014 * smoothBand(-0.15, -0.218, k) + (k > -0.033 && k < 9e-3 ? 0.011 : 0);
+      return roundRectProfile(-halfW, halfW, lift, 0.03 + 0.012 * smoothBand(-0.17, -0.218, k), 6e-3, 1);
     });
-    s(O, { color: t.sole, rough: 0.95, nrm: 0.5, surf: 1, weights: v });
-    for (let z of [-1, 1]) for (let k of [-0.185, -0.155, -0.125, -0.095, -0.065, 0.025, 0.05, 0.073]) y(k, w), s(ti(Xg(8e-3, 0.016, 0.017), m + z * (w[0] + 6e-3), 9e-3 + 0.012 * _2(-0.15, -0.218, k), k), { color: t.sole, rough: 0.95, nrm: 0.3, weights: v });
-    let H = (z, k) => {
-      if (z < 0.45) {
-        let I = -0.118 + z / 0.45 * 0.088;
-        y(I, w), k[0] = m, k[1] = 0.022 + w[1] + 15e-4, k[2] = I, k[3] = 0, k[4] = 0.5;
+    addPart(outsole, { color: colors.sole, rough: 0.95, nrm: 0.5, surf: 1, weights: footSkin });
+    for (let side of [-1, 1]) for (let treadZ of [-0.185, -0.155, -0.125, -0.095, -0.065, 0.025, 0.05, 0.073]) soleSpline(treadZ, sole), addPart(placeMesh(plainBoxMesh(8e-3, 0.016, 0.017), footX + side * (sole[0] + 6e-3), 9e-3 + 0.012 * smoothBand(-0.15, -0.218, treadZ), treadZ), { color: colors.sole, rough: 0.95, nrm: 0.3, weights: footSkin });
+    let laceAnchor = (t, out) => {
+      if (t < 0.45) {
+        let pz = -0.118 + t / 0.45 * 0.088;
+        soleSpline(pz, sole), out[0] = footX, out[1] = 0.022 + sole[1] + 15e-4, out[2] = pz, out[3] = 0, out[4] = 0.5;
       } else {
-        let I = 0.128 + (z - 0.45) / 0.55 * 0.082;
-        E(I, R), k[0] = m, k[1] = I, k[2] = R[0] - R[3] - 2e-3, k[3] = 1, k[4] = 0;
+        let pz = 0.128 + (t - 0.45) / 0.55 * 0.082;
+        ankleSpline(pz, ankleSection), out[0] = footX, out[1] = pz, out[2] = ankleSection[0] - ankleSection[3] - 2e-3, out[3] = 1, out[4] = 0;
       }
-      return k;
-    }, F = [0, 0, 0, 0, 0], P = [0, 0, 0, 0, 0];
-    for (let z = 0; z < 8; z++) {
-      H(z / 8, F), H((z + 1) / 8, P);
-      let k = 0.016, I = 0.016;
-      for (let G of [-1, 1]) s(dh([[m + G * k, F[1] - 3e-3, F[2]], [m, (F[1] + P[1]) / 2 + 2e-3 * F[4], (F[2] + P[2]) / 2 - 3e-3 * F[3]], [m - G * I, P[1] - 3e-3, P[2]]], 21e-4, 4, false), { color: t.hard, rough: 0.8, nrm: 0.4, weights: v });
+      return out;
+    }, laceFrom = [0, 0, 0, 0, 0], laceTo = [0, 0, 0, 0, 0];
+    for (let index = 0; index < 8; index++) {
+      laceAnchor(index / 8, laceFrom), laceAnchor((index + 1) / 8, laceTo);
+      let widthA = 0.016, widthB = 0.016;
+      for (let side of [-1, 1]) addPart(tubeMesh([[footX + side * widthA, laceFrom[1] - 3e-3, laceFrom[2]], [footX, (laceFrom[1] + laceTo[1]) / 2 + 2e-3 * laceFrom[4], (laceFrom[2] + laceTo[2]) / 2 - 3e-3 * laceFrom[3]], [footX - side * widthB, laceTo[1] - 3e-3, laceTo[2]]], 21e-4, 4, false), { color: colors.hard, rough: 0.8, nrm: 0.4, weights: footSkin });
     }
-    s(dh([[m, 0.2, 0.064], [m, 0.218, 0.073], [m, 0.236, 0.066], [m, 0.226, 0.058]], 35e-4, 4, false), n(t.gearDk, { weights: v }));
+    addPart(tubeMesh([[footX, 0.2, 0.064], [footX, 0.218, 0.073], [footX, 0.236, 0.066], [footX, 0.226, 0.058]], 35e-4, 4, false), fabric(colors.gearDk, { weights: footSkin }));
   }
   {
-    let d = { bone: Ve.head }, m = 9, p = 34, x = uh(m, p, (g, b, v) => {
-      let y = _f * b / p, M = QT(q4(y)), w = g / m, T = M + (lo / 2 - 0.02 - M) * (1 - Math.pow(1 - w, 1.25));
-      Sf(y, T, 0, Rs);
-      let S = 25e-4 * XT(Math.abs(ZT(y)) - 1.45, 0.5) * XT(T - 0.45, 0.25);
-      v[0] = Rs[0] + Rs[3] * S, v[1] = Rs[1] + Rs[4] * S, v[2] = Rs[2] + Rs[5] * S;
+    let headOpts = { bone: BONE.head }, rows = 9, cols = 34, dome = gridMesh(rows, cols, (row, col, out) => {
+      let azimuth = CIRCLE * col / cols, rimElevation = elevationAtHeight(helmetRimHeight(azimuth)), t = row / rows, elevation = rimElevation + (PI / 2 - 0.02 - rimElevation) * (1 - Math.pow(1 - t, 1.25));
+      skullPoint(azimuth, elevation, 0, skullScratch);
+      let bulge = 25e-4 * bell(Math.abs(wrapPi(azimuth)) - 1.45, 0.5) * bell(elevation - 0.45, 0.25);
+      out[0] = skullScratch[0] + skullScratch[3] * bulge, out[1] = skullScratch[1] + skullScratch[4] * bulge, out[2] = skullScratch[2] + skullScratch[5] * bulge;
     }, { wrapJ: true });
-    s(x, { color: (g, b, v) => {
-      let y = ht0.fbm(g * 22 + 3, (b + v) * 22, 3);
-      return y > 0.56 ? t.gearLt : y < 0.4 ? t.gearDk : t.helmet;
-    }, rough: 0.62, surf: 1, nrm: 0.25, ...d });
+    addPart(dome, { color: (px, py, pz) => {
+      let noise = gearNoise.fbm(px * 22 + 3, (py + pz) * 22, 3);
+      return noise > 0.56 ? colors.gearLt : noise < 0.4 ? colors.gearDk : colors.helmet;
+    }, rough: 0.62, surf: 1, nrm: 0.25, ...headOpts });
     {
-      let g = $T(-lo, lo, 40, q4, 5e-4);
-      g.pop(), s(Tu(g, () => CR(48e-4, 5), { closed: true }), i(t.hard, { ...d, rough: 0.7 }));
+      let rimPath = skullPath(-PI, PI, 40, helmetRimHeight, 5e-4);
+      rimPath.pop(), addPart(loftMesh(rimPath, () => circleProfile(48e-4, 5), { closed: true }), hardSurface(colors.hard, { ...headOpts, rough: 0.7 }));
     }
-    s(uh(1, p, (g, b, v) => {
-      let y = _f * b / p;
-      Sf(y, QT(q4(y)) + 0, -g * 0.014, Rs), v[0] = Rs[0], v[1] = Rs[1] - g * 4e-3, v[2] = Rs[2];
-    }, { wrapJ: true, flip: true }), i(t.hard, { ...d, rough: 0.9 }));
-    for (let g of [1, -1]) {
-      let b = g > 0 ? 0.78 : -2.05, v = g > 0 ? 2.05 : -0.78;
-      s(l($T(b, v, 9, (y) => q4(y) + 0.019, 1e-3), -0.012, 0.012, 0, 9e-3, 3e-3, 1), i(t.hard, d)), s(l($T(g > 0 ? 1 : -1.85, g > 0 ? 1.85 : -1, 6, (y) => q4(y) + 0.019, 95e-4), -4e-3, 4e-3, 0, 2e-3, 0), i(t.metal, d)), Sf(g * 1.93, QT(q4(g * 1.93) + 0.019), 0.011, Rs), s(YT(Xg(0.046, 0.013, 4e-3), Rs, [Rs[3], Rs[4], Rs[5]]), a(d)), s(jT(g * 1.1, g * 1.78, 0.42, 0.78, 18e-4), n(t.gearDk, { ...d, surf: 0 }));
+    addPart(gridMesh(1, cols, (row, col, out) => {
+      let azimuth = CIRCLE * col / cols;
+      skullPoint(azimuth, elevationAtHeight(helmetRimHeight(azimuth)) + 0, -row * 0.014, skullScratch), out[0] = skullScratch[0], out[1] = skullScratch[1] - row * 4e-3, out[2] = skullScratch[2];
+    }, { wrapJ: true, flip: true }), hardSurface(colors.hard, { ...headOpts, rough: 0.9 }));
+    for (let side of [1, -1]) {
+      let azimuthA = side > 0 ? 0.78 : -2.05, azimuthB = side > 0 ? 2.05 : -0.78;
+      addPart(strap(skullPath(azimuthA, azimuthB, 9, (azimuth) => helmetRimHeight(azimuth) + 0.019, 1e-3), -0.012, 0.012, 0, 9e-3, 3e-3, 1), hardSurface(colors.hard, headOpts)), addPart(strap(skullPath(side > 0 ? 1 : -1.85, side > 0 ? 1.85 : -1, 6, (azimuth) => helmetRimHeight(azimuth) + 0.019, 95e-4), -4e-3, 4e-3, 0, 2e-3, 0), hardSurface(colors.metal, headOpts)), skullPoint(side * 1.93, elevationAtHeight(helmetRimHeight(side * 1.93) + 0.019), 0.011, skullScratch), addPart(mountAlongNormal(plainBoxMesh(0.046, 0.013, 4e-3), skullScratch, [skullScratch[3], skullScratch[4], skullScratch[5]]), glowing(headOpts)), addPart(skullPatch(side * 1.1, side * 1.78, 0.42, 0.78, 18e-4), fabric(colors.gearDk, { ...headOpts, surf: 0 }));
     }
-    s(jT(-0.42, 0.42, 0.96, 1.36, 18e-4, 3, 5), n(t.gearDk, { ...d, surf: 0 })), s(jT(lo - 0.4, lo + 0.4, 0.5, 0.86, 18e-4, 3, 5), n(t.gearDk, { ...d, surf: 0 })), Sf(0, 0.6, 0, Rs), s(YT(en(0.046, 0.052, 0.014, 5e-3), Rs, [Rs[3], Rs[4], Rs[5]], 5e-3), i(t.hard, d)), s(YT(en(0.03, 0.03, 0.016, 3e-3), Rs, [Rs[3], Rs[4], Rs[5]], 6e-3), i(t.metal, { ...d, metal: 0.5, rough: 0.4 }));
-    for (let g of [-1, 1]) {
-      Sf(g * 0.2, 0.6 + 0.2, 0, Rs);
-      let b = [Rs[0], Rs[1], Rs[2]];
-      Sf(g * 0.95, 0.5, 2e-3, Rs), s(dh([[b[0], b[1], b[2] - 4e-3], [(b[0] + Rs[0]) / 2, (b[1] + Rs[1]) / 2 + 8e-3, (b[2] + Rs[2]) / 2 - 0.012], [Rs[0], Rs[1], Rs[2]]], 2e-3, 4, false), i(t.hard, { ...d, rough: 0.8 }));
+    addPart(skullPatch(-0.42, 0.42, 0.96, 1.36, 18e-4, 3, 5), fabric(colors.gearDk, { ...headOpts, surf: 0 })), addPart(skullPatch(PI - 0.4, PI + 0.4, 0.5, 0.86, 18e-4, 3, 5), fabric(colors.gearDk, { ...headOpts, surf: 0 })), skullPoint(0, 0.6, 0, skullScratch), addPart(mountAlongNormal(boxMesh(0.046, 0.052, 0.014, 5e-3), skullScratch, [skullScratch[3], skullScratch[4], skullScratch[5]], 5e-3), hardSurface(colors.hard, headOpts)), addPart(mountAlongNormal(boxMesh(0.03, 0.03, 0.016, 3e-3), skullScratch, [skullScratch[3], skullScratch[4], skullScratch[5]], 6e-3), hardSurface(colors.metal, { ...headOpts, metal: 0.5, rough: 0.4 }));
+    for (let side of [-1, 1]) {
+      skullPoint(side * 0.2, 0.6 + 0.2, 0, skullScratch);
+      let brow = [skullScratch[0], skullScratch[1], skullScratch[2]];
+      skullPoint(side * 0.95, 0.5, 2e-3, skullScratch), addPart(tubeMesh([[brow[0], brow[1], brow[2] - 4e-3], [(brow[0] + skullScratch[0]) / 2, (brow[1] + skullScratch[1]) / 2 + 8e-3, (brow[2] + skullScratch[2]) / 2 - 0.012], [skullScratch[0], skullScratch[1], skullScratch[2]]], 2e-3, 4, false), hardSurface(colors.hard, { ...headOpts, rough: 0.8 }));
     }
-    Sf(lo, 0.36, 0, Rs), s(YT(en(0.088, 0.05, 0.026, 9e-3), Rs, [Rs[3], Rs[4], Rs[5]], 0.011), n(t.gear, d)), Sf(lo, 0.02, 4e-3, Rs), s(jT(lo - 0.36, lo + 0.36, -0.085, 0.085, 35e-4, 2, 5), a(d));
-    for (let g of [1, -1]) s(ti(en(0.036, 0.088, 0.068, 0.015, 2), g * 0.1015, 1.688, 0.016), i(t.hard, { ...d, rough: 0.48 })), s(ti(en(0.016, 0.074, 0.056, 7e-3), g * 0.082, 1.688, 0.016), n(t.gearDk, { ...d, surf: 0 })), s(ti(en(6e-3, 0.05, 0.036, 2e-3), g * 0.121, 1.69, 0.016), i(t.metal, { ...d, rough: 0.42 })), s(ti(l5(6e-3, 6e-3, 0.012, 6), g * 0.118, 1.664, 0.036, 0, 0, lo / 2), i(t.metal, d)), s(dh([[g * 0.106, 1.728, 0.016], [g * 0.112, 1.745, 0.02], [g * 0.111, 1.757, 0.022]], 4e-3, 5, false), i(t.hard, d));
-    s(dh([[-0.108, 1.668, -0.012], [-0.106, 1.652, -0.05], [-0.088, 1.642, -0.086], [-0.05, 1.638, -0.108]], 3e-3, 5, false), i(t.hard, d)), s(ti(eH(0.011, 8, 6), -0.044, 1.638, -0.11, 0, 0, 0, 1.3, 1, 1), n(t.hard, { ...d, surf: 0, rough: 0.95 }));
+    skullPoint(PI, 0.36, 0, skullScratch), addPart(mountAlongNormal(boxMesh(0.088, 0.05, 0.026, 9e-3), skullScratch, [skullScratch[3], skullScratch[4], skullScratch[5]], 0.011), fabric(colors.gear, headOpts)), skullPoint(PI, 0.02, 4e-3, skullScratch), addPart(skullPatch(PI - 0.36, PI + 0.36, -0.085, 0.085, 35e-4, 2, 5), glowing(headOpts));
+    for (let side of [1, -1]) addPart(placeMesh(boxMesh(0.036, 0.088, 0.068, 0.015, 2), side * 0.1015, 1.688, 0.016), hardSurface(colors.hard, { ...headOpts, rough: 0.48 })), addPart(placeMesh(boxMesh(0.016, 0.074, 0.056, 7e-3), side * 0.082, 1.688, 0.016), fabric(colors.gearDk, { ...headOpts, surf: 0 })), addPart(placeMesh(boxMesh(6e-3, 0.05, 0.036, 2e-3), side * 0.121, 1.69, 0.016), hardSurface(colors.metal, { ...headOpts, rough: 0.42 })), addPart(placeMesh(cylinderMesh(6e-3, 6e-3, 0.012, 6), side * 0.118, 1.664, 0.036, 0, 0, PI / 2), hardSurface(colors.metal, headOpts)), addPart(tubeMesh([[side * 0.106, 1.728, 0.016], [side * 0.112, 1.745, 0.02], [side * 0.111, 1.757, 0.022]], 4e-3, 5, false), hardSurface(colors.hard, headOpts));
+    addPart(tubeMesh([[-0.108, 1.668, -0.012], [-0.106, 1.652, -0.05], [-0.088, 1.642, -0.086], [-0.05, 1.638, -0.108]], 3e-3, 5, false), hardSurface(colors.hard, headOpts)), addPart(placeMesh(sphereMesh(0.011, 8, 6), -0.044, 1.638, -0.11, 0, 0, 0, 1.3, 1, 1), fabric(colors.hard, { ...headOpts, surf: 0, rough: 0.95 }));
     {
-      let g = [];
-      for (let w = 0; w <= 16; w++) {
-        let T = 1.13 - 2.26 * w / 16;
-        vH(1.699, T, 3e-3, ro), g.push({ p: [ro[0], ro[1], ro[2]], b: [0, 1, 0], n: [ro[3], 0, ro[4]], az: T });
+      let visorPath = [];
+      for (let index = 0; index <= 16; index++) {
+        let azimuth = 1.13 - 2.26 * index / 16;
+        headPoint(1.699, azimuth, 3e-3, surfaceScratch), visorPath.push({ p: [surfaceScratch[0], surfaceScratch[1], surfaceScratch[2]], b: [0, 1, 0], n: [surfaceScratch[3], 0, surfaceScratch[4]], az: azimuth });
       }
-      let b = (w) => 1 - 0.55 * _2(0.75, 1.13, Math.abs(w));
-      s(Tu(g, (w) => {
-        let T = g[w].az, S = b(T);
-        return Yg((-0.031 + 0.013 * XT(T, 0.17)) * S, 0.031 * S, 0, 0.021, 8e-3, 2);
-      }), i(t.hard, { ...d, rough: 0.55 }));
-      let v = g.slice(1, 16);
-      s(Tu(v, (w) => {
-        let T = v[w].az, S = b(T);
-        return Yg((-0.021 + 0.013 * XT(T, 0.17)) * S, 0.022 * S, 0.019, 0.0232, 2e-3, 1);
-      }), { color: 461067, rough: 0.1, nrm: 0, ...d });
-      let y = g.slice(2, 15);
-      s(Tu(y, (w) => {
-        let T = b(y[w].az);
-        return ON(35e-4 * T, 0.0165 * T, 0.0228, 0.0246);
-      }), { color: t.lens, glow: t.glowK, rough: 0.2, nrm: 0, ...d });
-      let M = $T(1.22, _f - 1.22, 22, (w) => 1.712 + 0.036 * _2(1.2, 1.7, Math.abs(ZT(w))), 3e-3);
-      s(l(M, -0.014, 0.014, 0, 3e-3, 0), n(t.gearDk, { ...d, surf: 0 }));
-      for (let w of [1, -1]) s(ti(en(0.012, 0.034, 0.03, 4e-3), w * 0.094, 1.703, -0.052, 0, w * -0.5, 0), i(t.hard, d));
+      let taper = (index) => 1 - 0.55 * smoothBand(0.75, 1.13, Math.abs(index));
+      addPart(loftMesh(visorPath, (index) => {
+        let azimuth = visorPath[index].az, scale = taper(azimuth);
+        return roundRectProfile((-0.031 + 0.013 * bell(azimuth, 0.17)) * scale, 0.031 * scale, 0, 0.021, 8e-3, 2);
+      }), hardSurface(colors.hard, { ...headOpts, rough: 0.55 }));
+      let visorFace = visorPath.slice(1, 16);
+      addPart(loftMesh(visorFace, (index) => {
+        let azimuth = visorFace[index].az, scale = taper(azimuth);
+        return roundRectProfile((-0.021 + 0.013 * bell(azimuth, 0.17)) * scale, 0.022 * scale, 0.019, 0.0232, 2e-3, 1);
+      }), { color: 461067, rough: 0.1, nrm: 0, ...headOpts });
+      let lensPath = visorPath.slice(2, 15);
+      addPart(loftMesh(lensPath, (index) => {
+        let azimuth = taper(lensPath[index].az);
+        return quadProfile(35e-4 * azimuth, 0.0165 * azimuth, 0.0228, 0.0246);
+      }), { color: colors.lens, glow: colors.glowK, rough: 0.2, nrm: 0, ...headOpts });
+      let strapRing = skullPath(1.22, CIRCLE - 1.22, 22, (index) => 1.712 + 0.036 * smoothBand(1.2, 1.7, Math.abs(wrapPi(index))), 3e-3);
+      addPart(strap(strapRing, -0.014, 0.014, 0, 3e-3, 0), fabric(colors.gearDk, { ...headOpts, surf: 0 }));
+      for (let index of [1, -1]) addPart(placeMesh(boxMesh(0.012, 0.034, 0.03, 4e-3), index * 0.094, 1.703, -0.052, 0, index * -0.5, 0), hardSurface(colors.hard, headOpts));
     }
-    for (let g of [1, -1]) s(dh([[g * 0.088, 1.735, -0.03], [g * 0.086, 1.69, -0.052], [g * 0.074, 1.645, -0.064], [g * 0.045, 1.612, -0.082], [g * 0.016, 1.603, -0.094]], 32e-4, 5, false), n(t.gearDk, d)), s(dh([[g * 0.09, 1.7, 0.07], [g * 0.084, 1.655, 0.03], [g * 0.074, 1.645, -0.064]], 28e-4, 4, false), n(t.gearDk, d));
-    s(ti(en(0.05, 0.02, 0.03, 8e-3), 0, 1.602, -0.094, 0.25, 0, 0), n(t.gearDk, d)), s(ti(en(0.016, 0.022, 8e-3, 2e-3), -0.078, 1.652, -0.062, 0, 0.9, 0), i(t.hard, d));
+    for (let side of [1, -1]) addPart(tubeMesh([[side * 0.088, 1.735, -0.03], [side * 0.086, 1.69, -0.052], [side * 0.074, 1.645, -0.064], [side * 0.045, 1.612, -0.082], [side * 0.016, 1.603, -0.094]], 32e-4, 5, false), fabric(colors.gearDk, headOpts)), addPart(tubeMesh([[side * 0.09, 1.7, 0.07], [side * 0.084, 1.655, 0.03], [side * 0.074, 1.645, -0.064]], 28e-4, 4, false), fabric(colors.gearDk, headOpts));
+    addPart(placeMesh(boxMesh(0.05, 0.02, 0.03, 8e-3), 0, 1.602, -0.094, 0.25, 0, 0), fabric(colors.gearDk, headOpts)), addPart(placeMesh(boxMesh(0.016, 0.022, 8e-3, 2e-3), -0.078, 1.652, -0.062, 0, 0.9, 0), hardSurface(colors.hard, headOpts));
   }
-  s(en(0.022, 0.118, 0.06, 5e-3), i(t.mag, { bone: Ve.mag, rough: 0.42 }));
+  addPart(boxMesh(0.022, 0.118, 0.06, 5e-3), hardSurface(colors.mag, { bone: BONE.mag, rough: 0.42 }));
 }
-var Yy = Math.PI * 2, jy = (o2, t, e) => {
-  let s = Math.min(Math.max((e - o2) / (t - o2), 0), 1);
-  return s * s * (3 - 2 * s);
+var TAU_TEXTURE = Math.PI * 2, smoothStepTexture = (edge0, edge1, x) => {
+  let ratio = Math.min(Math.max((x - edge0) / (edge1 - edge0), 0), 1);
+  return ratio * ratio * (3 - 2 * ratio);
 };
-function VN(o2, t, e, s, n) {
-  for (let i = 0; i < t; i++) for (let a = 0; a < t; a++) {
-    let r = (a + t - 1) % t, l = (a + 1) % t, c = (i + t - 1) % t, h = (i + 1) % t, f = (o2[i * t + l] - o2[i * t + r]) * e, u = (o2[h * t + a] - o2[c * t + a]) * e, d = 1 / Math.hypot(f, u, 1), m = (i * t + a) * 4 + n;
-    s[m] = Math.round((-f * d * 0.5 + 0.5) * 255), s[m + 1] = Math.round((-u * d * 0.5 + 0.5) * 255);
+function heightToNormals(heights, size, strength, out, channel) {
+  for (let row = 0; row < size; row++) for (let col = 0; col < size; col++) {
+    let left = (col + size - 1) % size, right = (col + 1) % size, above = (row + size - 1) % size, below = (row + 1) % size, gradX = (heights[row * size + right] - heights[row * size + left]) * strength, gradY = (heights[below * size + col] - heights[above * size + col]) * strength, invLength = 1 / Math.hypot(gradX, gradY, 1), offset = (row * size + col) * 4 + channel;
+    out[offset] = Math.round((-gradX * invLength * 0.5 + 0.5) * 255), out[offset + 1] = Math.round((-gradY * invLength * 0.5 + 0.5) * 255);
   }
 }
-var Bk = null;
-function ft0() {
-  if (Bk) return Bk;
-  let o2 = 1024, t = new Uint8Array(o2 * o2 * 4), e = new Float32Array(o2 * o2), s = _n(311);
-  for (let i = 0; i < o2; i++) for (let a = 0; a < o2; a++) {
-    let r = a / o2, l = i / o2, c = 0.3 * Math.sin(Yy * (a + i) / 6) + 0.22 * Math.sin(Yy * a / 4) * Math.sin(Yy * i / 4), h = a % 32, f = i % 32;
-    c += 0.75 * Math.max(Math.max(0, 1 - Math.abs(h - 1.5) / 1.6), Math.max(0, 1 - Math.abs(f - 1.5) / 1.6));
-    let u = s.fbm(r * 7, l * 7, 4, 7), d = s.fbm(r * 13 + 5.3, l * 13 + 1.7, 3, 13);
-    c += 5.5 * (1 - Math.abs(2 * u - 1)) + 2.2 * d, e[i * o2 + a] = c;
+var weaveNormalCache = null;
+function weaveNormalTexture() {
+  if (weaveNormalCache) return weaveNormalCache;
+  let size = 1024, data = new Uint8Array(size * size * 4), heights = new Float32Array(size * size), noise = createValueNoise(311);
+  for (let i = 0; i < size; i++) for (let a = 0; a < size; a++) {
+    let nu = a / size, nv = i / size, height = 0.3 * Math.sin(TAU_TEXTURE * (a + i) / 6) + 0.22 * Math.sin(TAU_TEXTURE * a / 4) * Math.sin(TAU_TEXTURE * i / 4), cellX = a % 32, cellY = i % 32;
+    height += 0.75 * Math.max(Math.max(0, 1 - Math.abs(cellX - 1.5) / 1.6), Math.max(0, 1 - Math.abs(cellY - 1.5) / 1.6));
+    let noiseA = noise.fbm(nu * 7, nv * 7, 4, 7), noiseB = noise.fbm(nu * 13 + 5.3, nv * 13 + 1.7, 3, 13);
+    height += 5.5 * (1 - Math.abs(2 * noiseA - 1)) + 2.2 * noiseB, heights[i * size + a] = height;
   }
-  VN(e, o2, 0.55, t, 0);
-  for (let i = 0; i < o2; i++) for (let a = 0; a < o2; a++) {
-    let r = a / o2, l = i / o2, c = 8, h = Math.floor(a / c), f = Math.floor(i / c), u = a % c / c - 0.5, d = i % c / c - 0.5, p = h + f & 1 ? Math.cos(Math.PI * d) * (0.75 + 0.25 * Math.cos(Yy * u)) : Math.cos(Math.PI * u) * (0.75 + 0.25 * Math.cos(Yy * d));
-    p = p * 1.5 + 1.4 * s.fbm(r * 24 + 9.1, l * 24 + 4.4, 3, 24) + 2 * s.fbm(r * 5 + 2.1, l * 5 + 7.7, 3, 5), e[i * o2 + a] = p;
+  heightToNormals(heights, size, 0.55, data, 0);
+  for (let i = 0; i < size; i++) for (let a = 0; a < size; a++) {
+    let nu = a / size, nv = i / size, cell = 8, cellX = Math.floor(a / cell), cellY = Math.floor(i / cell), localX = a % cell / cell - 0.5, localY = i % cell / cell - 0.5, weave = cellX + cellY & 1 ? Math.cos(Math.PI * localY) * (0.75 + 0.25 * Math.cos(TAU_TEXTURE * localX)) : Math.cos(Math.PI * localX) * (0.75 + 0.25 * Math.cos(TAU_TEXTURE * localY));
+    weave = weave * 1.5 + 1.4 * noise.fbm(nu * 24 + 9.1, nv * 24 + 4.4, 3, 24) + 2 * noise.fbm(nu * 5 + 2.1, nv * 5 + 7.7, 3, 5), heights[i * size + a] = weave;
   }
-  VN(e, o2, 0.6, t, 2);
-  let n = new THREE.DataTexture(t, o2, o2, THREE.RGBAFormat);
-  return n.wrapS = n.wrapT = THREE.RepeatWrapping, n.repeat.set(4, 4), n.generateMipmaps = true, n.minFilter = THREE.LinearMipmapLinearFilter, n.magFilter = THREE.LinearFilter, n.anisotropy = 8, n.needsUpdate = true, Bk = n;
+  heightToNormals(heights, size, 0.6, data, 2);
+  let texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  return texture.wrapS = texture.wrapT = THREE.RepeatWrapping, texture.repeat.set(4, 4), texture.generateMipmaps = true, texture.minFilter = THREE.LinearMipmapLinearFilter, texture.magFilter = THREE.LinearFilter, texture.anisotropy = 8, texture.needsUpdate = true, weaveNormalCache = texture;
 }
-var Uk = [null, null, null];
-function ut0(o2, t) {
-  if (Uk[o2]) return Uk[o2];
-  let e = 512, s = new Uint8Array(e * e * 4), n = _n(71 + o2 * 13), i = [t.camoA, t.camoB, t.camoC, t.camoD].map((h) => [h >> 16 & 255, h >> 8 & 255, h & 255]);
-  for (let h = 0; h < e; h++) for (let f = 0; f < e; f++) {
-    let u = f / e, d = h / e, m = n.fbm(u * 4 + 3.1, d * 4 + 8.2, 3, 4) - 0.5, p = n.fbm(u * 4 + 9.4, d * 4 + 2.6, 3, 4) - 0.5, x = n.fbm(u * 5 + m * 1.6, d * 9 + p * 1.6, 4, 0), g = n.fbm(u * 8 + 4.7 + p * 1.2, d * 13 + 1.3 + m * 1.2, 3, 0), b = n.fbm(u * 26 + 2.2, d * 34 + 6.1, 2, 0), v = i[0][0], y = i[0][1], M = i[0][2], w = (E, _) => {
-      v += (E[0] - v) * _, y += (E[1] - y) * _, M += (E[2] - M) * _;
+var camoCache = [null, null, null];
+function camoTexture(scheme, colors) {
+  if (camoCache[scheme]) return camoCache[scheme];
+  let size = 512, data = new Uint8Array(size * size * 4), noise = createValueNoise(71 + scheme * 13), palette = [colors.camoA, colors.camoB, colors.camoC, colors.camoD].map((row) => [row >> 16 & 255, row >> 8 & 255, row & 255]);
+  for (let row = 0; row < size; row++) for (let col = 0; col < size; col++) {
+    let nu = col / size, nv = row / size, warpX = noise.fbm(nu * 4 + 3.1, nv * 4 + 8.2, 3, 4) - 0.5, warpY = noise.fbm(nu * 4 + 9.4, nv * 4 + 2.6, 3, 4) - 0.5, blotchA = noise.fbm(nu * 5 + warpX * 1.6, nv * 9 + warpY * 1.6, 4, 0), blotchB = noise.fbm(nu * 8 + 4.7 + warpY * 1.2, nv * 13 + 1.3 + warpX * 1.2, 3, 0), flecks = noise.fbm(nu * 26 + 2.2, nv * 34 + 6.1, 2, 0), red = palette[0][0], green = palette[0][1], blue = palette[0][2], mixColor = (color, weight) => {
+      red += (color[0] - red) * weight, green += (color[1] - green) * weight, blue += (color[2] - blue) * weight;
     };
-    w(i[2], jy(0.565, 0.585, x)), w(i[3], jy(0.57, 0.59, g)), w(i[1], jy(0.435, 0.415, x)), w(i[1], jy(0.69, 0.71, b) * 0.9), w(i[2], jy(0.27, 0.25, b) * 0.8);
-    let T = (h * e + f) * 4, S = 0.94 + 0.12 * n.fbm(u * 3 + 1.1, d * 3 + 5.5, 3, 3);
-    s[T] = Math.min(255, v * S), s[T + 1] = Math.min(255, y * S), s[T + 2] = Math.min(255, M * S), s[T + 3] = Math.round(255 * Math.min(1, Math.max(0, 0.5 + 1.6 * (n.fbm(u * 9 + 7.7, d * 9 + 3.3, 4, 9) - 0.5))));
+    mixColor(palette[2], smoothStepTexture(0.565, 0.585, blotchA)), mixColor(palette[3], smoothStepTexture(0.57, 0.59, blotchB)), mixColor(palette[1], smoothStepTexture(0.435, 0.415, blotchA)), mixColor(palette[1], smoothStepTexture(0.69, 0.71, flecks) * 0.9), mixColor(palette[2], smoothStepTexture(0.27, 0.25, flecks) * 0.8);
+    let offset = (row * size + col) * 4, shade = 0.94 + 0.12 * noise.fbm(nu * 3 + 1.1, nv * 3 + 5.5, 3, 3);
+    data[offset] = Math.min(255, red * shade), data[offset + 1] = Math.min(255, green * shade), data[offset + 2] = Math.min(255, blue * shade), data[offset + 3] = Math.round(255 * Math.min(1, Math.max(0, 0.5 + 1.6 * (noise.fbm(nu * 9 + 7.7, nv * 9 + 3.3, 4, 9) - 0.5))));
   }
-  let a = 40, r = s.slice(), l = (h, f, u) => r[((f + e) % e * e + (h + e) % e) * 4 + u];
-  for (let h = 0; h < e; h++) for (let f = 0; f < e; f++) {
-    let u = f < a ? 0.5 * (1 - f / a) : f >= e - a ? 0.5 * (1 - (e - 1 - f) / a) : 0, d = h < a ? 0.5 * (1 - h / a) : h >= e - a ? 0.5 * (1 - (e - 1 - h) / a) : 0;
-    if (!(u === 0 && d === 0)) for (let m = 0; m < 4; m++) {
-      let p = l(f, h, m), x = l(e - 1 - f, h, m), g = l(f, e - 1 - h, m), b = l(e - 1 - f, e - 1 - h, m);
-      s[(h * e + f) * 4 + m] = (p * (1 - u) + x * u) * (1 - d) + (g * (1 - u) + b * u) * d;
+  let margin = 40, source = data.slice(), sample = (row, col, weightX) => source[((col + size) % size * size + (row + size) % size) * 4 + weightX];
+  for (let row = 0; row < size; row++) for (let col = 0; col < size; col++) {
+    let weightX = col < margin ? 0.5 * (1 - col / margin) : col >= size - margin ? 0.5 * (1 - (size - 1 - col) / margin) : 0, weightY = row < margin ? 0.5 * (1 - row / margin) : row >= size - margin ? 0.5 * (1 - (size - 1 - row) / margin) : 0;
+    if (!(weightX === 0 && weightY === 0)) for (let channel = 0; channel < 4; channel++) {
+      let s00 = sample(col, row, channel), s10 = sample(size - 1 - col, row, channel), s01 = sample(col, size - 1 - row, channel), s11 = sample(size - 1 - col, size - 1 - row, channel);
+      data[(row * size + col) * 4 + channel] = (s00 * (1 - weightX) + s10 * weightX) * (1 - weightY) + (s01 * (1 - weightX) + s11 * weightX) * weightY;
     }
   }
-  let c = new THREE.DataTexture(s, e, e, THREE.RGBAFormat);
-  return c.colorSpace = THREE.SRGBColorSpace, c.wrapS = c.wrapT = THREE.RepeatWrapping, c.repeat.set(1 / 0.44, 1 / 0.44), c.generateMipmaps = true, c.minFilter = THREE.LinearMipmapLinearFilter, c.magFilter = THREE.LinearFilter, c.anisotropy = 8, c.needsUpdate = true, Uk[o2] = c;
+  let texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  return texture.colorSpace = THREE.SRGBColorSpace, texture.wrapS = texture.wrapT = THREE.RepeatWrapping, texture.repeat.set(1 / 0.44, 1 / 0.44), texture.generateMipmaps = true, texture.minFilter = THREE.LinearMipmapLinearFilter, texture.magFilter = THREE.LinearFilter, texture.anisotropy = 8, texture.needsUpdate = true, camoCache[scheme] = texture;
 }
-function Wk(o2) {
-  return o2.onBeforeCompile = (t) => {
-    t.uniforms.ghRim = o2.userData.rim, t.uniforms.ghFill = o2.userData.fill;
-  }, o2.customProgramCacheKey = () => "gh-operator-7", webgpuPort('k9-operator-body')?.(o2), o2;
+function patchOperatorMaterial(material) {
+  return material.onBeforeCompile = (shader) => {
+    shader.uniforms.ghRim = material.userData.rim, shader.uniforms.ghFill = material.userData.fill;
+  }, material.customProgramCacheKey = () => "gh-operator-7", webgpuPort('k9-operator-body')?.(material), material;
 }
-var qk = { value: new THREE.Vector3(0.34, 0.39, 0.43) }, Kk = { value: new THREE.Vector4(0.05, 0.064, 0.078, 2.8) }, dt0 = typeof document > "u", Vk = [null, null, null];
+var rimFillColor = { value: new THREE.Vector3(0.34, 0.39, 0.43) }, rimLightParams = { value: new THREE.Vector4(0.05, 0.064, 0.078, 2.8) }, HEADLESS = typeof document > "u", bodyMaterialCache = [null, null, null];
 function makeNodeFlatTex(r, g, b, srgb = false) {
   const arr = new Uint8Array(16 * 16 * 4);
-  for (let i = 0; i < 16 * 16 * 4; i += 4) {
-    arr[i] = r; arr[i + 1] = g; arr[i + 2] = b; arr[i + 3] = 255;
+  for (let index = 0; index < 16 * 16 * 4; index += 4) {
+    arr[index] = r; arr[index + 1] = g; arr[index + 2] = b; arr[index + 3] = 255;
   }
   const tex = new THREE.DataTexture(arr, 16, 16, THREE.RGBAFormat);
   if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
@@ -1166,531 +1166,531 @@ function makeNodeFlatTex(r, g, b, srgb = false) {
   tex.needsUpdate = true;
   return tex;
 }
-function Xk(o2, t) {
-  if (Vk[o2]) return Vk[o2];
-  const e = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
-  if (dt0) {
-    const c = t.camoA;
-    e.map = makeNodeFlatTex((c >> 16) & 255, (c >> 8) & 255, c & 255, true);
-    e.normalMap = makeNodeFlatTex(128, 128, 128, false);
+function bodyMaterial(team, colors) {
+  if (bodyMaterialCache[team]) return bodyMaterialCache[team];
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
+  if (HEADLESS) {
+    const base = colors.camoA;
+    material.map = makeNodeFlatTex((base >> 16) & 255, (base >> 8) & 255, base & 255, true);
+    material.normalMap = makeNodeFlatTex(128, 128, 128, false);
   } else {
-    e.map = ut0(o2, t);
-    e.normalMap = ft0();
+    material.map = camoTexture(team, colors);
+    material.normalMap = weaveNormalTexture();
   }
-  e.userData.rim = Kk;
-  e.userData.fill = qk;
-  Vk[o2] = Wk(e);
-  return Vk[o2];
+  material.userData.rim = rimLightParams;
+  material.userData.fill = rimFillColor;
+  bodyMaterialCache[team] = patchOperatorMaterial(material);
+  return bodyMaterialCache[team];
 }
-function WN(o2) {
-  let t = o2.clone();
-  return t.userData.rim = o2.userData.rim, t.userData.fill = o2.userData.fill, t.transparent = true, t.depthWrite = true, Wk(t);
+function makeFadeMaterial(material) {
+  let clone = material.clone();
+  return clone.userData.rim = material.userData.rim, clone.userData.fill = material.userData.fill, clone.transparent = true, clone.depthWrite = true, patchOperatorMaterial(clone);
 }
-var ba = fs, Ji = THREE.Vector3, Yk = 0.4, jk = 0.26, $k = 0.945, qN = 0.5, pt0 = 0.565, t7 = mh - ey, sC = [0, 0.5, 1, 1.4, 1.8, 2.4, 3, 3.6, 4.5, 5.5, 6.5, 8], jN = [0.66, 0.64, 0.6, 0.56, 0.48, 0.4, 0.345, 0.305, 0.26, 0.228, 0.205, 0.18], $N = [0.75, 0.85, 1.05, 1.28, 1.42, 1.5, 1.54, 1.58, 1.64, 1.74, 1.86, 2.05], R2 = [0.6, 1.4, 2.4, 4.5, 6.5], ZN = [0.17, 0.2, 0.28, 0.4, 0.5], QN = [0.125, 0.135, 0.2, 0.31, 0.39], JN = [0.11, 0.115, 0.15, 0.195, 0.235], tB = [0.02, 0.04, 0.055, 0.07, 0.085], eB = [0.1, 0.1, 0.02, -0.03, -0.04], sB = [0.03, 0.03, 0.03, 0.04, 0.08], nB = [0.2, 0.26, 0.16, 0.08, -0.05], oB = [0.6, 0.8, 0.95, 1.08, 1.15], mt0 = [0.908, 0.905, 0.915, 0.93, 0.925], iB = [0.47, 0.46, 0.36, 0.3, 0.27];
-function G1(o2, t, e) {
-  if (e <= o2[0]) return t[0];
-  for (let s = 1; s < o2.length; s++) if (e <= o2[s]) return t[s - 1] + (t[s] - t[s - 1]) * (e - o2[s - 1]) / (o2[s] - o2[s - 1]);
-  return t[t.length - 1];
+var JOINTS = JOINT, Vec3 = THREE.Vector3, SHOULDER_YAW = 0.4, HIP_REST_YAW = 0.26, LIMB_MAX_REACH = 0.945, LIMB_MIN_REACH = 0.5, CROUCH_PELVIS_Y = 0.565, FOREARM_TO_CUFF = FOREARM - CUFF_DISTANCE, SPEED_KEYS = [0, 0.5, 1, 1.4, 1.8, 2.4, 3, 3.6, 4.5, 5.5, 6.5, 8], DUTY_BY_SPEED = [0.66, 0.64, 0.6, 0.56, 0.48, 0.4, 0.345, 0.305, 0.26, 0.228, 0.205, 0.18], CADENCE_BY_SPEED = [0.75, 0.85, 1.05, 1.28, 1.42, 1.5, 1.54, 1.58, 1.64, 1.74, 1.86, 2.05], GAIT_SPEEDS = [0.6, 1.4, 2.4, 4.5, 6.5], SWING_LIFT_EARLY = [0.17, 0.2, 0.28, 0.4, 0.5], SWING_LIFT_MID = [0.125, 0.135, 0.2, 0.31, 0.39], SWING_LIFT_LATE = [0.11, 0.115, 0.15, 0.195, 0.235], SWING_OVERREACH = [0.02, 0.04, 0.055, 0.07, 0.085], SWING_X_EARLY = [0.1, 0.1, 0.02, -0.03, -0.04], SWING_X_MID = [0.03, 0.03, 0.03, 0.04, 0.08], HEEL_STRIKE_PITCH = [0.2, 0.26, 0.16, 0.08, -0.05], PUSH_OFF_PITCH = [0.6, 0.8, 0.95, 1.08, 1.15], PELVIS_Y_BY_SPEED = [0.908, 0.905, 0.915, 0.93, 0.925], STEP_AHEAD = [0.47, 0.46, 0.36, 0.3, 0.27];
+function sampleCurve(keys, values, x) {
+  if (x <= keys[0]) return values[0];
+  for (let index = 1; index < keys.length; index++) if (x <= keys[index]) return values[index - 1] + (values[index] - values[index - 1]) * (x - keys[index - 1]) / (keys[index] - keys[index - 1]);
+  return values[values.length - 1];
 }
-var Ao = (o2) => (o2 = o2 < 0 ? 0 : o2 > 1 ? 1 : o2, o2 * o2 * (3 - 2 * o2)), Vp = [0, 0.3, 0.55, 0.84, 1], Zk = [null, null, null], Qk = null;
-function aB(o2) {
-  if (Zk[o2]) return Zk[o2];
-  let t = new gE(), e = t4[o2];
-  TH(t, e), UN(t, e), t.bakeAO();
-  let s = t.idx.length;
-  BN(t, e);
-  let n = t.build();
-  return n.setDrawRange(0, s), n.userData.triangles = s / 3, Zk[o2] = n;
+var smooth01c = (value) => (value = value < 0 ? 0 : value > 1 ? 1 : value, value * value * (3 - 2 * value)), SWING_KNOTS = [0, 0.3, 0.55, 0.84, 1], bodyGeometryCache = [null, null, null], inverseBindCache = null;
+function bodyGeometry(team) {
+  if (bodyGeometryCache[team]) return bodyGeometryCache[team];
+  let builder = new MeshBuilder(), colors = CAMO_SCHEMES[team];
+  buildBody(builder, colors), buildGear(builder, colors), builder.bakeAO();
+  let visibleCount = builder.idx.length;
+  flushParts(builder, colors);
+  let geometry = builder.build();
+  return geometry.setDrawRange(0, visibleCount), geometry.userData.triangles = visibleCount / 3, bodyGeometryCache[team] = geometry;
 }
-function gt0() {
-  return Qk || (Qk = PE().map((o2) => o2.clone().invert())), Qk;
+function inverseBindMatrices() {
+  return inverseBindCache || (inverseBindCache = bindMatrices().map((matrix) => matrix.clone().invert())), inverseBindCache;
 }
-var On = new Ji(0, 1, 0), Jk = new Ji(1, 1, 1), xt0 = new THREE.Matrix4(), Me = () => new Ji(), At = { fwd: Me(), right: Me(), pf: Me(), pr: Me(), D: Me(), aimUp: Me(), velDir: Me(), lat: Me(), home: Me(), base: Me(), lean: Me(), spine: Me(), nd: Me(), hd: Me(), m: Me(), mr: Me(), F: Me(), Rv: Me(), cdir: Me(), ndir: Me(), hdir: Me(), sh: Me(), hip: Me(), mid: Me(), dirT: Me(), SL: Me(), SR: Me(), HL: Me(), HR: Me(), kL: Me(), kR: Me(), fL: Me(), fR: Me(), eL: Me(), eR: Me(), wL: Me(), wR: Me(), pocket: Me(), Ga: Me(), Gs: Me(), gx: Me(), gy: Me(), gz: Me(), cu: Me(), cfw: Me(), pole: Me(), mag: Me(), pouch: Me(), palmL: Me(), palmR: Me(), a0: Me(), a1: Me(), v0: Me(), v1: Me(), v2: Me(), eye: Me() }, Rf = Me(), W5 = Me(), Yu = new THREE.Quaternion(), Gp = new THREE.Quaternion(), K4 = new THREE.Quaternion(), X5 = new THREE.Matrix4(), Qr = [0, 0], $y = [0, 0, 0], KN = new THREE.Box3(), XN = () => typeof performance < "u" ? performance.now() : Date.now(), e7 = { ar: { imp: 42, back: 0.032, rise: 0.045, sh: 0.01, rock: 0.35, pump: false }, smg: { imp: 30, back: 0.02, rise: 0.03, sh: 6e-3, rock: 0.2, pump: false }, shotgun: { imp: 78, back: 0.05, rise: 0.1, sh: 0.022, rock: 2.2, pump: true }, pistol: { imp: 46, back: 0.02, rise: 0.15, sh: 4e-3, rock: 0.25, pump: false } }, tC = [Ve.head, Ve.hand, Ve.hand + 7, Ve.foot, Ve.foot + 7, Ve.toe, Ve.toe + 7];
-function Qy() {
-  return { P: Me(), C: Me(), N: Me(), H: Me(), sh: Me(), hip: Me(), AL: Me(), AR: Me(), KL: Me(), KR: Me() };
+var WORLD_UP = new Vec3(0, 1, 0), UNIT_VEC = new Vec3(1, 1, 1), IDENTITY = new THREE.Matrix4(), newVec = () => new Vec3(), scratch = { fwd: newVec(), right: newVec(), pf: newVec(), pr: newVec(), D: newVec(), aimUp: newVec(), velDir: newVec(), lat: newVec(), home: newVec(), base: newVec(), lean: newVec(), spine: newVec(), nd: newVec(), hd: newVec(), m: newVec(), mr: newVec(), F: newVec(), Rv: newVec(), cdir: newVec(), ndir: newVec(), hdir: newVec(), sh: newVec(), hip: newVec(), mid: newVec(), dirT: newVec(), SL: newVec(), SR: newVec(), HL: newVec(), HR: newVec(), kL: newVec(), kR: newVec(), fL: newVec(), fR: newVec(), eL: newVec(), eR: newVec(), wL: newVec(), wR: newVec(), pocket: newVec(), Ga: newVec(), Gs: newVec(), gx: newVec(), gy: newVec(), gz: newVec(), cu: newVec(), cfw: newVec(), pole: newVec(), mag: newVec(), pouch: newVec(), palmL: newVec(), palmR: newVec(), a0: newVec(), a1: newVec(), v0: newVec(), v1: newVec(), v2: newVec(), eye: newVec() }, limbAxis = newVec(), limbPole = newVec(), tmpQuatA = new THREE.Quaternion(), tmpQuatB = new THREE.Quaternion(), tmpQuatC = new THREE.Quaternion(), tmpMatrix = new THREE.Matrix4(), footOffset = [0, 0], swingSample = [0, 0, 0], gunBounds = new THREE.Box3(), nowMs = () => typeof performance < "u" ? performance.now() : Date.now(), RECOIL = { ar: { imp: 42, back: 0.032, rise: 0.045, sh: 0.01, rock: 0.35, pump: false }, smg: { imp: 30, back: 0.02, rise: 0.03, sh: 6e-3, rock: 0.2, pump: false }, shotgun: { imp: 78, back: 0.05, rise: 0.1, sh: 0.022, rock: 2.2, pump: true }, pistol: { imp: 46, back: 0.02, rise: 0.15, sh: 4e-3, rock: 0.25, pump: false } }, RESIDUAL_BONES = [BONE.head, BONE.hand, BONE.hand + 7, BONE.foot, BONE.foot + 7, BONE.toe, BONE.toe + 7];
+function makePoseFrame() {
+  return { P: newVec(), C: newVec(), N: newVec(), H: newVec(), sh: newVec(), hip: newVec(), AL: newVec(), AR: newVec(), KL: newVec(), KR: newVec() };
 }
-var Wp = ["P", "C", "N", "H", "sh", "hip", "AL", "AR", "KL", "KR"], bt0 = Qy(), yt0 = Qy(), vt0 = Qy(), Mt0 = Qy(), wt0 = Qy();
-function A2(o2, t) {
-  let e = o2.lengthSq();
-  return e < 1e-10 ? o2.copy(t) : o2.multiplyScalar(1 / Math.sqrt(e));
+var POSE_KEYS = ["P", "C", "N", "H", "sh", "hip", "AL", "AR", "KL", "KR"], poseA = makePoseFrame(), poseB = makePoseFrame(), poseC = makePoseFrame(), poseD = makePoseFrame(), poseE = makePoseFrame();
+function normalizeOr(vector, fallback) {
+  let lengthSq = vector.lengthSq();
+  return lengthSq < 1e-10 ? vector.copy(fallback) : vector.multiplyScalar(1 / Math.sqrt(lengthSq));
 }
-function nC(o2, t, e) {
-  return o2.addScaledVector(t, -o2.dot(t)), o2.lengthSq() < 1e-6 && (o2.copy(e).addScaledVector(t, -e.dot(t)), o2.lengthSq() < 1e-6 && (o2.set(1, 0, 0).addScaledVector(t, -t.x), o2.lengthSq() < 1e-6 && o2.set(0, 0, 1).addScaledVector(t, -t.z))), o2.normalize();
+function orthogonalizeOr(vector, axis, fallback) {
+  return vector.addScaledVector(axis, -vector.dot(axis)), vector.lengthSq() < 1e-6 && (vector.copy(fallback).addScaledVector(axis, -fallback.dot(axis)), vector.lengthSq() < 1e-6 && (vector.set(1, 0, 0).addScaledVector(axis, -axis.x), vector.lengthSq() < 1e-6 && vector.set(0, 0, 1).addScaledVector(axis, -axis.z))), vector.normalize();
 }
-function Zy(o2, t, e, s, n, i, a, r, l = 0) {
-  Rf.subVectors(t, o2);
-  let c = Rf.length();
-  c < 1e-5 ? (Rf.set(0, -1, 0), c = 1e-5) : Rf.multiplyScalar(1 / c);
-  let h = Zt(c, Math.max(Math.abs(e - s) + 0.03, (e + s) * l), (e + s) * r), f = (e * e - s * s + h * h) / (2 * h), u = Math.sqrt(Math.max(e * e - f * f, 0));
-  W5.copy(n).addScaledVector(Rf, -n.dot(Rf)), W5.lengthSq() < 1e-8 && (W5.set(Rf.y, -Rf.x, 0), W5.lengthSq() < 1e-8 && W5.set(0, 0, 1)), W5.normalize(), i.copy(o2).addScaledVector(Rf, f).addScaledVector(W5, u), a.copy(o2).addScaledVector(Rf, h);
+function solveTwoBone(root, target, upper, lower, pole, outMid, outEnd, maxRatio, minRatio = 0) {
+  limbAxis.subVectors(target, root);
+  let distance = limbAxis.length();
+  distance < 1e-5 ? (limbAxis.set(0, -1, 0), distance = 1e-5) : limbAxis.multiplyScalar(1 / distance);
+  let reach = clamp(distance, Math.max(Math.abs(upper - lower) + 0.03, (upper + lower) * minRatio), (upper + lower) * maxRatio), along = (upper * upper - lower * lower + reach * reach) / (2 * reach), height = Math.sqrt(Math.max(upper * upper - along * along, 0));
+  limbPole.copy(pole).addScaledVector(limbAxis, -pole.dot(limbAxis)), limbPole.lengthSq() < 1e-8 && (limbPole.set(limbAxis.y, -limbAxis.x, 0), limbPole.lengthSq() < 1e-8 && limbPole.set(0, 0, 1)), limbPole.normalize(), outMid.copy(root).addScaledVector(limbAxis, along).addScaledVector(limbPole, height), outEnd.copy(root).addScaledVector(limbAxis, reach);
 }
-function $l(o2, t, e) {
-  let s = t * 3;
-  o2[s] = e.x, o2[s + 1] = e.y, o2[s + 2] = e.z;
+function writeJoint(array, index, vector) {
+  let offset = index * 3;
+  array[offset] = vector.x, array[offset + 1] = vector.y, array[offset + 2] = vector.z;
 }
-function q5(o2, t, e, s) {
-  return X5.makeBasis(t, e, s), o2.setFromRotationMatrix(X5);
+function quatFromBasis(quaternion, axisX, axisY, axisZ) {
+  return tmpMatrix.makeBasis(axisX, axisY, axisZ), quaternion.setFromRotationMatrix(tmpMatrix);
 }
-function K5(o2, t) {
-  if (o2 >= 0) {
-    let e = Math.cos(o2), s = Math.sin(o2);
-    t[0] = -Qg + Qg * e - Sn * s, t[1] = Qg * s + Sn * e;
+function footPivotOffset(pitch, out) {
+  if (pitch >= 0) {
+    let cos = Math.cos(pitch), sin = Math.sin(pitch);
+    out[0] = -HEEL_BACK + HEEL_BACK * cos - ANKLE_HEIGHT * sin, out[1] = HEEL_BACK * sin + ANKLE_HEIGHT * cos;
   } else {
-    let e = Math.cos(o2), s = -Math.sin(o2);
-    t[0] = u2 - u2 * e + Sn * s, t[1] = u2 * s + Sn * e;
+    let cos = Math.cos(pitch), sin = -Math.sin(pitch);
+    out[0] = BALL_FORWARD - BALL_FORWARD * cos + ANKLE_HEIGHT * sin, out[1] = BALL_FORWARD * sin + ANKLE_HEIGHT * cos;
   }
-  return t;
+  return out;
 }
-function s7(o2, t, e, s, n) {
-  let i = 0;
-  for (; i < 3 && s > Vp[i + 1]; ) i++;
-  let a = Vp[i + 1] - Vp[i], r = (s - Vp[i]) / a, l = r * r, c = l * r, h = i === 0 ? t : (o2[i + 1] - o2[i - 1]) / (Vp[i + 1] - Vp[i - 1]), f = i === 3 ? e : (o2[i + 2] - o2[i]) / (Vp[i + 2] - Vp[i]);
-  return n !== void 0 && (i === 3 ? h = n : i === 2 && (f = n)), (2 * c - 3 * l + 1) * o2[i] + (c - 2 * l + r) * h * a + (-2 * c + 3 * l) * o2[i + 1] + (c - l) * f * a;
+function swingSpline(values, slope0, slope1, u, midSlope) {
+  let segment = 0;
+  for (; segment < 3 && u > SWING_KNOTS[segment + 1]; ) segment++;
+  let span = SWING_KNOTS[segment + 1] - SWING_KNOTS[segment], t = (u - SWING_KNOTS[segment]) / span, t2 = t * t, t3 = t2 * t, tangent0 = segment === 0 ? slope0 : (values[segment + 1] - values[segment - 1]) / (SWING_KNOTS[segment + 1] - SWING_KNOTS[segment - 1]), tangent1 = segment === 3 ? slope1 : (values[segment + 2] - values[segment]) / (SWING_KNOTS[segment + 2] - SWING_KNOTS[segment]);
+  return midSlope !== void 0 && (segment === 3 ? tangent0 = midSlope : segment === 2 && (tangent1 = midSlope)), (2 * t3 - 3 * t2 + 1) * values[segment] + (t3 - 2 * t2 + t) * tangent0 * span + (-2 * t3 + 3 * t2) * values[segment + 1] + (t3 - t2) * tangent1 * span;
 }
-var YN = () => ({ mode: 0, plant: Me(), dir: new Ji(0, 0, -1), pitch: 0, toe: 0, ankle: Me(), off: Me(), u0: 0, pitchOff: 0, dir0: new Ji(0, 0, -1), gy0: 0, from: Me(), to: Me(), fromPitch: 0, t: 1, dur: 0.2, lift: 0.06, k0: 0, pitch0: 0, rel: Me(), prevA: Me(), bo: Me(), X: new Float32Array(5), Y: new Float32Array(5), Pk: new Float32Array(5), mx0: 0, my0: 0, mx1: 0, my1: 0, l0: 0, l1: 0, stance: false, ext: 0, knee: 0, k: 0 }), oC = class {
-  constructor({ team: t = 0, gunFactory: e = null, ground: s = null, seed: seedVal = 1 } = {}) {
-    this.ground = s, this.team = Math.max(0, Math.min(2, t | 0)), this._seed = seedVal, this.gunFactory = e, this.root = new THREE.Group(), this.root.name = "operator", this.joints = new Float32Array(48), this.bones = pH, this.JOINT_RADIUS = mH, this.hit = [{ part: "head", a: Me(), b: Me(), r: 0.13 }, { part: "torso", a: Me(), b: Me(), r: 0.24 }, { part: "legs", a: Me(), b: Me(), r: 0.2 }], this._mat = Xk(this.team, t4[this.team]), this._fadeMat = null, this._opacity = 1, this._mats = [], this._bones = [];
-    for (let i = 0; i < kE; i++) {
+var makeFoot = () => ({ mode: 0, plant: newVec(), dir: new Vec3(0, 0, -1), pitch: 0, toe: 0, ankle: newVec(), off: newVec(), u0: 0, pitchOff: 0, dir0: new Vec3(0, 0, -1), gy0: 0, from: newVec(), to: newVec(), fromPitch: 0, t: 1, dur: 0.2, lift: 0.06, k0: 0, pitch0: 0, rel: newVec(), prevA: newVec(), bo: newVec(), X: new Float32Array(5), Y: new Float32Array(5), Pk: new Float32Array(5), mx0: 0, my0: 0, mx1: 0, my1: 0, l0: 0, l1: 0, stance: false, ext: 0, knee: 0, k: 0 }), Operator = class {
+  constructor({ team: team = 0, gunFactory: gunFactory = null, ground: ground = null, seed: seedVal = 1 } = {}) {
+    this.ground = ground, this.team = Math.max(0, Math.min(2, team | 0)), this._seed = seedVal, this.gunFactory = gunFactory, this.root = new THREE.Group(), this.root.name = "operator", this.joints = new Float32Array(48), this.bones = RAGDOLL_LINKS, this.JOINT_RADIUS = JOINT_RADII, this.hit = [{ part: "head", a: newVec(), b: newVec(), r: 0.13 }, { part: "torso", a: newVec(), b: newVec(), r: 0.24 }, { part: "legs", a: newVec(), b: newVec(), r: 0.2 }], this._mat = bodyMaterial(this.team, CAMO_SCHEMES[this.team]), this._fadeMat = null, this._opacity = 1, this._mats = [], this._bones = [];
+    for (let index = 0; index < BONE_COUNT; index++) {
       this._mats.push(new THREE.Matrix4());
-      let a = new THREE.Bone();
-      a.matrixAutoUpdate = false, this.root.add(a), this._bones.push(a);
+      let bone = new THREE.Bone();
+      bone.matrixAutoUpdate = false, this.root.add(bone), this._bones.push(bone);
     }
-    let n = this.body = new THREE.SkinnedMesh(aB(this.team), this._mat);
-    n.name = "body", n.castShadow = true, n.receiveShadow = true, n.frustumCulled = false, n.matrixAutoUpdate = false, n.bind(new THREE.Skeleton(this._bones, gt0().map((i) => i.clone())), xt0), this.root.add(n), this.triangles = n.geometry.userData.triangles, this.gun = null, this.weaponId = null, this.gunPos = Me(), this.gunQuat = new THREE.Quaternion(), this._gripR = new Ji(0.017, -0.04, 0.012), this._gripL = new Ji(-0.03, 0.01, -0.3), this._muzzle = new Ji(0, 0.04, -0.6), this._gripRq = new THREE.Quaternion(), this._gripLq = new THREE.Quaternion(), this._sight = new Ji(0, 0.11, -0.05), this._stock = 0.28, this._pistol = false, this.jointVel = new Float32Array(48), this._pj = new Float32Array(48), this._pjOk = false, this._yo = 0, this._py = 0, this.wEngage = 1, this._hy = 0, this._hp = 0, this._br = ((this._seed * 1.6180339) % 1) * 6, this._exert = 0, this._pumpT = -1, this._throwT = -1, this._airT = 0, this._aimX = 0, this._aimZ = -1, this._peak = 0, this._resOn = 0, this._res = { t0: 0, q: [], p: [], last: [] };
-    for (let i = 0; i < 7; i++) this._res.q.push(new THREE.Quaternion()), this._res.p.push(Me()), this._res.last.push(new THREE.Matrix4());
-    this._defaultGrips(), this._hint = { headFwd: new Ji(0, 0, -1), headUp: new Ji(0, 1, 0), handQ: [new THREE.Quaternion(), new THREE.Quaternion()], handP: [Me(), Me()], handW: [0, 0], footF: [new Ji(0, 0, -1), new Ji(0, 0, -1)], footU: [new Ji(0, 1, 0), new Ji(0, 1, 0)], footW: 0, toeBend: [0, 0], magM: null }, this._magM = new THREE.Matrix4(), this.time = ((this._seed * 2.7182818) % 1) * 10, this._live = false, this._hinted = false, this._wasDP = false, this._wasAir = false, this._prev = Me(), this.vel = Me(), this.acc = Me(), this.off = jk, this.back = false, this.phase = 0, this.gaitOn = false, this.stepCool = 0, this.feet = [YN(), YN()], this.wCrouch = 0, this.wSlide = 0, this.wDive = 0, this.wProne = 0, this.wSprint = 0, this.wAir = 0, this.wReload = 0, this.wMove = 0, this.reloadT = 0, this.axis = new Ji(0, 0, -1), this._kick = { x: 0, v: 0 }, this._land = { x: 0, v: 0 }, this.drop = 0, this.vy = 0, this._leanX = { x: 0, v: 0 }, this._leanZ = { x: 0, v: 0 }, this._flX = { x: 0, v: 0 }, this._flZ = { x: 0, v: 0 }, this._flT = { x: 0, v: 0 }, this._shift = 0, this._ground = 0, this._pvd = new Ji(0, 0, -1), this._warp = -1, this.g = { duty: 0.6, f: 1, Lc: 0.5, xl: 0.2, thHS: 0.2, phO: 0.8, k1: 0.2, k2: 0.5, ya: 0.2, yb: 0.13, yc: 0.11, re: 0.04, xa: 0.1, xb: 0.03, rk: 0, dsw: 0.5, moveK: 0 };
-    for (let i = 0; i < 16; i++) this.joints[i * 3] = nf[i][0], this.joints[i * 3 + 1] = nf[i][1], this.joints[i * 3 + 2] = nf[i][2];
+    let mesh = this.body = new THREE.SkinnedMesh(bodyGeometry(this.team), this._mat);
+    mesh.name = "body", mesh.castShadow = true, mesh.receiveShadow = true, mesh.frustumCulled = false, mesh.matrixAutoUpdate = false, mesh.bind(new THREE.Skeleton(this._bones, inverseBindMatrices().map((matrix) => matrix.clone())), IDENTITY), this.root.add(mesh), this.triangles = mesh.geometry.userData.triangles, this.gun = null, this.weaponId = null, this.gunPos = newVec(), this.gunQuat = new THREE.Quaternion(), this._gripR = new Vec3(0.017, -0.04, 0.012), this._gripL = new Vec3(-0.03, 0.01, -0.3), this._muzzle = new Vec3(0, 0.04, -0.6), this._gripRq = new THREE.Quaternion(), this._gripLq = new THREE.Quaternion(), this._sight = new Vec3(0, 0.11, -0.05), this._stock = 0.28, this._pistol = false, this.jointVel = new Float32Array(48), this._pj = new Float32Array(48), this._pjOk = false, this._yo = 0, this._py = 0, this.wEngage = 1, this._hy = 0, this._hp = 0, this._br = ((this._seed * 1.6180339) % 1) * 6, this._exert = 0, this._pumpT = -1, this._throwT = -1, this._airT = 0, this._aimX = 0, this._aimZ = -1, this._peak = 0, this._resOn = 0, this._res = { t0: 0, q: [], p: [], last: [] };
+    for (let index = 0; index < 7; index++) this._res.q.push(new THREE.Quaternion()), this._res.p.push(newVec()), this._res.last.push(new THREE.Matrix4());
+    this._defaultGrips(), this._hint = { headFwd: new Vec3(0, 0, -1), headUp: new Vec3(0, 1, 0), handQ: [new THREE.Quaternion(), new THREE.Quaternion()], handP: [newVec(), newVec()], handW: [0, 0], footF: [new Vec3(0, 0, -1), new Vec3(0, 0, -1)], footU: [new Vec3(0, 1, 0), new Vec3(0, 1, 0)], footW: 0, toeBend: [0, 0], magM: null }, this._magM = new THREE.Matrix4(), this.time = ((this._seed * 2.7182818) % 1) * 10, this._live = false, this._hinted = false, this._wasDP = false, this._wasAir = false, this._prev = newVec(), this.vel = newVec(), this.acc = newVec(), this.off = HIP_REST_YAW, this.back = false, this.phase = 0, this.gaitOn = false, this.stepCool = 0, this.feet = [makeFoot(), makeFoot()], this.wCrouch = 0, this.wSlide = 0, this.wDive = 0, this.wProne = 0, this.wSprint = 0, this.wAir = 0, this.wReload = 0, this.wMove = 0, this.reloadT = 0, this.axis = new Vec3(0, 0, -1), this._kick = { x: 0, v: 0 }, this._land = { x: 0, v: 0 }, this.drop = 0, this.vy = 0, this._leanX = { x: 0, v: 0 }, this._leanZ = { x: 0, v: 0 }, this._flX = { x: 0, v: 0 }, this._flZ = { x: 0, v: 0 }, this._flT = { x: 0, v: 0 }, this._shift = 0, this._ground = 0, this._pvd = new Vec3(0, 0, -1), this._warp = -1, this.g = { duty: 0.6, f: 1, Lc: 0.5, xl: 0.2, thHS: 0.2, phO: 0.8, k1: 0.2, k2: 0.5, ya: 0.2, yb: 0.13, yc: 0.11, re: 0.04, xa: 0.1, xb: 0.03, rk: 0, dsw: 0.5, moveK: 0 };
+    for (let index = 0; index < 16; index++) this.joints[index * 3] = REST_POSE[index][0], this.joints[index * 3 + 1] = REST_POSE[index][1], this.joints[index * 3 + 2] = REST_POSE[index][2];
     this.renderFromJoints();
   }
   _defaultGrips() {
-    let t = new Ji(0, -0.37, -0.93).normalize(), e = new Ji(-1, 0, 0), s = new Ji().crossVectors(t, e);
-    q5(this._gripRq, s, t, e);
-    let n = new Ji(0.62, 0, -0.78).normalize(), i = new Ji(0.25, 0.97, 0);
-    i.addScaledVector(n, -i.dot(n)).normalize(), q5(this._gripLq, new Ji().crossVectors(n, i), n, i);
+    let forward = new Vec3(0, -0.37, -0.93).normalize(), up = new Vec3(-1, 0, 0), right = new Vec3().crossVectors(forward, up);
+    quatFromBasis(this._gripRq, right, forward, up);
+    let gripDir = new Vec3(0.62, 0, -0.78).normalize(), gripUp = new Vec3(0.25, 0.97, 0);
+    gripUp.addScaledVector(gripDir, -gripUp.dot(gripDir)).normalize(), quatFromBasis(this._gripLq, new Vec3().crossVectors(gripDir, gripUp), gripDir, gripUp);
   }
-  setWeapon(t) {
-    if (this.gun && (this._restoreGunMaterials(), this.root.remove(this.gun.root), this.gun = null), this.weaponId = t, !this.gunFactory) return;
-    let e = this.gunFactory(t);
-    if (!e || !e.root) return;
-    e.root.position.set(0, 0, 0), e.root.quaternion.identity(), e.root.scale.set(1, 1, 1), e.root.updateMatrix(), e.root.updateMatrixWorld(true), KN.setFromObject(e.root), this._stock = Zt(KN.max.z, 0.22, 0.34), this.root.add(e.root), e.root.updateWorldMatrix(true, true);
-    let s = e.anchors || {};
+  setWeapon(weaponId) {
+    if (this.gun && (this._restoreGunMaterials(), this.root.remove(this.gun.root), this.gun = null), this.weaponId = weaponId, !this.gunFactory) return;
+    let gun = this.gunFactory(weaponId);
+    if (!gun || !gun.root) return;
+    gun.root.position.set(0, 0, 0), gun.root.quaternion.identity(), gun.root.scale.set(1, 1, 1), gun.root.updateMatrix(), gun.root.updateMatrixWorld(true), gunBounds.setFromObject(gun.root), this._stock = clamp(gunBounds.max.z, 0.22, 0.34), this.root.add(gun.root), gun.root.updateWorldMatrix(true, true);
+    let anchors = gun.anchors || {};
     this._defaultGrips();
-    let n = X5.copy(e.root.matrixWorld).invert(), i = e.root.getWorldQuaternion(K4).invert(), a = false;
-    if (s.gripR) {
-      s.gripR.getWorldPosition(this._gripR).applyMatrix4(n);
-      let r = s.gripR.quaternion;
-      Math.abs(r.lengthSq() - 1) < 1e-3 && Math.abs(r.w) < 0.9999 && this._gripRq.copy(r);
+    let toLocal = tmpMatrix.copy(gun.root.matrixWorld).invert(), inverseRotation = gun.root.getWorldQuaternion(tmpQuatC).invert(), hasGripQuat = false;
+    if (anchors.gripR) {
+      anchors.gripR.getWorldPosition(this._gripR).applyMatrix4(toLocal);
+      let quat = anchors.gripR.quaternion;
+      Math.abs(quat.lengthSq() - 1) < 1e-3 && Math.abs(quat.w) < 0.9999 && this._gripRq.copy(quat);
     }
-    if (s.gripL) {
-      s.gripL.getWorldPosition(this._gripL).applyMatrix4(n);
-      let r = s.gripL.quaternion;
-      Math.abs(r.lengthSq() - 1) < 1e-3 && Math.abs(r.w) < 0.9999 && (this._gripLq.copy(r), a = true);
+    if (anchors.gripL) {
+      anchors.gripL.getWorldPosition(this._gripL).applyMatrix4(toLocal);
+      let quat = anchors.gripL.quaternion;
+      Math.abs(quat.lengthSq() - 1) < 1e-3 && Math.abs(quat.w) < 0.9999 && (this._gripLq.copy(quat), hasGripQuat = true);
     }
-    if (s.muzzle && this._muzzle.copy(s.muzzle), s.sight ? this._sight.copy(s.sight) : this._sight.set(0, 0.11, -0.05), this._pistol = this._gripL.distanceTo(this._gripR) < 0.12, this._pistol && !a) {
-      let r = At.v0.set(0, -0.68, -0.73).normalize(), l = At.v1.set(1, 0, 0);
-      l.addScaledVector(r, -l.dot(r)).normalize(), q5(this._gripLq, At.v2.crossVectors(r, l), r, l);
+    if (anchors.muzzle && this._muzzle.copy(anchors.muzzle), anchors.sight ? this._sight.copy(anchors.sight) : this._sight.set(0, 0.11, -0.05), this._pistol = this._gripL.distanceTo(this._gripR) < 0.12, this._pistol && !hasGripQuat) {
+      let axis = scratch.v0.set(0, -0.68, -0.73).normalize(), up = scratch.v1.set(1, 0, 0);
+      up.addScaledVector(axis, -up.dot(axis)).normalize(), quatFromBasis(this._gripLq, scratch.v2.crossVectors(axis, up), axis, up);
     }
-    e.root.matrixAutoUpdate = false, e.root.traverse((r) => {
-      r.isMesh && (r.castShadow = true);
-    }), this.gun = e, this._placeGun(), this._opacity < 1 && this.setOpacity(this._opacity);
+    gun.root.matrixAutoUpdate = false, gun.root.traverse((quat) => {
+      quat.isMesh && (quat.castShadow = true);
+    }), this.gun = gun, this._placeGun(), this._opacity < 1 && this.setOpacity(this._opacity);
   }
   dropWeapon() {
-    let t = this.gun;
-    return t ? (this._restoreGunMaterials(), this.root.remove(t.root), t.root.matrixAutoUpdate = true, t.root.position.copy(this.gunPos), t.root.quaternion.copy(this.gunQuat), t.root.scale.set(1, 1, 1), t.root.updateMatrix(), this.gun = null, t.root) : null;
+    let gun = this.gun;
+    return gun ? (this._restoreGunMaterials(), this.root.remove(gun.root), gun.root.matrixAutoUpdate = true, gun.root.position.copy(this.gunPos), gun.root.quaternion.copy(this.gunQuat), gun.root.scale.set(1, 1, 1), gun.root.updateMatrix(), this.gun = null, gun.root) : null;
   }
   _placeGun() {
     if (!this.gun) return;
-    let t = this.gun.root;
-    t.matrix.compose(this.gunPos, this.gunQuat, Jk), t.matrixWorldNeedsUpdate = true;
+    let gun = this.gun.root;
+    gun.matrix.compose(this.gunPos, this.gunQuat, UNIT_VEC), gun.matrixWorldNeedsUpdate = true;
   }
   kick() {
-    let t = e7[this.weaponId] || e7.ar;
-    this._kick.v = Math.min(this._kick.v + t.imp, t.imp * 1.7), this._flX.v -= this._aimX * t.rock, this._flZ.v -= this._aimZ * t.rock, t.pump && (this._pumpT = 0);
+    let recoil = RECOIL[this.weaponId] || RECOIL.ar;
+    this._kick.v = Math.min(this._kick.v + recoil.imp, recoil.imp * 1.7), this._flX.v -= this._aimX * recoil.rock, this._flZ.v -= this._aimZ * recoil.rock, recoil.pump && (this._pumpT = 0);
   }
   throwGrenade() {
     return this._throwT < 0 && (this._throwT = 0), 0.3;
   }
-  flinch(t, e = 1) {
-    let s = Zt(e, 0, 2) * 5.5, n = 0, i = 0;
-    if (t) {
-      let a = Math.hypot(t.x, t.z);
-      a > 1e-4 && (n = t.x / a, i = t.z / a);
+  flinch(direction, strength = 1) {
+    let power = clamp(strength, 0, 2) * 5.5, dirX = 0, dirZ = 0;
+    if (direction) {
+      let length = Math.hypot(direction.x, direction.z);
+      length > 1e-4 && (dirX = direction.x / length, dirZ = direction.z / length);
     }
-    if (n === 0 && i === 0) {
-      let a = ((this.time * 12.9898) % 1) * Vt;
-      n = Math.cos(a), i = Math.sin(a);
+    if (dirX === 0 && dirZ === 0) {
+      let angle = ((this.time * 12.9898) % 1) * TAU;
+      dirX = Math.cos(angle), dirZ = Math.sin(angle);
     }
-    this._flX.v += n * s, this._flZ.v += i * s, this._flT.v += (((this.time * 78.233) % 1) < 0.5 ? -1 : 1) * s * 0.8;
+    this._flX.v += dirX * power, this._flZ.v += dirZ * power, this._flT.v += (((this.time * 78.233) % 1) < 0.5 ? -1 : 1) * power * 0.8;
   }
   reset() {
     this._live = false, this._wasDP = false, this._wasAir = false, this.wCrouch = this.wSlide = this.wDive = this.wProne = this.wSprint = this.wAir = this.wReload = this.wMove = 0, this._pumpT = this._throwT = -1, this._yo = 0, this._hy = this._hp = 0, this._resOn = 0, this._pjOk = false, this.wEngage = 1, this._exert = 0, this.reloadT = 0, this.drop = 0, this._kick.x = this._kick.v = 0, this._land.x = this._land.v = 0, this._leanX.x = this._leanX.v = this._leanZ.x = this._leanZ.v = 0, this._flX.x = this._flX.v = this._flZ.x = this._flZ.v = this._flT.x = this._flT.v = 0, this._shift = 0;
   }
-  getMuzzle(t) {
-    return t.copy(this._muzzle).applyQuaternion(this.gunQuat).add(this.gunPos);
+  getMuzzle(out) {
+    return out.copy(this._muzzle).applyQuaternion(this.gunQuat).add(this.gunPos);
   }
-  getHead(t) {
-    return Wr(this.joints, ba.head, t);
+  getHead(out) {
+    return readJoint(this.joints, JOINTS.head, out);
   }
-  setOpacity(t) {
-    if (t = Zt(t, 0, 1), this._opacity = t, t >= 1) {
+  setOpacity(opacity) {
+    if (opacity = clamp(opacity, 0, 1), this._opacity = opacity, opacity >= 1) {
       this.body.material = this._mat, this._restoreGunMaterials();
       return;
     }
-    this._fadeMat || (this._fadeMat = WN(this._mat)), this._fadeMat.opacity = t, this.body.material = this._fadeMat, this.gun && this.gun.root.traverse((e) => {
-      !e.isMesh || Array.isArray(e.material) || (e.userData._ghSolid || (e.userData._ghSolid = e.material, e.material = e.material.clone(), e.material.transparent = true), e.material.opacity = t);
+    this._fadeMat || (this._fadeMat = makeFadeMaterial(this._mat)), this._fadeMat.opacity = opacity, this.body.material = this._fadeMat, this.gun && this.gun.root.traverse((node) => {
+      !node.isMesh || Array.isArray(node.material) || (node.userData._ghSolid || (node.userData._ghSolid = node.material, node.material = node.material.clone(), node.material.transparent = true), node.material.opacity = opacity);
     });
   }
   _restoreGunMaterials() {
-    this.gun && this.gun.root.traverse((t) => {
-      t.isMesh && t.userData._ghSolid && (t.material.dispose(), t.material = t.userData._ghSolid, delete t.userData._ghSolid);
+    this.gun && this.gun.root.traverse((node) => {
+      node.isMesh && node.userData._ghSolid && (node.material.dispose(), node.material = node.userData._ghSolid, delete node.userData._ghSolid);
     });
   }
   dispose() {
     this._restoreGunMaterials(), this.root.parent && this.root.parent.remove(this.root), this._fadeMat && (this._fadeMat.dispose(), this._fadeMat = null), this.body.skeleton.dispose(), this.gun = null;
   }
-  _gy(t, e, s) {
-    if (!this.ground) return s;
-    let n = this.ground(t, e, s + 0.5);
-    return n > s - 0.7 && n < s + 0.52 ? n : s;
+  _gy(px, pz, py) {
+    if (!this.ground) return py;
+    let height = this.ground(px, pz, py + 0.5);
+    return height > py - 0.7 && height < py + 0.52 ? height : py;
   }
-  _homeFoot(t, e, s, n, i, a) {
-    let r = t ? 1 : -1, l = t ? Ht(-0.12, -0.22, i) : Ht(0.13, 0.2, i);
-    return a.copy(e).addScaledVector(n, r * Ht(0.15, 0.17, i)).addScaledVector(s, l);
+  _homeFoot(side, position, forward, right, crouch, out) {
+    let sign = side ? 1 : -1, ahead = side ? lerp(-0.12, -0.22, crouch) : lerp(0.13, 0.2, crouch);
+    return out.copy(position).addScaledVector(right, sign * lerp(0.15, 0.17, crouch)).addScaledVector(forward, ahead);
   }
-  _teleport(t, e, s) {
-    let n = t.speed || 0;
-    this._prev.copy(t.pos), this.vel.set(0, 0, 0).addScaledVector(e, -(t.moveZ || 0) * n).addScaledVector(s, (t.moveX || 0) * n), this.acc.set(0, 0, 0), this.vy = 0, this.gaitOn = false, this.back = false, this.off = jk, this.drop = 0;
-    let i = Math.cos(this.off), a = Math.sin(this.off);
-    At.pf.copy(e).multiplyScalar(i).addScaledVector(s, a), At.pr.copy(s).multiplyScalar(i).addScaledVector(e, -a);
-    for (let r = 0; r < 2; r++) {
-      let l = this.feet[r];
-      this._homeFoot(r, t.pos, At.pf, At.pr, t.stance === "crouch" ? 1 : 0, l.plant), l.dir.copy(At.pf), l.mode = 0, l.pitch = 0, l.toe = 0, l.t = 1, l.plant.y = this._gy(l.plant.x, l.plant.z, t.pos.y), l.ankle.copy(l.plant), l.ankle.y += Sn;
+  _teleport(state, forward, right) {
+    let speed = state.speed || 0;
+    this._prev.copy(state.pos), this.vel.set(0, 0, 0).addScaledVector(forward, -(state.moveZ || 0) * speed).addScaledVector(right, (state.moveX || 0) * speed), this.acc.set(0, 0, 0), this.vy = 0, this.gaitOn = false, this.back = false, this.off = HIP_REST_YAW, this.drop = 0;
+    let cos = Math.cos(this.off), sin = Math.sin(this.off);
+    scratch.pf.copy(forward).multiplyScalar(cos).addScaledVector(right, sin), scratch.pr.copy(right).multiplyScalar(cos).addScaledVector(forward, -sin);
+    for (let index = 0; index < 2; index++) {
+      let foot = this.feet[index];
+      this._homeFoot(index, state.pos, scratch.pf, scratch.pr, state.stance === "crouch" ? 1 : 0, foot.plant), foot.dir.copy(scratch.pf), foot.mode = 0, foot.pitch = 0, foot.toe = 0, foot.t = 1, foot.plant.y = this._gy(foot.plant.x, foot.plant.z, state.pos.y), foot.ankle.copy(foot.plant), foot.ankle.y += ANKLE_HEIGHT;
     }
-    this.axis.copy(e), this._live = true;
+    this.axis.copy(forward), this._live = true;
   }
-  _gaitParams(t, e, s, n, i) {
-    let a = this.g, r = G1(sC, jN, t), l = G1(sC, $N, t);
-    e > 1e-3 && (r = Ht(r, Math.max(r, 0.54), e), l *= 1 + 0.1 * e), l *= 1 + 0.26 * n + 0.45 * i, a.duty = r, a.f = l, a.Lc = t * r / l, a.dsw = t * (1 - r) / l, a.rk = Fo(0.53, 0.4, r), a.moveK = Fo(0.3, 1.2, t);
-    let c = (1 - 0.45 * e) * (1 - 0.4 * n);
-    return a.xl = a.Lc * (G1(R2, iB, t) + 0.25 * n + 0.12 * i), a.thHS = G1(R2, nB, t) * a.moveK, a.phO = G1(R2, oB, t) * a.moveK * (1 - 0.25 * e), a.k1 = Ht(0.2, 0.14, a.rk), a.k2 = Ht(0.52, 0.34, a.rk), a.ya = G1(R2, ZN, t) * c + 0.05 * s, a.yb = G1(R2, QN, t) * c + 0.04 * s, a.yc = G1(R2, JN, t) * c, a.re = G1(R2, tB, t) * (1 - 0.6 * n), a.xa = G1(R2, eB, t), a.xb = G1(R2, sB, t), a;
+  _gaitParams(speed, crouch, sprint, back, strafe) {
+    let gait = this.g, duty = sampleCurve(SPEED_KEYS, DUTY_BY_SPEED, speed), cadence = sampleCurve(SPEED_KEYS, CADENCE_BY_SPEED, speed);
+    crouch > 1e-3 && (duty = lerp(duty, Math.max(duty, 0.54), crouch), cadence *= 1 + 0.1 * crouch), cadence *= 1 + 0.26 * back + 0.45 * strafe, gait.duty = duty, gait.f = cadence, gait.Lc = speed * duty / cadence, gait.dsw = speed * (1 - duty) / cadence, gait.rk = smoothStep(0.53, 0.4, duty), gait.moveK = smoothStep(0.3, 1.2, speed);
+    let liftScale = (1 - 0.45 * crouch) * (1 - 0.4 * back);
+    return gait.xl = gait.Lc * (sampleCurve(GAIT_SPEEDS, STEP_AHEAD, speed) + 0.25 * back + 0.12 * strafe), gait.thHS = sampleCurve(GAIT_SPEEDS, HEEL_STRIKE_PITCH, speed) * gait.moveK, gait.phO = sampleCurve(GAIT_SPEEDS, PUSH_OFF_PITCH, speed) * gait.moveK * (1 - 0.25 * crouch), gait.k1 = lerp(0.2, 0.14, gait.rk), gait.k2 = lerp(0.52, 0.34, gait.rk), gait.ya = sampleCurve(GAIT_SPEEDS, SWING_LIFT_EARLY, speed) * liftScale + 0.05 * sprint, gait.yb = sampleCurve(GAIT_SPEEDS, SWING_LIFT_MID, speed) * liftScale + 0.04 * sprint, gait.yc = sampleCurve(GAIT_SPEEDS, SWING_LIFT_LATE, speed) * liftScale, gait.re = sampleCurve(GAIT_SPEEDS, SWING_OVERREACH, speed) * (1 - 0.6 * back), gait.xa = sampleCurve(GAIT_SPEEDS, SWING_X_EARLY, speed), gait.xb = sampleCurve(GAIT_SPEEDS, SWING_X_MID, speed), gait;
   }
-  _stPitch(t, e) {
-    let s = this.g, n = e > 0 ? e : 0, i = e < 0 ? -e : 0, a = s.thHS * n - 0.24 * i * s.moveK;
-    return t < s.k1 ? a * (1 - Ao(t / s.k1)) : t < s.k2 ? 0 : -s.phO * Ht(0.4, 1, n) * Math.pow((t - s.k2) / (1 - s.k2), 1.6);
+  _stPitch(phase, direction) {
+    let gait = this.g, ahead = direction > 0 ? direction : 0, behind = direction < 0 ? -direction : 0, heelPitch = gait.thHS * ahead - 0.24 * behind * gait.moveK;
+    return phase < gait.k1 ? heelPitch * (1 - smooth01c(phase / gait.k1)) : phase < gait.k2 ? 0 : -gait.phO * lerp(0.4, 1, ahead) * Math.pow((phase - gait.k2) / (1 - gait.k2), 1.6);
   }
-  _buildSwing(t, e, s) {
-    let n = this.g, i = 0.02, a = (1 - n.duty) / n.duty, r = this._stPitch(1, e), l = this._stPitch(1 - i, e), c = this._stPitch(0, e), h = this._stPitch(i, e);
-    K5(r, Qr);
-    let f = Qr[0], u = Qr[1];
-    K5(l, Qr);
-    let d = Qr[0], m = Qr[1];
-    K5(c, Qr);
-    let p = Qr[0], x = Qr[1];
-    K5(h, Qr);
-    let g = Qr[0], b = Qr[1], v = n.xl - n.Lc, y = v + f * e, M = u, w = n.xl + p * e, T = x;
-    t.mx0 = Math.max((y - (v + n.Lc * i + d * e)) / i * a, -0.9), t.my0 = (u - m) / i * a, t.mx1 = (n.xl - n.Lc * i + g * e - w) / i * a * 0.55, t.my1 = (b - x) / i * a - 0.25;
-    let S = Math.max(e, 0);
-    t.X[0] = y, t.Y[0] = M, t.X[1] = y + n.xa * Ht(0.4, 1, S) + 0.06 * (1 - S), t.Y[1] = Math.max(n.ya * Ht(0.55, 1, S), M + 0.025), t.X[2] = n.xb, t.Y[2] = Math.max(n.yb * Ht(0.6, 1, S), Sn + 0.03), t.X[3] = w + n.re * Ht(0.3, 1, S), t.Y[3] = Math.max(n.yc * Ht(0.75, 1, S), T + 0.015), t.X[4] = w, t.Y[4] = T, t.Pk[0] = r, t.Pk[1] = r - (0.1 + 0.25 * n.rk) * S, t.Pk[2] = Ht(-0.15, -0.6, n.rk) * Ht(0.3, 1, S), t.Pk[3] = Ht(c + 0.03, -0.1, n.rk * S), t.Pk[4] = c, t.l0 = f * s, t.l1 = p * s;
+  _buildSwing(foot, direction, scale) {
+    let gait = this.g, eps = 0.02, swingRatio = (1 - gait.duty) / gait.duty, pitchEnd = this._stPitch(1, direction), pitchLate = this._stPitch(1 - eps, direction), pitchStart = this._stPitch(0, direction), pitchEarly = this._stPitch(eps, direction);
+    footPivotOffset(pitchEnd, footOffset);
+    let endX = footOffset[0], endY = footOffset[1];
+    footPivotOffset(pitchLate, footOffset);
+    let lateX = footOffset[0], lateY = footOffset[1];
+    footPivotOffset(pitchStart, footOffset);
+    let startX = footOffset[0], startY = footOffset[1];
+    footPivotOffset(pitchEarly, footOffset);
+    let earlyX = footOffset[0], earlyY = footOffset[1], liftOffX = gait.xl - gait.Lc, fromX = liftOffX + endX * direction, fromY = endY, toX = gait.xl + startX * direction, toY = startY;
+    foot.mx0 = Math.max((fromX - (liftOffX + gait.Lc * eps + lateX * direction)) / eps * swingRatio, -0.9), foot.my0 = (endY - lateY) / eps * swingRatio, foot.mx1 = (gait.xl - gait.Lc * eps + earlyX * direction - toX) / eps * swingRatio * 0.55, foot.my1 = (earlyY - startY) / eps * swingRatio - 0.25;
+    let forwardness = Math.max(direction, 0);
+    foot.X[0] = fromX, foot.Y[0] = fromY, foot.X[1] = fromX + gait.xa * lerp(0.4, 1, forwardness) + 0.06 * (1 - forwardness), foot.Y[1] = Math.max(gait.ya * lerp(0.55, 1, forwardness), fromY + 0.025), foot.X[2] = gait.xb, foot.Y[2] = Math.max(gait.yb * lerp(0.6, 1, forwardness), ANKLE_HEIGHT + 0.03), foot.X[3] = toX + gait.re * lerp(0.3, 1, forwardness), foot.Y[3] = Math.max(gait.yc * lerp(0.75, 1, forwardness), toY + 0.015), foot.X[4] = toX, foot.Y[4] = toY, foot.Pk[0] = pitchEnd, foot.Pk[1] = pitchEnd - (0.1 + 0.25 * gait.rk) * forwardness, foot.Pk[2] = lerp(-0.15, -0.6, gait.rk) * lerp(0.3, 1, forwardness), foot.Pk[3] = lerp(pitchStart + 0.03, -0.1, gait.rk * forwardness), foot.Pk[4] = pitchStart, foot.l0 = endX * scale, foot.l1 = startX * scale;
   }
-  _evalSwing(t, e, s) {
-    return s[0] = s7(t.X, t.mx0, t.mx1, e, 0), s[1] = s7(t.Y, t.my0, t.my1, e), s[2] = s7(t.Pk, 0, 0, e), s;
+  _evalSwing(foot, u, out) {
+    return out[0] = swingSpline(foot.X, foot.mx0, foot.mx1, u, 0), out[1] = swingSpline(foot.Y, foot.my0, foot.my1, u), out[2] = swingSpline(foot.Pk, 0, 0, u), out;
   }
-  update(t, e) {
-    if (!e || e.dead || !e.pos) return;
-    t = Zt(t, 1e-4, 0.05), this.time += t;
-    let s = this.wEngage = Ee(this.wEngage, e.engage === void 0 || e.engage ? 1 : 0, 6, t);
-    this._pumpT >= 0 && (this._pumpT += t, this._pumpT > 0.62 && (this._pumpT = -1)), this._throwT >= 0 && (this._throwT += t, this._throwT > 0.85 && (this._throwT = -1));
-    let n = e.pos, i = e.yaw || 0, a = Zt(e.pitch || 0, -1.45, 1.45), r = e.stance || "stand", l = Math.sin(i), c = Math.cos(i), h = At.fwd.set(-l, 0, -c), f = At.right.set(c, 0, -l);
-    (!this._live || n.distanceToSquared(this._prev) > 2.25) && (this._teleport(e, h, f), this._yo = 0, this._py = n.y, this._pjOk = false);
+  update(dt, state) {
+    if (!state || state.dead || !state.pos) return;
+    dt = clamp(dt, 1e-4, 0.05), this.time += dt;
+    let engage = this.wEngage = damp(this.wEngage, state.engage === void 0 || state.engage ? 1 : 0, 6, dt);
+    this._pumpT >= 0 && (this._pumpT += dt, this._pumpT > 0.62 && (this._pumpT = -1)), this._throwT >= 0 && (this._throwT += dt, this._throwT > 0.85 && (this._throwT = -1));
+    let position = state.pos, yaw = state.yaw || 0, pitch = clamp(state.pitch || 0, -1.45, 1.45), stance = state.stance || "stand", sinYaw = Math.sin(yaw), cosYaw = Math.cos(yaw), forward = scratch.fwd.set(-sinYaw, 0, -cosYaw), right = scratch.right.set(cosYaw, 0, -sinYaw);
+    (!this._live || position.distanceToSquared(this._prev) > 2.25) && (this._teleport(state, forward, right), this._yo = 0, this._py = position.y, this._pjOk = false);
     {
-      let z0 = n.y - this._py;
-      this._py = n.y, !e.airborne && !this._wasAir && Math.abs(z0) > 0.03 && Math.abs(z0) < 0.6 && (this._yo = Zt(this._yo - z0, -0.45, 0.45)), this._yo = Ee(this._yo, 0, this._yo > 0 ? 16 : 10, t);
+      let stepY = position.y - this._py;
+      this._py = position.y, !state.airborne && !this._wasAir && Math.abs(stepY) > 0.03 && Math.abs(stepY) < 0.6 && (this._yo = clamp(this._yo - stepY, -0.45, 0.45)), this._yo = damp(this._yo, 0, this._yo > 0 ? 16 : 10, dt);
     }
-    this._ground = n.y;
-    let u = this.vel, d = (n.x - this._prev.x) / t, m = (n.z - this._prev.z) / t, p = Zt((n.y - this._prev.y) / t, -14, 14);
-    this.vy = Ee(this.vy, p, 14, t), this._prev.copy(n);
-    let x = u.x, g = u.z, b = 1 - Math.exp(-22 * t);
-    u.x += (d - u.x) * b, u.z += (m - u.z) * b;
-    let v = 1 - Math.exp(-7 * t);
-    this.acc.x += (Zt((u.x - x) / t, -30, 30) - this.acc.x) * v, this.acc.z += (Zt((u.z - g) / t, -30, 30) - this.acc.z) * v;
-    let y = Math.hypot(u.x, u.z);
-    this._peak = Math.max(y, Ee(this._peak, y, 6, t));
-    let M = r !== "dive" && r !== "prone" && r !== "slide", w = !!e.airborne && M, T = this.wAir = Ee(this.wAir, w ? 1 : 0, w ? 14 : 18, t), S = this.wCrouch = Ee(this.wCrouch, r === "crouch" ? 1 : 0, 11, t), E = this.wSprint = Ee(this.wSprint, e.sprint && r === "stand" && y > 2.5 ? 1 : 0, 8, t);
-    this.wSlide = Ee(this.wSlide, r === "slide" ? 1 : 0, 13, t), this.wDive = Ee(this.wDive, r === "dive" ? 1 : 0, 13, t), this.wProne = Ee(this.wProne, r === "prone" ? 1 : 0, 10, t);
-    let _ = this.wReload = Ee(this.wReload, e.reloading ? 1 : 0, 9, t);
-    e.reloading ? this.reloadT += t : _ < 0.02 && (this.reloadT = 0), this._exert = Ee(this._exert, E > 0.5 ? 1 : 0, E > 0.5 ? 0.45 : 0.16, t), this._br += (1.9 + 2.6 * this._exert) * t;
-    let R = this.wSlide, C = this.wDive, L = this.wProne, A = R + C + L;
-    A > 1 && (R /= A, C /= A, L /= A, A = 1);
-    let O = 1 - A, H = u.x * h.x + u.z * h.z, F = u.x * f.x + u.z * f.z, P = this.wMove = Fo(0.4, 1.4, y), z = Fo(2, 4, y), k = jk * (1 - E);
-    if (y > 0.5) {
-      let z0 = Math.atan2(F, H), I0 = Math.abs(z0);
-      this.back ? I0 < 1.75 && (this.back = false) : I0 > 2.05 && (this.back = true);
-      let vt = Ht(0.72, 1.35, E), wt = this.back ? Zt(E1(Math.PI, z0), -0.72, 0.72) : Zt(z0, -vt, vt);
-      k = Ht(k, wt, P);
+    this._ground = position.y;
+    let velocity = this.vel, velX = (position.x - this._prev.x) / dt, velZ = (position.z - this._prev.z) / dt, velY = clamp((position.y - this._prev.y) / dt, -14, 14);
+    this.vy = damp(this.vy, velY, 14, dt), this._prev.copy(position);
+    let prevX = velocity.x, prevZ = velocity.z, velBlend = 1 - Math.exp(-22 * dt);
+    velocity.x += (velX - velocity.x) * velBlend, velocity.z += (velZ - velocity.z) * velBlend;
+    let accBlend = 1 - Math.exp(-7 * dt);
+    this.acc.x += (clamp((velocity.x - prevX) / dt, -30, 30) - this.acc.x) * accBlend, this.acc.z += (clamp((velocity.z - prevZ) / dt, -30, 30) - this.acc.z) * accBlend;
+    let speed = Math.hypot(velocity.x, velocity.z);
+    this._peak = Math.max(speed, damp(this._peak, speed, 6, dt));
+    let upright = stance !== "dive" && stance !== "prone" && stance !== "slide", airborne = !!state.airborne && upright, airW = this.wAir = damp(this.wAir, airborne ? 1 : 0, airborne ? 14 : 18, dt), crouchW = this.wCrouch = damp(this.wCrouch, stance === "crouch" ? 1 : 0, 11, dt), sprintW = this.wSprint = damp(this.wSprint, state.sprint && stance === "stand" && speed > 2.5 ? 1 : 0, 8, dt);
+    this.wSlide = damp(this.wSlide, stance === "slide" ? 1 : 0, 13, dt), this.wDive = damp(this.wDive, stance === "dive" ? 1 : 0, 13, dt), this.wProne = damp(this.wProne, stance === "prone" ? 1 : 0, 10, dt);
+    let reloadW = this.wReload = damp(this.wReload, state.reloading ? 1 : 0, 9, dt);
+    state.reloading ? this.reloadT += dt : reloadW < 0.02 && (this.reloadT = 0), this._exert = damp(this._exert, sprintW > 0.5 ? 1 : 0, sprintW > 0.5 ? 0.45 : 0.16, dt), this._br += (1.9 + 2.6 * this._exert) * dt;
+    let slideW = this.wSlide, diveW = this.wDive, proneW = this.wProne, lieSum = slideW + diveW + proneW;
+    lieSum > 1 && (slideW /= lieSum, diveW /= lieSum, proneW /= lieSum, lieSum = 1);
+    let standW = 1 - lieSum, forwardSpeed = velocity.x * forward.x + velocity.z * forward.z, sideSpeed = velocity.x * right.x + velocity.z * right.z, moveW = this.wMove = smoothStep(0.4, 1.4, speed), runW = smoothStep(2, 4, speed), yawTarget = HIP_REST_YAW * (1 - sprintW);
+    if (speed > 0.5) {
+      let moveAngle = Math.atan2(sideSpeed, forwardSpeed), absAngle = Math.abs(moveAngle);
+      this.back ? absAngle < 1.75 && (this.back = false) : absAngle > 2.05 && (this.back = true);
+      let maxTurn = lerp(0.72, 1.35, sprintW), turnTarget = this.back ? clamp(angleDelta(Math.PI, moveAngle), -0.72, 0.72) : clamp(moveAngle, -maxTurn, maxTurn);
+      yawTarget = lerp(yawTarget, turnTarget, moveW);
     } else this.back = false;
-    this.off = Fm(this.off, k, 9, t);
-    let I = Math.cos(this.off), G = Math.sin(this.off), K = At.pf.copy(h).multiplyScalar(I).addScaledVector(f, G), $ = At.pr.copy(f).multiplyScalar(I).addScaledVector(h, -G), n0 = At.velDir;
-    y > 0.05 ? n0.set(u.x / y, 0, u.z / y) : n0.copy(K);
-    let e0 = At.lat.set(-n0.z, 0, n0.x), p0 = this.back ? P : 0, t0 = Math.cos(a), M0 = Math.sin(a), f0 = At.D.copy(h).multiplyScalar(t0).addScaledVector(On, M0), _0 = At.aimUp.crossVectors(f, f0), F0 = r === "dive" || r === "prone";
-    e.axis ? this.axis.copy(e.axis) : F0 && !this._wasDP ? this.axis.copy(y > 0.8 ? n0 : h) : r === "dive" && y > 1.5 && (At.v0.copy(this.axis).lerp(n0, 1 - Math.exp(-6 * t)), At.v0.lengthSq() > 1e-4 && this.axis.copy(At.v0).normalize()), this._wasDP = F0;
-    let m0 = P * (1 - Math.abs(K.dot(n0))), S0 = this._gaitParams(y, S, E, p0, m0), T0 = S0.duty, j0 = O > 0.5 && !w, Z0 = this.feet;
-    if (w && !this._wasAir) {
-      for (let z0 = 0; z0 < 2; z0++) {
-        let I0 = Z0[z0];
-        I0.rel.subVectors(I0.ankle, n), I0.mode = 0;
+    this.off = dampAngle(this.off, yawTarget, 9, dt);
+    let cosOff = Math.cos(this.off), sinOff = Math.sin(this.off), pelvisForward = scratch.pf.copy(forward).multiplyScalar(cosOff).addScaledVector(right, sinOff), pelvisRight = scratch.pr.copy(right).multiplyScalar(cosOff).addScaledVector(forward, -sinOff), moveDir = scratch.velDir;
+    speed > 0.05 ? moveDir.set(velocity.x / speed, 0, velocity.z / speed) : moveDir.copy(pelvisForward);
+    let moveSide = scratch.lat.set(-moveDir.z, 0, moveDir.x), backW = this.back ? moveW : 0, cosPitch = Math.cos(pitch), sinPitch = Math.sin(pitch), aimDir = scratch.D.copy(forward).multiplyScalar(cosPitch).addScaledVector(WORLD_UP, sinPitch), aimUp = scratch.aimUp.crossVectors(right, aimDir), lying = stance === "dive" || stance === "prone";
+    state.axis ? this.axis.copy(state.axis) : lying && !this._wasDP ? this.axis.copy(speed > 0.8 ? moveDir : forward) : stance === "dive" && speed > 1.5 && (scratch.v0.copy(this.axis).lerp(moveDir, 1 - Math.exp(-6 * dt)), scratch.v0.lengthSq() > 1e-4 && this.axis.copy(scratch.v0).normalize()), this._wasDP = lying;
+    let strafe = moveW * (1 - Math.abs(pelvisForward.dot(moveDir))), gait = this._gaitParams(speed, crouchW, sprintW, backW, strafe), duty = gait.duty, grounded = standW > 0.5 && !airborne, feet = this.feet;
+    if (airborne && !this._wasAir) {
+      for (let index = 0; index < 2; index++) {
+        let foot = feet[index];
+        foot.rel.subVectors(foot.ankle, position), foot.mode = 0;
       }
       this.gaitOn = false, this._airT = 0;
     }
-    if (w && (this._airT += t), !w && this._wasAir) {
-      this._land.v -= Zt(-this.vy, 0, 11) * 0.5 + 0.3;
-      for (let z0 = 0; z0 < 2; z0++) {
-        let I0 = Z0[z0], vt = this._gy(I0.ankle.x, I0.ankle.z, n.y);
-        I0.mode = 3, I0.from.copy(I0.ankle), I0.fromPitch = I0.pitch, I0.t = 0, I0.dur = 0.07, I0.lift = 0, I0.bo.set(0, 0, 0), I0.to.set(I0.ankle.x, vt + Sn, I0.ankle.z), I0.plant.set(I0.ankle.x, vt, I0.ankle.z);
+    if (airborne && (this._airT += dt), !airborne && this._wasAir) {
+      this._land.v -= clamp(-this.vy, 0, 11) * 0.5 + 0.3;
+      for (let index = 0; index < 2; index++) {
+        let foot = feet[index], groundY = this._gy(foot.ankle.x, foot.ankle.z, position.y);
+        foot.mode = 3, foot.from.copy(foot.ankle), foot.fromPitch = foot.pitch, foot.t = 0, foot.dur = 0.07, foot.lift = 0, foot.bo.set(0, 0, 0), foot.to.set(foot.ankle.x, groundY + ANKLE_HEIGHT, foot.ankle.z), foot.plant.set(foot.ankle.x, groundY, foot.ankle.z);
       }
     }
-    this._wasAir = w;
-    let lt = this.gaitOn, H0 = this._pvd.dot(n0) < 0.9;
-    if (this._pvd.copy(n0), j0 && y > (this.gaitOn ? 0.3 : 0.5)) {
+    this._wasAir = airborne;
+    let wasWalking = this.gaitOn, replant = this._pvd.dot(moveDir) < 0.9;
+    if (this._pvd.copy(moveDir), grounded && speed > (this.gaitOn ? 0.3 : 0.5)) {
       if (!this.gaitOn) {
-        H0 = true;
-        let z0 = (Z0[0].ankle.x - n.x) * n0.x + (Z0[0].ankle.z - n.z) * n0.z, I0 = (Z0[1].ankle.x - n.x) * n0.x + (Z0[1].ankle.z - n.z) * n0.z, vt = 0.25 * T0;
-        this.phase = z0 < I0 ? (vt + 0.5) % 1 : vt, this.gaitOn = true;
+        replant = true;
+        let leftAlong = (feet[0].ankle.x - position.x) * moveDir.x + (feet[0].ankle.z - position.z) * moveDir.z, rightAlong = (feet[1].ankle.x - position.x) * moveDir.x + (feet[1].ankle.z - position.z) * moveDir.z, halfDuty = 0.25 * duty;
+        this.phase = leftAlong < rightAlong ? (halfDuty + 0.5) % 1 : halfDuty, this.gaitOn = true;
       }
-      if (this.phase = (this.phase + S0.f * t) % 1, this._warp >= 0) {
-        let z0 = (this.phase + this._warp * 0.5) % 1;
-        z0 < T0 && (this.phase = (this.phase + T0 - z0 + 2e-3) % 1, H0 = true);
+      if (this.phase = (this.phase + gait.f * dt) % 1, this._warp >= 0) {
+        let phaseB = (this.phase + this._warp * 0.5) % 1;
+        phaseB < duty && (this.phase = (this.phase + duty - phaseB + 2e-3) % 1, replant = true);
       }
     } else this.gaitOn = false;
-    lt && !this.gaitOn && j0 && (this._land.v -= Math.min(0.9, 0.17 * this._peak)), this._warp = -1, this.stepCool -= t;
-    let Y0 = Ht(0.14, 0.05, P), et = $.dot(e0), ct = $.dot(n0), D0 = Ht(0.105, 0.072, S0.rk), u0 = (et < 0 ? -1 : 1) * Math.max(Math.abs(et), 0.068 / D0), w0 = At.home, P0 = At.base, st = At.dirT;
-    for (let z0 = 0; z0 < 2; z0++) {
-      let I0 = Z0[z0], vt = Z0[1 - z0], wt = z0 ? 1 : -1;
+    wasWalking && !this.gaitOn && grounded && (this._land.v -= Math.min(0.9, 0.17 * this._peak)), this._warp = -1, this.stepCool -= dt;
+    let toeOut = lerp(0.14, 0.05, moveW), sideDot = pelvisRight.dot(moveSide), forwardDot = pelvisRight.dot(moveDir), halfWidth = lerp(0.105, 0.072, gait.rk), widthSign = (sideDot < 0 ? -1 : 1) * Math.max(Math.abs(sideDot), 0.068 / halfWidth), home = scratch.home, base = scratch.base, footDir = scratch.dirT;
+    for (let index = 0; index < 2; index++) {
+      let foot = feet[index], other = feet[1 - index], sign = index ? 1 : -1;
       {
-        let J = Math.cos(Y0 * wt), Q = Math.sin(Y0 * wt);
-        st.copy(K).multiplyScalar(J).addScaledVector($, Q);
+        let c1 = Math.cos(toeOut * sign), s1 = Math.sin(toeOut * sign);
+        footDir.copy(pelvisForward).multiplyScalar(c1).addScaledVector(pelvisRight, s1);
       }
-      this._homeFoot(z0, n, K, $, S, w0), w0.y = this._gy(w0.x, w0.z, n.y), I0.stance = false;
-      let _t = I0.ankle.x, Pt = I0.ankle.y, bt = I0.ankle.z;
-      if (!j0) {
-        if (w) {
-          let J = Fo(-2.5, 1.5, this.vy), Q = 1 - Ao(this._airT / 0.15), i0 = z0 === 0;
-          At.a0.copy($).multiplyScalar(wt * 0.11).addScaledVector(K, i0 ? Ht(0.1, 0.2, J) : Ht(-0.04, -0.22, J)), At.a0.y = Sn + (i0 ? Ht(0.07, 0.34, J) : Ht(0.05, 0.3, J)), At.a0.y = Ht(At.a0.y, Sn + 0.03, Q), At.a0.addScaledVector(K, -0.12 * Q * (i0 ? 0.5 : 1)), I0.rel.lerp(At.a0, 1 - Math.exp(-(12 + 10 * Q) * t)), I0.ankle.copy(n).add(I0.rel), I0.pitch = Ee(I0.pitch, Ht(Ht(-0.1, -0.55, J), -0.95, Q), 14, t), I0.toe = 0, I0.dir.lerp(st, 1 - Math.exp(-10 * t)), A2(I0.dir, st);
-        } else I0.plant.copy(w0), I0.dir.copy(K), I0.mode = 0, I0.pitch = 0, I0.toe = 0, I0.t = 1, I0.ankle.copy(w0), I0.ankle.y += Sn;
-        I0.prevA.set(_t, Pt, bt);
+      this._homeFoot(index, position, pelvisForward, pelvisRight, crouchW, home), home.y = this._gy(home.x, home.z, position.y), foot.stance = false;
+      let prevX = foot.ankle.x, prevY = foot.ankle.y, prevZ = foot.ankle.z;
+      if (!grounded) {
+        if (airborne) {
+          let rise = smoothStep(-2.5, 1.5, this.vy), tuck = 1 - smooth01c(this._airT / 0.15), leading = index === 0;
+          scratch.a0.copy(pelvisRight).multiplyScalar(sign * 0.11).addScaledVector(pelvisForward, leading ? lerp(0.1, 0.2, rise) : lerp(-0.04, -0.22, rise)), scratch.a0.y = ANKLE_HEIGHT + (leading ? lerp(0.07, 0.34, rise) : lerp(0.05, 0.3, rise)), scratch.a0.y = lerp(scratch.a0.y, ANKLE_HEIGHT + 0.03, tuck), scratch.a0.addScaledVector(pelvisForward, -0.12 * tuck * (leading ? 0.5 : 1)), foot.rel.lerp(scratch.a0, 1 - Math.exp(-(12 + 10 * tuck) * dt)), foot.ankle.copy(position).add(foot.rel), foot.pitch = damp(foot.pitch, lerp(lerp(-0.1, -0.55, rise), -0.95, tuck), 14, dt), foot.toe = 0, foot.dir.lerp(footDir, 1 - Math.exp(-10 * dt)), normalizeOr(foot.dir, footDir);
+        } else foot.plant.copy(home), foot.dir.copy(pelvisForward), foot.mode = 0, foot.pitch = 0, foot.toe = 0, foot.t = 1, foot.ankle.copy(home), foot.ankle.y += ANKLE_HEIGHT;
+        foot.prevA.set(prevX, prevY, prevZ);
         continue;
       }
-      let Et = (this.phase + z0 * 0.5) % 1, zt = I0.mode === 3;
-      if (this.gaitOn && !(zt && Et < T0)) {
-        let J = st.dot(n0), Q = st.dot(e0);
-        if (P0.copy(n).addScaledVector(e0, wt * D0 * u0).addScaledVector(n0, wt * Pi * ct), Et < T0) {
-          let i0 = Et / T0;
-          I0.mode !== 1 && (I0.mode === 2 && (I0.plant.copy(P0).addScaledVector(n0, S0.xl - S0.Lc * i0), I0.plant.y = this._gy(I0.plant.x, I0.plant.z, n.y), I0.dir.copy(st)), I0.mode = 1, I0.k0 = i0, I0.pitch0 = I0.pitch);
-          let A0 = this._stPitch(i0, I0.dir.dot(n0));
-          I0.k0 > 0.02 && (A0 = Ht(I0.pitch0, A0, Ao((i0 - I0.k0) / Math.max(1 - I0.k0, 0.05) * 3))), I0.pitch = A0, I0.toe = A0 < 0 ? Math.min(-A0, 0.95) : 0, I0.k = i0, K5(A0, Qr), I0.ankle.copy(I0.plant).addScaledVector(I0.dir, Qr[0]), I0.ankle.y += Qr[1], I0.stance = true;
+      let footPhase = (this.phase + index * 0.5) % 1, landing = foot.mode === 3;
+      if (this.gaitOn && !(landing && footPhase < duty)) {
+        let dirAlong = footDir.dot(moveDir), dirSide = footDir.dot(moveSide);
+        if (base.copy(position).addScaledVector(moveSide, sign * halfWidth * widthSign).addScaledVector(moveDir, sign * HIP_X * forwardDot), footPhase < duty) {
+          let progress = footPhase / duty;
+          foot.mode !== 1 && (foot.mode === 2 && (foot.plant.copy(base).addScaledVector(moveDir, gait.xl - gait.Lc * progress), foot.plant.y = this._gy(foot.plant.x, foot.plant.z, position.y), foot.dir.copy(footDir)), foot.mode = 1, foot.k0 = progress, foot.pitch0 = foot.pitch);
+          let footPitch = this._stPitch(progress, foot.dir.dot(moveDir));
+          foot.k0 > 0.02 && (footPitch = lerp(foot.pitch0, footPitch, smooth01c((progress - foot.k0) / Math.max(1 - foot.k0, 0.05) * 3))), foot.pitch = footPitch, foot.toe = footPitch < 0 ? Math.min(-footPitch, 0.95) : 0, foot.k = progress, footPivotOffset(footPitch, footOffset), foot.ankle.copy(foot.plant).addScaledVector(foot.dir, footOffset[0]), foot.ankle.y += footOffset[1], foot.stance = true;
         } else {
-          let i0 = (Et - T0) / (1 - T0);
-          this._buildSwing(I0, J, Q), this._evalSwing(I0, i0, $y);
-          let A0 = I0.mode !== 2;
-          A0 && (I0.mode = 2, I0.dir0.copy(I0.dir), I0.gy0 = I0.plant.y);
-          let N0 = this._gy(P0.x + n0.x * S0.xl, P0.z + n0.z * S0.xl, n.y), mt = Ht(I0.gy0, N0, Ao(i0 * 1.3)) + 0.55 * Math.abs(N0 - I0.gy0) * Math.sin(Math.PI * Math.min(i0 * 1.15, 1)), xt = Ht(I0.l0, I0.l1, Ao(i0));
-          At.v0.copy(P0).addScaledVector(n0, $y[0]).addScaledVector(e0, xt), At.v0.y = mt + $y[1];
-          let yt = 1 - Ao((i0 - I0.u0) / Math.max(Math.min(0.5, 0.92 - I0.u0), 0.04));
-          At.v1.copy(At.v0).addScaledVector(I0.off, yt), (A0 || H0) && (At.v1.copy(I0.ankle).multiplyScalar(2).sub(I0.prevA), I0.off.subVectors(At.v1, At.v0), I0.u0 = i0, I0.pitchOff = I0.pitch - $y[2], yt = 1), I0.ankle.copy(At.v1), I0.pitch = $y[2] + I0.pitchOff * yt, I0.toe = Math.max(0, -I0.pitch) * (1 - Ao(i0 / 0.18)) * 0.9, I0.dir.copy(I0.dir0).lerp(st, Ao((i0 - I0.u0) / Math.max(0.75 - I0.u0, 0.05))), A2(I0.dir, st);
+          let progress = (footPhase - duty) / (1 - duty);
+          this._buildSwing(foot, dirAlong, dirSide), this._evalSwing(foot, progress, swingSample);
+          let starting = foot.mode !== 2;
+          starting && (foot.mode = 2, foot.dir0.copy(foot.dir), foot.gy0 = foot.plant.y);
+          let targetGround = this._gy(base.x + moveDir.x * gait.xl, base.z + moveDir.z * gait.xl, position.y), baseY = lerp(foot.gy0, targetGround, smooth01c(progress * 1.3)) + 0.55 * Math.abs(targetGround - foot.gy0) * Math.sin(Math.PI * Math.min(progress * 1.15, 1)), sideOffset = lerp(foot.l0, foot.l1, smooth01c(progress));
+          scratch.v0.copy(base).addScaledVector(moveDir, swingSample[0]).addScaledVector(moveSide, sideOffset), scratch.v0.y = baseY + swingSample[1];
+          let offsetFade = 1 - smooth01c((progress - foot.u0) / Math.max(Math.min(0.5, 0.92 - foot.u0), 0.04));
+          scratch.v1.copy(scratch.v0).addScaledVector(foot.off, offsetFade), (starting || replant) && (scratch.v1.copy(foot.ankle).multiplyScalar(2).sub(foot.prevA), foot.off.subVectors(scratch.v1, scratch.v0), foot.u0 = progress, foot.pitchOff = foot.pitch - swingSample[2], offsetFade = 1), foot.ankle.copy(scratch.v1), foot.pitch = swingSample[2] + foot.pitchOff * offsetFade, foot.toe = Math.max(0, -foot.pitch) * (1 - smooth01c(progress / 0.18)) * 0.9, foot.dir.copy(foot.dir0).lerp(footDir, smooth01c((progress - foot.u0) / Math.max(0.75 - foot.u0, 0.05))), normalizeOr(foot.dir, footDir);
         }
       } else {
-        if (I0.mode === 2) {
-          I0.mode = 3, I0.from.copy(I0.ankle), I0.fromPitch = I0.pitch, I0.t = 0;
-          let J = Math.hypot(w0.x - I0.ankle.x, w0.z - I0.ankle.z);
-          I0.dur = Zt(0.1 + J * 0.3, 0.12, 0.3), I0.lift = 0.02 + 0.06 * Math.min(J, 1), I0.bo.copy(this._pvd).multiplyScalar(Math.min(0.26, 0.055 * this._peak)), I0.to.copy(w0).add(I0.bo), I0.to.y += Sn, I0.dir0.copy(I0.dir);
-        } else I0.mode === 1 && (I0.mode = 0);
-        if (I0.mode === 3) {
-          I0.t = Math.min(1, I0.t + t / I0.dur);
-          let J = Ao(I0.t);
-          !this.gaitOn && I0.lift > 0 && (I0.to.copy(w0).add(I0.bo), I0.to.y += Sn), I0.ankle.lerpVectors(I0.from, I0.to, J), I0.ankle.y += I0.lift * Math.sin(Math.PI * I0.t), I0.pitch = Ht(I0.fromPitch, 0, J) - 0.3 * I0.lift / 0.08 * Math.sin(Math.PI * I0.t), I0.toe = 0, I0.lift > 0 && (I0.dir.copy(I0.dir0).lerp(st, J), A2(I0.dir, st)), I0.t >= 1 && (I0.mode = 0, I0.pitch = 0, I0.plant.copy(I0.to), I0.plant.y -= Sn);
+        if (foot.mode === 2) {
+          foot.mode = 3, foot.from.copy(foot.ankle), foot.fromPitch = foot.pitch, foot.t = 0;
+          let distance = Math.hypot(home.x - foot.ankle.x, home.z - foot.ankle.z);
+          foot.dur = clamp(0.1 + distance * 0.3, 0.12, 0.3), foot.lift = 0.02 + 0.06 * Math.min(distance, 1), foot.bo.copy(this._pvd).multiplyScalar(Math.min(0.26, 0.055 * this._peak)), foot.to.copy(home).add(foot.bo), foot.to.y += ANKLE_HEIGHT, foot.dir0.copy(foot.dir);
+        } else foot.mode === 1 && (foot.mode = 0);
+        if (foot.mode === 3) {
+          foot.t = Math.min(1, foot.t + dt / foot.dur);
+          let ease = smooth01c(foot.t);
+          !this.gaitOn && foot.lift > 0 && (foot.to.copy(home).add(foot.bo), foot.to.y += ANKLE_HEIGHT), foot.ankle.lerpVectors(foot.from, foot.to, ease), foot.ankle.y += foot.lift * Math.sin(Math.PI * foot.t), foot.pitch = lerp(foot.fromPitch, 0, ease) - 0.3 * foot.lift / 0.08 * Math.sin(Math.PI * foot.t), foot.toe = 0, foot.lift > 0 && (foot.dir.copy(foot.dir0).lerp(footDir, ease), normalizeOr(foot.dir, footDir)), foot.t >= 1 && (foot.mode = 0, foot.pitch = 0, foot.plant.copy(foot.to), foot.plant.y -= ANKLE_HEIGHT);
         } else {
-          let J = z0 === 1 ? S * (1 - P) : 0;
-          I0.pitch = Ee(I0.pitch, -0.8 * J, 14, t), I0.toe = Math.max(0, -I0.pitch), K5(I0.pitch, Qr), I0.ankle.copy(I0.plant).addScaledVector(I0.dir, Qr[0]), I0.ankle.y += Qr[1];
-          let Q = I0.plant.x - w0.x, i0 = I0.plant.z - w0.z;
-          if (!this.gaitOn && (Q * Q + i0 * i0 > 0.0225 || Math.abs(I0.plant.y - w0.y) > 0.08 || I0.dir.dot(K) < 0.82) && vt.mode === 0 && this.stepCool <= 0) {
-            I0.mode = 3, I0.from.copy(I0.ankle), I0.fromPitch = I0.pitch, I0.t = 0, I0.dir0.copy(I0.dir), I0.bo.set(0, 0, 0);
-            let A0 = Math.sqrt(Q * Q + i0 * i0);
-            I0.dur = Zt(0.17 + A0 * 0.3, 0.18, 0.32), I0.lift = 0.045 + 0.07 * Math.min(A0, 0.6), I0.to.copy(w0), I0.to.y += Sn, this.stepCool = I0.dur + 0.06;
+          let crouchHeel = index === 1 ? crouchW * (1 - moveW) : 0;
+          foot.pitch = damp(foot.pitch, -0.8 * crouchHeel, 14, dt), foot.toe = Math.max(0, -foot.pitch), footPivotOffset(foot.pitch, footOffset), foot.ankle.copy(foot.plant).addScaledVector(foot.dir, footOffset[0]), foot.ankle.y += footOffset[1];
+          let offX = foot.plant.x - home.x, offZ = foot.plant.z - home.z;
+          if (!this.gaitOn && (offX * offX + offZ * offZ > 0.0225 || Math.abs(foot.plant.y - home.y) > 0.08 || foot.dir.dot(pelvisForward) < 0.82) && other.mode === 0 && this.stepCool <= 0) {
+            foot.mode = 3, foot.from.copy(foot.ankle), foot.fromPitch = foot.pitch, foot.t = 0, foot.dir0.copy(foot.dir), foot.bo.set(0, 0, 0);
+            let distance = Math.sqrt(offX * offX + offZ * offZ);
+            foot.dur = clamp(0.17 + distance * 0.3, 0.18, 0.32), foot.lift = 0.045 + 0.07 * Math.min(distance, 0.6), foot.to.copy(home), foot.to.y += ANKLE_HEIGHT, this.stepCool = foot.dur + 0.06;
           }
-          I0.stance = true;
+          foot.stance = true;
         }
       }
-      I0.prevA.set(_t, Pt, bt);
+      foot.prevA.set(prevX, prevY, prevZ);
     }
-    let J0 = bt0, q0 = Ht(G1(R2, mt0, y), pt0 + 0.045 * P, S) - (8e-3 * (1 - P) + 0.02 * p0 + 0.06 * m0) * (1 - S) + 6e-3 * E, v0 = Math.sin(this.time * 0.23 + this._br * 0.05) * (1 - P) * (1 - 0.6 * S), x0 = Math.sin(this.time * 0.63) * 8e-3 * (1 - P) + 0.017 * v0, C0 = 0, k0 = 0.03 * v0, O0 = 0;
+    let stand = poseA, pelvisY = lerp(sampleCurve(GAIT_SPEEDS, PELVIS_Y_BY_SPEED, speed), CROUCH_PELVIS_Y + 0.045 * moveW, crouchW) - (8e-3 * (1 - moveW) + 0.02 * backW + 0.06 * strafe) * (1 - crouchW) + 6e-3 * sprintW, idleSway = Math.sin(this.time * 0.23 + this._br * 0.05) * (1 - moveW) * (1 - 0.6 * crouchW), sideShift = Math.sin(this.time * 0.63) * 8e-3 * (1 - moveW) + 0.017 * idleSway, hipTwist = 0, hipRoll = 0.03 * idleSway, bob = 0;
     if (this.gaitOn) {
-      let z0 = this.phase, I0 = Ht((T0 - 0.5) * 0.5, 0.45 * T0, S0.rk);
-      O0 = -(Ht(0.016, 0.021 + 6e-3 * E + 3e-3 * z, S0.rk) * Math.abs(2 * S0.rk - 1) * (1 - 0.4 * S)) * Math.cos(2 * Vt * (z0 - I0)) * P;
-      let wt = Math.cos(Vt * (z0 - T0 * 0.5));
-      x0 -= Ht(0.022, 0.01, S0.rk) * wt * P, k0 = Ht(0.05, 0.035, S0.rk) * wt * P, C0 = Ht(0.08, 0.17 + 0.05 * E, S0.rk) * Math.cos(Vt * z0) * P * (1 - 0.5 * p0) * (et < 0 ? -1 : 1);
+      let phase = this.phase, midPhase = lerp((duty - 0.5) * 0.5, 0.45 * duty, gait.rk);
+      bob = -(lerp(0.016, 0.021 + 6e-3 * sprintW + 3e-3 * runW, gait.rk) * Math.abs(2 * gait.rk - 1) * (1 - 0.4 * crouchW)) * Math.cos(2 * TAU * (phase - midPhase)) * moveW;
+      let swingCos = Math.cos(TAU * (phase - duty * 0.5));
+      sideShift -= lerp(0.022, 0.01, gait.rk) * swingCos * moveW, hipRoll = lerp(0.05, 0.035, gait.rk) * swingCos * moveW, hipTwist = lerp(0.08, 0.17 + 0.05 * sprintW, gait.rk) * Math.cos(TAU * phase) * moveW * (1 - 0.5 * backW) * (sideDot < 0 ? -1 : 1);
     }
     {
-      let z0 = 0;
-      this.gaitOn || (Z0[0].mode === 3 ? z0 = 0.035 : Z0[1].mode === 3 && (z0 = -0.035)), this._shift = Ee(this._shift, z0, 12, t);
+      let target = 0;
+      this.gaitOn || (feet[0].mode === 3 ? target = 0.035 : feet[1].mode === 3 && (target = -0.035)), this._shift = damp(this._shift, target, 12, dt);
     }
     {
-      let z0 = this._land, I0 = -z0.x * 150 - z0.v * 17;
-      z0.v += I0 * t, z0.x = Zt(z0.x + z0.v * t, -0.3, 0.05);
+      let spring = this._land, accel = -spring.x * 150 - spring.v * 17;
+      spring.v += accel * dt, spring.x = clamp(spring.x + spring.v * dt, -0.3, 0.05);
     }
-    q0 += O0 + Math.sin(this._br) * 3e-3 * (1 - P) + this._land.x + 0.03 * (1 - s) * (1 - P) * (1 - S), J0.P.copy(n).addScaledVector($, x0 + this._shift).addScaledVector(h, -0.06 * S), J0.P.y += q0 + this._yo;
+    pelvisY += bob + Math.sin(this._br) * 3e-3 * (1 - moveW) + this._land.x + 0.03 * (1 - engage) * (1 - moveW) * (1 - crouchW), stand.P.copy(position).addScaledVector(pelvisRight, sideShift + this._shift).addScaledVector(forward, -0.06 * crouchW), stand.P.y += pelvisY + this._yo;
     {
-      let z0 = Math.cos(C0), I0 = Math.sin(C0);
-      J0.hip.copy($).multiplyScalar(z0).addScaledVector(K, -I0), J0.hip.y -= k0, J0.hip.normalize();
+      let cos = Math.cos(hipTwist), sin = Math.sin(hipTwist);
+      stand.hip.copy(pelvisRight).multiplyScalar(cos).addScaledVector(pelvisForward, -sin), stand.hip.y -= hipRoll, stand.hip.normalize();
     }
     {
-      let z0 = this._leanX, I0 = this._leanZ, vt = this._flX, wt = this._flZ, _t = this._flT, Pt = Zt(this.acc.x, -14, 14) * 95e-4, bt = Zt(this.acc.z, -14, 14) * 95e-4, Et = (Pt - z0.x) * 170 - z0.v * 13;
-      z0.v += Et * t, z0.x += z0.v * t, Et = (bt - I0.x) * 170 - I0.v * 13, I0.v += Et * t, I0.x += I0.v * t, Et = -vt.x * 260 - vt.v * 17, vt.v += Et * t, vt.x = Zt(vt.x + vt.v * t, -0.3, 0.3), Et = -wt.x * 260 - wt.v * 17, wt.v += Et * t, wt.x = Zt(wt.x + wt.v * t, -0.3, 0.3), Et = -_t.x * 240 - _t.v * 16, _t.v += Et * t, _t.x = Zt(_t.x + _t.v * t, -0.35, 0.35);
+      let leanX = this._leanX, leanZ = this._leanZ, flinchX = this._flX, flinchZ = this._flZ, twist = this._flT, targetX = clamp(this.acc.x, -14, 14) * 95e-4, targetZ = clamp(this.acc.z, -14, 14) * 95e-4, accel = (targetX - leanX.x) * 170 - leanX.v * 13;
+      leanX.v += accel * dt, leanX.x += leanX.v * dt, accel = (targetZ - leanZ.x) * 170 - leanZ.v * 13, leanZ.v += accel * dt, leanZ.x += leanZ.v * dt, accel = -flinchX.x * 260 - flinchX.v * 17, flinchX.v += accel * dt, flinchX.x = clamp(flinchX.x + flinchX.v * dt, -0.3, 0.3), accel = -flinchZ.x * 260 - flinchZ.v * 17, flinchZ.v += accel * dt, flinchZ.x = clamp(flinchZ.x + flinchZ.v * dt, -0.3, 0.3), accel = -twist.x * 240 - twist.v * 16, twist.v += accel * dt, twist.x = clamp(twist.x + twist.v * dt, -0.35, 0.35);
     }
-    let B0 = At.lean.copy(h).multiplyScalar(0.14 + 0.32 * S + 0.06 * E - 0.26 * a * (1 - 0.5 * S));
-    B0.addScaledVector(n0, Math.min(y, 7) * (0.02 + 0.034 * E) * (this.back ? 0.25 : 1) * P), B0.x += this._leanX.x + this._flX.x, B0.z += this._leanZ.x + this._flZ.x;
-    let ot = At.spine.copy(On).add(B0).normalize();
-    J0.P.addScaledVector(B0, -0.1), J0.C.copy(J0.P).addScaledVector(ot, h2);
-    let Q0 = Math.sin(this._br) * (1 + 1.9 * this._exert), nt = this._throwT, L0 = nt < 0 ? 0 : Ao(nt / 0.12) * (1 - Ao((nt - 0.6) / 0.24)), ht = nt < 0 ? 0 : Ao(nt / 0.24) * (1 - Ao((nt - 0.26) / 0.1)), pt = nt < 0 ? 0 : Ao((nt - 0.26) / 0.1) * (1 - Ao((nt - 0.5) / 0.25)), V0 = Math.max((1 - s) * (1 - E), L0 * 0.85) * (1 - _), c0 = At.nd.copy(ot).addScaledVector(On, 0.35).addScaledVector(h, -0.12 * a).normalize();
-    J0.N.copy(J0.C).addScaledVector(c0, f2);
-    let Z = Ht(this._pistol ? 0.1 : Yk, this.off * 0.75, E) - C0 * Ht(0.5, 1.5, E) + this._flT.x - 0.6 * ht + 0.5 * pt;
-    J0.sh.copy(f).multiplyScalar(Math.cos(Z)).addScaledVector(h, -Math.sin(Z)), J0.sh.y += k0 * 0.6, J0.sh.normalize();
-    let r0 = At.hd.copy(On).addScaledVector(h, 0.3 - 0.4 * a).addScaledVector(f, 0.2 * (1 - E)).normalize();
-    J0.H.copy(J0.N).addScaledVector(r0, u5);
-    for (let z0 = 0; z0 < 2; z0++) (z0 ? J0.AR : J0.AL).copy(Z0[z0].ankle);
+    let lean = scratch.lean.copy(forward).multiplyScalar(0.14 + 0.32 * crouchW + 0.06 * sprintW - 0.26 * pitch * (1 - 0.5 * crouchW));
+    lean.addScaledVector(moveDir, Math.min(speed, 7) * (0.02 + 0.034 * sprintW) * (this.back ? 0.25 : 1) * moveW), lean.x += this._leanX.x + this._flX.x, lean.z += this._leanZ.x + this._flZ.x;
+    let spineDir = scratch.spine.copy(WORLD_UP).add(lean).normalize();
+    stand.P.addScaledVector(lean, -0.1), stand.C.copy(stand.P).addScaledVector(spineDir, SPINE_LENGTH);
+    let breath = Math.sin(this._br) * (1 + 1.9 * this._exert), throwT = this._throwT, throwW = throwT < 0 ? 0 : smooth01c(throwT / 0.12) * (1 - smooth01c((throwT - 0.6) / 0.24)), windUp = throwT < 0 ? 0 : smooth01c(throwT / 0.24) * (1 - smooth01c((throwT - 0.26) / 0.1)), followThrough = throwT < 0 ? 0 : smooth01c((throwT - 0.26) / 0.1) * (1 - smooth01c((throwT - 0.5) / 0.25)), lowered = Math.max((1 - engage) * (1 - sprintW), throwW * 0.85) * (1 - reloadW), neckDir = scratch.nd.copy(spineDir).addScaledVector(WORLD_UP, 0.35).addScaledVector(forward, -0.12 * pitch).normalize();
+    stand.N.copy(stand.C).addScaledVector(neckDir, CHEST_TO_NECK);
+    let shoulderYaw = lerp(this._pistol ? 0.1 : SHOULDER_YAW, this.off * 0.75, sprintW) - hipTwist * lerp(0.5, 1.5, sprintW) + this._flT.x - 0.6 * windUp + 0.5 * followThrough;
+    stand.sh.copy(right).multiplyScalar(Math.cos(shoulderYaw)).addScaledVector(forward, -Math.sin(shoulderYaw)), stand.sh.y += hipRoll * 0.6, stand.sh.normalize();
+    let headDir = scratch.hd.copy(WORLD_UP).addScaledVector(forward, 0.3 - 0.4 * pitch).addScaledVector(right, 0.2 * (1 - sprintW)).normalize();
+    stand.H.copy(stand.N).addScaledVector(headDir, NECK_TO_HEAD);
+    for (let side = 0; side < 2; side++) (side ? stand.AR : stand.AL).copy(feet[side].ankle);
     {
-      let z0 = 0;
-      for (let I0 = 0; I0 < 2; I0++) {
-        let vt = I0 ? 1 : -1, wt = I0 ? J0.AR : J0.AL, _t = J0.P.x + J0.hip.x * vt * Pi - ot.x * lf, Pt = J0.P.z + J0.hip.z * vt * Pi - ot.z * lf, bt = J0.P.y + J0.hip.y * vt * Pi - ot.y * lf, Et = wt.x - _t, zt = wt.z - Pt, J = hp * ($k - 6e-3), Q = wt.y + Math.sqrt(Math.max(J * J - Et * Et - zt * zt, 0.02));
-        bt - Q > z0 && (z0 = bt - Q), bt - Q > 0.05 && Z0[I0].mode === 1 && Z0[I0].k > 0.3 && (this._warp = I0);
+      let needDrop = 0;
+      for (let side = 0; side < 2; side++) {
+        let sign = side ? 1 : -1, ankle = side ? stand.AR : stand.AL, px = stand.P.x + stand.hip.x * sign * HIP_X - spineDir.x * HIP_JOINT_DEPTH, pz = stand.P.z + stand.hip.z * sign * HIP_X - spineDir.z * HIP_JOINT_DEPTH, py = stand.P.y + stand.hip.y * sign * HIP_X - spineDir.y * HIP_JOINT_DEPTH, offX = ankle.x - px, offZ = ankle.z - pz, reach = LEG_LENGTH * (LIMB_MAX_REACH - 6e-3), maxHipY = ankle.y + Math.sqrt(Math.max(reach * reach - offX * offX - offZ * offZ, 0.02));
+        py - maxHipY > needDrop && (needDrop = py - maxHipY), py - maxHipY > 0.05 && feet[side].mode === 1 && feet[side].k > 0.3 && (this._warp = side);
       }
-      z0 = Math.min(z0, 0.38) * (1 - T), this.drop = z0 > this.drop ? Math.min(z0, this.drop + Math.max(2.4 * t, (z0 - this.drop) * 0.45)) : Ee(this.drop, z0, 9, t), J0.P.y -= this.drop, J0.C.y -= this.drop, J0.N.y -= this.drop, J0.H.y -= this.drop;
+      needDrop = Math.min(needDrop, 0.38) * (1 - airW), this.drop = needDrop > this.drop ? Math.min(needDrop, this.drop + Math.max(2.4 * dt, (needDrop - this.drop) * 0.45)) : damp(this.drop, needDrop, 9, dt), stand.P.y -= this.drop, stand.C.y -= this.drop, stand.N.y -= this.drop, stand.H.y -= this.drop;
     }
-    let b0 = 0.2 + 0.5 * S;
-    J0.KL.copy(K).addScaledVector(Z0[0].dir, 0.6).addScaledVector($, -b0).addScaledVector(On, 0.12), J0.KR.copy(K).addScaledVector(Z0[1].dir, 0.6).addScaledVector($, b0).addScaledVector(On, 0.12);
-    let d0 = wt0;
-    for (let z0 = 0; z0 < Wp.length; z0++) {
-      let I0 = Wp[z0];
-      d0[I0].copy(J0[I0]).multiplyScalar(O);
+    let kneeSpread = 0.2 + 0.5 * crouchW;
+    stand.KL.copy(pelvisForward).addScaledVector(feet[0].dir, 0.6).addScaledVector(pelvisRight, -kneeSpread).addScaledVector(WORLD_UP, 0.12), stand.KR.copy(pelvisForward).addScaledVector(feet[1].dir, 0.6).addScaledVector(pelvisRight, kneeSpread).addScaledVector(WORLD_UP, 0.12);
+    let pose = poseE;
+    for (let index = 0; index < POSE_KEYS.length; index++) {
+      let key = POSE_KEYS[index];
+      pose[key].copy(stand[key]).multiplyScalar(standW);
     }
-    if (R > 1e-3) {
-      let z0 = yt0, I0 = At.m.copy(y > 0.5 ? n0 : K), vt = At.mr.set(-I0.z, 0, I0.x);
-      z0.P.copy(n).addScaledVector(I0, -0.06), z0.P.y += 0.3, At.spine.copy(On).multiplyScalar(0.8).addScaledVector(I0, -0.6).addScaledVector(h, 0.12).normalize(), z0.C.copy(z0.P).addScaledVector(At.spine, h2), At.nd.copy(At.spine).addScaledVector(On, 0.6).addScaledVector(h, 0.25).normalize(), z0.N.copy(z0.C).addScaledVector(At.nd, f2), At.hd.copy(On).addScaledVector(h, 0.3 - 0.5 * a).addScaledVector(f, 0.25).normalize(), z0.H.copy(z0.N).addScaledVector(At.hd, u5), z0.sh.copy(f).multiplyScalar(Math.cos(Yk)).addScaledVector(h, -Math.sin(Yk)), z0.hip.copy(vt), z0.AL.copy(n).addScaledVector(I0, 0.72).addScaledVector(vt, -0.07), z0.AL.y += 0.12, z0.AR.copy(n).addScaledVector(I0, 0.26).addScaledVector(vt, 0.15), z0.AR.y += 0.1, z0.KL.copy(On).multiplyScalar(0.5).addScaledVector(I0, 0.4).addScaledVector(vt, -0.3), z0.KR.copy(On).addScaledVector(I0, 0.3).addScaledVector(vt, 0.35);
-      for (let wt = 0; wt < Wp.length; wt++) {
-        let _t = Wp[wt];
-        d0[_t].addScaledVector(z0[_t], R);
+    if (slideW > 1e-3) {
+      let sliding = poseB, slideDir = scratch.m.copy(speed > 0.5 ? moveDir : pelvisForward), slideSide = scratch.mr.set(-slideDir.z, 0, slideDir.x);
+      sliding.P.copy(position).addScaledVector(slideDir, -0.06), sliding.P.y += 0.3, scratch.spine.copy(WORLD_UP).multiplyScalar(0.8).addScaledVector(slideDir, -0.6).addScaledVector(forward, 0.12).normalize(), sliding.C.copy(sliding.P).addScaledVector(scratch.spine, SPINE_LENGTH), scratch.nd.copy(scratch.spine).addScaledVector(WORLD_UP, 0.6).addScaledVector(forward, 0.25).normalize(), sliding.N.copy(sliding.C).addScaledVector(scratch.nd, CHEST_TO_NECK), scratch.hd.copy(WORLD_UP).addScaledVector(forward, 0.3 - 0.5 * pitch).addScaledVector(right, 0.25).normalize(), sliding.H.copy(sliding.N).addScaledVector(scratch.hd, NECK_TO_HEAD), sliding.sh.copy(right).multiplyScalar(Math.cos(SHOULDER_YAW)).addScaledVector(forward, -Math.sin(SHOULDER_YAW)), sliding.hip.copy(slideSide), sliding.AL.copy(position).addScaledVector(slideDir, 0.72).addScaledVector(slideSide, -0.07), sliding.AL.y += 0.12, sliding.AR.copy(position).addScaledVector(slideDir, 0.26).addScaledVector(slideSide, 0.15), sliding.AR.y += 0.1, sliding.KL.copy(WORLD_UP).multiplyScalar(0.5).addScaledVector(slideDir, 0.4).addScaledVector(slideSide, -0.3), sliding.KR.copy(WORLD_UP).addScaledVector(slideDir, 0.3).addScaledVector(slideSide, 0.35);
+      for (let index = 0; index < POSE_KEYS.length; index++) {
+        let key = POSE_KEYS[index];
+        pose[key].addScaledVector(sliding[key], slideW);
       }
     }
-    if (C + L > 1e-3) {
-      let z0 = this.axis, I0 = h.dot(z0), vt = At.F.copy(h).addScaledVector(z0, -I0).addScaledVector(On, -I0).normalize(), wt = At.Rv.crossVectors(vt, z0).normalize();
-      if (C > 1e-3) {
-        let _t = vt0, Pt = Zt(this.vy / Math.max(y, 3), -0.6, 0.6), bt = At.a0.copy(z0).addScaledVector(On, Pt).normalize();
-        _t.P.copy(n).addScaledVector(z0, -0.12), _t.P.y += 0.32, At.spine.copy(bt).addScaledVector(On, 0.08).normalize(), _t.C.copy(_t.P).addScaledVector(At.spine, h2), At.nd.copy(bt).addScaledVector(On, 0.2).normalize(), _t.N.copy(_t.C).addScaledVector(At.nd, f2), At.hd.copy(bt).multiplyScalar(0.75).addScaledVector(On, 0.45).addScaledVector(h, 0.3).normalize(), _t.H.copy(_t.N).addScaledVector(At.hd, u5), _t.sh.copy(wt), _t.hip.copy(wt), _t.AL.copy(_t.P).addScaledVector(bt, -0.8).addScaledVector(wt, -0.12).addScaledVector(vt, -0.02), _t.AR.copy(_t.P).addScaledVector(bt, -0.76).addScaledVector(wt, 0.13).addScaledVector(vt, -0.11), _t.KL.copy(vt).addScaledVector(z0, 0.3), _t.KR.copy(vt).addScaledVector(z0, 0.3);
-        for (let Et = 0; Et < Wp.length; Et++) {
-          let zt = Wp[Et];
-          d0[zt].addScaledVector(_t[zt], C);
+    if (diveW + proneW > 1e-3) {
+      let axis = this.axis, along = forward.dot(axis), belly = scratch.F.copy(forward).addScaledVector(axis, -along).addScaledVector(WORLD_UP, -along).normalize(), flank = scratch.Rv.crossVectors(belly, axis).normalize();
+      if (diveW > 1e-3) {
+        let diving = poseC, rise = clamp(this.vy / Math.max(speed, 3), -0.6, 0.6), bodyDir = scratch.a0.copy(axis).addScaledVector(WORLD_UP, rise).normalize();
+        diving.P.copy(position).addScaledVector(axis, -0.12), diving.P.y += 0.32, scratch.spine.copy(bodyDir).addScaledVector(WORLD_UP, 0.08).normalize(), diving.C.copy(diving.P).addScaledVector(scratch.spine, SPINE_LENGTH), scratch.nd.copy(bodyDir).addScaledVector(WORLD_UP, 0.2).normalize(), diving.N.copy(diving.C).addScaledVector(scratch.nd, CHEST_TO_NECK), scratch.hd.copy(bodyDir).multiplyScalar(0.75).addScaledVector(WORLD_UP, 0.45).addScaledVector(forward, 0.3).normalize(), diving.H.copy(diving.N).addScaledVector(scratch.hd, NECK_TO_HEAD), diving.sh.copy(flank), diving.hip.copy(flank), diving.AL.copy(diving.P).addScaledVector(bodyDir, -0.8).addScaledVector(flank, -0.12).addScaledVector(belly, -0.02), diving.AR.copy(diving.P).addScaledVector(bodyDir, -0.76).addScaledVector(flank, 0.13).addScaledVector(belly, -0.11), diving.KL.copy(belly).addScaledVector(axis, 0.3), diving.KR.copy(belly).addScaledVector(axis, 0.3);
+        for (let index = 0; index < POSE_KEYS.length; index++) {
+          let key = POSE_KEYS[index];
+          pose[key].addScaledVector(diving[key], diveW);
         }
       }
-      if (L > 1e-3) {
-        let _t = Mt0, Pt = Math.max(0, vt.y), bt = 1 - Math.abs(vt.y);
-        _t.P.copy(n).addScaledVector(z0, -0.12), _t.P.y += 0.13 + 0.04 * bt, At.spine.copy(z0).addScaledVector(On, 0.2 + 0.25 * Pt).normalize(), _t.C.copy(_t.P).addScaledVector(At.spine, h2), At.nd.copy(z0).multiplyScalar(1 - 0.4 * Pt).addScaledVector(On, 0.4 + 0.4 * Pt).normalize(), _t.N.copy(_t.C).addScaledVector(At.nd, f2), At.hd.copy(z0).multiplyScalar(0.7 - Pt).addScaledVector(On, 0.6 + 0.3 * Pt).addScaledVector(h, 0.2).normalize(), _t.H.copy(_t.N).addScaledVector(At.hd, u5), _t.sh.copy(wt), _t.hip.copy(wt);
-        let Et = Ht(0.76, 0.6, Pt), zt = 0.14 + 0.05 * Pt, J = n.y + Ht(0.07, 0.09, Pt) + 0.04 * bt;
-        _t.AL.copy(_t.P).addScaledVector(z0, -Et).addScaledVector(wt, -zt), _t.AL.y = J, _t.AR.copy(_t.P).addScaledVector(z0, -Et * 0.92).addScaledVector(wt, zt), _t.AR.y = J, _t.KL.copy(vt).multiplyScalar(0.3 + Pt).addScaledVector(wt, -(1 - Pt) * 0.8), _t.KR.copy(vt).multiplyScalar(0.3 + Pt).addScaledVector(wt, (1 - Pt) * 0.8);
-        for (let Q = 0; Q < Wp.length; Q++) {
-          let i0 = Wp[Q];
-          d0[i0].addScaledVector(_t[i0], L);
+      if (proneW > 1e-3) {
+        let prone = poseD, upright = Math.max(0, belly.y), level = 1 - Math.abs(belly.y);
+        prone.P.copy(position).addScaledVector(axis, -0.12), prone.P.y += 0.13 + 0.04 * level, scratch.spine.copy(axis).addScaledVector(WORLD_UP, 0.2 + 0.25 * upright).normalize(), prone.C.copy(prone.P).addScaledVector(scratch.spine, SPINE_LENGTH), scratch.nd.copy(axis).multiplyScalar(1 - 0.4 * upright).addScaledVector(WORLD_UP, 0.4 + 0.4 * upright).normalize(), prone.N.copy(prone.C).addScaledVector(scratch.nd, CHEST_TO_NECK), scratch.hd.copy(axis).multiplyScalar(0.7 - upright).addScaledVector(WORLD_UP, 0.6 + 0.3 * upright).addScaledVector(forward, 0.2).normalize(), prone.H.copy(prone.N).addScaledVector(scratch.hd, NECK_TO_HEAD), prone.sh.copy(flank), prone.hip.copy(flank);
+        let reach = lerp(0.76, 0.6, upright), spread = 0.14 + 0.05 * upright, handY = position.y + lerp(0.07, 0.09, upright) + 0.04 * level;
+        prone.AL.copy(prone.P).addScaledVector(axis, -reach).addScaledVector(flank, -spread), prone.AL.y = handY, prone.AR.copy(prone.P).addScaledVector(axis, -reach * 0.92).addScaledVector(flank, spread), prone.AR.y = handY, prone.KL.copy(belly).multiplyScalar(0.3 + upright).addScaledVector(flank, -(1 - upright) * 0.8), prone.KR.copy(belly).multiplyScalar(0.3 + upright).addScaledVector(flank, (1 - upright) * 0.8);
+        for (let index = 0; index < POSE_KEYS.length; index++) {
+          let key = POSE_KEYS[index];
+          pose[key].addScaledVector(prone[key], proneW);
         }
       }
     }
-    let V = this.joints, B = n.y + 0.04, j = this._hint, s0 = A2(At.cdir.subVectors(d0.C, d0.P), On);
-    d0.C.copy(d0.P).addScaledVector(s0, h2);
-    let l0 = A2(At.ndir.subVectors(d0.N, d0.C), s0);
-    d0.N.copy(d0.C).addScaledVector(l0, f2);
-    let E0 = nC(At.sh.copy(d0.sh), l0, f), U = nC(At.hip.copy(d0.hip), s0, $), X = At.mid.copy(d0.C).addScaledVector(l0, AE), N = this._kick;
+    let joints = this.joints, floorY = position.y + 0.04, hint = this._hint, spineUp = normalizeOr(scratch.cdir.subVectors(pose.C, pose.P), WORLD_UP);
+    pose.C.copy(pose.P).addScaledVector(spineUp, SPINE_LENGTH);
+    let chestUp = normalizeOr(scratch.ndir.subVectors(pose.N, pose.C), spineUp);
+    pose.N.copy(pose.C).addScaledVector(chestUp, CHEST_TO_NECK);
+    let shoulderSide = orthogonalizeOr(scratch.sh.copy(pose.sh), chestUp, right), hipSide = orthogonalizeOr(scratch.hip.copy(pose.hip), spineUp, pelvisRight), chestTop = scratch.mid.copy(pose.C).addScaledVector(chestUp, CHEST_DEPTH), kickSpring = this._kick;
     {
-      let z0 = -N.x * 300 - N.v * 34;
-      N.v += z0 * t, N.x = Zt(N.x + N.v * t, -0.3, 1.6);
+      let accel = -kickSpring.x * 300 - kickSpring.v * 34;
+      kickSpring.v += accel * dt, kickSpring.x = clamp(kickSpring.x + kickSpring.v * dt, -0.3, 1.6);
     }
-    let q = N.x, o0 = e7[this.weaponId] || e7.ar, h0 = this._pumpT, y0 = h0 < 0 ? 0 : Ao((h0 - 0.1) / 0.15) * (1 - Ao((h0 - 0.3) / 0.2)), D = At.SL.copy(X).addScaledVector(E0, -Yc), W = At.SR.copy(X).addScaledVector(E0, Yc);
-    W.addScaledVector(f0, -o0.sh * q * (1 - E)), D.addScaledVector(l0, 4e-3 * Q0), W.addScaledVector(l0, 4e-3 * Q0), At.v0.copy(d0.P).addScaledVector(s0, -lf);
-    let Y = At.HL.copy(At.v0).addScaledVector(U, -Pi), R0 = At.HR.copy(At.v0).addScaledVector(U, Pi);
-    Zy(Y, d0.AL, qr, rf, d0.KL, At.kL, At.fL, $k, qN), Zy(R0, d0.AR, qr, rf, d0.KR, At.kR, At.fR, $k, qN);
-    let U0 = e.reloadDur || (this.weaponId === "shotgun" ? 2.6 : 2.2), $0 = this.weaponId === "shotgun", g0 = Zt(this.reloadT / (U0 - 0.12), 0, 1), G0 = _, K0 = G0 * (1 - Fo(0.86, 1, g0)), it = At.Ga;
-    if (this._pistol) it.addVectors(D, W).multiplyScalar(0.5).addScaledVector(f0, 0.43 - 0.03 * q - 0.14 * K0).addScaledVector(_0, 0.165 - this._sight.y + 3e-3 * Q0 - 0.06 * K0);
+    let kickAmount = kickSpring.x, recoil = RECOIL[this.weaponId] || RECOIL.ar, pumpT = this._pumpT, pump = pumpT < 0 ? 0 : smooth01c((pumpT - 0.1) / 0.15) * (1 - smooth01c((pumpT - 0.3) / 0.2)), shoulderL = scratch.SL.copy(chestTop).addScaledVector(shoulderSide, -SHOULDER_X), shoulderR = scratch.SR.copy(chestTop).addScaledVector(shoulderSide, SHOULDER_X);
+    shoulderR.addScaledVector(aimDir, -recoil.sh * kickAmount * (1 - sprintW)), shoulderL.addScaledVector(chestUp, 4e-3 * breath), shoulderR.addScaledVector(chestUp, 4e-3 * breath), scratch.v0.copy(pose.P).addScaledVector(spineUp, -HIP_JOINT_DEPTH);
+    let hipL = scratch.HL.copy(scratch.v0).addScaledVector(hipSide, -HIP_X), hipR = scratch.HR.copy(scratch.v0).addScaledVector(hipSide, HIP_X);
+    solveTwoBone(hipL, pose.AL, THIGH, SHIN, pose.KL, scratch.kL, scratch.fL, LIMB_MAX_REACH, LIMB_MIN_REACH), solveTwoBone(hipR, pose.AR, THIGH, SHIN, pose.KR, scratch.kR, scratch.fR, LIMB_MAX_REACH, LIMB_MIN_REACH);
+    let reloadDur = state.reloadDur || (this.weaponId === "shotgun" ? 2.6 : 2.2), shotgun = this.weaponId === "shotgun", reload = clamp(this.reloadT / (reloadDur - 0.12), 0, 1), reloadBlend = reloadW, tilt = reloadBlend * (1 - smoothStep(0.86, 1, reload)), gunTarget = scratch.Ga;
+    if (this._pistol) gunTarget.addVectors(shoulderL, shoulderR).multiplyScalar(0.5).addScaledVector(aimDir, 0.43 - 0.03 * kickAmount - 0.14 * tilt).addScaledVector(aimUp, 0.165 - this._sight.y + 3e-3 * breath - 0.06 * tilt);
     else {
-      let z0 = At.pocket.copy(W).addScaledVector(E0, -0.105).addScaledVector(f0, 0.012);
-      it.copy(z0).addScaledVector(f0, this._stock - 0.014 - o0.back * q - 0.04 * K0).addScaledVector(_0, 0.15 - this._sight.y + 3e-3 * Q0 - 0.05 * K0).addScaledVector(f, -0.02 * K0);
+      let pocket = scratch.pocket.copy(shoulderR).addScaledVector(shoulderSide, -0.105).addScaledVector(aimDir, 0.012);
+      gunTarget.copy(pocket).addScaledVector(aimDir, this._stock - 0.014 - recoil.back * kickAmount - 0.04 * tilt).addScaledVector(aimUp, 0.15 - this._sight.y + 3e-3 * breath - 0.05 * tilt).addScaledVector(right, -0.02 * tilt);
     }
-    if (it.y += this._land.x * 0.35, At.gz.copy(f0).multiplyScalar(-1), q5(Yu, f, _0, At.gz), K4.setFromAxisAngle(At.v1.set(1, 0, 0), o0.rise * q + 0.3 * K0 + 0.05 * Math.sin(g0 * 40) * G0 * Fo(0.7, 0.74, g0) * Fo(0.8, 0.76, g0)), Yu.multiply(K4), K4.setFromAxisAngle(At.v1.set(0, 0, 1), -0.05 + 0.55 * K0 + 0.12 * y0), Yu.multiply(K4), E > 1e-3) {
-      let z0 = At.cu.copy(l0), I0 = At.cfw.crossVectors(z0, E0), vt = this.gaitOn ? Math.sin(2 * Vt * this.phase) : 0, wt = this.gaitOn ? Math.sin(Vt * this.phase) : 0;
-      At.Gs.copy(d0.C).addScaledVector(E0, 0.1 + 0.03 * wt).addScaledVector(z0, -0.05 + 0.02 * vt).addScaledVector(I0, 0.21), At.gz.copy(I0).multiplyScalar(-0.5).addScaledVector(E0, 0.62).addScaledVector(z0, -0.6 - 0.07 * wt).normalize(), At.gy.copy(z0).multiplyScalar(0.45).addScaledVector(E0, 0.55).addScaledVector(I0, -0.25), At.gx.crossVectors(At.gy, At.gz).normalize(), At.gy.crossVectors(At.gz, At.gx), q5(Gp, At.gx, At.gy, At.gz), this.gunPos.lerpVectors(it, At.Gs, E), this.gunQuat.copy(Yu).slerp(Gp, E);
-    } else this.gunPos.copy(it), this.gunQuat.copy(Yu);
-    V0 > 1e-3 && (At.gz.copy(h).multiplyScalar(-0.75).addScaledVector(On, 0.66).addScaledVector(f, 0.26).normalize(), At.gx.crossVectors(On, At.gz).normalize(), At.gy.crossVectors(At.gz, At.gx), q5(Gp, At.gx, At.gy, At.gz), At.Gs.copy(W).addScaledVector(E0, this._pistol ? -0.19 : -0.11).addScaledVector(On, this._pistol ? -0.24 : -0.07).addScaledVector(At.gz, -(this._pistol ? 0.3 : this._stock - 0.03)), this.gunPos.lerp(At.Gs, V0), this.gunQuat.slerp(Gp, V0));
+    if (gunTarget.y += this._land.x * 0.35, scratch.gz.copy(aimDir).multiplyScalar(-1), quatFromBasis(tmpQuatA, right, aimUp, scratch.gz), tmpQuatC.setFromAxisAngle(scratch.v1.set(1, 0, 0), recoil.rise * kickAmount + 0.3 * tilt + 0.05 * Math.sin(reload * 40) * reloadBlend * smoothStep(0.7, 0.74, reload) * smoothStep(0.8, 0.76, reload)), tmpQuatA.multiply(tmpQuatC), tmpQuatC.setFromAxisAngle(scratch.v1.set(0, 0, 1), -0.05 + 0.55 * tilt + 0.12 * pump), tmpQuatA.multiply(tmpQuatC), sprintW > 1e-3) {
+      let up = scratch.cu.copy(chestUp), front = scratch.cfw.crossVectors(up, shoulderSide), bob = this.gaitOn ? Math.sin(2 * TAU * this.phase) : 0, sway = this.gaitOn ? Math.sin(TAU * this.phase) : 0;
+      scratch.Gs.copy(pose.C).addScaledVector(shoulderSide, 0.1 + 0.03 * sway).addScaledVector(up, -0.05 + 0.02 * bob).addScaledVector(front, 0.21), scratch.gz.copy(front).multiplyScalar(-0.5).addScaledVector(shoulderSide, 0.62).addScaledVector(up, -0.6 - 0.07 * sway).normalize(), scratch.gy.copy(up).multiplyScalar(0.45).addScaledVector(shoulderSide, 0.55).addScaledVector(front, -0.25), scratch.gx.crossVectors(scratch.gy, scratch.gz).normalize(), scratch.gy.crossVectors(scratch.gz, scratch.gx), quatFromBasis(tmpQuatB, scratch.gx, scratch.gy, scratch.gz), this.gunPos.lerpVectors(gunTarget, scratch.Gs, sprintW), this.gunQuat.copy(tmpQuatA).slerp(tmpQuatB, sprintW);
+    } else this.gunPos.copy(gunTarget), this.gunQuat.copy(tmpQuatA);
+    lowered > 1e-3 && (scratch.gz.copy(forward).multiplyScalar(-0.75).addScaledVector(WORLD_UP, 0.66).addScaledVector(right, 0.26).normalize(), scratch.gx.crossVectors(WORLD_UP, scratch.gz).normalize(), scratch.gy.crossVectors(scratch.gz, scratch.gx), quatFromBasis(tmpQuatB, scratch.gx, scratch.gy, scratch.gz), scratch.Gs.copy(shoulderR).addScaledVector(shoulderSide, this._pistol ? -0.19 : -0.11).addScaledVector(WORLD_UP, this._pistol ? -0.24 : -0.07).addScaledVector(scratch.gz, -(this._pistol ? 0.3 : this._stock - 0.03)), this.gunPos.lerp(scratch.Gs, lowered), this.gunQuat.slerp(tmpQuatB, lowered));
     {
-      let z0 = this._pistol ? 0 : (1 - E) * (1 - 0.6 * K0) * O * (1 - V0), I0 = At.eye.copy(this._sight).applyQuaternion(this.gunQuat).add(this.gunPos).addScaledVector(f0, -0.085);
-      I0.addScaledVector(f, -0.031).addScaledVector(_0, -0.014).addScaledVector(f0, -0.086);
-      let vt = A2(At.v0.subVectors(I0, d0.N), l0), wt = At.hdir.subVectors(d0.H, d0.N);
-      A2(wt, l0), wt.lerp(vt, 0.85 * z0), A2(wt, l0);
-      for (let bt = 0; bt < 2; bt++) {
-        let Et = wt.dot(l0);
-        Et < 0.8 && (wt.addScaledVector(l0, (0.8 - Et) * 1.6), wt.normalize());
+      let aimWeight = this._pistol ? 0 : (1 - sprintW) * (1 - 0.6 * tilt) * standW * (1 - lowered), eyePos = scratch.eye.copy(this._sight).applyQuaternion(this.gunQuat).add(this.gunPos).addScaledVector(aimDir, -0.085);
+      eyePos.addScaledVector(right, -0.031).addScaledVector(aimUp, -0.014).addScaledVector(aimDir, -0.086);
+      let toEye = normalizeOr(scratch.v0.subVectors(eyePos, pose.N), chestUp), headUpDir = scratch.hdir.subVectors(pose.H, pose.N);
+      normalizeOr(headUpDir, chestUp), headUpDir.lerp(toEye, 0.85 * aimWeight), normalizeOr(headUpDir, chestUp);
+      for (let iteration = 0; iteration < 2; iteration++) {
+        let tilt = headUpDir.dot(chestUp);
+        tilt < 0.8 && (headUpDir.addScaledVector(chestUp, (0.8 - tilt) * 1.6), headUpDir.normalize());
       }
-      d0.H.copy(d0.N).addScaledVector(wt, u5);
-      let _t = 0, Pt = 0;
-      e.aimYaw !== void 0 && (_t = Zt(E1(i, e.aimYaw), -0.6, 0.6)), e.look ? _t = Zt(E1(i, Math.atan2(-(e.look.x - n.x), -(e.look.z - n.z))), -1.1, 1.1) : s < 0.6 && (_t += (1 - s) * (0.5 * Math.sin(this.time * 0.47 + this._br * 0.11) + 0.18 * Math.sin(this.time * 1.31)), Pt = (1 - s) * 0.09 * Math.sin(this.time * 0.33)), this._hy = Ee(this._hy, _t, 7, t), this._hp = Ee(this._hp, Pt, 5, t);
+      pose.H.copy(pose.N).addScaledVector(headUpDir, NECK_TO_HEAD);
+      let lookYaw = 0, lookPitch = 0;
+      state.aimYaw !== void 0 && (lookYaw = clamp(angleDelta(yaw, state.aimYaw), -0.6, 0.6)), state.look ? lookYaw = clamp(angleDelta(yaw, Math.atan2(-(state.look.x - position.x), -(state.look.z - position.z))), -1.1, 1.1) : engage < 0.6 && (lookYaw += (1 - engage) * (0.5 * Math.sin(this.time * 0.47 + this._br * 0.11) + 0.18 * Math.sin(this.time * 1.31)), lookPitch = (1 - engage) * 0.09 * Math.sin(this.time * 0.33)), this._hy = damp(this._hy, lookYaw, 7, dt), this._hp = damp(this._hp, lookPitch, 5, dt);
       {
-        let bt = Math.cos(this._hy), Et = Math.sin(this._hy), zt = a * Ht(0.4, 1, s) + this._hp, J = Math.cos(zt);
-        j.headFwd.copy(h).multiplyScalar(bt * J).addScaledVector(f, -Et * J).addScaledVector(On, Math.sin(zt) + 0.02 * q - 0.25 * K0);
+        let cos = Math.cos(this._hy), sin = Math.sin(this._hy), gazePitch = pitch * lerp(0.4, 1, engage) + this._hp, cosPitch = Math.cos(gazePitch);
+        hint.headFwd.copy(forward).multiplyScalar(cos * cosPitch).addScaledVector(right, -sin * cosPitch).addScaledVector(WORLD_UP, Math.sin(gazePitch) + 0.02 * kickAmount - 0.25 * tilt);
       }
-      E > 0.01 && j.headFwd.lerp(At.v1.copy(n0).addScaledVector(On, -0.08), 0.5 * E), A2(j.headFwd, h), j.headUp.copy(On).addScaledVector(wt, 0.9).addScaledVector(f, 0.1 * z0), Math.abs(j.headUp.dot(j.headFwd)) > 0.98 && j.headUp.copy(wt);
+      sprintW > 0.01 && hint.headFwd.lerp(scratch.v1.copy(moveDir).addScaledVector(WORLD_UP, -0.08), 0.5 * sprintW), normalizeOr(hint.headFwd, forward), hint.headUp.copy(WORLD_UP).addScaledVector(headUpDir, 0.9).addScaledVector(right, 0.1 * aimWeight), Math.abs(hint.headUp.dot(hint.headFwd)) > 0.98 && hint.headUp.copy(headUpDir);
     }
-    let ft = this.gunQuat;
-    j.handQ[1].copy(ft).multiply(this._gripRq), j.handQ[0].copy(ft).multiply(this._gripLq);
-    let gt = At.palmR.copy(this._gripR).applyQuaternion(ft).add(this.gunPos), rt = At.palmL.copy(this._gripL).applyQuaternion(ft).add(this.gunPos), dt = 0;
-    if (j.magM = null, G0 > 1e-3) {
-      this._pistol ? At.mag.set(0, this._gripR.y - 0.085, this._gripR.z + 0.012) : At.mag.set(0, this._gripR.y - 0.105, this._gripR.z - 0.11), At.mag.applyQuaternion(ft).add(this.gunPos), At.pouch.copy(d0.P).addScaledVector(K, 0.1).addScaledVector($, -0.19).addScaledVector(s0, 0.02), At.v2.copy(d0.C).addScaledVector(E0, -0.06).addScaledVector(At.cfw.crossVectors(l0, E0), 0.2).addScaledVector(s0, -0.1), At.a1.set(-0.03, 0.02, -0.06).applyQuaternion(ft).add(this.gunPos);
-      let z0 = At.v0;
-      if ($0) {
-        At.mag.set(0, this._gripR.y - 0.035, this._gripR.z - 0.13).applyQuaternion(ft).add(this.gunPos);
-        let I0 = Zt(g0 / 0.86, 0, 0.9999) * 4, vt = I0 - Math.floor(I0);
-        g0 >= 0.86 ? z0.lerpVectors(At.mag, rt, Ao((g0 - 0.86) / 0.14)) : vt < 0.42 ? z0.lerpVectors(I0 < 1 ? rt : At.mag, At.pouch, Ao(vt / 0.42)) : vt < 0.86 ? z0.lerpVectors(At.pouch, At.mag, Ao((vt - 0.42) / 0.44)) : z0.copy(At.mag).addScaledVector(At.v1.set(0, 0, -1).applyQuaternion(ft), 0.03 * Ao((vt - 0.86) / 0.14));
-      } else g0 < 0.12 ? z0.lerpVectors(rt, At.mag, Ao(g0 / 0.12)) : g0 < 0.18 ? z0.copy(At.mag) : g0 < 0.36 ? z0.lerpVectors(At.mag, At.pouch, Ao((g0 - 0.18) / 0.18)) : g0 < 0.5 ? z0.lerpVectors(At.pouch, At.v2, Ao((g0 - 0.36) / 0.14)) : g0 < 0.56 ? z0.copy(At.v2) : g0 < 0.72 ? z0.lerpVectors(At.v2, At.mag, Ao((g0 - 0.56) / 0.16)) : g0 < 0.78 ? z0.copy(At.mag) : g0 < 0.86 ? z0.lerpVectors(At.mag, At.a1, Ao((g0 - 0.78) / 0.08)) : z0.lerpVectors(At.a1, rt, Ao((g0 - 0.86) / 0.14));
-      dt = G0 * Fo(0.02, 0.1, g0) * (1 - Fo(0.9, 1, g0)), rt.lerp(z0, G0), !$0 && g0 > 0.5 && g0 < 0.745 && G0 > 0.5 && (Gp.copy(ft), g0 < 0.6 && Gp.slerp(K4.setFromUnitVectors(At.v1.set(0, 1, 0), s0), 1 - (g0 - 0.5) / 0.1), this._magM.compose(At.v1.copy(rt).addScaledVector(On, 0.03), Gp, Jk), j.magM = this._magM);
+    let gunRot = this.gunQuat;
+    hint.handQ[1].copy(gunRot).multiply(this._gripRq), hint.handQ[0].copy(gunRot).multiply(this._gripLq);
+    let handR = scratch.palmR.copy(this._gripR).applyQuaternion(gunRot).add(this.gunPos), handL = scratch.palmL.copy(this._gripL).applyQuaternion(gunRot).add(this.gunPos), freeHand = 0;
+    if (hint.magM = null, reloadBlend > 1e-3) {
+      this._pistol ? scratch.mag.set(0, this._gripR.y - 0.085, this._gripR.z + 0.012) : scratch.mag.set(0, this._gripR.y - 0.105, this._gripR.z - 0.11), scratch.mag.applyQuaternion(gunRot).add(this.gunPos), scratch.pouch.copy(pose.P).addScaledVector(pelvisForward, 0.1).addScaledVector(pelvisRight, -0.19).addScaledVector(spineUp, 0.02), scratch.v2.copy(pose.C).addScaledVector(shoulderSide, -0.06).addScaledVector(scratch.cfw.crossVectors(chestUp, shoulderSide), 0.2).addScaledVector(spineUp, -0.1), scratch.a1.set(-0.03, 0.02, -0.06).applyQuaternion(gunRot).add(this.gunPos);
+      let reach = scratch.v0;
+      if (shotgun) {
+        scratch.mag.set(0, this._gripR.y - 0.035, this._gripR.z - 0.13).applyQuaternion(gunRot).add(this.gunPos);
+        let cycle = clamp(reload / 0.86, 0, 0.9999) * 4, stroke = cycle - Math.floor(cycle);
+        reload >= 0.86 ? reach.lerpVectors(scratch.mag, handL, smooth01c((reload - 0.86) / 0.14)) : stroke < 0.42 ? reach.lerpVectors(cycle < 1 ? handL : scratch.mag, scratch.pouch, smooth01c(stroke / 0.42)) : stroke < 0.86 ? reach.lerpVectors(scratch.pouch, scratch.mag, smooth01c((stroke - 0.42) / 0.44)) : reach.copy(scratch.mag).addScaledVector(scratch.v1.set(0, 0, -1).applyQuaternion(gunRot), 0.03 * smooth01c((stroke - 0.86) / 0.14));
+      } else reload < 0.12 ? reach.lerpVectors(handL, scratch.mag, smooth01c(reload / 0.12)) : reload < 0.18 ? reach.copy(scratch.mag) : reload < 0.36 ? reach.lerpVectors(scratch.mag, scratch.pouch, smooth01c((reload - 0.18) / 0.18)) : reload < 0.5 ? reach.lerpVectors(scratch.pouch, scratch.v2, smooth01c((reload - 0.36) / 0.14)) : reload < 0.56 ? reach.copy(scratch.v2) : reload < 0.72 ? reach.lerpVectors(scratch.v2, scratch.mag, smooth01c((reload - 0.56) / 0.16)) : reload < 0.78 ? reach.copy(scratch.mag) : reload < 0.86 ? reach.lerpVectors(scratch.mag, scratch.a1, smooth01c((reload - 0.78) / 0.08)) : reach.lerpVectors(scratch.a1, handL, smooth01c((reload - 0.86) / 0.14));
+      freeHand = reloadBlend * smoothStep(0.02, 0.1, reload) * (1 - smoothStep(0.9, 1, reload)), handL.lerp(reach, reloadBlend), !shotgun && reload > 0.5 && reload < 0.745 && reloadBlend > 0.5 && (tmpQuatB.copy(gunRot), reload < 0.6 && tmpQuatB.slerp(tmpQuatC.setFromUnitVectors(scratch.v1.set(0, 1, 0), spineUp), 1 - (reload - 0.5) / 0.1), this._magM.compose(scratch.v1.copy(handL).addScaledVector(WORLD_UP, 0.03), tmpQuatB, UNIT_VEC), hint.magM = this._magM);
     }
-    if (y0 > 0 && rt.addScaledVector(At.v1.set(0, 0, 1).applyQuaternion(ft), 0.085 * y0), L0 > 1e-3) {
-      At.v0.copy(D).addScaledVector(h, -0.2).addScaledVector(On, 0.2).addScaledVector(E0, -0.1), At.v2.copy(D).addScaledVector(h, 0.5).addScaledVector(On, 0.22).addScaledVector(E0, 0.05), At.v1.copy(D).addScaledVector(h, 0.34).addScaledVector(On, -0.25).addScaledVector(E0, 0.12);
-      let z0 = At.a1;
-      nt < 0.26 ? z0.lerpVectors(rt, At.v0, Ao(nt / 0.24)) : nt < 0.36 ? z0.lerpVectors(At.v0, At.v2, (nt - 0.26) / 0.1) : nt < 0.52 ? z0.lerpVectors(At.v2, At.v1, Ao((nt - 0.36) / 0.16)) : z0.lerpVectors(At.v1, rt, Ao((nt - 0.52) / 0.3)), rt.copy(z0), dt = Math.max(dt, L0);
+    if (pump > 0 && handL.addScaledVector(scratch.v1.set(0, 0, 1).applyQuaternion(gunRot), 0.085 * pump), throwW > 1e-3) {
+      scratch.v0.copy(shoulderL).addScaledVector(forward, -0.2).addScaledVector(WORLD_UP, 0.2).addScaledVector(shoulderSide, -0.1), scratch.v2.copy(shoulderL).addScaledVector(forward, 0.5).addScaledVector(WORLD_UP, 0.22).addScaledVector(shoulderSide, 0.05), scratch.v1.copy(shoulderL).addScaledVector(forward, 0.34).addScaledVector(WORLD_UP, -0.25).addScaledVector(shoulderSide, 0.12);
+      let z0 = scratch.a1;
+      throwT < 0.26 ? z0.lerpVectors(handL, scratch.v0, smooth01c(throwT / 0.24)) : throwT < 0.36 ? z0.lerpVectors(scratch.v0, scratch.v2, (throwT - 0.26) / 0.1) : throwT < 0.52 ? z0.lerpVectors(scratch.v2, scratch.v1, smooth01c((throwT - 0.36) / 0.16)) : z0.lerpVectors(scratch.v1, handL, smooth01c((throwT - 0.52) / 0.3)), handL.copy(z0), freeHand = Math.max(freeHand, throwW);
     }
-    if (dt < 0.999 && !this._pistol) {
-      let z0 = (Ca + ey) * 0.9;
-      At.v1.set(0, 0, 1).applyQuaternion(ft);
-      for (let I0 = 0; I0 < 3; I0++) {
-        At.v2.set(0, -t7, 0).applyQuaternion(j.handQ[0]).add(rt).sub(D);
-        let vt = At.v2.length();
-        if (vt <= z0) break;
-        let wt = At.v2.dot(At.v1) / vt;
-        rt.addScaledVector(At.v1, Math.min((vt - z0) / Math.max(-wt, 0.35), 0.12) * (1 - dt));
+    if (freeHand < 0.999 && !this._pistol) {
+      let maxReach = (UPPER_ARM + CUFF_DISTANCE) * 0.9;
+      scratch.v1.set(0, 0, 1).applyQuaternion(gunRot);
+      for (let iteration = 0; iteration < 3; iteration++) {
+        scratch.v2.set(0, -FOREARM_TO_CUFF, 0).applyQuaternion(hint.handQ[0]).add(handL).sub(shoulderL);
+        let distance = scratch.v2.length();
+        if (distance <= maxReach) break;
+        let facing = scratch.v2.dot(scratch.v1) / distance;
+        handL.addScaledVector(scratch.v1, Math.min((distance - maxReach) / Math.max(-facing, 0.35), 0.12) * (1 - freeHand));
       }
     }
-    j.handW[1] = O > 0.5 ? 1 : O * 2, j.handW[0] = j.handW[1] * (1 - dt), j.handP[1].copy(gt), j.handP[0].copy(rt);
-    let tt = At.wR.set(0, -t7, 0).applyQuaternion(j.handQ[1]).add(gt), X0 = At.wL.set(0, -t7, 0).applyQuaternion(j.handQ[0]).add(rt);
-    dt > 1e-3 && X0.lerp(At.v1.copy(rt).addScaledVector(At.v2.subVectors(rt, D).normalize(), -t7), dt);
-    let ut = C + L;
-    At.pole.copy(On).multiplyScalar(-1).addScaledVector(E0, 0.62).addScaledVector(f0, -0.25), ut > 1e-3 && At.pole.lerp(At.v1.copy(l0).multiplyScalar(-1).addScaledVector(On, -0.3).addScaledVector(E0, 0.2), ut), Zy(W, tt, Ca, ey, At.pole, At.eR, At.v0, 0.985), At.v1.subVectors(At.v0, At.eR).normalize(), At.a0.copy(At.eR).addScaledVector(At.v1, mh), At.pole.copy(On).multiplyScalar(-1).addScaledVector(E0, -0.38).addScaledVector(f0, 0.05), ut > 1e-3 && At.pole.lerp(At.v1.copy(l0).multiplyScalar(-1).addScaledVector(On, -0.3).addScaledVector(E0, -0.2), ut), Zy(D, X0, Ca, ey, At.pole, At.eL, At.v0, 0.985), At.v1.subVectors(At.v0, At.eL).normalize(), At.a1.copy(At.eL).addScaledVector(At.v1, mh), At.eL.y < B && (At.eL.y = B), At.eR.y < B && (At.eR.y = B), At.kL.y < B && (At.kL.y = B), At.kR.y < B && (At.kR.y = B), $l(V, ba.head, d0.H), $l(V, ba.neck, d0.N), $l(V, ba.chest, d0.C), $l(V, ba.pelvis, d0.P), $l(V, ba.lShoulder, D), $l(V, ba.lElbow, At.eL), $l(V, ba.lHand, At.a1), $l(V, ba.rShoulder, W), $l(V, ba.rElbow, At.eR), $l(V, ba.rHand, At.a0), $l(V, ba.lHip, Y), $l(V, ba.lKnee, At.kL), $l(V, ba.lFoot, At.fL), $l(V, ba.rHip, R0), $l(V, ba.rKnee, At.kR), $l(V, ba.rFoot, At.fR), j.footW = O;
-    for (let z0 = 0; z0 < 2; z0++) {
-      let I0 = Z0[z0], vt = Math.cos(I0.pitch), wt = Math.sin(I0.pitch);
-      j.footU[z0].copy(On).multiplyScalar(vt).addScaledVector(I0.dir, -wt), j.footF[z0].copy(I0.dir).multiplyScalar(vt).addScaledVector(On, wt), j.toeBend[z0] = I0.toe;
-      let _t = z0 ? R0 : Y, Pt = z0 ? At.fR : At.fL, bt = z0 ? At.kR : At.kL;
-      I0.ext = _t.distanceTo(Pt) / hp, At.v0.subVectors(_t, bt), At.v1.subVectors(Pt, bt), I0.knee = Math.acos(Zt(At.v0.dot(At.v1) / (qr * rf), -1, 1));
+    hint.handW[1] = standW > 0.5 ? 1 : standW * 2, hint.handW[0] = hint.handW[1] * (1 - freeHand), hint.handP[1].copy(handR), hint.handP[0].copy(handL);
+    let wristR = scratch.wR.set(0, -FOREARM_TO_CUFF, 0).applyQuaternion(hint.handQ[1]).add(handR), wristL = scratch.wL.set(0, -FOREARM_TO_CUFF, 0).applyQuaternion(hint.handQ[0]).add(handL);
+    freeHand > 1e-3 && wristL.lerp(scratch.v1.copy(handL).addScaledVector(scratch.v2.subVectors(handL, shoulderL).normalize(), -FOREARM_TO_CUFF), freeHand);
+    let lyingWeight = diveW + proneW;
+    scratch.pole.copy(WORLD_UP).multiplyScalar(-1).addScaledVector(shoulderSide, 0.62).addScaledVector(aimDir, -0.25), lyingWeight > 1e-3 && scratch.pole.lerp(scratch.v1.copy(chestUp).multiplyScalar(-1).addScaledVector(WORLD_UP, -0.3).addScaledVector(shoulderSide, 0.2), lyingWeight), solveTwoBone(shoulderR, wristR, UPPER_ARM, CUFF_DISTANCE, scratch.pole, scratch.eR, scratch.v0, 0.985), scratch.v1.subVectors(scratch.v0, scratch.eR).normalize(), scratch.a0.copy(scratch.eR).addScaledVector(scratch.v1, FOREARM), scratch.pole.copy(WORLD_UP).multiplyScalar(-1).addScaledVector(shoulderSide, -0.38).addScaledVector(aimDir, 0.05), lyingWeight > 1e-3 && scratch.pole.lerp(scratch.v1.copy(chestUp).multiplyScalar(-1).addScaledVector(WORLD_UP, -0.3).addScaledVector(shoulderSide, -0.2), lyingWeight), solveTwoBone(shoulderL, wristL, UPPER_ARM, CUFF_DISTANCE, scratch.pole, scratch.eL, scratch.v0, 0.985), scratch.v1.subVectors(scratch.v0, scratch.eL).normalize(), scratch.a1.copy(scratch.eL).addScaledVector(scratch.v1, FOREARM), scratch.eL.y < floorY && (scratch.eL.y = floorY), scratch.eR.y < floorY && (scratch.eR.y = floorY), scratch.kL.y < floorY && (scratch.kL.y = floorY), scratch.kR.y < floorY && (scratch.kR.y = floorY), writeJoint(joints, JOINTS.head, pose.H), writeJoint(joints, JOINTS.neck, pose.N), writeJoint(joints, JOINTS.chest, pose.C), writeJoint(joints, JOINTS.pelvis, pose.P), writeJoint(joints, JOINTS.lShoulder, shoulderL), writeJoint(joints, JOINTS.lElbow, scratch.eL), writeJoint(joints, JOINTS.lHand, scratch.a1), writeJoint(joints, JOINTS.rShoulder, shoulderR), writeJoint(joints, JOINTS.rElbow, scratch.eR), writeJoint(joints, JOINTS.rHand, scratch.a0), writeJoint(joints, JOINTS.lHip, hipL), writeJoint(joints, JOINTS.lKnee, scratch.kL), writeJoint(joints, JOINTS.lFoot, scratch.fL), writeJoint(joints, JOINTS.rHip, hipR), writeJoint(joints, JOINTS.rKnee, scratch.kR), writeJoint(joints, JOINTS.rFoot, scratch.fR), hint.footW = standW;
+    for (let side = 0; side < 2; side++) {
+      let foot = feet[side], cos = Math.cos(foot.pitch), sin = Math.sin(foot.pitch);
+      hint.footU[side].copy(WORLD_UP).multiplyScalar(cos).addScaledVector(foot.dir, -sin), hint.footF[side].copy(foot.dir).multiplyScalar(cos).addScaledVector(WORLD_UP, sin), hint.toeBend[side] = foot.toe;
+      let hip = side ? hipR : hipL, ankle = side ? scratch.fR : scratch.fL, knee = side ? scratch.kR : scratch.kL;
+      foot.ext = hip.distanceTo(ankle) / LEG_LENGTH, scratch.v0.subVectors(hip, knee), scratch.v1.subVectors(ankle, knee), foot.knee = Math.acos(clamp(scratch.v0.dot(scratch.v1) / (THIGH * SHIN), -1, 1));
     }
     {
-      let z0 = this.jointVel, I0 = this._pj, vt = this._pjOk ? 1 / t : 0;
-      for (let wt = 0; wt < 48; wt += 3) {
-        let _t = (V[wt] - I0[wt]) * vt - u.x * (vt ? 1 : 0), Pt = (V[wt + 1] - I0[wt + 1]) * vt, bt = (V[wt + 2] - I0[wt + 2]) * vt - u.z * (vt ? 1 : 0), Et = Math.hypot(_t, Pt, bt), zt = (Et > 4 ? 4 / Et : 1) * 0.7;
-        z0[wt] = u.x + _t * zt, z0[wt + 1] = Pt * zt, z0[wt + 2] = u.z + bt * zt, I0[wt] = V[wt], I0[wt + 1] = V[wt + 1], I0[wt + 2] = V[wt + 2];
+      let velocities = this.jointVel, previous = this._pj, invDt = this._pjOk ? 1 / dt : 0;
+      for (let offset = 0; offset < 48; offset += 3) {
+        let vx = (joints[offset] - previous[offset]) * invDt - velocity.x * (invDt ? 1 : 0), vy = (joints[offset + 1] - previous[offset + 1]) * invDt, vz = (joints[offset + 2] - previous[offset + 2]) * invDt - velocity.z * (invDt ? 1 : 0), magnitude = Math.hypot(vx, vy, vz), damping = (magnitude > 4 ? 4 / magnitude : 1) * 0.7;
+        velocities[offset] = velocity.x + vx * damping, velocities[offset + 1] = vy * damping, velocities[offset + 2] = velocity.z + vz * damping, previous[offset] = joints[offset], previous[offset + 1] = joints[offset + 1], previous[offset + 2] = joints[offset + 2];
       }
       this._pjOk = true;
     }
-    this._aimX = h.x, this._aimZ = h.z, this._hinted = true, this.renderFromJoints(), this._hinted = false;
+    this._aimX = forward.x, this._aimZ = forward.z, this._hinted = true, this.renderFromJoints(), this._hinted = false;
   }
   get hints() {
     return this._hint;
@@ -1699,1741 +1699,1741 @@ var YN = () => ({ mode: 0, plant: Me(), dir: new Ji(0, 0, -1), pitch: 0, toe: 0,
     this._hinted = true, this.renderFromJoints(), this._hinted = false;
   }
   renderFromJoints() {
-    let t = this.joints, e = this._hinted, s = this._mats, n = this._bones;
-    if (e) CE(t, this._hint, s), this._resOn = 1;
+    let joints = this.joints, hinted = this._hinted, matrices = this._mats, bones = this._bones;
+    if (hinted) poseSkeleton(joints, this._hint, matrices), this._resOn = 1;
     else {
-      let c = this._res;
-      if (this._resOn === 1) for (let h = 0; h < 7; h++) c.last[h].copy(s[tC[h]]);
-      if (CE(t, null, s), this._resOn === 1) {
-        for (let h = 0; h < 7; h++) X5.copy(s[tC[h]]).invert().multiply(c.last[h]), X5.decompose(c.p[h], c.q[h], At.v0);
-        this._resOn = 2, c.t0 = XN();
+      let residual = this._res;
+      if (this._resOn === 1) for (let index = 0; index < 7; index++) residual.last[index].copy(matrices[RESIDUAL_BONES[index]]);
+      if (poseSkeleton(joints, null, matrices), this._resOn === 1) {
+        for (let index = 0; index < 7; index++) tmpMatrix.copy(matrices[RESIDUAL_BONES[index]]).invert().multiply(residual.last[index]), tmpMatrix.decompose(residual.p[index], residual.q[index], scratch.v0);
+        this._resOn = 2, residual.t0 = nowMs();
       }
       if (this._resOn === 2) {
-        let h = 1 - Ao((XN() - c.t0) / 340);
-        if (h <= 0) this._resOn = 0;
-        else for (let f = 0; f < 7; f++) Yu.identity().slerp(c.q[f], h), At.v0.copy(c.p[f]).multiplyScalar(h), X5.compose(At.v0, Yu, Jk), s[tC[f]].multiply(X5);
+        let blend = 1 - smooth01c((nowMs() - residual.t0) / 340);
+        if (blend <= 0) this._resOn = 0;
+        else for (let index = 0; index < 7; index++) tmpQuatA.identity().slerp(residual.q[index], blend), scratch.v0.copy(residual.p[index]).multiplyScalar(blend), tmpMatrix.compose(scratch.v0, tmpQuatA, UNIT_VEC), matrices[RESIDUAL_BONES[index]].multiply(tmpMatrix);
       }
     }
-    for (let c = 0; c < kE; c++) {
-      let h = n[c];
-      h.matrix.copy(s[c]), h.matrixWorldNeedsUpdate = true;
+    for (let index = 0; index < BONE_COUNT; index++) {
+      let bone = bones[index];
+      bone.matrix.copy(matrices[index]), bone.matrixWorldNeedsUpdate = true;
     }
-    this.gun && !e && (Yu.setFromRotationMatrix(s[Ve.hand + 7]), this.gunQuat.copy(Yu).multiply(Gp.copy(this._gripRq).invert()), this.gunPos.setFromMatrixPosition(s[Ve.hand + 7]).sub(At.v0.copy(this._gripR).applyQuaternion(this.gunQuat))), this._placeGun();
-    let i = this.hit, a = Wr(t, ba.pelvis, At.a0), r = Wr(t, ba.neck, At.a1), l = Wr(t, ba.head, At.v0);
-    At.v1.subVectors(l, r), A2(At.v1, On), i[0].a.copy(r).addScaledVector(At.v1, 0.07), i[0].b.copy(l).addScaledVector(At.v1, 0.03), i[1].a.copy(a), i[1].b.copy(r), Wr(t, ba.lFoot, At.v1), Wr(t, ba.rFoot, At.v2), i[2].a.addVectors(At.v1, At.v2).multiplyScalar(0.5), i[2].b.copy(a);
+    this.gun && !hinted && (tmpQuatA.setFromRotationMatrix(matrices[BONE.hand + 7]), this.gunQuat.copy(tmpQuatA).multiply(tmpQuatB.copy(this._gripRq).invert()), this.gunPos.setFromMatrixPosition(matrices[BONE.hand + 7]).sub(scratch.v0.copy(this._gripR).applyQuaternion(this.gunQuat))), this._placeGun();
+    let hitboxes = this.hit, pelvis = readJoint(joints, JOINTS.pelvis, scratch.a0), neck = readJoint(joints, JOINTS.neck, scratch.a1), head = readJoint(joints, JOINTS.head, scratch.v0);
+    scratch.v1.subVectors(head, neck), normalizeOr(scratch.v1, WORLD_UP), hitboxes[0].a.copy(neck).addScaledVector(scratch.v1, 0.07), hitboxes[0].b.copy(head).addScaledVector(scratch.v1, 0.03), hitboxes[1].a.copy(pelvis), hitboxes[1].b.copy(neck), readJoint(joints, JOINTS.lFoot, scratch.v1), readJoint(joints, JOINTS.rFoot, scratch.v2), hitboxes[2].a.addVectors(scratch.v1, scratch.v2).multiplyScalar(0.5), hitboxes[2].b.copy(pelvis);
   }
 };
-var is = { ik2: Zy, rock: K5, herm5: s7, tab: G1, safeNorm: A2, ortho: nC, quatFromBasis: q5, G_V: sC, G_DUTY: jN, G_FREQ: $N, S_V: R2, S_YA: ZN, S_YB: QN, S_YC: JN, S_RE: tB, S_XA: eB, S_XB: sB, S_TH: nB, S_PH: oB, S_KL: iB };
-var ue = { bodyLen: 0.8, bodyW: 0.24, bodyH: 0.16, hipZ: 0.3, hipX: 0.125, hipOut: 0.075, upper: 0.32, lower: 0.34, foot: 0.035, stand: 0.56, rest: 0.13, tail: 0.11 }, a7 = ["FL", "FR", "HL", "HR"], Ph = (o2) => o2 % 2 === 0 ? -1 : 1, kf = (o2) => o2 < 2, $u = [{ name: "body", parent: -1, at: [0, ue.stand, 0] }, ...a7.flatMap((o2, t) => [{ name: "hip" + o2, parent: 0, at: [Ph(t) * ue.hipX, 0, kf(t) ? -ue.hipZ : ue.hipZ] }, { name: "upper" + o2, parent: 1 + t * 3, at: [Ph(t) * ue.hipOut, 0, 0] }, { name: "lower" + o2, parent: 2 + t * 3, at: [0, -ue.upper, 0] }]), { name: "neck", parent: 0, at: [0, 0.05, -0.4] }, { name: "head", parent: 13, at: [0, 0.06, -0.1] }, { name: "jaw", parent: 14, at: [0, -0.03, -0.06] }, { name: "earL", parent: 14, at: [-0.05, 0.045, 0.02] }, { name: "earR", parent: 14, at: [0.05, 0.045, 0.02] }, { name: "tail1", parent: 0, at: [0, 0.07, 0.38] }, { name: "tail2", parent: 18, at: [0, 0.07, 0.085] }, { name: "tail3", parent: 19, at: [0, 0.07, 0.085] }], xs = Object.fromEntries($u.map((o2, t) => [o2.name, t])), qc0 = $u.length, zn = { a: [-0.45, 0.9], p: [-2.7, 1.7], k: [0.08, 2.8], neckYaw: 1.2, neckPitch: [-1.1, 0.9], headYaw: 0.9, headPitch: [-0.9, 0.8], headRoll: 0.6, jaw: [0, 0.75], ear: [-0.9, 0.7] };
-function r7() {
-  return { pos: new THREE.Vector3(0, ue.stand, 0), quat: new THREE.Quaternion(), leg: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], neck: [0, 0], head: [0, 0, 0], jaw: 0, ears: [0, 0], tail: [[0, 0], [0, 0], [0, 0]] };
+var OPERATOR_INTERNALS = { ik2: solveTwoBone, rock: footPivotOffset, herm5: swingSpline, tab: sampleCurve, safeNorm: normalizeOr, ortho: orthogonalizeOr, quatFromBasis: quatFromBasis, G_V: SPEED_KEYS, G_DUTY: DUTY_BY_SPEED, G_FREQ: CADENCE_BY_SPEED, S_V: GAIT_SPEEDS, S_YA: SWING_LIFT_EARLY, S_YB: SWING_LIFT_MID, S_YC: SWING_LIFT_LATE, S_RE: SWING_OVERREACH, S_XA: SWING_X_EARLY, S_XB: SWING_X_MID, S_TH: HEEL_STRIKE_PITCH, S_PH: PUSH_OFF_PITCH, S_KL: STEP_AHEAD };
+var DOG = { bodyLen: 0.8, bodyW: 0.24, bodyH: 0.16, hipZ: 0.3, hipX: 0.125, hipOut: 0.075, upper: 0.32, lower: 0.34, foot: 0.035, stand: 0.56, rest: 0.13, tail: 0.11 }, LEG_NAMES = ["FL", "FR", "HL", "HR"], sideSign = (index) => index % 2 === 0 ? -1 : 1, isFrontLeg = (index) => index < 2, DOG_BONES = [{ name: "body", parent: -1, at: [0, DOG.stand, 0] }, ...LEG_NAMES.flatMap((name, index) => [{ name: "hip" + name, parent: 0, at: [sideSign(index) * DOG.hipX, 0, isFrontLeg(index) ? -DOG.hipZ : DOG.hipZ] }, { name: "upper" + name, parent: 1 + index * 3, at: [sideSign(index) * DOG.hipOut, 0, 0] }, { name: "lower" + name, parent: 2 + index * 3, at: [0, -DOG.upper, 0] }]), { name: "neck", parent: 0, at: [0, 0.05, -0.4] }, { name: "head", parent: 13, at: [0, 0.06, -0.1] }, { name: "jaw", parent: 14, at: [0, -0.03, -0.06] }, { name: "earL", parent: 14, at: [-0.05, 0.045, 0.02] }, { name: "earR", parent: 14, at: [0.05, 0.045, 0.02] }, { name: "tail1", parent: 0, at: [0, 0.07, 0.38] }, { name: "tail2", parent: 18, at: [0, 0.07, 0.085] }, { name: "tail3", parent: 19, at: [0, 0.07, 0.085] }], DOG_BONE = Object.fromEntries(DOG_BONES.map((name, index) => [name.name, index])), DOG_BONE_COUNT = DOG_BONES.length, DOG_LIMITS = { a: [-0.45, 0.9], p: [-2.7, 1.7], k: [0.08, 2.8], neckYaw: 1.2, neckPitch: [-1.1, 0.9], headYaw: 0.9, headPitch: [-0.9, 0.8], headRoll: 0.6, jaw: [0, 0.75], ear: [-0.9, 0.7] };
+function makeDogPose() {
+  return { pos: new THREE.Vector3(0, DOG.stand, 0), quat: new THREE.Quaternion(), leg: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], neck: [0, 0], head: [0, 0, 0], jaw: 0, ears: [0, 0], tail: [[0, 0], [0, 0], [0, 0]] };
 }
-function lC(o2, t) {
-  o2.pos.copy(t.pos), o2.quat.copy(t.quat);
-  for (let e = 0; e < 4; e++) o2.leg[e][0] = t.leg[e][0], o2.leg[e][1] = t.leg[e][1], o2.leg[e][2] = t.leg[e][2];
-  o2.neck[0] = t.neck[0], o2.neck[1] = t.neck[1], o2.head[0] = t.head[0], o2.head[1] = t.head[1], o2.head[2] = t.head[2], o2.jaw = t.jaw, o2.ears[0] = t.ears[0], o2.ears[1] = t.ears[1];
-  for (let e = 0; e < 3; e++) o2.tail[e][0] = t.tail[e][0], o2.tail[e][1] = t.tail[e][1];
-  return o2;
+function copyDogPose(out, source) {
+  out.pos.copy(source.pos), out.quat.copy(source.quat);
+  for (let index = 0; index < 4; index++) out.leg[index][0] = source.leg[index][0], out.leg[index][1] = source.leg[index][1], out.leg[index][2] = source.leg[index][2];
+  out.neck[0] = source.neck[0], out.neck[1] = source.neck[1], out.head[0] = source.head[0], out.head[1] = source.head[1], out.head[2] = source.head[2], out.jaw = source.jaw, out.ears[0] = source.ears[0], out.ears[1] = source.ears[1];
+  for (let index = 0; index < 3; index++) out.tail[index][0] = source.tail[index][0], out.tail[index][1] = source.tail[index][1];
+  return out;
 }
-function fB() {
-  let o2 = $u.map((t) => {
-    let e = new THREE.Bone();
-    return e.name = t.name, e.position.set(t.at[0], t.at[1], t.at[2]), e;
+function createDogBones() {
+  let bones = DOG_BONES.map((def) => {
+    let bone = new THREE.Bone();
+    return bone.name = def.name, bone.position.set(def.at[0], def.at[1], def.at[2]), bone;
   });
-  return $u.forEach((t, e) => {
-    t.parent >= 0 && o2[t.parent].add(o2[e]);
-  }), o2;
+  return DOG_BONES.forEach((def, index) => {
+    def.parent >= 0 && bones[def.parent].add(bones[index]);
+  }), bones;
 }
-var tv = new THREE.Vector3(1, 0, 0), St0 = new THREE.Vector3(0, 0, 1), aC = new THREE.Euler(0, 0, 0, "YXZ");
-function cC(o2, t) {
-  o2[0].position.copy(t.pos), o2[0].quaternion.copy(t.quat);
-  for (let e = 0; e < 4; e++) {
-    let [s, n, i] = t.leg[e], a = 1 + e * 3;
-    o2[a].quaternion.setFromAxisAngle(St0, Ph(e) * s), o2[a + 1].quaternion.setFromAxisAngle(tv, n), o2[a + 2].quaternion.setFromAxisAngle(tv, i);
+var DOG_X_AXIS = new THREE.Vector3(1, 0, 0), DOG_Z_AXIS = new THREE.Vector3(0, 0, 1), dogEuler = new THREE.Euler(0, 0, 0, "YXZ");
+function applyDogPose(bones, pose) {
+  bones[0].position.copy(pose.pos), bones[0].quaternion.copy(pose.quat);
+  for (let index = 0; index < 4; index++) {
+    let [roll, upper, knee] = pose.leg[index], base = 1 + index * 3;
+    bones[base].quaternion.setFromAxisAngle(DOG_Z_AXIS, sideSign(index) * roll), bones[base + 1].quaternion.setFromAxisAngle(DOG_X_AXIS, upper), bones[base + 2].quaternion.setFromAxisAngle(DOG_X_AXIS, knee);
   }
-  o2[xs.neck].quaternion.setFromEuler(aC.set(t.neck[1], t.neck[0], 0, "YXZ")), o2[xs.head].quaternion.setFromEuler(aC.set(t.head[1], t.head[0], t.head[2], "YXZ")), o2[xs.jaw].quaternion.setFromAxisAngle(tv, -t.jaw), o2[xs.earL].quaternion.setFromAxisAngle(tv, t.ears[0]), o2[xs.earR].quaternion.setFromAxisAngle(tv, t.ears[1]);
-  for (let e = 0; e < 3; e++) o2[xs.tail1 + e].quaternion.setFromEuler(aC.set(t.tail[e][1], t.tail[e][0], 0, "YXZ"));
+  bones[DOG_BONE.neck].quaternion.setFromEuler(dogEuler.set(pose.neck[1], pose.neck[0], 0, "YXZ")), bones[DOG_BONE.head].quaternion.setFromEuler(dogEuler.set(pose.head[1], pose.head[0], pose.head[2], "YXZ")), bones[DOG_BONE.jaw].quaternion.setFromAxisAngle(DOG_X_AXIS, -pose.jaw), bones[DOG_BONE.earL].quaternion.setFromAxisAngle(DOG_X_AXIS, pose.ears[0]), bones[DOG_BONE.earR].quaternion.setFromAxisAngle(DOG_X_AXIS, pose.ears[1]);
+  for (let index = 0; index < 3; index++) bones[DOG_BONE.tail1 + index].quaternion.setFromEuler(dogEuler.set(pose.tail[index][1], pose.tail[index][0], 0, "YXZ"));
 }
-var Y5 = (o2, t, e) => o2 < t ? t : o2 > e ? e : o2;
-function hC(o2, t, e) {
-  let s = Ph(o2), n = t[0] * s, i = t[1], a = t[1] + t[2], r = s * ue.hipOut, l = -ue.upper * Math.cos(i) - ue.lower * Math.cos(a), c = -ue.upper * Math.sin(i) - ue.lower * Math.sin(a), h = Math.cos(n), f = Math.sin(n);
-  return e.set(s * ue.hipX + r * h - l * f, r * f + l * h, (kf(o2) ? -ue.hipZ : ue.hipZ) + c);
+var clampDog = (value, min, max) => value < min ? min : value > max ? max : value;
+function dogFootPosition(leg, angles, out) {
+  let side = sideSign(leg), roll = angles[0] * side, upper = angles[1], lower = angles[1] + angles[2], offset = side * DOG.hipOut, dropY = -DOG.upper * Math.cos(upper) - DOG.lower * Math.cos(lower), reachZ = -DOG.upper * Math.sin(upper) - DOG.lower * Math.sin(lower), cos = Math.cos(roll), sin = Math.sin(roll);
+  return out.set(side * DOG.hipX + offset * cos - dropY * sin, offset * sin + dropY * cos, (isFrontLeg(leg) ? -DOG.hipZ : DOG.hipZ) + reachZ);
 }
-function ev(o2, t, e) {
-  let s = Ph(o2), n = ue.upper, i = ue.lower, a = t.x - s * ue.hipX, r = t.y, l = t.z - (kf(o2) ? -ue.hipZ : ue.hipZ), c = Math.max(Math.hypot(a, r), ue.hipOut + 1e-4), h = Math.atan2(a, -r), f = s * (h - Math.asin(Y5(s * ue.hipOut / c, -1, 1)));
-  f = Y5(f, zn.a[0], zn.a[1]);
-  let u = -Math.sqrt(Math.max(1e-8, c * c - ue.hipOut * ue.hipOut)), d = Math.hypot(u, l), m = Y5(d, Math.abs(n - i) + 0.02, n + i - 4e-3), p = Math.atan2(-l, -u), x = Math.acos(Y5((n * n + m * m - i * i) / (2 * n * m), -1, 1)), g = Math.acos(Y5((n * n + i * i - m * m) / (2 * n * i), -1, 1));
-  return e[0] = f, e[1] = Y5(p - x, zn.p[0], zn.p[1]), e[2] = Y5(Math.PI - g, zn.k[0], zn.k[1]), Math.abs(d - m);
+function solveDogLeg(leg, target, out) {
+  let side = sideSign(leg), upperLen = DOG.upper, lowerLen = DOG.lower, toX = target.x - side * DOG.hipX, toY = target.y, toZ = target.z - (isFrontLeg(leg) ? -DOG.hipZ : DOG.hipZ), radial = Math.max(Math.hypot(toX, toY), DOG.hipOut + 1e-4), angle = Math.atan2(toX, -toY), roll = side * (angle - Math.asin(clampDog(side * DOG.hipOut / radial, -1, 1)));
+  roll = clampDog(roll, DOG_LIMITS.a[0], DOG_LIMITS.a[1]);
+  let planeY = -Math.sqrt(Math.max(1e-8, radial * radial - DOG.hipOut * DOG.hipOut)), distance = Math.hypot(planeY, toZ), clamped = clampDog(distance, Math.abs(upperLen - lowerLen) + 0.02, upperLen + lowerLen - 4e-3), pitch = Math.atan2(-toZ, -planeY), hipBend = Math.acos(clampDog((upperLen * upperLen + clamped * clamped - lowerLen * lowerLen) / (2 * upperLen * clamped), -1, 1)), kneeBend = Math.acos(clampDog((upperLen * upperLen + lowerLen * lowerLen - clamped * clamped) / (2 * upperLen * lowerLen), -1, 1));
+  return out[0] = roll, out[1] = clampDog(pitch - hipBend, DOG_LIMITS.p[0], DOG_LIMITS.p[1]), out[2] = clampDog(Math.PI - kneeBend, DOG_LIMITS.k[0], DOG_LIMITS.k[1]), Math.abs(distance - clamped);
 }
-var uB = new THREE.Vector3();
-function dB(o2 = r7(), t = ue.stand, e = 0.02) {
-  o2.pos.set(0, t, 0), o2.quat.identity();
-  for (let s = 0; s < 4; s++) ev(s, uB.set(Ph(s) * (ue.hipX + ue.hipOut + e), -t + ue.foot, kf(s) ? -ue.hipZ : ue.hipZ), o2.leg[s]);
-  return o2.neck[0] = 0, o2.neck[1] = 0.25, o2.head[0] = 0, o2.head[1] = -0.15, o2.head[2] = 0, o2.jaw = 0, o2.ears[0] = o2.ears[1] = 0.15, o2.tail[0][0] = o2.tail[1][0] = o2.tail[2][0] = 0, o2.tail[0][1] = 0.1, o2.tail[1][1] = 0.05, o2.tail[2][1] = 0, o2;
+var footTarget = new THREE.Vector3();
+function standingPose(pose = makeDogPose(), height = DOG.stand, splay = 0.02) {
+  pose.pos.set(0, height, 0), pose.quat.identity();
+  for (let leg = 0; leg < 4; leg++) solveDogLeg(leg, footTarget.set(sideSign(leg) * (DOG.hipX + DOG.hipOut + splay), -height + DOG.foot, isFrontLeg(leg) ? -DOG.hipZ : DOG.hipZ), pose.leg[leg]);
+  return pose.neck[0] = 0, pose.neck[1] = 0.25, pose.head[0] = 0, pose.head[1] = -0.15, pose.head[2] = 0, pose.jaw = 0, pose.ears[0] = pose.ears[1] = 0.15, pose.tail[0][0] = pose.tail[1][0] = pose.tail[2][0] = 0, pose.tail[0][1] = 0.1, pose.tail[1][1] = 0.05, pose.tail[2][1] = 0, pose;
 }
-function pB(o2 = r7()) {
-  o2.pos.set(0, ue.rest, 0), o2.quat.identity();
-  for (let t = 0; t < 4; t++) ev(t, uB.set(Ph(t) * (ue.hipX + ue.hipOut + 0.03), -ue.rest + ue.foot, (kf(t) ? -ue.hipZ : ue.hipZ) + 0.24), o2.leg[t]);
-  return o2.neck[0] = 0, o2.neck[1] = -0.3, o2.head[0] = 0, o2.head[1] = -0.15, o2.head[2] = 0, o2.jaw = 0, o2.ears[0] = o2.ears[1] = -0.8, o2.tail[0][0] = o2.tail[1][0] = o2.tail[2][0] = 0, o2.tail[0][1] = -1.5, o2.tail[1][1] = -0.9, o2.tail[2][1] = -0.5, o2;
+function restingPose(pose = makeDogPose()) {
+  pose.pos.set(0, DOG.rest, 0), pose.quat.identity();
+  for (let leg = 0; leg < 4; leg++) solveDogLeg(leg, footTarget.set(sideSign(leg) * (DOG.hipX + DOG.hipOut + 0.03), -DOG.rest + DOG.foot, (isFrontLeg(leg) ? -DOG.hipZ : DOG.hipZ) + 0.24), pose.leg[leg]);
+  return pose.neck[0] = 0, pose.neck[1] = -0.3, pose.head[0] = 0, pose.head[1] = -0.15, pose.head[2] = 0, pose.jaw = 0, pose.ears[0] = pose.ears[1] = -0.8, pose.tail[0][0] = pose.tail[1][0] = pose.tail[2][0] = 0, pose.tail[0][1] = -1.5, pose.tail[1][1] = -0.9, pose.tail[2][1] = -0.5, pose;
 }
-var rC = [{ part: "torso", bone: "body", a: [0, 0.01, -0.29], b: [0, 0.01, 0.29], r: 0.175 }, { part: "head", bone: "head", a: [0, 0, -0.03], b: [0, 0, -0.15], r: 0.105 }];
-function l7() {
-  return rC.map((o2) => ({ part: o2.part, a: new THREE.Vector3(), b: new THREE.Vector3(), r: o2.r }));
+var DOG_HITBOXES = [{ part: "torso", bone: "body", a: [0, 0.01, -0.29], b: [0, 0.01, 0.29], r: 0.175 }, { part: "head", bone: "head", a: [0, 0, -0.03], b: [0, 0, -0.15], r: 0.105 }];
+function makeDogHitboxes() {
+  return DOG_HITBOXES.map((hitbox) => ({ part: hitbox.part, a: new THREE.Vector3(), b: new THREE.Vector3(), r: hitbox.r }));
 }
-function sv(o2, t) {
-  for (let e = 0; e < rC.length; e++) {
-    let s = rC[e], n = o2[xs[s.bone]].matrixWorld;
-    t[e].a.set(s.a[0], s.a[1], s.a[2]).applyMatrix4(n), t[e].b.set(s.b[0], s.b[1], s.b[2]).applyMatrix4(n);
+function updateDogHitboxes(bones, out) {
+  for (let index = 0; index < DOG_HITBOXES.length; index++) {
+    let def = DOG_HITBOXES[index], matrix = bones[DOG_BONE[def.bone]].matrixWorld;
+    out[index].a.set(def.a[0], def.a[1], def.a[2]).applyMatrix4(matrix), out[index].b.set(def.b[0], def.b[1], def.b[2]).applyMatrix4(matrix);
   }
-  return t;
+  return out;
 }
-var h7 = Math.PI * 2, c7 = null, fC = typeof document > "u";
-function gB(o2, t, e = false) {
-  let s = new THREE.DataTexture(o2, t, t, THREE.RGBAFormat);
-  return s.wrapS = s.wrapT = THREE.RepeatWrapping, s.generateMipmaps = true, s.minFilter = THREE.LinearMipmapLinearFilter, s.magFilter = THREE.LinearFilter, s.anisotropy = 8, e && (s.colorSpace = THREE.SRGBColorSpace), s.needsUpdate = true, s;
+var TAU_DOG = Math.PI * 2, dogTextureCache = null, DOG_HEADLESS = typeof document > "u";
+function tiledTexture(data, size, srgb = false) {
+  let texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  return texture.wrapS = texture.wrapT = THREE.RepeatWrapping, texture.generateMipmaps = true, texture.minFilter = THREE.LinearMipmapLinearFilter, texture.magFilter = THREE.LinearFilter, texture.anisotropy = 8, srgb && (texture.colorSpace = THREE.SRGBColorSpace), texture.needsUpdate = true, texture;
 }
-function mB(o2, t, e, s, n) {
-  for (let i = 0; i < t; i++) for (let a = 0; a < t; a++) {
-    let r = (a + t - 1) % t, l = (a + 1) % t, c = (i + t - 1) % t, h = (i + 1) % t, f = (o2[i * t + l] - o2[i * t + r]) * e, u = (o2[h * t + a] - o2[c * t + a]) * e, d = 1 / Math.hypot(f, u, 1), m = (i * t + a) * 4 + n;
-    s[m] = Math.round((-f * d * 0.5 + 0.5) * 255), s[m + 1] = Math.round((-u * d * 0.5 + 0.5) * 255);
+function heightToNormals2(heights, size, strength, out, channel) {
+  for (let row = 0; row < size; row++) for (let col = 0; col < size; col++) {
+    let left = (col + size - 1) % size, right = (col + 1) % size, above = (row + size - 1) % size, below = (row + 1) % size, gradX = (heights[row * size + right] - heights[row * size + left]) * strength, gradY = (heights[below * size + col] - heights[above * size + col]) * strength, invLength = 1 / Math.hypot(gradX, gradY, 1), offset = (row * size + col) * 4 + channel;
+    out[offset] = Math.round((-gradX * invLength * 0.5 + 0.5) * 255), out[offset + 1] = Math.round((-gradY * invLength * 0.5 + 0.5) * 255);
   }
 }
-function Xp(o2, t, e, s, n = 0.5) {
-  let i = new Float32Array(o2 * o2), a = 1, r = 0;
-  for (let l = 0; l < e; l++, t *= 2, a *= n) {
-    let c = new Float32Array(t * t);
-    for (let d = 0; d < c.length; d++) c[d] = s();
-    let h = new Int32Array(o2), f = new Int32Array(o2), u = new Float32Array(o2);
-    for (let d = 0; d < o2; d++) {
-      let m = d / o2 * t, p = Math.floor(m), x = m - p;
-      h[d] = p % t, f[d] = (p + 1) % t, u[d] = x * x * (3 - 2 * x);
+function tileNoise(size, cells, octaves, rng, gain = 0.5) {
+  let out = new Float32Array(size * size), amplitude = 1, total = 0;
+  for (let index = 0; index < octaves; index++, cells *= 2, amplitude *= gain) {
+    let grid = new Float32Array(cells * cells);
+    for (let index = 0; index < grid.length; index++) grid[index] = rng();
+    let cell0 = new Int32Array(size), cell1 = new Int32Array(size), weight = new Float32Array(size);
+    for (let index = 0; index < size; index++) {
+      let position = index / size * cells, floor = Math.floor(position), frac = position - floor;
+      cell0[index] = floor % cells, cell1[index] = (floor + 1) % cells, weight[index] = frac * frac * (3 - 2 * frac);
     }
-    for (let d = 0; d < o2; d++) {
-      let m = h[d] * t, p = f[d] * t, x = u[d], g = d * o2;
-      for (let b = 0; b < o2; b++) {
-        let v = c[m + h[b]], y = c[m + f[b]], M = c[p + h[b]], w = c[p + f[b]], T = u[b], S = v + (y - v) * T;
-        i[g + b] += a * (S + (M + (w - M) * T - S) * x);
+    for (let index = 0; index < size; index++) {
+      let row0 = cell0[index] * cells, row1 = cell1[index] * cells, fy = weight[index], rowOffset = index * size;
+      for (let col = 0; col < size; col++) {
+        let v00 = grid[row0 + cell0[col]], v10 = grid[row0 + cell1[col]], v01 = grid[row1 + cell0[col]], v11 = grid[row1 + cell1[col]], fx = weight[col], top = v00 + (v10 - v00) * fx;
+        out[rowOffset + col] += amplitude * (top + (v01 + (v11 - v01) * fx - top) * fy);
       }
     }
-    r += a;
+    total += amplitude;
   }
-  for (let l = 0; l < i.length; l++) i[l] /= r;
-  return i;
+  for (let index = 0; index < out.length; index++) out[index] /= total;
+  return out;
 }
-function _t0() {
-  let t = new Uint8Array(262144), e = new Float32Array(256 * 256), s = Re(77), n = new Float32Array(256 * 256);
-  for (let a = 0; a < n.length; a++) n[a] = s();
+function dogDetailTexture() {
+  let data = new Uint8Array(262144), heights = new Float32Array(256 * 256), rng = seededRng(77), grain = new Float32Array(256 * 256);
+  for (let index = 0; index < grain.length; index++) grain[index] = rng();
   {
-    let a = Xp(256, 51, 2, s), r = Xp(256, 116, 1, s);
-    for (let l = 0; l < e.length; l++) e[l] = a[l] * 1.5 + r[l] * 0.55 + n[l] * 0.22;
+    let coarse = tileNoise(256, 51, 2, rng), fine = tileNoise(256, 116, 1, rng);
+    for (let cellX = 0; cellX < heights.length; cellX++) heights[cellX] = coarse[cellX] * 1.5 + fine[cellX] * 0.55 + grain[cellX] * 0.22;
   }
-  mB(e, 256, 1.5, t, 0);
-  let i = 16;
-  for (let a = 0; a < 256; a++) for (let r = 0; r < 256; r++) {
-    let l = Math.floor(r / i), c = Math.floor(a / i), h = r % i / i - 0.5, f = a % i / i - 0.5, u = (l + c & 3) < 2, d = u ? h : f, m = u ? f : h, p = Math.cos(d * Math.PI) * 1 + 0.16 * Math.cos(m * Math.PI * 0.9) + 0.07 * Math.sin((u ? r : a) * 2.4 + n[a * 256 + r] * 2);
-    e[a * 256 + r] = p + (u ? 0.12 : 0);
+  heightToNormals2(heights, 256, 1.5, data, 0);
+  let cell = 16;
+  for (let index = 0; index < 256; index++) for (let col = 0; col < 256; col++) {
+    let cellX = Math.floor(col / cell), cellY = Math.floor(index / cell), localU = col % cell / cell - 0.5, localV = index % cell / cell - 0.5, vertical = (cellX + cellY & 3) < 2, across = vertical ? localU : localV, along = vertical ? localV : localU, weave = Math.cos(across * Math.PI) * 1 + 0.16 * Math.cos(along * Math.PI * 0.9) + 0.07 * Math.sin((vertical ? col : index) * 2.4 + grain[index * 256 + col] * 2);
+    heights[index * 256 + col] = weave + (vertical ? 0.12 : 0);
   }
-  return mB(e, 256, 1.25, t, 2), gB(t, 256);
+  return heightToNormals2(heights, 256, 1.25, data, 2), tiledTexture(data, 256);
 }
-function Rt0() {
-  let t = new Uint8Array(262144), e = Re(1234), s = Xp(256, 6, 4, e), n = Xp(256, 21, 3, e), i = Xp(256, 30, 3, e), a = Xp(256, 52, 2, e), r = Xp(256, 4, 4, e), l = Xp(256, 9, 3, e), c = new Float32Array(256 * 256);
-  for (let m = 0; m < 150; m++) {
-    let p = e() * 256, x = e() * 256, g = e() * h7, b = 5 + e() * e() * 70, v = Math.cos(g), y = Math.sin(g), M = 0.35 + e() * 0.65, w = (e() - 0.5) * 0.02, T = v, S = y;
-    for (let E = 0; E < b; E++) {
-      let _ = ((x | 0) + 256) % 256 * 256 + ((p | 0) + 256) % 256;
-      c[_] = Math.max(c[_], M * (1 - Math.abs(E / b - 0.5) * 1.2)), p += T, x += S;
-      let R = T - S * w;
-      S = S + T * w, T = R;
+function dogMaskTexture() {
+  let data = new Uint8Array(262144), rng = seededRng(1234), noiseA = tileNoise(256, 6, 4, rng), noiseB = tileNoise(256, 21, 3, rng), noiseC = tileNoise(256, 30, 3, rng), noiseD = tileNoise(256, 52, 2, rng), noiseE = tileNoise(256, 4, 4, rng), noiseF = tileNoise(256, 9, 3, rng), scratches = new Float32Array(256 * 256);
+  for (let scratch = 0; scratch < 150; scratch++) {
+    let px = rng() * 256, py = rng() * 256, angle = rng() * TAU_DOG, length = 5 + rng() * rng() * 70, dirX = Math.cos(angle), dirY = Math.sin(angle), strength = 0.35 + rng() * 0.65, curve = (rng() - 0.5) * 0.02, stepX = dirX, stepY = dirY;
+    for (let step = 0; step < length; step++) {
+      let pixel = ((py | 0) + 256) % 256 * 256 + ((px | 0) + 256) % 256;
+      scratches[pixel] = Math.max(scratches[pixel], strength * (1 - Math.abs(step / length - 0.5) * 1.2)), px += stepX, py += stepY;
+      let turned = stepX - stepY * curve;
+      stepY = stepY + stepX * curve, stepX = turned;
     }
   }
-  let h = 9, f = 256 / h, u = new Float32Array(h * h), d = new Float32Array(h * h);
-  for (let m = 0; m < h * h; m++) u[m] = 0.15 + e() * 0.7, d[m] = 0.15 + e() * 0.7;
-  for (let m = 0; m < 256; m++) for (let p = 0; p < 256; p++) {
-    let x = m * 256 + p, g = x * 4, b = s[x] * 0.65 + n[x] * 0.35;
-    t[g] = Math.max(0, Math.min(255, (0.5 + (b - 0.5) * 2.3) * 255));
-    let v = i[x] * 0.62 + (1 - Math.abs(2 * a[x] - 1)) * 0.38, y = Math.max(0, Math.min(1, (v - 0.52) * 3 + 0.5));
-    t[g + 1] = Math.max(0, Math.min(255, Math.max(y * 0.86, c[m * 256 + p]) * 255));
-    let M = r[x], w = 1 - Math.abs(2 * l[x] - 1);
-    t[g + 2] = Math.max(0, Math.min(255, (0.5 + (M * 0.7 + w * 0.3 - 0.5) * 2.4) * 255));
-    let T = p / f, S = m / f, E = Math.floor(T), _ = Math.floor(S), R = 9, C = 9;
-    for (let A = -1; A <= 1; A++) for (let O = -1; O <= 1; O++) {
-      let H = ((E + O) % h + h) % h, F = ((_ + A) % h + h) % h, P = F * h + H, z = E + O + u[P] - T, k = _ + A + d[P] - S, I = Math.hypot(z, k);
-      I < R ? (C = R, R = I) : I < C && (C = I);
+  let cellCount = 9, cellSize = 256 / cellCount, jitterX = new Float32Array(cellCount * cellCount), jitterY = new Float32Array(cellCount * cellCount);
+  for (let row = 0; row < cellCount * cellCount; row++) jitterX[row] = 0.15 + rng() * 0.7, jitterY[row] = 0.15 + rng() * 0.7;
+  for (let row = 0; row < 256; row++) for (let col = 0; col < 256; col++) {
+    let index = row * 256 + col, offset = index * 4, value = noiseA[index] * 0.65 + noiseB[index] * 0.35;
+    data[offset] = Math.max(0, Math.min(255, (0.5 + (value - 0.5) * 2.3) * 255));
+    let grime = noiseC[index] * 0.62 + (1 - Math.abs(2 * noiseD[index] - 1)) * 0.38, wear = Math.max(0, Math.min(1, (grime - 0.52) * 3 + 0.5));
+    data[offset + 1] = Math.max(0, Math.min(255, Math.max(wear * 0.86, scratches[row * 256 + col]) * 255));
+    let patchA = noiseE[index], ridge = 1 - Math.abs(2 * noiseF[index] - 1);
+    data[offset + 2] = Math.max(0, Math.min(255, (0.5 + (patchA * 0.7 + ridge * 0.3 - 0.5) * 2.4) * 255));
+    let gx = col / cellSize, gy = row / cellSize, cx = Math.floor(gx), cy = Math.floor(gy), nearest = 9, second = 9;
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+      let ix = ((cx + ox) % cellCount + cellCount) % cellCount, iy = ((cy + oy) % cellCount + cellCount) % cellCount, cell = iy * cellCount + ix, toX = cx + ox + jitterX[cell] - gx, toY = cy + oy + jitterY[cell] - gy, distance = Math.hypot(toX, toY);
+      distance < nearest ? (second = nearest, nearest = distance) : distance < second && (second = distance);
     }
-    let L = (C - R) * f;
-    t[g + 3] = Math.max(0, Math.min(255, (1 - L / 1.6) * 255));
+    let edge = (second - nearest) * cellSize;
+    data[offset + 3] = Math.max(0, Math.min(255, (1 - edge / 1.6) * 255));
   }
-  return gB(t, 256);
+  return tiledTexture(data, 256);
 }
-var Bo = "#e4e1d6", k2 = "#e0b21c", to = "#131313", At0 = "#c23a2a", Kp = "#9a9da1";
-function kt0() {
-  let e = {};
-  if (fC) return { tex: null, cells: new Proxy({}, { get: () => [0, 0, 0, 0, 1] }) };
-  let s = we(2048, 1024), n = s.getContext("2d", { willReadFrequently: true });
-  n.clearRect(0, 0, 2048, 1024), n.textBaseline = "middle";
-  let i = (g, b = 700) => `${b} ${g}px Bahnschrift, "Segoe UI", Arial, sans-serif`, a = 8, r = 8, l = 0, c = (g, b, v, y) => {
-    if (a + b > 2044 && (a = 8, r += l + 8, l = 0), r + v > 1024) throw new Error("k9: marking atlas is full at " + g);
-    n.save(), n.translate(a, r), n.beginPath(), n.rect(0, 0, b, v), n.clip(), n.fillStyle = Bo, n.strokeStyle = Bo, n.lineWidth = 4, n.textAlign = "left", y(b, v), n.restore(), e[g] = [a / 2048, 1 - (r + v) / 1024, (a + b) / 2048, 1 - r / 1024, b / v], a += b + 8, l = Math.max(l, v);
-  }, h = (g, b, v, y, M = 700, w = null, T = 0) => {
-    if (n.font = i(b, M), w && (n.fillStyle = w), T) try {
-      n.letterSpacing = T + "px";
+var MARK_WHITE = "#e4e1d6", MARK_YELLOW = "#e0b21c", MARK_BLACK = "#131313", MARK_RED = "#c23a2a", MARK_GREY = "#9a9da1";
+function dogMarkingAtlas() {
+  let cells = {};
+  if (DOG_HEADLESS) return { tex: null, cells: new Proxy({}, { get: () => [0, 0, 0, 0, 1] }) };
+  let canvas = createCanvas(2048, 1024), ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.clearRect(0, 0, 2048, 1024), ctx.textBaseline = "middle";
+  let fontOf = (name, width = 700) => `${width} ${name}px Bahnschrift, "Segoe UI", Arial, sans-serif`, cursorX = 8, cursorY = 8, rowHeight = 0, addCell = (name, width, height, draw) => {
+    if (cursorX + width > 2044 && (cursorX = 8, cursorY += rowHeight + 8, rowHeight = 0), cursorY + height > 1024) throw new Error("k9: marking atlas is full at " + name);
+    ctx.save(), ctx.translate(cursorX, cursorY), ctx.beginPath(), ctx.rect(0, 0, width, height), ctx.clip(), ctx.fillStyle = MARK_WHITE, ctx.strokeStyle = MARK_WHITE, ctx.lineWidth = 4, ctx.textAlign = "left", draw(width, height), ctx.restore(), cells[name] = [cursorX / 2048, 1 - (cursorY + height) / 1024, (cursorX + width) / 2048, 1 - cursorY / 1024, width / height], cursorX += width + 8, rowHeight = Math.max(rowHeight, height);
+  }, drawText = (text, size, x, y, weight = 700, color = null, spacing = 0) => {
+    if (ctx.font = fontOf(size, weight), color && (ctx.fillStyle = color), spacing) try {
+      ctx.letterSpacing = spacing + "px";
     } catch {
     }
-    if (n.fillText(g, v, y), T) try {
-      n.letterSpacing = "0px";
+    if (ctx.fillText(text, x, y), spacing) try {
+      ctx.letterSpacing = "0px";
     } catch {
     }
-  }, f = (g, b, v, y, M, w = 4) => {
-    h(g, b, v, y, 700, Bo, w), n.save(), n.globalCompositeOperation = "destination-out";
-    let T = n.measureText(g).width + w * g.length;
-    for (let S = 0.5; S < g.length; S++) n.fillRect(v + T * S / g.length - b * 0.035, y - b * 0.6, b * 0.07, b * 1.2);
-    n.restore();
-  }, u = (g, b, v, y) => {
-    n.fillStyle = y, n.beginPath(), n.moveTo(g + 0.18 * v, b - 0.5 * v), n.lineTo(g - 0.28 * v, b + 0.06 * v), n.lineTo(g - 0.02 * v, b + 0.06 * v), n.lineTo(g - 0.2 * v, b + 0.5 * v), n.lineTo(g + 0.3 * v, b - 0.1 * v), n.lineTo(g + 0.04 * v, b - 0.1 * v), n.closePath(), n.fill();
-  }, d = (g, b, v, y, M) => {
-    n.beginPath(), n.moveTo(g, b - v * 0.58), n.lineTo(g + v * 0.6, b + v * 0.46), n.lineTo(g - v * 0.6, b + v * 0.46), n.closePath(), n.fillStyle = y, n.fill(), n.lineJoin = "round", n.lineWidth = v * 0.09, n.strokeStyle = M, n.stroke();
-  }, m = (g, b, v, y, M = 10) => {
-    let w = Math.atan2(y - b, v - g);
-    n.beginPath(), n.moveTo(g, b), n.lineTo(v - Math.cos(w) * M, y - Math.sin(w) * M), n.stroke(), n.beginPath(), n.moveTo(v, y), n.lineTo(v - Math.cos(w - 0.5) * M * 2, y - Math.sin(w - 0.5) * M * 2), n.lineTo(v - Math.cos(w + 0.5) * M * 2, y - Math.sin(w + 0.5) * M * 2), n.closePath(), n.fill();
-  }, p = (g, b, v = 44) => {
-    n.fillStyle = k2, n.fillRect(0, 0, g, b), n.fillStyle = to;
-    for (let y = -b; y < g + b; y += v) n.beginPath(), n.moveTo(y, b), n.lineTo(y + v / 2, b), n.lineTo(y + v / 2 + b, 0), n.lineTo(y + b, 0), n.closePath(), n.fill();
+  }, stencilText = (text, size, x, y, unused, spacing = 4) => {
+    drawText(text, size, x, y, 700, MARK_WHITE, spacing), ctx.save(), ctx.globalCompositeOperation = "destination-out";
+    let width = ctx.measureText(text).width + spacing * text.length;
+    for (let index = 0.5; index < text.length; index++) ctx.fillRect(x + width * index / text.length - size * 0.035, y - size * 0.6, size * 0.07, size * 1.2);
+    ctx.restore();
+  }, drawBolt = (x, y, size, color) => {
+    ctx.fillStyle = color, ctx.beginPath(), ctx.moveTo(x + 0.18 * size, y - 0.5 * size), ctx.lineTo(x - 0.28 * size, y + 0.06 * size), ctx.lineTo(x - 0.02 * size, y + 0.06 * size), ctx.lineTo(x - 0.2 * size, y + 0.5 * size), ctx.lineTo(x + 0.3 * size, y - 0.1 * size), ctx.lineTo(x + 0.04 * size, y - 0.1 * size), ctx.closePath(), ctx.fill();
+  }, drawWarning = (x, y, size, fill, stroke) => {
+    ctx.beginPath(), ctx.moveTo(x, y - size * 0.58), ctx.lineTo(x + size * 0.6, y + size * 0.46), ctx.lineTo(x - size * 0.6, y + size * 0.46), ctx.closePath(), ctx.fillStyle = fill, ctx.fill(), ctx.lineJoin = "round", ctx.lineWidth = size * 0.09, ctx.strokeStyle = stroke, ctx.stroke();
+  }, drawArrow = (x0, y0, x1, y1, head = 10) => {
+    let angle = Math.atan2(y1 - y0, x1 - x0);
+    ctx.beginPath(), ctx.moveTo(x0, y0), ctx.lineTo(x1 - Math.cos(angle) * head, y1 - Math.sin(angle) * head), ctx.stroke(), ctx.beginPath(), ctx.moveTo(x1, y1), ctx.lineTo(x1 - Math.cos(angle - 0.5) * head * 2, y1 - Math.sin(angle - 0.5) * head * 2), ctx.lineTo(x1 - Math.cos(angle + 0.5) * head * 2, y1 - Math.sin(angle + 0.5) * head * 2), ctx.closePath(), ctx.fill();
+  }, drawStripes = (width, height, pitch = 44) => {
+    ctx.fillStyle = MARK_YELLOW, ctx.fillRect(0, 0, width, height), ctx.fillStyle = MARK_BLACK;
+    for (let x = -height; x < width + height; x += pitch) ctx.beginPath(), ctx.moveTo(x, height), ctx.lineTo(x + pitch / 2, height), ctx.lineTo(x + pitch / 2 + height, 0), ctx.lineTo(x + height, 0), ctx.closePath(), ctx.fill();
   };
-  c("brand", 760, 150, (g, b) => {
-    f("GH-ARMS", 104, 6, 80, g, 5), n.fillStyle = Bo, n.fillRect(578, 26, 8, 104), h("K9", 92, 604, 62, 700, Bo), h("UNIT", 40, 608, 122, 700, Bo, 6);
-  }), c("unit", 500, 190, () => {
-    f("K9-07", 150, 6, 100, 0, 6);
-  }), c("unitSm", 240, 84, () => {
-    h("K9-07", 76, 4, 44, 700, Bo, 2);
-  }), c("chev", 150, 150, () => {
-    n.lineWidth = 16, n.lineJoin = "miter";
-    for (let g = 0; g < 3; g++) n.beginPath(), n.moveTo(20, 46 + g * 36), n.lineTo(75, 14 + g * 36), n.lineTo(130, 46 + g * 36), n.stroke();
-  }), c("plate", 520, 230, (g, b) => {
-    n.fillStyle = "#b9b3a2", n.fillRect(0, 0, g, b), n.strokeStyle = to, n.lineWidth = 4, n.strokeRect(8, 8, g - 16, b - 16), h("GH-ARMS  TACTICAL ROBOTICS", 28, 22, 34, 700, to), n.fillStyle = to, n.fillRect(22, 54, g - 44, 3), h("MODEL", 19, 22, 80, 600, to), h('K9-MK2 "WARDEN"', 26, 130, 80, 700, to), h("SERIAL", 19, 22, 114, 600, to), h("GH-K9-004177", 26, 130, 114, 700, to), h("MASS", 19, 22, 148, 600, to), h("31.4 kg", 26, 130, 148, 700, to), h("IP67", 26, 300, 148, 700, to), h("BUS", 19, 22, 182, 600, to), h("58 V DC   40 A MAX", 26, 130, 182, 700, to), h("MFD 2031-08   LOT 17   PROPERTY OF GH-ARMS", 16, 22, 210, 600, to);
-  }), c("hv", 440, 200, (g, b) => {
-    n.fillStyle = k2, n.fillRect(0, 0, g, b), n.strokeStyle = to, n.lineWidth = 6, n.strokeRect(6, 6, g - 12, b - 12), d(84, 104, 120, k2, to), u(84, 112, 62, to), h("DANGER", 50, 168, 52, 700, to), h("HIGH VOLTAGE", 34, 168, 100, 700, to), h("50 kV SHOCK HEAD", 22, 168, 138, 600, to), h("KEEP CLEAR OF JAW", 22, 168, 166, 600, to);
-  }), c("pinch", 400, 110, (g, b) => {
-    n.fillStyle = k2, n.fillRect(0, 0, g, b), n.strokeStyle = to, n.lineWidth = 5, n.strokeRect(5, 5, g - 10, b - 10), d(58, 58, 78, k2, to), h("!", 44, 49, 62, 700, to), h("PINCH POINT", 34, 116, 40, 700, to), h("KEEP HANDS CLEAR", 22, 116, 78, 600, to);
-  }), c("hazard", 512, 56, (g, b) => p(g, b)), c("nostep", 250, 70, () => {
-    n.lineWidth = 5, n.strokeRect(4, 4, 242, 62), h("NO STEP", 44, 22, 37, 700, Bo, 3);
-  }), c("lift", 240, 90, () => {
-    h("LIFT", 54, 76, 30, 700, Bo, 4), h("HERE", 30, 80, 70, 700, Bo, 6), n.lineWidth = 9, m(34, 82, 34, 12, 12);
-  }), c("chg", 330, 130, () => {
-    n.lineWidth = 5, n.beginPath(), n.arc(58, 64, 46, 0, h7), n.stroke(), u(58, 64, 58, Bo), h("CHARGE", 44, 122, 40, 700, Bo, 2), h("58 V DC  20 A", 30, 124, 80, 700, Bo), h("DC ONLY", 22, 124, 110, 600, Bo, 3);
-  }), c("batt", 440, 120, () => {
-    h("BP-58", 66, 6, 38, 700, Bo, 2), h("LI-ION  58 V  12.4 Ah  720 Wh", 24, 8, 84, 600, Bo), h("GH-ARMS  \xB7  DO NOT CRUSH OR PUNCTURE", 17, 8, 108, 600, Bo), n.lineWidth = 4, n.strokeRect(330, 10, 98, 52), n.fillRect(428, 26, 8, 20), h("+", 40, 366, 36, 700, Bo);
-  }), c("laser", 400, 96, (g, b) => {
-    n.fillStyle = k2, n.fillRect(0, 0, g, b), n.fillStyle = to, n.fillRect(5, 5, g - 10, 30), h("CAUTION", 24, 150, 21, 700, k2, 3), h("CLASS 1 LASER PRODUCT", 23, 12, 54, 700, to), h("LIDAR 905 nm \xB7 IR ILLUMINATOR 850 nm", 16, 12, 80, 600, to);
-  }), c("estop", 190, 190, (g, b) => {
-    n.fillStyle = k2, n.beginPath(), n.arc(95, 95, 92, 0, h7), n.fill(), n.fillStyle = to, n.font = i(24, 700), n.textAlign = "center";
-    let v = "EMERGENCY STOP \xB7 EMERGENCY STOP \xB7 ";
-    for (let y = 0; y < v.length; y++) {
-      let M = y / v.length * h7;
-      n.save(), n.translate(95 + Math.sin(M) * 72, 95 - Math.cos(M) * 72), n.rotate(M), n.fillText(v[y], 0, 0), n.restore();
+  addCell("brand", 760, 150, (width, height) => {
+    stencilText("GH-ARMS", 104, 6, 80, width, 5), ctx.fillStyle = MARK_WHITE, ctx.fillRect(578, 26, 8, 104), drawText("K9", 92, 604, 62, 700, MARK_WHITE), drawText("UNIT", 40, 608, 122, 700, MARK_WHITE, 6);
+  }), addCell("unit", 500, 190, () => {
+    stencilText("K9-07", 150, 6, 100, 0, 6);
+  }), addCell("unitSm", 240, 84, () => {
+    drawText("K9-07", 76, 4, 44, 700, MARK_WHITE, 2);
+  }), addCell("chev", 150, 150, () => {
+    ctx.lineWidth = 16, ctx.lineJoin = "miter";
+    for (let index = 0; index < 3; index++) ctx.beginPath(), ctx.moveTo(20, 46 + index * 36), ctx.lineTo(75, 14 + index * 36), ctx.lineTo(130, 46 + index * 36), ctx.stroke();
+  }), addCell("plate", 520, 230, (width, height) => {
+    ctx.fillStyle = "#b9b3a2", ctx.fillRect(0, 0, width, height), ctx.strokeStyle = MARK_BLACK, ctx.lineWidth = 4, ctx.strokeRect(8, 8, width - 16, height - 16), drawText("GH-ARMS  TACTICAL ROBOTICS", 28, 22, 34, 700, MARK_BLACK), ctx.fillStyle = MARK_BLACK, ctx.fillRect(22, 54, width - 44, 3), drawText("MODEL", 19, 22, 80, 600, MARK_BLACK), drawText('K9-MK2 "WARDEN"', 26, 130, 80, 700, MARK_BLACK), drawText("SERIAL", 19, 22, 114, 600, MARK_BLACK), drawText("GH-K9-004177", 26, 130, 114, 700, MARK_BLACK), drawText("MASS", 19, 22, 148, 600, MARK_BLACK), drawText("31.4 kg", 26, 130, 148, 700, MARK_BLACK), drawText("IP67", 26, 300, 148, 700, MARK_BLACK), drawText("BUS", 19, 22, 182, 600, MARK_BLACK), drawText("58 V DC   40 A MAX", 26, 130, 182, 700, MARK_BLACK), drawText("MFD 2031-08   LOT 17   PROPERTY OF GH-ARMS", 16, 22, 210, 600, MARK_BLACK);
+  }), addCell("hv", 440, 200, (width, height) => {
+    ctx.fillStyle = MARK_YELLOW, ctx.fillRect(0, 0, width, height), ctx.strokeStyle = MARK_BLACK, ctx.lineWidth = 6, ctx.strokeRect(6, 6, width - 12, height - 12), drawWarning(84, 104, 120, MARK_YELLOW, MARK_BLACK), drawBolt(84, 112, 62, MARK_BLACK), drawText("DANGER", 50, 168, 52, 700, MARK_BLACK), drawText("HIGH VOLTAGE", 34, 168, 100, 700, MARK_BLACK), drawText("50 kV SHOCK HEAD", 22, 168, 138, 600, MARK_BLACK), drawText("KEEP CLEAR OF JAW", 22, 168, 166, 600, MARK_BLACK);
+  }), addCell("pinch", 400, 110, (width, height) => {
+    ctx.fillStyle = MARK_YELLOW, ctx.fillRect(0, 0, width, height), ctx.strokeStyle = MARK_BLACK, ctx.lineWidth = 5, ctx.strokeRect(5, 5, width - 10, height - 10), drawWarning(58, 58, 78, MARK_YELLOW, MARK_BLACK), drawText("!", 44, 49, 62, 700, MARK_BLACK), drawText("PINCH POINT", 34, 116, 40, 700, MARK_BLACK), drawText("KEEP HANDS CLEAR", 22, 116, 78, 600, MARK_BLACK);
+  }), addCell("hazard", 512, 56, (width, height) => drawStripes(width, height)), addCell("nostep", 250, 70, () => {
+    ctx.lineWidth = 5, ctx.strokeRect(4, 4, 242, 62), drawText("NO STEP", 44, 22, 37, 700, MARK_WHITE, 3);
+  }), addCell("lift", 240, 90, () => {
+    drawText("LIFT", 54, 76, 30, 700, MARK_WHITE, 4), drawText("HERE", 30, 80, 70, 700, MARK_WHITE, 6), ctx.lineWidth = 9, drawArrow(34, 82, 34, 12, 12);
+  }), addCell("chg", 330, 130, () => {
+    ctx.lineWidth = 5, ctx.beginPath(), ctx.arc(58, 64, 46, 0, TAU_DOG), ctx.stroke(), drawBolt(58, 64, 58, MARK_WHITE), drawText("CHARGE", 44, 122, 40, 700, MARK_WHITE, 2), drawText("58 V DC  20 A", 30, 124, 80, 700, MARK_WHITE), drawText("DC ONLY", 22, 124, 110, 600, MARK_WHITE, 3);
+  }), addCell("batt", 440, 120, () => {
+    drawText("BP-58", 66, 6, 38, 700, MARK_WHITE, 2), drawText("LI-ION  58 V  12.4 Ah  720 Wh", 24, 8, 84, 600, MARK_WHITE), drawText("GH-ARMS  \xB7  DO NOT CRUSH OR PUNCTURE", 17, 8, 108, 600, MARK_WHITE), ctx.lineWidth = 4, ctx.strokeRect(330, 10, 98, 52), ctx.fillRect(428, 26, 8, 20), drawText("+", 40, 366, 36, 700, MARK_WHITE);
+  }), addCell("laser", 400, 96, (width, height) => {
+    ctx.fillStyle = MARK_YELLOW, ctx.fillRect(0, 0, width, height), ctx.fillStyle = MARK_BLACK, ctx.fillRect(5, 5, width - 10, 30), drawText("CAUTION", 24, 150, 21, 700, MARK_YELLOW, 3), drawText("CLASS 1 LASER PRODUCT", 23, 12, 54, 700, MARK_BLACK), drawText("LIDAR 905 nm \xB7 IR ILLUMINATOR 850 nm", 16, 12, 80, 600, MARK_BLACK);
+  }), addCell("estop", 190, 190, (width, height) => {
+    ctx.fillStyle = MARK_YELLOW, ctx.beginPath(), ctx.arc(95, 95, 92, 0, TAU_DOG), ctx.fill(), ctx.fillStyle = MARK_BLACK, ctx.font = fontOf(24, 700), ctx.textAlign = "center";
+    let legend = "EMERGENCY STOP \xB7 EMERGENCY STOP \xB7 ";
+    for (let index = 0; index < legend.length; index++) {
+      let angle = index / legend.length * TAU_DOG;
+      ctx.save(), ctx.translate(95 + Math.sin(angle) * 72, 95 - Math.cos(angle) * 72), ctx.rotate(angle), ctx.fillText(legend[index], 0, 0), ctx.restore();
     }
-  }), c("belt", 300, 60, () => {
-    h("BELT TENSION  45 N", 26, 4, 20, 700, Kp), h("CHECK EVERY 200 H", 18, 4, 46, 600, Kp, 1);
-  }), c("torque", 240, 40, () => {
-    h("M5 \xB7 6.5 Nm \xB7 LOCTITE 243", 18, 4, 21, 600, Kp);
-  }), c("sn", 300, 44, () => {
-    h("SN GH-K9-004177", 28, 4, 23, 700, Kp, 1);
-  }), c("gh", 150, 110, () => {
-    n.lineWidth = 7, n.strokeRect(6, 6, 138, 98), h("GH", 72, 26, 58, 700, Bo);
-  }), c("ghEng", 300, 70, () => {
-    h("GH-ARMS", 54, 4, 38, 700, Kp, 4);
-  }), c("arrowFwd", 150, 70, () => {
-    n.lineWidth = 10, m(12, 35, 136, 35, 14);
-  }), c("fwd", 250, 70, () => {
-    h("FWD", 46, 6, 37, 700, Bo, 6), n.lineWidth = 9, m(130, 35, 240, 35, 12);
-  }), c("ant", 230, 54, () => {
-    h("ANT \xB7 2.4 / 5.8 GHz", 22, 4, 28, 600, Bo);
-  }), c("vent", 300, 54, () => {
-    h("HOT SURFACE", 30, 54, 28, 700, k2, 2), d(24, 28, 42, k2, to), h("!", 22, 19, 32, 700, to);
-  }), c("idx", 60, 60, () => {
-    n.fillStyle = Bo, n.beginPath(), n.moveTo(30, 6), n.lineTo(54, 54), n.lineTo(6, 54), n.closePath(), n.fill();
-  }), c("white", 48, 48, (g, b) => {
-    n.fillStyle = Bo, n.fillRect(0, 0, g, b);
-  }), c("redLine", 48, 48, (g, b) => {
-    n.fillStyle = At0, n.fillRect(0, 0, g, b);
-  }), c("yel", 48, 48, (g, b) => {
-    n.fillStyle = k2, n.fillRect(0, 0, g, b);
-  }), c("legFL", 150, 70, () => {
-    h("FL", 54, 8, 37, 700, Bo, 4);
-  }), c("legFR", 150, 70, () => {
-    h("FR", 54, 8, 37, 700, Bo, 4);
-  }), c("legHL", 150, 70, () => {
-    h("HL", 54, 8, 37, 700, Bo, 4);
-  }), c("legHR", 150, 70, () => {
-    h("HR", 54, 8, 37, 700, Bo, 4);
-  }), c("cam", 260, 44, () => {
-    h("STEREO \xB7 IR \xB7 LIDAR", 22, 4, 23, 600, Kp, 1);
-  }), c("skid", 380, 60, () => {
-    h("SKID PLATE  \xB7  REPLACE AT WEAR MARK", 19, 4, 20, 600, Kp), n.fillStyle = Kp, n.fillRect(4, 40, 360, 4);
-  }), c("qr", 120, 120, (g, b) => {
-    n.fillStyle = Bo, n.fillRect(0, 0, g, b);
-    let v = Re(5);
-    n.fillStyle = to;
-    for (let y = 0; y < 12; y++) for (let M = 0; M < 12; M++) v() < 0.48 && n.fillRect(12 + M * 8, 12 + y * 8, 8, 8);
-    for (let [y, M] of [[12, 12], [76, 12], [12, 76]]) n.fillStyle = to, n.fillRect(y, M, 32, 32), n.fillStyle = Bo, n.fillRect(y + 6, M + 6, 20, 20), n.fillStyle = to, n.fillRect(y + 11, M + 11, 10, 10);
+  }), addCell("belt", 300, 60, () => {
+    drawText("BELT TENSION  45 N", 26, 4, 20, 700, MARK_GREY), drawText("CHECK EVERY 200 H", 18, 4, 46, 600, MARK_GREY, 1);
+  }), addCell("torque", 240, 40, () => {
+    drawText("M5 \xB7 6.5 Nm \xB7 LOCTITE 243", 18, 4, 21, 600, MARK_GREY);
+  }), addCell("sn", 300, 44, () => {
+    drawText("SN GH-K9-004177", 28, 4, 23, 700, MARK_GREY, 1);
+  }), addCell("gh", 150, 110, () => {
+    ctx.lineWidth = 7, ctx.strokeRect(6, 6, 138, 98), drawText("GH", 72, 26, 58, 700, MARK_WHITE);
+  }), addCell("ghEng", 300, 70, () => {
+    drawText("GH-ARMS", 54, 4, 38, 700, MARK_GREY, 4);
+  }), addCell("arrowFwd", 150, 70, () => {
+    ctx.lineWidth = 10, drawArrow(12, 35, 136, 35, 14);
+  }), addCell("fwd", 250, 70, () => {
+    drawText("FWD", 46, 6, 37, 700, MARK_WHITE, 6), ctx.lineWidth = 9, drawArrow(130, 35, 240, 35, 12);
+  }), addCell("ant", 230, 54, () => {
+    drawText("ANT \xB7 2.4 / 5.8 GHz", 22, 4, 28, 600, MARK_WHITE);
+  }), addCell("vent", 300, 54, () => {
+    drawText("HOT SURFACE", 30, 54, 28, 700, MARK_YELLOW, 2), drawWarning(24, 28, 42, MARK_YELLOW, MARK_BLACK), drawText("!", 22, 19, 32, 700, MARK_BLACK);
+  }), addCell("idx", 60, 60, () => {
+    ctx.fillStyle = MARK_WHITE, ctx.beginPath(), ctx.moveTo(30, 6), ctx.lineTo(54, 54), ctx.lineTo(6, 54), ctx.closePath(), ctx.fill();
+  }), addCell("white", 48, 48, (width, height) => {
+    ctx.fillStyle = MARK_WHITE, ctx.fillRect(0, 0, width, height);
+  }), addCell("redLine", 48, 48, (width, height) => {
+    ctx.fillStyle = MARK_RED, ctx.fillRect(0, 0, width, height);
+  }), addCell("yel", 48, 48, (width, height) => {
+    ctx.fillStyle = MARK_YELLOW, ctx.fillRect(0, 0, width, height);
+  }), addCell("legFL", 150, 70, () => {
+    drawText("FL", 54, 8, 37, 700, MARK_WHITE, 4);
+  }), addCell("legFR", 150, 70, () => {
+    drawText("FR", 54, 8, 37, 700, MARK_WHITE, 4);
+  }), addCell("legHL", 150, 70, () => {
+    drawText("HL", 54, 8, 37, 700, MARK_WHITE, 4);
+  }), addCell("legHR", 150, 70, () => {
+    drawText("HR", 54, 8, 37, 700, MARK_WHITE, 4);
+  }), addCell("cam", 260, 44, () => {
+    drawText("STEREO \xB7 IR \xB7 LIDAR", 22, 4, 23, 600, MARK_GREY, 1);
+  }), addCell("skid", 380, 60, () => {
+    drawText("SKID PLATE  \xB7  REPLACE AT WEAR MARK", 19, 4, 20, 600, MARK_GREY), ctx.fillStyle = MARK_GREY, ctx.fillRect(4, 40, 360, 4);
+  }), addCell("qr", 120, 120, (width, height) => {
+    ctx.fillStyle = MARK_WHITE, ctx.fillRect(0, 0, width, height);
+    let rng = seededRng(5);
+    ctx.fillStyle = MARK_BLACK;
+    for (let row = 0; row < 12; row++) for (let col = 0; col < 12; col++) rng() < 0.48 && ctx.fillRect(12 + col * 8, 12 + row * 8, 8, 8);
+    for (let [px, py] of [[12, 12], [76, 12], [12, 76]]) ctx.fillStyle = MARK_BLACK, ctx.fillRect(px, py, 32, 32), ctx.fillStyle = MARK_WHITE, ctx.fillRect(px + 6, py + 6, 20, 20), ctx.fillStyle = MARK_BLACK, ctx.fillRect(px + 11, py + 11, 10, 10);
   });
-  let x = new THREE.CanvasTexture(s);
-  return x.anisotropy = 8, x.colorSpace = THREE.SRGBColorSpace, x.channel = 1, x.wrapS = x.wrapT = THREE.ClampToEdgeWrapping, x.premultiplyAlpha = true, { tex: x, cells: e };
+  let texture = new THREE.CanvasTexture(canvas);
+  return texture.anisotropy = 8, texture.colorSpace = THREE.SRGBColorSpace, texture.channel = 1, texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping, texture.premultiplyAlpha = true, { tex: texture, cells: cells };
 }
-function f7() {
-  if (c7) return c7;
-  const o = typeof performance !== 'undefined' ? performance.now() : 0;
-  const s = fC ? makeNodeFlatTex(128, 128, 128, false) : _t0();
-  const i = fC ? makeNodeFlatTex(128, 64, 128, false) : Rt0();
-  const r = kt0();
-  const marksTex = r.tex || makeNodeFlatTex(0, 0, 0, true);
-  if (!r.tex) marksTex.image.data.fill(0);
-  c7 = {
-    detail: s,
-    mask: i,
+function dogTextures() {
+  if (dogTextureCache) return dogTextureCache;
+  const startMs = typeof performance !== 'undefined' ? performance.now() : 0;
+  const detail = DOG_HEADLESS ? makeNodeFlatTex(128, 128, 128, false) : dogDetailTexture();
+  const mask = DOG_HEADLESS ? makeNodeFlatTex(128, 64, 128, false) : dogMaskTexture();
+  const atlas = dogMarkingAtlas();
+  const marksTex = atlas.tex || makeNodeFlatTex(0, 0, 0, true);
+  if (!atlas.tex) marksTex.image.data.fill(0);
+  dogTextureCache = {
+    detail: detail,
+    mask: mask,
     marks: marksTex,
-    cells: r.cells,
+    cells: atlas.cells,
     parts: [0, 0, 0],
-    ms: (typeof performance !== 'undefined' ? performance.now() : 0) - o,
+    ms: (typeof performance !== 'undefined' ? performance.now() : 0) - startMs,
     bytes: 0,
   };
-  return c7;
+  return dogTextureCache;
 }
-var wi = (o2, t, e = {}) => us(o2, t, { b: 0.8, cs: 2, ...e }), j5 = (o2, t, e = {}) => si(o2, t, { b: 0.8, cs: 2, ...e }), d7 = (o2, t, e = {}) => jc(o2, t, { b: 0.8, cs: 2, ...e }), $5 = (o2, t, e = 0, s = 0, n = 0) => [[s - o2 / 2, n - t / 2, e], [s + o2 / 2, n - t / 2, e], [s + o2 / 2, n + t / 2, e], [s - o2 / 2, n + t / 2, e]], uC = (o2, t, e = 0, s = 0, n = 0) => Array.from({ length: o2 }, (i, a) => [s + Math.cos(e + a / o2 * Pn) * t, n + Math.sin(e + a / o2 * Pn) * t]), dC = (o2, t, e) => o2 < t ? t : o2 > e ? e : o2, pC = (o2, t, e) => {
-  let s = dC((e - o2) / (t - o2), 0, 1);
-  return s * s * (3 - 2 * s);
+var dogSidePlate = (points, depth, options = {}) => sidePlate(points, depth, { b: 0.8, cs: 2, ...options }), dogFrontPlate = (points, depth, options = {}) => frontPlate(points, depth, { b: 0.8, cs: 2, ...options }), dogTopPlate = (points, depth, options = {}) => topPlate(points, depth, { b: 0.8, cs: 2, ...options }), dogRectPoints = (width, height, radius = 0, cx = 0, cy = 0) => [[cx - width / 2, cy - height / 2, radius], [cx + width / 2, cy - height / 2, radius], [cx + width / 2, cy + height / 2, radius], [cx - width / 2, cy + height / 2, radius]], dogCirclePoints = (count, radius, phase = 0, cx = 0, cy = 0) => Array.from({ length: count }, (unused, index) => [cx + Math.cos(phase + index / count * FULL_TURN) * radius, cy + Math.sin(phase + index / count * FULL_TURN) * radius]), clampRange = (value, min, max) => value < min ? min : value > max ? max : value, smoothstepDog = (edge0, edge1, x) => {
+  let ratio = clampRange((x - edge0) / (edge1 - edge0), 0, 1);
+  return ratio * ratio * (3 - 2 * ratio);
 };
-function Nn(o2, t, e, s = {}) {
-  return _c(cn(o2, { seg: 16, ...s }), t, e);
+function aimedLathe(profile, axis, position, options = {}) {
+  return aimAlong(latheMesh(profile, { seg: 16, ...options }), axis, position);
 }
-function h1(o2, t, e, s, n, i = {}) {
-  let a = i.c ?? Math.min(1.2, o2 * 0.12), r = i.cap0 !== false, l = i.cap1 !== false, c = [];
-  return r && c.push([t, i.bore || 0]), c.push([t, o2 - a], [t + a, o2, 1], [e - a, o2], [e, o2 - a, 1]), l && c.push([e, i.bore || 0]), Nn(c, s, n, i);
+function chamferRod(radius, from, to, axis, position, options = {}) {
+  let chamfer = options.c ?? Math.min(1.2, radius * 0.12), cap0 = options.cap0 !== false, cap1 = options.cap1 !== false, profile = [];
+  return cap0 && profile.push([from, options.bore || 0]), profile.push([from, radius - chamfer], [from + chamfer, radius, 1], [to - chamfer, radius], [to, radius - chamfer, 1]), cap1 && profile.push([to, options.bore || 0]), aimedLathe(profile, axis, position, options);
 }
-function Ct0(o2, t = {}) {
-  let e = o2.length, s = o2[0].length, n = t.closed !== false, i = Math.cos((t.crease ?? 34) * Hs), a = n ? s : s - 1, r = new Float32Array((e - 1) * a * 3), l = 0, c = 0, h = 0;
-  for (let x of o2) for (let g of x) l += g[0], c += g[1], h += g[2];
-  l /= e * s, c /= e * s, h /= e * s;
-  let f = 0;
-  for (let x = 0; x < e - 1; x++) for (let g = 0; g < a; g++) {
-    let b = o2[x][g], v = o2[x][(g + 1) % s], y = o2[x + 1][(g + 1) % s], M = o2[x + 1][g], w = y[0] - b[0], T = y[1] - b[1], S = y[2] - b[2], E = M[0] - v[0], _ = M[1] - v[1], R = M[2] - v[2], C = T * R - S * _, L = S * E - w * R, A = w * _ - T * E, O = Math.hypot(C, L, A) || 1;
-    C /= O, L /= O, A /= O;
-    let H = (x * a + g) * 3;
-    r[H] = C, r[H + 1] = L, r[H + 2] = A, f += C * ((b[0] + y[0]) / 2 - l) + L * ((b[1] + y[1]) / 2 - c) + A * ((b[2] + y[2]) / 2 - h);
+function skinRings(rings, options = {}) {
+  let ringCount = rings.length, pointCount = rings[0].length, closed = options.closed !== false, creaseCos = Math.cos((options.crease ?? 34) * DEG), columns = closed ? pointCount : pointCount - 1, faceNormals = new Float32Array((ringCount - 1) * columns * 3), centerX = 0, centerY = 0, centerZ = 0;
+  for (let ring of rings) for (let point of ring) centerX += point[0], centerY += point[1], centerZ += point[2];
+  centerX /= ringCount * pointCount, centerY /= ringCount * pointCount, centerZ /= ringCount * pointCount;
+  let winding = 0;
+  for (let x = 0; x < ringCount - 1; x++) for (let g = 0; g < columns; g++) {
+    let p0 = rings[x][g], p1 = rings[x][(g + 1) % pointCount], p2 = rings[x + 1][(g + 1) % pointCount], p3 = rings[x + 1][g], d1x = p2[0] - p0[0], d1y = p2[1] - p0[1], d1z = p2[2] - p0[2], d2x = p3[0] - p1[0], d2y = p3[1] - p1[1], d2z = p3[2] - p1[2], nx = d1y * d2z - d1z * d2y, ny = d1z * d2x - d1x * d2z, nz = d1x * d2y - d1y * d2x, length = Math.hypot(nx, ny, nz) || 1;
+    nx /= length, ny /= length, nz /= length;
+    let offset = (x * columns + g) * 3;
+    faceNormals[offset] = nx, faceNormals[offset + 1] = ny, faceNormals[offset + 2] = nz, winding += nx * ((p0[0] + p2[0]) / 2 - centerX) + ny * ((p0[1] + p2[1]) / 2 - centerY) + nz * ((p0[2] + p2[2]) / 2 - centerZ);
   }
-  let u = t.flip != null ? t.flip : f < 0, d = u ? -1 : 1, m = new $c(), p = (x, g, b, v) => {
-    let y = (b * a + v) * 3, M = r[y], w = r[y + 1], T = r[y + 2], S = 0, E = 0, _ = 0;
-    for (let C = -1; C <= 0; C++) for (let L = -1; L <= 0; L++) {
-      let A = x + C, O = g + L;
-      if (A < 0 || A >= e - 1) continue;
-      if (n) O = (O + a) % a;
-      else if (O < 0 || O >= a) continue;
-      let H = (A * a + O) * 3;
-      r[H] * M + r[H + 1] * w + r[H + 2] * T > i && (S += r[H], E += r[H + 1], _ += r[H + 2]);
+  let flip = options.flip != null ? options.flip : winding < 0, sign = flip ? -1 : 1, builder = new TriBuilder(), vertexNormal = (ringIndex, column, faceRing, faceCol) => {
+    let offset = (faceRing * columns + faceCol) * 3, nx = faceNormals[offset], ny = faceNormals[offset + 1], nz = faceNormals[offset + 2], sumX = 0, sumY = 0, sumZ = 0;
+    for (let dr = -1; dr <= 0; dr++) for (let dc = -1; dc <= 0; dc++) {
+      let ring = ringIndex + dr, col = column + dc;
+      if (ring < 0 || ring >= ringCount - 1) continue;
+      if (closed) col = (col + columns) % columns;
+      else if (col < 0 || col >= columns) continue;
+      let other = (ring * columns + col) * 3;
+      faceNormals[other] * nx + faceNormals[other + 1] * ny + faceNormals[other + 2] * nz > creaseCos && (sumX += faceNormals[other], sumY += faceNormals[other + 1], sumZ += faceNormals[other + 2]);
     }
-    let R = Math.hypot(S, E, _) || 1;
-    return [S / R * d, E / R * d, _ / R * d];
+    let length = Math.hypot(sumX, sumY, sumZ) || 1;
+    return [sumX / length * sign, sumY / length * sign, sumZ / length * sign];
   };
-  for (let x = 0; x < e - 1; x++) for (let g = 0; g < a; g++) {
-    let b = (g + 1) % s, v = o2[x][g], y = o2[x][b], M = o2[x + 1][b], w = o2[x + 1][g], T = v[3] && w[3] || t.flagRing && t.flagRing(x) ? 2 : 1, S = [p(x, g, x, g), p(x, g + 1, x, g), p(x + 1, g + 1, x, g), p(x + 1, g, x, g)];
-    u ? m.quad(v, w, M, y, [S[0], S[3], S[2], S[1]], null, T) : m.quad(v, y, M, w, S, null, T);
+  for (let ring = 0; ring < ringCount - 1; ring++) for (let column = 0; column < columns; column++) {
+    let next = (column + 1) % pointCount, p0 = rings[ring][column], p1 = rings[ring][next], p2 = rings[ring + 1][next], p3 = rings[ring + 1][column], shade = p0[3] && p3[3] || options.flagRing && options.flagRing(ring) ? 2 : 1, normals = [vertexNormal(ring, column, ring, column), vertexNormal(ring, column + 1, ring, column), vertexNormal(ring + 1, column + 1, ring, column), vertexNormal(ring + 1, column, ring, column)];
+    flip ? builder.quad(p0, p3, p2, p1, [normals[0], normals[3], normals[2], normals[1]], null, shade) : builder.quad(p0, p1, p2, p3, normals, null, shade);
   }
-  for (let [x, g, b] of [[t.capA, o2[0], o2[1]], [t.capB, o2[e - 1], o2[e - 2]]]) {
-    if (!x) continue;
-    let v = [0, 0, 0], y = [0, 0, 0];
-    for (let M = 0; M < s; M++) for (let w = 0; w < 3; w++) v[w] += g[M][w] / s, y[w] += b[M][w] / s;
-    for (let M = 0; M < s; M++) {
-      let w = g[M], T = g[(M + 1) % s], S = w[0] - v[0], E = w[1] - v[1], _ = w[2] - v[2], R = T[0] - v[0], C = T[1] - v[1], L = T[2] - v[2], A = E * L - _ * C, O = _ * R - S * L, H = S * C - E * R;
-      A * (v[0] - y[0]) + O * (v[1] - y[1]) + H * (v[2] - y[2]) >= 0 ? m.tri(v, w, T) : m.tri(v, T, w);
+  for (let [enabled, ring, neighbor] of [[options.capA, rings[0], rings[1]], [options.capB, rings[ringCount - 1], rings[ringCount - 2]]]) {
+    if (!enabled) continue;
+    let center = [0, 0, 0], neighborCenter = [0, 0, 0];
+    for (let index = 0; index < pointCount; index++) for (let point = 0; point < 3; point++) center[point] += ring[index][point] / pointCount, neighborCenter[point] += neighbor[index][point] / pointCount;
+    for (let index = 0; index < pointCount; index++) {
+      let point = ring[index], pointB = ring[(index + 1) % pointCount], ax = point[0] - center[0], ay = point[1] - center[1], az = point[2] - center[2], bx = pointB[0] - center[0], by = pointB[1] - center[1], bz = pointB[2] - center[2], nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+      nx * (center[0] - neighborCenter[0]) + ny * (center[1] - neighborCenter[1]) + nz * (center[2] - neighborCenter[2]) >= 0 ? builder.tri(center, point, pointB) : builder.tri(center, pointB, point);
     }
   }
-  return m.geo();
+  return builder.geo();
 }
-var Z5 = (o2, t) => Ct0(o2.map((e) => e.map((s) => [s[0], s[1], -s[2], s[3]])), t);
-function ya(o2, t, e, s, n = "xy", i = 0, a = 0, r = null) {
-  let l = o2 / 2, c = t / 2, h = r || [e, e, e, e];
-  return [[l, c - h[0], 1], [l - h[0], c, 0], [-l + h[1], c, 1], [-l, c - h[1], 0], [-l, -c + h[2], 1], [-l + h[2], -c, 0], [l - h[3], -c, 1], [l, -c + h[3], 0]].map((u) => {
-    let d = i + u[0], m = a + u[1];
-    return n === "xy" ? [d, m, s, u[2]] : n === "xu" ? [d, s, m, u[2]] : [s, m, d, u[2]];
+var skinRingsForward = (rings, options) => skinRings(rings.map((ring) => ring.map((point) => [point[0], point[1], -point[2], point[3]])), options);
+function chamferRectRing(width, height, corner, depth, plane = "xy", centerX = 0, centerY = 0, radii = null) {
+  let halfW = width / 2, halfH = height / 2, r4 = radii || [corner, corner, corner, corner];
+  return [[halfW, halfH - r4[0], 1], [halfW - r4[0], halfH, 0], [-halfW + r4[1], halfH, 1], [-halfW, halfH - r4[1], 0], [-halfW, -halfH + r4[2], 1], [-halfW + r4[2], -halfH, 0], [halfW - r4[3], -halfH, 1], [halfW, -halfH + r4[3], 0]].map((point) => {
+    let px = centerX + point[0], py = centerY + point[1];
+    return plane === "xy" ? [px, py, depth, point[2]] : plane === "xu" ? [px, depth, py, point[2]] : [depth, py, px, point[2]];
   });
 }
-function X4(o2, t = 6, e = {}) {
-  let s = e.c ?? 1.6, n = e.half || 0, i = o2.length, a = Math.sign(o2[i - 1].u - o2[0].u) || 1, r = (u, d, m) => {
-    let p = n ? u.P.map((E) => [E[0] * n, E[1]]) : [...u.P.map((E) => [E[0], E[1]]), ...u.P.slice().reverse().map((E) => [-E[0], E[1]])];
-    n < 0 && p.reverse();
-    let x = p.length, g = u.t ?? t, b = [];
-    for (let E = 0; E < x; E++) {
-      let _ = p[Math.max(0, E - 1)], R = p[Math.max(0, E - 1) + 1], C = p[Math.min(x - 2, E)], L = p[Math.min(x - 2, E) + 1], A = -(R[1] - _[1]), O = R[0] - _[0], H = -(L[1] - C[1]), F = L[0] - C[0], P = Math.hypot(A, O) || 1, z = Math.hypot(H, F) || 1;
-      A /= P, O /= P, H /= z, F /= z;
-      let k = A + H, I = O + F, G = Math.hypot(k, I) || 1;
-      k /= G, I /= G;
-      let K = g / Math.max(0.5, k * A + I * O);
-      b.push([p[E][0] + k * K, p[E][1] + I * K]);
+function shellPlate(stations, thickness = 6, options = {}) {
+  let chamfer = options.c ?? 1.6, half = options.half || 0, count = stations.length, direction = Math.sign(stations[count - 1].u - stations[0].u) || 1, crossSection = (station, along, inset) => {
+    let outline = half ? station.P.map((point) => [point[0] * half, point[1]]) : [...station.P.map((point) => [point[0], point[1]]), ...station.P.slice().reverse().map((point) => [-point[0], point[1]])];
+    half < 0 && outline.reverse();
+    let size = outline.length, wall = station.t ?? thickness, inner = [];
+    for (let index = 0; index < size; index++) {
+      let prevA = outline[Math.max(0, index - 1)], prevB = outline[Math.max(0, index - 1) + 1], nextA = outline[Math.min(size - 2, index)], nextB = outline[Math.min(size - 2, index) + 1], n0x = -(prevB[1] - prevA[1]), n0y = prevB[0] - prevA[0], n1x = -(nextB[1] - nextA[1]), n1y = nextB[0] - nextA[0], len0 = Math.hypot(n0x, n0y) || 1, len1 = Math.hypot(n1x, n1y) || 1;
+      n0x /= len0, n0y /= len0, n1x /= len1, n1y /= len1;
+      let sumX = n0x + n1x, sumY = n0y + n1y, sumLength = Math.hypot(sumX, sumY) || 1;
+      sumX /= sumLength, sumY /= sumLength;
+      let miter = wall / Math.max(0.5, sumX * n0x + sumY * n0y);
+      inner.push([outline[index][0] + sumX * miter, outline[index][1] + sumY * miter]);
     }
-    if (m) for (let E = 0; E < x; E++) {
-      let _ = b[E][0] - p[E][0], R = b[E][1] - p[E][1], C = Math.hypot(_, R) || 1;
-      p[E] = [p[E][0] + _ / C * m, p[E][1] + R / C * m], b[E] = [b[E][0] - _ / C * m * 0.5, b[E][1] - R / C * m * 0.5];
+    if (inset) for (let index = 0; index < size; index++) {
+      let dirX = inner[index][0] - outline[index][0], dirY = inner[index][1] - outline[index][1], length = Math.hypot(dirX, dirY) || 1;
+      outline[index] = [outline[index][0] + dirX / length * inset, outline[index][1] + dirY / length * inset], inner[index] = [inner[index][0] - dirX / length * inset * 0.5, inner[index][1] - dirY / length * inset * 0.5];
     }
-    let v = (E, _, R) => {
-      let C = _[0] - E[0], L = _[1] - E[1], A = Math.hypot(C, L) || 1;
-      return [E[0] + C / A * R, E[1] + L / A * R];
-    }, y = v(p[0], p[1], s), M = v(p[0], b[0], s), w = v(p[x - 1], p[x - 2], s), T = v(p[x - 1], b[x - 1], s), S = [];
-    S.push([M[0], M[1], d, 1], [y[0], y[1], d, 0]);
-    for (let E = 1; E < x - 1; E++) S.push([p[E][0], p[E][1], d, 0]);
-    S.push([w[0], w[1], d, 1], [T[0], T[1], d, 1]);
-    for (let E = x - 1; E >= 0; E--) S.push([b[E][0], b[E][1], d, E === 0 ? 1 : 0]);
-    return S.m = x, S;
-  }, l = [r(o2[0], o2[0].u, s)];
-  for (let u = 0; u < i; u++) l.push(r(o2[u], u === 0 ? o2[0].u + a * s : u === i - 1 ? o2[u].u - a * s : o2[u].u, 0));
-  l.push(r(o2[i - 1], o2[i - 1].u, s));
-  let c = l.length, h = Z5(l, { crease: e.crease ?? 30, flip: a > 0, flagRing: (u) => u === 0 || u === c - 2 }), f = new $c();
-  for (let [u, d] of [[l[0], -a], [l[c - 1], a]]) {
-    let m = u.m, p = u.length, x = u.slice(0, m + 2), g = [u[p - 1]];
-    for (let y = 0; y < m; y++) g.push(u[p - 1 - y]);
-    g.push(u[m + 2]);
-    let b = (y) => [y[0], y[1], -y[2]], v = [[0, 0, -d], [0, 0, -d], [0, 0, -d], [0, 0, -d]];
-    for (let y = 0; y < m + 1; y++) {
-      let M = b(x[y]), w = b(x[y + 1]), T = b(g[y + 1]), S = b(g[y]), E = w[0] - M[0], _ = w[1] - M[1], R = S[0] - M[0], C = S[1] - M[1];
-      E * C - _ * R > 0 == -d > 0 ? f.quad(M, w, T, S, v, null, 1) : f.quad(M, S, T, w, v, null, 1);
+    let moveToward = (from, to, distance) => {
+      let dirX = to[0] - from[0], dirY = to[1] - from[1], length = Math.hypot(dirX, dirY) || 1;
+      return [from[0] + dirX / length * distance, from[1] + dirY / length * distance];
+    }, outerA = moveToward(outline[0], outline[1], chamfer), innerA = moveToward(outline[0], inner[0], chamfer), outerB = moveToward(outline[size - 1], outline[size - 2], chamfer), innerB = moveToward(outline[size - 1], inner[size - 1], chamfer), ring = [];
+    ring.push([innerA[0], innerA[1], along, 1], [outerA[0], outerA[1], along, 0]);
+    for (let index = 1; index < size - 1; index++) ring.push([outline[index][0], outline[index][1], along, 0]);
+    ring.push([outerB[0], outerB[1], along, 1], [innerB[0], innerB[1], along, 1]);
+    for (let index = size - 1; index >= 0; index--) ring.push([inner[index][0], inner[index][1], along, index === 0 ? 1 : 0]);
+    return ring.m = size, ring;
+  }, rings = [crossSection(stations[0], stations[0].u, chamfer)];
+  for (let station = 0; station < count; station++) rings.push(crossSection(stations[station], station === 0 ? stations[0].u + direction * chamfer : station === count - 1 ? stations[station].u - direction * chamfer : stations[station].u, 0));
+  rings.push(crossSection(stations[count - 1], stations[count - 1].u, chamfer));
+  let ringCount = rings.length, outside = skinRingsForward(rings, { crease: options.crease ?? 30, flip: direction > 0, flagRing: (station) => station === 0 || station === ringCount - 2 }), builder = new TriBuilder();
+  for (let [ring, facing] of [[rings[0], -direction], [rings[ringCount - 1], direction]]) {
+    let half = ring.m, size = ring.length, front = ring.slice(0, half + 2), back = [ring[size - 1]];
+    for (let index = 0; index < half; index++) back.push(ring[size - 1 - index]);
+    back.push(ring[half + 2]);
+    let flipZ = (index) => [index[0], index[1], -index[2]], normals = [[0, 0, -facing], [0, 0, -facing], [0, 0, -facing], [0, 0, -facing]];
+    for (let index = 0; index < half + 1; index++) {
+      let p0 = flipZ(front[index]), p1 = flipZ(front[index + 1]), p2 = flipZ(back[index + 1]), p3 = flipZ(back[index]), e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e2x = p3[0] - p0[0], e2y = p3[1] - p0[1];
+      e1x * e2y - e1y * e2x > 0 == -facing > 0 ? builder.quad(p0, p1, p2, p3, normals, null, 1) : builder.quad(p0, p3, p2, p1, normals, null, 1);
     }
   }
-  return [h, f.geo()];
+  return [outside, builder.geo()];
 }
-function p7(o2, t, e, s, n, i, a = 8) {
-  let r = s - o2, l = n - t, c = Math.hypot(r, l), h = Math.atan2(l, r), f = Math.acos(dC((e - i) / c, -1, 1)), u = [];
-  for (let m = 0; m <= a; m++) {
-    let p = h + f + (Pn - 2 * f) * m / a;
-    u.push([o2 + Math.cos(p) * e, t + Math.sin(p) * e]);
+function beltOutline(x0, y0, r0, x1, y1, r1, segments = 8) {
+  let spanX = x1 - x0, spanY = y1 - y0, distance = Math.hypot(spanX, spanY), angle = Math.atan2(spanY, spanX), tangent = Math.acos(clampRange((r0 - r1) / distance, -1, 1)), points = [];
+  for (let index = 0; index <= segments; index++) {
+    let theta = angle + tangent + (FULL_TURN - 2 * tangent) * index / segments;
+    points.push([x0 + Math.cos(theta) * r0, y0 + Math.sin(theta) * r0]);
   }
-  let d = Math.max(2, Math.round(a * 0.75));
-  for (let m = 0; m <= d; m++) {
-    let p = h - f + 2 * f * m / d;
-    u.push([s + Math.cos(p) * i, n + Math.sin(p) * i]);
+  let endSegments = Math.max(2, Math.round(segments * 0.75));
+  for (let index = 0; index <= endSegments; index++) {
+    let theta = angle - tangent + 2 * tangent * index / endSegments;
+    points.push([x1 + Math.cos(theta) * r1, y1 + Math.sin(theta) * r1]);
   }
-  return u;
+  return points;
 }
-function xB(o2 = 5, t = 2.2, e = 0.3) {
-  let s = o2 / 2 / Math.cos(Math.PI / 6), n = new $c(), i = [0, 0, t];
-  for (let a = 0; a < 6; a++) {
-    let r = e + a / 6 * Pn, l = e + (a + 1) / 6 * Pn, c = [Math.cos(r) * s, Math.sin(r) * s, 0], h = [Math.cos(l) * s, Math.sin(l) * s, 0], f = [c[0] * 0.9, c[1] * 0.9, t], u = [h[0] * 0.9, h[1] * 0.9, t];
-    n.quad(c, h, u, f, null, null, 2), n.tri(i, f, u, null, null, 1);
+function hexHead(flats = 5, height = 2.2, rotation = 0.3) {
+  let radius = flats / 2 / Math.cos(Math.PI / 6), builder = new TriBuilder(), apex = [0, 0, height];
+  for (let index = 0; index < 6; index++) {
+    let angleA = rotation + index / 6 * FULL_TURN, angleB = rotation + (index + 1) / 6 * FULL_TURN, baseA = [Math.cos(angleA) * radius, Math.sin(angleA) * radius, 0], baseB = [Math.cos(angleB) * radius, Math.sin(angleB) * radius, 0], topA = [baseA[0] * 0.9, baseA[1] * 0.9, height], topB = [baseB[0] * 0.9, baseB[1] * 0.9, height];
+    builder.quad(baseA, baseB, topB, topA, null, null, 2), builder.tri(apex, topA, topB, null, null, 1);
   }
-  return n.geo();
+  return builder.geo();
 }
-var Pt0 = (o2) => {
-  let t = new THREE.Color(o2);
-  return [t.r, t.g, t.b];
-}, ar = (o2, t, e, s = {}) => ({ c: Pt0(o2), m: t, r: e, nrm: 0.3, weave: 0, wear: 0.05, edge: 0.5, dust: 0.25, paint: 0, team: 0, ...s }), bB = { armor: ar(16777215, 0, 0.5, { nrm: 0.34, paint: 1, wear: 0.05, edge: 0.36, dust: 0.14 }), armorDk: ar(10132122, 0, 0.56, { nrm: 0.34, paint: 1, wear: 0.05, edge: 0.36, dust: 0.16 }), frame: ar(4540235, 0.72, 0.46, { nrm: 0.16, wear: 0.02, edge: 0.24, dust: 0.16 }), frameDk: ar(3750461, 0.6, 0.55, { nrm: 0.2, wear: 0.03, edge: 0.5, dust: 0.3 }), metal: ar(11843256, 1, 0.33, { nrm: 0.1, wear: 0, edge: 0.25, dust: 0.1 }), steel: ar(7303540, 0.95, 0.38, { nrm: 0.14, wear: 0.02, edge: 0.4, dust: 0.12 }), oxide: ar(4276804, 0.85, 0.44, { nrm: 0.14, wear: 0.04, edge: 0.4, dust: 0.1 }), carbon: ar(4013633, 0.3, 0.3, { nrm: 0, weave: 1, wear: 0.02, edge: 0.3, dust: 0.14 }), rubber: ar(3750202, 0, 0.9, { nrm: 0.8, wear: 0, edge: 0, dust: 0.3 }), sleeve: ar(3947582, 0, 0.78, { nrm: 0.7, wear: 0, edge: 0, dust: 0.2 }), hv: ar(13081118, 0, 0.55, { nrm: 0.3, wear: 0, edge: 0, dust: 0.3 }), poly: ar(4342598, 0, 0.62, { nrm: 0.4, wear: 0.03, edge: 0.3, dust: 0.18 }), glass: ar(3816770, 0, 0.06, { nrm: 0, wear: 0, edge: 0, dust: 0.08 }), coat: ar(5913190, 0.6, 0.08, { nrm: 0, wear: 0, edge: 0, dust: 0.05 }), ceramic: ar(14276300, 0, 0.28, { nrm: 0.1, wear: 0, edge: 0, dust: 0.35 }), brass: ar(12159548, 1, 0.3, { nrm: 0.1, wear: 0, edge: 0.2, dust: 0.15 }), tungsten: ar(9277331, 1, 0.26, { nrm: 0.1, wear: 0, edge: 0.2, dust: 0.05 }), red: ar(11871772, 0, 0.45, { nrm: 0.2, wear: 0.04, edge: 0.5, dust: 0.2 }), lamp: ar(5790044, 0, 0.35, { nrm: 0, wear: 0, edge: 0, dust: 0.05 }), stripe: ar(16777215, 0, 0.5, { nrm: 0.34, paint: 1, wear: 0.1, edge: 0.5, dust: 0.14, team: 1 }) }, Cf = (o2, t) => ({ ...bB[o2], ...t }), nv = 16, Da = class {
-  constructor(t) {
-    this.name = t, this.n = 0, this.cap = 0, this.pos = this.nrm = this.col = this.uv = this.uv1 = this.at = null, this.grow(3e3);
+var hexToRgbArray = (hex) => {
+  let color = new THREE.Color(hex);
+  return [color.r, color.g, color.b];
+}, makeLook = (hex, color, rough, extra = {}) => ({ c: hexToRgbArray(hex), m: color, r: rough, nrm: 0.3, weave: 0, wear: 0.05, edge: 0.5, dust: 0.25, paint: 0, team: 0, ...extra }), LOOKS = { armor: makeLook(16777215, 0, 0.5, { nrm: 0.34, paint: 1, wear: 0.05, edge: 0.36, dust: 0.14 }), armorDk: makeLook(10132122, 0, 0.56, { nrm: 0.34, paint: 1, wear: 0.05, edge: 0.36, dust: 0.16 }), frame: makeLook(4540235, 0.72, 0.46, { nrm: 0.16, wear: 0.02, edge: 0.24, dust: 0.16 }), frameDk: makeLook(3750461, 0.6, 0.55, { nrm: 0.2, wear: 0.03, edge: 0.5, dust: 0.3 }), metal: makeLook(11843256, 1, 0.33, { nrm: 0.1, wear: 0, edge: 0.25, dust: 0.1 }), steel: makeLook(7303540, 0.95, 0.38, { nrm: 0.14, wear: 0.02, edge: 0.4, dust: 0.12 }), oxide: makeLook(4276804, 0.85, 0.44, { nrm: 0.14, wear: 0.04, edge: 0.4, dust: 0.1 }), carbon: makeLook(4013633, 0.3, 0.3, { nrm: 0, weave: 1, wear: 0.02, edge: 0.3, dust: 0.14 }), rubber: makeLook(3750202, 0, 0.9, { nrm: 0.8, wear: 0, edge: 0, dust: 0.3 }), sleeve: makeLook(3947582, 0, 0.78, { nrm: 0.7, wear: 0, edge: 0, dust: 0.2 }), hv: makeLook(13081118, 0, 0.55, { nrm: 0.3, wear: 0, edge: 0, dust: 0.3 }), poly: makeLook(4342598, 0, 0.62, { nrm: 0.4, wear: 0.03, edge: 0.3, dust: 0.18 }), glass: makeLook(3816770, 0, 0.06, { nrm: 0, wear: 0, edge: 0, dust: 0.08 }), coat: makeLook(5913190, 0.6, 0.08, { nrm: 0, wear: 0, edge: 0, dust: 0.05 }), ceramic: makeLook(14276300, 0, 0.28, { nrm: 0.1, wear: 0, edge: 0, dust: 0.35 }), brass: makeLook(12159548, 1, 0.3, { nrm: 0.1, wear: 0, edge: 0.2, dust: 0.15 }), tungsten: makeLook(9277331, 1, 0.26, { nrm: 0.1, wear: 0, edge: 0.2, dust: 0.05 }), red: makeLook(11871772, 0, 0.45, { nrm: 0.2, wear: 0.04, edge: 0.5, dust: 0.2 }), lamp: makeLook(5790044, 0, 0.35, { nrm: 0, wear: 0, edge: 0, dust: 0.05 }), stripe: makeLook(16777215, 0, 0.5, { nrm: 0.34, paint: 1, wear: 0.1, edge: 0.5, dust: 0.14, team: 1 }) }, lookVariant = (name, overrides) => ({ ...LOOKS[name], ...overrides }), ATTR_STRIDE = 16, PartBuffer = class {
+  constructor(name) {
+    this.name = name, this.n = 0, this.cap = 0, this.pos = this.nrm = this.col = this.uv = this.uv1 = this.at = null, this.grow(3e3);
   }
-  grow(t) {
-    if (t <= this.cap) return;
-    let e = Math.max(t, this.cap * 2), s = (n, i) => {
-      let a = new Float32Array(e * i);
-      return n && a.set(n.subarray(0, this.n * i)), a;
+  grow(capacity) {
+    if (capacity <= this.cap) return;
+    let next = Math.max(capacity, this.cap * 2), resize = (old, size) => {
+      let grown = new Float32Array(next * size);
+      return old && grown.set(old.subarray(0, this.n * size)), grown;
     };
-    this.pos = s(this.pos, 3), this.nrm = s(this.nrm, 3), this.col = s(this.col, 3), this.uv = s(this.uv, 2), this.uv1 = s(this.uv1, 2), this.at = s(this.at, nv), this.cap = e;
+    this.pos = resize(this.pos, 3), this.nrm = resize(this.nrm, 3), this.col = resize(this.col, 3), this.uv = resize(this.uv, 2), this.uv1 = resize(this.uv1, 2), this.at = resize(this.at, ATTR_STRIDE), this.cap = next;
   }
   get tris() {
     return this.n / 3;
   }
-  put(t, e, s = {}) {
-    let n = typeof t == "string" ? bB[t] : t;
-    if (!n) throw new Error("k9: unknown look " + t);
-    for (let i of Array.isArray(e) ? e : [e]) {
-      if (!i) continue;
-      let a = i.index ? i.toNonIndexed() : i, r = a.attributes.position, l = a.attributes.normal, c = a.attributes.color, h = a.attributes.uv, f = r.count;
-      this.grow(this.n + f);
-      let u = s.color || n.c;
-      for (let d = 0; d < f; d++) {
-        let m = this.n + d, p = r.getX(d), x = r.getY(d), g = r.getZ(d);
-        this.pos[m * 3] = p, this.pos[m * 3 + 1] = x, this.pos[m * 3 + 2] = g, this.nrm[m * 3] = l.getX(d), this.nrm[m * 3 + 1] = l.getY(d), this.nrm[m * 3 + 2] = l.getZ(d);
-        let b = u[0], v = u[1], y = u[2];
-        if (s.tint) {
-          let S = s.tint(p, x, g);
-          S && (b *= S[0], v *= S[1], y *= S[2]);
+  put(look, geometry, options = {}) {
+    let preset = typeof look == "string" ? LOOKS[look] : look;
+    if (!preset) throw new Error("k9: unknown look " + look);
+    for (let piece of Array.isArray(geometry) ? geometry : [geometry]) {
+      if (!piece) continue;
+      let flat = piece.index ? piece.toNonIndexed() : piece, positions = flat.attributes.position, normals = flat.attributes.normal, colors = flat.attributes.color, uvs = flat.attributes.uv, count = positions.count;
+      this.grow(this.n + count);
+      let base = options.color || preset.c;
+      for (let index = 0; index < count; index++) {
+        let dest = this.n + index, px = positions.getX(index), py = positions.getY(index), pz = positions.getZ(index);
+        this.pos[dest * 3] = px, this.pos[dest * 3 + 1] = py, this.pos[dest * 3 + 2] = pz, this.nrm[dest * 3] = normals.getX(index), this.nrm[dest * 3 + 1] = normals.getY(index), this.nrm[dest * 3 + 2] = normals.getZ(index);
+        let red = base[0], green = base[1], blue = base[2];
+        if (options.tint) {
+          let tint = options.tint(px, py, pz);
+          tint && (red *= tint[0], green *= tint[1], blue *= tint[2]);
         }
-        this.col[m * 3] = b, this.col[m * 3 + 1] = v, this.col[m * 3 + 2] = y;
-        let M = c && c.getX(d) > 1.5, w = m * nv, T = this.at;
-        T[w] = s.m ?? n.m, T[w + 1] = s.r ?? n.r, T[w + 2] = s.noAO ? -(s.ao ?? 1) : s.ao ?? 1, T[w + 3] = s.nrm ?? n.nrm, T[w + 4] = Math.min(1, (s.wear ?? n.wear) + (M ? s.edge ?? n.edge : 0)), T[w + 5] = s.dust ?? n.dust, T[w + 6] = n.weave, T[w + 7] = n.paint, T[w + 8] = s.glow || 0, T[w + 9] = s.order || 0, T[w + 10] = s.alert || 0, T[w + 11] = s.self || 0, T[w + 12] = 0, T[w + 13] = s.bias || 0, T[w + 14] = s.team ?? n.team, T[w + 15] = 0, s.uv1 && (this.uv1[m * 2] = h.getX(d), this.uv1[m * 2 + 1] = h.getY(d));
+        this.col[dest * 3] = red, this.col[dest * 3 + 1] = green, this.col[dest * 3 + 2] = blue;
+        let edge = colors && colors.getX(index) > 1.5, offset = dest * ATTR_STRIDE, attrs = this.at;
+        attrs[offset] = options.m ?? preset.m, attrs[offset + 1] = options.r ?? preset.r, attrs[offset + 2] = options.noAO ? -(options.ao ?? 1) : options.ao ?? 1, attrs[offset + 3] = options.nrm ?? preset.nrm, attrs[offset + 4] = Math.min(1, (options.wear ?? preset.wear) + (edge ? options.edge ?? preset.edge : 0)), attrs[offset + 5] = options.dust ?? preset.dust, attrs[offset + 6] = preset.weave, attrs[offset + 7] = preset.paint, attrs[offset + 8] = options.glow || 0, attrs[offset + 9] = options.order || 0, attrs[offset + 10] = options.alert || 0, attrs[offset + 11] = options.self || 0, attrs[offset + 12] = 0, attrs[offset + 13] = options.bias || 0, attrs[offset + 14] = options.team ?? preset.team, attrs[offset + 15] = 0, options.uv1 && (this.uv1[dest * 2] = uvs.getX(index), this.uv1[dest * 2 + 1] = uvs.getY(index));
       }
-      for (let d = 0; d < f; d += 3) {
-        let m = this.n + d, p = this.pos, x = p[m * 3 + 3] - p[m * 3], g = p[m * 3 + 4] - p[m * 3 + 1], b = p[m * 3 + 5] - p[m * 3 + 2], v = p[m * 3 + 6] - p[m * 3], y = p[m * 3 + 7] - p[m * 3 + 1], M = p[m * 3 + 8] - p[m * 3 + 2], w = Math.abs(g * M - b * y), T = Math.abs(b * v - x * M), S = Math.abs(x * y - g * v), E = w >= T && w >= S ? 0 : T >= S ? 1 : 2;
-        for (let _ = 0; _ < 3; _++) {
-          let R = (m + _) * 3;
-          this.uv[(m + _) * 2] = E === 0 ? p[R + 2] : p[R], this.uv[(m + _) * 2 + 1] = E === 1 ? p[R + 2] : p[R + 1];
+      for (let index = 0; index < count; index += 3) {
+        let dest = this.n + index, pos = this.pos, e1x = pos[dest * 3 + 3] - pos[dest * 3], e1y = pos[dest * 3 + 4] - pos[dest * 3 + 1], e1z = pos[dest * 3 + 5] - pos[dest * 3 + 2], e2x = pos[dest * 3 + 6] - pos[dest * 3], e2y = pos[dest * 3 + 7] - pos[dest * 3 + 1], e2z = pos[dest * 3 + 8] - pos[dest * 3 + 2], crossX = Math.abs(e1y * e2z - e1z * e2y), crossY = Math.abs(e1z * e2x - e1x * e2z), crossZ = Math.abs(e1x * e2y - e1y * e2x), axis = crossX >= crossY && crossX >= crossZ ? 0 : crossY >= crossZ ? 1 : 2;
+        for (let corner = 0; corner < 3; corner++) {
+          let offset = (dest + corner) * 3;
+          this.uv[(dest + corner) * 2] = axis === 0 ? pos[offset + 2] : pos[offset], this.uv[(dest + corner) * 2 + 1] = axis === 1 ? pos[offset + 2] : pos[offset + 1];
         }
       }
-      this.n += f;
+      this.n += count;
     }
     return this;
   }
-  bakeAO(t = {}) {
-    let e = yB(this.pos, this.nrm, 0, this.n, t.cell || 4, (s) => this.at[s * nv + 2] < 0, t.strength ?? 1);
-    for (let s = 0; s < this.n; s++) {
-      let n = s * nv + 2;
-      this.at[n] = Math.abs(this.at[n]) * e[s];
+  bakeAO(options = {}) {
+    let shade = bakeVoxelAO(this.pos, this.nrm, 0, this.n, options.cell || 4, (index) => this.at[index * ATTR_STRIDE + 2] < 0, options.strength ?? 1);
+    for (let index = 0; index < this.n; index++) {
+      let offset = index * ATTR_STRIDE + 2;
+      this.at[offset] = Math.abs(this.at[offset]) * shade[index];
     }
     return this.baked = true, this;
   }
 };
-function yB(o2, t, e, s, n, i, a = 1) {
-  let r = new Float32Array(s).fill(1);
-  if (!s) return r;
-  let l = 1e9, c = 1e9, h = 1e9, f = -1e9, u = -1e9, d = -1e9;
-  for (let E = e * 3, _ = (e + s) * 3; E < _; E += 3) o2[E] < l && (l = o2[E]), o2[E] > f && (f = o2[E]), o2[E + 1] < c && (c = o2[E + 1]), o2[E + 1] > u && (u = o2[E + 1]), o2[E + 2] < h && (h = o2[E + 2]), o2[E + 2] > d && (d = o2[E + 2]);
-  let m = 2;
-  l -= m * n, c -= m * n, h -= m * n;
-  let p = Math.ceil((f - l) / n) + m + 1, x = Math.ceil((u - c) / n) + m + 1, g = Math.ceil((d - h) / n) + m + 1, b = new Uint8Array(p * x * g), v = 1 / n;
-  for (let E = e; E < e + s; E += 3) {
-    let _ = E * 3, R = o2[_], C = o2[_ + 1], L = o2[_ + 2], A = o2[_ + 3] - R, O = o2[_ + 4] - C, H = o2[_ + 5] - L, F = o2[_ + 6] - R, P = o2[_ + 7] - C, z = o2[_ + 8] - L, k = Math.max(Math.hypot(A, O, H), Math.hypot(F, P, z), Math.hypot(A - F, O - P, H - z)), I = Math.max(1, Math.ceil(k * v * 1.25)), G = 1 / I;
-    for (let K = 0; K <= I; K++) for (let $ = 0; $ <= I - K; $++) {
-      let n0 = K * G, e0 = $ * G, p0 = (R + A * n0 + F * e0 - l) * v | 0, t0 = (C + O * n0 + P * e0 - c) * v | 0, M0 = (L + H * n0 + z * e0 - h) * v | 0;
-      b[(M0 * x + t0) * p + p0] = 1;
+function bakeVoxelAO(positions, normals, start, count, cell, skip, strength = 1) {
+  let result = new Float32Array(count).fill(1);
+  if (!count) return result;
+  let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9;
+  for (let index = start * 3, offset = (start + count) * 3; index < offset; index += 3) positions[index] < minX && (minX = positions[index]), positions[index] > maxX && (maxX = positions[index]), positions[index + 1] < minY && (minY = positions[index + 1]), positions[index + 1] > maxY && (maxY = positions[index + 1]), positions[index + 2] < minZ && (minZ = positions[index + 2]), positions[index + 2] > maxZ && (maxZ = positions[index + 2]);
+  let padding = 2;
+  minX -= padding * cell, minY -= padding * cell, minZ -= padding * cell;
+  let sizeX = Math.ceil((maxX - minX) / cell) + padding + 1, sizeY = Math.ceil((maxY - minY) / cell) + padding + 1, sizeZ = Math.ceil((maxZ - minZ) / cell) + padding + 1, voxels = new Uint8Array(sizeX * sizeY * sizeZ), invCell = 1 / cell;
+  for (let index = start; index < start + count; index += 3) {
+    let offset = index * 3, ax = positions[offset], ay = positions[offset + 1], az = positions[offset + 2], e1x = positions[offset + 3] - ax, e1y = positions[offset + 4] - ay, e1z = positions[offset + 5] - az, e2x = positions[offset + 6] - ax, e2y = positions[offset + 7] - ay, e2z = positions[offset + 8] - az, longest = Math.max(Math.hypot(e1x, e1y, e1z), Math.hypot(e2x, e2y, e2z), Math.hypot(e1x - e2x, e1y - e2y, e1z - e2z)), steps = Math.max(1, Math.ceil(longest * invCell * 1.25)), step = 1 / steps;
+    for (let row = 0; row <= steps; row++) for (let col = 0; col <= steps - row; col++) {
+      let s = row * step, t = col * step, vx = (ax + e1x * s + e2x * t - minX) * invCell | 0, vy = (ay + e1y * s + e2y * t - minY) * invCell | 0, vz = (az + e1z * s + e2z * t - minZ) * invCell | 0;
+      voxels[(vz * sizeY + vy) * sizeX + vx] = 1;
     }
   }
-  let y = [[0, 0, 1, 1]];
-  for (let E = 0; E < 6; E++) {
-    let _ = E / 6 * Pn;
-    y.push([Math.cos(_) * 0.74, Math.sin(_) * 0.74, 0.67, 0.75]);
+  let directions = [[0, 0, 1, 1]];
+  for (let index = 0; index < 6; index++) {
+    let angle = index / 6 * FULL_TURN;
+    directions.push([Math.cos(angle) * 0.74, Math.sin(angle) * 0.74, 0.67, 0.75]);
   }
-  for (let E = 0; E < 4; E++) {
-    let _ = (E + 0.5) / 4 * Pn;
-    y.push([Math.cos(_) * 0.38, Math.sin(_) * 0.38, 0.92, 0.9]);
+  for (let index = 0; index < 4; index++) {
+    let angle = (index + 0.5) / 4 * FULL_TURN;
+    directions.push([Math.cos(angle) * 0.38, Math.sin(angle) * 0.38, 0.92, 0.9]);
   }
-  let M = 0;
-  for (let E of y) M += E[3];
-  let w = [0.4, 1.5, 3, 5, 8], T = w.length, S = 1.75 * n;
-  for (let E = 0; E < s; E++) {
-    if (i && i(e + E)) continue;
-    let _ = (e + E) * 3, R = t[_], C = t[_ + 1], L = t[_ + 2], A, O, H;
-    Math.abs(R) < 0.8 ? (A = 0, O = -L, H = C) : (A = L, O = 0, H = -R);
-    let F = Math.hypot(A, O, H) || 1;
-    A /= F, O /= F, H /= F;
-    let P = C * H - L * O, z = L * A - R * H, k = R * O - C * A, I = (o2[_] + R * S - l) * v, G = (o2[_ + 1] + C * S - c) * v, K = (o2[_ + 2] + L * S - h) * v, $ = 0;
-    for (let n0 = 0; n0 < y.length; n0++) {
-      let e0 = y[n0], p0 = A * e0[0] + P * e0[1] + R * e0[2], t0 = O * e0[0] + z * e0[1] + C * e0[2], M0 = H * e0[0] + k * e0[1] + L * e0[2];
-      for (let f0 = 0; f0 < T; f0++) {
-        let _0 = w[f0], F0 = I + p0 * _0 | 0, m0 = G + t0 * _0 | 0, S0 = K + M0 * _0 | 0;
-        if (F0 < 0 || m0 < 0 || S0 < 0 || F0 >= p || m0 >= x || S0 >= g) break;
-        if (b[(S0 * x + m0) * p + F0]) {
-          $ += e0[3] * (1 - f0 / (T + 1.5));
+  let totalWeight = 0;
+  for (let index of directions) totalWeight += index[3];
+  let reaches = [0.4, 1.5, 3, 5, 8], reachCount = reaches.length, lift = 1.75 * cell;
+  for (let index = 0; index < count; index++) {
+    if (skip && skip(start + index)) continue;
+    let offset = (start + index) * 3, nx = normals[offset], ny = normals[offset + 1], nz = normals[offset + 2], tx, ty, tz;
+    Math.abs(nx) < 0.8 ? (tx = 0, ty = -nz, tz = ny) : (tx = nz, ty = 0, tz = -nx);
+    let length = Math.hypot(tx, ty, tz) || 1;
+    tx /= length, ty /= length, tz /= length;
+    let bx = ny * tz - nz * ty, by = nz * tx - nx * tz, bz = nx * ty - ny * tx, originX = (positions[offset] + nx * lift - minX) * invCell, originY = (positions[offset + 1] + ny * lift - minY) * invCell, originZ = (positions[offset + 2] + nz * lift - minZ) * invCell, blocked = 0;
+    for (let ray = 0; ray < directions.length; ray++) {
+      let dir = directions[ray], rayX = tx * dir[0] + bx * dir[1] + nx * dir[2], rayY = ty * dir[0] + by * dir[1] + ny * dir[2], rayZ = tz * dir[0] + bz * dir[1] + nz * dir[2];
+      for (let step = 0; step < reachCount; step++) {
+        let reach = reaches[step], vx = originX + rayX * reach | 0, vy = originY + rayY * reach | 0, vz = originZ + rayZ * reach | 0;
+        if (vx < 0 || vy < 0 || vz < 0 || vx >= sizeX || vy >= sizeY || vz >= sizeZ) break;
+        if (voxels[(vz * sizeY + vy) * sizeX + vx]) {
+          blocked += dir[3] * (1 - step / (reachCount + 1.5));
           break;
         }
       }
     }
-    r[E] = dC(1 - Math.pow($ / M, 0.85) * 1.15 * a, 0.22, 1);
+    result[index] = clampRange(1 - Math.pow(blocked / totalWeight, 0.85) * 1.15 * strength, 0.22, 1);
   }
-  return r;
+  return result;
 }
-var u7 = class {
-  constructor(t) {
-    this.rest = t, this.items = [], this.n = 0;
+var DogAssembly = class {
+  constructor(restPose) {
+    this.rest = restPose, this.items = [], this.n = 0;
   }
-  place(t, e, s = {}) {
-    return this.items.push({ part: t, bone: e, mx: !!s.mx, mz: !!s.mz }), this.n += t.n, this;
+  place(restPose, bone, options = {}) {
+    return this.items.push({ part: restPose, bone: bone, mx: !!options.mx, mz: !!options.mz }), this.n += restPose.n, this;
   }
-  build(t = [], e = []) {
-    let s = this.n, n = new Float32Array(s * 3), i = new Float32Array(s * 3), a = new Float32Array(s * 3), r = new Float32Array(s * 2), l = new Float32Array(s * 2), c = new Uint8Array(s * 4), h = new Uint8Array(s * 4), f = new Uint8Array(s * 4), u = new Uint8Array(s * 4), d = new Uint8Array(s * 4), m = new Uint8Array(s * 4), p = (w) => w <= 0 ? 0 : w >= 1 ? 255 : w * 255 + 0.5 | 0, x = new Float32Array(s), g = new Uint8Array(s), b = /* @__PURE__ */ new Map(), v = 0;
-    for (let w of this.items) {
-      if (e.includes(w.bone) && !w.part.baked) {
-        let A = b.get(w.bone) || [v, v];
-        if (A[1] !== v && b.has(w.bone)) throw new Error("k9: AO group of bone " + w.bone + " is not contiguous");
-        A[1] = v + w.part.n, b.set(w.bone, A);
+  build(glowSpots = [], aoBones = []) {
+    let total = this.n, positions = new Float32Array(total * 3), normals = new Float32Array(total * 3), colors = new Float32Array(total * 3), uvs = new Float32Array(total * 2), uvs1 = new Float32Array(total * 2), matA = new Uint8Array(total * 4), matB = new Uint8Array(total * 4), fxA = new Uint8Array(total * 4), fxB = new Uint8Array(total * 4), skinIndex = new Uint8Array(total * 4), skinWeight = new Uint8Array(total * 4), toByte = (value) => value <= 0 ? 0 : value >= 1 ? 255 : value * 255 + 0.5 | 0, occlusion = new Float32Array(total), noAO = new Uint8Array(total), aoRanges = /* @__PURE__ */ new Map(), cursor = 0;
+    for (let item of this.items) {
+      if (aoBones.includes(item.bone) && !item.part.baked) {
+        let range = aoRanges.get(item.bone) || [cursor, cursor];
+        if (range[1] !== cursor && aoRanges.has(item.bone)) throw new Error("k9: AO group of bone " + item.bone + " is not contiguous");
+        range[1] = cursor + item.part.n, aoRanges.set(item.bone, range);
       }
-      let T = w.part, S = T.n, E = this.rest[w.bone], _ = w.mx ? -1 : 1, R = w.mz ? -1 : 1, C = w.mx !== w.mz, L = t.filter((A) => A.bone === w.bone);
-      for (let A = 0; A < S; A++) {
-        let O = C ? A - A % 3 + [0, 2, 1][A % 3] : A, H = v + A, F = T.pos[O * 3] * _, P = T.pos[O * 3 + 1], z = T.pos[O * 3 + 2] * R;
-        n[H * 3] = F * 1e-3 + E[0], n[H * 3 + 1] = P * 1e-3 + E[1], n[H * 3 + 2] = z * 1e-3 + E[2], i[H * 3] = T.nrm[O * 3] * _, i[H * 3 + 1] = T.nrm[O * 3 + 1], i[H * 3 + 2] = T.nrm[O * 3 + 2] * R, a[H * 3] = T.col[O * 3], a[H * 3 + 1] = T.col[O * 3 + 1], a[H * 3 + 2] = T.col[O * 3 + 2], r[H * 2] = T.uv[O * 2] * 1e-3, r[H * 2 + 1] = T.uv[O * 2 + 1] * 1e-3, l[H * 2] = T.uv1[O * 2], l[H * 2 + 1] = T.uv1[O * 2 + 1];
-        let k = O * nv, I = T.at;
-        c[H * 4] = p(I[k]), c[H * 4 + 1] = p(I[k + 1]), x[H] = Math.abs(I[k + 2]), g[H] = I[k + 2] < 0 ? 1 : 0, c[H * 4 + 3] = p(I[k + 3]), h[H * 4] = p(I[k + 4]), h[H * 4 + 1] = p(I[k + 5]), h[H * 4 + 2] = p(I[k + 6]), h[H * 4 + 3] = p(I[k + 7]), f[H * 4] = p(I[k + 8]), f[H * 4 + 1] = p(I[k + 9]), f[H * 4 + 2] = p(I[k + 10]), f[H * 4 + 3] = p(I[k + 11]);
-        let G = 0;
-        for (let K of L) {
-          let $ = Math.hypot(F - K.p[0], P - K.p[1], z - K.p[2]), n0 = (1 - pC(K.r * 0.3, K.r, $)) * (K.k ?? 1);
-          n0 > G && (G = n0);
+      let part = item.part, partCount = part.n, origin = this.rest[item.bone], flipX = item.mx ? -1 : 1, flipZ = item.mz ? -1 : 1, flipWinding = item.mx !== item.mz, spots = glowSpots.filter((index) => index.bone === item.bone);
+      for (let range = 0; range < partCount; range++) {
+        let source = flipWinding ? range - range % 3 + [0, 2, 1][range % 3] : range, dest = cursor + range, px = part.pos[source * 3] * flipX, py = part.pos[source * 3 + 1], pz = part.pos[source * 3 + 2] * flipZ;
+        positions[dest * 3] = px * 1e-3 + origin[0], positions[dest * 3 + 1] = py * 1e-3 + origin[1], positions[dest * 3 + 2] = pz * 1e-3 + origin[2], normals[dest * 3] = part.nrm[source * 3] * flipX, normals[dest * 3 + 1] = part.nrm[source * 3 + 1], normals[dest * 3 + 2] = part.nrm[source * 3 + 2] * flipZ, colors[dest * 3] = part.col[source * 3], colors[dest * 3 + 1] = part.col[source * 3 + 1], colors[dest * 3 + 2] = part.col[source * 3 + 2], uvs[dest * 2] = part.uv[source * 2] * 1e-3, uvs[dest * 2 + 1] = part.uv[source * 2 + 1] * 1e-3, uvs1[dest * 2] = part.uv1[source * 2], uvs1[dest * 2 + 1] = part.uv1[source * 2 + 1];
+        let offset = source * ATTR_STRIDE, attrs = part.at;
+        matA[dest * 4] = toByte(attrs[offset]), matA[dest * 4 + 1] = toByte(attrs[offset + 1]), occlusion[dest] = Math.abs(attrs[offset + 2]), noAO[dest] = attrs[offset + 2] < 0 ? 1 : 0, matA[dest * 4 + 3] = toByte(attrs[offset + 3]), matB[dest * 4] = toByte(attrs[offset + 4]), matB[dest * 4 + 1] = toByte(attrs[offset + 5]), matB[dest * 4 + 2] = toByte(attrs[offset + 6]), matB[dest * 4 + 3] = toByte(attrs[offset + 7]), fxA[dest * 4] = toByte(attrs[offset + 8]), fxA[dest * 4 + 1] = toByte(attrs[offset + 9]), fxA[dest * 4 + 2] = toByte(attrs[offset + 10]), fxA[dest * 4 + 3] = toByte(attrs[offset + 11]);
+        let glow = 0;
+        for (let spot of spots) {
+          let distance = Math.hypot(px - spot.p[0], py - spot.p[1], pz - spot.p[2]), amount = (1 - smoothstepDog(spot.r * 0.3, spot.r, distance)) * (spot.k ?? 1);
+          amount > glow && (glow = amount);
         }
-        u[H * 4] = p(G), u[H * 4 + 1] = p(I[k + 13]), u[H * 4 + 2] = p(I[k + 14]), u[H * 4 + 3] = 0, d[H * 4] = w.bone, m[H * 4] = 255;
+        fxB[dest * 4] = toByte(glow), fxB[dest * 4 + 1] = toByte(attrs[offset + 13]), fxB[dest * 4 + 2] = toByte(attrs[offset + 14]), fxB[dest * 4 + 3] = 0, skinIndex[dest * 4] = item.bone, skinWeight[dest * 4] = 255;
       }
-      v += S;
+      cursor += partCount;
     }
-    for (let [, w] of b) {
-      let T = yB(n, i, w[0], w[1] - w[0], 4e-3, (S) => g[S] === 1);
-      for (let S = w[0]; S < w[1]; S++) x[S] *= T[S - w[0]];
+    for (let [, range] of aoRanges) {
+      let shade = bakeVoxelAO(positions, normals, range[0], range[1] - range[0], 4e-3, (index) => noAO[index] === 1);
+      for (let index = range[0]; index < range[1]; index++) occlusion[index] *= shade[index - range[0]];
     }
-    for (let w = 0; w < s; w++) c[w * 4 + 2] = p(x[w]);
-    let y = new THREE.BufferGeometry(), M = (w) => new THREE.BufferAttribute(w, 4, true);
-    return y.setAttribute("position", new THREE.BufferAttribute(n, 3)), y.setAttribute("normal", new THREE.BufferAttribute(i, 3)), y.setAttribute("uv", new THREE.BufferAttribute(r, 2)), y.setAttribute("uv1", new THREE.BufferAttribute(l, 2)), y.setAttribute("color", new THREE.BufferAttribute(a, 3)), y.setAttribute("aMat", M(c)), y.setAttribute("aMat2", M(h)), y.setAttribute("aFx", M(f)), y.setAttribute("aFx2", M(u)), y.setAttribute("skinIndex", new THREE.BufferAttribute(d, 4, false)), y.setAttribute("skinWeight", M(m)), y;
+    for (let index = 0; index < total; index++) matA[index * 4 + 2] = toByte(occlusion[index]);
+    let geometry = new THREE.BufferGeometry(), byteAttr = (array) => new THREE.BufferAttribute(array, 4, true);
+    return geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3)), geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3)), geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2)), geometry.setAttribute("uv1", new THREE.BufferAttribute(uvs1, 2)), geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3)), geometry.setAttribute("aMat", byteAttr(matA)), geometry.setAttribute("aMat2", byteAttr(matB)), geometry.setAttribute("aFx", byteAttr(fxA)), geometry.setAttribute("aFx2", byteAttr(fxB)), geometry.setAttribute("skinIndex", new THREE.BufferAttribute(skinIndex, 4, false)), geometry.setAttribute("skinWeight", byteAttr(skinWeight)), geometry;
   }
 };
-var m7 = { hipX: ue.hipX * 1e3, hipZ: ue.hipZ * 1e3, hipOut: ue.hipOut * 1e3, upper: ue.upper * 1e3, lower: ue.lower * 1e3, foot: ue.foot * 1e3 }, ov = (o2) => {
-  let t = new THREE.Color(o2);
-  return [t.r, t.g, t.b];
-}, zt0 = ov(5570438), Lt0 = ov(16753210), Dt0 = ov(16722456), wB = 0.9;
-function Gi(o2, t, e, s, n, i, a, r = {}) {
-  let l = t[e];
-  if (!l) throw new Error("k9: unknown marking " + e);
-  let c = r.h || s / l[4], h = new THREE.PlaneGeometry(s, c), f = h.attributes.uv;
-  for (let u = 0; u < f.count; u++) f.setXY(u, l[0] + f.getX(u) * (l[2] - l[0]), l[1] + f.getY(u) * (l[3] - l[1]));
-  h.translate(0, 0, r.lift ?? 0.3), o2.put(a, Ie(Qe(h), n, i, r.roll || 0), { uv1: true, bias: 1, noAO: true, ao: r.ao ?? 1, edge: 0, ...r.put });
+var DOG_MM = { hipX: DOG.hipX * 1e3, hipZ: DOG.hipZ * 1e3, hipOut: DOG.hipOut * 1e3, upper: DOG.upper * 1e3, lower: DOG.lower * 1e3, foot: DOG.foot * 1e3 }, hexRgb = (hex) => {
+  let color = new THREE.Color(hex);
+  return [color.r, color.g, color.b];
+}, LAMP_GREEN = hexRgb(5570438), LAMP_AMBER = hexRgb(16753210), LAMP_RED = hexRgb(16722456), EAR_TILT = 0.9;
+function addMarking(part, atlas, name, width, position, face, look, options = {}) {
+  let cell = atlas[name];
+  if (!cell) throw new Error("k9: unknown marking " + name);
+  let height = options.h || width / cell[4], plane = new THREE.PlaneGeometry(width, height), uvs = plane.attributes.uv;
+  for (let index = 0; index < uvs.count; index++) uvs.setXY(index, cell[0] + uvs.getX(index) * (cell[2] - cell[0]), cell[1] + uvs.getY(index) * (cell[3] - cell[1]));
+  plane.translate(0, 0, options.lift ?? 0.3), part.put(look, orientToFace(standardAttributes(plane), position, face, options.roll || 0), { uv1: true, bias: 1, noAO: true, ao: options.ao ?? 1, edge: 0, ...options.put });
 }
-function It0(o2, t, e, s, n, i = {}) {
-  let a = new THREE.PlaneGeometry(t, e);
-  a.translate(0, 0, i.lift ?? 0.3), o2.put("stripe", Ie(Qe(a), s, n, i.roll || 0), { bias: 1, noAO: true, edge: 0, wear: i.wear ?? 0.16 });
+function addStripe(part, width, height, position, face, options = {}) {
+  let plane = new THREE.PlaneGeometry(width, height);
+  plane.translate(0, 0, options.lift ?? 0.3), part.put("stripe", orientToFace(standardAttributes(plane), position, face, options.roll || 0), { bias: 1, noAO: true, edge: 0, wear: options.wear ?? 0.16 });
 }
-var C2 = (o2, t, e, s = {}) => o2.put(s.look || "oxide", Ie(xB(s.af || 5, s.h || 2.2, s.rot ?? 0.3), t, e), { noAO: !!s.noAO }), vB = (o2, t, e = {}) => {
-  let s = e.n || 6, n = e.a0 ?? 0, i = e.a1 ?? Math.PI, a = [];
-  for (let r = 0; r <= s; r++) {
-    let l = n + (i - n) * r / s;
-    a.push([-Math.cos(l) * o2, Math.sin(l) * o2]);
+var addBolt = (part, position, face, options = {}) => part.put(options.look || "oxide", orientToFace(hexHead(options.af || 5, options.h || 2.2, options.rot ?? 0.3), position, face), { noAO: !!options.noAO }), domeCap = (radius, position, options = {}) => {
+  let segments = options.n || 6, from = options.a0 ?? 0, to = options.a1 ?? Math.PI, profile = [];
+  for (let index = 0; index <= segments; index++) {
+    let angle = from + (to - from) * index / segments;
+    profile.push([-Math.cos(angle) * radius, Math.sin(angle) * radius]);
   }
-  return Nn(a, e.dir || "y+", t, { seg: e.seg || 12, crease: 60 });
-}, Ia = (o2, t, e, s) => Qe(new THREE.BoxGeometry(o2, t, e)).translate(s[0], s[1], -s[2]);
-function MB(o2, t, e, s, n, i, a) {
-  let r = new $c(), l = [a - i / 2, s, -o2], c = [a - i / 2, s, -t], h = [a - i / 2 + i * 0.2, n, -e], f = [a + i / 2, s, -o2], u = [a + i / 2, s, -t], d = [a + i / 2 - i * 0.2, n, -e], m = [a, (s + n) / 2, -(o2 + t) / 2];
-  r.quadFacing(l, c, u, f, m, 1, true), r.quadFacing(l, h, d, f, m, 2, true), r.quadFacing(c, h, d, u, m, 2, true);
-  for (let [p, x, g] of [[l, c, h], [f, u, d]]) (x[1] - p[1]) * (g[2] - p[2]) - (x[2] - p[2]) * (g[1] - p[1]) > 0 == p[0] > a ? r.tri(p, x, g) : r.tri(p, g, x);
-  return r.geo();
+  return aimedLathe(profile, options.dir || "y+", position, { seg: options.seg || 12, crease: 60 });
+}, boxAt = (width, height, depth, position) => standardAttributes(new THREE.BoxGeometry(width, height, depth)).translate(position[0], position[1], -position[2]);
+function wedgeRib(z0, z1, z2, baseY, topY, width, centerX) {
+  let builder = new TriBuilder(), a0 = [centerX - width / 2, baseY, -z0], a1 = [centerX - width / 2, baseY, -z1], a2 = [centerX - width / 2 + width * 0.2, topY, -z2], b0 = [centerX + width / 2, baseY, -z0], b1 = [centerX + width / 2, baseY, -z1], b2 = [centerX + width / 2 - width * 0.2, topY, -z2], middle = [centerX, (baseY + topY) / 2, -(z0 + z1) / 2];
+  builder.quadFacing(a0, a1, b1, b0, middle, 1, true), builder.quadFacing(a0, a2, b2, b0, middle, 2, true), builder.quadFacing(a1, a2, b2, b1, middle, 2, true);
+  for (let [p0, p1, p2] of [[a0, a1, a2], [b0, b1, b2]]) (p1[1] - p0[1]) * (p2[2] - p0[2]) - (p1[2] - p0[2]) * (p2[1] - p0[1]) > 0 == p0[0] > centerX ? builder.tri(p0, p1, p2) : builder.tri(p0, p2, p1);
+  return builder.geo();
 }
-function Ht0(o2) {
-  let t = new Da("core"), e = new Da("quad"), s = new Da("end"), n = new Da("side");
-  t.put("frame", j5([[-70, -56], [-56, -70], [56, -70], [70, -56], [70, 42], [56, 56], [-56, 56], [-70, 42]], 744, { u: -372, b: 1.6 })), t.put("frame", wi([[358, -68], [386, -22, 3], [386, 22, 2], [362, 22]], 112, { b: 1.6 })), t.put("armor", wi([[400, 6, 2], [389, 6, 1.5], [340, -72, 1.5], [353, -76, 2]], 118, { b: 1.8 })), t.put("frame", wi([[-360, -66], [-390, -40, 3], [-390, 40, 3], [-362, 56]], 116, { b: 1.6 })), t.put("armor", wi([[-390, 34, 2], [-398, 30, 2], [-398, -34, 2], [-390, -40, 2]], 122, { b: 1.6 }));
-  for (let p of [-1, 1]) {
-    t.put("frame", wi([[366, 12], [392, 13, 5], [397, 22, 5], [393, 31, 4], [366, 37]], 11, { x: p * 50, b: 1.4, cs: 1 }));
-    for (let x of [374, 388]) C2(t, [p * 55.5, 23, x], p > 0 ? "R" : "L", { af: 6, h: 2 });
+function buildDogTorso(atlas) {
+  let core = new PartBuffer("core"), leg = new PartBuffer("quad"), end = new PartBuffer("end"), flank = new PartBuffer("side");
+  core.put("frame", dogFrontPlate([[-70, -56], [-56, -70], [56, -70], [70, -56], [70, 42], [56, 56], [-56, 56], [-70, 42]], 744, { u: -372, b: 1.6 })), core.put("frame", dogSidePlate([[358, -68], [386, -22, 3], [386, 22, 2], [362, 22]], 112, { b: 1.6 })), core.put("armor", dogSidePlate([[400, 6, 2], [389, 6, 1.5], [340, -72, 1.5], [353, -76, 2]], 118, { b: 1.8 })), core.put("frame", dogSidePlate([[-360, -66], [-390, -40, 3], [-390, 40, 3], [-362, 56]], 116, { b: 1.6 })), core.put("armor", dogSidePlate([[-390, 34, 2], [-398, 30, 2], [-398, -34, 2], [-390, -40, 2]], 122, { b: 1.6 }));
+  for (let side of [-1, 1]) {
+    core.put("frame", dogSidePlate([[366, 12], [392, 13, 5], [397, 22, 5], [393, 31, 4], [366, 37]], 11, { x: side * 50, b: 1.4, cs: 1 }));
+    for (let z of [374, 388]) addBolt(core, [side * 55.5, 23, z], side > 0 ? "R" : "L", { af: 6, h: 2 });
   }
-  t.put("frameDk", wi([[366, 10], [393, 10, 4], [393, 18], [366, 22]], 90, { b: 1, cs: 1 })), t.put("poly", Z5([ya(118, 16, 5, -200, "xy", 0, -79), ya(150, 42, 9, -178, "xy", 0, -92), ya(150, 42, 9, 178, "xy", 0, -92), ya(118, 16, 5, 200, "xy", 0, -79)], { capA: true, capB: true, crease: 40 }));
-  let i = Cf("steel", { wear: 0.3, edge: 0.6, dust: 0.4, r: 0.5 });
-  t.put(i, d7([[-58, -168, 14], [58, -168, 14], [66, -120], [66, 120], [58, 168, 14], [-58, 168, 14], [-66, 120], [-66, -120]], 5, { y: -118.5, b: 1.2, cs: 1, holes: [$5(12, 62, 0, 0, -92), $5(12, 62, 0, 0, 92), uC(6, 6, 0, -34, 0), uC(6, 6, 0, 34, 0)] }));
-  for (let p of [-1, 1]) t.put(Cf("steel", { wear: 0.5, edge: 0.5, dust: 0.4, r: 0.48 }), wi([[-156, -118], [-144, -127, 3], [144, -127, 3], [156, -118]], 11, { x: p * 47, b: 1.5, cs: 1 }));
-  for (let [p, x] of [[-56, -150], [56, -150], [-56, 150], [56, 150]]) C2(t, [p, -118.5, x], "D", { af: 7, h: 2 });
-  Gi(t, o2, "skid", 96, [0, -118.5, 30], "D", i);
-  let a = [[120, 31], [120, 50], [116.5, 60], [111, 68], [104.5, 73], [97, 76]];
-  t.put("armor", X4([{ u: -130, P: a }, { u: 130, P: a }], 7)), t.put("poly", j5([[-57, 74], [57, 74], [57, 97, 5], [50, 104, 5], [-50, 104, 5], [-57, 97, 5]], 190, { u: -110, b: 2, cs: 1 }), { r: 0.5 }), t.put("frameDk", Ia(86, 2, 150, [0, 104.6, -17])), Gi(t, o2, "batt", 104, [0, 105.6, -26], "T", "frameDk"), Gi(t, o2, "qr", 20, [-36, 105.6, 34], "T", "frameDk");
-  for (let p = 0; p < 5; p++) t.put("lamp", Ia(7, 1.6, 3.2, [-24 + p * 12, 104.4, 70]), p < 4 ? { self: 1, order: 0.04 + p * 0.05, color: zt0, noAO: true } : { noAO: true });
-  t.put("red", wi([[80, 84], [86, 84, 1.5], [86, 96, 1.5], [80, 96]], 26, { b: 1, cs: 1 })), t.put("frame", Ia(44, 22, 3, [0, 89, 81.5]));
-  for (let p of [-1, 1]) t.put("poly", Ia(3, 10, 9, [p * 6.5, 109, -101]));
-  t.put("frame", d7([[-46, -198, 5], [46, -198, 5], [46, -142, 5], [-46, -142, 5]], 7, { y: 78, b: 1.5, cs: 1, holes: [$5(76, 42, 0, 0, -170)] })), t.put("frameDk", Ia(80, 1, 46, [0, 78.9, -170]), { ao: 0.45, noAO: true });
-  let r = (p) => {
-    let x = Math.exp(-(p * p) / 900);
-    return [1 + 0.25 * x, 0.86 + 0.1 * (1 - x), 0.62 + 0.75 * (1 - x) * 0.5];
+  core.put("frameDk", dogSidePlate([[366, 10], [393, 10, 4], [393, 18], [366, 22]], 90, { b: 1, cs: 1 })), core.put("poly", skinRingsForward([chamferRectRing(118, 16, 5, -200, "xy", 0, -79), chamferRectRing(150, 42, 9, -178, "xy", 0, -92), chamferRectRing(150, 42, 9, 178, "xy", 0, -92), chamferRectRing(118, 16, 5, 200, "xy", 0, -79)], { capA: true, capB: true, crease: 40 }));
+  let skid = lookVariant("steel", { wear: 0.3, edge: 0.6, dust: 0.4, r: 0.5 });
+  core.put(skid, dogTopPlate([[-58, -168, 14], [58, -168, 14], [66, -120], [66, 120], [58, 168, 14], [-58, 168, 14], [-66, 120], [-66, -120]], 5, { y: -118.5, b: 1.2, cs: 1, holes: [dogRectPoints(12, 62, 0, 0, -92), dogRectPoints(12, 62, 0, 0, 92), dogCirclePoints(6, 6, 0, -34, 0), dogCirclePoints(6, 6, 0, 34, 0)] }));
+  for (let side of [-1, 1]) core.put(lookVariant("steel", { wear: 0.5, edge: 0.5, dust: 0.4, r: 0.48 }), dogSidePlate([[-156, -118], [-144, -127, 3], [144, -127, 3], [156, -118]], 11, { x: side * 47, b: 1.5, cs: 1 }));
+  for (let [side, z] of [[-56, -150], [56, -150], [-56, 150], [56, 150]]) addBolt(core, [side, -118.5, z], "D", { af: 7, h: 2 });
+  addMarking(core, atlas, "skid", 96, [0, -118.5, 30], "D", skid);
+  let profile = [[120, 31], [120, 50], [116.5, 60], [111, 68], [104.5, 73], [97, 76]];
+  core.put("armor", shellPlate([{ u: -130, P: profile }, { u: 130, P: profile }], 7)), core.put("poly", dogFrontPlate([[-57, 74], [57, 74], [57, 97, 5], [50, 104, 5], [-50, 104, 5], [-57, 97, 5]], 190, { u: -110, b: 2, cs: 1 }), { r: 0.5 }), core.put("frameDk", boxAt(86, 2, 150, [0, 104.6, -17])), addMarking(core, atlas, "batt", 104, [0, 105.6, -26], "T", "frameDk"), addMarking(core, atlas, "qr", 20, [-36, 105.6, 34], "T", "frameDk");
+  for (let index = 0; index < 5; index++) core.put("lamp", boxAt(7, 1.6, 3.2, [-24 + index * 12, 104.4, 70]), index < 4 ? { self: 1, order: 0.04 + index * 0.05, color: LAMP_GREEN, noAO: true } : { noAO: true });
+  core.put("red", dogSidePlate([[80, 84], [86, 84, 1.5], [86, 96, 1.5], [80, 96]], 26, { b: 1, cs: 1 })), core.put("frame", boxAt(44, 22, 3, [0, 89, 81.5]));
+  for (let index of [-1, 1]) core.put("poly", boxAt(3, 10, 9, [index * 6.5, 109, -101]));
+  core.put("frame", dogTopPlate([[-46, -198, 5], [46, -198, 5], [46, -142, 5], [-46, -142, 5]], 7, { y: 78, b: 1.5, cs: 1, holes: [dogRectPoints(76, 42, 0, 0, -170)] })), core.put("frameDk", boxAt(80, 1, 46, [0, 78.9, -170]), { ao: 0.45, noAO: true });
+  let heatTint = (z) => {
+    let heat = Math.exp(-(z * z) / 900);
+    return [1 + 0.25 * heat, 0.86 + 0.1 * (1 - heat), 0.62 + 0.75 * (1 - heat) * 0.5];
   };
-  for (let p = 0; p < 5; p++) t.put(Cf("steel", { r: 0.34 }), wi([[-188 + p * 9.4, 80.5], [-186.4 + p * 9.4, 80.5], [-181.4 + p * 9.4, 85.6], [-183 + p * 9.4, 85.6]], 76, { b: 0.3 }), { tint: r });
-  Gi(t, o2, "vent", 46, [-70, 78.3, -170], "T", "armor", { roll: 90 }), t.put(Cf("steel", { r: 0.42 }), Mh([[0, 76, -212], [0, 92, -216], [0, 101, -230], [0, 101, -306], [0, 92, -320], [0, 76, -324]], 5.2, { seg: 12, radial: 6 })), t.put("rubber", h1(7.4, -300, -236, "u+", [0, 101, 0], { seg: 8, c: 1.2 }));
-  for (let p of [-212, -324]) t.put("frame", h1(10, 0, 4.5, "y+", [0, 78, p], { seg: 8, c: 1 }));
-  Gi(t, o2, "lift", 40, [-32, 78.3, -268], "T", "armor", { roll: 90 }), t.put("frame", h1(15, 0, 6, "y+", [0, 71, -380], { seg: 10, c: 1.5 })), Gi(t, o2, "ant", 44, [-40, 78.3, -352], "T", "armor", { roll: 180 }), t.put("metal", Nn([[0, 19], [5, 19], [6.5, 17.5, 1], [6.5, 14], [-3, 13], [-3, 0]], "u-", [0, -4, -398], { seg: 12 })), t.put("lamp", Nn([[6.9, 17], [6.9, 14.6]], "u-", [0, -4, -398], { seg: 12 }), { self: 0.35, order: 0.3, color: Lt0, noAO: true });
-  for (let p = 0; p < 3; p++) {
-    let x = p / 3 * Pn + 0.5;
-    t.put("brass", h1(2, -3, 3, "u-", [Math.cos(x) * 6.5, -4 + Math.sin(x) * 6.5, -398], { seg: 5, c: 0.6 }));
+  for (let index = 0; index < 5; index++) core.put(lookVariant("steel", { r: 0.34 }), dogSidePlate([[-188 + index * 9.4, 80.5], [-186.4 + index * 9.4, 80.5], [-181.4 + index * 9.4, 85.6], [-183 + index * 9.4, 85.6]], 76, { b: 0.3 }), { tint: heatTint });
+  addMarking(core, atlas, "vent", 46, [-70, 78.3, -170], "T", "armor", { roll: 90 }), core.put(lookVariant("steel", { r: 0.42 }), pipeThrough([[0, 76, -212], [0, 92, -216], [0, 101, -230], [0, 101, -306], [0, 92, -320], [0, 76, -324]], 5.2, { seg: 12, radial: 6 })), core.put("rubber", chamferRod(7.4, -300, -236, "u+", [0, 101, 0], { seg: 8, c: 1.2 }));
+  for (let index of [-212, -324]) core.put("frame", chamferRod(10, 0, 4.5, "y+", [0, 78, index], { seg: 8, c: 1 }));
+  addMarking(core, atlas, "lift", 40, [-32, 78.3, -268], "T", "armor", { roll: 90 }), core.put("frame", chamferRod(15, 0, 6, "y+", [0, 71, -380], { seg: 10, c: 1.5 })), addMarking(core, atlas, "ant", 44, [-40, 78.3, -352], "T", "armor", { roll: 180 }), core.put("metal", aimedLathe([[0, 19], [5, 19], [6.5, 17.5, 1], [6.5, 14], [-3, 13], [-3, 0]], "u-", [0, -4, -398], { seg: 12 })), core.put("lamp", aimedLathe([[6.9, 17], [6.9, 14.6]], "u-", [0, -4, -398], { seg: 12 }), { self: 0.35, order: 0.3, color: LAMP_AMBER, noAO: true });
+  for (let index = 0; index < 3; index++) {
+    let angle = index / 3 * FULL_TURN + 0.5;
+    core.put("brass", chamferRod(2, -3, 3, "u-", [Math.cos(angle) * 6.5, -4 + Math.sin(angle) * 6.5, -398], { seg: 5, c: 0.6 }));
   }
-  Gi(t, o2, "chg", 30, [41, -24, -398], "B", "armor"), t.put("red", Nn([[0, 6], [5, 6], [6, 11], [10, 12, 1], [12, 9, 1], [12, 0]], "u-", [-41, -8, -398], { seg: 10 })), Gi(t, o2, "estop", 34, [-41, -8, -398], "B", "armor"), Gi(t, o2, "plate", 36, [41, -3, -398], "B", "armor", { lift: 0.5 });
-  for (let p of [-1, 1]) t.put("lamp", Ia(28, 6, 1.6, [p * 41, 23.5, -398.6]), { glow: 1, order: 0.62, noAO: true });
-  let l = [[0, -0.497, -0.868], [0, 1, 0]], c = (p, x) => [p, x, 400 - 47 * (6 - x) / 82];
-  Gi(t, o2, "unitSm", 54, c(0, -46), l, "armor", { lift: 0.6 });
-  for (let p of [-1, 1]) t.put("glass", Ie(Nn([[0, 7], [1.6, 7], [2.2, 6.2, 1], [2.2, 0]], "u-", [0, 0, 0], { seg: 10 }), c(p * 40, -20), l));
-  t.put("lamp", Ie(Qe(new THREE.BoxGeometry(62, 3.6, 1.6)), c(0, -8), l), { glow: 1, order: 0.45, noAO: true }), n.put("armorDk", wi([[-128, 27, 3], [128, 27, 3], [128, -28, 3], [106, -52, 5], [-106, -52, 5], [-128, -28, 3]], 9, { x: 115.5, b: 1.6, cs: 1, holes: [$5(62, 30, 0, -80, -10), $5(122, 7.4, 0, 44, 13)] })), n.put("frameDk", Ia(2, 38, 70, [107, -10, -80]), { ao: 0.4, noAO: true });
-  for (let p = 0; p < 5; p++) {
-    let x = 1 - p * 6.2;
-    n.put(Cf("steel", { r: 0.36 }), j5([[108.5, x + 1.5], [118.6, x - 4.2], [118.6, x - 5.7], [108.5, x]], 60, { u: -110, b: 0.3 }), { tint: () => [1.06, 0.9, 0.74] });
+  addMarking(core, atlas, "chg", 30, [41, -24, -398], "B", "armor"), core.put("red", aimedLathe([[0, 6], [5, 6], [6, 11], [10, 12, 1], [12, 9, 1], [12, 0]], "u-", [-41, -8, -398], { seg: 10 })), addMarking(core, atlas, "estop", 34, [-41, -8, -398], "B", "armor"), addMarking(core, atlas, "plate", 36, [41, -3, -398], "B", "armor", { lift: 0.5 });
+  for (let side of [-1, 1]) core.put("lamp", boxAt(28, 6, 1.6, [side * 41, 23.5, -398.6]), { glow: 1, order: 0.62, noAO: true });
+  let sensorFace = [[0, -0.497, -0.868], [0, 1, 0]], facePoint = (x, y) => [x, y, 400 - 47 * (6 - y) / 82];
+  addMarking(core, atlas, "unitSm", 54, facePoint(0, -46), sensorFace, "armor", { lift: 0.6 });
+  for (let side of [-1, 1]) core.put("glass", orientToFace(aimedLathe([[0, 7], [1.6, 7], [2.2, 6.2, 1], [2.2, 0]], "u-", [0, 0, 0], { seg: 10 }), facePoint(side * 40, -20), sensorFace));
+  core.put("lamp", orientToFace(standardAttributes(new THREE.BoxGeometry(62, 3.6, 1.6)), facePoint(0, -8), sensorFace), { glow: 1, order: 0.45, noAO: true }), flank.put("armorDk", dogSidePlate([[-128, 27, 3], [128, 27, 3], [128, -28, 3], [106, -52, 5], [-106, -52, 5], [-128, -28, 3]], 9, { x: 115.5, b: 1.6, cs: 1, holes: [dogRectPoints(62, 30, 0, -80, -10), dogRectPoints(122, 7.4, 0, 44, 13)] })), flank.put("frameDk", boxAt(2, 38, 70, [107, -10, -80]), { ao: 0.4, noAO: true });
+  for (let index = 0; index < 5; index++) {
+    let y = 1 - index * 6.2;
+    flank.put(lookVariant("steel", { r: 0.36 }), dogFrontPlate([[108.5, y + 1.5], [118.6, y - 4.2], [118.6, y - 5.7], [108.5, y]], 60, { u: -110, b: 0.3 }), { tint: () => [1.06, 0.9, 0.74] });
   }
-  n.put("lamp", Ia(3, 5.6, 120, [115.8, 13, 44]), { glow: 1, order: 0.3, noAO: true }), n.put("frameDk", Ia(1.5, 11, 126, [111.5, 13, 44]), { noAO: true, ao: 0.5 });
-  for (let [p, x] of [[-120, 19], [120, 19], [-120, -24], [120, -24], [0, -44]]) C2(n, [120, x, p], "R", { af: 5.5, h: 1.8 });
+  flank.put("lamp", boxAt(3, 5.6, 120, [115.8, 13, 44]), { glow: 1, order: 0.3, noAO: true }), flank.put("frameDk", boxAt(1.5, 11, 126, [111.5, 13, 44]), { noAO: true, ao: 0.5 });
+  for (let [z, y] of [[-120, 19], [120, 19], [-120, -24], [120, -24], [0, -44]]) addBolt(flank, [120, y, z], "R", { af: 5.5, h: 1.8 });
   {
-    let p = [[-62, 76], [-62, 80.2]];
-    for (let x = -59.6; x + 5.2 < 61; x += 10) p.push([x, 80.2], [x, 83.5], [x + 5.2, 83.5], [x + 5.2, 80.2]);
-    p.push([62, 80.2], [62, 76]), n.put(Cf("frame", { wear: 0.14, edge: 0.7 }), wi(p, 20.6, { x: 80, b: 0 }));
+    let profile = [[-62, 76], [-62, 80.2]];
+    for (let y = -59.6; y + 5.2 < 61; y += 10) profile.push([y, 80.2], [y, 83.5], [y + 5.2, 83.5], [y + 5.2, 80.2]);
+    profile.push([62, 80.2], [62, 76]), flank.put(lookVariant("frame", { wear: 0.14, edge: 0.7 }), dogSidePlate(profile, 20.6, { x: 80, b: 0 }));
   }
-  let h = m7.hipX, f = 138, u = 251;
-  e.put("frame", Nn([[f, 0], [f, 35], [f + 5, 41, 1], [f + 30, 41], [f + 30, 44], [f + 56, 44], [f + 56, 40.5], [f + 66, 40.5], [f + 66, 44], [u - 15, 44]], "u+", [h, 0, 0], { seg: 14 })), e.put("metal", Nn([[u - 15, 44], [u - 15, 47], [u - 2, 47], [u, 45, 1], [u, 30]], "u+", [h, 0, 0], { seg: 14 })), e.put("frame", j5([[62, -30], [98, -36], [104, -8], [104, 30], [62, 36]], 96, { u: 146, b: 1.6 })), e.put("metal", h1(7.5, 0, 7, "u-", [h - 4, -22, f], { seg: 7, c: 1 })), e.put("sleeve", Mh([[64, -62, 96], [86, -58, 108], [108, -44, 118], [h - 4, -26, 124], [h - 4, -22, 132]], 4.6, { seg: 8, radial: 5 }));
-  for (let p of [0.6, 2.2, 3.9, 5.4]) C2(e, [h + Math.cos(p) * 26, Math.sin(p) * 26, f], "B", { af: 5, h: 2 });
-  let d = [[146, 42], [145, 47], [139.5, 54.5], [130, 61], [102, 72.5], [60, 78]], m = [[76, 45], [76, 56], [72, 64], [66, 71], [58, 76], [46, 78]];
-  s.put("armor", X4([{ u: 136, P: d }, { u: 196, P: d }, { u: 221, P: [[104, 41], [104, 54], [97, 63], [86, 70], [71, 76], [53, 78]] }, { u: 235, P: m }, { u: 368, P: m }, { u: 390, P: [[56, 46], [56, 53], [53, 60], [48, 66], [42, 70], [34, 72]] }], 6));
-  for (let p of [-1, 1]) {
-    for (let x of [143, 189]) C2(s, [p * 50, 78, x], "T", { af: 6, h: 2 });
-    s.put("rubber", Ie(Qe(new THREE.BoxGeometry(22, 40, 1.4)).translate(0, 0, 0.5), [p * 116, 66.75, 166], [[p * 0.38, 0.925, 0], [0, 0, -1]]), { nrm: 1 });
+  let hipX = DOG_MM.hipX, hubX = 138, hubEnd = 251;
+  leg.put("frame", aimedLathe([[hubX, 0], [hubX, 35], [hubX + 5, 41, 1], [hubX + 30, 41], [hubX + 30, 44], [hubX + 56, 44], [hubX + 56, 40.5], [hubX + 66, 40.5], [hubX + 66, 44], [hubEnd - 15, 44]], "u+", [hipX, 0, 0], { seg: 14 })), leg.put("metal", aimedLathe([[hubEnd - 15, 44], [hubEnd - 15, 47], [hubEnd - 2, 47], [hubEnd, 45, 1], [hubEnd, 30]], "u+", [hipX, 0, 0], { seg: 14 })), leg.put("frame", dogFrontPlate([[62, -30], [98, -36], [104, -8], [104, 30], [62, 36]], 96, { u: 146, b: 1.6 })), leg.put("metal", chamferRod(7.5, 0, 7, "u-", [hipX - 4, -22, hubX], { seg: 7, c: 1 })), leg.put("sleeve", pipeThrough([[64, -62, 96], [86, -58, 108], [108, -44, 118], [hipX - 4, -26, 124], [hipX - 4, -22, 132]], 4.6, { seg: 8, radial: 5 }));
+  for (let angle of [0.6, 2.2, 3.9, 5.4]) addBolt(leg, [hipX + Math.cos(angle) * 26, Math.sin(angle) * 26, hubX], "B", { af: 5, h: 2 });
+  let shoulderA = [[146, 42], [145, 47], [139.5, 54.5], [130, 61], [102, 72.5], [60, 78]], shoulderB = [[76, 45], [76, 56], [72, 64], [66, 71], [58, 76], [46, 78]];
+  end.put("armor", shellPlate([{ u: 136, P: shoulderA }, { u: 196, P: shoulderA }, { u: 221, P: [[104, 41], [104, 54], [97, 63], [86, 70], [71, 76], [53, 78]] }, { u: 235, P: shoulderB }, { u: 368, P: shoulderB }, { u: 390, P: [[56, 46], [56, 53], [53, 60], [48, 66], [42, 70], [34, 72]] }], 6));
+  for (let side of [-1, 1]) {
+    for (let z of [143, 189]) addBolt(end, [side * 50, 78, z], "T", { af: 6, h: 2 });
+    end.put("rubber", orientToFace(standardAttributes(new THREE.BoxGeometry(22, 40, 1.4)).translate(0, 0, 0.5), [side * 116, 66.75, 166], [[side * 0.38, 0.925, 0], [0, 0, -1]]), { nrm: 1 });
   }
-  return s.put("armorDk", j5([[-17, 77.5], [17, 77.5], [13, 81.5], [-13, 81.5]], 96, { u: 270, b: 1 })), { core: t, quad: e, end: s, side: n };
+  return end.put("armorDk", dogFrontPlate([[-17, 77.5], [17, 77.5], [13, 81.5], [-13, 81.5]], 96, { u: 270, b: 1 })), { core: core, quad: leg, end: end, side: flank };
 }
-function Ft0(o2, t) {
-  Gi(o2, t, "brand", 132, [-120, -32, 20], "L", "armorDk"), Gi(o2, t, "brand", 132, [120, -32, -20], "R", "armorDk"), Gi(o2, t, "hazard", 60, [-120, -6, 96], "L", "armorDk", { h: 5 }), Gi(o2, t, "hazard", 60, [120, -6, 96], "R", "armorDk", { h: 5 }), Gi(o2, t, "unit", 70, [0, 78.3, 166], "T", "armor"), o2.put("lamp", Ia(8, 1.6, 70, [0, 81.9, 318]), { glow: 1, order: 0.4, noAO: true });
-  for (let e of [-1, 1]) {
-    for (let s of [104, -104]) Gi(o2, t, "pinch", 36, [e * 120, -22, s], e > 0 ? "R" : "L", "armorDk");
-    for (let s of [166, -166]) Gi(o2, t, "nostep", 32, [e * 116, 66.75, s], [[e * 0.38, 0.925, 0], [0, 0, e > 0 ? -1 : 1]], "rubber", { roll: e > 0 ? -90 : 90, lift: 1.5 });
-    for (let s of [148, -148]) {
-      let n = [[146, 42], [145, 47], [139.5, 54.5], [130, 61], [102, 72.5], [60, 78], [0, 78]];
-      for (let i = 0; i < n.length - 1; i++) {
-        let a = n[i], r = n[i + 1], l = r[0] - a[0], c = r[1] - a[1], h = Math.hypot(l, c);
-        It0(o2, 20, h, [e * (a[0] + r[0]) / 2, (a[1] + r[1]) / 2, s], [[e * c / h, -l / h, 0], [e * l / h, c / h, 0]], { lift: 0.4 });
+function markDogTorso(part, atlas) {
+  addMarking(part, atlas, "brand", 132, [-120, -32, 20], "L", "armorDk"), addMarking(part, atlas, "brand", 132, [120, -32, -20], "R", "armorDk"), addMarking(part, atlas, "hazard", 60, [-120, -6, 96], "L", "armorDk", { h: 5 }), addMarking(part, atlas, "hazard", 60, [120, -6, 96], "R", "armorDk", { h: 5 }), addMarking(part, atlas, "unit", 70, [0, 78.3, 166], "T", "armor"), part.put("lamp", boxAt(8, 1.6, 70, [0, 81.9, 318]), { glow: 1, order: 0.4, noAO: true });
+  for (let side of [-1, 1]) {
+    for (let z of [104, -104]) addMarking(part, atlas, "pinch", 36, [side * 120, -22, z], side > 0 ? "R" : "L", "armorDk");
+    for (let z of [166, -166]) addMarking(part, atlas, "nostep", 32, [side * 116, 66.75, z], [[side * 0.38, 0.925, 0], [0, 0, side > 0 ? -1 : 1]], "rubber", { roll: side > 0 ? -90 : 90, lift: 1.5 });
+    for (let z of [148, -148]) {
+      let profile = [[146, 42], [145, 47], [139.5, 54.5], [130, 61], [102, 72.5], [60, 78], [0, 78]];
+      for (let i = 0; i < profile.length - 1; i++) {
+        let p0 = profile[i], p1 = profile[i + 1], dirX = p1[0] - p0[0], dirY = p1[1] - p0[1], length = Math.hypot(dirX, dirY);
+        addStripe(part, 20, length, [side * (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, z], [[side * dirY / length, -dirX / length, 0], [side * dirX / length, dirY / length, 0]], { lift: 0.4 });
       }
     }
   }
 }
-function Ot0() {
-  let o2 = new Da("hip"), t = new Da("upper"), e = new Da("lower"), s = m7.upper, n = m7.lower;
-  o2.put("frame", Nn([[-15, 0], [-15, 40], [-11, 45.5, 1], [28, 45.5], [28, 42.5], [33, 42.5], [33, 45.5], [36, 45.5]], "x+", [0, 0, 0], { seg: 16 })), o2.put("metal", Nn([[36, 45.5], [36, 48.5], [47, 48.5], [49.5, 46.5, 1], [49.5, 36]], "x+", [0, 0, 0], { seg: 16 })), o2.put("metal", Nn([[20, 38], [44, 38], [46.5, 42, 1], [48.5, 42]], "u-", [0, 0, 0], { seg: 12 }));
+function buildDogLegs() {
+  let hip = new PartBuffer("hip"), upper = new PartBuffer("upper"), lower = new PartBuffer("lower"), upperLen = DOG_MM.upper, lowerLen = DOG_MM.lower;
+  hip.put("frame", aimedLathe([[-15, 0], [-15, 40], [-11, 45.5, 1], [28, 45.5], [28, 42.5], [33, 42.5], [33, 45.5], [36, 45.5]], "x+", [0, 0, 0], { seg: 16 })), hip.put("metal", aimedLathe([[36, 45.5], [36, 48.5], [47, 48.5], [49.5, 46.5, 1], [49.5, 36]], "x+", [0, 0, 0], { seg: 16 })), hip.put("metal", aimedLathe([[20, 38], [44, 38], [46.5, 42, 1], [48.5, 42]], "u-", [0, 0, 0], { seg: 12 }));
   {
-    let i = [];
-    for (let r = 0; r <= 8; r++) {
-      let l = (-42 + 162 * r / 8) * Hs;
-      i.push([Math.cos(l) * 58, Math.sin(l) * 58]);
+    let arc = [];
+    for (let index = 0; index <= 8; index++) {
+      let angle = (-42 + 162 * index / 8) * DEG;
+      arc.push([Math.cos(angle) * 58, Math.sin(angle) * 58]);
     }
-    for (let r = 8; r >= 0; r--) {
-      let l = (-42 + 162 * r / 8) * Hs;
-      i.push([Math.cos(l) * 52, Math.sin(l) * 52]);
+    for (let index = 8; index >= 0; index--) {
+      let angle = (-42 + 162 * index / 8) * DEG;
+      arc.push([Math.cos(angle) * 52, Math.sin(angle) * 52]);
     }
-    o2.put(Cf("armor", { team: 0.92 }), wi(i, 58, { x: 17, b: 1.6, soft: 0.5 }));
+    hip.put(lookVariant("armor", { team: 0.92 }), dogSidePlate(arc, 58, { x: 17, b: 1.6, soft: 0.5 }));
   }
-  for (let [i, a] of [[0, 20], [34, 20], [0, 100], [34, 100]]) C2(o2, [i, Math.sin(a * Hs) * 58, Math.cos(a * Hs) * 58], [[0, Math.sin(a * Hs), -Math.cos(a * Hs)], [1, 0, 0]], { af: 5.5, h: 1.8 });
-  t.put("frame", Nn([[-24, 36], [-24, 44], [-21.5, 46.5, 1], [13, 46.5], [15, 44.5, 1]], "x+", [0, 0, 0], { seg: 16 })), t.put("frame", Nn([[15, 44.5], [20, 44.5], [20, 41], [26, 41], [26, 44.5], [32, 44.5], [32, 41], [38, 41], [38, 44.5], [43, 44.5], [47, 41.5, 1], [52, 38], [56, 33, 1], [56, 31.5]], "x+", [0, 0, 0], { seg: 16 })), t.put("lamp", Nn([[55.4, 31.5], [56.4, 30.6], [56.4, 25.4], [55.4, 24.5]], "x+", [0, 0, 0], { seg: 16 }), { glow: 1, order: 0.5, noAO: true }), t.put("metal", Nn([[55.4, 24.5], [57, 23], [58.5, 21, 1], [58.5, 0]], "x+", [0, 0, 0], { seg: 16 }));
-  for (let i = 0; i < 5; i++) {
-    let a = i / 5 * Pn + 0.3;
-    C2(t, [58.5, Math.sin(a) * 14, Math.cos(a) * 14], "R", { af: 4.6, h: 1.6, noAO: true });
+  for (let [offset, angle] of [[0, 20], [34, 20], [0, 100], [34, 100]]) addBolt(hip, [offset, Math.sin(angle * DEG) * 58, Math.cos(angle * DEG) * 58], [[0, Math.sin(angle * DEG), -Math.cos(angle * DEG)], [1, 0, 0]], { af: 5.5, h: 1.8 });
+  upper.put("frame", aimedLathe([[-24, 36], [-24, 44], [-21.5, 46.5, 1], [13, 46.5], [15, 44.5, 1]], "x+", [0, 0, 0], { seg: 16 })), upper.put("frame", aimedLathe([[15, 44.5], [20, 44.5], [20, 41], [26, 41], [26, 44.5], [32, 44.5], [32, 41], [38, 41], [38, 44.5], [43, 44.5], [47, 41.5, 1], [52, 38], [56, 33, 1], [56, 31.5]], "x+", [0, 0, 0], { seg: 16 })), upper.put("lamp", aimedLathe([[55.4, 31.5], [56.4, 30.6], [56.4, 25.4], [55.4, 24.5]], "x+", [0, 0, 0], { seg: 16 }), { glow: 1, order: 0.5, noAO: true }), upper.put("metal", aimedLathe([[55.4, 24.5], [57, 23], [58.5, 21, 1], [58.5, 0]], "x+", [0, 0, 0], { seg: 16 }));
+  for (let arc = 0; arc < 5; arc++) {
+    let a = arc / 5 * FULL_TURN + 0.3;
+    addBolt(upper, [58.5, Math.sin(a) * 14, Math.cos(a) * 14], "R", { af: 4.6, h: 1.6, noAO: true });
   }
-  t.put("armor", wi(p7(0, 0, 41, 0, -s, 31, 7), 17, { x: 23, b: 1.8, soft: 0.5 })), t.put("armorDk", wi(p7(0, -34, 24, 0, -s, 19, 5), 3, { x: 32.6, b: 1.2, soft: 0.5 })), t.put("lamp", Ia(1.6, 64, 4.2, [34.6, -150, 0]), { glow: 1, order: 0.55, noAO: true });
-  for (let [i, a] of [[14, -78], [-14, -78], [11, -236], [-11, -236]]) C2(t, [34.1, a, i], "R", { af: 4.6, h: 1.6 });
-  t.put("metal", h1(15, 31.5, 37, "x+", [0, -s, 0], { seg: 10, c: 1.2 })), C2(t, [37, -s, 0], "R", { af: 8, h: 2.4 }), t.put("carbon", wi(p7(0, 0, 39, 0, -s, 29, 7), 12, { x: -19, b: 1.5, soft: 0.5 })), t.put("metal", h1(13, 25, 28.5, "x-", [0, -s, 0], { seg: 10, c: 1.2 })), t.put("carbon", wi([[-36, -24], [35, -24], [31, -128], [-6, -168], [-25, -262], [-33, -258]], 27.5, { x: 0.75, b: 1.2 })), t.put("sleeve", Mh([[0, -8, -41], [0, -70, -39.4], [0, -180, -37.8], [0, -256, -36.4], [0, -290, -27]], 3.5, { seg: 8, radial: 5 })), t.put("frame", Ia(27, 8, 5, [0.75, -120, -40.2])), t.put("frame", Ia(27, 8, 5, [0.75, -225, -38.6])), e.put("frame", Nn([[-13, 0], [-13, 24.5], [-11.5, 26.5, 1], [11.5, 26.5], [13, 24.5, 1], [13, 0]], "x+", [0, 0, 0], { seg: 12 })), e.put("carbon", Z5([ya(22, 42, 4, -6, "xu", 0, -1), ya(22, 55, 5, -56, "xu", 0, -9.5), ya(21, 45, 5, -138, "xu", 0, -6.5), ya(20, 29, 4, -232, "xu", 0, -0.5), ya(20, 26, 4, -296, "xu", 0, 0)], { capA: true, capB: true, crease: 40 })), e.put("armor", Z5([ya(27, 30, 5, -178, "xu", 0, 1.5), ya(31, 37, 6, -184, "xu", 0, 1.5), ya(31, 38, 6, -262, "xu", 0, 0.5), ya(28, 33, 5, -290, "xu", 0, 0)], { capA: true, capB: true, crease: 40 }), { dust: 0.35 }), e.put("lamp", Ia(1.4, 44, 3.4, [15.6, -224, 0]), { glow: 1, order: 0.7, noAO: true }), e.put("metal", Nn([[-52, 15.5], [-49, 17.5, 1], [-41, 19], [-38, 21.5], [-34, 21.5], [-32.5, 20, 1]], "y-", [0, -n, 0], { seg: 12 }));
+  upper.put("armor", dogSidePlate(beltOutline(0, 0, 41, 0, -upperLen, 31, 7), 17, { x: 23, b: 1.8, soft: 0.5 })), upper.put("armorDk", dogSidePlate(beltOutline(0, -34, 24, 0, -upperLen, 19, 5), 3, { x: 32.6, b: 1.2, soft: 0.5 })), upper.put("lamp", boxAt(1.6, 64, 4.2, [34.6, -150, 0]), { glow: 1, order: 0.55, noAO: true });
+  for (let [offsetZ, offsetY] of [[14, -78], [-14, -78], [11, -236], [-11, -236]]) addBolt(upper, [34.1, offsetY, offsetZ], "R", { af: 4.6, h: 1.6 });
+  upper.put("metal", chamferRod(15, 31.5, 37, "x+", [0, -upperLen, 0], { seg: 10, c: 1.2 })), addBolt(upper, [37, -upperLen, 0], "R", { af: 8, h: 2.4 }), upper.put("carbon", dogSidePlate(beltOutline(0, 0, 39, 0, -upperLen, 29, 7), 12, { x: -19, b: 1.5, soft: 0.5 })), upper.put("metal", chamferRod(13, 25, 28.5, "x-", [0, -upperLen, 0], { seg: 10, c: 1.2 })), upper.put("carbon", dogSidePlate([[-36, -24], [35, -24], [31, -128], [-6, -168], [-25, -262], [-33, -258]], 27.5, { x: 0.75, b: 1.2 })), upper.put("sleeve", pipeThrough([[0, -8, -41], [0, -70, -39.4], [0, -180, -37.8], [0, -256, -36.4], [0, -290, -27]], 3.5, { seg: 8, radial: 5 })), upper.put("frame", boxAt(27, 8, 5, [0.75, -120, -40.2])), upper.put("frame", boxAt(27, 8, 5, [0.75, -225, -38.6])), lower.put("frame", aimedLathe([[-13, 0], [-13, 24.5], [-11.5, 26.5, 1], [11.5, 26.5], [13, 24.5, 1], [13, 0]], "x+", [0, 0, 0], { seg: 12 })), lower.put("carbon", skinRingsForward([chamferRectRing(22, 42, 4, -6, "xu", 0, -1), chamferRectRing(22, 55, 5, -56, "xu", 0, -9.5), chamferRectRing(21, 45, 5, -138, "xu", 0, -6.5), chamferRectRing(20, 29, 4, -232, "xu", 0, -0.5), chamferRectRing(20, 26, 4, -296, "xu", 0, 0)], { capA: true, capB: true, crease: 40 })), lower.put("armor", skinRingsForward([chamferRectRing(27, 30, 5, -178, "xu", 0, 1.5), chamferRectRing(31, 37, 6, -184, "xu", 0, 1.5), chamferRectRing(31, 38, 6, -262, "xu", 0, 0.5), chamferRectRing(28, 33, 5, -290, "xu", 0, 0)], { capA: true, capB: true, crease: 40 }), { dust: 0.35 }), lower.put("lamp", boxAt(1.4, 44, 3.4, [15.6, -224, 0]), { glow: 1, order: 0.7, noAO: true }), lower.put("metal", aimedLathe([[-52, 15.5], [-49, 17.5, 1], [-41, 19], [-38, 21.5], [-34, 21.5], [-32.5, 20, 1]], "y-", [0, -lowerLen, 0], { seg: 12 }));
   {
-    let i = m7.foot, a = [[-33, 19.5]], r = 2.2;
-    for (let [l, c] of [[56, 0], [74, 0], [92, 0], [104, 0], [106, 1], [111, 1], [113, 0], [124, 0], [126, 1], [131, 1], [133, 0], [146, 0], [160, 0], [172, 0], [180, 0]]) {
-      let h = l * Hs, f = i - c * r;
-      a.push([-Math.cos(h) * f, Math.max(0, Math.sin(h) * f)]);
+    let footRadius = DOG_MM.foot, profile = [[-33, 19.5]], depth = 2.2;
+    for (let [degrees, groove] of [[56, 0], [74, 0], [92, 0], [104, 0], [106, 1], [111, 1], [113, 0], [124, 0], [126, 1], [131, 1], [133, 0], [146, 0], [160, 0], [172, 0], [180, 0]]) {
+      let theta = degrees * DEG, radius = footRadius - groove * depth;
+      profile.push([-Math.cos(theta) * radius, Math.max(0, Math.sin(theta) * radius)]);
     }
-    e.put("rubber", Nn(a, "y-", [0, -n, 0], { seg: 16, crease: 50 }), { tint: (l, c) => {
-      let h = pC(-n - 8, -n - 34, c);
-      return [1 + 0.9 * h, 1 + 0.8 * h, 1 + 0.65 * h];
+    lower.put("rubber", aimedLathe(profile, "y-", [0, -lowerLen, 0], { seg: 16, crease: 50 }), { tint: (px, py) => {
+      let blend = smoothstepDog(-lowerLen - 8, -lowerLen - 34, py);
+      return [1 + 0.9 * blend, 1 + 0.8 * blend, 1 + 0.65 * blend];
     }, dust: 0.5 });
   }
-  return e.put("sleeve", Mh([[0, -12, -24], [0, -56, -40], [0, -138, -32], [0, -170, -22.5], [0, -188, -15]], 3.2, { seg: 8, radial: 5 })), e.put("frame", Ia(12, 6, 8, [0, -98, -35])), { hip: o2, upper: t, lower: e };
+  return lower.put("sleeve", pipeThrough([[0, -12, -24], [0, -56, -40], [0, -138, -32], [0, -170, -22.5], [0, -188, -15]], 3.2, { seg: 8, radial: 5 })), lower.put("frame", boxAt(12, 6, 8, [0, -98, -35])), { hip: hip, upper: upper, lower: lower };
 }
-function Nt0(o2, t) {
-  let e = new Da("hipMarks"), s = new Da("upperMarks"), n = Ph(o2), i = kf(o2) ? 1 : -1, a = 62 * Hs;
-  return Gi(e, t, "leg" + a7[o2], 27, [n * 17, Math.sin(a) * 58, i * Math.cos(a) * 58], [[0, Math.sin(a), -i * Math.cos(a)], [0, Math.cos(a), i * Math.sin(a)]], Cf("armor", { team: 0.92 }), { lift: 0.5 }), Gi(s, t, "belt", 46, [n * 34.1, -212, 0], n > 0 ? "R" : "L", "armorDk", { roll: n > 0 ? -90 : 90, lift: 0.25 }), { hipM: e, upM: s };
+function markDogLeg(leg, atlas) {
+  let hipMarks = new PartBuffer("hipMarks"), upperMarks = new PartBuffer("upperMarks"), side = sideSign(leg), front = isFrontLeg(leg) ? 1 : -1, angle = 62 * DEG;
+  return addMarking(hipMarks, atlas, "leg" + LEG_NAMES[leg], 27, [side * 17, Math.sin(angle) * 58, front * Math.cos(angle) * 58], [[0, Math.sin(angle), -front * Math.cos(angle)], [0, Math.cos(angle), front * Math.sin(angle)]], lookVariant("armor", { team: 0.92 }), { lift: 0.5 }), addMarking(upperMarks, atlas, "belt", 46, [side * 34.1, -212, 0], side > 0 ? "R" : "L", "armorDk", { roll: side > 0 ? -90 : 90, lift: 0.25 }), { hipM: hipMarks, upM: upperMarks };
 }
-function Bt0(o2) {
-  let t = new Da("neck"), e = new Da("head"), s = new Da("jaw"), n = new Da("ear");
-  t.put(Cf("frame", { r: 0.3 }), vB(38, [0, 0, 0], { dir: "x+", n: 7, seg: 12 }));
-  let i = new THREE.Vector3(0, 60, -100).normalize(), a = (c) => (c.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), i)), c);
-  t.put("frame", a(Z5([ya(50, 44, 9, 20, "xy"), ya(40, 38, 8, 44, "xy"), ya(28, 28, 7, 62, "xy"), ya(26, 26, 6, 80, "xy")], { capA: true, capB: true }))), t.put("armor", X4([{ u: 24, P: [[29, -6], [29, 13], [23, 23.5], [11, 27.5]] }, { u: 46, P: [[24, -5], [24, 11], [19, 19.5], [9, 23]] }, { u: 62, P: [[17.5, -4], [17.5, 7], [14, 13.5], [7, 16.5]] }], 4, { c: 1.2 }).map(a)), t.put("rubber", a(Nn([[64, 14], [68, 17], [72, 15.5], [76, 18], [80, 16.5], [82.5, 17.5], [84, 17]], "u+", [0, 0, 0], { seg: 12, crease: 80 })), { r: 0.8 });
-  for (let c of [-1, 1]) t.put("sleeve", a(Mh([[c * 30, -15, 4], [c * 25, -19, 26], [c * 18, -17, 48], [c * 13, -13, 66]], 3.6, { seg: 6, radial: 5 })));
-  e.put("frame", vB(38, [0, 0, 0], { dir: "x+", n: 7, seg: 14 })), e.put("frame", wi([[26, -28], [64, -28], [70, 2], [74, 4], [74, 34], [84, 37], [78, 46], [40, 50], [-8, 50], [14, 8], [14, -16]], 94, { b: 1.6, cs: 1 })), e.put("frame", wi([[-24, 50, 3], [-24, 43], [-6, 30], [0, 50]], 72, { b: 1.4, cs: 1 })), e.put("frame", wi([[0, -16], [0, 6], [16, 6], [28, -28], [10, -28]], 54, { b: 1.4 }));
-  let r = [[60, -8], [60, 26], [57, 38], [50, 48], [40, 54], [26, 56]];
-  e.put("armor", X4([{ u: -26, P: [[35, 46], [35.5, 47.5], [34, 50], [31, 52.5], [26, 55], [17, 56]] }, { u: -8, P: [[52, 33], [53, 38], [51.5, 43.5], [47, 49], [39, 54], [25.5, 56]] }, { u: 10, P: [[59.5, 6], [60, 26], [57, 38], [50, 48], [40, 54], [26, 56]] }, { u: 23, P: r }, { u: 38, P: r }, { u: 50, P: [[58, 33], [58, 35], [55.5, 41], [49, 48], [39, 53], [25, 55]] }, { u: 70, P: [[56, 35], [56, 37], [53, 41], [47, 46], [37, 50], [24, 52]] }, { u: 87, P: [[50, 36], [50, 37.5], [47, 40], [42, 43], [33, 46], [21, 47]] }], 5));
-  for (let c of [-1, 1]) e.put("armorDk", wi([[34, -26.5, 2], [63, -26.5, 2], [68.5, 1, 2], [42, 1, 2]], 5, { x: c * 49.5, b: 1.2, cs: 1 }));
-  e.put("frame", Z5([ya(82, 36, 5, 62, "xy", 0, -10), ya(70, 28, 5, 110, "xy", 0, -14), ya(58, 21, 5, 146, "xy", 0, -17.5), ya(52, 15, 5, 157, "xy", 0, -20.5)], { capA: false, capB: true, crease: 40 })), e.put("armor", X4([{ u: 71, P: [[43, -13], [43, -2], [39, 5], [30, 9.5], [16, 11]] }, { u: 110, P: [[37, -15.5], [37, -7], [33, -0.5], [25, 3], [13.5, 4.2]] }, { u: 152, P: [[31, -18], [31, -12.5], [27.5, -8], [20.5, -5.5], [11, -4.8]] }], 4, { c: 1.2 })), e.put("glass", j5($5(30, 11, 4.5, 0, -15.5), 4, { u: 155.5, b: 1.4, cs: 2 }), { noAO: true }), e.put("frameDk", Ia(92, 30, 2, [0, 19, 75]), { ao: 0.5, noAO: true });
-  for (let c of [-1, 1]) {
-    e.put("frame", Nn([[0, 10], [6, 10], [7.2, 8.8, 1], [7.2, 7.4]], "u+", [c * 36, 19, 75], { seg: 12 })), e.put("coat", Nn([[6.4, 7.4], [7.6, 3.8], [8, 0]], "u+", [c * 36, 19, 75], { seg: 12, crease: 80 }), { noAO: true, color: ov(3554133) });
-    for (let h = 0; h < 3; h++) for (let f = 0; f < 2; f++) e.put("lamp", Ia(2.4, 2.4, 1.2, [c * (7 + h * 4), 30.6 - f * 4, 76.6]), { self: 0.06, order: 0.25, color: Dt0, noAO: true });
+function buildDogHead(atlas) {
+  let neck = new PartBuffer("neck"), head = new PartBuffer("head"), jaw = new PartBuffer("jaw"), ear = new PartBuffer("ear");
+  neck.put(lookVariant("frame", { r: 0.3 }), domeCap(38, [0, 0, 0], { dir: "x+", n: 7, seg: 12 }));
+  let neckDir = new THREE.Vector3(0, 60, -100).normalize(), tilt = (geometry) => (geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), neckDir)), geometry);
+  neck.put("frame", tilt(skinRingsForward([chamferRectRing(50, 44, 9, 20, "xy"), chamferRectRing(40, 38, 8, 44, "xy"), chamferRectRing(28, 28, 7, 62, "xy"), chamferRectRing(26, 26, 6, 80, "xy")], { capA: true, capB: true }))), neck.put("armor", shellPlate([{ u: 24, P: [[29, -6], [29, 13], [23, 23.5], [11, 27.5]] }, { u: 46, P: [[24, -5], [24, 11], [19, 19.5], [9, 23]] }, { u: 62, P: [[17.5, -4], [17.5, 7], [14, 13.5], [7, 16.5]] }], 4, { c: 1.2 }).map(tilt)), neck.put("rubber", tilt(aimedLathe([[64, 14], [68, 17], [72, 15.5], [76, 18], [80, 16.5], [82.5, 17.5], [84, 17]], "u+", [0, 0, 0], { seg: 12, crease: 80 })), { r: 0.8 });
+  for (let side of [-1, 1]) neck.put("sleeve", tilt(pipeThrough([[side * 30, -15, 4], [side * 25, -19, 26], [side * 18, -17, 48], [side * 13, -13, 66]], 3.6, { seg: 6, radial: 5 })));
+  head.put("frame", domeCap(38, [0, 0, 0], { dir: "x+", n: 7, seg: 14 })), head.put("frame", dogSidePlate([[26, -28], [64, -28], [70, 2], [74, 4], [74, 34], [84, 37], [78, 46], [40, 50], [-8, 50], [14, 8], [14, -16]], 94, { b: 1.6, cs: 1 })), head.put("frame", dogSidePlate([[-24, 50, 3], [-24, 43], [-6, 30], [0, 50]], 72, { b: 1.4, cs: 1 })), head.put("frame", dogSidePlate([[0, -16], [0, 6], [16, 6], [28, -28], [10, -28]], 54, { b: 1.4 }));
+  let browProfile = [[60, -8], [60, 26], [57, 38], [50, 48], [40, 54], [26, 56]];
+  head.put("armor", shellPlate([{ u: -26, P: [[35, 46], [35.5, 47.5], [34, 50], [31, 52.5], [26, 55], [17, 56]] }, { u: -8, P: [[52, 33], [53, 38], [51.5, 43.5], [47, 49], [39, 54], [25.5, 56]] }, { u: 10, P: [[59.5, 6], [60, 26], [57, 38], [50, 48], [40, 54], [26, 56]] }, { u: 23, P: browProfile }, { u: 38, P: browProfile }, { u: 50, P: [[58, 33], [58, 35], [55.5, 41], [49, 48], [39, 53], [25, 55]] }, { u: 70, P: [[56, 35], [56, 37], [53, 41], [47, 46], [37, 50], [24, 52]] }, { u: 87, P: [[50, 36], [50, 37.5], [47, 40], [42, 43], [33, 46], [21, 47]] }], 5));
+  for (let side of [-1, 1]) head.put("armorDk", dogSidePlate([[34, -26.5, 2], [63, -26.5, 2], [68.5, 1, 2], [42, 1, 2]], 5, { x: side * 49.5, b: 1.2, cs: 1 }));
+  head.put("frame", skinRingsForward([chamferRectRing(82, 36, 5, 62, "xy", 0, -10), chamferRectRing(70, 28, 5, 110, "xy", 0, -14), chamferRectRing(58, 21, 5, 146, "xy", 0, -17.5), chamferRectRing(52, 15, 5, 157, "xy", 0, -20.5)], { capA: false, capB: true, crease: 40 })), head.put("armor", shellPlate([{ u: 71, P: [[43, -13], [43, -2], [39, 5], [30, 9.5], [16, 11]] }, { u: 110, P: [[37, -15.5], [37, -7], [33, -0.5], [25, 3], [13.5, 4.2]] }, { u: 152, P: [[31, -18], [31, -12.5], [27.5, -8], [20.5, -5.5], [11, -4.8]] }], 4, { c: 1.2 })), head.put("glass", dogFrontPlate(dogRectPoints(30, 11, 4.5, 0, -15.5), 4, { u: 155.5, b: 1.4, cs: 2 }), { noAO: true }), head.put("frameDk", boxAt(92, 30, 2, [0, 19, 75]), { ao: 0.5, noAO: true });
+  for (let side of [-1, 1]) {
+    head.put("frame", aimedLathe([[0, 10], [6, 10], [7.2, 8.8, 1], [7.2, 7.4]], "u+", [side * 36, 19, 75], { seg: 12 })), head.put("coat", aimedLathe([[6.4, 7.4], [7.6, 3.8], [8, 0]], "u+", [side * 36, 19, 75], { seg: 12, crease: 80 }), { noAO: true, color: hexRgb(3554133) });
+    for (let ledColumn = 0; ledColumn < 3; ledColumn++) for (let ledRow = 0; ledRow < 2; ledRow++) head.put("lamp", boxAt(2.4, 2.4, 1.2, [side * (7 + ledColumn * 4), 30.6 - ledRow * 4, 76.6]), { self: 0.06, order: 0.25, color: LAMP_RED, noAO: true });
   }
-  for (let c = 0; c < 5; c++) e.put("lamp", Ia(8.8, 3.2, 2.6, [(c - 2) * 10.2, 19, 77.3]), { glow: 1, order: 0.1 + Math.abs(c - 2) * 0.12, noAO: true });
-  for (let c of [-1, 1]) e.put("lamp", Ia(1.6, 3.2, 14, [c * 46.2, 19, 66]), { glow: 0.8, order: 0.4, noAO: true });
-  e.put("frame", Nn([[0, 5], [4, 5], [4.8, 4.2, 1], [4.8, 3.2]], "u+", [0, 9.5, 75], { seg: 8 })), e.put("coat", Nn([[4.4, 3.2], [4.9, 0]], "u+", [0, 9.5, 75], { seg: 8, crease: 80 }), { noAO: true, color: ov(3107672) }), e.put("metal", Nn([[0, 21.5], [2, 21.5], [3, 20, 1]], "y+", [0, 55, 8], { seg: 14 })), e.put("glass", Nn([[3, 19], [9.5, 19]], "y+", [0, 55, 8], { seg: 14 }), { noAO: true }), e.put("armor", Nn([[9.5, 20], [10.5, 20.6, 1], [11.5, 20], [13.5, 14, 1], [13.5, 5]], "y+", [0, 55, 8], { seg: 14 })), e.put("metal", h1(5, 13.5, 15, "y+", [0, 55, 8], { seg: 6, c: 0.6 }));
-  for (let c of [-1, 1]) e.put("metal", h1(11, 0, 15, c > 0 ? "x+" : "x-", [c * 43, 45, -20], { seg: 10, c: 1.2 }));
-  e.put("frame", wi([[62, -27], [110, -27], [110, -44.5, 3], [66, -44.5, 3]], 48, { b: 1.4, cs: 1 }), { alert: 0.02 });
-  for (let c of [-1, 1]) e.put("ceramic", Nn([[0, 7], [3.5, 7], [3.5, 5.4], [7, 5.4], [7, 7], [10.5, 7], [10.5, 5.4], [13.5, 5.4], [15, 4.2], [15, 0]], "u+", [c * 16, -37, 110], { seg: 8 }), { alert: 0.03 }), e.put("tungsten", Nn([[15, 2.4], [22, 2.4], [26.5, 0.5], [26.5, 0]], "u+", [c * 16, -37, 110], { seg: 6, crease: 50 }), { alert: 1, noAO: true }), e.put("hv", Mh([[c * 26.5, -40, 104], [c * 28.5, -40, 86], [c * 28, -36, 66], [c * 27, -27, 54]], 2.6, { seg: 5, radial: 5 }));
-  for (let c = 0; c < 5; c++) e.put("steel", MB(150.5, 155.5, 153, -27.8, -32.6, 7.5, (c - 2) * 10.4));
-  for (let c of [-1, 1]) e.put("frame", h1(8.5, 0, 4, c > 0 ? "x+" : "x-", [c * 47, -30, 60], { seg: 8, c: 1 })), C2(e, [c * 51, -30, 60], c > 0 ? "R" : "L", { af: 6, h: 1.8 });
-  for (let c of [-1, 1]) s.put("armorDk", b4(wi([[-14, -2, 3], [-14, -13, 4], [-3, -24, 4], [83, -27, 3], [98, -17, 3], [98, -3.5, 1.5], [-8, -1.5]], 6, { x: 0, b: 1.3, cs: 1 }), [c * 41, 0, 0], [0, c * 7.85, 0]));
-  s.put("frame", d7([[-37, -6], [37, -6], [26, 92], [-26, 92]], 6, { y: -26.5, b: 1 }), { alert: 0.016 }), s.put("frame", wi([[86, -24], [98, -16.5], [98, -4], [92, -4], [92, -13], [84, -19.5]], 50, { b: 1 }));
-  for (let c = 0; c < 4; c++) s.put("steel", MB(92.6, 97.6, 95, -4.2, 0.8, 7.5, (c - 1.5) * 10.4));
-  s.put("brass", Ia(40, 1.4, 46, [0, -19.8, 42]), { alert: 0.03 });
-  for (let c of [-1, 1]) s.put("metal", h1(4.6, 0, 4.6, c > 0 ? "x+" : "x-", [c * 41.5, 0, 0], { seg: 8, c: 0.8 })), C2(s, [c * 37.9, -14, 45], [[c * 0.99, 0, -0.137], [0, 1, 0]], { af: 4.5, h: 1.5 });
-  let l = (c) => b4(c, null, [wB / Hs, 0, 0]);
-  return n.put("armor", l(wi([[-13, -12, 6], [20, -13, 4], [100, -5, 4], [104, 3, 4], [82, 12, 6], [-6, 14, 8]], 6.5, { x: 13, b: 1.5, cs: 1 }))), n.put("glass", l(wi([[26, -7], [88, -2], [78, 5.5], [28, 7]], 1.2, { x: 16.7, b: 0.4 })), { noAO: true }), n.put("lamp", l(Ia(1.4, 2.4, 56, [16.8, 10.2, 48])), { glow: 1, order: 0.8, noAO: true }), n.put("metal", l(h1(9, 16, 18.5, "x+", [0, 0, 0], { seg: 8, c: 1 }))), n.put("frame", l(h1(12, 2.5, 9.8, "x+", [0, 0, 0], { seg: 10, c: 1 }))), { neck: t, head: e, jaw: s, ear: n };
+  for (let side = 0; side < 5; side++) head.put("lamp", boxAt(8.8, 3.2, 2.6, [(side - 2) * 10.2, 19, 77.3]), { glow: 1, order: 0.1 + Math.abs(side - 2) * 0.12, noAO: true });
+  for (let side of [-1, 1]) head.put("lamp", boxAt(1.6, 3.2, 14, [side * 46.2, 19, 66]), { glow: 0.8, order: 0.4, noAO: true });
+  head.put("frame", aimedLathe([[0, 5], [4, 5], [4.8, 4.2, 1], [4.8, 3.2]], "u+", [0, 9.5, 75], { seg: 8 })), head.put("coat", aimedLathe([[4.4, 3.2], [4.9, 0]], "u+", [0, 9.5, 75], { seg: 8, crease: 80 }), { noAO: true, color: hexRgb(3107672) }), head.put("metal", aimedLathe([[0, 21.5], [2, 21.5], [3, 20, 1]], "y+", [0, 55, 8], { seg: 14 })), head.put("glass", aimedLathe([[3, 19], [9.5, 19]], "y+", [0, 55, 8], { seg: 14 }), { noAO: true }), head.put("armor", aimedLathe([[9.5, 20], [10.5, 20.6, 1], [11.5, 20], [13.5, 14, 1], [13.5, 5]], "y+", [0, 55, 8], { seg: 14 })), head.put("metal", chamferRod(5, 13.5, 15, "y+", [0, 55, 8], { seg: 6, c: 0.6 }));
+  for (let side of [-1, 1]) head.put("metal", chamferRod(11, 0, 15, side > 0 ? "x+" : "x-", [side * 43, 45, -20], { seg: 10, c: 1.2 }));
+  head.put("frame", dogSidePlate([[62, -27], [110, -27], [110, -44.5, 3], [66, -44.5, 3]], 48, { b: 1.4, cs: 1 }), { alert: 0.02 });
+  for (let side of [-1, 1]) head.put("ceramic", aimedLathe([[0, 7], [3.5, 7], [3.5, 5.4], [7, 5.4], [7, 7], [10.5, 7], [10.5, 5.4], [13.5, 5.4], [15, 4.2], [15, 0]], "u+", [side * 16, -37, 110], { seg: 8 }), { alert: 0.03 }), head.put("tungsten", aimedLathe([[15, 2.4], [22, 2.4], [26.5, 0.5], [26.5, 0]], "u+", [side * 16, -37, 110], { seg: 6, crease: 50 }), { alert: 1, noAO: true }), head.put("hv", pipeThrough([[side * 26.5, -40, 104], [side * 28.5, -40, 86], [side * 28, -36, 66], [side * 27, -27, 54]], 2.6, { seg: 5, radial: 5 }));
+  for (let side = 0; side < 5; side++) head.put("steel", wedgeRib(150.5, 155.5, 153, -27.8, -32.6, 7.5, (side - 2) * 10.4));
+  for (let side of [-1, 1]) head.put("frame", chamferRod(8.5, 0, 4, side > 0 ? "x+" : "x-", [side * 47, -30, 60], { seg: 8, c: 1 })), addBolt(head, [side * 51, -30, 60], side > 0 ? "R" : "L", { af: 6, h: 1.8 });
+  for (let side of [-1, 1]) jaw.put("armorDk", movePart(dogSidePlate([[-14, -2, 3], [-14, -13, 4], [-3, -24, 4], [83, -27, 3], [98, -17, 3], [98, -3.5, 1.5], [-8, -1.5]], 6, { x: 0, b: 1.3, cs: 1 }), [side * 41, 0, 0], [0, side * 7.85, 0]));
+  jaw.put("frame", dogTopPlate([[-37, -6], [37, -6], [26, 92], [-26, 92]], 6, { y: -26.5, b: 1 }), { alert: 0.016 }), jaw.put("frame", dogSidePlate([[86, -24], [98, -16.5], [98, -4], [92, -4], [92, -13], [84, -19.5]], 50, { b: 1 }));
+  for (let side = 0; side < 4; side++) jaw.put("steel", wedgeRib(92.6, 97.6, 95, -4.2, 0.8, 7.5, (side - 1.5) * 10.4));
+  jaw.put("brass", boxAt(40, 1.4, 46, [0, -19.8, 42]), { alert: 0.03 });
+  for (let side of [-1, 1]) jaw.put("metal", chamferRod(4.6, 0, 4.6, side > 0 ? "x+" : "x-", [side * 41.5, 0, 0], { seg: 8, c: 0.8 })), addBolt(jaw, [side * 37.9, -14, 45], [[side * 0.99, 0, -0.137], [0, 1, 0]], { af: 4.5, h: 1.5 });
+  let earTilt = (geometry) => movePart(geometry, null, [EAR_TILT / DEG, 0, 0]);
+  return ear.put("armor", earTilt(dogSidePlate([[-13, -12, 6], [20, -13, 4], [100, -5, 4], [104, 3, 4], [82, 12, 6], [-6, 14, 8]], 6.5, { x: 13, b: 1.5, cs: 1 }))), ear.put("glass", earTilt(dogSidePlate([[26, -7], [88, -2], [78, 5.5], [28, 7]], 1.2, { x: 16.7, b: 0.4 })), { noAO: true }), ear.put("lamp", earTilt(boxAt(1.4, 2.4, 56, [16.8, 10.2, 48])), { glow: 1, order: 0.8, noAO: true }), ear.put("metal", earTilt(chamferRod(9, 16, 18.5, "x+", [0, 0, 0], { seg: 8, c: 1 }))), ear.put("frame", earTilt(chamferRod(12, 2.5, 9.8, "x+", [0, 0, 0], { seg: 10, c: 1 }))), { neck: neck, head: head, jaw: jaw, ear: ear };
 }
-function Ut0(o2, t) {
-  Gi(o2, t, "laser", 30, [-34, 55, 26], [[-0.141, 0.99, 0], [0, 0, -1]], "armor", { roll: 90, lift: 0.5 }), Gi(o2, t, "ghEng", 32, [-60.3, 12, 32], "L", "armor"), Gi(o2, t, "ghEng", 32, [60.3, 12, 32], "R", "armor"), Gi(o2, t, "hv", 24, [-52.2, -13, 50], "L", "armorDk"), Gi(o2, t, "hv", 24, [52.2, -13, 50], "R", "armorDk");
+function markDogHead(part, atlas) {
+  addMarking(part, atlas, "laser", 30, [-34, 55, 26], [[-0.141, 0.99, 0], [0, 0, -1]], "armor", { roll: 90, lift: 0.5 }), addMarking(part, atlas, "ghEng", 32, [-60.3, 12, 32], "L", "armor"), addMarking(part, atlas, "ghEng", 32, [60.3, 12, 32], "R", "armor"), addMarking(part, atlas, "hv", 24, [-52.2, -13, 50], "L", "armorDk"), addMarking(part, atlas, "hv", 24, [52.2, -13, 50], "R", "armorDk");
 }
-function Vt0() {
-  let o2 = new Da("tail1"), t = new Da("tail2"), e = new Da("tail3"), s = Math.hypot(70, 85), n = [0, 70 / s, 85 / s], i = [[0, 9]];
-  for (let a = 0; a < 6; a++) i.push([3 + a * 5.2, 9.2], [5.6 + a * 5.2, 6.4]);
-  return i.push([35, 9], [38, 6, 1], [42, 4.4]), o2.put("steel", Nn(i, n, [0, 0, 0], { seg: 10, crease: 70 }), { r: 0.36 }), o2.put("poly", Nn([[42, 3.3], [s - 6, 2.9]], n, [0, 0, 0], { seg: 7 }), { nrm: 0.2, r: 0.4 }), o2.put("metal", Nn([[s - 6, 4.6], [s + 4, 4.6]], n, [0, 0, 0], { seg: 8 })), t.put("poly", Nn([[4, 2.8], [s - 5, 2.4]], n, [0, 0, 0], { seg: 7 }), { nrm: 0.2, r: 0.4 }), t.put("metal", Nn([[s - 5, 4], [s + 3.5, 4]], n, [0, 0, 0], { seg: 8 })), e.put("poly", Nn([[3.5, 2.3], [s - 16, 1.9]], n, [0, 0, 0], { seg: 6 }), { nrm: 0.2, r: 0.4 }), e.put("metal", Nn([[s - 16, 3.4], [s - 11, 3.4]], n, [0, 0, 0], { seg: 8 })), e.put("lamp", Nn([[s - 11, 4.4], [s - 3, 4.4], [s, 2.4], [s + 0.6, 0]], n, [0, 0, 0], { seg: 8, crease: 70 }), { glow: 1, order: 0.92, noAO: true }), { t1: o2, t2: t, t3: e };
+function buildDogTail() {
+  let tail1 = new PartBuffer("tail1"), tail2 = new PartBuffer("tail2"), tail3 = new PartBuffer("tail3"), length = Math.hypot(70, 85), axis = [0, 70 / length, 85 / length], profile = [[0, 9]];
+  for (let index = 0; index < 6; index++) profile.push([3 + index * 5.2, 9.2], [5.6 + index * 5.2, 6.4]);
+  return profile.push([35, 9], [38, 6, 1], [42, 4.4]), tail1.put("steel", aimedLathe(profile, axis, [0, 0, 0], { seg: 10, crease: 70 }), { r: 0.36 }), tail1.put("poly", aimedLathe([[42, 3.3], [length - 6, 2.9]], axis, [0, 0, 0], { seg: 7 }), { nrm: 0.2, r: 0.4 }), tail1.put("metal", aimedLathe([[length - 6, 4.6], [length + 4, 4.6]], axis, [0, 0, 0], { seg: 8 })), tail2.put("poly", aimedLathe([[4, 2.8], [length - 5, 2.4]], axis, [0, 0, 0], { seg: 7 }), { nrm: 0.2, r: 0.4 }), tail2.put("metal", aimedLathe([[length - 5, 4], [length + 3.5, 4]], axis, [0, 0, 0], { seg: 8 })), tail3.put("poly", aimedLathe([[3.5, 2.3], [length - 16, 1.9]], axis, [0, 0, 0], { seg: 6 }), { nrm: 0.2, r: 0.4 }), tail3.put("metal", aimedLathe([[length - 16, 3.4], [length - 11, 3.4]], axis, [0, 0, 0], { seg: 8 })), tail3.put("lamp", aimedLathe([[length - 11, 4.4], [length - 3, 4.4], [length, 2.4], [length + 0.6, 0]], axis, [0, 0, 0], { seg: 8, crease: 70 }), { glow: 1, order: 0.92, noAO: true }), { t1: tail1, t2: tail2, t3: tail3 };
 }
-var gC = [{ bone: xs.body, p: [-110, 72, -180], r: 170 }, { bone: xs.body, p: [120, 0, 30], r: 150 }, { bone: xs.head, p: [-52, 34, -40], r: 90 }, { bone: xs.upperFR, p: [32, -150, 0], r: 120 }, { bone: xs.body, p: [40, 78, 250], r: 150 }, { bone: xs.lowerHL, p: [-16, -210, 0], r: 110 }, { bone: xs.body, p: [0, -118, -40], r: 150 }].map((o2, t) => ({ ...o2, k: 1 - t * 0.07, at: +(0.2 + t * 0.05).toFixed(2) })), mC = null;
-function EB(o2) {
-  if (mC) return mC;
-  let t = typeof performance < "u" ? performance.now() : 0, e = $u.map(() => [0, 0, 0]);
-  $u.forEach((d, m) => {
-    let p = d.parent >= 0 ? e[d.parent] : [0, 0, 0];
-    e[m] = [p[0] + d.at[0], p[1] + d.at[1], p[2] + d.at[2]];
+var DOG_GLOW_SPOTS = [{ bone: DOG_BONE.body, p: [-110, 72, -180], r: 170 }, { bone: DOG_BONE.body, p: [120, 0, 30], r: 150 }, { bone: DOG_BONE.head, p: [-52, 34, -40], r: 90 }, { bone: DOG_BONE.upperFR, p: [32, -150, 0], r: 120 }, { bone: DOG_BONE.body, p: [40, 78, 250], r: 150 }, { bone: DOG_BONE.lowerHL, p: [-16, -210, 0], r: 110 }, { bone: DOG_BONE.body, p: [0, -118, -40], r: 150 }].map((spot, index) => ({ ...spot, k: 1 - index * 0.07, at: +(0.2 + index * 0.05).toFixed(2) })), dogModelCache = null;
+function buildDogModel(atlas) {
+  if (dogModelCache) return dogModelCache;
+  let startMs = typeof performance < "u" ? performance.now() : 0, rest = DOG_BONES.map(() => [0, 0, 0]);
+  DOG_BONES.forEach((bone, index) => {
+    let parent = bone.parent >= 0 ? rest[bone.parent] : [0, 0, 0];
+    rest[index] = [parent[0] + bone.at[0], parent[1] + bone.at[1], parent[2] + bone.at[2]];
   });
-  let s = new u7(e), n = { parts: {} }, i = (d, m = 1) => (n.parts[d.name] = d.tris * m, d.tris * m), a = Ht0(o2), r = new Da("marks");
-  Ft0(r, o2), s.place(a.core, xs.body), s.place(r, xs.body), s.place(a.side, xs.body), s.place(a.side, xs.body, { mx: true }), s.place(a.end, xs.body), s.place(a.end, xs.body, { mz: true });
-  for (let d of [false, true]) for (let m of [false, true]) s.place(a.quad, xs.body, { mx: d, mz: m });
-  n.body = i(a.core) + i(r) + i(a.side, 2) + i(a.end, 2) + i(a.quad, 4);
-  let l = Ot0();
-  l.hip.bakeAO(), l.upper.bakeAO(), l.lower.bakeAO();
-  for (let d = 0; d < 4; d++) {
-    let m = Ph(d) < 0, p = !kf(d), x = Nt0(d, o2);
-    s.place(l.hip, 1 + d * 3, { mx: m, mz: p }), s.place(x.hipM, 1 + d * 3), s.place(l.upper, 2 + d * 3, { mx: m }), s.place(x.upM, 2 + d * 3), s.place(l.lower, 3 + d * 3, { mx: m });
+  let assembly = new DogAssembly(rest), stats = { parts: {} }, tally = (part, copies = 1) => (stats.parts[part.name] = part.tris * copies, part.tris * copies), torso = buildDogTorso(atlas), marks = new PartBuffer("marks");
+  markDogTorso(marks, atlas), assembly.place(torso.core, DOG_BONE.body), assembly.place(marks, DOG_BONE.body), assembly.place(torso.side, DOG_BONE.body), assembly.place(torso.side, DOG_BONE.body, { mx: true }), assembly.place(torso.end, DOG_BONE.body), assembly.place(torso.end, DOG_BONE.body, { mz: true });
+  for (let mirrorX of [false, true]) for (let mirrorZ of [false, true]) assembly.place(torso.quad, DOG_BONE.body, { mx: mirrorX, mz: mirrorZ });
+  stats.body = tally(torso.core) + tally(marks) + tally(torso.side, 2) + tally(torso.end, 2) + tally(torso.quad, 4);
+  let legs = buildDogLegs();
+  legs.hip.bakeAO(), legs.upper.bakeAO(), legs.lower.bakeAO();
+  for (let leg = 0; leg < 4; leg++) {
+    let mirrorX = sideSign(leg) < 0, mirrorZ = !isFrontLeg(leg), marks = markDogLeg(leg, atlas);
+    assembly.place(legs.hip, 1 + leg * 3, { mx: mirrorX, mz: mirrorZ }), assembly.place(marks.hipM, 1 + leg * 3), assembly.place(legs.upper, 2 + leg * 3, { mx: mirrorX }), assembly.place(marks.upM, 2 + leg * 3), assembly.place(legs.lower, 3 + leg * 3, { mx: mirrorX });
   }
-  n.legs = i(l.hip, 4) + i(l.upper, 4) + i(l.lower, 4);
-  let c = Bt0(o2), h = new Da("headMarks");
-  Ut0(h, o2), c.neck.bakeAO(), c.jaw.bakeAO(), c.ear.bakeAO(), s.place(c.neck, xs.neck), s.place(c.head, xs.head), s.place(h, xs.head), s.place(c.jaw, xs.jaw), s.place(c.ear, xs.earR), s.place(c.ear, xs.earL, { mx: true }), n.head = i(c.neck) + i(c.head) + i(h) + i(c.jaw) + i(c.ear, 2);
-  let f = Vt0();
-  s.place(f.t1, xs.tail1), s.place(f.t2, xs.tail2), s.place(f.t3, xs.tail3), n.tail = f.t1.tris + f.t2.tris + f.t3.tris;
-  let u = s.build(gC, [xs.body, xs.head]);
-  return n.tris = u.attributes.position.count / 3, n.ms = +((typeof performance < "u" ? performance.now() : 0) - t).toFixed(1), mC = { geometry: u, stats: n, rest: e };
+  stats.legs = tally(legs.hip, 4) + tally(legs.upper, 4) + tally(legs.lower, 4);
+  let headParts = buildDogHead(atlas), headMarks = new PartBuffer("headMarks");
+  markDogHead(headMarks, atlas), headParts.neck.bakeAO(), headParts.jaw.bakeAO(), headParts.ear.bakeAO(), assembly.place(headParts.neck, DOG_BONE.neck), assembly.place(headParts.head, DOG_BONE.head), assembly.place(headMarks, DOG_BONE.head), assembly.place(headParts.jaw, DOG_BONE.jaw), assembly.place(headParts.ear, DOG_BONE.earR), assembly.place(headParts.ear, DOG_BONE.earL, { mx: true }), stats.head = tally(headParts.neck) + tally(headParts.head) + tally(headMarks) + tally(headParts.jaw) + tally(headParts.ear, 2);
+  let tailParts = buildDogTail();
+  assembly.place(tailParts.t1, DOG_BONE.tail1), assembly.place(tailParts.t2, DOG_BONE.tail2), assembly.place(tailParts.t3, DOG_BONE.tail3), stats.tail = tailParts.t1.tris + tailParts.t2.tris + tailParts.t3.tris;
+  let geometry = assembly.build(DOG_GLOW_SPOTS, [DOG_BONE.body, DOG_BONE.head]);
+  return stats.tris = geometry.attributes.position.count / 3, stats.ms = +((typeof performance < "u" ? performance.now() : 0) - startMs).toFixed(1), dogModelCache = { geometry: geometry, stats: stats, rest: rest };
 }
-var TB = [
+var DOG_TEAMS = [
   { glow: 0x35e0ff, hot: 0xd8f8ff, shell: 0xd8e2ec, stripe: 0x1b8ec7, k: 1.05 },
   { glow: 0xff591e, hot: 0xffd978, shell: 0x38363a, stripe: 0xc93b28, k: 1.25 }
 ];
-function Yt0(o2) {
-  return o2.onBeforeCompile = (t) => {
-    Object.assign(t.uniforms, o2.userData.u);
-  }, typeof window < "u" && window.K9_DEBUG_AO && (o2.defines = { ...o2.defines || {}, K9_DEBUG_AO: 1 }), o2.customProgramCacheKey = () => "gh-k9-main-4" + (o2.defines && o2.defines.K9_DEBUG_AO ? "ao" : ""), webgpuPort('k9-main')?.(o2), o2;
+function patchDogMain(material) {
+  return material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, material.userData.u);
+  }, typeof window < "u" && window.K9_DEBUG_AO && (material.defines = { ...material.defines || {}, K9_DEBUG_AO: 1 }), material.customProgramCacheKey = () => "gh-k9-main-4" + (material.defines && material.defines.K9_DEBUG_AO ? "ao" : ""), webgpuPort('k9-main')?.(material), material;
 }
-function Qt0(o2) {
-  return o2.onBeforeCompile = (t) => {
-    Object.assign(t.uniforms, o2.userData.u);
-  }, o2.customProgramCacheKey = () => "gh-k9-fx-3", webgpuPort('k9-fx')?.(o2), o2;
+function patchDogFx(material) {
+  return material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, material.userData.u);
+  }, material.customProgramCacheKey = () => "gh-k9-fx-3", webgpuPort('k9-fx')?.(material), material;
 }
-function SB() {
-  let o2 = f7(), t = { uK9State: { value: new THREE.Vector4(1, 0, 0, 0) }, uK9Team: { value: new THREE.Color() }, uK9Hot: { value: new THREE.Color() }, uK9Shell: { value: new THREE.Color() }, uK9Paint: { value: new THREE.Color() }, uK9Glow: { value: 1 }, uK9Mask: { value: o2.mask }, uK9Zap: { value: new THREE.Vector2(0, 0) }, uK9Fade: { value: 1 }, ghRim: Kk, ghFill: qk }, e = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
-  o2.detail && (e.normalMap = o2.detail, e.map = o2.marks), e.userData.u = t, e.name = "k9:main", Yt0(e);
-  let s = new THREE.MeshStandardMaterial({ color: 724240, roughness: 0.07, metalness: 0, transparent: true, depthWrite: false, premultipliedAlpha: true, fog: false });
-  return s.userData.u = t, s.name = "k9:fx", Qt0(s), { main: e, fx: s, u: t };
+function makeDogMaterials() {
+  let textures = dogTextures(), uniforms = { uK9State: { value: new THREE.Vector4(1, 0, 0, 0) }, uK9Team: { value: new THREE.Color() }, uK9Hot: { value: new THREE.Color() }, uK9Shell: { value: new THREE.Color() }, uK9Paint: { value: new THREE.Color() }, uK9Glow: { value: 1 }, uK9Mask: { value: textures.mask }, uK9Zap: { value: new THREE.Vector2(0, 0) }, uK9Fade: { value: 1 }, ghRim: rimLightParams, ghFill: rimFillColor }, main = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
+  textures.detail && (main.normalMap = textures.detail, main.map = textures.marks), main.userData.u = uniforms, main.name = "k9:main", patchDogMain(main);
+  let fx = new THREE.MeshStandardMaterial({ color: 724240, roughness: 0.07, metalness: 0, transparent: true, depthWrite: false, premultipliedAlpha: true, fog: false });
+  return fx.userData.u = uniforms, fx.name = "k9:fx", patchDogFx(fx), { main: main, fx: fx, u: uniforms };
 }
-var g7 = { y0: 2.6, y1: 35.6, rake: 5, plan: [[-58.4, 49], [-56.5, 66], [-47, 79], [-25, 86.4], [0, 88.2], [25, 86.4], [47, 79], [56.5, 66], [58.4, 49]] }, zh = [16, -37, 136.5], xC = null;
-function Jt0(o2) {
-  if (xC) return xC;
-  let t = [], e = [], s = [], n = [], i = [], a = [], r = o2[xs.head], l = g7.plan, c = l.length, h = [0];
-  for (let p = 1; p < c; p++) h.push(h[p - 1] + Math.hypot(l[p][0] - l[p - 1][0], l[p][1] - l[p - 1][1]));
-  for (let p = 0; p < c; p++) {
-    let x = l[Math.max(0, p - 1)], g = l[Math.min(c - 1, p + 1)], b = g[0] - x[0], v = g[1] - x[1], y = Math.hypot(b, v);
-    b /= y, v /= y;
-    let M = -v, w = b, T = h[p] / h[c - 1] * 2 - 1;
-    for (let [S, E, _] of [[g7.y0, -1, 0], [g7.y1, 1, g7.rake]]) {
-      t.push(r[0] + (l[p][0] - M * _) * 1e-3, r[1] + S * 1e-3, r[2] - (l[p][1] - w * _) * 1e-3);
-      let R = 1 / Math.hypot(M, w, 0.15);
-      e.push(M * R, 0.15 * R, -w * R), s.push(T, E), n.push(0, 0, 0, 0), i.push(xs.head, 0, 0, 0);
+var VISOR = { y0: 2.6, y1: 35.6, rake: 5, plan: [[-58.4, 49], [-56.5, 66], [-47, 79], [-25, 86.4], [0, 88.2], [25, 86.4], [47, 79], [56.5, 66], [58.4, 49]] }, PRONG_TIP = [16, -37, 136.5], dogCardCache = null;
+function buildDogCards(rest) {
+  if (dogCardCache) return dogCardCache;
+  let positions = [], normals = [], uvs = [], cards = [], skinIndices = [], indices = [], head = rest[DOG_BONE.head], plan = VISOR.plan, count = plan.length, lengths = [0];
+  for (let index = 1; index < count; index++) lengths.push(lengths[index - 1] + Math.hypot(plan[index][0] - plan[index - 1][0], plan[index][1] - plan[index - 1][1]));
+  for (let index = 0; index < count; index++) {
+    let prev = plan[Math.max(0, index - 1)], next = plan[Math.min(count - 1, index + 1)], tanX = next[0] - prev[0], tanY = next[1] - prev[1], length = Math.hypot(tanX, tanY);
+    tanX /= length, tanY /= length;
+    let nx = -tanY, ny = tanX, u = lengths[index] / lengths[count - 1] * 2 - 1;
+    for (let [y, v, rake] of [[VISOR.y0, -1, 0], [VISOR.y1, 1, VISOR.rake]]) {
+      positions.push(head[0] + (plan[index][0] - nx * rake) * 1e-3, head[1] + y * 1e-3, head[2] - (plan[index][1] - ny * rake) * 1e-3);
+      let scale = 1 / Math.hypot(nx, ny, 0.15);
+      normals.push(nx * scale, 0.15 * scale, -ny * scale), uvs.push(u, v), cards.push(0, 0, 0, 0), skinIndices.push(DOG_BONE.head, 0, 0, 0);
     }
-    if (p < c - 1) {
-      let S = p * 2;
-      a.push(S, S + 1, S + 2, S + 1, S + 3, S + 2);
+    if (index < count - 1) {
+      let base = index * 2;
+      indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
     }
   }
-  let f = (p, x, g, b, v, y, M = [0, 0, -1]) => {
-    let w = t.length / 3, T = o2[p];
-    for (let [S, E] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) t.push(T[0] + x[0], T[1] + x[1], T[2] + x[2]), e.push(M[0], M[1], M[2]), s.push(S, E), n.push(g, b, v, y), i.push(p, 0, 0, 0);
-    a.push(w, w + 1, w + 2, w, w + 2, w + 3);
+  let f = (bone, offset, kind, width, height, phase, normal = [0, 0, -1]) => {
+    let base = positions.length / 3, origin = rest[bone];
+    for (let [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) positions.push(origin[0] + offset[0], origin[1] + offset[1], origin[2] + offset[2]), normals.push(normal[0], normal[1], normal[2]), uvs.push(su, sv), cards.push(kind, width, height, phase), skinIndices.push(bone, 0, 0, 0);
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
-  f(xs.head, [0, 0.019, -0.09], 1, 0.12, 0.05, 0), f(xs.tail3, [0, 0.07, 0.085], 2, 0.032, 0.032, 0.37), f(xs.body, [-0.125, 0.013, -0.044], 1, 0.11, 0.035, 0, [-1, 0, 0]), f(xs.body, [0.125, 0.013, -0.044], 1, 0.11, 0.035, 0, [1, 0, 0]), f(xs.head, [-zh[0] * 1e-3, zh[1] * 1e-3, -zh[2] * 1e-3], 3, 0.017, 0.017, 0.1), f(xs.head, [zh[0] * 1e-3, zh[1] * 1e-3, -zh[2] * 1e-3], 3, 0.017, 0.017, 0.6);
-  let u = new THREE.BufferGeometry(), d = t.length / 3, m = new Float32Array(d * 4);
-  for (let p = 0; p < d; p++) m[p * 4] = 1;
-  return u.setAttribute("position", new THREE.Float32BufferAttribute(t, 3)), u.setAttribute("normal", new THREE.Float32BufferAttribute(e, 3)), u.setAttribute("uv", new THREE.Float32BufferAttribute(s, 2)), u.setAttribute("aCard", new THREE.Float32BufferAttribute(n, 4)), u.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(i, 4)), u.setAttribute("skinWeight", new THREE.BufferAttribute(m, 4)), u.setIndex(a), xC = u;
+  f(DOG_BONE.head, [0, 0.019, -0.09], 1, 0.12, 0.05, 0), f(DOG_BONE.tail3, [0, 0.07, 0.085], 2, 0.032, 0.032, 0.37), f(DOG_BONE.body, [-0.125, 0.013, -0.044], 1, 0.11, 0.035, 0, [-1, 0, 0]), f(DOG_BONE.body, [0.125, 0.013, -0.044], 1, 0.11, 0.035, 0, [1, 0, 0]), f(DOG_BONE.head, [-PRONG_TIP[0] * 1e-3, PRONG_TIP[1] * 1e-3, -PRONG_TIP[2] * 1e-3], 3, 0.017, 0.017, 0.1), f(DOG_BONE.head, [PRONG_TIP[0] * 1e-3, PRONG_TIP[1] * 1e-3, -PRONG_TIP[2] * 1e-3], 3, 0.017, 0.017, 0.6);
+  let geometry = new THREE.BufferGeometry(), vertexCount = positions.length / 3, weights = new Float32Array(vertexCount * 4);
+  for (let index = 0; index < vertexCount; index++) weights[index * 4] = 1;
+  return geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3)), geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3)), geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2)), geometry.setAttribute("aCard", new THREE.Float32BufferAttribute(cards, 4)), geometry.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(skinIndices, 4)), geometry.setAttribute("skinWeight", new THREE.BufferAttribute(weights, 4)), geometry.setIndex(indices), dogCardCache = geometry;
 }
-var te0 = new THREE.Matrix4();
-function _B(o2, t, e) {
-  let s = new THREE.Sphere(new THREE.Vector3(), e), n = new THREE.Vector3();
-  return Object.defineProperty(s, "center", { get: () => n.setFromMatrixPosition(t.matrixWorld).applyMatrix4(te0.copy(o2.matrixWorld).invert()) }), s;
+var inverseScratch = new THREE.Matrix4();
+function followBoneSphere(mesh, bone, radius) {
+  let sphere = new THREE.Sphere(new THREE.Vector3(), radius), center = new THREE.Vector3();
+  return Object.defineProperty(sphere, "center", { get: () => center.setFromMatrixPosition(bone.matrixWorld).applyMatrix4(inverseScratch.copy(mesh.matrixWorld).invert()) }), sphere;
 }
-var bC = () => (typeof performance < "u" ? performance.now() : Date.now()) * 1e-3;
-function RB({ team: o2 = 0, bones: t }) {
-  let e = bC(), s = f7(), n = EB(s.cells), i = SB(), a = n.rest, r = i.u, l = $u.map((x, g) => new THREE.Matrix4().makeTranslation(-a[g][0], -a[g][1], -a[g][2])), c = new THREE.Skeleton(t, l), h = new THREE.Matrix4(), f = new THREE.SkinnedMesh(n.geometry, i.main);
-  f.name = "k9:mesh", f.bind(c, h), f.castShadow = true, f.receiveShadow = true, f.boundingSphere = _B(f, t[xs.body], 1.05), f.onBeforeRender = () => {
-    r.uK9State.value.w = bC() % 4096;
+var nowSeconds = () => (typeof performance < "u" ? performance.now() : Date.now()) * 1e-3;
+function buildDogSkin({ team: team = 0, bones: bones }) {
+  let startSeconds = nowSeconds(), textures = dogTextures(), model = buildDogModel(textures.cells), materials = makeDogMaterials(), rest = model.rest, uniforms = materials.u, inverses = DOG_BONES.map((bone, index) => new THREE.Matrix4().makeTranslation(-rest[index][0], -rest[index][1], -rest[index][2])), skeleton = new THREE.Skeleton(bones, inverses), bindMatrix = new THREE.Matrix4(), mesh = new THREE.SkinnedMesh(model.geometry, materials.main);
+  mesh.name = "k9:mesh", mesh.bind(skeleton, bindMatrix), mesh.castShadow = true, mesh.receiveShadow = true, mesh.boundingSphere = followBoneSphere(mesh, bones[DOG_BONE.body], 1.05), mesh.onBeforeRender = () => {
+    uniforms.uK9State.value.w = nowSeconds() % 4096;
   };
-  let u = new THREE.SkinnedMesh(Jt0(a), i.fx);
-  u.name = "k9:fx", u.bind(c, h), u.castShadow = false, u.receiveShadow = false, u.renderOrder = 3, u.boundingSphere = _B(u, t[xs.body], 1.05), t[xs.body].add(u);
-  let d = (x, g, b, v, y) => {
-    let M = new THREE.Object3D();
-    return M.name = "k9:" + y, M.position.set(g, b, v), t[x].add(M), M;
-  }, m = { visor: d(xs.head, 0, 0.019, -0.089, "visor"), prongL: d(xs.head, -zh[0] * 1e-3, zh[1] * 1e-3, -zh[2] * 1e-3, "prongL"), prongR: d(xs.head, zh[0] * 1e-3, zh[1] * 1e-3, -zh[2] * 1e-3, "prongR"), mouth: d(xs.head, 0, -0.037, -0.125, "mouth"), antennaTip: d(xs.tail3, 0, 0.07, 0.085, "antennaTip"), vents: d(xs.body, 0, 0.088, 0.17, "vents"), ventL: d(xs.body, -0.121, -0.01, 0.08, "ventL"), ventR: d(xs.body, 0.121, -0.01, 0.08, "ventR"), sparks: gC.map((x, g) => {
-    let b = d(x.bone, x.p[0] * 1e-3, x.p[1] * 1e-3, x.p[2] * 1e-3, "spark" + g);
-    return b.userData.threshold = x.at, b;
+  let fxMesh = new THREE.SkinnedMesh(buildDogCards(rest), materials.fx);
+  fxMesh.name = "k9:fx", fxMesh.bind(skeleton, bindMatrix), fxMesh.castShadow = false, fxMesh.receiveShadow = false, fxMesh.renderOrder = 3, fxMesh.boundingSphere = followBoneSphere(fxMesh, bones[DOG_BONE.body], 1.05), bones[DOG_BONE.body].add(fxMesh);
+  let addSocket = (bone, px, py, pz, name) => {
+    let socket = new THREE.Object3D();
+    return socket.name = "k9:" + name, socket.position.set(px, py, pz), bones[bone].add(socket), socket;
+  }, sockets = { visor: addSocket(DOG_BONE.head, 0, 0.019, -0.089, "visor"), prongL: addSocket(DOG_BONE.head, -PRONG_TIP[0] * 1e-3, PRONG_TIP[1] * 1e-3, -PRONG_TIP[2] * 1e-3, "prongL"), prongR: addSocket(DOG_BONE.head, PRONG_TIP[0] * 1e-3, PRONG_TIP[1] * 1e-3, -PRONG_TIP[2] * 1e-3, "prongR"), mouth: addSocket(DOG_BONE.head, 0, -0.037, -0.125, "mouth"), antennaTip: addSocket(DOG_BONE.tail3, 0, 0.07, 0.085, "antennaTip"), vents: addSocket(DOG_BONE.body, 0, 0.088, 0.17, "vents"), ventL: addSocket(DOG_BONE.body, -0.121, -0.01, 0.08, "ventL"), ventR: addSocket(DOG_BONE.body, 0.121, -0.01, 0.08, "ventR"), sparks: DOG_GLOW_SPOTS.map((spot, index) => {
+    let socket = addSocket(spot.bone, spot.p[0] * 1e-3, spot.p[1] * 1e-3, spot.p[2] * 1e-3, "spark" + index);
+    return socket.userData.threshold = spot.at, socket;
   }) };
-  m.ventL.rotation.z = Math.PI / 2, m.ventR.rotation.z = -Math.PI / 2;
-  let p = { mesh: f, extras: [u], sockets: m, skeleton: c, team: o2, triangles: n.stats.tris + u.geometry.index.count / 3, drawCalls: 2, info: { ...n.stats, textureMs: s.ms, textureParts: s.parts, textureBytes: s.bytes, buildMs: 0 }, setTeam(x) {
-    let g = TB[x ? 1 : 0];
-    p.team = x ? 1 : 0, r.uK9Team.value.setHex(g.glow), r.uK9Hot.value.setHex(g.hot), r.uK9Shell.value.setHex(g.shell), r.uK9Paint.value.setHex(g.stripe), r.uK9Glow.value = g.k;
+  sockets.ventL.rotation.z = Math.PI / 2, sockets.ventR.rotation.z = -Math.PI / 2;
+  let skin = { mesh: mesh, extras: [fxMesh], sockets: sockets, skeleton: skeleton, team: team, triangles: model.stats.tris + fxMesh.geometry.index.count / 3, drawCalls: 2, info: { ...model.stats, textureMs: textures.ms, textureParts: textures.parts, textureBytes: textures.bytes, buildMs: 0 }, setTeam(x) {
+    let palette = DOG_TEAMS[x ? 1 : 0];
+    skin.team = x ? 1 : 0, uniforms.uK9Team.value.setHex(palette.glow), uniforms.uK9Hot.value.setHex(palette.hot), uniforms.uK9Shell.value.setHex(palette.shell), uniforms.uK9Paint.value.setHex(palette.stripe), uniforms.uK9Glow.value = palette.k;
   }, setPower(x) {
-    r.uK9State.value.x = x < 0 ? 0 : x > 1 ? 1 : x;
+    uniforms.uK9State.value.x = x < 0 ? 0 : x > 1 ? 1 : x;
   }, setAlert(x) {
-    r.uK9State.value.y = x < 0 ? 0 : x > 1 ? 1 : x;
+    uniforms.uK9State.value.y = x < 0 ? 0 : x > 1 ? 1 : x;
   }, setDamage(x) {
-    r.uK9State.value.z = x < 0 ? 0 : x > 1 ? 1 : x;
+    uniforms.uK9State.value.z = x < 0 ? 0 : x > 1 ? 1 : x;
   }, setCharge(x) {
-    r.uK9Zap.value.x = x < 0 ? 0 : x > 1 ? 1 : x;
+    uniforms.uK9Zap.value.x = x < 0 ? 0 : x > 1 ? 1 : x;
   }, setShock(x) {
-    r.uK9Zap.value.y = x < 0 ? 0 : x > 1 ? 1 : x;
+    uniforms.uK9Zap.value.y = x < 0 ? 0 : x > 1 ? 1 : x;
   }, setFade(x) {
-    x = x < 0 ? 0 : x > 1 ? 1 : x, r.uK9Fade.value = x, f.castShadow = x > 0.4;
+    x = x < 0 ? 0 : x > 1 ? 1 : x, uniforms.uK9Fade.value = x, mesh.castShadow = x > 0.4;
   }, dispose() {
-    i.main.dispose(), i.fx.dispose(), c.dispose(), u.parent && u.parent.remove(u);
+    materials.main.dispose(), materials.fx.dispose(), skeleton.dispose(), fxMesh.parent && fxMesh.parent.remove(fxMesh);
   } };
-  return p.setTeam(o2), p.info.buildMs = (bC() - e) * 1e3, p;
+  return skin.setTeam(team), skin.info.buildMs = (nowSeconds() - startSeconds) * 1e3, skin;
 }
-var x7 = Math.PI * 2, Ys = (o2, t, e) => o2 < t ? t : o2 > e ? e : o2, iv = (o2) => o2 < 0 ? 0 : o2 > 1 ? 1 : o2, as = (o2, t, e) => o2 + (t - o2) * e, b7 = (o2) => (o2 = o2 < 0 ? 0 : o2 > 1 ? 1 : o2, o2 * o2 * (3 - 2 * o2)), Pc = (o2, t, e) => b7((e - o2) / (t - o2)), AB = (o2) => (o2 = o2 < 0 ? 0 : o2 > 1 ? 1 : o2, o2 * o2 * o2 * (o2 * (o2 * 6 - 15) + 10)), Di = (o2, t, e, s) => o2 + (t - o2) * (1 - Math.exp(-e * s)), Y4 = (o2) => o2 - Math.floor(o2), yC = (o2) => o2 - Math.floor(o2 + 0.5), Yp = (o2) => (o2 = (o2 + Math.PI) % x7, o2 < 0 && (o2 += x7), o2 - Math.PI), CB = (o2, t, e) => o2 <= t ? 0 : o2 >= e ? 1 : (o2 - t) / (e - t), Cn = (o2, t, e) => b7(CB(o2, t, e));
-function Q5(o2, t, e, s = 0.5) {
-  if (o2 <= t) return 0;
-  let n = (o2 - t) / (e - t);
-  if (n >= 2) return 1;
-  let i = 4 / s, a = i * Math.sqrt(1 - s * s);
-  return 1 - Math.exp(-s * i * n) * (Math.cos(a * n) + s * i / a * Math.sin(a * n));
+var TAU_ANIM = Math.PI * 2, clampAnim = (value, min, max) => value < min ? min : value > max ? max : value, clamp01 = (value) => value < 0 ? 0 : value > 1 ? 1 : value, mix = (from, to, amount) => from + (to - from) * amount, smooth01d = (value) => (value = value < 0 ? 0 : value > 1 ? 1 : value, value * value * (3 - 2 * value)), smoothStepAnim = (edge0, edge1, x) => smooth01d((x - edge0) / (edge1 - edge0)), smootherStep01 = (value) => (value = value < 0 ? 0 : value > 1 ? 1 : value, value * value * value * (value * (value * 6 - 15) + 10)), dampAnim = (value, target, rate, dt) => value + (target - value) * (1 - Math.exp(-rate * dt)), fract = (value) => value - Math.floor(value), wrapUnit = (value) => value - Math.floor(value + 0.5), wrapAngle = (value) => (value = (value + Math.PI) % TAU_ANIM, value < 0 && (value += TAU_ANIM), value - Math.PI), linearRamp = (value, min, max) => value <= min ? 0 : value >= max ? 1 : (value - min) / (max - min), smoothRamp2 = (value, min, max) => smooth01d(linearRamp(value, min, max));
+function springResponse(x, start, end, zeta = 0.5) {
+  if (x <= start) return 0;
+  let ratio = (x - start) / (end - start);
+  if (ratio >= 2) return 1;
+  let omega = 4 / zeta, omegaD = omega * Math.sqrt(1 - zeta * zeta);
+  return 1 - Math.exp(-zeta * omega * ratio) * (Math.cos(omegaD * ratio) + zeta * omega / omegaD * Math.sin(omegaD * ratio));
 }
-function av(o2, t, e, s = 0.06) {
-  let n = (o2 - t) / (e - t);
-  return n <= 0 ? 0 : n < 0.8 ? (1 + s) * AB(n / 0.8) : 1 + s * (1 - AB((n - 0.8) / 0.45));
+function easeOvershoot(x, start, end, overshoot = 0.06) {
+  let ratio = (x - start) / (end - start);
+  return ratio <= 0 ? 0 : ratio < 0.8 ? (1 + overshoot) * smootherStep01(ratio / 0.8) : 1 + overshoot * (1 - smootherStep01((ratio - 0.8) / 0.45));
 }
-var f1 = (o2, t, e) => {
-  let s = CB(o2, t, e), n = Math.sin(Math.PI * s);
-  return n * n;
+var sineBump = (x, start, end) => {
+  let ratio = linearRamp(x, start, end), sine = Math.sin(Math.PI * ratio);
+  return sine * sine;
 };
-function J5(o2, t, e) {
-  let s = o2.length;
-  if (e <= o2[0]) return t[0];
-  if (e >= o2[s - 1]) return t[s - 1];
-  let n = 1;
-  for (; o2[n] < e; ) n++;
-  return t[n - 1] + (t[n] - t[n - 1]) * (e - o2[n - 1]) / (o2[n] - o2[n - 1]);
+function sampleTable(keys, values, x) {
+  let count = keys.length;
+  if (x <= keys[0]) return values[0];
+  if (x >= keys[count - 1]) return values[count - 1];
+  let index = 1;
+  for (; keys[index] < x; ) index++;
+  return values[index - 1] + (values[index] - values[index - 1]) * (x - keys[index - 1]) / (keys[index] - keys[index - 1]);
 }
-function Io(o2, t, e, s, n) {
-  let i = 1 + 2 * n * s * e, a = n * e * e, r = n * a, l = 1 / (i + r), c = (i * o2.x + n * o2.v + r * t) * l;
-  return o2.v = (o2.v + a * (t - o2.x)) * l, o2.x = c, c;
+function stepSpring(spring, target, omega, zeta, dt) {
+  let f = 1 + 2 * dt * zeta * omega, w2 = dt * omega * omega, hw2 = dt * w2, invDet = 1 / (f + hw2), position = (f * spring.x + dt * spring.v + hw2 * target) * invDet;
+  return spring.v = (spring.v + w2 * (target - spring.x)) * invDet, spring.x = position, position;
 }
-var co = (o2 = 0) => ({ x: o2, v: 0 }), kB = (o2) => {
-  let t = Math.sin(o2 * 127.1 + 311.7) * 43758.5453;
-  return t - Math.floor(t);
+var makeSpring = (value = 0) => ({ x: value, v: 0 }), hash1 = (value) => {
+  let hashed = Math.sin(value * 127.1 + 311.7) * 43758.5453;
+  return hashed - Math.floor(hashed);
 };
-function W1(o2, t = 0) {
-  let e = Math.floor(o2), s = o2 - e, n = s * s * (3 - 2 * s);
-  return as(kB(e + t * 57.3), kB(e + 1 + t * 57.3), n) * 2 - 1;
+function noise1(x, seed = 0) {
+  let cell = Math.floor(x), frac = x - cell, eased = frac * frac * (3 - 2 * frac);
+  return mix(hash1(cell + seed * 57.3), hash1(cell + 1 + seed * 57.3), eased) * 2 - 1;
 }
-function Bn(o2) {
-  return o2.s = Math.imul(o2.s, 1103515245) + 12345 >>> 1 & 1073741823, o2.s / 1073741824;
+function nextRandom(state) {
+  return state.s = Math.imul(state.s, 1103515245) + 12345 >>> 1 & 1073741823, state.s / 1073741824;
 }
-var zc = (o2, t) => Math.sqrt(o2 * o2 + t * t);
-var ee0 = [0.25, 0.75, 0, 0.5], se0 = [0.5, 1, 0, 0.5], ne0 = [0.62, 0.52, 0, 0.1], PB = [0, 0.3, 0.8, 1.6, 2.6], oe0 = [0.78, 0.92, 1.38, 1.92, 2.4], ie0 = [0.8, 0.78, 0.7, 0.62, 0.56], zB = [0, 1, 2, 3, 4.2, 5.5, 7], ae0 = [1.5, 1.75, 2.12, 2.48, 2.86, 3.15, 3.4], re0 = [0.58, 0.56, 0.5, 0.44, 0.38, 0.34, 0.31], LB = [4, 5.5, 7, 8.5, 9.5, 11], le0 = [2.3, 2.5, 2.75, 3, 3.15, 3.4], ce0 = [0.32, 0.27, 0.23, 0.205, 0.19, 0.175], he0 = 0.6;
-function vC(o2, t, e, s) {
-  let n = J5(PB, oe0, t), i = J5(zB, ae0, t), a = J5(LB, le0, t), r = J5(PB, ie0, t), l = J5(zB, re0, t), c = J5(LB, ce0, t), h = as(as(n, i, e), a, s), f = as(as(r, l, e), c, s), u = t * f / he0;
-  h < u && (h = u), o2.f = h, o2.duty = f;
-  let d = 0.035 + 0.03 * Math.min(1, t / 1.4), m = 0.07 + 0.035 * Math.min(1, t / 4.2), p = 0.13 + 0.05 * Math.min(1, (t - 5) / 4.5);
-  o2.lift = as(as(d, m, e), p, s), o2.crouch = as(0.012 * e, 0.065, s), o2.narrow = as(0.03 * e, 0.045, s), o2.reach = 0.07 * s;
-  for (let x = 0; x < 4; x++) o2.off[x] = as(as(ee0[x], se0[x], e), ne0[x], s);
-  return o2;
+var hypot2 = (a, b) => Math.sqrt(a * a + b * b);
+var WALK_PHASES = [0.25, 0.75, 0, 0.5], TROT_PHASES = [0.5, 1, 0, 0.5], GALLOP_PHASES = [0.62, 0.52, 0, 0.1], WALK_SPEEDS = [0, 0.3, 0.8, 1.6, 2.6], WALK_CADENCE = [0.78, 0.92, 1.38, 1.92, 2.4], WALK_DUTY = [0.8, 0.78, 0.7, 0.62, 0.56], TROT_SPEEDS = [0, 1, 2, 3, 4.2, 5.5, 7], TROT_CADENCE = [1.5, 1.75, 2.12, 2.48, 2.86, 3.15, 3.4], TROT_DUTY = [0.58, 0.56, 0.5, 0.44, 0.38, 0.34, 0.31], GALLOP_SPEEDS = [4, 5.5, 7, 8.5, 9.5, 11], GALLOP_CADENCE = [2.3, 2.5, 2.75, 3, 3.15, 3.4], GALLOP_DUTY = [0.32, 0.27, 0.23, 0.205, 0.19, 0.175], MAX_STRIDE = 0.6;
+function setGaitParams(out, speed, trot, gallop) {
+  let walkFreq = sampleTable(WALK_SPEEDS, WALK_CADENCE, speed), trotFreq = sampleTable(TROT_SPEEDS, TROT_CADENCE, speed), gallopFreq = sampleTable(GALLOP_SPEEDS, GALLOP_CADENCE, speed), walkDuty = sampleTable(WALK_SPEEDS, WALK_DUTY, speed), trotDuty = sampleTable(TROT_SPEEDS, TROT_DUTY, speed), gallopDuty = sampleTable(GALLOP_SPEEDS, GALLOP_DUTY, speed), freq = mix(mix(walkFreq, trotFreq, trot), gallopFreq, gallop), duty = mix(mix(walkDuty, trotDuty, trot), gallopDuty, gallop), minFreq = speed * duty / MAX_STRIDE;
+  freq < minFreq && (freq = minFreq), out.f = freq, out.duty = duty;
+  let walkLift = 0.035 + 0.03 * Math.min(1, speed / 1.4), trotLift = 0.07 + 0.035 * Math.min(1, speed / 4.2), gallopLift = 0.13 + 0.05 * Math.min(1, (speed - 5) / 4.5);
+  out.lift = mix(mix(walkLift, trotLift, trot), gallopLift, gallop), out.crouch = mix(0.012 * trot, 0.065, gallop), out.narrow = mix(0.03 * trot, 0.045, gallop), out.reach = 0.07 * gallop;
+  for (let index = 0; index < 4; index++) out.off[index] = mix(mix(WALK_PHASES[index], TROT_PHASES[index], trot), GALLOP_PHASES[index], gallop);
+  return out;
 }
-var DB = () => ({ f: 1, duty: 0.7, lift: 0.05, crouch: 0, narrow: 0, reach: 0, off: [0.25, 0.75, 0, 0.5] });
-var Ei = 0, j4 = 1, $4 = 2, zf = 3, Zu = 4, Z4 = ue.upper + ue.lower - 4e-3, Pf = ue.hipX + ue.hipOut, fe0 = zc(Pf, ue.hipZ), IB = Z4 * 0.93, ue0 = 0.95, MC = 0.125, HB = Math.sin(zn.a[0] + 0.035), FB = Math.cos(zn.a[0] + 0.035), Zl = THREE.Vector3, Wi = new Zl(), y7 = new Zl(), x10 = new THREE.Quaternion(), de0 = new THREE.Euler(0, 0, 0, "YXZ");
-function pe0(o2, t = 0.16, e = 0.22) {
-  if (o2 <= 0) return 0;
-  if (o2 >= 1) return 1;
-  let s = 1 / (1 - 0.5 * (t + e));
-  if (o2 < t) {
-    let n = o2 / t;
-    return s * t * (n * n * n - 0.5 * n * n * n * n);
+var makeGaitParams = () => ({ f: 1, duty: 0.7, lift: 0.05, crouch: 0, narrow: 0, reach: 0, off: [0.25, 0.75, 0, 0.5] });
+var FOOT_STANCE = 0, FOOT_SWING = 1, FOOT_STEP = 2, FOOT_FREE = 3, FOOT_POSED = 4, LEG_MAX = DOG.upper + DOG.lower - 4e-3, STANCE_HALF_WIDTH = DOG.hipX + DOG.hipOut, TURN_RADIUS = hypot2(STANCE_HALF_WIDTH, DOG.hipZ), LEG_COMFORT = LEG_MAX * 0.93, REACH_LIMIT = 0.95, LEG_MIN = 0.125, SIN_HIP_LIMIT = Math.sin(DOG_LIMITS.a[0] + 0.035), COS_HIP_LIMIT = Math.cos(DOG_LIMITS.a[0] + 0.035), Vector3D = THREE.Vector3, footScratch = new Vector3D(), pullScratch = new Vector3D(), quatSpareB = new THREE.Quaternion(), bodyEuler = new THREE.Euler(0, 0, 0, "YXZ");
+function trapezoidEase(x, easeIn = 0.16, easeOut = 0.22) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  let scale = 1 / (1 - 0.5 * (easeIn + easeOut));
+  if (x < easeIn) {
+    let ratio = x / easeIn;
+    return scale * easeIn * (ratio * ratio * ratio - 0.5 * ratio * ratio * ratio * ratio);
   }
-  if (o2 > 1 - e) {
-    let n = (1 - o2) / e;
-    return 1 - s * e * (n * n * n - 0.5 * n * n * n * n);
+  if (x > 1 - easeOut) {
+    let ratio = (1 - x) / easeOut;
+    return 1 - scale * easeOut * (ratio * ratio * ratio - 0.5 * ratio * ratio * ratio * ratio);
   }
-  return s * (o2 - 0.5 * t);
+  return scale * (x - 0.5 * easeIn);
 }
-var v7 = 0.4, me0 = 2.3, ge0 = 1;
-function wC(o2) {
-  if (o2 <= 0 || o2 >= 1) return 0;
-  if (o2 < v7) {
-    let n = o2 / v7, i = n * n, a = i * n;
-    return (a - 2 * i + n) * me0 + (-2 * a + 3 * i);
+var SWING_APEX = 0.4, SWING_RISE_SLOPE = 2.3, SWING_FALL_SLOPE = 1;
+function swingLift(progress) {
+  if (progress <= 0 || progress >= 1) return 0;
+  if (progress < SWING_APEX) {
+    let ratio = progress / SWING_APEX, r2 = ratio * ratio, r3 = r2 * ratio;
+    return (r3 - 2 * r2 + ratio) * SWING_RISE_SLOPE + (-2 * r3 + 3 * r2);
   }
-  let t = (o2 - v7) / (1 - v7), e = t * t, s = e * t;
-  return 2 * s - 3 * e + 1 - (s - e) * ge0;
+  let ratioB = (progress - SWING_APEX) / (1 - SWING_APEX), q2 = ratioB * ratioB, s = q2 * ratioB;
+  return 2 * s - 3 * q2 + 1 - (s - q2) * SWING_FALL_SLOPE;
 }
-var Q4 = class {
-  constructor(t) {
-    this.i = t, this.side = Ph(t), this.front = kf(t), this.mode = Ei, this.pos = new Zl(), this.g = 0, this.gs = 0, this.k = 0, this.u = 0, this.p0 = new Zl(), this.p1 = new Zl(), this.g0 = 0, this.g1 = 0, this.qx = 1e9, this.qz = 1e9, this.locked = false, this.lift = 0.06, this.tRem = 0, this.wait = 0, this.nog = false, this.strain = false, this.landed = false, this.from = new Zl(), this.to = new Zl(), this.t = 0, this.dur = 0.2, this.sLift = 0.04, this.over = 0, this.str = 0.2, this.hold = 0, this.rel = new Zl(), this.relV = new Zl(), this.relT = new Zl(), this.freeW = 24, this.bs = new Zl(), this.bsP = new Zl(), this.ang = [0, 0, 0], this.angV = [0, 0, 0], this.angT = [0, 0, 0], this.poseW = 14, this.floor = false, this.load = 0, this.loadK = 1, this.reach = 0, this.reachP = 0, this.miss = 0, this.inM = 1, this.home = new Zl(), this.down = false;
+var DogFoot = class {
+  constructor(index) {
+    this.i = index, this.side = sideSign(index), this.front = isFrontLeg(index), this.mode = FOOT_STANCE, this.pos = new Vector3D(), this.g = 0, this.gs = 0, this.k = 0, this.u = 0, this.p0 = new Vector3D(), this.p1 = new Vector3D(), this.g0 = 0, this.g1 = 0, this.qx = 1e9, this.qz = 1e9, this.locked = false, this.lift = 0.06, this.tRem = 0, this.wait = 0, this.nog = false, this.strain = false, this.landed = false, this.from = new Vector3D(), this.to = new Vector3D(), this.t = 0, this.dur = 0.2, this.sLift = 0.04, this.over = 0, this.str = 0.2, this.hold = 0, this.rel = new Vector3D(), this.relV = new Vector3D(), this.relT = new Vector3D(), this.freeW = 24, this.bs = new Vector3D(), this.bsP = new Vector3D(), this.ang = [0, 0, 0], this.angV = [0, 0, 0], this.angT = [0, 0, 0], this.poseW = 14, this.floor = false, this.load = 0, this.loadK = 1, this.reach = 0, this.reachP = 0, this.miss = 0, this.inM = 1, this.home = new Vector3D(), this.down = false;
   }
-}, M7 = class {
-  constructor({ ground: t = null, clear: e = null, seed: s = 1 } = {}) {
-    this.ground = t, this.clear = e, this.state = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vy: 0, vz: 0, grounded: true, mode: "folded", lookAt: null, hp: 1, alert: 0 }, this.pose = r7(), this.P_STAND = dB(), this.P_FOLD = pB(), this.legs = [new Q4(0), new Q4(1), new Q4(2), new Q4(3)], this.G = DB(), this.rng = { s: s * 2654435761 >>> 2 & 1073741823 }, this.seed = s, this.onStep = null, this._c = new Zl(), this.live = false, this.time = s * 7.31, this.mode = "none", this.px = 0, this.py = 0, this.pz = 0, this.pyaw = 0, this.vx = 0, this.vz = 0, this.vyM = 0, this.ax = 0, this.az = 0, this.wy = 0, this.speed = 0, this.sEff = 0, this.peak = 0, this.sy = 0, this.cy = 1, this.dirx = 0, this.dirz = -1, this.gaitOn = false, this.Phi = 0, this.trotOn = false, this.gallopOn = false, this.trotK = 0, this.gallopK = 0, this.settleT = 0, this.spread = 0.02, this.brx = 0, this.brz = 0, this.cadence = 1, this.air = false, this.airT = 0, this.landT = 9, this.skid = 0, this.limpLeg = -1, this.limpK = 0, this.slopeK = 0, this.idt = 60, this.gOK = true, this.vF = 0, this.vR = 0, this.latK = 0, this.goal = { h: ue.stand, x: 0, z: 0, pitch: 0, roll: 0, yaw: 0, terrain: 1, sink: 0.2, gait: true, settle: true, idle: 1, gaze: 0, gazeW: 26, gazeYaw: 0, gazePitch: 0, neck: 0.25, stab: 1, tilt: 0, headRoll: 0, headYaw: 0, headPitch: 0, script: 0, sNeck: [0, 0], sHead: [0, 0, 0], ears: [0.15, 0.15], earW: 34, tail: [[0, 0.1], [0, 0.05], [0, 0]], tailW: 20, tailZ: 0.24, wag: 0, jaw: 0, power: 1, alert: 0, charge: 0, shock: 0 }, this.supY = co(), this.supP = co(), this.supR = co(), this.supT = 0, this.supV = 0, this.hv = co(), this.pt = co(), this.rl = co(), this.sx = co(), this.sz = co(), this.yw = co(), this.loadAvg = 0, this.gPitch = 0, this.gRoll = 0, this.gX = 0, this.aX = co(), this.aY = co(), this.aZ = co(), this.gaitK = 0, this.bobS = co(), this.slope = 0, this.io = [co(), co(), co(), co(), co(), co()], this.fin = new Float64Array(6), this.finV = new Float64Array(6), this.finS = new Float64Array(6), this.rawP = new Float64Array(6), this.blend = 0, this.ioW = 17, this.finOk = false, this.bpos = new Zl(0, ue.stand, 0), this.bq = new THREE.Quaternion(), this.bqi = new THREE.Quaternion(), this.bodyW = new Zl(0, ue.stand, 0), this.pitch = 0, this.roll = 0, this.yawOff = 0, this.free = false, this.fq = new THREE.Quaternion(), this.idleX = co(), this.idleTx = 0, this.idleT = 2 + Bn(this.rng) * 3, this.pawLeg = -1, this.pawT = 0, this.effort = 0, this.gaitName = "stand";
+}, DogMotion = class {
+  constructor({ ground: ground = null, clear: clear = null, seed: seed = 1 } = {}) {
+    this.ground = ground, this.clear = clear, this.state = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vy: 0, vz: 0, grounded: true, mode: "folded", lookAt: null, hp: 1, alert: 0 }, this.pose = makeDogPose(), this.P_STAND = standingPose(), this.P_FOLD = restingPose(), this.legs = [new DogFoot(0), new DogFoot(1), new DogFoot(2), new DogFoot(3)], this.G = makeGaitParams(), this.rng = { s: seed * 2654435761 >>> 2 & 1073741823 }, this.seed = seed, this.onStep = null, this._c = new Vector3D(), this.live = false, this.time = seed * 7.31, this.mode = "none", this.px = 0, this.py = 0, this.pz = 0, this.pyaw = 0, this.vx = 0, this.vz = 0, this.vyM = 0, this.ax = 0, this.az = 0, this.wy = 0, this.speed = 0, this.sEff = 0, this.peak = 0, this.sy = 0, this.cy = 1, this.dirx = 0, this.dirz = -1, this.gaitOn = false, this.Phi = 0, this.trotOn = false, this.gallopOn = false, this.trotK = 0, this.gallopK = 0, this.settleT = 0, this.spread = 0.02, this.brx = 0, this.brz = 0, this.cadence = 1, this.air = false, this.airT = 0, this.landT = 9, this.skid = 0, this.limpLeg = -1, this.limpK = 0, this.slopeK = 0, this.idt = 60, this.gOK = true, this.vF = 0, this.vR = 0, this.latK = 0, this.goal = { h: DOG.stand, x: 0, z: 0, pitch: 0, roll: 0, yaw: 0, terrain: 1, sink: 0.2, gait: true, settle: true, idle: 1, gaze: 0, gazeW: 26, gazeYaw: 0, gazePitch: 0, neck: 0.25, stab: 1, tilt: 0, headRoll: 0, headYaw: 0, headPitch: 0, script: 0, sNeck: [0, 0], sHead: [0, 0, 0], ears: [0.15, 0.15], earW: 34, tail: [[0, 0.1], [0, 0.05], [0, 0]], tailW: 20, tailZ: 0.24, wag: 0, jaw: 0, power: 1, alert: 0, charge: 0, shock: 0 }, this.supY = makeSpring(), this.supP = makeSpring(), this.supR = makeSpring(), this.supT = 0, this.supV = 0, this.hv = makeSpring(), this.pt = makeSpring(), this.rl = makeSpring(), this.sx = makeSpring(), this.sz = makeSpring(), this.yw = makeSpring(), this.loadAvg = 0, this.gPitch = 0, this.gRoll = 0, this.gX = 0, this.aX = makeSpring(), this.aY = makeSpring(), this.aZ = makeSpring(), this.gaitK = 0, this.bobS = makeSpring(), this.slope = 0, this.io = [makeSpring(), makeSpring(), makeSpring(), makeSpring(), makeSpring(), makeSpring()], this.fin = new Float64Array(6), this.finV = new Float64Array(6), this.finS = new Float64Array(6), this.rawP = new Float64Array(6), this.blend = 0, this.ioW = 17, this.finOk = false, this.bpos = new Vector3D(0, DOG.stand, 0), this.bq = new THREE.Quaternion(), this.bqi = new THREE.Quaternion(), this.bodyW = new Vector3D(0, DOG.stand, 0), this.pitch = 0, this.roll = 0, this.yawOff = 0, this.free = false, this.fq = new THREE.Quaternion(), this.idleX = makeSpring(), this.idleTx = 0, this.idleT = 2 + nextRandom(this.rng) * 3, this.pawLeg = -1, this.pawT = 0, this.effort = 0, this.gaitName = "stand";
   }
-  gy(t, e) {
-    let s = this.state, n = s.y;
-    if (!this.ground) return this.gOK = true, n;
-    let i = zc(t - s.x, e - s.z), a = Math.min(0.2 + 0.72 * i, 0.85), r = this.ground(t, e, n + a);
-    return r <= n + a + 0.06 && r >= n - Math.min(0.3 + 0.8 * i, 0.66) ? r - n > 0.24 && this.ground(0.5 * (t + s.x), 0.5 * (e + s.z), n + a) - n < 0.5 * (r - n) - 0.2 ? (this.gOK = false, n) : (this.gOK = true, r) : (this.gOK = false, n);
+  gy(px, pz) {
+    let state = this.state, baseY = state.y;
+    if (!this.ground) return this.gOK = true, baseY;
+    let distance = hypot2(px - state.x, pz - state.z), reach = Math.min(0.2 + 0.72 * distance, 0.85), height = this.ground(px, pz, baseY + reach);
+    return height <= baseY + reach + 0.06 && height >= baseY - Math.min(0.3 + 0.8 * distance, 0.66) ? height - baseY > 0.24 && this.ground(0.5 * (px + state.x), 0.5 * (pz + state.z), baseY + reach) - baseY < 0.5 * (height - baseY) - 0.2 ? (this.gOK = false, baseY) : (this.gOK = true, height) : (this.gOK = false, baseY);
   }
-  homeAt(t, e, s, n, i) {
-    let a = Math.cos(n), r = Math.sin(n), l = this.G, c = t.side * (Pf + this.spread - l.narrow + 0.045 * this.latK), h = (t.front ? -ue.hipZ : ue.hipZ) - l.reach - 0.07 * this.slope;
-    return i.x = e + c * a + h * r, i.z = s - c * r + h * a, i;
+  homeAt(foot, centerX, centerZ, yaw, out) {
+    let cos = Math.cos(yaw), sin = Math.sin(yaw), gait = this.G, side = foot.side * (STANCE_HALF_WIDTH + this.spread - gait.narrow + 0.045 * this.latK), ahead = (foot.front ? -DOG.hipZ : DOG.hipZ) - gait.reach - 0.07 * this.slope;
+    return out.x = centerX + side * cos + ahead * sin, out.z = centerZ - side * sin + ahead * cos, out;
   }
-  toWorld(t) {
-    let e = this.state, s = t.x, n = t.z;
-    return t.x = e.x + s * this.cy + n * this.sy, t.y += e.y, t.z = e.z - s * this.sy + n * this.cy, t;
+  toWorld(point) {
+    let state = this.state, px = point.x, pz = point.z;
+    return point.x = state.x + px * this.cy + pz * this.sy, point.y += state.y, point.z = state.z - px * this.sy + pz * this.cy, point;
   }
-  toLocal(t) {
-    let e = this.state, s = t.x - e.x, n = t.z - e.z;
-    return t.x = s * this.cy - n * this.sy, t.y -= e.y, t.z = s * this.sy + n * this.cy, t;
+  toLocal(point) {
+    let state = this.state, px = point.x - state.x, pz = point.z - state.z;
+    return point.x = px * this.cy - pz * this.sy, point.y -= state.y, point.z = px * this.sy + pz * this.cy, point;
   }
-  footOfPose(t, e, s) {
-    return this.toWorld(hC(t, e.leg[t], s).applyQuaternion(e.quat).add(e.pos));
+  footOfPose(index, pose, out) {
+    return this.toWorld(dogFootPosition(index, pose.leg[index], out).applyQuaternion(pose.quat).add(pose.pos));
   }
-  plant(t, e, s) {
-    t.mode = Ei, t.g = this.gy(e, s), t.gs = t.g, t.pos.set(e, t.g + ue.foot, s), t.k = 0.5, t.down = true;
+  plant(foot, px, pz) {
+    foot.mode = FOOT_STANCE, foot.g = this.gy(px, pz), foot.gs = foot.g, foot.pos.set(px, foot.g + DOG.foot, pz), foot.k = 0.5, foot.down = true;
   }
-  step(t, e, s, n = 0.18, i = 0.05, a = 0, r = 0.2, l = 0) {
-    t.from.copy(t.pos), t.g0 = t.mode === Ei ? t.g : t.gs, t.to.set(e, 0, s), t.g1 = this.gy(e, s), t.mode = $4, t.t = 0, t.dur = n, t.sLift = i, t.over = a, t.str = r, t.hold = l, t.down = false;
+  step(foot, px, pz, duration = 0.18, lift = 0.05, overshoot = 0, strength = 0.2, hold = 0) {
+    foot.from.copy(foot.pos), foot.g0 = foot.mode === FOOT_STANCE ? foot.g : foot.gs, foot.to.set(px, 0, pz), foot.g1 = this.gy(px, pz), foot.mode = FOOT_STEP, foot.t = 0, foot.dur = duration, foot.sLift = lift, foot.over = overshoot, foot.str = strength, foot.hold = hold, foot.down = false;
   }
-  freeLeg(t, e, s, n, i = 24) {
-    t.mode !== zf && (t.rel.copy(t.bs), t.relV.subVectors(t.bs, t.bsP).multiplyScalar(this.idt), t.relV.lengthSq() > 64 && t.relV.setLength(8), t.mode = zf, t.down = false), t.relT.set(e, s, n), t.freeW = i;
+  freeLeg(foot, px, py, pz, stiffness = 24) {
+    foot.mode !== FOOT_FREE && (foot.rel.copy(foot.bs), foot.relV.subVectors(foot.bs, foot.bsP).multiplyScalar(this.idt), foot.relV.lengthSq() > 64 && foot.relV.setLength(8), foot.mode = FOOT_FREE, foot.down = false), foot.relT.set(px, py, pz), foot.freeW = stiffness;
   }
-  poseLeg(t, e, s, n, i = 14, a = false) {
-    if (t.mode !== Zu) {
-      let r = this.pose.leg[t.i];
-      t.ang[0] = r[0], t.ang[1] = r[1], t.ang[2] = r[2], t.angV[0] = t.angV[1] = t.angV[2] = 0, t.mode = Zu, t.down = false;
+  poseLeg(foot, roll, upperAngle, kneeAngle, stiffness = 14, floor = false) {
+    if (foot.mode !== FOOT_POSED) {
+      let current = this.pose.leg[foot.i];
+      foot.ang[0] = current[0], foot.ang[1] = current[1], foot.ang[2] = current[2], foot.angV[0] = foot.angV[1] = foot.angV[2] = 0, foot.mode = FOOT_POSED, foot.down = false;
     }
-    t.angT[0] = e, t.angT[1] = s, t.angT[2] = n, t.poseW = i, t.floor = a;
+    foot.angT[0] = roll, foot.angT[1] = upperAngle, foot.angT[2] = kneeAngle, foot.poseW = stiffness, foot.floor = floor;
   }
-  land(t, e = 0.06, s = 0.5, n = 0, i = 0) {
-    t.mode !== Ei && (t.mode === $4 && t.t > 0.5 || this.step(t, t.pos.x + n, t.pos.z + i, e, 0, 0, s));
+  land(foot, duration = 0.06, strength = 0.5, offsetX = 0, offsetZ = 0) {
+    foot.mode !== FOOT_STANCE && (foot.mode === FOOT_STEP && foot.t > 0.5 || this.step(foot, foot.pos.x + offsetX, foot.pos.z + offsetZ, duration, 0, 0, strength));
   }
-  touch(t, e) {
-    if (t.mode = Ei, t.k = 0, t.down = true, t.pos.y = t.g + ue.foot, t.gs = t.g, e > 0) {
-      let s = e * (0.35 + 0.65 * this.gallopK);
-      this.hv.v -= 0.16 * s, this.pt.v += (t.front ? -0.5 : 0.42) * s, this.rl.v -= t.side * 0.3 * s, this.onStep && this.onStep(t.i, this._c.set(t.pos.x, t.g, t.pos.z), e);
+  touch(foot, impact) {
+    if (foot.mode = FOOT_STANCE, foot.k = 0, foot.down = true, foot.pos.y = foot.g + DOG.foot, foot.gs = foot.g, impact > 0) {
+      let force = impact * (0.35 + 0.65 * this.gallopK);
+      this.hv.v -= 0.16 * force, this.pt.v += (foot.front ? -0.5 : 0.42) * force, this.rl.v -= foot.side * 0.3 * force, this.onStep && this.onStep(foot.i, this._c.set(foot.pos.x, foot.g, foot.pos.z), impact);
     }
   }
   snap() {
-    let t = this.state;
-    this.px = t.x, this.py = t.y, this.pz = t.z, this.pyaw = t.yaw, this.vx = t.vx || 0, this.vz = t.vz || 0, this.vyM = 0, this.ax = this.az = 0, this.wy = 0, this.peak = 0, this.sy = Math.sin(t.yaw), this.cy = Math.cos(t.yaw), this.gaitOn = false, this.trotOn = this.gallopOn = false, this.trotK = this.gallopK = 0, this.slopeK = 0;
-    for (let e of this.legs) e.reach = e.reachP = 0.8, e.strain = false, e.landed = false, e.nog = false;
-    vC(this.G, 0, 0, 0);
-    for (let e of this.legs) this.homeAt(e, t.x, t.z, t.yaw, Wi), this.plant(e, Wi.x, Wi.z), e.load = 0, e.bs.set(e.side * Pf, -ue.stand + ue.foot, e.front ? -ue.hipZ : ue.hipZ), e.bsP.copy(e.bs);
-    for (let e of ["supP", "supR", "hv", "pt", "rl", "sx", "sz", "yw", "idleX", "aX", "aY", "aZ", "bobS"]) this[e].x = 0, this[e].v = 0;
-    this.slope = 0, this.supY.x = t.y, this.supY.v = 0, this.supT = t.y, this.supV = 0;
-    for (let e of this.io) e.x = 0, e.v = 0;
+    let state = this.state;
+    this.px = state.x, this.py = state.y, this.pz = state.z, this.pyaw = state.yaw, this.vx = state.vx || 0, this.vz = state.vz || 0, this.vyM = 0, this.ax = this.az = 0, this.wy = 0, this.peak = 0, this.sy = Math.sin(state.yaw), this.cy = Math.cos(state.yaw), this.gaitOn = false, this.trotOn = this.gallopOn = false, this.trotK = this.gallopK = 0, this.slopeK = 0;
+    for (let item of this.legs) item.reach = item.reachP = 0.8, item.strain = false, item.landed = false, item.nog = false;
+    setGaitParams(this.G, 0, 0, 0);
+    for (let item of this.legs) this.homeAt(item, state.x, state.z, state.yaw, footScratch), this.plant(item, footScratch.x, footScratch.z), item.load = 0, item.bs.set(item.side * STANCE_HALF_WIDTH, -DOG.stand + DOG.foot, item.front ? -DOG.hipZ : DOG.hipZ), item.bsP.copy(item.bs);
+    for (let item of ["supP", "supR", "hv", "pt", "rl", "sx", "sz", "yw", "idleX", "aX", "aY", "aZ", "bobS"]) this[item].x = 0, this[item].v = 0;
+    this.slope = 0, this.supY.x = state.y, this.supY.v = 0, this.supT = state.y, this.supV = 0;
+    for (let item of this.io) item.x = 0, item.v = 0;
     this.loadAvg = this.gPitch = this.gRoll = this.gX = this.gaitK = 0, this.blend = 0, this.air = false, this.free = false, this.live = true, this.finOk = false;
   }
-  kin(t) {
-    let e = this.state;
-    this.idt = 1 / t;
-    let s = e.x - this.px, n = e.y - this.py, i = e.z - this.pz;
-    this.sy = Math.sin(e.yaw), this.cy = Math.cos(e.yaw);
-    let a = 1 - Math.exp(-30 * t), r = this.vx, l = this.vz;
-    this.vx += (s / t - this.vx) * a, this.vz += (i / t - this.vz) * a;
-    let c = 1 - Math.exp(-9 * t);
-    this.ax += (Ys((this.vx - r) / t, -42, 42) - this.ax) * c, this.az += (Ys((this.vz - l) / t, -42, 42) - this.az) * c, this.vyM = Di(this.vyM, Ys(n / t, -15, 15), 20, t), this.wy = Di(this.wy, Ys(Yp(e.yaw - this.pyaw) / t, -12, 12), 24, t), this.px = e.x, this.py = e.y, this.pz = e.z, this.pyaw = e.yaw;
-    let h = zc(this.vx, this.vz);
-    if (this.speed = h, this.vF = -(this.vx * this.sy + this.vz * this.cy), this.vR = this.vx * this.cy - this.vz * this.sy, h > 0.25) {
-      let m = 1 - Math.exp(-12 * t);
-      this.dirx += (this.vx / h - this.dirx) * m, this.dirz += (this.vz / h - this.dirz) * m;
+  kin(dt) {
+    let state = this.state;
+    this.idt = 1 / dt;
+    let moveX = state.x - this.px, moveY = state.y - this.py, moveZ = state.z - this.pz;
+    this.sy = Math.sin(state.yaw), this.cy = Math.cos(state.yaw);
+    let blend = 1 - Math.exp(-30 * dt), prevVx = this.vx, prevVz = this.vz;
+    this.vx += (moveX / dt - this.vx) * blend, this.vz += (moveZ / dt - this.vz) * blend;
+    let accBlend = 1 - Math.exp(-9 * dt);
+    this.ax += (clampAnim((this.vx - prevVx) / dt, -42, 42) - this.ax) * accBlend, this.az += (clampAnim((this.vz - prevVz) / dt, -42, 42) - this.az) * accBlend, this.vyM = dampAnim(this.vyM, clampAnim(moveY / dt, -15, 15), 20, dt), this.wy = dampAnim(this.wy, clampAnim(wrapAngle(state.yaw - this.pyaw) / dt, -12, 12), 24, dt), this.px = state.x, this.py = state.y, this.pz = state.z, this.pyaw = state.yaw;
+    let speed = hypot2(this.vx, this.vz);
+    if (this.speed = speed, this.vF = -(this.vx * this.sy + this.vz * this.cy), this.vR = this.vx * this.cy - this.vz * this.sy, speed > 0.25) {
+      let blend = 1 - Math.exp(-12 * dt);
+      this.dirx += (this.vx / speed - this.dirx) * blend, this.dirz += (this.vz / speed - this.dirz) * blend;
     }
-    let f = this.peak;
-    this.peak = Math.max(h, Di(f, h, 4, t));
-    let u = iv((this.peak - h - 0.5) / 2) * Math.min(0.2, 0.042 * this.peak), d = zc(this.dirx, this.dirz) || 1;
-    this.brx = this.dirx / d * u, this.brz = this.dirz / d * u;
+    let prevPeak = this.peak;
+    this.peak = Math.max(speed, dampAnim(prevPeak, speed, 4, dt));
+    let braking = clamp01((this.peak - speed - 0.5) / 2) * Math.min(0.2, 0.042 * this.peak), length = hypot2(this.dirx, this.dirz) || 1;
+    this.brx = this.dirx / length * braking, this.brz = this.dirz / length * braking;
   }
-  gait(t) {
-    let e = this.G, s = this.goal, n = this.legs, i = this.state, a = this.sEff = Math.max(this.speed, Math.abs(this.wy) * fe0 * 0.9);
-    this.trotOn ? a < 1.85 && (this.trotOn = false) : a > 2.25 && (this.trotOn = true), this.gallopOn ? a < 5.2 && (this.gallopOn = false) : a > 5.9 && (this.gallopOn = true), this.trotK = Di(this.trotK, this.trotOn ? 1 : 0, 9, t), this.gallopK = Di(this.gallopK, this.gallopOn ? 1 : 0, 7, t), vC(e, a, this.trotK, this.gallopK);
-    let r = Math.abs(this.wy) * e.duty / 0.95;
-    if (e.f < r && (e.f = r), this.speed > 0.05) {
-      let m = this.vF / this.speed, p = this.vR / this.speed, x = this.speed * e.duty * zc(m / (0.6 - 0.27 * this.slopeK), p / 0.33);
-      e.f < x && (e.f = x), this.latK = Math.abs(p);
+  gait(dt) {
+    let timing = this.G, goal = this.goal, feet = this.legs, state = this.state, speed = this.sEff = Math.max(this.speed, Math.abs(this.wy) * TURN_RADIUS * 0.9);
+    this.trotOn ? speed < 1.85 && (this.trotOn = false) : speed > 2.25 && (this.trotOn = true), this.gallopOn ? speed < 5.2 && (this.gallopOn = false) : speed > 5.9 && (this.gallopOn = true), this.trotK = dampAnim(this.trotK, this.trotOn ? 1 : 0, 9, dt), this.gallopK = dampAnim(this.gallopK, this.gallopOn ? 1 : 0, 7, dt), setGaitParams(timing, speed, this.trotK, this.gallopK);
+    let turnFreq = Math.abs(this.wy) * timing.duty / 0.95;
+    if (timing.f < turnFreq && (timing.f = turnFreq), this.speed > 0.05) {
+      let forwardRatio = this.vF / this.speed, sideRatio = this.vR / this.speed, strideFreq = this.speed * timing.duty * hypot2(forwardRatio / (0.6 - 0.27 * this.slopeK), sideRatio / 0.33);
+      timing.f < strideFreq && (timing.f = strideFreq), this.latK = Math.abs(sideRatio);
     } else this.latK = 0;
-    e.f *= this.cadence;
-    let l = e.f, c = e.duty, h = s.gait && !this.air && a > (this.gaitOn ? 0.1 : 0.22);
-    h && !this.gaitOn ? this.gaitStart() : !h && this.gaitOn && (this.gaitOn = false, this.settleT = 0.1 + 0.02 * Math.min(this.peak, 6)), this.gaitOn && (this.Phi = Y4(this.Phi + l * t));
-    let f = this.gallopK > 0.4 ? 0 : this.trotK > 0.5 ? c > 0.5 ? 2 : 0 : 2, u = 0;
-    for (let m = 0; m < 4; m++) n[m].mode === Ei && u++;
-    let d = this.limpK;
-    for (let m = 0; m < 4; m++) {
-      let p = n[m], x = m === this.limpLeg ? d : 0;
-      if (this.homeAt(p, i.x, i.z, i.yaw, p.home), p.mode === Ei) if (p.gs = p.g, this.skid > 0 && (p.pos.x += this.vx * t * this.skid, p.pos.z += this.vz * t * this.skid), this.gaitOn) {
-        let g = yC(Y4(this.Phi + e.off[m]) - p.k * c);
-        p.k += t * l / c * (1 + Ys(g * 5, -0.6, 1.2)) * (1 + 0.9 * x);
-        let b = p.k < 1 ? Math.sin(Math.PI * p.k) : 0;
-        p.load = b * b * p.loadK * (1 - 0.55 * x), p.reach + Math.max(0, p.reach - p.reachP) * 1.3 > 0.972 && (p.strain = true), (p.strain || (p.k >= 1 || p.reach > ue0 && p.k > 0.3) && u - 1 >= f) && (this.liftoff(p), u--);
-      } else p.load = Di(p.load, 0, 14, t), p.strain && s.settle && this.settleT > 0 && (this.settleT = 0);
-      else if (p.mode === j4) {
-        let g = this.gaitOn ? yC(Y4(this.Phi + e.off[m]) - (c + p.u * (1 - c))) : 0, b = x > 0 ? 1 - 0.55 * x * Math.exp(-((p.u - 0.42) * (p.u - 0.42)) / 0.012) : 1, v = Math.max(l, 1.6) / (1 - c) * (1 + Ys(g * 2.5, -0.3, 0.45)) * b;
-        if (p.u += t * v, this.swing(p, (1 - p.u) / v, x), p.load = 0, p.u >= 1) if (p.nog) p.u = 0.999, p.locked = false;
+    timing.f *= this.cadence;
+    let freq = timing.f, duty = timing.duty, walking = goal.gait && !this.air && speed > (this.gaitOn ? 0.1 : 0.22);
+    walking && !this.gaitOn ? this.gaitStart() : !walking && this.gaitOn && (this.gaitOn = false, this.settleT = 0.1 + 0.02 * Math.min(this.peak, 6)), this.gaitOn && (this.Phi = fract(this.Phi + freq * dt));
+    let minStance = this.gallopK > 0.4 ? 0 : this.trotK > 0.5 ? duty > 0.5 ? 2 : 0 : 2, stance = 0;
+    for (let index = 0; index < 4; index++) feet[index].mode === FOOT_STANCE && stance++;
+    let limp = this.limpK;
+    for (let worst = 0; worst < 4; worst++) {
+      let foot = feet[worst], limping = worst === this.limpLeg ? limp : 0;
+      if (this.homeAt(foot, state.x, state.z, state.yaw, foot.home), foot.mode === FOOT_STANCE) if (foot.gs = foot.g, this.skid > 0 && (foot.pos.x += this.vx * dt * this.skid, foot.pos.z += this.vz * dt * this.skid), this.gaitOn) {
+        let phaseError = wrapUnit(fract(this.Phi + timing.off[worst]) - foot.k * duty);
+        foot.k += dt * freq / duty * (1 + clampAnim(phaseError * 5, -0.6, 1.2)) * (1 + 0.9 * limping);
+        let wave = foot.k < 1 ? Math.sin(Math.PI * foot.k) : 0;
+        foot.load = wave * wave * foot.loadK * (1 - 0.55 * limping), foot.reach + Math.max(0, foot.reach - foot.reachP) * 1.3 > 0.972 && (foot.strain = true), (foot.strain || (foot.k >= 1 || foot.reach > REACH_LIMIT && foot.k > 0.3) && stance - 1 >= minStance) && (this.liftoff(foot), stance--);
+      } else foot.load = dampAnim(foot.load, 0, 14, dt), foot.strain && goal.settle && this.settleT > 0 && (this.settleT = 0);
+      else if (foot.mode === FOOT_SWING) {
+        let phaseError = this.gaitOn ? wrapUnit(fract(this.Phi + timing.off[worst]) - (duty + foot.u * (1 - duty))) : 0, wave = limping > 0 ? 1 - 0.55 * limping * Math.exp(-((foot.u - 0.42) * (foot.u - 0.42)) / 0.012) : 1, swingRate = Math.max(freq, 1.6) / (1 - duty) * (1 + clampAnim(phaseError * 2.5, -0.3, 0.45)) * wave;
+        if (foot.u += dt * swingRate, this.swing(foot, (1 - foot.u) / swingRate, limping), foot.load = 0, foot.u >= 1) if (foot.nog) foot.u = 0.999, foot.locked = false;
         else {
-          if (Math.abs(p.pos.x - p.p1.x) + Math.abs(p.pos.z - p.p1.z) > 0.02) {
-            let y = this.gy(p.pos.x, p.pos.z);
-            this.gOK && (p.g = y);
+          if (Math.abs(foot.pos.x - foot.p1.x) + Math.abs(foot.pos.z - foot.p1.z) > 0.02) {
+            let height = this.gy(foot.pos.x, foot.pos.z);
+            this.gOK && (foot.g = height);
           }
-          Wi.set(p.pos.x - this.bodyW.x, p.g + ue.foot - this.bodyW.y, p.pos.z - this.bodyW.z);
+          footScratch.set(foot.pos.x - this.bodyW.x, foot.g + DOG.foot - this.bodyW.y, foot.pos.z - this.bodyW.z);
           {
-            let y = Wi.x, M = Wi.z;
-            Wi.x = y * this.cy - M * this.sy, Wi.z = y * this.sy + M * this.cy;
+            let height = footScratch.x, offsetZ = footScratch.z;
+            footScratch.x = height * this.cy - offsetZ * this.sy, footScratch.z = height * this.sy + offsetZ * this.cy;
           }
-          this.legD(p, Wi.applyQuaternion(this.bqi)) > Z4 * 0.968 && p.wait < 0.25 ? (p.u = 0.999, p.g1 = p.g, p.locked = false, p.wait += t) : (this.touch(p, Ys((0.2 + 0.085 * a) * (1 - 0.4 * x), 0, 1)), u++);
+          this.legD(foot, footScratch.applyQuaternion(this.bqi)) > LEG_MAX * 0.968 && foot.wait < 0.25 ? (foot.u = 0.999, foot.g1 = foot.g, foot.locked = false, foot.wait += dt) : (this.touch(foot, clampAnim((0.2 + 0.085 * speed) * (1 - 0.4 * limping), 0, 1)), stance++);
         }
-      } else p.mode === $4 ? (this.stepLeg(p, t), p.load = 0, p.mode === Ei && u++) : (p.load = 0, p.gs = i.y);
+      } else foot.mode === FOOT_STEP ? (this.stepLeg(foot, dt), foot.load = 0, foot.mode === FOOT_STANCE && stance++) : (foot.load = 0, foot.gs = state.y);
     }
-    if (!this.gaitOn && s.settle && !this.air && (this.settleT -= t, this.settleT <= 0)) {
-      let m = 0.075, p = -1, x = 0;
-      for (let g = 0; g < 4; g++) {
-        let b = n[g];
-        if (b.mode !== Ei) {
-          (b.mode === $4 || b.mode === j4) && x++;
+    if (!this.gaitOn && goal.settle && !this.air && (this.settleT -= dt, this.settleT <= 0)) {
+      let forwardRatio = 0.075, pick = -1, moving = 0;
+      for (let foot = 0; foot < 4; foot++) {
+        let distance = feet[foot];
+        if (distance.mode !== FOOT_STANCE) {
+          (distance.mode === FOOT_STEP || distance.mode === FOOT_SWING) && moving++;
           continue;
         }
-        let v = zc(b.pos.x - b.home.x, b.pos.z - b.home.z);
-        (b.reach > 0.94 || b.strain) && (v += 0.2), v > m && (m = v, p = g);
+        let error = hypot2(distance.pos.x - distance.home.x, distance.pos.z - distance.home.z);
+        (distance.reach > 0.94 || distance.strain) && (error += 0.2), error > forwardRatio && (forwardRatio = error, pick = foot);
       }
-      if (p >= 0 && x === 0) {
-        let g = n[p], b = Math.min(m, 0.4);
-        this.step(g, g.home.x + (Bn(this.rng) - 0.5) * 0.02, g.home.z + (Bn(this.rng) - 0.5) * 0.02, Ys(0.15 + 0.3 * b, 0.16, 0.28), 0.03 + 0.11 * b, 0, 0.18 + 0.4 * b), this.settleT = g.dur + 0.03 + Bn(this.rng) * 0.05;
+      if (pick >= 0 && moving === 0) {
+        let phaseError = feet[pick], wave = Math.min(forwardRatio, 0.4);
+        this.step(phaseError, phaseError.home.x + (nextRandom(this.rng) - 0.5) * 0.02, phaseError.home.z + (nextRandom(this.rng) - 0.5) * 0.02, clampAnim(0.15 + 0.3 * wave, 0.16, 0.28), 0.03 + 0.11 * wave, 0, 0.18 + 0.4 * wave), this.settleT = phaseError.dur + 0.03 + nextRandom(this.rng) * 0.05;
       }
     }
-    this.skid = Di(this.skid, 0, 16, t), this.skid < 0.02 && (this.skid = 0), this.gaitName = this.gaitOn ? this.gallopK > 0.5 ? "gallop" : this.trotK > 0.5 ? "trot" : "walk" : "stand";
+    this.skid = dampAnim(this.skid, 0, 16, dt), this.skid < 0.02 && (this.skid = 0), this.gaitName = this.gaitOn ? this.gallopK > 0.5 ? "gallop" : this.trotK > 0.5 ? "trot" : "walk" : "stand";
   }
   gaitStart() {
-    let t = this.G, e = this.legs, s = this.state, n = t.duty, i = 1e9, a = 2;
-    for (let r = 0; r < 4; r++) {
-      let l = e[r];
-      if (l.mode !== Ei) continue;
-      let c = l.home.x - s.x, h = l.home.z - s.z, f = this.vx + this.wy * h, u = this.vz - this.wy * c, d = zc(f, u) || 1, m = ((l.pos.x - l.home.x) * f + (l.pos.z - l.home.z) * u) / d - (l.front ? 0 : 0.012) - (r === 2 ? 4e-3 : 0);
-      m < i && (i = m, a = r);
+    let timing = this.G, feet = this.legs, state = this.state, duty = timing.duty, best = 1e9, first = 2;
+    for (let index = 0; index < 4; index++) {
+      let foot = feet[index];
+      if (foot.mode !== FOOT_STANCE) continue;
+      let relX = foot.home.x - state.x, relZ = foot.home.z - state.z, velX = this.vx + this.wy * relZ, velZ = this.vz - this.wy * relX, length = hypot2(velX, velZ) || 1, along = ((foot.pos.x - foot.home.x) * velX + (foot.pos.z - foot.home.z) * velZ) / length - (foot.front ? 0 : 0.012) - (index === 2 ? 4e-3 : 0);
+      along < best && (best = along, first = index);
     }
-    this.Phi = Y4(n - t.off[a] + 1e-4);
-    for (let r = 0; r < 4; r++) {
-      let l = e[r];
-      if (l.mode !== Ei) continue;
-      let c = Y4(this.Phi + t.off[r]);
-      l.k = c < n ? c / n : c - n < 0.06 ? 1 : 0.72;
+    this.Phi = fract(duty - timing.off[first] + 1e-4);
+    for (let index = 0; index < 4; index++) {
+      let foot = feet[index];
+      if (foot.mode !== FOOT_STANCE) continue;
+      let phase = fract(this.Phi + timing.off[index]);
+      foot.k = phase < duty ? phase / duty : phase - duty < 0.06 ? 1 : 0.72;
     }
     this.gaitOn = true;
   }
-  liftoff(t) {
-    t.mode = j4, t.u = 0, t.p0.copy(t.pos), t.g0 = t.g, t.g1 = t.g, t.qx = 1e9, t.locked = false, t.down = false, t.wait = 0, t.lift = this.G.lift * (t.i === this.limpLeg ? 1 - 0.45 * this.limpK : 1);
+  liftoff(foot) {
+    foot.mode = FOOT_SWING, foot.u = 0, foot.p0.copy(foot.pos), foot.g0 = foot.g, foot.g1 = foot.g, foot.qx = 1e9, foot.locked = false, foot.down = false, foot.wait = 0, foot.lift = this.G.lift * (foot.i === this.limpLeg ? 1 - 0.45 * this.limpK : 1);
   }
-  swing(t, e, s) {
-    let n = this.G, i = this.state, a = t.u;
-    if (t.tRem = e > 0 ? e : 0, !t.locked) {
-      let p = e + (this.gaitOn ? 0.5 * n.duty / n.f * (1 - 0.4 * s) : 0);
-      this.homeAt(t, i.x + this.vx * p, i.z + this.vz * p, i.yaw + this.wy * p, t.p1), t.p1.x += this.brx, t.p1.z += this.brz;
-      let x = t.p1.x - t.qx, g = t.p1.z - t.qz;
-      x * x + g * g > 6e-4 && (t.g1 = this.gy(t.p1.x, t.p1.z), t.nog = !this.gOK, t.qx = t.p1.x, t.qz = t.p1.z), a > 0.8 && (t.locked = true, t.g1 = this.gy(t.p1.x, t.p1.z), t.nog = !this.gOK);
+  swing(foot, timeLeft, limp) {
+    let timing = this.G, state = this.state, phase = foot.u;
+    if (foot.tRem = timeLeft > 0 ? timeLeft : 0, !foot.locked) {
+      let lead = timeLeft + (this.gaitOn ? 0.5 * timing.duty / timing.f * (1 - 0.4 * limp) : 0);
+      this.homeAt(foot, state.x + this.vx * lead, state.z + this.vz * lead, state.yaw + this.wy * lead, foot.p1), foot.p1.x += this.brx, foot.p1.z += this.brz;
+      let shiftX = foot.p1.x - foot.qx, shiftZ = foot.p1.z - foot.qz;
+      shiftX * shiftX + shiftZ * shiftZ > 6e-4 && (foot.g1 = this.gy(foot.p1.x, foot.p1.z), foot.nog = !this.gOK, foot.qx = foot.p1.x, foot.qz = foot.p1.z), phase > 0.8 && (foot.locked = true, foot.g1 = this.gy(foot.p1.x, foot.p1.z), foot.nog = !this.gOK);
     }
-    let r = t.g1 - t.g0, l = Ys(r / 0.15, -1, 1), c = Math.abs(r), h = c < 0.2 ? c : 0.2, f = this.gallopK, u = pe0(l > 0 ? (a - 0.16 * l) / (1 - 0.16 * l) : l < 0 ? a / (1 + 0.18 * l) : a, 0.16 + 0.2 * f, 0.22 + 0.12 * f);
-    t.pos.x = t.p0.x + (t.p1.x - t.p0.x) * u, t.pos.z = t.p0.z + (t.p1.z - t.p0.z) * u, t.gs = r >= 0 ? t.g0 + h * Pc(0, 0.24, a) + (c - h) * Pc(0.05, 0.7, u) : t.g0 - (c - h) * Pc(0.25, 0.9, u) - h * Pc(0.72, 1, a);
-    let d = Math.sin(Math.PI * a), m = f > 0.01 ? wC(a) * (1 - f) + d * d * f : wC(a);
-    if (t.pos.y = t.gs + ue.foot + (t.lift + Math.min(0.11, 0.3 * Math.abs(r))) * m, r !== 0 || this.slopeK > 0.05) {
-      let p = this.gy(t.pos.x, t.pos.z) + ue.foot + 0.014 * d;
-      this.gOK && t.pos.y < p && (t.pos.y = p);
+    let rise = foot.g1 - foot.g0, slope = clampAnim(rise / 0.15, -1, 1), absRise = Math.abs(rise), step = absRise < 0.2 ? absRise : 0.2, gallop = this.gallopK, progress = trapezoidEase(slope > 0 ? (phase - 0.16 * slope) / (1 - 0.16 * slope) : slope < 0 ? phase / (1 + 0.18 * slope) : phase, 0.16 + 0.2 * gallop, 0.22 + 0.12 * gallop);
+    foot.pos.x = foot.p0.x + (foot.p1.x - foot.p0.x) * progress, foot.pos.z = foot.p0.z + (foot.p1.z - foot.p0.z) * progress, foot.gs = rise >= 0 ? foot.g0 + step * smoothStepAnim(0, 0.24, phase) + (absRise - step) * smoothStepAnim(0.05, 0.7, progress) : foot.g0 - (absRise - step) * smoothStepAnim(0.25, 0.9, progress) - step * smoothStepAnim(0.72, 1, phase);
+    let sine = Math.sin(Math.PI * phase), lift = gallop > 0.01 ? swingLift(phase) * (1 - gallop) + sine * sine * gallop : swingLift(phase);
+    if (foot.pos.y = foot.gs + DOG.foot + (foot.lift + Math.min(0.11, 0.3 * Math.abs(rise))) * lift, rise !== 0 || this.slopeK > 0.05) {
+      let floor = this.gy(foot.pos.x, foot.pos.z) + DOG.foot + 0.014 * sine;
+      this.gOK && foot.pos.y < floor && (foot.pos.y = floor);
     }
-    t.g = t.g1;
+    foot.g = foot.g1;
   }
-  stepLeg(t, e) {
-    if (t.hold > 0 && t.t >= 0.5 && (t.hold -= e, t.hold > 0)) return;
-    t.t += e / t.dur;
-    let s = t.t < 1 ? t.t : 1, n = b7(s), i = n + t.over * Math.sin(Math.PI * s) * n;
-    t.pos.x = t.from.x + (t.to.x - t.from.x) * i, t.pos.z = t.from.z + (t.to.z - t.from.z) * i, t.gs = t.g0 + (t.g1 - t.g0) * n;
-    let a = t.from.y - t.g0 - ue.foot;
-    if (t.pos.y = t.gs + ue.foot + a * (1 - n) + (t.sLift + 0.45 * Math.abs(t.g1 - t.g0)) * wC(s), t.t >= 1) {
-      if (t.g = t.g1, Math.abs(t.pos.x - t.to.x) + Math.abs(t.pos.z - t.to.z) > 0.02) {
-        let r = this.gy(t.pos.x, t.pos.z);
-        this.gOK && (t.g = r);
+  stepLeg(foot, dt) {
+    if (foot.hold > 0 && foot.t >= 0.5 && (foot.hold -= dt, foot.hold > 0)) return;
+    foot.t += dt / foot.dur;
+    let ratio = foot.t < 1 ? foot.t : 1, eased = smooth01d(ratio), progress = eased + foot.over * Math.sin(Math.PI * ratio) * eased;
+    foot.pos.x = foot.from.x + (foot.to.x - foot.from.x) * progress, foot.pos.z = foot.from.z + (foot.to.z - foot.from.z) * progress, foot.gs = foot.g0 + (foot.g1 - foot.g0) * eased;
+    let startHeight = foot.from.y - foot.g0 - DOG.foot;
+    if (foot.pos.y = foot.gs + DOG.foot + startHeight * (1 - eased) + (foot.sLift + 0.45 * Math.abs(foot.g1 - foot.g0)) * swingLift(ratio), foot.t >= 1) {
+      if (foot.g = foot.g1, Math.abs(foot.pos.x - foot.to.x) + Math.abs(foot.pos.z - foot.to.z) > 0.02) {
+        let height = this.gy(foot.pos.x, foot.pos.z);
+        this.gOK && (foot.g = height);
       }
-      this.touch(t, t.str), t.k = 0.5;
+      this.touch(foot, foot.str), foot.k = 0.5;
     }
   }
-  body(t) {
-    let e = this.state, s = this.legs, n = this.G, i = this.goal, a = 0.5 * (s[0].gs + s[1].gs), r = 0.5 * (s[2].gs + s[3].gs), l = 0.5 * (s[0].gs + s[2].gs), c = 0.5 * (s[1].gs + s[3].gs);
-    if (this.air) this.supY.x = e.y, this.supY.v = 0, this.supT = e.y, this.supV = 0, Io(this.supP, 0, 14, 1, t), Io(this.supR, 0, 14, 1, t);
+  body(dt) {
+    let state = this.state, feet = this.legs, timing = this.G, goal = this.goal, frontGround = 0.5 * (feet[0].gs + feet[1].gs), rearGround = 0.5 * (feet[2].gs + feet[3].gs), leftGround = 0.5 * (feet[0].gs + feet[2].gs), rightGround = 0.5 * (feet[1].gs + feet[3].gs);
+    if (this.air) this.supY.x = state.y, this.supY.v = 0, this.supT = state.y, this.supV = 0, stepSpring(this.supP, 0, 14, 1, dt), stepSpring(this.supR, 0, 14, 1, dt);
     else {
-      let K = 0.5 * (a + r), $ = 1 - Math.exp(-8 * t);
-      this.supV += (Ys((K - this.supT) / t, -3, 3) - this.supV) * $, this.supT = K;
-      let n0 = as(30, 11, Pc(1.5, 3.5, this.speed));
-      Io(this.supY, K + this.supV * (2 / n0), n0, 1, t), Io(this.supP, Math.atan2(a - r, 2 * ue.hipZ) * 0.88, 16, 1, t), Io(this.supR, Math.atan2(c - l, 2 * Pf) * 0.32, 12, 1, t);
+      let ground = 0.5 * (frontGround + rearGround), blend = 1 - Math.exp(-8 * dt);
+      this.supV += (clampAnim((ground - this.supT) / dt, -3, 3) - this.supV) * blend, this.supT = ground;
+      let omega = mix(30, 11, smoothStepAnim(1.5, 3.5, this.speed));
+      stepSpring(this.supY, ground + this.supV * (2 / omega), omega, 1, dt), stepSpring(this.supP, Math.atan2(frontGround - rearGround, 2 * DOG.hipZ) * 0.88, 16, 1, dt), stepSpring(this.supR, Math.atan2(rightGround - leftGround, 2 * STANCE_HALF_WIDTH) * 0.32, 12, 1, dt);
     }
-    this.slope = Di(this.slope, this.air ? 0 : Ys((a - r) / 0.36, -1, 1), 7, t), this.slopeK = Math.abs(this.slope);
-    let h = s[0].load + s[1].load, f = s[2].load + s[3].load, u = s[0].load + s[2].load, d = s[1].load + s[3].load, m = h + f;
-    this.gaitK = Di(this.gaitK, this.gaitOn ? 1 : 0, this.gaitOn ? 5 : 9, t), this.loadAvg = Di(this.loadAvg, m, 1.5 * n.f, t);
-    let p = this.trotK, x = this.gallopK, g = this.gaitK;
-    Io(this.bobS, -as(as(8e-3, 0.014, p), 0.03, x) * (m - this.loadAvg) * g, 14 * n.f, 0.8, t), this.gPitch = Di(this.gPitch, as(as(0.016, 6e-3, p), 0.1, x) * (f - h) * g, 7 * n.f, t), this.gRoll = Di(this.gRoll, as(as(0.028, 8e-3, p), 0.018, x) * (d - u) * g, 9 * n.f, t), this.gX = Di(this.gX, as(0.016, 3e-3, Math.max(p, x)) * (d - u) * g, 6 * n.f, t);
-    let b = -(this.ax * this.sy + this.az * this.cy), v = this.ax * this.cy - this.az * this.sy, y = zc(b, v), M = this.air ? 0.25 : 1;
-    Io(this.pt, Ys(b * 0.0105, -0.2, 0.13) * M, 15.5, 0.42, t), Io(this.rl, Ys(-v * 0.017, -0.3, 0.3) * M, 16.5, 0.45, t), Io(this.hv, -Math.min(0.03, y * 16e-4) * M, 19, 0.42, t), Io(this.sx, Ys(-v * 11e-4, -0.03, 0.03) * M, 18, 0.5, t), Io(this.sz, Ys(b * 13e-4, -0.035, 0.035) * M, 18, 0.5, t), Io(this.yw, Ys(this.wy * 0.024, -0.13, 0.13), 17, 0.6, t);
-    let w = i.idle * (1 - Pc(0.15, 0.9, this.sEff)), T = this.time;
-    Io(this.idleX, this.idleTx * w, 4.2, 0.8, t);
-    let S = Math.sin(T * 1.75), E = W1(T * 2.3, this.seed), _ = W1(T * 1.9 + 40, this.seed), R = w * (45e-4 * S + 13e-4 * E), C = w * (6e-3 * Math.sin(T * 1.75 - 0.9) + 4e-3 * _), L = w * 4e-3 * W1(T * 1.3 + 80, this.seed) - this.idleX.x * 1.1, A = xe0, O = i.x + this.sx.x + this.gX + this.idleX.x, H = i.z + this.sz.x;
-    A[0] = e.x + O * this.cy + H * this.sy, A[1] = this.supY.x + i.h + this.bobS.x + this.hv.x + R - 0.11 * this.slopeK * i.terrain, A[2] = e.z - O * this.sy + H * this.cy, A[3] = i.pitch + this.supP.x * i.terrain + this.pt.x + this.gPitch + C, A[4] = i.roll + this.supR.x * i.terrain + this.rl.x + this.gRoll + L, A[5] = i.yaw + this.yw.x;
-    let F = this.io, P = this.fin, z = this.finV, k = this.finS, I = this.rawP, G = this.finOk ? this.blend : 0;
-    if (G === 2) for (let K = 0; K < 6; K++) k[K] = z[K], F[K].x = P[K] + z[K] * t - A[K], F[K].v = 0;
-    else if (G === 1) for (let K = 0; K < 6; K++) F[K].v = k[K] - (A[K] - I[K]) / t;
-    this.blend = G === 2 ? 1 : 0;
-    for (let K = 0; K < 6; K++) {
-      G !== 2 && Io(F[K], 0, this.ioW, 1, t);
-      let $ = A[K] + F[K].x;
-      z[K] = this.finOk ? ($ - P[K]) / t : 0, P[K] = $, I[K] = A[K];
+    this.slope = dampAnim(this.slope, this.air ? 0 : clampAnim((frontGround - rearGround) / 0.36, -1, 1), 7, dt), this.slopeK = Math.abs(this.slope);
+    let frontLoad = feet[0].load + feet[1].load, rearLoad = feet[2].load + feet[3].load, leftLoad = feet[0].load + feet[2].load, rightLoad = feet[1].load + feet[3].load, totalLoad = frontLoad + rearLoad;
+    this.gaitK = dampAnim(this.gaitK, this.gaitOn ? 1 : 0, this.gaitOn ? 5 : 9, dt), this.loadAvg = dampAnim(this.loadAvg, totalLoad, 1.5 * timing.f, dt);
+    let trot = this.trotK, gallop = this.gallopK, gaitBlend = this.gaitK;
+    stepSpring(this.bobS, -mix(mix(8e-3, 0.014, trot), 0.03, gallop) * (totalLoad - this.loadAvg) * gaitBlend, 14 * timing.f, 0.8, dt), this.gPitch = dampAnim(this.gPitch, mix(mix(0.016, 6e-3, trot), 0.1, gallop) * (rearLoad - frontLoad) * gaitBlend, 7 * timing.f, dt), this.gRoll = dampAnim(this.gRoll, mix(mix(0.028, 8e-3, trot), 0.018, gallop) * (rightLoad - leftLoad) * gaitBlend, 9 * timing.f, dt), this.gX = dampAnim(this.gX, mix(0.016, 3e-3, Math.max(trot, gallop)) * (rightLoad - leftLoad) * gaitBlend, 6 * timing.f, dt);
+    let accForward = -(this.ax * this.sy + this.az * this.cy), accRight = this.ax * this.cy - this.az * this.sy, accSize = hypot2(accForward, accRight), airScale = this.air ? 0.25 : 1;
+    stepSpring(this.pt, clampAnim(accForward * 0.0105, -0.2, 0.13) * airScale, 15.5, 0.42, dt), stepSpring(this.rl, clampAnim(-accRight * 0.017, -0.3, 0.3) * airScale, 16.5, 0.45, dt), stepSpring(this.hv, -Math.min(0.03, accSize * 16e-4) * airScale, 19, 0.42, dt), stepSpring(this.sx, clampAnim(-accRight * 11e-4, -0.03, 0.03) * airScale, 18, 0.5, dt), stepSpring(this.sz, clampAnim(accForward * 13e-4, -0.035, 0.035) * airScale, 18, 0.5, dt), stepSpring(this.yw, clampAnim(this.wy * 0.024, -0.13, 0.13), 17, 0.6, dt);
+    let idleWeight = goal.idle * (1 - smoothStepAnim(0.15, 0.9, this.sEff)), time = this.time;
+    stepSpring(this.idleX, this.idleTx * idleWeight, 4.2, 0.8, dt);
+    let breath = Math.sin(time * 1.75), swayA = noise1(time * 2.3, this.seed), swayB = noise1(time * 1.9 + 40, this.seed), breathY = idleWeight * (45e-4 * breath + 13e-4 * swayA), breathPitch = idleWeight * (6e-3 * Math.sin(time * 1.75 - 0.9) + 4e-3 * swayB), breathRoll = idleWeight * 4e-3 * noise1(time * 1.3 + 80, this.seed) - this.idleX.x * 1.1, target = poseScratch, localX = goal.x + this.sx.x + this.gX + this.idleX.x, localZ = goal.z + this.sz.x;
+    target[0] = state.x + localX * this.cy + localZ * this.sy, target[1] = this.supY.x + goal.h + this.bobS.x + this.hv.x + breathY - 0.11 * this.slopeK * goal.terrain, target[2] = state.z - localX * this.sy + localZ * this.cy, target[3] = goal.pitch + this.supP.x * goal.terrain + this.pt.x + this.gPitch + breathPitch, target[4] = goal.roll + this.supR.x * goal.terrain + this.rl.x + this.gRoll + breathRoll, target[5] = goal.yaw + this.yw.x;
+    let springs = this.io, output = this.fin, outputVel = this.finV, carriedVel = this.finS, previousRaw = this.rawP, blendMode = this.finOk ? this.blend : 0;
+    if (blendMode === 2) for (let channel = 0; channel < 6; channel++) carriedVel[channel] = outputVel[channel], springs[channel].x = output[channel] + outputVel[channel] * dt - target[channel], springs[channel].v = 0;
+    else if (blendMode === 1) for (let channel = 0; channel < 6; channel++) springs[channel].v = carriedVel[channel] - (target[channel] - previousRaw[channel]) / dt;
+    this.blend = blendMode === 2 ? 1 : 0;
+    for (let channel = 0; channel < 6; channel++) {
+      blendMode !== 2 && stepSpring(springs[channel], 0, this.ioW, 1, dt);
+      let value = target[channel] + springs[channel].x;
+      outputVel[channel] = this.finOk ? (value - output[channel]) / dt : 0, output[channel] = value, previousRaw[channel] = target[channel];
     }
-    if (this.finOk = true, !this.free && i.terrain > 0.5) {
-      let K = this.supY.x + i.h - i.sink, $ = K - P[1];
-      $ > 0 && (P[1] = K - 0.04 * (1 - Math.exp(-$ / 0.04)));
+    if (this.finOk = true, !this.free && goal.terrain > 0.5) {
+      let floor = this.supY.x + goal.h - goal.sink, excess = floor - output[1];
+      excess > 0 && (output[1] = floor - 0.04 * (1 - Math.exp(-excess / 0.04)));
     }
-    this.toLocal(this.bpos.set(P[0], P[1], P[2])), this.pitch = P[3], this.roll = P[4], this.yawOff = P[5], this.free ? this.bq.copy(this.fq) : this.bq.setFromEuler(de0.set(P[3], P[5], P[4], "YXZ"));
+    this.toLocal(this.bpos.set(output[0], output[1], output[2])), this.pitch = output[3], this.roll = output[4], this.yawOff = output[5], this.free ? this.bq.copy(this.fq) : this.bq.setFromEuler(bodyEuler.set(output[3], output[5], output[4], "YXZ"));
   }
-  legD(t, e) {
-    let s = e.x - t.side * ue.hipX, n = e.z - (t.front ? -ue.hipZ : ue.hipZ), i = s * s + e.y * e.y - ue.hipOut * ue.hipOut;
-    return Math.sqrt((i > 1e-8 ? i : 1e-8) + n * n);
+  legD(foot, point) {
+    let toX = point.x - foot.side * DOG.hipX, toZ = point.z - (foot.front ? -DOG.hipZ : DOG.hipZ), planarSq = toX * toX + point.y * point.y - DOG.hipOut * DOG.hipOut;
+    return Math.sqrt((planarSq > 1e-8 ? planarSq : 1e-8) + toZ * toZ);
   }
-  solve(t) {
-    let e = this.legs, s = this.pose;
-    for (let c = 0; c < 4; c++) {
-      let h = e[c];
-      if (h.mode !== zf) continue;
-      let f = h.freeW, u = h.rel, d = h.relV, m = h.relT;
-      Ha.x = u.x, Ha.v = d.x, Io(Ha, m.x, f, 0.82, t), u.x = Ha.x, d.x = Ha.v, Ha.x = u.y, Ha.v = d.y, Io(Ha, m.y, f, 0.82, t), u.y = Ha.x, d.y = Ha.v, Ha.x = u.z, Ha.v = d.z, Io(Ha, m.z, f, 0.82, t), u.z = Ha.x, d.z = Ha.v;
+  solve(dt) {
+    let feet = this.legs, pose = this.pose;
+    for (let index = 0; index < 4; index++) {
+      let foot = feet[index];
+      if (foot.mode !== FOOT_FREE) continue;
+      let stiffness = foot.freeW, rel = foot.rel, relVel = foot.relV, relTarget = foot.relT;
+      springScratch.x = rel.x, springScratch.v = relVel.x, stepSpring(springScratch, relTarget.x, stiffness, 0.82, dt), rel.x = springScratch.x, relVel.x = springScratch.v, springScratch.x = rel.y, springScratch.v = relVel.y, stepSpring(springScratch, relTarget.y, stiffness, 0.82, dt), rel.y = springScratch.x, relVel.y = springScratch.v, springScratch.x = rel.z, springScratch.v = relVel.z, stepSpring(springScratch, relTarget.z, stiffness, 0.82, dt), rel.z = springScratch.x, relVel.z = springScratch.v;
     }
     this.bqi.copy(this.bq).invert();
-    let n = 0, i = 0, a = 0;
-    for (let c = 0; c < 4; c++) {
-      let h = e[c], f = 1;
-      if (h.mode === Ei || h.mode === $4) Wi.copy(h.pos);
-      else if (h.mode === j4 && h.u > 0.3 && !h.nog) Wi.set(h.p1.x - this.vx * h.tRem, h.g1 + ue.foot, h.p1.z - this.vz * h.tRem), f = Pc(0.3, 0.75, h.u);
+    let pullX = 0, pullY = 0, pullZ = 0;
+    for (let index = 0; index < 4; index++) {
+      let foot = feet[index], weight = 1;
+      if (foot.mode === FOOT_STANCE || foot.mode === FOOT_STEP) footScratch.copy(foot.pos);
+      else if (foot.mode === FOOT_SWING && foot.u > 0.3 && !foot.nog) footScratch.set(foot.p1.x - this.vx * foot.tRem, foot.g1 + DOG.foot, foot.p1.z - this.vz * foot.tRem), weight = smoothStepAnim(0.3, 0.75, foot.u);
       else continue;
-      this.toLocal(Wi).sub(this.bpos).applyQuaternion(this.bqi);
-      let u = this.legD(h, Wi);
-      if (u <= IB) continue;
-      let d = u - IB, m = (d < 0.025 ? d * d / 0.05 : Math.min(d - 0.0125, 0.2)) / u * f;
-      y7.set((Wi.x - h.side * Pf) * m, Wi.y * m, (Wi.z - (h.front ? -ue.hipZ : ue.hipZ)) * m).applyQuaternion(this.bq), n += y7.x, i += y7.y, a += y7.z;
+      this.toLocal(footScratch).sub(this.bpos).applyQuaternion(this.bqi);
+      let distance = this.legD(foot, footScratch);
+      if (distance <= LEG_COMFORT) continue;
+      let excess = distance - LEG_COMFORT, amount = (excess < 0.025 ? excess * excess / 0.05 : Math.min(excess - 0.0125, 0.2)) / distance * weight;
+      pullScratch.set((footScratch.x - foot.side * STANCE_HALF_WIDTH) * amount, footScratch.y * amount, (footScratch.z - (foot.front ? -DOG.hipZ : DOG.hipZ)) * amount).applyQuaternion(this.bq), pullX += pullScratch.x, pullY += pullScratch.y, pullZ += pullScratch.z;
     }
-    let r = 0.14, l = Math.sqrt(n * n + i * i + a * a);
-    if (l > r) {
-      let c = r / l;
-      n *= c, i *= c, a *= c;
+    let maxPull = 0.14, length = Math.sqrt(pullX * pullX + pullY * pullY + pullZ * pullZ);
+    if (length > maxPull) {
+      let index = maxPull / length;
+      pullX *= index, pullY *= index, pullZ *= index;
     }
-    Io(this.aX, n, 42, 1, t), Io(this.aY, i, 42, 1, t), Io(this.aZ, a, 42, 1, t), this.bpos.x += this.aX.x, this.bpos.y += this.aY.x, this.bpos.z += this.aZ.x, s.pos.copy(this.bpos), s.quat.copy(this.bq), this.toWorld(this.bodyW.copy(this.bpos));
-    for (let c = 0; c < 4; c++) {
-      let h = e[c], f = s.leg[c];
-      if (h.bsP.copy(h.bs), h.mode === Zu) {
-        for (let u = 0; u < 3; u++) Ha.x = h.ang[u], Ha.v = h.angV[u], Io(Ha, h.angT[u], h.poseW, 0.7, t), h.ang[u] = Ha.x, h.angV[u] = Ha.v, f[u] = Ha.x;
-        if (hC(c, f, h.bs), h.floor) {
-          this.toWorld(Wi.copy(h.bs).applyQuaternion(this.bq).add(this.bpos));
-          let u = this.gy(Wi.x, Wi.z) + ue.foot;
-          Wi.y < u && (Wi.y = u, this.toLocal(Wi).sub(this.bpos).applyQuaternion(this.bqi), ev(c, Wi, f), h.bs.copy(Wi));
+    stepSpring(this.aX, pullX, 42, 1, dt), stepSpring(this.aY, pullY, 42, 1, dt), stepSpring(this.aZ, pullZ, 42, 1, dt), this.bpos.x += this.aX.x, this.bpos.y += this.aY.x, this.bpos.z += this.aZ.x, pose.pos.copy(this.bpos), pose.quat.copy(this.bq), this.toWorld(this.bodyW.copy(this.bpos));
+    for (let index = 0; index < 4; index++) {
+      let foot = feet[index], angles = pose.leg[index];
+      if (foot.bsP.copy(foot.bs), foot.mode === FOOT_POSED) {
+        for (let value = 0; value < 3; value++) springScratch.x = foot.ang[value], springScratch.v = foot.angV[value], stepSpring(springScratch, foot.angT[value], foot.poseW, 0.7, dt), foot.ang[value] = springScratch.x, foot.angV[value] = springScratch.v, angles[value] = springScratch.x;
+        if (dogFootPosition(index, angles, foot.bs), foot.floor) {
+          this.toWorld(footScratch.copy(foot.bs).applyQuaternion(this.bq).add(this.bpos));
+          let value = this.gy(footScratch.x, footScratch.z) + DOG.foot;
+          footScratch.y < value && (footScratch.y = value, this.toLocal(footScratch).sub(this.bpos).applyQuaternion(this.bqi), solveDogLeg(index, footScratch, angles), foot.bs.copy(footScratch));
         }
-        this.toWorld(h.pos.copy(h.bs).applyQuaternion(this.bq).add(this.bpos)), h.reach = 0;
+        this.toWorld(foot.pos.copy(foot.bs).applyQuaternion(this.bq).add(this.bpos)), foot.reach = 0;
         continue;
       }
-      if (h.strain = false, h.mode === zf) {
-        if (h.bs.copy(h.rel), this.fit(h, h.bs), this.toWorld(h.pos.copy(h.bs).applyQuaternion(this.bq).add(this.bpos)), this.air && this.airT > 0.15) {
-          let u = this.gy(h.pos.x, h.pos.z);
-          this.gOK && h.pos.y < u + ue.foot && (h.g = u, this.touch(h, 1), h.landed = true, this.skid < 0.9 && (this.skid = 0.9), this.toLocal(h.bs.copy(h.pos)).sub(this.bpos).applyQuaternion(this.bqi));
+      if (foot.strain = false, foot.mode === FOOT_FREE) {
+        if (foot.bs.copy(foot.rel), this.fit(foot, foot.bs), this.toWorld(foot.pos.copy(foot.bs).applyQuaternion(this.bq).add(this.bpos)), this.air && this.airT > 0.15) {
+          let value = this.gy(foot.pos.x, foot.pos.z);
+          this.gOK && foot.pos.y < value + DOG.foot && (foot.g = value, this.touch(foot, 1), foot.landed = true, this.skid < 0.9 && (this.skid = 0.9), this.toLocal(foot.bs.copy(foot.pos)).sub(this.bpos).applyQuaternion(this.bqi));
         }
-      } else if (this.toLocal(h.bs.copy(h.pos)).sub(this.bpos).applyQuaternion(this.bqi), h.mode === Ei) {
-        let u = this.legD(h, h.bs), d = this.inward(h, h.bs);
-        (u > Z4 * 0.972 || d - (h.inM < 1 ? Math.max(0, h.inM - d) * 1.3 : 0) < 0.012) && (h.strain = true), h.inM = d;
-      } else if ((h.mode === j4 || h.mode === $4) && (h.inM = 1, this.fit(h, h.bs) && (this.toWorld(h.pos.copy(h.bs).applyQuaternion(this.bq).add(this.bpos)), this.slopeK > 0.05 && h.mode === j4))) {
-        let u = this.gy(h.pos.x, h.pos.z) + ue.foot;
-        this.gOK && h.pos.y < u && (h.pos.y = u, this.toLocal(h.bs.copy(h.pos)).sub(this.bpos).applyQuaternion(this.bqi));
+      } else if (this.toLocal(foot.bs.copy(foot.pos)).sub(this.bpos).applyQuaternion(this.bqi), foot.mode === FOOT_STANCE) {
+        let value = this.legD(foot, foot.bs), margin = this.inward(foot, foot.bs);
+        (value > LEG_MAX * 0.972 || margin - (foot.inM < 1 ? Math.max(0, foot.inM - margin) * 1.3 : 0) < 0.012) && (foot.strain = true), foot.inM = margin;
+      } else if ((foot.mode === FOOT_SWING || foot.mode === FOOT_STEP) && (foot.inM = 1, this.fit(foot, foot.bs) && (this.toWorld(foot.pos.copy(foot.bs).applyQuaternion(this.bq).add(this.bpos)), this.slopeK > 0.05 && foot.mode === FOOT_SWING))) {
+        let value = this.gy(foot.pos.x, foot.pos.z) + DOG.foot;
+        this.gOK && foot.pos.y < value && (foot.pos.y = value, this.toLocal(foot.bs.copy(foot.pos)).sub(this.bpos).applyQuaternion(this.bqi));
       }
-      h.miss = ev(c, h.bs, f), h.reachP = h.reach, h.reach = this.legD(h, h.bs) / Z4, h.mode === Ei && (f[0] <= zn.a[0] + 1e-4 || f[0] >= zn.a[1] - 1e-4 || f[1] <= zn.p[0] + 1e-4 || f[1] >= zn.p[1] - 1e-4 || f[2] <= zn.k[0] + 1e-4 || f[2] >= zn.k[1] - 1e-4) && (h.strain = true);
+      foot.miss = solveDogLeg(index, foot.bs, angles), foot.reachP = foot.reach, foot.reach = this.legD(foot, foot.bs) / LEG_MAX, foot.mode === FOOT_STANCE && (angles[0] <= DOG_LIMITS.a[0] + 1e-4 || angles[0] >= DOG_LIMITS.a[1] - 1e-4 || angles[1] <= DOG_LIMITS.p[0] + 1e-4 || angles[1] >= DOG_LIMITS.p[1] - 1e-4 || angles[2] <= DOG_LIMITS.k[0] + 1e-4 || angles[2] >= DOG_LIMITS.k[1] - 1e-4) && (foot.strain = true);
     }
   }
-  inward(t, e) {
-    let s = -e.y;
-    return s < 0.06 ? 1 : t.side * e.x - ue.hipX - (ue.hipOut * FB + (s + ue.hipOut * HB) / FB * HB);
+  inward(foot, point) {
+    let depth = -point.y;
+    return depth < 0.06 ? 1 : foot.side * point.x - DOG.hipX - (DOG.hipOut * COS_HIP_LIMIT + (depth + DOG.hipOut * SIN_HIP_LIMIT) / COS_HIP_LIMIT * SIN_HIP_LIMIT);
   }
-  fit(t, e) {
-    let s = false;
-    e.y > -0.085 && (e.y = -0.085, s = true);
-    let n = this.legD(t, e);
-    if (n < MC) {
-      let a = t.side * Pf, r = t.front ? -ue.hipZ : ue.hipZ;
-      if (n > 0.03) {
-        let l = MC / n;
-        e.x = a + (e.x - a) * l, e.y *= l, e.z = r + (e.z - r) * l;
-      } else e.y = -MC - 0.02;
-      s = true, n = this.legD(t, e);
+  fit(foot, point) {
+    let clamped = false;
+    point.y > -0.085 && (point.y = -0.085, clamped = true);
+    let distance = this.legD(foot, point);
+    if (distance < LEG_MIN) {
+      let sideX = foot.side * STANCE_HALF_WIDTH, hipZ = foot.front ? -DOG.hipZ : DOG.hipZ;
+      if (distance > 0.03) {
+        let scale = LEG_MIN / distance;
+        point.x = sideX + (point.x - sideX) * scale, point.y *= scale, point.z = hipZ + (point.z - hipZ) * scale;
+      } else point.y = -LEG_MIN - 0.02;
+      clamped = true, distance = this.legD(foot, point);
     }
-    if (n > Z4 * 0.985) {
-      let a = Z4 * 0.985 / n, r = t.side * Pf, l = t.front ? -ue.hipZ : ue.hipZ;
-      e.x = r + (e.x - r) * a, e.y *= a, e.z = l + (e.z - l) * a, s = true;
+    if (distance > LEG_MAX * 0.985) {
+      let sideX = LEG_MAX * 0.985 / distance, hipZ = foot.side * STANCE_HALF_WIDTH, scale = foot.front ? -DOG.hipZ : DOG.hipZ;
+      point.x = hipZ + (point.x - hipZ) * sideX, point.y *= sideX, point.z = scale + (point.z - scale) * sideX, clamped = true;
     }
-    let i = this.inward(t, e);
-    return i < 0 && (e.x -= t.side * i, s = true), s;
+    let inward = this.inward(foot, point);
+    return inward < 0 && (point.x -= foot.side * inward, clamped = true), clamped;
   }
-}, xe0 = new Float64Array(6), Ha = { x: 0, v: 0 };
-var BB = 0, T7 = 1, S7 = 2, J4 = 3, Qu = THREE.Vector3, Lf = new Qu(), Df = new Qu(), If = new THREE.Euler(0, 0, 0, "YXZ"), OB = new THREE.Quaternion(), w7 = new THREE.Quaternion(), E7 = new THREE.Quaternion(), NB = new Qu(0, 0.05, -0.4), be0 = new Qu(0, 0.06, -0.1), ye0 = new Qu(0, 0.07, 0.38), ve0 = [1, 0.84, 0.7], Me0 = [2.6, 3.8, 5], we0 = [0.45, 0.8, 1];
-function UB(o2) {
-  o2.gzY = co(), o2.gzP = co(), o2.latY = 0, o2.latP = 0, o2.gzOk = false, o2.tiltS = co(), o2.headY = 0, o2.np = 0.25, o2.hpPrev = 0, o2.hpV = 0, o2.ear = [co(0.15), co(0.15)], o2.jawS = co(), o2.tailS = [{ y: co(), p: co(0.1) }, { y: co(), p: co(0.05) }, { y: co(), p: co() }], o2.tb = new Qu(), o2.tbV = new Qu(), o2.tbA = new Qu(), o2.tbOk = false, o2.scanT = 0.4, o2.scanYaw = 0, o2.scanPitch = -0.05, o2.scanSweep = 0, o2.curious = 0, o2.curSide = 1, o2.hadLook = false, o2.twitchT = 1.5, o2.headPos = new Qu();
+}, poseScratch = new Float64Array(6), springScratch = { x: 0, v: 0 };
+var GAZE_AHEAD = 0, GAZE_LOOK_AT = 1, GAZE_SCAN = 2, GAZE_FIXED = 3, Vec3C = THREE.Vector3, vecScratchA = new Vec3C(), vecScratchB = new Vec3C(), eulerScratch = new THREE.Euler(0, 0, 0, "YXZ"), quatScratchA = new THREE.Quaternion(), quatScratchB = new THREE.Quaternion(), quatScratchC = new THREE.Quaternion(), NECK_ORIGIN = new Vec3C(0, 0.05, -0.4), HEAD_OFFSET = new Vec3C(0, 0.06, -0.1), TAIL_ORIGIN = new Vec3C(0, 0.07, 0.38), TAIL_STIFFNESS_SCALE = [1, 0.84, 0.7], TAIL_DRIVE = [2.6, 3.8, 5], TAIL_WAG_SCALE = [0.45, 0.8, 1];
+function initDogExpression(dog) {
+  dog.gzY = makeSpring(), dog.gzP = makeSpring(), dog.latY = 0, dog.latP = 0, dog.gzOk = false, dog.tiltS = makeSpring(), dog.headY = 0, dog.np = 0.25, dog.hpPrev = 0, dog.hpV = 0, dog.ear = [makeSpring(0.15), makeSpring(0.15)], dog.jawS = makeSpring(), dog.tailS = [{ y: makeSpring(), p: makeSpring(0.1) }, { y: makeSpring(), p: makeSpring(0.05) }, { y: makeSpring(), p: makeSpring() }], dog.tb = new Vec3C(), dog.tbV = new Vec3C(), dog.tbA = new Vec3C(), dog.tbOk = false, dog.scanT = 0.4, dog.scanYaw = 0, dog.scanPitch = -0.05, dog.scanSweep = 0, dog.curious = 0, dog.curSide = 1, dog.hadLook = false, dog.twitchT = 1.5, dog.headPos = new Vec3C();
 }
-function t6(o2, t) {
-  o2.gzOk = false, o2.tbOk = false, o2.ear[0].x = t.ears[0], o2.ear[1].x = t.ears[1], o2.ear[0].v = o2.ear[1].v = 0, o2.jawS.x = t.jaw, o2.jawS.v = 0;
-  for (let e = 0; e < 3; e++) o2.tailS[e].y.x = t.tail[e][0], o2.tailS[e].p.x = t.tail[e][1], o2.tailS[e].y.v = o2.tailS[e].p.v = 0;
-  o2.tiltS.x = o2.tiltS.v = 0, o2.np = t.neck[1], o2.curious = 0;
+function snapExpression(dog, goal) {
+  dog.gzOk = false, dog.tbOk = false, dog.ear[0].x = goal.ears[0], dog.ear[1].x = goal.ears[1], dog.ear[0].v = dog.ear[1].v = 0, dog.jawS.x = goal.jaw, dog.jawS.v = 0;
+  for (let index = 0; index < 3; index++) dog.tailS[index].y.x = goal.tail[index][0], dog.tailS[index].p.x = goal.tail[index][1], dog.tailS[index].y.v = dog.tailS[index].p.v = 0;
+  dog.tiltS.x = dog.tiltS.v = 0, dog.np = goal.neck[1], dog.curious = 0;
 }
-function VB(o2, t) {
-  let e = o2.state, s = o2.goal, n = o2.pose, i = e.yaw + o2.yawOff;
-  Lf.copy(NB).applyQuaternion(o2.bq).add(o2.bpos);
-  let a, r;
-  if (s.gaze === T7 && e.lookAt) {
-    o2.toLocal(Df.copy(e.lookAt));
-    let R = Df.x - Lf.x, C = Df.y - (Lf.y + 0.07), L = Df.z - (Lf.z - 0.08);
-    a = e.yaw + Math.atan2(-R, -L), r = Math.atan2(C, zc(R, L)), !o2.hadLook && s.alert < 0.6 && (o2.curious = 1.1, o2.curSide = Bn(o2.rng) < 0.5 ? -1 : 1), o2.hadLook = true;
-  } else if (o2.hadLook = false, s.gaze === S7) {
-    if (o2.scanT -= t, o2.scanT <= 0) {
-      let R = Bn(o2.rng);
-      o2.scanYaw = R < 0.22 ? (Bn(o2.rng) - 0.5) * 0.3 : (Bn(o2.rng) - 0.5) * 1.9, o2.scanPitch = -0.1 + (Bn(o2.rng) - 0.5) * 0.3, o2.scanSweep = Bn(o2.rng) < 0.3 ? Bn(o2.rng) < 0.5 ? -0.45 : 0.45 : 0, o2.scanT = 0.55 + Bn(o2.rng) * 1.9, Bn(o2.rng) < 0.22 && (o2.curious = 0.9, o2.curSide = o2.scanYaw > 0 ? 1 : -1);
+function updateDogHeadTail(dog, dt) {
+  let state = dog.state, goal = dog.goal, pose = dog.pose, heading = state.yaw + dog.yawOff;
+  vecScratchA.copy(NECK_ORIGIN).applyQuaternion(dog.bq).add(dog.bpos);
+  let gazeYaw, gazePitch;
+  if (goal.gaze === GAZE_LOOK_AT && state.lookAt) {
+    dog.toLocal(vecScratchB.copy(state.lookAt));
+    let dx = vecScratchB.x - vecScratchA.x, dy = vecScratchB.y - (vecScratchA.y + 0.07), dz = vecScratchB.z - (vecScratchA.z - 0.08);
+    gazeYaw = state.yaw + Math.atan2(-dx, -dz), gazePitch = Math.atan2(dy, hypot2(dx, dz)), !dog.hadLook && goal.alert < 0.6 && (dog.curious = 1.1, dog.curSide = nextRandom(dog.rng) < 0.5 ? -1 : 1), dog.hadLook = true;
+  } else if (dog.hadLook = false, goal.gaze === GAZE_SCAN) {
+    if (dog.scanT -= dt, dog.scanT <= 0) {
+      let roll = nextRandom(dog.rng);
+      dog.scanYaw = roll < 0.22 ? (nextRandom(dog.rng) - 0.5) * 0.3 : (nextRandom(dog.rng) - 0.5) * 1.9, dog.scanPitch = -0.1 + (nextRandom(dog.rng) - 0.5) * 0.3, dog.scanSweep = nextRandom(dog.rng) < 0.3 ? nextRandom(dog.rng) < 0.5 ? -0.45 : 0.45 : 0, dog.scanT = 0.55 + nextRandom(dog.rng) * 1.9, nextRandom(dog.rng) < 0.22 && (dog.curious = 0.9, dog.curSide = dog.scanYaw > 0 ? 1 : -1);
     }
-    o2.scanYaw = Ys(o2.scanYaw + o2.scanSweep * t, -1.05, 1.05), a = i + o2.scanYaw, r = o2.scanPitch;
-  } else s.gaze === J4 ? (a = i + s.gazeYaw, r = s.gazePitch) : (a = i + Ys(o2.wy * 0.17, -0.75, 0.75), r = -0.05 - 0.04 * o2.gallopK);
-  a = i + Ys(Yp(a - i), -2, 2), r = Ys(r, -1.25, 1.1), o2.gzOk || (o2.gzY.x = o2.latY = a, o2.gzP.x = o2.latP = r, o2.gzY.v = o2.gzP.v = 0, o2.gzOk = true, o2.headY = -1e9);
-  let l = s.gaze === J4 ? 0 : 0.03;
-  (Math.abs(Yp(a - o2.latY)) > l || Math.abs(r - o2.latP) > l) && (o2.latY = a, o2.latP = r), Io(o2.gzY, o2.gzY.x + Yp(o2.latY - o2.gzY.x), s.gazeW, 0.68, t), Io(o2.gzP, o2.latP, s.gazeW, 0.74, t);
+    dog.scanYaw = clampAnim(dog.scanYaw + dog.scanSweep * dt, -1.05, 1.05), gazeYaw = heading + dog.scanYaw, gazePitch = dog.scanPitch;
+  } else goal.gaze === GAZE_FIXED ? (gazeYaw = heading + goal.gazeYaw, gazePitch = goal.gazePitch) : (gazeYaw = heading + clampAnim(dog.wy * 0.17, -0.75, 0.75), gazePitch = -0.05 - 0.04 * dog.gallopK);
+  gazeYaw = heading + clampAnim(wrapAngle(gazeYaw - heading), -2, 2), gazePitch = clampAnim(gazePitch, -1.25, 1.1), dog.gzOk || (dog.gzY.x = dog.latY = gazeYaw, dog.gzP.x = dog.latP = gazePitch, dog.gzY.v = dog.gzP.v = 0, dog.gzOk = true, dog.headY = -1e9);
+  let deadband = goal.gaze === GAZE_FIXED ? 0 : 0.03;
+  (Math.abs(wrapAngle(gazeYaw - dog.latY)) > deadband || Math.abs(gazePitch - dog.latP) > deadband) && (dog.latY = gazeYaw, dog.latP = gazePitch), stepSpring(dog.gzY, dog.gzY.x + wrapAngle(dog.latY - dog.gzY.x), goal.gazeW, 0.68, dt), stepSpring(dog.gzP, dog.latP, goal.gazeW, 0.74, dt);
   {
-    let R = Yp(o2.gzY.x - i);
-    R > 2.05 ? o2.gzY.x = i + 2.05 : R < -2.05 && (o2.gzY.x = i - 2.05);
+    let offset = wrapAngle(dog.gzY.x - heading);
+    offset > 2.05 ? dog.gzY.x = heading + 2.05 : offset < -2.05 && (dog.gzY.x = heading - 2.05);
   }
-  o2.curious = Math.max(0, o2.curious - t), Io(o2.tiltS, s.tilt + o2.curSide * 0.3 * Pc(0, 0.25, o2.curious), 15, 0.5, t), OB.setFromEuler(If.set(o2.gzP.x + s.headPitch, Yp(o2.gzY.x - e.yaw) + s.headYaw, o2.tiltS.x + s.headRoll, "YXZ")), w7.copy(o2.bqi).multiply(OB), If.setFromQuaternion(w7, "YXZ");
-  let c = If.y, h = If.x;
-  o2.np = Di(o2.np, s.neck, 9, t);
-  let f = Ys(c * 0.5, -zn.neckYaw, zn.neckYaw), u = Ys(o2.np + 0.4 * h, zn.neckPitch[0], zn.neckPitch[1]);
-  E7.setFromEuler(If.set(u, f, 0, "YXZ")), Df.copy(be0).applyQuaternion(E7).add(NB).applyQuaternion(o2.bq).add(o2.bpos);
-  let d = Df.y + e.y;
-  o2.headY < -1e8 && (o2.headY = d), o2.headY = Di(o2.headY, d, 7, t), s.stab > 0 && (u = Ys(u + Ys((o2.headY - d) / 0.085, -0.4, 0.4) * 0.85 * s.stab, zn.neckPitch[0], zn.neckPitch[1]), E7.setFromEuler(If.set(u, f, 0, "YXZ"))), w7.premultiply(E7.invert()), If.setFromQuaternion(w7, "YXZ");
-  let m = Ys(If.y, -zn.headYaw, zn.headYaw), p = Ys(If.x, zn.headPitch[0], zn.headPitch[1]), x = Ys(If.z, -zn.headRoll, zn.headRoll), g = s.script;
-  g !== 0 ? (n.neck[0] = as(f, s.sNeck[0], g), n.neck[1] = Ys(as(u, s.sNeck[1], g), zn.neckPitch[0], zn.neckPitch[1]), m = as(m, s.sHead[0], g), p = Ys(as(p, s.sHead[1], g), zn.headPitch[0], zn.headPitch[1]), x = as(x, s.sHead[2], g)) : (n.neck[0] = f, n.neck[1] = u), n.head[0] = m, n.head[1] = p, n.head[2] = x;
-  let b = o2.pitch + n.neck[1] + p;
-  o2.hpV = Di(o2.hpV, (b - o2.hpPrev) / t, 30, t), o2.hpPrev = b, o2.twitchT -= t, o2.twitchT <= 0 && (o2.twitchT = 1.1 + Bn(o2.rng) * 3.2, s.idle > 0.3 && (o2.ear[Bn(o2.rng) < 0.5 ? 0 : 1].v += (Bn(o2.rng) < 0.6 ? -1 : 1) * (5 + Bn(o2.rng) * 5)));
-  for (let R = 0; R < 2; R++) {
-    let C = o2.ear[R];
-    C.v -= Ys(o2.hpV, -12, 12) * 9 * t + o2.tiltS.v * (R ? -1 : 1) * 5 * t, Io(C, s.ears[R], s.earW, 0.3, t), C.x < zn.ear[0] ? (C.x = zn.ear[0], C.v < 0 && (C.v *= -0.3)) : C.x > zn.ear[1] && (C.x = zn.ear[1], C.v > 0 && (C.v *= -0.3)), n.ears[R] = C.x;
+  dog.curious = Math.max(0, dog.curious - dt), stepSpring(dog.tiltS, goal.tilt + dog.curSide * 0.3 * smoothStepAnim(0, 0.25, dog.curious), 15, 0.5, dt), quatScratchA.setFromEuler(eulerScratch.set(dog.gzP.x + goal.headPitch, wrapAngle(dog.gzY.x - state.yaw) + goal.headYaw, dog.tiltS.x + goal.headRoll, "YXZ")), quatScratchB.copy(dog.bqi).multiply(quatScratchA), eulerScratch.setFromQuaternion(quatScratchB, "YXZ");
+  let localYaw = eulerScratch.y, localPitch = eulerScratch.x;
+  dog.np = dampAnim(dog.np, goal.neck, 9, dt);
+  let neckYaw = clampAnim(localYaw * 0.5, -DOG_LIMITS.neckYaw, DOG_LIMITS.neckYaw), neckPitch = clampAnim(dog.np + 0.4 * localPitch, DOG_LIMITS.neckPitch[0], DOG_LIMITS.neckPitch[1]);
+  quatScratchC.setFromEuler(eulerScratch.set(neckPitch, neckYaw, 0, "YXZ")), vecScratchB.copy(HEAD_OFFSET).applyQuaternion(quatScratchC).add(NECK_ORIGIN).applyQuaternion(dog.bq).add(dog.bpos);
+  let headWorldY = vecScratchB.y + state.y;
+  dog.headY < -1e8 && (dog.headY = headWorldY), dog.headY = dampAnim(dog.headY, headWorldY, 7, dt), goal.stab > 0 && (neckPitch = clampAnim(neckPitch + clampAnim((dog.headY - headWorldY) / 0.085, -0.4, 0.4) * 0.85 * goal.stab, DOG_LIMITS.neckPitch[0], DOG_LIMITS.neckPitch[1]), quatScratchC.setFromEuler(eulerScratch.set(neckPitch, neckYaw, 0, "YXZ"))), quatScratchB.premultiply(quatScratchC.invert()), eulerScratch.setFromQuaternion(quatScratchB, "YXZ");
+  let headYaw = clampAnim(eulerScratch.y, -DOG_LIMITS.headYaw, DOG_LIMITS.headYaw), headPitch = clampAnim(eulerScratch.x, DOG_LIMITS.headPitch[0], DOG_LIMITS.headPitch[1]), headRoll = clampAnim(eulerScratch.z, -DOG_LIMITS.headRoll, DOG_LIMITS.headRoll), script = goal.script;
+  script !== 0 ? (pose.neck[0] = mix(neckYaw, goal.sNeck[0], script), pose.neck[1] = clampAnim(mix(neckPitch, goal.sNeck[1], script), DOG_LIMITS.neckPitch[0], DOG_LIMITS.neckPitch[1]), headYaw = mix(headYaw, goal.sHead[0], script), headPitch = clampAnim(mix(headPitch, goal.sHead[1], script), DOG_LIMITS.headPitch[0], DOG_LIMITS.headPitch[1]), headRoll = mix(headRoll, goal.sHead[2], script)) : (pose.neck[0] = neckYaw, pose.neck[1] = neckPitch), pose.head[0] = headYaw, pose.head[1] = headPitch, pose.head[2] = headRoll;
+  let totalPitch = dog.pitch + pose.neck[1] + headPitch;
+  dog.hpV = dampAnim(dog.hpV, (totalPitch - dog.hpPrev) / dt, 30, dt), dog.hpPrev = totalPitch, dog.twitchT -= dt, dog.twitchT <= 0 && (dog.twitchT = 1.1 + nextRandom(dog.rng) * 3.2, goal.idle > 0.3 && (dog.ear[nextRandom(dog.rng) < 0.5 ? 0 : 1].v += (nextRandom(dog.rng) < 0.6 ? -1 : 1) * (5 + nextRandom(dog.rng) * 5)));
+  for (let index = 0; index < 2; index++) {
+    let ear = dog.ear[index];
+    ear.v -= clampAnim(dog.hpV, -12, 12) * 9 * dt + dog.tiltS.v * (index ? -1 : 1) * 5 * dt, stepSpring(ear, goal.ears[index], goal.earW, 0.3, dt), ear.x < DOG_LIMITS.ear[0] ? (ear.x = DOG_LIMITS.ear[0], ear.v < 0 && (ear.v *= -0.3)) : ear.x > DOG_LIMITS.ear[1] && (ear.x = DOG_LIMITS.ear[1], ear.v > 0 && (ear.v *= -0.3)), pose.ears[index] = ear.x;
   }
-  Io(o2.jawS, s.jaw, 52, 0.6, t), n.jaw = Ys(o2.jawS.x, zn.jaw[0], zn.jaw[1]), o2.toWorld(Lf.copy(ye0).applyQuaternion(o2.bq).add(o2.bpos)), o2.tbOk || (o2.tb.copy(Lf), o2.tbV.set(0, 0, 0), o2.tbA.set(0, 0, 0), o2.tbOk = true);
-  let v = (Lf.x - o2.tb.x) / t, y = (Lf.y - o2.tb.y) / t, M = (Lf.z - o2.tb.z) / t, w = 1 - Math.exp(-26 * t);
-  o2.tbA.x += (Ys((v - o2.tbV.x) / t, -70, 70) - o2.tbA.x) * w, o2.tbA.y += (Ys((y - o2.tbV.y) / t, -70, 70) - o2.tbA.y) * w, o2.tbA.z += (Ys((M - o2.tbV.z) / t, -70, 70) - o2.tbA.z) * w, o2.tbV.set(v, y, M), o2.tb.copy(Lf), Df.set(o2.tbA.x * o2.cy - o2.tbA.z * o2.sy, o2.tbA.y, o2.tbA.x * o2.sy + o2.tbA.z * o2.cy).applyQuaternion(o2.bqi);
-  let T = -(o2.vx * o2.sy + o2.vz * o2.cy), S = 34e-4 * T * Math.abs(T), E = s.wag, _ = o2.time * 17;
-  for (let R = 0; R < 3; R++) {
-    let C = o2.tailS[R], L = s.tailW * ve0[R], A = Me0[R] * (1.25 - s.tailZ);
-    C.y.v += -Df.x * A * t, C.p.v += (Df.y * 0.77 - Df.z * 0.64) * A * t, Io(C.y, s.tail[R][0] + E * we0[R] * 0.42 * Math.sin(_ - R * 0.9), L, s.tailZ, t), Io(C.p, s.tail[R][1] + S * (0.5 + 0.35 * R), L, s.tailZ, t), C.y.x = Ys(C.y.x, -1.2, 1.2), C.p.x = Ys(C.p.x, -1.75, 1.3), n.tail[R][0] = C.y.x, n.tail[R][1] = C.p.x;
+  stepSpring(dog.jawS, goal.jaw, 52, 0.6, dt), pose.jaw = clampAnim(dog.jawS.x, DOG_LIMITS.jaw[0], DOG_LIMITS.jaw[1]), dog.toWorld(vecScratchA.copy(TAIL_ORIGIN).applyQuaternion(dog.bq).add(dog.bpos)), dog.tbOk || (dog.tb.copy(vecScratchA), dog.tbV.set(0, 0, 0), dog.tbA.set(0, 0, 0), dog.tbOk = true);
+  let velX = (vecScratchA.x - dog.tb.x) / dt, velY = (vecScratchA.y - dog.tb.y) / dt, velZ = (vecScratchA.z - dog.tb.z) / dt, blend = 1 - Math.exp(-26 * dt);
+  dog.tbA.x += (clampAnim((velX - dog.tbV.x) / dt, -70, 70) - dog.tbA.x) * blend, dog.tbA.y += (clampAnim((velY - dog.tbV.y) / dt, -70, 70) - dog.tbA.y) * blend, dog.tbA.z += (clampAnim((velZ - dog.tbV.z) / dt, -70, 70) - dog.tbA.z) * blend, dog.tbV.set(velX, velY, velZ), dog.tb.copy(vecScratchA), vecScratchB.set(dog.tbA.x * dog.cy - dog.tbA.z * dog.sy, dog.tbA.y, dog.tbA.x * dog.sy + dog.tbA.z * dog.cy).applyQuaternion(dog.bqi);
+  let forward = -(dog.vx * dog.sy + dog.vz * dog.cy), droop = 34e-4 * forward * Math.abs(forward), wag = goal.wag, wagPhase = dog.time * 17;
+  for (let index = 0; index < 3; index++) {
+    let ear = dog.tailS[index], stiffness = goal.tailW * TAIL_STIFFNESS_SCALE[index], drive = TAIL_DRIVE[index] * (1.25 - goal.tailZ);
+    ear.y.v += -vecScratchB.x * drive * dt, ear.p.v += (vecScratchB.y * 0.77 - vecScratchB.z * 0.64) * drive * dt, stepSpring(ear.y, goal.tail[index][0] + wag * TAIL_WAG_SCALE[index] * 0.42 * Math.sin(wagPhase - index * 0.9), stiffness, goal.tailZ, dt), stepSpring(ear.p, goal.tail[index][1] + droop * (0.5 + 0.35 * index), stiffness, goal.tailZ, dt), ear.y.x = clampAnim(ear.y.x, -1.2, 1.2), ear.p.x = clampAnim(ear.p.x, -1.75, 1.3), pose.tail[index][0] = ear.y.x, pose.tail[index][1] = ear.p.x;
   }
 }
-var rr = { deploy: 1.7, windup: 0.28, takedown: 0.75, stagger: 0.35, die: 1.4, blast: 1.4, expire: 2.3, bark: 0.8, sit: 0.6, stand: 0.42 }, t3 = THREE.Vector3, Uo = new t3(), GB = new t3(), Fa = new t3(), e6 = new t3(), Jr = new THREE.Quaternion(), WB = new THREE.Quaternion(), TC = new THREE.Euler(0, 0, 0, "YXZ"), Lh = (o2, t, e) => o2 >= e && o2 - t < e, rv = (o2) => o2 === "idle" || o2 === "move" || o2 === "stagger", qB = (o2) => o2 ? -ue.hipZ : ue.hipZ, KB = -(ue.stand - ue.foot), Ee0 = [0, 0.09, 0.3, 0.42], $B = [2, 3, 0, 1], Te0 = [3, 2, 1, 0], Se0 = [0, 3, 1, 2], _e0 = [1, 2, 0, 3], Re0 = [0, 3, 1, 2], Ae0 = [0, 0.1, 0.32, 0.44], ke0 = [1, 1.13, 1.3, 1.43], Ce0 = [0.4, 0.2, 0.1], Pe0 = [[-0.4, 0.9, 0.5], [0.05, 0.9, 1.7], [-0.3, -1.3, 2.2], [0, -0.3, 0.9]];
-function ZB(o2) {
-  o2.modeT = 0, o2.prevMode = "none", o2.deployT = -1, o2.barkT = -1, o2.barkLeg = 0, o2.standT = 9, o2.dieT = -1, o2.dieKind = "shot", o2.dieSide = 1, o2.dieDur = rr.die, o2.frozen = false, o2.stillT = 0, o2.hitL = { x: 0, z: 1, ok: false }, o2.flinchT = 9, o2.blinkT = 0, o2.alertK = 0, o2.leapPitch = 0, o2.leapH = 0.45, o2.vyLast = 0, o2.scriptK = 0, o2.sig = { power: 0, alert: 0, damage: 0, charge: 0, shock: 0 }, o2.bp = new t3(), o2.bv = new t3(), o2.bw = new t3(), o2.bounces = 0, o2.blastRest = 0, o2.pawDur = 1, o2.shakeT = -1;
+var DOG_DURATIONS = { deploy: 1.7, windup: 0.28, takedown: 0.75, stagger: 0.35, die: 1.4, blast: 1.4, expire: 2.3, bark: 0.8, sit: 0.6, stand: 0.42 }, Vec3B = THREE.Vector3, targetScratch = new Vec3B(), vecScratchD = new Vec3B(), vecScratchE = new Vec3B(), vecScratchF = new Vec3B(), quatScratchD = new THREE.Quaternion(), quatScratchE = new THREE.Quaternion(), eulerScratchB = new THREE.Euler(0, 0, 0, "YXZ"), crossedTime = (time, step, at) => time >= at && time - step < at, isGroundMode = (mode) => mode === "idle" || mode === "move" || mode === "stagger", hipZOfLeg = (front) => front ? -DOG.hipZ : DOG.hipZ, PAW_REST_Y = -(DOG.stand - DOG.foot), SIT_STEP_TIMES = [0, 0.09, 0.3, 0.42], SIT_STEP_ORDER = [2, 3, 0, 1], UNLOCK_ORDER = [3, 2, 1, 0], TAP_ORDER = [0, 3, 1, 2], STAGGER_ORDER_A = [1, 2, 0, 3], STAGGER_ORDER_B = [0, 3, 1, 2], EXPIRE_SIT_TIMES = [0, 0.1, 0.32, 0.44], EXPIRE_FOLD_TIMES = [1, 1.13, 1.3, 1.43], EXPIRE_TAIL_DROOP = [0.4, 0.2, 0.1], SPRAWL_POSES = [[-0.4, 0.9, 0.5], [0.05, 0.9, 1.7], [-0.3, -1.3, 2.2], [0, -0.3, 0.9]];
+function initDogBehavior(dog) {
+  dog.modeT = 0, dog.prevMode = "none", dog.deployT = -1, dog.barkT = -1, dog.barkLeg = 0, dog.standT = 9, dog.dieT = -1, dog.dieKind = "shot", dog.dieSide = 1, dog.dieDur = DOG_DURATIONS.die, dog.frozen = false, dog.stillT = 0, dog.hitL = { x: 0, z: 1, ok: false }, dog.flinchT = 9, dog.blinkT = 0, dog.alertK = 0, dog.leapPitch = 0, dog.leapH = 0.45, dog.vyLast = 0, dog.scriptK = 0, dog.sig = { power: 0, alert: 0, damage: 0, charge: 0, shock: 0 }, dog.bp = new Vec3B(), dog.bv = new Vec3B(), dog.bw = new Vec3B(), dog.bounces = 0, dog.blastRest = 0, dog.pawDur = 1, dog.shakeT = -1;
 }
-function lv(o2, t, e, s) {
-  let n = o2.state;
-  return s.x = n.x + t * o2.cy + e * o2.sy, s.z = n.z - t * o2.sy + e * o2.cy, s;
+function localToWorldXZ(dog, localX, localZ, out) {
+  let state = dog.state;
+  return out.x = state.x + localX * dog.cy + localZ * dog.sy, out.z = state.z - localX * dog.sy + localZ * dog.cy, out;
 }
-function QB(o2, t, e = 1) {
-  let s = Ys(e, 0.15, 2), n = 0, i = 1;
-  if (t) {
-    let a = t.x * o2.cy - t.z * o2.sy, r = t.x * o2.sy + t.z * o2.cy, l = zc(a, r);
-    l > 1e-4 && (n = a / l, i = r / l);
+function hitDog(dog, direction, strength = 1) {
+  let power = clampAnim(strength, 0.15, 2), hitX = 0, hitZ = 1;
+  if (direction) {
+    let localX = direction.x * dog.cy - direction.z * dog.sy, localZ = direction.x * dog.sy + direction.z * dog.cy, length = hypot2(localX, localZ);
+    length > 1e-4 && (hitX = localX / length, hitZ = localZ / length);
   }
-  o2.hitL.x = n, o2.hitL.z = i, o2.hitL.ok = true, o2.sx.v += n * 0.85 * s, o2.sz.v += i * 0.85 * s, o2.rl.v -= n * 3.6 * s, o2.pt.v += i * 2.6 * s, o2.hv.v -= 0.4 * s, o2.yw.v += n * i * 2.2 * s, o2.gzOk && (o2.gzY.v -= n * 7 * s, o2.gzP.v -= 3.5 * s), o2.ear[0].v -= 13 * s, o2.ear[1].v -= 13 * s, o2.flinchT = 0, o2.blinkT = 0.07, o2.limpLeg < 0 && (o2.limpLeg = (i > 0.2 ? 0 : 2) + (n > 0 ? 0 : 1));
+  dog.hitL.x = hitX, dog.hitL.z = hitZ, dog.hitL.ok = true, dog.sx.v += hitX * 0.85 * power, dog.sz.v += hitZ * 0.85 * power, dog.rl.v -= hitX * 3.6 * power, dog.pt.v += hitZ * 2.6 * power, dog.hv.v -= 0.4 * power, dog.yw.v += hitX * hitZ * 2.2 * power, dog.gzOk && (dog.gzY.v -= hitX * 7 * power, dog.gzP.v -= 3.5 * power), dog.ear[0].v -= 13 * power, dog.ear[1].v -= 13 * power, dog.flinchT = 0, dog.blinkT = 0.07, dog.limpLeg < 0 && (dog.limpLeg = (hitZ > 0.2 ? 0 : 2) + (hitX > 0 ? 0 : 1));
 }
-function JB(o2) {
-  if (o2.mode !== "idle" && o2.mode !== "move") return 0;
-  o2.barkT = 0;
-  let t = Bn(o2.rng) < 0.5 ? 0 : 1;
-  return o2.state.lookAt && (o2.toLocal(Uo.copy(o2.state.lookAt)), Math.abs(Uo.x) > 0.3 && (t = Uo.x > 0 ? 0 : 1)), o2.barkLeg = t, o2.hv.v -= 0.3, o2.pt.v -= 0.5, rr.bark;
+function barkDog(dog) {
+  if (dog.mode !== "idle" && dog.mode !== "move") return 0;
+  dog.barkT = 0;
+  let leg = nextRandom(dog.rng) < 0.5 ? 0 : 1;
+  return dog.state.lookAt && (dog.toLocal(targetScratch.copy(dog.state.lookAt)), Math.abs(targetScratch.x) > 0.3 && (leg = targetScratch.x > 0 ? 0 : 1)), dog.barkLeg = leg, dog.hv.v -= 0.3, dog.pt.v -= 0.5, DOG_DURATIONS.bark;
 }
-function tU(o2) {
-  return o2.deployT = 0, o2.dieT = -1, o2.frozen = false, rr.deploy;
+function deployDog(dog) {
+  return dog.deployT = 0, dog.dieT = -1, dog.frozen = false, DOG_DURATIONS.deploy;
 }
-function eU(o2, t, e = "shot") {
-  if (o2.dieKind = e === "blast" || e === "expire" ? e : "shot", o2.dieT = 0, o2.frozen = false, o2.stillT = 0, o2.deadClear = 0, o2.dieDur = o2.dieKind === "blast" ? rr.blast : o2.dieKind === "expire" ? rr.expire : rr.die, t) {
-    let s = t.x * o2.cy - t.z * o2.sy, n = t.x * o2.sy + t.z * o2.cy, i = zc(s, n);
-    i > 1e-4 && (o2.hitL.x = s / i, o2.hitL.z = n / i, o2.hitL.ok = true);
+function killDog(dog, direction, kind = "shot") {
+  if (dog.dieKind = kind === "blast" || kind === "expire" ? kind : "shot", dog.dieT = 0, dog.frozen = false, dog.stillT = 0, dog.deadClear = 0, dog.dieDur = dog.dieKind === "blast" ? DOG_DURATIONS.blast : dog.dieKind === "expire" ? DOG_DURATIONS.expire : DOG_DURATIONS.die, direction) {
+    let localX = direction.x * dog.cy - direction.z * dog.sy, localZ = direction.x * dog.sy + direction.z * dog.cy, length = hypot2(localX, localZ);
+    length > 1e-4 && (dog.hitL.x = localX / length, dog.hitL.z = localZ / length, dog.hitL.ok = true);
   }
-  return o2.dieSide = Math.abs(o2.hitL.x) > 0.25 && o2.hitL.ok ? o2.hitL.x > 0 ? 1 : -1 : Bn(o2.rng) < 0.5 ? -1 : 1, o2.dieInit = false, o2.dieDur;
+  return dog.dieSide = Math.abs(dog.hitL.x) > 0.25 && dog.hitL.ok ? dog.hitL.x > 0 ? 1 : -1 : nextRandom(dog.rng) < 0.5 ? -1 : 1, dog.dieInit = false, dog.dieDur;
 }
-function sU(o2) {
-  o2.live = false, o2.mode = "none", o2.modeT = 0, o2.deployT = -1, o2.barkT = -1, o2.dieT = -1, o2.frozen = false, o2.standT = 9, o2.limpLeg = -1, o2.limpK = 0, o2.hitL.ok = false, o2.free = false, o2.air = false, o2.pawLeg = -1, o2.alertK = 0, o2.scriptK = 0, o2.sig.power = o2.sig.alert = o2.sig.damage = o2.sig.charge = o2.sig.shock = 0, o2.shakeT = -1;
+function resetDogBehavior(dog) {
+  dog.live = false, dog.mode = "none", dog.modeT = 0, dog.deployT = -1, dog.barkT = -1, dog.dieT = -1, dog.frozen = false, dog.standT = 9, dog.limpLeg = -1, dog.limpK = 0, dog.hitL.ok = false, dog.free = false, dog.air = false, dog.pawLeg = -1, dog.alertK = 0, dog.scriptK = 0, dog.sig.power = dog.sig.alert = dog.sig.damage = dog.sig.charge = dog.sig.shock = 0, dog.shakeT = -1;
 }
-function nU(o2, t) {
-  let e = o2.state, s = o2.goal, n = e.mode;
-  if (n !== o2.mode) {
-    let l = o2.mode;
-    o2.prevMode = l, o2.mode = n, o2.modeT = 0, Le0(o2, n, l);
-  } else o2.modeT += t;
-  o2.alertK = Di(o2.alertK, e.alert, 8, t), o2.flinchT += t, o2.blinkT -= t, ze0(o2);
-  let i = n === "leap" || !e.grounded && rv(n);
-  if (i && !o2.air) {
-    o2.air = true, o2.airT = 0, o2.blend = 2, o2.leapPitch = o2.pitch, o2.leapH = o2.fin[1] - o2.supY.x;
-    for (let l of o2.legs) l.landed = false;
-  } else !i && o2.air && (o2.air = false, o2.blend = 2, rv(n) && Ue0(o2));
-  let a = 0;
-  switch (n) {
+function updateDogBehavior(dog, dt) {
+  let state = dog.state, goal = dog.goal, mode = state.mode;
+  if (mode !== dog.mode) {
+    let prevMode = dog.mode;
+    dog.prevMode = prevMode, dog.mode = mode, dog.modeT = 0, enterDogMode(dog, mode, prevMode);
+  } else dog.modeT += dt;
+  dog.alertK = dampAnim(dog.alertK, state.alert, 8, dt), dog.flinchT += dt, dog.blinkT -= dt, setIdleGoal(dog);
+  let airborne = mode === "leap" || !state.grounded && isGroundMode(mode);
+  if (airborne && !dog.air) {
+    dog.air = true, dog.airT = 0, dog.blend = 2, dog.leapPitch = dog.pitch, dog.leapH = dog.fin[1] - dog.supY.x;
+    for (let foot of dog.legs) foot.landed = false;
+  } else !airborne && dog.air && (dog.air = false, dog.blend = 2, isGroundMode(mode) && landFromLeap(dog));
+  let script = 0;
+  switch (mode) {
     case "deploy":
-      a = We0(o2, t);
+      script = poseDeploy(dog, dt);
       break;
     case "sit":
-      aU(o2, av(o2.modeT, 0.1, 0.52, 0.05), o2.modeT, t, true);
+      poseSit(dog, easeOvershoot(dog.modeT, 0.1, 0.52, 0.05), dog.modeT, dt, true);
       break;
     case "windup":
-      De0(o2, t);
+      poseWindup(dog, dt);
       break;
     case "leap":
-      rU(o2, t, 0.85, true);
+      poseLeap(dog, dt, 0.85, true);
       break;
     case "takedown":
-      Ve0(o2, t);
+      poseTakedown(dog, dt);
       break;
     case "dead":
-      a = Ke0(o2, t);
+      script = poseDeath(dog, dt);
       break;
     default:
-      oU(o2, t, n);
+      poseLocomotion(dog, dt, mode);
   }
-  if (o2.scriptK = a >= 0 ? Di(o2.scriptK, a, 16, t) : -a, s.script = o2.scriptK, n !== "dead") {
-    o2.flinchT < 0.22 && (s.ears[0] = Math.min(s.ears[0], -0.8), s.ears[1] = Math.min(s.ears[1], -0.8));
-    let l = Pc(0.38, 0.16, e.hp);
-    o2.limpK = Di(o2.limpK, l, 3, t), l > 0 && o2.limpLeg < 0 && (o2.limpLeg = Math.floor(Bn(o2.rng) * 4) & 3);
-    let c = o2.limpK;
-    if (c > 0.01 && n !== "deploy") {
-      let h = o2.limpLeg & 1 ? 1 : -1;
-      s.roll += h * 0.05 * c, s.x -= h * 0.016 * c, s.neck -= 0.24 * c, s.headPitch -= 0.07 * c, s.h -= 0.02 * c, s.ears[0] -= 0.35 * c, s.ears[1] -= 0.15 * c, s.tail[0][1] += 0.3 * c, s.tail[1][1] += 0.15 * c;
-      let f = W1(o2.time * 21, o2.seed + 3), u = W1(o2.time * 5.3, o2.seed + 9);
-      f > 0.45 - 0.25 * c && u > -0.2 && (s.power *= 0.25 + 0.3 * Bn(o2.rng));
+  if (dog.scriptK = script >= 0 ? dampAnim(dog.scriptK, script, 16, dt) : -script, goal.script = dog.scriptK, mode !== "dead") {
+    dog.flinchT < 0.22 && (goal.ears[0] = Math.min(goal.ears[0], -0.8), goal.ears[1] = Math.min(goal.ears[1], -0.8));
+    let injured = smoothStepAnim(0.38, 0.16, state.hp);
+    dog.limpK = dampAnim(dog.limpK, injured, 3, dt), injured > 0 && dog.limpLeg < 0 && (dog.limpLeg = Math.floor(nextRandom(dog.rng) * 4) & 3);
+    let limp = dog.limpK;
+    if (limp > 0.01 && mode !== "deploy") {
+      let side = dog.limpLeg & 1 ? 1 : -1;
+      goal.roll += side * 0.05 * limp, goal.x -= side * 0.016 * limp, goal.neck -= 0.24 * limp, goal.headPitch -= 0.07 * limp, goal.h -= 0.02 * limp, goal.ears[0] -= 0.35 * limp, goal.ears[1] -= 0.15 * limp, goal.tail[0][1] += 0.3 * limp, goal.tail[1][1] += 0.15 * limp;
+      let flickerA = noise1(dog.time * 21, dog.seed + 3), flickerB = noise1(dog.time * 5.3, dog.seed + 9);
+      flickerA > 0.45 - 0.25 * limp && flickerB > -0.2 && (goal.power *= 0.25 + 0.3 * nextRandom(dog.rng));
     }
-    o2.blinkT > 0 && (s.power *= 0.3), o2.shakeT >= 0 && qe0(o2, t);
-  } else o2.shakeT = -1;
-  let r = o2.sig;
-  r.power = s.power, r.alert = s.alert, r.charge = s.charge, r.shock = s.shock, r.damage = n === "dead" ? Math.max(r.damage, o2.dieKind === "expire" ? 0 : o2.dieKind === "blast" ? 1 : 0.8) : Pc(0.8, 0.12, e.hp);
+    dog.blinkT > 0 && (goal.power *= 0.3), dog.shakeT >= 0 && updateShake(dog, dt);
+  } else dog.shakeT = -1;
+  let signals = dog.sig;
+  signals.power = goal.power, signals.alert = goal.alert, signals.charge = goal.charge, signals.shock = goal.shock, signals.damage = mode === "dead" ? Math.max(signals.damage, dog.dieKind === "expire" ? 0 : dog.dieKind === "blast" ? 1 : 0.8) : smoothStepAnim(0.8, 0.12, state.hp);
 }
-function ze0(o2) {
-  let t = o2.goal, e = o2.state, s = o2.G, n = o2.alertK, i = o2.gallopK, a = o2.trotK;
-  t.h = ue.stand - s.crouch - 0.012 * n, t.x = t.z = t.pitch = t.roll = t.yaw = 0, t.terrain = 1, t.sink = 0.2, t.gait = true, t.settle = true, t.idle = 1, t.gaze = e.lookAt ? T7 : o2.sEff > 0.45 ? BB : S7, t.gazeW = 26 + 8 * n, t.gazeYaw = t.gazePitch = 0, t.neck = 0.25 + 0.1 * n - 0.06 * a - 0.3 * i, t.stab = 1, t.tilt = 0, t.headRoll = t.headYaw = t.headPitch = 0, t.ears[0] = t.ears[1] = as(as(0.15, 0.5, n), -0.75, i), t.earW = 34, t.tail[0][0] = t.tail[1][0] = t.tail[2][0] = 0, t.tail[0][1] = as(as(0.1, -0.22, n), 0.42, i), t.tail[1][1] = 0.05 + 0.1 * i, t.tail[2][1] = 0.04 * i, t.tailW = 20, t.tailZ = 0.24, t.wag = 0, t.jaw = 0, t.power = 1, t.alert = e.alert, t.charge = 0, t.shock = 0, o2.cadence = 1, o2.spread = 0.02;
+function setIdleGoal(dog) {
+  let goal = dog.goal, state = dog.state, gait = dog.G, alert = dog.alertK, gallop = dog.gallopK, trot = dog.trotK;
+  goal.h = DOG.stand - gait.crouch - 0.012 * alert, goal.x = goal.z = goal.pitch = goal.roll = goal.yaw = 0, goal.terrain = 1, goal.sink = 0.2, goal.gait = true, goal.settle = true, goal.idle = 1, goal.gaze = state.lookAt ? GAZE_LOOK_AT : dog.sEff > 0.45 ? GAZE_AHEAD : GAZE_SCAN, goal.gazeW = 26 + 8 * alert, goal.gazeYaw = goal.gazePitch = 0, goal.neck = 0.25 + 0.1 * alert - 0.06 * trot - 0.3 * gallop, goal.stab = 1, goal.tilt = 0, goal.headRoll = goal.headYaw = goal.headPitch = 0, goal.ears[0] = goal.ears[1] = mix(mix(0.15, 0.5, alert), -0.75, gallop), goal.earW = 34, goal.tail[0][0] = goal.tail[1][0] = goal.tail[2][0] = 0, goal.tail[0][1] = mix(mix(0.1, -0.22, alert), 0.42, gallop), goal.tail[1][1] = 0.05 + 0.1 * gallop, goal.tail[2][1] = 0.04 * gallop, goal.tailW = 20, goal.tailZ = 0.24, goal.wag = 0, goal.jaw = 0, goal.power = 1, goal.alert = state.alert, goal.charge = 0, goal.shock = 0, dog.cadence = 1, dog.spread = 0.02;
 }
-function Le0(o2, t, e) {
-  let s = o2.state, n = o2.legs;
-  if (e === "none" || e === "folded") if (o2.snap(), t === "deploy") {
-    for (let i of n) o2.footOfPose(i.i, o2.P_FOLD, Uo), o2.plant(i, Uo.x, Uo.z);
-    t6(o2, o2.P_FOLD), o2.scriptK = 1, o2.deployT < 0 && (o2.deployT = 0);
-  } else t6(o2, o2.P_STAND), o2.scriptK = 0;
-  else rv(t) && rv(e) || (o2.blend = 2);
-  switch (e === "sit" && rv(t) && (o2.standT = 0), e === "deploy" && (o2.deployT = -1), t !== "idle" && t !== "move" && (o2.barkT = -1, iU(o2)), t) {
+function enterDogMode(dog, mode, prevMode) {
+  let state = dog.state, feet = dog.legs;
+  if (prevMode === "none" || prevMode === "folded") if (dog.snap(), mode === "deploy") {
+    for (let foot of feet) dog.footOfPose(foot.i, dog.P_FOLD, targetScratch), dog.plant(foot, targetScratch.x, targetScratch.z);
+    snapExpression(dog, dog.P_FOLD), dog.scriptK = 1, dog.deployT < 0 && (dog.deployT = 0);
+  } else snapExpression(dog, dog.P_STAND), dog.scriptK = 0;
+  else isGroundMode(mode) && isGroundMode(prevMode) || (dog.blend = 2);
+  switch (prevMode === "sit" && isGroundMode(mode) && (dog.standT = 0), prevMode === "deploy" && (dog.deployT = -1), mode !== "idle" && mode !== "move" && (dog.barkT = -1, lowerPaw(dog)), mode) {
     case "windup":
-      for (let i of n) i.mode !== Ei && o2.land(i, 0.05, 0.4);
+      for (let hit of feet) hit.mode !== FOOT_STANCE && dog.land(hit, 0.05, 0.4);
       break;
     case "takedown": {
-      for (let i of n) lv(o2, i.side * (i.front ? 0.29 : 0.25), i.front ? -0.55 : 0.37, Uo), o2.step(i, Uo.x, Uo.z, i.mode === Ei ? 0.09 : i.front ? 0.04 : 0.07, i.mode === Ei ? 0.03 : 0, 0, i.front ? 1 : 0.7);
-      o2.hv.v -= 0.4, o2.pt.v -= 0.8, o2.finV[1] *= 0.3, o2.finV[3] *= 0.1;
+      for (let foot of feet) localToWorldXZ(dog, foot.side * (foot.front ? 0.29 : 0.25), foot.front ? -0.55 : 0.37, targetScratch), dog.step(foot, targetScratch.x, targetScratch.z, foot.mode === FOOT_STANCE ? 0.09 : foot.front ? 0.04 : 0.07, foot.mode === FOOT_STANCE ? 0.03 : 0, 0, foot.front ? 1 : 0.7);
+      dog.hv.v -= 0.4, dog.pt.v -= 0.8, dog.finV[1] *= 0.3, dog.finV[3] *= 0.1;
       break;
     }
     case "stagger": {
-      let i = o2.hitL, a = 1;
-      o2.sx.v += i.x * 1.5 * a, o2.sz.v += i.z * 1.5 * a, o2.rl.v -= i.x * 4.5, o2.pt.v += i.z * 3.6, o2.hv.v -= 0.7, o2.yw.v += (Bn(o2.rng) - 0.5) * 5, o2.gzOk && (o2.gzY.v -= i.x * 10, o2.gzP.v -= 6), o2.blinkT = 0.1, o2.settleT = 0;
+      let foot = dog.hitL, strength = 1;
+      dog.sx.v += foot.x * 1.5 * strength, dog.sz.v += foot.z * 1.5 * strength, dog.rl.v -= foot.x * 4.5, dog.pt.v += foot.z * 3.6, dog.hv.v -= 0.7, dog.yw.v += (nextRandom(dog.rng) - 0.5) * 5, dog.gzOk && (dog.gzY.v -= foot.x * 10, dog.gzP.v -= 6), dog.blinkT = 0.1, dog.settleT = 0;
       break;
     }
     case "dead":
-      o2.dieT < 0 && (o2.dieT = 1e3, o2.dieKind = "shot", o2.dieDur = rr.die, o2.dieInit = false);
+      dog.dieT < 0 && (dog.dieT = 1e3, dog.dieKind = "shot", dog.dieDur = DOG_DURATIONS.die, dog.dieInit = false);
       break;
   }
 }
-function oU(o2, t, e) {
-  let s = o2.state, n = o2.goal, i = o2.legs;
-  if (o2.air) {
-    rU(o2, t, 0.5, false);
+function poseLocomotion(dog, dt, mode) {
+  let state = dog.state, goal = dog.goal, feet = dog.legs;
+  if (dog.air) {
+    poseLeap(dog, dt, 0.5, false);
     return;
   }
-  o2.landT += t;
-  let a = o2.sEff < 0.15;
-  if (e === "stagger") {
-    let r = o2.modeT, l = rr.stagger;
-    n.h -= 0.07 * f1(r, 0, l * 1.1), n.idle = 0, o2.cadence = 1.45, o2.spread = 0.05, n.ears[0] = n.ears[1] = -0.8, n.jaw = 0.32 * f1(r, 0, 0.26), n.neck -= 0.2 * f1(r, 0, l);
-    for (let c = 0; c < 4; c++) if (Lh(r, t, c * 0.065)) {
-      let h = o2.hitL.x >= 0 ? _e0[c] : Re0[c], f = i[h];
-      f.mode === Ei && !o2.gaitOn && (lv(o2, o2.hitL.x * 0.13, o2.hitL.z * 0.13, Uo), o2.step(f, f.home.x + Uo.x - s.x, f.home.z + Uo.z - s.z, 0.1, 0.05, 0, 0.5));
+  dog.landT += dt;
+  let still = dog.sEff < 0.15;
+  if (mode === "stagger") {
+    let time = dog.modeT, duration = DOG_DURATIONS.stagger;
+    goal.h -= 0.07 * sineBump(time, 0, duration * 1.1), goal.idle = 0, dog.cadence = 1.45, dog.spread = 0.05, goal.ears[0] = goal.ears[1] = -0.8, goal.jaw = 0.32 * sineBump(time, 0, 0.26), goal.neck -= 0.2 * sineBump(time, 0, duration);
+    for (let index = 0; index < 4; index++) if (crossedTime(time, dt, index * 0.065)) {
+      let leg = dog.hitL.x >= 0 ? STAGGER_ORDER_A[index] : STAGGER_ORDER_B[index], foot = feet[leg];
+      foot.mode === FOOT_STANCE && !dog.gaitOn && (localToWorldXZ(dog, dog.hitL.x * 0.13, dog.hitL.z * 0.13, targetScratch), dog.step(foot, foot.home.x + targetScratch.x - state.x, foot.home.z + targetScratch.z - state.z, 0.1, 0.05, 0, 0.5));
     }
-    (r > 0.03 && r < 0.07 || r > 0.14 && r < 0.17) && (n.power *= 0.35);
+    (time > 0.03 && time < 0.07 || time > 0.14 && time < 0.17) && (goal.power *= 0.35);
     return;
   }
-  if (e === "idle" && a && o2.barkT < 0) {
-    if (o2.idleT -= t, o2.idleT <= 0 && (Bn(o2.rng) < 0.5 || o2.limpK > 0.2 ? o2.idleTx = (Bn(o2.rng) < 0.5 ? -1 : 1) * (0.012 + 0.014 * Bn(o2.rng)) : o2.pawLeg < 0 && (o2.pawLeg = Bn(o2.rng) < 0.5 ? 0 : 1, o2.pawT = 0, o2.pawDur = 1 + Bn(o2.rng) * 1.4, o2.idleTx = -i[o2.pawLeg].side * 0.022), o2.idleT = 2.2 + Bn(o2.rng) * 3.8), n.gaze === S7) {
-      let r = o2.scanYaw > 0 ? 0 : 1;
-      n.ears[r] += 0.38, n.ears[1 - r] += 0.08;
+  if (mode === "idle" && still && dog.barkT < 0) {
+    if (dog.idleT -= dt, dog.idleT <= 0 && (nextRandom(dog.rng) < 0.5 || dog.limpK > 0.2 ? dog.idleTx = (nextRandom(dog.rng) < 0.5 ? -1 : 1) * (0.012 + 0.014 * nextRandom(dog.rng)) : dog.pawLeg < 0 && (dog.pawLeg = nextRandom(dog.rng) < 0.5 ? 0 : 1, dog.pawT = 0, dog.pawDur = 1 + nextRandom(dog.rng) * 1.4, dog.idleTx = -feet[dog.pawLeg].side * 0.022), dog.idleT = 2.2 + nextRandom(dog.rng) * 3.8), goal.gaze === GAZE_SCAN) {
+      let side = dog.scanYaw > 0 ? 0 : 1;
+      goal.ears[side] += 0.38, goal.ears[1 - side] += 0.08;
     }
-    s.lookAt && o2.alertK < 0.25 && (o2.toLocal(Uo.copy(s.lookAt)), Uo.x * Uo.x + Uo.z * Uo.z < 9 && (n.wag = 0.45, n.tail[0][1] -= 0.2));
+    state.lookAt && dog.alertK < 0.25 && (dog.toLocal(targetScratch.copy(state.lookAt)), targetScratch.x * targetScratch.x + targetScratch.z * targetScratch.z < 9 && (goal.wag = 0.45, goal.tail[0][1] -= 0.2));
   }
-  if (o2.pawLeg >= 0) {
-    let r = i[o2.pawLeg];
-    o2.pawT += t, !a || e !== "idle" || o2.pawT > o2.pawDur || o2.barkT >= 0 ? iU(o2) : o2.pawT > 0.28 && (r.mode === Ei || r.mode === zf) && o2.freeLeg(r, r.side * (Pf - 5e-3), KB + 0.085, qB(true) + 0.055, 12);
+  if (dog.pawLeg >= 0) {
+    let foot = feet[dog.pawLeg];
+    dog.pawT += dt, !still || mode !== "idle" || dog.pawT > dog.pawDur || dog.barkT >= 0 ? lowerPaw(dog) : dog.pawT > 0.28 && (foot.mode === FOOT_STANCE || foot.mode === FOOT_FREE) && dog.freeLeg(foot, foot.side * (STANCE_HALF_WIDTH - 5e-3), PAW_REST_Y + 0.085, hipZOfLeg(true) + 0.055, 12);
   }
-  if (o2.barkT >= 0) {
-    o2.barkT += t;
-    let r = o2.barkT, l = rr.bark, c = i[o2.barkLeg], h = 1 - Pc(0.5, 1.3, o2.sEff), f = Cn(r, 0.05, 0.2) * (1 - Cn(r, l - 0.2, l)) * h;
-    n.h -= 0.075 * f, n.z -= 0.06 * f, n.pitch -= 0.045 * f, n.idle = 1 - Pc(0, 0.05, r) * (1 - Cn(r, l - 0.1, l)), h > 0.5 && (n.gait = false, n.settle = false), n.gazeW = 44, n.neck = as(n.neck, -0.14, f), n.alert = Math.max(n.alert, 1 - Cn(r, l - 0.15, l + 0.2)), n.ears[0] = n.ears[1] = 0.68, n.earW = 46, n.tail[0][1] = as(n.tail[0][1], 0.66, f), n.tail[1][1] = as(n.tail[1][1], 0.03, f), n.tail[2][1] = 0, n.tailW = 46, n.tailZ = 0.85, n.jaw = 0.45 * (f1(r, 0.03, 0.14) + f1(r, 0.2, 0.31) + f1(r, 0.37, 0.48)), r > 0.07 && r < l - 0.22 && h > 0.5 ? (c.mode === Ei || c.mode === zf) && o2.freeLeg(c, c.side * (Pf - 0.012), KB + 0.075 + 0.165, qB(true) + 0.05, 22) : c.mode === zf && o2.step(c, c.home.x, c.home.z, 0.13, 0, 0, 0.3), r >= l && (o2.barkT = -1);
+  if (dog.barkT >= 0) {
+    dog.barkT += dt;
+    let time = dog.barkT, duration = DOG_DURATIONS.bark, foot = feet[dog.barkLeg], calm = 1 - smoothStepAnim(0.5, 1.3, dog.sEff), amount = smoothRamp2(time, 0.05, 0.2) * (1 - smoothRamp2(time, duration - 0.2, duration)) * calm;
+    goal.h -= 0.075 * amount, goal.z -= 0.06 * amount, goal.pitch -= 0.045 * amount, goal.idle = 1 - smoothStepAnim(0, 0.05, time) * (1 - smoothRamp2(time, duration - 0.1, duration)), calm > 0.5 && (goal.gait = false, goal.settle = false), goal.gazeW = 44, goal.neck = mix(goal.neck, -0.14, amount), goal.alert = Math.max(goal.alert, 1 - smoothRamp2(time, duration - 0.15, duration + 0.2)), goal.ears[0] = goal.ears[1] = 0.68, goal.earW = 46, goal.tail[0][1] = mix(goal.tail[0][1], 0.66, amount), goal.tail[1][1] = mix(goal.tail[1][1], 0.03, amount), goal.tail[2][1] = 0, goal.tailW = 46, goal.tailZ = 0.85, goal.jaw = 0.45 * (sineBump(time, 0.03, 0.14) + sineBump(time, 0.2, 0.31) + sineBump(time, 0.37, 0.48)), time > 0.07 && time < duration - 0.22 && calm > 0.5 ? (foot.mode === FOOT_STANCE || foot.mode === FOOT_FREE) && dog.freeLeg(foot, foot.side * (STANCE_HALF_WIDTH - 0.012), PAW_REST_Y + 0.075 + 0.165, hipZOfLeg(true) + 0.05, 22) : foot.mode === FOOT_FREE && dog.step(foot, foot.home.x, foot.home.z, 0.13, 0, 0, 0.3), time >= duration && (dog.barkT = -1);
   }
-  o2.standT < rr.stand + 0.2 && (o2.standT += t, aU(o2, 1 - av(o2.standT, 0, rr.stand, 0.04), 0, t, false)), e === "move" && (n.idle = 0.6);
+  dog.standT < DOG_DURATIONS.stand + 0.2 && (dog.standT += dt, poseSit(dog, 1 - easeOvershoot(dog.standT, 0, DOG_DURATIONS.stand, 0.04), 0, dt, false)), mode === "move" && (goal.idle = 0.6);
 }
-function iU(o2) {
-  if (o2.pawLeg < 0) return;
-  let t = o2.legs[o2.pawLeg];
-  o2.pawLeg = -1, o2.idleTx = 0, t.mode === zf && o2.step(t, t.home.x, t.home.z, 0.15, 0, 0, 0.16);
+function lowerPaw(dog) {
+  if (dog.pawLeg < 0) return;
+  let foot = dog.legs[dog.pawLeg];
+  dog.pawLeg = -1, dog.idleTx = 0, foot.mode === FOOT_FREE && dog.step(foot, foot.home.x, foot.home.z, 0.15, 0, 0, 0.16);
 }
-function aU(o2, t, e, s, n) {
-  let i = o2.goal, a = o2.legs, r = o2.state;
-  if (i.h = as(i.h, 0.4, t), i.z += 0.06 * t, i.pitch += 0.62 * t, !n) return;
-  i.gait = false, i.settle = false, i.idle = 0.6;
-  let l = Ee0, c = $B;
-  for (let h = 0; h < 4; h++) if (Lh(e, s, l[h]) || e === 0 && h === 0) {
-    let f = a[c[h]];
-    lv(o2, f.side * (f.front ? 0.21 : 0.25), f.front ? -0.36 : 0.22, Uo), o2.step(f, Uo.x, Uo.z, 0.13, f.mode === Ei ? 0.03 : 0, 0, 0.15);
+function poseSit(dog, amount, time, dt, withSteps) {
+  let goal = dog.goal, feet = dog.legs, state = dog.state;
+  if (goal.h = mix(goal.h, 0.4, amount), goal.z += 0.06 * amount, goal.pitch += 0.62 * amount, !withSteps) return;
+  goal.gait = false, goal.settle = false, goal.idle = 0.6;
+  let times = SIT_STEP_TIMES, order = SIT_STEP_ORDER;
+  for (let index = 0; index < 4; index++) if (crossedTime(time, dt, times[index]) || time === 0 && index === 0) {
+    let foot = feet[order[index]];
+    localToWorldXZ(dog, foot.side * (foot.front ? 0.21 : 0.25), foot.front ? -0.36 : 0.22, targetScratch), dog.step(foot, targetScratch.x, targetScratch.z, 0.13, foot.mode === FOOT_STANCE ? 0.03 : 0, 0, 0.15);
   }
-  i.neck = as(i.neck, -0.3, t), i.ears[0] = 0.42, i.ears[1] = 0.3, i.tail[0][1] = as(i.tail[0][1], -0.5, t), i.tail[1][1] = 0.1, i.tail[2][1] = 0.1, r.lookAt && o2.alertK < 0.3 && e > 0.5 && (i.wag = 0.55 + 0.45 * Math.max(0, W1(o2.time * 0.6, o2.seed + 5)), W1(o2.time * 0.33, o2.seed + 2) > 0.35 && (i.tilt = 0.26 * (W1(o2.time * 0.2, o2.seed) > 0 ? 1 : -1)));
+  goal.neck = mix(goal.neck, -0.3, amount), goal.ears[0] = 0.42, goal.ears[1] = 0.3, goal.tail[0][1] = mix(goal.tail[0][1], -0.5, amount), goal.tail[1][1] = 0.1, goal.tail[2][1] = 0.1, state.lookAt && dog.alertK < 0.3 && time > 0.5 && (goal.wag = 0.55 + 0.45 * Math.max(0, noise1(dog.time * 0.6, dog.seed + 5)), noise1(dog.time * 0.33, dog.seed + 2) > 0.35 && (goal.tilt = 0.26 * (noise1(dog.time * 0.2, dog.seed) > 0 ? 1 : -1)));
 }
-function De0(o2, t) {
-  let e = o2.goal, s = o2.modeT, n = iv(s / rr.windup);
-  e.gait = o2.sEff > 0.7, e.idle = 0, e.h -= 0.2 * Cn(n, 0, 0.72), e.z += 0.085 * Cn(n, 0, 0.7), e.pitch += -0.065 * f1(n, 0, 0.6) + 0.2 * Cn(n, 0.42, 1), e.roll += 7e-3 * n * Math.sin(s * 138), e.gazeW = 44, e.neck = as(e.neck, -0.1, Cn(n, 0, 0.5)), e.stab = 0.5, e.ears[0] = e.ears[1] = -0.7, e.earW = 46, e.tail[0][1] = 0.62, e.tail[1][1] = 0.1, e.tail[2][1] = 0.05, e.tail[2][0] = 0.1 * n * Math.sin(s * 88), e.tailW = 40, e.tailZ = 0.6, e.jaw = 0.55 * Cn(n, 0.15, 0.9), e.charge = n, e.alert = 1;
+function poseWindup(dog, dt) {
+  let goal = dog.goal, time = dog.modeT, progress = clamp01(time / DOG_DURATIONS.windup);
+  goal.gait = dog.sEff > 0.7, goal.idle = 0, goal.h -= 0.2 * smoothRamp2(progress, 0, 0.72), goal.z += 0.085 * smoothRamp2(progress, 0, 0.7), goal.pitch += -0.065 * sineBump(progress, 0, 0.6) + 0.2 * smoothRamp2(progress, 0.42, 1), goal.roll += 7e-3 * progress * Math.sin(time * 138), goal.gazeW = 44, goal.neck = mix(goal.neck, -0.1, smoothRamp2(progress, 0, 0.5)), goal.stab = 0.5, goal.ears[0] = goal.ears[1] = -0.7, goal.earW = 46, goal.tail[0][1] = 0.62, goal.tail[1][1] = 0.1, goal.tail[2][1] = 0.05, goal.tail[2][0] = 0.1 * progress * Math.sin(time * 88), goal.tailW = 40, goal.tailZ = 0.6, goal.jaw = 0.55 * smoothRamp2(progress, 0.15, 0.9), goal.charge = progress, goal.alert = 1;
 }
-var Ie0 = [0.16, -0.17, -0.82], He0 = [0.15, -0.27, -0.52], Fe0 = [0.19, -0.49, -0.61], Oe0 = [0.17, -0.27, 0.86], Ne0 = [0.17, -0.31, 0.6], Be0 = [0.2, -0.46, 0.22];
-function rU(o2, t, e, s) {
-  let n = o2.state, i = o2.goal, a = o2.legs;
-  o2.airT += t;
-  let r = n.vy !== 0 || n.vx !== 0 || n.vz !== 0 ? n.vy : o2.vyM, l = Math.max(zc(n.vx, n.vz), o2.speed);
-  o2.vyLast = r;
-  let c = Ys(r / 3.2, -1, 1), h = c > 0 ? c : 0, f = c < 0 ? -c : 0;
-  o2.leapPitch = Di(o2.leapPitch, Ys(Math.atan2(r, Math.max(l, 1.4)) * e, -0.55, 0.72), 15, t), o2.leapH = Di(o2.leapH, 0.45, 7, t), i.pitch = o2.leapPitch, i.h = o2.leapH, i.terrain = 0, i.gait = false, i.settle = false, i.idle = 0;
-  for (let u = 0; u < 4; u++) {
-    let d = a[u];
-    if (d.mode !== zf && (d.landed && d.reach > 0.9 && (d.landed = false), d.mode === Zu || d.landed || (d.front ? o2.airT < 0.025 : d.reach < 0.9 && o2.airT < 0.1 && d.mode === Ei))) continue;
-    let m = d.front ? c >= 0 ? Ie0 : Fe0 : c >= 0 ? Oe0 : Be0, p = d.front ? He0 : Ne0, x = h + f, g = (d.side > 0 ? 0.035 : -0.035) * (d.front ? 1 : -1);
-    o2.freeLeg(d, d.side * as(p[0], m[0], x), as(p[1], m[1], x), as(p[2], m[2], x) + g, s ? 30 : 22);
+var FRONT_PAW_RISE = [0.16, -0.17, -0.82], FRONT_PAW_PEAK = [0.15, -0.27, -0.52], FRONT_PAW_FALL = [0.19, -0.49, -0.61], REAR_PAW_RISE = [0.17, -0.27, 0.86], REAR_PAW_PEAK = [0.17, -0.31, 0.6], REAR_PAW_FALL = [0.2, -0.46, 0.22];
+function poseLeap(dog, dt, pitchScale, leaping) {
+  let state = dog.state, goal = dog.goal, feet = dog.legs;
+  dog.airT += dt;
+  let velY = state.vy !== 0 || state.vx !== 0 || state.vz !== 0 ? state.vy : dog.vyM, speed = Math.max(hypot2(state.vx, state.vz), dog.speed);
+  dog.vyLast = velY;
+  let vertical = clampAnim(velY / 3.2, -1, 1), rising = vertical > 0 ? vertical : 0, falling = vertical < 0 ? -vertical : 0;
+  dog.leapPitch = dampAnim(dog.leapPitch, clampAnim(Math.atan2(velY, Math.max(speed, 1.4)) * pitchScale, -0.55, 0.72), 15, dt), dog.leapH = dampAnim(dog.leapH, 0.45, 7, dt), goal.pitch = dog.leapPitch, goal.h = dog.leapH, goal.terrain = 0, goal.gait = false, goal.settle = false, goal.idle = 0;
+  for (let index = 0; index < 4; index++) {
+    let foot = feet[index];
+    if (foot.mode !== FOOT_FREE && (foot.landed && foot.reach > 0.9 && (foot.landed = false), foot.mode === FOOT_POSED || foot.landed || (foot.front ? dog.airT < 0.025 : foot.reach < 0.9 && dog.airT < 0.1 && foot.mode === FOOT_STANCE))) continue;
+    let fromPose = foot.front ? vertical >= 0 ? FRONT_PAW_RISE : FRONT_PAW_FALL : vertical >= 0 ? REAR_PAW_RISE : REAR_PAW_FALL, peakPose = foot.front ? FRONT_PAW_PEAK : REAR_PAW_PEAK, tuck = rising + falling, stagger = (foot.side > 0 ? 0.035 : -0.035) * (foot.front ? 1 : -1);
+    dog.freeLeg(foot, foot.side * mix(peakPose[0], fromPose[0], tuck), mix(peakPose[1], fromPose[1], tuck), mix(peakPose[2], fromPose[2], tuck) + stagger, leaping ? 30 : 22);
   }
-  s && (i.gazeW = 44, i.neck = 0.02, i.stab = 0, i.jaw = 0.7 * Cn(o2.airT, 0, 0.12), i.charge = 1, i.alert = 1, i.tail[2][0] = 0.12 * Math.sin(o2.time * 70)), i.ears[0] = i.ears[1] = -0.85, i.tail[0][1] = 0.55, i.tail[1][1] = 0.15, i.tail[2][1] = 0.05, i.tailZ = 0.3;
+  leaping && (goal.gazeW = 44, goal.neck = 0.02, goal.stab = 0, goal.jaw = 0.7 * smoothRamp2(dog.airT, 0, 0.12), goal.charge = 1, goal.alert = 1, goal.tail[2][0] = 0.12 * Math.sin(dog.time * 70)), goal.ears[0] = goal.ears[1] = -0.85, goal.tail[0][1] = 0.55, goal.tail[1][1] = 0.15, goal.tail[2][1] = 0.05, goal.tailZ = 0.3;
 }
-function Ue0(o2) {
-  let t = Ys(-Math.min(o2.vyLast, 0), 0, 9);
-  for (let e of o2.legs) e.mode !== Ei && o2.land(e, e.front ? 0.03 : 0.065, 1);
-  o2.hv.v -= 0.25 + 0.12 * t, o2.pt.v -= 0.5 + 0.3 * t, o2.landT = 0, o2.skid = Ys(o2.speed / 7, 0, 0.8);
+function landFromLeap(dog) {
+  let impact = clampAnim(-Math.min(dog.vyLast, 0), 0, 9);
+  for (let foot of dog.legs) foot.mode !== FOOT_STANCE && dog.land(foot, foot.front ? 0.03 : 0.065, 1);
+  dog.hv.v -= 0.25 + 0.12 * impact, dog.pt.v -= 0.5 + 0.3 * impact, dog.landT = 0, dog.skid = clampAnim(dog.speed / 7, 0, 0.8);
 }
-function Ve0(o2, t) {
-  let e = o2.goal, s = o2.modeT, n = rr.takedown, i = n / 0.75;
-  e.gait = false, e.settle = false, e.idle = 0, e.sink = 0.09;
-  let a = Math.max(f1(s, 0.09 * i, 0.23 * i), f1(s, 0.28 * i, 0.42 * i), f1(s, 0.46 * i, 0.6 * i)), r = Cn(s, n - 0.15, n);
-  for (let l = 0; l < 3; l++) Lh(s, t, (0.09 + 0.19 * l) * i) && (o2.hv.v += 0.55, o2.pt.v += 0.9);
-  e.h = 0.43 + 0.03 * a + 0.07 * r, e.z = -0.06 * (1 - r), e.pitch = -0.24 + 0.05 * a + 0.18 * r, e.roll = 0.03 * a * Math.sin(s * 195), e.yaw = 0.018 * a * Math.sin(s * 171), e.x = 4e-3 * a * Math.sin(s * 233), o2.spread = 0.05, e.gazeW = 44, e.neck = -0.25 + 0.3 * r, e.stab = 0, e.headYaw = 0.13 * a * Math.sin(s * 57), e.headRoll = 0.1 * a * Math.sin(s * 57 + 1.1), e.jaw = as(0.7, 0.1, Cn(s, 0.02, 0.07)) + 0.03 * a * Math.sin(s * 201) + 0.32 * f1(s, n - 0.15, n - 0.01), e.ears[0] = e.ears[1] = -0.85, e.tail[0][1] = -0.45, e.tail[1][1] = -0.1, e.tail[2][1] = 0, e.tail[1][0] = 0.1 * a * Math.sin(s * 150), e.tail[2][0] = 0.16 * a * Math.sin(s * 150 + 1), e.tailW = 46, e.tailZ = 0.5, e.shock = a, e.charge = 1 - s / n, e.alert = 1;
+function poseTakedown(dog, dt) {
+  let goal = dog.goal, time = dog.modeT, duration = DOG_DURATIONS.takedown, scale = duration / 0.75;
+  goal.gait = false, goal.settle = false, goal.idle = 0, goal.sink = 0.09;
+  let shake = Math.max(sineBump(time, 0.09 * scale, 0.23 * scale), sineBump(time, 0.28 * scale, 0.42 * scale), sineBump(time, 0.46 * scale, 0.6 * scale)), release = smoothRamp2(time, duration - 0.15, duration);
+  for (let index = 0; index < 3; index++) crossedTime(time, dt, (0.09 + 0.19 * index) * scale) && (dog.hv.v += 0.55, dog.pt.v += 0.9);
+  goal.h = 0.43 + 0.03 * shake + 0.07 * release, goal.z = -0.06 * (1 - release), goal.pitch = -0.24 + 0.05 * shake + 0.18 * release, goal.roll = 0.03 * shake * Math.sin(time * 195), goal.yaw = 0.018 * shake * Math.sin(time * 171), goal.x = 4e-3 * shake * Math.sin(time * 233), dog.spread = 0.05, goal.gazeW = 44, goal.neck = -0.25 + 0.3 * release, goal.stab = 0, goal.headYaw = 0.13 * shake * Math.sin(time * 57), goal.headRoll = 0.1 * shake * Math.sin(time * 57 + 1.1), goal.jaw = mix(0.7, 0.1, smoothRamp2(time, 0.02, 0.07)) + 0.03 * shake * Math.sin(time * 201) + 0.32 * sineBump(time, duration - 0.15, duration - 0.01), goal.ears[0] = goal.ears[1] = -0.85, goal.tail[0][1] = -0.45, goal.tail[1][1] = -0.1, goal.tail[2][1] = 0, goal.tail[1][0] = 0.1 * shake * Math.sin(time * 150), goal.tail[2][0] = 0.16 * shake * Math.sin(time * 150 + 1), goal.tailW = 46, goal.tailZ = 0.5, goal.shock = shake, goal.charge = 1 - time / duration, goal.alert = 1;
 }
-var SC = { relay: 0, whine: [0.02, 0.55], unlock: [0.1, 0.17, 0.24, 0.31], lift1: [0.36, 0.5], lift2: [0.53, 0.65], head: 0.62, ears: [0.71, 0.75], antenna: 0.78, taps: [0.8, 0.83, 0.86, 0.89], shake: [0.91, 1] }, lU = 0.4, Ge0 = 8.5;
-function We0(o2, t) {
-  let e = o2.state, s = o2.goal, n = o2.legs, i = rr.deploy, a = SC;
-  if (o2.deployT === 0 && (o2.hv.v += 0.12), o2.deployT += t, o2.deployT >= i) return oU(o2, t, "idle"), 0;
-  let r = o2.deployT / i, l = t / i;
-  s.gait = false, s.settle = false, s.idle = Cn(r, 0.8, 1), s.terrain = Cn(r, 0.55, 0.75);
-  let c = r < 0.02 ? 0 : r < 0.04 ? 0.55 : r < 0.065 ? 0 : r < 0.08 ? 0.8 : r < 0.12 ? 0.12 : as(0.15, 0.62, Cn(r, 0.12, 0.55));
-  c = Math.max(c, Cn(r, a.head, a.head + 0.07)), s.power = c;
-  let h = f1(r, 0, 0.13), f = Te0;
-  for (let g = 0; g < 4; g++) if (Lh(r, l, a.unlock[g])) {
-    let b = n[f[g]];
-    lv(o2, b.side * 0.05, -0.035, Uo), o2.step(b, b.pos.x + Uo.x - e.x, b.pos.z + Uo.z - e.z, 0.062 * i, 0.06, 0.5, 0.16), o2.rl.v += b.side * 1.5, o2.pt.v += b.front ? 0.9 : -0.9, o2.hv.v += 0.22;
+var DEPLOY_CUES = { relay: 0, whine: [0.02, 0.55], unlock: [0.1, 0.17, 0.24, 0.31], lift1: [0.36, 0.5], lift2: [0.53, 0.65], head: 0.62, ears: [0.71, 0.75], antenna: 0.78, taps: [0.8, 0.83, 0.86, 0.89], shake: [0.91, 1] }, SHAKE_DURATION = 0.4, SHAKE_FREQ = 8.5;
+function poseDeploy(dog, dt) {
+  let state = dog.state, goal = dog.goal, feet = dog.legs, duration = DOG_DURATIONS.deploy, cues = DEPLOY_CUES;
+  if (dog.deployT === 0 && (dog.hv.v += 0.12), dog.deployT += dt, dog.deployT >= duration) return poseLocomotion(dog, dt, "idle"), 0;
+  let progress = dog.deployT / duration, step = dt / duration;
+  goal.gait = false, goal.settle = false, goal.idle = smoothRamp2(progress, 0.8, 1), goal.terrain = smoothRamp2(progress, 0.55, 0.75);
+  let power = progress < 0.02 ? 0 : progress < 0.04 ? 0.55 : progress < 0.065 ? 0 : progress < 0.08 ? 0.8 : progress < 0.12 ? 0.12 : mix(0.15, 0.62, smoothRamp2(progress, 0.12, 0.55));
+  power = Math.max(power, smoothRamp2(progress, cues.head, cues.head + 0.07)), goal.power = power;
+  let buzz = sineBump(progress, 0, 0.13), order = UNLOCK_ORDER;
+  for (let index = 0; index < 4; index++) if (crossedTime(progress, step, cues.unlock[index])) {
+    let foot = feet[order[index]];
+    localToWorldXZ(dog, foot.side * 0.05, -0.035, targetScratch), dog.step(foot, foot.pos.x + targetScratch.x - state.x, foot.pos.z + targetScratch.z - state.z, 0.062 * duration, 0.06, 0.5, 0.16), dog.rl.v += foot.side * 1.5, dog.pt.v += foot.front ? 0.9 : -0.9, dog.hv.v += 0.22;
   }
-  let u = av(r, a.lift1[0], a.lift1[1], 0.07), d = av(r, a.lift2[0], a.lift2[1], 0.055), m = Cn(r, 0.03, 0.1) * (1 - u);
-  s.h = ue.rest + 0.022 * m + (0.33 - ue.rest) * u + (ue.stand - 0.33) * d + 3e-3 * h * Math.sin(r * 335), s.pitch = -0.3 * u + 0.3 * d + 0.012 * h * Math.sin(r * 290), s.roll = 0.022 * h * Math.sin(r * 255);
-  let p = Se0, x = 0.046;
-  for (let g = 0; g < 4; g++) if (Lh(r, l, a.taps[g] - x)) {
-    let b = n[p[g]];
-    o2.step(b, b.home.x, b.home.z, x * i, 0.05, 0, 0.26);
+  let rise1 = easeOvershoot(progress, cues.lift1[0], cues.lift1[1], 0.07), rise2 = easeOvershoot(progress, cues.lift2[0], cues.lift2[1], 0.055), settle = smoothRamp2(progress, 0.03, 0.1) * (1 - rise1);
+  goal.h = DOG.rest + 0.022 * settle + (0.33 - DOG.rest) * rise1 + (DOG.stand - 0.33) * rise2 + 3e-3 * buzz * Math.sin(progress * 335), goal.pitch = -0.3 * rise1 + 0.3 * rise2 + 0.012 * buzz * Math.sin(progress * 290), goal.roll = 0.022 * buzz * Math.sin(progress * 255);
+  let taps = TAP_ORDER, tapTime = 0.046;
+  for (let index = 0; index < 4; index++) if (crossedTime(progress, step, cues.taps[index] - tapTime)) {
+    let foot = feet[taps[index]];
+    dog.step(foot, foot.home.x, foot.home.z, tapTime * duration, 0.05, 0, 0.26);
   }
-  if (Lh(r, l, a.shake[0] - 6e-3) && (o2.shakeT = 0), s.sNeck[0] = 0, s.sNeck[1] = o2.P_FOLD.neck[1], s.sHead[0] = 0, s.sHead[1] = o2.P_FOLD.head[1], s.sHead[2] = 0, s.stab = Cn(r, 0.72, 0.8), r < 0.975 || !e.lookAt ? (s.gaze = J4, s.gazeYaw = 0, s.gazePitch = 0) : (s.gaze = T7, s.gazeW = 46), s.neck = 0.25 + 0.1 * Cn(r, 0.95, 1), s.ears[0] = r < a.ears[0] ? -0.8 : 0.4 + 0.22 * Cn(r, 0.97, 1), s.ears[1] = r < a.ears[1] ? -0.8 : 0.4 + 0.1 * Cn(r, 0.97, 1), s.earW = 48, r < a.antenna) {
-    for (let g = 0; g < 3; g++) s.tail[g][1] = o2.P_FOLD.tail[g][1];
-    s.tailW = 30, s.tailZ = 1;
-  } else s.tail[0][1] = -0.3, s.tail[1][1] = -0.05, s.tail[2][1] = 0, s.tailW = 26, s.tailZ = as(0.09, 0.24, Cn(r, 0.86, 1));
-  return Lh(r, l, a.antenna) && (o2.tailS[0].p.v += 5, o2.tailS[1].p.v += 9, o2.tailS[2].p.v += 13, o2.tailS[2].y.v += 3), s.jaw = 0.22 * f1(r, 0.66, 0.74), 1 - Q5(r, a.head, a.head + 0.13, 0.45);
+  if (crossedTime(progress, step, cues.shake[0] - 6e-3) && (dog.shakeT = 0), goal.sNeck[0] = 0, goal.sNeck[1] = dog.P_FOLD.neck[1], goal.sHead[0] = 0, goal.sHead[1] = dog.P_FOLD.head[1], goal.sHead[2] = 0, goal.stab = smoothRamp2(progress, 0.72, 0.8), progress < 0.975 || !state.lookAt ? (goal.gaze = GAZE_FIXED, goal.gazeYaw = 0, goal.gazePitch = 0) : (goal.gaze = GAZE_LOOK_AT, goal.gazeW = 46), goal.neck = 0.25 + 0.1 * smoothRamp2(progress, 0.95, 1), goal.ears[0] = progress < cues.ears[0] ? -0.8 : 0.4 + 0.22 * smoothRamp2(progress, 0.97, 1), goal.ears[1] = progress < cues.ears[1] ? -0.8 : 0.4 + 0.1 * smoothRamp2(progress, 0.97, 1), goal.earW = 48, progress < cues.antenna) {
+    for (let index = 0; index < 3; index++) goal.tail[index][1] = dog.P_FOLD.tail[index][1];
+    goal.tailW = 30, goal.tailZ = 1;
+  } else goal.tail[0][1] = -0.3, goal.tail[1][1] = -0.05, goal.tail[2][1] = 0, goal.tailW = 26, goal.tailZ = mix(0.09, 0.24, smoothRamp2(progress, 0.86, 1));
+  return crossedTime(progress, step, cues.antenna) && (dog.tailS[0].p.v += 5, dog.tailS[1].p.v += 9, dog.tailS[2].p.v += 13, dog.tailS[2].y.v += 3), goal.jaw = 0.22 * sineBump(progress, 0.66, 0.74), 1 - springResponse(progress, cues.head, cues.head + 0.13, 0.45);
 }
-var EC = (o2, t) => Cn(o2, t, t + 0.045) * (1 - Cn(o2, t + 0.13, t + lU - 0.08));
-function qe0(o2, t) {
-  let e = o2.goal, s = o2.shakeT, n = x7 * Ge0;
-  if (o2.shakeT += t, s > lU + 0.12) {
-    o2.shakeT = -1;
+var shakeEnvelope = (time, start) => smoothRamp2(time, start, start + 0.045) * (1 - smoothRamp2(time, start + 0.13, start + SHAKE_DURATION - 0.08));
+function updateShake(dog, t) {
+  let goal = dog.goal, time = dog.shakeT, omega = TAU_ANIM * SHAKE_FREQ;
+  if (dog.shakeT += t, time > SHAKE_DURATION + 0.12) {
+    dog.shakeT = -1;
     return;
   }
-  let i = EC(s, 0), a = EC(s, 0.035), r = EC(s, 0.08), l = n * s;
-  e.headRoll += 0.36 * i * Math.sin(l), e.headYaw += 0.1 * i * Math.sin(l + 1.2), e.roll += 0.085 * a * Math.sin(l - 0.035 * n), e.yaw += 0.03 * a * Math.sin(l - 0.035 * n + 0.8), e.x += 6e-3 * a * Math.sin(l - 0.035 * n + 0.4), e.ears[0] += 0.35 * i * Math.sin(l + 1.6), e.ears[1] -= 0.35 * i * Math.sin(l + 1.6);
-  for (let c = 0; c < 3; c++) e.tail[c][0] += 0.5 * r * Math.sin(l - 0.08 * n - c * 0.8);
+  let shakeHead = shakeEnvelope(time, 0), shakeBody = shakeEnvelope(time, 0.035), shakeTail = shakeEnvelope(time, 0.08), phase = omega * time;
+  goal.headRoll += 0.36 * shakeHead * Math.sin(phase), goal.headYaw += 0.1 * shakeHead * Math.sin(phase + 1.2), goal.roll += 0.085 * shakeBody * Math.sin(phase - 0.035 * omega), goal.yaw += 0.03 * shakeBody * Math.sin(phase - 0.035 * omega + 0.8), goal.x += 6e-3 * shakeBody * Math.sin(phase - 0.035 * omega + 0.4), goal.ears[0] += 0.35 * shakeHead * Math.sin(phase + 1.6), goal.ears[1] -= 0.35 * shakeHead * Math.sin(phase + 1.6);
+  for (let index = 0; index < 3; index++) goal.tail[index][0] += 0.5 * shakeTail * Math.sin(phase - 0.08 * omega - index * 0.8);
 }
-var XB = [[-0.12, -0.08, -0.4], [0.12, -0.08, -0.4], [-0.12, 0.08, -0.4], [0.12, 0.08, -0.4], [-0.12, -0.08, 0.4], [0.12, -0.08, 0.4], [-0.12, 0.08, 0.4], [0.12, 0.08, 0.4], [-0.2, 0, -0.3, 0.062], [0.2, 0, -0.3, 0.062], [-0.2, 0, 0.3, 0.062], [0.2, 0, 0.3, 0.062]];
-function cU(o2) {
-  let t = 1e9;
-  for (let e = 0; e < XB.length; e++) {
-    let s = XB[e];
-    Fa.set(s[0], s[1], s[2]).applyQuaternion(o2);
-    let n = Fa.y - (s[3] || 0);
-    n < t && (t = n);
+var BODY_HULL_POINTS = [[-0.12, -0.08, -0.4], [0.12, -0.08, -0.4], [-0.12, 0.08, -0.4], [0.12, 0.08, -0.4], [-0.12, -0.08, 0.4], [0.12, -0.08, 0.4], [-0.12, 0.08, 0.4], [0.12, 0.08, 0.4], [-0.2, 0, -0.3, 0.062], [0.2, 0, -0.3, 0.062], [-0.2, 0, 0.3, 0.062], [0.2, 0, 0.3, 0.062]];
+function lowestBodyPoint(quat) {
+  let lowest = 1e9;
+  for (let index = 0; index < BODY_HULL_POINTS.length; index++) {
+    let point = BODY_HULL_POINTS[index];
+    vecScratchE.set(point[0], point[1], point[2]).applyQuaternion(quat);
+    let height = vecScratchE.y - (point[3] || 0);
+    height < lowest && (lowest = height);
   }
-  return t;
+  return lowest;
 }
-function Ke0(o2, t) {
-  let e = o2.goal;
-  return o2.dieT += t, e.gait = false, e.settle = false, e.idle = 0, e.alert = o2.state.alert, e.stab = 0, o2.dieKind === "blast" ? Ze0(o2, t) : o2.dieKind === "expire" ? je0(o2, t) : Ye0(o2, t);
+function poseDeath(dog, dt) {
+  let goal = dog.goal;
+  return dog.dieT += dt, goal.gait = false, goal.settle = false, goal.idle = 0, goal.alert = dog.state.alert, goal.stab = 0, dog.dieKind === "blast" ? poseBlastDeath(dog, dt) : dog.dieKind === "expire" ? poseExpire(dog, dt) : poseShotDeath(dog, dt);
 }
-function Xe0(o2, t, e, s = -1) {
-  for (let n of o2.legs) {
-    if (s >= 0 && n.i !== s) continue;
-    let i = n.side === t, a = n.front;
-    i ? o2.poseLeg(n, 0.02, a ? 0.7 : -0.5, a ? 1.25 : 1.6, e, true) : o2.poseLeg(n, -0.42, a ? 0.25 : -0.8, a ? 0.85 : 1.25, e, true);
+function curlDeadLegs(dog, fallSide, stiffness, only = -1) {
+  for (let leg of dog.legs) {
+    if (only >= 0 && leg.i !== only) continue;
+    let under = leg.side === fallSide, front = leg.front;
+    under ? dog.poseLeg(leg, 0.02, front ? 0.7 : -0.5, front ? 1.25 : 1.6, stiffness, true) : dog.poseLeg(leg, -0.42, front ? 0.25 : -0.8, front ? 0.85 : 1.25, stiffness, true);
   }
 }
-function Ye0(o2, t) {
-  let e = o2.goal, s = o2.legs, n = o2.dieT, i = o2.dieSide, a = rr.die / 1.6, r = n / a;
-  if (!o2.dieInit) {
-    o2.dieInit = true;
-    for (let y of s) y.mode !== Ei && y.mode !== Zu && o2.land(y, 0.05, 0.3);
+function poseShotDeath(dog, dt) {
+  let goal = dog.goal, feet = dog.legs, time = dog.dieT, fallSide = dog.dieSide, timeScale = DOG_DURATIONS.die / 1.6, progress = time / timeScale;
+  if (!dog.dieInit) {
+    dog.dieInit = true;
+    for (let foot of feet) foot.mode !== FOOT_STANCE && foot.mode !== FOOT_POSED && dog.land(foot, 0.05, 0.3);
   }
-  let l = Q5(r, 0.04, 0.3, 0.55), c = Q5(r, 0.24, 0.5, 0.6), h = Q5(r, 0.42, 0.62, 0.5), f = Cn(r, 0.64, 0.86) * (1 - Cn(r, 1, 1.1)), u = Q5(r, 1, 1.26, 0.5), d = Cn(r, 0.7, 0.98) * (1 - Cn(r, 1, 1.04)), m = ue.stand - 0.12 * l - 0.17 * c - 0.12 * h, p = 0.14 * l - 0.26 * c + 0.12 * h, x = -i * (0.28 * l + 0.08 * c - 0.16 * h);
-  m += 0.15 * f, p += 0.36 * f, x += i * 0.1 * f, m -= 0.02 * u, x -= i * 0.86 * u;
-  let g = d * (0.4 + 0.6 * W1(n * 9, o2.seed));
-  if (e.h = m + 4e-3 * g * Math.sin(n * 77), e.pitch = p + 0.012 * g * Math.sin(n * 83), e.roll = x + 0.018 * g * Math.sin(n * 71), e.x = i * 0.05 * u, e.terrain = 1 - Cn(r, 0, 0.5), Lh(r, t / a, 0.52) && (o2.hv.v -= 0.5, o2.onStep && o2.onStep(s[i > 0 ? 1 : 0].i, o2._c.copy(s[i > 0 ? 1 : 0].pos), 0.9)), Lh(r, t / a, 1.16) && (o2.hv.v -= 0.35, o2.rl.v -= i * 1.2, o2.onStep && o2.onStep(s[i > 0 ? 3 : 2].i, o2._c.copy(s[i > 0 ? 3 : 2].pos), 1)), r >= 1 && Xe0(o2, i, r < 1.3 ? 11 : 7), Lh(r, t / a, 1.4)) {
-    let y = s[i > 0 ? 0 : 1];
-    y.angV[1] += 5, y.angV[2] -= 6;
+  let buckle = springResponse(progress, 0.04, 0.3, 0.55), drop = springResponse(progress, 0.24, 0.5, 0.6), settle = springResponse(progress, 0.42, 0.62, 0.5), bounce = smoothRamp2(progress, 0.64, 0.86) * (1 - smoothRamp2(progress, 1, 1.1)), roll = springResponse(progress, 1, 1.26, 0.5), twitch = smoothRamp2(progress, 0.7, 0.98) * (1 - smoothRamp2(progress, 1, 1.04)), height = DOG.stand - 0.12 * buckle - 0.17 * drop - 0.12 * settle, pitch = 0.14 * buckle - 0.26 * drop + 0.12 * settle, lean = -fallSide * (0.28 * buckle + 0.08 * drop - 0.16 * settle);
+  height += 0.15 * bounce, pitch += 0.36 * bounce, lean += fallSide * 0.1 * bounce, height -= 0.02 * roll, lean -= fallSide * 0.86 * roll;
+  let tremor = twitch * (0.4 + 0.6 * noise1(time * 9, dog.seed));
+  if (goal.h = height + 4e-3 * tremor * Math.sin(time * 77), goal.pitch = pitch + 0.012 * tremor * Math.sin(time * 83), goal.roll = lean + 0.018 * tremor * Math.sin(time * 71), goal.x = fallSide * 0.05 * roll, goal.terrain = 1 - smoothRamp2(progress, 0, 0.5), crossedTime(progress, dt / timeScale, 0.52) && (dog.hv.v -= 0.5, dog.onStep && dog.onStep(feet[fallSide > 0 ? 1 : 0].i, dog._c.copy(feet[fallSide > 0 ? 1 : 0].pos), 0.9)), crossedTime(progress, dt / timeScale, 1.16) && (dog.hv.v -= 0.35, dog.rl.v -= fallSide * 1.2, dog.onStep && dog.onStep(feet[fallSide > 0 ? 3 : 2].i, dog._c.copy(feet[fallSide > 0 ? 3 : 2].pos), 1)), progress >= 1 && curlDeadLegs(dog, fallSide, progress < 1.3 ? 11 : 7), crossedTime(progress, dt / timeScale, 1.4)) {
+    let foot = feet[fallSide > 0 ? 0 : 1];
+    foot.angV[1] += 5, foot.angV[2] -= 6;
   }
-  let b = Cn(r, 1.02, 1.45);
-  e.gaze = J4, e.gazeYaw = i * 0.25 * (l - f), e.gazePitch = -0.35 * c * (1 - f) + 0.3 * f, e.gazeW = 18, e.neck = 0.25 - 0.5 * c * (1 - f) + 0.2 * f, e.sNeck[0] = -i * 0.25, e.sNeck[1] = -0.75, e.sHead[0] = -i * 0.2, e.sHead[1] = -0.35, e.sHead[2] = i * 0.35, e.ears[0] = e.ears[1] = as(-0.8, -0.55, b), e.ears[i > 0 ? 1 : 0] -= 0.2, e.earW = as(34, 12, b), e.tail[0][1] = as(0.3, 0.75, u), e.tail[1][1] = as(0.1, 0.4, u), e.tail[2][1] = as(0, 0.3, u), e.tail[0][0] = -i * 0.3 * u, e.tailW = as(20, 9, u), e.tailZ = 0.4, e.jaw = 0.25 * l * (1 - f) + 0.15 * b;
-  let v = W1(n * 26, o2.seed + 1);
-  return e.power = r < 0.6 ? v > 0.2 ? 0.35 : 0.9 : r < 1.02 ? v > -0.1 ? 0.25 + 0.5 * d : 0.85 : (1 - Cn(r, 1.05, 1.5)) * (v > 0.3 ? 0.15 : 0.6), r > 1.52 && (e.power = 0), hU(o2, t, r > 1 ? 1 : 0, r >= 1.6), b;
+  let limp = smoothRamp2(progress, 1.02, 1.45);
+  goal.gaze = GAZE_FIXED, goal.gazeYaw = fallSide * 0.25 * (buckle - bounce), goal.gazePitch = -0.35 * drop * (1 - bounce) + 0.3 * bounce, goal.gazeW = 18, goal.neck = 0.25 - 0.5 * drop * (1 - bounce) + 0.2 * bounce, goal.sNeck[0] = -fallSide * 0.25, goal.sNeck[1] = -0.75, goal.sHead[0] = -fallSide * 0.2, goal.sHead[1] = -0.35, goal.sHead[2] = fallSide * 0.35, goal.ears[0] = goal.ears[1] = mix(-0.8, -0.55, limp), goal.ears[fallSide > 0 ? 1 : 0] -= 0.2, goal.earW = mix(34, 12, limp), goal.tail[0][1] = mix(0.3, 0.75, roll), goal.tail[1][1] = mix(0.1, 0.4, roll), goal.tail[2][1] = mix(0, 0.3, roll), goal.tail[0][0] = -fallSide * 0.3 * roll, goal.tailW = mix(20, 9, roll), goal.tailZ = 0.4, goal.jaw = 0.25 * buckle * (1 - bounce) + 0.15 * limp;
+  let flickerN = noise1(time * 26, dog.seed + 1);
+  return goal.power = progress < 0.6 ? flickerN > 0.2 ? 0.35 : 0.9 : progress < 1.02 ? flickerN > -0.1 ? 0.25 + 0.5 * twitch : 0.85 : (1 - smoothRamp2(progress, 1.05, 1.5)) * (flickerN > 0.3 ? 0.15 : 0.6), progress > 1.52 && (goal.power = 0), settleCorpse(dog, dt, progress > 1 ? 1 : 0, progress >= 1.6), limp;
 }
-function je0(o2, t) {
-  let e = o2.state, s = o2.goal, n = o2.legs, i = rr.expire / 2.3, a = o2.dieT / i, r = t / i, l = o2.P_FOLD;
-  if (!o2.dieInit) {
-    o2.dieInit = true;
-    for (let g of n) g.mode !== Ei && g.mode !== Zu && o2.land(g, 0.06, 0.3);
+function poseExpire(dog, dt) {
+  let state = dog.state, goal = dog.goal, feet = dog.legs, timeScale = DOG_DURATIONS.expire / 2.3, time = dog.dieT / timeScale, step = dt / timeScale, folded = dog.P_FOLD;
+  if (!dog.dieInit) {
+    dog.dieInit = true;
+    for (let index of feet) index.mode !== FOOT_STANCE && index.mode !== FOOT_POSED && dog.land(index, 0.06, 0.3);
   }
-  let c = iv(Q5(a, 0.08, 0.56, 0.7)), h = Cn(a, 1.12, 1.86), f = Ae0, u = $B;
-  for (let g = 0; g < 4; g++) if (Lh(a, r, f[g]) || o2.dieT === t && g === 0) {
-    let b = n[u[g]];
-    b.mode !== Zu && (lv(o2, b.side * (b.front ? 0.21 : 0.25), b.front ? -0.36 : 0.22, Uo), o2.step(b, Uo.x, Uo.z, 0.15, 0.03, 0, 0.15));
+  let sit = clamp01(springResponse(time, 0.08, 0.56, 0.7)), lie = smoothRamp2(time, 1.12, 1.86), sitTimes = EXPIRE_SIT_TIMES, order = SIT_STEP_ORDER;
+  for (let index = 0; index < 4; index++) if (crossedTime(time, step, sitTimes[index]) || dog.dieT === dt && index === 0) {
+    let foot = feet[order[index]];
+    foot.mode !== FOOT_POSED && (localToWorldXZ(dog, foot.side * (foot.front ? 0.21 : 0.25), foot.front ? -0.36 : 0.22, targetScratch), dog.step(foot, targetScratch.x, targetScratch.z, 0.15, 0.03, 0, 0.15));
   }
-  let d = ke0;
-  for (let g = 0; g < 4; g++) if (Lh(a, r, d[g])) {
-    let b = n[u[g]];
-    b.mode !== Zu && (o2.footOfPose(b.i, l, Uo), o2.step(b, Uo.x, Uo.z, 0.2, 0.035, 0, 0.14));
+  let tuckTimes = EXPIRE_FOLD_TIMES;
+  for (let index = 0; index < 4; index++) if (crossedTime(time, step, tuckTimes[index])) {
+    let foot = feet[order[index]];
+    foot.mode !== FOOT_POSED && (dog.footOfPose(foot.i, folded, targetScratch), dog.step(foot, targetScratch.x, targetScratch.z, 0.2, 0.035, 0, 0.14));
   }
-  if (s.h = as(as(ue.stand, 0.4, c), ue.rest, h), s.z = 0.06 * c * (1 - h), s.pitch = 0.62 * c * (1 - h), s.terrain = 1 - h, a > 1.9) for (let g of n) o2.poseLeg(g, l.leg[g.i][0], l.leg[g.i][1], l.leg[g.i][2], 16, false);
-  let m = Cn(a, 0.5, 1);
-  s.gaze = J4, s.gazeYaw = 0, s.gazePitch = -0.5 * m, s.gazeW = 7, s.neck = as(0.25, -0.6, m), s.sNeck[0] = 0, s.sNeck[1] = l.neck[1], s.sHead[0] = 0, s.sHead[1] = l.head[1], s.sHead[2] = 0, s.ears[0] = s.ears[1] = as(0.1, -0.8, Cn(a, 0.5, 1.5)), s.earW = 14;
-  let p = Cn(a, 1.3, 2.05);
-  for (let g = 0; g < 3; g++) s.tail[g][1] = as(Ce0[g], l.tail[g][1], p), s.tail[g][0] = 0;
-  s.tailW = 12, s.tailZ = 0.9;
-  let x = 0.5 + 0.5 * Math.sin(a * 9);
-  return s.power = a < 2 ? as(1, 0.18, Cn(a, 0, 1.6)) * (0.55 + 0.45 * x) : a < 2.1 ? 0 : a < 2.16 ? 0.4 : 0, a >= 2.3 && (s.power = 0, o2.stillT += t, o2.stillT > 0.5 && ($e0(o2), o2.frozen = true)), Cn(a, 1.5, 2);
+  if (goal.h = mix(mix(DOG.stand, 0.4, sit), DOG.rest, lie), goal.z = 0.06 * sit * (1 - lie), goal.pitch = 0.62 * sit * (1 - lie), goal.terrain = 1 - lie, time > 1.9) for (let index of feet) dog.poseLeg(index, folded.leg[index.i][0], folded.leg[index.i][1], folded.leg[index.i][2], 16, false);
+  let droop = smoothRamp2(time, 0.5, 1);
+  goal.gaze = GAZE_FIXED, goal.gazeYaw = 0, goal.gazePitch = -0.5 * droop, goal.gazeW = 7, goal.neck = mix(0.25, -0.6, droop), goal.sNeck[0] = 0, goal.sNeck[1] = folded.neck[1], goal.sHead[0] = 0, goal.sHead[1] = folded.head[1], goal.sHead[2] = 0, goal.ears[0] = goal.ears[1] = mix(0.1, -0.8, smoothRamp2(time, 0.5, 1.5)), goal.earW = 14;
+  let curlTail = smoothRamp2(time, 1.3, 2.05);
+  for (let index = 0; index < 3; index++) goal.tail[index][1] = mix(EXPIRE_TAIL_DROOP[index], folded.tail[index][1], curlTail), goal.tail[index][0] = 0;
+  goal.tailW = 12, goal.tailZ = 0.9;
+  let pulse = 0.5 + 0.5 * Math.sin(time * 9);
+  return goal.power = time < 2 ? mix(1, 0.18, smoothRamp2(time, 0, 1.6)) * (0.55 + 0.45 * pulse) : time < 2.1 ? 0 : time < 2.16 ? 0.4 : 0, time >= 2.3 && (goal.power = 0, dog.stillT += dt, dog.stillT > 0.5 && (snapToFolded(dog), dog.frozen = true)), smoothRamp2(time, 1.5, 2);
 }
-function $e0(o2) {
-  let t = o2.pose, e = o2.P_FOLD;
-  t.pos.copy(e.pos), t.quat.copy(e.quat);
-  for (let s = 0; s < 4; s++) for (let n = 0; n < 3; n++) t.leg[s][n] = e.leg[s][n];
-  t.neck[0] = e.neck[0], t.neck[1] = e.neck[1], t.head[0] = e.head[0], t.head[1] = e.head[1], t.head[2] = e.head[2], t.jaw = 0, t.ears[0] = e.ears[0], t.ears[1] = e.ears[1];
-  for (let s = 0; s < 3; s++) t.tail[s][0] = e.tail[s][0], t.tail[s][1] = e.tail[s][1];
+function snapToFolded(dog) {
+  let pose = dog.pose, folded = dog.P_FOLD;
+  pose.pos.copy(folded.pos), pose.quat.copy(folded.quat);
+  for (let index = 0; index < 4; index++) for (let joint = 0; joint < 3; joint++) pose.leg[index][joint] = folded.leg[index][joint];
+  pose.neck[0] = folded.neck[0], pose.neck[1] = folded.neck[1], pose.head[0] = folded.head[0], pose.head[1] = folded.head[1], pose.head[2] = folded.head[2], pose.jaw = 0, pose.ears[0] = folded.ears[0], pose.ears[1] = folded.ears[1];
+  for (let index = 0; index < 3; index++) pose.tail[index][0] = folded.tail[index][0], pose.tail[index][1] = folded.tail[index][1];
 }
-function Ze0(o2, t) {
-  let e = o2.state, s = o2.goal, n = o2.legs, i = o2.dieT, a = o2.bp, r = o2.bv, l = o2.bw, c = o2.hitL;
-  if (!o2.dieInit) {
-    o2.dieInit = true, a.copy(o2.bpos);
-    let m = o2.vx * o2.cy - o2.vz * o2.sy, p = o2.vx * o2.sy + o2.vz * o2.cy;
-    r.set(c.x * 2.5 + m * 0.45, 3.5, c.z * 2.5 + p * 0.45), o2.fq.copy(o2.bq), o2.free = true, o2.air = true, o2.bounces = 0, o2.blastRest = 0, l.set(c.z * 8.5 + (Bn(o2.rng) - 0.5) * 3, (Bn(o2.rng) - 0.5) * 6, -c.x * 8.5 + (Bn(o2.rng) - 0.5) * 3);
-    for (let x of n) o2.poseLeg(x, Bn(o2.rng) * 0.7 - 0.1, Bn(o2.rng) * 2 - 1.2, 0.3 + Bn(o2.rng) * 1.6, 10, false);
-    for (let x of o2.io) x.x = 0, x.v = 0;
-    o2.blend = 0;
-    for (let x of ["hv", "pt", "rl", "sx", "sz", "yw", "idleX"]) o2[x].x = 0, o2[x].v = 0;
+function poseBlastDeath(dog, dt) {
+  let state = dog.state, goal = dog.goal, feet = dog.legs, time = dog.dieT, pos = dog.bp, vel = dog.bv, spin = dog.bw, hitDir = dog.hitL;
+  if (!dog.dieInit) {
+    dog.dieInit = true, pos.copy(dog.bpos);
+    let velForward = dog.vx * dog.cy - dog.vz * dog.sy, velRight = dog.vx * dog.sy + dog.vz * dog.cy;
+    vel.set(hitDir.x * 2.5 + velForward * 0.45, 3.5, hitDir.z * 2.5 + velRight * 0.45), dog.fq.copy(dog.bq), dog.free = true, dog.air = true, dog.bounces = 0, dog.blastRest = 0, spin.set(hitDir.z * 8.5 + (nextRandom(dog.rng) - 0.5) * 3, (nextRandom(dog.rng) - 0.5) * 6, -hitDir.x * 8.5 + (nextRandom(dog.rng) - 0.5) * 3);
+    for (let leg of feet) dog.poseLeg(leg, nextRandom(dog.rng) * 0.7 - 0.1, nextRandom(dog.rng) * 2 - 1.2, 0.3 + nextRandom(dog.rng) * 1.6, 10, false);
+    for (let leg of dog.io) leg.x = 0, leg.v = 0;
+    dog.blend = 0;
+    for (let leg of ["hv", "pt", "rl", "sx", "sz", "yw", "idleX"]) dog[leg].x = 0, dog[leg].v = 0;
   }
-  let h = false;
-  if (o2.blastRest < 1) {
-    r.y -= 9.81 * t, o2.clear && (o2.toWorld(Fa.copy(a)), o2.toWorld(e6.set(a.x + r.x * t * 3 + Math.sign(r.x) * 0.25, a.y, a.z + r.z * t * 3 + Math.sign(r.z) * 0.25)), o2.clear(Fa, e6) || (r.x *= -0.3, r.z *= -0.3, l.multiplyScalar(0.6))), a.addScaledVector(r, t);
-    let m = l.length();
-    m > 1e-4 && (Jr.setFromAxisAngle(GB.copy(l).multiplyScalar(1 / m), m * t), o2.fq.premultiply(Jr).normalize()), o2.toWorld(Fa.copy(a));
-    let p = o2.gy(Fa.x, Fa.z) - e.y, x = p + 0.012 - (a.y + cU(o2.fq));
-    Fa.set(0, 0, -1).applyQuaternion(o2.fq), e6.set(1, 0, 0).applyQuaternion(o2.fq), WB.setFromEuler(TC.set(0, Math.atan2(-Fa.x, -Fa.z), e6.y < 0 ? -1.05 : 1.05, "YXZ")), Jr.copy(WB).multiply(GB.set(0, 0, 0) && o2.bqi.copy(o2.fq).invert()), Jr.w < 0 && (Jr.x = -Jr.x, Jr.y = -Jr.y, Jr.z = -Jr.z, Jr.w = -Jr.w);
-    let g = 2 * Math.acos(Math.min(1, Jr.w)), b = Math.sqrt(1 - Math.min(1, Jr.w * Jr.w));
-    if (x > 0) {
-      if (h = true, a.y += x, r.y < 0) {
-        let y = -r.y;
-        r.y = y > 1.3 ? y * 0.28 : 0, y > 1.3 && (o2.bounces++, l.multiplyScalar(0.55), o2.onStep && o2.onStep(0, o2.toWorld(o2._c.copy(a)), 1));
+  let grounded = false;
+  if (dog.blastRest < 1) {
+    vel.y -= 9.81 * dt, dog.clear && (dog.toWorld(vecScratchE.copy(pos)), dog.toWorld(vecScratchF.set(pos.x + vel.x * dt * 3 + Math.sign(vel.x) * 0.25, pos.y, pos.z + vel.z * dt * 3 + Math.sign(vel.z) * 0.25)), dog.clear(vecScratchE, vecScratchF) || (vel.x *= -0.3, vel.z *= -0.3, spin.multiplyScalar(0.6))), pos.addScaledVector(vel, dt);
+    let spinRate = spin.length();
+    spinRate > 1e-4 && (quatScratchD.setFromAxisAngle(vecScratchD.copy(spin).multiplyScalar(1 / spinRate), spinRate * dt), dog.fq.premultiply(quatScratchD).normalize()), dog.toWorld(vecScratchE.copy(pos));
+    let groundY = dog.gy(vecScratchE.x, vecScratchE.z) - state.y, penetration = groundY + 0.012 - (pos.y + lowestBodyPoint(dog.fq));
+    vecScratchE.set(0, 0, -1).applyQuaternion(dog.fq), vecScratchF.set(1, 0, 0).applyQuaternion(dog.fq), quatScratchE.setFromEuler(eulerScratchB.set(0, Math.atan2(-vecScratchE.x, -vecScratchE.z), vecScratchF.y < 0 ? -1.05 : 1.05, "YXZ")), quatScratchD.copy(quatScratchE).multiply(vecScratchD.set(0, 0, 0) && dog.bqi.copy(dog.fq).invert()), quatScratchD.w < 0 && (quatScratchD.x = -quatScratchD.x, quatScratchD.y = -quatScratchD.y, quatScratchD.z = -quatScratchD.z, quatScratchD.w = -quatScratchD.w);
+    let angle = 2 * Math.acos(Math.min(1, quatScratchD.w)), sine = Math.sqrt(1 - Math.min(1, quatScratchD.w * quatScratchD.w));
+    if (penetration > 0) {
+      if (grounded = true, pos.y += penetration, vel.y < 0) {
+        let impact = -vel.y;
+        vel.y = impact > 1.3 ? impact * 0.28 : 0, impact > 1.3 && (dog.bounces++, spin.multiplyScalar(0.55), dog.onStep && dog.onStep(0, dog.toWorld(dog._c.copy(pos)), 1));
       }
-      let v = Math.exp(-6 * t);
-      if (r.x *= v, r.z *= v, b > 1e-4) {
-        let y = 55 * g / b * t;
-        l.x += Jr.x * y, l.y += Jr.y * y, l.z += Jr.z * y;
+      let drag = Math.exp(-6 * dt);
+      if (vel.x *= drag, vel.z *= drag, sine > 1e-4) {
+        let impact = 55 * angle / sine * dt;
+        spin.x += quatScratchD.x * impact, spin.y += quatScratchD.y * impact, spin.z += quatScratchD.z * impact;
       }
-      l.multiplyScalar(Math.exp(-7.5 * t)), o2.bounces > 0 && r.lengthSq() < 0.09 && l.lengthSq() < 0.5 && g < 0.1 && (o2.blastRest += t * 5);
-    } else l.multiplyScalar(Math.exp(-0.25 * t));
-    (o2.blastRest >= 1 || i > rr.blast + 1.2) && (o2.blastRest = 1, r.set(0, 0, 0), l.set(0, 0, 0));
-  } else h = true;
-  s.x = a.x, s.h = a.y, s.z = a.z, s.terrain = 0;
-  let f = o2.bounces > 0;
-  f && (e6.set(1, 0, 0).applyQuaternion(o2.fq), Qe0(o2, e6.y < 0 ? 1 : -1));
-  let u = f ? Cn(i, 0.5, 1.2) : 0;
-  s.sNeck[0] = as(0.6 * Math.sin(i * 9), 0.35, u), s.sNeck[1] = as(-0.2 + 0.4 * Math.sin(i * 7), -0.55, u), s.sHead[0] = as(0.5 * Math.sin(i * 11), 0.3, u), s.sHead[1] = as(0.3 * Math.sin(i * 8), -0.3, u), s.sHead[2] = as(0.4 * Math.sin(i * 6), 0.4, u), s.ears[0] = -0.3 + 0.4 * Math.sin(i * 13) * (1 - u), s.ears[1] = -0.6, s.earW = 16, s.tail[0][1] = 0.3, s.tail[1][1] = 0.3, s.tail[2][1] = 0.2, s.tail[0][0] = 0.4, s.tailW = 10, s.tailZ = 0.3, s.jaw = 0.4;
-  let d = W1(i * 31, o2.seed + 4);
-  return s.power = i < 0.06 ? 1 : i < 0.9 ? (d > 0.25 ? 0.7 : 0.05) * (1 - i / 0.9) : 0, hU(o2, t, 0, o2.blastRest >= 1 && i >= rr.blast), -1;
+      spin.multiplyScalar(Math.exp(-7.5 * dt)), dog.bounces > 0 && vel.lengthSq() < 0.09 && spin.lengthSq() < 0.5 && angle < 0.1 && (dog.blastRest += dt * 5);
+    } else spin.multiplyScalar(Math.exp(-0.25 * dt));
+    (dog.blastRest >= 1 || time > DOG_DURATIONS.blast + 1.2) && (dog.blastRest = 1, vel.set(0, 0, 0), spin.set(0, 0, 0));
+  } else grounded = true;
+  goal.x = pos.x, goal.h = pos.y, goal.z = pos.z, goal.terrain = 0;
+  let bounced = dog.bounces > 0;
+  bounced && (vecScratchF.set(1, 0, 0).applyQuaternion(dog.fq), sprawlLegs(dog, vecScratchF.y < 0 ? 1 : -1));
+  let rest = bounced ? smoothRamp2(time, 0.5, 1.2) : 0;
+  goal.sNeck[0] = mix(0.6 * Math.sin(time * 9), 0.35, rest), goal.sNeck[1] = mix(-0.2 + 0.4 * Math.sin(time * 7), -0.55, rest), goal.sHead[0] = mix(0.5 * Math.sin(time * 11), 0.3, rest), goal.sHead[1] = mix(0.3 * Math.sin(time * 8), -0.3, rest), goal.sHead[2] = mix(0.4 * Math.sin(time * 6), 0.4, rest), goal.ears[0] = -0.3 + 0.4 * Math.sin(time * 13) * (1 - rest), goal.ears[1] = -0.6, goal.earW = 16, goal.tail[0][1] = 0.3, goal.tail[1][1] = 0.3, goal.tail[2][1] = 0.2, goal.tail[0][0] = 0.4, goal.tailW = 10, goal.tailZ = 0.3, goal.jaw = 0.4;
+  let noise = noise1(time * 31, dog.seed + 4);
+  return goal.power = time < 0.06 ? 1 : time < 0.9 ? (noise > 0.25 ? 0.7 : 0.05) * (1 - time / 0.9) : 0, settleCorpse(dog, dt, 0, dog.blastRest >= 1 && time >= DOG_DURATIONS.blast), -1;
 }
-function Qe0(o2, t) {
-  for (let e of o2.legs) {
-    let s = Pe0[t > 0 ? e.i : e.i ^ 1];
-    o2.poseLeg(e, s[0], s[1], s[2], 9, true);
+function sprawlLegs(dog, side) {
+  for (let leg of dog.legs) {
+    let angles = SPRAWL_POSES[side > 0 ? leg.i : leg.i ^ 1];
+    dog.poseLeg(leg, angles[0], angles[1], angles[2], 9, true);
   }
 }
-function hU(o2, t, e, s) {
-  o2.deadClear = Di(o2.deadClear || 0, e, 10, t), s && (o2.stillT += t, o2.stillT > 0.7 && (o2.frozen = true));
+function settleCorpse(dog, dt, target, resting) {
+  dog.deadClear = dampAnim(dog.deadClear || 0, target, 10, dt), resting && (dog.stillT += dt, dog.stillT > 0.7 && (dog.frozen = true));
 }
-function fU(o2) {
-  if (o2.deadClear <= 0 || o2.free) return;
-  let t = 0.012 - (o2.bpos.y + cU(o2.bq));
-  t > 0 && (o2.bpos.y += t * o2.deadClear);
+function liftCorpse(dog) {
+  if (dog.deadClear <= 0 || dog.free) return;
+  let excess = 0.012 - (dog.bpos.y + lowestBodyPoint(dog.bq));
+  excess > 0 && (dog.bpos.y += excess * dog.deadClear);
 }
-var YB = new THREE.Quaternion(), jB = new THREE.Quaternion();
-function uU(o2) {
-  let t = o2.pose;
-  for (let e = 0; e < 3; e++) {
-    jB.setFromEuler(TC.set(t.neck[1], t.neck[0], 0, "YXZ")), YB.setFromEuler(TC.set(t.head[1], t.head[0], t.head[2], "YXZ"));
-    let s = 1e9;
-    for (let a = 0; a < 4; a++) Fa.set(a & 1 ? 0.06 : -0.06, a & 2 ? 0.05 : -0.06, -0.2).applyQuaternion(YB), Fa.x += 0, Fa.y += 0.06, Fa.z -= 0.1, Fa.applyQuaternion(jB), Fa.y += 0.05, Fa.z -= 0.4, Fa.applyQuaternion(o2.bq), Fa.y < s && (s = Fa.y);
-    let n = 0.012 - (o2.bpos.y + s);
-    if (n <= 1e-3) break;
-    let i = Fa.set(0, 1, 0).applyQuaternion(o2.bqi.copy(o2.bq).invert());
-    t.neck[1] = Ys(t.neck[1] + n / 0.28 * (i.y >= 0 ? 1 : -1) * Math.max(0.35, Math.abs(i.y)), -1.1, 0.9), Math.abs(i.x) > 0.5 && (t.neck[0] = Ys(t.neck[0] + n / 0.28 * (i.x > 0 ? -1 : 1), -1.2, 1.2));
+var headQuat = new THREE.Quaternion(), neckQuat = new THREE.Quaternion();
+function keepHeadAboveGround(dog) {
+  let pose = dog.pose;
+  for (let pass = 0; pass < 3; pass++) {
+    neckQuat.setFromEuler(eulerScratchB.set(pose.neck[1], pose.neck[0], 0, "YXZ")), headQuat.setFromEuler(eulerScratchB.set(pose.head[1], pose.head[0], pose.head[2], "YXZ"));
+    let lowest = 1e9;
+    for (let corner = 0; corner < 4; corner++) vecScratchE.set(corner & 1 ? 0.06 : -0.06, corner & 2 ? 0.05 : -0.06, -0.2).applyQuaternion(headQuat), vecScratchE.x += 0, vecScratchE.y += 0.06, vecScratchE.z -= 0.1, vecScratchE.applyQuaternion(neckQuat), vecScratchE.y += 0.05, vecScratchE.z -= 0.4, vecScratchE.applyQuaternion(dog.bq), vecScratchE.y < lowest && (lowest = vecScratchE.y);
+    let excess = 0.012 - (dog.bpos.y + lowest);
+    if (excess <= 1e-3) break;
+    let up = vecScratchE.set(0, 1, 0).applyQuaternion(dog.bqi.copy(dog.bq).invert());
+    pose.neck[1] = clampAnim(pose.neck[1] + excess / 0.28 * (up.y >= 0 ? 1 : -1) * Math.max(0.35, Math.abs(up.y)), -1.1, 0.9), Math.abs(up.x) > 0.5 && (pose.neck[0] = clampAnim(pose.neck[0] + excess / 0.28 * (up.x > 0 ? -1 : 1), -1.2, 1.2));
   }
 }
-var dU = { walk: 1.6, trot: 4.2, gallop: 9.5 }, Je0 = 1;
-function pU({ team: o2 = 0, ground: t = null, clear: e = null, seed: s = 0 } = {}) {
-  let n = new THREE.Group();
-  n.name = "k9", n.rotation.order = "YXZ";
-  let i = fB();
-  n.add(i[0]);
-  let a = RB({ team: o2, bones: i });
-  a.mesh && !a.mesh.parent && n.add(a.mesh);
-  for (let M of a.extras || []) M && !M.parent && n.add(M);
-  let r = new M7({ ground: t, clear: e, seed: s || Je0++ });
-  UB(r), ZB(r);
-  let l = r.state, c = r.sig, h = r.pose, f = -1, u = -1, d = -1, m = -1, p = -1, x = () => {
-    Math.abs(c.power - f) > 4e-3 && a.setPower(f = c.power), Math.abs(c.alert - u) > 4e-3 && a.setAlert(u = c.alert), Math.abs(c.damage - d) > 4e-3 && a.setDamage(d = c.damage), a.setCharge && Math.abs(c.charge - m) > 4e-3 && a.setCharge(m = c.charge);
-    let M = c.shock * y.shockGain;
-    a.setShock && Math.abs(M - p) > 4e-3 && a.setShock(p = M);
-  }, g = () => {
-    lC(h, r.P_FOLD), t6(r, r.P_FOLD);
-    for (let M of r.legs) M.down = false, M.mode = 4;
-    c.power = c.alert = c.charge = c.shock = 0;
+var DOG_SPEEDS = { walk: 1.6, trot: 4.2, gallop: 9.5 }, nextDogSeed = 1;
+function createDog({ team: team = 0, ground: ground = null, clear: clear = null, seed: seed = 0 } = {}) {
+  let root = new THREE.Group();
+  root.name = "k9", root.rotation.order = "YXZ";
+  let bones = createDogBones();
+  root.add(bones[0]);
+  let skin = buildDogSkin({ team: team, bones: bones });
+  skin.mesh && !skin.mesh.parent && root.add(skin.mesh);
+  for (let extra of skin.extras || []) extra && !extra.parent && root.add(extra);
+  let motion = new DogMotion({ ground: ground, clear: clear, seed: seed || nextDogSeed++ });
+  initDogExpression(motion), initDogBehavior(motion);
+  let state = motion.state, signals = motion.sig, pose = motion.pose, lastPower = -1, lastAlert = -1, lastDamage = -1, lastCharge = -1, lastShock = -1, syncSignals = () => {
+    Math.abs(signals.power - lastPower) > 4e-3 && skin.setPower(lastPower = signals.power), Math.abs(signals.alert - lastAlert) > 4e-3 && skin.setAlert(lastAlert = signals.alert), Math.abs(signals.damage - lastDamage) > 4e-3 && skin.setDamage(lastDamage = signals.damage), skin.setCharge && Math.abs(signals.charge - lastCharge) > 4e-3 && skin.setCharge(lastCharge = signals.charge);
+    let shock = signals.shock * dog.shockGain;
+    skin.setShock && Math.abs(shock - lastShock) > 4e-3 && skin.setShock(lastShock = shock);
+  }, fold = () => {
+    copyDogPose(pose, motion.P_FOLD), snapExpression(motion, motion.P_FOLD);
+    for (let item of motion.legs) item.down = false, item.mode = 4;
+    signals.power = signals.alert = signals.charge = signals.shock = 0;
   };
-  g(), cC(i, h);
-  let b = l7(), v = (M, w = 1) => {
-    QB(r, M, w);
+  fold(), applyDogPose(bones, pose);
+  let hitVolumes = makeDogHitboxes(), applyHit = (item, strength = 1) => {
+    hitDog(motion, item, strength);
   };
-  b.forEach((M, w) => {
-    v[w] = M;
-  }), Object.defineProperty(v, "length", { value: b.length }), v[Symbol.iterator] = () => b[Symbol.iterator]();
-  let y = { root: n, bones: i, state: l, team: o2, timing: rr, cues: SC, triangles: a.triangles, model: a, hit: v, hitVolumes: b, flinch: v, anchors: { body: i[xs.body], head: i[xs.head], jaw: i[xs.jaw], tail: i[xs.tail3] }, onStep: null, gait: "stand", effort: 0, signals: c, feet: r.legs, pose: h, _rig: r, shockGain: 1, setTeam(M) {
-    y.team = M, a.setTeam(M);
-  }, setOpacity(M) {
-    a.setFade && a.setFade(M);
+  hitVolumes.forEach((volume, index) => {
+    applyHit[index] = volume;
+  }), Object.defineProperty(applyHit, "length", { value: hitVolumes.length }), applyHit[Symbol.iterator] = () => hitVolumes[Symbol.iterator]();
+  let dog = { root: root, bones: bones, state: state, team: team, timing: DOG_DURATIONS, cues: DEPLOY_CUES, triangles: skin.triangles, model: skin, hit: applyHit, hitVolumes: hitVolumes, flinch: applyHit, anchors: { body: bones[DOG_BONE.body], head: bones[DOG_BONE.head], jaw: bones[DOG_BONE.jaw], tail: bones[DOG_BONE.tail3] }, onStep: null, gait: "stand", effort: 0, signals: signals, feet: motion.legs, pose: pose, _rig: motion, shockGain: 1, setTeam(value) {
+    dog.team = value, skin.setTeam(value);
+  }, setOpacity(value) {
+    skin.setFade && skin.setFade(value);
   }, reset() {
-    a.setFade && a.setFade(1), sU(r), l.mode = "folded", l.hp = 1, l.alert = 0, c.damage = 0, g(), x();
+    skin.setFade && skin.setFade(1), resetDogBehavior(motion), state.mode = "folded", state.hp = 1, state.alert = 0, signals.damage = 0, fold(), syncSignals();
   }, deploy() {
-    return tU(r);
+    return deployDog(motion);
   }, bark() {
-    return JB(r);
-  }, die(M, w = "shot") {
-    return eU(r, M, w);
-  }, update(M) {
-    let w = l;
-    if (n.position.set(w.x, w.y, w.z), w.mode === "folded" ? n.rotation.set(w.pitch || 0, w.yaw, w.roll || 0) : n.rotation.set(0, w.yaw, 0), M > 0 ? M > 0.05 && (M = 0.05) : M = 1e-4, r.onStep = y.onStep, w.mode === "folded") r.mode !== "folded" && (r.mode = "folded", r.live = false, r.dieT = -1, r.frozen = false, g()), y.gait = "stand", y.effort = 0;
-    else if (!r.frozen) {
-      if (!r.live || r.mode === "folded" || r.mode === "none") r.px = w.x, r.py = w.y, r.pz = w.z, r.pyaw = w.yaw;
+    return barkDog(motion);
+  }, die(direction, kind = "shot") {
+    return killDog(motion, direction, kind);
+  }, update(dt) {
+    let current = state;
+    if (root.position.set(current.x, current.y, current.z), current.mode === "folded" ? root.rotation.set(current.pitch || 0, current.yaw, current.roll || 0) : root.rotation.set(0, current.yaw, 0), dt > 0 ? dt > 0.05 && (dt = 0.05) : dt = 1e-4, motion.onStep = dog.onStep, current.mode === "folded") motion.mode !== "folded" && (motion.mode = "folded", motion.live = false, motion.dieT = -1, motion.frozen = false, fold()), dog.gait = "stand", dog.effort = 0;
+    else if (!motion.frozen) {
+      if (!motion.live || motion.mode === "folded" || motion.mode === "none") motion.px = current.x, motion.py = current.y, motion.pz = current.z, motion.pyaw = current.yaw;
       else {
-        let S = w.x - r.px, E = w.z - r.pz;
-        S * S + E * E > 6.25 && (r.snap(), t6(r, h));
+        let dx = current.x - motion.px, dz = current.z - motion.pz;
+        dx * dx + dz * dz > 6.25 && (motion.snap(), snapExpression(motion, pose));
       }
-      r.time += M, r.kin(M), nU(r, M), r.gait(M), r.body(M), w.mode === "dead" && fU(r), r.solve(M), VB(r, M), w.mode === "dead" && uU(r), y.gait = r.gaitName;
-      let T = Math.min(1, r.sEff / 9 + (r.air ? 0.5 : 0) + c.charge * 0.5 + c.shock * 0.6 + (r.shakeT >= 0 ? 0.5 : 0) + (w.mode === "deploy" ? 0.45 : 0.04));
-      y.effort = r.effort += (T - r.effort) * Math.min(1, M * 10);
+      motion.time += dt, motion.kin(dt), updateDogBehavior(motion, dt), motion.gait(dt), motion.body(dt), current.mode === "dead" && liftCorpse(motion), motion.solve(dt), updateDogHeadTail(motion, dt), current.mode === "dead" && keepHeadAboveGround(motion), dog.gait = motion.gaitName;
+      let effort = Math.min(1, motion.sEff / 9 + (motion.air ? 0.5 : 0) + signals.charge * 0.5 + signals.shock * 0.6 + (motion.shakeT >= 0 ? 0.5 : 0) + (current.mode === "deploy" ? 0.45 : 0.04));
+      dog.effort = motion.effort += (effort - motion.effort) * Math.min(1, dt * 10);
     }
-    x(), cC(i, h), n.updateMatrixWorld(true), sv(i, b);
+    syncSignals(), applyDogPose(bones, pose), root.updateMatrixWorld(true), updateDogHitboxes(bones, hitVolumes);
   } };
-  return a.setTeam(o2), x(), y;
+  return skin.setTeam(team), syncSignals(), dog;
 }
 
 
@@ -3514,7 +3514,7 @@ export class SurveyK9 {
     this.seed = seed;
     this.groundHeight = typeof groundHeight === 'function' ? groundHeight : (_x, _z) => 0;
 
-    this._unit = pU({
+    this._unit = createDog({
       team: this.variant === 'rogue' ? 1 : 0,
       ground: (x, z) => this._sampleGround(x, z),
       seed,
@@ -3532,13 +3532,13 @@ export class SurveyK9 {
     this.triangles = this._unit.triangles;
 
     // Named articulated joints
-    this.core = this.bones[xs.body];
-    this.neck = this.bones[xs.neck];
-    this.head = this.bones[xs.head];
-    this.jaw = this.bones[xs.jaw];
-    this.ears = [this.bones[xs.earL], this.bones[xs.earR]];
-    this.tail = [this.bones[xs.tail1], this.bones[xs.tail2], this.bones[xs.tail3]];
-    this.legs = a7.map((tag, idx) => ({
+    this.core = this.bones[DOG_BONE.body];
+    this.neck = this.bones[DOG_BONE.neck];
+    this.head = this.bones[DOG_BONE.head];
+    this.jaw = this.bones[DOG_BONE.jaw];
+    this.ears = [this.bones[DOG_BONE.earL], this.bones[DOG_BONE.earR]];
+    this.tail = [this.bones[DOG_BONE.tail1], this.bones[DOG_BONE.tail2], this.bones[DOG_BONE.tail3]];
+    this.legs = LEG_NAMES.map((tag, idx) => ({
       name: tag,
       hip: this.bones[1 + idx * 3],
       upper: this.bones[2 + idx * 3],
@@ -3598,7 +3598,7 @@ export class SurveyK9 {
     } else {
       st.mode = 'idle';
       this._unit._rig.snap();
-      t6(this._unit._rig, this._unit._rig.P_STAND);
+      snapExpression(this._unit._rig, this._unit._rig.P_STAND);
       this._unit.update(1 / 60);
     }
     this._syncHitboxes();
@@ -3720,17 +3720,17 @@ export class SurveyK9 {
           if (dist > 0.22) {
             // K9 forward axis is -Z in local coordinates
             const desiredYaw = Math.atan2(-dx, -dz);
-            const yawErr = E1(st.yaw, desiredYaw);
+            const yawErr = angleDelta(st.yaw, desiredYaw);
             const maxTurn = (dist > 4 ? 7.5 : 10.5) * stepDt;
             st.yaw += clampScalar(yawErr, -maxTurn, maxTurn);
 
             const desiredSpeed = speed !== null && speed !== undefined
               ? Math.max(0, Number(speed))
               : dist > 7.5
-                ? dU.gallop * 0.9
+                ? DOG_SPEEDS.gallop * 0.9
                 : dist > 2.6
-                  ? dU.trot
-                  : dU.walk;
+                  ? DOG_SPEEDS.trot
+                  : DOG_SPEEDS.walk;
             const align = Math.max(0.2, Math.cos(Math.min(Math.PI * 0.5, Math.abs(yawErr))));
             const fwdSpeed = Math.min(desiredSpeed, dist * 3.2) * align;
             const tvx = -Math.sin(st.yaw) * fwdSpeed;
@@ -3762,7 +3762,7 @@ export class SurveyK9 {
       st.vx = this._vx;
       st.vz = this._vz;
       const gY = this._sampleGround(st.x, st.z);
-      st.y = Ee(st.y, gY, 22, stepDt);
+      st.y = damp(st.y, gY, 22, stepDt);
       st.grounded = true;
     }
 
@@ -3808,7 +3808,7 @@ export class ColonistRig {
     this.groundHeight = typeof groundHeight === 'function' ? groundHeight : (_x, _z) => 0;
     this.seed = seed;
 
-    this._op = new oC({
+    this._op = new Operator({
       team: this.roleIndex,
       ground: (x, z) => this._sampleGround(x, z),
       seed,
@@ -3831,7 +3831,7 @@ export class ColonistRig {
     this.patrolRadius = Math.max(0.8, Number(patrolRadius) || 4.5);
 
     // Deterministic patrol waypoints around home
-    const prng = Re((seed * 4999 + 17) >>> 0);
+    const prng = seededRng((seed * 4999 + 17) >>> 0);
     this._waypoints = Array.from({ length: 4 }, (_, idx) => {
       const ang = (idx / 4) * Math.PI * 2 + prng.range(-0.35, 0.35);
       const rad = this.patrolRadius * prng.range(0.65, 1.0);
@@ -3877,7 +3877,7 @@ export class ColonistRig {
     const j = op.joints;
     const crouchK = op.wCrouch;
     const moveK = op.gaitOn ? Math.min(1, op.vel.length() / 1.8) : 0;
-    const swing = op.gaitOn ? Math.sin(Vt * op.phase) * 0.16 * moveK : 0;
+    const swing = op.gaitOn ? Math.sin(TAU * op.phase) * 0.16 * moveK : 0;
     const breath = Math.sin(op.time * 1.4) * 0.008;
 
     const sy = Math.sin(this.yaw);
@@ -3887,14 +3887,14 @@ export class ColonistRig {
 
     for (let side = 0; side < 2; side++) {
       const sgn = side ? 1 : -1;
-      const shIdx = side ? fs.rShoulder : fs.lShoulder;
-      const elIdx = side ? fs.rElbow : fs.lElbow;
-      const hdIdx = side ? fs.rHand : fs.lHand;
+      const shIdx = side ? JOINT.rShoulder : JOINT.lShoulder;
+      const elIdx = side ? JOINT.rElbow : JOINT.lElbow;
+      const hdIdx = side ? JOINT.rHand : JOINT.lHand;
 
       const sh = _tmpV2.set(j[shIdx * 3], j[shIdx * 3 + 1], j[shIdx * 3 + 2]);
       const armSwing = (side ? swing : -swing) + crouchK * 0.16;
       const outX = 0.045 + 0.03 * crouchK + breath;
-      const dropY = -(Ca + mh) * (0.91 - 0.12 * crouchK);
+      const dropY = -(UPPER_ARM + FOREARM) * (0.91 - 0.12 * crouchK);
       const wrist = _tmpV3
         .copy(sh)
         .addScaledVector(right, sgn * outX)
@@ -3909,10 +3909,10 @@ export class ColonistRig {
         .normalize();
       const elbowOut = new THREE.Vector3();
       const handOut = new THREE.Vector3();
-      Zy(sh, wrist, Ca, mh, pole, elbowOut, handOut, 0.985);
+      solveTwoBone(sh, wrist, UPPER_ARM, FOREARM, pole, elbowOut, handOut, 0.985);
 
-      $l(j, elIdx, elbowOut);
-      $l(j, hdIdx, handOut);
+      writeJoint(j, elIdx, elbowOut);
+      writeJoint(j, hdIdx, handOut);
       op._hint.handW[side] = 0;
     }
     op.renderHinted();
@@ -3943,7 +3943,7 @@ export class ColonistRig {
         const dist = Math.hypot(dx, dz);
         if (dist > 0.18) {
           const desiredYaw = Math.atan2(-dx, -dz);
-          this.yaw += clampScalar(E1(this.yaw, desiredYaw), -7 * stepDt, 7 * stepDt);
+          this.yaw += clampScalar(angleDelta(this.yaw, desiredYaw), -7 * stepDt, 7 * stepDt);
           moveSpeed = Math.min(desired, dist * 3.0);
           moveZ = 1;
         }
@@ -3964,7 +3964,7 @@ export class ColonistRig {
           this._wpWait = 1.1;
         } else {
           const desiredYaw = Math.atan2(-dx, -dz);
-          this.yaw += clampScalar(E1(this.yaw, desiredYaw), -6 * stepDt, 6 * stepDt);
+          this.yaw += clampScalar(angleDelta(this.yaw, desiredYaw), -6 * stepDt, 6 * stepDt);
           moveSpeed = speed !== null && speed !== undefined ? Math.max(0, Number(speed)) : 1.45;
           moveZ = 1;
         }
@@ -3975,7 +3975,7 @@ export class ColonistRig {
       this.position.x += -Math.sin(this.yaw) * moveSpeed * stepDt;
       this.position.z += -Math.cos(this.yaw) * moveSpeed * stepDt;
     }
-    this.position.y = Ee(this.position.y, this._sampleGround(this.position.x, this.position.z), 20, stepDt);
+    this.position.y = damp(this.position.y, this._sampleGround(this.position.x, this.position.z), 20, stepDt);
 
     const st = this._state;
     st.pos.copy(this.position);
