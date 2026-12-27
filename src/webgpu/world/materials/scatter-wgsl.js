@@ -115,7 +115,8 @@ ${motion}`,
   host: /* wgsl */`
 fn leafPlace(at: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> vec4f {
   let m = mat4x4f(vec4f(im0.xyz, 0.0), vec4f(im1.xyz, 0.0), vec4f(im2.xyz, 0.0), vec4f(im3.xyz, 1.0));
-  return object.modelViewMatrix * (m * vec4f(windSway(at, m), 1.0));
+  sprigFoot = vec4f(s.base, s.len); let to = windSway(at, m);
+  return select(object.modelViewMatrix * (m * vec4f(to, 1.0)), vec4f(0.0), crushed);
 }
 fn leafStand(at: vec3f, n: vec3f, t: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> LeafStand {
   var out: LeafStand;
@@ -174,8 +175,8 @@ export function buildScatterWGSL(card, morph = false, fern = false, patchWind = 
   const handArgs = (tint) => `, handPosition(position, lodPosition, lodNormal.w, im0.w, im1), normal, bladeSide, color, lodNormal.w, mat4x4f(im0, im1, im2, im3), ${tint})`;
   const matrixInputs = [0, 1, 2, 3].map((i) => `  @location(${m0 + i}) im${i}: vec4f,`).join('\n');
   const vertexIndex = sprig ? '  @builtin(vertex_index) vertex: u32,\n' : '';
-  const returns = sprig ? 'var out = ' : hand ? 'return handLeaf(' : 'return ';
-  const ends = hand ? '' : sprig ? '\n  if (cardIsLeaves(vertex, mat4x4f(im0, im1, im2, vec4f(im3.xyz, 1.0)))) { out.position = vec4f(0.0); }\n  return out;' : '';
+  const returns = sprig ? 'sprigFoot = cardFoot(vertex); var out = ' : hand ? 'return handLeaf(' : 'return ';
+  const ends = hand ? '' : sprig ? '\n  if (crushed || cardIsLeaves(vertex, mat4x4f(im0, im1, im2, vec4f(im3.xyz, 1.0)))) { out.position = vec4f(0.0); }\n  return out;' : '';
   const uvParam = card ? 'uv: vec2f, ' : morph ? 'leafCode: f32, ' : '';
 
   // what the wind, a ship and passing feet do to a plant: its cards and its real leaves alike
@@ -183,6 +184,11 @@ export function buildScatterWGSL(card, morph = false, fern = false, patchWind = 
   const motionCode = /* wgsl */`${beyond ? '\nvar<private> cardSway: f32;' : ''}
 // What the ship does to this plant (ship-wash-wgsl.js), once windSway has asked.
 var<private> washed: ShipWash;
+// The foot of the sprig a vertex belongs to and how long that is, in the plant's own measure; 0 where it
+// has none. A sprig goes where its foot goes, all of it: moved corner by corner, each to the room
+// there is just there, its leaves were drawn out to ribbons at the edge of a hull.
+var<private> sprigFoot: vec4f;
+var<private> crushed: bool;   // no room for it: the hull or the ramp stands on that place
 
 // Laid over by it. Nothing is squashed: a stem bows along its length, and what a hull
 // leaves no room for goes out sideways. Normals stay as authored, or a bowed blade would
@@ -215,8 +221,10 @@ ${card ? `  let tall = 1.25 * size.y;
     let foot = m[3].xyz; let there = shipRoom(foot);
     let past = up - washRoom(up, there);
     out += (transpose(rot) * w.aside * ${card ? '0.62' : '0.45'} + splay * 0.35 + way * (0.5 * saturate(w.lean))) * past;
-    // (and there it has what room there is)
-    up = washRoom(up, shipRoom(foot + rot * (vec3f(position.x, 0.0, position.z) * size + out)));
+    // (and there it has what room there is, less what the leaves of a sprig stand up from its foot)
+    let room = shipRoom(foot + rot * (vec3f(position.x, 0.0, position.z) * size + out)); let spare = 0.6 * sprigFoot.w * size.y;
+    crushed = sprigFoot.w > 0.0 && room < spare + 0.05;
+    up = washRoom(up, max(room - spare, 0.03));
   }
   return vec3f(position.x + out.x / size.x, up / size.y, position.z + out.z / size.z);
 }
@@ -332,7 +340,9 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f
     transformed.x += sin(ph + U.uWindPhase.x) * pressure * tip * 0.7;
     transformed.z += cos(ph + U.uWindPhase.x) * pressure * tip * 0.7;
     transformed.y *= 1.0 - pressure * tip * 0.68;
-    transformed = shipBend(transformed, position, instanceMatrix, own);
+    if (sprigFoot.w > 0.0 && washTouches(washed)) {
+      let stood = sprigFoot.xyz * U.uGrow; transformed += shipBend(stood, sprigFoot.xyz, instanceMatrix, own) - stood;
+    } else { transformed = shipBend(transformed, position, instanceMatrix, own); }
     var scatterScale = 1.0;
     if (U.uScatterFade.y > 0.0) {
       let sDist = distance(ip, U.uScatterCam);
@@ -359,7 +369,7 @@ ${matrixInputs}
   let instanceMatrix = mat4x4f(vec4f(im0.xyz, 0.0), vec4f(im1.xyz, 0.0), vec4f(im2.xyz, 0.0), im3);
   var out: ShadowVOut;
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
-  var transformed = windSway(${fern ? 'fernPose(position, vec3f(0.0), instanceMatrix).p' : 'vec3f(position)'}, instanceMatrix);
+${sprig ? '  sprigFoot = cardFoot(vertex);\n' : ''}  var transformed = windSway(${fern ? 'fernPose(position, vec3f(0.0), instanceMatrix).p' : 'vec3f(position)'}, instanceMatrix);
   // one level of a plant casts its shadow at a time: the one that is more than half there
   let keep = scatterKeep(instanceMatrix, vec3f(im0.w, im1.w, im2.w));
   if (keep.x < 0.5 || keep.y <= 0.5 || keep.z > 0.5) { transformed = vec3f(0.0); }
@@ -367,7 +377,7 @@ ${matrixInputs}
   mvPosition = instanceMatrix * mvPosition;
   mvPosition = object.modelViewMatrix * mvPosition;
   out.position = frame.projectionMatrix * mvPosition;
-${sprig ? '  if (2.0 < U.uLeafReach.y * frame.projectionMatrix[0][0] && cardIsLeaves(vertex, instanceMatrix)) { out.position = vec4f(0.0); }\n' : ''}  return out;
+${sprig ? '  if (crushed || (2.0 < U.uLeafReach.y * frame.projectionMatrix[0][0] && cardIsLeaves(vertex, instanceMatrix))) { out.position = vec4f(0.0); }\n' : ''}  return out;
 }
 
 @fragment fn fs_shadow(in: ShadowVOut) {
@@ -405,6 +415,10 @@ ${card || morph ? '  @location(7) vMapUv: vec2f,' : ''}
 }
 
 ${sprig ? LEAF_TABLE_WGSL + /* wgsl */`
+fn cardFoot(vertex: u32) -> vec4f {
+  if (U.uLeafReach.x <= 0.0 || f32(vertex) < U.uLeafReach.z || f32(vertex) >= U.uLeafReach.w) { return vec4f(0.0); }
+  let s = leafSprig((i32(vertex) - i32(U.uLeafReach.z)) / 6); return vec4f(s.base, s.len);
+}
 // Whether the leaves this card is the picture of stand here themselves.
 fn cardIsLeaves(vertex: u32, m: mat4x4f) -> bool {
   if (U.uLeafReach.x <= 0.0 || f32(vertex) < U.uLeafReach.z || f32(vertex) >= U.uLeafReach.w ||

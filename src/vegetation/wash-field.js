@@ -14,12 +14,13 @@
 //           `right` and `aft`: how far they lean along the two (radians), how hard
 //           they shake (0..1)
 //   right   64 x 64, HULL_CELL metres each, in the hull's own frame: the height of its
-//           underside there
+//           underside there, and past its outline how high a plant may stand beside it
 import * as THREE from 'three';
 import { HULL_LOFT, wingEdge, HULL_WING } from './ship-hull-shape.js';
 
 export const WASH_SIDE = 64, LEAN_CELL = 2.25, HULL_CELL = 0.75;
 export const OPEN = 99;                          // where there is no hull
+export const BESIDE = 1.5;                       // metres of height a plant has for every metre it stands off a hull
 const CELLS = WASH_SIDE * WASH_SIDE, HALF = WASH_SIDE / 2, STEP = 1 / 60;
 const JET = 60, SPREAD = 9;                      // m/s under the hull and how soon that fans out (landing-wash.js)
 const MOST = 1.35, BENDS = 14;                   // radians a stem can be laid over, and the wind (m/s) that does two thirds of it
@@ -59,6 +60,20 @@ export function hullUnderside(x, z) {
   return wingEdge(x, z, null) < 0 ? Math.min(low, HULL_WING.low) : low;
 }
 
+// The same for every cell, without a step in it: a bush that stands half under the edge of a
+// wing is bowed the more the nearer it comes, and has no leaf pulled out between the two.
+export function roomBeside() {
+  const low = new Float32Array(CELLS), at = (i, j) => (i < 0 || j < 0 || i >= WASH_SIDE || j >= WASH_SIDE ? OPEN : low[j * WASH_SIDE + i]);
+  for (let k = 0; k < CELLS; k++) low[k] = Math.min(OPEN, hullUnderside((k % WASH_SIDE + 0.5 - HALF) * HULL_CELL, (Math.floor(k / WASH_SIDE) + 0.5 - HALF) * HULL_CELL));
+  const on = BESIDE * HULL_CELL, over = on * Math.SQRT2;
+  // once down and once up again brings every cell the lowest way to it
+  for (let turn = 0; turn < 2; turn++) for (const s of [1, -1]) for (let n = 0; n < CELLS; n++) {
+    const k = s > 0 ? n : CELLS - 1 - n, i = k % WASH_SIDE, j = (k - i) / WASH_SIDE;
+    low[k] = Math.min(low[k], at(i - s, j) + on, at(i, j - s) + on, at(i - s, j - s) + over, at(i + s, j - s) + over);
+  }
+  return low;
+}
+
 export class WashField {
   constructor() {
     this.data = new Float32Array(CELLS * 2 * 4);
@@ -70,10 +85,8 @@ export class WashField {
     this.quick = new Float32Array(CELLS).map((_, i) => 6.5 + 3 * (0.5 + 0.5 * VALUE[(i * 97 + (i >> 6) * 31) & 255]));
     this.source = { at: new THREE.Vector3(), wind: null, cell: 2, push: 0, on: false };
     this.hull = { at: new THREE.Vector3(), right: new THREE.Vector3(1, 0, 0), up: new THREE.Vector3(0, 1, 0), aft: new THREE.Vector3(0, 0, 1), lift: OPEN, tipZ: 0, tipY: 0, on: false, stood: false };
-    for (let j = 0; j < WASH_SIDE; j++) for (let i = 0; i < WASH_SIDE; i++) {
-      const low = hullUnderside((i + 0.5 - HALF) * HULL_CELL, (j + 0.5 - HALF) * HULL_CELL);
-      this.data[(j * WASH_SIDE * 2 + WASH_SIDE + i) * 4] = Number.isFinite(low) ? low : OPEN;
-    }
+    const room = roomBeside();
+    for (let k = 0; k < CELLS; k++) this.data[(Math.floor(k / WASH_SIDE) * WASH_SIDE * 2 + WASH_SIDE + k % WASH_SIDE) * 4] = room[k];
     this.clear();
   }
 

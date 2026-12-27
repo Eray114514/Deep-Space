@@ -20,7 +20,7 @@ import {
 } from '../src/vegetation/tree-strikes.js';
 import { plantSeed, randomLane } from '../src/vegetation/cell-sampling.js';
 import { hullDistance } from '../src/vegetation/ship-hull-shape.js';
-import { HULL_CELL, LEAN_CELL, OPEN, WASH_SIDE, WashField, hullUnderside } from '../src/vegetation/wash-field.js';
+import { BESIDE, HULL_CELL, LEAN_CELL, OPEN, WASH_SIDE, WashField, hullUnderside } from '../src/vegetation/wash-field.js';
 import { WashFlow } from '../src/landing-wash.js';
 import { galeAt, laidFlat } from '../src/landing-clearing.js';
 
@@ -411,7 +411,18 @@ for (const [thrust, aside] of [[0, 0], [30, 0], [30, 1.5], [30, 12]]) {
   assert.ok(hullUnderside(0, 4) < -1.3 && hullUnderside(0, 4) > -1.7);
   assert.ok(hullUnderside(14, 6) > hullUnderside(0, 4) && hullUnderside(30, 0) === Infinity);
   const texel = (x, z) => still.data[(Math.floor(z / HULL_CELL + WASH_SIDE / 2) * WASH_SIDE * 2 + WASH_SIDE + Math.floor(x / HULL_CELL + WASH_SIDE / 2)) * 4];
-  assert.ok(Math.abs(texel(0.1, 4.1) - hullUnderside(0.375, 4.125)) < 1e-5); assert.equal(texel(-23, 20), OPEN);
+  assert.ok(Math.abs(texel(0.1, 4.1) - hullUnderside(0.375, 4.125)) < 1e-5);
+  // beside her a plant has the more room the further off it stands, and nowhere does that go in a step:
+  // leaves were drawn out into ribbons between the two sides of one
+  assert.ok(texel(-23, 20) > 8 && texel(-23, 20) < OPEN);
+  let step = 0;
+  for (let j = 0; j < WASH_SIDE; j++) for (let i = 0; i < WASH_SIDE; i++) {
+    const at = (a, b) => still.data[(b * WASH_SIDE * 2 + WASH_SIDE + a) * 4], x = (i + 0.5 - WASH_SIDE / 2) * HULL_CELL, z = (j + 0.5 - WASH_SIDE / 2) * HULL_CELL;
+    if (i) step = Math.max(step, Math.abs(at(i, j) - at(i - 1, j)));
+    if (j) step = Math.max(step, Math.abs(at(i, j) - at(i, j - 1)));
+    assert.ok(at(i, j) <= hullUnderside(x, z) + 1e-5, 'and never into the hull');
+  }
+  assert.ok(step < BESIDE * HULL_CELL + 1e-3, `a step of ${step} m under the hull`);
   // it is told where the ship is only while there is one over its place
   const field = new VegetationDisturbance(), turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), up), stand = middle.clone().addScaledVector(up, 2.26);
   field.patches = false; field.setPlanet('m', makeSlopedPlanet(0, 2.5e6));
@@ -424,6 +435,8 @@ for (const [thrust, aside] of [[0, 0], [30, 0], [30, 1.5], [30, 12]]) {
   assert.ok(Math.abs(Math.hypot(place.x, place.y, place.z) - 2.26) < 1e-3 && place.w === 1);
   field.wash.follow(stand, { y: -2.1, z: 17 });
   assert.deepEqual(told().toArray().map((v) => +v.toFixed(3) + 0), [0, -2.1, 17, 1], 'down, with its ramp out');
+  field.trees.hullAt.set(0, 0, 0, 1); assert.ok(Math.abs(field.trees.hullRelative(new THREE.Vector3()).w - 1 - (17 - 15.15)) < 1e-6, 'the trees keep off the way over it');
+  field.wash.follow(stand, { y: 2.2, z: 18.2 }); assert.equal(field.trees.hullRelative(new THREE.Vector3()).w, 1, 'and not when it is shut');
   field.wash.follow(null, null);
   assert.ok(told().x > 30 && told().w === 1, 'gone again: what it stood on stays bowed');
   assert.equal(uDistPos.value[WASH_SLOT].w, 0);

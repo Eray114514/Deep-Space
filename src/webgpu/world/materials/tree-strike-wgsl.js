@@ -2,7 +2,7 @@
 // that src/vegetation/tree-strikes.js keeps, reached by the number the
 // placement shader left in the instance's last lane. Trees nothing has
 // happened to carry a positive number there and pay for one comparison.
-import { HULL_LOFT, HULL_WING } from '../../../vegetation/ship-hull-shape.js';
+import { HULL_LOFT, HULL_WING, RAMP_HALF, RAMP_HINGE } from '../../../vegetation/ship-hull-shape.js';
 import { CAR_BOXES, CAR_ROOM } from '../../../vegetation/car-hull-shape.js';
 
 const num = (x) => x.toFixed(3), vec = (v) => `vec4f(${v.map(num).join(', ')})`;
@@ -13,7 +13,7 @@ const vec3 = ([w, low, high, front, back], k) => `vec3f(${(k ? [w, high, back] :
 export const STRIKE_LAYOUT = [
   // which of its two poses each row was last given
   ['uStrikeTurn', 'f32'],
-  // where the hull is (w: whether there is one) and how it is turned
+  // where the hull is (w: 1 if there is one, and the metres its ramp lies out behind it) and how it is turned
   ['uHullAt', 'vec4f'],
   ['uHullTurn', 'vec4f'],
   // and the same of the car
@@ -131,6 +131,30 @@ fn hullOut(p: vec3f) -> vec4f {
   return vec4f(out, d);
 }
 
+// Nothing of a tree is inside the ship, nor in the way over her ramp: twigs are pushed along the
+// hull, and what would have to be pushed further is torn off. at: a place \`core\` under the bark,
+// from where the trees are; what comes back is how far it goes, and the metres that leaves of it.
+// Wood gives by a metre and a half. The corners of a leaf (or of the picture of a twig) would each
+// be sent their own way by that, and drawn out into a ribbon: they give little, and are cut off.
+fn offShip(at: vec3f, core: f32, leaf: f32) -> vec4f {
+  var out = vec4f(0.0, 0.0, 0.0, 1000.0);
+  let off = at - U.uHullAt.xyz;
+  if (U.uHullAt.w < 0.5 || dot(off, off) > 800.0) { return out; }
+  let place = turnBy(vec4f(-U.uHullTurn.xyz, U.uHullTurn.w), off);
+  let hull = hullOut(place);
+  let inside = 0.12 + core - hull.w;
+  let gives = mix(1.5, 0.4, leaf);
+  if (inside > 0.0) { out = vec4f(hull.xyz * min(inside, gives), gives - inside); }
+  let long = U.uHullAt.w - 1.0;
+  if (long > 0.5) {
+    let side = ${num(RAMP_HALF + 0.35)} + core - abs(place.x);
+    let deep = min(side, min(min(place.z - ${num(RAMP_HINGE[1])}, ${num(RAMP_HINGE[1] + 1.2)} + long - place.z), 2.9 + core - place.y));
+    // (over the ramp nothing is pushed: it would be parted to both sides, and pulled in two)
+    if (deep > -1.0) { out.w = min(out.w, 0.2 - deep); }
+  }
+  return vec4f(turnBy(U.uHullTurn, out.xyz), out.w);
+}
+
 // The car, a box on a box: how far off her skin a place is, below 0 inside.
 fn carOut(p: vec3f) -> f32 {
   var best = 1e3;
@@ -199,20 +223,8 @@ fn struckVertex(s: Struck, base: vec3f, up: vec3f, p: vec3f, n: vec3f, high: f32
     let flat = away - up * dot(away, up);
     at += flat * (min(deep * 0.26, 1.2) * wood / max(length(flat), 1.0));
   }
-  // Nothing of it is inside the ship: twigs are pushed along the hull, and
-  // what would have to be pushed further is torn off.
-  if (U.uHullAt.w > 0.5) {
-    let q = vec4f(-U.uHullTurn.xyz, U.uHullTurn.w);
-    let place = turnBy(q, base + at - normal * core - U.uHullAt.xyz);
-    if (dot(place, place) < 700.0) {
-      let hull = hullOut(place);
-      let inside = 0.12 + core - hull.w;
-      if (inside > 0.0) {
-        at += turnBy(U.uHullTurn, hull.xyz) * min(inside, 1.5);
-        cut = min(cut, 1.5 - inside);
-      }
-    }
-  }
+  let aside = offShip(base + at - normal * core, core, leaf);
+  at += aside.xyz; cut = min(cut, aside.w);
   if (U.uCarAt.w > 0.5) {
     let q = vec4f(-U.uCarTurn.xyz, U.uCarTurn.w);
     let thick = (1.0 - leaf) * clamp(0.5 * s.radius * (1.0 - arm / (0.36 * s.tall)), 0.02, 0.25);
@@ -281,13 +293,19 @@ fn tornOff(cut: f32, around: f32) -> bool { return cut < select(0.0, splinter(ar
 
 // for the pixels of what TREE_STRIKE_WGSL has placed
 export const IN_CAB_WGSL = /* wgsl */`
-// A limb between two points that are both outside the car can still go through her cab: what
+// A limb between two points that are both outside the car can still go through her cab, or through the ship: what
 // is in there is left out, pixel by pixel. view is the way from the point to the eye.
 fn inCab(view: vec3f) -> bool {
-  if (U.uCarAt.w < 0.5 || dot(view, view) > 400.0) { return false; }
+  if (max(U.uCarAt.w, U.uHullAt.w) < 0.5 || dot(view, view) > 400.0) { return false; }
   let m = object.modelViewMatrix;
   let d = -view - m[3].xyz;
-  let p = vec3f(dot(m[0].xyz, d), dot(m[1].xyz, d), dot(m[2].xyz, d));
-  return carRoom(turnBy(vec4f(-U.uCarTurn.xyz, U.uCarTurn.w), p - U.uCarAt.xyz));
+  return withinRooms(vec3f(dot(m[0].xyz, d), dot(m[1].xyz, d), dot(m[2].xyz, d)));
+}
+// the same of a place from where the trees are
+fn withinRooms(p: vec3f) -> bool {
+  // (the rooms of the ship are as good as all of her)
+  let off = p - U.uHullAt.xyz;
+  if (U.uHullAt.w > 0.5 && dot(off, off) < 600.0 && hullOut(turnBy(vec4f(-U.uHullTurn.xyz, U.uHullTurn.w), off)).w < -0.3) { return true; }
+  return U.uCarAt.w > 0.5 && carRoom(turnBy(vec4f(-U.uCarTurn.xyz, U.uCarTurn.w), p - U.uCarAt.xyz));
 }
 `;

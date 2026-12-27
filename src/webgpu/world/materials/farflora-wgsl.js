@@ -1060,7 +1060,8 @@ ${struct('FarFloraUniforms', FARFLORA_LAYOUT)}
 ${TREE_STRIKE_WGSL}${IN_CAB_WGSL}${WIND_WGSL}${SPREAD_WGSL}${SLOPE_WGSL}${ROOT_PLATE_WGSL}${MAP_SHADE_WGSL}${LIGHT_WGSL}
 ${vertexCode}`,
   host: /* wgsl */`
-fn leafPlace(at: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> vec4f {
+struct LeafAt { at: vec3f, cut: f32 }
+fn leafAt(at: vec3f, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> LeafAt {
   let scale = max(vec3f(length(im0.xyz), length(im1.xyz), length(im2.xyz)), vec3f(1e-4));
   let ax = im0.xyz / scale.x;
   let ay = im1.xyz / scale.y;
@@ -1071,20 +1072,31 @@ fn leafPlace(at: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: v
   p = treeWind(p, im3.xyz, rand, struck.fell * 0.88, 1.0, 0.0, vec2f(dot(ax, U.uTreeWindAxis), dot(az, U.uTreeWindAxis)));
   p.y += footLift(groundClimb(struck.climb) * (1.0 - struck.fell), p.xz * scale.xz, p.y * scale.y - 0.25) / scale.y;
   let def = placeVertex(struck, im3.xyz, ax, ay, az, scale, p, vec3f(0.0, 1.0, 0.0), at, 1.0, 0.0, rand);
-  return object.modelViewMatrix * vec4f(im3.xyz + def.at, 1.0);
+  return LeafAt(im3.xyz + def.at, def.cut);
+}
+// Whether a sprig is left out, for the ship or the car is where it grows. That is asked of its two
+// ends and holds for all of it: a leaf of which one corner only is left out is drawn right across the view.
+fn nearRooms(im3: vec4f) -> bool { return im3.w < 0.0 || (U.uHullAt.w > 0.5 && distance(im3.xyz, U.uHullAt.xyz) < 50.0); }
+fn sprigGone(s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> bool {
+  let foot = leafAt(s.base, im0, im1, im2, im3); let tip = leafAt(s.base + s.axis * s.len, im0, im1, im2, im3);
+  return min(foot.cut, tip.cut) < 0.0 || withinRooms(foot.at) || withinRooms(tip.at);
+}
+fn leafPlace(at: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> vec4f {
+  if (nearRooms(im3) && sprigGone(s, im0, im1, im2, im3)) { return vec4f(0.0); }
+  return object.modelViewMatrix * vec4f(leafAt(at, im0, im1, im2, im3).at, 1.0);
 }
 fn leafStand(at: vec3f, n: vec3f, t: vec3f, s: LeafSprig, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> LeafStand {
   let v = treeVertex(at, n, vec2f(0.5), s.tone, fract(im0.w) / 0.999, im1.w, im0, im1, im2, im3);
   var out: LeafStand;
   var place = -v.vViewPosition;
   var here = v.vTreeFade.x > 0.5 && v.vTreeFade.y > 0.5;
-  if (im3.w < 0.0) {
+  if (nearRooms(im3)) {
     // What lies crushed, or is pushed along a hull, moves each point by its own
     // way: a leaf is carried by its twig, and is no longer than it grew.
     let foot = -treeVertex(s.base, n, vec2f(0.5), s.tone, fract(im0.w) / 0.999, im1.w, im0, im1, im2, im3).vViewPosition;
     let long = length((at - s.base) * vec3f(length(im0.xyz), length(im1.xyz), length(im2.xyz)));
     place = foot + (place - foot) * min(1.0, long / max(length(place - foot), 1e-4));
-    here = here && !inCab(-foot) && !inCab(-place);
+    here = here && !sprigGone(s, im0, im1, im2, im3);
   }
   out.place = vec4f(place, select(0.0, 1.0, here));
   out.normal = v.vNormal;
@@ -1184,7 +1196,14 @@ fn placeVertex(struck: Struck, base: vec3f, ax: vec3f, ay: vec3f, az: vec3f, sca
   let n = normalize(ax * (normal.x / scale.x) + ay * (normal.y / scale.y) + az * (normal.z / scale.z));
   let high = grown.y * scale.y;
   let arm = length(grown.xz) * scale.x;
-  if (struck.row < 0) { return washVertex(base, ay, p, n, high, arm, leaf, flutter, rand, U.uTreeSize.x * scale.y, U.uTreeSize.z * scale.x); }
+  if (struck.row < 0) {
+    var stands = washVertex(base, ay, p, n, high, arm, leaf, flutter, rand, U.uTreeSize.x * scale.y, U.uTreeSize.z * scale.x);
+    // (a limb of one that nothing has struck can reach a ship as well)
+    let core = (1.0 - leaf) * clamp(0.3 * U.uTreeSize.z * scale.x * (1.0 - arm / (0.36 * U.uTreeSize.x * scale.y)), 0.03, 0.3);
+    let aside = offShip(base + stands.at - stands.normal * core, core, leaf);
+    stands.at += aside.xyz; stands.cut = aside.w;
+    return stands;
+  }
   return struckVertex(struck, base, ay, p, n, high, arm, leaf, flutter, rand);
 }
 
@@ -1596,7 +1615,8 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
     // of the plate of a tree blown over: a root, or earth
     let torn = ${tier.name === 'near' ? 'in.vTreeUv.x < TORN' : 'false'};
     // inside a broken stem: the wood itself (stems are wound with their front inward)
-    let heart = frontFacing && in.vCut < 6.0;
+    // (never the plate: that is earth, wherever it ends)
+    let heart = frontFacing && !torn && in.vCut < 6.0;
     if (heart) { normal = -normal; }
     let earth = ${tier.name === 'near' ? 'in.vTreeUv.x < EARTH' : 'false'};
     let layer = select(i32(U.uBark.x + 0.5), ${EARTH_SCAN.layer}, earth);
@@ -1728,7 +1748,7 @@ ${tier.name === 'near' ? `      if (skinNear > 0.0) {
       }
     }
     // fresh wood, pale and stringy, at a break and just inside it
-    let raw = max(select(0.0, 1.0, heart), 1.0 - smoothstep(0.02, 0.16, in.vCut - splinter(in.vTreeUv.x)));
+    let raw = select(max(select(0.0, 1.0, heart), 1.0 - smoothstep(0.02, 0.16, in.vCut - splinter(in.vTreeUv.x))), 0.0, torn);
     if (raw > 0.0) {
       let grain = barkNoise(vec2f(barkUv.x * 46.0, barkUv.y * 2.6)) * 0.6 + barkNoise(vec2f(barkUv.x * 131.0, barkUv.y * 7.0)) * 0.4;
       albedo = mix(albedo, mix(vec3f(0.3, 0.185, 0.09), vec3f(0.62, 0.45, 0.26), grain), raw);

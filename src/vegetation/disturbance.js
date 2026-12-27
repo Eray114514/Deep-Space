@@ -174,6 +174,7 @@ export class VegetationDisturbance {
     this.trees = new TreeStrikes();
     this.downwash = { center: new THREE.Vector3(), radius: 1, push: 0, refreshed: false };
     this.wash = new WashField();
+    this.trees.ramp = this.wash.hull;
     // the ground round every scar is only asked for by the trees of WebGL 2
     this.patches = true;
     this.revision = 0;

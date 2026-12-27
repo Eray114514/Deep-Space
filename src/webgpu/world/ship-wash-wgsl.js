@@ -3,7 +3,7 @@
 // stood on. The texture is that of src/vegetation/wash-field.js, the slots are
 // those of src/vegetation/disturbance.js.
 import { SCAR_CAP, WASH_SLOT, HULL_SLOT } from '../../vegetation/disturbance.js';
-import { WASH_SIDE, LEAN_CELL, HULL_CELL } from '../../vegetation/wash-field.js';
+import { BESIDE, WASH_SIDE, LEAN_CELL, HULL_CELL } from '../../vegetation/wash-field.js';
 import { GEAR_PADS, RAMP_HINGE, RAMP_HALF } from '../../vegetation/ship-hull-shape.js';
 
 const HALF = WASH_SIDE / 2, EDGE = HALF * LEAN_CELL, UNDER = HALF * HULL_CELL, f = (x) => { const s = String(+x.toFixed(4)); return /[.e]/.test(s) ? s : s + '.0'; };
@@ -58,16 +58,19 @@ fn shipWash(root: vec3f, own: f32) -> ShipWash {
   return w;
 }
 fn washTouches(w: ShipWash) -> bool { return w.lean > 1e-3 || w.shake > 1e-3 || w.press > 1e-3 || w.bowed > 1e-3 || w.under > 0.5; }
-// Metres of air from a place on the ground up to the hull or the ramp over it.
+// Metres of air from a place on the ground up to the hull or the ramp over it. Beside them
+// that goes up as a slope does, never in a step: what is on two sides of a step is torn.
+fn hullLow(i: vec2i) -> f32 { return textureLoad(uDistTerrain, clamp(i, vec2i(0), vec2i(${WASH_SIDE - 1})) + vec2i(${WASH_SIDE}, 0), 0).x; }
 fn shipRoom(place: vec3f) -> f32 {
   let hull = U.uDistData[${HULL_SLOT}];   // how far over its place it is; the lip of the ramp, height and distance aft; whether it has stood there
   let right = U.uDistRight[${HULL_SLOT}].xyz; let aft = U.uDistFwd[${HULL_SLOT}].xyz; let off = place - U.uDistPos[${HULL_SLOT}].xyz;
   let at = vec3f(dot(off, right), dot(off, cross(aft, right)), dot(off, aft));
-  var low = 99.0;
-  if (max(abs(at.x), abs(at.z)) < ${f(UNDER)}) { low = textureLoad(uDistTerrain, vec2i(at.xz / ${f(HULL_CELL)} + ${f(HALF)}) + vec2i(${WASH_SIDE}, 0), 0).x; }
+  let p = at.xz / ${f(HULL_CELL)} + ${f(HALF - 0.5)}; let i = vec2i(floor(p)); let t = fract(p);
+  var low = mix(mix(hullLow(i), hullLow(i + vec2i(1, 0)), t.x), mix(hullLow(i + vec2i(0, 1)), hullLow(i + vec2i(1, 1)), t.x), t.y)
+    + 90.0 * smoothstep(${f(UNDER - 2.5)}, ${f(UNDER)}, max(abs(at.x), abs(at.z)));
   // (what reaches out from under the ramp comes up beside it)
   let beside = max(abs(at.x) - ${f(RAMP_HALF)}, max(${f(RAMP_HINGE[1])} - at.z, at.z - hull.z));
-  if (beside < 1.2) { low = min(low, mix(${f(RAMP_HINGE[0])}, hull.y, saturate((at.z - ${f(RAMP_HINGE[1])}) / max(hull.z - ${f(RAMP_HINGE[1])}, 0.1))) - 0.12 + 1.4 * max(beside, 0.0)); }
+  low = min(low, mix(${f(RAMP_HINGE[0])}, hull.y, saturate((at.z - ${f(RAMP_HINGE[1])}) / max(hull.z - ${f(RAMP_HINGE[1])}, 0.1))) - 0.12 + ${f(BESIDE)} * max(beside, 0.0));
   return max(low - at.y + hull.x, 0.03);
 }
 // The height a stem keeps that would reach \`high\` metres, where there are \`room\`.

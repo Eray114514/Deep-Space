@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { laidFlat, beyondHull, wayOver } from '../landing-clearing.js';
 import { plantSeed } from './cell-sampling.js';
-import { HULL_PLANE, bodyDistance, hullDistance, rampDistance, wingEdge } from './ship-hull-shape.js';
+import { HULL_PLANE, RAMP_HINGE, bodyDistance, hullDistance, rampDistance, wingEdge } from './ship-hull-shape.js';
 import { TREE_LOD } from './tree-lod.js';
 import { CAR_SHEARS, CAR_SILL, carExit, carMeets } from './car-hull-shape.js';
 
@@ -207,10 +207,11 @@ export class TreeStrikes {
 
   get count() { return this.bySeed.size; }
 
-  // the hull from the origin a field of trees is drawn about
+  // The hull from the origin a field of trees is drawn about. w: 0 there is none, 1 there is, and
+  // more by the metres its ramp (`ramp`, the lip of it) lies out behind the hinge.
   hullRelative(origin) {
-    const h = this.hullAt;
-    return this.hullFrom.set(h.x - origin.x, h.y - origin.y, h.z - origin.z, h.w);
+    const h = this.hullAt, { ramp } = this, out = h.w && ramp?.on && ramp.tipY < 1 ? Math.max(0, ramp.tipZ - RAMP_HINGE[1]) : 0;
+    return this.hullFrom.set(h.x - origin.x, h.y - origin.y, h.z - origin.z, h.w + out);
   }
 
   carRelative(origin) {
