@@ -151,6 +151,7 @@ import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, ShadowTiles, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
 import { groundView } from './ground-pages.js';
 import { VegetationDraws } from './vegetation-draws.js';
+import { PlantUniforms } from './plant-uniforms.js';
 import { clusterInputs, clusterMode, clusterOcclusion, clusterSources, fixedSources } from '../../geometry-clusters.js';
 import { RigidClusters } from './rigid-clusters.js';
 import { HalfResTransparent } from './half-res-transparent.js';
@@ -314,6 +315,7 @@ export class WgslWorldRenderer {
     this.shadow = new WorldShadow(device);
     this.groupShadowTiles = true;
     this.shareGroundDraws = true;
+    this.batchPlantUniforms = true;
     this.materials = new WeakMap();   // material -> { version, module, layouts, pipelines }
     this.draws = new WeakMap();       // mesh -> per-mesh buffers and bind groups
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
@@ -397,6 +399,7 @@ export class WgslWorldRenderer {
     this.deformation.owners.dispose();
     this.halfRes?.dispose();
     this.streamBuffers.dispose();
+    this.plantUniforms?.dispose();
     this.streams.empty.destroy();
     for (const index of this.gridIndices) this.buffers.get(index)?.buffer.destroy();
     this.gridIndices.clear();
@@ -1226,9 +1229,19 @@ export class WgslWorldRenderer {
         binding.pair ??= new Uint32Array(words.length * 2);
         binding.pair.set(words);
         binding.pair.set(previous, words.length);
-        if (!binding.uniformBuffer) binding.uniformBuffer = this.device.createBuffer({ label: 'wgsl-world.material-pair',
-          size: binding.pair.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-        this.#uploadUniforms(binding.uniformBuffer, binding.pair);
+        if (this.batchPlantUniforms && mesh.userData.vegetationKind && desc.bindingScope === 'pass'
+            && state.varyingPass !== this.passId) {
+          this.plantUniforms ??= new PlantUniforms(this.device);
+          this.plantUniforms.stage(binding, binding.pair, desc.phase);
+        } else {
+          if (binding.plantSlot) {
+            binding.plantSlot = null;
+            binding.materialGroup = null;
+          }
+          if (!binding.uniformBuffer) binding.uniformBuffer = this.device.createBuffer({ label: 'wgsl-world.material-pair',
+            size: binding.pair.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+          this.#uploadUniforms(binding.uniformBuffer, binding.pair);
+        }
       } else if (!sameWords(binding.words, words)) {
         if (binding.passId === this.passId) {
           // The shared snapshot is already referenced by this command buffer.
@@ -1274,7 +1287,8 @@ export class WgslWorldRenderer {
     }
     if (!binding.materialGroup) {
       const entries = [];
-      if (binding.uniformBuffer) entries.push({ binding: 0, resource: { buffer: binding.uniformBuffer } });
+      if (binding.plantSlot) entries.push({ binding: 0, resource: binding.plantSlot.resource });
+      else if (binding.uniformBuffer) entries.push({ binding: 0, resource: { buffer: binding.uniformBuffer } });
       let index = 0;
       for (let i = 0; i < state.textures.length; i++) {
         const slot = state.textures[i];
@@ -1359,6 +1373,7 @@ export class WgslWorldRenderer {
 
   #submitObjects(encoder, pass, batch, hold = false) {
     pass.end();
+    this.plantUniforms?.flush();
     if (batch.count) this.device.queue.writeBuffer(batch.buffer, 0, batch.data.buffer, 0,
       (batch.count - 1) * batch.stride + batch.bytes);
     const copies = this.streams.finishCopies();
@@ -1476,6 +1491,7 @@ export class WgslWorldRenderer {
     this.renderer._updateCamera?.(camera);
     this.stats.shadowCasters = 0;
     this.recordingsLeft = 48;
+    if (this.plantUniforms) this.plantUniforms.frame++;
     this.#updateLights(scene, camera, this.shadow);
   }
 
