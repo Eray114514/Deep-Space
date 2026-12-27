@@ -1677,6 +1677,10 @@ window.addEventListener('keyup', e => {
 }, true);
 window.addEventListener('blur', () => { fleetEscHeld = false; });
 
+function jumpOnDeck() {
+  if (!arrival && !paused && !fleet.isOpen && departure.jump()) surfaceGameplay.onWalkJump();
+}
+
 function openDispatch() {
   if (arrival || paused || fleet.isOpen || state !== 'hangar' || !departure.atDispatch()) return;
   clearFlightInput();
@@ -2624,6 +2628,10 @@ window.addEventListener('keydown', (e) => {
   else if (!e.repeat && e.code === 'KeyL' && !(state === 'walk' && motorPool?.lights())) tryLand({ hover: e.shiftKey });
   if (!e.repeat && e.code === 'KeyY' && state === 'walk' && !paused) motorPool?.call(state);
   if (!e.repeat && e.code === 'KeyV' && state === 'walk' && !paused) motorPool?.view();
+  if (!e.repeat && e.code === 'Space' && state === 'hangar' && !paused) {
+    e.preventDefault();
+    jumpOnDeck();
+  }
   if (!e.repeat && e.code === 'Space' && state === 'space') {
     e.preventDefault();
     triggerPulse({ hold: true });
@@ -2767,9 +2775,12 @@ const ui = new UI({
     if (state === 'walk') walkCtl.touchJump = down;
     if (!down || paused) return;
     if (state === 'walk' && motorPool?.use()) { walkCtl.touchJump = false; return; }
-    if (state === 'hangar' && departure.atDispatch()) return openDispatch();
+    if (state === 'hangar') {
+      if (departure.atDispatch()) return openDispatch();
+      if (departure.nearRamp()) return shipView.toggleRamp();
+      return jumpOnDeck();
+    }
     if (state === 'skydive') skydiveCtl.deployParachute();
-    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
     else if (state === 'landing' && ship.hoverMode === 'high') standAfterHover = true;
     else if (state === 'shipwalk') shipView.interact(nav);
     else if (state === 'landed' && shipView.seatT >= 1 && shipView.standUp(nav, { landed: true })) setState('shipwalk');
@@ -4167,7 +4178,7 @@ function setState(s, keepView = false) {
   }
   spaceCtl.enabled = s === 'space' && !starMap?.isOpen;
   ui.setCrosshair(s === 'walk' || s === 'space');
-  ui.showTouchUI(IS_TOUCH && ['hangar','walk', 'skydive', 'shipwalk', 'landed'].includes(s), s==='hangar'?'shipwalk':s);
+  ui.showTouchUI(IS_TOUCH && ['hangar','walk', 'skydive', 'shipwalk', 'landed'].includes(s), s);
   if (IS_TOUCH && s==='landed' && departure) ui.els.btnTakeoff.classList.remove('hidden');
   if (IS_TOUCH && s==='takeoff' && departure && !departure.returning) {
     ui.showTouchUI(true,'shipwalk');
@@ -9012,7 +9023,10 @@ function updateFrame(rafTs) {
     // Whatever ground or structure pushed back stays with the voyage.
     if (spaceCtl.voyage?.flying) spaceCtl.voyage.absorb(_v.copy(nav.pos).sub(voyageStep), dt);
   } else if (!paused && !arrival && state==='hangar') {
-    if (departure.walk(dt,keys)) {
+    const wasGrounded=departure.grounded;
+    const boarded=departure.walk(dt,keys);
+    if (!wasGrounded && departure.grounded) surfaceGameplay.onWalkLand();
+    if (boarded) {
       boardedViaRamp=true;
       setState('shipwalk');
     }
@@ -9916,6 +9930,9 @@ function updateFrame(rafTs) {
   }
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
   updateDispatchMarker();
+  if (IS_TOUCH && state === 'hangar') {
+    ui.setTouchAction(departure.atDispatch() || departure.nearRamp() ? 'shipwalk' : 'hangar');
+  }
   updateBerthMarker(framePort);
   updateWalkHud(dt);
   const interactText = paused ? ''

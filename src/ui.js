@@ -275,15 +275,22 @@ export class UI {
     btnTakeoff.setAttribute('aria-label', t(far ? 'walk.callShip' : 'touch.boardLabel'));
   }
 
+  setTouchAction(mode) {
+    if (this.touchAction === mode) return;
+    this.touchAction = mode;
+    const label = () => ({ landed: t('touch.stand'), shipwalk: t('touch.use'), skydive: t('touch.chute') })[mode] ?? t('touch.jump');
+    const { btnJump } = this.els;
+    say(btnJump.querySelector('span'), label);
+    delete btnJump.dataset.i18nAria;
+    btnJump.setAttribute('aria-label', label());
+  }
+
   showTouchUI(show, mode = 'walk') {
     if (!this.els.touchUI) return;
     this.els.touchUI.classList.toggle('hidden', !show);
     if (show) {
-      const label = () => ({ landed: t('touch.stand'), shipwalk: t('touch.use'), skydive: t('touch.chute'), walk: t('touch.jump') })[mode];
       this.els.btnJump.classList.remove('hidden');
-      say(this.els.btnJump.querySelector('span'), label);
-      delete this.els.btnJump.dataset.i18nAria;
-      this.els.btnJump.setAttribute('aria-label', label());
+      this.setTouchAction(mode);
       this.els.btnTakeoff.classList.toggle('hidden', mode !== 'walk');
       this.els.joystick.classList.toggle('hidden', mode === 'landed');
     }

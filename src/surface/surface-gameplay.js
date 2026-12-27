@@ -1487,7 +1487,8 @@ export class SurfaceGameplay {
         yaw: onPad ? departure.yaw : shipView.walkYaw,
         pitch: onPad ? departure.pitch : shipView.walkPitch,
         fov: this.camera.fov,
-        onGround: true,
+        onGround: !onPad || departure.grounded,
+        vy: onPad ? departure.verticalSpeed : 0,
         sprint: onPad ? sprinting : shipView.running ?? Boolean(sprinting),
         groundHeight: bodyGroundHeight,
       });

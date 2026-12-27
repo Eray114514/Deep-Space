@@ -18,6 +18,8 @@ const rotation = new THREE.Quaternion();
 const orbit = new THREE.Quaternion();
 const frame = new THREE.Quaternion();
 const top = new THREE.Vector3(0,1,0);
+const deckGravity = 9.81;
+const jumpSpeed = Math.sqrt(2 * deckGravity * .9);
 export const hoverTime = 8.6;
 const trim = new THREE.Quaternion();
 const lean = new THREE.Euler();
@@ -201,6 +203,8 @@ export class Departure {
     const {stand,cabin}=this;
     this.eye=new THREE.Vector3(bay.spawn.x,bay.sill+PACE.eye,bay.spawn.z);
     this.velocity=new THREE.Vector3();
+    this.grounded=true;
+    this.verticalSpeed=0;
     this.bodyPos=new THREE.Vector3();
     this.bodyVelocity=new THREE.Vector3();
     this.yaw=bay.spawn.yaw;
@@ -394,6 +398,13 @@ export class Departure {
     return zone;
   }
 
+  jump() {
+    if (!this.grounded) return false;
+    this.grounded=false;
+    this.verticalSpeed=jumpSpeed;
+    return true;
+  }
+
   walk(dt,keys) {
     const {view,eye,velocity,ship,nav,port,stand,cabin}=this;
     const {forward,side,scale,run}=movementIntent(keys,view.touchMove);
@@ -402,23 +413,42 @@ export class Departure {
     velocity.z=damp(velocity.z,(c*forward+s*side)*scale,PACE.response,dt);
     const zone=this.confine(stride.set(eye.x+velocity.x*dt,eye.z+velocity.z*dt));
     let x=stride.x, z=stride.y;
-    const dz=stand-z;
+    const dz=stand-z, previousZ=stand-eye.z;
     const ramp=view.rampWalkable(true);
     const toe=view.rampTipLocal().z;
+    // Keep a jumping walker between the rails until landing. If the ramp
+    // retracts, slide back onto the deck instead of out beside an engine.
+    const overRamp=Math.abs(eye.x)<1.86 && previousZ<toe-.33 && previousZ>14.1;
+    if (overRamp && ramp && dz<toe-.33) x=clamp(x,-1.85,1.85);
     const aligned=Math.abs(x)<1.86 && ramp;
     if (dz<toe-.33 && dz>-18) {
       // The central strip is the real lowered cargo ramp. The outer two
       // corridors skirt the engines and landing gear.
       const wx=dz>13 ? 9.2 : dz>0 ? 14.6 : dz>-10 ? 9.6 : 4.7;
       if (Math.abs(x)<wx && !(aligned && dz>14.1)) {
-        if (stand-eye.z>=toe-.33) z=stand-toe+.33;
-        else if (stand-eye.z<=-18) z=stand+18;
+        if (previousZ>=toe-.33 || overRamp) z=stand-toe+.33;
+        else if (previousZ<=-18) z=stand+18;
         else x=(Math.sign(eye.x)||1)*wx;
+      }
+    }
+    // Integrate in berth metres, not relative to the rising ramp. A moving
+    // port or a pause must not change the height of the jump.
+    const floorY=this.floorAt(-x,stand-z);
+    let feetY=floorY;
+    const wasGrounded=this.grounded;
+    if (!this.grounded) {
+      feetY=this.bodyPos.y+(this.verticalSpeed-.5*deckGravity*dt)*dt;
+      this.verticalSpeed-=deckGravity*dt;
+      if (dt>0 && feetY<=floorY) {
+        feetY=floorY;
+        this.verticalSpeed=0;
+        this.grounded=true;
+        this.phase=0;
       }
     }
     const moved=Math.hypot(x-eye.x,z-eye.z);
     const groundSpeed=dt>0 ? moved/dt : 0;
-    if (groundSpeed>.45) {
+    if (wasGrounded && groundSpeed>.45) {
       this.phase+=moved/stepDistance(run,false);
       if (this.phase>=1) {
         this.phase%=1;
@@ -426,17 +456,16 @@ export class Departure {
         const surface=onRamp ? 'metal' : zone?.surface ?? 'hangar';
         view.onStep?.({ running:run, speed:groundSpeed, surface });
       }
-    } else if (groundSpeed<.12) {
+    } else if (wasGrounded && groundSpeed<.12) {
       this.phase=Math.min(this.phase,.65);
     }
-    const floorY=this.floorAt(-x,stand-z);
-    this.bodyPos.set(-x,floorY,stand-z);
+    this.bodyPos.set(-x,feetY,stand-z);
     if (dt>0) this.bodyVelocity.set((eye.x-x)/dt,0,(eye.z-z)/dt);
     else this.bodyVelocity.copy(velocity).negate();
-    eye.set(x,cabin+PACE.eye+floorY,z);
+    eye.set(x,cabin+PACE.eye+feetY,z);
     position(port,x,eye.y,z,nav.pos);
     nav.quat.copy(ship.parkedQuat).multiply(rotation.setFromEuler(euler.set(this.pitch,this.yaw,0,'YXZ')));
-    if (aligned && stand-z<toe-.41 && stand-z>14.1) {
+    if (dt>0 && this.grounded && aligned && stand-z<toe-.41 && stand-z>14.1) {
       view.enterFromRamp(ship.parkedPosUniv,ship.parkedQuat,{
         x:-x,z:stand-z,yaw:this.yaw,pitch:this.pitch,
         velocity:pose.copy(velocity).negate(),stepPhase:this.phase,
