@@ -3617,6 +3617,9 @@ export function portTerrainMaterial(material, planet) {
     },
     terrainCaster: true,
     depthFirst: 'groundDepth',
+    // The scan chart and tracks belong to the view, not to a particular
+    // tile. A replacement hook opts the material out of paired drawing.
+    groundViewHook: material.onBeforeRender,
     // Both scan weights vanish beyond this distance. Other worlds use
     // different transitions and keep the regular fragment program.
     distantLand: land ? 4200 : 0,

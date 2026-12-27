@@ -140,7 +140,7 @@ import { packVertexSlots } from './pack-vertex-slots.js';
 import { WorldDeformation } from './deformation.js';
 import { resolveWorldMaterial } from '../registry.js';
 import { collectColorDraws, orderTerrain, takeCoveredGround } from './draw-groups.js';
-import { chunkBundle, chunkSlots } from './chunk-bundle.js';
+import { chunkBundle, chunkSlots, groundShade } from './chunk-bundle.js';
 import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
 import { StreamBuffers } from './stream-buffers.js';
 import { hasVolumeMotion, temporalFormats, temporalShader } from './temporal-material.js';
@@ -203,6 +203,17 @@ function shadowMaterial(material, instanced) {
 }
 
 const shadowDepth = { format: SHADOW_FORMAT, sampleCount: 1 };
+function pairedTile(mesh) {
+  const { material, geometry } = mesh, desc = material.userData.wgslWorld;
+  return desc.groundViewHook && material.onBeforeRender === desc.groundViewHook
+    && desc.chunkBundles && desc.bindingScope === 'pass' && !desc.deformation && !desc.buffers
+    && !material.transparent && !mesh.isInstancedMesh && !geometry.isInstancedBufferGeometry
+    && mesh.userData.lodMorph !== undefined && !mesh.userData.voxels
+    && mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender
+    && mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender
+    && mesh.onBeforeShadow === THREE.Object3D.prototype.onBeforeShadow;
+}
+
 const SINGLE_DRAW = [undefined];
 const DOUBLE_DRAW = ['front', 'back']; // WebGLRenderer.renderObject: back faces first
 // Populate near crown depth before shading the understory behind the
@@ -302,6 +313,7 @@ export class WgslWorldRenderer {
     this.lights = new WorldLights();
     this.shadow = new WorldShadow(device);
     this.groupShadowTiles = true;
+    this.shareGroundDraws = true;
     this.materials = new WeakMap();   // material -> { version, module, layouts, pipelines }
     this.draws = new WeakMap();       // mesh -> per-mesh buffers and bind groups
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
@@ -1345,14 +1357,14 @@ export class WgslWorldRenderer {
     if (pass) pass.setBindGroup(1, batch.group, batch.offsets, slot, 1);
   }
 
-  #submitObjects(encoder, pass, batch) {
+  #submitObjects(encoder, pass, batch, hold = false) {
     pass.end();
     if (batch.count) this.device.queue.writeBuffer(batch.buffer, 0, batch.data.buffer, 0,
       (batch.count - 1) * batch.stride + batch.bytes);
     const copies = this.streams.finishCopies();
     const draw = encoder.finish();
     this.device.queue.submit(copies ? [copies, draw] : [draw]);
-    batch.pool.push(batch);
+    if (!hold) batch.pool.push(batch);
   }
 
   #writeFrame(buffer, projection, view, position, width, height, orthographic, near, far, temporal, camera) {
@@ -1784,13 +1796,14 @@ export class WgslWorldRenderer {
       if (plants.length || lists.rigid) {
         items.length = kept;
         const ground = this.groundLast !== false && temporal && !clipDepth && camera.reversedDepth ? takeCoveredGround(items, plants) : null;
-        if (ground) this.#drawItems(ground,scene,camera,target,phase,clipDepth,temporal,{ ahead: true });
+        const paired = this.shareGroundDraws && ground?.every(pairedTile) ? { runs: [] } : null;
+        if (ground) this.#drawItems(ground,scene,camera,target,phase,clipDepth,temporal,{ ahead: true, paired });
         if (items.length) this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,{ clusters: lists.rigid });
         // Only use depth produced by this camera in this frame, before
         // foliage/transparent passes. Hidden clusters reappear on the same frame.
         if (deferred?.length) this.#drawItems(deferred,scene,camera,target,phase,clipDepth,temporal,{ clusters: true, occlusion: items.length > 0 || Boolean(ground) });
         if (plants.length) this.#drawItems(plants,scene,camera,target,phase,clipDepth,temporal,{ plants: true });
-        if (ground) this.#drawItems(ground,scene,camera,target,phase,clipDepth,temporal,{ label: 'ground' });
+        if (ground) this.#drawItems(ground,scene,camera,target,phase,clipDepth,temporal,{ label: 'ground', paired });
         return count;
       }
     }
@@ -1882,12 +1895,38 @@ export class WgslWorldRenderer {
     return items.length;
   }
 
+  // The depth pass has already prepared the objects and validated every
+  // binding. Keep its batch out of the pool until colour is submitted.
+  // Streamed-in tiles without bundles stay in their exact draw positions.
+  #shadeGround(encoder, pass, paired) {
+    const { objects, runs } = paired;
+    let activePipeline, activeMaterial, activeFrame;
+    for (const run of runs) {
+      if (Array.isArray(run)) {
+        pass.executeBundles(run);
+        activePipeline = activeMaterial = activeFrame = null;
+        this.stats.drawn += run.length;
+      } else {
+        const { mesh, layout, entry, pipeline, objectGroup, slot, material } = run;
+        if (!activeFrame) pass.setBindGroup(0, activeFrame = this.frameGroup);
+        if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
+        pass.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
+        if (material !== activeMaterial) pass.setBindGroup(2, activeMaterial = material);
+        this.#bindGeometry(pass, layout, mesh, false, null, entry);
+        this.stats.drawn++;
+      }
+    }
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+    objects.pool.push(objects);
+  }
+
   #drawItems(items, scene, camera, target, phase, clipDepth, temporal,
-    { plants, presorted, clusters, occlusion, ahead, label } = {}) {
+    { plants, presorted, clusters, occlusion, ahead, label, paired } = {}) {
     if (phase === 'transparent') {
       if (!presorted) this.#sortTransparent(items, camera);
     } else if (plants) items.sort(plantOrder);
-    else {
+    else if (!paired || ahead) {
       items.sort((a, b) => a.renderOrder - b.renderOrder);
       if (phase === 'opaque') orderTerrain(items, camera, this.terrainRun ??= []);
     }
@@ -1912,7 +1951,12 @@ export class WgslWorldRenderer {
       depthStencilAttachment: { view: this.#attachmentView(depthTexture), depthLoadOp: 'load', depthStoreOp: 'store' },
     });
     this.passId++;
+    if (paired && !ahead) {
+      this.#shadeGround(encoder, pass, paired);
+      return items.length;
+    }
     const objects = this.#acquireObjects(items.length, temporal);
+    if (paired) paired.objects = objects;
     // Surface bindings use this identity to share camera-dependent uniforms
     // across chunks. A nested draw receives its own identity.
     const passToken = {};
@@ -1922,7 +1966,7 @@ export class WgslWorldRenderer {
     const temporalKinds = temporal?.kinds[phase];
     // Terrain chunks share the material group, pipeline and temporal
     // variant for this pass. Keep per-chunk vertex bindings and history.
-    let gridDraw = null;
+    let gridDraw = null, shadeRun = null, preparedMaterial;
     const slots = phase === 'opaque' && !plants
       && chunkSlots(ahead ? (this.aheadSlots ??= {}) : temporal ? (this.temporalSlots ??= {}) : this, objects, items);
     for (let i = 0; i < items.length; i++) {
@@ -1933,9 +1977,10 @@ export class WgslWorldRenderer {
       const desc = material.userData.wgslWorld, geometry = mesh.geometry;
       if (mesh.userData.voxels || (desc.buffers && !desc.buffers.of(this))) continue;
       // three's per-draw hooks keep driving the uniforms, as on WebGL.
-      if (this.hooks) {
+      if (this.hooks && (!paired || preparedMaterial !== material)) {
         mesh.onBeforeRender?.(this.renderer, scene, camera, geometry, material, group);
         material.onBeforeRender?.(this.renderer, scene, camera, geometry, mesh, group, passToken);
+        preparedMaterial = material;
       }
       const instanced = Boolean(mesh.isInstancedMesh);
       const streamMask = temporal ? temporalStreams(mesh) : 0;
@@ -1970,6 +2015,17 @@ export class WgslWorldRenderer {
           && mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender
           && mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender) {
         const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup, slot, null, ahead);
+        if (paired && own) {
+          const pipeline = desc.distantLand ? this.distantPipeline(own, mesh, camera, desc) : own;
+          const shade = bundle && groundShade(this, entry, objects, pipeline, colorTexture, depthTexture, temporal.formats);
+          if (shade) {
+            if (!shadeRun) paired.runs.push(shadeRun = []);
+            shadeRun.push(shade);
+          } else {
+            shadeRun = null;
+            paired.runs.push({ mesh, layout, entry, objectGroup, slot, pipeline, material: entry.materialGroup });
+          }
+        }
         if (bundle) {
           this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, temporal, camera, slot);
           bundles.push(bundle);
@@ -2013,7 +2069,7 @@ export class WgslWorldRenderer {
       this.stats.drawn++;
     }
     if (bundles.length) pass.executeBundles(bundles);
-    this.#submitObjects(encoder, pass, objects);
+    this.#submitObjects(encoder, pass, objects, paired);
     return items.length;
   }
 }

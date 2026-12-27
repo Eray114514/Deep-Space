@@ -71,28 +71,40 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
     // commands after the same bindings have survived a second draw.
     cache.vertices.length = layout.sources.length;
     Object.assign(cache, { layout, slot, first, second, frame, objects: objectGroup,
-      material: entry.materialGroup, index: indexBuffer, format, start, end, bundle: null });
+      material: entry.materialGroup, index: indexBuffer, format, start, end, bundle: null, shade: null });
     return null;
   }
-  if (!cache.bundle) {
-    // On a cache miss the ordinary indexed draw renders the same tile.
-    // Spread recording bursts across frames, never defer visible work.
-    if (world.recordingsLeft === 0) return null;
-    if (world.recordingsLeft > 0) world.recordingsLeft--;
-    const encoder = world.device.createRenderBundleEncoder({ label: 'wgsl-world.chunk',
-      colorFormats: shadow ? [] : formats ? [color.format, ...formats] : [color.format], depthStencilFormat: depth.format, sampleCount: depth.sampleCount });
-    encoder.setBindGroup(0, frame);
-    encoder.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
-    encoder.setBindGroup(2, entry.materialGroup);
-    for (let i = 0; i < cache.vertices.length; i++) encoder.setVertexBuffer(i, cache.vertices[i]);
-    encoder.setIndexBuffer(indexBuffer, format);
-    encoder.setPipeline(first);
-    encoder.drawIndexed(end - start, 1, start);
-    if (second) {
-      encoder.setPipeline(second);
-      encoder.drawIndexed(end - start, 1, start);
-    }
-    cache.bundle = encoder.finish();
+  return cache.bundle ??= record(world, cache, objects, first, second, color, depth, formats, shadow);
+}
+
+// Called only after this tile's depth bundle has passed every residency,
+// slot and range check. The late colour pass leases those exact bindings.
+export function groundShade(world, entry, objects, pipeline, color, depth, formats) {
+  const cache = entry.aheadChunkCommands;
+  if (cache.shadePipeline !== pipeline) {
+    cache.shade = null;
+    cache.shadePipeline = pipeline;
   }
-  return cache.bundle;
+  return cache.shade ??= record(world, cache, objects, pipeline, null, color, depth, formats, false);
+}
+
+function record(world, cache, objects, first, second, color, depth, formats, shadow) {
+  // On a cache miss the ordinary indexed draw renders the same tile.
+  // Spread recording bursts across frames, never defer visible work.
+  if (world.recordingsLeft === 0) return null;
+  if (world.recordingsLeft > 0) world.recordingsLeft--;
+  const encoder = world.device.createRenderBundleEncoder({ label: 'wgsl-world.chunk',
+    colorFormats: shadow ? [] : formats ? [color.format, ...formats] : [color.format], depthStencilFormat: depth.format, sampleCount: depth.sampleCount });
+  encoder.setBindGroup(0, cache.frame);
+  encoder.setBindGroup(1, cache.objects, objects.offsets, cache.slot, 1);
+  encoder.setBindGroup(2, cache.material);
+  for (let i = 0; i < cache.vertices.length; i++) encoder.setVertexBuffer(i, cache.vertices[i]);
+  encoder.setIndexBuffer(cache.index, cache.format);
+  encoder.setPipeline(first);
+  encoder.drawIndexed(cache.end - cache.start, 1, cache.start);
+  if (second) {
+    encoder.setPipeline(second);
+    encoder.drawIndexed(cache.end - cache.start, 1, cache.start);
+  }
+  return encoder.finish();
 }
