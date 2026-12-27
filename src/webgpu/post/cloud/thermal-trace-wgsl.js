@@ -706,6 +706,10 @@ fn skipAir(t: f32, interval: f32, distance: f32, cell: f32, ceiling: f32, compac
 `;
 
 export function thermalMarchWGSL(deferred, stride) {
+  // Neighbouring density samples in the near volume share the slowly
+  // varying weather, never the erosion or the updraft. Limit the hold
+  // to two percent of a forecast cell on the equator and 128 m.
+  const reuse = stride === 1 ? '0.02 * at' : 'max(0.02 * at, min(128.0, 0.00006 * U.uShellBase))';
   const weatherHere = /* wgsl */`if (fine || abs(at - asked) > 2000.0) {
           chart = forecastUV(q);
           asked = at;
@@ -852,7 +856,7 @@ export function thermalMarchWGSL(deferred, stride) {
       }
       // A cached field carries only the updraft, not its weather. Air too dry
       // for vapourInColumn() to look at does without.
-      if (base > 0.19 && abs(at - held) > select(min(400.0, 0.02 * at), 0.0, fine)) {
+      if (base > 0.19 && abs(at - held) > select(min(400.0, ${reuse}), 0.0, fine)) {
         ${weatherHere}
       }
       var d = vapourInColumn(q, base, filtered, w);

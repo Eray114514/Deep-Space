@@ -7,10 +7,10 @@ const full = {
 };
 const compact = {
   sizes: [128, 128, 112], pitches: [384, 216, 34], fill: 32, solar: 144,
-  relief: 512, shade: 512, forecast: 896, stride: 1.65, packed: true,
+  relief: 512, shade: 512, forecast: 896, stride: 2.1, packed: true,
 };
 
-const high = { ...full, stride: 1.3 };
+const high = { ...full, stride: 1.9 };
 
 export function thermalBudget(steps) {
   return steps <= 80 ? compact : steps < 96 ? high : full;

@@ -77,12 +77,16 @@ import { QUALITY_PROFILES, resolveQualityProfile } from '../src/graphics-setting
 // between adjacent volumes to hide the rolling grid boundary.
 for (const [id, { liteClouds }] of Object.entries(QUALITY_PROFILES)) {
   const { steps } = liteClouds;
+  const pass = Object.assign(Object.create(LiteCloudPassWebGPU.prototype), { ...liteClouds, baseScale: liteClouds.scale });
+  pass.setQuality({ scale: liteClouds.scale * 0.88 });
+  assert.equal(pass.baseScale, liteClouds.scale);
+  assert.equal(pass.scale, liteClouds.scale * 0.88);
   const { sizes, pitches, forecast, packed, stride } = thermalBudget(steps);
   const reach = sizes.map((n, i) => (n / 2 - 20) * pitches[i]);
   assert.ok(reach[0] >= 16000 && reach[1] >= 9000 && reach[2] >= 1200, id);
   assert.ok(forecast % 16 === 0 && forecast * 3 > 2048);
   assert.equal(packed, ['performance', 'balanced'].includes(id));
-  assert.ok(stride >= 1 && stride <= 1.7);
+  assert.ok(stride >= 1 && stride <= 2.1);
   const trace = makeCloudMarchWGSL({ steps, stage: 'trace' });
   assert.ok(trace.includes('fn thermalShape(') && trace.includes('fn clearRun('));
   assert.equal(trace.includes('pack2x16float(a.yz'), packed);

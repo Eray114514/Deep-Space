@@ -458,7 +458,7 @@ export class LiteCloudPassWebGPU {
 
   setQuality({ scale, baseScale, steps } = {}) {
     if (Number.isFinite(scale)) {
-      this.scale = THREE.MathUtils.clamp(scale, 0.2, 1);
+      this.scale = THREE.MathUtils.clamp(scale, 0.16, 1);
       if (this.scale > this.baseScale) this.baseScale = this.scale;
     }
     if (Number.isFinite(baseScale)) this.baseScale = THREE.MathUtils.clamp(baseScale, 0.2, 1);

@@ -5,7 +5,7 @@ export const GRAPHICS_SETTINGS_VERSION = 1;
 
 export const QUALITY_PROFILES = Object.freeze({
   performance: Object.freeze({
-    id: 'performance', liteClouds: Object.freeze({ scale: 0.245, steps: 56, maxPixels: 140000 }), get label() { return t('quality.performance'); }, dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
+    id: 'performance', liteClouds: Object.freeze({ scale: 0.2, steps: 56, maxPixels: 94000 }), get label() { return t('quality.performance'); }, dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
     shadowMap: 1024, shadowDistance: 180,
     sunCascades: Object.freeze({ splits: Object.freeze([32, 720]), resolution: 768, terrainRange: 6000 }),
     indirectLight: Object.freeze({ stride: 0, taps: 0, traceSteps: 0 }),
@@ -17,7 +17,7 @@ export const QUALITY_PROFILES = Object.freeze({
     spaceRadianceResolution: 512, reflectionProbeResolution: 64,
   }),
   balanced: Object.freeze({
-    id: 'balanced', liteClouds: Object.freeze({ scale: 0.305, steps: 80, maxPixels: 244000 }), get label() { return t('quality.balanced'); }, dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
+    id: 'balanced', liteClouds: Object.freeze({ scale: 0.23, steps: 80, maxPixels: 129600 }), get label() { return t('quality.balanced'); }, dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
     shadowMap: 2048, shadowDistance: 350,
     sunCascades: Object.freeze({ splits: Object.freeze([24, 192, 1440]), resolution: 1024, terrainRange: 9000 }),
     indirectLight: Object.freeze({ stride: 3, taps: 5, traceSteps: 32 }),
@@ -29,7 +29,7 @@ export const QUALITY_PROFILES = Object.freeze({
     spaceRadianceResolution: 1024, reflectionProbeResolution: 128,
   }),
   high: Object.freeze({
-    id: 'high', liteClouds: Object.freeze({ scale: 0.395, steps: 88, maxPixels: 508000 }), get label() { return t('quality.high'); }, dprMin: 0.95, dprTarget: 1, dprMax: 1.4,
+    id: 'high', liteClouds: Object.freeze({ scale: 0.304, steps: 88, maxPixels: 259200 }), get label() { return t('quality.high'); }, dprMin: 0.95, dprTarget: 1, dprMax: 1.4,
     shadowMap: 2048, shadowDistance: 500,
     sunCascades: Object.freeze({ close: 3.5, splits: Object.freeze([20, 160, 1920]), resolution: 1280, terrainRange: 10500 }),
     indirectLight: Object.freeze({ stride: 2, taps: 6, traceSteps: 40 }),
