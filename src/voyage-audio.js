@@ -18,19 +18,27 @@ const ease = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t *
 const STRUCK = [[272, .62, 1], [372, .50, .85], [744, .36, .62], [1113, .27, .40], [1743, .19, .22]];
 const HUM = [[100, 4.6, .8], [161, 4.0, .9], [270, 3.3, 1], [442, 2.6, .55], [521, 2.1, .42]];
 
+// What takes time to work out is worked out once and kept for the next voyage.
+const kits = new WeakMap();
+
+// All of this plays on the audio thread, which has a few milliseconds for every
+// block. It lives only as long as it can be heard: a voice left running is paid
+// for until the page is closed, and a slow machine falls silent under it.
 export class VoyageAudio {
   constructor(ctx, out, noise) {
     this.ctx = ctx;
     this.noise = noise;
     this.nodes = [];
-    this.seed = 90210;
+    if (!kits.has(ctx)) kits.set(ctx, { seed: 90210 });
+    this.kit = kits.get(ctx);
     this.nextPass = 0;
-    const gain = this.gain;
+    const { gain } = this, keep = (name, make) => this.kit[name] ??= make();
 
     this.dry = gain(1, out);
     this.room = ctx.createConvolver();
-    this.room.buffer = this.hall(2.8);
-    this.room.connect(gain(.70, out));
+    this.room.buffer = keep('hall', () => this.hall(2.8));
+    this.back = gain(.70, out);
+    this.room.connect(this.back);
     // Everything held goes through one bus, so the breath before the jump is total.
     this.bus = gain(0, this.dry);
     this.bus.connect(gain(.35, this.room));
@@ -64,7 +72,7 @@ export class VoyageAudio {
     this.snapGain = gain(0, this.bus);
     this.snapGain.connect(gain(.8, this.room));
     this.snapTone = this.filter('bandpass', 2300, .7, this.snapGain);
-    this.snap = this.loop(this.crackle(3.7), this.snapTone);
+    this.snap = this.loop(keep('snaps', () => this.crackle(3.7)), this.snapTone);
 
     // Air: one band to each ear, never swelling together.
     this.air = [-.75, .75].map((side, i) => {
@@ -81,31 +89,31 @@ export class VoyageAudio {
     for (const [sway, depth] of [[.17, .20], [.43, .16], [1.13, .10]]) this.osc('sine', sway, gain(depth, this.roarGain.gain));
     // A fine glitter of dust on the skin, far above everything else.
     this.dustGain = gain(0, this.bus);
-    this.dust = [-.8, .8].map((side, i) => this.loop(this.crackle(2.9 + i), this.filter('highpass', 3200, .5, this.pan(side, this.dustGain)), 1.6 + .3 * i));
+    this.dust = [-.8, .8].map((side, i) => this.loop(keep('dust' + i, () => this.crackle(2.9 + i)), this.filter('highpass', 3200, .5, this.pan(side, this.dustGain)), 1.6 + .3 * i));
     this.hissGain = gain(0, this.bus);
     this.loop(noise, this.filter('bandpass', 5200, .6, this.hissGain));
 
     // The fine work at either end is drawn grain by grain, once.
     const { random } = this, span = (a, b) => a * (b / a) ** random();
-    this.spray = this.grains(.5, 560, () => {
+    this.spray = keep('spray', () => this.grains(.5, 560, () => {
       // It opens upwards and is cut off, all inside a tenth of a second.
       const t = random() ** .7;
       return { at: .004 + .092 * t + .05 * random() ** 6, pitch: span(1500 + 1900 * t, 5200 + 8800 * t), fall: span(.0012, .0065), level: (.12 + random() ** 3) * (.25 + .75 * t) };
-    });
+    }));
     let at = .16;
-    this.settle = this.grains(6.2, 150, i => {
+    this.settle = keep('settle', () => this.grains(6.2, 150, i => {
       // Flurries, further and further apart, lower and lower.
       at += (i % 7 ? .004 + .05 * random() ** 2 : .10 + .42 * random()) * (.45 + .28 * at);
       return { at, pitch: span(1700, 9500) * exp(-at * .13), fall: span(.0008, .005), level: random() ** 2.4 * exp(-at * .42) };
-    });
+    }));
     at = .14;
     let tick = 0, note = 0;
-    this.cooling = this.grains(4.6, 230, i => {
+    this.cooling = keep('cooling', () => this.grains(4.6, 230, i => {
       // Each tick is a handful of grains a few milliseconds wide.
       if (i % 5 === 0) { at += (.016 + .16 * random() ** 2) * (1 + .035 * i / 5); tick = (.12 + random() ** 3) * exp(-at * .55); note = span(1100, 4600); }
       return { at: at + .006 * random() ** 2, pitch: note * span(.6, 2.1), fall: span(.0006, .0034), level: tick * (.3 + .7 * random()) };
-    });
-    this.relay = this.grains(.5, 26, i => ({ at: [.002, .071, .205][i % 3] + .010 * random(), pitch: span(700, 4200), fall: span(.0012, .007), level: .3 + .7 * random() }));
+    }));
+    this.relay = keep('relay', () => this.grains(.5, 26, i => ({ at: [.002, .071, .205][i % 3] + .010 * random(), pitch: span(700, 4200), fall: span(.0012, .007), level: .3 + .7 * random() })));
   }
 
   gain = (value, to) => {
@@ -120,6 +128,8 @@ export class VoyageAudio {
     f.type = type;
     f.frequency.value = frequency;
     f.Q.value = q;
+    // Followed sample by sample, a moving filter costs ten times as much.
+    f.frequency.automationRate = 'k-rate';
     f.connect(to);
     return f;
   }
@@ -153,8 +163,8 @@ export class VoyageAudio {
   }
 
   random = () => {
-    this.seed = this.seed * 48271 % 2147483647;
-    return this.seed / 2147483647;
+    this.kit.seed = this.kit.seed * 48271 % 2147483647;
+    return this.kit.seed / 2147483647;
   };
 
   /** Many tiny struck notes laid into one stereo buffer. */
@@ -367,6 +377,7 @@ export class VoyageAudio {
   }
 
   dispose() {
-    for (const node of this.nodes) { try { node.stop(); } catch { /* never started */ } }
+    for (const node of this.nodes) { node.stop(); node.disconnect(); }
+    for (const node of [this.bus, this.dry, this.room, this.back]) node.disconnect();
   }
 }

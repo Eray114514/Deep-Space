@@ -10,6 +10,13 @@ import { VoyageAudio } from './voyage-audio.js';
 import { pad } from './pad-state.js';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
+// The last sound of a voyage has died away this long after it is over, in seconds.
+const VOYAGE_TAIL = 10;
+// A sound card may ask for four times as many samples. Nobody hears them, and
+// everything here would cost four times as much.
+const MAX_SAMPLE_RATE = 48000;
+// How often to ask for the sound back once something has stopped it, in ms.
+const WAKE_EVERY = 1000;
 const flightGain = (atmosphere = 0) => 0.52 + 0.20 * clamp01(atmosphere);
 
 // Deterministic brown-noise and footstep RNG sources: same seed yields
@@ -41,6 +48,7 @@ export class FlightAudio {
     this.started = false;
     this.pendingCues = [];
     this.disposed = false;
+    this.wokenAt = -Infinity;
     this._stepRng = makeRng('audio:footstep:v1');
     this._stepFoot = 0;
     this.forestRng = makeRng('audio:woodland:v1');
@@ -68,7 +76,11 @@ export class FlightAudio {
   build() {
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext) return;
-    const ctx = new AudioContext();
+    let ctx = new AudioContext();
+    if (ctx.sampleRate > MAX_SAMPLE_RATE) {
+      ctx.close();
+      ctx = new AudioContext({ sampleRate: MAX_SAMPLE_RATE });
+    }
     this.ctx = ctx;
 
     this.master = ctx.createGain();
@@ -253,6 +265,9 @@ export class FlightAudio {
     this.riftNoiseGain.gain.value = 0.14;
     this.riftNoise.connect(this.riftNoiseFilter).connect(this.riftNoiseGain).connect(this.riftFilter);
     this.riftNoise.start();
+    // These move all the time, but not from one sample to the next.
+    for (const filter of [this.engineFilter, this.airFilter, this.waterFilter, this.warpFilter,
+      this.chargeFilter, this.riftFilter, this.riftNoiseFilter]) filter.frequency.automationRate = 'k-rate';
   }
 
   tone({ from = 80, to = from, duration = 0.5, gain = 0.12,
@@ -326,6 +341,7 @@ export class FlightAudio {
   }
 
   voyageVoice() {
+    this.voyageHeard = this.ctx.currentTime;
     return this.voyageBed ??= new VoyageAudio(this.ctx, this.master, this.noiseBuffer);
   }
 
@@ -620,10 +636,20 @@ export class FlightAudio {
     }
   }
 
+  /** Unplugged headphones or a sleeping machine stop the context, and nothing starts it again by itself. */
+  wake() {
+    if (!this.started || this.ctx.state === 'running') return;
+    const now = performance.now();
+    if (now - this.wokenAt < WAKE_EVERY) return;
+    this.wokenAt = now;
+    this.ctx.resume().catch(() => {});
+  }
+
   update({ state, speed, atmosphere, boosting, warp, rift = 0, water = 0, underwater = false,
     cockpit = false, canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, gust = .5, jets = null, voyage = null, paused }) {
     if (this.disposed) return;
     if (!this.ready || !this.ctx) return;
+    this.wake();
     const now = this.ctx.currentTime;
     const set = (param, value, tau = 0.08) => param.setTargetAtTime(value, now, tau);
     const flight = state === 'space' || state === 'flyto' || state === 'takeoff'
@@ -646,6 +672,10 @@ export class FlightAudio {
     } else this.jumpWind?.release();
     if (voyage) this.voyageVoice();
     this.voyageBed?.update(voyage, paused);
+    if (this.voyageBed && now - this.voyageHeard > VOYAGE_TAIL) {
+      this.voyageBed.dispose();
+      this.voyageBed = null;
+    }
     set(this.master.gain, active * 0.34, 0.05);
     const driveGain = flightGain(atmosphere);
     const flying = !paused && state === 'space' && !voyage && !jets;

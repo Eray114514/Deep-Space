@@ -110,6 +110,51 @@ try {
     for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return { files, peaks, raw: btoa(raw) };
   }, Boolean(process.argv[2]));
+  // What a voyage leaves on the audio thread is paid for until the page is closed.
+  const voyage = await page.evaluate(async () => {
+    const { FlightAudio } = await import('/src/audio.js');
+    const rate = 24000, ctx = new OfflineAudioContext(2, rate * 14, rate), seen = {};
+    window.AudioContext = function () { return ctx; };
+    const f = new FlightAudio();
+    f.build();
+    f.ready = true;
+    await f.samples.ready;
+    const flight = { state: 'space', speed: 250, atmosphere: 0, warp: 0 };
+    const run = { glow: 1, rush: 1, pace: 1 };
+    const at = (t, fn) => ctx.suspend(t).then(() => { fn(); return ctx.resume(); });
+    const steps = [
+      at(.1, () => { f.update({ ...flight, voyage: run }); f.cue('voyage-enter'); }),
+      at(.6, () => { f.update({ ...flight, voyage: run }); f.cue('voyage-exit'); f.update(flight); seen.first = f.voyageBed; }),
+      at(9, () => { f.update(flight); seen.held = f.voyageBed === seen.first; }),
+      at(11, () => { f.update(flight); seen.gone = f.voyageBed === null; }),
+      at(12.5, () => { f.update({ ...flight, voyage: run }); f.cue('voyage-enter'); seen.again = f.voyageBed !== null && f.voyageBed.spray === seen.first.spray; }),
+    ];
+    const [sound] = await Promise.all([ctx.startRendering(), ...steps]), data = sound.getChannelData(0);
+    const peak = (a, b) => data.subarray(a * rate, b * rate).reduce((p, x) => Math.max(p, Math.abs(x)), 0);
+    return { held: seen.held, gone: seen.gone, again: seen.again, peaks: [peak(.2, 2), peak(10, 10.7), peak(10.7, 12), peak(12.6, 14)] };
+  });
+  assert.deepEqual([voyage.held, voyage.gone, voyage.again], [true, true, true], 'a voyage is heard out, let go and heard again');
+  const [loud, tail, quiet, second] = voyage.peaks;
+  assert.ok(loud > .05 && second > .05 && Math.abs(tail - quiet) < .01, 'letting go cannot be heard: ' + voyage.peaks);
+  // A card at a high rate, and one that has stopped.
+  const card = await page.evaluate(async () => {
+    const { FlightAudio } = await import('/src/audio.js');
+    const made = [];
+    window.AudioContext = class extends OfflineAudioContext {
+      constructor({ sampleRate = 192000 } = {}) { super(2, sampleRate, sampleRate); this.asked = 0; made.push(this); }
+      close() { this.shut = true; }
+      resume() { this.asked++; return Promise.resolve(); }
+    };
+    const f = new FlightAudio(), flight = { state: 'space', speed: 250, atmosphere: 0, warp: 0 };
+    f.build();
+    f.ready = f.started = true;
+    for (let i = 0; i < 3; i++) f.update(flight);
+    const once = f.ctx.asked;
+    f.wokenAt -= 2000;
+    f.update(flight);
+    return { rate: f.ctx.sampleRate, shut: made[0].shut, once, twice: f.ctx.asked };
+  });
+  assert.deepEqual(card, { rate: 48000, shut: true, once: 1, twice: 2 });
   assert.deepEqual(result.files, readdirSync(new URL('../assets/audio/sfx/', import.meta.url))
     .filter(n => /\.(ogg|flac)$/.test(n)).map(n => n.split('.')[0]).sort());
   const [before, tap, rise, held, full, cancelled, mix] = result.peaks;
