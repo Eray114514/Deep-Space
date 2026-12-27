@@ -41,7 +41,8 @@ export class IndirectLight {
     const indoor = this.indoor = cabin || (cameraMode?.endsWith('/cockpit')
       && !cameraMode.startsWith('walk/') && !cameraMode.startsWith('skydive/'));
     let target = suspended ? 0 : indoor ? 1 : t*t*(3-2*t);
-    if (target > 0 && !this.active && ready && !ready()) target = this.fade = 0;
+    // Switched off it never becomes active, and would ask again on every frame.
+    if (target > 0 && this.enabled && !this.active && ready && !ready()) target = this.fade = 0;
     const now = performance.now();
     const step = Math.min(1,(now-(this.lastTime ?? now-300))/220);
     this.fade += Math.sign(target-this.fade)*Math.min(step,Math.abs(target-this.fade));
