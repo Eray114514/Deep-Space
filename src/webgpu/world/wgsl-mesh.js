@@ -148,7 +148,7 @@ import { lightingFormats } from './lighting-surface.js';
 import { previousObject, previousValues } from './temporal-inputs.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
-import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
+import { WorldShadow, ShadowTiles, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
 import { groundView } from './ground-pages.js';
 import { VegetationDraws } from './vegetation-draws.js';
 import { clusterInputs, clusterMode, clusterOcclusion, clusterSources, fixedSources } from '../../geometry-clusters.js';
@@ -301,6 +301,7 @@ export class WgslWorldRenderer {
     this.uploadedUniforms = new WeakMap();
     this.lights = new WorldLights();
     this.shadow = new WorldShadow(device);
+    this.groupShadowTiles = true;
     this.materials = new WeakMap();   // material -> { version, module, layouts, pipelines }
     this.draws = new WeakMap();       // mesh -> per-mesh buffers and bind groups
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
@@ -1564,8 +1565,12 @@ export class WgslWorldRenderer {
         // slices. Each still gets its own visible set and camera matrices.
         // Keep this cache local to the synchronous cascade draw.
         const cascadeDraws = new Map();
+        const tiles = this.groupShadowTiles && lists.shadowCandidates.length >= 32
+          ? (this.shadowTiles || new ShadowTiles()).prepare(lists.shadowCandidates, sun.shadow.cascades.hull) : null;
+        this.shadowTiles = null;
         shadow.drawCascades(sun, sun.shadow.cascades, lists.shadowCandidates,
-          (slice, target, candidates) => this.#renderShadow(scene, camera, slice, target, shadow.size, candidates, cascadeDraws));
+          (slice, target, candidates) => this.#renderShadow(scene, camera, slice, target, shadow.size, candidates, cascadeDraws, tiles));
+        if (tiles) this.shadowTiles = tiles;
       } else if (shadow.count || shadow.incomplete || shadow.light !== sun || shadow.layers !== camera.layers.mask
           || sun.shadow.autoUpdate || sun.shadow.needsUpdate
           || shadow.size[0] !== sun.shadow.mapSize.x || shadow.size[1] !== sun.shadow.mapSize.y) {
@@ -1603,9 +1608,9 @@ export class WgslWorldRenderer {
     this.#bindLights(this.shadow, lights);
   }
 
-  #renderShadow(scene, mainCamera, shadow, target, size, candidates, cascadeDraws = null) {
+  #renderShadow(scene, mainCamera, shadow, target, size, candidates, cascadeDraws = null, tiles = null) {
     shadow.incomplete = false;
-    const casters = shadow.gather(candidates);
+    const casters = shadow.gather(candidates, tiles);
     const camera = shadow.camera;
     this.#writeFrame(this.shadowFrameBuffer, shadow.projection, camera.matrixWorldInverse, camera.position,
       size[0], size[1], true, camera.near, camera.far);

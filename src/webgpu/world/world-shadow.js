@@ -38,6 +38,50 @@ function within(object, root) {
   return false;
 }
 
+// All slices of one view see the same rigid terrain. Group adjacent tiles
+// without sorting them, transform their bounds once, and let a slice reject
+// a whole run before it has to visit any of its meshes. Keep only numbers
+// between views, never references to streamed geometry.
+export class ShadowTiles {
+  constructor() {
+    this.blocks = [];
+    this.spheres = [];
+  }
+
+  prepare(candidates, hull) {
+    this.count = 0;
+    let block;
+    for (let i = 0; i < candidates.length; i++) {
+      const mesh = candidates[i], g = mesh.geometry;
+      if (!g?.isStreamedGrid || !mesh.castShadow || !mesh.frustumCulled ||
+          !g.boundingSphere || mesh.boundingSphere !== undefined || mesh.plantField ||
+          mesh.userData.cascadeCasterMin !== undefined ||
+          mesh.onBeforeShadow !== THREE.Object3D.prototype.onBeforeShadow) continue;
+      const material = mesh.material, desc = material?.userData?.wgslWorld;
+      if (!desc?.terrainCaster || !desc.cascadeInvariant || desc.castShadow === false ||
+          !material.visible || material.isMeshStandardMaterial || (hull && within(mesh, hull))) continue;
+      if (!block || block.end !== i || i - block.start === 16) {
+        block = this.blocks[this.count++] ??= { box: new THREE.Box3() };
+        block.start = i;
+        block.box.makeEmpty();
+      }
+      block.end = i + 1;
+      const sphere = this.spheres[i] ??= new THREE.Sphere();
+      sphere.copy(g.boundingSphere).applyMatrix4(mesh.matrixWorld);
+      block.box.expandByPoint(sphere.center);
+      if (i === block.start) block.radius = sphere.radius;
+      else block.radius = Math.max(block.radius, sphere.radius);
+    }
+    // Pad the broad phase outwards. Borderline tiles always use three's
+    // original sphere test, including the same double precision transform.
+    for (let i = 0; i < this.count; i++) {
+      const block = this.blocks[i];
+      block.box.expandByScalar(block.radius + 1e-4);
+    }
+    return this;
+  }
+}
+
 /** Cull mode of a caster in the shadow pass, from its (three) material sides. */
 export function shadowCullMode(material) {
   const side = material.shadowSide ?? SHADOW_SIDE[material.side ?? THREE.FrontSide];
@@ -95,11 +139,29 @@ class ShadowSlice {
    * Casters for this frame: visible, castShadow, on a main-camera layer (as
    * WebGLShadowMap tests them), WGSL world material, inside the shadow frustum.
    */
-  gather(candidates) {
+  gather(candidates, tiles) {
     const casters = this.casters;
     casters.length = 0;
     this.stats.culled = 0;
-    for (const object of candidates) {
+    let next = 0;
+    let block = tiles?.count ? tiles.blocks[0] : null;
+    for (let i = 0; i < candidates.length;) {
+      if (block && i === block.start) {
+        const { end, box } = block;
+        block = ++next < tiles.count ? tiles.blocks[next] : null;
+        if (this.only) {
+          // The hull is excluded when these runs are built.
+          i = end;
+        } else if (!this.frustum.intersectsBox(box)) {
+          this.stats.culled += end - i;
+          i = end;
+        } else for (; i < end; i++) {
+          if (this.frustum.intersectsSphere(tiles.spheres[i])) casters.push(candidates[i]);
+          else this.stats.culled++;
+        }
+        continue;
+      }
+      const object = candidates[i++];
       if (object.plantField?.shadowCount === 0) continue;
       if (this.skip && within(object, this.skip)) continue;
       if (this.only && !within(object, this.only)) continue;
