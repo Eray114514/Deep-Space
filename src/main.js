@@ -8969,7 +8969,7 @@ function flightEnvironment(helm) {
   const env = pilotEnv, p = nearest;
   if ((env.body?.planet ?? null) !== p) {
     env.body = p ? { planet: p, posUniv: p.posUniv, R: p.R, gas: p.isGasGiant,
-      airHeight: p.atmoMesh ? p.atmoHeight : 0 } : null;
+      airHeight: p.atmoMesh || p.isGasGiant ? p.atmoHeight : 0, seaRadius: p.hasLiquid ? p.seaRadius : -Infinity } : null;
     env.canopy = 0;
     env.forest = null;
   }

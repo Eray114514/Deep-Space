@@ -78,7 +78,7 @@ class Profile {
     this.next = start;
   }
 
-  scan(pilot, ground, horizon, radius, speed) {
+  scan(pilot, ground, horizon, radius, speed, rising) {
     const { spacing, samples } = this;
     const start = pilot.travel + this.start;
     const end = pilot.travel + Math.min(horizon, this.end);
@@ -87,7 +87,9 @@ class Profile {
     while (this.next <= end + spacing) {
       const angle = (this.next - pilot.travel) / radius;
       probe.copy(pilot.up).multiplyScalar(Math.cos(angle)).addScaledVector(pilot.forward, Math.sin(angle));
-      samples.push({ at: this.next, floor: ground(probe) });
+      const surface = ground(probe);
+      const minimum = surface <= pilot.body.seaRadius ? 14 : pilot.canopy;
+      samples.push({ at: this.next, floor: surface, minimum });
       this.next += spacing;
     }
     for (const sample of samples) {
@@ -95,24 +97,27 @@ class Profile {
       if (d > horizon) break;
       // Do not chase short ripples. Start rising before the slope and
       // let the ground fall away gently on the far side.
-      const rise = sample.floor + pilot.clearance - radius;
-      pilot.target = Math.max(pilot.target, sample.floor + pilot.clearance
+      const clearance = Math.max(pilot.clearance, sample.minimum + 6);
+      const rise = sample.floor + clearance - radius;
+      pilot.target = Math.max(pilot.target, sample.floor + clearance
         - Math.max(0, d - speed * 4) * 6 / Math.max(30, speed));
       const room = d - 24 - spacing * .5;
-      if (rise > 3 && room > 0) {
-        const climbTime = rise / 10 + 2;
-        if (room < climbTime * speed) {
-          const crossing = room / climbTime;
-          // Slow only if holding course would violate the safety floor.
-          // Leave room to brake to a complete stop before the cliff.
-          const need = sample.floor + pilot.minimum - radius;
-          if (need > 0) {
-            const brake = Math.sqrt(15 * Math.max(0, room - .9 * speed));
-            pilot.limit = Math.min(pilot.limit, Math.max(crossing, brake));
-            if (room < speed * .65 + speed * speed / 21) {
-              pilot.limit = Math.min(pilot.limit, crossing);
-            }
-          }
+      if (room <= 0 || rise <= 0) continue;
+      // Keep room for a normal stop. An inherited overspeed can leave
+      // less runway than that, especially coming straight out of a dive.
+      const floor = sample.floor + Math.min(sample.minimum + 18, clearance);
+      const runway = Math.max(0, room - speed * .32);
+      const climbTime = (floor - radius) / 10 + 2;
+      if (floor > radius && room < speed * climbTime) {
+        const crossing = room / climbTime;
+        const brake = Math.sqrt(15 * Math.max(0, runway - speed));
+        pilot.limit = Math.min(pilot.limit, Math.max(crossing, brake));
+        const needed = (speed ** 2 - crossing ** 2) / (2 * Math.max(1, runway));
+        if (!rising && (speed > 110 || pilot.emergency) && needed > 11.6 && floor > radius + 10) {
+          pilot.emergency = true;
+          pilot.brake = Math.max(pilot.brake, needed * 1.08);
+          pilot.limit = Math.min(pilot.limit, crossing);
+          pilot.safe = Math.min(pilot.safe, Math.sqrt(crossing ** 2 + 116 * runway));
         }
       }
     }
@@ -133,7 +138,7 @@ export class Autopilot {
   reset() {
     this.body = null;
     this.mode = '';
-    this.stopping = this.rampRequested = false;
+    this.emergency = this.stopping = this.rampRequested = false;
     this.stopRate = this.recovery = 0;
     this.elapsed = this.travel = this.drive = this.lift = 0;
     this.scanTime = this.obstacleTime = 0;
@@ -196,8 +201,8 @@ export class Autopilot {
     this.clearance = 0;
     this.limit = Infinity;
     if (mode === 'cruise' && !body.gas) {
-      this.minimum = Math.max(14, canopy + 9);
-      this.clearance = Math.max(60, radius - ground(this.up), this.minimum + 6);
+      this.canopy = Math.max(14, canopy + 9);
+      this.clearance = Math.max(60, radius - ground(this.up));
       this.profiles = [new Profile(12, 0, 480), new Profile(52, 480, 3000), new Profile(230, 3000, Infinity)];
     }
   }
@@ -238,10 +243,13 @@ export class Autopilot {
     const terrain = cruising && !this.body.gas;
     if (terrain && (this.scanTime -= dt) <= 0) {
       this.scanTime = .18;
-      this.target = ground + this.clearance;
-      this.limit = Infinity;
+      this.canopy = Math.max(14, (env.canopy || 0) + 9);
+      this.minimum = ground <= this.body.seaRadius ? 14 : this.canopy;
+      this.target = ground + Math.max(this.clearance, this.minimum + 6);
+      this.limit = this.safe = Infinity;
+      this.brake = 0;
       const horizon = Math.max(1800, along * 45, along * along / 16 + along * 2);
-      for (const profile of this.profiles) profile.scan(this, env.ground, horizon, radius, Math.max(30, along));
+      for (const profile of this.profiles) profile.scan(this, env.ground, horizon, radius, along, radial > 12);
     }
 
     let targetSpeed = this.stopping ? 0 : Math.min(this.entry, 1500);
@@ -254,25 +262,28 @@ export class Autopilot {
     const vertical = level ? clamp((target - radius) * .25, -12, 12) : 0;
     // A dive can start outside the recoverable envelope. Use up to 70 m/s²
     // before resorting to the last safe descent speed above the keel.
-    const room = radius - ground - (terrain ? this.minimum : 8);
+    const room = radius - ground - (terrain ? Math.min(this.clearance, this.minimum + 10) : 8);
     const pull = radial < -12 ? radial * radial / (2 * Math.max(1, room - 5)) : 0;
     if (Math.abs(radial) > 12) {
       this.recovery = Math.max(this.recovery, pull * 1.32, radial > 0 ? radial * .22 : 0);
     } else this.recovery = 0;
-    const urgent = Math.max(this.recovery, this.stopRate);
+    const urgent = Math.max(this.recovery, this.stopRate, terrain ? this.brake : 0);
     const authority = clamp(Math.max(11 * ease, urgent > 11 ? urgent : 0), 0, 69);
     const lift = clamp((vertical - radial) * 1.6, -authority, authority);
     const power = Math.sqrt(Math.max(0, authority ** 2 - lift ** 2));
     const accel = clamp((targetSpeed - along) * 1.45, -power, power);
     let next = Math.max(0, along + accel * dt);
+    // If even full braking cannot clear the obstacle, contain the inherited
+    // overspeed here, before the swept collision guard has to move the hull.
+    if (terrain) next = Math.min(next, Math.max(targetSpeed, this.safe));
     let climb = radial + lift * dt;
     if (this.stopping && next < .01) next = 0;
     if (level && climb < 0 && Number.isFinite(room)) {
       climb = Math.max(climb, -Math.sqrt(140 * Math.max(0, room - Math.abs(climb) * dt)));
     }
     const distance = (along + next) * dt * .5;
-    this.drive += ((next > 0 ? .09 + .12 * slide(0, 300, next) : 0) + clamp(accel / 35, -.6, .6) - this.drive) * (1 - Math.exp(-3 * dt));
-    this.lift += ((level ? .12 + .52 * (1 - slide(0, 65, next)) + .3 * clamp(lift / 11, -1, 1) : 0) - this.lift) * (1 - Math.exp(-3 * dt));
+    this.drive += ((next > 0 && this.mode !== 'coast' ? .09 + .12 * slide(0, 300, next) : 0) + clamp(accel / 35, -.6, .6) - this.drive) * (1 - Math.exp(-3 * dt));
+    this.lift += ((level && this.mode !== 'orbit' ? .12 + .52 * (1 - slide(0, 65, next)) + .3 * clamp(lift / 11, -1, 1) : 0) - this.lift) * (1 - Math.exp(-3 * dt));
 
     if (!level) {
       if (speed > 0) pos.addScaledVector(vel, distance / speed);
