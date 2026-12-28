@@ -4460,7 +4460,19 @@ const paceLanding = (dt) => landingPace += ((landingHurried ? 2.2 : 1) - landing
 let engineScript = null;
 // The rest of a touchdown once the player has the ship back: (dt) => goes on.
 let landingAfter = null;
-const landingWash = new LandingWash(scene, SHIP_FOREGROUND_LAYER);
+let landingWash = new LandingWash(scene, SHIP_FOREGROUND_LAYER);
+let previousWash = null;
+function beginLandingWash(planet, pad, fwd, options) {
+  // A second call can already be on its way while dust still hangs over
+  // the first pad. Leave that cloud where it is and reuse its slot next time.
+  if (landingWash.active && landingWash.planet === planet && landingWash.padLocal.distanceToSquared(pad) >= 25) {
+    const spare = previousWash ?? new LandingWash(scene, SHIP_FOREGROUND_LAYER);
+    previousWash = landingWash;
+    landingWash = spare;
+    landingWash.stop();
+  }
+  landingWash.begin(planet, pad, fwd, options);
+}
 const washLight = { sun: new THREE.Vector3(), key: new THREE.Color(), sky: new THREE.Color(), bounce: new THREE.Color(), lamp: 0 };
 // The very lights the ground is drawn with, for what drifts over it.
 function outdoorLight() {
@@ -4472,9 +4484,11 @@ function outdoorLight() {
   return washLight;
 }
 function updateLandingWash(dt, inFront) {
-  if (!landingWash.active) return;
+  if (!landingWash.active && !previousWash?.active) return;
   outdoorLight();
-  landingWash.update(dt, engineScript, { nav, ship, light: washLight, inFront });
+  const context = { nav, ship, light: washLight, inFront };
+  previousWash?.update(dt, null, context);
+  landingWash.update(dt, ship.hoverMode ? null : engineScript, context);
 }
 let _landingProbe = null;
 let _landingProbeAt = -1;
@@ -4698,7 +4712,7 @@ function tryLand({ hover = false } = {}) {
     },
     onNoseDown: () => audio.cue('gear-load'),
   });
-  landingWash.begin(planet, padGround, landingFwd, { afloat });
+  beginLandingWash(planet, padGround, landingFwd, { afloat });
 
   const entrySpd = clamp(nav.vel.length(), 45, 220);
   scriptedFlightSpd = entrySpd;
@@ -4961,7 +4975,7 @@ function recallShip() {
     ? vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, { fwd: recallFwd, planet, hull: { at: target.padLocal, turn: target.parkedLocalQuat } })
     : null;
 
-  if (target.mode === 'landed') landingWash.begin(planet, padGround, recallFwd, { afloat: target.afloat });
+  if (target.mode === 'landed') beginLandingWash(planet, padGround, recallFwd, { afloat: target.afloat });
   audio.cue('recall-flyin');
   const { afloat: onWater, mode: how } = target;
   ui.setHint(() => (onWater
@@ -5126,7 +5140,7 @@ function launchParkedShip() {
   }
   landingAfter?.(Infinity); landingAfter = null;
   const fromWater = ship.afloat;
-  if (!highHover) landingWash.begin(planet, launchGround || groundPointUnder(planet, ship.parkedLocal, new THREE.Vector3()), new THREE.Vector3(0, 0, -1).applyQuaternion(ship.parkedLocalQuat), { afloat: fromWater });
+  if (!highHover) beginLandingWash(planet, launchGround || groundPointUnder(planet, ship.parkedLocal, new THREE.Vector3()), new THREE.Vector3(0, 0, -1).applyQuaternion(ship.parkedLocalQuat), { afloat: fromWater });
   const seq = createTakeoffSequence({ planet, ship, shipView, nav });
   seq.step(0);
   takeoffEngineBoost = highHover ? 0 : 0.25;
@@ -8392,7 +8406,8 @@ function updateSurfaceInteraction(dt) {
   surfaceInteraction.update(dt);
   groundTracks.update(dt);
   // (the air along the ground is the same that carries the dust)
-  if (landingWash.active && !landingWash.flow.airless) vegetationDisturbance.wash.blow(landingWash.padLocal, landingWash.flow);
+  const wash = previousWash?.active && previousWash.flow.breeze > landingWash.flow.breeze ? previousWash : landingWash;
+  if (wash.active && !wash.flow.airless) vegetationDisturbance.wash.blow(wash.padLocal, wash.flow);
   vegetationDisturbance.update(dt);
   const p = nearest;
   if (!p || p.isGasGiant || p.type === 'artificialHabitat') {
@@ -10407,7 +10422,7 @@ function updateFrame(rafTs) {
   // still owns this pass; tying it only to ship.foregroundOnly hid all four
   // weapon models after landing.
   // The dust of a landing goes there too, in front of the clouds.
-  const washInFront = (landingWash.active || motorPool?.stirring) && state !== 'space' && (state === 'walk' || !shipView.isCockpit());
+  const washInFront = (landingWash.active || previousWash?.active || motorPool?.stirring) && state !== 'space' && (state === 'walk' || !shipView.isCockpit());
   // Its shadow is on the ground all the same, from low flight on: it must not pop up when a landing starts.
   // So is that of the walker's head, which the eye is inside of.
   shadowOnlyLayers.set(BODY_SHADE_LAYER);

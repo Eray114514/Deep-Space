@@ -15,6 +15,8 @@ const BITS = 320;                        // blades, leaves, grit and drops big e
 // Where the lift nozzles are, in hull space (tools/blender/halcyon/isobath.py).
 const NOZZLES = [[4.05, -1.55, -4.75], [-4.05, -1.55, -4.75], [5.95, -1.43, 5.83], [-5.95, -1.43, 5.83]];
 const JET = 60, SPREAD = 9;              // m/s under the hull, and how soon that fans out
+const VISIBLE = 0.002;                   // same column cutoff as puff() in the shader
+const EJECT = 52;                        // radial speed of fine grains in vacuum, m/s
 
 // needs: m/s of wind that lifts it; gives: how much there is of it; falls: 1/s;
 // rough: lobes against haze; lines: streaks along the ground
@@ -65,13 +67,14 @@ export class WashFlow {
     this.wind = new Float32Array(CELLS); this.loose = new Float32Array(CELLS).fill(1);
     this.next = [0, 1, 2, 3].map(() => new Float32Array(CELLS));
     this.front = 4; this.held = 0; this.total = 0; this.push = 0; this.drift = 0; this.gust = 0;
+    this.peak = 0; this.breeze = 0;
   }
 
   /** `thrust`: 0..1.3 of the weight; `height`: of the hull above the ground. */
-  update(dt, thrust, height) {
+  update(dt, thrust, height, gravity = 9.81) {
     this.push = Math.sqrt(Math.max(0, thrust)) * (this.airless ? smoothstep(WASH_HEIGHT * 1.3, 4, height) : smoothstep(WASH_HEIGHT, 5, height));
     this.held = Math.min(0.1, this.held + dt);
-    while (this.held >= STEP) { this.held -= STEP; this.#step(STEP); }
+    while (this.held >= STEP) { this.held -= STEP; this.#step(STEP, gravity); }
   }
 
   /** The hull sits down on the air under it, which leaves all round at once. */
@@ -86,36 +89,48 @@ export class WashFlow {
     this.gust = 1;
   }
 
-  #step(dt) {
+  #step(dt, gravity) {
     const { mass, high, label, roll, wind, loose, kind, airless, next } = this, [m2, h2, l2, r2] = next, jet = JET * this.push;
     // the head of the jet along the ground runs at about half the wind behind it
     this.front = Math.min(WASH_REACH, this.front + (airless ? 90 : 0.62) * (airless ? this.push : Math.max(jet * SPREAD / (SPREAD + this.front), wind[Math.min(CELLS - 1, Math.floor(this.front / CELL))] * 0.9)) * dt);
     if (this.total < 1e-3 && this.push < 0.02) this.front = 4;
+    this.breeze = 0;
     for (let i = 0; i < CELLS; i++) {
       const r = (i + 0.5) * CELL, steady = airless ? jet * 1.6 : jet * SPREAD / (SPREAD + r) * Math.min(1, (r + 1) / 5);
       const want = steady * (1 - smoothstep(this.front - 5, this.front + 3, r));
       // moving air keeps going after the jets are cut
       wind[i] += (want - wind[i]) * Math.min(1, dt * (want > wind[i] ? 7 : airless ? 6 : 0.62));
+      this.breeze = Math.max(this.breeze, wind[i]);
     }
+    // The rolling head stays aloft while the wall jet feeds it. As the core
+    // loses momentum the column both contracts and sheds its suspended load.
+    const calm = 1 - smoothstep(1, 21, this.breeze);
+    const settling = kind.falls + calm * (1.22 - kind.falls);
     // Where the wind slows the pattern would be pressed into thin curtains: it is
     // always drawn back towards one that moves out as a whole.
     let moved = 0; for (let i = 0; i < CELLS; i++) moved += mass[i] * wind[i];
     this.drift += (this.total > 0.05 ? moved / this.total : 12 * this.push) * dt / 26;
-    this.total = 0;
+    this.total = 0; this.peak = 0;
     for (let i = 0; i < CELLS; i++) {
-      const r = (i + 0.5) * CELL, u = wind[i], from = Math.max(0, r - u * dt), x = from / CELL - 0.5, a = Math.max(0, Math.floor(x)), b = Math.min(CELLS - 1, a + 1), f = clamp(x - a, 0, 1);
+      const r = (i + 0.5) * CELL, u = wind[i], from = Math.max(0, r - (airless ? EJECT : u) * dt), x = from / CELL - 0.5, a = Math.max(0, Math.floor(x)), b = Math.min(CELLS - 1, a + 1), f = clamp(x - a, 0, 1);
       // clean, shallow air comes down in the middle
       const inner = x < 0 ? clamp(from / (0.5 * CELL), 0, 1) : 1, at = (field, fresh = 0) => fresh + (field[a] + (field[b] - field[a]) * f - fresh) * inner;
-      const slows = ((i ? wind[i - 1] : u) - wind[Math.min(CELLS - 1, i + 1)]) / (2 * CELL);
+      const slows = airless ? 0 : ((i ? wind[i - 1] : u) - wind[Math.min(CELLS - 1, i + 1)]) / (2 * CELL);
       // what piles up where the wind slows has nowhere to go but up
       let m = at(mass) * (from / r) * (1 + clamp(slows, -8, 8) * dt), h = at(high, 0.5);
       const gust = Math.max(0, u * u - kind.needs * kind.needs) / 900;
       const taken = Math.min(loose[i] * 0.9, gust * kind.gives * dt * 2.4 * loose[i]) * Math.max(0, 1 - m / 3);
       m += taken; loose[i] = Math.max(0.12, loose[i] - taken * 0.12 / Math.max(0.05, kind.gives));
-      m *= 1 - kind.falls * dt * (airless ? 1 + 9 * Number(u < 20) : 1);
-      if (airless) h = 0.35 + 0.045 * r;
-      else {
-        h += (0.085 * u + clamp(slows, 0, 1) * h + 0.35) * Math.max(0, 1 - h / 13) * dt;
+      if (airless) {
+        // The exhaust lifts grains but cannot brake them. The top of the
+        // sheet follows a free trajectory until it meets the surface.
+        const t = r / EJECT, y = 0.35 + 4 * t - 0.5 * gravity * t * t;
+        m *= smoothstep(0, 0.25, y);
+        h = Math.max(0.15, y);
+      } else {
+        m *= 1 - settling * dt;
+        h += (0.085 * u + clamp(slows, 0, 1) * h + 0.35 * (1 - calm)) * Math.max(0, 1 - h / 13) * dt;
+        h -= Math.max(0, h - 0.6) * calm * 0.35 * dt;
         h += (Math.max(0.6, 0.35 + 0.03 * r) - h) * Math.min(1, dt * (m < 0.004 ? 2 : 0.02));
       }
       m2[i] = m < 1e-5 ? 0 : m; h2[i] = h;
@@ -124,6 +139,7 @@ export class WashFlow {
       l2[i] = drawn + (this.drift - r / 26 - drawn) * Math.min(1, dt * 2.2);
       r2[i] = at(roll) + (0.02 + 0.10 * clamp(slows, 0, 1) + 0.0016 * u) * dt;
       this.total += m2[i];
+      this.peak = Math.max(this.peak, m2[i]);
     }
     this.mass = m2; this.high = h2; this.label = l2; this.roll = r2; this.next = [mass, high, label, roll];
   }
@@ -171,6 +187,11 @@ export class WashBits {
       speed[n * 3] = (x - z * side) / r * v; speed[n * 3 + 1] = v * up + 0.8; speed[n * 3 + 2] = (z + x * side) / r * v;
       turn[k] = this.random() * 6.28; turn[k + 1] = this.random() * 6.28; turn[k + 2] = this.random(); turn[k + 3] = 1;
       age[n] = 0; life[n] = 1 + 2.4 * this.random(); this.next = (n + 1) % BITS;
+      if (airless) {
+        // Follow a speck back down or until it leaves the patch entirely.
+        const vy = speed[n * 3 + 1];
+        life[n] = Math.min((vy + Math.sqrt(vy * vy + 0.1 * gravity)) / gravity, (WASH_REACH * 1.5 - r) / v);
+      }
     }
     this.live = 0;
     const hold = airless ? 0 : gravity / kind.sinks;
@@ -181,11 +202,12 @@ export class WashBits {
       const u = airless ? 0 : wind(r) * Math.exp(-above / (1.2 + 0.09 * r)), drag = Math.min(1, hold * dt), tumble = Math.sin(age[n] * 9 + turn[k + 2] * 40);
       speed[j] += (x / r * u - speed[j]) * drag; speed[j + 2] += (z / r * u - speed[j + 2]) * drag;
       speed[j + 1] += ((u * 0.10 * (1 + tumble)) - speed[j + 1]) * drag - gravity * dt;
-      at[k] += speed[j] * dt; at[k + 1] += speed[j + 1] * dt; at[k + 2] += speed[j + 2] * dt;
+      at[k] += speed[j] * dt; at[k + 1] += (speed[j + 1] + (airless ? 0.5 * gravity * dt : 0)) * dt; at[k + 2] += speed[j + 2] * dt;
+      if (airless && at[k + 1] <= this.ground(at[k], at[k + 2])) { life[n] = 0; at[k + 3] = 0; continue; }
       if (at[k + 1] < floor + 0.03) { at[k + 1] = floor + 0.03; speed[j + 1] = Math.abs(speed[j + 1]) * 0.25; speed[j] *= 0.8; speed[j + 2] *= 0.8; }
       const rate = Math.min(14, Math.hypot(speed[j], speed[j + 1], speed[j + 2])) * dt;
       turn[k] += rate * (0.6 + turn[k + 2]); turn[k + 1] += rate * 0.8;
-      age[n] += dt; turn[k + 3] = Math.min(1, (life[n] - age[n]) * 2.5); this.live++;
+      age[n] += dt; turn[k + 3] = clamp((life[n] - age[n]) * 2.5, 0, 1); this.live++;
     }
   }
 }
@@ -294,7 +316,13 @@ export class LandingWash {
     const standing = script?.touched ? (script.noseDown ? 2 : 1) : 0;
     if (standing > this.standing) flow.slap(standing === 1 ? 1 : 0.7);
     if (script) this.standing = standing;
-    if (dt > 0) { flow.update(dt, script?.lift ?? 0, script?.height ?? 99); this.bits.update(Math.min(dt, 0.05), flow, planet.gravity || 9.8); this.time += dt; }
+    if (dt > 0) {
+      const gravity = planet.gravity || 9.8;
+      flow.update(dt, script?.lift ?? 0, script?.height ?? 99, gravity);
+      const steps = Math.ceil(dt / 0.05);
+      for (let i = 0; i < steps; i++) this.bits.update(dt / steps, flow, gravity);
+      this.time += dt;
+    }
     if (this.row < GRID) this.#survey();
     // the shutters open first; what is left of the thrust dies away with the pumps
     const thrust = (script?.lift ?? 0) * smoothstep(0.55, 1, ship.liftOpen ?? 1);
@@ -303,8 +331,9 @@ export class LandingWash {
     planet.localOffsetToWorld(_v.set(0, 1, 0).applyQuaternion(this.frameLocal), _y);
     planet.localPositionToWorld(this.padLocal, _x).sub(nav.pos);
     this.#stream(ship, this.thrust, _v.copy(ship.group.position).sub(_x).dot(_y) - this.drop, this.time, flow.airless ? 0 : 1, inFront);
-    if (!script && flow.total < 0.03 && this.time > 2) { this.stop(); return; }
-    mesh.visible = flow.total > 0.02; this.pieces.visible = this.bits.live > 0;
+    mesh.visible = flow.peak > VISIBLE; this.pieces.visible = this.bits.live > 0;
+    // The last grains, grass and pump light have separate lifetimes.
+    if (dt > 0 && !script && !mesh.visible && !this.pieces.visible && flow.breeze < 0.4 && !this.lamp.visible && !this.jets.visible) { this.stop(); return; }
     if (!mesh.visible && !this.pieces.visible) return;
     mesh.layers.set(inFront ? this.shipLayer : 0); this.pieces.layers.mask = mesh.layers.mask;
     planet.localPositionToWorld(this.padLocal, mesh.position).sub(nav.pos);
@@ -315,7 +344,7 @@ export class LandingWash {
     this.bitsAt.needsUpdate = this.bitsTurn.needsUpdate = true;
     let tall = 0, far = 6;
     for (let i = 0; i < CELLS; i++) {
-      const m = flow.mass[i]; if (m > 0.002) { tall = Math.max(tall, flow.high[i]); far = (i + 2) * CELL; }
+      const m = flow.mass[i]; if (m > VISIBLE) { tall = Math.max(tall, flow.high[i]); far = (i + 2) * CELL; }
       this.ringData[i * 4] = THREE.DataUtils.toHalfFloat(m); this.ringData[i * 4 + 1] = THREE.DataUtils.toHalfFloat(flow.high[i]);
       this.ringData[i * 4 + 2] = THREE.DataUtils.toHalfFloat(flow.label[i]); this.ringData[i * 4 + 3] = THREE.DataUtils.toHalfFloat(flow.roll[i]);
     }

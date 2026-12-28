@@ -21,7 +21,9 @@ import {
 import { plantSeed, randomLane } from '../src/vegetation/cell-sampling.js';
 import { hullDistance } from '../src/vegetation/ship-hull-shape.js';
 import { BESIDE, HULL_CELL, LEAN_CELL, OPEN, WASH_SIDE, WashField, hullUnderside } from '../src/vegetation/wash-field.js';
-import { WashFlow } from '../src/landing-wash.js';
+import { LandingWash, WashFlow } from '../src/landing-wash.js';
+import { registerWebGPUPort } from '../src/webgpu/registry.js';
+import { setDown, pickUp } from '../src/rover/delivery.js';
 import { galeAt, laidFlat } from '../src/landing-clearing.js';
 
 // The downwash slot is processed separately. Holes cannot renumber the
@@ -392,6 +394,7 @@ for (const [thrust, aside] of [[0, 0], [30, 0], [30, 1.5], [30, 12]]) {
   }
   // it gets up again, all the way, and then costs nothing
   const after = (s) => mean(ring(land(9 + s, 60), 14, 26));
+  assert.ok(mean(ring(land(19, 30, new WashFlow('grass')), 14, 26)) < 0.13, 'the grass stands up as the sheet settles');
   assert.ok(after(3) < 0.4, 'most of the way within three seconds of the jets');
   assert.ok(after(20) < 0.05, 'and stands as it stood');
   const still = land(75, 60);
@@ -442,6 +445,66 @@ for (const [thrust, aside] of [[0, 0], [30, 0], [30, 1.5], [30, 12]]) {
   assert.equal(uDistPos.value[WASH_SLOT].w, 0);
   field.setDownwash(middle, 36, 1); field.update(1 / 60); told();
   assert.equal(uDistPos.value[WASH_SLOT].w, 1, 'a ship that hovers blows as well');
+}
+
+// Wind, cloud, loose pieces and light must all run down, including on slow
+// frames. Stub only the material registrations, so draw visibility is tested.
+{
+  for (const key of ['landing-wash', 'landing-bits', 'lift-jets']) registerWebGPUPort(key, () => {});
+  const wash = new LandingWash(new THREE.Scene(), 1);
+  const pad = new THREE.Vector3(0, 100000, 0), forward = new THREE.Vector3(0, 0, -1);
+  const copy = (p, out) => out.copy(p);
+  const planet = { localOffsetToWorld: copy, localPositionToWorld: copy, height: () => 0,
+    surfaceRadius: () => pad.length(), colorAt: () => {}, atmoDensity: 1, gravity: 9.81 };
+  const ctx = { ship: { group: new THREE.Group() }, nav: { pos: pad }, inFront: true,
+    light: { sun: forward, sky: new THREE.Color(), key: new THREE.Color(), bounce: new THREE.Color(), lamp: 0 } };
+  const off = () => !wash.active && [wash.mesh, wash.pieces, wash.jets, wash.lamp].every(o => !o.visible);
+  const prepare = kind => {
+    wash.begin(planet, pad, forward);
+    wash.flow.reset(kind);
+    wash.bits.reset(kind, 17, () => 0);
+    planet.gravity = kind === 'regolith' ? 1.62 : 9.81;
+  };
+  for (const kind of ['wood', 'grass', 'sand', 'soil', 'rock', 'snow', 'water', 'regolith']) {
+    for (const fps of [10, 60]) {
+      prepare(kind);
+      const dt = 1 / fps, jet = { lift: 1, height: 3 };
+      for (let i = 0; i < fps * 5; i++) wash.update(dt, { ...jet, touched: i >= 4 * fps }, ctx);
+      assert.ok(wash.mesh.visible && wash.jets.visible && wash.bits.live, kind);
+      const flow = wash.flow, before = flow.total;
+      for (let i = 0; i < 50; i++) wash.update(0, null, ctx);
+      assert.equal(flow.total, before, 'a paused world holds its dust');
+      wash.begin(planet, pad, forward);
+      assert.equal(flow.total, before, 'takeoff from the same pad keeps the cloud');
+      for (let i = 0; i < fps; i++) wash.update(dt, jet, ctx);
+      assert.ok(wash.mesh.visible && flow.total > 0.1, 'a fresh burst feeds the flow');
+      const tall = Math.max(...flow.high);
+      for (let i = 1; i <= 10 * fps; i++) {
+        const last = flow.peak;
+        wash.update(dt, null, ctx);
+        if (kind !== 'regolith') {
+          if (i === fps) assert.ok(wash.mesh.visible, 'no cut at engine shutdown');
+          if (!wash.mesh.visible) assert.ok(last < 0.003, 'thins below the visible column threshold');
+          if (i === fps * 6) assert.ok(Math.max(...flow.high) < tall, 'the sheet comes down');
+        } else if (i === fps * 3) assert.ok(!wash.mesh.visible, 'no suspended dust in vacuum');
+      }
+      assert.ok(off(), kind + ' still drawing at ' + fps + ' fps');
+    }
+  }
+  const moon = new WashFlow('regolith');
+  moon.update(1 / 60, 1, 2, 6);
+  assert.ok(moon.high[16] > moon.high[0] && moon.high[16] > moon.high[37], 'ballistic arc');
+  const rest = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
+  for (const move of [setDown, pickUp]) {
+    prepare('soil');
+    let seen = false;
+    for (let i = 0; i < 36 * 30; i++) {
+      const pose = move(i / 30, { rest });
+      wash.update(1 / 30, pose.over ? null : { lift: pose.thrust * 0.2, height: pose.height + 2 }, ctx);
+      seen ||= wash.mesh.visible;
+    }
+    assert.ok(seen && off(), 'the hoist raises dust and leaves a clear pad');
+  }
 }
 
 console.log(`PASS: vegetation disturbance (${SCAR_CAP} scars/planet, ${TOTAL_PERSISTED_SCARS_CAP} global persisted, CPU slope patch; struck trees: time scale, none missed at 12-60 fps, clear of hull and ground, kept and restored, ${STRIKE_ROWS} rows)`);
