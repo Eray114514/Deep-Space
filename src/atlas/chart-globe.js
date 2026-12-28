@@ -3,7 +3,7 @@
 // near a map in relief, that can be read by night too. (The chart draws with WebGL.)
 import * as THREE from 'three';
 
-const SHELL = 1.045, half = (from) => { const to = new Uint16Array(from.length); for (let i = 0; i < to.length; i++) to[i] = THREE.DataUtils.toHalfFloat(Math.max(-60000, Math.min(60000, from[i]))); return to; };
+const SHELL = 1.045, half = (from) => { if (typeof Float16Array === 'function') return new Uint16Array(new Float16Array(from).buffer); const to = new Uint16Array(from.length); for (let i = 0; i < to.length; i++) to[i] = THREE.DataUtils.toHalfFloat(Math.max(-60000, Math.min(60000, from[i]))); return to; };
 const plate = (data, n, format, type, rows = n) => { const t = new THREE.DataTexture(data, n, rows, format, type); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
 const picture = (colour, n, rows) => { const t = plate(new Uint8Array(colour.buffer, colour.byteOffset, colour.length), n, THREE.RGBAFormat, THREE.UnsignedByteType, rows); t.colorSpace = THREE.SRGBColorSpace; return t; };
 const heights = (height, n, rows) => plate(half(height), n, THREE.RedFormat, THREE.HalfFloatType, rows);

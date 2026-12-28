@@ -8,6 +8,7 @@ import { HoloPass } from '/src/atlas/holo-pass.js';
 import { GLOBE, HoloScene, TABLE } from '/src/atlas/holo-scene.js';
 import { WristView } from '/src/atlas/wrist-view.js';
 import { Charts } from '/src/atlas/charts.js';
+import { ChartCard } from '/src/atlas/chart-card.js';
 
 const galaxy = getGalaxyConfig(ACTIVE_GALAXY_ID), catalog = new GalaxyCatalog(galaxy.seed);
 function world(system, bodyId) {
@@ -16,10 +17,11 @@ function world(system, bodyId) {
   const specs = applySystemBodyTuning(sys, tune);
   return new Planet({ ...specs.bodies.find((b) => b.bodyId === bodyId), posUniv: new THREE.Vector3(), tuning: tune(bodyId), deferRoots: true });
 }
-const adapter = await navigator.gpu.requestAdapter(), device = await adapter.requestDevice(), bad = [];
+const adapter = await navigator.gpu.requestAdapter(), l = adapter.limits, bad = [];
+const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: l.maxStorageBufferBindingSize, maxBufferSize: l.maxBufferSize, maxStorageBuffersPerShaderStage: Math.min(10, l.maxStorageBuffersPerShaderStage) } });
 device.addEventListener('uncapturederror', (e) => bad.push(e.error.message));
 const pass = new HoloPass(device); await pass.prewarm();
-const charts = new Charts(), scene = new HoloScene(), view = new WristView(scene), worlds = new Map();
+const charts = new Charts(new URLSearchParams(location.search).get('card') === '0' ? null : new ChartCard(() => device)), scene = new HoloScene(), view = new WristView(scene), worlds = new Map();
 await Promise.all(['500', '600', '700'].map((w) => document.fonts.load(`${w} 40px "Barlow Semi Condensed"`))); await new Promise((r) => setTimeout(r, 300));
 
 const quad = (body) => device.createRenderPipeline({ layout: 'auto', primitive: { topology: 'triangle-list' }, vertex: { module: device.createShaderModule({ code: VS }), entryPoint: 'vs' },
@@ -51,8 +53,8 @@ const vec = (a) => { const l = Math.hypot(...a); return { x: a[0] / l, y: a[1] /
 /** job: { backdrop, w, h, system, body, here, zoom, sun, fov, wrist: [x, y, z], model, hot, pointer, open, survey } */
 window.play = async (job) => {
   const { w = 1920, h = 1080 } = job, key = `${job.system ?? ''}/${job.body ?? 'planet-0'}`, planet = worlds.get(key) ?? worlds.set(key, world(job.system, job.body ?? 'planet-0')).get(key), chart = charts.of(key, planet);
-  const until = async (f, ms = 40000) => { const t = performance.now(); while (!f()) { if (performance.now() - t > ms) throw new Error('waited too long'); await new Promise((r) => setTimeout(r, 30)); } };
-  await until(() => chart.n === 256);
+  const until = async (f, ms = 40000) => { const t = performance.now(); while (!f()) { if (performance.now() - t > ms) throw new Error('waited too long: ' + JSON.stringify({ n: chart.n, asked: chart.asked, plain: chart.plain, sheet: chart.sheet?.n, serial: [chart.sheet?.serial, charts.serial], bad: bad.slice(0, 2).map((b) => b.slice(0, 500)) })); await new Promise((r) => setTimeout(r, 30)); } };
+  await until(() => chart.n >= 256);
   scene.zoom = job.zoom ?? 1; scene.here = vec(job.here ?? [0.3, -0.5, 0.8]); scene.sun = vec(job.sun ?? [0.3, 0.2, 0.9]); scene.radius = planet.R; scene.highest = chart.highest; scene.sea = !!planet.hasLiquid; scene.floor = scene.sea ? 0 : chart.lowest; scene.seconds = job.seconds ?? 1.2; scene.chart = chart;
   Object.assign(scene, job.scene ?? {});
   if (scene.zoom > 1.6) { const span = 2.6 * TABLE / (GLOBE * scene.zoom); charts.look(chart, scene.here, Math.min(1.4, span)); await until(() => chart.sheet?.n >= 448 && chart.sheet.serial === charts.serial); scene.sheet = chart.sheet; scene.summit = chart.sheet.highest; scene.floor = Math.max(scene.sea ? 0 : -1e9, chart.sheet.lowest); scene.sheetShare = 1; scene.summit = chart.sheet.highest; } else { scene.sheet = null; scene.sheetShare = scene.summit = 0; }

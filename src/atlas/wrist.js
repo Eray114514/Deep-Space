@@ -223,7 +223,7 @@ export class WristMap {
     if (this.open && this.zoom > 1.6 && !this.held && (this.still > 0.18 || this.going || this.settled > 0.1 && this.zoom !== scene.zoom)) {
       const k = scene.zoom / this.zoom, { about } = this, to = this.going ? { ...this.going } : { x, y, z };
       if (about && !this.going) { for (const c of ['x', 'y', 'z']) to[c] = about[c] + (to[c] - about[c]) * k; const l = hypot(to.x, to.y, to.z); for (const c of ['x', 'y', 'z']) to[c] /= l; }
-      this.charts.look(chart, to, min(1.2, 2 * asin(min(1, TABLE / (GLOBE * this.zoom)))), [48, 112, 224, 448]);
+      this.charts.look(chart, to, min(1.2, 2 * asin(min(1, TABLE / (GLOBE * this.zoom)))), [48, 112, 224, 448], { wide: 1536 });
     }
     const sheet = scene.zoom > 1.4 && chart.sheet?.tall === 1 ? chart.sheet : null; if (sheet && scene.sheet !== sheet) { if (scene.sheet?.centre !== sheet.centre) scene.sheetShare = 0; scene.sheet = sheet; }
     scene.sheetShare = sheet ? ease(scene.sheetShare, 1, 7, dt) : ease(scene.sheetShare, 0, 14, dt);

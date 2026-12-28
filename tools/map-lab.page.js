@@ -4,15 +4,18 @@ import { Universe } from '/src/galaxy.js';
 import { StarMap } from '/src/starmap.js';
 import { ACTIVE_GALAXY_ID, getGalaxyConfig, resolveBodyTuning } from '/src/world-config.js';
 import { Charts } from '/src/atlas/charts.js';
+import { ChartCard } from '/src/atlas/chart-card.js';
 import { Places } from '/src/atlas/places.js';
 import { SystemWorlds } from '/src/atlas/system-worlds.js';
 
 const galaxy = getGalaxyConfig(ACTIVE_GALAXY_ID), query = new URLSearchParams(location.search);
 const tuning = (systemId, bodyId) => resolveBodyTuning({ galaxyId: galaxy.id, seed: galaxy.seed, systemId, bodyId });
 const universe = new Universe(galaxy.seed, new THREE.Scene(), { galaxyId: galaxy.id, blackHoleSystem: galaxy.blackHoleSystem, bodyTuning: tuning, deferSecondaryHomeBodies: true });
+const adapter = query.get('card') === '0' ? null : await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }), l = adapter?.limits;
+const device = await adapter?.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: l.maxStorageBufferBindingSize, maxBufferSize: l.maxBufferSize, maxStorageBuffersPerShaderStage: Math.min(10, l.maxStorageBuffersPerShaderStage) } });
 const kept = new Map(), store = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
 universe.system.ports = [{ site: { id: 'a', name: '天阙港', type: 'orbital-port', altitude: 420000 }, planet: { name: '瑞亚星' }, bay: { id: 'A-07' } }, { site: { id: 'b', name: '镇海船坞', type: 'orbital-yard', altitude: 300000 }, planet: { name: '居里星' }, bay: { id: 'B-02' } }];
-const lab = window.lab = { hours: 6, state: query.get('state') ?? 'space', here: null, universe, bound: null, places: new Places(store), charts: new Charts() };
+const lab = window.lab = { hours: 6, state: query.get('state') ?? 'space', here: null, universe, bound: null, places: new Places(store), charts: new Charts(device ? new ChartCard(() => device) : null) };
 lab.map = new StarMap({
   getUniverse: () => universe, getNav: () => ({ pos: universe.homeStar.pos.clone(), vel: new THREE.Vector3() }), getSeed: () => galaxy.seed, getState: () => lab.state, getTime: () => lab.hours,
   onRequestClose() {}, onWarpTarget: (star, bodyId, destination) => { lab.bound = { star: star.id, bodyId, destination }; }, onPortTarget() {}, onClearCourse() {},

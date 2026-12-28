@@ -97,7 +97,7 @@ export class HoloPass {
     if (chart?.faces && this.maps.serial !== chart.serial) {
       this.#cube(chart.n); chart.faces.forEach((face, i) => this.#fill(this.cube, i, face)); this.maps.serial = chart.serial;
     }
-    if (sheet && this.maps.sheet !== sheet.serial) { this.#sheet(sheet.n); this.#fill(this.fine, 0, sheet); this.maps.sheet = sheet.serial; }
+    if (sheet && this.maps.sheet !== sheet.stamp) { this.#sheet(sheet.n); this.#fill(this.fine, 0, sheet); this.maps.sheet = sheet.stamp; }
     if (ink && this.inkSerial !== inkSerial) {
       if (this.ink.width !== ink.width || this.ink.height !== ink.height) {
         this.ink.destroy(); this.groups = null; this.inkSerial = -1;

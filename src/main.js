@@ -103,6 +103,7 @@ import { ShipRadioUI } from './radio-ui.js';
 import { StarMap } from './starmap.js';
 import { WalkHud } from './walk-hud.js';
 import { WristInGame } from './atlas/in-game.js';
+import { ChartCard } from './atlas/chart-card.js';
 import { Charts } from './atlas/charts.js';
 import { Places } from './atlas/places.js';
 import { SystemWorlds } from './atlas/system-worlds.js';
@@ -2766,7 +2767,7 @@ ui.setGraphicsSettings(graphicsSettings, QUALITY_PROFILE, {
   recommendedQuality: RECOMMENDED_QUALITY,
 });
 // The maps of worlds and the marks on them: one set, for the star map and for the wrist.
-const worldCharts = new Charts(), worldPlaces = new Places();
+const worldCharts = new Charts(new ChartCard(() => renderer.backend?.device ?? null)), worldPlaces = new Places();
 starMap = new StarMap({
   getUniverse: () => universe,
   getNav: () => nav,

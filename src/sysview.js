@@ -1224,7 +1224,8 @@ export class SystemView {
         // a sheet as wide as the view and lying as it does
         const e = this.camera.matrixWorld.elements, turn = record.mesh.getWorldQuaternion(_turned).invert(), way = (i) => new THREE.Vector3(e[i], e[i + 1], e[i + 2]).applyQuaternion(turn), aspect = Math.max(1, this.camera.aspect);
         const wide = 2.06 * aspect * Math.tan(CHART_FOV * Math.PI / 360) * (this.cameraDistance / record.radius - 1);
-        this.charts.look(chart, way(8), THREE.MathUtils.clamp(wide, 0.03, 1.1), [128, 288, 576, 896], { tall: THREE.MathUtils.clamp(1.3 / aspect, 0.5, 1), frame: { east: way(0), north: way(4) } });
+        this.charts.look(chart, way(8), THREE.MathUtils.clamp(wide, 0.03, 1.1), [128, 288, 576, 896], { tall: THREE.MathUtils.clamp(1.3 / aspect, 0.5, 1), frame: { east: way(0), north: way(4) },
+          wide: THREE.MathUtils.clamp(1.15 * this.viewport.x * this.renderer.getPixelRatio(), 1024, 3072) });
       }
       record.globe.frame(chart, record.mesh, { near, clouds: (record.mesh.material.userData.clouds ?? 0) * (1 - THREE.MathUtils.smoothstep(share, 0.34, 0.75)) * (chosen ? 0.8 : 1),
         camera: this.camera, pixel: 2 * Math.tan(CHART_FOV * Math.PI / 360) / (this.viewport.y * this.renderer.getPixelRatio()) }, dt);
