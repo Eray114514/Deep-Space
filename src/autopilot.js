@@ -133,7 +133,7 @@ export class Autopilot {
   reset() {
     this.body = null;
     this.mode = '';
-    this.stopping = false;
+    this.stopping = this.rampRequested = false;
     this.stopRate = this.recovery = 0;
     this.elapsed = this.travel = this.drive = this.lift = 0;
     this.scanTime = this.obstacleTime = 0;
@@ -145,6 +145,15 @@ export class Autopilot {
     this.entry = helm.vel.length();
     this.stopping = this.entry < 12 && !environment.field;
     this.select(helm, environment);
+  }
+
+  requestRamp() {
+    this.stopping = this.rampRequested = true;
+  }
+
+  rampReady(helm, fieldSpeed) {
+    return this.rampRequested && this.mode === 'hover' && !fieldSpeed && helm.vel.lengthSq() < .0025
+      && (!this.near || helm.quat.angleTo(this.attitude) < .003);
   }
 
   rotate(dq) {

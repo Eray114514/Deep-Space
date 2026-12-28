@@ -1017,6 +1017,7 @@ export default {
     'hint.landing': 'Auto landing…',
     'hint.walk': '<b>WASD</b> Move · <b>Space</b> Jump, again or hold in the air for jets · <b>WHEEL</b> Zoom · <b>G</b> Draw / Holster weapon',
     'hint.swim': '<b>WASD</b> Swim · <b>Shift</b> Front crawl',
+    'pilot.ramp': 'Slowing to a hover before opening the ramp',
     'pilot.hover': 'Autopilot · Holding position',
     'pilot.cruise': 'Autopilot · Level cruise {speed} m/s',
     'pilot.orbit': 'Autopilot · Orbiting {speed} m/s',

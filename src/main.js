@@ -2640,7 +2640,8 @@ window.addEventListener('keydown', (e) => {
     } else if (state === 'landed' && shipView.seatT >= 1) {
       if (shipView.standUp(nav, { landed: true })) setState('shipwalk');
     } else if (state === 'shipwalk') {
-      shipView.interact(nav);
+      if (shipView.helm && shipView.walkPos.z > ship.def.dims.rampControlZ) requestCabinRamp();
+      else shipView.interact(nav);
     } else if (state === 'skydive') {
       skydiveCtl.deployParachute({ automatic: false });
     } else if (state === 'walk' && isNearExteriorRamp()) {
@@ -2652,7 +2653,7 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyE' && !paused) {
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp(departure.bodyPos);
     else if (state === 'walk' && !motorPool?.aboard && isNearExteriorRamp()) shipView.toggleRamp();
-    else if (state === 'shipwalk' && shipView.walkPos.z > ship.def.dims.rampControlZ) shipView.toggleRamp();
+    else if (state === 'shipwalk' && shipView.walkPos.z > ship.def.dims.rampControlZ) requestCabinRamp();
   }
   if (!e.repeat && e.code === 'KeyT' && state === 'walk') recallShip();
   if (!e.repeat && e.code === 'KeyP') {
@@ -4155,12 +4156,7 @@ function setState(s, keepView = false) {
   }
   if (s !== 'landing' && s !== 'takeoff' && !recallInFlight) engineScript = null;
   standAfterPulse = false;
-  if (s !== 'shipwalk') {
-    shipView.helm = null;
-    autopilot.reset();
-    pilotEnv.body = pilotEnv.forest = null;
-    pilotEnv.obstacles.length = 0;
-  }
+  if (s !== 'shipwalk') releaseHelm();
   if (s !== 'shipwalk' && shipView.shipwalk) {
     shipView.shipwalk = false;
     shipView.seatT = 1;
@@ -4463,12 +4459,46 @@ function parkShipNear(planet, landDir) {
 
 const LANDING_CLEARANCE_METERS = 420;
 
-function canStartJumpHover() {
-  if (state !== 'space' || !nearest || nearest.isGasGiant || nearest.landable === false
+function canStartJumpHover(helm = null) {
+  if ((!helm && state !== 'space') || !nearest || nearest.isGasGiant || nearest.landable === false
     || pulseBurst || riftRoute || starMap?.isOpen) return false;
-  const agl = landingClearanceMeters(nearest);
-  const datum = nav.pos.distanceTo(nearest.posUniv) - nearest.R;
+  const eye = helm?.pos ?? nav.pos;
+  const agl = landingClearanceMeters(nearest, eye);
+  const datum = eye.distanceTo(nearest.posUniv) - nearest.R;
   return agl >= 45 && (agl < LANDING_CLEARANCE_METERS || datum < nearest.atmoHeight);
+}
+
+function requestCabinRamp() {
+  if (!shipView.helm || shipView.rampTarget > .5) return shipView.toggleRamp();
+  if (shipView.seatT < 1 || autopilot.rampRequested) return;
+  autopilot.requestRamp();
+  ui.setHint(() => t('pilot.ramp'), false);
+  lastPilotMode = 'stopping';
+}
+
+function lowerRampAtRest(helm) {
+  if (!autopilot.rampReady(helm, spaceCtl.fieldSpeed)) return;
+  autopilot.rampRequested = false;
+  if (canStartJumpHover(helm)) {
+    // Freeze the existing hull transform in the body's frame. Replaying a
+    // landing camera here would move the walker back to the pilot's seat.
+    shipView.syncAnchor(nav);
+    const { anchorPos, anchorQuat } = shipView;
+    ship.orbitalStandby = recallInFlight = false;
+    ship.hoverMode = 'high';
+    ship.gearOffsets = [0, 0, 0];
+    clearShipAfloat();
+    ship.parkedPlanet = nearest;
+    ship.parkedLocal = nearest.worldPositionToLocal(anchorPos, new THREE.Vector3());
+    ship.parkedLocalQuat = nearest.frameOrientation.clone().invert().multiply(anchorQuat);
+    ship.setParked(anchorPos, anchorQuat);
+    ship.finishLanding();
+    releaseHelm();
+    nav.vel.setScalar(0);
+    spaceCtl.clearTransientInput();
+    ui.setHint(() => t('pilot.hover') + t('hint.rampJump'), false);
+  }
+  shipView.toggleRamp();
 }
 
 function hasDiveableOcean(planet) {
@@ -8980,6 +9010,13 @@ function pilotHint(keys) {
   return () => t(`pilot.${mode}`, { speed }) + (keys ? ' · ' + keys() : '');
 }
 
+function releaseHelm() {
+  shipView.helm = null;
+  autopilot.reset();
+  pilotEnv.body = pilotEnv.forest = null;
+  pilotEnv.obstacles.length = 0;
+}
+
 function leaveHelm() {
   standAfterPulse = false;
   if (!shipView.standUp(nav)) return;
@@ -9009,7 +9046,8 @@ function flyUnattended(dt, helm) {
   guardFlight(helm, dt, port, range, false, false);
   spaceCtl.throttleInput = autopilot.drive;
   spaceCtl.liftInput = autopilot.lift;
-  if (pilotMode() !== lastPilotMode) ui.setHint(pilotHint(), false);
+  if (autopilot.rampRequested) lowerRampAtRest(helm);
+  else if (pilotMode() !== lastPilotMode) ui.setHint(pilotHint(), false);
 }
 
 function followFlightFrame(pose, encounter) {

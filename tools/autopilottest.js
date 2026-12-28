@@ -203,3 +203,17 @@ for (const kind of ['station', 'star', 'black hole', 'ring', 'coplanar ring']) {
   delete globalThis.document;
   console.log('PASS seat transfers, field release, ground, afloat and high hover');
 }
+
+{
+  const pilot = new Autopilot(), helm = pose(600, 60);
+  const env = { body: world(), altitude: 600, ground: groundAt(flat) };
+  pilot.engage(helm, env);
+  pilot.requestRamp();
+  for (let frame = 0; frame < 1200 && !pilot.rampReady(helm, 0); frame++) {
+    pilot.update(helm, env, 1 / 60);
+    assert.ok(!pilot.rampReady(helm, 100));
+    if (frame < 300) assert.ok(!pilot.rampReady(helm, 0));
+  }
+  assert.ok(pilot.rampReady(helm, 0));
+  assert.ok(helm.vel.length() < .05);
+}

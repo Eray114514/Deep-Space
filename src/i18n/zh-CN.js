@@ -1017,6 +1017,7 @@ export default {
     'hint.landing': '自动着陆程序中…',
     'hint.walk': '<b>WASD</b> 移动 · <b>Space</b> 跳跃，空中再按或长按喷射升空 · <b>滚轮</b> 缩放视野 · <b>G</b> 取出 / 收起武器',
     'hint.swim': '<b>WASD</b> 游泳 · <b>Shift</b> 自由泳加速',
+    'pilot.ramp': '正在减速，悬停后开启尾舱门',
     'pilot.hover': '自动驾驶 · 悬停',
     'pilot.cruise': '自动驾驶 · 定高巡航 {speed} m/s',
     'pilot.orbit': '自动驾驶 · 环绕 {speed} m/s',
