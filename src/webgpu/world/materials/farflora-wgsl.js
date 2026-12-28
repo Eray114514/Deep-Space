@@ -1428,7 +1428,7 @@ ${gives ? '  if (2.0 < ' + LEAF_SLICE + '.0 * frame.projectionMatrix[0][0] && ca
   // Wood is solid; a leaf card is cut to its picture. A crown is not a lid:
   // here and there the sun comes down through it, in shafts a stride wide
   // that fall as flecks on the floor of a wood whose crowns have closed.
-  let alpha = leafTexel(in.vMapUv).a;
+  let alpha = leafTexel(in.vMapUv, 1e3).a;
   if (in.vMapUv.x >= 0.0 && (alpha < U.alphaTest || barkNoise(in.vGap) > ${SUN_GAP})) { discard; }
   if (in.vCut.x < 1.0 && tornOff(in.vCut.x, in.vCut.y)) { discard; }
 }
@@ -1469,13 +1469,14 @@ ${MAP_SHADE_WGSL}${LIGHT_WGSL}
 ${DITHER_WGSL}
 // The sprig's own picture. Until that has come the coarse one that does duty
 // for it is drawn out smooth and frayed into something the size of leaves.
+// Up close that is a whirl of green with torn rims, and there it is left out.
 @diagnostic(off, derivative_uniformity)
-fn leafTexel(uv: vec2f) -> vec4f {
+fn leafTexel(uv: vec2f, away: f32) -> vec4f {
   if (U.uLeafWait > 0.5) {
     let rough = textureSampleLevel(mapTex, mapSampler, uv, ${STAND_IN_LEVEL}.0);
     let texel = uv * vec2f(${ATLAS_SIZE}.0, ${ATLAS_TALL}.0); let at = texel / 30.0 + 11.0 * barkNoise(texel / 90.0);
     let fray = barkNoise(at) * 0.65 + barkNoise(at * 2.3) * 0.35;
-    return vec4f(rough.rgb * (0.62 + 0.76 * fray), rough.a * smoothstep(0.24, 0.56, fray + 0.3 * rough.a));
+    return vec4f(rough.rgb * (0.62 + 0.76 * fray), rough.a * smoothstep(0.24, 0.56, fray + 0.3 * rough.a) * smoothstep(4.0, 8.0, away));
   }
   return textureSample(mapTex, mapSampler, uv);
 }
@@ -1602,7 +1603,7 @@ fn leafCoverage(alpha: f32, dist: f32, edge: f32) {
   treeCoverage(in.position, in.fade);
   if ((in.cut < 1.0 && tornOff(in.cut, in.tree.x)) || inCab(in.place)) { discard; }
   if (in.tree.x >= 0.0) {
-    leafCoverage(U.opacity * leafTexel(sprig.xy).a * sprig.z, in.distanceToEye, edge);
+    leafCoverage(U.opacity * leafTexel(sprig.xy, length(in.place)).a * sprig.z, in.distanceToEye, edge);
   }${tier.name === 'near' ? ` else {
     let close = select(barkClose(in.distanceToEye), 0.0, U.uTreeCane > 0.0);
     if (close > 0.0 && in.tree.x >= TORN && (!frontFacing || in.cut > 6.0)) {
@@ -1655,7 +1656,7 @@ ${tier.name === 'near' ? `    // Derivatives must be taken before the alpha test
     let py = dpdy(geometryPosition);
     let close = 1.0 - smoothstep(8.0, 29.0, length(geometryPosition));
     let focus = close * (1.0 - smoothstep(0.005, 0.023, max(length(dx), length(dy))));` : ''}
-    diffuseColor *= leafTexel(sprig.xy);
+    diffuseColor *= leafTexel(sprig.xy, length(in.vViewPosition));
     diffuseColor *= vec4f(in.vColor, sprig.z);
     diffuseColor = vec4f(diffuseColor.rgb * ownTone(in.vTreeSeed), diffuseColor.a);
     leafCoverage(diffuseColor.a, in.vTreeDist, edge);

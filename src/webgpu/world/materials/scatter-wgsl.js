@@ -384,7 +384,7 @@ ${sprig ? '  if (crushed || (2.0 < U.uLeafReach.y * frame.projectionMatrix[0][0]
 
 @fragment fn fs_shadow(in: ShadowVOut) {
   var diffuseColor = vec4f(1.0);
-  let sampledDiffuseColor = ${sprig ? 'sprigTexel' : 'textureSample'}(${sprig ? '' : 'mapTex, mapSampler, '}in.vMapUv);
+  let sampledDiffuseColor = ${sprig ? 'sprigTexel(in.vMapUv, 1e3)' : 'textureSample(mapTex, mapSampler, in.vMapUv)'};
   diffuseColor *= sampledDiffuseColor;
   if (diffuseColor.a < U.alphaTest) { discard; }
 }
@@ -567,11 +567,11 @@ fn sprigNoise(p: vec2f) -> f32 {
   let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
   return mix(mix(scatterGrain(i), scatterGrain(i + vec2f(1.0, 0.0)), u.x), mix(scatterGrain(i + vec2f(0.0, 1.0)), scatterGrain(i + vec2f(1.0, 1.0)), u.x), u.y);
 }
-fn sprigTexel(uv: vec2f) -> vec4f {
+fn sprigTexel(uv: vec2f, away: f32) -> vec4f {
   if (U.uLeafWait > 0.5) {
     let rough = textureSampleLevel(mapTex, mapSampler, uv, ${STAND_IN_LEVEL}.0);
     let fray = sprigNoise(uv * 137.0) * 0.65 + sprigNoise(uv * 311.0) * 0.35;
-    return vec4f(rough.rgb * (0.62 + 0.76 * fray), rough.a * smoothstep(0.24, 0.56, fray + 0.3 * rough.a));
+    return vec4f(rough.rgb * (0.62 + 0.76 * fray), rough.a * smoothstep(0.24, 0.56, fray + 0.3 * rough.a) * smoothstep(2.0, 4.0, away));
   }
   return textureSample(mapTex, mapSampler, uv);
 }
@@ -593,7 +593,7 @@ ${hand === 1 ? '' : /* wgsl */`  if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
-${card ? `  ${sprig ? 'var' : 'let'} sampledDiffuseColor = ${sprig ? 'sprigTexel(' : 'textureSample(mapTex, mapSampler, '}in.vMapUv);
+${card ? `  ${sprig ? 'var' : 'let'} sampledDiffuseColor = ${sprig ? 'sprigTexel(in.vMapUv, length(in.vViewPosition))' : 'textureSample(mapTex, mapSampler, in.vMapUv)'};
   ${sprig ? 'let reed = reedOf(in.vMapUv, 0.5 * vec2f(sprigX.x, sprigY.x), vec2f(sprigX.y, sprigY.y), sampledDiffuseColor, diffuseColor.rgb * in.vColor.rgb);\n  sampledDiffuseColor = reed.texel;\n  let great = greatLeafOf(in.vMapUv, 0.5 * vec2f(sprigX.x, sprigY.x), vec2f(sprigX.y, sprigY.y), diffuseColor.rgb * in.vColor.rgb, select(1.0, 0.0, dot(in.vNormal, in.vViewPosition) > 0.0));\n  if (great.free < 0.0) { discard; }\n  if (great.kind >= 0) { sampledDiffuseColor = vec4f(great.texel, 1.0); }\n  ' : ''}diffuseColor *= vec4f(mix(sampledDiffuseColor.rgb, U.uTuftFill.rgb, U.uTuftFill.a), sampledDiffuseColor.a);${sprig || fern ? '' : `
   // A white petal stands so far above the leaves round it that the film would keep nothing of it but its
   // outline: its folds and veins are drawn deeper, the more so where it is pressed to its stalk.
