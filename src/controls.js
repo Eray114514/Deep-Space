@@ -476,8 +476,7 @@ export class SpaceControls {
 
   // G bends the path through space without storing that extra speed
   // in the hull. Shutdown leaves the pilot's mechanical velocity intact.
-  updateField(dt) {
-    const { nav } = this;
+  updateField(dt, nav = this.nav) {
     const prev = this.fieldSpeed;
     if (this.cruise && this.charge >= 1) {
       const closing = -this.fieldAxis.dot(this.surfaceUp);
@@ -520,11 +519,20 @@ export class SpaceControls {
       }
     }
     const air = this.atmosphereFactor * this.density;
-    const speed = this.speed;
+    const speed = nav === this.nav ? this.speed
+      : this._travelVelocity.copy(nav.vel).addScaledVector(this.fieldAxis, this.fieldSpeed).length();
     const heat = smoothstep(.01, .38, air) * smoothstep(1550, 4700, speed);
     this.heat += (heat - this.heat) * (1 - Math.exp(-dt * 2.2));
     this.vapour = smoothstep(.25, .85, air) * smoothstep(350, 1150, speed) * (1 - this.heat);
     this.fieldLoad = smoothstep(0, 9500, this.fieldSpeed);
+  }
+
+  releaseToAutopilot() {
+    this.clearTransientInput(true);
+    this.cruise = this.braking = this.boosting = false;
+    this.charge = this.wheelImpulse = 0;
+    if (this.fieldTime) this.exitBrake = this.fieldSpeed / DRIVE.releaseTime;
+    this.fieldTime = 0;
   }
 
   startVoyage(voyage) {

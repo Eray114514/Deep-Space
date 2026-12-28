@@ -5,7 +5,9 @@ import { selectStellarOccluders, SOFT_SHADE } from './stellar-occlusion.js';
 // from interstellar space down to boot level), and the ambience pass
 // (atmosphere, fog, day/night, star dimming).
 
-import { followBody } from './autopilot.js';
+import { Autopilot, followBody } from './autopilot.js';
+import { tallestForm } from './vegetation/tree-form.js';
+import { pickedKind } from './vegetation/tree-lanes.js';
 import * as THREE from 'three';
 import { geometryPages } from './geometry-pages.js';
 import { StarSystem, Universe } from './galaxy.js';
@@ -2057,6 +2059,16 @@ const easeInOut = (t) => t * t * (3 - 2 * t);
 // ---- controls -----------------------------------------------------------------
 const voyageStep = new THREE.Vector3();
 const spaceCtl = new SpaceControls(renderer.domElement, nav);
+const autopilot = new Autopilot();
+let standAfterPulse = false;
+const pilotLocal = new THREE.Vector3();
+const pilotEnv = {
+  body: null, obstacles: [], canopy: 0,
+  ground(direction) {
+    nearest.worldOffsetToLocal(direction, pilotLocal);
+    return Math.max(nearest.surfaceRadius(pilotLocal), nearest.hasLiquid ? nearest.seaRadius : -Infinity);
+  },
+};
 // A course picked on the map, and the voyage that follows it.
 const voyageWorld = {
   system: null,
@@ -2114,25 +2126,25 @@ function roverFromBehind() { return state === 'walk' && motorPool?.ride.stage ==
 // Only G looks ahead for a clear acceleration corridor. The mechanical
 // engines never read the distance to the station.
 let cruiseFrame = null;
-spaceCtl.forecast = (ctl) => {
+spaceCtl.forecast = (ctl, pose = nav) => {
   const { course } = ctl;
-  course.scan(nav, course.axis, ctl.speed, universe.planets(), cruiseFrame, celestialClock.scale);
+  course.scan(pose, course.axis, ctl.speed, universe.planets(), cruiseFrame, celestialClock.scale);
   const sys = universe.system;
   // The ephemeris is ready before the terrain workers or station meshes.
-  if (!sys.built) course.pendingBodies(nav, sys.frames, sys.bodyById);
+  if (!sys.built) course.pendingBodies(pose, sys.frames, sys.bodyById);
   for (const star of sys.starViews) {
-    course.sphere(nav, star.positionUniv, star.spec.radiusRender * 1.52, star.spec.displayName || t('name.star'));
+    course.sphere(pose, star.positionUniv, star.spec.radiusRender * 1.52, star.spec.displayName || t('name.star'));
   }
-  for (const bh of sys.compactObjects) course.sphere(nav, bh.posUniv, bh.R * 2.85, bh.name);
+  for (const bh of sys.compactObjects) course.sphere(pose, bh.posUniv, bh.R * 2.85, bh.name);
   for (const port of sys.ports) {
-    const distance = nav.pos.distanceTo(port.posUniv);
+    const distance = pose.pos.distanceTo(port.posUniv);
     const reach = portReach(port);
     const name = port.site?.name || t('name.station');
     // Reserve room to slow down before querying individual moving structures.
-    if (distance > reach + 100000) course.sphere(nav, port.posUniv, reach, name, true);
+    if (distance > reach + 100000) course.sphere(pose, port.posUniv, reach, name, true);
     else {
       const range = distance + reach;
-      const hit = portPulseRange(port, nav, course.axis, range, shipView.isCockpit(), 'forecast');
+      const hit = portPulseRange(port, pose, course.axis, range, !!shipView.helm || shipView.isCockpit(), 'forecast');
       if (hit < range) course.obstacle(hit, name, true);
     }
   }
@@ -2621,8 +2633,8 @@ window.addEventListener('keydown', (e) => {
     else if (state === 'space' && spaceCtl.voyage) {
       ui.setHint(() => t('voyage.noLeaveSeat'), false);
     } else if (state === 'space' && shipView.isCockpit()) {
-      shipView.standUp(nav, { landed: false });
-      setState('shipwalk');
+      if (pulseBurst) standAfterPulse = true;
+      else leaveHelm();
     } else if (state === 'landing' && ship.hoverMode === 'high') {
       standAfterHover = true;
     } else if (state === 'landed' && shipView.seatT >= 1) {
@@ -4096,7 +4108,7 @@ function setState(s, keepView = false) {
     portApproach = null;
   }
   if (s === 'space') {
-    spaceCtl.clearTransientInput();
+    spaceCtl.clearTransientInput(state === 'shipwalk' && !!autopilot.mode && !ship.parkedPosUniv);
     berthPromptUntil = 0;
   }
   const prevState = state;
@@ -4117,7 +4129,7 @@ function setState(s, keepView = false) {
     cancelPulseBurst();
     spaceCtl.firing = false;
     spaceCtl.firePressed = false;
-    spaceCtl.clearTransientInput();
+    spaceCtl.clearTransientInput(!!shipView.helm);
     shipView.clearFreeLook({ resetAngles: !shipView.isCockpit() });
   }
   spaceCtl.enabled = s === 'space' && !starMap?.isOpen;
@@ -4142,7 +4154,13 @@ function setState(s, keepView = false) {
     shipView.suppressCockpitSway = false;
   }
   if (s !== 'landing' && s !== 'takeoff' && !recallInFlight) engineScript = null;
-  if (s !== 'shipwalk') shipView.helm = null;
+  standAfterPulse = false;
+  if (s !== 'shipwalk') {
+    shipView.helm = null;
+    autopilot.reset();
+    pilotEnv.body = pilotEnv.forest = null;
+    pilotEnv.obstacles.length = 0;
+  }
   if (s !== 'shipwalk' && shipView.shipwalk) {
     shipView.shipwalk = false;
     shipView.seatT = 1;
@@ -8916,11 +8934,64 @@ function finishManualStep(dt, port, terrainFollowing) {
   }
 }
 
+function flightEnvironment(helm) {
+  const env = pilotEnv, p = nearest;
+  if ((env.body?.planet ?? null) !== p) {
+    env.body = p ? { planet: p, posUniv: p.posUniv, R: p.R, gas: p.isGasGiant,
+      airHeight: p.atmoMesh ? p.atmoHeight : 0 } : null;
+    env.canopy = 0;
+    env.forest = null;
+  }
+  if (p?.flora?.trees && env.forest !== p.flora.trees) {
+    env.forest = p.flora.trees;
+    for (const [i, tree] of farFlora.speciesForField(p).entries()) {
+      if (tree) env.canopy = Math.max(env.canopy, tree.height * tallestForm(pickedKind(i)));
+    }
+  }
+  env.field = spaceCtl.fieldSpeed > 0;
+  env.altitude = p?.hasLiquid ? Math.min(nearestAlt, helm.pos.distanceTo(p.posUniv) - p.seaRadius) : nearestAlt;
+  if (autopilot.obstacleTime <= .1) {
+    const list = env.obstacles, sys = universe.system;
+    list.length = 0;
+    for (const port of sys.ports) list.push({ centre: port.posUniv, radius: portReach(port), clearance: point => port.clearance(point) });
+    for (const star of sys.starViews) list.push({ centre: star.positionUniv, radius: star.spec.radiusRender * 1.95 });
+    for (const hole of sys.compactObjects) list.push({ centre: hole.posUniv, radius: hole.R * 2.85 });
+    for (const body of universe.planets()) {
+      const ring = body.ringSpec;
+      if (!ring?.present || !body.ringNormalLocal) continue;
+      list.push({ centre: body.posUniv, radius: ring.outerR, inner: ring.innerR, thickness: 1200,
+        normal: body.ringNormalLocal.clone().applyQuaternion(body.frameOrientation) });
+    }
+  }
+  return env;
+}
+
+function leaveHelm() {
+  standAfterPulse = false;
+  if (!shipView.standUp(nav)) return;
+  spaceCtl.releaseToAutopilot();
+  autopilot.engage(shipView.helm, flightEnvironment(shipView.helm));
+  setState('shipwalk');
+}
+
 function flyUnattended(dt, helm) {
   const port = currentPort();
   const range = port?.clearance(helm.pos) ?? Infinity;
   flightStepStart.copy(helm.pos);
-  helm.pos.addScaledVector(helm.vel, dt);
+  const env = flightEnvironment(helm);
+  if (nearest) spaceCtl.surfaceUp.subVectors(helm.pos, nearest.posUniv).normalize();
+  spaceCtl.atmosphereFactor = nearest?.atmoMesh ? 1 - smoothstep(.42, 1.12, nearestAlt / Math.max(1, nearest.atmoHeight)) : 0;
+  spaceCtl.density = nearest?.atmoMesh ? clamp(nearest.atmoDensity, 0, 1.4) : 0;
+  autopilot.update(helm, env, dt);
+  if (env.field) {
+    const course = spaceCtl.course;
+    course.reset();
+    course.axis.copy(spaceCtl.fieldAxis);
+    spaceCtl.forecast(spaceCtl, helm);
+    const room = Math.max(1, Math.min(course.wall, course.ring) - 2000 - helm.vel.length() * 3);
+    spaceCtl.exitBrake = Math.max(spaceCtl.exitBrake, spaceCtl.fieldSpeed ** 2 / (2 * room));
+  }
+  spaceCtl.updateField(dt, helm);
   guardFlight(helm, dt, port, range, false, false);
 }
 
@@ -8929,7 +9000,10 @@ function followFlightFrame(pose, encounter) {
   cruiseFrame = body;
   const dq = followBody(pose, body, referenceBodyPos, _v,
     referenceBodyFrameValid ? referenceBodyFramePrev : null, encounter, _q);
-  if (dq) spaceCtl.fieldAxis.applyQuaternion(dq);
+  if (dq) {
+    spaceCtl.fieldAxis.applyQuaternion(dq);
+    if (shipView.helm) autopilot.rotate(dq);
+  }
   if (riftRoute && !riftRoute.arrived) {
     riftEntranceUniv.add(_v);
     prevNavPos.add(_v);
@@ -9137,6 +9211,7 @@ function updateFrame(rafTs) {
     voyageNav.update(dt);
     voyageStep.copy(nav.pos);
     guardFlight(nav, dt, port, portRange, voyaging, terrainFollowing);
+    if (standAfterPulse && !pulseBurst && !spaceCtl.voyage) leaveHelm();
     // Whatever ground or structure pushed back stays with the voyage.
     if (spaceCtl.voyage?.flying) spaceCtl.voyage.absorb(_v.copy(nav.pos).sub(voyageStep), dt);
   } else if (!paused && !arrival && state==='hangar') {
