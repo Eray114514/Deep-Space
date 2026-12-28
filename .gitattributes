@@ -3,3 +3,4 @@ assets/station/*.glb binary
 assets/zhenhai/*.bin binary
 assets/zhenhai/*.glb binary
 assets/zhenhai/*.hdr binary
+tools/third-person/takes.bin binary
