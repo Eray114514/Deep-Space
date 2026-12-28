@@ -1,7 +1,7 @@
 {
   "barks": {
     "kapok": {
-      "file": "kapok.44eb1ded.bark",
+      "file": "kapok.32f07200.bark",
       "mean": [
         0.2426,
         0.2272,
@@ -10,16 +10,16 @@
       "grown": "tools/grow-bark.mjs"
     },
     "fig": {
-      "file": "fig.5fa644c9.bark",
+      "file": "fig.5942b5e2.bark",
       "mean": [
-        0.221,
+        0.2209,
         0.1872,
         0.1392
       ],
       "grown": "tools/grow-bark.mjs"
     },
     "hide": {
-      "file": "hide.0263d1d7.bark",
+      "file": "hide.e8989485.bark",
       "mean": [
         0.3605,
         0.3158,
@@ -28,10 +28,10 @@
       "grown": "tools/grow-bark.mjs"
     },
     "flake": {
-      "file": "flake.6a6caac3.bark",
+      "file": "flake.66e296ad.bark",
       "mean": [
-        0.4215,
-        0.2843,
+        0.4218,
+        0.2845,
         0.1285
       ],
       "grown": "tools/grow-bark.mjs"

@@ -95,7 +95,7 @@ fn cleared(root: vec3f) -> bool {
 
   // is it moss there, and how deep in it
   var found = vec4f(0.0);        // how much, how deep, two noises of a hand and of a stride
-  if (tree) { found = barkMossHere(own, Z.w, above, mossDamp(dot(n, places[0].xyz), places[0].w, 0.5), places[1].w, mossShelf(flat_, above)); }
+  if (tree) { found = barkMossHere(own, Z.w, above, mossDamp(mossSide(dot(n, places[0].xyz), dot(normalize(X.xyz * (own.x / long.x) + Z.xyz * (own.z / long.z) + vec3f(0.0, 1e-5, 0.0)), places[0].xyz), land.z, above), places[0].w, mossBroad(own, Z.w)), places[1].w, mossShelf(flat_, above)); }
   else { found = stoneMossHere(own, land.xyz, land.w, flat_, above, more.w); }
   // (or was when the thing was scanned: that is in its colour)
   let scanned = f32(a >> 30u) / 3.0 * places[h + 7u].w; var tone = more.rgb;
@@ -104,7 +104,7 @@ fn cleared(root: vec3f) -> bool {
     tone = mix(tone, mix(tone * light, was, 0.30), saturate_(scanned * 1.5)); found = vec4f(max(found.x, scanned), max(found.y, 0.10 + 0.25 * scanned * found.z), found.zw); }
   let edge = f32((dice >> 10u) & 255u) / 255.0;
   // (where the stone is half the colour of moss there is a whole sward of it: only its rim is thin)
-  if (found.x < select(0.07 + 0.24 * edge, 0.16 + 0.34 * edge, tree) || (!tree && cleared(root))) { return; }
+  if (found.x < select(0.07 + 0.24 * edge, 0.10 + 0.30 * edge, tree) || (!tree && cleared(root))) { return; }
   let slot = atomicAdd(&args[1], 1u); let room = u32(u.moved.w); if (slot >= room) { atomicMin(&args[1], room); return; }
 
   // It lies in cushions, a finger deep where they are thickest

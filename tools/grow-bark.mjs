@@ -154,9 +154,16 @@ function blur(src, r) {
 }
 const toSrgb = (v) => Math.round(255 * clamp(v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
 
+// A split is no wider than a texel or two, and taken at a point of each it would run in steps when
+// seen from close by: every texel is the mean over what lies about it, less of what is further off.
+const ABOUT = []; for (const dy of [-0.75, -0.25, 0.25, 0.75]) for (const dx of [-0.75, -0.25, 0.25, 0.75]) ABOUT.push([dx / N, dy / N, (1 - Math.abs(dx)) * (1 - Math.abs(dy)) / 4]);
+function meanOf(height, x, y) {
+  let all = null; for (const [dx, dy, much] of ABOUT) { const it = height(x + dx, y + dy); if (!all) { all = {}; for (const key in it) all[key] = 0; } for (const key in it) all[key] += it[key] * much; } return all;
+}
+
 export function growBark(id) {
   const bark = BARKS[id], facts = new Array(N * N), h = new Float32Array(N * N);
-  for (let j = 0, o = 0; j < N; j++) for (let i = 0; i < N; i++, o++) { const it = facts[o] = bark.height((i + 0.5) / N, 1 - (j + 0.5) / N); h[o] = it.h; }
+  for (let j = 0, o = 0; j < N; j++) for (let i = 0; i < N; i++, o++) { const it = facts[o] = meanOf(bark.height, (i + 0.5) / N, 1 - (j + 0.5) / N); h[o] = it.h; }
   // how much of the sky a place sees: what stands over it, near by and further off
   const shade = new Float32Array(N * N).fill(1);
   for (const [r, much] of [[2, 0.9], [5, 1.0], [12, 0.8], [28, 0.45]]) { const soft = blur(h, r), reach = r * MM * 1.6; for (let o = 0; o < shade.length; o++) shade[o] *= 1 / (1 + much * Math.max(0, soft[o] - h[o]) * 2.2 / reach); }

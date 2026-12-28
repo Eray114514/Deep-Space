@@ -54,6 +54,9 @@ const SLANT = mat3x3f(0.36, 0.48, -0.80, -0.80, 0.60, 0.0, 0.48, 0.64, 0.60);
 const ASLANT = mat3x3f(0.6442, -0.4256, 0.6355, 0.2933, 0.9048, 0.3087, -0.7064, -0.0125, 0.7077);
 fn barkOwn(seed: f32) -> vec3f { return vec3f(seed * 311.0, seed * 71.0, seed * 173.0); }
 // aside: how far it is turned from the sun of noon; film: of the rain
+fn mossBroad(p: vec3f, seed: f32) -> f32 { return skinNoise(p * 1.6 + seed * 91.0).w; }
+// (among buttresses a face is turned any way: what is damp there is a side of the whole tree)
+fn mossSide(face: f32, bole: f32, foot: f32, above: f32) -> f32 { return mix(face, bole, 0.9 * step(0.001, foot) * (1.0 - smoothstep(4.0, 7.0, above))); }
 fn mossDamp(aside: f32, film: f32, broad: f32) -> f32 { return clamp(0.47 + 0.38 * aside + 0.21 * film + 0.22 * (broad - 0.5), 0.0, 1.0); }
 // the backs of the roots, and whatever else about the foot lies open to the rain and holds it
 fn mossShelf(facing: f32, above: f32) -> f32 { return smoothstep(0.22, 0.74, facing) * (1.0 - smoothstep(1.3, 4.2, above)); }
@@ -115,13 +118,49 @@ fn skinTufts(p: vec3f) -> f32 {
   return 1.0 - smoothstep(0.0, 0.85, sqrt(near));
 }
 
+// Leaves of moss no longer than a barleycorn, each lying its own way over the ones beneath: x how near
+// its midrib this is, 0 where none lies, y which it is
+fn skinLeaves(p: vec3f) -> vec2f {
+  let first = floor(p - 0.5); var top = vec3f(0.0, 0.0, -1.0);
+  for (var n = 0; n < 8; n++) {
+    let cell = first + vec3f(f32(n & 1), f32((n >> 1) & 1), f32(n >> 2)); let bits = skinBits(vec3i(cell));
+    let roll = vec4f(vec4u(bits, bits >> 8u, bits >> 16u, bits >> 24u) & vec4u(255u)) / 255.0;
+    let off = p - cell - 0.5 - 0.4 * (roll.xyz - 0.5); let turn = 6.2832 * fract(roll.x * 7.3 + roll.w);
+    let way = normalize(vec3f(cos(turn), 1.4 * roll.y - 0.7, sin(turn))); let along = dot(off, way) / 0.78;
+    let wide = 0.37 * (1.0 - along * along); let aside = length(off - way * dot(off, way));
+    if (aside < wide && roll.w > top.z) { top = vec3f(1.0 - aside / wide, roll.z, roll.w); }
+  }
+  return top.xy;
+}
+// Short cracks along the stem, each by itself and run out at both its ends, so that they never close
+// a ring: x how deep into one this is, 0 to 1, y how near its lip. rate: the places for one to a metre, round the stem and
+// up it; so great a share of them have one; wide: half of the widest, metres; n which way the skin faces
+fn skinCracks(p: vec3f, rate: vec2f, wide: f32, share: f32, n: vec3f, px: f32) -> vec2f {
+  let by = rate.xyx; let at = p * by; let first = floor(at - 0.5); var deep = vec2f(0.0);
+  for (var i = 0; i < 8; i++) {
+    let cell = first + vec3f(f32(i & 1), f32((i >> 1) & 1), f32(i >> 2)); let bits = skinBits(vec3i(cell));
+    if (f32(bits >> 24u) / 256.0 >= share) { continue; }
+    let more = bits * 0x9e3779b1u; let roll = vec4f(vec4u(more, more >> 8u, more >> 16u, more >> 24u) & vec4u(255u)) / 255.0;
+    let off = at - cell - 0.5 - vec3f(0.5, 0.56, 0.5) * (roll.xyz - 0.5);
+    // (it lies in an upright plane of its own; one that runs with the skin is none)
+    let turn = f32(bits & 255u) * 0.02464; let way = vec3f(cos(turn), 0.10 * (roll.x - 0.5), sin(turn));
+    let slant = length(way - n * dot(way, n)); let run = off.y / (0.22 + 0.48 * roll.w * roll.w);
+    let half = wide * (0.3 + 0.7 * roll.w) * (1.0 - run * run) * (1.0 - smoothstep(0.40, 0.74, max(abs(off.x), abs(off.z)))) * smoothstep(0.45, 0.75, slant);
+    if (half <= 0.0) { continue; }
+    let seen = max(half, 0.6 * px);
+    let from_ = abs(dot(off / by, way)) / (max(slant, 0.45) * seen);
+    deep = max(deep, half / seen * vec2f(1.0 - smoothstep(0.35, 1.0, from_), smoothstep(0.9, 1.3, from_) * (1.0 - smoothstep(1.4, 3.4, from_))));
+  }
+  return deep;
+}
+
 ${BARK_MOSS_WGSL}
 struct BarkSkin { albedo: vec3f, rough: f32, slope: vec3f, shade: f32 }
 // p metres in the tree's own space; bark the scan's colour here, already of this tree;
 // ridge 0 in a crack of it, 1 on a ridge; above metres above the ground; damp 0 to 1;
 // shelf how far it lies open to the rain; px the metres of bark a pixel covers; beset how thick the
-// shoots of the moss themselves stand there.
-fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32, shelf: f32, px: f32, near: f32, beset: f32) -> BarkSkin {
+// shoots of the moss themselves stand there; side the way the mesh faces.
+fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32, shelf: f32, px: f32, near: f32, beset: f32, side: vec3f) -> BarkSkin {
   let layer = i32(U.uBark.x + 0.5);
   let plain = layer == 2 || layer >= ${GROWN};      // smooth: beech, and the giants of the rainforest
   let ringed = layer == 3 || layer == 5;
@@ -189,24 +228,61 @@ fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32,
   let found = barkMoss(cushion.w, bays.w, frill.w, tuft.w, lobes.w, ridge, above, damp, wet, shelf); let moss = found.x;
   if (moss > 0.0) {
     // (tufts a finger wide, and the leaves on them, each turned out of the last one's grain)
-    let fine = 1.0 - smoothstep(0.0012, 0.0045, px); var hair = 0.5;
+    let fine = 1.0 - smoothstep(0.0012, 0.0045, px); var hair = 0.5; var clump = 0.5;
     if (fine > 0.0) {
       let turned = SLANT * q;
       let leaf = skinNoise(turned * 430.0 + 5.0); let limb = skinNoise(turned.yzx * vec3f(150.0, 210.0, 150.0) + 23.0);
-      let bent = turned + 0.0046 * limb.xyz + 0.0011 * leaf.xyz;
-      hair = mix(0.5, saturate(0.50 * skinTufts(bent * mix(64.0, 104.0, step(0.5, cushion.w))) + 0.34 * leaf.w + 0.34 * limb.w - 0.07), fine);
+      let bent = turned + 0.0046 * limb.xyz + 0.0011 * leaf.xyz; let laid = turned + 0.0011 * limb.xyz + 0.00025 * leaf.xyz;
+      // (two layers of them, the one beneath in the shade of the other)
+      let over = skinLeaves(laid * 430.0); let under = skinLeaves(laid.zxy * 560.0 + 7.0);
+      let leaflet = select(vec2f(0.05 + 0.40 * under.x, 0.70 * under.y), vec2f(0.45 + 0.55 * over.x, over.y), over.x > 0.0);
+      hair = mix(0.5, saturate(0.36 * skinTufts(bent * mix(64.0, 104.0, step(0.5, cushion.w))) + 0.22 * limb.w + 0.28 * leaflet.y + 0.36 * leaflet.x - 0.05), fine);
+      // (it ends by whole leaves)
+      clump = hair - 0.20 * fine * (leaflet.x - 0.3);
     }
     let deep = saturate(found.y * 3.0);
+    let alpha = moss * mix(1.0, smoothstep(0.42, 0.56, 1.25 * moss + 1.5 * (clump - 0.56)), fine);
     let own_ = dot(U.uTreeMoss.rgb, vec3f(0.2126, 0.7152, 0.0722));
     let olive = mix(U.uTreeMoss.rgb, own_ * vec3f(0.92, 1.08, 0.38), 0.6);
     let tip = saturate(0.50 * tuft.w + 0.80 * hair - 0.18 + 0.25 * deep);
     let green = olive * mix(vec3f(0.34, 0.33, 0.31), vec3f(1.12, 1.12, 0.86), tip) * (0.72 + 0.56 * cushion.w);
     // (between the shoots one looks down into last year's, brown and in the dark)
-    albedo = mix(albedo, green * mix(vec3f(1.0), vec3f(0.50, 0.42, 0.40), beset), moss * 0.94);
-    out.slope = mix(out.slope, transpose(ASLANT) * (cushion.xyz * 5.6 * 0.034 + tuft.xyz * 36.0 * 0.0045), moss);
-    out.shade *= mix(1.0, 0.70 + 0.5 * hair, moss);
+    albedo = mix(albedo, green * mix(vec3f(1.0), vec3f(0.50, 0.42, 0.40), beset), alpha * 0.94);
+    out.slope = mix(out.slope, transpose(ASLANT) * (cushion.xyz * 5.6 * 0.034 + tuft.xyz * 36.0 * 0.0045), alpha);
+    out.shade *= mix(1.0, 0.70 + 0.5 * hair, alpha);
   }
   out.rough = max(moss, crust * 0.8);
+
+  // A smooth bark at arm's length: a fine corky grain, a little drawn out along the stem, short hairs
+  // of cracks up it and rows of corky pores across it. No scan has so much in it, and those that are
+  // grown stop at a millimetre.
+  let arm = (1.0 - smoothstep(0.0005, 0.0015, px)) * (1.0 - 0.85 * moss);
+  if (plain && arm > 0.0) {
+    let bent = q + 0.0016 * frill.xyz;
+    let coarse = skinNoise(ASLANT * bent * vec3f(310.0, 190.0, 310.0) + 3.0); let grit = skinNoise(SLANT * bent * 870.0);
+    let sand = skinWave(ASLANT * bent * 2100.0 + 9.0, 2100.0, px); let dust = skinWave(SLANT * bent * 5300.0 + 27.0, 5300.0, px);
+    let fibre = skinNoise(bent * vec3f(520.0, 38.0, 520.0) + 19.0).w - 0.5;
+    let tone = 0.90 * (coarse.w - 0.5) + 1.10 * (grit.w - 0.5) + 1.15 * (sand.w - 0.5) + 0.60 * (dust.w - 0.5) + 0.60 * fibre;
+    // (pits, where a crumb has gone out of it)
+    let pit = 1.0 - smoothstep(0.25, 0.39, 0.40 * grit.w + 0.26 * coarse.w + 0.20 * sand.w + 0.20 * (bays.w - 0.25));
+    albedo *= (1.0 + arm * 0.62 * tone) * (1.0 - 0.34 * arm * pit);
+    // (dust of algae and of crusts lies in its hollows, thick in one place and thin in the next)
+    let lies = 0.30 * lobes.w + 0.24 * bays.w + 0.20 * frill.w + 0.16 * (1.0 - coarse.w) + 0.10 * grit.w;
+    albedo = mix(albedo, albedo * vec3f(0.76, 0.85, 0.55), arm * 0.70 * smoothstep(0.47, 0.62, lies) * (1.0 - crust));
+    let strewn = q + 0.0052 * bays.xyz + 0.0022 * frill.xyz + 0.00080 * coarse.xyz + 0.00034 * grit.xyz + 0.00010 * sand.xyz; let where_split = smoothstep(0.42, 0.64, 0.55 * bays.w + 0.45 * lobes.w);
+    let split = skinCracks(strewn, vec2f(52.0, 17.0), 0.00075, 0.10 + 0.55 * where_split, side, px);
+    let hairs = skinCracks(strewn * 1.0 + 3.7, vec2f(150.0, 47.0), 0.00024, 0.25 + 0.45 * (1.0 - where_split), side, px);
+    // (choked with crumbs in one place and open in the next, the skin curled up along it)
+    let torn = max(split.x, 0.55 * hairs.x) * smoothstep(0.10, 0.62, 0.75 * grit.w + 0.35 * coarse.w); let lip = split.y * (1.0 - split.x);
+    albedo *= mix(vec3f(1.0), vec3f(0.40, 0.32, 0.27), arm * torn); out.shade *= 1.0 - 0.30 * arm * torn;
+    albedo *= 1.0 + 0.42 * arm * lip * (0.2 + grit.w);
+    let row = smoothstep(0.44, 0.60, skinNoise(q * vec3f(2.6, 34.0, 2.6) + 73.0).w);
+    let pore = skinRounds(bent * vec3f(62.0, 175.0, 62.0) + 11.0, 0.62 * row, 1.5 * (grit.w - 0.5) + 0.9 * (sand.w - 0.5));
+    albedo = mix(albedo, lum * vec3f(1.22, 1.08, 0.84) * (0.75 + 0.6 * grit.w + 0.5 * (sand.w - 0.5)), arm * 0.74 * pore.x * (1.0 - 0.6 * crust));
+    // (each split across its middle)
+    albedo *= 1.0 - arm * pore.x * max(0.40 * smoothstep(0.60, 0.95, pore.z), 0.55 * (1.0 - smoothstep(0.16, 0.40, pore.z)));
+    out.slope += arm * 0.55 * (transpose(ASLANT) * (coarse.xyz * vec3f(310.0, 190.0, 310.0) * 0.00034 + sand.xyz * 2100.0 * 0.00005) + transpose(SLANT) * (grit.xyz * 870.0 * 0.00012 + dust.xyz * 5300.0 * 0.000016));
+  }
 
   // the pores of the bark itself, finer than the scan has them
   let pore = 1.0 - smoothstep(0.0006, 0.0022, px);
