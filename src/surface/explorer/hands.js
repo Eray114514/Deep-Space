@@ -153,7 +153,7 @@ export class Hands {
       // lift the wrist over the grip before the elbow comes back to the side.
       const off = smoothstep(seat.slide || 0, .06, .85), turn = _seat.setFromAxisAngle(Y, seat.yaw || 0);
       for (let i = 0; i < 2; i++) {
-        const s = i ? 1 : -1, g = this.grips[i];
+        const s = i ? 1 : -1, g = this.grips[i]; let grasp = 0;
         _p.set(s * (i ? .365 : .333), i ? .827 : .773, i ? -.118 : -.11);
         if (i && seat.stick) _p.set(.03, .092, .082).applyQuaternion(seat.stick).add(STICK);
         _p.x -= s * .107 * off;
@@ -175,12 +175,20 @@ export class Hands {
         }
         if (seat.grips) {
           // both hands on a yoke, and round with it
-          _p.copy(seat.grips[i].p).sub(at);
-          _q.copy(seat.grips[i].q);
+          const { p, q, hold = 1 } = seat.grips[i], go = smoothstep(hold, 0, .80);
+          _p.copy(p).sub(at);
+          _q.copy(q);
+          if (hold < 1) {
+            // up from the thigh, over the rim from behind and above, and only then closed on it
+            _r.copy(_q); _a.set(0, .045, .075).applyQuaternion(_r).multiplyScalar(1 - smoothstep(hold, .55, .86)); _p.add(_a);
+            _b.set(.150 * s, .765, -.285); _p.lerp(_b, 1 - go); _p.y += .055 * Math.sin(Math.PI * go);
+            handTurn(_r, _a.set(-.10 * s, -.16, -1), _b.set(.12 * s, 1, -.1)); _q.slerp(_r, 1 - smoothstep(hold, .08, .72));
+          }
+          grasp = lerp(.10, seat.curl, smoothstep(hold, .72, 1));
         }
         if (g.w > 0) { g.p.lerp(_p, wSeat); g.q.slerp(_q, wSeat); g.w = Math.max(g.w, wSeat); } else { g.p.copy(_p); g.q.copy(_q); g.w = wSeat; }
         g.pole.set(.45 * s, seat.grips ? -1.1 : -.6, seat.grips ? .35 : 1).applyQuaternion(turn);
-        pose.curl[i] = lerp(pose.curl[i], seat.grips ? seat.curl : i ? .95 - .8 * off : .06 + .56 * reach, wSeat);
+        pose.curl[i] = lerp(pose.curl[i], seat.grips ? grasp : i ? .95 - .8 * off : .06 + .56 * reach, wSeat);
       }
     }
     if (dive) {

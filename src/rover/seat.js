@@ -15,7 +15,7 @@ const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _fingers = new THREE.
 
 /** A function that says how they sit just now; the same object each time. */
 export function seatedIn(car) {
-  const grips = [0, 1].map(() => ({ p: new THREE.Vector3(), q: new THREE.Quaternion() })), wheel = new THREE.Quaternion();
+  const grips = [0, 1].map(() => ({ p: new THREE.Vector3(), q: new THREE.Quaternion(), hold: 1 })), wheel = new THREE.Quaternion();
   const info = {
     root: car.root, place: [EYE.x, SEAT.floorY, SEAT.pivot[2]],
     seatPose: { ...SEAT, yaw: 0, slide: 0, turn: 0, rudder: 0, stick: null, blend: 1, grips, curl: GRIP.curl },

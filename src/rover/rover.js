@@ -12,7 +12,7 @@ import { shipOverCar } from './ship-contact.js';
 import { Pilot } from './pilot.js';
 import { Ride } from './ride.js';
 import { rumble } from '../gamepad.js';
-import { seatedIn } from './seat.js';
+import { EYE, seatedIn } from './seat.js';
 import { Marker } from './marker.js';
 import { WheelDust } from './dust.js';
 import { RoverSound } from './sound.js';
@@ -617,7 +617,11 @@ export class MotorPool {
     if (!this.aboard || !this.ready) return null;
     const { ride } = this;
     this.seat ??= seatedIn(this.car);
-    return Object.assign(this.seat(), { seated: ride.stage === 'drive', outside: ride.view === 'chase', lookYaw: ride.view === 'cab' ? -ride.off : 0, pitch: ride.view === 'cab' ? this.walk.pitch : 0 });
+    const seat = this.seat(), { place, seatPose: { grips } } = seat; grips.forEach((g, i) => { g.hold = ride.hold(i > 0); });
+    // getting in and out one's body goes with one's eyes
+    _a.copy(EYE); if (ride.stage !== 'drive' && ride.seated) _a.copy(this.walk.posLocal).sub(this.stand.local).applyQuaternion(_q.copy(this.stand.quat).invert());
+    seat.home ??= [...place]; place.forEach((_, i) => { place[i] = seat.home[i] + _a.getComponent(i) - EYE.getComponent(i); });
+    return Object.assign(seat, { seated: ride.seated, outside: ride.view === 'chase', lookYaw: ride.view === 'cab' ? -ride.off : 0, pitch: ride.view === 'cab' ? this.walk.pitch : 0 });
   }
 
   view() { if (this.ride.stage !== 'drive') return false; this.ride.asked = this.ride.toggle(); this.cut?.(); return true; }

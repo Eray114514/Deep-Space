@@ -8,6 +8,7 @@ import { EYE } from './seat.js';
 const { clamp, lerp, smoothstep, smootherstep, damp } = THREE.MathUtils;
 const CAB_PITCH = -.17;                         // the look from the seat takes in the wheel and the instruments
 const IN = 2.1, OUT = 1.7;                      // seconds to climb in, and out
+const SAT = 1.62, TAKES = .78, LETS = .42;      // when one is down in the seat, how long a hand is on its way to the wheel, and how soon it is off it
 const STAND = { x: 2.35, z: -.62 };             // where one stands at a door
 const AWAY = { nearest: .6, furthest: 2.6, notch: .0012, detent: .045 };   // the wheel of the mouse, as shares of the usual distance
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -35,6 +36,15 @@ export class Ride {
     if (this.stage === 'in') return smootherstep(this.t, 0, .75) * (1 - smootherstep(this.t, 1.35, IN + .25));
     if (this.stage === 'out') return smootherstep(this.t, 0, .7);
     return this.stage === 'drive' ? 1 - smootherstep(this.t, IN - 1.35, IN - .6 + .25) : 0;
+  }
+
+  /** Whether there is a body to be seen in the seat: on the way in from when it is all but there. */
+  get seated() { return this.stage === 'drive' || this.stage === 'in' && this.t > SAT || this.stage === 'out' && this.t < .52; }
+  /** How far a hand has got from the lap to the wheel; the one at the door side goes a little later. */
+  hold(right) {
+    const late = (right === this.side > 0 ? .13 : 0);
+    if (this.stage === 'out') return 1 - smoothstep(this.t, late * .4, LETS);
+    return clamp(((this.stage === 'in' ? this.t : this.t + IN) - SAT - late) / TAKES, 0, 1);
   }
 
   board(side, hull) {
