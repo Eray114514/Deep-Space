@@ -1,0 +1,135 @@
+// The wrist's map and the marks on it, tied to the game: which keys raise it, what the
+// mouse does while it is up, what is come upon on the way, and where one is bound.
+// `g` is what the game shows of itself (main.js).
+import { Vector3 } from 'three';
+import { angleTo } from './places.js';
+import { WristMap, placeName } from './wrist.js';
+import { distanceText } from '../hud-readings.js';
+import { registerPadSurface } from '../pad-state.js';
+import { t } from '../i18n/index.js';
+
+const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_FROM = 3200, FALLS_HIGH = 25, QUIET = 24, FAR = 120000, THERE = 450;
+const _dir = new Vector3(), _place = new Vector3();
+
+export class WristInGame {
+  constructor(g, { camera, canvas }) {
+    this.g = g; this.places = g.places; this.charts = g.charts;
+    this.map = new WristMap({ camera, charts: this.charts, places: this.places, game: this.#answers() });
+    this.look = LOOK_ABOUT; this.quiet = 0; this.offered = null; this.then = null; this.suitRadio = false; this.esc = false;
+    this.#listen(canvas);
+    registerPadSurface('wrist', {
+      up: () => this.map.wanted, press: (on) => (on ? this.map.down() : this.map.up()), close: () => this.map.close(), nearer: (n) => this.map.nearer(n),
+    });
+  }
+
+  // What the map asks of the game, with what is the wrist's own answered here.
+  #answers() {
+    const { g } = this;
+    return { ...g.wrist,
+      bound: (c) => { this.offered = null; this.word = () => (c ? t('wrist.boundFor', { name: placeName(c.kind) }) : t('wrist.unbound')); },
+      radio: () => { const s = g.radio.getState(); return { on: this.suitRadio && s.powerOn, title: s.track?.title ?? '' }; },
+      do: {
+        map: () => g.starMap(), photo: () => { this.then = g.photo; }, ship: () => g.callShip(), rover: () => g.callRover(), wait: (kind) => g.wait(kind),
+        radio: (id) => {
+          const { radio } = g;
+          if (id === 'list') { this.suitRadio = true; return g.radioPanel(); }
+          if (id === 'power') { const on = this.suitRadio && radio.getState().powerOn; this.suitRadio = !on; if (!on) { g.hearRadio(); radio.setPower(true); radio.play(); } return; }
+          radio[id]();
+        },
+      } };
+  }
+
+  #listen(canvas) {
+    const { map } = this, on = (name, fn) => window.addEventListener(name, (e) => { if (map.wanted && fn(e) !== false) { e.stopImmediatePropagation(); e.preventDefault(); } }, { capture: true, passive: false });
+    const free = (e) => { const r = canvas.getBoundingClientRect(); map.aim((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
+    on('pointermove', (e) => { if (document.pointerLockElement) map.move(e.movementX, e.movementY); else free(e); });
+    on('mousemove', () => {});
+    on('mousedown', (e) => { if (e.button === 2) map.close(); else if (e.button === 0) map.down(); });
+    on('wheel', (e) => map.nearer(-e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1) / 100));
+    window.addEventListener('mouseup', () => map.up(), true);
+    on('keydown', (e) => {
+      if (e === this.raisedBy) return false;      // the press that raised it is not also the one that puts it away
+      if (e.code === 'Tab' || e.code === 'Escape') { if (!e.repeat) { this.esc = e.code === 'Escape'; map.close(); } return true; }
+      if (e.repeat) return ['KeyM', 'KeyN', 'KeyP'].includes(e.code);
+      if (e.code === 'KeyM') { map.close(); this.g.starMap(); return true; }
+      if (e.code === 'KeyN') { map.mode = map.mode === 'radio' ? null : 'radio'; map.model = null; return true; }
+      if (e.code === 'KeyP') { map.close(); this.then = this.g.photo; return true; }
+      // These want the hands, or the ground: the arm goes down and they do their work.
+      if (/^(Digit|Numpad)\d$|^Key[GRQTYFE]$|^Shift/.test(e.code)) map.close();
+      return false;
+    });
+    // The Escape that puts the map away does not also stop the game.
+    window.addEventListener('keyup', (e) => { if (e.code === 'Escape' && this.esc) { this.esc = false; this.g.holdMouse(); } }, true);
+  }
+
+  /** The key of the map, on foot. True when it is answered here. */
+  key(mode = null, event = null) { if (!this.map.wanted && !this.map.raise()) return false; this.raisedBy = event; if (mode) this.map.mode = mode; return true; }
+
+  /** The mouse was let go: with the map up that only puts it away. */
+  released() { if (!this.map.wanted && !this.esc) return false; this.map.close(); this.esc = true; return true; }
+
+  /** Ahead of the walker's step: the eyes stay where the arm can follow them. */
+  steady(walk, dt) {
+    if (!this.map.wanted) return;
+    const p = walk.pitch, to = Math.max(-0.5, Math.min(0.4, p)); walk.pitch = p + (to - p) * (1 - Math.exp(-9 * dt));
+  }
+
+  /** After the body has moved. `real` seconds on the wall. */
+  update(real) {
+    this.map.update(real);
+    if (!this.ready && !this.map.awake && this.g.wrist.ready() && this.map.rehearse()) { this.ready = true; this.g.shown(this.map.scene); }
+    if (this.then && !this.map.awake) { const go = this.then; this.then = null; go(); }
+    if (this.word && !this.map.wanted) { this.g.say(this.word); this.word = null; }     // once it can be read
+    this.#places(real);
+  }
+
+  /** Where the traveller, the ship and the rover are, for the star map: { key, self, ship, rover }, or null. */
+  standing() {
+    const at = this.g.standing(); if (!at) return null;
+    const { wrist } = this.g, beside = at.foot ? { ship: wrist.ship().dir, rover: wrist.rover().dir } : null;
+    return { key: wrist.key(at.planet), self: at.up, ...beside };
+  }
+
+  /** Bound for a place, or for none. flown: the drive has been given the course already. */
+  goal(goal, flown = false) {
+    this.places.setGoal(goal); this.offered = flown ? this.places.goal : null; this.map.model = null;
+    if (!flown) this.g.say(() => (goal ? t('wrist.boundFor', { name: placeName(goal.kind) }) : t('wrist.unbound')));
+  }
+
+  // ---- places ------------------------------------------------------------------------
+
+  #places(dt) {
+    const at = this.g.where(); this.quiet -= dt; if (!at || (this.look -= dt) > 0) return;
+    this.look = LOOK_ABOUT;
+    const { planet, up, high, foot, flying } = at, key = this.g.wrist.key(planet), { places } = this;
+    if (foot) { places.visit(key); this.charts.of(key, planet, true, true); }
+    const goal = places.goalOn(key);
+    if (goal) {
+      const away = angleTo(goal, up) * planet.R;
+      if (away < THERE && high < 900) { const { kind } = places.goal; places.setGoal(null); this.g.say(() => t('wrist.arrived', { name: placeName(kind) })); this.quiet = QUIET; }
+      // Under way again: the drive is given the course that was set on the wrist, once.
+      else if (flying && away > FAR && this.offered !== places.goal) { this.offered = places.goal; this.g.course(planet, goal, placeName(places.goal.kind)); }
+    }
+    if (high > LOW || this.quiet > 0) return;
+    const spot = { x: up.x, y: up.y, z: up.z };
+    this.charts.ask(key, planet, spot, ({ falls, place }) => {
+      const near = falls && { x: falls.dir[0], y: falls.dir[1], z: falls.dir[2] };
+      if (near && falls.high > FALLS_HIGH && angleTo(near, spot) * planet.R < FALLS_FROM && this.#met(key, { kind: 'falls', figure: falls.high }, near)) return;
+      if (place) this.#met(key, place, spot);
+    });
+  }
+
+  #met(key, place, dir) {
+    if (!this.places.meet(key, place, dir)) return false;
+    this.quiet = QUIET; this.map.model = null; this.g.say(() => t('wrist.found', { name: placeName(place.kind) })); return true;
+  }
+
+  /** The place one is bound for on this world: { name, at (universe), metres }, or null. */
+  bound(planet, from) {
+    if (!planet || planet.isGasGiant || !this.places.goal) return null;
+    const { goal } = this.places, dir = this.places.goalOn(this.g.wrist.key(planet)); if (!dir) return null;
+    if (this.stood !== goal) { this.stood = goal; this.ground = planet.surfaceRadius(_dir.set(dir.x, dir.y, dir.z)); }
+    planet.localPositionToWorld(_dir.set(dir.x, dir.y, dir.z).multiplyScalar(this.ground), _place);
+    const metres = _place.distanceTo(from); return { name: placeName(goal.kind), at: _place, metres, text: distanceText(metres) };
+  }
+}

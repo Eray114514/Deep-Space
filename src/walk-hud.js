@@ -85,7 +85,7 @@ export class PlaceTeller {
 const WORDS = 9, AFAR = 300;
 
 /**
- * The line of calls: `states` is { rover, ship, gun }, each null or { say, key,
+ * The line of calls: `states` is { wrist, rover, ship, gun }, each null or { say, key,
  * far }. A key and a shape are always there; the words beside them come when
  * the call first becomes useful, again each time the ship has been left twice as
  * far behind, and stay until it has been used once.
@@ -154,7 +154,9 @@ function magazine(size) {
 const FRAG = `<svg width="17" height="23" viewBox="0 0 17 23"><g fill="none" stroke="rgba(0,8,12,.42)" stroke-width="3.4" stroke-linejoin="round"><ellipse cx="7.4" cy="15" rx="5" ry="6.4"/><path d="M5.2 6.6h4.4M4.8 3.2h6.4c2.4.6 3.4 2.6 3.7 6.6"/></g>
   <ellipse cx="7.4" cy="15" rx="5.2" ry="6.6" fill="currentColor"/><path d="M5.3 5.2h4.2v2.6H5.3z" fill="currentColor"/><path d="M4.6 3.1h6.3c2.5.5 3.7 2.8 4 7.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2.6 13h9.6M2.6 17h9.6" stroke="rgba(6,14,18,.55)"/></svg>`;
 
-const CALL = { rover: shape('rover', SIZE.rover, 42), ship: shape('ship', SIZE.ship, 74), gun: shape('gun-1', SIZE.guns[0], 66) };
+const WRIST = '<svg class="wh-wrist" width="30" height="30" viewBox="0 0 30 30"><g fill="none" stroke="currentColor"><circle cx="15" cy="11.5" r="8" stroke-width="1.5"/><ellipse cx="15" cy="11.5" rx="3.4" ry="8" stroke-width="1"/><path d="M7 11.5h16" stroke-width="1"/><path d="M10 24.2l2.6-2.6h4.8l2.6 2.6" stroke-width="1.5" stroke-linejoin="round"/></g></svg>';
+const GOAL = '<svg class="wm-goal" width="15" height="15" viewBox="0 0 15 15"><path d="M7.5 1.4l6.1 6.1-6.1 6.1-6.1-6.1z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="7.5" r="1.7" fill="currentColor"/></svg>';
+const CALL = { wrist: WRIST, rover: shape('rover', SIZE.rover, 42), ship: shape('ship', SIZE.ship, 74), gun: shape('gun-1', SIZE.guns[0], 66) };
 const PICK_TIME = 1.7;
 const USED = 'deepspace.called.v1';
 
@@ -186,13 +188,13 @@ export class WalkHud {
     this.field = host.querySelector('.wh-marks');
     this.falls = { l: host.querySelector('.wh-fall-l'), r: host.querySelector('.wh-fall-r') };
     this.items = {};
-    for (const [id, side] of [['rover', 'l'], ['ship', 'l'], ['gun', 'r']]) {
+    for (const [id, side] of [['wrist', 'l'], ['rover', 'l'], ['ship', 'l'], ['gun', 'r']]) {
       const node = html(`<div class="wh-call is-off" data-call="${id}"><span class="wh-key"></span>${CALL[id]}<span class="wh-word"><span></span></span></div>`);
       host.querySelector('.wh-' + side).append(node);
       this.items[id] = { node, key: node.querySelector('.wh-key'), word: node.querySelector('.wh-word > span') };
     }
-    for (const [id, width] of [['ship', 52], ['rover', 30]]) {
-      const icon = shape(id, SIZE[id], width);
+    for (const [id, width] of [['ship', 52], ['rover', 30], ['goal', 0]]) {
+      const icon = width ? shape(id, SIZE[id], width) : GOAL;
       const pin = html(`<div class="wm wm-pin"><svg width="1" height="1"><defs><linearGradient id="wm-${id}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="-28" y2="0"><stop stop-color="#fff8e6" stop-opacity=".95"/><stop offset="1" stop-color="#fff8e6" stop-opacity="0"/></linearGradient></defs><rect x="-1.4" y="-28" width="2.8" height="24" fill="rgba(0,8,12,.2)"/><rect x="-.6" y="-28" width="1.2" height="28" fill="url(#wm-${id})"/><g transform="translate(0 -37)">${arrow(90, 1.12)}</g></svg><div class="wm-text">${icon}<span></span></div><div class="wm-act"></div></div>`);
       const side = html(`<div class="wm wm-side"><div class="wm-fall"></div><div class="wm-row"><svg width="46" height="14" viewBox="0 -7 46 14"><defs><linearGradient id="ws-${id}" gradientUnits="userSpaceOnUse" x1="0" x2="30"><stop stop-color="#fff8e6" stop-opacity="0"/><stop offset="1" stop-color="#fff8e6" stop-opacity=".95"/></linearGradient></defs><rect y="-.6" width="30" height="1.2" fill="url(#ws-${id})"/><g transform="translate(38 0)">${arrow(0, 1.2)}</g></svg><div class="wm-text">${icon}<span></span></div></div></div>`);
       this.field.append(pin, side);
@@ -217,8 +219,8 @@ export class WalkHud {
    *   place   groundPlace of the ground underfoot
    *   light   0..1, how bright it is behind the corners
    *   hold    nothing about the country now
-   *   calls   { rover, ship, gun }, see CallTeller
-   *   marks   { ship, rover }: null or { eye: camera space, distance, act }
+   *   calls   { wrist, rover, ship, gun }, see CallTeller
+   *   marks   { ship, rover, goal }: null or { eye: camera space, distance, act }
    *   lens    the two scales of the projection
    *   gun     null or { index, names, ammo, size, load, frags, maxFrags, key }
    */
@@ -265,14 +267,14 @@ export class WalkHud {
       if (put(word, 'html', call.say)) word.textContent = call.say;
     }
     // Under a caption the corner is dark already.
-    this.falls.l.classList.toggle('is-on', !!(calls.rover || calls.ship) && !this.captions.sides.l);
+    this.falls.l.classList.toggle('is-on', !!(calls.wrist || calls.rover || calls.ship) && !this.captions.sides.l);
     this.falls.r.classList.toggle('is-on', !!calls.gun);
   }
 
   drawMarks({ marks, lens }) {
     const w = innerWidth, h = innerHeight, taken = { l: 0, r: 0 };
     let first = null;
-    for (const id of ['ship', 'rover']) {
+    for (const id of ['ship', 'rover', 'goal']) {
       const mark = this.marks[id], now = marks[id];
       let at = '';
       if (now) {

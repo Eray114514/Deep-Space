@@ -60,6 +60,7 @@ Leave Tianque Station in the HALCYON VII, drop through the clouds, skim the fore
 - **Find a view.** Forests, marshes, reed beds, flowering slopes, waterfalls and snow peaks each grow their own plants. Geese cross the valleys in formation, and a low sun can wear a halo and sundogs.
 - **Leave the ship.** Walk, swim, skydive from the cloud tops, or press <kbd>Y</kbd> and a lifter brings an all-terrain rover down from orbit, radio included.
 - **Chart a course.** Lock on to a destination on the two-level star map and press <kbd>G</kbd>. A neighbouring planet and another star are the same unbroken flight.
+- **Read the land on a map.** Every solid world on the star map can be zoomed from the globe down to its valleys. On foot, press <kbd>Tab</kbd> to raise your wrist and the same map stands before you as a hologram: turn it, pick where to go next, take a photo, play the radio or wait for sunset.
 - **Visit two orbital ports.** Leave Tianque Station above Rhea, fly between the construction arms of Zhenhai Shipyard above Curie and step out onto the deck at D04.
 - **Take photos.** Press <kbd>P</kbd> to freeze the moment, frame it freely, grade the colour, and raise the quality one step for the shot.
 - **Chinese and English.** The game follows your browser and you can switch in the settings. Adding another language takes one translated file.
@@ -79,7 +80,7 @@ Open **[dp.eray.top](https://dp.eray.top)**. You need a browser with WebGPU; des
 | Land automatically | <kbd>L</kbd> |
 | Leave the seat, interact, sit down | <kbd>F</kbd> |
 | Change view | <kbd>V</kbd> |
-| Star map | <kbd>M</kbd> |
+| Star map / wrist map (on foot) | <kbd>M</kbd> / <kbd>Tab</kbd> |
 | Fly to the locked destination / drop out | <kbd>G</kbd> |
 | Recall the ship / call the rover | <kbd>T</kbd> / <kbd>Y</kbd> |
 | Photo mode / hide interface | <kbd>P</kbd> / <kbd>H</kbd> |

@@ -29,7 +29,8 @@ export function coordinateAxis(latitude, longitude) {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
       Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
   const lat = latitude * Math.PI / 180, lon = longitude * Math.PI / 180;
-  return new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon));
+  // east is the way the ground turns, where the sun comes up
+  return new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon));
 }
 
 // Compute the protected stand-off at the end of the flight. Re-evaluate

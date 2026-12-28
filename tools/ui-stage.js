@@ -136,6 +136,7 @@ const CRUISE = { speed: 420, pulseFuel: 96 };
 
 // On foot: the walking HUD's own module, fed the way main.js feeds it.
 const GUNS = ['PAC-9', 'KR-7', 'VANTAGE', 'VESPER 9', 'M12', 'STRIX 9'];
+const WRIST = { key: 'Tab', say: said('手环地图', 'Wrist map') };
 const CALL = { rover: { key: 'Y', say: said('呼叫全地形车', 'Call the rover') }, bring: { key: 'Y', say: said('叫全地形车过来', 'Bring the rover here') },
   roverComing: { say: said('全地形车正在过来', 'Rover on its way'), coming: true }, ship: { key: 'T', say: said('呼叫飞船', 'Call the ship') },
   shipComing: { say: said('飞船正在飞来', 'Ship on its way'), coming: true }, gun: { key: 'G', say: said('取出武器', 'Draw weapon') } };
@@ -147,6 +148,7 @@ const WALKS = {
   afar: { calls: { rover: CALL.rover, ship: { ...CALL.ship, far: 320 } }, marks: { ship: mark(.5, -.02, 320) } },
   quiet: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, marks: { ship: mark(.5, -.02, 953) } },
   look: { used: true, after: 30, calls: { rover: CALL.bring, ship: CALL.ship }, marks: { ship: mark(.02, .01, 480, `[T] ${CALL.ship.say}`), rover: mark(-.55, -.06, 86) } },
+  bound: { used: true, after: 30, calls: { rover: CALL.rover, ship: CALL.ship }, marks: { ship: mark(.5, -.02, 953), goal: mark(-.02, .03, 48300, said('瀑布', 'Waterfall')) } },
   behind: { used: true, after: 30, calls: { rover: CALL.bring, ship: CALL.ship }, marks: { ship: { ...mark(1, 0, 1240), eye: { x: 1, y: 0, z: 1 } }, rover: { ...mark(1, 0, 210), eye: { x: 1, y: 0, z: .2 } } } },
   coming: { used: true, after: 30, calls: { rover: CALL.roverComing, ship: CALL.shipComing } },
   dawn: { used: true, place: country(7.05), dawn: true, calls: { rover: CALL.rover, ship: CALL.ship }, marks: { ship: { ...mark(-1, 0, 1240), eye: { x: -1, y: 0, z: .3 } } } },
@@ -163,9 +165,9 @@ function walk({ used, after = 2, place = country(10.4), calls, marks = {}, gun =
   setPromptContext('foot');
   ui.setHudMode('walk');
   ui.setCrosshair(true);
-  const hud = new WalkHud(undefined, { used: new Set(used ? ['ship', 'rover', 'gun'] : []), keep() {} });
+  const hud = new WalkHud(undefined, { used: new Set(used ? ['wrist', 'ship', 'rover', 'gun'] : []), keep() {} });
   const combat = new CombatHud(), lens = [1.02, 1.81];
-  const view = { place, light: .8, calls, marks, lens, gun, hold: false };
+  const view = { place, light: .8, calls: { wrist: WRIST, ...calls }, marks, lens, gun, hold: false };
   hud.update(.2, dawn ? { ...view, place: country(6.6) } : view);
   // Let its clock run ahead to the moment the state is about.
   for (let at = 0; at < (dawn ? 70 : after); at += .5) hud.update(.5, dawn ? { ...view, place: country(6.6) } : view);
@@ -197,6 +199,14 @@ function pause() {
   $('pause-status').textContent = said('示例星系  ·  示例行星', 'Sample System  ·  Sample Planet');
   $('pause-overlay').classList.remove('hidden');
   $('resume-btn').focus();
+}
+
+// On foot the map, the radio and the rest are on the wrist.
+function pauseFoot() {
+  pause();
+  for (const id of ['pause-map-btn', 'pause-radio-btn', 'pause-photo-btn']) $(id).classList.add('hidden');
+  document.querySelector('.pause-time').hidden = true;
+  $('pause-wrist-note').hidden = false;
 }
 
 function settings(tab) {
@@ -271,6 +281,7 @@ const states = {
   ...Object.fromEntries(['low', 'ready', 'on', 'charge'].map(name => ['hud-deck-' + name, () => fly({ speed: CORNERS['drive-' + name].speed, pulseFuel: 140 }, CORNERS['drive-' + name], true)])),
   ...Object.fromEntries(Object.entries(WALKS).map(([name, scene]) => ['walk-' + name, () => walk(scene)])),
   pause,
+  'pause-foot': pauseFoot,
   ...Object.fromEntries(tabs.map(tab => ['settings-' + tab, () => settings(tab)])),
   starmap: () => starMap(false),
   'starmap-body': () => starMap(true),

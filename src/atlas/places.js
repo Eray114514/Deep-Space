@@ -1,0 +1,70 @@
+// The marks on the maps, kept between visits: a few places to begin with, what has been
+// come upon since, what the traveller has kept, and where they are bound. Directions are
+// those of the planet itself, so a mark stays on its hill whatever the hour.
+import { HOME_SYSTEM_ID } from '../galaxy-layout.js';
+
+const KEY = 'deepspace.places.v1', APART = 0.02, SAME = 0.05, MOST = 90;
+export const FIRST = 5;       // how many a world begins with
+
+// The home world begins with places that were picked by eye.
+const PICKED = { [`${HOME_SYSTEM_ID}/planet-0`]: [
+  ['falls', null, 0.15436, -0.62703, 0.76355], ['flowers', null, 0.25672, 0.35341, -0.89954], ['marsh', null, 0.56967, 0.28110, -0.77231],
+  ['peak', null, 0.0117, -0.75426, 0.65647], ['cliff', null, -0.01817, -0.76954, 0.63834], ['meadow', null, 0.33174, -0.34536, -0.87788],
+] };
+
+const unit = ([x, y, z]) => { const k = 1 / Math.hypot(x, y, z); return { x: x * k, y: y * k, z: z * k }; };
+export const angleTo = (a, b) => Math.acos(Math.min(1, Math.max(-1, a.x * b.x + a.y * b.y + a.z * b.z)));
+const short = (v) => Math.round(v * 1e5) / 1e5;
+
+export class Places {
+  constructor(store = globalThis.localStorage) {
+    this.store = store; this.worlds = {}; this.goal = null;
+    try { const kept = JSON.parse(store?.getItem(KEY)); if (kept?.worlds) { this.worlds = kept.worlds; this.goal = kept.goal ?? null; } } catch { /* begun anew */ }
+  }
+
+  static key(systemId, bodyId) { return `${systemId ?? HOME_SYSTEM_ID}/${bodyId}`; }
+
+  #save() { try { this.store?.setItem(KEY, JSON.stringify({ worlds: this.worlds, goal: this.goal })); } catch { /* private mode */ } }
+
+  // { first: [...], met: [...], kept: [...], been: true }, each [kind, figure, x, y, z]
+  #world(key) { return this.worlds[key] ??= { ...(PICKED[key] && { first: PICKED[key] }) }; }
+
+  /** Still without its first few places. */
+  needsSurvey(key) { return !this.#world(key).first; }
+
+  begin(key, found) {
+    const w = this.#world(key); if (w.first) return;
+    w.first = found.map(({ kind, figure, dir }) => [kind, figure ? Math.round(figure) : null, ...dir.map(short)]); this.#save();
+  }
+
+  /** Every mark on a world: { id, kind, figure, dir, sort: 'first' | 'met' | 'kept' }. */
+  of(key) {
+    const w = this.#world(key), out = [];
+    for (const sort of ['first', 'met', 'kept']) (w[sort] ?? []).forEach(([kind, figure, ...d], i) => out.push({ id: `${sort}${i}`, sort, kind, figure, dir: unit(d) }));
+    return out;
+  }
+
+  /** Come upon a place. True where it is news: nothing of its kind is marked anywhere near. */
+  meet(key, { kind, figure = null }, dir) {
+    const w = this.#world(key), near = (list, reach) => (list ?? []).some(([k, , ...d]) => k === kind && angleTo(unit(d), dir) < reach);
+    if (near(w.met, SAME) || near(w.first, APART) || (w.met?.length ?? 0) >= MOST) return false;
+    (w.met ??= []).push([kind, figure ? Math.round(figure) : null, short(dir.x), short(dir.y), short(dir.z)]); this.#save(); return true;
+  }
+
+  /** Keep a place, or let it go again. True when it is kept now. */
+  toggle(key, kind, figure, dir) {
+    const w = this.#world(key), kept = w.kept ??= [], i = kept.findIndex(([, , ...d]) => angleTo(unit(d), dir) < 2e-4);
+    if (i >= 0) kept.splice(i, 1); else kept.push([kind, figure == null ? null : Math.round(figure), short(dir.x), short(dir.y), short(dir.z)]);
+    this.#save(); return i < 0;
+  }
+
+  isKept(key, dir) { return (this.#world(key).kept ?? []).some(([, , ...d]) => angleTo(unit(d), dir) < 2e-4); }
+
+  /** Boots on the ground there. */
+  visit(key) { const w = this.#world(key); if (!w.been) { w.been = 1; this.#save(); } }
+  been(key) { return !!this.worlds[key]?.been; }
+
+  /** Where the traveller is bound: { key, kind, dir: [x, y, z] }, or null. */
+  setGoal(goal) { this.goal = goal && { key: goal.key, kind: goal.kind ?? null, dir: [goal.dir.x, goal.dir.y, goal.dir.z].map(short) }; this.#save(); }
+  goalOn(key) { return this.goal?.key === key ? unit(this.goal.dir) : null; }
+}

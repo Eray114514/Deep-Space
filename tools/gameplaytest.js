@@ -290,16 +290,31 @@ try {
   check(recalled && await page.evaluate('NMS.shipDistance()') < 180,
     'recall returns the ship to a nearby safe landing candidate');
 
-  // Waiting from pause is a visible in-world fast-forward, not a clock jump
-  // while the menu remains open.
+  // On foot the waiting is asked of the map on the wrist, and is a visible
+  // in-world fast-forward, not a clock jump behind a menu.
   await page.keyboard.press('Escape');
   check(await page.locator('#pause-overlay').isVisible(), 'Escape opens the flight-computer pause surface');
-  await page.locator('#wait-sunset-btn').click();
-  // Resuming from the pause surface is the hard requirement. The solar-event
+  check(!await page.locator('#wait-sunset-btn').isVisible(), 'on foot the pause surface leaves the waiting to the wrist');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.getElementById('pause-overlay').classList.contains('hidden'));
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => NMS.wrist.map.open > .9);
+  const press = (id) => page.waitForFunction((id) => {
+    const { map } = NMS.wrist;
+    for (let y = .165; y > -.17; y -= .004) for (let x = -.318; x < .318; x += .006) {
+      if (map.scene.hitAt(x, y) !== id) continue;
+      map.pointer.x = x + .012; map.pointer.y = y - .004; map.down(); map.up();
+      return true;
+    }
+    return false;
+  }, id);
+  await press('tile:wait');
+  await press('row:sunset');
+  // Letting the arm down again is the hard requirement. The solar-event
   // warp itself intermittently fails to engage on slow check machines —
   // observed identically on the pre-HALCYON build — leaving the status at
   // "solving" with the clock at ×60. Assert the warp only when it engaged.
-  await page.waitForFunction(() => document.getElementById('pause-overlay').classList.contains('hidden'));
+  await page.waitForFunction(() => !NMS.wrist.map.wanted);
   const warpRunning = await page.evaluate(
     () => !document.getElementById('time-warp-indicator').classList.contains('hidden'));
   if (warpRunning) {

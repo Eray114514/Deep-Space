@@ -1,13 +1,13 @@
-// The chart uses the flight weather lattice and giant cloud deck. Rocky
-// surfaces are sampled on the sphere, without a UV seam or a CPU map bake.
+// The chart uses the flight weather lattice and giant cloud deck. Worlds with
+// ground to stand on show their real land (atlas/chart-globe.js).
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
 import { atmosphereAppearance } from './atmosphere-chemistry.js';
-import { createOceanClimate, oceanVisualPalette } from './ocean-climate.js';
 import { weatherTexture } from './giant-deck.js';
 import { GiantWeather, GIANT_VORTICES } from './giant-weather.js';
 import { weatherFunctions, weatherUniformsGLSL } from './giant-cloud-belts.js';
 import { RING_SHADOW_GLSL, ringShadowUniforms } from './rings.js';
+import { globeProgram } from './atlas/chart-globe.js';
 
 const sphereVertex = /* glsl */`
 varying vec3 vLocal, vNormalW, vWorld;
@@ -38,150 +38,46 @@ vec3 layers(vec3 p) {
   return f + field(p * 2.08) * 0.15;
 }`;
 
-const rock = /* glsl */`
-${noise}
-uniform float uSeed, uTime, uKind;
-uniform vec3 uDeep, uShelf, uCoast, uBio;
-void surface(vec3 d, out vec3 albedo, out float relief, out float water, out vec3 emission) {
-  vec3 p = d * 3.35 + uSeed;
-  vec3 land = layers(p);
-  vec3 folds = layers(p * 3.6 + land * 2.2);
-  vec3 fine = layers(p * 12.5 + folds * 1.85);
-  float lat = abs(d.y);
-  float level = land.r + 0.45 * folds.x + 0.22 * fine.x;
-  float ridge = abs(folds.y + 0.4 * fine.y);
-  float grit = fine.g + 0.44 * field(p * 49.0).r;
-  float light = clamp(0.52 + 0.81*level + 0.48 * folds.z + 0.33 * grit, 0.0, 1.0);
-  relief = 0.34 * level - 0.22 * ridge + 0.09 * grit;
-  emission = vec3(0.0);
-  water = 0.0;
-  if (uKind == 1.0 || uKind == 2.0) {
-    float h = level + (uKind == 2.0 ? -0.65 : -0.035);
-    water = 1.0 - smoothstep(-0.02, 0.006, h);
-    vec3 ocean = mix(uDeep, uShelf, smoothstep(-0.83, -0.06, h));
-    ocean = mix(ocean, uCoast, smoothstep(-0.17, 0.0, h));
-    vec3 terrain = mix(vec3(0.045,0.10,0.042), vec3(0.41,0.31,0.16),
-      smoothstep(-0.24, 0.37, land.y + folds.z*0.5 + grit*0.4));
-    terrain *= 0.6 + 0.85 * light;
-    terrain += vec3(0.19,0.15,0.09) * (1.0 - smoothstep(0.0,0.065,h));
-    albedo = mix(terrain, ocean, water);
-    emission = uBio * water * smoothstep(0.22,0.64,folds.z) * smoothstep(-0.32,0.0,h) * 0.17;
-    float polar = smoothstep(0.81,0.98,lat + level*0.23 + fine.x*0.09);
-    albedo = mix(albedo, vec3(0.68,0.8,0.86), polar);
-    relief *= 1.0 - water;
-    water *= 1.0 - polar;
-  } else if (uKind == 3.0) {
-    albedo = mix(vec3(0.21,0.069,0.033),vec3(0.86,0.59,0.33),light);
-    albedo *= 0.72 + 0.44*smoothstep(0.04,0.29,ridge);
-    albedo = mix(albedo, vec3(0.84,0.8,0.7), smoothstep(0.93,1.02,lat + level*0.11));
-  } else if (uKind == 4.0) {
-    float cracks = (1.0-smoothstep(0.0,0.055,ridge))*smoothstep(-0.23,0.18,land.z);
-    vec3 shade = mix(vec3(0.028,0.11,0.18),vec3(0.34,0.18,0.09),fract(uSeed));
-    albedo = mix(shade, vec3(0.86,0.89,0.91), clamp(0.11+light*0.87-cracks*0.29,0.0,1.0));
-  } else if (uKind == 5.0 || uKind == 7.0) {
-    bool lava = uKind == 5.0;
-    float vents = (1.0 - smoothstep(0.0,0.077,ridge)) * smoothstep(-0.21,0.24,level);
-    albedo = mix(vec3(0.029,0.021,0.025),lava ? vec3(0.25,0.14,0.09) : vec3(0.35,0.14,0.48),light);
-    emission = (lava ? vec3(2.4,0.31,0.019) : vec3(0.5,0.13,0.75)) * vents;
-  } else if (uKind == 6.0) {
-    // Pale clay, basalt and rust, and salt where water has dried up.
-    albedo = mix(vec3(0.15,0.11,0.09), vec3(0.36,0.28,0.20), light);
-    vec3 iron = mix(vec3(0.046,0.042,0.041), vec3(0.29,0.13,0.05), light);
-    albedo = mix(albedo, iron, smoothstep(-0.04, 0.24, land.z + 0.45*folds.y));
-    albedo = mix(albedo, vec3(0.60,0.57,0.50), 0.85*smoothstep(0.16, 0.40, 0.35*land.y - level + 0.2*grit));
-  } else {
-    vec3 basalt = mix(vec3(0.038,0.043,0.047), vec3(0.21,0.114,0.072),fract(uSeed));
-    albedo = mix(basalt,vec3(0.55,0.48,0.41),light*light);
-  }
-
-  if (uKind == 1.0 || uKind == 2.0 || uKind == 6.0 || uKind == 3.0) {
-    float a = d.y*0.81 + uTime*0.009;
-    vec3 q = vec3(d.x*cos(a)-d.z*sin(a),d.y,d.z*cos(a)+d.x*sin(a))*6.2 + uSeed;
-    vec3 wind = layers(q + 3.8);
-    vec3 eddies = layers(q*2.1 + wind*1.35);
-    float cirrus = layers(q*6.9 + eddies*1.65 + wind*4.8).y;
-    float mass = wind.x + eddies.x*0.54 + cirrus*0.33;
-    float cloud = smoothstep(-0.12,0.42,mass + (uKind == 6.0 ? 0.26 : 0.0));
-    cloud *= uKind == 3.0 ? 0.21 : 0.91;
-    vec3 vapor = uKind == 6.0 ? vec3(0.80,0.76,0.63) : vec3(0.76,0.81,0.88);
-    albedo = mix(albedo * (1.0 - 0.19*smoothstep(-0.14,0.06,mass)), vapor*(0.89+0.29*cirrus), cloud);
-    water *= 1.0 - cloud;
-    relief += cloud * 0.042;
-  }
-}`;
-
 const bodyFragment = /* glsl */`
 varying vec3 vLocal, vNormalW, vWorld;
 uniform vec3 uLight[2], uFlux[2], uAir;
 uniform float uHaze;
-#ifdef GIANT
 uniform int uSamples;
-#endif
 ${RING_SHADOW_GLSL}
-#ifdef GIANT
 ${weatherUniformsGLSL}
 uniform int uStormCount;
 uniform vec4 uCenters[${GIANT_VORTICES}], uShapes[${GIANT_VORTICES}];
 ${weatherFunctions(false, { compact: true })}
-#else
-${rock}
-#endif
 void main() {
   vec3 d = normalize(vLocal);
   vec3 N = normalize(vNormalW), V = normalize(cameraPosition - vWorld);
   float mu = clamp(dot(N,V),0.0,1.0);
-  vec3 color, emission = vec3(0.0);
-  float water = 0.0, relief = 0.0;
-  #ifdef GIANT
-    vec3 du = dFdx(d), dv = dFdy(d);
-    float pixel = max(length(du), length(dv));
-    color = vec3(0.0);
-    for (int j=0; j<uSamples; ++j) {
-      vec3 offset = (j < 2 ? -0.25 : 0.25)*du + ((j%2) == 0 ? -0.25 : 0.25)*dv;
-      color += weatherDeck(normalize(d+offset), pixel).color * 0.25;
-    }
-  #else
-    surface(d, color, relief, water, emission);
-  #endif
-  // Scale relief by the visible footprint so small discs don't sparkle.
-  vec3 dx = dFdx(vWorld), dy = dFdy(vWorld);
-  vec3 gradient = normalize(dx) * dFdx(relief) + normalize(dy) * dFdy(relief);
-  vec3 normal = normalize(N - gradient * 0.68);
+  vec3 color = vec3(0.0), du = dFdx(d), dv = dFdy(d);
+  float pixel = max(length(du), length(dv));
+  for (int j=0; j<uSamples; ++j) {
+    vec3 offset = (j < 2 ? -0.25 : 0.25)*du + ((j%2) == 0 ? -0.25 : 0.25)*dv;
+    color += weatherDeck(normalize(d+offset), pixel).color * 0.25;
+  }
   float edge = pow(1.0-mu, 2.7);
   vec3 rgb = color * vec3(0.017,0.024,0.041) + vec3(0.003,0.005,0.009);
   for (int i=0; i<2; ++i) {
     vec3 L = uLight[i];
     float zenith = dot(N,L);
     float day = smoothstep(-0.105,0.12,zenith);
-    float diffuse = max(dot(normal,L),0.0);
+    float diffuse = max(zenith,0.0);
     float sun = day * (0.092 + pow(diffuse,0.81));
     // The preview sun subtends a large angle. Soften narrow ring
     // shadows near the equinox rather than sampling a subpixel slit.
     float incidence = abs(dot(uRingNormal,L));
     float shade = mix(1.0,ringShadowTransmission(N,L),0.60*smoothstep(0.018,0.18,incidence));
-    float specular = pow(max(dot(N,normalize(L+V)),0.0),96.0) * water;
-    vec3 lit = color * sun + vec3(0.72,0.71,0.67) * specular*day;
+    vec3 lit = color * sun;
     float scatter = smoothstep(-0.27,0.41,zenith);
     lit += uAir * uHaze * scatter * (0.07 + edge*2.3);
     lit += vec3(1.0,0.55,0.27) * uHaze * day * exp(-abs(zenith)*9.0) * 0.12;
     rgb += uFlux[i] * (lit*shade + uAir*uHaze*edge*0.024);
   }
-  gl_FragColor = vec4(rgb * (0.8+0.2*smoothstep(0.0,0.55,mu)) + emission, 1.0);
+  gl_FragColor = vec4(rgb * (0.8+0.2*smoothstep(0.0,0.55,mu)), 1.0);
 }`;
-
-function oceanUniforms(body) {
-  const palette = oceanVisualPalette(createOceanClimate(body.seed, {
-    type: body.type,
-    equilibriumK: body.equilibriumK,
-    water: body.tuning?.seaWater || body.seaWater,
-    oceanClass: body.tuning?.oceanClass || body.tuning?.oceanProfile || body.oceanProfile || null,
-  }));
-  const linear = (rgb) => new THREE.Color().fromArray(rgb).multiplyScalar(1/255).convertSRGBToLinear();
-  return {
-    uDeep: { value: linear(palette.sysDeep) }, uShelf: { value: linear(palette.sysMid) },
-    uCoast: { value: linear(palette.sysShallow) }, uBio: { value: linear(palette.biolumGlow || [0, 0, 0]) },
-  };
-}
 
 function giantUniforms(body, hours) {
   const ice = body.type === 'iceGiant';
@@ -196,12 +92,13 @@ function giantUniforms(body, hours) {
   };
 }
 
-const kinds = ['barren', 'lush', 'ocean', 'desert', 'ice', 'lava', 'toxic', 'exotic'];
+// What a world is before its map is there, and how much of it lies under cloud.
+const PLAIN = { lush: 0x3b4c42, ocean: 0x24414f, desert: 0x9a6a45, ice: 0x9fb0bb, lava: 0x33211c, toxic: 0x7a6b4a, exotic: 0x5b4a63, barren: 0x66605a };
+const CLOUDS = { lush: 0.8, ocean: 0.8, toxic: 0.82, desert: 0.16 };
 
 export function chartMaterial(body, center, stars, hours, clock) {
   const air = atmosphereAppearance(body);
   const giant = body.type === 'gasGiant' || body.type === 'iceGiant';
-  const kind = Math.max(0, kinds.indexOf(body.type));
   const sources = stars.slice(0, 2);
   const directions = [new THREE.Vector3(0,1,0), new THREE.Vector3(0,1,0)];
   const flux = [new THREE.Color(0), new THREE.Color(0)];
@@ -213,23 +110,23 @@ export function chartMaterial(body, center, stars, hours, clock) {
     flux[i].copy(star.color).lerp(new THREE.Color(0xffffff), 0.69)
       .multiplyScalar(1.29 * weights[i] / (weights[0] + (weights[1] || 0)));
   });
-  return surfaceProgram(giant, {
+  const shared = {
     ...ringShadowUniforms(),
     uLight: { value: directions }, uFlux: { value: flux },
     uPattern: { value: weatherTexture() }, uSeed: { value: strHash32(body.seed) % 49157 / 1024 },
     uAir: { value: new THREE.Color(air.atmoHex) }, uHaze: { value: air.visible ? air.opacity : 0 },
-    uTime: clock, uKind: { value: kind },
-    ...(kind === 1 || kind === 2 ? oceanUniforms(body) : {}),
-    ...(giant ? giantUniforms(body, hours) : {}),
+    uTime: clock,
+  };
+  if (giant) return giantProgram({ ...shared, ...giantUniforms(body, hours) });
+  const material = globeProgram(noise, RING_SHADOW_GLSL, {
+    ...shared, uPlain: { value: new THREE.Color(PLAIN[body.type] ?? PLAIN.barren) }, uGlow: { value: body.type === 'lava' ? 1 : 0 },
+    uVapour: { value: body.type === 'toxic' ? new THREE.Color().setRGB(0.80, 0.76, 0.63) : new THREE.Color().setRGB(0.76, 0.81, 0.88) },
   });
+  material.userData.clouds = air.visible ? CLOUDS[body.type] ?? 0 : 0;
+  return material;
 }
 
-function surfaceProgram(giant, uniforms = {}) {
-  return new THREE.ShaderMaterial({
-    defines: giant ? { GIANT: 1 } : {},
-    uniforms, vertexShader: sphereVertex, fragmentShader: bodyFragment,
-  });
-}
+const giantProgram = (uniforms = {}) => new THREE.ShaderMaterial({ uniforms, vertexShader: sphereVertex, fragmentShader: bodyFragment });
 
 // Keep one program reference per heavy shader while the map exists. Linking
 // these on the galaxy layer overlaps the work with browsing and avoids
@@ -239,7 +136,7 @@ export function previewPrograms() {
   // Normals are part of Three's program cache key, even for ShaderMaterial.
   const geometry = new THREE.SphereGeometry(1, 8, 6);
   const white = new THREE.Color(0xffffff);
-  group.add(new THREE.Mesh(geometry, surfaceProgram(false)), new THREE.Mesh(geometry, surfaceProgram(true)),
+  group.add(new THREE.Mesh(geometry, globeProgram(noise, RING_SHADOW_GLSL)), new THREE.Mesh(geometry, giantProgram()),
     new THREE.Mesh(geometry, photosphere(white, 0, { value: 0 })), corona(1, white, 0, { value: 0 }));
   return group;
 }

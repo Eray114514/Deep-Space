@@ -514,6 +514,7 @@ function suppressHeld(s) {
   s.pressed.forEach((p, i) => { if (p) { suppressed.add(i); s.pressed[i] = false; } });
 }
 
+let wristTouch = false;
 function playFrame(s, dt, now, ctx) {
   ensureLock();
   const prefs = gamePrefs.get().controls;
@@ -526,6 +527,24 @@ function playFrame(s, dt, now, ctx) {
     tap('Escape');
     return;
   }
+
+  // The map on the wrist: the right stick is the finger, A or RT touches, the
+  // shoulders bring it nearer and farther; the left stick goes on walking.
+  const { wrist } = pad.surfaces;
+  if (ctx === 'foot' && wrist?.up()) {
+    if (s.edge(I.B) || s.edge(btn('map'))) { wrist.close(); suppressHeld(s); return; }
+    const touch = s.pressed[I.A] || s.pressed[I.RT];
+    if (touch !== wristTouch) { wristTouch = touch; wrist.press(touch); }
+    const nearer = (s.pressed[I.RB] ? 1 : 0) - (s.pressed[I.LB] ? 1 : 0);
+    if (nearer) wrist.nearer(nearer * dt * 7);
+    pad.move.x = s.lx;
+    pad.move.y = s.ly;
+    pad.steer.at = pad.axes.at = -1;
+    const [dx, dy] = lookPixels(s.rx, s.ry, dt, .55, false);
+    if (dx || dy) injectLook(dx, dy);
+    return;
+  }
+  wristTouch = false;
 
   // Quick wheel: while its button is held the right stick points at a slot,
   // RB turns the page and play buttons rest; letting go picks the slot.

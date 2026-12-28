@@ -1,0 +1,99 @@
+// What is worth a mark on the map. `notable` says what kind of place a direction is, if it
+// is any; `survey` looks a whole world over once and hands back a few of the best, far apart
+// and each of another kind. Everything is read off the ground itself, so what is marked is there.
+import { smoothstep } from '../noise.js';
+import { fallsOfNode, nodesAbout } from '../landform/fall-places.js';
+import { faceDirection } from './chart-tiles.js';
+
+export const KINDS = ['falls', 'peak', 'rainforest', 'marsh', 'flowers', 'dunes', 'icecap', 'basin', 'canyon', 'cliff', 'river'];
+
+const about = (d, metres, turn, R, out) => {
+  // a step of so many metres over the ground, that way
+  let ex = -d.z, ez = d.x; const k = Math.hypot(ex, ez) || 1; ex /= k; ez /= k;
+  const nx = d.y * -ez, ny = ez * d.x - ex * d.z, nz = ex * d.y, a = metres / R, c = Math.cos(turn) * a, s = Math.sin(turn) * a;
+  const x = d.x + ex * c + nx * s, y = d.y + ny * s, z = d.z + ez * c + nz * s, m = 1 / Math.sqrt(x * x + y * y + z * z);
+  out.x = x * m; out.y = y * m; out.z = z * m; return out;
+};
+const _q = { x: 0, y: 0, z: 0 };
+
+function rise(field, dir, h, metres, see) {
+  let low = 0;
+  for (let i = 0; i < 6; i++) low += h - field.height(about(dir, metres, i * Math.PI / 3, field.R, _q), see);
+  return low / 6;
+}
+
+/** { kind, figure?, score } of the place, or null where it is like any other. */
+export function notable(field, dir, see = field.R / 90) {
+  const h = field.height(dir, see), live = !!field.landform;
+  if (live && field.hasLiquid && h < field.seaLevel + 0.5) return null;
+  if (live && field.type !== 'toxic') {
+    const moist = field.landMoisture(dir, see), low = h - field.seaLevel;
+    // (a marsh is told only from near: ask for it where one could be)
+    const marsh = low < 260 && moist > 0.1 ? field.groundAt(dir, Math.max(see, field.R / 60)).marsh || 0 : 0;
+    if (marsh > 0.5) return { kind: 'marsh', score: marsh + moist };
+    const rain = field.rainforestAt(dir, h, moist);
+    if (rain > 0.7) { const wood = field.woodlandCover(dir, field.landT(h), moist, see); if (wood > 0.5) return { kind: 'rainforest', score: rain * wood }; }
+    if (field.snowWeightAt(dir, h) > 0.9 && Math.abs(dir.y) > 0.9 && h < 900) return { kind: 'icecap', score: Math.abs(dir.y) };
+    if (moist < -0.7 && h < 900) return { kind: 'dunes', score: -moist };
+  }
+  const over = rise(field, dir, h, 9000, see);
+  // A height over the sea where there is one, and over the country round it where there is none
+  if (over > (live ? 480 : 600)) return { kind: 'peak', figure: field.hasLiquid ? h : over, score: over + (live ? 0.4 * h : 0) };
+  if (!live && over < -900) return { kind: 'basin', figure: -over, score: -over };
+  return null;
+}
+
+/** The falls near a direction, highest first, as { dir, high }. */
+export function fallsNear(field, dir, cells = 1) {
+  if (!field.landform || field.type === 'toxic') return [];
+  const found = [];
+  for (const node of nodesAbout(field.landform, dir.x, dir.y, dir.z, cells)) fallsOfNode(field.landform, node, found);
+  return found.sort((a, b) => b.high - a.high);
+}
+
+const apart = (a, b) => Math.acos(Math.min(1, Math.max(-1, a.x * b.x + a.y * b.y + a.z * b.z)));
+
+/**
+ * A few places to begin with. `keep` are directions already marked, `most` how many are wanted.
+ * Returns [{ kind, figure, dir: [x, y, z] }]. `rest()` is called now and then, and may say stop.
+ */
+export function* survey(field, { keep = [], most = 5 } = {}) {
+  const best = new Map(), n = 96, d = { x: 0, y: 0, z: 0 }, live = field.landform && field.type !== 'toxic', see = 0.4 * field.R / 9000;
+  const offer = (kind, score, figure, dir) => {
+    if (Math.abs(dir.y) > 0.86 && kind !== 'icecap') score *= 0.4;
+    const list = best.get(kind) ?? best.set(kind, []).get(kind);
+    list.push({ kind, score, figure, dir: { ...dir } }); list.sort((a, b) => b.score - a.score); if (list.length > 6) list.pop();
+  };
+  for (let face = 0; face < 6; face++) for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      // (the lattice is shaken, so that no kind falls between its rows)
+      const shake = Math.sin((face * n + j) * 12.9898 + i * 78.233) * 43758.5453, u = shake - Math.floor(shake), v = shake * 7.13 - Math.floor(shake * 7.13);
+      faceDirection(face, (i + u) / n * 2 - 1, (j + v) / n * 2 - 1, d);
+      const found = notable(field, d, see); if (found) offer(found.kind, found.score, found.figure, d);
+      if (live && (i + 2 * j) % 5 === 0 && Math.abs(d.y) < 0.86 && field.height(d, 60) > 60 && field.landMoisture(d, 60) > 0) {
+        const [fall] = fallsNear(field, d, 1); if (fall) offer('falls', fall.high, fall.high, { x: fall.dir[0], y: fall.dir[1], z: fall.dir[2] });
+      }
+    }
+    yield;
+  }
+  // a summit is walked up to, from wherever on the mountain the lattice met it
+  for (const kind of ['peak', 'basin']) for (const p of best.get(kind) ?? []) {
+    const way = kind === 'peak' ? 1 : -1; let h = field.height(p.dir, field.R / 200) * way;
+    for (let step = 6000; step > 40; step *= 0.62) for (let i = 0; i < 8; i++) {
+      const at = about(p.dir, step, i * Math.PI / 4, field.R, _q), up = field.height(at, field.R / Math.max(120, step * 0.6)) * way;
+      if (up > h) { h = up; p.dir = { ...at }; }
+    }
+    if (kind === 'peak') p.figure = field.hasLiquid ? field.height(p.dir, field.R / 60) : rise(field, p.dir, field.height(p.dir, field.R / 60), 9000, field.R / 60);
+    yield;
+  }
+  const chosen = [], taken = keep.map(([x, y, z]) => ({ x, y, z }));
+  for (let round = 0; round < 3 && chosen.length < most; round++) for (const kind of KINDS) {
+    if (chosen.length >= most) break;
+    const pick = (best.get(kind) ?? []).find((p) => !p.used && taken.every((t) => apart(t, p.dir) > 0.16));
+    if (pick) { pick.used = true; taken.push(pick.dir); chosen.push({ kind, figure: pick.figure, dir: [pick.dir.x, pick.dir.y, pick.dir.z] }); }
+  }
+  return chosen;
+}
+
+/** Whether a slope or a valley here is in flower: the rule of hill_lupin, without its patches. */
+export const inFlower = (country) => smoothstep(0.5, 0.56, country);

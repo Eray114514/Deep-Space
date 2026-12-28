@@ -518,7 +518,7 @@ export class WebGPUFramePipeline {
     this.post?.gtao?.prewarm();
     await Promise.all([this.post?.cloud?.prewarm(), this.post?.atmosphere?.prewarm(), this.indirectLight?.prewarm?.(),
       LOOK.mist && this.post?.mist?.prewarm(),
-      this.post?.voyage.shell && this.post.voyage.prewarm(),
+      this.post?.voyage.shell && this.post.voyage.prewarm(), this.post?.holo.prewarm(),
       this.post?.entry.plasma && this.post.entry.prewarm(),
       (LOOK.landsky || LOOK.mist) && prewarmLandSky(this.renderer.backend.device),
       LOOK.sea && prewarmSeaWaves(this.renderer.backend.device)]);

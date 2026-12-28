@@ -5,17 +5,20 @@ import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '../vendor/jsm/postprocessing/OutputPass.js';
 import { makeRng, strHash32 } from './rng.js';
-import { orbitalPosition } from './astronomy.js';
+import { orbitalPosition, orientationAt } from './astronomy.js';
 import { chartMaterial, photosphere, corona, previewPrograms } from './sysview-materials.js';
 import { weatherTexture } from './giant-deck.js';
 import { computeBlackHoleBasis, makeBlackHoleVolumeMaterial } from './black-hole.js';
 import { resolveRingSpec, RING_PROFILE_GLSL } from './rings.js';
 import { CHART_FOV, openingView, chartOrbits, planetRadius } from './sysview-layout.js';
+import { ChartGlobe } from './atlas/chart-globe.js';
 import { isChinese } from './i18n/index.js';
 import { localName } from './i18n/names.js';
 
 const ORBIT_PLANE_Y = 0.18;
 const STAR_CENTER_Y = 1.12;
+const NEAREST = 1.36;       // from the centre of a globe, in its radii
+const _spot = new THREE.Vector3(), _turned = new THREE.Quaternion();
 
 // ---------------------------------------------------------------------------
 function makeRadialTexture(size = 512, inner = '#fff', mid = 'rgba(255,170,60,.55)', outer = 'rgba(255,120,20,0)') {
@@ -350,7 +353,9 @@ function createSelectionReticle(scene) {
 // SystemView
 // ---------------------------------------------------------------------------
 export class SystemView {
-  constructor({ host, labelHost, navArrow, nameTag, onSelect, describeBody, getPanels = () => [], pixelRatioCap = 1.75 }) {
+  // charts, worlds: the maps of worlds and the planets they are drawn from (src/atlas/). Without
+  // them a world shows its plain colour. onPlace(body, dir): a place on the selected globe was pointed at.
+  constructor({ host, labelHost, navArrow, nameTag, onSelect, onPlace, onMark, describeBody, charts = null, worlds = null, getPanels = () => [], pixelRatioCap = 1.75 }) {
     this.host = host;
     this.getPanels = getPanels;
     this.clock = { value: 0 };
@@ -358,6 +363,8 @@ export class SystemView {
     this.navArrow = navArrow;
     this.nameTag = nameTag;
     this.onSelect = onSelect || (() => {});
+    this.onPlace = onPlace || (() => {}); this.onMark = onMark || (() => {});
+    this.charts = charts; this.worlds = worlds; this.marks = [];
     this.describeBody = describeBody || (() => '');
     this.pixelRatioCap = pixelRatioCap;
 
@@ -469,8 +476,9 @@ export class SystemView {
       this.atOverview = false;
       if (this.selected && this._cameraTween) this.cameraTarget.copy(this.selected.group.position);
       this._cameraTween = null;
-      this.cameraAzimuth -= dx * 0.0052;
-      this.cameraElevation = THREE.MathUtils.clamp(this.cameraElevation + dy * 0.0038, 0.11, 1.42);
+      const pace = this._pace();
+      this.cameraAzimuth -= dx * 0.0052 * pace / (pace < 1 ? Math.max(0.3, Math.cos(this.cameraElevation)) : 1);
+      this.cameraElevation = this._elevation(this.cameraElevation + dy * (pace < 1 ? 0.0052 * pace : 0.0038));
       this.updateCamera();
     });
     el.addEventListener('pointerup', e => {
@@ -478,7 +486,8 @@ export class SystemView {
       pointers.delete(e.pointerId);
       if (!p || p.moved) return;
       this.setHover(null);
-      this.onSelect(this._hit(e));
+      const body = this._hit(e), at = body && body === this.selected?.body ? this.placeAt(e) : null;
+      if (at) this.onPlace(body, at); else this.onSelect(body);
     });
     el.addEventListener('lostpointercapture', e => pointers.delete(e.pointerId));
     el.addEventListener('pointercancel', e => pointers.delete(e.pointerId));
@@ -489,20 +498,28 @@ export class SystemView {
   // Controller orbit (radians this frame) and zoom, same limits as a drag.
   padOrbit(dAzimuth, dElevation) {
     if (!dAzimuth && !dElevation) return;
-    this.atOverview = false;
+    this.atOverview = false; const pace = this._pace(); dAzimuth *= pace; dElevation *= pace;
     const tw = this._cameraTween;
     // A zoom in flight keeps running: the orbit rides on its angles.
     if (tw && tw.fromAzimuth === tw.toAzimuth && tw.fromElevation === tw.toElevation && tw.fromTarget.equals(tw.toTarget)) {
       tw.fromAzimuth = tw.toAzimuth = tw.toAzimuth - dAzimuth;
-      tw.fromElevation = tw.toElevation = THREE.MathUtils.clamp(tw.toElevation + dElevation, 0.11, 1.42);
+      tw.fromElevation = tw.toElevation = this._elevation(tw.toElevation + dElevation);
       return;
     }
     if (this.selected && tw) this.cameraTarget.copy(this.selected.group.position);
     this._cameraTween = null;
     this.cameraAzimuth -= dAzimuth;
-    this.cameraElevation = THREE.MathUtils.clamp(this.cameraElevation + dElevation, 0.11, 1.42);
+    this.cameraElevation = this._elevation(this.cameraElevation + dElevation);
     this.updateCamera();
   }
+
+  // Over a map a drag carries the ground under the hand, however near it is.
+  _pace() {
+    const s = this.selected; if (!s?.globe) return 1;
+    return Math.min(1, 2 * Math.tan(CHART_FOV * Math.PI / 360) / this.viewport.y * Math.max(0.02, this.cameraDistance / s.radius - 1) / 0.0052);
+  }
+  // The chart is looked at from above; a world with a map from below as well.
+  _elevation(to) { return THREE.MathUtils.clamp(to, this.selected?.globe ? -1.5 : 0.11, this.selected?.globe ? 1.5 : 1.42); }
 
   padZoom(factor) {
     const hover = this._hover;
@@ -546,15 +563,23 @@ export class SystemView {
   handleWheel(e) {
     e.preventDefault();
     const delta = e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? 540 : 1);
-    this._zoom(Math.exp(THREE.MathUtils.clamp(delta * 0.00155, -1.6, 1.6)));
+    const rect = this.renderer.domElement.getBoundingClientRect(), s = this.selected;
+    // over a map each notch takes off a share of the height above it, not of the way to its middle
+    const step = Math.exp(THREE.MathUtils.clamp(delta * 0.00155, -1.6, 1.6)), far = s?.globe ? (this._cameraTween?.toDistance ?? this.cameraDistance) / s.radius : 0;
+    this._zoom(far > 1.01 && far < 9 ? (1 + (far - 1) * step) / far : step, { x: e.clientX - rect.left, y: e.clientY - rect.top });
   }
 
-  _zoom(factor) {
+  _zoom(factor, at = null) {
     this.atOverview = false;
+    const base = this.defaultView.distance, to = this._cameraTween?.toDistance ?? this.cameraDistance;
+    if (at && factor < 1 && !this.selected && to < base * 0.8) {
+      let best = null, most = 170; for (const m of this.markers) { if (!m.visible || !m.record.body) continue; const d = Math.hypot(m.x - at.x, m.y - at.y) - m.r; if (d < most) { most = d; best = m.record.body; } }
+      if (best) { this.onSelect(best); return; }
+    }
+    if (factor > 1 && this.selected?.globe && !(this._cameraTween?.duration > 0.3) && to >= this._focusDistance(this.selected) * 1.6) { this.onSelect(null); return; }
     this.setHover(null);
     const tw = this._cameraTween;
-    const base = this.defaultView.distance;
-    const min = this.selected ? this._focusDistance(this.selected) * 0.49 : base * 0.4;
+    const min = this.selected?.globe ? this.selected.radius * NEAREST : this.selected ? this._focusDistance(this.selected) * 0.49 : base * 0.4;
     const distance = THREE.MathUtils.clamp((tw?.toDistance ?? this.cameraDistance) * factor, min, base * 1.48);
     if (tw && (!tw.fromTarget.equals(tw.toTarget) || tw.fromAzimuth !== tw.toAzimuth)) {
       tw.toDistance = distance;
@@ -596,6 +621,45 @@ export class SystemView {
     return nearest;
   }
 
+  /** The way to the sun from the selected globe, in the planet's own directions. */
+  sunOver() {
+    const s = this.selected; if (!s?.globe) return null;
+    return s.mesh.material.uniforms.uLight.value[0].clone().applyQuaternion(s.mesh.getWorldQuaternion(new THREE.Quaternion()).invert());
+  }
+
+  /** The worlds of the system from the sun outward, each before its moons. */
+  inOrder() { return this.bodies.flatMap((record) => [record, ...this.moons.filter((m) => m.parent === record)]); }
+
+  /** Where on the selected globe a pointer is, as a direction of the planet's own. */
+  placeAt({ clientX, clientY }) {
+    const s = this.selected; if (!s?.globe) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set((clientX - rect.left) * 2 / rect.width - 1, 1 - (clientY - rect.top) * 2 / rect.height);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = this.raycaster.ray.intersectSphere(new THREE.Sphere(s.group.position, s.radius), new THREE.Vector3());
+    return hit && hit.sub(s.group.position).applyQuaternion(s.mesh.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+  }
+
+  /** Turn the selected globe until a place is in the middle, and come as near as `radii` from its centre. */
+  lookTo(dir, radii = 5) {
+    const s = this.selected; if (!s?.globe) return;
+    const w = new THREE.Vector3(dir.x, dir.y, dir.z).applyQuaternion(s.mesh.getWorldQuaternion(new THREE.Quaternion())), az = Math.atan2(w.x, w.z);
+    this.atOverview = false;
+    this.tweenCamera({ toTarget: s.group.position, toAzimuth: this.cameraAzimuth + Math.atan2(Math.sin(az - this.cameraAzimuth), Math.cos(az - this.cameraAzimuth)),
+      toElevation: this._elevation(Math.asin(THREE.MathUtils.clamp(w.y, -1, 1))), toDistance: Math.min(this._cameraTween?.toDistance ?? this.cameraDistance, s.radius * radii), duration: 0.7 });
+  }
+
+  /** The marks on the selected globe: { id, dir, name, sort, on }. */
+  setMarks(marks) {
+    for (const m of this.marks) m.el.remove();
+    this.marks = marks.map((m) => {
+      const el = document.createElement('button'); el.type = 'button'; el.className = `placeMark is-${m.sort}${m.on ? ' is-on' : ''}`; el.tabIndex = -1;
+      el.innerHTML = '<i></i><span></span>'; el.querySelector('span').textContent = m.name;
+      el.addEventListener('click', (e) => { e.stopPropagation(); this.onMark(m.id); }); el.addEventListener('wheel', (e) => this.handleWheel(e), { passive: false });
+      this.labelHost.appendChild(el); return { ...m, el };
+    });
+  }
+
   updateCamera() {
     const horizontal = Math.cos(this.cameraElevation) * this.cameraDistance;
     this.camera.position.set(
@@ -604,6 +668,8 @@ export class SystemView {
       this.cameraTarget.z + Math.cos(this.cameraAzimuth) * horizontal,
     );
     this.camera.lookAt(this.cameraTarget);
+    const near = this.selected ? THREE.MathUtils.clamp((this.cameraDistance - (this.selected.extent || this.selected.radius)) * 0.3, 0.004, 0.1) : 0.1;
+    if (Math.abs(near - this.camera.near) > near * 0.05) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
     this.camera.updateMatrixWorld();
   }
 
@@ -768,6 +834,7 @@ export class SystemView {
     this.pickMeshes = [];
     this.starRecords = [];
     this.selected = null;
+    this.setMarks([]); this.worlds?.close();
     this.blackHoleRecord = null;
     this.sheet = null;
     this.sheetMasses = [];
@@ -1065,9 +1132,10 @@ export class SystemView {
     const material = chartMaterial(body, group.position, this.starRecords, timeHours, this.clock);
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(visualRadius, 88, 56), material);
     const axis = new THREE.Group();
-    axis.rotation.z = -(body.axialTilt || 0);
+    axis.rotation.z = body.axialTilt || 0;
     group.add(axis);
-    mesh.rotation.y = rand() * Math.PI * 2;
+    const spin = rand() * Math.PI * 2, globe = this._globe(body, mesh, visualRadius);
+    if (globe) this._stand(body, mesh, axis, timeHours); else mesh.rotation.y = spin;
     mesh.userData.record = { kind: 'planet', body, group };
     axis.add(mesh);
     this.pickMeshes.push(mesh);
@@ -1092,9 +1160,9 @@ export class SystemView {
     }
 
     const record = {
-      kind: 'planet', body, group, mesh, extent, radius: visualRadius,
+      kind: 'planet', body, group, mesh, globe, extent, radius: visualRadius,
       orbitRadius, orbitLine,
-      spin: 0.00055 + (strHash32(body.seed) % 1000) / 1000 * 0.00025,
+      spin: globe ? 0 : 0.00055 + (strHash32(body.seed) % 1000) / 1000 * 0.00025,
       moonPivots: [],
     };
     this.bodies.push(record);
@@ -1114,9 +1182,9 @@ export class SystemView {
       new THREE.SphereGeometry(moonSize, 32, 22),
       chartMaterial(moon, parent.group.position, this.starRecords, timeHours, this.clock),
     );
-    const pos = orbitalPosition(moon.orbitSpec, timeHours, new THREE.Vector3());
-    mesh.position.set(pos.x * km, pos.y * km * 0.6, pos.z * km);
-    pivot.add(mesh);
+    const pos = orbitalPosition(moon.orbitSpec, timeHours, new THREE.Vector3()), group = new THREE.Group();
+    group.position.set(pos.x * km, pos.y * km * 0.6, pos.z * km).add(parent.group.position); group.add(mesh); this.world.add(group);
+    const globe = this._globe(moon, mesh, moonSize); if (globe) this._stand(moon, mesh, null, timeHours);
     // faint moon track
     const ringPts = [];
     for (let sIdx = 0; sIdx < 72; sIdx++) {
@@ -1127,8 +1195,40 @@ export class SystemView {
     const ring = orbitTrack(ringPts, this.viewport, 0.055);
     ring.visible = false;
     pivot.add(ring);
-    parent.moonPivots.push({ pivot, track: ring, speed: 0.05 + (strHash32(moon.seed) % 100) * 0.001 });
-    this.moons.push({ body: moon, mesh, parent });
+    parent.moonPivots.push({ pivot, track: ring });
+    const record = { kind: 'moon', body: moon, group, mesh, globe, parent, extent: moonSize, radius: moonSize, moonPivots: [] };
+    mesh.userData.record = record; this.pickMeshes.push(mesh); this.moons.push(record); this._addMarker(record);
+  }
+
+  // The map of a world with ground, and the way it is turned at this hour.
+  _globe(body, mesh, radius) {
+    return mesh.material.uniforms.uToBody ? new ChartGlobe(mesh.material, { radius, size: body.radius, liquid: ['lush', 'ocean', 'toxic', 'lava'].includes(body.type) }) : null;
+  }
+  _stand(body, mesh, axis, hours) {
+    orientationAt({ ...body, orbit: body.orbitSpec }, hours, mesh.quaternion);
+    if (axis) mesh.quaternion.premultiply(axis.quaternion.clone().invert());
+  }
+
+  // The land of every world of the system, that of the one looked at first and in full.
+  _drawMaps(dt) {
+    if (!this.charts || !this.preview) return;
+    const star = this.preview.star.id, { selected } = this;
+    for (const record of [...(selected ? [selected] : []), ...this.bodies, ...this.moons]) {
+      if (!record.globe || record === selected && record.drawnAt === this._elapsed) continue;
+      record.drawnAt = this._elapsed;
+      const { body } = record, chosen = record === selected;
+      const chart = record.chart = this.charts.of(`${star}/${body.bodyId}`, () => this.worlds.planet(star, body), chosen);
+      const share = record.radius / Math.max(1e-6, (chosen ? this.cameraDistance : this.camera.position.distanceTo(record.group.position)) * Math.tan(CHART_FOV * Math.PI / 360));
+      const near = chosen ? THREE.MathUtils.smoothstep(share, 0.55, 1.7) : 0;
+      if (near > 0.3) {
+        // a sheet as wide as the view and lying as it does
+        const e = this.camera.matrixWorld.elements, turn = record.mesh.getWorldQuaternion(_turned).invert(), way = (i) => new THREE.Vector3(e[i], e[i + 1], e[i + 2]).applyQuaternion(turn), aspect = Math.max(1, this.camera.aspect);
+        const wide = 2.06 * aspect * Math.tan(CHART_FOV * Math.PI / 360) * (this.cameraDistance / record.radius - 1);
+        this.charts.look(chart, way(8), THREE.MathUtils.clamp(wide, 0.03, 1.1), [128, 288, 576, 896], { tall: THREE.MathUtils.clamp(1.3 / aspect, 0.5, 1), frame: { east: way(0), north: way(4) } });
+      }
+      record.globe.frame(chart, record.mesh, { near, clouds: (record.mesh.material.userData.clouds ?? 0) * (1 - THREE.MathUtils.smoothstep(share, 0.34, 0.75)) * (chosen ? 0.8 : 1),
+        camera: this.camera, pixel: 2 * Math.tan(CHART_FOV * Math.PI / 360) / (this.viewport.y * this.renderer.getPixelRatio()) }, dt);
+    }
   }
 
   relabel() {
@@ -1151,13 +1251,13 @@ export class SystemView {
 
   _focusDistance(record) {
     const radius = record.body.type === 'blackHole' ? 5.9 : record.radius;
-    const diameter = record.extent > record.radius ? 0.185 : 0.248;
+    const diameter = record.extent > record.radius ? 0.185 : record.globe ? 0.46 : 0.248;
     return radius / (diameter * Math.tan(CHART_FOV * Math.PI / 360)) / Math.min(1, this.camera.aspect);
   }
 
   _refreshOrbits() {
     for (const record of this.bodies) {
-      const active = record === this.selected;
+      const active = record === this.selected || record === this.selected?.parent;
       const hover = record.body === this._hover;
       for (const moon of record.moonPivots) moon.track.visible = active || hover;
       if (!record.orbitLine) continue;
@@ -1169,7 +1269,8 @@ export class SystemView {
   selectBody(body) {
     const previous = this.selected;
     this.setHover(null);
-    this.selected = this.bodies.find(record => record.body === body) || null;
+    this.selected = [...this.bodies, ...this.moons].find(record => record.body === body) || null;
+    if (previous !== this.selected) this.setMarks([]);
     for (const marker of this.markers) marker.el.classList.toggle('target', marker.record === this.selected);
     this._refreshOrbits();
     this.reticle.visible = !!this.selected;
@@ -1237,8 +1338,8 @@ export class SystemView {
         record.volumeMaterial.uniforms.uTime.value = t;
         record.group.getWorldPosition(record.volumeMaterial.uniforms.uCenterWorld.value);
       }
-      for (const moon of record.moonPivots) moon.pivot.rotation.y += moon.speed * dt;
     }
+    this._drawMaps(dt);
     this._focusVisibility();
     this._updateMarkers(t);
     if (!this.contextLost) this.composer.render();
@@ -1261,11 +1362,15 @@ export class SystemView {
       const miss = axis.addScaledVector(look, -depth).length();
       return miss > radius + subject.radius * 1.15;
     };
+    // beside a map there is no room for a globe as large as itself, unless it is the one it goes round
+    const small = record => !close || !subject.globe || record === subject || record === subject.parent || this.cameraDistance * record.extent < 0.6 * subject.radius * this.camera.position.distanceTo(record.group.position);
     for (const star of this.starRecords) star.group.visible = clear(star);
     for (const record of this.bodies) {
-      record.group.visible = clear(record);
-      for (const moon of record.moonPivots) moon.pivot.visible = !close || record === subject;
+      record.group.visible = clear(record) && small(record);
+      for (const moon of record.moonPivots) moon.pivot.visible = !close || record === subject || record === subject.parent;
     }
+    for (const record of this.moons) record.group.visible = !close ? record.parent.group.visible : record === subject || record.parent === subject || record.parent === subject.parent && clear(record);
+    if (this.sheet) this.sheet.mesh.visible = !(subject?.globe && this.cameraDistance < subject.radius * 14);
   }
 
   _updateMarkers(t) {
@@ -1294,6 +1399,7 @@ export class SystemView {
     for (const m of [...this.markers].sort((a,b) => priority(b) - priority(a))) {
       const { record, el, x, y, r } = m;
       m.box = null;
+      const quiet = record.kind === 'moon' && ![this.selected, this.selected?.parent].includes(record.parent) && record !== this.selected && record.body !== this._hover;
       if (record === this.selected) {
         const radius = record.body.type === 'blackHole' ? record.radius * 1.65 : record.radius;
         this.reticle.position.copy(record.group.position);
@@ -1305,7 +1411,7 @@ export class SystemView {
         }
       }
       if (!this.labelsVisible) continue;
-      if (m.visible) {
+      if (m.visible && !quiet && !(record === this.selected && r > h * 0.46)) {
         const half = record === this.selected ? 19 : 12;
         const width = 32 + Math.max(localName(record.body.name).length * (isChinese() ? 15 : 8), record === this.selected ? 62 : 0);
         const offset = (record.body.type === 'blackHole' ? r * 2.45 : r) + half + 7;
@@ -1333,6 +1439,26 @@ export class SystemView {
         }
       }
       el.style.opacity = m.box ? '1' : '0';
+    }
+    this._updateMarks(px, occupied);
+  }
+
+  // The marks on the globe that is looked at. The nearer it is, the more of them have room for a name.
+  _updateMarks(px, occupied) {
+    const s = this.selected; if (!this.marks.length || !s) return;
+    const { x: w, y: h } = this.viewport, turn = s.mesh.getWorldQuaternion(_turned), eye = this.camera.position, near = this.cameraDistance / s.radius, taken = [...this.getPanels()];
+    this.reticle.visible = near > 7;
+    const order = { goal: 0, spot: 0, self: 1, ship: 2, kept: 3, first: 4, met: 5 };
+    for (const m of [...this.marks].sort((a, b) => (b.on ? 1 : 0) - (a.on ? 1 : 0) || order[a.sort] - order[b.sort])) {
+      _spot.set(m.dir.x, m.dir.y, m.dir.z).applyQuaternion(turn);
+      const facing = _spot.dot(eye.clone().sub(s.group.position).normalize()) * near - 1;     // above the horizon where it is more than none
+      _spot.multiplyScalar(s.radius * (1 + (s.globe?.material.uniforms.uTop.value ?? 0) * 0.5)).add(s.group.position).applyMatrix4(this.camera.matrixWorldInverse);
+      const x = w / 2 - _spot.x * px / _spot.z, y = h / 2 + _spot.y * px / _spot.z, seen = THREE.MathUtils.clamp(facing / 0.12, 0, 1) * (x > 8 && x < w - 8 && y > 8 && y < h - 8 ? 1 : 0);
+      const wide = 26 + m.name.length * (isChinese() ? 14 : 7.5), box = { left: x - 10, right: x + wide, top: y - 11, bottom: y + 11 };
+      const free = !taken.some((b) => Math.min(b.right, box.right) > Math.max(b.left, box.left) && Math.min(b.bottom, box.bottom) > Math.max(b.top, box.top));
+      if (seen && (free || m.on)) taken.push(box);
+      m.el.classList.toggle('is-bare', !free && !m.on);
+      m.el.style.opacity = seen.toFixed(2); m.el.style.pointerEvents = seen > 0.4 ? 'auto' : 'none'; m.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
     }
   }
 

@@ -25,6 +25,7 @@ import { WindowExposure } from '../post/glare/window-exposure.js';
 import { STAR_GLARE_ENABLED } from '../../star-look.js';
 import { duskOnLand, lowSunOnLand, outdoorChroma } from './daylight-fill.js';
 import { LOOK } from '../post/common/look.js';
+import { HoloPass } from '../../atlas/holo-pass.js';
 
 const hdr = (name, depth) => {
   const target = new THREE.RenderTarget(1, 1, {
@@ -48,6 +49,8 @@ export class WebGPUPostChain {
     this.portal = new PortalCompositePassWebGPU(renderer, camera);
     this.warp = new TransitPassWebGPU(renderer);
     this.voyage = new VoyageShellPassWebGPU(renderer);
+    this.holo = new HoloPass(renderer.backend.device);
+    this.hologram = null;   // a HoloScene while the wrist's map is up
     this.entry = new EntryPlasmaPassWebGPU(renderer);
     this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
     this.film = realisticGrade && LOOK.film ? new FilmPassWebGPU(renderer) : null;
@@ -192,9 +195,15 @@ export class WebGPUPostChain {
       read = resolve(read);
       if (!read) return null; // Diagnostic output was presented directly.
     }
+    // What the wrist draws in the air: in the finished picture, before the lens takes its light.
+    if (present && this.hologram) {
+      const { backend } = this.renderer;
+      this.holo.render(backend.get(read.texture).texture, sceneDepth && backend.get(sceneDepth).texture, this.hologram);
+    }
     // The voyage's skin bends the finished picture, ship and all.
     if (present && this.voyage.after) read = this.voyage.render(read);
-    if (this.glare?.enabled) this.glare.prepare(read, { meter: present, bloom: this.bloom });
+    // (what is dimmed behind the hologram is not a darker world: the eye stays as it was)
+    if (this.glare?.enabled) this.glare.prepare(read, { meter: present && !(this.hologram?.veil.amount > 0), bloom: this.bloom });
     else this.bloom.render(read);
     if (!present) return read;
     this.toneSource.value = read.texture;

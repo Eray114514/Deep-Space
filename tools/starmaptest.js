@@ -212,6 +212,7 @@ try {
       const view = map.sysview;
       return {
         planet: view.bodies.findIndex(r => r.body === map.selectedPlanet),
+        step: view.inOrder().findIndex(r => r.body === map.selectedPlanet), steps: view.inOrder().length,
         offset: view.selected ? view.cameraTarget.distanceTo(view.selected.group.position) : view.cameraTarget.length(),
         distance: view.cameraDistance, labels: view.labelsVisible, disabled: map.els.routeAction.disabled,
       };
@@ -235,7 +236,10 @@ try {
   const rotated = await focus();
   assert(rotated.planet === opening.planet && rotated.offset < 1e-5, 'drag or zoom lost focus');
   await page.keyboard.press('ArrowRight');
-  assert.equal((await focus()).planet, (opening.planet + 1) % opening.count);
+  // (the moons of a planet come after it)
+  const next = await focus();
+  assert.equal(next.step, (rotated.step + 1) % rotated.steps);
+  assert(rotated.steps > opening.count && next.offset < 1e-5, 'the arrows left out the moons');
   await page.keyboard.press('KeyV');
   assert.equal((await focus()).labels, false);
   await page.locator('#sm-systemGlyph .gPlanet').last().click();

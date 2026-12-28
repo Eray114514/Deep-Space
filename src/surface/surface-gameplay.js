@@ -1217,6 +1217,7 @@ export class SurfaceGameplay {
     clouded = 0,
     sprinting = false,
     rover = null,
+    wrist = null,
   } = {}) {
     if (rover) {
       this.fpBody.setLayer(WORLD_LAYER);
@@ -1289,6 +1290,7 @@ export class SurfaceGameplay {
       this.fpBody.update(paused ? 0 : dt, {
         state: 'walk',
         external,
+        wrist,
         foregroundArms: !!skydiveCtl?.rig?.root.visible,
         held: surfaceWeapons?.rig.visible ? curVm?.root : null,
         release: this.grenadeCooldown / .65,

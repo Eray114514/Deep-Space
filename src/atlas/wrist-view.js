@@ -1,0 +1,224 @@
+// What the hologram says and how it is laid about the globe. The writing is drawn on
+// one canvas, a piece for each plate, and a piece is drawn again only when it changes.
+// Lengths are millimetres here. All of it lies on one sheet of light that bends a little
+// about the reader, with the globe in the middle: places to the left, what is chosen to
+// the right, what one can do along the foot. White lines with a cold edge, cream for what
+// is chosen, over a world that has gone dim and out of focus.
+import { Vector3 } from 'three';
+import { GLOBE, KIND } from './holo-scene.js';
+
+const PX = 5, WIDE = 2048, HIGH = 2048;           // pixels to a millimetre; the canvas
+const WHITE = '#f6f9fb', CREAM = '#fff0d0', COOL = '#cfe4f2', DIM = 'rgba(214,226,234,.72)', LINE = 'rgba(222,236,246,.46)', INK = '#0b1116';
+const CYAN_LIGHT = [0.72, 0.88, 1.0], CREAM_LIGHT = [1.0, 0.86, 0.62], LINE_LIGHT = [0.86, 0.94, 1.0];
+// The sheet: how it bends, half its width, and from the middle of the globe the lines
+// it hangs between and the row at its foot, in metres.
+export const BEND = 1.9, SHEET = { half: 0.31, top: 0.122, foot: -0.124, row: -0.1455 };
+const SIDE = 185, INNER = 125, MOST_FACTS = 3;    // a column at the side, and where it begins
+const hud = (weight, size) => `${weight} ${size}px "Barlow Semi Condensed", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif`;
+const { min, max, PI, round } = Math;
+const ease = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rate * dt));
+
+// Line drawings in a box of 24, for what the tiles do.
+const ICONS = {
+  map(c) { c.arc(12, 12, 3, 0, 7); c.moveTo(21.5, 12); c.ellipse(12, 12, 9.5, 4.2, -0.45, 0, 7); c.moveTo(19.8, 6.4); c.arc(19, 6.4, 0.9, 0, 7); },
+  photo(c) { c.rect(2.5, 7, 19, 12.5); c.moveTo(8, 7); c.lineTo(9.6, 4.4); c.lineTo(14.4, 4.4); c.lineTo(16, 7); c.moveTo(16, 13); c.arc(12, 13, 4, 0, 7); },
+  radio(c) { c.moveTo(12, 21); c.lineTo(12, 11); c.moveTo(13.4, 9.6); c.arc(12, 9.6, 1.4, 0, 7); for (const r of [5, 8.6]) { c.moveTo(12 + r * 0.71, 9.6 - r * 0.71); c.arc(12, 9.6, r, -PI / 4, PI / 4); c.moveTo(12 - r * 0.71, 9.6 + r * 0.71); c.arc(12, 9.6, r, PI * 0.75, PI * 1.25); } },
+  wait(c) { c.moveTo(2.5, 17); c.lineTo(21.5, 17); c.moveTo(17, 17); c.arc(12, 17, 5, 0, PI, true); for (let i = 1; i < 6; i++) { const a = PI + i * PI / 6; c.moveTo(12 + 7.4 * Math.cos(a), 17 + 7.4 * Math.sin(a)); c.lineTo(12 + 10 * Math.cos(a), 17 + 10 * Math.sin(a)); } c.moveTo(7, 20.6); c.lineTo(17, 20.6); },
+};
+
+export class WristView {
+  constructor(scene) {
+    this.scene = scene; this.canvas = document.createElement('canvas'); this.canvas.width = WIDE; this.canvas.height = HIGH;
+    this.ctx = this.canvas.getContext('2d'); this.pieces = new Map(); this.shelf = { x: 0, y: 0, h: 0 }; this.serial = 0; this.warm = new Map(); this.shapes = {}; this.allow = Infinity; this.owed = 0;
+    for (const name of ['ship', 'rover']) { const image = new Image(); image.onload = () => { this.shapes[name] = image; for (const p of this.pieces.values()) p.key = null; }; image.src = `/assets/ui/shapes/${name}.webp`; }
+    document.fonts?.load(hud(600, 40)).then(() => { for (const p of this.pieces.values()) p.key = null; });
+  }
+
+  // A piece of the sheet, w by h millimetres, drawn again when `key` is another.
+  #piece(id, w, h, key, draw) {
+    let p = this.pieces.get(id); const pw = Math.ceil(w * PX), ph = Math.ceil(h * PX);
+    if (!p || p.pw !== pw || p.ph !== ph) {
+      const s = this.shelf; if (s.x + pw + 4 > WIDE) { s.x = 0; s.y += s.h + 4; s.h = 0; } if (s.y + ph > HIGH) console.warn('wrist: no room for', id);
+      p = { x: s.x, y: s.y, pw, ph, key: null }; s.x += pw + 4; s.h = max(s.h, ph); this.pieces.set(id, p);
+      p.uv = [p.x / WIDE, p.y / HIGH, (p.x + pw) / WIDE, (p.y + ph) / HIGH];
+    }
+    if (p.key !== key && this.allow <= 0) this.owed++;     // (so many at a frame while it is only being got ready)
+    else if (p.key !== key) {
+      this.allow--;
+      const c = this.ctx; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(p.x, p.y, pw, ph); c.beginPath(); c.rect(p.x, p.y, pw, ph); c.clip();
+      c.setTransform(PX, 0, 0, PX, p.x, p.y); c.textBaseline = 'alphabetic'; draw(c, w, h); c.restore(); p.key = key; this.serial++; this.scene.fresh.push([p.x, p.y, pw, ph]);
+    }
+    return p.uv;
+  }
+
+  // Eased 0 to 1 while something is pointed at
+  #heat(id, on, dt) { const v = ease(this.warm.get(id) ?? 0, on ? 1 : 0, 16, dt); this.warm.set(id, v); return v; }
+
+  #glass(c, w, h, { chosen = false, corner = 2.4, strong = 0.44 } = {}) {
+    const p = new Path2D(); p.moveTo(corner, 0.25); p.lineTo(w - 0.25, 0.25); p.lineTo(w - 0.25, h - corner); p.lineTo(w - corner, h - 0.25); p.lineTo(0.25, h - 0.25); p.lineTo(0.25, corner); p.closePath();
+    if (chosen) { c.fillStyle = CREAM; c.fill(p); return; }
+    c.fillStyle = `rgba(9,14,19,${strong})`; c.fill(p); c.strokeStyle = LINE; c.lineWidth = 0.36; c.stroke(p);
+  }
+
+  #text(c, text, x, y, size, { weight = 500, colour = WHITE, align = 'left', space = 0, most = 1e3 } = {}) {
+    c.font = hud(weight, size); c.fillStyle = colour; c.textAlign = align; if ('letterSpacing' in c) c.letterSpacing = `${space}px`;
+    c.fillText(text, x, y, most); const w = min(most, c.measureText(text).width); if ('letterSpacing' in c) c.letterSpacing = '0px'; return w;
+  }
+
+  #icon(c, name, x, y, size, colour) {
+    c.save(); c.translate(x, y); c.scale(size / 24, size / 24);
+    const shape = this.shapes[name];
+    if (name === 'ship' || name === 'rover') {
+      if (shape) { const k = 24 / shape.width * (name === 'ship' ? 1.12 : 0.9), w = shape.width * k, h = shape.height * k; c.drawImage(this.#tinted(name, colour), 12 - w / 2, 12 - h / 2, w, h); }
+    } else { c.beginPath(); ICONS[name]?.(c); c.strokeStyle = colour; c.lineWidth = 1.5; c.lineCap = 'round'; c.lineJoin = 'round'; c.stroke(); }
+    c.restore();
+  }
+
+  #tinted(name, colour) {
+    const key = name + colour; this.tints ??= {}; if (this.tints[key]) return this.tints[key];
+    const s = this.shapes[name], to = document.createElement('canvas'); to.width = s.width * 2; to.height = s.height * 2; const c = to.getContext('2d');
+    c.drawImage(s, 0, 0, to.width, to.height); c.globalCompositeOperation = 'source-in'; c.fillStyle = colour; c.fillRect(0, 0, to.width, to.height); return this.tints[key] = to;
+  }
+
+  // ---- the plates ------------------------------------------------------------
+
+  // A place on the sheet, millimetres from the middle of the globe, and the way it faces there
+  #on(x, y, z = 0) { const a = x / 1e3 / BEND; return { x: BEND * Math.sin(a) - z / 1e3 * Math.sin(a), y: y / 1e3, z: BEND * (1 - Math.cos(a)) + z / 1e3 * Math.cos(a), turn: a }; }
+
+  // A fine line across the sheet, brighter at its ends
+  #rule(y, light) {
+    const n = 12, at = (i) => { const p = this.#on((i / n * 2 - 1) * SHEET.half * 1e3, y * 1e3); return this.scene.at(p.x, p.y, p.z); }, shown = min(1, max(0, this.open * 2 - 0.6)) * light;
+    for (let i = 0; i < n; i++) this.scene.line(at(i), at(i + 1), i === 0 || i === n - 1 ? 0.0011 : 0.0006, [...LINE_LIGHT, shown * (i === 0 || i === n - 1 ? 1 : 0.62)]);
+  }
+
+  #tile(tile, i, n, hot, dt) {
+    const gap = 5, w = (SHEET.half * 2e3 - gap * (n - 1)) / n, h = 33, heat = this.#heat('tile:' + tile.id, hot, dt), chosen = hot || tile.on, look = `${tile.label}|${tile.note ?? ''}|${chosen}|${tile.dim ? 1 : 0}`;
+    const uv = this.#piece('tile' + i, w, h, look, (c) => {
+      this.#glass(c, w, h, { chosen }); const ink = chosen ? INK : tile.dim ? 'rgba(214,226,234,.42)' : WHITE;
+      this.#icon(c, tile.icon, 6.5, 8.5, 16, chosen ? INK : tile.dim ? 'rgba(214,226,234,.42)' : COOL);
+      this.#text(c, tile.label, 28, tile.note ? 14.6 : 19.4, 8.6, { weight: 600, colour: ink, most: w - 31 });
+      if (tile.note) this.#text(c, tile.note, 28, 25.4, 6.6, { colour: chosen ? 'rgba(11,17,22,.78)' : DIM, most: w - 31 });
+    });
+    const rise = max(0, min(1, 1.5 - this.open * 2.4 + i * 0.09)), p = this.#on((i - (n - 1) / 2) * (w + gap), SHEET.row * 1e3 - 14 * rise, 5 * heat);
+    this.scene.plate({ ...p, w: w / 1e3, h: h / 1e3, uv, tint: this.#fade(1 - rise, chosen ? 1.0 : 1.9 + 0.2 * heat), hit: 'tile:' + tile.id });
+  }
+
+  #fade(share, gain = 1) { const a = min(1, max(0, share)); return [gain, gain, gain, a]; }
+
+  #header({ name, kind, clock, clockName, where }) {
+    const w = 200, h = 40, y = SHEET.top * 1e3 + 4 + h / 2, tint = this.#fade(this.open * 2 - 0.8, 2.0);
+    const left = this.#piece('name', w, h, `${name}|${kind}`, (c) => { this.#text(c, name, 0, 21, 18.5, { weight: 600, space: 0.6 }); this.#text(c, kind, 0.5, 34.4, 7.4, { colour: DIM, space: 0.2 }); });
+    const right = this.#piece('time', w, h, `${clock}|${where}|${clockName}`, (c) => { const wide = this.#text(c, clock, w, 21, 18.5, { weight: 600, align: 'right', space: 0.4 }); this.#text(c, clockName ?? '', w - wide - 5, 21, 7.4, { align: 'right', colour: DIM }); this.#text(c, where, w - 0.5, 34.4, 7.4, { colour: DIM, align: 'right', space: 0.2 }); });
+    this.scene.plate({ ...this.#on(-SHEET.half * 1e3 + w / 2, y), w: w / 1e3, h: h / 1e3, uv: left, tint });
+    this.scene.plate({ ...this.#on(SHEET.half * 1e3 - w / 2, y), w: w / 1e3, h: h / 1e3, uv: right, tint });
+  }
+
+  // The places one may go to, down the left
+  #list({ title, rows }, hot, dt) {
+    const w = SIDE, x = -INNER - w / 2, h = 21, each = 23.4, first = SHEET.top * 1e3 - 9;
+    const uv = this.#piece('list', w, 14, title, (c) => this.#text(c, title, 0.5, 9.4, 7, { weight: 600, colour: COOL, space: 0.3, most: w }));
+    this.scene.plate({ ...this.#on(x, first - 7), w: w / 1e3, h: 0.014, uv, tint: this.#fade(this.open * 2 - 0.9, 1.9) });
+    rows.forEach((row, i) => {
+      const id = 'mark:' + row.id, over = hot === id, heat = this.#heat('list:' + row.id, over, dt), chosen = over || row.on;
+      const face = this.#piece('list' + i, w, h, [row.label, row.note, row.sort, chosen].join('|'), (c) => {
+        this.#glass(c, w, h, { chosen, strong: 0.26 }); const ink = chosen ? INK : row.warm ? CREAM : WHITE; c.save(); c.translate(11, h / 2); c.rotate(PI / 4);
+        c.strokeStyle = c.fillStyle = ink; c.lineWidth = 0.7; if (row.sort === 'first') c.strokeRect(-2.4, -2.4, 4.8, 4.8); else c.fillRect(-2.4, -2.4, 4.8, 4.8); c.restore();
+        const wide = this.#text(c, row.note ?? '', w - 6, 13.4, 6.8, { align: 'right', colour: chosen ? 'rgba(11,17,22,.78)' : DIM }); this.#text(c, row.label, 21, 13.7, 8.4, { weight: 600, colour: ink, most: w - 32 - wide });
+      });
+      const late = max(0, min(1, 1.4 - this.open * 2.2 + i * 0.06));
+      this.scene.plate({ ...this.#on(x - 10 * late, first - 14 - h / 2 - i * each, 4 * heat), w: w / 1e3, h: h / 1e3, uv: face, tint: this.#fade(1 - late, chosen ? 1.0 : 1.9), hit: id });
+    });
+  }
+
+  #button(id, label, { slot, x, y, w, hot, on, dt, main }) {
+    const h = 19, heat = this.#heat(id, hot, dt), chosen = hot || on;
+    const uv = this.#piece(slot, w, h, `${label}|${chosen}|${main ? 1 : 0}`, (c) => { this.#glass(c, w, h, { chosen, corner: 2 }); this.#text(c, label, w / 2, 12.6, 8.2, { weight: 600, align: 'center', colour: chosen ? INK : main ? CREAM : WHITE, most: w - 5 }); });
+    this.scene.plate({ ...this.#on(x, y, 4 * heat), w: w / 1e3, h: h / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, chosen ? 1.0 : 1.9), hit: id });
+  }
+
+  // On the right: what is chosen, or what may be chosen from
+  #card(card, hot, dt) {
+    const w = SIDE, x = INNER + w / 2, rows = card.rows ?? [], facts = card.facts ?? [], head = 42, h = head + (facts.length ? facts.length * 13.6 + 6 : 2), top = SHEET.top * 1e3 - 9;
+    const all = head + MOST_FACTS * 13.6 + 6, uv = this.#piece('card', w, all, JSON.stringify([card.eyebrow, card.title, card.figure, card.unit, facts]), (c) => {
+      this.#text(c, card.eyebrow, 0.5, 9.4, 7, { weight: 600, colour: COOL, space: 0.3, most: w });
+      const unit = card.unit ? this.#text(c, card.unit, w, 31, 8, { align: 'right', colour: DIM }) + 2 : 0;
+      const figure = card.figure ? this.#text(c, card.figure, w - unit, 31, 15.5, { weight: 600, align: 'right', colour: CREAM }) : 0;
+      this.#text(c, card.title, 0, 31, 15.5, { weight: 600, most: w - figure - unit - 6 });
+      c.strokeStyle = LINE; c.lineWidth = 0.36; c.beginPath(); c.moveTo(0, head - 2.5); c.lineTo(w, head - 2.5); c.stroke();
+      facts.forEach(({ label, value }, i) => { const y = head + 9.6 + i * 13.6; this.#text(c, label, 0.5, y, 7.2, { colour: DIM }); this.#text(c, value, w - 0.5, y, 8.2, { weight: 600, align: 'right', most: w - 46 }); });
+    });
+    this.scene.plate({ ...this.#on(x, top - all / 2), w: w / 1e3, h: all / 1e3, uv, tint: this.#fade(this.open * 2 - 0.9, 1.9), hit: 'card' });
+    rows.forEach((row, i) => this.#button('row:' + row.id, row.label, { slot: 'row' + i, x, y: top - h - 12 - i * 22, w, dt, hot: hot === 'row:' + row.id, on: row.on }));
+    const list = card.actions ?? [], each = list.length ? (w - (list.length - 1) * 4) / list.length : 0;
+    list.forEach((a, i) => this.#button('act:' + a.id, a.label, { slot: 'act' + i + (list.length > 1 ? '' : 'wide'), x: INNER + each / 2 + i * (each + 4), y: top - h - 13 - rows.length * 22, w: each, dt, main: a.main, hot: hot === 'act:' + a.id, on: a.on }));
+  }
+
+  // What stands on the globe: marks, the reader, the ship, where one is bound
+  #marks(marks, hot, dt) {
+    const { scene } = this, p = new Vector3(), size = 0.0062;
+    let named = null;
+    for (const m of marks) {
+      scene.placeOf(m.dir, m.height ?? 0, p); const seen = p.seen * min(1, this.open * 2 - 1); if (!(seen > 0.02)) continue;
+      const at = p.clone(), over = hot === 'mark:' + m.id, heat = this.#heat('mark:' + m.id, over || m.chosen, dt);
+      const up = at.clone().addScaledVector(scene.table[1], 0.35 * 0.012).addScaledVector(scene.table[2], 0.012).addScaledVector(scene.z, 0.004);
+      const tint = m.warm ? CREAM_LIGHT : CYAN_LIGHT, bright = (m.warm ? 1.15 : 1.0) * (1 + 0.7 * heat);
+      const flat = (kind, s, gain, extra) => scene.plate({ on: up, w: s, h: s, kind, extra, tint: [tint[0] * gain, tint[1] * gain, tint[2] * gain, seen] });
+      if (m.kind === 'self') { // a cone of sight, a dot and a slow ring
+        const beat = (scene.seconds * 0.55) % 1; flat(KIND.ring, 0.008 + 0.018 * beat, bright * 0.8 * (1 - beat), 0.94); flat(KIND.lozenge, 0.0085, bright * 1.3, 1);
+        if (m.way) { const q = scene.placeOf(m.way, m.height ?? 0).clone().sub(at).normalize(); scene.line(up.clone().addScaledVector(q, 0.006), up.clone().addScaledVector(q, 0.017), 0.0016, [...CREAM_LIGHT, seen], 0.1); }
+      } else {
+        scene.line(at, up, 0.0006, [...tint, 0.7 * seen]);
+        flat(KIND.lozenge, size * (1 + 0.5 * heat) * (m.small ? 0.72 : 1), bright, m.kind === 'place' ? 0 : 1);
+        if (m.kind === 'goal') flat(KIND.ring, 0.013 + 0.0012 * Math.sin(scene.seconds * 3), bright, 0.86);
+      }
+      scene.hits.push({ hit: 'mark:' + m.id, at: up, u: scene.x.clone().multiplyScalar(0.0062), v: scene.y.clone().multiplyScalar(0.0062) });
+      if (m.label && (over || m.always || m.chosen)) (named ??= []).push([m, up, seen]);
+    }
+    for (const [m, up, seen] of named ?? []) {
+      const w = 72, h = 11, uv = this.#piece('name:' + (m.always ? m.id : 'hot'), w, h, m.label + (m.warm ? 1 : 0), (c) => {
+        c.font = hud(600, 7.2); const long = min(w - 5, c.measureText(m.label).width); c.fillStyle = 'rgba(9,14,19,.66)'; c.fillRect(0, 0.4, long + 5, 10.2); this.#text(c, m.label, 2.5, 8, 7.2, { weight: 600, colour: m.warm ? CREAM : WHITE, most: w - 5 });
+      });
+      scene.plate({ on: up.clone().addScaledVector(scene.x, 0.043).addScaledVector(scene.y, 0.0035).addScaledVector(scene.z, 0.003), w: w / 1e3, h: h / 1e3, uv, tint: this.#fade(seen) });
+    }
+  }
+
+  // The day round the globe: hours on a ring, the sun on it, and the hour that is waited for
+  #day({ hour, rise, set, to }, share) {
+    const { scene } = this, r = GLOBE * 1.16, a = (h) => PI / 2 - (h - 12) / 12 * PI, at = (h, k = 1) => scene.at(Math.cos(a(h)) * r * k, Math.sin(a(h)) * r * k, 0.004);
+    scene.disc({ z: 0.004, r: r * 1.04, kind: KIND.ticks, extra: 24, tint: [...CYAN_LIGHT, 0.55 * share] });
+    for (let h = rise; h < set; h += 0.25) scene.line(at(h, 1.055), at(min(set, h + 0.25), 1.055), 0.0016, [...CREAM_LIGHT, 0.75 * share]);
+    const dot = (h, s, tint) => scene.plate({ on: at(h), w: s, h: s, kind: KIND.lozenge, extra: 1, tint: [...tint, share] });
+    if (to != null) dot(to, 0.009, [1.3, 1.1, 0.8]);
+    dot(hour, 0.0125, [1.5, 1.3, 0.95]); scene.plate({ on: at(hour), w: 0.045, h: 0.045, kind: KIND.spot, tint: [...CREAM_LIGHT, 0.5 * share] });
+  }
+
+  // (a line at the foot of the right column, gone once the hand is at work)
+  #hint(words, busy, dt) {
+    this.told = ease(this.told ?? 1, busy || !words ? 0 : 1, busy ? 9 : 5, dt); if (this.told < 0.02 || !words) return;
+    const w = SIDE, h = 12, uv = this.#piece('hint', w, h, words, (c) => this.#text(c, words, w, 8, 6.4, { align: 'right', colour: DIM, most: w }));
+    this.scene.plate({ ...this.#on(INNER + w / 2, SHEET.foot * 1e3 + 8), w: w / 1e3, h: h / 1e3, uv, tint: this.#fade((this.open * 2 - 1) * this.told) });
+  }
+
+  /** Lay the whole of it. open: 0 to 1; hot: what is pointed at; pointer: { x, y, press } in metres. */
+  lay(model, { open, hot, pointer, busy = false }, dt) {
+    const { scene } = this; this.open = open; scene.amount = min(1, max(0, open * 1.35 - 0.2));
+    scene.veil = { half: SHEET.half + 0.035, top: SHEET.top + 0.085, foot: SHEET.row - 0.02, amount: open * open * (3 - 2 * open) };
+    scene.beam(SHEET.half * 0.96, SHEET.top, [0.56, 0.68, 0.78, 0.46 * open]);
+    this.#rule(SHEET.top, 1.9); this.#rule(SHEET.foot, 1.9);
+    scene.behind();
+    this.days = ease(this.days ?? 0, model.day ? 1 : 0, 9, dt); if (model.day) this.lastDay = model.day;
+    if (this.days > 0.02 && this.lastDay) this.#day(this.lastDay, this.days * open);
+    this.#marks(model.marks ?? [], hot, dt);
+    this.#header(model); model.tiles.forEach((tile, i) => this.#tile(tile, i, model.tiles.length, hot === 'tile:' + tile.id, dt));
+    if (model.list?.rows.length) this.#list(model.list, hot, dt);
+    if (model.card) this.#card(model.card, hot, dt);
+    this.#hint(model.hint, busy, dt);
+    // the ring is there while it is being moved, and leaves what it stands on to be read
+    this.ring = pointer ? ease(this.ring ?? 0, busy ? 1 : 0, busy ? 24 : 3, dt) : 0;
+    if (this.ring > 0.01) {
+      const seen = this.ring * open, press = pointer.press ?? 0, s = 0.0115 - 0.003 * press, p = this.#on(pointer.x * 1e3, 0), at = { x: pointer.x, y: pointer.y, z: Math.abs(pointer.x) < 0.11 && pointer.y > SHEET.foot ? 0.030 : p.z + 0.006 };
+      scene.plate({ ...at, w: s, h: s, kind: KIND.ring, extra: 0.76, tint: [1.4, 1.35, 1.2, 0.95 * seen] }); scene.plate({ ...at, w: 0.030, h: 0.030, kind: KIND.spot, tint: [0.8, 0.9, 1.0, (0.30 + 0.5 * press) * seen] });
+    }
+    scene.ink = this.canvas; scene.inkSerial = this.serial;
+  }
+}

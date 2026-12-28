@@ -10,7 +10,7 @@ import { generateSystemSpec } from './astronomy.js';
 import { surfaceTemperatureK } from './surface-climate.js';
 import { generateCelestialNames } from './names.js';
 import { SystemView } from './sysview.js';
-import { arrivalOptions } from './arrival-target.js';
+import { arrivalOptions, coordinateAxis } from './arrival-target.js';
 import { surfaceGravity } from './universe-scale.js';
 import { portEntriesFor } from './station/registry.js';
 import { buildGalaxyBackdrop, CELL, GALAXY_LAYOUT_VERSION, GALAXY_RADIUS_CELLS } from './galaxy-layout.js';
@@ -19,6 +19,8 @@ import { registerPadSurface } from './pad-state.js';
 import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
 import { applyDom, formatNumber, isChinese, onLanguageChange, say, t } from './i18n/index.js';
 import { localName } from './i18n/names.js';
+import { Places } from './atlas/places.js';
+import { hourAt, placeName } from './atlas/wrist.js';
 
 const _padRight = new THREE.Vector3();
 const _padUp = new THREE.Vector3();
@@ -58,17 +60,17 @@ function distanceText(metres) {
 
 function navigationStatus(preview) {
   // `alert` marks the statuses the panel shows as a hazard.
-  const status = (id, coverage, alert = false) => ({ name: t(`map.status.${id}`), advisory: t(`map.advisory.${id}`), coverage, alert });
-  if (preview.isBlackHoleSystem) return status('blackHole', 68, true);
+  const status = (id, alert = false) => ({ name: t(`map.status.${id}`), advisory: t(`map.advisory.${id}`), alert });
+  if (preview.isBlackHoleSystem) return status('blackHole', true);
   const primaries = preview.bodies.filter((body) => !body.isMoon);
   const habitable = primaries.filter((body) => body.type === 'lush' || body.type === 'ocean').length;
   const anomalies = primaries.filter((body) => ['exotic', 'toxic', 'lava', 'blackHole'].includes(body.type)).length;
   const giants = primaries.filter((body) => body.type === 'gasGiant' || body.type === 'iceGiant').length;
-  if (preview.isHome) return status('home', 100);
-  if (anomalies >= 2) return status('quarantine', 22, true);
-  if (habitable > 0) return status('survey', 52);
-  if (giants >= 2) return status('prospect', 40);
-  return status('unclaimed', 30);
+  if (preview.isHome) return status('home');
+  if (anomalies >= 2) return status('quarantine', true);
+  if (habitable > 0) return status('survey');
+  if (giants >= 2) return status('prospect');
+  return status('unclaimed');
 }
 
 const SITE_TYPES = new Set(['hero-city-world', 'hero-floating-city', 'ring-station', 'spine-dock',
@@ -77,95 +79,47 @@ function civilizationLabel(type) {
   return SITE_TYPES.has(type) ? t(`map.site.${type}`) : null;
 }
 
-// Ids of the words under map.life and map.water.
-const BIO_PROFILE = {
-  lush: ['rich', 'thriving'], ocean: ['richSea', 'thriving'], desert: ['sparse', 'sparse'],
-  ice: ['sparse', 'tundra'], lava: ['none', 'none'], barren: ['none', 'none'],
-  toxic: ['danger', 'anomalous'], exotic: ['unknown', 'unknown'],
-  gasGiant: ['noSurface', 'none'], iceGiant: ['noSurface', 'none'],
-};
-// No head count, and no roll of the dice for one, where there is nothing to count.
-const UNCOUNTED = new Set(['none', 'unknown', 'noSurface']);
+// Ids of the words under map.water.
 const WATER_PROFILE = {
   lush: 'safe', ocean: 'ocean', desert: 'underground', ice: 'frozen',
   lava: 'none', barren: 'none', toxic: 'polluted', exotic: 'unknown',
   gasGiant: 'none', iceGiant: 'none',
 };
 const PHENOMENA = ['lensing', 'xray', 'jet', 'delay', 'disc'];
-const RESOURCE_PROFILE = {
-  lush: ['H₂O', 'Fe', 'Ar', 'C'], ocean: ['H₂O', 'Cl', 'Ar', 'Cu'],
-  desert: ['Si', 'Fe', 'He₃', 'Al'], ice: ['H₂O', 'N', 'Ar', 'Pb'],
-  lava: ['Fe', 'Ni', 'S', 'Co'], barren: ['Fe', 'Pb', 'Al', 'He₃'],
-  toxic: ['Cl', 'Ar', 'F', 'Si'], exotic: ['Au', 'Xe', 'Ir', '???'],
-  gasGiant: ['H₂', 'He', 'NH₃', 'CH₄'], iceGiant: ['CH₄', 'H₂', 'He', 'H₂O'],
-};
-const RESOURCE_POOL = ['H₂O', 'Fe', 'Cu', 'Ar', 'Ni', 'Co', 'Si', 'He₃', 'Pb', 'Al', 'C', 'NH₃', 'CH₄', 'S', 'Xe', 'Ir', 'Au', 'Cl', 'N', 'Na'];
-const VOLATILE_RESOURCES = new Set(['H₂O', 'CH₄', 'NH₃', 'He₃', 'N', 'Cl', 'F']);
-const RARE_RESOURCES = new Set(['Au', 'Ir', 'Xe', 'Ar', ...PHENOMENA, '???']);
-const resourceName = value => (PHENOMENA.includes(value) ? t(`map.resource.${value}`) : value);
+const SIGHTS = 5;          // how many places a world begins with
+const angleBetween = (a, b) => Math.acos(THREE.MathUtils.clamp(a.x * b.x + a.y * b.y + a.z * b.z, -1, 1));
+const clockAt = (hour) => `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.floor(hour % 1 * 60)).padStart(2, '0')}`;
 const playMapSound = (name) => window.dispatchEvent(new CustomEvent('ui-sound', { detail: name }));
 
-function resourceCategory(symbol) {
-  if (VOLATILE_RESOURCES.has(symbol)) return 'volatile';
-  if (RARE_RESOURCES.has(symbol)) return 'rare';
-  return 'metal';
-}
-
-function bodyProfile(body, survey) {
+function bodyProfile(body) {
   if (body.type === 'blackHole') {
-    const hidden = (threshold, value, fallback = t('map.noData')) => survey >= threshold ? value : fallback;
     const [unit, suffix] = t('format.largeUnit');
     const large = value => (value ? formatNumber(Math.round(value / unit), { useGrouping: unit === 1 }) + suffix : '—');
     const mass = body.blackHole?.massSolar;
     return {
-      gravity: hidden(45, t('map.hole.gravity')),
-      temperature: hidden(28, t('map.hole.temperature', { k: formatNumber(Math.round(body.blackHole?.discTemperatureK || 0)) })),
-      atmosphere: hidden(55, t('map.hole.atmosphere')),
-      magnetosphere: hidden(65, t('map.hole.field', { spin: body.blackHole?.spin.toFixed(2) ?? '—' })),
-      fauna: t('map.life.none'), flora: t('map.life.none'), water: t('map.water.none'),
-      resources: [...PHENOMENA],
-      knownResources: Math.min(5, Math.max(1, Math.floor(survey / 18))),
-      traits: survey >= 86
-        ? t('map.hole.traits', { mass: large(mass), radius: large(mass && body.blackHole.eventHorizonKm) })
-        : t('map.hole.needSurvey'),
+      gravity: t('map.hole.gravity'),
+      temperature: t('map.hole.temperature', { k: formatNumber(Math.round(body.blackHole?.discTemperatureK || 0)) }),
+      atmosphere: t('map.hole.atmosphere'),
+      magnetosphere: t('map.hole.field', { spin: body.blackHole?.spin.toFixed(2) ?? '—' }),
+      water: t('map.water.none'),
+      size: t('map.hole.traits', { mass: large(mass), radius: large(mass && body.blackHole.eventHorizonKm) }),
       type: typeLabel('blackHole'),
     };
   }
-  const rand = makeRng(body.seed + ':ui-profile');
   const giant = body.type === 'gasGiant' || body.type === 'iceGiant';
-  const gravity = surfaceGravity(body.radius, body.isMoon, body.type).toFixed(2);
-  if (!giant) rand(); // Preserve the seeded survey fields after the old gravity draw.
   const k = surfaceTemperatureK(body);
   const tempLabel = t(`map.temp.${k > 620 ? 'extreme' : k > 350 ? 'hot' : k >= 235 && k <= 330 ? 'mild' : k > 190 ? 'cold' : 'bitter'}`);
-  const atmosphere = body.atmosphere?.composition
-    ? `${body.atmosphere.composition.join(' / ')}${body.atmosphere.pressureBar == null ? '' : ` · ${body.atmosphere.pressureBar.toFixed(3)} bar`}${body.atmosphere.state ? ` · ${localName(body.atmosphere.state)}` : ''}${body.clouds ? ` · ${localName(body.clouds.regime)}${body.clouds.coverage > 0.05 ? ` (${body.clouds.condensates.map(localName).join(' / ')})` : ''}` : ''}`
-    : t('map.vacuum');
-  const magneto = body.magnetosphere
-    ? `${localName(body.magnetosphere.label)} · ${localName(body.magnetosphere.origin)} · ${t('map.earths', { n: body.magnetosphere.strengthEarth.toFixed(2) })}`
-    : giant ? t('map.strong') : t('map.noData');
-  const [faunaBase, floraBase] = BIO_PROFILE[body.type] || BIO_PROFILE.barren;
-  const count = (id, max) => UNCOUNTED.has(id) ? t(`map.life.${id}`) : `${t(`map.life.${id}`)} (${Math.floor(rand() * (max * 0.4))}/${max})`;
-  const fauna = count(faunaBase, 3 + Math.floor(rand() * 9));
-  const flora = count(floraBase, 3 + Math.floor(rand() * 8));
-  const resources = [...(RESOURCE_PROFILE[body.type] || RESOURCE_PROFILE.barren)];
-  while (resources.length < 5) {
-    const pick = RESOURCE_POOL[Math.floor(rand() * RESOURCE_POOL.length)];
-    if (!resources.includes(pick)) resources.push(pick);
-  }
-  const traitCount = 2 + Math.floor(rand() * 3);
-  const traits = rand() < 0.3 ? t('map.traitFound', { n: traitCount }) : t('map.traitUnknown', { n: traitCount });
-  const knownResources = Math.min(5, survey >= 100 ? 5 : Math.max(1, Math.floor(survey / 18)));
-  const hidden = (threshold, value, fallback = t('map.noData')) => survey >= threshold ? value : fallback;
   return {
-    gravity: hidden(45, `${gravity} g`),
-    temperature: hidden(28, `${Math.round(k)} K · ${tempLabel}`),
-    atmosphere: hidden(55, atmosphere),
-    magnetosphere: hidden(65, magneto),
-    fauna: hidden(78, fauna, t('map.needScan')),
-    flora: hidden(78, flora, t('map.needScan')),
-    water: hidden(50, t(`map.water.${WATER_PROFILE[body.type] || 'unclear'}`)),
-    resources: resources.slice(0, 5), knownResources,
-    traits: survey >= 86 ? traits : t('map.traitPending', { n: traitCount }),
+    gravity: `${surfaceGravity(body.radius, body.isMoon, body.type).toFixed(2)} g`,
+    temperature: `${Math.round(k)} K · ${tempLabel}`,
+    atmosphere: body.atmosphere?.composition
+      ? `${body.atmosphere.composition.join(' / ')}${body.atmosphere.pressureBar == null ? '' : ` · ${body.atmosphere.pressureBar.toFixed(3)} bar`}${body.atmosphere.state ? ` · ${localName(body.atmosphere.state)}` : ''}${body.clouds ? ` · ${localName(body.clouds.regime)}${body.clouds.coverage > 0.05 ? ` (${body.clouds.condensates.map(localName).join(' / ')})` : ''}` : ''}`
+      : t('map.vacuum'),
+    magnetosphere: body.magnetosphere
+      ? `${localName(body.magnetosphere.label)} · ${localName(body.magnetosphere.origin)} · ${t('map.earths', { n: body.magnetosphere.strengthEarth.toFixed(2) })}`
+      : giant ? t('map.strong') : t('map.noData'),
+    water: t(`map.water.${WATER_PROFILE[body.type] || 'unclear'}`),
+    size: null,
     type: typeLabel(body.type),
   };
 }
@@ -545,7 +499,8 @@ function makeBlackHoleMarkerTexture(size = 128) {
 }
 
 export class StarMap {
-  constructor({ getUniverse, getNav, getSeed, getState, getTime, onRequestClose, onWarpTarget, onPortTarget, getCourse = () => null, onClearCourse }) {
+  constructor({ getUniverse, getNav, getSeed, getState, getTime, onRequestClose, onWarpTarget, onPortTarget, getCourse = () => null, onClearCourse,
+    charts = null, worlds = null, places = null, getHere = null, onGoal = null }) {
     this.getUniverse = getUniverse;
     this.getNav = getNav;
     this.getSeed = getSeed;
@@ -556,6 +511,7 @@ export class StarMap {
     this.onPortTarget = onPortTarget;
     this.getCourse = getCourse;
     this.onClearCourse = onClearCourse;
+    this.charts = charts; this.worlds = worlds; this.places = places; this.getHere = getHere; this.onGoal = onGoal;
     this.isOpen = false;
     this.mode = 'galaxy';
     this.filter = 'all';
@@ -619,7 +575,7 @@ export class StarMap {
               <div class="level"><strong data-i18n="map.spectral">谱型</strong><span id="sm-class">·</span></div>
             </div>
             <div id="sm-systemGlyph"></div>
-            <div id="sm-survey"><div class="label" data-i18n="map.dataComplete">数据完整度</div><div class="bar" id="sm-surveyBar"></div><div class="barValue" id="sm-surveyValue">—</div></div>
+            <div id="sm-survey"><div class="label" data-i18n="map.beenTo">到访过的天体</div><div class="bar" id="sm-surveyBar"></div><div class="barValue" id="sm-surveyValue">—</div></div>
             <div id="sm-galaxyMeta">
               <div class="metaRows">
                 <div class="metaRow"><span data-i18n="map.distance">航行距离</span><b id="sm-distance">—</b></div>
@@ -647,19 +603,13 @@ export class StarMap {
             </div>
           </section>
           <section id="sm-planetLeft" class="panel planetInfo" aria-hidden="true">
-            <div class="detailTitle"><div class="name" id="sm-detailName">—</div><div class="system" id="sm-detailSystem">—</div></div>
-            <div class="detailSurvey">
-              <div class="detailSurveyTop"><span data-i18n="map.dataComplete">数据完整度</span><span id="sm-detailSurveyValue">0%</span></div>
-              <div class="bar" id="sm-detailSurveyBar"></div>
-            </div>
+            <div class="detailTitle"><div class="name" id="sm-detailName">—</div><div class="system"><span id="sm-detailSystem">—</span><b id="sm-detailBeen"></b></div></div>
             <div class="detailRows">
               <div class="detailRow"><span data-i18n="map.row.type">类型</span><span id="sm-detailType">—</span></div>
               <div class="detailRow"><span data-i18n="map.row.gravity">重力</span><span id="sm-detailGravity">—</span></div>
               <div class="detailRow"><span data-i18n="map.row.temperature">温度</span><span id="sm-detailTemperature">—</span></div>
               <div class="detailRow"><span data-i18n="map.row.atmosphere">大气层</span><span id="sm-detailAtmosphere">—</span></div>
               <div class="detailRow"><span data-i18n="map.row.magnetosphere">磁层</span><span id="sm-detailMagnetosphere">—</span></div>
-              <div class="detailRow"><span data-i18n="map.row.fauna">动物</span><span id="sm-detailFauna">—</span></div>
-              <div class="detailRow"><span data-i18n="map.row.flora">植物</span><span id="sm-detailFlora">—</span></div>
               <div class="detailRow"><span data-i18n="map.row.water">水</span><span id="sm-detailWater">—</span></div>
             </div>
             <div class="arrivalPicker" hidden>
@@ -698,12 +648,9 @@ export class StarMap {
             <div id="sm-portList"></div>
           </section>
           <section id="sm-planetRight" class="panel planetInfo" aria-hidden="true">
-            <div class="resourceHead"><span data-i18n="map.resources">地表与轨道资源</span><span id="sm-resourceCount">(0/5)</span></div>
-            <div class="resourceTiles" id="sm-resourceTiles"></div>
-            <div class="traitSection">
-              <div class="traitHead"><span data-i18n="map.traits">勘测特征</span><small>SURVEY TRAITS</small></div>
-              <div class="traitText" id="sm-traitText" data-i18n="map.traitsUnknown0">特征：不明 (0/3)</div>
-            </div>
+            <div class="sightHead"><span data-i18n="map.sights">这里能看到什么</span><small id="sm-sightCount"></small></div>
+            <div id="sm-sights"></div>
+            <p id="sm-sightNote"></p>
           </section>
         </div>
         <div id="sm-bottomHud" class="hudAnchor">
@@ -741,12 +688,10 @@ export class StarMap {
       detailSurveyValue: $('#sm-detailSurveyValue'), detailSurveyBar: $('#sm-detailSurveyBar'),
       detailType: $('#sm-detailType'), detailGravity: $('#sm-detailGravity'),
       detailTemperature: $('#sm-detailTemperature'), detailAtmosphere: $('#sm-detailAtmosphere'),
-      detailMagnetosphere: $('#sm-detailMagnetosphere'), detailFauna: $('#sm-detailFauna'),
-      detailFlora: $('#sm-detailFlora'), detailWater: $('#sm-detailWater'),
+      detailMagnetosphere: $('#sm-detailMagnetosphere'), detailWater: $('#sm-detailWater'),
       routeAction: $('#sm-routeAction'),
       arrival: $('#sm-arrival'),
-      resourceCount: $('#sm-resourceCount'), resourceTiles: $('#sm-resourceTiles'),
-      traitText: $('#sm-traitText'),
+      sights: $('#sm-sights'), sightCount: $('#sm-sightCount'), sightNote: $('#sm-sightNote'), detailBeen: $('#sm-detailBeen'),
       factionName: $('#sm-factionName'), factionSub: $('#sm-factionSub'), faction: $('#sm-faction'),
       ports: $('#sm-ports'), portList: $('#sm-portList'), portAction: $('#sm-portAction'),
       controls: $('#sm-controls'),
@@ -781,6 +726,8 @@ export class StarMap {
         navArrow: this.els.navArrow,
         nameTag: this.els.nameTag,
         onSelect: (body) => this.onBodySelect(body),
+        onPlace: (body, dir) => this.choosePlace({ id: 'spot', sort: 'spot', kind: null, dir }), onMark: (id) => this.chooseMark(id),
+        charts: this.charts, worlds: this.worlds,
         describeBody: (body) => (TYPE_COLORS[body.type] ? typeLabel(body.type) : ''),
         getPanels: overview => [...this.root.querySelectorAll('.panel:not([hidden]), #sm-modeBar')]
           .filter(panel => panel.getClientRects().length && (!panel.classList.contains('planetInfo') || (!overview && panel.classList.contains('active'))))
@@ -908,9 +855,11 @@ export class StarMap {
       event.stopPropagation();
       if (event.code === 'Enter' && event.target.tagName === 'INPUT') this.warpToSelection();
     });
+    picker.querySelector('.arrivalCoords').addEventListener('input', () => this.typedPlace());
     this.els.arrival.addEventListener('change', () => {
       const manual = this.arrivals[this.els.arrival.selectedIndex]?.kind === 'coordinates';
       picker.querySelector('.arrivalCoords').hidden = !manual;
+      if (!manual && this.place) { this.place = null; this.updateSights(); }
       this.els.planetLeft.classList.toggle('editingCoords', manual);
     });
     this.els.routeAction.addEventListener('pointerenter', () => {
@@ -921,6 +870,12 @@ export class StarMap {
       playMapSound('ui_click');
       this.warpToSelection();
     });
+  }
+
+  // Coordinates typed by hand are a place like any other.
+  typedPlace() {
+    const [lat, lon] = this.els.planetLeft.querySelectorAll('.arrivalCoords input'), dir = coordinateAxis(lat.valueAsNumber, lon.valueAsNumber); if (!dir) return;
+    this.place = { id: 'spot', sort: 'spot', kind: null, dir }; this.sysview?.lookTo(dir); this.updateSights(); this.updateRouteAction();
   }
 
   bindCanvasEvents() {
@@ -988,7 +943,7 @@ export class StarMap {
       }
       if (event.code === 'KeyQ') this.onBodySelect(null);
       if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
-        const bodies = this.sysview?.bodies;
+        const bodies = this.sysview?.inOrder();
         if (!bodies?.length || (this._viewTransition && !this._viewTransition.systemBuilt)) return;
         const step = event.code === 'ArrowLeft' ? -1 : 1;
         const index = this.selectedPlanet ? bodies.findIndex(r => r.body === this.selectedPlanet) : (step > 0 ? -1 : 0);
@@ -1238,7 +1193,7 @@ export class StarMap {
   updateHints() {
     if (inputDevice() === 'pad') return this.updatePadHints();
     const hints = this.mode === 'system'
-      ? [[t('map.hint.rotateDrag'), 'LMB'], [t('map.hint.zoom'), '↕'], [t('map.hint.nextPlanet'), '← →'],
+      ? [[t('map.hint.rotateDrag'), 'LMB'], ...(this.sysview?.selected?.globe ? [[t('map.hint.pickPlace'), 'LMB']] : []), [t('map.hint.zoom'), '↕'], [t('map.hint.nextPlanet'), '← →'],
         [this.selectedStar?.id === this.getUniverse().system.star.id ? t('map.lock') : t('map.lockStar'), 'X'],
         [this.sysview?.labelsVisible === false ? t('map.hint.showNames') : t('map.hint.hideNames'), 'V'], [t('map.hint.overview'), 'Q'], [t('map.hint.toGalaxy'), 'Esc']]
       : [[t('map.hint.clickStar'), 'LMB'], [t('map.hint.dragMap'), 'LMB'], [t('map.hint.wheelZoom'), '↕'], [t('map.hint.reset'), 'Q'], [t('map.hint.back'), 'Esc']];
@@ -1291,11 +1246,9 @@ export class StarMap {
     } catch { /* private browsing can deny persistence */ }
   }
 
-  surveyPercent(preview, status = navigationStatus(preview)) {
-    this.refreshDiscoveryState();
-    if (this.visitedSystems.has(preview.systemId)) return 100;
-    const rand = makeRng(`${this.getSeed()}:remote-survey:${preview.systemId}`);
-    return Math.round(THREE.MathUtils.clamp(status.coverage + (rand() - 0.5) * 14, 18, 72));
+  /** How many of a system's worlds have been set foot on. */
+  beenTo(preview) {
+    return preview.bodies.filter((body) => this.places?.been(Places.key(preview.systemId, body.bodyId))).length;
   }
 
   // Short fact sheet for one body, used by the hero screen's home-world dossier.
@@ -1304,7 +1257,7 @@ export class StarMap {
     const body = preview.bodies.find((entry) => entry.name === bodyName)
       || preview.bodies.find((entry) => !entry.isMoon);
     if (!body) return null;
-    const profile = bodyProfile(body, 100);
+    const profile = bodyProfile(body);
     const atmosphere = body.atmosphere?.composition
       ? `${body.atmosphere.composition.slice(0, 3).join(' / ')}${body.atmosphere.pressureBar == null ? '' : ` · ${body.atmosphere.pressureBar.toFixed(2)} bar`}`
       : t('map.vacuum');
@@ -1918,7 +1871,7 @@ export class StarMap {
     const isCurrent = star.id === this.getUniverse().system.star.id;
     this.updatePorts(isCurrent);
     const status = navigationStatus(preview);
-    const survey = this.surveyPercent(preview, status);
+    const been = this.beenTo(preview), worlds = preview.bodies.filter((body) => body.type !== 'blackHole').length;
 
     this.els.targetCode.textContent = `${preview.catalogId} // ${cls.code}-CLASS`;
     this.els.catalog.textContent = preview.isBlackHoleSystem ? t('map.gravityZone')
@@ -1930,9 +1883,8 @@ export class StarMap {
       ? '#e8bd82'
       : `#${preview.stars[0] ? new THREE.Color(preview.stars[0].color).getHexString() : '17e31a'}`;
     this.els.classBox.style.color = '#041007';
-    this.els.surveyValue.textContent = `${survey}%`;
-    this.els.surveyBar.style.setProperty('--survey-progress', this.els.surveyValue.textContent);
-    this.els.surveyBar.setAttribute('aria-label', survey === 100 ? t('map.visited') : t('map.remote', { advisory: status.advisory }));
+    this.els.surveyValue.textContent = `${been} / ${worlds}`;
+    this.els.surveyBar.style.setProperty('--survey-progress', `${worlds ? 100 * been / worlds : 0}%`);
     this.els.factionName.textContent = siteLabel ? t('map.faction') : status.name;
     const advisoryText = siteLabel ? t('map.registered', { site: siteLabel }) : status.advisory;
     if (this.els.factionSub) say(this.els.factionSub, advisoryText);
@@ -1955,13 +1907,16 @@ export class StarMap {
 
   updatePorts(isCurrent) {
     const { ports, portList, portAction } = this.els;
-    const local = isCurrent && this.onPortTarget ? this.getUniverse().system.ports : null;
+    const universe = this.getUniverse(), { homeStar } = universe, away = isCurrent && homeStar && universe.system.star.id !== homeStar.id;
+    // far from home the way back is always here
+    const local = away ? [{ site: { id: 'home', name: '天阙港' }, home: homeStar, bay: { id: '' } }] : isCurrent && this.onPortTarget ? universe.system.ports : null;
     portList.replaceChildren();
     ports.hidden = !local?.length;
     if (ports.hidden) return;
     const flying = this.getState() === 'space';
+    say(ports.querySelector('.portHead span'), t(away ? 'map.homeward' : 'map.stations'));
     portAction.textContent = flying ? t('map.lock') : t('map.afterTakeoff');
-    for (const { site, planet, bay } of local) {
+    for (const { site, planet, bay, home } of local) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.port = site.id;
@@ -1975,13 +1930,14 @@ export class StarMap {
         <span><strong></strong><small></small></span><b></b>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 15 15 3H5m10 0v10"/></svg>`;
       button.querySelector('strong').textContent = localName(site.name);
-      button.querySelector('small').textContent = `${t('map.orbitOf', { planet: localName(planet.name) })}  ·  ${site.altitude / 1000} km`;
+      button.querySelector('small').textContent = home ? t('map.homeAt', { star: this.systemLabelIdentity(home).properName && localName(this.systemLabelIdentity(home).properName) })
+        : `${t('map.orbitOf', { planet: localName(planet.name) })}  ·  ${site.altitude / 1000} km`;
       button.querySelector('b').textContent = bay.id;
       button.addEventListener('pointerenter', () => { if (!button.disabled) playMapSound('ui_hover'); });
       button.addEventListener('click', () => {
         if (this.getState() !== 'space') return;
         playMapSound('ui_click');
-        this.onPortTarget(site.id);
+        if (home) this.onWarpTarget?.(home, 'planet-0', null); else this.onPortTarget(site.id);
       });
       portList.appendChild(button);
     }
@@ -2076,29 +2032,75 @@ export class StarMap {
     }
     this.updateRouteAction();
     if (!has) return;
-    const systemSurvey = this.surveyPercent(this.systemPreview(this.selectedStar));
-    const signalBonus = body.isMoon ? -10 : (body.type === 'gasGiant' || body.type === 'iceGiant') ? 14 : 4;
-    const survey = systemSurvey === 100 ? 100 : Math.round(THREE.MathUtils.clamp(systemSurvey + signalBonus, 12, 82));
-    const profile = bodyProfile(body, survey);
+    const profile = bodyProfile(body), key = this.worldKey(body);
     this.els.detailName.textContent = localName(body.name);
-    this.els.detailSurveyValue.textContent = `${survey}%`;
-    this.els.detailSurveyBar.style.setProperty('--survey-progress', `${survey}%`);
+    this.els.detailBeen.textContent = this.places?.been(key) ? t('map.beenHere') : '';
     this.els.detailType.textContent = profile.type;
     this.els.detailGravity.textContent = profile.gravity;
     this.els.detailTemperature.textContent = profile.temperature;
     this.els.detailAtmosphere.textContent = profile.atmosphere;
     this.els.detailMagnetosphere.textContent = profile.magnetosphere;
-    this.els.detailFauna.textContent = profile.fauna;
-    this.els.detailFlora.textContent = profile.flora;
     this.els.detailWater.textContent = profile.water;
-    this.els.resourceCount.textContent = `(${profile.knownResources}/${profile.resources.length})`;
-    this.els.resourceTiles.innerHTML = profile.resources
-      .map((value, index) => {
-        const known = index < profile.knownResources;
-        const cat = known ? ` data-cat="${resourceCategory(value)}"` : '';
-        return `<div class="resourceTile${known ? '' : ' unknown'}"${cat}>${known ? resourceName(value) : t('map.unidentified')}</div>`;
-      }).join('');
-    say(this.els.traitText, profile.traits);
+    if (changed) { this.place = null; this.sightsDrawn = null; }
+    this.updateSights();
+  }
+
+  worldKey(body = this.selectedPlanet) { return body && Places.key(this.selectedStar.id, body.bodyId); }
+
+  // ---- places on a world ----------------------------------------------------------
+
+  // The marks of the world that is looked at: the same as on the wrist's map of it.
+  marksHere() {
+    const key = this.worldKey(), marks = key && this.places ? this.places.of(key).map((p) => ({ ...p, name: placeName(p.kind) })) : [], here = this.getHere?.(), goal = this.places?.goalOn(key);
+    if (here?.key === key) for (const sort of ['self', 'ship', 'rover']) if (here[sort]) marks.push({ id: sort, sort, kind: sort, name: t(sort === 'self' ? 'wrist.youAreHere' : `wrist.${sort}`), dir: here[sort] });
+    const there = goal && marks.find((m) => angleBetween(m.dir, goal) < 1e-3); if (there) there.sort = 'goal';
+    else if (goal) marks.push({ id: 'goal', sort: 'goal', kind: this.places.goal.kind, name: placeName(this.places.goal.kind), dir: goal });
+    if (this.place?.id === 'spot') marks.push({ ...this.place, name: t('place.spot') });
+    return marks;
+  }
+
+  chooseMark(id) { const mark = this.marksHere().find((m) => m.id === id); if (mark) this.choosePlace(mark, true); }
+
+  /** A place on the selected world becomes where the flight there will end. */
+  choosePlace(place, turn = false) {
+    this.place = place; playMapSound('ui_click');
+    const { arrival, planetLeft } = this.els, index = this.arrivals.findIndex((a) => a.kind === 'coordinates');
+    if (index >= 0) {
+      arrival.selectedIndex = index; arrival.dispatchEvent(new Event('change'));
+      const [lat, lon] = planetLeft.querySelectorAll('.arrivalCoords input');
+      lat.value = (Math.asin(THREE.MathUtils.clamp(place.dir.y, -1, 1)) * 180 / Math.PI).toFixed(3); lon.value = (Math.atan2(-place.dir.z, place.dir.x) * 180 / Math.PI).toFixed(3);
+    }
+    if (turn) this.sysview?.lookTo(place.dir);
+    this.sightsDrawn = null; this.updateSights(); this.updateRouteAction();
+  }
+
+  // The list beside the globe. Drawn again when there is something new to say.
+  updateSights() {
+    const body = this.selectedPlanet; if (!body) return;
+    const { sights, sightCount, sightNote } = this.els, key = this.worldKey(), solid = !['blackHole', 'gasGiant', 'iceGiant'].includes(body.type);
+    const record = this.sysview?.selected, chart = record?.body === body ? record.chart : null;
+    if (solid && this.places && chart?.faces && this.places.needsSurvey(key)) {
+      if (chart.found) this.places.begin(key, chart.found); else this.charts?.survey(chart, [], SIGHTS);
+    }
+    const marks = solid ? this.marksHere() : [], sun = record?.body === body && solid ? this.sysview.sunOver() : null, looking = solid && this.places?.needsSurvey(key);
+    const drawn = JSON.stringify([key, looking, this.place?.id, marks.map((m) => [m.id, m.sort, m.dir.x])]); if (drawn === this.sightsDrawn) return;
+    if (!this.sightsDrawn) this.updateHints();
+    this.sightsDrawn = drawn; this.sysview?.setMarks(marks.map((m) => ({ ...m, on: m.id === this.place?.id })));
+    const rows = solid ? marks.filter((m) => !['spot', 'self', 'rover', 'ship'].includes(m.id)).map((m) => ({ id: m.id, sort: m.sort, name: m.name, on: m.id === this.place?.id,
+      size: m.figure ? `${formatNumber(Math.round(m.figure))} m` : '', hour: sun ? clockAt(hourAt(m.dir, sun)) : '' }))
+      : body.type === 'blackHole' ? PHENOMENA.map((id) => ({ name: t(`map.resource.${id}`) }))
+        : this.arrivals.filter((a) => ['storm', 'dayStorm', 'gap'].includes(a.kind)).map((a) => ({ id: a.kind, sort: 'first', name: localName(a.label), on: this.arrivals[this.els.arrival.selectedIndex] === a }));
+    sights.replaceChildren(...rows.map((row) => {
+      const el = document.createElement(row.id ? 'button' : 'div'); el.className = `sight is-${row.sort ?? 'plain'}${row.on ? ' is-on' : ''}`; if (row.id) el.type = 'button';
+      el.innerHTML = '<i></i><b></b><span></span><time></time>'; el.querySelector('b').textContent = row.name; el.querySelector('span').textContent = row.size ?? ''; el.querySelector('time').textContent = row.hour ?? '';
+      if (row.id) el.addEventListener('click', () => {
+        if (solid) return this.chooseMark(row.id);
+        this.els.arrival.selectedIndex = this.arrivals.findIndex((a) => a.kind === row.id); this.els.arrival.dispatchEvent(new Event('change')); this.sightsDrawn = null; this.updateSights(); this.updateRouteAction(); playMapSound('ui_click');
+      });
+      return el;
+    }));
+    sightCount.textContent = solid && rows.length && sun ? t('map.localHour') : '';
+    say(sightNote, body.type === 'blackHole' ? bodyProfile(body).size : looking ? t('map.charting') : solid ? t('map.sightNote') : '');
   }
 
   updateRouteAction() {
@@ -2107,6 +2109,10 @@ export class StarMap {
     // Another star is a destination of its own.
     const canWarp = (hasTarget || this.selectedStar && !isCurrent) && this.getState() === 'space';
     const label = this.els.routeAction.querySelector('.routeActionLabel');
+    if (this.canMark()) {
+      this.els.routeAction.disabled = false; say(label, t(this.markedAlready() ? 'wrist.unsetGoal' : 'wrist.setGoal'));
+      this.els.routeAction.setAttribute('aria-label', label.textContent); return;
+    }
     this.els.routeAction.disabled = !canWarp;
     say(label, isCurrent && !hasTarget ? t('map.pickPlanet')
       : this.getState() !== 'space' ? t('map.backToShip')
@@ -2116,6 +2122,10 @@ export class StarMap {
     delete this.els.routeAction.dataset.i18nAria;
     this.els.routeAction.setAttribute('aria-label', label.textContent);
   }
+
+  // On foot a place of the world one stands on can be marked, to walk, drive or fly to.
+  canMark() { return !!this.place && this.getState() !== 'space' && this.getHere?.()?.key === this.worldKey(); }
+  markedAlready() { const goal = this.places.goalOn(this.worldKey()); return !!goal && angleBetween(goal, this.place.dir) < 1e-3; }
 
   selectedArrival() {
     const selected = this.selectedPlanet && this.arrivals?.[this.els.arrival.selectedIndex];
@@ -2133,6 +2143,10 @@ export class StarMap {
 
   warpToSelection() {
     if (!this.selectedStar) return;
+    if (this.canMark()) {
+      this.onGoal?.(this.markedAlready() ? null : { key: this.worldKey(), kind: this.place.kind, dir: this.place.dir });
+      playMapSound('ui_click'); this.sightsDrawn = null; this.updateSights(); this.updateRouteAction(); return;
+    }
     if (this.selectedStar.id === this.getUniverse().system.star.id && !this.selectedPlanet) return;
     if (this.getState() !== 'space') return;
     if (this.courseSelected()) {
@@ -2147,6 +2161,7 @@ export class StarMap {
       if (!lat.reportValidity() || !lon.reportValidity()) return;
       destination.latitude = lat.valueAsNumber;
       destination.longitude = lon.valueAsNumber;
+      if (this.place) { destination.label = placeName(this.place.kind); destination.place = true; this.onGoal?.({ key: this.worldKey(), kind: this.place.kind, dir: this.place.dir }, true); }
     }
     this.onWarpTarget?.(this.selectedStar, this.selectedPlanet?.bodyId || null, destination);
   }
@@ -2375,12 +2390,9 @@ export class StarMap {
     const localBottom = (detailsBottom - top) / hudScale;
     const leftDetailTop = 278;
     const leftDetailHeight = THREE.MathUtils.clamp(localBottom - leftDetailTop, 338, 560);
-    const rightDetailHeight = h < 760 ? 196 : 208;
-    const rightDetailTop = Math.max(112, localBottom - rightDetailHeight);
     this.els.planetLeft.style.top = `${leftDetailTop}px`;
     this.els.planetLeft.style.height = `${leftDetailHeight}px`;
-    this.els.planetRight.style.top = `${rightDetailTop}px`;
-    this.els.planetRight.style.height = `${rightDetailHeight}px`;
+    this.els.rightHud.style.height = `${localBottom}px`;
     // galaxy tools sit below the (taller) galaxy-mode system panel
     this.els.galaxyTools.style.top = '392px';
   }
@@ -2431,6 +2443,7 @@ export class StarMap {
       if (this.rendererReady && !this._contextLost) this.renderer.render(this.scene, this.camera);
     } else {
       this.sysview?.frame(dt);
+      if (this.selectedPlanet && (this.sightsIn = (this.sightsIn ?? 0) - dt) < 0) { this.sightsIn = 0.25; this.updateSights(); }
     }
   }
 }
