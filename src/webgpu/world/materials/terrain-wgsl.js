@@ -108,7 +108,7 @@ export const TERRAIN_LAYOUT = [
   ['uStandU', 'vec4f'], ['uStandV', 'vec4f'], ['uStandRange', 'vec4f'], ['uTreesOut', 'f32'], ['uWoodRise', 'vec4f'], ...WOOD_CHART_LAYOUT,
   ['uBed', 'vec4f'], ['uIceSurface', 'f32'],
   ['uBasinUp', 'vec4f'], ['uBasinU', 'vec4f'], ['uBasinV', 'vec4f'],
-  ...LAND_LAYOUT, ['uEyeFar', 'vec3f'], ['uEyeNear', 'vec3f'], ['uGroundHome', 'vec4f'], ['uSkyDust', 'vec4f'], ['uSkyHaze', 'f32'], ['air_uBetaMieScatter', 'vec3f'], ['air_uMieAsymmetry', 'f32'],
+  ...LAND_LAYOUT, ['uEyeFar', 'vec3f'], ['uEyeNear', 'vec3f'], ['uGroundHome', 'vec4f'], ['uSkyDust', 'vec4f'], ['uSkyHaze', 'f32'], ['uPlunge', 'vec4f'], ['uPlungeBy', 'vec2f'], ['air_uBetaMieScatter', 'vec3f'], ['air_uMieAsymmetry', 'f32'],
   ['uMacroK', 'f32'], ['uSnowK', 'f32'], ['uSnowLine', 'f32'], ['uSnowBand', 'f32'],
   ['uSnowColor', 'vec3f'], ['uSnowCap', 'f32'],
   ['uLandT', 'array<vec4f, 7>'], ['uLandC', 'array<vec3f, 7>'],
@@ -150,6 +150,7 @@ const MACRO_TERRAIN_BINDING = 19;
 const LAND_TEXTURES = [
   ...TEXTURES.filter(([name]) => name !== 'uBasin' && name !== 'uBeds'), ['uGround', 26, 'array'],
 ];
+const NO_PLUNGE = { at: new THREE.Vector4(0, 1, 0, 0), by: new THREE.Vector2(0, 1) };   // the pool of the nearest waterfall (waterfalls/index.js): where, how high, how far round and how high the fall
 const GROUND_TABLE_BINDING = 24, STIR_BINDING = 32;
 
 const declare = (textures) => 'struct TerrainUniforms {\n'
@@ -1339,10 +1340,18 @@ override distantLand: bool = false;
   // Where the triangles of a wall that a fall comes down reach out over its pool, they are the wall and no water
   let plumb = normalize(vLocalPos); var facing_ = U.uTerrainViewToLocal * cross(dpdx(vViewPosition), dpdy(vViewPosition)); facing_ *= select(-1.0, 1.0, dot(facing_, plumb) > 0.0) / max(length(facing_), 1e-12);
   var wallFoot = ground.weight * smoothstep(0.30, 0.55, ground.white) * smoothstep(0.18, 0.34, 1.0 - dot(facing_, plumb));
+  // Nor are those that stand over the pool and lean less: no water lies higher than the pool it is in. As water
+  // they gave back the white of the fall, like drifts of snow along its foot
+  var raised = 0.0;
+  if (U.uPlungeBy.x > 0.0 && ground.river < 3.0) {
+    let over = vSurfaceHeight - U.uPlunge.w;
+    raised = ground.weight * smoothstep(0.2, 0.7, over) * (1.0 - smoothstep(0.7, 0.88, over / U.uPlungeBy.y)) * (1.0 - smoothstep(0.7, 1.0, distance(plumb, U.uPlunge.xyz) * U.uPlanetR / U.uPlungeBy.x)) * (1.0 - smoothstep(0.5, 3.0, ground.river));
+    wallFoot = max(wallFoot, raised);
+  }
   if (wallFoot > 0.0) { ground.river = mix(ground.river, max(ground.river, 26.0), wallFoot); }
   let wallDry = 1.0 - smoothstep(0.05, 0.40, wallFoot);
   // (that wall is bare rock. The bank of a torrent is not, and told by its triangles its turf ended in teeth)
-  wallFoot *= smoothstep(0.10, 0.35, ground.rock);
+  wallFoot = max(wallFoot * smoothstep(0.10, 0.35, ground.rock), raised); ground.rock = max(ground.rock, raised);
   gFell = max(wallFoot, ground.weight * smoothstep(0.90, 0.99, ground.white) * smoothstep(0.20, 0.24, ground.fall) * smoothstep(0.90, 1.0, ground.rock) * smoothstep(0.45, 0.60, 1.0 - dot(vLocalNrm, plumb)));   // (on such a wall the pages have all of these at their most)
 //#old
   let vLocalNrm = in.vLocalNrm;
@@ -3736,6 +3745,7 @@ export function portTerrainMaterial(material, planet) {
       uniforms.uGroundPage = { value: land?.params ?? zero };
       uniforms.uLand = { value: landColours(planet?.pal ?? {}) };
       Object.assign(uniforms, floweringUniforms(planet));
+      uniforms.uPlunge = { get value() { return planet.plunge?.at ?? NO_PLUNGE.at; } }; uniforms.uPlungeBy = { get value() { return planet.plunge?.by ?? NO_PLUNGE.by; } };
       uniforms.uSkyDust = skyDust(uniforms, planet); uniforms.uSkyHaze = { get value() { return hazeOver(planet); } };
       uniforms.uGround = { get value() { return land?.atlas.map; } };
       uniforms.uGroundTable = { get value() { return land?.tableMap; } };

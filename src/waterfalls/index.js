@@ -45,7 +45,7 @@ export class Waterfalls {
     let n = 0; for (const f of this.falls) { if (f.away > SEEN) break; if (f.dry) continue; if (n++ >= MOST) break; if (!f.shape && performance.now() < end) this.work(f, end); }
     root.visible = true; p.worldOffsetToLocal(camera.getWorldDirection(this.look), this.look);
     const wide = Math.tan(camera.fov * Math.PI / 360), cone = Math.atan(wide * Math.hypot(1, camera.aspect)); let k = 0;
-    p.worldOffsetToLocal(light.sun, _s);
+    p.worldOffsetToLocal(light.sun, _s); this.plunge(p);
     for (const f of this.falls) {
       const m = f.mesh; if (!m) continue; const near = k < MOST && f.away < SEEN * 1.05;
       if (near) k++; _d.subVectors(f.middle, eye); const away = _d.length(), size = 1.6 * f.shape.high + 0.5 * f.shape.wide + 20;
@@ -62,6 +62,14 @@ export class Waterfalls {
     }
   }
 
+  // The pool under the nearest one, for the ground: what stands over it there is no water
+  plunge(p) {
+    const { at, by } = p.plunge ??= { at: new THREE.Vector4(0, 1, 0, 0), by: new THREE.Vector2(0, 1) }; let best = null, away = 2500;
+    for (const f of this.falls) { if (!f.mesh || !f.pool) continue; const far = f.pool.distanceTo(this.eye); if (far < away) { away = far; best = f; } }
+    if (!best) { by.x = 0; return; }
+    const S = best.shape, r = best.pool.length(); at.set(best.pool.x / r, best.pool.y / r, best.pool.z / r, best.base + S.level + S.pool); by.set(60 + 1.5 * S.wide, S.high);
+  }
+
   // What can be heard of them, by the camera; `cabin` as for the weather
   hear(audio, camera, cabin, silent) {
     let all = 0, away = 1e9, pan = 0;
@@ -75,7 +83,7 @@ export class Waterfalls {
 
   leave(p) { for (const f of this.falls) this.shut(f); this.planet = p; this.nodes.clear(); this.falls.length = this.waiting.length = 0; this.last.set(1e9, 0, 0); }
 
-  shut(f) { if (f.mesh) { this.root.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); f.mist.material.dispose(); } f.mesh = f.mist = f.shape = f.job = f.sun = null; f.old = 0; }
+  shut(f) { if (f.mesh) { this.root.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); f.mist.material.dispose(); } f.mesh = f.mist = f.shape = f.job = f.sun = f.pool = null; f.old = 0; }
 
   // Which nodes of the map are near enough now
   search(eye) {
@@ -103,7 +111,7 @@ export class Waterfalls {
 
   build(f, S) {
     const p = this.planet, [left, up, way] = f.turn, vec = (...a) => ({ value: new THREE.Vector4(...a) }), high = S.high; f.shape = S; f.old = 0;
-    f.origin = new V().copy(up).multiplyScalar(p.R + f.base + S.level); f.middle = new V().copy(f.origin).addScaledVector(left, S.middle).addScaledVector(up, 0.5 * S.pool).addScaledVector(way, S.foot);
+    f.origin = new V().copy(up).multiplyScalar(p.R + f.base + S.level); f.pool = new V().copy(f.origin).addScaledVector(left, S.middle).addScaledVector(up, S.pool).addScaledVector(way, S.foot); f.middle = new V().copy(f.origin).addScaledVector(left, S.middle).addScaledVector(up, 0.5 * S.pool).addScaledVector(way, S.foot);
     const lean = 0.5 * S.wide + 0.95 * high + 14;
     f.uniforms = { uSun: vec(), uSunE: vec(), uSkyE: vec(), uGroundE: vec(), uLit: vec(1, 1, 1, 1), uWind: vec(0, 0, 0, f.a), uFoot: vec(S.foot, S.pool, S.middle, S.time), uBox: vec(lean, 0.62 * high + 12, 14, high + 16), uNoise: { value: liteCloudNoiseTexture() } };
     const data = new THREE.InterleavedBuffer(S.data, S.stride), shape = new THREE.BufferGeometry(); shape.setIndex(new THREE.BufferAttribute(S.index, 1));
