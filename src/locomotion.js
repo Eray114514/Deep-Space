@@ -24,25 +24,18 @@ export const SWIM = Object.freeze({
   capture: 0.32,    // buoyancy takes hold this far above the resting eye line
   spring: 34,
   damping: 11.5,
-  speed: 1.5,       // breaststroke
-  sprint: 2.5,      // front crawl
+  speed: 1.5,       // an easy front crawl
+  sprint: 2.5,      // a quick one
   response: 2.6,
   strokeRate: 0.62,
   sprintRate: 1.0,
   treadRate: 0.55,
+  scullRate: 0.72,  // any way but ahead
 });
 
-// Breaststroke moves in surges: the arm pull, then the kick, then a glide.
-// Mean 1 over a stroke, so the pace above is the average speed.
-export function breaststrokeSurge(phase) {
-  const bump = (centre, width) => {
-    let d = Math.abs(phase - centre);
-    if (d > 0.5) d = 1 - d;
-    const t = Math.max(0, 1 - d / width);
-    return t * t * (3 - 2 * t);
-  };
-  return 0.62 + 0.55 * bump(0.34, 0.2) + 0.9 * bump(0.76, 0.16);
-}
+// An easy crawl goes forward by its pulls, two to a turn of the arms, and runs out a
+// little between them. Mean 1 over a turn, so the pace above is the average speed.
+export const crawlSurge = (phase) => 1 + 0.17 * Math.cos((phase - 0.06) * 4 * Math.PI);
 
 // Grounded footstep stride lengths (walk ~2.2 steps/s, run ~3.1 steps/s, crouch ~1.8 steps/s).
 export function stepDistance(running, crouching) {

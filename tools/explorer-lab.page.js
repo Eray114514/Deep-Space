@@ -203,7 +203,7 @@ function step(dt) {
   foot.copy(walker.posLocal).addScaledVector(up, -walker.eyeHeight); foot.y -= R;
   body.update(dt, {
     state: 'walk', external: true, held: null, release: 0, reach: null,
-    swim: walker.swimBlend > 1e-3 ? { blend: walker.swimBlend, phase: walker.swimPhase, move: walker.swimMove, sprint: walker.swimSprint, surface: walker.eyeHeight + (R + (sea ?? 0)) - walker.posLocal.length() } : null,
+    swim: walker.swimBlend > 1e-3 ? { blend: walker.swimBlend, phase: walker.swimPhase, move: walker.swimMove, ahead: walker.swimAhead, sprint: walker.swimSprint, surface: walker.eyeHeight + (R + (sea ?? 0)) - walker.posLocal.length() } : null,
     groundHeight: (x, z) => { const c = body._localPos, q = new THREE.Vector3(x - c.x, 0, z - c.z).applyQuaternion(body.root.quaternion); return c.y + height(foot.x + q.x, foot.z + q.z) - foot.y; },
     renderPos: foot, up, forward, pitch: walker.pitch, eyeHeight: walker.eyeHeight, velocity: walker.hSpeed, vy: walker.vR,
     onGround: walker.grounded, crouch: walker.crouching, slide: walker.sliding, slideDir: walker.sliding ? walker.slideDir : null,

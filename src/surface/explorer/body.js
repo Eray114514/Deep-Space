@@ -415,7 +415,7 @@ export class FirstPersonBody {
       this.swimAside = (this.swimAside || 0) + (aside - (this.swimAside || 0)) * ease(4, step);
       // It takes a kick to lie flat, and a moment to sit up again.
       this.swimLie = this._live && this.wSwim > .05 ? this.swimLie + ((swim.move || 0) - this.swimLie) * ease(5.5, step) : swim.move || 0;
-      this.treadPhase = (this.treadPhase + step * .55) % 1;
+      this.treadPhase = (this.treadPhase + step * (.55 + .17 * (swim.move || 0))) % 1;
       swimming(o, { ...swim, move: this.swimLie, tread: this.treadPhase, surface: Number.isFinite(swim.surface) ? swim.surface : eye - .20, eyeZ: -this.back, pitch, external, aside: this.swimAside }, _chest);
       pose.mix(o, this.wSwim);
     }

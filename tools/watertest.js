@@ -181,7 +181,7 @@ try {
   await page.keyboard.down('KeyW');
   const breast = await watchSwim(4000);
   check(breast.last.swimming && breast.maxSpeed > 1.2 && breast.maxSpeed < 2.4 && breast.minEye > 0.05,
-    `W swims a breaststroke (up to ${breast.maxSpeed.toFixed(2)} m/s, eye ≥ ${breast.minEye.toFixed(2)} m)`);
+    `W swims an easy crawl (up to ${breast.maxSpeed.toFixed(2)} m/s, eye ≥ ${breast.minEye.toFixed(2)} m)`);
   check(!breast.last.weaponShown, 'the rifle is slung while swimming');
   if (shotsDir) {
     for (const phase of [0.1, 0.36, 0.58, 0.78]) {

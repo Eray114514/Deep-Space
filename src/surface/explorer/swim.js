@@ -6,14 +6,13 @@ import { spine, turned, chestTurn, handTurn } from './posture.js';
 // Afloat. One clock, the walker's own, runs from 0 to 1 through a stroke, so
 // that what the arms and legs do is what the body is seen to be driven by.
 //
-// Breaststroke, by where swimmers' cycles are measured to lie: a glide of a
-// third of it at full stretch, the hands sweep out and in while the legs trail,
-// the heels come up as the hands go forward again, and the kick comes last,
-// into the next glide. The chest rises on the insweep and goes back down.
 // Crawl: the arms half a cycle apart, two thirds of each one's turn under the
 // water, the trunk rolling to the arm that reaches; the kick is a flutter from
-// the hip. Treading: the trunk upright, the hands sculling flat ahead of the
-// chest, and the shins going round by turns, each against the other.
+// the hip. At an easy pace the hand that has gone in lies out ahead while the
+// other comes over, and only then pulls: long reaches, and a stroke that is
+// seen to take hold. Treading: the trunk upright, the hands sculling flat ahead
+// of the chest, wider where one goes any way but forwards by it, and the shins
+// going round by turns, each against the other.
 
 const V = THREE.Vector3, Q = THREE.Quaternion;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
@@ -22,19 +21,12 @@ const X = new V(1, 0, 0), Y = new V(0, 1, 0);
 
 // Hands from their shoulders: [clock, ahead, out from the midline's side, up]
 const rows = (list) => [1, 2, 3].map((k) => list.map((r) => [r[0], r[k]]));
-const BREAST = rows([
-  [0, .565, -.115, .02], [.17, .565, -.110, .02], [.27, .50, .10, -.03], [.35, .385, .27, -.11], [.43, .235, .15, -.24],
-  [.50, .195, -.07, -.22], [.57, .27, -.125, -.13], [.66, .44, -.125, -.04], [.75, .565, -.115, .02], [1, .565, -.115, .02],
-]);
 const CRAWL = rows([
   [0, .48, -.02, -.02], [.12, .565, -.02, -.07], [.24, .47, .02, -.26], [.36, .20, .03, -.44], [.48, -.10, -.01, -.45], [.60, -.38, .05, -.30],
   [.67, -.45, .12, -.10], [.76, -.22, .25, .02], [.88, .18, .17, .05], [1, .48, -.02, -.02],
 ]);
-// Ankles from their hips, along the trunk: [clock, out, down the leg, behind]
-const FROG = rows([
-  [0, -.045, .856, .02], [.40, -.045, .856, .02], [.50, .00, .72, .12], [.60, .06, .47, .215], [.665, .15, .36, .20],
-  [.72, .32, .48, .10], [.775, .27, .70, .03], [.83, .08, .82, .01], [.875, -.045, .852, .01], [1, -.045, .856, .02],
-]);
+// Where in its turn an arm is at an easy pace: in, waiting ahead, the pull, and over
+const EASY = [[0, 0], [.10, .125], [.33, .17], [.70, .655], [1, 1]];
 const CRAWL_TIP = [[0, .22], [.13, .50], [.24, 1.15], [.36, 1.52], [.48, 1.60], [.59, 2.15], [.67, 2.55], [.78, 1.75], [.89, .85], [1, .22]];
 const at3 = (r, t, out) => out.set(curve(r[0], t), curve(r[1], t), curve(r[2], t));
 const bump = (t, a, b, c, d) => smoothstep(t, a, b) * (1 - smoothstep(t, c, d));
@@ -48,37 +40,16 @@ const state = () => ({
   hand: [new V(), new V()], fingers: [new V(), new V()], dorsal: [new V(), new V()], elbow: [new V(), new V()], curl: 0,
 });
 
-function breast(s, t) {
-  const lift = bump(t, .30, .47, .50, .72), pull = bump(t, .17, .28, .40, .48), gather = bump(t, .40, .49, .53, .64);
-  const heels = bump(t, .44, .60, .66, .76), drive = bump(t, .66, .74, .78, .90);
-  s.chest = 1.37 - .56 * lift; s.waist = 1.42 - .26 * lift; s.pelvis = 1.47 - .12 * lift - .10 * heels + .05 * drive;
-  s.hipRoll = s.chestRoll = 0;
-  s.rise = -.105 + .175 * lift; s.ahead = .02 * lift - .05 * bump(t, .62, .76, .84, 1);
-  s.look = -.62 + .50 * lift;
-  for (let i = 0; i < 2; i++) {
-    const side = i ? 1 : -1;
-    at3(FROG, t, s.ankle[i]);
-    s.knee[i].set(side * lerp(.12, .62, Math.max(heels, drive * .6)), 0, -1);
-    // toes trail, cock out for the kick, and point again at the end of it
-    s.point[i] = lerp(1.15, -.25, bump(t, .50, .62, .73, .84)); s.splay[i] = .95 * bump(t, .54, .65, .74, .86);
-    at3(BREAST, t, s.hand[i]);
-    s.dorsal[i].set(side * (-.62 * pull + .70 * gather), 1 - .35 * pull, -.55 * pull - .35 * gather);
-    s.elbow[i].set(side * .9, .35 + .5 * pull, .15);
-    follow(s, i, side);
-  }
-  s.curl = .06;
-}
-
-function crawl(s, t) {
-  const roll = -Math.cos(TAU * (t - .20));
+function crawl(s, t, sprint) {
+  const roll = -Math.cos(TAU * (t - lerp(.27, .20, sprint)));
   s.chest = 1.43; s.waist = 1.44; s.pelvis = 1.42;
   s.chestRoll = roll * .66; s.hipRoll = roll * .40;
-  s.rise = -.115; s.ahead = -.02;
-  s.look = -.70;
+  s.rise = lerp(-.095, -.115, sprint); s.ahead = -.02;
+  s.look = lerp(-.62, -.70, sprint);
   for (let i = 0; i < 2; i++) {
-    const side = i ? 1 : -1, a = (t + (i ? .5 : 0)) % 1, kick = TAU * (2 * t + i * .5);
+    const side = i ? 1 : -1, turn = (t + (i ? .5 : 0)) % 1, a = lerp(curve(EASY, turn), turn, sprint), kick = TAU * (2 * t + i * .5);
     // the thigh leads, the shin whips after
-    const thigh = .06 + .165 * Math.sin(kick), knee = .24 + .22 * Math.cos(kick + .75);
+    const thigh = .06 + lerp(.12, .165, sprint) * Math.sin(kick), knee = .24 + lerp(.17, .22, sprint) * Math.cos(kick + .75);
     s.ankle[i].set(-.02, .44 * Math.cos(thigh) + .418 * Math.cos(thigh - knee), -.44 * Math.sin(thigh) - .418 * Math.sin(thigh - knee));
     s.knee[i].set(side * .08, 0, -1);
     s.point[i] = 1.05 + .16 * Math.sin(kick + .4); s.splay[i] = -.12;
@@ -93,8 +64,8 @@ function crawl(s, t) {
   s.curl = .08;
 }
 
-function tread(s, t) {
-  const round = TAU * 2 * t;
+function tread(s, t, busy) {
+  const round = TAU * 2 * t, wide = 1 + .45 * busy;
   s.chest = .20 + .02 * Math.sin(round); s.waist = .17; s.pelvis = .10;
   s.hipRoll = .035 * Math.sin(round); s.chestRoll = -.03 * Math.sin(round);
   s.rise = .030 + .010 * Math.cos(2 * round); s.ahead = 0;
@@ -106,7 +77,7 @@ function tread(s, t) {
     s.knee[i].set(side * .62, .25, -1);
     s.point[i] = .32 - .50 * c; s.splay[i] = .35 + .40 * c;
     const w = round + i * .5, sweep = Math.sin(w), turn = Math.cos(w);
-    s.hand[i].set(.335 + .035 * Math.cos(2 * w), .115 + .165 * sweep, -.235 + .012 * Math.sin(2 * w));
+    s.hand[i].set(.335 + .05 * busy + .035 * wide * Math.cos(2 * w), .115 + .06 * busy + .165 * wide * sweep, -.235 + .012 * Math.sin(2 * w));
     s.dorsal[i].set(side * -.50 * turn, 1, -.12);
     s.elbow[i].set(side * .9, -.35, .45);
     follow(s, i, side);
@@ -130,18 +101,15 @@ function blend(a, b, t) {
   return a;
 }
 
-const A = state(), B = state(), C = state();
+const A = state(), B = state();
 const _q = new Q(), _r = new Q(), _chest = new Q(), _p = new V(), _hip = new V(), _mid = new V(), _end = new V(), _x = new V(), _y = new V(), _z = new V(), _m = new THREE.Matrix4();
 
-/** `surface` is the waterline's height in the body's space, `eyeZ` where the eye is behind or ahead of it, `swell` how the water rises ahead. */
-export function swimming(pose, { phase = 0, tread: still = phase, move = 0, sprint = 0, surface, eyeZ, pitch, external, aside = 0, swell = 0 }, chest) {
-  const t = ((phase % 1) + 1) % 1;
-  tread(A, still);
-  if (move > .001) {
-    breast(B, t);
-    if (sprint > .001) { crawl(C, t); blend(B, C, smoothstep(sprint, 0, 1)); }
-    blend(A, B, smoothstep(move, 0, 1));
-  }
+/** `surface` is the waterline's height in the body's space, `eyeZ` where the eye is behind or ahead of it, `swell` how the water rises
+    ahead; `move`: how far one swims at all, `ahead`: that it is forwards, `sprint`: from an easy crawl to a quick one. */
+export function swimming(pose, { phase = 0, tread: still = phase, move = 0, ahead = 1, sprint = 0, surface, eyeZ, pitch, external, aside = 0, swell = 0 }, chest) {
+  const t = ((phase % 1) + 1) % 1, prone = smoothstep(move * ahead, 0, 1);
+  tread(A, still, move * (1 - ahead));
+  if (prone > .001) { crawl(B, t, smoothstep(sprint, 0, 1)); blend(A, B, prone); }
   const s = A;
   // Swimming some other way than the eyes face, the legs trail that way.
   turned(pose.pelvisQ, s.pelvis).multiply(_q.setFromAxisAngle(Y, s.hipRoll));
@@ -151,11 +119,11 @@ export function swimming(pose, { phase = 0, tread: still = phase, move = 0, spri
   _r.copy(_chest).invert();
   turned(_chest, s.chest).multiply(_q.setFromAxisAngle(Y, s.chestRoll));
   pose.chestQ.copy(_r).multiply(_chest);
-  if (aside) pose.pelvisQ.premultiply(_q.setFromAxisAngle(Y, aside));
+  if (aside) pose.pelvisQ.premultiply(_q.setFromAxisAngle(Y, aside * prone));
   chestTurn(pose, chest);
   spine(pose, _p);
   pose.pelvis.set(0, surface + s.rise, eyeZ + .105 + s.ahead).sub(_p);
-  turned(pose.headQ, -clamp(s.look + pitch * lerp(.8, .35, move), -.95, .5));
+  turned(pose.headQ, -clamp(s.look + pitch * lerp(.8, .35, prone), -.95, .5));
   for (let i = 0; i < 2; i++) {
     const side = i ? 1 : -1;
     _hip.set(side * REST.hip.x, REST.hip.y - REST.pelvis.y, 0).applyQuaternion(pose.pelvisQ).add(pose.pelvis);
@@ -170,7 +138,7 @@ export function swimming(pose, { phase = 0, tread: still = phase, move = 0, spri
     pose.foot[i].setFromRotationMatrix(_m.makeBasis(_x, _y, _z)).multiply(_q.setFromAxisAngle(Y, -side * s.splay[i])).multiply(_q.setFromAxisAngle(X, -s.point[i]));
     pose.toe[i] = 0;
     // From the helmet the stroke is seen a little higher and further out.
-    const near = external ? 0 : move;
+    const near = external ? 0 : prone;
     _r.copy(chest).invert();
     _p.set(side * (s.hand[i].y + .02 * near), s.hand[i].z + .13 * near, -s.hand[i].x - .08 * near);
     pose.wrist[i].copy(_p).applyQuaternion(_r);
@@ -179,17 +147,17 @@ export function swimming(pose, { phase = 0, tread: still = phase, move = 0, spri
     pose.curl[i] = s.curl;
     pose.shrug[i].identity();
   }
-  if (move < .001) return;
+  if (prone < .001) return;
   // Lying along the swell: turned whole about the eyes.
-  _q.setFromAxisAngle(X, swell * move);
+  _q.setFromAxisAngle(X, swell * prone);
   _p.set(0, surface, eyeZ);
   for (const at of [pose.pelvis, ...pose.ankle]) at.sub(_p).applyQuaternion(_q).add(_p);
   for (const turn of [pose.pelvisQ, ...pose.foot]) turn.premultiply(_q);
   for (const knee of pose.knee) knee.applyQuaternion(_q);
   // The heels break the water, and are not waved about over it.
   for (const at of pose.ankle) {
-    const over = at.y - (surface - (at.z - eyeZ) * Math.tan(swell * move)) - .03;
-    if (over > 0) at.y -= over * .85 * move;
+    const over = at.y - (surface - (at.z - eyeZ) * Math.tan(swell * prone)) - .03;
+    if (over > 0) at.y -= over * .85 * prone;
   }
   chestTurn(pose, chest);
 }

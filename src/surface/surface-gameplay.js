@@ -952,7 +952,7 @@ export class SurfaceGameplay {
     this._playSfx(`step_${surface}`, { gain, pitch: running ? 1.05 : crouching ? 0.93 : 1.0 });
   }
 
-  // One hand (or both, in a breaststroke) catching the water.
+  // One hand (or both, sculling) catching the water.
   onSwimStroke({ sprint = 0 } = {}) {
     this._playSfx('swim_stroke', { gain: 0.19 + 0.09 * sprint, pitch: 0.96 + 0.11 * sprint });
   }
@@ -1301,6 +1301,7 @@ export class SurfaceGameplay {
           blend: walkCtl.swimBlend,
           phase: walkCtl.swimPhase,
           move: walkCtl.swimMove,
+          ahead: walkCtl.swimAhead,
           sprint: walkCtl.swimSprint,
           swell: walkCtl.swimSwell,
           surface: walkCtl._swimSurfaceR - footRadius,

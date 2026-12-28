@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { DRIVE, brakeStep, stoppingDistance, stoppingTime, emergencyRate } from './flight-drive.js';
 import { FlightCourse, nextFieldSpeed, surfaceApproachLimit } from './flight-guidance.js';
-import { movementIntent, stepDistance, PACE, SWIM, breaststrokeSurge } from './locomotion.js';
+import { movementIntent, stepDistance, PACE, SWIM, crawlSurge } from './locomotion.js';
 import {
   TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
 } from './flight-terrain-follow.js';
@@ -760,7 +760,7 @@ export class SpaceControls {
 
 // Of a stroke: when, and where from the eyes (metres ahead, and to the right).
 const CRAWL_BEATS = [[0.02, 0.62, -0.17], [0.52, 0.62, 0.17]];
-const BREAST_BEATS = [[0.24, 0.45, 0], [0.76, -1.35, 0]];
+const SCULL_BEATS = [[0.30, 0.35, 0]];
 
 // The fine water about the eye is drawn at .07 over the sea's own height, where the planet
 // tells of .18 as further off (ocean-wgsl.js): how far under the one the other lies (m).
@@ -794,7 +794,8 @@ export class WalkControls {
     this.swimBlend = 0;
     this.swimPhase = 0;      // 0..1 through one stroke
     this.swimMove = 0;       // 0 treading water .. 1 stroking
-    this.swimSprint = 0;     // 0 breaststroke .. 1 front crawl
+    this.swimAhead = 0;      // 0 sculling any other way .. 1 lying forwards in a crawl
+    this.swimSprint = 0;     // 0 an easy crawl .. 1 a quick one
     this.waterDepth = 0;     // live surface above the ground under the feet
     // False only for the underwater dev fixture (NMS.dive): the sea then
     // carries nobody and the walker stands on the seabed, as before.
@@ -1059,17 +1060,18 @@ export class WalkControls {
     // rolls the shoulders, and the head with them.
     const inputMag = Math.min(1, Math.hypot(fIn, rIn));
     const stroking = inputMag > 0.05;
-    // Out of treading water the first thing is a kick.
-    if (stroking && this.swimMove < 0.04) this.swimPhase = 0.52;
+    // Out of treading water the first thing is a pull.
+    if (stroking && this.swimMove < 0.04) this.swimPhase = 0.30;
     this.swimMove += ((stroking ? 1 : 0) - this.swimMove) * (1 - Math.exp(-dt * 5));
+    this.swimAhead += ((stroking && fIn > 0.3 ? 1 : 0) - this.swimAhead) * (1 - Math.exp(-dt * (stroking ? 4 : 0.6)));
     this.swimSprint += ((run && stroking && fIn > 0 ? 1 : 0) - this.swimSprint) * (1 - Math.exp(-dt * 3.5));
     if (swimK > 0.01) {
-      const rate = lerp(SWIM.treadRate, lerp(SWIM.strokeRate, SWIM.sprintRate, this.swimSprint), this.swimMove);
+      const rate = lerp(SWIM.treadRate, lerp(SWIM.scullRate, lerp(SWIM.strokeRate, SWIM.sprintRate, this.swimSprint), this.swimAhead), this.swimMove);
       const before = this.swimPhase;
       this.swimPhase = (before + dt * rate) % 1;
       // What the water is struck by, as the body is drawn (explorer/swim.js):
-      // in a crawl each hand going in, in a breaststroke the pull and the kick.
-      if (this.swimMove > 0.5) for (const [at, ahead, side] of this.swimSprint > 0.5 ? CRAWL_BEATS : BREAST_BEATS) {
+      // each hand going in, or both of them sculling.
+      if (this.swimMove > 0.5) for (const [at, ahead, side] of this.swimAhead > 0.5 ? CRAWL_BEATS : SCULL_BEATS) {
         const now = this.swimPhase;
         if (now < before ? before < at || now >= at : before < at && now >= at) {
           this.onStroke?.({ sprint: this.swimSprint, speed: this.hSpeed.length(), posLocal: this.posLocal, ahead, side });
@@ -1078,7 +1080,7 @@ export class WalkControls {
     } else {
       this.swimPhase = 0;
     }
-    const crawlRoll = swimK * this.swimMove * this.swimSprint * 0.045 * Math.sin(this.swimPhase * Math.PI * 2);
+    const crawlRoll = swimK * this.swimMove * this.swimAhead * lerp(0.030, 0.045, this.swimSprint) * Math.sin(this.swimPhase * Math.PI * 2);
     const targetRoll = this.sliding ? -0.055 : crawlRoll;
     this._rollTilt += (targetRoll - this._rollTilt) * (1 - Math.exp(-dt * 12));
 
@@ -1099,8 +1101,8 @@ export class WalkControls {
       if (swimK > 0) {
         // Afloat the pace is the stroke's, in surges, and slower any way but ahead.
         const ahead = inputMag > 0.05 ? Math.max(0, fIn) / Math.hypot(fIn, rIn) : 0;
-        const surge = lerp(breaststrokeSurge(this.swimPhase), 1, this.swimSprint);
-        const pace = lerp(SWIM.speed, SWIM.sprint, this.swimSprint) * surge * (0.66 + 0.34 * ahead);
+        const surge = lerp(1, lerp(crawlSurge(this.swimPhase), 1, this.swimSprint), this.swimAhead);
+        const pace = lerp(SWIM.speed, SWIM.sprint, this.swimSprint) * surge * (0.60 + 0.40 * ahead);
         _w.set(0, 0, 0).addScaledVector(fwd, fIn).addScaledVector(right, rIn);
         if (_w.lengthSq() > 1) _w.normalize();
         _f.lerp(_w.multiplyScalar(pace), swimK);
@@ -1128,7 +1130,7 @@ export class WalkControls {
     this.waterDepth = surfaceR > 0 ? Math.max(0, surfaceR - (groundR - this.eyeHeight)) : 0;
     const cycle = this.swimPhase * Math.PI * 2;
     const strokeBob = lerp(0.024 * Math.sin(cycle),
-      lerp(0.05 * Math.sin(cycle - 1.2), 0.016 * Math.sin(cycle * 2), this.swimSprint), this.swimMove);
+      lerp(0.030 * Math.sin(cycle * 2), lerp(0.024, 0.016, this.swimSprint) * Math.sin(cycle * 2), this.swimAhead), this.swimMove);
     const floatR = surfaceR + SWIM.eye + strokeBob * swimK;
     const wasSwimming = this.swimming;
     // Judged standing, so ducking in the shallows is never a way to float.
