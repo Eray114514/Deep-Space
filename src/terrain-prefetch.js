@@ -233,7 +233,7 @@ export class TerrainPrefetch {
       const cost = (urgent ? -1e6 + node.level * 1000 : node.level + (lod.planet.depthField ? 4 : 0)) + rank(node, urgent);
       const twin = best.find(entry => entry.parent === parent);
       if (twin) { twin.cost = Math.min(twin.cost, cost); continue; }
-      if (best.length < squares) best.push({ parent, cost });
+      if (best.length < Math.min(squares, own.squareLimit ?? squares)) best.push({ parent, cost });
       else {
         let worst = 0;
         for (let i = 1; i < best.length; i++) if (best[i].cost > best[worst].cost) worst = i;

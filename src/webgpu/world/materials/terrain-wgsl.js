@@ -1,5 +1,6 @@
 import { RIPPLE_WRAP } from '../water-ripples.js';
 import { STIR_LAYOUT, FROTH_WGSL, stirTexture, stirWGSL, stirUniforms, fitStir, seabedWGSL } from './ripples-wgsl.js';
+import { compactGroundFragment } from './terrain-compact-wgsl.js';
 import { lightIsolation, woodlandLight, localAir } from '../../../vegetation/woodland-view.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, layWoodCharts, woodChartUniforms, woodChartWGSL } from '../../../vegetation/understorey-light.js';
 import { STAND_HIGH, STAND_TONE_WGSL } from '../../../vegetation/stand-tone.js';
@@ -54,7 +55,7 @@ import { FLOWERING_LAYOUT, FLOWERING_WGSL, floweringUniforms } from '../flowerin
 import { HEM } from '../../../plant-placement.js';
 import { emptyContact } from '../../../vegetation/woodland-floor.js';
 import { TerrainPageCache, PAGE_WGSL } from '../terrain-page-cache.js';
-import { GroundPages } from '../ground-pages.js';
+import { GroundPages, groundView } from '../ground-pages.js';
 import { GroundTiles } from '../ground-tiles.js';
 import { GROUND_LOOKUP } from '../ground-pages-wgsl.js';
 import { LAND_COVER_WGSL, LAND_LAYOUT, MINERAL_COVER_WGSL, landColours } from './land-cover-wgsl.js';
@@ -162,6 +163,116 @@ const declare = (textures) => 'struct TerrainUniforms {\n'
 
 // Two programs share this text. Lines between //#land and //#old are only for
 // worlds with a solved landform, those from there to //#end only for the rest.
+const terrainLanding = /* wgsl */`
+fn landingOffset(local: vec3f) -> vec3f {
+  if (U.uLandingPad.w == 0.0) { return vec3f(0.0); }
+  let weight = 1.0 - smoothstep(U.uLandingRadius, 2.0 * U.uLandingRadius, distance(local, U.uLandingPad.xyz));
+  return normalize(U.uLandingPad.xyz) * (U.uLandingPad.w * weight);
+}
+`;
+const terrainVertex = /* wgsl */`
+struct VOut {
+  @invariant @builtin(position) position: vec4f,
+  @location(0) vViewPosition: vec3f,
+  @location(1) vNormal: vec3f,
+  @location(2) vFoot: vec4f,   // how deep in the air; then, for a heap, how far off its stone is, its share of small stones, and its height
+  @location(3) vDirectionalShadowCoord0: vec4f,
+  @location(4) vSurfaceHeight: f32,
+  @location(5) vLocalPos: vec3f,
+  @location(6) vLocalNrm: vec3f,
+  @location(7) vMat: vec3f,
+  @location(8) vExtra: vec4f,
+  @location(9) vAside: vec3f,   // of a heap: which way its stone is not
+}
+
+${GRID_MORPH}
+@vertex fn vs(
+  @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aLocal: vec3f,
+  @location(3) aMat: vec3f, @location(4) aSurfaceHeight: vec2f, @location(5) aExtra: vec4f,
+  @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec3f,
+  @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
+) -> VOut {
+  let band = gridMorphValue(gridBand);
+  let aLodMorph = max(band, 0.0);
+  var out: VOut;
+  var objectNormal = vec3f(normal);
+  objectNormal = normalize(objectNormal + aNormalDelta * aLodMorph);
+  var transformedNormal = objectNormal;
+  transformedNormal = object.normalMatrix * transformedNormal;
+  out.vNormal = normalize(transformedNormal);
+  var transformed = vec3f(position);
+  transformed += aPositionDelta * aLodMorph;
+  out.vSurfaceHeight = aSurfaceHeight.x + aSurfaceHeight.y * aLodMorph;
+  out.vLocalPos = aLocal + aPositionDelta * aLodMorph;
+  transformed += landingOffset(out.vLocalPos);
+  out.vLocalNrm = normalize(normal + aNormalDelta * aLodMorph);
+  // vRadialView is written by the GLSL vertex stage but never read: not carried.
+  out.vMat = aMat + aMatDelta * aLodMorph;
+  out.vExtra = aExtra + aExtraDelta * aLodMorph;
+  // What the ground has piled against a stone (src/ground-heaps.js). It is of the
+  // stuff the plain ground under it is, whichever way it leans itself, and goes
+  // down into that as it gets too far off to be made out.
+  if (band < 0.0) {
+    let stands = 1.0 - smoothstep(${HEAP_FULL}.0, ${HEAP_GONE}.0, length((object.modelViewMatrix * vec4f(transformed, 1.0)).xyz));
+    transformed -= normalize(aLocal) * ((aPositionDelta.x + 0.03) * (1.0 - stands));
+    transformedNormal = object.normalMatrix * mix(aNormalDelta, normal, stands);
+    out.vNormal = normalize(transformedNormal);
+    out.vLocalNrm = aNormalDelta; out.vAside = aMatDelta;
+    let loose = select(select(0.0, 2.0, aPositionDelta.z > 1.5), 5.0, aPositionDelta.z > 3.5);   // (earth, small stones, or the bed of a bar: looseAt in ground-heaps.js)
+    out.vFoot = vec4f(0.0, aPositionDelta.y + 9.0 * (1.0 - stands), loose + (aPositionDelta.z - loose) * stands, 0.001 + max(aPositionDelta.x, 0.0) * stands);
+  }
+  // Beyond the fading impostors the forest has its own skyline. Use the
+  // same linearly morphed woodland channel on both sides of tile seams.
+  // Never move the local ground coordinates used for material queries.
+  if (U.uEarthLike > 0.5 && out.vExtra.w > 0.0) {
+    let dist = length((object.modelViewMatrix * vec4f(transformed,1.0)).xyz);
+    let envelope = smoothstep(U.uWoodRise.x,U.uWoodRise.y,dist)*(1.0-smoothstep(U.uWoodRise.z,U.uWoodRise.w,dist));
+    if (envelope > 0.0) {
+      let up = normalize(out.vLocalPos);
+      let slope = 1.0 - saturate(dot(up,out.vLocalNrm));
+      var height = out.vExtra.w * 21.0;
+      if (U.uStandRange.x > 0.0 && dist < 16000.0) {
+        let local = vec4f(out.vLocalPos,1.0);
+        let uv = vec2f(dot(local,U.uStandU),dot(local,U.uStandV));
+        let sample = textureSampleLevel(uStand,uStandSampler,uv,0.0);
+        let radial = length(uv-0.5)/(U.uStandRange.y*U.uStandRange.z);
+        height = mix(height, sample.g*64.0, U.uStandRange.x * (1.0-smoothstep(0.58,0.98,radial))
+          * (1.0-smoothstep(11000.0,15900.0,dist)));
+      }
+      transformed += up * (height * envelope * (1.0-smoothstep(U.uSlopeLo,U.uSlopeHi,slope)));
+    }
+  }
+  var mvPosition = vec4f(transformed, 1.0);
+  mvPosition = object.modelViewMatrix * mvPosition;
+  // (a heap covers the ground it was reckoned from also where it is no higher)
+  out.position = frame.projectionMatrix * vec4f(mvPosition.xyz * select(1.0, 0.9995, band < 0.0), 1.0);
+  out.vViewPosition = -mvPosition.xyz;
+  var worldPosition = vec4f(transformed, 1.0);
+  worldPosition = object.modelMatrix * worldPosition;
+  let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
+  if (lights.numDirectionalShadows > 0u) {
+    let shadowWorldPosition = worldPosition + vec4f(shadowWorldNormal * lights.directionalLightShadows[0].shadowNormalBias, 0.0);
+    out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0] * shadowWorldPosition;
+  }
+  out.vFoot.x = -mvPosition.z;
+  return out;
+}
+
+@fragment fn groundDepth() {}
+
+
+// customDepthMaterial (terrainDepthMaterial): MeshDepthMaterial + LOD morph.
+@vertex fn vs_shadow(@location(0) position: vec3f, @location(2) aLocal: vec3f, @location(6) aPositionDelta: vec3f, @location(10) gridBand: f32) -> @builtin(position) vec4f {
+  let aLodMorph = gridMorphValue(gridBand);
+  var transformed = vec3f(position);
+  transformed += aPositionDelta * aLodMorph;
+  transformed += landingOffset(aLocal + aPositionDelta * aLodMorph);
+  var mvPosition = vec4f(transformed, 1.0);
+  mvPosition = object.modelViewMatrix * mvPosition;
+  return frame.projectionMatrix * mvPosition;
+}
+`;
+
 const terrainText = /* wgsl */`
 //#land
 ${GROUND_LOOKUP}${LAND_COVER_WGSL}
@@ -714,11 +825,7 @@ fn terrainRegionalField(p: vec3f) -> f32 {
 // A freshly approached pad may still consist of kilometre-wide triangles.
 // Place its displayed ground at the contact height used by the parked ship.
 // Use the same planet-local falloff on both sides of each chunk boundary.
-fn landingOffset(local: vec3f) -> vec3f {
-  if (U.uLandingPad.w == 0.0) { return vec3f(0.0); }
-  let weight = 1.0 - smoothstep(U.uLandingRadius, 2.0 * U.uLandingRadius, distance(local, U.uLandingPad.xyz));
-  return normalize(U.uLandingPad.xyz) * (U.uLandingPad.w * weight);
-}
+${terrainLanding}
 
 // Landing-scar clearing mask (0..1) so far canopy paint and overhead wood shade
 // open up over blown-down landing clearings identically to the tree/impostor layer.
@@ -757,106 +864,8 @@ fn terrainScarClear(relCam: vec3f) -> f32 {
   return clear;
 }
 
-struct VOut {
-  @invariant @builtin(position) position: vec4f,
-  @location(0) vViewPosition: vec3f,
-  @location(1) vNormal: vec3f,
-  @location(2) vFoot: vec4f,   // how deep in the air; then, for a heap, how far off its stone is, its share of small stones, and its height
-  @location(3) vDirectionalShadowCoord0: vec4f,
-  @location(4) vSurfaceHeight: f32,
-  @location(5) vLocalPos: vec3f,
-  @location(6) vLocalNrm: vec3f,
-  @location(7) vMat: vec3f,
-  @location(8) vExtra: vec4f,
-  @location(9) vAside: vec3f,   // of a heap: which way its stone is not
-}
-
-${GRID_MORPH}
-@vertex fn vs(
-  @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aLocal: vec3f,
-  @location(3) aMat: vec3f, @location(4) aSurfaceHeight: vec2f, @location(5) aExtra: vec4f,
-  @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec3f,
-  @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
-) -> VOut {
-  let band = gridMorphValue(gridBand);
-  let aLodMorph = max(band, 0.0);
-  var out: VOut;
-  var objectNormal = vec3f(normal);
-  objectNormal = normalize(objectNormal + aNormalDelta * aLodMorph);
-  var transformedNormal = objectNormal;
-  transformedNormal = object.normalMatrix * transformedNormal;
-  out.vNormal = normalize(transformedNormal);
-  var transformed = vec3f(position);
-  transformed += aPositionDelta * aLodMorph;
-  out.vSurfaceHeight = aSurfaceHeight.x + aSurfaceHeight.y * aLodMorph;
-  out.vLocalPos = aLocal + aPositionDelta * aLodMorph;
-  transformed += landingOffset(out.vLocalPos);
-  out.vLocalNrm = normalize(normal + aNormalDelta * aLodMorph);
-  // vRadialView is written by the GLSL vertex stage but never read: not carried.
-  out.vMat = aMat + aMatDelta * aLodMorph;
-  out.vExtra = aExtra + aExtraDelta * aLodMorph;
-  // What the ground has piled against a stone (src/ground-heaps.js). It is of the
-  // stuff the plain ground under it is, whichever way it leans itself, and goes
-  // down into that as it gets too far off to be made out.
-  if (band < 0.0) {
-    let stands = 1.0 - smoothstep(${HEAP_FULL}.0, ${HEAP_GONE}.0, length((object.modelViewMatrix * vec4f(transformed, 1.0)).xyz));
-    transformed -= normalize(aLocal) * ((aPositionDelta.x + 0.03) * (1.0 - stands));
-    transformedNormal = object.normalMatrix * mix(aNormalDelta, normal, stands);
-    out.vNormal = normalize(transformedNormal);
-    out.vLocalNrm = aNormalDelta; out.vAside = aMatDelta;
-    let loose = select(select(0.0, 2.0, aPositionDelta.z > 1.5), 5.0, aPositionDelta.z > 3.5);   // (earth, small stones, or the bed of a bar: looseAt in ground-heaps.js)
-    out.vFoot = vec4f(0.0, aPositionDelta.y + 9.0 * (1.0 - stands), loose + (aPositionDelta.z - loose) * stands, 0.001 + max(aPositionDelta.x, 0.0) * stands);
-  }
-  // Beyond the fading impostors the forest has its own skyline. Use the
-  // same linearly morphed woodland channel on both sides of tile seams.
-  // Never move the local ground coordinates used for material queries.
-  if (U.uEarthLike > 0.5 && out.vExtra.w > 0.0) {
-    let dist = length((object.modelViewMatrix * vec4f(transformed,1.0)).xyz);
-    let envelope = smoothstep(U.uWoodRise.x,U.uWoodRise.y,dist)*(1.0-smoothstep(U.uWoodRise.z,U.uWoodRise.w,dist));
-    if (envelope > 0.0) {
-      let up = normalize(out.vLocalPos);
-      let slope = 1.0 - saturate(dot(up,out.vLocalNrm));
-      var height = out.vExtra.w * 21.0;
-      if (U.uStandRange.x > 0.0 && dist < 16000.0) {
-        let local = vec4f(out.vLocalPos,1.0);
-        let uv = vec2f(dot(local,U.uStandU),dot(local,U.uStandV));
-        let sample = textureSampleLevel(uStand,uStandSampler,uv,0.0);
-        let radial = length(uv-0.5)/(U.uStandRange.y*U.uStandRange.z);
-        height = mix(height, sample.g*64.0, U.uStandRange.x * (1.0-smoothstep(0.58,0.98,radial))
-          * (1.0-smoothstep(11000.0,15900.0,dist)));
-      }
-      transformed += up * (height * envelope * (1.0-smoothstep(U.uSlopeLo,U.uSlopeHi,slope)));
-    }
-  }
-  var mvPosition = vec4f(transformed, 1.0);
-  mvPosition = object.modelViewMatrix * mvPosition;
-  // (a heap covers the ground it was reckoned from also where it is no higher)
-  out.position = frame.projectionMatrix * vec4f(mvPosition.xyz * select(1.0, 0.9995, band < 0.0), 1.0);
-  out.vViewPosition = -mvPosition.xyz;
-  var worldPosition = vec4f(transformed, 1.0);
-  worldPosition = object.modelMatrix * worldPosition;
-  let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
-  if (lights.numDirectionalShadows > 0u) {
-    let shadowWorldPosition = worldPosition + vec4f(shadowWorldNormal * lights.directionalLightShadows[0].shadowNormalBias, 0.0);
-    out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0] * shadowWorldPosition;
-  }
-  out.vFoot.x = -mvPosition.z;
-  return out;
-}
-
-@fragment fn groundDepth() {}
+${terrainVertex}
 ${FOOT_SHADE_WGSL}
-
-// customDepthMaterial (terrainDepthMaterial): MeshDepthMaterial + LOD morph.
-@vertex fn vs_shadow(@location(0) position: vec3f, @location(2) aLocal: vec3f, @location(6) aPositionDelta: vec3f, @location(10) gridBand: f32) -> @builtin(position) vec4f {
-  let aLodMorph = gridMorphValue(gridBand);
-  var transformed = vec3f(position);
-  transformed += aPositionDelta * aLodMorph;
-  transformed += landingOffset(aLocal + aPositionDelta * aLodMorph);
-  var mvPosition = vec4f(transformed, 1.0);
-  mvPosition = object.modelViewMatrix * mvPosition;
-  return frame.projectionMatrix * mvPosition;
-}
 
 //#land
 ${clearSkyWGSL('U.uSkyHaze')}
@@ -2374,6 +2383,7 @@ override distantLand: bool = false;
     }
     var sward = 0.0;
     var pastureCover = 0.0;
+    // @scan-layers
     if (!distantLand && (nearK > 0.001 || farK > 0.001)) {
       let underwater = U.uHasSea > 0.5 && hgt < U.uT0;
 //#land
@@ -3001,6 +3011,7 @@ override distantLand: bool = false;
         if (alone > 0.0) { gSilverGlow += swardGlow(diffuseColor.rgb, dot(normalize(terrainDetailPosition()), U.uCanopySun)) * (blades * alone); }
       }
     }
+    // @end-scan-layers
     // Occlusion at the actual tuft crowns survives beyond sun shadow
     // resolution. A drawn camera's local origin keeps this centimetre
     // chart locked to the soil even on million-metre planets.
@@ -3655,6 +3666,21 @@ const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.Doub
  * compile), so material.userData.shader is populated for the rest of the
  * game; three's built-in StandardMaterial uniforms read the material.
  */
+const compactGround = new Map();
+function groundProgram(full, economical) {
+  if (!economical) return full;
+  const land = full !== terrainWGSL;
+  if (!compactGround.has(full)) {
+    const pages = land ? `@group(2) @binding(${GROUND_TABLE_BINDING}) var uGroundTable: texture_2d<u32>;
+@group(2) @binding(${STIR_BINDING}) var uStir: texture_2d_array<f32>;
+${stirWGSL('uNearColorSampler')}
+${GROUND_LOOKUP}` : '';
+    compactGround.set(full, THREE_LIGHTING_WGSL + declare(land ? LAND_TEXTURES : TEXTURES)
+      + pages + terrainLanding + terrainVertex + compactGroundFragment(land, full === mineralWGSL));
+  }
+  return compactGround.get(full);
+}
+
 export function portTerrainMaterial(material, planet) {
   if (!material?.isMeshStandardMaterial) return material;
   const emissive = new THREE.Color();
@@ -3671,7 +3697,16 @@ export function portTerrainMaterial(material, planet) {
   const scarData = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4());
   const scarFwd = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(0, 0, -1, 0));
   const scarRight = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1, 0, 0, 0));
+  const full = !land ? terrainWGSL : planet.pal.mineral ? mineralWGSL : landWGSL;
   const desc = {
+    setEconomical(on) {
+      const code = groundProgram(full, on);
+      if (this.economical === on) return;
+      this.economical = on;
+      this.code = code;
+      if (land && this.waterDevice) fitStir(this, this.waterDevice, 'uNearColorSampler');
+      this.version++;
+    },
     pages: planet?.createGridSnapshot && !land ? new TerrainPageCache(planet) : null, ground: land,
     tiles: land && GroundTiles.fits(planet) ? new GroundTiles(land) : null,
     landingPad, landingRadius,
@@ -3711,7 +3746,8 @@ export function portTerrainMaterial(material, planet) {
     distantLand: land ? 4200 : 0,
     gridShadowViewOnly: true,
     cascadeInvariant: true,
-    code: !land ? terrainWGSL : planet.pal.mineral ? mineralWGSL : landWGSL,
+    economical: groundView.economical,
+    code: groundProgram(full, groundView.economical),
     layout: TERRAIN_LAYOUT,
     // Chunk morph is a vertex attribute. Group 2 depends on the planet,
     // material, draw camera and render target, shared by chunks in this pass.
@@ -3738,7 +3774,7 @@ export function portTerrainMaterial(material, planet) {
       const shader = runOnBeforeCompile(mat, renderer);
       land?.attach(renderer.backend.device); desc.tiles?.attach();
       const stir = land && stirUniforms(planet, () => eyeAt, renderer.backend.device);
-      if (land) { fitStir(desc, renderer.backend.device, 'uNearColorSampler'); desc.beforeBind = stir.update; }
+      if (land) { desc.waterDevice = renderer.backend.device; fitStir(desc, renderer.backend.device, 'uNearColorSampler'); desc.beforeBind = stir.update; }
       const uniforms = { ...shader.uniforms, ...wood, uFilm: weatherFilm.uFilm,
         uAwning: weatherFilm.uAwning, uViewToHull: weatherFilm.uViewToHull, ...stir?.uniforms };
       uniforms.uLandingPad = { value: landingPad };

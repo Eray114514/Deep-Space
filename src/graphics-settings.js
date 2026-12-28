@@ -6,43 +6,47 @@ export const GRAPHICS_SETTINGS_VERSION = 1;
 
 export const QUALITY_PROFILES = Object.freeze({
   performance: Object.freeze({
-    id: 'performance', liteClouds: Object.freeze({ scale: 0.2, steps: 56, maxPixels: 82944 }), get label() { return t('quality.performance'); }, dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
+    id: 'performance', scanSize: 256, groundAtlasSize: 1536, bareAtlasAcross: 8, scanDecodeLanes: 2,
+    liteClouds: Object.freeze({ scale: 0.2, steps: 56, maxPixels: 82944 }), get label() { return t('quality.performance'); }, dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
     shadowMap: 1024, shadowDistance: 180,
-    sunCascades: Object.freeze({ splits: Object.freeze([32, 720]), resolution: 768, terrainRange: 6000 }),
+    sunCascades: Object.freeze({ splits: Object.freeze([180]), resolution: 512, terrainRange: 3600 }),
     indirectLight: Object.freeze({ stride: 0, taps: 0, traceSteps: 0 }),
     terrainScreenError: 1.35, grassRadius: 28, grassDensity: 0.62,
-    gpuVegetation: Object.freeze({grassWideReach:170,grassReach:54,shrubReach:260,treeReach:3000,lodScale:0.80,grass:1.04,shrub:1.25,tree:1.10,variants:2}),
+    gpuVegetation: Object.freeze({grassWideReach:102,grassReach:30,shrubReach:160,treeReach:2100,lodScale:0.44,grass:0.86,shrub:0.93,tree:1.03,variants:2}),
     treeDensity: 0.55, waterInteractionSize: 256, waterReflectionHz: 15,
     waterReflectionScale: 0.35, waterTransmissionScale: 0,
     parallaxDistance: 0, analyticSkyFallback: true,
-    spaceRadianceResolution: 512, reflectionProbeResolution: 64,
+    spaceRadianceResolution: 256, reflectionProbeResolution: 48,
   }),
   balanced: Object.freeze({
-    id: 'balanced', liteClouds: Object.freeze({ scale: 0.23, steps: 80, maxPixels: 129600 }), get label() { return t('quality.balanced'); }, dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
+    id: 'balanced', scanSize: 512, groundAtlasSize: 2304, bareAtlasAcross: 12, scanDecodeLanes: 4,
+    liteClouds: Object.freeze({ scale: 0.23, steps: 80, maxPixels: 129600 }), get label() { return t('quality.balanced'); }, dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
     shadowMap: 2048, shadowDistance: 350,
-    sunCascades: Object.freeze({ splits: Object.freeze([24, 192, 1440]), resolution: 1024, terrainRange: 9000 }),
-    indirectLight: Object.freeze({ stride: 3, taps: 5, traceSteps: 32 }),
+    sunCascades: Object.freeze({ splits: Object.freeze([32, 720]), resolution: 768, terrainRange: 7200 }),
+    indirectLight: Object.freeze({ stride: 4, taps: 3, traceSteps: 0 }),
     terrainScreenError: 1.0, grassRadius: 45, grassDensity: 0.82,
-    gpuVegetation: Object.freeze({grassWideReach:260,grassReach:84,shrubReach:380,treeReach:3800,lodScale:0.92,grass:1.12,shrub:1.5,tree:1.24,variants:4}),
+    gpuVegetation: Object.freeze({grassWideReach:210,grassReach:64,shrubReach:310,treeReach:3100,lodScale:0.72,grass:1.04,shrub:1.30,tree:1.24,variants:2}),
     treeDensity: 0.8, waterInteractionSize: 512, waterReflectionHz: 30,
     waterReflectionScale: 0.5, waterTransmissionScale: 0,
     parallaxDistance: 0, analyticSkyFallback: false,
-    spaceRadianceResolution: 1024, reflectionProbeResolution: 128,
+    spaceRadianceResolution: 512, reflectionProbeResolution: 128,
   }),
   high: Object.freeze({
-    id: 'high', liteClouds: Object.freeze({ scale: 0.304, steps: 88, maxPixels: 259200 }), get label() { return t('quality.high'); }, dprMin: 0.95, dprTarget: 1, dprMax: 1.4,
+    id: 'high', scanSize: 768, groundAtlasSize: 3072, bareAtlasAcross: 16, scanDecodeLanes: 8,
+    liteClouds: Object.freeze({ scale: 0.304, steps: 88, maxPixels: 259200 }), get label() { return t('quality.high'); }, dprMin: 0.95, dprTarget: 1, dprMax: 1.4,
     shadowMap: 2048, shadowDistance: 500,
     sunCascades: Object.freeze({ close: 3.5, splits: Object.freeze([20, 160, 1920]), resolution: 1280, terrainRange: 10500 }),
-    indirectLight: Object.freeze({ stride: 2, taps: 6, traceSteps: 40 }),
+    indirectLight: Object.freeze({ stride: 3, taps: 5, traceSteps: 28 }),
     terrainScreenError: 0.85, grassRadius: 58, grassDensity: 0.91,
-    gpuVegetation: Object.freeze({grassWideReach:300,grassReach:102,shrubReach:450,treeReach:4100,lodScale:0.96,grass:1.16,shrub:1.62,tree:1.31,variants:4}),
+    gpuVegetation: Object.freeze({grassWideReach:285,grassReach:94,shrubReach:420,treeReach:3900,lodScale:0.88,grass:1.16,shrub:1.62,tree:1.31,variants:4}),
     treeDensity: 0.9, waterInteractionSize: 512, waterReflectionHz: 45,
     waterReflectionScale: 0.62, waterTransmissionScale: 0,
     parallaxDistance: 10, analyticSkyFallback: false,
     spaceRadianceResolution: 1024, reflectionProbeResolution: 256,
   }),
   ultra: Object.freeze({
-    id: 'ultra', liteClouds: Object.freeze({ scale: 0.5, steps: 96, maxPixels: 940000 }), get label() { return t('quality.ultra'); }, dprMin: 0.9, dprTarget: 1.0, dprMax: 1.5,
+    id: 'ultra', scanSize: 1024, groundAtlasSize: 4096, bareAtlasAcross: 18, scanDecodeLanes: 0,
+    liteClouds: Object.freeze({ scale: 0.5, steps: 96, maxPixels: 940000 }), get label() { return t('quality.ultra'); }, dprMin: 0.9, dprTarget: 1.0, dprMax: 1.5,
     shadowMap: 2048, shadowDistance: 650,
     sunCascades: Object.freeze({ close: 3.5, splits: Object.freeze([16, 112, 520, 2304]), resolution: 1536, terrainRange: 12000 }),
     indirectLight: Object.freeze({ stride: 2, taps: 8, traceSteps: 48 }),
@@ -95,7 +99,7 @@ export function resolveSunCascades(profile, distance = profile.shadowDistance) {
   const reduced = splits.filter((_, i) => scale > 0.65 || splits.length <= 2 || i !== splits.length - 2);
   return {
     close: scale > 0.65 ? close : 0,
-    splits: reduced.map((r, i) => i === 0 ? r : Math.round(r * scale)),
+    splits: reduced.map((r, i) => i === 0 && reduced.length > 1 ? r : Math.round(r * scale)),
     resolution: Math.max(512, Math.round(resolution * scale / 256) * 256),
     terrainRange: Math.round(terrainRange * scale),
   };
@@ -137,8 +141,20 @@ export function needsGraphicsRebuild(key) {
   return key === 'quality' || key === 'method' || rebuildGroups.includes(key);
 }
 
-export function graphicsRestartNeeded(before, after) {
-  return before.quality !== after.quality || (before.fsr === 'off') !== (after.fsr === 'off')
+export function usesSpatialScaling(settings, tier) {
+  return tier === 'performance' && settings.fsr === 'auto';
+}
+
+export function presetRenderScale(settings, profile, stage = 0) {
+  if (settings.fsr !== 'auto') return FSR_SCALES[settings.fsr] ?? 1;
+  const ceiling = { performance: 0.5, balanced: 2 / 3, high: 0.83, ultra: 1 }[profile.id];
+  return ceiling * FSR_SCALE_STEPS[Math.min(3, stage)];
+}
+
+export function graphicsRestartNeeded(before, after, recommendedTier) {
+  const tier = before.quality === 'auto' ? recommendedTier : before.quality;
+  const spatialChanged = usesSpatialScaling(before, tier) !== usesSpatialScaling(after, tier);
+  return spatialChanged || before.quality !== after.quality || (before.fsr === 'off') !== (after.fsr === 'off')
     || [...DETAIL_GROUPS, ...SWITCHES].some(key =>
       needsGraphicsRebuild(key) && before.overrides[key] !== after.overrides[key]);
 }
@@ -152,9 +168,19 @@ const fsrScaleSteps = (pixels) => [...FSR_SCALE_STEPS, ...LARGE_SCREEN_STEPS.fil
 
 // `pixels` are those of the display. `steps` are the render scales the governor
 // goes down through before it gives up any effect.
-export function adaptationPlan(settings, useFsr, pixels = 0) {
+export function adaptationPlan(settings, useFsr, pixels = 0, profile = null) {
   const scale = useFsr && settings.fsr === 'auto' && settings.adaptive !== 'off';
-  const full = settings.adaptive === 'full', steps = scale ? fsrScaleSteps(pixels) : [1];
+  const full = settings.adaptive === 'full';
+  const ceiling = profile ? presetRenderScale(settings, profile) : 1;
+  let steps = scale ? fsrScaleSteps(pixels) : [1];
+  // Large displays use the same absolute floor across all presets. Avoid
+  // charging the governor for duplicate or unreachable steps.
+  if (steps.length > FSR_SCALE_STEPS.length) {
+    const floor = Math.min(ceiling, steps.at(-1));
+    steps = [...steps.map(s => s * ceiling).filter(s => s > floor + 1e-6), floor];
+  } else {
+    steps = steps.map(s => s * ceiling);
+  }
   return { scale, steps, maxStage: steps.length - 1 + (full ? 5 : 0), allowDprSteps: full && !useFsr };
 }
 
@@ -162,15 +188,15 @@ export function adaptationPlan(settings, useFsr, pixels = 0) {
 // flight weight fades at the edges of the local daytime cloud volume.
 export function adaptiveFrameBudgetMs(tier, targetFps, cloudFlight = 0) {
   if (targetFps) return 1000 / targetFps;
-  if (tier === 'performance') return 21.5;
-  if (tier === 'balanced') return 17.5;
+  if (tier === 'performance') return 1000 / 30;
+  if (tier === 'balanced') return 1000 / 45;
   return tier === 'ultra' ? 16.67 + (25 - 16.67) * cloudFlight : 16.67;
 }
 
 // Avoid starting at native 4K and waiting through three slow observation
 // windows. This is only a starting point, never a ceiling on recovery.
 export function initialScaleStage(settings, profile, pixels) {
-  const { scale: adapts, steps } = adaptationPlan(settings, true, pixels);
+  const { scale: adapts, steps } = adaptationPlan(settings, true, pixels, profile);
   if (!profile.automatic || !adapts) return 0;
   const budget = profile.id === 'ultra' ? 1920 * 1080 : profile.id === 'performance' ? 1280 * 720 : 1600 * 900;
   const step = steps.findIndex(scale => pixels * scale * scale <= budget * 1.05);
@@ -281,13 +307,15 @@ export function isLowPowerGpu(gpuName = '') {
   return classifyGpuTier(gpuName) === 'low';
 }
 
-export function chooseAutomaticQuality(gpuName = '', { width = 1920, height = 1080 } = {}) {
-  const tier = classifyGpuTier(gpuName);
-  if (tier === 'high') return 'ultra';
-  if (tier === 'mainstream') return 'high';
-  if (tier === 'low') return 'performance';
-  if (tier === 'unknown' && width * height > 3840 * 2160) return 'performance';
-  return 'balanced';
+const presetOrder = Object.keys(QUALITY_PROFILES);
+export function chooseAutomaticQuality(gpuName = '', { width = 1920, height = 1080, deviceMemory, measured } = {}) {
+  const hardware = classifyGpuTier(gpuName);
+  let index = { high: 3, mainstream: 2, mid: 1, low: 0 }[hardware] ?? (width * height > 3840 * 2160 ? 0 : 1);
+  // Some browsers cap this hint at eight even on large machines.
+  if (deviceMemory > 0 && deviceMemory < 8) index = Math.max(0, index - 1);
+  const known = presetOrder.indexOf(measured);
+  if (known >= 0) index = hardware === 'unknown' ? known : Math.min(index, known);
+  return presetOrder[index];
 }
 
 export function resolveQualityProfile(settings, gpuName = '', display = {}) {
@@ -306,18 +334,23 @@ export function resolveQualityProfile(settings, gpuName = '', display = {}) {
   const ratio = range.sunCascades.splits.at(-1) / splits.at(-1);
   const sunCascades = Object.freeze({
     resolution: shadows.sunCascades.resolution, terrainRange: range.sunCascades.terrainRange, close: shadows.sunCascades.close,
-    splits: Object.freeze(splits.map((r, i) => i ? Math.round(r * ratio) : r)),
+    splits: Object.freeze(splits.map((r, i) => i || splits.length === 1
+      ? Math.round(r * ratio) : Math.min(r, Math.max(1, Math.floor(splits[1] * ratio * 0.5))))),
   });
   const gpuVegetation = Object.freeze({
     ...reach.gpuVegetation, grass: grass.gpuVegetation.grass, shrub: group('shrubs').gpuVegetation.shrub,
     treeReach: group('treeReach').gpuVegetation.treeReach,
     tree: trees.gpuVegetation.tree, lodScale: group('lod').gpuVegetation.lodScale,
     variants: group('lod').gpuVegetation.variants,
+    fineBlades: group('grass').id !== 'performance',
   });
   return Object.freeze({
     ...base, requested, automatic, gpuVegetation,
     grassRadius: reach.grassRadius, grassDensity: grass.grassDensity, treeDensity: trees.treeDensity,
-    terrainScreenError: group('terrain').terrainScreenError,
+    leafMip: Number(trees.id === 'performance'),
+    waterQuality: group('reflections').id, surfaceQuality: group('lighting').id, shadowQuality: group('shadows').id,
+    stationDetail: { performance: 0.42, balanced: 0.68, high: 0.86, ultra: 1 }[group('lod').id],
+    terrainQuality: group('terrain').id, terrainScreenError: group('terrain').terrainScreenError,
     rockReach: { performance: 0.65, balanced: 1, high: 1.1, ultra: 1.2 }[group('rocks').id],
     // how much of what grows on trees and stones is there to be met at arm's length: moss, ferns on the bark
     closeGrowth: { performance: 0, balanced: 0.45, high: 0.75, ultra: 1 }[group('shrubs').id],

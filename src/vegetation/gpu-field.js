@@ -320,7 +320,8 @@ export class GpuScatter extends Scatter {
     // which of the two draws a shrub, as with the trees (GpuFarFlora.update)
     const beyond=forestFields.get(planet)?.scrub;
     if (beyond) beyond.cut=0;
-    if (this.unripe.length) this.ripen(planet,performance.now()+(alt<60 ? 6 : 2));
+    // The near patch already extends to the eye until hand-sized blades replace it.
+    if (this.profile.fineBlades !== false && this.unripe.length) this.ripen(planet,performance.now()+(alt<60 ? 6 : 2));
     const deadline=performance.now()+budget;
     const ascending=alt>this.previousAltitude;
     this.previousAltitude=alt;

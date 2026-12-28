@@ -1,3 +1,4 @@
+import { materialBudget } from '../material-budget.js';
 import { LOOK } from '../../post/common/look.js';
 import { SURF_WGSL } from './surf-wgsl.js';
 import { seaWaves, SEA_TILES } from '../sea-waves.js';
@@ -26,6 +27,45 @@ import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surface
 import { clearSkyWGSL, hazeOver, skyDust } from './clear-sky-wgsl.js';
 import { GROUND_LOOKUP } from '../ground-pages-wgsl.js';
 import { SILTY } from '../../../landform/channel.js';
+
+// Above the breakers, their facets merge into one sky reflection and one
+// solar lobe. Keep the same ring ownership, displaced vertices and tidal edge.
+const offshoreLight = /* wgsl */`
+    if (offshoreWeight > 0.0) {
+      let up = normalize(vWaveUp);
+      let view = normalize(vViewPosition);
+      let sun = normalize(vSunDirView);
+      let shore = groundShore(normalize(vLocalPos), dpdx(vOceanRelative), dpdy(vOceanRelative));
+      let chart = shore.y * max(smoothstep(240.0, 700.0, length(vViewPosition)), smoothstep(7.0, 20.0, vWaterCell));
+      let depth = mix(vDepth, select(-shore.x, max(vDepth, 55.0), shore.x < -55.0), chart) + vWaveHeight * 0.42;
+      let coarse = smoothstep(mix(150.0, 400.0, vNearPatchPass), 720.0, vWaterCell) * (1.0 - chart);
+      let cover = mix(smoothstep(-0.7, 0.24, depth), 1.0, coarse);
+      let n = normalize(in.vNormal + up);
+      let reflected = reflect(-view, n);
+      let day = smoothstep(-0.12, 0.32, dot(up, sun));
+      let shelf = exp(-0.068 * max(depth, coarse * 36.0));
+      let body = mix(U.uDeepC, U.uShelfC, shelf) * (0.006 + 0.13 * day);
+      let fresnel = 0.021 + 0.82 * pow(1.0 - clamp(dot(view, n), 0.0, 1.0), 5.0);
+      let sky = mix(U.uSkyHorizon, U.uSkyZenith, sqrt(clamp(dot(reflected, up), 0.0, 1.0)));
+      // The sun on a sea too far down for its waves: as wide as their slopes lean, and as faint.
+      let glancing = 0.021 + 0.82 * pow(1.0 - saturate(dot(view, normalize(view + sun))), 5.0);
+      let gleam = 2.4 * glancing * pow(max(0.0, dot(reflected, sun)), 17.0) * day;
+      let light = mix(body, sky * (0.035 + 0.72 * day), fresnel)
+        + U.uSunColor * (U.uSunEnergy * U.air_uRadianceScale * gleam);
+      offshore = vec4f(ownAirOver(light, normalize(vLocalPos), normalize(U.uSurfaceViewToLocal * vViewPosition)), cover * (1.0 - 0.30 * shelf));
+      if (offshoreWeight >= 1.0) {
+        if (cover <= 0.0) { discard; }
+        return offshore;
+      }
+    }`;
+
+function offshoreProgram(code) {
+  if (!materialBudget.compactWater) return code;
+  return code.replace('// Offshore declarations',
+    'var offshore = vec4f(0.0); let offshoreWeight = smoothstep(130.0, 320.0, U.uSeaFoot.w);')
+    .replace('// Offshore light', offshoreLight)
+    .replace('// Offshore blend', 'fragColor = mix(fragColor, offshore, offshoreWeight);');
+}
 
 const OCEAN_LAYOUT = [
   ['uAurora', 'vec4f'], ['uFilm', 'vec4f'], ['uDeckEye', 'vec4f'], ['uDeckShell', 'vec2f'], ['uGroundPage', 'vec4f'],
@@ -860,6 +900,7 @@ struct VOut {
   var totalEmissiveRadiance: vec3f = U.emissive;
 
   if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
+  // Offshore declarations
   {
     // The rings have what lies about the eye, by where it would be with no waves
     if (ring != (length(vOceanRelative - U.uSeaFoot.xyz) < U.uSeaRing.x * 0.985)) { discard; }
@@ -891,6 +932,7 @@ struct VOut {
       if (vNearPatchPass < 0.5 && patchDistance < patchHandoff - select(overlap, 0.0, frontFacing)) { discard; }
       if (vNearPatchPass > 0.5 && patchDistance >= patchHandoff + overlap) { discard; }
     }
+    // Offshore light
     initializeSurfaceCloudLighting(vLocalPos);
     initializeSurfaceMedium(vLocalPos);
     let localUp = normalize(vLocalPos);
@@ -1364,6 +1406,7 @@ ${tidal ? /* wgsl */`
 ${SURFACE_LIGHTING_WGSL.replace(/getShadow\([^;]*\)/, 'mix(sunInWater, sunPastLand, gWaterFoam)')}
   var fragColor = vec4f(outgoingLight, diffuseColor.a);
   if (U.fog > 0.5) { fragColor = vec4f(applyFog(fragColor.rgb, in.vFogDepth), fragColor.a); }
+  // Offshore blend
   return fragColor;
 }
 `;
@@ -1387,6 +1430,8 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
   const tidal = Boolean(material.userData.oceanTidalField);
   material.userData.wgslWorld = {
     oceanGrid: true,
+    adapt: offshoreProgram,
+    get version() { return Number(materialBudget.compactWater); },
     code: THREE_LIGHTING_WGSL + GRID_MORPH + bindings + SURFACE_ATMOSPHERE_WGSL
       + STIR + (tidal ? tidalEvent : ordinaryEvent) + oceanWGSL(tidal),
     attributes: [['position'], ['normal'], ['aLocal'], ['aDepth'], ['aPositionDelta'],
@@ -1426,7 +1471,10 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
         if (ring) ring.ready = on;
         if (sea && (on || sea.planet === planet)) sea.strength = on ? 1 : 0;
         seaRing.set(on ? ring.reach : 0, ring?.bend ?? 1, on ? 1 : 0, on && height > 0 ? 1 : 0);
-        if (!on) return;
+        if (!on) {
+          if (materialBudget.compactWater) seaFoot.w = Math.min(height, 1e9);
+          return;
+        }
         lightSea(renderer.backend.device, sea, height);
         const { along, across, foot } = sea, x = foot.x - anchor.x, y = foot.y - anchor.y, z = foot.z - anchor.z;
         seaE.set(along.x, along.y, along.z, planet.seaRadius); seaN.set(across.x, across.y, across.z, 0); seaFoot.set(x, y, z, height);

@@ -8,6 +8,7 @@ import { thermalBudget } from './thermal-budget.js';
 import { HAZE_WGSL } from '../common/haze-in-air.js';
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
 import { ringShadowUniformLayout, ringShadowWGSL } from '../common/ring-shadow-wgsl.js';
+import { airSampleShare } from '../../../atmosphere-quadrature.js';
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from '../atmosphere/atmosphere-transport-wgsl.js';
 import {
   cloudFieldUniformLayout,
@@ -129,7 +130,7 @@ ${wgslStructFromLayout('CloudMarchUniforms', thermalMarchLayout)}
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
-${makeAtmosphereTransportWGSL()}
+${makeAtmosphereTransportWGSL({ sampleShare: steps >= 96 ? null : airSampleShare(steps).toFixed(2) })}
 ${ringShadowWGSL}
 ${makeThermalFieldWGSL(budget.forecast < 2048)}
 ${shadowLookupWGSL}

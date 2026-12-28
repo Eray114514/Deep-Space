@@ -396,7 +396,11 @@ function lightFrame(port) {
 // map uses the district sampler only when no district can be in view.
 export class ShellSun {
   constructor(renderer,port,world) {
-    const size = 1536;
+    const scale = renderer.stationShadowScale ?? 1;
+    const size = Math.max(384, Math.round(1536 * scale / 128) * 128);
+    this.interval = (1 - Math.min(1, scale)) * 550;
+    this.lastDraw = -Infinity;
+    this.lastSun = new THREE.Vector3();
     this.texture = new THREE.DepthTexture(size,size,THREE.FloatType);
     this.tiles = [new THREE.Vector4(0,0,port.shadowExtent ?? 47000,size)];
     const Backend = renderer.isWebGPURenderer ? NativeDepth : GlDepth;
@@ -406,7 +410,16 @@ export class ShellSun {
   draw(port,weight) {
     const u = port.material.uniforms;
     const light = u.farTile.value.w ? u.lightView.value : lightFrame(port);
-    this.depth.draw(light,this.tiles);
+    if (this.interval) {
+      const now = performance.now();
+      // Translation of the render origin is already in light. The far
+      // silhouette moves less than one texel between these shadow updates.
+      if (now - this.lastDraw >= this.interval || this.lastSun.distanceToSquared(u.sun.value) > 1e-6) {
+        this.depth.draw(light,this.tiles);
+        this.lastDraw = now;
+        this.lastSun.copy(u.sun.value);
+      }
+    } else this.depth.draw(light,this.tiles);
     u.midSun.value = this.texture;
     u.midTile.value.copy(this.tiles[0]);
     u.shellWeight.value = weight;
@@ -421,13 +434,14 @@ export class ShellSun {
 export class PortSun {
   constructor(renderer,port,world) {
     const u=port.material.uniforms;
-    this.maps=mapSize.map(n => new THREE.DepthTexture(n,n,THREE.FloatType));
+    this.mapSize = mapSize.map(n => Math.max(256, Math.round(n * (renderer.stationShadowScale ?? 1) / 256) * 256));
+    this.maps=this.mapSize.map(n => new THREE.DepthTexture(n,n,THREE.FloatType));
     u.farSun.value=this.maps[0];
     u.nearSun.value=this.maps[1];
     u.midSun.value=this.maps[2];
     this.tiles=[u.farTile.value,u.nearTile.value,u.midTile.value];
     // The outer map spans the whole silhouette: 47 km for Tianque.
-    this.tiles[0].set(0,0,port.shadowExtent ?? 47000,mapSize[0]);
+    this.tiles[0].set(0,0,port.shadowExtent ?? 47000,this.mapSize[0]);
     const meshes=[...port.structure.root.children,...port.services.root.children,
       ...(port.districts?.batches ?? []),...(port.districts?.decks ?? []),
       ...(port.fittings?.batches ?? []).filter(b=>b.userData.level<2)];
@@ -442,7 +456,8 @@ export class PortSun {
   }
 
   draw(port, camera) {
-    this.tiles[0].w=mapSize[0];
+    const sizes = this.mapSize ?? mapSize;
+    this.tiles[0].w=sizes[0];
     port.material.uniforms.midSun.value=this.maps[2];
     const light=lightFrame(port);
     let range=Infinity;
@@ -471,13 +486,13 @@ export class PortSun {
       ? THREE.MathUtils.lerp(localExtent,Math.max(126,range*.90),gateWeight)
       : localExtent;
     focus.applyMatrix4(light);
-    const texel=2*extent/mapSize[1];
-    this.tiles[1].set(Math.round(focus.x/texel)*texel,Math.round(focus.y/texel)*texel,extent,mapSize[1]);
+    const texel=2*extent/sizes[1];
+    this.tiles[1].set(Math.round(focus.x/texel)*texel,Math.round(focus.y/texel)*texel,extent,sizes[1]);
     // Keep multi-kilometre surfaces off the 23 m/texel silhouette map
     // even when a nearby service panel pulls the first cascade very close.
     const span=1792;
-    const pitch=2*span/mapSize[2];
-    this.tiles[2].set(Math.round(focus.x/pitch)*pitch,Math.round(focus.y/pitch)*pitch,span,mapSize[2]);
+    const pitch=2*span/sizes[2];
+    this.tiles[2].set(Math.round(focus.x/pitch)*pitch,Math.round(focus.y/pitch)*pitch,span,sizes[2]);
     this.depth.draw(light,this.tiles);
   }
 

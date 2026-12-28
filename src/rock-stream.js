@@ -1,3 +1,4 @@
+import { excludedRoot } from './vegetation/plant-footprints.js';
 // Only scalar placement metadata crosses the worker boundary. Materials,
 // scans, collision grids and the live scene stay on the render thread.
 import { TerrainHeightField } from './terrain-height-field.js';
@@ -44,10 +45,15 @@ export function createRockProducer(snapshot, planet = rockPlanet(snapshot)) {
     let origin, biome;
     const rocks = buildRockCell(planet, roles, tiers[i], cell, (up, height) => {
       origin = up.clone().multiplyScalar(planet.R + height).toArray();
+      if (cell.exclusion) {
+        const { boxes, origin: centre } = cell.exclusion;
+        const offset = up.clone().fromArray(centre), local = up.clone();
+        return (root, pad) => excludedRoot(boxes, boxes.length / 12, local.copy(root).sub(offset), pad);
+      }
     }, (kind) => { biome = kind; });
     if (snapshot.paint && rocks.length) paintCell(planet, rocks, scanOf(planet));
     return {
-      key: cell.key, origin: rocks.length ? origin : null, biome,
+      key: cell.key, origin: rocks.length || cell.exclusion ? origin : null, biome,
       middle: rocks.middle && { up: rocks.middle.up.toArray(), height: rocks.middle.height },
       rocks: rocks.map(({ asset, root, quaternion, up, scale, tall, ground, turn, footprint, reach, sight, shade, cover, bed, soil, tint }) =>
         ({ id: asset.id, root: root.toArray(), quaternion: quaternion.toArray(), up: up.toArray(),

@@ -9,7 +9,7 @@
 // All of them round about stay on the card, so that turning the head asks for
 // nothing, and one comes in at the rim, where none of its plants shows yet.
 import * as THREE from 'three';
-import { BATCH, PAGE_BYTES, axes } from './ground-pages.js';
+import { BATCH, PAGE_BYTES, axes, groundView } from './ground-pages.js';
 import { PAGE } from './ground-pages-wgsl.js';
 import { RUN, SOW_BYTES, SOW_HEAD_WORDS, SOW_STEPS, WORDS, rowOf, tallyOf } from './distant-plants-wgsl.js';
 
@@ -138,7 +138,8 @@ export class DistantPlants {
     if (moved > pace || (moved > 0.5 * pace && this.missing.length === 0) || !this.last) this.look(eye);
     // from nothing they come all at once, and one page at a time after that
     const batch = [], most = budget || (this.missing.length > rush ? 16 : this.missing.length > hurry ? 8 : 3);
-    if (this.flights < 3) while (this.missing.length && batch.length < Math.min(most, BATCH)) {
+    const limit = groundView.frameLimit ?? Infinity;
+    if (this.flights < Math.min(3, limit)) while (this.missing.length && batch.length < Math.min(most, BATCH, limit)) {
       const page = this.missing.shift(), whole = page.full; if (whole ? page.whole : page.thin) continue;
       const slot = this.claim(whole); if (!slot) break;
       if (slot.page) { slot.page[slot.whole ? 'whole' : 'thin'] = null; if (!slot.page.whole && !slot.page.thin && slot.page.seen !== this.stamp) this.pages.delete(slot.page.key); }

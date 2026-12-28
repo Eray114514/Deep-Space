@@ -16,7 +16,7 @@ import { OPENING_SITE, findPort, nearestPort } from './station/registry.js';
 import { FleetViewer } from './station/fleet.js';
 import { computeBlackHoleBasis } from './black-hole.js';
 import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, setPxPerRad,
-  setTerrainScreenError } from './quadtree.js';
+  configureTerrainStreaming, setTerrainScreenError } from './quadtree.js';
 import { DRIVE } from './flight-drive.js';
 import { DriveTeller } from './drive-call.js';
 import { GiantOcclusion, giantApproachRange, prepareGiantVolume } from './giant-volume.js';
@@ -120,7 +120,10 @@ import { showGraphicsNotice } from './graphics-notice.js';
 import { programsComing } from './webgpu/shader-lease.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
-import { adaptationPlan, FSR_SCALES, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
+import { airSampleShare } from './atmosphere-quadrature.js';
+import { materialBudget } from './webgpu/world/material-budget.js';
+import { groundView } from './webgpu/world/ground-pages.js';
+import { QUALITY_PROFILES, classifyGpuTier, adaptationPlan, presetRenderScale, usesSpatialScaling, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
   adaptiveFrameBudgetMs, resolveQualityProfile, resolveSunCascades, resolveIndirectLight, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
@@ -251,36 +254,49 @@ renderer.debug.checkShaderErrors = qs.get('shaderchecks') === '1';
 const actualRendererBackend = rendererRuntime.backend;
 const gpuName = rendererRuntime.gpuName;
 configureSurfaceMaterials(renderer);
-configureTerrainScans(renderer);
-const RECOMMENDED_QUALITY = chooseAutomaticQuality(gpuName, {
-  width: window.innerWidth, height: window.innerHeight,
-});
+const qualityDisplay = { width: window.innerWidth, height: window.innerHeight, deviceMemory: navigator.deviceMemory };
+const measurementKey = 'deep-space.graphics.measured.v1.' + gpuName + '.' + Math.round(Math.log2(window.innerWidth * window.innerHeight * devicePixelRatio ** 2));
+try { qualityDisplay.measured = localStorage.getItem(measurementKey); } catch {}
+const RECOMMENDED_QUALITY = chooseAutomaticQuality(gpuName, qualityDisplay);
 const LOW_POWER_GPU = isLowPowerGpu(gpuName);
 const AUTO_LOW_GPU = graphicsSettings.quality === 'auto' && LOW_POWER_GPU;
 // Keep the initial device recommendation stable across viewport resizes.
-const qualityDisplay = { width: window.innerWidth, height: window.innerHeight };
 let QUALITY_PROFILE = captureDriver?.profile ?? resolveQualityProfile(graphicsSettings, gpuName, qualityDisplay);
 const QUALITY_LOW = QUALITY_PROFILE.id === 'performance';
+let stageNearScans = configureTerrainScans(renderer, QUALITY_PROFILE);
+materialBudget.leafMip = QUALITY_PROFILE.leafMip;
+materialBudget.compactWater = QUALITY_PROFILE.waterQuality === 'performance';
+materialBudget.compact = QUALITY_PROFILE.surfaceQuality === 'performance' && QUALITY_PROFILE.shadowQuality === 'performance';
+groundView.economical = QUALITY_PROFILE.terrainQuality === 'performance';
+groundView.atlasSize = QUALITY_PROFILE.groundAtlasSize;
+groundView.bareAcross = QUALITY_PROFILE.bareAtlasAcross;
+const groundPageBudgets = { performance: 1, balanced: 2, high: 4, ultra: Infinity };
+groundView.frameLimit = groundPageBudgets[QUALITY_PROFILE.terrainQuality];
 window.deepSpaceRun?.({ quality: QUALITY_PROFILE.id });
 // Chunk vertex density is never a performance-tier casualty. The scheduler
 // reduces distant screen error and effect ranges while the player's near field
 // retains the authored highest LOD.
 setGridCells(24);
-setTerrainScreenError(QUALITY_PROFILE.terrainScreenError);
+const streamBudgets = { performance: [2, 0.12], balanced: [4, 0.07], high: [6, 0.04], ultra: [Infinity, 0] };
+configureTerrainStreaming(...streamBudgets[QUALITY_PROFILE.id]);
+renderer.stationShadowScale = QUALITY_PROFILE.sunCascades.resolution / QUALITY_PROFILES.ultra.sunCascades.resolution;
+setTerrainScreenError(QUALITY_PROFILE.terrainScreenError, QUALITY_PROFILE.terrainQuality === 'performance');
 // updateStyle=false: style.css owns the canvas box (100% of #app). Letting
 // three.js write inline px sizes here would freeze the world at the boot
 // viewport and leave black bands after F11 / a window resize.
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 const MAX_DPR = QUALITY_PROFILE.dprMax;
 const DESKTOP_DPR_FLOOR = QUALITY_PROFILE.dprMin;
-const useFsr = graphicsSettings.fsr !== 'off';
+const spatialScaling = usesSpatialScaling(graphicsSettings, QUALITY_PROFILE.id);
+const useFsr = !spatialScaling && graphicsSettings.fsr !== 'off';
+const scalesWithPreset = useFsr || spatialScaling;
 const displayDpr = () => window.devicePixelRatio || 1;
 const displayPixels = () => window.innerWidth * window.innerHeight * displayDpr() ** 2;
-const startupStage = useFsr ? initialScaleStage(graphicsSettings, QUALITY_PROFILE, displayPixels()) : 0;
-let adaptation = adaptationPlan(graphicsSettings, useFsr, displayPixels());
-let fsrScale = startupStage ? adaptation.steps[startupStage] : FSR_SCALES[graphicsSettings.fsr] ?? 1;
+const startupStage = scalesWithPreset ? initialScaleStage(graphicsSettings, QUALITY_PROFILE, displayPixels()) : 0;
+let adaptation = adaptationPlan(graphicsSettings, scalesWithPreset, displayPixels(), QUALITY_PROFILE);
+let fsrScale = adaptation.steps[startupStage] ?? presetRenderScale(graphicsSettings, QUALITY_PROFILE);
 function computeCeilingDpr(width = window.innerWidth, height = window.innerHeight) {
-  if (useFsr) return Math.min(displayDpr(), 4096 / Math.max(width, height));
+  if (scalesWithPreset) return Math.min(displayDpr(), 4096 / Math.max(width, height));
   const base = Math.min(Math.max(window.devicePixelRatio || 1, QUALITY_PROFILE.dprTarget), MAX_DPR);
   if (!QUALITY_PROFILE.automatic) return base;
   // Cap automatic pixel budget near native QHD (~3.87M pixels) so HiDPI 2K/4K
@@ -289,7 +305,7 @@ function computeCeilingDpr(width = window.innerWidth, height = window.innerHeigh
   const pixelCap = Math.sqrt(maxAutoPixels / Math.max(1, width * height));
   return clamp(Math.min(base, Math.max(1.0, pixelCap)), DESKTOP_DPR_FLOOR, MAX_DPR);
 }
-let renderDpr = computeCeilingDpr() * (useFsr ? fsrScale : 1);
+let renderDpr = computeCeilingDpr() * (scalesWithPreset ? fsrScale : 1);
 renderer.setPixelRatio(useFsr ? displayDpr() : renderDpr);
 // Physical water refraction needs the opaque scene buffer, but sampling it at
 // full supersampled DPR would render a second 3200x1800 4x-MSAA scene at
@@ -817,7 +833,7 @@ async function prewarmGameplayPipelines() {
       if (parallelOpening) await weaponModels;
       if (!isCurrent()) return;
       await nodePipeline.prepare(() => {
-        if (!parallelOpening) surfaceWeapons.prewarmModels();
+        if (!parallelOpening) surfaceWeapons.prewarmModels(0, QUALITY_LOW ? 1 : undefined);
         const rigVis = surfaceWeapons.rig.visible;
         const lightVis = surfaceWeapons.lighting?.root?.visible;
         const prevModelVis = surfaceWeapons.models.map((m) => m?.group?.visible ?? false);
@@ -1240,12 +1256,12 @@ function sizePost(force = false) {
     pendingRenderDpr = null;
     pendingViewportResize = true;
   }
+  if (scalesWithPreset) renderDpr = Math.min(displayDpr() * fsrScale, 4096 / Math.max(window.innerWidth, window.innerHeight));
   if (pendingViewportResize) {
     pendingViewportResize = false;
     renderer.setPixelRatio(useFsr ? displayDpr() : renderDpr);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
   }
-  if (useFsr) renderDpr = Math.min(displayDpr() * fsrScale, 4096 / Math.max(window.innerWidth, window.innerHeight));
   nodePipeline.setSize(window.innerWidth, window.innerHeight, renderDpr, useFsr ? displayDpr() : renderDpr);
   setStarflowViewport(window.innerWidth * renderDpr, window.innerHeight * renderDpr);
   portalView?.setSize(window.innerWidth, window.innerHeight, renderDpr);
@@ -1276,7 +1292,7 @@ function setRenderDpr(next, { defer = false } = {}) {
   const nativeShare = QUALITY_PROFILE.id === 'ultra' ? 0.8 : QUALITY_LOW ? 0 : 0.7;
   const qualityFloor = Math.max(QUALITY_PROFILE.dprMin, computeCeilingDpr() * nativeShare);
   const qualityCeiling = Math.max(qualityFloor, MAX_DPR);
-  const dpr = useFsr ? Math.min(displayDpr() * fsrScale, 4096 / Math.max(window.innerWidth, window.innerHeight)) : clamp(next, qualityFloor, qualityCeiling);
+  const dpr = scalesWithPreset ? Math.min(displayDpr() * fsrScale, 4096 / Math.max(window.innerWidth, window.innerHeight)) : clamp(next, qualityFloor, qualityCeiling);
   if (defer) {
     if (Math.abs(dpr - renderDpr) < 0.04) {
       pendingRenderDpr = null;
@@ -1499,7 +1515,9 @@ let farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
   streamBudgetMs: QUALITY_LOW ? 0.85 : 1.25,
 });
 // (threads grow the trees of the first planet while the rest is being set up)
-const homeTrees = !universe.system.planets[0] || universe.system.planets[0].isGasGiant ? null : raiseTrees(universe.system.planets[0]);
+const warmForestAtBoot = !QUALITY_LOW;
+const homeTrees = warmForestAtBoot && universe.system.planets[0] && !universe.system.planets[0].isGasGiant
+  ? raiseTrees(universe.system.planets[0]) : null;
 // scanned stones, boulders and crags (?rocks=0 leaves the ground bare)
 let rockField = new RockField({ reach: QUALITY_PROFILE.rockReach, growth: QUALITY_PROFILE.closeGrowth, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
 // scanned ferns, flowers and tussocks (?plants=0 leaves the ground to the grass)
@@ -2699,7 +2717,7 @@ const ui = new UI({
   onRouteCancel: () => clearPendingRoute(),
   onContinue: () => continueVoyage(),
   onApplyGraphics: (settings) => {
-    const restart = graphicsRestartNeeded(graphicsSettings, settings);
+    const restart = graphicsRestartNeeded(graphicsSettings, settings, RECOMMENDED_QUALITY);
     const saved = writeGraphicsSettings(settings);
     // An explicit player change takes precedence over a launch shortcut.
     const url = new URL(location.href);
@@ -2718,7 +2736,7 @@ const ui = new UI({
     Object.assign(graphicsSettings, saved);
     if (detailChanged) {
       QUALITY_PROFILE = resolveQualityProfile(saved, gpuName, qualityDisplay);
-      setTerrainScreenError(QUALITY_PROFILE.terrainScreenError);
+      applyTerrainDetail(QUALITY_PROFILE);
       if (QUALITY_PROFILE.ao && !nodePipeline.gtaoPass && qs.get('post') !== '0' && qs.get('gtao') !== '0') {
         nodePipeline.gtaoPass = nodePipeline.post.ensureGtao(camera);
       }
@@ -2729,7 +2747,7 @@ const ui = new UI({
     }
     if (useFsr) nodePipeline.fsrSharpness = saved.sharpness ? saved.sharpness / 100 : null;
     if (reset) {
-      adaptation = adaptationPlan(saved, useFsr, displayPixels());
+      adaptation = adaptationPlan(saved, scalesWithPreset, displayPixels(), QUALITY_PROFILE);
       adaptiveGovernor.maxStage = adaptation.maxStage;
       adaptiveGovernor.allowDprSteps = adaptation.allowDprSteps;
       adaptiveGovernor.setTargetFrameMs(targetFrameTime());
@@ -3342,6 +3360,18 @@ function canEnterPhotoMode() {
 
 // The photo controller owns the temporary fields. Gameplay references
 // (including collision queries) still use these same bindings.
+function applyTerrainDetail(profile) {
+  materialBudget.leafMip = profile.leafMip;
+  materialBudget.compactWater = profile.waterQuality === 'performance';
+  materialBudget.compact = profile.surfaceQuality === 'performance' && profile.shadowQuality === 'performance';
+  setTerrainScreenError(profile.terrainScreenError, profile.terrainQuality === 'performance');
+  groundView.frameLimit = groundPageBudgets[profile.terrainQuality];
+  const economical = profile.terrainQuality === 'performance';
+  if (groundView.economical === economical) return;
+  groundView.economical = economical;
+  for (const body of universe.planets()) body.terrainMaterial?.userData.wgslWorld?.setEconomical?.(economical);
+}
+
 function photoQualityContext() {
   const base = QUALITY_PROFILE, stage = adaptiveStage, locked = adaptiveQualityLocked;
   const effects = qs.get('post') !== '0' && qs.get('gtao') !== '0';
@@ -3356,8 +3386,9 @@ function photoQualityContext() {
       const restore = profile === base;
       adaptiveQualityLocked = restore ? locked : true;
       QUALITY_PROFILE = profile;
+      atmospherePass.airSamples = airSampleShare(profile.liteClouds.steps);
       ({ scatter, farFlora, rockField, plantField } = fields);
-      setTerrainScreenError(profile.terrainScreenError);
+      applyTerrainDetail(profile);
       applyAdaptiveStage(restore ? stage : 0, { detailsOnly: true });
       nodePipeline.invalidateTemporalHistory('photo-quality');
     },
@@ -8457,7 +8488,7 @@ const adaptiveGovernor = new AdaptiveQualityGovernor({
 // it, and loses them again. The effects given up so far stay as they are.
 window.addEventListener('resize', () => {
   const before = adaptation.steps.length;
-  adaptation = adaptationPlan(graphicsSettings, useFsr, displayPixels());
+  adaptation = adaptationPlan(graphicsSettings, scalesWithPreset, displayPixels(), QUALITY_PROFILE);
   const more = adaptation.steps.length - before;
   if (!more) return;
   adaptiveGovernor.maxStage = adaptation.maxStage;
@@ -8477,6 +8508,36 @@ function resetPerformanceStats() {
   return true;
 }
 
+// Evaluate delivered frames during sustained play. Keep resource-backed changes
+// for the next launch so a slow machine never rebuilds the scene mid-flight.
+const hardwareTiers = Object.keys(QUALITY_PROFILES);
+// Below this a preset is too much for the computer. Falling short of the
+// screen's own rate is not: the player keeps the picture they were advised.
+const PLAYABLE_FPS = 30;
+let sampleSeconds = 0, slowSeconds = 0, fastSeconds = 0, recommendationGiven = false;
+function observePreset(ms) {
+  if (recommendationGiven || paused || photoMode.active || document.hidden || !loadingCleared
+      || !['space', 'walk', 'hangar'].includes(state) || arrival || transitHoldsQuality()) return;
+  const tiers = hardwareTiers, index = tiers.indexOf(QUALITY_PROFILE.id);
+  const seconds = Math.min(ms, 250) / 1000;
+  sampleSeconds += seconds;
+  if (ms > 1150 / PLAYABLE_FPS) slowSeconds += seconds;
+  if (ms < 17.5) fastSeconds += seconds;
+  if (sampleSeconds < 35) return;
+  let next = index;
+  if (index && slowSeconds > sampleSeconds * 0.8) next--;
+  else if (index < 3 && !qualityDisplay.measured && QUALITY_PROFILE.automatic
+      && classifyGpuTier(gpuName) === 'unknown' && fastSeconds > sampleSeconds * 0.95) next++;
+  sampleSeconds = slowSeconds = fastSeconds = 0;
+  if (next === index) return;
+  recommendationGiven = true;
+  if (QUALITY_PROFILE.automatic) {
+    try { localStorage.setItem(measurementKey, tiers[next]); } catch {}
+  }
+  if (next < index) ui.setHint(() => t(QUALITY_PROFILE.automatic ? 'perf.nextPreset' : 'perf.lowerPreset',
+    { tier: QUALITY_PROFILES[tiers[next]].label }), true);
+}
+
 function resetAdaptiveQuality() {
   const now = performance.now();
   adaptiveStableSince = now;
@@ -8489,6 +8550,17 @@ function resetAdaptiveQuality() {
 
 function setShadowDistance(distance) {
   effectiveShadowDistance = distance;
+  const scale = QUALITY_PROFILE.sunCascades.resolution / QUALITY_PROFILES.ultra.sunCascades.resolution;
+  if (renderer.stationShadowScale !== scale) {
+    renderer.stationShadowScale = scale;
+    for (const system of [universe.system, universe.fadingSystem]) for (const port of system?.ports ?? []) {
+      port.shadows?.dispose();
+      port.shellSun?.dispose();
+      port.shadows = port.shellSun = null;
+      const uniforms = port.material?.uniforms;
+      if (uniforms?.farSun) uniforms.farSun.value = uniforms.nearSun.value = uniforms.midSun.value = null;
+    }
+  }
   if (sunCascades) Object.assign(sunCascades, resolveSunCascades(QUALITY_PROFILE, distance));
   sunShadow.shadow.camera.left = sunShadow.shadow.camera.bottom = -distance;
   sunShadow.shadow.camera.right = sunShadow.shadow.camera.top = distance;
@@ -8498,7 +8570,7 @@ function setShadowDistance(distance) {
 function applyAdaptiveStage(stage, { defer = false, detailsOnly = false } = {}) {
   const automaticScale = adaptation.scale;
   adaptiveStage = clamp(Math.round(stage), 0, adaptation.maxStage);
-  if (useFsr && !detailsOnly) fsrScale = automaticScale ? adaptation.steps[Math.min(adaptiveStage, adaptation.steps.length - 1)] : FSR_SCALES[graphicsSettings.fsr];
+  if (scalesWithPreset && !detailsOnly) fsrScale = adaptation.steps[Math.min(adaptiveStage, adaptation.steps.length - 1)];
   const detailStage = automaticScale ? Math.max(0, adaptiveStage - adaptation.steps.length + 1) : adaptiveStage;
   const indirect = resolveIndirectLight(QUALITY_PROFILE, detailStage);
   nodePipeline.indirectLight?.setQuality(indirect);
@@ -8526,7 +8598,7 @@ function applyAdaptiveStage(stage, { defer = false, detailsOnly = false } = {}) 
   farFlora.setDisplayDensity(detailStage >= 5 ? 0.48 : detailStage >= 3 ? 0.72 : 1);
   if (detailsOnly) return;
   const ceilingDpr = computeCeilingDpr();
-  if (useFsr) {
+  if (scalesWithPreset) {
     setRenderDpr(displayDpr() * fsrScale, { defer });
   } else if (adaptiveStage >= 5) {
     setRenderDpr(Math.max(0.85, QUALITY_PROFILE.dprMin), { defer });
@@ -8546,6 +8618,8 @@ function stageWaterAttribute(attribute, index = false) {
 // Startup may submit only its private warm draw, before the world graph is ready.
 const rigidWorldObjects = new Map();
 const giantOcclusion = new GiantOcclusion();
+const hiddenBayBodies = [];
+let closedBay = false;
 function renderWorldFrame() {
   let rendered = false;
   nodePipeline.submitFrame((draw) => {
@@ -8580,11 +8654,28 @@ function renderWorldFrame() {
       const indoors = state === 'hangar' || state === 'shipwalk';
       const onFoot = indoors || state === 'walk';
       const enclosure = indoors ? 'cabin' : !onFoot && state !== 'skydive' && shipView.isCockpit() ? 'cockpit' : null;
+      // Both ports have an opaque shutter. Only cull the outside once it has
+      // actually closed around the eye, and restore the scene before simulation.
+      closedBay = QUALITY_LOW && state === 'hangar' && !photoActive && !arrival
+        && !!departure?.port.inBay && departure.port.aperture === 0;
+      if (closedBay) {
+        nodePipeline.post.closedBay = true;
+        for (const body of universe.system.planets) {
+          if (!body.group.visible) continue;
+          hiddenBayBodies.push(body.group);
+          body.group.visible = false;
+        }
+      }
       rendered = draw({ origin: nav.pos, context: universe.system, timeEpoch: celestialClock.epoch,
         cameraMode: onFoot ? 'foot' : state + '/' + shipView.viewMode, enclosure,
         rigidObjects: rigidWorldObjects, underwater: envUnderwater,
         parkedShip: state === 'walk' && !envUnderwater ? ship : null });
     } finally {
+      if (closedBay) {
+        nodePipeline.post.closedBay = closedBay = false;
+        for (const group of hiddenBayBodies) group.visible = true;
+        hiddenBayBodies.length = 0;
+      }
       giantOcclusion.restore();
     }
     if (rendered && photoActive) photoMode.afterDraw(renderer.domElement);
@@ -9260,7 +9351,7 @@ function updateFrame(rafTs) {
       const forward=p.lod.viewForward.set(0,0,-1).applyQuaternion(camera.quaternion);
       p.worldOffsetToLocal(forward,forward);
       p.lod.viewCone=1/Math.hypot(1,1/m[0],1/m[5]);
-      p.lod.focalPx = .5 * window.innerHeight * computeCeilingDpr() * m[5];
+      p.lod.focalPx = .5 * window.innerHeight * (QUALITY_PROFILE.id === 'ultra' ? computeCeilingDpr() : renderDpr) * m[5];
       p.lod.opticalZoom = THREE.MathUtils.smoothstep(m[5], 1.85, 5);
     }
     p.lod.startupPriority = !loadingCleared && p === nearest;
@@ -9298,6 +9389,11 @@ function updateFrame(rafTs) {
       nodePipeline.prepare(() => nodePipeline.prewarm(nearest.group, camera, { programsOnly: true }))
         .catch(error => console.warn('globe prewarm failed', error));
     }
+    if (stageNearScans && nearestAlt < 160000) {
+      stageNearScans();
+      stageNearScans = null;
+    }
+    if (!warmForestAtBoot && nearestAlt < 160000 && !nearest.isGasGiant && !nearest.flora) raiseTrees(nearest);
     if (loadingCleared && !arrival && state === 'space' && !paused) {
       if (nearestAlt < 98000) rockField.prepareApproach(nearest);
       if (nearestAlt < 38000) plantField.prepareApproach(nearest);
@@ -9907,7 +10003,7 @@ function updateFrame(rafTs) {
     }
   }
   starflowUniforms.uSky.value = universe.updateSky(camera, nav.pos, realDt, transitChannels.sky ?? 1);
-  const outputHeight = window.innerHeight * computeCeilingDpr();
+  const outputHeight = window.innerHeight * (QUALITY_PROFILE.id === 'ultra' ? computeCeilingDpr() : renderDpr);
   ship.chooseHull(camera, outputHeight);
   if (geometryPages.pages.size) geometryPages.update(camera, outputHeight);
   if (livePorts.length) {
@@ -9917,6 +10013,7 @@ function updateFrame(rafTs) {
     const magnification = camera.projectionMatrix.elements[5] * Math.tan(nativeFov*Math.PI/360);
     // A port out of sight returns from both calls at once.
     for (const port of livePorts) {
+      port.detailPixels = QUALITY_PROFILE.stationDetail ?? 1;
       port.place(nav.pos, universe.system.starViews, magnification, camera);
       // The native depth pass bypasses Three's lost-device guard. Never
       // allocate its buffers on a dead device when the hangar opens.
@@ -10438,6 +10535,7 @@ function updateFrame(rafTs) {
       const timing=presentedFrames.present(frameEndNow);
       if(timing!==null) {
         if(timing.recorded) {
+          observePreset(timing.elapsedMs);
           perfEmaMs+=(Math.min(timing.activeMs,100)-perfEmaMs)*.025;
           const preFrameSpinMs = Number.isFinite(rafTs)
             ? clamp(frameCpuStart - rafTs, 0, Math.max(0, timing.activeMs - 1))
@@ -10653,13 +10751,15 @@ if (bootstrapSurfacePlanet && universe.system?._specs?.length > universe.system.
 }
 if (bootstrapSurfacePlanet && !bootstrapSurfacePlanet.isGasGiant) {
   nodePipeline.setActiveAtmosphere(bootstrapSurfacePlanet, nav.pos);
-  await homeTrees;
-  if (parallelOpening) await yieldOpening();
-  scatter.setPlanet(bootstrapSurfacePlanet);
-  for (const mesh of Object.values(scatter.meshes)) mesh.visible = false;
-  if (FARFLORA) farFlora.setPlanet(bootstrapSurfacePlanet);
-  if (parallelOpening) await yieldOpening();
-  if (farFlora.meshes) for (const mesh of farFlora.meshes) mesh.visible = false;
+  if (warmForestAtBoot) {
+    await homeTrees;
+    if (parallelOpening) await yieldOpening();
+    scatter.setPlanet(bootstrapSurfacePlanet);
+    for (const mesh of Object.values(scatter.meshes)) mesh.visible = false;
+    if (FARFLORA) farFlora.setPlanet(bootstrapSurfacePlanet);
+    if (parallelOpening) await yieldOpening();
+    if (farFlora.meshes) for (const mesh of farFlora.meshes) mesh.visible = false;
+  }
   if (QUALITY_LOW) {
     renderer.debug.checkShaderErrors = qs.get('shaderchecks') === '1';
   } else {

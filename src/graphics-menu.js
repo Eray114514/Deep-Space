@@ -232,7 +232,7 @@ export class GraphicsMenu {
       case 'target':
         return [[0, 30, 45, 60], [t('settings.target.preset'), '30 FPS', '45 FPS', '60 FPS'], d.target];
       case 'method':
-        return [['off', 'auto'], ['SMAA', 'FSR 3.1'], d.fsr === 'off' ? 'off' : 'auto'];
+        return [['off', 'auto'], ['SMAA', this.base === 'performance' && d.fsr === 'auto' ? t('settings.method.spatial') : 'FSR 3.1'], d.fsr === 'off' ? 'off' : 'auto'];
       case 'fsr':
         return [['auto', 'native', 'quality', 'balanced', 'performance'],
           [t('settings.fsr.auto'), t('settings.fsr.native'), t('settings.fsr.quality'), t('settings.fsr.balanced'), t('settings.fsr.performance')], d.fsr === 'off' ? 'auto' : d.fsr];
@@ -274,7 +274,7 @@ export class GraphicsMenu {
     } else if (key === 'adaptive') {
       d.adaptive = value;
       if (value === 'resolution') d.fsr = 'auto';
-      if (value === 'off' && d.fsr === 'auto') d.fsr = 'native';
+      if (value === 'off' && d.fsr === 'auto' && this.base === 'ultra') d.fsr = 'native';
     } else if (DETAIL_GROUPS.includes(key) || SWITCHES.includes(key)) {
       d.overrides[key] = value;
       if (value === (SWITCHES.includes(key) ? this.base !== 'performance' : this.base)) delete d.overrides[key];
@@ -537,7 +537,7 @@ export class GraphicsMenu {
       shadowRange: t('settings.tips.shadowRange', { trees: tier.sunCascades.splits.at(-1), mountains: tier.sunCascades.terrainRange / 1000 }),
       shadows: t('settings.tips.shadows', { n: tier.sunCascades.splits.length, px: tier.sunCascades.resolution }),
       target: t('settings.tips.target'),
-      quality: t('settings.tips.quality'),
+      quality: t('settings.tips.hardware.' + this.base),
       method: t('settings.tips.method'),
       adaptive: t('settings.tips.adaptive'),
       fsr: t('settings.tips.fsr'),
@@ -597,7 +597,7 @@ export class GraphicsMenu {
     this.describe();
     const graphicsChanged = !same(this.saved, d);
     const prefsChanged = !same(this.prefsSaved, this.prefs);
-    this.restart = graphicsChanged && graphicsRestartNeeded(this.saved, d);
+    this.restart = graphicsChanged && graphicsRestartNeeded(this.saved, d, this.recommended);
     this.submit.disabled = !graphicsChanged && !prefsChanged;
     this.submit.querySelector('span').textContent = this.restart ? t('settings.applyRestart') : t('settings.apply');
     const custom = Object.keys(d.overrides).length;

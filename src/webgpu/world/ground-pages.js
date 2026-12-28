@@ -72,7 +72,7 @@ class GroundAtlas {
 }
 
 const atlases = new WeakMap();
-export function groundAtlas(device, size = 4096) {
+export function groundAtlas(device, size = groundView.atlasSize ?? 4096) {
   let atlas = atlases.get(device);
   if (!atlas) atlases.set(device, atlas = new GroundAtlas(device, Math.min(size, device.limits.maxTextureDimension2D)));
   return atlas;
@@ -157,7 +157,7 @@ export class GroundPages {
         if (e) { atlas.slots[e.slot].used = stamp; if (this.table[cell] !== e.tag) { this.table[cell] = e.tag; this.table[cell + 1] = e.born; this.dirty.add(p.level); } } else this.missing.push(p);
       }
     }
-    if (this.missing.length) this.make(this.missing.splice(0, Math.min(budget, BATCH)), stamp);
+    if (this.missing.length) this.make(this.missing.splice(0, Math.min(budget, BATCH, groundView.frameLimit ?? Infinity)), stamp);
     if (focused) groundView.missing = this.missing.length;
     this.upload();
   }
@@ -188,7 +188,8 @@ export class GroundPages {
     const { atlas, device } = this; atlas.ints.fill(0);
     const jobs = pages.map((p, i) => this.lay(n ? { ...p, n } : p, 0, i));
     device.queue.writeBuffer(atlas.pages, 0, atlas.scratch, 0, jobs.length * PAGE_BYTES);
-    const encoder = device.createCommandEncoder({ label: 'ground survey' }), pass = encoder.beginComputePass({ label: 'ground survey' });
+    const label = n ? 'plant ground survey' : 'terrain mesh survey';
+    const encoder = device.createCommandEncoder({ label }), pass = encoder.beginComputePass({ label });
     jobs.forEach((job, i) => {
       pass.setBindGroup(0, this.group, [i * PAGE_BYTES]);
       for (const name of PASSES) if (name !== 'finish' && job[name]) { pass.setPipeline(atlas.pipelines[name]); pass.dispatchWorkgroups(...job[name]); }

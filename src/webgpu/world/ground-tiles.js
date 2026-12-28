@@ -5,7 +5,7 @@
 // the landform of the pages (landform-wgsl.js), which is the CPU's own to a
 // centimetre; what stands on the ground goes on asking the CPU.
 import { cubeFaces, foldGap, rimOffset } from '../../terrain-grid.js';
-import { BATCH, PAGE_BYTES, groundAtlas } from './ground-pages.js';
+import { BATCH, PAGE_BYTES, groundAtlas, groundView } from './ground-pages.js';
 import { PAGE, RIM } from './ground-pages-wgsl.js';
 import { SIDE, TILE_PASS, WORDS } from './ground-tiles-wgsl.js';
 
@@ -84,7 +84,8 @@ export class GroundTiles {
   }
 
   get ready() { return !!this.device && !!this.kit.pipeline && !!this.kit.atlas.open && !this.kit.failed; }
-  get open() { return this.ready && this.trips < TRIPS; }
+  get squareLimit() { return Math.min(SQUARES, groundView.frameLimit ?? Infinity); }
+  get open() { return this.ready && this.trips < Math.min(TRIPS, this.squareLimit); }
 
   // Whether the passes have room for tiles of this level seen to that frequency. The
   // bed of a sea is asked of so finely, for the sake of its shores, that those of the

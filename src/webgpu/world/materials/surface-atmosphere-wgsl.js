@@ -34,7 +34,21 @@ export const SURFACE_LAYOUT = [
   ['uSkyOnLand', `array<vec4f, ${SUN_HEIGHTS * 3}>`],
 ];
 
-export const SURFACE_ATMOSPHERE_WGSL = ownAirShader(true) + /* wgsl */`
+export const OWN_AIR_WGSL = ownAirShader(true) + /* wgsl */`
+fn ownAir() -> Air {
+  return Air(U.air_uBetaRayleigh * U.air_uDensityScale, U.uOwnDust, U.air_uBetaMieExtinction * U.air_uDensityScale,
+    U.air_uBetaOzone * U.air_uDensityScale, U.air_uGroundAlbedo, vec4f(U.air_uGroundR, U.air_uRayleighScaleHeight,
+    U.air_uMieScaleHeight, U.air_uOzoneHalfWidth), U.uOwnForward, U.air_uLevelPath);
+}
+// Seen from another world, a light material puts on the air no pass draws.
+fn ownAirOver(light: vec3f, up: vec3f, outward: vec3f) -> vec3f {
+  if (U.uOwnSun < 0.5 || U.air_uEnabled < 0.5 || U.air_uTables > 0.5) { return light; }
+  let air = ownAir(); let star = normalize(U.air_uSunDirection0); let mu = max(dot(up, outward), 0.0);
+  return light * exp(-airDepth(air, 0.0, mu)) + airVeil(air, 0.0, mu, dot(up, star), -dot(outward, star)) * U.uOwnStar0;
+}
+`;
+
+export const SURFACE_ATMOSPHERE_WGSL = OWN_AIR_WGSL + /* wgsl */`
 var<private> vViewPosition: vec3f;
 var<private> vLocalPos: vec3f;
 var<private> surfaceCloudSunT: vec2f = vec2f(1.0);
@@ -92,11 +106,6 @@ fn weatherAtlasSample(atlas: texture_2d<f32>, direction: vec3f) -> vec4f {
 }
 
 // ---- atmosphere transport (air_ prefixed copy of atmosphere-transport-glsl)
-fn ownAir() -> Air {
-  return Air(U.air_uBetaRayleigh * U.air_uDensityScale, U.uOwnDust, U.air_uBetaMieExtinction * U.air_uDensityScale,
-    U.air_uBetaOzone * U.air_uDensityScale, U.air_uGroundAlbedo, vec4f(U.air_uGroundR, U.air_uRayleighScaleHeight,
-    U.air_uMieScaleHeight, U.air_uOzoneHalfWidth), U.uOwnForward, U.air_uLevelPath);
-}
 @diagnostic(off, derivative_uniformity)
 fn air_sunlightOpticalDepth(altitude: f32, radialCosine: f32) -> vec4f {
   if (U.air_uTables < 0.5) {

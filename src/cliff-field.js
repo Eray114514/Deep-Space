@@ -30,6 +30,7 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 
 export class CliffField {
   constructor(reach = 1) {
+    this.coarseWalls = reach <= 0.65;
     this.tiers = WALL_TIERS.map((tier) => ({ ...tier, radius: tier.radius * reach, cells: new Map(), queue: [], pending: new Map(), wanted: new Set(), centre: null }));
     this.origin = new THREE.Vector3();
     this.assigned = new THREE.Vector3(Infinity, 0, 0);
@@ -190,7 +191,9 @@ export class CliffField {
     Object.assign(scan, model);
     scan.fades = Boolean(scan.material.userData?.wgslWorld);
     scan.meshes = scan.geometries.map((geometry, level) => {
-      const mesh = new THREE.InstancedMesh(geometry, scan.material, CAPACITY[level]);
+      const surface = this.coarseWalls && level > 0
+        ? scan.geometries[Math.min(level + 1, scan.geometries.length - 1)] : geometry;
+      const mesh = new THREE.InstancedMesh(surface, scan.material, CAPACITY[level]);
       mesh.name = `wall:${scan.id}:${level}`;
       mesh.count = 0;
       mesh.visible = false;

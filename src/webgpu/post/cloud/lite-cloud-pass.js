@@ -99,7 +99,6 @@ function coarse(noiseTex) {
   return small;
 }
 
-const SHADOW_SIZE = 1024;
 const LAYER_DEPTH = 11000;
 const EVOLVE_HOURS = 14;
 const _matrix = new THREE.Matrix4();
@@ -181,7 +180,8 @@ export class LiteCloudPassWebGPU {
     this.target.textures[1].minFilter = THREE.NearestFilter;
     this.target.textures[1].magFilter = THREE.NearestFilter;
 
-    this.shadowTarget = new THREE.RenderTarget(SHADOW_SIZE, SHADOW_SIZE, {
+    const shadowSize = thermalBudget(steps).shade;
+    this.shadowTarget = new THREE.RenderTarget(shadowSize, shadowSize, {
       depthBuffer: false,
       minFilter: THREE.LinearMipmapLinearFilter,
       magFilter: THREE.LinearFilter,
@@ -466,6 +466,7 @@ export class LiteCloudPassWebGPU {
       if (thermalBudget(this.steps) !== thermalBudget(steps)) {
         this.shade.dispose();
         this.shade = new CloudShade(this.renderer, thermalBudget(steps).shade);
+        this.shadowTarget.setSize(this.shade.side, this.shade.side);
         Object.assign(this.surfaceUniforms, this.shade.uniforms, { shade: this.shade.lent });
         this.historyValid = false;
         this._disposeListener();
@@ -712,7 +713,7 @@ export class LiteCloudPassWebGPU {
       && wanted > this.previousShadowExtent / Math.SQRT2 * 0.92) {
       extent = this.previousShadowExtent;
     }
-    const texel = 2 * extent / SHADOW_SIZE;
+    const texel = 2 * extent / this.shadowTarget.width;
     _ground.copy(camera).setLength(planet.R);
     if (planet !== this.previousShadowPlanet || extent !== this.previousShadowExtent
       || _ground.distanceToSquared(this.shadowAnchor) > (extent * 0.35) ** 2) {
@@ -926,7 +927,11 @@ export class LiteCloudPassWebGPU {
     // 2.4 below 320 rows. Never exceed the preset or its pixel budget.
     const floor = this.temporalEnabled && this.captureMotion && baseScale <= 0.55
       ? Math.min(baseScale / 1.2, 320 / readBuffer.height) : 0;
-    const scale = Math.min(Math.max(this.scale, floor), pixelCapScale);
+    // Keep the full history grid. On the spatial path trace fewer new rays
+    // and let the existing subpixel cycle fill the grid over four frames.
+    const traceScale = this.steps <= 56 && this.temporalEnabled && !this.captureMotion
+      ? Math.min(this.scale, 0.16) : this.scale;
+    const scale = Math.min(Math.max(traceScale, floor), pixelCapScale);
     const width = Math.max(1, Math.round(readBuffer.width * scale));
     const height = Math.max(1, Math.round(readBuffer.height * scale));
     const ratio = this.temporalEnabled && baseScale <= 0.55 ? 2 : 1;

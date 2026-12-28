@@ -42,10 +42,11 @@ function clamp(value, min, max) {
 }
 
 export class AtmospherePassWebGPU {
-  constructor(renderer, camera, { useLogDepth = false, format = null } = {}) {
+  constructor(renderer, camera, { useLogDepth = false, format = null, airSamples = 1 } = {}) {
     this.renderer = renderer;
     this.camera = camera;
     this.useLogDepth = Boolean(useLogDepth);
+    this.airSamples = airSamples;
     this.activePlanet = null;
     this.profileState = null;
     this.lutTexture = null;
@@ -94,6 +95,7 @@ export class AtmospherePassWebGPU {
       format,
       constants: () => ({
         USE_LOG_DEPTH: this.useLogDepth ? 1 : 0,
+        ...(this.airSamples !== 1 ? { AIR_SAMPLE_SHARE: this.airSamples } : {}),
         STELLAR_UNION_OCCLUSION: this.uniforms.uLocalOccluderCount.value > 1 ? 1 : 0,
       }),
     });

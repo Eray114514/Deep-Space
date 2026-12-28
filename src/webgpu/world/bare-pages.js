@@ -42,7 +42,7 @@ class BareAtlas {
 }
 
 const atlases = new WeakMap();
-export function bareAtlas(device, across = 18) {
+export function bareAtlas(device, across = groundView.bareAcross ?? 18) {
   let atlas = atlases.get(device); if (!atlas) atlases.set(device, atlas = new BareAtlas(device, across));
   return atlas;
 }

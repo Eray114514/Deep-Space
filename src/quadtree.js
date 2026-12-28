@@ -13,6 +13,7 @@ import { blocksGround, TerrainPrefetch } from './terrain-prefetch.js';
 
 export let GRID_CELLS = 24;            // quads per chunk edge
 export function setGridCells(n) { GRID_CELLS = n; }   // quality presets
+let compactDistantGrid = false;
 let SPLIT = 4.0;                       // split when dist < size * SPLIT
 let MERGE = 5.2;                       // merge when dist > size * MERGE
 let PREFETCH = 5.0;                    // BUILD children this early — by the
@@ -51,7 +52,8 @@ export function terrainResidualPixels(node, eye, forward, cone, focalPx, d) {
   const peak = node.childPeak ?? .44 * node.parentPeak;
   return peak * silhouette * focalPx / d;
 }
-export function setTerrainScreenError(error = 1) {
+export function setTerrainScreenError(error = 1, compact = false) {
+  compactDistantGrid = compact;
   const value = Math.max(0.65, Math.min(1.5, Number(error) || 1));
   // Even performance keeps the near field at the historical highest detail;
   // the profile only changes how aggressively the middle/far field refines.
@@ -208,6 +210,13 @@ function setInterleavedAttributes(geometry, stream) {
 // ---- global build scheduler -------------------------------------------------
 const buildQueue = [];
 const prefetch = new TerrainPrefetch();
+// Fewer simultaneous workers retain fewer private copies of a planet's height field.
+let distantRefreshSeconds = 0;
+export function configureTerrainStreaming(maximum, distantRefresh = 0) {
+  distantRefreshSeconds = distantRefresh;
+  prefetch.limit = Math.min(prefetch.limit, maximum);
+  prefetch.flightLimit = Math.min(prefetch.flightLimit, maximum);
+}
 let activeBuildJob = null;
 let pausedBuildJob = null;
 let preferredBuildParent = null;
@@ -540,6 +549,19 @@ export class ChunkedLOD {
   }
 
   update(camLocal, dt = 0.016) {
+    // At twelve radii a small stable disc has no new tiles to select.
+    // Celestial motion and weather advance outside this mesh traversal.
+    if (distantRefreshSeconds) {
+      const far = !this.focused && !this.startupPriority && this.visible && !this.pendingBuilds
+        && camLocal.lengthSq() > (12 * this.planet.R) ** 2;
+      if (far && this.distantStable && this.camLocal.distanceToSquared(camLocal) < (0.002 * this.planet.R) ** 2) {
+        this.distantElapsed += dt;
+        if (this.distantElapsed < distantRefreshSeconds) return;
+        dt = this.distantElapsed;
+      }
+      this.distantStable = far;
+      this.distantElapsed = 0;
+    }
     this.reliefSplits = 0;
     this.coldBudget = 2;
     this.camLocal.copy(camLocal);
@@ -969,8 +991,17 @@ export class ChunkedLOD {
     const distanceScale = this.levelScales[node.level] ||= this.planet.lodDistanceScaleAtLevel
       ? this.planet.lodDistanceScaleAtLevel(node.level)
       : this.planet.lodDistanceScale || 1;
-    const splitDistance = SPLIT * distanceScale;
-    const mergeDistance = MERGE * distanceScale;
+    // A half-resolution frame needs fewer cells across distant tiles. Keep
+    // the foot grid, measured ridge error, disk outline and seam rules intact.
+    let range = distanceScale;
+    let pixelScale = 1;
+    if (compactDistantGrid && node.size > 128) {
+      const blend = THREE.MathUtils.smoothstep(node.size, 128, 1200);
+      range *= 1 - 0.30 * blend;
+      pixelScale -= 0.38 * blend;
+    }
+    const splitDistance = SPLIT * range;
+    const mergeDistance = MERGE * range;
     const prefetchDistance = PREFETCH * distanceScale;
     // Distance-to-centre alone leaves huge off-axis parent triangles visible:
     // their centre can be far from the camera even while one corner covers
@@ -984,7 +1015,7 @@ export class ChunkedLOD {
     // full-horizon pixel rule there would refine thousands of behind-camera
     // cells that cannot appear in a 62-degree chase view.
     const screenInfluence = THREE.MathUtils.smoothstep(cameraAltitude, 5000, 15000);
-    let screenCellPx = cellPx * screenInfluence;
+    let screenCellPx = cellPx * screenInfluence * pixelScale;
     // The projected-error refinement is additional to the omnidirectional
     // flight ladder. It used to build the entire *rear* hemisphere at the
     // lens resolution on descent and retain it through the merge band.

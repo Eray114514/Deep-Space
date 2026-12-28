@@ -64,6 +64,7 @@ fn atmosphereSampleBoundary(t0: f32, t1: f32, closest: f32, fraction: f32) -> f3
 
 export function makeAtmosphereTransportWGSL({
   viewSteps = ATMOSPHERE_VIEW_STEPS,
+  sampleShare = null,
   opticalDepthTex = 'tOpticalDepth',
   opticalDepthSampler = 'sOpticalDepth',
   skyLightTex = 'tSkyLight',
@@ -364,7 +365,51 @@ fn airIntegrateSteps(origin: vec3f, direction: vec3f, t0: f32, t1: f32, steps: i
 
   let closest = -dot(origin, direction);
   let center = clamp(closest, t0, t1);
-  let left = sqrt(center - t0);
+${sampleShare ? `  // Along the outward half of a ray the difference of two columns in the
+  // planet's optical-depth table is the column between their endpoints.
+  // At twilight keep the regular march to follow the moving shadow.
+  if (${sampleShare} <= 0.31 && !gAirHasNight && U.uLocalOccluderCount == 0 && U.uEclipseEnabled < 0.5) {
+    for (var leg = 0u; leg < 2u; leg++) {
+      let a = select(t0,center,leg==1u);
+      let b = select(center,t1,leg==1u);
+      let span = b-a;
+      if (span < 0.01) { continue; }
+      let start = origin+direction*a;
+      let end = origin+direction*b;
+      let outward = select(-direction,direction,leg==1u);
+      let scales = vec3f(U.uRayleighScaleHeight,U.uMieScaleHeight,U.uOzoneHalfWidth);
+      let nearPoint = select(end,start,leg==1u);
+      let farPoint = select(start,end,leg==1u);
+      let rise = max(0.0,length(farPoint)-length(nearPoint));
+      let fraction = 0.5/(1.0+0.45*rise/U.uRayleighScaleHeight);
+      let pos = mix(nearPoint,farPoint,fraction);
+      let up = normalize(pos);
+      let mu = dot(up,outward);
+      let h = max(0.0,length(pos)-U.uGroundR);
+      var column = vec3f(exp(-h/scales.x), exp(-h/scales.y), ozoneDensity(h))*span;
+      if (rise > 30.0 || span > 1200.0) {
+        let n = sunlightOpticalDepth(max(0.0,length(nearPoint)-U.uGroundR),max(0.0,dot(normalize(nearPoint),outward))).rgb;
+        let f = sunlightOpticalDepth(max(0.0,length(farPoint)-U.uGroundR),max(0.0,dot(normalize(farPoint),outward))).rgb;
+        column = max(vec3f(0.0),n-f)*scales;
+      }
+      column *= U.uDensityScale;
+      let ext = U.uBetaRayleigh*column.x + U.uBetaMieExtinction*column.y + U.uBetaOzone*column.z;
+      var light = vec3f(0.0);
+${airLit ? `      gAirLit = ${airLit}(a,b);\n` : ''}      if (gAirHasSun0) {
+        light += starScatterWithPhase(pos,direction,span,length(pos),h,up,column.x,column.y,
+          gAirSunDir0,gAirRayleighPhase0,gAirMiePhase0,gAirSunRad0);
+      }
+      if (gAirHasSun1) {
+        gAirLit = 1.0;
+        light += starScatterWithPhase(pos,direction,span,length(pos),h,up,column.x,column.y,
+          gAirSunDir1,gAirRayleighPhase1,gAirMiePhase1,gAirSunRad1);
+      }
+      mediumStep(L,T,ext,light,1.0);
+    }
+    gAirPhasesReady = false; gAirLit = 1.0;
+    return;
+  }
+` : ''}  let left = sqrt(center - t0);
   let right = sqrt(t1 - center);
   var previous = t0;
   let invSteps = 1.0 / f32(steps);
@@ -405,6 +450,7 @@ fn airCells(span: f32, open: bool) -> i32 {
   var cells = select(1.5 + 0.034 * sqrt(span), 18.0 + span / 40000.0, open);
   // The edge of a moon's shadow is sharper than any density change.
   if (U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5) { cells = 2.0 * cells + 8.0; }
+  ${sampleShare ? `if (${sampleShare} < 1.0) { cells = max(2.0, cells * ${sampleShare}); }` : ''}
   return i32(min(cells, f32(VIEW_STEPS)) + 0.5);
 }
 `;

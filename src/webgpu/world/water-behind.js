@@ -1,3 +1,4 @@
+import { materialBudget } from './material-budget.js';
 // How far away what stands behind the sea is. Water hides a thing by as much water as
 // lies before it, which for a wheel or a leg is far less than down to the bed.
 const all = new WeakMap();
@@ -13,6 +14,7 @@ class WaterBehind {
   /** Keeps the depth of what is drawn, before the water goes over it. */
   take(depth) {
     this.ready = false;
+    if (materialBudget.compactWater) { this.asked = 0; return; }
     if (this.asked <= 0 || !depth || depth.sampleCount !== 1 || depth.format !== 'depth32float') return;
     this.asked--;
     const { width, height, format } = depth;

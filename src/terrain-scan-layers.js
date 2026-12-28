@@ -130,11 +130,11 @@ function graded(colour, tone) {
   for (let i = 0; i < colour.length; i += 4) { for (let k = 0; k < 3; k++) colour[i + k] = tables[k][colour[i + k]]; }
 }
 
-async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot, maxAnisotropy) {
+async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot, maxAnisotropy, lanes) {
   const layerBytes = size * size * 4;
   const color = new Uint8Array(layerBytes * scans.length);
   const detail = new Uint8Array(layerBytes * scans.length);
-  await Promise.all(scans.map(async (scan, layer) => {
+  async function loadLayer(scan, layer) {
     const base = layer * layerBytes;
     let maps;
     try {
@@ -168,7 +168,20 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
       }
     }
     meanSlot.value[layer]?.set(r / n, g / n, b / n);
-  }));
+  }
+  if (lanes) {
+    // Limit simultaneously decoded bitmaps while keeping their array indices stable.
+    let next = 0;
+    async function consume() {
+      while (next < scans.length) {
+        const layer = next++;
+        await loadLayer(scans[layer], layer);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(lanes, scans.length) }, consume));
+  } else {
+    await Promise.all(scans.map(loadLayer));
+  }
   const build = (data, colorSpace) => {
     const texture = new THREE.DataArrayTexture(data, size, size, scans.length);
     texture.colorSpace = colorSpace;
@@ -189,7 +202,7 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
 
 let configured = false;
 
-export function configureTerrainScans(renderer) {
+export function configureTerrainScans(renderer, { id, scanSize = NEAR_SIZE, scanDecodeLanes = 0 } = {}) {
   if (configured || typeof document === 'undefined' || typeof OffscreenCanvas === 'undefined') return;
   configured = true;
   const anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 4);
@@ -211,11 +224,15 @@ export function configureTerrainScans(renderer) {
   // arrived, and would then stand on the stand-ins for as long as it is open)
   const ask = (ms) => fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache', signal: AbortSignal.timeout(ms) }).then((r) => (r.ok ? r.json() : null));
   const probe = !overrideDirectory ? Promise.resolve(null) : ask(2500).catch(() => ask(6000)).catch(() => null);
-  probe.then((manifest) => {
-    terrainScans.overrideLayers = manifest?.layers || {};
-    loadSet(webgpuPort('world-renderer') ? [...NEAR_SCANS, ...BEDS] : NEAR_SCANS, NEAR_SIZE, true, terrainScans.nearColor, terrainScans.nearDetail, terrainScans.nearMean, anisotropy)
+  const ready = probe.then((manifest) => { terrainScans.overrideLayers = manifest?.layers || {}; });
+  const startNear = () => ready.then(() => {
+    loadSet(webgpuPort('world-renderer') ? [...NEAR_SCANS, ...BEDS] : NEAR_SCANS, Math.min(NEAR_SIZE, scanSize), true, terrainScans.nearColor, terrainScans.nearDetail, terrainScans.nearMean, anisotropy, scanDecodeLanes)
       .then(() => { terrainScans.nearReady.value = 1; status.near = 'ready'; }, fail('near'));
-    loadSet(AERIAL_SCANS, AERIAL_SIZE, false, terrainScans.aerialColor, terrainScans.aerialDetail, terrainScans.aerialMean, anisotropy)
+  });
+  ready.then(() => {
+    loadSet(AERIAL_SCANS, Math.min(AERIAL_SIZE, scanSize), false, terrainScans.aerialColor, terrainScans.aerialDetail, terrainScans.aerialMean, anisotropy, scanDecodeLanes)
       .then(() => { terrainScans.aerialReady.value = 1; status.aerial = 'ready'; }, fail('aerial'));
   });
+  if (id === 'performance') return startNear;
+  startNear();
 }

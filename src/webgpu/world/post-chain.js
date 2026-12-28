@@ -7,6 +7,7 @@
 // is given; colour ping-pongs between two HDR targets.
 import * as THREE from 'three/webgpu';
 import { luminance, mix, renderOutput, saturation, smoothstep, texture, uniform } from 'three/tsl';
+import { airSampleShare } from '../../atmosphere-quadrature.js';
 import { AtmospherePassWebGPU } from '../post/atmosphere/atmosphere-pass.js';
 import { GroundMistPassWebGPU } from '../post/atmosphere/ground-mist-pass.js';
 import { LiteCloudPassWebGPU } from '../post/cloud/lite-cloud-pass.js';
@@ -41,7 +42,7 @@ export class WebGPUPostChain {
   constructor(renderer, camera, options = {}) {
     const { liteClouds = true, liteCloudOptions = {}, gtaoEnabled = true, realisticGrade = false } = options;
     this.renderer = renderer;
-    this.atmosphere = new AtmospherePassWebGPU(renderer, camera);
+    this.atmosphere = new AtmospherePassWebGPU(renderer, camera, { airSamples: airSampleShare(liteCloudOptions.steps) });
     this.cloud = liteClouds ? new LiteCloudPassWebGPU(renderer, camera, this.atmosphere, liteCloudOptions) : null;
     this.mist = new GroundMistPassWebGPU(renderer, camera);   // it takes nothing up before there is mist
     this.gtao = gtaoEnabled ? new GTAOPassWebGPU(renderer, camera) : null;
@@ -142,13 +143,13 @@ export class WebGPUPostChain {
     // Air and cloud passes own distinct uniform buffers. Keep their ping-
     // pong dependency on the GPU and flush before any downstream pass.
     const device = this.renderer.backend.device;
-    const sky = this.atmosphere.enabled && this.cloud?.enabled && this.cloud.activePlanet
+    const sky = !this.closedBay && this.atmosphere.enabled && this.cloud?.enabled && this.cloud.activePlanet
       ? device.createCommandEncoder({ label: 'atmosphere and clouds' }) : null;
     if (scene?.userData?.blackHoles?.size || this.blackHole.activeBlackHole) this.blackHole.syncFromScene(scene);
     const surface = sky ? this.cloud.prepareSurfaceShadow(sky, cloudView, sceneTarget.height) : null;
     let ao = null;
     for (const pass of [this.gtao, this.atmosphere, this.cloud, this.blackHole, this.portal, this.warp]) {
-      if (!pass?.enabled) continue;
+      if (!pass?.enabled || (this.closedBay && (pass === this.cloud || pass === this.atmosphere))) continue;
       if (pass === this.gtao && sky && sceneDepth) {
         ao = pass.render(view(read), null, null, sky);
         continue;

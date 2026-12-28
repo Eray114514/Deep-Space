@@ -21,6 +21,7 @@
 // Sam G; they are re-derived here as luminance maps.
 
 import * as THREE from '../../vendor/three.core.js';
+import { materialBudget } from '../webgpu/world/material-budget.js';
 import { hash3 } from './procgen/noise.js';
 import { LEAVES, LEAF_BLOCK, LEAF_BOUGHS, LEAF_CELL, LEAF_INSET, LEAF_SPRIGS } from './leaf-catalog.js';
 import { leafPictures } from './leaf-library.js';
@@ -265,13 +266,14 @@ export function paintBark(style, seed, width, height) {
 // The shrub's stems are a finger thick: its strip is smooth bark, painted
 // small and repeated down the atlas.
 function paintShrubBark(atlas, seed) {
-  const height = ATLAS_TALL / 16, data = atlas.mipmaps[0].data;
-  const { data: tile, mean } = paintBark('beech', seed, STRIP, height);
+  const { data, width, height: tall } = atlas.mipmaps[0];
+  const strip = width / 16, height = tall / 16;
+  const { data: tile, mean } = paintBark('beech', seed, strip, height);
   for (let i = 3; i < tile.length; i += 4) tile[i] = 255;
-  for (let y = 0; y < ATLAS_TALL; y++) {
-    data.set(tile.subarray((y % height) * STRIP * 4, (y % height + 1) * STRIP * 4), y * ATLAS_SIZE * 4);
+  for (let y = 0; y < tall; y++) {
+    data.set(tile.subarray((y % height) * strip * 4, (y % height + 1) * strip * 4), y * width * 4);
   }
-  shrink(atlas, 0, 0, STRIP, ATLAS_TALL);
+  shrink(atlas, 0, 0, strip, tall);
   // (whole shrubs are pictured with it: ./tree-picture.js)
   const { data: small, n, m } = atlas.userData.small;
   for (let y = 0; y < m; y++) for (let x = 0; x < STRIP / LEAF_BLOCK; x++) small.set([...mean, 1], (y * n + x) * 4);
@@ -281,10 +283,10 @@ function paintShrubBark(atlas, seed) {
 
 // Bleed opaque RGB outward into the transparent gutter, one ring of pixels a
 // pass, so bilinear filtering and mips never darken the edge of a shape.
-function dilate(data, x0, y0, width, height, passes) {
+function dilate(data, stride, x0, y0, width, height, passes) {
   const filled = new Uint8Array(width * height);
   let rim = [];
-  const at = (px, py) => ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
+  const at = (px, py) => ((y0 + py) * stride + x0 + px) * 4;
   const inside = (px, py) => px >= 0 && py >= 0 && px < width && py < height;
   for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) if (data[at(px, py) + 3] > 0) filled[py * width + px] = 1;
   const sides = [[-1, 0], [1, 0], [0, -1], [0, 1]];
@@ -318,16 +320,16 @@ function dilate(data, x0, y0, width, height, passes) {
 }
 
 // Shapes drawn into a rectangle of the atlas, in units of it (0..1 across and up).
-function silhouettePainter(data, x0, y0, width, height) {
+function silhouettePainter(data, stride, x0, y0, width, height) {
   const put = (px, py, r, g, b) => {
     if (px < 0 || py < 0 || px >= width || py >= height) return;
-    const i = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
+    const i = ((y0 + py) * stride + x0 + px) * 4;
     data[i] = Math.min(255, r); data[i + 1] = Math.min(255, g); data[i + 2] = Math.min(255, b); data[i + 3] = 255;
   };
   return {
     fill(r, g, b) {
       for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
-        const i = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
+        const i = ((y0 + py) * stride + x0 + px) * 4;
         data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 0;
       }
     },
@@ -357,7 +359,7 @@ for (let i = 0; i < 256; i++) { const c = i / 255; toLinear[i] = c <= 0.04045 ? 
 
 // The mips of one rectangle, each texel the mean of four weighted by their cover.
 function shrink(atlas, x0, y0, width, height) {
-  for (let level = 1; level < LEVELS; level++) {
+  for (let level = 1; level < atlas.mipmaps.length; level++) {
     const from = atlas.mipmaps[level - 1], to = atlas.mipmaps[level];
     for (let y = y0 >> level; y < (y0 + height) >> level; y++) for (let x = x0 >> level; x < (x0 + width) >> level; x++) {
       let r = 0, g = 0, b = 0, a = 0;
@@ -382,8 +384,9 @@ function blocksOf(cell) {
 // the block and no finer, and reads only those (uLeafWait in farflora-wgsl.js).
 function standIn(atlas, [x0, y0], blocks) {
   const across = CELL / LEAF_BLOCK;
-  for (let level = texturesFed() ? STAND_IN_LEVEL : 0; level < LEVELS; level++) {
-    const { data, width } = atlas.mipmaps[level], n = CELL >> level, size = LEAF_BLOCK / (1 << level), rows = Math.max(1, size);
+  const first = atlas.userData.firstMip;
+  for (let level = texturesFed() ? STAND_IN_LEVEL : first; level < LEVELS; level++) {
+    const { data, width } = atlas.mipmaps[level - first], n = CELL >> level, size = LEAF_BLOCK / (1 << level), rows = Math.max(1, size);
     const left = x0 >> level, top = y0 >> level;
     for (let y = 0; y < n; y += rows) {
       const start = ((top + y) * width + left) * 4;
@@ -397,8 +400,10 @@ function standIn(atlas, [x0, y0], blocks) {
 }
 
 function putPicture(atlas, [x0, y0], levels) {
+  const first = atlas.userData.firstMip;
   levels.forEach((from, level) => {
-    const { data, width } = atlas.mipmaps[level], n = CELL >> level;
+    if (level < first) return;
+    const { data, width } = atlas.mipmaps[level - first], n = CELL >> level;
     for (let y = 0; y < n; y++) data.set(from.subarray(y * n * 4, (y + 1) * n * 4), (((y0 >> level) + y) * width + (x0 >> level)) * 4);
   });
 }
@@ -410,6 +415,7 @@ function putPicture(atlas, [x0, y0], levels) {
 const parked = [];
 export function releaseTreeAtlas(atlas) {
   if (atlas.userData.gone || atlas.userData.parked) return;
+  if (atlas.userData.firstMip > 0) { atlas.dispose(); return; }
   atlas.userData.parked = true; parked.push(atlas);
 }
 
@@ -425,16 +431,17 @@ export function releaseTreeAtlas(atlas) {
 //           ready        resolves when every picture that will come has
 //           whole        whether they are all in
 export function createTreeAtlas(seed, styles, weights = []) {
-  const key = seed + ':' + styles.join(), at = parked.findIndex((atlas) => atlas.userData.key === key);
+  const first = materialBudget.leafMip;
+  const key = seed + ':' + first + ':' + styles.join(), at = parked.findIndex((atlas) => atlas.userData.key === key);
   const kept = at >= 0 ? parked.splice(at, 1)[0] : null;
   // (one is kept beside the one in use)
   while (parked.length > 1) parked.shift().dispose();
   if (kept) { kept.userData.parked = false; return kept; }
-  const mipmaps = Array.from({ length: LEVELS }, (_, level) => {
-    const width = ATLAS_SIZE >> level, height = ATLAS_TALL >> level;
+  const mipmaps = Array.from({ length: LEVELS - first }, (_, level) => {
+    const width = ATLAS_SIZE >> (level + first), height = ATLAS_TALL >> (level + first);
     return { data: new Uint8Array(width * height * 4), width, height };
   });
-  const atlas = new THREE.DataTexture(mipmaps[0].data, ATLAS_SIZE, ATLAS_TALL, THREE.RGBAFormat);
+  const atlas = new THREE.DataTexture(mipmaps[0].data, mipmaps[0].width, mipmaps[0].height, THREE.RGBAFormat);
   atlas.mipmaps = mipmaps;
   atlas.generateMipmaps = false;
   atlas.colorSpace = THREE.SRGBColorSpace;
@@ -453,7 +460,7 @@ export function createTreeAtlas(seed, styles, weights = []) {
   let disposed = false;
   atlas.addEventListener('dispose', () => { disposed = atlas.userData.gone = true; if (parked.includes(atlas)) parked.splice(parked.indexOf(atlas), 1); dropTexture(atlas); dropTexture(detail); detail.dispose(); });
   const n = ATLAS_SIZE / LEAF_BLOCK, m = ATLAS_TALL / LEAF_BLOCK, small = new Float32Array(n * m * 4);
-  Object.assign(atlas.userData, { key, seed, leafDetail: detail, cellMean: [], waiting: [], small: { data: small, n, m } });
+  Object.assign(atlas.userData, { key, seed, firstMip: first, leafDetail: detail, cellMean: [], waiting: [], small: { data: small, n, m } });
 
   paintShrubBark(atlas, seed);
   const corners = (slot) => LEAVES[styles[slot]].cells.map((_, k) => (k < LEAF_SPRIGS ? sprigCorner(slot, k) : boughCorner(slot, k - LEAF_SPRIGS)));
@@ -472,8 +479,8 @@ export function createTreeAtlas(seed, styles, weights = []) {
     atlas.userData.waiting[slot] = 1;
   }
   if (texturesFed()) {
-    sendTexture(atlas, { keep: true, from: STAND_IN_LEVEL });
-    sendTexture(atlas, { keep: true, parts: [[0, 0, STRIP, ATLAS_TALL]] });
+    sendTexture(atlas, { keep: true, from: STAND_IN_LEVEL - first });
+    sendTexture(atlas, { keep: true, parts: [[0, 0, STRIP >> first, ATLAS_TALL >> first]] });
   } else sendTexture(atlas);
 
   // Each kind goes up as it comes, where that can be done; elsewhere all go
@@ -485,7 +492,7 @@ export function createTreeAtlas(seed, styles, weights = []) {
     if (texturesFed()) {
       if (!here) return; // it keeps its stand-in
       sendTexture(detail, { keep, parts: [[0, slot * half, half * LEAF_SPRIGS, half]] });
-      sendTexture(atlas, { keep, parts: corners(slot).map(([x, y]) => [x, y, CELL, CELL]), arrived: () => { atlas.userData.waiting[slot] = 0; } });
+      sendTexture(atlas, { keep, parts: corners(slot).map(([x, y]) => [x >> first, y >> first, CELL >> first, CELL >> first]), arrived: () => { atlas.userData.waiting[slot] = 0; } });
     } else if (!keep) {
       sendTexture(detail);
       sendTexture(atlas, { arrived: () => atlas.userData.waiting.fill(0) });
@@ -514,24 +521,26 @@ export function paintImpostors(atlas, index, entry) {
   const data = atlas.mipmaps[0].data, cell = index % IMPOSTORS, seed = (atlas.userData.seed | 0) + index;
   if (!data || atlas.userData.gone) return; // sent off for good, by a renderer that has pictures of the trees instead; or its planet was left while the tree grew
   const { clumps, trunk, footprint: { x, z, span } } = entry.impostor;
-  const [x0, y0] = smallCorner(cell), [x1, y1] = smallCorner(IMPOSTORS + cell);
+  const first = atlas.userData.firstMip, stride = atlas.mipmaps[0].width, size = SMALL >> first;
+  const corner = (i) => smallCorner(i).map((v) => v >> first);
+  const [x0, y0] = corner(cell), [x1, y1] = corner(IMPOSTORS + cell);
   for (let side = 0; side < 2; side++) {
-    const left = x0 + side * SMALL / 2, painter = silhouettePainter(data, left, y0, SMALL / 2, SMALL);
+    const left = x0 + side * size / 2, painter = silhouettePainter(data, stride, left, y0, size / 2, size);
     painter.fill(120, 140, 105);
     painter.stem(trunk.top, trunk.halfWidth * 0.55, trunk.halfWidth * 0.4, 0.44);
     for (const clump of [...clumps].sort((a, b) => side ? b.x - a.x : a.z - b.z)) {
       painter.blob(side ? 0.5 + clump.z / entry.width : clump.x, clump.y, clump.r, 0.56 + 0.44 * clump.light,
         seed + Math.round(clump.x * 977), clump.r * entry.width / entry.height);
     }
-    dilate(data, left, y0, SMALL / 2, SMALL, 5);
+    dilate(data, stride, left, y0, size / 2, size, 5);
   }
-  const overhead = silhouettePainter(data, x1, y1, SMALL, SMALL);
+  const overhead = silhouettePainter(data, stride, x1, y1, size, size);
   overhead.fill(120, 140, 105);
   for (const clump of [...clumps].sort((a, b) => a.y - b.y)) {
     overhead.blob(0.5 + (clump.x - x) / span, 0.5 + (clump.z / entry.width - z) / span, clump.r / span, 0.52 + clump.y * 0.47, seed);
   }
-  dilate(data, x1, y1, SMALL, SMALL, 5);
-  shrink(atlas, x0, y0, SMALL, SMALL);
-  shrink(atlas, x1, y1, SMALL, SMALL);
-  sendTexture(atlas, { keep: !atlas.userData.whole, parts: [[x0, y0, SMALL, SMALL], [x1, y1, SMALL, SMALL]] });
+  dilate(data, stride, x1, y1, size, size, 5);
+  shrink(atlas, x0, y0, size, size);
+  shrink(atlas, x1, y1, size, size);
+  sendTexture(atlas, { keep: !atlas.userData.whole, parts: [[x0, y0, size, size], [x1, y1, size, size]] });
 }

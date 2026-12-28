@@ -1,3 +1,5 @@
+import { materialBudget } from '../material-budget.js';
+import { compactShipFragment } from './ship-compact-wgsl.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 import { paneWater } from '../../../weather/glazing.js';
 // HALCYON GLB material library. The authored finish chunks are evaluated at
@@ -67,20 +69,8 @@ fn shipRadiance(view: vec3f, n: vec3f, rough: f32, worldPos: vec3f) -> vec3f {
 }
 `;
 
-function build(spec, lamp, glass, normalMap) {
-  const chunks = spec ? shipFinish(spec) : {};
-  return THREE_LIGHTING_WGSL + /* wgsl */`
-// ANGLE takes the coarse horizontal gradient on the lower framebuffer
-// row of each 2x2 quad in GL coordinates.
-var<private> upperRow: bool;
-fn shipDx(v: vec3f) -> vec3f {
-  let dx = dpdxFine(v);
-  return dx + select(vec3f(0), dpdyFine(dx), upperRow);
-}
-fn shipHeightDx(v: f32) -> f32 {
-  let dx = dpdxFine(v);
-  return dx + select(0.0, dpdyFine(dx), upperRow);
-}
+function shipBindings(spec, glass, normalMap) {
+  return /* wgsl */`
 struct ShipUniforms { ${layout.map(([n,t]) => n+': '+t+', ').join('\n')} }
 @group(2) @binding(0) var<uniform> U: ShipUniforms;
 @group(2) @binding(1) var envMap: texture_cube<f32>;
@@ -97,10 +87,9 @@ ${glass ? `@group(2) @binding(9) var cockpitPano: texture_2d<f32>;
 ${spec?.contact ? `@group(2) @binding(11) var finishTex: texture_2d<f32>;
 @group(2) @binding(12) var finishSampler: sampler;` : ''}
 ${PMREM_WGSL}
-${probe}
-${glass || (spec && !spec.interior) ? berthFunctions(true) : ''}
-${spec ? SHIP_FUNCTIONS : ''}
-${spec && !spec.interior ? skinFunctions(true) : ''}
+`;
+}
+const shipVertex = /* wgsl */`
 struct Out {
   @builtin(position) clip: vec4f,
   @location(0) viewPos: vec3f,
@@ -134,6 +123,28 @@ struct Out {
   }
   return o;
 }
+`;
+
+function build(spec, lamp, glass, normalMap) {
+  const chunks = spec ? shipFinish(spec) : {};
+  return THREE_LIGHTING_WGSL + /* wgsl */`
+// ANGLE takes the coarse horizontal gradient on the lower framebuffer
+// row of each 2x2 quad in GL coordinates.
+var<private> upperRow: bool;
+fn shipDx(v: vec3f) -> vec3f {
+  let dx = dpdxFine(v);
+  return dx + select(vec3f(0), dpdyFine(dx), upperRow);
+}
+fn shipHeightDx(v: f32) -> f32 {
+  let dx = dpdxFine(v);
+  return dx + select(0.0, dpdyFine(dx), upperRow);
+}
+${shipBindings(spec, glass, normalMap)}
+${probe}
+${glass || (spec && !spec.interior) ? berthFunctions(true) : ''}
+${spec ? SHIP_FUNCTIONS : ''}
+${spec && !spec.interior ? skinFunctions(true) : ''}
+${shipVertex}
 fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> vec3f {
   var coat: PhysicalMaterial;
   coat.roughness = rough;
@@ -313,8 +324,17 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
   // applies there, regardless of the exterior material rotation.
   const probeUniforms = pmremUniforms({ envMapRotation: new THREE.Euler() }, env);
   const emissive = new THREE.Color();
+  let full, compact;
+  const normalMap = !!material.normalMap;
   material.userData.wgslWorld = {
-    code: build(spec, lamp, glass, !!material.normalMap), layout, bindingScope: 'pass',
+    get version() { return Number(!glass && materialBudget.compact); },
+    get code() {
+      if (!glass && materialBudget.compact) {
+        return compact ??= THREE_LIGHTING_WGSL + shipBindings(null, false, normalMap) + shipVertex + compactShipFragment(normalMap);
+      }
+      return full ??= build(spec, lamp, glass, normalMap);
+    },
+    layout, bindingScope: 'pass',
     rigidDepth: !glass,
     onCompile(mat, renderer) {
       const { uniforms } = runOnBeforeCompile(mat, renderer);

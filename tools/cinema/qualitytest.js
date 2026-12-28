@@ -5,13 +5,13 @@ import { QUALITY_PROFILES, chooseAutomaticQuality, resolveQualityProfile, resolv
 import { captureSettings } from './quality.js';
 import { job } from '../cinema.js';
 
-// d3ca028b. Protect both the authored numbers and the objects consumed by
+// Protect both the authored numbers and the objects consumed by
 // the renderer (including per-effect defaults composed by the resolver).
 const stock = {
-  performance: '2a4c05eeefd734bce912519d8a7e7c3feca602d1beada5bf433d45416510236b',
-  balanced: '2d325bb51c6b56f307be26f6edd54961ea5d79c52bf3f5e5ceae4590ad53cd49',
-  high: '34bc07847718172701002e2ed30aa757165272b39f86ffd013239e6a4345d398',
-  ultra: '11604ff4c5d51f2f879beb2723dae550c35cc87e0511cc8b6aac115296249e38',
+  performance: '8d71e58a010510f517abf67429a427c9fd0b6897b7fb97eb2ed02500923e0f2a',
+  balanced: '17e2f239b0b108c187a454f3637cdfb550ab9d0d6985862fbef3fbca517ce649',
+  high: 'e934db1fc6fc7841ac9f4a4d74c1148db193ffc01f7f5648282c4070c487e733',
+  ultra: 'e5667ede83254afa8ea94a43c2d6531cca25451ddca7b1f0fbf86e0e7155d387',
 };
 assert.deepEqual(Object.keys(QUALITY_PROFILES), Object.keys(stock));
 const settings = captureSettings('cinema');

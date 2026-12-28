@@ -1,3 +1,4 @@
+import { materialBudget } from '../material-budget.js';
 // The water that somebody moves (water-ripples.js), as whatever draws water reads it.
 //
 // Both windows lie in the plane of water-bodies.js: its two axes, and where on it the
@@ -119,7 +120,7 @@ export function fitStir(desc, device, sampler) {
 export const stirs = (device) => device.limits.maxSampledTexturesPerShaderStage > 16;
 const LIT = 70;                                          // metres over the sea from where on the net is no longer made
 /** The light under the sea, once the sea has moved (sea-waves.js). */
-export function lightSea(device, sea, height) { if (height < LIT && height > -30 && stirs(device)) seaLight(device).step(sea); }
+export function lightSea(device, sea, height) { if (!materialBudget.compactWater && height < LIT && height > -30 && stirs(device)) seaLight(device).step(sea); }
 
 /** origin: where the material measures from now, planet-local. */
 export function stirUniforms(planet, origin, device) {
@@ -131,7 +132,7 @@ export function stirUniforms(planet, origin, device) {
       if (waterBodies.planet === planet && waterBodies.live) { waterBodies.seenFrom(origin(), e, n, at, on, run); on.w = waterBodies.river ? 1 : 0; }
       else on.set(0, 0, 0, 0);
       const sea = seaWaves(device), from = origin();
-      if (!stirs(device) || sea.planet !== planet || !(sea.strength > 0) || !seaLight(device).ready || sea.foot.distanceToSquared(from) > (LIT * 3) ** 2) { netOn.set(0, 0, 0, 0); return; }
+      if (materialBudget.compactWater || !stirs(device) || sea.planet !== planet || !(sea.strength > 0) || !seaLight(device).ready || sea.foot.distanceToSquared(from) > (LIT * 3) ** 2) { netOn.set(0, 0, 0, 0); return; }
       const { along, across, foot, phase } = sea, x = from.x - foot.x, y = from.y - foot.y, z = from.z - foot.z;
       netE.set(along.x, along.y, along.z, part(phase[2][0] + (x * along.x + y * along.y + z * along.z) / NET_TILE));
       netN.set(across.x, across.y, across.z, part(phase[2][1] + (x * across.x + y * across.y + z * across.z) / NET_TILE));

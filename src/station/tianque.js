@@ -13,6 +13,7 @@ import { guardExterior } from './contact.js';
 import { Districts } from './districts.js';
 import { Fittings } from './fittings.js';
 import { FarLamps } from './far-lamps.js';
+import { materialBudget } from '../webgpu/world/material-budget.js';
 import { addWorks, decodeAssemblies, hideWorks, inPicture, lightExterior, placeWorks, stationCatalogue } from './exterior.js';
 import { fitHangar, fitCargo } from './hangar.js';
 import { createOutpostProps } from '../surface/props.js';
@@ -184,7 +185,7 @@ export class HomePort extends OrbitalPort {
     const u = this.material.uniforms;
     u.farTile.value.w = 0;
     u.shellWeight.value = 0;
-    if (this.inBay || !this.structure.root.visible || !this.group.visible
+    if (materialBudget.compact || this.inBay || !this.structure.root.visible || !this.group.visible
       || u.flux.value.lengthSq() < 0.0001) return;
     if (this.services?.root.visible) {
       this.shadows ??= new PortSun(renderer,this,world);
@@ -242,11 +243,13 @@ export class HomePort extends OrbitalPort {
       inView=inPicture(centre,camera,80000);
       if (!inView && range>320000) zoom=1;
     }
-    const apparent=range/zoom;
+    // The orbital shell carries the silhouette. Fade the separate district
+    // geometry when its fittings cover too few pixels at this preset.
+    const apparent=range/zoom/(this.detailPixels ?? 1);
     // Orbital self-shadow belongs to the primary rings, independent of
     // trim residency. Never borrow the district map on a close approach.
     this.orbitalShade=inView ? THREE.MathUtils.smoothstep(range,100000,160000)*
-      (1-THREE.MathUtils.smoothstep(apparent,505000,1100000)) : 0;
+      (1-THREE.MathUtils.smoothstep(range/zoom,505000,1100000)) : 0;
     if (!this.services && apparent<580000 &&
         (range<355000 || camPos.distanceToSquared(this.planet.posUniv)>(this.planet.R+60000)**2)) this.prepareExterior();
     // On a cold approach this still leaves over 110 km before A01's
@@ -262,7 +265,12 @@ export class HomePort extends OrbitalPort {
       const elapsed = this.trimReadyAt == null ? 600 : now-this.trimReadyAt;
       const ready = 1-THREE.MathUtils.smoothstep(range,82000,142000)*
         (1-THREE.MathUtils.smoothstep(elapsed,0,560));
-      const coverage=ready*(1-THREE.MathUtils.smoothstep(apparent,320000,405000));
+      // At integrated resolution the small fittings disappear before the primary
+      // hull. Keep them throughout the port volume and fade them on approach.
+      const trim = (this.detailPixels ?? 1) <= 0.42
+        ? 1 - THREE.MathUtils.smoothstep(range / zoom, 60000, 92000)
+        : 1 - THREE.MathUtils.smoothstep(apparent,320000,405000);
+      const coverage = ready * trim;
       this.services.root.visible = coverage>0;
       this.trimMaterial.uniforms.layerCoverage.value=coverage;
       this.material.uniforms.shadowWeight.value=coverage;

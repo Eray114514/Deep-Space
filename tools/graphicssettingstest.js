@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { aboveAdvice, adaptiveFrameBudgetMs, adaptationPlan, FSR_SCALES, initialScaleStage, graphicsRestartNeeded, sanitizeGraphicsSettings,
   GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, chooseAutomaticQuality,
-  resolveGraphicsSettings, resolveQualityProfile, resolveIndirectLight, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
+  presetRenderScale, usesSpatialScaling, resolveGraphicsSettings, resolveQualityProfile, resolveIndirectLight, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from '../src/environment-state.js';
 import { resolveRendererPolicy } from '../src/renderer-policy.js';
 import { createGameRenderer } from '../src/renderer-runtime.js';
@@ -126,25 +126,31 @@ for (const first of Object.keys(QUALITY_PROFILES)) {
 assert.deepEqual(resolveGraphicsSettings({ params: new URLSearchParams('quality=ultra'), storage }).overrides, {});
 assert.equal(savedSettings().target, 45);
 assert.ok(QUALITY_PROFILES.ultra.liteClouds.steps > QUALITY_PROFILES.performance.liteClouds.steps);
-assert.equal(QUALITY_PROFILES.performance.spaceRadianceResolution, 512);
-assert.equal(QUALITY_PROFILES.balanced.spaceRadianceResolution, 1024);
+assert.deepEqual(Object.values(QUALITY_PROFILES).map(p => p.spaceRadianceResolution), [256, 512, 1024, 1024]);
+for (const [tier, scale] of Object.entries({ performance: 0.5, balanced: 2 / 3, high: 0.83, ultra: 1 })) {
+  const profile = resolveQualityProfile({ quality: tier });
+  assert.equal(presetRenderScale({ fsr: 'auto' }, profile), scale);
+  assert.equal(presetRenderScale({ fsr: 'native' }, profile), 1);
+  assert.equal(usesSpatialScaling({ fsr: 'auto' }, tier), tier === 'performance');
+  assert.equal(resolveQualityProfile({ quality: tier, overrides: { terrain: 'high' } }).terrainQuality, 'high');
+}
 assert.equal(QUALITY_PROFILES.ultra.reflectionProbeResolution, 256);
-for (const [tier, count] of [['performance', 2], ['balanced', 3], ['high', 3], ['ultra', 4]]) {
+for (const [tier, count] of [['performance', 1], ['balanced', 2], ['high', 3], ['ultra', 4]]) {
   const profile = QUALITY_PROFILES[tier];
   const local = resolveIndirectLight(profile);
-  assert.equal(local.stride, tier==='ultra' || tier==='high' ? 2 : tier==='balanced' ? 3 : 0);
+  assert.equal(local.stride, { ultra:2, high:3, balanced:4, performance:0 }[tier]);
   assert.equal(resolveIndirectLight(profile,4).traceSteps,0);
   assert.equal(resolveIndirectLight(profile,5).stride,0);
   if (local.stride) {
-    assert.ok(resolveIndirectLight(profile,1).taps<local.taps);
+    assert.equal(resolveIndirectLight(profile,1).taps,Math.max(3,local.taps-2));
     assert.ok(resolveIndirectLight(profile,2).stride>local.stride);
   }
   const full = resolveSunCascades(profile);
   const reduced = resolveSunCascades(profile, profile.shadowDistance * 0.62);
   assert.equal(full.splits.length, count);
-  assert.equal(reduced.splits.length, Math.max(2, count - 1));
-  assert.equal(reduced.splits[0], full.splits[0]);
-  assert.ok(reduced.resolution < full.resolution && reduced.splits.at(-1) < full.splits.at(-1));
+  assert.equal(reduced.splits.length, count > 2 ? count - 1 : count);
+  if (count > 1) assert.equal(reduced.splits[0], full.splits[0]);
+  assert.ok(reduced.resolution <= full.resolution && reduced.splits.at(-1) < full.splits.at(-1));
   assert.ok(reduced.terrainRange > reduced.splits.at(-1));
 }
 

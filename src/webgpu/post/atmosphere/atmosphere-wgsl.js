@@ -65,7 +65,8 @@ ${surfaceShadow(true)}
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
-${makeAtmosphereTransportWGSL({ airLit: 'airPastHills' })}
+override AIR_SAMPLE_SHARE: f32 = 1.0;
+${makeAtmosphereTransportWGSL({ airLit: 'airPastHills', sampleShare: 'AIR_SAMPLE_SHARE' })}
 
 // Hills keep the sun from the air behind them as from the ground there. Without
 // that a sun that has gone behind a ridge goes on glowing in front of it. The ray
@@ -76,7 +77,7 @@ var<private> gLandDither: f32 = 0.5;
 var<private> gLandLit: vec2f = vec2f(0.0);   // metres of the air ahead: in the sun, in all
 fn airPastHills(t0: f32, t1: f32) -> f32 {
   if (U.uLandShade <= 0.0 || t0 > 34000.0) { return 1.0; }
-  let taps = clamp(ceil((t1 - t0) / 600.0), 1.0, 6.0);
+  let taps = clamp(ceil((t1 - t0) / 600.0), 1.0, ceil(6.0 * AIR_SAMPLE_SHARE));
   let stride = (t1 - t0) / taps;
   var dark = 0.0;
   for (var i = 0.0; i < taps; i += 1.0) {

@@ -243,6 +243,9 @@ export class LeafSprigs {
       // (what that encoder held has been submitted since)
       asking.encoder = null;
       told.mapAsync(GPUMapMode.READ).then(() => {
+        // Leaving photo preview may dispose the field after mapping completes
+        // but before this callback runs. Its readback has already been freed.
+        if (plant.mesh.userData.leaves !== plant) return;
         const answer = [...new Uint32Array(told.getMappedRange())], close = answer.slice(0, LEVELS), near = answer[7], full = answer.slice(8);
         if (asking.age === plant.age) plant.seen = { close, near, eye: asking.eye, eager: asking.eager };
         for (const { userData: draw } of plant.draws) {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { QUALITY_PROFILES, presetRenderScale } from '../src/graphics-settings.js';
 import { mkdir } from 'node:fs/promises';
 import { PNG } from 'pngjs';
 import { startServer } from './server.js';
@@ -104,7 +105,8 @@ try {
   const stats = await page.evaluate(() => NMS.stats());
   assert.equal(stats.quality, 'performance');
   assert.equal(stats.rendererBackend, 'webgpu');
-  assert.ok(stats.dpr >= 0.85, 'performance tier keeps the main canvas clear');
+  const ceiling = presetRenderScale({ fsr: 'auto' }, QUALITY_PROFILES.performance);
+  assert.ok(stats.dpr > 0 && stats.dpr <= ceiling + 0.01, 'automatic resolution respects the integrated pixel budget');
   const cloudSteps = await page.evaluate(() => NMS._pipeline.cloudPass.marchMaterial.defines.MARCH_STEPS);
   assert.ok(cloudSteps >= 24 && cloudSteps <= 56, `performance cloud budget stays inside its range: ${cloudSteps}`);
 

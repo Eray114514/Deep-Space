@@ -12,8 +12,9 @@ const compact = {
   relief: 512, shade: 512, forecast: 800, stride: 2.1, packed: true,
 };
 
-const high = { ...full, stride: 1.9 };
+const integrated = { ...compact, shade: 256 };
+const high = { ...full, shade: 768, stride: 1.9 };
 
 export function thermalBudget(steps) {
-  return steps <= 80 ? compact : steps < 96 ? high : full;
+  return steps <= 56 ? integrated : steps <= 80 ? compact : steps < 96 ? high : full;
 }

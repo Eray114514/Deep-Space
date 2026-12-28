@@ -19,6 +19,12 @@ const TREES = {
   },
 };
 
+// Keep the full circle around the camera, including the margin for approaching
+// pages. At the shortest tree reach the last crowns are already subpixel at
+// ten kilometres. The normal distance fade hands them back to terrain colour.
+const SHORT_REACH = { ...TREES, end: 10500, whole: 192, thin: 640 };
 export class DistantTrees extends DistantPlants {
-  constructor(planet, options) { super(planet, TREES, options); }
+  constructor(planet, options) {
+    super(planet, options?.scale <= 0.5 ? SHORT_REACH : TREES, options);
+  }
 }

@@ -6,9 +6,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 import { startServer } from './server.js';
-import { GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, sanitizeGraphicsSettings } from '../src/graphics-settings.js';
+import { GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, presetRenderScale, sanitizeGraphicsSettings } from '../src/graphics-settings.js';
 
-const out = 'test-results/graphics-presets';
+const out = process.argv.find(arg => arg.startsWith('--out='))?.slice(6) || 'test-results/graphics-presets';
 await mkdir(out + '/presets', { recursive: true });
 const tiers = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const only = process.argv.find(a => a.startsWith('--only='))?.slice(7).split(',');
@@ -41,7 +41,7 @@ if (process.argv.includes('--encode')) {
       // Metres for the place, quaternion parts for the view.
       const off = (key, most) => frame[key].some((v, i) => Math.abs(v - baseline[key][i]) > most);
       if (off('position', .02) || off('facing', 1e-5) || off('sun', 1e-5) || !frame.settled ||
-          frame.dpr !== 1 || frame.quality !== tier || frame.stage !== 0) throw Error('Unmatched capture: ' + file);
+          Math.abs(frame.dpr - presetRenderScale({ fsr: 'auto' }, QUALITY_PROFILES[tier])) > 0.001 || frame.quality !== tier || frame.stage !== 0) throw Error('Unmatched capture: ' + file);
       execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', out + '/' + file + '.png', '-vf', 'scale=1600:900:flags=lanczos',
         '-quality', '80', '-frames:v', '1', out + '/presets/' + file + '.webp']);
     }
@@ -52,6 +52,7 @@ if (process.argv.includes('--encode')) {
 async function capture(page, pose, tier) {
   await page.evaluate(async ({ dir, forward, metres, above, pitch, hours = 0, sun, side, weather }) => {
     const V = NMS._THREE.Vector3, { planets } = NMS._internals.universe.system, p = planets[0];
+    cancelAnimationFrame(window.presetAnchorFrame);
     const d = new V(...dir).normalize(), f = new V(...forward);
     f.addScaledVector(d, -f.dot(d)).normalize();
     NMS.setBuildBudget(50);
@@ -86,6 +87,19 @@ async function capture(page, pose, tier) {
     }
     NMS.setTimeFrozen(true);
     NMS.shipVisible(false);
+    const { nav, walkCtl } = NMS._internals;
+    const anchor = metres ? d.clone().multiplyScalar(p.R + ground + metres) : walkCtl.posLocal.clone();
+    const facing = p.frameOrientation.clone().invert().multiply(nav.quat);
+    window.presetAnchor = anchor.toArray();
+    // A frozen clock can move the reference body between placing the camera and its next frame.
+    const hold = () => {
+      if (!metres) walkCtl.posLocal.copy(anchor);
+      p.localPositionToWorld(anchor, nav.pos);
+      nav.vel.set(0, 0, 0);
+      if (metres) nav.quat.copy(p.frameOrientation).multiply(facing);
+      window.presetAnchorFrame = requestAnimationFrame(hold);
+    };
+    hold();
   }, pose);
   await page.waitForTimeout(400);
   // Everything built, the clouds of this hour worked out, and nothing asked of the shader
@@ -104,8 +118,9 @@ async function capture(page, pose, tier) {
     const s = NMS.stats(), { nav, camera, universe } = NMS._internals, p = universe.system.planets[0];
     return { quality: s.quality, stage: s.adaptiveStage, dpr: s.dpr,
       position: p.worldPositionToLocal(nav.pos, new NMS._THREE.Vector3()).toArray(),
-      facing: camera.quaternion.toArray(), sun: p.sunDirLocal.toArray(), gpu: s.gpu };
+      anchor: window.presetAnchor, facing: camera.quaternion.toArray(), sun: p.sunDirLocal.toArray(), gpu: s.gpu };
   });
+  if (result.position.some((value, i) => Math.abs(value - result.anchor[i]) > 0.02)) throw Error('Camera moved at ' + pose.id);
   if (result.quality !== tier || result.stage !== 0) throw Error(JSON.stringify(result));
   const file = out + '/' + pose.id + '-' + tier;
   await writeFile(file + '.json', JSON.stringify({ ...result, settled }));
@@ -124,7 +139,7 @@ try {
       if (/GPUValidationError|Error while parsing WGSL|GPUPipelineError/i.test(m.text())) errors.push(m.text());
     });
     await page.addInitScript(([key, data]) => localStorage.setItem(key, JSON.stringify(data)),
-      [GRAPHICS_SETTINGS_KEY, sanitizeGraphicsSettings({ quality: tier, fsr: 'native', adaptive: 'off' })]);
+      [GRAPHICS_SETTINGS_KEY, sanitizeGraphicsSettings({ quality: tier, fsr: 'auto', adaptive: 'off' })]);
     await page.addInitScript(() => {
       window.compiling = 0;
       for (const kind of ['createRenderPipelineAsync', 'createComputePipelineAsync']) {
@@ -136,7 +151,7 @@ try {
       }
     });
     // Drifting seeds come and go right in front of the lens: leave them out.
-    await page.goto('http://127.0.0.1:' + port + '/?renderer=webgpu&freeze=1&time=0&nohero=1&life=gull,eagle,mallard,goose,insects,leaves,sky');
+    await page.goto('http://127.0.0.1:' + port + '/?renderer=webgpu&freeze=1&time=0&nolock=1&nohero=1&life=gull,eagle,mallard,goose,insects,leaves,sky');
     await page.waitForFunction(() => window.NMS?.booted && NMS.startupGates().systemBuilt && NMS.frame() > 10, null, { timeout: 300000 });
     await page.addStyleTag({ content: 'body > *:not(#app){visibility:hidden!important}' });
     await page.evaluate(() => {

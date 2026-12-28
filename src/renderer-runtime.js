@@ -3,10 +3,11 @@ import { rendererAdapterLabel } from './renderer-policy.js';
 // three asks for the features it knows of. Plants are drawn from voxels with one more
 // (src/webgpu/world/voxel-trees.js), and on a large screen from a buffer over the usual limit.
 const VOXEL_FEATURE = 'atomic-vec2u-min-max';
-async function withVoxelDevice(init) {
+async function withVoxelDevice(init, selected) {
   const { prototype } = globalThis.GPUAdapter ?? {}, ask = prototype?.requestDevice;
   if (!ask) return init();
   prototype.requestDevice = function requestDevice(descriptor = {}) {
+    selected(this);
     const requiredFeatures = [...descriptor.requiredFeatures ?? []], requiredLimits = { ...descriptor.requiredLimits };
     if (this.features.has(VOXEL_FEATURE)) requiredFeatures.push(VOXEL_FEATURE);
     for (const name of ['maxBufferSize', 'maxStorageBufferBindingSize']) requiredLimits[name] ??= Math.min(this.limits[name], 2 ** 28);
@@ -38,13 +39,14 @@ export async function createGameRenderer(policy, options = {}) {
       reversedDepthBuffer: true,
     });
     // A graphics process that hangs never answers at all.
-    let timer;
-    await Promise.race([withVoxelDevice(() => renderer.init()), new Promise((_, fail) => {
+    let timer, selectedAdapter;
+    await Promise.race([withVoxelDevice(() => renderer.init(), adapter => { selectedAdapter = adapter; }), new Promise((_, fail) => {
       timer = setTimeout(() => fail(new Error('the graphics card did not answer for a minute')), 60000);
     })]).finally(() => clearTimeout(timer));
     // three turns to WebGL by itself when there is no adapter.
     if (!renderer.backend?.isWebGPUBackend) throw new Error('no WebGPU adapter');
-    const { adapter, device } = renderer.backend;
+    const { device } = renderer.backend;
+    const adapter = renderer.backend.adapter ?? selectedAdapter;
     // Drawn by the processor the game stands still; tests may ask for it by name.
     if ((adapter?.info?.isFallbackAdapter || adapter?.isFallbackAdapter) && policy.requested !== 'webgpu') {
       throw new Error('only a software adapter');
@@ -69,7 +71,7 @@ export async function createGameRenderer(policy, options = {}) {
       renderer,
       backend: 'webgpu',
       adapterInfo: adapter?.info || null,
-      gpuName: rendererAdapterLabel(renderer, adapter?.info),
+      gpuName: rendererAdapterLabel(renderer, adapter?.info, options.powerPreference),
       reason: policy.reason,
     };
   } catch (error) {

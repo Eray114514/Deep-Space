@@ -16,11 +16,11 @@ export function resolveRendererPolicy(params = new URLSearchParams(), gpu = glob
 // ("nvidia blackwell"), which cannot tell an RTX 5080 from a 5050 Laptop, so
 // automatic quality could not be chosen by it. When the description is empty,
 // read the model from a throwaway WebGL context, then release it.
-function probeWebGLAdapterLabel() {
+function probeWebGLAdapterLabel(powerPreference = 'high-performance') {
   if (typeof document === 'undefined') return '';
   let gl = null;
   try {
-    gl = document.createElement('canvas').getContext('webgl2', { powerPreference: 'high-performance' });
+    gl = document.createElement('canvas').getContext('webgl2', { powerPreference });
     return gl ? webglAdapterLabel(gl) : '';
   } catch {
     return '';
@@ -29,11 +29,16 @@ function probeWebGLAdapterLabel() {
   }
 }
 
-export function rendererAdapterLabel(renderer, adapterInfo = null) {
+export function rendererAdapterLabel(renderer, adapterInfo = null, powerPreference) {
   const info = adapterInfo || renderer.backend?.adapter?.info || {};
   const label = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ');
   if (info.description) return label;
-  return probeWebGLAdapterLabel() || label || 'WebGPU adapter';
+  const model = probeWebGLAdapterLabel(powerPreference);
+  // A hybrid machine can give the diagnostic canvas another adapter.
+  const vendors = [/intel/i, /nvidia/i, /amd|radeon|ati technologies/i, /apple/i];
+  const vendor = vendors.find(pattern => pattern.test(info.vendor ?? ''));
+  if (model && (!vendor || vendor.test(model))) return model;
+  return label || 'WebGPU adapter';
 }
 
 function webglAdapterLabel(gl) {

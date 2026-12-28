@@ -1,3 +1,4 @@
+import { materialBudget } from './material-budget.js';
 // The water that somebody moves: a leg, a wheel, a hull.
 //
 // Two square windows of water go along with whoever is in it, a fine one for limbs
@@ -237,6 +238,12 @@ export class WaterRipples {
     if (!this.pipes) return false;
     if (!this.pools) this.pools = [new Pool(this, 0), new Pool(this, 1)];
     const pool = this.pools[index], { data: f, words: w, size } = pool, count = Math.min(bodies.length, MOST_BODIES);
+    if (materialBudget.compactWater && !pool.fresh) {
+      pool.heldTime = (pool.heldTime || 0) + dt;
+      if (pool.heldTime < 1 / 24) return pool.live;
+      dt = pool.heldTime;
+    }
+    pool.heldTime = 0;
     f.set([wrap(middle[0], size), wrap(middle[1], size), flow[0], flow[1], size, size / N, Math.min(dt, .05), time % 512,
       gravity, Math.max(.05, depth), sinks ?? (index ? 1.6 : .34), Math.exp(-dt / (keep ?? (index ? 5 : 2.2))), 0, 0, index ? 2.2 : 5, damp ?? (index ? .05 : .16), 0, 0, 0, 0, 0, 0, 0, 0]);
     w[12] = count; w[13] = pool.fresh > 0 ? 1 : 0;

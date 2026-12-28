@@ -150,3 +150,14 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('PASS: GPU tier classification matches expected performance bands');
+
+// The measured budget is a ceiling for known GPUs. Manual choices still win.
+assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 5080 Laptop GPU', { deviceMemory: 4 }), 'high');
+assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 5080 Laptop GPU', { measured: 'balanced' }), 'balanced');
+assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 4060 Laptop GPU', { measured: 'ultra' }), 'balanced');
+assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 3060 Laptop GPU'), 'balanced');
+assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 5070 Laptop GPU'), 'balanced');
+assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 5070'), 'ultra');
+assert.equal(chooseAutomaticQuality('Intel Iris Xe Graphics', { deviceMemory: 4 }), 'performance');
+assert.equal(chooseAutomaticQuality('Unknown GPU', { measured: 'performance' }), 'performance');
+assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 5080 or similar', { measured: 'high' }), 'high');

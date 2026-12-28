@@ -1,3 +1,5 @@
+import { materialBudget } from '../webgpu/world/material-budget.js';
+import { compactPortFinish } from './finish-compact-wgsl.js';
 import * as THREE from 'three';
 import { windowTexture } from './surfaces.js';
 import { envelope, envelopeTextures, panelVertex } from './envelope.js';
@@ -542,7 +544,7 @@ const shadowFilter = /* glsl */`
 `;
 
 const mathWGSL = code => code.replace(/\b(float|vec[234]) (\w+) =/g,'var $2 =').replace(/\b(vec[234])\(/g,'$1f(');
-const wgsl = /* wgsl */`
+const finishBindings = /* wgsl */`
 struct Finish {
   ${layout.map(([key,t]) => key+': '+t+',').join('\n  ')}
 }
@@ -560,35 +562,8 @@ struct Finish {
 @group(2) @binding(10) var shadeSampler: sampler;
 @group(2) @binding(11) var freightShade: texture_2d<f32>;
 @group(2) @binding(13) var enamelTex: texture_2d<f32>;
-fn rolled(st:vec2f) -> vec3f { return textureSample(enamelTex,hullSampler,st).rgb; }
-fn cargoShadow(st:vec2f) -> f32 { return textureSampleLevel(freightShade,shadeSampler,st,0.0).r; }
-fn pad(st:vec2f,lod:f32) -> vec3f { return textureSampleLevel(shadeTex,shadeSampler,st,lod).rgb; }
-fn grain(st:vec2f) -> vec3f { return textureSample(finishTex,finishSampler,st).rgb; }
-fn satin(st:vec2f,lod:f32) -> vec3f { return textureSampleLevel(finishTex,finishSampler,st,lod).rgb; }
-fn sunlight(uv: vec2f,edge: f32,res: f32,z: f32) -> f32 {
-  let pixel = vec2i(uv*res);
-  if (edge < 0.5) { return step(z,textureLoad(nearSun,pixel,0)); }
-  if (edge < 1.5) { return step(z,textureLoad(midSun,pixel,0)); }
-  return step(z,textureLoad(farSun,pixel,0));
-}
-fn sunDepth(uv: vec2f,edge: f32) -> f32 {
-  if (edge < 1.5) { return textureLoad(midSun,vec2i(clamp(uv,vec2f(0.0),vec2f(.99999))*U.midTile.w),0); }
-  return textureLoad(farSun,vec2i(clamp(uv,vec2f(0.0),vec2f(.99999))*U.farTile.w),0);
-}
-fn wideSun(lightPos: vec3f,lightNorm: vec3f,level: f32) -> vec2f {
-  let midTile = U.midTile;
-  let farTile = U.farTile;
-  ${mathWGSL(wideSun)}
-}
-fn filterSun(lightPos: vec3f,lightNorm: vec3f,level: f32,softness: f32) -> f32 {
-  let nearTile = U.nearTile;
-  let midTile = U.midTile;
-  let farTile = U.farTile;
-  ${mathWGSL(sampleTile)}
-}
-fn floorPlan(uv: vec2f) -> vec4f { return textureSample(hull,hullSampler,uv); }
-fn roomsAt(uv:vec2f,lod:f32) -> f32 { return textureSampleLevel(hull,hullSampler,uv,lod).a; }
-fn lettering(uv: vec2f) -> vec4f { return textureSample(signs,signsSampler,uv); }
+`;
+const finishVertex = /* wgsl */`
 struct Out {
   @builtin(position) position: vec4f,
   @location(0) eye: vec3f,
@@ -642,6 +617,40 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   out.coverage *= mt.w;
   return out;
 }
+`;
+
+const wgsl = /* wgsl */`
+${finishBindings}
+fn rolled(st:vec2f) -> vec3f { return textureSample(enamelTex,hullSampler,st).rgb; }
+fn cargoShadow(st:vec2f) -> f32 { return textureSampleLevel(freightShade,shadeSampler,st,0.0).r; }
+fn pad(st:vec2f,lod:f32) -> vec3f { return textureSampleLevel(shadeTex,shadeSampler,st,lod).rgb; }
+fn grain(st:vec2f) -> vec3f { return textureSample(finishTex,finishSampler,st).rgb; }
+fn satin(st:vec2f,lod:f32) -> vec3f { return textureSampleLevel(finishTex,finishSampler,st,lod).rgb; }
+fn sunlight(uv: vec2f,edge: f32,res: f32,z: f32) -> f32 {
+  let pixel = vec2i(uv*res);
+  if (edge < 0.5) { return step(z,textureLoad(nearSun,pixel,0)); }
+  if (edge < 1.5) { return step(z,textureLoad(midSun,pixel,0)); }
+  return step(z,textureLoad(farSun,pixel,0));
+}
+fn sunDepth(uv: vec2f,edge: f32) -> f32 {
+  if (edge < 1.5) { return textureLoad(midSun,vec2i(clamp(uv,vec2f(0.0),vec2f(.99999))*U.midTile.w),0); }
+  return textureLoad(farSun,vec2i(clamp(uv,vec2f(0.0),vec2f(.99999))*U.farTile.w),0);
+}
+fn wideSun(lightPos: vec3f,lightNorm: vec3f,level: f32) -> vec2f {
+  let midTile = U.midTile;
+  let farTile = U.farTile;
+  ${mathWGSL(wideSun)}
+}
+fn filterSun(lightPos: vec3f,lightNorm: vec3f,level: f32,softness: f32) -> f32 {
+  let nearTile = U.nearTile;
+  let midTile = U.midTile;
+  let farTile = U.farTile;
+  ${mathWGSL(sampleTile)}
+}
+fn floorPlan(uv: vec2f) -> vec4f { return textureSample(hull,hullSampler,uv); }
+fn roomsAt(uv:vec2f,lod:f32) -> f32 { return textureSampleLevel(hull,hullSampler,uv,lod).a; }
+fn lettering(uv: vec2f) -> vec4f { return textureSample(signs,signsSampler,uv); }
+${finishVertex}
 @fragment fn fs(i: Out) -> @location(0) vec4f {
   let eye = i.eye;
   let norm = i.norm;
@@ -678,9 +687,13 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   return vec4f(radiance,i.coverage);
 }`;
 
+const compactFinish = finishBindings + finishVertex + compactPortFinish(LIT_TWICE);
+
 const port = worldMaterialPort((material) => {
   material.userData.wgslWorld = {
-    code: wgsl, layout, uniforms: material.uniforms, instanceVertex:'district',
+    get version() { return Number(materialBudget.compact); },
+    get code() { return materialBudget.compact ? compactFinish : wgsl; },
+    layout, uniforms: material.uniforms, instanceVertex:'district',
     attributes: [['position'],['normal'],['uv'],['aCoat'],['aAxis','vec4f']],
     textures: [{binding: 1, uniform: 'hull', sampler: {binding: 2}},
       {binding: 3, uniform: 'signs', sampler: {binding: 4}},

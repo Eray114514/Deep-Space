@@ -531,7 +531,8 @@ export class RockField {
       if (tier.cell < 100 && alt > 1800) return [];
       // On a cold arrival keep the nearest cells available immediately
       // while the module and terrain snapshot are still loading.
-      const cells = tier.queue.splice(tier.cells.size ? 0 : 4, tier.batch);
+      const compact = this.reach <= 0.65;
+      const cells = tier.queue.splice(compact || tier.cells.size ? 0 : 4, compact ? 1 : tier.batch);
       for (const cell of cells) tier.pending.set(cell.key, cell);
       return cells;
     });
@@ -556,7 +557,17 @@ export class RockField {
           // leave their dependent debris behind.
           const cover = { planet: this.planet, radius: tier.cell, origin: _centre.fromArray(origin), revision: 0 };
           fieldFootprints(cover);
-          if (cover.boxCount) {
+          if (this.reach <= 0.65 && this.worker) {
+            // Resubmit only if the exclusion boxes changed while the worker was sampling.
+            const boxes = cover.boxData?.subarray(0, cover.boxCount * 12);
+            const old = job.exclusion?.boxes;
+            if ((old?.length ?? 0) !== (boxes?.length ?? 0) || boxes?.some((v, k) => v !== old?.[k])) {
+              job.exclusion = boxes?.length ? { origin, boxes: boxes.slice() } : null;
+              tier.pending.delete(key);
+              tier.queue.unshift(job);
+              continue;
+            }
+          } else if (cover.boxCount) {
             tier.local.push(job);
             continue;
           }
@@ -688,7 +699,7 @@ export class RockField {
 
   layShingle(planet, camLocal, alt) {
     if (this.shingle && this.shingle.planet !== planet) { this.shingle.dispose(); this.shingle = null; }
-    if (!planet?.landform || alt > 90) { this.shingle?.hide(); return; }
+    if (this.reach <= 0.65 || !planet?.landform || alt > 90) { this.shingle?.hide(); return; }
     if (!shingle && webgpuPort('world-renderer')) askShingle();
     if (!this.shingle && shingle?.ShingleStones?.suits(planet)) this.shingle = new shingle.ShingleStones(planet);
     this.shingle?.update(camLocal, alt);
@@ -733,7 +744,8 @@ export class RockField {
     // A long near queue must not starve crags and ground litter.
     let built = 0, empty = 0;
     const order = planet.type === 'barren' ? BARREN_ORDER : BUILD_ORDER;
-    while (empty < order.length && (!built || performance.now() - start < budgetMs)) {
+    const backgroundPlacement = this.reach <= 0.65 && this.worker;
+    while (!backgroundPlacement && empty < order.length && (!built || performance.now() - start < budgetMs)) {
       const tier = this.tiers[order[this.buildTurn]];
       this.buildTurn = (this.buildTurn + 1) % order.length;
       if ((!tier.queue.length && !tier.local.length) || (tier.cell < 100 && alt > 1800)) { empty++; continue; }
