@@ -41,7 +41,7 @@ const ICES = {
   ranges: { form: { activity: 0.35, cover: 0.4, age: 0.12, plains: 0, craters: 0, chains: 7, tongues: 0.55, rifts: 2, caps: 0.42, drifts: 2.2, stain: 0.12, peaks: 2900 }, dust: 0.5, fallow: 0.95, slab: 0.5,
     look: { ground: '#b4bcc2', rock: '#494642', first: '#7d6748', second: '#4f86a6' } },
   // a shell worked by tides: cream, crossed by rust-coloured lines
-  lines: { form: { activity: 1, cover: 1, age: 0.08, arcs: 420, dusk: 0.75, craters: 0, drifts: 0.9 }, dust: 0.3, fallow: 0.9, slab: 0.4,
+  lines: { form: { activity: 1, cover: 1, age: 0.08, arcs: 380, dusk: 0.75, craters: 0, drifts: 0.9 }, dust: 0.3, fallow: 0.9, slab: 0.4,
     look: { ground: '#b0bac1', rock: '#8fa0a8', first: '#743614', second: '#6f97ab' } },
   // old dark country cut into blocks by lanes of bright grooves, and frost at the poles
   grooves: { form: { activity: 0.7, cover: 1, age: 0.6, order: 0.85, chaos: 0, plains: 0, lanes: true, renewed: 0.6, frost: 1, rifts: 1, riftDeep: 2200, drifts: 0.7 }, dust: 0.85, fallow: 0.8, slab: 0.3,

@@ -13,7 +13,7 @@ import { TerrainSimplex } from '../terrain-noise.js';
 import { makeRng } from '../rng.js';
 
 // What a ridge or a raft of broken shell adds to a strip's record.
-const CUTS = OWN, HIGH = OWN + 1, STAIN = OWN + 2, REACHED = OWN + 3, CELL = OWN + 4, STRIDE = OWN + 5;
+const CUTS = OWN, HIGH = OWN + 1, STAIN = OWN + 2, REACHED = OWN + 3, CELL = OWN + 4, SWAY = OWN + 5, CUSP = OWN + 6, STRIDE = OWN + 7;
 const TOP = 9, FALL = 10, MARK = 11, HORN = 12;    // and what a summit's record holds after its frame
 const DEEP = 300, SPUR = 0.33, DRAWN = 0.72;      // how far rock is followed below the ice, metres; how much gentler spurs are than gullies; how drawn out summits are
 const BRIGHT = 1.35;                              // of ice thrown out by a young crater, against what lies round it
@@ -72,7 +72,7 @@ export class Ice {
     this.chains = new Float64Array(o.chains * STRIDE); for (let w = 0; w < this.chains.length; w += STRIDE) this.chain(this.chains, w, place3(rng, 0.8), rng);
     this.rifts = new Float64Array(o.rifts * STRIDE); for (let w = 0; w < this.rifts.length; w += STRIDE) this.rift(this.rifts, w, place3(rng, 0.7), rng);
     this.torn = new Float64Array(o.stripes * STRIDE); for (let w = 0, i = 0; w < this.torn.length; w += STRIDE, i++) this.stripe(this.torn, w, i, rng);
-    this.wasX = this.wasY = this.wasZ = NaN; this.shore = 9; this.lift = 0; this.pale = 0; this.debris = 0; this.hue = 0;
+    this.wasX = this.wasY = this.wasZ = NaN; this.shore = 9; this.lift = 0; this.veil = 1; this.pale = 0; this.debris = 0; this.hue = 0;
     this.edge = this.quantile((x, y, z) => this.renewal(x, y, z), 1 - o.renewed);
     this.scars = o.craters > 0 ?
       createCraters({ seed: seed + ':ice', R, gravity, keen: o.keen ?? 1, density: Math.min(1, o.craters), basins: o.craters > 0.6 ? 0.5 : 0, mare: 0, depth: 0.55, swell: 0, hills: 0,
@@ -305,7 +305,7 @@ export class Ice {
     this.lie(a, w, p, unit(h2, 20), thin ? 0.4 * o.order : o.order);
     let half, cuts, high;
     if (thin && (cell || kind < 0.94)) { // a pair of crests
-      half = cell ? Math.min(long * (0.005 + 0.016 * r * r), (500 + 700 * r) / R) : (1100 + 3400 * r * r * r) / R; cuts = unit(m, 6) < o.cracks ? 0 : 1; high = 0.2 * half * R;
+      half = cell ? Math.min(long * (0.005 + 0.016 * r * r), (500 + 700 * r) / R) : (1300 + 4200 * r * r) / R; cuts = unit(m, 6) < o.cracks ? 0 : 1; high = 0.2 * half * R;
     } else if (thin || kind < 0.25) { // a band, pulled open and filled
       half = cell ? long * (0.03 + 0.07 * r * r) : (3500 + 4500 * r) / R; cuts = 5 + Math.floor(5 * unit(m, 10)); high = 0.02 * half * R;
     } else { // grooves side by side
@@ -314,9 +314,15 @@ export class Ice {
     // small ones do not last: those there are came late
     a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = long; a[w + HALF] = half; a[w + BEND] = (unit(m, 20) - 0.5) * (cell ? 0.55 / long : 1.7); a[w + KEY] = m >>> 1;
     a[w + AGE] = 0.02 + (cell ? 0.98 * clamp((cell * R / 150000) ** 0.3, 0.12, 1) : 0.35) * unit(h3); a[w + CUTS] = cuts; a[w + HIGH] = this.tall * (1 - Math.exp(-high / this.tall));
-    a[w + CELL] = cell; a[w + STAIN] = o.stain * (cuts < 2 ? 0.9 : thin || kind < 0.25 ? 0.42 : unit(m, 12) < 0.3 ? 0.55 - 0.4 * o.dusk : 0.12) * (1 - 0.65 * a[w + AGE]) * smooth(25, 600, half * R);
-    if (!cell) a[w + STAIN] = o.stain * (0.75 + 0.25 * unit(m, 12)) * (cuts < 2 ? 1 : 0.55);
-    a[w + REACHED] = cuts > 1 ? 1.35 : cell ? 3.4 : 4 + 4 * unit(m, 14) ** 2; a[w + RANK] = this.pile.rankOf(half); a[w + EDGE] = Math.max(cell ? 0 : 0.028, half * (a[w + REACHED] + 1.2));
+    a[w + CELL] = cell; a[w + STAIN] = o.stain * (cuts < 2 ? 0.12 + 0.72 * unit(m, 13) ** 2 : thin || kind < 0.25 ? 0.42 : unit(m, 12) < 0.3 ? 0.55 - 0.4 * o.dusk : 0.12) * (1 - 0.65 * a[w + AGE]) * smooth(25, 600, half * R);
+    a[w + REACHED] = cuts > 1 ? 1.35 : cell ? 3.4 : 4 + 4 * unit(m, 14) ** 2; a[w + RANK] = this.pile.rankOf(half); a[w + SWAY] = a[w + CUSP] = 0;
+    // A few of the great ones are plain to see and most are faint. None runs straight: the shell gave way
+    // where it was weakest, and some opened a little with every tide, in a chain of arcs
+    if (!cell) {
+      const e = hash3(m, 29, 5); a[w + STAIN] = o.stain * (0.30 + 0.70 * unit(e, 0) ** 1.4) * (cuts < 2 ? 1 : 0.5);
+      a[w + SWAY] = long * (0.012 + 0.030 * unit(e, 10)); if (cuts < 2 && unit(e, 20) < 0.22) { a[w + CUSP] = 0.045 + 0.060 * unit(m, 24); a[w + STAIN] *= 0.6; }
+    }
+    a[w + EDGE] = half * (a[w + REACHED] + 1.2) + 1.35 * a[w + SWAY] + 0.17 * a[w + CUSP];
     return Math.min(REACH * cell, long + 0.3 * half);
   }
 
@@ -347,15 +353,21 @@ export class Ice {
   cross(a, w, colour) {
     // a stain shows from farther off than its ridge, and the longest from
     // farther still: drawn as wide as can be seen, and as much fainter
-    const half = a[w + HALF], cuts = a[w + CUTS], see = Q[SEE], seen = Q[SHARE] * admit(0.8 / half, see), reach = half * a[w + REACHED], far = !a[w + CELL] && cuts < 2 ? Math.min(1, reach * see / 1.3) : 1,
+    const half = a[w + HALF], cuts = a[w + CUTS], see = Q[SEE], seen = Q[SHARE] * admit((a[w + CELL] ? 0.8 : 2.2) / half, see), reach = half * a[w + REACHED], far = !a[w + CELL] && cuts < 2 ? Math.min(1, reach * see / 1.3) : 1,
       dyed = colour && cuts < 2 ? Q[SHARE] * (a[w + CELL] ? admit(2.4 / reach, see) : far) : seen;
     if (!seen && !dyed) return;
-    const u = Q[U], s = u / a[w + LONG]; let v = Q[V]; if (!colour && cuts < 2 && Math.abs(v) > 3.06 * half) return;    // beyond its sag there is only its stain
+    const u = Q[U], s = u / a[w + LONG]; let v = Q[V], broad = 1, told = 1; if (!a[w + CELL]) {
+      const k = a[w + KEY], c = a[w + CUSP]; v += a[w + SWAY] * (0.9 * grain(s * 1.6, 11.5, k) + 0.34 * grain(s * 4.7, 12.5, k) + 0.12 * grain(s * 13, 13.5, k));
+      if (c > 0) { const t = u / c + 1.1 * grain(u / c * 0.31, 14.5, k), f = t - Math.floor(t); v += c * (f * (1 - f) - 0.167) * (0.24 + 0.30 * unit(k, 4)) * (1 + 0.8 * grain(Math.floor(t) * 0.37, 19.5, k)); }
+      broad = 1 + 0.55 * grain(s * 7.3, 15.5, k) + 0.3 * grain(s * 23, 16.5, k);
+      if (colour) told = this.veil * mix(0.30, 1, smooth(-0.70, 0.10, grain(s * 3.7, 17.5, k) + 0.5 * grain(s * 11, 18.5, k)));
+    }
+    if (!colour && cuts < 2 && Math.abs(v) > 3.06 * half) return;    // beyond its sag there is only its stain
     const key = a[w + KEY], run = u / half; v += half * (cuts < 2 ? 0.9 * grain(run * 0.11, 0.5, key) + 0.25 * grain(run * 0.45, 2.5, key) : 0.3 * grain(run * 0.35, 0.5, key));
-    const q = v / (half * (a[w + CELL] ? cuts < 2 ? 0.35 + 0.65 * (1 - s * s * s * s) : 0.12 + 0.88 * (1 - Math.abs(s) ** 2.4) : 0.1 + 0.9 * (1 - s * s)));
+    const q = v / (half * (a[w + CELL] ? cuts < 2 ? 0.35 + 0.65 * (1 - s * s * s * s) : 0.12 + 0.88 * (1 - Math.abs(s) ** 2.4) : (0.1 + 0.9 * (1 - s * s)) * broad));
     let b = Math.abs(q); if (b * far >= a[w + REACHED] + (cuts < 2 ? 0 : 0.5) || (!colour && cuts < 2 && b >= 1.9)) return;
     // the sides of a band are ragged where older cracks turned it
-    const torn = cuts < 2 ? 0 : smooth(0.45, 0.75, b); if (torn > 0) { b += torn * 0.5 * grain(run * 1.6, q * 0.9, key + 7); if (b >= a[w + REACHED]) return; }
+    const torn = cuts < 2 ? 0 : smooth(0.45, 0.75, b); if (torn > 0) { b += torn * (0.62 * grain(run * 0.47, q * 0.5, key + 7) + 0.34 * grain(run * 1.7, q * 0.9, key + 8) + 0.18 * admit(9 / half, see) * grain(run * 6.1, q * 2.7, key + 9)); if (b >= a[w + REACHED]) return; }
     const end = 1 - smooth(a[w + CELL] ? 0.72 : 0.5, 1, Math.abs(s)); let high, cut, tint = 0, glass = 0;
     if (cuts < 2) {
       const tall = 0.72 + 0.5 * grain(run * 0.21, 4.5, key), fine = admit(5 / half, see);
@@ -371,8 +383,10 @@ export class Ice {
       if (b > 0.9 && b < 1.9) high -= 0.10 * smooth(0.9, 1.25, b) * (1 - smooth(1.25, 1.9, b)); // the shell sags beside the load
       cut = 1 - smooth(0.9, 1.3, b);
       if (colour) {
-        tint = a[w + STAIN] * (1 - smooth(0.7, a[w + REACHED], b * far)) ** 1.5 * (0.3 + 0.7 * smooth(0.35, 1.1, b)) *
+        tint = a[w + STAIN] * (1 - smooth(a[w + CELL] ? 0.7 : 0, a[w + REACHED], b * far)) ** (a[w + CELL] ? 1.5 : 1.15) * mix(0.95, 0.3 + 0.7 * smooth(0.35, 1.1, b), admit(2.6 / half, see)) *
           clamp(0.8 + (a[w + CELL] ? 0.9 : 0.5) * grain(run * (a[w + CELL] ? 0.05 : 0.012), 8.5, key + 2), a[w + CELL] ? 0.15 : 0.55, 1);
+        // (that of a lesser one runs dry long before its ridge does: cut off with it, it is the dab of a brush)
+        if (a[w + CELL] && tint > 0.004) tint *= 1 - smooth(0.10, 0.92, Math.abs(s) * (1 + 0.45 * Math.min(b * far / a[w + REACHED], 1)) + 0.24 * grain(s * 4.3, 21.5, key) + 0.10 * grain(s * 13, q, key + 22));
         glass = 0.8 * (1 - smooth(0.05, 0.3, b));
       }
     } else {
@@ -380,9 +394,9 @@ export class Ice {
       // (what a lesser one crosses goes under by degrees: cut off square, the rest of it would be a row of boxes)
       // (side by side to their ends: drawn together there they would stand like the ribs of a fan)
       if (fine > 0 && b < 1.02) high = fine * cut * (a[w + CELL] ? (this.grooves(v / half, run, cuts, key, admit(2.4 * cuts / half, see)) + 0.3) * (1 - smooth(0.45, 1, b)) - 0.3 : this.grooves(q, run, cuts, key));
-      if (colour) { tint = a[w + STAIN] * (1 - smooth(0.85, 1.35, b)); glass = 0.25 * cut * (1 - a[w + AGE]); }
+      if (colour) { tint = a[w + STAIN] * (1 - smooth(0.10, 1.35, b)) * (0.25 + 0.75 * smooth(-0.45, 0.45, grain(run * 0.19, q * 0.6, key + 11))); glass = 0.25 * (1 - smooth(0.30, 1.02, b)) * (1 - a[w + AGE]) * (0.3 + 0.7 * smooth(-0.4, 0.4, grain(run * 0.23, q * 0.7, key + 10))); }
     }
-    if (!a[w + CELL] && tint > 0) { const t = tint * end * dyed; this.line = Math.max(this.line, t) + 0.35 * Math.min(this.line, t); tint = 0; }   // the great ones show through whatever crosses them
+    if (!a[w + CELL] && tint > 0) { const t = tint * end * dyed * told; this.line = Math.max(this.line, t) + 0.35 * Math.min(this.line, t); tint = 0; }   // the great ones show through whatever crosses them
     this.put(a[w + RANK], a[w + AGE], cut * end * seen, high * a[w + HIGH] * end * seen, tint * end * dyed, glass * end * seen);
   }
 
@@ -405,7 +419,7 @@ export class Ice {
     if (Math.abs(rim - 0.7) < 0.03 + 0.6 * size / radius) rim += size / radius * (0.75 * admit(8 / size, see) * grain(u * 2.3, v * 2.3, key + 14) * (0.5 + grain(u * 0.7, v * 0.7, key + 17)) + 0.24 * admit(22 / size, see) * grain(u * 9, v * 9, key + 15) + 0.12 * admit(33 / size, see) * grain(u * 33, v * 33, key + 16));
     const on = 1 - smooth(0.68, 0.72, rim); if (on <= 0) return;
     // darkest at its heart: as dark to its very shore, that shore would be a line across the land
-    const dye = colour ? a[w + STAIN] * (1.1 - 0.72 * smooth(0.2, 0.72, rim + 0.22 * grain(u * 0.8, v * 0.8, key + 18))) * on : 0;
+    const dye = colour ? a[w + STAIN] * (0.35 + 0.65 * unit(key, 12)) * (1.1 - 1.04 * smooth(0.08, 0.72, rim + 0.30 * grain(u * 0.8, v * 0.8, key + 18))) * on : 0;
     if (!seen) { this.put(a[w + RANK], a[w + AGE], 0, 0, 0.46 * dye, 0); return; }
     const i0 = Math.floor(u), j0 = Math.floor(v); let first = 1e9, second = 1e9, id = 0, cu = 0, cv = 0;
     for (let j = j0 - 1; j <= j0 + 1; j++) for (let i = i0 - 1; i <= i0 + 1; i++) {
@@ -529,7 +543,7 @@ export class Ice {
     const o = this.options, at = locate(x, y, z, this.at), near = this.near, pile = this.pile, top = pile.top, young = this.youngAt(x, y, z); pile.count = 0; top.fill(0);
     Q[PX] = x; Q[PY] = y; Q[PZ] = z; Q[SEE] = see;
     this.line = 0;
-    if (young > 0) { Q[SHARE] = young; near.find(at); for (let i = 0; i < near.count; i++) this.gather(this.arcs, near.list[near.from + i] * STRIDE, 1, out); }
+    if (young > 0) { Q[SHARE] = young; near.find(at); if (out && near.count > 0) this.veil = mix(0.40, 1, smooth(-0.55, 0.05, this.nB.noise(x * 2.3 + 8, y * 2.3, z * 2.3) + 0.4 * this.nA.noise(x * 7.1, y * 7.1 + 3, z * 7.1))); for (let i = 0; i < near.count; i++) this.gather(this.arcs, near.list[near.from + i] * STRIDE, 1, out); }
     Q[SHARE] = 1;
     for (let l = 0; l < this.beds.length; l++) {
       const bed = this.beds[l]; if (see < 0.8 / (0.24 * bed.cell)) break;
@@ -541,15 +555,15 @@ export class Ice {
     for (let l = 0; l < this.rafts.length; l++) {
       const bed = this.rafts[l]; bed.find(at); for (let i = bed.count, w = bed.from; i > 0; i--, w += STRIDE) this.founder(bed.data, w, out);
     }
-    let stain = 0, blue = 0, wide = 0;                                // a stain is only buried by what is about as wide
+    let stain = 0, blue = 0, wide = 0;                                // a stain is buried by what is wider, and shows through the rest
     for (let i = 0; i < pile.count; i++) {
       const e = pile.order[i]; pile.lay(e);
-      if (out) { stain *= 1 - (pile.rank[e] > wide + 1 ? 0.06 : 0.6) * pile.cut[e]; if (this.tint[e] > stain) { stain = this.tint[e]; wide = pile.rank[e]; } blue = blue * (1 - pile.cut[e]) + this.glass[e]; }
+      if (out) { stain *= 1 - (pile.rank[e] > wide ? 0.05 : pile.rank[e] === wide ? 0.25 : 0.55) * pile.cut[e]; if (this.tint[e] > stain) { stain = this.tint[e]; wide = pile.rank[e]; } blue = blue * (1 - pile.cut[e]) + this.glass[e]; }
     }
     if (out && o.dusk > 0 && young > 0) {
       // where the shell is thin it has been let through in spots, thick on one face of the world and few on the other
-      const { nA, nB, lead } = this, f = 0.55 * (x * lead.x + y * lead.y + z * lead.z) + 0.5 * nA.noise(x * 1.7 + 3, y * 1.7, z * 1.7) + 0.22 * nB.noise(x * 6, y * 6, z * 6), g = 0.42 * nA.noise(x * 26, y * 26, z * 26) + 0.24 * admit(61, see) * nB.noise(x * 61, y * 61, z * 61) + 0.12 * admit(150, see) * nA.noise(x * 150, y * 150, z * 150);
-      stain = Math.max(stain, o.dusk * young * smooth(0.16, 1.0, f + 0.6 * g)); stain = Math.max(stain, 0.34 * o.dusk * young * smooth(-0.3, 0.7, f));
+      const { nA, nB, lead } = this, f = 0.55 * (x * lead.x + y * lead.y + z * lead.z) + 0.5 * nA.noise(x * 1.7 + 3, y * 1.7, z * 1.7) + 0.22 * nB.noise(x * 6, y * 6, z * 6), g = 0.34 * nA.noise(x * 13, y * 13, z * 13) + 0.30 * nB.noise(x * 29, y * 29, z * 29) + 0.24 * admit(64, see) * nA.noise(x * 64, y * 64, z * 64) + 0.18 * admit(140, see) * nB.noise(x * 140, y * 140, z * 140) + 0.12 * admit(310, see) * nA.noise(x * 310, y * 310, z * 310);
+      stain = Math.max(stain, o.dusk * young * (0.30 * smooth(-0.35, 0.75, f + 0.4 * g) + 0.62 * smooth(0.05, 1.05, f + 0.75 * g)));
     }
     stain = Math.max(Math.min(this.line, 1), stain * (1 - 0.5 * this.line));
     const frost = this.R / 150, fine = admit(frost, see);
@@ -594,8 +608,8 @@ export class Ice {
         // Frost whitens the crest of a crater and dust comes to rest in it: of one colour, under a light from the right hand
         // the eye takes it for a blister. Between them the dust lies in tracts some miles across, whose mean stands for them from afar.
         // (only in the small: the great ones, seen from space, would be so many coins with a line round them)
-        const f = this.R / 6500, told = admit(f, see), close = admit(this.R / 2200, see), sunk = close * smooth(3, 26, -dug) * (1 - smooth(90, 320, -dug)), crest = close * smooth(2, 13, dug) * (1 - smooth(60, 240, dug));
-        const tract = told > 0 ? mix(0.3, smooth(-0.12, 0.42, 0.62 * this.nA.noise(x * f, y * f + 9, z * f) + 0.36 * admit(3.7 * f, see) * this.nB.noise(x * f * 3.7, y * f * 3.7, z * f * 3.7)), told) : 0.3;
+        const f = this.R / 6500, told = admit(3 * f, see), close = admit(this.R / 2200, see), sunk = close * smooth(3, 26, -dug) * (1 - smooth(90, 320, -dug)), crest = close * smooth(2, 13, dug) * (1 - smooth(60, 240, dug));
+        const tract = told > 0 ? mix(0.3, smooth(-0.42, 0.62, 0.52 * this.nB.noise(x * f * 0.27 + 4, y * f * 0.27, z * f * 0.27) + 0.30 * this.nA.noise(x * f, y * f + 9, z * f) + 0.32 * admit(11 * f, see) * this.nB.noise(x * f * 3.7, y * f * 3.7, z * f * 3.7) + 0.30 * admit(22 * f, see) * this.nA.noise(x * f * 11, y * f * 11, z * f * 11)), told) : 0.3;
         const thick = (1 - wet) * clamp(0.36 * tract + 0.36 * sunk - 0.3 * crest, 0, 0.6); out.old = Math.max(out.old * (1 - 0.35 * crest), thick) + 0.25 * thick * out.old; out.shade *= 1.05 - 0.17 * tract - 0.07 * sunk + 0.12 * crest * (1 - wet);
       }
       if (this.tongues) { out.rock = Math.max(rock, 0.85 * this.debris); out.blue = clamp(out.blue + 0.7 * this.river * (1 - this.debris)); }
