@@ -67,6 +67,7 @@ import { SCAN_SCALES } from '../../../terrain-detail-frame.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { GRAVEL, PLOT_WGSL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHINGLE_WIDEST, SHINGLE_TILE } from '../../../shingle-bed.js';
 import { SAND_WGSL } from './sand-wgsl.js';
+import { ICE_WGSL } from './ice-wgsl.js';
 import { SNOW_WGSL } from './snow-wgsl.js';
 import { CRUST_WGSL } from './crust-wgsl.js';
 import { SOIL_WGSL } from './soil-wgsl.js';
@@ -671,6 +672,7 @@ ${rainFilmWGSL}
 ${TRACK_WGSL}
 ${TUFT_WGSL}
 ${SAND_WGSL}
+${ICE_WGSL}
 ${SNOW_WGSL}
 ${SOIL_WGSL}
 ${SOD_WGSL}
@@ -3405,13 +3407,16 @@ override distantLand: bool = false;
     climb = lean / steep * (0.65 * exp(-max(0.004 - brink, 0.0) / (0.012 * steep)) * (1.0 - smoothstep(0.004, 0.016, size))) * (1.0 - 0.85 * gMarsh);
   }
   if (gIce > 0.003) {
-    // Black where it froze still and clear, white where it holds air or has melted once,
-    // and crazed all through.
-    let cloudy = smoothstep(0.30, 0.72, 0.6 * terrainField(plot * 0.62 + 3.0) + 0.4 * terrainField(plot * 2.9 + 17.0)); let close = 1.0 - smoothstep(0.012, 0.07, size);
-    let a = abs(terrainField(plot * 0.27 + 41.0) - 0.5); let b = abs(terrainField(plot * 0.71 + 53.0) - 0.5); let wide = 0.45 * size;
-    let crazed = max(1.0 - smoothstep(0.003, 0.007 + wide, a), 0.7 * (1.0 - smoothstep(0.004, 0.010 + 2.0 * wide, b))) * close;
-    var tone = mix(vec3f(0.070, 0.125, 0.145), vec3f(0.42, 0.52, 0.56), 0.15 + 0.65 * cloudy); tone = mix(tone, vec3f(0.66, 0.74, 0.77), 0.6 * crazed);
-    diffuseColor = vec4f(mix(diffuseColor.rgb, tone, 0.92 * gIce), diffuseColor.a); roughnessFactor = mix(roughnessFactor, 0.13 + 0.26 * cloudy, gIce);
+    // Black where it froze still and clear, white where it holds air or has melted once; and broken all through (ice-wgsl.js)
+    let cloudy = smoothstep(0.52, 0.80, 0.6 * terrainField(plot * 0.62 + 3.0) + 0.4 * terrainField(plot * 2.9 + 17.0));
+    let far_ = length(scanChart); let within = (1.0 - smoothstep(0.012, 0.050, size)) * (1.0 - smoothstep(22.0, 48.0, far_)); var ice = IceInside(0.0, 0.0, 0.0);
+    if (within > 0.0) {
+      let upward = normalize(vLocalPos) * U.uScanFrame; let look = scanChart / max(far_, 1e-3); let bent = (look - upward * dot(look, upward)).xy / 1.31;
+      ice = iceInside(plot, scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy, U.uScanTile[0].xy, bent / sqrt(max(1.0 - dot(bent, bent), 0.05)), size);
+    }
+    var tone = mix(mix(vec3f(0.030, 0.066, 0.078), vec3f(0.006, 0.024, 0.031), within), vec3f(0.42, 0.52, 0.56), 0.015 + 0.72 * cloudy);
+    tone = mix(tone, vec3f(0.55, 0.73, 0.79), within * (1.0 - (1.0 - ice.veil) * (1.0 - ice.gas)) * (1.0 - 0.6 * cloudy)); tone = mix(tone, vec3f(0.74, 0.82, 0.85), 0.85 * within * ice.line);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, tone, smoothstep(0.0, 0.9, gIce)), diffuseColor.a); roughnessFactor = mix(roughnessFactor, 0.11 + 0.28 * cloudy + 0.25 * within * ice.line, gIce);
     let up = normalize(vLocalPos); normal = normalize(mix(normal, normalize((up + U.uScanFrame * vec3f(0.03 * (terrainField(plot * 1.3) - 0.5), 0.03 * (terrainField(plot * 1.3 + 9.0) - 0.5), 0.0)) * U.uTerrainViewToLocal), 0.85 * gIce));
     gSnowSpark *= 1.0 - gIce; gSnowW *= 1.0 - gIce;
   }
