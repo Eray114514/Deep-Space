@@ -3,7 +3,7 @@
 
 import { ShipHUD } from './ship-hud.js';
 import { bindMenuList } from './menu-nav.js';
-import { QUALITY_PROFILES } from './graphics-settings.js';
+import { QUALITY_PROFILES, classifyGpuTier } from './graphics-settings.js';
 import { GraphicsMenu } from './graphics-menu.js';
 import { setRemapSuspended } from './input-remap.js';
 import { decorateStaticKeys, formatPrompt, inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
@@ -595,7 +595,7 @@ export class UI {
     const panel = this.els.graphicsPanel;
     if (!panel) return;
     this._graphicsArgs = [settings, profile, device];
-    this.graphicsMenu.configure(settings, recommendedQuality);
+    this.graphicsMenu.configure(settings, recommendedQuality, classifyGpuTier(gpu) !== 'unknown');
     // "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x…) Direct3D11 …)" → the model.
     const model = /^ANGLE \([^,]+,\s*(.+?)\s*(?:\(0x[0-9a-f]+\)|Direct3D|OpenGL|Vulkan|Metal|,|\))/i.exec(gpu)?.[1];
     this._setText(this.els.graphicsGpu, model || gpu || t('perf.unknownGpu'));
@@ -605,9 +605,7 @@ export class UI {
       const alertSub = document.getElementById('graphics-gpu-alert-sub');
       if (alertSub && lowPowerGpu) {
         delete alertSub.dataset.i18n;
-        alertSub.textContent = settings.quality === 'balanced' || settings.quality === 'high' || settings.quality === 'ultra'
-          ? t('perf.alertAboveAdvice')
-          : t('perf.alertIntegrated');
+        alertSub.textContent = t('perf.alertIntegrated');
       }
     }
   }

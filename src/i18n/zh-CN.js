@@ -201,7 +201,6 @@ export default {
     'perf.hintAboveAdvice': '当前手动画质高于设备建议 · 点击查看启用独显教程',
     'perf.hintLimited': '当前设备图形性能受限 · 点击查看优化教程',
     'perf.unknownGpu': '未能读取设备名称',
-    'perf.alertAboveAdvice': '当前手动画质高于核显建议（推荐“性能”或“自动”）；按教程设为高性能可启用独显。',
     'perf.alertIntegrated': '浏览器当前运行在核显或低性能渲染器上，按教程设为高性能可启用独显。',
     'perf.recommended': '推荐画质 · {tier}',
 
@@ -411,6 +410,11 @@ export default {
     'settings.footerKeys': '↑ ↓  选择　　← →  调整',
     'settings.willRestart': '重启将返回主菜单',
     'settings.noRestart': '无需重新启动',
+    'settings.over.title': '高于这台电脑的推荐画质',
+    'settings.over.unknownTitle': '认不出这台电脑的显卡',
+    'settings.over.preset': '推荐「{advice}」，当前选的是「{tier}」。',
+    'settings.over.details': '有 {n} 项高于推荐的「{advice}」，已标黄。',
+    'settings.over.risk': '可能卡顿、占满内存，甚至让网页崩溃。仍可使用，风险自负。',
     'settings.saveFailed': '无法保存设置，请检查浏览器存储权限',
 
     'compare.label': '画质预设对比',

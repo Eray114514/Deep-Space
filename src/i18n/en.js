@@ -201,7 +201,6 @@ export default {
     'perf.hintAboveAdvice': 'Quality set above what this device suits · Click to enable your dedicated GPU',
     'perf.hintLimited': 'Limited graphics performance · Click for tips',
     'perf.unknownGpu': 'Unknown graphics device',
-    'perf.alertAboveAdvice': 'Quality is above what integrated graphics suits (use Performance or Auto). The guide shows how to switch to your dedicated GPU.',
     'perf.alertIntegrated': 'Your browser is on integrated or low-power graphics. The guide shows how to switch to your dedicated GPU.',
     'perf.recommended': 'Recommended · {tier}',
 
@@ -411,6 +410,11 @@ export default {
     'settings.footerKeys': '↑ ↓  Select      ← →  Adjust',
     'settings.willRestart': 'Restarting returns to the main menu',
     'settings.noRestart': 'No restart needed',
+    'settings.over.title': 'Above the quality advised for this computer',
+    'settings.over.unknownTitle': 'Graphics card not recognised',
+    'settings.over.preset': 'Advised: {advice}. Chosen: {tier}. ',
+    'settings.over.details': 'Marked in yellow: {n} above the advised {advice}. ',
+    'settings.over.risk': 'It may stutter, fill the memory or even crash the page. You can still use it, at your own risk.',
     'settings.saveFailed': 'Couldn’t save settings. Check your browser’s storage permission.',
 
     'compare.label': 'Graphics preset comparison',

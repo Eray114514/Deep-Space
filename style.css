@@ -1182,6 +1182,20 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 }
 .gfx-split:focus-within i::before { background: var(--menu-select); color: var(--menu-select-ink); }
 .gfx-split span:not(:empty) { position: absolute; inset: 0; display: grid; place-items: center; background: #111315; }
+/* Set above what this computer was advised. */
+.gfx-row[data-over] strong { color: var(--menu-warn); }
+.gfx-list .gfx-row[data-over].selected strong { color: #8f4d06; }
+.gfx-row[data-over] strong::before, .gfx-over::before {
+  content: ''; display: inline-block; flex: none; width: 16px; height: 14.4px; margin-right: .5em; vertical-align: -1px; background: currentColor;
+  clip-path: path(evenodd, 'M8 0 16 14.4H0ZM7.1 5h1.8v5H7.1ZM7.1 11h1.8v1.8H7.1Z');
+}
+.gfx-over {
+  flex: none; display: flex; align-items: baseline; margin: 0 0 2vh; padding: .8em 1.1em;
+  color: var(--menu-warn); background: rgba(224, 161, 90, .1); border-left: 3px solid;
+  font: 400 clamp(13px,1vw,17px)/1.5 var(--font-latin); letter-spacing: .035em;
+}
+.gfx-over b { flex: none; margin-right: 1.3em; font-weight: 600; letter-spacing: .06em; }
+.gfx-over span { color: #d6d9da; }
 @media (max-width: 1050px) {
   .gfx-tabs { gap: 1.7vw; }
   .gfx-summary { font-size: 12px; }

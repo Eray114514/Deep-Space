@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { adaptiveFrameBudgetMs, adaptationPlan, FSR_SCALES, initialScaleStage, graphicsRestartNeeded, sanitizeGraphicsSettings,
+import { aboveAdvice, adaptiveFrameBudgetMs, adaptationPlan, FSR_SCALES, initialScaleStage, graphicsRestartNeeded, sanitizeGraphicsSettings,
   GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, chooseAutomaticQuality,
   resolveGraphicsSettings, resolveQualityProfile, resolveIndirectLight, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from '../src/environment-state.js';
@@ -52,6 +52,16 @@ assert.equal(initialScaleStage(automatic, autoProfile, 3840 * 2160), 5);
 assert.equal(initialScaleStage(automatic, resolveQualityProfile({ quality: 'ultra' }), 3840 * 2160), 0);
 assert.equal(initialScaleStage({ ...automatic, fsr: 'native' }, autoProfile, 3840 * 2160), 0);
 assert.equal(initialScaleStage({ ...automatic, adaptive: 'off' }, autoProfile, 3840 * 2160), 0);
+// What the settings page marks as more than this computer was advised.
+const asked = (settings, advised) => aboveAdvice(sanitizeGraphicsSettings(settings), advised);
+assert.deepEqual(asked({}, 'performance'), { preset: false, details: [] }, 'automatic quality is never above its own advice');
+assert.deepEqual(asked({ quality: 'ultra' }, 'ultra'), { preset: false, details: [] });
+assert.deepEqual(asked({ quality: 'performance' }, 'balanced'), { preset: false, details: [] });
+assert.equal(asked({ quality: 'high' }, 'balanced').preset, true);
+assert.deepEqual(asked({ overrides: { trees: 'ultra', clouds: 'performance' } }, 'balanced'), { preset: false, details: ['trees'] });
+assert.equal(asked({ quality: 'ultra', overrides: { grass: 'balanced' } }, 'balanced').details.includes('grass'), false);
+assert.deepEqual(asked({ overrides: { ao: true } }, 'performance').details, ['ao']);
+assert.deepEqual(asked({ quality: 'balanced' }, 'performance').details.slice(-2), ['ao', 'bloom']);
 const manual = sanitizeGraphicsSettings({ quality: 'high' });
 assert.deepEqual(adaptationPlan(manual, true), { scale: true, steps: [1, 0.85, 0.75, 2 / 3], maxStage: 3, allowDprSteps: false });
 assert.equal(adaptationPlan(manual, false).maxStage, 0);

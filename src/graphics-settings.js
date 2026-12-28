@@ -63,6 +63,19 @@ export const DETAIL_GROUPS = ['terrain', 'trees', 'grass', 'shrubs', 'reach', 't
   'clouds', 'shadows', 'shadowRange', 'lighting', 'reflections'];
 export const SWITCHES = ['ao', 'bloom'];
 
+/** What is set above the preset advised for this computer. */
+export function aboveAdvice({ quality, overrides }, advised) {
+  const order = Object.keys(QUALITY_PROFILES), limit = order.indexOf(advised);
+  const base = quality === 'auto' ? advised : quality;
+  const above = (tier) => order.indexOf(tier) > limit;
+  return {
+    preset: above(base),
+    // (only the lowest preset leaves the switches off)
+    details: [...DETAIL_GROUPS.filter((key) => above(overrides[key] ?? base)),
+      ...SWITCHES.filter((key) => limit === 0 && (overrides[key] ?? base !== 'performance'))],
+  };
+}
+
 const RENDERER_VALUES = new Set(['auto', 'webgpu']);
 
 export function resolveIndirectLight(profile, detailStage = 0) {

@@ -1,6 +1,6 @@
 import { GraphicsComparison } from './graphics-comparison.js';
 import {
-  QUALITY_PROFILES, DETAIL_GROUPS, SWITCHES, defaultAdaptation, graphicsRestartNeeded,
+  QUALITY_PROFILES, DETAIL_GROUPS, SWITCHES, aboveAdvice, defaultAdaptation, graphicsRestartNeeded,
   sanitizeGraphicsSettings, needsGraphicsRebuild,
 } from './graphics-settings.js';
 import { gamePrefs } from './game-prefs.js';
@@ -153,6 +153,7 @@ export class GraphicsMenu {
     this.close = close;
     this.list = panel.querySelector('.gfx-list');
     this.note = panel.querySelector('#graphics-settings-note');
+    this.warning = panel.querySelector('.gfx-over');
     this.submit = panel.querySelector('#graphics-settings-apply');
     this.guide = panel.querySelector('.gfx-guide');
     this.capturing = null;
@@ -189,9 +190,11 @@ export class GraphicsMenu {
     });
   }
 
-  configure(settings, recommended) {
+  // `known`: the advice comes from the graphics card and is no mere guess.
+  configure(settings, recommended, known = true) {
     this.saved = sanitizeGraphicsSettings(settings);
     this.recommended = recommended;
+    this.known = known;
   }
 
   // Reopening returns to the page the player last used this session.
@@ -543,8 +546,20 @@ export class GraphicsMenu {
       (needsGraphicsRebuild(key) ? t('settings.tips.restart') : t('settings.tips.immediate'));
   }
 
+  // Said and marked, never forbidden: the player may still take it.
+  warn({ preset, details }) {
+    const shown = GRAPHICS_TABS.has(this.tab) && (preset || details.length > 0);
+    this.warning.classList.toggle('hidden', !shown);
+    if (!shown) return;
+    const words = { advice: QUALITY_PROFILES[this.recommended].label, tier: QUALITY_PROFILES[this.base].label, n: details.length };
+    this.warning.querySelector('b').textContent = t(this.known ? 'settings.over.title' : 'settings.over.unknownTitle');
+    this.warning.querySelector('span').textContent = t(preset ? 'settings.over.preset' : 'settings.over.details', words) + t('settings.over.risk');
+  }
+
   refresh() {
     const d = this.draft;
+    const above = aboveAdvice(d, this.recommended);
+    this.warn(above);
     for (const row of this.list.querySelectorAll('.gfx-row')) {
       const key = row.dataset.setting;
       if (isBind(key)) {
@@ -564,6 +579,7 @@ export class GraphicsMenu {
         || (['fsr', 'sharpness'].includes(key) && d.fsr === 'off');
       row.classList.toggle('unavailable', disabled);
       row.toggleAttribute('data-custom', key in d.overrides);
+      row.toggleAttribute('data-over', key === 'quality' ? above.preset : above.details.includes(key));
       if (row.dataset.kind === 'slider') {
         const input = row.querySelector('input');
         const value = this.sliderValue(key);

@@ -8,7 +8,7 @@ import { installGameShell } from '../src/game-shell.js';
 import { DriveTeller } from '../src/drive-call.js';
 import { FlightCourse } from '../src/flight-guidance.js';
 import { coursePlace, groundPlace, landingPlace, systemPlace, voyagePlace, worldPlace } from '../src/hud-readings.js';
-import { QUALITY_PROFILES, resolveGraphicsSettings } from '../src/graphics-settings.js';
+import { QUALITY_PROFILES, chooseAutomaticQuality, isLowPowerGpu, resolveGraphicsSettings } from '../src/graphics-settings.js';
 import { setInputDevice, setPromptContext } from '../src/key-glyphs.js';
 import { WalkHud } from '../src/walk-hud.js';
 import { CombatHud } from '../src/surface/combat-hud.js';
@@ -215,6 +215,13 @@ function settings(tab) {
   ui.graphicsMenu.selectTab(tab, false);
 }
 
+// More asked of a computer than it was advised.
+function settingsOver(gpu, chosen, tab = 'display') {
+  ui.setGraphicsSettings(chosen, QUALITY_PROFILES.balanced,
+    { gpu, lowPowerGpu: isLowPowerGpu(gpu), recommendedQuality: chooseAutomaticQuality(gpu) });
+  settings(tab);
+}
+
 // The screens that need no game running behind them.
 function starMap(systemView) {
   const star = { id: '0,0,0', pos: new Vector3(3, 0, 0), color: new Color(0xfff2d0) };
@@ -283,6 +290,10 @@ const states = {
   pause,
   'pause-foot': pauseFoot,
   ...Object.fromEntries(tabs.map(tab => ['settings-' + tab, () => settings(tab)])),
+  'settings-over': () => settingsOver('NVIDIA GeForce RTX 3060', { quality: 'ultra' }),
+  'settings-over-details': () => settingsOver('NVIDIA GeForce RTX 3060', { overrides: { trees: 'ultra', grass: 'high' } }, 'flora'),
+  'settings-over-unknown': () => settingsOver('', { quality: 'ultra' }, 'flora'),
+  'settings-over-slow': () => settingsOver('Intel(R) UHD Graphics 620', { quality: 'balanced' }),
   starmap: () => starMap(false),
   'starmap-body': () => starMap(true),
   ...Object.fromEntries(['lens', 'color', 'frame', 'director'].map(tab => ['photo-' + tab, () => photo(tab)])),
