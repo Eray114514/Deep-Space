@@ -35,6 +35,14 @@ PR 里请写清楚玩家能看到什么变化、动了哪些系统、跑了哪�
 3. 把命令打印出的那一行加进 `src/i18n/languages.js`。
 4. 跑 `node tools/i18ncheck.js`，再用 `node tools/ui-shots.js --lang ja` 看版面有没有挤出框。
 
+## 想适配手机和平板
+
+现在不支持，但非常欢迎有人把它做好。几个起点：
+
+- **先放行**：手机会被 `index.html` 里 `mobile-gate` 那一小段脚本拦下，开发时先去掉它。
+- **最难的是内存和性能**：游戏启动要占几个 GB 内存，手机浏览器常常直接把页面刷新掉。先解决这个，再做界面。
+- **触屏操作**：旧的虚拟摇杆和按键已经在提交 `22210500` 里删掉，它没有好好适配过小屏幕，可以参考，不必照搬。
+
 ## 许可
 
 你写的代码，版权仍然是你的。提交 PR 就表示你同意它按项目的[许可](LICENSE)发布：MIT，外加署名要求。
@@ -78,6 +86,14 @@ It only takes translating; no game code changes.
 2. Fill in the empty strings, following the terms in `src/i18n/GLOSSARY.md`. The comment above each entry is the English; keep the `{placeholders}`; whatever stays empty is shown in English.
 3. Add the line the command printed to `src/i18n/languages.js`.
 4. Run `node tools/i18ncheck.js`, then `node tools/ui-shots.js --lang ja` to see that nothing spills out of its box.
+
+### Bringing it to phones and tablets
+
+They aren't supported today, and a good port is very welcome. Where to start:
+
+- **Let them in.** A phone is stopped by the short `mobile-gate` script in `index.html`; take it out while you work.
+- **Memory and speed are the hard part.** The game needs several gigabytes just to boot, and mobile browsers often reload the page instead. Solve that before the interface.
+- **Touch controls.** The old on-screen stick and buttons were removed in commit `22210500`. They never fitted a small screen well, so borrow from them rather than restore them.
 
 ### License
 
