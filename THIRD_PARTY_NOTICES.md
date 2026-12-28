@@ -162,6 +162,20 @@ The MIT License:
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+## Recorded movement
+
+How the explorer walks, runs, goes low and goes backwards
+(`src/surface/explorer/stride-data.js`) is worked out from recordings of people.
+Both were changed: put on another body, averaged into one stride and made to
+repeat.
+
+- Ahead and low: the MotionMatching gem of the
+  [Open 3D Engine](https://github.com/o3de/o3de), (c) Contributors to the Open 3D
+  Engine Project, Apache License 2.0 or MIT; used here under the MIT License above.
+- Backwards: the [100STYLE](https://www.ianxmason.com/100style/) dataset by Ian
+  Mason, under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Typeface
 
 Barlow and Barlow Semi Condensed, (c) 2017 The Barlow Project Authors, under the

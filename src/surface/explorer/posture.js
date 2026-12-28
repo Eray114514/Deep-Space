@@ -55,6 +55,46 @@ export function hangArm(pose, i, { raise = 0, out = .2, bend = .3, inward = .15,
   pose.curl[i] = curl;
 }
 
+/** The turn that is written as an axis times an angle at `list[at]`, so much of it. */
+export function twisted(out, list, at, much = 1) {
+  const x = list[at] * much, y = list[at + 1] * much, z = list[at + 2] * much, angle = Math.hypot(x, y, z), s = angle > 1e-6 ? Math.sin(angle / 2) / angle : .5;
+  return out.set(x * s, y * s, z * s, Math.cos(angle / 2));
+}
+
+/** The frame of a forearm: y back up it, z the way the elbow points. */
+function along(out, dir, bend) {
+  _k1.copy(dir).negate(); _k2.copy(bend).addScaledVector(_k1, -bend.dot(_k1)).normalize();
+  return out.setFromRotationMatrix(_m.makeBasis(_k3.crossVectors(_k1, _k2), _k1, _k2));
+}
+
+/**
+ * An arm as it was recorded (strides.js), `much` of it over the way it is held:
+ * the collar bone's turn, then which way the upper arm and the forearm go, the
+ * elbow points, and the hand's fingers and back are, all on the ribs. It goes
+ * so much further ahead, out, and bent, for a suit is wider than a shirt.
+ */
+export function carriedArm(pose, i, list, { raise = 0, out = 0, bend = 0, curl = .4 }, much) {
+  const s = i ? 1 : -1, had = (v, n) => v.set(list[n], list[n + 1], list[n + 2]).normalize();
+  _q1.setFromAxisAngle(Z, s * out).multiply(_q.setFromAxisAngle(X, raise));
+  had(_u, 3).applyQuaternion(_q1); had(_f, 6).applyQuaternion(_q1); had(_e, 9).applyQuaternion(_q1);
+  // The hand is held on the forearm, and goes where that does
+  _p.crossVectors(_e, _f).normalize();
+  handTurn(_q, had(_g, 12).applyQuaternion(_q1), had(_d, 15).applyQuaternion(_q1));
+  _q2.copy(along(_r, _f, _b.crossVectors(_f, _p))).invert().multiply(_q);
+  // An elbow goes one way only, and in a suit it is never quite straight
+  _h.crossVectors(_u, _p).normalize(); _p.crossVectors(_h, _u).normalize();
+  const now = Math.atan2(_f.dot(_b.crossVectors(_p, _u)), _f.dot(_u)), least = .16 + .08 * Math.exp((Math.min(now, .6) - .16) * -6);
+  _f.applyQuaternion(_q.setFromAxisAngle(_p, Math.min(Math.max(now, least) + bend, 2.35) - now));
+  twisted(_q3, list, 0, .8);
+  _b.subVectors(REST.shoulder, REST.clavicle); _b.x *= s; _c.copy(_b).applyQuaternion(_q3).sub(_b);
+  pose.shrug[i].slerp(_q3, much);
+  pose.wrist[i].lerp(_c.addScaledVector(_u, REST.upper).addScaledVector(_f, REST.fore), much);
+  pose.elbow[i].normalize().lerp(_h, much);
+  pose.palm[i].slerp(along(_r, _f, _b.crossVectors(_f, _p)).multiply(_q2), much);
+  pose.curl[i] = lerp(pose.curl[i], curl, much);
+}
+const _e = new V(), _g = new V(), _h = new V(), _p = new V(), _k1 = new V(), _k2 = new V(), _k3 = new V(), _q1 = new Q(), _q2 = new Q(), _q3 = new Q();
+
 /** Off the ground: gathered on the way up, reaching for it on the way down. */
 export function airborne(pose, { vy, speed, side, time, air, hip }, chest) {
   const push = 1 - smoothstep(air, .08, .30);

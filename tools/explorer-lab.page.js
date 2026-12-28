@@ -344,15 +344,22 @@ window.play = async ({ start = {}, script = [[1, '']], times = [1], shot = {}, v
   for (const t of times) { run(script, t); for (const v of views) out.push(await draw({ ...shot, ...v, view: { ...shot.view, ...v.view } })); }
   return { png: out, bad: [...new Set(bad)], triangles: body.triangles };
 };
+// The least distance between two straight pieces.
+function between(p, p1, q, q1) {
+  const x = new THREE.Vector3(), y = x.clone(), d = x.clone().subVectors(q1, q), l = d.lengthSq(); let best = 9;
+  for (let k = 0; k <= 12; k++) { x.lerpVectors(p, p1, k / 12); const t = Math.max(0, Math.min(1, y.subVectors(x, q).dot(d) / l)); best = Math.min(best, y.copy(q).addScaledVector(d, t).distanceTo(x)); }
+  return best;
+}
 // What pictures do not show: boots that slip while they bear, or go into the
-// ground, knees and elbows bent the wrong way, and joints that jump.
+// ground, legs through each other or in the splits, knees and elbows bent the
+// wrong way, and joints that jump.
 window.audit = ({ start = {}, script = [[1, '']], seconds = 6, after = .5, trace = null }) => {
   begin(start);
   const V3 = THREE.Vector3, bones = body.rig.bones, points = [[0, -.095, .066], [0, -.071, -.125], [0, -.095, -.214]].map((p) => new V3(...p));
   const worst = {}, note = (kind, value, what) => { if (clock > after && value > (worst[kind]?.value ?? 0)) worst[kind] = { value: +value.toFixed(3), at: +clock.toFixed(2), what }; };
   const rows = [];
   const last = [], spin = [], was = [[], []], q = new THREE.Quaternion(), m = new THREE.Matrix4(), a = new V3(), b = new V3(), c = new V3();
-  let head;
+  let head, headV;
   run(script, seconds, () => {
     const g = body.gait, at = body.rig.at;
     for (let i = 0; i < 2; i++) {
@@ -372,11 +379,18 @@ window.audit = ({ start = {}, script = [[1, '']], seconds = 6, after = .5, trace
       a.subVectors(at.hip[i], at.ankle[i]); note('leg m', a.length(), i ? 'right' : 'left');
       if (bears && boot.stood > .05) { a.copy(boot.ankle).sub(body._localPos).applyQuaternion(body.root.quaternion).add(body.root.position); note('ankle off m', a.distanceTo(b.copy(at.ankle[i]).applyMatrix4(body.root.matrixWorld)), i ? 'right' : 'left'); }
     }
+    if (body.wAir < .01 && body.wSlide < .01 && body.wSwim < .01 && body.wSeat <= 0) {
+      const legs = [0, 1].map((i) => [[at.hip[i], at.knee[i], .075], [at.knee[i], at.ankle[i], .062]]);
+      legs[0].forEach(([p0, p1, r], i) => legs[1].forEach(([q0, q1, t], j) => { if (i || j) note('through cm', (r + t - between(p0, p1, q0, q1)) * 100, `${i ? 'shin' : 'thigh'}-${j ? 'shin' : 'thigh'}`); }));
+      a.subVectors(at.ankle[1], at.ankle[0]); note('apart m', a.length(), ''); note('sunk cm', -(body.sink || 0) * 100, '');
+      note('crossed cm', -(a.x * Math.cos(body.facing + g.hipYaw) - a.z * Math.sin(body.facing + g.hipYaw)) * 100, '');
+      for (let i = 0; i < 2; i++) { const o = g.boots[i]; if (o.swing) continue; const off = o.dir - body.facing - g.hipYaw; note('toe in deg', Math.atan2(Math.sin(off), Math.cos(off)) * (i ? 1 : -1) * 57.3, i ? 'right' : 'left'); }
+    }
     bones.forEach((bone, k) => {
       q.setFromRotationMatrix(m.extractRotation(bone.matrixWorld));
       if (last[k]) {
         const d = last[k].clone().invert().multiply(q), turn = 2 * Math.acos(Math.min(1, Math.abs(d.w))) * 60;
-        if (spin[k] !== undefined) note('jerk rad/s', Math.abs(turn - spin[k]), bone.name);
+        if (spin[k] !== undefined) note(k < 4 ? 'trunk jerk' : k < 20 ? 'arm jerk' : 'leg jerk', Math.abs(turn - spin[k]), bone.name);
         note('turn rad/s', turn, bone.name);
         spin[k] = turn;
       }
@@ -392,7 +406,7 @@ window.audit = ({ start = {}, script = [[1, '']], seconds = 6, after = .5, trace
     }
     c.copy(at.head).applyMatrix4(body.root.matrixWorld);
     if (trace && clock >= trace[0] && clock <= trace[1]) { const f = (v) => v.map((n) => n.toFixed(3)).join(' '); rows.push(`${clock.toFixed(3)} head ${c.y.toFixed(3)} hip ${f([body.pose.pelvis.y, body.pose.pelvis.z])} sink ${f([body.sink, body.drop])} w ${f([body.wAir, body.wSlide, body.wCrouch, g.moving, g.run])} ph ${g.phase.toFixed(2)} ` + [0, 1].map((i) => { const o = g.boots[i]; return `| ${o.swing ? 'air' : 'on'} u${o.u.toFixed(2)} at ${f(body.pose.ankle[i].toArray())} foot ${f(body.pose.foot[i].toArray())} toe ${o.toe.toFixed(2)} held ${o.held.toFixed(2)} wrist ${f(body.pose.wrist[i].toArray())} elbow ${f(body.pose.elbow[i].toArray())} at ${f(at.elbow[i].toArray())}`; }).join(' ')); }
-    if (head) note('head m/s up', Math.abs(c.y - head.y) * 60, ''); else head = new V3();
+    if (head) { b.subVectors(c, head).multiplyScalar(60); if (headV) note('head g', b.distanceTo(headV) * 60 / 9.8, ''); (headV ||= new V3()).copy(b); note('head m/s up', Math.abs(b.y), ''); } else head = new V3();
     head.copy(c);
   });
   return { worst, rows };

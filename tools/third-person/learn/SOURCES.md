@@ -1,5 +1,7 @@
 # 动作素材来源
 
+`src/surface/explorer/stride-data.js` 也来自这些录像，署名写在 `THIRD_PARTY_NOTICES.md`。
+
 `takes.bin` 由 `node tools/third-person/learn/build.mjs` 生成，原始文件在 `assets-src/mocap/`（不进仓库）。
 
 | 用途 | 来源 | 许可 |

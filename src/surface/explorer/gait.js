@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { REST } from './rig.js';
+import { Strides } from './strides.js';
 
 // Two boots and the ground. A boot that has come down stays where it is, by
 // heel, flat and ball, until the body has gone far enough past it; then it
 // swings to where the body is going to be. Everything above follows from the
 // feet: where the hips can be, which side they hang to, what the arms answer.
+// How a boot rolls, and how it goes through the air, is as people do it
+// (strides.js).
 //
 // Places are in the walker's own flat frame, which the body moves about in.
 
@@ -17,7 +20,11 @@ const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
 // Of the boot, from the ankle in rest: where it rolls on.
 const HEEL = new V(0, -.095, .066), TIP = new V(0, -.095, -.214), BALL = new V(0, REST.ball.y - REST.ankle.y, REST.ball.z);
 const LEG = (REST.thigh + REST.shin) * .9975;
-const GONE = .72;                 // the body never gets further from a boot that bears it
+const GONE = .72, ASIDE = .55;    // the body never gets further from a boot that bears it, ahead or any other way
+const SPIN = 1.05;                // nor turns further on one step, if it can help it
+const TOED = .62;                 // the hips turn in over a boot that bears by so much and no more
+const GIRTH = .135;               // a boot goes round the other leg, not through it
+const PLACE = .115;               // a boot comes down this far beside the other, and not across it
 
 /** Metres from one footfall to the next at a pace. Footsteps are heard by it too. */
 export function strideAt(speed, crouch) {
@@ -37,11 +44,6 @@ export function curve(rows, t) {
   const u2 = u * u, u3 = u2 * u;
   return (2 * u3 - 3 * u2 + 1) * a[1] + (u3 - 2 * u2 + u) * ma + (3 * u2 - 2 * u3) * b[1] + (u3 - u2) * mb;
 }
-
-// The boot's pitch through a swing, toes up positive, and how high the ankle
-// goes over the line from where it left to where it lands.
-const SWING_PITCH = { walk: [[0, -1.02], [.22, -.92], [.48, -.26], [.74, .16], [1, .31]], run: [[0, -1.12], [.22, -1.62], [.44, -1.30], [.68, -.30], [.86, .10], [1, .07]], back: [[0, .10], [.3, -.15], [.7, -.35], [1, -.42]] };
-const SWING_LIFT = { walk: [[0, 0], [.20, .060], [.50, .040], [.80, .006], [1, 0]], run: [[0, 0], [.22, .25], [.42, .335], [.64, .225], [.84, .075], [1, 0]] };
 
 class Boot {
   constructor(i) {
@@ -68,12 +70,15 @@ class Boot {
     this.stood = 1;           // seconds since it came down
     this.held = 1;            // how surely the leg must reach it
     this.early = false;       // off the ground before the clock's time
+    this.round = 0;           // how far it turns on its way
+    this.past = new V();      // the side it goes by the other leg on
   }
 }
 
 export class Gait {
   constructor() {
     this.boots = [new Boot(0), new Boot(1)];
+    this.stride = new Strides();
     this.reset();
   }
 
@@ -86,12 +91,16 @@ export class Gait {
     this.run = 0;
     this.back = 0;
     this.hipYaw = 0;          // of the hips on the way the body faces
+    this.hipSpin = 0;
     this.heading = 0;         // of the travel on the same
     this.duty = .6;
     this.kneel = 0;
     this.slope = 0;
-    this.shorten = 1;         // of the stride, going down a slope
+    this.shorten = 1;         // of the stride, going down a slope or round
+    this.step = .75;
     this.turn = 0;            // rad/s
+    this.aside = 0;           // how much of the travel is across the hips
+    this.hips = [new V(), new V()]; this.tall = 0;   // where the legs come from, as last told
   }
 
   /** Stand both boots where they belong, at once. */
@@ -137,7 +146,21 @@ export class Gait {
     b.fromDir = b.dir;
     b.fromPitch = b.pitch;
     b.fromTilt.copy(b.tilt);
-    b.stood = 0;
+    b.stood = 0; b.round = 0;
+    b.past.set(0, 0, 0);
+  }
+
+  // The hips come about as they can: no further in over a boot that bears than
+  // a leg turns, the rest when that boot has gone.
+  face(want, pace, yaw, dt) {
+    for (const b of this.boots) {
+      if (b.swing) continue;
+      const on = wrap(b.dir - yaw) * b.side;        // positive: the toes point in at the other
+      want = b.side * Math.max(b.side * want, Math.min(on - TOED, 1.05));
+    }
+    const step = pace * dt;
+    this.hipSpin = (this.hipSpin + (want - this.hipYaw) * pace * step) / ((1 + step) ** 2);
+    this.hipYaw += this.hipSpin * dt;
   }
 
   /**
@@ -166,19 +189,26 @@ export class Gait {
       this.back += ((astern ? 1 : 0) - this.back) * ease(8, dt);
       this.heading = way;
       const meet = astern ? wrap(off + Math.PI) : off;
-      this.hipYaw += (clamp(meet * .40, -.50, .50) - this.hipYaw) * ease(9, dt);
+      this.face(clamp(meet * lerp(.62, .80, this.run), -1.22, 1.22), 15, yaw, dt);
+      this.aside = Math.abs(Math.sin(off - this.hipYaw));
     } else {
       this.back += (0 - this.back) * ease(5, dt);
       // Standing, the hips are between what the feet and the eyes face.
       const feet = (wrap(this.boots[0].dir - yaw) + wrap(this.boots[1].dir - yaw)) / 2;
-      this.hipYaw += (clamp(feet * .72, -.62, .62) - this.hipYaw) * ease(10, dt);
+      this.face(clamp(feet * .72, -.62, .62), 15, yaw, dt);
+      this.aside = 0;
     }
 
     this.rising = clamp(this.slope, 0, .4) * (1 - this.run * .5);
     this.falling = clamp(-this.slope * 2, 0, .8);     // downhill the feet stay low
-    this.shorten = 1 - .38 * this.falling * (1 - .7 * this.run);
-    const step = (stride || strideAt(speed, crouch)) * this.shorten, rate = clamp(speed / (2 * step), .55, 1.75);
-    this.rate = rate;
+    const whole = stride || strideAt(speed, crouch), spun = Math.abs(this.turn) / (2 * SPIN);
+    // Going round, the steps are short and quick, or the legs would wind up;
+    // and shorter astern and sideways than ahead
+    this.shorten = Math.min((1 - .38 * this.falling * (1 - .7 * this.run)) * (1 - .13 * this.back * (1 - crouch)) * (1 - .30 * this.aside * this.run) * lerp(1, .95, smoothstep(speed, 1.4, 2) * (1 - this.run) * (1 - crouch)), speed / (2 * whole * Math.max(.1, spun)));
+    this.shorten = Math.min(1, Math.max(this.shorten, speed / (2 * whole * lerp(1.95, 2.3, this.run)), .36));
+    const step = whole * this.shorten, rate = clamp(speed / (2 * step), .55, 2.3);
+    this.rate = rate; this.step = step;
+    this.stride.set(speed, this.run, crouch, this.back);
     const duty = this.duty = lerp(lerp(.60, .555, clamp(speed / 2.1, 0, 1)), lerp(.36, .275, smoothstep(speed, 3, 5.6)), this.run) + .07 * crouch - .05 * this.falling * (1 - this.run);
     const swingTime = (1 - duty) / rate;
 
@@ -213,26 +243,29 @@ export class Gait {
         b.held = b.swing ? smoothstep(b.u, .86, 1) : 1 - smoothstep(p, duty * .84, duty);
         if (!b.swing) {
           // It leaves by the clock, or before that when the travel has turned
-          // about and the body is as far from it as a stride ever is.
-          const gone = ((root.x - b.at.x) * vel.x + (root.z - b.at.z) * vel.z) / Math.max(speed, .1) / GONE;
+          // about and the body is as far from it as a leg goes that way.
+          const gone = this.gone(b, root, vel);
           b.early = gone > 1 && p < duty;
-          if (b.early || (p >= duty && p < duty + .7 * (1 - duty))) this.lift(b, swingTime, 0);
+          if (b.early || (p >= duty && p < duty + .7 * (1 - duty))) { this.lift(b, swingTime, 0); b.held = 0; }
           else this.roll(b, Math.max(p / duty, gone), dt);
         }
         if (b.swing) {
-          // A swing keeps its own time and eases on to the clock's
+          // A swing keeps its own time and eases on to the clock's; with the
+          // other leg at its end, this one hurries.
           b.early &&= p < duty;
-          b.u = Math.min(1, b.u + dt / swingTime);
-          const want = p >= duty ? (p - duty) / (1 - duty) : b.early ? b.u : b.u > .5 ? 1 : 0;
-          b.u += clamp(want - b.u, -.3, .3) * ease(10, dt);
-          const left = (1 - b.u) * swingTime;
-          this.aim(b, root, vel, yaw, left, duty / rate, crouch);
+          const haste = 1 + 2.5 * (other.swing ? Number(other.early) : smoothstep(this.gone(other, root, vel), .85, 1.15) * Number((this.phase + (1 - i) * .5) % 1 < duty * .8));
+          b.u = Math.min(1, b.u + dt / swingTime * (b.u > .25 ? haste : 1));
+          const want = p >= duty ? (p - duty) / (1 - duty) : b.early || haste > 1.2 ? b.u : b.u > .5 ? 1 : 0;
+          b.u += clamp(want - b.u, haste > 1.2 ? 0 : -.3, .3) * ease(10, dt);
+          const off = this.aim(b, other, root, vel, yaw, (1 - b.u) * swingTime, duty / rate, crouch, dt);
+          // (it does not come down where nobody is going any more)
+          if (off > .16) b.u = Math.min(b.u, .86);
         }
       } else {
         b.held = b.swing ? smoothstep(b.u, .8, 1) : 1;
         if (b.swing) {
           b.u = Math.min(1, b.u + dt / b.time);
-          if (b.u < .75) this.home(b, _root.set(root.x + vel.x * .1, 0, root.z + vel.z * .1), yaw + this.turn * .10, crouch, b.to);
+          if (b.u < .75) this.home(b, _root.set(root.x + vel.x * .1, 0, root.z + vel.z * .1), yaw + clamp(this.turn * (b.time * (1 - b.u) + .08), -.9, .9), crouch, b.to);
         } else {
           this.home(b, root, yaw + this.turn * .16, crouch, _p);
           const far = Math.hypot(_p.x - b.at.x, _p.z - b.at.z), round = Math.abs(wrap(b.toDir - b.dir));
@@ -269,32 +302,60 @@ export class Gait {
     other.u = Math.max(0, (.5 - duty) / (1 - duty));
   }
 
+  /** How near the end of its reach the leg is to a boot that bears: one, and it has to go. */
+  gone(b, root, vel) {
+    const x = root.x - b.at.x, z = root.z - b.at.z, far = Math.hypot(x, z);
+    // (or it is twisted on it as far as a leg goes)
+    const wound = Math.abs(wrap(b.dir + b.side * .1 - this.yaw - this.hipYaw)) / SPIN * smoothstep(b.stood, .05, .12);
+    if (far < .05 || x * vel.x + z * vel.z <= 0) return wound;
+    // over the toes it goes further than round the side
+    const over = clamp((-x * Math.sin(b.dir) - z * Math.cos(b.dir)) / far, 0, 1);
+    return Math.max(wound, far / lerp(ASIDE, GONE, over));
+  }
+
   // A boot on the ground rolls over it as the body goes by.
   roll(b, q, dt) {
-    const { run, back, speed } = this, k = clamp(speed / 1.4, .25, 1);
-    const land = lerp(lerp(.31, .07, run), -.42, back) * k;
-    const leave = lerp(lerp(-1.02, -1.12, run), .10, back) * lerp(.45, 1, k) * (1 - .45 * this.falling * (1 - run));
-    const flat = lerp(lerp(.13, .10, run), .30, back), rise = lerp(lerp(.54 - .35 * this.rising, .36, run), .80, back);
-    const pitch = q > 1 ? 0 : q < flat ? land * (1 - smoothstep(q, 0, flat)) : q > rise ? leave * Math.pow((q - rise) / (1 - rise), 1.45) : 0;
-    b.pitch += (pitch - b.pitch) * ease(45, dt);
+    const { run, speed, stride } = this;
+    // up a slope the heel is up sooner, and down one it stays
+    let pitch = stride.curve('stand', Math.min(1, q * (1 + .35 * this.rising)));
+    pitch *= clamp(speed / Math.min(.85, stride.pace), .25, 1) * (pitch < 0 ? 1 - .45 * this.falling * (1 - run) : 1);
+    // and as the leg runs out behind, the heel comes up to it
+    const h = this.hips[b.side > 0 ? 1 : 0], x = h.x - b.at.x, z = h.z - b.at.z, out = -x * Math.sin(b.dir) - z * Math.cos(b.dir), up = this.tall + h.y - b.at.y;
+    if (this.tall && out > .1) {
+      const off = x * x + z * z - out * out;
+      for (let k = 0, was = 0; k < 12 && pitch > -1.15; k++) {
+        const c = Math.cos(pitch), n = Math.sin(Math.min(0, pitch)), ax = -BALL.z * (1 - c) - .095 * n, ay = .095 * c - -BALL.z * n;
+        const over = Math.sqrt((out - ax) ** 2 + (up - ay) ** 2 + off) - LEG + .004;
+        if (over < 0) { if (k) pitch += .1 * over / (over - was); break; }
+        was = over; pitch -= .1;
+      }
+    }
+    b.pitch += clamp((pitch - b.pitch) * ease(45, dt), -13 * dt, 13 * dt);
     b.toPitch = 0;
   }
 
   // Where a boot in the air will come down: ahead of where the hips will be.
-  aim(b, root, vel, yaw, left, stance, crouch) {
-    const { speed, run, back, heading, hipYaw } = this;
+  // The body goes round as the eyes do, so its way there is an arc.
+  aim(b, other, root, vel, yaw, left, stance, crouch, dt) {
+    const { speed, run, back, hipYaw } = this;
     const reach = speed * stance, down = this.falling * (1 - run) * (1 - back);
     // (downhill it is put out in front, or the one behind is folded under)
     const ahead = Math.min(reach * (1 + .9 * this.rising) * (lerp(lerp(.43, .335, run), .52, Math.max(back, crouch * .4)) + .17 * down), lerp(.385, .34, run) + .36 * this.rising + .09 * down) * lerp(.72, 1, this.moving);
-    const wide = lerp(lerp(.080, .062, run), .115, crouch), hips = yaw + hipYaw + this.turn * left * .8;
-    const cos = Math.cos(hips), sin = Math.sin(hips);
-    _p.set(root.x + vel.x * left - Math.sin(heading) * ahead * (speed > .2 ? 1 : 0) + b.side * wide * cos, 0,
-      root.z + vel.z * left - Math.cos(heading) * ahead * (speed > .2 ? 1 : 0) - b.side * wide * sin);
-    // The last of it is not chased about
-    const chase = b.u < .12 ? 1 : 1 - smoothstep(b.u, .60, .96);
+    const time = left + (speed > .2 ? ahead / speed : 0), w = clamp(this.turn, -7, 7) * Math.min(1, 1.5 / Math.max(.01, Math.abs(this.turn) * time));
+    const s = Math.abs(w) > .01 ? Math.sin(w * time) / w : time, c = Math.abs(w) > .01 ? (1 - Math.cos(w * time)) / w : 0;
+    const wide = lerp(lerp(.080, .062, run), .115, crouch), hips = yaw + hipYaw + w * time, cos = Math.cos(hips), sin = Math.sin(hips);
+    _p.set(root.x + vel.x * s + vel.z * c + b.side * wide * cos, 0, root.z - vel.x * c + vel.z * s - b.side * wide * sin);
+    // Beside the boot that bears, not across it: but going sideways they do cross
+    const by = other.swing ? other.to : other.at, x = _p.x - by.x, z = _p.z - by.z, lat = (x * cos - z * sin) * b.side;
+    const drift = Math.max(0, Math.sin(this.heading - yaw - hipYaw) * b.side) * Math.max(this.step, .8) * smoothstep(speed, .3, 1), need = lerp(PLACE, .09, run) - lat - drift;
+    if (need > 0) { _p.x += b.side * need * cos; _p.z -= b.side * need * sin; }
+    // The last of it is not chased about, unless it is quite another place
+    const off = Math.hypot(_p.x - b.to.x, _p.z - b.to.z), late = smoothstep(off, .08, .30) * ease(16, dt);
+    const chase = b.u < .12 ? 1 : Math.max(1 - smoothstep(b.u, .60, .96), late);
     b.to.lerp(_p, chase);
-    b.toDir += wrap(hips - b.side * lerp(.10, .05, run) - b.toDir) * chase;
-    b.toPitch = lerp(lerp(.31, .07, run), -.42, back) * clamp(speed / 1.4, .25, 1);
+    b.toDir += wrap(yaw + hipYaw + w * (left + stance * .4) - b.side * lerp(.10, .05, run) - b.toDir) * chase;
+    b.toPitch = this.stride.curve('stand', 0) * clamp(speed / Math.min(.85, this.stride.pace), .25, 1);
+    return b.u < .12 ? 0 : off * (1 - chase);
   }
 
   solve(b, ground, dt, i) {
@@ -303,7 +364,7 @@ export class Gait {
       place(b, b.at, b.dir, b.pitch, b.tilt);
       return;
     }
-    const u = b.u, run = this.on ? this.run : 0;
+    const u = b.u, run = this.on ? this.run : 0, other = this.boots[1 - i];
     if (u >= 1) {
       b.swing = false;
       b.at.copy(b.to);
@@ -328,21 +389,33 @@ export class Gait {
     _a.copy(b.ankle);
     place(b, b.to, b.toDir, b.toPitch, b.tiltTo);
     _b.copy(b.ankle);
-    const s = smoothstep(u, 0, 1);
+    const { stride } = this, s = this.on ? clamp(stride.curve('gone', u), 0, 1.05) : smoothstep(u, 0, 1);
     b.at.lerpVectors(b.from, b.to, s);
-    b.dir = b.fromDir + wrap(b.toDir - b.fromDir) * smoothstep(u, .1, .95);
+    b.round += wrap(b.toDir - b.fromDir - b.round);
+    b.dir = b.fromDir + b.round * smoothstep(u, .1, .95);
     b.tilt.copy(b.fromTilt).slerp(b.tiltTo, s);
-    const free = this.on
-      ? lerp(lerp(curve(SWING_PITCH.walk, u) * lerp(.5, 1, clamp(this.speed / 1.6, 0, 1)), curve(SWING_PITCH.run, u) * lerp(.6, 1, clamp(this.speed / 5, 0, 1)), run), curve(SWING_PITCH.back, u), this.back)
-      : lerp(-.30 * Math.sin(Math.PI * Math.min(1, u * 1.5)) * (u < .667 ? 1 : 0), 0, 0) + b.toPitch * smoothstep(u, .5, 1);
-    b.pitch = lerp(b.fromPitch, lerp(free, b.toPitch, smoothstep(u, .82, 1)), smoothstep(u, 0, .16));
+    const slow = clamp(this.speed / Math.min(.85, stride.pace), .3, 1), fall = 1 - .85 * this.falling * (1 - run);
+    const free = this.on ? stride.curve('swing', u) * slow : -.30 * Math.sin(Math.PI * Math.min(1, u * 1.5)) * (u < .667 ? 1 : 0) + b.toPitch * smoothstep(u, .5, 1);
+    // (from however it was held to begin with)
+    b.pitch = free + (b.fromPitch - (this.on ? stride.curve('swing', 0) * slow : 0)) * (1 - smoothstep(u, 0, .4)) + (b.toPitch - (this.on ? stride.curve('swing', 1) * slow : b.toPitch)) * smoothstep(u, .6, 1);
     if (this.on) b.pitch *= 1 - .35 * this.falling * (1 - run);
-    const lift = this.on ? (1 - .85 * this.falling * (1 - run)) * lerp(curve(SWING_LIFT.walk, u) * lerp(.7, 1, clamp(this.speed / 2, 0, 1)), curve(SWING_LIFT.run, u) * clamp(this.speed / 5.6, .4, 1.1), run) : b.lift * Math.sin(Math.PI * u) ** 1.2;
+    const even = smoothstep(u, 0, .85), lift = this.on ? (stride.curve('high', u) - lerp(stride.curve('high', 0), stride.curve('high', 1), even)) * slow * lerp(1, clamp(this.speed / 3.8, .8, 1.2), run) * fall : b.lift * Math.sin(Math.PI * u) ** 1.2;
     place(b, b.at, b.dir, b.pitch, b.tilt);        // for the turn of it
     b.toe *= 1 - smoothstep(u, .02, .30) + smoothstep(u, .78, 1);
     b.ankle.lerpVectors(_a, _b, s);
     // (downhill it drops along the slope, and is not drawn up behind)
-    b.ankle.y = lerp(_a.y, _b.y, lerp(smoothstep(u, 0, .85), Math.min(1, u * 1.7), this.falling)) + lift;
+    b.ankle.y = lerp(_a.y, _b.y, lerp(even, Math.min(1, u * 1.7), this.falling)) + lift;
+    // Round the other leg: on its own side of it, or going sideways before or behind
+    if (!other.swing) {
+      if (u < .2 || !b.past.lengthSq()) {
+        const hips = this.yaw + this.hipYaw, c = Math.cos(hips), n = Math.sin(hips), x = b.to.x - b.from.x, z = b.to.z - b.from.z, far = Math.hypot(x, z) || 1, across = (x * c - z * n) / far;
+        if (Math.abs(across) < .8) b.past.set(b.side * c, 0, -b.side * n);
+        else { const k = (b.from.x - other.at.x) * -n + (b.from.z - other.at.z) * -c < -.03 ? 1 : -1; b.past.set(k * n, 0, k * c); }
+      }
+      const x = b.ankle.x - other.ankle.x, z = b.ankle.z - other.ankle.z, by = x * b.past.x + z * b.past.z, along = x * b.past.z - z * b.past.x;
+      const need = Math.sqrt(Math.max(0, GIRTH ** 2 - along * along)) - by;
+      if (need > 0) { const go = Math.min(need, .22) * smoothstep(u, 0, .22) * (1 - smoothstep(u, .74, 1)); b.ankle.x += b.past.x * go; b.ankle.z += b.past.z * go; }
+    }
     // Whatever is lowest clears the ground
     b.ankle.y += Math.max(0, under(b.ankle, b.quat, b.toe, (v) => ground(v.x, v.z)) + .012 * Math.sin(Math.PI * u));
   }
@@ -350,6 +423,8 @@ export class Gait {
   /** The highest the hips can be and still reach every boot that is down. */
   ceiling(hips, most) {
     let top = most;
+    this.tall = most;
+    for (let i = 0; i < 2; i++) this.hips[i].copy(hips[i]);
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i], dx = b.ankle.x - hips[i].x, dz = b.ankle.z - hips[i].z;
       const reach = LEG * LEG - dx * dx - dz * dz;
