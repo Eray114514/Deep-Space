@@ -961,6 +961,10 @@ export class SurfaceGameplay {
     this._playSfx('jump', { gain: 0.34, pitch: 0.96 + Math.random() * 0.08 });
   }
 
+  /** A kick of the suit's jets, and the last of what they had. */
+  onSuitKick() { this._playSfx('suit_kick', { gain: 0.52, pitch: 0.97 + Math.random() * 0.06 }); }
+  onSuitDry() { this._playSfx('suit_cough', { gain: 0.36 }); }
+
   onWalkLand(impact01 = 0.4) {
     this._playSfx('land', { gain: 0.24 + impact01 * 0.38, pitch: 0.95 + Math.random() * 0.08 });
   }
@@ -1183,6 +1187,7 @@ export class SurfaceGameplay {
       spread: activeVm ? activeVm.spread : 0.015,
       isShotgun: Boolean(activeDef?.isShotgun),
       shield: this.suitShield / this.maxSuitShield,
+      jets: walking && !aboard ? walkCtl.jets.left : 1,
     });
   }
 

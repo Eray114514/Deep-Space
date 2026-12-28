@@ -9,15 +9,15 @@ const MOUTH = .35;
 const { clamp, smoothstep, lerp } = THREE.MathUtils;
 
 export class Plumes {
-  /** nozzles: the middle of each mouth, in the axes of the craft. */
-  constructor(scene, nozzles) { this.scene = scene; this.nozzles = nozzles; this.thrust = 0; this.time = 0; }
+  /** nozzles: the middle of each mouth, in the axes of the craft. scale: how large a mouth is beside the hoist's. quick: how fast they answer. */
+  constructor(scene, nozzles, { scale = 1, seed = 0, name = 'stork-plume', quick = 6 } = {}) { this.scene = scene; this.nozzles = nozzles; this.scale = scale; this.seed = seed; this.name = name; this.quick = quick; this.thrust = 0; this.time = 0; }
 
   #build() {
     if (this.mesh || !webgpuPort('rover-plume')) return !!this.mesh;
     const box = new THREE.BoxGeometry(1, 1, 1), n = box.attributes.position.count, at = [], nozzle = [], index = [];
     this.nozzles.forEach((p, k) => {
       at.push(...box.attributes.position.array);
-      for (let i = 0; i < n; i++) nozzle.push(...p, k);
+      for (let i = 0; i < n; i++) nozzle.push(...p, k + this.seed);
       index.push(...Array.from(box.index.array, (i) => i + k * n));
     });
     const g = new THREE.BufferGeometry();
@@ -28,7 +28,7 @@ export class Plumes {
     const material = new THREE.ShaderMaterial({ uniforms: this.uniforms, transparent: true, depthWrite: false, side: THREE.FrontSide });
     material.name = 'rover-plume'; webgpuPort('rover-plume')(material);
     this.mesh = new THREE.Mesh(g, material);
-    this.mesh.name = 'stork-plume'; this.mesh.frustumCulled = false; this.mesh.castShadow = false; this.mesh.renderOrder = 29; this.mesh.visible = false;
+    this.mesh.name = this.name; this.mesh.scale.setScalar(this.scale); this.mesh.frustumCulled = false; this.mesh.castShadow = false; this.mesh.renderOrder = 29; this.mesh.visible = false;
     this.scene.add(this.mesh);
     return true;
   }
@@ -37,7 +37,7 @@ export class Plumes {
   update(dt, root, thrust, air, night, ground, layer = 0) {
     if (!this.#build()) return;
     this.time = (this.time + dt) % 512;
-    this.thrust = root ? this.thrust + (thrust - this.thrust) * Math.min(1, dt * 6) : 0;
+    this.thrust = root ? this.thrust + (thrust - this.thrust) * Math.min(1, dt * this.quick) : 0;
     this.mesh.visible = !!root && this.thrust > .03;
     if (!this.mesh.visible) return;
     this.mesh.layers.set(layer);
@@ -45,6 +45,6 @@ export class Plumes {
     const thick = smoothstep(air, 0, .35), far = root.position.length();
     this.uniforms.uJet.value.set(this.thrust, lerp(9, 2.4, thick) + lerp(7, 5.2, thick) * this.thrust, this.time, thick);
     // seen from far off it is never less than a point of light
-    this.uniforms.uLook.value.set(Math.max(1, far * .0013 / MOUTH), lerp(1, .17, clamp(night, 0, 1)), Math.max(.3, ground), clamp(night, 0, 1));
+    this.uniforms.uLook.value.set(Math.max(1, far * .0013 / (MOUTH * this.scale)), lerp(1, .17, clamp(night, 0, 1)), Math.max(.3, ground / this.scale), clamp(night, 0, 1));
   }
 }

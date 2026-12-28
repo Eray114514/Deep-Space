@@ -118,7 +118,7 @@ fn plumeGirth(d: f32) -> f32 { return mix(MOUTH + 0.62 * pow(d, 0.82), MOUTH * 0
   out.p = position * vec3f(2.0 * half, U.uJet.y, 2.0 * half) - vec3f(0.0, 0.5 * U.uJet.y, 0.0);
   let world = object.modelMatrix * vec4f(out.p * wide + aNozzle.xyz, 1.0);
   let axes = mat3x3f(object.modelMatrix[0].xyz, object.modelMatrix[1].xyz, object.modelMatrix[2].xyz);
-  out.eye = ((frame.cameraPosition - object.modelMatrix[3].xyz) * axes - aNozzle.xyz) / wide;
+  out.eye = ((frame.cameraPosition - object.modelMatrix[3].xyz) * axes / dot(axes[0], axes[0]) - aNozzle.xyz) / wide;
   out.seed = aNozzle.w;
   out.position = frame.projectionMatrix * frame.viewMatrix * world;
   return out;

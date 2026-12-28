@@ -5,17 +5,19 @@ import { renderSound, SOUND_TABLE } from './sfx-generators.js';
 import { renderWeaponSound, WEAPON_SOUND_TABLE } from '../weapons/weapon-sfx.js';
 import { renderTreeSound, TREE_SOUND_TABLE } from './tree-sfx.js';
 import { renderRoverSound, ROVER_SOUND_TABLE } from './rover-sfx.js';
+import { JET_SOUND_TABLE, renderJetSound } from './jet-sfx.js';
 import { makeRng } from '../rng.js';
 
 function lookupSoundDef(name) {
   if (name === 'swim_stroke') return { n: 3, max: 3, shuffle: true };
-  return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || TREE_SOUND_TABLE[name] || ROVER_SOUND_TABLE[name] || null;
+  return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || TREE_SOUND_TABLE[name] || ROVER_SOUND_TABLE[name] || JET_SOUND_TABLE[name] || null;
 }
 
 export function synthesizeSound(name, variant) {
   if (SOUND_TABLE[name]) return renderSound(name, variant);
   if (WEAPON_SOUND_TABLE[name]) return renderWeaponSound(name, variant);
   if (ROVER_SOUND_TABLE[name]) return renderRoverSound(name, variant);
+  if (JET_SOUND_TABLE[name]) return renderJetSound(name, variant);
   return renderTreeSound(name, variant);
 }
 

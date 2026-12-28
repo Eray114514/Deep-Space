@@ -137,6 +137,7 @@ import { surfaceInteraction } from './surface-interaction.js';
 import { groundTracks } from './ground-tracks.js';
 import { MotorPool } from './rover/rover.js';
 import { treadGround } from './tread-ground.js';
+import { SuitPlumes, SuitWash } from './surface/suit-plumes.js';
 import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { TreeDebris } from './vegetation/tree-debris.js';
 import { TreesFelt } from './vegetation/trees-felt.js';
@@ -2158,6 +2159,8 @@ const walkCtl = new WalkControls(renderer.domElement, {
   onJump: () => surfaceGameplay.onWalkJump(),
   onLand: (impact01) => { surfaceGameplay.onWalkLand(impact01); treadGround(walkCtl, 'land', impact01); },
   onSlide: (phase) => surfaceGameplay.onWalkSlide(phase),
+  onKick: (afloat) => { surfaceGameplay.onSuitKick(); if (afloat) audio.cue('water-splash'); },
+  onDry: () => surfaceGameplay.onSuitDry(),
   // Dropping into the sea from a ramp, a rock or a jump.
   onSplash: () => {
     if (walkCtl.planet) audio.cue('water-splash');
@@ -5203,6 +5206,16 @@ function roverHall() {
     if (!bay.walk.blocks.length) { block(-2.15, -3.8, 2.15, 3.8); for (const x of [-2.45, 2.45]) for (const z of [-2.37, 3.53]) block(x - .8, z - .8, x + .8, z + .8); }
   }
   return place;
+}
+// What the suit's jets show and sound like (surface/jets.js)
+const suitPlumes = new SuitPlumes(scene), suitWash = new SuitWash(scene);
+let suitKicks = 0;
+function flySuit(dt, body) {
+  const up = state === 'walk' && walkCtl.planet && !motorPool?.aboard && !walkCtl.swimming, { jets } = walkCtl, power = up && !paused ? jets.power : 0;
+  if (!paused) suitPlumes.update(dt, up && body.root.visible ? body.root : null, power, Math.min(1, walkCtl.planet?.atmoDensity || 0), 1 - envDay * envInAtmo, walkCtl.overGround, up ? _v.copy(walkCtl.posLocal).normalize().applyQuaternion(walkCtl.planet.frameOrientation) : null);
+  if (!paused && (power > 0.02 || suitWash.dust.live)) suitWash.update(dt, { planet: up ? walkCtl.planet : null, at: walkCtl.posLocal, over: walkCtl.overGround, power, kicked: jets.kicks !== suitKicks, light: outdoorLight(), nav, gravity: walkCtl.planet?.gravity ?? 9.8 });
+  suitKicks = jets.kicks;
+  audio.sfx?.loop('suit_burn', 0.34 * Math.min(1, power) ** 1.4, power > 0 ? 0.03 : 0.09);
 }
 function updateMotorPool(dt) {
   if (!motorPool?.ready) { if (motorPool && (state === 'walk' || departure && loadingCleared)) motorPool.load(); return; }
@@ -10009,6 +10022,7 @@ function updateFrame(rafTs) {
     ship: ship.group.visible && !departure && !arrival ? { group: ship.group, model: ship, afloat: ship.afloat, thrust: Math.max(landingWash.active ? landingWash.thrust : 0, state === 'space' ? .6 * (1 - smoothstep(12, 60, nav.vel.length())) : 0) } : null,
   });
   const explorer = surfaceGameplay.fpBody;
+  flySuit(dt, explorer);
   if (explorerObserver && explorer.root.visible) {
     placeExplorerCamera(explorer, explorerObserver);
   } else if (explorer.root.visible && !motorPool?.aboard && (state === 'hangar' || state === 'walk' || (state === 'shipwalk' && shipView.seatT >= 1))) {

@@ -13,6 +13,7 @@ import {
 } from './flight-terrain-follow.js';
 import { pad, padAxesFresh, padSteerFresh } from './pad-state.js';
 import { snowSink } from './snow-depth.js';
+import { JETS, SuitJets } from './surface/jets.js';
 
 export const keys = {};
 if (typeof window !== 'undefined') {
@@ -778,6 +779,8 @@ export class WalkControls {
     onSlide = null,
     onSplash = null,
     onStroke = null,
+    onKick = null,
+    onDry = null,
   } = {}) {
     this.dom = dom;
     this.lookScale = lookScale;
@@ -789,6 +792,8 @@ export class WalkControls {
     this.onSlide = onSlide;
     this.onSplash = onSplash;
     this.onStroke = onStroke;
+    this.onKick = onKick;
+    this.onDry = onDry;
     // Swimming (locomotion.js SWIM). `swimming` is this frame's support,
     // `swimBlend` its eased weight for the camera, the pace and the body.
     this.swimming = false;
@@ -810,6 +815,9 @@ export class WalkControls {
     this.grounded = false;
     this.eyeHeight = PACE.eye;
     this.sunk = 0;               // metres the boots are down in snow
+    this.jets = new SuitJets();  // the second jump, and the climb of a held key
+    this._jumpKey = false;
+    this.overGround = PACE.eye;  // the eye over whatever is below, water too
     this.standEyeHeight = PACE.eye;
     this.headroomLimit = Infinity;
     this.crouching = false;
@@ -887,6 +895,7 @@ export class WalkControls {
     this._nod = 0;
     this._nodVel = 0;
     this.runOut = 0;
+    this.jets.reset(); this._jumpKey = true;   // (whatever is held was pressed for something else)
     this.resetSwim();
     _u.copy(posLocal).normalize();
     this.frame(_u, _r, _f);                       // east in _r, north in _f
@@ -1111,8 +1120,14 @@ export class WalkControls {
         _f.lerp(_w.multiplyScalar(pace), swimK);
       }
       // smooth accelerate / decelerate; a touchdown run-out keeps momentum
-      const response = lerp(lerp(PACE.response, 1.6, clamp(this.runOut / 0.8, 0, 1)),
+      let response = lerp(lerp(PACE.response, 1.6, clamp(this.runOut / 0.8, 0, 1)),
         SWIM.response, Math.max(swimK, wade * 0.6));
+      // Up on the jets the legs have no say: what speed there is, is kept, and the jets lean it over.
+      if (this.jets.flown && !this.grounded && swimK < 0.5) {
+        const burn = Math.min(1, this.jets.power), carried = Math.max(scale, Math.min(this.hSpeed.length(), JETS.dash));
+        if (inputMag > 0.05) { _f.setLength(lerp(carried, run ? JETS.dash : JETS.ahead, burn) * inputMag); response = lerp(0.9, 1.9, burn); }
+        else { _f.set(0, 0, 0); response = 0.25; }
+      }
       this.hSpeed.lerp(_f, 1 - Math.exp(-dt * response));
     }
     this.posLocal.addScaledVector(this.hSpeed, dt);
@@ -1137,9 +1152,15 @@ export class WalkControls {
       lerp(0.030 * Math.sin(cycle * 2), lerp(0.024, 0.016, this.swimSprint) * Math.sin(cycle * 2), this.swimAhead), this.swimMove);
     const floatR = surfaceR + SWIM.eye + strokeBob * swimK;
     const wasSwimming = this.swimming;
+    const jumpKey = !!keys.Space, { kicks, dry } = this.jets;
+    const lift = this.jets.step({ dt, pressed: jumpKey && !this._jumpKey, held: jumpKey, free: !this.grounded && !this.swimming, afloat: this.swimming, climb: this.vR, height: r - groundR, pull: p.gravity });
+    this._jumpKey = jumpKey;
+    if (this.jets.kicks !== kicks) { this._nodVel -= 0.28; this.onKick?.(this.swimming); }
+    if (this.jets.dry && !dry) this.onDry?.();
     // Judged standing, so ducking in the shallows is never a way to float.
     const standR = groundR - this.eyeHeight + this.standEyeHeight;
-    if (surfaceR > 0 && floatR > standR + 0.02 && r - floatR < SWIM.capture) {
+    const leaves = this.jets.lit < 0.5 && (this.vR > 0 || lift > 0);   // (a kick takes a swimmer out of the water)
+    if (!leaves && surfaceR > 0 && floatR > standR + 0.02 && r - floatR < SWIM.capture) {
       const step = Math.min(dt, 0.05);
       if (!wasSwimming && this.vR < -2.2) this.onSplash?.(Math.min(1, -this.vR / 9));
       // A floating body goes up and down with the swell under it; the spring
@@ -1167,7 +1188,7 @@ export class WalkControls {
     } else {
       this.swimming = false;
       this._swimSurfaceR = NaN;
-      this.vR -= p.gravity * dt;
+      this.vR += lift - p.gravity * dt;
       if (this.grounded && keys.Space) {
         if (this.sliding) {
           this.sliding = false;
@@ -1183,6 +1204,7 @@ export class WalkControls {
       else if (r > groundR + 0.01) this.grounded = false;
     }
     this.posLocal.copy(_u).multiplyScalar(r);
+    this.overGround = r - Math.max(groundR - this.eyeHeight, surfaceR);
 
     // Optional authored props share the same planet-local frame as terrain.
     // The resolver may push the capsule out of a volume, cap headroom under an
@@ -1212,6 +1234,7 @@ export class WalkControls {
     if (!wasGrounded && this.grounded && preLandingVr < -1.8) {
       this.onLand?.(Math.min(1, -preLandingVr / 14));
       pad.haptic?.('land', Math.min(1, -preLandingVr / 14));
+      if (this.jets.flown && this.hSpeed.length() > PACE.run) this.runOut = Math.max(this.runOut, 0.8);
       this._stepPhase = 0.25;
     } else if (this.grounded && !this.sliding) {
       const horizSpeed = this.hSpeed.length();

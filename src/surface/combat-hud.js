@@ -48,6 +48,8 @@ body.route-choice-active #nms-combat-hud {
 .nms-suit .rest { stroke: rgba(214, 230, 234, .34); stroke-width: 2; }
 .nms-suit .left { stroke: #b4e6ef; stroke-width: 2.8; transition: stroke .2s ease; }
 .nms-suit.is-low .left { stroke: #ff8a63; }
+.nms-suit.is-jets .left { stroke: #ffd9a0; }
+.nms-suit.is-jets.is-low .left { stroke: #ff8a63; }
 .nms-dmg { fill: #ff4b33; stroke: rgba(20, 2, 0, .34); stroke-width: 2; paint-order: stroke; }
 .nms-dmg-vignette {
   position: fixed;
@@ -67,6 +69,11 @@ const RADIUS = 62, HALF = 48;
 const shieldArc = share => {
   const half = Math.max(.6, HALF * share);
   return `M${at(RADIUS, 180 - half)}A${RADIUS} ${RADIUS} 0 0 1 ${at(RADIUS, 180 + half)}`;
+};
+// What the jets have left stands to the right of it, and runs down like a gauge.
+const jetArc = share => {
+  const low = 90 + 27, high = low - Math.max(.8, 54 * share);
+  return `M${at(RADIUS, high)}A${RADIUS} ${RADIUS} 0 0 1 ${at(RADIUS, low)}`;
 };
 // Straight up, drawn to a point at both ends; turned to where the blow came from.
 const CRESCENT = (() => {
@@ -120,6 +127,7 @@ export class CombatHud {
           <path data-hit-line d="M-10-10L-4-4M10-10L4-4M-10 10L-4 4M10 10L4 4" stroke="#f6fcfe" stroke-width="1.8"/></g>
         <g data-suit-scale>
           <g class="nms-suit" data-suit><path class="u" d="${shieldArc(1)}"/><path class="rest" d="${shieldArc(1)}"/><path class="left" data-suit-left d="${shieldArc(1)}"/></g>
+          <g class="nms-suit is-jets" data-jets><path class="u" d="${jetArc(1)}"/><path class="rest" d="${jetArc(1)}"/><path class="left" data-jets-left d="${jetArc(1)}"/></g>
           <g data-blows></g>
         </g>
       </svg>`;
@@ -128,7 +136,7 @@ export class CombatHud {
     const el = name => root.querySelector(`[data-${name}]`);
     this.els = {
       vignette: el('vignette'), crosshair: el('crosshair'), ticks: el('ticks'), ring: el('ring'), rings: [...el('ring').children],
-      hit: el('hit'), hitLine: el('hit-line'), suitScale: el('suit-scale'), suit: el('suit'), suitLeft: el('suit-left'), blows: el('blows'),
+      hit: el('hit'), hitLine: el('hit-line'), suitScale: el('suit-scale'), suit: el('suit'), suitLeft: el('suit-left'), jets: el('jets'), jetsLeft: el('jets-left'), blows: el('blows'),
       tick: Object.fromEntries(Object.keys(TICK).map(side => [side, root.querySelector(`[data-tick=${side}]`)])),
     };
     this.domReady = true;
@@ -165,6 +173,7 @@ export class CombatHud {
     spread = 0.015,
     isShotgun = false,
     shield = 1,
+    jets = 1,
   } = {}) {
     if (!this.domReady) return;
 
@@ -216,6 +225,11 @@ export class CombatHud {
     else this.shieldHoldT = Math.max(0, this.shieldHoldT - dt);
     this.els.suit.classList.toggle('is-on', this.shieldHoldT > 0);
     this.els.suit.classList.toggle('is-low', this.shield < 0.35);
+    this.jetsHoldT = jets < 0.995 ? 1.1 : Math.max(0, (this.jetsHoldT ?? 0) - dt);
+    this.els.jets.classList.toggle('is-on', this.jetsHoldT > 0);
+    this.els.jets.classList.toggle('is-low', jets < 0.22);
+    const fuel = Math.round(jets * 200) / 200;
+    if (this.fuel !== fuel) { this.fuel = fuel; this.els.jetsLeft.setAttribute('d', jetArc(fuel)); this.els.jetsLeft.style.opacity = fuel > 0 ? '1' : '0'; }
     const left = Math.round(this.shield * 200) / 200;
     if (this.drawn !== left) {
       this.drawn = left;

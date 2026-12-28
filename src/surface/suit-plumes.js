@@ -1,0 +1,81 @@
+// The flames of the suit's jets, one under each nozzle that the body has
+// (explorer.glb: jet.back.*, jet.calf.*), and the light they throw on it.
+import * as THREE from 'three';
+import { Plumes } from '../rover/plume.js';
+import { WheelDust } from '../rover/dust.js';
+import { looseGround } from '../landing-wash.js';
+
+export const NOZZLES = ['jet.back.L', 'jet.back.R', 'jet.calf.L', 'jet.calf.R'];
+const SIZE = [0.082, 0.082, 0.056, 0.056], SHARE = [1, 1, 0.82, 0.82];
+// (the flame runs down its own -Y; a nozzle looks along its -Z)
+const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+const _p = new THREE.Vector3(), _s = new THREE.Vector3();
+
+export class SuitPlumes {
+  constructor(scene) { this.scene = scene; this.flames = null; this.root = null; this.nozzles = null; this.at = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }; }
+
+  #find(root) {
+    if (this.root === root) return this.nozzles; this.root = root;
+    // (three takes the dots out of a node's name)
+    this.nozzles = root ? NOZZLES.map((name) => root.getObjectByName(name) ?? root.getObjectByName(name.replaceAll('.', ''))) : null;
+    if (this.nozzles?.some((n) => !n)) this.nozzles = null;
+    return this.nozzles;
+  }
+
+  /** root: the body as it stands this frame, or null; power 0..1.5; air: density; night 0..1; over: how high the eye, which is the middle of the scene, is over the ground; up: which way that is. */
+  update(dt, root, power, air, night, over, up, layer = 0) {
+    const nozzles = root && power > 0.01 ? this.#find(root) : null;
+    if (!nozzles) { if (this.flames) for (const f of this.flames) f.update(dt, null, 0, 0, 0); return; }
+    this.flames ??= NOZZLES.map((_, k) => new Plumes(this.scene, [[0, 0, 0]], { scale: SIZE[k], seed: k + 5, name: 'suit-plume', quick: 24 }));
+    nozzles.forEach((n, k) => {
+      n.updateWorldMatrix(true, false); n.matrixWorld.decompose(this.at.position, this.at.quaternion, _s); this.at.quaternion.multiply(TURN);
+      const down = Math.max(0.15, -_p.set(0, -1, 0).applyQuaternion(this.at.quaternion).dot(up));
+      this.flames[k].update(dt, this.at, power * SHARE[k], air, night, Math.max(0.02, (over + this.at.position.dot(up)) / down), layer);
+    });
+  }
+}
+
+const REACHES = 3.4;      // metres down that they still stir the ground
+const _up = new THREE.Vector3(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+
+/** What they blow off the ground below: rolled outward in a ring, in a frame that stays where it was raised. */
+export class SuitWash {
+  constructor(scene) {
+    this.dust = new WheelDust(scene); this.due = 0;
+    this.frame = { planet: null, origin: new THREE.Vector3(), turn: new THREE.Quaternion() };
+  }
+
+  #lay(planet, dir, ground) {
+    const { frame, dust } = this, at = _v.copy(dir).multiplyScalar(ground);
+    if (frame.planet === planet && dust.live > 0 && at.distanceTo(frame.origin) < 40) return;
+    frame.planet = planet; frame.origin.copy(at); frame.turn.setFromUnitVectors(Y, dir);
+    dust.life.fill(0); dust.age.fill(0);
+    dust.kind = looseGround(planet, _up.copy(dir), dust.colour);
+  }
+
+  #ring(p, many, hard, high) {
+    const { dust } = this;
+    for (let k = 0; k < many; k++) {
+      const a = Math.PI * 2 * (k + dust.random()) / many, c = Math.cos(a), s = Math.sin(a), r = 0.18 + 0.30 * dust.random(), v = hard * (0.7 + 0.6 * dust.random());
+      dust.puff(p.x + c * r, p.y + 0.05, p.z + s * r, c * v, 0.15 + 0.4 * dust.random(), s * v, Math.min(1, 0.45 + 0.5 * high), 0.55 + 0.35 * high);
+    }
+  }
+
+  /** at: the eye, about the planet's middle; over: how high that is above the ground; kicked: this frame. */
+  update(dt, { planet, at, over, power, kicked, light, nav, gravity }) {
+    const { dust, frame } = this, near = planet && power > 0.02 ? Math.max(0, 1 - (over - 1.6) / REACHES) : 0;
+    if (near > 0) {
+      _up.copy(at).normalize(); this.#lay(planet, _up, at.length() - over);
+      const p = _v.copy(at).addScaledVector(_up, -over).sub(frame.origin).applyQuaternion(_q.copy(frame.turn).invert());
+      if (kicked) this.#ring(p, 18, 5.2 * (0.5 + 0.5 * near), near);
+      this.due += dt * 44 * near * Math.min(1, power);
+      if (this.due >= 3) { const n = Math.floor(this.due); this.due -= n; this.#ring(p, n, 3.6 * near, 0.7 * near); }
+    }
+    if (!dust.mesh && !near) return;
+    dust.update(dt, null, frame, light, gravity);
+    if (!dust.mesh?.visible) return;
+    frame.planet.localPositionToWorld(_v.copy(frame.origin), dust.mesh.position).sub(nav.pos);
+    dust.mesh.quaternion.copy(frame.planet.frameOrientation).multiply(frame.turn);
+    dust.mesh.updateMatrixWorld(true);
+  }
+}
