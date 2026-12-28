@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { BLADE_LEVELS } from '../../vegetation/procgen/leaf-blade.js';
 import { formOf } from '../../vegetation/procgen/leaf-sprig.js';
-import { leafMaps, loadLeafMaps, sprigOf } from '../../vegetation/leaf-maps.js';
+import { leafMaps, loadLeafMaps, openLeafThreads, sprigOf } from '../../vegetation/leaf-maps.js';
 import { GROVE_SPREAD } from '../../vegetation/tree-lanes.js';
 import { LEAF_SLICE } from './materials/leaf-wgsl.js';
 import { LEAF_LEVELS, LEAF_PLANTS, LEAF_VIEW_BYTES, leafChooseWGSL, leafGatherWGSL } from './leaf-sprigs-wgsl.js';
@@ -29,7 +29,7 @@ export const leafSprigs = {
   shadowSlice: LEAF_SLICE,
 };
 const LENS = 1250, COMMON = 0.08;     // (the side of that leaf, as a square of its size)
-const VARIANTS = 4, LEVELS = LEAF_LEVELS, FINE = BLADE_LEVELS.length, ALL = (1 << LEVELS) - 1;
+const VARIANTS = 4, LEVELS = LEAF_LEVELS, FINE = BLADE_LEVELS.length, ALL = (1 << LEVELS) - 1, NEAR = (1 << FINE) - 1;
 // How many of the sprigs of a kind each level tells apart: a handful of flakes is like the next.
 const APART = [4, 4, 4, 4, 4, 2, 2];
 // Room for the instances of one sprig at each level, to begin with. A draw three
@@ -42,10 +42,10 @@ const ROOM = [128, 512, 1024, 1024, 1024, 2048, 2048];
 const LEAP = 30;
 
 const templates = new Map();
-function template(kind, variant, level) {
+function template(kind, variant, level, soon) {
   const key = `${kind}${variant}${level}`;
   if (templates.has(key)) return templates.get(key);
-  const mesh = sprigOf(kind, variant, level);
+  const mesh = sprigOf(kind, variant, level, soon);
   if (!mesh) return null;
   const geometry = new THREE.BufferGeometry();
   geometry.name = `leaves ${kind} ${variant} ${level}`;
@@ -83,6 +83,8 @@ export class LeafSprigs {
   constructor(device) {
     this.device = device;
     this.lens = 1;
+    // (not while the game itself is starting)
+    if (leafSprigs.on) setTimeout(openLeafThreads, 4000);
   }
 
   /** Hang the leaves of a plant's near level on its mesh, if it has any. */
@@ -112,13 +114,13 @@ export class LeafSprigs {
 
   /** The draws of a plant's flakes, or of its blades, as far as their sprigs are grown. Whether they are all here. */
   hang(plant, look) {
-    const { mesh, sprigs } = plant;
+    const { mesh, sprigs } = plant, soon = plant.levels & NEAR ? 2 : Number(plant.levels > 0);
     look.missing ??= APART.flatMap((count, level) => (level < look.from || level >= look.to ? [] : Array.from({ length: count }, (_, variant) => {
       const share = VARIANTS / count, own = sprigs.spans.slice(variant * share, (variant + 1) * share);
       return { level, variant, span: [own[0][0], own.reduce((sum, [, n]) => sum + n, 0)] };
     }))).filter(({ span }) => span[1]);
     look.missing = look.missing.filter(({ level, variant, span }) => {
-      const geometry = template(sprigs.kind, variant, level);
+      const geometry = template(sprigs.kind, variant, level, soon);
       if (!geometry) return true;
       const leaves = new THREE.InstancedMesh(geometry, look.material, 1);
       leaves.name = `${mesh.name}:leaves${level}${variant}`;
@@ -265,15 +267,29 @@ export class LeafSprigs {
   }
 
   /**
-   * The same for its blades. To draw their maps takes some seconds, and more
-   * while a landscape is being built: it is begun as soon as a plant of the
-   * kind is in reach, and is done when the eye gets near.
+   * The same for its blades: the finest level that can be drawn. To draw their
+   * maps takes some seconds, and more while a landscape is being built: it is
+   * begun as soon as a plant of the kind is in reach, and is done when the eye
+   * gets near. The coarser blades have the same maps and are grown in a tenth
+   * of the time, so they stand for the finest until those are there.
    */
-  fineReady(world, plant) {
-    if (plant.fine.ready) return true;
-    if (!plant.levels) return false;
-    loadLeafMaps(plant.form);
-    return plant.even.ready && leafMaps(plant.form).ready && Boolean(plant.levels & (2 << FINE) - 1) && this.ready(world, plant, plant.fine);
+  finestOf(world, plant) {
+    const { fine, form, levels } = plant;
+    if (fine.ready) return 0;
+    if (!levels) return FINE;
+    loadLeafMaps(form, Boolean(levels & NEAR));
+    if (!(levels & (2 << FINE) - 1)) return FINE;
+    const from = this.hang(plant, fine) ? 0 : 1 + Math.max(...fine.missing.map(({ level }) => level));
+    if (from >= FINE) return FINE;
+    // (their pipelines take as long as their maps, and are asked for beside them)
+    if (!fine.lit) {
+      const made = [...world.materialState(fine.material).pipelines.values()];
+      if (fine.asked) fine.lit = made.length > 0 && made.every((entry) => entry.pipeline);
+      fine.asked = true;
+    }
+    if (!fine.lit || !plant.even.ready || !leafMaps(form).ready) return FINE;
+    fine.ready = !from;
+    return from;
   }
 
   /** Choose the leaves of one view and put their draws at the head of the list. */
@@ -294,7 +310,7 @@ export class LeafSprigs {
         const ready = plant.even.ready || (plant.levels > 0 && this.ready(world, plant, plant.even));
         // (until its blades can be drawn flakes stand for them, which have their colour and their light; but a shrub that
         // has none out yet, with the eye in it, stays in cards till then: against the lens a flake is a shard of green glass)
-        const finest = this.fineReady(world, plant) ? 0 : FINE, waits = finest === FINE && !plant.out && !plant.tree && Boolean(plant.levels & 1);
+        const finest = this.finestOf(world, plant), waits = finest === FINE && !plant.out && !plant.tree && Boolean(plant.levels & 1);
         if (finest !== plant.finest) plant.seen?.close.fill(LEAF_PLANTS);
         plant.finest = finest;
         plant.reach = (plant.tree ? leafSprigs.reach.tree : leafSprigs.reach[sprigs.kind]) * this.lens;
@@ -306,7 +322,7 @@ export class LeafSprigs {
       const wanted = limit.x > 0, finest = Math.max(plant.finest, coarser);
       const shows = ({ level }) => (wanted && level >= finest && plant.levels >> (level === finest ? 0 : level) & (level === finest ? (2 << level) - 1 : 1));
       // (one whose pipelines are not made yet is drawn without a leaf, to have them made)
-      const asks = ({ level }) => { const look = level < FINE ? plant.fine : plant.even; return level >= coarser && !look.ready && look.asked; };
+      const asks = ({ level }) => { const look = level < FINE ? plant.fine : plant.even; return level >= coarser && !look.ready && !look.lit && look.asked; };
       if (plant.items.length) {
         for (const leaves of draws) {
           const record = records.get(leaves), draw = leaves.userData;

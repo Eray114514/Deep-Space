@@ -4,6 +4,7 @@
 //   choose  for one sprig at one level of detail: the cards it stands for that
 //           are in view, as instances of its leaves
 import { LEAF_LANE_WGSL, LEAF_REAL_WGSL } from './materials/leaf-wgsl.js';
+import { BLADE_LEVELS } from '../../vegetation/procgen/leaf-blade.js';
 import { SPRIG_LEVELS } from '../../vegetation/procgen/leaf-sprig.js';
 import { behindDepthWGSL } from './occlusion-depth.js';
 
@@ -127,7 +128,7 @@ ${LEAF_REAL_WGSL}${LEAF_LANE_WGSL}
   }
   if (levelAt(away, size, u.high.w) != pick.level) { return; }
   // While the blades of a kind are still being made ready it is all flakes, which are not to be seen against the lens
-  if (u.high.w > 0.5 && u.viewport.w < 0.5 && away < 1.4 + 0.5 * a.w * size) { return; }
+  if (u.high.w > ${BLADE_LEVELS.length - 1}.5 && u.viewport.w < 0.5 && away < 1.4 + 0.5 * a.w * size) { return; }
   // a tree that was struck stands somewhere else than it grew: leave it in
   if (u.plant.w < 0.5 || m[3].w >= 0.0) {
     let r = a.w * size * 0.64 + u.plant.z;

@@ -3,16 +3,16 @@
 import { drawLeafForm } from './procgen/leaf-form.js';
 import { packSprig } from './procgen/leaf-sprig.js';
 
-self.onmessage = ({ data: { kind, individual, sprig } }) => {
+self.onmessage = ({ data: { kind, individual, size, sprig } }) => {
   try {
     if (sprig) {
       const mesh = packSprig(kind, sprig.variant, sprig.level);
       self.postMessage({ kind, sprig, mesh }, Object.values(mesh).map((array) => array.buffer));
       return;
     }
-    const { relief, tint } = drawLeafForm(kind, individual);
-    self.postMessage({ kind, individual, relief, tint }, [relief.buffer, tint.buffer]);
+    const { relief, tint } = drawLeafForm(kind, individual, size);
+    self.postMessage({ kind, individual, size, relief, tint }, [relief.buffer, tint.buffer]);
   } catch (error) {
-    self.postMessage({ kind, individual, sprig, error: String(error?.message || error) });
+    self.postMessage({ kind, individual, size, sprig, error: String(error?.message || error) });
   }
 };
