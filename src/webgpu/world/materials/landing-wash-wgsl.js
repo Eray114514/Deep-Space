@@ -263,7 +263,7 @@ struct BOut { @builtin(position) position: vec4f, @location(0) uv: vec2f, @locat
 export function portLandingBits(material) {
   material.userData.wgslWorld = {
     code: bitsWGSL, layout: LAYOUT, uniforms: material.uniforms, attributes: [['position'], ['aAt'], ['aTurn']], textures: [],
-    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied' }, castShadow: false,
+    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied', decal: true }, castShadow: false,
   };
 }
 
@@ -279,7 +279,7 @@ struct JetUniforms { uJet: vec4f, uGnd: vec4f, uLit: vec4f }   // thrust, reach,
 struct JOut { @builtin(position) position: vec4f, @location(0) p: vec3f, @location(1) ray: vec3f, @location(2) seed: f32 }
 const WIDE = 1.7;
 const LONG = 2.1;
-const STEPS = 18;
+const STEPS = 28;
 @vertex fn vs(@location(0) position: vec3f, @location(1) aNozzle: vec4f) -> JOut {
   var out: JOut;
   let deep = max(0.3, min(U.uJet.y, U.uGnd.x));
@@ -356,26 +356,30 @@ const STEPS = 18;
   }
   // by day it is faint; after dark it lights itself
   light *= thrust * mix(0.85, 0.75, day);
-  // what the flame leaves behind: a thread of pale vapour and dust, widening
-  // and coming apart, seen only by the light that falls on it
-  var haze = 0.0;
+  // what the flame leaves behind: gas still glowing for a few metres, and a thin
+  // pale vapour, widening and coming apart, seen only by the light that falls on
+  // it. It is gone past too fast to be seen as puffs: the eye gets it in streaks.
+  var haze = 0.0; var tail = 0.0;
   if (air > 0.5) {
     let len = (t1 - t0) / f32(STEPS);
     for (var i = 0; i < STEPS; i++) {
       let q = in.p + ray * (t0 + (f32(i) + jitter) * len);
       let d = max(0.0, -q.y);
-      let c = vec3f(q.x * 0.55 + seed, d * 0.42 - time * 3.6, q.z * 0.55 - seed);
+      let spread = 1.0 + 0.5 * d;
+      let c = vec3f(q.x * 0.8 / sqrt(spread) + seed, d * 0.085 - time * 5.0, q.z * 0.8 / sqrt(spread) - seed);
       let n = textureSampleLevel(uNoise, uWrap, c, 0.0);
-      let f = textureSampleLevel(uNoise, uWrap, c * 2.6 + vec3f(0.37, -time * 2.4, 0.61), 0.0);
-      let spread = 1.0 + 0.55 * d;
-      let turb = (n.g - 0.5) * 2.4 + (f.r - 0.5) * 1.6;
-      let r = length(q.xz / (vec2f(0.2, 0.28) * spread)) + turb * smoothstep(0.3, 2.0, d) * 0.85;
-      let wisp = clamp(0.35 + turb * 1.9, 0.0, 2.2);
-      haze += exp(-r * r * 1.5) * wisp * smoothstep(0.45, 1.6, d) * exp(-d * 0.2) / spread
-        * (1.0 - smoothstep(0.6, 1.0, d / deep)) * len;
+      let f = textureSampleLevel(uNoise, uWrap, vec3f(c.x * 2.9 + 0.37, d * 0.19 - time * 11.0, c.z * 2.9 + 0.61), 0.0);
+      let turb = (n.g - 0.5) * 1.7 + (f.r - 0.5) * 1.1;
+      let r = length(q.xz / (vec2f(0.2, 0.28) * spread)) + turb * smoothstep(0.3, 2.4, d) * 0.6;
+      let wisp = clamp(0.62 + turb * 1.15, 0.05, 1.8);
+      let ends = 1.0 - smoothstep(0.45, 1.0, d / deep);
+      haze += exp(-r * r * 1.3) * wisp * smoothstep(0.6, 2.8, d) * exp(-d * 0.16) / spread * ends * len;
+      let hot = length(q.xz / (vec2f(0.13, 0.19) * (1.0 + 0.16 * d))) + turb * smoothstep(0.4, 2.0, d) * 0.5;
+      tail += exp(-hot * hot * 1.6) * (0.45 + wisp) * smoothstep(0.35, 1.1, d) * exp(-max(d - 1.0, 0.0) * 0.95) * ends * len;
     }
   }
-  let veil = (1.0 - exp(-haze * 2.6 * thrust)) * 0.75;
+  light += vec3f(0.05, 0.22, 0.46) * tail * thrust * thrust * mix(1.5, 1.0, day);
+  let veil = (1.0 - exp(-haze * 1.25 * thrust)) * 0.6;
   light += U.uLit.rgb * 1.35 * veil;
   // hot gas bends the view: nearest pass of the ray to the axis of the jet
   var bent = vec3f(0.0); var cover = 0.0;
@@ -409,7 +413,9 @@ export function portLiftJets(material) {
   material.userData.wgslWorld = {
     code: liftJetWGSL, layout: [['uJet', 'vec4f'], ['uGnd', 'vec4f'], ['uLit', 'vec4f']], uniforms: material.uniforms, attributes: [['position'], ['aNozzle']],
     textures: [{ binding: 1, uniform: 'uNoise', kind: '3d', sampler: { binding: 2 } }, { binding: 3, uniform: 'uBack' }],
-    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'back', blend: 'premultiplied' }, castShadow: false,
+    // A decal: the box is wider than the flame, and the ground seen through its clear
+    // part must keep its record, by which the air and the clouds light it.
+    phase: 'transparent', state: { depthTest: true, depthWrite: false, cullMode: 'back', blend: 'premultiplied', decal: true }, castShadow: false,
     onCompile(mat, renderer) {
       const noise = mat.uniforms.uNoise.value;
       const none = new THREE.DataTexture(new Uint8Array(4), 1, 1); none.needsUpdate = true;
