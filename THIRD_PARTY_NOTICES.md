@@ -137,6 +137,11 @@ textures laid without a repeat (Heitz and Neyret), how the sea reflects
 erode as they build (Inigo Quilez), and the spacing of a flock of geese (Maeng
 and others).
 
+Moss that stands as shoots over a bed of its own, ferns, climbers and air roots
+on trunks and stones, and the joints and bloom of bamboo were written here after
+seeing how [procedural-webgpu-vegitation](https://github.com/diffusionstudio/procedural-webgpu-vegitation)
+(DIffusion Studio Inc., MIT) goes about them. None of its code is used.
+
 The MIT License:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy
