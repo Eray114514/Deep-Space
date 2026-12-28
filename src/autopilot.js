@@ -35,7 +35,7 @@ export function cruiseSpeed(height) {
 // Distance along the track to a sphere, a finite belt, or the station's
 // clearance field. The latter preserves the gaps between arms of a port.
 const delta = new Vector3(), probe = new Vector3();
-function distanceAlong(pos, axis, obstacle, reach) {
+function distanceAlong(pos, axis, obstacle, reach, margin = 600) {
   const { centre, radius, normal, clearance } = obstacle;
   delta.subVectors(centre, pos);
   if (delta.lengthSq() > (reach + radius + 2000) ** 2) return Infinity;
@@ -47,8 +47,8 @@ function distanceAlong(pos, axis, obstacle, reach) {
   }
   // Sphere trace the gap to the ring (including a coplanar approach)
   // or to the nearest structure. Keep the port's own exact sweep as backup.
-  let distance = Math.max(0, delta.length() - radius - 1000);
-  for (let i = 0; i < 56 && distance <= reach; i++) {
+  let distance = Math.max(0, delta.length() - radius - margin - 400);
+  for (let i = 0; i < 160 && distance <= reach; i++) {
     probe.copy(pos).addScaledVector(axis, distance);
     let gap;
     if (normal) {
@@ -61,8 +61,8 @@ function distanceAlong(pos, axis, obstacle, reach) {
       gap = clearance(probe);
       if (!Number.isFinite(gap)) gap = 2000;
     }
-    if (gap <= 620) return distance;
-    distance += Math.max(20, (gap - 600) * .9);
+    if (gap <= margin + (clearance ? 1 : 20)) return distance;
+    distance += Math.max(20, (gap - margin) * .9);
   }
   return Infinity;
 }
@@ -232,10 +232,16 @@ export class Autopilot {
       this.axis.copy(vel).normalize();
       const reach = 4000 + speed * 2 + speed * speed / 16;
       for (const obstacle of env.obstacles) {
-        const distance = distanceAlong(pos, this.axis, obstacle, reach);
-        if (distance > 1200 + speed * 1.6 + speed * speed / 17) continue;
+        // On a glancing pass the 600 m and 1.5 km contours can be many
+        // kilometres apart along the track. Find the stopping contour
+        // first, then confirm that the course actually enters the inner one.
+        const station = !!obstacle.clearance;
+        const room = station ? distanceAlong(pos, this.axis, obstacle, reach, 1560)
+          : distanceAlong(pos, this.axis, obstacle, reach) - 960;
+        if (room > 240 + speed * 1.6 + speed * speed / 17) continue;
+        if (station && !Number.isFinite(distanceAlong(pos, this.axis, obstacle, reach + 2 * obstacle.radius))) continue;
         this.stopping = true;
-        this.stopRate = clamp(speed * speed / (2 * Math.max(1, distance - 960)), 10, 69);
+        this.stopRate = clamp(speed * speed / (2 * Math.max(1, room)), 10, 69);
         this.select(helm, env);
         break;
       }

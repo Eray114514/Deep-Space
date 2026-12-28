@@ -111,6 +111,23 @@ for (const fps of [20, 144, 0]) {
   assert.ok(reference.helm.pos.distanceTo(other.helm.pos) < 1);
 }
 
+// A near tangent to a broad rim needs more warning than a frontal stop.
+for (const miss of [590, 650]) {
+  const pilot = new Autopilot(), helm = pose(0, 184), centre = new Vector3();
+  const radius = 38000;
+  helm.pos.set(radius + miss, 0, 15000);
+  const env = { obstacles: [{ centre, radius, clearance: p => p.distanceTo(centre) - radius }] };
+  pilot.engage(helm, env);
+  for (let frame = 0; frame < 2000; frame++) pilot.update(helm, env, .05);
+  if (miss < 600) {
+    assert.equal(pilot.mode, 'hover');
+    assert.ok(helm.pos.length() - radius > 1500 && helm.vel.length() < .01);
+  } else {
+    assert.equal(pilot.mode, 'coast');
+    assert.ok(helm.pos.z < 0 && helm.vel.length() === 184);
+  }
+}
+
 for (const kind of ['station', 'star', 'black hole', 'ring', 'coplanar ring']) {
   const pilot = new Autopilot(), helm = pose(0, 320);
   helm.pos.set(0, 0, 13000);
