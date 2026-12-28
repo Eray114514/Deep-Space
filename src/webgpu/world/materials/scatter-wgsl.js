@@ -41,7 +41,8 @@ import { DISTURBANCE_CAP, scarSpan } from '../../../vegetation/disturbance.js';
 import { GUST_WGSL } from '../grass-wind.js';
 import { SURFACE_INTERACTION_CAP } from '../../../surface-interaction.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, woodChartTextures, woodChartWGSL, woodCharts } from '../../../vegetation/understorey-light.js';
-import { SLOT_SHRUB, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
+import { SLOT_SHRUB } from '../../../vegetation/tree-atlas.js';
+import { LEAF_STAND_IN_WGSL } from './leaf-stand-in-wgsl.js';
 import { LAMBERT_PARS_WGSL } from './farflora-wgsl.js';
 import { SHIP_WASH_WGSL } from '../ship-wash-wgsl.js';
 import { CARD_HEAD, CARD_MODELS, CARD_ROW } from '../../../plant-cards.js';
@@ -561,17 +562,12 @@ ${matrixInputs}
   ${returns}scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), ${patchWind ? 'instanceColor.rgb, instanceColor.a' : 'instanceColor'})${hand ? handArgs('instanceColor.rgb') : ''};${ends}
 }`}
 
-${sprig ? REED_SKIN_WGSL + GREAT_LEAF_WGSL : ''}${sprig ? `// The sprig's own picture, or, until that has come, the coarse one that does
-// duty for it, frayed (leafTexel in farflora-wgsl.js).
-fn sprigNoise(p: vec2f) -> f32 {
-  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(scatterGrain(i), scatterGrain(i + vec2f(1.0, 0.0)), u.x), mix(scatterGrain(i + vec2f(0.0, 1.0)), scatterGrain(i + vec2f(1.0, 1.0)), u.x), u.y);
-}
+${sprig ? REED_SKIN_WGSL + GREAT_LEAF_WGSL : ''}${sprig ? `${LEAF_STAND_IN_WGSL}
+// The sprig's own picture, or, until that has come, what stands in for it.
 fn sprigTexel(uv: vec2f, away: f32) -> vec4f {
   if (U.uLeafWait > 0.5) {
-    let rough = textureSampleLevel(mapTex, mapSampler, uv, ${STAND_IN_LEVEL}.0);
-    let fray = sprigNoise(uv * 137.0) * 0.65 + sprigNoise(uv * 311.0) * 0.35;
-    return vec4f(rough.rgb * (0.62 + 0.76 * fray), rough.a * smoothstep(0.24, 0.56, fray + 0.3 * rough.a) * smoothstep(2.0, 4.0, away));
+    let leaves = standIn(uv);
+    return vec4f(leaves.rgb, leaves.a * smoothstep(1.5, 3.0, away));
   }
   return textureSample(mapTex, mapSampler, uv);
 }

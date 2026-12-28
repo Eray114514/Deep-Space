@@ -51,7 +51,8 @@ import { CROWN_FAR, CROWN_NEAR, STAND_TONE_WGSL } from '../../../vegetation/stan
 import { EARTH, TORN } from '../../../vegetation/procgen/root-plate.js';
 import { ROPE } from '../../../vegetation/procgen/trunk-dress.js';
 import { BARKS, EARTH_SCAN } from '../../../vegetation/bark-catalog.js';
-import { ATLAS_SIZE, ATLAS_TALL, LEAF_SLOTS, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
+import { ATLAS_SIZE, ATLAS_TALL, LEAF_SLOTS } from '../../../vegetation/tree-atlas.js';
+import { LEAF_STAND_IN_WGSL } from './leaf-stand-in-wgsl.js';
 import { LEAF_SLICE, LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
 
 export const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -1467,16 +1468,14 @@ ${SPREAD_WGSL}${SLOPE_WGSL}${tier.name === 'near' ? ROOT_PLATE_WGSL : ''}
 ${MAP_SHADE_WGSL}${LIGHT_WGSL}
 
 ${DITHER_WGSL}
-// The sprig's own picture. Until that has come the coarse one that does duty
-// for it is drawn out smooth and frayed into something the size of leaves.
-// Up close that is a whirl of green with torn rims, and there it is left out.
+${LEAF_STAND_IN_WGSL}
+// The sprig's own picture, or, until that has come, what stands in for it. That has no
+// twig to its leaves, and right before the eye it is left out.
 @diagnostic(off, derivative_uniformity)
 fn leafTexel(uv: vec2f, away: f32) -> vec4f {
   if (U.uLeafWait > 0.5) {
-    let rough = textureSampleLevel(mapTex, mapSampler, uv, ${STAND_IN_LEVEL}.0);
-    let texel = uv * vec2f(${ATLAS_SIZE}.0, ${ATLAS_TALL}.0); let at = texel / 30.0 + 11.0 * barkNoise(texel / 90.0);
-    let fray = barkNoise(at) * 0.65 + barkNoise(at * 2.3) * 0.35;
-    return vec4f(rough.rgb * (0.62 + 0.76 * fray), rough.a * smoothstep(0.24, 0.56, fray + 0.3 * rough.a) * smoothstep(4.0, 8.0, away));
+    let leaves = standIn(uv);
+    return vec4f(leaves.rgb, leaves.a * smoothstep(3.0, 6.0, away));
   }
   return textureSample(mapTex, mapSampler, uv);
 }
