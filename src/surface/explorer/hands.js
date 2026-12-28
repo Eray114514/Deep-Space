@@ -161,6 +161,18 @@ export class Hands {
         _p.z -= .145 * off;
         _p.applyQuaternion(turn).add(_a.fromArray(seat.pivot)).sub(at);
         _q.setFromEuler(_euler.set(-.12, 0, i ? -1.57 + smoothstep(seat.slide || 0, 0, .85) * 1.27 : .20, 'YXZ')).premultiply(turn);
+        const throttle = !i && seat.throttle;
+        const reach = throttle ? 1 - smoothstep(seat.slide || 0, 0, .30) : 0;
+        if (reach > 0) {
+          // The lever pivots on the console, not on the seat. The palm
+          // covers the rubber crossbar and lifts clear before withdrawing.
+          _b.set(.026, .185, -.058).applyQuaternion(throttle.quaternion).add(throttle.position).sub(at);
+          _r.setFromEuler(_euler.set(-.17, .81, .10, 'YXZ'));
+          _b.add(_a.set(0, .055, .117).applyQuaternion(_r));
+          _p.lerp(_b, reach);
+          _p.y += .10 * Math.sin(Math.PI * reach);
+          _q.slerp(_r, reach);
+        }
         if (seat.grips) {
           // both hands on a yoke, and round with it
           _p.copy(seat.grips[i].p).sub(at);
@@ -168,7 +180,7 @@ export class Hands {
         }
         if (g.w > 0) { g.p.lerp(_p, wSeat); g.q.slerp(_q, wSeat); g.w = Math.max(g.w, wSeat); } else { g.p.copy(_p); g.q.copy(_q); g.w = wSeat; }
         g.pole.set(.45 * s, seat.grips ? -1.1 : -.6, seat.grips ? .35 : 1).applyQuaternion(turn);
-        pose.curl[i] = lerp(pose.curl[i], seat.grips ? seat.curl : i ? .95 - .8 * off : .06, wSeat);
+        pose.curl[i] = lerp(pose.curl[i], seat.grips ? seat.curl : i ? .95 - .8 * off : .06 + .56 * reach, wSeat);
       }
     }
     if (dive) {
@@ -209,4 +221,4 @@ export class Hands {
 }
 
 const STICK = new V(.335, .735, -.2);
-const _a = new V(), _b = new V(), _p = new V(), _q = new Q(), _base = new Q(), _seat = new Q(), _m = new THREE.Matrix4(), _inverse = new THREE.Matrix4(), _euler = new THREE.Euler();
+const _a = new V(), _b = new V(), _p = new V(), _q = new Q(), _r = new Q(), _base = new Q(), _seat = new Q(), _m = new THREE.Matrix4(), _inverse = new THREE.Matrix4(), _euler = new THREE.Euler();

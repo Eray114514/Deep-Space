@@ -125,6 +125,26 @@ function taskLightGain(position, i) {
   return 1;
 }
 
+// The pedals are exported at the far end of their adjustment. Extend the
+// hangers from the fixed shaft and bring both heel rests back with them.
+// Only the cassette between the consoles moves, never the deck below it.
+function adjustPedals(geometry, material, streamedRoot = false) {
+  if (!['panelGrey', 'metal', 'metalDark', 'chrome', 'rubber', 'paintYellow'].includes(material)) return;
+  // Refinements reconstruct positions from the unmodified root.
+  const source = geometry.attributes.position;
+  let p = source;
+  for (let i = 0; i < p.count; i++) {
+    const z = p.getZ(i);
+    if (z <= -8.82 || z >= -7.94) continue;
+    const y = p.getY(i), x = Math.abs(p.getX(i));
+    if (x > .505 || y <= 1.041 || y >= 1.46) continue;
+    // Exclude the coaming seals and cable at the end of the shaft.
+    if (material === 'rubber' && (x >= .432 || y <= 1.056 || z <= -8.60)) continue;
+    if (streamedRoot && p === source) geometry.setAttribute('position', p = source.clone());
+    p.setZ(i, z + .49 * THREE.MathUtils.smoothstep(z, -8.82, -8.60));
+  }
+}
+
 // The static cabin is batched by material from the stair to the stern.
 // Put the triangles visible through the stair first, without another set
 // of vertex buffers. Never cut a face crossing the pressure door.
@@ -234,13 +254,16 @@ export function assembleShip(gltf, def, probes = null) {
     if (!object.isMesh) return;
     const hull = object.parent?.name === 'exterior';
     const fixedCabin = object.parent?.name === 'interior';
+    const deck = object.parent?.name === 'cockpit';
+    const name = object.material?.name || '';
     const streamed = gltf.pageAsset && geometryPages.bind(object, gltf.pageAsset, (geometry) => {
+      if (deck) adjustPedals(geometry, name);
       preparePaint(geometry);
       prepareBakedLight(geometry, fixedCabin);
       if (hull) registerRigidMesh({ isMesh: true, geometry });
     });
     if (hull && !streamed) registerRigidMesh(object);
-    const name = object.material?.name || '';
+    if (deck) adjustPedals(object.geometry, name, streamed);
     if (name === 'glass') {
       object.material = glassMaterial;
       object.renderOrder = 6;

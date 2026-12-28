@@ -159,7 +159,13 @@ export function sliding(pose, { aside, speed, time, eye, ground }, chest) {
 export function seated(pose, seat, floor, time, chest) {
   const slide = clamp(Number(seat.slide) || 0, 0, 1), turn = clamp(Number(seat.turn) || 0, 0, 1), rudder = clamp(Number(seat.rudder) || 0, -1, 1);
   const breath = Math.sin(time * 1.45);
-  turned(pose.pelvisQ, -.27); turned(pose.waistQ, -.05); turned(pose.chestQ, .02 - .006 * breath);
+  // Reach across to the fixed port console from the hips. Let go before
+  // the chair slides back, and settle into the backrest for the swivel.
+  const reach = seat.throttle ? 1 - smoothstep(slide, 0, .30) : 0;
+  const lean = reach * (.235 - .20 * (seat.throttle?.rotation.x ?? 0));
+  turned(pose.pelvisQ, -.27 + lean * .56);
+  turned(pose.waistQ, -.05 + lean * .44, -.10 * reach, .078 * reach);
+  turned(pose.chestQ, .02 - .006 * breath, .025 * reach, .025 * reach);
   pose.pelvis.set(0, .625, -.10);
   const tuck = clamp(slide * .85 + turn * .5, 0, 1), drive = (1 - smoothstep(slide, 0, .65)) * (1 - smoothstep(turn, 0, .25));
   const up = Math.sin(Math.PI * turn) * .055, under = smoothstep(turn, .5, 1);   // and back below the knees, to get up from
@@ -167,6 +173,11 @@ export function seated(pose, seat, floor, time, chest) {
     const s = i ? 1 : -1;
     pose.ankle[i].set(s * lerp(.205, .14, tuck), floor + .095 + .032 * (1 - tuck) + up, -lerp(lerp(.80 + s * rudder * .045 * drive, .46, tuck), .33 + s * .035, under));
     pose.foot[i].setFromAxisAngle(Y, -s * .07).multiply(_q.setFromAxisAngle(X, .30 * (1 - tuck) - 2.2 * up));
+    if (seat.throttle && drive > 0) {
+      // Heels against the lower stop, toes angled up along the tread.
+      pose.ankle[i].lerp(_a.set(s * .245, floor + .203, -.807), drive);
+      pose.foot[i].slerp(_q.setFromAxisAngle(X, .94 + .030 * s * rudder), drive);
+    }
     pose.knee[i].set(s * .11, .22, -1);
     pose.toe[i] = 0;
   }
