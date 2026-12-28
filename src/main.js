@@ -1851,7 +1851,7 @@ surfaceWeapons.onGrenade = () => surfaceGameplay.throwGrenade({
     setTimeout(() => {
       if (surveyUnits.fleet || surveyUnits.prewarming) return;
       const busy = () => !loadingCleared || paused || starMap?.isOpen || pendingRoute
-        || state !== 'space' || transitHoldsQuality() || deferredSystemBuildActive;
+        || !inFlight() || transitHoldsQuality() || deferredSystemBuildActive;
       if (busy()) {
         scheduleSurveyPrewarm(2500);
         return;
@@ -2283,7 +2283,7 @@ function updateTransitChannels(dt) {
   // abandons its timeline.
   if (warpTransit && state !== 'warp') warpTransit = null;
   // Fold visuals belong to flight; landing, walking or the cabin end them.
-  if (state !== 'space' && state !== 'warp') {
+  if (!inFlight() && state !== 'warp') {
     pulseEchoes.length = 0;
     if (pulseBurst) cancelPulseBurst();
   }
@@ -2306,7 +2306,7 @@ function updateTransitChannels(dt) {
   if (warpTransit) warpChannels(warpTransit.t, warpTransit.plan, transitChannels);
   const voyage = state === 'space' ? spaceCtl.voyage : null;
   if (voyage) voyageChannels(voyage, transitChannels);
-  else if (state === 'space' && !pulseBurst && !pulseEchoes.length) {
+  else if (inFlight() && !pulseBurst && !pulseEchoes.length) {
     const field = spaceCtl.fieldLoad;
     const age = spaceCtl.fieldTime;
     const onset = age > 0 ? Math.sin(Math.PI * Math.min(1, age / 1.6)) ** 2 : 0;
@@ -2330,7 +2330,7 @@ function updateTransitChannels(dt) {
   if (pulseBurst) transitAxisTarget.copy(pulseBurst.direction);
   else if (pulseEchoes.length) transitAxisTarget.copy(pulseEchoes.at(-1).direction);
   else if (voyage?.flying) transitAxisTarget.copy(voyage.axis);
-  else transitAxisTarget.set(0, 0, -1).applyQuaternion(nav.quat);
+  else transitAxisTarget.set(0, 0, -1).applyQuaternion(flightPose().quat);
   // A chained pulse after a turn swings the vanishing point over.
   transitAxisWorld.lerp(transitAxisTarget, 1 - Math.exp(-dt * 10)).normalize();
 }
@@ -2381,7 +2381,7 @@ function applyTransitVisuals(dt = 1 / 60) {
   // on the first frame of a pulse or warp.
   transitHullLight.intensity = 0;
   transitHullAmbient.intensity = 0;
-  if (ch.hull > 0.002 && (state === 'space' || state === 'warp')) {
+  if (ch.hull > 0.002 && (inFlight() || state === 'warp')) {
     // Sweep the light back over the shoulders on release. The hull and
     // cockpit stay sharp because the optical pass only sees the world.
     const pulse = pulseVisual * (1 - ch.warp);
@@ -2424,7 +2424,7 @@ function applyTransitVisuals(dt = 1 / 60) {
       transitHullAmbient.intensity += .16 * crossing.deep;
     }
   }
-  if (state === 'space' && spaceCtl.heat > .005) {
+  if (inFlight() && spaceCtl.heat > .005) {
     // Lit from the shock under her bow, and faintly all round by the gas going by.
     const heat = spaceCtl.heat, gust = ship.plasma.gust;
     transitHullLight.position.set(0, -11, -31).applyQuaternion(nav.quat).add(ship.group.position);
@@ -2458,7 +2458,7 @@ function applyTransitVisuals(dt = 1 / 60) {
     || ch.flash > 0.002 || ch.tunnel > 0.002;
   warpDrivePass.enabled = active;
   if (!active) {
-    if (state === 'space' && (spaceCtl.voyage || spaceCtl.cruise && spaceCtl.charge > 0)) warpDrivePass.prepareDrive?.();
+    if (inFlight() && (spaceCtl.voyage || spaceCtl.cruise && spaceCtl.charge > 0)) warpDrivePass.prepareDrive?.();
     return;
   }
   const u = warpDrivePass.uniforms;
@@ -3152,7 +3152,7 @@ function clearFlightInput() {
   spaceCtl.boosting = false;
   spaceCtl.firing = false;
   spaceCtl.firePressed = false;
-  spaceCtl.clearTransientInput(state === 'space');
+  spaceCtl.clearTransientInput(inFlight());
   cancelPulseBurst();
   spaceCtl.wheelImpulse = 0;
   // The starmap freezes simulation. Releasing controls must not stop the ship.
@@ -3193,7 +3193,7 @@ window.addEventListener('ui-sound', (event) => audio.playUi?.(event.detail));
 function photoAnchorBodyForState() {
   // An armed shutter advances the weather clock. At atmospheric altitudes
   // the paused aircraft and the free lens must share the same rotating frame.
-  if (state === 'space' && !(nearest && nearestAlt < nearest.atmoHeight * 0.24)) return null;
+  if (inFlight() && !(nearest && nearestAlt < nearest.atmoHeight * 0.24)) return null;
   const candidate = state === 'walk' ? walkCtl.planet
     : state === 'skydive' ? skydiveCtl.planet
       : (state === 'landed' || state === 'shipwalk') ? (ship.parkedPlanet || nearest)
@@ -7587,14 +7587,14 @@ function stageApproachResources(ports, world, planet, alt) {
   // Compile the shared disk before it fills the view, even if the player
   // is facing away. Allow the fastest approach time to prepare the volume
   // without holding up a visible ring while its pipeline is compiling.
-  if (state === 'space' && planet?.isGasGiant && !exteriorWarmups.has(planet.mesh)) {
+  if (inFlight() && planet?.isGasGiant && !exteriorWarmups.has(planet.mesh)) {
     prepareExterior(planet.mesh);
     return;
   }
   // A moon can stay nearest well into the giant's visible range. First
   // sight only builds the current lighting variant. Warm both before
   // proximity or a cockpit change can replace it mid-dive.
-  if (state === 'space' && universe.system) for (const body of universe.system.planets) {
+  if (inFlight() && universe.system) for (const body of universe.system.planets) {
     if (!body.isGasGiant || !body.group.visible) continue;
     if (body.volume?.visible) {
       if (!exteriorWarmups.has(body.volume)) {
@@ -7610,10 +7610,10 @@ function stageApproachResources(ports, world, planet, alt) {
     const volume = prepareGiantVolume(body);
     if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
   }
-  if (state === 'space' && planet?.ring?.debris?.stageApproach(prepareExterior,
+  if (inFlight() && planet?.ring?.debris?.stageApproach(prepareExterior,
       part => stageStaticMesh(world, part, budget))) return;
   const cloud = nodePipeline.post?.cloud;
-  if (state === 'space' && alt < 160000 && cloud?.enabled && cloud.activePlanet === planet
+  if (inFlight() && alt < 160000 && cloud?.enabled && cloud.activePlanet === planet
       && cloud.volume?.stageGrid()) return;
   for (const port of ports) {
     const root = port.structure?.root;
@@ -7638,7 +7638,7 @@ function stageApproachResources(ports, world, planet, alt) {
     }
     return;
   }
-  if (planet && !planet.isGasGiant && planet.landable !== false && alt < 320000 && state === 'space') {
+  if (planet && !planet.isGasGiant && planet.landable !== false && alt < 320000 && inFlight()) {
     // The survey suit and the active weapon have immutable bind-pose
     // geometry. Prepare only the sections used on first exit.
     const suit = surfaceGameplay.fpBody;
@@ -7650,7 +7650,7 @@ function stageApproachResources(ports, world, planet, alt) {
   // With the immediate approach clear, compile one representative of
   // the system's shared weather program. No texture or mesh uploads here.
   const system = universe.system;
-  if (state === 'space' && system?.built && !preparedGiantSystems.has(system)) {
+  if (inFlight() && system?.built && !preparedGiantSystems.has(system)) {
     preparedGiantSystems.add(system);
     const giant = system.planets.find(body => body.isGasGiant);
     if (giant) prepareExterior(giant.mesh);
@@ -8366,10 +8366,10 @@ function updateWaterInteraction(dt) {
   waterShipWorld.copy(nav.pos).add(ship.group.position);
   p.worldPositionToLocal(waterShipWorld, waterShipCenter);
   const hullSurface = p.sampleWaterSurface(waterShipCenter, p.weatherHours, { normal: false });
-  if (hullSurface?.wet && (state === 'space' || state === 'flyto') && hullSurface.clearance < 80) {
+  if (hullSurface?.wet && (inFlight() || state === 'flyto') && hullSurface.clearance < 80) {
     // The flying hull answers to the swell averaged along its length, eased
     // as a heavy hull would take it.
-    _v4.set(0, 0, -1).applyQuaternion(nav.quat);
+    _v4.set(0, 0, -1).applyQuaternion(flightPose().quat);
     p.worldOffsetToLocal(_v4, _v4);
     const lift = hullSeaLift(p, waterShipCenter, _v4);
     flightSeaLift += (lift - flightSeaLift) * (1 - Math.exp(-Math.max(dt, 0) * 3.5));
@@ -8377,11 +8377,11 @@ function updateWaterInteraction(dt) {
     flightSeaLift = hullSurface?.wet && Number.isFinite(hullSurface.height) ? hullSurface.height : 0;
   }
   const hullHeight = hullSurface?.wet ? hullSurface.clearance - 2.4 : Infinity;
-  const waterHeight = (state === 'space' || state === 'flyto')
+  const waterHeight = (inFlight() || state === 'flyto')
     ? hullHeight : (p.sampleWaterSurface(waterLocal, p.weatherHours, { normal: false })?.clearance ?? Infinity);
   waterSurfaceHeight = waterHeight;
 
-  if ((state === 'space' || state === 'flyto') && waterHeight > -12 && waterHeight < 54) {
+  if ((inFlight() || state === 'flyto') && waterHeight > -12 && waterHeight < 54) {
     p.worldOffsetToLocal(captureDriver?.manual ? captureDriver.velocity : nav.vel, waterVelocity);
     _up.copy(waterShipCenter).normalize();
     waterVelocity.addScaledVector(_up, -waterVelocity.dot(_up));
@@ -8445,8 +8445,8 @@ function updateSurfaceInteraction(dt) {
   // a ship hovering low pushes everything beneath it away
   if (captureDriver?.manual) {
     captureDriver.wash(p, vegetationDisturbance, landingWash);
-  } else if (state === 'space' && nearestAlt < HOVER_DOWNWASH_ALT) {
-    groundPointUnder(p, p.worldPositionToLocal(nav.pos, downwashPoint), downwashPoint);
+  } else if (inFlight() && nearestAlt < HOVER_DOWNWASH_ALT) {
+    groundPointUnder(p, p.worldPositionToLocal(flightPose().pos, downwashPoint), downwashPoint);
     const k = 1 - nearestAlt / HOVER_DOWNWASH_ALT;
     vegetationDisturbance.setDownwash(downwashPoint, DOWNWASH_RADIUS, k * k);
   } else if (ship.hoverMode && ship.parkedPlanet === p && ship.parkedLocal) {
@@ -8456,13 +8456,13 @@ function updateSurfaceInteraction(dt) {
   }
   surfacePressureTimer -= dt;
   if (surfacePressureTimer > 0) return;
-  p.worldPositionToLocal(nav.pos, waterWakePoint);
+  p.worldPositionToLocal(flightPose().pos, waterWakePoint);
   _up.copy(waterWakePoint).normalize();
   waterWakePoint.copy(_up).multiplyScalar(p.surfaceRadius(_up));
   if (state === 'walk' && walkCtl.hSpeed.length() > 0.18) {
     surfacePressureTimer = 0.11;
     surfaceInteraction.inject(waterWakePoint, 1.65, 0.9, 1.25);
-  } else if (state === 'space' && nearestAlt < 24 && nav.vel.length() > 18) {
+  } else if (inFlight() && nearestAlt < 24 && nav.vel.length() > 18) {
     surfacePressureTimer = 0.09;
     surfaceInteraction.inject(waterWakePoint, 8.5, 0.82, 0.72);
   }
@@ -8482,14 +8482,17 @@ function strikeTrees(dt) {
   if (vegetationDisturbance.wash.follow(flying ? hullLocal : null, shipView.rampTipLocal())) vegetationDisturbance.revision++;
   const car = p ? motorPool?.among(p) : null;
   trees.drive(car?.local ?? null, car?.quat);
-  const hit = trees.sweep(flying ? hullLocal : null, hullTurnLocal, paused ? 0 : dt, state === 'space');
+  const hit = trees.sweep(flying ? hullLocal : null, hullTurnLocal, paused ? 0 : dt, inFlight());
   // every stem takes a little of the ship's way, and a great one that holds throws it back
-  if (flying && state === 'space') {
-    if (hit.slow) nav.vel.multiplyScalar(1 - Math.min(0.04, hit.slow));
+  if (flying && inFlight()) {
+    const hull = flightPose();
+    if (hit.slow) hull.vel.multiplyScalar(1 - Math.min(0.04, hit.slow));
     if (hit.held) {
-      nav.vel.add(_v.fromArray(hit.push).applyQuaternion(p.frameOrientation));
-      nav.pos.add(_v.fromArray(hit.shift).applyQuaternion(p.frameOrientation));
+      hull.vel.add(_v.fromArray(hit.push).applyQuaternion(p.frameOrientation));
+      hull.pos.add(_v.fromArray(hit.shift).applyQuaternion(p.frameOrientation));
+      if (shipView.helm) nav.pos.add(_v);
     }
+    if (shipView.helm) shipView.syncAnchor(nav);
   }
   if (p) p.worldPositionToLocal(_v.copy(nav.pos).add(camera.position), eyeLocal);
   const inside = shipView.isCockpit() && state !== 'walk';
@@ -8513,7 +8516,7 @@ let adaptiveStableSince = 0;
 const targetFrameTime = () => {
   const clouds = nodePipeline.cloudPass;
   // Only the WebGPU cloud pass publishes the local flight volume.
-  const flight = state === 'space' && clouds?.enabled && clouds.activePlanet
+  const flight = inFlight() && clouds?.enabled && clouds.activePlanet
     ? clouds.marchUniforms?.uFlightGrid?.value ?? 0 : 0;
   return adaptiveFrameBudgetMs(QUALITY_PROFILE.id, graphicsSettings.target, flight);
 };
@@ -8557,7 +8560,7 @@ const PLAYABLE_FPS = 30;
 let sampleSeconds = 0, slowSeconds = 0, fastSeconds = 0, recommendationGiven = false;
 function observePreset(ms) {
   if (recommendationGiven || paused || photoMode.active || document.hidden || !loadingCleared
-      || !['space', 'walk', 'hangar'].includes(state) || arrival || transitHoldsQuality()) return;
+      || (!inFlight() && !['walk', 'hangar'].includes(state)) || arrival || transitHoldsQuality()) return;
   const tiers = hardwareTiers, index = tiers.indexOf(QUALITY_PROFILE.id);
   const seconds = Math.min(ms, 250) / 1000;
   sampleSeconds += seconds;
@@ -8686,7 +8689,7 @@ function renderWorldFrame() {
     }
     rigidWorldObjects.set(ship.group, ship.foregroundOnly ? foregroundPass : nodePipeline.renderPass);
     try {
-      if (nearest?.isGasGiant && state === 'space' && !photoActive && !arrival && !riftRoute) {
+      if (nearest?.isGasGiant && inFlight() && !photoActive && !arrival && !riftRoute) {
         giantOcclusion.begin(universe, nearest);
       }
       // Changing what supports the feet isn't a cut. The berth and the hold
@@ -9347,7 +9350,7 @@ function updateFrame(rafTs) {
   // slice so grass, trees, and feet never sit below a coarse triangle sheet.
   // Give the column underneath a head start on steep approaches. Keep the
   // true eye for culling and morphs, only advance local subdivision.
-  const descentLead = nearTerrain && state === 'space' && nearestAlt < 20000
+  const descentLead = nearTerrain && inFlight() && nearestAlt < 20000
     ? clamp(-spaceCtl.travelVelocity.dot(spaceCtl.surfaceUp) * 1.8, 0, Math.max(0, nearestAlt * .55)) : 0;
   const groundLodCatchup = nearTerrain && nearest?.lod && nearestAlt - descentLead < 2500
     && nearest.lod.groundLodDeficit > 0;
@@ -9438,7 +9441,7 @@ function updateFrame(rafTs) {
       stageNearScans = null;
     }
     if (!warmForestAtBoot && nearestAlt < 160000 && !nearest.isGasGiant && !nearest.flora) raiseTrees(nearest);
-    if (loadingCleared && !arrival && state === 'space' && !paused) {
+    if (loadingCleared && !arrival && inFlight() && !paused) {
       if (nearestAlt < 98000) rockField.prepareApproach(nearest);
       if (nearestAlt < 38000) plantField.prepareApproach(nearest);
     }
@@ -9691,7 +9694,7 @@ function updateFrame(rafTs) {
     // On foot / landed, tighten the frustum to 110..180 m so tree shadows get
     // ~16-21 cm texels (3-4x sharper than the 650 m flight frustum) with tight
     // depth precision and no chunky shimmering blocks around trunks.
-    const groundedShadow = state === 'walk' || state === 'shipwalk' || state === 'landed';
+    const groundedShadow = state === 'walk' || (state === 'shipwalk' && !inFlight()) || state === 'landed';
     const shadowClearance = nearest?.hasLiquid
       ? Math.min(nearestAlt, Math.max(0, nav.pos.distanceTo(nearest.posUniv) - nearest.seaRadius))
       : nearestAlt;
@@ -10027,7 +10030,7 @@ function updateFrame(rafTs) {
     device: renderer.backend?.device, scene, light: outdoorLight(), planet: nearest, origin: nav.pos,
     walker: state === 'walk' && walkCtl.planet === nearest && !motorPool?.aboard ? { control: walkCtl, body: surfaceGameplay.fpBody } : null,
     rover: motorPool, robots: [surveyUnits, surfaceGameplay.outpostRobots],
-    ship: ship.group.visible && !departure && !arrival ? { group: ship.group, model: ship, afloat: ship.afloat, thrust: Math.max(landingWash.active ? landingWash.thrust : 0, state === 'space' ? .6 * (1 - smoothstep(12, 60, nav.vel.length())) : 0) } : null,
+    ship: ship.group.visible && !departure && !arrival ? { group: ship.group, model: ship, afloat: ship.afloat, thrust: Math.max(landingWash.active ? landingWash.thrust : 0, inFlight() ? .6 * (1 - smoothstep(12, 60, nav.vel.length())) : 0) } : null,
   });
   const explorer = surfaceGameplay.fpBody;
   flySuit(dt, explorer);
@@ -10120,9 +10123,9 @@ function updateFrame(rafTs) {
     upDir: nearest ? _up.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
     sunDirWorld: nearest?.sunDirWorld || null,
     cameraPosUniv: nav.pos,
-    shipOffset: (state === 'space' || state === 'flyto') ? ship.group.position : null,
-    shipVel: (state === 'space' || state === 'flyto') ? nav.vel : null,
-    waterContact: (state === 'space' || state === 'flyto') ? waterContact : 0,
+    shipOffset: (inFlight() || state === 'flyto') ? ship.group.position : null,
+    shipVel: (inFlight() || state === 'flyto') ? nav.vel : null,
+    waterContact: (inFlight() || state === 'flyto') ? waterContact : 0,
     pixelRatio: renderer.getPixelRatio(),
   });
   nearest?.liquidMat?.userData?.syncWaterInteractionTexture?.();
@@ -10149,7 +10152,7 @@ function updateFrame(rafTs) {
   const shelter = rain.bindShip(ship, rain.group.visible && ship.group.position.lengthSq() < 96 * 96
     ? getShipCollisionShape(ship) : null, aboardWeather && state !== 'walk');
   weatherFilm.uStrikeDir.value.copy(activeWeather?.flash && rainFrame.flashDir ? rainFrame.flashDir : rainUp);
-  rainMotion.copy(state === 'space' ? nav.vel : _rainA.set(0,0,0));
+  rainMotion.copy(inFlight() ? nav.vel : _rainA.set(0,0,0));
   updateWeatherFilm(paused ? 0 : dt, localWeather ? nearest : null, ship, rainMotion, rainUp, rainWind,
     activeWeather, localWeather ? rain.level : 0, localWeather ? volumeMist : 0,
     localWeather ? weatherEffects.state.lightning : 0, rainFrame.ambient);
@@ -10168,7 +10171,7 @@ function updateFrame(rafTs) {
   wetBackdrop.enabled = glassWet || !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0) || landingWash.burn > 0
     || !!ship.ext?.exhaust?.shimmers(camera.position);
   const storm = localWeather && activeWeather.flash;
-  const giantAir = nearest?.isGasGiant && nearestAlt < .023 * nearest.R && state === 'space' ? nearest.air : null;
+  const giantAir = nearest?.isGasGiant && nearestAlt < .023 * nearest.R && inFlight() ? nearest.air : null;
   const cell = giantAir ? nearest.environment.interior : null;
   const load = giantAir ? smoothstep(25, 1200, flightSpd) : 0;
   const insideHull = state === 'shipwalk' ? 1 - shipView.outOfDoor() : 0;
@@ -10176,7 +10179,7 @@ function updateFrame(rafTs) {
     : state === 'shipwalk' ? insideHull * (1 - .73 * ship.rampT) : state !== 'walk' && aboardWeather ? .85 : 0;
   const squall = weatherFilm.uSquall.value;
   const buffet = giantAir ? giantAir.shearLoad * (.16 + .76 * load) + .21 * cell.energy
-    : localWeather && state === 'space' && !ship.hoverMode
+    : localWeather && inFlight() && !ship.hoverMode
     ? smoothstep(36, 185, rainMotion.length())
       * clamp(volumeMist * (0.82 + 1.88 * activeWeather.gust) + rain.level * (0.09 + 0.85 * squall), 0, 1) : 0;
   shipView.buffet = THREE.MathUtils.damp(shipView.buffet || 0, buffet, 5, dt);
@@ -10281,7 +10284,7 @@ function updateFrame(rafTs) {
       civilizationDistance = nav.pos.distanceTo(_v2);
     }
     let nearOrbitalStation = false;
-    if (state === 'space' || state === 'flyto') {
+    if (inFlight() || state === 'flyto') {
       for (const entry of universe.system?.artificialSites || []) {
         if (!entry.parentBody && entry.posUniv && nav.pos.distanceTo(entry.posUniv) < 320000) {
           nearOrbitalStation = true;
@@ -10450,7 +10453,7 @@ function updateFrame(rafTs) {
   // Underwater optics are owned by Beer-Lambert water fog, seabed caustics,
   // Snell's window, and underwater shafts — never aerial haze or sky clouds.
   const localAtmospherePlanet = (warpMediumHidden || envUnderwater) ? null
-    : nodePipeline.cloudPass && (state === 'space' || state === 'flyto')
+    : nodePipeline.cloudPass && (inFlight() || state === 'flyto')
       ? atmosphereBody(universe.planets(), nearest, atmospherePass.activePlanet, nav.pos, camera)
       : nearest;
   nodePipeline.setActiveAtmosphere(localAtmospherePlanet?.isGasGiant
@@ -10461,12 +10464,12 @@ function updateFrame(rafTs) {
   // still owns this pass; tying it only to ship.foregroundOnly hid all four
   // weapon models after landing.
   // The dust of a landing goes there too, in front of the clouds.
-  const washInFront = (landingWash.active || previousWash?.active || motorPool?.stirring) && state !== 'space' && (state === 'walk' || !shipView.isCockpit());
+  const washInFront = (landingWash.active || previousWash?.active || motorPool?.stirring) && !inFlight() && (state === 'walk' || !shipView.isCockpit());
   // Its shadow is on the ground all the same, from low flight on: it must not pop up when a landing starts.
   // So is that of the walker's head, which the eye is inside of.
   shadowOnlyLayers.set(BODY_SHADE_LAYER);
   if (ship.foregroundOnly && (aboardOnPad || (state === 'walk' || !shipView.isCockpit())
-    && (ship.landingPose ? !ship.hoverMode : state === 'space' && nearestAlt < 160))) shadowOnlyLayers.mask |= ship.group.layers.mask;
+    && (ship.landingPose ? !ship.hoverMode : inFlight() && nearestAlt < 160))) shadowOnlyLayers.mask |= ship.group.layers.mask;
   scene.userData.shadowLayers = shadowOnlyLayers;
   foregroundPass.enabled = ship.foregroundOnly || washInFront || surfaceWeapons.rig.visible || !!skydiveCtl.rig?.root.visible;
   // During scripted surface manoeuvres (recall fly-in, landing, liftoff, hover
@@ -10475,7 +10478,7 @@ function updateFrame(rafTs) {
   // buffer so mountains, ridges and trees still properly occlude the ship.
   // Flying through a wood is the same: what stands before the hull or falls over it hides it.
   // And so is the ramp, let down on the ground.
-  const keepSceneDepthForShip = (Boolean(ship.landingPose) || state==='hangar' || (state === 'space' && vegetationDisturbance.trees.near.length > 0)
+  const keepSceneDepthForShip = (Boolean(ship.landingPose) || state==='hangar' || (inFlight() && vegetationDisturbance.trees.near.length > 0)
       || (aboardOnPad && shipView.rampT > 0.01))
     && !nodePipeline.portalComposite.enabled
     && !nodePipeline.warp.enabled
@@ -10569,7 +10572,7 @@ function updateFrame(rafTs) {
         skip: Boolean(nodePipeline.profiler),
       });
       if (worldRendered) {
-        if (loadingCleared && !arrival && !paused && (state === 'space' || state === 'walk' || portApproach)
+        if (loadingCleared && !arrival && !paused && (inFlight() || state === 'walk' || portApproach)
             && nodePipeline.world?.stageStaticGeometry) {
           if (exteriorGraceFrames > 0) exteriorGraceFrames--;
           else stageApproachResources(livePorts, nodePipeline.world, nearest, nearestAlt);
