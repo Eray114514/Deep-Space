@@ -129,13 +129,20 @@ export function graphicsRestartNeeded(before, after) {
       needsGraphicsRebuild(key) && before.overrides[key] !== after.overrides[key]);
 }
 
-export function adaptationPlan(settings, useFsr) {
-  const scale = useFsr && settings.fsr === 'auto' && settings.adaptive !== 'off';
-  const full = settings.adaptive === 'full';
-  return { scale, maxStage: (scale ? 3 : 0) + (full ? 5 : 0), allowDprSteps: full && !useFsr };
-}
-
 export const FSR_SCALE_STEPS = Object.freeze([1, 0.85, 0.75, FSR_SCALES.quality]);
+
+// A screen of 4K still has 1080 lines or more at these. Smaller ones would turn
+// soft, and stop at the steps above.
+const LARGE_SCREEN_STEPS = [FSR_SCALES.balanced, FSR_SCALES.performance];
+const fsrScaleSteps = (pixels) => [...FSR_SCALE_STEPS, ...LARGE_SCREEN_STEPS.filter((scale) => pixels * scale * scale >= 1920 * 1080 * 0.95)];
+
+// `pixels` are those of the display. `steps` are the render scales the governor
+// goes down through before it gives up any effect.
+export function adaptationPlan(settings, useFsr, pixels = 0) {
+  const scale = useFsr && settings.fsr === 'auto' && settings.adaptive !== 'off';
+  const full = settings.adaptive === 'full', steps = scale ? fsrScaleSteps(pixels) : [1];
+  return { scale, steps, maxStage: steps.length - 1 + (full ? 5 : 0), allowDprSteps: full && !useFsr };
+}
 
 // A frame budget for the adaptive governor, not a frame limiter. The
 // flight weight fades at the edges of the local daytime cloud volume.
@@ -149,10 +156,11 @@ export function adaptiveFrameBudgetMs(tier, targetFps, cloudFlight = 0) {
 // Avoid starting at native 4K and waiting through three slow observation
 // windows. This is only a starting point, never a ceiling on recovery.
 export function initialScaleStage(settings, profile, pixels) {
-  if (!profile.automatic || !adaptationPlan(settings, true).scale) return 0;
+  const { scale: adapts, steps } = adaptationPlan(settings, true, pixels);
+  if (!profile.automatic || !adapts) return 0;
   const budget = profile.id === 'ultra' ? 1920 * 1080 : profile.id === 'performance' ? 1280 * 720 : 1600 * 900;
-  const step = FSR_SCALE_STEPS.findIndex(scale => pixels * scale * scale <= budget * 1.05);
-  return step < 0 ? FSR_SCALE_STEPS.length - 1 : step;
+  const step = steps.findIndex(scale => pixels * scale * scale <= budget * 1.05);
+  return step < 0 ? steps.length - 1 : step;
 }
 
 export function readGraphicsSettings(storage = globalThis.localStorage) {

@@ -116,7 +116,7 @@ import { showGraphicsNotice } from './graphics-notice.js';
 import { programsComing } from './webgpu/shader-lease.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
-import { adaptationPlan, FSR_SCALES, FSR_SCALE_STEPS, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
+import { adaptationPlan, FSR_SCALES, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
   adaptiveFrameBudgetMs, resolveQualityProfile, resolveSunCascades, resolveIndirectLight, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
@@ -271,9 +271,10 @@ const MAX_DPR = QUALITY_PROFILE.dprMax;
 const DESKTOP_DPR_FLOOR = QUALITY_PROFILE.dprMin;
 const useFsr = graphicsSettings.fsr !== 'off';
 const displayDpr = () => window.devicePixelRatio || 1;
-const startupStage = useFsr ? initialScaleStage(graphicsSettings, QUALITY_PROFILE,
-  window.innerWidth * window.innerHeight * displayDpr() ** 2) : 0;
-let fsrScale = startupStage ? FSR_SCALE_STEPS[startupStage] : FSR_SCALES[graphicsSettings.fsr] ?? 1;
+const displayPixels = () => window.innerWidth * window.innerHeight * displayDpr() ** 2;
+const startupStage = useFsr ? initialScaleStage(graphicsSettings, QUALITY_PROFILE, displayPixels()) : 0;
+let adaptation = adaptationPlan(graphicsSettings, useFsr, displayPixels());
+let fsrScale = startupStage ? adaptation.steps[startupStage] : FSR_SCALES[graphicsSettings.fsr] ?? 1;
 function computeCeilingDpr(width = window.innerWidth, height = window.innerHeight) {
   if (useFsr) return Math.min(displayDpr(), 4096 / Math.max(width, height));
   const base = Math.min(Math.max(window.devicePixelRatio || 1, QUALITY_PROFILE.dprTarget), MAX_DPR);
@@ -2719,7 +2720,7 @@ const ui = new UI({
     }
     if (useFsr) nodePipeline.fsrSharpness = saved.sharpness ? saved.sharpness / 100 : null;
     if (reset) {
-      adaptation = adaptationPlan(saved, useFsr);
+      adaptation = adaptationPlan(saved, useFsr, displayPixels());
       adaptiveGovernor.maxStage = adaptation.maxStage;
       adaptiveGovernor.allowDprSteps = adaptation.allowDprSteps;
       adaptiveGovernor.setTargetFrameMs(targetFrameTime());
@@ -8333,13 +8334,22 @@ const targetFrameTime = () => {
     ? clouds.marchUniforms?.uFlightGrid?.value ?? 0 : 0;
   return adaptiveFrameBudgetMs(QUALITY_PROFILE.id, graphicsSettings.target, flight);
 };
-let adaptation = adaptationPlan(graphicsSettings, useFsr);
 const frameGpuTimer = new FrameGpuTimer(renderer);
 const adaptiveGovernor = new AdaptiveQualityGovernor({
   targetFrameMs: targetFrameTime(),
   maxStage: adaptation.maxStage,
   allowDprSteps: adaptation.allowDprSteps,
   initialNow: performance.now(),
+});
+// A window that grows to fill a large screen gets the lower render scales with
+// it, and loses them again. The effects given up so far stay as they are.
+window.addEventListener('resize', () => {
+  const before = adaptation.steps.length;
+  adaptation = adaptationPlan(graphicsSettings, useFsr, displayPixels());
+  const more = adaptation.steps.length - before;
+  if (!more) return;
+  adaptiveGovernor.maxStage = adaptation.maxStage;
+  applyAdaptiveStage(adaptiveStage >= before ? adaptiveStage + more : Math.min(adaptiveStage, adaptation.steps.length - 1), { defer: true });
 });
 const presentedFrames = new PresentedFrameStats({initialTime:performance.now()});
 let latestRenderCalls = 0;
@@ -8376,8 +8386,8 @@ function setShadowDistance(distance) {
 function applyAdaptiveStage(stage, { defer = false, detailsOnly = false } = {}) {
   const automaticScale = adaptation.scale;
   adaptiveStage = clamp(Math.round(stage), 0, adaptation.maxStage);
-  if (useFsr && !detailsOnly) fsrScale = automaticScale ? FSR_SCALE_STEPS[Math.min(adaptiveStage, 3)] : FSR_SCALES[graphicsSettings.fsr];
-  const detailStage = automaticScale ? Math.max(0, adaptiveStage - 3) : adaptiveStage;
+  if (useFsr && !detailsOnly) fsrScale = automaticScale ? adaptation.steps[Math.min(adaptiveStage, adaptation.steps.length - 1)] : FSR_SCALES[graphicsSettings.fsr];
+  const detailStage = automaticScale ? Math.max(0, adaptiveStage - adaptation.steps.length + 1) : adaptiveStage;
   const indirect = resolveIndirectLight(QUALITY_PROFILE, detailStage);
   nodePipeline.indirectLight?.setQuality(indirect);
   portalView?.pipeline?.indirectLight?.setQuality(indirect);
