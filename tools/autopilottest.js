@@ -46,7 +46,7 @@ function fly(name, h, height, speed, pitch, seconds = 1800, hz = 20, options = {
   const up = new Vector3(), vel = new Vector3(), q = new Quaternion();
   pilot.engage(helm, env);
   let clear = Infinity, acceleration = 0, rate = 0, vertical = 0, peak = 0, slowest = speed;
-  let time = 0, frames = 0, worst = 0;
+  let time = 0, frames = 0, worst = 0, recovered = false;
   while (time < seconds - 1e-8) {
     const dt = Math.min(seconds - time, hz ? 1 / hz : ++frames % 17 === 0 ? .3 : .025);
     time += dt;
@@ -63,11 +63,14 @@ function fly(name, h, height, speed, pitch, seconds = 1800, hz = 20, options = {
     if (a > acceleration) worst = time;
     acceleration = Math.max(acceleration, a);
     rate = Math.max(rate, q.angleTo(helm.quat) / (deg * dt));
-    if (time > Math.abs(Math.sin(pitch * deg) * speed) / 10 + 3) vertical = Math.max(vertical, Math.abs(up.dot(helm.vel)));
+    const climb = Math.abs(up.dot(helm.vel));
+    // The pilot inherits the actual velocity, including an ongoing dive.
+    if (climb <= 12.0001) recovered = true;
+    if (recovered) vertical = Math.max(vertical, climb);
   }
   const metrics = { name, mode: pilot.mode, clear, acceleration, worst, rate, vertical, peak, slowest, travelled: pilot.travel };
   console.log(JSON.stringify(metrics, (k, v) => typeof v === 'number' ? +v.toFixed(5) : v));
-  assert.ok(clear >= 5.99 && rate <= 3.001 && vertical <= 12.001, name);
+  assert.ok(recovered && clear >= 5.99 && rate <= 3.001 && vertical <= 12.001, name);
   return { ...metrics, helm };
 }
 
@@ -252,4 +255,39 @@ for (const kind of ['station', 'star', 'black hole', 'ring', 'coplanar ring']) {
   }
   assert.ok(pilot.rampReady(helm, 0));
   assert.ok(helm.vel.length() < .05);
+}
+
+// Optional full 30-minute sweep. Report physically impossible entries
+// separately so an emergency clamp cannot hide in the ordinary-flight limits.
+if (process.argv.includes('--stress')) {
+  const landscapes = {
+    plain: flat, hills,
+    cliff: x => Math.max(0, Math.min(800, (x - 4800) * 2)),
+    ridge: x => Math.max(0, 320 - Math.abs(x - 3400) * 3.2),
+    ocean: () => 0,
+    canyon: x => Math.max(0, Math.min(680, Math.abs(x - 5700) * .72 - 650)),
+  };
+  let trips = 0, emergencies = 0, minimum = Infinity;
+  for (const [name, terrain] of Object.entries(landscapes)) {
+    const body = world();
+    if (name === 'ocean') body.seaRadius = R;
+    for (const height of [60, 300, 2000, 10000]) {
+      for (const speed of [0, 45, 160, 500, 1500]) {
+        for (const pitch of speed ? [0, -60, 60] : [0]) {
+          const label = [name, height, speed, pitch].join('/');
+          const trip = fly(label, terrain, height, speed, pitch, 1800, 20, { body });
+          trips++;
+          minimum = Math.min(minimum, trip.clear);
+          if (trip.acceleration > 70.1) {
+            const descent = Math.max(0, -speed * Math.sin(pitch * deg));
+            const tooLow = descent ** 2 / 140 > height - 8;
+            const overspeed = !pitch && speed === 1500 && height <= 300 && terrain !== flat && name !== 'ocean';
+            assert.ok(tooLow || overspeed, label);
+            emergencies++;
+          } else if (!pitch && speed <= 160) assert.ok(trip.acceleration <= 12.01, label);
+        }
+      }
+    }
+  }
+  console.log({ trips, emergencies, minimum });
 }
