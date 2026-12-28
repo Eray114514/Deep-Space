@@ -17,7 +17,7 @@ try {
     if (message.type() !== 'error') return;
     const text = message.text();
     for (const [file, count] of downloads) {
-      if (count === 1 && text.includes('503') &&
+      if (count === 1 && text.includes('404') &&
           (message.location().url.endsWith(file) || (text.includes('berth') && text.includes(file)))) return;
     }
     errors.push(`${text.slice(0, 500)} ${message.location().url}`);
@@ -26,11 +26,12 @@ try {
     if (request.url().endsWith('/zhenhai-harbour.glb')) hull++;
     if (request.url().endsWith('/station/crown.glb')) crown++;
   });
+  // (a missing file: what a server cannot send for the moment is asked for again without the pilot, binary-asset.js)
   for (const file of downloads.keys()) {
     await page.route('**' + file, route => {
       const count = downloads.get(file) + 1;
       downloads.set(file, count);
-      return count > 1 ? route.continue() : route.fulfill({ status: 503, body: 'test interruption' });
+      return count > 1 ? route.continue() : route.fulfill({ status: 404, body: 'test interruption' });
     });
   }
   const wait = (fn, timeout = 240000) => page.waitForFunction(fn, null, { timeout });
@@ -73,10 +74,11 @@ try {
   // A pilot flying in manually can retry without opening the map.
   await page.evaluate(() => NMS.stationView([0, 0, 620], [0, 0, 0], 0, 'A01', 'tq'));
   await wait(() => NMS.port('tq').retryBerth);
-  const land = page.locator('#land-btn');
-  await wait(() => document.querySelector('#land-btn').innerText.includes('重新加载泊位'));
-  await land.click();
-  await wait(() => NMS.port('tq').hall && document.querySelector('#land-btn').textContent.includes('进港着陆'));
+  const prompt = (words) => page.waitForFunction((words) => document.querySelector('#interact-prompt').textContent.includes(words), words, { timeout: 240000 });
+  await prompt('重新加载泊位');
+  await page.keyboard.press('l');
+  await wait(() => NMS.port('tq').hall);
+  await prompt('进港着陆');
   assert.equal(crown, 1);
   assert.equal(downloads.get('/assets/station/hangar.glb'), 2);
   await open();
