@@ -357,8 +357,11 @@ export class Ice {
       dyed = colour && cuts < 2 ? Q[SHARE] * (a[w + CELL] ? admit(2.4 / reach, see) : far) : seen;
     if (!seen && !dyed) return;
     const u = Q[U], s = u / a[w + LONG]; let v = Q[V], broad = 1, told = 1; if (!a[w + CELL]) {
-      const k = a[w + KEY], c = a[w + CUSP]; v += a[w + SWAY] * (0.9 * grain(s * 1.6, 11.5, k) + 0.34 * grain(s * 4.7, 12.5, k) + 0.12 * grain(s * 13, 13.5, k));
+      const k = a[w + KEY], c = a[w + CUSP], sway = a[w + SWAY], wide = colour ? Infinity : 3.5 * half + 0.17 * c;
+      if (Math.abs(v) > wide + 1.35 * sway) return; v += sway * 0.9 * grain(s * 1.6, 11.5, k);      // (most that is asked about lies clear of it)
+      if (Math.abs(v) > wide + 0.45 * sway) return; v += sway * (0.34 * grain(s * 4.7, 12.5, k) + 0.12 * grain(s * 13, 13.5, k));
       if (c > 0) { const t = u / c + 1.1 * grain(u / c * 0.31, 14.5, k), f = t - Math.floor(t); v += c * (f * (1 - f) - 0.167) * (0.24 + 0.30 * unit(k, 4)) * (1 + 0.8 * grain(Math.floor(t) * 0.37, 19.5, k)); }
+      if (!colour && Math.abs(v) > 3.5 * half) return;
       broad = 1 + 0.55 * grain(s * 7.3, 15.5, k) + 0.3 * grain(s * 23, 16.5, k);
       if (colour) told = this.veil * mix(0.30, 1, smooth(-0.70, 0.10, grain(s * 3.7, 17.5, k) + 0.5 * grain(s * 11, 18.5, k)));
     }
@@ -367,7 +370,11 @@ export class Ice {
     const q = v / (half * (a[w + CELL] ? cuts < 2 ? 0.35 + 0.65 * (1 - s * s * s * s) : 0.12 + 0.88 * (1 - Math.abs(s) ** 2.4) : (0.1 + 0.9 * (1 - s * s)) * broad));
     let b = Math.abs(q); if (b * far >= a[w + REACHED] + (cuts < 2 ? 0 : 0.5) || (!colour && cuts < 2 && b >= 1.9)) return;
     // the sides of a band are ragged where older cracks turned it
-    const torn = cuts < 2 ? 0 : smooth(0.45, 0.75, b); if (torn > 0) { b += torn * (0.62 * grain(run * 0.47, q * 0.5, key + 7) + 0.34 * grain(run * 1.7, q * 0.9, key + 8) + 0.18 * admit(9 / half, see) * grain(run * 6.1, q * 2.7, key + 9)); if (b >= a[w + REACHED]) return; }
+    const torn = cuts < 2 ? 0 : smooth(0.45, 0.75, b); if (torn > 0) {
+      b += torn * 0.62 * grain(run * 0.47, q * 0.5, key + 7); if (!colour && b >= 1.55) return;
+      b += torn * 0.34 * grain(run * 1.7, q * 0.9, key + 8); if (!colour && b >= 1.21) return;
+      b += torn * 0.18 * admit(9 / half, see) * grain(run * 6.1, q * 2.7, key + 9); if (b >= a[w + REACHED]) return;
+    }
     const end = 1 - smooth(a[w + CELL] ? 0.72 : 0.5, 1, Math.abs(s)); let high, cut, tint = 0, glass = 0;
     if (cuts < 2) {
       const tall = 0.72 + 0.5 * grain(run * 0.21, 4.5, key), fine = admit(5 / half, see);
