@@ -21,6 +21,8 @@ import { GOLDEN_ANGLE, UP, add, cross, lerp3, len, madd, norm, perpendicular, ro
 import { makeRng } from '../../rng.js';
 
 const TURN = Math.PI * 2;
+// Whole turns on from the strip of any bole: by this the tree material knows a rope, which has no plates to lay bark on
+export const ROPE = -32;
 // What a bark's own colour becomes under each, beside what it is
 const MOSS = [0.39, 0.56, 0.27], LICHEN = [1.45, 1.6, 1.5], STAIN = [0.46, 0.46, 0.45];
 const HUES = [[1, 1, 1], [1.06, 0.99, 0.92], [0.94, 1.02, 0.97], [1.03, 1, 0.94], [0.97, 1, 1.05]];
@@ -49,7 +51,7 @@ export function growDress(plant, habit, { seed, variant = 0 }) {
       let a = side + (v ? signed() * 1.5 : 0);
       for (let y = -0.3, k = 0; y < high; k++) { path.push({ y, a }); const step = 0.55 + 0.5 * rng(); a += (turn + signed() * 0.13) * step / Math.max(0.4, at(y).radius * 2); y += step; }
       const thick = range(0.014, 0.034), bends = path.filter((_, k) => k % 2 === 0 || k < 3);
-      dress.ropes.push({ points: bends.map(({ y, a: b }, k) => on(y, b, thick * (0.4 + 0.5 * (k % 2)))), radii: bends.map((_, k) => thick * (1 - 0.6 * k / bends.length)), sides: 3, tone: [0.62, 0.56, 0.4] });
+      dress.ropes.push({ points: bends.map(({ y, a: b }, k) => on(y, b, thick * (0.4 + 0.5 * (k % 2)))), radii: bends.map((_, k) => thick * (1 - 0.6 * k / bends.length)), sides: 7, tone: [0.62, 0.56, 0.4] });
       const count = Math.round(high * D.leafy * Math.sqrt(at(1.3).radius / 0.5));
       for (let k = 0; k < count; k++) {
         // thin on the first metre or two, then close over the bark, larger the higher and the more light
@@ -78,7 +80,7 @@ export function growDress(plant, habit, { seed, variant = 0 }) {
         const end = k < 2 || rng() < 0.5 ? -1.1 : y * range(0.12, 0.55), foot = [x + signed() * 0.07 * y, end, z + signed() * 0.07 * y], n2 = Math.max(5, Math.round((y - end) / 1.35));
         for (let i = 0; i <= n2; i++) { const t = i / n2, p = lerp3(from.point, foot, t), h = y * t, s = Math.min(1, h * 0.4) * (0.5 + t); points.push([p[0] + sway * s * Math.sin(phase + h * 0.62), p[1], p[2] + sway * s * Math.cos(phase * 1.7 + h * 0.49)]); }
       }
-      dress.ropes.push({ points, radii: points.map((_, i) => thick * (1 + 0.14 * Math.sin(phase + i * 1.9))), sides: thick > 0.03 ? 5 : 3, tone: k % 2 ? [0.66, 0.6, 0.46] : [0.52, 0.48, 0.38] });
+      dress.ropes.push({ points, radii: points.map((_, i) => thick * (1 + 0.14 * Math.sin(phase + i * 1.9))), sides: thick > 0.03 ? 9 : 7, tone: k % 2 ? [0.66, 0.6, 0.46] : [0.52, 0.48, 0.38] });
       // leaves of its own hang on it, most of them up in the light
       for (let j = 0; j < D.garland; j++) {
         const t = 0.05 + 0.75 * rng() * rng(), i = Math.min(points.length - 2, Math.floor(t * (points.length - 1))), p = lerp3(points[i], points[i + 1], rng()), out = away(rng() * TURN), size = range(0.4, 0.75);
@@ -93,7 +95,7 @@ export function growDress(plant, habit, { seed, variant = 0 }) {
     for (let v = 0, vines = 3 + Math.floor(rng() * 2.99); v < vines; v++) {
       const start = madd(from.point, run, signed() * 0.8), long = Math.min(start[1] - 0.3, start[1] * range(0.3, 1.05), 9), phase = rng() * TURN, sway = range(0.05, 0.16), steps = Math.max(4, Math.round(long / 1.1)), points = [];
       for (let i = 0; i <= steps; i++) { const h = long * i / steps, s = Math.min(1, h * 0.5); points.push([start[0] + sway * s * Math.sin(phase + h * 0.9), start[1] - h, start[2] + sway * s * Math.cos(phase * 1.7 + h * 0.7)]); }
-      dress.ropes.push({ points, radii: points.map(() => 0.011), sides: 3, tone: [0.5, 0.5, 0.34] });
+      dress.ropes.push({ points, radii: points.map(() => 0.011), sides: 4, tone: [0.5, 0.5, 0.34] });
       for (let j = 0, leaves = Math.round(long * 3.4); j < leaves; j++) {
         // close together above and ragged below
         const t = Math.min(0.999, Math.pow((j + rng()) / leaves, 1.25)), i = Math.min(steps - 1, Math.floor(t * steps)), p = lerp3(points[i], points[i + 1], t * steps - i), out = away(rng() * TURN), size = range(0.42, 0.72) * (1 - 0.35 * t);
@@ -191,7 +193,7 @@ function tube(builder, { points, radii, sides, tone }, wood, bark) {
     const d = norm(sub(points[Math.min(last, i + 1)], points[Math.max(0, i - 1)])); side = side ? norm(sub(side, scale(d, side[0] * d[0] + side[1] * d[1] + side[2] * d[2])), perpendicular(d, 0)) : perpendicular(d, 0);
     if (i) run += len(sub(p, points[i - 1]));
     const c = wood(p, stem);
-    for (let j = 0; j <= sides; j++) { const out = rotate(side, d, j / sides * TURN); builder.vertex(madd(p, out, radii[i]), out, -(1 + j / sides), run / (bark.length * squeeze), c); }
+    for (let j = 0; j <= sides; j++) { const out = rotate(side, d, j / sides * TURN); builder.vertex(madd(p, out, radii[i]), out, ROPE - 1 - j / sides, run / (bark.length * squeeze), c); }
   });
   for (let i = 0; i < last; i++) for (let j = 0; j < sides; j++) { const a = first + i * (sides + 1) + j, b = a + 1, c = a + sides + 2, d = a + sides + 1; builder.idx.push(a, c, b, a, d, c); }
 }

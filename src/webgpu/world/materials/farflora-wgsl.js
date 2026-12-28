@@ -49,6 +49,7 @@ import { IMPOSTOR_GRID, IMPOSTOR_SPAN } from '../../../vegetation/tree-picture.j
 import { STANDS } from '../../../vegetation/tree-impostor.js';
 import { CROWN_FAR, CROWN_NEAR, STAND_TONE_WGSL } from '../../../vegetation/stand-tone.js';
 import { EARTH, TORN } from '../../../vegetation/procgen/root-plate.js';
+import { ROPE } from '../../../vegetation/procgen/trunk-dress.js';
 import { BARKS, EARTH_SCAN } from '../../../vegetation/bark-catalog.js';
 import { ATLAS_SIZE, ATLAS_TALL, LEAF_SLOTS, STAND_IN_LEVEL } from '../../../vegetation/tree-atlas.js';
 import { LEAF_SLICE, LEAF_TABLE_WGSL, buildLeafWGSL, leafMaterial } from './leaf-wgsl.js';
@@ -316,6 +317,7 @@ fn footLift(climb: vec2f, across: vec2f, high: f32) -> f32 {
 // A tree blown over stands its plate of earth and roots up behind it, a mesh
 // of its own (root-plate.js) that wears this material too.
 const ROOT_PLATE_WGSL = /* wgsl */`
+const ROPE = ${ROPE}.0;
 const TORN = ${TORN}.0;      // the first of its texture coordinates, and the first that are earth
 const EARTH = ${EARTH}.0;
 fn uprooted(s: Struck) -> bool { return s.kind == 2 && s.fell > 0.02; }
@@ -1288,7 +1290,7 @@ fn treeVertex(
   let hi = ${hi} * jitter;
   let tileReveal = smoothstep(0.0, 0.65, U.uRevealTime - aBorn);
   out.vTreeUv = uv;
-  ${tier.name === 'near' ? 'out.vBole = vec4f(position * scale, max(scaleY, 1.0)); out.vGrain = vec4f(normalize(normal / scale), select(9.0, position.y / max(U.uTreeFoot, 1e-3), U.uTreeFoot > 0.0));' : ''}
+  ${tier.name === 'near' ? 'out.vBole = vec4f(position * scale, max(scaleY, 1.0)); out.vGrain = vec4f(normalize(normal / scale), select(9.0, position.y / max(U.uTreeFoot, 1e-3), U.uTreeFoot > 0.0 && (uv.x > ROPE || uv.x < TORN)));' : ''}
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
   out.vTreeDist = d;
   out.vTreeFade = vec2f(${hasHi ? '1.0 - smoothstep(hi * 0.76, hi, d)' : '1.0'} * tileReveal, ${hasLo ? 'smoothstep(lo * 0.76, lo, d)' : '1.0'});
