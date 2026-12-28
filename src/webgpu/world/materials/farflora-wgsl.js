@@ -101,6 +101,8 @@ export const FARFLORA_LAYOUT = [
   ['uLeafWait', 'f32'],
   // how far up its foot the water stands, metres, round a tree of the swamps; 0 for one of dry land
   ['uTreeWater', 'f32'],
+  // how high the plates of its buttresses stand, metres as it grew; 0 for a tree without
+  ['uTreeFoot', 'f32'],
   // how much of the stand colours this world takes, and the heights between which its woods turn grey
   ['uStandTone', 'vec3f'],
   ['uTreeOrigin', 'vec4f'],
@@ -116,7 +118,7 @@ const PATCH_UNIFORM_KEYS = [
   'uTreeWind', 'uTreeWindAxis', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod',
-  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uStandTone', 'uTreeOrigin',
+  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uTreeFoot', 'uStandTone', 'uTreeOrigin',
 ];
 
 // three r185 lights_lambert_pars_fragment (candidate to lift to three-chunks-wgsl.js).
@@ -719,6 +721,46 @@ fn barkTurns(place: vec3f, normal: vec3f, uvX: vec2f, uvY: vec2f) -> BarkTurns {
 }
 `;
 
+// ---- The bark of a buttress ----
+//
+// A plate of wood as wide as a door has no way round it that a scan could follow: drawn
+// round with the bole, one crack of it is a hand wide, and it changes its size from one
+// triangle to the next. Beside such a tree its bark lies in planes of the space the tree
+// grew in, square to where the wood faces, and runs up it. Where two planes meet, the bark
+// that stands out further there shows, as it does between two that grew into each other.
+const BARK_PLATE_WGSL = /* wgsl */`
+struct BarkSpot { uv: vec2f, x: vec2f, y: vec2f, plane: i32 }     // plane 0: as the mesh has it
+struct BarkLie { first: i32, second: i32, both: f32 }
+// grain: which way the wood faces in that space, w how far up the plates; px and py how p runs over the screen
+fn barkLie(p: vec3f, grain: vec4f, px: vec3f, py: vec3f, seed: f32) -> BarkLie {
+  if (U.uTreeFoot <= 0.0 || grain.w > 1.3) { return BarkLie(0, 0, 0.0); }
+  let rag = skinNoise(p * vec3f(5.5, 5.5, 5.5) + seed * 53.0);
+  let foot = 1.0 - smoothstep(0.78, 1.12, grain.w + 0.24 * (rag.w - 0.5));
+  // (along the edge of a plate the corners' normals look past it: no bark lies in a plane that its faces stand across)
+  let across = cross(px, py); let face = abs(across) / max(length(across), 1e-12);
+  let n = abs(normalize(grain.xyz)) * (0.15 + 0.85 * smoothstep(vec3f(0.2), vec3f(0.42), face)); let way = abs(p.xz) / max(length(p.xz), 1e-3);
+  // (on its back the bark runs out along the root)
+  let much = array<f32, 5>(1.0 - foot, foot * (n.x + 0.16 * rag.x), foot * (n.z + 0.16 * rag.z), foot * (n.y * way.x - 0.04), foot * (n.y * way.y - 0.04));
+  var lie = BarkLie(0, 0, 0.0); var most = -1.0; var next = -1.0;
+  for (var i = 0; i < 5; i++) {
+    if (much[i] > most) { next = most; lie.second = lie.first; most = much[i]; lie.first = i; }
+    else if (much[i] > next) { next = much[i]; lie.second = i; }
+  }
+  lie.both = 1.0 - smoothstep(0.0, 0.24, most - next);
+  return lie;
+}
+fn barkFlat(plane: i32, p: vec3f) -> vec2f {
+  var at = p.zy;
+  switch plane { case 2: { at = p.xy; } case 3: { at = p.zx; } case 4: { at = p.xz; } default: {} }
+  return at / U.uBark.zw;
+}
+fn barkSpot(plane: i32, p: vec3f, grain: vec3f, px: vec3f, py: vec3f) -> BarkSpot {
+  // (the two sides of a plate are not one bark seen twice)
+  let side = select(vec2f(0.0), vec2f(0.29, 0.61), select(select(grain.y, grain.z, plane == 2), grain.x, plane == 1) < 0.0) + 0.37 * f32(plane);
+  return BarkSpot(barkFlat(plane, p) + side, barkFlat(plane, px), barkFlat(plane, py), plane);
+}
+`;
+
 // ---- Bark with a depth, on the trees within a few strides ----
 //
 // The mesh is the outside of the bark. A line of sight goes on into it until it
@@ -1186,7 +1228,11 @@ struct VOut {
   @location(10) vTreeStand: vec4f,
   // metres inside what is left of a broken tree, 1000 on a whole one
   @location(11) vCut: f32,
-  ${tier.name === 'near' ? '@location(12) vBole: vec3f,   // where on the tree, in metres, as it grew' : ''}
+  ${tier.name === 'near' ? `// where on the tree, in metres, as it grew; the way its wood faces there, and w how far up its plates
+  // (w: how much taller it stands than it grew, its bark is no coarser for that; the
+  // motion pass and the facing make sixteen of these fourteen, and there may be no more)
+  @location(12) vBole: vec4f,
+  @location(13) vGrain: vec4f,` : ''}
 }
 
 // A vertex of a tree, from its root: as it stands, or as it was struck.
@@ -1238,7 +1284,7 @@ fn treeVertex(
   let hi = ${hi} * jitter;
   let tileReveal = smoothstep(0.0, 0.65, U.uRevealTime - aBorn);
   out.vTreeUv = uv;
-  ${tier.name === 'near' ? 'out.vBole = position * scale;' : ''}
+  ${tier.name === 'near' ? 'out.vBole = vec4f(position * scale, max(scaleY, 1.0)); out.vGrain = vec4f(normalize(normal / scale), select(9.0, position.y / max(U.uTreeFoot, 1e-3), U.uTreeFoot > 0.0));' : ''}
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
   out.vTreeDist = d;
   out.vTreeFade = vec2f(${hasHi ? '1.0 - smoothstep(hi * 0.76, hi, d)' : '1.0'} * tileReveal, ${hasLo ? 'smoothstep(lo * 0.76, lo, d)' : '1.0'});
@@ -1468,9 +1514,10 @@ struct CrownCoverage {
   @location(4) place: vec3f,
   @location(5) normal: vec3f,
   @location(6) cut: f32,
+  ${tier.name === 'near' ? '@location(7) bole: vec3f, @location(8) grain: vec4f, @location(9) @interpolate(flat) seed: f32, @location(10) @interpolate(flat) taller: f32,' : ''}
 }
 ${BARK_TURNS_WGSL}
-${tier.name === 'near' ? BARK_RELIEF_WGSL + BARK_SKIN_WGSL : ''}
+${tier.name === 'near' ? BARK_RELIEF_WGSL + BARK_SKIN_WGSL + BARK_PLATE_WGSL : ''}
 
 @vertex fn crownVertex(${vertexIndex}
   @location(0) position: vec3f,
@@ -1485,7 +1532,7 @@ ${tier.name === 'near' ? BARK_RELIEF_WGSL + BARK_SKIN_WGSL : ''}
   // GPU placements alias variation and birth to the first two matrix lanes.
   // The colour of a card says which level it is on.
   ${gives ? 'var' : 'let'} v = treeVertex(position, normal, uv, color, im0.w, im1.w, im0, im1, im2, im3);
-${gives ? '  if (cardIsLeaves(vertex, U.uLeafReach.x, im0, im1, im2, im3)) { v.position = vec4f(0.0); }\n' : ''}  return CrownCoverage(v.position, v.vMapUv, v.vTreeFade, v.vTreeUv, v.vTreeDist, v.vViewPosition, v.vNormal, v.vCut);
+${gives ? '  if (cardIsLeaves(vertex, U.uLeafReach.x, im0, im1, im2, im3)) { v.position = vec4f(0.0); }\n' : ''}  return CrownCoverage(v.position, v.vMapUv, v.vTreeFade, v.vTreeUv, v.vTreeDist, v.vViewPosition, v.vNormal, v.vCut${tier.name === 'near' ? ', v.vBole.xyz, v.vGrain, v.vTreeSeed, v.vBole.w' : ''});
 }
 
 fn treeCoverage(pixel: vec4f, fade: vec2f) {
@@ -1548,13 +1595,16 @@ fn leafCoverage(alpha: f32, dist: f32, edge: f32) {
     let close = barkClose(in.distanceToEye);
     if (close > 0.0 && in.tree.x >= TORN && (!frontFacing || in.cut > 6.0)) {
       let normal = normalize(in.normal);
-      var barkUv = vec2f(-in.tree.x - 1.0, in.tree.y);
+      var barkUv = vec2f(-in.tree.x - 1.0, in.tree.y * in.taller);
       var uvX = dpdx(barkUv);
       var uvY = -dpdy(barkUv);      // up the screen, for a right-handed frame
       let often = vec2f(barkTurns(-in.place, normal, uvX, uvY).often, 1.0);
       barkUv *= often;
       uvX *= often;
       uvY *= often;
+      let boleX = dpdx(in.bole); let boleY = -dpdy(in.bole);
+      let lie = barkLie(in.bole, in.grain, boleX, boleY, in.seed);
+      if (lie.first > 0) { let spot = barkSpot(lie.first, in.bole, in.grain.xyz, boleX, boleY); barkUv = spot.uv; uvX = spot.x; uvY = spot.y; }
       let toEye = select(normalize(in.place), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
       let view = barkView(-in.place, normal, uvX, uvY, close, toEye);
       if (!view.whole && !barkHit(view, toEye, normal, barkUv).hit) { discard; }
@@ -1620,13 +1670,20 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
     if (heart) { normal = -normal; }
     let earth = ${tier.name === 'near' ? 'in.vTreeUv.x < EARTH' : 'false'};
     let layer = select(i32(U.uBark.x + 0.5), ${EARTH_SCAN.layer}, earth);
-    var barkUv = vec2f(-in.vTreeUv.x - 1.0, in.vTreeUv.y);
+    var barkUv = vec2f(-in.vTreeUv.x - 1.0, in.vTreeUv.y${tier.name === 'near' ? ' * in.vBole.w' : ''});
     var uvX = dpdx(barkUv);
     var uvY = -dpdy(barkUv);
-    let turns = barkTurns(geometryPosition, normal, uvX, uvY);
+    var turns = barkTurns(geometryPosition, normal, uvX, uvY);
     barkUv.x *= turns.often;
     uvX.x *= turns.often;
     uvY.x *= turns.often;
+${tier.name === 'near' ? `    let boleX = dpdx(in.vBole.xyz); let boleY = -dpdy(in.vBole.xyz);
+    var lie = barkLie(in.vBole.xyz, in.vGrain, boleX, boleY, in.vTreeSeed);
+    if (torn || heart) { lie = BarkLie(0, 0, 0.0); }
+    // the bark here, and the one it gives way to
+    var here = BarkSpot(barkUv, uvX, uvY, 0); var there = here;
+    if (lie.first > 0) { here = barkSpot(lie.first, in.vBole.xyz, in.vGrain.xyz, boleX, boleY); }
+    if (lie.second > 0) { there = barkSpot(lie.second, in.vBole.xyz, in.vGrain.xyz, boleX, boleY); }` : ''}
     // The surface's own tangent frame, from how position and bark coordinate
     // change across the screen. Its rows run down: taken as they come they
     // turn the frame round, and every ridge of the bark into a groove.
@@ -1644,9 +1701,19 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
 ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, torn || heart);
     let skinNear = select(1.0 - smoothstep(${BARK_SKIN.from}.0, ${BARK_SKIN.to}.0, in.vTreeDist), 0.0, torn || heart);
     var other = vec2f(0.0); var both = 0.0; var sky = 1.0;
-    if (skinNear > 0.0) {
+    if (lie.first > 0 || lie.both > 0.0) {
+      both = lie.both;
+      if (close > 0.0 && both > 0.0) {
+        // (each at the fineness it is seen at)
+        let scan = vec2f(textureDimensions(barkColor)); let level = max(0.0, 0.5 * log2(max(1e-9, min(dot(here.x * scan, here.x * scan), dot(here.y * scan, here.y * scan)))));
+        if (barkDepth(there.uv, level) + 1.0 - both < barkDepth(here.uv, level)) { let was = here; here = there; there = was; }
+      }
+      barkUv = here.uv; uv = here.uv; uvX = here.x; uvY = here.y;
+      if (here.plane > 0) { turns = BarkTurns(1.0, 1.0, 0.0); }
+      other = there.uv - here.uv;
+    } else if (skinNear > 0.0) {
       // (patches of a metre or so)
-      let which = skinNoise(in.vBole * vec3f(1.25, 0.9, 1.25) + in.vTreeSeed * 53.0).w - 0.5;
+      let which = skinNoise(in.vBole.xyz * vec3f(1.25, 0.9, 1.25) + in.vTreeSeed * 53.0).w - 0.5;
       other = select(vec2f(0.37, 0.43), vec2f(-0.37, -0.43), which > 0.0);
       if (which > 0.0) { barkUv += vec2f(0.37, 0.43); uv = barkUv; }
       both = 1.0 - smoothstep(0.0, 0.05, abs(which));
@@ -1655,7 +1722,7 @@ ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, t
       let view = barkView(geometryPosition, normal, uvX, uvY, close, geometryViewDir);
       // (where a line of sight comes out again the depth pass has cut the outline already)
       // Two barks grown into each other: the one that stands out further shows, and each sinks away from where they meet.
-      if (both > 0.0 && barkDepth(barkUv + other, view.level) + 1.0 - both < barkDepth(barkUv, view.level)) { barkUv += other; other = -other; }
+      if (both > 0.0 && lie.both <= 0.0 && lie.first == 0 && barkDepth(barkUv + other, view.level) + 1.0 - both < barkDepth(barkUv, view.level)) { barkUv += other; other = -other; }
       let at = barkHit(view, geometryViewDir, normal, barkUv);
       uv = at.uv;
       open = barkSun(view, lights.directionalLights[0].direction, normal, at);
@@ -1670,8 +1737,9 @@ ${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, t
     }
 ${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
     if (both > 0.0) {
-      colour = mix(colour, textureSampleGrad(barkColor, barkSampler, uv + other, layer, uvX, uvY), both);
-      detail = mix(detail, textureSampleGrad(barkDetail, barkDetailSampler, uv + other, layer, uvX, uvY), both);
+      let plates = lie.first > 0 || lie.both > 0.0; let otherX = select(uvX, there.x, plates); let otherY = select(uvY, there.y, plates);
+      colour = mix(colour, textureSampleGrad(barkColor, barkSampler, uv + other, layer, otherX, otherY), both);
+      detail = mix(detail, textureSampleGrad(barkDetail, barkDetailSampler, uv + other, layer, otherX, otherY), both);
     }` : ''}
     let lumaW = vec3f(0.2126, 0.7152, 0.0722);
     var albedo = colour.rgb / max(dot(U.uBarkMean, lumaW), 1e-3) * in.vColor.rgb
@@ -1711,9 +1779,9 @@ ${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
       let grain = textureSampleGrad(barkColor,barkSampler,weave*uv+in.vTreeSeed*17.0,layer,weave*uvX,weave*uvY);
       let flakes = saturate(.53*grain.a+.24*colour.a+.23*detail.a+.27*(detail.g-.5));
       let warp = vec2f(grain.a,colour.a)*.087+detail.xy*.045;
-      let broad = barkNoise((barkUv+warp)*vec2f(1.7,2.3)+in.vTreeSeed*91.0);
-      let patches = barkNoise((barkUv+warp)*vec2f(5.0,9.0)+in.vTreeSeed*37.0);
-      let soil = select(1.0-smoothstep(-.05,.38,above+(flakes-.55)*.51+(patches-.5)*.24), 0.0, U.uTreeWater > 0.0);
+      var broad = barkNoise((barkUv+warp)*vec2f(1.7,2.3)+in.vTreeSeed*91.0);
+      var patches = barkNoise((barkUv+warp)*vec2f(5.0,9.0)+in.vTreeSeed*37.0);
+${tier.name === 'near' ? '      if (U.uTreeFoot > 0.0) { broad = skinNoise(in.vBole.xyz * 1.6 + 0.2 * vec3f(warp, 0.0) + in.vTreeSeed * 91.0).w; patches = skinNoise(in.vBole.xyz * 5.1 + 0.6 * vec3f(warp, 0.0) + in.vTreeSeed * 37.0).w; }\n' : ''}      let soil = select(1.0-smoothstep(-.05,.38,above+(flakes-.55)*.51+(patches-.5)*.24), 0.0, U.uTreeWater > 0.0);
       let outward = transformNormalByInverseViewMatrix(normal,frame.viewMatrix);
       let aspect = outward.y*sign(U.uTreeOrigin.y);
       let damp = saturate(.47+.38*aspect+.21*U.uFilm.x+.22*(broad-.5));
@@ -1724,7 +1792,7 @@ ${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
       albedo = mix(albedo,albedo*vec3f(1.11,1.23,.84)+vec3f(.047,.054,.023)*grain.a,colonies*.74);
 ${tier.name === 'near' ? `      if (skinNear > 0.0) {
         let step = max(length(posX), length(posY));
-        let skin = barkSkin(in.vBole, albedo, saturate(1.0 - (BARK_SPAN[layer].x - colour.a) * BARK_SPAN[layer].y), above, in.vTreeSeed, damp, step, skinNear);
+        let skin = barkSkin(in.vBole.xyz, albedo, saturate(1.0 - (BARK_SPAN[layer].x - colour.a) * BARK_SPAN[layer].y), above, in.vTreeSeed, damp, step, skinNear);
         albedo = skin.albedo; skinSlope = skin.slope; occlusion *= skin.shade; skinRough = skin.rough;
       }` : ''}
       let moss = ${tier.name === 'near' ? '(1.0 - skinNear) * ' : ''}U.uTreeMoss.a*(.41+.67*damp)*(1.0-soil)*(1.0-smoothstep(.22,1.7+1.4*broad,above))
@@ -1761,7 +1829,7 @@ ${tier.name === 'near' ? `      if (skinNear > 0.0) {
     let slope = (detail.xy * 2.0 - 1.0) * vec2f(1.0, -1.0) * (bump * select(1.0, 2.0, earth)) * step(1e-4, frameScale);
 ${tier.name === 'near' ? `    if (skinNear > 0.0) {
       // (its slope is that of a height in the tree's own space: across the screen it is what that space does there)
-      let rise = vec2f(dot(skinSlope, dpdx(in.vBole)), -dot(skinSlope, dpdy(in.vBole)));
+      let rise = vec2f(dot(skinSlope, dpdx(in.vBole.xyz)), -dot(skinSlope, dpdy(in.vBole.xyz)));
       let area = dot(posX, crossY);
       skinTilt = (crossY * rise.x + crossX * rise.y) / select(max(area, 1e-10), min(area, -1e-10), area < 0.0);
       skinTilt *= min(1.0, 0.9 / max(length(skinTilt), 1e-4));

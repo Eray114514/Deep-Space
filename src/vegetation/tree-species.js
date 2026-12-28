@@ -706,7 +706,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
 
   const entry = {
     name, stage, slot, height, width, geometries, card: kind, bark: habit.bark, barkLayer: layer, barkColor, leafColor, cards: nearCount,
-    trunkRadius: habit.trunk.radius, collar, waterline: name === STILT ? WATERLINE - 0.25 : 0,
+    trunkRadius: habit.trunk.radius, foot: habit.trunk.roots?.thick ? habit.trunk.roots.height : 0, collar, waterline: name === STILT ? WATERLINE - 0.25 : 0,
     leafOpen: 1 / (lightGain * (0.2126 * leafColor.r + 0.7152 * leafColor.g + 0.0722 * leafColor.b)),
     crown, ...(habit.crown?.umbrella ? { solid: true } : {}),   // (its bole and arms are bare, and thick: fillWalls in ./tree-voxels.js)
   };
