@@ -22,6 +22,7 @@ import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { RIPPLE_WRAP } from '../water-ripples.js';
 import { fitBehind, waterBehind, WATER_BEHIND_WGSL } from '../water-behind.js';
+import { LEE_LAYOUT, LEE_WGSL, leeUniforms } from '../../../hull-lee.js';
 import { STIR_LAYOUT, FROTH_WGSL, stirTexture, stirWGSL, stirUniforms, fitStir, lightSea } from './ripples-wgsl.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 import { clearSkyWGSL, hazeOver, skyDust } from './clear-sky-wgsl.js';
@@ -114,7 +115,7 @@ const OCEAN_LAYOUT = [
   ['uTidalSide', 'vec3f'], ['uTidalUp', 'vec3f'],
   ['uTidalOffset', 'vec3f'], ['uTidalShape', 'vec4f'],
   ['uTidalDepthRatio', 'f32'],
-  ['uBehind', 'f32'], ...STIR_LAYOUT, ...SURFACE_LAYOUT,
+  ['uBehind', 'f32'], ...STIR_LAYOUT, ...LEE_LAYOUT, ...SURFACE_LAYOUT,
 ];
 
 const textures = [
@@ -142,7 +143,7 @@ const bindings = 'struct OceanUniforms {\n'
   + textures.map(({ binding, uniform, sampler, kind, sampleType }) => `@group(2) @binding(${binding}) var ${uniform}: texture_${(kind || '2d').replace('-', '_')}<${sampleType === 'uint' ? 'u32' : 'f32'}>;`
     + (sampler ? `\n@group(2) @binding(${sampler.binding}) var ${uniform}Sampler: sampler;` : '')).join('\n');
 
-const STIR = FROTH_WGSL + stirWGSL('uDetailTexSampler');
+const STIR = FROTH_WGSL + stirWGSL('uDetailTexSampler') + LEE_WGSL;
 const tidalEvent = /* wgsl */`
 fn tidalSmooth(x: f32, lo: f32, hi: f32) -> vec2f {
   let t = clamp((x - lo) / (hi - lo), 0.0, 1.0);
@@ -847,6 +848,8 @@ struct VOut {
   let above = -dot(out.vWaveUp, basePlace);
   // (a crest goes under the eye, not over it)
   if (ringAway < 5.0) { displacedWave = min(displacedWave, mix(U.uSeaFoot.w - 0.42, displacedWave, smoothstep(1.5, 5.0, ringAway))); }
+  // (nor do the waves come over the side of a ship, or into it)
+  displacedWave -= hullDrop(out.vOceanRelative + waveUp * displacedWave + U.uSeaE.xyz * wind.x + U.uSeaN.xyz * wind.z);
   let shift = waveUp * (displacedWave + select(0.18, 0.07, ring) + select(min(sag, max(0.3 * above, 0.0)), 0.0, ring)) + U.uSeaE.xyz * wind.x + U.uSeaN.xyz * wind.z;
   transformed += shift;
   out.vSunDirView = normalize(object.normalMatrix * U.uSunDir);
@@ -899,6 +902,7 @@ struct VOut {
   var reflectedLight: ReflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   var totalEmissiveRadiance: vec3f = U.emissive;
 
+  if (hullHolds(vOceanRelative + normalize(vLocalPos) * vWaveHeight + U.uSeaE.xyz * vDrift.x + U.uSeaN.xyz * vDrift.y)) { discard; }
   if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
   // Offshore declarations
   {
@@ -1488,7 +1492,7 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
         uDeck: { get value() { return mat.userData.reflectionGrid ?? null; } },
         uDeckEye: { get value() { return mat.userData.reflectionGrid?.origin ?? emptyEye; } },
         uDeckShell: { get value() { return mat.userData.reflectionGrid?.shell ?? emptyShell; } },
-        ...uniforms, ...stir.uniforms, uFilm: weatherFilm.uFilm,
+        ...uniforms, ...stir.uniforms, ...leeUniforms(planet, anchor ?? noAxis), uFilm: weatherFilm.uFilm,
         uAurora: { get value() { return planet?.aurora ?? emptyEye; } },
         uGroundPage: { get value() { return ground()?.params ?? emptyEye; } },
         uGround: { get value() { return ground()?.atlas?.map; } },

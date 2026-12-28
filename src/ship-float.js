@@ -39,7 +39,7 @@ export function hasFloatableSea(planet) {
 
 /** Radial lift of the live surface above the mean sea radius at a point. */
 export function seaLiftAt(planet, localPosition) {
-  const sample = planet.sampleWaterSurface?.(localPosition, planet.weatherHours, { normal: false });
+  const sample = planet.sampleWaterSurface?.(localPosition, planet.weatherHours, { normal: false, open: true });
   return sample?.wet && Number.isFinite(sample.height) ? sample.height : 0;
 }
 

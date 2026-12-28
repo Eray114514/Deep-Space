@@ -5,6 +5,7 @@ import { waterAt, waterBodies, stirWalker, stirRover, hullSlices } from './water
 import { waterRipples } from './webgpu/world/water-ripples.js';
 import { getShipCollisionShape } from './ship-collision.js';
 import { SHIP_WATERLINE_Y } from './ship-float.js';
+import { hullOutline, layHull } from './hull-lee.js';
 import { WaterSpray } from './water-spray.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion;
@@ -27,7 +28,7 @@ let spray = null, slices = null, slicesOf = null, shipSeen = false;
 export function stirWater(dt, { device, scene, light, planet, origin, walker = null, rover = null, robots = [], ship = null }) {
   if (!(dt > 0)) return;
   const bodies = waterBodies, liquid = planet?.hasLiquid && (planet.liquid === 'water' || planet.liquid === 'toxic');
-  if (!liquid) { if (bodies.planet) { bodies.forget(); if (spray?.mesh) { spray.clear(); spray.mesh.visible = false; } } shipSeen = false; return; }
+  if (!liquid) { if (bodies.planet) { bodies.forget(); if (spray?.mesh) { spray.clear(); spray.mesh.visible = false; } } shipSeen = false; layHull(null); return; }
   spray ??= new WaterSpray(scene);
   bodies.begin(planet, dt);
   const toLocal = (world, out) => planet.worldPositionToLocal(out.copy(world).add(origin), out);
@@ -66,7 +67,7 @@ export function stirWater(dt, { device, scene, light, planet, origin, walker = n
       });
     }
   }
-  if (ship) stirShip(dt, planet, ship, toLocal); else shipSeen = false;
+  if (ship) stirShip(dt, planet, ship, toLocal); else { shipSeen = false; layHull(null); }
 
   const { person, rover: car, ship: craft } = who, gravity = planet.gravity || 9.81;
   spray.begin(planet, dt, (person || car || craft)?.at);
@@ -77,13 +78,21 @@ export function stirWater(dt, { device, scene, light, planet, origin, walker = n
   bodies.end(waterRipples(device), { gravity, centre: person || car, vehicle: rover?.aboard && craft && car && car.at.distanceTo(craft.at) > 70 ? car : craft || car });
 }
 
+// Where the hull keeps the sea out of itself: near the water, upright, and not under it
+function lieOnSea(planet, at, group, model) {
+  const high = at.length() - planet.seaRadius, grid = high < 14 && high > -6 ? getShipCollisionShape(model)?.hullGrid : null;
+  if (!grid) { layHull(null); return; }
+  hullOutline(grid, model.dims?.holdEndZ ?? 15.15); _q.copy(planet._invFrame).multiply(group.quaternion);
+  layHull(planet, at, _q, smoothstep(_c.set(0, 1, 0).applyQuaternion(_q).dot(_b.copy(at).normalize()), .80, .95));
+}
+
 function follow(s, at, dt) {
   if (s.water && s.at.distanceToSquared(at) < 100) s.speed.lerp(_c.subVectors(at, s.at).multiplyScalar(1 / dt), 1 - Math.exp(-dt * 6)); else s.speed.set(0, 0, 0);
   s.at.copy(at);
 }
 
 function stirShip(dt, planet, { group, model, thrust, afloat }, toLocal) {
-  const at = toLocal(group.position, _a), water = at.distanceTo(_eye) > NEAR ? null : waterAt(planet, at, own.ship);
+  const at = toLocal(group.position, _a); lieOnSea(planet, at, group, model); const water = at.distanceTo(_eye) > NEAR ? null : waterAt(planet, at, own.ship);
   if (!water) { shipSeen = false; return; }
   const high = at.length() - water.radius;
   if (high > BLOWS) { shipSeen = false; return; }

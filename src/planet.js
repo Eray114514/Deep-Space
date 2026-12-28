@@ -46,6 +46,7 @@ import {
   weatherFieldFingerprint,
 } from './weather-field.js';
 import { stormStrength, surfaceWind } from './weather/wind.js';
+import { leeDrop } from './hull-lee.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 const rendererParams = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
@@ -1487,6 +1488,9 @@ export class Planet extends TerrainHeightField {
       sample.height += lift; sample.waveHeight += lift; sample.surfaceRadius += lift; sample.clearance -= lift;
       sample.waterDepth = Math.max(0, sample.depth + sample.height);
     }
+    // (and it stands no higher beside a ship than its deck; `open`: as if there were none)
+    const drop = sample.wet && !options?.open ? leeDrop(this, localPosition, sample.surfaceRadius) : 0;
+    if (drop) { sample.height -= drop; sample.waveHeight -= drop; sample.surfaceRadius -= drop; sample.clearance += drop; sample.waterDepth = Math.max(0, sample.depth + sample.height); }
     return sample;
   }
 
