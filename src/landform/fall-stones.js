@@ -28,17 +28,3 @@ export function fallenAt(p, f, d, scratch) {
   };
   return (wall(6) ? 0.9 : wall(13) ? 0.4 : wet ? 0.08 : 0.03) * (1 - smooth(60 + 0.6 * high, 130 + high, z));
 }
-
-// Whether something that reaches so far to either side would stand in falling water
-export function behindFall(p, d, reach) {
-  const f = fallNear(p, d, 0); if (!f) return false; const { dir, way, high, half } = f;
-  const dx = d.x - dir[0], dy = d.y - dir[1], dz = d.z - dir[2], z = p.R * (dx * way[0] + dy * way[1] + dz * way[2]);
-  const x = p.R * (dx * (dir[1] * way[2] - dir[2] * way[1]) + dy * (dir[2] * way[0] - dir[0] * way[2]) + dz * (dir[0] * way[1] - dir[1] * way[0]));
-  return Math.abs(x) < half + reach && z > -10 && z < 0.3 * high + 12;
-}
-
-// How much of the spray of a fall a place gets, from none to all of it
-export function sprayAt(p, d) {
-  const f = fallNear(p, d, 0); if (!f) return 0; const { dir, way, high, half } = f, k = 0.25 * high / p.R, x = d.x - dir[0] - k * way[0], y = d.y - dir[1] - k * way[1], z = d.z - dir[2] - k * way[2];
-  return 1 - smooth(half + 6, half + 0.75 * high + 12, p.R * Math.sqrt(x * x + y * y + z * z));
-}

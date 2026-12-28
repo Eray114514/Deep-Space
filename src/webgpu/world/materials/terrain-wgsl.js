@@ -1340,6 +1340,7 @@ override distantLand: bool = false;
   let plumb = normalize(vLocalPos); var facing_ = U.uTerrainViewToLocal * cross(dpdx(vViewPosition), dpdy(vViewPosition)); facing_ *= select(-1.0, 1.0, dot(facing_, plumb) > 0.0) / max(length(facing_), 1e-12);
   var wallFoot = ground.weight * smoothstep(0.30, 0.55, ground.white) * smoothstep(0.18, 0.34, 1.0 - dot(facing_, plumb));
   if (wallFoot > 0.0) { ground.river = mix(ground.river, max(ground.river, 26.0), wallFoot); }
+  let wallDry = 1.0 - smoothstep(0.05, 0.40, wallFoot);
   // (that wall is bare rock. The bank of a torrent is not, and told by its triangles its turf ended in teeth)
   wallFoot *= smoothstep(0.10, 0.35, ground.rock);
   gFell = max(wallFoot, ground.weight * smoothstep(0.90, 0.99, ground.white) * smoothstep(0.20, 0.24, ground.fall) * smoothstep(0.90, 1.0, ground.rock) * smoothstep(0.45, 0.60, 1.0 - dot(vLocalNrm, plumb)));   // (on such a wall the pages have all of these at their most)
@@ -2021,7 +2022,8 @@ override distantLand: bool = false;
       gIce = under * smoothstep(0.35, 0.85, cover.snow) * (1.0 - lead) * smoothstep(0.03, 0.15, swept + 0.5 * max(lead, smoothstep(-0.10, 0.0, sway) * (1.0 - bog) * smoothstep(0.0, 1.0, -ground.river)));
       cover.snow *= 1.0 - under * lead;
     }
-    gBrink = ground.weight * smoothstep(-0.45, -0.35, hgt - U.uT0) * (1.0 - cover.snow);
+    // (nor does the edge of a pool climb that wall, where it is as high as the water)
+    gBrink = ground.weight * smoothstep(-0.45, -0.35, hgt - U.uT0) * (1.0 - cover.snow) * wallDry;
     // (from further off than its grass is drawn, what grows on a bank still hides
     // the water behind it from whoever looks across)
     let sight = normalize(terrainDetailPosition()); let steep_ = max(abs(dot(sight, nd)), 0.12); let aside = abs(dot(sight, cross(nd, ground.way)));
