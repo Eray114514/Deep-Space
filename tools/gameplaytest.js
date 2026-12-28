@@ -79,7 +79,8 @@ try {
     const { ship, walkCtl, nav } = NMS._internals;
     const planet = walkCtl.planet;
     const tip = NMS._internals.shipView.rampTipAt(1);
-    const footLocal = new THREE.Vector3(0, 0, tip.z + 0.6)
+    // clear of where the ramp comes down, or it can push the walker off to one side
+    const footLocal = new THREE.Vector3(0, 0, tip.z + 1.9)
       .applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
     const dir = footLocal.clone().normalize();
     const groundR = planet.surfaceRadius(dir);
