@@ -49,6 +49,11 @@ export class Pilot {
           worst = Math.max(worst, Math.abs(climb) + (climb < 0 ? .1 : 0), lean * 1.25);
           const deep = ground.water(px, pz) - y; if (deep > .5) cost += (deep > 1.4 ? 5 : 1.2) / Math.sqrt(d);
           h = y;
+          if (ground.shipContact?.occupied(px, y, pz, 2.1, 3.05)) {
+            cost += 12 + 45 / d;
+            free = Math.min(free, d);
+            break;
+          }
           for (const t of ground.trunks) {
             if (t.given) continue;
             const gap = Math.hypot(px - t.x, pz - t.z) - t.r; if (gap > 2.8) continue;

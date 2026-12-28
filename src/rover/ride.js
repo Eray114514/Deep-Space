@@ -44,9 +44,9 @@ export class Ride {
     this.walk.hSpeed.set(0, 0, 0);
   }
 
-  leave(side) {
+  leave(side, z = STAND.z) {
     if (this.stage !== 'drive') return;
-    this.stage = 'out'; this.t = 0; this.side = side;
+    this.stage = 'out'; this.t = 0; this.side = side; this.exitZ = z;
     this.from.local.copy(this.walk.posLocal); this.from.quat.copy(this.walk.quat);
   }
 
@@ -98,7 +98,7 @@ export class Ride {
     }
     if (this.stage === 'out') {
       const climb = smootherstep(this.t, .45, OUT - .1);
-      this.at(hull, _p.set(side * STAND.x, 0, STAND.z), _d);
+      this.at(hull, _p.set(side * STAND.x, 0, this.exitZ), _d);
       _u.copy(_d).normalize();
       _d.copy(_u).multiplyScalar(walk.eyeRadiusAt(hull.planet, _u));
       this.at(hull, _p.set(lerp(EYE.x, side * 1.6, smoothstep(climb, 0, .6)), EYE.y + .1 * Math.sin(climb * Math.PI), EYE.z), _e);

@@ -88,13 +88,15 @@ export class Chassis {
   }
 
   update(dt) {
-    const { input } = this;
+    const { input } = this, contact = this.ground.shipContact;
+    if (contact?.active) contact.begin(this);
     if (this.asleep) {
-      if (!input.throttle && input.hand && !this.disturbed) return;
+      if (!input.throttle && input.hand && !this.disturbed && !contact?.intersects(this.position, this.quaternion, this.wheels)) return;
       this.asleep = false;
     }
     this.spare = Math.min(this.spare + dt, .1);
     while (this.spare >= STEP) { this.spare -= STEP; this.step(STEP); }
+    if (contact?.active) contact.resolve(this, Math.min(.1, dt));
     // parked and still: leave it be, so it never creeps down a slope overnight
     // (tyres that ask for no more than the ground gives stand on a slope, though those uphill are light and slip; what is left of its speed there is only the give of them)
     const stands = input.hand && !input.throttle && this.lost < .25;

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { topAt } from '../rock-surface.js';
 import { groundUnder } from '../tread-ground.js';
 import { SNAP } from '../vegetation/tree-strikes.js';
+import { ShipContact } from './ship-contact.js';
 
 const CELL = .25, SIDE = 64, MASK = SIDE - 1;     // heights are kept for sixteen metres about it
 export const RELAY = 40;                          // how far it may go before the frame is laid again
@@ -41,6 +42,7 @@ export class GroundPatch {
     this.turnOf = 0;
     this.lift = 0; this.lifting = 0;                 // how far the whole of it is raised to land that is still drawn roughly, and how fast
     this.trunks = [];
+    this.shipContact = new ShipContact();
     this.logs = [];
     this.stones = [];
     this.walls = [];
@@ -67,6 +69,8 @@ export class GroundPatch {
     this.keys.fill(0x7fffffff);
     this.asked.set(1e9, 0, 0);
     this.trunks.length = 0;
+    this.shipContact.active = false;
+    this.shipContact.escape.setScalar(0);
   }
 
   toLocal(p, out) { return out.copy(p).applyQuaternion(this.turn).add(this.origin); }
@@ -188,6 +192,7 @@ export class GroundPatch {
   /** What stands about (x, z) now; once a frame, before the springs ask. */
   gather(x, y, z, ship = null, dt = 0) {
     const { planet } = this, at = this.toLocal(_w.set(x, y, z), new THREE.Vector3());
+    this.shipContact.bind(this, ship, at);
     this.follow(x, z, false, dt);
     this.stones.length = 0;
     if (this.rocks?.planet === planet) for (const rock of this.rocks.close) {
@@ -217,7 +222,7 @@ export class GroundPatch {
     if (this.asked.distanceToSquared(_v.set(x, 0, z)) < .6 && this.trunks.age-- > 0) return;
     this.asked.set(x, 0, z);
     this.sea(at);
-    this.stems(at, ship);
+    this.stems(at);
     this.trunks.age = 40;
     const under = groundUnder(planet, _d.copy(at).normalize()), g = under.ground;
     this.kind = g === 'snow' ? 'snow' : g === 'dust' ? 'dust' : typeof g === 'number' && g > .5 ? 'wet' : g == null ? 'rock' : 'dry';
@@ -242,10 +247,10 @@ export class GroundPatch {
     }
   }
 
-  stems(at, ship) {
+  stems(at) {
     const { planet, flora, struck } = this, held = this.trunks.filter((t) => t.leant > 0 || (t.given && !t.gone));
     this.trunks.length = 0;
-    const add = (local, r, ship = false, plant = null) => { const p = this.toPatch(local, _w); const was = plant && held.find((t) => t.plant.id === plant.id); this.trunks.push(was ? Object.assign(was, { x: p.x, z: p.z }) : { x: p.x, z: p.z, r, ship, plant, leant: 0 }); };
+    const add = (local, r, plant) => { const p = this.toPatch(local, _w); const was = plant && held.find((t) => t.plant.id === plant.id); this.trunks.push(was ? Object.assign(was, { x: p.x, z: p.z }) : { x: p.x, z: p.z, r, plant, leant: 0 }); };
     if (flora?.field?.nearby && flora.planet === planet && flora.field.cells?.length) {
       const kinds = flora.speciesForField(planet);
       for (const plant of flora.field.nearby(at, 9, 1, flora.density)) {
@@ -254,14 +259,8 @@ export class GroundPatch {
         if (pose && !held.some((t) => t.given && t.plant.id === plant.id) && !(pose.kind === SNAP && pose.broke > .5 && pose.a.rest[0] * plant.up.x + pose.a.rest[1] * plant.up.y + pose.a.rest[2] * plant.up.z > .6)) continue;
         const r = (kinds[plant.species]?.trunkRadius ?? .3) * plant.width;
         // brushwood gives way under six wheels
-        if (r > .075) add(plant.root, r, false, plant);
+        if (r > .075) add(plant.root, r, plant);
       }
-    }
-    if (ship?.local && ship.planet === planet && ship.local.distanceToSquared(at) < 34 * 34) {
-      for (const [x, z, r] of SHIP) add(_v.set(x, 0, z).applyQuaternion(ship.turn).add(ship.local), r, true);
     }
   }
 }
-// HALCYON on her legs, from above: body, drives and the ramp (metres from her middle; radius)
-const SHIP = [[0, -13, 1.8], [0, -10, 2.6], [0, -6.5, 3.2], [0, -3, 3.6], [0, .5, 3.8], [0, 4, 3.9], [0, 7.5, 3.9], [0, 11, 3.5], [0, 14.5, 2.2], [0, 17.5, 1.7],
-  [5.4, 5, 2.2], [-5.4, 5, 2.2], [6, 8.5, 2.3], [-6, 8.5, 2.3]];

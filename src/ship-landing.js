@@ -316,7 +316,7 @@ export function* searchLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
           allowSubmerged,
           maxSlopeRad,
         }) || (yawOffset === 0 && floatPad ? floatPad(cand, candFwd) : null);
-        if (!evalRes || (clearPad && !clearPad(evalRes.padLocal))) { yield; continue; }
+        if (!evalRes || (clearPad && !clearPad(evalRes.padLocal, evalRes.parkedLocalQuat))) { yield; continue; }
         const score = evalRes.slopeDeg * 0.14
           + rad * 0.055
           + Math.abs(yawOffset) * 0.35
@@ -347,14 +347,14 @@ export function* searchLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
     maxSlopeRad: Math.PI * 0.45,
   });
   if (relaxed) {
-    if (clearPad && !clearPad(relaxed.padLocal)) return { landable: false, dryFound: false };
+    if (clearPad && !clearPad(relaxed.padLocal, relaxed.parkedLocalQuat)) return { landable: false, dryFound: false };
     return { ...relaxed, dryFound: false };
   }
 
   const parkedLocalQuat = horizonQuat(aimDir, candFwd, new THREE.Quaternion());
   const groundR = planet.surfaceRadius(aimDir);
   const padLocal = aimDir.clone().multiplyScalar(groundR - GEAR_GROUND_Y);
-  if (clearPad && !clearPad(padLocal)) return { landable: false, dryFound: false };
+  if (clearPad && !clearPad(padLocal, parkedLocalQuat)) return { landable: false, dryFound: false };
   const padUniv = planet.localPositionToWorld(padLocal, new THREE.Vector3());
   const parkedWorldQuat = planet.frameOrientation.clone().multiply(parkedLocalQuat);
   return {
@@ -889,6 +889,7 @@ function behindRise(planet, eye, pad) {
 export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
   horizonQuat,
   rampTipAt,
+  clearPad = null,
   // (dir, fwd) => a float pad on open water or null: given for a swimmer, who
   // cannot climb to a hovering ramp but can swim onto one lying in the water.
   floatPad = null,
@@ -938,7 +939,7 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
       if (score >= bestScore) continue;
 
       const evalRes = evaluateTripodPad(planet, cand, shipFwd, { horizonQuat });
-      if (!evalRes) continue;
+      if (!evalRes || (clearPad && !clearPad(evalRes.padLocal, evalRes.parkedLocalQuat))) continue;
       const candH = evalRes.padLocal.length() - planet.R;
       const elevDiff = Math.abs(candH - playerGroundH);
       if (elevDiff > 16) continue;
@@ -975,7 +976,7 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
         if (shipFwd.lengthSq() < 1e-5) shipFwd.copy(lookH);
         else shipFwd.normalize();
         const pad = floatPad(cand, shipFwd);
-        if (pad) return { mode: 'landed', rampOpenSwing: 1.0, ...pad };
+        if (pad && (!clearPad || clearPad(pad.padLocal, pad.parkedLocalQuat))) return { mode: 'landed', rampOpenSwing: 1.0, ...pad };
       }
     }
   }
@@ -1025,11 +1026,12 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
       : minClearance * 18.0;
     const score = clearanceScore + gazeAlign * 3.2;
     if (score > bestHoverScore) {
-      bestHoverScore = score;
       // If every single direction is inside a narrow pit (minClearance < 0.35),
       // lift just enough to keep the hull safe.
       const safetyLift = minClearance < 0.35 ? (0.35 - minClearance) : 0;
       const safePadLocal = padLocal.addScaledVector(tipGroundDir, safetyLift);
+      if (clearPad && !clearPad(safePadLocal, hullQuat)) continue;
+      bestHoverScore = score;
       bestHover = {
         mode: 'hover-extract',
         rampOpenSwing: extractSwing,

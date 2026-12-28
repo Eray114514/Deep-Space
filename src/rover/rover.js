@@ -8,6 +8,7 @@ import { Chassis, AXLES, RADIUS, TRACK, BUMP, DROOP, MASS } from './chassis.js';
 import { DOCK } from './dock.js';
 import { GroundPatch, RELAY } from './patch.js';
 import { setDown, pickUp, deliveryPose, inbound, HANDOVER, LIFTED, FALL } from './delivery.js';
+import { shipOverCar } from './ship-contact.js';
 import { Pilot } from './pilot.js';
 import { Ride } from './ride.js';
 import { rumble } from '../gamepad.js';
@@ -40,13 +41,13 @@ class Pad {
 export class MotorPool {
   /**
    * scene; front: the layer drawn over the clouds and their shade; walk: WalkControls; audio; rocks: RockField; flora: the far flora; struck: what became of felled trees;
-   * grass: SurfaceInteraction; ship: () => { planet, local, turn } | null, where it is parked;
+   * grass: SurfaceInteraction; ship: () => { planet, local, turn, model, view } | null, where it is parked;
    * cut(): the picture has jumped.
    */
   constructor({ scene, front = 0, walk, audio, rocks, flora, struck, grass, tracks, ship, cut }) {
     Object.assign(this, { scene, front, walk, audio, rocks, flora, struck, grass, tracks, parkedShip: ship, cut });
     this.where = 'orbit';                       // orbit | slung | ground
-    this.errand = null;                         // null | 'come': it drives itself
+    this.errand = null;                         // null | 'come' | 'clear' (before a lift)
     this.flight = null;                         // what the hoist is doing
     this.picking = false;
     this.site = { good: false, why: '', local: new V(), ahead: new V() };
@@ -106,6 +107,18 @@ export class MotorPool {
   /** Metres from a planet-local place to the machine. */
   distanceTo(planet, local) { return this.where === 'ground' && this.patch.planet === planet ? this.stand.local.distanceTo(local) : Infinity; }
 
+  // Keep the landing search away from both ends of a delivery. A machine
+  // driving over is still solid where it is now, even with a pad booked.
+  clearForShip(planet, local, turn, model) {
+    if (this.where === 'orbit' && !this.flight) return true;
+    const over = (at) => shipOverCar(model, local, turn, at);
+    if (this.where === 'ground' && this.patch.planet === planet && over(this.stand.local)) return false;
+    if (this.flight?.pad.planet === planet && over(this.flight.pad.origin)) return false;
+    if ((this.flight?.again || this.errand) && this.target.planet === planet && over(this.target.local)) return false;
+    if (this.errand === 'clear' && this.patch.planet === planet && over(this.goal)) return false;
+    return true;
+  }
+
   // ---- asking for it ----
 
   /** The key that calls it: shows a place to point it to, and puts that away again. */
@@ -131,7 +144,9 @@ export class MotorPool {
   }
 
   send(local, ahead) {
-    const planet = this.walk.planet, far = this.where === 'ground' && this.patch.planet === planet ? this.stand.local.distanceTo(local) : Infinity;
+    const planet = this.walk.planet;
+    if (!this.#clearLoad(planet, local, ahead)) { this.audio.cue('denied'); return; }
+    const far = this.where === 'ground' && this.patch.planet === planet ? this.stand.local.distanceTo(local) : Infinity;
     this.target = { planet, local, ahead };
     const upright = this.chassis.lean < 1.05 && !this.chassis.afloat;
     if (far < DRIVES && upright && !this.refused) {
@@ -221,7 +236,28 @@ export class MotorPool {
     return this.where === 'ground' && this.patch.planet === planet ? this.stand.local : null;
   }
 
+  // The chosen place can go stale between aiming, agreeing and returning
+  // with the load. Check the entire descent before moving the real patch.
+  #clearLoad(planet, local, ahead) {
+    const ship = this.parkedShip();
+    if (ship?.planet !== planet || !shipOverCar(ship.model, ship.local, ship.turn, local)) return true;
+    const { scout } = this, up = local.clone().normalize(), across = new V().crossVectors(ahead, up).normalize();
+    const at = new V();
+    for (let r = 6; r <= 36; r += 6) for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6;
+      at.copy(local).addScaledVector(across, r * Math.cos(a)).addScaledVector(ahead, r * Math.sin(a));
+      if (shipOverCar(ship.model, ship.local, ship.turn, at)) continue;
+      scout.lay(planet, at, ahead);
+      scout.gather(0, 0, 0, ship);
+      if (this.#judge(scout, this.walk)) continue;
+      local.copy(scout.origin);
+      return true;
+    }
+    return false;
+  }
+
   #judge(patch, walk) {
+    if (patch.shipContact.occupied(0, -.5, 0, 4.6, 13)) return 'ship';
     // a plane through what it would stand on, and what stands out of that plane
     let n = 0, sy = 0, sxy = 0, szy = 0, sxx = 0, szz = 0, deep = 0;
     const hs = [];
@@ -238,7 +274,7 @@ export class MotorPool {
     if (hs.some(([x, z, y]) => Math.abs(y - mean - gx * x - gz * z) > .62)) return 'rough';
     const me = patch.toPatch(walk.posLocal, _a);
     if (Math.hypot(me.x, me.z) < NEAREST) return 'close';
-    for (const t of patch.trunks) if (Math.hypot(t.x, t.z) < (t.ship ? 4.6 + t.r : room(t.r))) return t.ship ? 'ship' : 'trees';
+    for (const t of patch.trunks) if (Math.hypot(t.x, t.z) < room(t.r)) return 'trees';
     if (this.rocks?.planet === patch.planet && !this.rocks.clearPad(patch.planet, patch.origin)) return 'rough';
     return '';
   }
@@ -249,6 +285,7 @@ export class MotorPool {
     walk.frame(up, east, north);
     const ahead = north.clone().multiplyScalar(Math.cos(walk.yaw)).addScaledVector(east, Math.sin(walk.yaw)), side = new V().crossVectors(ahead, up);
     const at = walk.posLocal.clone().addScaledVector(ahead, forward).addScaledVector(side, right);
+    if (!this.#clearLoad(walk.planet, at, ahead)) return false;
     this.flight = null; this.errand = null; this.wash.stop();
     patch.lay(walk.planet, at, ahead.applyAxisAngle(up, -turn));
     patch.gather(0, 0, 0, this.parkedShip());
@@ -282,6 +319,11 @@ export class MotorPool {
 
   drop() {
     const { target, patch, chassis } = this;
+    if (!this.#clearLoad(target.planet, target.local, target.ahead)) {
+      if (this.flight) this.flight.again = false;
+      this.say('rover.stuck');
+      return;
+    }
     patch.lay(target.planet, target.local, target.ahead);
     chassis.gravity = target.planet.gravity || 9.8;
     chassis.up.set(0, 1, 0);
@@ -301,6 +343,20 @@ export class MotorPool {
   /** Comes for it where it stands; again: and sets it down at the target after that. */
   fetch(again) {
     const { patch, chassis } = this;
+    // With the ship staying put, first roll out from under any overhang.
+    // On departure the ship is already gone by the time the lines tighten.
+    if (again) {
+      const ship = this.parkedShip(), at = this.stand.local;
+      if (ship?.planet === patch.planet && shipOverCar(ship.model, ship.local, ship.turn, at)) {
+        const ahead = new V(0, 0, -1).applyQuaternion(this.stand.quat);
+        if (this.errand === 'clear' || !this.#clearLoad(patch.planet, this.goal.copy(at), ahead)) {
+          this.errand = null; chassis.input.hand = true; this.say('rover.stuck'); return;
+        }
+        this.errand = 'clear'; this.pilot.begin(); chassis.disturbed = true;
+        if (_a.copy(this.goal).sub(at).dot(ahead) < -1) this.pilot.back = 2;
+        return;
+      }
+    }
     // the hoist lines itself up with the machine: the ground is laid out along it
     _a.set(0, 0, -1).applyQuaternion(chassis.quaternion);
     if (Math.hypot(_a.x, _a.z) < .2) _a.set(0, 1, 0).applyQuaternion(chassis.quaternion);
@@ -401,25 +457,34 @@ export class MotorPool {
     const { patch, chassis } = this;
     if (this.where !== 'ground' || !(dt > 0)) return;
     if (Math.hypot(chassis.position.x, chassis.position.z) > RELAY && this.flight?.kind !== 'up') this.#relay();
-    const p = chassis.position;
+    const p = chassis.position, ship = this.parkedShip();
     if (chassis.asleep && !this.aboard && !this.errand) {
       // the ground it was parked on is drawn finer as somebody comes near: it finds its feet again
-      if (patch.follow(p.x, p.z, true) < .025) { this.#stood(); return; }
+      patch.shipContact.bind(patch, ship, this.stand.local);
+      if (patch.follow(p.x, p.z, true) < .025 && !patch.shipContact.intersects(p, chassis.quaternion, chassis.wheels)) {
+        this.#stood(); return;
+      }
       chassis.disturbed = true;
     }
-    patch.gather(p.x, p.y, p.z, this.parkedShip(), dt);
-    if (this.errand === 'come') {
+    patch.gather(p.x, p.y, p.z, ship, dt);
+    if (this.errand) {
       if (this.target.planet !== patch.planet) this.errand = null;
       else {
         patch.toPatch(this.goal, _a);
-        this.pilot.steer(dt, chassis, patch, _a.x, _a.z, 2.6);
+        const clearing = this.errand === 'clear';
+        if (clearing && (ship?.planet !== patch.planet || !shipOverCar(ship.model, ship.local, ship.turn, this.stand.local))) {
+          // It only needs clear sky, not a precise parking manoeuvre.
+          this.pilot.done = true;
+          Object.assign(chassis.input, { throttle: 0, steer: 0, brake: 1, hand: true });
+        } else this.pilot.steer(dt, chassis, patch, _a.x, _a.z, clearing ? 0 : 2.6);
         // it does not run its own people over
         if (this.walk.active && this.walk.planet === patch.planet) {
           patch.toPatch(this.walk.posLocal, _b).sub(p); _c.set(0, 0, -Math.sign(chassis.speed || 1)).applyQuaternion(chassis.quaternion);
           const on = _b.dot(_c), off = _b.addScaledVector(_c, -on).setY(0).length();
           if (on > 0 && on < 6 + Math.abs(chassis.speed) && off < 2.4) { chassis.input.throttle = 0; chassis.input.brake = 1; }
         }
-        if (this.pilot.lost) { this.errand = null; chassis.input.hand = true; this.refused = true; this.say('rover.stuck'); this.fetch(true); }
+        if (this.pilot.lost) { chassis.input.hand = true; this.refused = true; this.say('rover.stuck'); this.fetch(true); }
+        else if (clearing && this.pilot.done && Math.abs(chassis.speed) < .4) this.fetch(true);
         else if (this.pilot.done && Math.abs(chassis.speed) < .4) { this.errand = null; chassis.input.hand = true; chassis.input.brake = 0; this.say('rover.here'); }
       }
     } else if (!this.aboard) Object.assign(chassis.input, { throttle: 0, steer: 0, brake: 0, hand: true, boost: false });
@@ -440,13 +505,17 @@ export class MotorPool {
   /** Where it is, in the planet's own axes. */
   #stood() {
     const { patch, chassis, stand } = this;
-    patch.toLocal(_a.copy(chassis.position).addScaledVector(chassis.velocity, chassis.asleep ? 0 : chassis.spare), stand.local);
+    // Do not extrapolate past the last tested pose beside a ship.
+    const extra = chassis.asleep || patch.shipContact.active ? 0 : chassis.spare;
+    patch.toLocal(_a.copy(chassis.position).addScaledVector(chassis.velocity, extra), stand.local);
     stand.quat.copy(patch.turn).multiply(chassis.quaternion);
   }
 
   /** What it does to the grass, the sand and the water it goes through. */
   #touch(dt) {
     const { chassis, patch } = this, v = Math.abs(chassis.speed);
+    const impact = patch.shipContact.impact;
+    if (this.aboard && patch.shipContact.active && impact > 1.4) rumble(Math.min(.9, impact * .06), 140, .3);
     this.tread = (this.tread ?? 0) - dt;
     if (this.tread <= 0 && (v > .25 || chassis.afloat)) {
       this.tread = .09;
@@ -502,7 +571,7 @@ export class MotorPool {
     const at = _a.copy(this.walk.posLocal).sub(this.stand.local).applyQuaternion(_q.copy(this.stand.quat).invert());
     if (at.y < -.4 || at.y > 4 || Math.abs(this.chassis.speed) > .8 || this.chassis.lean > 1.05) return 0;
     const side = Math.sign(at.x) || 1;
-    return Math.abs(Math.abs(at.x) - 2.2) < REACH_DOOR && Math.abs(at.z + .5) < 1.9 ? side : 0;
+    return Math.abs(Math.abs(at.x) - 2.2) < REACH_DOOR && Math.abs(at.z + .5) < 1.9 && this.#doorStep(side, -.62) < Infinity ? side : 0;
   }
 
   /** The key for doors. True if it was for us. */
@@ -510,8 +579,9 @@ export class MotorPool {
     if (this.confirm()) return true;
     if (this.ride.stage === 'drive') {
       if (Math.abs(this.chassis.speed) > 2.5) { this.say('rover.tooFast'); return true; }
-      const side = this.#wayOut();
-      this.ride.leave(side);
+      const exit = this.#wayOut();
+      if (!exit) { this.audio.cue('denied'); return true; }
+      this.ride.leave(exit.side, exit.z);
       this.sound.once('rover_door', .8);
       return true;
     }
@@ -525,11 +595,21 @@ export class MotorPool {
     return true;
   }
 
-  /** The side with ground to stand on. */
-  #wayOut() {
+  #doorStep(side, z) {
     const { patch, chassis } = this;
-    const step = (side) => { _a.set(side * 2.35, 0, -.62).applyQuaternion(chassis.quaternion).add(chassis.position); const h = patch.height(_a.x, _a.z), near = patch.trunks.some((t) => Math.hypot(t.x - _a.x, t.z - _a.z) < t.r + .45); return Math.abs(h - _a.y) + (near ? 9 : 0) + Math.max(0, patch.water(_a.x, _a.z) - h - .8); };
-    return step(1) <= step(-1) + .5 ? 1 : -1;
+    _a.set(side * 2.35, 0, z).applyQuaternion(chassis.quaternion).add(chassis.position);
+    const { x, y, z: along } = _a, h = patch.height(x, along), water = patch.water(x, along);
+    if (patch.shipContact.occupied(x, Math.max(h, water), along, .52, 2.2)) return Infinity;
+    const near = patch.trunks.some((t) => Math.hypot(t.x - x, t.z - along) < t.r + .45);
+    return Math.abs(h - y) + (near ? 9 : 0) + Math.max(0, water - h - .8);
+  }
+
+  #wayOut() {
+    for (const z of [-.62, .7, -2.1, 2.6, -3.4, 3.6]) {
+      const right = this.#doorStep(1, z), left = this.#doorStep(-1, z);
+      if (Math.min(right, left) < Infinity) return { side: right <= left + .5 ? 1 : -1, z };
+    }
+    return null;
   }
 
   /** What the driver's own body has to know, or null when nobody sits in it. */

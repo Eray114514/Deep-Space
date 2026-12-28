@@ -227,4 +227,145 @@ for (const port of [portRoverShade, portRoverMarker, portRoverDust]) {
   const material = { uniforms: {}, userData: {} }; port(material);
   assert.ok(material.userData.wgslWorld.state.decal, `${port.name} is a decal`);
 }
+// The same exterior the walking collision uses, mounted in ship coordinates.
+{
+  globalThis.self = globalThis;
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
+  const { readFileSync } = await import('node:fs');
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+  const { MeshoptDecoder } = await import('three/examples/jsm/libs/meshopt_decoder.module.js');
+  const { Matrix4, Scene } = await import('three');
+  const { MotorPool } = await import('../src/rover/rover.js');
+  const { shipOverCar } = await import('../src/rover/ship-contact.js');
+  const { findLandingSite, findRecallSite, GEAR_GROUND_Y } = await import('../src/ship-landing.js');
+  await MeshoptDecoder.ready;
+  const bytes = readFileSync('assets/halcyon/halcyon.glb');
+  const { scene: group } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+    .parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
+  const node = (name) => group.getObjectByName(name);
+  const model = { ext: { group, hull: node('exterior'), wings: [node('wing-port'), node('wing-stbd')] }, gearT: 1 };
+  const R = 6e6, planet = { R, gravity: 9.81, fullMaxFreq: 1, height: flat, surfaceRadius: () => R,
+    localPositionToWorld: (p, out) => out.copy(p), frameOrientation: new Quaternion() };
+  const tip = { z: 19.3, y: -2.2 };
+  const ship = { planet, local: new Vector3(0, R - GEAR_GROUND_Y, 0), turn: new Quaternion(), model, view: { rampTipLocal: () => tip } };
+  const car = (x, z, yaw, speed = 0, slope = 0) => {
+    const patch = new GroundPatch();
+    patch.lay(planet, ship.local);
+    patch.height = (_, along) => (along - 21) * slope;
+    patch.gather(x, 0, z, ship);
+    const c = g(new Chassis(patch), planet.gravity);
+    c.settle(x, z, yaw);
+    c.velocity.set(0, 0, -speed).applyQuaternion(c.quaternion);
+    return c;
+  };
+  const inside = (c) => c.ground.shipContact.intersects(c.position, c.quaternion, c.wheels);
+  const side = -Math.PI / 2;
+  for (const [name, x, z, yaw, speed, power, edge] of [
+    ['port', -22, -5.5, side, 0, 1, 10], ['wing', -25, 4.7, side, 0, 1, 16],
+    ['nose', 0, -34, Math.PI, 0, 1, 23], ['ramp', 0, 32, 0, 0, 1, 22],
+    ['tail first', -22, -6, -side, 0, -1, 10], ['fast', -26, -6, side, 34, 1, 9.5],
+    ['glancing', -27, -9, -1.92, 16, 1, 10], ['coasting downhill', 0, 38, 0, 2, 0, 21],
+  ]) {
+    const c = car(x, z, yaw, speed, power ? 0 : .16);
+    const dt = speed > 30 ? .1 : 1 / 60;
+    Object.assign(c.input, { throttle: power, hand: false, boost: true });
+    let knock = 0;
+    for (let t = 0; t < (power ? 4 : 9); t += dt) {
+      c.update(dt);
+      knock = Math.max(knock, c.takeHit());
+      assert.ok(!inside(c) && c.lean < .4, name);
+    }
+    const distance = () => x ? -c.position.x : Math.sign(z) * c.position.z;
+    const stop = distance();
+    assert.ok(stop > edge && stop < edge + 4 && knock > 1, name + ' stops and sounds at the skin ' + stop);
+    if (!power) continue;
+    run(c, 1.8, { throttle: -power });
+    assert.ok(distance() > stop + 3, name + ' can back out');
+  }
+
+  const { Pilot } = await import('../src/rover/pilot.js');
+  const pilot = new Pilot(), auto = car(-27, 5, side);
+  for (let i = 0; i < 1500 && !(pilot.done && Math.abs(auto.speed) < .4); i++) {
+    pilot.steer(1 / 60, auto, auto.ground, 20, 0, 2.6);
+    auto.update(1 / 60);
+    assert.ok(!inside(auto), 'called rover goes around the ship');
+  }
+  assert.ok(pilot.done && Math.hypot(auto.position.x - 20, auto.position.z) < 3);
+  const roof = car(-14, 4.7, side), patch = roof.ground, contact = patch.shipContact;
+  assert.ok(inside(roof), 'low wing catches the roof');
+  ship.local.y += 1.8;
+  patch.gather(-14, 0, 4.7, ship);
+  assert.ok(!inside(roof), 'same wheels can pass with headroom');
+  ship.local.y -= 1.8;
+  patch.gather(-14, 0, 4.7, ship);
+  assert.ok(inside(roof), 'settling hull changes despite the tree cache');
+  assert.ok(contact.occupied(0, 0, -7.6, .2, .4), 'deployed foot');
+  model.gearT = 0;
+  patch.gather(-14, 0, 4.7, ship);
+  assert.ok(!contact.occupied(0, 0, -7.6, .2, .4), 'retracted foot');
+  model.gearT = 1;
+  assert.ok(contact.occupied(0, 0, 19.1, .2, .5), 'open ramp toe');
+  tip.y = 3; tip.z = 16;
+  patch.gather(-14, 0, 4.7, ship);
+  assert.ok(!contact.occupied(0, 0, 19.1, .2, .5), 'closed ramp');
+  const turn = car(-10.8, -6, 0), sweep = turn.ground.shipContact;
+  for (let i = 0; i < 80; i++) {
+    sweep.begin(turn);
+    turn.quaternion.multiply(new Quaternion().setFromAxisAngle(turn.up, Math.PI / 180));
+    sweep.resolve(turn, 1 / 60);
+    assert.ok(!inside(turn), 'swinging a corner round');
+  }
+  assert.ok(turn.position.x < -10.85, 'turn meets hull');
+  const old = car(0, 0, 0), last = old.position.clone();
+  old.asleep = true;
+  run(old, 7, { hand: true }, () => {
+    assert.ok(last.distanceTo(old.position) < .055 && old.velocity.length() < .4, 'old park eases out');
+    last.copy(old.position);
+  });
+  assert.ok(!inside(old) && old.asleep);
+
+  const up = new Vector3(0, 1, 0), fwd = new Vector3(0, 0, -1);
+  const horizonQuat = (u, f, out) => out.setFromRotationMatrix(new Matrix4().makeBasis(new Vector3().crossVectors(f, u).normalize(), u, f.clone().negate()));
+  const start = up.clone().multiplyScalar(R + 50);
+  for (const pick of [
+    (clearPad) => findLandingSite(planet, start, ship.turn, { horizonQuat, clearPad }),
+    (clearPad) => findRecallSite(planet, start, fwd, { horizonQuat, clearPad }),
+  ]) {
+    const booked = pick().padLocal;
+    const free = (p, q) => !shipOverCar(model, p, q, booked);
+    const next = pick(free);
+    assert.ok(free(next.padLocal, next.parkedLocalQuat) && next.padLocal.distanceTo(booked) < 50, 'chooses another pad');
+  }
+  const walk = { planet, active: true, posLocal: new Vector3(0, R + 1.7, 25), quat: new Quaternion() };
+  const pool = new MotorPool({ scene: new Scene(), walk, ship: () => ship, audio: { cue() {} } });
+  pool.sound.once = () => {};
+  pool.wash = { flow: {}, begin() {}, stop() {} };
+  pool.send(new Vector3(0, R, 0), fwd);
+  assert.equal(pool.flight.kind, 'down');
+  assert.ok(pool.clearForShip(planet, ship.local, ship.turn, model), 'hoist found room beside the ship');
+  assert.ok(!pool.clearForShip(planet, pool.target.local, ship.turn, model), 'protect reserved drop');
+  pool.flight = null; pool.where = 'ground';
+  pool.patch.lay(planet, ship.local);
+  pool.patch.gather(-10.3, 0, -5, ship);
+  pool.chassis.settle(-10.3, -5, 0);
+  pool.patch.toLocal(pool.chassis.position, pool.stand.local);
+  walk.posLocal.copy(pool.stand.local).add(new Vector3(2.35, 1.7, -.62));
+  assert.equal(pool.door(), 0, 'cannot board through the hull');
+  walk.posLocal.x -= 4.7;
+  assert.equal(pool.door(), -1);
+  pool.ride.stage = 'drive';
+  pool.use();
+  assert.equal(pool.ride.side, -1, 'leave at the free door');
+  pool.ride.stage = null;
+  pool.fetch(true);
+  assert.equal(pool.errand, 'clear', 'the lines must not lift a machine through the wing');
+  assert.equal(pool.flight, null);
+  assert.ok(!shipOverCar(model, ship.local, ship.turn, pool.goal), 'room to lift after rolling out');
+  pool.farewell();
+  assert.equal(pool.flight.kind, 'up');
+  assert.equal(pool.flight.again, false);
+  log('ship contact', 'hull, wings, gear, ramp, recovery, pads and doors');
+}
+
+
 console.log('rover: ok, wheel', RADIUS);

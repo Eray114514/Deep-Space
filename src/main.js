@@ -2497,8 +2497,8 @@ if (qs.get('rover') !== '0') {
   motorPool = new MotorPool({
     scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees,
     grass: surfaceInteraction, tracks: groundTracks,
-    ship: () => (ship.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby && !recallInFlight && ship.parkAmt > 0.98
-      ? { planet: ship.parkedPlanet, local: ship.parkedLocal, turn: ship.parkedLocalQuat } : null),
+    ship: () => (ship.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby && (recallInFlight || state === 'landing' || ship.parkAmt > 0.98)
+      ? { planet: ship.parkedPlanet, local: ship.parkedLocal, turn: ship.parkedLocalQuat, model: ship, view: shipView } : null),
     cut: () => nodePipeline.invalidateTemporalHistory('rover-view-cut'),
   });
 }
@@ -4346,6 +4346,10 @@ function resolveParkedShipCollision(controller, previousPosition) {
 
 // Set the ship down on flat, dry tripod-conforming ground ~22 m from where the
 // player spawns (used by NMS.land deterministic surface fixtures).
+function shipPadFree(planet, local, turn) {
+  return !motorPool || motorPool.clearForShip(planet, local, turn, ship);
+}
+
 function parkShipNear(planet, landDir) {
   const up = landDir.clone();
   const e1 = new THREE.Vector3();
@@ -4365,7 +4369,7 @@ function parkShipNear(planet, landDir) {
       const candidateForward = cand.clone().sub(up).projectOnPlane(cand).normalize();
       if (candidateForward.lengthSq() < 1e-4) candidateForward.copy(e1);
       const evalRes = evaluateTripodPad(planet, cand, candidateForward, { horizonQuat });
-      if (!evalRes) continue;
+      if (!evalRes || !shipPadFree(planet, evalRes.padLocal, evalRes.parkedLocalQuat)) continue;
       const candH = evalRes.padLocal.length() - planet.R;
       const playerDistance = Math.hypot(rad, candH - landH);
       if (playerDistance > BOARD_DISTANCE - 3) continue;
@@ -4390,6 +4394,7 @@ function parkShipNear(planet, landDir) {
         const candidateForward = cand.clone().sub(up).projectOnPlane(cand).normalize();
         if (candidateForward.lengthSq() < 1e-4) candidateForward.copy(e1);
         bestEval = evaluateFloatPad(planet, cand, candidateForward, { horizonQuat });
+        if (bestEval && !shipPadFree(planet, bestEval.padLocal, bestEval.parkedLocalQuat)) bestEval = null;
       }
       if (bestEval) break;
     }
@@ -4403,7 +4408,9 @@ function parkShipNear(planet, landDir) {
       horizonQuat,
       allowSubmerged: true,
       forceFallback: true,
+      clearPad: (local, turn) => shipPadFree(planet, local, turn),
     });
+    if (!bestEval.landable) return;
   }
   ship.orbitalStandby = false;
   ship.hoverMode = null;
@@ -4509,7 +4516,7 @@ function evaluateFlightLanding(planet, find = findLandingSite) {
     velocity: planet.worldOffsetToLocal(nav.vel, _v3),
     floatPad: hasFloatableSea(planet)
       ? (dir, fwd) => evaluateFloatPad(planet, dir, fwd, { horizonQuat }) : null,
-    clearPad: local => rockField.clearPad(planet, local),
+    clearPad: (local, turn) => rockField.clearPad(planet, local) && shipPadFree(planet, local, turn),
   });
 }
 
@@ -4934,6 +4941,7 @@ function recallShip() {
     horizonQuat,
     trees,
     rampTipAt: (t) => shipView.rampTipAt(t),
+    clearPad: (local, turn) => shipPadFree(planet, local, turn),
     floatPad: walkCtl.swimming && hasFloatableSea(planet)
       ? (dir, fwd) => evaluateFloatPad(planet, dir, fwd, { horizonQuat }) : null,
   });

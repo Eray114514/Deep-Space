@@ -487,6 +487,15 @@ function gatherSolids(shape, ship, shipView, qx, qz, queryRad, { rampOpen, onOpe
   return count;
 }
 
+// A vehicle queries the two large grids directly. Give it the same gear and
+// ramp, including the last bit of the toe a walker steps through to board.
+export function shipAttachments(shape, ship, rampTip, out) {
+  const count = gatherSolids({ gear: shape.gear, wings: [], fallbackBoxes: shape.hullGrid ? [] : shape.fallbackBoxes },
+    ship, null, 0, 0, 32, { rampOpen: false, onOpenRamp: false, rampTip });
+  for (let i = 0; i < count; i++) Object.assign(out[i] ??= {}, _activeSolids[i]);
+  out.length = count;
+}
+
 // Compute distance & push vector from circle (px, pz, radius) to solid box `s`.
 // Writes { overlap, pen, nx, nz, embedded } into `out`.
 const _hit = { overlap: false, pen: 0, nx: 0, nz: 0, embedded: false };
