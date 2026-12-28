@@ -86,6 +86,25 @@ for (const args of runs) {
   assert.ok(trip.acceleration < (args[4] ? 70.01 : 12.01), args[0]);
   if (args[3] > 0) assert.ok(trip.travelled > 30000);
 }
+// A fresh low-level route must not query an entire minute of terrain on
+// the very first frame. Subsequent samples should reach the full horizon.
+{
+  const pilot = new Autopilot(), helm = pose(2000, 130);
+  let queries = 0, range = 0;
+  const env = { body: world(), altitude: 2000, ground: d => {
+    queries++;
+    range = Math.max(range, -R * Math.atan2(d.z, d.y));
+    return R;
+  } };
+  pilot.engage(helm, env);
+  for (let frame = 0; frame < 120; frame++) {
+    queries = 0;
+    pilot.update(helm, env, 1 / 60);
+    assert.ok(queries <= 2);
+  }
+  assert.ok(range >= 130 * 45);
+}
+
 const reference = fly('reference', hills, 300, 80, 0, 120, 60);
 for (const fps of [20, 144, 0]) {
   const other = fly('cadence ' + fps, hills, 300, 80, 0, 120, fps);

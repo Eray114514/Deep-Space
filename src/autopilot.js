@@ -85,6 +85,13 @@ class Profile {
     while (samples.length && samples[0].at < start - spacing - 15) samples.shift();
     this.next = Math.max(this.next, start - spacing);
     while (this.next <= end + spacing) {
+      // Fill the distant part over successive ticks. Never defer a sample
+      // needed for emergency braking when taking over at high speed.
+      if (pilot.samplesLeft <= 0 && this.next - pilot.travel > pilot.immediate) {
+        pilot.scanTime = 0;
+        break;
+      }
+      pilot.samplesLeft--;
       const angle = (this.next - pilot.travel) / radius;
       probe.copy(pilot.up).multiplyScalar(Math.cos(angle)).addScaledVector(pilot.forward, Math.sin(angle));
       const surface = ground(probe);
@@ -249,6 +256,8 @@ export class Autopilot {
       this.limit = this.safe = Infinity;
       this.brake = 0;
       const horizon = Math.max(1800, along * 45, along * along / 16 + along * 2);
+      this.samplesLeft = Math.max(2, Math.ceil(dt * 95));
+      this.immediate = along > 300 ? along * along / 100 + along * 2 : 0;
       for (const profile of this.profiles) profile.scan(this, env.ground, horizon, radius, along, radial > 12);
     }
 
