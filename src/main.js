@@ -1496,9 +1496,9 @@ let farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
 // (threads grow the trees of the first planet while the rest is being set up)
 const homeTrees = !universe.system.planets[0] || universe.system.planets[0].isGasGiant ? null : raiseTrees(universe.system.planets[0]);
 // scanned stones, boulders and crags (?rocks=0 leaves the ground bare)
-let rockField = new RockField({ reach: QUALITY_PROFILE.rockReach, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
+let rockField = new RockField({ reach: QUALITY_PROFILE.rockReach, growth: QUALITY_PROFILE.closeGrowth, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
 // scanned ferns, flowers and tussocks (?plants=0 leaves the ground to the grass)
-let plantField = new PlantField({ reach: QUALITY_LOW ? 0.6 : 1, streamBudgetMs: QUALITY_LOW ? 0.5 : 0.9 });
+let plantField = new PlantField({ reach: QUALITY_LOW ? 0.6 : 1, growth: QUALITY_PROFILE.closeGrowth, streamBudgetMs: QUALITY_LOW ? 0.5 : 0.9 });
 const skyDome = new SkyDome(scene);
 const weatherEffects = new WeatherEffects(scene);
 const underwaterEffects = new UnderwaterSystem();

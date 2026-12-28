@@ -378,8 +378,8 @@ export function buildRockCell(p, roles, tier, cell, exclusions, ground) {
     const slopeX = -_across.x / _across.y, slopeZ = -_across.z / _across.y;
     rock.bed = packGround((_run.y - slopeX * _run.x - slopeZ * _run.z) / (asset.about.size[1] * tall), slopeX, slopeZ);
     const snow = living ? p.snowWeightAt(_up, h) : 0;
-    // (neither moss nor dust stays on what the floods go over)
-    rock.cover = packCover(snow, washed ? 0 : damp * (.55 + .9 * unit(laneSeed, 19)), washed ? 0 : dust * (asset.flat && !asset.wood && biome !== 'sand' ? 1.7 : 1) * (.6 + .8 * unit(laneSeed, 21)) * (1 - snow));
+    // (neither moss nor dust stays on what the floods go over; and rotten wood holds water: it is overgrown first)
+    rock.cover = packCover(snow, washed ? 0 : damp * (.55 + .9 * unit(laneSeed, 19)) * (asset.wood ? 1.6 : 1), washed ? 0 : dust * (asset.flat && !asset.wood && biome !== 'sand' ? 1.7 : 1) * (.6 + .8 * unit(laneSeed, 21)) * (1 - snow));
     if (impact) rock.shade *= 1 + .52 * impact.ejecta - .32 * impact.floor;
     if (!ghost) rocks.push(rock);
     return rock;

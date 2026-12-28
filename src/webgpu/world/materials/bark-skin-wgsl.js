@@ -22,6 +22,7 @@ import { BARKS } from '../../../vegetation/bark-catalog.js';
 const GROWN = BARKS.findIndex((bark) => bark.grown);
 export const BARK_SKIN = { from: 46, to: 82 };      // metres from the eye over which it goes
 const CUBE = 64, CELLS = 8, SLOPE = 2.2;
+export { CUBE as SKIN_CUBE, SLOPE as SKIN_SLOPE };
 
 let cube = null;
 export function skinCube() {
@@ -43,6 +44,32 @@ export function skinCube() {
   cube.wrapS = cube.wrapT = cube.wrapR = THREE.RepeatWrapping; cube.minFilter = cube.magFilter = THREE.LinearFilter; cube.needsUpdate = true;
   return cube;
 }
+
+// Where there is moss on bark, and how deep it lies. Asked twice: by the bark, for its
+// colour, and by the shoots that stand on it near by (../moss-shoots-wgsl.js).
+export const BARK_MOSS_WGSL = /* wgsl */`
+// The noise is woven on a grid that stands as the stem stands. Asked for in line with it, what
+// is cut out of the noise has the grid's corners; so each size of it is asked for at a slant of its own.
+const SLANT = mat3x3f(0.36, 0.48, -0.80, -0.80, 0.60, 0.0, 0.48, 0.64, 0.60);
+const ASLANT = mat3x3f(0.6442, -0.4256, 0.6355, 0.2933, 0.9048, 0.3087, -0.7064, -0.0125, 0.7077);
+fn barkOwn(seed: f32) -> vec3f { return vec3f(seed * 311.0, seed * 71.0, seed * 173.0); }
+// aside: how far it is turned from the sun of noon; film: of the rain
+fn mossDamp(aside: f32, film: f32, broad: f32) -> f32 { return clamp(0.47 + 0.38 * aside + 0.21 * film + 0.22 * (broad - 0.5), 0.0, 1.0); }
+// the backs of the roots, and whatever else about the foot lies open to the rain and holds it
+fn mossShelf(facing: f32, above: f32) -> f32 { return smoothstep(0.22, 0.74, facing) * (1.0 - smoothstep(1.3, 4.2, above)); }
+// x how much of it is moss, y how deep it lies
+fn barkMoss(cushion: f32, bays: f32, frill: f32, tuft: f32, lobes: f32, ridge: f32, above: f32, damp: f32, wet: f32, shelf: f32) -> vec2f {
+  let climb = wet * (damp * (1.0 - smoothstep(0.25, 1.1 + 5.2 * wet * damp, above)) + 0.42 * shelf);
+  let over = 0.40 * cushion + 0.15 * bays + 0.12 * frill + 0.11 * tuft + 0.20 * (1.0 - ridge) + 0.12 * lobes - 0.80 + 0.62 * climb;
+  return vec2f(smoothstep(0.0, 0.13, over), max(over, 0.0));
+}
+// The same of a place, metres in the tree's own space. z and w are noises of a hand and of a stride there
+fn barkMossHere(p: vec3f, seed: f32, above: f32, damp: f32, wet: f32, shelf: f32) -> vec4f {
+  let q = p + barkOwn(seed); let bays = skinNoise(ASLANT * q * 13.0 + 47.0); let frill = skinNoise(SLANT * q * 31.0 + 83.0);
+  let found = barkMoss(skinNoise(ASLANT * (q + 0.030 * bays.xyz + 0.010 * frill.xyz) * 5.6 + 3.0).w, bays.w, frill.w, skinNoise(ASLANT * q * 36.0 + 7.0).w, skinNoise(SLANT * q * 5.3 + 61.0).w, 0.5, above, damp, wet, shelf);
+  return vec4f(found, bays.w, skinNoise(ASLANT * q * 1.9 + 17.0).w);
+}
+`;
 
 export const BARK_SKIN_WGSL = /* wgsl */`
 fn skinBits(c: vec3i) -> u32 {
@@ -88,22 +115,18 @@ fn skinTufts(p: vec3f) -> f32 {
   return 1.0 - smoothstep(0.0, 0.85, sqrt(near));
 }
 
-// The noise is woven on a grid that stands as the stem stands. Asked for in line with it, what
-// is cut out of the noise has the grid's corners; so each size of it is asked for at a slant of its own.
-const SLANT = mat3x3f(0.36, 0.48, -0.80, -0.80, 0.60, 0.0, 0.48, 0.64, 0.60);
-const ASLANT = mat3x3f(0.6442, -0.4256, 0.6355, 0.2933, 0.9048, 0.3087, -0.7064, -0.0125, 0.7077);
-
+${BARK_MOSS_WGSL}
 struct BarkSkin { albedo: vec3f, rough: f32, slope: vec3f, shade: f32 }
 // p metres in the tree's own space; bark the scan's colour here, already of this tree;
 // ridge 0 in a crack of it, 1 on a ridge; above metres above the ground; damp 0 to 1;
-// px the metres of bark a pixel covers.
-fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32, px: f32, near: f32) -> BarkSkin {
+// shelf how far it lies open to the rain; px the metres of bark a pixel covers; beset how thick the
+// shoots of the moss themselves stand there.
+fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32, shelf: f32, px: f32, near: f32, beset: f32) -> BarkSkin {
   let layer = i32(U.uBark.x + 0.5);
   let plain = layer == 2 || layer >= ${GROWN};      // smooth: beech, and the giants of the rainforest
   let ringed = layer == 3 || layer == 5;
   let drawn = layer >= ${GROWN};                    // has its wrinkles and its splits already
-  let own = vec3f(seed * 311.0, seed * 71.0, seed * 173.0);
-  let q = p + own;
+  let q = p + barkOwn(seed);
   let wet = U.uTreeMoss.a;
   var out = BarkSkin(bark, 0.0, vec3f(0.0), 1.0);
 
@@ -163,9 +186,7 @@ fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32,
   // moss: cushions that have a thickness, up from the foot and up the side that stays damp
   let cushion = skinNoise(ASLANT * (q + 0.030 * bays.xyz + 0.010 * frill.xyz) * 5.6 + 3.0);
   let tuft = skinWave(ASLANT * q * 36.0 + 7.0, 36.0, px);
-  let climb = wet * damp * (1.0 - smoothstep(0.25, 1.1 + 5.2 * wet * damp, above));
-  let thick = 0.40 * cushion.w + 0.15 * bays.w + 0.12 * frill.w + 0.11 * tuft.w + 0.20 * (1.0 - ridge) + 0.12 * lobes.w;
-  let moss = smoothstep(0.0, 0.13, thick - 0.80 + 0.62 * climb);
+  let found = barkMoss(cushion.w, bays.w, frill.w, tuft.w, lobes.w, ridge, above, damp, wet, shelf); let moss = found.x;
   if (moss > 0.0) {
     // (tufts a finger wide, and the leaves on them, each turned out of the last one's grain)
     let fine = 1.0 - smoothstep(0.0012, 0.0045, px); var hair = 0.5;
@@ -175,12 +196,13 @@ fn barkSkin(p: vec3f, bark: vec3f, ridge: f32, above: f32, seed: f32, damp: f32,
       let bent = turned + 0.0046 * limb.xyz + 0.0011 * leaf.xyz;
       hair = mix(0.5, saturate(0.50 * skinTufts(bent * mix(64.0, 104.0, step(0.5, cushion.w))) + 0.34 * leaf.w + 0.34 * limb.w - 0.07), fine);
     }
-    let deep = saturate((thick - 0.80 + 0.62 * climb) * 3.0);
+    let deep = saturate(found.y * 3.0);
     let own_ = dot(U.uTreeMoss.rgb, vec3f(0.2126, 0.7152, 0.0722));
     let olive = mix(U.uTreeMoss.rgb, own_ * vec3f(0.92, 1.08, 0.38), 0.6);
     let tip = saturate(0.50 * tuft.w + 0.80 * hair - 0.18 + 0.25 * deep);
     let green = olive * mix(vec3f(0.34, 0.33, 0.31), vec3f(1.12, 1.12, 0.86), tip) * (0.72 + 0.56 * cushion.w);
-    albedo = mix(albedo, green, moss * 0.94);
+    // (between the shoots one looks down into last year's, brown and in the dark)
+    albedo = mix(albedo, green * mix(vec3f(1.0), vec3f(0.50, 0.42, 0.40), beset), moss * 0.94);
     out.slope = mix(out.slope, transpose(ASLANT) * (cushion.xyz * 5.6 * 0.034 + tuft.xyz * 36.0 * 0.0045), moss);
     out.shade *= mix(1.0, 0.70 + 0.5 * hair, moss);
   }

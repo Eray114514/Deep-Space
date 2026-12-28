@@ -14,6 +14,7 @@ import { worldMaterialPort } from '../../registry.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { TANGENT_FRAME_WGSL } from '../standard-wgsl.js';
 import { lightIsolation } from '../../../vegetation/woodland-view.js';
+import { mossShown } from '../../../vegetation/moss-beds.js';
 import { rockCountry, GRAIN_LAYER, SILT_LAYER, SNOW_LAYER, MOSS_LAYER } from '../../../rock-cover.js';
 import { FAR_TINT_WGSL } from '../../../rock-lanes.js';
 import { FURTHEST, HAND, LOST } from '../../../rock-reach.js';
@@ -29,7 +30,7 @@ const LAYOUT = [
   ['uSnowMean', 'vec3f'], ['uMossMean', 'vec3f'],
   ['normalScale', 'vec2f'], ['uvScale', 'vec2f'],
   ['uSpan', 'vec2f'], ['uHandBlocks', 'f32'], ['uLost', 'f32'],
-  ['uHand', 'vec4f'], ['uNow', 'f32'], ['uDust', 'f32'], ['uLife', 'f32'],
+  ['uHand', 'vec4f'], ['uNow', 'f32'], ['uDust', 'f32'], ['uLife', 'f32'], ['uMossShown', 'f32'],
 ];
 const TEXTURES = [
   { binding: 1, uniform: 'map', sampler: { binding: 2 } },
@@ -39,6 +40,36 @@ const TEXTURES = [
   { binding: 9, uniform: 'uNearDetail', kind: 'array', sampler: { binding: 10 } },
   { binding: 11, uniform: 'uFeet' },
 ];
+
+// Where there is moss on a stone. Asked twice: by the stone, for its colour, and by
+// the shoots that stand on it near by (../moss-shoots-wgsl.js).
+const STONE_NOISE_WGSL = /* wgsl */`
+fn hash31(p: vec3f) -> f32 {
+  var q = fract(p * vec3f(0.1031, 0.1030, 0.0973));
+  q += dot(q, q.yxz + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+fn stoneNoise(p: vec3f) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash31(i), hash31(i + vec3f(1, 0, 0)), u.x), mix(hash31(i + vec3f(0, 1, 0)), hash31(i + vec3f(1, 1, 0)), u.x), u.y),
+    mix(mix(hash31(i + vec3f(0, 0, 1)), hash31(i + vec3f(1, 0, 1)), u.x), mix(hash31(i + vec3f(0, 1, 1)), hash31(i + vec3f(1, 1, 1)), u.x), u.y), u.z);
+}
+fn stonePatches(metres: vec3f, soil: vec3f, fine: f32) -> f32 { return mix(stoneNoise(metres * 1.35 + soil * 37.0), stoneNoise(metres * 5.3 + 11.7), 0.4 * fine) - 0.5; }
+// moss: how much of it the place gives a stone; facing: how far it lies open to the rain; bedded: how near the soil
+fn stoneMoss(moss: f32, facing: f32, bedded: f32, hollow: f32, patchy: f32) -> f32 {
+  return moss * smoothstep(0.98 - 0.72 * moss, 1.26 - 0.66 * moss, facing * 0.72 + 0.28 * bedded + hollow * 0.34 + patchy * 0.78 + 0.16);
+}
+fn stoneTide(tall: f32) -> f32 { return clamp(tall * 0.16, min(0.05, tall * 0.25), 0.55); }
+`;
+export const STONE_MOSS_WGSL = STONE_NOISE_WGSL + /* wgsl */`
+// Of a place, metres in the stone's own frame: x how much of it is moss, y how deep it lies, z and w noises of a hand and of a stride
+fn stoneMossHere(metres: vec3f, soil: vec3f, tall: f32, facing: f32, above: f32, moss: f32) -> vec4f {
+  let patchy = stonePatches(metres, soil, 1.0); let green = stoneMoss(moss, facing, 1.0 - smoothstep(0.0, stoneTide(tall) * 3.0, above), 0.0, patchy);
+  return vec4f(green, 0.36 * green * (0.5 + patchy), stoneNoise(metres * 13.0 + 3.0), stoneNoise(metres * 1.9 + 71.0));
+}
+`;
 
 export const rockWGSL = (vertexColors) => THREE_LIGHTING_WGSL + /* wgsl */`
 struct RockUniforms {
@@ -248,19 +279,7 @@ ${(() => {
 }`;
   })()}
 
-fn hash31(p: vec3f) -> f32 {
-  var q = fract(p * vec3f(0.1031, 0.1030, 0.0973));
-  q += dot(q, q.yxz + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
-fn stoneNoise(p: vec3f) -> f32 {
-  let i = floor(p);
-  let f = fract(p);
-  let u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(hash31(i), hash31(i + vec3f(1, 0, 0)), u.x), mix(hash31(i + vec3f(0, 1, 0)), hash31(i + vec3f(1, 1, 0)), u.x), u.y),
-    mix(mix(hash31(i + vec3f(0, 0, 1)), hash31(i + vec3f(1, 0, 1)), u.x), mix(hash31(i + vec3f(0, 1, 1)), hash31(i + vec3f(1, 1, 1)), u.x), u.y), u.z);
-}
-
+${STONE_NOISE_WGSL}
 // One of the ground's scans laid on the stone from its two most open sides.
 struct Lay {
   colour: vec3f,
@@ -349,6 +368,10 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
     scan = mix(U.uMean * tone * (1.0 + hue * 0.30 / (1.0 + 5.0 * length(hue))), scan, U.uLife * (1.0 - U.uCliff));
   }
   var albedo = U.diffuse * in.vColor.rgb * U.uMean * pow(max(scan / U.uMean, vec3f(0.01)), vec3f(0.78));
+  // Moss was dry when it was photographed, the yellow of straw. It has the green of what grows here, as light as it was.
+  let pale = sqrt(max(scan, vec3f(0.0))); let mossy = smoothstep(0.035, 0.12, (pale.g - 0.5 * (pale.r + pale.b)) / max(0.12, pale.r + pale.g + pale.b)) * (1.0 - U.uCliff);
+  let shoots = U.uMossShown * (1.0 - smoothstep(0.8, 4.0, viewDist)); let luma = vec3f(0.2126, 0.7152, 0.0722);
+  albedo = mix(albedo, U.uMoss * (dot(albedo, luma) / dot(U.uMoss, luma)), 0.7 * mossy) * mix(vec3f(1.0), vec3f(0.62, 0.56, 0.54), shoots * mossy);
   var rough = U.roughness * textureSample(roughnessMap, roughnessMapSampler, in.vUv).g;
   let smoothNormal = normalize(in.vNormal);
   let frameOf = getTangentFrame(-in.vViewPosition, smoothNormal, in.vUv);
@@ -400,8 +423,7 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
   var up = in.vAxisY;
   if (lights.numHemisphereLights > 0u) { up = lights.hemisphereLights[0].direction; }
   let flatness = dot(normalize(mix(smoothNormal, normal, 0.55)), up);
-  let broad = stoneNoise(in.vMetres * 1.35 + in.vSoil.rgb * 37.0);
-  let patchy = mix(broad, stoneNoise(in.vMetres * 5.3 + 11.7), 0.4 * (1.0 - smoothstep(20.0, 60.0, viewDist))) - 0.5;
+  let patchy = stonePatches(in.vMetres, in.vSoil.rgb, 1.0 - smoothstep(20.0, 60.0, viewDist));
   let hollow = 0.5 - stand;
   // the soil it is bedded in: a ragged tide mark, and what rain has splashed up
   // (a face has rock behind it, not soil: only its ledges hold any)
@@ -429,8 +451,7 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
   let shelf = smoothstep(1.02 - 0.42 * dust, 1.14 - 0.24 * dust, flatness + hollow * 0.46 + patchy * 0.34);
   let earth = saturate(max(bedded * 0.92, shelf * min(1.0, dust * 1.7))) * (1.0 - blown);
   let moss = in.vCover.y * (1.0 - snow) * U.uLife;
-  let green = moss * smoothstep(0.98 - 0.72 * moss, 1.26 - 0.66 * moss,
-    flatness * 0.72 + 0.28 * (1.0 - smoothstep(0.0, tide * 3.0, above)) + hollow * 0.34 + patchy * 0.78 + 0.16);
+  let green = stoneMoss(moss, flatness, 1.0 - smoothstep(0.0, tide * 3.0, above), hollow, patchy);
   let line = mix(1.06, 0.58, sqrt(snow));
   let drifted = max(lying, packed); gSnowy = drifted;
   let white = max(drifted, smoothstep(0.0, 0.12, snow) * saturate(max(
@@ -455,7 +476,8 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
       coverRough = mix(0.93, c.rough, coverK);
     }
     albedo = mix(albedo, in.vSoil.rgb * ratio * 0.86, earth);
-    albedo = mix(albedo, U.uMoss * ratio, green);
+    // (between the shoots that stand there near by one looks down into last year's, brown and in the dark)
+    albedo = mix(albedo, U.uMoss * ratio * mix(vec3f(1.0), vec3f(0.54, 0.46, 0.44), shoots), min(1.0, green * (1.0 + 0.6 * shoots)));
     // (what was blown there is of the snow that lies about it, as the ground draws that)
     let drift = max(in.vSoil.rgb, mix(in.vSoil.rgb, vec3f(0.60, 0.62, 0.64), 0.42));
     albedo = mix(albedo, mix(U.uSnow, drift, drifted / max(white, 0.001)) * mix(vec3f(1.0), ratio, 0.6), white);
@@ -536,7 +558,9 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
     }
   }
   RE_Indirect(irradiance, vec3f(0.0), vec3f(0.0), geometryPosition, normal, view, normal, material, 1.0, &reflectedLight);
-  reflectedLight.indirectSpecular *= gloss;
+  // (a sward is all tips and holes: nothing of the sky lies on it)
+  let felt = 1.0 - 0.85 * max(green, mossy) * (1.0 - snow); reflectedLight.directSpecular *= felt;
+  reflectedLight.indirectSpecular *= gloss * felt;
   ${lightIsolation}
   var outgoing = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse
     + reflectedLight.directSpecular + reflectedLight.indirectSpecular;
@@ -576,7 +600,7 @@ export const portRockMaterial = worldMaterialPort(function (material, { height =
     instanceColorVertex: 'vsInstancedColor',
     layout: LAYOUT,
     uniforms: {
-      ...rockCountry,
+      ...rockCountry, uMossShown: mossShown,
       diffuse: value(() => material.color),
       roughness: value(() => material.roughness),
       normalScale: value(() => material.normalScale),

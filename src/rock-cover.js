@@ -53,8 +53,8 @@ export function setRockCountry(planet) {
   const { pal, floraPal } = planet;
   rockCountry.uSnow.value.copy(pal?.snow ?? _mean.setRGB(0.74, 0.79, 0.85));
   rockCountry.uLife.value = LIFELESS.has(planet.type) ? 0 : 1;
-  // moss is the plants' own green, dark and more than a little brown
-  if (floraPal?.canopy) rockCountry.uMoss.value.copy(floraPal.canopy).lerp(_mean.setRGB(0.064, 0.068, 0.022), earthlike(planet) ? 0.85 : 0.2);
+  // moss is the plants' own green, dark and a little olive
+  if (floraPal?.canopy) rockCountry.uMoss.value.copy(floraPal.canopy).lerp(_mean.setRGB(0.052, 0.069, 0.020), earthlike(planet) ? 0.85 : 0.2);
 }
 
 /** The mean colour of the scan that covers each kind of ground of this planet, or null while there is none. */

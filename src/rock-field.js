@@ -34,6 +34,7 @@ import { farForm, FarStones } from './rock-distance.js';
 import { paintCell, stoneTint, WASHED } from './rock-paint.js';
 import { BOULDERS, EJECTA, farRings, handAt, LOST, SEEN, SEEN_FLAT, sightOf, splitAt, TIERS } from './rock-reach.js';
 import { direction } from './vegetation/cell-grid.js';
+import { mossPicture } from './vegetation/moss-beds.js';
 import { clearShore, shoreForms, spreadShore, woodAbout } from './vegetation/shore-field.js';
 
 // Which rocks a kind of world has. A world's rocks are of one country: grey
@@ -224,7 +225,10 @@ function loadRock(lib, id) {
       webgpuPort('rock')?.(material, { mean: about.mean, ...finish(role, about.size) });
       const geometries = levels.map((mesh) => mesh.geometry);
       if (role !== 'wall' && role !== 'scatter' && !WOOD.has(role)) geometries.push(farForm(geometries.pop()));
-      return { about, material, dryColor: material.color.clone(), dryRoughness: material.roughness, geometries };
+      // (before the page's own copy of it goes: moss-beds.js)
+      const moss = mossPicture(material.map?.image);
+      const scan = { about, material, dryColor: material.color.clone(), dryRoughness: material.roughness, geometries, moss: null };
+      return moss.then((picture) => Object.assign(scan, { moss: picture }), () => scan);
     }).catch(() => {
       lib.loaded.delete(id);
       return null;
@@ -234,11 +238,13 @@ function loadRock(lib, id) {
 }
 
 // The stones of a river's bars, which the graphics card lays (webgpu/world/shingle-stones.js).
-let shingle = null;
+let shingle = null, moss = null;
+const askMoss = () => { moss = {}; import('./webgpu/world/moss-shoots.js').then((module) => { moss = module; }, (error) => console.warn('moss:', error)); };
 const askShingle = () => { shingle = {}; import('./webgpu/world/shingle-stones.js').then((module) => { shingle = module; }, (error) => console.warn('shingle:', error)); };
 
 export class RockField {
-  constructor({ reach = 1, streamBudgetMs = 1 } = {}) {
+  constructor({ reach = 1, streamBudgetMs = 1, growth = 1 } = {}) {
+    this.growth = growth;        // how much moss there is on what is near
     this.reuseCells = true;
     this.reach = reach;
     this.streamBudgetMs = streamBudgetMs;
@@ -685,6 +691,15 @@ export class RockField {
     this.shingle?.update(camLocal, alt);
   }
 
+  // The shoots of the moss on these stones and on the feet of the trees (webgpu/world/moss-shoots.js).
+  layMoss(planet, camLocal, alt) {
+    if (this.moss && this.moss.planet !== planet) { this.moss.dispose(); this.moss = null; }
+    if (!planet || alt > 60) { this.moss?.hide(); return; }
+    if (!moss && webgpuPort('world-renderer')) askMoss();
+    if (!this.moss && moss?.MossShoots?.suits(planet)) this.moss = new moss.MossShoots(planet, this.growth);
+    this.moss?.update(camLocal, alt, this.close);
+  }
+
   update(planet, camLocal, alt, budgetMs = this.streamBudgetMs) {
     this.layShingle(planet, camLocal, alt);
     const wanted = planet && alt < SHOW_BELOW ? planet : null;
@@ -761,6 +776,7 @@ export class RockField {
       this.assign(camLocal, alt);
     }
     this.heaps.update(planet, camLocal, this.footed);
+    this.layMoss(planet, camLocal, alt);
   }
 
   // A far stone goes when the walker's own has come in at its place, and not

@@ -309,6 +309,8 @@ export function resolveQualityProfile(settings, gpuName = '', display = {}) {
     grassRadius: reach.grassRadius, grassDensity: grass.grassDensity, treeDensity: trees.treeDensity,
     terrainScreenError: group('terrain').terrainScreenError,
     rockReach: { performance: 0.65, balanced: 1, high: 1.1, ultra: 1.2 }[group('rocks').id],
+    // how much of what grows on trees and stones is there to be met at arm's length: moss, ferns on the bark
+    closeGrowth: { performance: 0, balanced: 0.45, high: 0.75, ultra: 1 }[group('shrubs').id],
     cloudQuality: clouds.id, liteClouds: clouds.liteClouds,
     sunCascades, shadowMap: shadows.shadowMap, shadowDistance: range.shadowDistance,
     indirectLight: Object.freeze({ stride, taps: gi.taps, traceSteps: ssr.traceSteps }),

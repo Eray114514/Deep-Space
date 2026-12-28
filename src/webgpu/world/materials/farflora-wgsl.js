@@ -89,6 +89,7 @@ export const FARFLORA_LAYOUT = [
   // the ground a wood stands in, and the moss on the feet of its trees (a = how much)
   ['uTreeFloor', 'vec3f'],
   ['uTreeMoss', 'vec4f'],
+  ['uMossShown', 'f32'],
   // where this level begins and ends (metres, for the reference tree) and the lens over the reference height (tree-lod.js)
   ['uTreeLod', 'vec4f'],
   // the pictures of a species' trees (treeImpostors in tree-impostor.js)
@@ -120,7 +121,7 @@ const PATCH_UNIFORM_KEYS = [
   'uCamL', 'uAltK', 'uTreeTime', 'uRevealTime',
   'uTreeWind', 'uTreeWindAxis', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
-  'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod',
+  'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uMossShown', 'uTreeLod',
   'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uTreeFoot', 'uTreeCane', 'uStandTone', 'uTreeOrigin',
 ];
 
@@ -1764,10 +1765,10 @@ ${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
         let damp = smoothstep(0.3, 0.62, 0.62 * barkNoise(barkUv * 1.9 + in.vTreeSeed * 13.0) + 0.38 * clods);
         albedo = soil * in.vColor.rgb * mix(vec3f(1.0), colour.rgb / crumbs, 0.3)
           * pow(crumbs / ${EARTH_SCAN.luma}, 1.6) * mix(1.02, 0.4, damp) * (0.55 + 0.75 * clods);
-        // its rim and its upper side are what grew there: black humus, and moss and turf over it
+        // its rim and its upper side are what grew there: black humus, and moss and turf over it (olive, as barkSkin has it)
         let turf = (1.0 - smoothstep(0.84, 0.98, in.vColor.r / max(in.vColor.g, 1e-4))) * step(in.vColor.b, in.vColor.g);
         let crumb = barkNoise(barkUv * 31.0);
-        albedo = mix(albedo, mix(soil * 0.4, U.uTreeMoss.rgb * 0.6, smoothstep(0.5, 0.72, 0.6 * clods + 0.4 * crumb)) * (0.35 + in.vColor.g) * (0.4 + crumb)
+        albedo = mix(albedo, mix(soil * 0.4, mix(vec3f(0.92, 1.08, 0.38) * dot(U.uTreeMoss.rgb, lumaW), U.uTreeMoss.rgb, 0.4) * 0.6, smoothstep(0.5, 0.72, 0.6 * clods + 0.4 * crumb)) * (0.35 + in.vColor.g) * (0.4 + crumb)
           * mix(1.0, crumbs / ${EARTH_SCAN.luma}, 0.8), turf);
         wet = damp * (1.0 - turf);
       } else {
@@ -1807,7 +1808,8 @@ ${tier.name === 'near' ? '      if (U.uTreeFoot > 0.0) { broad = skinNoise(in.vB
       albedo = mix(albedo,albedo*vec3f(1.11,1.23,.84)+vec3f(.047,.054,.023)*grain.a,colonies*.74);
 ${tier.name === 'near' ? `      if (skinNear > 0.0) {
         let step = max(length(posX), length(posY));
-        let skin = barkSkin(in.vBole.xyz, albedo, saturate(1.0 - (BARK_SPAN[layer].x - colour.a) * BARK_SPAN[layer].y), above, in.vTreeSeed, damp, step, skinNear);
+        let skin = barkSkin(in.vBole.xyz, albedo, saturate(1.0 - (BARK_SPAN[layer].x - colour.a) * BARK_SPAN[layer].y), above, in.vTreeSeed, damp,
+          mossShelf(dot(outward, normalize(U.uTreeOrigin.xyz + vec3f(0.0, 1e-4, 0.0))), above), step, skinNear, U.uMossShown * (1.0 - smoothstep(0.8, 4.0, in.vTreeDist)));
         albedo = skin.albedo; skinSlope = skin.slope; occlusion *= skin.shade; skinRough = skin.rough;
       }` : ''}
       let moss = ${tier.name === 'near' ? '(1.0 - skinNear) * ' : ''}U.uTreeMoss.a*(.41+.67*damp)*(1.0-soil)*(1.0-smoothstep(.22,1.7+1.4*broad,above))

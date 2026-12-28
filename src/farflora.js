@@ -37,6 +37,7 @@ import { growCanopy } from './vegetation/canopy-texture.js';
 import { TREE_LOD } from './vegetation/tree-lod.js';
 import { treePick } from './vegetation/tree-lanes.js';
 import { LEVEL_LIGHT, standHeights, standStrength } from './vegetation/stand-tone.js';
+import { barkLight, mossShown, treeMoss } from './vegetation/moss-beds.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 export const FAR_FLORA_ENABLED = true;
@@ -192,6 +193,7 @@ export class FarFlora {
       // the ground the planet's woods stand in, and the moss on the feet of their trees
       uTreeFloor: { value: new THREE.Color(0.075, 0.058, 0.04) },
       uTreeMoss: { value: new THREE.Vector4(0.05, 0.075, 0.025, 0.6) },
+      uMossShown: mossShown,
       uBarkColor: barkLibrary.color,
       uBarkDetail: barkLibrary.detail,
       // Low sun lifts the shade line on each crown.
@@ -217,6 +219,7 @@ export class FarFlora {
       Math.max(0, Math.min(1, Number.isFinite(sunVis) ? sunVis : 1)),
       Math.max(0, Math.min(1, Number.isFinite(hemiIntensity) ? hemiIntensity : 0.16)),
     );
+    this.uniforms.uTreeSkyColor.value.toArray(barkLight.sky); this.uniforms.uTreeGroundColor.value.toArray(barkLight.ground); barkLight.share = this.uniforms.uTreeEnvParams.value.y;
   }
 
   setShadowRadius(radius) {
@@ -241,13 +244,9 @@ export class FarFlora {
     configureBark();
     this.uniforms.uStandTone.value.set(standStrength(planet), ...standHeights(planet));
     this.plates = new Map();
-    const temperate = planet.type === 'lush' || planet.type === 'ocean';
     const floor = this.uniforms.uTreeFloor.value.setRGB(0.075, 0.058, 0.04);
     if (planet.pal?.forest) floor.lerp(planet.pal.forest, 0.3);
-    const canopy = planet.floraPal?.canopy || floor;
-    const mossLum = Math.max(1e-3, 0.2126 * canopy.r + 0.7152 * canopy.g + 0.0722 * canopy.b);
-    this.uniforms.uTreeMoss.value.set(canopy.r / mossLum * 0.075 * 1.05, canopy.g / mossLum * 0.075,
-      canopy.b / mossLum * 0.075 * 0.6, temperate ? 0.75 : 0.3);
+    treeMoss(planet, this.uniforms.uTreeMoss.value, floor);
     this.distant = this.field && this.sowBeyond?.(planet) || null;
     this.scrub = this.field && this.sowScrub?.(planet) || null;
     // (a world's shrubs, as a roster of their own: the individuals of a kind are what the
@@ -287,9 +286,9 @@ export class FarFlora {
           // where this level begins and ends, and the lens (the GPU field keeps it up to date)
           uTreeLod: { value: new THREE.Vector4(tier.lo, Number.isFinite(tier.hi) ? tier.hi : 1e9, 1 / TREE_LOD.ref, 0) },
           uLeafOpen: { value: species.leafOpen / (LEVEL_LIGHT[tier.geometry] ?? 1) },
+          uTreeWater: { value: species.waterline ?? 0 },
           uTreeFoot: { value: species.foot ?? 0 },
           uTreeCane: { value: species.canes ? 1 : 0 },
-          uTreeWater: { value: species.waterline ?? 0 },
           uLeafWait: { get value() { return atlas.userData.waiting?.[species.slot] ?? 0; } },
           uPictureStages: { value: picture?.stages ?? NO_PICTURE.stages },
           uPictureStand: { value: picture?.stand ?? NO_PICTURE.stand },
