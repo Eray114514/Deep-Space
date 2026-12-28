@@ -135,3 +135,71 @@ for (const kind of ['station', 'star', 'black hole', 'ring', 'coplanar ring']) {
   assert.equal(pilot.mode, 'coast');
   assert.ok(escape.quat.equals(q));
 }
+
+// Exercise the real seat animation and drive without a renderer.
+{
+  const { Group, PerspectiveCamera } = await import('three');
+  const { HALCYON } = await import('../src/halcyon/ship/ships/halcyon.js');
+  const { ShipView } = await import('../src/ship-view.js');
+  const { SpaceControls } = await import('../src/controls.js');
+  const surface = { addEventListener() {}, removeEventListener() {} };
+  globalThis.document = globalThis.window = surface;
+  const camera = new PerspectiveCamera();
+  camera.domElement = surface;
+  const nav = pose(600, 82, 6, 12);
+  const control = new SpaceControls(surface, nav);
+  const ship = { group: new Group(), def: HALCYON };
+  const view = new ShipView(ship, camera);
+  view.viewMode = 'cockpit';
+  const step = landed => {
+    view.tick(1 / 60, { nav, landed, planet: ship.parkedPlanet });
+    camera.quaternion.copy(nav.quat);
+    view.applyShipPose(1 / 60, nav, view.shipwalk ? 'shipwalk' : 'space');
+  };
+  step(false);
+  assert.ok(view.standUp(nav));
+  assert.deepEqual(view.helm, nav);
+  while (view.seatT < 1) step(false);
+  assert.ok(view.interact(nav));
+  const delivered = view.helm;
+  while (view.seatT < 1) {
+    delivered.pos.addScaledVector(delivered.vel, 1 / 60);
+    step(false);
+  }
+  assert.deepEqual(nav, delivered);
+  assert.equal(view.helm, null);
+  control.cruise = true;
+  control.fieldTime = 7;
+  control.fieldSpeed = 30500;
+  control.releaseToAutopilot();
+  const start = nav.pos.clone();
+  for (let i = 1; i <= 168; i++) {
+    control.updateField(1 / 60, nav);
+    assert.ok(Math.abs(control.fieldSpeed - 30500 * (1 - i / 168)) < .00001);
+  }
+  assert.ok(Math.abs(start.distanceTo(nav.pos) - 42700) < .001);
+  for (const mode of ['ground', 'water', 'high']) {
+    ship.afloat = mode === 'water';
+    ship.hoverMode = mode === 'high' ? 'high' : null;
+    ship.parkAmt = 1;
+    ship.parkedPosUniv = new Vector3(101, R, 37);
+    ship.parkedQuat = new Quaternion();
+    ship.parkedLocal = ship.parkedPosUniv.clone();
+    ship.parkedLocalQuat = ship.parkedQuat.clone();
+    view.stationRampLimit = 1;
+    nav.vel.setScalar(0);
+    nav.pos.copy(ship.parkedPosUniv).add(view.seatedPose().p);
+    nav.quat.identity();
+    const expected = nav.pos.clone();
+    assert.ok(view.standUp(nav, { landed: true }));
+    while (view.seatT < 1) step(true);
+    assert.equal(view.helm, null);
+    assert.ok(view.interact(nav));
+    while (view.seatT < 1) step(true);
+    assert.ok(nav.pos.equals(expected) && nav.quat.equals(ship.parkedQuat) && !nav.vel.lengthSq());
+  }
+  control.dispose();
+  delete globalThis.window;
+  delete globalThis.document;
+  console.log('PASS seat transfers, field release, ground, afloat and high hover');
+}
