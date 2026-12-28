@@ -100,13 +100,28 @@ export class HoloScene {
     this.#push(kind, this.at(x, y, z), u, v, NONE, tint, extra);
   }
 
-  /** The light that carries it up out of the tube, as wide there as the glass is. */
-  beam(width, top, tint) {
-    _v.copy(this.centre).addScaledVector(this.y, top);
-    const v = new Vector3().subVectors(_v, this.foot).multiplyScalar(0.5), at = new Vector3().addVectors(_v, this.foot).multiplyScalar(0.5);
-    const u = new Vector3().crossVectors(v, at).normalize().multiplyScalar(width);
-    this.#push(KIND.beam, at, u, v, NONE, tint, 0.0092 / width);
-    this.#push(KIND.spot, this.foot.clone(), _w.copy(this.x).multiplyScalar(0.02).clone(), _w.copy(this.y).multiplyScalar(0.02).clone(), NONE, [tint[0], tint[1], tint[2], tint[3] * 1.4], 0);
+  /** The light that carries it up out of the tube: as wide there as the glass is, and then just as wide as the picture. */
+  beam(tint) {
+    const v = new Vector3().subVectors(this.centre, this.foot), long = v.length(), { cut, whole } = this;
+    // (it lies against a ball short of its middle, and against a table at its rim)
+    const touch = whole * Math.asin(min(0.95, GLOBE * 1.02 / long)) + (1 - whole) * Math.atan(cut / long), open = tan(touch), back = 0.0088 / open;
+    const reach = whole * long * cos(touch) + (1 - whole) * long; v.multiplyScalar(reach / long / 2);
+    const at = new Vector3().addVectors(this.foot, v), across = (reach + back) * 1.15 * 1.3, u = new Vector3().crossVectors(v, at).normalize().multiplyScalar(across);
+    this.#push(KIND.beam, at, u, v, [open, back, reach, 1.15], tint, across);
+    this.#motes(v, reach, back, open, tint);
+    this.#push(KIND.spot, this.foot.clone(), _w.copy(this.x).multiplyScalar(0.02).clone(), _w.copy(this.y).multiplyScalar(0.02).clone(), NONE, [tint[0], tint[1], tint[2], tint[3] * 0.8], 0);
+  }
+
+  // Dust in the light: a grain is seen while it is in it, and the brighter the nearer it is to the glass
+  #motes(axis, reach, back, open, tint) {
+    const n = _v.copy(axis).normalize(), side = _o.crossVectors(n, this.z).normalize().clone(), front = _w.crossVectors(side, n).clone(), up = n.clone(), t = this.seconds;
+    for (let i = 0; i < 22; i++) {
+      const a = (i * 0.618034) % 1, b = (i * 0.754878) % 1, c = (i * 0.569840) % 1, life = (t * (0.035 + 0.03 * b) + a) % 1, z = (0.10 + 0.86 * life) * reach, turn = 6.2832 * (c + 0.06 * sin(t * 0.21 + 9 * a)) + 0.25 * t * (b - 0.5);
+      const r = (z + back) * open * (0.35 + 0.75 * sqrt(b)) + 0.004 * sin(t * (0.4 + a) + 20 * c), within = 1 - smooth(0.92, 1.06, r / ((z + back) * open)), glint = 0.45 + 0.55 * sin(t * (0.9 + 1.7 * c) + 40 * a) ** 2;
+      const shown = within * glint * smooth(0, 0.12, life) * (1 - smooth(0.8, 1, life)) * min(3, 0.05 / z); if (shown < 0.02) continue;
+      const at = new Vector3().copy(this.foot).addScaledVector(up, z).addScaledVector(side, r * cos(turn)).addScaledVector(front, r * sin(turn)), size = 0.0011 + 0.0008 * a;
+      this.#push(KIND.spot, at, new Vector3().copy(this.x).multiplyScalar(size), new Vector3().copy(this.y).multiplyScalar(size), NONE, [tint[0] * 1.5, tint[1] * 1.4, tint[2] * 1.3, tint[3] * 3.2 * shown], 0);
+    }
   }
 
   /** What has been laid so far goes behind the globe. */

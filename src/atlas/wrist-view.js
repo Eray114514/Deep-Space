@@ -86,9 +86,9 @@ export class WristView {
   #on(x, y, z = 0) { const a = x / 1e3 / BEND; return { x: BEND * Math.sin(a) - z / 1e3 * Math.sin(a), y: y / 1e3, z: BEND * (1 - Math.cos(a)) + z / 1e3 * Math.cos(a), turn: a }; }
 
   // A fine line across the sheet, brighter at its ends
-  #rule(y, light) {
-    const n = 12, at = (i) => { const p = this.#on((i / n * 2 - 1) * SHEET.half * 1e3, y * 1e3); return this.scene.at(p.x, p.y, p.z); }, shown = min(1, max(0, this.open * 2 - 0.6)) * light;
-    for (let i = 0; i < n; i++) this.scene.line(at(i), at(i + 1), i === 0 || i === n - 1 ? 0.0011 : 0.0006, [...LINE_LIGHT, shown * (i === 0 || i === n - 1 ? 1 : 0.62)]);
+  #rule(y, light, lit = 0) {
+    const n = lit ? 28 : 12, at = (i) => { const p = this.#on((i / n * 2 - 1) * SHEET.half * 1e3, y * 1e3); return this.scene.at(p.x, p.y, p.z); }, shown = min(1, max(0, this.open * 2 - 0.6)) * light;
+    for (let i = 0; i < n; i++) this.scene.line(at(i), at(i + 1), i === 0 || i === n - 1 ? 0.0011 : 0.0006, [...LINE_LIGHT, shown * (i === 0 || i === n - 1 ? 1 : 0.62 + lit * Math.exp(-11.6 * ((i + 0.5) / n * 2 - 1) ** 2))]);
   }
 
   #tile(tile, i, n, hot, dt) {
@@ -203,8 +203,9 @@ export class WristView {
   lay(model, { open, hot, pointer, busy = false }, dt) {
     const { scene } = this; this.open = open; scene.amount = min(1, max(0, open * 1.35 - 0.2));
     scene.veil = { half: SHEET.half + 0.035, top: SHEET.top + 0.085, foot: SHEET.row - 0.02, amount: open * open * (3 - 2 * open) };
-    scene.beam(SHEET.half * 0.96, SHEET.top, [0.56, 0.68, 0.78, 0.46 * open]);
-    this.#rule(SHEET.top, 1.9); this.#rule(SHEET.foot, 1.9);
+    scene.beam([0.56, 0.70, 0.82, open]);
+    // (the lower one runs across over the glass, and takes light from it)
+    this.#rule(SHEET.top, 1.9); this.#rule(SHEET.foot, 1.6, 1.7);
     scene.behind();
     this.days = ease(this.days ?? 0, model.day ? 1 : 0, 9, dt); if (model.day) this.lastDay = model.day;
     if (this.days > 0.02 && this.lastDay) this.#day(this.lastDay, this.days * open);

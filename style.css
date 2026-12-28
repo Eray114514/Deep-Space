@@ -558,7 +558,7 @@ body.route-choice-active #dev-fps {
 .wh-wrist { flex: none; color: #fff8e6; filter: drop-shadow(0 0 1px rgba(0, 8, 12, .8)) drop-shadow(0 1px 4px rgba(0, 8, 12, .55)); }
 .wm-goal { flex: none; color: #ffd9a0; }
 /* The map on the wrist has the picture to itself. */
-.wrist-up :is(#crosshair, #hint, .wh-marks) { opacity: 0; transition: opacity .25s ease; }
+.wrist-up :is(#crosshair, #hint, #interact-prompt, .wh-marks) { opacity: 0; transition: opacity .25s ease; }
 .wh-word { display: grid; grid-template-columns: 0fr; opacity: 0; transition: grid-template-columns .6s var(--ease-out), opacity .4s ease; }
 .wh-word > span { min-width: 0; overflow: hidden; line-height: 1.7; }
 .wh-word > span::before { content: ''; display: inline-block; width: 13px; }

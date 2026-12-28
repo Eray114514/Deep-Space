@@ -197,7 +197,15 @@ struct VsOut {
   return VsOut(vec4f(dot(at, S.right.xyz) * S.right.w, dot(at, S.up.xyz) * S.up.w, 0.5 * w, w), p,
     mix(q.uv.xy, q.uv.zw, vec2f(p.x, -p.y) * 0.5 + 0.5), id, w);
 }
-fn ray(x: f32) -> f32 { let i = floor(x); let f = x - i; return mix(fract(sin(i * 91.7) * 4375.5), fract(sin((i + 1.0) * 91.7) * 4375.5), f * f * (3.0 - 2.0 * f)); }
+// The air the light goes through, that is not quite clear anywhere
+fn air(p: vec3f) -> f32 {
+  let c = floor(p); let f = p - c; let w = f * f * (3.0 - 2.0 * f); var sum = 0.0;
+  for (var k = 0; k < 8; k++) {
+    let o = vec3f(f32(k & 1), f32((k >> 1u) & 1), f32(k >> 2u)); var q = fract((c + o) * vec3f(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33); let s = mix(1.0 - w, w, o);
+    sum += s.x * s.y * s.z * fract((q.x + q.y) * q.z);
+  }
+  return sum;
+}
 fn ink(uv: vec2f) -> vec4f {
   // drawn premultiplied in display light: taken apart, made linear, put together
   let c = textureSampleLevel(tInk, smooth_, uv, 0.0); if (c.a < 0.002) { return vec4f(0.0); }
@@ -218,11 +226,14 @@ fn ink(uv: vec2f) -> vec4f {
     case 2: { let a = (1.0 - smoothstep(1.0 - 2.0 * px.x, 1.0, abs(in.p.x))) * mix(q.u.w, 1.0, in.p.y * 0.5 + 0.5); c = vec4f(q.tint.rgb * a, a * 0.5) * q.tint.a; }
     case 3: { let a = pow(max(1.0 - r, 0.0), 2.2); c = vec4f(q.tint.rgb * a * q.tint.a, 0.0); }
     case 4: {
-      // a fan of rays out of the glass, that thins as it opens
-      let up = in.p.y * 0.5 + 0.5; let wide = mix(q.u.w, 1.0, up); let x = in.p.x / wide;
-      let rays = 0.55 + 0.45 * ray(x * 9.0 + 0.10 * S.tone.z) * ray(x * 23.0 - 0.17 * S.tone.z + 7.0) * 2.2;
-      let a = pow(max(1.0 - x * x, 0.0), 1.5) * rays * exp(-up * 4.0) * (1.0 - up) * smoothstep(0.0, 0.03, up);
-      c = vec4f(q.tint.rgb * a * q.tint.a * min(0.20 / wide, 2.0), 0.0);
+      // The light on its way. Nothing has an edge in it: it is as dense as it is narrow, so it stands
+      // over the glass and is gone before it gets to what it draws. A close part goes to the globe,
+      // and a thin wide one to the sheet. uv: how each opens, how far behind the glass they meet, how long it is
+      let on = q.at.xyz + q.u.xyz * in.p.x + q.v.xyz * in.p.y; let up = in.p.y * 0.5 + 0.5; let z = up * q.uv.z + q.uv.y; let x = in.p.x * q.u.w / z;
+      let dust = 0.55 + 0.90 * air(on * 34.0 + vec3f(0.06, -0.20, 0.11) * S.tone.z) * (0.55 + 0.9 * air(on * 90.0 + vec3f(-0.09, -0.34, 0.05) * S.tone.z));
+      let near = exp(-1.9 * x * x / (q.uv.x * q.uv.x)); let wide = exp(-2.2 * x * x / (q.uv.w * q.uv.w));
+      let sum = (near + 0.30 * wide) * pow(q.uv.y / z, 1.25) * pow(1.0 - up, 1.6) * smoothstep(0.0, 0.05, up);
+      c = vec4f(q.tint.rgb * sum * dust * q.tint.a, 0.0);
     }
     case 5: {
       let s = abs(in.p.x) + abs(in.p.y); let ps = max(fwidth(s), 1e-5); let body = 1.0 - smoothstep(0.62 - ps, 0.62, s); let line = smoothstep(0.78 - ps, 0.78, s) * (1.0 - smoothstep(0.98 - ps, 0.98, s));
