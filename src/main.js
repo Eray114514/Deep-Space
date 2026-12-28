@@ -10471,6 +10471,8 @@ function updateFrame(rafTs) {
   if (canopyStandIn) canopyStandIn.value = !ship.foregroundOnly || insideView ? 0 : 1 - canopyReveal;
   const deckDrawn = !ship.foregroundOnly || needsForegroundInterior;
   ship.setCanopyBehindDrawn?.(deckDrawn);
+  if (deckDrawn) ship.int?.showCabin(eyeAboard() || shipView.rampT > .01
+    || photoMode.active || !!explorerObserver, shipView.throughStairs);
   if (surfaceGameplay.fpBodyMode === 'seated' && (!deckDrawn || !ship.group.visible || !ship.int?.group.visible)) {
     explorer.root.visible = false;
   }

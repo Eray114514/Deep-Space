@@ -125,7 +125,31 @@ function taskLightGain(position, i) {
   return 1;
 }
 
+// The static cabin is batched by material from the stair to the stern.
+// Put the triangles visible through the stair first, without another set
+// of vertex buffers. Never cut a face crossing the pressure door.
+function partitionCabin(geometry) {
+  const index = geometry.index?.array, p = geometry.attributes.position;
+  if (!index || geometry.groups.length) return;
+  const before = (end, z) => {
+    let count = 0;
+    for (let i = 0; i < end; i += 3) {
+      const a = index[i], b = index[i + 1], c = index[i + 2];
+      if (p.getZ(a) > z && p.getZ(b) > z && p.getZ(c) > z) continue;
+      if (i !== count) {
+        index[i] = index[count]; index[i + 1] = index[count + 1]; index[i + 2] = index[count + 2];
+        index[count] = a; index[count + 1] = b; index[count + 2] = c;
+      }
+      count += 3;
+    }
+    return count;
+  };
+  const cabin = before(index.length, 5.85);
+  geometry.userData.cabinRanges = [before(cabin, -2.85), cabin, index.length];
+}
+
 function prepareBakedLight(geometry, fixedCabin) {
+  if (fixedCabin) partitionCabin(geometry);
   const baked = geometry.getAttribute('_irradiance');
   if (!baked) return false;
   const position = geometry.getAttribute('position');
@@ -203,6 +227,9 @@ export function assembleShip(gltf, def, probes = null) {
     name: 'pressure-door-glass', color: 0xb9bec6, transparent: true, opacity: .048,
     depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
   });
+  // The door first appears through the canopy. Include its pane in the
+  // same foreground prewarm as the pilot, even while the cabin is culled.
+  webgpuPort('basic-material')?.(sightGlass);
   root.traverse((object) => {
     if (!object.isMesh) return;
     const hull = object.parent?.name === 'exterior';
@@ -437,28 +464,29 @@ export function assembleShip(gltf, def, probes = null) {
   /* ------------------------------------------------------------ interior */
   const intGroup = new THREE.Group();
   intGroup.name = 'interior';
-  intGroup.add(take('interior'));
-  if (rampLiner) intGroup.add(rampLiner);
-  for (const strut of rampStruts) intGroup.add(strut.body, strut.rod);
+  const shell = take('interior'), hold = new THREE.Group(), fittings = new THREE.Group();
+  intGroup.add(shell, hold, fittings);
+  if (rampLiner) hold.add(rampLiner);
+  for (const strut of rampStruts) hold.add(strut.body, strut.rod);
   const cabinDoors = ['door-1-port', 'door-1-stbd', 'door-2-port', 'door-2-stbd'].map(optional).filter(Boolean);
   for (const door of cabinDoors) {
     door.userData.closedX = door.position.x;
     door.userData.side = sideOf(door.name);
     door.userData.travel = door.name.startsWith('door-1') ? 0.77 : 1.01;
-    intGroup.add(door);
+    fittings.add(door);
   }
   const fans = [];
   for (let i = 0; ; i++) {
     const node = optional(`fan-${i}`);
     if (!node) break;
     fans.push(node);
-    intGroup.add(node);
+    hold.add(node);
   }
   const lockers = ['stbd-0', 'stbd-1', 'port-0', 'port-1'].map((tag) => optional(`locker-${tag}`)).filter(Boolean);
   for (const leaf of lockers) {
     leaf.userData.side = leaf.name.includes('stbd') ? 1 : -1;
     leaf.userData.leaf = leaf.name.endsWith('-0') ? 0 : 1;
-    intGroup.add(leaf);
+    hold.add(leaf);
   }
   /* bunk reading lamps: own material each, plus a small light, so they switch */
   const bunkLamps = [0, 1].map((i) => optional(`bunk-lamp-${i}`)).filter(Boolean);
@@ -471,12 +499,24 @@ export function assembleShip(gltf, def, probes = null) {
     light.position.set(0, -0.16, 0.08);
     lamp.add(light);
     lamp.userData.light = light;
-    intGroup.add(lamp);
+    fittings.add(lamp);
   }
   const hook = optional('crane-hook');
-  if (hook) intGroup.add(hook);
+  if (hook) hold.add(hook);
   const lightSwitch = optional('light-switch');
-  if (lightSwitch) intGroup.add(lightSwitch);
+  if (lightSwitch) fittings.add(lightSwitch);
+
+  // The door at the foot of the stairs can be seen through the windscreen.
+  // A broadside view only reaches the stairs. Restore everything on entry.
+  function showCabin(aboard, throughStairs) {
+    hold.visible = aboard;
+    fittings.visible = aboard || throughStairs;
+    const section = aboard ? 2 : throughStairs ? 1 : 0;
+    shell.traverse(part => {
+      const g = part.geometry, ranges = g?.userData.cabinRanges;
+      if (ranges) g.setDrawRange(0, ranges[section]);
+    });
+  }
 
   const cockpitGroup = new THREE.Group();
   cockpitGroup.name = 'cockpit';
@@ -573,7 +613,7 @@ export function assembleShip(gltf, def, probes = null) {
     ext: { group: extGroup, hull, farHull, rampPivot, rampLiner, rampStruts, wings, louvers, lifts, plumes, glowRings, exhaust, jets, strobes, strobeGlows, mistLights, approachLamps, boardingLights, gear, engines },
     bakedLight,
     int: {
-      group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,
+      group: intGroup, fittings, showCabin, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,
       cockpit: { group: cockpitGroup, seat, cassette, glass, screens, lights: [], stick, throttle },
     },
     mats: { ...Object.fromEntries(surface.materials), screens: screenMaterials, glass: glassMaterial, glassCoat, glassBack },

@@ -140,7 +140,7 @@ function zoneEnvironment(ship, zone) {
 export function addCabinProp(ship, object, { zone = 'cabin', position = [0, 0, 0], rotationY = 0, name, screenPage = 'nav', pose = null, tint = null } = {}) {
   const intGroup = ship.int?.group;
   if (!intGroup) return null;
-  const parent = zone === 'cockpit' ? ship.int.cockpit?.group ?? intGroup : intGroup;
+  const parent = zone === 'cockpit' ? ship.int.cockpit?.group ?? intGroup : ship.int.fittings ?? intGroup;
   object.name = name || object.name || 'cabin-prop';
   object.position.fromArray(position);
   object.rotation.set(0, rotationY, 0);

@@ -1548,6 +1548,10 @@ export class ShipView {
     // from the bow. The frame draws the interior behind the glass while this
     // is above zero and the coat cross-fades from its baked stand-in.
     const cx = Math.abs(_v.x), cy = _v.y - 2.8, cz = _v.z + 8.0;
+    // The two ends of the stair are 1.6 m apart. A ray through both
+    // openings must stay within their projected width at the eye.
+    const ahead = (D?.bulkheadZ ?? -4.85) - _v.z;
+    this.throughStairs = ahead > 0 && cx < 1.2 + 1.6 * ahead;
     const range = Math.hypot(cx, cy, cz) || 1;
     const facing = Math.max(cx * 0.90 + cy * 0.40 - cz * 0.15, cy * 0.50 - cz * 0.87) / range;
     // At the far end of this blend a helmet is one pixel wide. Finish before
