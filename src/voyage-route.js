@@ -10,6 +10,9 @@ import { planVoyage } from './voyage.js';
 
 export const ARRIVAL_FACTOR = 2.2;
 const PORT_GATE = 140000, PORT_SPEED = 14000;
+// Flying to a place on the same body: how high over it to end, over the hills on the
+// way in, and how far short of it, in heights.
+const PLACE_OVER = 4500, HILLS_OVER = 2500, PLACE_SHORT = 1.7, RUN_IN = 160000;
 // How close to come to a star, in its radii, and to pass one that is only on the way.
 const STAR_VIEW = 14, STAR_ROOM = 2.5e9;
 const _aim = new Vector3();
@@ -49,6 +52,17 @@ function wholeSystem(system, centre, leadHours) {
   return list;
 }
 
+// The last stretch towards `axis` from the bearing `from`, both body-local: how high
+// above the centre it can be flown, and where the ground of the place is.
+function runInHeight(body, axis, from) {
+  const plane = new Vector3().crossVectors(axis, from).normalize(), dir = new Vector3();
+  const angle = Math.min(RUN_IN / body.R, axis.angleTo(from)), sea = body.hasLiquid ? body.seaRadius || 0 : 0;
+  const ground = Math.max(sea, body.surfaceRadius(axis));
+  let hills = ground;
+  for (let i = 1; i <= 40; i++) hills = Math.max(hills, body.surfaceRadius(dir.copy(axis).applyAxisAngle(plane, angle * i / 40)));
+  return { ground, height: Math.max(ground + PLACE_OVER, hills + HILLS_OVER) };
+}
+
 /** Where to stop before a star with nothing else asked for. */
 export function starStandoff(spec) {
   return Math.max(STAR_VIEW * spec.stars[0].radiusRender, 3.2 * stellarExtent(spec.stars, spec.binaryOrbit));
@@ -68,10 +82,10 @@ export function createRoute(world, goal) {
   const target = far ? goal.bodyId ? standIn(far, goal.bodyId) : { R: goal.star.radius } : goal.body || goal.hole || port.planet;
   const place = (id, from = system) => from.frames.get(id).position;
   const hoursIn = seconds => world.hours() + seconds * world.scale / 3600;
-  let origin = null;
+  let origin = null, runIn = null;
 
   const route = {
-    goal, target, port, reason: null, aim: null,
+    goal, target, port, reason: null, aim: null, sight: null,
     clock: () => world.hours() * 3600 / world.scale,
     anchor: out => out.copy(port ? port.posUniv : far && !goal.bodyId ? goal.star.pos : place(target.bodyId, far)),
     home: out => origin && (port || origin !== target) ? out.copy(place(origin.bodyId)) : null,
@@ -136,7 +150,7 @@ export function createRoute(world, goal) {
 
   function arrange(start, seconds) {
     const obstacles = approachObstacles(system, target.spec, seconds * world.scale / 3600, origin?.spec);
-    route.aim = null;
+    route.aim = route.sight = null;
     if (port) {
       const offset = port.posUniv.clone().sub(place(target.bodyId));
       const others = obstacles.filter(o => o.center.distanceTo(offset) > 1000);
@@ -158,6 +172,22 @@ export function createRoute(world, goal) {
     }
     if (destination.kind === 'dayStorm') destination = { ...destination, index: resolveStorm(target, hoursIn(seconds)) };
     route.aim = left => arrivalOffset(target, destination, facing, system.ports, hoursIn(left));
+    if (destination.kind === 'coordinates' && origin === target && target.surfaceRadius && !target.isGasGiant) {
+      // From one place to another on the same ground: come in level, and end
+      // a little short of it with the place ahead below the nose.
+      const over = route.aim, from = start.clone().normalize();
+      const local = v => v.clone().applyQuaternion(target.frameOrientation.clone().invert()).normalize();
+      runIn ||= runInHeight(target, local(over(0)), local(from));
+      const { ground, height } = runIn;
+      route.aim = left => {
+        const at = over(left).normalize(), gap = at.angleTo(from);
+        const back = new Vector3().crossVectors(at, from).normalize();
+        return at.applyAxisAngle(back, Math.min(PLACE_SHORT * (height - ground) / target.R, .35 * gap)).multiplyScalar(height);
+      };
+      route.sight = () => over(0).setLength(ground);
+      const end = route.aim(seconds);
+      return { end, radius: target.R, settle: 'skim', obstacles };
+    }
     const end = route.aim(seconds);
     if (!end || !(end.length() > target.R)) return null;
     const low = destination.kind === 'low';

@@ -726,19 +726,36 @@ export class Voyage {
     const ahead = plan.curve.tangent(lead, this.ahead).applyQuaternion(this.lean);
     const centre = plan.curve.point(lead, _d).applyQuaternion(this.lean).negate();
     const range = centre.length();
+    // The nose follows the path out and turns to the destination only while closing
+    // on it. Nobody flies stern first.
+    const closing = smoothstep(.6, 1.2, s / plan.peak);
+    const near = plan.frame === 'target';
     let up = WORLD_UP;
+    if (near) {
+      // Over the ground she came from the wings keep to its horizon.
+      const k = smoothstep(plan.radius * 1.9, plan.radius * 1.06, range);
+      up = _b.copy(WORLD_UP).lerp(_a.copy(centre).divideScalar(-range), k).normalize();
+    }
     if (this.phase !== 'climb') {
       if (plan.settle === 'skim') {
         // Bring the horizon into frame, then level the wings with it.
-        const k = smoothstep(plan.radius * 1.9, plan.radius * 1.06, range);
+        const k = closing * smoothstep(plan.radius * 1.9, plan.radius * 1.06, range);
         if (k > 0) {
           const down = centre.divideScalar(range), dip = Math.acos(min(1, plan.radius / range)) + .07;
           const level = _c.copy(ahead).addScaledVector(down, -ahead.dot(down)).normalize();
           ahead.lerp(level.multiplyScalar(cos(dip)).addScaledVector(down, sin(dip)), k).normalize();
-          up = _b.copy(WORLD_UP).lerp(_a.copy(down).negate(), k).normalize();
+          if (!near) up = _b.copy(WORLD_UP).lerp(_a.copy(down).negate(), k).normalize();
+        }
+        // One place on the ground: end with it in front of the glass.
+        const place = this.route.sight?.();
+        if (place) {
+          place.sub(nav.pos).add(this.anchor1).normalize();
+          ahead.lerp(place, smoothstep(6.5, 2, this.remaining)).normalize();
         }
       } else {
-        const k = smoothstep(plan.distance * 7, plan.distance * 1.2, range);
+        // Around one body the path may end going away from it. She turns last, when the pace is gone.
+        const k = closing * (near ? smoothstep(5, 2.2, this.remaining) : 1)
+          * smoothstep(plan.distance * 7, plan.distance * 1.2, range);
         if (k > 0) ahead.lerp(centre.divideScalar(range), k).normalize();
       }
     }

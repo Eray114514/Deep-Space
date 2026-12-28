@@ -259,7 +259,7 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
     assert.ok(v.plan, label + ' ' + route.reason);
     const held = new Vector3(), old = new Vector3(), now = new Vector3(), out = { label, seconds: 0, ground: 0, gate: 0 };
     a.worldPositionToLocal(nav.pos, old);
-    let closest = Infinity, wild = 0, where = '';
+    let closest = Infinity, wild = 0, where = '', astern = 0, when = '';
     while (!v.done && out.seconds < 90) {
       time += dt * TIME_SCALE / 3600; out.seconds += dt;
       if (!v.flying) a.worldPositionToLocal(nav.pos, held);
@@ -269,6 +269,11 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
       const flown = v.flying && now.copy(nav.pos).clone();
       if (out.seconds > leaveAt) v.leave();
       v.update(dt, nav, rates);
+      // The nose leads, except in the last seconds, when she stands and turns to look.
+      if (v.flying && leaveAt === Infinity && v.remaining > 5.5) {
+        const off = new Vector3(0, 0, -1).applyQuaternion(nav.quat).angleTo(v.axis);
+        if (off > astern) { astern = off; when = `${v.phase} ${out.seconds.toFixed(1)} s, ${v.remaining.toFixed(1)} s left, ${(v.speed / 1000).toFixed(0)} km/s`; }
+      }
       // Motion within one frame of the world is what the drive claims, and the turning of the ground below.
       if (flown && v.speed < 1e8) { const w = (nav.pos.distanceTo(flown) / dt - 12000) / Math.max(was, v.speed, v.dropSpeed || 0, 2e4); if (w > wild) { wild = w; where = [out.seconds.toFixed(1), v.speed.toExponential(1), (v.s / v.plan.length).toFixed(3), v.plan.length.toExponential(1)].join(' '); } }
       // Over the first seconds the ground must stand still below a climbing ship.
@@ -276,17 +281,25 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
       if (v.phase === 'climb' && v.s < 4000) out.ground = Math.max(out.ground, now.distanceTo(old) / dt / Math.max(300, v.speed));
       old.copy(now);
       for (const p of system.planets) closest = Math.min(closest, nav.pos.distanceTo(p.posUniv) - p.R);
+      if (route.sight && v.closing) out.over = Math.min(out.over ?? Infinity, now.length() - b.surfaceRadius(now.clone().normalize()));
       for (const s of system.starViews) assert.ok(nav.pos.distanceTo(s.positionUniv) > s.spec.radiusRender * 1.4, label + ' star');
     }
     assert.ok(v.done, label + ' ends');
     assert.ok(closest > Math.min(800, altitude * .8), label + ' clears everything ' + closest);
+    out.astern = astern; out.when = when;
     assert.ok(wild < 1.25, label + ' moves as fast as it says ' + wild.toFixed(2) + ' ' + where);
     assert.ok(out.ground < 1.6, label + ' climbs over still ground ' + out.ground.toFixed(2));
     if (leaveAt === Infinity) {
       const end = port ? route.aim().clone() : destination ? route.aim(0) : v.plan.curve.p.at(-1);
       const miss = nav.pos.clone().sub(route.anchor(new Vector3())).distanceTo(end);
       assert.ok(miss < (port ? 400 : 3000), label + ' misses by ' + miss.toFixed(0) + ' m');
-      const nose = new Vector3(0, 0, -1).applyQuaternion(nav.quat).angleTo(route.anchor(now).sub(nav.pos));
+      const sight = route.sight?.() || new Vector3();
+      const nose = new Vector3(0, 0, -1).applyQuaternion(nav.quat).angleTo(sight.add(route.anchor(now)).sub(nav.pos));
+      // Wings level with the ground it ends over.
+      if (route.sight) {
+        const up = nav.pos.clone().sub(route.anchor(now)).normalize();
+        assert.ok(Math.abs(new Vector3(1, 0, 0).applyQuaternion(nav.quat).dot(up)) < .12, label + ' arrives level');
+      }
       if (destination?.kind !== 'low') assert.ok(nose < .15, label + ' faces its destination ' + nose.toFixed(2));
     }
     return out;
@@ -304,7 +317,18 @@ assert.ok(Math.max(...ends) - Math.min(...ends) < .2, 'the clock does not change
     }
   }
   for (const [from, to, options] of cases) trips.push(sail(HOME_SYSTEM_ID, from, to, options));
+  // From one place to another on the same ground, near and far, from the air and from orbit.
+  const same = [];
+  for (const [i, bearing] of dirs.entries()) for (const altitude of [900, 12000, 400000]) for (const [latitude, longitude] of [[4, 8], [35, -60], [-50, 170], [70, 20]]) {
+    same.push(sail(HOME_SYSTEM_ID, 'planet-0', 'planet-0', { hours: 7 + 100 * i, altitude, bearing, destination: { kind: 'coordinates', latitude, longitude } }));
+  }
+  if (process.env.NOSE) for (const t of same) console.log(t.label, t.seconds.toFixed(1) + ' s', (t.astern * 57.3).toFixed(0) + ' deg', (t.over / 1000).toFixed(1) + ' km over the hills', t.when);
+  for (const t of same) {
+    assert.ok(t.over > 1800, t.label + ' clears the hills by ' + t.over);
+    assert.ok(t.astern < .9, t.label + ' flies nose first, not ' + (t.astern * 57.3).toFixed(0) + ' degrees off: ' + t.when);
+  }
   sail(HOME_SYSTEM_ID, 'planet-0', homeBodies.at(-1), { hours: 5, altitude: 3e6, bearing: dirs[0], leaveAt: 9 });
+  if (process.env.NOSE) for (const t of [...same, ...trips].sort((a, b) => b.astern - a.astern).slice(0, 14)) console.log((t.astern * 57.3).toFixed(0) + ' deg', t.label, '|', t.when);
   const s = trips.map(t => t.seconds).sort((x, y) => x - y);
   console.log(trips.length + ' live voyages, seconds ' + [0, .5, .9, 1].map(f => s[Math.floor((s.length - 1) * f)].toFixed(1)).join(' / '));
 }
