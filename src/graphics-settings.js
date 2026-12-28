@@ -1,3 +1,4 @@
+import { gpuScore } from './gpu-scores.js';
 import { t } from './i18n/index.js';
 
 export const GRAPHICS_SETTINGS_KEY = 'deep-space.graphics.v1';
@@ -232,24 +233,17 @@ export function classifyGpuTier(gpuName = '') {
   if (!gpuName) return 'unknown';
   if (/SwiftShader|llvmpipe|softpipe|lavapipe|Software Rasterizer|Microsoft Basic Render|Google SwiftShader|\bWARP\b/i.test(gpuName)) return 'low';
 
+  // Firefox names a card of the same make in place of the real one.
+  if (/or similar/i.test(gpuName) && !/Intel/i.test(gpuName)) return 'unknown';
+
+  // Measured on an RTX 5080 Laptop, 22 on this scale, at 1080p: Ultra 23 to 44
+  // frames a second, Balanced 46 to 70.
+  const score = gpuScore(gpuName);
+  if (score) return score >= 21 ? 'high' : score >= 15.5 ? 'mainstream' : 'mid';
+
   if (/NVIDIA|GeForce/i.test(gpuName)) {
     if (/GeForce\s*(?:MX\d{3}|940M|930M|920M)/i.test(gpuName)) return 'low';
     if (/GeForce\s*(?:GTX\s*)?(?:10[45]0|16[35]0)/i.test(gpuName)) return 'low';
-    if (/GeForce\s*(?:GTX\s*)?(?:1060|1070|1660)/i.test(gpuName)) return 'mid';
-    if (/GeForce\s*(?:GTX\s*)?1080/i.test(gpuName)) return 'high';
-    if (/RTX\s*20\d0/i.test(gpuName)) {
-      return /RTX\s*20[89]0/i.test(gpuName) ? 'high' : 'mid';
-    }
-    if (/RTX\s*30\d0/i.test(gpuName)) {
-      return /RTX\s*30(?:90|80)/i.test(gpuName) && !/Laptop/i.test(gpuName)
-        ? 'high' : 'mid';
-    }
-    if (/RTX\s*40\d0/i.test(gpuName)) {
-      if (/RTX\s*40(?:90|80)/i.test(gpuName) || /RTX\s*4070\s*Ti/i.test(gpuName)) return 'high';
-      return /Laptop/i.test(gpuName) ? 'mid' : 'high';
-    }
-    if (/RTX\s*50[789]0/i.test(gpuName)) return 'high';
-    if (/RTX\s*50[56]0/i.test(gpuName)) return /Laptop/i.test(gpuName) ? 'mid' : 'high';
     return 'mid';
   }
 
@@ -260,13 +254,7 @@ export function classifyGpuTier(gpuName = '') {
       || /Vega\s*\d+|Vega Mobile/i.test(gpuName)
       || /radeonsi.*\b(?:renoir|cezanne|barcelo|rembrandt|phoenix|hawk|strix|mendocino|lucien|picasso|raven|raphael|granite)\b/i.test(gpuName)
     )) return 'low';
-    if (/RX\s*9\d{3}/i.test(gpuName)) return 'high';
-    if (/RX\s*7\d{3}/i.test(gpuName)) return /RX\s*79\d0/i.test(gpuName) ? 'high' : 'mid';
-    if (/RX\s*6\d{3}/i.test(gpuName)) {
-      if (/RX\s*6[45]\d0/i.test(gpuName)) return 'low';
-      if (/RX\s*6(?:[89]\d0|95\d)/i.test(gpuName)) return 'high';
-      return 'mid';
-    }
+    if (/RX\s*6[345]\d0/i.test(gpuName)) return 'low';
     if (/RX\s*5\d{3}/i.test(gpuName)) return /RX\s*57\d0/i.test(gpuName) ? 'mid' : 'low';
     if (/Radeon\s*(?:RX\s*)?[45]\d{2,3}/i.test(gpuName)) return 'low';
     return 'mid';
@@ -296,6 +284,7 @@ export function isLowPowerGpu(gpuName = '') {
 export function chooseAutomaticQuality(gpuName = '', { width = 1920, height = 1080 } = {}) {
   const tier = classifyGpuTier(gpuName);
   if (tier === 'high') return 'ultra';
+  if (tier === 'mainstream') return 'high';
   if (tier === 'low') return 'performance';
   if (tier === 'unknown' && width * height > 3840 * 2160) return 'performance';
   return 'balanced';

@@ -1,44 +1,80 @@
 import assert from 'node:assert/strict';
+import { gpuScore } from '../src/gpu-scores.js';
 import { classifyGpuTier, chooseAutomaticQuality, isLowPowerGpu } from '../src/graphics-settings.js';
 
 // 真实 WEBGL_debug_renderer_info 暴露的 UNMASKED_RENDERER 字符串样本。
 const SAMPLES = {
-  // 高端 → ultra
+  // RTX 5080 笔记本这一级及以上 → ultra
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 5090 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5090 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5050 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5050 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 2080 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (AMD, AMD Radeon RX 7900 XTX Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (AMD, AMD Radeon RX 6900 XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
-  'ANGLE (AMD, AMD Radeon RX 6800M Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
   'ANGLE (AMD, AMD Radeon RX 9070 XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (AMD, AMD Radeon RX 7900 XTX Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (AMD, AMD Radeon RX 7900 GRE Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (AMD, AMD Radeon RX 6950 XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA RTX PRO 6000 Blackwell Workstation Edition (0x00002BB1) Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA RTX PRO 5000 Blackwell Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA RTX PRO 5000 Blackwell Generation Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA RTX 6000 Ada Generation Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 D Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
+  'ANGLE (AMD, AMD Radeon(TM) PRO W7900 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'high',
   'Apple M3 Max': 'high',
   'Apple M2 Pro': 'high',
 
+  // 再低一级 → high
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti Laptop GPU (0x00002F58) Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (NVIDIA, NVIDIA RTX PRO 4000 Blackwell Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (NVIDIA, NVIDIA RTX PRO 4000 Blackwell Generation Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (NVIDIA, NVIDIA RTX 5000 Ada Generation Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (NVIDIA, NVIDIA RTX A6000 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (AMD, AMD Radeon RX 9060 XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (AMD, AMD Radeon RX 7900M Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (AMD, AMD Radeon RX 7800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+  'ANGLE (AMD, AMD Radeon RX 6800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mainstream',
+
   // 中端 → balanced
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5050 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 5050 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 4050 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
-  'ANGLE (NVIDIA, NVIDIA GeForce RTX 2070 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 2080 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce RTX 2080 Super with Max-Q Design Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA RTX 2000 Ada Generation Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA RTX PRO 4000 Blackwell SFF Edition Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA RTX A4000 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA Quadro RTX 5000 with Max-Q Design Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
-  'ANGLE (AMD, AMD Radeon RX 7800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (AMD, AMD Radeon RX 7600 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (AMD, AMD Radeon RX 7600M XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
+  'ANGLE (AMD, AMD Radeon RX 6800M Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (AMD, AMD Radeon RX 6600 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
   'ANGLE (AMD, AMD Radeon RX 5700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)': 'mid',
@@ -69,6 +105,9 @@ const SAMPLES = {
 
   // 未知 → unknown
   'ANGLE (UnknownVendor, Mystery GPU 9000 Direct3D11 vs_5_0 ps_5_0, D3D11)': 'unknown',
+  // Firefox 不给真实型号，只给同厂的一个代表。
+  'ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar': 'unknown',
+  'ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar': 'unknown',
 };
 
 let failures = 0;
@@ -82,10 +121,19 @@ for (const [sample, expected] of Object.entries(SAMPLES)) {
   }
 }
 
-// 画质档映射:high→ultra, mid→balanced, low→performance。
+// 画质档映射:high→ultra, mainstream→high, mid→balanced, low→performance。
 assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 5080 Laptop GPU'), 'ultra');
 assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 4060 Laptop GPU'), 'balanced');
-assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 4060'), 'ultra');
+assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 4060'), 'balanced');
+assert.equal(chooseAutomaticQuality('NVIDIA GeForce RTX 5070 Ti Laptop GPU'), 'high');
+
+// 笔记本版和同名桌面版各有各的分数，30 到 50 系都不能比桌面版快。
+for (const model of ['5090', '5080', '5070 Ti', '5070', '5060', '5050', '4090', '4080', '4070', '4060', '3080 Ti', '3080', '3070 Ti', '3070', '3060']) {
+  const desktop = gpuScore(`NVIDIA GeForce RTX ${model}`), laptop = gpuScore(`NVIDIA GeForce RTX ${model} Laptop GPU`);
+  assert.ok(laptop > 0 && laptop < desktop, `RTX ${model}: laptop ${laptop}, desktop ${desktop}`);
+}
+assert.ok(gpuScore('NVIDIA GeForce RTX 5070') > gpuScore('NVIDIA GeForce RTX 5080 Laptop GPU'));
+assert.ok(gpuScore('AMD Radeon RX 7900M') < gpuScore('AMD Radeon RX 7900 XT'));
 assert.equal(chooseAutomaticQuality('Intel Iris Xe Graphics'), 'performance');
 assert.equal(chooseAutomaticQuality(''), 'balanced');
 

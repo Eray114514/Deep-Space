@@ -290,7 +290,7 @@ const states = {
   pause,
   'pause-foot': pauseFoot,
   ...Object.fromEntries(tabs.map(tab => ['settings-' + tab, () => settings(tab)])),
-  'settings-over': () => settingsOver('NVIDIA GeForce RTX 3060', { quality: 'ultra' }),
+  'settings-over': () => settingsOver('NVIDIA GeForce RTX 5070 Ti Laptop GPU', { quality: 'ultra' }),
   'settings-over-details': () => settingsOver('NVIDIA GeForce RTX 3060', { overrides: { trees: 'ultra', grass: 'high' } }, 'flora'),
   'settings-over-unknown': () => settingsOver('', { quality: 'ultra' }, 'flora'),
   'settings-over-slow': () => settingsOver('Intel(R) UHD Graphics 620', { quality: 'balanced' }),
