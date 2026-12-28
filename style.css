@@ -1363,7 +1363,7 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 }
 #graphics-notice-steps span { text-align: center; color: var(--menu-dim); font: 600 12px/1.6 var(--font-hud); letter-spacing: .12em; }
 #graphics-notice-steps b { display: block; font: 600 14px/1.4 var(--font-latin); }
-#graphics-notice-steps p { margin-top: 3px; color: var(--menu-muted); font: 400 13px/1.55 var(--font-latin); }
+#graphics-notice-steps p { white-space: pre-line; margin-top: 3px; color: var(--menu-muted); font: 400 13px/1.55 var(--font-latin); }
 .graphics-notice-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .graphics-notice-actions button {
   min-height: 40px; padding: 0 18px; border: 1px solid var(--menu-line);

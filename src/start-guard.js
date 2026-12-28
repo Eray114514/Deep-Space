@@ -1,11 +1,14 @@
-// Asked before anything of the world is made: will this browser hold it? A page
+// Asked before anything of the world is made. First whether the browser draws with
+// the graphics in the processor: Chrome on Windows does so on most laptops, whatever
+// a page asks for, and leaves the card idle. Then, will this browser hold it? A page
 // that runs out of memory is closed without a word, so three signs are looked
 // for: a 32-bit browser, a computer short of memory, and a last visit that broke
 // off. The player is told, and may go on, or go on with the lightest preset.
-import { readGraphicsSettings, writeGraphicsSettings } from './graphics-settings.js';
+import { gpuModel, isIntegratedGpu, readGraphicsSettings, writeGraphicsSettings } from './graphics-settings.js';
+import { rendererAdapterLabel } from './renderer-policy.js';
 import { showGraphicsNotice } from './graphics-notice.js';
 
-const RUN = 'deep-space.run.v1', ASKED = 'deep-space.memory-asked';
+const RUN = 'deep-space.run.v1', ASKED = 'deep-space.memory-asked', INSISTED = 'deep-space.integrated-insisted';
 const lockName = id => `deep-space run ${id}`;
 
 function read(key) {
@@ -42,6 +45,21 @@ function shortOfMemory() {
   return navigator.deviceMemory <= (Number(engine?.version) >= 150 ? 8 : 4);
 }
 
+// The name of the graphics in the processor, if that is what the game would get
+// and the player has not already insisted on it. Finding a card forgets that: a
+// browser that has gone back to the processor is worth another word.
+async function integratedGraphics() {
+  // A preset named in the address is a choice made knowingly.
+  if (new URLSearchParams(location.search).has('quality')) return '';
+  const adapter = await Promise.race([
+    navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }), new Promise(late => setTimeout(late, 5000)),
+  ]);
+  if (!adapter || /nvidia|apple/i.test(adapter.info?.vendor)) { write(INSISTED, null); return ''; }
+  const name = rendererAdapterLabel(null, adapter.info ?? {});
+  if (!isIntegratedGpu(name)) { write(INSISTED, null); return ''; }
+  return read(INSISTED) === name ? '' : name;
+}
+
 function startRun() {
   const id = `${Date.now()}-${performance.now()}`, run = { id, phase: 'loading', quality: '' };
   navigator.locks?.request(lockName(id), () => new Promise(() => {})).catch(() => {});
@@ -61,10 +79,20 @@ function startRun() {
 /** Resolves when the game may start. */
 export async function startGuard() {
   try {
-    const last = await brokenOff(), narrow = await narrowBrowser();
+    const [last, narrow, integrated] = await Promise.all([brokenOff(), narrowBrowser(), integratedGraphics().catch(() => '')]);
     const asked = read(ASKED);
     const settings = readGraphicsSettings();
     const lightest = (last?.quality || settings.quality) === 'performance';
+    if (integrated && !narrow) {
+      const windows = /Windows/.test(navigator.userAgent), model = gpuModel(integrated);
+      await showGraphicsNotice(windows ? 'graphics-integrated' : 'graphics-integrated-elsewhere', model, { gpu: model });
+      // A preset picked for the card would stand still here; "auto" fits both.
+      if (!lightest) writeGraphicsSettings({ ...settings, quality: 'auto', overrides: {} });
+      write(INSISTED, integrated);
+      write(ASKED, true);
+      startRun();
+      return;
+    }
     const code = narrow ? (last || !asked) && 'memory-narrow'
       : last ? `memory-${last.phase === 'playing' ? 'playing' : 'loading'}`
         : !asked && shortOfMemory() && 'memory-low';

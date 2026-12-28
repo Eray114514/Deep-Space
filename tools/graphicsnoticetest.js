@@ -146,7 +146,37 @@ try {
     await page.page.waitForFunction(() => window.started);
     await context.close();
   }
-  console.log('graphics notice: no WebGPU (zh, en), no graphics card, an old browser, 32-bit, little memory, a broken visit OK');
+  // Drawn with the graphics in the processor: said before the download, once, and
+  // again after the browser has had a card in between.
+  {
+    const context = await browser.newContext({ locale: 'zh-CN' });
+    const drawn = (vendor, model) => `Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => 4, configurable: true });
+      GPU.prototype.requestAdapter = async () => ({ info: { vendor: '${vendor}', architecture: '', description: '${model}' } });`;
+    const processor = drawn('intel', 'Intel(R) Iris(R) Xe Graphics'), card = drawn('nvidia', 'NVIDIA GeForce RTX 4060 Laptop GPU');
+    const first = await visit(context, processor);
+    assert.match(await first.asked(), /独立显卡/);
+    assert.match(await first.page.innerText('#graphics-notice-summary'), /Intel Iris Xe/);
+    assert.equal(await first.page.locator('#graphics-notice-steps li').count(), 3);
+    assert.match(await first.page.innerText('#graphics-notice-steps'), /chrome\.exe|exe 文件/);
+    assert.ok(await first.page.isVisible('#graphics-notice-settings') && await first.page.isVisible('#graphics-notice-copy'));
+    assert.equal(await first.page.evaluate(() => Boolean(window.started)), false, 'the game did not wait');
+    await first.page.evaluate(() => localStorage.setItem('deep-space.graphics.v1', JSON.stringify({ quality: 'ultra' })));
+    await first.page.reload();
+    await first.asked();
+    await first.page.click('#graphics-notice-insist');
+    await first.page.waitForFunction(() => window.started);
+    assert.equal(await first.quality(), 'auto', 'a preset picked for the card was kept');
+    await first.page.reload();
+    assert.equal(await first.asked(), 'started', 'asked twice, or about memory as well');
+    await first.page.goto('about:blank');
+    const second = await visit(context, card);
+    assert.equal(await second.asked(), 'started', 'a card was taken for integrated graphics');
+    await second.page.goto('about:blank');
+    const third = await visit(context, processor);
+    assert.match(await third.asked(), /独立显卡/, 'silent although the card is idle again');
+    await context.close();
+  }
+  console.log('graphics notice: integrated graphics, no WebGPU (zh, en), no graphics card, an old browser, 32-bit, little memory, a broken visit OK');
 } finally {
   await browser.close();
   server.close();

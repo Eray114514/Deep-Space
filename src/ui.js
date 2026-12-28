@@ -3,7 +3,7 @@
 
 import { ShipHUD } from './ship-hud.js';
 import { bindMenuList } from './menu-nav.js';
-import { QUALITY_PROFILES, classifyGpuTier } from './graphics-settings.js';
+import { QUALITY_PROFILES, classifyGpuTier, gpuModel } from './graphics-settings.js';
 import { GraphicsMenu } from './graphics-menu.js';
 import { setRemapSuspended } from './input-remap.js';
 import { decorateStaticKeys, formatPrompt, inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
@@ -596,9 +596,7 @@ export class UI {
     if (!panel) return;
     this._graphicsArgs = [settings, profile, device];
     this.graphicsMenu.configure(settings, recommendedQuality, classifyGpuTier(gpu) !== 'unknown');
-    // "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x…) Direct3D11 …)" → the model.
-    const model = /^ANGLE \([^,]+,\s*(.+?)\s*(?:\(0x[0-9a-f]+\)|Direct3D|OpenGL|Vulkan|Metal|,|\))/i.exec(gpu)?.[1];
-    this._setText(this.els.graphicsGpu, model || gpu || t('perf.unknownGpu'));
+    this._setText(this.els.graphicsGpu, gpuModel(gpu) || t('perf.unknownGpu'));
     this._setText(this.els.graphicsBackend, `WebGPU   /   ${t('perf.recommended', { tier: QUALITY_PROFILES[recommendedQuality].label })}`);
     if (this.els.graphicsGpuAlert) {
       this.els.graphicsGpuAlert.classList.toggle('hidden', !lowPowerGpu);

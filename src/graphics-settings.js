@@ -253,6 +253,12 @@ export function resolveGraphicsSettings({ params = new URLSearchParams(), storag
   };
 }
 
+const amdOnProcessor = name => !/\bRX\b/i.test(name) && (
+  /Radeon(?:\s*\(TM\))?\s*(?:R[2-7]\s*)?Graphics\b/i.test(name)
+  || /Radeon(?:\s*\(TM\))?\s*(?:610|660|680|740|760|780|840|860|880|890)M\b/i.test(name)
+  || /Vega\s*\d+|Vega Mobile/i.test(name)
+  || /radeonsi.*\b(?:renoir|cezanne|barcelo|rembrandt|phoenix|hawk|strix|mendocino|lucien|picasso|raven|raphael|granite)\b/i.test(name));
+
 // Classify the real WEBGL_debug_renderer_info / WebGPU adapter strings before
 // mapping them to the renderer-independent quality profiles above.
 export function classifyGpuTier(gpuName = '') {
@@ -274,12 +280,7 @@ export function classifyGpuTier(gpuName = '') {
   }
 
   if (/AMD|Radeon/i.test(gpuName)) {
-    if (!/\bRX\b/i.test(gpuName) && (
-      /Radeon(?:\s*\(TM\))?\s*(?:R[2-7]\s*)?Graphics\b/i.test(gpuName)
-      || /Radeon(?:\s*\(TM\))?\s*(?:610|660|680|740|760|780|840|860|880|890)M\b/i.test(gpuName)
-      || /Vega\s*\d+|Vega Mobile/i.test(gpuName)
-      || /radeonsi.*\b(?:renoir|cezanne|barcelo|rembrandt|phoenix|hawk|strix|mendocino|lucien|picasso|raven|raphael|granite)\b/i.test(gpuName)
-    )) return 'low';
+    if (amdOnProcessor(gpuName)) return 'low';
     if (/RX\s*6[345]\d0/i.test(gpuName)) return 'low';
     if (/RX\s*5\d{3}/i.test(gpuName)) return /RX\s*57\d0/i.test(gpuName) ? 'mid' : 'low';
     if (/Radeon\s*(?:RX\s*)?[45]\d{2,3}/i.test(gpuName)) return 'low';
@@ -305,6 +306,20 @@ export function classifyGpuTier(gpuName = '') {
 
 export function isLowPowerGpu(gpuName = '') {
   return classifyGpuTier(gpuName) === 'low';
+}
+
+// Weak graphics that are part of the processor. The computer may well have a
+// card of its own beside them, which a weak card tells nothing about.
+export function isIntegratedGpu(gpuName = '') {
+  if (!isLowPowerGpu(gpuName)) return false;
+  if (/Intel|\b(?:UHD|HD|Iris)\b/i.test(gpuName)) return !/Arc[^\d]*[AB]\d{3,4}|\bxe\d?-hpg|Xe MAX/i.test(gpuName);
+  return /AMD|Radeon/i.test(gpuName) && !/Radeon Pro/i.test(gpuName) && amdOnProcessor(gpuName);
+}
+
+// "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x…) Direct3D11 …)" → the model.
+export function gpuModel(gpuName = '') {
+  const name = gpuName.replace('ANGLE Metal Renderer: ', '').replace(/\((?:R|TM)\)/g, '');
+  return /^ANGLE \([^,]+,\s*(.+?)\s*(?:\(0x[0-9a-f]+\)|Direct3D|OpenGL|Vulkan|Metal|,|\)$)/i.exec(name)?.[1] || name;
 }
 
 const presetOrder = Object.keys(QUALITY_PROFILES);

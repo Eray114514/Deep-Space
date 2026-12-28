@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { gpuScore } from '../src/gpu-scores.js';
-import { classifyGpuTier, chooseAutomaticQuality, isLowPowerGpu } from '../src/graphics-settings.js';
+import { classifyGpuTier, chooseAutomaticQuality, gpuModel, isIntegratedGpu, isLowPowerGpu } from '../src/graphics-settings.js';
 
 // 真实 WEBGL_debug_renderer_info 暴露的 UNMASKED_RENDERER 字符串样本。
 const SAMPLES = {
@@ -141,6 +141,18 @@ assert.equal(chooseAutomaticQuality(''), 'balanced');
 assert.equal(isLowPowerGpu('Intel Iris Xe Graphics'), true);
 assert.equal(isLowPowerGpu('NVIDIA GeForce RTX 5080 Laptop GPU'), false);
 assert.equal(isLowPowerGpu(''), false);
+
+// 只有长在处理器里的才叫玩家换独显；弱独显、软件渲染、够强的核显和认不出的都不算。
+for (const name of ['ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+  'ANGLE (Intel, Intel(R) Graphics (0x00007D67) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'Intel(R) Arc(TM) 140V GPU (16GB)', 'intel xe-lpg',
+  'ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001681) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'ANGLE (AMD, AMD Radeon 780M Graphics Direct3D11)',
+  'AMD Radeon(TM) RX Vega 10 Graphics'.replace('RX ', '')]) assert.equal(isIntegratedGpu(name), true, name);
+for (const name of ['NVIDIA GeForce GTX 1650', 'NVIDIA GeForce MX450', 'AMD Radeon RX 6500 XT', 'AMD Radeon RX Vega 56', 'AMD Radeon Pro Vega 20',
+  'Intel(R) Arc(TM) A380 Graphics', 'Intel(R) Arc(TM) B580 Graphics', 'intel xe2-hpg', 'Google SwiftShader', 'Microsoft Basic Render Driver',
+  'Apple M4', 'amd rdna-2', '']) assert.equal(isIntegratedGpu(name), false, name);
+assert.equal(gpuModel('ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'Intel Iris Xe Graphics');
+assert.equal(gpuModel('ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)'), 'Apple M4');
+assert.equal(gpuModel('intel xe-lpg'), 'intel xe-lpg');
 
 // 5080 Laptop 必须识别为 high(用户实际设备,曾误判为性能档)。
 assert.equal(classifyGpuTier('NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59)'), 'high');
