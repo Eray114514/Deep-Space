@@ -7,7 +7,7 @@ import { registerWebGPUPort } from '/src/webgpu/registry.js';
 import { WgslWorldRenderer } from '/src/webgpu/world/wgsl-mesh.js';
 import { portStandardMaterial } from '/src/webgpu/world/standard-wgsl.js';
 import { portRoverSurface } from '/src/webgpu/world/materials/rover-wgsl.js';
-import { portRoverPlume } from '/src/webgpu/world/materials/rover-fx-wgsl.js';
+import { portRoverPlume, portRoverDust } from '/src/webgpu/world/materials/rover-fx-wgsl.js';
 import { Plumes } from '/src/rover/plume.js';
 import { loadKit, Argali, Stork, DOCK } from '/src/rover/model.js';
 import { RoverDisplays } from '/src/rover/displays.js';
@@ -16,9 +16,11 @@ import { woodCharts } from '/src/vegetation/understorey-light.js';
 import { berthUniforms } from '/src/halcyon/ship/exterior-light.js';
 import { FirstPersonBody } from '/src/surface/explorer/body.js';
 import { GRIP, seatedIn } from '/src/rover/seat.js';
+import { SnowBoard, Skis, EdgeSpray } from '/src/surface/snow-gear.js';
 
 registerWebGPUPort('rover-surface', portRoverSurface);
 registerWebGPUPort('rover-plume', portRoverPlume);
+registerWebGPUPort('rover-dust', portRoverDust);
 woodCharts.world.uWoodStand.value.set(0, 0, 0, 0);   // open sky
 const renderer = new WebGPURenderer({ antialias: false, reversedDepthBuffer: true, alpha: false });
 await renderer.init();
@@ -80,11 +82,18 @@ const GROUNDS = {
   rough: (x, z) => noise(x * .8, z * .8) * .30,
   rocks: (x, z) => { let h = noise(x * .5, z * .5) * .12; for (let i = 0; i < 60; i++) { const r = (k) => { const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5; return s - Math.floor(s); }, a = r(1) * 12 - 6, b = r(2) * 30 - 15, R = .3 + r(3) * .6, d = 1 - ((x - a) ** 2 + (z - b) ** 2) / (R * R); if (d > 0) h = Math.max(h, (.15 + r(4) * .4) * Math.sqrt(d)); } return h; },
   slope: (x, z) => -z * .45 + noise(x, z) * .06,
+  snow: (x, z) => { const k = Math.min(1, Math.max(0, (Math.hypot(x, z) - 1.6) / 2)); return noise(x * .35, z * .35) * .05 * k; },
 };
 const texture = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
   x.fillStyle = '#8b7a66'; x.fillRect(0, 0, 512, 512); let s = 77; const r = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
   for (let i = 0; i < 14000; i++) { x.fillStyle = `rgba(${r() < .5 ? '70,58,46' : '170,152,130'},${.05 + .2 * r()})`; x.fillRect(r() * 512, r() * 512, 1 + 4 * r(), 1 + 4 * r()); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
+})();
+const snowfield = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
+  x.fillStyle = '#e9eef3'; x.fillRect(0, 0, 512, 512); let s = 177; const r = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
+  for (let i = 0; i < 9000; i++) { x.fillStyle = `rgba(${r() < .5 ? '205,216,230' : '250,252,255'},${.05 + .2 * r()})`; x.fillRect(r() * 512, r() * 512, 1 + 2 * r(), 1 + 2 * r()); }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
 })();
 const groundMaterial = new THREE.MeshStandardMaterial({ map: texture, roughness: .95, metalness: 0 });
@@ -118,7 +127,7 @@ const beam = new THREE.PointLight(0xffffff, 0, 60, 1.2); beam.userData.cone = ne
 const canvas = document.createElement('canvas'), cx = canvas.getContext('2d');
 let target, plumes;
 const curve = (v) => { const a = v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14); return Math.pow(Math.min(1, Math.max(0, a)), 1 / 2.2); };
-window.shoot = async ({ grip = null, driver = null, flood = 0, light = 'clear', w = 1500, h = 900, ss = 1, ground: place = 'flat', eye = [-7, 2.2, -7], look = [0, 1.1, 0], fov = 36, exposure = 1, dust = .4, wet = 0, lamps = 0, cabin = 0, door = 0, steer = 0, show = 'car', drive = 0, legs = 1, level = null, plume = 0, burn = 0, air = 1, lift = 0, inside = false, park = {} }) => {
+window.shoot = async ({ grip = null, driver = null, hold = 1, flood = 0, light = 'clear', w = 1500, h = 900, ss = 1, ground: place = 'flat', eye = [-7, 2.2, -7], look = [0, 1.1, 0], fov = 36, exposure = 1, dust = .4, wet = 0, lamps = 0, cabin = 0, door = 0, steer = 0, show = 'car', drive = 0, legs = 1, level = null, plume = 0, burn = 0, air = 1, lift = 0, inside = false, park = {} }) => {
   bad.length = 0;
   lay(place);
   const inHall = light === 'hall' ? 1 : 0;
@@ -130,7 +139,9 @@ window.shoot = async ({ grip = null, driver = null, flood = 0, light = 'clear', 
   Object.assign(chassis.input, { throttle: drive, steer, hand: !drive });
   for (let i = 0; i < 150; i++) chassis.update(1 / 60);
   if (!drive) { chassis.steer = steer; chassis.wheels.forEach((q) => { q.angle = q.axle === 1 ? 0 : Math.atan2((.85 - q.z) * steer / 6.4, 1 - q.x * steer / 6.4); }); }
-  car.root.visible = show !== 'hoist'; hoist.root.visible = show !== 'car';
+  car.root.visible = show !== 'hoist' && show !== 'gear'; hoist.root.visible = show !== 'car' && show !== 'gear';
+  if (gear && show !== 'gear') gear.board.root.visible = gear.skis.root.visible = false;
+  groundMaterial.color.setScalar(1); groundMaterial.map = place === 'snow' ? snowfield : texture;
   car.root.position.copy(chassis.position); car.root.quaternion.copy(chassis.quaternion);
   if (lift) car.root.position.y += lift;
   car.follow(chassis); car.pose({ yoke: steer, charge: 82, power: 64 });
@@ -140,6 +151,7 @@ window.shoot = async ({ grip = null, driver = null, flood = 0, light = 'clear', 
   if (grip) { Object.assign(GRIP, grip); seat().seatPose.curl = GRIP.curl; }
   scene.updateMatrixWorld(true);
   body.setLighting({ envMap: env, envMapIntensity: .5 });
+  seat().seatPose.grips.forEach((g) => { g.hold = hold; });
   for (let i = 0; i < 20; i++) body.update(1 / 60, driver ? { state: 'seated', external: driver !== 'eye', lookYaw: 0, pitch: 0, frameQuat: car.root.quaternion, frameOrigin: car.root.position, localPos: seat().place, yaw: 0, seatPose: seat().seatPose } : { state: 'none' });
   if (driver) window.bones = Object.fromEntries(['shoulder', 'elbow', 'wrist', 'hip', 'knee'].map((k) => [k, body.rig.at[k]?.map((v) => v.clone().add(body._localPos).toArray().map((n) => +n.toFixed(3)))]));
   beam.intensity = flood; beam.position.set(0, car.root.position.y + 9, -1.2);
@@ -161,7 +173,7 @@ window.shoot = async ({ grip = null, driver = null, flood = 0, light = 'clear', 
   for (let i = 0; i < 60; i++) displays.update(.1, { speed: 11.4, gear: drive ? 'D' : 'P', mode: 'TRAVERSE', clock: '14:32', grade: 7, roll: -3, heading: 48, wheels: chassis.wheels.map((q) => ({ q: q.q, load: q.load / (4200 * 3.1 / 6), slip: q.slip, contact: q.contact, angle: q.angle })), slip: 0, hand: !drive, afloat: 0, charge: 82, power: 64, temp: 12, air: '0.72 bar', elevation: 1284, ship: { bearing: 1.1, distance: 62 }, link: .8, at: { x: 0, z: 0 }, ground: (x, z) => 24 * Math.sin(x * .021 + 1) * Math.cos(z * .017) + 7 * Math.sin(x * .06 - z * .04) });
   sun.color.setRGB(...L.sun); sun.intensity = 1;
   sun.target.position.copy(car.root.position).setY(car.root.position.y + 1); sun.position.copy(sun.target.position).addScaledVector(sunDirection(L), 40);
-  const reach = show === 'car' ? 5 : 9; Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach }); sun.shadow.camera.updateProjectionMatrix();
+  const reach = show === 'gear' ? 1.6 : show === 'car' ? 5 : 9; Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach }); sun.shadow.camera.updateProjectionMatrix();
   groundMaterial.envMap = env;
   camera.aspect = W / H; camera.fov = fov; camera.position.copy(at); camera.up.set(0, 1, 0); camera.lookAt(aim); camera.updateProjectionMatrix(); scene.updateMatrixWorld(true);
   renderer.setRenderTarget(target); renderer.setClearColor(0x000000, 0); renderer.clear();
@@ -181,6 +193,28 @@ window.shoot = async ({ grip = null, driver = null, flood = 0, light = 'clear', 
   }
   cx.putImageData(im, 0, 0);
   return { png: canvas.toDataURL('image/png').split(',')[1], bad: [...new Set(bad)].slice(0, 4) };
+};
+// What is worn on snow (src/surface/snow-gear.js): kind 'board' or 'skis', leaned over by `lean`, its engines at `burn`, throwing snow for `spray` seconds of a turn.
+let gear = null, spray = null;
+window.wear = async ({ kind = 'board', lean = 0, burn = 0, spray: turning = 0, speed = 16, open = 0, fold = 0, aim = .20, lift = 0, ...view }) => {
+  gear ??= await loadKit('slope').then((kit) => ({ board: new SnowBoard(kit), skis: new Skis(kit) }));
+  for (const m of [gear.board, gear.skis]) { if (!m.root.parent) scene.add(m.root); m.root.visible = false; }
+  const m = gear[kind]; m.root.visible = true; m.setDetail(0); m.setEnvironment(sky(view.light ?? 'clear'), 1, false);
+  if (kind === 'board') { m.seat(0, { open, fold }); m.seat(1, { open, fold }); m.aim(aim); }
+  m.root.rotation.set(0, 0, lean); m.root.position.set(0, lift + .146 * Math.abs(Math.sin(lean)), 0); m.root.updateMatrixWorld(true);
+  m.uniforms.uDust.value.set(.86, .89, .93, view.dust ?? .15); m.uniforms.uLampLow.value.set(0, 12, 10, 3); m.uniforms.uLampHigh.value.set(1, 1, .7, burn * 12); m.uniforms.uGlowA.value.set(.75, .88, 1).multiplyScalar(burn); m.uniforms.uGlowC.value.set(1, .1, .05).multiplyScalar(.6);
+  gear.fire ??= {}; const jets = kind === 'board' ? m.nozzles.map((n) => n.userData.jet) : m.jets, fire = gear.fire[kind] ??= jets.map((j, i) => new Plumes(scene, [[0, 0, 0]], { scale: .0165 / .35 * (kind === 'board' ? 1 : .76), seed: 11 + i, name: 'gear-plume', quick: 30 }));
+  const way = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, -1));
+  for (const k in gear.fire) gear.fire[k].forEach((f, i) => { if (k !== kind || !burn) { f.update(1, null, 0, 0, 0, 0); return; } const at = { position: jets[i].getWorldPosition(new THREE.Vector3()), quaternion: jets[i].getWorldQuaternion(new THREE.Quaternion()).multiply(way) }; for (let n = 0; n < 40; n++) f.update(.05, at, burn, 1, view.light === 'night' ? 1 : 0, 30); });
+  const L = LIGHTS[view.light ?? 'clear'], light = { sun: sunDirection(L), key: { r: L.sun[0], g: L.sun[1], b: L.sun[2] }, sky: { r: L.zenith[0] * 2.2, g: L.zenith[1] * 2.2, b: L.zenith[2] * 2.2 } };
+  if (turning) {
+    spray ??= new EdgeSpray(scene); const s = Math.sign(lean) || 1, up = new THREE.Vector3(0, 1, 0), out = new THREE.Vector3(s, 0, .12).normalize(), v = new THREE.Vector3(0, 0, -speed), patch = { planet: null, kind: 'snow', turn: new THREE.Quaternion(), origin: new THREE.Vector3() };
+    for (const d of [spray.sheet, spray.powder, spray.grain]) { d.life.fill(0); d.age.fill(0); }
+    // (it stands still here and the snow goes by)
+    const from = new THREE.Vector3(), to = new THREE.Vector3(), steps = Math.round(turning * 60);
+    for (let i = 0; i < steps; i++) { const z = speed * (steps - i) / 60; from.set(s * .14, .01, -.3 + z); to.set(s * .14, .01, .62 + z); spray.update(1 / 60, { from, to, velocity: v, out, up, press: 1 }, patch, light, 9.8); }
+  } else if (spray) for (const d of [spray.sheet, spray.powder, spray.grain]) if (d.mesh) d.mesh.visible = false;
+  return shoot({ show: 'gear', ground: 'snow', eye: [-1.3, .75, -1.5], look: [0, .05, 0], fov: 40, ...view });
 };
 window.screens = () => displays.canvas.toDataURL('image/png').split(',')[1];
 window.ready = true;

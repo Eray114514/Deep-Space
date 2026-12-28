@@ -1,6 +1,6 @@
 // Pictures of ARGALI and STORK in the game's renderer, without the game.
 //   node tools/rover-lab.mjs <jobs.json> <out folder> [name,name]
-// jobs: { name: { eye, look, light, ground, show, ... } } (window.shoot in rover-lab.page.js)
+// jobs: { name: { eye, look, light, ground, show, ... } } (window.shoot in rover-lab.page.js), or { name: { wear: {...} } } for what is worn on snow (window.wear)
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import sharp from 'sharp';
 import { startServer } from './server.js';
@@ -19,7 +19,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/tools/rover-lab.html`);
   await page.waitForFunction(() => window.ready, null, { timeout: 45000 });
   for (const [name, job] of jobs) {
-    const began = Date.now(), { png, bad } = await page.evaluate((j) => window.shoot(j), job);
+    const began = Date.now(), { png, bad } = await page.evaluate((j) => j.wear ? window.wear(j.wear) : window.shoot(j), job);
     for (const b of bad) console.log('GPU', b.slice(0, 1200));
     await sharp(Buffer.from(png, 'base64')).jpeg({ quality: 92 }).toFile(`${out}/${name}.jpg`);
     if (job.driver) console.log(JSON.stringify(await page.evaluate(() => window.bones)));

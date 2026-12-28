@@ -46,7 +46,7 @@ export function loadKit(name) {
         pieces.set(o.userData.name || o.name, o.geometry);
         o.material.dispose();
       });
-      return { pieces, places: extras.places, rows: finishTable(extras.finishes), finishes: extras.finishes, flipped: new Map() };
+      return { pieces, places: extras.places, points: extras.points, rows: finishTable(extras.finishes), finishes: extras.finishes, flipped: new Map() };
     }).catch((error) => { kits.delete(name); throw error; }));
   }
   return kits.get(name);
@@ -55,7 +55,7 @@ export function loadKit(name) {
 const PANE = .5;
 
 /** What both machines share: pieces with three levels of detail and one set of lamps. */
-class Machine {
+export class Machine {
   constructor(kit, screen = null) {
     this.kit = kit;
     this.root = new THREE.Group();

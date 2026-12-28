@@ -1,6 +1,6 @@
-"""Bake ARGALI or STORK and write it out for tools/blender/pack-rover.mjs.
+"""Bake ARGALI, STORK or what is worn on snow (slope) and write it out for tools/blender/pack-rover.mjs.
 
-  blender -b --factory-startup --python-exit-code 1 -P tools/blender/rover/export.py -- argali|stork [--samples n]
+  blender -b --factory-startup --python-exit-code 1 -P tools/blender/rover/export.py -- argali|stork|slope [--samples n]
 
 One mesh per piece that moves on its own. Nothing about colour is stored: every
 corner has PAINT = (plate tone, finish number, light let in, wear) and GLOW =
@@ -24,7 +24,7 @@ WHAT = args[0]
 SAMPLES = int(args[args.index('--samples')+1]) if '--samples' in args else 160
 OUT = ROOT/'test-results/rover/raw'
 OUT.mkdir(parents=True, exist_ok=True)
-CAR = WHAT == 'argali'
+CAR, SLOPE = WHAT == 'argali', WHAT == 'slope'
 
 if CAR:
     frames = body.build()
@@ -32,6 +32,10 @@ if CAR:
     fittings.build(frames)
     import cabin
     cabin.build()
+elif SLOPE:
+    import slope
+    slope.paints()
+    slope.build()
 else:
     mat('clear', 'dfe8ee', 0, .04)
     clear(M['clear'], (.94, .96, .97))
@@ -39,8 +43,8 @@ else:
     hoist.build()
 
 # Lamps in four groups; each corner stores what reaches it from every one.
-GROUPS = [('strip', 'lamp warm'), ('screen', 'LCD dark', 'backlit'), ('lamp',), ('lamp red',)] if CAR else [('plume', 'flame'), ('lamp',), ('lamp red',), ('lamp green', 'lamp amber')]
-SMALL = .085 if CAR else .13           # pieces under this are left out from afar
+GROUPS = [('strip', 'lamp warm'), ('screen', 'LCD dark', 'backlit'), ('lamp',), ('lamp red',)] if CAR else [('plume', 'flame'), ('lamp warm',) if SLOPE else ('lamp',), ('lamp red',), ('lamp green', 'lamp amber')]
+SMALL = .085 if CAR else .03 if SLOPE else .13           # pieces under this are left out from afar
 CLEAR = ('glass', 'clear')
 
 print('built', len(bpy.data.objects), flush=True)
@@ -208,13 +212,15 @@ if CAR:
     shell = set(C['body'].all_objects)
     nodes['body'] = (merge('body', [take(o, o.matrix_world) for o in still if o in shell]), I.copy())
     nodes['cabin'] = (merge('cabin', [take(o, o.matrix_world) for o in still if o not in shell]), I.copy())
-else:
+elif not SLOPE:
     nodes['body'] = (merge('body', [take(o, o.matrix_world) for o in still]), I.copy())
 for o in SC.objects:
     if o.instance_type == 'COLLECTION' and o.instance_collection:
         places.append((o.instance_collection.name, o.matrix_world.copy()))
 for label, pivot in pivots.items():
     places.append((label, pivot.matrix_world.copy()))
+if SLOPE:
+    places += slope.extra(pivots)
 print('nodes', {k: len(v[0].polygons) for k, v in nodes.items()}, flush=True)
 
 # ---- the scene again, out of the merged pieces ------------------------------
@@ -222,7 +228,7 @@ for o in list(bpy.data.objects):
     bpy.data.objects.remove(o)
 stand = {}
 for label, (me, frame) in nodes.items():
-    refine(me, {'body': .16, 'cabin': .13, 'door': .13, 'wheel': 9}.get(label, .20))
+    refine(me, {'body': .16, 'cabin': .13, 'door': .13, 'wheel': 9}.get(label, .05 if SLOPE else .20))
     vi = np.empty(len(me.loops), np.int32); me.loops.foreach_get('vertex_index', vi)
     N = corners(me, 'N')
     nr = N[:, :3]*2-1
@@ -272,7 +278,7 @@ if CAR:
 
 
 flames = []
-if not CAR:
+if not CAR and not SLOPE:
     # what burns under the engines lights the machine far more than what glows in their throats
     mat('flame', 'ffffff', 0, 1, glow=5)
     node = next(n for n in M['flame'].node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
@@ -337,10 +343,12 @@ game = lambda a: np.stack([-a[:, 0], a[:, 2], a[:, 1]], 1)
 # each group by its own brightest corner, so that a dim lamp keeps its steps
 RANGE = np.array([max([float(np.percentile(v[:, g+1], 99.8)) for v in got.values() if len(v)]+[1e-4]) for g in range(len(GROUPS))], np.float32)
 if not CAR:                                  # the throats may burn out: what falls on the hull is what matters
-    RANGE[0] = float(np.percentile(got['body'][:, 1], 99.7))
+    RANGE[0] = max(1e-4, float(np.percentile(got['board' if SLOPE else 'body'][:, 1], 99.7)))
 print('range', RANGE, {k: [round(float(np.percentile(v[:, 1], q)), 3) for q in (50, 90, 99.5)] for k, v in got.items()}, flush=True)
 head = dict(name=WHAT, finishes=finishes, range=[round(float(v), 5) for v in RANGE], groups=[list(g) for g in GROUPS], meshes=[],
             places=[dict(part=k, matrix=[c for col in (TURN @ m @ TURN.inverted()).transposed() for c in col]) for k, m in places])
+if SLOPE:                                    # where the flames start and which way they go, each about its own piece
+    head['points'] = {k: [[-v[0], v[2], v[1]] for v in q] if isinstance(q, list) else q for k, q in slope.points().items()}
 blob = bytearray()
 
 

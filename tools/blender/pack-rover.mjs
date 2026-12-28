@@ -1,6 +1,6 @@
 // Weld, thin and compress what tools/blender/rover/export.py wrote.
 //
-//   node tools/blender/pack-rover.mjs argali|stork
+//   node tools/blender/pack-rover.mjs argali|stork|slope
 //
 // Every large mesh also gets a `.far` copy for when it is a few dozen pixels high.
 import { readFile } from 'node:fs/promises';
