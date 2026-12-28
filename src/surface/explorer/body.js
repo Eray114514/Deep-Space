@@ -4,6 +4,7 @@ import { Gait, TAU, wrap, ease, under } from './gait.js';
 import { airborne, chestTurn, hangArm, handTurn, harnessed, seated, sliding, spine, turned } from './posture.js';
 import { swimming } from './swim.js';
 import { Hands, reaching } from './hands.js';
+import { Wrist } from './wrist.js';
 import { explorerModel } from './model.js';
 import { explorerSuitMaterial, paintForWebGL } from './suit-finish.js';
 import { webgpuPort } from '../../webgpu/registry.js';
@@ -63,6 +64,7 @@ export class FirstPersonBody {
     }) : null;
     this.castShadow = true;
     this.hands = new Hands(this.root, this.material);
+    this.wrist = new Wrist();
     this.triangles = 0;
     this.ready = explorerModel().then((parts) => {
       if (!this.shades) for (const [name, g] of Object.entries(parts)) if (!name.endsWith('-shade')) [g].flat().forEach(paintForWebGL);
@@ -114,6 +116,7 @@ export class FirstPersonBody {
     this.raise = this.rise = this.sway = 0;
     this._hasAnchor = false;
     this.gait.reset();
+    this.wrist.reset(this);
   }
 
   get castShadow() { return this._casts; }
@@ -198,7 +201,7 @@ export class FirstPersonBody {
     lookYaw = 0, renderPos = null, frameQuat = null, frameSpace = 'ship', frameOrigin = null, localPos = null, seatPose = null,
     swim = null, eyeHeight = null, yaw = 0, pitch = 0, up = null, forward = null, velocity = null, onGround, grounded = true,
     crouch, crouching = false, sprint, sprinting = false, slide, sliding: slides = false, slideDir = null, vy = 0,
-    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, stride = null, water = 0, fov = 62,
+    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, stride = null, water = 0, fov = 62, wrist = null,
   } = {}) {
     const seat = seatPose?.pivot ? seatPose : null;
     const sit = seat ? clamp(seat.blend !== undefined ? Number(seat.blend) : 1, 0, 1) : 0;
@@ -221,6 +224,7 @@ export class FirstPersonBody {
       this.root.visible = false;
       this._live = false;
       this.wSeat = 0;
+      if (this.wrist.awake) this.wrist.reset(this);
       return;
     }
     this.root.visible = true;
@@ -244,6 +248,8 @@ export class FirstPersonBody {
 
     const paused = !(dt > 1e-6 && Number.isFinite(dt)), step = paused ? 0 : Math.min(dt, .1);
     this.time += step;
+    this._raising = this.wrist.ask(step, wrist, this);
+    if (this._raising) this._view = { pitch: clamp(Number(pitch) || 0, -1.5, 1.5), yaw, eye: Number(eyeHeight ?? lerp(PACE.eye, CROUCH_EYE, this.wCrouch)), fov, dt: step };
 
     if (framed) {
       if (changed && this._live) {
@@ -413,6 +419,7 @@ export class FirstPersonBody {
       swimming(o, { ...swim, move: this.swimLie, tread: this.treadPhase, surface: Number.isFinite(swim.surface) ? swim.surface : eye - .20, eyeZ: -this.back, pitch, external, aside: this.swimAside }, _chest);
       pose.mix(o, this.wSwim);
     }
+    if (this._raising) this.wrist.posture(pose, this);
     if (!external && sit <= 0) this._outOfSight(pose, step, eye, pitch, fov);
     if (sit > 0) {
       // Up out of the chair: the body goes over the feet, then straightens
@@ -611,9 +618,11 @@ export class FirstPersonBody {
 
   _lay(yaw, origin) {
     this.hands.hold(this, this.pose, origin, yaw);
-    this.rig.lay(this.pose, origin, yaw, this.hands.grips);
+    if (this._raising) { this._view.yaw = yaw; this.wrist.aim(this.pose, this, origin, this._view); }
+    this.rig.lay(this.pose, origin, yaw, this.hands.grips, this._raising ? this.wrist.raise : null);
     this.hands.follow(this);
     this.root.updateMatrixWorld(true);
+    if (this._raising) this.wrist.settle(this);
   }
 
   dispose() {

@@ -15,14 +15,29 @@ export const BONES = [
   'pelvis', 'waist', 'chest', 'head',
   ...['left', 'right'].flatMap((s) => ['clavicle', 'shoulder', 'upperArm', 'upperTwist', 'elbow', 'forearm', 'foreTwist', 'hand'].map((b) => `${b}:${s}`)),
   ...['left', 'right'].flatMap((s) => ['hip', 'thigh', 'thighTwist', 'knee', 'shin', 'foot', 'toe'].map((b) => `${b}:${s}`)),
+  'projector',
 ];
 const ARM = [4, 12], LEG = [20, 27];
+export const CUFF = ARM[0] + 6;      // the left forearm where the projector sits
+const PROJECTOR = 34;
 
 const S = Math.SQRT1_2;
 export const REST = {
   pelvis: new V(0, 1.005, 0), waist: new V(0, 1.105, .012), chest: new V(0, 1.250, .016), head: new V(0, 1.596, .014),
   clavicle: new V(.035, 1.450, .010), shoulder: new V(.19, 1.485, 0), upper: .30, fore: .278,
   hip: new V(.095, .955, 0), knee: new V(.095, .515, 0), ankle: new V(.095, .095, 0), ball: new V(.095, .024, -.125), thigh: .44, shin: .42,
+};
+// The projector on the left forearm, as tools/blender/explorer/projector.py has
+// it: `at` from the elbow, y back up the arm; `turn` to its own axes, x along the
+// arm to the hand, y the reader's up, z out of its face, in which the rest is.
+const TILT = .020, PITCH = 18 * Math.PI / 180;
+export const DEVICE = {
+  at: new V(0, -.162, 0),
+  turn: new Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new V(-Math.sin(TILT), -Math.cos(TILT), 0), new V(0, 0, 1), new V(-Math.cos(TILT), Math.sin(TILT), 0))),
+  aim: new V(0, Math.cos(PITCH), Math.sin(PITCH)),      // the way the tube that lies across it looks
+  lens: new V(.0275, .033 * Math.cos(PITCH), .075 + .033 * Math.sin(PITCH)),    // the front of the barrel, drawn out
+  travel: .0095,                      // and how far in it goes
+  face: .0745,
 };
 const REACH = { leg: REST.thigh + REST.shin, arm: REST.upper + REST.fore };
 const sided = (v, i) => new V(i ? v.x : -v.x, v.y, v.z);
@@ -45,10 +60,14 @@ function restMatrices() {
     at.push(hip, hip, hip, knee, knee, ankle, sided(REST.ball, i));
     turn.push(...Array(7).fill(0).map(() => new Q()));
   }
+  // the projector's barrel is modelled drawn out, on the left forearm
+  at.push(at[CUFF]); turn.push(turn[CUFF]);
   const one = new V(1, 1, 1);
   return at.map((p, k) => new THREE.Matrix4().compose(p, turn[k], one));
 }
 export const restBones = restMatrices();
+/** From the projector's own frame to the pose the suit is bound in. */
+export const deviceRest = () => restBones[CUFF].clone().multiply(new THREE.Matrix4().compose(DEVICE.at, DEVICE.turn, new V(1, 1, 1)));
 
 export class Pose {
   constructor() {
@@ -129,12 +148,16 @@ export class Rig {
     this.bones = BONES.map((name) => { const b = new THREE.Bone(); b.name = name; b.matrixAutoUpdate = false; return b; });
     this.skeleton = new THREE.Skeleton(this.bones, restBones.map((m) => m.clone().invert()));
     // Solved places, in the space the bones are in
-    this.at = { head: new V(), neck: new V(), chest: new V(), pelvis: new V(), shoulder: [new V(), new V()], elbow: [new V(), new V()], wrist: [new V(), new V()], hip: [new V(), new V()], knee: [new V(), new V()], ankle: [new V(), new V()] };
+    this.at = { head: new V(), neck: new V(), chest: new V(), pelvis: new V(), socket: [new V(), new V()], shoulder: [new V(), new V()], elbow: [new V(), new V()], wrist: [new V(), new V()], hip: [new V(), new V()], knee: [new V(), new V()], ankle: [new V(), new V()] };
+    this.barrel = DEVICE.aim.clone().multiplyScalar(-DEVICE.travel).applyQuaternion(DEVICE.turn);     // of the projector: in
     this.turn = { chest: new Q(), head: new Q(), hand: [new Q(), new Q()], foot: [new Q(), new Q()] };
   }
 
-  /** Lay the bones for a pose, set down at `origin` and turned by `yaw`. */
-  lay(pose, origin, yaw, grips = null) {
+  /**
+   * Lay the bones for a pose, set down at `origin` and turned by `yaw`. `raise`
+   * takes an arm joint by joint to somewhere else, over whatever it was doing.
+   */
+  lay(pose, origin, yaw, grips = null, raise = null) {
     const { at, turn, bones } = this, one = _one;
     const base = _base.setFromAxisAngle(Y, yaw);
     const put = (k, p, q) => { bones[k].matrix.compose(p, q, one); bones[k].matrixWorldNeedsUpdate = true; };
@@ -165,7 +188,7 @@ export class Rig {
 
     for (let i = 0; i < 2; i++) {
       const k = ARM[i], sign = i ? 1 : -1;
-      const grip = grips && grips[i].w > 0 ? grips[i] : null;
+      const grip = grips && grips[i].w > 0 ? grips[i] : null, lift = raise && raise[i].on[0] !== 0 ? raise[i] : null;
       const kp = _kp.subVectors(REST_CLAVICLE[i], REST.chest).applyQuaternion(cq).add(at.chest);
       const target = _target.copy(pose.wrist[i]).applyQuaternion(cq).add(_v.subVectors(REST_SHOULDER[i], REST.chest).applyQuaternion(cq)).add(at.chest);
       const pole = _pole.copy(pose.elbow[i]).applyQuaternion(cq);
@@ -173,7 +196,7 @@ export class Rig {
       const shoulder = at.shoulder[i], kq = _kq.copy(cq).multiply(pose.shrug[i]);
       shoulder.subVectors(REST_SHOULDER[i], REST_CLAVICLE[i]).applyQuaternion(kq).add(kp);
       // A third of a raised arm is the shoulder blade: up with it, or forward
-      _v.subVectors(target, shoulder).normalize().applyQuaternion(_q.copy(cq).invert());
+      _v.subVectors(lift ? _goal.copy(target).lerp(lift.wrist, lift.on[0]) : target, shoulder).normalize().applyQuaternion(_q.copy(cq).invert());
       const up = Math.max(0, _v.y + .35) * .36, on = clamp(-_v.z, -.4, 1) * .20;
       kq.multiply(_q.setFromAxisAngle(Z, sign * up)).multiply(_q.setFromAxisAngle(Y, sign * on));
       shoulder.subVectors(REST_SHOULDER[i], REST_CLAVICLE[i]).applyQuaternion(kq).add(kp);
@@ -184,6 +207,19 @@ export class Rig {
       const out = _out.copy(du).sub(df);
       out.addScaledVector(pole, .06 * Math.max(0, 1 - out.length() * 4) + 1e-4);
       const full = limb(_full, du, out, 1), fore = limb(_fore, df, out, 1);
+      const hand = turn.hand[i].copy(cq).multiply(pose.palm[i]);
+      if (grip) hand.slerp(grip.q, grip.w);
+      _v.set(0, 1, 0).applyQuaternion(hand);                    // the back of the hand
+      _v.applyQuaternion(_t.copy(fore).invert());
+      let twist = Math.atan2(-_v.z * 1, _v.x * 1);
+      if (!i) twist = Math.atan2(_v.z, -_v.x);
+      twist = soft(twist, -1.5, 1.5) * sign;
+      let cuff = twist * .8;
+      if (raise) at.socket[i].copy(shoulder);
+      if (lift) {
+        [cuff, twist] = lifted(lift, i, { shoulder, elbow: at.elbow[i], wrist: at.wrist[i], full, fore, hand, twist });
+        du.set(0, -1, 0).applyQuaternion(full);
+      }
       const rest = _rest.copy(kq).multiply(_q.setFromAxisAngle(Z, sign * .30));
       const lean = swing(_s, rest, du);
       put(k + 1, shoulder, _r.copy(rest).slerp(lean, .55));
@@ -191,16 +227,9 @@ export class Rig {
       put(k + 3, shoulder, full);
       put(k + 4, at.elbow[i], _r.copy(full).slerp(fore, .5));
       put(k + 5, at.elbow[i], fore);
-      const hand = turn.hand[i].copy(cq).multiply(pose.palm[i]);
-      if (grip) hand.slerp(grip.q, grip.w);
       // The cuff goes most of the way round with the hand.
-      _v.set(0, 1, 0).applyQuaternion(hand);                    // the back of the hand
-      _v.applyQuaternion(_t.copy(fore).invert());
-      let twist = Math.atan2(-_v.z * 1, _v.x * 1);
-      if (!i) twist = Math.atan2(_v.z, -_v.x);
-      twist = soft(twist, -1.5, 1.5);
-      put(k + 6, at.elbow[i], _r.copy(fore).multiply(_t.setFromAxisAngle(Y, (i ? 1 : -1) * twist * .8)));
-      put(k + 7, at.wrist[i], _r.copy(fore).multiply(_t.setFromAxisAngle(Y, (i ? 1 : -1) * twist)));
+      put(k + 6, at.elbow[i], _r.copy(fore).multiply(_t.setFromAxisAngle(Y, cuff)));
+      put(k + 7, at.wrist[i], _r.copy(fore).multiply(_t.setFromAxisAngle(Y, twist)));
     }
 
     for (let i = 0; i < 2; i++) {
@@ -224,7 +253,40 @@ export class Rig {
       _v.set(0, REST.ball.y - REST.ankle.y, REST.ball.z).applyQuaternion(fq).add(at.ankle[i]);
       put(k + 6, _v, _r.copy(fq).multiply(_t.setFromAxisAngle(X, pose.toe[i])));
     }
+    bones[PROJECTOR].matrix.copy(bones[CUFF].matrix).multiply(_m.makeTranslation(this.barrel));
+    bones[PROJECTOR].matrixWorldNeedsUpdate = true;
   }
+}
+
+/**
+ * An arm on its way to where `lift` wants it: { on: how far the shoulder, the
+ * elbow, the forearm's roll and the wrist each are, elbow, wrist, hand, back:
+ * where the back of the forearm is to look, or null to go with the hand }.
+ * Each joint turns in the one above it, so that the hand goes in an arc.
+ */
+function lifted(lift, i, { shoulder, elbow, wrist, full, fore, hand, twist }) {
+  const [s0, s1, s2, s3] = lift.on;
+  // the hand as it is held on the forearm now
+  _h0.copy(fore).multiply(_t.setFromAxisAngle(Y, twist)).invert().multiply(hand);
+  // the shoulder gives what the arm has not
+  const du = _g.subVectors(lift.elbow, shoulder), d = du.length();
+  du.divideScalar(d);
+  shoulder.addScaledVector(du, (d - REST.upper) * s0);
+  const df = _k.subVectors(lift.wrist, lift.elbow).normalize(), out = _o.subVectors(du, df);
+  const full1 = limb(_full1, du, out, 1), fore1 = limb(_fore1, df, out, 1);
+  // how far round the forearm its back has to go to look there
+  (lift.back ? _w.copy(lift.back) : _w.set(0, 1, 0).applyQuaternion(lift.hand)).applyQuaternion(_t.copy(fore1).invert());
+  const own = soft(i ? Math.atan2(-_w.z, _w.x) : Math.atan2(_w.z, -_w.x), -2.4, 2.4);
+  _h1.copy(fore1).multiply(_t.setFromAxisAngle(Y, own)).invert().multiply(lift.hand);
+  _rel.copy(full).invert().multiply(fore);
+  _rel1.copy(full1).invert().multiply(fore1);
+  full.slerp(full1, s0);
+  fore.copy(full).multiply(_rel.slerp(_rel1, s1));
+  elbow.set(0, -REST.upper, 0).applyQuaternion(full).add(shoulder);
+  wrist.set(0, -REST.fore, 0).applyQuaternion(fore).add(elbow);
+  const round = twist + (own - twist) * s2;
+  hand.copy(fore).multiply(_t.setFromAxisAngle(Y, round)).multiply(_h0.slerp(_h1, s3));
+  return [twist * .8 + (own * (lift.back ? 1 : .8) - twist * .8) * s2, round];
 }
 
 /** Held between two ends, easing into them. */
@@ -234,6 +296,7 @@ function soft(x, lo, hi) {
 }
 
 const Z = new V(0, 0, 1), _one = new V(1, 1, 1), _euler = new THREE.Euler();
+const _goal = new V(), _g = new V(), _k = new V(), _o = new V(), _w = new V(), _h0 = new Q(), _h1 = new Q(), _full1 = new Q(), _fore1 = new Q(), _rel = new Q(), _rel1 = new Q();
 const _base = new Q(), _pq = new Q(), _wq = new Q(), _kq = new Q(), _full = new Q(), _fore = new Q(), _rest = new Q();
 const _wp = new V(), _kp = new V(), _target = new V(), _pole = new V(), _v = new V(), _du = new V(), _df = new V(), _out = new V();
 export { REACH };

@@ -14,5 +14,10 @@ MATERIALS = [
     ('webbing', (.040, .046, .050), .80, 0),    # straps
     ('screen', (.02, .05, .055), .12, 0),
     ('sand', (.33, .325, .295), .40, 0),        # shell in the darker of the two creams
+    ('lens', (.010, .012, .018), .05, 0),       # coated glass of the projector
+    ('pane', (.010, .018, .020), .10, 0),       # its small screen
+    ('signal', (.80, .92, 1.0), .3, 0),         # and its lamp
+    ('anodised', (.030, .033, .037), .42, 0),   # its case, blasted and dyed
+    ('machined', (.40, .405, .40), .32, 1),     # its head, and what holds it
 ]
 INDEX = {m[0]: i for i, m in enumerate(MATERIALS)}

@@ -84,6 +84,12 @@ export class Hands {
       mesh.geometry = gloves[i];
       mesh.updateMorphTargets();
     });
+    // the tip of the pointing finger, from the wrist, and the way it points
+    const p = gloves[1].morphAttributes.position[1], tip = new V(0, 0, 1), last = new V();
+    for (let i = 0; i < p.count; i++) if (p.getZ(i) < tip.z) tip.fromBufferAttribute(p, i);
+    let n = 0;
+    for (let i = 0; i < p.count; i++) if (_p.fromBufferAttribute(p, i).z < tip.z + .032 && _p.z > tip.z + .018 && Math.hypot(_p.x - tip.x, _p.y - tip.y) < .022) { last.add(_p); n++; }
+    this.finger = { tip: tip.clone().setZ(tip.z - WRIST), along: tip.sub(last.divideScalar(Math.max(1, n))).normalize() };
     this.dressed = true;
   }
 
@@ -190,7 +196,8 @@ export class Hands {
       mesh.castShadow = body.castShadow;
       mesh.quaternion.copy(rig.turn.hand[i]);
       mesh.position.set(0, 0, -WRIST).applyQuaternion(mesh.quaternion).add(rig.at.wrist[i]);
-      if (mesh.morphTargetInfluences) mesh.morphTargetInfluences[0] = pose.curl[i];
+      const point = i ? smoothstep(body.wrist.point.x, .15, .8) : 0;
+      if (mesh.morphTargetInfluences) { mesh.morphTargetInfluences[0] = pose.curl[i] * (1 - point); mesh.morphTargetInfluences[1] = point; }
     }
   }
 

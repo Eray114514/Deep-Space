@@ -11,6 +11,7 @@ import { createSkydiveRig } from '/src/skydive-rig.js';
 import { SKYDIVE_RIG_LAYER } from '/src/render-layers.js';
 
 const { FirstPersonBody } = await import('/src/surface/explorer/body.js');
+const { CUFF, DEVICE } = await import('/src/surface/explorer/rig.js');
 
 const renderer = new WebGPURenderer({ antialias: false, reversedDepthBuffer: true, alpha: false });
 console.log('init'); await renderer.init(); console.log('renderer');
@@ -206,11 +207,46 @@ function step(dt) {
     groundHeight: (x, z) => { const c = body._localPos, q = new THREE.Vector3(x - c.x, 0, z - c.z).applyQuaternion(body.root.quaternion); return c.y + height(foot.x + q.x, foot.z + q.z) - foot.y; },
     renderPos: foot, up, forward, pitch: walker.pitch, eyeHeight: walker.eyeHeight, velocity: walker.hSpeed, vy: walker.vR,
     onGround: walker.grounded, crouch: walker.crouching, slide: walker.sliding, slideDir: walker.sliding ? walker.slideDir : null,
-    sprint: walker.running, water: sea === null ? 0 : Math.max(0, sea - foot.y), ...extra, ...scene0?.(clock, dt),
+    sprint: walker.running, water: sea === null ? 0 : Math.max(0, sea - foot.y), ...extra, ...scene0?.(clock, dt), ...(raised ? { wrist: asked(clock) } : {}),
   });
+  if (raised) body.wrist.lit = smooth(.55, .95, body.wrist.amount) * (raised.lit ?? 1);
+}
+// The projector: { open: [[from, to]], touch: [[time, x, y]], press: [[from, to]] },
+// x and y in metres over the picture, as it stands before the eyes.
+let raised = null;
+const within = (spans, t) => (spans || []).some(([a, b]) => t >= a && t < (b ?? 1e9));
+const REACHED = .80, spot2 = new THREE.Vector3();   // a point is touched this far along the line of sight to it
+const spot = new THREE.Vector3(), picture = new THREE.Matrix4();
+function asked(t) {
+  const { touch = [], press = [] } = raised, open = within(raised.open, t);
+  let to = null;
+  if (touch.length && t >= touch[0][0] && t <= touch[touch.length - 1][0]) {
+    let k = 0; while (k < touch.length - 2 && t > touch[k + 1][0]) k++;
+    const [a, x0, y0] = touch[k], [b, x1, y1] = touch[Math.min(k + 1, touch.length - 1)], u = b > a ? smooth(a, b, t) : 0;
+    to = spot.set(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, 0).applyMatrix4(picture.multiplyMatrices(body.wrist.frame, body.wrist.picture)); eyeCamera(); to.lerp(spot2.setFromMatrixPosition(camera.matrixWorld), 1 - REACHED);
+  }
+  let down = 0; for (const [a, b] of press) down = Math.max(down, smooth(a, a + .07, t) * (1 - smooth(b - .10, b, t)));
+  return { open, touch: to, press: down };
+}
+// What stands for the picture: its room, a globe, and the axes of the frame.
+const ghost = new THREE.Group(), axes = new THREE.Group();
+ghost.matrixAutoUpdate = axes.matrixAutoUpdate = false; ghost.visible = axes.visible = false; scene.add(ghost, axes);
+{
+  const stuff = (color, k = 1) => { const m = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: color, emissiveIntensity: k, transparent: true, opacity: k < 1 ? .30 : 1, depthWrite: k >= 1 }); portStandardMaterial(m, true); return m; };
+  const edge = stuff(0x46d8e8);
+  for (const [w, h, x, y] of [[.62, .0012, 0, .122], [.62, .0012, 0, -.124], [.62, .0012, 0, -.162], [.0012, .22, .125, 0], [.0012, .22, -.125, 0]]) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, .0012), edge); m.position.set(x, y, 0); ghost.add(m); }
+  ghost.add(new THREE.Mesh(new THREE.SphereGeometry(.090, 48, 32), stuff(0x2a7f92, .5)));
+  [[0xff3020, .04, 0, 0], [0x30e040, 0, .04, 0], [0x3060ff, 0, 0, .04]].forEach(([c, x, y, z]) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x + .0012, y + .0012, z + .0012), stuff(c)); m.position.set(x / 2, y / 2, z / 2); axes.add(m); });
+}
+function showGhost(mode) {
+  const on = !!raised && !!mode && body.wrist.amount > .6;
+  ghost.visible = on && mode !== 'axes'; axes.visible = on && mode !== 'picture';
+  ghost.matrix.multiplyMatrices(body.wrist.frame, body.wrist.picture); axes.matrix.copy(body.wrist.frame);
+  ghost.matrixWorldNeedsUpdate = axes.matrixWorldNeedsUpdate = true;
 }
 // The script is a list of [seconds, 'KeyW ShiftLeft', { yaw rate, pitch }].
-function begin({ ground: place = 'flat', water: level = null, at = [0, 0], heading = 0, pitch = 0, more = {}, scene: play = null } = {}) {
+function begin({ ground: place = 'flat', water: level = null, at = [0, 0], heading = 0, pitch = 0, more = {}, scene: play = null, wrist = null } = {}) {
+  raised = wrist;
   scene0 = SCENES[play] || null; chair.visible = false; if (jump) jump.root.visible = false;
   sea = level; extra = more; layGround(place);
   water.visible = level !== null; water.position.y = level ?? 0;
@@ -247,7 +283,7 @@ function eyeCamera(fov = 62, near = .12, pitch = 0) {
 }
 let target;
 const curve = (v) => { const a = v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14); return Math.pow(Math.min(1, Math.max(0, a)), 1 / 2.2); };
-async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, exposure = 1, lamp = 0 }) {
+async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, exposure = 1, ghost: mode = null }) {
   const L = LIGHTS[light], env = await sky(light), W = w * ss, H = h * ss;
   if (!target || target.width !== W || target.height !== H) { target?.dispose(); target = new RenderTarget(W, H, { type: FloatType, depthTexture: new DepthTexture(W, H, FloatType) }); }
   const base = body.root.position;
@@ -259,7 +295,12 @@ async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, expo
   // the page is a studio: its light is all in the picture round it, as in a room
   body.light.room.value = 1;
   camera.aspect = W / H; camera.fov = view.fov || 34; camera.near = .03;
-  if (view.eye) {
+  if (view.device) {
+    // near the projector: from and to in centimetres, in its own axes
+    const m = body.rig.bones[CUFF].matrixWorld.clone().multiply(new THREE.Matrix4().compose(DEVICE.at, DEVICE.turn, new THREE.Vector3(1, 1, 1)));
+    const { from = [-3, -6, 38], to = [0, 0, 7] } = view, there = (v) => new THREE.Vector3(...v).multiplyScalar(.01).applyMatrix4(m);
+    camera.position.copy(there(from)); camera.up.setFromMatrixColumn(m, 1); camera.lookAt(there(to)); camera.up.set(0, 1, 0);
+  } else if (view.eye) {
     eyeCamera(view.fov, view.near, view.pitch);
   } else {
     // round the body: 0 is ahead of it, a quarter turn is its left side
@@ -270,6 +311,7 @@ async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, expo
     camera.position.copy(aim).addScaledVector(ahead, distance * Math.cos(s)).addScaledVector(right, -distance * Math.sin(s));
     camera.position.y += rise; camera.lookAt(aim);
   }
+  showGhost(mode);
   camera.updateProjectionMatrix(); scene.updateMatrixWorld(true);
   renderer.setRenderTarget(target); renderer.setClearColor(0x000000, 0); renderer.clear();
   world.beginFrame(scene, camera); world.draw(scene, camera, target, 'opaque'); world.draw(scene, camera, target, 'transparent');
@@ -340,6 +382,14 @@ window.audit = ({ start = {}, script = [[1, '']], seconds = 6, after = .5, trace
       }
       (last[k] ||= new THREE.Quaternion()).copy(q);
     });
+    if (raised && body.wrist.amount === 1) {
+      // what is pinned to the forearm has to stand still before the eyes, and the finger be on its point
+      eyeCamera(); m.copy(camera.matrixWorld).invert().multiply(body.wrist.frame).multiply(body.wrist.picture);
+      a.setFromMatrixPosition(m); a.z += .47; q.setFromRotationMatrix(m);
+      if (!extra.external) { note('picture off mm', a.length() * 1000, a.toArray().map((n) => (n * 1000).toFixed(1)).join(' ')); note('picture turned deg', 2 * Math.acos(Math.min(1, Math.abs(q.w))) * 57.3, ''); }
+      const { touch, press } = asked(clock);
+      if (touch && body.wrist.point.x > .995) { a.copy(body.hands.finger.tip).applyQuaternion(body.rig.turn.hand[1]).add(at.wrist[1]).applyMatrix4(body.root.matrixWorld); note(press > .9 ? 'pressed off mm' : 'finger off mm', a.distanceTo(touch) * 1000, ''); }
+    }
     c.copy(at.head).applyMatrix4(body.root.matrixWorld);
     if (trace && clock >= trace[0] && clock <= trace[1]) { const f = (v) => v.map((n) => n.toFixed(3)).join(' '); rows.push(`${clock.toFixed(3)} head ${c.y.toFixed(3)} hip ${f([body.pose.pelvis.y, body.pose.pelvis.z])} sink ${f([body.sink, body.drop])} w ${f([body.wAir, body.wSlide, body.wCrouch, g.moving, g.run])} ph ${g.phase.toFixed(2)} ` + [0, 1].map((i) => { const o = g.boots[i]; return `| ${o.swing ? 'air' : 'on'} u${o.u.toFixed(2)} at ${f(body.pose.ankle[i].toArray())} foot ${f(body.pose.foot[i].toArray())} toe ${o.toe.toFixed(2)} held ${o.held.toFixed(2)} wrist ${f(body.pose.wrist[i].toArray())} elbow ${f(body.pose.elbow[i].toArray())} at ${f(at.elbow[i].toArray())}`; }).join(' ')); }
     if (head) note('head m/s up', Math.abs(c.y - head.y) * 60, ''); else head = new V3();

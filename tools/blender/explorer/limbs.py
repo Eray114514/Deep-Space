@@ -1,8 +1,10 @@
 """What is worn on the arms and legs. Made for the right side and mirrored."""
+import inspect
 from field import *
+import crisp, make
 from soma import ARM, UPPER, FORE, HIP, KNEE, ANKLE, soma, arm, leg
 
-PARTS = {}
+PARTS, MADE = {}, {}
 
 
 def part(name, material, lo, hi, tris, h=.0012, bone='', mirror=True, flip=False):
@@ -10,6 +12,15 @@ def part(name, material, lo, hi, tris, h=.0012, bone='', mirror=True, flip=False
         PARTS[name] = dict(flip=flip, fn=fn, material=material, lo=lo, hi=hi, tris=tris, h=h, bone=bone, mirror=mirror)
         return fn
     return keep
+
+
+def crisply(name, h, tris, worn=1.):
+    """What lies about the projector is seen from as near as it is: its edges are kept."""
+    p = PARTS.pop(name)
+    def made(detail=1.):
+        r = crisp.kept(name, lambda: crisp.carve(p['fn'], p['lo'], p['hi'], h, tris), inspect.getsource(p['fn']), inspect.getsource(gauntlet_form), str((h, tris)))
+        return make.mirrored(dict(r, wear=r['wear'] * F(worn), material=p['material'], bone=p['bone'], mirror=True, raw=0))
+    MADE[name] = made
 
 
 def along(p):
@@ -154,6 +165,9 @@ def gauntlet(p):
     return smax(d, -gauntlet_form(q, -.0050), .001)
 
 
+crisply('gauntlet', .0009, 2600, .66)
+
+
 @part('gauntlet-under', 'graphite', (.34, 1.02, -.07), (.62, 1.30, .07), 4200, .0012, 'forearm')
 def under(p):
     q, x, t, z = along(p)
@@ -177,59 +191,40 @@ def buckles(p):
     return out
 
 
-@part('wrist-ring', 'titanium', (.52, 1.00, -.06), (.66, 1.14, .06), 4200, .0009, 'forearm')
-def wrist(p):
-    q, x, t, z = along(p)
-    r = np.hypot(x, z)
-    d = cmax(np.abs(r - F(.0420)) - F(.0050), np.abs(t - F(.5555)) - F(.0100), .0020, .0006)
-    a = np.arctan2(z, x) / F(np.pi / 5)
-    d = cut(d, np.maximum(np.abs(a - np.round(a)) * F(np.pi / 5 * .047) - F(.0040), np.abs(t - F(.5590)) - F(.0030)), .0018, .0005)
-    return seam(d, t - F(.5515), .0010, .0016, .0004)
+def lathe(name, material, worn=0.):
+    """About the axis of the forearm, millimetres down it from the shoulder."""
+    def keep(fn):
+        def made(detail=1.):
+            r = crisp.kept(name, lambda: crisp.turned(*fn()), inspect.getsource(fn))
+            # x to the outer side of the arm, y behind, z down it
+            axes = ARM.m[:, [0, 2, 1]].T.astype(F)
+            return make.mirrored(dict(r, v=(r['v'] / F(1000)) @ axes + ARM.o, n=r['n'] @ axes, wear=r['wear'] * F(worn), material=material, bone='forearm', mirror=True, raw=0))
+        MADE[name] = made
+        return fn
+    return keep
 
 
-@part('wrist-index', 'orange', (.52, 1.00, -.06), (.66, 1.14, .06), 700, .0009, 'forearm')
-def index(p):
-    q, x, t, z = along(p)
-    r = np.hypot(x, z)
-    return np.maximum(np.abs(r - F(.0425)) - F(.0030), np.abs(t - F(.5680)) - F(.0018))
+@lathe('wrist-ring', 'titanium', 1.)
+def ring():
+    """Ten flats are let in for the glove's catches."""
+    a = ((np.arange(10)[:, None] + V(-.36, -.24, -.160, -.135, 0, .135, .160, .24, .36, .5)) * 2 * np.pi / 10).ravel()
+    def flat(a, r, z):
+        t = np.abs((a * 10 / (2 * np.pi) + .5) % 1 - .5)
+        return np.where((r > 46.9) & (z > 556) & (z < 562), r - 1.8 * (t < .14), r)
+    return [(37.2, 546.6), (38.4, 545.5), (45.0, 545.5), (46.3, 545.9), (47, 546.9), (47, 550.7), (45.4, 551.1), (45.4, 551.9), (47, 552.3), (47, 555.9), (46.99, 556.1), (46.99, 561.9), (47, 562.1), (47, 564.1),
+            (46.3, 565.1), (44.4, 565.5), (38.6, 565.5), (37.2, 564.6)], a, flat
 
 
-@part('wrist-seal', 'rubber', (.50, .98, -.06), (.68, 1.16, .06), 3000, .0011, 'forearm')
-def seal(p):
-    q, x, t, z = along(p)
-    r = np.hypot(x, z)
-    wave = F(.0016) * np.cos((t - F(.530)) * F(2 * np.pi / .0085))
-    return np.maximum(np.maximum(r - F(.0385) - wave, F(.028) - r), np.abs(t - F(.556)) - F(.028)) * F(.75)
+@lathe('wrist-index', 'orange', .5)
+def index():
+    return [(41, 565.6), (44.7, 565.6), (45.5, 566.3), (45.5, 569.1), (44.7, 569.8), (39, 569.8)], 60
 
 
-# The computer, on the left forearm only ----------------------------------------
-@part('console', 'graphite', (.42, 1.08, -.10), (.60, 1.28, .02), 3600, .0009, 'forearm', mirror=False, flip=True)
-def console(p):
-    q, x, t, z = along(p)
-    o = CONSOLE.to(p)
-    d = box(o, (0, 0, .0040), (.0300, .0410, .0075), .0025)
-    d = smax(d, (np.abs(o[:, 0]) + np.abs(o[:, 1])) * F(.707) - F(.0440), .002)
-    d = cut(d, rounded(o[:, 0], o[:, 1], [(-.0235, -.0270), (.0235, -.0270), (.0235, .0230), (-.0235, .0230)], .002), .0022, .0006)
-    for k in (-1, 0, 1):
-        d = smin(d, box(o, (k * .0125, .0315, .0115), (.0042, .0030, .0015), .0008), .0004)
-    return smin(d, box(o, (0, 0, -.0080), (.0200, .0300, .0080), .002), .002)
-
-
-def console_frame():
-    y = unit((R := .70710678, -R, 0))
-    n = unit(ARM.m @ V(.42, 0, -.907))
-    o = ARM.out([.0200, .446, -.0530])
-    f = Frame(o, y, n)
-    return f
-
-
-CONSOLE = console_frame()
-
-
-@part('console-screen', 'screen', (.42, 1.08, -.10), (.60, 1.28, .02), 200, .0009, 'forearm', mirror=False, flip=True)
-def screen(p):
-    o = CONSOLE.to(p)
-    return box(o, (0, -.0020, .0096), (.0230, .0245, .0006), .0005)
+@lathe('wrist-seal', 'rubber', .8)
+def seal():
+    """Bellows, and what closes them round the glove however the hand bends."""
+    t = np.arange(527.9, 584.6, 8.5 / 4)
+    return [(31, 527.8)] + [(38.5 + 1.7 * np.cos((x - 530) * 2 * np.pi / 8.5), x) for x in t] + [(31, 584.6), (27, 580), (8, 561)], 44
 
 
 # Thigh ---------------------------------------------------------------------

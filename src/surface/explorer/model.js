@@ -40,7 +40,7 @@ function settle(source) {
   return g;
 }
 
-/** The right glove, or the left one from it, with the fist as its one morph. */
+/** The right glove, or the left one from it. Its morphs are the fist and the pointing finger. */
 function glove(source, side) {
   const g = new THREE.BufferGeometry(), a = source.attributes, n = a.position.count;
   const plain = (from) => {
@@ -56,7 +56,7 @@ function glove(source, side) {
   g.setAttribute('normal', plain(find('_normal4')));
   g.setAttribute('uv', a.uv);
   g.setAttribute('kind', find('_kind'));
-  g.morphAttributes.position = [plain(find('_closed'))];
-  g.morphAttributes.normal = [plain(find('_closed_normal'))];
+  g.morphAttributes.position = [plain(find('_closed')), plain(find('_point'))];
+  g.morphAttributes.normal = [plain(find('_closed_normal')), plain(find('_point_normal'))];
   return g;
 }

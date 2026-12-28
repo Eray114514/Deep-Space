@@ -8,6 +8,7 @@ import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './three-extra-chunks-wgsl.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, woodChartTextures, woodChartWGSL, woodCharts } from '../../../vegetation/understorey-light.js';
 import { KIND, PRINT, STUFF } from '../../../surface/explorer/suit-finish.js';
+import { DEVICE, deviceRest } from '../../../surface/explorer/rig.js';
 
 const LAYOUT = [
   ['fog', 'f32'],
@@ -23,6 +24,9 @@ const LAYOUT = [
   ['cloud', 'f32'],    // how much of the sun is behind one
   ['land', 'vec3f'],   // the colour of the ground about, or nothing where it is not known
   ['wet', 'vec4f'],    // how far up it has stood in water, how dark that has left it and how it shines, and how wet the hands are
+  ['lit', 'f32'],      // the projector on the forearm, from at rest to throwing its picture
+  ['tint', 'vec3f'],
+  ['beam', 'vec4f'],   // the middle of that picture in the world, and how much light comes off it
   ['room', 'f32'],     // 1 under a roof that people built, where the environment is that of the room
 ];
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -52,6 +56,53 @@ ${PRINT.map(({ at, axes, size, on, box, paint = [0, 0, 0] }) => {
     }
   }`; }).join('\n')}
   return array<vec4f, 2>(at, paint);
+}`;
+
+// The projector's glass is looked into: from a point on it, along the ray of the
+// eye, both in the tube's own axes and millimetres from the middle of the front of it.
+const REST = deviceRest().elements;
+const glass = () => /* wgsl */`
+const DEVICE_AXES = mat3x3f(${[0, 1, 2].map((k) => v3(REST.slice(k * 4, k * 4 + 3))).join(', ')});
+const DEVICE_AT = ${v3(REST.slice(12, 15))};
+const TUBE_AXES = mat3x3f(vec3f(1.0, 0.0, 0.0), ${v3([0, DEVICE.aim.z, -DEVICE.aim.y])}, ${v3(DEVICE.aim.toArray())});
+struct Inside { color: vec3f, glow: vec3f }
+fn intoLens(at: vec3f, eye: vec3f, px: f32) -> Inside {
+  let dome = normalize(vec3f(at.xy, 31.2));
+  let ray = refract(eye, dome, 0.66);
+  var out = Inside(vec3f(0.004), vec3f(0.0));
+  // steps of the tube, each narrower than the last: how deep, how wide
+  const STEPS = array<vec2f, 5>(vec2f(2.4, 9.3), vec2f(4.6, 8.0), vec2f(6.8, 6.7), vec2f(9.0, 5.4), vec2f(11.0, 4.3));
+  let soft = px * 0.7;
+  var open = 1.0;
+  for (var i = 0; i < 5; i++) {
+    let s = STEPS[i];
+    let q = at.xy + ray.xy * (s.x / max(-ray.z, 0.2));
+    let r = length(q);
+    let on = smoothstep(s.y - soft, s.y + soft, r) * open;
+    let lip = 1.0 - smoothstep(0.12, 0.34 + soft, r - s.y);
+    // the light falls in from the front, less on each
+    let deep = 1.0 - f32(i) * 0.17;
+    out.color += on * (vec3f(0.010) + vec3f(0.085, 0.088, 0.094) * lip) * deep * deep;
+    out.glow += on * U.tint * (0.045 + 0.34 * lip) * (0.18 + 0.21 * f32(i));
+    open -= on;
+  }
+  // the inner glass, and the source behind it
+  let q = at.xy + ray.xy * (12.4 / max(-ray.z, 0.2));
+  let r = length(q);
+  let core = 1.0 - smoothstep(0.9, 2.1 + soft, r);
+  out.color += open * mix(vec3f(0.010, 0.008, 0.020), vec3f(0.055, 0.040, 0.085), smoothstep(1.0, 4.2, r));
+  out.glow += open * (mix(U.tint, vec3f(1.0), 0.65 * core) * (5.0 * core + 0.9 * exp(-r * 0.62)));
+  return out;
+}
+fn intoWindow(at: vec2f, px: f32) -> vec3f {
+  // two eyes that watch the hand, and what lights it for them
+  let r = min(length(at - vec2f(-5.6, 0.0)), length(at - vec2f(5.6, 0.0)));
+  let soft = px * 0.7;
+  var c = vec3f(0.0035, 0.0035, 0.0045);
+  c = mix(c, vec3f(0.050, 0.052, 0.055), smoothstep(2.75 + soft, 2.75 - soft, r) * smoothstep(2.15 - soft, 2.15 + soft, r));
+  c = mix(c, vec3f(0.020, 0.012, 0.034), smoothstep(1.35 + soft, 1.35 - soft, r));
+  let d = max(abs(at.x) - 0.9, abs(at.y) - 0.9);
+  return mix(c, vec3f(0.032, 0.012, 0.014), smoothstep(soft, -soft, d));
 }`;
 
 const DETAIL = /* wgsl */`
@@ -111,6 +162,7 @@ ${PMREM_WGSL}
 ${woodChartBindings(2, 7) + WOOD_LIGHT_WGSL + WOOD_SUN_WGSL + woodChartWGSL('U')}
 ${table()}
 ${print()}
+${glass()}
 ${DETAIL}
 
 struct VOut {
@@ -270,6 +322,8 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   var glow = vec3f(0.0);
   var slope = vec3f(0.0);     // of the surface, in the bind pose
   var height = 0.0;           // metres, for what has an edge
+  var coat = vec3f(0.0);      // what a coat of its own gives back, where there is one
+  let onDevice = (p - DEVICE_AT) * DEVICE_AXES * 1000.0;
 
   // Cloth and grain -----------------------------------------------------------
   var w = pow(abs(rest), vec3f(6.0));
@@ -349,29 +403,84 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     albedo *= mix(0.72, 1.08, broad) * mix(0.90, 1.04, turned);
     albedo = mix(albedo, vec3f(0.60, 0.59, 0.56), crest * (0.10 + 0.25 * patch0));
     rough += 0.16 * (turned - 0.5) + 0.18 * (patch0 - 0.5);
+  } else if (kind == ${KIND.machined}u || kind == ${KIND.anodised}u) {
+    // milled, and drawn lengthwise with a fine paper; or blasted and dyed, and
+    // through to the metal at the corners that rub
+    let q = onDevice * vec3f(0.05, 1.7, 1.7);
+    let drawn = mix(0.5, 0.6 * grainAt(q) + 0.4 * grainAt(q * 2.7 + 11.0), near);
+    let handled = smoothstep(0.30, 0.75, 0.6 * broad + 0.4 * patch0);
+    if (kind == ${KIND.machined}u) {
+      albedo *= mix(0.86, 1.06, drawn) * mix(0.90, 1.0, handled);
+      albedo = mix(albedo, vec3f(0.62, 0.61, 0.59), crest * (0.35 + 0.45 * patch0));
+      rough += 0.16 * (drawn - 0.5) + 0.12 * (0.5 - handled) - 0.05 * crest;
+      height += 0.0000016 * drawn * near;
+    } else {
+      let bead = mix(0.5, speck, near);
+      let bare = smoothstep(0.95, 1.10, crest + 0.55 * (fine - 0.5) + 0.40 * (speck - 0.5));
+      albedo = mix(albedo * mix(0.90, 1.10, bead), vec3f(0.42, 0.42, 0.41), bare);
+      metal = bare;
+      coat = vec3f(0.062, 0.065, 0.070);
+      rough += 0.10 * (bead - 0.5) - 0.10 * handled - 0.08 * crest;
+      height += 0.0000050 * bead * near;
+    }
   } else if (kind == ${KIND.rubber}u || kind == ${KIND.leather}u) {
     albedo *= mix(0.80, 1.22, broad);
     albedo = mix(albedo, albedo * 2.3 + 0.006, crest * (0.25 + 0.75 * patch0) * 0.75);
     rough += 0.20 * (patch0 - 0.5) - 0.12 * crest;
   }
 
+  // Glass ---------------------------------------------------------------------
+  // The way of the eye's ray in the bind pose: the piece is stiff, so what turns
+  // the one triangle into the other turns the ray.
+  var looked = p;
+  let sx = dpdx(in.vViewPosition);
+  let sy = dpdy(in.vViewPosition);
+  let bx = dpdx(p);
+  let by = dpdy(p);
+  if (kind == ${KIND.lens}u || kind == ${KIND.pane}u) {
+    let sn = cross(sx, sy);
+    let toEye = normalize(in.vViewPosition);
+    // (vViewPosition runs from the place to the eye: both its slopes are turned about)
+    let ray = normalize((bx * dot(cross(sy, sn), toEye) + by * dot(cross(sn, sx), toEye) - cross(bx, by) * dot(sn, toEye)) / max(dot(sn, sn), 1e-30));
+    let eye = ray * DEVICE_AXES;
+    let mm = px * 1000.0;
+    if (kind == ${KIND.pane}u) {
+      looked = p + ray * (0.0009 / max(-eye.z, 0.25));
+    } else if (kind == ${KIND.lens}u) {
+      if (onDevice.y > -14.0) {
+        let at = (onDevice - ${v3(DEVICE.lens.toArray().map((x) => x * 1000))}) * TUBE_AXES;
+        let inside = intoLens(at, eye * TUBE_AXES, mm);
+        albedo = inside.color;
+        glow = inside.glow * U.lit;
+        coat = mix(vec3f(0.030, 0.052, 0.040), vec3f(0.075, 0.028, 0.090), smoothstep(2.0, 9.0, length(at.xy)));
+      } else {
+        albedo = intoWindow(onDevice.xy + eye.xy * (1.4 / max(-eye.z, 0.3)) - vec2f(26.0, -22.5), mm);
+        coat = vec3f(0.036, 0.030, 0.050);
+      }
+    }
+  }
+
   // Print ---------------------------------------------------------------------
-  let found = findPrint(p, rest, kind);
+  let found = findPrint(looked, rest, kind);
   let foot = clamp(log2(max(px * 0.6 * found[0].z * 1024.0, 1e-4)), 0.0, 6.0);
-  let ink = textureSampleLevel(page, pageSampler, found[0].xy, foot).rg * found[0].w;
+  let ink = textureSampleLevel(page, pageSampler, found[0].xy, foot).rgb * found[0].w;
   if (kind == ${KIND.screen}u) {
     glow = mix(vec3f(0.10, 0.62, 0.66), vec3f(0.62, 0.95, 0.92), ink.g) * ink.g * 0.85 + vec3f(0.004, 0.012, 0.014);
+  } else if (kind == ${KIND.pane}u) {
+    glow = mix(U.tint * 0.45, mix(U.tint, vec3f(1.0), 0.38), ink.g) * ink.g * 0.95 * U.lit + U.tint * (0.010 * U.lit + 0.10 * ink.b * (1.0 - U.lit));
   } else {
     let worn = smoothstep(0.30, 0.46, fine * 0.55 + patch0 * 0.35 + broad * 0.25);
     albedo = mix(albedo, found[1].rgb, ink.r * worn * 0.92);
   }
   if (kind == ${KIND.lamp}u) { glow = vec3f(0.80, 0.92, 1.0) * 0.9; }
+  if (kind == ${KIND.signal}u) { glow = mix(U.tint, vec3f(1.0), 0.35) * 1.3 * U.lit; }
+  if (kind == ${KIND.rubber}u) { glow = U.tint * 0.55 * ink.r * U.lit; }
 
   // Dirt lies in the corners, and climbs from the ground ------------------------
   let climb = smoothstep(0.62, 0.02, p.y + 0.22 * (patch0 - 0.5) + 0.16 * (broad - 0.5)) * onFoot;
   let up = 0.5 + 0.5 * rest.y;
   var dust = low * 0.36 + climb * (0.06 + 0.50 * patch0 * fine + 0.24 * up * up) + 0.04 * up * patch0;
-  dust *= f32(kind != ${KIND.visor}u && kind != ${KIND.lamp}u && kind != ${KIND.screen}u) * (1.0 - 0.6 * crest);
+  dust *= f32(kind != ${KIND.visor}u && kind != ${KIND.lamp}u && kind != ${KIND.screen}u && kind != ${KIND.lens}u && kind != ${KIND.pane}u && kind != ${KIND.signal}u) * (1.0 - 0.6 * crest);
   dust = saturate(dust);
   albedo = mix(albedo, vec3f(0.150, 0.122, 0.092), dust * 0.62);
   rough = mix(rough, 0.92, dust * 0.75);
@@ -379,9 +488,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
 
   // Bend the normal by both: a slope is read across the pixel ---------------------
   let baseNormal = normalize(in.vNormal);
-  let sx = dpdx(in.vViewPosition);
-  let sy = dpdy(in.vViewPosition);
-  let rise = vec2f(dot(slope, dpdx(p)) + dpdx(height), dot(slope, dpdy(p)) + dpdy(height));
+  let rise = vec2f(dot(slope, bx) + dpdx(height), dot(slope, by) + dpdy(height));
   let r1 = cross(sy, baseNormal);
   let r2 = cross(baseNormal, sx);
   let det = dot(sx, r1);
@@ -419,7 +526,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   var outside = 1.0;
   if (U.room < 0.5 && lights.numHemisphereLights > 0u) {
     let day = smoothstep(0.01, 0.12, dot(lights.hemisphereLights[0].skyColor, vec3f(0.333)));
-    outside = mix(mix(1.0, 0.40, day), 1.0, metalnessFactor);
+    outside = mix(mix(1.0, 0.40, day), mix(1.0, 0.72, day), metalnessFactor);
   }
   let diffuseColor = vec4f(albedo * outside, 1.0);
   var material: PhysicalMaterial;
@@ -428,7 +535,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   material.metalness = metalnessFactor;
   let dxy = max(abs(dpdx(baseNormal)), abs(dpdy(baseNormal)));
   material.roughness = min(clamp(rough, 0.045, 1.0) + min(max(max(dxy.x, dxy.y), dxy.z), 0.35), 1.0);
-  material.specularColor = vec3f(0.04 * mix(0.65, 1.0, U.room));
+  material.specularColor = select(vec3f(0.04 * mix(0.65, 1.0, U.room)), coat, coat.r > 0.0);
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
   material.specularF90 = 1.0;
 
@@ -465,6 +572,21 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     }
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
+  // a screen is as bright as the light about it asks for
+  var asked = 1.0;
+  if (U.room < 0.5 && lights.numHemisphereLights > 0u) { asked = clamp(dot(lights.hemisphereLights[0].skyColor, vec3f(0.14)), 0.015, 0.7); }
+  // and so is the picture the projector throws, which shines on the one who wears it
+  var thrown = vec3f(0.0);
+  if (U.beam.w > 0.0) {
+    let to = (frame.viewMatrix * vec4f(U.beam.xyz, 1.0)).xyz - geometryPosition;
+    let far = length(to);
+    lit += U.tint * (U.beam.w * asked * 0.050 * saturate(0.35 + 0.65 * dot(geometryNormal, to / max(far, 1e-4))) / (far * far + 0.03));
+    if (kind == ${KIND.visor}u) {
+      let back = reflect(-geometryViewDir, geometryNormal);
+      let past = length(to - back * dot(to, back));
+      thrown = U.tint * (U.beam.w * asked * 0.26 * smoothstep(0.0, 0.1, dot(to, back)) * exp(-past * past * 75.0));
+    }
+  }
   var iblIrradiance = vec3f(0.0);
   var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
   for (var i = 0u; i < lights.numHemisphereLights; i++) {
@@ -486,6 +608,9 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   irradiance += lit;
   iblIrradiance *= wood.sky;
   radiance *= wood.sky;
+  // The sky on record is clear and without the land's haze: bare metal and dark
+  // paint would take the whole of its blue.
+  if (U.room < 0.5) { radiance = mix(radiance, vec3f(dot(radiance, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.03, 1.0, 0.96), 0.72); }
   let ray = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir, geometryNormal), frame.viewMatrix);
   let bend = fwidth(ray);
   let mirrors = kind == ${KIND.visor}u && U.room < 0.5 && U.useEnvMap > 0.5 && lights.numHemisphereLights > 0u && lights.numDirectionalLights > 0u;
@@ -508,8 +633,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   // A cloud takes the sun off whatever is on record, to a floor that is brighter
   // than a wood in a mirror. But for the sun's own glint the visor is not lit by it.
   // @lighting exportMade(mirrors && dot(reflectedLight.directSpecular, vec3f(1.0)) < 0.02);
-  // a screen is as bright as the light about it asks for
-  if (U.room < 0.5 && lights.numHemisphereLights > 0u) { glow *= clamp(dot(lights.hemisphereLights[0].skyColor, vec3f(0.14)), 0.015, 0.7); }
+  glow = glow * asked + thrown;
   // and the lamps burn when the light at the brow does
   if (kind == ${KIND.lamp}u && lights.numPointLights > 0u) {
     glow += min(lights.pointLights[0].color, vec3f(1.0)) * 0.6 * step(length(lights.pointLights[0].position - geometryPosition), 0.6);
@@ -552,6 +676,7 @@ export const portExplorerSuit = worldMaterialPort(function (material) {
       fog: { get value() { return material.fog ? 1 : 0; } },
       useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
       fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room, wet: light.wet, land: light.land, cloud: light.cloud,
+      lit: light.lit, tint: light.tint, beam: light.beam,
       textiles: { get value() { return material.normalMap; } },
       page: { value: page },
       envMap: { get value() { return pmrem(); } },

@@ -21,6 +21,7 @@ for side in ('left', 'right'):
     BONES += [f'{b}:{side}' for b in ARM_BONES]
 for side in ('left', 'right'):
     BONES += [f'{b}:{side}' for b in LEG_BONES]
+BONES.append('projector')                # the barrel on the left forearm, which comes out
 INDEX = {b: i for i, b in enumerate(BONES)}
 RIGID = {'spine': 'waist', 'upperArm': 'upperTwist', 'forearm': 'foreTwist', 'thigh': 'thighTwist'}
 # The wearer sees all but what is round their own head and on their back.
@@ -141,12 +142,12 @@ def section(key):
     for k, s in SECTION.items():
         if key.startswith(k):
             return s
-    if key in ('arm-band', 'elbow', 'elbow-strap', 'console', 'console-screen') or key.startswith(('gauntlet', 'wrist')):
+    if key in ('arm-band', 'elbow', 'elbow-strap') or key.startswith(('gauntlet', 'wrist')):
         return 'arms'
     return 'lower'
 
 
-def open_sky(v, n, tree, rays=36, reach=.22):
+def open_sky(v, n, tree, rays=36, reach=.22, off=.0009):
     """How much of what is over each point is open, by casting rays."""
     k = np.arange(rays) + .5
     r = np.sqrt(k / rays)
@@ -158,7 +159,7 @@ def open_sky(v, n, tree, rays=36, reach=.22):
     t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
     b = np.cross(n, t)
     for i in range(len(v)):
-        o = Vector(v[i] + n[i] * .0009)
+        o = Vector(v[i] + n[i] * off)
         dirs = disc[:, :1] * t[i] + disc[:, 1:2] * b[i] + disc[:, 2:] * n[i]
         seen = 0.
         for d in dirs:
@@ -215,13 +216,25 @@ def sleeves(c, chunks):
     chunks.append(out)
 
 
+def tucked(v):
+    """The sleeve drawn in under the gauntlet, which it does not turn quite as far as."""
+    s = soma.mirrored(v)
+    q = ARM.to(s)
+    on = ramp(.378, .398, q[:, 1]) * ramp(-.055, .040, q[:, 1]) * (np.hypot(q[:, 0], q[:, 2]) < .075)
+    # and out of sight behind the bellows at the wrist
+    q[:, [0, 2]] *= (1 - on * (.20 + .32 * ramp(.480, .512, q[:, 1])))[:, None]
+    s = ARM.out(q)
+    s[:, 0] *= np.where(v[:, 0] > 0, 1, -1)
+    return s.astype(np.float32)
+
+
 def main():
     args = sys.argv[sys.argv.index('--') + 1:]
     folder, detail = args[0], float(args[1]) if len(args) > 1 else .4
     os.makedirs(folder, exist_ok=True)
     t0 = time.time()
     chunks = []
-    for module in ('suit', 'helmet', 'torso', 'limbs'):
+    for module in ('suit', 'helmet', 'torso', 'limbs', 'projector'):
         for key, r in make.parts(module, detail=detail):
             v, n, f = r['v'], r['n'], r['f']
             sides = [('left' if r.get('flip') else 'right', slice(None), slice(None))]
@@ -230,8 +243,11 @@ def main():
                 sides = [('right', slice(0, k), slice(0, m)), ('left', slice(k, None), slice(m, None))]
             for side, vs, fs in sides:
                 vv, ff = v[vs], f[fs] - (vs.start or 0)
+                w = weigh(key, r, r['start'][vs] if 'start' in r else vv, side)
+                if key == 'suit':
+                    vv = tucked(vv)
                 chunks.append(dict(key=key, side=side, v=vv, n=n[vs], f=ff, wear=r['wear'][vs] * (KNOCKED.get(key, .55) if r['material'] in PAINTED else 1), dirt=r['dirt'][vs], uv=r['uv'][vs] if 'uv' in r else np.tile([[1., 200.]], (len(vv), 1)),
-                                   w=weigh(key, r, r['start'][vs] if 'start' in r else vv, side), m=palette.INDEX[r['material']], s=section(key)))
+                                   w=w, m=palette.INDEX[r['material']], s=section(key), small='small' in r))
     print('parts', len(chunks), 'triangles', sum(len(c['f']) for c in chunks), f'{time.time() - t0:.0f}s', flush=True)
     for c in [c for c in chunks if c['key'] == 'suit']:
         sleeves(c, chunks)
@@ -254,7 +270,7 @@ def main():
     allv = np.concatenate(vs)
     tree = BVHTree.FromPolygons(allv.tolist(), np.concatenate(fs).tolist(), all_triangles=True)
     for c in chunks:
-        c['ao'] = open_sky(c['v'].astype(float), c['n'].astype(float), tree)
+        c['ao'] = open_sky(c['v'].astype(float), c['n'].astype(float), tree, *((64, .05, .00025) if c['small'] else ()))
         dark = c['ao'] < .012
         if c['key'] == 'suit':
             # and is not as dark, once it is out, as where it lay
@@ -273,7 +289,7 @@ def main():
         c['f'] = to[c['f']]
         for k in ('v', 'n', 'wear', 'dirt', 'ao', 'w', 'uv'):
             c[k] = c[k][used]
-        if len(c['f']) and c['key'] not in ('suit', 'back-pouch', 'thigh-pocket'):
+        if len(c['f']) and not c['small'] and c['key'] not in ('suit', 'back-pouch', 'thigh-pocket'):
             calm(c)
     print('sky', f'{time.time() - t0:.0f}s', flush=True)
     meta = dict(bones=BONES, sections={})

@@ -21,16 +21,21 @@ let triangles = 0;
 
 // The gloves are the ones the first-person tools are held in, so that a hand
 // is the same from inside the helmet and from across a clearing: here open,
-// with the fist beside it, and no finer than anyone will see.
+// with the fist and the pointing finger beside it, and no finer than anyone will see.
+const CUFF_END = .040;
 function glove(target) {
-  const [open, shut] = [
+  const [open, shut, point] = [
     { fingers: [[.08, .14, .08, .06], [.12, .17, .11, 0], [.15, .22, .15, -.04], [.2, .26, .17, -.11]], thumb: [[-.76, -.22, -.63], [-.3, -.35, -.88], [.04, -.41, -.91]] },
     { fingers: [[.66, 1.36, .76, .03], [.82, 1.51, .88, 0], [.89, 1.49, .9, -.03], [.95, 1.42, .94, -.05]], thumb: [[-.54, -.42, -.74], [.25, -.53, -.85], [.83, -.23, -.46]] },
+    { fingers: [[.10, .13, .09, .02], [.80, 1.42, .84, 0], [.92, 1.46, .88, -.03], [.98, 1.40, .92, -.05]], thumb: [[-.50, -.38, -.78], [.30, -.42, -.86], [.85, -.16, -.50]] },
   ].map((pose) => buildHand({ mirror: false, gloveOnly: true, forearm: [0, 0, 1], ...pose }).fabric.attributes);
-  const index = buildHand({ mirror: false, gloveOnly: true, forearm: [0, 0, 1], fingers: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], thumb: [[-.76, -.22, -.63], [-.3, -.35, -.88], [.04, -.41, -.91]] }).fabric.index.array;
-  const n = open.position.count, tone = (i) => open.color.getX(i), hint = new Float32Array(n * 7);
-  for (let i = 0; i < n; i++) hint.set([open.normal.getX(i), open.normal.getY(i), open.normal.getZ(i), shut.position.getX(i) * 20, shut.position.getY(i) * 20, shut.position.getZ(i) * 20, Math.min(tone(i), 12) / 12], i * 7);
-  const [kept] = MeshoptSimplifier.simplifyWithAttributes(new Uint32Array(index), new Float32Array(open.position.array), 3, hint, 7, [.6, .6, .6, .8, .8, .8, .5], null, target * 3, .02);
+  const all = buildHand({ mirror: false, gloveOnly: true, forearm: [0, 0, 1], fingers: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], thumb: [[-.76, -.22, -.63], [-.3, -.35, -.88], [.04, -.41, -.91]] }).fabric.index.array;
+  // the cuff ends within the ring at the wrist, or it comes out beside it when the hand bends
+  const index = [];
+  for (let i = 0; i < all.length; i += 3) if ([0, 1, 2].some((k) => open.position.getZ(all[i + k]) < CUFF_END)) index.push(all[i], all[i + 1], all[i + 2]);
+  const n = open.position.count, tone = (i) => open.color.getX(i), hint = new Float32Array(n * 10);
+  for (let i = 0; i < n; i++) hint.set([open.normal.getX(i), open.normal.getY(i), open.normal.getZ(i), shut.position.getX(i) * 20, shut.position.getY(i) * 20, shut.position.getZ(i) * 20, point.position.getX(i) * 20, point.position.getY(i) * 20, point.position.getZ(i) * 20, Math.min(tone(i), 12) / 12], i * 10);
+  const [kept] = MeshoptSimplifier.simplifyWithAttributes(new Uint32Array(index), new Float32Array(open.position.array), 3, hint, 10, [.6, .6, .6, .8, .8, .8, .8, .8, .8, .5], null, target * 3, .02);
   const to = new Int32Array(n).fill(-1), from = [];
   const out = kept.map((i) => (to[i] < 0 ? (to[i] = from.push(i) - 1) : to[i]));
   const gather = (a, k) => new Float32Array(from.flatMap((i) => [...a.array.slice(i * k, i * k + k)]));
@@ -41,7 +46,7 @@ function glove(target) {
   });
   // no sewn line, and never on the ground
   const uv = new Float32Array(from.length * 2).map((_, i) => (i % 2 ? 300 : 1));
-  return { index: out, position: gather(open.position, 3), normal: gather(open.normal, 3), uv, kind, closed: gather(shut.position, 3), closedNormal: gather(shut.normal, 3) };
+  return { index: out, position: gather(open.position, 3), normal: gather(open.normal, 3), uv, kind, closed: gather(shut.position, 3), closedNormal: gather(shut.normal, 3), point: gather(point.position, 3), pointNormal: gather(point.normal, 3) };
 }
 // A shadow has only an outline: the same vertices, and the few triangles that
 // keep it within some millimetres, however the joints are bent.
@@ -77,7 +82,8 @@ for (const name of [...Object.keys(meta.sections), 'glove']) {
     .setAttribute('_NORMAL4', accessor('VEC4', short(part('normal', Float32Array)), true))
     .setAttribute('TEXCOORD_0', accessor('VEC2', step(part('uv', Float32Array), 8192)))
     .setAttribute('_KIND', accessor('VEC4', part('kind', Uint8Array), true));
-  if (hand) primitive.setAttribute('_CLOSED', accessor('VEC3', step(hand.closed, 16384))).setAttribute('_CLOSED_NORMAL', accessor('VEC4', short(hand.closedNormal), true));
+  if (hand) primitive.setAttribute('_CLOSED', accessor('VEC3', step(hand.closed, 16384))).setAttribute('_CLOSED_NORMAL', accessor('VEC4', short(hand.closedNormal), true))
+    .setAttribute('_POINT', accessor('VEC3', step(hand.point, 16384))).setAttribute('_POINT_NORMAL', accessor('VEC4', short(hand.pointNormal), true));
   else primitive.setAttribute('JOINTS_0', accessor('VEC4', part('joints', Uint8Array))).setAttribute('WEIGHTS_0', accessor('VEC4', part('weights', Uint8Array), true));
   scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(primitive)));
   triangles += index.length / 3;

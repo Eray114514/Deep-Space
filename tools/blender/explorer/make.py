@@ -56,6 +56,15 @@ def build(p, detail=1.):
     return dict(v=v, f=f, n=n, wear=out, dirt=into, raw=raw)
 
 
+def mirrored(r):
+    """A right side with its left one after it."""
+    v, n, f = r['v'], r['n'], r['f']
+    m = np.array([-1, 1, 1], np.float32)
+    k = len(v)
+    return dict(r, v=np.concatenate([v, v * m]), n=np.concatenate([n, n * m]), f=np.concatenate([f, f[:, ::-1] + k]),
+                wear=np.tile(r['wear'], 2), dirt=np.tile(r['dirt'], 2), first=len(f), half=k)
+
+
 def parts(module, only=None, detail=1.):
     mod = importlib.import_module(module)
     os.makedirs(CACHE, exist_ok=True)
@@ -88,9 +97,5 @@ def parts(module, only=None, detail=1.):
             m = np.array([-1, 1, 1], np.float32)
             r = dict(r, v=r['v'] * m, n=r['n'] * m, f=r['f'][:, ::-1], flip=True)
         elif p.get('mirror'):
-            v, n, f = r['v'], r['n'], r['f']
-            m = np.array([-1, 1, 1], np.float32)
-            k = len(v)
-            r = dict(r, v=np.concatenate([v, v * m]), n=np.concatenate([n, n * m]), f=np.concatenate([f, f[:, ::-1] + k]),
-                     wear=np.tile(r['wear'], 2), dirt=np.tile(r['dirt'], 2), first=len(f), half=k)
+            r = mirrored(r)
         yield key, r
