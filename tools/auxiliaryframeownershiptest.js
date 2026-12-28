@@ -38,7 +38,7 @@ function worldFixture({ busy = false, ready = true, shipPending = false, bootstr
     nav: { pos: {} }, universe: { system: {} }, celestialClock: { epoch: 5 },
     giantOcclusion: new GiantOcclusion(), nearest: null, arrival: null, riftRoute: null,
     state: 'space', shipView: { viewMode: 'chase', isCockpit() { return this.viewMode === 'cockpit'; } }, envUnderwater: false,
-    ship: { group: {}, foregroundOnly: true }, foregroundPass: {}, rigidWorldObjects: new Map(),
+    inFlight: () => context.state === 'space', ship: { group: {}, foregroundOnly: true }, foregroundPass: {}, rigidWorldObjects: new Map(),
   };
   context.nodePipeline = { renderPass: {}, submitFrame(work) {
     if (busy) return false;
