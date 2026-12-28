@@ -221,7 +221,7 @@ fn basinSun(uv: vec2f, h: f32, up: vec3f, mu: f32) -> f32 {
 }
 //#end
 // ---- varyings read as globals by the helper functions, and the patch globals
-var<private> gSnowW: f32 = 0.0;
+var<private> gSnowW: f32 = 0.0; var<private> gThaw: vec3f = vec3f(0.0); // and how far a patch of it has gone: its slope at the edge, and how old it lies
 var<private> gAlpineRelief: f32 = 0.0;
 var<private> gRockRelief: f32 = 0.0;
 var<private> gRockSlope: vec3f = vec3f(0.0);
@@ -938,6 +938,11 @@ fn wakes(at: vec2f, way: vec2f, cell: f32) -> f32 {
   }
   return most;
 }
+const SNOW_OLD = vec3f(0.56, 0.55, 0.53);
+// Where the wind has laid the snow of a thinning cover: four sizes of drift, down to a stride across
+fn snowDrifts(q: vec4f) -> vec4f {
+  return vec4f(meadowNoise(q.xyz, vec3u(8, 8, 4)), meadowNoise(q.yzx, vec3u(16, 16, 16)), meadowNoise(q.zwy, vec3u(32, 32, 32)), meadowNoise(q.wxz, vec3u(128, 128, 64))) * vec4f(1.1, 0.8, 0.42, 0.20);
+}
 fn whiteWater(at: vec2f, trail: vec2f, run: vec2f, whole: f32, deep: f32, shaken: vec2f, mean: f32, grain: f32, time: f32) -> Froth {
   let k1 = 1.0 - smoothstep(0.050, 0.17, grain); let k2 = 1.0 - smoothstep(0.018, 0.06, grain); let k3 = 1.0 - smoothstep(0.012, 0.04, grain); let k4 = 1.0 - smoothstep(0.005, 0.018, grain);
   // (there is most of it where the stones come near the top, hardly any over a pool)
@@ -1333,8 +1338,10 @@ override distantLand: bool = false;
   var cover: LandCover;
   // Where the triangles of a wall that a fall comes down reach out over its pool, they are the wall and no water
   let plumb = normalize(vLocalPos); var facing_ = U.uTerrainViewToLocal * cross(dpdx(vViewPosition), dpdy(vViewPosition)); facing_ *= select(-1.0, 1.0, dot(facing_, plumb) > 0.0) / max(length(facing_), 1e-12);
-  let wallFoot = ground.weight * smoothstep(0.30, 0.55, ground.white) * smoothstep(0.18, 0.34, 1.0 - dot(facing_, plumb));
+  var wallFoot = ground.weight * smoothstep(0.30, 0.55, ground.white) * smoothstep(0.18, 0.34, 1.0 - dot(facing_, plumb));
   if (wallFoot > 0.0) { ground.river = mix(ground.river, max(ground.river, 26.0), wallFoot); }
+  // (that wall is bare rock. The bank of a torrent is not, and told by its triangles its turf ended in teeth)
+  wallFoot *= smoothstep(0.10, 0.35, ground.rock);
   gFell = max(wallFoot, ground.weight * smoothstep(0.90, 0.99, ground.white) * smoothstep(0.20, 0.24, ground.fall) * smoothstep(0.90, 1.0, ground.rock) * smoothstep(0.45, 0.60, 1.0 - dot(vLocalNrm, plumb)));   // (on such a wall the pages have all of these at their most)
 //#old
   let vLocalNrm = in.vLocalNrm;
@@ -1997,6 +2004,10 @@ override distantLand: bool = false;
     if (ground.river > 62.0) {
       let level = clamp(1.0 - slope, 0.05, 1.0); gShingleSea = vec3f(gStrand * smoothstep(0.25, 0.75, gShoreStony) * smoothstep(-6.0, -3.0, shoreHeight) * U.uNearReady, shoreHeight, shingleStrand(shoreHeight, sqrt(1.0 - level * level) / level));
     }
+    // (the last of the snow goes first where water runs past it)
+    if (cover.snow > 0.004 && ground.weight > 0.0 && ground.river < 14.0) {
+      cover.snow *= 1.0 - (1.0 - smoothstep(0.35, 0.75, cover.snow)) * ground.weight * (1.0 - smoothstep(3.0, 11.0, ground.river + 5.0 * (terrainField(plot * 0.21 + 13.0) - 0.5)));
+    }
     // Where snow lies the water is shut: ice grows out from the banks, and it snows on that
     // as on the land. The wind keeps some of it swept, and down the middle, where it runs
     // too quick to freeze, a dark thread of water stays open.
@@ -2198,12 +2209,20 @@ override distantLand: bool = false;
     if (U.uEarthLike > 0.5 && cover.snow > 0.01 && cover.snow < 0.99 && pixelMetres < 6.0) {
       let q = meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns);
       let seen = 1.0 - smoothstep(vec4f(1.6, 0.8, 0.4, 0.12), vec4f(6.0, 3.0, 1.5, 0.45), vec4f(pixelMetres));
-      let waves = vec4f(meadowNoise(q.xyz, vec3u(8, 8, 4)), meadowNoise(q.yzx, vec3u(16, 16, 16)), meadowNoise(q.zwy, vec3u(32, 32, 32)), meadowNoise(q.wxz, vec3u(128, 128, 64))) * vec4f(1.1, 0.8, 0.42, 0.20);
+      let waves = snowDrifts(q);
       let lies = 1.7 * (cover.snow - 0.5) + dot(waves, seen);
       let soft = 0.10 + 0.75 * (1.0 - dot(seen, vec4f(0.42, 0.30, 0.18, 0.10)));
-      gSnowW = max(smoothstep(-soft, soft, lies), min(-in.vFoot.z, 1.0));
+      let lain = smoothstep(-soft, soft, lies);
+      gSnowW = max(lain, min(-in.vFoot.z, 1.0));
+      // What thaws at the edge of a patch soaks the ground there. The patch is a hand or two thick, highest
+      // in the middle, and the last of the snow is old and grey
+      let last_ = seen.z * (1.0 - smoothstep(0.40, 0.80, cover.snow)); gBankWet = max(gBankWet, 0.85 * last_ * smoothstep(-0.36, -0.04, lies) * (1.0 - lain));
+      if (last_ * lain > 0.01) {
+        gThaw.z = last_ * mix(0.70, 1.0, 1.0 - smoothstep(0.0, 0.45, lies)); let here = terrainDetailPosition(); let all_ = dot(waves, vec4f(1.0)); let clear = last_ * (1.0 - smoothstep(0.05, 0.20, pixelMetres));
+        if (clear > 0.0) { gThaw = vec3f((vec2f(dot(snowDrifts(meadowCoords(here + 0.12 * U.uScanFrame[0], U.uCoverPhase, U.uMeadowTurns)), vec4f(1.0)), dot(snowDrifts(meadowCoords(here + 0.12 * U.uScanFrame[1], U.uCoverPhase, U.uMeadowTurns)), vec4f(1.0))) - all_) / 0.12 * (0.46 * clear * exp(-2.4 * max(lies + 0.1, 0.0))), gThaw.z); }
+      }
     }   // (blown in against a stone: ground-heaps.js)
-    diffuseColor = vec4f(mix(diffuseColor.rgb, U.uLand[LAND_SNOW], gSnowW), diffuseColor.a);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, U.uLand[LAND_SNOW] * mix(vec3f(1.0), SNOW_OLD, gThaw.z), gSnowW), diffuseColor.a);
 
 //#old
     // Let sun-dried grass on the shoulders give way to damp turf along
@@ -3239,8 +3258,14 @@ override distantLand: bool = false;
     var spot: SandSpot; spot.at = scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart);
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
     let k = saturate(gSnowy) * (1.0 - gCanopyFar); let snow = snowLaid(spot, SnowSpot(gSnowCalm, smoothstep(0.55, 0.95, gSnowW), gHoar));
-    diffuseColor = vec4f(mix(diffuseColor.rgb, snow.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, snow.rough, k); gSnowSpark = snow.spark * k;
-    gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-snow.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, snow.sun, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - snow.sky) * k);
+    var tone = snow.colour;
+    if (gThaw.z > 0.01) {
+      // (needles, bark and dust come out of it as it goes, and stay on top)
+      let near_ = 1.0 - smoothstep(6.0, 26.0, spot.away); let dust = terrainField(plot * 1.9 + 7.0); let bits = smoothstep(0.60, 0.74, terrainField(plot * 23.0 + 3.0)) * smoothstep(0.36, 0.62, dust) * near_;
+      tone *= mix(vec3f(1.0), SNOW_OLD * (0.80 + 0.40 * dust) * mix(vec3f(1.0), vec3f(0.34, 0.27, 0.20), 0.8 * bits), gThaw.z);
+    }
+    diffuseColor = vec4f(mix(diffuseColor.rgb, tone, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, snow.rough, k); gSnowSpark = snow.spark * k * (1.0 - 0.7 * gThaw.z);
+    gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-snow.slope - gThaw.xy, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, snow.sun, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - snow.sky) * k);
     // (it ends in an edge a few fingers high)
     gAlpineRelief += 0.07 * smoothstep(0.25, 0.85, gSnowW) * (1.0 - smoothstep(12.0, 45.0, spot.away));
   }
