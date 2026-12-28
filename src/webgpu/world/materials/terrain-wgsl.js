@@ -72,6 +72,7 @@ import { SOIL_WGSL } from './soil-wgsl.js';
 import { SOD_WGSL } from './sod-wgsl.js';
 import { LITTER_WGSL } from './litter-wgsl.js';
 import { MOSS_WGSL } from './moss-wgsl.js';
+import { CRAG_WGSL } from './crag-wgsl.js';
 import { TRACK_LAYOUT, TRACK_WGSL } from './track-wgsl.js';
 import { TUFT_WGSL } from './tuft-foot-wgsl.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
@@ -259,6 +260,8 @@ var<private> gParted: f32 = 0.0;         // whether a pixel is water or shore, a
 var<private> gMudTilt: vec3f = vec3f(0.0);   // and of the mud of a marsh
 var<private> gSparks: f32 = 1.0;             // how a river breaks up the sun it throws back
 var<private> gCrag: vec3f = vec3f(0.0);  // that of bare rock, in the planet's frame
+var<private> gCragFace: CragFace; var<private> gCragTile: vec3i; var<private> gCragSeen: f32 = 0.0;
+var<private> gCraggy: f32 = 0.0;         // share of it that is rock, broken as crag-wgsl.js has it
 ${SURFACE_ATMOSPHERE_WGSL}
 ${GROUND_COVER_WGSL}
 ${SWARD_GROUND_WGSL}
@@ -466,10 +469,12 @@ fn snowMade(i: i32) -> bool { return i == NEAR_SNOW; }
 fn sodMade(i: i32) -> bool { return (i == NEAR_TURF || i == NEAR_DRY) && U.uEarthLike > 0.5 && U.uExtraMode != 2.0; }
 // Nor that of a wood (litter-wgsl.js).
 fn litterMade(i: i32) -> bool { return i == NEAR_LITTER && U.uEarthLike > 0.5 && U.uExtraMode != 2.0; }
+fn cragMade(i: i32) -> bool { return (i == NEAR_CRAG || i == NEAR_ROCK) && U.uEarthLike > 0.5 && U.uExtraMode != 2.0; }   // (crag-wgsl.js)
 fn mossMade(i: i32) -> bool { return i == NEAR_MOSS && U.uEarthLike > 0.5 && U.uExtraMode != 2.0; }   // (moss-wgsl.js)
 //#old
 fn sodMade(i: i32) -> bool { return false; }
 fn litterMade(i: i32) -> bool { return false; }
+fn cragMade(i: i32) -> bool { return false; }
 fn mossMade(i: i32) -> bool { return false; }
 fn stoneLayer(i: i32) -> f32 { return 0.0; }
 fn sandMade(i: i32) -> bool { return false; }
@@ -559,6 +564,7 @@ ${SOIL_WGSL}
 ${SOD_WGSL}
 ${LITTER_WGSL}
 ${MOSS_WGSL}
+${CRAG_WGSL}
 //#old
 //#end
 ${terrainFieldShader(true)}
@@ -1290,13 +1296,13 @@ fn cragSink(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f) -> vec3f {
   }
   return way * (depth * t);
 }
-fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
+fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32, made: f32) -> Crag {
   let chart = cragChart(); let east = chart[0]; let north = chart[1]; let up = chart[2];
   let near = (here + U.uEyeNear) * chart; let far = U.uEyeFar * chart; let cx = dx * chart; let cy = dy * chart;
   let w = cragFacing(n, chart);
   var out = Crag(vec3f(0.0), 1.0); let sizes = vec3f(17.0, 112.0, 690.0);
   for (var i = 0; i < 3; i++) {
-    let size = sizes[i]; let seen = 1.0 - smoothstep(0.035, 0.10, metres / size);
+    let size = sizes[i]; var seen = 1.0 - smoothstep(0.035, 0.10, metres / size); if (made > 0.0) { seen *= mix(1.0, select(select(0.35 + 0.65 * smoothstep(0.3, 1.2, metres), smoothstep(0.05, 0.6, metres), i == 1), 0.0, i == 0), made); }
     if (seen <= 0.0) { continue; }
     let layer = NEAR_CRAG; let k = 1.0 / size; let q = near * k + fract(far * k); let qx = cx * k; let qy = cy * k;
     let drift = cragDrift(i, k); var tilt = vec3f(0.0); var open = 0.0;
@@ -1463,16 +1469,22 @@ override distantLand: bool = false;
       var crag = Crag(vec3f(0.0), 1.0);
       if (craggy > 0.0) {
         let dx = -(U.uTerrainViewToLocal * dpdx(vViewPosition)); let dy = -(U.uTerrainViewToLocal * dpdy(vViewPosition));
-        gSink = cragSink(rise, terrainDetailPosition(), dx, dy) * smoothstep(0.2, 0.8, craggy);
-        crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres);
+        let made = select(0.0, 1.0, cragMade(NEAR_CRAG) && !distantLand);
+        if (made > 0.0) {
+          let q = scanChart * U.uScanPhase[0].w + U.uScanPhase[0].xyz; let whole = floor(q); gCragTile = vec3i(U.uScanTile[0].xyz) + vec3i(whole);
+          let a = length(scanDx); let b = length(scanDy); gCragSeen = pow(min(a, b), 0.4) * pow(max(a, b), 0.6);
+          gCragFace = cragMet(CragSpot(q - whole, gCragTile, normalize(mix(rise, facing_, wallFoot)) * U.uScanFrame, normalize(-scanChart), U.uCanopySun * U.uScanFrame, gCragSeen, viewDist)); gCraggy = craggy;
+          gSink = U.uScanFrame * gCragFace.sink * smoothstep(0.2, 0.8, craggy);
+        } else { gSink = cragSink(rise, terrainDetailPosition(), dx, dy) * smoothstep(0.2, 0.8, craggy); }
+        crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres, made);
       }
-      cover = landCover(nd, normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy)), hgt - U.uT0, ground, pixelMetres);
+      cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy)), nd, 0.6 * gCragFace.hit.open * craggy * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep)))), hgt - U.uT0, ground, pixelMetres);
       gHoar = U.uLand[LAND_SNOW];
       // @springs ground
       // (and a hand's breadth away the scans of blocks are out of focus)
       cragK = craggy * cover.rock * mix(0.35, 1.0, smoothstep(1.0, 7.0, viewDist));
       base = cover.colour * mix(1.0, mix(0.74 + 0.30 * crag.open, 0.42 + 0.68 * crag.open, smoothstep(10.0, 60.0, viewDist)), cragK);
-      gCrag = crag.tilt * craggy * max(cover.rock, 0.45 * cover.scree);
+      gCrag = crag.tilt * craggy * max(cover.rock, 0.45 * cover.scree); gCraggy *= cover.rock;
       let patchField = mix(terrainField(vLocalPos * 0.0031 + 3.7), 0.5, smoothstep(110.0, 420.0, pixelMetres));
       let standField = mix(terrainField(vLocalPos.zxy * 0.00052), 0.5, smoothstep(700.0, 2600.0, pixelMetres)) * 0.6 + patchField * 0.4;
       let t = cover.high * 0.71;   // woods turn grey toward their own upper edge
@@ -2624,7 +2636,7 @@ override distantLand: bool = false;
       // It sinks slowly, or the picture would fold over itself on the way.
 //#land
       // (the bed of a river has its water to part it from the eye)
-      let reliefK = (1.0 - smoothstep(7.0, 19.0, viewDist)) * (1.0 - gStream) * settled * smoothstep(0.05, 0.60, (lw[lead] - next) / max(lw[lead] + next, 1e-3)) * select(1.0, 0.0, sandMade(lead) || sodMade(lead) || litterMade(lead) || mossMade(lead));
+      let reliefK = (1.0 - smoothstep(7.0, 19.0, viewDist)) * (1.0 - gStream) * settled * smoothstep(0.05, 0.60, (lw[lead] - next) / max(lw[lead] + next, 1e-3)) * select(1.0, 0.0, sandMade(lead) || sodMade(lead) || cragMade(lead) || litterMade(lead) || mossMade(lead));
 //#old
       let reliefK = (1.0 - smoothstep(7.0, 19.0, viewDist)) * settled * smoothstep(0.05, 0.60, (lw[lead] - next) / max(lw[lead] + next, 1e-3));
 //#end
@@ -2744,10 +2756,11 @@ override distantLand: bool = false;
       var col: array<vec4f, NEAR_LAYERS>;
       var place: array<vec2f, NEAR_LAYERS>;    // which of the two lays each is seen in
       var best = 0.0;
-      var fallen = 0.0; for (var i = 0; i < NEAR_LAYERS; i++) { fallen += lw[i]; } fallen = lw[NEAR_LITTER] / max(fallen, 1e-4);
+      var cragNear = 0.0; var fallen = 0.0; for (var i = 0; i < NEAR_LAYERS; i++) { fallen += lw[i]; } fallen = lw[NEAR_LITTER] / max(fallen, 1e-4);
       for (var i = 0; i < NEAR_LAYERS; i++) {
         if (lw[i] < 0.004) { lw[i] = 0.0; continue; }
         if (sandMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.36 + 0.30 * fineGrain); lw[i] *= 0.55 + col[i].a; best = max(best, lw[i]); continue; }
+        if (cragMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.45 + 0.30 * fineGrain); lw[i] *= 0.55 + col[i].a; best = max(best, lw[i]); continue; }
         if (mossMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.34 + 0.36 * fineGrain); lw[i] *= 0.55 + col[i].a; best = max(best, lw[i]); continue; }
         if (sodMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.40 + 0.26 * fineGrain); lw[i] *= 0.55 + col[i].a; best = max(best, lw[i]); continue; }
         if (litterMade(i)) { col[i] = vec4f(U.uNearMean[i], 0.30 + 0.45 * fineGrain); lw[i] *= 0.55 + col[i].a; if (fallen > 0.98) { best = max(best, lw[i]); } continue; }
@@ -2831,6 +2844,7 @@ override distantLand: bool = false;
 //#end
 //#land
         if (sodMade(i)) { gSoddy += k * nearK; gSodSpot.dry += select(0.0, k * nearK, i == NEAR_DRY); detail += vec4f(0.5, 0.5, 0.92, 1.0) * k; continue; }
+        if (cragMade(i)) { cragNear += k; detail += vec4f(0.5, 0.5, 0.92, 1.0) * k; continue; }
         if (mossMade(i)) { gMossy += k * nearK; detail += vec4f(0.5, 0.5, 0.92, 1.0) * k; continue; }
         if (litterMade(i)) { gStrewn += k * nearK; detail += vec4f(0.5, 0.5, 0.92, 1.0) * k; continue; }
         if (snowMade(i)) { gSnowy += k * nearK; detail += vec4f(0.5, 0.5, 0.9, 1.0) * k; continue; }
@@ -2863,7 +2877,8 @@ override distantLand: bool = false;
       }
       // Where there is air and rain, lichen pales what stands dry of a rock
       // and moss takes the cracks that stay wet.
-      let crusted = stony * cover.rock * U.uEarthLike * (1.0 - smoothstep(22.0, 60.0, viewDist)) * (1.0 - landHigh * 0.4);
+      gCraggy = mix(gCraggy, cragNear * smoothstep(0.0, 0.3, gCraggy), nearK);
+      let crusted = stony * cover.rock * (1.0 - saturate(gCraggy * 1.5)) * U.uEarthLike * (1.0 - smoothstep(22.0, 60.0, viewDist)) * (1.0 - landHigh * 0.4);
       if (crusted > 0.02) {
         let colony = plotField(plot.yzx, 2355.0, 5.0);
         let crust = smoothstep(0.55, 0.68, 0.46 * plotField(plot, 177152.0, 0.0) + 0.24 * plotField(plot.zxy, 62464.0, 0.0) + 0.30 * colony + 0.14 * (stand - 0.5));
@@ -2873,7 +2888,7 @@ override distantLand: bool = false;
       }
       // A hand's breadth from the eye one point of the scan covers many of the
       // screen; the same stone, much smaller, gives it its grain again.
-      let hand = stony * (1.0 - smoothstep(1.0, 3.2, viewDist));
+      let hand = stony * (1.0 - saturate(gCraggy * 1.5)) * (1.0 - smoothstep(1.0, 3.2, viewDist));
       if (hand > 0.02) {
         let r = U.uNearLay[lead].x * 5.3; let spot = (uv[front] + sink) * r + 0.37;
         let speck = textureSampleGrad(uNearColor, uNearColorSampler, spot, lead, ux[front] * near * r, uy[front] * near * r);
@@ -3164,6 +3179,12 @@ override distantLand: bool = false;
   // (mud shines in its puddles, and hardly between them)
   let mire = smoothstep(0.1, 0.5, gMarsh) * (1.0 - gStream); roughnessFactor = max(roughnessFactor, 0.56 * mire);
   let groundTone = diffuseColor.rgb;
+  if (gCraggy > 0.003) {
+    // (as far off as its blocks can be told apart)
+    let k = saturate(gCraggy) * (1.0 - gCanopyFar) * (1.0 - gSnowW) * (1.0 - smoothstep(1.2, 3.2, gCragSeen)); let paint = cragPaint(gCragFace, groundTone * 1.12, gCragTile, gCragSeen, 1.0);
+    diffuseColor = vec4f(mix(diffuseColor.rgb, paint.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, paint.rough, k);
+    gScanTilt = mix(gScanTilt, U.uScanFrame * gCragFace.tilt, k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gCragFace.sun, k); gStand = mix(gStand, 0.5, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - gCragFace.sky) * k);
+  }
   if (gSoddy > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
