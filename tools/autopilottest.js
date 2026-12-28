@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { Euler, Quaternion, Vector3 } from 'three';
+import { Autopilot, copyFlightPose, cruiseSpeed, followBody } from '../src/autopilot.js';
+
+const R = 2800000, y = new Vector3(0, 1, 0), deg = Math.PI / 180;
+const pose = (height, speed, pitch = 0, roll = 0) => ({
+  pos: new Vector3(0, R + height, 0),
+  vel: new Vector3(0, speed * Math.sin(pitch * deg), -speed * Math.cos(pitch * deg)),
+  quat: new Quaternion().setFromEuler(new Euler(pitch * deg, 0, roll * deg, 'YXZ')),
+});
+const world = () => ({ R, posUniv: new Vector3(), atmoHeight: 42000, airHeight: 42000, frameOrientation: new Quaternion() });
+const flat = () => 0;
+const groundAt = h => v => R + h(Math.atan2(-v.z, v.y) * R);
+
+assert.deepEqual([60, 300, 2000, 10000].map(cruiseSpeed), [45, 80, 160, 300]);
+{
+  const nav = pose(600, 0), helm = pose(0, 42, 34);
+  const body = world(), pilot = new Autopilot(), env = { body, altitude: 600, ground: groundAt(flat) };
+  const last = new Vector3(), disp = new Vector3(), frame = new Quaternion(), dq = new Quaternion();
+  const relative = new Vector3(), original = nav.pos.clone();
+  copyFlightPose(helm, nav);
+  assert.deepEqual(helm, nav);
+  pilot.engage(helm, env);
+  let drift = 0;
+  for (let i = 1; i <= 36000; i++) {
+    last.copy(body.posUniv);
+    frame.copy(body.frameOrientation);
+    const seconds = i / 60;
+    body.posUniv.set(3500 * seconds, 0, 2600 * seconds);
+    body.frameOrientation.setFromAxisAngle(new Vector3(1, 0, 0), seconds * 60 * 2 * Math.PI / 86400);
+    pilot.rotate(followBody(helm, body, last, disp, frame, false, dq));
+    pilot.update(helm, env, 1 / 60);
+    relative.subVectors(helm.pos, body.posUniv).applyQuaternion(frame.copy(body.frameOrientation).invert());
+    drift = Math.max(drift, relative.distanceTo(original));
+  }
+  assert.ok(drift < .1);
+  copyFlightPose(nav, helm);
+  assert.deepEqual(nav, helm);
+  console.log('10 min hover, peak drift (m)', drift);
+}
+
+function fly(name, h, height, speed, pitch, seconds = 1800, hz = 20, options = {}) {
+  const pilot = new Autopilot(), helm = pose(height + h(0), speed, pitch, 26);
+  const body = options.body ?? world();
+  const env = { body, altitude: height, ground: groundAt(h), ...options };
+  const up = new Vector3(), vel = new Vector3(), q = new Quaternion();
+  pilot.engage(helm, env);
+  let clear = Infinity, acceleration = 0, rate = 0, vertical = 0, peak = 0, slowest = speed;
+  let time = 0, frames = 0, worst = 0;
+  while (time < seconds - 1e-8) {
+    const dt = Math.min(seconds - time, hz ? 1 / hz : ++frames % 17 === 0 ? .3 : .025);
+    time += dt;
+    vel.copy(helm.vel);
+    q.copy(helm.quat);
+    pilot.update(helm, env, dt);
+    const radius = up.copy(helm.pos).length();
+    up.normalize();
+    env.altitude = radius - env.ground(up);
+    clear = Math.min(clear, env.altitude);
+    peak = Math.max(peak, radius - R);
+    slowest = Math.min(slowest, helm.vel.length());
+    const a = vel.distanceTo(helm.vel) / dt;
+    if (a > acceleration) worst = time;
+    acceleration = Math.max(acceleration, a);
+    rate = Math.max(rate, q.angleTo(helm.quat) / (deg * dt));
+    if (time > Math.abs(Math.sin(pitch * deg) * speed) / 10 + 3) vertical = Math.max(vertical, Math.abs(up.dot(helm.vel)));
+  }
+  const metrics = { name, mode: pilot.mode, clear, acceleration, worst, rate, vertical, peak, slowest, travelled: pilot.travel };
+  console.log(JSON.stringify(metrics, (k, v) => typeof v === 'number' ? +v.toFixed(5) : v));
+  assert.ok(clear >= 5.99 && rate <= 3.001 && vertical <= 12.001, name);
+  return { ...metrics, helm };
+}
+
+const hills = x => 65 * Math.sin(x / 2400) + 10 * Math.sin(x / 440);
+const cliff = x => Math.max(0, Math.min(780, (x - 2800) * 2));
+const ridge = x => Math.max(0, 310 - Math.abs(x - 4200) * 3.8);
+const valley = x => Math.max(0, Math.min(630, Math.abs(x - 5200) * .85 - 700));
+const runs = [
+  ['plain', flat, 60, 0, 0], ['low', flat, 60, 60, 0], ['hills', hills, 300, 150, 0],
+  ['cliff', cliff, 150, 115, 0], ['ridge', ridge, 60, 150, 0], ['sea', flat, 60, 45, 0],
+  ['valley', valley, 600, 1500, 0], ['high', hills, 10000, 1500, 0],
+  ['dive', flat, 3000, 500, -60], ['climb', flat, 2000, 500, 60], ['orbit', flat, 120000, 800, 0],
+];
+for (const args of runs) {
+  const trip = fly(...args);
+  assert.ok(trip.acceleration < (args[4] ? 70.01 : 12.01), args[0]);
+  if (args[3] > 0) assert.ok(trip.travelled > 30000);
+}
+const reference = fly('reference', hills, 300, 80, 0, 120, 60);
+for (const fps of [20, 144, 0]) {
+  const other = fly('cadence ' + fps, hills, 300, 80, 0, 120, fps);
+  assert.ok(reference.helm.pos.distanceTo(other.helm.pos) < 1);
+}
+
+for (const kind of ['station', 'star', 'black hole', 'ring', 'coplanar ring']) {
+  const pilot = new Autopilot(), helm = pose(0, 320);
+  helm.pos.set(0, 0, 13000);
+  const centre = new Vector3();
+  const obstacle = { centre, radius: 3000 };
+  if (kind === 'station') obstacle.clearance = p => p.distanceTo(centre) - obstacle.radius;
+  if (kind.includes('ring')) {
+    obstacle.normal = kind === 'ring' ? new Vector3(0, 0, 1) : y;
+    obstacle.thickness = 300;
+    obstacle.inner = 900;
+    if (kind === 'ring') helm.pos.x = 1500;
+  }
+  const env = { obstacles: [obstacle] };
+  pilot.engage(helm, env);
+  for (let i = 0; i < 3000; i++) pilot.update(helm, env, .025);
+  const gap = helm.pos.z - (kind === 'ring' ? 300 : obstacle.radius);
+  console.log(kind, 'stopped with', Math.round(gap), 'm to spare');
+  assert.ok(gap > 1500 && helm.vel.length() < .01 && pilot.mode === 'hover');
+}
+{
+  const pilot = new Autopilot(), helm = pose(900000, 900, -60);
+  const env = { body: world(), altitude: 900000, ground: groundAt(flat) };
+  pilot.engage(helm, env);
+  assert.equal(pilot.mode, 'orbit');
+  for (let i = 0; i < 36000; i++) {
+    pilot.update(helm, env, .05);
+    env.altitude = helm.pos.length() - R;
+    assert.ok(env.altitude > 800000);
+  }
+  assert.ok(Math.abs(helm.vel.length() - 900) < .001);
+  const gas = { body: { ...world(), gas: true }, altitude: 6000 };
+  const above = pose(6000, 200);
+  pilot.engage(above, gas);
+  for (let i = 0; i < 6000; i++) pilot.update(above, gas, .05);
+  assert.equal(pilot.mode, 'cruise');
+  assert.ok(Math.abs(above.pos.length() - R - 6000) < .001);
+  const escape = pose(600000, 800, 45);
+  pilot.engage(escape, env);
+  const q = escape.quat.clone();
+  for (let i = 0; i < 6000; i++) pilot.update(escape, env, .05);
+  assert.equal(pilot.mode, 'coast');
+  assert.ok(escape.quat.equals(q));
+}
