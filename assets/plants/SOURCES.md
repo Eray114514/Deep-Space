@@ -15,6 +15,9 @@ by hand; its name carries a hash of what is in it.
 | `white_windflower` | wood anemone, by the patch | `flower-kinds.js` |
 | `grass_clumps`, `tundra_grass` | tussocks, with plumes, spikes or cotton | `flower-kinds.js` |
 | `hill_lupin`, `rosebay` | a garden's worth of lupin spikes, rosebay willowherb | `raceme-kinds.js` |
+| `nest_fern`, `polypody` | bird's nest fern with the dead fronds of other years, polypody on its creeping stem; they sit on trees, logs and stones | `epiphyte-kinds.js` |
+| `air_roots` | hanks of roots let down from nests and limbs, a climber's leaves on some and dead ones caught in them; grown head down | `epiphyte-kinds.js` |
+| `ivy`, `shingle_plant` | a hand's length of a climber, lying on bark; one stem is many of them end to end | `epiphyte-kinds.js` |
 
 A file holds four or five plants of its kind. Each has three levels of detail: every
 leaf and pinna; a frond or a leaf to a sheet; two or three crossed pictures of the

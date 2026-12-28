@@ -1,5 +1,11 @@
 {
   "plants": {
+    "air_roots": {
+      "file": "air_roots.7c1e5999.glb",
+      "height": 1.923,
+      "variants": 4,
+      "name": "air roots"
+    },
     "bracken_fern": {
       "file": "bracken_fern.083446df.glb",
       "height": 1.023,
@@ -17,6 +23,12 @@
       "height": 0.799,
       "variants": 5,
       "name": "lupin"
+    },
+    "ivy": {
+      "file": "ivy.fa29c4e5.glb",
+      "height": 0.082,
+      "variants": 4,
+      "name": "ivy"
     },
     "lady_fern": {
       "file": "lady_fern.5e6de0d0.glb",
@@ -42,11 +54,29 @@
       "variants": 4,
       "name": "creeping pothos"
     },
+    "nest_fern": {
+      "file": "nest_fern.ad979e93.glb",
+      "height": 1.969,
+      "variants": 4,
+      "name": "bird's nest fern"
+    },
+    "polypody": {
+      "file": "polypody.9f519661.glb",
+      "height": 0.452,
+      "variants": 4,
+      "name": "polypody"
+    },
     "rosebay": {
       "file": "rosebay.c73a4e0f.glb",
       "height": 1.251,
       "variants": 5,
       "name": "rosebay willowherb"
+    },
+    "shingle_plant": {
+      "file": "shingle_plant.5934699b.glb",
+      "height": 0.032,
+      "variants": 4,
+      "name": "shingle plant"
     },
     "tundra_grass": {
       "file": "tundra_grass.c9aae9c3.glb",

@@ -242,10 +242,10 @@ export function leafLines(kind, individual) {
       const t0 = 0.03 + 0.86 * i / (L.body.length - 1), t1 = 0.03 + 0.86 * (i + 1) / (L.body.length - 1);
       caps.push({ a: [rib(t0), t0], b: [rib(t1), t1], ra: L.body[i], rb: L.body[i + 1] });
     }
-    // the lobe at the tip is broad and often a little cleft
-    const crown = between(0.07, 0.085);
+    // the lobe at the tip is broad and often a little cleft, unless its kind says otherwise
+    const broad = between(0.07, 0.085), crown = L.crown ?? broad;
     caps.push({ a: [rib(0.84), 0.84], b: [rib(0.95), 1 - crown], ra: L.body.at(-1), rb: crown });
-    if (L.point) caps.push({ a: [rib(0.92), 0.92], b: [rib(1), 1.03], ra: 0.066, rb: 0.012 });
+    if (L.point) caps.push({ a: [rib(0.92), 0.92], b: [rib(1), 1.03], ra: L.crown ?? 0.066, rb: Math.min(0.012, L.crown ?? 1) });
     for (const side of [-1, 1]) {
       const veins = [], shift = side * between(0.004, 0.02) + between(-0.012, 0.012);
       for (let i = 0; i < n; i++) {

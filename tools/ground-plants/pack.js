@@ -96,7 +96,7 @@ export async function packPlant({ id, name, sheet, plants, farSize = [512, 512],
       const label = `v${v}_l${level}`;
       scene.addChild(pack.createNode(label).setMesh(pack.createMesh(label).addPrimitive(primitive)));
     });
-    return { height: +plant.bounds.height.toFixed(3), reach: +plant.bounds.reach.toFixed(3), triangles: meshes.map((mesh) => mesh.i.length / 3) };
+    return { ...(plant.drop && { drop: plant.drop }), height: +plant.bounds.height.toFixed(3), reach: +plant.bounds.reach.toFixed(3), triangles: meshes.map((mesh) => mesh.i.length / 3) };
   });
   // the light is in both means alike: what is asked of them is their ratio to the grass
   const mean = total.map((v) => +v.toFixed(4)), about = { grown: true, variants, mean, farMean: mean, cover: +leafMap.cover.toFixed(3), height: Math.max(...variants.map((v) => v.height)) };

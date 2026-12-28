@@ -78,6 +78,8 @@ const SCATTER_LAYOUT = [
   ['uFoliageSunDir', 'vec3f'],
   ['uFernEnd', 'f32'],
   ['uCoarse', 'f32'],
+  // how much of a mirror the skin of its leaves is, 0 to 1
+  ['uGloss', 'f32'],
   // 1 until the pictures of the shrub's sprigs are on the graphics card (tree-atlas.js)
   ['uLeafWait', 'f32'],
   ['uFoliageSunRadiance', 'vec3f'],
@@ -748,7 +750,23 @@ ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight fol
     if (great.kind >= 0) {
       reflectedLight.directDiffuse += greatLeafShine(great, normalize(in.vNormal), normal, geometryViewDir, localSun, lights.hemisphereLights[0].direction,
         irradiance * RECIPROCAL_PI * mix(vec3f(1.0), vec3f(0.92, 1.0, 0.74), saturate(in.vWood.x * 1.6)), moisture, U.uFoliageSunRadiance * sunShadow);
-    }` : ''}` :
+    }` : beyond || fern ? '' : `
+    if (U.uGloss > 0.0) {
+      // A hard leaf is waxed: a narrow glint of the sun, the brighter of the sky from the side. What has died is dull.
+      let live = U.uGloss * smoothstep(0.95, 1.5, diffuseColor.g / max(diffuseColor.r, 1e-4)) * (1.0 + 0.8 * moisture);
+      // (its veins and the tissue swelling between them turn the glint: the picture of the leaf has them, light on dark)
+      let px = dpdx(in.vViewPosition); let py = dpdy(in.vViewPosition); let ux = dpdx(in.vMapUv); let uy = dpdy(in.vMapUv);
+      let texel = 1.0 / vec2f(textureDimensions(mapTex)); let far = max(texel, 0.7 * vec2f(length(vec2f(ux.x, uy.x)), length(vec2f(ux.y, uy.y)))); let luma = vec3f(0.2126, 0.7152, 0.0722);
+      let here = dot(textureSampleGrad(mapTex, mapSampler, in.vMapUv, ux, uy).rgb, luma);
+      let rises = vec2f(dot(textureSampleGrad(mapTex, mapSampler, in.vMapUv + vec2f(far.x, 0.0), ux, uy).rgb, luma), dot(textureSampleGrad(mapTex, mapSampler, in.vMapUv + vec2f(0.0, far.y), ux, uy).rgb, luma)) - here;
+      let cx = cross(py, normal); let cy = cross(normal, px); let area = dot(px, cx); let over = 1.0 / select(max(area, 1e-10), min(area, -1e-10), area < 0.0);
+      let rise = over * ((cx * ux.x + cy * uy.x) * (rises.x / far.x) + (cx * ux.y + cy * uy.y) * (rises.y / far.y)) / max(here, 0.004);
+      let bent = normalize(normal + rise * (0.0009 / max(1.0, 0.0009 * length(rise) / 0.30)));
+      let skinward = select(-bent, bent, dot(bent, geometryViewDir) > 0.0); let half_ = saturate(dot(skinward, h)); let facing = saturate(dot(skinward, localSun));
+      let aside = pow(1.0 - saturate(dot(skinward, geometryViewDir)), 5.0); let open = smoothstep(-0.25, 0.75, dot(reflect(-geometryViewDir, skinward), lights.hemisphereLights[0].direction));
+      reflectedLight.directDiffuse += U.uFoliageSunRadiance * sunShadow * (live * facing * saturate(4.0 * facing) * (0.11 * pow(half_, 60.0) + 0.012 * pow(half_, 14.0)));
+      reflectedLight.indirectDiffuse += irradiance * RECIPROCAL_PI * mix(vec3f(1.0), vec3f(0.92, 1.0, 0.74), under) * (live * open * (0.010 + 0.13 * aside));
+    }`}` :
     `    // a dead blade lets less through than a live one, and does not turn it gold
     let live = smoothstep(0.90, 1.32, diffuseColor.g / max(diffuseColor.r, 1e-4));
     let sssTint = diffuseColor.rgb * ${BLADE_THROUGH};
@@ -825,6 +843,7 @@ export function portScatter(material, beforeBind = null) {
     uTuftFill: { value: material.userData.tuftFill || new THREE.Vector4(0, 0, 0, 0) },
     uFernEnd: { value: material.userData.fernEnd || 0 },
     uCoarse: { value: material.userData.coarse ? 1 : 0 },
+    uGloss: { value: material.userData.gloss || 0 },
     ...woodCharts.uniforms,
     fog: { get value() { return material.fog ? 1 : 0; } },
     mapTransform: {

@@ -45,6 +45,7 @@ export { plantAxes } from './plant-placement.js';
 import { publishScanBatch } from './vegetation/scan-batch.js';
 import { DistantGroundPlants } from './webgpu/world/distant-ground-plants.js';
 import { CARD_KINDS } from './plant-cards.js';
+import { Epiphytes } from './vegetation/epiphytes.js';
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -57,6 +58,7 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 //   scan             it is a scan, not one of the grown
 //   carded           how bright its cards are (plant-cards.js), where they are not of the same plant: one number,
 //                    or three where leaves would grey what a stand of flowers is seen as
+//   beside           it sits on trees (vegetation/epiphytes.js), in every country that this plant of the ground grows in
 //   tone, gain       how bright: a leaf is as dark as a leaf is, and the grass it
 //                    stands in is the world's own. The plant is made up to `tone`
 //                    times as bright as that grass, a flower `gain` times as bright
@@ -74,6 +76,11 @@ const DRAWN = [
   { id: 'xanadu', near: 15, mid: 36, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
   { id: 'hill_lupin', near: 5.5, mid: 20, far: 110, sway: 0.05, shade: 2, gain: 0.95, carded: [1.34, 1.14, 1.58] },
   { id: 'rosebay', near: 6, mid: 21, far: 110, sway: 0.06, shade: 2, gain: 0.95, carded: [1.34, 1.0, 1.42] },
+  { id: 'nest_fern', gloss: 1, beside: 'lady_fern', near: 13, mid: 34, far: 62, sway: 0.05, shade: 2, tone: 0.66 },
+  { id: 'polypody', gloss: 0.25, beside: 'lady_fern', near: 6.5, mid: 17, far: 40, sway: 0.1, shade: 1, tone: 0.56 },
+  { id: 'ivy', gloss: 0.7, beside: 'lady_fern', near: 5, mid: 17, far: 46, sway: 0.16, shade: 1, tone: 0.34 },
+  { id: 'shingle_plant', gloss: 0.55, beside: 'lady_fern', near: 5.5, mid: 18, far: 48, sway: 0.04, shade: 1, tone: 0.5 },
+  { id: 'air_roots', gloss: 0.4, beside: 'lady_fern', near: 7, mid: 22, far: 44, sway: 0.035, shade: 1, tone: 0.6 },
 ];
 
 const STEP = 1.5;            // the walker goes this far before the plants are handed out again
@@ -123,7 +130,7 @@ const manifest = () => Promise.all([grown(), withinLanding(scanned(), SCANS_MS)]
 // One plant of the catalogue: its variants, each a list of geometries from near to far.
 const plantIds = set => drawnPlants(set).map(spec => spec.id);
 function drawnPlants(set) {
-  return DRAWN.filter(spec => set.some(rule => rule.plant === spec.id));
+  return DRAWN.filter(spec => set.some(rule => rule.plant === (spec.beside ?? spec.id)));
 }
 
 // where in its picture a flower's heart is, if it is one flat square of it
@@ -150,6 +157,8 @@ function loadPlant({ plants }, id) {
         if (webgpuPort('world-renderer')) releaseAfterUpload(map, () => lib.loaded.delete(id));
       }
       const about = gltf.scene.userData;
+      // (what hangs below its foot was grown over the ground; its foot goes on the bark)
+      variants.forEach((levels, v) => { const drop = about.variants?.[v]?.drop; if (drop) for (const geometry of levels) geometry.translate(0, -drop, 0); });
       return { id, about, variants: variants.filter(Boolean), leaf, far };
     }).catch(() => {
       lib.loaded.delete(id);
@@ -174,8 +183,9 @@ function loadCards({ lib, base, file, picture, models }) {
 }
 
 export class PlantField {
-  constructor({ reach = 1, streamBudgetMs = 1 } = {}) {
+  constructor({ reach = 1, streamBudgetMs = 1, growth = 1 } = {}) {
     this.reach = reach;
+    this.growth = growth;        // how much grows on the trees
     this.streamBudgetMs = streamBudgetMs;
     this.planet = null;
     this.kinds = [];             // what is drawn here, with its meshes
@@ -203,6 +213,7 @@ export class PlantField {
     this.seenAt = 0;
     this.late = 0;               // cells made after they could already be seen, since the field was made
     this.beyond = null;          // those the graphics card sows past the meshes, where it can
+    this.epiphytes = null;         // those that sit on the trees
   }
 
   // Levels that change over the same stretches share their uniforms. rim: where
@@ -288,6 +299,8 @@ export class PlantField {
       delete lib.cards; this.setPlanet(null); this.setPlanet(planet);
     });
     this.rules = plantRules(planet, this.kinds);
+    const riders = this.kinds.filter((kind) => kind.beside);
+    this.epiphytes = riders.length ? new Epiphytes(planet, new Map(riders.map((kind) => [kind.id, kind])), this.growth) : null;
     this.ready = this.kinds.length > 0;
     if (this.ready) this.startWorker();
     this.dirty = true;
@@ -308,6 +321,7 @@ export class PlantField {
       const last = level === levels.length - 1;
       let material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
         map: last ? asset.far : asset.leaf, alphaTest: last ? 0.3 : 0.38 });
+      material.userData.gloss = last ? 0 : spec.gloss ?? 0;
       material = applyWindSway(material, spec.sway, true, frame);
       const mean = (last ? asset.about.farMean : asset.about.mean) || asset.about.mean;
       // All variants at this level share the same interaction frame.
@@ -408,6 +422,7 @@ export class PlantField {
     this.ready = false;
     this.toned = null;
     this.planet = null;
+    this.epiphytes = null;
     this.count = 0;
     this.cells.clear();
     this.queue = [];
@@ -595,6 +610,7 @@ export class PlantField {
       this.dirty = true;
     }
     if (!visible) return;
+    if (alt < SHOW_BELOW * 0.4 && this.epiphytes?.update(camLocal, start)) this.dirty = true;
     this.fast = this.velocity.lengthSq() > 30 ** 2;
     for (const frame of this.frames.values()) {
       frame.uniforms.uScatterCam.value.copy(camLocal).sub(this.origin);
@@ -651,6 +667,9 @@ export class PlantField {
     }
   }
 
+  // Whatever there is of plants, on the ground and on the trees, in the parcels they are made in.
+  * standing() { yield* this.cells.values(); if (this.epiphytes) yield* this.epiphytes.cells.values(); }
+
   // Hand every plant in reach to the meshes of the levels it is seen at.
   assign(camLocal, align = 0) {
     const grove = groveAt(this.planet);
@@ -672,7 +691,7 @@ export class PlantField {
     const grain = this.grain;
     this.aligning = false;
     const surface = {};
-    for (const plants of this.cells.values()) {
+    for (const plants of this.standing()) {
       if (!plants.count) continue;
       const away = plants.centre.distanceTo(camLocal);
       if (away > reachAll) continue;
@@ -680,7 +699,7 @@ export class PlantField {
       // wide. Follow their common displacement across this 16 m cell,
       // leaving both the exact roots and cached instance batches intact.
       let lx = 0, ly = 0, lz = 0;
-      if (align && p.lod?.renderedRadiusAt) {
+      if (align && !plants.onTree && p.lod?.renderedRadiusAt) {
         const r = plants.centre.length();
         const shown = p.lod.renderedRadiusAt(_v.copy(plants.centre).multiplyScalar(1 / r), surface);
         if (shown != null && surface.cellSize > 4) {
@@ -743,7 +762,7 @@ export class PlantField {
             root[i * 3] = x; root[i * 3 + 1] = y; root[i * 3 + 2] = z;
           }
           let vigour = 1;
-          if (grove && d2 < 36*36) {
+          if (grove && !plants.onTree && d2 < 36*36) {
             const gain = undergrowth(grove, _v.set(x,y,z), kind.id);
             vigour += (gain - 1) * (1 - THREE.MathUtils.smoothstep(d2, 11*11, 21*21));
             if (vigour < 0.075) continue;

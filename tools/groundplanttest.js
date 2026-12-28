@@ -25,7 +25,8 @@ for (const [id, { file, variants, height }] of Object.entries(plants)) {
   assert.equal(data.toString('latin1', 0, 4), 'glTF', `${file} is no GLB`);
   assert.equal(file, `${id}.${createHash('sha1').update(data).digest('hex').slice(0, 8)}.glb`, `${file} is not what was written: grow it again, never edit it`);
   assert.ok(variants >= 4, `${id} has only ${variants} individuals`);
-  assert.ok(height > 0.05 && height < 2, `${id} stands ${height} m tall`);
+  // (a climber is grown lying flat, as it lies on the bark: its height is how thick it is)
+  assert.ok(height > (['ivy', 'shingle_plant'].includes(id) ? 0.02 : 0.05) && height < 2, `${id} stands ${height} m tall`);
   assert.ok(materials.some(({ name }) => name === 'far'), `${id} has no pictures`);
   // every individual at three levels, each lighter than the one before
   const names = new Set((JSON.parse(data.subarray(20, 20 + length)).nodes ?? []).map(({ name }) => name).concat(meshes.map(({ name }) => name)));
@@ -49,5 +50,5 @@ for (const [id, { file, variants, height }] of Object.entries(plants)) {
   }
   assert.equal(table.length, first * 128); const numbers = new Float32Array(table.buffer.slice(table.byteOffset, table.byteOffset + table.length)); assert.ok(numbers.every(Number.isFinite));
 }
-assert.ok(bytes < 12e6, `the grown plants take ${(bytes / 1e6).toFixed(1)} MB`);
+assert.ok(bytes < 14.5e6, `the grown plants take ${(bytes / 1e6).toFixed(1)} MB`);
 console.log(`PASS: ${Object.keys(plants).length} grown kinds of ground plant, ${(bytes / 1e6).toFixed(2)} MB, all as they were written`);
