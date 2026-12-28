@@ -26,7 +26,7 @@ export class GroundTracks {
    * One foot comes down. at: body-local metres (any height); way: body-local direction it points.
    * ground: 'sand' | 'damp' | 'snow' | 'dust', or a number from 0 dry to 1 damp sand; rise: metres over the sea.
    */
-  tread({ at, way, side = 0, gait = 'walk', ground = 'sand', rise = Infinity }) {
+  tread({ at, way, side = 0, gait = 'walk', ground = 'sand', rise = Infinity, sunk = 0 }) {
     const wet = typeof ground === 'number' ? Math.min(Math.max(ground, 0), 1) : 0, a = typeof ground === 'number' ? GROUND.sand : GROUND[ground]; if (!a) return null;
     const b = GROUND.damp, mix = (k) => a[k] + (b[k] - a[k]) * wet, r = Math.hypot(at.x, at.y, at.z), up = [at.x / r, at.y / r, at.z / r];
     let f = way.x * up[0] + way.y * up[1] + way.z * up[2]; let e = [way.x - up[0] * f, way.y - up[1] * f, way.z - up[2] * f]; const l = Math.hypot(...e); if (!(l > 1e-6)) return null; e = e.map((v) => v / l);
@@ -34,30 +34,33 @@ export class GroundTracks {
     // to the left is up x way; runners set their feet nearly in one line, and a little turned out
     const s = [up[1] * e[2] - up[2] * e[1], up[2] * e[0] - up[0] * e[2], up[0] * e[1] - up[1] * e[0]], aside = (gait === 'run' ? 0.055 : gait === 'land' ? 0.16 : 0.095) * side, out = 0.10 * side;
     const point = e.map((v, i) => v * Math.cos(out) + s[i] * Math.sin(out)), place = [at.x + s[0] * aside, at.y + s[1] * aside, at.z + s[2] * aside];
-    return this.press({ place, point, kind: side, deep: mix('deep') * (GAIT[gait] ?? 1), crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: SHOE });
+    return this.press({ place, point, kind: side, deep: sunk > 0.05 ? sunk * 1.08 : mix('deep') * (GAIT[gait] ?? 1), crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: SHOE });
   }
   /** Both feet at once, after a fall; hard: 0 to 1. */
   land({ hard = 0.4, ...step }) {
-    for (const side of [1, -1]) { const m = this.tread({ ...step, side, gait: 'land' }); if (m) m.deep *= 0.75 + 0.6 * hard; }
+    for (const side of [1, -1]) { const m = this.tread({ ...step, side, gait: 'land' }); if (m) m.deep *= step.sunk > 0.05 ? 1 + 0.25 * hard : 0.75 + 0.6 * hard; }
   }
   /** A round pad, as of a ship's gear (halcyon has not been asked to call this yet). */
   pad({ at, radius = 0.5, deep = 0.035, crisp = 0.5, lasts = Infinity, rise = Infinity }) {
     return this.press({ place: [at.x, at.y, at.z], point: null, kind: 0, deep, crisp, lasts, rise, radius: radius + 0.09, pad: radius });
   }
   /** A length of rut, from one planet-local place on the ground to the next; half: half its width. */
-  rut({ from, to, half = 0.19, ground = 'sand', rise = Infinity, slip = 0 }) {
+  rut({ from, to, half = 0.19, ground = 'sand', rise = Infinity, slip = 0, sunk = 0 }) {
     const wet = typeof ground === 'number' ? Math.min(Math.max(ground, 0), 1) : 0, a = typeof ground === 'number' ? GROUND.sand : GROUND[ground]; if (!a) return null;
     const mix = (k) => a[k] + (GROUND.damp[k] - a[k]) * wet, way = [to.x - from.x, to.y - from.y, to.z - from.z], long = Math.hypot(...way); if (!(long > 0.05)) return null;
     return this.press({ place: [(from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2], point: way.map((v) => v / long), kind: 0, long: Math.min(long / 2 + 0.03, 1.5), half,
-      deep: Math.min(mix('deep') * (1.45 + 0.8 * slip), 0.041), crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: long / 2 + half });
+      deep: sunk > 0.045 ? sunk * (1.06 + 0.3 * slip) : Math.min(mix('deep') * (1.45 + 0.8 * slip), 0.041), crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: long / 2 + half });
   }
   press(mark) {
-    mark.age = 0; mark.gone = 0; this.marks.push(mark); if (this.marks.length > this.cap) this.marks.shift(); this.revision++; return mark;
+    // (deep snow closes round the leg: the hole opens as the boot is drawn out of it)
+    mark.age = 0; mark.gone = 0; mark.open = 1; if (Math.abs(mark.kind) === 1 && mark.deep > 0.05) { mark.open = 0; this.stands ??= {}; this.stands[mark.kind] = mark; }
+    this.marks.push(mark); if (this.marks.length > this.cap) this.marks.shift(); this.revision++; return mark;
   }
 
   update(dt) {
     if (!(dt > 0) || !this.marks.length) return; let changed = false;
     for (const m of this.marks) {
+      const next = m.open < 1 && (this.stands[m.kind] !== m || this.stands[-m.kind]); if (next && (next === true || next.age < m.age && next.age > 0.12)) { m.open = Math.min(1, m.open + dt / 0.22); this.waited = 1; changed = true; }
       m.age += dt; const rate = 1 / m.lasts + 1 / washedIn(m.rise); if (rate > 0) { m.gone += dt * rate; changed = true; }
     }
     // (they are told again to the shaders some times a second: by themselves they change slowly)
@@ -71,7 +74,7 @@ export class GroundTracks {
     // (the table comes round every few paces: those close by are told first, so that far ones never crowd them out)
     for (let turn = 0; turn < 2; turn++) for (let i = filled - 1; i >= 0 && n < Math.min(this.cap, 255); i--) {
       const m = marks[i], x = m.place[0] - eye.x, y = m.place[1] - eye.y, z = m.place[2] - eye.z, off = x * x + y * y + z * z; if (off > FAR * FAR || (off > CLOSE * CLOSE) !== (turn === 1)) continue;
-      const u = x * e[0] + y * e[1] + z * e[2], v = x * e[3] + y * e[4] + z * e[5], old = filled > this.cap - LAST ? Math.min((i + 1) / LAST, 1) : 1, deep = m.deep * Math.exp(-m.gone) * old; if (deep < 0.0004) continue;
+      const u = x * e[0] + y * e[1] + z * e[2], v = x * e[3] + y * e[4] + z * e[5], old = filled > this.cap - LAST ? Math.min((i + 1) / LAST, 1) : 1, whole = m.deep * Math.exp(-m.gone) * old, deep = m.open < 1 ? Math.min(whole, 0.045 + (whole - 0.045) * m.open) : whole; if (deep < 0.0004) continue;
       const k = n++; at[k * 4] = u; at[k * 4 + 1] = v;
       if (m.long) {
         const a = m.point[0] * e[0] + m.point[1] * e[1] + m.point[2] * e[2], b = m.point[0] * e[3] + m.point[1] * e[4] + m.point[2] * e[5], l = Math.hypot(a, b) || 1;

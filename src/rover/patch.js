@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { topAt } from '../rock-surface.js';
 import { groundUnder } from '../tread-ground.js';
+import { WHEEL_SINKS, snowSink } from '../snow-depth.js';
 import { SNAP } from '../vegetation/tree-strikes.js';
 import { ShipContact } from './ship-contact.js';
 
@@ -41,6 +42,7 @@ export class GroundPatch {
     this.bed = new Uint8Array(SIDE * SIDE);          // under a river: what is drawn there is not looked at
     this.turnOf = 0;
     this.lift = 0; this.lifting = 0;                 // how far the whole of it is raised to land that is still drawn roughly, and how fast
+    this.soft = 0; this.softTo = NaN;                // how far wheels go into snow here
     this.trunks = [];
     this.shipContact = new ShipContact();
     this.logs = [];
@@ -67,6 +69,7 @@ export class GroundPatch {
     this.turn.setFromRotationMatrix(_m.makeBasis(_w, up, _v));
     this.back.copy(this.turn).invert();
     this.keys.fill(0x7fffffff);
+    this.softTo = NaN;
     this.asked.set(1e9, 0, 0);
     this.trunks.length = 0;
     this.shipContact.active = false;
@@ -130,6 +133,7 @@ export class GroundPatch {
    * the ground would stand in the cab. All of the patch goes to them then, evenly, and back when they are split.
    */
   #raise(to, dt) {
+    if (dt > 0 && this.softTo >= 0) this.soft += (this.softTo - this.soft) * (1 - Math.exp(-3 * dt));
     if (!(dt > 0) || !to && Math.abs(this.lift) < 1e-3) { if (dt > 0) this.lift = this.lifting = 0; return; }
     for (let left = Math.min(dt, .2); left > 1e-6; left -= 1 / 60) {
       const t = Math.min(left, 1 / 60);
@@ -155,7 +159,7 @@ export class GroundPatch {
   height(x, z) {
     const u = x / CELL, v = z / CELL, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
     const n00 = this.node(i, j), n10 = this.node(i + 1, j), n01 = this.node(i, j + 1), n11 = this.node(i + 1, j + 1);
-    let h = (n00 + (n10 - n00) * a) * (1 - b) + (n01 + (n11 - n01) * a) * b + this.lift;
+    let h = (n00 + (n10 - n00) * a) * (1 - b) + (n01 + (n11 - n01) * a) * b + this.lift - this.soft;
     for (const s of this.stones) {
       const dx = x - s.x, dz = z - s.z;
       if (dx * dx + dz * dz > s.reach) continue;
@@ -227,6 +231,9 @@ export class GroundPatch {
     const under = groundUnder(planet, _d.copy(at).normalize()), g = under.ground;
     this.kind = g === 'snow' ? 'snow' : g === 'dust' ? 'dust' : typeof g === 'number' && g > .5 ? 'wet' : g == null ? 'rock' : 'dry';
     this.under = g;
+    const sinks = g === 'snow' ? WHEEL_SINKS * snowSink(planet, _d, planet.height(_d, planet.fullMaxFreq)) : 0;
+    if (!(this.softTo >= 0)) this.soft = sinks;
+    this.softTo = sinks;
     this.rise = under.rise;
     this.hold = HOLD[this.kind];
   }

@@ -201,7 +201,7 @@ export class FirstPersonBody {
     lookYaw = 0, renderPos = null, frameQuat = null, frameSpace = 'ship', frameOrigin = null, localPos = null, seatPose = null,
     swim = null, eyeHeight = null, yaw = 0, pitch = 0, up = null, forward = null, velocity = null, onGround, grounded = true,
     crouch, crouching = false, sprint, sprinting = false, slide, sliding: slides = false, slideDir = null, vy = 0,
-    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, stride = null, water = 0, fov = 62, wrist = null,
+    inCockpit = false, skydiving = false, ads = 0, hasScope = false, groundHeight = null, beat = null, stride = null, water = 0, snow = 0, fov = 62, wrist = null,
   } = {}) {
     const seat = seatPose?.pivot ? seatPose : null;
     const sit = seat ? clamp(seat.blend !== undefined ? Number(seat.blend) : 1, 0, 1) : 0;
@@ -369,6 +369,7 @@ export class FirstPersonBody {
       }
       this.gait.on = false;
     } else if (!flying && this.wSwim < .9 && !isSlide) {
+      this.gait.deep = snow;
       if (!paused) this.gait.update(step, { root: this._root, vel: this.vel, yaw, ground: this._ground, crouch: this.wCrouch, beat, stride });
     } else {
       // In the air the stride is held as it was, and otherwise let go of.

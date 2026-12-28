@@ -558,7 +558,7 @@ export class MotorPool {
       if (long < 1.15 && !(bent > .006 && long > .4)) { if (!way.lengthSq() && long > .3) way.copy(_a); continue; }
       const a = patch.toLocal(from, new V()), b = patch.toLocal(w.point, new V());
       tracks.setPlanet(patch.planet.bodyId || patch.planet.seed);
-      tracks.rut({ from: a, to: b, half: .19, ground: patch.under, rise: patch.rise, slip: w.slip });
+      tracks.rut({ from: a, to: b, half: .19, ground: patch.under, rise: patch.rise, slip: w.slip, sunk: patch.soft });
       from.copy(w.point); way.copy(_a);
     }
   }

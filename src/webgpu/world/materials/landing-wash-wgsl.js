@@ -12,7 +12,7 @@ const LAYOUT = [
   ['uSunE', 'vec4f'],     // light of the sun or moon; 1 without air
   ['uSkyE', 'vec4f'], ['uGroundE', 'vec4f'],   // w of the first: spray over water against dust over land
   ['uDust', 'vec4f'],     // reflectance; reach of the profile
-  ['uKind', 'vec4f'],     // roughness of the lobes, lines along the ground
+  ['uKind', 'vec4f'],     // roughness of the lobes, lines along the ground, 1 where it is snow
   ['uShipX', 'vec4f'], ['uShipY', 'vec4f'], ['uShipZ', 'vec4f'],   // pad to hull
   ['uLamp', 'vec4f'], ['uGlow', 'vec4f'],
   ['uTintA', 'vec4f'], ['uTintB', 'vec4f'],   // of the pieces: longer than wide; round
@@ -172,10 +172,12 @@ fn cloud(world: vec3f, opaque: f32) -> HalfOut {
     let over = s.column * max(0.0, 1.15 - s.height) / max(sun.y, 0.16);
     let pale = mix(white, 0.72, s.wet);
     let sunlight = mix(exp(-over * 1.15) * 0.8 + 0.2 * exp(-over * 0.25), exp(-over * 0.8) * 0.45 + 0.55 * exp(-over * 0.13), pale);
+    // Ice takes next to nothing of the light: however thick it is, it is only passed on, and comes out white
+    let whiter = max(sunlight, 0.92 / (1.0 + 0.085 * over));
     let h = inHull(p);
-    var e0 = U.uSunE.rgb * sunlight * relief * shine * hullShade(h) * step(-0.02, sun.y);
+    var e0 = U.uSunE.rgb * mix(sunlight, whiter, U.uKind.z) * relief * shine * hullShade(h) * step(-0.02, sun.y);
     let open = clamp(0.35 + 0.65 * s.height, 0.0, 1.0) * exp(-s.column * mix(0.35, 0.08, pale) * max(0.0, 1.0 - s.height));
-    e0 += U.uSkyE.rgb * open + U.uGroundE.rgb * 0.5 * (1.0 - 0.5 * open);
+    e0 += U.uSkyE.rgb * mix(open, max(open, (0.60 + 0.40 * clamp(s.height, 0.0, 1.0)) / (1.0 + 0.06 * s.column)), U.uKind.z) + U.uGroundE.rgb * 0.5 * (1.0 - 0.5 * open);
     let toLamp = lampAt - p; let d2 = dot(toLamp, toLamp);
     e0 += U.uLamp.rgb * U.uLamp.w / (d2 + 3.0) * exp(-sqrt(d2) * s.density * 0.5) * phase(dot(dir, toLamp) / sqrt(d2 + 0.1));
     // the four jets, two a side, light what they stir up

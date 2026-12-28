@@ -1,6 +1,7 @@
 // A step of the walker, told to the ground that keeps it (ground-tracks.js).
 import * as THREE from 'three';
 import { groundTracks } from './ground-tracks.js';
+import { snowSink } from './snow-depth.js';
 
 const _up = new THREE.Vector3(), _way = new THREE.Vector3(), _foot = new THREE.Vector3();
 
@@ -20,5 +21,5 @@ export function treadGround(walk, gait, hard = 0.4) {
   if (walk.hSpeed.lengthSq() > 0.09) _way.copy(walk.hSpeed);
   else { _way.set(0, 0, -1).applyQuaternion(walk.quat); _way.addScaledVector(_up, -_way.dot(_up)); if (_way.lengthSq() < 1e-4) _way.set(0, 1, 0).applyQuaternion(walk.quat); }
   groundTracks.setPlanet(planet.bodyId || planet.seed); _foot.copy(_up).multiplyScalar(walk.posLocal.length() - walk.eyeHeight);
-  const step = { at: _foot, way: _way, ground, rise }; if (gait === 'land') groundTracks.land({ ...step, hard }); else groundTracks.tread({ ...step, gait });
+  const step = { at: _foot, way: _way, ground, rise, sunk: ground === 'snow' ? snowSink(planet, _up, planet.height(_up, planet.fullMaxFreq)) : 0 }; if (gait === 'land') groundTracks.land({ ...step, hard }); else groundTracks.tread({ ...step, gait });
 }

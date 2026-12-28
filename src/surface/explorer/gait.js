@@ -95,6 +95,7 @@ export class Gait {
     this.heading = 0;         // of the travel on the same
     this.duty = .6;
     this.kneel = 0;
+    this.deep = 0;            // metres of snow that a boot has to come out of
     this.slope = 0;
     this.shorten = 1;         // of the stride, going down a slope or round
     this.step = .75;
@@ -404,7 +405,7 @@ export class Gait {
     b.toe *= 1 - smoothstep(u, .02, .30) + smoothstep(u, .78, 1);
     b.ankle.lerpVectors(_a, _b, s);
     // (downhill it drops along the slope, and is not drawn up behind)
-    b.ankle.y = lerp(_a.y, _b.y, lerp(even, Math.min(1, u * 1.7), this.falling)) + lift;
+    b.ankle.y = lerp(_a.y, _b.y, lerp(even, Math.min(1, u * 1.7), this.falling)) + lift + this.deep * .85 * Math.sin(Math.PI * u) ** .6;
     // Round the other leg: on its own side of it, or going sideways before or behind
     if (!other.swing) {
       if (u < .2 || !b.past.lengthSq()) {

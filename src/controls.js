@@ -12,6 +12,7 @@ import {
   TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
 } from './flight-terrain-follow.js';
 import { pad, padAxesFresh, padSteerFresh } from './pad-state.js';
+import { snowSink } from './snow-depth.js';
 
 export const keys = {};
 if (typeof window !== 'undefined') {
@@ -808,6 +809,7 @@ export class WalkControls {
     this.vR = 0;                            // radial (vertical) velocity
     this.grounded = false;
     this.eyeHeight = PACE.eye;
+    this.sunk = 0;               // metres the boots are down in snow
     this.standEyeHeight = PACE.eye;
     this.headroomLimit = Infinity;
     this.crouching = false;
@@ -1098,6 +1100,7 @@ export class WalkControls {
       // Water drags at the legs from the knee up; chest deep, a run is a wade.
       const wade = smoothstep(0.35, 1.3, this.waterDepth) * (1 - swimK);
       if (wade > 0) _f.multiplyScalar(1 - 0.56 * wade);
+      if (this.sunk > 0.03) _f.multiplyScalar(1 - 1.9 * (this.sunk - 0.03));   // (deep snow takes a quarter of it)
       if (swimK > 0) {
         // Afloat the pace is the stroke's, in surges, and slower any way but ahead.
         const ahead = inputMag > 0.05 ? Math.max(0, fIn) / Math.hypot(fIn, rIn) : 0;
@@ -1121,7 +1124,8 @@ export class WalkControls {
     const preLandingVr = this.vR;
     const inland = this.inlandDepth(p, _u);
     const topR = p.R + p.height(_u, p.fullMaxFreq);
-    const groundR = topR - inland + this.eyeHeight;
+    this.sunk += ((inland > 0 ? 0 : snowSink(p, _u, topR - p.R)) - this.sunk) * (1 - Math.exp(-dt * 7)); if (this.sunk < 1e-4) this.sunk = 0;
+    const groundR = topR - inland - this.sunk + this.eyeHeight;
     // Water deeper than the walker is tall carries them: the eye line rides
     // the live surface, bobbing with the stroke, and gravity is the water's
     // to answer. Shallower than that they stand on the bottom and wade.

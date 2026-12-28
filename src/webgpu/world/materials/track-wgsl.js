@@ -16,11 +16,19 @@ export const TRACK_LAYOUT = [
 ];
 export const TRACK_WGSL = /* wgsl */`
 const TRACK_RIM = 0.014;    // metres over the ground that a print has thrown up at most,
-const TRACK_PIT = 0.046;    // and how deep it goes
+const TRACK_PIT = 0.046;    // and how deep it goes, but for deep snow
 fn trackList(p: vec2f) -> vec2u {
   if (U.uTrackCount < 0.5) { return vec2u(0u); }
   let c = vec2i(floor(p / ${TRACK_CELL})) & vec2i(${TRACK_SIDE - 1}); let i = u32(c.y * ${TRACK_SIDE} + c.x); let two = U.uTrackCells[i >> 1u];
   return select(two.xy, two.zw, (i & 1u) == 1u);
+}
+fn trackDeepest(who: vec2u) -> f32 {
+  var most = 0.0;
+  for (var i = 0u; i < ${TRACK_SLOTS}u; i++) {
+    let k = (who[i >> 2u] >> (8u * (i & 3u))) & 255u; if (k == 0u) { break; }
+    let at = U.uTrackAt[k - 1u]; let kind = U.uTrackKind[(k - 1u) >> 2u][(k - 1u) & 3u]; most = max(most, select(length(at.zw), at.z, kind > 1.5 && kind < 3.95));
+  }
+  return most;
 }
 // How high the ground stands there, and how much is left of what lay on it before
 fn trackAt(p: vec2f, who: vec2u) -> vec2f {
@@ -37,10 +45,13 @@ fn trackAt(p: vec2f, who: vec2u) -> vec2f {
       // the lugs: two rows of slanting blocks and a broken line down the middle
       let row = abs(fract((u - 0.55 * abs(v) + 0.055 * step(0.0, v)) / 0.118) - 0.5); let gap = abs(abs(v) - 0.055);
       floor_ = 0.74 + 0.42 * smoothstep(0.13, 0.13 + mix(0.22, 0.07, crisp), row) * smoothstep(0.004, 0.004 + mix(0.03, 0.010, crisp), gap);
+      // in deep snow the lugs are no deeper, and lumps have come down off the walls
+      let sunk = smoothstep(0.045, 0.09, deep); floor_ = mix(floor_, 1.0 + (floor_ - 1.0) * 0.032 / max(deep, 0.032), sunk);
+      edge += sunk * (0.012 * sin(9.0 * u + own) * sin(17.0 * v + 2.0 * own) + 0.006 * sin(41.0 * u - 23.0 * v + own));
     }
     else if (kind > 1.5) { crisp = saturate(kind - 2.0); edge = length(d) - at.w; }
     else {
-      if (dot(d, d) > 0.056) { continue; }
+      if (dot(d, d) > 0.080) { continue; }
       deep = length(at.zw); let e = at.zw / max(deep, 1e-5); let u = dot(d, e); let v = dot(d, vec2f(-e.y, e.x)) * sign(kind);
       // the ball of the foot and the heel, and the narrower part between them
       let ball = (length(vec2f((u - 0.052) / 0.098, (v - 0.004) / 0.049)) - 1.0) * 0.046; let heel = (length(vec2f((u + 0.094) / 0.058, (v + 0.002) / 0.037)) - 1.0) * 0.036;
@@ -51,29 +62,43 @@ fn trackAt(p: vec2f, who: vec2u) -> vec2f {
       floor_ = 0.80 + 0.35 * smoothstep(0.0, 0.11, abs(u + 0.02)) + 1.1 * u;
       let bar = abs(fract(u / 0.0235 + 9.0 * abs(v)) - 0.5); floor_ -= 0.26 * smoothstep(0.45, 0.85, crisp) * smoothstep(0.20, 0.32, bar) * (1.0 - smoothstep(-0.012, -0.004, edge));
       behind = saturate(-u * 7.0);
+      let sunk = smoothstep(0.050, 0.095, deep);
+      if (sunk > 0.0) {
+        // Over the ankle there is no sole to be seen: a hole as wide as the leg moved in it, its walls
+        // broken, that the toes are dragged out of at the front with some of the snow before them
+        let hole = length(vec2f(max(abs(u - 0.018) - 0.098, 0.0), v)) - 0.066 + 0.0065 * sin(29.0 * u + own) * sin(37.0 * v + 2.3 * own) + 0.0035 * sin(71.0 * u - 53.0 * v + own);
+        let out_ = smoothstep(0.035, 0.175, u); let lumps = 0.5 + 0.5 * sin(47.0 * u + 3.0 * own) * sin(61.0 * v - own);
+        edge = mix(edge, hole, sunk); floor_ = mix(floor_, (1.0 - 0.62 * out_ * out_) * (1.0 - 0.13 * lumps) + 0.10 * smoothstep(-0.03, -0.12, u) * lumps, sunk); behind = mix(behind, saturate((u - 0.05) * 9.0), sunk);
+      }
     }
     if (edge > 0.085) { continue; }
-    let wall = mix(0.046, 0.0065, crisp); let pressed = 1.0 - smoothstep(-wall, 0.35 * wall, edge);
-    let off_ = (edge - mix(0.021, 0.009, crisp)) / mix(0.019, 0.0085, crisp); let rim = exp(-off_ * off_) * mix(0.34, 0.16, crisp) * (0.75 + 0.6 * behind);
+    let steep = smoothstep(0.050, 0.095, deep) * step(crisp, 0.99); let wall = mix(mix(0.046, 0.0065, crisp), 0.030, steep); let pressed = 1.0 - smoothstep(-wall, 0.35 * wall, edge);
+    let off_ = (edge - mix(mix(0.021, 0.009, crisp), 0.030, steep)) / mix(mix(0.019, 0.0085, crisp), 0.024, steep); let rim = exp(-off_ * off_) * mix(mix(0.34, 0.16, crisp), 0.10, steep) * (0.75 + 0.6 * behind);
     let own_ = saturate(deep / 0.004); high += left * deep * (rim * (1.0 - pressed) - floor_ * pressed); left *= 1.0 - own_ * (1.0 - smoothstep(0.006, 0.048, edge));
   }
   return vec2f(high, left);
 }
 // The same for ground that has no height of its own to go with it: snow, and the
 // dust of a world without air. shift: how far along the chart the look meets it.
-struct Track { slope: vec2f, sun: f32, sky: f32, high: f32, left: f32, shift: vec2f }
+struct Track { slope: vec2f, sun: f32, sky: f32, high: f32, left: f32, shift: vec2f, blue: f32 }
 fn trackSeen(p: vec2f, eye: vec3f, sun: vec3f, foot: f32, away: f32) -> Track {
-  var out = Track(vec2f(0.0), 1.0, 1.0, 0.0, 1.0, vec2f(0.0)); let who = trackList(p); if (who.x == 0u || foot > 0.12) { return out; }
-  let near = 1.0 - smoothstep(3.2, 4.4, away); var at = p;
+  var out = Track(vec2f(0.0), 1.0, 1.0, 0.0, 1.0, vec2f(0.0), 0.0); let who = trackList(p); if (who.x == 0u || foot > 0.12) { return out; }
+  // (what lies under the ankle needs a finer look, and is still a hole from farther off)
+  let most = trackDeepest(who); let snowy = smoothstep(0.050, 0.095, most); let brim = mix(TRACK_RIM, 0.028, snowy); let pit = mix(TRACK_PIT, 1.20 * most + 0.004, snowy);
+  let near = 1.0 - smoothstep(mix(3.2, 14.0, snowy), mix(4.4, 24.0, snowy), away); var at = p;
   if (near > 0.0) {
-    let lean = eye.xy / max(eye.z, 0.10) * near; var y = TRACK_RIM; var over = y - trackAt(p + lean * y, who).x; var z = 0.0; var met = false;
-    for (var i = 1; i <= 8; i++) { let next = mix(TRACK_RIM, -TRACK_PIT, f32(i) / 8.0); let gap = next - trackAt(p + lean * next, who).x; if (gap <= 0.0) { z = mix(y, next, over / max(over - gap, 1e-6)); met = true; break; } y = next; over = gap; }
+    let lean = eye.xy / max(eye.z, 0.10) * near; var y = brim; var over = y - trackAt(p + lean * y, who).x; var z = 0.0; var met = false;
+    let steps = select(8, i32(clamp(ceil((brim + pit) * max(length(lean), 1.0) / 0.020), 10.0, 26.0)), snowy > 0.0);
+    for (var i = 1; i <= steps; i++) { let next = mix(brim, -pit, f32(i) / f32(steps)); let gap = next - trackAt(p + lean * next, who).x; if (gap > 0.0) { y = next; over = gap; continue; }
+      // (a wall as steep as these are would show the steps it was found in)
+      var b = next; var under = gap; for (var k = 0; k < 2 && snowy > 0.0; k++) { let m = mix(y, b, clamp(over / max(over - under, 1e-6), 0.1, 0.9)); let g = m - trackAt(p + lean * m, who).x; if (g > 0.0) { y = m; over = g; } else { b = m; under = g; } }
+      z = mix(y, b, over / max(over - under, 1e-6)); met = true; break; }
     if (met) { at = p + lean * z; } out.shift = at - p;
   }
   let here = trackAt(at, who); let eps = max(0.45 * foot, 0.0016); let shown = 1.0 - smoothstep(0.03, 0.12, foot);
   out.high = here.x; out.left = here.y; out.slope = (vec2f(trackAt(at + vec2f(eps, 0.0), who).x, trackAt(at + vec2f(0.0, eps), who).x) - here.x) / eps * shown;
-  out.sky = 1.0 - 0.42 * shown * smoothstep(0.0, 0.03, -here.x);
-  let run = max(length(sun.xy), 0.02); let steep = sun.z / run; if (steep > 0.0 && steep < 2.0 && here.x < TRACK_RIM) { out.sun = 1.0 - trackShade(at, sun.xy / run, steep, here.x, foot, who) * shown; }
+  out.sky = 1.0 - 0.42 * shown * smoothstep(0.0, mix(0.03, 0.14, snowy), -here.x); out.blue = snowy * shown * smoothstep(0.01, 0.13, -here.x);
+  let run = max(length(sun.xy), 0.02); let steep = sun.z / run; if (steep > 0.0 && steep < mix(2.0, 5.0, snowy) && here.x < brim) { out.sun = 1.0 - trackShade(at, sun.xy / run, steep, here.x, foot, who) * shown; }
   return out;
 }
 fn trackShade(at: vec2f, way: vec2f, steep: f32, high: f32, foot: f32, who: vec2u) -> f32 {

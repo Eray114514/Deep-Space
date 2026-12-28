@@ -359,8 +359,10 @@ export class LandingWash {
     u.uSunE.value.set(light.key.r, light.key.g, light.key.b, flow.airless ? 1 : 0);
     // (how much more spray there is over water than dust over the ground here)
     u.uSkyE.value.set(light.sky.r, light.sky.g, light.sky.b, Math.min(3, KINDS.water.gives / flow.kind.gives)); u.uGroundE.value.set(light.bounce.r, light.bounce.g, light.bounce.b, 0);
+    // (what lies all round there is snow as well, and not the brown of the land)
+    const snowy = flow.kind === KINDS.snow ? 1 : 0; if (snowy) { const up = 0.80 * Math.max(0, Math.min(1, light.sun.dot(_y))); u.uGroundE.value.set(...['r', 'g', 'b'].map((c, i) => light.key[c] * up + (0.80 + 0.03 * i) * light.sky[c]), 0); }
     u.uDust.value.set(this.colour.r, this.colour.g, this.colour.b, WASH_REACH);
-    u.uKind.value.set(flow.kind.rough, flow.kind.lines * flow.push, 0, 0);
+    u.uKind.value.set(flow.kind.rough, flow.kind.lines * flow.push, snowy, 0);
     // hull coordinates of a point in the cloud, for the shadow it stands in
     const g = ship.group; _q.copy(g.quaternion).invert().multiply(mesh.quaternion);
     _m.makeRotationFromQuaternion(_q); const e = _m.elements;

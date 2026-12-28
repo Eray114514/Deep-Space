@@ -3295,6 +3295,8 @@ override distantLand: bool = false;
     let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)) * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame; let wide = 0.7 * max(length(scanDx), length(scanDy));
     let trod = trackSeen(scanChart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), wide, length(scanChart)); let k = smoothstep(0.35, 0.70, gSnowW);
     gScanTilt = mix(gScanTilt, gScanTilt * trod.left + U.uScanFrame * vec3f(-trod.slope, 0.0), k); gScanSlope *= mix(1.0, trod.left, k); gSunContact *= mix(1.0, trod.sun, k); blockedSky = max(blockedSky, (1.0 - trod.sky) * k);
+    // light comes into a hole in snow through its walls, and is blue by then
+    diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.70, 0.87, 1.02), trod.blue * k), diffuseColor.a);
   }
   if (gShingle > 0.003) {
     var lies = ground;

@@ -1278,7 +1278,7 @@ export class SurfaceGameplay {
         const delta = _v1.set(x - centre.x, 0, z - centre.z).applyQuaternion(body.root.quaternion);
         planet.worldOffsetToLocal(delta, _v2);
         _v2.add(walkCtl.posLocal).normalize();
-        const over = planet.R + planet.height(_v2, planet.fullMaxFreq) - (wades ? walkCtl.inlandDepth(planet, _v2) : 0) - footRadius;
+        const over = planet.R + planet.height(_v2, planet.fullMaxFreq) - (wades ? walkCtl.inlandDepth(planet, _v2) : 0) - (raised ? 0 : walkCtl.sunk) - footRadius;
         return centre.y + (raised ? Math.max(0, over) : over);
       };
       this.fpBody.setLayer(WORLD_LAYER);
@@ -1307,6 +1307,7 @@ export class SurfaceGameplay {
           surface: walkCtl._swimSurfaceR - footRadius,
         } : null,
         water: walkCtl.grounded ? walkCtl.waterDepth : 0,
+        snow: raised ? 0 : walkCtl.sunk,
         beat: walkCtl.grounded ? walkCtl._stepPhase : null,
         stride: stepDistance(walkCtl.running, walkCtl.crouching),
         groundHeight: surfaceAt,
