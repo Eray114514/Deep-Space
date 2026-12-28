@@ -1,5 +1,6 @@
 import { woodlandView, localAir, lightIsolation, woodlandLight } from '../../../vegetation/woodland-view.js';
 import { BARK_SKIN, BARK_SKIN_WGSL, skinCube } from './bark-skin-wgsl.js';
+import { CANE_WGSL } from './cane-wgsl.js';
 import { WOOD_LIGHT_WGSL, WOOD_SUN_WGSL } from '../../../vegetation/understorey-light.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 // WGSL for the tree field (src/farflora.js): one material per tree and level
@@ -103,6 +104,8 @@ export const FARFLORA_LAYOUT = [
   ['uTreeWater', 'f32'],
   // how high the plates of its buttresses stand, metres as it grew; 0 for a tree without
   ['uTreeFoot', 'f32'],
+  // 1 where the wood is canes of bamboo (cane-wgsl.js)
+  ['uTreeCane', 'f32'],
   // how much of the stand colours this world takes, and the heights between which its woods turn grey
   ['uStandTone', 'vec3f'],
   ['uTreeOrigin', 'vec4f'],
@@ -118,7 +121,7 @@ const PATCH_UNIFORM_KEYS = [
   'uTreeWind', 'uTreeWindAxis', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod',
-  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uTreeFoot', 'uStandTone', 'uTreeOrigin',
+  'uPictureStages', 'uPictureSize', 'uPictureStand', 'uCrownShade', 'uLeafOpen', 'uLeafWait', 'uTreeWater', 'uTreeFoot', 'uTreeCane', 'uStandTone', 'uTreeOrigin',
 ];
 
 // three r185 lights_lambert_pars_fragment (candidate to lift to three-chunks-wgsl.js).
@@ -1477,6 +1480,7 @@ fn leafTexel(uv: vec2f) -> vec4f {
 fn barkHash(p: vec2f) -> f32 {
   return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
 }
+${CANE_WGSL}
 fn barkNoise(p: vec2f) -> f32 {
   let i = floor(p);
   let f = p - i;
@@ -1592,7 +1596,7 @@ fn leafCoverage(alpha: f32, dist: f32, edge: f32) {
   if (in.tree.x >= 0.0) {
     leafCoverage(U.opacity * leafTexel(sprig.xy).a * sprig.z, in.distanceToEye, edge);
   }${tier.name === 'near' ? ` else {
-    let close = barkClose(in.distanceToEye);
+    let close = select(barkClose(in.distanceToEye), 0.0, U.uTreeCane > 0.0);
     if (close > 0.0 && in.tree.x >= TORN && (!frontFacing || in.cut > 6.0)) {
       let normal = normalize(in.normal);
       var barkUv = vec2f(-in.tree.x - 1.0, in.tree.y * in.taller);
@@ -1698,8 +1702,8 @@ ${tier.name === 'near' ? `    let boleX = dpdx(in.vBole.xyz); let boleY = -dpdy(
     tangent *= frameNorm;
     bitangent *= frameNorm;
     var uv = barkUv;
-${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, torn || heart);
-    let skinNear = select(1.0 - smoothstep(${BARK_SKIN.from}.0, ${BARK_SKIN.to}.0, in.vTreeDist), 0.0, torn || heart);
+${tier.name === 'near' ? `    let close = select(barkClose(in.vTreeDist), 0.0, torn || heart || U.uTreeCane > 0.0);
+    let skinNear = select(1.0 - smoothstep(${BARK_SKIN.from}.0, ${BARK_SKIN.to}.0, in.vTreeDist), 0.0, torn || heart || U.uTreeCane > 0.0);
     var other = vec2f(0.0); var both = 0.0; var sky = 1.0;
     if (lie.first > 0 || lie.both > 0.0) {
       both = lie.both;
@@ -1747,6 +1751,7 @@ ${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
     roughness = detail.b;
     occlusion = detail.a${tier.name === 'near' ? ' * sky' : ''};
     ${tier.name === 'near' ? 'var skinSlope = vec3f(0.0); var skinTilt = vec3f(0.0); var skinRough = 0.0;' : ''}
+    var caneSlope = 0.0;
     if (torn) {
       // the soil of this ground, and what of it sticks to the roots
       let soil = U.uTreeFloor * vec3f(1.2, 1.0, 0.86);
@@ -1769,6 +1774,16 @@ ${tier.name === 'near' ? `    both *= 0.5 * (1.0 - close);
         albedo = mix(albedo, soil * (0.5 + 1.1 * colour.a), 0.7 * smoothstep(0.3, 0.62, clods));
       }
       roughness = 0.97 - 0.3 * wet;
+    } else if (U.uTreeCane > 0.0) {
+${tier.name === 'near' ? `      let fibre = 0.65 * skinNoise(in.vBole.xyz * vec3f(74.0, 1.7, 74.0)).w + 0.35 * skinNoise(in.vBole.xyz * vec3f(190.0, 9.0, 190.0)).w;
+      let blotch = 0.6 * skinNoise(in.vBole.xyz * vec3f(9.0, 5.0, 9.0)).w + 0.4 * skinNoise(in.vBole.xyz * vec3f(31.0, 17.0, 31.0)).w;` : '      let fibre = 0.5; let blotch = barkNoise(barkUv * vec2f(6.0, 9.0));'}
+      let spot = caneRound(vec2f(fract(-in.vTreeUv.x), in.vTreeUv.y), posX, crossX, crossY, vec4f(uvX / vec2f(turns.often, ${tier.name === 'near' ? 'in.vBole.w' : '1.0'}), uvY / vec2f(turns.often, ${tier.name === 'near' ? 'in.vBole.w' : '1.0'})), normal, geometryViewDir);
+      let cane = caneSkin(spot.y, length(vec2f(dpdx(in.vTreeUv.y), dpdy(in.vTreeUv.y))), fract(spot.x), in.vColor.rgb * vec3f(1.0 + rB * 0.10, 1.0 + rB * 0.08, 1.0 + rB * 0.06), fibre, blotch, in.vTreeSeed, in.vTreeStand.x);
+      albedo = cane.albedo; roughness = mix(cane.rough, 0.22, 0.5 * U.uFilm.x); occlusion = cane.shade; caneSlope = cane.slope;
+      // earth splashed up its foot, and green in the damp of the first joints
+      let soil = 1.0 - smoothstep(-0.02, 0.16 + 0.22 * blotch, in.vTreeStand.x);
+      albedo = mix(albedo, U.uTreeMoss.rgb * (0.5 + 0.9 * fibre), 0.6 * U.uTreeMoss.a * smoothstep(0.46, 0.62, blotch) * (1.0 - smoothstep(0.2, 1.3, in.vTreeStand.x)));
+      albedo = mix(albedo, U.uTreeFloor * (0.7 + 0.6 * fibre), 0.8 * soil); roughness = mix(roughness, 0.95, soil); occlusion *= mix(0.72, 1.0, smoothstep(0.0, 0.3, in.vTreeStand.x));
     } else {
       // The foot of the trunk: soil and litter reach up it, further in the
       // cracks, and moss grows on the first metres where the wood is damp.
@@ -1826,7 +1841,8 @@ ${tier.name === 'near' ? `      if (skinNear > 0.0) {
     diffuseColor = vec4f(albedo * U.diffuse, 1.0);
     // the normal map; OpenGL green points up the image, against v
     let bump = mix(0.55, 1.0, 1.0 - smoothstep(30.0, 90.0, in.vTreeDist));
-    let slope = (detail.xy * 2.0 - 1.0) * vec2f(1.0, -1.0) * (bump * select(1.0, 2.0, earth)) * step(1e-4, frameScale);
+    var slope = (detail.xy * 2.0 - 1.0) * vec2f(1.0, -1.0) * (bump * select(1.0, 2.0, earth)) * step(1e-4, frameScale);
+    if (U.uTreeCane > 0.0 && !torn && !heart) { slope = vec2f(0.0, -clamp(caneSlope, -0.75, 0.75)) * step(1e-4, frameScale); }
 ${tier.name === 'near' ? `    if (skinNear > 0.0) {
       // (its slope is that of a height in the tree's own space: across the screen it is what that space does there)
       let rise = vec2f(dot(skinSlope, dpdx(in.vBole.xyz)), -dot(skinSlope, dpdy(in.vBole.xyz)));

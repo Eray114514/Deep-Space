@@ -109,7 +109,9 @@ export function meshWood(builder, plant, habit, lod, seed) {
     const parent = stem.parent >= 0 ? stems[stem.parent] : null;
     const arcs = [];
     let joint = null;
-    if (lod.fine && parent && r0 > COLLAR_RADIUS) {
+    // (a cane goes on down into the ground on its own: its stock is not seen)
+    if (lod.fine && stem.round) arcs.push(0, stem.arc[1]);
+    else if (lod.fine && parent && r0 > COLLAR_RADIUS) {
       const at = parent.at(stem.parentArc / Math.max(1e-6, parent.length));
       const rise = dot(stem.at(0.02).direction, at.direction), sine = Math.max(MIN_SINE, Math.sqrt(Math.max(0, 1 - rise * rise)));
       const ends = stem.parentArc > parent.length - 1e-3;
@@ -165,7 +167,8 @@ export function meshWood(builder, plant, habit, lod, seed) {
     // (a bottle keeps its shoulders however far off it is, or it runs to a point there)
     if (trunk && !lod.fine && habit.crown?.umbrella?.along) { const a = stem.length - r0 * 0.75; while (arcs.at(-1) > a - r0 * 0.5) arcs.pop(); arcs.push(a); }
     arcs.push(stem.length);
-    let sides = lod.sides(r0, trunk);
+    // (a cane says how round it is: the rings at its joints show every corner)
+    let sides = lod.fine && stem.round || lod.sides(r0, trunk);
     if (stem.prop && lod.fine) sides = Math.max(5, Math.min(22, Math.round(2 * Math.PI * r0 / 0.062)));
     if (joint?.seam) sides = Math.max(sides, Math.min(20, Math.round(2 * Math.PI * r0 / 0.085)));
     if (trunk && lod.fine) sides = Math.max(sides, shape.sides ?? 0, buttressed ? (r0 > 0.5 ? 52 : 40) : r0 > 0.24 ? 34 : r0 > 0.13 ? 22 : 12);
@@ -186,7 +189,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
   let left = lod.budget;
   const drawn = new Map();
   // the limbs that make the tree's figure, and the leader its bole goes on into
-  const main = ({ radii, parent, parentArc }) => radii[0] >= stems[0].radii[0] * (lod.fine ? 0.3 : 0.45)
+  const main = ({ radii, parent, parentArc, round }) => (lod.fine && round) || radii[0] >= stems[0].radii[0] * (lod.fine ? 0.3 : 0.45)
     || (lod.fine && !parent && parentArc > stems[0].length - 1e-3);
   // the stem as it is drawn that a point of this one lies on, and how far along
   const whole = (index, arc = 0) => {

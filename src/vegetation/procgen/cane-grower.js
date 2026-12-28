@@ -13,10 +13,19 @@ import { fateOf } from './fate.js';
 import { Stem, pipeRadii, taperBole } from './stem.js';
 import { GOLDEN_ANGLE, across, add, madd, norm, perpendicular, scale } from './vec3.js';
 
+// What a cane is coloured beside its leaves: green in its first years, olive, then yellow; and one that died
+// stands on among the others, bleached.
+const AGES = [[0.4, [0.95, 0.98, 1.05]], [0.76, [1.22, 1.06, 1.25]], [0.9, [1.7, 1.26, 1.75]], [0.96, [2.5, 1.55, 2.3]], [1, [2.7, 1.72, 3.1]]];
+// Its number rides in whole turns of its strip, so many to a cane (webgpu/world/materials/cane-wgsl.js).
+export const CANE_TURNS = 64;
+/** Flat sides that the near mesh of a cane has. */
+export const CANE_SIDES = 9;
+
 export function growCanes(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
   const range = (a, b) => a + (b - a) * rng(), signed = () => rng() * 2 - 1;
   const { canes } = habit.crown, leaves = habit.leaves, H = habit.height, younger = { mid: 0.75, young: 0.55 }[habit.stage] ?? 1;
   const fate = fateOf(makeRng('tree-life:' + seed), variant), stems = [];
+  const years = makeRng('cane-years:' + seed);
   const push = (points, order, parent, parentArc, limb) => {
     const stem = new Stem(points, order, parent, parentArc);
     stem.limb = limb;
@@ -42,6 +51,8 @@ export function growCanes(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
       points.push(p);
     }
     grown.push(push(points, 1, 0, stems[0].arc[from], grown.length));
+    const old = years(), shade = 0.86 + 0.28 * years();
+    Object.assign(stems[grown.at(-1)], { mark: CANE_TURNS * (i + 1), apart: true, live: true, round: CANE_SIDES, tone: AGES.find(([to]) => old <= to)[1].map((v) => v * shade) });
   }
 
   // ---- sprays: two or three at a joint, from a third of the way up ----
