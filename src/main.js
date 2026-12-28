@@ -5,6 +5,7 @@ import { selectStellarOccluders, SOFT_SHADE } from './stellar-occlusion.js';
 // from interstellar space down to boot level), and the ambience pass
 // (atmosphere, fog, day/night, star dimming).
 
+import { followBody } from './autopilot.js';
 import * as THREE from 'three';
 import { geometryPages } from './geometry-pages.js';
 import { StarSystem, Universe } from './galaxy.js';
@@ -1628,6 +1629,8 @@ const ship = new Ship(scene, {
   radiance: sceneRadiance,
 });
 const shipView = new ShipView(ship, camera);
+const inFlight = () => state === 'space' || !!shipView.helm;
+const flightPose = () => shipView.helm ?? nav;
 const dispatchMarker = document.getElementById('dispatch-marker');
 const dispatchPoint = new THREE.Vector3();
 const berthMarker = document.getElementById('berth-marker');
@@ -2919,11 +2922,11 @@ photoButton?.addEventListener('click', () => {
   if (paused) enterPhotoMode();
 });
 
-function nearbyBlackHole() {
+function nearbyBlackHole(position = nav.pos) {
   let closest = null;
   let distance = Infinity;
   for (const object of universe.system?.compactObjects || []) {
-    const d = nav.pos.distanceTo(object.posUniv);
+    const d = position.distanceTo(object.posUniv);
     if (d < distance) { closest = object; distance = d; }
   }
   return closest && distance < closest.spec.accretionRadius * 7 ? closest : null;
@@ -2932,13 +2935,13 @@ function nearbyBlackHole() {
 let starThermalHintAt = 0;
 let starThermalZoneActive = false;
 
-function nearbyStar() {
+function nearbyStar(position = nav.pos) {
   let bestView = null;
   let bestRatio = Infinity;
   let bestDist = Infinity;
   for (const view of universe.system?.starViews || []) {
     const r = Math.max(view.spec.radiusRender || 1, 1);
-    const d = nav.pos.distanceTo(view.positionUniv);
+    const d = position.distanceTo(view.positionUniv);
     const ratio = d / r;
     if (ratio < bestRatio) {
       bestView = view;
@@ -4139,6 +4142,7 @@ function setState(s, keepView = false) {
     shipView.suppressCockpitSway = false;
   }
   if (s !== 'landing' && s !== 'takeoff' && !recallInFlight) engineScript = null;
+  if (s !== 'shipwalk') shipView.helm = null;
   if (s !== 'shipwalk' && shipView.shipwalk) {
     shipView.shipwalk = false;
     shipView.seatT = 1;
@@ -8748,6 +8752,192 @@ function frame(rafTs) {
   }
 }
 
+// Preserve the pilot's order of operations: station hull, fold and terrain
+// assist, swept ground contact, then the compact object and stellar cushions.
+function guardFlight(nav, dt, port, portRange, voyaging, terrainFollowing) {
+  if (!ship.debugHidden && portRange < 90000) {
+    port.guardFlight(flightStepStart, nav, !!shipView.helm || shipView.isCockpit());
+  }
+  if (!shipView.helm) finishManualStep(dt, port, terrainFollowing);
+  // Sweep the camera's whole frame step against procedural terrain. Checking
+  // only last frame's altitude allowed a low-FPS step to enter or cross a
+  // narrow ridge before the next correction.
+  if (nearest && !nearest.isGasGiant && !(voyaging && nearestAlt > 60000)) {
+    const travel = flightStepStart.distanceTo(nav.pos);
+    const steps = Math.min(12, Math.max(1, Math.ceil(travel / 3)));
+    // The sea is a floor as well. The eye sits well above the keel, so it
+    // may come closer to the water than to rock: the hull floats below it.
+    const liquidRadius = flightLiquidRadius(nearest);
+    const liquidFloor = liquidRadius === null ? -Infinity : liquidRadius - 3 + FLIGHT_EYE_OVER_WATER;
+    for (let i = 1; i <= steps; i++) {
+      flightProbeWorld.lerpVectors(flightStepStart, nav.pos, i / steps);
+      nearest.worldPositionToLocal(flightProbeWorld, flightProbeLocal);
+      const radius = flightProbeLocal.length();
+      _up.copy(flightProbeLocal).multiplyScalar(1 / Math.max(radius, 1));
+      const groundRadius = Math.max(nearest.surfaceRadius(_up), liquidFloor,
+        radius + rockField.cliffHeight(nearest, flightProbeLocal));
+      const clearance = radius - groundRadius;
+      if (i === steps) nearestAlt = clearance;
+      if (clearance >= 3) continue;
+      const safeRadius = groundRadius + 3;
+      nearest.localPositionToWorld(_up.multiplyScalar(safeRadius), nav.pos);
+      nearest.localOffsetToWorld(_up.normalize(), _v);
+      const inward = Math.min(0, nav.vel.dot(_v));
+      nav.vel.addScaledVector(_v, -inward);
+      nearestAlt = 3;
+      flightTerrainContacts++;
+      break;
+    }
+  }
+  const nearBh = nearbyBlackHole(nav.pos);
+  if (nearBh) {
+    _v.copy(nav.pos).sub(nearBh.posUniv);
+    const bhDist = _v.length();
+    const minSafeRadius = nearBh.R * 2.85;
+    if (bhDist < minSafeRadius) {
+      if (bhDist < 1) _v.set(0, 0.25, 1);
+      _v.normalize();
+      nav.pos.copy(nearBh.posUniv).addScaledVector(_v, minSafeRadius * 1.06);
+      nav.vel.addScaledVector(_v, Math.max(1800, -nav.vel.dot(_v) + 1800));
+      ui.setHint(() => t('hazard.blackHole'), true);
+      cancelPulseBurst();
+    }
+  }
+  // Sightseeing-friendly stellar thermal cushion & corona exclusion barrier:
+  // never clips into the photosphere, never damages shields, lets players
+  // glide smoothly along the corona and solar prominences.
+  const nearStar = nearbyStar(nav.pos);
+  if (nearStar && nearStar.ratio < 3.0 && !voyaging) {
+    const starView = nearStar.view;
+    const starR = starView.spec.radiusRender;
+    const minSafeR = starR * 1.52;
+    const cushionR = starR * 1.95;
+    const thermalR = starR * 2.65;
+    _v.copy(nav.pos).sub(starView.positionUniv);
+    const d = _v.length();
+    if (d < 1) _v.set(0, 0.2, 1);
+    else _v.multiplyScalar(1 / d);
+    const radialSpeed = nav.vel.dot(_v);
+    const nowMs = performance.now();
+
+    if (pulseBurst && d < starR * 1.85 && pulseBurst.direction.dot(_v) < -0.15) {
+      cancelPulseBurst();
+    }
+    if (d < minSafeR) {
+      nav.pos.copy(starView.positionUniv).addScaledVector(_v, minSafeR);
+      if (radialSpeed < 650) {
+        nav.vel.addScaledVector(_v, 650 - radialSpeed);
+      }
+      cancelPulseBurst();
+      if (nowMs - starThermalHintAt > 3500) {
+        ui.setHint(() => t('hazard.corona'), true);
+        starThermalHintAt = nowMs;
+      }
+      starThermalZoneActive = true;
+    } else if (d < cushionR) {
+      if (radialSpeed < 0) {
+        const dampT = 1 - smoothstep(minSafeR, cushionR, d);
+        nav.vel.addScaledVector(_v, -radialSpeed * clamp(dampT * dt * 6.5, 0, 0.92));
+      }
+      if (!starThermalZoneActive && nowMs - starThermalHintAt > 4000) {
+        ui.setHint(() => t('hazard.coronaEnter', { name: localName(starView.spec.displayName) }), true);
+        starThermalHintAt = nowMs;
+      }
+      starThermalZoneActive = true;
+    } else if (d < thermalR) {
+      if (!starThermalZoneActive && nowMs - starThermalHintAt > 5000) {
+        ui.setHint(() => t('hazard.coronaNear', { name: localName(starView.spec.displayName) }), true);
+        starThermalHintAt = nowMs;
+      }
+      starThermalZoneActive = true;
+    } else {
+      starThermalZoneActive = false;
+    }
+  } else {
+    starThermalZoneActive = false;
+  }
+}
+
+function finishManualStep(dt, port, terrainFollowing) {
+  // Sweep along the velocity vector, even in reverse or free-look. Only
+  // warn, never brake because of an empty bounding volume or the camera.
+  const speed = spaceCtl.speed;
+  const warningRange = spaceCtl.stopDistance + speed * 2;
+  if (!port || nav.pos.distanceToSquared(port.posUniv) > (warningRange + portReach(port)) ** 2 || speed < 3 || pulseBurst || spaceCtl.voyage) {
+    structureAhead = false;
+    hazardCheck = 0;
+  } else if ((hazardCheck -= dt) <= 0) {
+    hazardCheck = .16;
+    flightPath.copy(spaceCtl.travelVelocity).normalize();
+    structureAhead = portPulseRange(port, nav, flightPath,
+      warningRange, shipView.isCockpit(), 'forecast') < warningRange;
+  }
+  if (pulseBurst?.charging && !keys.Space) {
+    releasePulseCharge();
+  }
+  if (pulseBurst?.charging) {
+    // Holding: the fold waits just before the jump while the charge builds.
+    pulseBurst.holdTime += dt;
+    pulseBurst.elapsed = Math.min(PULSE_TIMING.hold, pulseBurst.elapsed + dt);
+    pulseBurst.charge = Math.min(pulseChargeFromHold(pulseBurst.holdTime), affordablePulseCharge());
+    audio.pulseCharge?.(pulseBurst.charge);
+  } else if (pulseBurst) {
+    // A fold, not a sprint: almost all of the distance is covered inside the
+    // short window where the starflow is longest (see transit.js).
+    pulseBurst.elapsed += dt;
+    pulseBurst.charge = Math.max(0, pulseBurst.charge - dt * 4.5);
+    const progress = pulseDisplacement(pulseBurst.elapsed);
+    const step = pulseBurst.distance * Math.max(0, progress - pulseBurst.progress);
+    const safeStep = portPulseRange(port,nav,pulseBurst.direction,step,shipView.isCockpit(),'step');
+    nav.pos.addScaledVector(pulseBurst.direction,safeStep);
+    if (safeStep < step) {
+      cancelPulseBurst();
+    } else {
+      pulseBurst.progress = progress;
+      if (pulseBurst.elapsed >= PULSE_TIMING.total) pulseBurst = null;
+    }
+    pulseActive = !!pulseBurst;
+  }
+  if (terrainFollowing) {
+    terrainFollow.update(nearest, nav, dt, {
+      cockpit: shipView.isCockpit(),
+      playerPitchRate: spaceCtl.angularVelocity.x,
+      thrustPose: ship.thrustPose,
+      liquidRadius: flightLiquidRadius(nearest),
+      floatable: hasFloatableSea(nearest),
+      liftCommand: spaceCtl.liftCommand,
+      thrusting: Math.abs(spaceCtl.throttleInput) > 0.05 || spaceCtl.boostLevel > 0,
+    });
+  } else {
+    terrainFollow.reset();
+  }
+}
+
+function flyUnattended(dt, helm) {
+  const port = currentPort();
+  const range = port?.clearance(helm.pos) ?? Infinity;
+  flightStepStart.copy(helm.pos);
+  helm.pos.addScaledVector(helm.vel, dt);
+  guardFlight(helm, dt, port, range, false, false);
+}
+
+function followFlightFrame(pose, encounter) {
+  const body = referenceBody;
+  cruiseFrame = body;
+  const dq = followBody(pose, body, referenceBodyPos, _v,
+    referenceBodyFrameValid ? referenceBodyFramePrev : null, encounter, _q);
+  if (dq) spaceCtl.fieldAxis.applyQuaternion(dq);
+  if (riftRoute && !riftRoute.arrived) {
+    riftEntranceUniv.add(_v);
+    prevNavPos.add(_v);
+    if (dq) {
+      riftEntranceUniv.sub(body.posUniv).applyQuaternion(dq).add(body.posUniv);
+      riftOrientation.premultiply(dq);
+      prevNavPos.sub(body.posUniv).applyQuaternion(dq).add(body.posUniv);
+    }
+  }
+}
+
 function updateFrame(rafTs) {
   const shot = captureDriver?.manual ? captureDriver : null;
   if (scenicVisit) {
@@ -8807,9 +8997,10 @@ function updateFrame(rafTs) {
   // Sample both ends of this tick in the same frame. Even at G speed
   // a lateral moon can be nearest for most of a giant approach. Keep
   // actual proximity separate for the HUD, collision and braking.
-  const encounter = !arrival && !riftRoute && state === 'space'
-    && (giantRingFrame(universe.planets(), nav.pos) || (spaceCtl.cruise &&
-      giantCruiseFrame(universe.planets(), nearest, nav.pos, flightPath.set(0, 0, -1).applyQuaternion(nav.quat))));
+  const pose = flightPose();
+  const encounter = !arrival && !riftRoute && inFlight()
+    && (giantRingFrame(universe.planets(), pose.pos) || (spaceCtl.cruise &&
+      giantCruiseFrame(universe.planets(), nearest, pose.pos, flightPath.set(0, 0, -1).applyQuaternion(pose.quat))));
   if (encounter) {
     referenceBody = encounter;
     referenceBodyPos.copy(encounter.posUniv);
@@ -8818,11 +9009,11 @@ function updateFrame(rafTs) {
   }
   // Under way the voyage carries its own frame from body to body.
   const voyaging = !arrival && state === 'space' && spaceCtl.voyage?.flying;
-  const followFrame = !shot && !arrival && !voyaging && state === 'space' && referenceBody
-    && nav.pos.distanceTo(referenceBodyPos) < Math.max(referenceBody.R * 10, referenceBody.atmoHeight * 5);
+  const followFrame = !shot && !arrival && !voyaging && inFlight() && referenceBody
+    && pose.pos.distanceTo(referenceBodyPos) < Math.max(referenceBody.R * 10, referenceBody.atmoHeight * 5);
   if (farCrossing) crossStars();
   // Bound for one star, the ship passes others without stopping.
-  universe.update(nav.pos, !arrival && !spaceCtl.voyage?.plan?.cross && (state === 'space' || state === 'flyto'), preview ? TITLE_HOURS : celestialClock.hours);
+  universe.update(pose.pos, !arrival && !spaceCtl.voyage?.plan?.cross && (inFlight() || state === 'flyto'), preview ? TITLE_HOURS : celestialClock.hours);
   const { far } = spaceCtl.voyage?.goal || voyageNav.goal || {};
   if (far && far === warpPreparedSystem) far.updateCelestial(celestialClock.hours);
   if (shot) engineScript = shot.place();
@@ -8835,36 +9026,7 @@ function updateFrame(rafTs) {
   cruiseFrame = null;
   if (voyaging) spaceCtl.voyage.place(nav);
   if (followFrame && universe.planets().includes(referenceBody)) {
-    cruiseFrame = referenceBody;
-    _v.copy(referenceBody.posUniv).sub(referenceBodyPos);
-    nav.pos.add(_v);
-    if (riftRoute && !riftRoute.arrived) {
-      riftEntranceUniv.add(_v);
-      prevNavPos.add(_v);
-    }
-    // 低空范围内让飞船挂靠行星自转：每帧把 nav.pos / nav.quat 同步应用
-    // frameOrientation 的本帧增量，否则悬停找落点时地面疯狂转动、落点
-    // 追不上。仅当连续跟踪同一颗 referenceBody 时启用，避免切换目标时
-    // 一次性大旋转。
-    if (referenceBodyFrameValid) {
-      const lowOrbit = nav.pos.distanceTo(referenceBody.posUniv) - referenceBody.R
-        < Math.max(referenceBody.atmoHeight * 1.5, referenceBody.R * 1.05);
-      if (lowOrbit || encounter) {
-        const dq = _q.copy(referenceBody.frameOrientation).multiply(referenceBodyFramePrev.invert());
-        nav.pos.sub(referenceBody.posUniv).applyQuaternion(dq).add(referenceBody.posUniv);
-        nav.quat.premultiply(dq);
-        // nav.vel is body-relative while this assist is active. Rotate it with
-        // the local frame so a held strafe/approach direction does not drift as
-        // the ground turns underneath the ship.
-        nav.vel.applyQuaternion(dq);
-        spaceCtl.fieldAxis.applyQuaternion(dq);
-        if (riftRoute && !riftRoute.arrived) {
-          riftEntranceUniv.sub(referenceBody.posUniv).applyQuaternion(dq).add(referenceBody.posUniv);
-          riftOrientation.premultiply(dq);
-          prevNavPos.sub(referenceBody.posUniv).applyQuaternion(dq).add(referenceBody.posUniv);
-        }
-      }
-    }
+    followFlightFrame(pose, encounter);
   }
   updateShipFloat(paused ? 0 : dt);
   if (ship.parkedPlanet && universe.planets().includes(ship.parkedPlanet)
@@ -8894,9 +9056,9 @@ function updateFrame(rafTs) {
   // A black-hole destination is a compact object, not a planet: it has no
   // terrain frame and must never become the flight reference body.
   if (state === 'warp' && typeof warpRevealBody?.altitudeAt === 'function') nearest = warpRevealBody;
-  if (!nearest) nearest = nearestPublishedBody(universe.planets(), nav.pos);
+  if (!nearest) nearest = nearestPublishedBody(universe.planets(), pose.pos);
   if (nearest) {
-    _v.copy(nav.pos).sub(nearest.posUniv);
+    _v.copy(pose.pos).sub(nearest.posUniv);
     nearestAlt = nearest.altitudeAt(_v);
   } else nearestAlt = Infinity;
   const prevRef = referenceBody;
@@ -8971,158 +9133,7 @@ function updateFrame(rafTs) {
     if (wasCruising && !spaceCtl.cruise) ui.setHint(spaceControlHint, false);
     voyageNav.update(dt);
     voyageStep.copy(nav.pos);
-    if (!ship.debugHidden && portRange < 90000) {
-      port.guardFlight(flightStepStart, nav, shipView.isCockpit());
-    }
-    // Sweep along the velocity vector, even in reverse or free-look. Only
-    // warn, never brake because of an empty bounding volume or the camera.
-    const speed = spaceCtl.speed;
-    const warningRange = spaceCtl.stopDistance + speed * 2;
-    if (!port || nav.pos.distanceToSquared(port.posUniv) > (warningRange + portReach(port)) ** 2 || speed < 3 || pulseBurst || spaceCtl.voyage) {
-      structureAhead = false;
-      hazardCheck = 0;
-    } else if ((hazardCheck -= dt) <= 0) {
-      hazardCheck = .16;
-      flightPath.copy(spaceCtl.travelVelocity).normalize();
-      structureAhead = portPulseRange(port, nav, flightPath,
-        warningRange, shipView.isCockpit(), 'forecast') < warningRange;
-    }
-    if (pulseBurst?.charging && !keys.Space) {
-      releasePulseCharge();
-    }
-    if (pulseBurst?.charging) {
-      // Holding: the fold waits just before the jump while the charge builds.
-      pulseBurst.holdTime += dt;
-      pulseBurst.elapsed = Math.min(PULSE_TIMING.hold, pulseBurst.elapsed + dt);
-      pulseBurst.charge = Math.min(pulseChargeFromHold(pulseBurst.holdTime), affordablePulseCharge());
-      audio.pulseCharge?.(pulseBurst.charge);
-    } else if (pulseBurst) {
-      // A fold, not a sprint: almost all of the distance is covered inside the
-      // short window where the starflow is longest (see transit.js).
-      pulseBurst.elapsed += dt;
-      pulseBurst.charge = Math.max(0, pulseBurst.charge - dt * 4.5);
-      const progress = pulseDisplacement(pulseBurst.elapsed);
-      const step = pulseBurst.distance * Math.max(0, progress - pulseBurst.progress);
-      const safeStep = portPulseRange(port,nav,pulseBurst.direction,step,shipView.isCockpit(),'step');
-      nav.pos.addScaledVector(pulseBurst.direction,safeStep);
-      if (safeStep < step) {
-        cancelPulseBurst();
-      } else {
-        pulseBurst.progress = progress;
-        if (pulseBurst.elapsed >= PULSE_TIMING.total) pulseBurst = null;
-      }
-      pulseActive = !!pulseBurst;
-    }
-    if (terrainFollowing) {
-      terrainFollow.update(nearest, nav, dt, {
-        cockpit: shipView.isCockpit(),
-        playerPitchRate: spaceCtl.angularVelocity.x,
-        thrustPose: ship.thrustPose,
-        liquidRadius: flightLiquidRadius(nearest),
-        floatable: hasFloatableSea(nearest),
-        liftCommand: spaceCtl.liftCommand,
-        thrusting: Math.abs(spaceCtl.throttleInput) > 0.05 || spaceCtl.boostLevel > 0,
-      });
-    } else {
-      terrainFollow.reset();
-    }
-    // Sweep the camera's whole frame step against procedural terrain. Checking
-    // only last frame's altitude allowed a low-FPS step to enter or cross a
-    // narrow ridge before the next correction.
-    if (nearest && !nearest.isGasGiant && !(voyaging && nearestAlt > 60000)) {
-      const travel = flightStepStart.distanceTo(nav.pos);
-      const steps = Math.min(12, Math.max(1, Math.ceil(travel / 3)));
-      // The sea is a floor as well. The eye sits well above the keel, so it
-      // may come closer to the water than to rock: the hull floats below it.
-      const liquidRadius = flightLiquidRadius(nearest);
-      const liquidFloor = liquidRadius === null ? -Infinity : liquidRadius - 3 + FLIGHT_EYE_OVER_WATER;
-      for (let i = 1; i <= steps; i++) {
-        flightProbeWorld.lerpVectors(flightStepStart, nav.pos, i / steps);
-        nearest.worldPositionToLocal(flightProbeWorld, flightProbeLocal);
-        const radius = flightProbeLocal.length();
-        _up.copy(flightProbeLocal).multiplyScalar(1 / Math.max(radius, 1));
-        const groundRadius = Math.max(nearest.surfaceRadius(_up), liquidFloor,
-          radius + rockField.cliffHeight(nearest, flightProbeLocal));
-        const clearance = radius - groundRadius;
-        if (i === steps) nearestAlt = clearance;
-        if (clearance >= 3) continue;
-        const safeRadius = groundRadius + 3;
-        nearest.localPositionToWorld(_up.multiplyScalar(safeRadius), nav.pos);
-        nearest.localOffsetToWorld(_up.normalize(), _v);
-        const inward = Math.min(0, nav.vel.dot(_v));
-        nav.vel.addScaledVector(_v, -inward);
-        nearestAlt = 3;
-        flightTerrainContacts++;
-        break;
-      }
-    }
-    const nearBh = nearbyBlackHole();
-    if (nearBh) {
-      _v.copy(nav.pos).sub(nearBh.posUniv);
-      const bhDist = _v.length();
-      const minSafeRadius = nearBh.R * 2.85;
-      if (bhDist < minSafeRadius) {
-        if (bhDist < 1) _v.set(0, 0.25, 1);
-        _v.normalize();
-        nav.pos.copy(nearBh.posUniv).addScaledVector(_v, minSafeRadius * 1.06);
-        nav.vel.addScaledVector(_v, Math.max(1800, -nav.vel.dot(_v) + 1800));
-        ui.setHint(() => t('hazard.blackHole'), true);
-        cancelPulseBurst();
-      }
-    }
-    // Sightseeing-friendly stellar thermal cushion & corona exclusion barrier:
-    // never clips into the photosphere, never damages shields, lets players
-    // glide smoothly along the corona and solar prominences.
-    const nearStar = nearbyStar();
-    if (nearStar && nearStar.ratio < 3.0 && !voyaging) {
-      const starView = nearStar.view;
-      const starR = starView.spec.radiusRender;
-      const minSafeR = starR * 1.52;
-      const cushionR = starR * 1.95;
-      const thermalR = starR * 2.65;
-      _v.copy(nav.pos).sub(starView.positionUniv);
-      const d = _v.length();
-      if (d < 1) _v.set(0, 0.2, 1);
-      else _v.multiplyScalar(1 / d);
-      const radialSpeed = nav.vel.dot(_v);
-      const nowMs = performance.now();
-
-      if (pulseBurst && d < starR * 1.85 && pulseBurst.direction.dot(_v) < -0.15) {
-        cancelPulseBurst();
-      }
-      if (d < minSafeR) {
-        nav.pos.copy(starView.positionUniv).addScaledVector(_v, minSafeR);
-        if (radialSpeed < 650) {
-          nav.vel.addScaledVector(_v, 650 - radialSpeed);
-        }
-        cancelPulseBurst();
-        if (nowMs - starThermalHintAt > 3500) {
-          ui.setHint(() => t('hazard.corona'), true);
-          starThermalHintAt = nowMs;
-        }
-        starThermalZoneActive = true;
-      } else if (d < cushionR) {
-        if (radialSpeed < 0) {
-          const dampT = 1 - smoothstep(minSafeR, cushionR, d);
-          nav.vel.addScaledVector(_v, -radialSpeed * clamp(dampT * dt * 6.5, 0, 0.92));
-        }
-        if (!starThermalZoneActive && nowMs - starThermalHintAt > 4000) {
-          ui.setHint(() => t('hazard.coronaEnter', { name: localName(starView.spec.displayName) }), true);
-          starThermalHintAt = nowMs;
-        }
-        starThermalZoneActive = true;
-      } else if (d < thermalR) {
-        if (!starThermalZoneActive && nowMs - starThermalHintAt > 5000) {
-          ui.setHint(() => t('hazard.coronaNear', { name: localName(starView.spec.displayName) }), true);
-          starThermalHintAt = nowMs;
-        }
-        starThermalZoneActive = true;
-      } else {
-        starThermalZoneActive = false;
-      }
-    } else {
-      starThermalZoneActive = false;
-    }
+    guardFlight(nav, dt, port, portRange, voyaging, terrainFollowing);
     // Whatever ground or structure pushed back stays with the voyage.
     if (spaceCtl.voyage?.flying) spaceCtl.voyage.absorb(_v.copy(nav.pos).sub(voyageStep), dt);
   } else if (!paused && !arrival && state==='hangar') {
@@ -9158,11 +9169,8 @@ function updateFrame(rafTs) {
     if (!landedRequireKeyRelease && shipView.seatT >= 1 && (keys.KeyW || keys.Space)) {
       launchParkedShip();
     }
-  } else if (!paused && state === 'shipwalk') {
-    // Interior walk: flight input is locked (spaceCtl disabled); while
-    // airborne the hull keeps drifting on its standing velocity, and a parked
-    // hull stays put with the pad.
-    shipView.integrateDrift(dt, nav);
+  } else if (!paused && shipView.helm) {
+    flyUnattended(dt, shipView.helm);
   } else if (!paused && state === 'skydive') {
     cancelPulseBurst();
     skydiveCtl.update(dt);

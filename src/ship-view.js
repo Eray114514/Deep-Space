@@ -8,11 +8,12 @@
 //
 // In cockpit view nav is primary (flight physics integrates it) and the
 // anchor is derived; in interior-walk and parked states the anchor is primary
-// (locked to the planet pad when landed, or drifting in space) and nav is
+// (locked to the planet pad when landed, or derived from the airborne helm) and nav is
 // derived. Both directions use the same identity, so mode handoffs are
 // continuous by construction.
 
 import * as THREE from 'three';
+import { copyFlightPose } from './autopilot.js';
 import { keys } from './controls.js';
 import { gamePrefs } from './game-prefs.js';
 import { movementIntent, stepDistance, PACE } from './locomotion.js';
@@ -403,6 +404,7 @@ export class ShipView {
     this.rampMax = 1;
 
     /* hull anchor while the interior owns the camera */
+    this.helm = null;
     this.anchorPos = new THREE.Vector3();
     this.anchorQuat = new THREE.Quaternion();
 
@@ -875,9 +877,8 @@ export class ShipView {
       this.anchorPos.copy(this.ship.parkedPosUniv);
       this.anchorQuat.copy(this.ship.parkedQuat);
     } else {
-      // Capture the hull exactly where it was rendered in space.
-      this.anchorPos.copy(nav.pos).add(this.ship.group.position);
-      this.anchorQuat.copy(this.ship.group.quaternion);
+      this.helm = { pos: nav.pos.clone(), quat: nav.quat.clone(), vel: nav.vel.clone() };
+      this.syncAnchor(nav);
     }
     this.prevQuat.copy(this.anchorQuat);
     this.parkedSeated = false;
@@ -1170,6 +1171,7 @@ export class ShipView {
       if (Math.abs(this._chaseZoom - this.chaseZoomTarget) < 5e-4) this._chaseZoom = this.chaseZoomTarget;
     }
 
+    if (this.helm) this.syncAnchor(nav);
     // Keep the hull anchor glued to the rotating/orbiting planet pad.
     if (landed && this.ship.parkedPosUniv) {
       this.anchorPos.copy(this.ship.parkedPosUniv);
@@ -1252,6 +1254,13 @@ export class ShipView {
           this.rollCarry = _e.z;
         } else {
           this.releaseToCockpit();
+          if (this.helm) {
+            copyFlightPose(nav, this.helm);
+            this.helm = null;
+            this.prevQuat.copy(nav.quat);
+            this.angVel.setScalar(0);
+            return;
+          }
         }
       }
       nav.pos.copy(this.anchorPos).add(_v.applyQuaternion(this.anchorQuat));
@@ -1346,14 +1355,12 @@ export class ShipView {
     this.finishDeckStep(dt, p.x - x, p.z - z, p.z >= (D?.holdStartZ ?? 5.4) ? 'metal' : 'deck');
   }
 
-  /**
-   * While the interior owns the camera in space, the hull keeps drifting on its
-   * standing velocity; a parked hull is locked to its planet pad instead.
-   */
-  integrateDrift(dt, nav) {
-    if (this.shipwalk && !this.ship.parkedPosUniv) {
-      this.anchorPos.addScaledVector(nav.vel, dt);
-    }
+  // The walker owns nav.pos and nav.quat. Velocity is always the ship's.
+  syncAnchor(nav) {
+    const { eyeY = 1.50, eyeZ = -7.70 } = this.def.dims;
+    this.anchorQuat.copy(this.helm.quat);
+    this.anchorPos.set(0, -eyeY, -eyeZ).applyQuaternion(this.anchorQuat).add(this.helm.pos);
+    nav.vel.copy(this.helm.vel);
   }
 
   /* ---- camera & hull pose --------------------------------------------- */
