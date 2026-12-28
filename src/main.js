@@ -9889,7 +9889,8 @@ function updateFrame(rafTs) {
     velocity: rainMotion, wind: rainWind, up: rainUp, cold: (activeWeather?.temperatureK ?? 290) < 273.15,
     seen: aboardWeather && ship.foregroundOnly && state !== 'walk', clear: 1 - smoothstep(0.35, 0.85, activeWeather?.coverage ?? 0),
   });
-  wetBackdrop.enabled = glassWet || !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0) || landingWash.burn > 0;
+  wetBackdrop.enabled = glassWet || !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0) || landingWash.burn > 0
+    || !!ship.ext?.exhaust?.shimmers(camera.position);
   const storm = localWeather && activeWeather.flash;
   const giantAir = nearest?.isGasGiant && nearestAlt < .023 * nearest.R && state === 'space' ? nearest.air : null;
   const cell = giantAir ? nearest.environment.interior : null;

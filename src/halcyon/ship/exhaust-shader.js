@@ -1,42 +1,36 @@
-// The HALCYON VII exhaust integrand, written once.
+// The gas of the HALCYON VII drives (WGSL).
 //
-// The body below is WGSL restricted to a subset that `toGLSL` can translate
-// mechanically (every binding carries its type, no `select`, no ternaries), so
-// the WebGPU pipeline and the WebGL 2 fallback run the same arithmetic.  The
-// backends add only their own uniform declarations, vertex stage and the
-// `noiseAt` texture fetch.
+// Each nacelle ends in a bay with three recessed slits, 2 m wide and 9 cm tall,
+// parted by thin flow guides into six cells and opening through bells into one
+// mouth.  The ray is followed through that:
 //
-// What it draws.  Each nacelle ends in a bay with three recessed emitter slits,
-// 2.6 m wide and 6 cm tall.  The drive is read as a linear plasma array: each
-// slit throws a thin sheet, the three sheets thicken and merge a few metres
-// downstream into one flat ribbon.  Two fields are integrated along the camera
-// ray inside a frustum that hugs the plume:
+//   jets    one per slit, near the ship.  White hot in the throat, filling the
+//           bell to its walls, cooling as it opens.  The guides leave wakes in
+//           it; past the lips, air folds it into a lattice of crossing shocks,
+//           and in vacuum the neighbours meet in bright seams.
+//   body    the one stream they become a metre or two aft: the coloured ribbon.
+//   metal   where the ray ends on the bay itself: the cells seen through the
+//           slits, and the bells, that glow for as long as they are hot.
 //
-//   sheets    three thin hot layers, one per slit: the white core
-//   body      the merged cooler envelope: the coloured ribbon, where
-//             turbulence, standing shocks and the ignition front live
-//
-// Thin layers are the hard case for a ray march: a chase camera crosses a 6 cm
-// sheet in a fraction of one 2 m step.  So the profile across the thin axis is
-// (1 + u^2)^(-5/2), whose antiderivative is closed form, and every step adds
-// the exact integral of that profile over its own segment.  Ten steps then
-// give a noise-free sheet from any angle, including edge on.
+// A jet is centimetres thick where a step is decimetres long, so its profile
+// across the thin axis is integrated in closed form over every step.  Along the
+// flow, how much gas there is comes from what its cell did when that gas left
+// the slit (exhaust-cells.js).
 import { EXHAUST_SHAPE as S, CHEVRON } from './exhaust-shape.js';
+import { CELLS, COUNT, DEPTH, RATE, ROWS, WIDTH } from './exhaust-cells.js';
 
 const f = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
 
 /** Uniform block, in declaration order: [name, wgslType]. */
 export const EXHAUST_LAYOUT = [
   ['uBox', 'vec4f'],      // far half width, far half height, length, half height of the tapered end
-  ['uSpread', 'vec4f'],   // sheet, body, side spread (tan), body sigma at the slit
-  ['uDecay', 'vec4f'],    // 1 / core length, 1 / body length, core gain, body gain
-  ['uFlow', 'vec4f'],     // coarse scroll, fine scroll, turbulence, striation
-  ['uShock', 'vec4f'],    // amplitude, 1 / cell length, flutter phase, ceiling
-  ['uIgnite', 'vec4f'],   // front position, amplitude, front width, face-on gain
-  ['uDeflect', 'vec4f'],  // bend x, bend y at the far end (m), breathing, streak scroll
-  ['uColCore', 'vec4f'],  // rgb, cooled sheet brightness relative to the hot root
-  ['uColBody', 'vec4f'],  // rgb, veil strength
-  ['uColTail', 'vec4f'],  // rgb, envelope ceiling
+  ['uFlow', 'vec4f'],     // 1 / speed of a change, moment not yet kept, air, thrust
+  ['uJet', 'vec4f'],      // 1 / length, fan, edge softness, lattice
+  ['uBody', 'vec4f'],     // 1 / length, spread, side spread, gain
+  ['uShock', 'vec4f'],    // amplitude, 1 / cell length, flutter, turbulence
+  ['uDrift', 'vec4f'],    // three scrolls of the noise, face-on gain
+  ['uBend', 'vec4f'],     // x, y at the far end; veil; brightness
+  ['uMetal', 'vec4f'],    // heat of the bells, frame of the dither, haze, copy of the background per pixel
 ];
 
 export const EXHAUST_SHAPE_FN = /* wgsl */`
@@ -45,318 +39,355 @@ const ROW: f32 = ${f(S.rowPitch)};
 const RAKE: f32 = ${f(S.rowRake)};
 const DROP: f32 = ${f(S.inboardDrop)};
 const OUTER_DROP: f32 = ${f(S.outboardDrop)};
-const SIG_A: f32 = ${f(S.sheetSigma)};
+const SLIT: f32 = ${f(S.slitHalf)};
+const BELL: f32 = ${f(S.bellDepth)};
+const BELL_HALF: f32 = ${f(S.bellHalf)};
+const GUIDE: f32 = ${f(S.guide)};
+const CELL: f32 = ${f(S.cell)};
+const NEAR: f32 = ${f(S.near)};
 const Z_NEAR: f32 = ${f(S.nearZ)};
 const BX0: f32 = ${f(S.nearHalfX)};
 const BY0: f32 = ${f(S.nearHalfY)};
-const CAP_INSET: f32 = ${f(S.capInset)};
-const CAP_BIAS: f32 = ${f(S.capBias)};
 const TAPER: f32 = ${f(S.taper)};
-const STEPS: i32 = ${S.steps};
 
 fn chevron(x: f32) -> f32 {
   return min(min(${f(CHEVRON[0][0])} + ${f(CHEVRON[0][1])} * (x - ${f(CHEVRON[0][2])}),
     ${f(CHEVRON[1][1])} * (x - ${f(CHEVRON[1][2])})), ${f(CHEVRON[2][1])} * (x - ${f(CHEVRON[2][2])}));
 }
+fn dip(x: f32) -> f32 {
+  return DROP * max(0.0, -x - 0.68) + OUTER_DROP * max(0.0, x - 0.31);
+}
 `;
 
+/** Expects U, noiseAt(vec3f, lod) and flowAt(uv) from the pipeline. */
 export const EXHAUST_CORE = /* wgsl */`
-fn sq(x: f32) -> f32 {
-  return x * x;
-}
+const JET_STEPS = 26;
+const BODY_STEPS = 16;
+fn sq(x: f32) -> f32 { return x * x; }
 
-// Integral of (1 / sig) * (1 + ((y - yk) / sig)^2)^(-5/2) dt over [ta, tb],
-// where ya = y(ta) - yk and yb = y(tb) - yk.  The 1/sig factor cancels with
-// du/dt = rd.y / sig whenever the ray crosses the sheet; grazing rays fall back
-// to the midpoint value.
-fn sheetInt(ya: f32, yb: f32, invSig: f32, dt: f32, invThreeRdY: f32) -> f32 {
-  let a: f32 = ya * invSig;
-  let b: f32 = yb * invSig;
-  let d: f32 = b - a;
-  if (abs(d) < 0.02) {
-    let m: f32 = 0.5 * (a + b);
-    let r: f32 = inverseSqrt(1.0 + m * m);
-    let r2: f32 = r * r;
-    return r2 * r2 * r * invSig * dt;
-  }
-  let va: f32 = a * inverseSqrt(1.0 + a * a);
-  let vb: f32 = b * inverseSqrt(1.0 + b * b);
-  return (vb * (3.0 - vb * vb) - va * (3.0 - va * va)) * invThreeRdY;
-}
-
-// Smooth monotone step warp matching pow(u, mix(1.0, 2.4, k)) without pow().
-fn warpStep(u: f32, k: f32) -> f32 {
-  let u2: f32 = u * u;
-  return mix(u, u2 * (0.55 + 0.45 * u), k);
-}
-
-// Clip the interval against one face of the frustum: A + B t <= 0.
+// Clip the interval against one face of the frustum: a + b t <= 0.
 fn clipFace(range: vec2f, a: f32, b: f32) -> vec2f {
-  var result: vec2f = range;
-  if (b > 1e-6) {
-    result.y = min(result.y, -a / b);
-  } else if (b < -1e-6) {
-    result.x = max(result.x, -a / b);
-  } else if (a > 0.0) {
-    result.y = -1.0;
-  }
-  return result;
+  var r = range;
+  if (b > 1e-6) { r.y = min(r.y, -a / b); }
+  else if (b < -1e-6) { r.x = max(r.x, -a / b); }
+  else if (a > 0.0) { r.y = -1.0; }
+  return r;
 }
 
-// inner is 1 on a face of the frustum seen from inside it.  Outside the volume
-// every ray is shaded once, on the face it enters through; the inner faces only
-// take over for a camera that is itself in the plume.
-fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inner: f32) -> vec4f {
-  let len: f32 = U.uBox.z;
-  let kx: f32 = (U.uBox.x - BX0) / (len - Z_NEAR);
-  let ky: f32 = (U.uBox.y - BY0) / (len - Z_NEAR);
-  let zm: f32 = TAPER * len;
-  let kt: f32 = (BY0 + ky * (zm - Z_NEAR) - U.uBox.w) / (len - zm);
-  let cx: f32 = BX0 + kx * (ro.z - Z_NEAR);
-  let cy: f32 = BY0 + ky * (ro.z - Z_NEAR);
-  let ct: f32 = U.uBox.w + kt * (len - ro.z);
-  var range: vec2f = vec2f(0.0, 1e5);
+// A slab of gas from -half to half with an edge this soft, along a step that
+// climbs from ya to yb: the exact integral, however thin the slab.
+fn slab(half: f32, soft: f32, ya: f32, yb: f32, dt: f32) -> f32 {
+  let k = 1.0 / soft;
+  let climb = yb - ya;
+  if (abs(climb) < 0.004) {
+    let y = 0.5 * (ya + yb);
+    let a = (y + half) * k; let b = (y - half) * k;
+    return 0.5 * dt * (a * inverseSqrt(1.0 + a * a) - b * inverseSqrt(1.0 + b * b));
+  }
+  let r = sqrt(1.0 + sq4((vec4f(yb, yb, ya, ya) + vec4f(half, -half, half, -half)) * k));
+  return 0.5 * soft * dt / climb * (r.x - r.y - r.z + r.w);
+}
+fn sq4(x: vec4f) -> vec4f { return x * x; }
+
+// What the cell at this place did when the gas now s metres aft left it:
+// flow, richness, spark.  Past the guides the cells run into one another.
+fn cellFlow(first: f32, x: f32, s: f32) -> vec3f {
+  let place = clamp((x - GUIDE) / CELL + 1.0, 0.0, 5.999);
+  let blur = clamp(s * 0.8, 0.12, 1.0);
+  let whole = floor(place); let part = place - whole;
+  let across = clamp(whole + 0.5 + (smoothstep(0.5 - 0.5 * blur, 0.5 + 0.5 * blur, abs(part - 0.5)) * 0.5) * sign(part - 0.5), 0.5, 5.5);
+  let then = (max(s, 0.0) * U.uFlow.x + U.uFlow.y) * ${f(RATE)};
+  return flowAt(vec2f((first + across) / ${f(WIDTH)}, (then + 0.5) / ${f(DEPTH)})).xyz;
+}
+fn rowFirst(row: f32, side: f32) -> f32 { return (select(0.0, 1.0, side < 0.0) * ${f(ROWS)} + row + 1.0) * ${f(CELLS)}; }
+
+// A line at every whole number.
+fn ridge(q: f32, wide: f32) -> f32 {
+  let d = abs(fract(q + 0.5) - 0.5) / wide;
+  return exp(-d * d);
+}
+
+// A front at every whole number: it stands sharp against the stream and trails off after.
+fn front(q: f32, sharp: f32, trail: f32) -> f32 {
+  let d = fract(q + 0.5) - 0.5;
+  return select(exp(-d / trail), exp(-sq(d / sharp)), d < 0.0);
+}
+
+// Colour of metal at a heat of 0..1: nothing, dull red, orange, straw.
+fn incandescence(heat: f32) -> vec3f {
+  let h = clamp(heat, 0.0, 1.2);
+  return vec3f(3.2, 1.55, 0.50) * vec3f(pow(h, 3.2), pow(h, 4.5), pow(h, 8.0));
+}
+
+struct Gas {
+  light: vec3f,
+  veil: f32,
+  heat: f32,       // hot gas along the ray, lit or not
+  at: f32,         // and how far off, on the mean
+}
+
+fn exhaustGas(ro: vec3f, rd: vec3f, solid: f32, pixel: vec2f, detail: f32, side: f32) -> Gas {
+  var out: Gas;
+  let len = U.uBox.z;
+  let kx = (U.uBox.x - BX0) / (len - Z_NEAR);
+  let ky = (U.uBox.y - BY0) / (len - Z_NEAR);
+  let zm = TAPER * len;
+  let kt = (BY0 + ky * (zm - Z_NEAR) - U.uBox.w) / (len - zm);
+  let cx = BX0 + kx * (ro.z - Z_NEAR);
+  let cy = BY0 + ky * (ro.z - Z_NEAR);
+  let ct = U.uBox.w + kt * (len - ro.z);
+  var range = vec2f(0.0, 1e5);
   range = clipFace(range, Z_NEAR - ro.z, -rd.z);
   range = clipFace(range, ro.z - len, rd.z);
   range = clipFace(range, ro.x - cx, rd.x - kx * rd.z);
   range = clipFace(range, -ro.x - cx, -rd.x - kx * rd.z);
   range = clipFace(range, ro.y - cy, rd.y - ky * rd.z);
   range = clipFace(range, -ro.y - cy, -rd.y - ky * rd.z);
-  // past TAPER the top and bottom close in again, toward the end the glow fades to
   range = clipFace(range, ro.y - ct, rd.y + kt * rd.z);
   range = clipFace(range, -ro.y - ct, -rd.y + kt * rd.z);
-  let span: f32 = range.y - range.x;
-  if (span < 1e-3) {
-    return vec4f(0.0);
-  }
-  if (inner > 0.5 && range.x > 1e-3) {
-    return vec4f(0.0);
-  }
+  let onMetal = solid < range.y;
+  range.y = min(range.y, solid);
+  if (range.y - range.x < 1e-3) { return out; }
 
-  let jitter: f32 = fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056, 0.00583715))));
-  let jitterAmp: f32 = mix(0.08, 0.34, clamp(U.uShock.x + U.uFlow.z, 0.0, 1.0));
-  let jitterFrac: f32 = 0.5 + (jitter - 0.5) * jitterAmp;
-  // Spend the steps where the light is: along an axial ray, toward the slits.
-  let rz2: f32 = sq(rd.z);
-  let crossing: f32 = step(1e-3, abs(rd.y));
-  var safeY: f32 = rd.y;
-  if (crossing < 0.5) {
-    safeY = 1.0;
-  }
-  let invSafeY: f32 = 1.0 / safeY;
-  let invThreeRdY: f32 = invSafeY * 0.33333334;
-  let invLen: f32 = 1.0 / len;
-  let hasShockOrIgnite: bool = (U.uShock.x + U.uIgnite.y) > 0.003;
-  let hasTurb: bool = U.uFlow.z > 0.004;
-  let absRdx: f32 = abs(rd.x);
-  // Seen across its thin axis the ribbon is only centimetres to a metre deep and
-  // all but vanishes over a sunlit planet, which is exactly the chase camera's
-  // view of it.  The cool gas is lifted there; edge on, and the white-hot
-  // sheets from any side, are left alone.
-  let breath: f32 = U.uDeflect.z;
-  let face: f32 = 1.0 + U.uIgnite.w * smoothstep(0.04, 0.5, abs(rd.y));
-  let sig0Scale: f32 = 1.3 + 0.8 * U.uIgnite.y;
-  let invSteps: f32 = 1.0 / f32(STEPS);
+  let air = U.uFlow.z;
+  let jitter = fract(52.9829189 * fract(dot(pixel + 5.588238 * U.uMetal.y, vec2f(0.06711056, 0.00583715)))) - 0.5;
+  // Seen across its thin axis the ribbon all but vanishes over a sunlit planet,
+  // which is exactly the chase camera's view of it.
+  // Up close there is nothing to make up for: it is thin gas.
+  let axial = sq(rd.z);
+  let along = (1.0 - air) * axial * smoothstep(12.0, 22.0, length(ro));
+  let face = (1.0 + U.uDrift.w * smoothstep(0.04, 0.5, abs(rd.y)) * smoothstep(9.0, 26.0, length(ro))) * (1.0 + 2.2 * along);
+  // Nor is it light in the eye that hangs in it.
+  let thin = mix(mix(0.95, 0.42, air), 1.0, smoothstep(5.0, 20.0, length(ro)));
+  let first = f32(select(${COUNT}, ${COUNT + CELLS}, side < 0.0));
+  var hot = vec3f(0.0); var young = 0.0; var aged = 0.0; var burnt = 0.0; var weight = 1e-5;
 
-  var hotSum: f32 = 0.0;
-  var bodySum: f32 = 0.0;
-  var tailSum: f32 = 0.0;
-  var tb: f32 = range.x;
-  // The step count is the same for every ray: a count that follows the length
-  // of the crossing shows its changes as contour lines in the glow.
-  for (var i: i32 = 0; i < STEPS; i++) {
-    let u: f32 = f32(i + 1) * invSteps;
-    var w: f32 = warpStep(u, rz2);
-    if (rd.z < 0.0) {
-      w = 1.0 - warpStep(max(1.0 - u, 0.0), rz2);
-    }
-    let ta: f32 = tb;
-    tb = range.x + span * w;
-    let dt: f32 = tb - ta;
-    // a little dither hides the stepping without turning into visible grain
-    let tj: f32 = ta + dt * jitterFrac;
-    let pj: vec3f = ro + rd * tj;
-    let sj: f32 = pj.z - chevron(pj.x);
-    if (sj < -0.35) {
-      continue;
-    }
-    let sb: f32 = max(sj, 0.0);
-    let q: f32 = min(sb * invLen, 1.0);
-    let bend: vec2f = vec2f(U.uDeflect.x * side, U.uDeflect.y) * (q * q);
-    let x: f32 = pj.x - bend.x;
-    let absX: f32 = abs(x);
-    // The expanding skirt follows its nearest injector, even past the rim.
-    let nozzleX: f32 = clamp(x, -HW, HW);
-    let yoff: f32 = bend.y - DROP * max(0.0, -nozzleX - 0.68) - OUTER_DROP * max(0.0, nozzleX - 0.31);
-    let ya: f32 = ro.y + rd.y * ta - yoff;
-    let yb: f32 = ro.y + rd.y * tb - yoff;
+  // The part near the ship, where there are jets to be seen, and the rest.
+  let toNear = (NEAR - ro.z) / select(rd.z, 1e-6, abs(rd.z) < 1e-6);
+  let inNear = ro.z + rd.z * range.x < NEAR;
+  var split = range.y;
+  if (toNear > range.x && toNear < range.y) { split = toNear; }
+  for (var leg = 0; leg < 2; leg++) {
+    let t0 = select(range.x, split, leg == 1);
+    let t1 = select(split, range.y, leg == 1);
+    if (t1 - t0 < 1e-4) { continue; }
+    let close = (leg == 0) == inNear;
+    let steps = select(BODY_STEPS, JET_STEPS, close);
+    var tb = t0;
+    for (var i = 1; i <= steps; i++) {
+      // Along the stream, spend the steps where the light is: toward the slits.
+      var u = f32(i) / f32(steps);
+      if (rd.z < 0.0) { u = 1.0 - mix(1.0 - u, pow(1.0 - u, 2.3), axial); }
+      else { u = mix(u, pow(u, 2.3), axial); }
+      let ta = tb;
+      tb = t0 + (t1 - t0) * u;
+      let dt = tb - ta;
+      let t = ta + dt * (0.5 + jitter);
+      let p = ro + rd * t;
+      let within = clamp(p.x, -1.2, 1.2);
+      let s = p.z - chevron(within);
+      if (s < -0.16) { continue; }
+      let q = clamp(s / len, 0.0, 1.0);
+      let bend = vec2f(U.uBend.x * side, U.uBend.y) * (q * q);
+      let x = p.x - bend.x; let ax = abs(x);
+      let rise = dip(within) * (1.0 - smoothstep(0.0, 6.0, s)) - bend.y;
+      let ya = ro.y + rd.y * ta + rise; let yb = ro.y + rd.y * tb + rise; let y = 0.5 * (ya + yb);
+      let edge = 1.0 - smoothstep(0.80, 1.0, max(ax / (BX0 + kx * (p.z - Z_NEAR)), abs(p.y) / min(BY0 + ky * (p.z - Z_NEAR), U.uBox.w + kt * (len - p.z))));
+      if (edge <= 0.0) { continue; }
+      let bound = 0.92 + s * (0.11 + 1.3 * U.uBody.y + 0.8 * U.uJet.z);
+      if (min(abs(ya), abs(yb)) > bound && ya * yb > 0.0) { continue; }
 
-    // What can this step add at most?  Much of the frustum is the faint skirt
-    // or outside the fanned slit width: those steps leave before any exp or
-    // texture fetch runs.
-    let ylo: f32 = min(ya, yb);
-    let yhi: f32 = max(ya, yb);
-    let rough: f32 = smoothstep(0.02, 0.5, q) * U.uFlow.z;
-    let edgeB: f32 = 0.10 + U.uSpread.z * sb;
-    let fade: f32 = 1.0 - smoothstep(0.62, 1.0, q);
-    let bound: f32 = min(BY0 + ky * (pj.z - Z_NEAR), U.uBox.w + kt * (len - pj.z));
-    let skirt: f32 = 1.0 - smoothstep(0.7, 1.0, abs(pj.y) / max(bound, 1e-3));
+      // Eddies.  They grow with the distance from the lips and are stretched
+      // along the flow, as an eye that cannot follow them sees them.
+      let lod = clamp(log2(max(detail * t, 0.004) * 90.0), 0.0, 5.0);
+      let n = noiseAt(vec3f(p.x * 0.42 + 0.31 * side, p.y * 0.42, p.z * 0.115 - U.uDrift.x), lod - 1.5);
+      let m = noiseAt(vec3f(p.x * 1.35 + n.b * 0.20, p.y * 1.35, p.z * 0.30 - U.uDrift.y + 0.4 * side), lod);
+      let rough = U.uShock.w * smoothstep(0.10, 2.6 + 3.0 * (1.0 - air), s);
+      let lump = (n.g - 0.5) * 1.7 + (m.r - 0.5) * 1.1;
 
-    var axial: f32 = 0.0;
-    var bodyOn: bool = false;
-    if (fade * skirt > 0.0008 && absX < HW + edgeB * (1.7 + 1.5 * rough)) {
-      let sig0: f32 = (U.uSpread.w + U.uSpread.y * sb) * sig0Scale;
-      let u0: f32 = max(max(ylo, -yhi), 0.0) / sig0;
-      if (u0 < 4.1) {
-        let r0: f32 = 1.0 / (1.0 + u0 * u0);
-        let r02: f32 = r0 * r0;
-        axial = exp(-sb * U.uDecay.y) * fade * skirt;
-        bodyOn = (axial * axial * r02 * r02 * r0) >= 6.4e-7;
-      }
-    }
-    let sheetSigBase: f32 = SIG_A + U.uSpread.x * sb;
-    let sheetGap: f32 = max(max(ylo - ROW, -ROW - yhi), 0.0);
-    let sheetEdgeMax: f32 = HW + 0.07 + 0.6 * U.uSpread.z * sb + 0.68 * absRdx * dt;
-    let sheetOn: bool = (sj * U.uDecay.x <= 13.0) && (sheetGap <= 4.4 * sheetSigBase) && (absX <= sheetEdgeMax);
-    if (!bodyOn && !sheetOn) {
-      continue;
-    }
-
-    // Injector streaks stay with the slit; the turbulence rides the flow.
-    // The streamlines fan out with the plume, so the streaks are laid out in
-    // the coordinate that follows them.  Vacuum flow is laminar and reads the
-    // streaks only.
-    let xs: f32 = x * HW / (HW + U.uSpread.z * sb);
-    let n1: vec4f = noiseAt(vec2f(xs * 0.21, sb * 0.012 - U.uDeflect.w), lod);
-    var n2: vec4f = vec4f(0.5);
-    var n3: vec4f = vec4f(0.5);
-    if (hasTurb && rough > 0.004) {
-      n2 = noiseAt(vec2f(xs * 0.13 + n1.b * 0.08, sb * 0.045 - U.uFlow.x), lod);
-      n3 = noiseAt(vec2f(xs * 0.37 - n2.g * 0.10, sb * 0.13 - U.uFlow.y), lod);
-    }
-
-    // Standing shock cells and the ignition front both squeeze and brighten.
-    // (neither exists in a steady vacuum burn)
-    var cellFade: f32 = 0.0;
-    var wave: f32 = 0.0;
-    var node: f32 = 0.0;
-    var front: f32 = 0.0;
-    if (hasShockOrIgnite) {
-      let cells: f32 = sb * U.uShock.y;
-      cellFade = U.uShock.x * exp(-cells * 0.58);
-      wave = -cos(6.2832 * cells + U.uShock.z);
-      node = sq(0.5 + 0.5 * wave);
-      front = U.uIgnite.y * exp(-sq((sb - U.uIgnite.x) / U.uIgnite.z));
-    }
-    let squeeze: f32 = (1.0 - 0.26 * cellFade * wave) * (1.0 + 0.7 * front);
-    let surge: f32 = (1.0 + cellFade * (1.7 * node - 0.4)) * (1.0 + 2.5 * front);
-    let eddy: f32 = mix(1.0, 0.18 + 3.3 * n2.g * n3.r, rough);
-    let ray: f32 = smoothstep(0.35, 0.95, n1.r);
-    let streak: f32 = 0.35 + 2.6 * ray * ray;
-
-    // ---- body: the merged envelope
-    if (bodyOn) {
-      let sigB: f32 = (U.uSpread.w + U.uSpread.y * sb) * squeeze * (1.0 + rough * (n2.g - 0.5));
-      let invSigB: f32 = 1.0 / sigB;
-      // in air the shear layer at the two ends of the slit ruffles
-      let ax: f32 = absX + rough * (n3.g - 0.5) * 3.0 * edgeB;
-      // flat across the slit near the exit, rounding off as the edges diffuse
-      let shoulder: f32 = 1.0 - smoothstep(HW - 2.2 * edgeB, HW + 1.7 * edgeB, ax);
-      if (shoulder > 1e-4) {
-        let insideB: f32 = shoulder * mix(1.0, 0.55 + 0.45 * shoulder, smoothstep(0.0, 0.5, q));
-        let streakB: f32 = mix(1.0, streak, U.uFlow.w * (1.0 - 0.4 * smoothstep(0.2, 0.9, q)));
-        let coreBoost: f32 = 1.0 + 1.8 * exp(-sb * U.uDecay.x * 0.6);
-        let amountNoSig: f32 = U.uSpread.w * insideB * smoothstep(-0.05, 0.12, sj)
-          * axial * coreBoost * eddy * streakB * surge * breath * U.uDecay.w;
-        let bodyInt: f32 = amountNoSig * face * sheetInt(ya, yb, invSigB, dt, invThreeRdY);
-        let rim: f32 = smoothstep(HW - 2.5 * edgeB - 0.25, HW + edgeB, ax);
-        let aged: f32 = clamp(smoothstep(0.04, 0.62, q) + 0.45 * rim, 0.0, 1.0);
-        bodySum += bodyInt * (1.0 - aged);
-        tailSum += bodyInt * aged;
-        // each standing shock reheats the middle of the ribbon: the white beads
-        if (cellFade > 0.02) {
-          let invSigN: f32 = invSigB * 1.8181819;
-          hotSum += amountNoSig * cellFade * sq(node * node) * shoulder * 0.44
-            * sheetInt(ya, yb, invSigN, dt, invThreeRdY);
+      // ---- body
+      let grow = smoothstep(0.10, mix(5.0, 1.5, air), s);
+      let bodyFlow = cellFlow(first, x, s);
+      let level = bodyFlow.x;
+      if (grow > 0.0 && level > 1e-4) {
+        let cells = s * U.uShock.y;
+        let shocked = U.uShock.x * exp(-cells * 0.42) * smoothstep(0.5, 1.2, s);
+        // standing shocks squeeze the stream as they cross it
+        let squeeze = 1.0 - 0.14 * shocked * cos(6.2832 * cells + U.uShock.z);
+        let half = (ROW + 0.5 * BELL_HALF + U.uBody.y * s) * squeeze * (1.0 + rough * 0.55 * lump);
+        let soft = 0.05 + 0.5 * U.uJet.z * s;
+        let wide = HW + 0.03 + U.uBody.z * s;
+        let ex = 0.05 + 0.055 * s;
+        let ragged = ax + rough * lump * (0.12 + 0.07 * s);
+        let across = 1.0 - smoothstep(wide - ex, wide + 1.4 * ex, ragged);
+        let column = slab(half, soft, ya, yb, dt) / (2.0 * half);
+        let fade = exp(-s * U.uBody.x) * (1.0 - smoothstep(0.62, 1.0, q));
+        if (across > 1e-3 && across * column * fade * U.uBody.w > 1e-4 * dt) {
+          let eddy = mix(1.0, clamp(0.55 + 1.9 * lump + 0.5 * sq(m.g * 1.6), 0.06, 2.6), min(1.0, rough * 1.25));
+          // threads drawn out by the guides, kept by the flow
+          let xs = x * HW / wide;
+          let strand = noiseAt(vec3f(xs * 2.3, y / half * 0.35, p.z * 0.02 - U.uDrift.z), lod - 1.0);
+          let thread = mix(0.72 + 0.56 * strand.b, clamp(0.20 + 2.8 * (strand.b * 0.65 + strand.a * 0.55 - 0.32), 0.08, 2.4), exp(-0.16 * s));
+          // and close by, the hair of it: far finer than any eddy
+          let nigh = 1.0 - smoothstep(5.0, 16.0, t);
+          var hair = 1.0;
+          if (nigh > 0.0) {
+            // no finer than the steps can tell apart
+            let stride = log2(max(dt * length(vec3f(rd.x * 6.1, rd.y / half * 1.15, rd.z * 0.06)) * 64.0, 0.01)) - 1.5;
+            let w = noiseAt(vec3f(xs * 6.1 + n.b * 0.12, y / half * 1.15 + m.b * 0.05, p.z * 0.06 - U.uDrift.z * 3.0), max(lod - 0.5, min(stride, 2.5)));
+            hair = mix(1.0, clamp(0.10 + 3.6 * (w.b * 0.65 + w.a * 0.55 - 0.32), 0.05, 3.0), nigh);
+          }
+          var gas = across * column * grow * edge * U.uBody.w * level * thread * hair * face * thin * smoothstep(0.1, 3.0, t);
+          // the shocks cross on the axis and heat it there: bright knots in a chain
+          var knot = 0.0;
+          if (shocked > 0.01) {
+            let v = abs(y) / half;
+            let a = cells + U.uShock.z * 0.16 + 0.05 * lump * rough;
+            let sharp = max(0.016 + 0.02 * v, (dt * abs(rd.z) * 0.6 + detail * t * 1.5) * U.uShock.y);
+            let trail = 0.055 + 0.05 * v + sharp;
+            let cross1 = front(a + 0.5 * v, sharp, trail); let cross2 = front(a - 0.5 * v, sharp, trail);
+            let after = exp(-4.5 * fract(a)) * exp(-5.0 * v * v);
+            knot = shocked * (0.80 * (cross1 + cross2) + 3.0 * cross1 * cross2 + 0.9 * after);
+            let lateral = 1.0 - smoothstep(0.55 * wide, 0.98 * wide, ax);
+            hot += vec3f(0.42, 0.70, 1.0) * (gas / face * fade * knot * lateral * 2.1);
+          }
+          gas *= fade * eddy * (1.0 + 0.6 * knot);
+          let old = clamp(smoothstep(0.03, 0.60, q) + 0.4 * smoothstep(wide - 2.4 * ex - 0.2, wide + ex, ragged), 0.0, 1.0);
+          young += gas * (1.0 - old); aged += gas * old; burnt += gas * bodyFlow.y;
+          let warm = across * column * grow * level * 2.0;
+          out.heat += warm; weight += warm; out.at += warm * t;
         }
       }
-    }
-
-    // ---- sheets: one hot layer per slit, shaded where the ray meets it
-    if (sheetOn) {
-      // Downstream the three sheets have run into one another: the outer two
-      // hand their light to the middle one, which widens to cover all three.
-      let merge: f32 = smoothstep(0.8, 1.6, sheetSigBase / ROW);
-      let streakA: f32 = mix(1.0, streak, U.uFlow.w);
-      let sheetScale: f32 = SIG_A * streakA * surge * breath * U.uDecay.z;
-      let maxSlitGap: f32 = 4.5 * sheetSigBase * squeeze + 0.25;
-      var sheetCoolAcc: f32 = 0.0;
-      for (var r: i32 = -1; r <= 1; r++) {
-        var share: f32 = 1.0 - merge;
-        var widen: f32 = 0.0;
-        if (r == 0) {
-          share = 1.0 + 2.0 * merge;
-          widen = 0.667 * merge * ROW * ROW;
-        }
-        if (share < 0.002) {
-          continue;
-        }
-        let yk: f32 = f32(r) * ROW;
-        let gapK: f32 = max(max(ylo - yk, yk - yhi), 0.0);
-        if (gapK > maxSlitGap && widen < 1e-4) {
-          continue;
-        }
-        var tk: f32 = tj;
-        if (crossing > 0.5) {
-          tk = clamp((yk + yoff - ro.y) * invSafeY, ta, tb);
-        }
-        let pk: vec3f = ro + rd * tk;
-        let sk: f32 = pk.z - chevron(pk.x) - RAKE * yk;
-        if (sk <= 0.0) {
-          continue;
-        }
-        let edgeA: f32 = 0.02 + 0.6 * U.uSpread.z * sk;
-        let xk: f32 = abs(pk.x - bend.x);
-        let insideA: f32 = 1.0 - smoothstep(HW - edgeA, HW + edgeA, xk);
-        if (insideA < 1e-4) {
-          continue;
-        }
-        var sigA: f32 = (SIG_A + U.uSpread.x * sk) * squeeze;
-        if (widen > 1e-4) {
-          sigA = sqrt(sigA * sigA + widen);
-        }
-        let invSigA: f32 = 1.0 / sigA;
-        // The gas stops glowing white long before the sheet itself is gone.
-        let dense: f32 = exp(-sk * U.uDecay.x * 0.4);
-        let d2: f32 = dense * dense;
-        let heat: f32 = d2 * d2 * dense;
-        let amountA: f32 = share * insideA * smoothstep(0.0, 0.06, sk) * sheetScale
-          * sheetInt(ya - yk, yb - yk, invSigA, dt, invThreeRdY);
-        hotSum += amountA * heat;
-        sheetCoolAcc += amountA * (dense - heat);
+      // heat outlives the light, and swells
+      if (air > 0.05) {
+        let half = 0.75 + 0.05 * s;
+        let warm = slab(half, 0.25 + 0.05 * s, ya, yb, dt) * (1.0 - smoothstep(HW, HW + 0.35 + 0.08 * s, ax)) * smoothstep(0.0, 0.3, s) * exp(-1.6 * q) * min(1.0, level * 4.0) * 0.45;
+        out.heat += warm; weight += warm; out.at += warm * t;
       }
-      // once cooled, a sheet is torn up by the same eddies as the envelope
-      bodySum += sheetCoolAcc * U.uColCore.a * eddy * face;
+      if (!close || ax > HW + 0.5) { continue; }
+
+      // ---- jets
+      for (var k = -1; k <= 1; k++) {
+        let row = f32(k);
+        let r = s - RAKE * row * ROW;
+        if (r < -0.02 || r > NEAR) { continue; }
+        // the gas fills its bell and leaves along the walls
+        let open = clamp(r / BELL, 0.0, 1.0);
+        let out1 = max(0.0, r - BELL);
+        let half = (SLIT + (BELL_HALF - SLIT) * open * (1.5 - 0.5 * open)) + U.uJet.y * out1 + rough * lump * 0.10;
+        let soft = 0.010 + U.uJet.z * (0.10 * open + out1);
+        let y0 = ya - row * ROW; let y1 = yb - row * ROW;
+        // (a soft edge never quite ends, but this far out no more than a thousandth of it is left)
+        if (y0 * y1 > 0.0 && min(abs(y0), abs(y1)) > half + 14.0 * soft) { continue; }
+        let filled = slab(max(half, 0.01), soft, y0, y1, dt);
+        if (filled < 1e-5 + 0.0015 * dt) { continue; }
+        let flow = cellFlow(rowFirst(row, side), x, r);
+        if (flow.x < 1e-4) { continue; }
+        let core = slab(half * 0.42, soft * 0.6 + 0.006, y0, y1, dt);
+        // the guides: a gap behind each, that closes; then the seam where the two sides meet
+        let off = abs(fract((x - GUIDE) / CELL + 0.5) - 0.5) * CELL;
+        let inner = 1.0 - smoothstep(HW - 0.20, HW - 0.12, ax);
+        let gap = 1.0 - 0.88 * inner * exp(-r / 0.30) * (1.0 - smoothstep(0.004 + 0.012 * r, 0.020 + 0.10 * r, off));
+        let seam = inner * exp(-sq(off / (0.008 + 0.020 * r))) * smoothstep(0.08, 0.5, r) * exp(-r / 1.7);
+        let ex = 0.012 + 0.07 * r;
+        let ends = 1.0 - smoothstep(HW + U.uBody.z * r - ex, HW + U.uBody.z * r + ex, ax + rough * lump * 0.15);
+        // crossing shocks, from the guides and from the lips of the bells
+        var mesh = 0.0;
+        if (U.uJet.w > 0.01) {
+          let run = r * 0.62;
+          let wide = 0.045 + 0.075 * min(r, 1.0);
+          let g = (x - GUIDE) / CELL; let v = y / ROW - 0.5;
+          let gx = vec2f(ridge(g + run / CELL * 0.62, wide), ridge(g - run / CELL * 0.62, wide));
+          let gy = vec2f(ridge(v + run / ROW, wide), ridge(v - run / ROW, wide));
+          mesh = U.uJet.w * exp(-r / (0.85 + 1.3 * U.uFlow.w)) * smoothstep(0.10, 0.30, r)
+            * (0.55 * (gx.x + gx.y) * inner + 1.0 * (gy.x + gy.y) + 1.6 * gx.x * gx.y * inner + 3.4 * gy.x * gy.y - 0.55);
+        }
+        // in vacuum the rows meet midway, in flat bright seams of their own
+        let between = (1.0 - air) * exp(-sq((abs(fract(y / ROW) - 0.5) * ROW) / (0.012 + 0.03 * r))) * smoothstep(0.35, 1.0, r) * exp(-r / 2.0);
+        let throat = exp(-r / 0.045); let bell = exp(-r / 0.21);
+        let tail = exp(-r * U.uJet.x) * sq(1.0 - r / NEAR) * (1.0 + 2.0 * r / NEAR);
+        // threads: what each hole of the injector sends down the stream
+        let fine = noiseAt(vec3f(x * 2.9 / (1.0 + U.uJet.y * out1), (y0 + y1) * 0.55 + row * 0.37, p.z * 0.045 - U.uDrift.z * 3.0), lod - 1.0);
+        let thread = clamp(0.30 + 2.6 * (fine.b * 0.65 + fine.a * 0.55 - 0.32), 0.12, 2.4);
+        let grain = mix(1.0, thread * (0.62 + 0.76 * m.r), smoothstep(0.02, 0.35, r));
+        let dense = SLIT / max(half, SLIT);
+        let amount = pow(flow.x, 0.6) * gap * ends * edge * grain;
+        // white in the throat, ice in the bell, blue beyond
+        let bright = vec3f(1.0, 0.94, 0.86) * (throat * 20.0 * filled)
+          + vec3f(0.48, 0.76, 1.0) * (bell * 4.2 * core)
+          + vec3f(0.16, 0.50, 1.0) * (bell * 1.0 * filled + tail * dense * 15.0 * core)
+          + vec3f(0.05, 0.27, 1.0) * (tail * dense * 13.0 * filled);
+        let lines = vec3f(0.40, 0.72, 1.0) * tail * dense * filled * (max(0.0, mesh) * 17.0 + seam * mix(14.0, 4.0, air) + between * 12.0);
+        // a cell that has just caught burns rich: pale straw into violet
+        let tint = mix(vec3f(1.0), vec3f(1.55, 0.92, 0.62), flow.y * 0.8);
+        hot += (bright * max(0.25, 1.0 + 0.5 * mesh) + lines) * tint * amount;
+        let warm = filled * tail * flow.x * 2.0;
+        out.heat += warm; weight += warm; out.at += warm * t;
+      }
+    }
+  }
+  out.at = select(range.x, out.at / weight, weight > 2e-5);
+
+  // ---- where the ray ends in the bay
+  if (!onMetal && rd.z < 0.0) {
+    // past the ends of the bells one looks between them, into the hot frame behind
+    let p = ro + rd * range.y;
+    if (p.z < Z_NEAR + 0.02 && abs(p.x) < 1.38 && abs(p.y) < 0.96) {
+      let ribs = 0.35 + 0.65 * smoothstep(0.25, 0.45, abs(fract(p.y * 7.0) - 0.5));
+      hot += (incandescence(U.uMetal.x * 0.78) * 0.4 + vec3f(0.03, 0.08, 0.18) * min(cellFlow(first, p.x, 0.0).x, 1.2)) * ribs;
+    }
+  }
+  if (onMetal) {
+    let p = ro + rd * solid;
+    let within = clamp(p.x, -1.2, 1.2);
+    let s = p.z - chevron(within);
+    let y = p.y + dip(within);
+    let row = clamp(round(y / ROW), -1.0, 1.0);
+    let r = s - RAKE * row * ROW;
+    let up = y - row * ROW;
+    let inBay = (1.0 - smoothstep(1.06, 1.30, abs(p.x))) * (1.0 - smoothstep(0.72, 0.92, abs(y))) * (1.0 - smoothstep(0.24, 0.60, r)) * smoothstep(-0.20, -0.05, r);
+    if (inBay > 0.0) {
+      let flow = cellFlow(rowFirst(row, side), p.x, 0.0);
+      let near = cellFlow(rowFirst(row, side), p.x, 0.9).x;     // walls see the cells beside theirs
+      let far = length(vec2f(max(0.0, abs(up) - SLIT), max(r, 0.0)));
+      let depth = exp(-far / 0.10);
+      var glow = incandescence(U.uMetal.x * (0.42 + 0.62 * depth)) * (0.75 + 0.5 * noiseAt(p * vec3f(1.7, 1.7, 1.7), 0.0).r);
+      // the light of the gas on its own walls
+      glow += (vec3f(0.14, 0.42, 1.0) * exp(-far / 0.13) * 1.1 + vec3f(0.025, 0.07, 0.17)) * min(near, 1.3);
+      // an igniter lights only what is round it
+      let cellX = (p.x - GUIDE) / CELL;
+      let arc = sq((fract(cellX) - 0.5) * CELL / 0.07);
+      glow += vec3f(0.42, 0.55, 1.0) * flow.z * exp(-arc * 0.5 - sq(far / 0.07)) * 0.9;
+      // through the slit: the chamber behind it, and the plate of injectors at its back
+      let slot = (1.0 - smoothstep(0.012, 0.030, abs(r))) * (1.0 - smoothstep(SLIT - 0.004, SLIT + 0.002, abs(up))) * (1.0 - smoothstep(HW - 0.004, HW + 0.004, abs(p.x)));
+      if (slot > 0.0) {
+        let deep = 0.09 / max(-rd.z, 0.30);
+        let back = p + rd * deep;
+        let bu = clamp(back.y + dip(within) - row * ROW, -SLIT, SLIT);
+        let hole = vec2f(back.x / 0.030, bu / 0.027 + 0.5);
+        let d = length(fract(hole) - 0.5);
+        let inlet = 1.0 - smoothstep(0.20, 0.34, d);
+        let fire = min(flow.x, 1.4);
+        let chamber = vec3f(1.0, 0.95, 0.88) * (sqrt(fire) * 4.6 * (0.30 + 1.2 * inlet))
+          + vec3f(0.50, 0.62, 1.0) * flow.z * (0.5 * exp(-arc * 0.5) + 16.0 * exp(-arc * 5.0 - sq((up - 0.07 * (noiseAt(vec3f(p.x * 2.1, row * 0.37 + floor(flow.z * 9.0) * 0.17, floor(cellX) * 0.23), 0.0).r - 0.5)) / 0.006)));
+        glow = mix(glow, chamber + incandescence(U.uMetal.x * 1.05) * (0.5 + inlet), slot);
+      }
+      hot += glow * inBay;
     }
   }
 
-  // Thick columns saturate instead of clipping: the envelope keeps its hue, the
-  // core runs out of colour and goes white.
-  let hot: vec3f = U.uColCore.rgb * hotSum;
-  let cool: vec3f = U.uColBody.rgb * bodySum + U.uColTail.rgb * tailSum;
-  let ceiling: f32 = U.uShock.w;
-  let coolPeak: f32 = max(cool.r, max(cool.g, cool.b));
-  let coolShaped: vec3f = cool / (1.0 + coolPeak / U.uColTail.a);
-  let hotShaped: vec3f = hot / (vec3f(1.0) + hot / ceiling);
-  let shaped: vec3f = coolShaped + hotShaped;
+  let cooled = mix(vec3f(0.16, 0.12, 0.90), vec3f(0.12, 0.27, 1.0), air);
+  var cool = mix(vec3f(0.08, 0.34, 1.0), vec3f(0.05, 0.36, 1.0), air) * young + cooled * aged;
+  cool = mix(cool, vec3f(0.95, 0.55, 0.42) * (young + aged), clamp(burnt / max(young + aged, 1e-4), 0.0, 1.0) * 0.55);
+  // Thick columns saturate instead of clipping, so the envelope keeps its hue.
+  let peak = max(cool.r, max(cool.g, cool.b));
+  cool /= 1.0 + peak / ((1.5 + 0.9 * U.uFlow.w) * (1.0 + 1.2 * along));
+  hot /= 1.0 + max(hot.r, max(hot.g, hot.b)) / 16.0;
+  hot *= mix(vec3f(0.62, 0.86, 1.08), vec3f(1.0), smoothstep(0.6, 7.0, hot.b));
+  out.light = (cool + hot) * U.uBend.w;
   // Glowing gas also veils what is behind it, so the plume keeps its colour
   // over bright cloud instead of adding up to white.
-  let veil: f32 = max(coolShaped.r, max(coolShaped.g, coolShaped.b)) / U.uColTail.a
-    + max(hotShaped.r, max(hotShaped.g, hotShaped.b)) / ceiling;
-  let alpha: f32 = min(0.82, 1.0 - exp(-veil * U.uColBody.a));
-  return vec4f(shaped, alpha);
+  out.veil = min(0.72, 1.0 - exp(-(max(cool.r, max(cool.g, cool.b)) * 0.62 + min(1.0, max(hot.r, hot.b) * 0.10)) * U.uBend.z));
+  return out;
 }
 `;
-
-const TYPES = { f32: 'float', i32: 'int', bool: 'bool', vec2f: 'vec2', vec3f: 'vec3', vec4f: 'vec4' };
-

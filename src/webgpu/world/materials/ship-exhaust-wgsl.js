@@ -1,105 +1,118 @@
 // WebGPU pipeline for the HALCYON VII exhaust volume (src/halcyon/ship/exhaust.js).
-// The integrand is the shared source in exhaust-shader.js, used here as written;
-// this file adds the uniform block, the vertex stage and the texture fetch.
+// The gas is in exhaust-shader.js; this file adds the uniform block, the vertex
+// stage, what the ray ends on, and the shimmer of hot gas over what lies behind.
+//
+// The far faces of the box are drawn, without a depth test: a ray is followed
+// from the eye, or from where it enters the box, to whatever solid thing is in
+// the way, so the gas meets the metal and nothing is lost with the eye inside.
+import * as THREE from 'three';
+import { liteCloudNoiseTexture } from '../../../cloud/lite-cloud-noise.js';
+import { wetBackdrop } from '../../../weather/precipitation.js';
 import { EXHAUST_CORE, EXHAUST_LAYOUT, EXHAUST_SHAPE_FN } from '../../../halcyon/ship/exhaust-shader.js';
+import { sharedVolume } from './landing-wash-wgsl.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
 export const shipExhaustWGSL = /* wgsl */`
 ${struct('ShipExhaustUniforms', EXHAUST_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: ShipExhaustUniforms;
-@group(2) @binding(1) var uNoise: texture_2d<f32>;
-@group(2) @binding(2) var uNoiseSampler: sampler;
+@group(2) @binding(1) var uNoise: texture_3d<f32>;
+@group(2) @binding(2) var uWrap: sampler;
+@group(2) @binding(3) var uCells: texture_2d<f32>;
+@group(2) @binding(4) var uClamp: sampler;
+@group(2) @binding(5) var uBack: texture_2d<f32>;
 @group(3) @binding(0) var halfMinDepthTex: texture_2d<f32>;
 
 struct VOut {
   @builtin(position) position: vec4f,
-  @location(0) vLocal: vec3f,
-  @location(1) vCamLocal: vec3f,
-  @location(2) vSide: f32,
+  @location(0) world: vec3f,
+  @location(1) @interpolate(flat) eye: vec3f,
+  @location(2) @interpolate(flat) side: f32,
 }
 ${EXHAUST_SHAPE_FN}
 @vertex fn vs(@location(0) position: vec3f) -> VOut {
-  let toMid = clamp(position.z * 2.0, 0.0, 1.0);
-  let toFar = clamp(position.z * 2.0 - 1.0, 0.0, 1.0);
-  let xn = position.x * BX0;
-  let nearP = vec3f(xn, position.y * BY0, chevron(clamp(xn, -HW, HW)) - CAP_INSET);
-  let zm = TAPER * U.uBox.z;
-  let fm = (zm - Z_NEAR) / (U.uBox.z - Z_NEAR);
-  let midP = vec3f(position.x * mix(BX0, U.uBox.x, fm), position.y * mix(BY0, U.uBox.y, fm), zm);
-  let farP = vec3f(position.x * U.uBox.x, position.y * U.uBox.w, U.uBox.z);
-  let local = mix(mix(nearP, midP, toMid), farP, toFar);
+  let len = U.uBox.z;
+  let zm = TAPER * len;
+  let k = (zm - Z_NEAR) / (len - Z_NEAR);
+  var local = vec3f(position.xy * vec2f(BX0, BY0), Z_NEAR);
+  if (position.z > 0.25) { local = vec3f(position.x * mix(BX0, U.uBox.x, k), position.y * mix(BY0, U.uBox.y, k), zm); }
+  if (position.z > 0.75) { local = vec3f(position.x * U.uBox.x, position.y * U.uBox.w, len); }
   let world = object.modelMatrix * vec4f(local, 1.0);
   let bx = object.modelMatrix[0].xyz;
   let by = object.modelMatrix[1].xyz;
   let bz = object.modelMatrix[2].xyz;
   let delta = frame.cameraPosition - object.modelMatrix[3].xyz;
   var out: VOut;
-  out.vCamLocal = vec3f(dot(delta, bx), dot(delta, by), dot(delta, bz))
-    / max(vec3f(dot(bx, bx), dot(by, by), dot(bz, bz)), vec3f(1e-8));
-  out.vLocal = local;
-  let side = sign(dot(cross(bx, by), bz));
-  let len = U.uBox.z;
-  let kx = (U.uBox.x - BX0) / (len - Z_NEAR);
-  let ky = (U.uBox.y - BY0) / (len - Z_NEAR);
-  let kt = (BY0 + ky * (zm - Z_NEAR) - U.uBox.w) / (len - zm);
-  let cx = BX0 + kx * (out.vCamLocal.z - Z_NEAR);
-  let cy = min(BY0 + ky * (out.vCamLocal.z - Z_NEAR), U.uBox.w + kt * (len - out.vCamLocal.z));
-  let camInside = out.vCamLocal.z >= Z_NEAR - 0.08 && out.vCamLocal.z <= len + 0.08
-    && abs(out.vCamLocal.x) <= cx + 0.08 && abs(out.vCamLocal.y) <= cy + 0.08;
-  out.vSide = side * select(1.0, 2.0, camInside);
-  let clip = frame.projectionMatrix * frame.viewMatrix * world;
-  // Near cap: test a little nearer an axial camera (see exhaust.js).
-  let toCamLocal = out.vCamLocal - local;
-  let axial = abs(toCamLocal.z) / max(length(toCamLocal), 1e-4);
-  let toCam = frame.cameraPosition - world.xyz;
-  let camDistance = length(toCam);
-  let pull = min((1.0 - toMid) * CAP_BIAS * smoothstep(0.35, 0.8, axial), 0.5 * camDistance);
-  let pulled = frame.projectionMatrix * frame.viewMatrix
-    * vec4f(world.xyz + toCam / max(camDistance, 1e-4) * pull, 1.0);
-  out.position = vec4f(clip.xy, pulled.z / pulled.w * clip.w, clip.w);
+  out.eye = vec3f(dot(delta, bx) / dot(bx, bx), dot(delta, by) / dot(by, by), dot(delta, bz) / dot(bz, bz));
+  out.world = world.xyz;
+  out.side = sign(dot(cross(bx, by), bz));
+  out.position = frame.projectionMatrix * frame.viewMatrix * world;
   return out;
 }
 
-fn noiseAt(uv: vec2f, lod: f32) -> vec4f {
-  return textureSampleLevel(uNoise, uNoiseSampler, uv, lod);
-}
+fn noiseAt(p: vec3f, lod: f32) -> vec4f { return textureSampleLevel(uNoise, uWrap, p, max(lod, 0.0)); }
+fn flowAt(uv: vec2f) -> vec4f { return textureSampleLevel(uCells, uClamp, uv, 0.0); }
 ${EXHAUST_CORE}
-fn shadeExhaust(in: VOut, frontFacing: bool) -> vec4f {
-  if (!frontFacing && abs(in.vSide) < 1.5) { discard; }
-  let ray = in.vLocal - in.vCamLocal;
-  let rayLength = length(ray);
-  if (rayLength < 1e-4) { discard; }
-  let lod = clamp(log2(max(rayLength, 1.0) * 0.025), 0.0, 5.0);
-  let radiance = exhaustRadiance(in.vCamLocal, ray / rayLength, vec2f(in.position.x, frame.viewport.w - in.position.y), lod, sign(in.vSide), 1.0 - f32(frontFacing));
-  if (max(radiance.r, max(radiance.g, radiance.b)) < 2e-4) { discard; }
-  return radiance;
+struct HalfOut { @location(0) color: vec4f, @location(1) depth: f32 }
+
+fn plume(in: VOut, opaque: f32) -> HalfOut {
+  let ray = normalize(in.world - frame.cameraPosition);
+  let forward = -vec3f(frame.viewMatrix[0].z, frame.viewMatrix[1].z, frame.viewMatrix[2].z);
+  let along = max(dot(ray, forward), 1e-3);
+  let P = frame.projectionMatrix;
+  let solid = P[3].z / max(opaque + P[2].z, 1e-9) / along;
+  let axes = mat3x3f(normalize(object.modelMatrix[0].xyz), normalize(object.modelMatrix[1].xyz), normalize(object.modelMatrix[2].xyz));
+  let rd = ray * axes;
+  let pixel = 2.0 / (P[1].y * frame.viewport.w);
+  let gas = exhaustGas(in.eye, rd, solid, in.position.xy, pixel, in.side);
+  var color = gas.light;
+  var alpha = gas.veil;
+  // Hot air bends what is seen through it.  The copy behind holds everything but
+  // the ship herself, so where she stands behind the gas it is left alone.
+  let size = textureDimensions(uBack);
+  if (U.uMetal.w > 0.0 && size.x > 1u && gas.heat > 0.002 && solid > 400.0) {
+    let p = in.eye + rd * gas.at;
+    let a = noiseAt(vec3f(p.x * 0.55, p.y * 0.55, p.z * 0.30 - U.uDrift.y), 0.0);
+    let b = noiseAt(vec3f(p.x * 1.6 + 0.4, p.y * 1.6, p.z * 0.8 - U.uDrift.y * 2.0), 0.0);
+    let push = (vec2f(a.g, a.b) - 0.5) * 1.2 + (vec2f(b.r, b.g) - 0.5) * 0.7;
+    let reach = U.uMetal.z * (1.0 - exp(-gas.heat * 1.4)) * 0.055 / (pixel * max(gas.at, 2.0));
+    let at = clamp(vec2i((in.position.xy + push * reach) * U.uMetal.w), vec2i(0), vec2i(size) - 1);
+    let cover = smoothstep(0.004, 0.06, gas.heat * U.uMetal.z);
+    color += textureLoad(uBack, at, 0).rgb * cover * (1.0 - alpha);
+    alpha = 1.0 - (1.0 - alpha) * (1.0 - cover);
+  }
+  if (max(alpha, max(color.r, max(color.g, color.b))) < 3e-4) { discard; }
+  let zv = max(gas.at, 0.02) * along;
+  return HalfOut(vec4f(color, alpha), max(P[3].z / zv - P[2].z, opaque * 1.0001));
 }
-struct HalfOut {
-  @location(0) color: vec4f,
-  @location(1) depth: f32,
-}
-@fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
-  return shadeExhaust(in, frontFacing);
-}
-@fragment fn fs_half(in: VOut, @builtin(front_facing) frontFacing: bool) -> HalfOut {
-  let occluder = textureLoad(halfMinDepthTex, vec2i(in.position.xy), 0).r;
-  if (in.position.z < occluder * 0.999) { discard; }
-  return HalfOut(shadeExhaust(in, frontFacing), in.position.z);
+@fragment fn fs(in: VOut) -> @location(0) vec4f { return plume(in, 0.0).color; }
+@fragment fn fs_half(in: VOut) -> HalfOut {
+  return plume(in, textureLoad(halfMinDepthTex, vec2i(in.position.xy), 0).r);
 }
 `;
 
-/** Exhaust volume: both faces (the shader keeps one per ray), premultiplied blending, depth-tested, no depth write. */
 export function portShipExhaust(material) {
+  material.uniforms.uNoise = { value: liteCloudNoiseTexture() };
   material.userData.wgslWorld = {
     code: shipExhaustWGSL,
     layout: EXHAUST_LAYOUT,
     uniforms: material.uniforms,
     attributes: [['position']],
-    textures: [{ binding: 1, uniform: 'uNoise', kind: '2d', sampler: { binding: 2 } }],
+    textures: [
+      { binding: 1, uniform: 'uNoise', kind: '3d', sampler: { binding: 2 } },
+      { binding: 3, uniform: 'uCells', kind: '2d', sampler: { binding: 4 } },
+      { binding: 5, uniform: 'uBack', kind: '2d' },
+    ],
     phase: 'transparent',
     halfRes: true,
-    state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied' },
+    // Up close every pixel is worked out: metres from the slits.
+    fullResWithin: 24,
+    state: { depthTest: false, depthWrite: false, cullMode: 'front', blend: 'premultiplied' },
     castShadow: false,
+    onCompile(mat, renderer) {
+      const none = new THREE.DataTexture(new Uint8Array(4), 1, 1); none.needsUpdate = true;
+      mat.userData.wgslWorld.uniforms = { ...mat.uniforms, uNoise: { value: sharedVolume(renderer, mat.uniforms.uNoise.value) },
+        uBack: { get value() { return wetBackdrop.value ?? none; } } };
+    },
   };
 }

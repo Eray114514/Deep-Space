@@ -34,13 +34,18 @@ const VIEWS = {
   nozzle: { eye: [11.5, 2.6, 24.5], aim: EXHAUST_SHAPE.origin },
   throat: { eye: [6.9, 1.5, 31], aim: EXHAUST_SHAPE.origin },
   wake: { eye: [16, 4.5, 34], aim: [6.45, 0.6, 27] },
+  // as near as the camera can be brought, and what is seen on foot from the open ramp
+  lip: { eye: [8.6, 2.5, 21.2], aim: [6.45, 1.24, 18.3] },
+  mouth: { eye: [5.9, 1.9, 22.4], aim: EXHAUST_SHAPE.origin },
+  ramp: { eye: [1.1, .9, 18.5], aim: [6.6, 1.2, 19.6] },
+  past: { eye: [1.6, .6, 20], aim: [7.5, 1.1, 25] },
 };
-// flight state handed to Ship.updateEngineFx: speed (m/s), warp, boost
+// what Ship.updateEngineFx reads: the throttle, warp and boost
 const STATES = {
-  idle: { speed: 0, warp: 0, boost: 0 },
-  cruise: { speed: 4.2e5, warp: 0, boost: 0 },
-  boost: { speed: 6.5e5, warp: 0, boost: 1 },
-  warp: { speed: 7e5, warp: 1, boost: 1 },
+  idle: { throttle: 0, warp: 0, boost: 0 },
+  cruise: { throttle: 1, warp: 0, boost: 0 },
+  boost: { throttle: 1, warp: 0, boost: 1 },
+  warp: { throttle: 1, warp: 1, boost: 1 },
 };
 const ENVS = {
   vacuum: { air: 0, place: () => NMS.teleport(0, 0.13, { horizon: true, pitch: -0.27 }) },
@@ -92,12 +97,13 @@ await page.evaluate((pins) => {
     ship.group.position.set(pose[4], pose[5], -pose[3]).applyQuaternion(q);
   };
   const engineFx = ship.updateEngineFx.bind(ship);
-  ship.updateEngineFx = (dt, speed, warp, boost) => {
+  ship.updateEngineFx = (dt, warp, boost) => {
     const forced = window.__exhaust.state;
-    if (!forced) return engineFx(dt, speed, warp, boost);
+    if (!forced) return engineFx(dt, warp, boost);
     ship.airDensity = window.__exhaust.air;
     ship.lookYaw = ship.lookPitch = ship.turnLagYaw = ship.turnLagPitch = 0;
-    engineFx(dt, forced.speed, forced.warp, forced.boost);
+    ship.ext.jets.forward = forced.throttle;
+    engineFx(dt, forced.warp, forced.boost);
     const uniforms = ship.ext.exhaust.material.uniforms;
     for (const pin of pins) uniforms[pin.uniform].value[pin.component] = pin.value;
   };

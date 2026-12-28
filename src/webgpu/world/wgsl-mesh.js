@@ -271,6 +271,16 @@ const motionKey = (state, layout, desc, entryPoint, kind) =>
 // Cache only immutable GPU programs. Uniform snapshots stay with each view.
 const devicePrograms = new WeakMap();
 
+// A layer with its own look at the depth: 2 full pixels to one of its own, or 1
+// where the eye is close enough to count them; 0 is an ordinary draw.
+function layerScale({ mesh, material }, camera) {
+  const desc = material.userData.wgslWorld;
+  if (!desc?.halfRes) return 0;
+  if (!desc.fullResWithin) return 2;
+  const m = mesh.matrixWorld.elements, c = camera.matrixWorld.elements;
+  return Math.hypot(m[12] - c[12], m[13] - c[13], m[14] - c[14]) < desc.fullResWithin ? 1 : 2;
+}
+
 export class WgslWorldRenderer {
   constructor(renderer, { deferPipelines = false } = {}) {
     this.renderer = renderer;
@@ -399,7 +409,7 @@ export class WgslWorldRenderer {
     this.rigid?.dispose();
     this.texelData.owners.dispose();
     this.deformation.owners.dispose();
-    this.halfRes?.dispose();
+    this.halfRes?.dispose(); this.wholeRes?.dispose();
     this.streamBuffers.dispose();
     this.plantUniforms?.dispose();
     this.streams.empty.destroy();
@@ -938,8 +948,9 @@ export class WgslWorldRenderer {
     return this.turns = (this.turns ?? Promise.resolve()).then(frame);
   }
 
-  #halfResPass() {
-    return this.halfRes ??= new HalfResTransparent(this.device, (code, label) => this.shaderModule(code, label));
+  #halfResPass(whole = false) {
+    const module = (code, label) => this.shaderModule(code, label);
+    return whole ? this.wholeRes ??= new HalfResTransparent(this.device, module, 1) : this.halfRes ??= new HalfResTransparent(this.device, module);
   }
 
   // Keep the closures for asynchronous compilation out of the hot lookup.
@@ -1001,7 +1012,7 @@ export class WgslWorldRenderer {
         bindGroupLayouts: [this.frameLayout, this.objectLayout, state.materialLayout,
           this.#halfResPass().depthBindLayout],
       })) : null;
-      if (halfRes && warming) this.halfRes.prewarm(colorFormat);
+      if (halfRes && warming) { this.halfRes.prewarm(colorFormat); if (desc.fullResWithin) this.#halfResPass(true).prewarm(colorFormat); }
       descriptor = {
         label: `wgsl-world:${material.name || 'material'}`,
         layout: halfLayout || (temporal ? this.#temporalLayout(state, streamMask) : state.pipelineLayout),
@@ -1840,11 +1851,11 @@ export class WgslWorldRenderer {
         && items.some(item => item.material.userData.wgslWorld?.halfRes)) {
       this.#sortTransparent(items, camera);
       for (let i = 0; i < items.length;) {
-        const isHalf = Boolean(items[i].material.userData.wgslWorld?.halfRes);
+        const isHalf = layerScale(items[i], camera);
         let j = i + 1;
-        while (j < items.length && Boolean(items[j].material.userData.wgslWorld?.halfRes) === isHalf) j++;
+        while (j < items.length && layerScale(items[j], camera) === isHalf) j++;
         const run = items.slice(i, j);
-        if (isHalf) this.#drawHalfRes(run, scene, camera, target, clipDepth, temporal);
+        if (isHalf) this.#drawHalfRes(run, scene, camera, target, clipDepth, temporal, isHalf === 1);
         else this.#drawItems(run, scene, camera, target, phase, clipDepth, temporal, { presorted: true });
         i = j;
       }
@@ -1869,10 +1880,10 @@ export class WgslWorldRenderer {
     items.sort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.depth - b.depth || a.id - b.id);
   }
 
-  #drawHalfRes(items, scene, camera, target, clipDepth, temporal) {
+  #drawHalfRes(items, scene, camera, target, clipDepth, temporal, whole) {
     const colorTexture = this.gpuTexture(target.texture);
     const depthTexture = this.gpuTexture(target.depthTexture || this.renderer._textures.get(target).depthTexture);
-    const half = this.#halfResPass();
+    const half = this.#halfResPass(whole);
     if (!half.computeScissor(items, camera, target.width, target.height)) return 0;
     half.ensureTargets(target.width, target.height, colorTexture.format);
     this.#writeFrame(this.frameBuffer, camera.projectionMatrix, camera.matrixWorldInverse,

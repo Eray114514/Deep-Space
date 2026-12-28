@@ -1,8 +1,9 @@
-// HALCYON VII drive exhaust: the rig that stands the plume volumes, their
-// hull lights and the per-frame state on the two nacelle exits.
+// HALCYON VII drive exhaust: the rig that stands the plume volumes, their hull
+// lights and the per-frame state on the two nacelle exits.
 //
+//   what each cell burns      exhaust-cells.js
 //   shape and state mapping   exhaust-shape.js
-//   the integrand             exhaust-shader.js (one source for both backends)
+//   the gas and the hot metal exhaust-shader.js
 //   WebGPU pipeline           ../../webgpu/world/materials/ship-exhaust-wgsl.js
 //
 // One material is shared by both nacelles; the port mesh is mirrored in x.
@@ -12,6 +13,7 @@
 // a camera sitting inside it included.
 import * as THREE from 'three';
 import { webgpuPort } from '../../webgpu/registry.js';
+import { DEPTH, DriveCells, WIDTH } from './exhaust-cells.js';
 import { EXHAUST_SHAPE, PROXY_STATIONS, exhaustBounds, exhaustLook } from './exhaust-shape.js';
 import { EXHAUST_LAYOUT } from './exhaust-shader.js';
 
@@ -19,8 +21,8 @@ import { EXHAUST_LAYOUT } from './exhaust-shader.js';
 const NODE_TO_ORIGIN = [-0.31, 0, 0];
 
 /* Proxy hull.  position = (lateral station -1..1, vertical -1 | 1, ring 0 near |
-   0.5 widest | 1 far); the vertex stage places the near ring on the chevron of
-   the slit faces and the other two on the current bounds of the plume. */
+   0.5 widest | 1 far); the vertex stage places the rings on the current bounds
+   of the plume. */
 function proxyGeometry() {
   const n = PROXY_STATIONS.length;
   const positions = [];
@@ -55,75 +57,8 @@ function proxyGeometry() {
   return geometry;
 }
 
-/* Tileable noise, four differently shaped fields in one RGBA8 texture:
-     R  rays: ridged, fine across the slit and long along the flow
-     G  turbulence, isotropic
-     B  slow warp field
-     A  fine grain
-   Every channel is rank-equalised, so its values are uniform over 0..1 and a
-   threshold in the shader means a known fraction of the area.  Seeded hash,
-   no Math.random. */
-function noiseTexture() {
-  const size = 256;
-  const count = size * size;
-  const data = new Uint8Array(count * 4);
-  const hash = (x, y, seed) => {
-    let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1) ^ Math.imul(seed, 0x9e3779b1);
-    h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
-    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
-  const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
-  const value = (u, v, fx, fy, seed) => {
-    const x = u * fx, y = v * fy;
-    const x0 = Math.floor(x), y0 = Math.floor(y);
-    const tx = fade(x - x0), ty = fade(y - y0);
-    const xa = x0 % fx, xb = (x0 + 1) % fx, ya = y0 % fy, yb = (y0 + 1) % fy;
-    const a = hash(xa, ya, seed), b = hash(xb, ya, seed);
-    const c = hash(xa, yb, seed), d = hash(xb, yb, seed);
-    return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
-  };
-  // [frequency across, frequency along, weight]; ridged folds each octave about its middle
-  const fields = [
-    { ridged: true, octaves: [[16, 1, 0.50], [32, 2, 0.32], [64, 3, 0.18]] },
-    { ridged: false, octaves: [[5, 5, 0.50], [10, 10, 0.30], [20, 20, 0.20]] },
-    { ridged: false, octaves: [[2, 2, 0.55], [4, 4, 0.30], [8, 8, 0.15]] },
-    { ridged: false, octaves: [[16, 16, 0.45], [32, 32, 0.33], [64, 64, 0.22]] },
-  ];
-  const plane = new Float32Array(count);
-  const order = new Uint32Array(count);
-  fields.forEach(({ ridged, octaves }, channel) => {
-    for (let j = 0; j < size; j++) {
-      for (let i = 0; i < size; i++) {
-        let sum = 0;
-        for (let o = 0; o < octaves.length; o++) {
-          const [fx, fy, weight] = octaves[o];
-          const n = value(i / size, j / size, fx, fy, 101 + channel * 17 + o * 5);
-          sum += weight * (ridged ? 1 - Math.abs(2 * n - 1) : n);
-        }
-        plane[j * size + i] = sum;
-      }
-    }
-    for (let k = 0; k < count; k++) order[k] = k;
-    order.sort((a, b) => plane[a] - plane[b]);
-    for (let rank = 0; rank < count; rank++) {
-      data[order[rank] * 4 + channel] = Math.round(255 * rank / (count - 1));
-    }
-  });
-  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.colorSpace = THREE.NoColorSpace;
-  texture.name = 'engine exhaust noise';
-  texture.needsUpdate = true;
-  return texture;
-}
-
-
-function exhaustMaterial(noise) {
-  const uniforms = { uNoise: { value: noise } };
+function exhaustMaterial(cells) {
+  const uniforms = { uCells: { value: cells } };
   for (const [name] of EXHAUST_LAYOUT) uniforms[name] = { value: new THREE.Vector4() };
   const material = new THREE.ShaderMaterial({
     name: 'engine exhaust',
@@ -131,33 +66,33 @@ function exhaustMaterial(noise) {
     transparent: true,
     premultipliedAlpha: true,
     depthWrite: false,
-    depthTest: true,
+    depthTest: false,
     blending: THREE.NormalBlending,
-    side: THREE.DoubleSide,
+    side: THREE.BackSide,
     forceSinglePass: true,
   });
   webgpuPort('ship-exhaust')?.(material);
   return material;
 }
 
-const TAU = Math.PI * 2;
-// Linear RGB.  A warm white core against the hull's ice accent, cooling through
-// azure to indigo in vacuum; in air the whole envelope leans toward the violet
-// of ionised nitrogen, which also keeps it apart from a blue sky.
-const COLOR_CORE = [1.0, 0.93, 0.84];
-const COLOR_BODY = [0.08, 0.34, 1.0];
-const COLOR_TAIL_VACUUM = [0.16, 0.12, 0.90];
-const COLOR_BODY_AIR = [0.095, 0.48, 1.0];
-const COLOR_TAIL_AIR = [0.36, 0.32, 0.95];
 const COLOR_LIGHT = new THREE.Color().setRGB(0.36, 0.60, 1.0);
+const COLOR_RICH = new THREE.Color().setRGB(0.95, 0.72, 0.62);
+const TAU = Math.PI * 2;
+const SHIMMER = 24;      // metres: as far as the plume is worked out pixel by pixel (fullResWithin)
+const _at = new THREE.Vector3();
 
 /**
  * Build the exhaust rig for the given `engine-N` nodes and add it to `parent`.
  * `rig.update(dt, input)` drives it; `rig.meshes` are the plume volumes.
  */
 export function createExhaust(engines, parent) {
+  const cells = new DriveCells(7, THREE.DataUtils.toHalfFloat, Uint16Array);
+  const history = new THREE.DataTexture(cells.flow, WIDTH, DEPTH, THREE.RGBAFormat, THREE.HalfFloatType);
+  history.magFilter = history.minFilter = THREE.LinearFilter;
+  history.name = 'what the drives burned';
+  history.needsUpdate = true;
   const geometry = proxyGeometry();
-  const material = exhaustMaterial(noiseTexture());
+  const material = exhaustMaterial(history);
   const meshes = [];
   const lights = [];
   for (const engine of engines) {
@@ -172,7 +107,7 @@ export function createExhaust(engines, parent) {
     parent.add(mesh);
     meshes.push(mesh);
     /* One lamp per nacelle, always present: its intensity follows the drive, so
-       the light count (and with it the WebGL light program) never changes. */
+       the light count (and with it the light program) never changes. */
     const light = new THREE.PointLight(COLOR_LIGHT, 0, 26, 2);
     light.name = 'engine-exhaust-light';
     light.position.set(mesh.position.x, mesh.position.y + 0.05, mesh.position.z + 1.35);
@@ -189,95 +124,89 @@ export function createExhaust(engines, parent) {
     minZ: EXHAUST_SHAPE.nearZ, maxZ: 8,
   };
   const rig = {
-    meshes, lights, material, look,
+    meshes, lights, material, look, cells,
     visible: false,
     thrust: 0,
     air: 0,
-    slitGlow: 0,
-    igniteAge: 10,
-    igniteArmed: true,
     clock: 0,
-    phaseCoarse: 0,
-    phaseFine: 0,
-    phaseStreak: 0,
+    frame: 0,
+    drift: [0, 0, 0],
+    fresh: true,
+    /** Whether hot gas stands before this eye, close enough to see the air shake over it. */
+    shimmers(eye) {
+      const near = rig.visible && rig.air > 0.05 && cells.mean > 0.01
+        && meshes.some((mesh) => mesh.getWorldPosition(_at).distanceTo(eye) < SHIMMER);
+      u.uMetal.value.w = near ? 1 : 0;
+      return near;
+    },
+    /** Cold and dark, as after a long time on the pad. */
+    reset() {
+      cells.reset();
+      rig.air = 0; rig.clock = 0; rig.fresh = true;
+      rig.drift.fill(0);
+    },
     /**
-     * input: { power 0.1..1.7, boost 0..1, surge 0..1, air 0..1, parked,
+     * input: { power 0.1..1.7, boost 0..1, air 0..1, parked,
      *          deflectX, deflectY -0.6..0.6 }
      */
     update(dt, input) {
       const step = Math.max(0, dt);
-      const visible = !input.parked || input.power > 0.032;
+      const lit = !input.parked;
+      const thrust = Math.min(1, Math.max(0, (input.power - 0.1) / 1.5));
+      rig.thrust = thrust;
+      const airTarget = Math.min(1, Math.max(0, input.air * 1.5));
+      // The first state she is seen in has been going on for a while.
+      if (rig.fresh) {
+        rig.fresh = false; rig.air = airTarget;
+        if (lit && step < 0.2) cells.settle(thrust);
+      }
+      // Air density settles over a second or so: no pop crossing the edge of space.
+      rig.air += (airTarget - rig.air) * (1 - Math.exp(-step * 1.8));
+      cells.step(step, lit, thrust);
+      history.needsUpdate = true;
+
+      const visible = lit || cells.mean > 0.002 || cells.metal > 0.03;
       if (visible !== rig.visible) {
         rig.visible = visible;
         for (const mesh of meshes) mesh.visible = visible;
       }
-      const power = input.power;
-      const thrust = Math.min(1, Math.max(0, (power - 0.1) / 1.5));
-      rig.thrust = thrust;
-      // Air density settles over a second or so: no pop crossing the edge of space.
-      const airTarget = Math.min(1, Math.max(0, input.air * 1.5));
-      rig.air += (airTarget - rig.air) * (1 - Math.exp(-step * 1.8));
-      exhaustLook(thrust, input.boost, rig.air, look);
-      // Hot standby keeps the injector lips visible without an apparent
-      // eight-metre burn while braking, sliding sideways or waiting in A01.
-      const spool = Math.min(1, Math.max(0, power / 0.1))
-        * (0.08 + 0.92 * THREE.MathUtils.smoothstep(power, 0.1, 0.31));
-
-      /* Ignition: one hard kick starts a pressure front that runs down the plume. */
-      if (input.surge > 0.42 && rig.igniteArmed) {
-        rig.igniteAge = 0;
-        rig.igniteArmed = false;
-      } else if (input.surge < 0.12) {
-        rig.igniteArmed = true;
+      if (!visible) {
+        for (const light of lights) light.intensity = 0;
+        return;
       }
-      rig.igniteAge = Math.min(10, rig.igniteAge + step);
-      const frontAmp = Math.exp(-rig.igniteAge * 3.2);
-      const flash = Math.exp(-rig.igniteAge * 8.5);
-
+      exhaustLook(thrust, input.boost, rig.air, look);
       rig.clock = (rig.clock + step) % 64;
-      rig.phaseCoarse = (rig.phaseCoarse + step * look.flowCoarse * 0.045) % 1;
-      rig.phaseFine = (rig.phaseFine + step * look.flowFine * 0.13) % 1;
-      rig.phaseStreak = (rig.phaseStreak + step * look.flowCoarse * 0.012) % 1;
+      const drift = rig.drift;
+      drift[0] = (drift[0] + step * look.drift * 0.115 * 0.6) % 1;
+      drift[1] = (drift[1] + step * look.drift * 0.30) % 1;
+      drift[2] = (drift[2] + step * look.drift * 0.02) % 1;
       const t = rig.clock;
-      // idle breathes slowly; under thrust only a faint combustion shimmer is left
-      const breath = 1 + (1 - thrust) * 0.07 * Math.sin(TAU * 0.3125 * t)
-        + 0.022 * Math.sin(TAU * 11.0 * t) * Math.sin(TAU * 2.6875 * t);
 
       const length = look.length;
       // world-space lateral and vertical drift of the far end, metres
       const bendX = input.deflectX * length * 0.22;
       const bendY = input.deflectY * length * 0.22;
-      exhaustBounds(look, bendX, bendY, 0.63 * frontAmp, bounds);
+      exhaustBounds(look, bendX, bendY, 0, bounds);
       halfResBounds.minX = -bounds.farX;
       halfResBounds.maxX = bounds.farX;
       halfResBounds.minY = -bounds.farY;
       halfResBounds.maxY = bounds.farY;
-      halfResBounds.minZ = EXHAUST_SHAPE.nearZ;
       halfResBounds.maxZ = length;
       u.uBox.value.set(bounds.farX, bounds.farY, length, bounds.endY);
-      u.uSpread.value.set(look.spreadSheet, look.spreadBody, look.spreadSide, look.bodySigma);
-      u.uDecay.value.set(1 / look.coreLength, 1 / look.bodyLength,
-        look.coreGain * spool * (1 + 1.6 * flash), look.bodyGain * spool * (1 + 0.8 * flash));
-      u.uFlow.value.set(rig.phaseCoarse, rig.phaseFine, look.turbulence, look.striation);
+      u.uFlow.value.set(1 / look.speed, cells.behind / cells.rate, rig.air, thrust);
+      u.uJet.value.set(1 / look.jetLength, look.fan, look.soft, look.lattice);
+      u.uBody.value.set(1 / look.bodyLength, look.spreadBody, look.spreadSide, look.bodyGain);
       u.uShock.value.set(look.shock, 1 / look.cellLength,
-        0.3 * Math.sin(TAU * 1.171875 * t) + 0.12 * Math.sin(TAU * 4.5 * t), look.ceiling);
-      u.uIgnite.value.set(1.5 + 62 * rig.igniteAge, 0.9 * frontAmp, 1.0 + 7 * rig.igniteAge, look.faceGain);
-      u.uDeflect.value.set(bendX, bendY, breath, rig.phaseStreak);
-      u.uColCore.value.set(COLOR_CORE[0], COLOR_CORE[1], COLOR_CORE[2], look.sheetCool);
-      const a = rig.air;
-      u.uColBody.value.set(
-        COLOR_BODY[0] + (COLOR_BODY_AIR[0] - COLOR_BODY[0]) * a,
-        COLOR_BODY[1] + (COLOR_BODY_AIR[1] - COLOR_BODY[1]) * a,
-        COLOR_BODY[2] + (COLOR_BODY_AIR[2] - COLOR_BODY[2]) * a, look.veil);
-      u.uColTail.value.set(
-        COLOR_TAIL_VACUUM[0] + (COLOR_TAIL_AIR[0] - COLOR_TAIL_VACUUM[0]) * a,
-        COLOR_TAIL_VACUUM[1] + (COLOR_TAIL_AIR[1] - COLOR_TAIL_VACUUM[1]) * a,
-        COLOR_TAIL_VACUUM[2] + (COLOR_TAIL_AIR[2] - COLOR_TAIL_VACUUM[2]) * a, look.coolCeiling);
+        0.3 * Math.sin(TAU * 1.171875 * t) + 0.12 * Math.sin(TAU * 4.5 * t), look.turbulence);
+      u.uDrift.value.set(drift[0], drift[1], drift[2], look.faceGain);
+      u.uBend.value.set(bendX, bendY, look.veil, 1);
+      u.uMetal.value.set(cells.metal * (1 - .3 * Math.min(1, cells.mean * 2)), rig.frame = (rig.frame + 1) % 16, rig.air * Math.min(1, cells.mean * 5), u.uMetal.value.w);
 
-      const glow = visible ? spool * breath : 0;
-      rig.slitGlow = look.slitGlow * glow * (1 + 1.2 * flash);
-      const intensity = look.light * glow * (1 + 2.2 * flash);
-      for (const light of lights) light.intensity = intensity;
+      const fire = cells.glow, flash = cells.spark;
+      for (const light of lights) {
+        light.color.lerpColors(COLOR_LIGHT, COLOR_RICH, Math.min(1, cells.rich));
+        light.intensity = look.light * fire + 5 * flash;
+      }
     },
   };
   return rig;

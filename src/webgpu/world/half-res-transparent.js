@@ -26,8 +26,9 @@ const DEPTH_DOWNSAMPLE_WGSL = /* wgsl */`
 
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) f32 {
   let dims = vec2i(textureDimensions(fullDepth));
-  let base = vec2i(p.xy) * 2;
   let lim = dims - vec2i(1);
+  if (SCALE == 1) { return textureLoad(fullDepth, min(vec2i(p.xy), lim), 0); }
+  let base = vec2i(p.xy) * SCALE;
   let d00 = textureLoad(fullDepth, min(base, lim), 0);
   let d10 = textureLoad(fullDepth, min(base + vec2i(1, 0), lim), 0);
   let d01 = textureLoad(fullDepth, min(base + vec2i(0, 1), lim), 0);
@@ -49,9 +50,11 @@ const COMPOSITE_COMMON_WGSL = /* wgsl */`
 }
 
 fn bilateralSample(p: vec2f) -> vec4f {
+  // pixel for pixel, and each was stopped at its own depth: nothing to be weighed
+  if (SCALE == 1) { return textureLoad(halfColor, vec2i(p), 0); }
   let fullDims = vec2i(textureDimensions(fullDepthTex));
   let halfDims = vec2i(textureDimensions(halfColor));
-  let uv = (p * 0.5) / vec2f(halfDims);
+  let uv = (p / f32(SCALE)) / vec2f(halfDims);
   let z4 = textureGather(0, halfPlumeDepth, linearSampler, uv);
   let maxZ = max(max(z4.x, z4.y), max(z4.z, z4.w));
   if (maxZ <= 0.0) {
@@ -70,7 +73,7 @@ fn bilateralSample(p: vec2f) -> vec4f {
     return textureSampleLevel(halfColor, linearSampler, uv, 0.0);
   }
 
-  let hp = p * 0.5 - vec2f(0.5);
+  let hp = p / f32(SCALE) - vec2f(0.5);
   let base = vec2i(floor(hp));
   let frac = fract(hp);
   let maxH = halfDims - vec2i(1);
@@ -233,7 +236,9 @@ function projectBoundsRect(items, camera, width, height, out) {
 }
 
 export class HalfResTransparent {
-  constructor(device, shaderModule) {
+  /** scale: full pixels to one of these, 2 or 1.  At 1 the layer only gains its own look at the depth. */
+  constructor(device, shaderModule, scale = 2) {
+    this.scale = scale;
     this.device = device;
     this.shaderModule = shaderModule;
     this.width = 0;
@@ -271,8 +276,8 @@ export class HalfResTransparent {
   }
 
   ensureTargets(fullWidth, fullHeight, colorFormat) {
-    const hw = Math.max(1, Math.ceil(fullWidth / 2));
-    const hh = Math.max(1, Math.ceil(fullHeight / 2));
+    const hw = Math.max(1, Math.ceil(fullWidth / this.scale));
+    const hh = Math.max(1, Math.ceil(fullHeight / this.scale));
     if (this.width === hw && this.height === hh && this.colorFormat === colorFormat) return;
     this.releaseTargets();
     this.width = hw;
@@ -314,7 +319,7 @@ export class HalfResTransparent {
 
   #downsamplePipeline() {
     if (this.downsamplePipeline) return this.downsamplePipeline;
-    const module = this.shaderModule(DEPTH_DOWNSAMPLE_WGSL, 'half-res.depth-downsample');
+    const module = this.shaderModule(`const SCALE = ${this.scale};` + DEPTH_DOWNSAMPLE_WGSL, 'half-res.depth-downsample');
     this.downsamplePipeline = this.device.createRenderPipeline({
       label: 'half-res.depth-downsample',
       layout: 'auto',
@@ -329,7 +334,7 @@ export class HalfResTransparent {
     let pipeline = this.compositePipelines.get(key);
     if (pipeline) return pipeline;
     const module = this.shaderModule(
-      withTemporal ? COMPOSITE_TEMPORAL_WGSL : COMPOSITE_COLOR_WGSL,
+      `const SCALE = ${this.scale};` + (withTemporal ? COMPOSITE_TEMPORAL_WGSL : COMPOSITE_COLOR_WGSL),
       withTemporal ? 'half-res.composite-temporal' : 'half-res.composite',
     );
     const targets = [{ format: colorFormat, blend: BLEND_PREMULT }];
@@ -364,10 +369,10 @@ export class HalfResTransparent {
       this.downsampleBind = { view: fullDepthView, group };
     }
     const [sx, sy, sw, sh] = this.scissor;
-    const hx0 = Math.max(0, (sx >> 1) - 2);
-    const hy0 = Math.max(0, (sy >> 1) - 2);
-    const hx1 = Math.min(this.width, Math.ceil((sx + sw) / 2) + 2);
-    const hy1 = Math.min(this.height, Math.ceil((sy + sh) / 2) + 2);
+    const hx0 = Math.max(0, Math.floor(sx / this.scale) - 2);
+    const hy0 = Math.max(0, Math.floor(sy / this.scale) - 2);
+    const hx1 = Math.min(this.width, Math.ceil((sx + sw) / this.scale) + 2);
+    const hy1 = Math.min(this.height, Math.ceil((sy + sh) / this.scale) + 2);
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
         view: this.halfMinDepthView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0],
@@ -383,10 +388,10 @@ export class HalfResTransparent {
   beginHalfPass(encoder) {
     if (hazeWaits(this.device, this.halfColor)) this.#turnOver();
     const [sx, sy, sw, sh] = this.scissor;
-    const hx0 = Math.max(0, (sx >> 1) - 2);
-    const hy0 = Math.max(0, (sy >> 1) - 2);
-    const hx1 = Math.min(this.width, Math.ceil((sx + sw) / 2) + 2);
-    const hy1 = Math.min(this.height, Math.ceil((sy + sh) / 2) + 2);
+    const hx0 = Math.max(0, Math.floor(sx / this.scale) - 2);
+    const hy0 = Math.max(0, Math.floor(sy / this.scale) - 2);
+    const hx1 = Math.min(this.width, Math.ceil((sx + sw) / this.scale) + 2);
+    const hy1 = Math.min(this.height, Math.ceil((sy + sh) / this.scale) + 2);
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         { view: this.halfColorView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] },

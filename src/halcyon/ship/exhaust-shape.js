@@ -1,8 +1,6 @@
 // Fixed geometry of the HALCYON VII drive exits, measured off the Blender hull
-// (tools/blender/halcyon/isobath.py, nozzle_insert), and the state mapping that
-// turns flight state into exhaust shape numbers.  No imports: the GLSL material
-// (exhaust.js) and its WGSL port (webgpu/world/materials/ship-exhaust-wgsl.js)
-// both read these, so the two backends cannot drift apart.
+// (tools/blender/halcyon/isobath.py `throat`, stern.py `bells`), and the state
+// mapping that turns flight state into the shape of the gas.  No imports.
 //
 // Emitter-local frame, metres: +z downstream (aft), +y up, +x outboard on the
 // starboard nacelle (the port mesh is mirrored). The origin is at mid-span,
@@ -10,19 +8,21 @@
 export const EXHAUST_SHAPE = Object.freeze({
   // emitter origin in ship space, starboard side
   origin: Object.freeze([6.45, 1.24, 18.55]),
-  halfWidth: 0.95,      // half length of one slit inside the thermal collar
+  halfWidth: 0.98,      // half length of one slit between its end blocks
   rowPitch: 0.48,       // vertical distance between the three slits
   rowRake: 0.16,        // the upper slit sits further aft: dz/dy
   inboardDrop: 0.078,   // the inboard end of every slit dips: dy/dx past x = -0.68
   outboardDrop: 0.30,   // the outer facets fall away from the crown
-  sheetSigma: 0.054,    // half thickness of a sheet as it leaves its slit
+  slitHalf: 0.043,      // half height of a slit
+  bellDepth: 0.264,     // from the slit out to the tips of the splitters
+  bellHalf: 0.185,      // half height of a bell there
+  guide: -0.68,         // the innermost flow guide, and
+  cell: 0.33,           // the width of the cells between them
+  near: 4.2,            // as far aft as the three jets are followed one by one
   nearZ: -0.95,         // upstream end of the bounding frustum
-  nearHalfX: 1.12,      // bay opening, half width
-  nearHalfY: 0.86,      // bay opening, half height
-  capInset: 0.08,       // proxy cap sits this far behind the slit faces
-  capBias: 0.45,        // depth pull toward an axial camera, see the vertex stage
+  nearHalfX: 1.40,      // the bay and its lip, half width
+  nearHalfY: 0.98,      // and half height
   taper: 0.62,          // past this fraction of the length the bounds close in again
-  steps: 10,
 });
 
 // Slit face z as a function of x: the stern is a shallow chevron in plan.
@@ -47,59 +47,58 @@ const smooth = (a, b, x) => {
 };
 
 /**
- * Flight state -> exhaust numbers.  Everything art-directed lives here.
- *   thrust  0 idle .. ~0.45 cruise .. 1 full boost
+ * Flight state -> the shape of the gas.  How much of it there is comes from the
+ * cells (exhaust-cells.js), moment by moment; this is where it goes.
+ *   thrust  0 idle .. ~0.32 cruise .. 1 full boost
  *   boost   0..1 boost / warp
  *   air     0 vacuum .. 1 dense atmosphere
  * Writes into `out` and returns it; allocates nothing.
  */
 export function exhaustLook(thrust, boost, air, out) {
   const t = clamp01(thrust), b = clamp01(boost), a = clamp01(air);
+  // full throttle is a third of what boost and the long jumps ask for, and
+  // already a serious burn: r is how it looks
+  const r = t ** .55;
+  // an idling drive keeps a flame no longer than an arm
+  const wake = smooth(0, .4, r);
   // Vacuum: nothing confines the gas, so it fans out wide, thins and reaches far.
   // Atmosphere: ambient pressure pinches it into a blade with standing shocks.
-  out.length = mix(8 + 28 * t ** 0.8 + b * 5, 4 + 12 * t ** 0.9 + b * 8, a);
-  out.spreadSheet = mix(0.032, 0.012, a);
-  out.spreadBody = mix(0.058 + 0.018 * b, 0.030 - 0.008 * t, a);
-  out.spreadSide = mix(0.050, 0.018, a);
-  out.bodySigma = 0.21;
-  out.coreLength = mix(0.6 + 2.0 * t, 0.6 + 1.8 * t, a) + b * 0.35;
-  out.bodyLength = out.length * mix(0.42, 0.17 + .13 * b, a);
-  out.coreGain = 2 + 6 * t ** 0.6 + 1 * b;
-  // a vacuum plume is mostly seen from the chase camera, across its thin axis
-  // and over a sunlit planet: it needs the extra light to read at all
-  out.bodyGain = (0.3 + 1.9 * t ** 0.7 + 0.6 * b) * mix(1.8, 1 + .55 * b, a);
-  out.turbulence = mix(0, 0.28 + 0.5 * t, a);
-  out.striation = mix(0.9, 0.6, a);
-  out.shock = a * smooth(0.28, 0.72, t);
-  out.cellLength = 1.5 + 1.3 * t;
-  out.flowCoarse = 14 + 34 * t;   // m/s, pattern drift
-  out.flowFine = 7 + 13 * t;
-  out.ceiling = 1.6 + 0.4 * t + 0.2 * b;
-  out.coolCeiling = mix(1.0 + 0.9 * t + 0.3 * b, 0.75 + 0.5 * t + 0.15 * b, a);
-  out.sheetCool = mix(0.20, 0.10, a);
-  out.veil = mix(1.3, 0.3, a);
-  out.faceGain = mix(4.4 - 1.8 * t, 0, a);   // most at low thrust, where there is least light
-  out.light = 1.5 + 7 * t ** 1.2 + 3 * b;
-  out.slitGlow = 1.5 + 1.6 * t + 0.6 * b;
+  out.length = mix(mix(7, 9 + 28 * r + b * 6, wake), mix(4.6, 6 + 14 * r + b * 7, wake), a);
+  out.bodyLength = out.length * mix(mix(.17, .40, wake), mix(.13, .24 + .10 * b, wake), a);
+  out.jetLength = mix(.30 + 1.15 * r + .35 * b, .58 + 1.85 * r + .5 * b, a);   // the three jets, while they are hot
+  out.fan = mix(.20, .015, a);                  // the jets past their lips
+  out.spreadBody = mix(0.064 + 0.018 * b, 0.026 - 0.008 * r, a);
+  out.spreadSide = mix(0.056, 0.014, a);
+  out.soft = mix(.17, .075, a);                 // the edge, per metre
+  out.bodyGain = mix(.30, 2.0 + .4 * b, a);
+  out.turbulence = mix(.10, 0.30 + 0.45 * r, a);
+  out.lattice = a * mix(.6, 1, smooth(.1, .5, r));   // crossing shocks behind the slits
+  out.shock = a * smooth(.25, .72, r);          // and the long ones of the merged stream
+  out.cellLength = 1.15 + 1.45 * r;
+  out.speed = 60 + 44 * r;                      // m/s, at which changes travel aft
+  out.drift = 12 + 30 * r;                      // m/s, of what the eye follows in the gas
+  out.veil = mix(1.0, 0.95, a);
+  out.faceGain = mix(6.4 - 3.0 * r, .15, a);    // most at low thrust, where there is least light
+  out.light = 2.2 + 12 * r + 4 * b;
   return out;
 }
 
 /**
  * Bounds of the plume volume for a look.  farX / farY: half width and half
- * height the opening frustum would reach at z = look.length; the envelope
- * envelope is held to three sigma (the shader fades its skirt out over the last
- * third of that, so the bound never shows), `swell` is the extra thickness of
- * a passing ignition front (0 when there is none).  The glow dies out toward the far end, so from
- * EXHAUST_SHAPE.taper on the top and bottom close in again, to endY at the end:
- * that is the part a chase camera looks along, and the fewer pixels the better.
- * bendX / bendY are the lateral drift of the far end in metres.
+ * height the opening frustum reaches at z = look.length.  The glow dies out
+ * toward the far end, so from EXHAUST_SHAPE.taper on the top and bottom close in
+ * again, to endY at the end: that is the part a chase camera looks along, and
+ * the fewer pixels the better.  `swell` is the extra thickness of a pressure
+ * front; bendX / bendY are the lateral drift of the far end in metres.
  */
 export function exhaustBounds(look, bendX, bendY, swell, out) {
+  const { nearHalfX, nearHalfY, halfWidth, rowPitch, bellHalf, taper } = EXHAUST_SHAPE;
   const length = look.length;
-  out.farX = Math.max(EXHAUST_SHAPE.nearHalfX,
-    EXHAUST_SHAPE.halfWidth + 1.7 * (0.10 + look.spreadSide * length) + 0.1 + Math.abs(bendX));
-  const sigma = look.bodySigma + look.spreadBody * length;
-  out.farY = Math.max(EXHAUST_SHAPE.nearHalfY, 2.7 * sigma * (1.12 + swell) + Math.abs(bendY));
-  out.endY = Math.min(out.farY, 0.25 * sigma * (1.12 + swell) + 0.1 + Math.abs(bendY));
+  const half = (rowPitch + bellHalf + look.spreadBody * length) * (1 + swell);
+  const soft = .05 + look.soft * length * .5;
+  out.farX = Math.max(nearHalfX, halfWidth + look.spreadSide * length + .2 + .06 * length + Math.abs(bendX));
+  out.farY = Math.max(nearHalfY, half + 1.6 * soft + Math.abs(bendY));
+  out.endY = Math.min(out.farY, .5 * (half + soft) + .1 + Math.abs(bendY));
+  out.taper = taper;
   return out;
 }

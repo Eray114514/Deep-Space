@@ -765,7 +765,6 @@ export class Ship {
       const input = this.exhaustInput ??= {};
       input.power = power + .38 * (this.lastInput?.field || 0);
       input.boost = this.engineBoostSmoothed;
-      input.surge = this.engineSurge;
       // The gas packed round her in an entry pinches the plumes long before the air is thick.
       input.air = Math.max(this.airDensity ?? 0, this.lastInput?.heat || 0);
       // The voyage drive carries the ship itself; the engines only glow, and kick once.
@@ -780,7 +779,8 @@ export class Ship {
       exhaust.update(dt, input);
     }
     const injector = this.mats['drive-slit'];
-    if (injector) injector.emissiveIntensity = exhaust ? exhaust.slitGlow : parked ? 0 : 0.22 + power * 0.18;
+    // The exhaust lights its own slits and bells: cold, they are dark metal.
+    if (injector) injector.emissiveIntensity = exhaust ? 0 : parked ? 0 : 0.22 + power * 0.18;
     const liner = this.mats['ion-liner'];
     if (liner && injector) liner.emissiveIntensity = injector.emissiveIntensity * 0.52;
     // A dim locator for the closed entry on the ground, full work lights as it unseats.
