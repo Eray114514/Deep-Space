@@ -264,6 +264,18 @@ const memo = new Map();
 
 /** The sprig as it is drawn on card `variant` (0 to 3) of a kind. */
 export function growLeafSprig(kind, variant) {
+  const sprig = shapeSprig(kind, variant);
+  if (!sprig.lit) { lightLeaves(sprig); sprig.lit = true; }
+  return sprig;
+}
+
+/** Its wood alone, one line of points to a twig, as it stands on its card: far less work than its leaves. */
+export function sprigWood(kind, variant) {
+  const { fold = 0, twist = 0 } = LEAF_SPRIGS[kind].card ?? {};
+  return shapeSprig(kind, variant).twigs.map((twig) => twig.points.map((p) => onWing(p, fold, twist).point));
+}
+
+function shapeSprig(kind, variant) {
   const key = `${kind}:${variant}`;
   if (memo.has(key)) return memo.get(key);
   const S = LEAF_SPRIGS[kind], rng = makeRng(`leaf-sprig:${key}`), unit = 1 / S.span;
@@ -374,7 +386,7 @@ export function growLeafSprig(kind, variant) {
     rose(points, S.rise ? norm(add(way, LIGHT, S.rise)) : way, Math.round(between(S.rosette)) + 1, 0.12);
   }
   const sprig = { kind, variant, span: S.span, leaves, twigs };
-  settle(sprig);
+  fitCard(sprig);
   memo.set(key, sprig);
   return sprig;
 }
@@ -382,15 +394,18 @@ export function growLeafSprig(kind, variant) {
 // Where on a blade its light is worked out: across in half widths, and along.
 const ACROSS = [-0.7, 0, 0.7], ALONG = [0.06, 0.5, 0.95];
 
-// Bring the sprig within the bounds of its card, all of it by one scale, and
-// work out how much of the sky each part of a leaf sees past the others.
-function settle(sprig) {
+// Bring the sprig within the bounds of its card, all of it by one scale.
+function fitCard(sprig) {
   let x0 = 0, x1 = 0, y1 = 0;
   for (const leaf of sprig.leaves) for (const p of outlineOf(leaf)) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
   const fit = Math.min(1.14, 0.985 / y1, 0.47 / Math.max(x1, -x0));
   for (const leaf of sprig.leaves) { leaf.node = scale(leaf.node, fit); leaf.hinge = scale(leaf.hinge, fit); leaf.length *= fit; leaf.stalk *= fit; }
   for (const twig of sprig.twigs) twig.points = twig.points.map((p) => scale(p, fit));
   sprig.bounds = [x0 * fit, x1 * fit, y1 * fit];
+}
+
+// Work out how much of the sky each part of a leaf sees past the others.
+function lightLeaves(sprig) {
   const half = LEAF_SPRIGS[sprig.kind].half, blades = sprig.leaves.map((leaf) => {
     const across = cross(leaf.way, leaf.face);
     return { centre: add(leaf.hinge, leaf.way, leaf.length * 0.5), face: leaf.face, u: scale(leaf.way, 2 / leaf.length), v: scale(across, 1 / (leaf.length * half)), across, plane: 0 };

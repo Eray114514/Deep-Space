@@ -22,12 +22,15 @@ for (const [name, geometry] of levels) {
   for (let i = 0; i < count; i++) {
     const row = data.subarray(i * 16, i * 16 + 16), middle = [0, 1, 2].map((k) => row[k] + row[4 + k] * row[3] * 0.5), card = [0, 0, 0];
     for (let v = 0; v < corners; v++) for (let k = 0; k < 3; k++) card[k] += at.array[(from + i * corners + v) * 3 + k] / corners;
-    assert.ok(Math.hypot(...card.map((c, k) => c - middle[k])) < (corners === 6 ? 0.16 : 0.3) * row[3], `${name}: card ${i} is not where the table has it`);
+    // (close by a sprig has its foot on the wood, up to 0.45 of it from where its card has it)
+    assert.ok(Math.hypot(...card.map((c, k) => c - middle[k])) < (corners === 6 ? 0.5 : 0.3) * row[3], `${name}: card ${i} is not where the table has it`);
     // a byte of sky and two of direction, exact in a 32-bit float
     assert.ok(Number.isInteger(row[11]) && row[11] >= 0 && row[11] < 2 ** 24);
     assert.ok(row[15] >= -1 && row[15] < 1);
     real += row[15] >= 0;
   }
+  // no stick with leaves hangs in the air at arm's length
+  if (geometry === trees.shrub.geometries.near) assert.equal(geometry.userData.sprigs.loose, 0, `${name}: sprigs on no wood`);
   // a bough close to the eye comes apart into twigs, which lie where it lay
   const boughs = count - real, twigs = places.length / 8 - real;
   assert.equal(twigs, corners === 6 ? 6 * boughs : 0, `${name}: a bough without its twigs`);

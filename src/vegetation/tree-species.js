@@ -43,6 +43,7 @@ import { crownExposure } from './procgen/crown-light.js';
 import { growPlant } from './procgen/tree-grower.js';
 import { MeshBuilder, cardOutward, meshCards, meshWood } from './procgen/tree-mesh.js';
 import { leafTable } from './procgen/leaf-table.js';
+import { rootSprigs } from './procgen/sprig-feet.js';
 import { meshDress } from './procgen/trunk-dress.js';
 
 // What the woods of a world are made of: how much of the trees each kind is in the
@@ -694,6 +695,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
       return { tone: cardTone(card, ci).map((v, k) => v * mean[k] * bare), open: Math.min(1, card.sky * skyGain / FULL_SKY), out: cardOutward(card), lot: leafHash(seed, ci, 71) };
     });
     geometries.near.userData.sprigs = tableOf(geometries.near, nearSubset, nearGrow);
+    rootSprigs(geometries.near.userData.sprigs, geometries.near.attributes.position.array, geometries.near.index.array);
     // (where canes stand among them they cannot be told by number)
     if (!bush && geometries.mid.userData.cards === 4 * midSubset.length) geometries.mid.userData.sprigs = tableOf(geometries.mid, midSubset, mid.grow * nearGrow);
   }
