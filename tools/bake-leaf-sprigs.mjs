@@ -355,7 +355,7 @@ function drawGrown(canvas, kind, variant, level, metres, put, lay, light) {
     else {
       const seed = mesh.hinge[i * 4 + 3], hue = (seed + 0.31) % 1 - 0.5, old = smoothstep(0.1, 0.75, age);
       tint = [1.75, 1.35, 1.05].map((v, c) => mixed(v, 1, old) * (1 + 0.34 * [0.7, 0.4, -0.6][c] * hue) * (wooden ? GROWN_STALK[c] : 1));
-      if (!wooden) map = all[shape].mips[mip];
+      if (!wooden) map = all[shape % LEAF_SHAPES].mips[mip];
     }
     canvas.triangle(corners[i], corners[mesh.index[k + 1]], corners[mesh.index[k + 2]], shade);
   }

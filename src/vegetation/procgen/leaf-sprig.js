@@ -338,13 +338,18 @@ export function growLeafSprig(kind, variant) {
   } else {
     const count = Math.round(between(S.shoots)), points = [[0, 0, 0]];
     let at = points[0], way = norm([swing(0.12), 1, swing(0.1)]);
-    const rose = (tip, axis, n, room) => {
+    // (so far back from the tip, on the wood itself: it bends, and the crown on it is turned to the light)
+    const backAlong = (path, far) => {
+      for (let i = path.length - 1; i > 0; i--) { const step = sub(path[i - 1], path[i]), long = Math.hypot(...step); if (far <= long) return add(path[i], step, far / long); far -= long; }
+      return path[0];
+    };
+    const rose = (path, axis, n, room) => {
       let phi = rng() * 6.283;
       const u = norm(Math.abs(axis[2]) < 0.9 ? cross(axis, LIGHT) : cross(axis, [1, 0, 0])), v = cross(axis, u), up = scale(axis, 0.5);
       const extra = Math.round(between(S.below));
       for (let i = 0; i < n + extra; i++) {
         const k = i / (n + extra - 1), back = (n + extra - 1 - i) * between(S.gap) * unit * (i < extra ? 2.4 : 1);
-        const node = add(tip, axis, -Math.min(back, room)), open = mix(between(S.spread) * 1.12, between(S.spread) * 0.8, k);
+        const node = backAlong(path, Math.min(back, room)), open = mix(between(S.spread) * 1.12, between(S.spread) * 0.8, k);
         const ring = add(scale(u, Math.cos(phi)), v, Math.sin(phi)), out = add(scale(axis, Math.cos(open)), ring, Math.sin(open));
         // the sheltered side of a rosette swings round to the light
         const lit = norm(add(out, LIGHT, 0.32));
@@ -362,11 +367,11 @@ export function growLeafSprig(kind, variant) {
       const axis = norm(add(turn(way, LIGHT, side * between(S.angle)), LIGHT, (S.rise || 0) + 0.06 + swing(0.42))), reach = between(S.reach) * unit * mix(1.1, 0.8, i / count);
       const mid = add(add(at, axis, reach * 0.5), [0, 1, 0], reach * 0.07), tip = add(add(at, axis, reach), [0, 1, 0], reach * 0.16);
       twigs.push({ points: [at, mid, tip], r0: S.radius[0] * unit * 0.62, r1: S.radius[1] * unit });
-      rose(tip, norm(sub(tip, mid)), Math.round(between(S.rosette)), reach * 0.7);
+      rose([at, mid, tip], norm(sub(tip, mid)), Math.round(between(S.rosette)), reach * 0.7);
       side = -side;
     }
     twigs.push({ points, r0: S.radius[0] * unit, r1: S.radius[1] * unit });
-    rose(at, S.rise ? norm(add(way, LIGHT, S.rise)) : way, Math.round(between(S.rosette)) + 1, 0.12);
+    rose(points, S.rise ? norm(add(way, LIGHT, S.rise)) : way, Math.round(between(S.rosette)) + 1, 0.12);
   }
   const sprig = { kind, variant, span: S.span, leaves, twigs };
   settle(sprig);
@@ -483,18 +488,21 @@ function handfuls(sprig, step) {
  * A sprig as triangles, ready to stand where a card did. `fold` and `twist`
  * are those of the card. Leaves carry the hinge they swing on.
  *   position, normal (upper face), along (midrib), uv, hinge, and
- *   kind = [shape, or 255 for wood; age; sky seen there from the upper face; from under]
+ *   kind = [shape, with how wide its map is above it (shapeOf), or 255 for wood; age; sky seen there from the upper face; from under]
  * Flakes have no place in the maps: their uv is `flat`, what the maps say of the kind as a whole.
  */
+const shapeOf = (shape, wide) => shape + LEAF_SHAPES * Math.round(32 * clamp(wide, 0, 1));
 export function sprigMesh(sprig, level, { fold = 0, twist = 0, flat = [0.5, 0.5] } = {}) {
   const S = LEAF_SPRIGS[sprig.kind], form = formOf(sprig.kind), wide = S.wide ?? 1, [fx, fy, fw, fh] = LEAF_FORMS[form].frame, out = { position: [], normal: [], along: [], uv: [], hinge: [], kind: [], index: [], leaves: sprig.leaves.length };
   const yaw = (v, a) => { const c = Math.cos(a), s = Math.sin(a); return [v[0] * c - v[2] * s, v[1], v[0] * s + v[2] * c]; };
   const put = (p, n, t, uv, hinge, kind) => { out.position.push(...p); out.normal.push(...n); out.along.push(...t); out.uv.push(...uv); out.hinge.push(...hinge); out.kind.push(...kind); return out.position.length / 3 - 1; };
-  const tube = (points, r0, r1, sides, kind, seed, hinge) => {
+  // (blunt: closed at its foot, where it seldom meets the wood it grew from)
+  const tube = (points, r0, r1, sides, kind, seed, hinge, blunt) => {
     const base = out.position.length / 3;
+    if (blunt) points = [add(points[0], norm(sub(points[1], points[0])), -1.1 * r0), ...points];
     let ref = [0, 0, 1];
     points.forEach((p, i) => {
-      const way = norm(sub(points[Math.min(points.length - 1, i + 1)], points[Math.max(0, i - 1)])), r = mix(r0, r1, i / (points.length - 1));
+      const way = norm(sub(points[Math.min(points.length - 1, i + 1)], points[Math.max(0, i - 1)])), r = mix(r0, r1, i / (points.length - 1)) * (blunt && !i ? 0.12 : 1);
       const u = norm(cross(way, ref)), v = cross(u, way);
       ref = v;
       for (let k = 0; k < sides; k++) { const a = 6.2832 * k / sides, n = add(scale(u, Math.cos(a)), v, Math.sin(a)); put(add(p, n, r), n, way, [k / sides, i / points.length], [...(hinge || p), seed], kind); }
@@ -515,23 +523,23 @@ export function sprigMesh(sprig, level, { fold = 0, twist = 0, flat = [0.5, 0.5]
     }
     return out;
   }
-  const sides = [6, 4, 3, 0][level];
+  const sides = [8, 4, 3, 0][level];
   if (sides) for (const twig of sprig.twigs) {
     const points = level > 1 && twig.points.length > 4 ? twig.points.filter((_, i, all) => i % 2 === 0 || i === all.length - 1) : twig.points;
-    tube(points.map((p) => onWing(p, fold, twist).point), twig.r0, twig.r1, sides, [255, 0, 200, 200], 0);
+    tube(points.map((p) => onWing(p, fold, twist).point), twig.r0, twig.r1, sides, [255, 0, 200, 200], 0, null, level === 0 && Math.hypot(...twig.points[0]) < 1e-9);
   }
   for (const leaf of sprig.leaves) {
     const node = onWing(leaf.node, fold, twist).point, held = onWing(leaf.hinge, fold, twist), hinge = held.point;
     const way = yaw(leaf.way, held.angle), face = yaw(leaf.face, held.angle), across = cross(way, face);
     const age = Math.round(leaf.age * 255), light = (x, t) => [0, 1].map((face) => Math.round(255 * openAt(leaf, face, x, t))), foot = light(0, 0);
     // the stalk runs on into the midrib
-    if (level < 3 && leaf.held) tube(level ? [node, hinge] : [node, add(blend(node, hinge, 0.55), face, leaf.stalk * 0.08), hinge], S.stalkRadius / S.span * 1.25, S.stalkRadius / S.span * 0.85, level ? 3 : 5, [254, age, ...foot], leaf.seed, hinge);
+    if (level < 3 && leaf.held) tube(level ? [node, hinge] : [node, add(blend(node, hinge, 0.55), face, leaf.stalk * 0.08), hinge, add(hinge, way, leaf.length * 0.045)], S.stalkRadius / S.span * 1.25, S.stalkRadius / S.span * 0.85, level ? 3 : 5, [254, age, ...foot], leaf.seed, hinge);
     const blade = bladeMesh(form, leaf.shape, leaf.bend, level), base = out.position.length / 3;
     const place = (p) => add(add(add(hinge, across, p[0] * leaf.length * wide), way, p[1] * leaf.length), face, p[2] * leaf.length);
     const lay = (v) => add(add(scale(across, v[0]), way, v[1]), face, v[2]);
     blade.points.forEach((p, i) => {
       const [u, v] = blade.uv[i];
-      put(place(p), lay(blade.normals[i]), lay(blade.along[i]), [u, v], [...hinge, leaf.seed], [leaf.shape, age, ...light((fx + u * fw) * wide, fy + v * fh)]);
+      put(place(p), lay(blade.normals[i]), lay(blade.along[i]), [u, v], [...hinge, leaf.seed], [shapeOf(leaf.shape, wide * fw / fh), age, ...light((fx + u * fw) * wide, fy + v * fh)]);
     });
     for (const i of blade.index) out.index.push(base + i);
   }

@@ -56,7 +56,9 @@ for (const kind of Object.keys(LEAF_SPRIGS)) {
       assert.ok(LEAF_FORMS[formOf(kind)], `${kind} wears a blade that nobody can draw`);
       // (a blade squashed flat at its point has no way to face there, and is drawn black)
       for (const way of [mesh.normal, mesh.along]) for (let i = 0; i < points; i++) assert.ok(Math.abs(Math.hypot(way[i * 3], way[i * 3 + 1], way[i * 3 + 2]) - 1) < 0.02, `${kind} ${variant}: level ${level} has a vertex that faces nowhere`);
-      for (let i = 0; i < points; i++) assert.ok(mesh.kind[i * 4] < LEAF_SHAPES || mesh.kind[i * 4] > 200, `${kind}: a leaf without a drawing`);
+      for (let i = 0; i < points; i++) assert.ok(mesh.kind[i * 4] < 33 * LEAF_SHAPES || mesh.kind[i * 4] > 200, `${kind}: a leaf without a drawing`);
+      // (how wide its map is rides above the number of the drawing: leaf-wgsl.js lays drops and holes out by it)
+      if (level < 4) for (let i = 0; i < points; i++) if (mesh.kind[i * 4] < 200) { const [, , w, h] = LEAF_FORMS[formOf(kind)].frame; assert.ok(Math.abs(Math.floor(mesh.kind[i * 4] / LEAF_SHAPES) / 32 - (LEAF_SPRIGS[kind].wide ?? 1) * w / h) < 0.02, `${kind}: its leaves are not as wide as they say`); }
     }
   }
 }

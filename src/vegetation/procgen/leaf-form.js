@@ -452,9 +452,9 @@ export function drawLeafForm(kind, individual, size = LEAF_PX) {
         const from = Math.max(0, d - half * 0.6);
         if (from < field[o]) field[o] = from;
         // a line narrower than a texel is drawn fainter, not wider
-        const wide = Math.max(half, px * 0.62), v = strength * (half / wide) * (1 - smooth((d - wide * 0.45) / (wide * 0.9)));
+        const wide = Math.max(half, px * 1.15), v = strength * Math.sqrt(half / wide) * (1 - smooth((d - wide * 0.45) / (wide * 0.9)));
         if (v > vein[o]) vein[o] = v;
-        if (field === toSide) { const c = strength * Math.max(0, 1 - (d / Math.max(half * 1.5, px)) ** 2); if (c > cord[o]) cord[o] = c; }
+        if (field === toSide) { const broad = Math.max(half * 1.5, px * 1.9), c = strength * Math.min(1, half * 2.2 / broad) * Math.max(0, 1 - (d / broad) ** 2) ** 2; if (c > cord[o]) cord[o] = c; }
       }
     }
   };
@@ -512,11 +512,19 @@ export function drawLeafForm(kind, individual, size = LEAF_PX) {
 
   // ---- how the blade stands and what it looks like ----
   const S = form.swell, height = new Float32Array(count);
+  // (rounded at the bottom over a texel: a sharp valley aslant to the grid comes out as a row of beads)
+  const bed = 1.8 * Math.max(px, py), into = (d) => Math.sqrt(d * d + bed * bed) - bed;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const o = j * n + i, x = X(i), y = Y(j);
     const slow = 1 + 0.35 * noise(x * 9 + 40, y * 9 + 7), toEdge = smooth(margin[o] / 0.05);
-    const a = 1 - Math.exp(-toSide[o] / S.sideOver), b = 1 - Math.exp(-toRung[o] / S.rungOver), c = smooth(net[o] / 0.45);
+    const a = 1 - Math.exp(-into(toSide[o]) / S.sideOver), b = 1 - Math.exp(-into(toRung[o]) / S.rungOver), c = smooth(net[o] / 0.45);
     height[o] = S.side * a * slow * mix(0.45, 1, toEdge) + S.rung * b * mix(0.7, 1.2, a) + S.net * c + 0.0026 * noise(x * 16, y * 16) - S.groove * cord[o];
+  }
+  // (and the whole of it read as a tent over its neighbours, so that a line aslant has one slope along it)
+  const eased = new Float32Array(count);
+  for (const [from, to, step, end] of [[height, eased, 1, (o) => o % n], [eased, height, n, (o) => Math.floor(o / n)]]) for (let o = 0; o < count; o++) {
+    const at = end(o);
+    to[o] = 0.5 * from[o] + 0.25 * (from[at ? o - step : o] + from[at < n - 1 ? o + step : o]);
   }
   const relief = new Uint8Array(count * 4), tint = new Uint8Array(count * 4), raw = { edge, vein, height, margin };
   const bites = [...holes, ...nibbles], burn = worn > 0.4 ? between(0.35, 0.75) * worn : 0, burnAt = rng() * 40, spots = Array.from({ length: Math.round(2 + worn * 11) }, () => ({ x: between(-0.36, 0.36), y: between(0.1, 0.92), r: between(0.003, 0.0095) }));

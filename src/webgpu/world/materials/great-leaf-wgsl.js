@@ -73,8 +73,8 @@ fn greatLeafOf(uv: vec2f, du: vec2f, dv: vec2f, own: vec3f, under: f32) -> Great
   let size = 0.14 * pow(reedLot(cell.x + 3.0, cell.y + lot), 2.4) * step(0.86 - 0.42 * c * c, reedLot(cell.x - 7.0, cell.y + 2.0 * lot)); let far_ = length(at * vec2f(1.0, 0.8)) + 0.05 * fleck; let blur = 0.03 + 13.0 * fine_;
   let ring = saturate((size * 1.6 - far_) / blur + 0.5) * step(0.004, size); let heart = saturate((size - far_) / blur + 0.5) * step(0.004, size);
   colour = mix(colour, glow * vec3f(1.55, 1.20, 0.34), 0.45 * ring); colour = mix(colour, glow * vec3f(0.62, 0.40, 0.24), 0.85 * heart);
-  // on old ones a grey film of moss and lichen along the rib, in crumbs
-  let turned = vec2f(0.8 * q.x - 0.6 * q.y, 0.6 * q.x + 0.8 * q.y); let crumbs = smoothstep(0.56, 0.74, 0.62 * reedNoise(turned * 210.0 + lot) + 0.38 * reedNoise(turned * 470.0) + 0.5 * (reedNoise(turned * 23.0 + 5.0 * lot) - 0.5) + 0.14 * c * (1.0 - x) - 0.06) * (1.0 - smoothstep(0.0015, 0.005, fine_)) * step(0.55, c);
+  // on old ones a grey film of moss and lichen along the rib, in crumbs, and close by a dust that has no edge
+  let turned = vec2f(0.8 * q.x - 0.6 * q.y, 0.6 * q.x + 0.8 * q.y); let dust = (reedNoise(turned * 1450.0) - 0.5) * (1.0 - smoothstep(0.0003, 0.0009, fine_)); let crumbs = smoothstep(0.52, 0.90, 0.52 * reedNoise(turned * 210.0 + lot) + 0.48 * reedNoise(turned * 610.0) + 0.42 * dust + 0.5 * (reedNoise(turned * 23.0 + 5.0 * lot) - 0.5) + 0.20 * c * (1.0 - x) - 0.06) * (1.0 + 0.9 * dust) * (1.0 - smoothstep(0.0015, 0.005, fine_)) * step(0.55, c);
   colour = mix(colour, glow * vec3f(1.22, 1.30, 0.86), 0.34 * crumbs * (1.0 - under));
   // the lower side is dull and pale, with a bloom on it
   colour = mix(colour, mix(colour, vec3f(0.92, 1.12, 0.60) * glow, 0.36) * 1.10, under * green);

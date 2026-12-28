@@ -97,6 +97,68 @@ fn bladeShade(n0: vec3f, v: vec3f, front: bool, tone: vec3f, glow: vec3f, b: Bla
 }
 `;
 
+// What a season does to a leaf: caterpillars, rust, and drops of rain that stay on it.
+// No two leaves of a kind have it alike and most have little of it, so it is worked
+// out from the leaf's own lot, over the maps that many leaves share. It is there for
+// an eye that is near: by `REACH` metres it has shrunk to nothing.
+const WEAR = { from: '3.0', reach: '6.5' };
+export const LEAF_WEAR_WGSL = /* wgsl */`
+struct LeafWear {
+  left: f32,         // blade lengths from what was eaten, below nothing where it was
+  dead: f32,         // tissue that is brown
+  pale: f32,         // and yellowing
+  slope: vec2f,      // of the drops that lie on it, across and along
+  drop: f32,
+}
+fn wearHash(p: vec2f, salt: f32) -> vec4f {
+  var q = fract(vec4f(p.xyxy + vec4f(0.0, 17.3, 41.7, 5.9) + salt * vec4f(31.7, 57.1, 13.3, 91.9)) * vec4f(0.1031, 0.1030, 0.0973, 0.1099));
+  q += dot(q, q.wzxy + 33.33);
+  return fract((q.xxyz + q.yzzw) * q.zywx);
+}
+fn wearNoise(p: vec2f, salt: f32) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(wearHash(i, salt).x, wearHash(i + vec2f(1.0, 0.0), salt).x, u.x), mix(wearHash(i + vec2f(0.0, 1.0), salt).x, wearHash(i + vec2f(1.0, 1.0), salt).x, u.x), u.y);
+}
+// uv: over the map of the blade, both ways in lengths of it
+fn leafWear(uv: vec2f, edge: f32, own: f32, away: f32, wet: f32) -> LeafWear {
+  var out = LeafWear(1.0, 0.0, 0.0, vec2f(0.0), 0.0);
+  let near = 1.0 - smoothstep(${WEAR.from}, ${WEAR.reach}, away);
+  if (near <= 0.0) { return out; }
+  let lots = wearHash(vec2f(own * 811.0, own * 293.0), 1.0);
+  // one in three has been eaten at, one in four has rust
+  let eaten = smoothstep(0.62, 1.0, lots.x) * near; let rust = smoothstep(0.7, 1.0, lots.y) * near;
+  let ragged = (wearNoise(uv * 34.0, own) - 0.5) * 0.030 + (wearNoise(uv * 90.0, own) - 0.5) * 0.008;
+  if (eaten > 0.0 || rust > 0.0) {
+    let p = uv * 5.5; let home = floor(p);
+    for (var k = 0; k < 9; k++) {
+      let cell = home + vec2f(f32(k % 3) - 1.0, f32(k / 3) - 1.0); let h = wearHash(cell, own); let g = wearHash(cell + 71.0, own);
+      let d = distance(p, cell + 0.15 + 0.7 * h.xy) / 5.5 + ragged;
+      if (h.z < 0.42 * eaten) { out.left = min(out.left, d - (0.010 + 0.046 * g.x * g.x) * near); }
+      if (h.w < 0.55 * rust) {
+        let r = (0.006 + 0.030 * g.y * g.y) * near;
+        out.dead = max(out.dead, 1.0 - smoothstep(r * 0.72, r, d)); out.pale = max(out.pale, 1.0 - smoothstep(r, r * 2.6 + 0.012, d));
+      }
+    }
+    // a bite out of the margin, and another beside it
+    let bite = (wearNoise(uv * 5.0 + 3.0, own + 0.37) - 0.60) * 0.42 * eaten;
+    if (bite > 0.0) { out.left = min(out.left, edge - bite + ragged * 0.5); }
+    // what was cut has dried along the cut
+    out.dead = max(out.dead, 1.0 - smoothstep(0.004, 0.012 + 0.010 * lots.z, out.left)); out.pale = max(out.pale, 0.8 - 0.8 * smoothstep(0.008, 0.034, out.left));
+  }
+  // drops: many small, a few that ran together
+  let drops = wet * near * (1.0 - smoothstep(1.4, 3.2, away));
+  if (drops > 0.02) {
+    for (var layer = 0; layer < 2; layer++) {
+      let many = select(14.0, 32.0, layer == 0); let q = uv * many + 7.0 * f32(layer); let i = floor(q); let h = wearHash(i, own + 0.61 + f32(layer));
+      if (h.z > select(0.4, 0.72, layer == 0) * drops) { continue; }
+      let r = mix(0.10, select(0.30, 0.34, layer == 0), h.w); let c = q - i - (0.36 + 0.28 * h.xy); let d = length(c * vec2f(1.0, 0.92)) / r;
+      if (d < 1.0 && edge > 0.2 * r / many) { out.slope = -c / r * (1.5 * d); out.drop = 1.0 - smoothstep(0.88, 1.0, d); }
+    }
+  }
+  return out;
+}
+`;
+
 // ---- The sprigs of a plant ----
 // Whether the leaves of a sprig are real, d metres from the eye. Each changes at
 // its own distance over the last fifth of the reach. The boughs in the shade
@@ -194,7 +256,7 @@ fn leafPose(position: vec3f, normal: vec3f, along: vec3f, hinge: vec4f, s: LeafS
   return LeafPose(s.base + (side * (s.hand * p.x) + s.axis * p.y + s.face * p.z) * s.len,
     across * normal.x + s.axis * normal.y + s.face * normal.z, across * along.x + s.axis * along.y + s.face * along.z);
 }
-${LEAF_BLADE_WGSL}
+${LEAF_BLADE_WGSL}${LEAF_WEAR_WGSL}
 var<private> skyShare: vec3f;    // of the light of the open sky, over pi
 var<private> skyOver: vec3f;     // what else comes from above, and from below
 var<private> skyUnder: vec3f;
@@ -259,12 +321,18 @@ fn leafSmooth(map: texture_2d_array<f32>, uv: vec2f, shape: i32) -> vec4f {
     + b.y * (a.x * textureSampleLevel(map, leafSampler, vec2f(lo.x, hi.y), shape, 0.0) + b.x * textureSampleLevel(map, leafSampler, hi, shape, 0.0));
 }/*end*/
 ${host}
+// What comes nearer to the eye than a hand gives way straight ahead of it. It looks the same from there, but
+// the near plane no longer cuts twigs and stalks open.
+fn beforeEye(place: vec4f) -> vec4f {
+  let far = length(place.xyz);
+  return select(place, vec4f(place.xyz * (0.2 / max(far, 1e-3) + 0.4444), place.w), far < 0.36);
+}
 fn leafCorner(position: vec3f, normal: vec4f, along: vec4f, uv: vec2f, hinge: vec4f, kind: vec4u, im0: vec4f, im1: vec4f, im2: vec4f, im3: vec4f) -> LeafVOut {
   let s = leafSprig(i32(im0.w));
   let pose = leafPose(position, normal.xyz, along.xyz, hinge, s);
   let stand = leafStand(pose.at, pose.normal, pose.along, s, im0, im1, im2, im3);
   var out: LeafVOut;
-  out.position = frame.projectionMatrix * stand.place;
+  out.position = frame.projectionMatrix * beforeEye(stand.place);
   if (stand.place.w == 0.0) { out.position = vec4f(0.0); }
   out.place = -stand.place.xyz;
   out.normal = stand.normal;
@@ -298,11 +366,18 @@ fn leafSeen(in: LeafVOut, blade: Blade, wooden: bool, pixel: vec2f) -> LeafSeen 
     // the twig, and the stalk that is half leaf
     b = Blade(vec2f(0.0), 0.0, 1.0, vec3f(1.0), 0.8);
     let bark = vec3f(1.05, 0.74, 0.5) * (0.45 * dot(in.tone.rgb, vec3f(0.2126, 0.7152, 0.0722)) + 0.045);
-    tone = select(bark, tone * vec3f(1.5, 1.12, 0.8), in.kind.x == 254u);
+    // (its bark: streaks along it, pale pores, and green on the side the rain comes to)
+    let t = normalize(in.along); let level_ = normalize(cross(t, in.own.xyz) + vec3f(1e-5)); let rise = cross(level_, t);
+    let turn = dot(g, level_) * 2.3 + dot(g, rise) * 1.1; let run = in.uv.y * 24.0; let near = 1.0 - smoothstep(1.2, 3.5, length(in.place));
+    let streak = wearNoise(vec2f(turn * 5.0, run * 0.55), 3.0 + in.own.w); let fleck = wearNoise(vec2f(turn * 9.0, run * 4.0), 11.0 + in.own.w); let spot = smoothstep(0.70, 0.80, wearNoise(vec2f(turn * 4.0, run * 6.0), 23.0));
+    let film = smoothstep(0.45, 0.75, 0.55 * dot(g, in.own.xyz) + 0.8 * fleck);
+    let worn = mix(bark * (0.52 + 0.62 * streak + 0.42 * fleck), bark * vec3f(1.75, 1.7, 1.55), 0.7 * spot);
+    tone = select(mix(bark, mix(worn, dot(bark, vec3f(0.33)) * vec3f(0.92, 1.12, 0.42), 0.55 * film), near), tone * vec3f(1.5, 1.12, 0.8), in.kind.x == 254u);
+    n = select(normalize(g + near * (0.55 * (streak - 0.5) * level_ + 0.6 * (fleck - 0.5) * t + 0.35 * spot * rise)), g, in.kind.x == 254u);
   } else {
     n = bladeNormal(g, normalize(in.along), b.slope);
   }
-  b.rough = mix(b.rough, 0.24, 0.65 * wet);
+  b.rough = min(b.rough, mix(b.rough, 0.24, 0.65 * wet));
   tone *= 1.0 - 0.28 * wet;
   let glow = bladeGlow(tone) * mix(1.25, 1.0, age);
   let look = front || wooden;
@@ -345,8 +420,16 @@ fn leafSeen(in: LeafVOut, blade: Blade, wooden: bool, pixel: vec2f) -> LeafSeen 
     tint = mix(tint, leafSmooth(leafTint, in.uv.xy, shape), coarse);
   }
   let wooden = in.kind.x > 200u;
-  let b = bladeTexel(relief, tint);
+  var b = bladeTexel(relief, tint);
   if (!wooden && b.edge < -0.1 * fwidth(b.edge)) { discard; }
+  if (!wooden) {
+    let wear = leafWear(in.uv.xy * vec2f(f32(in.kind.x / ${LEAF_SHAPES}u) / 32.0, 1.0), b.edge, in.own.w, length(in.place), U.uFilm.x);
+    if (wear.left < 0.0) { discard; }
+    b.tint = mix(b.tint, b.tint * vec3f(1.95, 1.28, 0.55), 0.75 * wear.pale * (1.0 - wear.dead));
+    b.tint = mix(b.tint, vec3f(1.5, 0.56, 0.42) * (0.35 + 0.5 * dot(b.tint, vec3f(0.33))), 0.92 * wear.dead);
+    b.through *= 1.0 - 0.55 * wear.dead; b.rough = mix(b.rough, 0.85, wear.dead);
+    if (wear.drop > 0.0) { b.slope = mix(b.slope, wear.slope, wear.drop); b.rough = mix(b.rough, 0.07, wear.drop); b.tint *= 1.0 - 0.18 * wear.drop; }
+  }
   let seen = leafSeen(in, b, wooden, fragCoordGL(in.position));
   // @lighting exportMaterial(seen.face, seen.rough, 0.0, seen.body);
   return vec4f(seen.light, 1.0);
