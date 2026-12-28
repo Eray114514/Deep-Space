@@ -1220,6 +1220,7 @@ export class SurfaceGameplay {
     rover = null,
     wrist = null,
   } = {}) {
+    this.fpBody.light.flightDeck = 0;
     if (rover) {
       this.fpBody.setLayer(WORLD_LAYER);
       this.fpBody.castShadow = true;
@@ -1365,6 +1366,7 @@ export class SurfaceGameplay {
       });
 
       if (inCockpitSeated) {
+        this.fpBody.light.flightDeck = 1;
         // Orbiting the hull is independent of where the pilot looks. Lead a
         // turn with the stick, then follow the smoothed body rate.
         const cockpit = shipView.isCockpit();
@@ -1404,6 +1406,7 @@ export class SurfaceGameplay {
         const seatZ = drivingZ + slide * SEAT_SLIDE;
         const seatYaw = Math.PI * turn;
         const seatBlend = 1 - rise;
+        this.fpBody.light.flightDeck = seatBlend;
 
         shipView.evalSeatMove(_seatCamP, _seatCamQ);
         _seatEuler.setFromQuaternion(_seatCamQ, 'YXZ');

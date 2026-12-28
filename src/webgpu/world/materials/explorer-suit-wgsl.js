@@ -9,6 +9,7 @@ import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './three-extra-chunks-wg
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, woodChartBindings, woodChartTextures, woodChartWGSL, woodCharts } from '../../../vegetation/understorey-light.js';
 import { KIND, PRINT, STUFF } from '../../../surface/explorer/suit-finish.js';
 import { DEVICE, deviceRest } from '../../../surface/explorer/rig.js';
+import { shipAmbient } from '../../../halcyon/ship/surfaces.js';
 
 const LAYOUT = [
   ['fog', 'f32'],
@@ -28,6 +29,8 @@ const LAYOUT = [
   ['tint', 'vec3f'],
   ['beam', 'vec4f'],   // the middle of that picture in the world, and how much light comes off it
   ['room', 'f32'],     // 1 under a roof that people built, where the environment is that of the room
+  ['flightDeck', 'f32'], ['uShipSunDirWorld', 'vec3f'], ['uShipSunColor', 'vec3f'],
+  ['uShipFwdWorld', 'vec3f'], ['uShipUpWorld', 'vec3f'], ['uShipWinSky', 'vec3f'], ['uBerthLight', 'vec3f'],
 ];
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 const f = (x) => (Number.isInteger(x) ? x + '.0' : String(x));
@@ -612,6 +615,22 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   // paint would take the whole of its blue.
   if (U.room < 0.5) { radiance = mix(radiance, vec3f(dot(radiance, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(1.03, 1.0, 0.96), 0.72); }
   let ray = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir, geometryNormal), frame.viewMatrix);
+  if (U.flightDeck > 0.0) {
+    // The flight deck has its own light layer. Use the same transmitted sun
+    // and sky as the consoles, shaded below the instrument coaming.
+    let open = U.flightDeck * mix(0.35, smoothstep(0.91, 1.48, p.y), onFoot);
+    let through = open * (1.0 - U.uBerthLight.x);
+    let sun = U.uShipSunDirWorld;
+    let aperture = smoothstep(-0.18, 0.22, max(0.95 * dot(sun, U.uShipFwdWorld), dot(sun, U.uShipUpWorld)));
+    let key = IncidentLight(U.uShipSunColor * (0.92 * through * aperture), (frame.viewMatrix * vec4f(sun, 0.0)).xyz, true);
+    RE_Direct(key, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+    let n = transformDirectionByInverseViewMatrix(geometryNormal, frame.viewMatrix);
+    let console = saturate(dot(n, U.uShipFwdWorld - U.uShipUpWorld * 0.38));
+    irradiance += U.uShipWinSky * (3.4 * through) + vec3f(0.16, 0.30, 0.38) * (open * console);
+    // A broad reflection of the windshield breaks up the dark visor.
+    let pane = smoothstep(0.22, 0.6, dot(ray, U.uShipFwdWorld)) * smoothstep(-0.23, 0.06, dot(ray, U.uShipUpWorld));
+    radiance += U.uShipWinSky * (through * pane);
+  }
   let bend = fwidth(ray);
   let mirrors = kind == ${KIND.visor}u && U.room < 0.5 && U.useEnvMap > 0.5 && lights.numHemisphereLights > 0u && lights.numDirectionalLights > 0u;
   if (mirrors) {
@@ -675,6 +694,10 @@ export const portExplorerSuit = worldMaterialPort(function (material) {
     uniforms: {
       fog: { get value() { return material.fog ? 1 : 0; } },
       useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
+      flightDeck: { get value() { return light.flightDeck ?? 0; } },
+      uShipSunDirWorld: shipAmbient.uShipSunDirWorld, uShipSunColor: shipAmbient.uShipSunColor,
+      uShipFwdWorld: shipAmbient.uShipFwdWorld, uShipUpWorld: shipAmbient.uShipUpWorld,
+      uShipWinSky: shipAmbient.uShipWinSky, uBerthLight: shipAmbient.uBerthLight,
       fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room, wet: light.wet, land: light.land, cloud: light.cloud,
       lit: light.lit, tint: light.tint, beam: light.beam,
       textiles: { get value() { return material.normalMap; } },
