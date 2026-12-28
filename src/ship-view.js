@@ -38,6 +38,12 @@ export const SEAT_PHASE = { slide: 0.24, turn: 0.56, rise: 0.80 };
 export const SEAT_SLIDE = 0.48;
 export const seatSlideAt = (phase) => smootherstep01(clamp(phase / SEAT_PHASE.slide, 0, 1));
 export const seatTurnAt = (phase) => smootherstep01(clamp((phase - SEAT_PHASE.slide) / (SEAT_PHASE.turn - SEAT_PHASE.slide), 0, 1));
+// A port approach flies itself but the pilot stays in the chair. Recall and
+// orbital standby run while walking or skydiving, with an empty flight deck.
+export function pilotAtControls(state, shipwalk) {
+  return !shipwalk && (state === 'space' || state === 'flyto' || state === 'warp'
+    || state === 'landing' || state === 'landed' || state === 'takeoff');
+}
 /** eye height while standing/walking, matched to WalkControls.eyeHeight (1.7 m) */
 export const SHIP_WALK_EYE_HEIGHT = PACE.eye;
 /** maximum cargo-ramp swing (rad); ground contact limits the rotation from the aft-belly closed pose */
@@ -1516,11 +1522,10 @@ export class ShipView {
         }
       }
     }
-    this.syncCanopyCoat();
   }
 
-  /** Fade the outer dark canopy coat smoothly as the camera crosses the glass. */
-  syncCanopyCoat() {
+  /** Use the final lens, including tracking shots and photo mode. */
+  syncCanopyCoat(outputHeight) {
     const coat = this.ship.mats?.glassCoat;
     if (!coat) return;
     _qi.copy(this.ship.group.quaternion).invert();
@@ -1545,7 +1550,12 @@ export class ShipView {
     const cx = Math.abs(_v.x), cy = _v.y - 2.8, cz = _v.z + 8.0;
     const range = Math.hypot(cx, cy, cz) || 1;
     const facing = Math.max(cx * 0.90 + cy * 0.40 - cz * 0.15, cy * 0.50 - cz * 0.87) / range;
-    this.canopyReveal = smoothstep(facing, 0.10, 0.30) * (1 - smoothstep(range, 150, 200));
+    // At the far end of this blend a helmet is one pixel wide. Finish before
+    // chooseHull retires the deck, even on approach with a long lens.
+    const focal = .5 * outputHeight * this.camera.projectionMatrix.elements[5];
+    const far = Math.max(135, .33 * focal);
+    const sight = Math.max(1 - fade, smoothstep(facing, .10, .25));
+    this.canopyReveal = sight * (1 - smoothstep(range, .70 * far, far));
   }
 
   /**
@@ -1570,16 +1580,12 @@ export class ShipView {
         g.position.copy(this.ship.parkedPosUniv).sub(nav.pos);
         g.quaternion.copy(this.ship.parkedQuat);
       }
-      this.syncCanopyCoat();
       return;
     }
 
     const ownsCamera = this.ownsCamera();
     const transitioning = this.viewBlend < 1;
-    if (!ownsCamera && !transitioning) {
-      this.syncCanopyCoat();
-      return;
-    }
+    if (!ownsCamera && !transitioning) return;
 
     if (ownsCamera) {
       if (this.shipwalk) {
@@ -1608,12 +1614,10 @@ export class ShipView {
       const e = smootherstep01(this.viewBlend);
       g.quaternion.slerpQuaternions(this.viewBlendFrom.q, _targetQ, e);
       g.position.lerpVectors(this.viewBlendFrom.p, _targetP, e);
-      this.syncCanopyCoat();
       return;
     }
     g.quaternion.copy(_targetQ);
     g.position.copy(_targetP);
-    this.syncCanopyCoat();
   }
 
   /** Both walking modes use BASE_FOV. */

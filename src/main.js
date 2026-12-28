@@ -3665,7 +3665,6 @@ function applyPhotoCamera(rawDt) {
   }
   ship.debugHidden = Boolean(entry?.shipHidden) || !photoMode.settings.showShip;
   ship.group.visible = !ship.debugHidden && !ship.orbitalStandby;
-  if (ship.group.visible) shipView.syncCanopyCoat();
 }
 
 function pauseGame({ overlay = true } = {}) {
@@ -9970,12 +9969,21 @@ function updateFrame(rafTs) {
     ship.group.updateMatrixWorld(true);
   }
   updateMotorPool(dt);
+  const outputHeight = window.innerHeight * (QUALITY_PROFILE.id === 'ultra' ? computeCeilingDpr() : renderDpr);
+  const externalView = !!explorerObserver || photoMode.active || !!tracking || !!shot;
+  const insideView = shipView.ownsCamera() || shipView.viewBlend < 1 || shipView.rampT > .01 || state === 'landing';
+  // Only a regular chase mount is already final here. Skip the skeleton
+  // when looking straight at the opaque spine. Observers still need the
+  // pose to place their lens, so defer their glass decision until then.
+  const chaseReady = state === 'space' && ship.foregroundOnly && !insideView && !externalView;
+  if (chaseReady) shipView.syncCanopyCoat(outputHeight);
   // Sync the player after ship.update & shipView.applyShipPose so
   // ship-local seated/shipwalk poses match the final hull transform & layer.
   surfaceGameplay.updateFirstPersonBody(dt, {
     departure,
     clouded: state === 'walk' && (explorerObserver || photoMode.active) ? cloudBeforeSun(walkCtl) : 0,
-    external: !!explorerObserver || photoMode.active,
+    external: externalView,
+    pilotOccluded: chaseReady && shipView.canopyReveal <= .001,
     radiance: sceneRadiance,
     skydiveCtl,
     state,
@@ -10026,8 +10034,8 @@ function updateFrame(rafTs) {
     }
   }
   starflowUniforms.uSky.value = universe.updateSky(camera, nav.pos, realDt, transitChannels.sky ?? 1);
-  const outputHeight = window.innerHeight * (QUALITY_PROFILE.id === 'ultra' ? computeCeilingDpr() : renderDpr);
   ship.chooseHull(camera, outputHeight);
+  if (!chaseReady) shipView.syncCanopyCoat(outputHeight);
   if (geometryPages.pages.size) geometryPages.update(camera, outputHeight);
   if (livePorts.length) {
     // The chase and cockpit lenses have different native fields of view.
@@ -10453,19 +10461,19 @@ function updateFrame(rafTs) {
   foregroundPass.clearDepth = !keepSceneDepth;
   updateLandingWash(paused ? 0 : dt, keepSceneDepth && foregroundPass.enabled);
   roverScene.front = keepSceneDepth && foregroundPass.enabled;
-  // The cabin is fully occluded by the hull in a settled chase view. Keeping
-  // its independent light layer alive there paid for every cabin material
-  // and fixture without contributing a pixel. Keep it for interior views and
-  // during hover ingress, when the canopy reveals the cabin before the HUD switches.
-  const insideView = shipView.isCockpit() || shipView.shipwalk || shipView.viewBlend < 1 || shipView.rampT > 0.01
-    || state === 'landing';
+  // Keep the seat and glazing together when a scripted camera takes over.
+  // A settled view from astern still skips the entire interior pass.
   const canopyReveal = shipView.canopyReveal ?? 0;
   const needsForegroundInterior = ship.foregroundOnly && (insideView || canopyReveal > 0.001);
   // The canopy shows the real flight deck whenever it is drawn behind it and
   // its baked stand-in otherwise (see GLASS_COAT).
   const canopyStandIn = ship.mats?.glassCoat?.userData.glassInterior;
   if (canopyStandIn) canopyStandIn.value = !ship.foregroundOnly || insideView ? 0 : 1 - canopyReveal;
-  ship.setCanopyBehindDrawn?.(!ship.foregroundOnly || needsForegroundInterior);
+  const deckDrawn = !ship.foregroundOnly || needsForegroundInterior;
+  ship.setCanopyBehindDrawn?.(deckDrawn);
+  if (surfaceGameplay.fpBodyMode === 'seated' && (!deckDrawn || !ship.group.visible || !ship.int?.group.visible)) {
+    explorer.root.visible = false;
+  }
   const foregroundLayers = needsForegroundInterior
     ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]
     : [SHIP_FOREGROUND_LAYER];

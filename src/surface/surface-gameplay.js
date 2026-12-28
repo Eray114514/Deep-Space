@@ -21,7 +21,7 @@ import { SurveyK9, ColonistRig } from './k9-and-body.js';
 import { FirstPersonBody } from './explorer/body.js';
 import { stepDistance } from '../locomotion.js';
 import { WORLD_LAYER, FOREGROUND_LAYER, SHIP_INTERIOR_LAYER } from '../render-layers.js';
-import { SEAT_PHASE, SEAT_SLIDE, SHIP_WALK_EYE_HEIGHT, seatSlideAt, seatTurnAt } from '../ship-view.js';
+import { SEAT_PHASE, SEAT_SLIDE, SHIP_WALK_EYE_HEIGHT, pilotAtControls, seatSlideAt, seatTurnAt } from '../ship-view.js';
 import { waterInteraction } from '../water-interaction.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
@@ -1201,6 +1201,7 @@ export class SurfaceGameplay {
   updateFirstPersonBody(dt, {
     departure = null,
     external = false,
+    pilotOccluded = false,
     radiance = null,
     skydiveCtl = null,
     state = 'space',
@@ -1330,9 +1331,7 @@ export class SurfaceGameplay {
 
     const onPad = state === 'hangar' && !!departure;
     const inShipWalk = onPad || (state === 'shipwalk' && Boolean(shipView?.shipwalk));
-    const inPilotState = state === 'space' || state === 'landed' || state === 'landing' || state === 'takeoff' || state === 'warp';
-    const pilotVisible = shipView && (shipView.isCockpit() || shipView.canopyReveal > .001 || external);
-    const inCockpitSeated = Boolean(pilotVisible && inPilotState && !shipView.shipwalk);
+    const inCockpitSeated = shipView && !pilotOccluded && pilotAtControls(state, shipView.shipwalk);
 
     if (ship?.group && shipView && (inShipWalk || inCockpitSeated)) {
       const dims = ship.def?.dims || {};
@@ -1366,15 +1365,21 @@ export class SurfaceGameplay {
       });
 
       if (inCockpitSeated) {
+        // Orbiting the hull is independent of where the pilot looks. Lead a
+        // turn with the stick, then follow the smoothed body rate.
+        const cockpit = shipView.isCockpit();
+        const time = this.fpBody.time;
+        const yaw = .12 * (ship.stickPose?.y || 0) - .24 * (shipView.angVel?.y || 0);
+        const pitch = -.15 * (ship.stickPose?.x || 0) + .12 * (shipView.angVel?.x || 0);
         this.fpBody.update(paused ? 0 : dt, {
           state: 'seated',
-          external: external || !shipView.isCockpit(),
-          lookYaw: shipView.freeYaw || 0,
+          external: external || !cockpit,
+          lookYaw: cockpit ? -shipView.freeYaw : yaw + .025 * Math.sin(time * .82),
           frameQuat: ship.group.quaternion,
           frameOrigin: ship.group.position,
           localPos: [0, flightDeckY, drivingZ],
           yaw: 0,
-          pitch: shipView.freePitch || 0,
+          pitch: cockpit ? shipView.freePitch : pitch - .045 + .017 * Math.sin(time * 1.45),
           seatPose: {
             pivot: [0, seatY, drivingZ],
             yaw: 0,

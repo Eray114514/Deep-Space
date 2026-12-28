@@ -43,6 +43,7 @@ const dispatch = (type, properties = {}, target = canvas) => {
 };
 const {
   ShipView,
+  pilotAtControls,
   applyOpticalZoomFov,
   cockpitPitchMin,
   FREE_LOOK_CONFIG,
@@ -57,6 +58,42 @@ const nav = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), quat: new THRE
 // must establish RMB ownership before SpaceControls consumes the event.
 const controls = new SpaceControls(canvas, nav);
 const view = new ShipView({ def: { rooms: [], blocks: [] } }, camera);
+// The control seat and the camera are independent. In particular a recall
+// also plays a landing animation, with the player still on foot.
+for (const state of ['space', 'flyto', 'warp', 'landing', 'landed', 'takeoff']) {
+  assert.ok(pilotAtControls(state, false), state + ' keeps the pilot');
+  assert.ok(!pilotAtControls(state, true), 'the aisle owns the one body during a seat transfer');
+}
+for (const state of ['walk', 'skydive', 'boarding', 'shipwalk', 'hangar']) {
+  assert.ok(!pilotAtControls(state, false), state + ' leaves the chair empty');
+}
+{
+  const lens = new THREE.PerspectiveCamera(52, 16 / 9);
+  const hull = new THREE.Group();
+  hull.position.set(13, -7, 54);
+  hull.rotation.set(.4, 1.7, -.83);
+  const observer = { camera: lens, ship: { group: hull, mats: { glassCoat: {} } },
+    def: { dims: { eyeY: 2.54, eyeZ: -7.42, bulkheadZ: -4.85 } } };
+  const reveal = (x, y, z) => {
+    lens.position.set(x, y, z).applyQuaternion(hull.quaternion).add(hull.position);
+    ShipView.prototype.syncCanopyCoat.call(observer, 1440);
+    return observer.canopyReveal;
+  };
+  assert.equal(reveal(0, 7.9, 41.6), 0, 'the spine blocks the settled chase camera');
+  for (const eye of [[0, 7, -40], [12, 4, -19], [-7, 3, -7], [5, 3, -7], [0, 7, -7]]) {
+    assert.equal(reveal(...eye), 1, 'clear view of the pilot from ' + eye);
+  }
+  let last = 1;
+  for (let z = -200; z > -620; z -= 2) {
+    const now = reveal(0, 3, z);
+    assert.ok(now <= last && last - now < .03, 'smooth retreat to the baked cabin');
+    last = now;
+  }
+  assert.equal(last, 0);
+  lens.fov = 12;
+  lens.updateProjectionMatrix();
+  assert.equal(reveal(0, 3, -620), 1, 'optical zoom resolves the flight deck again');
+}
 controls.canSteer = () => !view.rmbLookActive();
 controls.canMouseBoost = () => !view.rmbLookActive();
 controls.onWheel = (e) => view.consumeWheel(e);
