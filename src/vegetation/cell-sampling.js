@@ -80,19 +80,29 @@ function rainShare(p,centre,h,moisture) {
 }
 
 // What a place on a solved landform can carry: the rule the ground is painted
-// by (land-cover-wgsl.js), short of its smallest patches. `grow` is the share of
+// by (landCover in land-cover-wgsl.js), with the same patches. `grow` is the share of
 // it that holds soil and `stock` how thick that soil is stocked; the rest is
-// whose country it is. Each from 0 to 1.
-const country={grow:1,stock:1,dry:0,wet:0,high:0};
-function countryAt(p,dir,h) {
-  const g=p.groundAt(dir), moist=p.landMoisture(dir)-0.1*g.crease, tilt=Math.hypot(g.gx,g.gy,g.gz);
-  const high=h/p.snowLineAt(Math.abs(dir.y)), cold=ramp(0.74,1.04,high), bald=ramp(0.42,0.90,high-0.25*moist);
+// whose country it is. Each from 0 to 1. `lie` is how steep the ground really is there,
+// up over along: the solved land knows its hillsides and not the crags in them.
+const country={grow:1,stock:1,dry:0,wet:0,high:0}, laid={rock:0,broken:0,high:0,cold:0,rooted:0};
+// How much of a place is rock, by the slope and the ground that it has (landCover).
+function rockAt(p,dir,h,tilt,crease,bare,moist) {
+  const x=dir.x*p.R, y=dir.y*p.R, z=dir.z*p.R;
+  const a=p.fieldAt(x*0.00041+5.3,y*0.00041+5.3,z*0.00041+5.3), ka=a*1.6, b=p.fieldAt(y*0.0027+ka,z*0.0027+ka,x*0.0027+ka);
+  const kb=b*1.3, c=p.fieldAt(z*0.017+kb,x*0.017+kb,y*0.017+kb), kc=c*1.1, d=p.fieldAt(x*0.094+kc,y*0.094+kc,z*0.094+kc);
+  const broken=(b-0.5)*0.55+(c-0.5)*0.6+(d-0.5)*0.45;
+  const high=h/p.snowLineAt(Math.abs(dir.y)), cold=ramp(0.74,1.04,high+0.22*broken), bald=ramp(0.42,0.90,high+0.16*(a-0.5)-0.25*moist);
   const rooted=(1-bald)*ramp(-0.2,0.2,moist), hold=0.84-0.28*bald+0.22*rooted;
-  const rock=Math.max(ramp(hold,hold+0.36,tilt),ramp(0.44,0.78,g.rock*(0.44+0.70*bald-0.28*rooted)));
-  const scree=Math.max(ramp(0.40+0.28*rooted,0.62+0.36*rooted,tilt)*(0.35+0.65*Math.max(cold,ramp(0.1,0.5,g.rock)))*(1-0.35*rooted),cold*0.6);
+  laid.rock=Math.max(ramp(hold,hold+0.36,tilt+broken*(0.62-0.22*rooted)+0.08*crease),ramp(0.44,0.78,bare*(0.44+0.70*bald-0.28*rooted)+0.72*broken+0.16*crease));
+  laid.broken=broken; laid.high=high; laid.cold=cold; laid.rooted=rooted; return laid;
+}
+function countryAt(p,dir,h,lie) {
+  const g=p.groundAt(dir), moist=p.landMoisture(dir)-0.1*g.crease, tilt=Math.max(Math.hypot(g.gx,g.gy,g.gz),lie);
+  const x=dir.x*p.R, y=dir.y*p.R, z=dir.z*p.R, {rock,broken,high,cold,rooted}=rockAt(p,dir,h,tilt,g.crease,g.rock,moist);
+  const scree=Math.max(ramp(0.40+0.28*rooted,0.62+0.36*rooted,tilt+broken*(0.3+0.32*rooted))*(0.35+0.65*Math.max(cold,ramp(0.1,0.5,g.rock)))*(1-0.35*rooted),cold*0.6);
   const {bar,bank}=riverBank(g.river,g.rel);
   // hollows and rises a stone's throw across, and the sand behind a beach
-  const x=dir.x*p.R, y=dir.y*p.R, z=dir.z*p.R, sway=p.fieldAt(x*0.013+3.7,y*0.013+3.7,z*0.013+3.7)-0.5;
+  const sway=p.fieldAt(x*0.013+3.7,y*0.013+3.7,z*0.013+3.7)-0.5;
   const shore=Math.max(h-p.seaLevel,g.shore);
   const strand=shore<8 ? (1-ramp(1.8,6.0,shore+4*sway))*Math.max(ramp(30,190,g.river*(1+1.1*sway)),1-ramp(0,0.9,shore)) : 0;
   country.high=ramp(0.50,0.80,high);
@@ -167,7 +177,7 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
   if (cell.steep!==undefined) return scrubRoots(planet,cell,stride,shrubDensity ?? SCRUB_DENSITY);
   const exact=wood || shrub;
   const n=exact ? stride : GRASS_GRID+1;
-  const contact=new Float32Array(n*n), tops=planet.bare && !exact ? new Float32Array(n*n) : null;
+  const contact=new Float32Array(n*n), tops=(planet.bare || planet.landform) && !exact ? new Float32Array(n*n) : null, lies=tops && !planet.bare ? new Float32Array(2*n*n) : null;
   // Match the f32 rejection in vegetation-placement-wgsl before querying
   // terrain. Empty lanes still own their slot, but need no root height.
   const threshold=shrub && shrubDensity!=null ? Math.fround(cell.data[11]*Math.fround(shrubDensity)) : 1;
@@ -185,22 +195,28 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
     cellPoint(cell,s,t);
     const r=soilPoint.length();
     let h=planet.height(soilDirection.copy(soilPoint).multiplyScalar(1/r),planet.fullMaxFreq);
+    if (tops) tops[lane]=h;
     // nothing here grows out of water: its root goes under the bed
     // (a trunk stands clear of what a river floods, but close to the edge of a bank)
     const beside=planet.landform ? planet.groundAt(soilDirection) : null, bank=beside ? beside.river : 9, beach=planet.hasLiquid ? h-planet.seaLevel : 9;
+    if (lies) { lies[2*lane]=beside.crease; lies[2*lane+1]=beside.rock; }
     if (!wood) h-=4*(1-ramp(-0.2,0.7,bank)*ramp(0,0.5,beach));
     // (nor out of the bare rock of a cliff, or out of salt)
-    if (tops) tops[lane]=h;
     if (!wood && planet.bare) { const soil=planet.soilAt(soilDirection,planet.fullMaxFreq); h-=4*Math.max(ramp(0.27,0.36,soil.rock),ramp(0.05,0.3,soil.salt ?? 0)); }
     const swamp=wood && beside?.marsh>0.5;
     contact[lane]=wood ? (swamp ? beside.rel<-WADES[0] || beach<0.3 : beach<0.45 || (beside?.carr>0.5 ? beside.rel<0.15 : bank<0.5 || beside?.rel<0.8)) ? DROWNED : planet.R+h-r-(swamp ? rootedAt(beside.marsh,beside.rel) : 0.25) : shrub ? scrubFoot(planet.R+h-r,0.2) : planet.R+h-r;
   }
-  // What is too steep for sand is drawn as rock as well (bare-ground-wgsl.js)
+  // What is too steep for sand is drawn as rock as well (bare-ground-wgsl.js), and so is what is too
+  // steep for soil (landCover in land-cover-wgsl.js)
   if (tops) {
     const d=cell.data, across=Math.hypot(d[4],d[5],d[6])/GRASS_GRID, down=Math.hypot(d[8],d[9],d[10])/GRASS_GRID, last=GRASS_GRID;
+    const moist=lies ? planet.landMoisture(soilDirection.copy(cellPoint(cell,0.5,0.5)).normalize()) : 0;
     for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
-      const a=Math.max(0,i-1), b=Math.min(last,i+1), e=Math.max(0,j-1), f=Math.min(last,j+1);
-      contact[j*n+i]-=4*ramp(0.72,0.98,Math.hypot((tops[j*n+b]-tops[j*n+a])/((b-a)*across),(tops[f*n+i]-tops[e*n+i])/((f-e)*down)));
+      const lane=j*n+i, a=Math.max(0,i-1), b=Math.min(last,i+1), e=Math.max(0,j-1), f=Math.min(last,j+1);
+      const tilt=Math.hypot((tops[j*n+b]-tops[j*n+a])/((b-a)*across),(tops[f*n+i]-tops[e*n+i])/((f-e)*down));
+      if (!lies) { contact[lane]-=4*ramp(0.72,0.98,tilt); continue; }
+      const crease=lies[2*lane]; soilDirection.copy(cellPoint(cell,i/last,j/last)).normalize();
+      contact[lane]-=4*ramp(0.35,0.65,rockAt(planet,soilDirection,tops[lane],tilt,crease,lies[2*lane+1],moist-0.1*crease).rock);
     }
   }
   return contact;
@@ -439,8 +455,11 @@ export function describe(p,cell,field) {
     const key=(face*2097152+y+(j>>1))*2097152+x+(j&1), lands=field.lands??=new Map();
     let at=lands.get(key);
     if (!at) {
-      direction(face,x+(j&1),y+(j>>1),n,dir);
-      at={...countryAt(p,dir,cornerHeight(field,p,face,x+(j&1),y+(j>>1),n,soilPoint))};
+      const u=x+(j&1), v=y+(j>>1), beside=(i,k)=>cornerHeight(field,p,face,u+i,v+k,n,soilPoint), top=beside(0,0);
+      // (up one side of a rib and down the other is steep, though it leads nowhere)
+      const lie=Math.hypot(Math.abs(beside(1,0)-top)+Math.abs(top-beside(-1,0)),Math.abs(beside(0,1)-top)+Math.abs(top-beside(0,-1)))/(2*size);
+      direction(face,u,v,n,dir);
+      at={...countryAt(p,dir,top,lie)};
       lands.set(key,at);
     }
     for (const k in land) land[k]+=at[k]/4;
