@@ -763,7 +763,10 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     var tufts = 0.0; var bent = vec2f(0.0); let fine = i32(round(log2(1.0 / texel)));
     if (ground.weight > 0.0) { for (var i = 0; i < 4; i++) { let size = 2 - i + fine; let told = 1.0 - smoothstep(0.22, 0.75, footprint / (texel * exp2(f32(size)))); if (told > 0.02) { let g = grain(spot(ground, vec2i(size), vec2f(f32(i) * 3.7, f32(i) * 1.9)), key + 120 + i); tufts += (g.x - 0.5) * told * (0.52 - 0.05 * f32(i)); bent += g.yz * told * (0.30 - 0.03 * f32(i)); } } }
     let sward = mix(base, U.uSwardTint, 0.44) * SWARD * max(0.35, 1.0 + 0.34 * b + 0.42 * c + 0.16 * a + tufts * ground.weight); let shown = share * mix(0.30, 0.96, smoothstep(9.0, 46.0, viewDist));
-    localN = normalize(localN - (ground.du * bent.x + ground.dv * bent.y) * (shown * ground.weight));
+    // (under a low sun the tufts are lit from the side whichever way they lean, and none turns so far from it as to go black)
+    let star = starWay(vLocalPos); let sunHigh = max(dot(up, star), 0.0);
+    localN = normalize(localN - (ground.du * bent.x + ground.dv * bent.y) * (shown * ground.weight * mix(0.22, 1.0, smoothstep(0.06, 0.60, sunHigh))));
+    localN = normalize(localN + star * (max(0.55 * sunHigh - dot(localN, star), 0.0) * shown));
     grassy = shown; base = mix(base, sward, shown); roughness = mix(roughness, 0.94, shown); open *= 1.0 - 0.12 * shown;
     let woods = smoothstep(0.52, 0.95, grown + 0.9 * a + 0.5 * b) * smoothstep(1100.0, 3600.0, viewDist); base = mix(base, U.uCrownTint * 0.62, 0.26 * woods);
   }
