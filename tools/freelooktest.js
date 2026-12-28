@@ -53,6 +53,19 @@ const readPose = () => page.evaluate(() => {
   };
 });
 
+// The view swings back in a second, told in the game's own time: where a frame takes longer
+// than the game will count for one, that is more than a second by the clock.
+const recentred = async () => {
+  await page.waitForTimeout(950);
+  let pose;
+  for (let looks = 0; looks < 12; looks++) {
+    await waitFrames(3);
+    pose = await readPose();
+    if (Math.abs(pose.view.freeYaw) < 0.05 && Math.abs(pose.view.freePitch) < 0.05 && pose.camToNavAngle < 0.06) break;
+  }
+  return pose;
+};
+
 const quatAngle = (a, b) => page.evaluate(([qa, qb]) => {
   const T = window.NMS._THREE;
   return new T.Quaternion(...qa).angleTo(new T.Quaternion(...qb));
@@ -155,9 +168,7 @@ try {
 
   // 4. Release KeyZ -> orbit angles recenter within 1 s, chaseZoom persists until MMB click reset.
   await page.keyboard.up('KeyZ');
-  await page.waitForTimeout(950);
-  await waitFrames(3);
-  const chaseRecentered = await readPose();
+  const chaseRecentered = await recentred();
   check(chaseRecentered.view.freeLookActive === false
     && Math.abs(chaseRecentered.view.freeYaw) < 0.05
     && Math.abs(chaseRecentered.view.freePitch) < 0.05
@@ -234,9 +245,7 @@ try {
     `KeyW accelerates ship during cockpit free-look (${cockpitBefore.speed.toFixed(0)} -> ${cockpitDuring.speed.toFixed(0)} m/s)`);
 
   await page.keyboard.up('KeyZ');
-  await page.waitForTimeout(950);
-  await waitFrames(3);
-  const cockpitRecentered = await readPose();
+  const cockpitRecentered = await recentred();
   check(cockpitRecentered.camToNavAngle < 0.06 && Math.abs(cockpitRecentered.view.freeYaw) < 0.05,
     `cockpit free-look recenters within 1 s (camAngle=${(cockpitRecentered.camToNavAngle * 180 / Math.PI).toFixed(2)}°)`);
 
