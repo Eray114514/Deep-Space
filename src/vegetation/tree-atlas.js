@@ -404,9 +404,14 @@ function putPicture(atlas, [x0, y0], levels) {
 }
 
 // Atlases of planets that were left, for the way back: decoding their pictures
-// again takes the better part of a minute while a world is being built.
+// again takes the better part of a minute while a world is being built. Only the
+// graphics card still has their pixels: whoever clears away what a planet leaves
+// behind must let go of none that is marked `parked`.
 const parked = [];
-export function releaseTreeAtlas(atlas) { parked.push(atlas); }
+export function releaseTreeAtlas(atlas) {
+  if (atlas.userData.gone || atlas.userData.parked) return;
+  atlas.userData.parked = true; parked.push(atlas);
+}
 
 // An atlas for the leaf styles of a planet's trees, by slot; `weights` say how
 // much there is of each, and the commonest is asked for first. It can be used
@@ -424,7 +429,7 @@ export function createTreeAtlas(seed, styles, weights = []) {
   const kept = at >= 0 ? parked.splice(at, 1)[0] : null;
   // (one is kept beside the one in use)
   while (parked.length > 1) parked.shift().dispose();
-  if (kept) return kept;
+  if (kept) { kept.userData.parked = false; return kept; }
   const mipmaps = Array.from({ length: LEVELS }, (_, level) => {
     const width = ATLAS_SIZE >> level, height = ATLAS_TALL >> level;
     return { data: new Uint8Array(width * height * 4), width, height };
@@ -446,7 +451,7 @@ export function createTreeAtlas(seed, styles, weights = []) {
   detail.generateMipmaps = true;
   sendTexture(detail, { keep: true });
   let disposed = false;
-  atlas.addEventListener('dispose', () => { disposed = atlas.userData.gone = true; dropTexture(atlas); dropTexture(detail); detail.dispose(); });
+  atlas.addEventListener('dispose', () => { disposed = atlas.userData.gone = true; if (parked.includes(atlas)) parked.splice(parked.indexOf(atlas), 1); dropTexture(atlas); dropTexture(detail); detail.dispose(); });
   const n = ATLAS_SIZE / LEAF_BLOCK, m = ATLAS_TALL / LEAF_BLOCK, small = new Float32Array(n * m * 4);
   Object.assign(atlas.userData, { key, seed, leafDetail: detail, cellMean: [], waiting: [], small: { data: small, n, m } });
 

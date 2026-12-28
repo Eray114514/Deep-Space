@@ -10,7 +10,7 @@ import { treePick } from '../src/vegetation/tree-lanes.js';
 import { speciesByName } from '../src/vegetation/procgen/species.js';
 import { growPlant } from '../src/vegetation/procgen/tree-grower.js';
 import { MeshBuilder, meshWood } from '../src/vegetation/procgen/tree-mesh.js';
-import { LEAF_SLOTS, boughCells, createTreeAtlas, sprigCells } from '../src/vegetation/tree-atlas.js';
+import { LEAF_SLOTS, boughCells, createTreeAtlas, releaseTreeAtlas, sprigCells } from '../src/vegetation/tree-atlas.js';
 import { LEAVES, LEAF_BLOCK, LEAF_CELL, LEAF_INSET, LEAF_SPRIGS } from '../src/vegetation/leaf-catalog.js';
 import { treeCylinder } from '../src/vegetation/tree-lod.js';
 import { KINDS, SNAG_KIND } from '../src/vegetation/tree-country.js';
@@ -112,8 +112,17 @@ for (const name of ['oak', 'ash', 'birch', 'willow', 'veil', 'fig', 'kapok', 'pi
   }
   let disposed = false;
   detail.addEventListener('dispose', () => { disposed = true; });
+  // the leaves of a planet that was left wait for the way back, and one that has been let go of is never handed out
+  releaseTreeAtlas(atlas);
+  assert.ok(atlas.userData.parked, 'whoever clears a planet away can tell that its leaves are kept');
+  assert.equal(createTreeAtlas(17, styles), atlas);
+  assert.ok(!atlas.userData.parked);
+  releaseTreeAtlas(atlas); releaseTreeAtlas(atlas);
   atlas.dispose();
   assert.ok(disposed);
+  const fresh = createTreeAtlas(17, styles);
+  assert.notEqual(fresh, atlas, 'its pixels are gone: it has to be made again');
+  fresh.dispose();
 }
 
 // Overlapping branches share skylight only through gaps. Keep the top

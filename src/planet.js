@@ -1942,8 +1942,8 @@ export class Planet extends TerrainHeightField {
     this.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
-        if (o.material.map) o.material.map.dispose();
-        if (o.material.alphaMap) o.material.alphaMap.dispose();
+        // (the leaves of its trees are kept for the way back: vegetation/tree-atlas.js)
+        for (const map of [o.material.map, o.material.alphaMap]) if (map && !map.userData.parked) map.dispose();
         if (o.material.userData.weatherSystemTextureOwned) o.material.userData.weatherSystemTexture?.dispose();
         // The WebGPU local cloud shell is a process-wide material shared by all
         // planets. Disposing one cancelled preview must not invalidate the live
