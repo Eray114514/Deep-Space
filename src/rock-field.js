@@ -11,7 +11,7 @@
 // ordinary instanced meshes with the standard material, one mesh for each
 // rock at each level of detail. That works on both renderers.
 import * as THREE from 'three';
-import { loadSurfaceScan, prepareScans, scanManifest, withinLanding } from './surface-scan-library.js';
+import { holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest, withinLanding } from './surface-scan-library.js';
 import { releaseAfterUpload } from './release-pixels.js';
 import { localRock, exposures, buildPrototype, BlockStream, disposeRockMaterial } from './rock-prototype.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -225,6 +225,7 @@ function loadRock(lib, id) {
       webgpuPort('rock')?.(material, { mean: about.mean, ...finish(role, about.size) });
       const geometries = levels.map((mesh) => mesh.geometry);
       if (role !== 'wall' && role !== 'scatter' && !WOOD.has(role)) geometries.push(farForm(geometries.pop()));
+      holdScan(lib, id, [material.map, material.normalMap, material.roughnessMap, material, ...geometries]);
       // (before the page's own copy of it goes: moss-beds.js)
       const moss = mossPicture(material.map?.image);
       const scan = { about, material, dryColor: material.color.clone(), dryRoughness: material.roughness, geometries, moss: null };
@@ -307,6 +308,7 @@ export class RockField {
     const library = manifest(), current = () => token === this.token && this.planet === planet;
     withinLanding(library, 9000).then(lib => {
       if (!current()) return;
+      if (lib) this.retire = { lib, ids: [...rockIds(set), ...(set.wall || [])], at: performance.now() + RETIRE_AFTER };
       this.beginScans(lib ?? { rocks: {} }, loadRock, lib ? [] : this.startBlocks());
       // On a slow line that only stands in until the list does come.
       if (!lib) library.then(late => { if (late && current()) this.setPlanet(planet); });
@@ -428,6 +430,7 @@ export class RockField {
 
   clear() {
     this.setWetness(0);
+    this.retire = null;
     this.token++;
     this.stopWorker();
     this.blocks.close();
@@ -706,6 +709,7 @@ export class RockField {
     if (wanted !== this.planet) { if (wanted) this.setPlanet(wanted); else this.clear(); }
     if (!this.planet || !this.ready) return;
     const start = performance.now();
+    if (this.retire && start > this.retire.at) { retireScans(this.retire.lib, this.retire.ids); this.retire = null; }
     // Even a warm cache can deliver an entire catalogue in one microtask.
     // Publish one model (all its LODs) per update while cells stream.
     if (this.decoded.length) this.publishRock(this.decoded.shift());

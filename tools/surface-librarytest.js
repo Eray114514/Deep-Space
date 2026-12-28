@@ -5,7 +5,7 @@ import { Planet } from '../src/planet.js';
 import { RockField } from '../src/rock-field.js';
 import { topAt } from '../src/rock-surface.js';
 import { PlantField } from '../src/plant-field.js';
-import { withinLanding } from '../src/surface-scan-library.js';
+import { holdScan, retireScans, withinLanding } from '../src/surface-scan-library.js';
 import { plantSnapshot } from '../src/plant-placement.js';
 
 const { spec, tuning } = canonicalHomeBody();
@@ -33,6 +33,7 @@ for (let visit = 0; visit < 2; visit++) {
     for (const mesh of rock.geometries) {
       mesh.addEventListener('dispose', () => disposed++);
       assert.ok(mesh.getAttribute('normal').array.every(Number.isFinite));
+      if (mesh === rock.geometries.at(-1)) continue;   // (the farthest form has its shadow in it, and only a sphere)
       const span = mesh.boundingBox.getSize(new THREE.Vector3());
       assert.ok(span.distanceTo(new THREE.Vector3(...size)) < .00001);
     }
@@ -77,4 +78,19 @@ release(asset);
 await Promise.resolve();
 assert.equal(plants.incoming.length, 0);
 assert.equal(plants.meshes.length, 0);
-console.log('PASS offline rocky landing, contact grid, four LODs, return, late scans and out-of-order understory.');
+// What two landings in a row did not ask for leaves the graphics card; a world gone back to keeps its own.
+const lib = { loaded: new Map() }, gone = [];
+const fetchScan = (id) => { if (lib.loaded.has(id)) return; lib.loaded.set(id, Promise.resolve(id)); holdScan(lib, id, [{ dispose: () => gone.push(id) }, null]); };
+const land = (...ids) => { ids.forEach(fetchScan); retireScans(lib, ids); };
+land('home', 'both'); land('desert', 'both'); land('desert', 'both');
+assert.deepEqual(gone, []);
+land('home', 'both');
+assert.deepEqual(gone, []);
+land('ice');
+assert.deepEqual(gone, ['desert']);
+land('lava');
+assert.deepEqual(gone.sort(), ['both', 'desert', 'home']);
+assert.deepEqual([...lib.loaded.keys()], ['ice', 'lava']);
+land('home');
+assert.ok(lib.loaded.has('home') && !lib.loaded.has('ice'));
+console.log('PASS offline rocky landing, contact grid, four LODs, return, late scans and out-of-order understory, scans let go after two landings.');

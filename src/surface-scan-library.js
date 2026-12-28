@@ -78,3 +78,32 @@ export async function loadSurfaceScan(loader, url, request = globalThis.fetch) {
     else decoding--;
   }
 }
+
+// Every model a landing has used stays on the graphics card, for the next world
+// that wants it. A tour of many worlds would gather the whole catalogue there,
+// so what neither this landing nor the one before it asked for goes again.
+const LANDINGS = 2;
+// How long after a landing, in milliseconds: by then nothing in flight draws the last world.
+export const RETIRE_AFTER = 5000;
+
+// `parts` are what the graphics card holds of a model: textures, geometries, a material.
+export function holdScan(lib, id, parts) {
+  (lib.held ??= new Map()).set(id, parts.filter(Boolean));
+}
+
+// Call it once what the last world drew has been cleared away. Whoever wants one
+// of these models again gets it through the same cache, as on a first visit.
+export function retireScans(lib, ids) {
+  if (!lib.held) return 0;
+  const now = new Set(ids), [last] = lib.landings ??= [];
+  if (!last || last.size !== now.size || ids.some((id) => !last.has(id))) lib.landings = [now, ...lib.landings].slice(0, LANDINGS);
+  let gone = 0;
+  for (const [id, parts] of lib.held) {
+    if (lib.landings.some((set) => set.has(id))) continue;
+    lib.held.delete(id);
+    lib.loaded.delete(id);
+    for (const part of parts) part.dispose();
+    gone++;
+  }
+  return gone;
+}

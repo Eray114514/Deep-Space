@@ -33,7 +33,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { roundStalks, standHearts } from './vegetation/flower-hearts.js';
 import { PLANTS_GROWN, PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
-import { loadSurfaceScan, prepareScans, scanManifest, withinLanding } from './surface-scan-library.js';
+import { holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest, withinLanding } from './surface-scan-library.js';
 import { releaseAfterUpload } from './release-pixels.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { applyWindSway } from './shaders.js';
@@ -159,6 +159,7 @@ function loadPlant({ plants }, id) {
       const about = gltf.scene.userData;
       // (what hangs below its foot was grown over the ground; its foot goes on the bark)
       variants.forEach((levels, v) => { const drop = about.variants?.[v]?.drop; if (drop) for (const geometry of levels) geometry.translate(0, -drop, 0); });
+      holdScan(lib, id, [leaf, far, ...variants.flat()]);
       return { id, about, variants: variants.filter(Boolean), leaf, far };
     }).catch(() => {
       lib.loaded.delete(id);
@@ -245,7 +246,9 @@ export class PlantField {
     const token = ++this.token;
     const drawn = drawnPlants(set);
     manifest().then(lib => {
-      if (lib && token === this.token) this.beginPlants(lib, loadPlant, drawn, set);
+      if (!lib || token !== this.token) return;
+      this.retire = { libs: new Set(Object.values(lib.plants).map((row) => row.lib)), ids: drawn.map((spec) => spec.id), at: performance.now() + RETIRE_AFTER };
+      this.beginPlants(lib, loadPlant, drawn, set);
     });
   }
 
@@ -405,6 +408,7 @@ export class PlantField {
     this.beyond?.meshes[0]?.material.dispose(); this.beyond?.dispose(); this.beyond = this.cards = null;
     this.stopWorker();
     this.wanted.clear();
+    this.retire = null;
     this.seenAt = 0;
     this.velocity.set(0, 0, 0);
     this.late = 0;
@@ -508,6 +512,7 @@ export class PlantField {
     if (wanted !== this.planet) { if (wanted) this.setPlanet(wanted); else this.clear(); }
     if (!this.planet || !this.ready) return;
     const p = this.planet, start = performance.now();
+    if (this.retire && start > this.retire.at) { for (const lib of this.retire.libs) retireScans(lib, this.retire.ids); this.retire = null; }
     if (this.incoming.length) this.publishPlant(this.incoming.shift());
     // the grass has its colour once the world's flora is made
     if (this.toned !== (p.flora?.grassTint ?? false)) this.tone(p.flora?.grassTint ?? false);
