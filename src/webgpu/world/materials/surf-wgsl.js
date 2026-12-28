@@ -46,16 +46,19 @@ fn surfLift(s: Strand, depth: f32, rel: vec3f, wide: vec2f) -> f32 {
   let run = surfRun(high, wide, surfNoise(rel, 61.0, vec2f(0.0), 1.0).x);
   return s.beach * (stands + run.x * (1.0 - smoothstep(0.05, 0.5 * high + 0.1, depth))) + s.cliff * 0.42 * high * sin(6.2832 * surfPhase(0.0, wide)) * exp(-s.off * 0.11);
 }
+var<private> gSurfCover: f32 = 0.0;  // how much of a place is white, before the net of it is drawn
 // How white it is: depth of the bed under still water, water how much stands over it now, px metres to a pixel, lace the net
 fn surfFoam(s: Strand, depth: f32, water: f32, rel: vec3f, wide: vec2f, px: f32, lace: vec2f) -> f32 {
-  let high = surfHigh(s); let fine = surfNoise(rel, 151.0, vec2f(0.3, 0.9), clamp(log2(px * 40.0), 0.0, 7.0)); let phase = surfPhase(depth, wide + vec2f(0.05 * (fine.x - 0.5), 0.0)); let f = fract(phase); let wave = floor(phase);
+  let high = surfHigh(s); let fine = surfNoise(rel, 151.0, vec2f(0.3, 0.9), clamp(log2(px * 40.0), 2.0, 7.0)); let phase = surfPhase(depth, wide + vec2f(0.05 * (fine.x - 0.5), 0.0)); let f = fract(phase); let wave = floor(phase);
   let long_ = max(0.627 * sqrt(max(depth, 0.02)) / max(s.fall, 0.006), 0.8); let blur = smoothstep(0.12, 0.6, px / long_);
   let part = surfPart(wave, rel); let breaks = (1.0 - smoothstep(1.2 * high, 2.3 * high, depth)) * smoothstep(0.02, 0.10, depth);
   // the roller, as thick as it is high; what it has left; the lip of the sheet on the sand, and the web on that
   let thick = clamp((0.5 + 2.6 * high) * (0.5 + fine.y) / long_, 0.03, 0.5); let roll = 1.0 - smoothstep(0.55 * thick, thick, f); let trail = (0.30 + 0.38 * fine.y) * exp(-2.6 * f);
+  // (its front tumbles over itself: a yard of it is torn, not cut)
+  let front = smoothstep(0.0, clamp((0.25 + 0.8 * fine.x) / long_, 0.004, 0.25), f);
   let run = surfRun(high, wide, 0.5); let out_ = water / max(s.fall, 0.012);
   let lip = (1.0 - smoothstep(0.10, 0.22 + 0.5 * fine.x + px, out_)) * (0.25 + 0.75 * run.y); let sheet = (1.0 - smoothstep(0.03, 0.09 + 0.25 * high, water)) * (0.18 + 0.30 * run.y);
-  var cover = s.beach * max(breaks * mix(max(roll * (0.35 + 0.65 * part), trail * part), 0.34 * part, blur), max(lip * 0.95, sheet));
+  var cover = s.beach * max(breaks * mix(max(roll * (0.35 + 0.65 * part), trail * part) * front, 0.34 * part, blur), max(lip * 0.95, sheet));
   // Thrown back from rock it is white where the waves come at it, and drifts off in tongues
   if (s.cliff > 0.0) {
     let tongue = surfNoise(rel, 13.0, vec2f(0.51, 0.23), clamp(log2(px * 3.4), 0.0, 5.0)); let bite = surfNoise(rel, 47.0, vec2f(0.77, 0.08), clamp(log2(px * 12.0), 0.0, 6.0));
@@ -65,7 +68,7 @@ fn surfFoam(s: Strand, depth: f32, water: f32, rel: vec3f, wide: vec2f, px: f32,
     let white_ = force * (0.96 * exp(-far_ / max(reach, 0.4)) + 0.30 * smoothstep(0.40, 0.75, bite.y) * exp(-far_ / (3.5 * max(reach, 0.4)))) + 0.70 * smoothstep(0.30, 0.62, tongue.y) * exp(-far_ / (0.5 + 0.35 * high));
     cover = max(cover, s.cliff * min(1.0, 2.0 * reach / max(px, 0.01)) * white_);
   }
-  cover = clamp(cover, 0.0, 0.98);
+  cover = clamp(cover, 0.0, 0.98); gSurfCover = cover;
   let net = mix(0.68 * lace.x + 0.32 * lace.y, lace.y, smoothstep(0.10, 0.5, px)); let edge = 0.07 + 0.5 * px;
   // (thick foam is lumpy: it stands in its own shade)
   let lumps = 0.66 + 0.34 * smoothstep(0.1, 0.9, 0.6 * lace.x + 0.4 * fine.y);

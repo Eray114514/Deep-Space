@@ -68,7 +68,7 @@ export class WheelDust {
     if (dt > 0 && chassis && !chassis.asleep) chassis.wheels.forEach((w, i) => {
       if (!w.contact) return;
       const going = Math.abs(w.omega * .62), spin = Math.abs(w.omega * .62 - w.speed), wet = patch.water(w.point.x, w.point.z) - w.point.y;
-      const raise = wet > .03 ? 1.2 * smoothstep(going, 1, 7) * (1 - smoothstep(wet, .5, .9)) : much * (smoothstep(going, 2.5, 14) * (w.axle === 2 ? 1 : .55) + 1.1 * w.slip * smoothstep(going, .6, 4) + .8 * smoothstep(spin, 1, 5));
+      const raise = wet > .03 ? .35 * smoothstep(going, 1, 7) * (1 - smoothstep(wet, .5, .9)) : much * (smoothstep(going, 2.5, 14) * (w.axle === 2 ? 1 : .55) + 1.1 * w.slip * smoothstep(going, .6, 4) + .8 * smoothstep(spin, 1, 5));
       this.due[i] += dt * raise * (wet > .03 ? 26 : 13);
       while (this.due[i] >= 1) {
         this.due[i]--;

@@ -22,6 +22,7 @@ const LAYOUT = [
   ['sun', 'f32'],
   ['cloud', 'f32'],    // how much of the sun is behind one
   ['land', 'vec3f'],   // the colour of the ground about, or nothing where it is not known
+  ['wet', 'vec4f'],    // how far up it has stood in water, how dark that has left it and how it shines, and how wet the hands are
   ['room', 'f32'],     // 1 under a roof that people built, where the environment is that of the room
 ];
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -403,6 +404,15 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     metal = 1.0;
   }
 
+  // Cloth drinks the water and is dark for long; what is hard sheds it, in beads and runs
+  if (U.wet.y + U.wet.z > 0.0) {
+    let to = U.wet.x + 0.09 * (broad - 0.5) + 0.05 * (patch0 - 0.5);
+    let soaked = mix(U.wet.w, 1.0 - smoothstep(to - 0.05, to + 0.04, p.y), onFoot); let drinks = saturate(make.y);
+    let runs = smoothstep(0.42, 0.66, grainAt(vec3f(p.x * 95.0, p.y * 11.0, p.z * 95.0)) * 0.6 + 0.4 * fine) * (1.0 - drinks);
+    albedo *= 1.0 - soaked * U.wet.y * mix(0.10, 0.46, drinks);
+    let shine = soaked * U.wet.z; rough = mix(rough, min(rough, mix(mix(0.26, 0.10, runs), 0.40, drinks)), shine * mix(0.55 + 0.45 * runs, 0.85, drinks));
+  }
+
   let metalnessFactor = saturate(metal);
   // Out of doors the eye is opened for leaves and wet earth, which give back a
   // twentieth of the light: paint measured in a studio would burn out beside them.
@@ -541,7 +551,7 @@ export const portExplorerSuit = worldMaterialPort(function (material) {
     uniforms: {
       fog: { get value() { return material.fog ? 1 : 0; } },
       useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
-      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room, land: light.land, cloud: light.cloud,
+      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room, wet: light.wet, land: light.land, cloud: light.cloud,
       textiles: { get value() { return material.normalMap; } },
       page: { value: page },
       envMap: { get value() { return pmrem(); } },

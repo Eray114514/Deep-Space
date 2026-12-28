@@ -1,7 +1,7 @@
 // Puts the sounds of the machine and of its hoist where they are, for whoever listens.
 import * as THREE from 'three';
 const { clamp, smoothstep } = THREE.MathUtils;
-const LOOPS = ['rover_motor', 'rover_whine', 'rover_roll', 'rover_gravel', 'rover_winch'];
+const LOOPS = ['rover_motor', 'rover_whine', 'rover_roll', 'rover_gravel', 'rover_wash', 'rover_winch'];
 const ALL = [...LOOPS, 'rover_thump', 'rover_creak', 'rover_door', 'rover_shut', 'rover_hook'];
 
 export class RoverSound {
@@ -41,7 +41,11 @@ export class RoverSound {
     const gravel = this.audio.sfx?.samples?.variant('rover_gravel', 0) ? hard : 0;
     this.#loop('rover_motor', n * .30 * this.effort * (1 - .8 * gravel), .55 + spin * .062 + drive * .10);
     this.#loop('rover_whine', n * .035 * this.effort * (1 - .7 * gravel) * smoothstep(spin, 1, 9), .45 + spin * .058);
-    const rolls = on * smoothstep(spin, .3, 9);
+    // (under water the lugs are not heard: what they and the hull push aside is)
+    const { wading = 0 } = chassis, v = Math.abs(chassis.speed), under = smoothstep(wading, .12, .6), rolls = on * smoothstep(spin, .3, 9) * (1 - .8 * under);
+    this.#loop('rover_wash', n * smoothstep(wading, .04, .45) * (.10 * smoothstep(spin, .4, 5) + .62 * smoothstep(v, .4, 8)) * awake, .78 + Math.min(.42, v * .035));
+    if (wading > .14 && (this.waded ?? 0) < .04 && v > 2.5) this.audio.sfx?.samples?.play?.('splash', n * .55 * smoothstep(v, 2.5, 11));
+    if (wading > .14 || wading < .04) this.waded = wading;
     this.#loop('rover_roll', n * (.42 - .39 * gravel) * rolls, .72 + Math.min(.5, spin * .022));
     this.#loop('rover_gravel', n * ((.22 + .48 * gravel) * rolls + .5 * slip * on * smoothstep(spin, .2, 3)) * hard, .8 + Math.min(.45, spin * .02));
     this.#loop('rover_winch', winch * .30 * n, .9 + .25 * winch);

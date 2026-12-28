@@ -40,11 +40,11 @@ class Pad {
 export class MotorPool {
   /**
    * scene; front: the layer drawn over the clouds and their shade; walk: WalkControls; audio; rocks: RockField; flora: the far flora; struck: what became of felled trees;
-   * grass: SurfaceInteraction; water: WaterInteraction; ship: () => { planet, local, turn } | null, where it is parked;
+   * grass: SurfaceInteraction; ship: () => { planet, local, turn } | null, where it is parked;
    * cut(): the picture has jumped.
    */
-  constructor({ scene, front = 0, walk, audio, rocks, flora, struck, grass, water, tracks, ship, cut }) {
-    Object.assign(this, { scene, front, walk, audio, rocks, flora, struck, grass, water, tracks, parkedShip: ship, cut });
+  constructor({ scene, front = 0, walk, audio, rocks, flora, struck, grass, tracks, ship, cut }) {
+    Object.assign(this, { scene, front, walk, audio, rocks, flora, struck, grass, tracks, parkedShip: ship, cut });
     this.where = 'orbit';                       // orbit | slung | ground
     this.errand = null;                         // null | 'come': it drives itself
     this.flight = null;                         // what the hoist is doing
@@ -453,12 +453,6 @@ export class MotorPool {
       patch.toLocal(_a.set(0, 0, -Math.sign(chassis.speed || 1) * 1.6).applyQuaternion(chassis.quaternion).add(chassis.position), _b);
       _b.normalize().multiplyScalar(patch.planet.surfaceRadius(_c.copy(_b).normalize()));
       this.grass?.inject(_b, 2.6, 1, 1.0);
-      this.water?.setPlanet(patch.planet.seed);
-      if (chassis.wading > .12 && this.water) {
-        const deep = smoothstep(chassis.wading, .1, .6);
-        _b.normalize().multiplyScalar(patch.planet.seaRadius ?? _b.length());
-        this.water.inject(_b, { strength: .35 + deep * Math.min(1.1, v * .22), speed: 4.6 + v, foam: Math.min(1, .15 + v * .16) * deep, kind: 'impact' });
-      }
     }
     this.#print(chassis);
     // what stood in the way: down, or shaken

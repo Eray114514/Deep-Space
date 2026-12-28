@@ -39,7 +39,9 @@ const _toward = new THREE.Vector3(), _up = new THREE.Vector3(), _x = new THREE.V
 export class SeaRings {
   constructor(planet, material, patch) {
     this.planet = planet; this.patch = patch;
-    this.state = material.userData.seaRing = { reach: 0, bend: 1.7, toward: new THREE.Vector3(), shore: 0 };
+    this.state = material.userData.seaRing = { reach: 0, bend: 1.7, toward: new THREE.Vector3(), shore: 0,
+      // how deep the sea is where it was last asked, and by how much more with every metre on
+      deep: 30, at: new THREE.Vector3(), fall: new THREE.Vector3() };
     this.mesh = new THREE.Mesh(geometry(), material);
     this.mesh.name = `sea-rings:${planet.name}`;
     this.mesh.visible = false; this.mesh.frustumCulled = false;
@@ -61,10 +63,12 @@ export class SeaRings {
     this.look = 0.5;
     _up.copy(eye).normalize(); _x.crossVectors(Math.abs(_up.y) < 0.9 ? _y.set(0, 1, 0) : _y.set(1, 0, 0), _up).normalize(); _y.crossVectors(_up, _x);
     const r = this.planet.seaRadius, sea = this.planet.seaLevel;
-    const bed = (x, y) => Math.min(12, Math.max(-60, this.planet.height(_at.copy(_up).multiplyScalar(r).addScaledVector(_x, x).addScaledVector(_y, y).normalize(), this.planet.fullMaxFreq) - sea));
-    const a = bed(140, 0) - bed(-140, 0), b = bed(0, 140) - bed(0, -140), l = Math.hypot(a, b);
+    const bed = (x, y) => this.planet.height(_at.copy(_up).multiplyScalar(r).addScaledVector(_x, x).addScaledVector(_y, y).normalize(), this.planet.fullMaxFreq) - sea;
+    const here = bed(0, 0), east = bed(140, 0), west = bed(-140, 0), north = bed(0, 140), south = bed(0, -140), held = (h) => Math.min(12, Math.max(-60, h));
+    state.deep = -here; state.at.copy(_up).multiplyScalar(r); state.fall.copy(_x).multiplyScalar((west - east) / 280).addScaledVector(_y, (south - north) / 280);
+    const a = held(east) - held(west), b = held(north) - held(south), l = Math.hypot(a, b);
     _toward.copy(_x).multiplyScalar(a).addScaledVector(_y, b);
-    const near = l > 0.5 ? Math.min(1, l / 6) * Math.min(1, Math.max(0, 1 - (-bed(0, 0) - 14) / 40)) : 0;
+    const near = l > 0.5 ? Math.min(1, l / 6) * Math.min(1, Math.max(0, 1 - (-held(here) - 14) / 40)) : 0;
     if (l > 0.5) state.toward.copy(_toward.multiplyScalar(1 / l));
     state.shore = 0.85 * near;
   }

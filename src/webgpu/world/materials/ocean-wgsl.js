@@ -19,6 +19,9 @@ import { rainFilmWGSL } from './rain-film-wgsl.js';
 import { worldMaterialPort } from '../../registry.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
+import { RIPPLE_WRAP } from '../water-ripples.js';
+import { fitBehind, waterBehind, WATER_BEHIND_WGSL } from '../water-behind.js';
+import { STIR_LAYOUT, FROTH_WGSL, stirTexture, stirWGSL, stirUniforms, fitStir, lightSea } from './ripples-wgsl.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 import { clearSkyWGSL, hazeOver, skyDust } from './clear-sky-wgsl.js';
 import { GROUND_LOOKUP } from '../ground-pages-wgsl.js';
@@ -48,7 +51,7 @@ const OCEAN_LAYOUT = [
   // What is under the eye, from the anchor, and how far down; how far the rings of
   // near water reach (sea-rings.js), their inner width, whether there is such a
   // sea at all and whether the eye is over it.
-  ['uSeaFoot', 'vec4f'], ['uSeaRing', 'vec4f'], ['uOceanAnchor', 'vec3f'],
+  ['uSeaBed', 'vec4f'], ['uSeaFoot', 'vec4f'], ['uSeaRing', 'vec4f'], ['uOceanAnchor', 'vec3f'],
   ...cloudShadeLayout,
   ['uWaveS', 'f32'], ['uFoamK', 'f32'],
   ['uDeepC', 'vec3f'], ['uShelfC', 'vec3f'],
@@ -71,7 +74,7 @@ const OCEAN_LAYOUT = [
   ['uTidalSide', 'vec3f'], ['uTidalUp', 'vec3f'],
   ['uTidalOffset', 'vec3f'], ['uTidalShape', 'vec4f'],
   ['uTidalDepthRatio', 'f32'],
-  ...SURFACE_LAYOUT,
+  ['uBehind', 'f32'], ...STIR_LAYOUT, ...SURFACE_LAYOUT,
 ];
 
 const textures = [
@@ -90,6 +93,8 @@ const textures = [
   { binding: 20, uniform: 'uGroundTable', sampleType: 'uint' },
   { binding: 21, uniform: 'uSeaMoves', kind: '2d-array', sampler: { binding: 22 } },
   { binding: 23, uniform: 'uSeaSlopes', kind: '2d-array', sampler: { binding: 24 } },
+  stirTexture(25),
+  { binding: 27, uniform: 'uBehindDepth', sampleType: 'unfilterable-float' },
 ];
 const bindings = 'struct OceanUniforms {\n'
   + OCEAN_LAYOUT.map(([name, type]) => `  ${name}: ${type},`).join('\n')
@@ -97,6 +102,7 @@ const bindings = 'struct OceanUniforms {\n'
   + textures.map(({ binding, uniform, sampler, kind, sampleType }) => `@group(2) @binding(${binding}) var ${uniform}: texture_${(kind || '2d').replace('-', '_')}<${sampleType === 'uint' ? 'u32' : 'f32'}>;`
     + (sampler ? `\n@group(2) @binding(${sampler.binding}) var ${uniform}Sampler: sampler;` : '')).join('\n');
 
+const STIR = FROTH_WGSL + stirWGSL('uDetailTexSampler');
 const tidalEvent = /* wgsl */`
 fn tidalSmooth(x: f32, lo: f32, hi: f32) -> vec2f {
   let t = clamp((x - lo) / (hi - lo), 0.0, 1.0);
@@ -177,6 +183,23 @@ fn oceanWaveField(relativePosition: vec3f, footprint: f32) -> vec4f {
 }
 
 // The waves of the wind near by. Further off they are the baked bands of windSurface.
+// What stands in the sun throws its shade into all of the water behind it, and not onto its surface: how much of
+// the sun there is on the way down that is looked along. eye, sun, up: in the view.
+fn sunDown(at: vec3f, px: vec3f, py: vec3f, eye: vec3f, sun: vec3f, up: vec3f, deep: f32, frag: vec2f) -> f32 {
+  let rise = max(dot(eye, up), 0.05); let low = max(dot(sun, up), 0.08);
+  let aside = (up * rise - eye) * (0.75 / sqrt(1.0 - 0.5625 * (1.0 - rise * rise))) + (sun - up * low) * (0.75 / sqrt(1.0 - 0.5625 * (1.0 - low * low)));
+  let back = mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz);
+  let drift = aside * back * (deep / 3.0);
+  // (what little water there is over a near bottom is as bright as that is, and the bottom is drawn where a straight look meets it)
+  let near = 1.0 - smoothstep(0.7, 3.0, deep); let bed = -eye * back * (deep / rise);
+  let layer = cascadeIndex(length(at)); let turn = interleavedGradientNoise(frag + lights.shadowTurn); var sum = 0.0;
+  for (var i = 0; i < 3; i++) {
+    let there = vec4f(at + mix(drift * (f32(i) + turn), bed, near), 1.0); var lit = cascadeSample(layer, there, 0.5, px, py, frag);
+    if (lights.contactLayer > 0u) { lit = min(lit, cascadeSample(lights.contactLayer, there, 0.5, px, py, frag)); }
+    sum += lit;
+  }
+  return sum / 3.0;
+}
 fn seaNear(distance: f32) -> f32 { return U.uSeaRing.z * (1.0 - smoothstep(520.0, 1500.0, distance)); }
 fn seaCalm(depth: f32, i: i32) -> f32 { return clamp(depth * 0.55 / max(U.uSeaCalm[i], 0.02), 0.0, 1.0); }
 fn seaPlane(p: vec3f) -> vec2f { return vec2f(dot(p, U.uSeaE.xyz), dot(p, U.uSeaN.xyz)); }
@@ -210,6 +233,7 @@ const SILTY_THICK = ${SILTY.thick}; const SILTY_DIMS = vec3f(${SILTY.dims}); con
 var<private> gWaterFoam: f32 = 0.0;
 var<private> gUnderDeck: f32 = 0.0;
 var<private> gWaterWakeFoam: f32 = 0.0;
+var<private> gFoamLit: f32 = 1.0;
 var<private> gWaterLangmuir: f32 = 0.0;
 // Mean-square slope the pixel cannot resolve: the width of every reflection.
 var<private> gWaterVariance: f32 = 0.02;
@@ -219,7 +243,7 @@ var<private> gWaterFootprint: f32 = 0.0;
 // The pixel on the water: how wide it is, and its long side.
 var<private> gWaterAcross: f32 = 0.0;
 var<private> gWaterAlong: vec3f = vec3f(0.0);
-var<private> gWaterClear: f32 = 0.0;
+var<private> gWaterBefore: f32 = 1.0; var<private> gWaterSunk: f32 = -1.0; var<private> gWaterClear: f32 = 0.0;
 var<private> gWaterEdge: f32 = 1.0;
 var<private> gWaterWind: vec2f = vec2f(0.0);
 var<private> gWaterWash: vec2f = vec2f(0.0);
@@ -261,6 +285,7 @@ fn oceanShore(relativePosition: vec3f, drift: vec2f) -> f32 {
 }
 
 ${SURF_WGSL}
+${WATER_BEHIND_WGSL}
 // The first texel stores the head and chord length, the third the unit
 // travel axis and 1 + travel time. Interpolate time along the swept hull,
 // then expand two rolling shoulders around a low-pressure trough. Overlap
@@ -283,6 +308,8 @@ fn oceanWash(point: vec3f, up: vec3f) -> OceanWash {
     let rd = textureLoad(uRippleTex, vec2i(i, 1), 0);
     let travel = textureLoad(uRippleTex, vec2i(i, 2), 0);
     if (travel.w < 0.5) {
+      // (whoever falls in moves the water itself where that is reckoned: water-stir.js)
+      if (U.uStirOn.x + U.uStirOn.y > 0.0) { continue; }
       let dist = max(length(delta), 0.05);
       let ring = dist - rd.x * rd.y;
       let envelope = exp(-abs(ring) * 0.24 - rd.x * 0.42) * rd.z;
@@ -581,7 +608,7 @@ fn surfaceWaterReflectedSky(localPos: vec3f, rDir: vec3f, variance: f32, inshore
       let blur = log2(1.0 + 2.8 * sqrt(variance) * t / pitch);
       let parcel = textureSampleLevel(uDeck,uDeckSampler,q / extent,blur);
       let w = trans * fade * smoothstep(0.29,0.63,parcel.r) * 0.86;
-      light += w * (0.3 + 0.95 * parcel.b + 0.42 * parcel.a);
+      light += w * (0.54 + 0.74 * parcel.b + 0.40 * parcel.a);
       trans -= w;
       trust += fade / 3.0;
     }
@@ -687,6 +714,7 @@ struct VOut {
   @location(2) vLocalPos: vec3f,
   @location(3) vOceanRelative: vec3f,
   @location(4) vWaveUp: vec3f,
+  @location(6) vDrift: vec2f, // how far the wind's waves carry the water here aside
   @location(5) vCrest: f32,   // how high the wind's waves stand here, in halves of their height
   @location(7) vSunDirView: vec3f,
   @location(8) vSecondarySunDirView: vec3f,
@@ -740,7 +768,9 @@ struct VOut {
     basePlace = (out.vOceanRelative - U.uOceanCameraToAnchor) * U.uOceanViewToLocal / dot(eyeX, eyeX);
     transformedNormal = object.normalMatrix * waveUp; out.vNormal = normalize(transformedNormal);
     let bed = groundShore(waveUp, U.uSeaE.xyz * aWaterCell, U.uSeaN.xyz * aWaterCell);
-    out.wave.x = select(30.0, -bed.x, bed.y > 0.5);
+    // (the pages tell no depth past 55 metres, and nothing at all before they are there)
+    let deep = U.uSeaBed.w + dot(U.uSeaBed.xyz, out.vOceanRelative - U.uSeaFoot.xyz);
+    out.wave.x = select(max(deep, 2.0), select(-bed.x, max(deep, 55.0), bed.x < -55.0), bed.y > 0.5);
     if (bed.y > 0.5 && out.wave.x > -2.5 && out.wave.x < 11.0) {
       let wide = max(aWaterCell, 2.0); let strand = strandAt(out.vLocalPos, U.uSeaE.xyz, U.uSeaN.xyz, out.wave.x, 30.0, U.uSeaE.xyz * wide, U.uSeaN.xyz * wide);
       surf = surfLift(strand, max(out.wave.x, 0.0), out.vOceanRelative, surfWide(out.vOceanRelative));
@@ -767,6 +797,8 @@ struct VOut {
     displacedWave += oceanWash(out.vOceanRelative, waveUp).height * geometryNear
       * smoothstep(0.0, 4.0, out.wave.x) * (1.0 - smoothstep(4.0, 12.0, aWaterCell));
   }
+  out.vDrift = wind.xz;
+  if (U.uStirOn.x + U.uStirOn.y > 0.0 && U.uStirOn.w < 0.5) { displacedWave += stirLift(out.vOceanRelative + U.uSeaE.xyz * wind.x + U.uSeaN.xyz * wind.z, aWaterCell); }
   out.vWaveUp = normalize(object.normalMatrix * waveUp);
   // The corners of a cell lie on the sea, and the middle of it below by the sag
   // of its chord. Before the fine cells are built, on a fast way down, that is
@@ -815,7 +847,7 @@ struct VOut {
   let vNormal = in.vNormal;
   vLocalPos = in.vLocalPos;
   vOceanRelative = in.vOceanRelative;
-  let vWaveUp = in.vWaveUp;
+  let vWaveUp = in.vWaveUp; let vDrift = in.vDrift;
   let vSunDirView = in.vSunDirView;
   let vSecondarySunDirView = in.vSecondarySunDirView;
   let vWaveNear = in.wave.w;
@@ -969,6 +1001,14 @@ struct VOut {
         let k = seaCalm(dep, i) * sqrt(mix(1.0, gust, select(1.0, 0.25, i == 0)));
         lean += t.xy * k; lost += max(0.0, t.z - dot(t.xy, t.xy)) * k * k; white = max(white, t.w * k * select(0.8, 1.0, i == 0));
       }
+      // Beside the eye there are the shortest of them as well, a finger wide, that break the sun's image up
+      let beside = 1.0 - smoothstep(0.010, 0.034, max(length(planeX), length(planeY)));
+      if (beside > 0.0) {
+        let r = U.uSeaAt[2]; let q = vec2f(-plane.y, plane.x);
+        let t = textureSampleGrad(uSeaSlopes, uSeaSlopesSampler, (q * r.z + vec2f(-r.y, r.x)) * 6.0, i32(U.uSeaCalm.w) + 2, vec2f(-planeX.y, planeX.x) * (r.z * 4.5), vec2f(-planeY.y, planeY.x) * (r.z * 4.5));
+        let k = beside * 0.62 * seaCalm(dep, 2) * sqrt(gust);
+        lean += vec2f(t.y, -t.x) * k; lost = max(lost * (1.0 - 0.6 * beside), 0.0006) + max(0.0, t.z - dot(t.xy, t.xy)) * k * k;
+      }
       slopes += (U.uSeaE.xyz * lean.x + U.uSeaN.xyz * lean.y) * breezy;
       crests += in.vCrest * 0.13 * breezy;
       unseen = mix(unseen, lost, breezy);
@@ -1003,7 +1043,13 @@ struct VOut {
     let plume = smoothstep(-0.35, 0.75, current.y + current.x * 0.4);
     let sediment = exp(-opticalDepth / (9.0 + 45.0 * plume)) * (0.16 + 0.84 * plume)
       * smoothstep(0.0, 5.0, opticalDepth);
-    let waterPath = opticalDepth * (1.0 + inverseSqrt(0.438 + 0.562 * viewCos * viewCos));
+    // (and what stands in the water has only that much of it before it)
+    var covered = opticalDepth;
+    if (U.uBehind > 0.5 && frontFacing && viewDist < 400.0 && dep > 0.02) {
+      let sunk = max(0.0, waterBefore(vec2i(in.position.xy), vViewPosition.z)) * length(vViewPosition) / max(vViewPosition.z, 0.01) * viewCos;
+      gWaterBefore = mix(clamp(1.15 * sunk / dep, 0.0, 1.0), 1.0, smoothstep(250.0, 400.0, viewDist)); covered *= gWaterBefore; gWaterSunk = sunk;
+    }
+    let waterPath = covered * (1.0 + inverseSqrt(0.438 + 0.562 * viewCos * viewCos));
     let transmission = exp(-mix(U.uAbsorption + 0.085 * sediment, SILTY_DIMS * mix(0.70, 1.0 + SILTY_THICK, muddy), silt) * waterPath);
     let shelfSpan = max(60.0, U.uShelfSpan * (0.38 + current.y * 0.14));
     let innerShelf = 1.0 - exp(-opticalDepth * 0.052);
@@ -1086,8 +1132,21 @@ ${tidal ? /* wgsl */`
       gWaterWind *= 1.0 + wash.turbulence * 1.25;
       wakeFoam = wash.foam * mix(1.0, 0.18 + froth * 1.12, smoothstep(0.0, 0.22, wash.turbulence));
     }
+    if (U.uStirOn.x + U.uStirOn.y > 0.0 && U.uStirOn.w < 0.5 && viewDist < 500.0) {
+      let s = stirAt(vOceanRelative + U.uSeaE.xyz * vDrift.x + U.uSeaN.xyz * vDrift.y, nextX, nextY); let lean = U.uStirE.xyz * s.lean.x + U.uStirN.xyz * s.lean.y;
+      gWaterWash += vec2f(dot(lean, localT), dot(lean, localB));
+      let froth_ = litFroth(s.at - U.uStirRun.xy + s.lean * 0.05, s.white, coarse_, ${RIPPLE_WRAP}, vec2f(dot(U.uSunDir, U.uStirE.xyz), dot(U.uSunDir, U.uStirN.xyz)));
+      if (0.92 * froth_.x > wakeFoam) { wakeFoam = 0.92 * froth_.x; gFoamLit = froth_.z; }
+    }
     gWaterWakeFoam = clamp(wakeFoam, 0.0, 0.78);
-    gWaterFoam = clamp(shoreFoam * 0.92 + openWhitecap + langmuirStreak + wakeFoam, 0.0, 0.96);
+    // Whoever stands beside it sees that foam is bubbles
+    var laid = shoreFoam * 0.92 + openWhitecap + langmuirStreak; let beside_ = 1.0 - smoothstep(0.015, 0.07, coarse_);
+    let white_ = max(gSurfCover * (0.24 + 0.26 * gSurfCover) * shoreFade * min(U.uFoamK, 1.0) * (1.0 - silt), openWhitecap);
+    if (max(laid, white_) > 0.012 && beside_ > 0.0 && U.uSeaAt[0].z > 0.0) {
+      let froth_ = litFroth((plane + U.uSeaAt[0].xy / U.uSeaAt[0].z) + 0.02 * detailSample, white_, coarse_, 1.0 / U.uSeaAt[0].z, vec2f(dot(U.uSunDir, U.uSeaE.xyz), dot(U.uSunDir, U.uSeaN.xyz)));
+      laid = mix(laid, 0.94 * froth_.x, beside_); if (laid > wakeFoam) { gFoamLit = mix(1.0, froth_.z, beside_); }
+    }
+    gWaterFoam = clamp(laid + wakeFoam * (1.0 - 0.6 * laid), 0.0, 0.96);
     // Preserve a coherent water surface while allowing the actual shelf
     // geometry to read through clear shallows. Deep water is fully
     // opaque; foam locally restores full coverage. Underwater ceiling
@@ -1131,6 +1190,10 @@ ${tidal ? /* wgsl */`
     let maps = lights.directionalLightShadows[0];
     sunPastLand = getShadow(maps.shadowMapSize, maps.shadowIntensity, maps.shadowBias, maps.shadowRadius,
       in.vDirectionalShadowCoord0, fragCoordGL(in.position));
+  }
+  var sunInWater = sunPastLand; let shadeX = dpdx(in.vDirectionalShadowCoord0.xyz); let shadeY = dpdy(in.vDirectionalShadowCoord0.xyz);
+  if (lights.numDirectionalShadows > 0u && lights.cascadeCount > 0u && object.receiveShadow > 0.5 && U.uOwnSun < 0.5 && length(vViewPosition) < 90.0 && vDepth > 0.03) {
+    sunInWater = mix(sunDown(in.vDirectionalShadowCoord0.xyz, shadeX, shadeY, normalize(vViewPosition), normalize(vSunDirView), normalize(vWaveUp), clamp(select(vDepth + vWaveHeight, gWaterSunk, gWaterSunk >= 0.0), 0.0, 4.0), fragCoordGL(in.position)), sunPastLand, smoothstep(55.0, 90.0, length(vViewPosition)));
   }
   {
     let viewDir = normalize(vViewPosition);
@@ -1253,16 +1316,16 @@ ${tidal ? /* wgsl */`
       let lip = 1.0 - smoothstep(0.25, 1.6, gWaterFootprint);
       let lift = gWaterCrest * (0.18 + gWaterFacetLight * 0.82) * smoothstep(0.05, 0.3, length(gWaterMacroSlope) + length(gWaterWind) * 0.5);
       let tint = mix(U.uWaterSssColor, U.uShallowC, 0.24 + gWaterShallow * 0.34);
-      inner += tint * U.uWaterSssStrength * sunTrans * (waterDay * mix(0.25, 1.0, sunPastLand))
+      inner += tint * U.uWaterSssStrength * sunTrans * (waterDay * mix(0.25, 1.0, sunInWater))
         * (lift * lip * (0.02 + backlight * 0.23) + gWaterShallow * 0.025);
-      inner *= 1.0 - 0.8 * gUnderDeck;
+      inner *= (1.0 - 0.8 * gUnderDeck) * gWaterBefore;
 
       // Everything mirrored lies on top of the pane, whatever shows through it.
       let through = gWaterClear * (1.0 - fresnel);
       let open = 1.0 - gWaterFoam;
       let opaque = max(0.02, 1.0 - through * open);
       let foamAlbedo = mix(vec3f(0.93, 0.97, 0.99),
-        normalize(max(U.uShallowC, vec3f(0.02))) * 0.95, 0.16) * 0.62;
+        normalize(max(U.uShallowC, vec3f(0.02))) * 0.95, 0.16) * (0.62 * gFoamLit);
       diffuseColor = vec4f((diffuseColor.rgb * (1.0 - fresnel) * (1.0 - gWaterClear) * open + foamAlbedo * gWaterFoam) / opaque,
         opaque * gWaterEdge);
       totalEmissiveRadiance += (mirrored + inner * (1.0 - fresnel)) * (open / opaque);
@@ -1282,7 +1345,8 @@ ${tidal ? /* wgsl */`
       totalEmissiveRadiance += U.uWaterBiolumColor
         * U.uBiologicalActivity * biologicalAgitation * biologicalNight * 2.45;
       // Light comes back out of the water column, not off its facets.
-      normal = normalize(mix(waveUp, normal, 0.25 + 0.5 * gWaterFoam));
+      // (and a mat of bubbles smothers the small waves under it)
+      normal = normalize(mix(waveUp, normal, 0.25 + mix(0.08, 0.5, smoothstep(0.012, 0.06, gWaterFootprint)) * gWaterFoam));
     }
   }
   var material: PhysicalMaterial;
@@ -1297,7 +1361,7 @@ ${tidal ? /* wgsl */`
   material.specularColor = min(pow2((U.ior - 1.0) / (U.ior + 1.0)) * specularColorFactor, vec3f(1.0)) * specularIntensityFactor;
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
 
-${SURFACE_LIGHTING_WGSL.replace(/getShadow\([^;]*\)/, 'sunPastLand')}
+${SURFACE_LIGHTING_WGSL.replace(/getShadow\([^;]*\)/, 'mix(sunInWater, sunPastLand, gWaterFoam)')}
   var fragColor = vec4f(outgoingLight, diffuseColor.a);
   if (U.fog > 0.5) { fragColor = vec4f(applyFog(fragColor.rgb, in.vFogDepth), fragColor.a); }
   return fragColor;
@@ -1324,7 +1388,7 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
   material.userData.wgslWorld = {
     oceanGrid: true,
     code: THREE_LIGHTING_WGSL + GRID_MORPH + bindings + SURFACE_ATMOSPHERE_WGSL
-      + (tidal ? tidalEvent : ordinaryEvent) + oceanWGSL(tidal),
+      + STIR + (tidal ? tidalEvent : ordinaryEvent) + oceanWGSL(tidal),
     attributes: [['position'], ['normal'], ['aLocal'], ['aDepth'], ['aPositionDelta'],
       ['aNormalDelta'], ['aDepthDelta'], ['aLodMorph'], ['aNearPatchPass'], ['aWaterCell']],
     layout: OCEAN_LAYOUT,
@@ -1344,11 +1408,15 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
       const ground = () => planet?.terrainMaterial?.userData.wgslWorld?.ground;
       const noAxis = new Vector3(), noCharts = new Float32Array(20 * shadeSlots), lent = () => mat.userData.cloudShade;
       const sea = LOOK.sea ? seaWaves(renderer.backend.device) : null, ring = mat.userData.seaRing, anchor = mat.userData.oceanSamplingAnchor, eye = mat.userData.oceanEye;
-      const seaE = new Vector4(1, 0, 0, 1), seaN = new Vector4(0, 1, 0, 0), seaAt = SEA_TILES.map(() => new Vector4()), seaHeights = new Vector4(), seaFoot = new Vector4(), seaRing = new Vector4(0, 1, 0, 0);
+      const seaE = new Vector4(1, 0, 0, 1), seaN = new Vector4(0, 1, 0, 0), seaAt = SEA_TILES.map(() => new Vector4()), seaHeights = new Vector4(), seaFoot = new Vector4(), seaBed = new Vector4(0, 0, 0, 30), seaRing = new Vector4(0, 1, 0, 0);
       const breeze = () => Math.max(5.2 * (planet?.oceanClimate?.windScale ?? 1) * 0.7, mat.userData.oceanState?.surfaceWindSpeed ?? 5.2 * (planet?.oceanClimate?.windScale ?? 1));
       mat.userData.seaLift = (local, depth) => sea?.heightAt(planet, local, depth) ?? 0;
+      const stir = stirUniforms(planet, () => anchor ?? noAxis, renderer.backend.device); fitStir(mat.userData.wgslWorld, renderer.backend.device, 'uDetailTexSampler'); fitBehind(mat.userData.wgslWorld, renderer.backend.device);
+      const behind = waterBehind(renderer.backend.device);
       mat.userData.wgslWorld.beforeBind = () => {
+        stir.update();
         const height = eye ? eye.length() - planet.seaRadius : Infinity;
+        if (height > -3 && height < 90) behind.asked = 3;
         let on = Boolean(sea && ring && planet.lod?.focused !== false && height < 1700 && height > -400);
         if (on) {
           sea.leaning(ring.toward, ring.shore);
@@ -1359,8 +1427,10 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
         if (sea && (on || sea.planet === planet)) sea.strength = on ? 1 : 0;
         seaRing.set(on ? ring.reach : 0, ring?.bend ?? 1, on ? 1 : 0, on && height > 0 ? 1 : 0);
         if (!on) return;
+        lightSea(renderer.backend.device, sea, height);
         const { along, across, foot } = sea, x = foot.x - anchor.x, y = foot.y - anchor.y, z = foot.z - anchor.z;
         seaE.set(along.x, along.y, along.z, planet.seaRadius); seaN.set(across.x, across.y, across.z, 0); seaFoot.set(x, y, z, height);
+        if (ring) { const { deep, at, fall } = ring; seaBed.set(fall.x, fall.y, fall.z, deep + (foot.x - at.x) * fall.x + (foot.y - at.y) * fall.y + (foot.z - at.z) * fall.z); }
         const u = x * along.x + y * along.y + z * along.z, v = x * across.x + y * across.y + z * across.z, part = (n) => n - Math.floor(n);
         SEA_TILES.forEach((size, i) => seaAt[i].set(part(sea.phase[i][0] - u / size), part(sea.phase[i][1] - v / size), 1 / size, sea.rough[i]));
         seaHeights.set(...sea.calm, sea.layer);
@@ -1370,14 +1440,15 @@ export const portOceanMaterial = worldMaterialPort(function (material, planet) {
         uDeck: { get value() { return mat.userData.reflectionGrid ?? null; } },
         uDeckEye: { get value() { return mat.userData.reflectionGrid?.origin ?? emptyEye; } },
         uDeckShell: { get value() { return mat.userData.reflectionGrid?.shell ?? emptyShell; } },
-        ...uniforms, uFilm: weatherFilm.uFilm,
+        ...uniforms, ...stir.uniforms, uFilm: weatherFilm.uFilm,
         uAurora: { get value() { return planet?.aurora ?? emptyEye; } },
         uGroundPage: { get value() { return ground()?.params ?? emptyEye; } },
         uGround: { get value() { return ground()?.atlas?.map; } },
         uGroundTable: { get value() { return ground()?.tableMap; } },
         uSwellSlope: { value: swellSlope },
+        uBehind: { get value() { return behind.ready ? 1 : 0; } }, uBehindDepth: { get value() { return behind.ready ? behind : null; } },
         uSeaE: { value: seaE }, uSeaN: { value: seaN }, uSeaAt: { value: seaAt }, uSeaCalm: { value: seaHeights },
-        uSeaFoot: { value: seaFoot }, uSeaRing: { value: seaRing }, uOceanAnchor: { value: anchor ?? noAxis },
+        uSeaBed: { value: seaBed }, uSeaFoot: { value: seaFoot }, uSeaRing: { value: seaRing }, uOceanAnchor: { value: anchor ?? noAxis },
         uSeaMoves: { get value() { return sea?.moves.texture ? sea.moves : null; } }, uSeaSlopes: { get value() { return sea?.slopes.texture ? sea.slopes : null; } },
         uCloudShadeMap: { get value() { return lent()?.shade.texture ? lent().shade : null; } },
         uShadeShell: { get value() { return lent()?.uShadowOn.value ? lent().uShadeShell.value : 0; } },

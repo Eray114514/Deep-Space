@@ -43,6 +43,17 @@ function gravel(sr, random) {
   for (const [hz, d, g] of [[420, .008, 1.4], [980, .005, 1.8], [2300, .003, 2], [4100, .002, 1.4]]) ring(hits, x, hz, d, g, sr);
   return seam(x, over);
 }
+// Water driven aside: it hisses where it is torn, and gurgles where the air it took down comes up again.
+function wash(sr, random) {
+  const over = Math.floor(sr * .5), n = sr * 4 + over, x = highpass(lowpass(noise(n, random), 1900, sr), 240, sr), deep = lowpass(noise(n, random), 240, sr), heave = lowpass(lowpass(noise(n, random), 3, sr), 3, sr);
+  let most = 1e-6; for (const v of heave) most = Math.max(most, Math.abs(v));
+  for (let i = 0; i < n; i++) x[i] = (x[i] * .75 + deep[i] * 1.6) * (.72 + .5 * heave[i] / most);
+  for (let t = 0; t < n / sr;) {
+    t += -Math.log(1 - random()) / 70; const at = Math.floor(t * sr), hz = 340 * 6 ** (random() ** 1.3), ring_ = .004 + 5 / hz, loud = .30 * random() ** 2 * (400 / hz) ** .35, long = Math.floor(sr * ring_ * 5);
+    for (let i = 0; i < long && at + i < n; i++) { const s = i / sr; x[at + i] += loud * Math.min(1, s / .0012) * Math.exp(-s / ring_) * Math.sin(TAU * hz * s * (1 + 1.6 * s / ring_ * .06)); }
+  }
+  return seam(x, over);
+}
 function thump(sr, random) {
   const n = Math.floor(sr * .7), x = noise(n, random); for (let i = 0; i < n; i++) x[i] *= Math.exp(-i / (sr * .035));
   const y = new Float32Array(n); for (const [hz, d, g] of [[46, .09, 7], [83, .06, 4], [171, .04, 1.8], [390, .022, .8], [1240, .012, .3]]) ring(x, y, hz * (.94 + .12 * random()), d, g, sr);
@@ -84,6 +95,7 @@ export const ROVER_SOUND_TABLE = {
   rover_whine: { gen: whine, n: 1, sr: 24000, peak: .5, loop: 1 },
   rover_roll: { gen: roll, n: 1, sr: 24000, peak: .7, loop: 1 },
   rover_gravel: { gen: gravel, n: 1, sr: 24000, peak: .7, loop: 1 },
+  rover_wash: { gen: wash, n: 1, sr: 24000, peak: .7, loop: 1 },
   rover_winch: { gen: winch, n: 1, sr: 24000, peak: .5, loop: 1 },
   rover_thump: { gen: thump, n: 4, sr: 24000, peak: .9, max: 4, shuffle: 1 },
   rover_creak: { gen: creak, n: 4, sr: 24000, peak: .4, max: 3, shuffle: 1 },

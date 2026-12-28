@@ -154,6 +154,7 @@ if (window.deepSpaceGate) await window.deepSpaceGate;
 
 import { PlanetLife } from './life/index.js';
 import { Waterfalls } from './waterfalls/index.js';
+import { stirWater } from './water-stir.js';
 import { DustDevils } from './dust-devils.js';
 import { Fumes } from './fumes.js';
 const qs = new URLSearchParams(location.search);
@@ -2134,27 +2135,11 @@ const walkCtl = new WalkControls(renderer.domElement, {
   onLand: (impact01) => { surfaceGameplay.onWalkLand(impact01); treadGround(walkCtl, 'land', impact01); },
   onSlide: (phase) => surfaceGameplay.onWalkSlide(phase),
   // Dropping into the sea from a ramp, a rock or a jump.
-  onSplash: (impact01) => {
-    const planet = walkCtl.planet;
-    if (!planet) return;
-    audio.cue('water-splash');
-    waterInteraction.setPlanet(planet.seed);
-    waterInteraction.inject(_v4.copy(walkCtl.posLocal).normalize().multiplyScalar(planet.seaRadius),
-      { strength: 0.7 + 0.6 * impact01, speed: 6.2, foam: 0.6 + 0.4 * impact01, kind: 'impact' });
+  onSplash: () => {
+    if (walkCtl.planet) audio.cue('water-splash');
   },
   onStroke: (info) => {
     surfaceGameplay.onSwimStroke(info);
-    const planet = walkCtl.planet;
-    if (!planet) return;
-    waterInteraction.setPlanet(planet.seed);
-    // The ring opens where the hand or the feet are.
-    walkCtl.frame(_up.copy(walkCtl.posLocal).normalize(), _v2, _v3);
-    const { yaw } = walkCtl, { ahead = 0, side = 0 } = info;
-    _v4.copy(walkCtl.posLocal)
-      .addScaledVector(_v3, ahead * Math.cos(yaw) - side * Math.sin(yaw))
-      .addScaledVector(_v2, ahead * Math.sin(yaw) + side * Math.cos(yaw));
-    waterInteraction.inject(_v4.normalize().multiplyScalar(planet.seaRadius),
-      { strength: 0.34 + 0.1 * info.sprint, speed: 4.6 + info.speed, foam: 0.3 + 0.3 * info.sprint });
   },
 });
 
@@ -2488,7 +2473,7 @@ renderer.domElement.addEventListener('pointerdown', () => {
 if (qs.get('rover') !== '0') {
   motorPool = new MotorPool({
     scene, front: SHIP_FOREGROUND_LAYER, walk: walkCtl, audio, rocks: rockField, flora: farFlora, struck: vegetationDisturbance.trees,
-    grass: surfaceInteraction, water: waterInteraction, tracks: groundTracks,
+    grass: surfaceInteraction, tracks: groundTracks,
     ship: () => (ship.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby && !recallInFlight && ship.parkAmt > 0.98
       ? { planet: ship.parkedPlanet, local: ship.parkedLocal, turn: ship.parkedLocalQuat } : null),
     cut: () => nodePipeline.invalidateTemporalHistory('rover-view-cut'),
@@ -8132,7 +8117,6 @@ function brightWorldAhead() {
 }
 
 let previousWaterSeconds = null;
-let footRippleTimer = 0;
 let devWaterWakeFixture = null;
 let waterContact = 0;
 let waterSurfaceHeight = Infinity;
@@ -8241,24 +8225,11 @@ function updateWaterInteraction(dt) {
     const feetRadius = walkCtl.posLocal.length() - walkCtl.eyeHeight + 0.08;
     const footSurface = p.sampleWaterSurface(walkCtl.posLocal, p.weatherHours, { normal: false });
     const waterDepth = footSurface?.wet ? footSurface.surfaceRadius - feetRadius : 0;
-    const speed = walkCtl.hSpeed.length();
     const immersion = smoothstep(0.02, 0.3, waterDepth)
       * (1 - smoothstep(2.6, 5.2, waterDepth));
     const treading = smoothstep(0.35, 1.15, waterDepth) * (1 - smoothstep(2.4, 4.5, waterDepth)) * 0.24;
-    // Afloat, each stroke leaves its own ring (walkCtl.onStroke); only the
-    // slow pedalling of treading water is left to this timer.
-    const movingContact = walkCtl.swimming
-      ? (walkCtl.swimMove < 0.5 ? 0.2 : 0)
-      : Math.max(immersion * smoothstep(0.02, 0.65, speed), treading);
+    // (what the body does to the water: water-stir.js)
     waterContact = walkCtl.swimming ? 1 : Math.max(immersion, treading);
-    footRippleTimer -= dt;
-    if (movingContact > 0.03 && footRippleTimer <= 0) {
-      footRippleTimer = clamp(0.46 / Math.max(0.55, speed), 0.15, 0.68);
-      _up.copy(walkCtl.posLocal).normalize();
-      waterWakePoint.copy(_up).multiplyScalar(p.seaRadius);
-      waterInteraction.inject(waterWakePoint,
-        { strength: 0.26 + movingContact * 0.68, speed: 4.5 + speed * 0.9, foam: movingContact * 0.62 });
-    }
   }
 }
 
@@ -9778,6 +9749,12 @@ function updateFrame(rafTs) {
     daylight: clamp(envDay * envInAtmo, 0, 1),
     sprinting: Boolean(keys.ShiftLeft || keys.ShiftRight),
     rover: state === 'walk' ? motorPool?.driver() ?? null : null,
+  });
+  if (!paused && !timeWarp) stirWater(dt, {
+    device: renderer.backend?.device, scene, light: outdoorLight(), planet: nearest, origin: nav.pos,
+    walker: state === 'walk' && walkCtl.planet === nearest && !motorPool?.aboard ? { control: walkCtl, body: surfaceGameplay.fpBody } : null,
+    rover: motorPool, robots: [surveyUnits, surfaceGameplay.outpostRobots],
+    ship: ship.group.visible && !departure && !arrival ? { group: ship.group, model: ship, afloat: ship.afloat, thrust: Math.max(landingWash.active ? landingWash.thrust : 0, state === 'space' ? .6 * (1 - smoothstep(12, 60, nav.vel.length())) : 0) } : null,
   });
   const explorer = surfaceGameplay.fpBody;
   if (explorerObserver && explorer.root.visible) {

@@ -225,6 +225,7 @@ export class FirstPersonBody {
     }
     this.root.visible = true;
     this.external = external;
+    this._soak(dt || 0, water, swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0);
     this.framed = framed;
     this.wSwim = swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0;
     this.motion = { held, seat, pitch, lookYaw, dive, reach, release, swim: this.wSwim > 1e-3 ? swim : null };
@@ -345,8 +346,12 @@ export class FirstPersonBody {
     }
     this.wAir += ((flying && this.airTime > .05 ? 1 : 0) - this.wAir) * ease(flying ? 14 : 22, step);
     this.wReach += ((flying && this.airTime > .05 ? 1 : 0) - this.wReach) * ease(flying ? 9 : 6.5, step);
-    this.dropVel += (-150 * this.drop - 21 * this.dropVel) * step;
-    this.drop = clamp(this.drop + this.dropVel * step, -.03, .34);
+    // (a stiff spring: a long frame is taken in several steps, or it throws the whole body up and down)
+    for (let left = step; left > 1e-5; left -= .02) {
+      const h = Math.min(left, .02);
+      this.dropVel += (-150 * this.drop - 21 * this.dropVel) * h;
+      this.drop = clamp(this.drop + this.dropVel * h, -.03, .34);
+    }
 
     if (sit > 0) {
       this._seat(seat);
@@ -446,6 +451,14 @@ export class FirstPersonBody {
     }
     g.on = false;
     g.yaw = yaw;
+  }
+
+  // What has been in the water is dark until it has dried, and shines until that has run off.
+  _soak(dt, water, swimming) {
+    const w = this.light.wet.value, to = swimming > .5 ? 2.1 : water > .02 ? water + .07 : 0;
+    if (to > 0) { w.x = to > w.x || w.y < .1 ? to : w.x + (to - w.x) * ease(.05, dt); w.y = w.z = 1; }
+    else { w.y = Math.max(0, w.y - dt / 90); w.z = Math.max(0, w.z - dt / 16); }
+    w.w = swimming > .5 || water > 1.05 ? 1 : Math.max(0, w.w - dt / 30);
   }
 
   // Walking, running, standing and going low: feet first, then the rest.

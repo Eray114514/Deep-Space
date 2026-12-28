@@ -10,6 +10,8 @@ async function withVoxelDevice(init) {
     const requiredFeatures = [...descriptor.requiredFeatures ?? []], requiredLimits = { ...descriptor.requiredLimits };
     if (this.features.has(VOXEL_FEATURE)) requiredFeatures.push(VOXEL_FEATURE);
     for (const name of ['maxBufferSize', 'maxStorageBufferBindingSize']) requiredLimits[name] ??= Math.min(this.limits[name], 2 ** 28);
+    // (the sea and the land take 16 pictures each, and one more for who moves in the water: materials/ripples-wgsl.js)
+    requiredLimits.maxSampledTexturesPerShaderStage ??= Math.min(this.limits.maxSampledTexturesPerShaderStage, 24);
     return ask.call(this, { ...descriptor, requiredFeatures, requiredLimits });
   };
   try { return await init(); } finally { prototype.requestDevice = ask; }

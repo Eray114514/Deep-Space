@@ -1,3 +1,5 @@
+import { RIPPLE_WRAP } from '../water-ripples.js';
+import { STIR_LAYOUT, FROTH_WGSL, stirTexture, stirWGSL, stirUniforms, fitStir, seabedWGSL } from './ripples-wgsl.js';
 import { lightIsolation, woodlandLight, localAir } from '../../../vegetation/woodland-view.js';
 import { WOOD_CHART_LAYOUT, WOOD_LIGHT_WGSL, WOOD_SUN_WGSL, layWoodCharts, woodChartUniforms, woodChartWGSL } from '../../../vegetation/understorey-light.js';
 import { STAND_HIGH, STAND_TONE_WGSL } from '../../../vegetation/stand-tone.js';
@@ -130,7 +132,7 @@ export const TERRAIN_LAYOUT = [
   ['uScarData', `array<vec4f, ${SCAR_CAP}>`],
   ['uScarFwd', `array<vec4f, ${SCAR_CAP}>`],
   ['uScarRight', `array<vec4f, ${SCAR_CAP}>`],
-  ...SURFACE_LAYOUT,
+  ...STIR_LAYOUT, ...SURFACE_LAYOUT,
 ];
 
 // Scanned ground comes as texture arrays (src/terrain-scan-layers.js).
@@ -147,7 +149,7 @@ const MACRO_TERRAIN_BINDING = 19;
 const LAND_TEXTURES = [
   ...TEXTURES.filter(([name]) => name !== 'uBasin' && name !== 'uBeds'), ['uGround', 26, 'array'],
 ];
-const GROUND_TABLE_BINDING = 24;
+const GROUND_TABLE_BINDING = 24, STIR_BINDING = 32;
 
 const declare = (textures) => 'struct TerrainUniforms {\n'
   + TERRAIN_LAYOUT.map(([name, type]) => `  ${name}: ${type},`).join('\n') + '\n}\n'
@@ -162,6 +164,7 @@ const terrainText = /* wgsl */`
 //#land
 ${GROUND_LOOKUP}${LAND_COVER_WGSL}
 var<private> gStream: f32 = 0.0;   // share of the pixel that is running water
+var<private> gStirFroth: vec2f = vec2f(0.0); var<private> gStirRise: f32 = 0.0;
 var<private> gFoam: f32 = 0.0; var<private> gFroth: f32 = 0.5; // foam, and how thick it stands
 var<private> gChop: f32 = 0.0;
 var<private> gDepth: f32 = 0.0;          // metres of water over the bed that is seen here
@@ -1159,6 +1162,11 @@ fn streamSurface(ground: GroundSample, plot: vec3f, span: f32, px: vec3f, py: ve
   }
   gRipple = U.uScanFrame * vec3f(ripple, 0.0); gRipple -= up * dot(gRipple, up); gSway = U.uScanFrame * vec3f(sway, 0.0); gSway -= up * dot(gSway, up); gChop = min(whole, sqrt(breeze * breeze * left + 1e-5)) * mix(0.70, 1.30, seam);
   gRun = Stream(a, b, run, way, reach, riffle, grain, mean, near, fine, coarse, net, seam);
+  // Who wades or swims in it
+  if (U.uStirOn.x + U.uStirOn.y > 0.0 && off < 500.0) {
+    let s = stirAt(place, px, py); let lean = U.uStirE.xyz * s.lean.x + U.uStirN.xyz * s.lean.y; let level = lean - up * dot(lean, up);
+    gRipple -= level; gSway -= level; gStirFroth = freshFroth(s.at - U.uStirRun.xy + s.lean * 0.05, s.white, mean, ${RIPPLE_WRAP}); gStirRise = s.rise;
+  }
   // The sight is bent as it goes under, and a little more by every ripple that is
   // not too short: the bed is seen further off than the place it goes under at.
   let eye = -normalize(place); let rise = max(dot(eye, up), 0.02); let level_ = up * dot(eye, up) - eye; let steep = sqrt(1.0 - 0.5625 * (1.0 - rise * rise));
@@ -1184,13 +1192,17 @@ fn glintShare(light: IncidentLight, normal: vec3f, toEye: vec3f, roughness: f32)
   let bell = exp(-x) * (1.0 + x) * (1.0 + x); let own = gStream * (1.0 - gFoam);
   return mix(mix(1.0, bell, own), select(1.0 - own, own * bell, gStream > 0.5), gParted);
 }
+// (on still water the sun is an image of itself, too bright for any picture: past a few times white it only spreads in the lens)
+fn glintHeld(glint: vec3f, light: IncidentLight) -> vec3f {
+  let most = 3.0 * max(light.color.r, max(light.color.g, light.color.b)); let now = max(glint.r, max(glint.g, glint.b)); return glint * (most / max(most + now, 1e-6));
+}
 fn lightOnLand(light: IncidentLight, position: vec3f, normal: vec3f, toEye: vec3f, coat: vec3f, material: PhysicalMaterial, lit: ptr<function, ReflectedLight>) {
   let before = (*lit).directSpecular; RE_Direct(light, position, normal, toEye, coat, material, lit);
   if (gStream <= 0.003) { return; }
-  (*lit).directSpecular = before + ((*lit).directSpecular - before) * glintShare(light, normal, toEye, material.roughness);
+  (*lit).directSpecular = before + glintHeld(((*lit).directSpecular - before) * glintShare(light, normal, toEye, material.roughness), light);
   if (all(gBeside <= vec3f(0.0))) { return; }
   var alone = light; alone.color = gBeside; gBeside = vec3f(0.0); var glint: ReflectedLight; RE_Direct(alone, position, normal, toEye, coat, material, &glint);
-  (*lit).directSpecular += glint.directSpecular * glintShare(alone, normal, toEye, material.roughness);
+  (*lit).directSpecular += glintHeld(glint.directSpecular * glintShare(alone, normal, toEye, material.roughness), alone);
 }
 fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   let up = normalize(vLocalPos); let here = terrainDetailPosition(); let q = reflect(normalize(here), U.uTerrainViewToLocal * n); let rise = max(dot(q, up), 0.015);
@@ -2052,6 +2064,10 @@ override distantLand: bool = false;
     // ---- submerged seabed optics
     if (U.uHasSea > 0.5 && U.uSeaCausticK > 0.001 && hgt < U.uT0 && viewDist < 6500.0) {
       let subDepth = max(0.0, U.uT0 - hgt);
+//#land
+      if (gStream <= 0.003 && U.uSeaNetOn.x > 0.0) { seabedSeen(terrainDetailPosition(), placeDx, placeDy, subDepth); }
+//#old
+//#end
       let subFade = 1.0 - smoothstep(3200.0, 6500.0, viewDist);
       let depthAtten = exp(-U.uSeaAbsorption * min(subDepth, 75.0) * 0.82);
       let scatterFloor = clamp(U.uSeaScatter * 2.2, vec3f(0.03), vec3f(0.75));
@@ -2074,7 +2090,11 @@ override distantLand: bool = false;
         let fold = abs(focus - broad * 0.54);
         let beam = 0.85 * exp(-lobe * 62.0) + 0.58 * exp(-fold * 75.0);
         // (its meshes are a stride wide: from a hundred metres up there is only the light of it)
+//#land
+        let causticWeb = mix(0.11, beam, (1.0 - smoothstep(0.04, 0.20, pixelMetres)) * (1.0 - gSeaNetK));
+//#old
         let causticWeb = mix(0.11, beam, 1.0 - smoothstep(0.04, 0.20, pixelMetres));
+//#end
         let causticSpectral = depthAtten / max(max(depthAtten.r, max(depthAtten.g, depthAtten.b)), 0.08);
         let causticTint = mix(causticSpectral, vec3f(1.0, 0.98, 0.92), exp(-subDepth * 0.22));
         diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, 0.93 + causticWeb * 0.84 * U.uSeaCausticK, clamp(causticMask, 0.0, 0.94)), diffuseColor.a);
@@ -3219,6 +3239,12 @@ override distantLand: bool = false;
 //#end
   // (the shadow map does not reach into that crack)
   diffuseColor = vec4f(diffuseColor.rgb * (1.0 - 0.35 * beside.y), diffuseColor.a); gSunContact *= (1.0 - 0.75 * beside.y) * (1.0 - footShade(in.vFoot.y, in.vAside, U.uCanopySun));
+//#land
+  if (gSeaNetK > 0.0) {
+    gSunContact *= gSeaNet; gSunBent = ((gSink + gSeaBent) * U.uTerrainViewToLocal) * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz); gShadeDrift = gSunBent;
+  }
+//#old
+//#end
   roughnessFactor = mix(roughnessFactor, max(roughnessFactor,0.96), max(gGrassCanopy, gSilver));
   roughnessFactor = mix(roughnessFactor, bedRoughness, bedWeight);
   let metalnessFactor = U.metalness;
@@ -3334,6 +3360,7 @@ override distantLand: bool = false;
       const M = ${(1 / SCAN_SCALES[0]).toFixed(4)}; let froth = whiteWater(plot.xy * M, (stream.way * U.uScanFrame).xy, stream.run * M, gFoam, gDepth, plot.xy * M + (stream.a.xy * 0.030 + stream.b.xy * 0.016), stream.mean * M, stream.grain * M, time);
       gFoam = 0.92 * froth.white; gFroth = froth.thick; milk = froth.milk; heaped = -(U.uScanFrame * vec3f(froth.lean, 0.0)); heaped -= up * dot(heaped, up);
     }
+    if (gStirFroth.x > 0.0) { let k = 0.92 * gStirFroth.x * inside; gFroth = mix(gFroth, saturate(0.35 + 0.5 * gStirFroth.y), k / max(gFoam + k, 1e-3)); gFoam = max(gFoam, k); }
     normal = normalize(mix(normal, normalize((up + gRipple * (1.0 + milk) + heaped + stream.way * fall) * U.uTerrainViewToLocal - climb), smoothstep(0.0, 0.6, gStream)));
     // A shade lies on the bed, not on the water: the light that falls on the place
     // one sees there came in through the surface further on, toward the sun. (Where
@@ -3560,7 +3587,7 @@ ${SURFACE_LIGHTING_WGSL}
 const pick = (land) => terrainText.replace(/^\/\/#land\n([\s\S]*?)^\/\/#old\n([\s\S]*?)^\/\/#end\n/gm, land ? '$1' : '$2');
 export const terrainWGSL = THREE_LIGHTING_WGSL + declare(TEXTURES) + PAGE_WGSL + pick(false);
 export const landWGSL = THREE_LIGHTING_WGSL + declare(LAND_TEXTURES)
-  + `@group(2) @binding(${GROUND_TABLE_BINDING}) var uGroundTable: texture_2d<u32>;\n` + pick(true);
+  + `@group(2) @binding(${GROUND_TABLE_BINDING}) var uGroundTable: texture_2d<u32>;\n@group(2) @binding(${STIR_BINDING}) var uStir: texture_2d_array<f32>;\n` + FROTH_WGSL + stirWGSL('uNearColorSampler') + pick(true) + seabedWGSL('uNearColorSampler');
 export const mineralWGSL = landWGSL.replace(LAND_COVER_WGSL, () => SPRINGS_WGSL + MINERAL_COVER_WGSL + CRUST_WGSL).replace('snow = snowLaid(', 'snow = crustLaid(').replace(/\/\/ @springs (\w+)/g, (_, at) => SPRINGS_AT[at]);
 
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
@@ -3582,6 +3609,7 @@ export function portTerrainMaterial(material, planet) {
   const scrubU = new THREE.Vector4(0, 0, 0, 0), scrubV = new THREE.Vector4(0, 0, 0, 0);
   const wood = woodChartUniforms();
   const chart = planet?.reliefChart, land = planet?.landform ? new GroundPages(planet) : null, zero = new THREE.Vector4();
+  const eyeAt = new THREE.Vector3();
   const scarPos = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1e9, 1e9, 1e9, 1));
   const scarData = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4());
   const scarFwd = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(0, 0, -1, 0));
@@ -3591,6 +3619,7 @@ export function portTerrainMaterial(material, planet) {
     tiles: land && GroundTiles.fits(planet) ? new GroundTiles(land) : null,
     landingPad, landingRadius,
     syncFloor(eye) {
+      eyeAt.copy(eye);
       if (this.scrub) this.scrub.sync(eye, scrubU, scrubV);
       else scrubU.set(0, 0, 0, 0);
       if (this.floor) this.floor.sync(eye, floorU, floorV, floorCentre);
@@ -3639,7 +3668,7 @@ export function portTerrainMaterial(material, planet) {
       ...(land ? LAND_TEXTURES : TEXTURES).map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind,
         texelData: ['uFloorContact','uScrubContact','uBasin','uBeds','uStand'].includes(uniform), sampler: { binding: binding + 1 } })),
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
-      ...(land ? [{ binding: GROUND_TABLE_BINDING, uniform: 'uGroundTable', kind: '2d', sampleType: 'uint' }] : []),
+      ...(land ? [{ binding: GROUND_TABLE_BINDING, uniform: 'uGroundTable', kind: '2d', sampleType: 'uint' }, stirTexture(STIR_BINDING)] : []),
     ],
     // Only the world the camera is at may hold a frame up for its ground.
     get firstDrawRequired() { return planet?.lod?.focused !== false; },
@@ -3651,8 +3680,10 @@ export function portTerrainMaterial(material, planet) {
     onCompile(mat, renderer) {
       const shader = runOnBeforeCompile(mat, renderer);
       land?.attach(renderer.backend.device); desc.tiles?.attach();
+      const stir = land && stirUniforms(planet, () => eyeAt, renderer.backend.device);
+      if (land) { fitStir(desc, renderer.backend.device, 'uNearColorSampler'); desc.beforeBind = stir.update; }
       const uniforms = { ...shader.uniforms, ...wood, uFilm: weatherFilm.uFilm,
-        uAwning: weatherFilm.uAwning, uViewToHull: weatherFilm.uViewToHull };
+        uAwning: weatherFilm.uAwning, uViewToHull: weatherFilm.uViewToHull, ...stir?.uniforms };
       uniforms.uLandingPad = { value: landingPad };
       uniforms.uGroundPage = { value: land?.params ?? zero };
       uniforms.uLand = { value: landColours(planet?.pal ?? {}) };

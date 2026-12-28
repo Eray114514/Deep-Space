@@ -21,6 +21,7 @@ import { renderWithStableCulling, WorldForegroundPass } from './world/foreground
 import { makeSubmergedBackground } from './world/submerged-background.js';
 import { prewarmLandSky } from './world/land-sky.js';
 import { prewarmSeaWaves } from './world/sea-waves.js';
+import { waterBehind } from './world/water-behind.js';
 
 /* ------------------------------------------------------------ inert passes */
 
@@ -665,7 +666,10 @@ export class WebGPUFramePipeline {
       renderWithStableCulling(renderer, scene, camera, inputs ? state.current.projection : null,
         inputs, inputs && this.world.gpuTexture(target.texture));
       // Blended world surfaces (coronae, atmosphere shells) over three's scene.
+      const behind = this.world && waterBehind(this.world.device);
+      behind?.take(this.world.gpuTexture(target.depthTexture || renderer._textures.get(target).depthTexture));
       this.world?.draw(this.scene, camera, target, 'transparent', drawOptions);
+      behind?.done();
       this.parkedInteriorPass?.draw(renderer, this.scene, camera, this.world, target, target, false, inputs ? state : null, inputs);
       if (lighting) this.indirectLight.apply(this.world, target, camera, inputs, state);
       const drawForeground = (into, reuseColor) => {

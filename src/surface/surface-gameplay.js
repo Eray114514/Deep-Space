@@ -1265,7 +1265,9 @@ export class SurfaceGameplay {
       const footRadius = walkCtl.posLocal.length() - walkCtl.eyeHeight;
       // On a rock, a trunk or the foot of the ramp the field is what lies below:
       // the boots are level with what holds the walker up.
-      const raised = walkCtl.grounded && footRadius - planet.R - planet.height(upLocal, planet.fullMaxFreq) > .04;
+      // In a river or a marsh that field is the top of the water, and the boots are on the bed.
+      const bed = walkCtl.inlandDepth(planet, upLocal), wades = bed > 0;
+      const raised = walkCtl.grounded && footRadius - planet.R - planet.height(upLocal, planet.fullMaxFreq) + bed > .04;
       const surfaceAt = (x, z) => {
         // Sample the CPU collision field in the current transported tangent
         // frame. Local gait space is recentered independently of the planet.
@@ -1273,7 +1275,7 @@ export class SurfaceGameplay {
         const delta = _v1.set(x - centre.x, 0, z - centre.z).applyQuaternion(body.root.quaternion);
         planet.worldOffsetToLocal(delta, _v2);
         _v2.add(walkCtl.posLocal).normalize();
-        const over = planet.R + planet.height(_v2, planet.fullMaxFreq) - footRadius;
+        const over = planet.R + planet.height(_v2, planet.fullMaxFreq) - (wades ? walkCtl.inlandDepth(planet, _v2) : 0) - footRadius;
         return centre.y + (raised ? Math.max(0, over) : over);
       };
       this.fpBody.setLayer(WORLD_LAYER);

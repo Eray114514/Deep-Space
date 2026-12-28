@@ -10,6 +10,8 @@ import { portRoverDust, portRoverMarker, portRoverPlume, portRoverShade } from '
 import { portStarPhotosphere, portStarProminences, portStarCorona } from './star-wgsl.js';
 registerWebGPUPort('rover-surface', portRoverSurface);
 registerWebGPUPort('rover-dust', portRoverDust);
+import { portWaterSpray } from './water-spray-wgsl.js';
+registerWebGPUPort('water-spray', portWaterSpray);
 registerWebGPUPort('rover-marker', portRoverMarker);
 registerWebGPUPort('rover-shade', portRoverShade);
 registerWebGPUPort('rover-plume', portRoverPlume);
