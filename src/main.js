@@ -2439,7 +2439,7 @@ function applyTransitVisuals(dt = 1 / 60) {
   if (inFlight() && spaceCtl.heat > .005) {
     // Lit from the shock under her bow, and faintly all round by the gas going by.
     const heat = spaceCtl.heat, gust = ship.plasma.gust;
-    transitHullLight.position.set(0, -11, -31).applyQuaternion(nav.quat).add(ship.group.position);
+    transitHullLight.position.set(0, -11, -31).applyQuaternion(flightPose().quat).add(ship.group.position);
     transitHullLight.color.setRGB(1, .46, .34);
     transitHullLight.intensity = 2.0 * heat * (.86 + .28 * gust);
     transitHullAmbient.color.setRGB(1, .30, .30);
@@ -4188,6 +4188,7 @@ function setState(s, keepView = false) {
     warp: warpWords,
   };
   if (!tutorialHintsEnabled()) delete hints.walk, delete hints.shipwalk;
+  if (s === 'shipwalk' && shipView.helm) hints.shipwalk = pilotHint(hints.shipwalk);
   // The dock already owns the ramp, door and takeoff prompts. Don't
   // superimpose the generic surface landing tutorial on top of them.
   ui.setHint(departure ? '' : hints[s] || '', !['space', 'walk', 'shipwalk', 'landed', 'skydive'].includes(s));
@@ -8966,6 +8967,19 @@ function flightEnvironment(helm) {
   return env;
 }
 
+let lastPilotMode;
+function pilotMode() {
+  if (spaceCtl.fieldSpeed > 0) return 'field';
+  if (autopilot.stopping && shipView.helm.vel.length() > .1) return 'stopping';
+  return autopilot.mode;
+}
+
+function pilotHint(keys) {
+  const mode = lastPilotMode = pilotMode();
+  const speed = Math.round(shipView.helm.vel.length());
+  return () => t(`pilot.${mode}`, { speed }) + (keys ? ' · ' + keys() : '');
+}
+
 function leaveHelm() {
   standAfterPulse = false;
   if (!shipView.standUp(nav)) return;
@@ -8993,6 +9007,9 @@ function flyUnattended(dt, helm) {
   }
   spaceCtl.updateField(dt, helm);
   guardFlight(helm, dt, port, range, false, false);
+  spaceCtl.throttleInput = autopilot.drive;
+  spaceCtl.liftInput = autopilot.lift;
+  if (pilotMode() !== lastPilotMode) ui.setHint(pilotHint(), false);
 }
 
 function followFlightFrame(pose, encounter) {
@@ -9304,9 +9321,9 @@ function updateFrame(rafTs) {
   }
   // Over a deck there is nothing to stir up, only the jets themselves; the
   // bay holds its air until the door is open.
-  ship.liftDemand=departure?.lift ?? 0;
-  if (!paused && !landingWash.active && (departure || landingWash.hover>.01)) {
-    landingWash.drive(dt,ship,ship.liftDemand,departure?.clearance ?? 99,
+  ship.liftDemand = shipView.helm ? Math.max(0, autopilot.lift) : departure?.lift ?? 0;
+  if (!paused && !landingWash.active && (departure || shipView.helm || landingWash.hover>.01)) {
+    landingWash.drive(dt,ship,ship.liftDemand,shipView.helm ? pilotEnv.altitude : departure?.clearance ?? 99,
       departure ? 1-departure.port.aperture : 0,ship.foregroundOnly);
   }
   // Gameplay/collision tweens use the bounded simulation delta. The title
@@ -9888,7 +9905,7 @@ function updateFrame(rafTs) {
   // Manual flight velocity is relative to the currently followed body. Using
   // absolute universe displacement here made a zero-speed hover inherit the
   // planet's rotation and falsely trigger continuous atmospheric buffeting.
-  const flightSpd = shot ? shot.speed : state === 'space' ? spaceCtl.speed
+  const flightSpd = shot ? shot.speed : inFlight() ? spaceCtl.speed
     : state === 'skydive' ? skydiveCtl.airspeed
     : (state === 'landed' || state === 'shipwalk' || state === 'walk' || state==='hangar') ? 0
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
@@ -9922,8 +9939,8 @@ function updateFrame(rafTs) {
   if (scenicVisit?.shipPos) { ship.sweepAngle = scenicVisit.sweep; ship.gearT = scenicVisit.gear; }
   ship.update(
     dt,
-    nav,
-    state==='hangar'?'boarding':state,
+    flightPose(),
+    shipView.helm ? 'space' : state === 'hangar' ? 'boarding' : state,
     flightSpd,
     warpIntensity,
     Math.max(boostVisual, pulseVisual * 1.3, state === 'takeoff' ? takeoffEngineBoost : engineScript ? 0.6 * engineScript.drive : 0),
@@ -10030,18 +10047,23 @@ function updateFrame(rafTs) {
   ui.setCrosshair((state === 'walk' || state === 'space') && !shipView.chaseLookActive());
   // Atmospheric buffeting is coherent, not per-frame random noise. Applied
   // additively after chase camera so it never overwrites orbit/elastic offsets.
-  if (envInAtmo > 0.05 && flightSpd > 180 && (state === 'space' || state === 'flyto')) {
-    const cockpitScale = shipView.isCockpit() ? 0.18 : 1;
+  if (shipView.helm) {
+    const load = Math.abs(autopilot.drive) + .4 * Math.abs(autopilot.lift);
+    camera.position.addScaledVector(_v.set(0, 1, 0).applyQuaternion(shipView.anchorQuat),
+      .002 * load * Math.sin(clock.elapsedTime * 41));
+  }
+  if (envInAtmo > 0.05 && flightSpd > 180 && (inFlight() || state === 'flyto')) {
+    const cockpitScale = shipView.ownsCamera() ? 0.18 : 1;
     const freeLookScale = shipView.chaseLookActive() ? 0.3 : 1;
     const speedK = Math.min(1, (flightSpd - 180) / 3000);
     // In a burning entry the blows come with the flaring of the gas.
-    const blows = state === 'space' ? 1 + spaceCtl.heat * (1.5 * (ship.plasma?.gust ?? .5) - .45) : 1;
+    const blows = inFlight() ? 1 + spaceCtl.heat * (1.5 * (ship.plasma?.gust ?? .5) - .45) : 1;
     const amp = speedK * envInAtmo * (.084 + boostVisual * .048) * cockpitScale * freeLookScale * blows;
     const t = clock.elapsedTime;
     camera.position.x += Math.sin(t * 17.3) * amp;
     camera.position.y += Math.sin(t * 21.7 + 1.2) * amp * 0.65;
     camera.position.z += Math.sin(t * 13.1 + 2.4) * amp * 0.35;
-    if (envInAtmo > 0.12 && !shipView.isCockpit()) {
+    if (envInAtmo > 0.12 && !shipView.ownsCamera()) {
       const rotAmp = speedK * envInAtmo * (.0011 + boostVisual * .00068) * freeLookScale;
       _q.setFromEuler(_rampEuler.set(
         Math.sin(t * 19.1 + 0.7) * rotAmp * 0.6,
@@ -10250,7 +10272,7 @@ function updateFrame(rafTs) {
   const cell = giantAir ? nearest.environment.interior : null;
   const load = giantAir ? smoothstep(25, 1200, flightSpd) : 0;
   const insideHull = state === 'shipwalk' ? 1 - shipView.outOfDoor() : 0;
-  const cabin = giantAir ? (shipView.isCockpit() ? .84 : .37)
+  const cabin = giantAir ? (shipView.ownsCamera() ? .84 : .37)
     : state === 'shipwalk' ? insideHull * (1 - .73 * ship.rampT) : state !== 'walk' && aboardWeather ? .85 : 0;
   const squall = weatherFilm.uSquall.value;
   const buffet = giantAir ? giantAir.shearLoad * (.16 + .76 * load) + .21 * cell.energy
@@ -10277,7 +10299,7 @@ function updateFrame(rafTs) {
   skydiveCtl.cloud = skydiveCtl.active
     ? (jumpCloudPass?.enabled ? jumpCloudPass.listenerDensity : environmentState.cloudDensity) : 0;
   audio.update({
-    state,
+    state: shipView.helm ? 'space' : state,
     speed: flightSpd,
     atmosphere: envInAtmo,
     canopy: skydiveCtl.active ? skydiveCtl.deployT : 0,
@@ -10286,8 +10308,10 @@ function updateFrame(rafTs) {
     boosting: boostVisual > 0.12 && !spaceCtl.voyage,
     voyage: state === 'space' ? spaceCtl.voyage : null,
     field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat, gust: ship.plasma?.gust,
-    warp: warpIntensity, cockpit: shipView.isCockpit(),
-    jets: engineScript && { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() } || motorPool?.jets || null,
+    warp: warpIntensity, cockpit: shipView.ownsCamera(),
+    jets: shipView.helm && autopilot.lift > .32
+      ? { load: autopilot.lift, height: pilotEnv.altitude, distance: 45 }
+      : engineScript && { load: engineScript.lift + 0.7 * engineScript.drive, height: engineScript.height, distance: shipView.isCockpit() && state !== 'walk' ? 30 : ship.group.position.length() } || motorPool?.jets || null,
     rift: riftRoute ? riftPortal.openness * (riftRoute.arrived ? 0.35 : 1) : 0,
     water: waterContact,
     underwater: envUnderwater,
@@ -10429,7 +10453,7 @@ function updateFrame(rafTs) {
     : state === 'skydive' ? skydiveCtl.airspeed
     : state === 'landed' ? 0
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
-    : state === 'space' ? Math.max(spaceCtl.speed, pulseDisplaySpeed)
+    : inFlight() ? Math.max(spaceCtl.speed, pulseDisplaySpeed)
     : portApproach?.speed ?? _velActual.length();
   const diving = nearest?.isGasGiant && nearestAlt < nearest.atmoHeight;
   // The locked body is what the altimeter measures on the way there, but not
@@ -10437,14 +10461,14 @@ function updateFrame(rafTs) {
   const telemetryBody = state === 'space' && focusPlanet && !diving && !(nearest && nearestAlt < nearest.R)
     ? focusPlanet : nearest;
   let telemetryAltitude = telemetryBody
-    ? telemetryBody.altitudeAt(_v.copy(nav.pos).sub(telemetryBody.posUniv)) : Infinity;
+    ? telemetryBody.altitudeAt(_v.copy(flightPose().pos).sub(telemetryBody.posUniv)) : Infinity;
   let altitudeReference = t('hud.altitudeSurface');
   if (telemetryBody?.isGasGiant) {
     const axis = telemetryBody.worldOffsetToLocal(spaceCtl.travelVelocity, _v2);
-    const height = telemetryBody.environment.sample(telemetryBody.worldPositionToLocal(nav.pos, _v),
+    const height = telemetryBody.environment.sample(telemetryBody.worldPositionToLocal(flightPose().pos, _v),
       axis, giantTelemetry).cloudHeight;
     if (diving) {
-      giantRadial.subVectors(nav.pos, nearest.posUniv);
+      giantRadial.subVectors(flightPose().pos, nearest.posUniv);
       giantTelemetry.radialSpeed = giantRadial.dot(spaceCtl.travelVelocity) / Math.max(1, giantRadial.length());
       giantRadial.applyQuaternion(_q.copy(camera.quaternion).invert());
     }
@@ -10452,7 +10476,7 @@ function updateFrame(rafTs) {
     telemetryAltitude = Math.abs(height);
   } else if (telemetryBody?.oceanSurface && telemetryAltitude < 100000) {
     const surface = telemetryBody.sampleWaterSurface(
-      telemetryBody.worldPositionToLocal(nav.pos, _v), telemetryBody.weatherHours, { normal: false });
+      telemetryBody.worldPositionToLocal(flightPose().pos, _v), telemetryBody.weatherHours, { normal: false });
     if (surface?.wet) {
       altitudeReference = surface.clearance < 0 ? t('hud.depth') : t('hud.seaAltitude');
       telemetryAltitude = Math.abs(surface.clearance);
@@ -10494,13 +10518,13 @@ function updateFrame(rafTs) {
     t.shield = t.gun = t.hull = 1;
     t.body = telemetryBody?.name || '';
     t.system = universe.system?.name || '';
-    t.mode = state;
+    t.mode = shipView.helm ? 'auto' : state;
     t.gear = ship.gearT || 0;
     t.ramp = ship.rampT || 0;
     t.fuel = PULSE_FUEL_MAX > 0 ? pulseFuel / PULSE_FUEL_MAX : 1;
     t.atmosphere = envInAtmo;
     if (nearest) {
-      _shipUp.copy(nav.pos).sub(nearest.posUniv).normalize();
+      _shipUp.copy(flightPose().pos).sub(nearest.posUniv).normalize();
       _shipRight.set(1, 0, 0).applyQuaternion(attitude);
       t.pitch = Math.asin(clamp(_shipFwd.dot(_shipUp), -1, 1));
       t.roll = Math.atan2(-_shipRight.dot(_shipUp), _shipFwd.set(0, 1, 0).applyQuaternion(attitude).dot(_shipUp));

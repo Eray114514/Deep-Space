@@ -256,7 +256,7 @@ function headingTape(g, x, y, w, h, u, heading) {
   g.beginPath(); g.moveTo(cx - 1.3 * u, y - 0.4 * u); g.lineTo(cx + 1.3 * u, y - 0.4 * u); g.lineTo(cx, y + 1.8 * u); g.fill();
 }
 
-const MODES = { space: 'ORBIT', flyto: 'TRANSIT', warp: 'JUMP', takeoff: 'DEPART', landing: 'APPROACH', landed: 'PARK', walk: 'PARK', shipwalk: 'PARK', boarding: 'PARK', skydive: 'PARK' };
+const MODES = { auto: 'AUTO', space: 'ORBIT', flyto: 'TRANSIT', warp: 'JUMP', takeoff: 'DEPART', landing: 'APPROACH', landed: 'PARK', walk: 'PARK', shipwalk: 'PARK', boarding: 'PARK', skydive: 'PARK' };
 const tapeStep = (v, steps) => steps.find(([limit]) => v < limit)?.[1] ?? steps[steps.length - 1][1];
 
 /** rate of change of the newest samples in a history buffer, per second */
