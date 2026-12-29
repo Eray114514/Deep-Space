@@ -53,34 +53,35 @@ fn cragSlow(p: vec2f, tile: vec2i, chart: i32) -> vec4f {
 // The sets of joints: whole numbers across the chart, so that they come round with it, and 2^shift of those from one to the next.
 // Each slab of the rock has one joint in it, somewhere in the middle three fifths, and what a joint does ends within the slab.
 struct CragSet { way: vec2i, shift: u32, wide: f32, step_: f32 }
-const CRAG_WALL = array<CragSet, 3>(CragSet(vec2i(-1, 4), 3u, 0.016, 0.16), CragSet(vec2i(5, 2), 4u, 0.020, 0.14), CragSet(vec2i(-3, 2), 4u, 0.012, 0.10));
-const CRAG_SLAB = array<CragSet, 3>(CragSet(vec2i(1, 3), 3u, 0.014, 0.08), CragSet(vec2i(4, -1), 4u, 0.020, 0.10), CragSet(vec2i(2, -3), 4u, 0.012, 0.05));
+const CRAG_WALL = array<CragSet, 3>(CragSet(vec2i(-1, 4), 3u, 0.010, 0.16), CragSet(vec2i(5, 2), 4u, 0.012, 0.14), CragSet(vec2i(-3, 2), 4u, 0.008, 0.10));
+const CRAG_SLAB = array<CragSet, 3>(CragSet(vec2i(1, 3), 3u, 0.009, 0.08), CragSet(vec2i(4, -1), 4u, 0.012, 0.10), CragSet(vec2i(2, -3), 4u, 0.008, 0.05));
 // what a joint does to the height at e metres from it: x the height, y how open it is
 fn cragLip(e: f32, wide: f32, deep: f32, step_: f32, reach: f32, blur: f32) -> vec2f {
   let far = abs(e); let rim = max(wide, blur); let faint = wide / rim; let soft = 0.010 + 0.35 * wide;
   let gap = (1.0 - smoothstep(rim, rim + max(soft, blur), far)) * faint; let round_ = 0.35 * step_ + 0.6 * wide;
   let on = saturate(1.0 - far / reach); return vec2f(0.5 * abs(step_) * sign(step_) * clamp(e / (rim + 0.004), -1.0, 1.0) * on * on - deep * gap - 0.45 * abs(round_) * exp(-far / (abs(round_) + 0.006)), gap);
 }
-// How broken the rock is, some twenty metres to a wave: whole and nearly smooth in one place, all edges in the next
+// How broken the rock is (x), some twenty metres to a wave: whole and nearly smooth in one place, all edges in the next.
+// By the same field (y) one set of joints or another has the upper hand: all of them at once would be a town seen from the air
 var<private> gCragBrokenAt: vec3i = vec3i(-9); var<private> gCragBroken: vec4f;
-fn cragBroken(p: vec2f, tile: vec2i, chart: i32) -> f32 {
+fn cragBroken(p: vec2f, tile: vec2i, chart: i32) -> vec2f {
   let w = floor(p); let whole = tile + vec2i(w); let c = whole >> vec2u(3u); let f0 = (vec2f(whole & vec2i(7)) + p - w) * 0.125; let f = f0 * f0 * (3.0 - 2.0 * f0); let me = vec3i(c, chart);
   if (any(me != gCragBrokenAt)) { gCragBrokenAt = me; let a = c & vec2i(127); let b = (c + 1) & vec2i(127); gCragBroken = vec4f(cragOf(vec3i(a, chart), 721u), cragOf(vec3i(b.x, a.y, chart), 721u), cragOf(vec3i(a.x, b.y, chart), 721u), cragOf(vec3i(b, chart), 721u)); }
-  let m = mix(gCragBroken.xz, gCragBroken.yw, f.x); return mix(0.38, 1.0, smoothstep(0.25, 0.70, mix(m.x, m.y, f.y)));
+  let m = mix(gCragBroken.xz, gCragBroken.yw, f.x); let k = mix(m.x, m.y, f.y); return vec2f(mix(0.38, 1.0, smoothstep(0.25, 0.70, k)), k);
 }
 struct CragHeight { high: f32, open: f32, lean: vec2f }
-fn cragJoints(p: vec2f, tile: vec2i, chart: i32, slow: vec4f, uv: vec2f, seen: f32, level: f32, stands: f32, leans: bool) -> CragHeight {
-  var o = CragHeight(0.0, 0.0, vec2f(0.0)); if (seen > 1.6) { return o; } var wall = CRAG_WALL; var slab = CRAG_SLAB; let blur = 0.6 * seen; var rag = -9.0;
+fn cragJoints(p: vec2f, tile: vec2i, chart: i32, slow: vec4f, sort: f32, uv: vec2f, seen: f32, level: f32, stands: f32, leans: bool) -> CragHeight {
+  var o = CragHeight(0.0, 0.0, vec2f(0.0)); if (seen > 1.6) { return o; } let rule = vec3f(smoothstep(0.36, 0.52, sort), 1.0 - smoothstep(0.40, 0.56, sort), 1.0 - smoothstep(0.10, 0.22, abs(sort - 0.42))); var wall = CRAG_WALL; var slab = CRAG_SLAB; let blur = 0.6 * seen; var rag = -9.0;
   for (var i = 0; i < 3; i++) {
     var set_ = wall[i]; if (chart == 2) { set_ = slab[i]; }
     let long = length(vec2f(set_.way)); let unit = CRAG_TILE / long; let v = dot(p, vec2f(set_.way)) + (select(slow.x, slow.y, i == 1) - 0.5) * 0.9 / unit;
     let w = floor(v); let whole = dot(tile, set_.way) + i32(w); let size = 1 << set_.shift; let n = (whole >> set_.shift) & ((1024 >> set_.shift) - 1);
     let own = cragDice(vec3i(n, i, chart), 711u); var e = (f32(whole & (size - 1)) + v - w - f32(size) * (0.2 + 0.6 * own.x)) * unit; let reach = 0.2 * f32(size) * unit; if (abs(e) >= reach) { continue; }
-    let there = smoothstep(0.40, 0.72, 0.55 * own.y + 0.75 * select(select(slow.z, slow.w, i == 1), 1.0 - slow.z, i == 2) - 0.10); if (there <= 0.0) { continue; }
-    // (it goes round the edges and hollows it meets, and opens in the hollows)
+    if (rule[i] <= 0.0) { continue; } let there = rule[i] * smoothstep(0.40, 0.72, 0.55 * own.y + 0.75 * select(select(slow.z, slow.w, i == 1), 1.0 - slow.z, i == 2) - 0.10); if (there <= 0.0) { continue; }
+    // (it goes round the edges and hollows it meets, opens in the hollows, and is choked with grit between them)
     let by = 1.0 - smoothstep(0.30, 0.46, abs(e)); if (by > 0.0 && rag < -1.0) { rag = textureSampleLevel(uNearColor, uNearColorSampler, uv, NEAR_CRAG, max(level, 3.6)).a - CRAG_MIDDLE; }
     let turn = max(rag, -1.0) * by; e += 0.62 * turn;
-    let gape = there * there * set_.wide * (0.20 + 2.2 * own.z * own.z * own.z) * mix(1.8, 0.20, smoothstep(-0.20, 0.18, turn)); let fault = (own.w - 0.5) * 2.0 * set_.step_ * there * stands; let deep = min(0.34, 5.0 * gape) * (0.4 + 0.6 * stands);
+    let gape = there * there * set_.wide * (0.20 + 2.2 * own.z * own.z * own.z) * mix(1.7, 0.15, smoothstep(-0.18, 0.14, turn)); let fault = (own.w - 0.5) * 2.0 * set_.step_ * there * stands; let deep = min(0.24, 6.0 * gape) * (0.4 + 0.6 * stands) * mix(1.0, 0.25, smoothstep(-0.06, 0.12, turn));
     let at = cragLip(e, gape, deep, fault, reach, blur); o.high += at.x; o.open = max(o.open, at.y * saturate(gape * 60.0));
     if (leans) { let d = max(0.004, 0.5 * seen); let g = (cragLip(e + d, gape, deep, fault, reach, blur).x - cragLip(e - d, gape, deep, fault, reach, blur).x) / (2.0 * d); o.lean += g * vec2f(set_.way) / long; }
   }
@@ -94,7 +95,7 @@ fn cragHigh(p: vec2f, tile: vec2i, chart: i32, seen: f32, level: f32, stands: f3
   let slow = cragSlow(p, tile, chart); let lay = cragPatch(slow); let uv = cragScan(p, tile); var h = 0.0;
   if (lay.y < 1.0) { h += (1.0 - lay.y) * textureSampleLevel(uNearColor, uNearColorSampler, uv + cragShift(lay.x), NEAR_CRAG, level).a; }
   if (lay.y > 0.0) { h += lay.y * textureSampleLevel(uNearColor, uNearColorSampler, uv + cragShift(lay.x + 1.0), NEAR_CRAG, level).a; }
-  let rock = (h - CRAG_MIDDLE) * CRAG_DEEP; var o = cragJoints(p, tile, chart, slow, uv + cragShift(lay.x + step(0.5, lay.y)), seen, level, stands, false); o.high += rock * mix(0.45, 1.0, stands) * cragBroken(p, tile, chart); return o;
+  let rock = (h - CRAG_MIDDLE) * CRAG_DEEP; let whole = cragBroken(p, tile, chart); var o = cragJoints(p, tile, chart, slow, whole.y, uv + cragShift(lay.x + step(0.5, lay.y)), seen, level, stands, false); o.high += rock * mix(0.45, 1.0, stands) * whole.x; return o;
 }
 fn cragWeights(n: vec3f) -> vec3f { var w = n * n; w = w * w * w * vec3f(1.0, 1.0, 0.8); w /= w.x + w.y + w.z; w = max(w - 0.2, vec3f(0.0)); return w / (w.x + w.y + w.z); }
 // how high the rock stands over the face of the hill at a place on it, and how open a joint is there
@@ -117,13 +118,16 @@ fn cragMet(spot: CragSpot) -> CragFace {
   // ---- how it lies there, and what colour it is
   var sky = 0.0; var tint = vec3f(0.0); var high = 0.0; let fine = 1.0 - smoothstep(0.004, 0.014, seen); let grit = 1.0 - smoothstep(0.0014, 0.005, seen);
   for (var c = 0; c < 3; c++) {
-    if (w[c] <= 0.0) { continue; } let at = cragOn(p, c); let t = cragOnTile(tile, c); let slow = cragSlow(at, t, c); let lay = cragPatch(slow); let uv = cragScan(at, t); let dx = cragOn(spot.dx, c) * 0.5; let dy = cragOn(spot.dy, c) * 0.5;
+    if (w[c] <= 0.0) { continue; } let at = cragOn(p, c); let t = cragOnTile(tile, c); let slow = cragSlow(at, t, c); let lay = cragPatch(slow); let uv = cragScan(at, t);
+    let whole = cragBroken(at, t, c); let much = mix(0.45, 1.0, stands) * whole.x; let j = cragJoints(at, t, c, slow, whole.y, uv + cragShift(lay.x + step(0.5, lay.y)), seen, level, stands, true);
+    // (down the wall of a joint the pictures would be drawn out into stripes: there they are only a tone)
+    let fade = 1.0 + smoothstep(0.35, 1.2, length(j.lean)) * 0.09 / max(seen, 1e-5); let dx = cragOn(spot.dx, c) * (0.5 * fade); let dy = cragOn(spot.dy, c) * (0.5 * fade);
     var d = vec4f(0.0); var k = vec4f(0.0);
     if (lay.y < 1.0) { let u = uv + cragShift(lay.x); d += (1.0 - lay.y) * textureSampleGrad(uNearDetail, uNearDetailSampler, u, NEAR_CRAG, dx, dy); k += (1.0 - lay.y) * textureSampleGrad(uNearColor, uNearColorSampler, u, NEAR_CRAG, dx, dy); }
     if (lay.y > 0.0) { let u = uv + cragShift(lay.x + 1.0); d += lay.y * textureSampleGrad(uNearDetail, uNearDetailSampler, u, NEAR_CRAG, dx, dy); k += lay.y * textureSampleGrad(uNearColor, uNearColorSampler, u, NEAR_CRAG, dx, dy); }
-    let bump = d.xy * 2.0 - 1.0; let rock = (k.a - CRAG_MIDDLE) * CRAG_DEEP; let much = mix(0.45, 1.0, stands) * cragBroken(at, t, c); let j = cragJoints(at, t, c, slow, uv + cragShift(lay.x + step(0.5, lay.y)), seen, level, stands, true);
+    let bump = d.xy * 2.0 - 1.0; let rock = (k.a - CRAG_MIDDLE) * CRAG_DEEP;
     var slant = vec2f(bump.x, -bump.y) / sqrt(max(1.0 - dot(bump, bump), 0.12)) * (0.10 + 1.10 * much) - j.lean;
-    if (fine > 0.0) { let turned = vec2f(2.0 * at.x - at.y, at.x + 2.0 * at.y); let tdx = cragOn(spot.dx, c); let tdy = cragOn(spot.dy, c); let r = textureSampleGrad(uNearDetail, uNearDetailSampler, turned, NEAR_ROCK, vec2f(2.0 * tdx.x - tdx.y, tdx.x + 2.0 * tdx.y), vec2f(2.0 * tdy.x - tdy.y, tdy.x + 2.0 * tdy.y)); let b = r.xy * 2.0 - 1.0;
+    if (fine > 0.0) { let turned = vec2f(2.0 * at.x - at.y, at.x + 2.0 * at.y); let tdx = cragOn(spot.dx, c) * fade; let tdy = cragOn(spot.dy, c) * fade; let r = textureSampleGrad(uNearDetail, uNearDetailSampler, turned, NEAR_ROCK, vec2f(2.0 * tdx.x - tdx.y, tdx.x + 2.0 * tdx.y), vec2f(2.0 * tdy.x - tdy.y, tdy.x + 2.0 * tdy.y)); let b = r.xy * 2.0 - 1.0;
       let s = vec2f(b.x, -b.y); slant += fine * 0.55 * (vec2f(2.0 * s.x + s.y, 2.0 * s.y - s.x) / 2.236); sky += w[c] * fine * 0.5 * (r.a - 0.85); }
     out.tilt += w[c] * cragOff(slant, c); sky += w[c] * mix(1.0, d.a, 0.35 + 0.65 * much) * (1.0 - 0.8 * j.open); tint += w[c] * k.rgb; high += w[c] * (rock * much + j.high); out.open += w[c] * j.open;
   }
