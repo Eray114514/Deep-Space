@@ -12,6 +12,8 @@ import { OutpostDestructibles } from '../src/surface/destructibles.js';
 import { SurveyK9, ColonistRig } from '../src/surface/k9-and-body.js';
 import { FirstPersonBody } from '../src/surface/explorer/body.js';
 import { explorerModel } from '../src/surface/explorer/model.js';
+import { Jumper } from '../src/skydive/jumper.js';
+import { BEATS } from '../src/skydive/opening.js';
 import { PACE } from '../src/locomotion.js';
 
 let failures = 0;
@@ -639,20 +641,25 @@ test('Explorer across perspectives, cockpit and harness poses', () => {
   assert.ok(at.knee[0].z > 0 || at.pelvis.y > .65, 'turned rise transition moves legs toward cabin');
   assertFiniteObject3D(fp.root, 'FirstPersonBody.seatTransition');
 
-  for (const deployT of [0, .35, .57, .81, 1]) {
-    const hands = [-1, 1].map(side => ({
-      position: new THREE.Vector3(side * .31, -.05, -.39),
-      quaternion: new THREE.Quaternion(),
-      morphTargetInfluences: [deployT],
-    }));
+  // Worn under the harness it takes the jumper's pose, eye at the origin, and puts its hands where the jumper's are.
+  const jumper = new Jumper(), wrist = new THREE.Vector3();
+  for (const external of [true, false]) for (const pull of [-1, BEATS.grip, BEATS.throw, BEATS.stretch, BEATS.slips[1], BEATS.toggles[0], BEATS.toggles[1], 8]) {
+    const hanging = pull > BEATS.stretch + .5;
+    jumper.update({ pull, time: 2, torso: hanging ? 0 : -1.1, legs: 0, external, brakeLeft: pull > 5 ? 1 : 0, brakeRight: 0, toward: new THREE.Vector3(0, 1, 0) });
     fp.update(1 / 60, {
-      state: 'skydive', external: true,
+      state: 'skydive', external, armLayer: 8,
       localPos: [0, -1.7, 0], frameOrigin: shipOrigin, frameQuat: shipQuat,
-      dive: { deployT, hands },
+      dive: jumper,
     });
-    assert.ok(at.head.y > 1.45 && at.head.y < 1.85, 'head at harness eye level');
-    assert.ok(fp.upper.visible && fp.root.visible);
-    assertFiniteObject3D(fp.root, 'parachute deployment');
+    const when = `${external ? 'from outside' : 'from the eye'}, ${pull} s after the pull`;
+    assert.ok(at.head.y > 1.45 && at.head.y < 1.85, `head at harness eye level ${when}: ${at.head.y}`);
+    assert.ok(fp.root.visible && (fp.upper.visible || !external));
+    assert.ok(fp.arms.layers.isEnabled(8) && !fp.arms.layers.isEnabled(0), `the arms are drawn with the harness ${when}`);
+    if (pull >= BEATS.toggles[1]) for (let i = 0; i < 2; i++) {
+      const off = wrist.copy(jumper.grips[i].p).setY(jumper.grips[i].p.y + 1.7).distanceTo(at.wrist[i]);
+      assert.ok(off < .02, `hand ${i} is ${(off * 100).toFixed(1)} cm from its loop ${when}`);
+    }
+    assertFiniteObject3D(fp.root, `under the harness ${when}`);
   }
 
   fp.setLayer(0);

@@ -11,7 +11,7 @@ import { launchTestBrowser } from './test-renderer.js';
 
 
 const gpu = process.argv.includes('--gpu') || !!process.env.SHIP_GPU;
-const OUT = 'screenshots/skydive';
+const OUT = process.env.SHOTS || 'screenshots/skydive';
 await mkdir(OUT, { recursive: true });
 
 const { server, port } = await startServer(0);
@@ -193,29 +193,23 @@ try {
   await shot('02-hover-ramp-abyss');
 
   await page.evaluate(() => {
-    window.jumpTrace = { rise: 0, minShoulderZ: Infinity, gripGap: 0, heldFrames: 0,
-      minLeapSpan: Infinity, maxTumble: 0 };
-    const { scene, camera, skydiveCtl } = NMS._internals;
+    window.jumpTrace = { rise: 0, gripGap: 0, heldFrames: 0, minLeapSpan: Infinity, maxTumble: 0, blow: 0, upright: 9, beats: [] };
+    const { scene, skydiveCtl } = NMS._internals, heard = skydiveCtl.onBeat;
+    skydiveCtl.onBeat = (name, loud) => { jumpTrace.beats.push(name); heard?.(name, loud); };
     const sample = () => {
       const s = NMS.skydiveState();
       if (s.active) {
         jumpTrace.rise = Math.max(jumpTrace.rise, -s.sinkRate);
         jumpTrace.maxTumble = Math.max(jumpTrace.maxTumble, skydiveCtl.exitMotion().tip);
-        const hL = scene.getObjectByName('jump-glove-left');
-        const hR = scene.getObjectByName('jump-glove-right');
-        if (skydiveCtl.time > 0.05 && skydiveCtl.time < 0.55) {
-          jumpTrace.minLeapSpan = Math.min(jumpTrace.minLeapSpan, Math.abs(hR.position.x - hL.position.x));
-        }
-        for (const side of ['left', 'right']) {
-          const hand = scene.getObjectByName('jump-glove-' + side);
-          const socket = hand.geometry.userData.shoulderSocket.clone().add(hand.material.uniforms.shoulderOffset.value);
-          jumpTrace.minShoulderZ = Math.min(jumpTrace.minShoulderZ, camera.worldToLocal(hand.localToWorld(socket)).z);
-          if (s.deployT >= .58) {
-            const grip = hand.localToWorld(new NMS._THREE.Vector3(0, -.026, -.106));
-            const toggle = scene.getObjectByName('jump-toggle-' + side);
-            jumpTrace.gripGap = Math.max(jumpTrace.gripGap, grip.distanceTo(toggle.getWorldPosition(socket)));
-            jumpTrace.heldFrames++;
-          }
+        const { jumper, toggles } = skydiveCtl.rig, [hL, hR] = jumper.grips;
+        if (skydiveCtl.time > 0.05 && skydiveCtl.time < 0.55) jumpTrace.minLeapSpan = Math.min(jumpTrace.minLeapSpan, Math.abs(hR.p.x - hL.p.x));
+        jumpTrace.blow = Math.max(jumpTrace.blow, skydiveCtl.shock);
+        if (s.deployT > .3) jumpTrace.upright = Math.min(jumpTrace.upright, skydiveCtl.motion.torso);
+        for (let i = 0; i < 2; i++) {
+          if (!jumper.held[i] || s.deployT < .93) continue;
+          const palm = skydiveCtl.rig.root.localToWorld(jumper.palms[i].clone());
+          jumpTrace.gripGap = Math.max(jumpTrace.gripGap, palm.distanceTo(toggles[i].getWorldPosition(new NMS._THREE.Vector3())));
+          jumpTrace.heldFrames++;
         }
       }
       if (s.deployT < 1) requestAnimationFrame(sample);
@@ -238,16 +232,13 @@ try {
     const { scene, camera, skydiveCtl: ctl, skydiveViewCamera: cam } = NMS._internals;
     const syncPose = () => {
       ctl.updateQuat();
-      ctl.syncRig();
+      ctl.syncRig(0);
       camera.quaternion.copy(ctl.planet.frameOrientation).multiply(ctl.quat);
       scene.updateMatrixWorld(true);
       cam.updateMatrixWorld(true);
     };
-    const handR = ctl.rig.root.getObjectByName('jump-glove-right');
-    const handYInCam = () => {
-      const inv = new THREE.Matrix4().copy(cam.matrixWorld).invert();
-      return handR.localToWorld(new THREE.Vector3()).applyMatrix4(inv).y;
-    };
+    const inCam = (p) => ctl.rig.root.localToWorld(p.clone()).applyMatrix4(new THREE.Matrix4().copy(cam.matrixWorld).invert());
+    const handYInCam = () => inCam(ctl.rig.jumper.grips[1].p).y;
     const origPitch = ctl.pitch;
     const origYaw = ctl.yaw;
     ctl.pitch = -0.18;
@@ -257,12 +248,10 @@ try {
     NMS.lookPitch(60);
     syncPose();
     const lookupHandY = handYInCam();
-    // Look down sharply (-75 deg): sleeve socket stays behind eye plane.
+    // Look down sharply (-75 deg): where the suit is open at the neck stays below the picture.
     ctl.pitch = -1.32;
     syncPose();
-    const sock = handR.geometry.userData.shoulderSocket.clone().add(handR.material.uniforms.shoulderOffset.value);
-    const inv = new THREE.Matrix4().copy(cam.matrixWorld).invert();
-    const sockZDown = handR.localToWorld(sock).applyMatrix4(inv).z;
+    const neck = inCam(ctl.rig.jumper.collar), neckBelow = Math.atan2(-neck.y, -neck.z) * 180 / Math.PI - cam.fov / 2;
     // Turn head +22 deg sideways: body heading lags independently of camera yaw.
     ctl.pitch = origPitch;
     ctl.yaw = origYaw;
@@ -271,10 +260,10 @@ try {
     const headYawAfter = (ctl.yaw - ctl.glideYaw) * 180 / Math.PI;
     ctl.yaw = origYaw;
     syncPose();
-    return { levelHandY, lookupHandY, sockZDown, headYawAfter };
+    return { levelHandY, lookupHandY, neckBelow, headYawAfter };
   });
   check(freefallLookCheck.lookupHandY < freefallLookCheck.levelHandY - 0.15
-      && freefallLookCheck.sockZDown > 0.10
+      && freefallLookCheck.neckBelow > 0
       && Math.abs(freefallLookCheck.headYawAfter - 22) < 1.5,
     `freefall hands stay anchored to body across up/down/yaw camera motion ${JSON.stringify(freefallLookCheck)}`);
   await page.evaluate('NMS.lookPitch(-35)');
@@ -305,7 +294,7 @@ try {
     NMS.lookPitch(Math.round((startPitch - clamped) * 180 / Math.PI));
     return Math.abs(clamped + 0.62) < 0.01;
   });
-  check(pitchFloorOk, 'canopy downward look pitch is clamped at -0.62 rad to prevent sleeve/riser clipping');
+  check(pitchFloorOk, 'canopy downward look pitch is clamped at -0.62 rad');
   // Look up overhead to capture the inflated wing and the loaded line groups.
   await page.evaluate(() => {
     const sd = NMS._internals;
@@ -316,9 +305,11 @@ try {
   await shot('04-parafoil-canopy-overhead');
   await page.waitForFunction('NMS.skydiveState().deployT === 1 && jumpTrace.heldFrames > 0');
   const trace = await page.evaluate(() => jumpTrace);
-  check(trace.rise > 4 && trace.minShoulderZ > .05 && trace.gripGap < .001
-      && trace.minLeapSpan < 0.55 && trace.maxTumble > 0.30,
-    `ramp pushes off upward with forward leap throw, sleeve ends stay behind the eye, toggles stay in the grasp ${JSON.stringify(trace)}`);
+  check(trace.rise > 4 && trace.gripGap < .001 && trace.minLeapSpan < 0.55 && trace.maxTumble > 0.30,
+    `ramp pushes off upward with forward leap throw, loops stay in the fists ${JSON.stringify(trace)}`);
+  // (what the frames happened to catch of it: skydiveopeningtest.js has the whole curve)
+  check(trace.blow > .6 && trace.upright < -.2 && trace.beats.filter((b) => b !== 'open').join(' ') === 'throw pin load slip slip slip tip tip loops',
+    `one blow swings the jumper upright, and what is heard keeps its order ${trace.beats.join(' ')}`);
 
   // Look toward the mountain horizon (-6° pitch so peripheral risers/toggles + mountain both show) and bank right!
   await page.evaluate('NMS.lookPitch(-76)');
@@ -343,11 +334,12 @@ try {
   check(postTouchdown.state === 'walk' && !postTouchdown.weapon.rendered && postTouchdown.weapon.equip === 'holstered'
       && (postTouchdown.landDip > 0.05 || postTouchdown.runOut > 0.05 || postTouchdown.collapsing),
     `parachute touchdown transitions seamlessly to walk with knee dip, run-out, canopy collapse and empty hands ${JSON.stringify(postTouchdown)}`);
-  await page.waitForFunction(() => !NMS.skydiveState().collapsing
-      && !NMS._internals.skydiveCtl.rig.root.visible
+  await page.waitForFunction(() => NMS._internals.skydiveCtl.holding === 0
       && Math.abs(NMS._internals.walkCtl.eyeHeight - NMS._internals.walkCtl.standEyeHeight) < 0.06,
     null, { timeout: 10000 });
-  check(true, 'touchdown canopy collapse clears cleanly and knees recover to standing height');
+  const settled = await page.evaluate(() => { const { rig, lying } = NMS._internals.skydiveCtl, { x } = rig.cloth; let top = 0; for (let i = 1; i < x.length; i += 3) top = Math.max(top, x[i]); return { lying: !!lying, seen: rig.root.visible, layer: rig.root.layers.mask, top }; });
+  check(settled.lying && settled.seen && settled.layer === 1, `the wing lies where the feet came down, a thing of the world ${JSON.stringify(settled)}`);
+  check(true, 'hands let the loops go and knees recover to standing height');
 
   await page.waitForFunction('NMS.shipLandingState().orbitalStandby === true', null, { timeout: 30000 });
   check(true, 'unmanned hover ship automatically seals ramp and climbs to orbital standby');

@@ -177,7 +177,7 @@ try {
   await until(() => NMS._internals.skydiveCtl.deployT >= 1);
   await pose('canopy', { azimuth: 2.88, distance: 2.28, height: 1.06, side: 0, rise: .1 });
   await pose('toggles', null);
-  assert.ok(await page.evaluate(() => NMS._internals.skydiveCtl.rig.hands.every(h => h.visible)));
+  assert.ok(await page.evaluate(() => NMS._internals.skydiveCtl.rig.jumper.held.every(Boolean)));
   assert.deepEqual(errors, []);
   console.log('PASS: explorer perspectives, ramp, pilot seat, freefall and canopy');
 } finally {
