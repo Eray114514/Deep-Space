@@ -1634,7 +1634,7 @@ export class WgslWorldRenderer {
       if (!g.gridMorph || !mesh.material?.userData?.wgslWorld?.terrainCaster) continue;
       const { position, aLocal } = g.attributes;
       if (!aLocal?.data || this.buffers.has(position) || !frustum.intersectsObject(mesh)) continue;
-      if (this.uploadBytes + position.array.byteLength + aLocal.data.array.byteLength > limit) continue;
+      if (this.uploadBytes + position.array.byteLength + aLocal.data.count * aLocal.data.stride * 4 > limit) continue;
       this.streamBuffers.watch(g);
       this.gpuBuffer(position, GPUBufferUsage.VERTEX);
       this.gpuBuffer(aLocal.data, GPUBufferUsage.VERTEX);

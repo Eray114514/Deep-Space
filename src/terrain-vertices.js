@@ -564,10 +564,43 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
     maxMorphHeightDelta, maxMorphDelta: Math.sqrt(maxMorphDeltaSq), minHeight, maxHeight, maxBakedDepth };
 }
 
+// A render position has already had the tile origin subtracted in
+// double precision. Adding it back usually reproduces aLocal exactly.
+// Store the original word wherever the two float casts round differently,
+// including at a cube seam or on a coarse tile far from its origin.
+function compactShape(mesh, center) {
+  const shape = mesh.shadow || mesh;
+  const { packed, stride, layout } = shape;
+  const points = mesh.relativePositions;
+  if (packed.length < 4096 || layout[0].name !== 'aLocal') return;
+  const origin = [center.x, center.y, center.z];
+  const src = new Uint32Array(packed.buffer, packed.byteOffset, packed.length);
+  const patches = [];
+  for (let i = 0, j = 0; i < points.length; i += 3, j += stride) {
+    for (let k = 0; k < 3; k++) {
+      if (!Object.is(Math.fround(points[i+k] + origin[k]), packed[j+k])) {
+        patches.push(j+k, src[j+k]);
+      }
+    }
+    if (patches.length >= points.length / 2) return;
+  }
+  const compact = new Uint32Array(packed.length - points.length + patches.length);
+  let at = 0;
+  for (let j = 0; j < src.length; j += stride) {
+    for (let k = 3; k < stride; k++) compact[at++] = src[j+k];
+  }
+  compact.set(patches, at);
+  shape.packed = new Float32Array(compact.buffer);
+  shape.origin = origin;
+  // The worker transfers the same backing store once.
+  shape.relativePositions = points;
+}
+
 // On many tiles half the material channels are constant, including the
 // parent deltas. Keep one word for those channels. Compare the bits so
 // negative zero and NaN payloads survive a round trip too.
-export function compactSurface(mesh) {
+export function compactSurface(mesh, center) {
+  if (center) compactShape(mesh, center);
   const { packed, stride, shadow } = mesh;
   if (!shadow || stride > 31 || packed.length < 4096) return;
   const words = new Uint32Array(packed.buffer, packed.byteOffset, packed.length);
@@ -661,6 +694,36 @@ export class SurfaceStream extends THREE.InterleavedBuffer {
       this.array = new Float32Array(words.buffer);
     }
     return this.mirror;
+  }
+}
+
+// The GPU still sees the original interleaved layout. A child only
+// needs the depth channel of a water tile, which can be read in place.
+export class ShapeStream extends SurfaceStream {
+  constructor(shape) {
+    super(shape);
+    this.origin = shape.origin;
+    this.points = shape.relativePositions;
+  }
+
+  read(i, c) {
+    if (!this.surfaceColumns || c < 3) return this.array[i * this.stride + c];
+    return this.surfaceColumns[i * (this.stride - 3) + c - 3];
+  }
+
+  expand(words) {
+    const { points, origin, surfaceColumns, stride } = this;
+    const dest = new Float32Array(words.buffer, words.byteOffset, words.length);
+    const src = new Uint32Array(surfaceColumns.buffer, surfaceColumns.byteOffset, surfaceColumns.length);
+    let at = 0;
+    for (let i = 0, j = 0; i < points.length; i += 3, j += stride) {
+      dest[j] = points[i] + origin[0];
+      dest[j+1] = points[i+1] + origin[1];
+      dest[j+2] = points[i+2] + origin[2];
+      for (let k = 3; k < stride; k++) words[j+k] = src[at++];
+    }
+    for (; at < src.length; at += 2) words[src[at]] = src[at+1];
+    return words;
   }
 }
 

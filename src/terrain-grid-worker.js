@@ -14,7 +14,7 @@ function tile(data, transfer) {
   if (values.middles) transfer.push(values.middles.buffer);
   if (data.vertices) {
     const mesh = values.vertices = prepareVertices(field, data, values);
-    compactSurface(mesh);
+    compactSurface(mesh, data.vertices.node.centerPos);
     if (mesh.shadow) transfer.push(mesh.shadow.packed.buffer);
     if (mesh.groundBlocks) transfer.push(mesh.groundBlocks.buffer);
     if (mesh.diagonals) transfer.push(mesh.diagonals.buffer);
