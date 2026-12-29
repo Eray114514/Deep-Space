@@ -69,6 +69,8 @@ import { GRAVEL, PLOT_WGSL, SHINGLE_GROUND_WGSL, SHINGLE_HIGH, SHINGLE_LOW, SHIN
 import { SAND_WGSL } from './sand-wgsl.js';
 import { ICE_WGSL } from './ice-wgsl.js';
 import { SNOW_WGSL } from './snow-wgsl.js';
+import { SNOW_PRINTS_WGSL } from './snow-prints-wgsl.js';
+import { SNOW_EDGE_WGSL } from './snow-edge-wgsl.js';
 import { CRUST_WGSL } from './crust-wgsl.js';
 import { SOIL_WGSL } from './soil-wgsl.js';
 import { SOD_WGSL } from './sod-wgsl.js';
@@ -338,7 +340,7 @@ var<private> gLitter: LitterSpot;        // what kind
 var<private> gHoar: vec3f;               // what is white there: snow, or on some worlds salt
 var<private> gSnowy: f32 = 0.0;          // share of it that is snow, near enough to be worked out
 var<private> gSnowCalm: f32 = 0.0;       // how far the trees keep the wind off that
-var<private> gSnowSpark: f32 = 0.0;
+var<private> gSnowSpark: f32 = 0.0; var<private> gSnowRim: vec2f = vec2f(0.0); // its slope where it ends
 var<private> gSandFilm: f32 = 0.0;       // how much of it stands under a film of water
 var<private> gShingleSea: vec3f = vec3f(0.0); // share that is a beach of stones; how high that lies over the sea, and how far from it
 //#old
@@ -711,6 +713,8 @@ ${TUFT_WGSL}
 ${SAND_WGSL}
 ${ICE_WGSL}
 ${SNOW_WGSL}
+${SNOW_PRINTS_WGSL}
+${SNOW_EDGE_WGSL}
 ${SOIL_WGSL}
 ${SOD_WGSL}
 ${LITTER_WGSL}
@@ -1566,7 +1570,7 @@ override fromOrbit: bool = false;
         crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres);
       } }
       if (!fromOrbit) { gCragHeld = cragHeld(gCragFace, gCragTile) * craggy; }
-      cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy)), nd, 0.6 * gCragHeld * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep)))), hgt - U.uT0, ground, pixelMetres);
+      cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy * mix(0.25, 1.0, smoothstep(0.02, 0.14, pixelMetres)))), nd, 0.6 * gCragHeld * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep)))), hgt - U.uT0, ground, pixelMetres);
       gHoar = U.uLand[LAND_SNOW];
       // @springs ground
       // (and a hand's breadth away the scans of blocks are out of focus)
@@ -2288,7 +2292,7 @@ override fromOrbit: bool = false;
     } }
 
 //#land
-    gSnowW = max(cover.snow, min(-in.vFoot.y, 1.0));
+    gSnowW = max(cover.snow, min(-in.vFoot.y, 1.0)); var ends = 1.3 * (cover.snow - 0.5);
     // Where the snow is thinning it lies in drifts: metres deep into a hollow,
     // gone off the next rise. From afar the drifts run together into their mean.
     if (!fromOrbit) { if (U.uEarthLike > 0.5 && cover.snow > 0.01 && cover.snow < 0.99 && pixelMetres < 6.0) {
@@ -2298,7 +2302,7 @@ override fromOrbit: bool = false;
       let lies = 1.7 * (cover.snow - 0.5) + dot(waves, seen);
       let soft = 0.10 + 0.75 * (1.0 - dot(seen, vec4f(0.42, 0.30, 0.18, 0.10)));
       let lain = smoothstep(-soft, soft, lies);
-      gSnowW = max(lain, min(-in.vFoot.y, 1.0));
+      gSnowW = max(lain, min(-in.vFoot.y, 1.0)); ends = lies;
       // What thaws at the edge of a patch soaks the ground there. The patch is a hand or two thick, highest
       // in the middle, and the last of the snow is old and grey
       let last_ = seen.z * (1.0 - smoothstep(0.40, 0.80, cover.snow)); gBankWet = max(gBankWet, 0.85 * last_ * smoothstep(-0.36, -0.04, lies) * (1.0 - lain));
@@ -2307,6 +2311,10 @@ override fromOrbit: bool = false;
         if (clear > 0.0) { gThaw = vec3f((vec2f(dot(snowDrifts(meadowCoords(here + 0.12 * U.uScanFrame[0], U.uCoverPhase, U.uMeadowTurns)), vec4f(1.0)), dot(snowDrifts(meadowCoords(here + 0.12 * U.uScanFrame[1], U.uCoverPhase, U.uMeadowTurns)), vec4f(1.0))) - all_) / 0.12 * (0.46 * clear * exp(-2.4 * max(lies + 0.1, 0.0))), gThaw.z); }
       }
     } }   // (blown in against a stone: ground-heaps.js)
+    if (!fromOrbit) { if (cover.snow > 0.01 && cover.snow < 0.99 && pixelMetres < 0.9) {
+      let a = length(scanDx); let b = length(scanDy); let foot = pow(max(min(a, b), 1e-5), 0.35) * pow(max(a, b), 0.65); let near_ = 1.0 - smoothstep(0.45, 0.9, pixelMetres);
+      let edge = snowEdge(ends, scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy, U.uScanTile[0].xy, foot); gSnowW = mix(gSnowW, max(edge.share, min(-in.vFoot.y, 1.0)), near_); gSnowRim = edge.slope * near_;
+    } }
     diffuseColor = vec4f(mix(diffuseColor.rgb, U.uLand[LAND_SNOW] * mix(vec3f(1.0), SNOW_OLD, gThaw.z), gSnowW), diffuseColor.a);
 
 //#old
@@ -3357,20 +3365,18 @@ override fromOrbit: bool = false;
     var tone = snow.colour;
     if (gThaw.z > 0.01) {
       // (needles, bark and dust come out of it as it goes, and stay on top)
-      let near_ = 1.0 - smoothstep(6.0, 26.0, spot.away); let dust = terrainField(plot * 1.9 + 7.0); let bits = smoothstep(0.60, 0.74, terrainField(plot * 23.0 + 3.0)) * smoothstep(0.36, 0.62, dust) * near_;
+      let near_ = 1.0 - smoothstep(6.0, 26.0, spot.away); let dust = terrainField(plot * 1.9 + 7.0); let a = length(scanDx); let b = length(scanDy); var bits = 0.0; if (gSnowCalm > 0.02) { bits = snowLitter(spot.at, spot.tile, pow(max(min(a, b), 1e-5), 0.35) * pow(max(a, b), 0.65), gSnowCalm * smoothstep(0.30, 0.62, dust)) * near_; }
       tone *= mix(vec3f(1.0), SNOW_OLD * (0.80 + 0.40 * dust) * mix(vec3f(1.0), vec3f(0.34, 0.27, 0.20), 0.8 * bits), gThaw.z);
     }
     diffuseColor = vec4f(mix(diffuseColor.rgb, tone, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, snow.rough, k); gSnowSpark = snow.spark * k * (1.0 - 0.7 * gThaw.z);
-    gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-snow.slope - gThaw.xy, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, snow.sun, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - snow.sky) * k);
-    // (it ends in an edge a few fingers high)
-    gAlpineRelief += 0.07 * smoothstep(0.25, 0.85, gSnowW) * (1.0 - smoothstep(12.0, 45.0, spot.away));
+    gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-snow.slope - gThaw.xy - gSnowRim, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, snow.sun, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - snow.sky) * k);
   } }
   if (!fromOrbit) { if (gSnowW > 0.35 && U.uTrackCount > 0.5) {
-    let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)) * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame; let wide = 0.7 * max(length(scanDx), length(scanDy));
-    let trod = trackSeen(scanChart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), wide, length(scanChart)); let k = smoothstep(0.35, 0.70, gSnowW);
-    gScanTilt = mix(gScanTilt, gScanTilt * trod.left + U.uScanFrame * vec3f(-trod.slope, 0.0), k); gScanSlope *= mix(1.0, trod.left, k); gSunContact *= mix(1.0, trod.sun, k); blockedSky = max(blockedSky, (1.0 - trod.sky) * k);
-    // light comes into a hole in snow through its walls, and is blue by then
-    diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.70, 0.87, 1.02), trod.blue * k), diffuseColor.a);
+    let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)) * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame; let a = length(scanDx); let b = length(scanDy);
+    let trod = snowTrod(scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy, U.uScanTile[0].xy, scanChart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), pow(min(a, b), 0.35) * pow(max(a, b), 0.65), length(scanChart)); let k = smoothstep(0.35, 0.70, gSnowW);
+    gScanTilt = mix(gScanTilt, gScanTilt * trod.left + U.uScanFrame * vec3f(-trod.slope, 0.0), k); gScanSlope *= mix(1.0, trod.left, k); gSunContact *= mix(1.0, trod.sun, k); blockedSky = max(blockedSky * mix(1.0, trod.left, k), (1.0 - trod.sky) * k); gSnowSpark *= mix(1.0, trod.left, k);
+    diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), snowDeepTone(trod.deep), k), diffuseColor.a);
+    gSilverGlow += diffuseColor.rgb * vec3f(0.80, 0.92, 1.0) * (trod.glow * k);
   } }
   if (!fromOrbit) { if (gShingle > 0.003) {
     var lies = ground;

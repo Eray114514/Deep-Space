@@ -34,7 +34,7 @@ export class GroundTracks {
     // to the left is up x way; runners set their feet nearly in one line, and a little turned out
     const s = [up[1] * e[2] - up[2] * e[1], up[2] * e[0] - up[0] * e[2], up[0] * e[1] - up[1] * e[0]], aside = (gait === 'run' ? 0.055 : gait === 'land' ? 0.16 : 0.095) * side, out = 0.10 * side;
     const point = e.map((v, i) => v * Math.cos(out) + s[i] * Math.sin(out)), place = [at.x + s[0] * aside, at.y + s[1] * aside, at.z + s[2] * aside];
-    return this.press({ place, point, kind: side, deep: sunk > 0.05 ? sunk * 1.08 : mix('deep') * (GAIT[gait] ?? 1), crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: SHOE });
+    return this.press({ place, point, kind: side, deep: sunk > 0.05 ? sunk * 1.08 : mix('deep') * (GAIT[gait] ?? 1), crisp: mix('crisp'), lasts: mix('lasts'), rise, radius: sunk > 0.05 ? SHOE + 0.06 : SHOE });
   }
   /** Both feet at once, after a fall; hard: 0 to 1. */
   land({ hard = 0.4, ...step }) {

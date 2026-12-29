@@ -10,6 +10,7 @@ import { COLOURS, SWARD } from '../../../landform/bare.js';
 import { BARE_LAYOUT, BARE_LOOKUP, RING } from '../bare-lookup-wgsl.js';
 import { BarePages } from '../bare-pages.js';
 import { FAR_DUST_WGSL } from './far-dust-wgsl.js';
+import { SNOW_PRINTS_WGSL } from './snow-prints-wgsl.js';
 import { ICE_WGSL } from './ice-ground-wgsl.js';
 import { SAND_WGSL } from './sand-wgsl.js';
 import { STRATA_WALL_WGSL } from './strata-wall-wgsl.js';
@@ -50,7 +51,7 @@ const declarations = 'struct BareUniforms {\n' + LAYOUT.map(([name, type]) => ` 
   + TEXTURES.map(([name, binding, kind]) => `@group(2) @binding(${binding}) var ${name}: texture_2d${kind === 'array' ? '_array' : ''}<f32>;\n@group(2) @binding(${binding + 1}) var ${name}Sampler: sampler;`).join('\n')
   + `\n@group(2) @binding(${MACRO}) var uMacroTerrainMap: texture_2d<f32>;\n@group(2) @binding(${TABLE}) var uBareTable: texture_2d<u32>;\n`;
 
-export const bareGroundWGSL = THREE_LIGHTING_WGSL + declarations + BARE_LOOKUP + SURFACE_ATMOSPHERE_WGSL + GRID_MORPH + TRACK_WGSL + TUFT_WGSL + SAND_WGSL + ICE_WGSL + /* wgsl */`
+export const bareGroundWGSL = THREE_LIGHTING_WGSL + declarations + BARE_LOOKUP + SURFACE_ATMOSPHERE_WGSL + GRID_MORPH + TRACK_WGSL + TUFT_WGSL + SAND_WGSL + ICE_WGSL + SNOW_PRINTS_WGSL + /* wgsl */`
 // what the world is made of, see MAKES
 const MAKE = 0.0;
 // and whether it has no air at all: dust that nothing but impacts has ever moved
@@ -736,10 +737,16 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
     let made = sandLaid(here); base = mix(base, made.colour, worked); roughness = mix(roughness, made.rough, worked); open = mix(open, made.sky, worked); spared *= mix(1.0, made.sun, worked);
     loose = mix(loose, U.uScanFrame[0] * made.slope.x + U.uScanFrame[1] * made.slope.y, worked);
   }
+  var trodden = vec3f(0.0);
   if (U.uTrackCount > 0.5 && viewDist < 80.0 && worked < 0.99) {
     let chart = offset * U.uScanFrame; let lies = normalize(up - slope) * U.uScanFrame; let toEye = normalize(-chart); let sun = starWay(vLocalPos) * U.uScanFrame; let k = (1.0 - rock) * (1.0 - hard) * (1.0 - worked) * (1.0 - salted);
+    if (MAKE == 1.0) {
+      let a = length(px); let b = length(py); let trod = snowTrod(chart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy, U.uScanTile[0].xy, chart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), pow(min(a, b), 0.35) * pow(max(a, b), 0.65), viewDist);
+      loose = mix(loose, loose * trod.left + U.uScanFrame[0] * trod.slope.x + U.uScanFrame[1] * trod.slope.y, k); spared *= mix(1.0, trod.sun, k); open *= mix(1.0, trod.sky, k); base *= mix(vec3f(1.0), snowDeepTone(trod.deep), k); trodden = base * vec3f(0.80, 0.92, 1.0) * (trod.glow * k);
+    } else {
     let trod = trackSeen(chart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), 0.7 * footprint, viewDist);
     loose = mix(loose, loose * trod.left + U.uScanFrame[0] * trod.slope.x + U.uScanFrame[1] * trod.slope.y, k); spared *= mix(1.0, trod.sun, k); open *= mix(1.0, trod.sky, k); base *= 1.0 - 0.10 * k * (1.0 - trod.left);
+    }
   }
   var brine = 0.0; var stir = vec2f(0.0);
   if (SALT && salted > 0.0) {
@@ -797,16 +804,17 @@ fn blownSnow(g: BareGround, share: f32, footprint: f32) -> vec4f {
   // (one number of a page has to do for the whole height of a wall: what shades one block of it is drawn
   // down it as a black splinter, so near by the wall goes by its mesh and the shadows of that)
   let paged = ground.weight * (1.0 - 0.88 * overhang * (1.0 - smoothstep(700.0, 2600.0, viewDist)));
+  var past = 1.0;   // what the land leaves of it
   if (ground.weight > 0.0) {
     if (U.uOwnSun > 0.5) {
-      gStarTrans0 *= mix(1.0, bareSun(ground, up, gStarDir0, soft.x), paged);
+      past = mix(1.0, bareSun(ground, up, gStarDir0, soft.x), paged); gStarTrans0 *= past;
       if (U.uLocalStarCount > 1) { gStarTrans1 *= mix(1.0, bareSun(ground, up, gStarDir1, soft.y), paged); }
     } else {
       // (the texels of a page run down a wall in streaks, and there the shadow maps know better)
       let hangs = select(0.0, smoothstep(0.9, 1.5, steep) * (1.0 - smoothstep(300.0, 650.0, viewDist)), MAKE == 2.0);
       // (nor is the rim of a shadow on broken rock the soft line that a page has of it: what stands up is lit first)
       var rim = 0.0; if (MAKE == 2.0 && viewDist < 90.0) { rim = (0.16 * (grain(spot(ground, vec2i(-2), vec2f(0.0)), key + 71).x - 0.5) + 0.12 * (grain(spot(ground, vec2i(0), vec2f(0.0)), key + 72).x - 0.5)) * (1.0 - smoothstep(35.0, 90.0, viewDist)); }
-      gSunContact = mix(1.0, bareSun(ground, up + gStarDir0 * rim, gStarDir0, soft.x), paged * (1.0 - hangs));
+      gSunContact = mix(1.0, bareSun(ground, up + gStarDir0 * rim, gStarDir0, soft.x), paged * (1.0 - hangs)); past = gSunContact;
     }
   }
   gSunContact *= spared * (1.0 - 0.75 * beside.y) * (1.0 - footShade(in.vFoot.x, in.vAside, gStarDir0));   // (the shadow map does not reach into the crack along a stone)
@@ -830,7 +838,7 @@ ${SURFACE_LIGHTING_WGSL}
   // (a wall has been given only its own half of the sky already)
   let sky = pow(max(mix(1.0, ground.sky, paged) * open, 1e-3), 1.0 - 0.55 * saturate(1.15 - 1.15 * dot(localN, up))); let day = smoothstep(-0.02, 0.25, dot(up, gStarDir0));
   let across = diffuseColor.rgb * diffuseColor.rgb * U.uOwnStar0 * (0.3183 * gStarVis0 * day * (0.03 + 0.7 * (1.0 - sky)) * max(dot(up, gStarDir0), 0.1)) * select(1.0, 0.38, VOID);
-  var color = (reflectedLight.indirectDiffuse * sky + reflectedLight.directDiffuse + reflectedLight.indirectSpecular * sky + reflectedLight.directSpecular + across) * cold + totalEmissiveRadiance;
+  var color = (reflectedLight.indirectDiffuse * sky + reflectedLight.directDiffuse + reflectedLight.indirectSpecular * sky + reflectedLight.directSpecular + across + trodden * U.uOwnStar0 * (0.3183 * gStarVis0 * past)) * cold + totalEmissiveRadiance;
   if (SALT && brine > 0.003 && !ownSun && U.air_uEnabled > 0.5) {
     // brine a finger deep: the sky over the hills on the other side, and those (the page knows how high they stand)
     let lies = normalize(up - ground.du * stir.x - ground.dv * stir.y); let to = -normalize(offset); let mirror = brine * (0.02 + 0.98 * pow(1.0 - saturate(dot(lies, to)), 5.0));
