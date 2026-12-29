@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { binaryAsset } from '../../binary-asset.js';
+import { binaryAsset, loadImage } from '../../binary-asset.js';
 
 // The gloves, and the bones that bend them. Built by tools/blender/explorer
 // (gloves.py, then pack-gloves.mjs); the table of joints is the one of hand.py.
@@ -212,9 +212,7 @@ export function glovePictures() {
   pictures = { colour: make('glove colour', [44, 47, 49, 255]), lean: make('glove lean', [128, 128, 150, 128]) };
   if (typeof document === 'undefined') return pictures;
   const read = async (name) => {
-    const image = new Image();
-    image.src = `${FOLDER}glove-${name}.webp`;
-    await image.decode();
+    const image = await loadImage(`${FOLDER}glove-${name}.webp`, { show: view => view.onFoot });
     const canvas = document.createElement('canvas');
     canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
     const c = canvas.getContext('2d', { willReadFrequently: true });

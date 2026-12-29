@@ -1,3 +1,4 @@
+import { loadImage } from '../binary-asset.js';
 import * as THREE from 'three';
 
 // One linear texture for both views of the suit. RG is the woven backing,
@@ -20,8 +21,7 @@ export function suitTextiles() {
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   for (const [file, channel] of [['linen-weave', 0], ['leather-pad', 2]]) {
-    const scan = new Image();
-    scan.onload = () => {
+    loadImage('/assets/halcyon/surfacing/' + file + '-normal.jpg', { show: view => view.onFoot }).then(scan => {
       ctx.drawImage(scan, 0, 0, size, size);
       const { data } = ctx.getImageData(0, 0, size, size);
       for (let i = 0; i < pixels.length; i += 4) {
@@ -29,8 +29,7 @@ export function suitTextiles() {
         pixels[i + channel + 1] = data[i + 1];
       }
       packed.needsUpdate = true;
-    };
-    scan.src = '/assets/halcyon/surfacing/' + file + '-normal.jpg';
+    }, () => {});
   }
   return packed;
 }

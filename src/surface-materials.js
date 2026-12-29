@@ -1,3 +1,4 @@
+import { download } from './binary-asset.js';
 import * as THREE from 'three';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 
@@ -48,7 +49,8 @@ export function configureSurfaceMaterials(renderer) {
     .setTranscoderPath('/assets/vendor/basis/')
     .detectSupport(renderer);
   for (const [name, file] of Object.entries(files)) {
-    loader.load(`/assets/surfaces/${file}`, (texture) => {
+    download(`/assets/surfaces/${file}`, { show: view => view.altitude < 1500 })
+      .then(bytes => new Promise((resolve, reject) => loader.parse(bytes, resolve, reject))).then(texture => {
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 4);
       texture.colorSpace = name.endsWith('Color') ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -56,7 +58,7 @@ export function configureSurfaceMaterials(renderer) {
       target.value = texture;
       target.ready = true;
       for (const listener of target.listeners) listener(texture);
-    }, undefined, (error) => {
+    }, error => {
       // Neutral procedural placeholders are intentional fallbacks: a missing
       // KTX2 can never turn terrain white, black or invisible.
       surfaceMaterialSlots[name].error = String(error?.message || error);

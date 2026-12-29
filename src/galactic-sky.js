@@ -1,3 +1,4 @@
+import { download } from './binary-asset.js';
 import * as THREE from 'three';
 import { releaseAfterUpload } from './release-pixels.js';
 import { makeRng } from './rng.js';
@@ -152,6 +153,7 @@ export class GalacticSky {
     this.catalog = catalog;
     this.maxWidth = maxWidth;
     this.maps = new Map();
+    this.downloads = new AbortController();
     this.gain = null;
     this.prepare(catalog.getSystem(HOME_SYSTEM_ID));
   }
@@ -160,7 +162,9 @@ export class GalacticSky {
     if (!this.maps.has(plate)) {
       // An image element would be decoded by the frame that first draws it, for most of a second.
       const map = new THREE.Texture();
-      new THREE.ImageBitmapLoader().load(`/assets/sky/${plate}.webp`, async image => {
+      download(`/assets/sky/${plate}.webp`, { format: 'blob', signal: this.downloads.signal,
+        show: scene => scene.altitude > 12000 && (this.incoming?.map === map || this.incoming?.cap === map),
+      }).then(blob => createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })).then(async image => {
         const { width, height } = image;
         if (width > this.maxWidth) {
           const full = image;
@@ -175,7 +179,7 @@ export class GalacticSky {
         map.needsUpdate = true;
         if (plate !== 'home') await this.upload?.(map);
         map.userData.ready = true;
-      }, undefined, () => console.warn(`Sky plate ${plate} unavailable, retaining the procedural sky.`));
+      }, () => !this.disposed && console.warn(`Sky plate ${plate} unavailable, retaining the procedural sky.`));
       map.name = 'galactic-' + plate;
       map.flipY = false;
       if (plate !== 'cap') map.wrapS = THREE.RepeatWrapping;
@@ -227,6 +231,7 @@ export class GalacticSky {
 
   dispose() {
     this.disposed = true;
+    this.downloads.abort();
     releaseView(this.active);
     releaseView(this.incoming);
     for (const map of this.maps.values()) map.dispose();

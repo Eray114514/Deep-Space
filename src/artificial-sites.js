@@ -1,3 +1,4 @@
+import { download } from './binary-asset.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -70,7 +71,7 @@ function attachHeroAsset(group, site) {
     ? '/assets/civilization/city-terminal.glb'
     : site.type === 'hero-floating-city' ? '/assets/civilization/aerostat-core.glb' : null;
   if (!path) return;
-  if (!heroAssetCache.has(path)) heroAssetCache.set(path, heroAssetLoader.loadAsync(path));
+  if (!heroAssetCache.has(path)) heroAssetCache.set(path, download(path, { show: false }).then(bytes => heroAssetLoader.parseAsync(bytes, '/assets/civilization/')));
   heroAssetCache.get(path).then((gltf) => {
     if (!group.parent) return;
     const asset = gltf.scene.clone(true);
