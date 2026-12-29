@@ -1219,7 +1219,7 @@ export class WgslWorldRenderer {
       if (this.hooks && (mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender
         || mesh.onBeforeShadow !== THREE.Object3D.prototype.onBeforeShadow)) state.varyingPass = this.passId;
       if (state.bindingPass === this.passId && state.varyingPass !== this.passId) {
-        entry.materialGroup = temporal ? state.temporalShared.materialGroup : state.shared.materialGroup;
+        entry.materialGroup = state.passGroup;
         return entry;
       }
       state.bindingPass = this.passId;
@@ -1234,6 +1234,12 @@ export class WgslWorldRenderer {
         if (!binding) entry.temporalMaterials.set(state, binding = {});
       }
     }
+    // Each cascade submits before the next one. Its pass-wide plant
+    // constants can share a page, independently of colour and draw hooks.
+    const plantShadow = !camera && !temporal && this.batchPlantUniforms
+      && desc.bindingScope === 'pass' && desc.cascadeInvariant
+      && state.varyingPass !== this.passId && mesh.userData.vegetationKind;
+    if (plantShadow) binding = state.plantShadow ??= {};
     if (state.scratch) {
       packUniforms(state.layout, desc.uniforms, state.scratch);
       const words = state.scratch.u32;
@@ -1242,7 +1248,7 @@ export class WgslWorldRenderer {
         binding.pair ??= new Uint32Array(words.length * 2);
         binding.pair.set(words);
         binding.pair.set(previous, words.length);
-        if (this.batchPlantUniforms && binding.pair.byteLength >= 1024
+        if (this.batchPlantUniforms
             && mesh.userData.vegetationKind && desc.bindingScope === 'pass'
             && state.varyingPass !== this.passId) {
           this.plantUniforms ??= new PlantUniforms(this.device);
@@ -1256,6 +1262,9 @@ export class WgslWorldRenderer {
             size: binding.pair.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
           this.#uploadUniforms(binding.uniformBuffer, binding.pair);
         }
+      } else if (plantShadow) {
+        this.plantUniforms ??= new PlantUniforms(this.device);
+        this.plantUniforms.stage(binding, words, 'shadow');
       } else if (!sameWords(binding.words, words)) {
         if (binding.passId === this.passId) {
           // The shared snapshot is already referenced by this command buffer.
@@ -1313,6 +1322,7 @@ export class WgslWorldRenderer {
       buffers?.forEach((buffer, i) => entries.push({ binding: desc.buffers.binding + i, resource: { buffer } }));
       binding.materialGroup = this.device.createBindGroup({ layout: state.materialLayout, entries });
     }
+    if (desc.bindingScope === 'pass') state.passGroup = binding.materialGroup;
     entry.materialGroup = binding.materialGroup;
     return entry;
   }
