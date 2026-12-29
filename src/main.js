@@ -2752,6 +2752,8 @@ const ui = new UI({
     }
     const reset = graphicsSettings.fsr !== saved.fsr || graphicsSettings.adaptive !== saved.adaptive
       || graphicsSettings.target !== saved.target;
+    // A live change can replace temporal targets without a window resize.
+    menuFramesLeft = 6;
     const detailChanged = JSON.stringify(graphicsSettings.overrides) !== JSON.stringify(saved.overrides);
     Object.assign(graphicsSettings, saved);
     if (detailChanged) {
