@@ -10617,7 +10617,7 @@ function updateFrame(rafTs) {
   if (ship.foregroundOnly && (aboardOnPad || (state === 'walk' || !shipView.isCockpit())
     && (ship.landingPose ? !ship.hoverMode : inFlight() && nearestAlt < 160))) shadowOnlyLayers.mask |= ship.group.layers.mask;
   scene.userData.shadowLayers = shadowOnlyLayers;
-  foregroundPass.enabled = ship.foregroundOnly || washInFront || surfaceWeapons.rig.visible || !!skydiveCtl.rig?.root.visible;
+  foregroundPass.enabled = ship.foregroundOnly || washInFront || surfaceWeapons.rig.visible || skydiveCtl.inFront;
   // During scripted surface manoeuvres (recall fly-in, landing, liftoff, hover
   // departure) keep the ship on ForegroundPass AFTER LiteCloudPass so clouds
   // never paste over the moving hull, while retaining the opaque scene depth
@@ -10652,7 +10652,7 @@ function updateFrame(rafTs) {
     ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]
     : [SHIP_FOREGROUND_LAYER];
   if (!explorerObserver && !photoMode.active && surfaceWeapons.rig.visible) foregroundLayers.push(WEAPON_FOREGROUND_LAYER);
-  if (skydiveCtl.rig?.root.visible) foregroundLayers.push(SKYDIVE_RIG_LAYER);
+  if (skydiveCtl.inFront) foregroundLayers.push(SKYDIVE_RIG_LAYER);
   foregroundPass.setLayers(foregroundLayers);
   syncSkydiveViewCamera();
   if (parkedInteriorPass) parkedInteriorPass.enabled = !ship.foregroundOnly;
