@@ -4998,7 +4998,8 @@ function recallShip() {
     trees,
     rampTipAt: (t) => shipView.rampTipAt(t),
     clearPad: (local, turn) => shipPadFree(planet, local, turn),
-    floatPad: walkCtl.swimming && hasFloatableSea(planet)
+    // (or in the middle of a leap out of the water)
+    floatPad: (walkCtl.swimming || walkCtl.waterDepth > walkCtl.standEyeHeight) && hasFloatableSea(planet)
       ? (dir, fwd) => evaluateFloatPad(planet, dir, fwd, { horizonQuat }) : null,
   });
   if (!target) return false;

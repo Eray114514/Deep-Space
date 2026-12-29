@@ -23,7 +23,7 @@ export class SuitJets {
     this.charge = 1;     // 0..1
     this.power = 0;      // how hard they burn now, eased, 0..1.5: for the flame and the sound
     this.flown = false;  // off the ground by them: what is carried in the air is kept
-    this.lit = 0;        // seconds since the last kick
+    this.lit = Infinity; // seconds since the last kick
     this.push = 0;       // of a kick, still to be given
     this.aloft = 0; this.rest = 0; this.dry = false; this.braking = false; this.time = 0;
     this.kicks = 0;      // counted up at each, for whoever sounds and draws it
