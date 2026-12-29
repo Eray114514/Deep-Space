@@ -1558,7 +1558,7 @@ async function buildOpeningRoots() {
     const tile = ground && ground.roots.find(root => root.mesh)?.mesh;
     if (tile) {
       ground = null;
-      nodePipeline.prepare(() => nodePipeline.prewarm(tile, camera, { programsOnly: true, orbital: true }))
+      nodePipeline.prepare(() => nodePipeline.prewarm(tile, camera, { programsOnly: true }))
         .catch(error => console.warn('opening terrain prewarm failed', error));
     }
     await yieldOpening();
