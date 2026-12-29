@@ -19,21 +19,24 @@ const NOTCH = [6400, 800];                       // and in the small, metres
 const _a = { x: 0, y: 0, z: 0 }, _b = { ..._a }, _c = { ..._a };
 
 export class Ranges {
-  constructor({ seed, R, chains, small, high, most = 0.8, wide = 1, bent = 1.1 }) {
+  // `ring` gives a place for a direction, all round a shore: then the great ones stand along part of it.
+  constructor({ seed, R, chains, small, high, most = 0.8, wide = 1, bent = 1.1, ring = null }) {
     const rng = makeRng(seed + ':ranges:1'), count = chains + small, a = this.data = new Float64Array(count * STRIDE); this.R = R; this.count = count;
     this.nA = new TerrainSimplex(makeRng(seed + ':ranges:A')); this.nB = new TerrainSimplex(makeRng(seed + ':ranges:B'));
     const place = (share) => { const y = (2 * rng() - 1) * share, t = rng() * Math.PI * 2, r = Math.sqrt(1 - y * y); return { x: r * Math.cos(t), y, z: r * Math.sin(t) }; };
+    let along = ring ? rng() * Math.PI * 2 : 0; const beside = ring ? 0.9 : 0.62;
     for (let i = 0; i < count; i++) {
       const w = i * STRIDE, great = i < chains; let p, turn = rng(), host = -1;
-      if (great) { p = place(most); for (let k = 0; k < 6 && this.crowded(p, w); k++) p = place(most); }
-      else if (chains && rng() < 0.62) { // beside a great one or off its end, and much as that lies
+      if (great && ring) { along += 0.42 + 0.5 * rng(); p = ring(along); } else if (great) { p = place(most); for (let k = 0; k < 6 && this.crowded(p, w); k++) p = place(most); }
+      else if (chains && rng() < beside) { // beside a great one or off its end, and much as that lies
         host = Math.floor(rng() * chains) * STRIDE; const u = (2 * rng() - 1) * 1.25 * a[host + LONG], v = a[host + BEND] * u * u + (rng() < 0.5 ? -1 : 1) * a[host + HALF] * (1.5 + 3.2 * rng() * rng());
         const q = (n) => a[host + n] + u * a[host + ALONG + n] + v * a[host + ACROSS + n], X = q(0), Y = q(1), Z = q(2), m = 1 / Math.hypot(X, Y, Z); p = { x: X * m, y: Y * m, z: Z * m };
       } else p = place(0.95);
       turned(a, w + ALONG, p, turn); if (host >= 0) this.follow(w, p, host, 0.7 * (rng() - 0.5));
       // few are large
       const size = rng() ** (great ? 1 : 2.6), long = great ? 0.34 + 0.50 * size : 0.045 + 0.17 * size * (0.6 + 0.8 * rng()), half = great ? wide * (0.040 + 0.045 * rng()) : Math.min(long * (0.14 + 0.18 * rng()), 0.045 * wide);
-      a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = long; a[w + HALF] = half; a[w + BEND] = (rng() - 0.5) * (great ? bent : 0.5 / long); a[w + KEY] = Math.floor(rng() * 1e9); a[w + AGE] = rng();
+      if (great && ring) this.aim(w, p, ring(along + 0.12), ring(along - 0.12));
+      a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = great && ring ? 0.45 * long : long; a[w + HALF] = half; a[w + BEND] = (rng() - 0.5) * (great ? bent : 0.5 / long) + (great && ring ? this.turned : 0); a[w + KEY] = Math.floor(rng() * 1e9); a[w + AGE] = rng();
       a[w + HIGH] = high * (great ? 0.70 + 0.30 * rng() : 0.55 + 0.35 * rng()) * (1 - Math.exp(-half * R / 11000)); a[w + SIDE] = rng() < 0.5 ? -1 : 1; a[w + TWIN] = great ? 0.45 + 0.4 * rng() : rng() < 0.25 ? 0.5 : 0; a[w + EDGE] = 3 * half + 0.066 * clamp(half / 0.04);
     }
     this.near = new Nearby({ n: 20, count, touches: (i, c, far) => passes(a, i * STRIDE, c.x, c.y, c.z, far) });
@@ -43,8 +46,16 @@ export class Ranges {
   crowded(p, end) { const a = this.data; for (let w = 0; w < end; w += STRIDE) if (p.x * a[w] + p.y * a[w + 1] + p.z * a[w + 2] > 0.8) return true; return false; }
 
   // Lies as its host does there, but for `off` radians.
-  follow(w, p, host, off) {
-    const a = this.data, i = w + ALONG, h = host + ALONG, c = Math.cos(off), s = Math.sin(off); let x = a[h] * c + a[h + 3] * s, y = a[h + 1] * c + a[h + 4] * s, z = a[h + 2] * c + a[h + 5] * s;
+  follow(w, p, host, off) { const a = this.data, h = host + ALONG, c = Math.cos(off), s = Math.sin(off); this.lay(w, p, a[h] * c + a[h + 3] * s, a[h + 1] * c + a[h + 4] * s, a[h + 2] * c + a[h + 5] * s); }
+
+  // Runs from one place past p to another; in `turned` how much it must bend for that.
+  aim(w, p, q, r) {
+    const a = this.data, i = w + ALONG; this.lay(w, p, q.x - r.x, q.y - r.y, q.z - r.z); let bend = 0;
+    for (const o of [q, r]) { const u = o.x * a[i] + o.y * a[i + 1] + o.z * a[i + 2], v = o.x * a[i + 3] + o.y * a[i + 4] + o.z * a[i + 5]; bend += 0.5 * v / (u * u + 1e-6); } this.turned = clamp(bend, -2.5, 2.5);
+  }
+
+  lay(w, p, x, y, z) {
+    const a = this.data, i = w + ALONG;
     const d = x * p.x + y * p.y + z * p.z; x -= d * p.x; y -= d * p.y; z -= d * p.z; const q = 1 / Math.sqrt(x * x + y * y + z * z); x *= q; y *= q; z *= q;
     a[i] = x; a[i + 1] = y; a[i + 2] = z; a[i + 3] = p.y * z - p.z * y; a[i + 4] = p.z * x - p.x * z; a[i + 5] = p.x * y - p.y * x;
   }
