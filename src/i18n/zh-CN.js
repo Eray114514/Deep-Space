@@ -141,6 +141,7 @@ export default {
     'wrist.aboard': '就在身边',
     'wrist.inOrbit': '在轨道上',
     'wrist.hint': '拖动 转动   ·   滚轮 缩放   ·   点击 选点',
+    'wrist.hintPad': '{turn} 转动  ·  {out}/{in} 缩放  ·  {pick} 选  ·  {course} 设/取消目的地',
     'wrist.open': '手环地图',
     'wrist.boundFor': '目的地：{name} · 登船起飞后按 [G] 前往',
     'wrist.unbound': '已取消目的地',

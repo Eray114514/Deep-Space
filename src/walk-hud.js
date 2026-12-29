@@ -154,7 +154,8 @@ function magazine(size) {
 const FRAG = `<svg width="17" height="23" viewBox="0 0 17 23"><g fill="none" stroke="rgba(0,8,12,.42)" stroke-width="3.4" stroke-linejoin="round"><ellipse cx="7.4" cy="15" rx="5" ry="6.4"/><path d="M5.2 6.6h4.4M4.8 3.2h6.4c2.4.6 3.4 2.6 3.7 6.6"/></g>
   <ellipse cx="7.4" cy="15" rx="5.2" ry="6.6" fill="currentColor"/><path d="M5.3 5.2h4.2v2.6H5.3z" fill="currentColor"/><path d="M4.6 3.1h6.3c2.5.5 3.7 2.8 4 7.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M2.6 13h9.6M2.6 17h9.6" stroke="rgba(6,14,18,.55)"/></svg>`;
 
-const WRIST = '<svg class="wh-wrist" width="30" height="30" viewBox="0 0 30 30"><g fill="none" stroke="currentColor"><circle cx="15" cy="11.5" r="8" stroke-width="1.5"/><ellipse cx="15" cy="11.5" rx="3.4" ry="8" stroke-width="1"/><path d="M7 11.5h16" stroke-width="1"/><path d="M10 24.2l2.6-2.6h4.8l2.6 2.6" stroke-width="1.5" stroke-linejoin="round"/></g></svg>';
+// A silhouette, as its neighbours are: a band for the wrist, and the mark of a map on it.
+const WRIST = '<svg class="wh-wrist" width="28" height="34" viewBox="0 0 30 36"><g fill="currentColor"><path d="M9.4 1h11.2l1.3 5.8H8.1zM8.1 29.2h13.8L20.6 35H9.4z"/><path fill-rule="evenodd" d="M6.2 8.4h17.6l3.2 3.2v12.8l-3.2 3.2H6.2L3 24.4V11.6zM15 11a5 5 0 0 0-5 5c0 3.3 3 5.6 5 9 2-3.4 5-5.7 5-9a5 5 0 0 0-5-5z"/><circle cx="15" cy="16" r="1.9"/></g></svg>';
 const GOAL = '<svg class="wm-goal" width="15" height="15" viewBox="0 0 15 15"><path d="M7.5 1.4l6.1 6.1-6.1 6.1-6.1-6.1z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="7.5" r="1.7" fill="currentColor"/></svg>';
 const CALL = { wrist: WRIST, rover: shape('rover', SIZE.rover, 42), ship: shape('ship', SIZE.ship, 74), gun: shape('gun-1', SIZE.guns[0], 66) };
 const PICK_TIME = 1.7;

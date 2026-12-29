@@ -82,6 +82,38 @@ export class WristMap {
     this.idle = 0; this.pointer.x = clamp(this.pointer.x + dx * SPEED, -REACH.x, REACH.x); this.pointer.y = clamp(this.pointer.y - dy * SPEED, -REACH.down, REACH.up); this.#dragged(); return true;
   }
 
+  /** The stick of a pad turns the globe itself, by so much of the picture. */
+  turn(right, up) {
+    if (!this.wanted || this.open < 0.6 || !(right || up)) return;
+    const middle = this.scene.groundAt(0, 0); this.going = null; if (middle) this.scene.carry(middle, -right, -up);
+  }
+
+  /** From one thing that can be pressed to the next, on the side the pad's cross is pushed to. */
+  hop(right, up) {
+    if (!this.wanted || this.open < 0.6) return;
+    const { scene: s, pointer: p } = this, on = s.hitAt(p.x, p.y); let best = null, least = Infinity;
+    for (const { hit, at } of s.hits) {
+      if (hit === 'card' || hit === on) continue;
+      _at.copy(at).multiplyScalar(s.centre.dot(s.z) / at.dot(s.z)).sub(s.centre); const x = _at.dot(s.x), y = _at.dot(s.y);
+      if (hit.startsWith('mark:') && x > -0.11) continue;      // (what stands on the globe is for the finger)
+      const dx = x - p.x, dy = y - p.y, along = dx * right + dy * up, across = abs(dx * up - dy * right);
+      if (along > 0.004 && along + 2.2 * across < least) { least = along + 2.2 * across; best = { x, y }; }
+    }
+    if (!best) return;
+    p.x = clamp(best.x, -REACH.x, REACH.x); p.y = clamp(best.y, -REACH.down, REACH.up); this.idle = 0;
+  }
+
+  /** The next of the places in the list, or the one before; the globe goes there. */
+  browse(by) {
+    if (!this.wanted || !this.model) return;
+    const ids = ['self', ...(this.model.list?.rows ?? []).map((row) => row.id)], i = ids.indexOf(this.chosen);
+    this.chosen = ids[(max(0, i) + by + ids.length) % ids.length]; this.mode = null; this.model = null; this.game.cue('pick');
+    this.going = { ...(this.#choice()?.dir ?? this.game.here()) };
+  }
+
+  /** Bound for what is chosen; or no longer bound. */
+  course() { if (this.wanted) this.#do(this.#choice() && this.chosen !== 'ship' && this.chosen !== 'rover' ? 'act:go' : 'act:drop'); }
+
   /** With a free cursor: a place of the window, each from -1 to 1. */
   aim(nx, ny) {
     if (!this.wanted || !this.scene?.wide) return false;
@@ -123,7 +155,8 @@ export class WristMap {
       if (this.mode === 'wait') { if (game.do.wait(id) !== false) this.close(); return; }
     }
     if (sort === 'act') {
-      const c = this.#choice(); if (!c) return;
+      if (id === 'drop') { if (this.places.goal) { this.places.setGoal(null); game.bound(null); } return; }
+      const c = this.#choice(); if (!c) { if (id === 'keep') this.places.toggle(this.key, null, null, game.here()); return; }
       if (id === 'go') { const bound = this.places.goalOn(this.key); const same = bound && angleTo(bound, c.dir) < 2e-4; this.places.setGoal(same ? null : { key: this.key, kind: c.kind, dir: c.dir }); game.bound(same ? null : c); }
       if (id === 'keep') this.places.toggle(this.key, c.kind, c.figure, c.dir);
       if (id === 'back') { this.going = { ...game.here() }; this.chosen = 'self'; }
@@ -155,7 +188,7 @@ export class WristMap {
     if (mode === 'wait') return { eyebrow: t('wrist.now', { time: clock(hourAt(here, planet.sunDirLocal)) }), title: t('wrist.waitUntil'), rows: ['sunrise', 'sunset', 'eclipse'].map((id) => ({ id, label: t('warp.' + id) })) };
     const c = this.#choice(), dir = c?.dir ?? here, h = planet.height(dir, min(planet.fullMaxFreq ?? 4096, 4096)), over = h - (planet.hasLiquid ? planet.seaLevel : 0);
     const country = groundName(planet, dir, h) ?? game.kind(planet);
-    if (!c) return { eyebrow: t('wrist.youAreHere'), title: country, figure: String(Math.round(over)), unit: 'm', facts: this.#facts(dir, here, { self: true }), actions: [{ id: 'keep', label: t(this.places.isKept(this.key, here) ? 'wrist.kept' : 'wrist.keep'), on: this.places.isKept(this.key, here) }] };
+    if (!c) return { eyebrow: t('wrist.youAreHere'), title: country, figure: String(Math.round(over)), unit: 'm', facts: this.#facts(dir, here, { self: true }), actions: [...(this.places.goal ? [{ id: 'drop', label: t('wrist.unsetGoal') }] : []), { id: 'keep', label: t(this.places.isKept(this.key, here) ? 'wrist.kept' : 'wrist.keep'), on: this.places.isKept(this.key, here) }] };
     if (c.sort === 'ship' || c.sort === 'rover') return { eyebrow: t('wrist.yours'), title: t(c.sort === 'ship' ? 'wrist.ship' : 'wrist.rover'), facts: this.#facts(dir, here), actions: [{ id: 'back', label: t('wrist.backToMe') }] };
     const bound = this.places.goalOn(this.key), going = !!bound && angleTo(bound, dir) < 2e-4, kept = this.places.isKept(this.key, dir);
     const eyebrow = c.sort === 'first' ? t('wrist.sight') : c.sort === 'met' ? t('wrist.met') : c.sort === 'kept' ? t('wrist.keptPlace') : c.sort === 'goal' ? t('wrist.goal') : whereabouts(dir);
@@ -191,7 +224,7 @@ export class WristMap {
         { id: 'wait', icon: 'wait', label: t('wrist.wait'), note: t(day ? 'wrist.sunsetAt' : 'wrist.sunriseAt', { time: clock(day ? set : rise) }), on: this.mode === 'wait' },
         { id: 'ship', icon: 'ship', label: t('wrist.callShip'), note: ship?.note, dim: !ship?.can }, { id: 'rover', icon: 'rover', label: t('wrist.callRover'), note: rover?.note, dim: !rover?.can },
       ],
-      hint: this.game.hints() ? t('wrist.hint') : null,
+      hint: this.game.hints(),
     };
   }
 
@@ -201,6 +234,7 @@ export class WristMap {
   update(dt) {
     if (!this.awake) return;
     const { scene, game } = this, arm = game.arm(), planet = this.planet;
+    if (game.stopped()) return;            // (the game stands still, and this with it: it is there when it goes on)
     if (this.wanted && (!game.holds() || game.planet() !== planet)) this.close();
     if (this.wanted && !this.free) this.free = game.empty();   // a gun is put away first
     // light comes once the arm is nearly up, and goes before it is let down

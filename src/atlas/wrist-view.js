@@ -20,7 +20,13 @@ const ease = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rate * 
 
 // Line drawings in a box of 24, for what the tiles do.
 const ICONS = {
-  map(c) { c.arc(12, 12, 3, 0, 7); c.moveTo(21.5, 12); c.ellipse(12, 12, 9.5, 4.2, -0.45, 0, 7); c.moveTo(19.8, 6.4); c.arc(19, 6.4, 0.9, 0, 7); },
+  // stars, and the lines a chart draws from one to the next
+  map(c) {
+    const at = [[3.6, 18.6], [8.4, 11.6], [14.2, 16.4], [20.6, 13.2]], star = (x, y, r) => { c.moveTo(x, y - r); for (let i = 1; i <= 8; i++) { const a = -PI / 2 + i * PI / 4, k = i % 2 ? r * 0.3 : r; c.lineTo(x + k * Math.cos(a), y + k * Math.sin(a)); } };
+    for (let i = 1; i < 4; i++) { const [x, y] = at[i - 1], [X, Y] = at[i], l = Math.hypot(X - x, Y - y), u = (X - x) / l * 2.6, v = (Y - y) / l * 2.6; c.moveTo(x + u, y + v); c.lineTo(X - u, Y - v); }
+    for (const [x, y] of at) { c.moveTo(x + 0.7, y); c.arc(x, y, 0.7, 0, 7); }
+    star(15.6, 6, 4.4); c.moveTo(16.1, 6); c.arc(15.6, 6, 0.5, 0, 7);
+  },
   photo(c) { c.rect(2.5, 7, 19, 12.5); c.moveTo(8, 7); c.lineTo(9.6, 4.4); c.lineTo(14.4, 4.4); c.lineTo(16, 7); c.moveTo(16, 13); c.arc(12, 13, 4, 0, 7); },
   radio(c) { c.moveTo(12, 21); c.lineTo(12, 11); c.moveTo(13.4, 9.6); c.arc(12, 9.6, 1.4, 0, 7); for (const r of [5, 8.6]) { c.moveTo(12 + r * 0.71, 9.6 - r * 0.71); c.arc(12, 9.6, r, -PI / 4, PI / 4); c.moveTo(12 - r * 0.71, 9.6 + r * 0.71); c.arc(12, 9.6, r, PI * 0.75, PI * 1.25); } },
   wait(c) { c.moveTo(2.5, 17); c.lineTo(21.5, 17); c.moveTo(17, 17); c.arc(12, 17, 5, 0, PI, true); for (let i = 1; i < 6; i++) { const a = PI + i * PI / 6; c.moveTo(12 + 7.4 * Math.cos(a), 17 + 7.4 * Math.sin(a)); c.lineTo(12 + 10 * Math.cos(a), 17 + 10 * Math.sin(a)); } c.moveTo(7, 20.6); c.lineTo(17, 20.6); },

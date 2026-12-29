@@ -7062,7 +7062,9 @@ const wristMap = new WristInGame({
     planet.worldPositionToLocal(nav.pos, wristUp).normalize();
     return { planet, up: wristUp, foot, high: foot ? 0 : nearestAlt, flying: state === 'space' && spaceCtl.enabled && !voyageNav.goal && !spaceCtl.voyage };
   },
+  stop: () => pauseGame(),
   wrist: {
+    stopped: () => paused,
     key: (planet) => Places.key(universe.system?.star?.id, planet.bodyId),
     planet: () => (state === 'walk' ? walkCtl.planet : null),
     here: () => wristHere.copy(walkCtl.posLocal).normalize(),
@@ -7083,7 +7085,7 @@ const wristMap = new WristInGame({
     arm: () => surfaceGameplay.fpBody?.wrist ?? null,
     gain: () => 1 / Math.max(renderer.toneMappingExposure, 1e-3),
     cue: (kind) => audio.playUi?.(kind === 'hover' ? 'ui_hover' : 'ui_click'),
-    name: (planet) => localName(planet.name), kind: worldKind, hints: tutorialHintsEnabled,
+    name: (planet) => localName(planet.name), kind: worldKind,
     weather(dir) {
       const planet = walkCtl.planet, at = wristUp.set(dir.x, dir.y, dir.z), here = at.distanceTo(_v.copy(walkCtl.posLocal).normalize()) * planet.R < 9000;
       const air = here ? skyHere(planet) : planet.weatherAt?.(at); if (!air) return null;

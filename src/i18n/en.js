@@ -141,6 +141,7 @@ export default {
     'wrist.aboard': 'Beside you',
     'wrist.inOrbit': 'In orbit',
     'wrist.hint': 'Drag to turn   ·   Scroll to zoom   ·   Click to pick',
+    'wrist.hintPad': '{turn} turn  ·  {out}/{in} zoom  ·  {pick} pick  ·  {course} set/clear course',
     'wrist.open': 'Wrist map',
     'wrist.boundFor': 'Destination: {name} · take off and press [G]',
     'wrist.unbound': 'Course cleared',

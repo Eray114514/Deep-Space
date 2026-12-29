@@ -537,17 +537,25 @@ function playFrame(s, dt, now, ctx) {
     return;
   }
 
-  // The map on the wrist: the right stick is the finger, A or RT touches, the
-  // shoulders bring it nearer and farther; the left stick goes on walking.
+  // The map on the wrist: the left stick turns the globe and the triggers bring it
+  // nearer and farther. The right stick is the finger, A touches, the cross goes from
+  // one button to the next, the shoulders from place to place, X sets the course and
+  // clears it. The traveller stands still for as long.
   const { wrist } = pad.surfaces;
   if (ctx === 'foot' && wrist?.up()) {
     if (s.edge(I.B) || s.edge(btn('map'))) { wrist.close(); suppressHeld(s); return; }
-    const touch = s.pressed[I.A] || s.pressed[I.RT];
+    const touch = s.pressed[I.A];
     if (touch !== wristTouch) { wristTouch = touch; wrist.press(touch); }
-    const nearer = (s.pressed[I.RB] ? 1 : 0) - (s.pressed[I.LB] ? 1 : 0);
-    if (nearer) wrist.nearer(nearer * dt * 7);
-    pad.move.x = s.lx;
-    pad.move.y = s.ly;
+    if (s.edge(I.X)) wrist.course();
+    const next = (s.edge(I.RB) ? 1 : 0) - (s.edge(I.LB) ? 1 : 0);
+    if (next) wrist.browse(next);
+    const right = (s.edge(I.RIGHT) ? 1 : 0) - (s.edge(I.LEFT) ? 1 : 0), up = (s.edge(I.UP) ? 1 : 0) - (s.edge(I.DOWN) ? 1 : 0);
+    if (right || up) wrist.hop(right, right ? 0 : up);
+    const nearer = s.rt - s.lt;
+    if (Math.abs(nearer) > .05) wrist.nearer(nearer * Math.abs(nearer) * dt * 8);
+    const push = Math.hypot(s.lx, s.ly);
+    if (push > .05) wrist.turn(s.lx * push * dt * .24, -s.ly * push * dt * .24);
+    pad.move.x = pad.move.y = 0;
     pad.steer.at = pad.axes.at = -1;
     const [dx, dy] = lookPixels(s.rx, s.ry, dt, .55, false);
     if (dx || dy) injectLook(dx, dy);

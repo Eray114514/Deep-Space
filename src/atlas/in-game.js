@@ -5,7 +5,10 @@ import { Vector3 } from 'three';
 import { angleTo } from './places.js';
 import { WristMap, placeName } from './wrist.js';
 import { distanceText } from '../hud-readings.js';
-import { registerPadSurface } from '../pad-state.js';
+import { pad, registerPadSurface } from '../pad-state.js';
+import { inputDevice } from '../key-glyphs.js';
+import { buttonLabel } from '../pad-bindings.js';
+import { tutorialHintsEnabled } from '../game-prefs.js';
 import { t } from '../i18n/index.js';
 
 const LOOK_ABOUT = 2.6, LOW = 2600, FALLS_FROM = 3200, FALLS_HIGH = 25, QUIET = 24, FAR = 120000, THERE = 450;
@@ -19,6 +22,7 @@ export class WristInGame {
     this.#listen(canvas);
     registerPadSurface('wrist', {
       up: () => this.map.wanted, press: (on) => (on ? this.map.down() : this.map.up()), close: () => this.map.close(), nearer: (n) => this.map.nearer(n),
+      turn: (x, y) => this.map.turn(x, y), hop: (x, y) => this.map.hop(x, y), browse: (by) => this.map.browse(by), course: () => this.map.course(),
     });
   }
 
@@ -26,6 +30,12 @@ export class WristInGame {
   #answers() {
     const { g } = this;
     return { ...g.wrist,
+      // what the hands do here: for the mouse only while hints are on, for a pad always
+      hints: () => {
+        if (inputDevice() !== 'pad') return tutorialHintsEnabled() ? t('wrist.hint') : null;
+        const key = (name) => buttonLabel(name, pad.family);
+        return t('wrist.hintPad', { turn: key('L'), out: key('LT'), in: key('RT'), pick: key('A'), course: key('X') });
+      },
       bound: (c) => { this.offered = null; this.word = () => (c ? t('wrist.boundFor', { name: placeName(c.kind) }) : t('wrist.unbound')); },
       radio: () => { const s = g.radio.getState(); return { on: this.suitRadio && s.powerOn, title: s.track?.title ?? '' }; },
       do: {
@@ -40,7 +50,7 @@ export class WristInGame {
   }
 
   #listen(canvas) {
-    const { map } = this, on = (name, fn) => window.addEventListener(name, (e) => { if (map.wanted && fn(e) !== false) { e.stopImmediatePropagation(); e.preventDefault(); } }, { capture: true, passive: false });
+    const { map } = this, on = (name, fn) => window.addEventListener(name, (e) => { if (map.wanted && !this.g.wrist.stopped() && fn(e) !== false) { e.stopImmediatePropagation(); e.preventDefault(); } }, { capture: true, passive: false });
     const free = (e) => { const r = canvas.getBoundingClientRect(); map.aim((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2); };
     on('pointermove', (e) => { if (document.pointerLockElement) map.move(e.movementX, e.movementY); else free(e); });
     on('mousemove', () => {});
@@ -65,8 +75,16 @@ export class WristInGame {
   /** The key of the map, on foot. True when it is answered here. */
   key(mode = null, event = null) { if (!this.map.wanted && !this.map.raise()) return false; this.raisedBy = event; if (mode) this.map.mode = mode; return true; }
 
-  /** The mouse was let go: with the map up that only puts it away. */
-  released() { if (!this.map.wanted && !this.esc) return false; this.map.close(); this.esc = true; return true; }
+  /** The mouse was let go: with the map up that only puts it away. Unless the reader has gone to
+      another window: then the game stops with the map as it is. Which it was shows a moment later. */
+  released() {
+    if (this.g.wrist.stopped() || !this.map.wanted && !this.esc) return false;
+    this.esc = true;
+    if (this.map.wanted) setTimeout(() => {
+      if (document.hidden || !document.hasFocus()) { this.esc = false; this.g.stop(); } else this.map.close();
+    }, 80);
+    return true;
+  }
 
   /** Ahead of the walker's step: the eyes stay where the arm can follow them. */
   steady(walk, dt) {
@@ -99,7 +117,8 @@ export class WristInGame {
   // ---- places ------------------------------------------------------------------------
 
   #places(dt) {
-    const at = this.g.where(); this.quiet -= dt; if (!at || (this.look -= dt) > 0) return;
+    this.quiet -= dt; if ((this.look -= dt) > 0) return;
+    const at = this.g.where(); if (!at) return;
     this.look = LOOK_ABOUT;
     const { planet, up, high, foot, flying } = at, key = this.g.wrist.key(planet), { places } = this;
     if (foot) { places.visit(key); this.charts.of(key, planet, true, true); }
