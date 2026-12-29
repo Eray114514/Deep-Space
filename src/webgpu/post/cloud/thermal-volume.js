@@ -631,6 +631,9 @@ function gridTargets({ sizes, solar, fill }) {
   ];
 }
 
+// Where the key of the forecast counts how often its two maps have been written.
+export const forecastVersions = [4, 6];
+
 export class ThermalVolume {
   constructor(renderer, uniforms, budget = thermalBudget(96)) {
     this.budget = budget;

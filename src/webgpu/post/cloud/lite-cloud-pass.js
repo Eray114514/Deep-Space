@@ -10,7 +10,7 @@ import { unwindPacked } from '../../../cloud/weather-system.js';
 import { liteCloudNoiseTexture } from '../../../cloud/lite-cloud-noise.js';
 import { WgslPass } from '../wgsl-pass.js';
 import { BREAKUP, FOLDS, setLows } from './cloud-field-wgsl.js';
-import { ThermalVolume } from './thermal-volume.js';
+import { ThermalVolume, forecastVersions } from './thermal-volume.js';
 import { ThermalMarchPass } from './thermal-march-pass.js';
 import { thermalLayout, thermalShadow, thermalFieldTextures, thermalShadowTextures } from './thermal-field-wgsl.js';
 import { thermalNoise } from './thermal-noise.js';
@@ -921,11 +921,15 @@ export class LiteCloudPassWebGPU {
     this.volume.render(encoder);
     const reliefEdition = this.volume?.relief?.edition ?? 0;
     const forecastKey = this.volume?.forecastKey ?? null;
-    if (this.volume?.relief?.slot > 0 || reliefEdition !== this._lastReliefEdition || forecastKey !== this._lastForecastKey) {
-      this._lastReliefEdition = reliefEdition;
-      this._lastForecastKey = forecastKey;
-      this.marchPass?.sparse?.invalidate();
-    }
+    // The weather goes on by a hair several times a second, and the sheets of the far clouds
+    // are drawn again some rows at a time. The rays that wait their turn take that up within
+    // four frames. Only for other sheets, or another map of the weather, are all of them traced.
+    const past = this._lastForecastKey;
+    const elsewhere = forecastKey !== past
+      && !(past && forecastKey && forecastKey.every((v, i) => v === past[i] || forecastVersions.includes(i)));
+    if (reliefEdition !== this._lastReliefEdition || elsewhere) this.marchPass?.sparse?.invalidate();
+    this._lastReliefEdition = reliefEdition;
+    this._lastForecastKey = forecastKey;
     // Keep stochastic reconstruction in orbit and unlit scenes.
     // Match the near-field transition used by the march.
     const radius = u.uCameraLocal.value.length();
@@ -1083,6 +1087,7 @@ export class LiteCloudPassWebGPU {
         historyTex: read.texture,
         resolveUniforms: r,
         continuous,
+        arriving: Boolean(planet.weatherStream?.held),
         phase: this.sparseFrame,
         sceneW: readBuffer.width,
         sceneH: readBuffer.height,

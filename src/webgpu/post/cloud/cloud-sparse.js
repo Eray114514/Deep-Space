@@ -14,6 +14,11 @@ import { makeCloudMarchWGSL, thermalMarchLayout, thermalMarchTextures } from './
 import { CloudCoarse } from './cloud-coarse.js';
 
 const INIT_INDIRECT = new Uint32Array([0, 1, 1, 0]);
+// After a cut the grids of vapour and light round the eye take a while to fill, and
+// the weather of another hour a second or two to come in. What was drawn until then
+// fades with every frame that is traced: for so many of them all rays are, or the
+// clouds of before would show through for several seconds.
+const ARRIVE = 120;
 
 export const cloudClassifyUniformLayout = [
   ['uInvProjection', 'mat4x4f'],
@@ -440,6 +445,7 @@ export class CloudSparse {
     this.valid = false;
     this.sparsePhase = 0;
     this.maxPeriod = 4;
+    this.arrived = 0;
     this.prevSubpixel = new THREE.Vector2();
 
     this.rad = null;
@@ -638,7 +644,7 @@ export class CloudSparse {
   }
 
   render(encoder, {
-    width, height, rayNodes, historyTex, resolveUniforms, continuous, phase,
+    width, height, rayNodes, historyTex, resolveUniforms, continuous, arriving, phase,
     syncPass = null, sceneW = width, sceneH = height, coarseOccTex = null,
   }) {
     this._ensureSize(width, height);
@@ -648,6 +654,8 @@ export class CloudSparse {
     const prev = this.slot;
     const curr = 1 - this.slot;
     const canReuse = this.valid && continuous && historyTex && !(u.uFlash.value.w > 0);
+    if (!continuous || arriving) this.arrived = 0;
+    const period = ++this.arrived > ARRIVE ? this.maxPeriod : 1;
 
     // 0. 1/8-res conservative tile bounds (terrain max cut + 3D Chebyshev ball clearance).
     const boundsBuf = this._buffer(u.tThermalBounds.value);
@@ -690,7 +698,7 @@ export class CloudSparse {
       uShadowOn: u.uShadowOn,
       uRainActive: { value: (u.uRainClimate.value.z > 0.5 || u.uFilm.value.y > 0.01) ? 1 : 0 },
       uSparsePhase: { value: phase },
-      uMaxPeriod: { value: this.maxPeriod },
+      uMaxPeriod: { value: period },
       uDimsX: { value: width },
       uDimsY: { value: height },
       uPad0: { value: 0 },
@@ -698,7 +706,7 @@ export class CloudSparse {
     classifyU.uHistoryValid.value = canReuse ? 1 : 0;
     classifyU.uRainActive.value = u.uRainClimate.value.z > 0.5 || u.uFilm.value.y > 0.01 ? 1 : 0;
     classifyU.uSparsePhase.value = phase;
-    classifyU.uMaxPeriod.value = this.maxPeriod;
+    classifyU.uMaxPeriod.value = period;
     classifyU.uDimsX.value = width;
     classifyU.uDimsY.value = height;
     device.queue.writeBuffer(this.classifyUniformBuf, 0, packUniforms(packedClassifyLayout, classifyU, this.classifyViews));
