@@ -5,6 +5,30 @@
 // module itself is let go of a while after the last pipeline was made from it.
 const LINGER = 6000;
 
+// The driver takes up as many programs at once as the processor has threads, each in
+// memory of its own. Where it gets none the whole graphics device is taken away. After
+// that the large ones go through one by one (renderer-runtime.js); otherwise all at
+// once, for on a computer with memory to spare that takes no more of it.
+const LARGE = 90000;
+const turns = { all: Infinity, taken: 0, waiting: [] };
+export const takeTurns = (count) => { turns.all = count; };
+const over = () => {
+  turns.taken--;
+  while (turns.taken < turns.all && turns.waiting.length) turns.waiting.shift()();
+};
+const inTurn = (part, make) => {
+  if (!(part?.module?.descriptor?.code.length > LARGE)) return make();
+  return new Promise((resolve) => {
+    const go = () => {
+      turns.taken++;
+      const made = make();
+      made.then(over, over);
+      resolve(made);
+    };
+    if (turns.taken < turns.all) go(); else turns.waiting.push(go);
+  });
+};
+
 // How many programs the driver still owes, and when it last took or gave one.
 export const programsComing = { count: 0, requested: 0, at: 0 };
 const owed = (promise) => {
@@ -47,8 +71,8 @@ export function leaseShaders(device) {
   const compute = (descriptor) => ({ ...descriptor, compute: stage(descriptor.compute) });
   device.createShaderModule = (descriptor) => new ShaderText(descriptor);
   device.createRenderPipeline = (descriptor) => native.createRenderPipeline(render(descriptor));
-  device.createRenderPipelineAsync = (descriptor) => owed(native.createRenderPipelineAsync(render(descriptor)));
+  device.createRenderPipelineAsync = (descriptor) => owed(inTurn(descriptor.vertex, () => native.createRenderPipelineAsync(render(descriptor))));
   device.createComputePipeline = (descriptor) => native.createComputePipeline(compute(descriptor));
-  device.createComputePipelineAsync = (descriptor) => owed(native.createComputePipelineAsync(compute(descriptor)));
+  device.createComputePipelineAsync = (descriptor) => owed(inTurn(descriptor.compute, () => native.createComputePipelineAsync(compute(descriptor))));
   return held;
 }

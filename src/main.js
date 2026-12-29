@@ -130,7 +130,7 @@ import { airSampleShare } from './atmosphere-quadrature.js';
 import { materialBudget } from './webgpu/world/material-budget.js';
 import { groundView } from './webgpu/world/ground-pages.js';
 import { QUALITY_PROFILES, classifyGpuTier, adaptationPlan, presetRenderScale, usesSpatialScaling, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
-  adaptiveFrameBudgetMs, resolveQualityProfile, resolveSunCascades, resolveIndirectLight, writeGraphicsSettings } from './graphics-settings.js';
+  adaptiveFrameBudgetMs, resolveQualityProfile, resolveSunCascades, resolveIndirectLight, readGraphicsSettings, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
   createLightingFrame, updateLightingFrame, planetMeanAlbedo, planetSelfShadowVisibility, brightestNeighbour,
@@ -343,7 +343,18 @@ installDeviceRecovery(renderer, (reason) => {
   const KEY = 'deep-space-device-lost';
   let last = 0;
   try { last = Number(sessionStorage.getItem(KEY)) || 0; sessionStorage.setItem(KEY, String(Date.now())); } catch { /* storage is shut */ }
-  if (Date.now() - last < 180000) { showGraphicsNotice('webgpu-lost', reason); return; }
+  // What the driver could not get may be room for the programs it was making.
+  const outOfMemory = /E_OUTOFMEMORY|out of memory/i.test(reason);
+  try { if (outOfMemory) sessionStorage.setItem('deep-space-one-by-one', '1'); } catch { /* storage is shut */ }
+  if (Date.now() - last < 180000) {
+    const settings = readGraphicsSettings();
+    showGraphicsNotice(outOfMemory ? 'webgpu-memory' : 'webgpu-lost', reason, { light: settings.quality !== 'performance' }).then((choice) => {
+      if (choice !== 'light') return;
+      writeGraphicsSettings({ ...settings, quality: 'performance', overrides: {} });
+      location.reload();
+    });
+    return;
+  }
   const notice = document.getElementById('performance-notice');
   if (notice) { notice.textContent = t('gpu.reloading'); notice.classList.remove('hidden'); }
   setTimeout(() => location.reload(), 1200);

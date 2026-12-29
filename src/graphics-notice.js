@@ -9,6 +9,7 @@ const NOTICES = {
   'webgpu-missing': { text: 'gpu.missing', steps: ['browser', 'update', 'apple'], actions: ['copy', 'retry'] },
   'webgpu-failed': { text: 'gpu.failed', steps: ['restart', 'acceleration', 'driver'], actions: ['retry'] },
   'webgpu-lost': { text: 'gpu.lost', steps: ['restart', 'tabs', 'driver'], actions: ['retry'] },
+  'webgpu-memory': { text: 'gpu.memory', steps: ['programs', 'paging', 'restart'], actions: ['light', 'retry'] },
   // Questions of start-guard.js: the game waits for the answer.
   'graphics-integrated': { text: 'gpu.integrated', steps: ['windows', 'choose', 'relaunch'], actions: ['settings', 'copy', 'insist'] },
   'graphics-integrated-elsewhere': { text: 'gpu.integrated', steps: ['dedicated', 'computer'], actions: ['copy', 'insist'] },

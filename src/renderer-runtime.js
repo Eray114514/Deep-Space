@@ -51,8 +51,10 @@ export async function createGameRenderer(policy, options = {}) {
     if ((adapter?.info?.isFallbackAdapter || adapter?.isFallbackAdapter) && policy.requested !== 'webgpu') {
       throw new Error('only a software adapter');
     }
-    const { leaseShaders } = await import('./webgpu/shader-lease.js');
+    const { leaseShaders, takeTurns } = await import('./webgpu/shader-lease.js');
     leaseShaders(device);
+    // (left by main.js when the last device was lost for want of memory)
+    try { if (sessionStorage.getItem('deep-space-one-by-one')) takeTurns(1); } catch { /* storage is shut */ }
     // WebGPU-only modules register their ports (src/webgpu/registry.js).
     await import('./webgpu/world/index.js');
     // Node-based PMREM for this renderer (shared-pmrem.js).

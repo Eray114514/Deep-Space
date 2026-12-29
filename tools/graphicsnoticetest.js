@@ -100,6 +100,26 @@ try {
     assert.match(await (await visit(context, prepare)).asked(), answer);
     await context.close();
   }
+  // The driver was refused memory twice (main.js): said to be that, with a way on.
+  {
+    const context = await browser.newContext({ locale: 'zh-CN' });
+    const { page, asked } = await visit(context, plenty);
+    assert.equal(await asked(), 'started');
+    const lost = (light) => page.evaluate(async (light) => {
+      const { showGraphicsNotice } = await import('/src/graphics-notice.js');
+      window.chosen = null;
+      showGraphicsNotice('webgpu-memory', 'failed with E_OUTOFMEMORY', { light }).then((choice) => { window.chosen = choice; });
+    }, light);
+    await lost(false);
+    assert.match(await page.innerText('#graphics-notice-title'), /内存不够/);
+    assert.match(await page.innerText('#graphics-notice-steps'), /关掉其他网页[^]*虚拟内存/);
+    assert.match(await page.innerText('#graphics-notice-detail'), /E_OUTOFMEMORY/);
+    assert.equal(await page.locator('#graphics-notice-light').count(), 0, 'nothing lighter than the lightest');
+    await lost(true);
+    await page.click('#graphics-notice-light');
+    await page.waitForFunction(() => window.chosen === 'light');
+    await context.close();
+  }
   const narrow = () => { NavigatorUAData.prototype.getHighEntropyValues = async () => ({ bitness: '32' }); };
   {
     const context = await browser.newContext({ locale: 'zh-CN' });
