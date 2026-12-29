@@ -12,7 +12,7 @@
 // vgpages=0 selects source GLBs, 1 opts in all entries, root holds the bases.
 import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { binaryAsset } from './binary-asset.js';
+import { binaryAsset, download } from './binary-asset.js';
 import { geometryCatalog } from './geometry-catalog.js';
 import { clusterMode } from './geometry-clusters.js';
 import { decodeGeometryPage } from './geometry-page-codec.js';
@@ -90,11 +90,11 @@ export function restoreGrid(bytes, { grid, size }) {
   return { ...grid, minY: new Float32Array(bytes, 0, count), maxY: new Float32Array(bytes, count * 4, count) };
 }
 
-export async function geometryAsset(path) {
+export async function geometryAsset(path, options) {
   const report = geometryCatalog[path];
   if (canStream && report?.version === 1 && (report.enabled || selection === '1' || selection === 'root')) {
     try {
-      const read = async file => verified(await binaryAsset(baseURL + file), file);
+      const read = async file => verified(await binaryAsset(baseURL + file, undefined, options), file);
       const proxies = new Map();
       const [bytes, grid] = await Promise.all([read(report.rootFile),
         report.collision && read(report.collision.file).then(data => restoreGrid(data, report.collision)),
@@ -105,10 +105,11 @@ export async function geometryAsset(path) {
         })]);
       return { bytes, report, proxies, grid };
     } catch (error) {
+      options?.signal?.throwIfAborted();
       console.warn('Using full asset', path, String(error));
     }
   }
-  return { bytes: await binaryAsset(path) };
+  return { bytes: await binaryAsset(path, undefined, options) };
 }
 
 // Include deferred, disconnected parts in the authoritative position/index
@@ -225,11 +226,10 @@ export class GeometryPages {
     const controller = page.request = new AbortController();
     this.pending++;
     try {
-      const response = await this.fetchPage(baseURL + info.file, {
+      const bytes = await verified(await download(baseURL + info.file, {
         signal: controller.signal, priority: page.demand ? 'high' : 'low',
-      });
-      if (!response.ok) throw new Error('Detail HTTP ' + response.status);
-      const bytes = await verified(await response.arrayBuffer(), info.file);
+        request: this.fetchPage, show: () => page.demand,
+      }), info.file);
       this.stats.downloaded += bytes.byteLength;
       if (controller.signal.aborted) return;
       const start = performance.now();
@@ -242,7 +242,7 @@ export class GeometryPages {
       if (!controller.signal.aborted) {
         this.stats.errors++;
         this.stats.lastError = String(error);
-        page.retry = performance.now() + 15000;
+        page.retry = error.final ? Infinity : performance.now() + 15000;
         console.warn('Retaining geometry root', info.file, String(error));
       }
     } finally {

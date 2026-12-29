@@ -1,3 +1,4 @@
+import { download } from '../binary-asset.js';
 // Standalone sounds and seamless beds. Load off the input path and keep
 // short transients synchronous: a late fetch must never replay a past action.
 const names = [
@@ -28,9 +29,10 @@ export class Samples {
         const name = queue.shift();
         const ext = name.startsWith('pulse-') ? 'flac' : 'ogg';
         try {
-          const response = await fetch(`/assets/audio/sfx/${name}.${ext}`, { signal: this.abort.signal, priority: 'low' });
-          if (!response.ok) continue;
-          const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+          const bytes = await download(`/assets/audio/sfx/${name}.${ext}`, {
+            signal: this.abort.signal, priority: 'low', show: false,
+          });
+          const buffer = await ctx.decodeAudioData(bytes);
           if (!this.abort.signal.aborted) this.buffers.set(name, buffer);
         } catch { /* Missing audio or unsupported codec: use the synth. */ }
       }

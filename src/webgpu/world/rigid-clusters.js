@@ -1,3 +1,4 @@
+import { download } from '../../binary-asset.js';
 import { Matrix4 } from 'three';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clusterKey, clusterSources, clusterStats, clusterWords, fixedSources, unpackClusters } from '../../geometry-clusters.js';
@@ -207,10 +208,10 @@ export class RigidClusters {
       // a metered connection. Missing or pending data keeps the full GLB.
       if (navigator.connection?.saveData) return;
       const key = await clusterKey(geometry);
-      const response = await fetch('/assets/virtual-geometry/' + key + '.bin', { signal: page.abort.signal, priority: 'low' });
-      if (!response.ok) throw new Error('Missing index page ' + key);
+      const bytes = await download('/assets/virtual-geometry/' + key + '.bin', {
+        signal: page.abort.signal, priority: 'low', show: false,
+      });
       await MeshoptDecoder.ready;
-      const bytes = await response.arrayBuffer();
       // Multiple responses can arrive together on a warm cache. Spread
       // decoding, validation and mapped uploads over separate frames.
       this.nextUpload = (this.nextUpload ?? Promise.resolve())

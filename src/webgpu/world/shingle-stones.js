@@ -1,3 +1,4 @@
+import { download } from '../../binary-asset.js';
 // The stones of river bars and shingle beaches round about the eye, each drawn
 // as a thing. Which there are and where is the ground's own business
 // (shingle-bed.js): the picture that it shows further off and under the water is
@@ -30,7 +31,7 @@ const FINE = [0.030, 0.0095], DOMES = [[22, 6, 3], [12, 4, 2], [7, 2, 1]];
 const CORNER = SHINGLE_TILE * Math.SQRT1_2 + 0.15;
 
 let stones = null, asked = null;
-const load = () => asked ??= fetch(SHINGLE_DIRECTORY + 'stones.bin').then((r) => { if (!r.ok) throw Error('stones.bin: ' + r.status); return r.arrayBuffer(); })
+const load = () => asked ??= download(SHINGLE_DIRECTORY + 'stones.bin', { show: view => view.altitude < ABOVE })
   .then((bytes) => { stones = unpackStones(new Uint16Array(bytes)); }, (error) => console.warn('shingle:', error.message));
 
 // What all worlds of a device share
