@@ -94,6 +94,15 @@ export async function decodeAssemblies(files, material, title, minor = () => fal
       // index buffers. Repeated templates have a separate cut.
       if (!prototype) registerRigidMesh(mesh, true);
       prepareStationGeometry(mesh.geometry, mesh.name);
+      // Private rigid finishes have no CPU reader after assembly.
+      // Keep position and index for contact and shadows, and leave the
+      // shared district templates and refinement inputs intact.
+      if (!prototype && !mesh.userData.geometryPage && !files.some(file => file.report)) {
+        const { normal, uv, aAxis, aCoat } = mesh.geometry.attributes;
+        for (const stream of [normal, uv, aAxis, aCoat]) {
+          if (stream && !stream.isInterleavedBufferAttribute) stream.dropAfterUpload = true;
+        }
+      }
       mesh.material.dispose();
       mesh.material = material;
       if (prototype) templates.push(mesh);

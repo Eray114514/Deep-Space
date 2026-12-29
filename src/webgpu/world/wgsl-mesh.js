@@ -283,6 +283,14 @@ function layerScale({ mesh, material }, camera) {
   return Math.hypot(m[12] - c[12], m[13] - c[13], m[14] - c[14]) < desc.fullResWithin ? 1 : 2;
 }
 
+// Keep the component type for future layouts and the original count for
+// drawing. These private, immutable vertex buffers live for the lifetime
+// of their port. Device loss restarts the entire world.
+function releaseVertexCopy(source) {
+  source.residentBytes = source.array.byteLength;
+  source.array = new source.array.constructor(0);
+}
+
 export class WgslWorldRenderer {
   constructor(renderer, { deferPipelines = false } = {}) {
     this.renderer = renderer;
@@ -434,7 +442,7 @@ export class WgslWorldRenderer {
     this.colorLists = null;
   }
 
-  #bufferEntry(attribute, usage, mappedAtCreation = false, byteLength = attribute.array.byteLength) {
+  #bufferEntry(attribute, usage, mappedAtCreation = false, byteLength = attribute.array.byteLength || attribute.residentBytes || 0) {
     let entry = this.buffers.get(attribute);
     if (!entry || entry.byteLength !== byteLength || (entry.usage & usage) !== usage) {
       // An instance can first be drawn directly, then join a visibility
@@ -549,6 +557,7 @@ export class WgslWorldRenderer {
       }
       // Other consumers see an empty list and safely do a full upload. A
       // consumer that missed a version cannot use only the last dirty range.
+      if (attribute.dropAfterUpload) releaseVertexCopy(attribute);
       attribute.clearUpdateRanges?.();
       entry.version = attribute.version;
     }
@@ -627,6 +636,7 @@ export class WgslWorldRenderer {
         entry.stagingVersion = source.version;
         budget -= end - start;
         if (end < size) return false;
+        if (source.dropAfterUpload) releaseVertexCopy(source);
         entry.version = source.version;
       }
       work.pop();

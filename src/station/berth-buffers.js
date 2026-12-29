@@ -1,7 +1,7 @@
 import { fixedSources } from '../geometry-clusters.js';
 
 // The pilot has left the port behind. Keep its silhouette, contact meshes,
-// shared fittings and CPU vertex data. Only the private buffers of the sealed
+// shared fittings and single-copy finishes. Only the private buffers of the sealed
 // deck and service layer can sleep. The normal approach staging can refill
 // them, with no request, decoder or shader compilation on the way back.
 const cold = new WeakMap(), waking = new WeakSet();
@@ -15,7 +15,9 @@ function trim(root, world, staged) {
     root.traverse(mesh => {
       if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh) return;
       const g = mesh.geometry;
-      for (const a of Object.values(g.attributes)) queue.push(a.data || a);
+      for (const a of Object.values(g.attributes)) {
+        if (!a.residentBytes) queue.push(a.data || a);
+      }
       // A fixed cluster selection can keep the index in a compute bind
       // group across frames. Leave it and the bounds together.
       if (g.index && !fixedSources.has(g)) queue.push(g.index);
