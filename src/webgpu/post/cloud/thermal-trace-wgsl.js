@@ -754,7 +754,7 @@ export function thermalMarchWGSL(deferred, stride) {
         w = forecastAtUV(chart + pace * (at - asked), q);
         held = at;`;
   return /* wgsl */`
-    ${deferred ? /* wgsl */`if (farShare(t0, r0) >= 1.0) {
+    ${deferred ? /* wgsl */`if (farShare(t0Shell, r0) >= 1.0) {
       t1 = t0;
       farBank = false;
     }` : ''}
@@ -1120,8 +1120,8 @@ export const thermalStoreWGSL = (packed, compute = false) => /* wgsl */`
   }
   ${compute ? /* wgsl */`let interval = vec4f(select(tFront, -max(1.0, t1), tFront < 0.0), tBack, T, select(weight, -1.0, hidden));
   textureStore(rayNodes, pix, 0, interval);
-  let farVal = select(0.0, farShare(t0, r0), !hidden && t1 > t0);
-  let needRemote = !hidden && t1 > t0 && ((weight > 0.0 && farVal < 1.0 && remoteShare(tBack) > 0.0) || farVal > 0.0);
+  let farVal = select(0.0, farShare(t0Shell, r0), !hidden && t1Shell > t0Shell);
+  let needRemote = !hidden && t1Shell > t0Shell && ((weight > 0.0 && farVal < 1.0 && remoteShare(tBack) > 0.0) || farVal > 0.0);
   if (!needRemote) {
     let dimsX = i32(round(1.0 / U.uMarchTexel.x));
     remoteOutBuf[pix.y * dimsX + pix.x] = vec4f(0.0);

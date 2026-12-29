@@ -917,6 +917,13 @@ export class LiteCloudPassWebGPU {
     this.compositeUniforms.uFullPixelAngle.value = viewSpan / Math.max(1, readBuffer.height);
     if (!surface && this.shadowsEnabled) this.#renderShadowMap(planet, encoder);
     this.volume.render(encoder);
+    const reliefEdition = this.volume?.relief?.edition ?? 0;
+    const forecastKey = this.volume?.forecastKey ?? null;
+    if (this.volume?.relief?.slot > 0 || reliefEdition !== this._lastReliefEdition || forecastKey !== this._lastForecastKey) {
+      this._lastReliefEdition = reliefEdition;
+      this._lastForecastKey = forecastKey;
+      this.marchPass?.sparse?.invalidate();
+    }
     // Keep stochastic reconstruction in orbit and unlit scenes.
     // Match the near-field transition used by the march.
     const radius = u.uCameraLocal.value.length();

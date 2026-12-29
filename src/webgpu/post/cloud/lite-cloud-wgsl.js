@@ -621,10 +621,14 @@ ${entryHead}
   } else if (!ground) {
     t0 = inner.y; t1 = outer.y;
   }
+  var t0Shell: f32 = t0;
+  var t1Shell: f32 = t1;
   if (!hidden && t1 > t0) {`;
   const integrate = /* wgsl */`
     t1 = min(t1, t0 + 900000.0);
     if (cut > t0) { t1 = min(t1, cut); }
+    t0Shell = t0;
+    t1Shell = t1;
     // A grazing ray can pass below the cloud base and re-enter the
     // deck beyond the horizon. Keep that second interval visible on
     // both sides of the crossing, without marching the empty gap.
