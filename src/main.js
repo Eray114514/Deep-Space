@@ -574,7 +574,7 @@ function worldsReady() {
     && universe.system.planets.every((world) => world.isGasGiant || warmedWorlds.has(world));
 }
 
-function prewarmSurfacePipelines(planet, extraPlanets = null, orbital = false) {
+function prewarmSurfacePipelines(planet, extraPlanets = null) {
   // The live vegetation families now exist on this body. Wait for their
   // native color and shadow variants before releasing the scatter warm-up.
   if (loadingCleared && planet && nodePipeline.prewarm) {
@@ -695,12 +695,6 @@ function prewarmSurfacePipelines(planet, extraPlanets = null, orbital = false) {
       // The private warm draw and the composer use linear offscreen programs.
       // A default-framebuffer compile prepares a different output/tone-map key.
       renderer.setRenderTarget(surfaceBootstrapTarget);
-      // The title sees only the ordinary orbital pass. The menu starts
-      // the full-light variants before boarding. Keep the general path
-      // when a surface also contains a Three material.
-      if (orbital && surfaceBootstrapMeshes.every(mesh => mesh.material.userData.wgslWorld)) {
-        return nodePipeline.prewarm(surfaceBootstrapGroup, camera, { orbital: true });
-      }
       return compilePrograms(renderer, surfaceBootstrapGroup, camera, scene, {signal});
     } finally {
       renderer.setRenderTarget(savedTarget, savedFace, savedMip);
