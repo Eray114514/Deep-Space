@@ -8749,7 +8749,7 @@ function renderWorldFrame() {
       const enclosure = indoors ? 'cabin' : !onFoot && state !== 'skydive' && shipView.isCockpit() ? 'cockpit' : null;
       // Both ports have an opaque shutter. Only cull the outside once it has
       // actually closed around the eye, and restore the scene before simulation.
-      closedBay = QUALITY_LOW && state === 'hangar' && !photoActive && !arrival
+      closedBay = state === 'hangar' && !photoActive && !arrival
         && !!departure?.port.inBay && departure.port.aperture === 0;
       if (closedBay) {
         nodePipeline.post.closedBay = true;
