@@ -1497,6 +1497,9 @@ async function buildOpeningRoots() {
   }
 }
 await universe.buildHome({ deferRoots: parallelOpening });
+// Reuse the port's latched request at the arrival gate, including its retry
+// on a failed transfer. Its download can overlap the home terrain workers.
+if (stationOpening) universe.system.homePort?.prepare();
 const firstRoots = parallelOpening ? buildOpeningRoots() : null;
 // Upload the very same immutable maps before the driver queue fills with
 // material programs. GroundPages.attach is idempotent on later compilation.
