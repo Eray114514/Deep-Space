@@ -724,7 +724,10 @@ function prewarmAboard() {
   body?.setLayer(ship.separateInterior ? SHIP_INTERIOR_LAYER : SHIP_FOREGROUND_LAYER);
   foregroundPass.setLayers([SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]);
   try {
-    return nodePipeline.prewarm(scene, camera, { programsOnly: true });
+    // Only the hull and the walker's arms changed layer. Traversing the
+    // whole scene also compiles every hidden world in cabin lighting.
+    const warm = root => nodePipeline.prewarm(root, camera, { programsOnly: true });
+    return Promise.all([warm(ship.group), body?.root && warm(body.root)]);
   } finally {
     foregroundPass.setLayers(layers);
     if (bodyLayer !== undefined) body.setLayer(bodyLayer);
