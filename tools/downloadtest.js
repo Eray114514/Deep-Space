@@ -122,6 +122,25 @@ reply(new Response('done'));
 await Promise.all([drip, head]);
 assert.equal(state(170000), 'ok');
 
+// Native module loads can hold all connections without producing bytes
+// for our queue. An abort by our own timer isn't a failed connection.
+const stalled = new AbortController();
+let attempts = 0;
+const behind = download('/delayed', { signal: stalled.signal, request: (_, { signal }) => {
+  attempts++;
+  return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+} });
+assert.equal(state(180000), 'ok');
+for (let n = 1; n <= 4; n++) {
+  await tick(31000);
+  assert.equal(state(180000 + n * 35000), 'slow');
+  await tick(12000);
+}
+assert.ok(attempts >= 4);
+stalled.abort();
+await assert.rejects(behind, { name: 'AbortError' });
+assert.equal(state(360000), 'ok');
+
 const order = [], stops = [], controls = [];
 const pending = Array.from({ length: 20 }, (_, i) => {
   const controller = new AbortController();
@@ -144,7 +163,7 @@ assert.equal(order[16], 19);
 for (const c of controls) c.abort();
 await Promise.all(pending);
 assert.ok(!order.includes(17));
-assert.equal(state(180000, false), 'ok');
+assert.equal(state(370000, false), 'ok');
 // The landing can be replaced while its worker is waiting for connectivity.
 const { startPlacement } = await import('../src/surface-scan-library.js');
 const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

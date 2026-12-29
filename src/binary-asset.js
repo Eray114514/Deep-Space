@@ -98,8 +98,9 @@ async function run(job) {
     }
     job.failures++;
     // Three failures mean a lost connection only if the site has sent
-    // nothing in between. An HTTP error is itself proof of a connection.
-    job.losses = error.status ? 0 : job.last === site.progress ? job.losses + 1 : 1;
+    // nothing in between. HTTP responses prove connectivity, and a local
+    // timeout can be browser contention with a native module or worker.
+    job.losses = error.status || control.signal.aborted ? 0 : job.last === site.progress ? job.losses + 1 : 1;
     job.last = site.progress;
     const delay = Math.min(15000, 1000 * 2 ** Math.min(4, job.failures - 1));
     job.timer = setTimeout(() => enqueue(job), delay * (1 + (job.id % 17) / 80));
