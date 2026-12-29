@@ -3,7 +3,6 @@
 // alone and wear a coarse stand-in until the pictures are here
 // (./tree-atlas.js), so nothing waits for them; without them (Node, a file
 // that cannot be fetched) the stand-in stays.
-import { download } from '../binary-asset.js';
 import { LEAVES } from './leaf-catalog.js';
 
 const DIRECTORY = '/assets/surfaces/leaf/';
@@ -25,6 +24,9 @@ function answer({ data: { style, pictures, error } }) {
 
 async function fetchSheet(style, entry, levels, job) {
   try {
+    // Nursery workers also grow this tree. Only the page asks for its
+    // pictures, and it already has the download queue.
+    const { download } = await import('../binary-asset.js');
     const blob = await download(DIRECTORY + entry.file, {
       signal: job.control.signal,
       format: 'blob',
