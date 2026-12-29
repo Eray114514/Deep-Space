@@ -129,7 +129,9 @@ export class ScrubContact {
     const stones = rocks.planet === planet ? rocks.groundContacts : null;
     const forest = forestFields.get(planet);
     const woodland = this.localBed && (planet.type === 'lush' || planet.type === 'ocean') && forest;
-    const live = woodland && altitude < 85;
+    // The bed is laid once what can be worked out ahead of it is there: all of it in one frame
+    // is a halt in the middle of a descent. Close to the ground it is not waited for.
+    const live = woodland && altitude < 85 && (this.grove || altitude < 45 || !!this.incoming?.prepared);
     const scars = vegetationDisturbance.scars;
     const damage = scars.reduce((s, scar) => scar.fell > .5 ? s*31 + scar.seed + 1 : s, 0);
     const ready = !!forest?.field.cells.length;
@@ -158,7 +160,7 @@ export class ScrubContact {
       const bed = this.incoming ??= new Grove();
       // The tangent chart already exists at 620 m. Take short idle slices
       // on approach, but never wait for one before publishing live contacts.
-      if (altitude < 220) bed.prefetch(this, planet, camera, now + .65);
+      if (altitude < 220) bed.prefetch(this, planet, camera, now + (altitude < 110 ? 1.6 : .65));
       if (descending && typeof requestIdleCallback === 'function') {
         (bed.approach ??= new THREE.Vector3()).copy(camera);
         if (!bed.queued) {
