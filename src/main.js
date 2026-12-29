@@ -4165,7 +4165,6 @@ function setState(s, keepView = false) {
     shipView.seatT = 1;
   }
   if (s !== 'skydive' && skydiveCtl.active) skydiveCtl.exit();
-  if (s !== 'walk' && skydiveCtl.collapsing) skydiveCtl.endCollapse();
   if (s !== 'shipwalk' && s !== 'hangar' && s !== 'landed' && s !== 'walk' && s !== 'skydive') ui.setInteractPrompt('');
   const landed = !!ship.parkedPosUniv && ship.parkAmt > 0.98;
   const hover = ship.hoverMode, cockpit = shipView.isCockpit();
@@ -5303,7 +5302,6 @@ function takeoff(planet = walkCtl.planet ?? skydiveCtl.planet ?? ship.parkedPlan
   if (!planet) return false;
   if (walkCtl.active) walkCtl.exit();
   if (skydiveCtl.active) skydiveCtl.exit();
-  if (skydiveCtl.collapsing) skydiveCtl.endCollapse();
   shipView.closeRamp();
   surveyUnits.recall();
   recallInFlight = false;
@@ -9186,9 +9184,6 @@ function updateFrame(rafTs) {
   if (paused && state === 'walk' && walkCtl.planet && universe.planets().includes(walkCtl.planet)) {
     walkCtl.planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
     nav.quat.copy(walkCtl.planet.frameOrientation).multiply(walkCtl.quat);
-    if (skydiveCtl.collapsing) {
-      skydiveCtl.updateCollapse(0, walkCtl.planet, walkCtl.posLocal, walkCtl.quat);
-    }
   } else if (paused && state === 'skydive' && skydiveCtl.active && skydiveCtl.planet
       && universe.planets().includes(skydiveCtl.planet)) {
     skydiveCtl.planet.localPositionToWorld(skydiveCtl.posLocal, nav.pos);
@@ -9334,9 +9329,6 @@ function updateFrame(rafTs) {
     if (!motorPool?.carry(dt, radioUI.isOpen ? NO_KEYS : keys)) walkCtl.update(dt);
     walkCtl.planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
     nav.quat.copy(walkCtl.planet.frameOrientation).multiply(walkCtl.quat);
-    if (skydiveCtl.collapsing) {
-      skydiveCtl.updateCollapse(dt, walkCtl.planet, walkCtl.posLocal, walkCtl.quat);
-    }
     boardedViaRamp = !motorPool?.aboard && tryEnterShipFromRamp();
   }
   // Export parked-seat and interior-walk nav BEFORE stepTweens, LOD, scatter,
@@ -9357,6 +9349,7 @@ function updateFrame(rafTs) {
     body.localPositionToWorld(walkCtl.keepOverWater(body, body.worldPositionToLocal(nav.pos, _v)), nav.pos);
   }
   if (!skydiveCtl.active && skydiveCtl.rig) {
+    skydiveCtl.settle(paused ? 0 : dt, nav, universe.planets());
     skydiveCtl.showRampPose(state === 'shipwalk' && shipView.shipwalk && shipView.seatT >= 1 && ship.hoverMode === 'high'
       ? shipView.rampPush : 0, ship.parkedPlanet, nav, nearestAlt);
   }
