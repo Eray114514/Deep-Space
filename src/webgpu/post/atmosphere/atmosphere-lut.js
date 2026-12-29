@@ -521,7 +521,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let forwardDepth = decodeLinearDepth(sceneDepth, U.uInvProjection, U.uCameraFar);
     let dist = unliftedDistance(origin, dir, forwardDepth / max(-dirView.z, 0.0005), U.uGroundR);
     if (dist < outer.y) {
-      linDepth = forwardDepth;
+      linDepth = min(forwardDepth, 65504.0);
       t1 = min(t1, dist);
     }
   }
@@ -749,7 +749,7 @@ fn sampleHillAirBilateral(pixel: vec2f, isSky: bool, forwardDepth: f32, directio
       if (isSky) {
         dw = select(0.0001, 1.0, l1.a < 0.0);
       } else {
-        dw = select(0.0001, exp(-abs(l1.a - forwardDepth) / max(forwardDepth * 0.12, 4.0)), l1.a >= 0.0);
+        dw = select(0.0001, exp(-abs(l1.a - min(forwardDepth, 65504.0)) / max(forwardDepth * 0.12, 4.0)), l1.a >= 0.0);
       }
       let w = wx * wy * dw;
       sumR += l0.rgb * w;
@@ -991,6 +991,7 @@ export class AtmosphereLut {
     // thin atmospheric limb from outside or near the top of the atmosphere.
     const useLut = Boolean(enabled)
       && u.uEnabled.value >= 0.5
+      && Boolean(u.tOpticalDepth.value) && Boolean(u.tSkyLight.value)
       && topAlt > 1
       && alt < 0.65 * topAlt;
 
@@ -998,7 +999,7 @@ export class AtmosphereLut {
     u.uAirFrustumMax.value = useLut ? Math.max(horizonD, topAlt) : 0;
     u.uAirHillOn.value = 0;
 
-    if (!useLut || !u.tOpticalDepth.value) return false;
+    if (!useLut) return false;
 
     // Orthonormal planet-local horizon basis aligned to primary sun azimuth.
     _up.copy(u.uCameraLocal.value).normalize();

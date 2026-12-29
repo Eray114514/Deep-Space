@@ -131,6 +131,9 @@ export class AtmospherePassWebGPU {
       this.updatePlanetUniforms(planet, nav);
       return;
     }
+    // Do not lend the previous body's frustum while transport is being prepared.
+    this.uniforms.uAirFrustumMax.value = 0;
+    this.uniforms.uAirLutOn.value = 0;
     if (this.activePlanet?.atmoMesh) this.activePlanet.atmoMesh.visible = true;
     if (this.activePlanet) this.activePlanet.atmosphereTransportUniforms = null;
     this.activePlanet = planet?.atmoMesh ? planet : null;
@@ -201,6 +204,10 @@ export class AtmospherePassWebGPU {
 
   setVisualEnabled(enabled) {
     this.visualEnabled = Boolean(enabled);
+    if (!enabled) {
+      this.uniforms.uAirFrustumMax.value = 0;
+      this.uniforms.uAirLutOn.value = 0;
+    }
     this.uniforms.uEnabled.value = this.activePlanet && this.visualEnabled ? 1 : 0;
   }
 
