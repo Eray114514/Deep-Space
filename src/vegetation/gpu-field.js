@@ -315,7 +315,8 @@ export class GpuScatter extends Scatter {
   }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
-    if (planet!==this.planet) this.setPlanet(alt<8000 && treesGrown(planet) ? planet : null);
+    // Give the near programs their own lead after the distant canopy.
+    if (planet !== this.planet) this.setPlanet(planet && alt < 80000 && treesGrown(planet) ? planet : null);
     if (!this.planet) return;
     // which of the two draws a shrub, as with the trees (GpuFarFlora.update)
     const beyond=forestFields.get(planet)?.scrub;
