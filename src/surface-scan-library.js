@@ -33,6 +33,18 @@ export function visit(owner, planet, height) {
   return owner.visit?.options;
 }
 
+// A native module worker cannot start while disconnected. Let the field
+// fill close cells locally and start the distance pass on this visit only.
+export function startPlacement(field, start) {
+  if (globalThis.navigator?.onLine !== false) return start();
+  const { token, visit } = field;
+  globalThis.addEventListener('online', () => {
+    if (token !== field.token) return;
+    start();
+    field.dirty = true;
+  }, { once: true, signal: visit.control.signal });
+}
+
 // Rock and plant GLBs embed several images each. Leave HTTP transfers
 // parallel but don't let an entire catalogue start decoding in one task.
 // Both catalogues share these slots, including during a direct landing.

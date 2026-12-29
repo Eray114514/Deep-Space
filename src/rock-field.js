@@ -12,7 +12,7 @@
 // rock at each level of detail. That works on both renderers.
 import * as THREE from 'three';
 import { lazyModule } from './binary-asset.js';
-import { visit, holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest, withinLanding } from './surface-scan-library.js';
+import { visit, startPlacement, holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest, withinLanding } from './surface-scan-library.js';
 import { releaseAfterUpload } from './release-pixels.js';
 import { localRock, exposures, buildPrototype, BlockStream, disposeRockMaterial } from './rock-prototype.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -400,7 +400,7 @@ export class RockField {
     this.shore = shore.length > 0;
     this.far.begin(planet, [...byId.values(), ...shore]);
     for (const form of shore) this.far.publish(form, 0);
-    this.startWorker(byId);
+    startPlacement(this, () => this.startWorker(byId));
     this.ready = true;
     this.dirty = true;
   }

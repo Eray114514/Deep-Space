@@ -11,6 +11,13 @@ export class TreePrefetch {
   constructor(field, planet, spawn = null, count = spawn ? 1 : hands(field)) {
     this.field = field;
     this.lanes = [];
+    if (!spawn && globalThis.navigator?.onLine === false) {
+      this.resume = () => this.start(planet, spawn, count);
+    } else this.start(planet, spawn, count);
+  }
+
+  start(planet, spawn, count) {
+    const { field } = this;
     try {
       const url = new URL('./tree-cell-worker.js', import.meta.url);
       url.search = new URL(import.meta.url).search;
@@ -33,6 +40,10 @@ export class TreePrefetch {
   }
 
   pump(job, contactReach) {
+    if (this.resume && globalThis.navigator?.onLine !== false) {
+      this.resume();
+      this.resume = null;
+    }
     if (!this.lanes.length || !job?.plan || job.settling) return;
     // Bound cache probes on long runs of resident cells during flight.
     const end=Math.min(job.plan.length,Math.max(job.ahead || 0, job.index + 8)+2048);
@@ -86,6 +97,7 @@ export class TreePrefetch {
   }
 
   stop() {
+    this.resume = null;
     for (const lane of this.lanes) lane.worker.terminate();
     this.lanes.length = 0;
   }

@@ -142,7 +142,8 @@ export class NearWaterPatch {
 
   _begin(direction) {
     if (this.disposed) return;
-    if (!this.worker && this.workerFactory && !this.workerUnavailable && this.planet.createTerrainSnapshot) {
+    if (!this.worker && this.workerFactory && !this.workerUnavailable && this.planet.createTerrainSnapshot
+      && globalThis.navigator?.onLine !== false) {
       try {
         const worker = this.workerFactory();
         this.worker = worker;

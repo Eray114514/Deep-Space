@@ -34,7 +34,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { roundStalks, standHearts } from './vegetation/flower-hearts.js';
 import { PLANTS_GROWN, PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
 import { download, loadImage } from './binary-asset.js';
-import { visit, holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest } from './surface-scan-library.js';
+import { visit, startPlacement, holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest } from './surface-scan-library.js';
 import { releaseAfterUpload } from './release-pixels.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { applyWindSway } from './shaders.js';
@@ -323,7 +323,7 @@ export class PlantField {
     const riders = this.kinds.filter((kind) => kind.beside);
     this.epiphytes = riders.length ? new Epiphytes(planet, new Map(riders.map((kind) => [kind.id, kind])), this.growth) : null;
     this.ready = this.kinds.length > 0;
-    if (this.ready) this.startWorker();
+    if (this.ready) startPlacement(this, () => this.startWorker());
     this.dirty = true;
     this.toned = null;
   }

@@ -109,6 +109,9 @@ export class Charts {
   }
 
   #hand(k) {
+    // Keep serving loaded charts. A missing hand leaves the map unclaimed
+    // so the next request can start it after the connection returns.
+    if (!this.hands[k] && globalThis.navigator?.onLine === false) return null;
     this.used = performance.now();
     // (what is asked of the place underfoot keeps one thread, and no more)
     this.watch ??= setInterval(() => { const now = performance.now(); if (now - this.used > IDLE) this.close(this.asking && now - this.asking.at < IDLE ? 1 : 0); }, 10_000);
@@ -121,7 +124,9 @@ export class Charts {
   }
 
   // Sees to it that a thread has the world. False while there is none to give it, or no land on it.
-  #hold(chart, { worker, held }) {
+  #hold(chart, hand) {
+    if (!hand) return false;
+    const { worker, held } = hand;
     if (held.has(chart.key)) { held.delete(chart.key); held.add(chart.key); return true; }
     const planet = typeof chart.source === 'function' ? chart.source() : chart.source;
     if (!planet) return false;
