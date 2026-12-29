@@ -9,6 +9,7 @@ import { buildGalaxyCatalog } from '../src/galaxy-layout.js';
 import { ACTIVE_GALAXY_ID, applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
 import { Planet } from '../src/planet.js';
 import { directionToCubeFaceUV } from '../src/quadtree.js';
+import { foldGap } from '../src/terrain-grid.js';
 import { RockField, rockSet, rockTiers } from '../src/rock-field.js';
 import { buildRockCell } from '../src/rock-placement.js';
 import { seatRock } from '../src/rock-seat.js';
@@ -27,7 +28,7 @@ const place = (lat, lon) => { const a = lat * Math.PI / 180, o = lon * Math.PI /
 const onFace = [(u, v) => [1, v, -u], (u, v) => [-1, v, u], (u, v) => [u, 1, -v], (u, v) => [u, -1, v], (u, v) => [u, v, 1], (u, v) => [-u, v, -1]];
 /** The radius of the drawn ground under a direction, by the finest tiles there are. */
 function drawnGround(p) {
-  const n = 2 ** p.maxLevel * p.gridCellsAtLevel(p.maxLevel), held = new Map(), d = new V(), uv = {};
+  const n = 2 ** p.maxLevel * p.gridCellsAtLevel(p.maxLevel), gap = foldGap(Math.PI / 2 * p.R / n), held = new Map(), d = new V(), uv = {};
   const corner = (face, i, j, half = 0) => {
     const key = `${face} ${i} ${j} ${half}`; let h = held.get(key);
     if (h === undefined) held.set(key, h = p.height(d.set(...onFace[face]((i + half) / n * 2 - 1, (j + half) / n * 2 - 1)).normalize(), p.fullMaxFreq));
@@ -36,7 +37,7 @@ function drawnGround(p) {
   return (dir) => {
     const { face, u, v } = directionToCubeFaceUV(dir, uv), x = (u + 1) / 2 * n, y = (v + 1) / 2 * n, i = Math.floor(x), j = Math.floor(y), s = x - i, t = y - j;
     const a = corner(face, i, j), b = corner(face, i + 1, j), c = corner(face, i, j + 1), e = corner(face, i + 1, j + 1);
-    const flip = Math.abs(a + e - b - c) > 0.02 && Math.abs(corner(face, i, j, 0.5) - (a + e) / 2) < Math.abs(corner(face, i, j, 0.5) - (b + c) / 2);
+    const flip = gap > 0 && Math.abs(a + e - b - c) / 2 >= gap && Math.abs(corner(face, i, j, 0.5) - (a + e) / 2) < Math.abs(corner(face, i, j, 0.5) - (b + c) / 2);
     if (flip) return p.R + (s > t ? a + (b - a) * (s - t) + (e - a) * t : a + (c - a) * (t - s) + (e - a) * s);
     return p.R + (s + t <= 1 ? a + (b - a) * s + (c - a) * t : e + (c - e) * (1 - s) + (b - e) * (1 - t));
   };

@@ -1549,7 +1549,10 @@ override fromOrbit: bool = false;
 //#end
     } else {
 //#land
-      let rise = normalize(vLocalNrm); let climb = sqrt(max(0.0, 1.0 - dot(rise, nd) * dot(rise, nd))) / max(dot(rise, nd), 0.05);
+      // A cliff is over within a cell or two of the mesh, and the normals of its corners, that are drawn out over the face, are now those of
+      // the wall and now those of the ground above it. What lies there goes by the face itself, or snow and rock would take turns along it.
+      var rise = normalize(vLocalNrm); { let sheer = dot(facing_, nd); rise = normalize(mix(rise, facing_, (1.0 - smoothstep(0.44, 0.64, sheer)) * smoothstep(0.0, 0.12, dot(rise, nd) - sheer) * (1.0 - smoothstep(0.6, 2.0, pixelMetres)))); }
+      let climb = sqrt(max(0.0, 1.0 - dot(rise, nd) * dot(rise, nd))) / max(dot(rise, nd), 0.05);
       let craggy = max(smoothstep(0.12, 0.40, ground.rock), smoothstep(0.36, 0.62, climb)) * U.uNearReady;
       var crag = Crag(vec3f(0.0), 1.0);
       if (!fromOrbit) { if (craggy > 0.0) {
