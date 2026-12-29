@@ -10926,7 +10926,9 @@ function updateFrame(rafTs) {
     if (surfacePipelinesReady) target += 0.3;
     if (startupAssetsReady) target += 0.2;
     if (terrainReady) target += 0.2;
-    if (worldRendered) target += 0.15;
+    // A gate draw can happen before the station is assembled. Keep the
+    // last part for the first actual menu view and its outstanding worlds.
+    if (worldRendered && menuReady && worldsReady()) target += 0.15;
     if (loadingProgress < target) {
       loadingProgress += (target - loadingProgress) * Math.min(1, dt * 5);
       if (loadingProgress > target) loadingProgress = target;
