@@ -290,9 +290,14 @@
       // How far the downloads carry the bar before the game fills the rest.
       const share = () => (begun ? 0.1 : total && 0.1 * arrived / total)
         + (due ? 0.2 * Math.min(1, got / due) : 0);
-      let shown = 0, moved = performance.now();
+      let shown = 0, moved = performance.now(), phase = 'loading.prepare', milestone = 0, programs;
+      const preparation = () => {
+        if (!programs?.requested) return milestone;
+        const finished = programs.requested - programs.count;
+        return Math.max(milestone, 0.42 + 0.39 * finished / programs.requested);
+      };
       const at = progress => {
-        const s = share(), p = s + (1 - s) * progress;
+        const s = share(), p = s + (1 - s) * Math.max(progress, preparation());
         if (p > shown + 0.002) moved = performance.now();
         return shown = Math.max(shown, p);
       };
@@ -308,11 +313,13 @@
           if ((failure || lost.length) && arrived + lost.length === total) { again(failure, lost.length > 0); return; }
           if (quiet > 60000) { again('nothing arrived for a minute'); return; }
           label.textContent = say(quiet > 12000 ? 'loading.slow' : 'loading.code', { n: arrived, total });
-        } else if (got < due) label.textContent = say('loading.assets', { got: mega(got), total: mega(due) }) ?? '';
+        } else if (got < due && quiet < 12000) label.textContent = say('loading.assets', { got: mega(got), total: mega(due) }) ?? '';
         else {
           // The graphics driver is at work and does not say how far it is.
           const still = performance.now() - moved;
-          label.textContent = say(still > 15000 ? 'loading.wait' : 'loading.prepare') ?? '';
+          const compiling = programs?.count > 0;
+          const key = compiling ? 'loading.shaders' : still > 15000 ? 'loading.wait' : phase;
+          label.textContent = say(key, compiling ? { n: programs.requested - programs.count, total: programs.requested } : {}) ?? '';
           if (still > 300000 && help.classList.contains('hidden')) offer('loading.stuck', `${Math.floor(shown * 100)}%`);
         }
         const p = at(0);
@@ -355,6 +362,12 @@
         at,
         // The whole module graph is here and main.js has started.
         begun() { begun = true; },
+        stage(key, progress, tracker) {
+          phase = key;
+          milestone = progress;
+          programs = tracker;
+          draw();
+        },
         due(bytes) { due += bytes; },
         got(bytes) { got += bytes; seen = performance.now(); },
         done() { over = true; clearInterval(timer); },

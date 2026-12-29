@@ -823,6 +823,19 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #performance-notice {
   transform-origin: left; transform: scaleX(var(--loading-progress, 0));
 }
 .title-card-bar.is-full i { transform: none; }
+@media (prefers-reduced-motion: no-preference) {
+  #loading .title-card-bar i { transition: transform .24s linear; }
+  /* A compositor animation keeps the card alive while the driver is busy. */
+  #loading:not(:has(#loading-help:not(.hidden))) .title-card-bar::after {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent 30%, var(--brand-2) 50%, transparent 70%);
+    animation: loading-glint 2.2s ease-in-out infinite;
+  }
+  @keyframes loading-glint {
+    from { transform: translateX(-72%); }
+    to { transform: translateX(72%); }
+  }
+}
 .title-card-status {
   display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-top: 12px;
   width: 0; min-width: 100%;

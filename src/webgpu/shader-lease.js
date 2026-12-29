@@ -6,8 +6,9 @@
 const LINGER = 6000;
 
 // How many programs the driver still owes, and when it last took or gave one.
-export const programsComing = { count: 0, at: 0 };
+export const programsComing = { count: 0, requested: 0, at: 0 };
 const owed = (promise) => {
+  programsComing.requested++;
   programsComing.count++; programsComing.at = performance.now();
   const came = () => { programsComing.count--; programsComing.at = performance.now(); };
   promise.then(came, came);
