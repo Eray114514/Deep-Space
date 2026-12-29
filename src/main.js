@@ -9740,8 +9740,8 @@ function updateFrame(rafTs) {
   } else {
     if (scatter.planet) scatter.clear();
     if (farFlora.planet) farFlora.clear();
-    if (rockField.planet) rockField.clear();
-    if (plantField.planet) plantField.clear();
+    if (rockField.planet || rockField.visit) rockField.clear();
+    if (plantField.planet || plantField.visit) plantField.clear();
   }
 
   ambience(dt);
