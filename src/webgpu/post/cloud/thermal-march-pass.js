@@ -6,6 +6,7 @@ import { thermalBudget } from './thermal-budget.js';
 import { WgslPass } from '../wgsl-pass.js';
 import { reliefTextures } from './cloud-relief-wgsl.js';
 import { makeCloudMarchWGSL, thermalMarchLayout, thermalMarchTextures } from './lite-cloud-wgsl.js';
+import { CloudSparse } from './cloud-sparse.js';
 
 function bindings(indices) {
   return Object.fromEntries(indices.map(i => [i, thermalMarchTextures[i]]));
@@ -68,14 +69,23 @@ export class ThermalMarchPass extends WgslPass {
     this.createReference = () => new WgslPass(renderer, {
       ...shared, code: source('combined'), textures: thermalMarchTextures,
     });
+    this.sparse = new CloudSparse(renderer, this.uniforms, {
+      steps, layers, useLogDepth: Boolean(options.useLogDepth),
+    });
   }
 
   async checkCompilation() {
-    await Promise.all([super.checkCompilation(), this.trace.checkCompilation(), this.remote.checkCompilation()]);
+    await Promise.all([
+      super.checkCompilation(), this.trace.checkCompilation(), this.remote.checkCompilation(),
+      this.sparse.checkCompilation(),
+    ]);
   }
 
   async prewarmAsync(formats) {
-    await Promise.all([super.prewarmAsync(formats), this.trace.prewarmAsync(['rgba32float']), this.remote.prewarmAsync(['rgba32float'])]);
+    await Promise.all([
+      super.prewarmAsync(formats), this.trace.prewarmAsync(['rgba32float']),
+      this.remote.prewarmAsync(['rgba32float']), this.sparse.prewarm(),
+    ]);
   }
 
   // The rays of the last frame, before the next ones take their place. There are
@@ -97,24 +107,38 @@ export class ThermalMarchPass extends WgslPass {
 
   render(output, options) {
     if (this.uniforms.uReference.value > 0) {
+      this.sparse.invalidate();
       this.reference ??= this.createReference();
       this.reference.render(output, options);
-      return;
+      return null;
     }
     this.volume.recall(options.encoder, this.lastRays(output.width, output.height));
+    if (options.sparse) {
+      return this.sparse.render(options.encoder, {
+        width: output.width,
+        height: output.height,
+        rayNodes: this.uniforms.tRayNodes.value,
+        syncPass: this,
+        ...options.sparse,
+      });
+    }
+    this.sparse.invalidate();
     this.trace.render(this.uniforms.tRayNodes.value, options);
     this.remote.render(this.uniforms.tRayNodes.value, options);
     super.render(output, options);
+    return null;
   }
 
   releaseTargets() {
     const { tRayNodes } = this.uniforms;
     tRayNodes.value?.destroy();
     tRayNodes.value = null;
+    this.sparse?.releaseTargets();
   }
 
   dispose() {
     this.releaseTargets();
+    this.sparse?.dispose();
     this.reference?.dispose();
     this.trace.dispose();
     this.remote.dispose();

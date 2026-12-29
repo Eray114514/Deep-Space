@@ -96,12 +96,98 @@ export const thermalMarchTextures = {
   22: { uniform: 'tForecast', kind: '2d' },
 };
 
-export function makeCloudMarchWGSL({ steps = 96, stage = 'combined' } = {}) {
+export function makeCloudMarchWGSL({ steps = 96, stage = 'combined', compute = false } = {}) {
   const budget = thermalBudget(steps);
   const { packed } = budget;
   const trace = stage === 'trace';
   const shade = stage === 'shade';
   const remote = stage === 'far';
+  const coordExpr = compute ? 'pix' : 'vec2i(in.pos.xy)';
+  const posExpr = compute ? 'posXY' : 'in.pos.xy';
+  const entryHead = compute
+    ? (remote ? /* wgsl */`
+@group(0) @binding(24) var rayNodes: texture_2d_array<f32>;
+@group(0) @binding(31) var<storage, read> remoteList: array<u32>;
+@group(0) @binding(32) var<storage, read> remoteIndirect: array<u32>;
+@group(0) @binding(33) var<storage, read_write> remoteOutBuf: array<vec4f>;
+fn remotePixel(posXY: vec2f, vUv: vec2f, pix: vec2i) -> vec4f {` : trace ? /* wgsl */`
+@group(0) @binding(24) var rayNodes: texture_storage_2d_array<rgba32float, write>;
+@group(0) @binding(26) var<storage, read> activeList: array<u32>;
+@group(0) @binding(27) var<storage, read_write> remoteList: array<u32>;
+@group(0) @binding(28) var<storage, read> traceIndirect: array<u32>;
+@group(0) @binding(29) var<storage, read_write> remoteIndirect: array<atomic<u32>>;
+@group(0) @binding(30) var<storage, read_write> remoteOutBuf: array<vec4f>;
+fn tracePixel(posXY: vec2f, vUv: vec2f, pix: vec2i) -> bool {
+  var nodes: array<vec3f, 6>;` : /* wgsl */`
+@group(0) @binding(24) var rayNodes: texture_2d_array<f32>;
+@group(0) @binding(33) var<storage, read> activeList: array<u32>;
+@group(0) @binding(34) var<storage, read> traceIndirect: array<u32>;
+@group(0) @binding(35) var<storage, read> remoteOutBuf: array<vec4f>;
+@group(0) @binding(36) var outRad: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(37) var outAux: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(38) var outShaft: texture_storage_2d<rgba16float, write>;
+fn shadePixel(posXY: vec2f, vUv: vec2f, pix: vec2i) -> MarchOut {`)
+    : (remote ? /* wgsl */`
+@group(0) @binding(24) var rayNodes: texture_2d_array<f32>;
+@fragment fn fs(in: VsOut) -> @location(0) vec4f {` : trace ? /* wgsl */`
+@group(0) @binding(24) var rayNodes: texture_storage_2d_array<rgba32float, write>;
+@fragment fn fs(in: VsOut) -> @location(0) vec4f {
+  var nodes: array<vec3f, 6>;` : /* wgsl */`
+${shade ? /* wgsl */`
+@group(0) @binding(24) var rayNodes: texture_2d_array<f32>;` : ''}
+@fragment fn fs(in: VsOut) -> MarchOut {`);
+  const computeMain = !compute ? '' : trace ? /* wgsl */`
+var<workgroup> wgRemCount: atomic<u32>;
+var<workgroup> wgRemBase: u32;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) lid: u32) {
+  if (lid == 0u) { atomicStore(&wgRemCount, 0u); }
+  workgroupBarrier();
+  let alive = gid.x < traceIndirect[3];
+  var packedCoord = 0u;
+  var needRemote = false;
+  if (alive) {
+    packedCoord = activeList[gid.x];
+    let pix = vec2i(i32(packedCoord & 0xffffu), i32(packedCoord >> 16u));
+    let posXY = vec2f(pix) + 0.5;
+    needRemote = tracePixel(posXY, posXY * U.uMarchTexel, pix);
+  }
+  var remSlot = 0u;
+  if (needRemote) { remSlot = atomicAdd(&wgRemCount, 1u); }
+  workgroupBarrier();
+  let wgTotal = atomicLoad(&wgRemCount);
+  if (lid == 0u && wgTotal > 0u) {
+    wgRemBase = atomicAdd(&remoteIndirect[3], wgTotal);
+    atomicMax(&remoteIndirect[0], (wgRemBase + wgTotal + 63u) / 64u);
+  }
+  workgroupBarrier();
+  if (needRemote) {
+    remoteList[wgRemBase + remSlot] = packedCoord;
+  }
+}
+` : remote ? /* wgsl */`
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= remoteIndirect[3]) { return; }
+  let packedCoord = remoteList[gid.x];
+  let pix = vec2i(i32(packedCoord & 0xffffu), i32(packedCoord >> 16u));
+  let posXY = vec2f(pix) + 0.5;
+  let dimsX = i32(round(1.0 / U.uMarchTexel.x));
+  remoteOutBuf[pix.y * dimsX + pix.x] = remotePixel(posXY, posXY * U.uMarchTexel, pix);
+}
+` : /* wgsl */`
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= traceIndirect[3]) { return; }
+  let packedCoord = activeList[gid.x];
+  let pix = vec2i(i32(packedCoord & 0xffffu), i32(packedCoord >> 16u));
+  let posXY = vec2f(pix) + 0.5;
+  let res = shadePixel(posXY, posXY * U.uMarchTexel, pix);
+  textureStore(outRad, pix, res.color);
+  textureStore(outAux, pix, res.gAux);
+  textureStore(outShaft, pix, res.gShaft);
+}
+`;
   const start = /* wgsl */`
 ${wgslStructFromLayout('CloudMarchUniforms', thermalMarchLayout)}
 
@@ -129,7 +215,7 @@ ${wgslStructFromLayout('CloudMarchUniforms', thermalMarchLayout)}
 @group(0) @binding(17) var uCells: texture_3d<f32>;
 @group(0) @binding(18) var uPrecipitation: texture_2d<f32>;
 
-${fullscreenVsWGSL}
+${compute ? '' : fullscreenVsWGSL}
 ${depthHelpersWGSL}
 ${makeAtmosphereTransportWGSL({ sampleShare: steps >= 96 ? null : airSampleShare(steps).toFixed(2) })}
 ${ringShadowWGSL}
@@ -138,9 +224,7 @@ ${shadowLookupWGSL}
 var<private> gOverhead: f32;
 
 struct MarchOut {
-  @location(0) color: vec4f,
-  @location(1) gAux: vec4f,
-  @location(2) gShaft: vec4f,
+  ${compute ? 'color: vec4f,\n  gAux: vec4f,\n  gShaft: vec4f,' : '@location(0) color: vec4f,\n  @location(1) gAux: vec4f,\n  @location(2) gShaft: vec4f,'}
 }
 
 fn hgPhase(mu: f32, g: f32) -> f32 {
@@ -444,21 +528,13 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
 
 ${!trace && !remote ? thermalIceWGSL : ''}
 ${remote ? reliefLookupWGSL(26) + farViewWGSL + iceLightWGSL + reliefViewWGSL : ''}
-${remote ? /* wgsl */`
-@group(0) @binding(24) var rayNodes: texture_2d_array<f32>;
-@fragment fn fs(in: VsOut) -> @location(0) vec4f {` : trace ? /* wgsl */`
-@group(0) @binding(24) var rayNodes: texture_storage_2d_array<rgba32float, write>;
-@fragment fn fs(in: VsOut) -> @location(0) vec4f {
-  var nodes: array<vec3f, 6>;` : /* wgsl */`
-${shade ? /* wgsl */`
-@group(0) @binding(24) var rayNodes: texture_2d_array<f32>;` : ''}
-@fragment fn fs(in: VsOut) -> MarchOut {`}
+${entryHead}
   var out = MarchOut(
     vec4f(0.0, 0.0, 0.0, 1.0),
     vec4f(6e4, 6e4, 0.0, 1.0),
     vec4f(0.0)
   );
-  let vUv = in.vUv;
+  ${compute ? '' : 'let vUv = in.vUv;'}
   let sub = vec2f(U.uSubpixel.x, -U.uSubpixel.y);
   let rayUv = vUv + sub * U.uMarchTexel;
   ${!trace && !remote ? /* wgsl */`
@@ -492,7 +568,7 @@ ${shade ? /* wgsl */`
   let mu1 = dot(rd, sunDirection1);
 
   let marchDims = vec2f(1.0) / U.uMarchTexel;
-  let fragCoord = vec2f(in.pos.x, marchDims.y - in.pos.y);
+  let fragCoord = vec2f(${posExpr}.x, marchDims.y - ${posExpr}.y);
   let pixel = vec2u(fragCoord);
   let phase = rayPhaseHash(pixel);
   let rayPhase = fract(phase + U.uFrame * 0.40450850);
@@ -508,8 +584,8 @@ ${shade ? /* wgsl */`
 
   // Preserve shafts in front of opaque surfaces even when the cloud
   // march behind them can be skipped.
-  ${remote ? 'let hidden = textureLoad(rayNodes, vec2i(in.pos.xy), 0, 0).w < 0.0;' : shade ? /* wgsl */`
-  let ray = textureLoad(rayNodes, vec2i(in.pos.xy), 0, 0);
+  ${remote ? `let hidden = textureLoad(rayNodes, ${coordExpr}, 0, 0).w < 0.0;` : shade ? /* wgsl */`
+  let ray = textureLoad(rayNodes, ${coordExpr}, 0, 0);
   let hidden = ray.w < 0.0;` : /* wgsl */`
   let hidden = U.uOcclusionDepth > 0.0 && behindSurface(rayUv, rd, -directionView.z, r0);`}
   if (hidden) { out.gAux.w = -1.0; }
@@ -559,9 +635,9 @@ ${shade ? /* wgsl */`
     let span = t1 - t0 + select(0.0, farEnd - inner.y, farBank);
 
 ${thermalMarchWGSL(trace, budget.stride)}`;
-  if (trace) return start + integrate + thermalStoreWGSL(packed);
-  if (remote) return start + thermalFarWGSL(packed);
-  return start + (shade ? thermalShadeWGSL(packed) : integrate) + /* wgsl */`
+  if (trace) return start + integrate + thermalStoreWGSL(packed, compute) + computeMain;
+  if (remote) return start + thermalFarWGSL(packed, compute) + computeMain;
+  return start + (shade ? thermalShadeWGSL(packed, compute) : integrate) + /* wgsl */`
   }
   // Use the actual contributing cloud depth so a beam ends at the
   // near wall and remains visible through translucent wisps.
@@ -626,7 +702,10 @@ ${thermalMarchWGSL(trace, budget.stride)}`;
     out.gShaft = vec4f(out.gShaft.rgb - vec3f(0.79,0.87,1.0) * strike
       * visibility * (1.0 - 0.72 * out.gShaft.a),out.gShaft.a);
   }
-  if (weight < 1e-4 && cirrusA < 0.0001) { return out; }
+  if (weight < 1e-4 && cirrusA < 0.0001) {
+    ${shade && compute ? 'if (!hidden && ray.x < 0.0) { out.gAux.x = max(1.0, -ray.x) * 0.001; }' : ''}
+    return out;
+  }
 
   // Merge the cirrus sheet in ray order.
   var cirrusWeight: f32 = 0.0;
@@ -671,6 +750,7 @@ ${thermalMarchWGSL(trace, budget.stride)}`;
   if (cut > t0 && cut < 1.0e11) { out.gAux.y = -out.gAux.y; }
   return out;
 }
+${computeMain}
 `;
 }
 

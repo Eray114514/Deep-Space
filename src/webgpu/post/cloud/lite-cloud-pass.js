@@ -210,6 +210,8 @@ export class LiteCloudPassWebGPU {
     this.historyIndex = 0;
     this.historyValid = false;
     this.temporalEnabled = true;
+    this.sparseEnabled = true;
+    this.sparseFrame = 0;
     this.previousCamera = new THREE.Vector3();
     this.previousPlanet = null;
     this.previousSun = new THREE.Vector3();
@@ -422,6 +424,7 @@ export class LiteCloudPassWebGPU {
     const options = {
       label: `LiteCloudMarchWebGPU(${steps})`,
       uniforms: this.marchUniforms,
+      useLogDepth: this.useLogDepth,
       constants: () => ({
         USE_LOG_DEPTH: this.useLogDepth ? 1 : 0,
         TRACE_CLOUD_SHADOW: this.marchUniforms.uReference.value,
@@ -506,6 +509,8 @@ export class LiteCloudPassWebGPU {
     other.resolveUniforms.tCurrentAux.value = other.target.textures[1];
     other.compositeUniforms.tShaft.value = other.target.textures[2];
 
+    this.marchPass?.sparse?.invalidate();
+    other.marchPass?.sparse?.invalidate();
     for (const name of ['uPrevLocalToView', 'uPrevProjection']) {
       const a = this.resolveUniforms[name]?.value;
       const b = other.resolveUniforms[name]?.value;
@@ -954,10 +959,20 @@ export class LiteCloudPassWebGPU {
     }
     this.historyRatio = ratio;
     const sub = u.uSubpixel.value;
+    const useSparse = this.sparseEnabled && this.temporalEnabled
+      && u.uReference.value === 0 && u.uInspect.value === 0;
     if (ratio === 2) {
-      this.subpixelIndex = (this.subpixelIndex + 1) & 3;
+      if (useSparse) {
+        // Decouple subpixel phase from the 2x2 sparse tile cadence so every tile
+        // visits all four subpixel quadrants evenly over 16 frames.
+        this.sparseFrame = (this.sparseFrame + 1) & 1023;
+        this.subpixelIndex = ((this.sparseFrame & 3) + ((this.sparseFrame >> 2) & 3)) & 3;
+      } else {
+        this.subpixelIndex = (this.subpixelIndex + 1) & 3;
+      }
       sub.set(SUBPIXEL_CYCLE[this.subpixelIndex][0], SUBPIXEL_CYCLE[this.subpixelIndex][1]);
     } else {
+      if (useSparse) this.sparseFrame = (this.sparseFrame + 1) & 1023;
       sub.set(0, 0);
     }
     u.uMarchTexel.value.set(1 / width, 1 / height);
@@ -999,7 +1014,6 @@ export class LiteCloudPassWebGPU {
         turn: _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value),
         stars: [{ toward: _sun.copy(u.uSunDirection0.value).normalize(), power: 1 }, { toward: _sun1.copy(u.uSunDirection1.value).normalize(), power: u.uSunEnergy1.value }] });
     }
-    this.marchPass.render(this.target, { encoder });
 
     const c = this.compositeUniforms;
     c.uHistTexel.value.set(1 / histW, 1 / histH);
@@ -1024,6 +1038,27 @@ export class LiteCloudPassWebGPU {
       && r.uCameraDelta.value.length() < maxContinuousDelta
       && _sun.copy(u.uSunDirection0.value).normalize().dot(this.previousSun) > 0.99985;
     r.uHistoryWeight.value = continuous ? 1 : 0;
+
+    const sparseOut = this.marchPass.render(this.target, {
+      encoder,
+      sparse: useSparse ? {
+        historyTex: read.texture,
+        resolveUniforms: r,
+        continuous,
+        phase: this.sparseFrame,
+      } : null,
+    });
+    if (sparseOut) {
+      r.tCurrent.value = sparseOut.rad;
+      r.tCurrentAux.value = sparseOut.aux;
+      c.tCloudAux.value = sparseOut.aux;
+      c.tShaft.value = sparseOut.shaft;
+    } else {
+      r.tCurrent.value = this.target.textures[0];
+      r.tCurrentAux.value = this.target.textures[1];
+      c.tCloudAux.value = this.target.textures[1];
+      c.tShaft.value = this.target.textures[2];
+    }
 
     _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value);
     _rotation.setFromMatrix4(_matrix).transpose();
@@ -1070,6 +1105,7 @@ export class LiteCloudPassWebGPU {
 
   resetHistory() {
     this.historyValid = false;
+    this.marchPass?.sparse?.invalidate();
   }
 
   releaseTargets() {
