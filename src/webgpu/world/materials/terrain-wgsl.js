@@ -277,6 +277,7 @@ ${GRID_MORPH}
 const terrainText = /* wgsl */`
 //#land
 ${GROUND_LOOKUP}${LAND_COVER_WGSL}
+var<private> gCragFace: CragFace; var<private> gCragTile: vec3i; var<private> gCragSeen: f32 = 0.0;
 var<private> gStream: f32 = 0.0;   // share of the pixel that is running water
 var<private> gStirFroth: vec2f = vec2f(0.0); var<private> gStirRise: f32 = 0.0;
 var<private> gFoam: f32 = 0.0; var<private> gFroth: f32 = 0.5; // foam, and how thick it stands
@@ -373,7 +374,6 @@ var<private> gParted: f32 = 0.0;         // whether a pixel is water or shore, a
 var<private> gMudTilt: vec3f = vec3f(0.0);   // and of the mud of a marsh
 var<private> gSparks: f32 = 1.0;             // how a river breaks up the sun it throws back
 var<private> gCrag: vec3f = vec3f(0.0);  // that of bare rock, in the planet's frame
-var<private> gCragFace: CragFace; var<private> gCragTile: vec3i; var<private> gCragSeen: f32 = 0.0;
 var<private> gCraggy: f32 = 0.0;         // share of it that is rock, broken as crag-wgsl.js has it
 var<private> gCragHeld: f32 = 0.0;       // what lies there in a joint, if one is open
 ${SURFACE_ATMOSPHERE_WGSL}
