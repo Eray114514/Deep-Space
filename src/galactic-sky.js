@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { releaseAfterUpload } from './release-pixels.js';
 import { makeRng } from './rng.js';
 import { eclipseFraction, seenStarRadius } from './astronomy.js';
 import { clamp, smoothstep } from './noise.js';
@@ -169,6 +170,8 @@ export class GalacticSky {
         }
         if (this.disposed) return image.close();
         map.image = image;
+        // The home plate is also the source of the local reflection probe.
+        if (plate !== 'home') releaseAfterUpload(map);
         map.needsUpdate = true;
         if (plate !== 'home') await this.upload?.(map);
         map.userData.ready = true;

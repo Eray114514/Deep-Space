@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { releaseAfterUpload } from './release-pixels.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { makeRng } from './rng.js';
 import { getSharedPmremGenerator } from './shared-pmrem.js';
@@ -177,6 +178,7 @@ export class SpaceRadiance {
     const generated = generateSpaceRadianceData(seed, width, Math.round(width / 2));
     this.stats = generated.stats;
     this.texture = toHalfTexture(generated, 1, 0);
+    if (renderer.isWebGPURenderer) releaseAfterUpload(this.texture);
     // Keep a slightly lifted starlight-energy reflection probe for metallic hulls
     // in deep space while keeping the visible cosmic background pure velvet black.
     const iblSource = toHalfTexture(generated, 3.2, 0.0022);
@@ -274,6 +276,13 @@ export class SpaceRadiance {
       try { this.homeTarget = getSharedPmremGenerator(renderer).fromEquirectangular(source); }
       finally { source.dispose(); }
       this.homeTarget.texture.name = 'home-spur-pmrem';
+      // The sky can reach the card on either side of the probe pass.
+      // Only now is the canvas finished with its bitmap.
+      if (renderer.isWebGPURenderer) {
+        const map = this.view.map;
+        if (renderer.backend.get(map).texture) map.image.close?.();
+        else releaseAfterUpload(map);
+      }
     }
     return this.homeTarget.texture;
   }
