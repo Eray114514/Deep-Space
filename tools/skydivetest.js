@@ -36,6 +36,28 @@ page.on('console', (m) => {
   if (/WebGLProgram|shader error|INVALID_OPERATION/i.test(t)) shaderErrors.push(t);
 });
 
+// The ground's own shader takes the card seconds to build. The start builds it, and
+// a second form of it, asked for when something lands or walks, holds the picture.
+await page.addInitScript(() => {
+  const forms = window.__groundForms = new Set(), device = globalThis.GPUDevice?.prototype, long = new WeakSet();
+  if (!device) return;
+  const { createShaderModule } = device;
+  device.createShaderModule = function (from) {
+    const made = createShaderModule.call(this, from);
+    if (from.code.length > 400000) long.add(made);
+    return made;
+  };
+  for (const name of ['createRenderPipeline', 'createRenderPipelineAsync']) {
+    const create = device[name];
+    device[name] = function (from) {
+      if (from.fragment && !/depth$/.test(from.label) && long.has(from.vertex.module)) {   // (what only draws depth is quick to build)
+        forms.add(`${from.label} ${JSON.stringify(from.vertex.constants ?? {})} ${from.vertex.buffers.map((b) => b?.arrayStride).join()}`);
+      }
+      return create.call(this, from);
+    };
+  }
+});
+
 async function shot(name) {
   await page.screenshot({ path: `${OUT}/${name}.png` });
   console.log(`  [shot] ${OUT}/${name}.png`);
@@ -134,6 +156,8 @@ try {
   if (await page.evaluate('NMS.shipViewState().viewMode !== "chase"')) await page.keyboard.press('KeyV');
   await page.waitForFunction('NMS.shipViewState().viewMode === "chase" && NMS.shipViewState().parkedCamBlend >= 0.99', null, { timeout: 25000 });
   await page.waitForTimeout(450);
+  const forms = await page.evaluate('[...__groundForms]');
+  check(forms.length <= 1, `the ground's shader is built in one form (${forms.join(' | ') || 'none'})`);
 
   const slopedLand = await page.evaluate(() => {
     const THREE = NMS._THREE;
@@ -180,7 +204,7 @@ try {
 
   // Stand up (F), walk to cargo hold, open jump ramp (F), and leap out!
   await page.keyboard.press('KeyF');
-  await page.waitForFunction('NMS.state === "shipwalk" && NMS.shipViewState().seatT >= 0.999', null, { timeout: 30000 });
+  await page.waitForFunction('NMS.state === "shipwalk" && NMS.shipViewState().seatT >= 1', null, { timeout: 30000 });
   await page.evaluate(() => {
     const sv = NMS._internals.shipView;
     sv.walkPos.set(0, 0, sv.def.dims.rampControlZ + 0.7);

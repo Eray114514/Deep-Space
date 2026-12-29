@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GRAIN, GroundHeaps, heapOf, joined, layHeap, lieOf, turfOf, Under } from '../src/ground-heaps.js';
+import { packGroundLayout } from '../src/webgpu/world/ground-surface.js';
 import { coarseness, feet, FOOT_ROWS, FOOT_SLOTS, lieAt, turfHeaps, TURF_SIDE } from '../src/ground-feet.js';
 import { directionToCubeFaceUV } from '../src/quadtree.js';
 import { packCover, packGround, unpackGround } from '../src/rock-lanes.js';
@@ -158,6 +159,12 @@ let shared = 0, bent = 0, creased = 0;
   const { data } = feet.value.image, used = () => Array.from({ length: FOOT_SLOTS }, (_, slot) => data[slot * 4]).filter(Boolean).length, all = () => near.size === [...field.held.values()].filter((e) => e.mesh?.parent && e.slot >= 0 && !e.stale).length; let frames = 0, fewest = 6;
   field.update(planet, eye, near, 0); assert.equal(field.held.size, 0, 'a heap was made at one go'); while (!all()) { field.update(planet, eye, near, 0.3); assert.ok(++frames < 4000); }
   assert.equal(planet.group.children.length, 6); assert.equal(used(), 6); assert.equal(turfHeaps.held.size, 6); const slots = [...near.keys()].map((rock) => field.held.get(rock).slot);
+  // It goes to the card in the ground's own narrow format, or the ground's shader would be built a second time while someone lands.
+  if (typeof Float16Array !== 'undefined') for (const { geometry } of planet.group.children) {
+    const source = geometry.attributes.aMat.data, sources = [source], buffers = [{ arrayStride: 76, attributes: [3, 4, 5, 7, 8, 9].map((shaderLocation) => ({ shaderLocation })) }];
+    assert.ok(geometry.isStreamedGrid && packGroundLayout(geometry, sources, buffers, { groundSurface: (_, landSource) => ({ landSource }) }), 'a heap is not packed as the ground is');
+    assert.deepEqual([buffers[0].arrayStride, sources[0].landSource], [52, source]);
+  }
   const { mesh } = planet.lod.roots.find(Boolean); mesh.geometry = { ...mesh.geometry, id: 2 }; for (const entry of field.held.values()) entry.again = 0;
   for (frames = 0, field.update(planet, eye, near, 0); !all(); frames++) { field.update(planet, eye, near, 0.3); fewest = Math.min(fewest, planet.group.children.length); assert.ok(frames < 4000); }
   assert.equal(fewest, 6, 'a stone stood without its heap'); assert.deepEqual([...near.keys()].map((rock) => field.held.get(rock).slot), slots); assert.equal(used(), 6);

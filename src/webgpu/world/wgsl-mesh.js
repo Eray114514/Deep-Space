@@ -879,7 +879,9 @@ export class WgslWorldRenderer {
       buffers[slot].attributes.push({ shaderLocation: location, offset: field.offset, format: field.format });
       fields.push({ name, attribute, data: attribute?.data, offset: attribute?.offset });
     }
-    const packedLand = !shadow && geometry.gridMorph && state.descriptor.groundPosition
+    // The heaps at the feet of the stones too: in the wide format they alone would want
+    // another build of the ground's shader, and the first of them held the picture for it.
+    const packedLand = !shadow && (geometry.gridMorph || geometry.isStreamedGrid) && state.descriptor.groundPosition
       && packGroundLayout(geometry, sources, buffers, this.streamBuffers);
     const vertexSlots = state.descriptor.instanceAliases ? 1 : this.device.limits.maxVertexBuffers - instanceSlots;
     updates.push(...packVertexSlots(buffers, sources, vertexSlots));
