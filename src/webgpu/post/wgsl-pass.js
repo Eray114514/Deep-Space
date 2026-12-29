@@ -807,14 +807,15 @@ export function resolveGpuTexture(renderer, device, tex, kind) {
     }
   }
 
-  // Upload pass-only DataTexture / Data3DTexture via the host.
+  // The host can own a texture whose CPU pixels were released after
+  // upload. Look up the live version before asking for its source again.
+  const state = getDeviceState(device);
+  const existing = state.uploadedTextures.get(tex);
+  if (existing && existing.version === tex.version && (kind !== 'depth' || existing.format === 'depth32float')) {
+    return existing.gpuTex;
+  }
   if (tex.image?.data) {
-    const state = getDeviceState(device);
-    const existing = state.uploadedTextures.get(tex);
     const wantKind = kind || (tex.isData3DTexture ? '3d' : '2d');
-    if (existing && existing.version === tex.version && (wantKind !== 'depth' || existing.format === 'depth32float')) {
-      return existing.gpuTex;
-    }
     const next = uploadDataTexture(device, tex, wantKind, existing);
     state.uploadedTextures.set(tex, next);
     if (!existing && typeof tex.addEventListener === 'function') {
@@ -829,6 +830,8 @@ export function resolveGpuTexture(renderer, device, tex, kind) {
       };
       tex.addEventListener('dispose', onDispose);
     }
+    // writeTexture has already copied all levels, as in the renderer path.
+    tex.onUpdate?.(tex);
     return next.gpuTex;
   }
 
