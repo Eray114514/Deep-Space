@@ -442,10 +442,10 @@ export class CloudSparse {
     this.maxPeriod = 4;
     this.prevSubpixel = new THREE.Vector2();
 
-    this.rad = [null, null];
+    this.rad = null;
     this.aux = [null, null];
     this.shaft = [null, null];
-    this.radViews = [null, null];
+    this.radView = null;
     this.auxViews = [null, null];
     this.shaftViews = [null, null];
     this.stateBuf = [null, null];
@@ -555,18 +555,20 @@ export class CloudSparse {
   }
 
   _ensureSize(width, height) {
-    if (this.width === width && this.height === height && this.rad[0]) return;
+    if (this.width === width && this.height === height && this.rad) return;
     this.releaseTargets();
     this.width = width;
     this.height = height;
     const { device } = this;
     const texUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
+    // Reprojection samples the full-resolution history, not the last
+    // march colour. Only depth and light shafts need two march targets.
+    this.rad = device.createTexture({ label: 'cloud.sparse.rad', size: [width, height], format: 'rgba16float', usage: texUsage });
+    this.radView = this.rad.createView();
     for (let i = 0; i < 2; i++) {
-      this.rad[i] = device.createTexture({ label: `cloud.sparse.rad.${i}`, size: [width, height], format: 'rgba16float', usage: texUsage });
       this.aux[i] = device.createTexture({ label: `cloud.sparse.aux.${i}`, size: [width, height], format: 'rgba32float', usage: texUsage });
       this.shaft[i] = device.createTexture({ label: `cloud.sparse.shaft.${i}`, size: [width, height], format: 'rgba16float', usage: texUsage });
-      this.outputs[i] = { rad: this.rad[i], aux: this.aux[i], shaft: this.shaft[i] };
-      this.radViews[i] = this.rad[i].createView();
+      this.outputs[i] = { rad: this.rad, aux: this.aux[i], shaft: this.shaft[i] };
       this.auxViews[i] = this.aux[i].createView();
       this.shaftViews[i] = this.shaft[i].createView();
       this.stateBuf[i] = device.createBuffer({
@@ -710,7 +712,7 @@ export class CloudSparse {
     classify.set(4, this.auxViews[prev]);
     classify.set(5, this.shaftViews[prev]);
     classify.texture(6, resolveGpuTexture(this.renderer, device, u.tOcclusionDepth.value, '2d'));
-    classify.set(10, this.radViews[curr]);
+    classify.set(10, this.radView);
     classify.set(11, this.auxViews[curr]);
     classify.set(12, this.shaftViews[curr]);
     classify.texture(13, rayNodes, this.rayView);
@@ -773,7 +775,7 @@ export class CloudSparse {
     shade.buffer(33, this.activeList);
     shade.buffer(34, this.traceIndirectBuf);
     shade.buffer(35, this.remoteOutBuf);
-    shade.set(36, this.radViews[curr]);
+    shade.set(36, this.radView);
     shade.set(37, this.auxViews[curr]);
     shade.set(38, this.shaftViews[curr]);
     pass = encoder.beginComputePass({ label: `LiteCloudMarchWebGPU(${this.steps})` });
@@ -796,11 +798,11 @@ export class CloudSparse {
       this.classifyGroups[i].clear();
       this.shadeGroups[i].clear();
       this.outputs[i] = null;
-      this.rad[i]?.destroy(); this.rad[i] = this.radViews[i] = null;
       this.aux[i]?.destroy(); this.aux[i] = this.auxViews[i] = null;
       this.shaft[i]?.destroy(); this.shaft[i] = this.shaftViews[i] = null;
       this.stateBuf[i]?.destroy(); this.stateBuf[i] = null;
     }
+    this.rad?.destroy(); this.rad = this.radView = null;
     this.traceGroup.clear();
     this.deckGroup.clear();
     this.remoteGroup.clear();
