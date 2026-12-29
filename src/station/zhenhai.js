@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { TIME_SCALE } from '../astronomy.js';
 import { geometryAsset } from '../geometry-pages.js';
-import { releaseTable } from '../binary-asset.js';
+import { lazyModule, releaseTable } from '../binary-asset.js';
 import { D04, OrbitalPort } from './port.js';
 import { PortSun, ShellSun } from './sun.js';
 import { guardExterior } from './contact.js';
@@ -88,13 +88,13 @@ export class ZhenhaiYard extends OrbitalPort {
   }
 
   async load(trim) {
-    const images = new THREE.ImageLoader();
-    this.surfaceImage ??= loadEnvelope(images);
+    const options = this.assets(trim ? 300000 : 3000000);
+    this.surfaceImage ??= loadEnvelope(options);
     const tables = trim ? ['districts', 'kit', 'lamps'] : ['bounds'];
     const [finishImages, bytes, files] = await Promise.all([
       this.surfaceImage,
-      Promise.all(tables.map(name => releaseTable('/assets/zhenhai/zhenhai-' + name + '.bin'))),
-      Promise.all((trim ? yardTrim : yardShell).map(name => geometryAsset('/assets/zhenhai/zhenhai-' + name + '.glb'))),
+      Promise.all(tables.map(name => releaseTable('/assets/zhenhai/zhenhai-' + name + '.bin', options))),
+      Promise.all((trim ? yardTrim : yardShell).map(name => geometryAsset('/assets/zhenhai/zhenhai-' + name + '.glb', options))),
     ]);
     if (this.disposed) return;
     const finish = this.material ??= stationFinish(yardSigns(), finishImages);
@@ -134,9 +134,10 @@ export class ZhenhaiYard extends OrbitalPort {
   async loadHall() {
     await this.prepareExterior();
     if (this.disposed || !this.structure || !this.services) return;
-    const { loadZhenhaiHall } = await import('./zhenhai-hall.js');
+    const options = this.assets(35000);
+    const { loadZhenhaiHall } = await lazyModule(import.meta.resolve('./zhenhai-hall.js'), options);
     if (this.disposed) return;
-    const interior = await loadZhenhaiHall();
+    const interior = await loadZhenhaiHall({ options });
     if (this.disposed) {
       interior.dispose();
       return;
@@ -192,6 +193,7 @@ export class ZhenhaiYard extends OrbitalPort {
   place(camPos, stars, magnification = 1, camera = null, now = performance.now()) {
     const centre = this.group.position.copy(this.posUniv).sub(camPos);
     const range = centre.length();
+    this.pictureRange = Infinity;
     // Child visibility only. System publication and rift previews own the root.
     if (range > 14000000) {
       hideWorks(this);
@@ -204,6 +206,7 @@ export class ZhenhaiYard extends OrbitalPort {
     const inView = !camera || range < 120000 || inPicture(centre, camera, 100000);
     if (!inView && range > 320000) zoom = 1;
     const apparent = range / zoom;
+    if (inView) this.pictureRange = apparent;
     // Shade of the whole yard on itself, before any district map is there.
     this.orbitalShade = inView ? smoothstep(range, 100000, 160000) * (1 - smoothstep(apparent, 505000, 1100000)) : 0;
     if (!this.services && apparent < 620000) this.prepareExterior();

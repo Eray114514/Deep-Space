@@ -5,7 +5,7 @@ import { stationFinish, trimFinish } from './finish.js';
 import { signs } from './surfaces.js';
 import { loadEnvelope } from './envelope.js';
 import { geometryPages } from '../geometry-pages.js';
-import { releaseTable } from '../binary-asset.js';
+import { loadImage, releaseTable } from '../binary-asset.js';
 import { A01, B01, OrbitalPort } from './port.js';
 import { PortSun, ShellSun } from './sun.js';
 import { guardExterior } from './contact.js';
@@ -101,11 +101,11 @@ export class HomePort extends OrbitalPort {
 
   async load(trim) {
     const packages = trim ? stationTrim : stationShell;
-    const images = new THREE.ImageLoader();
-    this.surfaceImage ??= Promise.all([images.loadAsync('/assets/station/halcyon-plan.png'), loadEnvelope(images)]);
+    const options = this.assets(trim ? 300000 : 3000000);
+    this.surfaceImage ??= Promise.all([loadImage('/assets/station/halcyon-plan.png', options), loadEnvelope(options)]);
     const names=trim ? [...packages,'districts.bin','kit.bin','lamps.bin'] : packages;
     const [[plan,finishImages],...files] = await Promise.all([this.surfaceImage,...names.map(name =>
-      name.endsWith('.bin') ? releaseTable('/assets/station/'+name) : stationAsset('/assets/station/'+name+'.glb'))]);
+      name.endsWith('.bin') ? releaseTable('/assets/station/'+name, options) : stationAsset('/assets/station/'+name+'.glb', options))]);
     if (this.disposed) return;
     const finish = this.finish ??= stationFinish(signs(plan),finishImages);
     const [mounts,places,lamps]=trim ? files.splice(-3) : [];
@@ -148,11 +148,12 @@ export class HomePort extends OrbitalPort {
   // or collision. Fetch them concurrently on an explicit entry, but give
   // the exterior decoder priority and publish the interior atomically.
   async loadHall() {
+    const options = this.assets(55000);
     const [,freight,...rooms] = await Promise.all([
       this.prepareExterior(),
-      releaseTable('/assets/station/freight.bin'),
-      stationAsset('/assets/station/hangar.glb'),
-      stationAsset('/assets/station/hangar-store.glb'),
+      releaseTable('/assets/station/freight.bin', options),
+      stationAsset('/assets/station/hangar.glb', options),
+      stationAsset('/assets/station/hangar-store.glb', options),
     ]);
     if (this.disposed || !this.structure || !this.services) return;
     const hall=await Promise.all(rooms.map(parseStation));
@@ -222,6 +223,7 @@ export class HomePort extends OrbitalPort {
   place(camPos, stars, magnification=1, camera=null, now=performance.now()) {
     const centre = this.group.position.copy(this.posUniv).sub(camPos);
     const range = centre.length();
+    this.pictureRange = Infinity;
     // Child visibility only. System publication and rift previews own the root.
     if (range > 14000000) {
       hideWorks(this);
@@ -248,6 +250,7 @@ export class HomePort extends OrbitalPort {
     // The orbital shell carries the silhouette. Fade the separate district
     // geometry when its fittings cover too few pixels at this preset.
     const apparent=range/zoom/(this.detailPixels ?? 1);
+    if (inView) this.pictureRange = apparent;
     // Orbital self-shadow belongs to the primary rings, independent of
     // trim residency. Never borrow the district map on a close approach.
     this.orbitalShade=inView ? THREE.MathUtils.smoothstep(range,100000,160000)*

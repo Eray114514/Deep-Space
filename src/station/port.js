@@ -121,15 +121,22 @@
 // Both ports stream in three stages. place() may ask for the next stage on
 // every frame; keep even failed requests latched until the pilot tries again.
 export class OrbitalPort {
+  downloads = new AbortController();
+
+  // An approach may prime both decks long before their doors can be seen.
+  assets(range) {
+    return { signal: this.downloads.signal, show: () => this.group.visible && this.pictureRange < range };
+  }
+
   prepareStructure() {
-    this.foundation ??= this.load(false).catch(error => console.error(this.site.name, error));
+    this.foundation ??= this.load(false).catch(error => { if (!this.disposed) console.error(this.site.name, error); });
     return this.foundation;
   }
 
   prepareExterior() {
     this.exterior ??= Promise.all([
       this.prepareStructure(),
-      this.services || this.load(true).catch(error => console.error(this.site.name, 'exterior', error)),
+      this.services || this.load(true).catch(error => { if (!this.disposed) console.error(this.site.name, 'exterior', error); }),
     ]).then(() => undefined);
     return this.exterior;
   }
@@ -143,7 +150,7 @@ export class OrbitalPort {
       if (!this.structure && !this.services) this.surfaceImage = null;
     }
     this.ready ??= this.loadHall().catch(error => {
-      console.error(this.site.name, 'berth', error);
+      if (!this.disposed) console.error(this.site.name, 'berth', error);
       // Tianque fetches its interior concurrently. If that fails first,
       // wait for both exterior layers before deciding what needs a retry.
       return this.exterior;

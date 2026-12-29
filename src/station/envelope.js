@@ -1,11 +1,12 @@
+import { loadImage } from '../binary-asset.js';
 // Physical surface shared by the station exteriors. The geometry owns every
 // structural break. These two scans contain no joints, markings or fittings.
 import * as THREE from 'three';
 
-export function loadEnvelope(loader) {
+export function loadEnvelope(options) {
   return Promise.all([
-    loader.loadAsync('/assets/station/enamel.jpg'),
-    loader.loadAsync('/assets/halcyon/surfacing/finish-grain.jpg'),
+    loadImage('/assets/station/enamel.jpg', options),
+    loadImage('/assets/halcyon/surfacing/finish-grain.jpg', options),
   ]);
 }
 

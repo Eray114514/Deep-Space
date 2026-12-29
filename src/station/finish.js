@@ -1,3 +1,4 @@
+import { textureLoader } from '../binary-asset.js';
 import { materialBudget } from '../webgpu/world/material-budget.js';
 import { compactPortFinish } from './finish-compact-wgsl.js';
 import * as THREE from 'three';
@@ -747,7 +748,7 @@ export function trimFinish(shell) {
 export function stationFinish(markings,images) {
   const hull = windowTexture();
   const { enamel, grain } = envelopeTextures(images);
-  const shadow = new THREE.TextureLoader().load('/assets/station/pad-shadow.png');
+  const shadow = textureLoader(THREE.Texture, { show: false }).load('/assets/station/pad-shadow.png');
   shadow.flipY = false;
   const freight=new THREE.DataTexture(new Uint8Array(512*1024),512,1024,THREE.RedFormat);
   freight.minFilter=freight.magFilter=THREE.LinearFilter;

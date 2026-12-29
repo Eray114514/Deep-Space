@@ -932,7 +932,7 @@ export class StarSystem {
 
   dispose() {
     this.draft = null;
-    for (const port of this.ports) port.disposed = true;
+    for (const port of this.ports) { port.disposed = true; port.downloads?.abort(); }
     for (const site of this.artificialSites) {
       if (!site.parentBody) {
         this.universe.group.remove(site.group);

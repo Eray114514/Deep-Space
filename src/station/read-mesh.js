@@ -46,11 +46,11 @@ function pump(worker) {
   } catch (error) { finish(null, String(error)); }
 }
 
-export async function stationAsset(path) {
+export async function stationAsset(path, options) {
   const parts = meshParts[path];
   if (parts && !geometryCatalog[path] && typeof Worker !== 'undefined' && typeof DecompressionStream !== 'undefined') {
     try {
-      const bytes = await binaryAsset(path, parts);
+      const bytes = await binaryAsset(path, parts, options);
       const { doc, views } = await new Promise((resolve, reject) => {
         waiting.push({ bytes, resolve, reject });
         pump();
@@ -61,10 +61,11 @@ export async function stationAsset(path) {
       }));
       return { parsed: await loader.parseAsync(doc, '') };
     } catch (error) {
+      options?.signal?.throwIfAborted();
       console.warn('Using original station mesh', path, String(error));
     }
   }
-  return geometryAsset(path);
+  return geometryAsset(path, options);
 }
 
 export async function parseStation(asset) {

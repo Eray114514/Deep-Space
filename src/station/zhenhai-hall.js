@@ -1,3 +1,4 @@
+import { download, textureLoader } from '../binary-asset.js';
 // Zhenhai Dockyard, berth D04: the player hangar interior.
 //
 // Geometry, lighting and the reflection probe come from
@@ -456,8 +457,8 @@ function tile(loader, name, directory = SURFACING) {
   return texture;
 }
 
-function hallMaterials(probe) {
-  const loader = new THREE.TextureLoader();
+function hallMaterials(probe, options) {
+  const loader = textureLoader(THREE.Texture, options);
   const textures = {
     deckMap: tile(loader, 'deck.jpg', ASSETS), deckNormalMap: tile(loader, 'deck-normal.jpg', ASSETS),
     treadMap: tile(loader, 'tread-plate-detail.jpg'), treadNormalMap: tile(loader, 'tread-plate-normal.jpg'),
@@ -491,8 +492,10 @@ function hallMaterials(probe) {
   return { hall, glass, uniforms, dispose };
 }
 
-async function loadProbe(assets) {
-  const probe = await new HDRLoader().loadAsync(assets + 'hangar-probe.hdr');
+async function loadProbe(assets, options) {
+  const blob = await download(assets + 'hangar-probe.hdr', { ...options, format: 'blob' });
+  const url = URL.createObjectURL(blob);
+  const probe = await new HDRLoader().loadAsync(url).finally(() => URL.revokeObjectURL(url));
   // Rows are addressed directly by the shader: keep the file's own order.
   probe.flipY = false;
   probe.wrapS = probe.wrapT = THREE.ClampToEdgeWrapping;
@@ -506,16 +509,16 @@ async function loadProbe(assets) {
 // radiance: a fraction of the sunlight, tinted by the ocean world below.
 const PLANET_SHINE = new THREE.Vector3(0.055, 0.085, 0.13);
 
-export async function loadZhenhaiHall({ assets = ASSETS } = {}) {
+export async function loadZhenhaiHall({ assets = ASSETS, options } = {}) {
   const gltf = new GLTFLoader();
   gltf.setMeshoptDecoder(MeshoptDecoder);
   const [manifest, probe, walk] = await Promise.all([
-    fetch(assets + 'hangar.json').then(response => response.json()),
-    loadProbe(assets),
-    fetch(assets + 'hangar-walk.json').then(response => response.json()),
+    download(assets + 'hangar.json', { ...options, format: 'json' }),
+    loadProbe(assets, options),
+    download(assets + 'hangar-walk.json', { ...options, format: 'json' }),
   ]);
-  const parts = await Promise.all(manifest.files.map(file => gltf.loadAsync(assets + file)));
-  const materials = hallMaterials(probe);
+  const parts = await Promise.all(manifest.files.map(async file => gltf.parseAsync(await download(assets + file, options), assets)));
+  const materials = hallMaterials(probe, options);
   const group = new THREE.Group();
   group.name = 'Zhenhai D04 hall';
   const doors = { upper: null, lower: null };
