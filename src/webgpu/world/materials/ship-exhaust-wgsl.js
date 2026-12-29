@@ -78,10 +78,13 @@ fn plume(in: VOut, opaque: f32) -> HalfOut {
     let reach = U.uMetal.z * (1.0 - exp(-gas.heat * 1.4)) * 0.055 / (pixel * max(gas.at, 2.0));
     let at = clamp(vec2i((in.position.xy + push * reach) * U.uMetal.w), vec2i(0), vec2i(size) - 1);
     let cover = smoothstep(0.004, 0.06, gas.heat * U.uMetal.z);
-    color += textureLoad(uBack, at, 0).rgb * cover * (1.0 - alpha);
-    alpha = 1.0 - (1.0 - alpha) * (1.0 - cover);
+    // Only what the bending changes is added.  Where the ship is a thing of the world the air has
+    // yet to come before it, and the copy, being the frame before, has all of that in it already.
+    let here = clamp(vec2i(in.position.xy * U.uMetal.w), vec2i(0), vec2i(size) - 1);
+    color += (textureLoad(uBack, at, 0).rgb - textureLoad(uBack, here, 0).rgb) * cover * (1.0 - alpha);
   }
-  if (max(alpha, max(color.r, max(color.g, color.b))) < 3e-4) { discard; }
+  let much = abs(color);
+  if (max(alpha, max(much.r, max(much.g, much.b))) < 3e-4) { discard; }
   let zv = max(gas.at, 0.02) * along;
   return HalfOut(vec4f(color, alpha), max(P[3].z / zv - P[2].z, opaque * 1.0001));
 }
