@@ -10,6 +10,7 @@
 //
 // Node contract with the exporter is documented in tools/blender/halcyon/export.py.
 import * as THREE from 'three';
+import { releaseAfterUpload } from '../../release-pixels.js';
 import { webgpuPort } from '../../webgpu/registry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -70,6 +71,7 @@ export async function loadShipProbes(renderer, base = SHIP_ASSET_BASE) {
     const file = URL.createObjectURL(new Blob([await binaryAsset(`${base}probe-${zone}.hdr`)]));
     const equirect = await hdr.loadAsync(file).finally(() => URL.revokeObjectURL(file));
     equirect.mapping = THREE.EquirectangularReflectionMapping;
+    if (renderer.isWebGPURenderer) releaseAfterUpload(equirect);
     // The pilot focuses through the windscreen. Reflections should resolve
     // the shapes of the console and lamps, never a second set of legends.
     if (zone === 'cockpit') {
