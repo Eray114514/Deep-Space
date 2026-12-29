@@ -93,6 +93,35 @@ assert.deepEqual([...new Uint8Array(await slow)], [7]);
 assert.equal(state(62000), 'ok');
 
 await tick(0);
+// The connection can be full even for minutes. Don't time out requests
+// queued before their first byte, or infer an outage from sibling failures.
+let open, reply, startsOnWire = 0;
+const drip = download('/large', { request: async () => new Response(new ReadableStream({
+  start(c) { open = c; },
+})) });
+const head = download('/later', { request: (_, { signal }) => new Promise((resolve, reject) => {
+  startsOnWire++;
+  reply = resolve;
+  signal.addEventListener('abort', () => reject(signal.reason));
+}) });
+const pendingControl = new AbortController();
+const failing = download('/one', { signal: pendingControl.signal, request: unavailable });
+await tick(0);
+assert.equal(state(70000), 'ok');
+for (let n = 1; n <= 6; n++) {
+  open.enqueue(Uint8Array.of(n));
+  await tick(0);
+  await tick(16000);
+  assert.equal(state(70000 + 16000 * n), 'slow');
+}
+assert.equal(startsOnWire, 1);
+pendingControl.abort();
+await assert.rejects(failing, { name: 'AbortError' });
+open.close();
+reply(new Response('done'));
+await Promise.all([drip, head]);
+assert.equal(state(170000), 'ok');
+
 const order = [], stops = [], controls = [];
 const pending = Array.from({ length: 20 }, (_, i) => {
   const controller = new AbortController();
@@ -115,7 +144,7 @@ assert.equal(order[16], 19);
 for (const c of controls) c.abort();
 await Promise.all(pending);
 assert.ok(!order.includes(17));
-assert.equal(state(99000, false), 'ok');
+assert.equal(state(180000, false), 'ok');
 // The landing can be replaced while its worker is waiting for connectivity.
 const { startPlacement } = await import('../src/surface-scan-library.js');
 const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
