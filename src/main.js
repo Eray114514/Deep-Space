@@ -1758,6 +1758,9 @@ if (parallelOpening) {
   prewarmPostPipelines();
   await yieldOpening();
 }
+// Assemble the contact grids while the loading screen is still up. The
+// first walk, splash or shower near the hull otherwise scans every triangle.
+if (ship.ext?.hull) getShipCollisionShape(ship);
 const veilSuns = [];
 portalView = new PortalView({
   mainCamera: camera,
