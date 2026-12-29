@@ -1058,11 +1058,26 @@ export class WgslWorldRenderer {
       depthStencil: { ...descriptor.depthStencil, depthCompare: 'equal', depthWriteEnabled: false } };
     // Ground is shaded after the plants on it, against its own depth.
     const ahead = desc.depthFirst && temporal ? { ...descriptor, label: descriptor.label + ':depth',
+      vertex: desc.groundPosition ? { ...vertex, entryPoint: desc.groundPosition } : vertex,
       fragment: { module, entryPoint: desc.depthFirst,
         targets: descriptor.fragment.targets.map(({ format }) => ({ format, writeMask: 0 })) } } : null;
     if (prepass || ahead) this.depthVariants ??= new WeakMap();
     const terrainVariants = (depth) => {
       const variants = { depth };
+      if (desc.groundPosition) {
+        // Preserve the colour slots so the two passes can lease one bundle's
+        // bindings. Only the existing position, shape and band streams fetch.
+        const inputs = new Set(desc.shadowLocations);
+        const shape = buffers.map(buffer => {
+          const attributes = buffer.attributes.filter(field => inputs.has(field.shaderLocation));
+          return attributes.length ? { ...buffer, attributes } : null;
+        });
+        this.device.createRenderPipelineAsync({ ...ahead, label: descriptor.label + ':grid-depth',
+          vertex: { ...vertex, buffers: shape, entryPoint: 'gridPosition' } }).then(
+          pipeline => { variants.gridDepth = pipeline; },
+          error => console.warn('Terrain grid depth unavailable', error),
+        );
+      }
       if (desc.distantLand) variants.distant = descriptor;
       return variants;
     };
@@ -1183,6 +1198,21 @@ export class WgslWorldRenderer {
   // Use only where every vertex is past the last scan transition. The
   // sphere already includes morphs and skirts. Allow for the lifted
   // forest (at most 64 m), the landing pad and rounding at the limb.
+  groundDepth(own, mesh, camera, desc) {
+    const variants = this.depthVariants?.get(own);
+    const geometry = mesh.geometry;
+    if (!variants?.gridDepth || !geometry.gridMorph || !geometry.boundingSphere) return variants?.depth;
+    const surface = geometry.attributes.aExtra?.data;
+    const wood = geometry.attributes.aExtra?.offset + 3, delta = geometry.attributes.aExtraDelta?.offset + 3;
+    if (surface?.constantMask && (surface.constantMask & (1 << wood)) && (surface.constantMask & (1 << delta))
+        && surface.read(0, wood) === 0 && surface.read(0, delta) === 0) return variants.gridDepth;
+    const rise = desc.uniforms.uWoodRise.value;
+    const sphere = _landBounds.copy(geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
+    const distance = sphere.center.applyMatrix4(camera.matrixWorldInverse).length();
+    const extent = sphere.radius + (2 + Math.abs(desc.uniforms.uLandingPad.value.w)) * mesh.matrixWorld.getMaxScaleOnAxis();
+    return distance + extent < rise.x || distance - extent > rise.w ? variants.gridDepth : variants.depth;
+  }
+
   distantPipeline(own, mesh, camera, desc) {
     const variants = this.depthVariants?.get(own);
     if ((!variants?.distant && !variants?.far) || !mesh.geometry.boundingSphere) return own;
@@ -2051,7 +2081,7 @@ export class WgslWorldRenderer {
         : this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
           instanced, layout, depthTexture.sampleCount, clipDepth, split ? DOUBLE_DRAW[0] : undefined, frontFace);
       if (grid && !shared && own) gridDraw = { material, state, kind, key: layout.key, pipeline: own };
-      const first = ahead ? this.depthVariants?.get(own)?.depth
+      const first = ahead ? this.groundDepth(own, mesh, camera, desc)
         : grid && desc.distantLand ? this.distantPipeline(own, mesh, camera, desc) : own;
       const second = split ? this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
         instanced, layout, depthTexture.sampleCount, clipDepth, DOUBLE_DRAW[1], frontFace) : null;

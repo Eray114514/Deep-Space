@@ -187,54 +187,35 @@ struct VOut {
 }
 
 ${GRID_MORPH}
-@vertex fn vs(
-  @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aLocal: vec3f,
-  @location(3) aMat: vec3f, @location(4) aSurfaceHeight: vec2f, @location(5) aExtra: vec4f,
-  @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec3f,
-  @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
-) -> VOut {
-  let band = gridMorphValue(gridBand);
+// Both eye passes project the same displaced point. Keep the order of
+// the matrix products, including the small heap bias, identical for equal.
+struct GroundPoint {
+  clip: vec4f, vertex: vec3f, view: vec3f, local: vec3f, slopeNormal: vec3f, stands: f32,
+}
+fn groundPoint(position: vec3f, aLocal: vec3f, aPositionDelta: vec3f, band: f32,
+               slopeNormal: vec3f, wood: f32) -> GroundPoint {
   let aLodMorph = max(band, 0.0);
-  var out: VOut;
-  var objectNormal = vec3f(normal);
-  objectNormal = normalize(objectNormal + aNormalDelta * aLodMorph);
-  var transformedNormal = objectNormal;
-  transformedNormal = object.normalMatrix * transformedNormal;
-  out.vNormal = normalize(transformedNormal);
-  var transformed = vec3f(position);
-  transformed += aPositionDelta * aLodMorph;
-  out.vSurfaceHeight = aSurfaceHeight.x + aSurfaceHeight.y * aLodMorph;
-  out.vLocalPos = aLocal + aPositionDelta * aLodMorph;
-  transformed += landingOffset(out.vLocalPos);
-  out.vLocalNrm = normalize(normal + aNormalDelta * aLodMorph);
-  // vRadialView is written by the GLSL vertex stage but never read: not carried.
-  out.vMat = aMat + aMatDelta * aLodMorph;
-  out.vExtra = aExtra + aExtraDelta * aLodMorph;
-  // What the ground has piled against a stone (src/ground-heaps.js). It is of the
-  // stuff the plain ground under it is, whichever way it leans itself, and goes
-  // down into that as it gets too far off to be made out.
+  let local = aLocal + aPositionDelta * aLodMorph;
+  var transformed = position + aPositionDelta * aLodMorph;
+  transformed += landingOffset(local);
+  var stands = 1.0;
   if (band < 0.0) {
-    let stands = 1.0 - smoothstep(${HEAP_FULL}.0, ${HEAP_GONE}.0, length((object.modelViewMatrix * vec4f(transformed, 1.0)).xyz));
+    stands = 1.0 - smoothstep(${HEAP_FULL}.0, ${HEAP_GONE}.0, length((object.modelViewMatrix * vec4f(transformed, 1.0)).xyz));
     transformed -= normalize(aLocal) * ((aPositionDelta.x + 0.03) * (1.0 - stands));
-    transformedNormal = object.normalMatrix * mix(aNormalDelta, normal, stands);
-    out.vNormal = normalize(transformedNormal);
-    out.vLocalNrm = aNormalDelta; out.vAside = aMatDelta;
-    let loose = select(select(0.0, 2.0, aPositionDelta.z > 1.5), 5.0, aPositionDelta.z > 3.5);   // (earth, small stones, or the bed of a bar: looseAt in ground-heaps.js)
-    out.vFoot = vec4f(0.0, aPositionDelta.y + 9.0 * (1.0 - stands), loose + (aPositionDelta.z - loose) * stands, 0.001 + max(aPositionDelta.x, 0.0) * stands);
   }
   // Beyond the fading impostors the forest has its own skyline. Use the
   // same linearly morphed woodland channel on both sides of tile seams.
   // Never move the local ground coordinates used for material queries.
-  if (U.uEarthLike > 0.5 && out.vExtra.w > 0.0) {
+  if (U.uEarthLike > 0.5 && wood > 0.0) {
     let dist = length((object.modelViewMatrix * vec4f(transformed,1.0)).xyz);
     let envelope = smoothstep(U.uWoodRise.x,U.uWoodRise.y,dist)*(1.0-smoothstep(U.uWoodRise.z,U.uWoodRise.w,dist));
     if (envelope > 0.0) {
-      let up = normalize(out.vLocalPos);
-      let slope = 1.0 - saturate(dot(up,out.vLocalNrm));
-      var height = out.vExtra.w * 21.0;
+      let up = normalize(local);
+      let slope = 1.0 - saturate(dot(up,slopeNormal));
+      var height = wood * 21.0;
       if (U.uStandRange.x > 0.0 && dist < 16000.0) {
-        let local = vec4f(out.vLocalPos,1.0);
-        let uv = vec2f(dot(local,U.uStandU),dot(local,U.uStandV));
+        let sampleAt = vec4f(local,1.0);
+        let uv = vec2f(dot(sampleAt,U.uStandU),dot(sampleAt,U.uStandV));
         let sample = textureSampleLevel(uStand,uStandSampler,uv,0.0);
         let radial = length(uv-0.5)/(U.uStandRange.y*U.uStandRange.z);
         height = mix(height, sample.g*64.0, U.uStandRange.x * (1.0-smoothstep(0.58,0.98,radial))
@@ -246,8 +227,58 @@ ${GRID_MORPH}
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = object.modelViewMatrix * mvPosition;
   // (a heap covers the ground it was reckoned from also where it is no higher)
-  out.position = frame.projectionMatrix * vec4f(mvPosition.xyz * select(1.0, 0.9995, band < 0.0), 1.0);
-  out.vViewPosition = -mvPosition.xyz;
+  let clip = frame.projectionMatrix * vec4f(mvPosition.xyz * select(1.0, 0.9995, band < 0.0), 1.0);
+  return GroundPoint(clip, transformed, -mvPosition.xyz, local, slopeNormal, stands);
+}
+
+@vertex fn groundPosition(
+  @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aLocal: vec3f,
+  @location(5) aExtra: vec4f, @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f,
+  @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
+) -> @invariant @builtin(position) vec4f {
+  let band = gridMorphValue(gridBand);
+  let weight = max(band, 0.0);
+  let slope = select(normalize(normal + aNormalDelta * weight), aNormalDelta, band < 0.0);
+  return groundPoint(position, aLocal, aPositionDelta, band, slope, aExtra.w + aExtraDelta.w * weight).clip;
+}
+
+// A plain grid outside the canopy envelope never needs surface attributes.
+@vertex fn gridPosition(
+  @location(0) position: vec3f, @location(2) aLocal: vec3f,
+  @location(6) aPositionDelta: vec3f, @location(10) gridBand: f32,
+) -> @invariant @builtin(position) vec4f {
+  return groundPoint(position, aLocal, aPositionDelta, gridMorphValue(gridBand), vec3f(0.0), 0.0).clip;
+}
+
+@vertex fn vs(
+  @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aLocal: vec3f,
+  @location(3) aMat: vec3f, @location(4) aSurfaceHeight: vec2f, @location(5) aExtra: vec4f,
+  @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec3f,
+  @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
+) -> VOut {
+  let band = gridMorphValue(gridBand);
+  let aLodMorph = max(band, 0.0);
+  var out: VOut;
+  out.vSurfaceHeight = aSurfaceHeight.x + aSurfaceHeight.y * aLodMorph;
+  out.vMat = aMat + aMatDelta * aLodMorph;
+  out.vExtra = aExtra + aExtraDelta * aLodMorph;
+  let slope = select(normalize(normal + aNormalDelta * aLodMorph), aNormalDelta, band < 0.0);
+  let point = groundPoint(position, aLocal, aPositionDelta, band, slope, out.vExtra.w);
+  var transformedNormal = object.normalMatrix * slope;
+  out.position = point.clip;
+  out.vViewPosition = point.view;
+  out.vLocalPos = point.local;
+  out.vLocalNrm = point.slopeNormal;
+  // A heap inherits the ground beneath its stone and settles into it at distance.
+  if (band < 0.0) {
+    let stands = point.stands;
+    transformedNormal = object.normalMatrix * mix(aNormalDelta, normal, stands);
+    out.vAside = aMatDelta;
+    let loose = select(select(0.0, 2.0, aPositionDelta.z > 1.5), 5.0, aPositionDelta.z > 3.5);   // (earth, small stones, or the bed of a bar: looseAt in ground-heaps.js)
+    out.vFoot = vec4f(0.0, aPositionDelta.y + 9.0 * (1.0 - stands), loose + (aPositionDelta.z - loose) * stands, 0.001 + max(aPositionDelta.x, 0.0) * stands);
+  }
+  out.vNormal = normalize(transformedNormal);
+  let transformed = point.vertex;
   var worldPosition = vec4f(transformed, 1.0);
   worldPosition = object.modelMatrix * worldPosition;
   let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
@@ -255,7 +286,7 @@ ${GRID_MORPH}
     let shadowWorldPosition = worldPosition + vec4f(shadowWorldNormal * lights.directionalLightShadows[0].shadowNormalBias, 0.0);
     out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0] * shadowWorldPosition;
   }
-  out.vFoot.x = -mvPosition.z;
+  out.vFoot.x = point.view.z;
   return out;
 }
 
@@ -3751,7 +3782,7 @@ export function portTerrainMaterial(material, planet) {
       }
     },
     terrainCaster: true,
-    depthFirst: 'groundDepth',
+    depthFirst: 'groundDepth', groundPosition: 'groundPosition',
     // The scan chart and tracks belong to the view, not to a particular
     // tile. A replacement hook opts the material out of paired drawing.
     groundViewHook: material.onBeforeRender,
