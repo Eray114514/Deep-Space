@@ -1,7 +1,7 @@
 // PAC-9 Longshore first-person viewmodel and animation controller.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { buildHand, SHARED_LENS_HELD, SHARED_LENS_SUN, SHARED_LENS_SKY } from './viewmodel-kit.js';
+import { createLeftHandRig, createRightHandRig, SHARED_LENS_HELD, SHARED_LENS_SUN, SHARED_LENS_SKY } from './viewmodel-kit.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
 // Scene light the red-dot glass reflects: bound to the shared live-updated
@@ -413,7 +413,7 @@ var quatEuler = (i, e, t, n = "XYZ") => new Quaternion().setFromEuler(new THREE.
 // ctx:
 //   camera, viewCamera   world camera and the camera the viewmodel layer is
 //                        drawn with (same transform, own fov/near)
-//   material(name)       optional: returns a material for 'brass' | 'glove_fabric'
+//   material(name)       optional: returns a material for 'brass'
 //   rng()                optional random source
 //   emit(type, data)     'weapon:fire' | 'weapon:reload' {phase} | 'weapon:dry'
 //   shot(origin, dir)    optional: returns hit point (Vector3) or null
@@ -427,8 +427,6 @@ var quatEuler = (i, e, t, n = "XYZ") => new Quaternion().setFromEuler(new THREE.
 const FALLBACK_BASE_COLOURS = {
   // Base metal/fabric recipes; vertex colours act as multipliers on these bases.
   brass: () => new THREE.MeshStandardMaterial({ color: 0xc29a45, roughness: 0.42, metalness: 1, vertexColors: true }),
-  // Plain glove base is halved to match the dark woven albedo without a texture.
-  glove_fabric: () => new THREE.MeshStandardMaterial({ color: new THREE.Color(0x23262a).multiplyScalar(0.5), roughness: 0.93, metalness: 0, vertexColors: true }),
 };
 
 // Draw/holster and relaxed-carry poses layered on top of the hip pose.
@@ -497,58 +495,9 @@ export function createPac9Viewmodel(ctx) {
   root.add(flash);
 
   // ---- hands
-  const dirIn = (q, v, mirror) => {
-    const out = new Vec3(v[0], v[1], v[2]).normalize().applyQuaternion(q.clone().invert());
-    if (mirror) out.x *= -1;
-    return [out.x, out.y, out.z];
-  };
-  const gripQ = quatEuler(-0.24, 0, 0).multiply(quatEuler(0, 0, -Math.PI / 2));
-  const rightHand = buildHand({
-    mirror: false,
-    fingers: [null, [0.62, 1.72, 0.8, 0], [0.68, 1.7, 0.8, -0.03], [0.74, 1.66, 0.8, -0.09]],
-    indexPoses: [[0.1, 0.16, 0.1, 0.05], [0.46, 1.15, 0.5, 0]],
-    thumb: [dirIn(gripQ, [-0.85, 0.05, -0.5]), dirIn(gripQ, [-0.6, -0.05, -0.8]), dirIn(gripQ, [-0.05, -0.2, -0.97])],
-    forearm: dirIn(gripQ, [0.27, -0.44, 0.86]),
-    upperArm: dirIn(gripQ, [-.16, -.18, .97]),
-    sleeve: 0.34,
-  });
-  const rightGroup = new THREE.Group();
-  rightGroup.name = 'fp-right-hand';
-  rightGroup.quaternion.copy(gripQ);
-  rightGroup.position.fromArray(PAC9.grip).sub(new Vec3(6e-3, -0.031, -0.085).applyQuaternion(gripQ));
-  const glove = material('glove_fabric');
-  rightGroup.add(mesh(rightHand.fabric, glove));
-  const triggerFinger = mesh(rightHand.index[0].clone(), glove);
-  rightGroup.add(triggerFinger);
-  root.add(rightGroup);
-  const fingerRest = rightHand.index[0].attributes, fingerPull = rightHand.index[1].attributes;
-  let fingerShown = -1;
-  function setTriggerFinger(w) {
-    if (Math.abs(w - fingerShown) < 4e-3) return;
-    fingerShown = w;
-    const pos = triggerFinger.geometry.attributes.position, nrm = triggerFinger.geometry.attributes.normal;
-    const p0 = fingerRest.position.array, p1 = fingerPull.position.array, n0 = fingerRest.normal.array, n1 = fingerPull.normal.array;
-    for (let i = 0; i < p0.length; i++) {
-      pos.array[i] = p0[i] + (p1[i] - p0[i]) * w;
-      nrm.array[i] = n0[i] + (n1[i] - n0[i]) * w;
-    }
-    pos.needsUpdate = true;
-    nrm.needsUpdate = true;
-  }
-
-  const supportQ = quatEuler(0, 0, Math.PI / 2).multiply(quatEuler(0.06, 0, 0));
-  const leftHand = buildHand({
-    mirror: true,
-    fingers: [[1.27, 1.42, 0.75, 0.02], [1.3, 1.45, 0.75, 0], [1.3, 1.45, 0.75, -0.02], [1.33, 1.45, 0.75, -0.05]],
-    thumb: [dirIn(supportQ, [0, 0.25, -0.97], true), dirIn(supportQ, [0.05, 0.1, -0.99], true), dirIn(supportQ, [0, 0, -1], true)],
-    forearm: dirIn(supportQ, [-0.5, -0.35, 0.79], true),
-    upperArm: dirIn(supportQ, [.24, -.10, .96], true),
-    sleeve: 0.34,
-  });
-  const leftGroup = new THREE.Group();
-  leftGroup.name = 'fp-left-hand';
-  leftGroup.add(mesh(leftHand.fabric, glove));
-  root.add(leftGroup);
+  const { group: rightGroup, setTriggerFinger } = createRightHandRig({ gripPos: PAC9.grip });
+  const { group: leftGroup, supportQuat: supportQ } = createLeftHandRig();
+  root.add(rightGroup, leftGroup);
 
   // ---- support-hand reload keyframes (seconds, pose). `key(q, p, anchor)`
   // places the hand so `anchor` (a palm point) lands on p.
@@ -584,7 +533,7 @@ export function createPac9Viewmodel(ctx) {
   }
   const magGripInv = magGripQ.clone().invert();
 
-  const tris = Object.values(geo).reduce((n, g) => n + triangleCount(g), 0) + triangleCount(rightHand.fabric) + triangleCount(rightHand.index[0]) + triangleCount(leftHand.fabric) + (markings ? triangleCount(markings.geometry) : 0) + 2;
+  const tris = Object.values(geo).reduce((n, g) => n + triangleCount(g), 0) + (markings ? triangleCount(markings.geometry) : 0) + 2;
 
   // ---- state
   const rand = ctx.rng || Math.random;

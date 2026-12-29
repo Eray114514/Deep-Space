@@ -14,9 +14,7 @@ import {
 } from './weapons/viewmodels.js';
 
 // Triplanar scale per library material for first-person weapon viewmodels.
-// Let the weave survive mip filtering at arm's length. The warm charcoal
-// dye is local to the close-up fabric variant in the material cache.
-const VIEWMODEL_MATERIAL_SCALE = { anodized_black: 2, gunmetal: 2, brass: 4, glove_fabric: 1.25, rubber: 4 };
+const VIEWMODEL_MATERIAL_SCALE = { anodized_black: 2, gunmetal: 2, brass: 4, rubber: 4 };
 
 // First-person surface arsenal:
 //  - Slot 1: PAC-9 LONGSHORE (9mm PDW)
@@ -269,7 +267,6 @@ export class SurfaceWeapons {
       viewCamera: this.viewCamera,
       material: (name) => this.materials?.get(name, {
         triplanar: true, vertexColors: true, scale: VIEWMODEL_MATERIAL_SCALE[name] || 1,
-        color: name === 'glove_fabric' ? 0x1c2024 : undefined,   // the suit's own gloves
       }) || null,
       emit: (type, data) => {
         if (type === 'weapon:fire') this.onShot?.(def);

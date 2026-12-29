@@ -2,13 +2,14 @@
 // surface weapon arsenal, frag grenade, and 48 kHz stereo weapon SFX:
 //   node tools/arsenalweaponstest.js
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import {
+  createRightHandRig,
   SHARED_LENS_SUN,
   SHARED_LENS_SKY,
   SHARED_RAIN_WETNESS,
   setLensEnvironment,
-  buildHand,
   buildOpticLens,
   buildMagnifiedScopeDisplay,
   rectWindowPoly,
@@ -38,6 +39,11 @@ import {
   renderWeaponSound,
 } from '../src/weapons/weapon-sfx.js';
 import { SurfaceWeapons } from '../src/surface-weapons.js';
+import { explorerModel } from '../src/surface/explorer/model.js';
+import { ToolArm } from '../src/surface/explorer/tool-arm.js';
+
+// The suit and its gloves come as files: hand them over as the page would get them.
+globalThis.fetch = async (path) => new Response(readFileSync(new URL('../assets/explorer/' + path.split('?')[0].split('/').at(-1), import.meta.url)));
 
 let passed = 0;
 let failed = 0;
@@ -57,17 +63,13 @@ function assertFiniteGeometryAndHands(root, label, { requireHands = true } = {})
   let skinnedCount = 0;
   let boneCount = 0;
   let nonFiniteVerts = 0;
-  let rightGloveFound = false;
-  let triggerFingerFound = false;
-  let leftGloveFound = false;
+  const hands = {};
 
   root.updateMatrixWorld(true);
   root.traverse((obj) => {
     if (obj.isSkinnedMesh) skinnedCount++;
     if (obj.isBone) boneCount++;
-    if (obj.name === 'fp-right-glove') rightGloveFound = true;
-    if (obj.name === 'fp-trigger-finger') triggerFingerFound = true;
-    if (obj.name === 'fp-left-glove') leftGloveFound = true;
+    if (obj.userData.hand) hands[obj.name] = obj.userData.hand;
     if (obj.isMesh && obj.geometry) {
       meshCount++;
       for (const attrName of ['position', 'normal']) {
@@ -89,7 +91,10 @@ function assertFiniteGeometryAndHands(root, label, { requireHands = true } = {})
   check(meshCount > 0 && nonFiniteVerts === 0 && finiteBox, `${label}: finite non-NaN geometry bounds (${meshCount} meshes, size ${size.toArray().map((v) => v.toFixed(3)).join('x')}m)`);
   check(skinnedCount === 0 && boneCount === 0, `${label}: zero SkinnedMesh/Bone rig remnants`);
   if (requireHands) {
-    check(rightGloveFound && triggerFingerFound && leftGloveFound, `${label}: uses articulated gloved right+left hands with morphing trigger finger`);
+    const { 'fp-right-hand': right, 'fp-left-hand': left } = hands, told = right && left
+      && [right.open, right.closed, left.open].every(({ fingers, thumb }) => fingers.length === 4 && thumb.length === 3 && [...fingers, ...thumb].flat().every(Number.isFinite));
+    check(told && right.side === 1 && left.side === -1 && right.closed.fingers[0][1] > right.open.fingers[0][1] + .5,
+      `${label}: says what each hand does on it, and how far the trigger finger goes`);
   }
 }
 
@@ -136,21 +141,19 @@ function stepSeconds(vm, seconds, input = {}, dt = 1 / 120) {
 // ----------------------------------------------------------------------------
 console.log('\n--- 1. Viewmodel Kit ---');
 {
-  const parts = [];
-  const hand = buildHand({
-    mirror: false,
-    fingers: [[0.2, 0.3, 0.2, 0], [0.6, 1.5, 0.8, 0], [0.65, 1.5, 0.8, 0], [0.7, 1.5, 0.8, 0]],
-    thumb: [[-0.5, -0.2, -0.8], [-0.3, -0.2, -0.9], [0, -0.1, -1]],
-    forearm: [0, 0, 1],
-    upperArm: [1, 0, 0],
-    sleeve: .39,
-    debugParts: parts,
-  });
-  check(hand.fabric.attributes.position.count > 1000, `buildHand produces detailed gloved geometry (${hand.fabric.attributes.position.count} verts)`);
-  const sleeve = parts.find(([name]) => name === 'sleeve')[1].attributes.position;
-  const end = new THREE.Vector3().fromBufferAttribute(sleeve, sleeve.count - 1);
-  check(Math.abs(end.z - (.022 + .245)) < .002 && end.x > .14,
-    'additional sleeve length follows the upper arm after a 24.5 cm forearm');
+  // The arm that is put on a hand's node: the wrist where the node has it, bones of
+  // the suit's own lengths, and nothing torn at the elbow.
+  const { group, setTriggerFinger } = createRightHandRig();
+  const parts = await explorerModel();
+  const plain = new THREE.MeshBasicMaterial(), arm = new ToolArm(group, { parts, suit: plain, glove: plain });
+  const reach = arm.elbow.distanceTo(new THREE.Vector3(0, 0, .022));
+  check(Math.abs(reach - .278) < 1e-3 && Math.abs(arm.shoulder.distanceTo(arm.elbow) - .30) < 1e-3, `the arm has its own lengths (${reach.toFixed(3)} m to the elbow)`);
+  const tip = (pull) => { setTriggerFinger(pull); arm.update(); return arm.fingers.joints.at[0][3].clone(); };
+  check(tip(0).distanceTo(tip(1)) > .02, 'the trigger finger goes with the trigger');
+  const { index, attributes: { position } } = arm.sleeve.geometry, v = new THREE.Vector3(), box = new THREE.Box3();
+  for (let i = 0; i < index.count; i++) box.expandByPoint(arm.sleeve.applyBoneTransform(index.getX(i), v.fromBufferAttribute(position, index.getX(i))));
+  const size = box.getSize(v).length();
+  check(index.count > 9000 && size > .35 && size < .75, `one sleeve of the suit, ${index.count / 3} triangles, ${size.toFixed(2)} m across`);
 
   const holoLens = buildOpticLens(rectWindowPoly(0, 0.038, 0.029, 0.021), 0.001, { reticle: 'holo' });
   setLensEnvironment({

@@ -161,12 +161,6 @@ function makeKeyHelpers(defaultAnchor = new Vec3(0, -0.015, -0.055)) {
   return { key, offset, sample };
 }
 
-function makeGloveMaterial(ctx, wetUniform) {
-  const custom = ctx?.material?.('glove_fabric');
-  if (custom) return custom;
-  return applyDetailShader(VIEWMODEL_BASE_COLOURS.glove_fabric(), 2, wetUniform);
-}
-
 function makeViewProjector(root, ctx, fallbackCam) {
   return function viewToWorld(localArrOrVec, out) {
     if (Array.isArray(localArrOrVec)) out.fromArray(localArrOrVec);
@@ -327,12 +321,10 @@ function createArPlatformViewmodel(ctx = {}, variant = 'carbine') {
   root.add(flash);
 
   // ---- Articulated Gloved Hands
-  const gloveMat = makeGloveMaterial(ctx, wetUniform);
   const gripQ = quatEuler(-0.26, 0, 0).multiply(quatEuler(0, 0, -Math.PI / 2));
   const rightRig = createRightHandRig({
     gripPos: [0, -0.036, 0.0065],
     gripQuat: gripQ,
-    gloveMaterial: gloveMat,
   });
   root.add(rightRig.group);
 
@@ -349,7 +341,6 @@ function createArPlatformViewmodel(ctx = {}, variant = 'carbine') {
       ? [dirInFrame(supportQ, [0.1, 0.3, -0.95], true), dirInFrame(supportQ, [0.08, 0.12, -0.99], true), dirInFrame(supportQ, [0, 0, -1], true)]
       : [dirInFrame(supportQ, [0.35, 0.45, -0.82], true), dirInFrame(supportQ, [0.55, 0.25, -0.79], true), dirInFrame(supportQ, [0.7, 0.05, -0.71], true)],
     forearm: dirInFrame(supportQ, [-0.48, -0.36, 0.8], true),
-    gloveMaterial: gloveMat,
   });
   root.add(leftRig.group);
 
@@ -870,19 +861,16 @@ export function createVesper9Viewmodel(ctx = {}) {
   flash.visible = false;
   root.add(flash);
 
-  const gloveMat = makeGloveMaterial(ctx, wetUniform);
   const gripQ = quatEuler(-0.24, 0, 0).multiply(quatEuler(0, 0, -Math.PI / 2));
   const rightRig = createRightHandRig({
     gripPos: [0, -0.039, 0.001],
     gripQuat: gripQ,
-    gloveMaterial: gloveMat,
   });
   root.add(rightRig.group);
 
   const supportQ = quatEuler(0, 0, Math.PI / 2).multiply(quatEuler(0.06, 0, 0));
   const leftRig = createLeftHandRig({
     supportQuat: supportQ,
-    gloveMaterial: gloveMat,
   });
   root.add(leftRig.group);
 
@@ -1356,19 +1344,16 @@ export function createM12BreacherViewmodel(ctx = {}) {
   flash.visible = false;
   root.add(flash);
 
-  const gloveMat = makeGloveMaterial(ctx, wetUniform);
   const gripQ = quatEuler(-0.38, 0, 0).multiply(quatEuler(0, 0, -Math.PI / 2));
   const rightRig = createRightHandRig({
     gripPos: [0, -0.024, 0.002],
     gripQuat: gripQ,
-    gloveMaterial: gloveMat,
   });
   root.add(rightRig.group);
 
   const supportQ = quatEuler(0, 0, Math.PI / 2).multiply(quatEuler(0.05, 0, 0));
   const leftRig = createLeftHandRig({
     supportQuat: supportQ,
-    gloveMaterial: gloveMat,
   });
   root.add(leftRig.group);
 
@@ -1941,12 +1926,10 @@ export function createStrix9Viewmodel(ctx = {}) {
   root.add(flash);
 
   // Two-handed thumbs-forward gloved pistol grip!
-  const gloveMat = makeGloveMaterial(ctx, wetUniform);
   const gripQ = quatEuler(-0.26, 0, 0).multiply(quatEuler(0, 0, -Math.PI / 2));
   const rightRig = createRightHandRig({
     gripPos: [0, -0.038, -0.002],
     gripQuat: gripQ,
-    gloveMaterial: gloveMat,
   });
   root.add(rightRig.group);
 
@@ -1966,7 +1949,6 @@ export function createStrix9Viewmodel(ctx = {}) {
       dirInFrame(supportQ, [0, 0, -1], true),
     ],
     forearm: dirInFrame(supportQ, [-0.34, -0.44, 0.83], true),
-    gloveMaterial: gloveMat,
   });
   root.add(leftRig.group);
 
