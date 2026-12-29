@@ -16,6 +16,7 @@
 //
 // Behind the near scans lie the pictures of the beds of a river's bar
 // (shingle-bed.js), for the renderer that draws their stones as things too.
+import { download } from './binary-asset.js';
 import * as THREE from 'three';
 import {
   NEAR_SCANS, AERIAL_SCANS, SCAN_DIRECTORY, NEAR_SIZE, AERIAL_SIZE,
@@ -56,10 +57,10 @@ export const terrainScans = {
   status: { near: 'pending', aerial: 'pending', overrides: [], errors: [] },
 };
 
-async function pixels(url, size) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`${url}: ${response.status}`);
-  return decoded(await response.blob(), size);
+const near = view => view.altitude < 1500;
+const aerial = view => view.altitude < 85000;
+async function pixels(url, size, options) {
+  return decoded(await download(url, { ...options, format: 'blob' }), size);
 }
 
 async function decoded(blob, size) {
@@ -72,24 +73,21 @@ async function decoded(blob, size) {
 }
 
 /** A scan's maps, from the override directory when it is there, else the shipped ones. */
-async function scanMaps(scan, size, withHeight) {
+async function scanMaps(scan, size, withHeight, layers, layout, options) {
   const read = async (directory) => {
     const shipped = scan.fallback || scan.id;     // a layer with no scan of its own in the repository borrows one
     const [color, detail, hao] = await Promise.all([
-      pixels(`${directory}${shipped}_color.webp`, size),
-      pixels(`${directory}${shipped}_nrm.webp`, size),
-      withHeight ? pixels(`${directory}${shipped}_hao.webp`, size) : null,
+      pixels(`${directory}${shipped}_color.webp`, size, options),
+      pixels(`${directory}${shipped}_nrm.webp`, size, options),
+      withHeight ? pixels(`${directory}${shipped}_hao.webp`, size, options) : null,
     ]);
     return { color, detail, hao };
   };
-  const lay = terrainScans.overrideLayers?.[scan.id];       // the manifest lists what is overridden
+  const lay = layers?.[scan.id];       // the manifest lists what is overridden
   if (lay?.file) {
     try {
       // A bundle: 'DSG1', the byte lengths of three WebP images, then the images.
-      // a connection that stalls must not hold the whole ground back
-      const response = await fetch(overrideDirectory + lay.file, { signal: AbortSignal.timeout(20000) });
-      if (!response.ok) throw new Error(`${lay.file}: ${response.status}`);
-      const bytes = await response.arrayBuffer();
+      const bytes = await download(overrideDirectory + lay.file, options);
       const head = new DataView(bytes, 0, 16);
       if (head.getUint32(0) !== 0x44534731) throw new Error(`${lay.file}: not a scan bundle`);
       const parts = [];
@@ -104,7 +102,7 @@ async function scanMaps(scan, size, withHeight) {
       // an override is a different scan: it may cover a different patch of ground
       const layer = NEAR_SCANS.indexOf(scan);
       if (lay && layer >= 0) {
-        const slot = terrainScans.nearLay.value[layer];
+        const slot = layout[layer];
         slot.set(lay.tile ?? slot.x, lay.relief ?? slot.y, lay.bump ?? slot.z, 0);
       }
       return maps;
@@ -130,16 +128,21 @@ function graded(colour, tone) {
   for (let i = 0; i < colour.length; i += 4) { for (let k = 0; k < 3; k++) colour[i + k] = tables[k][colour[i + k]]; }
 }
 
-async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot, maxAnisotropy, lanes) {
+async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot, maxAnisotropy, lanes, layers, signal) {
+  const options = { signal, show: withHeight ? near : aerial };
+  const layout = terrainScans.nearLay.value.map(v => v.clone());
+  const means = meanSlot.value.map(v => v.clone());
   const layerBytes = size * size * 4;
   const color = new Uint8Array(layerBytes * scans.length);
   const detail = new Uint8Array(layerBytes * scans.length);
   async function loadLayer(scan, layer) {
+    signal?.throwIfAborted();
     const base = layer * layerBytes;
     let maps;
     try {
-      maps = await scanMaps(scan, size, withHeight);
+      maps = await scanMaps(scan, size, withHeight, layers, layout, options);
     } catch (error) {
+      signal?.throwIfAborted();
       // Even if both the override and the local layer are corrupt, do not
       // discard the rest of the array or shift any material indices.
       terrainScans.status.errors.push(scan.id + ': ' + error.message);
@@ -149,7 +152,7 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
         detail[i + 2] = 210;
         detail[i + 3] = 255;
       }
-      meanSlot.value[layer]?.setScalar(toLinear(128/255));
+      means[layer]?.setScalar(toLinear(128/255));
       return;
     }
     if (scan.tone) graded(maps.color, scan.tone);
@@ -167,7 +170,7 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
         r += toLinear(maps.color[i] / 255); g += toLinear(maps.color[i + 1] / 255); b += toLinear(maps.color[i + 2] / 255); n++;
       }
     }
-    meanSlot.value[layer]?.set(r / n, g / n, b / n);
+    means[layer]?.set(r / n, g / n, b / n);
   }
   if (lanes) {
     // Limit simultaneously decoded bitmaps while keeping their array indices stable.
@@ -194,6 +197,10 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
     if (webgpuPort('world-renderer')) releaseAfterUpload(texture);
     return texture;
   };
+  signal?.throwIfAborted();
+  // Change the palette, relief and textures together, never midway through decoding.
+  means.forEach((v, i) => meanSlot.value[i].copy(v));
+  if (withHeight) layout.forEach((v, i) => terrainScans.nearLay.value[i].copy(v));
   const previous = [colorSlot.value, detailSlot.value];
   colorSlot.value = build(color, THREE.SRGBColorSpace);
   detailSlot.value = build(detail, THREE.NoColorSpace);
@@ -220,19 +227,30 @@ export function configureTerrainScans(renderer, { id, scanSize = NEAR_SIZE, scan
   overrideDirectory = choice === 'cc0' ? null
     : globalThis.__NMS_DEV_SERVER__ && choice !== 'published' ? SCAN_OVERRIDES_LOCAL : SCAN_OVERRIDES_PUBLISHED;
   status.source = overrideDirectory;
-  // (asked twice: a page that is busy starting up can miss an answer that has long
-  // arrived, and would then stand on the stand-ins for as long as it is open)
-  const ask = (ms) => fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache', signal: AbortSignal.timeout(ms) }).then((r) => (r.ok ? r.json() : null));
-  const probe = !overrideDirectory ? Promise.resolve(null) : ask(2500).catch(() => ask(6000)).catch(() => null);
-  const ready = probe.then((manifest) => { terrainScans.overrideLayers = manifest?.layers || {}; });
-  const startNear = () => ready.then(() => {
-    loadSet(webgpuPort('world-renderer') ? [...NEAR_SCANS, ...BEDS] : NEAR_SCANS, Math.min(NEAR_SIZE, scanSize), true, terrainScans.nearColor, terrainScans.nearDetail, terrainScans.nearMean, anisotropy, scanDecodeLanes)
-      .then(() => { terrainScans.nearReady.value = 1; status.near = 'ready'; }, fail('near'));
-  });
-  ready.then(() => {
-    loadSet(AERIAL_SCANS, Math.min(AERIAL_SIZE, scanSize), false, terrainScans.aerialColor, terrainScans.aerialDetail, terrainScans.aerialMean, anisotropy, scanDecodeLanes)
-      .then(() => { terrainScans.aerialReady.value = 1; status.aerial = 'ready'; }, fail('aerial'));
-  });
+  const ready = overrideDirectory ? download(overrideDirectory + 'manifest.json', {
+    cache: 'no-cache', format: 'json', show: aerial,
+  }).then(manifest => manifest?.layers, () => null) : Promise.resolve(null);
+  const start = (key, scans, size, height) => {
+    const temporary = new AbortController();
+    const install = async (layers, fallback = false) => {
+      await loadSet(scans, size, height, terrainScans[key + 'Color'], terrainScans[key + 'Detail'],
+        terrainScans[key + 'Mean'], anisotropy, scanDecodeLanes, layers, fallback ? temporary.signal : undefined);
+      terrainScans[key + 'Ready'].value = 1;
+      status[key] = fallback ? 'fallback' : 'ready';
+    };
+    // This deadline starts a substitute, never ends the real transfer.
+    const timer = overrideDirectory && setTimeout(() => {
+      install(null, true).catch(error => { if (!temporary.signal.aborted) fail(key)(error); });
+    }, 12000);
+    ready.then(layers => {
+      terrainScans.overrideLayers = layers || {};
+      if (!layers) clearTimeout(timer);
+      return install(layers);
+    }).catch(fail(key)).finally(() => { clearTimeout(timer); temporary.abort(); });
+  };
+  const startNear = () => start('near', webgpuPort('world-renderer') ? [...NEAR_SCANS, ...BEDS] : NEAR_SCANS,
+    Math.min(NEAR_SIZE, scanSize), true);
+  start('aerial', AERIAL_SCANS, Math.min(AERIAL_SIZE, scanSize), false);
   // A station arrival starts hundreds of kilometres above the reach of
   // the near scans. Give the berth priority over the first descent.
   if (id === 'performance' || deferNear) return startNear;

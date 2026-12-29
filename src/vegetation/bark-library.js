@@ -9,12 +9,14 @@
 // reach them, or has waited long enough, paints the styles of ./tree-atlas.js
 // into the layers instead, a layer at a time between frames: it then has bark
 // without relief, until the files do arrive.
+import { download } from '../binary-asset.js';
 import * as THREE from 'three';
 import { BARKS, BARK_GROWN, BARK_SIZE, BARK_LOCAL, BARK_OPEN, BARK_PUBLISHED, EARTH_SCAN } from './bark-catalog.js';
 import { paintBark } from './tree-atlas.js';
 import { webgpuPort } from '../webgpu/registry.js';
 import { releaseAfterUpload } from '../release-pixels.js';
 
+const show = view => view.altitude < 200 && !!view.planet?.flora;
 const NEUTRAL = 124;                       // sRGB byte of the placeholder albedo
 const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 const NEUTRAL_LINEAR = toLinear(NEUTRAL / 255);
@@ -83,9 +85,8 @@ function layPlain(color, detail, layer, bytes) {
 async function layEarth(color, detail, width, height) {
   try {
     lay(color, detail, EARTH_SCAN.layer, await Promise.all(['color', 'nrm', 'hao'].map(async (map) => {
-      const response = await fetch(`${EARTH_SCAN.scan}_${map}.webp`);
-      if (!response.ok) throw new Error(`${response.url}: ${response.status}`);
-      return decoded(await response.blob(), width, height);
+      const blob = await download(`${EARTH_SCAN.scan}_${map}.webp`, { format: 'blob', show });
+      return decoded(blob, width, height);
     })), 245);
   } catch (error) {
     barkLibrary.status.errors.push(String(error?.message || error));
@@ -95,9 +96,7 @@ async function layEarth(color, detail, width, height) {
 
 // A bundle: 'DSB1', the byte lengths of three WebP images, then the images.
 async function bundle(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: ${response.status}`);
-  const bytes = await response.arrayBuffer();
+  const bytes = await download(url, { show });
   const head = new DataView(bytes, 0, 16);
   if (head.getUint32(0) !== 0x44534231) throw new Error(`${url}: not a bark bundle`);
   const parts = [];
@@ -119,8 +118,7 @@ function publish(color, detail, width, height, anisotropy) {
 
 // What a directory of bundles lists: id -> { url, mean }.
 async function listed(directory) {
-  const response = await fetch(`${directory}manifest.json`, { cache: 'no-cache' });
-  const { barks = {} } = response.ok ? await response.json() : {};
+  const { barks = {} } = await download(`${directory}manifest.json`, { cache: 'no-cache', format: 'json', show });
   return Object.fromEntries(Object.entries(barks).map(([id, { file, mean }]) => [id, { url: directory + file, mean }]));
 }
 
