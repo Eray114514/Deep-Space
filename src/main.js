@@ -9682,14 +9682,15 @@ function updateFrame(rafTs) {
     // destination after the drive engages, or on entering a low orbit.
     const goal = spaceCtl.voyage?.goal;
     const destination = goal?.body || goal?.far?.bodyById.get(goal.bodyId);
+    const prepareLeaves = gpuVegetation && FARFLORA && loadingCleared && !arrival;
     if (destination?.lod && destination !== nearest && !destination.isGasGiant
         && destination.type !== 'artificialHabitat' && !destination.flora && !destination.nursery) {
-      raiseTrees(destination);
+      raiseTrees(destination, prepareLeaves);
     }
     const approaching = loadingCleared && !arrival && nearestAlt < nearest.R;
     if ((openingOrbit || approaching || nearestAlt < 300000)
         && !nearest.flora && !nearest.nursery && nearest.type !== 'artificialHabitat') {
-      raiseTrees(nearest);
+      raiseTrees(nearest, prepareLeaves);
     }
     // Keep the normal hidden high-altitude field. Stagger the two uploads
     // and let the existing approach prewarm see the actual near meshes.
