@@ -269,7 +269,7 @@ const AUTO_LOW_GPU = graphicsSettings.quality === 'auto' && LOW_POWER_GPU;
 // Keep the initial device recommendation stable across viewport resizes.
 let QUALITY_PROFILE = captureDriver?.profile ?? resolveQualityProfile(graphicsSettings, gpuName, qualityDisplay);
 const QUALITY_LOW = QUALITY_PROFILE.id === 'performance';
-let stageNearScans = configureTerrainScans(renderer, QUALITY_PROFILE);
+let stageNearScans = configureTerrainScans(renderer, QUALITY_PROFILE, true);
 materialBudget.leafMip = QUALITY_PROFILE.leafMip;
 materialBudget.compactWater = QUALITY_PROFILE.waterQuality === 'performance';
 materialBudget.compact = QUALITY_PROFILE.surfaceQuality === 'performance' && QUALITY_PROFILE.shadowQuality === 'performance';
