@@ -163,6 +163,11 @@ export default {
 
     'loading.label': 'Loading',
     'loading.code': 'Downloading the game {n} / {total}',
+    'network.slow': 'Slow connection. Scenery is downloading{left} and will appear automatically.',
+    'network.partial': 'Slow connection. Some scenery is still downloading{left} and will appear automatically.',
+    'network.left': ' ({mb} MB left)',
+    'network.offline': 'Connection lost. Missing scenery will appear automatically when you reconnect.',
+    'network.back': 'Back online. Downloading missing scenery.',
     'loading.slow': 'Slow connection, still downloading {n} / {total}',
     'loading.assets': 'Downloading {got} / {total} MB',
     'loading.prepare': 'Preparing the scene',

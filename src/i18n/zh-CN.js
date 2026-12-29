@@ -163,6 +163,11 @@ export default {
 
     'loading.label': '加载中',
     'loading.code': '正在下载程序 {n} / {total}',
+    'network.slow': '网络较慢，这里的景物还在下载{left}。下完会自动出现。',
+    'network.partial': '网络较慢，部分景物还在下载{left}。下完会自动出现。',
+    'network.left': '（剩 {mb} MB）',
+    'network.offline': '网络断开了，景物暂时显示不全。连上后会自动补齐。',
+    'network.back': '网络恢复了，正在补齐景物。',
     'loading.slow': '网络较慢，还在下载 {n} / {total}',
     'loading.assets': '正在下载 {got} / {total} MB',
     'loading.prepare': '正在准备画面',

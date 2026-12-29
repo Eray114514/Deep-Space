@@ -743,13 +743,21 @@ body.rover-seat #bottom { bottom: auto; top: 30px; }
 #dev-fps { position: fixed; z-index: 60; left: 8px; top: 7px; display: none; color: rgba(190, 220, 224, .38); font: 10px/1 var(--ui-mono); letter-spacing: .04em; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, .65); }
 .dev-runtime #dev-fps { display: block; }
 #version { position: fixed; z-index: 12; left: 9px; bottom: 7px; color: rgba(200, 220, 220, .34); font: 9px/1 var(--ui-mono); }
-#performance-notice {
-  position: fixed; z-index: 18; right: 20px; top: 20px; max-width: min(340px, 72vw); padding: 9px 14px;
+#game-notices {
+  position: fixed; z-index: 18; top: 20px; right: 20px; pointer-events: none;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  max-width: min(340px, calc(100vw - 40px));
+}
+#performance-notice, #network-notice {
+  padding: 9px 14px;
   color: var(--menu-ink); background: var(--menu-plate-soft);
   border: 1px solid var(--menu-line); border-left: 2px solid var(--menu-warn);
   font: 500 11px/1.5 var(--font-latin); letter-spacing: .04em;
   pointer-events: none; transition: opacity .7s ease;
 }
+#network-notice { font-size: 13px; letter-spacing: .015em; text-wrap: pretty; }
+#network-notice[data-state="back"] { border-left-color: var(--menu-ink); }
+body.hero-active #network-notice { display: none; }
 #performance-notice.notice-fade { opacity: 0; }
 
 /* Travel commits are cinematic: controls stay live, but cockpit chrome gets
