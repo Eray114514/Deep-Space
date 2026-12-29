@@ -37,17 +37,18 @@ function worldFixture({ busy = false, ready = true, shipPending = false, bootstr
     usePost: true, QUALITY_LOW: false, QUALITY_PROFILE: { bloom: true }, DEV_SERVER: true, FREEZE: false, devWaterWakeFixture: null, clock: { elapsedTime: 12 },
     nav: { pos: {} }, universe: { system: {} }, celestialClock: { epoch: 5 },
     giantOcclusion: new GiantOcclusion(), nearest: null, arrival: null, riftRoute: null,
+    departure: null, closedBay: false, hiddenBayBodies: [],
     state: 'space', shipView: { viewMode: 'chase', isCockpit() { return this.viewMode === 'cockpit'; } }, envUnderwater: false,
     inFlight: () => context.state === 'space', ship: { group: {}, foregroundOnly: true }, foregroundPass: {}, rigidWorldObjects: new Map(),
   };
-  context.nodePipeline = { renderPass: {}, submitFrame(work) {
+  context.nodePipeline = { renderPass: {}, post: { closedBay: false }, submitFrame(work) {
     if (busy) return false;
     events.push('admitted');
     work(options => {
       events.push('graph');assert.equal(options.origin, context.nav.pos);
       assert.equal(options.context, context.universe.system);assert.equal(options.timeEpoch, 5);
       assert.equal(options.underwater, context.envUnderwater);
-      context.view = [options.cameraMode, options.enclosure];
+      context.view = [options.cameraMode, options.enclosure];context.watch?.();
       assert.equal(options.parkedShip, context.state === 'walk' && !context.envUnderwater ? context.ship : null);
       assert.equal(options.rigidObjects.get(context.ship.group), context.ship.foregroundOnly
         ? context.foregroundPass : context.nodePipeline.renderPass);
@@ -86,6 +87,16 @@ test(() => {
       assert.deepEqual(f.context.view, ['foot', enclosure], 'one pedestrian camera, independent of flight mount');
     }
   }
+});
+test(() => {
+  const f = worldFixture(), c = f.context, near = { visible: true }, away = { visible: false }, seen = [];
+  c.state = 'hangar';c.universe = { system: { planets: [{ group: near }, { group: away }] } };
+  c.departure = { port: { inBay: true, aperture: 0 } };c.watch = () => seen.push([near.visible, c.nodePipeline.post.closedBay]);
+  const rest = () => assert.deepEqual([near.visible, away.visible, c.nodePipeline.post.closedBay, c.hiddenBayBodies.length], [true, false, false, 0]);
+  assert.equal(f.run(), true);rest();
+  c.departure.port.aperture = 0.1;assert.equal(f.run(), true);rest();
+  c.departure.port.aperture = 0;c.photoMode = { active: true, applyGrade() {}, afterDraw() {} };c.renderer.domElement = {};assert.equal(f.run(), true);rest();
+  assert.deepEqual(seen, [[false, true], [true, false], [true, false]], 'a shut bay hides the worlds outside it, for that picture alone');
 });
 test(() => {
   const light = new IndirectLight({}, { diffuse: true, reflections: true, stride: 0, taps: 0, traceSteps: 0 });
