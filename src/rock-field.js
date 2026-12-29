@@ -11,7 +11,8 @@
 // ordinary instanced meshes with the standard material, one mesh for each
 // rock at each level of detail. That works on both renderers.
 import * as THREE from 'three';
-import { holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest, withinLanding } from './surface-scan-library.js';
+import { lazyModule } from './binary-asset.js';
+import { visit, holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest, withinLanding } from './surface-scan-library.js';
 import { releaseAfterUpload } from './release-pixels.js';
 import { localRock, exposures, buildPrototype, BlockStream, disposeRockMaterial } from './rock-prototype.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -205,10 +206,10 @@ function rockInfo(id, entry) {
 const finish = (role, [x, y, z]) => ({ height: role === 'wall' ? z : y, flat: role === 'scatter' || role === 'stick', wood: WOOD.has(role), cliff: role === 'wall',
   span: role === 'scatter' || role === 'snow' ? [x / 2, z / 2] : null });
 
-function loadRock(lib, id) {
+function loadRock(lib, id, options) {
   if (!lib.rocks[id]) return Promise.resolve(null);
   if (!lib.loaded.has(id)) {
-    lib.loaded.set(id, loadSurfaceScan(loader, lib.base + lib.rocks[id].file).then((gltf) => {
+    lib.loaded.set(id, loadSurfaceScan(loader, lib.base + lib.rocks[id].file, undefined, options).then((gltf) => {
       const levels = [];
       gltf.scene.traverse((node) => { if (node.isMesh) levels.push(node); });
       const material = levels[0].material;
@@ -240,8 +241,8 @@ function loadRock(lib, id) {
 
 // The stones of a river's bars, which the graphics card lays (webgpu/world/shingle-stones.js).
 let shingle = null, moss = null;
-const askMoss = () => { moss = {}; import('./webgpu/world/moss-shoots.js').then((module) => { moss = module; }, (error) => console.warn('moss:', error)); };
-const askShingle = () => { shingle = {}; import('./webgpu/world/shingle-stones.js').then((module) => { shingle = module; }, (error) => console.warn('shingle:', error)); };
+const askMoss = () => { moss = {}; lazyModule(import.meta.resolve('./webgpu/world/moss-shoots.js'), { show: view => view.altitude < 60 }).then((module) => { moss = module; }, (error) => console.warn('moss:', error)); };
+const askShingle = () => { shingle = {}; lazyModule(import.meta.resolve('./webgpu/world/shingle-stones.js'), { show: view => view.altitude < 90 }).then((module) => { shingle = module; }, (error) => console.warn('shingle:', error)); };
 
 export class RockField {
   constructor({ reach = 1, streamBudgetMs = 1, growth = 1 } = {}) {
@@ -290,11 +291,12 @@ export class RockField {
   // Start the optional downloads on approach. Publication, instances
   // and collision remain owned by setPlanet, including on a reversal.
   prepareApproach(planet) {
+    visit(this, planet, 3000);
     prepareScans(this, rockSet(planet), manifest, rockIds, loadRock);
   }
 
   setPlanet(planet) {
-    this.clear();
+    this.clear(planet);
     this.planet = planet;
     const set = planet && rockSet(planet);
     if (!set) return;
@@ -305,11 +307,12 @@ export class RockField {
     if (!directory()) return;
     // The scans are waited for: a stone that comes late fades in where it
     // stands. Only what cannot be had at all is made here instead.
-    const library = manifest(), current = () => token === this.token && this.planet === planet;
+    const options = visit(this, planet, 3000);
+    const library = manifest(options), current = () => token === this.token && this.planet === planet;
     withinLanding(library, 9000).then(lib => {
       if (!current()) return;
       if (lib) this.retire = { lib, ids: [...rockIds(set), ...(set.wall || [])], at: performance.now() + RETIRE_AFTER };
-      this.beginScans(lib ?? { rocks: {} }, loadRock, lib ? [] : this.startBlocks());
+      this.beginScans(lib ?? { rocks: {} }, (lib, id) => loadRock(lib, id, options), lib ? [] : this.startBlocks());
       // On a slow line that only stands in until the list does come.
       if (!lib) library.then(late => { if (late && current()) this.setPlanet(planet); });
     });
@@ -370,7 +373,7 @@ export class RockField {
     for (const asset of natural) this.roles[asset.role].push(asset);
     // where the landform has bare cliffs of its own, scans laid over them would hide it
     this.walls.begin(planet, (planet.landform || planet.bare?.sheds ? [] : set.wall || []).filter((id) => entries[id]?.size && entries[id].mean)
-      .map((id) => ({ ...rockInfo(id, entries[id]), beds: BEDDED.has(id) })), (id) => loadRock(lib, id));
+      .map((id) => ({ ...rockInfo(id, entries[id]), beds: BEDDED.has(id) })), (id) => load(lib, id));
     if (!this.roles.shore.length) this.roles.shore = this.roles.boulder;
     if (!this.roles.woodStone.length) this.roles.woodStone = this.roles.stone;
     if (!this.roles.shoreStone.length) this.roles.shoreStone = this.roles.stone;
@@ -428,7 +431,8 @@ export class RockField {
     this.assets = this.assets.slice();
   }
 
-  clear() {
+  clear(next = null) {
+    if (next !== this.visit?.planet) visit(this, null);
     this.setWetness(0);
     this.retire = null;
     this.token++;
@@ -715,6 +719,7 @@ export class RockField {
   }
 
   update(planet, camLocal, alt, budgetMs = this.streamBudgetMs) {
+    if (this.visit && (planet !== this.visit.planet || alt > 100000)) visit(this, null);
     this.layShingle(planet, camLocal, alt);
     const wanted = planet && alt < SHOW_BELOW ? planet : null;
     if (wanted !== this.planet) { if (wanted) this.setPlanet(wanted); else this.clear(); }

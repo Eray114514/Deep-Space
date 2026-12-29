@@ -212,9 +212,7 @@ for (const indexed of [true, false]) {
   const landing = open();
   assert.equal(open(), landing);
   assert.equal(await landing, null);
-  assert.equal(calls, 2);
-  assert.equal(await open(), null);
-  assert.equal(calls, 3);
+  assert.equal(calls, 3); // timeout and 503 retry in place, 404 ends this landing
   const library = await open();
   assert.equal(library.plants.fern.file, 'fern.glb');
   assert.equal(library, await open());

@@ -33,7 +33,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { roundStalks, standHearts } from './vegetation/flower-hearts.js';
 import { PLANTS_GROWN, PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
-import { holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest, withinLanding } from './surface-scan-library.js';
+import { download, loadImage } from './binary-asset.js';
+import { visit, holdScan, loadSurfaceScan, prepareScans, RETIRE_AFTER, retireScans, scanManifest } from './surface-scan-library.js';
 import { releaseAfterUpload } from './release-pixels.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { applyWindSway } from './shaders.js';
@@ -70,7 +71,7 @@ const DRAWN = [
   { id: 'leafy_weeds', near: 7.5, mid: 20, far: 40, sway: 0.02, shade: 1, tone: 0.78 },
   { id: 'grass_clumps', near: 8, mid: 22, far: 55, sway: 0.07, shade: 1, tone: 0.8 },
   { id: 'tundra_grass', near: 8, mid: 22, far: 60, sway: 0.07, shade: 1, tone: 1.0 },
-  { id: 'field_poppy', scan: true, near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1, carded: 1.6 },
+  { id: 'field_poppy', scan: true, variants: 5, near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1, carded: 1.6 },
   { id: 'white_windflower', near: 7.5, mid: 20, far: 100, sway: 0.07, shade: 1, gain: 0.9 },
   { id: 'money_plant', near: 5.5, mid: 14, far: 40, sway: 0.02, shade: 1, tone: 0.6 },
   { id: 'xanadu', near: 15, mid: 36, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
@@ -115,17 +116,19 @@ const scanned = scanManifest('plants', () => {
   return globalThis.__NMS_DEV_SERVER__ && asked() !== 'published' ? PLANTS_LOCAL : PLANTS_PUBLISHED;
 });
 
-// Every plant with the library it is in. The grown do not wait long for a list of
-// scans that does not come: such a landing goes without those alone.
-const SCANS_MS = 4000;
-const manifest = () => Promise.all([grown(), withinLanding(scanned(), SCANS_MS)]).then(([own, scans]) => {
+// Reserve the scan's placement slot even when its host is unreachable.
+// The grown plants need only their own manifest. A late poppy uses the
+// normal per-frame publication path without rebuilding the field.
+const manifest = async options => {
+  const scans = scanned(options);
+  const own = await grown(options);
   const plants = {};
-  for (const { id, scan } of DRAWN) {
-    const lib = scan ? scans : own;
-    if (lib?.plants[id]) plants[id] = { ...lib.plants[id], lib };
+  for (const { id, scan, variants } of DRAWN) {
+    if (scan) plants[id] = { scans, variants };
+    else if (own?.plants[id]) plants[id] = { ...own.plants[id], lib: own };
   }
-  return Object.keys(plants).length ? { plants, cards: own?.cards && { ...own.cards, base: own.base, lib: own } } : null;
-});
+  return { plants, cards: own?.cards && { ...own.cards, base: own.base, lib: own } };
+};
 
 // One plant of the catalogue: its variants, each a list of geometries from near to far.
 const plantIds = set => drawnPlants(set).map(spec => spec.id);
@@ -138,11 +141,15 @@ export const HEARTS = { white_windflower: [0.64, 0, 0.82, 0.35] };
 // and where its stalks are
 export const STALKS = { white_windflower: [0, 0.76, 0.5, 0.84] };
 
-function loadPlant({ plants }, id) {
+function loadPlant({ plants }, id, options) {
+  if (plants[id]?.scans) return plants[id].scans.then(lib => {
+    if (!lib?.plants[id] || options?.signal.aborted) return null;
+    return loadPlant({ plants: { [id]: { ...lib.plants[id], lib } } }, id, options);
+  });
   if (!plants[id]) return Promise.resolve(null);
   const { lib, file } = plants[id];
   if (!lib.loaded.has(id)) {
-    lib.loaded.set(id, loadSurfaceScan(loader, lib.base + file).then((gltf) => {
+    lib.loaded.set(id, loadSurfaceScan(loader, lib.base + file, undefined, options).then((gltf) => {
       const variants = [];
       let leaf = null, far = null;
       gltf.scene.traverse((node) => {
@@ -170,15 +177,23 @@ function loadPlant({ plants }, id) {
 }
 
 // The cards of all plants: their picture, and where each lies.
-function loadCards({ lib, base, file, picture, models }) {
+function loadCards({ lib, base, file, picture, models }, options) {
   if (!lib.loaded.has(file)) {
     lib.loaded.set(file, Promise.all([
-      fetch(base + file).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
-      new THREE.TextureLoader().loadAsync(base + picture),
+      download(base + file, options),
+      loadImage(base + picture, options).then(image => {
+        const texture = new THREE.Texture(image);
+        texture.needsUpdate = true;
+        return texture;
+      }),
     ]).then(([corners, map]) => {
       map.flipY = false; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4; map.name = 'cards of ground plants';
       return { models, corners: new Float32Array(corners), map };
-    }).catch(() => { lib.loaded.delete(file); return null; }));
+    }).catch(error => {
+      if (error.final) lib.cards = null;
+      lib.loaded.delete(file);
+      return null;
+    }));
   }
   return lib.loaded.get(file);
 }
@@ -235,20 +250,22 @@ export class PlantField {
   // Start the optional downloads on approach. Publication, instances
   // and collision remain owned by setPlanet, including on a reversal.
   prepareApproach(planet) {
+    visit(this, planet, SHOW_BELOW * 2);
     prepareScans(this, SETS[planet.type], manifest, plantIds, loadPlant);
   }
 
   setPlanet(planet) {
-    this.clear();
+    this.clear(planet);
     this.planet = planet;
     const set = planet && SETS[planet.type];
     if (!set) return;
     const token = ++this.token;
     const drawn = drawnPlants(set);
-    manifest().then(lib => {
+    const options = visit(this, planet, SHOW_BELOW * 2);
+    manifest(options).then(lib => {
       if (!lib || token !== this.token) return;
-      this.retire = { libs: new Set(Object.values(lib.plants).map((row) => row.lib)), ids: drawn.map((spec) => spec.id), at: performance.now() + RETIRE_AFTER };
-      this.beginPlants(lib, loadPlant, drawn, set);
+      this.retire = { libs: new Set(Object.values(lib.plants).map((row) => row.lib).filter(Boolean)), ids: drawn.map((spec) => spec.id), at: performance.now() + RETIRE_AFTER };
+      this.beginPlants(lib, (lib, id) => loadPlant(lib, id, options), drawn, set);
     });
   }
 
@@ -295,7 +312,7 @@ export class PlantField {
         if (token === this.token && asset?.variants.length) this.incoming.push({ kind, asset, thick });
       }, () => {});
     });
-    if (beyond) loadCards(lib.cards).then((cards) => {
+    if (beyond) loadCards(lib.cards, this.visit?.options).then((cards) => {
       if (token !== this.token) return;
       if (cards) { this.cards = cards; this.toned = null; return; }
       // without them the CPU goes on by itself
@@ -407,7 +424,8 @@ export class PlantField {
     this.growBeyond(meadow);
   }
 
-  clear() {
+  clear(next = null) {
+    if (next !== this.visit?.planet) visit(this, null);
     this.incoming.length = 0;
     this.beyond?.meshes[0]?.material.dispose(); this.beyond?.dispose(); this.beyond = this.cards = null;
     this.stopWorker();
@@ -512,6 +530,7 @@ export class PlantField {
   }
 
   update(planet, camLocal, alt, budgetMs = this.streamBudgetMs) {
+    if (this.visit && (planet !== this.visit.planet || alt > 40000)) visit(this, null);
     const wanted = planet && SETS[planet.type] && alt < SHOW_BELOW * 10 ? planet : null;
     if (wanted !== this.planet) { if (wanted) this.setPlanet(wanted); else this.clear(); }
     if (!this.planet || !this.ready) return;
