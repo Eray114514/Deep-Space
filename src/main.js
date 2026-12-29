@@ -8784,6 +8784,9 @@ function streamWhileWaiting(budgetMs) {
   return pendingChunks() > 0;
 }
 
+// Leave the last complete world frame with the compositor. Menu input,
+// settings comparisons and the controller have their own event loops.
+let menuFramesLeft = 2;
 function frame(rafTs) {
   // Do not block DOM input on a cold pipeline or an upload to its busy
   // queue. The compositor retains the previous frame until the GPU is ready.
@@ -8795,6 +8798,17 @@ function frame(rafTs) {
     captureDriver.manual = true;
     return;
   }
+  const menu = loadingCleared && !heroTransitionActive && !photoMode.active
+    && !captureDriver && !scenicVisit && !contextLost
+    && (paused || ui.els.graphicsPanel?.classList.contains('hidden') === false);
+  if (!menu) menuFramesLeft = 2;
+  else if (pendingViewportResize || pipelineResizePending) menuFramesLeft = 6;
+  else if (menuFramesLeft === 0) {
+    // Consume wall time so resuming at the next refresh is a normal step.
+    clock.getDelta();
+    requestAnimationFrame(frame);
+    return;
+  } else menuFramesLeft--;
   try {
     updateFrame(rafTs);
   } finally {
@@ -9084,10 +9098,8 @@ function updateFrame(rafTs) {
   const frameCpuStart = performance.now();
   if (nodePipeline.world) nodePipeline.world.uploadBytes = 0;
   const realDt = shot ? shot.dt : clock.getDelta();
-  // Paused: the full-page pause surface floats over a LIVE world. Simulation
-  // time freezes (dt=0) but the render pipeline runs exactly as in play, so
-  // clouds/bloom/engine glow stay alive behind the blur and nothing diverges
-  // (the hand-rolled paused branch drifted lighting state = the black flicker).
+  // Frames requested by a menu still take the normal render path with
+  // simulation time frozen when paused.
   // The controller's quick wheel slows the world while it is open.
   const rawDt = paused ? 0 : realDt * padState.timeScale;
   // Keep slow-frame input responsive without allowing a tab-resume spike to
