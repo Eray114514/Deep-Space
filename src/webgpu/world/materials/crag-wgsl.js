@@ -7,6 +7,8 @@
 // Laid out on the chart of the scans (terrain-detail-frame.js), counted in whole tiles and the rest.
 export const CRAG_WGSL = /* wgsl */`
 const CRAG_TILE = 2.4;
+// the share of the beds with no joints across them the one way, and of what is left the other
+const CRAG_WHOLE = vec2f(0.42, 0.40);
 // The beds and the joints across them, in counts to a tile. The beds run on through the whole wall; how it has
 // parted across them is each great block's own affair, or it would look laid by a mason.
 struct CragWay { x: vec3i, y: vec3i, z: vec3i }
@@ -43,8 +45,10 @@ fn cragBlock(held: ptr<private, CragBlock>, p: vec3f, tile: vec3i, lie: i32, shi
   var lies = CRAG_LIES; var per = CRAG_PER; let way = lies[lie]; let d = p - (*held).p; let along = vec3f(dot(d, vec3f(way.x)), dot(d, vec3f(way.y)), dot(d, vec3f(way.z))) * per[lie];
   var low = (*held).low + along; var top = (*held).top - along;
   if ((*held).lie != lie + 1 || any(min(low, top) < vec3f(0.0))) {
-    let bed = cragJoint(p, tile, way.x, shift, 0.0, salt); let head = cragJoint(p, tile, way.y, shift, cragOne(bed.n + 5000, salt), salt + 1u);
-    let side = cragJoint(p, tile, way.z, shift, cragOne(bed.n * 1031 + head.n + 9000, salt), salt + 2u);
+    // (a bed that nothing has parted one way or the other lies there as ribs or as slabs, and one that nothing has parted at all as a ledge)
+    let bed = cragJoint(p, tile, way.x, shift, 0.0, salt); var head = CragJoint(0, 1e4, 1e4, 0.0); var side = head;
+    if (cragOne(bed.n + 3000, salt) > CRAG_WHOLE.x) { head = cragJoint(p, tile, way.y, shift, cragOne(bed.n + 5000, salt), salt + 1u); }
+    if (cragOne(bed.n * 1031 + head.n + 4000, salt) > CRAG_WHOLE.y) { side = cragJoint(p, tile, way.z, shift, cragOne(bed.n * 1031 + head.n + 9000, salt), salt + 2u); }
     let own = cragDice(vec3i(bed.n, head.n, side.n), salt + 3u); (*held).own = own; (*held).more = fract(own.wzyx * 61.0 + own.zxwy * 23.0); (*held).n = vec3i(bed.n, head.n, side.n);
     (*held).lie = lie + 1; low = vec3f(bed.low, head.low, side.low); top = vec3f(bed.top, head.top, side.top);
   }
@@ -63,7 +67,8 @@ fn cragLump(p: vec3f, tile: vec3i, shift: u32, fine: u32, salt: u32) -> f32 {
 }
 // How far below the face of the hill the rock begins here, in metres. Most joints are shut and
 // most blocks stand level with the next: it is those that have gone that give a wall its look.
-fn cragSet(held: ptr<private, CragBlock>, size: f32, salt: u32, deep: f32, lean: f32, rim: f32, clean: f32) -> vec3f {
+fn cragSet(held: ptr<private, CragBlock>, size: f32, salt: u32, deep: f32, lean: f32, joint: f32, seen: f32, clean: f32, gape: f32) -> vec3f {
+  let rim = max(joint, 1.5 * seen); let faint = joint / rim;
   let own = (*held).own; let more = (*held).more; let low = (*held).low; let top = (*held).top; let e = min(low, top); let edge = min(e.x, min(e.y, e.z)); let at = (low - top) * (0.5 / size);
   let gone = smoothstep(0.40, 1.0, own.x); var down = deep * gone * gone + dot(at, more.xyz - 0.5) * lean;
   // a corner of it has come off, along a plane of its own
@@ -73,27 +78,28 @@ fn cragSet(held: ptr<private, CragBlock>, size: f32, salt: u32, deep: f32, lean:
     // (a joint is open or shut as a whole, on either side of it)
     let n = (*held).n + select(vec3i(0), vec3i(1), top < low); let bed = (*held).n.x;
     let which = select(select(vec3i(n.z, bed, 3), vec3i(n.y, bed, 2), e.y < e.z), vec3i(n.x, 0, 1), e.x < min(e.y, e.z));
-    let ajar = smoothstep(0.74, 0.97, cragOf(which, salt)); let groove = (1.0 - smoothstep(0.0, rim, edge)) * clean; open = ajar * groove; down += open * rim * 1.6 + (1.0 - ajar) * groove * groove * rim * 0.12;
+    let ajar = smoothstep(0.78, 0.98, cragOf(which, salt)) * gape; let groove = (1.0 - smoothstep(0.0, rim * (0.12 + 0.88 * gape), edge)) * clean; open = ajar * groove * faint; down += open * joint * 1.6 + (1.0 - ajar) * groove * groove * joint * 0.06 * faint;
   }
   return vec3f(down, open, saturate(off * 6.0));
 }
 struct CragRelief { down: f32, own: vec4f, more: vec4f, lesser: vec4f, open: f32, fresh: f32 }
-struct CragBend { broad: vec3f, near_: vec3f, stands: f32 }
+struct CragBend { broad: vec3f, near_: vec3f, stands: f32, gape: f32 }
 fn cragBend(p: vec3f, tile: vec3i, seen: f32, stands: f32) -> CragBend {
   // (nor does any edge run dead straight)
   var chipped = vec3f(0.0); if (seen < 0.03) { chipped = (1.0 - smoothstep(0.012, 0.03, seen)) * (0.0085 * cragSwell(p, tile, CRAG_TURNED, 1u, 737u, 0.0) + 0.0036 * cragSwell(p, tile, CRAG_TURNED, 3u, 738u, 0.0)); }
-  let broad = (vec3f(cragLump(p, tile, 3u, 0u, 734u), cragLump(p, tile, 3u, 0u, 735u), cragLump(p, tile, 3u, 0u, 736u)) - 0.5) * 0.85;
-  return CragBend(broad, (vec3f(cragLump(p, tile, 0u, 0u, 731u), cragLump(p, tile, 0u, 0u, 732u), cragLump(p, tile, 0u, 0u, 733u)) - 0.5) * 0.10 + chipped, stands);
+  let broad = (vec3f(cragFacet(p, tile, vec3u(3u), 734u).high, cragFacet(p, tile, vec3u(3u), 735u).high, cragFacet(p, tile, vec3u(3u), 736u).high) - 0.5) * 1.9;
+  let m1 = cragFacet(p, tile, vec3u(1u), 781u).high - 0.5; let m2 = cragFacet(p, tile, vec3u(1u), 782u).high - 0.5; let mid = vec3f(m1, m2, 0.7 * (m2 - m1));
+  return CragBend(broad + 0.72 * mid, (vec3f(cragLump(p, tile, 0u, 0u, 731u), cragLump(p, tile, 0u, 0u, 732u), cragLump(p, tile, 0u, 0u, 733u)) - 0.5) * 0.10 + chipped, stands, smoothstep(-0.10, 0.24, m1 + broad.x * 0.2));
 }
 // (all: with the smallest of them. What comes back is the depth, how open the joint is here and how fresh the break)
 fn cragDown(p0: vec3f, tile: vec3i, bend: CragBend, seen: f32, all: f32) -> vec3f {
   let p = p0 + bend.broad; cragBlock(&gCragGreat, p, tile, 0, 4u, 691u); gCragParts = 0;
-  let a = cragSet(&gCragGreat, CRAG_TILE * 4.824182, 691u, 1.1 * bend.stands, 3.0 * bend.stands, max(0.22, 1.5 * seen), bend.stands); var o = vec3f(0.02 + (1.0 - smoothstep(1.0, 3.2, seen)) * max(0.0, 0.75 * bend.stands + a.x), a.y, 0.0);
+  let a = cragSet(&gCragGreat, CRAG_TILE * 4.824182, 691u, 1.1 * bend.stands, 3.0 * bend.stands, 0.22, seen, bend.stands, bend.gape); var o = vec3f(0.02 + (1.0 - smoothstep(1.0, 3.2, seen)) * max(0.0, 0.75 * bend.stands + a.x), a.y, 0.0);
   let lie = i32(gCragGreat.own.w * 3.999); let whole = smoothstep(0.62, 0.30, gCragGreat.own.z); let k1 = (1.0 - smoothstep(0.10, 0.55, seen)) * mix(0.22, 1.0, whole); if (k1 <= 0.0) { return o; }
-  let clean = 0.3 + 0.7 * bend.stands; cragBlock(&gCragBlock, p + bend.near_, tile, lie, 2u, 701u); gCragParts = 1; let b = cragSet(&gCragBlock, CRAG_TILE * 1.206045, 701u, 0.42 * bend.stands, 0.62 * bend.stands, max(0.05, 1.5 * seen), clean);
+  let clean = 0.3 + 0.7 * bend.stands; cragBlock(&gCragBlock, p + bend.near_, tile, lie, 2u, 701u); gCragParts = 1; let b = cragSet(&gCragBlock, CRAG_TILE * 1.206045, 701u, 0.42 * bend.stands, 0.62 * bend.stands, 0.05, seen, clean, bend.gape);
   o = vec3f(o.x + k1 * max(0.0, 0.14 * bend.stands + b.x), max(o.y, k1 * b.y), k1 * b.z);
   let k2 = all * (1.0 - smoothstep(0.07, 0.24, seen)) * smoothstep(0.30, 0.75, gCragBlock.more.w) * mix(0.35, 1.0, whole); if (k2 <= 0.0) { return o; }
-  cragBlock(&gCragLesser, p + bend.near_ * 1.6, tile, lie, 0u, 711u); gCragParts = 2; let c = cragSet(&gCragLesser, CRAG_TILE * 0.301511, 711u, 0.13 * bend.stands, 0.20 * bend.stands, max(0.016, 1.5 * seen), clean);
+  cragBlock(&gCragLesser, p + bend.near_ * 1.6, tile, lie, 0u, 711u); gCragParts = 2; let c = cragSet(&gCragLesser, CRAG_TILE * 0.301511, 711u, 0.13 * bend.stands, 0.20 * bend.stands, 0.016, seen, clean, 1.0);
   return vec3f(o.x + k2 * max(0.0, 0.03 * bend.stands + c.x), max(o.y, k2 * c.y), o.z);
 }
 // What is too small to stand in the way: it breaks in shells, hollow, with an edge where two of them meet; and
@@ -124,6 +130,43 @@ fn cragRough(p: vec3f, tile: vec3i, seen: f32, worn: f32) -> vec3f {
   let d = 1.0 - smoothstep(0.007, 0.02, seen); if (d > 0.0) { g += d * 0.30 * much * cragSwell(p, tile, CRAG_TURNED, 3u, 753u, 0.5); }
   let e = 1.0 - smoothstep(0.0030, 0.009, seen); if (e > 0.0) { g += e * (0.14 * cragSwell(p, tile, CRAG_BEDDED, 2u, 755u, 0.6) + 0.22 * much * cragSwell(p, tile, CRAG_TURNED, 5u, 757u, 0.3)); }
   let h = 1.0 - smoothstep(0.0020, 0.006, seen); if (h > 0.0) { g += h * 0.0034 * cragGrain(p, tile, 8u, 754u); } return g;
+}
+// Folds 2^shift tiles long, twice that or more down the hill; sharp ones come to a crease. The way they go down, metres in one, and how low.
+fn cragFold(p: vec3f, tile: vec3i, shift: u32, tall: u32, salt: u32, sharp: f32) -> vec4f {
+  let up = shift + tall; let size = vec3f(vec2f(f32(1u << shift)), f32(1u << up)); let w = floor(p); let whole = tile + vec3i(w); let s = vec3u(shift, shift, up);
+  let round_ = vec3i(1024) >> s; let c = whole >> s; let f0 = (vec3f(whole & ((vec3i(1) << s) - 1)) + p - w) / size; let e = cragCorners(c & (round_ - 1), (c + 1) & (round_ - 1), salt);
+  let f = f0 * f0 * f0 * (f0 * (f0 * 6.0 - 15.0) + 10.0); let slope = 30.0 * f0 * f0 * (f0 * (f0 - 2.0) + 1.0);
+  let a = mix(e[0], e[1], f.x); let b = mix(a.xz, a.yw, f.y); let gx = e[1] - e[0]; let hx = mix(gx.xz, gx.yw, f.y); let gy = mix(a.y - a.x, a.w - a.z, f.z); let h = mix(b.x, b.y, f.z) - 0.5;
+  let crease = 1.0 - smoothstep(0.0, 0.16, abs(h)); return vec4f(vec3f(mix(hx.x, hx.y, f.z), gy, b.y - b.x) * slope / (size * CRAG_TILE) * mix(1.0, clamp(h * 14.0, -1.0, 1.0), sharp), mix(0.5 - h, crease, sharp));
+}
+// Rock breaks in faces: a field that is flat between its corners, six wedges to a cell, so that all of it lies in
+// planes that meet at edges. The way it goes down, by the cell, and how high it is; and how far off the middle of this face is.
+struct CragFacet { way: vec3f, high: f32, mid: vec3f }
+fn cragFacet(p: vec3f, whole_: vec3i, s: vec3u, salt: u32) -> CragFacet {
+  let w = floor(p); let whole = whole_ + vec3i(w); let c = whole >> s; let f = (vec3f(whole & ((vec3i(1) << s) - 1)) + p - w) / vec3f(vec3i(1) << s); let round_ = (vec3i(1024) >> s) - 1;
+  let o = vec3i(vec3u(select(0u, 1u, f.x >= f.y) * select(0u, 1u, f.x >= f.z), select(0u, 1u, f.y > f.x) * select(0u, 1u, f.y >= f.z), select(0u, 1u, f.z > f.x) * select(0u, 1u, f.z > f.y)));
+  let l = vec3i(vec3u(select(0u, 1u, f.x < f.y) * select(0u, 1u, f.x < f.z), select(0u, 1u, f.y <= f.x) * select(0u, 1u, f.y < f.z), select(0u, 1u, f.z <= f.x) * select(0u, 1u, f.z <= f.y)));
+  let a = cragOf(c & round_, salt); let b = cragOf((c + o) & round_, salt); let d = cragOf((c + 1 - l) & round_, salt); let e = cragOf((c + 1) & round_, salt);
+  let g = vec3f(o) * (b - a) + vec3f(1 - o - l) * (d - b) + vec3f(l) * (e - d); return CragFacet(g, a + dot(g, f), (0.25 * vec3f(o + 2 - l) - f) * vec3f(vec3i(1) << s));
+}
+// What water and frost have made of the whole of it: ribs with gullies between them down the hill, and lesser faces askew to those. How low it is there, too.
+fn cragAskew(p: vec3f) -> vec3f { return vec3f(dot(p, vec3f(CRAG_TURNED.x)), dot(p, vec3f(CRAG_TURNED.y)), dot(p, vec3f(CRAG_TURNED.z))); }
+fn cragBack(v: vec3f) -> vec3f { return (v.x * vec3f(CRAG_TURNED.x) + v.y * vec3f(CRAG_TURNED.y) + v.z * vec3f(CRAG_TURNED.z)) / 9.0; }
+fn cragHewn(p: vec3f, tile: vec3i, seen: f32) -> vec4f {
+  // (at arm's length an edge is worn, and what lies between two of them is not flat: the same ribs, but rounded)
+  let far = smoothstep(0.018, 0.065, seen); var o = vec4f(0.0);
+  if (far < 1.0) { let s = cragFold(p, tile, 2u, 2u, 791u, 1.0); o = (1.0 - far) * vec4f(4.6 * s.xyz, s.w); }
+  if (far > 0.0) {
+    // (A wall is broken small in some places and stands whole in others: that goes by how high the middling face is.)
+    // Every one of the least faces lies one way: what the greater ones make of it is asked for at its middle, and so
+    // they end where it does. (Edges that ran through one another would look like panes of glass.)
+    let less = 1.0 - smoothstep(0.10, 0.30, seen); var q = p; var k = vec3f(0.0); let t = vec3i(dot(tile, CRAG_TURNED.x), dot(tile, CRAG_TURNED.y), dot(tile, CRAG_TURNED.z));
+    if (less > 0.0) { let c = cragFacet(cragAskew(q), t, vec3u(0u), 794u); k = c.way; q += less * cragBack(c.mid); }
+    let m = cragFacet(cragAskew(q), t, vec3u(2u), 792u); k = k * less * mix(0.04, 0.34, smoothstep(0.42, 0.72, m.high)) + m.way * 0.54; q += (1.0 - less) * cragBack(m.mid);
+    let r = cragFacet(q, tile, vec3u(2u, 2u, 4u), 791u); let g = r.way * vec3f(1.0, 1.0, 0.25) * select(1.0, -1.0, r.high < 0.5) * 0.78;
+    o += far * vec4f(g + 3.0 * cragBack(k), 1.0 - 2.0 * abs(r.high - 0.5));
+  }
+  return o;
 }
 // a crust: some cells have one, round and ragged, thicker at its rim
 fn cragCrust(p: vec3f, tile: vec3i, fine: u32, salt: u32, share: f32, seen: f32) -> vec2f {
@@ -172,10 +215,11 @@ fn cragMet(spot: CragSpot) -> CragFace {
     if (i < 4) { rise[i] = down; } else if (i < 8) { shut += saturate((deep - down) / 0.7); } else if (i < 10) { shut += 1.2 * saturate((deep - down) / 0.12); }
     else { sun = min(sun, 1.0 - near * smoothstep(0.012 + 0.5 * seen, 0.05 + 0.10 * f + 1.5 * seen, deep - sunk - down)); if (sun < 0.01) { break; } }
   }
-  let small = cragRough(solid, tile, seen, worn); let da = (rise.x - rise.y) / (2.0 * step_); let db = (rise.z - rise.w) / (2.0 * step_);
+  let hewn = cragHewn(solid + bend.broad * 0.6, tile, seen); let worked = -out.stands * hewn.xyz;
+  let small = cragRough(solid, tile, seen, worn) + worked; let da = (rise.x - rise.y) / (2.0 * step_); let db = (rise.z - rise.w) / (2.0 * step_);
   out.tilt = clamp(da + dot(small, a), -2.2, 2.2) * a + clamp(db + dot(small, b), -2.2, 2.2) * b;
   // (the side of a block has the next one before it, and half the sky at most)
-  out.sky = exp(-0.62 * shut) * (1.0 - 0.75 * hit.open) * (1.0 - 0.5 * smoothstep(0.5, 1.9, length(out.tilt))); out.sun = sun; if (lit) { out.sun *= 1.0 - 0.8 * hit.open; }
+  out.sky = exp(-0.62 * shut) * (1.0 - 0.30 * hewn.w * hewn.w * out.stands) * (1.0 - 0.75 * hit.open) * (1.0 - 0.5 * smoothstep(0.5, 1.9, length(out.tilt))); out.sun = sun; if (lit) { out.sun *= 1.0 - 0.8 * hit.open; }
   return out;
 }
 // What it is, and what has settled on it. tone is the colour of the country's rock.
@@ -190,7 +234,7 @@ fn cragPaint(face: CragFace, tone_: vec3f, tile: vec3i, seen: f32, alive: f32) -
   let closeBy = 1.0 - smoothstep(0.07, 0.24, seen); var rough = 0.90; let grey = dot(tone_, vec3f(0.30, 0.60, 0.10));
   let broad = cragLump(p, tile, 2u, 0u, 741u); let mid = cragLump(p, tile, 0u, 1u, 742u); let hand = cragLump(p, tile, 0u, 4u, 743u); let bits = mix(0.5, cragLump(p, tile, 0u, 5u, 748u), closeBy);
   // no two blocks quite of one colour, and where one came away of late it is pale
-  let apart = 0.35 + 0.65 * face.stands; var tone = tone_ * (1.0 + 0.24 * apart * (hit.own.w - 0.5)) * mix(1.0, 0.91 + 0.18 * hit.lesser.w, closeBy) * mix(vec3f(1.0), mix(vec3f(1.05, 1.0, 0.93), vec3f(0.95, 1.0, 1.05), hit.more.x), apart);
+  let apart = 0.35 + 0.65 * face.stands; var tone = tone_ * (1.0 + 0.10 * apart * (hit.own.w - 0.5)) * mix(1.0, 0.91 + 0.18 * hit.lesser.w, closeBy) * mix(vec3f(1.0), mix(vec3f(1.05, 1.0, 0.93), vec3f(0.95, 1.0, 1.05), mix(hit.more.x, 1.6 * mid - 0.3, 0.75)), apart);
   tone *= 0.78 + 0.44 * (0.40 * broad + 0.35 * mid + 0.25 * mix(0.5, hand, closeBy)); let fresh = hit.fresh * smoothstep(0.35, 0.9, hit.own.y); tone = mix(tone, tone_ * vec3f(1.34, 1.25, 1.14), 0.55 * fresh);
   // iron bleeds out of the joints
   let rust = smoothstep(0.52, 0.78, 0.6 * mid + 0.4 * cragLump(p, tile, 1u, 0u, 749u)) * (0.35 + 0.65 * hit.open) * (1.0 - 0.6 * fresh); tone = mix(tone, grey * vec3f(1.55, 0.98, 0.52), 0.42 * rust);
