@@ -9,22 +9,36 @@ import { meshParts } from './mesh-parts.js';
 // temporary inflation buffers and release the workers after the burst.
 const waiting = [];
 let busy = 0;
-function pump() {
-  if (!waiting.length || busy >= 2) return;
+function pump(worker) {
+  if (!waiting.length || busy >= 2) {
+    worker?.terminate();
+    return;
+  }
   const { bytes, resolve, reject } = waiting.shift();
   busy++;
-  let worker;
+  let settled = false;
   const timer = setTimeout(() => finish(null, 'station mesh timed out'), 30000);
   function finish(data, error) {
+    if (settled) return;
+    settled = true;
     clearTimeout(timer);
-    worker?.terminate();
     busy--;
-    if (error) reject(new Error(error));
-    else resolve(data);
-    pump();
+    if (error) {
+      worker?.terminate();
+      reject(new Error(error));
+      pump();
+    } else {
+      resolve(data);
+      // Reuse the decoder only while the same burst has work queued.
+      pump(worker);
+    }
   }
   try {
-    worker = new Worker(new URL('./mesh-worker.js', import.meta.url), { type: 'module' });
+    if (!worker) {
+      const url = new URL('./mesh-worker.js', import.meta.url);
+      url.search = new URL(import.meta.url).search;
+      worker = new Worker(url, { type: 'module' });
+    }
     worker.onmessage = ({ data }) => finish(data, data.error);
     worker.onerror = event => { event.preventDefault(); finish(null, event.message || 'station mesh worker'); };
     worker.onmessageerror = () => finish(null, 'station mesh transfer');
