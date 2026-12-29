@@ -1,6 +1,7 @@
 // Flight contact uses the same exterior triangles as the visible port.
-// Groups of neighbouring panels share a box. Only build the narrow-phase
-// index when a craft first comes close to a given assembly.
+// Groups of neighbouring panels share a box. The boxes of a port are made a
+// little at a time while a craft is still some way off (readyContacts); a part
+// that is met before its turn makes its own on the spot.
 import * as THREE from 'three';
 import { contactGeometry } from '../geometry-pages.js';
 import { stoppingDistance } from '../flight-drive.js';
@@ -25,20 +26,33 @@ const inverse = new THREE.Quaternion();
 const spin = new THREE.Quaternion();
 const up = new THREE.Vector3(0,1,0);
 
-function panelBoxes(geometry) {
+function panelBoxes(geometry, until = Infinity) {
   let boxes = chunks.get(geometry);
-  if (boxes) return boxes;
-  boxes = [];
+  if (!boxes) chunks.set(geometry,boxes=[]);
   const indices = geometry.index.array;
   const pos = geometry.attributes.position;
-  for (let i=0;i<indices.length;i+=stride) {
+  for (let i=boxes.length*stride;i<indices.length;i+=stride) {
+    if (until<Infinity && !(boxes.length&15) && performance.now()>until) return null;
     const box = new THREE.Box3();
     const end = Math.min(indices.length,i+stride);
     for (let j=i;j<end;j++) box.expandByPoint(vertex.fromBufferAttribute(pos,indices[j]));
     boxes.push(box);
   }
-  chunks.set(geometry,boxes);
   return boxes;
+}
+
+/** Make the boxes of a port's parts, for `ms` at a time. True when all of them are there. */
+export function readyContacts(port, ms) {
+  if (!port.structure || !port.services || !port.districts || !port.fittings) return false;
+  const until = performance.now()+ms;
+  const ready = (g) => {
+    if (!g?.index) return true;
+    if (!g.boundingBox) g.computeBoundingBox();
+    return !!panelBoxes(g,until);
+  };
+  return [port.structure,port.services].every(layer => layer.root.children.every(obj => !obj.isMesh || ready(contactGeometry(obj))))
+    && port.districts.contactGeometry.every(ready)
+    && port.fittings.kinds.every(kind => ready(kind.shape));
 }
 
 // Advance by the distance to the triangle's supporting plane at its nearest

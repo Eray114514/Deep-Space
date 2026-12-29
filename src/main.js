@@ -7819,6 +7819,17 @@ function stageApproachResources(ports, world, planet, alt) {
 
 // The opening ends in the hall, at a cut. What the first picture of it needs goes over to
 // the card on the way there, a little in every frame.
+// Going out: the outside of the port is on the card before the doors show it.
+function stageOutside(world, port) {
+  const budget = Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
+  if (budget < 4) return;
+  for (const root of [port.structure?.root, port.services?.root]) {
+    if (!root || stagedMeshes.has(root)) continue;
+    if (prepareExterior(root)) stageStaticMesh(world, root, budget);
+    return;
+  }
+}
+
 function stageHall(world, port) {
   const budget = Math.min(2 * 1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
   if (budget < 4) return;
@@ -9414,6 +9425,7 @@ function updateFrame(rafTs) {
     } else if (released) {
       const {throttle,boost,exitStick}=departure;
       departure=null;
+      boostVisual=Math.max(boostVisual,takeoffEngineBoost);   // the drives burn on as they were
       takeoffEngineBoost=scriptedFlightSpd=0;
       setState('space');
       spaceCtl.resumeLaunch(throttle,boost,exitStick);
@@ -9557,6 +9569,8 @@ function updateFrame(rafTs) {
     if (fpLens && (shipView.isFirstPersonZoomed() || (state !== 'space' && Math.abs(targetFov - camera.fov) > .35))) {
       fovResponse = Math.max(fovResponse, 16);
     }
+    // just out of a hangar, under power already: the lens has a second or two to open
+    if (state === 'space' && ship.formationTime > 1 && ship.flightFormationBlend < 1) fovResponse = Math.min(fovResponse, 1.7);
     camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * fovResponse));
     camera.updateProjectionMatrix();
   }
@@ -10856,6 +10870,7 @@ function updateFrame(rafTs) {
           if (exteriorGraceFrames > 0) exteriorGraceFrames--;
           else stageApproachResources(livePorts, nodePipeline.world, nearest, nearestAlt);
         } else if (loadingCleared && arrival && nodePipeline.world?.stageStaticGeometry) stageHall(nodePipeline.world, arrival.port);
+        else if (loadingCleared && departure && !paused && nodePipeline.world?.stageStaticGeometry) stageOutside(nodePipeline.world, departure.port);
         nodePipeline.framePacer?.submittedFrame?.();
       }
     }

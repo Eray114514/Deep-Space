@@ -8,7 +8,7 @@ import { geometryAsset } from '../geometry-pages.js';
 import { lazyModule, releaseTable } from '../binary-asset.js';
 import { D04, OrbitalPort } from './port.js';
 import { PortSun, ShellSun } from './sun.js';
-import { guardExterior } from './contact.js';
+import { guardExterior, readyContacts } from './contact.js';
 import { stationFinish, trimFinish } from './finish.js';
 import { loadEnvelope } from './envelope.js';
 import { Districts } from './districts.js';
@@ -212,6 +212,7 @@ export class ZhenhaiYard extends OrbitalPort {
     if (!this.services && apparent < 620000) this.prepareExterior();
     if (this.exterior && !this.ready && range < 35000) this.prepare();
     if (!this.structure) return;
+    if (!this.contactsReady && range < 200000) this.contactsReady = readyContacts(this, 1.5);
     const u = this.material.uniforms;
     let sealed = false;
     u.shadowWeight.value = 0;

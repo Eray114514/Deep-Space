@@ -160,6 +160,7 @@ export class Ship {
     this.group = g;
     this.foregroundOnly = true;
     this.flightFormationBlend = 1;
+    this.formationTime = 0.48;      // seconds it takes to come in; longer out of a hangar
     scene.add(g);
 
     this.smQuat = new THREE.Quaternion();
@@ -1149,7 +1150,8 @@ export class Ship {
     // Ease the flight-only offsets in after takeoff releases the authored hull.
     const formation = THREE.MathUtils.smootherstep(this.flightFormationBlend ?? 1, 0, 1);
     if (state === 'space' && this.flightFormationBlend < 1) {
-      this.flightFormationBlend = Math.min(1, this.flightFormationBlend + dt / 0.48);
+      this.flightFormationBlend = Math.min(1, this.flightFormationBlend + dt / this.formationTime);
+      if (this.flightFormationBlend >= 1) this.formationTime = 0.48;
     }
     _sv.copy(_sf).multiplyScalar(CHASE_MOUNT_Z + (this.thrustPose * 4.2 - this.brakePose * 2.1) * formation)
       .addScaledVector(_su, -CHASE_MOUNT_Y + (-this.thrustPose * 0.14 + Math.sin(rumbleT * 43.0) * rumbleAmp) * formation);

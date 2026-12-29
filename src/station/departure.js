@@ -649,6 +649,10 @@ export class Departure {
     ship.group.quaternion.copy(ship.parkedQuat);
     ship.landingPose=null;
     ship.parkedPosUniv=null;
+    // She is under power as she is let go: what flight adds to her place in the picture
+    // comes in from nothing, slowly, or she would leap forward in that one frame.
+    ship.flightFormationBlend=0;
+    ship.formationTime=1.8;
     ship.gearOffsets[0]=ship.gearOffsets[1]=ship.gearOffsets[2]=0;
     view.stationRampLimit=null;
     ship.parkAmt=0;

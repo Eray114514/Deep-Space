@@ -8,7 +8,7 @@ import { geometryPages } from '../geometry-pages.js';
 import { loadImage, releaseTable } from '../binary-asset.js';
 import { A01, B01, OrbitalPort } from './port.js';
 import { PortSun, ShellSun } from './sun.js';
-import { guardExterior } from './contact.js';
+import { guardExterior, readyContacts } from './contact.js';
 import { Districts } from './districts.js';
 import { Fittings } from './fittings.js';
 import { FarLamps } from './far-lamps.js';
@@ -261,6 +261,7 @@ export class HomePort extends OrbitalPort {
     // interior can enter view. The title sequence calls prepare() directly.
     if (this.exterior && !this.ready && range<160000) this.prepare();
     if (!this.structure) return;
+    if (!this.contactsReady && range<200000) this.contactsReady=readyContacts(this,1.5);
     this.structure.root.visible = true;
     this.material.uniforms.shadowWeight.value=0;
     if (this.services) {

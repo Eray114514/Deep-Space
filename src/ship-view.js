@@ -1447,7 +1447,8 @@ export class ShipView {
       this.chaseLagYaw = damp(this.chaseLagYaw, targetYaw, C.rotLagResponse, dt);
       this.chaseLagPitch = damp(this.chaseLagPitch, targetPitch, C.rotLagResponse, dt);
       this.chaseLagRoll = damp(this.chaseLagRoll, targetRoll, C.rotLagResponse, dt);
-      this.chaseSurgeZ = damp(this.chaseSurgeZ, targetSurgeZ, C.offsetResponse, dt);
+      const released = this.ship.formationTime > 1 && this.ship.flightFormationBlend < 1;   // just out of a hangar
+      this.chaseSurgeZ = damp(this.chaseSurgeZ, targetSurgeZ, released ? 1.3 : C.offsetResponse, dt);
       this.chaseStrafeX = damp(this.chaseStrafeX, targetStrafeX, C.offsetResponse, dt);
 
       if (Math.abs(this.chaseLagYaw) < 1e-5) this.chaseLagYaw = 0;
