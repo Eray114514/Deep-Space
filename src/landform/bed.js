@@ -3,7 +3,7 @@
 // cell, is kept as one short list, which neighbouring samples share.
 import { cellIndex, hash3, position } from './lattice.js';
 
-const QUARTER = Math.PI / 2, SLOTS = 64, _c = {}, _p = {};
+const QUARTER = Math.PI / 2, SLOTS = 64, _c = {}, _p = {}, _n = {};    // (a thing being made may ask what lies near it, so each kind of search has a place of its own)
 export const REACH = 0.70;                        // cells a thing may reach and still be found in the ring round its own
 
 export class Bed {
@@ -60,7 +60,7 @@ export class Nearby {
     const N = this.n, I = Math.min(N - 1, Math.max(0, Math.floor(at.s * N))), J = Math.min(N - 1, Math.max(0, Math.floor(at.t * N)));
     const key = (at.f * N + J) * N + I, slot = (I + J * 17 + at.f * 131) & (SLOTS - 1), from = slot * this.total;
     if (this.keys[slot] !== key) {
-      const c = position(at.f, (I + 0.5) / N, (J + 0.5) / N, _c); let m = 0; this.keys[slot] = key;
+      const c = position(at.f, (I + 0.5) / N, (J + 0.5) / N, _n); let m = 0; this.keys[slot] = key;
       for (let i = 0; i < this.total; i++) if (this.touches(i, c, 0.84 * QUARTER / N)) this.list[from + m++] = i;
       this.counts[slot] = m;
     }

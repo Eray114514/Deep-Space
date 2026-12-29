@@ -7,6 +7,8 @@ import { Bed, Nearby, REACH, turned } from './bed.js';
 import { createCraters } from './craters.js';
 import { grain } from './grain.js';
 import { Pile } from './pile.js';
+import { Ranges, UNDER } from './ranges.js';
+import { Spurs } from './spurs.js';
 import { admit, around, clamp, mix, smooth, unit, upper } from './shape.js';
 import { ACROSS, AGE, ALONG, BEND, EDGE, HALF, KEY, LONG, OWN, PX, PY, PZ, Q, RANK, SEE, SHARE, U, V, meets, passes } from './strip.js';
 import { TerrainSimplex } from '../terrain-noise.js';
@@ -17,7 +19,7 @@ const CUTS = OWN, HIGH = OWN + 1, STAIN = OWN + 2, REACHED = OWN + 3, CELL = OWN
 const TOP = 9, FALL = 10, MARK = 11, HORN = 12;    // and what a summit's record holds after its frame
 const DEEP = 300, SPUR = 0.33, DRAWN = 0.72;      // how far rock is followed below the ice, metres; how much gentler spurs are than gullies; how drawn out summits are
 const BRIGHT = 1.35;                              // of ice thrown out by a young crater, against what lies round it
-const _g = {};
+const _g = {}, _at = {};
 const R0 = (R, metres) => R / metres;
 const PILE = 64;                                  // the most strips at one point
 const touches = (a, w, c, far) => passes(a, w, c.x, c.y, c.z, far);
@@ -69,7 +71,7 @@ export class Ice {
     this.tall = clamp(60 / gravity, 120, 420) * o.relief; this.swellHeight = 900 * Math.sqrt(R / 1e6) * o.swell;
     this.joints = new Float64Array(108); this.salt = salt;
     this.lead = place3(rng); this.hollow = o.basin > 0 ? facing(rng) : place3(rng); this.vent = place3(rng, 0.62); this.lobes = [rng() * 6.2832, rng() * 6.2832, rng() * 6.2832];
-    this.chains = new Float64Array(o.chains * STRIDE); for (let w = 0; w < this.chains.length; w += STRIDE) this.chain(this.chains, w, place3(rng, 0.8), rng);
+    for (let i = 0; i < o.chains * 7; i++) rng();   // (the valleys below stay where they were)
     this.rifts = new Float64Array(o.rifts * STRIDE); for (let w = 0; w < this.rifts.length; w += STRIDE) this.rift(this.rifts, w, place3(rng, 0.7), rng);
     this.torn = new Float64Array(o.stripes * STRIDE); for (let w = 0, i = 0; w < this.torn.length; w += STRIDE, i++) this.stripe(this.torn, w, i, rng);
     this.wasX = this.wasY = this.wasZ = NaN; this.shore = 9; this.lift = 0; this.veil = 1; this.pale = 0; this.debris = 0; this.hue = 0;
@@ -104,7 +106,12 @@ export class Ice {
     const far = Math.round(Math.PI / 2 * R / 64000);
     if (o.peaks > 0 && o.tongues > 0) this.tongues = new Bed({ n: far, per: 4, stride: STRIDE, most: 14, split: 3, salt: salt + 9, touches,
       make: (a, w, p, h, h2, h3) => this.tongue(a, w, p, h, h2, h3, Math.PI / 2 / far) });
-    if (o.peaks > 0) this.horns = new Bed({ n: wide, per: 7, stride: HORN, most: 34, salt: salt + 5,
+    if (o.chains > 0) { // no two such worlds have the same number of them, nor the same share of small ones
+      const own = makeRng(seed + ':ranges:0'), wide = Math.min(1.15, Math.sqrt(620000 / R)), chains = Math.round(o.chains * (0.5 + 0.8 * own()));
+      this.ranges = new Ranges({ seed, R, chains, small: Math.round((14 + 34 * own() ** 1.5) / wide), high: o.peaks * (1.0 + 0.35 * own()), most: 0.45 + 0.5 * own(), wide, bent: 0.5 + 1.3 * own() });
+      this.spurs = new Spurs({ R, salt: salt + 31337, first: clamp(0.021 * R, 9000, 21000), sizes: 7 });
+    }
+    if (o.peaks > 0 && !this.ranges) this.horns = new Bed({ n: wide, per: 7, stride: HORN, most: 34, salt: salt + 5,
       make: (a, w, p, h, h2, h3) => this.summit(a, w, p, h, h2, h3, Math.PI / 2 / wide) });
     this.level = -1e9; if (o.plains > 0) this.level = this.quantile((x, y, z) => this.swellAt(x, y, z), o.plains);
     this.tint = new Float64Array(PILE); this.glass = new Float64Array(PILE);
@@ -137,11 +144,6 @@ export class Ice {
     return Math.acos(Math.min(1, d)) / (this.options.basin * wide) + 0.10 * this.nB.noise(x * 6, y * 6 + 2, z * 6) + 0.05 * this.nA.noise(x * 17, y * 17, z * 17 + 4);
   }
 
-  // A chain of mountains on its way over the globe.
-  chain(a, w, p, rng) {
-    turned(a, w + ALONG, p, rng()); a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = 0.35 + 0.5 * rng(); a[w + HALF] = 0.045 + 0.055 * rng(); a[w + BEND] = (rng() - 0.5) * 1.1; a[w + KEY] = Math.floor(rng() * 1e9); a[w + EDGE] = a[w + HALF] * 2.6;
-  }
-
   // 1 in the middle of a range, 0 out on the open ice.
   liftAt(x, y, z) {
     const o = this.options, { nA, nB } = this;
@@ -149,15 +151,7 @@ export class Ice {
       const d = this.shoreAt(x, y, z); if (d > 1.7 || d < 0.9) return 0;
       const side = this.lead, on = smooth(-0.1, 0.35, nB.noise(x * 2.1 + side.x, y * 2.1, z * 2.1)); return on * smooth(0.96, 1.05, d) * (1 - smooth(1.2, 1.6, d + 0.25 * nA.noise(x * 9, y * 9 + 3, z * 9)));
     }
-    if (!this.chains.length) { const from = 0.45 - 1.2 * o.ranges; return smooth(from, from + 0.7, nB.noise(x * 2.2, y * 2.2, z * 2.2 + 5) + 0.45 * nA.noise(x * 8, y * 8 + 3, z * 8)); }
-    let best = 0; const a = this.chains, px = 0.075 * nA.noise(x * 4.1, y * 4.1 + 3, z * 4.1) + 0.03 * nB.noise(x * 11, y * 11, z * 11 + 2);
-    for (let w = 0; w < a.length; w += STRIDE) {
-      const u = x * a[w + ALONG] + y * a[w + ALONG + 1] + z * a[w + ALONG + 2], l = a[w + LONG]; if (u > l || u < -l || x * a[w] + y * a[w + 1] + z * a[w + 2] < 0) continue;
-      const v = Math.abs(x * a[w + ACROSS] + y * a[w + ACROSS + 1] + z * a[w + ACROSS + 2] - a[w + BEND] * u * u + px), half = a[w + HALF] * (1.35 - 0.9 * (u / l) ** 2); if (v > 1.6 * half) continue;
-      const k = (1 - smooth(0.35, 1.6, v / half)) * (1 - smooth(0.7, 1, Math.abs(u / l))); if (k > best) best = k;
-    }
-    // and lone peaks look out of the ice here and there
-    const few = nB.noise(x * 7, y * 7 + 1, z * 7) + 0.4 * nA.noise(x * 19, y * 19, z * 19); if (few > 0.62) best = Math.max(best, 0.5 * smooth(0.62, 0.95, few)); return best;
+    { const from = 0.45 - 1.2 * o.ranges; return smooth(from, from + 0.7, nB.noise(x * 2.2, y * 2.2, z * 2.2 + 5) + 0.45 * nA.noise(x * 8, y * 8 + 3, z * 8)); }
   }
 
   // A valley hundreds of kilometres long between walls that broke away in steps.
@@ -171,13 +165,13 @@ export class Ice {
     let deep = 0; this.cliff = 0; const a = this.rifts;
     for (let w = 0; w < a.length; w += STRIDE) {
       Q[PX] = x; Q[PY] = y; Q[PZ] = z; if (!meets(a, w)) continue; if (x * a[w] + y * a[w + 1] + z * a[w + 2] < 0) continue;
-      const half = a[w + HALF], u = Q[U], s = u / a[w + LONG], key = a[w + KEY], side = Q[V] < 0 ? 0 : 91, run = u / half, taper = Math.sqrt(Math.max(0, 1 - s * s)); if (taper < 0.05) continue;
-      let v = Q[V] + half * 0.55 * grain(run * 0.32, 0.5, key); const k1 = admit(2.4 / half, see), k2 = admit(9 / half, see), k3 = admit(34 / half, see);
+      const half = a[w + HALF], u = Q[U], s = u / a[w + LONG], key = a[w + KEY], run = u / half, taper = Math.sqrt(Math.max(0, 1 - s * s)); if (taper < 0.05) continue;
+      const v = Q[V] + half * 0.55 * grain(run * 0.32, 0.5, key), side = v < 0 ? 0 : 91, k1 = admit(2.4 / half, see), k2 = admit(9 / half, see), k3 = admit(34 / half, see);
       let q = Math.abs(v) / (half * (0.35 + 0.65 * taper)); if (q > 1.5) continue;
-      q += 0.16 * grain(run * 0.9, side + 1.5, key) + 0.10 * k1 * grain(run * 2.7, side + 2.5, key + 1);
+      const wall = smooth(0, 0.3, q); q += wall * (0.16 * grain(run * 0.9, side + 1.5, key) + 0.10 * k1 * grain(run * 2.7, side + 2.5, key + 1));
       // alcoves bite into the edge, and spurs run out between them
-      const rib = k2 > 0 ? k2 * (0.5 - 1.6 * Math.abs(grain(run * 6.1, side + q * 1.4, key + 2))) : 0; q += 0.045 * rib;
-      if (k3 > 0) q += k3 * 0.010 * (1 - 2 * Math.abs(grain(run * 25, side + q * 5, key + 3)));
+      const rib = k2 > 0 ? k2 * (0.5 - 1.6 * Math.abs(grain(run * 6.1, side + q * 1.4, key + 2))) : 0; q += wall * 0.045 * rib;
+      if (k3 > 0) q += wall * k3 * 0.010 * (1 - 2 * Math.abs(grain(run * 25, side + q * 5, key + 3)));
       const near = 1 - smooth(0.2, 0.3, Math.abs(1 - q)); if (near > 0) for (let k = 0, g = 90, m = 0.0034; k < 2; k++, g *= 3.3, m *= 0.32) { const on = admit(1.4 * g / half, see); if (!on) break; q += near * on * m * (1 - 2.2 * Math.abs(grain(run * g, side + q * 9, key + 4 + k))); }
       const t = (1 - q) / 0.42; if (t <= 0) continue; const D = a[w + HIGH] * Math.min(1, 1.5 * (taper - 0.05));
       // a scarp with a sharp brink, a bench, a second scarp and the long slope of what has fallen
@@ -225,23 +219,25 @@ export class Ice {
 
   // A glacier on its way down out of a range.
   tongue(a, w, p, h, h2, h3, cell) {
-    const o = this.options, lift = this.liftAt(p.x, p.y, p.z); if (lift < 0.12 || lift > 0.9 || unit(h, 18) > o.tongues) return 0;
-    const e = 0.004, f = (x, y, z) => { const q = 1 / Math.sqrt(x * x + y * y + z * z); return this.liftAt(x * q, y * q, z * q); }; let gx = lift - f(p.x + e, p.y, p.z), gy = lift - f(p.x, p.y + e, p.z), gz = lift - f(p.x, p.y, p.z + e);
+    const o = this.options, G = this.ranges; let gx, gy, gz, room = 9; if (unit(h, 18) > o.tongues) return 0;
+    if (G) { if (!G.find(p.x, p.y, p.z, locate(p.x, p.y, p.z, _at)) || G.rise < -120 || G.rise > 900) return 0; room = 0.86 * (G.top - G.rise) / (this.R * Math.hypot(G.gx, G.gy, G.gz) + 1e-9); gx = -G.gx; gy = -G.gy; gz = -G.gz; const k = 0.35 / Math.sqrt(gx * gx + gy * gy + gz * gz + 1e-9); gx *= k; gy *= k; gz *= k; } else {
+    const lift = this.liftAt(p.x, p.y, p.z); if (lift < 0.12 || lift > 0.9) return 0;
+    const e = 0.004, f = (x, y, z) => { const q = 1 / Math.sqrt(x * x + y * y + z * z); return this.liftAt(x * q, y * q, z * q); }; gx = lift - f(p.x + e, p.y, p.z); gy = lift - f(p.x, p.y + e, p.z); gz = lift - f(p.x, p.y, p.z + e); }
     gx += 0.05 * (unit(h2, 0) - 0.5); gy += 0.05 * (unit(h2, 10) - 0.5); gz += 0.05 * (unit(h2, 20) - 0.5); const d = gx * p.x + gy * p.y + gz * p.z; gx -= d * p.x; gy -= d * p.y; gz -= d * p.z; const q = 1 / Math.sqrt(gx * gx + gy * gy + gz * gz + 1e-12); gx *= q; gy *= q; gz *= q;
     const i = w + ALONG, m = hash3(h2, h3, 79), r = unit(m); a[i] = gx; a[i + 1] = gy; a[i + 2] = gz; a[i + 3] = p.y * gz - p.z * gy; a[i + 4] = p.z * gx - p.x * gz; a[i + 5] = p.x * gy - p.y * gx;
-    a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = cell * (0.30 + 0.24 * unit(m, 10)); a[w + HALF] = (800 + 2400 * r * r) / this.R; a[w + BEND] = (unit(m, 20) - 0.5) * 0.5 / a[w + LONG]; a[w + KEY] = m >>> 1; a[w + EDGE] = a[w + HALF] * 4.4; a[w + AGE] = unit(h3); return Math.min(REACH * cell, a[w + LONG] * 1.02 + a[w + HALF] * 2);
+    a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = Math.min(room, cell * (0.30 + 0.24 * unit(m, 10))); a[w + HALF] = Math.min((800 + 2400 * r * r) / this.R, 0.16 * a[w + LONG]); if (a[w + HALF] * this.R < 600) return 0; a[w + BEND] = (unit(m, 20) - 0.5) * 0.5 / a[w + LONG]; a[w + KEY] = m >>> 1; a[w + EDGE] = a[w + HALF] * 4.4; a[w + AGE] = unit(h3); return Math.min(REACH * cell, a[w + LONG] * 1.02 + a[w + HALF] * 2);
   }
 
-  // The trough it lies in, 0 to 1, in `trough`; how high its surface stands over
+  // The trough it lies in, 0 to 1, in `trough`, and the ice itself in `lies`; how high its surface stands over
   // the ice round about; and the stones it carries, in `debris`.
   tongueAt(see) {
-    const bed = this.tongues; let high = 0; this.trough = 0; this.debris = 0; this.river = 0; if (see < 0.8 / (3200 / this.R)) return 0;
+    const bed = this.tongues; let high = 0; this.trough = 0; this.lies = 0; this.debris = 0; this.river = 0; if (see < 0.8 / (3200 / this.R)) return 0;
     for (let n = bed.count, w = bed.from, a = bed.data; n > 0; n--, w += STRIDE) {
       if (!meets(a, w)) continue; const half = a[w + HALF], key = a[w + KEY], u = Q[U], s = u / a[w + LONG], run = u / half, shown = admit(1 / half, see); if (!shown) continue;
-      const v = Q[V] + half * (1.3 * grain(run * 0.11, 0.5, key) + 0.35 * grain(run * 0.37, 3.5, key)), lobe = smooth(0.45, 0.80, s), wide = (0.62 + 0.38 * smooth(-1, -0.2, s)) * (1 + 0.9 * lobe), out = Math.max(0, (s - 0.66) / 0.25), side = v / (half * wide), q = Math.sqrt(side * side + out * out) + 0.05 * grain(run * 1.1, v < 0 ? 1.5 : 8.5, key + 1); if (q > 1.7) continue;
+      const v = Q[V] + half * (1.3 * grain(run * 0.11, 0.5, key) + 0.35 * grain(run * 0.37, 3.5, key)), lobe = smooth(0.45, 0.80, s), wide = (0.62 + 0.38 * smooth(-1, -0.2, s)) * (1 + 0.9 * lobe), out = Math.max(0, (s - 0.66) / 0.25), side = v / (half * wide), q = Math.sqrt(side * side + out * out) + 0.05 * Math.min(1, 4 * Math.abs(side)) * grain(run * 1.1, v < 0 ? 1.5 : 8.5, key + 1); if (q > 1.7) continue;
       const in_ = smooth(-1, -0.86, s), trough = shown * in_ * (1 - smooth(0.92, 1.55, q)) * (1 - smooth(0.5, 0.75, s)); if (trough > this.trough) this.trough = trough;
       if (q < 1.25) {
-        const fine = admit(this.R / 14, see), on = shown * in_; let top = 0;
+        const fine = admit(this.R / 14, see), on = shown * in_; let top = 0; this.lies = Math.max(this.lies, on * (1 - smooth(0.98, 1.22, q)));
         if (q < 1) {
           const e = 1 - q ** 4; top = mix(70, 150, lobe) * e / Math.sqrt(e + 0.03);
           // it is drawn out in long stripes, and bowed ridges follow one another down it
@@ -357,15 +353,15 @@ export class Ice {
       dyed = colour && cuts < 2 ? Q[SHARE] * (a[w + CELL] ? admit(2.4 / reach, see) : far) : seen;
     if (!seen && !dyed) return;
     const u = Q[U], s = u / a[w + LONG]; let v = Q[V], broad = 1, told = 1; if (!a[w + CELL]) {
-      const k = a[w + KEY], c = a[w + CUSP], sway = a[w + SWAY], wide = colour ? Infinity : 3.5 * half + 0.17 * c;
+      const k = a[w + KEY], c = a[w + CUSP], sway = a[w + SWAY], wide = colour ? Infinity : 4.8 * half + 0.17 * c;
       if (Math.abs(v) > wide + 1.35 * sway) return; v += sway * 0.9 * grain(s * 1.6, 11.5, k);      // (most that is asked about lies clear of it)
       if (Math.abs(v) > wide + 0.45 * sway) return; v += sway * (0.34 * grain(s * 4.7, 12.5, k) + 0.12 * grain(s * 13, 13.5, k));
-      if (c > 0) { const t = u / c + 1.1 * grain(u / c * 0.31, 14.5, k), f = t - Math.floor(t); v += c * (f * (1 - f) - 0.167) * (0.24 + 0.30 * unit(k, 4)) * (1 + 0.8 * grain(Math.floor(t) * 0.37, 19.5, k)); }
-      if (!colour && Math.abs(v) > 3.5 * half) return;
+      if (c > 0) { const t = u / c + 1.1 * grain(u / c * 0.31, 14.5, k), f = t - Math.floor(t); v += c * (f * (1 - f) * (1 + 0.8 * grain(Math.floor(t) * 0.37, 19.5, k)) - 0.167) * (0.24 + 0.30 * unit(k, 4)); }
+      if (!colour && Math.abs(v) > 4.8 * half) return;
       broad = 1 + 0.55 * grain(s * 7.3, 15.5, k) + 0.3 * grain(s * 23, 16.5, k);
       if (colour) told = this.veil * mix(0.30, 1, smooth(-0.70, 0.10, grain(s * 3.7, 17.5, k) + 0.5 * grain(s * 11, 18.5, k)));
     }
-    if (!colour && cuts < 2 && Math.abs(v) > 3.06 * half) return;    // beyond its sag there is only its stain
+    if (!colour && cuts < 2 && Math.abs(v) > (a[w + CELL] ? 3.2 : 4.8) * half) return;    // beyond its sag there is only its stain
     const key = a[w + KEY], run = u / half; v += half * (cuts < 2 ? 0.9 * grain(run * 0.11, 0.5, key) + 0.25 * grain(run * 0.45, 2.5, key) : 0.3 * grain(run * 0.35, 0.5, key));
     const q = v / (half * (a[w + CELL] ? cuts < 2 ? 0.35 + 0.65 * (1 - s * s * s * s) : 0.12 + 0.88 * (1 - Math.abs(s) ** 2.4) : (0.1 + 0.9 * (1 - s * s)) * broad));
     let b = Math.abs(q); if (b * far >= a[w + REACHED] + (cuts < 2 ? 0 : 0.5) || (!colour && cuts < 2 && b >= 1.9)) return;
@@ -483,6 +479,24 @@ export class Ice {
     a[w + TOP] = tall; a[w + FALL] = foot / ((1 - SPUR) * DRAWN * this.R); a[w + MARK] = h3 >>> 1; return tall > -DEEP ? (tall + DEEP) / foot + 1000 / this.R : 0;
   }
 
+  // A range as the ice and the falling stones have left it: metres over the ice round it. Leaves in `bare`
+  // how much of it is too steep to hold snow, and in `foot` how far into the mountains the place lies.
+  massifAt(x, y, z, see) {
+    const G = this.ranges, R = this.R; this.bare = 0; this.foot = 0; if (!G.find(x, y, z, this.at, see)) return -UNDER;
+    const S = this.spurs, rise = G.rise, { nA, nB } = this, tall = smooth(-UNDER, 1700, rise), f = R / 21000, g = R / 5200, much = tall * (0.75 + 0.5 * nB.noise(x * f, y * f + 21, z * f)) * (1 - 0.55 * G.seam), k = 0.34;
+    this.foot = smooth(-UNDER, 900, rise); let h = rise - 0.25 * G.seam * Math.max(0, rise) + S.carve(x, y, z, this.at, G.gx, G.gy, G.gz, G.ax, G.ay, G.az, k * G.ux, k * G.uy, k * G.uz, see, much);
+    const slope = Math.sqrt(S.gx * S.gx + S.gy * S.gy + S.gz * S.gz), blur = Math.sqrt(S.rough) * much; let steep = slope + 0.10 * S.crest + 0.10 * nA.noise(x * g, y * g + 7, z * g) * admit(g, see) + 0.55 * blur;
+    const f2 = R / 420, rough = admit(f2, see) * smooth(0.28, 0.62, slope) * smooth(-UNDER, 0, h);
+    if (rough > 0) { // broken rock on the steep: ribs with lesser ones on their flanks, and beds that stand as cliffs with a ledge above each
+      const n0 = nA.noise(x * f2, y * f2, z * f2), r0 = 1 - 2.3 * Math.abs(n0), a = 0.35 * n0; let s = 26 * r0, part = 0.55 + 0.45 * r0;
+      for (let k = 1, q = f2 * 2.7, m = 11; k < 5; k++, q *= 2.7, m *= 0.32) { const on = admit(q, see); if (!on) break; const n = (k & 1 ? nB : nA).noise(x * q + a, y * q + k, z * q - a), r = k & 1 ? 0.95 - 2.2 * Math.sqrt(n * n + 0.004) : 1.5 * n; s += on * m * part * r; part = clamp(0.5 * part + 0.5 * (0.5 + 0.5 * r) + 0.1, 0.25, 1); }
+      const beds = admit(R / 45, see); let ledge = 0;
+      if (beds > 0) { const { lead } = this, t = (h + s + 0.13 * R * (x * lead.y - y * lead.x + 0.4 * z) + 45 * n0) / 74, i = Math.floor(t), u = t - i, hard = unit(hash3(i, 5, this.salt)); s += beds * 74 * (0.10 + 0.85 * hard * hard) * (smooth(0.34, 0.66, u) - u) * part; ledge = beds * (0.15 + 0.85 * hard * hard) * (0.30 - 0.60 * smooth(0.15, 0.25, Math.abs(u - 0.5))); }
+      h += rough * s; steep += rough * (0.10 * r0 + 0.45 * ledge);
+    }
+    this.bare = smooth(0.30 - 0.35 * blur, 0.54 + 0.35 * blur, steep) * smooth(-UNDER, -100, h); return h;
+  }
+
   // Share of the ground that ranges hold, for views that cannot tell their summits apart.
   rangeAt(x, y, z) {
     const f = this.R / 52000, lift = this.lift; if (lift <= 0) return 0;
@@ -577,8 +591,8 @@ export class Ice {
     if (fine > 0) top[top.length - 1] += fine *
       (1.8 * this.nA.noise(x * frost, y * frost, z * frost) + (o.drifts > 0 ? 0.3 : 0.8) * admit(frost * 4, see) * this.nB.noise(x * frost * 4, y * frost * 4, z * frost * 4));
     if (o.drifts > 0 && see > R0(this.R, 90)) top[top.length - 1] += this.driftAt(at, see);
-    const lift = this.lift = o.peaks > 0 ? this.liftAt(x, y, z) : 0, split = o.rifts > 0 ? this.riftAt(x, y, z, see) : 0, cap = this.capAt(x, y, z, see), crack = o.stripes > 0 ? this.stripeAt(x, y, z, see) : 0;
-    const broad = this.swellAt(x, y, z) + 750 * lift * Math.sqrt(lift) + cap; let h = broad, white = 1, dug = 0;
+    const crags = this.ranges ? this.massifAt(x, y, z, see) : 0, crown = this.ranges ? this.ranges.rise : 0, lift = this.lift = this.ranges ? this.foot : o.peaks > 0 ? this.liftAt(x, y, z) : 0, split = o.rifts > 0 ? this.riftAt(x, y, z, see) : 0, cap = this.capAt(x, y, z, see), crack = o.stripes > 0 ? this.stripeAt(x, y, z, see) : 0;
+    const broad = this.swellAt(x, y, z) + (this.ranges ? 380 : 750) * lift * Math.sqrt(lift) + cap; let h = broad, white = 1, dug = 0;
     if (this.scars) {
       const mark = this.mark; if (out) for (let k = 0; k < top.length; k++) dug -= top[k];
       const struck = this.scars.sample(x, y, z, see, mark, (1 - o.since) * young); h += struck; dug += struck; white = mark.albedo; stain *= 1 - mark.fresh;
@@ -592,10 +606,10 @@ export class Ice {
       wet = smooth(-25, 25, over); if (wet > 0) h = mix(h, this.level - 60 + this.slab(x, y, z, see) + top[top.length - 1], wet);
     }
     if (o.peaks > 0) {
-      let r = broad + this.rockAt(x, y, z, see); if (this.tongues) { Q[PX] = x; Q[PY] = y; Q[PZ] = z; this.tongues.find(at); const up = this.tongueAt(see); if (up > 0 || this.trough > 0) { h += up; r = mix(r, Math.min(r, h - 60), this.trough); } } else { this.trough = this.debris = this.river = 0; }
+      let r = broad + (this.ranges ? crags : this.rockAt(x, y, z, see)); if (this.tongues) { Q[PX] = x; Q[PY] = y; Q[PZ] = z; this.tongues.find(at); const up = this.tongueAt(see); if (up > 0 || this.trough > 0) { h += up; if (this.ranges) { const bed = 0.45 * smooth(-200, 700, crown) * Math.max(0, crown); h += bed * this.lies; r = mix(r, Math.min(r, broad + bed - 60), this.trough); } else r = mix(r, Math.min(r, h - 60), this.trough); } } else { this.trough = this.debris = this.river = 0; }
       const told = admit(this.R / 7000, see), apart = admit(this.R / 2600, see); rock = smooth(-4, 25, r - h) * this.bare; h = upper(h, r, 30);
       // summits a dot across would only speckle the ice: from afar whole ranges are dark
-      if (apart < 1) { const share = this.rangeAt(x, y, z); rock = mix(0.7 * share, rock, apart); h += 0.55 * o.peaks * share * (1 - told); }
+      if (apart < 1 && !this.ranges) { const share = this.rangeAt(x, y, z); rock = mix(0.7 * share, rock, apart); h += 0.55 * o.peaks * share * (1 - told); }
     }
     h -= split;
     if (out) {
