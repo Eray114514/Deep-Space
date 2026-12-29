@@ -210,7 +210,7 @@ export class SurveyUnits {
   makePhysics() {
     const self = this;
     const walkable = (x, z) => {
-      if (self.clearanceRadius > 0 && Math.hypot(x, z) < self.clearanceRadius) return false;
+      if (self.clearanceRadius > 0 && Math.hypot(x, z) < self.clearanceRadius || self.underShip(x, z)) return false;
       const h = self.groundHeight(x, z);
       const slope = Math.max(
         Math.abs(self.groundHeight(x + 0.5, z) - h),
@@ -221,6 +221,8 @@ export class SurveyUnits {
     };
     const clearOfPad = (a, b) => {
       if (self.clearanceRadius <= 0) return true;
+      const n = self.shipAft ? Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.8) : 0;
+      for (let i = 1; i <= n; i++) if (self.underShip(a.x + (b.x - a.x) * i / n, a.z + (b.z - a.z) * i / n)) return false;
       const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz || 1e-6;
       const t = Math.max(0, Math.min(1, -(a.x * dx + a.z * dz) / len2));
       return Math.hypot(a.x + dx * t, a.z + dz * t) >= self.clearanceRadius;
@@ -523,18 +525,38 @@ export class SurveyUnits {
   }
 
   // Deploy friendly HALCYON survey units around the parked ship.
-  deploy(planet, padLocal) {
+  deploy(planet, padLocal, padQuat = null) {
     if (this.planet === planet && this.origin.distanceToSquared(padLocal) < 1) return;
     this.recall();
     this.friendly = true;
     this._anchorFrame(planet, padLocal);
+    // which way the ship stands on it: they keep to its sides, off its ramp
+    if (padQuat) {
+      _v.set(0, 0, 1).applyQuaternion(padQuat);
+      const x = _v.dot(this.axes[0]), z = _v.dot(this.axes[2]), l = Math.hypot(x, z) || 1;
+      this.shipAft = { x: x / l, z: z / l };
+    }
     this.ensureFleet();
-    const hound = this.dryGround(17, 5);
+    const beside = (across, aft) => { const { x, z } = this.shipAft || { x: 0, z: 1 }; return [z * across + x * aft, z * aft - x * across]; };
+    let hound = null;
+    for (const [across, aft] of [[19, 3], [-19, 3], [19, -9], [-19, -9]]) {
+      hound = this.dryGround(...beside(across, aft));
+      if (hound && !this.underShip(hound.x, hound.z)) break;
+      hound = null;
+    }
+    const [gx, gz] = beside(-17, 9);
     this.units = [
       hound && this.fleet.spawn('hound', hound, { passive: true, patrolRadius: 7, yaw: 1.2 }),
-      this.fleet.spawn('gull', new THREE.Vector3(-17, this.groundHeight(-17, 9) + 5, 9), { passive: true, patrolRadius: 5 }),
+      this.fleet.spawn('gull', new THREE.Vector3(gx, this.groundHeight(gx, gz) + 5, gz), { passive: true, patrolRadius: 5 }),
     ].filter(Boolean);
     this.root.visible = true;
+  }
+
+  // The parked hull with its wings, and the ramp with the way up to it, a body's width round.
+  underShip(x, z) {
+    if (!this.shipAft) return false;
+    const { x: ax, z: az } = this.shipAft, aft = x * ax + z * az, across = Math.abs(x * az - z * ax);
+    return aft > -23 && aft < 29 && across < 5 || aft > -6 && aft < 20.5 && across < 13.4;
   }
 
   // Deploy outpost patrol / combat fleet around a surface site or encounter point.
@@ -663,7 +685,7 @@ export class SurveyUnits {
     for (const entry of this.voices) entry.voice?.stop();
     this.voices.clear();
     this.units = [];
-    this.planet = null;
+    this.planet = this.shipAft = null;
     this.root.visible = false;
   }
 

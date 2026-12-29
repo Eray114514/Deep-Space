@@ -9944,7 +9944,7 @@ function updateFrame(rafTs) {
     && !ship.hoverMode && !ship.afloat && !ship.orbitalStandby && !recallInFlight
     && onGroundAroundShip
     && (state !== 'walk' || walkCtl.planet === ship.parkedPlanet)) {
-    surveyUnits.deploy(ship.parkedPlanet, ship.parkedLocal);
+    surveyUnits.deploy(ship.parkedPlanet, ship.parkedLocal, ship.parkedLocalQuat);
   } else if (surveyUnits.deployed
     && (!ship.parkedPlanet || ship.hoverMode || ship.afloat || ship.orbitalStandby || recallInFlight
       || !onGroundAroundShip)) {
