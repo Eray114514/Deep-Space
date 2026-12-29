@@ -150,6 +150,7 @@ export class CloudShade {
     this.eye = new THREE.Vector3();
     this.course = new THREE.Vector3();
     this.now = -1;
+    this.amortize = true;
   }
 
   async checkCompilation() {
@@ -186,6 +187,7 @@ export class CloudShade {
       k, cell: shadeCell * 2 ** k, up, east, north: new THREE.Vector3().crossVectors(up, east), sheets: this.spare.pop(),
       first: [new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2()],
       share: 0, ready: false, alone: false, drawn: false, turned: 0, span: 1,
+      drawnStar: new THREE.Vector3(), drawnEvolve: -1,
     });
   }
 
@@ -210,8 +212,24 @@ export class CloudShade {
   // Seconds until a version of a chart is out of date: the star has moved the shadow of
   // the highest clouds by a cell, or the eye has gone a good way across it.
   #span(chart) {
-    const drift = 4000 * Math.max(this.rate.length(), 0.0005);
-    return clamp(Math.min(chart.cell / drift, 0.12 * this.side * chart.cell / Math.max(1, this.course.length())), 1, 6);
+    if (!this.amortize) {
+      const drift = 4000 * Math.max(this.rate.length(), 1e-6);
+      return clamp(Math.min(chart.cell / drift, 0.12 * this.side * chart.cell / Math.max(1, this.course.length())), 1, 6);
+    }
+    const drift = 4000 * Math.max(this.rate.length(), 0.0001);
+    return clamp(Math.min(chart.cell / drift, 0.12 * this.side * chart.cell / Math.max(1, this.course.length())), 1, 60);
+  }
+
+  // Skip redrawing ready charts whose sun direction, camera footprint, and weather have not shifted.
+  #needsRedraw(chart, middle) {
+    if (!this.amortize) return true;
+    if (!chart.ready || chart.stale) return true;
+    const starStep = Math.max(0.00025, 0.25 * chart.cell / 4000);
+    if (this.star.distanceTo(chart.drawnStar) > starStep) return true;
+    if (this.#strayed(chart, middle) > 0.04) return true;
+    const evolve = this.field?.uEvolve?.value ?? 0;
+    if (Math.abs(evolve - chart.drawnEvolve) > 0.0008) return true;
+    return false;
   }
 
   // Draw the next few rows of the chart in work, and finish it.
@@ -229,6 +247,8 @@ export class CloudShade {
     job.row += count;
     if (job.row < this.side) return;
     print(device, encoder, passes.soften, null, [this.scratchView, this.sampler], this.views[chart.sheets[2]], 'Cloud shade edges', [[0, 0, this.side, this.side]]);
+    chart.drawnStar.copy(job.star);
+    chart.drawnEvolve = job.evolve;
     chart.drawn = true;
     this.job = null;
   }
@@ -248,7 +268,11 @@ export class CloudShade {
     // It is seen in full only when the version after it is due.
     const due = chart.ready ? Math.max(0, chart.turned + chart.span - this.now) + this.#span(chart) : 0;
     this.#corner(chart, this.#middle(_ahead.copy(this.eye).addScaledVector(this.course, due), _middle), chart.first[2]);
-    this.job = { chart, row: 0, star: this.star.clone().addScaledVector(this.rate, due).normalize() };
+    this.job = {
+      chart, row: 0,
+      star: this.star.clone().addScaledVector(this.rate, due).normalize(),
+      evolve: this.field?.uEvolve?.value ?? 0,
+    };
   }
 
   // All the charts are of another place, another hour or another world.
@@ -322,13 +346,15 @@ export class CloudShade {
     }
 
     for (const chart of this.charts) if (chart.drawn && (!chart.ready || now >= chart.turned + chart.span - 0.5 * step)) this.#turn(chart);
-    const missing = this.charts.filter(c => !c.ready).length, demand = this.charts.reduce((sum, c) => sum + this.side / this.#span(c), 0);
+    const missing = this.charts.filter(c => !c.ready).length;
+    const active = this.charts.filter(c => c === this.job?.chart || (!c.drawn && this.#needsRedraw(c, middle)));
+    const demand = active.reduce((sum, c) => sum + this.side / this.#span(c), 0);
     let left = Math.max(Math.ceil(1.35 * demand * step), !missing ? 0 : missing > 2 ? rush : hurry);
     while (left > 0) {
       if (!this.job) {
         const age = c => c.stale ? 9 : (now - c.turned) / c.span;
         const next = this.charts.find(c => !c.ready && !c.drawn)
-          || this.charts.filter(c => c.ready && !c.drawn && age(c) > 0.2).sort((a, b) => age(b) - age(a))[0];
+          || this.charts.filter(c => c.ready && !c.drawn && this.#needsRedraw(c, middle) && age(c) > 0.2).sort((a, b) => age(b) - age(a))[0];
         if (!next) break;
         next.stale = false;
         this.#begin(next);
