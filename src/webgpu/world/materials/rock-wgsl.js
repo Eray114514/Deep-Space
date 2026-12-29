@@ -337,13 +337,20 @@ fn stoneLight(light: IncidentLight, view: vec3f, normal: vec3f, material: Physic
     * mix(roughStone(normal, light.direction, view, dotNL), 1.0, gSnowy);
 }
 
+fn lotOf(at: vec3f) -> f32 { return fract(52.9829189 * fract(dot(at, vec3f(0.06711056, 0.00583715, 0.03171397)))); }
+fn rockLot(metres: vec3f, across: f32) -> f32 {
+  let p = metres / exp2(ceil(log2(max(5.0 * across, 0.01)))); let at = floor(p); let f = smoothstep(vec3f(0.0), vec3f(1.0), p - at); let o = vec2f(0.0, 1.0);
+  let low = mix(mix(lotOf(at), lotOf(at + o.yxx), f.x), mix(lotOf(at + o.xyx), lotOf(at + o.yyx), f.x), f.y);
+  let high = mix(mix(lotOf(at + o.xxy), lotOf(at + o.yxy), f.x), mix(lotOf(at + o.xyy), lotOf(at + o.yyy), f.x), f.y);
+  return clamp(smoothstep(0.15, 0.85, mix(low, high, f.z)), 0.001, 0.999);
+}
+
 @diagnostic(off, derivative_uniformity)
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
-  if (in.vCover.w > 0.0) {
-    // the stationary grain the trees use (farflora-wgsl.js treeDither)
-    let grain = fract(52.9829189 * fract(dot(floor(fragCoordGL(in.position)), vec2f(0.06711056, 0.00583715))));
-    if (grain < in.vCover.w) { discard; }
-  }
+  // One that has just been set down comes in by patches of its own surface, some pixels across. (Through
+  // a grain that belongs to the screen it glittered for as long as the eye was moving.)
+  let lotAcross = max(length(dpdx(in.vMetres)), length(dpdy(in.vMetres)));
+  if (in.vCover.w > 0.0 && rockLot(in.vMetres, lotAcross) < in.vCover.w) { discard; }
   let viewDist = length(in.vViewPosition);
   let snow = in.vCover.x;
   // The ground comes up against it grain by grain, not to a line: where a grain

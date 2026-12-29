@@ -233,9 +233,9 @@ ${card ? `  let tall = 1.25 * size.y;
 }
 
 // How much of a plant this level of it shows. A plant drawn at several levels
-// of detail changes from one to the next through the screen's own grain: over
-// a band of distance the finer level thins out pixel by pixel as the coarser
-// fills in through the same pixels, so nothing shrinks, grows or jumps.
+// of detail changes from one to the next in pieces of its leaves: over a band
+// of distance the finer level thins out piece by piece as the coarser fills in,
+// so nothing shrinks, grows or jumps.
 //   x: come in, 0 not yet .. 1 wholly. The band it comes in over is the
 //      instance's own (the bottom row of its matrix, which a rigid placement
 //      leaves at zero: no band, wholly in).
@@ -261,7 +261,16 @@ fn scatterKeep(instanceMatrix: mat4x4f, own: vec3f) -> vec3f {
 fn scatterGrain(pixel: vec2f) -> f32 {
   return fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056, 0.00583715))));
 }
-
+${card ? `
+// Which piece of a plant goes when. The pieces keep their place on its leaves, and are some pixels
+// across: through a grain that belongs to the screen a shrub that is flown past changed every one of
+// its pixels with every picture, and glittered. texel: where in the picture; across: texels to a pixel.
+fn plantLot(texel: vec2f, across: f32, turn: f32) -> f32 {
+  let p = texel / exp2(ceil(log2(max(5.0 * across, 12.0)))); let at = floor(p); let f = smoothstep(vec2f(0.0), vec2f(1.0), p - at);
+  let n = mix(mix(scatterGrain(at), scatterGrain(at + vec2f(1.0, 0.0)), f.x), mix(scatterGrain(at + vec2f(0.0, 1.0)), scatterGrain(at + vec2f(1.0)), f.x), f.y);
+  return clamp(smoothstep(0.12, 0.88, 0.6 * n + 0.4 * turn), 0.001, 0.999);
+}
+` : ''}
 ${fern ? `// Spread young upright fronds between older arching ones. Continuous
 // angular lobes keep the two sides of a pinna attached to its stem. Use
 // the plant's axes, independent of world rebasing and mesh simplification.
@@ -414,7 +423,7 @@ struct VOut {
 ${card || morph ? '  @location(7) vMapUv: vec2f,' : ''}
   @location(8) vScatterKeep: vec3f,
   // the roof of the wood over the plant, and the share of its leaves' light this side of a leaf sees
-  @location(9) vWood: ${patchWind && !band ? 'vec3f' : 'vec2f'},${band ? BAND_VARYINGS_WGSL : hand ? HAND_VARYINGS_WGSL : ''}
+  @location(9) vWood: ${patchWind && !band ? 'vec3f' : 'vec2f'},${band ? BAND_VARYINGS_WGSL : hand ? HAND_VARYINGS_WGSL : ''}${card ? '\n  @location(10) vTurn: f32,   // when this corner of it changes levels (plantLot)' : ''}
 }
 
 ${sprig ? LEAF_TABLE_WGSL + /* wgsl */`
@@ -457,7 +466,7 @@ ${band ? SWARD_BAND_WGSL + BAND_VERTEX_WGSL : /* wgsl */`fn scatterVertex(positi
   var out: VOut;
   let instanceMatrix = mat4x4f(vec4f(placed[0].xyz, 0.0), vec4f(placed[1].xyz, 0.0), vec4f(placed[2].xyz, 0.0), ${patchWind ? 'vec4f(placed[3].xyz, 1.0)' : 'placed[3]'});
   out.vScatterKeep = ${card ? 'scatterKeep(instanceMatrix, vec3f(placed[0].w, placed[1].w, placed[2].w))' : patchWind ? 'vec3f(1.0, 1.0, fract(fade))' : 'vec3f(1.0, 1.0, placed[2].w)'};
-${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
+${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;\n  out.vTurn = scatterGrain(floor(position.xz * 311.0 + position.y * vec2f(173.0, 97.0)));' : ''}
 ${morph ? `  let row = floor(leafCode / 256.0);
   out.vMapUv = (vec2f(leafCode - row * 256.0, row) - vec2f(127.0, 1.0)) / 127.0;${patchWind ? `
   // (the heads of the middle level lose their soft edges on the way to the far one)
@@ -581,7 +590,12 @@ ${sprig ? `  // (derivatives come before the first discard)
   let sprigPy = dpdy(-in.vViewPosition);` : ''}
 ${fern ? `  let uvX = dpdx(in.vMapUv);
   let uvY = dpdy(in.vMapUv);` : ''}
-${hand === 1 ? '' : /* wgsl */`  if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.y < 1.0 || in.vScatterKeep.z > 0.0) {
+${card ? /* wgsl */`  let lotTexel = in.vMapUv * vec2f(textureDimensions(mapTex));
+  let lotAcross = max(length(dpdx(lotTexel)), length(dpdy(lotTexel)));
+  if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.y < 1.0 || in.vScatterKeep.z > 0.0) {
+    let lot = plantLot(lotTexel, lotAcross, in.vTurn);
+    if (lot >= in.vScatterKeep.y || lot < 1.0 - in.vScatterKeep.x || 1.0 - lot < in.vScatterKeep.z) { discard; }
+  }` : hand === 1 ? '' : /* wgsl */`  if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.y < 1.0 || in.vScatterKeep.z > 0.0) {
     let grain = scatterGrain(floor(in.position.xy));
     if (grain >= in.vScatterKeep.y || grain < 1.0 - in.vScatterKeep.x
       || scatterGrain(floor(in.position.xy) + vec2f(37.0, 17.0)) < in.vScatterKeep.z) { discard; }
