@@ -80,8 +80,6 @@ export function shipFinish(spec) {
   const tile = spec.tile ? 2 / spec.tile : 0;   // uv is metres / 2
   const reliefKey = (spec.interior && spec.interiorRelief) ? spec.interiorRelief : spec.relief;
   const relief = reliefs[reliefKey];
-  const wear = (spec.wear || 0) * (spec.interior ? 0.44 : 0.62);
-  const bare = spec.bare || [0.56, 0.58, 0.62];
   return {
     color_fragment: `
   {
@@ -129,8 +127,8 @@ export function shipFinish(spec) {
       c *= 1.0 + 0.10 * plies * (1.0 - smoothstep(0.001,0.005,footprint));
       shipBreakup = grain;
     }` : ''}
-    c *= 1.0 + (tint - 0.5) * ${num(spec.tint)};
-    c *= 1.0 - ${num(spec.grime)} * (0.55 * smoothstep(0.52, 0.95, streak) + 0.30 * (1.0 - broad));
+    c *= 1.0 + (tint - 0.5) * U.finishPaint.x;
+    c *= 1.0 - U.finishPaint.y * (0.55 * smoothstep(0.52, 0.95, streak) + 0.30 * (1.0 - broad));
     ${reliefKey === 'airframe' ? `{
       let film = smoothstep(0.15, 0.78, vShipPaint.b + 0.42 * (streak - 0.5));
       c *= 1.0 + (streak - 0.5) * 0.12 + (broad - 0.5) * 0.03;
@@ -138,7 +136,7 @@ export function shipFinish(spec) {
       shipBreakup += (streak - 0.5) * 0.30 - (broad - 0.5) * 0.48 + film * 0.33;
     }` : ''}
     ${tile ? `{
-      var cell = vShipUv * ${num(tile)};
+      var cell = vShipUv * U.finishPaint.z;
       var g = fract(cell);
       var edge = min(min(g.x, 1.0 - g.x), min(g.y, 1.0 - g.y));
       var tileFade = 1.0 - smoothstep(0.03, 0.10, footprint);
@@ -153,15 +151,15 @@ export function shipFinish(spec) {
     var chipNoise = 0.50 * shipNoise(vShipPos * 62.0)
       + 0.32 * shipNoise(vShipPos * 165.0)
       + 0.18 * shipNoise(vShipPos * 410.0);
-    shipChip = ${num(wear)} * smoothstep(0.24, 0.54, vShipWear
+    shipChip = U.finishPaint.w * smoothstep(0.24, 0.54, vShipWear
       * (0.50 + 0.90 * mix(0.5, chipNoise, fineFade) + 0.40 * broad));
-    c = mix(c, vec3f(${bare.map(num).join(', ')}), shipChip);
+    c = mix(c, U.finishAlloy.rgb, shipChip);
     c *= 1.0 - shipGroove * 0.82;
     ${spec.temper ? `{
       /* heat tint: iridescent straw/violet/cobalt oxide film on hot turbine alloy */
       var band = vShipPos.z * 2.6 + broad * 1.3 + tint * 0.6;
       var oxide = 0.5 + 0.5 * cos(6.2832 * (band + vec3f(0.02, 0.36, 0.64)));
-      c = mix(c, c * (0.42 + 1.45 * oxide), ${num(spec.temper)});
+      c = mix(c, c * (0.42 + 1.45 * oxide), U.finishSurface.z);
     }` : ''}
     /* baked contact occlusion and exhaust staining (paint B) */
     ${spec.interior ? 'if (U.uShipCockpitWindow < 0.5) ' : ''}{ c *= 1.0 - vShipPaint.b * 0.42; }
@@ -176,13 +174,13 @@ export function shipFinish(spec) {
     var rFade = 1.0 - smoothstep(0.012, 0.065, shipFootprint);
     microRough = (${relief.roughGrain}) * rFade;` : ''}
     ${relief?.smudge ? `{ var P = vShipPos; microRough += ${relief.smudge}; }` : ''}
-    roughnessFactor = clamp(roughnessFactor + finishRough + (vShipPaint.r - 0.5) * ${num(spec.rough)}
-      + (shipBreakup - 0.5) * ${num(spec.noise * 2)} + microRough + shipGroove * 0.30
+    roughnessFactor = clamp(roughnessFactor + finishRough + (vShipPaint.r - 0.5) * U.finishSurface.x
+      + (shipBreakup - 0.5) * U.finishSurface.y + microRough + shipGroove * 0.30
       + vShipPaint.b * 0.22${spec.interior ? ' * (1.0 - U.uShipCockpitWindow)' : ''}, 0.055, 0.96);
-    roughnessFactor = mix(roughnessFactor, 0.24, shipChip * ${num(spec.bareMetal || 0)});
+    roughnessFactor = mix(roughnessFactor, 0.24, shipChip * U.finishAlloy.a);
   }`,
     metalnessmap_fragment: `
-  metalnessFactor = mix(metalnessFactor, 1.0, shipChip * ${num(spec.bareMetal || 0)});`,
+  metalnessFactor = mix(metalnessFactor, 1.0, shipChip * U.finishAlloy.a);`,
     normal_fragment_begin: spec.coat && !spec.interior ? `
   ${skinNormal(spec)}
   var facet = cross(shipDx(vViewPosition), -dpdyCoarse(vViewPosition));

@@ -16,6 +16,7 @@ import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './three-extra-chunks-wg
 import { GLASS_COAT, LAMP_GAIN, SHIP_FUNCTIONS, shipFinish } from './ship-finish-chunks.js';
 
 const layout = [
+  ['finishPaint', 'vec4f'], ['finishAlloy', 'vec4f'], ['finishSurface', 'vec4f'],
   ['uGlassWet','vec4f'], ['uMist','vec4f'], ['uStrikeDir','vec3f'], ['uRainBody','vec4f'], ['uFilm','vec4f'],
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
   ['metalness', 'f32'], ['clearcoat', 'f32'], ['clearcoatRoughness', 'f32'], ['fog', 'f32'],
@@ -240,7 +241,7 @@ ${paneWater}
   var radiance = vec3f(0);
   var coatRadiance = getIndirectLightRadiance(geometryViewDir, geometryClearcoatNormal, clearcoatRoughness);
   if (U.useEnv > 0.5) {
-    ibl = shipIrradiance(normal)${spec?.coated ? ` * ${(spec.diffuseEnvironment / spec.environment).toFixed(4)}` : ''};
+    ibl = shipIrradiance(normal)${spec?.coated ? ' * U.finishSurface.w' : ''};
     radiance = shipRadiance(geometryViewDir, normal, material.roughness, i.world);
     if (U.clearcoat > 0) { coatRadiance += shipRadiance(geometryViewDir, geometryClearcoatNormal, clearcoatRoughness, i.world); }
   }
@@ -313,6 +314,18 @@ function transform(texture) {
   return texture.matrix;
 }
 
+// Finishes with the same relief share a program. Keep the four decimal
+// places previously baked into the shader, including for the exposed metal.
+function finishUniforms(spec) {
+  const values = (...v) => ({ value: new THREE.Vector4(...v.map(x => Number((x ?? 0).toFixed(4)))) });
+  const s = spec ?? {};
+  return {
+    finishPaint: values(s.tint, s.grime, s.tile ? 2 / s.tile : 0, (s.wear || 0) * (s.interior ? 0.44 : 0.62)),
+    finishAlloy: values(...(s.bare || [0.56, 0.58, 0.62]), s.bareMetal),
+    finishSurface: values(s.rough, (s.noise || 0) * 2, s.temper, s.coated ? s.diffuseEnvironment / s.environment : 1),
+  };
+}
+
 export function portShipSurface(material, spec = null, lamp = null, glass = false) {
   // Interior zone creation may clone a previously patched material. Its
   // JSON metadata survives even when the GLSL patch itself did not.
@@ -344,7 +357,7 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
     uniforms: {
       normalScale: { get value() { return material.normalScale; } },
       normalMap: { get value() { return material.normalMap; } },
-      ...weatherFilm, ...shipAmbient, ...shipEngine, ...probeFrame, ...envUniforms,
+      ...finishUniforms(spec), ...weatherFilm, ...shipAmbient, ...shipEngine, ...probeFrame, ...envUniforms,
       ...(spec?.contact ? { finishGrain: { value: finishTexture() } } : {}),
       envMapRotation: { get value() { return (box() ? probeUniforms : envUniforms).envMapRotation.value; } },
       diffuse: { get value() { return material.color; } },
