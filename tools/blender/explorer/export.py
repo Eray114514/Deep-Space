@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
-import field, make, palette, soma
+import field, jets, knocks, make, palette, soma
 from field import F, ramp
 from soma import ARM, UPPER, FORE
 
@@ -32,6 +32,12 @@ SECTION = {'helmet': 'upper', 'collar': 'upper', 'neck': 'upper', 'pack': 'pack'
 # What is knocked against things loses its paint; the broad plates hardly do.
 KNOCKED = {'pauldron': 1., 'pauldron-lame': .9, 'elbow': 1., 'gauntlet': 1., 'knee': 1., 'knee-lames': .8, 'shin': .9, 'boot-shell': 1., 'pack-base': .8, 'tank': .7}
 PAINTED = ('pearl', 'petrol', 'sand', 'orange', 'graphite')
+# And where one kneels, and what is kicked against stones, has it off the flats too.
+FRONT = {
+    'knee': lambda v, n: .60 * np.exp(-((np.abs(v[:, 0]) - .095) / .034)**2 - ((v[:, 1] - .505) / .040)**2) * ramp(.55, .90, -n[:, 2]),
+    'boot-shell': lambda v, n: .62 * ramp(-.130, -.180, v[:, 2]) * ramp(.105, .060, v[:, 1]),
+    'shin': lambda v, n: .42 * ramp(.33, .24, v[:, 1]) * ramp(.6, .95, -n[:, 2]),
+}
 
 
 # In the dark until the head goes back or the chin comes up.
@@ -62,7 +68,9 @@ def soft(v):
     q = ARM.to(s)
     t = q[:, 1]
     d = soma.trunk(v) - soma.arm(s)
-    on_arm = ramp(-.055, .040, t) * ramp(-.030, .035, d) * ramp(.70, .85, y + s[:, 0] * .9)
+    # (the side only goes along with the arm where the two are sewn together)
+    sewn = ramp(.150, .085, t)
+    on_arm = ramp(-.055, .040, t) * ramp(0, 1, (d + .004 + .026 * sewn) / (.010 + .055 * sewn)) * ramp(.70, .85, y + s[:, 0] * .9)
     arm = hats(t, [(-.03, .03), (.035, .110), (.13, .22), (.245, .295), (.305, .360), (.37, .46)])
     names = ['clavicle', 'shoulder', 'upperArm', 'upperTwist', 'elbow', 'forearm', 'foreTwist']
     g = np.where(v[:, 2] > 0, .02, 0)
@@ -169,8 +177,9 @@ def open_sky(v, n, tree, rays=36, reach=.22, off=.0009):
     return out
 
 
-def calm(c):
-    """Give the flats their own corners, with no wear and no dirt.
+def calm(c, tree):
+    """Give the flats their own corners, with no wear and no dirt, and with the light a little
+    way in from them: a corner that touches what stands on it would darken half the flat.
 
     Decimation leaves a flat with corners on its bevels alone, and what the
     bevels have would be spread right across it."""
@@ -187,16 +196,28 @@ def calm(c):
     to = np.cumsum(used) - 1 + len(v)
     pick = np.flatnonzero(used)
     f = f.copy()
+    g = f[flat]
+    middle = v[g].mean(1).astype(float)
+    many = np.zeros(len(v))
+    inner = np.zeros((len(v), 3))
+    for k in range(3):
+        np.add.at(inner, g[:, k], middle)
+        np.add.at(many, g[:, k], 1)
+    inner = inner[pick] / many[pick][:, None] - v[pick]
+    inner = v[pick] + inner * np.minimum(.6, .007 / np.maximum(np.linalg.norm(inner, axis=1), 1e-9))[:, None]
+    c['ao'][pick], kept = np.maximum(c['ao'][pick], open_sky(inner, n[pick].astype(float), tree)), c['ao'][pick]
     f[flat] = to[f[flat]]
-    for k in ('v', 'n', 'ao', 'w', 'uv'):
+    for k in ('v', 'n', 'ao', 'w', 'uv', 'fold'):
         c[k] = np.concatenate([c[k], c[k][pick]])
-    c['wear'] = np.concatenate([c['wear'], np.zeros(len(pick))])
+    c['ao'][pick] = kept
+    # (what is told as a way to an edge is true on the flat as well)
+    c['wear'] = np.concatenate([c['wear'], c['wear'][pick] * c['painted']])
     c['dirt'] = np.concatenate([c['dirt'], c['dirt'][pick] * .15])
     left = np.zeros(len(c['v']), bool)
     left[f.ravel()] = True
     to = np.cumsum(left) - 1
     c['f'] = to[f]
-    for k in ('v', 'n', 'wear', 'dirt', 'ao', 'w', 'uv'):
+    for k in ('v', 'n', 'wear', 'dirt', 'ao', 'w', 'uv', 'fold'):
         c[k] = c[k][left]
 
 
@@ -211,7 +232,7 @@ def sleeves(c, chunks):
         used[f[pick].ravel()] = True
         to = np.cumsum(used) - 1
         part['f'] = to[f[pick]]
-        for k in ('v', 'n', 'wear', 'dirt', 'uv', 'w'):
+        for k in ('v', 'n', 'wear', 'dirt', 'uv', 'w', 'fold'):
             part[k] = part[k][used]
     chunks.append(out)
 
@@ -228,13 +249,78 @@ def tucked(v):
     return s.astype(np.float32)
 
 
+def faced(c):
+    """A corner that thinning left with the look of the other side of its sheet is given that
+    of the faces about it, where those agree. Lit from behind, it stands out as a patch."""
+    v, f = c['v'].astype(float), c['f']
+    g = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    s = np.stack([sum(np.bincount(f[:, k], g[:, x], len(v)) for k in range(3)) for x in range(3)], 1)
+    whole = sum(np.bincount(f[:, k], np.linalg.norm(g, axis=1), len(v)) for k in range(3))
+    long = np.linalg.norm(s, axis=1)
+    s /= np.maximum(long, 1e-15)[:, None]
+    bad = (long > .6 * whole) & ((s * c['n']).sum(1) < .25) & (whole > 1e-9)
+    if bad.any():
+        c['n'] = np.where(bad[:, None], s, c['n']).astype(np.float32)
+    return int(bad.sum())
+
+
+def pressed(c, over):
+    """The cloth held down by what is worn over it: where it stands out through a plate
+    or a strap it is laid in under that, and let up again over the next faces."""
+    v, n, f = c['v'].astype(float), c['n'].astype(float), c['f']
+    need = np.zeros(len(v))
+    for o in over:
+        lo, hi = o['v'].min(0) - .012, o['v'].max(0) + .012
+        near = np.flatnonzero(((v > lo) & (v < hi)).all(1))
+        if not len(near):
+            continue
+        far, more = (.026, .0045) if o['key'].startswith('pauldron') else (.011, .0012)
+        tree = BVHTree.FromPolygons(o['v'].tolist(), o['f'].tolist(), all_triangles=True)
+        was = need.copy()
+        for i in near:
+            _, face, _, depth = tree.ray_cast(Vector(v[i] + n[i] * .0004), Vector(-n[i]), far)
+            if depth is not None and face.dot(Vector(n[i])) > .15:
+                need[i] = max(need[i], depth + more)
+        if (need > was).any():
+            print('pressed under', o['key'], o['side'], int((need > was).sum()), f'{need.max():.4f}', flush=True)
+    # (corners that lie on one another move as one)
+    one = np.unique(np.round(v, 6), axis=0, return_inverse=True)[1].ravel()
+    e = np.concatenate([one[f[:, [0, 1]]], one[f[:, [1, 2]]], one[f[:, [2, 0]]]])
+    e = np.concatenate([e, e[:, ::-1]])
+    least = np.zeros(one.max() + 1)
+    np.maximum.at(least, one, need)
+    wide = least.copy()
+    np.maximum.at(wide, e[:, 0], least[e[:, 1]])
+    many = np.maximum(np.bincount(e[:, 0], minlength=len(least)), 1)
+    d = wide
+    for _ in range(3):
+        d = np.maximum(.4 * d + .6 * np.bincount(e[:, 0], d[e[:, 1]], len(least)) / many, least)
+    c['v'] = (v - n * d[one][:, None]).astype(np.float32)
+
+
+def unseen(c, gone, tree):
+    """Of the faces with dark corners, those that are dark within as well: a wide one may look out between."""
+    at = np.flatnonzero(gone)
+    if not len(at):
+        return gone
+    a, b, d = (c['v'][c['f'][at, k]].astype(float) for k in range(3))
+    n = np.cross(b - a, d - a)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-14)
+    lit = np.zeros(len(at), bool)
+    for x, y, z in ((1, 1, 1), (4, 1, 1), (1, 4, 1), (1, 1, 4), (3, 3, .5), (.5, 3, 3), (3, .5, 3)):
+        lit |= open_sky((a * x + b * y + d * z) / (x + y + z), n, tree, *((64, .05, .00025) if c['small'] else ())) >= .012
+    out = gone.copy()
+    out[at[lit]] = False
+    return out
+
+
 def main():
     args = sys.argv[sys.argv.index('--') + 1:]
     folder, detail = args[0], float(args[1]) if len(args) > 1 else .4
     os.makedirs(folder, exist_ok=True)
     t0 = time.time()
     chunks = []
-    for module in ('suit', 'helmet', 'torso', 'limbs', 'projector'):
+    for module in ('suit', 'helmet', 'torso', 'limbs', 'projector', 'jets'):
         for key, r in make.parts(module, detail=detail):
             v, n, f = r['v'], r['n'], r['f']
             sides = [('left' if r.get('flip') else 'right', slice(None), slice(None))]
@@ -246,10 +332,12 @@ def main():
                 w = weigh(key, r, r['start'][vs] if 'start' in r else vv, side)
                 if key == 'suit':
                     vv = tucked(vv)
-                chunks.append(dict(key=key, side=side, v=vv, n=n[vs], f=ff, wear=r['wear'][vs] * (KNOCKED.get(key, .55) if r['material'] in PAINTED else 1), dirt=r['dirt'][vs], uv=r['uv'][vs] if 'uv' in r else np.tile([[1., 200.]], (len(vv), 1)),
-                                   w=w, m=palette.INDEX[r['material']], s=section(key), small='small' in r))
+                chunks.append(dict(key=key, side=side, v=vv, n=n[vs], f=ff, wear=r['wear'][vs], dirt=r['dirt'][vs], uv=r['uv'][vs] if 'uv' in r else np.tile([[1., 200.]], (len(vv), 1)),
+                                   fold=r['fold'][vs] if 'fold' in r else np.zeros((len(vv), 4), np.float32),
+                                   w=w, painted=r['material'] in PAINTED and 'small' not in r, m=palette.INDEX[r['material']], s=section(key), small='small' in r))
     print('parts', len(chunks), 'triangles', sum(len(c['f']) for c in chunks), f'{time.time() - t0:.0f}s', flush=True)
     for c in [c for c in chunks if c['key'] == 'suit']:
+        pressed(c, [o for o in chunks if o is not c and not o['small'] and o['s'] in ('lower', 'arms', 'upper') and not o['key'].startswith(('helmet', 'hose', 'cable', 'boot'))])
         sleeves(c, chunks)
     for c in chunks:
         # A corner whose faces look every way has no normal left: the shader would divide by it.
@@ -262,6 +350,12 @@ def main():
             for k in range(3):
                 on = lost[c['f'][:, k]] & (np.abs(g).sum(1) > .5)
                 n[c['f'][on, k]] = g[on]
+    split = {}
+    for c in chunks:
+        if c['painted'] and len(c['f']):
+            split[c['key']] = split.get(c['key'], 0) + knocks.knocked(c, KNOCKED.get(c['key'], .4), FRONT.get(c['key']), c['key'] in KNOCKED)
+    print('split at worn edges', sum(split.values()), split, f'{time.time() - t0:.0f}s', flush=True)
+    print('turned about', sum(faced(c) for c in chunks), 'corners', flush=True)
     base, vs, fs = 0, [], []
     for c in chunks:
         vs.append(c['v'])
@@ -274,25 +368,44 @@ def main():
         dark = c['ao'] < .012
         if c['key'] == 'suit':
             # and is not as dark, once it is out, as where it lay
-            c['ao'] = np.maximum(c['ao'], .34 * (1 - (c['w'][:, STILL].max(1) > .985)))
+            held = c['w'][:, STILL].max(1) > .985
+            # (as at the shoulders, whose shells ride on arms that hang lower than here)
+            out, y = np.abs(c['v'][:, 0]), c['v'][:, 1]
+            held &= ~((out > .085) & (out < .30) & (y > 1.35))
+            # and down the sides, which an arm held up lays bare
+            held &= ~((out > .10) & (y > 1.12) & (np.abs(c['n'][:, 0]) > .35))
+            c['ao'] = np.maximum(c['ao'], .34 * ~held)
         if c['key'] in UNDER:
             c['ao'] = np.maximum(c['ao'], .16)
             dark[:] = False
+        if c['key'] == 'helmet-visor':
+            # the pane dips under its lip at the corners: what is dark there would be drawn along the rows
+            c['ao'][:] = 1
+            dark[:] = False
+        if c['painted']:
+            # what lies back is not knocked
+            c['wear'] = np.clip(c['wear'] - .45 * np.clip(.62 - c['ao'], 0, 1), 0, 1).astype(np.float32)
         gone = dark[c['f']].all(1)
         if c['key'] == 'suit':
             # what a joint may yet uncover is kept
-            gone &= (c['w'][:, STILL].max(1) > .985)[c['f']].all(1)
+            gone &= held[c['f']].all(1)
+            # with a margin: its torn rim may not show past what lies over it
+            for _ in range(3):
+                shown = np.zeros(len(c['v']), bool)
+                shown[c['f'][~gone].ravel()] = True
+                gone &= ~shown[c['f']].any(1)
+        gone = unseen(c, gone, tree)
         c['f'] = c['f'][~gone]
         used = np.zeros(len(c['v']), bool)
         used[c['f'].ravel()] = True
         to = np.cumsum(used) - 1
         c['f'] = to[c['f']]
-        for k in ('v', 'n', 'wear', 'dirt', 'ao', 'w', 'uv'):
+        for k in ('v', 'n', 'wear', 'dirt', 'ao', 'w', 'uv', 'fold'):
             c[k] = c[k][used]
         if len(c['f']) and not c['small'] and c['key'] not in ('suit', 'back-pouch', 'thigh-pocket'):
-            calm(c)
+            calm(c, tree)
     print('sky', f'{time.time() - t0:.0f}s', flush=True)
-    meta = dict(bones=BONES, sections={})
+    meta = dict(bones=BONES, jets=jets.nodes(), sections={})
     for name in ('lower', 'arms', 'upper', 'pack'):
         cs = [c for c in chunks if c['s'] == name and len(c['f'])]
         base, idx = 0, []
@@ -312,7 +425,7 @@ def main():
                          np.concatenate([c['wear'] for c in cs]) * 255, np.concatenate([c['dirt'] for c in cs]) * 255, ao * 255], 1)
         put = {
             'position': np.concatenate([c['v'] for c in cs]).astype('<f4'), 'normal': np.concatenate([c['n'] for c in cs]).astype('<f4'),
-            'uv': np.concatenate([c['uv'] for c in cs]).astype('<f4'), 'kind': np.clip(np.round(kind), 0, 255).astype('u1'),
+            'uv': np.concatenate([c['uv'] for c in cs]).astype('<f4'), 'fold': np.concatenate([c['fold'] for c in cs]).astype('<f4'), 'kind': np.clip(np.round(kind), 0, 255).astype('u1'),
             'joints': top.astype('u1'), 'weights': b.astype('u1'), 'index': np.concatenate(idx).astype('<u4'),
         }
         for k, a in put.items():

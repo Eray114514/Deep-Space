@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import { Rig, Pose, REST } from './rig.js';
+import { Rig, Pose, REST, mounted } from './rig.js';
 import { Gait, TAU, wrap, ease, under } from './gait.js';
 import { airborne, carriedArm, chestTurn, hangArm, handTurn, seated, sliding, spine, turned, twisted } from './posture.js';
 import { swimming } from './swim.js';
 import { Hands, reaching } from './hands.js';
 import { Wrist } from './wrist.js';
 import { explorerModel } from './model.js';
-import { explorerSuitMaterial, paintForWebGL } from './suit-finish.js';
+import { FootShade } from './foot-shade.js';
+import { explorerGloveMaterial, explorerSuitMaterial, paintForWebGL } from './suit-finish.js';
 import { webgpuPort } from '../../webgpu/registry.js';
 import { PACE } from '../../locomotion.js';
 import { BODY_SHADE_LAYER } from '../../render-layers.js';
@@ -62,20 +63,28 @@ export class FirstPersonBody {
       mesh.layers.set(BODY_SHADE_LAYER);
       return mesh;
     }) : null;
+    this.footShade = new FootShade();
+    this.root.add(this.footShade.mesh);
     this.castShadow = true;
-    this.hands = new Hands(this.root, this.material);
+    this.gloveMaterial = explorerGloveMaterial(this.material);
+    this.hands = new Hands(this.root, this.gloveMaterial, !!this.shades);
     this.wrist = new Wrist();
+    this.jets = {};
     this.triangles = 0;
+    // how far the last picture was taken from (the renderer tells each thing it draws)
+    this.off = 0;
+    this.mesh.onBeforeRender = (_renderer, _scene, camera) => { this.off = _a.setFromMatrixPosition(camera.matrixWorld).distanceTo(_b.setFromMatrixPosition(this.root.matrixWorld)); };
     this.ready = explorerModel().then((parts) => {
-      if (!this.shades) for (const [name, g] of Object.entries(parts)) if (!name.endsWith('-shade')) [g].flat().forEach(paintForWebGL);
-      this.mesh.geometry = parts.lower;
-      this.arms.geometry = parts.arms;
-      this.upper.geometry = parts.upper;
-      this.pack.geometry = parts.pack;
-      this.hands.dress(parts.gloves);
+      if (!this.shades) for (const [name, g] of Object.entries(parts)) if (!name.endsWith('-shade') && name !== 'jets') (g.near || [g]).flat().forEach(paintForWebGL);
+      this.parts = parts;
+      this.hands.dress(parts, this.material);
+      this._detail(false);
+      // Four jets, under the pack and down the calves: each a node named for
+      // where it is (jet.back.L), looking along its -z the way it blows.
+      for (const jet of parts.jets) this.jets[jet.name] = Object.assign(mounted(this.bones.find((b) => b.name === jet.bone), jet), { radius: jet.radius });
       this.shades?.forEach((mesh, i) => { mesh.geometry = parts[`${shades[i]}-shade`]; });
       this.loaded = true;
-      this.root.traverse((o) => { if (o.isMesh && !this.shades?.includes(o)) this.triangles += (o.geometry.index?.count || 0) / 3; });
+      this.root.traverse((o) => { if (o.isMesh && !o.name.endsWith('-shade')) this.triangles += (o.geometry.index?.count || 0) / 3; });
     });
     this.ready.catch((error) => console.warn('Explorer suit failed to load', error));
 
@@ -84,6 +93,9 @@ export class FirstPersonBody {
     this.pose = new Pose();
     this.other = new Pose();
     this._up = new V(0, 1, 0);
+    // the ground about, and what the light from below comes to by it (setLighting)
+    this._land = new THREE.Color(0, 0, 0);
+    this._share = new THREE.Color(1, 1, 1);
     this._basisQuat = new Q();
     this._invBasisQuat = new Q();
     this._anchorWorld = new V();
@@ -115,6 +127,7 @@ export class FirstPersonBody {
     this.down = 0;
     this.raise = this.rise = this.sway = 0;
     this._hasAnchor = false;
+    this.eased = [0, 0];
     this.gait.reset();
     this.wrist.reset(this);
   }
@@ -125,19 +138,23 @@ export class FirstPersonBody {
     for (const mesh of this.shades || [this.mesh, this.arms, this.upper, this.pack]) mesh.castShadow = this._casts;
   }
 
+  /** How hot the throats of the jets are, 0 to 1: those of the pack, and those of the calves. */
+  heatJets(back, calf = back) { this.light.heat.value.set(back, back, calf, calf); }
+
   setLayer(layer) {
     const next = layer | 0;
     if (this._layer === next) return;
     this._layer = next;
-    this.root.traverse((o) => { if (!this.shades?.includes(o)) o.layers.set(next); });
+    this.root.traverse((o) => { if (!o.name.endsWith('-shade')) o.layers.set(next); });
     for (const model of this.hands.models.values()) model.mask = this.root.layers.mask;
   }
 
-  setLighting({ indoor = false, deckFill = 0, cabinLight = 1, daylight = 0, inCockpit = false, envMap = null, envMapRotation = null, envMapIntensity = 1, clouded = 0, land = null } = {}) {
+  setLighting({ indoor = false, deckFill = 0, cabinLight = 1, daylight = 0, inCockpit = false, envMap = null, envMapRotation = null, envMapIntensity = 1, clouded = 0, land = null, share = null } = {}) {
     const { fill, rim, sky, gnd, sun, room, cloud } = this.light;
     room.value = indoor ? 1 : 0;
     cloud.value = clouded;
-    if (land) this.light.land.value.copy(land); else this.light.land.value.setRGB(0, 0, 0);
+    if (land) this._land.copy(land); else this._land.setRGB(0, 0, 0);
+    if (share) this._share.copy(share); else this._share.setRGB(1, 1, 1);
     if (!indoor) {
       // Out of doors the sky and the ground are light enough.
       for (const { value } of [fill, rim, sky, gnd]) value.set(0, 0, 0);
@@ -151,11 +168,12 @@ export class FirstPersonBody {
       gnd.value.set(.04 * k, .04 * k, .05 * k);
       sun.value = .90;
     }
-    const m = this.material;
-    if (m.envMap !== envMap) { m.envMap = envMap; m.needsUpdate = true; }
-    m.envMapIntensity = envMap ? envMapIntensity : 1;
-    if (envMap && envMapRotation) m.envMapRotation.copy(envMapRotation);
-    else m.envMapRotation.set(0, 0, 0);
+    for (const m of [this.material, this.gloveMaterial]) {
+      if (m.envMap !== envMap) { m.envMap = envMap; m.needsUpdate = true; }
+      m.envMapIntensity = envMap ? envMapIntensity : 1;
+      if (envMap && envMapRotation) m.envMapRotation.copy(envMapRotation);
+      else m.envMapRotation.set(0, 0, 0);
+    }
   }
 
   // The flat frame is carried round the planet with the walker.
@@ -216,6 +234,10 @@ export class FirstPersonBody {
     if (typeof groundHeight === 'function') this.groundHeight = groundHeight;
     else if (framed) this.groundHeight = null;
 
+    const soon = this._live ? 1 - Math.exp(-2.5 * dt) : 1;
+    this.light.share.value.lerp(this._share, soon);
+    this.light.land.value.lerp(this._land, soon);
+
     // Nothing of the body is in a magnified sight; whoever watches keeps it all.
     const scoped = !external && (Number(ads) || 0) > .6 && !!hasScope;
     const shown = this.enabled && (state === 'walk' || state === 'shipwalk' || dive || (seat && sit > 1e-3))
@@ -229,6 +251,7 @@ export class FirstPersonBody {
     }
     this.root.visible = true;
     this.external = external;
+    this._detail(external && this.off > (this.away ? 6 : 7));
     this._soak(dt || 0, water, swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0);
     this.framed = framed;
     this.wSwim = swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0;
@@ -300,6 +323,7 @@ export class FirstPersonBody {
       for (const p of [pose.pelvis, ...pose.ankle]) p.y += eye;
       turned(pose.headQ, -clamp(pitch * .7, -.8, .6), clamp(-lookYaw, -1.1, 1.1));
       this._lay(yaw, _a.set(0, 0, 0));
+      this.footShade.update(this.gait.boots, this.rig.at.ankle, 0, 0);
       return;
     }
 
@@ -441,6 +465,7 @@ export class FirstPersonBody {
       if (fold > .01) pose.waistQ.multiply(_q.setFromAxisAngle(X, -fold));
     }
     this._lay(yaw, _a.subVectors(this._root, this._localPos));
+    this.footShade.update(g.boots, this.rig.at.ankle, this._localPos.y, (1 - this.wSwim) * (1 - sit) * (1 - .7 * this.wSlide));
   }
 
   _ahead(b, yaw) { return -(b.at.x - this._root.x) * Math.sin(yaw) - (b.at.z - this._root.z) * Math.cos(yaw); }
@@ -470,6 +495,15 @@ export class FirstPersonBody {
     if (to > 0) { w.x = to > w.x || w.y < .1 ? to : w.x + (to - w.x) * ease(.05, dt); w.y = w.z = 1; }
     else { w.y = Math.max(0, w.y - dt / 90); w.z = Math.max(0, w.z - dt / 16); }
     w.w = swimming > .5 || water > 1.05 ? 1 : Math.max(0, w.w - dt / 30);
+  }
+
+  // Some metres off a third of the triangles draws the same picture.
+  _detail(away) {
+    const { parts } = this;
+    if (!parts || away === this.away) return;
+    this.away = away;
+    for (const [mesh, name] of [[this.mesh, 'lower'], [this.arms, 'arms'], [this.upper, 'upper'], [this.pack, 'pack']]) mesh.geometry = parts[away ? `${name}-far` : name];
+    this.hands.gloves.forEach((mesh, i) => { mesh.geometry = parts.gloves[away ? 'far' : 'near'][i]; });
   }
 
   // Walking, running, standing and going low: feet first, then the rest.
@@ -562,6 +596,16 @@ export class FirstPersonBody {
       pose.knee[i].set(-Math.sin(turnOut) + side * lerp(.05, .22, k), 0, -Math.cos(turnOut));
       if (going > .002) { const K = S.leg[i]; pose.knee[i].lerp(_a.set(K[2] + side * .10 * low, K[3], K[4]).normalize().applyAxisAngle(Y, turnOut - K[1] * .55), going); }
       if (k > .01 && !i) pose.knee[i].y += .1 * kneel;
+      // At ease nobody stands with both feet alike: the right one rests a little ahead
+      // and turned out. It is set down so, and stays till it is next lifted.
+      if (b.swing || !this._live) this.eased[i] += (rest - this.eased[i]) * (this._live ? ease(12, dt) : 1);
+      const eased = this.eased[i];
+      if (eased > .002) {
+        const out = (i ? .15 : .02) * eased;
+        pose.ankle[i].x += (i ? .014 : -.004) * eased; pose.ankle[i].z += (i ? -.038 : .010) * eased;
+        pose.foot[i].premultiply(_q.setFromAxisAngle(Y, -side * out));
+        pose.knee[i].applyAxisAngle(Y, -side * out);
+      }
     }
 
     // Arms as they were carried; held some way of their own low, and in water
@@ -574,7 +618,7 @@ export class FirstPersonBody {
       const side = i ? 1 : -1, drive = side * Math.cos(p - .16) * way;
       const idle = Math.sin(t * .9 + i * 2.1) * .014;
       const joints = {
-        raise: -.05 + idle, out: .125 + .012 * breath * rest - .03 * side * shift * rest, bend: .30, inward: .10, roll: .12, curl: .46,
+        raise: -.05 + idle, out: .125 + .012 * breath * rest - .03 * side * shift * rest, bend: .30, inward: .10, roll: .12, curl: i ? .49 : .44,
       };
       // Low, the hands come up before the body; on the knee one rests on it
       const crouched = { raise: .20 + .22 * drive * m, out: .24, bend: .98 + .1 * drive * m, inward: .34, roll: .55, curl: .5 };
@@ -625,6 +669,7 @@ export class FirstPersonBody {
     this.hands.hold(this, this.pose, origin, yaw);
     if (this._raising) { this._view.yaw = yaw; this.wrist.aim(this.pose, this, origin, this._view); }
     this.rig.lay(this.pose, origin, yaw, this.hands.grips, this._raising ? this.wrist.raise : null);
+    this.light.bent.value.copy(this.rig.bent);
     this.hands.follow(this);
     this.root.updateMatrixWorld(true);
     if (this._raising) this.wrist.settle(this);
@@ -642,6 +687,7 @@ blank.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)
 blank.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
 blank.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
 blank.setAttribute('kind', new THREE.BufferAttribute(new Uint8Array(12), 4, true));
+blank.setAttribute('fold', new THREE.BufferAttribute(new Int16Array(12), 4, true));
 blank.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(12), 4));
 blank.setAttribute('skinWeight', new THREE.BufferAttribute(new Uint8Array(12).fill(64), 4, true));
 blank.setIndex([0, 1, 2]);

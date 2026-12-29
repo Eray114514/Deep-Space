@@ -356,17 +356,17 @@ test('ColonistRig instantiates explorer, engineer & security palettes and animat
   }
 });
 
-// The suit comes as a file: hand it over as the page would get it.
+// The suit and its gloves come as files: hand them over as the page would get them.
 const suitBytes = readFileSync(new URL('../assets/explorer/explorer.glb', import.meta.url));
-globalThis.fetch = async () => new Response(suitBytes);
+globalThis.fetch = async (path) => new Response(readFileSync(new URL('../assets/explorer/' + path.split('?')[0].split('/').at(-1), import.meta.url)));
 const explorer = new FirstPersonBody({ groundHeight: slopedGround });
 await explorer.ready;
 
 const suitParts = await explorerModel();
 test('Explorer suit: one skeleton, sound weights, and within its budget', () => {
   const sections = [explorer.mesh, explorer.arms, explorer.upper, explorer.pack];
-  assert.ok(explorer.loaded && suitBytes.length < 4e6, `suit is ${(suitBytes.length / 1e6).toFixed(2)} MB`);
-  assert.ok(explorer.triangles > 1e5 && explorer.triangles < 3e5, `${explorer.triangles} triangles`);
+  assert.ok(explorer.loaded && suitBytes.length < 5e6, `suit is ${(suitBytes.length / 1e6).toFixed(2)} MB`);
+  assert.ok(explorer.triangles > 1e5 && explorer.triangles < 3.4e5, `${explorer.triangles} triangles`);
   for (const mesh of sections) {
     assert.ok(mesh.isSkinnedMesh && mesh.skeleton === explorer.skeleton && mesh.geometry.index.count > 0);
     const { position, normal, skinWeight, skinIndex } = mesh.geometry.attributes;
@@ -384,15 +384,27 @@ test('Explorer suit: one skeleton, sound weights, and within its budget', () => 
     }
   }
   for (const name of ['lower', 'arms', 'upper', 'pack']) {
-    const full = suitParts[name], shade = suitParts[`${name}-shade`];
-    assert.ok(shade.attributes.position === full.attributes.position && shade.attributes.skinWeight === full.attributes.skinWeight, `the shadow of ${name} has its own copy of the vertices`);
+    const full = suitParts[name], shade = suitParts[`${name}-shade`], far = suitParts[`${name}-far`];
+    assert.ok(far.attributes.position === full.attributes.position && far.attributes.skinWeight === full.attributes.skinWeight, `${name} from afar has its own copy of the vertices`);
+    // the shadow's outline is held a little under the cloth, so it needs vertices of its own: few of them
+    assert.ok(shade.attributes.position.count < full.attributes.position.count / 5, `the shadow of ${name} keeps ${shade.attributes.position.count} vertices`);
+    const [outer, inner] = [full, shade].map(({ attributes: { position } }) => new THREE.Box3().setFromBufferAttribute(position));
+    // (in the grooves of a sole, under is out: by as much as it is held in)
+    assert.ok(outer.expandByScalar(.004).containsBox(inner), `the shadow of ${name} reaches out of the suit`);
     assert.ok(shade.index.count > 300 && shade.index.count < full.index.count / 5, `${name} casts ${shade.index.count / 3} triangles`);
   }
+  // the trousers know how they lie on a bent leg, and nothing else moves with one
+  const folds = (g) => { const f = g.attributes.fold; let most = 0; for (let i = 0; i < f.count; i++) most = Math.max(most, Math.abs(f.getW(i))); return most; };
+  assert.ok(folds(suitParts.lower) > .2 && folds(suitParts.arms) === 0 && folds(suitParts.pack) === 0, 'only the trousers fold as a leg bends');
   for (const glove of explorer.hands.gloves) {
-    const g = glove.geometry;
-    assert.equal(g.morphAttributes.position[0].count, g.attributes.position.count);
-    assertFiniteArray(g.morphAttributes.position[0].array, 'closed glove');
-    assertFiniteArray(g.morphAttributes.normal[0].array, 'closed glove normals');
+    const { attributes: { position, skinIndex, skinWeight }, index } = glove.geometry;
+    assertFiniteArray(position.array, 'glove');
+    assert.ok(index.count / 3 > 8000 && index.count / 3 < 16000, `a glove of ${index.count / 3} triangles`);
+    for (let i = 0; i < position.count; i++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) { sum += skinWeight.getComponent(i, k); assert.ok(skinIndex.getComponent(i, k) < glove.skeleton.bones.length); }
+      assert.ok(Math.abs(sum - 1) < .02, `glove vertex ${i}: weights ${sum}`);
+    }
   }
 });
 
@@ -603,8 +615,9 @@ test('Explorer across perspectives, cockpit and harness poses', () => {
   });
   assert.equal(fp.root.visible, true, 'FirstPersonBody visible when seated in command seat');
   assert.equal(fp.wSeat, 1, 'wSeat equals 1 when fully seated');
-  assert.ok(fp.hands.gloves[1].morphTargetInfluences[0] > .85, 'right hand grasps the stick');
-  assert.ok(fp.hands.gloves[0].morphTargetInfluences[0] < .15, 'left hand rests on the keypad');
+  const closed = (hand) => hand.pose[5] + hand.pose[6];        // the middle finger's first two joints
+  assert.ok(closed(fp.hands.bones[1]) > 1.6, 'right hand grasps the stick');
+  assert.ok(closed(fp.hands.bones[0]) < 1.2, 'left hand rests on the keypad');
   const { at } = fp.rig;
   for (const [i, wrist] of at.wrist.entries()) {
     const hand = fp.hands.gloves[i];
@@ -663,6 +676,14 @@ test('Explorer across perspectives, cockpit and harness poses', () => {
   }
 
   fp.setLayer(0);
+  fp.setLighting({ indoor: false });
+  for (let i = 0; i < 6; i++) fp.update(1 / 60, { state: 'walk', pos, up: planetUp });
+  fp.setLighting({ indoor: false, land: new THREE.Color(.8, .84, .88), share: new THREE.Color(8, 8, 8) });
+  for (let i = 0; i < 6; i++) fp.update(1 / 60, { state: 'walk', pos, up: planetUp });
+  const { share } = fp.light;
+  assert.ok(share.value.r > 1 && share.value.r < 4, `stepping onto snow the light from below comes up by degrees: ${share.value.r}`);
+  for (let i = 0; i < 240; i++) fp.update(1 / 60, { state: 'walk', pos, up: planetUp });
+  assert.ok(share.value.r > 7.9, `and all the way: ${share.value.r}`);
   fp.setLighting({ indoor: false });
   fp.dispose();
 });

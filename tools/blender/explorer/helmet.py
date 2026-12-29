@@ -1,8 +1,11 @@
 """The helmet: long folded planes from brow to nape, a kite of dark visor, and
 one band of second shell running from the chin round to the back."""
+import inspect
+import field
 from field import *
+import crisp, make
 
-PARTS = {}
+PARTS, MADE = {}, {}
 CENTRE = V(0, 1.676, .014)
 SCALE = F(1.03)
 PIVOT = V(0, 1.596, .014)          # the head turns about this; the seal is a ball round it
@@ -119,11 +122,65 @@ def shell(p):
     return smax(d, -(body(p) + F(.0060)), .0010)
 
 
-@part('helmet-visor', 'visor', (-.14, 1.60, -.18), (.14, 1.80, .04), 6000)
-def visor(p):
-    d = body(p) + F(.0008)
-    d = cmax(d, visor_region(p), .0022, .0008)
-    return smax(d, -(body(p) + F(.0048)), .0008)
+def visor(detail=1.):
+    """One sheet of glass, bent and not folded: laid out in rows, for a mirror shows every
+    crease and every sliver there is. It lies in the form of the shell, whose folds are
+    eased over some centimetres, and goes in under the lip that holds it."""
+    def go():
+        S, Y = np.linspace(-.166, .166, 167), np.linspace(-.114, .080, 98)
+        u, h = np.meshgrid(S, Y, indexing='ij')
+        turn = u.ravel() / .125
+        at = lambda r, t, y: np.stack([r * np.sin(t), y, .012 - r * np.cos(t)], -1) * float(SCALE) + CENTRE
+        lo, hi = np.full(u.size, .05), np.full(u.size, .22)
+        for _ in range(24):
+            mid = (lo + hi) / 2
+            over = body(at(mid, turn, h.ravel()).astype(F)) > -.0008
+            lo, hi = np.where(over, lo, mid), np.where(over, mid, hi)
+        r = ((lo + hi) / 2).reshape(u.shape)
+        for axis, soft in ((0, .0125 / (S[1] - S[0])), (1, .0085 / (Y[1] - Y[0]))):
+            k = np.arange(-int(soft * 3), int(soft * 3) + 1)
+            g = np.exp(-(k / soft)**2 / 2)
+            # (carried on past its ends as it was going)
+            pad = [(0, 0), (0, 0)]
+            pad[axis] = (len(k) // 2,) * 2
+            r = np.apply_along_axis(np.convolve, axis, np.pad(r, pad, mode='reflect', reflect_type='odd'), g / g.sum(), 'valid')
+        p = at(r, u / .125, h)
+        n = np.cross(np.gradient(p, axis=0), np.gradient(p, axis=1))
+        n /= np.linalg.norm(n, axis=2, keepdims=True)
+        if (n[:, :, 2] * -1).mean() < 0:
+            n = -n
+        inside = (visor_region(at(r, u / .125, h).reshape(-1, 3).astype(F)) - F(.0012)).reshape(u.shape)
+        look = lambda a, i, y: np.stack([np.interp(y, Y, a[i, :, k]) for k in range(3)], 1)
+        v, nn, f, rows, last = [], [], [], 26, None
+        for i in range(len(S)):
+            d = inside[i]
+            on = np.flatnonzero(d <= 0)
+            if not len(on):
+                continue
+            a, b = on[0], on[-1]
+            y0 = Y[a] - (Y[1] - Y[0]) * d[a] / min(d[a] - d[a - 1], -1e-9)
+            y1 = Y[b] + (Y[1] - Y[0]) * -d[b] / max(d[b + 1] - d[b], 1e-9)
+            y = y0 + (y1 - y0) * np.linspace(0, 1, rows)
+            q, m = look(p, i, y), look(n, i, y)
+            m /= np.linalg.norm(m, axis=1, keepdims=True)
+            base = len(v) * (rows + 2)
+            v.append(np.concatenate([q[:1] - m[:1] * .004, q, q[-1:] - m[-1:] * .004]))
+            nn.append(np.concatenate([m[:1], m, m[-1:]]))
+            if last is not None:
+                for k in range(rows + 1):
+                    f += [(last + k, last + k + 1, base + k), (last + k + 1, base + k + 1, base + k)]
+            last = base
+        v, nn, f = np.concatenate(v).astype(F), np.concatenate(nn).astype(F), np.array(f)
+        g = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        if (g * nn[f[:, 0]]).sum() < 0:
+            f = f[:, ::-1]
+        zero = np.zeros(len(v), F)
+        return dict(v=v, f=f, n=nn, wear=zero, dirt=zero)
+    r = crisp.kept('helmet-visor', go, inspect.getsource(visor), inspect.getsource(body), inspect.getsource(visor_region), str(VISOR))
+    return dict(r, material='visor', bone='head', mirror=False, raw=0)
+
+
+MADE['helmet-visor'] = visor
 
 
 BLADE = [(.0310, -.1130), (.0510, -.1035), (.0970, -.0505), (.1390, -.0135), (.1390, -.0310), (.1040, -.0680), (.0600, -.1180), (.0340, -.1240)]
@@ -189,25 +246,59 @@ def tab(p):
 def lamps(p):
     s, yy = wrapped(p)
     d = cmax(body(p) - F(.0062), lamp_region(p), .0030, .0008)
-    d = cut(d, lens(s, yy) - F(.0010), .0046, .0006)
+    d = cut(d, lens(s, yy) - F(.0012), .0120, .0004)     # right through, or its floor would show in the glass
     d = cut(d, np.hypot(s, yy - F(.0868)) - F(.0062), .0050, .0006)
     d = seam(d, np.abs(s) - F(.0095), .0010, .0020)
     return np.maximum(d, -(body(p) + F(.0050)))
 
 
+LENSES, LENS = ((.0125, .0200), (.0222, .0290)), (.0812, .0920)
+
+
 def lens(s, yy):
     """Two lamps a side."""
     out = None
-    for a, b in ((.0125, .0200), (.0222, .0290)):
-        d = rounded(s, yy, [(a, .0812), (b, .0812), (b, .0920), (a, .0920)], .0010)
+    for a, b in LENSES:
+        d = rounded(s, yy, [(a, LENS[0]), (b, LENS[0]), (b, LENS[1]), (a, LENS[1])], .0010)
         out = d if out is None else np.minimum(out, d)
     return out
 
 
-@part('helmet-lamp', 'lamp', (-.05, 1.78, -.18), (.05, 1.84, -.08), 1000, .0006)
-def lamp(p):
-    s, yy = wrapped(p)
-    return np.maximum(cmax(body(p) - F(.0044), lens(s, yy) + F(.0002), .0006, .0003), -(body(p) - F(.0002)))
+def lamp(detail=1.):
+    """Laid out point by point, a millimetre under the rim of its opening: glass has no seam to show."""
+    def go():
+        v, f = [], []
+        # a skirt goes down round each
+        steps = lambda a, b, n: np.array([a, *np.linspace(a, b, n), b])
+        for a, b in LENSES:
+            u, h = np.meshgrid(steps(a - .0006, b + .0006, 7), steps(LENS[0] - .0006, LENS[1] + .0006, 9), indexing='ij')
+            deep = np.zeros(u.shape)
+            deep[[0, -1]] = deep[:, [0, -1]] = 1
+            lo, hi, turn = np.full(u.size, .05), np.full(u.size, .22), u.ravel() / .125
+            at = lambda r: (np.stack([r * np.sin(turn), h.ravel(), .012 - r * np.cos(turn)], 1) * SCALE + CENTRE).astype(F)
+            to = np.where(deep.ravel() > 0, .0005, .0054)
+            for _ in range(24):
+                mid = (lo + hi) / 2
+                over = body(at(mid)) > to
+                lo, hi = np.where(over, lo, mid), np.where(over, mid, hi)
+            base, (m, n) = len(v), u.shape
+            v += list(at((lo + hi) / 2))
+            for i in range(m - 1):
+                for k in range(n - 1):
+                    q = base + i * n + k
+                    f += [(q, q + 1, q + n), (q + 1, q + n + 1, q + n)]
+        v, f = np.array(v, F), np.array(f)
+        n = field.normals(body, v)
+        g = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        if (g * n[f[:, 0]]).sum() < 0:
+            f = f[:, ::-1]
+        zero = np.zeros(len(v), F)
+        return dict(v=v, f=f, n=n, wear=zero, dirt=zero)
+    r = crisp.kept('helmet-lamp', go, inspect.getsource(lamp), str((LENSES, LENS)))
+    return make.mirrored(dict(r, material='lamp', bone='head', mirror=True, raw=0))
+
+
+MADE['helmet-lamp'] = lamp
 
 
 @part('helmet-eye', 'visor', (-.012, 1.79, -.18), (.012, 1.83, -.10), 400, .0006)

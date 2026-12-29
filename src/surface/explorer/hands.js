@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { BODY_SHADE_LAYER } from '../../render-layers.js';
 import { handTurn } from './posture.js';
+import { GloveBones, POSES, blend, curled, pointing } from './glove.js';
+import { ToolArm, shapeOf } from './tool-arm.js';
 
 // The two gloves, and what they are on: a tool, a switch, the ship's stick,
 // the parachute's handles. What a hand has hold of has the say over the arm.
@@ -10,32 +13,22 @@ const X = new V(1, 0, 0), Y = new V(0, 1, 0);
 const WRIST = .022;             // from the wrist to where the glove is modelled from
 
 // The first-person tool owns its animation, materials and buffers. Sample its
-// local transforms in the shoulders' frame for the view from outside. Only the
-// glove up to the pressure seal is drawn: the skeleton has the arms.
+// local transforms in the shoulders' frame for the view from outside, where the
+// hands that hold it are the body's own.
 class HeldModel {
   constructor(source) {
     this.root = new THREE.Group();
     this.parts = [];
-    this.wrists = [];
-    this.crops = [];
+    this.hands = [];
     const visit = (node, parent) => {
-      const count = node.geometry?.userData.gloveCount;
-      let geometry = node.geometry;
-      if (count) {
-        geometry = new THREE.BufferGeometry();
-        for (const [key, buffer] of Object.entries(node.geometry.attributes)) geometry.setAttribute(key, buffer);
-        geometry.setIndex(node.geometry.index);
-        geometry.setDrawRange(0, count);
-        this.crops.push(geometry);
-      }
-      const copy = node.isMesh ? new THREE.Mesh(geometry, node.material) : new THREE.Group();
+      const copy = node.isMesh ? new THREE.Mesh(node.geometry, node.material) : new THREE.Group();
       copy.castShadow = copy.receiveShadow = !!node.isMesh && !node.material.transparent;
       copy.frustumCulled = false;
       copy.matrixAutoUpdate = false;
       parent.add(copy);
       this.parts.push([node, copy]);
-      if (node.name === 'fp-left-hand') this.wrists[0] = copy;
-      if (node.name === 'fp-right-hand') this.wrists[1] = copy;
+      const { hand } = node.userData;
+      if (hand) { this.hands[hand.side < 0 ? 0 : 1] = { copy, hand, shape: new Float32Array(28) }; return; }
       for (const child of node.children) visit(child, copy);
     };
     visit(source, this.root);
@@ -63,44 +56,63 @@ export function reaching(reach, at, yaw) {
 }
 
 export class Hands {
-  constructor(root, material) {
+  constructor(root, material, shaded) {
     this.root = root;
+    this.material = material;
     this.models = new Map();
-    this.gloves = [-1, 1].map((side) => {
-      const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
-      mesh.name = side < 0 ? 'explorer-glove-left' : 'explorer-glove-right';
+    this.arms = new Map();        // of the views that have arms of their own: a tool's, the parachute's
+    this.bones = [-1, 1].map((side) => new GloveBones(side));
+    const pair = (name) => this.bones.map((bones, i) => {
+      const mesh = new THREE.SkinnedMesh(blank, material);
+      mesh.name = `explorer-glove-${i ? 'right' : 'left'}${name}`;
       mesh.frustumCulled = false;
-      mesh.receiveShadow = true;
       mesh.visible = false;
+      bones.bind(mesh);
       root.add(mesh);
       return mesh;
     });
-    // in the root's space: { w, p: wrist, q: hand, pole }
-    this.grips = [0, 1].map(() => ({ w: 0, p: new V(), q: new Q(), pole: new V() }));
+    this.gloves = pair('');
+    for (const mesh of this.gloves) mesh.receiveShadow = true;
+    // as the suit has it: an outline casts the shadow, which no eye is shown
+    this.shades = shaded ? pair('-shade') : null;
+    this.shades?.forEach((mesh) => mesh.layers.set(BODY_SHADE_LAYER));
+    // in the root's space: { w, p: wrist, q: hand, pole }, and what the fingers do there
+    this.grips = [0, 1].map(() => ({ w: 0, p: new V(), q: new Q(), pole: new V(), shape: null, much: 0 }));
   }
 
-  dress(gloves) {
-    this.gloves.forEach((mesh, i) => {
-      mesh.geometry = gloves[i];
-      mesh.updateMorphTargets();
-    });
+  dress(parts, suit) {
+    const { gloves } = parts;
+    this.suit = { parts, suit, glove: this.material };
+    this.gloves.forEach((mesh, i) => { mesh.geometry = gloves.near[i]; });
+    this.shades?.forEach((mesh, i) => { mesh.geometry = gloves.shade[i]; });
     // the tip of the pointing finger, from the wrist, and the way it points
-    const p = gloves[1].morphAttributes.position[1], tip = new V(0, 0, 1), last = new V();
-    for (let i = 0; i < p.count; i++) if (p.getZ(i) < tip.z) tip.fromBufferAttribute(p, i);
-    let n = 0;
-    for (let i = 0; i < p.count; i++) if (_p.fromBufferAttribute(p, i).z < tip.z + .032 && _p.z > tip.z + .018 && Math.hypot(_p.x - tip.x, _p.y - tip.y) < .022) { last.add(_p); n++; }
-    this.finger = { tip: tip.clone().setZ(tip.z - WRIST), along: tip.sub(last.divideScalar(Math.max(1, n))).normalize() };
+    const { tip, along } = pointing();
+    this.finger = { tip: tip.setZ(tip.z - WRIST), along };
     this.dressed = true;
+  }
+
+  /**
+   * What is held before the player's own eyes is drawn by itself, and the arms
+   * with it: each node of `held` that says what a hand does there gets one.
+   */
+  sleeves(held) {
+    let arms = this.arms.get(held);
+    if (!arms) {
+      arms = [];
+      held.traverse((node) => { if (node.userData.hand) arms.push(node); });
+      this.arms.set(held, arms = arms.map((node) => new ToolArm(node, this.suit)));
+    }
+    for (const arm of arms) arm.update();
   }
 
   /** Before the bones are laid: where each hand has to be. */
   hold(body, pose, origin, yaw) {
     const { motion, external, wSeat } = body, { held, dive, loose, seat, pitch, reach, release } = motion;
     const base = _base.setFromAxisAngle(Y, yaw), at = body._localPos;
-    for (const g of this.grips) g.w = 0;
+    for (const g of this.grips) { g.w = 0; g.much = 0; }
     if (this.current) this.current.root.visible = false;
     this.current = null;
-    this.release = 0;
+    if (this.dressed && held && !external) this.sleeves(held);
     // From within the tool is drawn by its own pass, and this one is its shadow.
     if (held && body.loaded && (external || !body.framed)) {
       if (!this.models.has(held)) {
@@ -120,10 +132,11 @@ export class Hands {
       this.root.updateMatrixWorld(true);
       _inverse.copy(this.root.matrixWorld).invert();
       for (let i = 0; i < 2; i++) {
-        const socket = this.current.wrists[i], g = this.grips[i];
-        if (!socket) continue;
-        g.w = 1;
-        _m.multiplyMatrices(_inverse, socket.matrixWorld);
+        const on = this.current.hands[i], g = this.grips[i];
+        if (!on) continue;
+        g.w = g.much = 1;
+        g.shape = shapeOf(on.shape, on.hand);
+        _m.multiplyMatrices(_inverse, on.copy.matrixWorld);
         g.p.set(0, 0, WRIST).applyMatrix4(_m);
         g.q.setFromRotationMatrix(_m);
         g.pole.set((i ? 1 : -1) * .52, -1, .35).applyQuaternion(base);
@@ -137,7 +150,7 @@ export class Hands {
       handTurn(g.q, _a.set(0, .15, -1).applyQuaternion(base), _b.set((i ? 1 : -1) * .35, 1, 0).applyQuaternion(base));
       g.pole.set((i ? 1 : -1) * .5, -1, .3).applyQuaternion(base);
       g.w = press;
-      pose.curl[i] = lerp(pose.curl[i], .04, press);
+      g.shape = POSES.point; g.much = press;
     }
     if (release > 0) {
       // Follow through from the instant the thing leaves the hand.
@@ -146,7 +159,7 @@ export class Hands {
       handTurn(_q, _a.set(.1, .1, -1).applyQuaternion(base), _b.set(-.4, 1, 0).applyQuaternion(base));
       if (g.w > 0) { g.p.lerp(_p, w); g.q.slerp(_q, w); } else { g.p.copy(_p); g.q.copy(_q); g.w = w; g.pole.set(-.5, -1, .3).applyQuaternion(base); }
       pose.curl[0] = lerp(.6, .03, w);
-      this.release = release;
+      g.much *= 1 - w;
     }
     if (seat && wSeat > 0) {
       // See command_seat.py. The stick and the keypad ride the rotating chair:
@@ -155,7 +168,7 @@ export class Hands {
       for (let i = 0; i < 2; i++) {
         const s = i ? 1 : -1, g = this.grips[i]; let grasp = 0;
         _p.set(s * (i ? .365 : .333), i ? .827 : .773, i ? -.118 : -.11);
-        if (i && seat.stick) _p.set(.03, .092, .082).applyQuaternion(seat.stick).add(STICK);
+        if (i && seat.stick) _p.set(.044, .0913, .0765).applyQuaternion(seat.stick).add(STICK);
         _p.x -= s * .107 * off;
         _p.y += .105 * Math.sin(Math.PI * off) - (i ? .074 : .02) * off;
         _p.z -= .145 * off;
@@ -168,7 +181,7 @@ export class Hands {
           // covers the rubber crossbar and lifts clear before withdrawing.
           _b.set(.026, .185, -.058).applyQuaternion(throttle.quaternion).add(throttle.position).sub(at);
           _r.setFromEuler(_euler.set(-.17, .81, .10, 'YXZ'));
-          _b.add(_a.set(0, .055, .117).applyQuaternion(_r));
+          _b.add(_a.set(0, .0436, .1207).applyQuaternion(_r));
           _p.lerp(_b, reach);
           _p.y += .10 * Math.sin(Math.PI * reach);
           _q.slerp(_r, reach);
@@ -176,8 +189,8 @@ export class Hands {
         if (seat.grips) {
           // both hands on a yoke, and round with it
           const { p, q, hold = 1 } = seat.grips[i], go = smoothstep(hold, 0, .80);
-          _p.copy(p).sub(at);
           _q.copy(q);
+          _p.set(0, .0064, .0239).applyQuaternion(_q).add(p).sub(at);
           if (hold < 1) {
             // up from the thigh, over the rim from behind and above, and only then closed on it
             _r.copy(_q); _a.set(0, .045, .075).applyQuaternion(_r).multiplyScalar(1 - smoothstep(hold, .55, .86)); _p.add(_a);
@@ -188,7 +201,9 @@ export class Hands {
         }
         if (g.w > 0) { g.p.lerp(_p, wSeat); g.q.slerp(_q, wSeat); g.w = Math.max(g.w, wSeat); } else { g.p.copy(_p); g.q.copy(_q); g.w = wSeat; }
         g.pole.set(.45 * s, seat.grips ? -1.1 : -.6, seat.grips ? .35 : 1).applyQuaternion(turn);
-        pose.curl[i] = lerp(pose.curl[i], seat.grips ? grasp : i ? .95 - .8 * off : .06 + .56 * reach, wSeat);
+        pose.curl[i] = lerp(pose.curl[i], i || seat.grips ? .4 : .3, wSeat);
+        g.shape = seat.grips ? POSES.wheel : i ? POSES.stick : POSES.bar;
+        g.much = wSeat * (seat.grips ? smoothstep(grasp, 0, .7) : i ? 1 - off : reach);
       }
     }
     if (dive) {
@@ -198,7 +213,8 @@ export class Hands {
         g.p.copy(from.p).sub(at);
         g.q.copy(from.q);
         g.pole.copy(from.pole);
-        pose.curl[i] = from.curl;
+        g.shape = POSES.handle; g.much = from.curl;
+        pose.curl[i] = .1;
       }
     } else if (loose?.w > 0 && !held) {
       // Before a jump and after it: on the way to where the harness has them, or from there.
@@ -209,7 +225,8 @@ export class Hands {
         g.p.copy(from.p).applyQuaternion(base); g.p.y += loose.eye;
         g.q.copy(base).multiply(from.q);
         g.pole.copy(from.pole).applyQuaternion(base);
-        pose.curl[i] = lerp(pose.curl[i], from.curl, g.w);
+        g.shape = POSES.handle; g.much = g.w * from.curl;
+        pose.curl[i] = lerp(pose.curl[i], .1, g.w);
       }
     }
   }
@@ -218,25 +235,46 @@ export class Hands {
   follow(body) {
     const { rig, pose, arms } = body;
     for (let i = 0; i < 2; i++) {
-      const mesh = this.gloves[i], socket = this.current?.wrists[i];
-      const free = i === 0 && this.release > 0;
-      mesh.visible = !!this.dressed && arms.visible && (!this.current || free);
+      const mesh = this.gloves[i];
+      mesh.visible = !!this.dressed && arms.visible;
       mesh.layers.mask = arms.layers.mask;
-      if (free && socket) socket.visible = false;
-      mesh.castShadow = body.castShadow;
       mesh.quaternion.copy(rig.turn.hand[i]);
       mesh.position.set(0, 0, -WRIST).applyQuaternion(mesh.quaternion).add(rig.at.wrist[i]);
-      const point = i ? smoothstep(body.wrist.point.x, .15, .8) : 0;
-      if (mesh.morphTargetInfluences) { mesh.morphTargetInfluences[0] = pose.curl[i] * (1 - point); mesh.morphTargetInfluences[1] = point; }
+      const shade = this.shades?.[i];
+      if (shade) { shade.visible = mesh.visible; shade.position.copy(mesh.position); shade.quaternion.copy(mesh.quaternion); }
+      (shade || mesh).castShadow = body.castShadow;
+      if (mesh.visible) {
+        this._fingers(i, body);
+        this.bones[i].sleeve(_a.subVectors(rig.at.elbow[i], rig.at.wrist[i]).normalize().applyQuaternion(_q.copy(mesh.quaternion).invert()));
+      }
     }
   }
 
+  _fingers(i, { pose, time, wSwim, wrist }) {
+    const g = this.grips[i], bones = this.bones[i], out = bones.pose, free = 1 - g.much;
+    curled(out, pose.curl[i]);
+    // no hand is held quite still, nor both of them alike
+    for (let k = 0; k < 4; k++) {
+      const own = (.030 * Math.sin(time * .37 + k * 1.9 + i * 2.6) + .016 * Math.sin(time * .83 + k * 2.7 + i) + (i ? -.03 : .035) * (k - 1.4)) * free;
+      out[k * 4 + 1] += own; out[k * 4 + 2] += own * 1.3; out[k * 4 + 3] += own * .6;
+    }
+    if (wSwim > 0) blend(out, out, POSES.paddle, wSwim);
+    if (g.much > 0) blend(out, out, g.shape, g.much);
+    const point = i ? smoothstep(wrist.point.x, .15, .8) : 0;
+    if (point > 0) blend(out, out, POSES.point, point);
+    bones.set(out);
+  }
+
   dispose() {
-    for (const mesh of this.gloves) mesh.geometry.dispose();
-    for (const model of this.models.values()) for (const crop of model.crops) crop.dispose();
+    for (const mesh of [...this.gloves, ...this.shades || []]) mesh.geometry.dispose();
+    for (const { skeleton } of this.bones) skeleton.dispose();
+    for (const arms of this.arms.values()) for (const arm of arms) arm.dispose();
+    this.arms.clear();
     this.models.clear();
   }
 }
 
+const blank = new THREE.BufferGeometry();
+blank.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
 const STICK = new V(.335, .735, -.2);
 const _a = new V(), _b = new V(), _p = new V(), _q = new Q(), _r = new Q(), _base = new Q(), _seat = new Q(), _m = new THREE.Matrix4(), _inverse = new THREE.Matrix4(), _euler = new THREE.Euler();

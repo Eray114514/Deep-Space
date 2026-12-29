@@ -24,7 +24,10 @@ const LAYOUT = [
   ['sun', 'f32'],
   ['cloud', 'f32'],    // how much of the sun is behind one
   ['land', 'vec3f'],   // the colour of the ground about, or nothing where it is not known
+  ['share', 'vec3f'],  // and that against the mean of the planet, by which the light from below is given
   ['wet', 'vec4f'],    // how far up it has stood in water, how dark that has left it and how it shines, and how wet the hands are
+  ['bent', 'vec4f'],   // the knees, left and right, and the hips: 0 straight, 1 as in sitting
+  ['heat', 'vec4f'],   // of the jets, 0 to 1: under the pack on the left and the right, then down the calves
   ['lit', 'f32'],      // the projector on the forearm, from at rest to throwing its picture
   ['tint', 'vec3f'],
   ['beam', 'vec4f'],   // the middle of that picture in the world, and how much light comes off it
@@ -151,7 +154,36 @@ fn hairlines(p: vec2f, px: f32) -> f32 {
   return min(s, 1.0);
 }`;
 
-const codeFor = () => THREE_LIGHTING_WGSL + /* wgsl */`
+// The gloves are sewn in finer work than any vertex tells: theirs is in two
+// pictures that go round them (src/surface/explorer/glove.js).
+const GLOVE_TEXTURES = 10;
+const GLOVE = /* wgsl */`
+  let worked = textureSample(gloveColour, gloveSampler, in.vSeam);
+  let leans = textureSample(gloveLean, gloveSampler, in.vSeam);
+  let sort = leans.w * 2.0 - 1.0;
+  albedo = worked.rgb * worked.rgb;
+  rough = leans.z;
+  metal = saturate(sort);
+  // the grain of the hide and the weave of the cloth, where the eye is too near for the pictures
+  let make = vec4f(0.0, saturate(-sort * 1.1 - 0.05), 0.22 * (1.0 - saturate(abs(sort) * 1.5)), 0.0);
+  var w = pow(abs(rest), vec3f(6.0));
+  w /= w.x + w.y + w.z;
+  let tx = textureSample(textiles, textileSampler, p.zy * 8.0) * 2.0 - 1.0;
+  let ty = textureSample(textiles, textileSampler, p.xz * 8.0) * 2.0 - 1.0;
+  let tz = textureSample(textiles, textileSampler, p.xy * 8.0) * 2.0 - 1.0;
+  let wx = tx.xy * make.y * 0.95 + tx.zw * make.z;
+  let wy = ty.xy * make.y * 0.95 + ty.zw * make.z;
+  let wz = tz.xy * make.y * 0.95 + tz.zw * make.z;
+  slope -= (vec3f(0.0, wx.y, wx.x) * w.x + vec3f(wy.x, 0.0, wy.y) * w.y + vec3f(wz.x, wz.y, 0.0) * w.z) * near;
+  let broad = grainAt(p * 7.0 + 3.0);
+  let patch0 = grainAt(p * 31.0);
+  let fine = grainAt(p * 140.0);
+  // each thread is round: lit along its top and dark where it goes under
+  let thread = dot(vec3f(dot(tx.xy, tx.xy), dot(ty.xy, ty.xy), dot(tz.xy, tz.xy)), w);
+  albedo *= 1.0 + (0.10 - 1.5 * saturate(thread * 2.2)) * make.y * near * 0.8;
+  rough += 0.10 * (patch0 - 0.5);`;
+
+const codeFor = (glove) => THREE_LIGHTING_WGSL + /* wgsl */`
 ${struct('SuitUniforms', LAYOUT)}
 @group(2) @binding(0) var<uniform> U: SuitUniforms;
 @group(2) @binding(1) var textiles: texture_2d<f32>;
@@ -161,6 +193,10 @@ ${struct('SuitUniforms', LAYOUT)}
 @group(2) @binding(5) var envMap: texture_cube<f32>;
 @group(2) @binding(6) var envMapSampler: sampler;
 
+${glove ? `@group(2) @binding(${GLOVE_TEXTURES}) var gloveColour: texture_2d<f32>;
+@group(2) @binding(${GLOVE_TEXTURES + 1}) var gloveLean: texture_2d<f32>;
+@group(2) @binding(${GLOVE_TEXTURES + 2}) var gloveSampler: sampler;
+` : ''}
 ${PMREM_WGSL}
 ${woodChartBindings(2, 7) + WOOD_LIGHT_WGSL + WOOD_SUN_WGSL + woodChartWGSL('U')}
 ${table()}
@@ -186,7 +222,7 @@ struct VOut {
   @location(1) normal: vec3f,
   @location(2) uv: vec2f,
   @location(3) kind: vec4f,
-) -> VOut {
+${glove ? '' : '  @location(4) fold: vec4f,\n'}) -> VOut {
   var out: VOut;
   out.vBind = position;
   out.vRest = normal;
@@ -194,7 +230,12 @@ struct VOut {
   out.vState = kind;
   var objectNormal = vec3f(normal);
   var transformed = vec3f(position);
-  /* world_deform_vertex */
+${glove ? '' : /* wgsl */`  // the trousers are kept as they hang and as they lie on a bent leg: the way the normal turns, and how far they move
+  let joints = select(U.bent.xz, U.bent.yw, position.x > 0.0);
+  let creased = mix(joints.y, joints.x, smoothstep(0.84, 0.70, position.y));
+  objectNormal = normalize(objectNormal + fold.xyz * (2.0 * creased));
+  transformed += normal * (fold.w * 0.020 * creased);
+`}  /* world_deform_vertex */
   var transformedNormal = object.normalMatrix * objectNormal;
   out.vNormal = normalize(transformedNormal);
   let mvPosition = object.modelViewMatrix * vec4f(transformed, 1.0);
@@ -233,9 +274,9 @@ fn landAbout(ray: vec3f, eye: vec3f, sun: vec3f, sunColor: vec3f, spread: f32, r
   let hemi = lights.hemisphereLights[0];
   let skyline = skyToward(normalize(along + up * 0.06), 0.2);
   // what the ground gives back of the sun, and of the sky when there is none
-  let bounce = hemi.groundColor * (1.0 - 0.60 * U.cloud);
-  var earth = RECIPROCAL_PI * (bounce + hemi.skyColor * mix(vec3f(0.14), 0.21 * hemi.groundColor / max(max(hemi.groundColor.r, max(hemi.groundColor.g, hemi.groundColor.b)), 1e-5), 0.8));
+  let bounce = hemi.groundColor * U.share * (1.0 - 0.60 * U.cloud);
   let weights = vec3f(0.2126, 0.7152, 0.0722);
+  var earth = RECIPROCAL_PI * (bounce + hemi.skyColor * mix(vec3f(0.14), 0.21 * hemi.groundColor / max(max(hemi.groundColor.r, max(hemi.groundColor.g, hemi.groundColor.b)), 1e-5), 0.8) * min(dot(U.share, weights), 4.0));
   let known = dot(U.land, weights);
   if (known > 1e-3) { earth = mix(earth, U.land * dot(earth, weights) / known, 0.85); }
   let facing = saturate(0.5 - 0.5 * dot(along, sun));
@@ -309,25 +350,31 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
   let kind = u32(in.vState.x * 255.0 + 0.5);
   let stuff = STUFF[kind * 2u];
-  let make = STUFF[kind * 2u + 1u];
   let crest = in.vState.y;
-  let ao = in.vState.w;
+  let ao = ${glove ? 'textureSample(gloveColour, gloveSampler, in.vSeam).a' : 'in.vState.w'};
   let p = in.vBind;
   let rest = normalize(in.vRest);
   let px = max(length(fwidth(p)), 1e-6);
   let near = 1.0 - smoothstep(0.0007, 0.0018, px);
   // gloves lie at the origin of their own space and take no mud from the ground
-  let onFoot = step(in.vSeam.y, 250.0);
+  let onFoot = ${glove ? '0.0' : '1.0'};
 
   var albedo = stuff.rgb;
   var rough = stuff.a;
-  var metal = make.x;
+  var metal = 0.0;
   var glow = vec3f(0.0);
   var slope = vec3f(0.0);     // of the surface, in the bind pose
   var height = 0.0;           // metres, for what has an edge
   var coat = vec3f(0.0);      // what a coat of its own gives back, where there is one
   let onDevice = (p - DEVICE_AT) * DEVICE_AXES * 1000.0;
 
+  let sx = dpdx(in.vViewPosition);
+  let sy = dpdy(in.vViewPosition);
+  let bx = dpdx(p);
+  let by = dpdy(p);
+${glove ? GLOVE : /* wgsl */`
+  let make = STUFF[kind * 2u + 1u];
+  metal = make.x;
   // Cloth and grain -----------------------------------------------------------
   var w = pow(abs(rest), vec3f(6.0));
   w /= w.x + w.y + w.z;
@@ -383,21 +430,37 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     q = select(q, p.xz, w.y > max(w.x, w.z));
     let hair = hairlines(q, px) * (0.55 + 0.9 * broad);
     albedo *= mix(0.93, 1.05, broad) * mix(0.97, 1.03, patch0);
-    let rub = crest + (patch0 - 0.5) * 0.7 + (grainAt(p * 270.0) - 0.5) * 0.95 + (speck - 0.5) * 0.55 + (broad - 0.5) * 0.7;
-    let chip = smoothstep(1.26, 1.30, rub) * make.w;
-    let bare = smoothstep(1.36, 1.41, rub) * make.w;
+    // An edge is knocked here and there along it, by a stone or a door: how many
+    // millimetres in the paint has gone, less how far this is from the edge
+    // (tools/blender/explorer/knocks.py), and so ragged at its rim.
+    var off_ = -4.0;
+    if (crest > 0.02) {
+      let crumb = grainAt(p * 270.0) - 0.5;
+      let knock = smoothstep(0.42, 0.66, grainAt(p * 19.0 + 9.0));
+      let lump = saturate(grainAt(p * 105.0 + 4.0) * 2.6 - 1.0);
+      let gone = knock * (0.60 + 1.7 * lump * lump) - (1.0 - crest) * 12.0 + crumb * 1.0 + (speck - 0.5) * 0.9 - 0.10;
+      // and what flew off flat, small, about a place that takes the blows
+      let fleck = (speck * 0.50 + (grainAt(p * 830.0) - 0.5) * 0.45 + crumb * 0.30 + broad * 0.45 + patch0 * 0.35 + crest * 0.60 - 1.47) * 6.0;
+      off_ = max(gone, min(fleck, 0.5));
+    }
+    let blur = 0.10 + px * 350.0;
+    // (they are a millimetre across: of a larger pixel they fill only a part)
+    let part = make.w * min(1.0, 0.0011 / px);
+    let chip = smoothstep(-blur, blur, off_) * part;
+    let bare = smoothstep(0.62 - blur, 0.62 + blur, off_) * part;
+    let rub = saturate(1.0 + off_ * 0.30) * min(1.0, 0.0022 / px);
     let pale = f32(dot(stuff.rgb, vec3f(0.333)) > 0.2);
     // the rubbed zone round a chip is polished before it goes
-    rough = mix(rough, rough * 0.76, smoothstep(0.65, 1.15, rub));
-    albedo = mix(albedo, albedo * mix(1.5, 1.04, pale), smoothstep(0.85, 1.2, rub) * 0.5);
+    rough = mix(rough, rough * 0.80, rub);
+    albedo = mix(albedo, albedo * mix(1.45, 1.03, pale), rub * 0.5);
     // the paint is feathered pale where it breaks, then primer, then the metal
-    albedo = mix(albedo, albedo * mix(1.9, 1.12, pale) + 0.05, smoothstep(1.19, 1.25, rub) * make.w);
+    albedo = mix(albedo, albedo * mix(1.9, 1.12, pale) + 0.05, smoothstep(-0.45 - blur, -0.20 + blur, off_) * part);
     albedo = mix(albedo, mix(vec3f(0.150, 0.152, 0.146), vec3f(0.235, 0.232, 0.220), pale), chip);
     albedo = mix(albedo, vec3f(0.44, 0.43, 0.41), bare);
     metal = mix(metal, 1.0, bare);
     rough = mix(rough, 0.46, chip);
     height -= 0.00012 * chip + 0.00006 * bare;
-    let mark = hair * (1.0 - chip) * make.w;
+    let mark = saturate(hair * (0.8 + 1.5 * crest)) * (1.0 - chip) * make.w;
     albedo = mix(albedo, mix(albedo * 2.2 + 0.02, albedo * 0.80, pale), mark * 0.55);
     rough += 0.20 * mark + 0.16 * (broad - 0.5) + 0.07 * (fine - 0.5);
     height += 0.0000045 * grainAt(p * 760.0) * near;
@@ -406,6 +469,16 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     albedo *= mix(0.72, 1.08, broad) * mix(0.90, 1.04, turned);
     albedo = mix(albedo, vec3f(0.60, 0.59, 0.56), crest * (0.10 + 0.25 * patch0));
     rough += 0.16 * (turned - 0.5) + 0.18 * (patch0 - 0.5);
+  } else if (kind == ${KIND.nozzle}u) {
+    // straw, plum and blue, one after another from the mouth to the throat, as heat leaves metal
+    let into = 1.0 - ao;
+    let tide = into * 2.6 + 0.35 * (patch0 - 0.5);
+    let blued = mix(vec3f(0.42, 0.33, 0.20), vec3f(0.22, 0.13, 0.17), smoothstep(0.35, 0.85, tide));
+    albedo = mix(albedo, mix(blued, vec3f(0.10, 0.13, 0.20), smoothstep(0.85, 1.5, tide)), smoothstep(0.05, 0.35, tide) * 0.75) * mix(0.75, 1.1, fine);
+    rough += 0.16 * (patch0 - 0.5) + 0.10 * into;
+    let sides = select(U.heat.zw, U.heat.xy, p.y > 0.8);
+    let hot = saturate(select(sides.x, sides.y, p.x > 0.0) * (0.45 + 0.9 * into));
+    glow = mix(vec3f(1.0, 0.10, 0.008), vec3f(1.0, 0.52, 0.20), hot) * hot * hot * hot * 5.0;
   } else if (kind == ${KIND.machined}u || kind == ${KIND.anodised}u) {
     // milled, and drawn lengthwise with a fine paper; or blasted and dyed, and
     // through to the metal at the corners that rub
@@ -436,10 +509,6 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   // The way of the eye's ray in the bind pose: the piece is stiff, so what turns
   // the one triangle into the other turns the ray.
   var looked = p;
-  let sx = dpdx(in.vViewPosition);
-  let sy = dpdy(in.vViewPosition);
-  let bx = dpdx(p);
-  let by = dpdy(p);
   if (kind == ${KIND.lens}u || kind == ${KIND.pane}u) {
     let sn = cross(sx, sy);
     let toEye = normalize(in.vViewPosition);
@@ -472,7 +541,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   } else if (kind == ${KIND.pane}u) {
     glow = mix(U.tint * 0.45, mix(U.tint, vec3f(1.0), 0.38), ink.g) * ink.g * 0.95 * U.lit + U.tint * (0.010 * U.lit + 0.10 * ink.b * (1.0 - U.lit));
   } else {
-    let worn = smoothstep(0.30, 0.46, fine * 0.55 + patch0 * 0.35 + broad * 0.25);
+    let worn = smoothstep(0.20, 0.36, fine * 0.55 + patch0 * 0.35 + broad * 0.25);
     albedo = mix(albedo, found[1].rgb, ink.r * worn * 0.92);
   }
   if (kind == ${KIND.lamp}u) { glow = vec3f(0.80, 0.92, 1.0) * 0.9; }
@@ -482,12 +551,13 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   // Dirt lies in the corners, and climbs from the ground ------------------------
   let climb = smoothstep(0.62, 0.02, p.y + 0.22 * (patch0 - 0.5) + 0.16 * (broad - 0.5)) * onFoot;
   let up = 0.5 + 0.5 * rest.y;
-  var dust = low * 0.36 + climb * (0.06 + 0.50 * patch0 * fine + 0.24 * up * up) + 0.04 * up * patch0;
+  let sole = smoothstep(0.24, 0.05, p.y + 0.10 * (patch0 - 0.5)) * onFoot;
+  var dust = low * 0.46 + climb * (0.06 + 0.50 * patch0 * fine + 0.24 * up * up) + sole * (0.06 + 0.16 * fine) + 0.04 * up * patch0;
   dust *= f32(kind != ${KIND.visor}u && kind != ${KIND.lamp}u && kind != ${KIND.screen}u && kind != ${KIND.lens}u && kind != ${KIND.pane}u && kind != ${KIND.signal}u) * (1.0 - 0.6 * crest);
   dust = saturate(dust);
   albedo = mix(albedo, vec3f(0.150, 0.122, 0.092), dust * 0.62);
   rough = mix(rough, 0.92, dust * 0.75);
-  metal *= 1.0 - dust * 0.8;
+  metal *= 1.0 - dust * 0.8;`}
 
   // Bend the normal by both: a slope is read across the pixel ---------------------
   let baseNormal = normalize(in.vNormal);
@@ -495,7 +565,15 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   let r1 = cross(sy, baseNormal);
   let r2 = cross(baseNormal, sx);
   let det = dot(sx, r1);
-  var normal = normalize(abs(det) * baseNormal + sign(det) * (rise.x * r1 + rise.y * r2));
+${glove ? /* wgsl */`  // the way the picture leans is told along the slopes of its own u and v
+  let du = dpdx(in.vSeam);
+  let dv = dpdy(in.vSeam);
+  let acrossU = (cross(sy, baseNormal) * du.x + cross(baseNormal, sx) * dv.x) * sign(det);
+  let acrossV = (cross(sy, baseNormal) * du.y + cross(baseNormal, sx) * dv.y) * sign(det);
+  let even = inverseSqrt(max(max(dot(acrossU, acrossU), dot(acrossV, acrossV)), 1e-20));
+  let leant = leans.xy * 2.0 - 1.0;
+  let sewn = normalize((acrossU * leant.x + acrossV * leant.y) * even + baseNormal * sqrt(max(0.02, 1.0 - dot(leant, leant))));` : '  let sewn = baseNormal;'}
+  var normal = normalize(abs(det) * sewn + sign(det) * (rise.x * r1 + rise.y * r2));
   normal = select(baseNormal, normal, abs(det) > 1e-14);
 
   let geometryPosition = -in.vViewPosition;
@@ -526,10 +604,12 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   let metalnessFactor = saturate(metal);
   // Out of doors the eye is opened for leaves and wet earth, which give back a
   // twentieth of the light: paint measured in a studio would burn out beside them.
+  // On snow and pale rock it is closed again, and the paint is seen for what it is.
   var outside = 1.0;
   if (U.room < 0.5 && lights.numHemisphereLights > 0u) {
     let day = smoothstep(0.01, 0.12, dot(lights.hemisphereLights[0].skyColor, vec3f(0.333)));
-    outside = mix(mix(1.0, 0.40, day), mix(1.0, 0.72, day), metalnessFactor);
+    let pale = smoothstep(0.12, 0.60, dot(U.land, vec3f(0.333)));
+    outside = mix(mix(1.0, mix(0.40, 0.60, pale), day), mix(1.0, mix(0.72, 0.81, pale), day), metalnessFactor);
   }
   let diffuseColor = vec4f(albedo * outside, 1.0);
   var material: PhysicalMaterial;
@@ -538,7 +618,7 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   material.metalness = metalnessFactor;
   let dxy = max(abs(dpdx(baseNormal)), abs(dpdy(baseNormal)));
   material.roughness = min(clamp(rough, 0.045, 1.0) + min(max(max(dxy.x, dxy.y), dxy.z), 0.35), 1.0);
-  material.specularColor = select(vec3f(0.04 * mix(0.65, 1.0, U.room)), coat, coat.r > 0.0);
+  material.specularColor = select(vec3f(0.04 * mix(0.65, 1.0, U.room)${glove ? ' * (1.0 - 0.5 * make.y)' : ''}), coat, coat.r > 0.0);
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
   material.specularF90 = 1.0;
 
@@ -593,7 +673,9 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
   var iblIrradiance = vec3f(0.0);
   var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
   for (var i = 0u; i < lights.numHemisphereLights; i++) {
-    irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
+    var hemi = lights.hemisphereLights[i];
+    hemi.groundColor *= U.share;
+    irradiance += getHemisphereLightIrradiance(hemi, geometryNormal);
   }
   var radiance = vec3f(0.0);
   if (U.useEnvMap > 0.5) {
@@ -602,11 +684,16 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
     radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }
   irradiance *= wood.sky;
-  // The sky is brighter toward the sun, and a wood toward its edge: without a
-  // side that is lighter a figure in the shade has no shape.
-  if (U.room < 0.5 && lights.numDirectionalLights > 0u) {
-    let side = dot(geometryNormal, normalize(lights.directionalLights[0].direction * 0.8 + woodUp * 0.5));
-    irradiance *= mix(0.55, 1.30, smoothstep(-0.9, 1.0, side));
+  // The hemisphere has a side toward the sun already; in a wood, whose edge is
+  // lighter, there is a little more of one: without it a figure in the shade has
+  // no shape. And the ground at one's feet gives back more of the sun than the
+  // mean of the land does, which is most of what lights a dark side by day.
+  if (U.room < 0.5 && lights.numDirectionalLights > 0u && lights.numHemisphereLights > 0u) {
+    let toSun = lights.directionalLights[0].direction;
+    let side = dot(geometryNormal, normalize(toSun * 0.8 + woodUp * 0.5));
+    irradiance *= mix(mix(0.90, 0.60, saturate(in.vRoof * 1.5)), 1.15, smoothstep(-0.9, 1.0, side));
+    let below = 0.5 - 0.5 * dot(geometryNormal, woodUp);
+    irradiance += lights.hemisphereLights[0].groundColor * sqrt(U.share) * (1.5 * below * (0.4 + 0.6 * below) * wood.sky);
   }
   irradiance += lit;
   iblIrradiance *= wood.sky;
@@ -683,12 +770,12 @@ fn characterFill(N: vec3f, albedo: vec3f, ao: f32) -> vec3f {
 }
 `;
 
-let code;
+const codes = [];
 export const portExplorerSuit = worldMaterialPort(function (material) {
   const pmrem = () => (material.envMap?.isPMREMTexture ? material.envMap : null);
-  const { light, print: page } = material.userData;
+  const { light, print: page, glove } = material.userData;
   material.userData.wgslWorld = {
-    code: code ||= codeFor(),
+    code: codes[glove ? 1 : 0] ||= codeFor(!!glove),
     deformation: true,
     layout: LAYOUT,
     uniforms: {
@@ -698,10 +785,11 @@ export const portExplorerSuit = worldMaterialPort(function (material) {
       uShipSunDirWorld: shipAmbient.uShipSunDirWorld, uShipSunColor: shipAmbient.uShipSunColor,
       uShipFwdWorld: shipAmbient.uShipFwdWorld, uShipUpWorld: shipAmbient.uShipUpWorld,
       uShipWinSky: shipAmbient.uShipWinSky, uBerthLight: shipAmbient.uBerthLight,
-      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room, wet: light.wet, land: light.land, cloud: light.cloud,
-      lit: light.lit, tint: light.tint, beam: light.beam,
+      fill: light.fill, rim: light.rim, sky: light.sky, gnd: light.gnd, sun: light.sun, room: light.room, wet: light.wet, land: light.land, share: light.share, cloud: light.cloud,
+      bent: light.bent, heat: light.heat, lit: light.lit, tint: light.tint, beam: light.beam,
       textiles: { get value() { return material.normalMap; } },
       page: { value: page },
+      ...(glove ? { gloveColour: { value: glove.colour }, gloveLean: { value: glove.lean } } : {}),
       envMap: { get value() { return pmrem(); } },
       ...woodCharts.world,
       ...pmremUniforms(material, pmrem),
@@ -711,15 +799,18 @@ export const portExplorerSuit = worldMaterialPort(function (material) {
       ['normal', 'vec3f'],
       ['uv', 'vec2f'],
       ['kind', 'vec4f'],
+      ...(glove ? [] : [['fold', 'vec4f']]),
     ],
     textures: [
       { binding: 1, uniform: 'textiles', kind: '2d', sampler: { binding: 2 } },
       { binding: 3, uniform: 'page', kind: '2d', sampler: { binding: 4 } },
       { binding: 5, uniform: 'envMap', kind: 'cube', sampler: { binding: 6 } },
       ...woodChartTextures(7),
+      ...(glove ? [{ binding: GLOVE_TEXTURES, uniform: 'gloveColour', kind: '2d', sampler: { binding: GLOVE_TEXTURES + 2 } },
+        { binding: GLOVE_TEXTURES + 1, uniform: 'gloveLean', kind: '2d' }] : []),
     ],
     phase: 'opaque',
     state: { depthTest: true, depthWrite: true, cullMode: 'back', blend: 'none' },
   };
   return material;
-}, { userData: ['light', 'print'] });
+}, { userData: ['light', 'print', 'glove'] });

@@ -1,8 +1,10 @@
 """What is worn on the trunk: collar, breastplate, harness, pack and belt."""
+import inspect
 from field import *
+import crisp, make
 from soma import soma, trunk, mirrored
 
-PARTS = {}
+PARTS, MADE = {}, {}
 
 
 def part(name, material, lo, hi, tris, h=.0014, mirror=False, bone='chest'):
@@ -83,13 +85,21 @@ def guard(p):
     return smax(d, -(breast(p) + F(.0115)), .001)
 
 
-@part('chest-core', 'graphite', (-.21, 1.13, -.2), (.21, 1.49, .06), 4500, .0014)
+# seen from the side, (z, y): behind the ribs the frame draws in to a strap that ends under the pack
+WING = [(-.3, 1.10), (-.3, 1.52), (-.0500, 1.52), (-.0180, 1.4120), (.0220, 1.3480), (.1500, 1.3300), (.1500, 1.2760), (.0260, 1.2620), (-.0240, 1.2060), (-.0560, 1.10)]
+
+
+@part('chest-core', 'graphite', (-.21, 1.13, -.2), (.21, 1.49, .12), 5600, .0014)
 def chest_core(p):
     """The padded frame the plates bolt to."""
     x, ax, y, z = sided(p)
     outline = rounded(ax, y, [(-.4, 1.4440), (.0300, 1.4440), (.0560, 1.4700), (.1320, 1.4700), (.1720, 1.4360), (.1840, 1.3700), (.1820, 1.2600), (.1540, 1.1960), (.1040, 1.1640), (.0420, 1.1520), (-.4, 1.1520)], .004)
     d = cmax(breast(p) + F(.0105), outline, .003, .001)
-    return smax(d, -(soma(p) - F(.0010)), .001)
+    over, wing = soma(p), rounded(z, y, WING, .010)
+    # flat behind the plates; past them it lies as close as the cloth lets it
+    d = smax(d, over - F(.0125) - F(.0500) * ramp(-.0060, -.0560, z), .006)
+    d = cmax(d, wing, .0030, .0012)
+    return smax(d, -(over - F(.0010)), .001)
 
 
 @part('chest-panel', 'graphite', (-.14, 1.28, -.2), (0, 1.42, -.06), 5200, .0009)
@@ -194,13 +204,13 @@ def zip_teeth(p):
     return np.maximum(np.minimum(d, s), z + F(.03))
 
 
-@part('cinch', 'webbing', (.08, 1.02, -.13), (.20, 1.15, .12), 2600, .0012, mirror=True, bone='waist')
+@part('cinch', 'webbing', (.04, 1.02, -.13), (.20, 1.16, .16), 2900, .0012, mirror=True, bone='waist')
 def cinch(p):
-    """A tape each side that takes in the waist."""
+    """A tape each side that takes in the waist, from in under the pack."""
     ax, y, z = split(p)
     t = y - F(1.0850) - z * F(.22)
     d = cmax(np.abs(soma(p) - F(.0062)) - F(.0020), np.abs(t) - F(.0095), .0009, .0005)
-    d = np.maximum(d, np.abs(z - F(.012)) - F(.092))
+    d = np.maximum(d, np.abs(z - F(.040)) - F(.120))
     return np.maximum(d, F(.05) - ax)
 
 
@@ -370,16 +380,33 @@ def grip(p):
 TANK = [(.1420, 1.4100, .1400), (.1380, 1.1900, .1360)]
 
 
-@part('tank', 'sand', (.09, 1.15, .08), (.20, 1.46, .20), 3600, .0013, mirror=True)
-def tank(p):
+def tank(detail=1.):
+    """Off a lathe, as it is: cut out of a field its round side came out in flats."""
     a, b = V(*TANK[0]), V(*TANK[1])
-    fr = Frame(a, b - a)
-    q = fr.to(p)
-    L = float(np.linalg.norm(b - a))
-    r, t = np.hypot(q[:, 0], q[:, 2]), q[:, 1]
-    d = smax(r - F(.0330), np.abs(t - F(L / 2)) - F(L / 2 - .018), .026)
-    d = seam(d, np.abs(t - F(L / 2)) - F(.052), .0024, .0022)
-    return d
+    fr, L = Frame(a, b - a), float(np.linalg.norm(b - a)) * 1000
+    turn = np.radians(np.arange(0, 91, 10))
+    end = [(8.0 + 25.0 * np.sin(t), 18. - 24.0 * np.cos(t) + 6.0) for t in turn]      # (r, along), from the cap out to its side
+    line = lambda y: [(33., y - 1.5), (31.9, y - .9), (31.9, y + .9), (33., y + 1.5)]
+    side = [(0., end[0][1]), *end, *line(L / 2 - 52), *line(L / 2 + 52)]
+    pts = side + [(r, L - y) for r, y in reversed(end)] + [(0., L - end[0][1])]
+    # (in lengths no longer than its clamps are wide: what is hidden goes face by face)
+    pts = [q for a, b in zip(pts, pts[1:]) for k in [int(np.ceil(abs(b[1] - a[1]) / 14)) or 1] for q in [(a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k) for j in range(k)]] + pts[-1:]
+    def go():
+        r = crisp.turned([(r, y) for r, y in reversed(pts)], 52)
+        axes = fr.m[:, [0, 2, 1]].T.astype(F)
+        v, n, f = (r['v'] / F(1000)) @ axes + fr.o, r['n'] @ axes, r['f']
+        g = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        if (g * n[f[:, 0]]).sum(1).mean() < 0:
+            f = f[:, ::-1]
+        out = v - (fr.o + ((v - fr.o) @ axes[2])[:, None] * axes[2])
+        if (out * n).sum() < 0:
+            n, f = -n, f[:, ::-1]
+        return dict(r, v=v.astype(F), n=n.astype(F), f=f)
+    r = crisp.kept('tank', go, str(pts), inspect.getsource(tank))
+    return make.mirrored(dict(r, wear=r['wear'] * F(.5), material='sand', bone='chest', mirror=True, raw=0))
+
+
+MADE['tank'] = tank
 
 
 @part('tank-caps', 'titanium', (.09, 1.14, .08), (.20, 1.47, .20), 2600, .0010, mirror=True)
@@ -447,7 +474,9 @@ def hose_ends(p):
 def cable(p):
     d, along = tube(p, bend(CABLE, 7), .0046)
     clip = np.maximum(d - F(.0022), np.abs(np.abs(along - F(.150)) - F(.060)) - F(.0050))
-    return smin(d, clip, .0006)
+    # a boot where it goes in through the cloth
+    boot = np.maximum(d - F(.0010) - F(.0042) * ramp(.144, .170, along), np.abs(along - F(.160)) - F(.017))
+    return smin(np.minimum(d, clip), boot, .0008)
 
 
 # Harness and belt -----------------------------------------------------------

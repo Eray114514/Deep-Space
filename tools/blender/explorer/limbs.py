@@ -31,6 +31,8 @@ def along(p):
 
 # Shoulder ------------------------------------------------------------------
 def cap(q, k=0.):
+    """The shell of the shoulder, close over its muscle."""
+    k = k - .0145
     s = np.stack([q[:, 0], q[:, 1], np.abs(q[:, 2])], 1)
     return facets(s, [
         ((1, .12, 0), .0960 + k, .012),
@@ -47,11 +49,11 @@ def pauldron(p):
     az = np.abs(z)
     d = cap(q)
     a = np.arctan2(az, x) * F(.090)
-    edge = rounded(t, a, [(-.080, -.4), (-.080, .110), (-.046, .172), (.012, .176), (.058, .136), (.086, .050), (.086, -.4)], .004)
+    edge = rounded(t, a, [(-.078, -.4), (-.078, .104), (-.045, .164), (.008, .168), (.050, .130), (.076, .048), (.076, -.4)], .004)
     d = cmax(d, edge, .0040, .0012)
     d = cmax(d, F(.132) - p[:, 0], .0030, .0010)
     # a raised crest, lower toward the neck
-    crest = rounded(t, az, [(-.050, -.2), (-.050, .024), (-.034, .038), (.030, .036), (.064, .014), (.064, -.2)], .003)
+    crest = rounded(t, az, [(-.048, -.2), (-.048, .023), (-.033, .036), (.026, .034), (.056, .013), (.056, -.2)], .003)
     d = raised(d, np.maximum(crest, F(.03) - x), .0034, .0026, .0010)
     d = seam(d, np.where(x > .02, path(t, az, [(-.10, .052), (-.030, .052), (.010, .060), (.10, .064)]), .05), .0022, .0042)
     d = cut(d, np.maximum(rounded(t, z, [(.030, -.0050), (.052, -.0050), (.052, .0050), (.030, .0050)], .002), F(.05) - x), .0030, .0008)
@@ -77,9 +79,9 @@ def lame(p):
     az = np.abs(z)
     d = cap(q, -.0062)
     a = np.arctan2(az, x) * F(.090)
-    edge = rounded(t, a, [(.030, -.4), (.030, .168), (.066, .160), (.104, .100), (.116, .036), (.116, -.4)], .003)
+    edge = rounded(t, a, [(.024, -.4), (.024, .160), (.057, .152), (.092, .096), (.103, .035), (.103, -.4)], .003)
     d = cmax(d, edge, .0034, .0010)
-    d = seam(d, t - F(.1000) + az * .32, .0018, .0030)
+    d = seam(d, t - F(.0885) + az * .32, .0018, .0030)
     return smax(d, -(cap(q, -.0110)), .001)
 
 
@@ -99,11 +101,14 @@ def sleeve(p):
 def band(p):
     q, x, t, z = along(p)
     d = cmax(np.abs(sleeve(p) - F(.0040)) - F(.0024), np.abs(t - F(.172)) - F(.0135), .0012, .0006)
-    lug = box(q, (.0670, .172, 0), (.0045, .0165, .0130), .002)
+    # its buckle, lying on it
+    out = sleeve(p) - F(.0040)
+    lug = cmax(np.abs(out - F(.0022)) - F(.0036), np.maximum(rounded(t - F(.172), z, [(-.0165, -.0130), (.0165, -.0130), (.0165, .0130), (-.0165, .0130)], .0025), -x), .0016, .0006)
     return smin(d, cut(lug, np.maximum(np.abs(t - F(.172)) - F(.0090), np.abs(z) - F(.0070)), .0022, .0006), .001)
 
 
 def elbow_form(q, k=0.):
+    k = k - .0035
     s = np.stack([np.abs(q[:, 0] - F(.004)), q[:, 1] - F(UPPER), q[:, 2]], 1)
     return facets(s, [
         ((0, .10, 1), .0660 + k, .010),
@@ -210,21 +215,37 @@ def ring():
     a = ((np.arange(10)[:, None] + V(-.36, -.24, -.160, -.135, 0, .135, .160, .24, .36, .5)) * 2 * np.pi / 10).ravel()
     def flat(a, r, z):
         t = np.abs((a * 10 / (2 * np.pi) + .5) % 1 - .5)
-        return np.where((r > 46.9) & (z > 556) & (z < 562), r - 1.8 * (t < .14), r)
-    return [(37.2, 546.6), (38.4, 545.5), (45.0, 545.5), (46.3, 545.9), (47, 546.9), (47, 550.7), (45.4, 551.1), (45.4, 551.9), (47, 552.3), (47, 555.9), (46.99, 556.1), (46.99, 561.9), (47, 562.1), (47, 564.1),
-            (46.3, 565.1), (44.4, 565.5), (38.6, 565.5), (37.2, 564.6)], a, flat
+        return np.where((r > 43.7) & (z > 556) & (z < 562), r - 1.6 * (t < .14), r)
+    return [(36.4, 546.6), (37.2, 545.5), (42.2, 545.5), (43.4, 545.9), (44, 546.8), (44, 550.7), (42.6, 551.1), (42.6, 551.9), (44, 552.3), (44, 555.9), (43.99, 556.1), (43.99, 561.9), (44, 562.1), (44, 564.1),
+            (43.4, 565.0), (41.8, 565.4), (37.2, 565.4), (36.4, 564.6)], a, flat
 
 
 @lathe('wrist-index', 'orange', .5)
 def index():
-    return [(41, 565.6), (44.7, 565.6), (45.5, 566.3), (45.5, 569.1), (44.7, 569.8), (39, 569.8)], 60
+    return [(39, 565.5), (42.0, 565.5), (42.7, 566.1), (42.7, 568.5), (42.0, 569.1), (37.6, 569.1)], 60
+
+
+@lathe('wrist-bellows', 'rubber', .5)
+def bellows():
+    """What joins the ring to the sleeve in the gauntlet, and is seen between the two."""
+    out = [(30, 504)]
+    for z in np.arange(508, 547, 6.5):
+        out += [(35.4, z), (37.4, z + 2.3), (37.4, z + 3.3), (35.4, z + 5.6)]
+    return out + [(35.4, 552), (12, 553)], 48
 
 
 @lathe('wrist-seal', 'rubber', .8)
 def seal():
-    """Bellows, and what closes them round the glove however the hand bends."""
-    t = np.arange(527.9, 584.6, 8.5 / 4)
-    return [(31, 527.8)] + [(38.5 + 1.7 * np.cos((x - 530) * 2 * np.pi / 8.5), x) for x in t] + [(31, 584.6), (27, 580), (8, 561)], 44
+    """A soft lip drawn in from the ring to the wrist, as flat as the wrist is where it ends."""
+    a = np.arange(96) * 2 * np.pi / 96
+    def drawn(a, r, z):
+        t = ramp(567., 581., z)
+        return r / np.sqrt((np.cos(a) / (1 - .245 * t))**2 + (np.sin(a) / (1 + .03 * t))**2)
+    out = [(40.6, 565.6), (40.5, 568.6), (40.1, 570.6)]
+    # two fine lines round it, where it folds when the hand bends
+    for z, r in ((572.2, 39.5), (575.2, 37.7)):
+        out += [(r + .12, z - .35), (r - .55, z - .12), (r - .60, z + .12), (r - .10, z + .40)]
+    return out + [(36.3, 577.4), (34.6, 579.5), (33.2, 581.2), (32.6, 581.9), (31.8, 582.2), (31.1, 582.0), (30.7, 581.3), (30.4, 579.4), (28.5, 574.0), (8, 566)], a, drawn
 
 
 # Thigh ---------------------------------------------------------------------
@@ -280,7 +301,7 @@ def pocket(p):
     a, y = thigh_polar(p), p[:, 1]
     g = leg(p)
     a = a - F(.010)
-    puff = F(.0200) - .06 * np.abs(a) - .10 * np.abs(y - F(.725)) + F(.0014) * np.sin(a * 130 + 1) * np.sin(y * 95)
+    puff = F(.0135) - .06 * np.abs(a) - .10 * np.abs(y - F(.725)) + F(.0014) * np.sin(a * 130 + 1) * np.sin(y * 95)
     d = smax(g - puff, rounded(a, y, [(-.052, .650), (.052, .650), (.054, .800), (-.054, .800)], .006), .007)
     d = seam(d, np.where(np.abs(a) < .046, np.abs(a) - F(.0380), .05), .0030, .0030, .0020)
     flap = np.maximum(rounded(a, y, [(-.057, .772), (-.040, .752), (.040, .752), (.057, .772), (.057, .826), (-.057, .826)], .004), 0 * a - 1)
@@ -292,7 +313,7 @@ def pocket(p):
 @part('pocket-snaps', 'titanium', (.08, .60, -.16), (.24, .88, .12), 500, .0009, 'thigh', mirror=False, flip=True)
 def snaps(p):
     a, y = thigh_polar(p) - F(.010), p[:, 1]
-    g = leg(p) - F(.0245) + .06 * np.abs(a) + .10 * np.abs(y - F(.725))
+    g = leg(p) - F(.0180) + .06 * np.abs(a) + .10 * np.abs(y - F(.725))
     c = np.hypot(np.abs(a) - F(.030), y - F(.765))
     return cmax(np.abs(g) - F(.0022), c - F(.0056), .0010, .0004)
 
@@ -306,6 +327,7 @@ def thigh_straps(p):
 
 # Knee ------------------------------------------------------------------------
 def knee_form(p, k=0.):
+    k = k - .0055
     s = np.stack([np.abs(p[:, 0] - F(.095)), p[:, 1] - F(.520), p[:, 2]], 1)
     return facets(s, [
         ((0, .06, -1), .0860 + k, .010),
@@ -336,8 +358,10 @@ def knee_lames(p):
     dn = cmax(f, rounded(x, y, [(-.2, .02), (.062, .02), (.062, -.030), (.040, -.076), (-.2, -.076)], .003), .0030, .0009)
     d = np.maximum(np.minimum(up, dn), z + F(.010))
     pin = np.hypot(y - F(.002), z + F(.030))
-    d = smin(d, np.maximum(pin - F(.0125), np.abs(x - F(.0670)) - F(.0055)), .002)
-    d = cut(d, np.maximum(pin - F(.0070), F(.06) - x), .0030, .0007)
+    # a pin at either side, lying on the leg
+    on = leg(p) - F(.0030)
+    d = smin(d, np.maximum(cmax(np.abs(on) - F(.0046), pin - F(.0115), .0012, .0005), F(.02) - x), .002)
+    d = cut(d, np.maximum(pin - F(.0062), F(.02) - x), .0022, .0006)
     # moulded down on to the cloth, not a shell with daylight behind it
     return np.maximum(d, F(-.0010) - leg(p))
 
@@ -354,6 +378,7 @@ def knee_strap(p):
 # Shin --------------------------------------------------------------------------
 def shin_form(p, k=0.):
     y = p[:, 1]
+    k = k - .0062
     s = np.stack([np.abs(p[:, 0] - F(.095)), y - F(.32), p[:, 2]], 1)
     return facets(s, [
         ((.20, .03, -.98), .0655 + k, .009),
@@ -375,22 +400,49 @@ def shin(p):
     return smax(d, -(shin_form(p, -.0055)), .001)
 
 
+def calf_form(p, k=0.):
+    s = np.stack([np.abs(p[:, 0] - F(.095)), p[:, 1] - F(.36), p[:, 2] - F(.012)], 1)
+    return facets(s, [
+        ((0, -.10, 1), .0690 + k, .014),
+        ((.70, -.09, .71), .0690 + k, .014),
+        ((1, -.05, 0), .0622 + k, .012),
+    ], .012, .9)
+
+
+# Where the jet on the calf has its mouth, and the way it blows (jets.py)
+JET = dict(at=(.1635, .2900, .0190), way=(.075, -1, .06), size=.50, bone='shin')
+
+
+def blown(p, d):
+    """What is under the jet makes way for the cup, and for what comes out of it."""
+    q = Frame(JET['at'], JET['way'], (0, 0, 1)).to(p)
+    t = q[:, 1]
+    r = np.hypot(q[:, 0], q[:, 2]) - F(.0136) - F(.05) * np.maximum(t, 0)
+    return smax(d, -np.maximum(np.maximum(r, F(-.0220) - t), t - F(.080)), .0014)
+
+
 @part('calf', 'leather', (.01, .18, -.06), (.19, .46, .13), 5000, .0013, 'shin')
 def calf(p):
     x, y, z = np.abs(p[:, 0] - F(.095)), p[:, 1], p[:, 2]
-    s = np.stack([x, y - F(.36), z - F(.012)], 1)
-    def form(k):
-        return facets(s, [
-            ((0, -.10, 1), .0720 + k, .014),
-            ((.70, -.09, .71), .0720 + k, .014),
-            ((1, -.05, 0), .0650 + k, .012),
-        ], .012, .9)
-    d = form(0)
+    d = calf_form(p)
     d = cmax(d, polygon(z, y, [(.3, .430), (.044, .430), (.012, .400), (-.012, .300), (.010, .256), (.3, .270)]), .0032, .0010)
     d = np.maximum(d, F(-.02) - z)
     d = seam(d, np.where(z > .03, x, .05), .0024, .0040)
     d = seam(d, y - F(.352) + z * .2, .0020, .0036)
-    return smax(d, -form(-.0050), .001)
+    return blown(p, smax(d, -calf_form(p, -.0050), .001))
+
+
+@part('shin-pad', 'leather', (.01, .22, -.10), (.19, .47, .11), 3600, .0013, 'shin')
+def shin_pad(p):
+    """The lining both guards lie on: no daylight between them and the leg."""
+    y = p[:, 1]
+    g = leg(p)
+    rim = F(.4465) - np.maximum(p[:, 2], 0) * F(.12)
+    d = smax(np.abs(g - F(.0030)) - F(.0042), y - rim, .004)
+    d = smax(d, F(.236) - y, .004)
+    # quilted across, where it shows beside the guards
+    k = (y - F(.250)) / F(.0145)
+    return blown(p, cut(d, np.abs(k - np.round(k)) * F(.0145) - F(.0008), .0016, .0009))
 
 
 # Boot ----------------------------------------------------------------------------
@@ -488,10 +540,10 @@ def sole(p):
 @part('boot-strap', 'webbing', (.02, .05, -.12), (.17, .25, .12), 3600, .0012, 'foot')
 def boot_strap(p):
     y, z = p[:, 1], p[:, 2]
-    g = boot_form(p) - F(.0030)
-    a = cmax(np.abs(g) - F(.0022), np.abs((y - F(.108)) * .80 - (z + F(.045)) * .60) - F(.0105), .0010, .0006)
+    g = boot_form(p) - F(.0021)     # close down on it: no daylight under a strap
+    a = cmax(np.abs(g) - F(.0031), np.abs((y - F(.108)) * .80 - (z + F(.045)) * .60) - F(.0105), .0010, .0006)
     a = np.maximum(a, np.maximum(z - F(.040), F(.045) - y))
-    b = cmax(np.abs(boot_form(p) - F(.0030)) - F(.0024), np.abs(y - F(.232) - z * .16) - F(.0115), .0010, .0006)
+    b = cmax(np.abs(g) - F(.0032), np.abs(y - F(.232) - z * .16) - F(.0115), .0010, .0006)
     return np.minimum(a, b)
 
 

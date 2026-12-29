@@ -80,6 +80,9 @@ def sew(p, f):
     corner = D[:, f]                                     # line, face, corner
     off = np.abs(corner).min(2)
     off[(np.abs(corner) > .5).any(2)] = 1                # part of the face is past its end
+    # the edge of a piece that runs across a face is told there, whatever else is nearer
+    across = closed[:, None] & (corner.min(2) < 0) & (corner.max(2) > 0) & (off < 1)
+    off = np.where(across, off - 1, off)
     best = off.argmin(0)
     near = off.min(0) < .012
     inside = (D[closed][:, f].mean(2) < 0).any(0)
@@ -111,11 +114,14 @@ def cloth(detail=1.):
     for _ in range(14):
         m = np.stack([(np.bincount(e[:, 0], m[e[:, 1], x], len(v)) + np.bincount(e[:, 1], m[e[:, 0], x], len(v))) / deg for x in range(3)], 1)
     high = ((v - m) * n).sum(1)
+    # what a bent leg does to it: how the normal turns, and how far the cloth stands out or in
+    turned = smooth_normals(d['bent'], f) - n
+    fold = np.concatenate([turned, ((d['bent'] - v) * n).sum(1)[:, None]], 1).astype(F) * ramp(1.0, .95, v[:, 1])[:, None]
     v2, f2 = make.reduce(v, f, TRIS * min(1, detail * 2))
     i = nearest(v, v2)
     at, f2, uv = sew(d['start'][i].astype(F), f2)
     v2, i = v2[at], i[at]
-    return dict(v=v2, f=f2, n=n[i], start=d['start'][i], uv=uv, wear=np.clip(high[i] / .004, 0, 1), dirt=np.clip(-high[i] / .004, 0, 1), material='canvas', bone='soft', raw=len(f))
+    return dict(v=v2, f=f2, n=n[i], fold=fold[i], start=d['start'][i], uv=uv, wear=np.clip(high[i] / .004, 0, 1), dirt=np.clip(-high[i] / .004, 0, 1), material='canvas', bone='soft', raw=len(f))
 
 
 MADE = {'suit': cloth}

@@ -19,5 +19,6 @@ MATERIALS = [
     ('signal', (.80, .92, 1.0), .3, 0),         # and its lamp
     ('anodised', (.030, .033, .037), .42, 0),   # its case, blasted and dyed
     ('machined', (.40, .405, .40), .32, 1),     # its head, and what holds it
+    ('nozzle', (.20, .180, .160), .38, 1),      # the inside of a jet, blued by its own heat
 ]
 INDEX = {m[0]: i for i, m in enumerate(MATERIALS)}

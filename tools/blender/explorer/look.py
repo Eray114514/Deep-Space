@@ -16,7 +16,7 @@ VIEWS = {
     'front': (0, 0), 'q': (.62, .08), 'side': (math.pi / 2, .0), 'back': (math.pi, .1), 'bq': (2.4, .15), 'top': (.5, .9), 'low': (.5, -.35),
 }
 AIM = {'helmet': ((0, 1.715, 0), 1.0, 22), 'bust': ((0, 1.56, 0), 1.35, 30), 'torso': ((0, 1.30, 0), 2.2, 24), 'all': ((0, .93, 0), 5.2, 23),
-       'arm': ((.40, 1.27, 0), 1.6, 24), 'leg': ((.1, .5, 0), 2.6, 26), 'boot': ((.1, .12, -.05), 1.1, 24), 'pack': ((0, 1.35, .1), 2.0, 24), 'hips': ((0, .98, 0), 1.7, 24)}
+       'arm': ((.40, 1.27, 0), 1.6, 24), 'leg': ((.1, .5, 0), 2.6, 26), 'boot': ((.1, .12, -.05), 1.1, 24), 'pack': ((0, 1.35, .1), 2.0, 24), 'hips': ((0, .98, 0), 1.7, 24), 'thigh': ((0, .70, 0), 1.9, 22)}
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -69,8 +69,7 @@ bg.inputs[1].default_value = .9
 sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN'))
 sun.data.energy, sun.data.angle = 3.2, .02
 sun.data.color = (1, .94, .85)
-sun.rotation_euler = Vector((.62, -.60, -.62)).to_track_quat('-Z', 'Y').to_euler()
-sun.rotation_euler = Vector((.55, .62, -.62)).to_track_quat('-Z', 'Y').to_euler()
+sun.rotation_euler = Vector((.62, -.60, -.62) if os.environ.get('SUN') == 'front' else (.55, .62, -.62)).to_track_quat('-Z', 'Y').to_euler()
 scene.collection.objects.link(sun)
 cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
 scene.collection.objects.link(cam)

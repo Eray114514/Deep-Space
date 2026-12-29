@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { webgpuPort } from '../../webgpu/registry.js';
 import { suitTextiles } from '../suit-textiles.js';
+import { glovePictures } from './glove.js';
 import { DEVICE, deviceRest } from './rig.js';
 
 // What the pieces are made of, in the order tools/blender/explorer/palette.py
@@ -26,6 +27,7 @@ export const STUFF = [
   ['signal', .34, .37, .38, .34, 0, 0, 0, 0],
   ['anodised', .020, .022, .025, .44, 0, 0, 0, 0],
   ['machined', .30, .285, .265, .36, 1, 0, 0, 0],
+  ['nozzle', .20, .180, .160, .38, 1, 0, 0, 0],
 ];
 export const KIND = Object.fromEntries(STUFF.map(([name], i) => [name, i]));
 
@@ -163,8 +165,8 @@ function drawPage(c) {
 
 /** The suit's one material. Its light is set by the body that wears it. */
 export function explorerSuitMaterial() {
-  const light = { fill: { value: new THREE.Vector3() }, rim: { value: new THREE.Vector3() }, sky: { value: new THREE.Vector3() }, gnd: { value: new THREE.Vector3() }, sun: { value: 1 }, room: { value: 0 }, cloud: { value: 0 }, wet: { value: new THREE.Vector4() }, land: { value: new THREE.Color(0, 0, 0) },
-    lit: { value: 0 }, tint: { value: new THREE.Color(1, 1, 1) }, beam: { value: new THREE.Vector4() } };
+  const light = { fill: { value: new THREE.Vector3() }, rim: { value: new THREE.Vector3() }, sky: { value: new THREE.Vector3() }, gnd: { value: new THREE.Vector3() }, sun: { value: 1 }, room: { value: 0 }, cloud: { value: 0 }, wet: { value: new THREE.Vector4() }, land: { value: new THREE.Color(0, 0, 0) }, share: { value: new THREE.Color(1, 1, 1) },
+    bent: { value: new THREE.Vector4() }, heat: { value: new THREE.Vector4() }, lit: { value: 0 }, tint: { value: new THREE.Color(1, 1, 1) }, beam: { value: new THREE.Vector4() } };
   const material = new THREE.MeshStandardMaterial({ roughness: .6, metalness: 0 });
   material.name = 'explorer suit';
   material.userData.light = light;
@@ -177,6 +179,21 @@ export function explorerSuitMaterial() {
     // The WebGL renderer has the plain colours, laid on by paintForWebGL.
     material.vertexColors = true;
   }
+  return material;
+}
+
+/** The gloves are lit as the suit is, and have pictures of their own. */
+export function explorerGloveMaterial(suit) {
+  const material = new THREE.MeshStandardMaterial({ roughness: .6, metalness: 0 });
+  material.name = 'explorer glove';
+  material.userData.light = suit.userData.light;
+  const port = webgpuPort('explorer-suit');
+  if (port) {
+    material.normalMap = suitTextiles();
+    material.userData.print = suit.userData.print;
+    material.userData.glove = glovePictures();
+    port(material);
+  } else material.vertexColors = true;
   return material;
 }
 

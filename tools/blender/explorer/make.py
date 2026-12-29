@@ -39,8 +39,16 @@ FINE = {'helmet-shell': 1.7, 'helmet-band': 1.7, 'helmet-visor': 1.3, 'chest-pla
         'gauntlet': 1.4, 'gauntlet-under': 1.5, 'wrist-ring': 1.8, 'neck-ring': 1.6, 'belt-buckle': 1.6, 'knee': 1.4, 'thigh-plate': 1.3, 'shin': 1.3, 'boot-shell': 1.3, 'pack-side': 1.3, 'pack-cover': 1.3, 'chest-panel': 1.4}
 
 
+# What is machined or moulded keeps its edges (crisp.py); what is sewn or cast is let round off.
+HARD = ('pearl', 'petrol', 'sand', 'graphite', 'orange', 'titanium', 'lamp')
+
+
 def build(p, detail=1.):
     fn = p['fn']
+    if p['material'] in HARD:
+        import crisp
+        r = crisp.carve(fn, p['lo'], p['hi'], min(p['h'], .0009), int(p['tris'] * detail * p['fine']))
+        return dict(r, raw=0)
     v, f = field.mesh(fn, p['lo'], p['hi'], p['h'])
     v = field.settle(fn, v, 2)
     raw = len(f)

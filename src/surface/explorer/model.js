@@ -2,26 +2,28 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { binaryAsset } from '../../binary-asset.js';
+import { gloveModel } from './glove.js';
 
 // Built by tools/blender/explorer (export.py, then pack-explorer.mjs).
 const FILE = '/assets/explorer/explorer.glb';
-const NAMES = { position: 'position', _normal4: 'normal', uv: 'uv', _kind: 'kind', skinindex: 'skinIndex', skinweight: 'skinWeight' };
+const NAMES = { position: 'position', _normal4: 'normal', uv: 'uv', _kind: 'kind', _fold: 'fold', skinindex: 'skinIndex', skinweight: 'skinWeight' };
 
 let loading;
 /**
- * The pieces of the suit: { lower, arms, upper, pack, gloves: [left, right] },
- * and for all but the gloves the outline that casts the shadow, `lower-shade`
- * and so on, over the same vertices. Fetched once.
+ * The pieces of the suit: { lower, arms, upper, pack }, for each what is drawn
+ * from afar, `lower-far` and so on, over the same vertices, and the outline that
+ * casts the shadow, `lower-shade`, held a little under them; and the gloves:
+ * { near, far, shade }, a left and a right of each; and `jets`, the mouths of
+ * its nozzles. Fetched once.
  */
 export function explorerModel() {
   loading ||= (async () => {
-    const bytes = await binaryAsset(FILE);
+    const [bytes, gloves] = await Promise.all([binaryAsset(FILE), gloveModel()]);
     const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes, '');
-    const out = {};
+    const out = { gloves, jets: [] };
     scene.traverse((node) => {
-      if (!node.isMesh) return;
-      if (node.name === 'glove') out.gloves = [glove(node.geometry, -1), glove(node.geometry, 1)];
-      else out[node.name] = settle(node.geometry);
+      const { name, bone, radius } = node.userData;
+      if (node.isMesh) { if (node.name !== 'glove') out[node.name] = node.name.endsWith('-shade') ? drawnIn(settle(node.geometry)) : settle(node.geometry); } else if (bone) out.jets.push({ name, bone, radius, position: node.position, quaternion: node.quaternion });
     });
     return out;
   })();
@@ -40,23 +42,19 @@ function settle(source) {
   return g;
 }
 
-/** The right glove, or the left one from it. Its morphs are the fist and the pointing finger. */
-function glove(source, side) {
-  const g = new THREE.BufferGeometry(), a = source.attributes, n = a.position.count;
-  const plain = (from) => {
-    const out = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { out[i * 3] = from.getX(i) * side; out[i * 3 + 1] = from.getY(i); out[i * 3 + 2] = from.getZ(i); }
-    return new THREE.BufferAttribute(out, 3);
-  };
-  const find = (name) => Object.entries(a).find(([key]) => key.toLowerCase() === name)[1];
-  const index = source.index.array.slice();
-  if (side < 0) for (let i = 0; i < index.length; i += 3) [index[i + 1], index[i + 2]] = [index[i + 2], index[i + 1]];
-  g.setIndex(new THREE.BufferAttribute(index, 1));
-  g.setAttribute('position', plain(a.position));
-  g.setAttribute('normal', plain(find('_normal4')));
-  g.setAttribute('uv', a.uv);
-  g.setAttribute('kind', find('_kind'));
-  g.morphAttributes.position = [plain(find('_closed')), plain(find('_point'))];
-  g.morphAttributes.normal = [plain(find('_closed_normal')), plain(find('_point_normal'))];
-  return g;
+// The outline is within some millimetres of the suit, on either side: held
+// that far under it, no flat of it lays a shadow on what it stands for.
+const INSET = .0035;
+function drawnIn(geometry) {
+  const from = geometry.index.array, { position, normal } = geometry.attributes, to = new Map(), out = new THREE.BufferGeometry();
+  const index = from.map((i) => { if (!to.has(i)) to.set(i, to.size); return to.get(i); });
+  for (const [name, a] of Object.entries(geometry.attributes)) {
+    const array = new a.array.constructor(to.size * a.itemSize);
+    for (const [i, k] of to) for (let c = 0; c < a.itemSize; c++) array[k * a.itemSize + c] = a.array[(a.data ? i * a.data.stride + a.offset : i * a.itemSize) + c];
+    out.setAttribute(name, new THREE.BufferAttribute(array, a.itemSize, a.normalized));
+  }
+  for (const [i, k] of to) out.attributes.position.setXYZ(k, position.getX(i) - normal.getX(i) * INSET, position.getY(i) - normal.getY(i) * INSET, position.getZ(i) - normal.getZ(i) * INSET);
+  out.setIndex(new THREE.BufferAttribute(index, 1));
+  out.boundingSphere = geometry.boundingSphere;
+  return out;
 }

@@ -39,6 +39,8 @@ export const DEVICE = {
   travel: .0095,                      // and how far in it goes
   face: .0745,
 };
+/** Where the projector's barrel is, from where it is modelled, when it is in. */
+export const STOWED = DEVICE.aim.clone().multiplyScalar(-DEVICE.travel).applyQuaternion(DEVICE.turn);
 const REACH = { leg: REST.thigh + REST.shin, arm: REST.upper + REST.fore };
 const sided = (v, i) => new V(i ? v.x : -v.x, v.y, v.z);
 const REST_SHOULDER = [sided(REST.shoulder, 0), sided(REST.shoulder, 1)];
@@ -68,6 +70,16 @@ function restMatrices() {
 export const restBones = restMatrices();
 /** From the projector's own frame to the pose the suit is bound in. */
 export const deviceRest = () => restBones[CUFF].clone().multiply(new THREE.Matrix4().compose(DEVICE.at, DEVICE.turn, new V(1, 1, 1)));
+
+/** Something fixed to a bone at a place told in the pose the suit is bound in. */
+export function mounted(bone, { name, position, quaternion }) {
+  const node = new THREE.Object3D();
+  node.name = name;
+  node.matrix.compose(position, quaternion, new V(1, 1, 1)).premultiply(restBones[BONES.indexOf(bone.name)].clone().invert());
+  node.matrix.decompose(node.position, node.quaternion, node.scale);
+  bone.add(node);
+  return node;
+}
 
 export class Pose {
   constructor() {
@@ -149,7 +161,8 @@ export class Rig {
     this.skeleton = new THREE.Skeleton(this.bones, restBones.map((m) => m.clone().invert()));
     // Solved places, in the space the bones are in
     this.at = { head: new V(), neck: new V(), chest: new V(), pelvis: new V(), socket: [new V(), new V()], shoulder: [new V(), new V()], elbow: [new V(), new V()], wrist: [new V(), new V()], hip: [new V(), new V()], knee: [new V(), new V()], ankle: [new V(), new V()] };
-    this.barrel = DEVICE.aim.clone().multiplyScalar(-DEVICE.travel).applyQuaternion(DEVICE.turn);     // of the projector: in
+    this.barrel = STOWED.clone();
+    this.bent = new THREE.Vector4();    // the knees, then the hips, 0 to 1: what the cloth over them folds by
     this.turn = { chest: new Q(), head: new Q(), hand: [new Q(), new Q()], foot: [new Q(), new Q()] };
   }
 
@@ -209,12 +222,7 @@ export class Rig {
       const full = limb(_full, du, out, 1), fore = limb(_fore, df, out, 1);
       const hand = turn.hand[i].copy(cq).multiply(pose.palm[i]);
       if (grip) hand.slerp(grip.q, grip.w);
-      _v.set(0, 1, 0).applyQuaternion(hand);                    // the back of the hand
-      _v.applyQuaternion(_t.copy(fore).invert());
-      let twist = Math.atan2(-_v.z * 1, _v.x * 1);
-      if (!i) twist = Math.atan2(_v.z, -_v.x);
-      twist = soft(twist, -1.5, 1.5) * sign;
-      let cuff = twist * .8;
+      let twist = twistOf(i, fore, hand), cuff = twist * .8;
       if (raise) at.socket[i].copy(shoulder);
       if (lift) {
         [cuff, twist] = lifted(lift, i, { shoulder, elbow: at.elbow[i], wrist: at.wrist[i], full, fore, hand, twist });
@@ -223,13 +231,7 @@ export class Rig {
       const rest = _rest.copy(kq).multiply(_q.setFromAxisAngle(Z, sign * .30));
       const lean = swing(_s, rest, du);
       put(k + 1, shoulder, _r.copy(rest).slerp(lean, .55));
-      put(k + 2, shoulder, _r.copy(lean).slerp(full, .5));
-      put(k + 3, shoulder, full);
-      put(k + 4, at.elbow[i], _r.copy(full).slerp(fore, .5));
-      put(k + 5, at.elbow[i], fore);
-      // The cuff goes most of the way round with the hand.
-      put(k + 6, at.elbow[i], _r.copy(fore).multiply(_t.setFromAxisAngle(Y, cuff)));
-      put(k + 7, at.wrist[i], _r.copy(fore).multiply(_t.setFromAxisAngle(Y, twist)));
+      sleeve(put, i, shoulder, at.elbow[i], at.wrist[i], lean, full, fore, cuff, twist);
     }
 
     for (let i = 0; i < 2; i++) {
@@ -239,6 +241,8 @@ export class Rig {
       const pole = _pole.copy(pose.knee[i]).applyQuaternion(base);
       bend(hip, target, REST.thigh, REST.shin, pole, at.knee[i], at.ankle[i]);
       const du = _du.subVectors(at.knee[i], hip).normalize(), df = _df.subVectors(at.ankle[i], at.knee[i]).normalize();
+      this.bent.setComponent(i, folded(du.dot(df)));
+      this.bent.setComponent(i + 2, folded(-_v.set(0, 1, 0).applyQuaternion(pq).dot(du)) * (_v.set(0, 0, -1).applyQuaternion(pq).dot(du) > 0));
       const out = _out.copy(du).sub(df);
       out.addScaledVector(pole, .06 * Math.max(0, 1 - out.length() * 4) + 1e-4);
       const full = limb(_full, du, out, -1), fore = limb(_fore, df, out, -1);
@@ -257,6 +261,42 @@ export class Rig {
     bones[PROJECTOR].matrixWorldNeedsUpdate = true;
   }
 }
+
+/** From straight to a right angle, by its cosine; standing at ease is straight. */
+const folded = (cosine) => THREE.MathUtils.smoothstep(Math.acos(clamp(cosine, -1, 1)), .16, 1.65);
+
+/** How far the hand is turned on the forearm, about its length. */
+function twistOf(i, fore, hand) {
+  _v.set(0, 1, 0).applyQuaternion(hand).applyQuaternion(_t.copy(fore).invert());      // the back of the hand
+  return i ? soft(Math.atan2(-_v.z, _v.x), -1.5, 1.5) : -soft(Math.atan2(_v.z, -_v.x), -1.5, 1.5);
+}
+
+/** The bones from the upper arm to the wrist. */
+function sleeve(put, i, shoulder, elbow, wrist, lean, full, fore, cuff, twist) {
+  const k = ARM[i];
+  put(k + 2, shoulder, _r.copy(lean).slerp(full, .5));
+  put(k + 3, shoulder, full);
+  put(k + 4, elbow, _r.copy(full).slerp(fore, .5));
+  put(k + 5, elbow, fore);
+  // The cuff goes most of the way round with the hand.
+  put(k + 6, elbow, _r.copy(fore).multiply(_t.setFromAxisAngle(Y, cuff)));
+  put(k + 7, wrist, _r.copy(fore).multiply(_t.setFromAxisAngle(Y, twist)));
+}
+
+/**
+ * An arm by itself, for a view that shows no more of the body: from a hand at
+ * `wrist` to an elbow and a shoulder already found. `put` as in the rig's own.
+ */
+export function layArm(put, i, wrist, hand, elbow, shoulder) {
+  const du = _du.subVectors(elbow, shoulder).normalize(), df = _df.subVectors(wrist, elbow).normalize();
+  // the elbow is on the outside of the bend, and of an arm held straight below it
+  const out = _out.copy(du).sub(df).addScaledVector(Y, -.05);
+  const full = limb(_full, du, out, 1), fore = limb(_fore, df, out, 1), twist = twistOf(i, fore, hand);
+  sleeve(put, i, shoulder, elbow, wrist, full, full, fore, twist * .8, twist);
+}
+/** The bones layArm lays, of which a sleeve is worn; and the one the projector's barrel is on. */
+export const sleeveBones = (i) => [2, 3, 4, 5, 6, 7].map((n) => ARM[i] + n);
+export { CUFF as PROJECTOR_ON, PROJECTOR };
 
 /**
  * An arm on its way to where `lift` wants it: { on: how far the shoulder, the
