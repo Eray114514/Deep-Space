@@ -45,8 +45,9 @@ fn snowLaid(spot: SandSpot, snow: SnowSpot) -> Snow {
   let paceK = sandShows(1.7, foot); let lumpK = sandShows(0.45, foot);
   if (paceK > 0.0) { pace = sandWaves(sandCell(spot.at, tile, vec2i(1, 1), 0u), 143u) * paceK; }
   if (lumpK > 0.0) { lump = sandWaves(sandCell(spot.at, tile, vec2i(5, 2), 0u), 154u) * lumpK; }
-  let wind = (1.0 - snow.calm) * snow.deep;
-  var slope = reach.xy / (4.0 * SAND_TILE) * 0.55 + sandTurned(pace.xy, vec2i(1, 1), 0u) * mix(0.050, 0.085, snow.calm) + sandTurned(lump.xy, vec2i(5, 2), 0u) * mix(0.004, 0.016, snow.calm);
+  // (on a steep slope it slides before the wind can carve it)
+  let fall_ = length(spot.down); let hangs = smoothstep(0.48, 0.76, fall_); let wind = (1.0 - snow.calm) * snow.deep * (1.0 - hangs);
+  var slope = reach.xy / (4.0 * SAND_TILE) * 0.55 + sandTurned(pace.xy, vec2i(1, 1), 0u) * mix(0.050, 0.085, snow.calm) + sandTurned(lump.xy, vec2i(5, 2), 0u) * mix(mix(0.004, 0.009, hangs), 0.016, snow.calm);
   // ---- the tongues: fields of them, and between these swept places
   let much = wind * smoothstep(-0.22, 0.26, land.z * 0.8 + reach.z * 0.9); let bigK = sandShows(0.50, foot); let smallK = sandShows(0.14, foot); let at = spot.at + vec2f(-0.7, 0.7) * (0.10 * pace.z + 0.03 * lump.z);
   var high = 0.0; var lost = 0.0;
@@ -56,7 +57,7 @@ fn snowLaid(spot: SandSpot, snow: SnowSpot) -> Snow {
     lost = much * (0.030 * (1.0 - bigK * bigK) + 0.012 * (1.0 - smallK * smallK));
   }
   // ---- where none stand, low ripples across the wind
-  let rippleHigh = 0.0050 * wind * saturate(1.0 - 1.6 * much) * saturate(0.6 + 2.0 * pace.z); let rippleK = sandShows(0.10, foot);
+  let rippleHigh = 0.0050 * (1.0 - snow.calm) * snow.deep * (1.0 - smoothstep(0.62, 0.95, fall_)) * saturate(1.0 - 1.6 * much) * saturate(0.6 + 2.0 * pace.z); let rippleK = sandShows(0.10, foot);
   if (rippleHigh > 0.0003 && rippleK > 0.0) { let r = sandRipples(spot.at, tile, 1.0, 0.0); let c = sandCrest(r.turns, 0.0); high += rippleHigh * r.whole * c.x * rippleK; slope += r.run * (rippleHigh * r.whole * c.y * rippleK); }
   // ---- who stands in whose light
   let sunRun = max(length(spot.sun.xy), 0.02); let steep = spot.sun.z / sunRun; let way = spot.sun.xy / sunRun; var lit = 1.0;

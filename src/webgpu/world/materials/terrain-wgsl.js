@@ -375,6 +375,7 @@ var<private> gSparks: f32 = 1.0;             // how a river breaks up the sun it
 var<private> gCrag: vec3f = vec3f(0.0);  // that of bare rock, in the planet's frame
 var<private> gCragFace: CragFace; var<private> gCragTile: vec3i; var<private> gCragSeen: f32 = 0.0;
 var<private> gCraggy: f32 = 0.0;         // share of it that is rock, broken as crag-wgsl.js has it
+var<private> gCragHeld: f32 = 0.0;       // what lies there in a joint, if one is open
 ${SURFACE_ATMOSPHERE_WGSL}
 ${GROUND_COVER_WGSL}
 ${SWARD_GROUND_WGSL}
@@ -1506,7 +1507,8 @@ override distantLand: bool = false;
         } else { gSink = cragSink(rise, terrainDetailPosition(), dx, dy) * smoothstep(0.2, 0.8, craggy); }
         crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres, made);
       }
-      cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy)), nd, 0.6 * gCragFace.hit.open * craggy * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep)))), hgt - U.uT0, ground, pixelMetres);
+      gCragHeld = cragHeld(gCragFace, gCragTile) * craggy;
+      cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy)), nd, 0.6 * gCragHeld * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep)))), hgt - U.uT0, ground, pixelMetres);
       gHoar = U.uLand[LAND_SNOW];
       // @springs ground
       // (and a hand's breadth away the scans of blocks are out of focus)
@@ -2039,7 +2041,10 @@ override distantLand: bool = false;
       let sway = 0.55 * (terrainField(plot * 0.027 + 5.0) - 0.5) + 0.36 * (terrainField(plot * 0.11 + 11.0) - 0.5) + 0.22 * fine * (terrainField(plot * 0.47 + 2.0) - 0.5);
       let swept = 0.6 * (terrainField(plot * 0.041 + 23.0) - 0.5) + 0.42 * (terrainField(plot * 0.19 + 31.0) - 0.5) + 0.2 * fine * (terrainField(plot * 0.83 + 7.0) - 0.5);
       let lead = smoothstep(0.0, 0.05, sway - mix(0.085, -0.03, smoothstep(0.003, 0.045, ground.fall))) * smoothstep(0.35, 1.25, -ground.river) * (1.0 - bog);
-      gIce = under * smoothstep(0.35, 0.85, cover.snow) * (1.0 - lead) * smoothstep(0.03, 0.15, swept + 0.5 * max(lead, smoothstep(-0.10, 0.0, sway) * (1.0 - bog) * smoothstep(0.0, 1.0, -ground.river)));
+      // (what the wind leaves has a ragged edge)
+      let near = 1.0 - smoothstep(0.10, 0.60, pixelMetres); var ragged = 0.0;
+      if (near > 0.0) { ragged = near * (0.20 * (terrainField(plot * 1.3 + 3.0) - 0.5) + 0.09 * (terrainField(plot * 4.1 + 17.0) - 0.5) + 0.04 * (terrainField(plot * 12.0 + 29.0) - 0.5)); }
+      gIce = under * smoothstep(0.35, 0.85, cover.snow) * (1.0 - lead) * smoothstep(mix(0.03, 0.070, near), mix(0.15, 0.092, near), swept + ragged + 0.5 * max(lead, smoothstep(-0.10, 0.0, sway) * (1.0 - bog) * smoothstep(0.0, 1.0, -ground.river)));
       cover.snow *= 1.0 - under * lead;
     }
     // (nor does the edge of a pool climb that wall, where it is as high as the water)
@@ -3281,7 +3286,9 @@ override distantLand: bool = false;
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart);
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
-    let k = saturate(gSnowy) * (1.0 - gCanopyFar); let snow = snowLaid(spot, SnowSpot(gSnowCalm, smoothstep(0.55, 0.95, gSnowW), gHoar));
+    let k = saturate(gSnowy) * (1.0 - gCanopyFar); var snow = snowLaid(spot, SnowSpot(gSnowCalm, smoothstep(0.55, 0.95, gSnowW), gHoar));
+    // (down in a joint it has the shade of the joint, but where it lies all about that is full to the brim)
+    if (gCragHeld > 0.0) { let sunk = smoothstep(0.0, 0.3, gCragHeld) * smoothstep(0.62, 0.95, length(spot.down)); snow.sun *= mix(1.0, gCragFace.sun, sunk); snow.sky *= mix(1.0, gCragFace.sky, sunk); }
     var tone = snow.colour;
     if (gThaw.z > 0.01) {
       // (needles, bark and dust come out of it as it goes, and stay on top)

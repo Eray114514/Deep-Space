@@ -179,6 +179,12 @@ fn cragMet(spot: CragSpot) -> CragFace {
   return out;
 }
 // What it is, and what has settled on it. tone is the colour of the country's rock.
+// What has settled in an open joint: metres of it here, running out thin at either end, and in most of them none
+fn cragHeld(face: CragFace, tile: vec3i) -> f32 {
+  if (face.hit.open <= 0.0) { return 0.0; }
+  let run = 0.70 * cragLump(face.p, tile, 1u, 0u, 771u) + 0.30 * cragLump(face.p, tile, 0u, 0u, 772u);
+  return face.hit.open * smoothstep(0.50, 0.78, run);
+}
 fn cragPaint(face: CragFace, tone_: vec3f, tile: vec3i, seen: f32, alive: f32) -> CragPaint {
   let p = face.solid; let hit = face.hit;
   let closeBy = 1.0 - smoothstep(0.07, 0.24, seen); var rough = 0.90; let grey = dot(tone_, vec3f(0.30, 0.60, 0.10));
