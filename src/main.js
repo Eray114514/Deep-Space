@@ -11086,7 +11086,7 @@ if (bootstrapSurfacePlanet && !bootstrapSurfacePlanet.isGasGiant) {
   if (QUALITY_LOW) {
     renderer.debug.checkShaderErrors = qs.get('shaderchecks') === '1';
   } else {
-    prewarmSurfacePipelines(bootstrapSurfacePlanet, universe.system?.planets || null, Boolean(arrival));
+    prewarmSurfacePipelines(bootstrapSurfacePlanet, universe.system?.planets || null);
   }
 }
 window.deepSpaceBoot?.stage?.('loading.orbit', 0.42, programsComing);
