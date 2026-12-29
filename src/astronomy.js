@@ -100,8 +100,12 @@ export function orbitalVelocity(orbit, timeHours, out = new THREE.Vector3()) {
 
 export function orientationAt(body, timeHours, out = new THREE.Quaternion()) {
   if (body.tidallyLocked) {
-    const towardParent = orbitalPosition(body.orbit, timeHours, new THREE.Vector3()).negate().normalize();
-    return out.setFromUnitVectors(new THREE.Vector3(-1, 0, 0), towardParent);
+    // One face to the parent, and the pole kept upright. (The shortest turn from one direction
+    // to the other has no such pole: once in a round, on an inclined orbit, it threw the
+    // whole world over on its head and back within a couple of hours.)
+    const x = orbitalPosition(body.orbit, timeHours, new THREE.Vector3()).normalize();
+    const z = new THREE.Vector3().crossVectors(x, ORBIT_AXIS_Y).normalize();
+    return out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, new THREE.Vector3().crossVectors(z, x), z));
   }
   const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), body.axialTilt || 0);
   const angle = ((body.rotationPhase + timeHours / body.rotationPeriodHours) * TAU) % TAU;
