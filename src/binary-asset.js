@@ -6,7 +6,7 @@ import { VERSION } from './version.js';
 const LIMIT = 16, QUIET = 30000;
 const jobs = new Set(), queue = [];
 let active = 0, serial = 0, view = { altitude: Infinity }, lastMain = -Infinity;
-const visible = job => typeof job.show === 'function' ? job.show(view) : job.show;
+const visible = (job, scene = view) => typeof job.show === 'function' ? job.show(scene) : job.show;
 const rank = job => visible(job) ? 2 : job.priority === 'low' ? 0 : 1;
 
 function pump() {
@@ -106,7 +106,7 @@ export function download(url, { signal, priority = 'auto', cache = 'default', sh
   format = 'arrayBuffer', request = globalThis.fetch, size = 0, boot } = {}) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const external = globalThis.location && new URL(url, location.href).origin !== location.origin;
+    const external = globalThis.location?.href && new URL(url, location.href).origin !== location.origin;
     const job = { url, id: ++serial, signal, priority, cache, request, show, format, size, boot, external,
       resolve, reject, failures: 0, got: 0 };
     job.cancel = () => {
@@ -123,14 +123,53 @@ export function download(url, { signal, priority = 'auto', cache = 'default', sh
   });
 }
 
-// Decode only after the network slot has been returned. The original URL
-// still goes through the browser cache. Blob URLs never outlive decoding.
-export async function loadImage(url, options) {
-  const blob = await download(url, { ...options, format: 'blob' });
+// Different samplers on one panel still need just one image. Share the
+// transfer and decode, then let the materials own the pixels.
+const images = new Map();
+async function decodeImage(url, entry) {
+  const blob = await download(url, {
+    format: 'blob', signal: entry.control.signal,
+    show: scene => {
+      for (const user of entry.users) if (visible(user, scene)) return true;
+      return false;
+    },
+  });
   const image = new Image();
   image.src = URL.createObjectURL(blob);
   try { await image.decode(); return image; }
   finally { URL.revokeObjectURL(image.src); }
+}
+
+export function loadImage(url, { signal, show = true } = {}) {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const user = { show };
+  let entry = images.get(url);
+  const cached = entry?.image?.deref();
+  if (cached) return Promise.resolve(cached);
+  if (!entry?.users) {
+    entry = { control: new AbortController(), users: new Set([user]) };
+    images.set(url, entry);
+    entry.task = decodeImage(url, entry).then(image => {
+      if (images.get(url) === entry) images.set(url, { image: new WeakRef(image) });
+      return image;
+    }, error => {
+      if (images.get(url) === entry) images.delete(url);
+      throw error;
+    });
+  } else entry.users.add(user);
+  if (!signal) return entry.task;
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      entry.users.delete(user);
+      if (!entry.users.size && images.get(url) === entry) {
+        images.delete(url);
+        entry.control.abort();
+      }
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    entry.task.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+  });
 }
 
 // Preserve the texture object already bound to the material and its samplers.
@@ -187,7 +226,7 @@ export class NetworkWatch {
       oldest = Math.min(oldest, job.since);
       waiting++;
       if (job.failures >= 3 && !job.external && !job.http && job.failedAt > lastMain) failed = true;
-      if (job.external) partial = true;
+      if (job.external && (job.failures || now - job.since >= 8000)) partial = true;
       if (!job.size || job.got > job.size) known = false;
       left += job.size - job.got;
     }
