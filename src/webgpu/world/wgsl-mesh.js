@@ -949,11 +949,12 @@ export class WgslWorldRenderer {
     if (!entry.ready || required) {
       const variantState = layout.recent[slot];
       const options = { desc, st, temporal, halfRes, instanced, streamMask, lighting, fragment, required, warming };
-      if (warming && this.unhurried && temporal
+      if (warming && temporal
           && !this.motions.get(state.module)?.has(motionKey(state, layout, desc, entryPoint, kind))) {
         // The caller puts the material back as it was, so its state is read now.
         options.st = { ...st };
-        entry.ready = this.#turn().then(() => entry.pipeline
+        const turn = this.unhurried ? this.#turn() : this.#batch();
+        entry.ready = turn.then(() => entry.pipeline
           ?? this.#compilePipeline(material, state, layout, variantState, options));
         entry.ready.catch(() => {}); // the compile reports its own
         return entry.ready;
@@ -973,6 +974,19 @@ export class WgslWorldRenderer {
         });
     }
     return entry.preview;
+  }
+
+  // Enumeration owns the temporary material and layer state. Generating
+  // new temporal programs only needs the snapshot taken above. Share one
+  // time budget across concurrent preparation calls, without serialising
+  // the driver's promises or waiting on a busy animation frame.
+  #batch() {
+    const next = () => {
+      if (performance.now() < this.batchEnd) return;
+      return (globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0)))
+        .then(() => { this.batchEnd = performance.now() + 12; });
+    };
+    return this.batches = (this.batches ?? Promise.resolve()).then(next);
   }
 
   // Writing one text can take ten milliseconds. A page in the background gets no frames.
