@@ -836,12 +836,37 @@ async function prewarmGameplayPipelines() {
   });
 
   if (parallelOpening) await yieldOpening();
+  // A station arrival cannot use a weapon or a parachute. Prepare them
+  // as soon as the orbital camera is live, without holding the first draw.
+  if (parallelOpening && arrival) {
+    const afterTitle = () => {
+      if (contextLost || signal.aborted) return;
+      if (!loadingCleared) { setTimeout(afterTitle, 150); return; }
+      void prewarmOutdoor(true);
+    };
+    afterTitle();
+  } else await prewarmOutdoor(false);
+  await prewarmWalkAndShip();
+}
+
+async function prewarmOutdoor(background) {
+  const signal = startupCompile.signal;
+  const isCurrent = () => !startupPrewarmExpired && !contextLost && (background || !loadingCleared);
+  // Only enumeration touches the live masks. Pace new shader texts once
+  // the camera is on screen and restore the old policy before returning.
+  const prepare = (work, options) => nodePipeline.prepare(() => {
+    const world = nodePipeline.world;
+    if (!world || !background) return work();
+    const previous = world.unhurried;
+    world.unhurried = true;
+    try { return work(); } finally { world.unhurried = previous; }
+  }, options);
   if (!weaponPipelinesWarmed && !weaponPipelinesWarmPending && surfaceWeapons?.rig) {
     weaponPipelinesWarmPending = true;
     const warmWeapons = async () => {
       if (parallelOpening) await weaponModels;
       if (!isCurrent()) return;
-      await nodePipeline.prepare(() => {
+      await prepare(() => {
         if (!parallelOpening) surfaceWeapons.prewarmModels(0, QUALITY_LOW ? 1 : undefined);
         const rigVis = surfaceWeapons.rig.visible;
         const lightVis = surfaceWeapons.lighting?.root?.visible;
@@ -854,10 +879,12 @@ async function prewarmGameplayPipelines() {
           if (surfaceWeapons.lighting?.root) surfaceWeapons.lighting.root.visible = true;
           // Seed the outdoor weapon PMREM probe during startup so entering walk
           // mode on an atmospheric planet never blocks ~600 ms on PMREMGGXConvolution.
-          surfaceWeapons.updateLighting(sceneRadiance,
-            { day: 1, atmosphere: 1, skyIrradiance: 0.5, sunset: 0 }, new THREE.Vector3(0, 1, 0));
-          surfaceWeapons.prepareLighting();
-          surfaceWeapons.updateLighting(sceneRadiance, environmentState, new THREE.Vector3(0, 1, 0));
+          if (!background || !surfaceWeapons.lighting?.skyProbe?.target?.texture) {
+            surfaceWeapons.updateLighting(sceneRadiance,
+              { day: 1, atmosphere: 1, skyIrradiance: 0.5, sunset: 0 }, new THREE.Vector3(0, 1, 0));
+            surfaceWeapons.prepareLighting();
+            surfaceWeapons.updateLighting(sceneRadiance, environmentState, new THREE.Vector3(0, 1, 0));
+          }
           return compileRenderVariant(renderer, surfaceWeapons.rig, camera, scene, {
             layer: WEAPON_FOREGROUND_LAYER, target: nodePipeline.composer.readBuffer, signal,
           });
@@ -945,7 +972,7 @@ async function prewarmGameplayPipelines() {
 
   if (parallelOpening) await yieldOpening();
   if (skydiveCtl?.rig?.root) {
-    void nodePipeline.prepare(() => {
+    void prepare(() => {
       const rootVis = skydiveCtl.rig.root.visible;
       const canopyVis = skydiveCtl.rig.canopy.visible;
       try {
@@ -968,6 +995,11 @@ async function prewarmGameplayPipelines() {
     }, { signal, label: 'startup-skydive', isCurrent }).catch(() => {});
   }
 
+}
+
+async function prewarmWalkAndShip() {
+  const signal = startupCompile.signal;
+  const isCurrent = () => !startupPrewarmExpired && !loadingCleared;
   if (!walkGameplayWarmPending && surfaceGameplay?.campRoot && surveyUnits?.root) {
     walkGameplayWarmPending = true;
     const warmWalkGameplay = async () => {
