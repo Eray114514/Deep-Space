@@ -80,6 +80,7 @@ import {
   setWeatherWind, tickShaders,
 } from './shaders.js';
 import { UI } from './ui.js';
+import { NetworkWatch } from './binary-asset.js';
 import { installGameShell, enterFullscreen } from './game-shell.js';
 import { setLookContext } from './input-remap.js';
 import { installGamepad, rumble } from './gamepad.js';
@@ -11019,6 +11020,16 @@ if (visitError) {
   warning.showModal();
 }
 ui.setLoading(true, () => t('loading.title'));
+const network = new NetworkWatch();
+setInterval(() => {
+  if (!loadingCleared) return;
+  ui.setNetworkNotice(network.sample({
+    playing: !document.body.classList.contains('hero-active'),
+    altitude: nearest?.isGasGiant ? Infinity : nearestAlt,
+    planet: nearest,
+    onFoot: state === 'walk',
+  }));
+}, 500);
 // Bootstrap shows the pre-hero splash (clean "Deep Space" title card) behind
 // the loading veil; a click dissolves into the full hero start page.
 ui.showSplash(SHOW_HERO);
