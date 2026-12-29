@@ -947,10 +947,17 @@ async function prewarmGameplayPipelines() {
       try {
         skydiveCtl.rig.root.visible = true;
         skydiveCtl.rig.canopy.visible = true;
-        return compileRenderVariant(renderer, skydiveCtl.rig.root, camera, scene, {
+        // (the second one is of the wing on the ground)
+        const first = compileRenderVariant(renderer, skydiveCtl.rig.root, camera, scene, {
           layer: SKYDIVE_RIG_LAYER, target: nodePipeline.composer.readBuffer, signal,
         });
+        skydiveCtl.rig.setLayer(0);
+        const second = compileRenderVariant(renderer, skydiveCtl.rig.root, camera, scene, {
+          layer: 0, target: nodePipeline.composer.readBuffer, signal,
+        });
+        return Promise.all([first, second]);
       } finally {
+        skydiveCtl.rig.setLayer(SKYDIVE_RIG_LAYER);
         skydiveCtl.rig.root.visible = rootVis;
         skydiveCtl.rig.canopy.visible = canopyVis;
       }
