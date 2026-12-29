@@ -84,7 +84,7 @@ export class Craters {
   rankOf(size) { return Math.max(0, Math.round(Math.log2(this.widest / size))); }
 
   bed(k, n, most, reach, salt, young) {
-    return { k, n, most, reach, salt, young, f: 1 / (0.8 * this.options.keen * most), keys: new Float64Array(SLOTS).fill(-1), counts: new Uint8Array(SLOTS), data: new Float64Array(SLOTS * MOST * STRIDE) };
+    return { k, n, most, reach, salt, young, f: 1 / (0.8 * this.options.keen * most), keys: new Float64Array(SLOTS).fill(-1), counts: new Uint8Array(SLOTS), data: null };
   }
 
   // How worn a crater is where only later impacts wear it. Small ones pass
@@ -130,6 +130,7 @@ export class Craters {
 
   // Craters that touch one half-cell block of an octave.
   load(bed, slot, f, I, J) {
+    bed.data ??= new Float64Array(SLOTS * MOST * STRIDE);
     const { n, most, reach, salt, young, data } = bed, i = I >> 1, j = J >> 1, o = this.options;
     const c = position(f, (I + 0.5) / (n * SPLIT), (J + 0.5) / (n * SPLIT), _c), half = 0.42 * QUARTER / n;
     const tries = young ? 1 : 2, chance = young ? 0.075 * o.rayed : 0.62 * o.density;

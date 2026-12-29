@@ -15,7 +15,7 @@ export class Bed {
   constructor({ n, per, stride, most, salt, make, touches = null, split = 2 }) {
     this.n = n; this.per = per; this.stride = stride; this.most = most; this.salt = salt; this.make = make; this.touches = touches; this.split = split;
     this.cell = QUARTER / n; this.from = 0; this.count = 0;
-    this.keys = new Float64Array(SLOTS).fill(-1); this.counts = new Uint8Array(SLOTS); this.data = new Float64Array(SLOTS * most * stride);
+    this.keys = new Float64Array(SLOTS).fill(-1); this.counts = new Uint8Array(SLOTS); this.data = null;
   }
 
   // Leaves `count` records in `data` from `from` on.
@@ -27,6 +27,9 @@ export class Bed {
   }
 
   load(slot, f, I, J) {
+    // Orbit sees only the coarsest beds. Keep the finer tables unallocated
+    // until a sample actually visits their scale.
+    this.data ??= new Float64Array(SLOTS * this.most * this.stride);
     const { n, per, stride, most, salt, data, split } = this, i = Math.floor(I / split), j = Math.floor(J / split), c = position(f, (I + 0.5) / (n * split), (J + 0.5) / (n * split), _c);
     const half = 0.72 * this.cell / split, widest = (REACH * this.cell + half) ** 2; let m = 0, w = slot * most * stride;
     for (let y = j - 1; y <= j + 1; y++) for (let x = i - 1; x <= i + 1; x++) {
