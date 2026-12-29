@@ -36,7 +36,7 @@ async function load(owner) {
   const { signal } = owner.downloads;
   try {
     const bytes = await download(SHINGLE_DIRECTORY + 'stones.bin', {
-      signal, show: view => view.planet === owner.planet && view.altitude < ABOVE,
+      signal, show: view => owner.nearBank && view.planet === owner.planet && view.altitude < ABOVE,
     });
     if (!signal.aborted) stones = unpackStones(new Uint16Array(bytes));
   } catch (error) {
@@ -116,6 +116,14 @@ export class ShingleStones {
 
   /** eye: from the middle of the planet; budget: milliseconds for looking at new ground */
   update(eye, alt, budget = 0.5) {
+    // A meadow on a world with rivers doesn't need a beach warning. Use
+    // the same bank and shoreline tests as the tiles while the file is due.
+    if (!stones && !missing && alt <= ABOVE && (!this.checked || this.checked.distanceToSquared(eye) > 100)) {
+      (this.checked ??= new THREE.Vector3()).copy(eye);
+      const g = this.planet.groundAt(_p.copy(eye).normalize()), sea = this.planet.seaLevel;
+      this.nearBank = g.marsh <= 0.2 && ((g.river < 60 + REACH && g.rel > -2 && g.rel < 4)
+        || Math.abs(Math.max(g.h - sea, shoreOf(g, sea)) - 2.5) <= 4.5);
+    }
     if (alt > ABOVE || !this.planet.lod?.renderedRadiusAt || !this.open()) { this.hide(); return; }
     const { chart, tiles } = this; terrainScanChart(eye, _frame, _phases, null); const e = _frame.elements;
     if (!this.axes || Math.abs(this.axes[8] - e[8]) + Math.abs(this.axes[7] - e[7]) + Math.abs(this.axes[6] - e[6]) > 1e-7) { this.axes = [...e]; this.origin = null; for (const tile of tiles.values()) this.drop(tile); tiles.clear(); }
