@@ -181,4 +181,23 @@ const answer = ({ squares, tell }, shift = 0) => squares.forEach((square) => {
   assert.ok(frames < 40, frames + ' frames'); lod.createBuildJob = build; delete performance.now;
   console.log('underfoot in', frames, 'frames and', trips, 'trips;', more, 'tiles foreseen at first,', took.toFixed(1), 'ms');
 }
+// Each reader sees the prerequisites it needs, before the next page
+// reuses the same scratch buffers. The mesh never consumes field[].
+{
+  const log = [];
+  const pass = { setPipeline(name) { log.push(name); }, setBindGroup() {}, dispatchWorkgroups() {}, end() {} };
+  const names = ['rivers', 'gather', 'lands', 'mouths', 'plumes', 'finish'];
+  const atlas = { ints: new Int32Array(1), pipelines: Object.fromEntries(names.map(name => [name, name])) };
+  const device = { queue: { writeBuffer() {} }, createCommandEncoder: () => ({ beginComputePass: () => pass }) };
+  const survey = (n, flow) => {
+    log.length = 0;
+    const lay = () => Object.fromEntries(names.map(name => [name, [1]]));
+    GroundPages.prototype.survey.call({ atlas, device, lay }, [{}, {}], n, () => log.push('read'), flow);
+    return log;
+  };
+  const twice = (...passes) => [...passes, 'read', ...passes, 'read'];
+  assert.deepEqual(survey(null), twice('rivers', 'gather'));
+  assert.deepEqual(survey(11, false), twice('rivers', 'gather', 'lands'));
+  assert.deepEqual(survey(11, true), twice('rivers', 'gather', 'lands', 'mouths', 'plumes'));
+}
 console.log('groundtilestest PASS');

@@ -12,6 +12,12 @@ import { FIELD, GROUND_PASSES, JET, MARKS, PAGE, RIM, RING, SLOT, TILES } from '
 const HALF_PI = Math.PI / 2;
 export const PAGE_BYTES = 1024, BATCH = 24;
 const PASSES = ['rivers', 'springs', 'tributaries', 'confluences', 'heads', 'ravines', 'points', 'gather', 'lands', 'mouths', 'plumes', 'finish'];
+// Mesh corners call sampleGround directly. They only need the drainage
+// network and point lists. Plants sample the field, but only scrub reads
+// the flow in field[2].xyz that estuary plumes alter.
+const NETWORK = PASSES.slice(0, PASSES.indexOf('lands'));
+const SOIL = [...NETWORK, 'lands'];
+const FLOW = [...SOIL, 'mouths', 'plumes'];
 // Pixels to a texel at which a level gives way to the next coarser one
 const HANDOVER = 2 ** 0.3;
 export const axes = [
@@ -182,9 +188,10 @@ export class GroundPages {
   }
 
   // Pages that are not to be shown but read, `n` of them to a side of a face, which
-  // need be no whole number. The land of each lies in the atlas's field when
-  // `read` is called, until the next one's. Leaves the pass to be sent off.
-  survey(pages, n, read) {
+  // need be no whole number. With no n the mesh samples its own corners.
+  // Leave the pass to be sent off by the reader.
+  survey(pages, n, read, flow = true) {
+    const passes = !n ? NETWORK : flow ? FLOW : SOIL;
     const { atlas, device } = this; atlas.ints.fill(0);
     const jobs = pages.map((p, i) => this.lay(n ? { ...p, n } : p, 0, i));
     device.queue.writeBuffer(atlas.pages, 0, atlas.scratch, 0, jobs.length * PAGE_BYTES);
@@ -192,7 +199,7 @@ export class GroundPages {
     const encoder = device.createCommandEncoder({ label }), pass = encoder.beginComputePass({ label });
     jobs.forEach((job, i) => {
       pass.setBindGroup(0, this.group, [i * PAGE_BYTES]);
-      for (const name of PASSES) if (name !== 'finish' && job[name]) { pass.setPipeline(atlas.pipelines[name]); pass.dispatchWorkgroups(...job[name]); }
+      for (const name of passes) if (job[name]) { pass.setPipeline(atlas.pipelines[name]); pass.dispatchWorkgroups(...job[name]); }
       read(pass, i);
     });
     pass.end(); return encoder;

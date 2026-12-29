@@ -171,7 +171,7 @@ export class DistantPlants {
       pass.setBindGroup(0, this.land, [i * PAGE_BYTES]); pass.setBindGroup(1, this.seed, [i * SOW_BYTES]);
       const hold = batch[i].whole ? HOLD : thinHold, groups = { fresh: Math.ceil(tallyOf(this.groups) / 64), plant: Math.ceil(I[i * SOW_BYTES / 4 + 19] * (recipe.work ?? 1) / 16), order: 1, sort: Math.ceil(hold / 64) };
       for (const step of SOW_STEPS) { pass.setPipeline(kit[step]); pass.dispatchWorkgroups(groups[step]); }
-    });
+    }, !!recipe.flow);
     const { row } = this, bytes = row * 4, staging = device.createBuffer({ label: name + ' read', size: batch.length * bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     batch.forEach((slot, i) => encoder.copyBufferToBuffer(this.rows, slot.index * bytes, staging, i * bytes, bytes));
     device.queue.submit([encoder.finish()]); this.flights++; this.sown += batch.length;

@@ -5,7 +5,7 @@ import { HOLD, KINDS, PARTS, SCRUB, SHOW_PASS, SOW_PASSES, TILE } from './distan
 import { SCRUB_CELL, SCRUB_DENSITY } from '../../vegetation/scrub-country.js';
 
 const RECIPE = {
-  name: 'distant scrub', passes: SOW_PASSES, show: SHOW_PASS, kinds: KINDS, parts: PARTS,
+  name: 'distant scrub', flow: true, passes: SOW_PASSES, show: SHOW_PASS, kinds: KINDS, parts: PARTS,
   cell: SCRUB_CELL, tile: TILE, hold: HOLD, ...SCRUB, near: 2, share: 0.3, lead: 350, whole: 72, thin: 160, crowns: 8, rush: [40, 12],
   tell(planet, page, F, o) {
     const t0 = planet.palU ? planet.palU.t0 : planet.hasLiquid ? planet.seaLevel : -planet.contAmp * 0.85;
