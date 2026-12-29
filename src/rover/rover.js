@@ -79,7 +79,9 @@ export class MotorPool {
 
   /** Fetched once, long before anybody asks for them. */
   load() {
-    return this.loading ??= Promise.all([loadKit('argali'), loadKit('stork')]).then(([car, hoist]) => {
+    if (this.loading) return this.loading;
+    const options = { show: view => this.requested && view.onFoot };
+    return this.loading = Promise.all([loadKit('argali', options), loadKit('stork', options)]).then(([car, hoist]) => {
       this.displays = new RoverDisplays();
       this.car = new Argali(car, this.displays.texture);
       this.hoist = new Stork(hoist);
@@ -123,7 +125,7 @@ export class MotorPool {
 
   /** The key that calls it: shows a place to point it to, and puts that away again. */
   call(state) {
-    if (!this.ready) { this.load(); return false; }
+    if (!this.ready) { this.requested = state === 'walk'; this.load(); return false; }
     if (this.aboard || state !== 'walk' || !this.walk.planet) return false;
     if (this.walk.planet.isGasGiant || this.walk.planet.landable === false) return false;
     if (this.flight && !this.flight.leaving) { this.say('rover.busy'); return true; }

@@ -36,9 +36,9 @@ function mirrored(geometry) {
 
 const kits = new Map();
 /** The pieces of one machine, loaded once. */
-export function loadKit(name) {
+export function loadKit(name, options) {
   if (!kits.has(name)) {
-    kits.set(name, releaseTable(`/assets/rover/${name}.glb`).then((data) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(data, '/assets/rover/')).then(({ scene }) => {
+    kits.set(name, releaseTable(`/assets/rover/${name}.glb`, options).then((data) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(data, '/assets/rover/')).then(({ scene }) => {
       const pieces = new Map(), extras = scene.userData;
       scene.traverse((o) => {
         if (!o.isMesh) return;
