@@ -23,6 +23,7 @@ export const airLutUniformLayout = [
   ['uSkyForward', 'vec3f'],
   ['uAirLutOn', 'f32'],
   ['uAirHillOn', 'f32'],
+  ['uAirClearTo', 'f32'],
 ];
 
 const lutComputeLayout = [
@@ -854,6 +855,39 @@ const _up = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _right = new THREE.Vector3();
 
+// A ray from a point at most d from the eye can be translated to the eye
+// and still intersect both discs if each radius grows by d. Disjoint cones
+// to the enlarged spheres therefore rule out any eclipse in that ball.
+// Keep the lower end of the bracket, with room for normalized f32 directions.
+export function clearAirRadius(u, limit) {
+  const count = u.uLocalOccluderCount.value;
+  if (!count || !u.uLocalStarCount.value) return 0;
+  const eye = u.uCameraLocal.value;
+  let clear = limit;
+  for (let k = 0; k < Math.min(2, u.uLocalStarCount.value); k++) {
+    const s = u.uLocalStars.value[k];
+    const x = s.x - eye.x, y = s.y - eye.y, z = s.z - eye.z;
+    const distance = Math.hypot(x, y, z);
+    for (let i = 0; i < count; i++) {
+      const b = u.uLocalOccluders.value[i];
+      const a = b.x - eye.x, c = b.y - eye.y, d = b.z - eye.z;
+      const range = Math.hypot(a, c, d);
+      if (!(range > b.w && distance > s.w)) return 0;
+      const dot = (a * x + c * y + d * z) / (distance * range);
+      const separation = Math.acos(Math.min(1, Math.max(-1, dot))) - 0.006;
+      let lo = 0, hi = Math.min(clear, range - b.w, distance - s.w);
+      for (let j = 0; j < 11; j++) {
+        const mid = 0.5 * (lo + hi);
+        if (Math.asin((s.w + mid) / distance) + Math.asin((b.w + mid) / range) < separation) lo = mid;
+        else hi = mid;
+      }
+      clear = lo;
+      if (!(clear > 0)) return 0;
+    }
+  }
+  return clear;
+}
+
 export class AtmosphereLut {
   constructor(renderer, { useLogDepth = false } = {}) {
     this.renderer = renderer;
@@ -1003,6 +1037,8 @@ export class AtmosphereLut {
     u.uAirFrustumMax.value = useLut ? Math.max(horizonD, topAlt) : 0;
     u.uAirHillOn.value = 0;
 
+    u.uAirClearTo.value = enabled && !useLut && u.uEnabled.value >= 0.5 && topAlt > 1 && alt >= 0.65 * topAlt
+      ? clearAirRadius(u, Math.max(horizonD, 1)) : 0;
     if (!useLut) return false;
 
     // Orthonormal planet-local horizon basis aligned to primary sun azimuth.

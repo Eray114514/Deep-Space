@@ -84,6 +84,7 @@ export class AtmospherePassWebGPU {
       uSkyHorizon: { value: 0 },
       uSkyUp: { value: new THREE.Vector3(0, 1, 0) },
       uAirFrustumMax: { value: 0 },
+      uAirClearTo: { value: 0 },
       uSkyForward: { value: new THREE.Vector3(0, 0, 1) },
       uAirLutOn: { value: 0 },
       uAirHillOn: { value: 0 },
@@ -132,7 +133,7 @@ export class AtmospherePassWebGPU {
       return;
     }
     // Do not lend the previous body's frustum while transport is being prepared.
-    this.uniforms.uAirFrustumMax.value = 0;
+    this.uniforms.uAirClearTo.value = this.uniforms.uAirFrustumMax.value = 0;
     this.uniforms.uAirLutOn.value = 0;
     if (this.activePlanet?.atmoMesh) this.activePlanet.atmoMesh.visible = true;
     if (this.activePlanet) this.activePlanet.atmosphereTransportUniforms = null;
@@ -205,7 +206,7 @@ export class AtmospherePassWebGPU {
   setVisualEnabled(enabled) {
     this.visualEnabled = Boolean(enabled);
     if (!enabled) {
-      this.uniforms.uAirFrustumMax.value = 0;
+      this.uniforms.uAirClearTo.value = this.uniforms.uAirFrustumMax.value = 0;
       this.uniforms.uAirLutOn.value = 0;
     }
     this.uniforms.uEnabled.value = this.activePlanet && this.visualEnabled ? 1 : 0;

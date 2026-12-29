@@ -83,7 +83,7 @@ const cloudMarchTextures = {
 
 export const thermalMarchLayout = [
   ...cloudMarchUniformLayout, ...thermalLayout, ['uFillOrigins', 'mat3x3f'],
-  ['uSolarFrame', 'mat3x3f'], ['uSolarOrigin', 'vec4f'], ['uAirFrustumMax', 'f32'],
+  ['uSolarFrame', 'mat3x3f'], ['uSolarOrigin', 'vec4f'], ['uAirFrustumMax', 'f32'], ['uAirClearTo', 'f32'],
 ];
 export const thermalMarchTextures = {
   ...cloudMarchTextures,
@@ -772,9 +772,9 @@ ${thermalMarchWGSL(trace, budget.stride)}`;
   ${shade ? `if (U.uAirFrustumMax > 0.0 && entry <= 0.0 && representative <= U.uAirFrustumMax) {
     sampleCloudAirFrustum(rayUv + U.uSceneJitterUv, representative, rd, &airRadiance, &airTransmittance);
   } else {
-    airIntegrateSteps(ro, rd, entry, representative, airCells(representative - entry, false),
+    airIntegrateSteps(ro, rd, entry, representative, airPathCells(rd, entry, representative, false, U.uAirClearTo),
       &airRadiance, &airTransmittance);
-  }` : `airIntegrateSteps(ro, rd, entry, representative, airCells(representative - entry, false),
+  }` : `airIntegrateSteps(ro, rd, entry, representative, airPathCells(rd, entry, representative, false, U.uAirClearTo),
     &airRadiance, &airTransmittance);`}
   airRadiance *= veilSeen(ro, airTransmittance);
   out.color = vec4f(airRadiance * (1.0 - T) + airTransmittance * L, T);

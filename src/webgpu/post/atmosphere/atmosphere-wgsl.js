@@ -231,7 +231,7 @@ ${HAZE_WGSL}
     gLandEye = (U.uLandMatrix * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
     gLandRay = (U.uLandMatrix * vec4f(directionView, 0.0)).xyz;
     gLandDither = fract(52.9829189 * fract(dot(floor(in.pos.xy), vec2f(0.06711056, 0.00583715))) + U.uLandPhase);
-    airIntegrateSteps(U.uCameraLocal, direction, t0, t1, airCells(t1 - t0, !hasSurface), &radiance, &transmittance);
+    airIntegrateSteps(U.uCameraLocal, direction, t0, t1, airPathCells(direction, t0, t1, !hasSurface, U.uAirClearTo), &radiance, &transmittance);
     sunny = select(1.0, gLandLit.x / gLandLit.y, gLandLit.y > 0.0);
   }
   var behind = base.rgb * transmittance;
@@ -252,7 +252,7 @@ ${HAZE_WGSL}
     if (U.uAirLutOn > 0.5) {
       sampleAirFrustumLut(vUv, ahead, direction, in.pos.xy, &before, &clear);
     } else {
-      airIntegrateSteps(U.uCameraLocal, direction, t0, ahead, airCells(ahead - t0, false), &before, &clear);
+      airIntegrateSteps(U.uCameraLocal, direction, t0, ahead, airPathCells(direction, t0, ahead, false, U.uAirClearTo), &before, &clear);
     }
     before = whitened(before * veilSeen(U.uCameraLocal, clear), clear);
     radiance = mix(radiance, before, haze.light.a) + haze.light.rgb * clear;

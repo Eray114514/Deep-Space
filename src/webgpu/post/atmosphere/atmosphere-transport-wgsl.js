@@ -116,6 +116,9 @@ fn multipleRadiance(altitude: f32, mu: f32) -> vec3f {
     (clamp(uv, vec2f(0.0), vec2f(1.0)) * (size - 1.0) + 0.5) / size, 0.0).rgb;
 }
 
+// Set for each integration, never for surface or cloud lighting.
+var<private> gClearAir: bool = false;
+
 fn eclipseVisibility(samplePosition: vec3f, sunDirection: vec3f) -> f32 {
   if (U.uLocalOccluderCount > 0) { return localStellarVisibility(samplePosition, sunDirection); }
   if (U.uEclipseEnabled < 0.5) { return 1.0; }
@@ -164,7 +167,7 @@ fn starScatterWithPhase(
 
   var direct = vec3f(0.0);
   var eclipse = 1.0;
-  if (U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5) {
+  if (!gClearAir && (U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5)) {
     eclipse = eclipseVisibility(position, sunDirection);
   }
   if (visibility > 0.0) {
@@ -446,12 +449,31 @@ fn veilSeen(origin: vec3f, through: vec3f) -> vec3f {
 // Cells that hold a ray within one percent: the quadrature already puts them
 // where the air is dense. Clouds and the sky behind them share this count, or
 // the edge of a cloud would show the difference.
-fn airCells(span: f32, open: bool) -> i32 {
+fn airCellBudget(span: f32, open: bool, shadow: f32) -> i32 {
   var cells = select(1.5 + 0.034 * sqrt(span), 18.0 + span / 40000.0, open);
   // The edge of a moon's shadow is sharper than any density change.
-  if (U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5) { cells = 2.0 * cells + 8.0; }
+  if (U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5) { cells += shadow * (cells + 8.0); }
   ${sampleShare ? `if (${sampleShare} < 1.0) { cells = max(2.0, cells * ${sampleShare}); }` : ''}
   return i32(min(cells, f32(VIEW_STEPS)) + 0.5);
+}
+
+fn airCells(span: f32, open: bool) -> i32 {
+  return airCellBudget(span, open, 1.0);
+}
+
+fn airPathCells(direction: vec3f, start: f32, end: f32, open: bool, clearTo: f32) -> i32 {
+  gClearAir = false;
+  var shadow = 1.0;
+  if (end < clearTo && end > start) {
+    // Below nominal sea level the integrator lifts the sample to the
+    // surface. Include even the largest such lift in the distance bound.
+    let closest = clamp(-dot(U.uCameraLocal, direction), start, end);
+    let lift = max(0.0, U.uGroundR - length(U.uCameraLocal + direction * closest));
+    let reach = end + lift;
+    gClearAir = reach < clearTo;
+    shadow = smoothstep(0.78 * clearTo, clearTo, reach);
+  }
+  return airCellBudget(end - start, open, shadow);
 }
 `;
 }
