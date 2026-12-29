@@ -106,6 +106,12 @@ export class Motion {
     this.nod += this.nodV * h;
   }
 
+  /** Something stood in the way: it changed his speed by so much ahead and aside, while the wing over him flew on. */
+  knock(ahead, aside) {
+    if (this.hung) { this.pitchV = clamp(this.pitchV + .15 * ahead, -2.4, 2.4); this.rollV = clamp(this.rollV - .15 * aside, -2.4, 2.4); }
+    this.nodV -= .16 * min(12, Math.hypot(ahead, aside));
+  }
+
   /** How hard the wind shakes one: with the square of the speed. */
   get buffet() { const s = Math.hypot(this.down, this.ahead, this.aside) / 62; return min(1.9, s * s); }
 }

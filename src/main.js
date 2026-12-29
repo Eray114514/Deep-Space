@@ -81,7 +81,7 @@ import {
 import { UI } from './ui.js';
 import { installGameShell, enterFullscreen } from './game-shell.js';
 import { setLookContext } from './input-remap.js';
-import { installGamepad } from './gamepad.js';
+import { installGamepad, rumble } from './gamepad.js';
 import { pad as padState } from './pad-state.js';
 import { readSave, writeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
 import { describeSave } from './save-label.js';
@@ -1740,6 +1740,8 @@ const skydiveCtl = new SkydiveController(renderer.domElement, scene, {
   onLoad: () => audio.cue('chute-load'),
   onBeat: (name, loud) => { if (name === 'open') audio.cue('chute-open'); else audio.jumpWind?.beat(name, loud); },
   onAadWarning: () => audio.cue('aad-warn'),
+  onTrunk: (speed) => rumble(Math.min(1, .25 + speed / 14), 160, .6),
+  strikes: vegetationDisturbance.trees,
   onLand: ({ planet, posLocal, viewDir, carryHoriz, impact = 0.5, water }) => {
     audio.cue(water ? 'water-splash' : 'chute-land');
     walkCtl.enter(planet, posLocal, viewDir);

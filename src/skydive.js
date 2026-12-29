@@ -5,6 +5,7 @@ import { createSkydiveRig } from './skydive-rig.js';
 import { BEATS, OPENING, step, openingSeconds, automaticHeight } from './skydive/opening.js';
 import { Motion, leap } from './skydive/motion.js';
 import { LandingGround, LandingSea } from './skydive/ground.js';
+import { Boughs } from './skydive/boughs.js';
 import { t } from './i18n/index.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -46,6 +47,8 @@ export class SkydiveController {
     onLoad = null,
     onLand = null,
     onBeat = null,
+    onTrunk = null,
+    strikes = null,
   } = {}) {
     this.dom = dom;
     this.scene = scene;
@@ -54,6 +57,9 @@ export class SkydiveController {
     this.onAadWarning = onAadWarning;
     this.onLand = onLand;
     this.onBeat = onBeat;
+    this.onTrunk = onTrunk;
+    this.strikes = strikes;             // the trees that are run into (TreeStrikes)
+    this.boughs = new Boughs();
 
     this.active = false;
     this.planet = null;
@@ -379,7 +385,7 @@ export class SkydiveController {
       // looking down through the arms is for the fall
       if (this.pitch < -0.62) this.pitch = damp(this.pitch, -0.62, 5.5, dt);
     }
-    m.update(dt, { pull: this.pull, rate: this.pull < OPENING ? this.pullRate : 1, fore, side, off: around(this.yaw - this.glideYaw), g, agl: this.agl, cloud: this.cloud || 0 });
+    m.update(dt, { pull: this.pull, rate: this.pull < OPENING ? this.pullRate : 1, fore, side, off: around(this.yaw - this.glideYaw), g, agl: this.agl, cloud: Math.max(this.cloud || 0, .9 * this.boughs.met.leaves) });
 
     if (this.phase === 'freefall') {
       if (this.agl <= automaticHeight(m.down, g) && m.down > 5) this.deployParachute({ automatic: true });
@@ -395,6 +401,7 @@ export class SkydiveController {
     this.airspeed = this.velLocal.length();
     this.sinkRate = m.down;
     this.posLocal.addScaledVector(this.velLocal, dt);
+    this.throughTrees(dt);
 
     r = this.posLocal.length();
     _u.copy(this.posLocal).multiplyScalar(1 / Math.max(r, 1));
@@ -404,6 +411,24 @@ export class SkydiveController {
     if (r <= touchR) { this.touch(p, surfaceR, touchR); return; }
     this.updateQuat();
     this.syncRig(dt);
+  }
+
+  /** A trunk in the way, and the leaves he comes down through. */
+  throughTrees(dt) {
+    const m = this.motion, v = this.velLocal, met = this.boughs.meet(this.strikes, this.posLocal, v, _u, _fwd, { agl: this.agl, eye: this.eyeHeight, dt });
+    if (!met.leaves && !met.wing && !met.turn && !met.blow) return;
+    // a wing among branches does not stay full, and one that stands against a stem swings round it
+    m.soft = Math.max(m.soft, Math.min(.72, .8 * met.wing));
+    if (this.phase === 'canopy') { this.glideYaw += met.turn * .95 * dt; this.yaw += met.turn * .95 * dt; }
+    if (met.blow) {
+      m.knock(met.knock.dot(_fwd), met.knock.dot(_right));
+      this.strikes?.shake(met.trunk.tree.plant, met.trunk.way, .3 * met.blow, met.trunk.up);
+      this.onTrunk?.(met.blow);
+    }
+    if (met.rustle) this.strikes?.brushed(met.rustle.tree, this.posLocal, v, met.rustle.size);
+    _horizontal.copy(v).addScaledVector(_u, -v.dot(_u));
+    this.sinkRate = -v.dot(_u);
+    this.airspeed = v.length();
   }
 
   touch(planet, surfaceR, touchR) {

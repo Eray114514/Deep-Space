@@ -274,9 +274,15 @@ export class TreeStrikes {
   // shoved; a blow breaks it off below the bumper, and the crown comes down where
   // it stood. One that holds is shaken to its last twig. (In the next sweep.)
   fell(plant, way, speed) { this.blows.push({ plant, push: way.toArray(), speed, gives: true }); }
-  shake(plant, way, speed) { this.blows.push({ plant, push: way.toArray(), speed, gives: false }); }
+  shake(plant, way, speed, up = 0.9) { this.blows.push({ plant, push: way.toArray(), speed, up, gives: false }); }
+  // Somebody went through the leaves of `tree` there, on his own.
+  brushed(tree, at, velocity, size) {
+    const speed = velocity.length();
+    this.blows.push({ event: { kind: 'brush', at: at.toArray(), dir: velocity.toArray().map((v) => v / Math.max(speed, .1)), size, tree, weight: 0, velocity: velocity.toArray(), along: tree.up.slice(), length: 0, rod: null, strike: { driven: true, tree } } });
+  }
 
-  blow_({ plant, push, speed, gives }) {
+  blow_({ plant, push, speed, up, gives, event }) {
+    if (event) { this.events.push(event); return; }
     const tree = this.treeOf(plant), s = tree && (this.bySeed.get(tree.seed) || this.strike(tree));
     if (s?.kind === SNAP && gives) {
       // a stump that is in the way is pushed over
@@ -293,7 +299,7 @@ export class TreeStrikes {
       const stiff = 0.12 / Math.max(0.12, tree.radius);
       add(s.a.v1, push, Math.min(3.2, 0.5 * speed) * stiff); add(s.a.lagV, push, Math.min(9, 0.9 * speed)); s.a.thrash = 1;
       s.loss = Math.max(s.loss, Math.min(0.2, 0.012 * speed));
-      this.emit('hit', s, 0.9, push, tree.radius * clamp(speed / 10, 0.3, 1.2), pose);
+      this.emit('hit', s, up, push, tree.radius * clamp(speed / 10, 0.3, 1.2), pose);
       this.emit('shake', s, 0.7 * tree.height, push, clamp(speed / 8, 0.3, 1.8), null);
       return;
     }
