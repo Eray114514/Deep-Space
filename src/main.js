@@ -845,6 +845,20 @@ async function prewarmGameplayPipelines() {
     const afterTitle = () => {
       if (contextLost || signal.aborted) return;
       if (!loadingCleared) { setTimeout(afterTitle, 150); return; }
+      // A cockpit can see even a distant world in full light. Start
+      // those variants now, under the same pacing as outdoor gear.
+      const world = nodePipeline.world;
+      if (world && nodePipeline.indirectLight?.enabled) {
+        const previous = world.unhurried;
+        world.unhurried = true;
+        try {
+          for (const body of universe.system.planets) {
+            if (body.isGasGiant) continue;
+            nodePipeline.prepare(() => nodePipeline.prewarm(body.group, camera, { programsOnly: true }))
+              .catch(error => console.warn('cockpit world prewarm failed', error));
+          }
+        } finally { world.unhurried = previous; }
+      }
       void prewarmOutdoor(true);
     };
     afterTitle();
