@@ -332,6 +332,8 @@ export default {
     'settings.controls.sensitivity.label': '鼠标灵敏度',
     'settings.controls.sensitivity.desc': '飞行转向、驾驶舱自由视角与步行视角共用此灵敏度。',
     'settings.controls.sensitivity.tip': '默认 100%',
+    'settings.controls.rawMouse.label': '原始鼠标输入',
+    'settings.controls.rawMouse.desc': '直接读取鼠标的移动，不受系统指针速度和加速度影响，也避免视角偶尔突然跳一下。手感太快或太慢时，请调鼠标灵敏度。',
     'settings.controls.invertFlightY.label': '飞行反转 Y 轴',
     'settings.controls.invertFlightY.desc': '开启后，鼠标前推时机头上仰，与飞行摇杆一致。',
     'settings.controls.invertWalkY.label': '步行反转 Y 轴',

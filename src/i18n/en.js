@@ -332,6 +332,8 @@ export default {
     'settings.controls.sensitivity.label': 'Mouse sensitivity',
     'settings.controls.sensitivity.desc': 'Shared by flight steering, cockpit free look and on-foot view.',
     'settings.controls.sensitivity.tip': 'Default 100%',
+    'settings.controls.rawMouse.label': 'Raw mouse input',
+    'settings.controls.rawMouse.desc': 'Reads the mouse directly, without the system pointer speed and acceleration, and keeps the view from jumping now and then. If it feels too fast or too slow, change the mouse sensitivity.',
     'settings.controls.invertFlightY.label': 'Invert flight Y',
     'settings.controls.invertFlightY.desc': 'When on, pushing the mouse forward raises the nose, like a flight stick.',
     'settings.controls.invertWalkY.label': 'Invert on-foot Y',

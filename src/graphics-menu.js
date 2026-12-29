@@ -48,7 +48,7 @@ const sections = {
 };
 // Controls lead with the device in the player's hands.
 const MOUSE_SECTIONS = [
-  ['settings.section.mouse', 'controls.sensitivity', 'controls.invertFlightY', 'controls.invertWalkY'],
+  ['settings.section.mouse', 'controls.sensitivity', 'controls.rawMouse', 'controls.invertFlightY', 'controls.invertWalkY'],
   ...ACTIONS.map(([group, rows]) => ['settings.keys.' + group, ...rows.map((code) => 'bind.' + code)]),
 ];
 const PAD_SECTIONS = [
@@ -110,6 +110,7 @@ const PREFS = {
   'audio.ui': ['slider', volume],
   'audio.muteUnfocused': ['cycle', onOff],
   'controls.sensitivity': ['slider', { min: 25, max: 300, step: 5, format: percent }, true],
+  'controls.rawMouse': ['cycle', onOff],
   'controls.invertFlightY': ['cycle', onOff],
   'controls.invertWalkY': ['cycle', onOff],
   'controls.gamepadLook': ['slider', { min: 25, max: 300, step: 5, format: percent }, true],

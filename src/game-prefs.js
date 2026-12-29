@@ -27,6 +27,7 @@ export const PREF_DEFAULTS = Object.freeze({
   }),
   controls: Object.freeze({
     sensitivity: 100,       // percent of the native mouse look rate
+    rawMouse: true,         // movement as the mouse counts it, without the system's pointer speed and acceleration
     invertFlightY: false,
     invertWalkY: false,
     gamepadLook: 100,       // percent: on-foot and camera look with the right stick

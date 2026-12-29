@@ -2,12 +2,14 @@
 // default key codes (KeyW, Space, ...) and raw mouse movement everywhere; this
 // layer sits in the window capture phase and rewrites what arrives:
 //   - key bindings: a permutation of codes chosen in Settings > Controls;
-//   - mouse look: sensitivity and per-context Y inversion;
+//   - mouse look: sensitivity, per-context Y inversion and small steps eased (look-ease.js);
 //   - virtual devices (gamepad) inject already-logical events through here.
 // Rewritten events are re-dispatched at the original target and marked so the
 // layer never processes its own output.
 
 import { gamePrefs } from './game-prefs.js';
+import { LookEase, setMovement } from './look-ease.js';
+import { pad } from './pad-state.js';
 import { t } from './i18n/index.js';
 
 const ours = new WeakSet();
@@ -15,7 +17,9 @@ let forward = new Map();   // default code -> physical code
 let reverse = new Map();   // physical code -> default code
 let suspended = () => false;
 let lookContext = () => 'flight';
-const carry = { mousemove: [0, 0], pointermove: [0, 0] };
+// The browser tells of every move twice; each of the two is eased by itself.
+const eased = { pointermove: { ease: new LookEase(), last: null }, mousemove: { ease: new LookEase(), last: null } };
+let buttons = 0, settling = 0, settledAt = 0;
 
 // Codes a player may bind. Escape, Enter and arrows stay fixed: menus need them.
 export const BINDABLE = new Set([
@@ -119,36 +123,51 @@ function lookScale() {
   return [k, invert ? -k : k];
 }
 
-function cloneMove(e, dx, dy) {
+function cloneMove(e, dx, dy, buttons = e.buttons) {
   const init = {
     bubbles: true, cancelable: true, composed: true, view: window,
     screenX: e.screenX, screenY: e.screenY, clientX: e.clientX, clientY: e.clientY,
-    button: e.button, buttons: e.buttons, movementX: dx, movementY: dy,
+    button: e.button, buttons,
     shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey,
   };
-  return e.type === 'pointermove'
+  return setMovement(e.type === 'pointermove'
     ? new PointerEvent('pointermove', { ...init, pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: e.isPrimary })
-    : new MouseEvent('mousemove', init);
-}
-
-function integerStep(type, dx, dy) {
-  const acc = carry[type];
-  acc[0] += dx; acc[1] += dy;
-  const ix = Math.trunc(acc[0]), iy = Math.trunc(acc[1]);
-  acc[0] -= ix; acc[1] -= iy;
-  return [ix, iy];
+    : new MouseEvent('mousemove', init), dx, dy);
 }
 
 function onMove(e) {
   if (ours.has(e) || !document.pointerLockElement || e.pointerType === 'touch') return;
-  const [kx, ky] = lookScale();
-  if (kx === 1 && ky === 1) return;
+  // With a controller in hand the mouse only says that it is being taken up (gamepad.js).
+  if (pad.active) return;
+  buttons = e.buttons;
+  const [kx, ky] = lookScale(), way = eased[e.type];
+  const [dx, dy] = way.ease.add((e.movementX || 0) * kx, (e.movementY || 0) * ky);
+  way.last = e;
+  if (way.ease.waiting && !settling) {
+    settledAt = performance.now();
+    settling = requestAnimationFrame(settle);
+  }
+  if (dx === e.movementX && dy === e.movementY) return;
   e.stopImmediatePropagation();
-  const [dx, dy] = integerStep(e.type, (e.movementX || 0) * kx, (e.movementY || 0) * ky);
   const copy = cloneMove(e, dx, dy);
   ours.add(copy);
   (e.target || document).dispatchEvent(copy);
 }
+
+function settle() {
+  const now = performance.now(), dt = Math.max(0.001, (now - settledAt) / 1000), target = document.pointerLockElement;
+  settling = 0; settledAt = now;
+  for (const { ease, last } of Object.values(eased)) {
+    if (!ease.waiting) continue;
+    if (!target) { ease.clear(); continue; }
+    const copy = cloneMove(last, ...ease.settle(dt), buttons);
+    ours.add(copy);
+    target.dispatchEvent(copy);
+    if (ease.waiting && !settling) settling = requestAnimationFrame(settle);
+  }
+}
+
+const onButton = (e) => { if (!ours.has(e)) buttons = e.buttons; };
 
 // Virtual devices: dispatch logical input as if it came from the keyboard.
 export function injectKey(code, down, { repeat = false, shift = false } = {}) {
@@ -162,16 +181,15 @@ export function injectKey(code, down, { repeat = false, shift = false } = {}) {
 
 export function injectLook(dx, dy) {
   const target = document.pointerLockElement || document;
-  const [ix, iy] = integerStep('mousemove', dx, dy);
-  if (!ix && !iy) return;
-  const mouse = new MouseEvent('mousemove', { bubbles: true, cancelable: true, composed: true, view: window, movementX: ix, movementY: iy });
+  if (!dx && !dy) return;
+  const mouse = setMovement(new MouseEvent('mousemove', { bubbles: true, cancelable: true, composed: true, view: window }), dx, dy);
   ours.add(mouse);
   target.dispatchEvent(mouse);
   if (target instanceof Element) {
-    const pointer = new PointerEvent('pointermove', {
-      bubbles: true, cancelable: true, composed: true, view: window, movementX: ix, movementY: iy,
+    const pointer = setMovement(new PointerEvent('pointermove', {
+      bubbles: true, cancelable: true, composed: true, view: window,
       pointerId: 1, pointerType: 'mouse', isPrimary: true,
-    });
+    }), dx, dy);
     ours.add(pointer);
     target.dispatchEvent(pointer);
   }
@@ -202,6 +220,8 @@ export function installInputRemap() {
   window.addEventListener('keyup', onKey, true);
   window.addEventListener('mousemove', onMove, true);
   window.addEventListener('pointermove', onMove, true);
+  window.addEventListener('pointerdown', onButton, true);
+  window.addEventListener('pointerup', onButton, true);
   gamePrefs.subscribe((prefs) => load(prefs.controls.bindings));
 }
 installInputRemap();

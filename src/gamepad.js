@@ -171,6 +171,15 @@ function installVirtualLock() {
   const nativeExit = proto.exitPointerLock;
   const nativeRequest = Element.prototype.requestPointerLock;
   if (!nativeGet || !nativeRequest) return;
+  // Raw movement comes straight from the mouse. Otherwise the browser works it
+  // out from a cursor that it keeps putting back, and now and then takes that for a move.
+  const lock = (element, options) => {
+    if (options || !gamePrefs.get().controls.rawMouse) return nativeRequest.call(element, options);
+    return nativeRequest.call(element, { unadjustedMovement: true })?.catch((error) => {
+      if (error.name !== 'NotSupportedError') throw error;
+      return nativeRequest.call(element);
+    });
+  };
   const announce = () => queueMicrotask(() => document.dispatchEvent(new Event('pointerlockchange')));
   Object.defineProperty(document, 'pointerLockElement', {
     configurable: true,
@@ -192,7 +201,7 @@ function installVirtualLock() {
       announce();
       return Promise.resolve();
     }
-    return nativeRequest.call(this, options);
+    return lock(this, options);
   };
   // A real click while the lock is virtual hands it over to a native lock.
   window.addEventListener('pointerdown', (e) => {
@@ -202,7 +211,7 @@ function installVirtualLock() {
     const target = virtualLock;
     virtualLock = null;
     document.body.classList.remove('pad-locked');
-    try { nativeRequest.call(target)?.catch?.(() => {}); } catch { /* lock refused */ }
+    try { lock(target)?.catch?.(() => {}); } catch { /* lock refused */ }
   }, true);
 }
 
