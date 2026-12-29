@@ -2,13 +2,16 @@ import * as THREE from 'three';
 import { keys } from './controls.js';
 import { padWalkStick } from './pad-state.js';
 import { createSkydiveRig } from './skydive-rig.js';
+import { BEATS, OPENING, step, openingSeconds, automaticHeight } from './skydive/opening.js';
+import { Motion, leap } from './skydive/motion.js';
+import { LandingGround, LandingSea } from './skydive/ground.js';
 import { t } from './i18n/index.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
-const _horizontal = new THREE.Vector3();
 
+const _horizontal = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _east = new THREE.Vector3();
 const _north = new THREE.Vector3();
@@ -17,20 +20,24 @@ const _right = new THREE.Vector3();
 const _viewDir = new THREE.Vector3();
 const _camRight = new THREE.Vector3();
 const _camUp = new THREE.Vector3();
-const _canopyUp = new THREE.Vector3();
-const _canopyRight = new THREE.Vector3();
-const _canopyBack = new THREE.Vector3();
+const _p = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _qBank = new THREE.Quaternion();
 
+const CHUTE_NECK = THREE.MathUtils.degToRad(26), FALL_NECK = THREE.MathUtils.degToRad(34);
+const LET_GO = .95;                       // seconds after the feet are down that the loops are let go of
+const LEFT_BEHIND = 90;                   // metres: past this and out of sight the wing is not kept
+
 function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
 function lerp(a, b, t) { return a + (b - a) * t; }
 function damp(a, b, lambda, dt) { return lerp(a, b, 1 - Math.exp(-lambda * dt)); }
-function smootherstep01(t) {
-  const x = clamp(t, 0, 1);
-  return x * x * x * (x * (x * 6 - 15) + 10);
-}
+const around = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** What of an opening is heard, and when on its clock. */
+const RECORDED = .47;                     // seconds into its recording that the wing takes the weight
+const HEARD = [['throw', BEATS.throw, .5], ['pin', BEATS.catch, .7], ['load', BEATS.stretch, 1], ['slip', BEATS.slips[0], .45], ['slip', BEATS.slips[1], .6], ['slip', BEATS.slips[2], .8],
+  ['tip', BEATS.tips[0], .7], ['tip', BEATS.tips[1], .8], ['loops', BEATS.toggles[1] - .12, .5]];
 
 export class SkydiveController {
   constructor(dom, scene, {
@@ -38,6 +45,7 @@ export class SkydiveController {
     onAadWarning = null,
     onLoad = null,
     onLand = null,
+    onBeat = null,
   } = {}) {
     this.dom = dom;
     this.scene = scene;
@@ -45,6 +53,7 @@ export class SkydiveController {
     this.onLoad = onLoad;
     this.onAadWarning = onAadWarning;
     this.onLand = onLand;
+    this.onBeat = onBeat;
 
     this.active = false;
     this.planet = null;
@@ -54,9 +63,11 @@ export class SkydiveController {
     this.yaw = 0;
     this.pitch = -0.18;
     this.glideYaw = 0;
-    this.bankRoll = 0;
-    this.pitchJolt = 0;
-    this.deployT = 0;
+    this.motion = new Motion();
+    this.pull = -1;                       // seconds on the opening's clock (src/skydive/opening.js)
+    this.pullRate = 1;
+    this.deployT = 0;                     // the same as a share of the whole
+    this.gaze = 0;                        // how far the eye is drawn up to the wing as it opens
     this.agl = 0;
     this.airspeed = 0;
     this.aadTriggered = false;
@@ -67,13 +78,19 @@ export class SkydiveController {
     this.frameAxis = Y_AXIS;
     this.rig = null;
     this.lightingFrame = null;
-    this.rampPose = { quat: new THREE.Quaternion(), posLocal: new THREE.Vector3(),
-      phase: 'ramp', deployT: 0, brakeLeft: 0, brakeRight: 0, dive: 0, airspeed: 0 };
-    this.collapsing = false;
-    this.collapse = 0;
-    this.collapsePose = { quat: new THREE.Quaternion(), posLocal: new THREE.Vector3(), planet: null,
-      phase: 'canopy', deployT: 1, brakeLeft: 0, brakeRight: 0, dive: 0, airspeed: 0, agl: 0,
-      time: 0, collapse: 0, glideYaw: 0 };
+    this.worldFill = null;
+    this.cloud = 0;
+    this.velocity = new THREE.Vector3();    // in the heading's axes: right, up, behind
+    this.heading = new THREE.Quaternion();
+    this.body = new THREE.Quaternion();
+    this.offset = new THREE.Vector3();
+    this.hang = this.motion;
+    this.jump = { sight: new THREE.Quaternion(), tuck: 0, slow: 0, lean: 0, brace: 0, buffet: 0 };
+    this.ramp = { ...this.shown(), jump: { tuck: 0, slow: 0, lean: 0, brace: 0, buffet: 0 }, hang: { roll: 0, pitch: 0, torso: 0, legs: 0, lag: 0 },
+      heading: new THREE.Quaternion(), body: new THREE.Quaternion(), posLocal: new THREE.Vector3(), velocity: new THREE.Vector3(), offset: this.offset, pull: -1 };
+    this.ready = 0;                       // how far the arms are on their way from a run to a leap
+    // The wing where it came down
+    this.lying = null;
 
     this._drag = null;
     this._onMove = (e) => {
@@ -93,7 +110,10 @@ export class SkydiveController {
       this.yaw += mx * 0.0024;
       const minPitch = this.phase === 'canopy' ? -0.62 : -1.48;
       this.pitch = clamp(this.pitch - my * 0.0024, minPitch, 1.46);
+      // whoever looks about for themselves is not turned to the wing
+      this.minded = Math.max(0, this.minded - Math.hypot(mx, my) * .004);
     };
+    this.minded = 1;
     this._onDown = (e) => {
       if (this.active && !document.pointerLockElement && !this._drag) {
         try { dom.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
@@ -118,20 +138,38 @@ export class SkydiveController {
     this.scene.add(this.rig.root);
   }
 
+  /** What the rig is told that does not change with the way it is shown. */
+  shown() { return { planet: null, phase: 'ramp', aspect: 1.6, time: 0, agl: 0, brakeLeft: 0, brakeRight: 0, gust: 0, tips: [0, 0], shock: 0, cloud: 0, worldFill: null, lightingFrame: null }; }
+  get aspect() { return this.dom.clientWidth / Math.max(1, this.dom.clientHeight); }
+  get brakeLeft() { return this.motion.brakeLeft; }
+  get brakeRight() { return this.motion.brakeRight; }
+  get dive() { return this.motion.dive; }
+  get gust() { return this.motion.gust; }
+  get tips() { return this.motion.tips; }
+  get shock() { return this.motion.shock; }
+  /** The wing is on the ground, or on its way there. */
+  get collapsing() { return !!this.lying; }
+  /** Drawn before all else, in the jumper's own view: not when it lies on the ground. */
+  get inFront() { return !!this.rig?.root.visible && !this.lying; }
+  /** How firmly the hands still have the loops, once the feet are down. */
+  get holding() { return this.lying ? 1 - step(this.lying.t, .45, LET_GO + .15) : 0; }
+
   showRampPose(progress, planet, nav, altitude) {
-    if (this.active || !this.rig || this.collapsing) return;
+    if (this.active || !this.rig || this.lying) return;
+    const pose = this.ramp;
     if (!progress || !planet) {
       this.rig.root.visible = false;
-      this.rampPose.planet = null;
+      pose.planet = null;
       return;
     }
-    const pose = this.rampPose;
+    this.ready = Math.min(1, progress * 2.5);
     pose.planet = planet;
     pose.time = (progress - 1) * .65;
     planet.worldPositionToLocal(nav.pos, pose.posLocal);
-    pose.quat.copy(planet.frameOrientation).invert().multiply(nav.quat);
+    pose.body.copy(planet.frameOrientation).invert().multiply(nav.quat);
+    pose.heading.copy(pose.body);
     pose.agl = altitude;
-    this.rig.update(pose, pose.quat, this.dom.clientWidth / Math.max(1, this.dom.clientHeight), this.lightingFrame);
+    this.rig.update(pose, 0, this.aspect, this.lightingFrame);
   }
 
   enter(planet, posLocal, viewDir, initialVelLocal = null) {
@@ -151,20 +189,21 @@ export class SkydiveController {
     this.yaw = Math.atan2(_fwd.dot(_east), _fwd.dot(_north));
     this.glideYaw = this.yaw;
     this.pitch = clamp(Math.asin(clamp(viewDir.dot(_u), -1, 1)), -1.45, 1.42);
-    this.bankRoll = 0;
-    this.pitchJolt = 0;
-    this.deployT = 0;
     this.aadTriggered = false;
     this.time = 0;
-    this.dive = 0;
-    this.brakeLeft = 0;
-    this.brakeRight = 0;
-    this.sinkRate = -this.velLocal.dot(_u);
+    this.pull = -1;
+    this.deployT = 0;
+    this.gaze = 0;
+    this.minded = 1;
+    this.motion.reset(-this.velLocal.dot(_u), 0, 0);
+    // off the ramp upright, and only then over on to the air
+    this.motion.torso = .12;
+    this.sinkRate = this.motion.down;
     this.airspeed = this.velLocal.length();
     this.prepareRig();
     this.measureClearance();
     this.updateQuat();
-    this.syncRig();
+    this.syncRig(0);
   }
 
   exit() {
@@ -180,17 +219,20 @@ export class SkydiveController {
   deployParachute({ automatic = false } = {}) {
     if (!this.active || this.phase !== 'freefall') return false;
     this.phase = 'canopy';
+    this.pull = 0;
     this.deployT = 0.001;
-    this.openSeconds = lerp(1.05, 1.52, clamp(this.airspeed / 160, 0, 1));
-    const headLimit = THREE.MathUtils.degToRad(26);
-    const headOffset = Math.atan2(Math.sin(this.yaw - this.glideYaw), Math.cos(this.yaw - this.glideYaw));
-    this.yaw = this.glideYaw + clamp(headOffset, -headLimit, headLimit);
+    this.openSeconds = openingSeconds(this.motion.down, this.agl, this.gravity);
+    this.pullRate = OPENING / this.openSeconds;
+    this.minded = 1;
+    this.yaw = this.glideYaw + clamp(around(this.yaw - this.glideYaw), -CHUTE_NECK, CHUTE_NECK);
     this.aadTriggered = automatic;
     this.rig.root.visible = true;
     if (automatic) this.onAadWarning?.();
     this.onDeploy?.({ automatic, agl: this.agl });
     return true;
   }
+
+  get gravity() { return clamp(this.planet?.gravity || 9.8, 6.8, 14.2); }
 
   measureClearance() {
     if (!this.planet) return 0;
@@ -208,10 +250,11 @@ export class SkydiveController {
     if (this.phase === 'freefall') {
       // Wind rush of the leap itself, before airspeed has built up.
       const rush = 5 * Math.sin(Math.PI * THREE.MathUtils.smoothstep(this.time, 0, 1.3));
-      return 8 * clamp((this.airspeed - 8) / 58, 0, 1) + 7 * this.dive + rush;
+      return 8 * clamp((this.airspeed - 8) / 58, 0, 1) + 7 * this.motion.dive + rush;
     }
-    const settle = smootherstep01(this.deployT);
-    return lerp(11.5, 3.0, settle);
+    // Wide while it is still a fall, drawn in by the blow, and at ease under the wing.
+    const slowed = step(this.pull, BEATS.stretch, BEATS.slips[2]);
+    return lerp(9.5, 3.0, slowed) - 4.5 * this.motion.shock;
   }
 
   interactPrompt() {
@@ -227,24 +270,28 @@ export class SkydiveController {
   }
 
   updateQuat() {
+    const m = this.motion;
     if (this.phase === 'canopy') {
-      const headLimit = THREE.MathUtils.degToRad(26);
-      this.yaw = this.glideYaw + clamp(this.yaw - this.glideYaw, -headLimit, headLimit);
+      this.yaw = this.glideYaw + clamp(this.yaw - this.glideYaw, -CHUTE_NECK, CHUTE_NECK);
     } else if (this.phase === 'freefall') {
-      const maxNeck = THREE.MathUtils.degToRad(34);
-      const headOffset = Math.atan2(Math.sin(this.yaw - this.glideYaw), Math.cos(this.yaw - this.glideYaw));
-      if (Math.abs(headOffset) > maxNeck) {
-        this.glideYaw = this.yaw - clamp(headOffset, -maxNeck, maxNeck);
-      }
+      const headOffset = around(this.yaw - this.glideYaw);
+      if (Math.abs(headOffset) > FALL_NECK) this.glideYaw = this.yaw - clamp(headOffset, -FALL_NECK, FALL_NECK);
     }
     _u.copy(this.posLocal).normalize();
     this.frame(_u, _east, _north);
     _fwd.copy(_north).multiplyScalar(Math.cos(this.yaw)).addScaledVector(_east, Math.sin(this.yaw));
-    const tremor = this.phase === 'freefall'
-      ? Math.sin(this.time * 31.0) * 0.0032 * clamp(this.airspeed / 55, 0, 1)
-      : 0;
-    const { tip: tipForward, roll: exitRoll } = this.exitMotion();
-    const effPitch = clamp(this.pitch + this.pitchJolt + tremor - tipForward - .29 * this.dive, -1.49, 1.47);
+    // The stream on the helmet: a hum at speed, a slower wandering in rough air.
+    const s = this.time, calm = 1 - step(this.pull, BEATS.stretch, BEATS.slips[2]), rush = m.buffet * calm;
+    const tremor = rush * (Math.sin(s * 31.0) * .0020 + Math.sin(s * 53.3 + 1.1) * .0012 + Math.sin(s * 12.7 + .4) * .0022);
+    const rattle = (1 - calm) * (1 - step(this.pull, BEATS.tips[1], BEATS.toggles[1])) * (Math.sin(s * 41) * .0034 + Math.sin(s * 27.7) * .003);
+    const { tip, roll: exitRoll } = this.exitMotion();
+    const hung = m.hung ? 1 : 0;
+    let look = this.pitch;
+    // Snatched upright, the head goes with it, to where the slider is coming down the lines.
+    this.gaze = step(this.pull, BEATS.stretch + .10, BEATS.stretch + .86) * (1 - step(this.pull, BEATS.slips[2] + .16, BEATS.toggles[1] + .30)) * this.minded;
+    look = lerp(look, Math.max(look, 1.12), this.gaze);
+    const effPitch = clamp(look + tremor + rattle + m.nod - tip - .29 * m.dive * (1 - hung) + .45 * m.pitch * hung, -1.49, 1.47);
+    this.seen = effPitch;
     _viewDir.copy(_fwd).multiplyScalar(Math.cos(effPitch)).addScaledVector(_u, Math.sin(effPitch));
     _camRight.crossVectors(_viewDir, _u);
     if (_camRight.lengthSq() < 1e-6) _camRight.set(1, 0, 0);
@@ -252,135 +299,101 @@ export class SkydiveController {
     _camUp.crossVectors(_camRight, _viewDir);
     _m.makeBasis(_camRight, _camUp, _fwd.copy(_viewDir).negate());
     this.quat.setFromRotationMatrix(_m);
-    const roll = this.bankRoll + exitRoll;
-    if (Math.abs(roll) > 1e-4) {
-      this.quat.multiply(_qBank.setFromAxisAngle(Z_AXIS, -roll));
-    }
+    const roll = m.bank + exitRoll + .72 * m.roll + rush * (Math.sin(s * 9.1) * .0045 + Math.sin(s * 23.9 + 2) * .0018) + m.shock * .05 * Math.sin(s * 33);
+    if (Math.abs(roll) > 1e-5) this.quat.multiply(_qBank.setFromAxisAngle(Z_AXIS, -roll));
   }
 
   // The leap off the ramp: a short hop, then the head and shoulders roll
   // forward into the airstream before the arch flattens belly-to-earth.
   exitMotion() {
-    const t = this.time;
-    const env = 1 - this.deployT;
-    const hop = .09 * Math.sin(Math.PI * THREE.MathUtils.smoothstep(t, 0, .34));
-    const tumble = .50 * Math.pow(Math.sin(Math.PI * THREE.MathUtils.smoothstep(t, .12, 1.75)), 1.2);
-    const roll = .07 * Math.sin(t * 4.3 + .6) * Math.sin(Math.PI * THREE.MathUtils.smoothstep(t, .1, 1.5));
-    return { tip: (tumble - hop) * env, roll: roll * env };
+    const { tip, roll } = leap(this.time), env = 1 - step(this.pull, 0, BEATS.stretch);
+    return { tip: tip * env, roll: roll * env };
   }
 
-  syncRig() {
-    _fwd.copy(_north).multiplyScalar(Math.cos(this.glideYaw)).addScaledVector(_east, Math.sin(this.glideYaw));
-    const exit = this.exitMotion();
-    const tipForward = exit.tip * .95;
-    const canopySettle = this.phase === 'canopy' ? smootherstep01(this.deployT) : 0;
-    // Keep torso/arms pitched with the body's dive/arch state (never head pitch),
-    // then swing smoothly upright into the parachute harness on deployment.
-    const bodyPitch = clamp(
-      (this.pitchJolt - tipForward - .32 * this.dive) * (1 - canopySettle * .75)
-      + (this.phase === 'canopy' ? this.pitchJolt * canopySettle * .75 : 0),
-      -1.1, 0.6);
-    _viewDir.copy(_fwd).multiplyScalar(Math.cos(bodyPitch)).addScaledVector(_u, Math.sin(bodyPitch));
-    _canopyRight.crossVectors(_viewDir, _u);
-    if (_canopyRight.lengthSq() < 1e-6) _canopyRight.set(1, 0, 0);
-    _canopyRight.normalize();
-    _canopyUp.crossVectors(_canopyRight, _viewDir);
-    _canopyBack.copy(_viewDir).negate();
-    _q.setFromRotationMatrix(_m.makeBasis(_canopyRight, _canopyUp, _canopyBack));
-    const rigBank = (this.phase === 'canopy' ? this.bankRoll * .58 : this.bankRoll) + exit.roll * 1.3;
-    if (Math.abs(rigBank) > 1e-4) {
-      _q.multiply(_qBank.setFromAxisAngle(Z_AXIS, -rigBank));
-    }
-    this.rig.update(this, _q, this.dom.clientWidth / Math.max(1, this.dom.clientHeight), this.lightingFrame);
+  /** Level, and turned to `yaw`: x to its right, y up, z behind. */
+  level(out, yaw) {
+    _fwd.copy(_north).multiplyScalar(Math.cos(yaw)).addScaledVector(_east, Math.sin(yaw));
+    _right.crossVectors(_fwd, _u).normalize();
+    return out.setFromRotationMatrix(_m.makeBasis(_right, _u, _fwd.negate()));
+  }
+
+  syncRig(dt) {
+    const m = this.motion, exit = this.exitMotion(), hung = m.hung ? 1 : 0;
+    _u.copy(this.posLocal).normalize();
+    this.frame(_u, _east, _north);
+    this.level(this.heading, this.glideYaw);
+    // The harness hangs along the lines once they are tight, and lies on the air till then.
+    this.body.copy(this.heading)
+      .multiply(_q.setFromAxisAngle(Z_AXIS, -(hung ? m.roll : m.bank * 1.7 + exit.roll * 1.3)))
+      .multiply(_q.setFromAxisAngle(X_AXIS, hung ? m.pitch : -exit.tip * .95 - .32 * m.dive));
+    this.velocity.set(m.aside, -m.down, -m.ahead);
+    const j = this.jump;
+    j.tuck = m.dive; j.slow = m.slow; j.lean = m.lean; j.buffet = Math.min(1.6, m.buffet);
+    j.stride = m.hung ? undefined : this.time;
+    j.sight.copy(this.body).invert().multiply(this.quat);
+    j.brace = this.pull > BEATS.toggles[1] ? step(-this.agl, -13, -3.2) : 0;
+    // The eye drops in the harness as it takes the weight.
+    this.offset.set(0, .075 * m.shock * hung, .02 * m.shock * hung).applyQuaternion(this.body).applyQuaternion(this.planet.frameOrientation);
+    this.rig.update(this, dt, this.aspect, this.lightingFrame);
+  }
+
+  controls() {
+    const padStick = padWalkStick();
+    return {
+      fore: clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + (padStick?.y || 0), -1, 1),
+      side: clamp((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + (padStick?.x || 0), -1, 1),
+    };
   }
 
   update(dt) {
     if (!this.active || !this.planet) return;
     this.time += dt;
-    const p = this.planet;
-    const g = clamp(p.gravity || 9.8, 6.8, 14.2);
-
-    const padStick = padWalkStick();
-    const fIn = clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + (padStick?.y || 0), -1, 1);
-    const rIn = clamp((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + (padStick?.x || 0), -1, 1);
+    const p = this.planet, m = this.motion, g = this.gravity, { fore, side } = this.controls();
 
     let r = this.posLocal.length();
     _u.copy(this.posLocal).multiplyScalar(1 / Math.max(r, 1));
     this.frame(_u, _east, _north);
 
-    // Decompose current planet-local velocity into vertical (upward) and tangent components.
-    let vVert = this.velLocal.dot(_u);
-    const horizVel = _horizontal.copy(this.velLocal).addScaledVector(_u, -vVert);
-    this.dive = damp(this.dive, this.phase === 'freefall' ? Math.max(fIn, 0) : 0, 2.8, dt);
-
     if (this.phase === 'freefall') {
       // Head free-look leads while the skydiver's torso aerodynamically banks
       // and weathervanes into the new heading with natural rotational inertia
       // (never snapping 1:1 with the camera, yet aligning for straight dives).
-      const maxNeck = THREE.MathUtils.degToRad(34);
-      const headOffset = Math.atan2(Math.sin(this.yaw - this.glideYaw), Math.cos(this.yaw - this.glideYaw));
-      const followRate = lerp(.65, 3.6, THREE.MathUtils.smoothstep(Math.abs(headOffset), .25, .55));
-      this.glideYaw = this.yaw - headOffset;
-      this.glideYaw += headOffset * (1 - Math.exp(-followRate * dt));
-      const after = Math.atan2(Math.sin(this.yaw - this.glideYaw), Math.cos(this.yaw - this.glideYaw));
-      if (Math.abs(after) > maxNeck) {
-        this.glideYaw = this.yaw - clamp(after, -maxNeck, maxNeck);
-      }
-
-      _fwd.copy(_north).multiplyScalar(Math.cos(this.glideYaw)).addScaledVector(_east, Math.sin(this.glideYaw));
-      _right.crossVectors(_fwd, _u).normalize();
-
-      // A tucked suit trades drag for speed in thin air. Reserve the fast
-      // descent for a deliberate dive, so releasing W opens the body again.
-      const thinAir = 1 - Math.exp(-Math.max(0, this.agl) / 7800);
-      const terminalDown = 57 + thinAir * 13 + this.dive * (76 + thinAir * 148) + Math.min(0, fIn) * 15;
-      const airborne = THREE.MathUtils.smoothstep(this.time, .32, 1.10);
-      const accel = g * (1 + this.dive * airborne * 2.35);
-      vVert -= accel * dt * (1 - Math.pow(Math.max(0, -vVert) / terminalDown, 2));
-      const targetHoriz = _camRight.set(0, 0, 0)
-        .addScaledVector(_fwd, fIn * (21 + 19 * this.dive))
-        .addScaledVector(_right, rIn * 15);
-      horizVel.lerp(targetHoriz, 1 - Math.exp(-dt * lerp(.16, 2.6, airborne)));
-      const turnBank = clamp(headOffset * .32, -.18, .18);
-      this.bankRoll = damp(this.bankRoll, rIn * 0.14 + turnBank, 5.5, dt);
-      this.pitchJolt = damp(this.pitchJolt, 0, 6.0, dt);
-
-      // Line stretch and deceleration consume more altitude on a fast dive.
-      if (this.agl <= Math.max(32, -vVert * 1.45 + 14) && vVert < -8) {
-        this.deployParachute({ automatic: true });
-      }
+      const headOffset = around(this.yaw - this.glideYaw);
+      const followRate = lerp(.65, 3.6, step(Math.abs(headOffset), .25, .55));
+      const left = clamp(headOffset * Math.exp(-followRate * dt), -FALL_NECK, FALL_NECK);
+      this.glideYaw = this.yaw - left;
     }
+
+    // Speeds are kept in the planet's axes from frame to frame, and flown in the heading's.
+    _fwd.copy(_north).multiplyScalar(Math.cos(this.glideYaw)).addScaledVector(_east, Math.sin(this.glideYaw));
+    _right.crossVectors(_fwd, _u).normalize();
+    m.down = -this.velLocal.dot(_u); m.ahead = this.velLocal.dot(_fwd); m.aside = this.velLocal.dot(_right);
 
     if (this.phase === 'canopy') {
-      const previous = this.deployT;
-      this.deployT = Math.min(1, previous + dt / this.openSeconds);
-      if (previous < .46 && this.deployT >= .46) this.onLoad?.();
+      const before = this.pull;
+      this.pull += dt * (this.pull < OPENING ? this.pullRate : 1);
+      this.deployT = Math.min(1, Math.max(.001, this.pull / OPENING));
+      const open = Math.max(.001, BEATS.stretch - RECORDED * this.pullRate);
+      if (before < open && this.pull >= open) this.onBeat?.('open', 1);
+      for (const [name, at, loud] of HEARD) if (before < at && this.pull >= at) { if (name === 'load') this.onLoad?.(); this.onBeat?.(name, loud); }
+      // looking down through the arms is for the fall
       if (this.pitch < -0.62) this.pitch = damp(this.pitch, -0.62, 5.5, dt);
-      const load = THREE.MathUtils.smoothstep(this.deployT, .14, .79);
-      this.pitchJolt = .21 * Math.sin(Math.PI * load) - .041 * Math.sin(Math.PI * this.deployT * 2);
-      const flare = Math.max(0, -fIn);
-      this.brakeLeft = damp(this.brakeLeft, clamp(flare - Math.min(0, rIn), 0, 1), 4.6, dt);
-      this.brakeRight = damp(this.brakeRight, clamp(flare + Math.max(0, rIn), 0, 1), 4.6, dt);
-
-      // Steering toggles yaw both the parafoil heading and the suspended jumper.
-      const turnRate = (this.brakeRight - this.brakeLeft) * 1.14 * load;
-      this.glideYaw += turnRate * dt;
-      this.yaw += turnRate * dt;
-      this.bankRoll = damp(this.bankRoll, turnRate * .28, 3.7, dt);
-
-      _fwd.copy(_north).multiplyScalar(Math.cos(this.glideYaw)).addScaledVector(_east, Math.sin(this.glideYaw));
-      const brake = Math.min(this.brakeLeft, this.brakeRight);
-      const targetSink = 6.2 + 8.8 * Math.max(0, fIn) - 3.8 * brake + 2.4 * Math.abs(turnRate);
-      const targetGlide = 14.8 + 12 * Math.max(0, fIn) - 9.6 * brake;
-
-      vVert = damp(vVert, -targetSink, .12 + 3.8 * load, dt);
-      const targetHoriz = _camRight.copy(_fwd).multiplyScalar(targetGlide);
-      horizVel.lerp(targetHoriz, 1 - Math.exp(-dt * (.25 + 2.3 * load)));
     }
+    m.update(dt, { pull: this.pull, rate: this.pull < OPENING ? this.pullRate : 1, fore, side, off: around(this.yaw - this.glideYaw), g, agl: this.agl, cloud: this.cloud || 0 });
 
-    this.velLocal.copy(horizVel).addScaledVector(_u, vVert);
+    if (this.phase === 'freefall') {
+      if (this.agl <= automaticHeight(m.down, g) && m.down > 5) this.deployParachute({ automatic: true });
+    } else {
+      // Steering toggles yaw both the parafoil heading and the suspended jumper.
+      this.glideYaw += m.turn * dt;
+      this.yaw += m.turn * dt;
+      _fwd.copy(_north).multiplyScalar(Math.cos(this.glideYaw)).addScaledVector(_east, Math.sin(this.glideYaw));
+      _right.crossVectors(_fwd, _u).normalize();
+    }
+    _horizontal.copy(_fwd).multiplyScalar(m.ahead).addScaledVector(_right, m.aside);
+    this.velLocal.copy(_horizontal).addScaledVector(_u, -m.down);
     this.airspeed = this.velLocal.length();
-    this.sinkRate = -vVert;
+    this.sinkRate = m.down;
     this.posLocal.addScaledVector(this.velLocal, dt);
 
     r = this.posLocal.length();
@@ -388,87 +401,79 @@ export class SkydiveController {
     const surfaceR = this.measureClearance();
     const touchR = surfaceR + this.eyeHeight;
 
-    if (r <= touchR) {
-      this.posLocal.copy(_u).multiplyScalar(touchR);
-      this.agl = 0;
-      this.updateQuat();
-      const landedPos = this.posLocal.clone();
-      const landedCarry = horizVel.clone().multiplyScalar(0.55);
-      const landedPlanet = p;
-      const wasCanopy = this.phase === 'canopy';
-      const impact = clamp((this.sinkRate - 1.5) / 9, .15, 1);
-      this.frame(_u, _east, _north);
-      const landedViewDir = _fwd.copy(_north).multiplyScalar(Math.cos(this.yaw))
-        .addScaledVector(_east, Math.sin(this.yaw))
-        .multiplyScalar(Math.cos(clamp(this.pitch, -0.6, 0.6)))
-        .addScaledVector(_u, Math.sin(clamp(this.pitch, -0.6, 0.6)))
-        .normalize();
-      this.exit();
-      this.onLand?.({
-        planet: landedPlanet,
-        posLocal: landedPos,
-        viewDir: landedViewDir,
-        carryHoriz: landedCarry,
-        impact,
-        water: (p.liquid === 'water' || p.liquid === 'toxic') && surfaceR === p.seaRadius,
-      });
-      if (wasCanopy) this.beginCollapse(landedPlanet, landedPos, this.quat);
-      return;
-    }
-
+    if (r <= touchR) { this.touch(p, surfaceR, touchR); return; }
     this.updateQuat();
-    this.syncRig();
+    this.syncRig(dt);
   }
 
-  // Touchdown follow-through: the gloves let go and drop clear while the
-  // depressurised wing stalls behind the jumper as walking takes over.
-  beginCollapse(planet = null, posLocal = null, camQuatLocal = null) {
-    if (!this.rig) return;
-    this.collapsing = true;
-    this.collapse = 0;
-    const pose = this.collapsePose;
-    pose.phase = 'canopy';
-    pose.deployT = 1;
-    pose.time = this.time;
-    pose.collapse = 0;
-    pose.brakeLeft = this.brakeLeft;
-    pose.brakeRight = this.brakeRight;
-    pose.glideYaw = this.glideYaw;
-    pose.frameAxis = this.frameAxis;
-    this.rig.root.visible = true;
-    if (planet && posLocal && camQuatLocal) {
-      this.updateCollapse(0, planet, posLocal, camQuatLocal);
+  touch(planet, surfaceR, touchR) {
+    this.posLocal.copy(_u).multiplyScalar(touchR);
+    this.agl = 0;
+    this.updateQuat();
+    const landedPos = this.posLocal.clone(), landedCarry = _horizontal.clone().multiplyScalar(0.55);
+    const underWing = this.phase === 'canopy' && this.pull > BEATS.stretch;
+    const impact = clamp((this.sinkRate - 1.5) / 9, .15, 1);
+    const water = (planet.liquid === 'water' || planet.liquid === 'toxic') && surfaceR === planet.seaRadius;
+    _u.copy(this.posLocal).normalize();
+    this.frame(_u, _east, _north);
+    // (from where the eye was looking, swing and all, so that the horizon does not jump)
+    const landedViewDir = _fwd.copy(_north).multiplyScalar(Math.cos(this.yaw))
+      .addScaledVector(_east, Math.sin(this.yaw))
+      .multiplyScalar(Math.cos(clamp(this.seen, -0.6, 0.6)))
+      .addScaledVector(_u, Math.sin(clamp(this.seen, -0.6, 0.6)))
+      .normalize().clone();
+    if (underWing) {
+      this.syncRig(0);
+      this.beginCollapse(planet, water);
     }
+    this.exit();
+    this.onLand?.({ planet, posLocal: landedPos, viewDir: landedViewDir, carryHoriz: landedCarry, impact, water });
   }
 
-  updateCollapse(dt, planet, posLocal, camQuatLocal) {
-    if (!this.collapsing) return;
-    if (!planet) { this.endCollapse(); return; }
-    if (dt > 0) this.collapse = Math.min(1, this.collapse + dt / .95);
-    if (this.collapse >= 1) { this.endCollapse(); return; }
-    const pose = this.collapsePose;
-    pose.planet = planet;
-    pose.posLocal.copy(posLocal);
-    pose.quat.copy(camQuatLocal);
-    pose.time += dt;
-    pose.collapse = this.collapse;
-    pose.brakeLeft = damp(pose.brakeLeft, 0, 6, dt);
-    pose.brakeRight = damp(pose.brakeRight, 0, 6, dt);
-    _u.copy(posLocal).normalize();
-    const axis = Math.abs(_u.y) < .93 ? Y_AXIS : X_AXIS;
-    _east.crossVectors(axis, _u).normalize();
-    _north.crossVectors(_u, _east);
-    _fwd.copy(_north).multiplyScalar(Math.cos(pose.glideYaw)).addScaledVector(_east, Math.sin(pose.glideYaw));
-    _canopyRight.crossVectors(_fwd, _u).normalize();
-    _canopyBack.copy(_fwd).negate();
-    _q.setFromRotationMatrix(_m.makeBasis(_canopyRight, _u, _canopyBack));
-    this.rig.update(pose, _q, this.dom.clientWidth / Math.max(1, this.dom.clientHeight), this.lightingFrame);
+  // Touchdown follow-through: the wing stalls behind the jumper and comes down
+  // where the feet did; the hands let the loops go, and it stays there.
+  beginCollapse(planet, water = false) {
+    const m = this.motion, place = _u.clone().multiplyScalar(this.posLocal.length() - this.eyeHeight), turn = this.heading.clone();
+    // It has the speed that the feet have just lost, and goes on over the head to come down
+    // ahead; hauled down till it stood in the air, it falls back.
+    const drift = new THREE.Vector3(.30 * Math.sin(this.time * 3.1), 0, m.ahead > 3.2 ? -.62 : .55), carry = new THREE.Vector3(m.aside, -.4 * m.down, -m.ahead);
+    this.lying = { planet, place, turn, t: 0, time: this.time, water, turnBody: new THREE.Quaternion(), eye: new THREE.Vector3(), at: new THREE.Vector3(), quat: new THREE.Quaternion() };
+    const foot = place.length(), at = new THREE.Vector3();
+    const there = (x, z) => at.set(x, 0, z).applyQuaternion(turn).add(place);
+    const land = water
+      ? new LandingSea((x, z) => (planet.sampleWaterSurface?.(there(x, z), planet.weatherHours, { normal: false })?.surfaceRadius ?? planet.seaRadius) - foot, 13)
+      : new LandingGround((x, z) => planet.surfaceRadius(there(x, z).normalize()) - foot, 13, [drift.x * 4, drift.z * 6]);
+    this.lying.land = land;
+    this.rig.touchdown({ ground: (x, z) => land.height(x, z), water, drift, carry });
+  }
+
+  /** Every frame that no one is under it. `nav`: the eye, in the world. */
+  settle(dt, nav, planets = null) {
+    const l = this.lying;
+    if (!l) return;
+    if (this.active || (planets && !planets.includes(l.planet))) { this.endCollapse(); return; }
+    const before = l.t; l.t += dt; l.time += dt;
+    l.land.on(l.water ? 5 : 8, dt);
+    l.planet.localPositionToWorld(l.place, l.at).sub(nav.pos);
+    const far = l.at.length();
+    if (far > LEFT_BEHIND * 4 || (far > LEFT_BEHIND && _p.set(0, 0, -1).applyQuaternion(nav.quat).dot(l.at) < 0)) { this.endCollapse(); return; }
+    l.quat.copy(l.planet.frameOrientation).multiply(l.turn);
+    _q.copy(l.quat).invert();
+    l.eye.copy(l.at).negate().applyQuaternion(_q);
+    // whichever way the shoulders are turned by now
+    _p.set(0, 0, -1).applyQuaternion(nav.quat).applyQuaternion(_q);
+    if (_p.x * _p.x + _p.z * _p.z > .02) l.turnBody.setFromAxisAngle(Y_AXIS, Math.atan2(-_p.x, -_p.z));
+    const stirred = this.rig.stirring, near = Math.max(0, 1 - far / 26);
+    this.rig.lie(dt, { eye: l.eye, body: l.turnBody, place: l.at, turn: l.quat, time: l.time, lightingFrame: this.lightingFrame, ctl: { time: l.time, cloud: 0, planet: l.planet, posLocal: l.place, worldFill: this.worldFill } });
+    if (near > 0) {
+      if (before < 1.45 && l.t >= 1.45) this.onBeat?.('down', near);
+      if (stirred < .45 && this.rig.stirring >= .45) this.onBeat?.('billow', near);
+    }
   }
 
   endCollapse() {
-    if (!this.collapsing) return;
-    this.collapsing = false;
-    this.collapse = 0;
+    if (!this.lying) return;
+    this.lying = null;
     if (this.rig && !this.active) {
       this.rig.root.visible = false;
       this.rig.canopy.visible = false;

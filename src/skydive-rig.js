@@ -1,556 +1,576 @@
 import * as THREE from 'three';
-import { buildHand } from './weapons/viewmodel-kit.js';
-import { SKYDIVE_RIG_LAYER } from './render-layers.js';
-import { suitTextiles } from './surface/suit-textiles.js';
-import { webgpuPort } from './webgpu/registry.js';
+import { SKYDIVE_RIG_LAYER, BODY_SHADE_LAYER } from './render-layers.js';
+import { Canopy, KNOTS } from './skydive/cloth.js';
+import { RIBS, ROWS, CHAMBERS, CELLS, HEIGHT, LIP, TAIL } from './skydive/wing.js';
+import { BEATS, step, sliderAt, mouthAt } from './skydive/opening.js';
+import { Jumper, RISER } from './skydive/jumper.js';
+import { wingGeometry, sliderGeometry, sailcloth, SLIDER } from './skydive/wing-mesh.js';
+import { rigLight, rigMaterial, loopGeometry, container, bagMesh, pilotChute, wristAltimeter } from './skydive/gear.js';
 
-const CELLS = 9;
-const smooth = THREE.MathUtils.smoothstep;
-const lerp = THREE.MathUtils.lerp;
-const up = new THREE.Vector3(0, 1, 0);
-const cameraLocal = new THREE.Quaternion();
-const angles = new THREE.Euler(0, 0, 0, 'YXZ');
+// The jump rig: everything between the jumper's shoulders and the air.
+//
+// Two frames. The harness's (`root`: the eye is its origin, y up the back) has
+// what is worn. The wing's (`canopy`) is level, turned with the heading, its
+// origin halfway between the links: there the cloth is solved, and there all
+// that is soft is drawn. On the ground it stays where the feet came down.
+
+const V = THREE.Vector3, Q = THREE.Quaternion, { lerp, clamp } = THREE.MathUtils;
+const X = new V(1, 0, 0), Y = new V(0, 1, 0), Z = new V(0, 0, 1);
+const TABLE = ROWS * (RIBS + 2);
+const BRIDLE = 2.3, LINE = .0030, WORLD = 0;
+const STILL = [0, 0], MIDDLE = RIBS >> 1;
+const WHITE = [.86, .84, .78], GOLD = [.80, .52, .16], GREY = [.30, .32, .33];
+const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _e = new V(), _q = new Q(), _r = new Q(), _m = new THREE.Matrix4();
 const segment = new THREE.Object3D();
-const delta = new THREE.Vector3();
-const tip = new THREE.Vector3();
-const junction = new THREE.Vector3();
-const ring = new THREE.Vector3();
-const shoulder = new THREE.Vector3();
-const stowed = new THREE.Vector3();
-const grip = new THREE.Vector3();
-const gripPoint = new THREE.Vector3(0, -0.026, -0.106);
 
-// Continuous pattern cut across the panels before they are stitched together.
-// Keeping the ink in wing UVs makes the registration bend with the fabric.
-function makeSailcloth() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 2048;
-  canvas.height = 768;
-  const g = canvas.getContext('2d');
-  const w = canvas.width, h = canvas.height;
-  const fill = (color, points) => {
-    g.fillStyle = color;
-    g.beginPath();
-    points.forEach(([x, y], i) => i ? g.lineTo(x * w, y * h) : g.moveTo(x * w, y * h));
-    g.closePath();
-    g.fill();
-  };
-  g.fillStyle = '#e9ddbb';
-  g.fillRect(0, 0, w, h);
-  fill('#c5512c', [[0, 0], [1, 0], [1, .66], [.8, .32], [.61, .28], [.43, .57], [.2, .68], [0, 1]]);
-  fill('#e9823e', [[0, .72], [.2, .51], [.43, .44], [.61, .23], [.8, .27], [1, .52],
-    [1, .62], [.8, .31], [.61, .27], [.43, .51], [.2, .59], [0, .85]]);
-  fill('#25323a', [[0, 0], [.13, 0], [.15, .49], [.08, 1], [0, 1]]);
-  fill('#25323a', [[.92, 0], [1, 0], [1, 1], [.97, 1], [.9, .42]]);
-  g.fillStyle = '#35434a';
-  g.fillRect(0, h * .965, w, h * .035);
-  // Panel tapes, twin needle tracks and narrow cross-chord reinforcement.
-  for (let i = 0; i <= CELLS; i++) {
-    const x = i * w / CELLS;
-    g.fillStyle = 'rgba(48,38,30,.24)';
-    g.fillRect(x - 5, 0, 10, h);
-    g.fillStyle = 'rgba(255,241,200,.6)';
-    for (let y = 0; y < h; y += 8) {
-      g.fillRect(x - 3, y, 1, 5);
-      g.fillRect(x + 2, y, 1, 5);
-    }
-  }
-  for (const v of [.06, .38, .78, .95]) {
-    g.fillStyle = 'rgba(51,44,33,.3)';
-    g.fillRect(0, v * h, w, 2);
-    g.fillStyle = 'rgba(255,250,222,.55)';
-    g.fillRect(0, v * h + 3, w, 1);
-  }
-  g.save();
-  g.translate(w * .70, h * .82);
-  g.scale(1, -1);
-  g.fillStyle = '#35434a';
-  g.font = 'bold 56px Arial';
-  g.fillText('HC / VII', 0, 0);
-  g.font = 'bold 15px Arial';
-  g.fillText('HALCYON   •   AERO SYSTEMS', 2, 23);
-  g.restore();
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
-
-// s runs from wingtip to wingtip, v from the cell mouth to its trailing hem.
-// Each skin billows away from the structural ribs. The mouth stays open and
-// the two skins meet at the tail, as on a pressurised double-surface wing.
-function wingPoint(out, s, v, skin) {
-  const a = s * 2 - 1;
-  const arc = a * 0.98;
-  const chord = 3.08 - 1.42 * Math.pow(Math.abs(a), 2.8);
-  const pocket = Math.pow(Math.abs(Math.sin(Math.PI * CELLS * s)), .73);
-  const foil = (1 - v) * (.16 + .26 * Math.sin(Math.PI * Math.sqrt(v)));
-  const thickness = foil * (skin > 0 ? .72 + .70 * pocket : .30 + .88 * pocket);
-  const profile = .16 * Math.sin(Math.PI * v) - .18 * v + skin * thickness;
-  return out.set(4.75 * Math.sin(arc) + profile * Math.sin(arc),
-    3.35 * (Math.cos(arc) - 1) + profile * Math.cos(arc),
-    (v - .53) * chord + .40 * a * a + .11 * pocket * v * v * v);
-}
-
-function wingGeometry() {
-  const pos = [], uv = [], shade = [], idx = [];
-  function grid(nx, ny, point, flip) {
-    const base = pos.length / 3;
-    for (let j = 0; j <= ny; j++) {
-      for (let i = 0; i <= nx; i++) {
-        const [s, v, light] = point(i / nx, j / ny);
-        pos.push(tip.x, tip.y, tip.z);
-        uv.push(s, 1 - v);
-        shade.push(light, light, light);
-        if (i === nx || j === ny) continue;
-        const a = base + j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
-        if (flip) idx.push(a, b, c, b, d, c);
-        else idx.push(a, c, b, b, c, d);
-      }
-    }
-  }
-  for (let cell = 0; cell < CELLS; cell++) {
-    for (const skin of [1, -1]) {
-      grid(10, 18, (x, v) => {
-        const s = (cell + x) / CELLS;
-        wingPoint(tip, s, v, skin);
-        const fullness = Math.pow(Math.max(0, Math.sin(Math.PI * x)), .5);
-        return [s, v, skin > 0 ? .86 + .14 * fullness : .54 + .46 * fullness];
-      }, skin < 0);
-    }
-    // A recessed intake baffle gives the nose real shadow depth.
-    grid(10, 1, (x, t) => {
-      const s = (cell + x) / CELLS;
-      wingPoint(tip, s, .13, 1).lerp(wingPoint(delta, s, .13, -1), t);
-      return [s, .02, .065];
-    }, false);
-  }
-  for (let rib = 0; rib <= CELLS; rib++) {
-    grid(18, 1, (v, t) => {
-      const s = rib / CELLS;
-      wingPoint(tip, s, v, 1).lerp(wingPoint(delta, s, v, -1), t);
-      return [s, v, .39];
-    }, rib === CELLS);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(shade, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-// The foreground jump rig shares the unified LightingFrame (transmitted sun /
-// moonlight key, atmospheric sky dome, and ground bounce) with full PBR GGX
-// specular, fabric microfiber sheen, glass glare, and backlit nylon optics.
-function rigMaterial(light, {
-  color = 0xffffff, sail = null, dial = null, glove = false, webbing = false,
-  metalness = 0.0, roughness = 0.78, sheen = 0.25,
-} = {}) {
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      ...light,
-      ink: { value: new THREE.Color(color) },
-      cloth: { value: glove ? suitTextiles() : sail || dial },
-      uMatParams: { value: new THREE.Vector3(metalness, roughness, sheen) },
-    },
-    defines: {
-      ...(sail ? { SAIL: 1 } : {}),
-      ...(glove ? { GLOVE: 1 } : {}),
-      ...(dial ? { DIAL: 1 } : {}),
-      ...(webbing ? { WEBBING: 1 } : {}),
-    },
-    vertexColors: !!sail || glove || webbing,
-    side: sail ? THREE.DoubleSide : THREE.FrontSide,
-  });
-  webgpuPort('skydive-rig')?.(material);
-  return material;
-}
-
-const forearmAxis = [.24, -.51, .83];
-
-function gloveGeometry(side) {
-  const socket = new THREE.Vector3();
-  const make = (closed) => buildHand({
-    mirror: side < 0, forearm: forearmAxis, upperArm: forearmAxis,
-    sleeve: .54, shoulderSocket: socket,
-    fingers: closed
-      ? [[.86, 1.55, .92, .03], [.96, 1.55, 1.0, 0], [1.02, 1.5, 1.05, -.04], [1.12, 1.46, .99, -.075]]
-      : [[.12, .12, .13, .16], [.08, .12, .1, .025], [.14, .15, .14, -.09], [.22, .23, .17, -.22]],
-    thumb: closed ? [[-.57, -.28, -.77], [.25, -.37, -.90], [.84, -.26, -.47]]
-      : [[-.88, -.12, -.43], [-.72, -.24, -.63], [-.63, -.28, -.73]],
-  }).fabric;
-  const open = make(false), closed = make(true);
-  open.morphAttributes.position = [closed.attributes.position];
-  open.morphAttributes.normal = [closed.attributes.normal];
-  open.userData.shoulderSocket = socket;
-  return open;
-}
-
-function toggleGeometry() {
-  // A continuous folded tape with a reinforced grip and a narrow stitch line
-  // along each selvage. Its loaded eye and the last brake-line segment coincide.
-  const profile = [[-.059, .003], [-.036, 0], [.036, 0], [.059, .003], [.063, .021],
-    [.055, .057], [.030, .090], [0, .099], [-.030, .090], [-.055, .057], [-.063, .021]];
-  const path = new THREE.CatmullRomCurve3(profile.map(([x, y]) => new THREE.Vector3(x, y, 0)), true);
-  const cross = [[-1, 0, .46], [-.92, 1, .78], [-.76, 1, 1.32], [-.62, 1, .82],
-    [.62, 1, .82], [.76, 1, 1.32], [.92, 1, .78], [1, 0, .46], [.86, -1, .74], [-.86, -1, .74]];
-  const pos = [], colors = [], idx = [];
-  for (let i = 0; i < 80; i++) {
-    const p = path.getPoint(i / 80), tangent = path.getTangent(i / 80);
-    for (let j = 0; j < cross.length; j++) {
-      const [u, z, shade] = cross[j];
-      const offset = u * (p.y < .010 ? .008 : .0055);
-      pos.push(p.x - tangent.y * offset, p.y + tangent.x * offset, z * .0026);
-      const bartack = p.y < .012 && Math.abs(p.x) > .030 && Math.cos(p.x * 4500) > -.15 ? .5 : 1;
-      colors.push(shade * bartack, shade * bartack, shade * bartack);
-      const a = i * cross.length + j, b = i * cross.length + (j + 1) % cross.length;
-      const c = ((i + 1) % 80) * cross.length + j, d = ((i + 1) % 80) * cross.length + (j + 1) % cross.length;
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function wristAltimeter(light, hand) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 384;
-  const g = canvas.getContext('2d');
-  g.translate(192, 192);
-  g.fillStyle = '#242b2b';
-  g.fillRect(-192, -192, 384, 384);
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  for (let tick = 0; tick < 60; tick++) {
-    const angle = tick / 60 * Math.PI * 2;
-    const major = tick % 5 === 0;
-    g.save();
-    g.rotate(angle);
-    g.fillStyle = tick < 5 ? '#ec854f' : '#eee8cc';
-    g.fillRect(major ? -3 : -2, -171, major ? 6 : 4, major ? 26 : 12);
-    g.restore();
-    if (major) {
-      g.fillStyle = '#eee8cc';
-      g.font = 'bold 36px Arial';
-      g.fillText(String(tick / 5), Math.sin(angle) * 117, -Math.cos(angle) * 117);
-    }
-  }
-  g.fillStyle = '#c1c8bd';
-  g.font = 'bold 19px Arial';
-  g.fillText('km AGL', 0, 57);
-  const dial = new THREE.CanvasTexture(canvas);
-  dial.colorSpace = THREE.SRGBColorSpace;
-  dial.anisotropy = 4;
-  const mount = new THREE.Group();
-  const axis = new THREE.Vector3().fromArray(forearmAxis);
-  axis.x *= -1;
-  mount.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.normalize());
-  mount.position.set(0, 0, .022);
-  hand.add(mount);
-  const caseMat = rigMaterial(light, { color: 0x343d42, metalness: 0.72, roughness: 0.34, sheen: 0.0 });
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(.043, .042, .029, 24, 1, true), caseMat);
-  band.rotation.x = Math.PI / 2;
-  band.scale.z = .87;
-  band.position.z = .063;
-  mount.add(band);
-  const housing = new THREE.Mesh(new THREE.CylinderGeometry(.039, .044, .017, 36), caseMat);
-  housing.scale.setScalar(.72);
-  housing.position.set(0, .037, .063);
-  mount.add(housing);
-  const face = new THREE.Mesh(new THREE.CircleGeometry(.035, 48), rigMaterial(light, { dial }));
-  face.rotation.x = -Math.PI / 2;
-  face.position.y = .0087;
-  housing.add(face);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute([-.0032,-.006,0,.0032,-.006,0,.0006,.029,0], 3));
-  geo.computeVertexNormals();
-  const needle = new THREE.Mesh(geo, rigMaterial(light, { color: 0xfaa158 }));
-  needle.position.z = .00065;
-  face.add(needle);
-  return { needle, dial };
-}
-
-function connectors(geometry, material, maxCount) {
-  webgpuPort('skydive-rig')?.(material, { instanced: true, hasColor: Boolean(geometry.attributes.color) });
-  const mesh = new THREE.InstancedMesh(geometry, material, maxCount);
+/** Instances with a place each of their own, so that what moves is known from frame to frame. */
+function batch(geometry, material, count) {
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.instanceMatrix.array.fill(0);
   mesh.frustumCulled = false;
-  mesh.count = 0;
   return mesh;
-}
-
-function connect(batch, a, b, width, depth = width) {
-  delta.subVectors(b, a);
-  const length = delta.length();
-  if (length < .00001) return;
-  segment.position.addVectors(a, b).multiplyScalar(.5);
-  segment.quaternion.setFromUnitVectors(up, delta.multiplyScalar(1 / length));
-  segment.scale.set(width, length, depth);
-  segment.updateMatrix();
-  batch.setMatrixAt(batch.count++, segment.matrix);
 }
 
 export function createSkydiveRig() {
   const root = new THREE.Group();
   root.name = 'halcyon-jump-harness';
   root.visible = false;
-  const canopy = new THREE.Group();
-  const wing = new THREE.Group();
-  canopy.add(wing);
-  root.add(canopy);
-  const light = {
-    sun: { value: new THREE.Vector3(.4, .8, .3).normalize() },
-    vertical: { value: up.clone() },
-    uKeyDir: { value: new THREE.Vector3(.4, .8, .3).normalize() },
-    uKeyRadiance: { value: new THREE.Color(2.4, 2.2, 1.9) },
-    uSkyZenith: { value: new THREE.Color(0.22, 0.42, 0.82) },
-    uSkyHorizon: { value: new THREE.Color(0.58, 0.74, 0.94) },
-    uSkyHorizonSun: { value: new THREE.Color(0.86, 0.88, 0.96) },
-    uGroundBounce: { value: new THREE.Color(0.14, 0.16, 0.12) },
-    uNight: { value: 0 },
-    cloud: { value: 0 },
-    brakes: { value: new THREE.Vector2() },
-    clock: { value: 0 },
-  };
-  const sail = makeSailcloth();
-  const fabric = new THREE.Mesh(wingGeometry(), rigMaterial(light, { sail, roughness: 0.56, sheen: 0.32 }));
-  fabric.name = 'nine-cell-ram-air-wing';
-  wing.add(fabric);
-  const toggleMat = rigMaterial(light, { color: 0xdf9d39, webbing: true, roughness: 0.86, sheen: 0.30 });
-  toggleMat.side = THREE.DoubleSide;
-  const tape = toggleGeometry();
-  const cutWebbing = new THREE.BoxGeometry(1, 1, 1);
-  const lines = connectors(new THREE.CylinderGeometry(.5, .5, 1, 5), rigMaterial(light, { color: 0xbdb6a2, roughness: 0.82, sheen: 0.28 }), 96);
-  const straps = connectors(cutWebbing, rigMaterial(light, { color: 0x333d40, webbing: true, roughness: 0.88, sheen: 0.25 }), 8);
-  const hardware = rigMaterial(light, { color: 0xa8ada8, metalness: 0.88, roughness: 0.28, sheen: 0.0 });
-  const link = new THREE.TorusGeometry(.025, .004, 6, 16);
-  canopy.add(lines, straps);
-  const arms = [-1, 1].map(side => {
-    const gloveMat = rigMaterial(light, { glove: true, color: 0x191c20 });
-    gloveMat.uniforms.shoulderOffset = { value: new THREE.Vector3() };
-    const hand = new THREE.Mesh(gloveGeometry(side), gloveMat);
-    gloveMat.uniforms.restShoulder = { value: hand.geometry.userData.shoulderSocket };
-    gloveMat.uniforms.sleeveAxis = { value: new THREE.Vector3(side * forearmAxis[0], forearmAxis[1], forearmAxis[2]).normalize() };
-    hand.name = side < 0 ? 'jump-glove-left' : 'jump-glove-right';
-    root.add(hand);
-    const toggle = new THREE.Mesh(tape, toggleMat);
-    toggle.name = side < 0 ? 'jump-toggle-left' : 'jump-toggle-right';
-    canopy.add(toggle);
-    const rings = [0, 1].map(() => {
-      const mesh = new THREE.Mesh(link, hardware);
-      mesh.scale.set(.70, 1, 1);
-      canopy.add(mesh);
-      return mesh;
-    });
-    return { side, hand, toggle, rings };
-  });
-  const altimeter = wristAltimeter(light, arms[0].hand);
-  root.traverse(o => o.layers.set(SKYDIVE_RIG_LAYER));
-  const lineEnd = new THREE.Vector3();
-  const crossbar = new THREE.Vector3(), tapeUp = new THREE.Vector3(), face = new THREE.Vector3();
-  const tapeFrame = new THREE.Matrix4(), loop = new THREE.Vector3();
-  const inverseHand = new THREE.Quaternion();
-  const pointInRig = (point, mesh) => point.applyQuaternion(mesh.quaternion).add(mesh.position);
-  const attach = (out, s, v) => wingPoint(out, s, v, -1).multiply(wing.scale)
-    .applyQuaternion(wing.quaternion).add(wing.position);
+  const canopy = new THREE.Group(), worn = new THREE.Group();
+  root.add(worn, canopy);
+  const light = rigLight(), jumper = new Jumper(), cloth = new Canopy();
 
-  function update(ctl, bodyQuat, aspect, lightingFrame = null) {
-    root.visible = true;
-    root.quaternion.copy(ctl.planet.frameOrientation).multiply(bodyQuat);
-    cameraLocal.copy(bodyQuat).invert().multiply(ctl.quat);
-    const t = ctl.deployT;
-    const loaded = smooth(t, .20, .88);
-    const takeGrip = smooth(t, .24, .58);
-    const closeFingers = smooth(t, .56, .69);
-    const pullDown = smooth(t, .69, .97);
-    canopy.visible = ctl.phase === 'canopy';
-    const lf = lightingFrame || ctl.lightingFrame || null;
+  // Cloth ------------------------------------------------------------------
+  const table = new Float32Array(TABLE * 2 * 4), knots = new THREE.DataTexture(table, ROWS, (RIBS + 2) * 2, THREE.RGBAFormat, THREE.FloatType);
+  knots.name = 'jump-wing-knots';
+  const sail = sailcloth(), own = { knots: { value: knots }, slot: { value: 0 }, gust: { value: 0 }, run: { value: 0 }, laid: { value: 0 } };
+  const fabric = rigMaterial(light, { map: sail, defines: { SAIL: 1 }, side: THREE.DoubleSide, uniforms: own });
+  const wing = new THREE.Mesh(wingGeometry(), fabric);
+  wing.name = 'nine-cell-ram-air-wing';
+  const slider = new THREE.Mesh(sliderGeometry(), fabric);
+  slider.name = 'jump-slider'; slider.renderOrder = -1;
+  // What is drawn before all else throws no shadow: this one does it for the wing, on the jumper and the ground.
+  const shade = new THREE.Mesh(wing.geometry, fabric);
+  shade.name = 'jump-wing-shade'; shade.castShadow = true;
+  wing.frustumCulled = slider.frustumCulled = shade.frustumCulled = false;
+
+  // Lines, straps, metal -----------------------------------------------------
+  const strip = new THREE.BufferGeometry();
+  { const p = [], idx = [], n = 10; for (let i = 0; i <= n; i++) { p.push(-1, i / n, 0, 1, i / n, 0); if (i) { const a = i * 2; idx.push(a - 2, a - 1, a, a - 1, a + 1, a); } } strip.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); strip.setIndex(idx); }
+  const lines = batch(strip, rigMaterial(light, { defines: { LINES: 1 }, side: THREE.DoubleSide }), 112);
+  lines.renderOrder = 2;
+  const tape = new THREE.BoxGeometry(1, 1, 1, 6, 1, 1);
+  { // rounded selvages: a strap is not a plank
+    const p = tape.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) * (1 - .55 * Math.pow(Math.abs(p.getX(i)) * 2, 6))); tape.computeVertexNormals(); }
+  const straps = batch(tape, rigMaterial(light, { color: 0x3a4447, defines: { WEBBING: 1 }, roughness: .86, sheen: .28, port: { instanced: true } }), 4 * 5);
+  // loose ends at the wrists and the chest strap, that show the wind
+  const tails = batch(tape, rigMaterial(light, { color: 0xc9571f, defines: { WEBBING: 1 }, roughness: .82, sheen: .3, side: THREE.DoubleSide, port: { instanced: true } }), 3 * 6);
+  const steel = rigMaterial(light, { color: 0xa8ada8, metalness: .88, roughness: .28, sheen: 0, port: { instanced: true } });
+  const rings = batch(new THREE.TorusGeometry(1, .15, 8, 24), steel, 14);
+  const loop = loopGeometry(), gold = rigMaterial(light, { color: 0xe3a63c, defines: { WEBBING: 1, BAND: 1 }, roughness: .86, sheen: .30, side: THREE.DoubleSide, vertexColors: true });
+  const toggles = [-1, 1].map((side) => {
+    const mesh = new THREE.Mesh(loop, gold);
+    mesh.name = side < 0 ? 'jump-toggle-left' : 'jump-toggle-right';
+    mesh.frustumCulled = false;
+    return mesh;
+  });
+  const pack = container(light), bag = bagMesh(light), pilot = pilotChute(light), altimeter = wristAltimeter(light);
+  canopy.add(wing, shade, slider, lines, straps, rings, ...toggles, bag, pilot);
+  worn.add(pack.root, altimeter.root, tails);
+
+  // The world's lights are not on this layer: what of the explorer is drawn on it is lit by these.
+  const sun = new THREE.DirectionalLight(0xffffff, 0), hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0);
+  sun.shadow.useWorldCascades = true;
+  Object.assign(sun.shadow.camera, { left: -1.4, right: 1.4, bottom: -1.7, top: 1.1, near: 77, far: 83 });
+  const lights = new THREE.Group();
+  lights.name = 'jump-lights';
+  lights.add(sun, sun.target, hemi);
+  root.add(lights);
+  let layer = -1;
+  function setLayer(next) {
+    if (layer === next) return;
+    layer = next;
+    root.traverse((o) => { o.layers.set(next); });
+    for (const l of [sun, hemi]) l.layers.set(SKYDIVE_RIG_LAYER);
+    lights.visible = next === SKYDIVE_RIG_LAYER;
+    // on the ground it is one of the things that lie there
+    canopy.traverse((o) => { if (o.isMesh) o.castShadow = next === WORLD && !o.isInstancedMesh; });
+    shade.layers.set(BODY_SHADE_LAYER); shade.castShadow = next !== WORLD;
+  }
+  setLayer(SKYDIVE_RIG_LAYER);
+  root.userData.external = false;
+
+  // ---------------------------------------------------------------------------
+  const flat = new Q(), mid = new V(), was = { pull: -1, mode: '' };
+  const links = new Float64Array(12), eyes = new Float64Array(12), pulls = new Float64Array(6), brakes = [0, 0];
+  const up = [0, 1, 0], right = [1, 0, 0], back = [0, 0, 1];
+  const drogue = { p: new V(), v: new V(), open: 0 }, sack = new V(), trail = new V(0, 1, 0), wind = new V(), top = new V();
+  const air = { up, right, push: 0, lift: .35, hold: 1, gust: 0, tips: STILL, unfold: 0, spread: 1, blow: null };
+  const fallen = { t: 0, points: [0, 1, 2, 3, 4, 5].map(() => ({ p: new V(), v: new V() })), at: new V(), turn: new Q() };
+  /** From the harness's axes to the wing's. */
+  const soft = (out, p) => out.copy(p).applyQuaternion(flat).sub(mid);
+  const knot = (out, r, row) => { const i = (r * ROWS + row) * 3; return out.set(cloth.x[i], cloth.x[i + 1], cloth.x[i + 2]); };
+
+  const put = (n, a, b, wide, tint, hang = 0, way = Y, whip = 0, phase = 0) => {
+    const m = lines.instanceMatrix.array, o = n * 16;
+    m[o] = a.x; m[o + 1] = a.y; m[o + 2] = a.z; m[o + 3] = wide; m[o + 4] = b.x; m[o + 5] = b.y; m[o + 6] = b.z; m[o + 7] = hang;
+    m[o + 8] = way.x; m[o + 9] = way.y; m[o + 10] = way.z; m[o + 11] = whip; m[o + 12] = tint[0]; m[o + 13] = tint[1]; m[o + 14] = tint[2]; m[o + 15] = phase;
+  };
+  const drop = (n) => { lines.instanceMatrix.array.fill(0, n * 16, n * 16 + 16); };
+  /** A piece of strap, its flat side as near as may be to `face`. */
+  function strapped(n, a, b, face, wide = .030, thick = .0042, into = straps) {
+    _d.subVectors(b, a); const l = _d.length();
+    if (l < 1e-5) { into.instanceMatrix.array.fill(0, n * 16, n * 16 + 16); return; }
+    _d.divideScalar(l); _e.crossVectors(_d, face).normalize(); const f = _c2.crossVectors(_e, _d);
+    _m.makeBasis(_e.multiplyScalar(wide), _d.multiplyScalar(l * 1.02), f.multiplyScalar(thick)).setPosition(_f.addVectors(a, b).multiplyScalar(.5));
+    into.setMatrixAt(n, _m);
+  }
+  function ringed(n, at, axis, size, long = 1) {
+    segment.position.copy(at); segment.quaternion.setFromUnitVectors(Z, axis); segment.scale.set(size, size * long, size); segment.updateMatrix(); rings.setMatrixAt(n, segment.matrix);
+  }
+
+  function lit(ctl, lf) {
     if (lf) {
       light.vertical.value.copy(lf.worldUp);
       light.sun.value.copy(lf.sunDirectionWorld);
       light.uKeyDir.value.copy(lf.keyDirectionWorld);
-      light.uKeyRadiance.value.copy(lf.keyColor).multiplyScalar(lf.keyIntensity * 0.85);
+      light.uKeyRadiance.value.copy(lf.keyColor).multiplyScalar(lf.keyIntensity * .85);
       light.uSkyZenith.value.copy(lf.skyZenith).multiplyScalar(1.25);
       light.uSkyHorizon.value.copy(lf.skyHorizon).multiplyScalar(1.25);
       light.uSkyHorizonSun.value.copy(lf.skyHorizonSun).multiplyScalar(1.30);
       light.uGroundBounce.value.copy(lf.groundBounce).multiplyScalar(1.35);
       light.uNight.value = lf.night;
+      sun.intensity = lf.keyIntensity * (1 - .8 * (ctl.cloud || 0)); sun.color.copy(lf.keyColor);
+      const fill = ctl.worldFill;
+      hemi.color.copy(fill ? fill.color : lf.shadowTint); hemi.groundColor.copy(fill ? fill.groundColor : lf.groundBounce);
+      hemi.intensity = fill ? fill.intensity : .72; hemi.skyMoments = fill?.skyMoments;
     } else {
       light.vertical.value.copy(ctl.posLocal).normalize().applyQuaternion(ctl.planet.frameOrientation);
       if (ctl.planet.sunDirWorld) light.sun.value.copy(ctl.planet.sunDirWorld);
-      const elev = light.vertical.value.dot(light.sun.value);
-      const day = smooth(elev, -.14, .28);
+      const day = step(light.vertical.value.dot(light.sun.value), -.14, .28);
       light.uKeyDir.value.copy(light.sun.value);
       light.uKeyRadiance.value.setRGB(2.4, 2.2, 1.9).multiplyScalar(day);
-      light.uSkyZenith.value.setRGB(0.18, 0.36, 0.72).multiplyScalar(day + 0.04);
-      light.uSkyHorizon.value.setRGB(0.48, 0.64, 0.84).multiplyScalar(day + 0.05);
-      light.uSkyHorizonSun.value.setRGB(0.75, 0.78, 0.88).multiplyScalar(day + 0.05);
-      light.uGroundBounce.value.setRGB(0.14, 0.15, 0.12).multiplyScalar(day + 0.04);
+      light.uSkyZenith.value.setRGB(.18, .36, .72).multiplyScalar(day + .04);
+      light.uSkyHorizon.value.setRGB(.48, .64, .84).multiplyScalar(day + .05);
+      light.uSkyHorizonSun.value.setRGB(.75, .78, .88).multiplyScalar(day + .05);
+      light.uGroundBounce.value.setRGB(.14, .15, .12).multiplyScalar(day + .04);
       light.uNight.value = 1 - day;
+      sun.intensity = 2 * day; hemi.intensity = .4 * day;
     }
-    light.clock.value = ctl.time;
-    light.cloud.value = ctl.cloud || 0;
-    altimeter.needle.rotation.z = -Math.PI * 2 * Math.min(ctl.agl / 12000, .995);
-    light.brakes.value.set(ctl.brakeLeft, ctl.brakeRight);
-    const span = .09 + .91 * smooth(t, .18, .95);
-    wing.scale.set(span, .38 + .62 * loaded, .25 + .75 * smooth(t, .12, .76));
-    wing.position.set(.14 * Math.sin(Math.PI * t * 2) * (1 - t),
-      1.65 + 3.94 * smooth(t, 0, .62), -.44 - .72 * loaded);
-    wing.rotation.z = -.12 * (ctl.brakeRight - ctl.brakeLeft);
-    // After touchdown the depressurised wing stalls and trails overhead behind
-    // the jumper as they run forward out of the harness and release the toggles.
-    const collapse = ctl.collapse || 0;
-    const release = smooth(collapse, 0, .28);
-    const stall = smooth(collapse, 0, .92);
-    if (collapse > 0) {
-      wing.scale.x *= 1 - .35 * stall;
-      wing.scale.y *= 1 - .60 * stall;
-      wing.scale.z *= 1 - .35 * stall;
-      wing.position.y = lerp(wing.position.y, 1.5, stall * stall);
-      wing.position.z = lerp(wing.position.z, 3.8, stall);
-      wing.rotation.x = .85 * stall;
-      canopy.visible = canopy.visible && collapse < .98;
+    // (in the axes of the root: a light's place is only the way to it)
+    _q.copy(root.quaternion).invert();
+    sun.position.copy(light.uKeyDir.value).applyQuaternion(_q).multiplyScalar(80); sun.target.position.set(0, 0, 0);
+    hemi.position.copy(light.vertical.value).applyQuaternion(_q);
+    light.clock.value = ctl.time % 1000; light.cloud.value = ctl.cloud || 0;
+  }
+
+  /**
+   * One frame of it. `ctl` is the controller, or what stands for one: phase, pull,
+   * time, hang, heading and body (how the wing's and the harness's axes lie in the
+   * planet's), velocity in the wing's axes, brakes, tuck, slow, lean, brace, soft...
+   */
+  function update(ctl, dt, aspect = 16 / 9, frame = null) {
+    root.visible = true;
+    setLayer(SKYDIVE_RIG_LAYER);
+    const external = !!root.userData.external, { pull, hang, time } = ctl;
+    root.position.set(0, 0, 0).add(ctl.offset || _zero);
+    root.quaternion.copy(ctl.planet.frameOrientation).multiply(ctl.body);
+    flat.copy(ctl.heading).invert().multiply(ctl.body);
+    canopy.quaternion.copy(flat).invert();
+    lit(ctl, frame || ctl.lightingFrame);
+
+    // which way things stream from the jumper, in the wing's axes
+    wind.copy(ctl.velocity).negate(); const speed = wind.length();
+    if (speed > 1) wind.divideScalar(speed); else wind.copy(Y);
+    trail.copy(wind); if (trail.y < .2) trail.setY(.2).normalize();
+    const { roll, pitch } = hang;
+    _a.set(Math.sin(roll) * Math.cos(pitch), Math.cos(roll) * Math.cos(pitch), Math.sin(pitch));
+    if (pull < BEATS.stretch) _a.copy(trail);
+    _a.toArray(up);
+    _b.set(Math.cos(roll), -Math.sin(roll), 0); _b.applyAxisAngle(_a, -(hang.lag || 0)); _b.toArray(right);
+    _c.crossVectors(_b, _a).toArray(back);
+
+    jumper.update({ ...ctl.jump, pull, time, torso: hang.torso, legs: hang.legs, brakeLeft: ctl.brakeLeft, brakeRight: ctl.brakeRight, external,
+      toward: _d.copy(_a).applyQuaternion(_q.copy(flat).invert()), wide: Math.min(1, aspect / 1.38), stride: pull < 0 ? time : undefined });
+    mid.copy(jumper.mid).applyQuaternion(flat);
+    canopy.position.copy(jumper.mid);
+    for (let i = 0; i < 4; i++) soft(_a, jumper.links[i]).toArray(links, i * 3);
+
+    const flying = pull >= BEATS.stretch, s = flying ? sliderAt(pull) : 1;
+    const parked = step(pull, BEATS.toggles[1], BEATS.toggles[1] + 1.1);
+    rail(s, parked, time);
+    brakes[0] = ctl.brakeLeft; brakes[1] = ctl.brakeRight;
+    for (let i = 0; i < 2; i++) soft(_a, jumper.rings[i]).toArray(pulls, i * 3);
+    if (flying) {
+      if (was.pull < BEATS.stretch || was.mode !== 'air') { cloth.ground = null; cloth.slack = false; if (pull < BEATS.toggles[1]) cloth.bundle(up, HEIGHT - .45, right); else cloth.spread(); }
+      cloth.rig(links, eyes, pulls, brakes);
+      for (let c = 0; c < CHAMBERS; c++) cloth.mouth[c] = mouthAt(pull, Math.abs((c + .5) / CELLS - 1), c >= CELLS);
+      const early = 1 - step(pull, BEATS.slips[2], BEATS.tips[1] + .65);
+      air.push = lerp(clamp(.42 + .055 * speed, .5, 1.06), 1.1, early);
+      air.lift = .35 + 1.9 * early + .5 * (ctl.shock || 0); air.hold = 1; air.heap = air.gather = 0; air.gust = clamp(.16 + (ctl.gust || 0) + .9 * early, 0, 1.4);
+      air.tips = ctl.tips || STILL; air.unfold = 1 - step(pull, 2.95, 3.35); air.spread = .36 + .64 * Math.pow(1 - s, .8); air.blow = null;
+      if (dt > 0) cloth.advance(dt, air);
+      own.gust.value = air.gust; own.laid.value = 0; own.run.value = (own.run.value + dt * 9) % (Math.PI * 200);
+    }
+    wing.visible = slider.visible = shade.visible = flying;
+    drogueUp(dt, pull, speed, time);
+    publish(s, parked, time, dt);
+    const n = web(pull, time);
+    riders(n, time, pull);
+    streaming(time, speed);
+    pack.root.position.copy(jumper.pelvis); pack.root.quaternion.copy(jumper.pelvisQ); pack.root.visible = external;
+    pack.set(pull < 0 ? 0 : step(pull, BEATS.catch, BEATS.bag + .05), time, pull > BEATS.grip);
+    altimeter.root.visible = tails.visible = true;
+    altimeter.root.position.copy(jumper.grips[0].p); altimeter.root.quaternion.copy(jumper.grips[0].q);
+    altimeter.needle.rotation.z = -Math.PI * 2 * Math.min(Math.max(0, ctl.agl) / 12000, .995);
+    canopy.visible = pull >= 0;
+    lines.instanceMatrix.needsUpdate = straps.instanceMatrix.needsUpdate = rings.instanceMatrix.needsUpdate = true;
+    was.pull = pull; was.mode = 'air';
+  }
+
+  // The slider's four rings: up the lines under the cloth, down against the links.
+  function rail(s, parked, time) {
+    // (its rings ride in by a sixth, and the wind fills it like a sail)
+    const along = .13 + s * (HEIGHT - .68), open = Math.min(1, .35 + s * 5), wide = lerp(.225, SLIDER.wide * .42, open), deep = lerp(lerp(.20, .055, parked), SLIDER.deep * .42, open);
+    // (it lies against the cloth over it, not in it: an unfilled wing hangs down in the middle)
+    let under = Infinity;
+    if (s > .02) for (let r = MIDDLE - 2; r <= MIDDLE + 2; r++) for (let k = 7; k < ROWS; k++) { const n = (r * ROWS + k) * 3; under = Math.min(under, up[0] * cloth.x[n] + up[1] * cloth.x[n + 1] + up[2] * cloth.x[n + 2]); }
+    const high = Math.max(.13, Math.min(along, under - .22));
+    for (let i = 0; i < 4; i++) {
+      const x = (i < 2 ? -1 : 1) * wide, z = (i % 2 ? 1 : -1) * deep + .10 * parked, y = high + .012 * Math.sin(time * 19 + i * 2) * (1 - s);
+      for (let j = 0; j < 3; j++) eyes[i * 3 + j] = right[j] * x + up[j] * y + back[j] * z;
+    }
+  }
+
+  function publish(s, parked, time, dt) {
+    if (dt > 0 || !publish.done) own.slot.value = 1 - own.slot.value;
+    publish.done = true;
+    let o = own.slot.value * TABLE * 4;
+    const { x, fill } = cloth;
+    for (let r = 0, i = 0; r < RIBS; r++) { const f = fill[Math.min(r, CHAMBERS - 1)]; for (let k = 0; k < ROWS; k++, i += 3, o += 4) { table[o] = x[i]; table[o + 1] = x[i + 1]; table[o + 2] = x[i + 2]; table[o + 3] = f; } }
+    for (let e = 0; e < 2; e++) for (let k = 0; k < ROWS; k++, o += 4) {
+      const a = e * 6, b = a + 3, t = Math.min(1, k / TAIL), flap = Math.sin(Math.PI * t) * (.09 * s + (.012 + .024 * (1 - s)) * Math.sin(time * 23 + k * .85 + e * 1.8) * (1 - .6 * parked));
+      for (let j = 0; j < 3; j++) table[o + j] = eyes[a + j] + (eyes[b + j] - eyes[a + j]) * t + up[j] * flap;
+      table[o + 3] = 1 - .7 * parked;
+    }
+    knots.needsUpdate = true;
+  }
+
+  // The pilot chute goes with the wind, on its bridle; the bag comes after it.
+  function drogueUp(dt, pull, speed, time) {
+    const { p, v } = drogue;
+    if (pull < BEATS.grip) { pilot.visible = bag.visible = false; return; }
+    pilot.visible = true;
+    const out = step(pull, BEATS.bag, BEATS.stretch) , run = out * out * .35 + out * .65;
+    // where its bridle is made fast: to the pin, the bag on its way, or the top of the wing
+    if (pull < BEATS.stretch) {
+      soft(top, _a.set(0, .02, .30).applyQuaternion(jumper.pelvisQ).add(jumper.pelvis));
+      top.addScaledVector(trail, run * (HEIGHT + .45));
+      _b.fromArray(right); top.addScaledVector(_b, .10 * Math.sin(run * 19) * out * (1 - out) * 4);
+      sack.copy(top);
+    } else knot(top, CELLS, 3);
+    if (pull < BEATS.throw) {
+      soft(p, jumper.palms[1]); p.addScaledVector(trail, .03); v.set(3.4, 1.0, 1.2); drogue.open = 0;
     } else {
-      wing.rotation.x = 0;
-    }
-    lines.count = straps.count = 0;
-    const width = Math.min(1, aspect / 1.38);
-    // Arms and hands stay anchored to the skydiver's body/harness attitude so
-    // looking up, down or sideways with the camera never waves the hands around.
-    for (const { side, hand, toggle, rings } of arms) {
-      const brake = side < 0 ? ctl.brakeLeft : ctl.brakeRight;
-      const buffet = .35 * Math.sin(ctl.time * 7.3 + side) + .65 * Math.sin(ctl.time * 3.9 + side * 2);
-      const flutter = buffet * Math.min(1, ctl.airspeed / 100) * (1 - loaded);
-      const tuck = ctl.dive;
-      const handlePull = side > 0 ? Math.sin(Math.PI * smooth(t, 0, .32)) : 0;
-      const x = lerp(.35 - .038 * tuck, .314, loaded) * width;
-      const y = lerp(-.19 - .018 * tuck, -.008 - .16 * brake, loaded);
-      const z = lerp(-.415 + .029 * tuck, -.46 + .035 * brake, loaded);
-      // Ramp run pumps the arms; the leap throws both hands forward with a
-      // subtle stride stagger, then they sweep out into the stable belly arch.
-      const time = ctl.time;
-      const pump = time < 0
-        ? Math.sin(time * 15 + (side > 0 ? Math.PI : 0)) * smooth(time, -.65, -.42) * (1 - smooth(time, -.16, 0))
-        : 0;
-      const leap = smooth(time, -.10 + .035 * side, .16 + .045 * side) * (1 - smooth(time, .42, 1.05));
-      const reach = leap * (1 - loaded);
-      const swing = smooth(time, .30 + .05 * side, 1.30 + .07 * side);
-      const flail = Math.sin(time * 8.6 + side * 1.7) * Math.sin(Math.PI * smooth(time, .05, 1.4)) * (1 - loaded);
-      const settle = Math.sin(Math.PI * smooth(time, .19, 1.12)) * (1 - loaded);
-      hand.position.set(side * (x - .095 * (1 - swing) - .14 * reach - .07 * handlePull + .02 * flail),
-        y - .30 * (1 - swing) + .27 * reach + .046 * settle + .012 * flutter + .03 * flail
-          + .04 * pump - .18 * handlePull,
-        z + .15 * (1 - swing) - .17 * reach - .045 * settle + .07 * pump + .12 * handlePull);
-      angles.set(lerp(.54 + .12 * tuck, .91, loaded) + .07 * flutter - .26 * reach,
-        side * lerp(.58 + .09 * tuck, .18, loaded) * (1 - .52 * reach),
-        side * lerp(.50, .27, loaded) * (1 - .45 * reach));
-      hand.quaternion.setFromEuler(angles);
-      hand.morphTargetInfluences[0] = (1 - release) * (closeFingers + (1 - closeFingers)
-        * Math.max(handlePull * .78, tuck * .23 + .33 * (1 - swing) + .24 * reach));
-      // Reach to the stowed toggle, close the fingers, then draw it down.
-      // From contact onward the grip and webbing have one shared position.
-      grip.copy(gripPoint).applyQuaternion(hand.quaternion);
-      const rear = rings[1].position;
-      const slack = .055 * (1 - loaded);
-      const riserBack = 1.15 * stall;
-      const riserY = .22 * stall - .45 * stall * stall;
-      const riserWide = 1 + .16 * stall;
-      // The steering loops hang inboard on their own brake leaders. Leave
-      // room for the full glove and loop as the palm approaches from below.
-      rings[0].position.set(side * (.39 * width + .125) * riserWide, .25 - slack + riserY, -.67 + riserBack);
-      rear.set(side * (.36 * width + .125) * riserWide, .20 - slack + riserY, -.61 + riserBack);
-      stowed.set(side * .264 * width * riserWide, .12 - slack + riserY, -.55 + riserBack);
-      hand.position.lerp(delta.copy(stowed).sub(grip), takeGrip * (1 - pullDown));
-      // Approach from the back of the glove so the extended fingertips sweep
-      // past the face of the loop before curling around its lower edge.
-      delta.set(0, .08 * Math.sin(Math.PI * takeGrip), 0).applyQuaternion(hand.quaternion);
-      hand.position.add(delta);
-      hand.visible = release < .88 && !root.userData.external;
-      if (release > 0) {
-        // Let go: the gloves drop cleanly below the lower frame before the rifle rises.
-        hand.position.x += side * .06 * release;
-        hand.position.y -= .72 * release;
-        hand.position.z += .14 * release;
+      const blow = Math.min(speed * .5, 26) + 3, full = step(pull, BEATS.throw + .06, BEATS.catch + .06);
+      let left = Math.min(dt, .1);
+      while (left > 1e-5) {
+        const h = Math.min(left, 1 / 120); left -= h;
+        const grip = lerp(3.2, 9, full);
+        _a.copy(pull < BEATS.stretch ? trail : _b.fromArray(up).lerp(wind, .55).normalize()).multiplyScalar(blow).sub(v);
+        v.addScaledVector(_a, 1 - Math.exp(-grip * h));
+        v.x += h * 9 * Math.sin(time * 7.1) * full; v.z += h * 9 * Math.cos(time * 5.7) * full;
+        p.addScaledVector(v, h);
+        _a.subVectors(p, top); const l = _a.length(), most = BRIDLE;
+        if (l > most) { _a.divideScalar(l); p.copy(top).addScaledVector(_a, most); v.addScaledVector(_a, -Math.max(0, v.dot(_a))); }
       }
-      if (t < .58) toggle.position.copy(stowed);
-      const offset = hand.material.uniforms.shoulderOffset.value;
-      offset.set(side * .23 * width, -.32, .16);
-      delta.set(0, 0, 1).applyQuaternion(cameraLocal);
-      const deficit = .16 - offset.dot(delta);
-      if (deficit > 0) {
-        const horizSq = delta.x * delta.x + delta.z * delta.z;
-        const horizWeight = delta.y > 0 ? smooth(horizSq, .25, .55) : 0;
-        if (horizWeight > 0) {
-          // Keep the shoulder below eye level on shallow-to-moderate downward looks
-          // while blending smoothly back toward view-normal on steep straight-down
-          // freefall looks so the sleeve never snaps or stretches across -60 deg.
-          const horizScale = 1 - horizWeight + horizWeight / horizSq;
-          offset.x += delta.x * horizScale * deficit;
-          offset.y += delta.y * (1 - horizWeight) * deficit;
-          offset.z += delta.z * horizScale * deficit;
-        } else {
-          offset.addScaledVector(delta, deficit);
+      // it folds up behind an open wing, or it would hold it back
+      drogue.open = full * (1 - .72 * step(pull, BEATS.slips[2], BEATS.tips[1] + .4));
+    }
+    const held = pull < BEATS.throw ? 1 : 0, o = drogue.open;
+    _a.subVectors(p, top); if (_a.lengthSq() < 1e-6) _a.copy(trail);
+    pilot.position.copy(p); pilot.quaternion.setFromUnitVectors(Y, held ? _b.copy(trail).add(_c.set(.6, 0, 0)).normalize() : _a.normalize());
+    const r = held ? .055 : lerp(.085, .42, o), tall = held ? .10 : lerp(.24, .40, o), beat = 1 + .05 * Math.sin(time * 31) * (1 - held);
+    pilot.scale.set(r * beat, tall, r / beat);
+    bag.visible = pull >= BEATS.bag;
+    if (bag.visible) {
+      if (pull >= BEATS.stretch) sack.lerpVectors(top, p, .46);
+      bag.position.copy(sack); bag.quaternion.setFromUnitVectors(Y, _a).multiply(_q.setFromAxisAngle(Y, .5 * Math.sin(time * 6))).multiply(_r.setFromAxisAngle(Z, .35 * Math.sin(run * 19 + 1) * (1 - step(pull, BEATS.stretch, BEATS.stretch + .2))));
+    }
+  }
+
+  // Every line there is. A line that is longer than its way hangs, and whips.
+  function web(pull, time) {
+    let n = 0;
+    const flying = pull >= BEATS.stretch, shiver = .0016 + .012 * step(pull, BEATS.stretch, BEATS.stretch + .02) * (1 - step(pull, BEATS.stretch, BEATS.tips[1] + .4));
+    if (!flying) {
+      // Out of the bag's stows they come group by group, bowed by the wind till each is drawn straight.
+      const paid = step(pull, BEATS.bag, BEATS.stretch);
+      for (let i = 0; i < 20; i++) {
+        const link = i % 4, k = Math.floor(i / 4);
+        if (pull < BEATS.bag) { drop(n++); continue; }
+        _a.fromArray(links, link * 3); _b.copy(sack); _c.fromArray(right); _b.addScaledVector(_c, (k - 2) * .05 + (link < 2 ? -.02 : .02));
+        const slack = (1 - step(pull, BEATS.bag + .06 + k * .055, BEATS.bag + .22 + k * .045)) * .55 * paid;
+        _d.set(Math.sin(i * 2.4) * .8, .1, Math.cos(i * 1.7)).normalize();
+        put(n++, _a, _b, LINE, WHITE, slack, _d, .02 + .10 * slack, time * 38 + i * 1.9);
+      }
+      while (n < 94) drop(n++);
+    } else {
+      for (let side = 0; side < 2; side++) for (let half = 0; half < 2; half++) {
+        const link = side * 2 + half;
+        for (let q = 0; q < 5; q++) {
+          const r = side ? RIBS - 1 - q * 2 : q * 2;
+          _a.fromArray(links, link * 3); _c.fromArray(eyes, link * 3);
+          _e.fromArray(right); _a.addScaledVector(_e, (q - 2) * .0045); _c.addScaledVector(_e, (q - 2) * .004);
+          put(n++, _a, _c, LINE, WHITE, 0, Y, shiver * .3, time * 31 + q);
+          knot(_d, r, LIP + (half ? 3 : 1)); knot(_e, r, LIP + (half ? 4 : 2));
+          _b.addVectors(_d, _e).multiplyScalar(.5).sub(_c).multiplyScalar(.60).add(_c);
+          const l = cloth.lines[lineOf(r, half ? 2 : 0)], spare = Math.max(0, l.reach - _f.subVectors(_d, _c).length());
+          const hang = Math.min(.5, Math.sqrt(.375 * spare * Math.max(.1, l.reach)));
+          put(n++, _c, _b, LINE, WHITE, hang * .6, wind, shiver, time * 34 + q * 1.7 + link);
+          put(n++, _b, _d, LINE * .86, WHITE, hang * .3, wind, shiver * .5, time * 41 + q);
+          put(n++, _b, _e, LINE * .86, WHITE, hang * .3, wind, shiver * .5, time * 37 + q);
         }
       }
-      offset.sub(hand.position).applyQuaternion(inverseHand.copy(hand.quaternion).invert())
-        .sub(hand.geometry.userData.shoulderSocket);
-      if (!canopy.visible) continue;
-
-      // Four risers lead from the harness to metal links, then cascade into
-      // two ranks of suspension lines. All anchors share the inflating wing.
-      for (let row = 0; row < 2; row++) {
-        const r = rings[row];
-        if (root.userData.external) shoulder.set(side * .155, -.26, .06 + row * .04);
-        else shoulder.set(side * (.31 * width + .125), -.35, .12 + row * .04);
-        ring.copy(r.position);
-        connect(straps, shoulder, ring, .027, .005);
-        for (let pair = 0; pair < 3; pair++) {
-          const s = Math.min(4.25, pair * 2 + .5) / CELLS;
-          const across = side < 0 ? s : 1 - s;
-          const v = row ? .70 : .16;
-          attach(junction, across, v).lerp(ring, .54);
-          connect(lines, ring, junction, .008);
-          for (let j = 0; j < 2; j++) {
-            const rib = Math.min(4.5, pair * 2 + j) / CELLS;
-            attach(lineEnd, side < 0 ? rib : 1 - rib, v);
-            connect(lines, junction, lineEnd, .0052);
-          }
-        }
-      }
-
-      // Initially stowed on the rear riser, the webbing comes into the
-      // curled palm as the fingers close. Its brake line stays reeved above.
-      grip.copy(gripPoint);
-      pointInRig(grip, hand);
-      if (t >= .58) toggle.position.copy(grip).lerp(stowed, release);
-      crossbar.set(1, 0, 0).applyQuaternion(hand.quaternion);
-      // The brake line can change direction at the stitched eye. Once
-      // gripped, the loop stays on the fingertip side of the crossbar.
-      tapeUp.set(0, -.44, -.898).normalize().applyQuaternion(hand.quaternion);
-      face.crossVectors(crossbar, tapeUp);
-      toggle.quaternion.setFromRotationMatrix(tapeFrame.makeBasis(crossbar, tapeUp, face));
-      loop.copy(toggle.position).addScaledVector(tapeUp, .099);
-      connect(lines, loop, rear, .004);
-      attach(junction, side < 0 ? .2 : .8, .94).lerp(rear, .48);
-      connect(lines, rear, junction, .006);
-      for (const s of [.06, .19, .32]) {
-        attach(lineEnd, side < 0 ? s : 1 - s, .94);
-        lineEnd.y -= brake * .38 * wing.scale.y;
-        connect(lines, junction, lineEnd, .0045);
+      for (let side = 0; side < 2; side++) {
+        _a.fromArray(pulls, side * 3);
+        // through the slider's rear ring, up to where the line parts for the tail
+        _b.fromArray(eyes, side * 6 + 3); const b = brakes[side];
+        put(n++, _a, _b, LINE, GOLD, .03 * (1 - b), wind, shiver, time * 29 + side);
+        _c.set(0, 0, 0); for (let q = 0; q < 4; q++) _c.add(knot(_d, side ? RIBS - 1 - q * 2 : q * 2, TAIL)); _c.multiplyScalar(.25);
+        _e.lerpVectors(_b, _c, .56);
+        const bow = Math.max(.02, .30 * (1 - b * 1.4));
+        put(n++, _b, _e, LINE, GOLD, bow * .55, wind, shiver, time * 27 + side * 2);
+        // (the bow of the line below it draws the parting back too)
+        for (let q = 0; q < 4; q++) put(n++, _e, knot(_d, side ? RIBS - 1 - q * 2 : q * 2, TAIL), LINE * .8, GOLD, bow * .25, wind, shiver, time * 33 + q);
       }
     }
-    lines.instanceMatrix.needsUpdate = straps.instanceMatrix.needsUpdate = true;
+    if (pull >= BEATS.throw) {
+      const taut = step(pull, BEATS.catch - .04, BEATS.catch + .05);
+      _a.copy(top); _b.copy(pull >= BEATS.bag ? sack : drogue.p);
+      if (pull >= BEATS.bag) put(n++, _a, _b, .022, GREY, .05, wind, .03, time * 21); else drop(n++);
+      put(n++, pull >= BEATS.bag ? _b : _a, _c.copy(drogue.p).addScaledVector(_d.subVectors(drogue.p, top).normalize(), -.32 * Math.max(.4, drogue.open)), .022, GREY, .35 * (1 - taut) + .03, _d.set(.6, .2, .7).normalize(), .02 + .05 * (1 - taut), time * 25);
+    } else { drop(n++); drop(n++); }
+    return n;
+  }
+  const lineOf = (r, row) => { let k = lineAt.get(r * 4 + row); if (k === undefined) { k = cloth.lines.findIndex((l) => l.rib === r && l.row === row); lineAt.set(r * 4 + row, k); } return k; };
+  const lineAt = new Map();
+
+  // Risers, their rings, the links and the loops, and the lines from the loops.
+  function riders(n, time, pull) {
+    const flap = pull < BEATS.stretch ? 1 : 0;
+    _n.set(0, 0, 1).applyQuaternion(flat);
+    let r = 0;
+    for (let i = 0; i < 2; i++) {
+      soft(_p, jumper.anchors[i]);
+      for (let k = 0; k < 2; k++) {
+        const link = _l.fromArray(links, (i * 2 + k) * 3);
+        for (let j = 0; j < 5; j++) {
+          const bow = (t) => _o.lerpVectors(_p, link, t).addScaledVector(_n, (k ? 1 : -1) * .014 * Math.sin(Math.PI * Math.min(1, t * 1.6)) * (1 - t) + flap * .05 * Math.sin(Math.PI * t) * Math.sin(time * 27 + t * 5 + i));
+          strapped((i * 2 + k) * 5 + j, _g.copy(bow(j / 5)), _h.copy(bow((j + 1) / 5)), _n);
+        }
+        ringed(r++, link, _d.fromArray(right), .0105, 1.6);
+      }
+      // three rings, each through the next, that let the riser go
+      _d.subVectors(_l.fromArray(links, i * 6 + 3), _p).normalize();
+      for (const [at, size] of [[-.004, .0215], [.026, .0155], [.048, .0105]]) ringed(r++, _g.copy(_p).addScaledVector(_d, at).addScaledVector(_n, -.012), _h.copy(_n).addScaledVector(_d, .35).normalize(), size);
+      ringed(r++, soft(_g, jumper.rings[i]).addScaledVector(_n, -.004), _d, .009);
+      const toggle = toggles[i];
+      toggle.visible = true;
+      loopAt(toggle, i);
+      // the line from the loop's eye to its ring
+      _g.set(0, .099, 0).applyQuaternion(toggle.quaternion).add(toggle.position);
+      put(n + i, _g, _o.fromArray(pulls, i * 3), LINE * 1.1, GOLD, jumper.held[i] ? 0 : .2 * _g.distanceTo(_o), _n, .0012, time * 23 + i);
+    }
+    for (let k = n + 2; k < 112; k++) drop(k);
+    while (r < 14) { rings.instanceMatrix.array.fill(0, r * 16, r * 16 + 16); r++; }
+  }
+
+  // A short end of tape at each wrist and one at the chest: they stand in the stream and beat.
+  function streaming(time, speed) {
+    const blow = Math.min(1, speed / 30), w = 24 + 14 * blow;
+    _q.copy(flat).invert(); _w.copy(trail).applyQuaternion(_q);
+    for (let i = 0; i < 3; i++) {
+      const g = jumper.grips[i];
+      if (g) { _p.set(i ? -.026 : .026, .004, .030).applyQuaternion(g.q).add(g.p); _n.set(0, 1, 0).applyQuaternion(g.q); } else { _p.lerpVectors(jumper.anchors[0], jumper.anchors[1], .55).add(_n.set(0, -.20, -.045).applyQuaternion(jumper.pose.pelvisQ)); _n.set(1, 0, 0); }
+      // hanging, when there is no wind to speak of
+      _o.copy(_w).multiplyScalar(.15 + 1.2 * blow); _o.y -= .55 * (1 - blow); _o.normalize();
+      _u.crossVectors(_o, _n).normalize(); _x.crossVectors(_u, _o);
+      _g.copy(_p);
+      for (let j = 0; j < 6; j++) {
+        const t = (j + 1) / 6, beat = Math.sin(time * w - t * 5.2 + i * 2.1) + .5 * Math.sin(time * w * 1.7 - t * 8 + i);
+        _h.copy(_p).addScaledVector(_o, t * .085 * (1 - .10 * blow)).addScaledVector(_x, (.016 * blow + .002) * t * beat);
+        strapped(i * 6 + j, _g, _h, _x, .013, .0018, tails); _g.copy(_h);
+      }
+    }
+    tails.instanceMatrix.needsUpdate = true;
+  }
+
+  // In the fist, its bar across the palm and its eye toward the ring; or stowed on the riser.
+  function loopAt(toggle, i) {
+    const held = jumper.held[i], g = jumper.grips[i];
+    _q.copy(flat).multiply(g.q);
+    if (held) soft(toggle.position, jumper.palms[i]); else soft(toggle.position, jumper.stows[i]);
+    _u.fromArray(pulls, i * 3).sub(toggle.position).normalize();
+    if (held) { _x.set(1, 0, 0).applyQuaternion(_q); } else _x.fromArray(right);
+    _x.addScaledVector(_u, -_x.dot(_u)).normalize();
+    _y.crossVectors(_x, _u);
+    // (it is stiff, and with the arms up it stands along the fingers before the line bends it over)
+    if (held) { const b = i ? brakes[1] : brakes[0]; _u.lerp(_y.set(0, .35, -1).normalize().applyQuaternion(_q), .72 * (1 - step(b, .1, .7))).normalize(); _x.addScaledVector(_u, -_x.dot(_u)).normalize(); _y.crossVectors(_x, _u); }
+    toggle.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _u, _y));
+    // (on its stow it is folded flat along the riser)
+    const open = held ? 1 : jumper.reaching[i]; toggle.scale.set(lerp(.26, 1, open), 1, lerp(.9, 1, open));
+  }
+
+  // On the ground ---------------------------------------------------------------
+  /**
+   * The feet are down. From here the wing's frame stays where it is: `origin` is the
+   * ground under the feet in it. `ground(x, z)` is how high the ground is there.
+   */
+  function touchdown({ ground, water = false, drift = null, carry = null }) {
+    const lift = _a.copy(jumper.mid).applyQuaternion(flat);
+    // from halfway between the links to the feet
+    const down = 1.70 + lift.y, dx = lift.x, dz = lift.z, { x, v } = cloth, go = carry || _zero;
+    for (let i = 0; i < KNOTS * 3; i += 3) { x[i] += dx; x[i + 1] += down; x[i + 2] += dz; v[i] += go.x; v[i + 1] += go.y; v[i + 2] += go.z; }
+    fallen.t = 0; fallen.water = water; fallen.shift = new V(dx, down, dz);
+    fallen.feet = new V(0, 1.70, 0);
+    for (let i = 0; i < 4; i++) { fallen.points[i].p.fromArray(links, i * 3).add(fallen.shift); fallen.points[i].v.set(0, 0, 0); }
+    for (let i = 0; i < 2; i++) { soft(fallen.points[4 + i].p, jumper.anchors[i]).add(fallen.shift); fallen.points[4 + i].v.set(0, 0, 0); }
+    drogue.p.add(fallen.shift); drogue.v.add(go);
+    fallen.loops = toggles.map((o) => ({ p: o.position.clone().add(fallen.shift), q: o.quaternion.clone() }));
+    cloth.sea = null; fallen.ground = ground; fallen.drift = drift || new V(.4, 0, 1); fallen.let = false;
+    cloth.ground = ground; was.mode = 'ground';
+  }
+
+  /** `eye`: where the jumper's eye now is from the feet's landing place, in the wing's frame. */
+  function lie(dt, { eye, body, place, turn, time, lightingFrame = null, ctl }) {
+    root.visible = canopy.visible = true;
+    setLayer(WORLD);
+    root.position.copy(place); root.quaternion.copy(turn);
+    canopy.position.set(0, 0, 0); canopy.quaternion.identity(); flat.identity(); mid.set(0, 0, 0);
+    lit(ctl, lightingFrame);
+    fallen.t += dt;
+    const { t, points, ground, drift } = fallen, letGo = t > LET_GO;
+    // the harness goes with the shoulders until it is let go of, and then it drops
+    for (let i = 0; i < 2; i++) {
+      const p = points[4 + i];
+      if (!letGo) { _a.copy(jumper.anchors[i]).applyQuaternion(body).add(eye); p.v.subVectors(_a, p.p).divideScalar(Math.max(dt, 1e-3)).clampLength(0, 4); p.p.copy(_a); }
+    }
+    for (let left = Math.min(dt, .1); left > 1e-5; left -= 1 / 120) {
+      const h = Math.min(left, 1 / 120);
+      points.forEach((q, i) => {
+        if (i > 3 && !letGo) return;
+        q.v.y -= 9.8 * h; q.v.multiplyScalar(Math.exp(-(i > 3 ? .6 : 2.2) * h));
+        // the lines draw the links after the wing while there is any air in it
+        if (i < 4) { knot(_a, i < 2 ? 4 : 14, LIP + 2).sub(q.p); const l = _a.length(); if (l > HEIGHT * .98) q.v.addScaledVector(_a, (l - HEIGHT * .98) / l * 60 * h); }
+        q.p.addScaledVector(q.v, h);
+        const y = ground(q.p.x, q.p.z) + (i > 3 ? .07 : .015);
+        if (q.p.y < y) { q.p.y = y; q.v.y = Math.max(0, q.v.y); q.v.x *= Math.exp(-30 * h); q.v.z *= Math.exp(-30 * h); }
+      });
+      for (let i = 0; i < 4; i++) hold(points[i], points[4 + (i >> 1)], RISER, i > 3 || !letGo);
+      if (letGo) hold(points[4], points[5], .27, false);
+      hold(points[0], points[1], .10, false); hold(points[2], points[3], .10, false);
+    }
+    points.slice(0, 4).forEach((q, i) => { q.p.toArray(links, i * 3); });
+    for (let i = 0; i < 12; i++) eyes[i] = links[i];
+    // The air goes out of it by the mouths, from one tip to the other; a gust lifts a cell or two again.
+    const gust = Math.max(0, Math.sin(time * .83 + 1.1) * Math.sin(time * .37)) * step(t, 3, 4.5) * (fallen.water ? 0 : 1), breath = 1 - step(t, .12, 1.0);
+    rig.stirring = gust;
+    const strong = .55 + .45 * gust, from = drift.x < 0 ? 0 : 1;
+    for (let c = 0; c < CHAMBERS; c++) {
+      const late = .55 * Math.abs(c / (CHAMBERS - 1) - from);
+      cloth.mouth[c] = 1 - step(t, .05 + late, .42 + late) + gust * .34 * Math.max(0, Math.sin(c * .7 + Math.floor(time * .13) * 2.1));
+    }
+    cloth.slack = true; cloth.links.set(links);
+    // (going on ahead, nothing holds it back but the lines)
+    const ahead = drift.z < 0 ? 1 : 0, glide = 1 - step(t, .9, 2.0);
+    _b.set(0, 1, 0).addScaledVector(drift, .8 * t).normalize().toArray(up);
+    air.push = 1; air.lift = .16 * breath * breath; air.hold = (ahead ? 0 : .25) * breath * breath; air.gust = .5; air.tips = STILL; air.unfold = 0; air.blow = _blow;
+    air.heap = step(t, .7, 1.8) * (1 - .35 * step(t, 3, 12)); air.gather = step(t, .25, .7) * (1 - step(t, 1.7, 2.6));
+    const away = (ahead ? 9.5 * glide : 3.2 * breath) + .7 * strong * (1 - .8 * step(t, 4, 9));
+    _blow[0] = drift.x * Math.min(away, 3); _blow[2] = drift.z * away;
+    // (settled, and no gust: it need not be solved)
+    if (fallen.water) cloth.ride(ground);
+    if (t < 7 || gust > .01) cloth.advance(dt, air);
+    own.gust.value = .15 * (1 - step(t, 2, 5)) + .6 * gust; own.laid.value = step(t, .7, 1.6);
+    // (the pleats run only as long as there is wind in them)
+    own.run.value = (own.run.value + dt * 9 * Math.max(1 - step(t, .8, 2.4), .7 * gust)) % (Math.PI * 200);
+    wing.visible = true; slider.visible = shade.visible = false;
+    drogueLies(dt);
+    publish(0, 1, time, dt);
+    lieLines();
+    for (const o of toggles) o.visible = true;
+    pack.root.visible = letGo; altimeter.root.visible = tails.visible = false;
+    if (letGo) {
+      if (!fallen.let) { fallen.let = true; for (const i of [4, 5]) { points[i].v.set(0, 0, 0).addScaledVector(_a.set(0, 0, 1).applyQuaternion(body), 1.0); } }
+      _a.addVectors(points[4].p, points[5].p).multiplyScalar(.5);
+      _x.subVectors(points[5].p, points[4].p).setY(0).normalize(); _y.set(0, 1, 0); _u.crossVectors(_x, _y);
+      // it lands on its back pad and stays so
+      const laid = step(t, LET_GO, LET_GO + .55);
+      pack.root.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _u.clone().negate().lerp(_y, 1 - laid).normalize(), _y.clone().lerp(_u, 1 - laid).normalize()));
+      pack.root.position.copy(_a).sub(_g.set(0, .16, .20).applyQuaternion(pack.root.quaternion)); pack.set(1, 0, true);
+      pack.root.position.y = Math.max(pack.root.position.y, ground(_a.x, _a.z) - .10);
+    }
+    lines.instanceMatrix.needsUpdate = straps.instanceMatrix.needsUpdate = rings.instanceMatrix.needsUpdate = true;
+    was.pull = 9;
+    return t;
+  }
+  const LET_GO = .95, _blow = [0, 0, 0];
+
+  function hold(a, b, l, fixed) {
+    _a.subVectors(a.p, b.p); const d = _a.length();
+    if (d <= l || d < 1e-6) return;
+    _a.multiplyScalar((d - l) / d * (fixed ? 1 : .5)); a.p.sub(_a); if (!fixed) b.p.add(_a);
+  }
+
+  function drogueLies(dt) {
+    const { p, v } = drogue; knot(top, CELLS, 3);
+    v.y -= 9.8 * dt; v.multiplyScalar(Math.exp(-3 * dt)); p.addScaledVector(v, Math.min(dt, .05));
+    _a.subVectors(p, top); const l = _a.length(); if (l > BRIDLE) p.copy(top).addScaledVector(_a, BRIDLE / l);
+    const y = fallen.ground(p.x, p.z) + .06; if (p.y < y) { p.y = y; v.set(0, 0, 0); }
+    pilot.position.copy(p); pilot.scale.set(.10, .22, .06); pilot.quaternion.setFromUnitVectors(Y, _a.setY(Math.min(_a.y, .2)).normalize());
+    sack.lerpVectors(top, p, .46); sack.y = Math.max(sack.y, fallen.ground(sack.x, sack.z) + .05);
+    bag.position.copy(sack); bag.quaternion.setFromUnitVectors(Z, Y); pilot.visible = bag.visible = true;
+  }
+
+  function lieLines() {
+    let n = 0;
+    const slackest = (l, d) => Math.min(.9, Math.sqrt(.375 * Math.max(0, l - d) * Math.max(l, .1)));
+    const low = _w.set(0, -1, 0);
+    // (a slack line lies along the ground: it bows as far as that, and sideways)
+    const laid = (a, b, l, wide, tint, k) => {
+      const d = _f.subVectors(b, a).length(), hang = slackest(l, d), room = Math.max(0, Math.min(a.y, b.y) - fallen.ground((a.x + b.x) / 2, (a.z + b.z) / 2) - .01);
+      const fall = Math.min(hang, room), aside = Math.sqrt(Math.max(0, hang * hang - fall * fall)) * .5;
+      _d2.copy(low).multiplyScalar(fall).addScaledVector(_x.set(-_f.z, 0, _f.x).normalize(), aside * Math.sin(k * 2.4)); const h = _d2.length();
+      put(n++, a, b, wide, tint, h, h > 1e-4 ? _d2.divideScalar(h) : low, h * .05, k * 1.7);
+    };
+    for (let side = 0; side < 2; side++) for (let half = 0; half < 2; half++) for (let q = 0; q < 5; q++) {
+      const r = side ? RIBS - 1 - q * 2 : q * 2, l = cloth.lines[lineOf(r, half ? 2 : 0)];
+      _p.fromArray(links, (side * 2 + half) * 3); knot(_g, r, LIP + (half ? 3 : 1)); knot(_h, r, LIP + (half ? 4 : 2));
+      _o.addVectors(_g, _h).multiplyScalar(.5).sub(_p).multiplyScalar(.60).add(_p); _o.y = Math.max(_o.y - .1, fallen.ground(_o.x, _o.z) + .01);
+      laid(_p, _o, l.full * .6, LINE, WHITE, n); laid(_o, _g, l.full * .4, LINE * .86, WHITE, n); laid(_o, _h, l.full * .4, LINE * .86, WHITE, n);
+    }
+    for (let side = 0; side < 2; side++) {
+      _p.fromArray(links, side * 6 + 3); _o.set(0, 0, 0); for (let q = 0; q < 4; q++) _o.add(knot(_g, side ? RIBS - 1 - q * 2 : q * 2, TAIL)); _o.multiplyScalar(.25).lerp(_p, .44); _o.y = Math.max(_o.y - .1, fallen.ground(_o.x, _o.z) + .01);
+      laid(_p, _o, 2.6, LINE, GOLD, n); for (let q = 0; q < 4; q++) laid(_o, knot(_g, side ? RIBS - 1 - q * 2 : q * 2, TAIL), 2, LINE * .8, GOLD, n);
+      // the loop is let go of, and the line whips it up to its ring
+      const t = toggles[side], from = fallen.loops[side], flown = step(fallen.t, .02, .30); t.position.lerpVectors(fallen.points[4 + side].p, _p, .7); _u.subVectors(_p, fallen.points[4 + side].p).normalize(); _x.set(1, 0, 0).addScaledVector(_u, -_u.x).normalize(); t.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _u, _y.crossVectors(_x, _u)));
+      if (flown < 1) { t.position.lerpVectors(from.p, _g.copy(t.position), flown); t.quaternion.slerpQuaternions(from.q, _q.copy(t.quaternion), flown); }
+    }
+    put(n++, top, sack, .022, GREY, .02, low, 0, 0); put(n++, sack, drogue.p, .022, GREY, .02, low, 0, 0);
+    while (n < 112) drop(n++);
+    let r = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = fallen.points[4 + (i >> 1)].p, b = _l.fromArray(links, i * 3);
+      for (let j = 0; j < 5; j++) strapped(i * 5 + j, _g.lerpVectors(a, b, j / 5), _h.lerpVectors(a, b, (j + 1) / 5), Y);
+      ringed(r++, b, X, .0105, 1.6);
+    }
+    while (r < 14) { rings.instanceMatrix.array.fill(0, r * 16, r * 16 + 16); r++; }
   }
 
   function dispose() {
-    const resources = new Set([sail, altimeter.dial]);
-    root.traverse(o => {
+    const resources = new Set([sail, altimeter.dial, knots]);
+    root.traverse((o) => {
       if (!o.isMesh) return;
       resources.add(o.geometry);
       resources.add(o.material);
@@ -558,5 +578,9 @@ export function createSkydiveRig() {
     });
     for (const resource of resources) resource.dispose();
   }
-  return { root, canopy, hands: arms.map(arm => arm.hand), update, dispose };
+  // (stirring: how hard a gust has hold of the wing on the ground)
+  const rig = { root, canopy, jumper, cloth, lights, toggles, drogue, fallen, light, stirring: 0, update, touchdown, lie, dispose, setLayer };
+  return rig;
 }
+
+const _zero = new V(), _f = new V(), _c2 = new V(), _n = new V(), _p = new V(), _l = new V(), _o = new V(), _g = new V(), _h = new V(), _u = new V(), _x = new V(), _y = new V(), _w = new V(), _d2 = new V();
