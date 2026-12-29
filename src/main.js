@@ -10990,6 +10990,7 @@ if (bootstrapSurfacePlanet && universe.system?._specs?.length > universe.system.
 if (bootstrapSurfacePlanet && !bootstrapSurfacePlanet.isGasGiant) {
   nodePipeline.setActiveAtmosphere(bootstrapSurfacePlanet, nav.pos);
   if (warmForestAtBoot) {
+    window.deepSpaceBoot?.stage?.('loading.forest', 0.32);
     await homeTrees;
     if (parallelOpening) await yieldOpening();
     scatter.setPlanet(bootstrapSurfacePlanet);
