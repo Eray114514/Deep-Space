@@ -451,6 +451,9 @@ export function describe(p,cell,field) {
   if (turf) data[7]=Math.min(1,0.9*area)*ramp(0,0.16,swathe);
   // the four corners' ground, which neighbouring cells share
   const land=solved ? {dry:0,wet:0,high:0,grow:0,stock:0} : null;
+  // The height field keeps the last ground sample. Finish the centre
+  // before visiting corners and keep their bank heights beside the soil.
+  if (solved) landColourAt(p,centre,h,0.08,tint,true);
   if (solved) for (let j=0;j<4;j++) {
     const key=(face*2097152+y+(j>>1))*2097152+x+(j&1), lands=field.lands??=new Map();
     let at=lands.get(key);
@@ -459,7 +462,7 @@ export function describe(p,cell,field) {
       // (up one side of a rib and down the other is steep, though it leads nowhere)
       const lie=Math.hypot(Math.abs(beside(1,0)-top)+Math.abs(top-beside(-1,0)),Math.abs(beside(0,1)-top)+Math.abs(top-beside(0,-1)))/(2*size);
       direction(face,u,v,n,dir);
-      at={...countryAt(p,dir,top,lie)};
+      at={...countryAt(p,dir,top,lie),rel:p.groundAt(dir).rel};
       lands.set(key,at);
     }
     for (const k in land) land[k]+=at[k]/4;
@@ -495,7 +498,10 @@ export function describe(p,cell,field) {
   // A tree cell has no grass or shrubs: those two slots hold the grove bits.
   if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=strays ? openDensity : openDensity*area; }
   if (!wood && !shrub) {
-    if (solved) landColourAt(p,centre,h,0.08,tint,true); else if (turf) p.bare.colour(p.soilAt(centre,64),tint); else p.colorAt(centre,h,0.08,64,tint);
+    if (!solved) {
+      if (turf) p.bare.colour(p.soilAt(centre,64),tint);
+      else p.colorAt(centre,h,0.08,64,tint);
+    }
     if (solved) {
       // the leaves are those of the soil that carries them, not of the stones between
       const heath=p._land[2], k=0.85*land.high;
@@ -527,10 +533,10 @@ export function describe(p,cell,field) {
     if (dry===undefined) {
       dry=p.swardDepth(dir);
       // and it shortens to nothing where a river floods, below zero in the water
-      if (p.landform) dry=Math.max(-1,Math.min(dry,0.5*(p.groundAt(dir).rel-0.3)));
+      const at=solved ? field.lands.get(key) : null;
+      if (p.landform) dry=Math.max(-1,Math.min(dry,0.5*((at?.rel ?? p.groundAt(dir).rel)-0.3)));
       if (solved) {
         // shorter on high and on dry ground, and down to nothing where the soil ends
-        const at=field.lands.get(key);
         dry=dry<0 ? dry : dry*(1-0.35*at.high)*(1-0.25*at.dry)-0.9*(1-ramp(0.04,0.34,at.grow));
       }
       depths.set(key,dry);
