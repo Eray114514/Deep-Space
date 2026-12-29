@@ -33,7 +33,7 @@ export class UI {
       routeChoice: $('route-choice'), routeChoiceName: $('route-choice-name'),
       routeWarp: $('route-warp-btn'), routeRift: $('route-rift-btn'), routeCancel: $('route-cancel-btn'),
       brandSystem: $('brand-system'),
-      performanceNotice: $('performance-notice'), hero: $('hero-overlay'), heroStart: $('hero-start-btn'),
+      networkNotice: $('network-notice'), performanceNotice: $('performance-notice'), hero: $('hero-overlay'), heroStart: $('hero-start-btn'),
       heroSettings: $('hero-settings-btn'), pauseSettings: $('pause-settings-btn'),
       graphicsPanel: $('graphics-settings-panel'),
       graphicsGpu: $('graphics-gpu'), graphicsBackend: $('graphics-backend'),
@@ -533,6 +533,24 @@ export class UI {
     this.els.timeWarpProgress.style.width = `${Math.max(0, Math.min(100, progress * 100)).toFixed(1)}%`;
     const rate = scale >= 1000 ? `${(scale / 1000).toFixed(scale >= 10000 ? 0 : 1)}k` : Math.round(scale);
     this._setText(this.els.timeWarpRate, `×${rate}`);
+  }
+
+  setNetworkNotice({ state, partial, remaining }) {
+    const notice = this.els.networkNotice;
+    if (state === 'ok') {
+      if (notice.dataset.state) {
+        notice.classList.add('hidden');
+        delete notice.dataset.state;
+        notice.textContent = '';
+      }
+      return;
+    }
+    const left = remaining ? t('network.left', { mb: remaining }) : '';
+    const key = state === 'slow' && partial ? 'partial' : state;
+    this._setText(notice, t('network.' + key, { left }));
+    if (notice.dataset.state === state) return;
+    notice.dataset.state = state;
+    notice.classList.remove('hidden');
   }
 
   setPerformanceNotice(source, timeout = 8000) {
