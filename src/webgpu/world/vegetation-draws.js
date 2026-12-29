@@ -70,10 +70,14 @@ export class VegetationDraws {
   // Keep different shadow slices and the camera on independent slots.
   bundle(world, mesh, entry, layout, objects, slot, objectGroup, first, shade, color, depth, formats, shadow) {
     const geometry = mesh.geometry, index = geometry.index;
-    if (!first || !index || mesh.count <= 0 || !layout.maxInstances || layout.constants || layout.instanceColor
+    if (!first || !index || mesh.count <= 0 || !layout.maxInstances || layout.constants
         || geometry.isInstancedBufferGeometry || geometry.drawRange.count <= 0 || geometry.drawRange.start >= index.count) return null;
     const record = this.meshes.get(mesh.userData.shadeOf ?? mesh);
     if (!record?.matrix) return null;
+    // Colour comes from the same visibility compaction as the transforms.
+    // A growing field replaces both buffers. Never record the CPU colours.
+    const tint = layout.instanceColor ? record.aux : null;
+    if (layout.instanceColor && (!tint || !mesh.instanceColor?.count)) return null;
     const type = index.array instanceof Uint32Array ? 'uint32' : 'uint16';
     if (type === 'uint16' && !(index.array instanceof Uint16Array)) return null;
     const frame = shadow ? world.shadowPassFrameGroup : world.frameGroup;
@@ -88,7 +92,7 @@ export class VegetationDraws {
     let changed = cache.first !== first || cache.shade !== shade || cache.frame !== frame ||
       cache.layout !== layout || cache.slot !== slot || cache.objectGroup !== objectGroup ||
       cache.material !== material || cache.indices !== indices || cache.type !== type ||
-      cache.matrix !== matrix || cache.args !== args;
+      cache.matrix !== matrix || cache.tint !== tint || cache.args !== args;
     for (const update of layout.updates) update();
     for (let i = 0; i < layout.sources.length; i++) {
       const source = layout.sources[i];
@@ -104,7 +108,7 @@ export class VegetationDraws {
     if (changed) {
       cache.vertices.length = layout.sources.length;
       Object.assign(cache, { layout, first, shade, frame, slot, objectGroup, material,
-        indices, type, matrix, args, draw: null, late: null });
+        indices, type, matrix, tint, args, draw: null, late: null });
       return null;
     }
     if (!cache.draw) {
@@ -121,6 +125,7 @@ export class VegetationDraws {
         encoder.setBindGroup(2, material);
         for (let i = 0; i < cache.vertices.length; i++) encoder.setVertexBuffer(i, cache.vertices[i]);
         encoder.setVertexBuffer(layout.instanceSlot, matrix);
+        if (tint) encoder.setVertexBuffer(layout.instanceSlot + 1, tint);
         encoder.setIndexBuffer(indices, type);
         encoder.drawIndexedIndirect(args, 0);
         return encoder.finish();
