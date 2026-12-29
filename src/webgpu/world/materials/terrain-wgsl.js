@@ -1365,13 +1365,13 @@ fn cragSink(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f) -> vec3f {
   }
   return way * (depth * t);
 }
-fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32, made: f32) -> Crag {
+fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32) -> Crag {
   let chart = cragChart(); let east = chart[0]; let north = chart[1]; let up = chart[2];
   let near = (here + U.uEyeNear) * chart; let far = U.uEyeFar * chart; let cx = dx * chart; let cy = dy * chart;
   let w = cragFacing(n, chart);
   var out = Crag(vec3f(0.0), 1.0); let sizes = vec3f(17.0, 112.0, 690.0);
   for (var i = 0; i < 3; i++) {
-    let size = sizes[i]; var seen = 1.0 - smoothstep(0.035, 0.10, metres / size); if (made > 0.0) { seen *= mix(1.0, select(select(0.35 + 0.65 * smoothstep(0.3, 1.2, metres), smoothstep(0.05, 0.6, metres), i == 1), 0.0, i == 0), made); }
+    let size = sizes[i]; let seen = 1.0 - smoothstep(0.035, 0.10, metres / size);
     if (seen <= 0.0) { continue; }
     let layer = NEAR_CRAG; let k = 1.0 / size; let q = near * k + fract(far * k); let qx = cx * k; let qy = cy * k;
     let drift = cragDrift(i, k); var tilt = vec3f(0.0); var open = 0.0;
@@ -1554,14 +1554,13 @@ override fromOrbit: bool = false;
       var crag = Crag(vec3f(0.0), 1.0);
       if (!fromOrbit) { if (craggy > 0.0) {
         let dx = -(U.uTerrainViewToLocal * dpdx(vViewPosition)); let dy = -(U.uTerrainViewToLocal * dpdy(vViewPosition));
-        let made = select(0.0, 1.0, cragMade(NEAR_CRAG) && !distantLand);
-        if (made > 0.0) {
+        if (cragMade(NEAR_CRAG) && !distantLand) {
           let q = scanChart * U.uScanPhase[0].w + U.uScanPhase[0].xyz; let whole = floor(q); gCragTile = vec3i(U.uScanTile[0].xyz) + vec3i(whole);
           let a = length(scanDx); let b = length(scanDy); gCragSeen = pow(min(a, b), 0.4) * pow(max(a, b), 0.6);
-          gCragFace = cragMet(CragSpot(q - whole, gCragTile, normalize(mix(rise, facing_, wallFoot)) * U.uScanFrame, normalize(-scanChart), U.uCanopySun * U.uScanFrame, gCragSeen, viewDist)); gCraggy = craggy;
+          if (gCragSeen < 3.2) { gCragFace = cragMet(CragSpot(q - whole, gCragTile, scanDx * U.uScanPhase[0].w, scanDy * U.uScanPhase[0].w, normalize(mix(rise, facing_, wallFoot)) * U.uScanFrame, normalize(-scanChart), U.uCanopySun * U.uScanFrame, gCragSeen, viewDist)); } gCraggy = craggy;
           gSink = U.uScanFrame * gCragFace.sink * smoothstep(0.2, 0.8, craggy);
         } else { gSink = cragSink(rise, terrainDetailPosition(), dx, dy) * smoothstep(0.2, 0.8, craggy); }
-        crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres, made);
+        crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres);
       } }
       if (!fromOrbit) { gCragHeld = cragHeld(gCragFace, gCragTile) * craggy; }
       cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy)), nd, 0.6 * gCragHeld * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep)))), hgt - U.uT0, ground, pixelMetres);
