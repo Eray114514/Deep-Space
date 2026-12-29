@@ -559,7 +559,10 @@ function prewarmWorlds() {
     if (warmedWorlds.has(world) || world.isGasGiant || !laid(world.lod) || !laid(world.waterLod)) continue;
     warmedWorlds.add(world);
     worldsWarming++;
-    nodePipeline.prepare(() => nodePipeline.prewarm(world.group, camera, { programsOnly: true }))
+    // The full-light variants belong to the cockpit and low approach.
+    // The station camera is outside, and never close enough to use them.
+    const orbital = Boolean(arrival && !loadingCleared);
+    nodePipeline.prepare(() => nodePipeline.prewarm(world.group, camera, { programsOnly: true, orbital }))
       .catch(error => console.warn('world prewarm failed', error))
       .finally(() => { worldsWarming--; });
   }
