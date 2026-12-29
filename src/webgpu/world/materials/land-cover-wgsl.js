@@ -40,8 +40,8 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   let afar = smoothstep(110.0, 420.0, metres); let orbit = smoothstep(700.0, 2600.0, metres);
   var a = terrainFieldGradient(p * 0.00041 + 5.3); a = mix(a, vec4f(0.0, 0.0, 0.0, 0.5), orbit);
   var b = 0.5; if (afar < 1.0) { b = mix(terrainField(p.yzx * 0.0027 + a.w * 1.6), 0.5, afar); }
-  var c = 0.5; if (metres < 45.0) { c = mix(terrainField(p.zxy * 0.017 + b * 1.3), 0.5, smoothstep(12.0, 45.0, metres)); }
-  var d = 0.5; if (metres < 9.0) { d = mix(terrainField(p * 0.094 + c * 1.1), 0.5, smoothstep(2.0, 9.0, metres)); }
+  var c = 0.5; if (!fromOrbit) { if (metres < 45.0) { c = mix(terrainField(p.zxy * 0.017 + b * 1.3), 0.5, smoothstep(12.0, 45.0, metres)); } }
+  var d = 0.5; if (!fromOrbit) { if (metres < 9.0) { d = mix(terrainField(p * 0.094 + c * 1.1), 0.5, smoothstep(2.0, 9.0, metres)); } }
   let broken = (b - 0.5) * 0.55 + (c - 0.5) * 0.6 + (d - 0.5) * 0.45;
   // Provinces of rock and soil, a hundred kilometres and more across: what is
   // left of the ground's variety from orbit (landColourAt has the same two).
@@ -94,7 +94,7 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   // outcrops run round a mountain as lines, not as contours.
   let dip = 700.0 * (terrainField(p * 0.000043 + 2.7) - 0.5) + 170.0 * (a.w - 0.5) + 46.0 * (b - 0.5);
   let bed = (h + dip + dot(p, vec3f(0.031, -0.022, 0.026))) * 0.0061;
-  let kind = mix(terrainField(vec3f(bed, a.w * 1.7, 4.1)), 0.5, smoothstep(45.0, 170.0, metres)); let fine = terrainField(vec3f(bed * 5.3, b * 2.2, 9.7));
+  let kind = mix(terrainField(vec3f(bed, a.w * 1.7, 4.1)), 0.5, smoothstep(45.0, 170.0, metres)); var fine = 0.5; if (!fromOrbit) { fine = terrainField(vec3f(bed * 5.3, b * 2.2, 9.7)); }
   let grain = mix(fine, 0.5, smoothstep(9.0, 34.0, metres)); let region = terrainField(p * 0.0000215 + 7.7);
   out.pale = smoothstep(0.26, 0.70, kind + 0.20 * (grain - 0.5) + 0.30 * (region - 0.5));
   var stone = mix(U.uLand[LAND_DARK], U.uLand[LAND_PALE], out.pale);
@@ -200,10 +200,10 @@ fn seaFloor(up: vec3f, n: vec3f, depth: f32, metres: f32, lee: f32) -> vec3f {
   let p = up * U.uPlanetR; let level = max(dot(n, up), 0.05); let tilt = sqrt(max(0.0, 1.0 - level * level)) / level;
   let sheltered = terrainField(p * 0.00071 + 13.6);
   let bend = (terrainField(p.zxy * 0.0046 + 6.1) - 0.5) * (1.0 - smoothstep(45.0, 170.0, metres));
-  var b = 0.5; if (metres < 90.0) { b = mix(terrainField(p * 0.011 + 3.1 + bend * vec3f(2.6, -2.1, 1.7)), 0.5, smoothstep(22.0, 90.0, metres)); }
-  var c = 0.5; if (metres < 7.0) { c = mix(terrainField(p.yzx * 0.12 + b * 1.4), 0.5, smoothstep(1.6, 7.0, metres)); }
+  var b = 0.5; if (!fromOrbit && metres < 90.0) { b = mix(terrainField(p * 0.011 + 3.1 + bend * vec3f(2.6, -2.1, 1.7)), 0.5, smoothstep(22.0, 90.0, metres)); }
+  var c = 0.5; if (!fromOrbit) { if (metres < 7.0) { c = mix(terrainField(p.yzx * 0.12 + b * 1.4), 0.5, smoothstep(1.6, 7.0, metres)); } }
   // (weed grows in ragged beds that thin out to all sides)
-  if (metres < 30.0) { b += 0.42 * (mix(terrainField(p.zxy * 0.037 + 8.3), 0.5, smoothstep(8.0, 30.0, metres)) - 0.5); }
+  if (!fromOrbit) { if (metres < 30.0) { b += 0.42 * (mix(terrainField(p.zxy * 0.037 + 8.3), 0.5, smoothstep(8.0, 30.0, metres)) - 0.5); } }
   let stony = saturate(smoothstep(0.10, 0.30, tilt + 0.2 * (sheltered - 0.5)) + 0.72 * smoothstep(0.50, 0.80, b + 0.42 * (c - 0.5)) * smoothstep(1.0, 6.0, depth));
   let sand = U.uLand[LAND_BEACH] * (0.62 + 0.24 * c) * mix(1.0, 0.72, smoothstep(0.0, 1.5, depth));
   let reef = mix(U.uLand[LAND_DARK], vec3f(0.052, 0.058, 0.026), 0.62) * (0.8 + 0.5 * c);
@@ -265,8 +265,8 @@ fn landCover(up: vec3f, n: vec3f, h: f32, g: GroundSample, metres: f32) -> LandC
   let district = away(terrainField(p.zxy * 0.000071 + weave * 1.7), 2600.0, 7000.0, metres); let vein = away(terrainField(p.yzx * 0.000063 + q + 17.7), 2900.0, 8000.0, metres);
   let a = away(terrainField(askew(p) * 0.00041 + 5.3), 500.0, 1500.0, metres); let e = away(terrainField(aslant(p) * 0.00057 + a * 1.9 + 11.9), 360.0, 1100.0, metres);
   var b = 0.0; if (metres < 420.0) { b = away(patchy(p, 0.0027, a * 1.6), 110.0, 420.0, metres); }
-  var c = 0.0; if (metres < 45.0) { c = away(patchy(p, 0.017, b * 1.3), 12.0, 45.0, metres); }
-  var d = 0.0; if (metres < 9.0) { d = away(terrainField(askew(p) * 0.094 + c * 1.1), 2.0, 9.0, metres); }
+  var c = 0.0; if (!fromOrbit) { if (metres < 45.0) { c = away(patchy(p, 0.017, b * 1.3), 12.0, 45.0, metres); } }
+  var d = 0.0; if (!fromOrbit) { if (metres < 9.0) { d = away(terrainField(askew(p) * 0.094 + c * 1.1), 2.0, 9.0, metres); } }
   let broken = b * 0.55 + c * 0.6 + d * 0.45; let far = smoothstep(400.0, 4000.0, metres); let soft = 0.07 * far + 0.05 * afield;
   let worn = 0.48 - 0.22 * tall + 0.5 * clime + 0.8 * realm + 0.8 * province + 0.4 * belt + 0.9 * district + 0.7 * a + 0.45 * broken;
   let iron = 0.38 + 0.22 * smoothstep(350.0, 1300.0, h) + 0.20 * tall - 0.6 * clime - 0.6 * realm + 1.0 * shield + 0.4 * belt + 1.0 * vein + 0.9 * e - 0.4 * broken - 0.08 * crease;
@@ -345,8 +345,8 @@ fn runningWater(bed: vec3f, path: f32, up: vec3f, h: f32, calm: f32, inside: f32
 // The floor of its lakes: salt has set on it, then sulphur, then iron.
 fn seaFloor(up: vec3f, n: vec3f, depth: f32, metres: f32, lee: f32) -> vec3f {
   let p = up * U.uPlanetR;
-  var b = 0.5; if (metres < 90.0) { b = mix(terrainField(p * 0.011 + 3.1), 0.5, smoothstep(22.0, 90.0, metres)); }
-  var c = 0.5; if (metres < 7.0) { c = mix(terrainField(p.yzx * 0.12 + b * 1.4), 0.5, smoothstep(1.6, 7.0, metres)); }
+  var b = 0.5; if (!fromOrbit && metres < 90.0) { b = mix(terrainField(p * 0.011 + 3.1), 0.5, smoothstep(22.0, 90.0, metres)); }
+  var c = 0.5; if (!fromOrbit) { if (metres < 7.0) { c = mix(terrainField(p.yzx * 0.12 + b * 1.4), 0.5, smoothstep(1.6, 7.0, metres)); } }
   let at = depth + 5.0 * (b - 0.5) + 1.6 * (c - 0.5);
   let floor_ = mix(mix(U.uLand[SALT] * 0.72, U.uLand[SULPHUR] * 0.8, smoothstep(0.8, 2.6, at)), U.uLand[IRON] * (0.7 + 0.6 * c), smoothstep(3.0, 9.0, at));
   let far = smoothstep(3.0, 24.0, metres);

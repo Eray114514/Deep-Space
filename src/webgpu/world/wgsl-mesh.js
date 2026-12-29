@@ -151,6 +151,7 @@ import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, ShadowTiles, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
 import { visibleGround, drawGround } from '../../ground-visible.js';
 import { packGroundLayout, packGroundSurface } from './ground-surface.js';
+import { programsComing } from '../shader-lease.js';
 import { groundView } from './ground-pages.js';
 import { VegetationDraws } from './vegetation-draws.js';
 import { PlantUniforms } from './plant-uniforms.js';
@@ -245,6 +246,16 @@ const _mv = new THREE.Matrix4();
 const _n = new THREE.Matrix3();
 const _projView = new THREE.Matrix4();
 const _frustum = new THREE.Frustum();
+// One form of the ground's program: the same pipeline, told what it can leave out.
+const groundForm = (source, form) => ({ ...source, label: `${source.label}:${form}`, fragment: { ...source.fragment,
+  constants: { ...source.fragment.constants, distantLand: 1, ...(form === 'fromOrbit' ? { fromOrbit: 1 } : {}) } } });
+// The least that a pixel can span, toward a corner of the picture, for every metre of distance.
+function pixelSpan(camera, height) {
+  if (!camera.isPerspectiveCamera) return 0;
+  const across = 1 / camera.projectionMatrix.elements[0], up = 1 / camera.projectionMatrix.elements[5];
+  return 2 * up / height / Math.hypot(1, across, up);
+}
+const overhead = (orbit, distance, camera, height) => distance > orbit.away && distance * pixelSpan(camera, height) > orbit.metres;
 const _landBounds = new THREE.Sphere();
 const _v = new THREE.Vector3();
 
@@ -299,6 +310,7 @@ export class WgslWorldRenderer {
     this.vegetation = new URLSearchParams(globalThis.location?.search).get('gpuveg') === '0' ? null : new VegetationDraws(device);
     this.texelData = new TexelData(device);
     this.deferPipelines = deferPipelines;
+    this.unfinished = new Set(); // programs of the ground that have only their short form yet
     this.attachmentViews = new WeakMap();
     this.materialLists = new WeakMap();
     let programs = devicePrograms.get(device);
@@ -924,7 +936,7 @@ export class WgslWorldRenderer {
     // inputs. A double-sided transparent mesh alternates two cull modes.
     const slot = (temporal ? 3 : halfRes ? 6 : 0) + (shadow ? 0 : cullMode === 'front' ? 1 : 2);
     const hot = layout.recent?.[slot];
-    if (hot && hot.entry.pipeline && hot.colorFormat === colorFormat && hot.depthFormat === depthFormat
+    if (hot && hot.entry.pipeline && !(warming === true && hot.entry.finish) && hot.colorFormat === colorFormat && hot.depthFormat === depthFormat
       && hot.samples === samples && hot.clipDepth === clipDepth && hot.frontFace === frontFace
       && hot.cullMode === cullMode && hot.coverage === alphaToCoverageEnabled && hot.blend === blendKey
       && hot.depthTest === st.depthTest && hot.depthWrite === st.depthWrite && hot.bias === st.depthBias
@@ -945,6 +957,8 @@ export class WgslWorldRenderer {
       cullMode, coverage: alphaToCoverageEnabled, blend: blendKey, depthTest: st.depthTest,
       depthWrite: st.depthWrite, bias: st.depthBias, slope: st.depthBiasSlopeScale,
       topology: st.topology, vertex: entryPoint, shadowEntry: desc.shadowEntry, kind };
+    // (what stands in for the whole program from orbit is not all that there is to wait for)
+    if (warming === true && entry.finish) return entry.finish();
     if (entry?.pipeline) return entry.pipeline;
     if (!entry.ready || required) {
       const variantState = layout.recent[slot];
@@ -1131,7 +1145,7 @@ export class WgslWorldRenderer {
           error => console.warn('Terrain grid depth unavailable', error),
         );
       }
-      if (desc.distantLand) variants.distant = descriptor;
+      if (desc.distantLand) { variants.source = descriptor; variants.forms = {}; }
       return variants;
     };
     if (required) {
@@ -1143,7 +1157,11 @@ export class WgslWorldRenderer {
       else if (ahead) this.depthVariants.set(entry.pipeline, terrainVariants(this.device.createRenderPipeline(ahead)));
       return entry.pipeline;
     }
-    const compile = this.device.createRenderPipelineAsync(descriptor);
+    // From high over a world its ground is drawn with the short form of its program, which
+    // compiles in a quarter of the time. The whole one is made once the driver owes nothing
+    // else, or as soon as it is wanted.
+    const short = warming === 'orbit' && ahead && desc.fromOrbit;
+    const compile = this.device.createRenderPipelineAsync(short ? groundForm(descriptor, 'fromOrbit') : descriptor);
     entry.ready = (prepass
       ? Promise.all([compile, this.device.createRenderPipelineAsync(prepass),
           this.device.createRenderPipelineAsync(covered)]).then(([pipeline, depth, shade]) => {
@@ -1151,7 +1169,26 @@ export class WgslWorldRenderer {
           return pipeline;
         })
       : ahead ? Promise.all([compile, this.device.createRenderPipelineAsync(ahead)]).then(([pipeline, depth]) => {
-          this.depthVariants.set(pipeline, terrainVariants(depth));
+          const variants = terrainVariants(depth);
+          this.depthVariants.set(pipeline, variants);
+          if (short) {
+            variants.forms.fromOrbit = pipeline;
+            let whole = null;
+            const finish = () => {
+              this.unfinished.delete(finish);
+              if (!whole) {
+                whole = this.device.createRenderPipelineAsync(descriptor).then(made => {
+                  this.depthVariants.set(made, variants);
+                  entry.finish = variants.finish = null;
+                  return entry.pipeline = made;
+                });
+                whole.catch(error => console.error(descriptor.label, error));
+              }
+              return whole;
+            };
+            entry.finish = variants.finish = finish;
+            this.unfinished.add(finish);
+          }
           return pipeline;
         })
       : compile).then(pipeline => entry.pipeline ??= pipeline);
@@ -1162,7 +1199,7 @@ export class WgslWorldRenderer {
 
   // Enumerate the variants synchronously, while the caller owns the temporary
   // layer mask and visibility. Await only GPU compilation, after restoration.
-  prewarm(scene, camera, target, { foreground, parked, temporal = false, lighting = false, programsOnly = false } = {}) {
+  prewarm(scene, camera, target, { foreground, parked, temporal = false, lighting = false, programsOnly = false, orbital = false } = {}) {
     this.renderer.initRenderTarget(target);
     const color = this.gpuTexture(target.texture);
     const depth = this.gpuTexture(target.depthTexture || this.renderer._textures.get(target).depthTexture);
@@ -1191,6 +1228,7 @@ export class WgslWorldRenderer {
       for (const material of [].concat(mesh.material || [])) {
         const desc = resolveWorldMaterial(material);
         if (!desc || (mesh.isPoints && !desc.pointSprites)) continue;
+        const high = desc.fromOrbit && (orbital || overhead(desc.fromOrbit, desc.fromOrbit.over, camera, target.height));
         const state = this.meshState(material, mesh);
         if (!programsOnly) for (const slot of state.textures) {
           const texture = desc.uniforms[slot.uniform]?.value;
@@ -1210,7 +1248,7 @@ export class WgslWorldRenderer {
           for (const side of split ? DOUBLE_DRAW : SINGLE_DRAW) {
             pending.add(this.pipeline(material, state, kind, color.format,
               kind === 'half-res' ? 'none' : depth.format, instanced, layout,
-              samples, clip, side, front, true));
+              samples, clip, side, front, high ? 'orbit' : true));
           }
         };
         const warmPass = () => {
@@ -1266,25 +1304,32 @@ export class WgslWorldRenderer {
     return distance + extent < rise.x || distance - extent > rise.w ? variants.gridDepth : variants.depth;
   }
 
-  distantPipeline(own, mesh, camera, desc) {
+  // The ground has a program for each of three heights: the whole of it, one without what is
+  // only seen from close by (distantLand), and one without all that a pixel from orbit is too
+  // wide for (fromOrbit). They draw the same picture. Each is compiled when it is first wanted,
+  // and until then the ground is drawn with what there is.
+  distantPipeline(own, mesh, camera, desc, height) {
     const variants = this.depthVariants?.get(own);
-    if ((!variants?.distant && !variants?.far) || !mesh.geometry.boundingSphere) return own;
+    if (!variants?.source || !mesh.geometry.boundingSphere) return own;
     const sphere = _landBounds.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
-    const margin = 128 + Math.abs(desc.uniforms.uLandingPad.value.w);
-    if (sphere.center.applyMatrix4(camera.matrixWorldInverse).length() <=
-        desc.distantLand + sphere.radius + margin * mesh.matrixWorld.getMaxScaleOnAxis()) return own;
-    if (variants.distant) {
-      // Do not block a flight or add another program to startup warmup.
-      // While compiling, shade this tile with the complete original.
-      const source = variants.distant;
-      variants.distant = null;
-      const fragment = { ...source.fragment, constants: { ...source.fragment.constants, distantLand: 1 } };
-      this.device.createRenderPipelineAsync({ ...source, fragment }).then(
-        pipeline => { variants.far = pipeline; },
-        error => console.warn('Distant terrain unavailable', error),
+    const margin = (128 + Math.abs(desc.uniforms.uLandingPad.value.w)) * mesh.matrixWorld.getMaxScaleOnAxis();
+    const nearest = sphere.center.applyMatrix4(camera.matrixWorldInverse).length() - sphere.radius - margin;
+    const orbit = desc.fromOrbit, clear = Math.max(nearest, orbit?.over ?? 0);
+    if (orbit && overhead(orbit, clear, camera, height)) return this.#groundForm(variants, 'fromOrbit') || own;
+    variants.finish?.();
+    if (clear <= desc.distantLand) return own;
+    return this.#groundForm(variants, 'distantLand') || own;
+  }
+
+  #groundForm({ source, forms }, form) {
+    if (forms[form] === undefined) {
+      forms[form] = null;
+      this.device.createRenderPipelineAsync(groundForm(source, form)).then(
+        pipeline => { forms[form] = pipeline; },
+        error => console.warn('Distant terrain unavailable', form, error),
       );
     }
-    return variants.far || own;
+    return forms[form];
   }
 
   drawState(mesh, state, desc, group = null, temporal, camera) {
@@ -2085,6 +2130,7 @@ export class WgslWorldRenderer {
       depthStencilAttachment: { view: this.#attachmentView(depthTexture), depthLoadOp: 'load', depthStoreOp: 'store' },
     });
     this.passId++;
+    if (this.unfinished.size && !programsComing.count) this.unfinished.values().next().value();
     if (paired && !ahead) {
       this.#shadeGround(encoder, pass, paired);
       return items.length;
@@ -2137,7 +2183,7 @@ export class WgslWorldRenderer {
           instanced, layout, depthTexture.sampleCount, clipDepth, split ? DOUBLE_DRAW[0] : undefined, frontFace);
       if (grid && !shared && own) gridDraw = { material, state, kind, key: layout.key, pipeline: own };
       const first = ahead ? this.groundDepth(own, mesh, camera, desc)
-        : grid && desc.distantLand ? this.distantPipeline(own, mesh, camera, desc) : own;
+        : grid && desc.distantLand ? this.distantPipeline(own, mesh, camera, desc, colorTexture.height) : own;
       const second = split ? this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
         instanced, layout, depthTexture.sampleCount, clipDepth, DOUBLE_DRAW[1], frontFace) : null;
       const objectGroup = streamMask
@@ -2165,7 +2211,7 @@ export class WgslWorldRenderer {
           && mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender) {
         const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup, slot, null, ahead, mask);
         if (paired && own) {
-          const pipeline = desc.distantLand ? this.distantPipeline(own, mesh, camera, desc) : own;
+          const pipeline = desc.distantLand ? this.distantPipeline(own, mesh, camera, desc, colorTexture.height) : own;
           const shade = bundle && groundShade(this, entry, objects, pipeline, colorTexture, depthTexture, temporal.formats);
           if (shade) {
             if (!shadeRun) paired.runs.push(shadeRun = []);

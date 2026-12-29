@@ -1523,6 +1523,8 @@ if (location.hash.startsWith('#view=')) {
 }
 const SHOW_HERO = !scenicVisit && qs.get('nohero') !== '1' && !window.NMS_NOLOCK;
 const stationOpening = SHOW_HERO && !qs.has('scene');
+// (the title looks at its world from orbit: the ground close by is prepared behind it)
+nodePipeline.highOpening = () => (stationOpening || Boolean(arrival)) && !loadingCleared;
 if (!stationOpening && !QUALITY_LOW && stageNearScans) {
   stageNearScans();
   stageNearScans = null;

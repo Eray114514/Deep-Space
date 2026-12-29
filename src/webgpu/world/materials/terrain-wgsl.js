@@ -785,7 +785,7 @@ fn roofAt(chart: RoofChart, dx: vec3f, dy: vec3f, wood: i32, up: vec3f, slope: v
   let level0 = max(dot(slope, up), 0.3);
   let eyeRun = vec2f(dot(eye, chart.east), dot(eye, chart.north)) * (level0 / max(dot(eye, slope), 0.09));
   var at = chart.at;
-  if (apart > 0.01) {
+  if (!fromOrbit) { if (apart > 0.01) {
     let fine = max(0.0, level - 0.6);
     var over = 42.0;
     var high = 0.0;
@@ -804,7 +804,7 @@ fn roofAt(chart: RoofChart, dx: vec3f, dy: vec3f, wood: i32, up: vec3f, slope: v
       if (t.b * ROOF_TALL * smoothstep(-feather, feather, closed - t.a) >= middle) { over = middle; } else { last = middle; }
     }
     at += eyeRun * (max(over, 0.0) - raised);
-  }
+  } }
   let shape = textureSampleGrad(uCanopyTile, uCanopyTileSampler, at, wood * 2 + 1, gx, gy);
   let leaves = textureSampleGrad(uCanopyTile, uCanopyTileSampler, at, wood * 2, gx, gy);
   let stands = smoothstep(-feather, feather, closed - shape.a);
@@ -819,14 +819,14 @@ fn roofAt(chart: RoofChart, dx: vec3f, dy: vec3f, wood: i32, up: vec3f, slope: v
   var shade = 0.0;
   if (rise > 0.0) {
     var above = 0.0;
-    if (apart > 0.01) {
+    if (!fromOrbit) { if (apart > 0.01) {
       let coarse = max(0.0, level - 0.3);
       for (var i = 0; i < 4; i++) {
         let d = 3.5 * exp2(f32(i) * 0.95);
         let t = textureSampleLevel(uCanopyTile, uCanopyTileSampler, at + toSun * d, wood * 2 + 1, coarse);
         above = max(above, t.b * ROOF_TALL * smoothstep(-feather, feather, closed - t.a) - high - rise * d);
       }
-    }
+    } }
     shade = 1.0 - smoothstep(0.4, 4.6, above);
   }
   let nl = dot(face, sun);
@@ -1000,14 +1000,14 @@ fn whiteWater(at: vec2f, trail: vec2f, run: vec2f, whole: f32, deep: f32, shaken
   // those are made of finer ones, and there is most of it behind the stones.
   let broad = 1.0 - smoothstep(0.8, 2.4, mean); let slim = 1.0 - smoothstep(0.25, 0.75, mean);
   var lean = vec2f(0.0); var fibre = 0.0; var fleck = 0.0; var lace = 0.5; var heap = 0.0;
-  if (broad > 0.0) {
+  if (!fromOrbit) { if (broad > 0.0) {
     let s = drawnOut(at + 5.0, trail * 1.75, 0.50); let bent = at + 1.6 * s.xy;
     heap = broad * (6.0 * s.z + 2.7 * white * (wakes(bent, trail, 5.0) - 0.083));
     if (slim > 0.0) { let t = drawnOut(at + 23.0, trail * 0.62, 1.55); heap += slim * (5.2 * t.z + 1.9 * white * (wakes(bent + 31.0, trail, 3.0) - 0.086)); lean += t.xy * (0.5 * slim); }
-  }
-  if (k1 > 0.0) { for (var i = -2; i <= 2; i++) { let s = streamRipple(shaken + trail * (0.15 * f32(i)), run * 0.9, 7.5, vec2f(0.697, 0.717), time * 0.46 + 0.7); fibre += 0.2 * (s.z - 0.5); lean += s.xy * (0.10 * k1); } }
-  if (k2 > 0.0) { for (var i = -1; i <= 1; i++) { let s = streamRipple(shaken + trail * (0.045 * f32(i)), run * 0.7, 21.0, vec2f(0.267, 0.964), time * 0.63 + 0.3); fleck += 0.3333 * (s.z - 0.5); lean += s.xy * (0.07 * k2); } }
-  if (k3 > 0.0) { lace = mix(0.5, 0.6 * streamFroth(vec3f(shaken, 0.031), vec3f(run * 0.5, 0.0), 13.0, time * 0.62 + 0.4) + 0.4 * mix(0.5, streamFroth(vec3f(0.017, shaken), vec3f(0.0, run * 0.25), 37.0, time * 1.1 + 0.8), k4), k3); }
+  } }
+  if (!fromOrbit) { if (k1 > 0.0) { for (var i = -2; i <= 2; i++) { let s = streamRipple(shaken + trail * (0.15 * f32(i)), run * 0.9, 7.5, vec2f(0.697, 0.717), time * 0.46 + 0.7); fibre += 0.2 * (s.z - 0.5); lean += s.xy * (0.10 * k1); } } }
+  if (!fromOrbit) { if (k2 > 0.0) { for (var i = -1; i <= 1; i++) { let s = streamRipple(shaken + trail * (0.045 * f32(i)), run * 0.7, 21.0, vec2f(0.267, 0.964), time * 0.63 + 0.3); fleck += 0.3333 * (s.z - 0.5); lean += s.xy * (0.07 * k2); } } }
+  if (!fromOrbit) { if (k3 > 0.0) { lace = mix(0.5, 0.6 * streamFroth(vec3f(shaken, 0.031), vec3f(run * 0.5, 0.0), 13.0, time * 0.62 + 0.4) + 0.4 * mix(0.5, streamFroth(vec3f(0.017, shaken), vec3f(0.0, run * 0.25), 37.0, time * 1.1 + 0.8), k4), k3); } }
   // half of the water is white where it falls, at the most, and never all of it:
   // so many deviations from the mean, and as much as that is
   let cover = 0.44 * white * sqrt(white); let least = log((1.0 - cover) / max(cover, 1e-3)) * 0.588;
@@ -1129,34 +1129,34 @@ fn afloat(at: vec2f, depth: f32, span: f32) -> Afloat {
   lies += dot(kept.zw, vec2f(mid, small) - 0.5);
   var much = smoothstep(0.42, 0.80, lies) * (1.0 - 0.92 * grow);
   // the lanes: narrow, winding, as long as they please
-  if (much > 0.004 && span < 0.5) {
+  if (!fromOrbit) { if (much > 0.004 && span < 0.5) {
     let lane = 0.75 * abs(chartSheet(at * ${431 / 1024}, 23.0, 431.0) - 0.5) + 0.35 * max(0.52 - wide.y, 0.0) + 0.04 * small;
     much *= mix(1.0, smoothstep(0.018, 0.060, lane), 1.0 - smoothstep(0.05, 0.25, span));
-  }
+  } }
   if (much > 0.004) {
     let fine = 1.0 - smoothstep(vec3f(0.12, 0.032, 0.009), vec3f(0.36, 0.100, 0.028), vec3f(span)); let share = vec3f(0.40, 0.33, 0.27) * fine; var clots = vec3f(0.5);
     // (each turned its own way and pulled about by the next smaller, or their squares are seen)
-    var pull = vec2f(0.0); if (fine.z > 0.0) { let f = knots(vec2f(0.92 * at.x - 0.39 * at.y, 0.39 * at.x + 0.92 * at.y) * 59.0, 7.0); clots.z = f.z; pull = 0.17 * fine.z * f.xy; }
-    if (fine.y > 0.0) { let f = knots(vec2f(0.53 * at.x + 0.85 * at.y, 0.53 * at.y - 0.85 * at.x) * 17.0 + pull, 5.0); clots.y = f.z; pull = 0.28 * fine.y * f.xy; } if (fine.x > 0.0) { clots.x = levelField(vec2f(0.80 * at.x - 0.60 * at.y, 0.60 * at.x + 0.80 * at.y) * 5.1 + pull, 3.0).z; }
+    var pull = vec2f(0.0); if (!fromOrbit) { if (fine.z > 0.0) { let f = knots(vec2f(0.92 * at.x - 0.39 * at.y, 0.39 * at.x + 0.92 * at.y) * 59.0, 7.0); clots.z = f.z; pull = 0.17 * fine.z * f.xy; } }
+    if (!fromOrbit) { if (fine.y > 0.0) { let f = knots(vec2f(0.53 * at.x + 0.85 * at.y, 0.53 * at.y - 0.85 * at.x) * 17.0 + pull, 5.0); clots.y = f.z; pull = 0.28 * fine.y * f.xy; } } if (!fromOrbit) { if (fine.x > 0.0) { clots.x = levelField(vec2f(0.80 * at.x - 0.60 * at.y, 0.60 * at.x + 0.80 * at.y) * 5.1 + pull, 3.0).z; } }
     let left = vec3f(0.40, 0.33, 0.27) * (1.0 - fine); let soft = 0.075 * sqrt(0.10 + dot(left, left) / 0.3418);
     var film = 1.0 / (1.0 + exp((dot(share, clots - 0.5) - 0.075 * log(much / (1.001 - much))) / soft));
     // light and dark of it lie in patches too, and where it is thick it is pale
     var tone = 0.55 * mid + 0.45 * wide.y; tone = smoothstep(0.32, 0.68, tone + 0.25 * (much - 0.5)); var colour = mix(mix(vec3f(0.027, 0.045, 0.013), vec3f(0.056, 0.079, 0.019), tone), vec3f(0.098, 0.113, 0.030), tone * tone * smoothstep(0.35, 0.9, much));
     colour = mix(colour, vec3f(0.088, 0.066, 0.026), 0.55 * smoothstep(0.60, 0.74, broad.y) * (1.0 - tone)) * (1.0 + 0.55 * fine.y * (clots.y - 0.5) + 0.5 * fine.z * (clots.z - 0.5));
     let grain = 1.0 - smoothstep(0.0016, 0.0042, span);
-    if (grain > 0.0 && film > 0.01) {
+    if (!fromOrbit) { if (grain > 0.0 && film > 0.01) {
       let q = at * 440.0; let first = floor(q - 0.5); var hit = 0.0; var own = 0.5; var rim = 0.0; let px = span / 0.00545;
       for (var i = 0u; i < 4u; i++) {
         let c = first + vec2f(f32(i & 1u), f32(i >> 1u)); let h = terrainHash(vec3f(c - 450560.0 * floor(c / 450560.0), 13.7)); if (h > film) { continue; }
         let r = fract(vec3f(h * 97.3, h * 389.1, h * 1613.7)); var d = q - c - 0.5 - 0.5 * (r.xy - 0.5); d += 0.35 * vec2f(d.y, d.x) * (r.z - 0.5); let away = length(d); let in = 1.0 - smoothstep(0.60 - px, 0.60 + px, away); if (in > hit) { hit = in; own = r.z; rim = away; }
       }
       film = mix(film, hit, grain); colour *= mix(1.0, (0.62 + 0.75 * own) * mix(1.12, 0.72, smoothstep(0.25, 0.62, rim)), grain);
-    }
+    } }
     out.cover = film; out.colour = colour; out.rough = 0.62; out.near = film;
   }
   if (grow > 0.02) {
     let close = 1.0 - smoothstep(0.02, 0.09, span); let far = 1.0 - close;
-    if (close > 0.0) { var l = out; lilies(at, 11.0, 0.55 * grow, 23.0, span, &l); lilies(at, 6.0, 0.80 * grow, 41.0, span, &l); out = Afloat(mix(out.cover, l.cover, close), mix(out.colour, l.colour, select(close, 1.0, out.cover < 0.01)), l.lean * close, mix(out.rough, l.rough, close), l.near); }
+    if (!fromOrbit) { if (close > 0.0) { var l = out; lilies(at, 11.0, 0.55 * grow, 23.0, span, &l); lilies(at, 6.0, 0.80 * grow, 41.0, span, &l); out = Afloat(mix(out.cover, l.cover, close), mix(out.colour, l.colour, select(close, 1.0, out.cover < 0.01)), l.lean * close, mix(out.rough, l.rough, close), l.near); } }
     if (far > 0.0) {
       // (from further off they are clumps, and then a dimness of the water)
       let lot = levelField(vec2f(0.71 * at.x - 0.71 * at.y, 0.71 * at.x + 0.71 * at.y) * 3.4, 17.0).z; let p = 0.72 * grow * (0.45 + 1.1 * small); let share = far * mix(p, smoothstep(-0.10, 0.10, p + 0.08 - lot), 1.0 - smoothstep(0.12, 0.40, span));
@@ -1199,19 +1199,19 @@ fn streamSurface(ground: GroundSample, plot: vec3f, span: f32, px: vec3f, py: ve
   let sheltered = 1.0 - 0.72 * ground.marsh * (1.0 - smoothstep(0.0, 6.0, -ground.river)); let swell = ((0.28 + 0.30 * open) * stirred + 1.25 * riffle) * sheltered; var ripple = (a.xy * (0.044 + 0.040 * smoothstep(12.0, 40.0, off) * (1.0 - smoothstep(250.0, 500.0, low))) * (1.0 - 0.45 * smoothstep(300.0, 700.0, low)) * coarse + b.xy * 0.056 * fine) * swell; var sway = ripple;
   let breeze = ((0.044 + 0.028 * open) * stirred + 0.080 * riffle) * sheltered; let whole = ((0.021 + 0.014 * open) * stirred + 0.13 * riffle) * sheltered * (1.0 - 0.45 * coarse - 0.3 * fine);
   var left = 1.0; var net = 1.0; let close = 1.0 - smoothstep(50.0, 140.0, off);
-  if (close > 0.0) {
+  if (!fromOrbit) { if (close > 0.0) {
     // (no crest is long: what lies under them shifts them this way and that)
     let wind = windRipples(plot.xy * ${(1 / SCAN_SCALES[0]).toFixed(4)} + a.xy * 0.11 + b.xy * 0.035, (px * U.uScanFrame).xy, (py * U.uScanFrame).xy, time, max(-ground.rel, 0.0));
     let gust = breeze * close * (0.45 + 1.1 * b.z); ripple += wind.xy * gust; sway += gSwell * gust; left = mix(1.0, wind.z, close);
     net = 1.0 / (1.0 + clamp(wind.w * gust, -0.70, 2.0));
-  }
+  } }
   // Threads of the stream slip past one another. From above it is drawn out into
   // long lines, slick and ruffled by turns, and never the same amount of mud in
   // one as in the next. No pattern can be stretched along a way that turns: they
   // lie along the nearest two of 48 ways, and leave off where the chart begins again.
   var seam = 0.5; let brim = min(plot.xy, 1024.0 - plot.xy);
   let drawn = smoothstep(0.1, 0.4, sure) * smoothstep(1.0, 7.0, -ground.river) * (1.0 - smoothstep(0.9, 2.6, mean)) * smoothstep(4e-7, 3e-6, fall) * smoothstep(2.0, 16.0, min(brim.x, brim.y));
-  if (drawn > 0.0) {
+  if (!fromOrbit) { if (drawn > 0.0) {
     let flow = (way * U.uScanFrame).xy; let turn = atan2(flow.y, flow.x) * ${(24 / Math.PI).toFixed(6)}; let t = smoothstep(0.2, 0.8, fract(turn)); let thin = 0.42 * (1.0 - smoothstep(0.3, 0.9, mean)); var s = 0.0;
     for (var i = 0; i < 2; i++) {
       let n = floor(turn) + f32(i); let d = vec2f(cos(n * ${(Math.PI / 24).toFixed(7)}), sin(n * ${(Math.PI / 24).toFixed(7)})); let salt = n - 48.0 * floor(n / 48.0) + 0.5;
@@ -1219,21 +1219,21 @@ fn streamSurface(ground: GroundSample, plot: vec3f, span: f32, px: vec3f, py: ve
       s += select(1.0 - t, t, i == 1) * ((1.0 - thin) * drawnLines(at * vec2f(0.071, 0.53), salt) + thin * drawnLines(at * vec2f(0.163, 1.43), salt + 61.0));
     }
     seam = mix(0.5, saturate(0.5 + 1.45 * s / length(vec2f(t, 1.0 - t))), drawn);
-  }
+  } }
   gRipple = U.uScanFrame * vec3f(ripple, 0.0); gRipple -= up * dot(gRipple, up); gSway = U.uScanFrame * vec3f(sway, 0.0); gSway -= up * dot(gSway, up); gChop = min(whole, sqrt(breeze * breeze * left + 1e-5)) * mix(0.70, 1.30, seam);
   gRun = Stream(a, b, run, way, reach, riffle, grain, mean, near, fine, coarse, net, seam);
   // Who wades or swims in it
-  if (U.uStirOn.x + U.uStirOn.y > 0.0 && off < 500.0) {
+  if (!fromOrbit) { if (U.uStirOn.x + U.uStirOn.y > 0.0 && off < 500.0) {
     let s = stirAt(place, px, py); let lean = U.uStirE.xyz * s.lean.x + U.uStirN.xyz * s.lean.y; let level = lean - up * dot(lean, up);
     gRipple -= level; gSway -= level; gStirFroth = freshFroth(s.at - U.uStirRun.xy + s.lean * 0.05, s.white, mean, ${RIPPLE_WRAP}); gStirRise = s.rise;
-  }
+  } }
   // The sight is bent as it goes under, and a little more by every ripple that is
   // not too short: the bed is seen further off than the place it goes under at.
   let eye = -normalize(place); let rise = max(dot(eye, up), 0.02); let level_ = up * dot(eye, up) - eye; let steep = sqrt(1.0 - 0.5625 * (1.0 - rise * rise));
   let bent = 0.75 * level_ + (steep - 0.75 * rise) * gSway; let bend = bent / steep; gDepth = max(-ground.rel, 0.0);
-  if (span < 0.6 && gDepth > 0.02) {
+  if (!fromOrbit) { if (span < 0.6 && gDepth > 0.02) {
     gDepth = 0.5 * (gDepth + streamDepth(place + bend * gDepth, px, py)); gDepth = streamDepth(place + bend * gDepth, px, py);
-  }
+  } }
   gSink = bend * gDepth;
 }
 // What water mirrors goes on record as the sky alone and how much of it the woods
@@ -1386,6 +1386,10 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32, made: f32) -
 //#old
 //#end
 override distantLand: bool = false;
+// Where every pixel spans ORBIT.metres of ground or more, all of it ORBIT.away or further off. What
+// has faded out long before is left out of that form of the program: the browser takes a quarter of
+// the time over it, and it is the one that a game opens on (wgsl-mesh.js).
+override fromOrbit: bool = false;
 @diagnostic(off, derivative_uniformity)
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
   let shadowCoord = groundShadow(in);
@@ -1453,10 +1457,10 @@ override distantLand: bool = false;
   let placeDx = dpdx(terrainDetailPosition());
   let placeDy = dpdy(terrainDetailPosition());
 //#land
-  if (ground.marsh > 0.02 && ground.rel > -0.6 && ground.rel < 0.9) {
+  if (!fromOrbit) { if (ground.marsh > 0.02 && ground.rel > -0.6 && ground.rel < 0.9) {
     let near_ = ground.marsh * (1.0 - smoothstep(0.02, 0.07, sqrt(length(placeDx) * length(placeDy)))) * smoothstep(-0.6, -0.25, ground.rel) * (1.0 - smoothstep(0.45, 0.9, ground.rel));
     if (near_ > 0.0) { let mud = trodden(plot.xy); ground.rel += near_ * mud.z; gMudTilt = -near_ * smoothstep(-0.02, 0.03, ground.rel) * (U.uScanFrame * vec3f(mud.xy, 0.0)); }
-  }
+  } }
 //#old
 //#end
   let scanDx = dpdx(scanChart);
@@ -1467,9 +1471,9 @@ override distantLand: bool = false;
   let heightDy = dpdy(vSurfaceHeight);
   var reliefDrift = vec3f(0.0);
   let driftK = 1.0 - smoothstep(9500.0, 24000.0, length(vViewPosition));
-  if (driftK > 0.0) {
+  if (!fromOrbit) { if (driftK > 0.0) {
     reliefDrift = terrainReliefDrift(terrainDetailPosition()) * driftK;
-  }
+  } }
   let reliefPos = terrainDetailPosition() + reliefDrift;
   {
     // ---- the palette, per-pixel: exact height & slope
@@ -1548,7 +1552,7 @@ override distantLand: bool = false;
       let rise = normalize(vLocalNrm); let climb = sqrt(max(0.0, 1.0 - dot(rise, nd) * dot(rise, nd))) / max(dot(rise, nd), 0.05);
       let craggy = max(smoothstep(0.12, 0.40, ground.rock), smoothstep(0.36, 0.62, climb)) * U.uNearReady;
       var crag = Crag(vec3f(0.0), 1.0);
-      if (craggy > 0.0) {
+      if (!fromOrbit) { if (craggy > 0.0) {
         let dx = -(U.uTerrainViewToLocal * dpdx(vViewPosition)); let dy = -(U.uTerrainViewToLocal * dpdy(vViewPosition));
         let made = select(0.0, 1.0, cragMade(NEAR_CRAG) && !distantLand);
         if (made > 0.0) {
@@ -1558,8 +1562,8 @@ override distantLand: bool = false;
           gSink = U.uScanFrame * gCragFace.sink * smoothstep(0.2, 0.8, craggy);
         } else { gSink = cragSink(rise, terrainDetailPosition(), dx, dy) * smoothstep(0.2, 0.8, craggy); }
         crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres, made);
-      }
-      gCragHeld = cragHeld(gCragFace, gCragTile) * craggy;
+      } }
+      if (!fromOrbit) { gCragHeld = cragHeld(gCragFace, gCragTile) * craggy; }
       cover = landCover(nd, normalize(mix(normalize(mix(rise, facing_, wallFoot) + crag.tilt * (0.55 * craggy)), nd, 0.6 * gCragHeld * (1.0 - smoothstep(0.25, 0.55, gCragFace.steep)))), hgt - U.uT0, ground, pixelMetres);
       gHoar = U.uLand[LAND_SNOW];
       // @springs ground
@@ -1580,7 +1584,7 @@ override distantLand: bool = false;
       gMeadow = open * smoothstep(0.05, 0.5, cover.green) * (1.0 - 0.7 * cover.heath) * (1.0 - cover.strand);
       let grassy = U.uEarthLike * open * (1.0 - cover.strand) * (1.0 - cover.bar) * (1.0 - cover.snow) * (1.0 - smoothstep(0.15, 0.6, vExtra.w)) * (1.0 - landRain)
         * smoothstep(-0.70, -0.40, ground.moist) * (1.0 - smoothstep(3.0, 11.0, pixelMetres));
-      if (grassy > 0.01) {
+      if (!fromOrbit) { if (grassy > 0.01) {
         // whose country it is, as the planted cells have it (countryAt in cell-sampling.js)
         let sway = terrainField(vLocalPos * 0.013 + 3.7) - 0.5; let damp = ground.moist - 0.1 * ground.crease; let high_ = smoothstep(0.50, 0.80, cover.high);
         let c = clamp(vec3f(max(1.0 - smoothstep(-0.30, 0.24, damp + 0.4 * sway), 0.5 * smoothstep(0.16, 0.46, climb) * (1.0 - high_)) * (1.0 - landSteam),
@@ -1604,14 +1608,14 @@ override distantLand: bool = false;
             base = mix(base, seen.colour, gSilver); gSilverGlow = seen.glow * gSilver; gSilverTilt = seen.tilt * gSilver;
           }
         }
-      }
+      } }
       // a hillside in flower, from where its plants thin out (plant-placement.js has the rules)
       let flowers = U.uEarthLike * open * (1.0 - cover.strand) * (1.0 - cover.bar) * (1.0 - smoothstep(14.0, 60.0, pixelMetres)) * flBeyond(viewDist);
-      if (flowers > 0.01) {
+      if (!fromOrbit) { if (flowers > 0.01) {
         let seen = flowering(nd * U.uPlanetR, Env(vExtra.w, ground.moist, max(cover.snow, smoothstep(${HEM[0].toFixed(2)}, ${HEM[1].toFixed(2)}, (hgt - U.uT0) * (1.0 - 1.0 / max(cover.high, 0.001)) / U.uSnowBand)), vExtra.y, pow(clamp((hgt - U.uT0) / U.uTSpan, 0.0, 1.0), U.uTCurve), climb, 0.0, cover.bar), pixelMetres);
         let level = abs(dot(rise, normalize(U.uTerrainViewToLocal * vViewPosition)));
         base = mix(base, seen.rgb, flowers * (1.0 - exp(-seen.a * mix(2.6, 1.0, level))));
-      }
+      } }
 //#old
       let t = pow(clamp((hgt - U.uT0) / U.uTSpan, 0.0, 1.0), U.uTCurve);
       base = U.uLandC[0];
@@ -1745,7 +1749,7 @@ override distantLand: bool = false;
         var raised = vExtra.w * 21.0;
         // The atlas stores projected crown area and premultiplied height,
         // colour and rainforest fraction.
-        if (atlas > 0.001) {
+        if (!fromOrbit) { if (atlas > 0.001) {
           let stepSun = vec2f(dot(sunTangent,U.uStandU.xyz),dot(sunTangent,U.uStandV.xyz));
           let top = textureSampleLevel(uStand,uStandSampler,standUV,0.0);
           let neighbour = textureSampleLevel(uStand,uStandSampler,standUV + stepSun*U.uStandRange.w*1.35,0.0);
@@ -1766,7 +1770,7 @@ override distantLand: bool = false;
           let projected = max(0.0,neighbour.g - top.g + 0.18*(neighbour.r-top.r));
           let gapShadow = min(0.62,1.42*projected)*sunlight*canopyFar*atlas*(1.0-closed)*(1.0-0.8*smoothstep(1.5,7.0,crownPixel));
           base *= vec3f(1.0) - vec3f(0.72,0.62,0.46)*gapShadow;
-        }
+        } }
         let eye = -normalize(terrainDetailPosition());
         // which of the planet's woods this is: a stand is one or another
         let rainy = rainMix > 0.25 + 0.5 * patchField;
@@ -1812,11 +1816,11 @@ override distantLand: bool = false;
         gCanopySun = (vec3f(roof.sun) + vec3f(1.34, 1.26, 0.42) * roof.through) / max(dot(nd, U.uCanopySun), 0.05) - 1.0;
         gCanopySky = roof.sky;
       }
-      if (viewDist < 1600.0 && U.uEarthLike > 0.0) {
+      if (!fromOrbit) { if (viewDist < 1600.0 && U.uEarthLike > 0.0) {
         // (the near chart knows which crowns a landing has felled; the atlas does not)
         gRoof = woodRoofAt(terrainDetailPosition(), smoothstep(0.2, 0.62, vExtra.w)) * U.uEarthLike * (1.0 - smoothstep(U.uSlopeLo,U.uSlopeHi, slope) * smoothstep(60.0, 160.0, viewDist))
           * (1.0 - smoothstep(0.4375 * trees, trees, viewDist)) * (1.0 - 0.85 * scarClear * smoothstep(40.0, 140.0, viewDist));
-      }
+      } }
       // (on a temperate world the slot is the rainforest, not a blotch)
       if (U.uExtraMode != 2.0) {
         base = mix(base, U.uBlotchC, vExtra.y * vertexFieldFade * (1.0 - U.uEarthLike));
@@ -1968,7 +1972,7 @@ override distantLand: bool = false;
 //#old
       let aerialK = U.uAerialReady * smoothstep(18.0, 110.0, viewDist) * mineralScan * (1.0 - 0.92 * smoothstep(0.08, 0.26, slope));
 //#end
-      if (aerialK > 0.001 && pixelMetres < 70.0) {
+      if (!fromOrbit) { if (aerialK > 0.001 && pixelMetres < 70.0) {
         // Move scan colour and its normal together. Preserve the actual
         // footprint for the mip choice even when the flow bends locally.
         let qa = (scanChart + (reliefDrift * U.uScanFrame) * 0.65) * U.uScanPhase[2].w + U.uScanPhase[2].xyz;
@@ -2032,7 +2036,7 @@ override distantLand: bool = false;
         base *= mix(vec3f(1.0), clamp(fine, vec3f(0.4), vec3f(2.0)), 0.70 * aerialK * fineK)
           * mix(vec3f(1.0), clamp(wide, vec3f(0.4), vec3f(2.0)), 0.65 * aerialK);
         gScanSlope += relief * aerialK * fineK * 0.8;
-      }
+      } }
       // ---- the same scans once more, laid half a kilometre wide: crags and
       // gullies look much alike at any size, and a mountainside several
       // kilometres off is otherwise past the reach of every other lay.
@@ -2076,9 +2080,9 @@ override distantLand: bool = false;
     gSand = cover.strand * (1.0 - cover.stony);
     gStrand = select(cover.strand, 1.0, shoreHeight < 0.0 && shoreHeight > -30.0);
     gShoreStony = cover.stony;
-    if (ground.river > 62.0) {
+    if (!fromOrbit) { if (ground.river > 62.0) {
       let level = clamp(1.0 - slope, 0.05, 1.0); gShingleSea = vec3f(gStrand * smoothstep(0.25, 0.75, gShoreStony) * smoothstep(-6.0, -3.0, shoreHeight) * U.uNearReady, shoreHeight, shingleStrand(shoreHeight, sqrt(1.0 - level * level) / level));
-    }
+    } }
     // (the last of the snow goes first where water runs past it)
     if (cover.snow > 0.004 && ground.weight > 0.0 && ground.river < 14.0) {
       cover.snow *= 1.0 - (1.0 - smoothstep(0.35, 0.75, cover.snow)) * ground.weight * (1.0 - smoothstep(3.0, 11.0, ground.river + 5.0 * (terrainField(plot * 0.21 + 13.0) - 0.5)));
@@ -2110,14 +2114,14 @@ override distantLand: bool = false;
     if (ground.marsh > 0.0) { gMarsh = ground.marsh; let rough = marshRough(pixelMetres); gStream = mix(gStream, gBrink * (1.0 - smoothstep(-rough, rough, ground.rel)), smoothstep(0.0, 0.25, gMarsh)); }
     gBrink *= 1.0 - smoothstep(0.15, 0.50, pixelMetres); gOver = ground.rel;
     if (gStream > 0.003 || (gBrink > 0.0 && ground.rel < 0.08)) { streamSurface(ground, plot, pixelMetres, placeDx, placeDy); }
-    if (ground.river < 12.0 && ground.weight > 0.0 && shoreHeight > 0.0) {
+    if (!fromOrbit) { if (ground.river < 12.0 && ground.weight > 0.0 && shoreHeight > 0.0) {
       // wet as far as the stones draw the water up, and it laps
       let lap = 0.07 + 0.34 * plotField(plot, 911.0, 3.3);
       gBankWet = (1.0 - smoothstep(0.3 * lap, lap, ground.rel)) * ground.weight * (1.0 - smoothstep(4.0, 16.0, pixelMetres));
       // (between stones as they are)
       if (cover.bar > 0.0) { gBankWet = mix(gBankWet, shingleWet(shingleDamp(plot.xy, max(ground.rel, 0.0), ground.river), 0.0, 0.03 + 0.4 * pixelMetres) * ground.weight, cover.bar * U.uNearReady); }
       gBankWet *= 1.0 - smoothstep(0.3, 0.9, cover.snow);
-    }
+    } }
     // the wall that stands in the spray of a fall never dries
     if (ground.white > 0.0 && ground.weight > 0.0) { gBankWet = max(gBankWet, 0.9 * ground.weight * smoothstep(0.85, 0.97, ground.white) * max(smoothstep(0.30, 0.55, slope) * (1.0 - smoothstep(6.0, 22.0, ground.river)), wallFoot) * (1.0 - smoothstep(4.0, 16.0, pixelMetres))); }
 //#old
@@ -2147,7 +2151,7 @@ override distantLand: bool = false;
       diffuseColor.rgb, vMat.z), diffuseColor.a);
 
     // ---- micro grain, biome-styled (gated by resolved camera distance)
-    if (U.uHasSea > 0.5 && hgt >= U.uT0 && hgt - U.uT0 < 13.0 && viewDist < 16000.0) {
+    if (!fromOrbit) { if (U.uHasSea > 0.5 && hgt >= U.uT0 && hgt - U.uT0 < 13.0 && viewDist < 16000.0) {
       let shoreDrift = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[3], 1)
         + triDetail(terrainDetailPosition(), w, U.uTerrainDomains[4], 0) - 1.0;
       // Up a steep shore the waves are thrown, and it is dark as far as they reach:
@@ -2162,9 +2166,9 @@ override distantLand: bool = false;
 //#end
       diffuseColor = vec4f(mix(diffuseColor.rgb,
         diffuseColor.rgb * mix(vec3f(0.56, 0.65, 0.69), vec3f(0.30, 0.31, 0.31), crag_ * smoothstep(0.35, 0.8, gShoreWet)), gShoreWet * 0.80), diffuseColor.a);
-    }
+    } }
     // ---- submerged seabed optics
-    if (U.uHasSea > 0.5 && U.uSeaCausticK > 0.001 && hgt < U.uT0 && viewDist < 6500.0) {
+    if (!fromOrbit) { if (U.uHasSea > 0.5 && U.uSeaCausticK > 0.001 && hgt < U.uT0 && viewDist < 6500.0) {
       let subDepth = max(0.0, U.uT0 - hgt);
 //#land
       if (gStream <= 0.003 && U.uSeaNetOn.x > 0.0) { seabedSeen(terrainDetailPosition(), placeDx, placeDy, subDepth); }
@@ -2202,13 +2206,13 @@ override distantLand: bool = false;
         diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, 0.93 + causticWeb * 0.84 * U.uSeaCausticK, clamp(causticMask, 0.0, 0.94)), diffuseColor.a);
         diffuseColor = vec4f(diffuseColor.rgb + causticTint * causticWeb * causticMask * U.uSeaCausticK * 0.24, diffuseColor.a);
       }
-    }
+    } }
     // Both scan bands end within this grain band. Reuse its second
     // channel and the fine grain instead of projecting six more samples.
     var patchGrain = 0.0;
     var fineGrain = 0.0;
     let grainNear = 1.0 - smoothstep(2500.0, 9500.0, viewDist);
-    if (grainNear > 0.001) {
+    if (!fromOrbit) { if (grainNear > 0.001) {
       if (reliefSample.r < 0.0) {
         reliefSample = triChannels(reliefPos, w, U.uTerrainDomains[5]);
       }
@@ -2240,7 +2244,7 @@ override distantLand: bool = false;
           * organic * vertexFieldFade * 0.75;
       }
       diffuseColor = vec4f(diffuseColor.rgb * (1.0 + d * U.uDetailK * grainNear), diffuseColor.a);
-    }
+    } }
 
 //#land
 //#old
@@ -2271,7 +2275,7 @@ override distantLand: bool = false;
 //#end
     // ---- mid-scale patchiness (~100-500 m)
     let patchNear = 1.0 - smoothstep(1800.0, 10000.0, viewDist);
-    if (patchNear > 0.001) {
+    if (!fromOrbit) { if (patchNear > 0.001) {
       let pch = (triDetail(terrainDetailPosition() + patchDrift, w, U.uTerrainDomains[8], 1)
                  + triDetail(terrainDetailPosition() - patchDrift.zxy, w, U.uTerrainDomains[9], 0) - 1.0) * patchNear;
       gPatch = pch;
@@ -2279,13 +2283,13 @@ override distantLand: bool = false;
       diffuseColor = vec4f(mix(diffuseColor.rgb,
         diffuseColor.rgb * vec3f(0.88, 0.97, 0.92),
         clamp(-pch * 1.8, 0.0, 0.5) * U.uMacroK), diffuseColor.a);
-    }
+    } }
 
 //#land
     gSnowW = max(cover.snow, min(-in.vFoot.y, 1.0));
     // Where the snow is thinning it lies in drifts: metres deep into a hollow,
     // gone off the next rise. From afar the drifts run together into their mean.
-    if (U.uEarthLike > 0.5 && cover.snow > 0.01 && cover.snow < 0.99 && pixelMetres < 6.0) {
+    if (!fromOrbit) { if (U.uEarthLike > 0.5 && cover.snow > 0.01 && cover.snow < 0.99 && pixelMetres < 6.0) {
       let q = meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns);
       let seen = 1.0 - smoothstep(vec4f(1.6, 0.8, 0.4, 0.12), vec4f(6.0, 3.0, 1.5, 0.45), vec4f(pixelMetres));
       let waves = snowDrifts(q);
@@ -2300,7 +2304,7 @@ override distantLand: bool = false;
         gThaw.z = last_ * mix(0.70, 1.0, 1.0 - smoothstep(0.0, 0.45, lies)); let here = terrainDetailPosition(); let all_ = dot(waves, vec4f(1.0)); let clear = last_ * (1.0 - smoothstep(0.05, 0.20, pixelMetres));
         if (clear > 0.0) { gThaw = vec3f((vec2f(dot(snowDrifts(meadowCoords(here + 0.12 * U.uScanFrame[0], U.uCoverPhase, U.uMeadowTurns)), vec4f(1.0)), dot(snowDrifts(meadowCoords(here + 0.12 * U.uScanFrame[1], U.uCoverPhase, U.uMeadowTurns)), vec4f(1.0))) - all_) / 0.12 * (0.46 * clear * exp(-2.4 * max(lies + 0.1, 0.0))), gThaw.z); }
       }
-    }   // (blown in against a stone: ground-heaps.js)
+    } }   // (blown in against a stone: ground-heaps.js)
     diffuseColor = vec4f(mix(diffuseColor.rgb, U.uLand[LAND_SNOW] * mix(vec3f(1.0), SNOW_OLD, gThaw.z), gSnowW), diffuseColor.a);
 
 //#old
@@ -2414,7 +2418,7 @@ override distantLand: bool = false;
 //#end
     var contactShade = 0.0;
     var talus = 0.0;
-    if (!distantLand && viewDist < 480.0 && dot(U.uScrubU.xyz, U.uScrubU.xyz) > 0.0) {
+    if (!distantLand) { if (viewDist < 480.0 && dot(U.uScrubU.xyz, U.uScrubU.xyz) > 0.0) {
       let here = vec4f(terrainDetailPosition(), 1.0);
       let uv = vec2f(dot(here, U.uScrubU), dot(here, U.uScrubV));
       let tileDist = abs(uv - 0.5);
@@ -2439,11 +2443,11 @@ override distantLand: bool = false;
           textureSampleLevel(uScrubContact, uScrubContactSampler, s+vec2f(0.0,0.5*layer), 0.0).r)
           * (1.0-smoothstep(0.196,0.249,max(edge.x,edge.y))) * (1.0-smoothstep(44.0,78.0,viewDist));
       }
-    }
+    } }
     var sward = 0.0;
     var pastureCover = 0.0;
     // @scan-layers
-    if (!distantLand && (nearK > 0.001 || farK > 0.001)) {
+    if (!distantLand) { if ((nearK > 0.001 || farK > 0.001)) {
       let underwater = U.uHasSea > 0.5 && hgt < U.uT0;
 //#land
       let rockW = mix(cover.rock, 0.24 + patchGrain*0.49, .56*talus);
@@ -3069,12 +3073,12 @@ override distantLand: bool = false;
         diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), grass, blades), diffuseColor.a);
         if (alone > 0.0) { gSilverGlow += swardGlow(diffuseColor.rgb, dot(normalize(terrainDetailPosition()), U.uCanopySun)) * (blades * alone); }
       }
-    }
+    } }
     // @end-scan-layers
     // Occlusion at the actual tuft crowns survives beyond sun shadow
     // resolution. A drawn camera's local origin keeps this centimetre
     // chart locked to the soil even on million-metre planets.
-    if (!distantLand && viewDist < 7.8 && dot(U.uFloorU.xyz, U.uFloorU.xyz) > 0.0) {
+    if (!distantLand) { if (viewDist < 7.8 && dot(U.uFloorU.xyz, U.uFloorU.xyz) > 0.0) {
       let here = vec4f(terrainDetailPosition(), 1.0);
       let uv = vec2f(dot(here, U.uFloorU), dot(here, U.uFloorV));
       let contact = textureSampleLevel(uFloorContact, uFloorContactSampler, uv, 0.0).r;
@@ -3092,31 +3096,31 @@ override distantLand: bool = false;
 //#old
       diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) - vec3f(0.75, 0.72, 0.66) * occlusion), diffuseColor.a);
 //#end
-    }
+    } }
     // Let the coarse shelter footprint break up along the local grass and
     // soil grain. Only the centre gets a deep contact shadow.
-    if (contactShade > 0.0 || talus > 0.0) {
+    if (!fromOrbit) { if (contactShade > 0.0 || talus > 0.0) {
       let broken = saturate(contactShade * (0.45 + patchGrain * 0.8 + fineGrain * 0.4));
       // (greener under a bush in the grass; bare rock and earth are only darker there, or they turn blue)
       let turf = smoothstep(0.0, 0.16, (diffuseColor.g - diffuseColor.r) / max(diffuseColor.g, 0.001));
       let shade = mix(vec3f(0.26, 0.26, 0.27), vec3f(0.38, 0.23, 0.18), turf) * broken + vec3f(0.32) * broken * broken;
       let stone = vec3f(1.26, 1.0, 0.76) * dot(diffuseColor.rgb, SCAN_LUMA);
       diffuseColor = vec4f(mix(diffuseColor.rgb, stone, .59*talus) * (1.0 - shade), diffuseColor.a);
-    }
+    } }
 //#land
     // gullies and the feet of walls see less of the sky
     blockedSky = groundK * (0.34 * smoothstep(0.05, 1.1, -ground.crease) + 0.16 * smoothstep(0.02, 0.4, slope));
 //#old
     // Separate sunny shoulders from the cooler lee slope, retaining the
     // actual slope magnitude so a flat plain doesn't inherit a fake aspect.
-    if (viewDist > 90.0 && U.uEarthLike > 0.0 && !(U.uHasSea > 0.5 && hgt < U.uT0)) {
+    if (!fromOrbit) { if (viewDist > 90.0 && U.uEarthLike > 0.0 && !(U.uHasSea > 0.5 && hgt < U.uT0)) {
       let sunUp = dot(nd, U.uCanopySun);
       let aspect = dot(faceN - nd, U.uCanopySun - nd * sunUp);
       let daylight = smoothstep(-0.02, 0.23, sunUp) * smoothstep(90.0, 350.0, viewDist)
         * (1.0 - smoothstep(3200.0, 9500.0, viewDist)) * U.uEarthLike;
       let relief = clamp(aspect * 1.35, -0.24, 0.19) * daylight;
       diffuseColor = vec4f(diffuseColor.rgb * (1.0 + vec3f(1.0, 0.76, 0.35) * relief), diffuseColor.a);
-    }
+    } }
     // Open country is not one colour to the horizon: it runs drier and paler
     // over one rise, greener and darker in the next hollow, in swathes from a
     // few hundred metres to a few kilometres across. Up close the scans carry
@@ -3151,7 +3155,7 @@ override distantLand: bool = false;
     // Same planet-fixed material in ordinary country and the survey. Carry
     // the beds underneath the scans, and let snow, canopy and water own
     // their surfaces. Only the unresolved rock and soil change the BRDF.
-    if (U.uBed.x > 0.0 && viewDist < 26500.0 && (U.uHasSea < 0.5 || hgt > U.uT0)) {
+    if (!fromOrbit) { if (U.uBed.x > 0.0 && viewDist < 26500.0 && (U.uHasSea < 0.5 || hgt > U.uT0)) {
       let bed = terrainBed(nd,viewDist,pixelMetres);
       let coast = mix(1.0,smoothstep(0.0,24.0,hgt-U.uT0),U.uHasSea);
       let fade = (1.0-smoothstep(7800.0,24500.0,viewDist))*(1.0-smoothstep(60.0,180.0,pixelMetres));
@@ -3210,9 +3214,9 @@ override distantLand: bool = false;
       bedWeight = strength*(0.36+0.44*stone)*(1.0-gShoreWet);
       bedRoughness = bed.moment.a;
       bedVariance = bed.variance*strength;
-    }
+    } }
     let pole = dot(nd,U.uBasinUp.xyz);
-    if (pole > U.uBasinUp.w && hgt > U.uT0 && viewDist < 95000.0) {
+    if (!fromOrbit) { if (pole > U.uBasinUp.w && hgt > U.uT0 && viewDist < 95000.0) {
       let offset = vec2f(dot(nd,U.uBasinU.xyz),dot(nd,U.uBasinV.xyz)) * (U.uBasinU.w / pole);
       let weight = (1.0-smoothstep(0.31,0.48,length(offset))) * smoothstep(60.0,290.0,hgt-U.uT0)
         * (1.0-smoothstep(42000.0,95000.0,viewDist));
@@ -3261,7 +3265,7 @@ override distantLand: bool = false;
         basinBounce = max(basinBounce,diffuseColor.rgb * vec3f(.108,.123,.143) * weight * twilight
           * (1.0-blockedSky) * (1.0-sunlight) * (.53+.47*ledge));
       }
-    }
+    } }
 //#end
     // ---- the roof of a wood, over whatever the ground beneath it is
     diffuseColor = vec4f(mix(diffuseColor.rgb, mix(gCanopyTone, U.uSnowColor, 0.7 * gSnowW), gCanopyFar), diffuseColor.a);
@@ -3284,13 +3288,13 @@ override distantLand: bool = false;
   let mire = smoothstep(0.1, 0.5, gMarsh) * (1.0 - gStream); roughnessFactor = max(roughnessFactor, 0.56 * mire);
   let groundTone = diffuseColor.rgb;
   let uncovered = gCanopyFar != 1.0 && gSnowW != 1.0;
-  if (uncovered && gCraggy > 0.003 && gCragSeen < 3.2) {
+  if (!fromOrbit) { if (uncovered && gCraggy > 0.003 && gCragSeen < 3.2) {
     // (as far off as its blocks can be told apart)
     let k = saturate(gCraggy) * (1.0 - gCanopyFar) * (1.0 - gSnowW) * (1.0 - smoothstep(1.2, 3.2, gCragSeen)); let paint = cragPaint(gCragFace, groundTone * 1.12, gCragTile, gCragSeen, 1.0);
     diffuseColor = vec4f(mix(diffuseColor.rgb, paint.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, paint.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * gCragFace.tilt, k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gCragFace.sun, k); gStand = mix(gStand, 0.5, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - gCragFace.sky) * k);
-  }
-  if (uncovered && gSoddy > 0.003) {
+  } }
+  if (!fromOrbit) { if (uncovered && gSoddy > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
@@ -3302,8 +3306,8 @@ override distantLand: bool = false;
     let k = saturate(gSoddy / max(1.0 - saturate(gSandy + gSnowy + gStrewn + gMossy), max(gSoddy, 1e-3))) * (1.0 - gCanopyFar) * (1.0 - gSnowW); let laid = sodLaid(spot, sod);
     diffuseColor = vec4f(mix(diffuseColor.rgb, laid.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, laid.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gSunContact * laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
-  }
-  if (uncovered && gMossy > 0.003) {
+  } }
+  if (!fromOrbit) { if (uncovered && gMossy > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
@@ -3311,8 +3315,8 @@ override distantLand: bool = false;
     let laid = mossLaid(spot, MossSpot(mix(groundTone * vec3f(0.84, 1.02, 0.68), dot(groundTone, SCAN_LUMA) * vec3f(0.74, 1.06, 0.40), 0.65), 0.45 + 0.45 * smoothstep(0.1, 0.7, k), gSodSpot.wet, dot(groundTone, SCAN_LUMA) * vec3f(1.62, 1.18, 0.74)));
     diffuseColor = vec4f(mix(diffuseColor.rgb, laid.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, laid.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gSunContact * laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
-  }
-  if (uncovered && gSandy > 0.003) {
+  } }
+  if (!fromOrbit) { if (uncovered && gSandy > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot = gSandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy;
     // (through water one looks nearly straight down at it)
@@ -3328,8 +3332,8 @@ override distantLand: bool = false;
     diffuseColor = vec4f(mix(diffuseColor.rgb, sand.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, sand.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-sand.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, sand.sun, k); gStand = mix(gStand, 0.45 + sand.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - sand.sky) * k);
     }
-  }
-  if (uncovered && gStrewn > 0.003) {
+  } }
+  if (!fromOrbit) { if (uncovered && gStrewn > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
@@ -3338,8 +3342,8 @@ override distantLand: bool = false;
     let k = saturate(max(smoothstep(0.55, 0.95, gStrewn), gLeafHere * smoothstep(0.0, 0.20, gStrewn))) * (1.0 - gCanopyFar) * (1.0 - gSnowW);
     diffuseColor = vec4f(mix(diffuseColor.rgb, laid.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, laid.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
-  }
-  if (gSnowy > 0.003) {
+  } }
+  if (!fromOrbit) { if (gSnowy > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart);
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
@@ -3356,29 +3360,29 @@ override distantLand: bool = false;
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-snow.slope - gThaw.xy, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, snow.sun, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - snow.sky) * k);
     // (it ends in an edge a few fingers high)
     gAlpineRelief += 0.07 * smoothstep(0.25, 0.85, gSnowW) * (1.0 - smoothstep(12.0, 45.0, spot.away));
-  }
-  if (gSnowW > 0.35 && U.uTrackCount > 0.5) {
+  } }
+  if (!fromOrbit) { if (gSnowW > 0.35 && U.uTrackCount > 0.5) {
     let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)) * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame; let wide = 0.7 * max(length(scanDx), length(scanDy));
     let trod = trackSeen(scanChart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), wide, length(scanChart)); let k = smoothstep(0.35, 0.70, gSnowW);
     gScanTilt = mix(gScanTilt, gScanTilt * trod.left + U.uScanFrame * vec3f(-trod.slope, 0.0), k); gScanSlope *= mix(1.0, trod.left, k); gSunContact *= mix(1.0, trod.sun, k); blockedSky = max(blockedSky, (1.0 - trod.sky) * k);
     // light comes into a hole in snow through its walls, and is blue by then
     diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.70, 0.87, 1.02), trod.blue * k), diffuseColor.a);
-  }
-  if (gShingle > 0.003) {
+  } }
+  if (!fromOrbit) { if (gShingle > 0.003) {
     var lies = ground;
     if (gShingleSea.x > 0.003) { lies.rel = gShingleSea.y; lies.river = gShingleSea.z; lies.fall = 0.0; lies.weight = 1.0; }
     let bed = shingleLaid(lies, scanDx, scanDy); let k = bed.share * (1.0 - gCanopyFar) * (1.0 - gSnowW) * (1.0 - gLeaves);   // (a leaf lies on the sand or it does not)
     diffuseColor = vec4f(mix(diffuseColor.rgb, bed.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, bed.rough, k);
     gScanTilt = mix(gScanTilt, bed.lean, k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, bed.sun, k); gStand = mix(gStand, bed.stand, max(gShingle, k));
-  }
+  } }
 //#old
 //#end
   // (the shadow map does not reach into that crack)
   diffuseColor = vec4f(diffuseColor.rgb * (1.0 - 0.35 * beside.y), diffuseColor.a); gSunContact *= (1.0 - 0.75 * beside.y) * (1.0 - footShade(in.vFoot.x, in.vAside, U.uCanopySun));
 //#land
-  if (gSeaNetK > 0.0) {
+  if (!fromOrbit) { if (gSeaNetK > 0.0) {
     gSunContact *= gSeaNet; gSunBent = ((gSink + gSeaBent) * U.uTerrainViewToLocal) * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz); gShadeDrift = gSunBent;
-  }
+  } }
 //#old
 //#end
   roughnessFactor = mix(roughnessFactor, max(roughnessFactor,0.96), max(gGrassCanopy, gSilver));
@@ -3409,7 +3413,7 @@ override distantLand: bool = false;
     let viewDistNrm = length(vViewPosition);
     let pixelMetresNrm = max(length(dpdx(vViewPosition)), length(dpdy(vViewPosition)));
     let normalVertexFieldFade = 1.0 - smoothstep(4500.0, 24000.0, viewDistNrm);
-    if (normalVertexFieldFade > 0.001) {
+    if (!fromOrbit) { if (normalVertexFieldFade > 0.001) {
       let locN = normalize(vLocalNrm);
       let refAxis = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(locN.y) < 0.9);
       let locT = normalize(cross(refAxis, locN));
@@ -3443,7 +3447,7 @@ override distantLand: bool = false;
         * normalVertexFieldFade
         * (1.7 + vMat.x * normalVertexFieldFade * 1.5);
       normal = normalize(normal + localPerturb * U.uTerrainViewToLocal);
-    }
+    } }
     let scanPerturb = U.uScanFrame[0] * gScanSlope.x + U.uScanFrame[1] * gScanSlope.y;
     normal = normalize(normal + (scanPerturb + gScanTilt + gMudTilt + gSilverTilt + bedSlope + gCrag * (1.0 - 0.7 * gSnowW)) * U.uTerrainViewToLocal);
     let toEye = normalize(vViewPosition); normal = normalize(normal + toEye * max(0.14 - dot(normal, toEye), 0.0));
@@ -3459,7 +3463,7 @@ override distantLand: bool = false;
   // (from too far away for its trees the wood in a marsh hides the water it stands in)
   gStream *= 1.0 - 0.94 * gCanopyFar * smoothstep(0.02, 0.3, gMarsh);
   let brink = ground.rel + 0.11 * (gStand - 0.45); var climb = vec3f(0.0); let size = max(length(dpdx(vViewPosition)), length(dpdy(vViewPosition)));
-  if (gBrink > 0.0 && abs(ground.rel) < 0.15) {
+  if (!fromOrbit) { if (gBrink > 0.0 && abs(ground.rel) < 0.15) {
     // (how steep they are there, the picture of them says. Told from one pixel to the
     // next it came in steps of two, and the gleam along the water in stitches)
     let lean = (ground.slope - gScanTilt - U.uScanFrame[0] * gScanSlope.x - U.uScanFrame[1] * gScanSlope.y) * U.uTerrainViewToLocal;
@@ -3469,15 +3473,15 @@ override distantLand: bool = false;
     let collar = (1.0 - smoothstep(0.25 * lapped, lapped, brink)) * gBrink * (1.0 - smoothstep(0.02, 0.10, size)) * (1.0 - gStream);
     diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, mix(0.42, 0.62, gBankWet), collar), diffuseColor.a); roughnessFactor = max(roughnessFactor * (1.0 - 0.45 * collar * (1.0 - gMarsh)), 0.24 * collar);
     climb = lean / steep * (0.65 * exp(-max(0.004 - brink, 0.0) / (0.012 * steep)) * (1.0 - smoothstep(0.004, 0.016, size))) * (1.0 - 0.85 * gMarsh);
-  }
+  } }
   if (gIce > 0.003) {
     // Black where it froze still and clear, white where it holds air or has melted once; and broken all through (ice-wgsl.js)
     let cloudy = smoothstep(0.52, 0.80, 0.6 * terrainField(plot * 0.62 + 3.0) + 0.4 * terrainField(plot * 2.9 + 17.0));
     let far_ = length(scanChart); let within = (1.0 - smoothstep(0.012, 0.050, size)) * (1.0 - smoothstep(22.0, 48.0, far_)); var ice = IceInside(0.0, 0.0, 0.0);
-    if (within > 0.0) {
+    if (!fromOrbit) { if (within > 0.0) {
       let upward = normalize(vLocalPos) * U.uScanFrame; let look = scanChart / max(far_, 1e-3); let bent = (look - upward * dot(look, upward)).xy / 1.31;
       ice = iceInside(plot, scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy, U.uScanTile[0].xy, bent / sqrt(max(1.0 - dot(bent, bent), 0.05)), size);
-    }
+    } }
     var tone = mix(mix(vec3f(0.030, 0.066, 0.078), vec3f(0.006, 0.024, 0.031), within), vec3f(0.42, 0.52, 0.56), 0.015 + 0.72 * cloudy);
     tone = mix(tone, vec3f(0.55, 0.73, 0.79), within * (1.0 - (1.0 - ice.veil) * (1.0 - ice.gas)) * (1.0 - 0.6 * cloudy)); tone = mix(tone, vec3f(0.74, 0.82, 0.85), 0.85 * within * ice.line);
     diffuseColor = vec4f(mix(diffuseColor.rgb, tone, smoothstep(0.0, 0.9, gIce)), diffuseColor.a); roughnessFactor = mix(roughnessFactor, 0.11 + 0.28 * cloudy + 0.25 * within * ice.line, gIce);
@@ -3499,7 +3503,7 @@ override distantLand: bool = false;
       const M = ${(1 / SCAN_SCALES[0]).toFixed(4)}; let froth = whiteWater(plot.xy * M, (stream.way * U.uScanFrame).xy, stream.run * M, gFoam, gDepth, plot.xy * M + (stream.a.xy * 0.030 + stream.b.xy * 0.016), stream.mean * M, stream.grain * M, time);
       gFoam = 0.92 * froth.white; gFroth = froth.thick; milk = froth.milk; heaped = -(U.uScanFrame * vec3f(froth.lean, 0.0)); heaped -= up * dot(heaped, up);
     }
-    if (gStirFroth.x > 0.0) { let k = 0.92 * gStirFroth.x * inside; gFroth = mix(gFroth, saturate(0.35 + 0.5 * gStirFroth.y), k / max(gFoam + k, 1e-3)); gFoam = max(gFoam, k); }
+    if (!fromOrbit) { if (gStirFroth.x > 0.0) { let k = 0.92 * gStirFroth.x * inside; gFroth = mix(gFroth, saturate(0.35 + 0.5 * gStirFroth.y), k / max(gFoam + k, 1e-3)); gFoam = max(gFoam, k); } }
     normal = normalize(mix(normal, normalize((up + gRipple * (1.0 + milk) + heaped + stream.way * fall) * U.uTerrainViewToLocal - climb), smoothstep(0.0, 0.6, gStream)));
     // A shade lies on the bed, not on the water: the light that falls on the place
     // one sees there came in through the surface further on, toward the sun. (Where
@@ -3540,7 +3544,7 @@ override distantLand: bool = false;
   var pool = 0.0;
 //#end
   var wet = U.uFilm.x * (1.0 - smoothstep(140.0,720.0,length(vViewPosition))) * (1.0 - gSnowW);
-  if (wet > 0.001) {
+  if (!fromOrbit) { if (wet > 0.001) {
     // Umbra under the parked craft. Soften the edge to account for wind
     // and capillary spread. The particle collision itself uses the hull grid.
     if (U.uAwning > 0.5) {
@@ -3565,7 +3569,7 @@ override distantLand: bool = false;
       let radial = normalize(vLocalPos) + U.uScanFrame[0] * wave.x + U.uScanFrame[1] * wave.y;
       normal = normalize(mix(normal,normalize(radial * U.uTerrainViewToLocal),pool));
     }
-  }
+  } }
   var material: PhysicalMaterial;
   material.diffuseColor = diffuseColor.rgb;
   material.diffuseContribution = diffuseColor.rgb * (1.0 - metalnessFactor);
@@ -3599,7 +3603,8 @@ override distantLand: bool = false;
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
 
 //#land
-${SURFACE_LIGHTING_WGSL.replaceAll('in.vDirectionalShadowCoord0', 'shadowCoord').replaceAll('RE_Direct(directLight,', 'lightOnLand(directLight,').replace('directLight = getPointLightInfo(pointLight, geometryPosition);', '$& gBeside = pointLight.color * pointLight.withSun;')}
+${SURFACE_LIGHTING_WGSL.replaceAll('in.vDirectionalShadowCoord0', 'shadowCoord').replaceAll('RE_Direct(directLight,', 'lightOnLand(directLight,').replace('directLight = getPointLightInfo(pointLight, geometryPosition);', '$& gBeside = pointLight.color * pointLight.withSun;')
+    .replace(/directLight\.color \*= getShadow\([^]*?\)\);/, 'if (!fromOrbit) { $& }')}
 //#old
 ${SURFACE_LIGHTING_WGSL.replaceAll('in.vDirectionalShadowCoord0', 'shadowCoord')}
 //#end
@@ -3634,7 +3639,7 @@ ${SURFACE_LIGHTING_WGSL.replaceAll('in.vDirectionalShadowCoord0', 'shadowCoord')
 //#end
   // The floor of a wood, under its roof. From the air it is the dark between
   // the crowns: a shadow map's texels are wider there than the gaps in them.
-  if (gRoof > 0.001 && lights.numDirectionalLights > 0u) {
+  if (!fromOrbit) { if (gRoof > 0.001 && lights.numDirectionalLights > 0u) {
     let zenith = normalize(vLocalPos) * U.uTerrainViewToLocal;
     var wood = woodLight(gRoof, leafGlowToward(dot(normal, zenith), dot(zenith, lights.directionalLights[0].direction), dot(normal, lights.directionalLights[0].direction)));
     // What stands in snow are needles, and they let no green through to it.
@@ -3646,7 +3651,7 @@ ${SURFACE_LIGHTING_WGSL.replaceAll('in.vDirectionalShadowCoord0', 'shadowCoord')
     reflectedLight.indirectSpecular *= wood.sky;
     reflectedLight.directDiffuse *= flecks;
     reflectedLight.directSpecular *= flecks;
-  }
+  } }
   ${lightIsolation}
   diffuseColor.a = 1.0;
   var fragColor = vec4f(reflectedLight.indirectDiffuse + reflectedLight.directDiffuse
@@ -3681,18 +3686,18 @@ ${SURFACE_LIGHTING_WGSL.replaceAll('in.vDirectionalShadowCoord0', 'shadowCoord')
 //#land
   // (what a river mirrors is worked out below, where trees and hills count)
   fragColor = vec4f(fragColor.rgb - reflectedLight.indirectSpecular * gStream * (1.0 - gFoam), fragColor.a);
-  if (pool > 0.001) {
+  if (!fromOrbit) { if (pool > 0.001) {
     let dome = reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3f(0.004)) * vec3f(0.9, 1.0, 1.12);
     fragColor = vec4f(mix(fragColor.rgb, dome, pool * (0.02 + 0.9 * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 5.0))), 1.0);
-  }
-  if (gSandy > 0.003 && gStream < 0.5) {
+  } }
+  if (!fromOrbit) { if (gSandy > 0.003 && gStream < 0.5) {
     let gloss = max(gSandFilm, 0.24 * saturate(gSandy) * (1.0 - gEarthy) * (1.0 - smoothstep(0.34, 0.60, roughnessFactor)));
     if (gloss > 0.004) {
       let up = normalize(vLocalPos); let toEye = normalize(vViewPosition); let q = reflect(normalize(terrainDetailPosition()), U.uTerrainViewToLocal * normal); let ray = normalize(q + up * max(0.02 - dot(q, up), 0.0));
       let sky = mix(clearSky(max(length(vLocalPos) - U.air_uGroundR, 0.0), up, ray, 1.0), reflectedLight.indirectDiffuse / max(material.diffuseContribution, vec3f(0.004)), 0.3);
       let glance = 1.0 - saturate(dot(normal, toEye)); fragColor = vec4f(mix(fragColor.rgb, sky, gloss * (0.02 + 0.96 * pow(glance, 5.0))), 1.0);
     }
-  }
+  } }
   if (gStream > 0.003) {
     // (of all its slopes one sees mostly those turned this way)
     // (far off the ripples are drawn steeper than they are, for the eye to see them)
@@ -3729,6 +3734,7 @@ export const landWGSL = THREE_LIGHTING_WGSL + declare(LAND_TEXTURES)
   + `@group(2) @binding(${GROUND_TABLE_BINDING}) var uGroundTable: texture_2d<u32>;\n@group(2) @binding(${STIR_BINDING}) var uStir: texture_2d_array<f32>;\n` + FROTH_WGSL + stirWGSL('uNearColorSampler') + pick(true) + seabedWGSL('uNearColorSampler');
 export const mineralWGSL = landWGSL.replace(LAND_COVER_WGSL, () => SPRINGS_WGSL + MINERAL_COVER_WGSL + CRUST_WGSL).replace('snow = snowLaid(', 'snow = crustLaid(').replace(/\/\/ @springs (\w+)/g, (_, at) => SPRINGS_AT[at]);
 
+const ORBIT = { metres: 90, away: 95000 };   // fromOrbit in the program
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 /**
  * Draw planet.terrainMaterial (applyTerrainDetail) through the WGSL world
@@ -3763,7 +3769,7 @@ export function portTerrainMaterial(material, planet) {
   const scrubU = new THREE.Vector4(0, 0, 0, 0), scrubV = new THREE.Vector4(0, 0, 0, 0);
   const wood = woodChartUniforms();
   const chart = planet?.reliefChart, land = planet?.landform ? new GroundPages(planet) : null, zero = new THREE.Vector4();
-  const eyeAt = new THREE.Vector3();
+  const eyeAt = new THREE.Vector3(), orbit = { ...ORBIT, over: 0 };
   const scarPos = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1e9, 1e9, 1e9, 1));
   const scarData = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4());
   const scarFwd = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(0, 0, -1, 0));
@@ -3782,7 +3788,7 @@ export function portTerrainMaterial(material, planet) {
     tiles: land && GroundTiles.fits(planet) ? new GroundTiles(land) : null,
     landingPad, landingRadius,
     syncFloor(eye) {
-      eyeAt.copy(eye);
+      eyeAt.copy(eye); orbit.over = eye.length() - planet.R - 2 * planet.hAmp;
       if (this.scrub) this.scrub.sync(eye, scrubU, scrubV);
       else scrubU.set(0, 0, 0, 0);
       if (this.floor) this.floor.sync(eye, floorU, floorV, floorCentre);
@@ -3815,6 +3821,8 @@ export function portTerrainMaterial(material, planet) {
     // Both scan weights vanish beyond this distance. Other worlds use
     // different transitions and keep the regular fragment program.
     distantLand: land ? 4200 : 0,
+    // (over: how far the eye is at the least above whatever stands highest on this world)
+    get fromOrbit() { return land && !this.economical ? orbit : null; },
     gridShadowViewOnly: true,
     cascadeInvariant: true,
     economical: groundView.economical,

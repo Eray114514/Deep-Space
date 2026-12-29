@@ -482,6 +482,8 @@ export class WebGPUFramePipeline {
     this.world ||= webgpuPort('world-renderer')?.(this.renderer);
     return this.world?.prewarm(scene, camera, this.sceneTarget, {
       programsOnly,
+      // (a game that opens at a station sees the ground only from orbit until it has opened)
+      orbital: orbital || Boolean(this.highOpening?.()),
       foreground: this.foregroundPass, parked: this.parkedInteriorPass,
       temporal: this.fsrEnabled,
       lighting: Boolean(this.indirectLight?.enabled && (!orbital || this.indirectLight.debug)),
