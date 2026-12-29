@@ -320,6 +320,8 @@ async function shoot(name, js, out, wait) {
     await page.evaluate(js);
     await page.evaluate(() => { NMS.setBuildBudget(45); });
     await page.waitForTimeout(400);
+    // The programs of a world are made when it is first come near: minutes, when the machine is busy.
+    await page.waitForFunction(() => NMS.surfaceWarmupState?.().ready ?? true, null, { timeout: 420000 }).catch(() => console.log('plants still compiling'));
     await page.waitForFunction(() => NMS.idle(), null, { timeout: wait }).catch(() => {});
     await page.evaluate(() => { NMS.setBuildBudget(0); });
     await page.waitForTimeout(1600);

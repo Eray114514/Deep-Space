@@ -8837,9 +8837,10 @@ function renderWorldFrame() {
     surfaceWeapons.renderScopeView(renderer);
     finishSurfaceBootstrap();
     if (pipelineResizePending && !pipelineResourcesBusy()) sizePost();
-    // A hidden approach field may still be compiling. It must not hold
-    // the orbital camera or the station cut while it has nothing to draw.
-    if ((!surfacePipelinesReady && !(loadingCleared && scatter.suspended)) || shipPipelineWarmPending) {
+    // Behind the loading card the first picture waits for its programs. Once somebody is
+    // looking nothing holds it: a plant whose program is still being made is left out, and
+    // comes in when it is there. (Racing down to the ground used to stop the picture.)
+    if ((!surfacePipelinesReady && !loadingCleared) || shipPipelineWarmPending) {
       return;
     }
     const photoActive = typeof photoMode !== 'undefined' && photoMode.active;

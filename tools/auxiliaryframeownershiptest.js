@@ -36,7 +36,7 @@ function worldFixture({ busy = false, ready = true, shipPending = false, bootstr
     bloomPass: { enabled: false }, gradePass_: { enabled: false, uniforms: { uTime: { value: -1 } } },
     usePost: true, QUALITY_LOW: false, QUALITY_PROFILE: { bloom: true }, DEV_SERVER: true, FREEZE: false, devWaterWakeFixture: null, clock: { elapsedTime: 12 },
     nav: { pos: {} }, universe: { system: {} }, celestialClock: { epoch: 5 },
-    loadingCleared: false, scatter: { suspended: false },
+    loadingCleared: false,
     giantOcclusion: new GiantOcclusion(), nearest: null, arrival: null, riftRoute: null,
     departure: null, closedBay: false, hiddenBayBodies: [],
     state: 'space', shipView: { viewMode: 'chase', isCockpit() { return this.viewMode === 'cockpit'; } }, envUnderwater: false,
@@ -117,13 +117,9 @@ test(() => {
 });
 test(() => {
   const f = worldFixture({ ready: false });
-  f.context.scatter.suspended = true;
   assert.equal(f.run(), false, 'keep the cover until the first prewarm');
   f.context.loadingCleared = true;
-  assert.equal(f.run(), true, 'an invisible field does not stop the camera');
-  f.context.scatter.suspended = false;
-  assert.equal(f.run(), false, 'do not present an unprepared visible field');
-  f.context.scatter.suspended = true;
+  assert.equal(f.run(), true, 'plants that are still compiling do not stop the camera');
   f.context.shipPipelineWarmPending = true;
   assert.equal(f.run(), false, 'never bypass ship preparation');
 });
