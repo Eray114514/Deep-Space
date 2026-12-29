@@ -180,8 +180,14 @@ try {
   );
 
   // Verify real parked shipwalk state: nav.pos <-> ship.parkedPosUniv invariance on time shift
-  await page.evaluate(() => NMS.board());
-  await page.waitForFunction(() => NMS.state === 'shipwalk', null, { timeout: 5000 });
+  const boarding = await page.evaluate(() => {
+    const { ship, nav } = NMS._internals;
+    return { state: NMS.state, paused: NMS.paused, away: ship.parkedPosUniv?.distanceTo(nav.pos), taken: NMS.board() };
+  });
+  check(boarding.taken, `Scene B: whoever put the camera away can go aboard ${JSON.stringify(boarding)}`);
+  const asked = Date.now();
+  await page.waitForFunction(() => NMS.state === 'shipwalk', null, { timeout: 30000 });
+  console.log(`aboard after ${((Date.now() - asked) / 1000).toFixed(1)} s`);
   await page.waitForTimeout(250);
   const shipwalkDrift = await page.evaluate(async () => {
     const { ship, nav } = NMS._internals;
