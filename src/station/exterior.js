@@ -2,10 +2,9 @@
 // assemblies, the light that falls on them and the repeated works that are
 // packed for every view. The ports themselves are tianque.js and zhenhai.js.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { stationAsset, parseStation } from './read-mesh.js';
 import { eclipseFraction } from '../astronomy.js';
-import { geometryAsset, geometryPages } from '../geometry-pages.js';
+import { geometryPages } from '../geometry-pages.js';
 import { registerRigidMesh } from '../geometry-clusters.js';
 import { farLit, LIT_TWICE } from './far-lamps.js';
 
@@ -68,7 +67,7 @@ export function prepareStationGeometry(g, name) {
 }
 
 async function decode(asset) {
-  const glb = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(asset.bytes ?? asset, '');
+  const glb = await parseStation(asset);
   if (asset.report) for (const mesh of glb.scene.children) {
     const { name } = mesh;
     geometryPages.bind(mesh, asset, g => prepareStationGeometry(g, name));
@@ -122,7 +121,7 @@ export async function stationCatalogue(material) {
   holders++;
   material.addEventListener('dispose',()=>{ if (!--holders) catalogue=null; });
   catalogue ??= (async () => {
-    const files = await Promise.all(['districts','kit'].map(name => geometryAsset('/assets/station/'+name+'.glb')));
+    const files = await Promise.all(['districts','kit'].map(name => stationAsset('/assets/station/'+name+'.glb')));
     const meshes = (await Promise.all(files.map(decode))).flat();
     for (const mesh of meshes) prepareStationGeometry(mesh.geometry, mesh.name);
     return meshes;

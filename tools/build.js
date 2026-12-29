@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bakeModels, bakePages } from './bake-virtual-geometry.js';
+import { packStationColumns } from './pack-station-columns.js';
 import {
   IMPORT_MAP_RE, THREE_VENDOR_FILES, collectModuleEdges, isRelativeSpecifier, replaceEdges, stripQuery, withVersion,
 } from './three-module-edges.js';
@@ -36,7 +37,8 @@ await writeFile(join(OUT, 'src/geometry-catalog.js'),
 // Pages accepts up to 25 MiB per file and sends models without compression,
 // where gzip halves most of them. Split and pack the assets with a loader that
 // understands the manifest. Fail here on a new unsupported oversize file.
-const assetParts = {};
+const assetParts = {}, meshParts = {};
+const assemblies = /^\/assets\/station\/(crown|orbital|commercial|residential|interchange|industrial|terminals|b01|kit|districts|hangar|hangar-store)\.glb$/;
 // Small enough that a cut line loses little, and that the parts arrive side by side.
 const partSize = 4 * 1024 * 1024;
 for await (const name of glob('assets/**/*', { cwd: OUT })) {
@@ -60,8 +62,23 @@ for await (const name of glob('assets/**/*', { cwd: OUT })) {
     await writeFile(file + suffix, part);
     parts.push({ url: url + suffix, offset, size: raw.length, sent: part.length, ...(gzip && { gzip }) });
   }
+  // Keep the ordinary parts for browsers without workers and interrupted
+  // upgrades. A fast path must be smaller and obey the same retry boundary.
+  if (assemblies.test(url)) {
+    const packet = await packStationColumns(data);
+    if (packet && packet.length < parts.reduce((n, p) => n + p.sent, 0)) {
+      const blocks = meshParts[url] = [];
+      for (let offset = 0; offset < packet.length; offset += partSize) {
+        const part = packet.subarray(offset, offset + partSize);
+        const suffix = '.' + createHash('sha256').update(part).digest('hex').slice(0, 16) + '.mesh';
+        await writeFile(file + suffix, part);
+        blocks.push({ url: url + suffix, offset, size: part.length, sent: part.length });
+      }
+    }
+  }
   await rm(file);
 }
+await writeFile(join(OUT, 'src/station/mesh-parts.js'), `export const meshParts = ${JSON.stringify(meshParts)};\n`);
 await writeFile(join(OUT, 'src/asset-parts.js'), `export const assetParts = ${JSON.stringify(assetParts)};\n`);
 
 const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));

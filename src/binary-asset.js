@@ -50,8 +50,7 @@ async function unpack(bytes) {
 // The parts of a build are named after their content.
 export const releaseTable = path => assetParts[path] ? binaryAsset(path) : fetchBytes(`${path}?v=${VERSION}`);
 
-export async function binaryAsset(path) {
-  const parts = assetParts[path];
+export async function binaryAsset(path, parts = assetParts[path]) {
   if (!parts) return fetchBytes(path);
   const result = new Uint8Array(parts.reduce((sum, part) => sum + part.size, 0));
   await Promise.all(parts.map(async ({ url, offset, size, sent, gzip }) => {

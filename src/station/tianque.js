@@ -1,12 +1,11 @@
 import * as THREE from 'three';
 import { TIME_SCALE } from '../astronomy.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { stationAsset, parseStation } from './read-mesh.js';
 import { stationFinish, trimFinish } from './finish.js';
 import { signs } from './surfaces.js';
 import { loadEnvelope } from './envelope.js';
-import { geometryAsset, geometryPages } from '../geometry-pages.js';
-import { binaryAsset, releaseTable } from '../binary-asset.js';
+import { geometryPages } from '../geometry-pages.js';
+import { releaseTable } from '../binary-asset.js';
 import { A01, B01, OrbitalPort } from './port.js';
 import { PortSun, ShellSun } from './sun.js';
 import { guardExterior } from './contact.js';
@@ -106,7 +105,7 @@ export class HomePort extends OrbitalPort {
     this.surfaceImage ??= Promise.all([images.loadAsync('/assets/station/halcyon-plan.png'), loadEnvelope(images)]);
     const names=trim ? [...packages,'districts.bin','kit.bin','lamps.bin'] : packages;
     const [[plan,finishImages],...files] = await Promise.all([this.surfaceImage,...names.map(name =>
-      name.endsWith('.bin') ? releaseTable('/assets/station/'+name) : geometryAsset('/assets/station/'+name+'.glb'))]);
+      name.endsWith('.bin') ? releaseTable('/assets/station/'+name) : stationAsset('/assets/station/'+name+'.glb'))]);
     if (this.disposed) return;
     const finish = this.finish ??= stationFinish(signs(plan),finishImages);
     const [mounts,places,lamps]=trim ? files.splice(-3) : [];
@@ -150,12 +149,11 @@ export class HomePort extends OrbitalPort {
     const [,freight,...rooms] = await Promise.all([
       this.prepareExterior(),
       releaseTable('/assets/station/freight.bin'),
-      binaryAsset('/assets/station/hangar.glb'),
-      binaryAsset('/assets/station/hangar-store.glb'),
+      stationAsset('/assets/station/hangar.glb'),
+      stationAsset('/assets/station/hangar-store.glb'),
     ]);
     if (this.disposed || !this.structure || !this.services) return;
-    const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    const hall=await Promise.all(rooms.map(bytes=>loader.parseAsync(bytes,'')));
+    const hall=await Promise.all(rooms.map(parseStation));
     if (this.disposed) {
       for (const room of hall) for (const mesh of room.scene.children) {
         mesh.geometry.dispose();
