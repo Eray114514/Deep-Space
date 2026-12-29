@@ -119,7 +119,7 @@ export class FirstPersonBody {
     this.airTime = 0;
     this.airSide = 1;
     this.swimLie = this.treadPhase = 0;
-    this.air = { vy: 0, speed: 0, air: 0, side: 1 };
+    this.air = { vy: 0, speed: 0, air: 0, side: 1 }; this.airGather = 14;
     this.fallSpeed = 0;
     this.back = EYE;
     this.behind = 0;
@@ -364,8 +364,13 @@ export class FirstPersonBody {
     const flying = !onFoot && this.wSwim < .5 && sit <= 0;
     if (flying) {
       if (this.airTime === 0) this.airSide = this.gait.boots[0].at.distanceToSquared(this._root) > 0 && this._ahead(this.gait.boots[0], yaw) > this._ahead(this.gait.boots[1], yaw) ? -1 : 1;
+      // A kick of the jets changes how it goes from one moment to the next; limbs have weight and
+      // come after. What falls at the pull of a world they follow as it is.
+      const climb = Number(vy) || 0, first = this.airTime === 0;
       this.airTime += step;
-      Object.assign(this.air, { vy: Number(vy) || 0, speed, air: this.airTime, side: this.airSide });
+      const most = 21 * step, vyLimbs = first ? climb : this.air.vy + clamp(climb - this.air.vy, -most, most);
+      if (first) this.airGather = lerp(5, 14, smoothstep(Math.abs(climb), .8, 3.6));
+      Object.assign(this.air, { vy: vyLimbs, speed: first ? speed : lerp(this.air.speed, speed, ease(5, step)), air: this.airTime, side: this.airSide });
       this.fallSpeed = Math.min(this.fallSpeed, Number(vy) || 0);
     } else if (this.airTime > 0) {
       if (this.wSwim < .5 && this.airTime > .09) {
@@ -377,8 +382,8 @@ export class FirstPersonBody {
       this.airTime = 0;
       this.fallSpeed = 0;
     }
-    this.wAir += ((flying && this.airTime > .05 ? 1 : 0) - this.wAir) * ease(flying ? 14 : 22, step);
-    this.wReach += ((flying && this.airTime > .05 ? 1 : 0) - this.wReach) * ease(flying ? 9 : 6.5, step);
+    this.wAir += ((flying && this.airTime > .05 ? 1 : 0) - this.wAir) * ease(flying ? this.airGather : 22, step);
+    this.wReach += ((flying && this.airTime > .05 ? 1 : 0) - this.wReach) * ease(flying ? Math.min(9, this.airGather) : 6.5, step);
     // (a stiff spring: a long frame is taken in several steps, or it throws the whole body up and down)
     for (let left = step; left > 1e-5; left -= .02) {
       const h = Math.min(left, .02);
