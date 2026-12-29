@@ -172,6 +172,14 @@ regular.index.gridTopology = {};
 pool.watch(regular);
 assert.ok(!pool.owners.has(regular.index));
 regular.dispose();
+// What the start warms the ground up with is a copy of a tile, that never was one of the quadtree's.
+const copy = geometry.clone(), land = copy.attributes.position.data;
+const packed = pool.groundSurface(copy, land);
+assert.equal(packed.landSource, land);
+assert.equal(pool.groundSurface(copy, land), packed);
+vertices.set(packed, { buffer: pool.allocate(packed, { size: 64, usage: 1 }) });
+copy.dispose();
+assert.ok(!pool.tiles.has(copy) && !pool.owners.has(packed) && !vertices.has(packed));
 pool.watch(geometry);
 vertices.set(source, { buffer: pool.allocate(source, { size: 64, usage: 1 }) });
 pool.allocate(source, { size: 64, usage: 2 }, true);

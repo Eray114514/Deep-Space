@@ -46,6 +46,8 @@ export class StreamBuffers {
   }
 
   groundSurface(geometry, source) {
+    // The start compiles from a copy of a tile, which nothing else has made known here.
+    this.watch(geometry);
     const tile = this.tiles.get(geometry);
     if (!tile.ground) {
       tile.ground = { landSource: source, version: 0 };
