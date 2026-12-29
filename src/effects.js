@@ -11,7 +11,7 @@ import { webgpuPort } from './webgpu/registry.js';
 import { createFlightFlow } from './halcyon/ship/flight-flow.js';
 import { createVoyageWake } from './voyage-wake.js';
 import { hullSampler } from './voyage-shell.js';
-import { createEntryPlasma, entrySparks } from './entry-plasma.js';
+import { createEntryPlasma, prepareEntryField, entrySparks } from './entry-plasma.js';
 import { assembleShip } from './halcyon/ship/model.js';
 import { installCabinFitout } from './halcyon/ship/cabin-props.js';
 import { shipAmbient, shipEngine } from './halcyon/ship/surfaces.js';
@@ -153,7 +153,7 @@ export const SHIP_FOREGROUND_LAYER = 3;
 export { SHIP_INTERIOR_LAYER } from './render-layers.js';
 
 export class Ship {
-  constructor(scene, { anisotropy = 1, renderer = null, radiance = null, model = null, probes = null } = {}) {
+  constructor(scene, { anisotropy = 1, renderer = null, radiance = null, model = null, probes = null, yieldTask = null } = {}) {
     this.probes = probes;
     const g = new THREE.Group();
     g.layers.set(SHIP_FOREGROUND_LAYER);
@@ -178,7 +178,7 @@ export class Ship {
     this.enginePower = 0.1;
     this.t = 0;
 
-    this.mountShip(scene, renderer, radiance, model);
+    this.mountShip(scene, renderer, radiance, model, yieldTask);
 
     // when you land, the ship sets down on a pad beside you and waits
     this.parkedPosUniv = null;
@@ -216,7 +216,7 @@ export class Ship {
    * main scene pass never pays for it and the ship's lights never leak onto
    * planets or terrain.
    */
-  mountShip(scene, renderer, radiance = null, model = null) {
+  mountShip(scene, renderer, radiance = null, model = null, yieldTask = null) {
     if (!model) throw new Error('Ship needs the loaded HALCYON model (loadShipModel)');
     this.separateInterior = Boolean(radiance?.enabled);
     const built = assembleShip(model, this.def, this.probes);
@@ -230,7 +230,11 @@ export class Ship {
     this.wake = createVoyageWake(this.voyageHull());
     this.ext.group.add(this.wake.mesh);
     const field = this.wake.shell.uniforms.uHull.value, hull = hullSampler(field);
-    this.plasma = createEntryPlasma(field, hull);
+    if (yieldTask) {
+      this.entryReady = yieldTask().then(() => prepareEntryField(hull, yieldTask)).then(textures => {
+        this.plasma = createEntryPlasma(field, hull, textures);
+      });
+    } else this.plasma = createEntryPlasma(field, hull);
     this.flow = createFlightFlow(entrySparks(hull, 260));
     this.ext.group.add(this.flow.mesh);
     this.group.add(this.ext.group);

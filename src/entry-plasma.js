@@ -17,6 +17,25 @@ const RISE = .13;
 
 /** hull(x, y, z): metres to the hull, below nothing inside. */
 export function entryField(hull) {
+  return march(hull, false).next().value;
+}
+
+// Only the opening screen needs to share this work with the compositor.
+// Each slice reads exactly the same completed predecessor as the direct bake.
+export async function prepareEntryField(hull, yieldTask) {
+  const slices = march(hull, true);
+  let start = performance.now();
+  for (;;) {
+    const step = slices.next();
+    if (step.done) return step.value;
+    if (performance.now() - start > 10) {
+      await yieldTask();
+      start = performance.now();
+    }
+  }
+}
+
+function* march(hull, sliced) {
   const { exp, max, min, abs, hypot, floor } = Math, smooth = THREE.MathUtils.smoothstep, half = THREE.DataUtils.toHalfFloat;
   const count = NX * NY, flow = new Uint16Array(count * NZ * 4), heat = new Uint8Array(count * NZ * 4);
   // From where the air came, how much it glows, metres since it was struck, metres to the shock.
@@ -25,14 +44,17 @@ export function entryField(hull) {
   let last = make(), now = make();
   const near = new Float32Array(count), struck = new Float32Array(count), spread = new Float32Array(count), calm = new Float32Array(count), face = new Float32Array(count), within = new Float32Array(count);
   const got = {};
-  const read = (from, x, y) => {
+  const sample = (f, o, u, v) => (f[o] * (1 - u) + f[o + 1] * u) * (1 - v)
+    + (f[o + NX] * (1 - u) + f[o + NX + 1] * u) * v;
+  const read = (from, x, y, shock = false) => {
     const side = x < 0 ? -1 : 1;
     const i = max(0, min(NX - 1.001, abs(x) / CELL - .5)), j = max(0, min(NY - 1.001, (y - LOW_Y) / CELL - .5));
     const a = floor(i), b = floor(j), u = i - a, v = j - b, o = b * NX + a;
-    for (const name of names) {
-      const f = from[name];
-      got[name] = (f[o] * (1 - u) + f[o + 1] * u) * (1 - v) + (f[o + NX] * (1 - u) + f[o + NX + 1] * u) * v;
-    }
+    if (shock) return sample(from.shock, o, u, v);
+    got.x = sample(from.x, o, u, v);
+    got.y = sample(from.y, o, u, v);
+    got.glow = sample(from.glow, o, u, v);
+    got.age = sample(from.age, o, u, v);
     got.x *= side * min(1, abs(x) / (.5 * CELL));
     return got;
   };
@@ -60,7 +82,7 @@ export function entryField(hull) {
       now.x[o] = from.x; now.y[o] = from.y;
       now.glow[o] = min(1.3, from.glow * exp(-CELL / 17) + (.46 * hot + .05 * met * exp(-max(0, h))) * CELL);
       now.age[o] = min(40, (from.age + CELL) * (1 - min(1, hot * 3.2)));
-      now.shock[o] = min(h, read(last, x, y - RISE * CELL).shock - CELL * (.10 + .13 * exp(-(z + 23) / 16)));
+      now.shock[o] = min(h, read(last, x, y - RISE * CELL, true) - CELL * (.10 + .13 * exp(-(z + 23) / 16)));
     }
     // Inside the hull the nearest air outside is carried on, so that nothing dark
     // bleeds out through her skin where the grid is read between its points.
@@ -95,6 +117,7 @@ export function entryField(hull) {
       heat[at + 2] = Math.round(255 * calm[o]); heat[at + 3] = 255;
     }
     [last, now] = [now, last];
+    if (sliced) yield;
   }
   const texture = (data, type, name) => {
     const t = new THREE.Data3DTexture(data, NX, NY, NZ);
@@ -354,8 +377,7 @@ fn plasmaLight(at: vec2f, pixel: vec2f) -> vec4f {
 const _m = new THREE.Matrix4(), _right = new THREE.Vector3(), _up = new THREE.Vector3(), _back = new THREE.Vector3(), _v = new THREE.Vector3();
 
 /** field: texture of hullField(), distance: hullSampler() of it. */
-export function createEntryPlasma(field, distance) {
-  const { flow, heat } = entryField(distance);
+export function createEntryPlasma(field, distance, { flow, heat } = entryField(distance)) {
   const uniforms = { tDiffuse: { value: null }, tDepth: { value: null }, uHull: { value: field }, uFog: { value: liteCloudNoiseTexture() }, uAir: { value: flow }, uStruck: { value: heat } };
   for (const [name] of PLASMA_LAYOUT) uniforms[name] = { value: new THREE.Vector4() };
   const u = name => uniforms[name].value;
