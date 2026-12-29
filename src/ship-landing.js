@@ -693,6 +693,9 @@ export function createHoverEntrySequence({
   camera,
   horizonQuat,
   minClearance = 92,
+  // a place close over the ground (findDropSite), instead of a height above it
+  site = null,
+  trees = null,
   onCockpitReached = null,
 }) {
   const wasCockpit = shipView.isCockpit();
@@ -710,18 +713,19 @@ export function createHoverEntrySequence({
   const ahead = Math.max(10, Math.min(stoppingDistance(speed), 1600));
   const hoverDir = startDir.clone().addScaledVector(drift, ahead / startR).normalize();
   const targetR = Math.max(startR, surfaceBelow(planet, hoverDir) + minClearance);
-  const hoverLocal = hoverDir.clone().multiplyScalar(targetR);
-  const hoverLocalQuat = horizonQuat(hoverDir, fwdH, new THREE.Quaternion());
+  const hoverLocal = site ? site.padLocal.clone() : hoverDir.clone().multiplyScalar(targetR);
+  const hoverLocalQuat = site ? site.parkedLocalQuat.clone() : horizonQuat(hoverDir, fwdH, new THREE.Quaternion());
   const hoverUniv = planet.localPositionToWorld(hoverLocal, new THREE.Vector3());
   const hoverWorldQuat = planet.frameOrientation.clone().multiply(hoverLocalQuat);
 
   const frame = padFrame(planet, hoverLocal, hoverLocalQuat);
+  const start = frame.entry(from.local, from.quat, from.velocity), wood = site && trees?.(hoverLocal, 80) || [];
   const track = flyDescent({
-    start: frame.entry(from.local, from.quat, from.velocity), gravity: planet.gravity, hover: true,
-    seed: flightSeed(hoverLocal), settle: 0.8,
+    start, gravity: planet.gravity, hover: true, over: wood.length ? treeTops(frame, wood, start.x, start.z) : 0,
+    seed: flightSeed(hoverLocal), settle: site ? 1.2 : 0.8,
   });
   if (wasCockpit) calmTrack(track, SEATED);
-  clearGround(track, frame.about, LOW_POINTS.slice(0, 4), 12);
+  if (site) clearGround(track, frame.about, LOW_POINTS); else clearGround(track, frame.about, LOW_POINTS.slice(0, 4), 12);
   const pace = paceTrack(track, wasCockpit ? 2.1 : 1.8, { last: 1.6 });
 
   const eyeLocalP = new THREE.Vector3(0, D.eyeY, D.eyeZ);
@@ -781,7 +785,7 @@ export function createHoverEntrySequence({
     camLocalQuat.copy(shipLocalQuat).multiply(_q2).normalize();
     planet.localPositionToWorld(camLocal, nav.pos);
     nav.quat.copy(planet.frameOrientation).multiply(camLocalQuat).normalize();
-    return { k, lift: clamp(now[LIFT], 0, 1.6), drive: now[DRIVE], height: 1e3 };
+    return { k, lift: clamp(now[LIFT], 0, 1.6), drive: now[DRIVE], height: site ? now[Y] + 2.4 : 1e3 };
   }
 
   return {
@@ -792,6 +796,54 @@ export function createHoverEntrySequence({
     hoverWorldQuat,
     step,
   };
+}
+
+const DROP = 1.1, HULL_ROOM = 1.3, DROP_MOST = 9;
+
+/**
+ * Ground too steep or too broken for the legs: where the ship can hang with the lip of its
+ * open ramp a step above it, close to where it would come to a stop, so that whoever is
+ * aboard simply jumps down. Mostly that is bow out over the fall of the slope. Null where
+ * even the best place is higher than anybody jumps.
+ */
+export function findDropSite(planet, ship, nav, { horizonQuat, rampTipAt, trees = null, clearPad = null }) {
+  const quat = planet.frameOrientation.clone().invert().multiply(nav.quat), up = planet.worldPositionToLocal(nav.pos, new THREE.Vector3()).normalize();
+  const vel = nav.vel.clone().applyQuaternion(_q1.copy(planet.frameOrientation).invert());
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(quat); fwd.addScaledVector(up, -fwd.dot(up));
+  if (fwd.lengthSq() < 1e-4) tangentBasis(up, fwd, _v1); else fwd.normalize();
+  vel.addScaledVector(up, -vel.dot(up));
+  const speed = vel.length(), run = Math.max(10, Math.min(stoppingDistance(speed), 1600));
+  const stop = up.clone().addScaledVector(speed < 6 ? fwd : vel.multiplyScalar(1 / speed), run / planet.R).normalize();
+  const at = stop.clone().multiplyScalar(surfaceBelow(planet, stop)), frame = padFrame(planet, at, horizonQuat(stop, fwd, new THREE.Quaternion()));
+  const swing = 0.88, tip = rampTipAt(swing), wood = trees?.(at, 110) || [], found = [];
+  const over = (points, floor, x, z, s, c) => {
+    let y = -Infinity;
+    for (const [px, py, pz] of points) y = Math.max(y, floor(x + c * px + s * pz, z - s * px + c * pz) - py);
+    return y + HULL_ROOM;
+  };
+  for (const [far, turns] of [[0, 1], [16, 6], [32, 8], [50, 12], [70, 12]]) for (let k = 0; k < turns; k++) {
+    const b = k / turns * 2 * Math.PI, tx = Math.sin(b) * far, tz = Math.cos(b) * far, ground = frame.about(tx, tz);
+    for (let i = 0; i < 16; i++) {
+      const yaw = i / 16 * 2 * Math.PI, s = Math.sin(yaw), c = Math.cos(yaw), x = tx - s * tip.z, z = tz - c * tip.z;
+      const y = Math.max(ground - tip.y + DROP, over(HULL_CLEARANCE_POINTS, frame.about, x, z, s, c)), drop = y + tip.y - ground;
+      if (drop > DROP_MOST) continue;
+      // Nobody jumps onto a wall, and the seat need not be swung right round for a hand's breadth.
+      const fall = Math.abs(frame.about(tx + s * 2, tz + c * 2) - frame.about(tx - s * 2, tz - c * 2)) / 4, side = Math.abs(frame.about(tx + c * 2, tz - s * 2) - frame.about(tx - c * 2, tz + s * 2)) / 4;
+      found.push({ x, z, tx, tz, yaw, y, cost: drop * 1.6 + 5 * Math.max(0, Math.hypot(fall, side) - 0.45) + far * 0.035 + (1 - c) * 0.7 });
+    }
+  }
+  found.sort((a, b) => a.cost - b.cost);
+  let best = null;
+  for (const f of found.slice(0, 40)) {
+    const s = Math.sin(f.yaw), c = Math.cos(f.yaw), ground = frame.floor(f.tx, f.tz);
+    const y = Math.max(ground - tip.y + DROP, over(HULL_CLEARANCE_POINTS, frame.floor, f.x, f.z, s, c)), drop = y + tip.y - ground;
+    if (drop > DROP_MOST) continue;
+    const padLocal = frame.place(f.x, y, f.z, new THREE.Vector3(), _q2), parkedLocalQuat = _q2.clone().multiply(_q1.setFromAxisAngle(_v1.set(0, 1, 0), f.yaw));
+    const cost = f.cost + 1.6 * (y - f.y) + (wood.length ? 4 * (1 - Math.exp(-treesUnder(wood, padLocal, parkedLocalQuat) / 4)) : 0);
+    if (best && cost >= best.cost || clearPad && !clearPad(padLocal, parkedLocalQuat)) continue;
+    best = { cost, drop, padLocal, parkedLocalQuat, rampOpenSwing: swing };
+  }
+  return best;
 }
 
 /** How many trees a hull coming down there takes with it. */

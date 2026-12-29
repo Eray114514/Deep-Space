@@ -1198,7 +1198,8 @@ export class ShipView {
     }
 
     /* ramp: S-curve hydraulic actuator, with a planet-local ground clamp while parked */
-    const limit = landed ? this.groundClampedRampMax() : 1;
+    // (on its way down the ramp already stops where the ground at the pad will stop it)
+    const limit = landed || this.ship.parkedLocal ? this.groundClampedRampMax() : 1;
     // Streaming a different terrain mesh can change the clearance estimate
     // even while the ship is stationary. Don't jerk the deck under the pilot.
     const trackingGround = landed && !this.ship.hoverMode && this.rampTarget > .5
@@ -1686,7 +1687,7 @@ export class ShipView {
       if (landed) {
         if (this.rampTarget > 0.5) {
           if (!this.rampWalkable(true)) return t('prompt.rampOpening');
-          return Math.cos(this.walkYaw) < -.2 ? t('cabin.walkOut') : t('cabin.closeRamp');
+          return Math.cos(this.walkYaw) < -.2 ? t(this.ship.hoverMode ? 'cabin.dropOut' : 'cabin.walkOut') : t('cabin.closeRamp');
         }
         return t('prompt.openRamp');
       }

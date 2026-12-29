@@ -65,6 +65,7 @@ import {
   createLandingSequence,
   createHoverEntrySequence,
   findRecallSite,
+  findDropSite,
   createRecallFlyInSequence,
   createAutoDepartSequence,
   createTakeoffSequence,
@@ -2734,7 +2735,7 @@ window.addEventListener('keydown', (e) => {
     } else if (state === 'space' && shipView.isCockpit()) {
       if (pulseBurst) standAfterPulse = true;
       else leaveHelm();
-    } else if (state === 'landing' && ship.hoverMode === 'high') {
+    } else if (state === 'landing' && ship.hoverMode) {
       standAfterHover = true;
     } else if (state === 'landed' && shipView.seatT >= 1) {
       if (shipView.standUp(nav, { landed: true })) setState('shipwalk');
@@ -4268,13 +4269,13 @@ function setState(s, keepView = false) {
   const hover = ship.hoverMode, cockpit = shipView.isCockpit();
   const jumpHint = () => (hover === 'high'
     ? t('hint.rampJump')
-    : (landed ? t('hint.rampWalk') : ''));
+    : (landed ? t(hover ? 'hint.rampDrop' : 'hint.rampWalk') : ''));
   const boardingWords = () => t('hint.boarding');
   const warpWords = () => t('hint.warp');
   const hints = {
     space: spaceControlHint,
     flyto: () => t('hint.approachAbort'),
-    landing: () => (hover === 'high'
+    landing: () => (hover
       ? t('hint.hovering')
       : (cockpit ? t('hint.landingCockpit') : t('hint.landing'))),
     walk: () => t('hint.walk'),
@@ -4733,11 +4734,15 @@ function probeCanTripodLand(planet) {
 
 let standAfterHover = false;
 
-function enterHighHover(planet, minClearance = 92) {
+/**
+ * To a stop in the air: at a height, for a jump with the parachute, or over a `site` too
+ * rough to stand on, so low that one steps off the ramp.
+ */
+function enterHover(planet, minClearance = 92, site = null) {
   standAfterHover = false;
   shipView.closeRamp();
   ship.orbitalStandby = false;
-  ship.hoverMode = 'high';
+  ship.hoverMode = site ? 'extract' : 'high';
   ship.gearOffsets = [0, 0, 0];
   clearShipAfloat();
   recallInFlight = false;
@@ -4750,6 +4755,8 @@ function enterHighHover(planet, minClearance = 92) {
     camera,
     horizonQuat,
     minClearance,
+    site,
+    trees: (centre, radius) => treesNear(planet, centre, radius),
     onCockpitReached: () => {
       ui.setCockpitView(true);
       ui.setHudMode('space');
@@ -4795,8 +4802,9 @@ function enterHighHover(planet, minClearance = 92) {
 // - Below 420 m over landable terrain: 3-pad tripod landing into `landed`.
 // - Below 420 m over open water: the hull settles onto the surface and floats,
 //   gear stowed, riding the swell (ship-float.js).
-// - Below 420 m over steep/rugged terrain (> 15.5° or rocky): enters stationary
-//   level hover (`hoverMode = 'high'`) so the pilot can open the rear ramp and skydive!
+// - Below 420 m over ground too steep or rough to stand on: hangs over it with the
+//   ramp a step above the slope (`hoverMode = 'extract'`, as when it fetches somebody),
+//   to jump down from. Only where not even that is possible it stays high.
 // - Above the landing band L arrests flight at the pilot's chosen altitude.
 //   Shift+L (also in the pause menu) requests that same hover over a low pad.
 function tryLand({ hover = false } = {}) {
@@ -4821,20 +4829,29 @@ function tryLand({ hover = false } = {}) {
   if (!nearest || nearest.isGasGiant || nearest.landable === false) return;
   const clearance = landingClearanceMeters(nearest, nav.pos, nearestAlt);
   const jump = hover || clearance >= LANDING_CLEARANCE_METERS;
-  if (jump ? !canStartJumpHover() : nav.vel.length() >= 4000) return;
+  if (jump ? !canStartJumpHover() : nav.vel.length() >= 4000) {
+    if (jump && clearance < 45) ui.setHint(() => t('hover.tooLow'), false);
+    return;
+  }
 
   const planet = nearest;
   if (!window.NMS_NOLOCK && pointerLockInput && !document.pointerLockElement) requestGameplayPointerLock();
 
   if (jump) {
-    enterHighHover(planet, clearance);
+    enterHover(planet, clearance);
     return;
   }
 
   const landing = evaluateFlightLanding(planet);
 
   if (!landing.landable) {
-    enterHighHover(planet, 92);
+    const site = findDropSite(planet, ship, nav, {
+      horizonQuat, rampTipAt: (k) => shipView.rampTipAt(k),
+      trees: (centre, radius) => treesNear(planet, centre, radius), clearPad: (local, turn) => shipPadFree(planet, local, turn),
+    });
+    enterHover(planet, 92, site);
+    if (!site) ui.setHint(() => t('hover.noRoom'), false);
+    else if (site.drop > 3) ui.setHint(() => t('hover.highStep', { m: Math.round(site.drop) }), false);
     return;
   }
 
@@ -5065,7 +5082,7 @@ function handOffRampExitToSurface() {
   walkCtl.hSpeed.copy(carryLocal).projectOnPlane(upDir);
   walkCtl._stepPhase = shipView.stepPhase;
   walkCtl.running = run;
-  walkCtl.grounded = true;
+  walkCtl.grounded = !(ship.hoverMode && dropClearance > 0.5);
   planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
   nav.quat.copy(planet.frameOrientation).multiply(walkCtl.quat);
   setState('walk');
@@ -10384,7 +10401,7 @@ function updateFrame(rafTs) {
     : state === 'landed' && shipView.seatT >= 1
       ? (ship.hoverMode === 'high'
         ? t('prompt.seatHigh')
-        : t('prompt.seatLanded'))
+        : t(ship.hoverMode ? 'prompt.seatLow' : 'prompt.seatLanded'))
     : state === 'walk' ? motorPool?.prompt(t) || (motorPool?.aboard ? '' : exteriorRampPrompt())
     : '';
   ui.setInteractPrompt(interactText);
@@ -10762,7 +10779,7 @@ function updateFrame(rafTs) {
   // So is that of the walker's head, which the eye is inside of.
   shadowOnlyLayers.set(BODY_SHADE_LAYER);
   if (ship.foregroundOnly && (aboardOnPad || (state === 'walk' || !shipView.isCockpit())
-    && (ship.landingPose ? !ship.hoverMode : inFlight() && nearestAlt < 160))) shadowOnlyLayers.mask |= ship.group.layers.mask;
+    && (ship.landingPose ? ship.hoverMode !== 'high' : inFlight() && nearestAlt < 160))) shadowOnlyLayers.mask |= ship.group.layers.mask;
   scene.userData.shadowLayers = shadowOnlyLayers;
   foregroundPass.enabled = ship.foregroundOnly || washInFront || surfaceWeapons.rig.visible || skydiveCtl.inFront;
   // During scripted surface manoeuvres (recall fly-in, landing, liftoff, hover
