@@ -127,6 +127,8 @@ import { portRobotCone } from './robots-wgsl.js';
 registerWebGPUPort('robot-cone', portRobotCone);
 import { portExplorerSuit } from './explorer-suit-wgsl.js';
 registerWebGPUPort('explorer-suit', portExplorerSuit);
+import { portExplorerFootShade } from './explorer-foot-shade-wgsl.js';
+registerWebGPUPort('explorer-foot-shade', portExplorerFootShade);
 import { portOperatorBody, portK9Main, portK9Fx } from './k9-body-wgsl.js';
 registerWebGPUPort('k9-operator-body', portOperatorBody);
 registerWebGPUPort('k9-main', portK9Main);
