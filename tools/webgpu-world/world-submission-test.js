@@ -74,7 +74,7 @@ async function run() {
   const { GTAOPassWebGPU } = await import('/src/webgpu/post/gtao/gtao-pass.js');
   const { WebGPUFramePipeline } = await import('/src/webgpu/frame.js');
   const gtao = new GTAOPassWebGPU(renderer, camera);
-  const frame = { world, post: { gtao } };
+  const frame = { renderer, world, post: { gtao, voyage: {}, entry: {}, holo: { prewarm() {} } } };
   const compute = device.createComputePipeline.bind(device);
   const render = device.createRenderPipeline.bind(device);
   const compiled = [];
