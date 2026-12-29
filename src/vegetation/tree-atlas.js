@@ -419,6 +419,14 @@ export function releaseTreeAtlas(atlas) {
   atlas.userData.parked = true; parked.push(atlas);
 }
 
+// On approach, put the next planet's leaves in the spare return slot
+// while the nursery grows the crowns. Never evict a return trip for this,
+// and never start a second atlas on tiers that discard it on departure.
+export function prepareTreeAtlas(seed, { styles, weights }) {
+  if (parked.length || materialBudget.leafMip || !texturesFed() || !webgpuPort('world-renderer')) return;
+  releaseTreeAtlas(createTreeAtlas(seed, styles, weights));
+}
+
 // An atlas for the leaf styles of a planet's trees, by slot; `weights` say how
 // much there is of each, and the commonest is asked for first. It can be used
 // at once: cells hold a stand-in until their pictures arrive.

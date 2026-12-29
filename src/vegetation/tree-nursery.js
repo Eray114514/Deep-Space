@@ -2,6 +2,7 @@
 // off. A temperate world has some eighty (./tree-species.js) and each is a tenth of a
 // second's work: on the main thread the ship would hang in the air for ten seconds.
 import { growOrder, planTrees, unpackTree } from './tree-species.js';
+import { prepareTreeAtlas } from './tree-atlas.js';
 
 const hands = () => Math.min(5, Math.max(1, Math.floor((globalThis.navigator?.hardwareConcurrency || 4) / 4)));
 const begun = new WeakMap();   // planet -> { done, promise }
@@ -20,7 +21,7 @@ export function treesGrown(planet) {
 }
 
 /** Resolves once a planet's trees are grown. They wait on the planet for buildFlora. */
-export function raiseTrees(planet) {
+export function raiseTrees(planet, prepareLeaves = false) {
   if (planet.flora || !nursery.spawn) return Promise.resolve();
   const known = begun.get(planet); if (known) return known.promise;
   const work = { done: false, promise: null }; begun.set(planet, work);
@@ -70,5 +71,10 @@ export function raiseTrees(planet) {
     for (let k = workers; k > 0; k--) hire();
     if (!busy) finish();
   });
+  if (prepareLeaves && nursery.detail !== 'few' && globalThis.requestIdleCallback) {
+    requestIdleCallback(() => {
+      if (!work.done && !planet.flora) prepareTreeAtlas(planet.intSeed | 0, plan);
+    }, { timeout: 900 });
+  }
   return work.promise;
 }
