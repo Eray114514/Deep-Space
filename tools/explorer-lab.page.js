@@ -10,9 +10,12 @@ import { PACE, movementIntent } from '/src/locomotion.js';
 import { createSkydiveRig } from '/src/skydive-rig.js';
 import { Motion } from '/src/skydive/motion.js';
 import { SKYDIVE_RIG_LAYER } from '/src/render-layers.js';
+import { SURFACE_WEAPONS } from '/src/surface-weapons.js';
 
 const { FirstPersonBody } = await import('/src/surface/explorer/body.js');
+const { loadShipModel, assembleShip } = await import('/src/halcyon/ship/model.js'), { shipAmbient } = await import('/src/halcyon/ship/surfaces.js'), { HALCYON } = await import('/src/halcyon/ship/ships/halcyon.js');
 const { CUFF, DEVICE } = await import('/src/surface/explorer/rig.js');
+const { woodCharts } = await import('/src/vegetation/understorey-light.js');
 
 const renderer = new WebGPURenderer({ antialias: false, reversedDepthBuffer: true, alpha: false });
 console.log('init'); await renderer.init(); console.log('renderer');
@@ -29,12 +32,16 @@ const LIGHTS = {
   clear: { sun: [3.4, 3.1, 2.7], up: 38, zenith: [.16, .30, .62], horizon: [.72, .80, .92], ground: [.20, .19, .15], exposure: .92 },
   low: { sun: [3.4, 2.2, 1.25], up: 11, zenith: [.13, .20, .38], horizon: [.95, .66, .44], ground: [.13, .11, .09], exposure: 1.1 },
   overcast: { sun: [.22, .22, .22], up: 55, zenith: [.62, .66, .72], horizon: [.42, .46, .50], ground: [.17, .17, .15], exposure: 1.0 },
-  wood: { sun: [.12, .12, .09], up: 60, zenith: [.26, .36, .20], horizon: [.10, .15, .09], ground: [.07, .07, .045], exposure: 2.6 },
-  night: { sun: [.05, .07, .11], up: 42, zenith: [.008, .012, .024], horizon: [.016, .022, .036], ground: [.005, .006, .008], exposure: 9 },
+  wood: { sun: [3.2, 3.0, 2.6], up: 48, zenith: [.10, .16, .07], horizon: [.06, .09, .05], ground: [.05, .05, .03], exposure: 2.2, sky: [.127, .184, .302], rim: [.085, .106, .124], solar: [.056, .065, .074], under: [.12, .14, .07] },
+  // as the game has it on a green world (openSky, shapeDaylightFill): the sky's share for what stands in it is small beside the sun
+  noon: { sun: [4.4, 4.15, 3.75], up: 40, zenith: [.030, .058, .125], horizon: [.10, .125, .155], ground: [.10, .11, .065], exposure: 1.05, sky: [.127, .184, .302], rim: [.085, .106, .124], solar: [.056, .065, .074], under: [.28, .30, .18] },
+  eve: { sun: [3.9, 2.5, 1.25], up: 8, zenith: [.018, .026, .042], horizon: [.13, .105, .075], ground: [.045, .04, .025], exposure: 2.0, sky: [.070, .095, .143], rim: [.159, .146, .112], solar: [.129, .108, .072], under: [.10, .085, .05] },
+  cloudy: { sun: [.35, .35, .34], up: 40, zenith: [.26, .28, .30], horizon: [.20, .22, .24], ground: [.09, .10, .06], exposure: 1.5, sky: [.86, .90, .95], rim: [.05, .05, .05], solar: [.05, .05, .05], under: [.20, .22, .13] },
+  night: { sun: [.05, .07, .11], up: 42, zenith: [.008, .012, .024], horizon: [.016, .022, .036], ground: [.005, .006, .008], exposure: 9, sky: [.010, .014, .026], rim: [.004, .005, .008], solar: [.001, .001, .002], under: [.006, .007, .008] },
 };
 const pmrem = new PMREMGenerator(renderer);
 const skies = new Map();
-const azimuth = 0.9;
+let azimuth = 0.9;
 function sunDirection(light) {
   const e = light.up * Math.PI / 180;
   return new THREE.Vector3(Math.cos(e) * Math.sin(azimuth), Math.sin(e), -Math.cos(e) * Math.cos(azimuth));
@@ -61,7 +68,8 @@ function skyAt(name, d) {
   return out;
 }
 async function sky(name) {
-  if (skies.has(name)) return skies.get(name);
+  const kept = name + azimuth;
+  if (skies.has(kept)) return skies.get(kept);
   const w = 1024, h = 512, data = new Float32Array(w * h * 4), d = new THREE.Vector3();
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const phi = ((x + .5) / w - .5) * 2 * Math.PI, th = ((y + .5) / h - .5) * Math.PI;
@@ -73,7 +81,7 @@ async function sky(name) {
   map.minFilter = map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
   const env = pmrem.fromEquirectangular(map).texture;
-  skies.set(name, env);
+  skies.set(kept, env);
   return env;
 }
 const sun = new THREE.DirectionalLight(0xffffff, 1);
@@ -150,7 +158,8 @@ await body.ready; console.log('body');
 const up = new THREE.Vector3(), east = new THREE.Vector3(), north = new THREE.Vector3(), forward = new THREE.Vector3(), foot = new THREE.Vector3();
 // (as main.js does: the head the eye is in has a shadow only)
 scene.userData.shadowLayers = new THREE.Layers(); scene.userData.shadowLayers.set(9);
-let extra = {}, scene0 = null, jump = null;
+let extra = {}, scene0 = null, jump = null, tool = null;
+const tools = {};
 const still = new THREE.Quaternion(), nowhere = new THREE.Vector3(), chair = new THREE.Group();
 for (const [w, h, d, y, z] of [[.46, .10, .46, .47, -.12], [.46, .72, .10, .86, .17], [.18, .42, .18, .21, -.08]]) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: 0x39424a, roughness: .8 }));
@@ -193,10 +202,34 @@ const SCENES = {
     walker.quat.copy(deck.q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(walker.pitch, yaw, 0, 'YXZ')));
     return { state: 'shipwalk', frameQuat: deck.q, frameOrigin: deck.o, localPos: deck.p, velocity: deck.v, eyeHeight: PACE.eye, yaw, forward: null, up: null, pitch: walker.pitch, onGround: true, swim: null, crouch: false, slide: false, groundHeight: () => 0, ...(extra.deck || {}) };
   },
+  // a tool in hand: extra.tool is which of the six, extra.input what is done with it
+  tool(t, dt) {
+    const k = extra.tool || 0;
+    if (!tools[k]) {
+      const def = SURFACE_WEAPONS[k], rig = new THREE.Group(), view = new THREE.PerspectiveCamera(def.viewFov, 16 / 9, .01, 50);
+      camera.add(view);
+      const vm = def.create({ camera, viewCamera: view, material: () => null, emit() {}, shot: (e, d) => e.clone().addScaledVector(d, 50), tracer() {}, shell() {}, recoil() {} });
+      vm.root.traverse((o) => { o.layers.set(7); for (const m of [o.material].flat()) if (m?.isMeshStandardMaterial && !m.userData.wgslWorld) portStandardMaterial(m, true); });
+      rig.add(vm.root); scene.add(rig); tools[k] = { vm, rig, fov: def.viewFov };
+    }
+    const { vm, rig } = tools[k];
+    if (t <= dt * 1.01) { vm.reset?.(); vm.draw(); }
+    eyeCamera(); rig.position.copy(camera.position); rig.quaternion.copy(camera.quaternion); rig.visible = extra.external === false; rig.updateMatrixWorld(true);
+    vm.update(dt, { grounded: true, ...(extra.input || {}) }); tool = tools[k];
+    return { held: vm.root, pitch: extra.pitch || 0 };
+  },
+  // at the ship's controls
+  pilot(t) {
+    ship.int.group.visible = true; ship.ext.group.visible = extra.external !== false && !extra.bare; ground.visible = false;
+    const { cockpit } = ship.int, z = cockpit?.seat?.userData?.drivingZ ?? HALCYON.dims.seatZ, y = HALCYON.dims.seatY;
+    if (extra.stick) cockpit.stick.rotation.set(extra.stick[1] * .22, 0, -extra.stick[0] * .22);
+    return { state: 'seated', frameQuat: still, frameOrigin: nowhere, localPos: [0, y + .018, z], yaw: 0, lookYaw: 0, pitch: extra.look || 0, forward: null, velocity: null, groundHeight: null, swim: null,
+      seatPose: { pivot: [0, y, z], yaw: 0, slide: 0, turn: 0, rudder: 0, stick: cockpit?.stick?.quaternion, throttle: cockpit?.throttle, floorY: y + .018, blend: 1 } };
+  },
   switch: (t) => ({ reach: { x: body._localPos.x + .16, z: body._localPos.z - .52, age: t - 1 } }),
   throw: (t) => ({ release: t < 1 ? 0 : Math.max(0, 1 - Math.abs(t - 1.25) / .25) }),
 };
-let clock = 0, deck = null;
+let clock = 0, deck = null, ship = null;
 function step(dt) {
   walker.update(dt);
   clock += dt;
@@ -250,7 +283,7 @@ function showGhost(mode) {
 // The script is a list of [seconds, 'KeyW ShiftLeft', { yaw rate, pitch }].
 function begin({ ground: place = 'flat', water: level = null, at = [0, 0], heading = 0, pitch = 0, more = {}, scene: play = null, wrist = null } = {}) {
   raised = wrist;
-  scene0 = SCENES[play] || null; chair.visible = false; if (jump) jump.root.visible = false;
+  scene0 = SCENES[play] || null; chair.visible = false; ground.visible = true; if (ship) ship.int.group.visible = ship.ext.group.visible = false; if (jump) jump.root.visible = false; for (const k in tools) tools[k].rig.visible = false; tool = null; camera.layers.set(0);
   sea = level; extra = more; layGround(place);
   water.visible = level !== null; water.position.y = level ?? 0;
   for (const k in keys) keys[k] = false;
@@ -277,34 +310,60 @@ function run(script, until, each) {
 // Picture ----------------------------------------------------------------
 const canvas = document.createElement('canvas'), cx = canvas.getContext('2d');
 // The player's own eyes, as main.js has them.
-function eyeCamera(fov = 62, near = .12, pitch = 0) {
+function eyeCamera(fov = 62, near = .12, pitch = 0, yaw = 0) {
   camera.position.copy(walker.posLocal); camera.position.y -= R; camera.quaternion.copy(walker.quat); camera.fov = fov; camera.near = near;
   if (scene0 === SCENES.dive) { camera.layers.enable(SKYDIVE_RIG_LAYER); camera.position.copy(jump.root.position); camera.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch); return; }
+  if (scene0 === SCENES.pilot) { camera.position.set(0, HALCYON.dims.eyeY, HALCYON.dims.eyeZ); camera.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ')); return; }
+  if (scene0 === SCENES.tool) { camera.layers.enable(7); if (tool) { camera.fov = tool.fov; camera.near = .01; } }
   const weight = body.wMove * (1 - body.wSlide) * (1 - body.wAir);
   camera.position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(body.root.quaternion), .013 * weight * body.rise); camera.rotateZ(.003 * weight * body.sway);
   camera.updateMatrixWorld(true);
 }
 let target;
 const NO_SKY = [0, 0, 0], curve = (v) => { const a = v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14); return Math.pow(Math.min(1, Math.max(0, a)), 1 / 2.2); };
-async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, exposure = 1, ghost: mode = null }) {
+hemi.layers.enableAll(); sun.layers.enableAll();
+async function draw({ sunAt = .9, outdoors = false, light = 'clear', w = 640, h = 640, ss = 2, view = {}, exposure = 1, ghost: mode = null }) {
+  azimuth = sunAt;
   const L = LIGHTS[light], env = await sky(light), W = w * ss, H = h * ss;
   if (!target || target.width !== W || target.height !== H) { target?.dispose(); target = new RenderTarget(W, H, { type: FloatType, depthTexture: new DepthTexture(W, H, FloatType) }); }
   const base = body.root.position;
-  sun.color.setRGB(...L.sun); sun.intensity = 1;
+  const aboard = scene0 === SCENES.pilot;
+  body.light.flightDeck = aboard ? 1 : 0;
+  if (aboard) {
+    shipAmbient.uShipSunDirWorld.value.copy(sunDirection(L)); shipAmbient.uShipSunColor.value.setRGB(...L.sun);
+    shipAmbient.uShipWinSky.value.setRGB(...[0, 1, 2].map((c) => (L.zenith[c] + L.horizon[c]) * .5)); shipAmbient.uShipHemiSky.value.setRGB(...L.zenith); shipAmbient.uShipHemiGround.value.setRGB(...L.ground);
+    for (const o of ship.lit) if ('envMapIntensity' in o) { o.envMap = env; o.envMapIntensity = .5; }
+  }
+  sun.color.setRGB(...L.sun); sun.intensity = aboard && !body._external ? 0 : 1;
   sun.target.position.copy(base).add(new THREE.Vector3(0, .9, 0));
   sun.position.copy(sun.target.position).addScaledVector(sunDirection(L), 12);
   groundMaterial.envMap = waterMaterial.envMap = env;
   body.setLighting({ envMap: env, envMapIntensity: 1 });
   // the page is a studio: its light is all in the picture round it, as in a room
-  body.light.room.value = 1;
+  body.light.room.value = outdoors ? 0 : 1;
+  hemi.intensity = outdoors ? 1 : 0;
+  // no trees stand over the page, but in the light of a wood
+  woodCharts.world.uWoodStand.value.w = light === 'wood' ? .85 : 0;
+  hemi.position.set(0, 1, 0);
+  hemi.skyMoments ??= { horizon: new THREE.Color(), solar: new THREE.Color(), axis: new THREE.Vector3() };
+  hemi.skyMoments.active = !!L.sky && outdoors;
+  if (hemi.skyMoments.active) {
+    hemi.skyMoments.horizon.setRGB(...L.rim); hemi.skyMoments.solar.setRGB(...L.solar); hemi.skyMoments.axis.copy(sunDirection(L)).setY(0);
+    hemi.color.setRGB(...L.sky); hemi.groundColor.setRGB(...L.under); groundMaterial.envMap = waterMaterial.envMap = null; body.light.land.value.setRGB(...L.ground);
+  } else hemi.color.setRGB(...[0, 1, 2].map((c) => (L.zenith[c] * .5 + L.horizon[c] * .5) * Math.PI)); if (!hemi.skyMoments.active) hemi.groundColor.setRGB(...[0, 1, 2].map((c) => (L.ground[c] * .8 + L.horizon[c] * .1) * Math.PI));
   camera.aspect = W / H; camera.fov = view.fov || 34; camera.near = .03;
-  if (view.device) {
+  if (view.hand !== undefined) {
+    // near a glove: from and to in centimetres, in the axes it is made in
+    const i = view.hand, k = i ? 1 : -1, mesh = body.hands.gloves[i]; mesh.updateMatrixWorld(true);
+    const { from = [-8, 34, 6], to = [-1, 0, -7], up = [0, 0, -1] } = view, there = (v, w) => new THREE.Vector3(v[0] * k, v[1], v[2]).multiplyScalar(w ? .01 : 1).applyMatrix4(w ? mesh.matrixWorld : new THREE.Matrix4().extractRotation(mesh.matrixWorld));
+    camera.position.copy(there(from, true)); camera.up.copy(there(up)); camera.lookAt(there(to, true)); camera.up.set(0, 1, 0);
+  } else if (view.device) {
     // near the projector: from and to in centimetres, in its own axes
     const m = body.rig.bones[CUFF].matrixWorld.clone().multiply(new THREE.Matrix4().compose(DEVICE.at, DEVICE.turn, new THREE.Vector3(1, 1, 1)));
     const { from = [-3, -6, 38], to = [0, 0, 7] } = view, there = (v) => new THREE.Vector3(...v).multiplyScalar(.01).applyMatrix4(m);
     camera.position.copy(there(from)); camera.up.setFromMatrixColumn(m, 1); camera.lookAt(there(to)); camera.up.set(0, 1, 0);
   } else if (view.eye) {
-    eyeCamera(view.fov, view.near, view.pitch);
+    eyeCamera(view.fov, view.near, view.pitch, view.yaw);
   } else {
     // round the body: 0 is ahead of it, a quarter turn is its left side
     const { side = 0, distance = 3.5, height: at = .95, rise = 0, across = 0 } = view;
@@ -315,9 +374,32 @@ async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, expo
     camera.position.y += rise; camera.lookAt(aim);
   }
   showGhost(mode);
+  // the arms by themselves, with nothing of the body in the way of the eye or the sun
+  const bare = view.bare ? [body.mesh, body.upper, body.pack, ...(body.shades || []).filter((m) => !/arms/.test(m.name))].filter((m) => m.visible) : [];
+  for (const k of view.hide || []) bare.push(body[k]);
+  for (const m of bare) m.visible = false;
+  if (view.pose) {
+    if (body.hands.bones) { const { POSES, curled } = await import('/src/surface/explorer/glove.js'); for (const b of body.hands.bones) b.set(typeof view.pose === 'number' ? curled(b.pose, view.pose) : POSES[view.pose]); }
+    else for (const g of body.hands.gloves) { const p = view.pose; g.morphTargetInfluences[0] = p === 'point' ? 0 : p === 'fist' ? 1 : p === 'open' ? 0 : p === 'loose' ? .46 : p === 'wheel' ? .7 : p === 'paddle' ? .08 : +p; g.morphTargetInfluences[1] = p === 'point' ? 1 : 0; }
+  }
+  body.light.heat?.value.setScalar(view.heat || 0);
+  if (view.flame) {
+    if (!window.flames) { const { registerWebGPUPort } = await import('/src/webgpu/registry.js'); const { portRoverPlume } = await import('/src/webgpu/world/materials/rover-fx-wgsl.js'); registerWebGPUPort('rover-plume', portRoverPlume); const { SuitPlumes } = await import('/src/surface/suit-plumes.js'); window.flames = new SuitPlumes(scene); }
+    for (let i = 0; i < 20; i++) window.flames.update(.05, body.root, view.flame, 1, view.dark || 0, 6, new THREE.Vector3(0, 1, 0));
+  } else window.flames?.update(.05, null, 0, 1, 0, 0, null);
   camera.updateProjectionMatrix(); scene.updateMatrixWorld(true);
   renderer.setRenderTarget(target); renderer.setClearColor(0x000000, 0); renderer.clear();
   world.beginFrame(scene, camera); world.draw(scene, camera, target, 'opaque'); world.draw(scene, camera, target, 'transparent');
+  for (const m of bare) m.visible = true;
+  if (view.pick) {
+    // what is under a point of the picture, nearest first
+    const ray = new THREE.Raycaster(); ray.layers.enableAll(); ray.setFromCamera(new THREE.Vector2(view.pick[0] / w * 2 - 1, 1 - view.pick[1] / h * 2), camera);
+    const all = [body.mesh, body.arms, body.upper, body.pack]; for (const m of all) { m.boundingSphere = null; m.boundingBox = null; }
+    for (const { object, face, distance } of all.flatMap((m) => { const side = m.material.side; m.material.side = THREE.DoubleSide; const l = []; m.raycast(ray, l); m.material.side = side; return l; }).sort((a, b) => a.distance - b.distance).slice(0, 6)) {
+      const g = object.geometry.attributes, c = [face.a, face.b, face.c], kind = g._kind || g.kind, show = (a) => c.map((i) => [0, 1, 2].map((k) => +a.getComponent(i, k).toFixed(3)));
+      console.log(object.name, distance.toFixed(4), 'rest', JSON.stringify(show(g.position)), 'n', JSON.stringify(show(g.normal)), 'kind', kind && JSON.stringify(show(kind)), Object.keys(g).join());
+    }
+  }
   const px = await renderer.readRenderTargetPixelsAsync(target, 0, 0, W, H);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   const im = cx.createImageData(w, h), row = px.length / H, d = new THREE.Vector3(), e = L.exposure * exposure;
@@ -340,6 +422,12 @@ async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, expo
 
 // One job: play the script and take a picture at each of `times`.
 window.play = async ({ start = {}, script = [[1, '']], times = [1], shot = {}, views = [{}] }) => {
+  if (start.scene === 'pilot' && !ship) {
+    ship = assembleShip(await loadShipModel(), HALCYON, null); ship.lit = new Set();
+    scene.add(ship.ext.group, ship.int.group);
+    for (const g of [ship.ext.group, ship.int.group]) g.traverse((o) => { if (o.isMesh) o.frustumCulled = false; for (const m of [o.material].flat()) if (m) ship.lit.add(m); });
+    console.log('ship');
+  }
   begin(start); bad.length = 0;
   const out = [];
   for (const t of times) { run(script, t); for (const v of views) out.push(await draw({ ...shot, ...v, view: { ...shot.view, ...v.view } })); }
