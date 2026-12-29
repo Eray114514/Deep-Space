@@ -38,6 +38,19 @@ import { publishScanBatch } from '../src/vegetation/scan-batch.js';
     warm.paint(chart, { planet: world }, null, [], eye);
     assert.deepEqual(chart.map.image.data, expected);
   }
+  // Old tiles can be used after the chart moves, but a stone changes
+  // both soil and moss. Compare the CPU values and all four map channels.
+  const rock = { root: eye.clone(), contactRadius: 2 };
+  for (const [x, stones] of [[0, [rock]], [8, [rock]], [8, []], [0, []]]) {
+    const at = eye.clone().setX(x);
+    chart.x = x / 2048;
+    fresh.paint(chart, { planet: world }, null, stones, at);
+    const pixels = chart.map.image.data.slice(), cold = new Grove();
+    chart.map.image.data.fill(0);
+    cold.paint(chart, { planet: world }, null, stones, at);
+    assert.deepEqual(fresh.planes, cold.planes);
+    assert.deepEqual(pixels, chart.map.image.data);
+  }
 }
 
 {

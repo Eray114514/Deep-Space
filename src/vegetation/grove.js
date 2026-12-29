@@ -395,9 +395,24 @@ export class Grove {
     const data = chart.map.image.data;
     for (let y = 0; y < SIDE; y += 16) for (let x = 0; x < SIDE; x += 16) {
       const tile = this.tiles.get((this.top+y)*65536+this.left+x);
+      // A new tree or rock usually changes only a few of these pixels.
+      // Compare all five live inputs exactly, even when the chart shifts.
+      const warm = !!tile.paint;
+      const paint = tile.paint ??= new Float32Array(16 * 16 * 10);
       for (let j=y; j<y+16; j++) for (let i=x; i<x+16; i++) {
         const k = j*SIDE+i, row = j*WIDTH+i+START;
-        const base = 9*((j-y)*16+(i-x));
+        const at = (j-y)*16+(i-x), base = 9*at, p = 10*at;
+        if (warm && paint[p] === bare[k] && paint[p+1] === moss[k] && paint[p+2] === trail[k]
+            && paint[p+3] === roof[k] && paint[p+4] === gap[k]) {
+          bare[k] = paint[p+5]; moss[k] = paint[p+6]; trail[k] = paint[p+7]; roof[k] = paint[p+8];
+          data[row] = Math.round(bare[k]*255);
+          data[row+SIDE] = Math.round(moss[k]*255);
+          data[row+WIDTH*SIDE] = paint[p+9] & 255;
+          data[row+WIDTH*SIDE+SIDE] = paint[p+9] >> 8;
+          continue;
+        }
+        paint[p] = bare[k]; paint[p+1] = moss[k]; paint[p+2] = trail[k];
+        paint[p+3] = roof[k]; paint[p+4] = gap[k];
         const wood = tile[base], wet = tile[base+1], patch = tile[base+2];
         const broad = tile[base+3], fine = tile[base+4], breaks = tile[base+5];
         const contour = tile[base+6], grade = tile[base+7];
@@ -422,6 +437,9 @@ export class Grove {
         data[row+SIDE] = Math.round(moss[k]*255);
         data[row+WIDTH*SIDE] = Math.round(wear*255);
         data[row+WIDTH*SIDE+SIDE] = Math.round(shade*255);
+        paint[p+5] = bare[k]; paint[p+6] = moss[k]; paint[p+7] = trail[k]; paint[p+8] = roof[k];
+        // These two bytes were rounded before storing the float32 planes.
+        paint[p+9] = data[row+WIDTH*SIDE] | (data[row+WIDTH*SIDE+SIDE] << 8);
       }
     }
     this.version++;
