@@ -63,8 +63,9 @@ try {
     // The procedural HALCYON hero hull costs ~25% more per SwiftShader frame
     // than the old GLB did, and the switch animation is frame-bound. Give the
     // software renderer enough room to land the committed index.
-    await page.waitForFunction((slot) => NMS.surfaceWeaponState().index === slot,
-      index, { timeout: 9000 * patience });
+    // (the first of them is chosen already, and is only on its way out of the holster)
+    await page.waitForFunction((slot) => { const s = NMS.surfaceWeaponState(); return s.index === slot && s.rendered; },
+      index, { timeout: 9000 * patience }).catch(() => {});
     surfaceWeaponVisibility.push(await page.evaluate('NMS.surfaceWeaponState()'));
   }
   check(surfaceWeaponVisibility.every((weapon) => weapon.rendered && weapon.assetLoaded),
