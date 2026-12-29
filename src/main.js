@@ -9678,9 +9678,17 @@ function updateFrame(rafTs) {
       stageNearScans();
       stageNearScans = null;
     }
-    // The opening nursery covers only the home world. Give every descent
-    // the same head start, before the far field needs the atlas and voxels.
-    if ((openingOrbit || nearestAlt < 300000) && !nearest.flora && !nearest.nursery && nearest.type !== 'artificialHabitat') {
+    // A selected course can change many times in the map. Only grow the
+    // destination after the drive engages, or on entering a low orbit.
+    const goal = spaceCtl.voyage?.goal;
+    const destination = goal?.body || goal?.far?.bodyById.get(goal.bodyId);
+    if (destination?.lod && destination !== nearest && !destination.isGasGiant
+        && destination.type !== 'artificialHabitat' && !destination.flora && !destination.nursery) {
+      raiseTrees(destination);
+    }
+    const approaching = loadingCleared && !arrival && nearestAlt < nearest.R;
+    if ((openingOrbit || approaching || nearestAlt < 300000)
+        && !nearest.flora && !nearest.nursery && nearest.type !== 'artificialHabitat') {
       raiseTrees(nearest);
     }
     // Keep the normal hidden high-altitude field. Stagger the two uploads
