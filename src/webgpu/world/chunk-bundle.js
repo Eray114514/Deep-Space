@@ -1,3 +1,5 @@
+import { drawGround } from '../../ground-visible.js';
+
 // Draw order changes with depth and visibility. Keep surviving chunks
 // in the same dynamic uniform slots without changing that draw order.
 // Scratch belongs to the leased batch so nested cameras cannot overwrite it.
@@ -30,7 +32,7 @@ export function chunkSlots(owner, batch, items, plants = false) {
 // Reuse the recorded vertex/index bindings of an indexed terrain or water
 // chunk. Its LOD morph can still upload into the same buffer on every frame.
 // The caller stages object uniforms before executing the bundles in draw order.
-export function chunkBundle(world, entry, geometry, layout, objects, first, second, color, depth, formats = null, objectGroup = objects.group, slot = objects.count, shadow = null, ahead = false) {
+export function chunkBundle(world, entry, geometry, layout, objects, first, second, color, depth, formats = null, objectGroup = objects.group, slot = objects.count, shadow = null, ahead = false, mask = 0) {
   const index = geometry.index;
   if (!index || !first || layout.constants || layout.updates.length || layout.sources.includes(null)) return null;
   const format = index.array instanceof Uint32Array ? 'uint32' : 'uint16';
@@ -55,7 +57,7 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
     // nor must the depth that is laid ahead of the colours.
     cache = entry[ahead ? 'aheadChunkCommands' : 'temporalChunkCommands'] ??= { vertices: [] };
   } else cache = entry.chunkCommands ??= { vertices: [] };
-  let changed = cache.layout !== layout || cache.slot !== slot || cache.first !== first || cache.second !== second
+  let changed = cache.mask !== mask || cache.layout !== layout || cache.slot !== slot || cache.first !== first || cache.second !== second
     || cache.frame !== frame || cache.objects !== objectGroup || cache.material !== entry.materialGroup
     || cache.index !== indexBuffer || cache.format !== format || cache.start !== start || cache.end !== end;
   for (let i = 0; i < layout.sources.length; i++) {
@@ -70,7 +72,7 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
     // Streaming often moves a chunk to a new slot on every draw. Only record
     // commands after the same bindings have survived a second draw.
     cache.vertices.length = layout.sources.length;
-    Object.assign(cache, { layout, slot, first, second, frame, objects: objectGroup,
+    Object.assign(cache, { mask, layout, slot, first, second, frame, objects: objectGroup,
       material: entry.materialGroup, index: indexBuffer, format, start, end, bundle: null, shade: null });
     return null;
   }
@@ -101,7 +103,8 @@ function record(world, cache, objects, first, second, color, depth, formats, sha
   for (let i = 0; i < cache.vertices.length; i++) encoder.setVertexBuffer(i, cache.vertices[i]);
   encoder.setIndexBuffer(cache.index, cache.format);
   encoder.setPipeline(first);
-  encoder.drawIndexed(cache.end - cache.start, 1, cache.start);
+  if (cache.mask) drawGround(encoder, cache.mask, cache.end);
+  else encoder.drawIndexed(cache.end - cache.start, 1, cache.start);
   if (second) {
     encoder.setPipeline(second);
     encoder.drawIndexed(cache.end - cache.start, 1, cache.start);

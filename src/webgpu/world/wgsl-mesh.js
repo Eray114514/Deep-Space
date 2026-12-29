@@ -149,6 +149,7 @@ import { previousObject, previousValues } from './temporal-inputs.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, ShadowTiles, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
+import { visibleGround, drawGround } from '../../ground-visible.js';
 import { packGroundLayout, packGroundSurface } from './ground-surface.js';
 import { groundView } from './ground-pages.js';
 import { VegetationDraws } from './vegetation-draws.js';
@@ -1488,7 +1489,7 @@ export class WgslWorldRenderer {
     uploaded.set(words);
   }
 
-  #bindGeometry(pass, layout, mesh, instanced, group, entry, rigid) {
+  #bindGeometry(pass, layout, mesh, instanced, group, entry, rigid, mask = 0) {
     const geometry = mesh.geometry;
     // (the shade of the plants is drawn from the list of those plants)
     const listed = mesh.userData.shadeOf ?? mesh;
@@ -1544,6 +1545,7 @@ export class WgslWorldRenderer {
       if (plants) this.vegetation.draw(pass, listed, start, end - start, instances);
       // A static layer may name the stretches of its copies that are in view.
       else if (spans) for (let i = 0; i < spans.length; i += 2) pass.drawIndexed(end - start, spans[i + 1], start, 0, spans[i]);
+      else if (mask) drawGround(pass, mask, end);
       else pass.drawIndexed(end - start, instances, start);
     } else {
       if (plants) this.vegetation.draw(pass, mesh, start, end - start, instances);
@@ -2004,12 +2006,12 @@ export class WgslWorldRenderer {
         activePipeline = activeMaterial = activeFrame = null;
         this.stats.drawn += run.length;
       } else {
-        const { mesh, layout, entry, pipeline, objectGroup, slot, material } = run;
+        const { mesh, layout, entry, pipeline, objectGroup, slot, material, mask } = run;
         if (!activeFrame) pass.setBindGroup(0, activeFrame = this.frameGroup);
         if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
         pass.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
         if (material !== activeMaterial) pass.setBindGroup(2, activeMaterial = material);
-        this.#bindGeometry(pass, layout, mesh, false, null, entry);
+        this.#bindGeometry(pass, layout, mesh, false, null, entry, null, mask);
         this.stats.drawn++;
       }
     }
@@ -2026,6 +2028,7 @@ export class WgslWorldRenderer {
     else if (!paired || ahead) {
       items.sort((a, b) => a.renderOrder - b.renderOrder);
       if (phase === 'opaque') orderTerrain(items, camera, this.terrainRun ??= []);
+      if (paired && ahead) visibleGround(items, camera);
     }
 
     const colorTexture = this.gpuTexture(target.texture);
@@ -2107,6 +2110,7 @@ export class WgslWorldRenderer {
         ? this.streams.objectGroup(objects, mesh, entry, camera, temporal.frame, streamMask,
           (plants || mesh.userData.shadeOf) && this.vegetation.meshes.get(mesh.userData.shadeOf ?? mesh)?.prior)
         : objects.group;
+      const mask = paired && ahead ? mesh.groundMask : 0;
       const coverage = plants && first && desc.depthEntry && !group && !split && this.depthVariants?.get(first);
       if (this.bundlePlants && temporal && instanced && (plants || mesh.userData.shadeOf)
           && !group && !split && !state.deformationLayout && !rigid
@@ -2125,7 +2129,7 @@ export class WgslWorldRenderer {
           && !geometry.isInstancedBufferGeometry && !state.deformationLayout && (!split || second)
           && mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender
           && mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender) {
-        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup, slot, null, ahead);
+        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup, slot, null, ahead, mask);
         if (paired && own) {
           const pipeline = desc.distantLand ? this.distantPipeline(own, mesh, camera, desc) : own;
           const shade = bundle && groundShade(this, entry, objects, pipeline, colorTexture, depthTexture, temporal.formats);
@@ -2134,7 +2138,7 @@ export class WgslWorldRenderer {
             shadeRun.push(shade);
           } else {
             shadeRun = null;
-            paired.runs.push({ mesh, layout, entry, objectGroup, slot, pipeline, material: entry.materialGroup });
+            paired.runs.push({ mesh, layout, entry, objectGroup, slot, pipeline, mask, material: entry.materialGroup });
           }
         }
         if (bundle) {
@@ -2159,7 +2163,7 @@ export class WgslWorldRenderer {
         if (coverage) crowns.push({ mesh, layout, entry, objectGroup, first: coverage.shade, slot: objects.count - 1 });
         const pipeline = coverage ? coverage.depth : first;
         if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
-        this.#bindGeometry(pass, layout, mesh, instanced, group, entry, rigid?.get(mesh));
+        this.#bindGeometry(pass, layout, mesh, instanced, group, entry, rigid?.get(mesh), mask);
         this.stats.drawn++;
       }
       if (second) {

@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { cubeFaces as FACE_FN } from './terrain-grid.js';
+import { groundOrder } from './ground-blocks.js';
 import { buildVertices, SurfaceStream } from './terrain-vertices.js';
 import { TerrainMorphAttribute, expandMorph } from './terrain-morph.js';
 export { skirtDropForMorph } from './terrain-vertices.js';
@@ -1452,6 +1453,18 @@ export class ChunkedLOD {
           const c01 = cornerMorph(s1, s2, sd01);
           const c11 = cornerMorph(s1, s3, sd11);
 
+          const geometry = node.mesh.geometry;
+          if (geometry.groundEdges) {
+            // Different levels, a moving corner, or an unresolved neighbour
+            // still need the skirt. A fixed shared edge does not.
+            const changing = (s0 || c00 || c10 ? 1 : 0) | (s1 || c01 || c11 ? 2 : 0)
+              | (s2 || c00 || c01 ? 4 : 0) | (s3 || c10 || c11 ? 8 : 0);
+            let mask = 0;
+            for (let i = 0; i < geometry.groundEdges.length; i++) {
+              if (changing & (1 << geometry.groundEdges[i])) mask |= 1 << i;
+            }
+            geometry.groundSkirts = mask;
+          }
           const prev = node._appliedMorph;
           if (!prev
             || Math.abs(prev[0] - base) > 1e-6
@@ -1583,6 +1596,19 @@ export class ChunkedLOD {
     } else {
       geo.setIndex(new THREE.BufferAttribute(topology.array, 1));
       geo.index.gridTopology = topology;
+    }
+    if (payload.groundBlocks && bands) {
+      geo.groundBlocks = payload.groundBlocks;
+      geo.groundSkirts = (1 << skirtEdgeIds.length) - 1;
+      if (skirtEdgeIds.length) geo.groundEdges = skirtEdgeIds;
+      // Preserve the topology used for parent interpolation. The immutable
+      // index is shared, except where a tile has chosen its own diagonals.
+      if (payload.diagonals) geo.index.array = groundOrder(geo.index.array);
+      else {
+        const ordered = topology.ordered ??= new THREE.BufferAttribute(groundOrder(topology.array), 1);
+        geo.index.array = ordered.array;
+        geo.index.gridTopology = ordered;
+      }
     }
     geo.isStreamedGrid = true;
     if (bands) geo.gridMorph = { topology, cells: N, skirt: edges };

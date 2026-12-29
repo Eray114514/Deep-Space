@@ -1,3 +1,4 @@
+import { groundBlocks } from './ground-blocks.js';
 // One vertex builder for synchronous roots, incremental fallback and workers.
 // Keep double positions until rebasing. Only numeric arrays cross the thread
 // boundary. The module worker has no import map, so use the shared core.
@@ -747,5 +748,8 @@ export function prepareVertices(field, request, grid) {
     radius2 = Math.max(radius2, center.distanceToSquared(_p1.fromArray(points, i)));
   }
   mesh.bounds = [center.x, center.y, center.z, Math.sqrt(radius2)];
+  if (cells === 64 && mesh.shadow && mesh.stride === 19) {
+    mesh.groundBlocks = groundBlocks(mesh.relativePositions, mesh.shadow.packed, mesh.packed, mesh.diagonals, node.centerPos);
+  }
   return mesh;
 }
