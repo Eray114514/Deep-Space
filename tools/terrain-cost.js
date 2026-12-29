@@ -9,7 +9,12 @@ export function instrumentTerrain(source) {
   }
   const depth = source.includes('this.groundDepth(own, mesh, camera, desc)')
     ? 'this.groundDepth(own, mesh, camera, desc)' : 'this.depthVariants?.get(own)?.depth';
-  edit('const first = ahead ? ' + depth, 'const first = ahead ? window.terrainProbe(' + depth + ', true)');
+  // The grid-only depth pipeline drops the surface attributes. Switch to
+  // the general layout when a probe needs the full colour vertex inputs.
+  const measured = depth.startsWith('this.groundDepth')
+    ? '(/^(current|position)(-tiny)?$/.test(window.terrainCut) ? this.depthVariants?.get(own)?.depth : ' + depth + ')'
+    : depth;
+  edit('const first = ahead ? ' + depth, 'const first = ahead ? window.terrainProbe(' + measured + ', true)');
   edit('const pipeline = desc.distantLand ? this.distantPipeline(own, mesh, camera, desc) : own;',
     'const pipeline = window.terrainProbe(desc.distantLand ? this.distantPipeline(own, mesh, camera, desc) : own, false);');
   edit('if (paired && !ahead) {', `if ((ahead || label === 'ground') && window.terrainCut?.endsWith('-tiny')) {
@@ -61,7 +66,8 @@ export function installTerrainProbe() {
       const [marker, value] = {
         constant: ['', 'vec4f(0.5)'],
         palette: ['let nearK = ', 'diffuseColor'],
-        layers: ['initializeSurfaceMedium(vLocalPos);', 'diffuseColor'],
+        layers: [code.includes('prepareSurfaceStars(vLocalPos, landNeedsTransmission());')
+          ? 'prepareSurfaceStars(vLocalPos, landNeedsTransmission());' : 'initializeSurfaceMedium(vLocalPos);', 'diffuseColor'],
         detail: ['var material: PhysicalMaterial;', 'vec4f(diffuseColor.rgb + normal, roughnessFactor)'],
         light: ['var fragColor = vec4f(reflectedLight.', 'vec4f(reflectedLight.indirectDiffuse + reflectedLight.directDiffuse + reflectedLight.indirectSpecular + reflectedLight.directSpecular, 1.0)'],
       }[cut];
