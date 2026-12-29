@@ -721,17 +721,23 @@ export class WgslWorldRenderer {
 
   /* ---- pipelines */
 
-  shaderModule(code, label) {
-    let module = this.programs.get(code);
-    if (!module) {
-      module = this.device.createShaderModule({ label: label || 'wgsl-world', code });
-      this.programs.set(code, module);
+  // A temporal draw uses the rewritten text alone. Keep the original as a
+  // shared source key until a shadow, a private view or a colour pass needs it.
+  shaderModule(code, label, sourceOnly = false) {
+    let source = this.programs.get(code);
+    if (!source) {
+      this.programs.set(code, source = { label: label || 'wgsl-world', sourceOnly: true });
+      this.sources.set(source, code);
+    }
+    if (sourceOnly) return source;
+    if (!source.module) {
+      const module = source.module = this.device.createShaderModule({ label: source.label, code });
       this.sources.set(module, code);
       module.getCompilationInfo().then(info => {
         for (const m of info.messages) if (m.type === 'error') console.error(`WGSL world material "${label}" ${m.lineNum}:${m.linePos} ${m.message}`);
       });
     }
-    return module;
+    return source.module;
   }
 
   // Warm-up meshes often have cloned materials. Explicit bind group layouts
@@ -771,7 +777,7 @@ export class WgslWorldRenderer {
     }).join(',');
     const layout = computeUniformLayout(desc.layout || []);
     const code = desc.adapt ? desc.adapt(desc.code, this.device) : desc.code;
-    const module = this.shaderModule(FRAME_WGSL + (desc.pointSprites ? POINT_SPRITE_WGSL : '') + code, material.name);
+    const module = this.shaderModule(FRAME_WGSL + (desc.pointSprites ? POINT_SPRITE_WGSL : '') + code, material.name, true);
     const entries = [];
     if (layout.byteSize) entries.push({ binding: 0, visibility: STAGES, buffer: { type: 'uniform' } });
     const sampleTypes = types ? types.split(',') : [];
@@ -1017,6 +1023,8 @@ export class WgslWorldRenderer {
         texts.set(text, this.shaderModule(code, material.name + '.motion'));
       }
       module = texts.get(text);
+    } else if (module.sourceOnly) {
+      module = module.module ?? this.shaderModule(this.sources.get(module), module.label);
     }
     const constants = temporal ? desc.temporalConstants : undefined;
     const vertex = { module, entryPoint: temporal ? 'temporalVertex' : entryPoint, buffers,
@@ -1027,7 +1035,7 @@ export class WgslWorldRenderer {
         label: `wgsl-world-shadow:${material.name || 'material'}`,
         layout: state.pipelineLayout,
         vertex,
-        fragment: desc.shadowEntry ? { module: state.module, entryPoint: desc.shadowEntry, targets: [] } : undefined,
+        fragment: desc.shadowEntry ? { module, entryPoint: desc.shadowEntry, targets: [] } : undefined,
         primitive: { topology: st.topology || 'triangle-list', cullMode, frontFace: 'ccw' },
         // Shadow maps keep WebGL's depth sense: near 0, far 1, LEQUAL.
         depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: 'less-equal' },
