@@ -116,8 +116,9 @@ export const WASHED = [1.5, 7, 0.12];
 export const COAST = [1.2, 2.4], STRAND = 0.04, ASHORE = 16, PACE = 160;
 // A valley shows once a grid has this much more than two points to it
 export const LATE = 1.69;
-// The reaches that leave the nodes of the map, 32 x 32 of them for each face
-const PIECE = 3 * STRIDE, HELD = 6 * 1024;
+// A sample looks up a 5 by 5 neighbourhood. Keep a wider square on each
+// face so a lookup spanning two edges cannot evict its own river segments.
+const PIECE = 3 * STRIDE, HELD = 6 * 256;
 // Lists of all blocks share one ring, the oldest giving way to the newest.
 // Their reaches are measured from the middle of the block, which leaves
 // single precision fine enough and a thread's copy small.
@@ -271,7 +272,7 @@ export class Landform {
 
   // The reach that leaves one node of the map, laid once and kept.
   reach(p) {
-    const n = this.n, f = Math.floor(p / (n * n)), rest = p - f * n * n, slot = f * 1024 + (rest & 31) + ((rest >> this.shift - 2 & 31) << 5), o = slot * PIECE;
+    const n = this.n, f = Math.floor(p / (n * n)), rest = p - f * n * n, slot = f * 256 + (rest & 15) + (((rest >> (this.shift - 2)) & 15) << 4), o = slot * PIECE;
     if (this.reachKeys[slot] === p) return o;
     const { bed, width, widths, flow } = this, q = this.receiver(p), next = this.receiver(q); this.reachKeys[slot] = p;
     const hp = Math.max(SHOAL, bed[p] * 0.5), hq = Math.max(SHOAL, bed[q] * 0.5), hn = Math.max(SHOAL, bed[next] * 0.5);
