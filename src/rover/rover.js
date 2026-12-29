@@ -25,7 +25,7 @@ const { clamp, lerp, smoothstep, smootherstep } = THREE.MathUtils;
 const V = THREE.Vector3, Q = THREE.Quaternion, M = THREE.Matrix4;
 const UP = new V(0, 1, 0), RIGHT = new V(1, 0, 0);
 const REACH_DOOR = 1.5;                         // how near a door one has to stand
-const STEEP = 33, NEAREST = 7, FURTHEST = 42;   // degrees; metres from the player a pad may be
+const STEEP = 33, NEAREST = 7, FURTHEST = 60;   // degrees; metres from the player a pad may be
 const DRIVES = 420;                             // metres it comes by itself
 const SEEK = 170, LOOKS = 260;                  // metres about the walker a clearing is looked for, and heights read for it in a frame
 const room = (r) => (r > .14 ? 7.6 : 4.6) + r;  // from the middle of a pad to a trunk so thick: the hoist comes down between the crowns
@@ -125,29 +125,33 @@ export class MotorPool {
 
   /** The key that calls it: shows a place to point it to, and puts that away again. */
   call(state) {
-    if (!this.ready) { this.requested = state === 'walk'; this.load(); return false; }
     if (this.aboard || state !== 'walk' || !this.walk.planet) return false;
-    if (this.walk.planet.isGasGiant || this.walk.planet.landable === false) return false;
-    if (this.flight && !this.flight.leaving) { this.say('rover.busy'); return true; }
+    if (this.walk.planet.isGasGiant || this.walk.planet.landable === false) return this.#no('rover.no.here');
+    if (this.walk.swimming || this.walk.swimBlend > .3) return this.#no('rover.no.swim');
+    // still on its way over the net: it is asked for all the same, and the choice opens when it is there
+    if (!this.ready) { this.requested = true; this.wanted = true; this.say('rover.wait'); this.load(); return true; }
+    if (this.flight && !this.flight.leaving) return this.#no('rover.busy');
     this.picking = !this.picking;
     this.search = this.spare = null;
     if (this.picking) this.cue('ui');
     return true;
   }
 
+  #no(why) { this.say(why); this.audio.cue('denied'); return true; }
+
   /** The key that agrees. */
   confirm() {
     if (!this.picking) return false;
     const to = this.site.good ? this.site : this.spare;
     if (!to) { this.audio.cue('denied'); return true; }
-    this.picking = false;
+    this.picking = false; this.words = null;
     this.send(to.local.clone(), to.ahead.clone());
     return true;
   }
 
   send(local, ahead) {
     const planet = this.walk.planet;
-    if (!this.#clearLoad(planet, local, ahead)) { this.audio.cue('denied'); return; }
+    if (!this.#clearLoad(planet, local, ahead)) { this.#no('rover.why.ship'); return; }
     const far = this.where === 'ground' && this.patch.planet === planet ? this.stand.local.distanceTo(local) : Infinity;
     this.target = { planet, local, ahead };
     const upright = this.chassis.lean < 1.05 && !this.chassis.afloat;
@@ -273,7 +277,7 @@ export class MotorPool {
     // what its brakes hold it on, with some to spare: less on ice and loose sand than on turf
     const slope = Math.atan(Math.hypot(gx, gz)) * 180 / Math.PI;
     if (slope > Math.min(STEEP, Math.atan(.86 * patch.grip()) * 180 / Math.PI)) return 'steep';
-    if (hs.some(([x, z, y]) => Math.abs(y - mean - gx * x - gz * z) > .62)) return 'rough';
+    if (hs.some(([x, z, y]) => Math.abs(y - mean - gx * x - gz * z) > .85)) return 'rough';
     const me = patch.toPatch(walk.posLocal, _a);
     if (Math.hypot(me.x, me.z) < NEAREST) return 'close';
     for (const t of patch.trunks) if (Math.hypot(t.x, t.z) < room(t.r)) return 'trees';
@@ -713,9 +717,10 @@ export class MotorPool {
 
   /** ctx: { state, paused, nav, light, night: 0..1, air: 0..1, rain: 0..1, environment, intensity, clock, distanceShip, camera } */
   update(dt, ctx) {
-    if (!this.ready) return;
     const live = ctx.paused ? 0 : dt, { nav } = ctx;
     this.time += live;
+    if (!this.ready) return;
+    if (this.wanted) { this.wanted = false; this.words = null; if (ctx.state === 'walk' && !this.aboard && !this.flight && !this.walk.swimming) { this.picking = true; this.search = this.spare = null; this.cue('ui'); } }
     if (ctx.hall && this.where === 'orbit' && !this.flight) { this.#exhibit(live, ctx); return; }
     if (this.shown) this.#leaveHall();
     if (this.picking && (ctx.state !== 'walk' || this.aboard)) this.picking = false;
@@ -888,7 +893,8 @@ export class MotorPool {
 
   /** What the key would do now: 'call' it down from orbit, 'bring' it here, or it is 'coming'; null when it is at hand or cannot come. */
   get calling() {
-    if (!this.ready || this.aboard || this.walk.swimming || this.walk.swimBlend > .3) return null;
+    if (this.aboard || this.walk.swimming || this.walk.swimBlend > .3) return null;
+    if (!this.ready) return this.wanted ? 'coming' : 'call';
     if (this.errand || this.flight?.kind === 'down' || this.flight?.again) return 'coming';
     if (this.flight) return null;
     if (this.where === 'orbit') return 'call';

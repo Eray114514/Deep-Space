@@ -5417,9 +5417,13 @@ function flySuit(dt, body) {
   audio.sfx?.loop('suit_burn', 0.34 * Math.min(1, power) ** 1.4, power > 0 ? 0.03 : 0.09);
 }
 function updateMotorPool(dt) {
-  if (!motorPool?.ready) { if (motorPool && (state === 'walk' || departure && loadingCleared)) motorPool.load(); return; }
+  if (!motorPool?.ready) {
+    if (motorPool && (state === 'walk' || departure && loadingCleared)) { motorPool.load(); motorPool.update(dt, roverScene); }
+    return;
+  }
   const planet = motorPool.patch.planet, c = roverScene;
-  if (planet && !universe.system?.planets?.includes(planet) && !universe.system?.bodies?.includes?.(planet)) motorPool.stow();
+  // Left behind in another system it goes back up, once: it is in orbit from then on, and may be asked for.
+  if (planet && (motorPool.where !== 'orbit' || motorPool.flight) && !universe.system?.planets?.includes(planet) && !universe.system?.bodies?.includes?.(planet)) motorPool.stow();
   c.state = state; c.paused = paused; c.light = outdoorLight(); c.hall = roverHall();
   if (planet) {
     const high = _v.copy(planet.sunDirLocal).dot(_v2.copy(motorPool.stand.local).normalize());
