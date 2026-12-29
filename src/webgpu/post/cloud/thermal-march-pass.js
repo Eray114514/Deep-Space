@@ -81,11 +81,11 @@ export class ThermalMarchPass extends WgslPass {
     ]);
   }
 
-  async prewarmAsync(formats) {
-    await Promise.all([
-      super.prewarmAsync(formats), this.trace.prewarmAsync(['rgba32float']),
-      this.remote.prewarmAsync(['rgba32float']), this.sparse.prewarm(),
-    ]);
+  // The game uses the compute path even on a frame without history.
+  // Reference, inspection and oversized targets use the raster passes
+  // on demand. Compiling both sets at startup duplicates the entire march.
+  prewarmAsync() {
+    return this.sparse.prewarm();
   }
 
   // The rays of the last frame, before the next ones take their place. There are
