@@ -8,6 +8,7 @@ import { portStandardMaterial } from '/src/webgpu/world/standard-wgsl.js';
 import { WalkControls, keys } from '/src/controls.js';
 import { PACE, movementIntent } from '/src/locomotion.js';
 import { createSkydiveRig } from '/src/skydive-rig.js';
+import { Motion } from '/src/skydive/motion.js';
 import { SKYDIVE_RIG_LAYER } from '/src/render-layers.js';
 
 const { FirstPersonBody } = await import('/src/surface/explorer/body.js');
@@ -169,14 +170,16 @@ const SCENES = {
     return { state: 'shipwalk', frameQuat: still, frameOrigin: nowhere, localPos: rise <= .001 ? [0, 0, z] : [at[0], 0, at[2]], eyeHeight: Math.max(1.15, at[1]), yaw: a, pitch: -.24 * lean, forward: null, velocity: null, groundHeight: null, onGround: true,
       seatPose: { pivot: [0, -.018, z], floorY: 0, yaw: a, slide, turn, rudder: 0, blend: 1 - rise } };
   },
-  // off the ramp, through the air, and under the canopy: skydive.js in short, eye at the middle of it
-  dive(t) {
-    if (!jump) { jump = createSkydiveRig(); jump.root.position.set(0, 3, 0); scene.add(jump.root); }
+  // falling, opening at three seconds, a turn from eight to ten (all of a jump is in skydive-lab.mjs)
+  dive(t, dt) {
+    if (!jump) { jump = createSkydiveRig(); jump.lights.visible = false; jump.motion = new Motion(); scene.add(jump.root); }
+    if (t <= dt * 1.01) { jump.motion.reset(54); jump.motion.time = 6; }
+    const m = jump.motion, pull = t - 3 > 0 ? t - 3 : -1, tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(m.hung ? m.pitch : 0, 0, -(m.hung ? m.roll : m.bank)));
+    m.update(dt, { pull, side: t > 8 && t < 10 ? -1 : 0, agl: 900 });
     jump.root.userData.external = extra.external !== false;
-    const deploy = Math.min(1, Math.max(0, (t - 3) / 1.8)), turn = t > 6 ? Math.min(1, (t - 6) / .8) * (t < 8 ? 1 : 0) : 0;
-    jump.update({ planet: { frameOrientation: still }, quat: still, posLocal: new THREE.Vector3(0, 1, 0), deployT: deploy, phase: t > 3 ? 'canopy' : 'freefall', time: t, airspeed: t > 4.5 ? 14 : 55, dive: 0, agl: 900, brakeLeft: .1 + .75 * turn, brakeRight: .1, collapse: 0 }, still, 1.6);
-    jump.root.visible = true;
-    return { state: 'skydive', foregroundArms: true, pitch: extra.pitch || 0, lookYaw: 0, frameQuat: jump.root.quaternion, frameOrigin: jump.root.position, localPos: [0, -PACE.eye, 0], forward: null, velocity: null, groundHeight: null, dive: { deployT: deploy, hands: jump.hands } };
+    jump.update({ planet: { frameOrientation: still }, heading: still, body: tilt, hang: m, posLocal: new THREE.Vector3(0, 1, 0), velocity: new THREE.Vector3(m.aside, -m.down, -m.ahead), offset: new THREE.Vector3(0, 3, 0),
+      jump: { tuck: 0, slow: 0, lean: 0, brace: 0, buffet: m.buffet }, pull, time: t, agl: 900, brakeLeft: m.brakeLeft, brakeRight: m.brakeRight, gust: m.gust, tips: m.tips, shock: m.shock }, dt, 1.6);
+    return { state: 'skydive', armLayer: SKYDIVE_RIG_LAYER, pitch: extra.pitch || 0, lookYaw: 0, frameQuat: jump.root.quaternion, frameOrigin: jump.root.position, localPos: [0, -PACE.eye, 0], forward: null, velocity: null, groundHeight: null, dive: jump.jumper };
   },
   // aboard and in the hangar: the same pace, in a frame that is carried along
   deck(t, dt) {
@@ -282,7 +285,7 @@ function eyeCamera(fov = 62, near = .12, pitch = 0) {
   camera.updateMatrixWorld(true);
 }
 let target;
-const curve = (v) => { const a = v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14); return Math.pow(Math.min(1, Math.max(0, a)), 1 / 2.2); };
+const NO_SKY = [0, 0, 0], curve = (v) => { const a = v * (2.51 * v + .03) / (v * (2.43 * v + .59) + .14); return Math.pow(Math.min(1, Math.max(0, a)), 1 / 2.2); };
 async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, exposure = 1, ghost: mode = null }) {
   const L = LIGHTS[light], env = await sky(light), W = w * ss, H = h * ss;
   if (!target || target.width !== W || target.height !== H) { target?.dispose(); target = new RenderTarget(W, H, { type: FloatType, depthTexture: new DepthTexture(W, H, FloatType) }); }
@@ -322,11 +325,9 @@ async function draw({ light = 'clear', w = 640, h = 640, ss = 2, view = {}, expo
     let r = 0, g = 0, b = 0, n = 0;
     for (let j = 0; j < ss; j++) for (let i = 0; i < ss; i++) {
       const o = (y * ss + j) * row + (x * ss + i) * 4;
-      if (px[o + 3] > .5) { r += curve(px[o] * e); g += curve(px[o + 1] * e); b += curve(px[o + 2] * e); }
-      else {
-        d.set((x + .5) / w * 2 - 1, 1 - (y + .5) / h * 2, .5).unproject(camera).sub(camera.position).normalize();
-        const c = skyAt(light, d); r += curve(c[0] * e); g += curve(c[1] * e); b += curve(c[2] * e);
-      }
+      const past = 1 - Math.min(1, px[o + 3]); let c = NO_SKY;   // what a thin line leaves of the sky behind it
+      if (past > 0) { d.set((x + .5) / w * 2 - 1, 1 - (y + .5) / h * 2, .5).unproject(camera).sub(camera.position).normalize(); c = skyAt(light, d); }
+      r += curve((px[o] + c[0] * past) * e); g += curve((px[o + 1] + c[1] * past) * e); b += curve((px[o + 2] + c[2] * past) * e);
       n++;
     }
     const o = (y * w + x) * 4; im.data[o] = r / n * 255; im.data[o + 1] = g / n * 255; im.data[o + 2] = b / n * 255; im.data[o + 3] = 255;
