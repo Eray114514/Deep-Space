@@ -1639,12 +1639,14 @@ if (parallelOpening) await yieldOpening();
 const ship = new Ship(scene, {
   model: shipModel,
   probes: shipProbes,
+  yieldTask: yieldOpening,
   anisotropy: Math.min(16, renderer.getMaxAnisotropy?.()
     ?? renderer.capabilities?.getMaxAnisotropy?.()
     ?? 1),
   renderer,
   radiance: sceneRadiance,
 });
+await ship.entryReady;
 const shipView = new ShipView(ship, camera);
 const inFlight = () => state === 'space' || !!shipView.helm;
 const flightPose = () => shipView.helm ?? nav;
