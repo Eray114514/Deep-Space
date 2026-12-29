@@ -13,6 +13,7 @@ import { geometryPages } from './geometry-pages.js';
 import { StarSystem, Universe } from './galaxy.js';
 import { Departure, dockGuidance, berthToWorld, worldToBerth } from './station/departure.js';
 import { planPortApproach } from './station/approach.js';
+import { restBerth, wakeBerth } from './station/berth-buffers.js';
 import { portPulseRange } from './station/contact.js';
 import { StationArrival, TITLE_HOURS } from './station/arrival.js';
 import { OPENING_SITE, findPort, nearestPort } from './station/registry.js';
@@ -7637,6 +7638,7 @@ function stageApproachResources(ports, world, planet, alt) {
   if (inbound) {
     const port = inbound;
     if (port.disposed) return;
+    wakeBerth(port);
     // Taking the carriage from chase view also reveals the cabin and pilot
     // for the first time on a cold approach. Stage their bind poses too.
     for (const root of [port.structure?.root, port.services?.root, port.hall,
@@ -7646,6 +7648,13 @@ function stageApproachResources(ports, world, planet, alt) {
       return;
     }
     return;
+  }
+  for (const port of ports) {
+    if (port.disposed || !port.group.visible) continue;
+    const range = nav.pos.distanceTo(port.posUniv);
+    if (state === 'walk') restBerth(port, world, stagedMeshes, range);
+    else if (state === 'space' && range < 2250000 &&
+        wakeBerth(port, root => stageStaticMesh(world, root, budget))) return;
   }
   // Compile the shared disk before it fills the view, even if the player
   // is facing away. Allow the fastest approach time to prepare the volume
