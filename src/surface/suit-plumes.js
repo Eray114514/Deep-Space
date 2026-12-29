@@ -7,6 +7,7 @@ import { looseGround } from '../landing-wash.js';
 
 export const NOZZLES = ['jet.back.L', 'jet.back.R', 'jet.calf.L', 'jet.calf.R'];
 const SIZE = [0.082, 0.082, 0.056, 0.056], SHARE = [1, 1, 0.82, 0.82];
+const HOIST = 0.35;       // the mouth of the hoist's own jets, which these are drawn after
 // (the flame runs down its own -Y; a nozzle looks along its -Z)
 const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 const _p = new THREE.Vector3(), _s = new THREE.Vector3();
@@ -26,7 +27,7 @@ export class SuitPlumes {
   update(dt, root, power, air, night, over, up, layer = 0) {
     const nozzles = root && power > 0.01 ? this.#find(root) : null;
     if (!nozzles) { if (this.flames) for (const f of this.flames) f.update(dt, null, 0, 0, 0); return; }
-    this.flames ??= NOZZLES.map((_, k) => new Plumes(this.scene, [[0, 0, 0]], { scale: SIZE[k], seed: k + 5, name: 'suit-plume', quick: 24 }));
+    this.flames ??= NOZZLES.map((_, k) => new Plumes(this.scene, [[0, 0, 0]], { scale: nozzles[k].radius ? nozzles[k].radius / HOIST : SIZE[k], seed: k + 5, name: 'suit-plume', quick: 24 }));
     nozzles.forEach((n, k) => {
       n.updateWorldMatrix(true, false); n.matrixWorld.decompose(this.at.position, this.at.quaternion, _s); this.at.quaternion.multiply(TURN);
       const down = Math.max(0.15, -_p.set(0, -1, 0).applyQuaternion(this.at.quaternion).dot(up));

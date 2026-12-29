@@ -5272,12 +5272,15 @@ function roverHall() {
 }
 // What the suit's jets show and sound like (surface/jets.js)
 const suitPlumes = new SuitPlumes(scene), suitWash = new SuitWash(scene);
-let suitKicks = 0;
+let suitKicks = 0, suitHeat = 0;
 function flySuit(dt, body) {
   const up = state === 'walk' && walkCtl.planet && !motorPool?.aboard && !walkCtl.swimming, { jets } = walkCtl, power = up && !paused ? jets.power : 0;
   if (!paused) suitPlumes.update(dt, up && body.root.visible ? body.root : null, power, Math.min(1, walkCtl.planet?.atmoDensity || 0), 1 - envDay * envInAtmo, walkCtl.overGround, up ? _v.copy(walkCtl.posLocal).normalize().applyQuaternion(walkCtl.planet.frameOrientation) : null);
   if (!paused && (power > 0.02 || suitWash.dust.live)) suitWash.update(dt, { planet: up ? walkCtl.planet : null, at: walkCtl.posLocal, over: walkCtl.overGround, power, kicked: jets.kicks !== suitKicks, light: outdoorLight(), nav, gravity: walkCtl.planet?.gravity ?? 9.8 });
   suitKicks = jets.kicks;
+  // the throats take a moment to glow, and some seconds to go dark
+  if (!paused) suitHeat += (Math.min(1, power) - suitHeat) * (1 - Math.exp(-dt * (power > suitHeat ? 4 : .7)));
+  body.heatJets?.(suitHeat, suitHeat * .82);
   audio.sfx?.loop('suit_burn', 0.34 * Math.min(1, power) ** 1.4, power > 0 ? 0.03 : 0.09);
 }
 function updateMotorPool(dt) {
