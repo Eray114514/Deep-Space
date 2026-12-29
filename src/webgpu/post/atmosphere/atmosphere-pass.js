@@ -25,6 +25,7 @@ import {
   disposeMultipleScatteringBakeCache,
 } from './atmosphere-multiple-scattering.js';
 import { SKY_LIGHT_GRID } from './atmosphere-transport-wgsl.js';
+import { AtmosphereLut } from './atmosphere-lut.js';
 
 const surfaceInputs = [...chartedLightingLayout.map(([name]) => name), 'tShade', 'uSurfaceTex'];
 
@@ -79,9 +80,21 @@ export class AtmospherePassWebGPU {
       uLandPhase: { value: 0 },
       // Haze the sea adds to these coefficients. The weather is in them now.
       uBoundaryLayer: { value: 0 },
+      uSkyRight: { value: new THREE.Vector3(1, 0, 0) },
+      uSkyHorizon: { value: 0 },
+      uSkyUp: { value: new THREE.Vector3(0, 1, 0) },
+      uAirFrustumMax: { value: 0 },
+      uSkyForward: { value: new THREE.Vector3(0, 0, 1) },
+      uAirLutOn: { value: 0 },
+      uAirHillOn: { value: 0 },
+      tAirSky: { value: null },
+      tAirFrustum: { value: null },
+      tHillAir: { value: null },
       tBase: { value: null },
       tSceneDepth: { value: null },
     };
+    this.lutEnabled = true;
+    this.lut = new AtmosphereLut(renderer, { useLogDepth: this.useLogDepth });
     // Alias `.material.uniforms` so downstream passes (e.g. LiteCloudPassWebGPU)
     // can share the exact same uniform objects as in WebGL.
     this.material = { uniforms: this.uniforms };
@@ -102,10 +115,12 @@ export class AtmospherePassWebGPU {
   }
 
   async checkCompilation() {
-    return this.pass.checkCompilation();
+    const err = await this.pass.checkCompilation();
+    await this.lut.checkCompilation();
+    return err;
   }
 
-  prewarm() { return this.pass.prewarmAsync('rgba16float'); }
+  prewarm() { return Promise.all([this.pass.prewarmAsync('rgba16float'), this.lut.prewarm()]); }
 
   prewarmPlanetProfileAsync(planet, options) {
     return prewarmOpticalDepth(this, planet, options);
@@ -331,6 +346,7 @@ export class AtmospherePassWebGPU {
     if (ao) u.uShadowTint.value.copy(ao.uShadowTint.value);
     bindSurfaceLight(this.renderer, u);
     bindHaze(this.renderer, u, readBuffer?.width ?? 0, readBuffer?.height ?? 0);
+    this.lut.update(encoder, u, readBuffer?.width ?? 1, readBuffer?.height ?? 1, { enabled: this.lutEnabled });
     for (const key of surfaceInputs) this.pass.uniforms[key] = surface?.[key];
     this.pass.render(writeBuffer, { encoder });
   }
@@ -354,6 +370,7 @@ export class AtmospherePassWebGPU {
     this.uniforms.uMultipleEnabled.value = 0;
     this.uniforms.uEnabled.value = 0;
     this.sceneDepthTexture = null;
+    this.lut.dispose();
     this.pass.dispose();
   }
 }

@@ -10,6 +10,7 @@ import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../com
 import { ringShadowUniformLayout, ringShadowWGSL } from '../common/ring-shadow-wgsl.js';
 import { airSampleShare } from '../../../atmosphere-quadrature.js';
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from '../atmosphere/atmosphere-transport-wgsl.js';
+import { cloudAirFrustumLookupWGSL } from '../atmosphere/atmosphere-lut.js';
 import {
   cloudFieldUniformLayout,
   shadowLookupUniformLayout,
@@ -82,7 +83,7 @@ const cloudMarchTextures = {
 
 export const thermalMarchLayout = [
   ...cloudMarchUniformLayout, ...thermalLayout, ['uFillOrigins', 'mat3x3f'],
-  ['uSolarFrame', 'mat3x3f'], ['uSolarOrigin', 'vec4f'],
+  ['uSolarFrame', 'mat3x3f'], ['uSolarOrigin', 'vec4f'], ['uAirFrustumMax', 'f32'],
 ];
 export const thermalMarchTextures = {
   ...cloudMarchTextures,
@@ -150,6 +151,7 @@ fn hgPhase(mu: f32, g: f32) -> f32 {
 
 ${!trace ? solarLookupWGSL(budget.solar) : 'fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 { return cached; }'}
 ${shade ? hillSunWGSL(31) : 'fn hillSun(p: vec3f) -> vec2f { return vec2f(1.0); }'}
+${shade ? cloudAirFrustumLookupWGSL(32) : ''}
 ${thermalTraceWGSL(budget)}
 
 fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
@@ -649,8 +651,13 @@ ${thermalMarchWGSL(trace, budget.stride)}`;
   // From where the ray enters the air: a camera in space would spend the cells
   // on vacuum.
   let entry = max(sphereHits(ro, U.uTopR, rd).x, 0.0);
-  airIntegrateSteps(ro, rd, entry, representative, airCells(representative - entry, false),
-    &airRadiance, &airTransmittance);
+  ${shade ? `if (U.uAirFrustumMax > 0.0 && entry <= 0.0 && representative <= U.uAirFrustumMax) {
+    sampleCloudAirFrustum(rayUv + U.uSceneJitterUv, representative, rd, &airRadiance, &airTransmittance);
+  } else {
+    airIntegrateSteps(ro, rd, entry, representative, airCells(representative - entry, false),
+      &airRadiance, &airTransmittance);
+  }` : `airIntegrateSteps(ro, rd, entry, representative, airCells(representative - entry, false),
+    &airRadiance, &airTransmittance);`}
   airRadiance *= veilSeen(ro, airTransmittance);
   out.color = vec4f(airRadiance * (1.0 - T) + airTransmittance * L, T);
   if (flashLimit > 0.0) {

@@ -5,12 +5,13 @@ import { SKY_SHARE_WGSL } from '../common/sky-share.js';
 import { LAND_SKY_WGSL, landSkyLayout } from '../../world/land-sky.js';
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from './atmosphere-transport-wgsl.js';
+import { airLutUniformLayout, atmosphereLutLookupWGSL } from './atmosphere-lut.js';
 import { chartedLightingLayout, cloudLiftWGSL, surfaceShadow, weatherAtlasWGSL } from '../cloud/cloud-field-wgsl.js';
 
 export const atmospherePassUniformLayout = [...atmosphereTransportUniformLayout, ...chartedLightingLayout,
   ['uShadowTint', 'vec3f'], ['uAoStrength', 'f32'], ['uWhiten', 'f32'],
   ['uLandMatrix', 'mat4x4f'], ['uLandLayer', 'i32'], ['uLandBias', 'f32'], ['uLandShade', 'f32'], ['uLandPhase', 'f32'],
-  ...landSkyLayout, ['uPlume', 'f32']];
+  ...landSkyLayout, ['uPlume', 'f32'], ...airLutUniformLayout];
 
 export const atmospherePassTextures = {
   1: { uniform: 'tBase', kind: '2d', sampler: true },
@@ -30,6 +31,11 @@ export const atmospherePassTextures = {
   20: { uniform: 'tPlume', kind: '2d' },
   21: { kind: 'sampler', sampler: {} },
   22: { uniform: 'tPlumeDepth', kind: '2d' },
+  23: { uniform: 'tAirSky', kind: '2d', viewDescriptor: { dimension: '2d-array' },
+    sampler: { addressModeU: 'repeat', addressModeV: 'clamp-to-edge', magFilter: 'linear', minFilter: 'linear' } },
+  25: { uniform: 'tAirFrustum', kind: '3d',
+    sampler: { addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge', magFilter: 'linear', minFilter: 'linear' } },
+  27: { uniform: 'tHillAir', kind: '2d', viewDescriptor: { dimension: '2d-array' } },
 };
 
 export const atmospherePassWGSL = /* wgsl */`
@@ -58,6 +64,11 @@ ${wgslStructFromLayout('AtmosphereUniforms', atmospherePassUniformLayout)}
 @group(0) @binding(20) var tPlume: texture_2d<f32>;
 @group(0) @binding(21) var sPlume: sampler;
 @group(0) @binding(22) var tPlumeDepth: texture_2d<f32>;
+@group(0) @binding(23) var tAirSky: texture_2d_array<f32>;
+@group(0) @binding(24) var sAirSky: sampler;
+@group(0) @binding(25) var tAirFrustum: texture_3d<f32>;
+@group(0) @binding(26) var sAirFrustum: sampler;
+@group(0) @binding(27) var tHillAir: texture_2d_array<f32>;
 
 ${weatherAtlasWGSL}
 ${cloudLiftWGSL}
@@ -67,6 +78,7 @@ ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
 override AIR_SAMPLE_SHARE: f32 = 1.0;
 ${makeAtmosphereTransportWGSL({ airLit: 'airPastHills', sampleShare: 'AIR_SAMPLE_SHARE' })}
+${atmosphereLutLookupWGSL}
 
 // Hills keep the sun from the air behind them as from the ground there. Without
 // that a sun that has gone behind a ridge goes on glowing in front of it. The ray
@@ -166,8 +178,10 @@ ${HAZE_WGSL}
   var t1 = outer.y;
   // (a station or a moon beyond the air is seen through all of it, as the sky is)
   var hasSurface = false;
+  var surfaceForwardDepth = -1.0;
   if (!isSkyDepth(sceneDepth)) {
     let forwardDistance = decodeLinearDepth(sceneDepth, U.uInvProjection, U.uCameraFar);
+    surfaceForwardDepth = forwardDistance;
     let forwardCosine = max(-directionView.z, 0.0005);
     let distance = unliftedDistance(U.uCameraLocal, direction, forwardDistance / forwardCosine, U.uGroundR);
     hasSurface = distance < outer.y; t1 = min(t1, distance);
@@ -201,11 +215,25 @@ ${HAZE_WGSL}
 
   var radiance: vec3f;
   var transmittance: vec3f;
+  var sunny = 1.0;
   gAirOpen = select(1.0, 0.0, hasSurface);
-  gLandEye = (U.uLandMatrix * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
-  gLandRay = (U.uLandMatrix * vec4f(directionView, 0.0)).xyz;
-  gLandDither = fract(52.9829189 * fract(dot(floor(in.pos.xy), vec2f(0.06711056, 0.00583715))) + U.uLandPhase);
-  airIntegrateSteps(U.uCameraLocal, direction, t0, t1, airCells(t1 - t0, !hasSurface), &radiance, &transmittance);
+  if (U.uAirLutOn > 0.5) {
+    if (hasSurface) {
+      sampleAirFrustumLut(vUv, t1, direction, in.pos.xy, &radiance, &transmittance);
+    } else {
+      sampleAirSkyLut(direction, in.pos.xy, &radiance, &transmittance);
+    }
+    if (U.uAirHillOn > 0.5) {
+      let hillLoss = sampleHillAirBilateral(in.pos.xy, !hasSurface, surfaceForwardDepth, direction, &sunny);
+      radiance = max(radiance - hillLoss, vec3f(0.0));
+    }
+  } else {
+    gLandEye = (U.uLandMatrix * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
+    gLandRay = (U.uLandMatrix * vec4f(directionView, 0.0)).xyz;
+    gLandDither = fract(52.9829189 * fract(dot(floor(in.pos.xy), vec2f(0.06711056, 0.00583715))) + U.uLandPhase);
+    airIntegrateSteps(U.uCameraLocal, direction, t0, t1, airCells(t1 - t0, !hasSurface), &radiance, &transmittance);
+    sunny = select(1.0, gLandLit.x / gLandLit.y, gLandLit.y > 0.0);
+  }
   var behind = base.rgb * transmittance;
   if (hasSurface) {
     radiance = whitened(radiance * veilSeen(U.uCameraLocal, transmittance), transmittance);
@@ -218,13 +246,14 @@ ${HAZE_WGSL}
     let faint = 1.0 - smoothstep(1.0, 5.0, dot(behind, luma) / max(dot(radiance, luma), 1e-6));
     behind *= 1.0 - smoothstep(0.90, 0.985, near) * faint;
   }
-  // The clouds come next and take their shadows out of this air. Alpha tells them
-  // how much of it had sun to take: none where a hill had already shaded it.
-  let sunny = select(1.0, gLandLit.x / gLandLit.y, gLandLit.y > 0.0);
   if (haze.light.a > 0.0) {
     let ahead = clamp(unliftedDistance(U.uCameraLocal, direction, haze.ahead / max(-directionView.z, 0.0005), U.uGroundR), t0, t1);
     var before: vec3f; var clear: vec3f; gAirOpen = 0.0;
-    airIntegrateSteps(U.uCameraLocal, direction, t0, ahead, airCells(ahead - t0, false), &before, &clear);
+    if (U.uAirLutOn > 0.5) {
+      sampleAirFrustumLut(vUv, ahead, direction, in.pos.xy, &before, &clear);
+    } else {
+      airIntegrateSteps(U.uCameraLocal, direction, t0, ahead, airCells(ahead - t0, false), &before, &clear);
+    }
     before = whitened(before * veilSeen(U.uCameraLocal, clear), clear);
     radiance = mix(radiance, before, haze.light.a) + haze.light.rgb * clear;
   }

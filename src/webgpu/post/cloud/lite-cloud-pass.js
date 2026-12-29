@@ -289,6 +289,8 @@ export class LiteCloudPassWebGPU {
       tThermalBounds: { value: null },
       tHillShade: { value: null },
       tThermalFill: { value: null },
+      tAirFrustumBuf: { value: null },
+      uAirFrustumMax: air.uAirFrustumMax || { value: 0 },
       uShaftStrength: { value: 1 },
       uPrecipitation: { value: null },
       uFilm: weatherFilm.uFilm,
@@ -985,6 +987,14 @@ export class LiteCloudPassWebGPU {
     {
       this.hills ??= new HillShade(device);
       u.tHillShade.value = this.hills.buffer;
+      const airBuf = this.atmospherePass?.lut?.frustumBuffer || null;
+      if (airBuf) {
+        u.tAirFrustumBuf.value = airBuf;
+      } else {
+        this._dummyAirBuf ??= device.createBuffer({ label: 'cloud.dummy-air-lut', size: 24, usage: GPUBufferUsage.STORAGE });
+        u.tAirFrustumBuf.value = this._dummyAirBuf;
+        u.uAirFrustumMax.value = 0;
+      }
       this.hills.update(encoder, { shadow: this.sunMaps, planet: this.activePlanet, camera: this.camera,
         turn: _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value),
         stars: [{ toward: _sun.copy(u.uSunDirection0.value).normalize(), power: 1 }, { toward: _sun1.copy(u.uSunDirection1.value).normalize(), power: u.uSunEnergy1.value }] });
@@ -1096,6 +1106,8 @@ export class LiteCloudPassWebGPU {
     this.volume.dispose();
     this.marchPass.dispose();
     this.hills?.dispose();
+    this._dummyAirBuf?.destroy();
+    this._dummyAirBuf = null;
     this.resolvePass.dispose();
     this.compositePass.dispose();
   }
