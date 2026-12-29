@@ -67,16 +67,24 @@ export function buildLandform({ seed, R, land = 0.36, shelf = 0.09, relief = 1, 
   }
   const mean = new Float32Array(count); for (let i = 0; i < count; i++) mean[i] = H[i] + S[i] * Math.max(0, 0.119 * cell - 0.5 * W[i]);
   const { m, moist } = solveClimate({ n, height: mean, sea, area, rain, noise: (x, y, z) => nz.noise(x, y + 80, z) });
-  return { ...packMap({ n, R, salt, H, S, W, code, sea }), m, moist };
+  const shared = globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
+  const packed = packMap({ n, R, salt, H, S, W, code, sea }, shared ? SharedArrayBuffer : ArrayBuffer);
+  if (!shared) return { ...packed, m, moist };
+  const humidity = new Int8Array(new SharedArrayBuffer(moist.byteLength));
+  humidity.set(moist);
+  return { ...packed, m, moist: humidity };
 }
 
 // Five bytes a node: bed to half a metre, slope finest where it is gentle,
 // width as a share of the grid, and the way the water leaves with a flag for
-// the sea and, up to seven, how many nodes off that is. Threads each keep a
-// copy, so it has to stay small.
+// the sea and, up to seven, how many nodes off that is. The solver is the
+// only writer. Once published, terrain, water and plant workers can read
+// the same arrays in an isolated page. Their mutable caches stay private.
 export const STEEPEST = 0.5, NARROWEST = 0.004;
-function packMap({ n, R, salt, H, S, W, code, sea }) {
-  const count = H.length, cell = Math.PI / 2 * R / n, bed = new Int16Array(count), steep = new Uint8Array(count), width = new Uint8Array(count), flow = new Uint8Array(count);
+function packMap({ n, R, salt, H, S, W, code, sea }, Storage) {
+  const count = H.length, cell = Math.PI / 2 * R / n;
+  const bed = new Int16Array(new Storage(2 * count)), steep = new Uint8Array(new Storage(count));
+  const width = new Uint8Array(new Storage(count)), flow = new Uint8Array(new Storage(count));
   const off = new Uint8Array(count).fill(7), queue = new Int32Array(count); let to = 0;
   for (let i = 0; i < count; i++) if (sea[i]) { off[i] = 0; queue[to++] = i; }
   for (let from = 0; from < to && off[queue[from]] < 6; from++) {
