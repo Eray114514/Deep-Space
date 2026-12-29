@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { panelMetrics } from '../geometry-clusters.js';
 import { deckRanges } from './sun.js';
+import { finishAssembly, stageAssembly } from './assembly.js';
 
 const up = new THREE.Vector3(0,1,0);
 // Buildings, streets and girder lines, then the second skin of broad faces.
@@ -99,6 +100,16 @@ function splitDeck(geometry,threshold) {
 // during a frame and no transform has galactic coordinates.
 export class Districts {
   constructor(templates, bytes) {
+    if (templates) finishAssembly(this.build(templates, bytes));
+  }
+
+  static async prepare(templates, bytes) {
+    const districts = new Districts();
+    await stageAssembly(districts.build(templates, bytes));
+    return districts;
+  }
+
+  *build(templates, bytes) {
     this.root = new THREE.Group();
     this.root.name = 'Tianque / service levels';
     this.batches = [];
@@ -109,6 +120,7 @@ export class Districts {
     this.cells = [new Map(),new Map()];
     const a = new Float32Array(bytes);
     for (let i=0;i<a.length;i+=14) {
+      if (i % (14 * 2048) === 0) yield;
       const type = a[i], rotor = a[i+1];
       const x=a[i+11], y=a[i+12], z=a[i+13];
       const sx=Math.hypot(a[i+2],a[i+3],a[i+4]);
@@ -140,6 +152,7 @@ export class Districts {
         normal:new THREE.Vector3(a[i+5],a[i+6],a[i+7]).normalize()});
     }
     for (let i=0;i<2*perFrame;i++) {
+      if (i%3===0) yield;
       const src=templates.find(t=>t.name==='District'+Math.floor(i%perFrame/3)+'BMF'[i%3]);
       this.contactGeometry.push(src.geometry);
       let geometry=src.geometry;
@@ -177,12 +190,12 @@ export class Districts {
     }
     this.near=[];
     this.last = new THREE.Vector3(Infinity,0,0);
-    this.pack();
+    yield* this.pack();
   }
 
   // The frame loop walks a hundred thousand mounts. Keep what it reads of
   // them in line, one cell after the other.
-  pack() {
+  *pack() {
     const cells=this.cells.flatMap(grid=>[...grid.values()]);
     const total=cells.reduce((n,cell)=>n+cell.parts.length,0);
     this.table=new Float32Array(total*COLUMNS);
@@ -190,6 +203,7 @@ export class Districts {
     this.offsets=new Uint16Array(total);
     let i=0;
     for (const cell of cells) {
+      if ((i & 2047) < cell.parts.length) yield;
       cell.start=i;
       cell.reach=0;
       for (const part of cell.parts) {

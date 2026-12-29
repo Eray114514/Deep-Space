@@ -14,7 +14,7 @@ import { Fittings } from './fittings.js';
 import { FarLamps } from './far-lamps.js';
 import { materialBudget } from '../webgpu/world/material-budget.js';
 import { addWorks, decodeAssemblies, hideWorks, inPicture, lightExterior, placeWorks, stationCatalogue } from './exterior.js';
-import { fitHangar, fitCargo } from './hangar.js';
+import { fitHangar, loadCargo } from './hangar.js';
 import { createOutpostProps } from '../surface/props.js';
 import { TIANQUE } from './sites.js';
 export { TIANQUE };
@@ -111,7 +111,9 @@ export class HomePort extends OrbitalPort {
     const [mounts,places,lamps]=trim ? files.splice(-3) : [];
     const surface = trim ? trimFinish(finish) : finish;
     const [[structure,services],templates] = await Promise.all([decodeStation(files,surface),trim && stationCatalogue(surface)]);
+    const districts = trim && !this.disposed ? await Districts.prepare(templates,mounts) : null;
     if (this.disposed) {
+      districts?.dispose();
       for (const {root} of [structure,services]) for (const mesh of root.children) mesh.geometry.dispose();
       for (const mesh of templates || []) mesh.geometry.dispose();
       finish.dispose();
@@ -130,7 +132,7 @@ export class HomePort extends OrbitalPort {
       // The detail request can finish first. Only place() publishes the pair.
       services.root.visible = false;
       for (const mesh of services.root.children) mesh.renderOrder=1;
-      addWorks(this,new Districts(templates,mounts),new Fittings(templates,places),finish);
+      addWorks(this,districts,new Fittings(templates,places),finish);
       this.farLamps=new FarLamps(lamps,surface);
       this.farLamps.root.visible=false;
       this.group.add(this.farLamps.root);
@@ -154,7 +156,9 @@ export class HomePort extends OrbitalPort {
     ]);
     if (this.disposed || !this.structure || !this.services) return;
     const hall=await Promise.all(rooms.map(parseStation));
+    const cargo = !this.disposed && await loadCargo(this.finish,createOutpostProps({palette:'halcyon'}),new Uint8Array(freight));
     if (this.disposed) {
+      if (cargo) cargo.geometry.dispose();
       for (const room of hall) for (const mesh of room.scene.children) {
         mesh.geometry.dispose();
         mesh.material.dispose();
@@ -164,7 +168,7 @@ export class HomePort extends OrbitalPort {
     const deck=new THREE.Group();
     deck.name='Tianque / A01 flight deck';
     for (const room of hall) for (const mesh of [...room.scene.children]) deck.add(fitHangar(mesh,this.finish));
-    deck.add(fitCargo(this.finish,createOutpostProps({palette:'halcyon'}),new Uint8Array(freight)));
+    deck.add(cargo);
     deck.visible=false;
     this.group.add(deck);
     this.hall=deck;

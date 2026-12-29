@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { A01, DISPATCH } from './port.js';
 import { freightLoad } from './freight.js';
+import { finishAssembly, stageAssembly } from './assembly.js';
 
 const n = new THREE.Vector3();
 const u = new THREE.Vector3();
@@ -45,6 +46,14 @@ export function fitHangar(mesh,finish) {
 // The existing industrial catalogue uses material groups. Merge their
 // static colour and room irradiance into one stream for the two cargo aisles.
 export function fitCargo(finish,library,visibility) {
+  return finishAssembly(cargoSteps(finish,library,visibility));
+}
+
+export function loadCargo(finish,library,visibility) {
+  return stageAssembly(cargoSteps(finish,library,visibility));
+}
+
+function* cargoSteps(finish,library,visibility) {
   const pos=[],norm=[],colour=[],indices=[],finishes=[],prints=[];
   const point=new THREE.Vector3(), no=new THREE.Vector3(), tint=new THREE.Color(), vertex=new THREE.Color();
   const normalTransform=new THREE.Matrix3();
@@ -81,6 +90,7 @@ export function fitCargo(finish,library,visibility) {
   };
   const manifest=['tarp_cargo','ibc_tote','crate_stack','cable_reel','pallet_stack','gas_cylinders','toolbox_cart'];
   for (const s of [-1,1]) for (let i=0;i<4;i++) {
+    yield;
     const z=-192-6.28*i, id=i+(s>0?4:0);
     if (id===2 || id===5) add('forklift',s*9.68,z,s*.17,id+5);
     else {
@@ -90,12 +100,15 @@ export function fitCargo(finish,library,visibility) {
     }
   }
   for (const s of [-1,1]) {
+    yield;
     add('forklift',s*43.2,-142+s*5,s*.51,225+s);
     for (let i=0;i<8;i++) {
+      yield;
       add(manifest[(i+3+s)%7],s*(43+3*(i%2)),-125+Math.floor(i/2)*15-i%2,-.08*s,i+42);
     }
   }
   library.dispose();
+  yield;
   // Faces of the two dispatch consoles from hangar/store.py. The two
   // electronic panels lie just inside the chamfer around the glass.
   const firstScreen=pos.length/3;
@@ -128,6 +141,7 @@ export function fitCargo(finish,library,visibility) {
   g.setIndex(indices);
   const mesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial());
   mesh.name='Freight / A01';
+  yield;
   fitHangar(mesh,finish);
   const {aCoat,uv}=g.attributes;
   for (const [start,end,kind] of finishes) {
