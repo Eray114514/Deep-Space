@@ -1474,6 +1474,10 @@ if (location.hash.startsWith('#view=')) {
 }
 const SHOW_HERO = !scenicVisit && qs.get('nohero') !== '1' && !window.NMS_NOLOCK;
 const stationOpening = SHOW_HERO && !qs.has('scene');
+if (!stationOpening && !QUALITY_LOW && stageNearScans) {
+  stageNearScans();
+  stageNearScans = null;
+}
 const fixedTime = scenicVisit?.hours ?? (qs.has('time') ? Number(qs.get('time')) : null);
 // With voyage saves disabled every launch starts a new shift at Tianque.
 // Carry the title's daylight into the hangar without reading or overwriting
