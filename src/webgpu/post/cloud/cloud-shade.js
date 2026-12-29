@@ -188,7 +188,7 @@ export class CloudShade {
       k, cell: shadeCell * 2 ** k, up, east, north: new THREE.Vector3().crossVectors(up, east), sheets: this.spare.pop(),
       first: [new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2()],
       share: 0, ready: false, alone: false, drawn: false, turned: 0, span: 1,
-      drawnStar: new THREE.Vector3(), drawnEvolve: -1,
+      drawnStar: new THREE.Vector3(), drawnEvolve: -1, turns: 0,
     });
   }
 
@@ -211,14 +211,15 @@ export class CloudShade {
   }
 
   // Seconds until a version of a chart is out of date: the star has moved the shadow of
-  // the highest clouds by a cell, or the eye has gone a good way across it.
+  // the highest clouds by a cell, or the eye has gone a good way across it. The weather
+  // goes on as well, and has not come to rest yet when a chart has only just been opened.
   #span(chart) {
     if (!this.amortize) {
       const drift = 4000 * Math.max(this.rate.length(), 0.0005);
       return clamp(Math.min(chart.cell / drift, 0.12 * this.side * chart.cell / Math.max(1, this.course.length())), 1, 6);
     }
     const drift = 4000 * Math.max(this.rate.length(), 0.0001);
-    return clamp(Math.min(chart.cell / drift, 0.12 * this.side * chart.cell / Math.max(1, this.course.length())), 1, 60);
+    return clamp(Math.min(chart.cell / drift, 0.12 * this.side * chart.cell / Math.max(1, this.course.length())), 1, Math.min(6, 1.5 + 1.5 * chart.turns));
   }
 
   // Skip redrawing ready charts whose sun direction, camera footprint, and weather have not shifted.
@@ -263,6 +264,7 @@ export class CloudShade {
     chart.drawn = false;
     chart.turned = this.now;
     chart.span = this.#span(chart);
+    chart.turns++;
   }
 
   #begin(chart) {
