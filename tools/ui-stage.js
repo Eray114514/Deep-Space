@@ -283,6 +283,18 @@ const states = {
   hero,
   'hero-slow-gpu': () => { hero(); ui.setHeroPerfHint(true, said('示例核显', 'Sample iGPU')); },
   'perf-tutorial': () => { hero(); ui.showPerfTutorial(true); },
+  'network-slow': () => {
+    fly(CRUISE);
+    ui.setPerformanceNotice(() => t('perf.hintSlow'), 0);
+    ui.setNetworkNotice({ state: 'slow', remaining: 12 });
+  },
+  'network-partial': () => { fly(CRUISE); ui.setNetworkNotice({ state: 'slow', partial: true }); },
+  'network-offline': () => {
+    fly(CRUISE);
+    document.body.classList.add('travel-cinematic');
+    ui.setNetworkNotice({ state: 'offline' });
+  },
+  'network-back': () => { fly(CRUISE); ui.setNetworkNotice({ state: 'back' }); },
   hud: () => fly(CRUISE),
   'hud-low-pulse': () => fly({ ...CRUISE, pulseFuel: 20 }),
   'hud-deck': () => fly(CRUISE, CORNERS.cruise, true),
