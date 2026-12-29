@@ -1,7 +1,7 @@
 // The cloud pass shares ray generation, atmospheric transport, eclipses,
 // scene depth, shafts, precipitation and temporal reprojection.
 import {
-  horizonPitch, leapSide, sightColumns, sightFirst, sightRows, solarStep, solarWidth,
+  horizonPitch, leapSide, midLeapFirst, sightColumns, sightFirst, sightRows, solarStep, solarWidth,
 } from './thermal-volume.js';
 
 export const solarLookupWGSL = columns => /* wgsl */`
@@ -23,7 +23,7 @@ fn solarTail(q: vec3f, t: f32, cached: f32) -> f32 {
 }
 `;
 
-export const thermalTraceWGSL = ({ pitches: [outer, middle, inner], fill: fillSize, stride, packed }) => /* wgsl */`
+export const thermalTraceWGSL = ({ sizes: [, midSide], pitches: [outer, middle, inner], fill: fillSize, stride, packed }) => /* wgsl */`
 
 // A compact middle grid ends at 8 km. Its two-kilometre guard
 // holds the same updraft as the full grid, but no visibility.
@@ -658,26 +658,50 @@ fn lightWithin(rd: vec3f, ts: f32, water: f32) -> vec3f {
   return light * U.uCloudTint * (1.0 + 0.34 * dot(rd, up)) * (1.0 + 0.8 * billow) * mix(1.18, 0.86, smoothstep(0.08, 0.8, water));
 }
 // Metres ahead without cloud, from the blocks of the outermost grid and, where
-// the eye no longer makes out what is smaller than those, from its voxels.
+// the eye no longer makes out what is smaller than those, from its voxels, plus
+// the mid-grid (100 m) clearance table inside t < 9 km.
 fn leapAt(q: vec3f, dir: vec3f, t: f32, scale: f32) -> f32 {
   let size = ${2 * horizonPitch}.0 * scale;
-  if (t > ${0.44 * leapSide} * size) { return 0.0; }
-  let at = floor(q / size);
-  let block = (vec3i(at) % ${leapSide} + ${leapSide}) % ${leapSide};
-  let slot = (block.z * ${leapSide} + block.y) * ${leapSide} + block.x;
-  let known = u32(tThermalBounds[slot / 4][slot % 4]);
-  if (known > 1u && known < 16u) { return size * f32(known - 1u); }
-  if (t < 9000.0 * scale) { return 0.0; }
-  var low = at * size;
-  var side = size;
-  if (known >= 16u) {
-    side = 0.5 * size;
-    let half = min(vec3f(1.0), floor((q - low) / side));
-    if (((known >> (4u + u32(half.x + 2.0 * half.y + 4.0 * half.z))) & 1u) > 0u) { return 0.0; }
-    low += half * side;
+  if (t <= ${0.44 * leapSide} * size) {
+    let at = floor(q / size);
+    let block = (vec3i(at) % ${leapSide} + ${leapSide}) % ${leapSide};
+    let slot = (block.z * ${leapSide} + block.y) * ${leapSide} + block.x;
+    let known = u32(tThermalBounds[slot / 4][slot % 4]);
+    if (known > 1u && known < 16u) { return size * f32(known - 1u); }
+    if (t >= 9000.0 * scale) {
+      var low = at * size;
+      var side = size;
+      if (known >= 16u) {
+        side = 0.5 * size;
+        let half = min(vec3f(1.0), floor((q - low) / side));
+        if (((known >> (4u + u32(half.x + 2.0 * half.y + 4.0 * half.z))) & 1u) > 0u) { return 0.0; }
+        low += half * side;
+      }
+      let away = select(low - q, low + side - q, dir > vec3f(0.0)) / select(min(dir, vec3f(-1e-6)), max(dir, vec3f(1e-6)), dir > vec3f(0.0));
+      return max(0.1, min(away.x, min(away.y, away.z)));
+    }
   }
-  let away = select(low - q, low + side - q, dir > vec3f(0.0)) / select(min(dir, vec3f(-1e-6)), max(dir, vec3f(1e-6)), dir > vec3f(0.0));
-  return max(0.1, min(away.x, min(away.y, away.z)));
+  let mSize = ${4 * middle}.0 * scale;
+  if (t > 120.0 * scale && t < ${0.42 * (midSide / 4)} * mSize) {
+    let mAt = floor(q / mSize);
+    let mBlock = (vec3i(mAt) % ${midSide / 4} + ${midSide / 4}) % ${midSide / 4};
+    let mSlot = (mBlock.z * ${midSide / 4} + mBlock.y) * ${midSide / 4} + mBlock.x;
+    let mKnown = u32(tThermalBounds[${midLeapFirst}u + u32(mSlot) / 4u][u32(mSlot) % 4u]);
+    if (mKnown > 1u && mKnown < 16u) { return mSize * f32(mKnown - 1u); }
+    if (mKnown == 1u || mKnown >= 16u) {
+      var mLow = mAt * mSize;
+      var mSide = mSize;
+      if (mKnown >= 16u) {
+        mSide = 0.5 * mSize;
+        let mHalf = min(vec3f(1.0), floor((q - mLow) / mSide));
+        if (((mKnown >> (4u + u32(mHalf.x + 2.0 * mHalf.y + 4.0 * mHalf.z))) & 1u) > 0u) { return 0.0; }
+        mLow += mHalf * mSide;
+      }
+      let mAway = select(mLow - q, mLow + mSide - q, dir > vec3f(0.0)) / select(min(dir, vec3f(-1e-6)), max(dir, vec3f(1e-6)), dir > vec3f(0.0));
+      return max(0.1, min(mAway.x, min(mAway.y, mAway.z)));
+    }
+  }
+  return 0.0;
 }
 // About where vapourInColumn() finds the first droplets in the encoded field.
 const CONDENSED: f32 = 0.39;
@@ -867,10 +891,16 @@ export function thermalMarchWGSL(deferred, stride) {
       }
       // A cached field carries only the updraft, not its weather. Air too dry
       // for vapourInColumn() to look at does without.
-      if (base > 0.19 && abs(at - held) > select(min(400.0, ${reuse}), 0.0, fine)) {
-        ${weatherHere}
+      var d = 0.0;
+      if (base > 0.19) {
+        if (abs(at - held) > select(min(400.0, ${reuse}), 0.0, fine)) {
+          ${weatherHere}
+        }
+        d = vapourInColumn(q, base, filtered, w);
+      } else {
+        gSheer = 1.0;
+        gSmooth = 0.0;
       }
-      var d = vapourInColumn(q, base, filtered, w);
       let sheer = gSheer;
       var front = t;
       let halving = halvings > 0;

@@ -478,10 +478,90 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 `;
 
 // From where to where the last frame has seen no cloud, for small blocks of the
-// screen. They lie behind the blocks in the same buffer, two to an entry.
+// screen. They lie behind the horizon blocks in the same buffer, two to an entry,
+// followed by the mid-grid (100 m) clearance blocks.
 export const sightColumns = 320;
 export const sightRows = 180;
 export const sightFirst = leapSide ** 3 / 4;
+export const midLeapFirst = sightFirst + sightColumns * sightRows / 2;
+
+const midLeapHeader = (midSide) => {
+  const side = midSide / 4;
+  return /* wgsl */`
+${wgslStructFromLayout('ThermalUniforms', layout)}
+@group(0) @binding(0) var<uniform> U: ThermalUniforms;
+@group(0) @binding(10) var<storage, read_write> leap: array<atomic<u32>>;
+fn blockAt(id: vec3u) -> vec3i { return vec3i(id) + (vec3i(U.uGrid.xyz) >> vec3u(2u)) - ${side / 2}; }
+fn slot(block: vec3i) -> i32 {
+  let at = (block % ${side} + ${side}) % ${side};
+  return ${4 * midLeapFirst} + (at.z * ${side} + at.y) * ${side} + at.x;
+}
+fn settled(block: vec3i, around: i32) -> bool {
+  let middle = vec3i(U.uPrevious.xyz);
+  return U.uPrevious.w > 0.0 && all(4 * (block - around) - 1 >= middle - ${midSide / 2})
+    && all(4 * (block + around) + 4 < middle + ${midSide / 2});
+}
+`;
+};
+
+const midBlockCode = (midSide) => /* wgsl */`
+${midLeapHeader(midSide)}
+@group(0) @binding(1) var source: texture_3d<f32>;
+@compute @workgroup_size(4,4,4)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let middle = vec3i(U.uGrid.xyz);
+  let block = blockAt(id);
+  if (settled(block, 0)) { return; }
+  // Conservative 1-voxel (100 m) guard ring around each 4x4x4 (400 m) block.
+  let across = array<u32, 6>(0x55u, 0x55u, 0xffu, 0xffu, 0xaau, 0xaau);
+  let along = array<u32, 6>(0x33u, 0x33u, 0xffu, 0xffu, 0xccu, 0xccu);
+  let up = array<u32, 6>(0x0fu, 0x0fu, 0xffu, 0xffu, 0xf0u, 0xf0u);
+  var bits = 0u;
+  for (var z = 0; z < 6; z++) {
+    let vz = 4 * block.z + z - 1;
+    if (vz < middle.z - ${midSide / 2} || vz >= middle.z + ${midSide / 2}) { bits = 0xffu; break; }
+    let wz = (vz % ${midSide} + ${midSide}) % ${midSide};
+    for (var y = 0; y < 6; y++) {
+      let vy = 4 * block.y + y - 1;
+      if (vy < middle.y - ${midSide / 2} || vy >= middle.y + ${midSide / 2}) { bits = 0xffu; break; }
+      let wy = (vy % ${midSide} + ${midSide}) % ${midSide};
+      let yzMask = along[y] & up[z];
+      for (var x = 0; x < 6; x++) {
+        let vx = 4 * block.x + x - 1;
+        if (vx < middle.x - ${midSide / 2} || vx >= middle.x + ${midSide / 2}) { bits = 0xffu; break; }
+        let wx = (vx % ${midSide} + ${midSide}) % ${midSide};
+        if (textureLoad(source, vec3i(wx, wy, wz), 0).r > 0.14) {
+          bits |= across[x] & yzMask;
+        }
+      }
+      if (bits == 0xffu) { break; }
+    }
+    if (bits == 0xffu) { break; }
+  }
+  atomicStore(&leap[slot(block)], bitcast<u32>(select(1.0, 16.0 * f32(bits), bits > 0u)));
+}
+`;
+
+const midClearCode = (midSide, round) => {
+  const side = midSide / 4;
+  return /* wgsl */`
+${midLeapHeader(midSide)}
+@compute @workgroup_size(4,4,4)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let block = blockAt(id);
+  if (settled(block, 7) || bitcast<f32>(atomicLoad(&leap[slot(block)])) > 15.0) { return; }
+  for (var i = 0; i < 27; i++) {
+    let step = ${2 ** round} * (vec3i(i % 3, (i / 3) % 3, i / 9) - 1);
+    let at = vec3i(id) + step;
+    if (any(at < vec3i(0)) || any(at >= vec3i(${side}))) { return; }
+    let there = bitcast<f32>(atomicLoad(&leap[slot(block + step)]));
+    if (there < ${2 ** round}.0 || there > 15.0) { return; }
+  }
+  atomicStore(&leap[slot(block)], bitcast<u32>(${2 ** (round + 1)}.0));
+}
+`;
+};
+
 const sightCode = /* wgsl */`
 ${wgslStructFromLayout('ThermalUniforms', layout)}
 @group(0) @binding(0) var<uniform> U: ThermalUniforms;
@@ -523,7 +603,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Closer by, the way that the eye has gone shows other places in this direction.
   let start = max(1.0, 160.0 * U.uMoved.x);
   // Every block takes its turn to look for itself, lest a miss lasts.
-  let due = (id.x + 5u * id.y + u32(U.uMoved.z)) % 16u == 0u;
+  let due = (id.x + 5u * id.y + u32(U.uMoved.z)) % 64u == 0u;
   var run = vec2f(0.0);
   if (U.uMoved.y > 0.0 && !due) { run = vec2f(start, clearTo(id.xy, start)); }
   sight[${2 * sightFirst}u + id.y * ${sightColumns}u + id.x] = select(vec2f(0.0), run, run.y > run.x);
@@ -561,6 +641,10 @@ export class ThermalVolume {
     this.renderer = renderer;
     const device = renderer.backend.device;
     this.size = budget.sizes[0];
+    this.midSide = budget.sizes[1];
+    this.midLeapSide = this.midSide / 4;
+    this.midLeapEnabled = true;
+    this._midLeapReady = false;
     this.passes = [kernel(device, 'ThermalDensity', densityCode), kernel(device, 'ThermalVisibility', lightCode(budget.pitches[0], budget.packed)),
       kernel(device, 'ThermalScattering', fillCode(budget.fill)), kernel(device, 'ThermalForecast', forecastCode),
       kernel(device, 'ThermalDiffusion', diffusionCode(budget.fill)), kernel(device, 'ThermalSolar', solarCode(width)),
@@ -568,7 +652,9 @@ export class ThermalVolume {
       ...[0, 1, 2].map(round => kernel(device, 'ThermalReach' + round, widenCode(round))),
       kernel(device, 'ThermalBlocks', blockCode),
       ...[0, 1, 2].map(round => kernel(device, 'ThermalClear' + round, clearCode(round))),
-      kernel(device, 'ThermalSight', sightCode)];
+      kernel(device, 'ThermalSight', sightCode),
+      kernel(device, 'ThermalMidBlocks', midBlockCode(this.midSide)),
+      ...[0, 1, 2].map(round => kernel(device, 'ThermalMidClear' + round, midClearCode(this.midSide, round)))];
     this.relief = new CloudRelief(renderer, budget.relief);
     this.sampler = device.createSampler({
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',
@@ -793,7 +879,7 @@ export class ThermalVolume {
     // texture binding available for the solar volume.
     const device = this.renderer.backend.device;
     this.bounds ??= device.createBuffer({
-      label: 'thermal.bounds', size: sightFirst * 16 + sightColumns * sightRows * 8,
+      label: 'thermal.bounds', size: midLeapFirst * 16 + this.midLeapSide ** 3 * 4,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     u.tThermalBounds.value = this.bounds;
@@ -851,10 +937,38 @@ export class ThermalVolume {
             dispatch(device, encoder, this.passes[k], g.densityBuffer, k === 10 ? [g.fieldView] : [], { buffer: this.bounds },
               'Cloud clearance ' + (k - 10), leapSide);
           }
+        } else if (g === mid) {
+          if (this.midLeapEnabled) {
+            for (let k = 15; k < 19; k++) {
+              dispatch(device, encoder, this.passes[k], g.densityBuffer, k === 15 ? [g.fieldView] : [], { buffer: this.bounds },
+                'Cloud mid clearance ' + (k - 15), this.midLeapSide);
+            }
+            this._midLeapReady = true;
+          } else if (this._midLeapReady || dirty) {
+            encoder.clearBuffer(this.bounds, midLeapFirst * 16);
+            this._midLeapReady = false;
+          }
         }
-      } else if (!sunChanged) {
-        if (g !== this.horizon) parent = g;
-        continue;
+      } else {
+        if (g === mid) {
+          if (!this.midLeapEnabled && this._midLeapReady) {
+            encoder.clearBuffer(this.bounds, midLeapFirst * 16);
+            this._midLeapReady = false;
+          } else if (this.midLeapEnabled && !this._midLeapReady) {
+            const grid = { value: new THREE.Vector4(center.x, center.y, center.z, width) };
+            const prevZero = { value: new THREE.Vector4(center.x, center.y, center.z, 0) };
+            device.queue.writeBuffer(g.densityBuffer, 0, packUniforms(packed, { ...u, uGrid: grid, uPrevious: prevZero }));
+            for (let k = 15; k < 19; k++) {
+              dispatch(device, encoder, this.passes[k], g.densityBuffer, k === 15 ? [g.fieldView] : [], { buffer: this.bounds },
+                'Cloud mid clearance ' + (k - 15), this.midLeapSide);
+            }
+            this._midLeapReady = true;
+          }
+        }
+        if (!sunChanged) {
+          if (g !== this.horizon) parent = g;
+          continue;
+        }
       }
       if (g === this.horizon) continue;
       const grid = { value: new THREE.Vector4(center.x, center.y, center.z, width) };
@@ -878,7 +992,7 @@ export class ThermalVolume {
     shift.copy(eye).applyMatrix3(turn).sub(last.eye);
     u.uBefore.value.setFromMatrix3(turn).setPosition(shift).premultiply(last.view).premultiply(last.projection);
     const known = rays && last.key === this.forecastKey && u.uReference.value === 0;
-    u.uMoved.value.set(shift.length(), known ? 1 : 0, (u.uMoved.value.z + 1) % 16, 0);
+    u.uMoved.value.set(shift.length(), known ? 1 : 0, (u.uMoved.value.z + 1) % 64, 0);
     last.key = this.forecastKey;
     last.deck.copy(deck);
     last.eye.copy(eye);
@@ -890,7 +1004,7 @@ export class ThermalVolume {
       this.sightView = rays?.createView({ dimension: '2d', arrayLayerCount: 1 });
     }
     if (!rays) {
-      encoder.clearBuffer(this.bounds, sightFirst * 16);
+      encoder.clearBuffer(this.bounds, sightFirst * 16, sightColumns * sightRows * 8);
       return;
     }
     this.sightBuffer ??= device.createBuffer({ size: packed.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -949,6 +1063,7 @@ export class ThermalVolume {
     }
     this.grids.length = 0;
     this.filled = this.last.key = null;
+    this._midLeapReady = false;
   }
 
   dispose() {

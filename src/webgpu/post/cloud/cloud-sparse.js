@@ -8,7 +8,9 @@ import { computeUniformLayout, packUniforms, resolveGpuTexture } from '../wgsl-p
 import { depthHelpersWGSL, wgslStructFromLayout } from '../common/depth-wgsl.js';
 import { kernel } from './cloud-kernel.js';
 import { reliefTextures } from './cloud-relief-wgsl.js';
+import { thermalBudget } from './thermal-budget.js';
 import { makeCloudMarchWGSL, thermalMarchLayout, thermalMarchTextures } from './lite-cloud-wgsl.js';
+import { CloudCoarse } from './cloud-coarse.js';
 
 const INIT_INDIRECT = new Uint32Array([0, 1, 1, 0]);
 
@@ -464,6 +466,12 @@ export class CloudSparse {
       remote: kernel(this.device, 'RemoteCloudsCompute', specialize(makeStage('far'), false)),
       shade: kernel(this.device, 'CloudShadeCompute', specialize(makeStage('shade'), false)),
     };
+    const budget = thermalBudget(steps);
+    this.coarse = new CloudCoarse(this.device, {
+      middlePitch: budget.pitches[1],
+      midSide: budget.sizes[1],
+      useLogDepth: this.useLogDepth,
+    });
     this.unionPasses = null;
     this._createStatic();
   }
@@ -510,11 +518,17 @@ export class CloudSparse {
   }
 
   async checkCompilation() {
-    await Promise.all(Object.values(this.passes).map((p) => p.checkCompilation()));
+    await Promise.all([
+      ...Object.values(this.passes).map((p) => p.checkCompilation()),
+      this.coarse.checkCompilation(),
+    ]);
   }
 
   prewarm() {
-    return Promise.all(Object.values(this.passes).map((p) => p.ready));
+    return Promise.all([
+      ...Object.values(this.passes).map((p) => p.ready),
+      this.coarse.prewarm(),
+    ]);
   }
 
   _ensureSize(width, height) {
@@ -631,7 +645,10 @@ export class CloudSparse {
     return entries;
   }
 
-  render(encoder, { width, height, rayNodes, historyTex, resolveUniforms, continuous, phase, syncPass = null }) {
+  render(encoder, {
+    width, height, rayNodes, historyTex, resolveUniforms, continuous, phase,
+    syncPass = null, sceneW = width, sceneH = height, coarseOccTex = null,
+  }) {
     this._ensureSize(width, height);
     const { device } = this;
     const u = this.uniforms;
@@ -639,6 +656,12 @@ export class CloudSparse {
     const prev = this.slot;
     const curr = 1 - this.slot;
     const canReuse = this.valid && continuous && historyTex && !(u.uFlash.value.w > 0);
+
+    // 0. 1/8-res conservative tile bounds (terrain max cut + 3D Chebyshev ball clearance).
+    const boundsBuf = u.tThermalBounds.value || this._fallbackResource({ kind: 'buffer' }).buffer;
+    const coarse = this.coarse.render(encoder, {
+      width, height, sceneW, sceneH, u, occTex: coarseOccTex, boundsBuf,
+    });
 
     // Reset indirect dispatch args before classification.
     device.queue.writeBuffer(this.traceIndirectBuf, 0, INIT_INDIRECT);
@@ -744,6 +767,7 @@ export class CloudSparse {
           { binding: 28, resource: { buffer: this.traceIndirectBuf } },
           { binding: 29, resource: { buffer: this.remoteIndirectBuf } },
           { binding: 30, resource: { buffer: this.remoteOutBuf } },
+          { binding: 31, resource: { buffer: coarse.buf } },
         ]),
       }));
       pass.dispatchWorkgroupsIndirect(this.traceIndirectBuf, 0);
@@ -822,10 +846,12 @@ export class CloudSparse {
     this.remoteOutBuf?.destroy(); this.remoteOutBuf = null;
     this.width = this.height = 0;
     this.valid = false;
+    this.coarse?.releaseTargets();
   }
 
   dispose() {
     this.releaseTargets();
+    this.coarse?.dispose();
     this.traceIndirectBuf?.destroy(); this.traceIndirectBuf = null;
     this.remoteIndirectBuf?.destroy(); this.remoteIndirectBuf = null;
     this.classifyUniformBuf?.destroy(); this.classifyUniformBuf = null;

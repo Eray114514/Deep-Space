@@ -985,17 +985,24 @@ export class LiteCloudPassWebGPU {
     // the most oblique corner ray, including off-axis projections.
     u.uOcclusionDepth.value = 0;
     u.tOcclusionDepth.value = null;
+    let coarseOccTex = null;
     const gap = u.uShellBase.value - u.uCameraLocal.value.length();
-    if (gap > 1 && !this.useLogDepth && this.camera.reversedDepth && this.camera.isPerspectiveCamera && sceneDepth) {
+    if (!this.useLogDepth && this.camera.reversedDepth && this.camera.isPerspectiveCamera && sceneDepth
+      && (gap > 1 || radius <= u.uShellTop.value + 15000)) {
       const depth = this.renderer.backend.get(sceneDepth)?.texture;
-      const m = u.uInvProjection.value.elements;
-      const z = gap * 0.98 / Math.hypot(1, Math.abs(m[0]) + Math.abs(m[8]), Math.abs(m[5]) + Math.abs(m[9]));
-      const limit = -(z * m[15] + m[14]) / (z * m[11] + m[10]);
-      if (depth && limit > 0 && limit < 1) {
+      if (depth) {
         this.occlusion ??= new OcclusionDepth(device, 'cloud', 1);
         if (this.occlusion.build(encoder, depth)) {
-          u.tOcclusionDepth.value = this.occlusion.texture;
-          u.uOcclusionDepth.value = limit;
+          coarseOccTex = this.occlusion.texture;
+          if (gap > 1) {
+            const m = u.uInvProjection.value.elements;
+            const z = gap * 0.98 / Math.hypot(1, Math.abs(m[0]) + Math.abs(m[8]), Math.abs(m[5]) + Math.abs(m[9]));
+            const limit = -(z * m[15] + m[14]) / (z * m[11] + m[10]);
+            if (limit > 0 && limit < 1) {
+              u.tOcclusionDepth.value = this.occlusion.texture;
+              u.uOcclusionDepth.value = limit;
+            }
+          }
         }
       }
     }
@@ -1046,6 +1053,9 @@ export class LiteCloudPassWebGPU {
         resolveUniforms: r,
         continuous,
         phase: this.sparseFrame,
+        sceneW: readBuffer.width,
+        sceneH: readBuffer.height,
+        coarseOccTex,
       } : null,
     });
     if (sparseOut) {

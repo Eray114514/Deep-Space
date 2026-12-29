@@ -117,6 +117,7 @@ fn remotePixel(posXY: vec2f, vUv: vec2f, pix: vec2i) -> vec4f {` : trace ? /* wg
 @group(0) @binding(28) var<storage, read> traceIndirect: array<u32>;
 @group(0) @binding(29) var<storage, read_write> remoteIndirect: array<atomic<u32>>;
 @group(0) @binding(30) var<storage, read_write> remoteOutBuf: array<vec4f>;
+@group(0) @binding(31) var<storage, read> tTileBounds: array<vec2f>;
 fn tracePixel(posXY: vec2f, vUv: vec2f, pix: vec2i) -> bool {
   var nodes: array<vec3f, 6>;` : /* wgsl */`
 @group(0) @binding(24) var rayNodes: texture_2d_array<f32>;
@@ -632,7 +633,25 @@ ${entryHead}
       farBank = isSkyDepth(sampleDepthNearest(tSceneDepth, rayUv + U.uSceneJitterUv));
     }
     let farEnd = min(outer.y, t0 + 900000.0);
-    let span = t1 - t0 + select(0.0, farEnd - inner.y, farBank);
+    ${trace && compute ? /* wgsl */`let marchW = u32(round(1.0 / U.uMarchTexel.x));
+    let tilesX = (marchW + 7u) / 8u;
+    let tileCoord = vec2u(pix) / 8u;
+    let tb = tTileBounds[tileCoord.y * tilesX + tileCoord.x];
+    let clearSpanEnd = t1;
+    if (tb.x >= tb.y) {
+      t0 = clearSpanEnd;
+      farBank = false;
+    } else {
+      t0 = max(t0, tb.x);
+      if (t0 > t1 && farBank) {
+        t0 = max(inner.y, tb.x);
+        t1 = farEnd;
+        farBank = false;
+      } else if (!farBank) {
+        t1 = min(t1, tb.y);
+      }
+    }` : ''}
+    let span = max(0.0, t1 - t0) + select(0.0, farEnd - inner.y, farBank);
 
 ${thermalMarchWGSL(trace, budget.stride)}`;
   if (trace) return start + integrate + thermalStoreWGSL(packed, compute) + computeMain;
