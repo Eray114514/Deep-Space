@@ -162,6 +162,8 @@ fn main(
   var mustTrace = false;
   let pix = vec2i(i32(gid.x), i32(gid.y));
   let dims = vec2f(f32(U.uDimsX), f32(U.uDimsY));
+  // Aux and age belong to the previous jittered grid. Resolve half-cell
+  // ties toward the containing cell, as in the full-resolution resolve.
   let maxCoord = vec2i(i32(U.uDimsX) - 1, i32(U.uDimsY) - 1);
 
   if (inBounds) {
@@ -212,7 +214,7 @@ fn main(
       if (validProj) {
         let rotUv = ndcToUv(rotClip.xy / rotClip.w);
         if (all(rotUv >= vec2f(0.0)) && all(rotUv <= vec2f(1.0))) {
-          let rc = clamp(vec2i(round((rotUv - sub * U.uMarchTexel) * dims - 0.5)), vec2i(0), maxCoord);
+          let rc = clamp(vec2i(floor(rotUv * dims - prevSub * 0.998)), vec2i(0), maxCoord);
           let aux0 = textureLoad(tPrevAux, rc, 0);
           if (aux0.w > 0.0 && aux0.z > 0.0) {
             estD = aux0.w * 1000.0;
@@ -226,14 +228,14 @@ fn main(
       var prevCoord = vec2i(0);
       var prevAux = vec4f(6e4, 6e4, 0.0, 1.0);
       if (validProj) {
-        prevCoord = clamp(vec2i(round((proj.xy - sub * U.uMarchTexel) * dims - 0.5)), vec2i(0), maxCoord);
+        prevCoord = clamp(vec2i(floor(proj.xy * dims - prevSub * 0.998)), vec2i(0), maxCoord);
         prevAux = textureLoad(tPrevAux, prevCoord, 0);
         if (prevAux.w > 0.0 && prevAux.z > 0.0 && abs(prevAux.w * 1000.0 - estD) > max(150.0, 0.15 * estD)) {
           estD = prevAux.w * 1000.0;
           proj = projectDeck(rd, estD);
           validProj = proj.z > 0.0 && all(proj.xy > 1.5 * U.uMarchTexel) && all(proj.xy < vec2f(1.0) - 1.5 * U.uMarchTexel);
           if (validProj) {
-            prevCoord = clamp(vec2i(round((proj.xy - sub * U.uMarchTexel) * dims - 0.5)), vec2i(0), maxCoord);
+            prevCoord = clamp(vec2i(floor(proj.xy * dims - prevSub * 0.998)), vec2i(0), maxCoord);
             prevAux = textureLoad(tPrevAux, prevCoord, 0);
           }
         }
@@ -285,7 +287,8 @@ fn main(
           let camMove = length(U.uDeckCameraDelta);
           let screenMove = length((prevUv - rayUv) * dims);
           let cloudD = select(estD, minD, minD < 1e8);
-          let parallaxPx = length(cross(U.uDeckCameraDelta, rd)) / max(cloudD, 40.0) / max(U.uPixelAngle, 1e-6);
+          let prevDir = U.uDeckDelta * rd;
+          let parallaxPx = length(cross(U.uDeckCameraDelta, prevDir)) / max(cloudD, 40.0) / max(U.uPixelAngle, 1e-6);
           let radialRatio = camMove / max(cloudD, 40.0);
 
           // Check scene terrain cut & ridge/canopy silhouette discontinuities.
@@ -360,7 +363,7 @@ fn main(
           } else {
             // Reproject crisp full-res radiance, depth-adjusted aux, shaft, and ray0 for Cloud sight.
             textureStore(outRad, pix, rad);
-            let deltaKm = -dot(U.uDeckCameraDelta, rd) * 0.001;
+            let deltaKm = -dot(U.uDeckCameraDelta, prevDir) * 0.001;
             if (prevAux.z > 0.0) {
               let nf = max(0.005, prevAux.x + deltaKm);
               let backSign = select(1.0, -1.0, prevAux.y < 0.0);
@@ -478,6 +481,11 @@ export class CloudSparse {
 
   _createStatic() {
     const { device } = this;
+    this.resetArgs = device.createBuffer({
+      label: 'cloud.sparse.reset', size: 16, usage: GPUBufferUsage.COPY_SRC, mappedAtCreation: true,
+    });
+    new Uint32Array(this.resetArgs.getMappedRange()).set(INIT_INDIRECT);
+    this.resetArgs.unmap();
     this.traceIndirectBuf = device.createBuffer({
       label: 'cloud.sparse.traceIndirect',
       size: 16,
@@ -664,8 +672,9 @@ export class CloudSparse {
     });
 
     // Reset indirect dispatch args before classification.
-    device.queue.writeBuffer(this.traceIndirectBuf, 0, INIT_INDIRECT);
-    device.queue.writeBuffer(this.remoteIndirectBuf, 0, INIT_INDIRECT);
+    // Encode the resets in order, even when two views share a submission.
+    encoder.copyBufferToBuffer(this.resetArgs, 0, this.traceIndirectBuf, 0, 16);
+    encoder.copyBufferToBuffer(this.resetArgs, 0, this.remoteIndirectBuf, 0, 16);
 
     // Pack classify uniforms and main march uniforms once for all compute passes.
     const classifyU = {
@@ -852,6 +861,7 @@ export class CloudSparse {
   dispose() {
     this.releaseTargets();
     this.coarse?.dispose();
+    this.resetArgs?.destroy(); this.resetArgs = null;
     this.traceIndirectBuf?.destroy(); this.traceIndirectBuf = null;
     this.remoteIndirectBuf?.destroy(); this.remoteIndirectBuf = null;
     this.classifyUniformBuf?.destroy(); this.classifyUniformBuf = null;

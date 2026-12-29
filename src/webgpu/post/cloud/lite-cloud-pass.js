@@ -468,6 +468,7 @@ export class LiteCloudPassWebGPU {
     }
     if (Number.isFinite(baseScale)) this.baseScale = THREE.MathUtils.clamp(baseScale, 0.2, 1);
     if (Number.isInteger(steps) && steps !== this.steps) {
+      this.resetHistory();
       if (thermalBudget(this.steps) !== thermalBudget(steps)) {
         this.shade.dispose();
         this.shade = new CloudShade(this.renderer, thermalBudget(steps).shade);
@@ -967,6 +968,8 @@ export class LiteCloudPassWebGPU {
     this.historyRatio = ratio;
     const sub = u.uSubpixel.value;
     const useSparse = this.sparseEnabled && this.temporalEnabled
+      && width * height <= 64 * device.limits.maxComputeWorkgroupsPerDimension
+      && width * height * 16 <= device.limits.maxStorageBufferBindingSize
       && u.uReference.value === 0 && u.uInspect.value === 0;
     if (ratio === 2) {
       if (useSparse) {
@@ -1047,10 +1050,30 @@ export class LiteCloudPassWebGPU {
     r.uDeckMoving.value = this.deckMovingEma;
     this.previousDeck.copy(deck);
 
-    const maxContinuousDelta = Math.max(20000, Math.max(0, cameraLocal.length() - planet.R) * 0.08);
+    _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value);
+    _rotation.setFromMatrix4(_matrix).transpose();
+    let turned = 0;
+    for (let i = 0; i < 9; i++) turned = Math.max(turned, Math.abs(_rotation.elements[i] - this.previousLocalToView.elements[i]));
+    // A cut must discard all three histories together: resolve, sparse rays and sight.
+    // Use deck-relative motion, too: advancing time can move the clouds under a fixed eye.
+    const maxContinuousDelta = Math.max(250, Math.max(0, radius - u.uShellTop.value) * 0.035);
+    const projection = view?.projection || this.camera.projectionMatrix;
+    const prev = r.uPrevProjection.value.elements;
+    const sameLens = Math.abs(projection.elements[0] - prev[0]) < 0.08 * Math.abs(prev[0])
+      && Math.abs(projection.elements[5] - prev[5]) < 0.08 * Math.abs(prev[5]);
     const continuous = this.temporalEnabled && this.historyValid && planet === this.previousPlanet
-      && r.uCameraDelta.value.length() < maxContinuousDelta
+      && read.width === histW && read.height === histH && sameLens && turned < 0.16 && spin < 0.01
+      && this.lastSceneWidth === readBuffer.width && this.lastSceneHeight === readBuffer.height
+      && this.lastSparse === useSparse && this.lastInspect === u.uInspect.value
+      && this.lastReference === u.uReference.value
+      && r.uCameraDelta.value.length() < maxContinuousDelta && r.uDeckCameraDelta.value.length() < maxContinuousDelta
       && _sun.copy(u.uSunDirection0.value).normalize().dot(this.previousSun) > 0.99985;
+    this.lastSceneWidth = readBuffer.width;
+    this.lastSceneHeight = readBuffer.height;
+    this.lastSparse = useSparse;
+    this.lastInspect = u.uInspect.value;
+    this.lastReference = u.uReference.value;
+    if (!continuous) this.volume.last.key = null;
     r.uHistoryWeight.value = continuous ? 1 : 0;
 
     const sparseOut = this.marchPass.render(this.target, {
@@ -1077,10 +1100,6 @@ export class LiteCloudPassWebGPU {
       c.tShaft.value = this.target.textures[2];
     }
 
-    _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value);
-    _rotation.setFromMatrix4(_matrix).transpose();
-    let turned = 0;
-    for (let i = 0; i < 9; i++) turned = Math.max(turned, Math.abs(_rotation.elements[i] - this.previousLocalToView.elements[i]));
     const texelsPerRadian = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov || 60) / 2));
     const moved = !continuous || turned * texelsPerRadian > 0.25;
     this.settleFrames = moved ? 6 : Math.max(0, this.settleFrames - 1);
@@ -1109,7 +1128,7 @@ export class LiteCloudPassWebGPU {
     c.tCloud.value = write.texture;
     _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value);
     r.uPrevLocalToView.value.setFromMatrix4(_matrix).transpose();
-    r.uPrevProjection.value.copy(view?.projection || this.camera.projectionMatrix);
+    r.uPrevProjection.value.copy(projection);
     this.previousCamera.copy(cameraLocal);
     this.previousPlanet = planet;
     this.previousSun.copy(u.uSunDirection0.value).normalize();

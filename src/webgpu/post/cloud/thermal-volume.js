@@ -603,7 +603,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Closer by, the way that the eye has gone shows other places in this direction.
   let start = max(1.0, 160.0 * U.uMoved.x);
   // Every block takes its turn to look for itself, lest a miss lasts.
-  let due = (id.x + 5u * id.y + u32(U.uMoved.z)) % 64u == 0u;
+  let due = (id.x + 5u * id.y + u32(U.uMoved.z)) % select(16u, 64u, U.uMoved.w > 0.0) == 0u;
   var run = vec2f(0.0);
   if (U.uMoved.y > 0.0 && !due) { run = vec2f(start, clearTo(id.xy, start)); }
   sight[${2 * sightFirst}u + id.y * ${sightColumns}u + id.x] = select(vec2f(0.0), run, run.y > run.x);
@@ -992,7 +992,7 @@ export class ThermalVolume {
     shift.copy(eye).applyMatrix3(turn).sub(last.eye);
     u.uBefore.value.setFromMatrix3(turn).setPosition(shift).premultiply(last.view).premultiply(last.projection);
     const known = rays && last.key === this.forecastKey && u.uReference.value === 0;
-    u.uMoved.value.set(shift.length(), known ? 1 : 0, (u.uMoved.value.z + 1) % 64, 0);
+    u.uMoved.value.set(shift.length(), known ? 1 : 0, (u.uMoved.value.z + 1) % (this.midLeapEnabled ? 64 : 16), this.midLeapEnabled ? 1 : 0);
     last.key = this.forecastKey;
     last.deck.copy(deck);
     last.eye.copy(eye);
