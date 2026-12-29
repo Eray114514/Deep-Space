@@ -183,32 +183,3 @@ export function seated(pose, seat, floor, time, chest) {
   }
   chestTurn(pose, chest);
 }
-
-/** Under the harness: arched on the air, then hanging from the canopy. */
-export function harnessed(pose, { open, time, eye, external }, chest) {
-  const fall = 1 - open, sway = Math.sin(time * .9) * .05 * open;
-  turned(pose.pelvisQ, 1.22 * fall + .05 * open, 0, sway); turned(pose.waistQ, -.14 * fall); turned(pose.chestQ, -.16 * fall + .03 * open);
-  spine(pose, _c);
-  // Seen from outside it hangs nearer the toggles, or the arms would be stretched out to them.
-  const near = external ? open : 0;
-  pose.pelvis.set(0, eye - .10 - .05 * near, .11 - .13 * near).sub(_c);
-  for (let i = 0; i < 2; i++) {
-    const s = i ? 1 : -1, flutter = Math.sin(time * 5.3 + i * 2.2) * .022 * fall;
-    // thighs in line with the back and out, shins up in the stream
-    _a.set(s * .20 * fall + s * .03 * open, -.62 * fall - .80 * open, .30 * fall + (-.16 + .03 * s * Math.sin(time * 1.3)) * open + flutter);
-    _b.set(s * REST.hip.x, REST.hip.y - REST.pelvis.y, 0);
-    pose.ankle[i].copy(_a).add(_b).applyQuaternion(pose.pelvisQ).add(pose.pelvis);
-    pose.knee[i].set(s * .30, -.35 * fall, -1).applyQuaternion(pose.pelvisQ);
-    pose.foot[i].copy(pose.pelvisQ).multiply(_q.setFromAxisAngle(Y, -s * .18)).multiply(_q.setFromAxisAngle(X, 1.05 * fall * .9 - .42 * open - 1.35 * fall));
-    pose.toe[i] = 0;
-    // The arms lie out on the air as well, elbows square, until there is a toggle to take.
-    const buffet = Math.sin(time * 6.1 + i * 1.7) * .05;
-    _u.set(s * .95, .10 + buffet, .20).normalize();
-    _f.set(s * .10, .96, -.12 + buffet).normalize();
-    pose.wrist[i].copy(_u).multiplyScalar(REST.upper).addScaledVector(_f, REST.fore);
-    pose.elbow[i].subVectors(_u, _f);
-    handTurn(pose.palm[i], _f, Z);
-    pose.curl[i] = .16;
-  }
-  chestTurn(pose, chest);
-}

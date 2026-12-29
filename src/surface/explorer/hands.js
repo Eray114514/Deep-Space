@@ -95,7 +95,7 @@ export class Hands {
 
   /** Before the bones are laid: where each hand has to be. */
   hold(body, pose, origin, yaw) {
-    const { motion, external, wSeat } = body, { held, dive, seat, pitch, reach, release } = motion;
+    const { motion, external, wSeat } = body, { held, dive, loose, seat, pitch, reach, release } = motion;
     const base = _base.setFromAxisAngle(Y, yaw), at = body._localPos;
     for (const g of this.grips) g.w = 0;
     if (this.current) this.current.root.visible = false;
@@ -193,13 +193,23 @@ export class Hands {
     }
     if (dive) {
       for (let i = 0; i < 2; i++) {
-        const handle = dive.hands[i], g = this.grips[i];
-        // (the free fall of the view from within holds its hands where the eye has them)
-        g.w = external ? smoothstep(dive.deployT, .10, .55) : 1;
-        g.p.set(0, 0, WRIST).applyQuaternion(handle.quaternion).add(handle.position).sub(at);
-        g.q.copy(handle.quaternion);
-        g.pole.set((i ? 1 : -1), -.28, .42);
-        pose.curl[i] = lerp(pose.curl[i], handle.morphTargetInfluences[0], g.w);
+        const from = dive.grips[i], g = this.grips[i];
+        g.w = 1;
+        g.p.copy(from.p).sub(at);
+        g.q.copy(from.q);
+        g.pole.copy(from.pole);
+        pose.curl[i] = from.curl;
+      }
+    } else if (loose?.w > 0 && !held) {
+      // Before a jump and after it: on the way to where the harness has them, or from there.
+      for (let i = 0; i < 2; i++) {
+        const from = loose.grips[i], g = this.grips[i];
+        if (g.w > 0) continue;
+        g.w = loose.w;
+        g.p.copy(from.p).applyQuaternion(base); g.p.y += loose.eye;
+        g.q.copy(base).multiply(from.q);
+        g.pole.copy(from.pole).applyQuaternion(base);
+        pose.curl[i] = lerp(pose.curl[i], from.curl, g.w);
       }
     }
   }

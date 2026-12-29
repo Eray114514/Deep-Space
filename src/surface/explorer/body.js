@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Rig, Pose, REST } from './rig.js';
 import { Gait, TAU, wrap, ease, under } from './gait.js';
-import { airborne, carriedArm, chestTurn, hangArm, handTurn, harnessed, seated, sliding, spine, turned, twisted } from './posture.js';
+import { airborne, carriedArm, chestTurn, hangArm, handTurn, seated, sliding, spine, turned, twisted } from './posture.js';
 import { swimming } from './swim.js';
 import { Hands, reaching } from './hands.js';
 import { Wrist } from './wrist.js';
@@ -197,7 +197,7 @@ export class FirstPersonBody {
   }
 
   update(dt, {
-    state = 'walk', pos = null, external = false, foregroundArms = false, reach = null, release = 0, held = null, dive = null,
+    state = 'walk', pos = null, external = false, foregroundArms = false, reach = null, release = 0, held = null, dive = null, loose = null, armLayer = null,
     lookYaw = 0, renderPos = null, frameQuat = null, frameSpace = 'ship', frameOrigin = null, localPos = null, seatPose = null,
     swim = null, eyeHeight = null, yaw = 0, pitch = 0, up = null, forward = null, velocity = null, onGround, grounded = true,
     crouch, crouching = false, sprint, sprinting = false, slide, sliding: slides = false, slideDir = null, vy = 0,
@@ -232,7 +232,7 @@ export class FirstPersonBody {
     this._soak(dt || 0, water, swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0);
     this.framed = framed;
     this.wSwim = swim && !dive && !seat ? clamp(Number(swim.blend) || 0, 0, 1) : 0;
-    this.motion = { held, seat, pitch, lookYaw, dive, reach, release, swim: this.wSwim > 1e-3 ? swim : null };
+    this.motion = { held, seat, pitch, lookYaw, dive, loose, reach, release, swim: this.wSwim > 1e-3 ? swim : null };
     // the seat's back has the place of the pack
     // Seen from within, the head and the arms a tool is drawn with are shadow only.
     const armed = !external && (held || foregroundArms);
@@ -240,7 +240,8 @@ export class FirstPersonBody {
     this.upper.layers.set(external ? this._layer : BODY_SHADE_LAYER);
     this.pack.visible = sit < .5;
     this.arms.visible = !armed || !framed;
-    this.arms.layers.set(armed ? BODY_SHADE_LAYER : this._layer);
+    // (a jumper's are with the harness, in its own view)
+    this.arms.layers.set(armed ? BODY_SHADE_LAYER : armLayer ?? this._layer);
     if (this.shades) {
       const [, arms, upper, pack] = this.shades;
       arms.visible = this.arms.visible; upper.visible = this.upper.visible; pack.visible = this.pack.visible;
@@ -293,8 +294,10 @@ export class FirstPersonBody {
 
     if (dive) {
       this.facing = yaw;
+      pose.copy(dive.pose);
+      // (it is told about the eye)
       const eye = -this._localPos.y;
-      harnessed(pose, { open: smoothstep(dive.deployT, 0, 1), time: this.time, eye, external }, _chest);
+      for (const p of [pose.pelvis, ...pose.ankle]) p.y += eye;
       turned(pose.headQ, -clamp(pitch * .7, -.8, .6), clamp(-lookYaw, -1.1, 1.1));
       this._lay(yaw, _a.set(0, 0, 0));
       return;
