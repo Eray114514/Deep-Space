@@ -41,6 +41,7 @@ globalThis.addEventListener?.('offline', () => {
 });
 
 async function run(job) {
+  job.started = true;
   const { url, boot, cache, priority, request, format, site } = job;
   const control = job.control = new AbortController();
   let timer;
@@ -230,11 +231,19 @@ export class NetworkWatch {
     this.until = 0;
   }
 
-  sample(scene, now = performance.now(), online = globalThis.navigator?.onLine !== false) {
+  // A suspended page or a long shader compilation can hold both the UI
+  // and a completed fetch. Count time observed by the half-second poll.
+  elapsed(at = performance.now()) {
+    this.time = (this.time ?? 0) + Math.min(750, at - (this.at ?? at));
+    this.at = at;
+    return this.time;
+  }
+
+  sample(scene, now = this.elapsed(), online = globalThis.navigator?.onLine !== false) {
     view = scene;
     let oldest = now, waiting = 0, failed = false, partial = false, known = true, left = 0;
     for (const job of jobs) {
-      if (!scene.playing || !visible(job)) { job.since = null; continue; }
+      if (!scene.playing || !job.started || !visible(job)) { job.since = null; continue; }
       job.since ??= now;
       oldest = Math.min(oldest, job.since);
       waiting++;

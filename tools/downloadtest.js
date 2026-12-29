@@ -14,6 +14,9 @@ const tick = async ms => { mock.timers.tick(ms); await setImmediate(); };
 const wake = async () => { events.dispatchEvent(new Event('online')); await setImmediate(); };
 mock.timers.enable({ apis: ['setTimeout'] });
 
+assert.equal(watch.elapsed(0), 0);
+assert.equal(watch.elapsed(500), 500);
+assert.equal(watch.elapsed(12000), 1250, 'a long stall on the main thread is not network time');
 assert.equal(state(0, false), 'ok');
 let calls = 0;
 const unavailable = async () => { calls++; throw new TypeError('network'); };
@@ -156,6 +159,8 @@ const pending = Array.from({ length: 20 }, (_, i) => {
   }).catch(error => assert.equal(error.name, 'AbortError'));
 });
 assert.equal(order.length, 16);
+assert.equal(state(370000), 'ok');
+assert.equal(state(382000), 'ok', 'queueing locally is not a slow transfer');
 controls[17].abort();
 stops[0]();
 await tick(0);
