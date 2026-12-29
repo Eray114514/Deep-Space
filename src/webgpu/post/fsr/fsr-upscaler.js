@@ -47,6 +47,26 @@ export function jitterOffset(frame, phaseCount) {
   return [Math.fround(halton(i, 2) - 0.5), Math.fround(halton(i, 3) - 0.5)];
 }
 
+// Only these intermediates write constant zeroes and one to the spare
+// lanes. A sampled R or RG texture supplies the same missing components.
+// Keep the original precision, including both halves of a motion vector.
+const narrowFormats = {
+  current_luma: 'r16float',
+  farthest_depth: 'r16float',
+  farthest_depth_mip1: 'r16float',
+  luma_instability: 'r16float', // shares farthest_depth
+  dilated_motion_vectors: 'rg16float',
+  accumulation: 'r8unorm',
+  shading_change: 'r8unorm',
+  new_locks: 'r8unorm',
+};
+
+function storageCode(device, code) {
+  if (!device.features?.has('texture-formats-tier1')) return code;
+  return code.replace(/(var rw_(\w+)_0\s*:\s*texture_storage_2d<)(\w+)/g,
+    (match, prefix, name) => narrowFormats[name] ? prefix + narrowFormats[name] : match);
+}
+
 async function makePipeline(device, label, code, constants = {}) {
   const module = device.createShaderModule({ label, code });
   return device.createComputePipelineAsync({ label, layout: 'auto', compute: { module, entryPoint: 'CS', constants } });
@@ -60,7 +80,7 @@ export class FsrUpscaler {
     await Promise.all(Object.keys(bindings).map(async name => {
       const file = await fetch(new URL('./' + name + '.wgsl', import.meta.url));
       if (!file.ok) throw new Error('Cannot load FSR shader ' + name);
-      const code = await file.text();
+      const code = storageCode(device, await file.text());
       pipelines[name] = await makePipeline(device, name, code);
       if (name === 'rcas') pipelines.lens = await makePipeline(device, 'rcas.lens', withFarLens(code));
       if (name === 'accumulate') pipelines.sharpen = await makePipeline(device, 'accumulate.sharpen', code, { applySharpening: true });
@@ -110,17 +130,18 @@ export class FsrUpscaler {
     };
     const pair = (...args) => [texture(...args), texture(...args)];
     const halfW = Math.floor(renderW / 2), halfH = Math.floor(renderH / 2);
-    this.luma = pair('luma', 'rgba16float');
+    const formats = this.device.features?.has('texture-formats-tier1') ? narrowFormats : {};
+    this.luma = pair('luma', formats.current_luma ?? 'rgba16float');
     this.history = pair('internal upscaled color', 'rgba16float', displayW, displayH);
     this.lumaHistory = pair('luma history', 'rgba16float');
-    this.accumulation = pair('accumulation', 'rgba8unorm');
+    this.accumulation = pair('accumulation', formats.accumulation ?? 'rgba8unorm');
     this.frameInfo = pair('frame info', 'rgba32float', 1, 1);
     // Only owned allocations enter textures. The display target outlives
     // render-size changes and its render graph owns its disposal.
     this.externalOutput = output;
     this.output = output ?? texture('upscaled output', 'rgba16float', displayW, displayH);
     this.exposure = texture('manual exposure', 'rgba32float', 1, 1);
-    this.locks = texture('new locks', 'rgba8unorm', displayW, displayH);
+    this.locks = texture('new locks', formats.new_locks ?? 'rgba8unorm', displayW, displayH);
     this.depthBuffer = this.device.createBuffer({ label: 'reconstructed previous depth',
       size: renderW * renderH * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const mips = texture('shading change pyramid', 'rgba16float', halfW, halfH, 3);
@@ -138,11 +159,11 @@ export class FsrUpscaler {
       const view = texture(name, format, w, h).createView();
       resources['r_' + name] = resources['rw_' + name] = view;
     };
-    intermediate('dilated_motion_vectors', 'rgba16float');
+    intermediate('dilated_motion_vectors', formats.dilated_motion_vectors ?? 'rgba16float');
     intermediate('dilated_depth', 'r32float');
-    intermediate('farthest_depth', 'rgba16float');
-    intermediate('farthest_depth_mip1', 'rgba16float', halfW, halfH);
-    intermediate('shading_change', 'rgba8unorm', halfW, halfH);
+    intermediate('farthest_depth', formats.farthest_depth ?? 'rgba16float');
+    intermediate('farthest_depth_mip1', formats.farthest_depth_mip1 ?? 'rgba16float', halfW, halfH);
+    intermediate('shading_change', formats.shading_change ?? 'rgba8unorm', halfW, halfH);
     intermediate('dilated_reactive_masks', 'rgba8unorm');
     // The pyramid is the last reader of full-size far depth. Later passes
     // use only mip1, and instability overwrites every pixel before accumulate.
