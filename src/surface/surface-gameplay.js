@@ -23,6 +23,7 @@ import { stepDistance } from '../locomotion.js';
 import { WORLD_LAYER, FOREGROUND_LAYER, SHIP_INTERIOR_LAYER, SKYDIVE_RIG_LAYER } from '../render-layers.js';
 import { SEAT_PHASE, SEAT_SLIDE, SHIP_WALK_EYE_HEIGHT, pilotAtControls, seatSlideAt, seatTurnAt } from '../ship-view.js';
 import { waterInteraction } from '../water-interaction.js';
+import { planetMeanAlbedo } from '../atmosphere-radiometry.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
 // The frontier camp is a prop showcase, not a game-world fixture: it no longer
@@ -30,6 +31,7 @@ import { webgpuPort } from '../webgpu/registry.js';
 // `?camp=1` deploys it for prop review and the arsenal/outpost test.
 const CAMP_ENABLED = new URLSearchParams(globalThis.location?.search ?? '').get('camp') === '1';
 
+const SNOW = new THREE.Color(.80, .84, .88);
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
@@ -1192,15 +1194,20 @@ export class SurfaceGameplay {
   }
 
   /** The colour of the land about a place, for what mirrors it. Asked again some way on. */
-  _landColour(planet, local, reach) {
-    const known = this._landSeen ??= { planet: null, at: new THREE.Vector3(), colour: new THREE.Color() };
+  // The colour of the ground hereabouts, snow and all, and what that is to the
+  // mean of the planet, which is what the light from below is reckoned with.
+  _landAbout(planet, local, reach) {
+    const known = this._landSeen ??= { planet: null, at: new THREE.Vector3(), colour: new THREE.Color(), share: new THREE.Color() };
     if (known.planet !== planet || known.at.distanceToSquared(local) > reach * reach) {
       known.planet = planet;
       known.at.copy(local);
       const up = _v2.copy(local).normalize(), height = planet.height(up, 64);
       planet.colorAt(up, height, .04, 64, known.colour);
+      known.colour.lerp(SNOW, THREE.MathUtils.clamp(planet.snowWeightAt?.(up, height) || 0, 0, 1));
+      const mean = planetMeanAlbedo(planet, known.share), of = (c) => THREE.MathUtils.clamp(known.colour[c] / Math.max(mean[c], .01), .2, 10);
+      known.share.setRGB(of('r'), of('g'), of('b'));
     }
-    return known.colour;
+    return { land: known.colour, share: known.share };
   }
 
   updateFirstPersonBody(dt, {
@@ -1246,7 +1253,7 @@ export class SurfaceGameplay {
       this.fpBody.castShadow = true;
       this.fpBody.setLighting({
         envMap: radiance?.outdoorEnvironment,
-        land: external ? this._landColour(skydiveCtl.planet, skydiveCtl.posLocal, 80) : null,
+        ...this._landAbout(skydiveCtl.planet, skydiveCtl.posLocal, 80),
       });
       this.fpBody.update(paused ? 0 : dt, {
         state, external, armLayer: SKYDIVE_RIG_LAYER, pitch, lookYaw: glideYaw - yaw, frameQuat: rig.root.quaternion,
@@ -1293,7 +1300,7 @@ export class SurfaceGameplay {
         envMap: radiance?.outdoorEnvironment || null,
         envMapIntensity: radiance?.environmentIntensity ?? 1,
         clouded,
-        land: external ? this._landColour(planet, walkCtl.posLocal, 4) : null,
+        ...this._landAbout(planet, walkCtl.posLocal, 4),
       });
       this.fpBody.update(paused ? 0 : dt, {
         state: 'walk',
