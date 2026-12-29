@@ -346,7 +346,11 @@ export class PlantField {
       const radius = slot === 0 ? kind.nearEnd : kind.close;
       const capacity = pictures ? CAPACITY[slot] * Math.min(1.5, Math.max(0.35, thick))
         : Math.max(CAPACITY[slot], 1.3 * Math.PI * radius * radius * thick / asset.variants.length);
-      const mesh = new THREE.InstancedMesh(geometry, material, Math.ceil(capacity));
+      // When the GPU places distant cards both CPU placement paths skip
+      // the last level. Keep its slot and one valid colour for prewarming.
+      // A missing card atlas rebuilds the field with ordinary capacities.
+      const room = pictures && kind.beyond ? 1 : Math.ceil(capacity);
+      const mesh = new THREE.InstancedMesh(geometry, material, room);
       mesh.name = `plant:${spec.id}:${variant}:${level}`;
       mesh.count = 0;
       mesh.visible = false;
