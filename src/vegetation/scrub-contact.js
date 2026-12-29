@@ -149,9 +149,11 @@ export class ScrubContact {
       this.map.magFilter = this.map.minFilter = THREE.LinearFilter;
       this.map.name = 'scrub and boulder shelter';
     }
-    const descending = altitude < this.lastHeight;
+    const descending = !reset && this.lastHeight - altitude > .5;
     this.lastHeight = altitude;
-    if (!woodland || (altitude > 260 && !descending)) this.incoming = null;
+    // Keep partial work through level flight and small terrain oscillations.
+    // Leaving the chart, changing planets or publishing the bed clears it.
+    if (!woodland) this.incoming = null;
     else if (!live && (altitude < 220 || descending)) {
       const bed = this.incoming ??= new Grove();
       // The tangent chart already exists at 620 m. Take short idle slices
