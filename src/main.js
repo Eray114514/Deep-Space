@@ -9610,14 +9610,21 @@ function updateFrame(rafTs) {
       nodePipeline.prepare(() => nodePipeline.prewarm(nearest.group, camera, { programsOnly: true }))
         .catch(error => console.warn('globe prewarm failed', error));
     }
-    if (stageNearScans && nearestAlt < 160000) {
+    const openingOrbit = loadingCleared && arrival && !QUALITY_LOW;
+    if (stageNearScans && (openingOrbit || nearestAlt < 160000)) {
       stageNearScans();
       stageNearScans = null;
     }
     // The opening nursery covers only the home world. Give every descent
     // the same head start, before the far field needs the atlas and voxels.
-    if (nearestAlt < 300000 && !nearest.flora && !nearest.nursery && nearest.type !== 'artificialHabitat') {
+    if ((openingOrbit || nearestAlt < 300000) && !nearest.flora && !nearest.nursery && nearest.type !== 'artificialHabitat') {
       raiseTrees(nearest);
+    }
+    // Keep the normal hidden high-altitude field. Stagger the two uploads
+    // and let the existing approach prewarm see the actual near meshes.
+    if (openingOrbit && gpuVegetation && (nearest.nursery || nearest.flora)) {
+      if (FARFLORA && farFlora.planet !== nearest) farFlora.setPlanet(nearest);
+      else if (scatter.planet !== nearest) scatter.setPlanet(nearest);
     }
     if (loadingCleared && !arrival && inFlight() && !paused) {
       if (nearestAlt < 98000) rockField.prepareApproach(nearest);
