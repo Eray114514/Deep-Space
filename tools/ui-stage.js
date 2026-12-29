@@ -304,6 +304,7 @@ const states = {
   'mobile-gate': () => $('mobile-gate').classList.remove('hidden'),
 };
 
+window.deepSpaceBoot?.done();   // (nothing is loading: a state says for itself how full the bar is)
 window.uiStage = {
   states: Object.keys(states),
   show(name, { pad = false } = {}) {

@@ -10953,7 +10953,7 @@ function updateFrame(rafTs) {
     loadingProgress = 1;
     ui.setLoadingProgress(1);
     loadingCleared = true;
-    window.deepSpaceBoot?.done();
+    window.deepSpaceBoot?.done(true);
     window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
@@ -10973,7 +10973,7 @@ function updateFrame(rafTs) {
     loadingProgress = 1;
     ui.setLoadingProgress(1);
     loadingCleared = true;
-    window.deepSpaceBoot?.done();
+    window.deepSpaceBoot?.done(true);
     window.deepSpaceRun?.({ phase: 'playing' });
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;

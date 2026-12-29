@@ -713,13 +713,11 @@ export class UI {
     if (text) say(this.els.loadingText, text);
   }
 
-  // Drives the loading bar from the per-frame startup readiness check in
-  // main.js. `progress` is 0..1; the bar only moves forward (we never lie
-  // about regressing) and snaps to 1 just before setLoading(false) hides the
-  // screen.
+  // How far the game is with its opening, 0..1 (main.js, every frame). While
+  // it opens, the card in index.html has the bar and makes it move.
   setLoadingProgress(progress) {
-    // The first part of the bar belongs to the downloads (index.html).
-    const p = Math.max(0, Math.min(1, window.deepSpaceBoot?.at(progress) ?? progress));
+    if (window.deepSpaceBoot?.at(progress)) return;
+    const p = Math.max(0, Math.min(1, progress));
     if (this._loadingProgress === p) return;
     this._loadingProgress = p;
     this.els.loading.style.setProperty('--loading-progress', p.toFixed(4));

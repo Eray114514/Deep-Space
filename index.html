@@ -236,6 +236,47 @@
     })();
   </script>
   <script>
+    // How the bar of the loading card goes. The steps behind it are nothing like
+    // one another: hundreds of small files within a second, then one program that
+    // takes half a minute and says nothing. A bar that shows them as they come
+    // stands and jumps, and a wait with stops in it seems longer than it is. So
+    // it goes by time: the last opening on this machine says how long this one
+    // may take, the steps correct that as they come in, and the bar never stops,
+    // a little slower at first and a little faster towards the end. What it does
+    // not know it does not say: the words under it, and the watch for an opening
+    // that hangs, go by the steps alone.
+    window.deepSpacePace = (usual) => {
+      // How much of an opening is over when so much of its steps is done.
+      const OVER = [[0, 0], [0.1, 0.05], [0.3, 0.5], [0.42, 0.68], [0.62, 0.74], [0.75, 0.77], [0.88, 0.85], [1, 1]];
+      const AHEAD = 6000, clamp = (x) => Math.min(1, Math.max(0, x));
+      const over = (p) => {
+        const i = Math.max(1, OVER.findIndex(([q]) => q >= p)), [a, x] = OVER[i - 1], [b, y] = OVER[i];
+        return x + (y - x) * (p - a) / (b - a);
+      };
+      let from = 0, since = 0, speed = 1 / usual;
+      const place = (now) => Math.min(0.985, from + speed * Math.min(AHEAD, Math.max(0, now - since)));
+      const bar = (x) => 0.62 * x + 0.38 * x ** 3;
+      return {
+        AHEAD,
+        // now: how long the wait has been, in ms; steps: how much of them is done.
+        step(now, steps) {
+          const x = place(now), gone = over(clamp(steps)), told = gone > 0 ? now / gone : usual;
+          // (what is in the browser's store comes at once and says little about the rest)
+          const whole = usual + (told - usual) * (told > usual ? clamp(gone * 1.6) : gone ** 2), late = Math.max(0, now - whole);
+          const left = Math.max(1500, Math.max(whole, now) * 1.06 - now + late * 0.7);
+          // The further it has run ahead of the steps, the less it trusts itself.
+          const doubt = 1 + 4 * clamp((x - gone) * 4) ** 2;
+          speed += ((1 - x) / (left * doubt) - speed) * clamp((now - since) / 1500);
+          from = x;
+          since = now;
+        },
+        at: (now) => bar(place(now)),
+        // Where it will be from now on, for as long as nobody says otherwise.
+        path: (now) => Array.from({ length: 13 }, (_, i) => bar(place(now + AHEAD * i / 12))),
+      };
+    };
+  </script>
+  <script>
     // Watches everything that has to arrive before the game can say how it is
     // doing: hundreds of modules, then the ship. On a slow or broken line this
     // is minutes, and one lost file stops the module graph without a word. So:
@@ -290,22 +331,48 @@
       // How far the downloads carry the bar before the game fills the rest.
       const share = () => (begun ? 0.1 : total && 0.1 * arrived / total)
         + (due ? 0.2 * Math.min(1, got / due) : 0);
-      let shown = 0, moved = performance.now(), phase = 'loading.prepare', milestone = 0, programs;
+      let done = 0, moved = performance.now(), phase = 'loading.prepare', milestone = 0, programs;
       const preparation = () => {
         if (!programs?.requested) return milestone;
         const finished = programs.requested - programs.count;
         return Math.max(milestone, 0.42 + 0.39 * finished / programs.requested);
       };
-      const at = progress => {
-        const s = share(), p = s + (1 - s) * Math.max(progress, preparation());
-        if (p > shown + 0.002) moved = performance.now();
-        return shown = Math.max(shown, p);
+      let game = 0;
+      const steps = () => {
+        const s = share(), p = s + (1 - s) * Math.max(game, preparation());
+        if (p > done + 0.002) moved = performance.now();
+        return done = Math.max(done, p);
       };
       // Nothing moves in a page that is not in front, or while a question is up.
       const waiting = () => document.hidden || ['graphics-notice', 'mobile-gate']
         .some(id => document.getElementById(id)?.classList.contains('hidden') === false);
+      // The bar (deepSpacePace, above). The browser's compositor is told where it
+      // goes for the next seconds, and so it goes on while the page is too busy.
+      const LAST = 'deep-space.opening.v1';
+      let usual = 45000;
+      try { usual = Math.min(300000, Math.max(8000, Number(localStorage.getItem(LAST)) || usual)); } catch {}
+      const pace = window.deepSpacePace(usual), fill = card.querySelector('.title-card-bar i');
+      let waited = 0, looked = performance.now(), going;
+      const time = () => {
+        const now = performance.now();
+        if (!waiting()) waited += now - looked;
+        looked = now;
+        return waited;
+      };
+      const move = () => {
+        const now = time(), p = pace.at(now), before = going;
+        pace.step(now, steps());
+        going = waiting() ? null : fill.animate?.(pace.path(now).map(x => ({ transform: `scaleX(${x.toFixed(5)})` })),
+          { duration: pace.AHEAD, fill: 'forwards' });
+        before?.cancel();
+        card.style.setProperty('--loading-progress', p.toFixed(4));
+        percent.textContent = Math.floor(p * 100) + '%';
+        return p;
+      };
       const draw = () => {
-        if (over || !total) return;
+        if (over) return;
+        move();
+        if (!total) return;
         const quiet = performance.now() - seen;
         if (waiting()) moved = performance.now();
         if (!begun) {
@@ -320,11 +387,8 @@
           const compiling = programs?.count > 0;
           const key = compiling ? 'loading.shaders' : still > 15000 ? 'loading.wait' : phase;
           label.textContent = say(key, compiling ? { n: programs.requested - programs.count, total: programs.requested } : {}) ?? '';
-          if (still > 300000 && help.classList.contains('hidden')) offer('loading.stuck', `${Math.floor(shown * 100)}%`);
+          if (still > 300000 && help.classList.contains('hidden')) offer('loading.stuck', `${Math.floor(done * 100)}%`);
         }
-        const p = at(0);
-        card.style.setProperty('--loading-progress', p.toFixed(4));
-        percent.textContent = Math.floor(p * 100) + '%';
       };
       const timer = setInterval(draw, 250);
       draw();
@@ -333,6 +397,7 @@
         if (over) return;
         over = true;
         clearInterval(timer);
+        going?.cancel();
         let tries = line ? 0 : TRIES;
         try {
           const last = JSON.parse(sessionStorage.getItem(KEY));
@@ -359,7 +424,8 @@
       }
 
       window.deepSpaceBoot = {
-        at,
+        // How far the game is with its own part of it.
+        at(progress) { game = Math.max(game, progress); return !over; },
         // The whole module graph is here and main.js has started.
         begun() { begun = true; },
         stage(key, progress, tracker) {
@@ -370,7 +436,17 @@
         },
         due(bytes) { due += bytes; },
         got(bytes) { got += bytes; seen = performance.now(); },
-        done() { over = true; clearInterval(timer); },
+        done(opened = false) {
+          const p = pace.at(time());
+          over = true;
+          clearInterval(timer);
+          going?.cancel();
+          if (!opened) return;
+          // The title card behind this one has a full bar: it runs up to that from here.
+          for (const bar of document.querySelectorAll('#hero-splash .title-card-bar i'))
+            bar.animate?.([{ transform: `scaleX(${p.toFixed(5)})` }, { transform: 'scaleX(1)' }], { duration: 420, easing: 'cubic-bezier(.45, 0, .3, 1)' });
+          try { localStorage.setItem(LAST, String(Math.round(waited))); } catch {}
+        },
       };
       // A module script reports neither which way it failed nor that it finished.
       // The same module, imported once more, is the same instance and does both.
