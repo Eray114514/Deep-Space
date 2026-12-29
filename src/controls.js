@@ -1172,8 +1172,10 @@ export class WalkControls {
       const step = Math.min(dt, 0.05);
       if (!wasSwimming && this.vR < -2.2) this.onSplash?.(Math.min(1, -this.vR / 9));
       // A floating body goes up and down with the swell under it; the spring
-      // only settles the head to its line after a drop or a stroke.
-      if (wasSwimming && Number.isFinite(this._swimSurfaceR)) {
+      // only settles the head to its line after a drop or a stroke. (One who is
+      // still being lifted off a slipway goes up with it too: held to a deck that
+      // heaves with the ship, the eye was left behind down at the water.)
+      if ((wasSwimming || r < floatR) && Number.isFinite(this._swimSurfaceR)) {
         r += clamp(surfaceR - this._swimSurfaceR, -0.5, 0.5);
       }
       this._swimSurfaceR = surfaceR;
@@ -1224,7 +1226,11 @@ export class WalkControls {
     if (this.grounded) this.swimming = false;
     if (surfaceR > 0) {
       const resolvedR = this.posLocal.length();
-      if (this.grounded) {
+      if (this.grounded && resolvedR - this.eyeHeight + this.standEyeHeight < surfaceR + SWIM.minEye) {
+        // The deck they were put on lies deeper than they are tall
+        this.posLocal.setLength(surfaceR + SWIM.minEye);
+        this.grounded = false; this.swimming = true;
+      } else if (this.grounded) {
         // On a deck or a slipway the depth that matters is over the feet.
         this.waterDepth = Math.max(0, surfaceR - (resolvedR - this.eyeHeight));
       } else if (resolvedR < surfaceR + SWIM.minEye - 1e-3) {

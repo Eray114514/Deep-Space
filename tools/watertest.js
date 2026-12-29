@@ -63,7 +63,7 @@ async function watchSwim(milliseconds) {
     const tick = () => {
       const s = NMS.swimState();
       if (s.eyeAboveWater !== null) {
-        out.minEye = Math.min(out.minEye, s.eyeAboveWater);
+        if (s.eyeAboveWater < out.minEye) { out.minEye = s.eyeAboveWater; out.lowest = { ...s, after: Math.round(performance.now() - start) }; }
         out.maxEye = Math.max(out.maxEye, s.eyeAboveWater);
       }
       out.maxSpeed = Math.max(out.maxSpeed, s.speed);
@@ -206,7 +206,7 @@ try {
   await page.keyboard.up('ShiftLeft');
   await page.keyboard.up('KeyW');
 
-  // no way under: crouch, jump, looking straight down
+  // no way under: crouch, jump (which fires the suit's jets and lifts the swimmer out), looking straight down
   await page.keyboard.down('KeyC');
   await page.keyboard.down('Space');
   await page.evaluate(() => NMS.lookPitch(-80));
@@ -214,8 +214,9 @@ try {
   await page.keyboard.up('Space');
   await page.keyboard.up('KeyC');
   await page.evaluate(() => NMS.lookPitch(80));
-  check(duck.minEye > 0.05 && !duck.underwater && duck.last.swimming,
-    `crouch and jump keys cannot take the swimmer under (eye ≥ ${duck.minEye.toFixed(2)} m)`);
+  check(duck.minEye > 0.05 && !duck.underwater && (duck.last.swimming || duck.maxEye > 0.6),
+    `crouch and jump keys cannot take the swimmer under (eye ${duck.minEye.toFixed(2)}–${duck.maxEye.toFixed(2)} m)`);
+  await page.waitForFunction(() => NMS.swimState().swimming, null, { timeout: 20000 }).catch(() => {});
 
   if (shotsDir && await page.evaluate(() => typeof NMS.inspectExplorer === 'function')) {
     await page.keyboard.down('KeyW');
@@ -266,6 +267,7 @@ try {
   await page.keyboard.up('KeyS');
   check(backIn && wet.minEye > 0.05 && !wet.underwater,
     `backing down the ramp walks into the water and floats (state ${await page.evaluate(() => NMS.state)}, eye ≥ ${wet.minEye.toFixed(2)} m)`);
+  if (wet.minEye <= 0.05) console.log('  lowest', JSON.stringify(wet.lowest));
   await shot('13-off-the-ramp');
 
   // ---- T: the ship comes to the swimmer and sets down on the water -----------
