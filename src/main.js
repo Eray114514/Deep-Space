@@ -8762,7 +8762,9 @@ function renderWorldFrame() {
     surfaceWeapons.renderScopeView(renderer);
     finishSurfaceBootstrap();
     if (pipelineResizePending && !pipelineResourcesBusy()) sizePost();
-    if (!surfacePipelinesReady || shipPipelineWarmPending) {
+    // A hidden approach field may still be compiling. It must not hold
+    // the orbital camera or the station cut while it has nothing to draw.
+    if ((!surfacePipelinesReady && !(loadingCleared && scatter.suspended)) || shipPipelineWarmPending) {
       return;
     }
     const photoActive = typeof photoMode !== 'undefined' && photoMode.active;
