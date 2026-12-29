@@ -1539,7 +1539,7 @@ let farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
   streamBudgetMs: QUALITY_LOW ? 0.85 : 1.25,
 });
 // (threads grow the trees of the first planet while the rest is being set up)
-const warmForestAtBoot = !QUALITY_LOW;
+const warmForestAtBoot = !QUALITY_LOW && !stationOpening;
 const homeTrees = warmForestAtBoot && universe.system.planets[0] && !universe.system.planets[0].isGasGiant
   ? raiseTrees(universe.system.planets[0]) : null;
 // scanned stones, boulders and crags (?rocks=0 leaves the ground bare)
