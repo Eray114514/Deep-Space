@@ -9607,7 +9607,11 @@ function updateFrame(rafTs) {
       stageNearScans();
       stageNearScans = null;
     }
-    if (!warmForestAtBoot && nearestAlt < 160000 && !nearest.isGasGiant && !nearest.flora) raiseTrees(nearest);
+    // The opening nursery covers only the home world. Give every descent
+    // the same head start, before the far field needs the atlas and voxels.
+    if (nearestAlt < 300000 && !nearest.flora && !nearest.nursery && nearest.type !== 'artificialHabitat') {
+      raiseTrees(nearest);
+    }
     if (loadingCleared && !arrival && inFlight() && !paused) {
       if (nearestAlt < 98000) rockField.prepareApproach(nearest);
       if (nearestAlt < 38000) plantField.prepareApproach(nearest);
