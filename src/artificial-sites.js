@@ -67,6 +67,7 @@ function placeProp(parent, colliders, lib, name, x, y, z, yaw = 0, opts = {}) {
 }
 
 function attachHeroAsset(group, site) {
+  if (typeof document === 'undefined') return;
   const path = site.type === 'hero-city-world'
     ? '/assets/civilization/city-terminal.glb'
     : site.type === 'hero-floating-city' ? '/assets/civilization/aerostat-core.glb' : null;

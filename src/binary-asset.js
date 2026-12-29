@@ -85,7 +85,7 @@ async function run(job) {
   } catch (error) {
     boot?.got(-job.got);
     job.got = 0;
-    if (job.signal?.aborted || error.final || error instanceof SyntaxError) {
+    if (job.signal?.aborted || error.final || error instanceof SyntaxError || error.cause?.code === 'ERR_INVALID_URL') {
       finish(job, job.signal?.reason ?? error);
       return;
     }
