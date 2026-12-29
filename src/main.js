@@ -11005,6 +11005,7 @@ if (bootstrapSurfacePlanet && !bootstrapSurfacePlanet.isGasGiant) {
     prewarmSurfacePipelines(bootstrapSurfacePlanet, universe.system?.planets || null);
   }
 }
+window.deepSpaceBoot?.stage?.('loading.orbit', 0.42, programsComing);
 skydiveCtl.prepareRig();
 await prewarmGameplayPipelines();
 prewarmLoadedShipPipelines();
