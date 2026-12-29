@@ -596,13 +596,28 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   out.panel = chart;
   return out;
 }
-@vertex fn vs(@location(0) pos: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f,
-              @location(3) coat: vec4f, @location(4) tangent: vec4f) -> Out {
-  return placed(pos,n,uv,coat,tangent);
+// Undo the normalised vertex fetch before applying the packers' scales.
+// Flight-deck geometry arrives as floats, including its baked radiance.
+fn portNormal(raw: vec4f) -> vec3f {
+  if (raw.w > 0.5) { return raw.xyz; }
+  return round(raw.xyz * 32767.0) / 1024.0;
 }
-@vertex fn district(@location(0) pos: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f,
-                    @location(3) coat: vec4f, @location(4) tangent: vec4f,
+fn portCoat(raw: vec4f, kind: f32) -> vec4f {
+  if (kind > 0.5) { return raw; }
+  let code = round(raw * 32767.0);
+  let w = code.w / 1024.0;
+  let lamp = kind < -0.5 && w < -0.5 && w > -11.1;
+  return vec4f(code.xyz / 32767.0, select(w, w - ${LIT_TWICE}.0, lamp));
+}
+@vertex fn vs(@location(0) pos: vec3f, @location(1) dir: vec4f, @location(2) uv: vec2f,
+              @location(3) paint: vec4f, @location(4) tangent: vec4f) -> Out {
+  return placed(pos,portNormal(dir),uv,portCoat(paint,dir.w),tangent);
+}
+@vertex fn district(@location(0) pos: vec3f, @location(1) dir: vec4f, @location(2) uv: vec2f,
+                    @location(3) raw: vec4f, @location(4) tangent: vec4f,
                     @location(5) mx:vec4f,@location(6) my:vec4f,@location(7) mz:vec4f,@location(8) mt:vec4f) -> Out {
+  let n = portNormal(dir);
+  let coat = portCoat(raw,dir.w);
   let m=mat3x3f(mx.xyz,my.xyz,mz.xyz);
   let factors=vec3f(dot(mx.xyz,mx.xyz),dot(my.xyz,my.xyz),dot(mz.xyz,mz.xyz));
   // Charts start on a whole pane, so floors keep their windows.
@@ -694,7 +709,7 @@ const port = worldMaterialPort((material) => {
     get version() { return Number(materialBudget.compact); },
     get code() { return materialBudget.compact ? compactFinish : wgsl; },
     layout, uniforms: material.uniforms, instanceVertex:'district',
-    attributes: [['position'],['normal'],['uv'],['aCoat'],['aAxis','vec4f']],
+    attributes: [['position'],['normal','vec4f'],['uv'],['aCoat'],['aAxis','vec4f']],
     textures: [{binding: 1, uniform: 'hull', sampler: {binding: 2}},
       {binding: 3, uniform: 'signs', sampler: {binding: 4}},
       {binding: 5, uniform: 'farSun', sampleType: 'depth'},

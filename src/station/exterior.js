@@ -15,6 +15,26 @@ const inverse = new THREE.Quaternion();
 const clip = new THREE.Matrix4(), localView = new THREE.Matrix4();
 const instanced = ['districts','fittings'];
 
+class StationNormal extends THREE.BufferAttribute {
+  getX(i) { return this.array[4 * i] / 1024; }
+  getY(i) { return this.array[4 * i + 1] / 1024; }
+  getZ(i) { return this.array[4 * i + 2] / 1024; }
+}
+
+// The panel splitter and the lamp catalogue also read the finish on the CPU.
+// The fourth lane is a signed fixed-point number, not a colour.
+class StationCoat extends THREE.BufferAttribute {
+  constructor(array, marked) {
+    super(array, 4, true);
+    this.marked = marked;
+  }
+
+  getW(i) {
+    const w = this.array[4 * i + 3] / 1024;
+    return this.marked && w < -.5 && w > -11.1 ? w - LIT_TWICE : w;
+  }
+}
+
 export function prepareStationGeometry(g, name) {
   const door = name.startsWith('Leaf'), marked = farLit.test(name);
   // Keep the four signed bytes. xyz is the chart tangent; w describes
@@ -23,22 +43,28 @@ export function prepareStationGeometry(g, name) {
   axis.normalized = true;
   g.setAttribute('aAxis',axis);
   g.deleteAttribute('_axis');
-  const packed = g.getAttribute('_coat');
-  const data = new Float32Array(packed.count*4);
-  for (let i=0;i<data.length;i++) {
-    data[i] = packed.array[i]/(i%4===3 ? 1024 : 32767);
+  // Both packers round normals to a grid of 1/1024 or coarser. Keep those
+  // exact integers and use the fourth lane to distinguish the two exterior
+  // finishes from the float normals of the flight deck (implicit w = 1).
+  const { normal, position, _coat } = g.attributes;
+  const normals = new Int16Array(normal.count * 4);
+  const mark = marked ? -32767 : 0;
+  for (let i = 0, j = 0; i < normal.count; i++, j += 4) {
+    normals[j] = normal.getX(i) * 1024;
+    normals[j + 1] = normal.getY(i) * 1024;
+    normals[j + 2] = normal.getZ(i) * 1024;
+    normals[j + 3] = mark;
   }
-  if (marked) for (let i=3;i<data.length;i+=4) if (data[i]<-.5 && data[i]>-11.1) data[i] -= LIT_TWICE;
-  g.setAttribute('aCoat',new THREE.BufferAttribute(data,4));
-  g.deleteAttribute('_coat');
+  g.setAttribute('normal', new StationNormal(normals, 4, true));
+  // Refinement pages can still depend on the unmodified root.
+  const paint = door ? _coat.array.slice() : _coat.array;
   if (door) {
-    // Interior pressure plates travel with the door. Their service lights
-    // are independent of the lights on the outside of the lock.
-    const {aCoat,position}=g.attributes;
-    for (let i=0;i<position.count;i++) {
-      if (position.getZ(i)<-.54 && aCoat.getW(i)<-21.5) aCoat.setW(i,-16);
+    for (let i = 0; i < position.count; i++) {
+      if (position.getZ(i) < -.54 && paint[4 * i + 3] < -21.5 * 1024) paint[4 * i + 3] = -16 * 1024;
     }
   }
+  g.setAttribute('aCoat', new StationCoat(paint, marked));
+  g.deleteAttribute('_coat');
 }
 
 async function decode(asset) {
