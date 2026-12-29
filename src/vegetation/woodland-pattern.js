@@ -22,10 +22,10 @@ export function blowdown(x, y, z, seed) {
   return ramp(1.46, 1.94, a + b + .14*Math.sin(.33*y + .24*z + .21*x));
 }
 
-export function hollow(x, y, z, seed) {
+// The floor tiles already know both waves from the patch field.
+export function hollow(x, y, z, seed, broad = Math.sin(x*.19-y*.34+z*.27+(seed & 255)),
+  narrow = Math.sin(x*.69+y*.37-z*.4+.84*broad)) {
   const phase = seed & 255;
-  const broad = Math.sin(x*.19-y*.34+z*.27+phase);
-  const narrow = Math.sin(x*.69+y*.37-z*.4+.84*broad);
   return Math.sin(x*.115+y*.081-z*.17+.46*broad+.14*narrow+phase);
 }
 

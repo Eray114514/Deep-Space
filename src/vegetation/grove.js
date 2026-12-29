@@ -220,7 +220,9 @@ export class Grove {
     // in planet space so returning from orbit recovers the same patches.
     // Cache the climate and five noise bands in 4 m tiles. The chart
     // moves in integer tiles, so a walk usually computes just one new strip.
-    const grid = 17, climate = new Float32Array(grid*grid*3);
+    if (this.readyPlanet === planet && this.readyX === this.left && this.readyY === this.top) return true;
+    this.readyPlanet = null;
+    const grid = 17, climate = this.climate ??= new Float32Array(grid*grid*3);
     const samples = new Map();
     const n = radial.crossVectors(this.v, this.u).normalize();
     if (n.dot(camera) < 0) n.negate();
@@ -272,7 +274,7 @@ export class Grove {
           tile[base+3] = broad;
           tile[base+4] = fine;
           tile[base+5] = breaks;
-          tile[base+6] = hollow(X,Y,Z,salt);
+          tile[base+6] = hollow(X,Y,Z,salt, broad, narrow);
           tile[base+7] = Math.abs(dx)+Math.abs(dy);
           tile[base+8] = grassStand(X,Y,Z,salt);
         }
@@ -284,6 +286,9 @@ export class Grove {
       kept.set(key,tile);
     }
     this.tiles = kept;
+    this.readyX = this.left;
+    this.readyY = this.top;
+    this.readyPlanet = planet;
     return true;
   }
 

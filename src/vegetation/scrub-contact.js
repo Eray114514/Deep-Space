@@ -135,10 +135,6 @@ export class ScrubContact {
     const ready = !!forest?.field.cells.length;
     const now = performance.now();
     const reset = this.desc !== desc || this.anchor.distanceToSquared(camera) > 4096 ** 2;
-    if (!woodland || altitude > 260) this.incoming = null;
-    else if (!reset && !live && altitude < 220) {
-      (this.incoming ??= new Grove()).prefetch(this, planet, camera, now + .65);
-    }
     if (reset) {
       this.clear();
       this.desc = desc;
@@ -152,7 +148,29 @@ export class ScrubContact {
       this.map = new THREE.DataTexture(new Uint8Array(SIZE * SIZE), SIZE, SIZE, THREE.RedFormat);
       this.map.magFilter = this.map.minFilter = THREE.LinearFilter;
       this.map.name = 'scrub and boulder shelter';
-    } else if (!!live === !!this.grove && this.ready === ready && this.damage === damage &&
+    }
+    const descending = altitude < this.lastHeight;
+    this.lastHeight = altitude;
+    if (!woodland || (altitude > 260 && !descending)) this.incoming = null;
+    else if (!live && (altitude < 220 || descending)) {
+      const bed = this.incoming ??= new Grove();
+      // The tangent chart already exists at 620 m. Take short idle slices
+      // on approach, but never wait for one before publishing live contacts.
+      if (altitude < 220) bed.prefetch(this, planet, camera, now + .65);
+      if (descending && typeof requestIdleCallback === 'function') {
+        (bed.approach ??= new THREE.Vector3()).copy(camera);
+        if (!bed.queued) {
+          bed.queued = true;
+          requestIdleCallback(deadline => {
+            bed.queued = false;
+            if (this.incoming !== bed) return;
+            const spare = Math.min(3, deadline.timeRemaining() - 2);
+            if (spare > .5) bed.prefetch(this, planet, bed.approach, performance.now() + spare);
+          });
+        }
+      }
+    }
+    if (!reset && !!live === !!this.grove && this.ready === ready && this.damage === damage &&
       this.eye.distanceToSquared(camera) < (live ? 10 : 24) ** 2 &&
       (now - this.updated < 250 || (this.revision === field.revision && this.rocks === rocks.contactRevision &&
        (!live || this.treeVersion === forest.field.revision) && this.camp === field.camp && this.site === field.site))) {
