@@ -485,7 +485,9 @@ export class GpuFarFlora extends FarFlora {
   update(planet,camera,alt,budget=this.streamBudgetMs) {
     // (a graphics card that cannot do voxels has the pictures instead)
     if (this.voxels?.failed) { this.pictured=true; this.setPlanet(null); }
-    if (planet!==this.planet) this.setPlanet(alt<26000 && treesGrown(planet) ? planet : null);
+    // Start the atlas and voxel workers at the same range as near scans.
+    // The field stays suspended until its usual drawing distance.
+    if (planet !== this.planet) this.setPlanet(planet && alt < 160000 && treesGrown(planet) ? planet : null);
     if (!this.planet) return;
     const {voxels}=this, screen=voxels?.screen;
     voxels?.start();

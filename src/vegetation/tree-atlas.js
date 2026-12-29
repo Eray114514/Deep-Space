@@ -452,7 +452,8 @@ export function createTreeAtlas(seed, styles, weights = []) {
   atlas.anisotropy = 4;
   const half = CELL / 2, detail = new THREE.DataTexture(new Uint8Array(half * half * 4 * LEAF_SPRIGS * LEAF_SLOTS), half * LEAF_SPRIGS, half * LEAF_SLOTS);
   // flat, and letting through what the shader takes for ordinary, wherever nothing has been drawn
-  for (let i = 0; i < detail.image.data.length; i += 4) detail.image.data.set([128, 128, 168, 255], i);
+  const neutral = new Uint32Array(Uint8Array.of(128, 128, 168, 255).buffer)[0];
+  new Uint32Array(detail.image.data.buffer).fill(neutral);
   detail.minFilter = THREE.LinearMipmapLinearFilter;
   detail.magFilter = THREE.LinearFilter;
   detail.generateMipmaps = true;
