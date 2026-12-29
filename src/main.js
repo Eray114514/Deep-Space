@@ -1547,9 +1547,21 @@ shipAssets.catch(() => {});
 const yieldOpening = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
 const parallelOpening = !QUALITY_LOW;
 async function buildOpeningRoots() {
+  // A single real tile gives the driver the final layout. Start its long
+  // compile while the workers still have the other faces and seas to make.
+  let ground = stationOpening && universe.system.planets[0]?.lod;
   while (pendingChunks()) {
-    if (flushChunkQueue(12, true)) await yieldOpening();
-    else await new Promise(resolve => setTimeout(resolve, 4));
+    if (!flushChunkQueue(12, true)) {
+      await new Promise(resolve => setTimeout(resolve, 4));
+      continue;
+    }
+    const tile = ground && ground.roots.find(root => root.mesh)?.mesh;
+    if (tile) {
+      ground = null;
+      nodePipeline.prepare(() => nodePipeline.prewarm(tile, camera, { programsOnly: true, orbital: true }))
+        .catch(error => console.warn('opening terrain prewarm failed', error));
+    }
+    await yieldOpening();
   }
 }
 window.deepSpaceBoot?.stage?.('loading.terrain', 0.1);
