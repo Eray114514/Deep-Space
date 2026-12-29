@@ -20,7 +20,7 @@ const COUNTRY = {
   ash:       [0.08, 0.50,       0.46, 1.10,     0.40,   1.2,        1.8,        1.0,          0.25],
   birch:     [0.36, 1.00,       0.26, 1.10,     0.60,   1.7,        1.0,        1.0,          0.7],
   aspen:     [0.30, 0.92,       0.22, 0.82,     0.35,   1.6,        1.4,        1.0,          0.1],
-  willow:    [-1.00, 0.72,      0.10, 1.20,     0.07,   1.4,        9.0,        1.0,          1.0],
+  willow:    [-1.00, 0.50,      0.10, 1.20,     0.07,   1.4,        9.0,        1.0,          1.0],
   lime:      [0.12, 0.52,       0.36, 0.84,     0.35,   0.8,        1.0,        1.0,          0.0],
   poplar:    [-1.00, 0.50,      0.14, 0.72,     0.08,   2.0,        4.5,        1.0,          0.1],
   spruce:    [0.50, 1.40,       0.34, 1.20,     1.00,   0.8,        0.8,        0.9,          0.5],
@@ -35,7 +35,7 @@ const COUNTRY = {
 // it grows nowhere else, and there it is most of the wood but in the cold. Beside it
 // so many that the water killed.
 export const STILT = 'stilt';
-const SWAMP = { stilt: 7, cold: [0.62, 0.92], drowned: 0.55 };
+const SWAMP = { stilt: 7, cold: [0.46, 0.585], drowned: 0.55 };      // (by the sea, 0.6 is the edge of the polar snow)
 // How far past either end of its country a tree is still found
 const STRAY = 0.07;
 // ...and how common it is where nothing that does better grows
