@@ -2,6 +2,7 @@
 // Separates phase-free Mie integrals for up to two stars so high-frequency solar
 // aureole, Mie forward peak, and ice-crystal halos stay razor-sharp per pixel.
 import * as THREE from 'three';
+import { AirBindings, uniformViews } from '../air-bindings.js';
 import { computeUniformLayout, packUniforms, resolveGpuTexture } from '../wgsl-pass.js';
 import { depthHelpersWGSL, wgslStructFromLayout } from '../common/depth-wgsl.js';
 import { atmosphereTransportUniformLayout, SKY_LIGHT_GRID } from './atmosphere-transport-wgsl.js';
@@ -867,7 +868,10 @@ export class AtmosphereLut {
     this.hillWriteView = null;
     this.hillSize = [0, 0];
     this.uniformBuffer = null;
-    this.uniformViews = null;
+    this.uniformViews = uniformViews(packedLutLayout);
+    this.sky = new AirBindings(this.device, 'AtmosphereSkyLut.bg');
+    this.frustum = new AirBindings(this.device, 'AtmosphereFrustumLut.bg');
+    this.hill = new AirBindings(this.device, 'AtmosphereHillPass.bg');
     this.samplerLinearClamp = null;
     this.samplerCompare = null;
     this.passes = null;
@@ -1028,80 +1032,48 @@ export class AtmosphereLut {
       u.tHillAir.value = this.hillTexture;
     }
 
-    const bytes = packUniforms(packedLutLayout, u);
+    const bytes = packUniforms(packedLutLayout, u, this.uniformViews);
     this.device.queue.writeBuffer(this.uniformBuffer, 0, bytes);
 
-    const optView = resolveGpuTexture(this.renderer, this.device, u.tOpticalDepth.value, '2d').createView();
-    const skyLightView = resolveGpuTexture(this.renderer, this.device, u.tSkyLight.value, '2d').createView();
-
+    const optical = resolveGpuTexture(this.renderer, this.device, u.tOpticalDepth.value, '2d');
+    const light = resolveGpuTexture(this.renderer, this.device, u.tSkyLight.value, '2d');
     const enc = encoder || this.device.createCommandEncoder({ label: 'AtmosphereLut' });
-    const passes = this._getPasses((u.uLocalOccluderCount?.value || 0) > 1);
+    const passes = this._getPasses(u.uLocalOccluderCount.value > 1);
+    const { sky, frustum, hill } = this;
+    sky.buffer(0, this.uniformBuffer);
+    sky.texture(1, optical);
+    sky.set(2, this.samplerLinearClamp);
+    sky.texture(3, light);
+    sky.set(4, this.samplerLinearClamp);
+    sky.set(5, this.skyWriteView);
+    let pass = enc.beginComputePass({ label: 'AtmosphereSkyLut' });
+    sky.bind(pass, passes.sky.pipeline);
+    pass.dispatchWorkgroups(SKY_LUT_W / 8, SKY_LUT_H / 8);
+    pass.end();
 
-    // 1. 2D Sky-View LUT
-    {
-      const pass = enc.beginComputePass({ label: 'AtmosphereSkyLut' });
-      const pipe = passes.sky.pipeline;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, this.device.createBindGroup({
-        label: 'AtmosphereSkyLut.bg',
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 1, resource: optView },
-          { binding: 2, resource: this.samplerLinearClamp },
-          { binding: 3, resource: skyLightView },
-          { binding: 4, resource: this.samplerLinearClamp },
-          { binding: 5, resource: this.skyWriteView },
-        ],
-      }));
-      pass.dispatchWorkgroups(SKY_LUT_W / 8, SKY_LUT_H / 8, 1);
-      pass.end();
-    }
+    frustum.buffer(0, this.uniformBuffer);
+    frustum.texture(1, optical);
+    frustum.set(2, this.samplerLinearClamp);
+    frustum.texture(3, light);
+    frustum.set(4, this.samplerLinearClamp);
+    frustum.set(5, this.frustumWriteView);
+    frustum.buffer(6, this.frustumBuffer);
+    pass = enc.beginComputePass({ label: 'AtmosphereFrustumLut' });
+    frustum.bind(pass, passes.frustum.pipeline);
+    pass.dispatchWorkgroups(Math.ceil(FRUSTUM_W / 8), Math.ceil(FRUSTUM_H / 8));
+    pass.end();
 
-    // 2. 3D Aerial Perspective Frustum LUT + Cloud Buffer
-    {
-      const pass = enc.beginComputePass({ label: 'AtmosphereFrustumLut' });
-      const pipe = passes.frustum.pipeline;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, this.device.createBindGroup({
-        label: 'AtmosphereFrustumLut.bg',
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 1, resource: optView },
-          { binding: 2, resource: this.samplerLinearClamp },
-          { binding: 3, resource: skyLightView },
-          { binding: 4, resource: this.samplerLinearClamp },
-          { binding: 5, resource: this.frustumWriteView },
-          { binding: 6, resource: { buffer: this.frustumBuffer } },
-        ],
-      }));
-      pass.dispatchWorkgroups(Math.ceil(FRUSTUM_W / 8), Math.ceil(FRUSTUM_H / 8), 1);
-      pass.end();
-    }
-
-    // 3. Optional half-res hill shadow volumetric attenuation
     if (wantHill) {
-      const depthView = resolveGpuTexture(this.renderer, this.device, u.tSceneDepth.value, 'depth').createView();
-      const landView = resolveGpuTexture(this.renderer, this.device, u.tLand.value, 'depth')
-        .createView({ dimension: '2d-array' });
-      const pass = enc.beginComputePass({ label: 'AtmosphereHillPass' });
-      const pipe = passes.hill.pipeline;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, this.device.createBindGroup({
-        label: 'AtmosphereHillPass.bg',
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 1, resource: depthView },
-          { binding: 2, resource: optView },
-          { binding: 3, resource: this.samplerLinearClamp },
-          { binding: 4, resource: landView },
-          { binding: 5, resource: this.samplerCompare },
-          { binding: 6, resource: this.hillWriteView },
-        ],
-      }));
-      pass.dispatchWorkgroups(Math.ceil(this.hillSize[0] / 8), Math.ceil(this.hillSize[1] / 8), 1);
+      hill.buffer(0, this.uniformBuffer);
+      hill.texture(1, resolveGpuTexture(this.renderer, this.device, u.tSceneDepth.value, 'depth'));
+      hill.texture(2, optical);
+      hill.set(3, this.samplerLinearClamp);
+      hill.texture(4, resolveGpuTexture(this.renderer, this.device, u.tLand.value, 'depth'), { dimension: '2d-array' });
+      hill.set(5, this.samplerCompare);
+      hill.set(6, this.hillWriteView);
+      pass = enc.beginComputePass({ label: 'AtmosphereHillPass' });
+      hill.bind(pass, passes.hill.pipeline);
+      pass.dispatchWorkgroups(Math.ceil(this.hillSize[0] / 8), Math.ceil(this.hillSize[1] / 8));
       pass.end();
     }
 
@@ -1111,6 +1083,9 @@ export class AtmosphereLut {
 
   dispose() {
     this.disposed = true;
+    this.sky.clear();
+    this.frustum.clear();
+    this.hill.clear();
     this.skyTexture?.destroy();
     this.frustumTexture?.destroy();
     this.frustumBuffer?.destroy();

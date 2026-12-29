@@ -3,6 +3,7 @@
 // (terrain max cut) and the 3D Chebyshev clearance fields in tThermalBounds
 // (horizon 512m + mid 100m), followed by a 3x3 conservative reduction so thin
 // wisps, turrets, and mountain silhouettes are never clipped.
+import { AirBindings, uniformViews } from '../air-bindings.js';
 import { computeUniformLayout, packUniforms } from '../wgsl-pass.js';
 import { depthHelpersWGSL, wgslStructFromLayout } from '../common/depth-wgsl.js';
 import { kernel } from './cloud-kernel.js';
@@ -248,6 +249,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 export class CloudCoarse {
   constructor(device, { middlePitch = 100, midSide = 224, useLogDepth = false } = {}) {
     this.device = device;
+    this.march = new AirBindings(device, 'CloudCoarseMarch.bg');
+    this.reduce = new AirBindings(device, 'CloudCoarseReduce.bg');
+    this.views = uniformViews(packedCoarseLayout);
+    this.dims = new Uint32Array(4);
     this.tilesX = 0;
     this.tilesY = 0;
     this.rawBoundsBuf = null;
@@ -296,8 +301,7 @@ export class CloudCoarse {
     if (!hasOcc) {
       this.dummyOccTex ??= device.createTexture({ label: 'cloud.coarse.dummyOcc', size: [1, 1], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING });
     }
-    const occView = (hasOcc ? occTex : this.dummyOccTex).createView();
-    const params = {
+    const params = this.params ??= {
       uInvProjection: u.uInvProjection,
       uCameraWorld: u.uCameraWorld,
       uWorldToLocal: u.uWorldToLocal,
@@ -320,46 +324,34 @@ export class CloudCoarse {
       uPad1: { value: 0 },
       uPad2: { value: 0 },
     };
-    device.queue.writeBuffer(this.marchUniformBuf, 0, packUniforms(packedCoarseLayout, params));
-    device.queue.writeBuffer(this.reduceUniformBuf, 0, new Uint32Array([tilesX, tilesY, 0, 0]));
-
-    {
-      const pass = encoder.beginComputePass({ label: 'Cloud coarse' });
-      const pipe = this.passes.march.pipeline;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, device.createBindGroup({
-        label: 'CloudCoarseMarch.bg',
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.marchUniformBuf } },
-          { binding: 1, resource: occView },
-          { binding: 2, resource: { buffer: boundsBuf } },
-          { binding: 3, resource: { buffer: this.rawBoundsBuf } },
-        ],
-      }));
-      pass.dispatchWorkgroups(Math.ceil(tilesX / 8), Math.ceil(tilesY / 8), 1);
-      pass.end();
-    }
-    {
-      const pass = encoder.beginComputePass({ label: 'Cloud coarse reduce' });
-      const pipe = this.passes.reduce.pipeline;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, device.createBindGroup({
-        label: 'CloudCoarseReduce.bg',
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.reduceUniformBuf } },
-          { binding: 1, resource: { buffer: this.rawBoundsBuf } },
-          { binding: 2, resource: { buffer: this.tileBoundsBuf } },
-        ],
-      }));
-      pass.dispatchWorkgroups(Math.ceil(tilesX / 8), Math.ceil(tilesY / 8), 1);
-      pass.end();
-    }
-    return { buf: this.tileBoundsBuf, tilesX, tilesY };
+    params.uHasOcclusion.value = hasOcc ? 1 : 0;
+    params.uTilesX.value = this.dims[0] = tilesX;
+    params.uTilesY.value = this.dims[1] = tilesY;
+    params.uSceneDimsX.value = Math.max(1, sceneW);
+    params.uSceneDimsY.value = Math.max(1, sceneH);
+    device.queue.writeBuffer(this.marchUniformBuf, 0, packUniforms(packedCoarseLayout, params, this.views));
+    device.queue.writeBuffer(this.reduceUniformBuf, 0, this.dims);
+    this.march.buffer(0, this.marchUniformBuf);
+    this.march.texture(1, hasOcc ? occTex : this.dummyOccTex);
+    this.march.buffer(2, boundsBuf);
+    this.march.buffer(3, this.rawBoundsBuf);
+    let pass = encoder.beginComputePass({ label: 'Cloud coarse' });
+    this.march.bind(pass, this.passes.march.pipeline);
+    pass.dispatchWorkgroups(Math.ceil(tilesX / 8), Math.ceil(tilesY / 8));
+    pass.end();
+    this.reduce.buffer(0, this.reduceUniformBuf);
+    this.reduce.buffer(1, this.rawBoundsBuf);
+    this.reduce.buffer(2, this.tileBoundsBuf);
+    pass = encoder.beginComputePass({ label: 'Cloud coarse reduce' });
+    this.reduce.bind(pass, this.passes.reduce.pipeline);
+    pass.dispatchWorkgroups(Math.ceil(tilesX / 8), Math.ceil(tilesY / 8));
+    pass.end();
+    return this.tileBoundsBuf;
   }
 
   releaseTargets() {
+    this.march.clear();
+    this.reduce.clear();
     this.rawBoundsBuf?.destroy(); this.rawBoundsBuf = null;
     this.tileBoundsBuf?.destroy(); this.tileBoundsBuf = null;
     this.tilesX = this.tilesY = 0;

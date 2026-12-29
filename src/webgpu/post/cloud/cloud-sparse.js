@@ -4,6 +4,7 @@
 // scheduled tiles, disocclusions, high-parallax clouds, edges, and terrain cuts compact
 // into coherent 64-thread workgroups dispatched indirectly.
 import * as THREE from 'three';
+import { AirBindings, uniformViews } from '../air-bindings.js';
 import { computeUniformLayout, packUniforms, resolveGpuTexture } from '../wgsl-pass.js';
 import { depthHelpersWGSL, wgslStructFromLayout } from '../common/depth-wgsl.js';
 import { kernel } from './cloud-kernel.js';
@@ -418,6 +419,11 @@ function bindList(indices) {
   return indices.map((b) => [b, thermalMarchTextures[b]]);
 }
 
+const traceInputs = bindList([1, 6, 12, 14, 15, 17, 19, 20, 22, 23]);
+const remoteInputs = [...bindList([1, 2, 4, 6, 12, 17, 22]), ...Object.entries(reliefTextures).map(([b, spec]) => [Number(b), spec])];
+const shadeInputs = bindList([1, 2, 4, 6, 9, 10, 12, 15, 17, 18, 19, 20, 21, 22, 25]);
+const asArray = { dimension: '2d-array' };
+
 export class CloudSparse {
   constructor(renderer, uniforms, { steps = 96, layers = 6, useLogDepth = false } = {}) {
     this.renderer = renderer;
@@ -450,11 +456,15 @@ export class CloudSparse {
     this.classifyUniformBuf = null;
     this.marchUniformBuf = null;
     this.samplerLinear = null;
-    this.dummyDepthTex = null;
-    this.dummyTex2d = null;
-    this.dummyTex3d = null;
-    this.dummyTex2dArray = null;
     this.dummyBuf = null;
+    this.classifyViews = uniformViews(packedClassifyLayout);
+    this.marchViews = uniformViews(packedMarchLayout);
+    this.classifyGroups = [0, 1].map(() => new AirBindings(this.device, 'CloudClassify.bg'));
+    this.traceGroup = new AirBindings(this.device, 'CloudTraceCompute.bg');
+    this.remoteGroup = new AirBindings(this.device, 'RemoteCloudsCompute.bg');
+    this.shadeGroups = [0, 1].map(() => new AirBindings(this.device, 'CloudShadeCompute.bg'));
+    this.rayView = { dimension: '2d-array', arrayLayerCount: layers + 1 };
+    this.outputs = [{}, {}];
     this.samplers = new Map();
 
     const specialize = (code, union) => code
@@ -550,6 +560,7 @@ export class CloudSparse {
       this.rad[i] = device.createTexture({ label: `cloud.sparse.rad.${i}`, size: [width, height], format: 'rgba16float', usage: texUsage });
       this.aux[i] = device.createTexture({ label: `cloud.sparse.aux.${i}`, size: [width, height], format: 'rgba32float', usage: texUsage });
       this.shaft[i] = device.createTexture({ label: `cloud.sparse.shaft.${i}`, size: [width, height], format: 'rgba16float', usage: texUsage });
+      this.outputs[i] = { rad: this.rad[i], aux: this.aux[i], shaft: this.shaft[i] };
       this.radViews[i] = this.rad[i].createView();
       this.auxViews[i] = this.aux[i].createView();
       this.shaftViews[i] = this.shaft[i].createView();
@@ -571,7 +582,8 @@ export class CloudSparse {
     const wrapV = tex?.wrapT === THREE.RepeatWrapping ? 'repeat' : 'clamp-to-edge';
     const wrapW = tex?.wrapR === THREE.RepeatWrapping ? 'repeat' : 'clamp-to-edge';
     const linear = tex?.magFilter !== THREE.NearestFilter;
-    const key = `${wrapU}|${wrapV}|${wrapW}|${linear ? 'l' : 'n'}`;
+    const key = (wrapU === 'repeat' ? 1 : 0) + (wrapV === 'repeat' ? 2 : 0)
+      + (wrapW === 'repeat' ? 4 : 0) + (linear ? 8 : 0);
     let s = this.samplers.get(key);
     if (!s) {
       s = this.device.createSampler({
@@ -585,72 +597,37 @@ export class CloudSparse {
     return s;
   }
 
-  _fallbackResource(spec) {
-    const { device } = this;
-    if (spec.kind === 'buffer') {
-      this.dummyBuf ??= device.createBuffer({ label: 'cloud.sparse.dummyBuf', size: 256, usage: GPUBufferUsage.STORAGE });
-      return { buffer: this.dummyBuf };
-    }
-    if (spec.kind === 'depth') {
-      this.dummyDepthTex ??= device.createTexture({ label: 'cloud.sparse.dummyDepth', size: [1, 1], format: 'depth32float', usage: GPUTextureUsage.TEXTURE_BINDING });
-      return this.dummyDepthTex.createView();
-    }
-    if (spec.kind === '3d') {
-      this.dummyTex3d ??= device.createTexture({ label: 'cloud.sparse.dummy3d', dimension: '3d', size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING });
-      return this.dummyTex3d.createView();
-    }
-    if (spec.uniform === 'tForecast' || spec.uniform?.startsWith('tRelief')) {
-      this.dummyTex2dArray ??= device.createTexture({ label: 'cloud.sparse.dummyArr', size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING });
-      return this.dummyTex2dArray.createView({ dimension: '2d-array', arrayLayerCount: 1 });
-    }
-    this.dummyTex2d ??= device.createTexture({ label: 'cloud.sparse.dummy2d', size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING });
-    return this.dummyTex2d.createView();
+  _buffer(input) {
+    if (input) return input;
+    return this.dummyBuf ??= this.device.createBuffer({
+      label: 'cloud.sparse.dummyBuf', size: 256, usage: GPUBufferUsage.STORAGE,
+    });
   }
 
-  _buildEntries(bindingMap, extraEntries = [], syncPass = null) {
-    const entries = [{ binding: 0, resource: { buffer: this.marchUniformBuf } }];
-    for (const [bStr, spec] of bindingMap) {
-      const b = Number(bStr);
-      const val = this.uniforms[spec.uniform]?.value;
+  _inputs(group, specs, syncPass) {
+    group.buffer(0, this.marchUniformBuf);
+    for (let i = 0; i < specs.length; i++) {
+      const binding = specs[i][0], spec = specs[i][1];
+      const input = this.uniforms[spec.uniform]?.value;
       if (spec.kind === 'buffer') {
-        entries.push({ binding: b, resource: val ? { buffer: val } : this._fallbackResource(spec) });
+        group.buffer(binding, this._buffer(input));
         continue;
       }
-      let view;
-      let gpuTex = null;
-      if (!val) {
-        view = this._fallbackResource(spec);
-      } else if (typeof GPUTexture !== 'undefined' && val instanceof GPUTexture) {
-        gpuTex = val;
-        const isArr = spec.viewDescriptor || val.depthOrArrayLayers > 1 && val.dimension === '2d';
-        view = spec.viewDescriptor
-          ? val.createView(spec.viewDescriptor)
-          : isArr ? val.createView({ dimension: '2d-array' }) : val.createView();
-      } else {
-        gpuTex = resolveGpuTexture(this.renderer, this.device, val, spec.kind);
-        view = gpuTex ? (spec.viewDescriptor ? gpuTex.createView(spec.viewDescriptor) : gpuTex.createView()) : this._fallbackResource(spec);
-      }
-      if (syncPass?._bindingSpecs && gpuTex) {
-        const idx = syncPass._bindingSpecs.findIndex((item) => item.uniform === spec.uniform && item.role === 'texture');
-        if (idx >= 0) {
-          const s = syncPass._bindingSpecs[idx];
-          if (s.boundTexture !== gpuTex) {
-            s.boundTexture = gpuTex;
-            const offset = syncPass._uniformBuffer ? 1 : 0;
-            if (syncPass._bindEntries?.[idx + offset]) {
-              syncPass._bindEntries[idx + offset].resource = gpuTex.createView(s.viewDescriptor || undefined);
-              syncPass._cachedBindGroup = null;
-            }
-          }
+      const tex = resolveGpuTexture(this.renderer, this.device, input, spec.kind);
+      const array = spec.uniform === 'tForecast' || spec.uniform.startsWith('tRelief');
+      group.texture(binding, tex, array ? asArray : undefined);
+      if (spec.sampler) group.set(binding + 1, this._samplerFor(input));
+      // The public weather probe reads the actual surface upload via the march pass.
+      if (syncPass && spec.uniform === 'uSurfaceTex' && this.surface !== tex) {
+        this.surface = tex;
+        const index = syncPass._bindingSpecs.findIndex(item => item.uniform === 'uSurfaceTex');
+        if (index >= 0) {
+          syncPass._bindingSpecs[index].boundTexture = tex;
+          syncPass._bindEntries[index + 1].resource = group.slots[binding].resource;
+          syncPass._cachedBindGroup = null;
         }
       }
-      entries.push({ binding: b, resource: view });
-      if (spec.sampler) {
-        entries.push({ binding: b + 1, resource: this._samplerFor(val) });
-      }
     }
-    for (const e of extraEntries) entries.push(e);
-    return entries;
   }
 
   render(encoder, {
@@ -666,7 +643,7 @@ export class CloudSparse {
     const canReuse = this.valid && continuous && historyTex && !(u.uFlash.value.w > 0);
 
     // 0. 1/8-res conservative tile bounds (terrain max cut + 3D Chebyshev ball clearance).
-    const boundsBuf = u.tThermalBounds.value || this._fallbackResource({ kind: 'buffer' }).buffer;
+    const boundsBuf = this._buffer(u.tThermalBounds.value);
     const coarse = this.coarse.render(encoder, {
       width, height, sceneW, sceneH, u, occTex: coarseOccTex, boundsBuf,
     });
@@ -677,7 +654,7 @@ export class CloudSparse {
     encoder.copyBufferToBuffer(this.resetArgs, 0, this.remoteIndirectBuf, 0, 16);
 
     // Pack classify uniforms and main march uniforms once for all compute passes.
-    const classifyU = {
+    const classifyU = this.classifyU ??= {
       uInvProjection: u.uInvProjection,
       uCameraWorld: u.uCameraWorld,
       uWorldToLocal: u.uWorldToLocal,
@@ -711,132 +688,82 @@ export class CloudSparse {
       uDimsY: { value: height },
       uPad0: { value: 0 },
     };
-    device.queue.writeBuffer(this.classifyUniformBuf, 0, packUniforms(packedClassifyLayout, classifyU));
-    device.queue.writeBuffer(this.marchUniformBuf, 0, packUniforms(packedMarchLayout, u));
+    classifyU.uHistoryValid.value = canReuse ? 1 : 0;
+    classifyU.uRainActive.value = u.uRainClimate.value.z > 0.5 || u.uFilm.value.y > 0.01 ? 1 : 0;
+    classifyU.uSparsePhase.value = phase;
+    classifyU.uMaxPeriod.value = this.maxPeriod;
+    classifyU.uDimsX.value = width;
+    classifyU.uDimsY.value = height;
+    device.queue.writeBuffer(this.classifyUniformBuf, 0, packUniforms(packedClassifyLayout, classifyU, this.classifyViews));
+    device.queue.writeBuffer(this.marchUniformBuf, 0, packUniforms(packedMarchLayout, u, this.marchViews));
 
-    const depthView = u.tSceneDepth.value
-      ? resolveGpuTexture(this.renderer, device, u.tSceneDepth.value, 'depth').createView()
-      : this._fallbackResource({ kind: 'depth' });
-    const historyView = historyTex
-      ? resolveGpuTexture(this.renderer, device, historyTex, '2d').createView()
-      : this._fallbackResource({ kind: '2d' });
-    const occView = u.tOcclusionDepth.value
-      ? u.tOcclusionDepth.value.createView()
-      : this._fallbackResource({ kind: '2d' });
+    const classify = this.classifyGroups[curr];
+    classify.buffer(0, this.classifyUniformBuf);
+    classify.texture(1, resolveGpuTexture(this.renderer, device, u.tSceneDepth.value, 'depth'));
+    classify.texture(2, resolveGpuTexture(this.renderer, device, historyTex, '2d'));
+    classify.set(3, this.samplerLinear);
+    classify.set(4, this.auxViews[prev]);
+    classify.set(5, this.shaftViews[prev]);
+    classify.texture(6, resolveGpuTexture(this.renderer, device, u.tOcclusionDepth.value, '2d'));
+    classify.set(10, this.radViews[curr]);
+    classify.set(11, this.auxViews[curr]);
+    classify.set(12, this.shaftViews[curr]);
+    classify.texture(13, rayNodes, this.rayView);
+    classify.buffer(14, this.stateBuf[prev]);
+    classify.buffer(15, this.stateBuf[curr]);
+    classify.buffer(16, this.activeList);
+    classify.buffer(17, this.traceIndirectBuf);
+    let pass = encoder.beginComputePass({ label: 'Cloud classify' });
+    classify.bind(pass, this.passes.classify.pipeline);
+    pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+    pass.end();
 
-    const rayNodesWriteView = rayNodes.createView({
-      dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: this.layers + 1,
-    });
-    const rayNodesReadView = rayNodes.createView({
-      dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: this.layers + 1,
-    });
+    const trace = this.traceGroup;
+    this._inputs(trace, traceInputs);
+    trace.texture(24, rayNodes, this.rayView);
+    trace.buffer(26, this.activeList);
+    trace.buffer(27, this.remoteList);
+    trace.buffer(28, this.traceIndirectBuf);
+    trace.buffer(29, this.remoteIndirectBuf);
+    trace.buffer(30, this.remoteOutBuf);
+    trace.buffer(31, coarse);
+    pass = encoder.beginComputePass({ label: 'Cloud trace' });
+    trace.bind(pass, this.passes.trace.pipeline);
+    pass.dispatchWorkgroupsIndirect(this.traceIndirectBuf, 0);
+    pass.end();
 
-    // 1. Classify + reproject skipped pixels + compact active pixels.
-    {
-      const pass = encoder.beginComputePass({ label: 'Cloud classify' });
-      const pipe = this.passes.classify.pipeline;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, device.createBindGroup({
-        label: 'CloudClassify.bg',
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.classifyUniformBuf } },
-          { binding: 1, resource: depthView },
-          { binding: 2, resource: historyView },
-          { binding: 3, resource: this.samplerLinear },
-          { binding: 4, resource: this.auxViews[prev] },
-          { binding: 5, resource: this.shaftViews[prev] },
-          { binding: 6, resource: occView },
-          { binding: 10, resource: this.radViews[curr] },
-          { binding: 11, resource: this.auxViews[curr] },
-          { binding: 12, resource: this.shaftViews[curr] },
-          { binding: 13, resource: rayNodesWriteView },
-          { binding: 14, resource: { buffer: this.stateBuf[prev] } },
-          { binding: 15, resource: { buffer: this.stateBuf[curr] } },
-          { binding: 16, resource: { buffer: this.activeList } },
-          { binding: 17, resource: { buffer: this.traceIndirectBuf } },
-        ],
-      }));
-      pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1);
-      pass.end();
-    }
+    const lighting = u.uLocalOccluderCount?.value > 1 ? this._getUnionPasses() : this.passes;
+    const remote = this.remoteGroup;
+    this._inputs(remote, remoteInputs);
+    remote.texture(24, rayNodes, this.rayView);
+    remote.buffer(31, this.remoteList);
+    remote.buffer(32, this.remoteIndirectBuf);
+    remote.buffer(33, this.remoteOutBuf);
+    pass = encoder.beginComputePass({ label: 'Remote clouds' });
+    remote.bind(pass, lighting.remote.pipeline);
+    pass.dispatchWorkgroupsIndirect(this.remoteIndirectBuf, 0);
+    pass.end();
 
-    // 2. Indirect compacted trace (writes rayNodes[0..layers] + compacts remoteList).
-    {
-      const pass = encoder.beginComputePass({ label: 'Cloud trace' });
-      const pipe = this.passes.trace.pipeline;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, device.createBindGroup({
-        label: 'CloudTraceCompute.bg',
-        layout: pipe.getBindGroupLayout(0),
-        entries: this._buildEntries(bindList([1, 6, 12, 14, 15, 17, 19, 20, 22, 23]), [
-          { binding: 24, resource: rayNodesWriteView },
-          { binding: 26, resource: { buffer: this.activeList } },
-          { binding: 27, resource: { buffer: this.remoteList } },
-          { binding: 28, resource: { buffer: this.traceIndirectBuf } },
-          { binding: 29, resource: { buffer: this.remoteIndirectBuf } },
-          { binding: 30, resource: { buffer: this.remoteOutBuf } },
-          { binding: 31, resource: { buffer: coarse.buf } },
-        ]),
-      }));
-      pass.dispatchWorkgroupsIndirect(this.traceIndirectBuf, 0);
-      pass.end();
-    }
-
-    const union = (u.uLocalOccluderCount?.value || 0) > 1;
-    const unionP = union ? this._getUnionPasses() : null;
-
-    // 3. Indirect compacted remote clouds (runs only for traced pixels needing remote light).
-    {
-      const pass = encoder.beginComputePass({ label: 'Remote clouds' });
-      const pipe = union ? unionP.remote.pipeline : this.passes.remote.pipeline;
-      pass.setPipeline(pipe);
-      const remoteMap = [
-        ...bindList([1, 2, 4, 6, 12, 17, 22]),
-        ...Object.entries(reliefTextures),
-      ];
-      pass.setBindGroup(0, device.createBindGroup({
-        label: 'RemoteCloudsCompute.bg',
-        layout: pipe.getBindGroupLayout(0),
-        entries: this._buildEntries(remoteMap, [
-          { binding: 24, resource: rayNodesReadView },
-          { binding: 31, resource: { buffer: this.remoteList } },
-          { binding: 32, resource: { buffer: this.remoteIndirectBuf } },
-          { binding: 33, resource: { buffer: this.remoteOutBuf } },
-        ]),
-      }));
-      pass.dispatchWorkgroupsIndirect(this.remoteIndirectBuf, 0);
-      pass.end();
-    }
-
-    // 4. Indirect compacted cloud shading (writes rad[curr], aux[curr], shaft[curr]).
-    {
-      const pass = encoder.beginComputePass({ label: `LiteCloudMarchWebGPU(${this.steps})` });
-      const pipe = union ? unionP.shade.pipeline : this.passes.shade.pipeline;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, device.createBindGroup({
-        label: 'CloudShadeCompute.bg',
-        layout: pipe.getBindGroupLayout(0),
-        entries: this._buildEntries(bindList([1, 2, 4, 6, 9, 10, 12, 15, 17, 18, 19, 20, 21, 22, 25]), [
-          { binding: 24, resource: rayNodesReadView },
-          { binding: 31, resource: u.tHillShade.value ? { buffer: u.tHillShade.value } : this._fallbackResource({ kind: 'buffer' }) },
-          { binding: 32, resource: u.tAirFrustumBuf.value ? { buffer: u.tAirFrustumBuf.value } : this._fallbackResource({ kind: 'buffer' }) },
-          { binding: 33, resource: { buffer: this.activeList } },
-          { binding: 34, resource: { buffer: this.traceIndirectBuf } },
-          { binding: 35, resource: { buffer: this.remoteOutBuf } },
-          { binding: 36, resource: this.radViews[curr] },
-          { binding: 37, resource: this.auxViews[curr] },
-          { binding: 38, resource: this.shaftViews[curr] },
-        ], syncPass),
-      }));
-      pass.dispatchWorkgroupsIndirect(this.traceIndirectBuf, 0);
-      pass.end();
-    }
+    const shade = this.shadeGroups[curr];
+    this._inputs(shade, shadeInputs, syncPass);
+    shade.texture(24, rayNodes, this.rayView);
+    shade.buffer(31, this._buffer(u.tHillShade.value));
+    shade.buffer(32, this._buffer(u.tAirFrustumBuf.value));
+    shade.buffer(33, this.activeList);
+    shade.buffer(34, this.traceIndirectBuf);
+    shade.buffer(35, this.remoteOutBuf);
+    shade.set(36, this.radViews[curr]);
+    shade.set(37, this.auxViews[curr]);
+    shade.set(38, this.shaftViews[curr]);
+    pass = encoder.beginComputePass({ label: `LiteCloudMarchWebGPU(${this.steps})` });
+    shade.bind(pass, lighting.shade.pipeline);
+    pass.dispatchWorkgroupsIndirect(this.traceIndirectBuf, 0);
+    pass.end();
 
     this.slot = curr;
     this.valid = true;
     this.prevSubpixel.copy(u.uSubpixel.value);
-    return { rad: this.rad[curr], aux: this.aux[curr], shaft: this.shaft[curr] };
+    return this.outputs[curr];
   }
 
   invalidate() {
@@ -845,11 +772,17 @@ export class CloudSparse {
 
   releaseTargets() {
     for (let i = 0; i < 2; i++) {
+      this.classifyGroups[i].clear();
+      this.shadeGroups[i].clear();
+      this.outputs[i] = null;
       this.rad[i]?.destroy(); this.rad[i] = this.radViews[i] = null;
       this.aux[i]?.destroy(); this.aux[i] = this.auxViews[i] = null;
       this.shaft[i]?.destroy(); this.shaft[i] = this.shaftViews[i] = null;
       this.stateBuf[i]?.destroy(); this.stateBuf[i] = null;
     }
+    this.traceGroup.clear();
+    this.remoteGroup.clear();
+    this.surface = null;
     this.activeList?.destroy(); this.activeList = null;
     this.remoteList?.destroy(); this.remoteList = null;
     this.remoteOutBuf?.destroy(); this.remoteOutBuf = null;
@@ -866,10 +799,6 @@ export class CloudSparse {
     this.remoteIndirectBuf?.destroy(); this.remoteIndirectBuf = null;
     this.classifyUniformBuf?.destroy(); this.classifyUniformBuf = null;
     this.marchUniformBuf?.destroy(); this.marchUniformBuf = null;
-    this.dummyDepthTex?.destroy(); this.dummyDepthTex = null;
-    this.dummyTex2d?.destroy(); this.dummyTex2d = null;
-    this.dummyTex3d?.destroy(); this.dummyTex3d = null;
-    this.dummyTex2dArray?.destroy(); this.dummyTex2dArray = null;
     this.dummyBuf?.destroy(); this.dummyBuf = null;
     this.samplers.clear();
   }
