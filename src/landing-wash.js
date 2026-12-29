@@ -39,7 +39,9 @@ export function looseGround(planet, dir, colour) {
   planet.colorAt(dir, h, 0, planet.fullMaxFreq, colour);
   if (airless) { pale(colour, 0.15); return 'regolith'; }
   // where the ground is drawn white
-  if (planet.snowWeightAt?.(dir, h) > 0.4) { colour.setRGB(0.84, 0.87, 0.90); return 'snow'; }
+  // (in the air it has the sun through it from all sides and little of the sky: this much bluer, it is
+  // as white there as where it lay)
+  if (planet.snowWeightAt?.(dir, h) > 0.4) { colour.setRGB(0.78, 0.87, 0.99); return 'snow'; }
   const luma = 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b;
   if (planet.pal?.snow && luma > 0.6 && colour.b >= colour.r) return 'snow';
   const moist = planet.landMoisture?.(dir, planet.fullMaxFreq) ?? -1;
