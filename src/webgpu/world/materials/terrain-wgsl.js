@@ -1256,8 +1256,21 @@ fn glintShare(light: IncidentLight, normal: vec3f, toEye: vec3f, roughness: f32)
 fn glintHeld(glint: vec3f, light: IncidentLight) -> vec3f {
   let most = 3.0 * max(light.color.r, max(light.color.g, light.color.b)); let now = max(glint.r, max(glint.g, glint.b)); return glint * (most / max(most + now, 1e-6));
 }
+// Close to the ground the directional sun arrives attenuated. Keep
+// eclipse visibility for the sky, but avoid the second optical-depth
+// and ridge lookup unless another source can consume it.
+fn landNeedsTransmission() -> bool {
+  if (U.uOwnSun > 0.5 || U.air_uSunShadowPreTransmitted <= 0.5) { return true; }
+  for (var i = 0u; i < lights.numPointLights; i++) {
+    let point = lights.pointLights[i];
+    if (point.withSun != 1.0 && any(point.color != vec3f(0.0))) { return true; }
+  }
+  return false;
+}
+
 fn lightOnLand(light: IncidentLight, position: vec3f, normal: vec3f, toEye: vec3f, coat: vec3f, material: PhysicalMaterial, lit: ptr<function, ReflectedLight>) {
-  let before = (*lit).directSpecular; RE_Direct(light, position, normal, toEye, coat, material, lit);
+  let before = (*lit).directSpecular;
+  if (any(light.color != vec3f(0.0))) { RE_Direct(light, position, normal, toEye, coat, material, lit); }
   if (gStream <= 0.003) { return; }
   (*lit).directSpecular = before + glintHeld(((*lit).directSpecular - before) * glintShare(light, normal, toEye, material.roughness), light);
   if (all(gBeside <= vec3f(0.0))) { return; }
@@ -1288,7 +1301,9 @@ fn streamMirror(n: vec3f, dome: vec3f) -> vec3f {
   open *= max(smoothstep(0.35, 1.2, climb * max(pow(gDepth * 3.45, 1.43), 0.35) * 1.1), gMarsh);
   gSkyLeft = open; if (lights.numDirectionalLights == 0u) { return mix(U.uCanopyC * dome * 0.5, sky, open); }
   let sun = lights.directionalLights[0]; let toSun = U.uTerrainViewToLocal * sun.direction; let lit = sun.color * (0.10 + 0.24 * saturate(0.5 - 0.5 * dot(level, toSun))) * smoothstep(-0.02, 0.12, dot(up, toSun)) * 0.3183;
-  let hills = select(1.0, surfaceMacroTerrainShadow(vLocalPos, ray), climb < 0.7); gSkyLeft = open * hills;
+  var hills = 1.0;
+  if (climb < 0.7) { hills = surfaceMacroTerrainShadow(vLocalPos, ray); }
+  gSkyLeft = open * hills;
   // Toward a low sun leaves are bright with what comes through them, and the air in
   // front of them is as well: on the screen that is added later, and to the water never.
   let toward = saturate(dot(ray, toSun)); var through = vec3f(0.0); var air = vec3f(0.0);
@@ -3251,7 +3266,11 @@ override distantLand: bool = false;
     // ---- the roof of a wood, over whatever the ground beneath it is
     diffuseColor = vec4f(mix(diffuseColor.rgb, mix(gCanopyTone, U.uSnowColor, 0.7 * gSnowW), gCanopyFar), diffuseColor.a);
   }
+//#land
+  prepareSurfaceStars(vLocalPos, landNeedsTransmission());
+//#old
   initializeSurfaceMedium(vLocalPos);
+//#end
   var roughnessFactor = U.roughness;
   // snow glints, damp hollows go faintly glossy, dry rises stay matte
   roughnessFactor = clamp(roughnessFactor - gSnowW * 0.34
@@ -3264,13 +3283,14 @@ override distantLand: bool = false;
   // (mud shines in its puddles, and hardly between them)
   let mire = smoothstep(0.1, 0.5, gMarsh) * (1.0 - gStream); roughnessFactor = max(roughnessFactor, 0.56 * mire);
   let groundTone = diffuseColor.rgb;
-  if (gCraggy > 0.003) {
+  let uncovered = gCanopyFar != 1.0 && gSnowW != 1.0;
+  if (uncovered && gCraggy > 0.003 && gCragSeen < 3.2) {
     // (as far off as its blocks can be told apart)
     let k = saturate(gCraggy) * (1.0 - gCanopyFar) * (1.0 - gSnowW) * (1.0 - smoothstep(1.2, 3.2, gCragSeen)); let paint = cragPaint(gCragFace, groundTone * 1.12, gCragTile, gCragSeen, 1.0);
     diffuseColor = vec4f(mix(diffuseColor.rgb, paint.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, paint.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * gCragFace.tilt, k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gCragFace.sun, k); gStand = mix(gStand, 0.5, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - gCragFace.sky) * k);
   }
-  if (gSoddy > 0.003) {
+  if (uncovered && gSoddy > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
@@ -3283,7 +3303,7 @@ override distantLand: bool = false;
     diffuseColor = vec4f(mix(diffuseColor.rgb, laid.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, laid.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gSunContact * laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
   }
-  if (gMossy > 0.003) {
+  if (uncovered && gMossy > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
@@ -3292,7 +3312,7 @@ override distantLand: bool = false;
     diffuseColor = vec4f(mix(diffuseColor.rgb, laid.colour, k), diffuseColor.a); roughnessFactor = mix(roughnessFactor, laid.rough, k);
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gSunContact * laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
   }
-  if (gSandy > 0.003) {
+  if (uncovered && gSandy > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot = gSandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy;
     // (through water one looks nearly straight down at it)
@@ -3309,7 +3329,7 @@ override distantLand: bool = false;
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-sand.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, sand.sun, k); gStand = mix(gStand, 0.45 + sand.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - sand.sky) * k);
     }
   }
-  if (gStrewn > 0.003) {
+  if (uncovered && gStrewn > 0.003) {
     let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;

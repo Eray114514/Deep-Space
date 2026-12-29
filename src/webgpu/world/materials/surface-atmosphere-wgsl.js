@@ -273,7 +273,12 @@ fn surfaceSunTransmission(direction: vec3f) -> vec3f {
 
 // Pre-evaluate solar transmission and multi-moon disc occlusion once per fragment.
 fn initializeSurfaceMedium(localPos: vec3f) {
+  prepareSurfaceStars(localPos, true);
+}
+
+fn prepareSurfaceStars(localPos: vec3f, transmit: bool) {
   if (U.uLocalStarCount <= 0) {
+    if (!transmit) { return; }
     gFallbackSunTrans = surfaceSunTransmission(normalize(U.uSurfaceViewToLocal * lights.directionalLights[0].direction));
     return;
   }
@@ -283,7 +288,7 @@ fn initializeSurfaceMedium(localPos: vec3f) {
     let d = normalize(starData.xyz - localPos);
     let vis = localStellarVisibility(localPos, d);
     var trans = vec3f(0.0);
-    if (vis > 0.0) { trans = surfaceSunTransmission(d) * vis; }
+    if (transmit && vis > 0.0) { trans = surfaceSunTransmission(d) * vis; }
     if (star == 0) {
       gStarDir0 = d;
       gStarVis0 = vis;
