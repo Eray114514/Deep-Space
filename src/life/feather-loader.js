@@ -33,11 +33,9 @@ export function decodeBird(buffer) {
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
-  self.onmessage = async ({ data: key }) => {
+  self.onmessage = async ({ data: { key, blob } }) => {
     try {
-      const file = await fetch('/assets/life/'+key+'.bin');
-      if (!file.ok) throw new Error(file.statusText);
-      const body = file.body.pipeThrough(new DecompressionStream('gzip'));
+      const body = blob.stream().pipeThrough(new DecompressionStream('gzip'));
       const mesh = decodeBird(await new Response(body).arrayBuffer());
       self.postMessage({ key, mesh }, Object.values(mesh).map(a=>a.buffer));
     } catch (e) {

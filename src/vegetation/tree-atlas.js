@@ -466,8 +466,10 @@ export function createTreeAtlas(seed, styles, weights = []) {
   detail.magFilter = THREE.LinearFilter;
   detail.generateMipmaps = true;
   sendTexture(detail, { keep: true });
+  const sheets = new AbortController();
+  const visible = () => !atlas.userData.parked;
   let disposed = false;
-  atlas.addEventListener('dispose', () => { disposed = atlas.userData.gone = true; if (parked.includes(atlas)) parked.splice(parked.indexOf(atlas), 1); dropTexture(atlas); dropTexture(detail); detail.dispose(); });
+  atlas.addEventListener('dispose', () => { sheets.abort(); disposed = atlas.userData.gone = true; if (parked.includes(atlas)) parked.splice(parked.indexOf(atlas), 1); dropTexture(atlas); dropTexture(detail); detail.dispose(); });
   const n = ATLAS_SIZE / LEAF_BLOCK, m = ATLAS_TALL / LEAF_BLOCK, small = new Float32Array(n * m * 4);
   Object.assign(atlas.userData, { key, seed, firstMip: first, leafDetail: detail, cellMean: [], waiting: [], small: { data: small, n, m } });
 
@@ -507,7 +509,7 @@ export function createTreeAtlas(seed, styles, weights = []) {
       sendTexture(atlas, { arrived: () => atlas.userData.waiting.fill(0) });
     }
   };
-  atlas.userData.ready = Promise.all(slots.map((slot) => leafPictures(styles[slot], LEVELS).then((pictures) => {
+  atlas.userData.ready = Promise.all(slots.map((slot) => leafPictures(styles[slot], LEVELS, sheets.signal, visible).then((pictures) => {
     if (disposed) return;
     const at = corners(slot);
     pictures?.forEach(({ levels, detail: slopes }, k) => {

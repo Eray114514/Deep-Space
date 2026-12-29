@@ -2,12 +2,21 @@ import {
   BufferGeometry, BufferAttribute, InstancedMesh, DynamicDrawUsage, DoubleSide,
   ShaderMaterial, Vector4, Vector3, Sphere,
 } from 'three';
+import { download } from '../binary-asset.js';
 import { plumageShader } from './plumage-wgsl.js';
 
 const assets = new Map(), waiting = new Map();
 let worker;
 function loadMesh(key) {
   if (assets.has(key)) return assets.get(key);
+  const promise = download('/assets/life/' + key + '.bin', {
+    format: 'blob', show: view => view.altitude < 500,
+  }).then(blob => decodeMesh(key, blob));
+  assets.set(key, promise);
+  return promise;
+}
+
+function decodeMesh(key, blob) {
   if (!worker) {
     worker = new Worker(new URL('./feather-loader.js', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: { key, mesh, error } }) => {
@@ -33,8 +42,7 @@ function loadMesh(key) {
     };
   }
   const promise = new Promise((resolve,reject) => waiting.set(key,{ resolve,reject }));
-  assets.set(key,promise);
-  worker.postMessage(key);
+  worker.postMessage({ key, blob });
   return promise;
 }
 
