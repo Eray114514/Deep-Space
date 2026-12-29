@@ -5,6 +5,7 @@
 import { hash3, locate } from './lattice.js';
 import { Bed, Nearby, REACH, turned } from './bed.js';
 import { createCraters } from './craters.js';
+import { F, bitten, flank } from './flank.js';
 import { grain } from './grain.js';
 import { Pile } from './pile.js';
 import { Ranges, UNDER } from './ranges.js';
@@ -166,17 +167,17 @@ export class Ice {
     for (let w = 0; w < a.length; w += STRIDE) {
       Q[PX] = x; Q[PY] = y; Q[PZ] = z; if (!meets(a, w)) continue; if (x * a[w] + y * a[w + 1] + z * a[w + 2] < 0) continue;
       const half = a[w + HALF], u = Q[U], s = u / a[w + LONG], key = a[w + KEY], run = u / half, taper = Math.sqrt(Math.max(0, 1 - s * s)); if (taper < 0.05) continue;
-      const v = Q[V] + half * 0.55 * grain(run * 0.32, 0.5, key), side = v < 0 ? 0 : 91, k1 = admit(2.4 / half, see), k2 = admit(9 / half, see), k3 = admit(34 / half, see);
+      const v = Q[V] + half * 0.55 * grain(run * 0.32, 0.5, key), side = v < 0 ? 0 : 91, k1 = admit(2.4 / half, see);
       let q = Math.abs(v) / (half * (0.35 + 0.65 * taper)); if (q > 1.5) continue;
       const wall = smooth(0, 0.3, q); q += wall * (0.16 * grain(run * 0.9, side + 1.5, key) + 0.10 * k1 * grain(run * 2.7, side + 2.5, key + 1));
-      // alcoves bite into the edge, and spurs run out between them
-      const rib = k2 > 0 ? k2 * (0.5 - 1.6 * Math.abs(grain(run * 6.1, side + q * 1.4, key + 2))) : 0; q += wall * 0.045 * rib;
-      if (k3 > 0) q += wall * k3 * 0.010 * (1 - 2 * Math.abs(grain(run * 25, side + q * 5, key + 3)));
-      const near = 1 - smooth(0.2, 0.3, Math.abs(1 - q)); if (near > 0) for (let k = 0, g = 90, m = 0.0034; k < 2; k++, g *= 3.3, m *= 0.32) { const on = admit(1.4 * g / half, see); if (!on) break; q += near * on * m * (1 - 2.2 * Math.abs(grain(run * g, side + q * 9, key + 4 + k))); }
-      const t = (1 - q) / 0.42; if (t <= 0) continue; const D = a[w + HIGH] * Math.min(1, 1.5 * (taper - 0.05));
+      // the whole wall has slumped and gullied, and the cliff at its head again in its own measure
+      const foot = 0.42, head = 0.16, long = foot * half, wallKey = key + 2 + side, headKey = key + 5 + side; if (q < 1.4) q -= wall * foot * (bitten(run / foot, wallKey, see * long) + 2 * head * bitten(run / (foot * head), headKey, see * long * head));
+      const t = (1 - q) / foot; if (t <= 0) continue; const D = a[w + HIGH] * Math.min(1, 1.5 * (taper - 0.05));
       // a scarp with a sharp brink, a bench, a second scarp and the long slope of what has fallen
       const fall = 0.40 * (1 - Math.max(0, 1 - t / 0.10) ** 1.9) + 0.06 * smooth(0.1, 0.34, t) + 0.24 * smooth(0.34, 0.45, t) + 0.30 * (1 - Math.exp(-4.2 * Math.max(0, t - 0.45)));
       let d = D * fall; if (t < 0.12) { const on = admit(this.R / 60, see); if (on > 0) { const l = d / 95 + 0.4 * grain(run * 3, 3.5, key + 6), i = Math.floor(l), hard = unit(hash3(i, key, 29)); d += on * smooth(0, 0.012, t) * (1 - smooth(0.09, 0.12, t)) * 95 * 0.6 * hard * (smooth(0.36, 0.64, l - i) - (l - i)); } }   // (in beds)
+      if (t < 1) { flank(run / foot, 1 - t, wallKey, see * long); d -= F.rise * Math.min(long * this.R, 0.9 * D); }
+      if (t < head) { flank(run / (foot * head), 1 - t / head, headKey, see * long * head, 0, 2.5); d -= F.rise * Math.min(long * head * this.R, 0.7 * D); }
       if (d > deep) { deep = d; this.cliff = Math.max(1 - smooth(0.10, 0.16, t), smooth(0.33, 0.35, t) * (1 - smooth(0.45, 0.5, t))) * smooth(0, 0.02, t); this.floor = smooth(0.8, 1.6, t); }
     }
     return deep;
@@ -255,8 +256,8 @@ export class Ice {
 
   // Crevasses, by so many metres: gashes across the flow, each a lens some hundred metres long.
   gashes(run, side, half, key, share) {
-    if (share <= 0.02) return 0; const R = this.R, x = run * half * R, y = side * half * R, lean = x + 0.35 * Math.abs(y) + 45 * grain(x / 500, y / 700, key + 9), i = Math.floor(lean / 85), f = lean / 85 - i, h = hash3(i, key, 17), long = 420 + 520 * unit(h), j = Math.floor(y / long + unit(h, 10)), g = y / long + unit(h, 10) - j, h2 = hash3(j, h, 23);
-    const more = 0.75 * share - unit(h2); if (more <= 0) return 0; const w = (0.03 + 0.09 * unit(h2, 10) ** 2) * Math.sqrt(Math.max(0, 1 - (2 * g - 1) ** 2)), d = Math.abs(f - 0.3 - 0.4 * unit(h2, 20) - 0.05 * grain(y / 40, i, key)); return w > 0.01 && d < w ? 150 * w * (1 - (d / w) ** 2) * Math.min(1, (w - 0.01) / 0.03) * smooth(0, 0.12, more) : 0;
+    if (share <= 0.02) return 0; const R = this.R, x = run * half * R, y = side * half * R, lean = x + 0.35 * Math.abs(y) + 95 * grain(x / 420, y / 700, key + 9) + 34 * grain(x / 130, y / 260, key + 10), i = Math.floor(lean / 85), f = lean / 85 - i, h = hash3(i, key, 17), long = 420 + 520 * unit(h), j = Math.floor(y / long + unit(h, 10)), g = y / long + unit(h, 10) - j, h2 = hash3(j, h, 23);
+    const more = 1.1 * share * smooth(-0.25, 0.35, grain(x / 610, y / 480, key + 12)) - unit(h2); if (more <= 0) return 0; const w = (0.02 + 0.14 * unit(h2, 10) ** 3) * Math.sqrt(Math.max(0, 1 - (2 * g - 1) ** 2)), d = Math.abs(f - 0.3 - 0.4 * unit(h2, 20) - 0.05 * grain(y / 40, i, key)); return w > 0.01 && d < w ? 150 * w * (1 - (d / w) ** 2) * Math.min(1, (w - 0.01) / 0.03) * smooth(0, 0.12, more) : 0;
   }
 
   // 1 where the shell was made over, 0 where it is as old as the craters say.
@@ -349,7 +350,7 @@ export class Ice {
   cross(a, w, colour) {
     // a stain shows from farther off than its ridge, and the longest from
     // farther still: drawn as wide as can be seen, and as much fainter
-    const half = a[w + HALF], cuts = a[w + CUTS], see = Q[SEE], seen = Q[SHARE] * admit((a[w + CELL] ? 0.8 : 2.2) / half, see), reach = half * a[w + REACHED], far = !a[w + CELL] && cuts < 2 ? Math.min(1, reach * see / 1.3) : 1,
+    const R = this.R, half = a[w + HALF], cuts = a[w + CUTS], see = Q[SEE], seen = Q[SHARE] * admit((a[w + CELL] ? 0.8 : 2.2) / half, see), reach = half * a[w + REACHED], far = !a[w + CELL] && cuts < 2 ? Math.min(1, reach * see / 1.3) : 1,
       dyed = colour && cuts < 2 ? Q[SHARE] * (a[w + CELL] ? admit(2.4 / reach, see) : far) : seen;
     if (!seen && !dyed) return;
     const u = Q[U], s = u / a[w + LONG]; let v = Q[V], broad = 1, told = 1; if (!a[w + CELL]) {
@@ -373,15 +374,19 @@ export class Ice {
     }
     const end = 1 - smooth(a[w + CELL] ? 0.72 : 0.5, 1, Math.abs(s)); let high, cut, tint = 0, glass = 0;
     if (cuts < 2) {
+      // its sides have slid: how far that has moved the crest
+      const crest = cuts ? 0.4 : 0.5, last = cuts ? 1 : 1.2, inner = key + (q < 0 ? 11 : 31), outer = key + (q < 0 ? 21 : 41), slid = b < last ? admit(12 / half, see) : 0; let moved = crest;
+      if (slid > 0) { moved = clamp(crest + slid * (crest * bitten(run / crest, inner, see * half * crest) - (cuts ? (last - crest) * bitten(run / (last - crest), outer, see * half * (last - crest)) : 0)), 0.22, 0.8); b = b < moved ? b * crest / moved : last - (last - b) * (last - crest) / (last - moved); }
       const tall = 0.72 + 0.5 * grain(run * 0.21, 4.5, key), fine = admit(5 / half, see);
       if (cuts) high = b >= 1 ? 0 : b < 0.4 ? mix(0.3, 1, smooth(0, 0.4, b)) : Math.pow((1 - b) / 0.6, 1.2);
       else high = b < 0.5 ? 0.25 - 1.25 * Math.pow(1 - b / 0.5, 0.75) : b < 1.2 ? 0.25 * (1 - smooth(0.5, 1.2, b)) : 0;
       high *= tall;
       if (fine > 0 && b < 1) {
         high += fine * 0.11 * (1 - b) * grain(run * 2.1, q * 1.6, key + 1);
-        // its sides have slid, and left gullies
-        const slid = admit(15 / half, see), less = slid > 0 ? admit(46 / half, see) : 0, side = (1 - b) * Math.min(1, 4 * b);
-        if (slid > 0) high += side * (0.13 * slid * (0.45 - 1.6 * Math.abs(grain(run * 6.3, q * 1.3 + run * 0.7, key + 11))) + (less > 0 ? 0.045 * less * (0.45 - 1.6 * Math.abs(grain(run * 19, q * 2.6, key + 12))) : 0));
+        if (slid > 0) {
+          const within = b < crest, long = within ? crest : last - crest, rise = within ? (cuts ? 0.7 : 1.25) : cuts ? 1 : 0; if (rise) flank(run / long, within ? b / crest : (last - b) / long, within ? inner : outer, see * half * long); else F.rise = 0;
+          high += slid * F.rise * Math.min(long * half * R / a[w + HIGH], 1.6 * rise);
+        }
       }
       if (b > 0.9 && b < 1.9) high -= 0.10 * smooth(0.9, 1.25, b) * (1 - smooth(1.25, 1.9, b)); // the shell sags beside the load
       cut = 1 - smooth(0.9, 1.3, b);
@@ -405,9 +410,11 @@ export class Ice {
 
   // Crests of uneven height and spacing with narrow valleys between them.
   grooves(q, run, cuts, key, close = 0) {
-    const rough = close > 0 ? close * grain(q * cuts * 1.1, run * cuts * 0.8, key + 6) : 0, p = (q * 0.5 + 0.5) * cuts + 0.7 * grain(q * cuts * 0.21, run * 0.4, key + 3) + 0.2 * grain(q * cuts * 0.6, run * 1.6, key + 4) + 0.22 * rough, i = Math.floor(p), t = p - i,
-      c = t < 0.5 ? 2 * t : 2 - 2 * t;
-    return c * Math.sqrt(c) * (0.35 + 0.65 * unit(hash3(i, key, 3))) * (0.8 + 0.5 * grain(run * 1.3, p * 0.9, key + 5) + 0.35 * rough) - 0.3;
+    // (what turns them aside comes in more than one size, and not everywhere: else each would be scalloped like the next)
+    let rough = 0; if (close > 0) { const some = smooth(-0.35, 0.45, grain(q * cuts * 0.17, run * cuts * 0.09, key + 8)); rough = close * (0.75 * grain(q * cuts * 0.45, run * cuts * 0.23, key + 6) + some * (0.62 * grain(q * cuts * 1.1, run * cuts * 0.62, key + 7) + 0.34 * grain(q * cuts * 2.9, run * cuts * 1.7, key + 9))); }
+    const p = (q * 0.5 + 0.5) * cuts + 0.9 * grain(q * cuts * 0.21, run * 0.4, key + 3) + 0.2 * grain(q * cuts * 0.6, run * 1.6, key + 4) + 0.22 * rough, i = Math.floor(p), t = p - i, h = hash3(i, key, 3), peak = 0.32 + 0.36 * unit(h, 10), c = t < peak ? t / peak : (1 - t) / (1 - peak), high = unit(h);
+    // some stand far over the rest, some hardly show, and none is as high all along
+    return c * Math.sqrt(c) * (0.18 + 1.05 * high * high) * clamp(0.85 + 0.9 * grain(run * 0.62, i * 7.31 + 0.5, key + 5) + 0.35 * rough, 0.05, 1.7) - 0.3;
   }
 
   // Shell that broke, drifted and froze in again: plates that keep their old
@@ -459,8 +466,9 @@ export class Ice {
     const m = Math.min(at.s, at.t, 1 - at.s, 1 - at.t), near = smooth(0.0002, 0.004, m); if (!near) return 0; const k = Math.PI / 2 * this.R / 5.83, s = at.s * k, t = at.t * k; let h = 0;
     // 5 along and 3 over
     const u = (5 * s + 3 * t), v = (5 * t - 3 * s);
-    for (let i = 0, wide = 88, tall = 1; i < 3; i++, wide *= 0.36, tall *= 0.42) { const on = admit(this.R / wide, see); if (!on) break; const sway = grain(u / (wide * 9), v / (wide * 7), 11 + i), r = 1 - 2.1 * Math.abs(grain(u / (wide * 6), v / wide + 1.1 * sway, 23 + i)); h += on * tall * Math.max(0, r) ** 1.5 * (0.6 + 0.8 * sway); }
-    return near * h * this.options.drifts;
+    // in fields, with ground between them that the wind has swept
+    const field = 0.10 + 1.15 * smooth(-0.30, 0.55, grain(u / 2600, v / 1500, 41) + 0.6 * grain(u / 700, v / 420, 43));     for (let i = 0, wide = 88, tall = 1; i < 3; i++, wide *= 0.36, tall *= 0.42) { const on = admit(this.R / wide, see); if (!on) break; const sway = grain(u / (wide * 9), v / (wide * 7), 11 + i), r = 1 - 2.1 * Math.abs(grain(u / (wide * 6), v / wide + 1.1 * sway, 23 + i)); h += on * tall * Math.max(0, r) ** 1.5 * (0.6 + 0.8 * sway); }
+    return near * field * h * this.options.drifts;
   }
 
   put(rank, when, cut, high, tint, glass) { const m = this.pile.put(rank, when, cut, high); this.tint[m] = tint; this.glass[m] = glass; }
