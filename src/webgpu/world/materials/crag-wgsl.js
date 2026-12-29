@@ -15,8 +15,9 @@ const CRAG_TILE = 2.4;
 const CRAG_DEEP = 0.34; const CRAG_MIDDLE = 0.47;
 // how far over the face and under it anything of it comes, in metres
 const CRAG_OVER = 0.24; const CRAG_UNDER = 0.42;
-// at, tile: the place, by the tile; dx, dy its steps to the next pixels, by the tile too. seen: metres to a pixel
-struct CragSpot { at: vec3f, tile: vec3i, dx: vec3f, dy: vec3f, normal: vec3f, eye: vec3f, sun: vec3f, seen: f32, away: f32 }
+// at, tile: the place, by the tile; dx, dy its steps to the next pixels, by the tile too. seen: metres to a pixel;
+// filled: how far the hollows are filled up, as they are about the foot of a loose stone
+struct CragSpot { at: vec3f, tile: vec3i, dx: vec3f, dy: vec3f, normal: vec3f, eye: vec3f, sun: vec3f, seen: f32, away: f32, filled: f32 }
 // tilt is how the rock lies against the hill, sink how far along that the eye sees past this place, in metres, and deep how far below it;
 // p, solid the place there, on the face and in the rock; tint the scan's own colour over its mean, open how open a joint is there
 struct CragFace { tilt: vec3f, sun: f32, sky: f32, sink: vec3f, deep: f32, p: vec3f, solid: vec3f, tint: vec3f, open: f32, steep: f32, stands: f32 }
@@ -104,7 +105,7 @@ fn cragMet(spot: CragSpot) -> CragFace {
   var out: CragFace; let n = spot.normal; let tile = spot.tile; let q = 1.0 / CRAG_TILE; let seen = spot.seen; let w = cragWeights(n); let stands = smoothstep(0.12, 0.45, 1.0 - n.z);
   let level = max(1.4, log2(max(seen, 1e-4) * (1024.0 / (2.0 * CRAG_TILE))));   // (finer than that the picture of its heights is only noise)
   // ---- where the eye comes to the rock: s metres below the face of the hill, from a little over it
-  let lean = max(dot(spot.eye, n), 0.02); let way = (n - spot.eye / max(lean, 0.13)) * q; let near = 1.0 - smoothstep(0.028, 0.075, seen); var deep = 0.0; var over = vec2f(0.0);
+  let lean = max(dot(spot.eye, n), 0.02); let way = (n - spot.eye / max(lean, 0.13)) * q; let near = (1.0 - smoothstep(0.028, 0.075, seen)) * (1.0 - spot.filled); var deep = 0.0; var over = vec2f(0.0);
   if (near > 0.0) {
     let steps = i32(mix(18.0, 7.0, smoothstep(0.1, 0.6, lean))); var before = -CRAG_OVER; var gap = 0.2; var s = before; let stride = (CRAG_OVER + CRAG_UNDER) / f32(steps); var after = 0.0;
     for (var i = 0; i < steps; i++) { s = before + stride; after = s + cragOver(spot.at + way * (s * near), tile, w, seen, level, stands).x; if (after >= 0.0) { break; } before = s; gap = -after; }

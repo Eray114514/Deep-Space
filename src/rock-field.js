@@ -24,6 +24,7 @@ import { GroundHeaps, heapReach } from './ground-heaps.js';
 import { HEAP_REACH } from './ground-feet.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { buildRockCell } from './rock-placement.js';
+import { seatRock } from './rock-seat.js';
 import { layered } from './rock-geology.js';
 import { rockSnapshot } from './rock-stream.js';
 import { CellWindow, discover } from './vegetation/surface-cells.js';
@@ -109,6 +110,8 @@ const CAPACITY_FAR = { outcrop: 640, boulder: 4096, ledge: 2048, snow: 1536 };
 const SHOW_BELOW = 14000;
 const BUILD_ORDER = [0, 1, 0, 3, 2, 0, 2, 3];
 const BARREN_ORDER = [0, 1, 0, 3, 2, 4, 0, 2, 3, 4];
+const SEATED = 90;     // metres from the eye within which a stone is let down onto the ground as drawn,
+const SEAT_MS = 1.6;   // and the most that this may take at a time
 const STEP = 0.5;      // a walker steps up this much without jumping
 const DUST = 0.68;     // how much lighter regolith makes a stone too far off to show its grain
 const DUST_AIRLESS = 0.12;   // where the dust is dark already: any more and they lie about like salt
@@ -184,7 +187,7 @@ function directory() {
 
 const manifest = scanManifest('rocks', directory);
 
-function rockSet(planet) {
+export function rockSet(planet) {
   return planet.type === 'barren' && layered(planet) ? SANDSTONE : SETS[planet.type];
 }
 
@@ -853,7 +856,7 @@ export class RockField {
     for (const mesh of this.meshes) mesh.count = 0;
     this.close.length = 0;
     this.footed.clear();
-    let contacts = 0, changed = false;
+    let contacts = 0, changed = false, seating = 0;
     let count = 0;
     const lod = this.planet.lod, turn = this.turn = (this.turn + 1) & 7, now = performance.now();
     const slack = this.slack = Math.max(6, alt * 0.025) + 4;     // what the eye may move before the next time
@@ -912,6 +915,10 @@ export class RockField {
           // Far ground is drawn coarser than it is walked on. A distant rock
           // stands on the ground as drawn, or it would hang over it or sink.
           // (Further out all of them are drawn a little toward the eye instead: rock-wgsl.js.)
+          if (!rock.seated && distance < SEATED) {
+            // (those at one's feet first)
+            if (seating < (distance < 30 ? SEAT_MS : SEAT_MS / 2)) { const from = performance.now(); seatRock(rock, lod, this.planet.maxLevel); seating += performance.now() - from; } else this.dirty = true;
+          }
           const lift = rockLift(rock, lod, distance, turn) * (twin ? 1 - smooth(hand * 0.6, hand * 0.95, distance) : 1);
           const level = rockLevel(rock, distance / rock.reach);
           const mesh = rock.asset.meshes[level];

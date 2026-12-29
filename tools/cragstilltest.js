@@ -43,7 +43,7 @@ const PIXEL = 0.00095;
 fn place(p: vec3f) -> vec3f { return (p + vec3f(480.0, 480.0, 240.0)) / 2.4; }
 fn plane(eye: vec3f, ray: vec3f, n: vec3f, rise: f32) -> vec3f { return eye + ray * ((rise - dot(eye, n)) / min(dot(ray, n), -0.01)); }
 fn spotOf(eye: vec3f, p: vec3f, n: vec3f) -> CragSpot {
-  var spot: CragSpot; let g = place(p); spot.tile = vec3i(floor(g)); spot.at = g - floor(g); spot.normal = n; let to = eye - p; spot.away = length(to); spot.eye = to / spot.away; spot.sun = normalize(vec3f(0.3, -0.5, 0.7));
+  var spot: CragSpot; let g = place(p); spot.tile = vec3i(floor(g)); spot.at = g - floor(g); spot.normal = n; let to = eye - p; spot.away = length(to); spot.eye = to / spot.away; spot.sun = normalize(vec3f(0.3, -0.5, 0.7)); spot.filled = 0.0;
   let wide = spot.away * PIXEL; let lean = max(dot(spot.eye, n), 0.02); spot.seen = pow(wide, 0.4) * pow(wide / lean, 0.6);
   let r = normalize(cross(spot.eye, vec3f(0.0, 0.0, 1.0))); let u = cross(r, spot.eye); spot.dx = (r - n * dot(r, n)) * wide / 2.4; spot.dy = (plane(eye, -spot.eye + u * PIXEL, n, dot(p, n)) - p) / 2.4; return spot; }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {

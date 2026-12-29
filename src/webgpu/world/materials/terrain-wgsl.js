@@ -1557,7 +1557,7 @@ override fromOrbit: bool = false;
         if (cragMade(NEAR_CRAG) && !distantLand) {
           let q = scanChart * U.uScanPhase[0].w + U.uScanPhase[0].xyz; let whole = floor(q); gCragTile = vec3i(U.uScanTile[0].xyz) + vec3i(whole);
           let a = length(scanDx); let b = length(scanDy); gCragSeen = pow(min(a, b), 0.4) * pow(max(a, b), 0.6);
-          if (gCragSeen < 3.2) { gCragFace = cragMet(CragSpot(q - whole, gCragTile, scanDx * U.uScanPhase[0].w, scanDy * U.uScanPhase[0].w, normalize(mix(rise, facing_, wallFoot)) * U.uScanFrame, normalize(-scanChart), U.uCanopySun * U.uScanFrame, gCragSeen, viewDist)); } gCraggy = craggy;
+          if (gCragSeen < 3.2) { gCragFace = cragMet(CragSpot(q - whole, gCragTile, scanDx * U.uScanPhase[0].w, scanDy * U.uScanPhase[0].w, normalize(mix(rise, facing_, wallFoot)) * U.uScanFrame, normalize(-scanChart), U.uCanopySun * U.uScanFrame, gCragSeen, viewDist, smoothstep(0.0, 0.04, gHeaped.x))); } gCraggy = craggy;
           gSink = U.uScanFrame * gCragFace.sink * smoothstep(0.2, 0.8, craggy);
         } else { gSink = cragSink(rise, terrainDetailPosition(), dx, dy) * smoothstep(0.2, 0.8, craggy); }
         crag = cragAt(rise, terrainDetailPosition() + gSink, dx, dy, pixelMetres);
