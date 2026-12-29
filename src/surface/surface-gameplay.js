@@ -20,7 +20,7 @@ import { OutpostDestructibles } from './destructibles.js';
 import { SurveyK9, ColonistRig } from './k9-and-body.js';
 import { FirstPersonBody } from './explorer/body.js';
 import { stepDistance } from '../locomotion.js';
-import { WORLD_LAYER, FOREGROUND_LAYER, SHIP_INTERIOR_LAYER } from '../render-layers.js';
+import { WORLD_LAYER, FOREGROUND_LAYER, SHIP_INTERIOR_LAYER, SKYDIVE_RIG_LAYER } from '../render-layers.js';
 import { SEAT_PHASE, SEAT_SLIDE, SHIP_WALK_EYE_HEIGHT, pilotAtControls, seatSlideAt, seatTurnAt } from '../ship-view.js';
 import { waterInteraction } from '../water-interaction.js';
 import { webgpuPort } from '../webgpu/registry.js';
@@ -1240,17 +1240,18 @@ export class SurfaceGameplay {
     }
     const walking = state === 'walk' && !!planet && !!walkCtl && !!navPos;
     if (state === 'skydive' && skydiveCtl?.rig) {
-      const { rig, eyeHeight, deployT, pitch, glideYaw, yaw } = skydiveCtl;
-      this.fpBody.setLayer(WORLD_LAYER);
+      const { rig, eyeHeight, pitch, glideYaw, yaw } = skydiveCtl;
+      // Seen from without all of it is in one view, so that lines go before and behind the helmet.
+      this.fpBody.setLayer(external ? SKYDIVE_RIG_LAYER : WORLD_LAYER);
       this.fpBody.castShadow = true;
       this.fpBody.setLighting({
         envMap: radiance?.outdoorEnvironment,
         land: external ? this._landColour(skydiveCtl.planet, skydiveCtl.posLocal, 80) : null,
       });
       this.fpBody.update(paused ? 0 : dt, {
-        state, external, foregroundArms: true, pitch, lookYaw: glideYaw - yaw, frameQuat: rig.root.quaternion,
+        state, external, armLayer: SKYDIVE_RIG_LAYER, pitch, lookYaw: glideYaw - yaw, frameQuat: rig.root.quaternion,
         frameOrigin: rig.root.position, localPos: [0, -eyeHeight, 0],
-        dive: { deployT, hands: rig.hands },
+        dive: rig.jumper,
       });
       this.fpBodyMode = state;
       return;
@@ -1298,7 +1299,7 @@ export class SurfaceGameplay {
         state: 'walk',
         external,
         wrist,
-        foregroundArms: !!skydiveCtl?.rig?.root.visible,
+        loose: skydiveCtl?.holding > 0 ? { grips: skydiveCtl.rig.jumper.grips, w: skydiveCtl.holding, eye: walkCtl.eyeHeight } : null,
         held: surfaceWeapons?.rig.visible ? curVm?.root : null,
         release: this.grenadeCooldown / .65,
         reach: shipView?.reach && { age: shipView.t - shipView.reach.start },
@@ -1496,7 +1497,8 @@ export class SurfaceGameplay {
       this.fpBody.update(paused ? 0 : dt, {
         state: 'shipwalk',
         external,
-        foregroundArms: !!skydiveCtl?.rig?.root.visible,
+        armLayer: skydiveCtl?.inFront ? SKYDIVE_RIG_LAYER : null,
+        loose: skydiveCtl?.inFront ? { grips: skydiveCtl.rig.jumper.grips, w: skydiveCtl.ready, eye: eyeHeight } : null,
         held: surfaceWeapons?.rig.visible ? surfaceWeapons.models[surfaceWeapons.index]?.viewmodel.root : null,
         reach: bodyReach,
         frameQuat: bodyFrameQuat,
