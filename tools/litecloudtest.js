@@ -125,7 +125,8 @@ for (const [clouds, raised] of [['performance', 'balanced'], ['balanced', 'high'
   assert.ok(gpu.includes('result = clamp(result, tapMin, tapMax);'), 'Catmull-Rom history must clamp to 5-tap convex hull');
   assert.ok(gpu.includes('* 0.40450850'), 'temporal jitter phase must advance by golden ratio per 4-frame quadrant cycle');
   const fieldSrc = await readFile(new URL('../src/webgpu/post/cloud/cloud-field-wgsl.js', import.meta.url), 'utf8');
-  const shafts = gpu.slice(gpu.indexOf('fn shaftLight('), gpu.indexOf('-> MarchOut {'))
+  const shaftsAt = gpu.indexOf('fn shaftLight(');
+  const shafts = gpu.slice(shaftsAt, gpu.indexOf('${entryHead}', shaftsAt))
     .replace(/\/\/.*$/gm, '');
   assert.ok(shafts.includes('lateral * dt / texel') && !/uFrame|[Jj]itter|rayPhaseHash\(/.test(shafts),
     'Light shafts must filter the projected step without screen-space jitter');
