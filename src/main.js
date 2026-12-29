@@ -1499,6 +1499,7 @@ async function buildOpeningRoots() {
     else await new Promise(resolve => setTimeout(resolve, 4));
   }
 }
+window.deepSpaceBoot?.stage?.('loading.terrain', 0.1);
 await universe.buildHome({ deferRoots: parallelOpening });
 // Reuse the port's latched request at the arrival gate, including its retry
 // on a failed transfer. Its download can overlap the home terrain workers.
