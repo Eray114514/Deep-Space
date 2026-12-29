@@ -30,19 +30,44 @@ export function raiseTrees(planet) {
   work.promise = new Promise((resolve) => {
     let busy = 0;
     const finish = () => { work.done = true; planet.nursery = { plan, grown, ms: performance.now() - started }; resolve(); };
+    const workers = Math.min(hands(), waiting.length);
+    const depth = Math.min(3, Math.floor(waiting.length / Math.max(1, workers)));
     const hire = () => {
-      const worker = nursery.spawn(); let order = null; busy++;
-      const next = () => {
-        order = waiting.shift() ?? null;
-        if (order) { worker.postMessage(order); return; }
-        worker.terminate(); if (--busy === 0) finish();
+      const worker = nursery.spawn(), sent = [];
+      busy++;
+      // A landing frame can take longer than several trees. Keep two more
+      // orders in flight so the worker need not wait for that frame to end.
+      const fill = () => {
+        while (sent.length < depth && waiting.length) {
+          const order = waiting.shift();
+          sent.push(order);
+          worker.postMessage(order);
+        }
+        if (!sent.length) retire();
       };
-      worker.onmessage = ({ data }) => { grown.set(order.key, unpackTree(data)); next(); };
-      // what a thread cannot do is done here
-      worker.onerror = (event) => { event.preventDefault?.(); console.warn('trees: grown on the main thread', event.message); if (order) grown.set(order.key, growOrder(order)); order = null; worker.terminate(); if (--busy === 0) { for (const left of waiting.splice(0)) grown.set(left.key, growOrder(left)); finish(); } };
-      next();
+      const retire = () => {
+        worker.onmessage = worker.onerror = null;
+        worker.terminate();
+        if (--busy === 0) {
+          for (const order of waiting.splice(0)) grown.set(order.key, growOrder(order));
+          finish();
+        }
+      };
+      worker.onmessage = ({ data }) => {
+        grown.set(sent.shift().key, unpackTree(data));
+        fill();
+      };
+      worker.onerror = (event) => {
+        event.preventDefault?.();
+        console.warn('trees: grown on the main thread', event.message);
+        const order = sent.shift();
+        if (order) grown.set(order.key, growOrder(order));
+        waiting.unshift(...sent);
+        retire();
+      };
+      fill();
     };
-    for (let k = Math.min(hands(), waiting.length); k > 0; k--) hire();
+    for (let k = workers; k > 0; k--) hire();
     if (!busy) finish();
   });
   return work.promise;
