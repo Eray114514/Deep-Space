@@ -151,6 +151,7 @@ export class CloudShade {
     this.course = new THREE.Vector3();
     this.now = -1;
     this.amortize = true;
+    this.middle = new THREE.Vector3();
   }
 
   async checkCompilation() {
@@ -213,7 +214,7 @@ export class CloudShade {
   // the highest clouds by a cell, or the eye has gone a good way across it.
   #span(chart) {
     if (!this.amortize) {
-      const drift = 4000 * Math.max(this.rate.length(), 1e-6);
+      const drift = 4000 * Math.max(this.rate.length(), 0.0005);
       return clamp(Math.min(chart.cell / drift, 0.12 * this.side * chart.cell / Math.max(1, this.course.length())), 1, 6);
     }
     const drift = 4000 * Math.max(this.rate.length(), 0.0001);
@@ -325,7 +326,7 @@ export class CloudShade {
       if (this.job) this.job.row = 0;
       for (const chart of this.charts) chart.stale = true;
     }
-    const middle = this.#middle(this.eye, new THREE.Vector3());
+    const middle = this.#middle(this.eye, this.middle);
 
     // Finer cells than a pixel are of no use, nor is a chart that the eye runs out of
     // before it is drawn.
@@ -345,10 +346,26 @@ export class CloudShade {
       if (!latest || (latest.ready && own.length < 2 && (this.#strayed(latest, middle) > leash || latest.up.angleTo(middle) > bend))) this.#open(k, middle);
     }
 
+    // A chart drawn under a still sun can have a minute left on its clock.
+    // When the sun or the eye accelerates, shorten that deadline without
+    // changing the current blend weight.
+    if (this.amortize) for (const chart of this.charts) {
+      if (!chart.ready) continue;
+      const span = this.#span(chart);
+      if (span < chart.span) {
+        const elapsed = Math.min(1, (now - chart.turned) / chart.span);
+        chart.turned = now - elapsed * span;
+        chart.span = span;
+      }
+    }
     for (const chart of this.charts) if (chart.drawn && (!chart.ready || now >= chart.turned + chart.span - 0.5 * step)) this.#turn(chart);
-    const missing = this.charts.filter(c => !c.ready).length;
-    const active = this.charts.filter(c => c === this.job?.chart || (!c.drawn && this.#needsRedraw(c, middle)));
-    const demand = active.reduce((sum, c) => sum + this.side / this.#span(c), 0);
+    let missing = 0, demand = 0;
+    for (const chart of this.charts) {
+      if (!chart.ready) missing++;
+      if (chart === this.job?.chart || (!chart.drawn && this.#needsRedraw(chart, middle))) {
+        demand += this.side / this.#span(chart);
+      }
+    }
     let left = Math.max(Math.ceil(1.35 * demand * step), !missing ? 0 : missing > 2 ? rush : hurry);
     while (left > 0) {
       if (!this.job) {
