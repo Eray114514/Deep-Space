@@ -412,7 +412,7 @@ export const HABITS = {
   // ---- dead, and still standing ----
   snag: {
     height: 14, width: 6, bark: 'oak', cards: 60, bare: true, thin: 'bare',
-    trunk: { radius: 0.3, flare: 0.5, gnarl: 0.03, lean: 0.05, sway: 0.16, taper: 0.24, upper: { from: 0.08, to: 0.4, tone: [1.36, 1.42, 1.52] } },
+    trunk: { radius: 0.3, flare: 0.5, gnarl: 0.03, lean: 0.05, sway: 0.16, taper: 0.24, upper: { from: 0.08, to: 0.4, tone: [1.47, 1.42, 1.33] } },
     bole: 0.5, trunkTop: 1,
     profile: [1],
     limbs: { count: [4, 6], angle: [60, 30] },

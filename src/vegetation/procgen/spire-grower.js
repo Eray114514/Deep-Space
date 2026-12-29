@@ -36,7 +36,7 @@ const LIFE = {
   broken: { leaf: 0.84, tall: 0.74, table: 0, dead: 0.16, foot: 0.8 },
 };
 // Wood that has lost its bark, over the colour of wood that has not
-export const BLEACHED = [1.36, 1.42, 1.52];
+export const BLEACHED = [1.47, 1.42, 1.33];
 const DEG = Math.PI / 180;
 
 /** A dead branch: crooked, broken off short, and thin to where it broke. */
