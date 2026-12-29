@@ -100,6 +100,7 @@ import { keyText, onInputDevice } from './key-glyphs.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
+import { TimeWarp } from './time-warp.js';
 import { CelestialClock, TIME_SCALE, eclipseFraction, generateSystemSpec, orbitalPosition, orientationAt, seenStarRadius } from './astronomy.js';
 import { VERSION } from './version.js';
 import { FlightAudio } from './audio.js';
@@ -4089,16 +4090,37 @@ async function beginTimeWarp(kind, body, findTarget) {
   }
   const resumed = await resumeGame();
   if (!resumed) return;
-  const start = celestialClock.hours;
-  const delta = Math.max(0.001, target - start);
-  const duration = clamp(delta * 0.4, 1.8, 7);
-  const scale = Math.max(600, delta * 3600 / duration);
+  const course = new TimeWarp({ start: celestialClock.hours, target, ...skyOver(body) });
+  const scale = Math.max(600, course.rate);
   celestialClock.scale = scale;
   aimWeather(target);
-  timeWarp = { kind, start, target, scale, label: TIME_WARP_LABELS[kind] };
+  timeWarp = { kind, target, scale, course, label: TIME_WARP_LABELS[kind], at: performance.now() };
   ui.setTimeWarp(true, { label: timeWarp.label, progress: 0, scale });
   const next = timeWarp.label;
   ui.setHint(() => t('time.skipping', { event: next() }), true);
+}
+
+// Where the sun stands over the reader's head, hour by hour, from the ephemeris alone.
+function skyOver(body) {
+  const specs = universe.system?.spec?.bodies || [];
+  const of = (id) => specs.find((spec) => spec.bodyId === id);
+  const world = of(body.bodyId) ? body : body.parentPlanet;
+  const spec = world && of(world.bodyId);
+  if (!spec || universe.system.spec.isBlackHoleSystem) return {};
+  const parent = spec.parentId ? of(spec.parentId) : null;
+  const here = state === 'walk' && walkCtl.planet === body ? walkCtl.posLocal
+    : (state === 'landed' || state === 'shipwalk') && ship.parkedPlanet === body && ship.parkedLocal ? ship.parkedLocal
+      : world.worldPositionToLocal(nav.pos, new THREE.Vector3());
+  const at = new THREE.Vector3(), about = new THREE.Vector3(), turn = new THREE.Quaternion();
+  return {
+    up: here.clone().normalize().toArray(),
+    spin: spec.rotationPeriodHours,
+    sun: (hours) => {
+      orbitalPosition(spec.orbit, hours, at);
+      if (parent) at.add(orbitalPosition(parent.orbit, hours, about));
+      return at.negate().normalize().applyQuaternion(orientationAt(spec, hours, turn).invert()).toArray();
+    },
+  };
 }
 
 // The weather forecasts cannot be generated as fast as a skip crosses
@@ -4118,9 +4140,12 @@ function cancelTimeWarp(message = '') {
 
 function updateTimeWarp() {
   if (!timeWarp) return;
-  const span = Math.max(1e-6, timeWarp.target - timeWarp.start);
-  const progress = clamp((celestialClock.hours - timeWarp.start) / span, 0, 1);
-  if (celestialClock.hours >= timeWarp.target) {
+  // By the clock on the wall, whatever the frames do: on a card that has more than it can
+  // carry the sky comes on in bigger steps, and still gets there in its time.
+  const { course } = timeWarp, now = performance.now();
+  if (!paused) celestialClock.hours = course.step(Math.min(0.4, (now - timeWarp.at) / 1000));
+  timeWarp.at = now;
+  if (course.done) {
     const completed = timeWarp;
     celestialClock.set(completed.target);
     timeWarp = null;
@@ -4130,7 +4155,7 @@ function updateTimeWarp() {
     ui.setHint(() => t(`time.reached.${completed.kind}`), true);
     return;
   }
-  ui.setTimeWarp(true, { label: timeWarp.label, progress, scale: timeWarp.scale });
+  ui.setTimeWarp(true, { label: timeWarp.label, progress: course.progress, scale: timeWarp.scale });
 }
 
 document.addEventListener('pointerlockchange', () => {
@@ -10036,6 +10061,7 @@ function updateFrame(rafTs) {
       activeShadowRadius, renderer.capabilities.maxTextureSize, nearest);
     if (sunCascades) {
       sunCascades.active = true;
+      sunCascades.haste = Boolean(timeWarp);
       sunCascades.origin = nav.pos;
       sunCascades.body = nearest;
       sunCascades.hull = ship.group;

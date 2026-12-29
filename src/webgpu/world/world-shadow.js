@@ -494,6 +494,7 @@ export class WorldShadow extends ShadowSlice {
     this.debug = context.debug;
     this.stats.cascades ??= [];
     this.stats.cascades.length = this.count;
+    if (context.haste && !fresh && this.#hasten(light, context, splits, close, candidates, render)) return;
     for (let i = 0; i < this.count; i++) {
       let slice = this.cascades[i] ??= new Cascade();
       slice.terrainOnly = i === splits.length;
@@ -531,6 +532,35 @@ export class WorldShadow extends ShadowSlice {
       render(slice, this.targets[this.hullIndex], candidates);
     }
     if ((LOOK.landsky || LOOK.mist) && hasTerrain) (this.landSky ??= new LandSky(this.device, () => new Cascade())).update(context, candidates, render);
+  }
+
+  // While the sky is run forward (time-warp.js) the sun goes degrees from frame to frame,
+  // and every map would be drawn anew for each. Two are, one of those at hand and one of
+  // the far ones, turn and turn about: the shadows sweep on in steps no one can count.
+  #hasten(light, context, splits, close, candidates, render) {
+    for (let i = 0; i < this.count; i++) if (!this.cascades[i]?.weight || this.cascades[i].incomplete) return false;
+    const near = close + 1, far = this.count - near;
+    for (let i = 0; i < this.count; i++) {
+      const slice = this.cascades[i], terrain = i === splits.length;
+      slice.fade = 1; if (this.formers[i]) this.formers[i].body = null;
+      slice.skip = context.hull; slice.treeReach = context.treeReach || 0;
+      slice.weight = terrain ? context.terrainWeight : 1;
+      this.stats.cascades[i] = slice.stats;
+      const turn = i < near ? this.frame % near === i : this.frame % far === i - near;
+      if (!turn) { slice.carry(context); continue; }
+      slice.prepare(context, light, terrain ? context.terrainRange : splits[i], context.resolution, true);
+      slice.due = this.frame + slice.period;
+      render(slice, this.targets[i], candidates);
+    }
+    for (let i = this.count; i < this.cascades.length; i++) { this.cascades[i].weight = 0; this.cascades[i].releaseCasters(); }
+    this.hull = null;
+    if (context.hull) {
+      const slice = this.hull = this.hullSlice ??= new HullSlice();
+      slice.place(light, context.hull, candidates);
+      render(slice, this.targets[this.hullIndex], candidates);
+    }
+    if ((LOOK.landsky || LOOK.mist) && context.terrainRange > 0) this.landSky?.update(context, candidates, render);
+    return true;
   }
 
   drawContact(light, candidates, render) {
