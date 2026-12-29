@@ -202,7 +202,7 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
 
 let configured = false;
 
-export function configureTerrainScans(renderer, { id, scanSize = NEAR_SIZE, scanDecodeLanes = 0 } = {}) {
+export function configureTerrainScans(renderer, { id, scanSize = NEAR_SIZE, scanDecodeLanes = 0 } = {}, deferNear = false) {
   if (configured || typeof document === 'undefined' || typeof OffscreenCanvas === 'undefined') return;
   configured = true;
   const anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 4);
@@ -233,6 +233,8 @@ export function configureTerrainScans(renderer, { id, scanSize = NEAR_SIZE, scan
     loadSet(AERIAL_SCANS, Math.min(AERIAL_SIZE, scanSize), false, terrainScans.aerialColor, terrainScans.aerialDetail, terrainScans.aerialMean, anisotropy, scanDecodeLanes)
       .then(() => { terrainScans.aerialReady.value = 1; status.aerial = 'ready'; }, fail('aerial'));
   });
-  if (id === 'performance') return startNear;
+  // A station arrival starts hundreds of kilometres above the reach of
+  // the near scans. Give the berth priority over the first descent.
+  if (id === 'performance' || deferNear) return startNear;
   startNear();
 }
