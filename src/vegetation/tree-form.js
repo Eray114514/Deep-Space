@@ -47,7 +47,7 @@ export function treeForm(kind, crowd, lane, stand = 0) {
   return { width: grown * (1 + (old > 0 ? WIDER[0] : WIDER[1]) * old) * size * (1 + broad * (2 * lane(13) - 1)), height: grown * (1 + (old > 0 ? TALLER[0] : TALLER[1]) * old) * (1 + tall * (size - 1)) * (1.02 + high * (2 * lane(5) - 1)) };
 }
 // The tallest that one of a kind can be over its species
-export const tallestForm = (kind) => { const [, most, , tall, , high, drawn] = FORMS[kind]; return (1 + GROVE_GROWTH * drawn) * (1 + TALLER[0] * drawn) * (1 + tall * (most - 1)) * (1.02 + high); };
+export const tallestForm = (kind) => { if (!FORMS[kind]) return 1; const [, most, , tall, , high, drawn] = FORMS[kind]; return (1 + GROVE_GROWTH * drawn) * (1 + TALLER[0] * drawn) * (1 + tall * (most - 1)) * (1.02 + high); };
 
 const row = (values) => `vec4f(${values.map((v) => v.toFixed(3)).join(',')})`;
 // (wants randomLane)
