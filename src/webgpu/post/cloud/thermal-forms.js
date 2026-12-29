@@ -2,6 +2,7 @@
 // level clips the bottom in the shader. The uncut roots extend below z=0 so
 // that the undersides of adjacent towers can merge. Horizontal wrap only.
 import * as THREE from 'three';
+import { releaseAfterUpload } from '../../../release-pixels.js';
 import { makeRng } from '../../../rng.js';
 
 const height = 8192;
@@ -265,6 +266,9 @@ export function thermalTexture(seed = null) {
   texture.wrapR = THREE.ClampToEdgeWrapping;
   texture.generateMipmaps = true;
   texture.needsUpdate = true;
-  if (seed === null) shared = texture;
+  if (seed === null) {
+    shared = texture;
+    releaseAfterUpload(texture, () => { if (shared === texture) shared = null; });
+  }
   return texture;
 }
