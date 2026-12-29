@@ -1,5 +1,5 @@
 // How a shader finds its texels among the pages of bare-pages.js. Reads the
-// uniforms uBarePage (levels, radius, clock, whether there are any), uBareEye
+// uniforms uBarePage (levels, radius, clock, texels to a pixel or 0 where there are none), uBareEye
 // and uBareEyeCell (BarePages.look), and the maps uBareSlope, uBareTone, uBareTable.
 import { PAGE, RIM, SLOT } from '../../landform/bare-page.js';
 
@@ -48,7 +48,7 @@ fn bareGround(offset: vec3f, d: vec3f, px: vec3f, py: vec3f) -> BareGround {
   else if (a.y >= a.z) { face = select(3, 2, d.y > 0.0); let s = sign(d.y); out_ = vec3f(0.0, s, 0.0); along = vec3f(1.0, 0.0, 0.0); over = vec3f(0.0, 0.0, -s); }
   else { face = select(5, 4, d.z > 0.0); let s = sign(d.z); out_ = vec3f(0.0, 0.0, s); along = vec3f(s, 0.0, 0.0); over = vec3f(0.0, 1.0, 0.0); }
   let w = dot(d, out_); let q = vec2f(dot(d, along), dot(d, over)) / w;
-  out.row = (along - q.x * out_) / (1.0 + q.x * q.x); out.column = (over - q.y * out_) / (1.0 + q.y * q.y); if (U.uBarePage.w < 0.5) { return out; }
+  out.row = (along - q.x * out_) / (1.0 + q.x * q.x); out.column = (over - q.y * out_) / (1.0 + q.y * q.y); if (U.uBarePage.w <= 0.0) { return out; }
   let up = normalize(d); let b1 = normalize(along - up * dot(up, along)); let b2 = cross(up, b1);
   let finest = ${PAGE}.0 * f32(1u << u32(U.uBarePage.x - 1.0)); var whole: vec2i; var rest: vec2f;
   if (f32(face) == U.uBareEye.x) {
@@ -63,10 +63,11 @@ fn bareGround(offset: vec3f, d: vec3f, px: vec3f, py: vec3f) -> BareGround {
   let dx = (vec2f(dot(px, along), dot(px, over)) - q * dot(px, out_)) * k; let dy = (vec2f(dot(py, along), dot(py, over)) - q * dot(py, out_)) * k;
   let A = dot(dx, dx); let B = dot(dy, dy); let C = dot(dx, dy); let mean = 0.5 * (A + B); let spread = sqrt(max(0.0, mean * mean - A * B + C * C));
   let wide = sqrt(mean + spread); let thin = max(sqrt(max(mean - spread, 0.0)), wide / 4.0);
-  let want = clamp(U.uBarePage.x - 1.0 - log2(max(thin, 1e-6)) + 0.3, 0.0, U.uBarePage.x - 1.0); var level = i32(floor(want));
+  let want = clamp(U.uBarePage.x - 1.0 - log2(max(thin, 1e-6)) + log2(U.uBarePage.w), 0.0, U.uBarePage.x); var level = min(i32(floor(want)), i32(U.uBarePage.x) - 1);
   var t = bareTexels(level, face, whole, rest, dx, dy); while (t.age < 0.0 && level > 0) { level--; t = bareTexels(level, face, whole, rest, dx, dy); }
   if (t.age < 0.0) { return out; }
-  let ripe = t.age * select(1.0, smoothstep(0.0, 0.35, fract(want)), level == i32(floor(want)) && want < U.uBarePage.x - 1.0);
+  // each level comes in little by little over the whole way to the next: all at once, and the ground would clear and blur by turns as one flies down
+  let ripe = t.age * select(1.0, fract(want), level == i32(floor(want)));
   if (ripe < 0.999 && level > 0) {
     let u = bareTexels(level - 1, face, whole, rest, dx, dy);
     if (u.age >= 0.0) { t.slope = mix(u.slope, t.slope, ripe); t.tone = mix(u.tone, t.tone, ripe); t.a = mix(u.a, t.a, ripe); t.b = mix(u.b, t.b, ripe); }
