@@ -45,6 +45,16 @@ export class StreamBuffers {
     geometry.addEventListener('grid-cold', this.onCold);
   }
 
+  groundSurface(geometry, source) {
+    const tile = this.tiles.get(geometry);
+    if (!tile.ground) {
+      tile.ground = { landSource: source, version: 0 };
+      tile.attributes.add(tile.ground);
+      this.owners.set(tile.ground, tile);
+    }
+    return tile.ground;
+  }
+
   allocate(source, descriptor, snapshot = false) {
     const tile = this.owners.get(source);
     if (!tile) return this.device.createBuffer(descriptor);

@@ -149,6 +149,7 @@ import { previousObject, previousValues } from './temporal-inputs.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, ShadowTiles, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
+import { packGroundLayout, packGroundSurface } from './ground-surface.js';
 import { groundView } from './ground-pages.js';
 import { VegetationDraws } from './vegetation-draws.js';
 import { PlantUniforms } from './plant-uniforms.js';
@@ -479,6 +480,20 @@ export class WgslWorldRenderer {
   }
 
   gpuBuffer(attribute, usage, bindings, slot) {
+    if (attribute.landSource) {
+      const source = attribute.landSource, bytes = source.count * 52;
+      const entry = this.#bufferEntry(attribute, usage, false, bytes);
+      if (entry.version !== attribute.version) {
+        if (!(this.landScratch?.full.byteLength >= bytes)) {
+          const full = new Float32Array(bytes / 4);
+          this.landScratch = { full, half: new Float16Array(full.buffer) };
+        }
+        this.#uploadRange(entry.buffer, packGroundSurface(source, this.landScratch), 0, bytes);
+        entry.version = attribute.version;
+      }
+      if (bindings) bindings[slot] = entry;
+      return entry.buffer;
+    }
     if (attribute.surfaceColumns) {
       const length = attribute.count * attribute.stride;
       const entry = this.#bufferEntry(attribute, usage, false, length * 4);
@@ -863,9 +878,11 @@ export class WgslWorldRenderer {
       buffers[slot].attributes.push({ shaderLocation: location, offset: field.offset, format: field.format });
       fields.push({ name, attribute, data: attribute?.data, offset: attribute?.offset });
     }
+    const packedLand = !shadow && geometry.gridMorph && state.descriptor.groundPosition
+      && packGroundLayout(geometry, sources, buffers, this.streamBuffers);
     const vertexSlots = state.descriptor.instanceAliases ? 1 : this.device.limits.maxVertexBuffers - instanceSlots;
     updates.push(...packVertexSlots(buffers, sources, vertexSlots));
-    layout = { buffers, sources, key: JSON.stringify(buffers), instanceSlot: buffers.length, maxInstances,
+    layout = { buffers, sources, packedLand, key: JSON.stringify(buffers), instanceSlot: buffers.length, maxInstances,
       instanced, instanceColor, points, constants, index: geometry.index, updates, fields };
     variants[variant] = layout;
     return layout;
@@ -989,7 +1006,8 @@ export class WgslWorldRenderer {
       module = texts.get(text);
     }
     const constants = temporal ? desc.temporalConstants : undefined;
-    const vertex = { module, entryPoint: temporal ? 'temporalVertex' : entryPoint, buffers, constants };
+    const vertex = { module, entryPoint: temporal ? 'temporalVertex' : entryPoint, buffers,
+      constants: layout.packedLand ? { ...constants, packedLand: 1 } : constants };
     let descriptor;
     if (kind === 'shadow') {
       descriptor = {

@@ -116,11 +116,12 @@ fn waterNoise(uv: vec2f) -> f32 {
   let sun = lights.directionalLights[0];
   var shadow = 1.0;
   if (lights.numDirectionalShadows>0u) {
-    var position = in.vDirectionalShadowCoord0.xyz / max(0.00001,in.vDirectionalShadowCoord0.w);
+    let shadowCoord = groundShadow(in);
+    var position = shadowCoord.xyz / max(0.00001,shadowCoord.w);
     var bias = -lights.directionalLightShadows[0].shadowBias;
     var weight = 1.0;
     if (lights.cascadeCount>0u) {
-      position = (lights.cascadeMatrices[0]*in.vDirectionalShadowCoord0).xyz;
+      position = (lights.cascadeMatrices[0]*shadowCoord).xyz;
       // A filtered comparison spans one texel of the receiver. Cover the depth
       // change across it, particularly on river banks lit at a grazing angle.
       let params = lights.cascadeParams[0];

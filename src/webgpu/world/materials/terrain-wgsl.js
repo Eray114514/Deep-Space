@@ -176,8 +176,7 @@ struct VOut {
   @invariant @builtin(position) position: vec4f,
   @location(0) vViewPosition: vec3f,
   @location(1) vNormal: vec3f,
-  @location(2) vFoot: vec4f,   // how deep in the air; then, for a heap, how far off its stone is, its share of small stones, and its height
-  @location(3) vDirectionalShadowCoord0: vec4f,
+  @location(2) vFoot: vec3f,   // distance to the stone, share of small stones, height
   @location(4) vSurfaceHeight: f32,
   @location(5) vLocalPos: vec3f,
   @location(6) vLocalNrm: vec3f,
@@ -186,11 +185,21 @@ struct VOut {
   @location(9) vAside: vec3f,   // of a heap: which way its stone is not
 }
 
+override packedLand: bool = false;
+
+fn groundShadow(in: VOut) -> vec4f {
+  if (lights.numDirectionalShadows == 0u) { return vec4f(0.0); }
+  let rotation = mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz);
+  let offset = in.vNormal * lights.directionalLightShadows[0].shadowNormalBias;
+  let world = frame.cameraPosition + (offset - in.vViewPosition) * rotation;
+  return lights.directionalShadowMatrix[0] * vec4f(world, 1.0);
+}
+
 ${GRID_MORPH}
 // Both eye passes project the same displaced point. Keep the order of
 // the matrix products, including the small heap bias, identical for equal.
 struct GroundPoint {
-  clip: vec4f, vertex: vec3f, view: vec3f, local: vec3f, slopeNormal: vec3f, stands: f32,
+  clip: vec4f, view: vec3f, local: vec3f, slopeNormal: vec3f, stands: f32,
 }
 fn groundPoint(position: vec3f, aLocal: vec3f, aPositionDelta: vec3f, band: f32,
                slopeNormal: vec3f, wood: f32) -> GroundPoint {
@@ -228,7 +237,7 @@ fn groundPoint(position: vec3f, aLocal: vec3f, aPositionDelta: vec3f, band: f32,
   mvPosition = object.modelViewMatrix * mvPosition;
   // (a heap covers the ground it was reckoned from also where it is no higher)
   let clip = frame.projectionMatrix * vec4f(mvPosition.xyz * select(1.0, 0.9995, band < 0.0), 1.0);
-  return GroundPoint(clip, transformed, -mvPosition.xyz, local, slopeNormal, stands);
+  return GroundPoint(clip, -mvPosition.xyz, local, slopeNormal, stands);
 }
 
 @vertex fn groundPosition(
@@ -239,7 +248,8 @@ fn groundPoint(position: vec3f, aLocal: vec3f, aPositionDelta: vec3f, band: f32,
   let band = gridMorphValue(gridBand);
   let weight = max(band, 0.0);
   let slope = select(normalize(normal + aNormalDelta * weight), aNormalDelta, band < 0.0);
-  return groundPoint(position, aLocal, aPositionDelta, band, slope, aExtra.w + aExtraDelta.w * weight).clip;
+  let wood = select(aExtra.w + aExtraDelta.w * weight, aExtra.x + aExtra.y * weight, packedLand);
+  return groundPoint(position, aLocal, aPositionDelta, band, slope, wood).clip;
 }
 
 // A plain grid outside the canopy envelope never needs surface attributes.
@@ -252,16 +262,20 @@ fn groundPoint(position: vec3f, aLocal: vec3f, aPositionDelta: vec3f, band: f32,
 
 @vertex fn vs(
   @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aLocal: vec3f,
-  @location(3) aMat: vec3f, @location(4) aSurfaceHeight: vec2f, @location(5) aExtra: vec4f,
-  @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec3f,
+  @location(3) aMat: vec4f, @location(4) aSurfaceHeight: vec2f, @location(5) aExtra: vec4f,
+  @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec4f,
   @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
 ) -> VOut {
   let band = gridMorphValue(gridBand);
   let aLodMorph = max(band, 0.0);
   var out: VOut;
   out.vSurfaceHeight = aSurfaceHeight.x + aSurfaceHeight.y * aLodMorph;
-  out.vMat = aMat + aMatDelta * aLodMorph;
-  out.vExtra = aExtra + aExtraDelta * aLodMorph;
+  out.vMat = aMat.xyz + aMatDelta.xyz * aLodMorph;
+  if (packedLand) {
+    out.vExtra = vec4f(aExtraDelta.xy, aMat.w, aExtra.x) + vec4f(aExtraDelta.zw, aMatDelta.w, aExtra.y) * aLodMorph;
+  } else {
+    out.vExtra = aExtra + aExtraDelta * aLodMorph;
+  }
   let slope = select(normalize(normal + aNormalDelta * aLodMorph), aNormalDelta, band < 0.0);
   let point = groundPoint(position, aLocal, aPositionDelta, band, slope, out.vExtra.w);
   var transformedNormal = object.normalMatrix * slope;
@@ -273,20 +287,11 @@ fn groundPoint(position: vec3f, aLocal: vec3f, aPositionDelta: vec3f, band: f32,
   if (band < 0.0) {
     let stands = point.stands;
     transformedNormal = object.normalMatrix * mix(aNormalDelta, normal, stands);
-    out.vAside = aMatDelta;
+    out.vAside = aMatDelta.xyz;
     let loose = select(select(0.0, 2.0, aPositionDelta.z > 1.5), 5.0, aPositionDelta.z > 3.5);   // (earth, small stones, or the bed of a bar: looseAt in ground-heaps.js)
-    out.vFoot = vec4f(0.0, aPositionDelta.y + 9.0 * (1.0 - stands), loose + (aPositionDelta.z - loose) * stands, 0.001 + max(aPositionDelta.x, 0.0) * stands);
+    out.vFoot = vec3f(aPositionDelta.y + 9.0 * (1.0 - stands), loose + (aPositionDelta.z - loose) * stands, 0.001 + max(aPositionDelta.x, 0.0) * stands);
   }
   out.vNormal = normalize(transformedNormal);
-  let transformed = point.vertex;
-  var worldPosition = vec4f(transformed, 1.0);
-  worldPosition = object.modelMatrix * worldPosition;
-  let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
-  if (lights.numDirectionalShadows > 0u) {
-    let shadowWorldPosition = worldPosition + vec4f(shadowWorldNormal * lights.directionalLightShadows[0].shadowNormalBias, 0.0);
-    out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0] * shadowWorldPosition;
-  }
-  out.vFoot.x = point.view.z;
   return out;
 }
 
@@ -1368,6 +1373,7 @@ fn cragAt(n: vec3f, here: vec3f, dx: vec3f, dy: vec3f, metres: f32, made: f32) -
 override distantLand: bool = false;
 @diagnostic(off, derivative_uniformity)
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+  let shadowCoord = groundShadow(in);
   vViewPosition = in.vViewPosition;
   vLocalPos = in.vLocalPos;
   let vSurfaceHeight = in.vSurfaceHeight;
@@ -1401,9 +1407,9 @@ override distantLand: bool = false;
   let vMat = in.vMat;
   let vExtra = in.vExtra;
 //#end
-  let vFogDepth = in.vFoot.x; gHeaped = vec2f(max(in.vFoot.w - 0.001, 0.0), in.vFoot.z - 5.0);
+  let vFogDepth = in.vViewPosition.z; gHeaped = vec2f(max(in.vFoot.z - 0.001, 0.0), in.vFoot.y - 5.0);
   // (a stone beside it: over a hand's breadth or two, and in the crack along its foot)
-  var beside = select(vec2f(0.0), exp(-max(in.vFoot.y, 0.0) * vec2f(1.0, 6.0)) * (1.0 - 0.85 * max(-in.vFoot.z - 1.0, 0.0)), in.vFoot.w > 0.0);   // (none where snow is packed against it)
+  var beside = select(vec2f(0.0), exp(-max(in.vFoot.x, 0.0) * vec2f(1.0, 6.0)) * (1.0 - 0.85 * max(-in.vFoot.y - 1.0, 0.0)), in.vFoot.z > 0.0);   // (none where snow is packed against it)
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var blockedSky = 0.0;
   var bedCover = vec3f(0.0);
@@ -1413,7 +1419,7 @@ override distantLand: bool = false;
   var totalEmissiveRadiance = U.emissive;
   if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
   if (lights.cascadeCount > 0u && lights.cascadeDebug > 0u) {
-    return vec4f(cascadeDebugColor(in.vDirectionalShadowCoord0), 1.0);
+    return vec4f(cascadeDebugColor(shadowCoord), 1.0);
   }
   initializeSurfaceCloudLighting(vLocalPos);
   // Scan chart: metres along the chart's T, B and N from the eye.
@@ -2261,7 +2267,7 @@ override distantLand: bool = false;
     }
 
 //#land
-    gSnowW = max(cover.snow, min(-in.vFoot.z, 1.0));
+    gSnowW = max(cover.snow, min(-in.vFoot.y, 1.0));
     // Where the snow is thinning it lies in drifts: metres deep into a hollow,
     // gone off the next rise. From afar the drifts run together into their mean.
     if (U.uEarthLike > 0.5 && cover.snow > 0.01 && cover.snow < 0.99 && pixelMetres < 6.0) {
@@ -2271,7 +2277,7 @@ override distantLand: bool = false;
       let lies = 1.7 * (cover.snow - 0.5) + dot(waves, seen);
       let soft = 0.10 + 0.75 * (1.0 - dot(seen, vec4f(0.42, 0.30, 0.18, 0.10)));
       let lain = smoothstep(-soft, soft, lies);
-      gSnowW = max(lain, min(-in.vFoot.z, 1.0));
+      gSnowW = max(lain, min(-in.vFoot.y, 1.0));
       // What thaws at the edge of a patch soaks the ground there. The patch is a hand or two thick, highest
       // in the middle, and the last of the snow is old and grey
       let last_ = seen.z * (1.0 - smoothstep(0.40, 0.80, cover.snow)); gBankWet = max(gBankWet, 0.85 * last_ * smoothstep(-0.36, -0.04, lies) * (1.0 - lain));
@@ -2371,7 +2377,7 @@ override distantLand: bool = false;
         let drift = sw + (rill * 0.53 + grit) * rim - smoothstep(0.06, 0.32, scarp) * 0.27;
         sw = mix(sw, smoothstep(0.27, 0.69, drift), driftK);
       }
-      sw = max(sw * (1.0 - smoothstep(0.2, 0.42, scarp) * 0.96), min(-in.vFoot.z, 1.0));
+      sw = max(sw * (1.0 - smoothstep(0.2, 0.42, scarp) * 0.96), min(-in.vFoot.y, 1.0));
       diffuseColor = vec4f(mix(diffuseColor.rgb, U.uSnowColor, sw), diffuseColor.a);
       gSnowW = sw;
     }
@@ -2587,8 +2593,8 @@ override distantLand: bool = false;
       }
       // Wind and rain leave the coarse behind, and what rolls comes to rest against
       // a stone; in a meadow it is bare soil that lies there.
-      if (in.vFoot.z > 0.004 && in.vFoot.z < 3.5) {
-        let loose = in.vFoot.z > 1.5; let grit = 0.9 * smoothstep(0.16, 0.62, in.vFoot.z - select(0.0, 2.0, loose) + 0.5 * (fineGrain - 0.5));
+      if (in.vFoot.y > 0.004 && in.vFoot.y < 3.5) {
+        let loose = in.vFoot.y > 1.5; let grit = 0.9 * smoothstep(0.16, 0.62, in.vFoot.y - select(0.0, 2.0, loose) + 0.5 * (fineGrain - 0.5));
         let fresh = select(select(select(NEAR_WET_SAND, NEAR_SAND, landDry > 0.35), NEAR_SOIL, landForest > 0.3), NEAR_SHINGLE, loose && gStrand > 0.5);
         for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= 1.0 - grit; }
         lw[fresh] += grit; sward *= 1.0 - grit;
@@ -2729,7 +2735,7 @@ override distantLand: bool = false;
         let toEye = normalize(-scanChart);
         var eye = vec3f(dot(toEye, p.t), dot(toEye, p.b), dot(toEye, p.m));
         // (one looks less along the side of a heap than along the ground about it)
-        if (in.vFoot.w > 0.0) { let side = (U.uTerrainViewToLocal * in.vNormal) * U.uScanFrame; eye.z += dot(vec2f(dot(side, p.t), dot(side, p.b)), eye.xy) / max(dot(side, p.m), 0.3); }
+        if (in.vFoot.z > 0.0) { let side = (U.uTerrainViewToLocal * in.vNormal) * U.uScanFrame; eye.z += dot(vec2f(dot(side, p.t), dot(side, p.b)), eye.xy) / max(dot(side, p.m), 0.3); }
         let depth = lay.y * reliefK * (1.0 - 0.35 * stoneLayer(lead)) * smoothstep(0.03, 0.40, eye.z);
         let run = eye.xy / max(eye.z, 0.24) * depth * toUv;
         // The flatter the look the longer the way through the relief.
@@ -3265,7 +3271,7 @@ override distantLand: bool = false;
     gScanTilt = mix(gScanTilt, U.uScanFrame * gCragFace.tilt, k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gCragFace.sun, k); gStand = mix(gStand, 0.5, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - gCragFace.sky) * k);
   }
   if (gSoddy > 0.003) {
-    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
     // (its leaves are in each other's shade: together they come to the colour the place has from afar)
@@ -3278,7 +3284,7 @@ override distantLand: bool = false;
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gSunContact * laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
   }
   if (gMossy > 0.003) {
-    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
     let k = saturate(gMossy / max(1.0 - saturate(gSandy + gSnowy + gStrewn), max(gMossy, 1e-3))) * (1.0 - gCanopyFar) * (1.0 - gSnowW);
@@ -3287,7 +3293,7 @@ override distantLand: bool = false;
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, gSunContact * laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
   }
   if (gSandy > 0.003) {
-    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot = gSandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy;
     // (through water one looks nearly straight down at it)
     spot.chart = (scanChart + gSink * U.uScanFrame).xy; spot.away = length(scanChart);
@@ -3304,7 +3310,7 @@ override distantLand: bool = false;
     }
   }
   if (gStrewn > 0.003) {
-    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = (scanChart + gSink * U.uScanFrame).xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart); spot.tone = gSodEarth;
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
     var strewn = gLitter; strewn.tone = 1.45 * mix(groundTone, dot(groundTone, SCAN_LUMA) * mix(vec3f(1.24, 0.96, 0.64), vec3f(1.20, 0.96, 0.72), gLitter.needles), 0.80); strewn.thick *= mix(0.35, 1.0, gStrewn); let laid = litterLaid(spot, strewn);
@@ -3314,7 +3320,7 @@ override distantLand: bool = false;
     gScanTilt = mix(gScanTilt, U.uScanFrame * vec3f(-laid.slope, 0.0), k); gScanSlope *= 1.0 - k; gSunContact = mix(gSunContact, laid.sun, k); gStand = mix(gStand, 0.45 + laid.high / 0.11, k); blockedSky = max(blockedSky * (1.0 - k), (1.0 - laid.sky) * k);
   }
   if (gSnowy > 0.003) {
-    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
+    let up = normalize(vLocalPos); let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)); let facing = lies * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame;
     var spot: SandSpot; spot.at = scanChart.xy * U.uScanPhase[0].w + U.uScanPhase[0].xy; spot.tile = U.uScanTile[0].xy; spot.dx = scanDx.xy; spot.dy = scanDy.xy; spot.chart = scanChart.xy; spot.away = length(scanChart);
     spot.eye = vec3f(toEye.xy, max(dot(toEye, facing), 0.02)); spot.sun = vec3f(sun.xy, dot(sun, facing)); spot.down = ((lies - up * dot(lies, up)) * U.uScanFrame).xy;
     let k = saturate(gSnowy) * (1.0 - gCanopyFar); var snow = snowLaid(spot, SnowSpot(gSnowCalm, smoothstep(0.55, 0.95, gSnowW), gHoar));
@@ -3332,7 +3338,7 @@ override distantLand: bool = false;
     gAlpineRelief += 0.07 * smoothstep(0.25, 0.85, gSnowW) * (1.0 - smoothstep(12.0, 45.0, spot.away));
   }
   if (gSnowW > 0.35 && U.uTrackCount > 0.5) {
-    let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.w > 0.0)) * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame; let wide = 0.7 * max(length(scanDx), length(scanDy));
+    let lies = normalize(select(normalize(vLocalNrm), U.uTerrainViewToLocal * in.vNormal, in.vFoot.z > 0.0)) * U.uScanFrame; let toEye = normalize(-scanChart); let sun = U.uCanopySun * U.uScanFrame; let wide = 0.7 * max(length(scanDx), length(scanDy));
     let trod = trackSeen(scanChart.xy, vec3f(toEye.xy, max(dot(toEye, lies), 0.05)), vec3f(sun.xy, dot(sun, lies)), wide, length(scanChart)); let k = smoothstep(0.35, 0.70, gSnowW);
     gScanTilt = mix(gScanTilt, gScanTilt * trod.left + U.uScanFrame * vec3f(-trod.slope, 0.0), k); gScanSlope *= mix(1.0, trod.left, k); gSunContact *= mix(1.0, trod.sun, k); blockedSky = max(blockedSky, (1.0 - trod.sky) * k);
     // light comes into a hole in snow through its walls, and is blue by then
@@ -3348,7 +3354,7 @@ override distantLand: bool = false;
 //#old
 //#end
   // (the shadow map does not reach into that crack)
-  diffuseColor = vec4f(diffuseColor.rgb * (1.0 - 0.35 * beside.y), diffuseColor.a); gSunContact *= (1.0 - 0.75 * beside.y) * (1.0 - footShade(in.vFoot.y, in.vAside, U.uCanopySun));
+  diffuseColor = vec4f(diffuseColor.rgb * (1.0 - 0.35 * beside.y), diffuseColor.a); gSunContact *= (1.0 - 0.75 * beside.y) * (1.0 - footShade(in.vFoot.x, in.vAside, U.uCanopySun));
 //#land
   if (gSeaNetK > 0.0) {
     gSunContact *= gSeaNet; gSunBent = ((gSink + gSeaBent) * U.uTerrainViewToLocal) * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz); gShadeDrift = gSunBent;
@@ -3360,7 +3366,7 @@ override distantLand: bool = false;
   let metalnessFactor = U.metalness;
 //#land
   var normal = normalize(normalize(vLocalNrm) * U.uTerrainViewToLocal);
-  if (in.vFoot.w > 0.0) { normal = normalize(normal + in.vNormal - normalize(normalize(in.vLocalNrm) * U.uTerrainViewToLocal)); }
+  if (in.vFoot.z > 0.0) { normal = normalize(normal + in.vNormal - normalize(normalize(in.vLocalNrm) * U.uTerrainViewToLocal)); }
 //#old
   var normal = normalize(in.vNormal);
 //#end
@@ -3573,9 +3579,9 @@ override distantLand: bool = false;
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
 
 //#land
-${SURFACE_LIGHTING_WGSL.replaceAll('RE_Direct(directLight,', 'lightOnLand(directLight,').replace('directLight = getPointLightInfo(pointLight, geometryPosition);', '$& gBeside = pointLight.color * pointLight.withSun;')}
+${SURFACE_LIGHTING_WGSL.replaceAll('in.vDirectionalShadowCoord0', 'shadowCoord').replaceAll('RE_Direct(directLight,', 'lightOnLand(directLight,').replace('directLight = getPointLightInfo(pointLight, geometryPosition);', '$& gBeside = pointLight.color * pointLight.withSun;')}
 //#old
-${SURFACE_LIGHTING_WGSL}
+${SURFACE_LIGHTING_WGSL.replaceAll('in.vDirectionalShadowCoord0', 'shadowCoord')}
 //#end
   reflectedLight.directSpecular *= gSparks;
 //#land
@@ -3616,7 +3622,7 @@ ${SURFACE_LIGHTING_WGSL}
     wood.sky = mix(wood.sky, vec3f(dot(wood.sky, vec3f(0.3, 0.6, 0.1))) * vec3f(0.97, 1.0, 1.05), 0.9 * gSnowW);
     let flecks = woodSun(gRoof, flecksRun(length(vViewPosition)));
     reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * wood.sky + BRDF_Lambert(material.diffuseColor)
-      * lights.directionalLights[0].color * sunOnRoof(in.vDirectionalShadowCoord0) * wood.leaves;
+      * lights.directionalLights[0].color * sunOnRoof(shadowCoord) * wood.leaves;
     reflectedLight.indirectSpecular *= wood.sky;
     reflectedLight.directDiffuse *= flecks;
     reflectedLight.directSpecular *= flecks;
@@ -3649,7 +3655,7 @@ ${SURFACE_LIGHTING_WGSL}
   ${localAir ? `
   if (lights.numDirectionalLights > 0u) {
     let toward = dot(-geometryViewDir,lights.directionalLights[0].direction);
-    fragColor = vec4f(fragColor.rgb + woodlandLight(in.vDirectionalShadowCoord0.xyz,gRoof,toward),fragColor.a);
+    fragColor = vec4f(fragColor.rgb + woodlandLight(shadowCoord.xyz,gRoof,toward),fragColor.a);
   }
   ` : ''}
 //#land
