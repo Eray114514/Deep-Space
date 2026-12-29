@@ -145,7 +145,7 @@ export class Landform {
         keys: new Float64Array(CELLS).fill(-1), counts: new Uint8Array(CELLS), reaches: null });
     }
     this.reachKeys = new Int32Array(HELD).fill(-1); this._reaches = null;
-    this._levels = null;
+    this._levels = map.averages ?? null;
     this.gullies = [];
     for (let k = 0, length = o.first * this.tiers[TIERS - 1].cell; k < o.octaves; k++, length *= 0.5) this.gullies.push(new Stripes(this.R, length, 0.72, this.salt + 7919 * (k + 1)));
     this.noise = new TerrainSimplex(makeRng('landform:' + this.salt));
@@ -156,8 +156,13 @@ export class Landform {
   // visit a river. Allocate each kind of storage on its first query.
   get levels() {
     if (this._levels) return this._levels;
-    const levels = [this.meanHeights()];
-    for (let m = this.n; m > 16; m >>= 1) levels.push(this.halve(levels[levels.length - 1], m));
+    const share = typeof SharedArrayBuffer !== 'undefined' && this.bed.buffer instanceof SharedArrayBuffer;
+    const Storage = share ? SharedArrayBuffer : ArrayBuffer;
+    const levels = [this.meanHeights(Storage)];
+    for (let m = this.n; m > 16; m >>= 1) levels.push(this.halve(levels[levels.length - 1], m, Storage));
+    // Publish only the finished pyramid. Earlier snapshots can still
+    // build their own, and the world cache need not retain these levels.
+    if (share) this.map = { ...this.map, averages: levels };
     return this._levels = levels;
   }
 
@@ -176,14 +181,14 @@ export class Landform {
     const r = cellIndex(n, f, i + STEP_I[c], j + STEP_J[c]); return r < 0 ? index : r;
   }
 
-  meanHeights() {
-    const { bed, steep, width, slopes, widths, cell } = this, out = new Int16Array(bed.length);
+  meanHeights(Storage = ArrayBuffer) {
+    const { bed, steep, width, slopes, widths, cell } = this, out = new Int16Array(new Storage(2 * bed.length));
     for (let i = 0; i < out.length; i++) out[i] = Math.round(2 * (bed[i] * 0.5 + slopes[steep[i]] * Math.max(0, 0.119 * cell - 0.5 * widths[width[i]])));
     return out;
   }
 
-  halve(a, n) {
-    const m = n >> 1, out = new Int16Array(6 * m * m);
+  halve(a, n, Storage = ArrayBuffer) {
+    const m = n >> 1, out = new Int16Array(new Storage(12 * m * m));
     for (let f = 0; f < 6; f++) for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
       const k = (f * n + 2 * j) * n + 2 * i; out[(f * m + j) * m + i] = Math.round((a[k] + a[k + 1] + a[k + n] + a[k + n + 1]) * 0.25);
     }
