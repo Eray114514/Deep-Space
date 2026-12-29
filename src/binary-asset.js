@@ -1,43 +1,183 @@
 import { assetParts } from './asset-parts.js';
 import { VERSION } from './version.js';
 
-const QUIET = 30000, TRIES = 4;
+// The same queue serves the page and the pictures it sends to decoders.
+// A retry has no slot until its delay expires. No frame-loop polling.
+const LIMIT = 16, QUIET = 30000;
+const jobs = new Set(), queue = [];
+let active = 0, serial = 0, view = { altitude: Infinity }, lastMain = -Infinity;
+const visible = job => typeof job.show === 'function' ? job.show(view) : job.show;
+const rank = job => visible(job) ? 2 : job.priority === 'low' ? 0 : 1;
 
-// One try. A line that has gone dead does not end a request by itself.
-async function attempt(path, boot, size) {
-  const control = new AbortController();
-  let timer;
-  const wait = () => { clearTimeout(timer); timer = setTimeout(() => control.abort(new Error(`Asset ${path} stopped arriving`)), QUIET); };
-  let got = 0;
-  wait();
-  try {
-    const response = await fetch(path, { signal: control.signal });
-    if (!response.ok) throw Object.assign(new Error(`Asset ${path} returned ${response.status}`), { final: response.status < 500 });
-    if (!size) boot?.due(size = Number(response.headers.get('content-length')) || 0);
-    const counted = response.body.pipeThrough(new TransformStream({
-      transform(chunk, out) { wait(); got += chunk.byteLength; boot?.got(chunk.byteLength); out.enqueue(chunk); },
-    }));
-    return await new Response(counted).arrayBuffer();
-  } catch (error) {
-    boot?.got(-got);
-    throw Object.assign(control.signal.aborted ? control.signal.reason : error, { size });
-  } finally { clearTimeout(timer); }
+function pump() {
+  while (active < LIMIT && queue.length) {
+    let best = 0;
+    for (let i = 1; i < queue.length; i++) if (rank(queue[i]) > rank(queue[best])) best = i;
+    const job = queue.splice(best, 1)[0];
+    active++;
+    run(job).finally(() => { active--; pump(); });
+  }
 }
 
-// Megabytes over a poor line: ask again for what was cut off, and let the
-// loading card (index.html) count what arrives.
-async function fetchBytes(path, size = 0) {
-  const boot = globalThis.deepSpaceBoot;
-  if (size) boot?.due(size);
-  for (let tries = 1; ; tries++) {
-    try { return await attempt(path, boot, size); }
+function enqueue(job) {
+  clearTimeout(job.timer);
+  job.timer = null;
+  queue.push(job);
+  pump();
+}
+
+function finish(job, error, result) {
+  jobs.delete(job);
+  job.signal?.removeEventListener('abort', job.cancel);
+  if (error) job.reject(error);
+  else job.resolve(result);
+}
+
+globalThis.addEventListener?.('online', () => {
+  for (const job of jobs) if (job.timer != null) enqueue(job);
+});
+globalThis.addEventListener?.('offline', () => {
+  for (const job of jobs) job.control?.abort();
+});
+
+async function run(job) {
+  const { url, boot, cache, priority, request, format } = job;
+  const control = job.control = new AbortController();
+  let timer;
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => control.abort(new Error('Asset stopped arriving: ' + url)), QUIET);
+  };
+  job.got = 0;
+  wait();
+  try {
+    const response = await request(url, { signal: control.signal, cache, priority });
+    if (!response.ok) {
+      const status = response.status;
+      response.body?.cancel().catch(() => {});
+      throw Object.assign(new Error('Asset ' + url + ' returned ' + status), {
+        status, final: status < 500 && ![408, 425, 429].includes(status),
+      });
+    }
+    if (!job.size && !response.headers?.get('content-encoding')) {
+      job.size = Number(response.headers?.get('content-length')) || 0;
+      if (job.size) boot?.due(job.size);
+    }
+    let body = response;
+    if (response.body) {
+      const stream = response.body.pipeThrough(new TransformStream({
+        transform(chunk, out) {
+          if (chunk.byteLength) {
+            wait();
+            job.got += chunk.byteLength;
+            job.failures = 0;
+            boot?.got(chunk.byteLength);
+          }
+          out.enqueue(chunk);
+        },
+      }), { signal: control.signal });
+      body = new Response(stream, { headers: response.headers });
+    }
+    const result = await body[format]();
+    control.signal.throwIfAborted();
+    if (!job.external) lastMain = performance.now();
+    finish(job, null, result);
+  } catch (error) {
+    boot?.got(-job.got);
+    job.got = 0;
+    if (job.signal?.aborted || error.final || error instanceof SyntaxError) {
+      finish(job, job.signal?.reason ?? error);
+      return;
+    }
+    job.failures++;
+    job.failedAt = performance.now();
+    job.http = !!error.status;
+    const delay = Math.min(15000, 1000 * 2 ** Math.min(4, job.failures - 1));
+    job.timer = setTimeout(() => enqueue(job), delay * (1 + (job.id % 17) / 80));
+  } finally {
+    clearTimeout(timer);
+    job.control = null;
+  }
+}
+
+// show can follow visibility after a speculative request has started. Keep
+// compressed transfers out of the byte estimate unless their size is known.
+export function download(url, { signal, priority = 'auto', cache = 'default', show = true,
+  format = 'arrayBuffer', request = globalThis.fetch, size = 0, boot } = {}) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const external = globalThis.location && new URL(url, location.href).origin !== location.origin;
+    const job = { url, id: ++serial, signal, priority, cache, request, show, format, size, boot, external,
+      resolve, reject, failures: 0, got: 0 };
+    job.cancel = () => {
+      if (job.control) return job.control.abort(signal.reason);
+      clearTimeout(job.timer);
+      const index = queue.indexOf(job);
+      if (index >= 0) queue.splice(index, 1);
+      finish(job, signal.reason);
+    };
+    signal?.addEventListener('abort', job.cancel, { once: true });
+    if (size) boot?.due(size);
+    jobs.add(job);
+    enqueue(job);
+  });
+}
+
+// Keep the URL of a healthy module, including its release version. A failed
+// import is cached by URL. Check its HTTP status before trying a fresh URL.
+export async function lazyModule(path, options) {
+  const url = new URL(path);
+  for (let attempt = 0; ; attempt++) {
+    options?.signal?.throwIfAborted();
+    try { return await import(url.href); }
     catch (error) {
-      if (error.final || tries === TRIES) throw error;
-      size = error.size;
-      await new Promise(done => setTimeout(done, 1000 * tries));
+      if (!(error instanceof TypeError) || !/fetch|import|module|network/i.test(error.message)) throw error;
+      await download(path, options);
+      url.searchParams.set('retry', attempt + 1);
     }
   }
 }
+
+// Read only twice a second. Elapsed time is time in sight, not time since
+// prefetch. A succession of short, healthy transfers never counts as slow.
+export class NetworkWatch {
+  constructor() {
+    this.state = 'ok';
+    this.until = 0;
+  }
+
+  sample(scene, now = performance.now(), online = globalThis.navigator?.onLine !== false) {
+    view = scene;
+    let oldest = now, waiting = 0, failed = false, partial = false, known = true, left = 0;
+    for (const job of jobs) {
+      if (!scene.playing || !visible(job)) { job.since = null; continue; }
+      job.since ??= now;
+      oldest = Math.min(oldest, job.since);
+      waiting++;
+      if (job.failures >= 3 && !job.external && !job.http && job.failedAt > lastMain) failed = true;
+      if (job.external) partial = true;
+      if (!job.size || job.got > job.size) known = false;
+      left += job.size - job.got;
+    }
+    if (!scene.playing) {
+      this.state = 'ok';
+      this.until = 0;
+    } else if (waiting && (!online || failed) && now - oldest >= 1000) {
+      this.state = 'offline';
+      this.until = now + 1200;
+    } else if (this.state === 'offline' && now >= this.until) {
+      this.state = online ? 'back' : 'ok';
+      this.until = now + 3600;
+    } else if (now >= this.until) {
+      this.state = waiting && (this.state === 'slow' || now - oldest >= 8000) ? 'slow' : 'ok';
+      if (this.state === 'slow') this.until = now + 1000;
+    }
+    return { state: this.state, partial, remaining: known && left > 0 ? Math.ceil(left / 1e6) : null };
+  }
+}
+
+const fetchBytes = (path, size, options) => download(path, { ...options, size, boot: globalThis.deepSpaceBoot });
+
 
 // The host sends models as they are. A build packs the ones that shrink.
 async function unpack(bytes) {
@@ -48,16 +188,18 @@ async function unpack(bytes) {
 // Placement tables only fit the code of their own release, and the host lets a
 // browser keep a .bin for hours. Never read one left from the last release.
 // The parts of a build are named after their content.
-export const releaseTable = path => assetParts[path] ? binaryAsset(path) : fetchBytes(`${path}?v=${VERSION}`);
+export const releaseTable = (path, options) => assetParts[path] ? binaryAsset(path, undefined, options) : fetchBytes(`${path}?v=${VERSION}`, 0, options);
 
-export async function binaryAsset(path, parts = assetParts[path]) {
-  if (!parts) return fetchBytes(path);
+export async function binaryAsset(path, parts = assetParts[path], options) {
+  if (!parts) return fetchBytes(path, 0, options);
   const result = new Uint8Array(parts.reduce((sum, part) => sum + part.size, 0));
+  const group = new AbortController();
+  const signal = options?.signal ? AbortSignal.any([options.signal, group.signal]) : group.signal;
   await Promise.all(parts.map(async ({ url, offset, size, sent, gzip }) => {
-    let bytes = await fetchBytes(url, sent);
+    let bytes = await fetchBytes(url, sent, { ...options, signal });
     if (gzip) bytes = await unpack(bytes).catch(() => new ArrayBuffer(0));
     if (bytes.byteLength !== size) throw new Error(`Incomplete asset part ${url}`);
     result.set(new Uint8Array(bytes), offset);
-  }));
+  })).catch(error => { group.abort(); throw error; });
   return result.buffer;
 }
