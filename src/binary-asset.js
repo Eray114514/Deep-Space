@@ -123,6 +123,38 @@ export function download(url, { signal, priority = 'auto', cache = 'default', sh
   });
 }
 
+// Decode only after the network slot has been returned. The original URL
+// still goes through the browser cache. Blob URLs never outlive decoding.
+export async function loadImage(url, options) {
+  const blob = await download(url, { ...options, format: 'blob' });
+  const image = new Image();
+  image.src = URL.createObjectURL(blob);
+  try { await image.decode(); return image; }
+  finally { URL.revokeObjectURL(image.src); }
+}
+
+// Preserve the texture object already bound to the material and its samplers.
+export function textureLoader(Texture, options) {
+  return {
+    load(url, ready) {
+      const texture = new Texture();
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      texture.addEventListener('dispose', cancel);
+      const signal = options?.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+      loadImage(url, { ...options, signal }).then(image => {
+        if (signal.aborted) return;
+        texture.image = image;
+        texture.needsUpdate = true;
+        ready?.(texture);
+      }, error => {
+        if (!signal.aborted) console.warn('Texture unavailable:', url, error);
+      }).finally(() => texture.removeEventListener('dispose', cancel));
+      return texture;
+    },
+  };
+}
+
 // Keep the URL of a healthy module, including its release version. A failed
 // import is cached by URL. Check its HTTP status before trying a fresh URL.
 export async function lazyModule(path, options) {
