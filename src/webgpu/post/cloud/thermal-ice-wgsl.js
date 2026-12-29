@@ -217,7 +217,17 @@ export const thermalIceMarchWGSL = /* wgsl */`
     let base = shellHits(ro, rd, radius);
     let tangent = -dot(ro, rd);
     if (top.y > 0.0) {
-      let front = icePath(ro, rd, max(0.0, top.x), select(tangent, base.x, base.y > 0.0), radius, thickness, rayPhase);
+      // Both sides of the shell have the same ice. Keep a single expansion
+      // of the plume, density and lighting functions in the compiled program.
+      var front: Ice;
+      let paths = select(1, 2, !ground && T > 0.0);
+      for (var k = 0; k < paths; k++) {
+        let start = max(0.0, select(top.x, max(tangent, base.y), k == 1));
+        let end = select(select(tangent, base.x, base.y > 0.0), top.y, k == 1);
+        let ice = icePath(ro, rd, start, end, radius, thickness, rayPhase);
+        if (k == 0) { front = ice; } else { behindIce = ice; }
+      }
+      behindIce.opacity *= 1.0 - far;
       cirrusT = front.range;
       cirrusA = front.opacity * (1.0 - far);
       cirrusL = front.light;
@@ -237,10 +247,6 @@ export const thermalIceMarchWGSL = /* wgsl */`
           cirrusT = (hides * hangs + rest * cirrusT) / (hides + rest);
           cirrusA = hides + rest;
         }
-      }
-      if (!ground && T > 0.0) {
-        behindIce = icePath(ro, rd, max(0.0, max(tangent, base.y)), top.y, radius, thickness, rayPhase);
-        behindIce.opacity *= 1.0 - far;
       }
     }
   }

@@ -225,11 +225,15 @@ fn sheetTurn(q: vec3f, star: vec3f, w: Column, width: f32) -> f32 {
   if (single <= 0.0) { return lit; }
   let tropo = U.uShellDepth / 11000.0;
   let near = max(380.0, 1.2 * width);
-  let top = shieldAt(q, w, width).crest;
-  let next = (shieldAt(q + level * (near / run), w, width).crest - top) * tropo / near;
-  let tilt = clamp(1.25 * next, -1.8, 1.8);
   let far = vec2f(3.0, 7.0) * near;
-  let stands = (vec2f(shieldAt(q + level * (far.x / run), w, width).crest, shieldAt(q + level * (far.y / run), w, width).crest) - top) * tropo - far * (high / run);
+  let offsets = vec4f(0.0, near, far);
+  var crest = vec4f(0.0);
+  for (var k = 0; k < 4; k++) {
+    crest[k] = shieldAt(q + level * (offsets[k] / run), w, width).crest;
+  }
+  let next = (crest.y - crest.x) * tropo / near;
+  let tilt = clamp(1.25 * next, -1.8, 1.8);
+  let stands = (crest.zw - crest.x) * tropo - far * (high / run);
   let dark = smoothstep(vec2f(-60.0), vec2f(180.0, 260.0), stands);
   return mix(lit, clamp((0.18 * high + 0.82 * max(0.0, high - tilt * run) / sqrt(1.0 + tilt * tilt)) / max(high, 0.14), 0.12, 2.0) * (1.0 - 0.6 * max(dark.x, dark.y)), single);
 }
@@ -315,39 +319,40 @@ fn remoteMoment(rd: vec3f, ts: f32, d: f32) -> vec3f {
   // A thick cloud is as bright as its face is turned to the light. The folds that a
   // wide pixel no longer shows take some of it away as well.
   let far = smoothstep(15000.0, 60000.0, ts);
-  let lean = reliefLean(q, lamps.sunward, here, reach, filtered);
-  var turned = 0.86 * (0.24 + 0.82 * sat(lean + 0.08));
-  // The lower half of its rim turns away from the sky.
   var belly = 1.0;
-  if (floats > 0.0) {
-    if (sheet > 0.01 && w.storm > 0.0) {
-      let height = (above - w.layers.w - gShield.crest) / gShield.half + 1.0;
-      belly = 1.0 - 0.6 * (1.0 - below) * smoothstep(3.0, 12.0, deep) * (1.0 - smoothstep(-1.0, 0.3, height));
-    }
-    turned = mix(turned, 0.78 * belly * sheetTurn(q, lamps.sunward, w, filtered), floats);
+  if (floats > 0.0 && sheet > 0.01 && w.storm > 0.0) {
+    let height = (above - w.layers.w - gShield.crest) / gShield.half + 1.0;
+    belly = 1.0 - 0.6 * (1.0 - below) * smoothstep(3.0, 12.0, deep) * (1.0 - smoothstep(-1.0, 0.3, height));
   }
+  // Sample the same relief for both stars. When they lie together, the
+  // second inherits the first star's slope, lighting and visibility.
   let open = lamps.solar;
-  lamps.solar *= mix(mix(1.0, turned, far), turned * mix(1.282, 1.0, far), floats);
-  let faced = turned;
-  let shine = mix(1.0, stormShine(faced), floats * stormShare(w));
-  var lean2 = lean;
-  if (lamps.apart) {
-    lean2 = reliefLean(q, lamps.other, here, reach, filtered);
-    turned = 0.86 * (0.24 + 0.82 * sat(lean2 + 0.08));
-    if (floats > 0.0) { turned = mix(turned, 0.78 * belly * sheetTurn(q, lamps.other, w, filtered), floats); }
-  }
-  lamps.extra *= mix(mix(1.0, turned, far), turned * mix(1.282, 1.0, far), floats);
-  var way = Way(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, BOTTOMLESS);
   let past = max(1100.0 * compact, 1.3 * cell);
-  let field = reliefLit(seat + clear, lamps.sunward, 0.0, filtered, past);
-  let sun = field.x;
-  var sun2 = sun;
-  var through = field.z;
-  if (lamps.apart) {
-    let other = reliefLit(seat + clear, lamps.other, 1.0, filtered, past);
-    sun2 = other.x;
-    through = other.z;
+  var slopes = vec2f(0.0);
+  var faces = vec2f(0.0);
+  var field = vec3f(0.0);
+  var other = vec3f(0.0);
+  for (var k = 0; k < select(1, 2, lamps.apart); k++) {
+    let toward = select(lamps.sunward, lamps.other, k == 1);
+    let slope = reliefLean(q, toward, here, reach, filtered);
+    var turned = 0.86 * (0.24 + 0.82 * sat(slope + 0.08));
+    if (floats > 0.0) { turned = mix(turned, 0.78 * belly * sheetTurn(q, toward, w, filtered), floats); }
+    slopes[k] = slope;
+    faces[k] = turned;
+    let sample = reliefLit(seat + clear, toward, f32(k), filtered, past);
+    if (k == 0) { field = sample; } else { other = sample; }
   }
+  if (!lamps.apart) { slopes.y = slopes.x; faces.y = faces.x; other = field; }
+  let lean = slopes.x;
+  let lean2 = slopes.y;
+  let faced = faces.x;
+  let shine = mix(1.0, stormShine(faced), floats * stormShare(w));
+  lamps.solar *= mix(mix(1.0, faced, far), faced * mix(1.282, 1.0, far), floats);
+  lamps.extra *= mix(mix(1.0, faces.y, far), faces.y * mix(1.282, 1.0, far), floats);
+  var way = Way(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, BOTTOMLESS);
+  let sun = field.x;
+  let sun2 = other.x;
+  let through = other.z;
   // (the shield itself stands in the open)
   lamps.solar *= mix(field.z, 1.0, floats);
   lamps.extra *= mix(through, 1.0, floats);
