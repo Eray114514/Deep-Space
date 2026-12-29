@@ -61,8 +61,10 @@ fn dip(x: f32) -> f32 {
 
 /** Expects U, noiseAt(vec3f, lod) and flowAt(uv) from the pipeline. */
 export const EXHAUST_CORE = /* wgsl */`
+// The mip of the noise that one step of a ray averages over (its grain is 64 to the unit).
+fn stepLod(step: vec3f) -> f32 { return clamp(log2(max(length(step) * 64.0, 0.01)) - 1.0, -2.0, 5.0); }
 const JET_STEPS = 26;
-const BODY_STEPS = 16;
+const BODY_STEPS = 24;
 fn sq(x: f32) -> f32 { return x * x; }
 
 // Clip the interval against one face of the frustum: a + b t <= 0.
@@ -156,7 +158,7 @@ fn exhaustGas(ro: vec3f, rd: vec3f, solid: f32, pixel: vec2f, detail: f32, side:
   // Up close there is nothing to make up for: it is thin gas.
   let axial = sq(rd.z);
   let along = (1.0 - air) * axial * smoothstep(12.0, 22.0, length(ro));
-  let face = (1.0 + U.uDrift.w * smoothstep(0.04, 0.5, abs(rd.y)) * smoothstep(9.0, 26.0, length(ro))) * (1.0 + 2.2 * along);
+  let face = (1.0 + U.uDrift.w * smoothstep(0.04, 0.5, abs(rd.y)) * smoothstep(9.0, 26.0, length(ro))) * (1.0 + 0.9 * along);
   // Nor is it light in the eye that hangs in it.
   let thin = mix(mix(0.95, 0.42, air), 1.0, smoothstep(5.0, 20.0, length(ro)));
   let first = f32(select(${COUNT}, ${COUNT + CELLS}, side < 0.0));
@@ -172,7 +174,8 @@ fn exhaustGas(ro: vec3f, rd: vec3f, solid: f32, pixel: vec2f, detail: f32, side:
     let t1 = select(split, range.y, leg == 1);
     if (t1 - t0 < 1e-4) { continue; }
     let close = (leg == 0) == inNear;
-    let steps = select(BODY_STEPS, JET_STEPS, close);
+    // a look down the stream crosses all of it: more of them, or the dither shows
+    let steps = i32(f32(select(BODY_STEPS, JET_STEPS, close)) * (1.0 + 0.7 * axial));
     var tb = t0;
     for (var i = 1; i <= steps; i++) {
       // Along the stream, spend the steps where the light is: toward the slits.
@@ -200,61 +203,84 @@ fn exhaustGas(ro: vec3f, rd: vec3f, solid: f32, pixel: vec2f, detail: f32, side:
       // Eddies.  They grow with the distance from the lips and are stretched
       // along the flow, as an eye that cannot follow them sees them.
       let lod = clamp(log2(max(detail * t, 0.004) * 90.0), 0.0, 5.0);
-      let n = noiseAt(vec3f(p.x * 0.42 + 0.31 * side, p.y * 0.42, p.z * 0.115 - U.uDrift.x), lod - 1.5);
-      let m = noiseAt(vec3f(p.x * 1.35 + n.b * 0.20, p.y * 1.35, p.z * 0.30 - U.uDrift.y + 0.4 * side), lod);
+      // Nor finer than one step of the ray can tell apart, or the dither shows as a net.
+      let n = noiseAt(vec3f(p.x * 0.42 + 0.31 * side, p.y * 0.42, p.z * 0.115 - U.uDrift.x), max(lod - 1.5, stepLod(rd * dt * vec3f(0.42, 0.42, 0.115))));
+      let m = noiseAt(vec3f(p.x * 1.35 + n.b * 0.20, p.y * 1.35, p.z * 0.30 - U.uDrift.y + 0.4 * side), max(lod, stepLod(rd * dt * vec3f(1.35, 1.35, 0.30))));
       let rough = U.uShock.w * smoothstep(0.10, 2.6 + 3.0 * (1.0 - air), s);
       let lump = (n.g - 0.5) * 1.7 + (m.r - 0.5) * 1.1;
 
       // ---- body
-      let grow = smoothstep(0.10, mix(5.0, 1.5, air), s);
+      // A core of burning gas, that shocks stand in while there is air to hold it, and
+      // round it the layer where it tears at that air: sharp at first, then in rags.
+      let grow = smoothstep(0.05, mix(3.2, 1.1, air), s);
       let bodyFlow = cellFlow(first, x, s);
       let level = bodyFlow.x;
       if (grow > 0.0 && level > 1e-4) {
+        let burn = pow(min(level, 1.6), 1.35);
         let cells = s * U.uShock.y;
-        let shocked = U.uShock.x * exp(-cells * 0.42) * smoothstep(0.5, 1.2, s);
+        let shocked = U.uShock.x * exp(-cells * 0.30) * smoothstep(0.25, 0.8, s);
+        let beat = cells + U.uShock.z * 0.16;
         // standing shocks squeeze the stream as they cross it
-        let squeeze = 1.0 - 0.14 * shocked * cos(6.2832 * cells + U.uShock.z);
-        let half = (ROW + 0.5 * BELL_HALF + U.uBody.y * s) * squeeze * (1.0 + rough * 0.55 * lump);
-        let soft = 0.05 + 0.5 * U.uJet.z * s;
-        let wide = HW + 0.03 + U.uBody.z * s;
-        let ex = 0.05 + 0.055 * s;
-        let ragged = ax + rough * lump * (0.12 + 0.07 * s);
-        let across = 1.0 - smoothstep(wide - ex, wide + 1.4 * ex, ragged);
-        let column = slab(half, soft, ya, yb, dt) / (2.0 * half);
-        let fade = exp(-s * U.uBody.x) * (1.0 - smoothstep(0.62, 1.0, q));
-        if (across > 1e-3 && across * column * fade * U.uBody.w > 1e-4 * dt) {
-          let eddy = mix(1.0, clamp(0.55 + 1.9 * lump + 0.5 * sq(m.g * 1.6), 0.06, 2.6), min(1.0, rough * 1.25));
-          // threads drawn out by the guides, kept by the flow
+        let squeeze = 1.0 - 0.20 * shocked * cos(6.2832 * beat);
+        // a blade, that draws in to its end
+        let draw = 1.0 - mix(0.80, 0.46, air) * pow(q, mix(0.85, 1.4, air));
+        let heart = (mix(0.58, 0.30, smoothstep(0.0, 7.0, s)) + 0.25 * U.uBody.y * s) * squeeze * draw;
+        let skin = (ROW + 0.5 * BELL_HALF + U.uBody.y * s) * mix(1.0, squeeze, 0.6) * draw * (1.0 + rough * 0.45 * lump);
+        let wide = (HW + 0.03 + U.uBody.z * s) * draw;
+        let ex = 0.04 + 0.034 * s;
+        let ragged = ax + rough * lump * (0.12 + 0.09 * s);
+        let across = 1.0 - smoothstep(wide - ex, wide + 1.2 * ex, ragged);
+        let inside = slab(heart, 0.035 + 0.30 * U.uJet.z * s, ya, yb, dt) / (2.0 * heart);
+        let whole = slab(skin, 0.04 + 0.42 * U.uJet.z * s, ya, yb, dt) / (2.0 * skin);
+        let close1 = 1.0 - smoothstep(0.70, 1.0, q);
+        let fade = exp(-s * U.uBody.x) * close1;                 // the core burns out first
+        let last = exp(-s * U.uBody.x * mix(0.72, 0.50, air)) * close1;
+        if (across > 1e-3 && across * whole * last * U.uBody.w > 1e-4 * dt) {
           let xs = x * HW / wide;
-          let strand = noiseAt(vec3f(xs * 2.3, y / half * 0.35, p.z * 0.02 - U.uDrift.z), lod - 1.0);
-          let thread = mix(0.72 + 0.56 * strand.b, clamp(0.20 + 2.8 * (strand.b * 0.65 + strand.a * 0.55 - 0.32), 0.08, 2.4), exp(-0.16 * s));
+          // threads drawn out by the guides, kept by the flow
+          let strand = noiseAt(vec3f(xs * 2.3, y / skin * 0.35, p.z * 0.02 - U.uDrift.z), max(lod - 1.0, stepLod(rd * dt * vec3f(2.3, 0.35 / skin, 0.02))));
+          let thread = clamp(4.6 * (strand.b * 0.65 + strand.a * 0.55 - 0.40), 0.04, 3.2);
           // and close by, the hair of it: far finer than any eddy
-          let nigh = 1.0 - smoothstep(5.0, 16.0, t);
+          let nigh = 1.0 - smoothstep(7.0, 30.0, t);
           var hair = 1.0;
           if (nigh > 0.0) {
-            // no finer than the steps can tell apart
-            let stride = log2(max(dt * length(vec3f(rd.x * 6.1, rd.y / half * 1.15, rd.z * 0.06)) * 64.0, 0.01)) - 1.5;
-            let w = noiseAt(vec3f(xs * 6.1 + n.b * 0.12, y / half * 1.15 + m.b * 0.05, p.z * 0.06 - U.uDrift.z * 3.0), max(lod - 0.5, min(stride, 2.5)));
-            hair = mix(1.0, clamp(0.10 + 3.6 * (w.b * 0.65 + w.a * 0.55 - 0.32), 0.05, 3.0), nigh);
+            let stride = stepLod(rd * dt * vec3f(6.1, 1.15 / skin, 0.06));
+            let w = noiseAt(vec3f(xs * 6.1 + n.b * 0.12, y / skin * 1.15 + m.b * 0.05, p.z * 0.06 - U.uDrift.z * 3.0), max(lod - 0.5, stride));
+            hair = mix(1.0, clamp(0.10 + 3.6 * (w.b * 0.65 + w.a * 0.55 - 0.32), 0.05, 3.0), nigh * (1.0 - smoothstep(2.5, 4.5, stride)));
           }
-          var gas = across * column * grow * edge * U.uBody.w * level * thread * hair * face * thin * smoothstep(0.1, 3.0, t);
-          // the shocks cross on the axis and heat it there: bright knots in a chain
-          var knot = 0.0;
+          // what the air has torn out of it: less and less is left whole
+          let torn = m.r * 0.55 + n.g * 0.30 + m.g * 0.25;
+          let bite = U.uShock.w * smoothstep(0.02, 0.75, q);
+          let rags = mix(1.0, smoothstep(0.10 + 0.62 * bite, 0.34 + 0.62 * bite, torn) * 1.7, min(1.0, rough * 1.5));
+          // and no fire burns evenly: surges run down it
+          let surge = 0.62 + 0.95 * noiseAt(vec3f(0.21 * side, x * 0.05, p.z * 0.085 - U.uDrift.y * 2.0), 0.0).r;
+          let shown = grow * edge * U.uBody.w * burn * face * thin * surge * smoothstep(0.1, 3.0, t);
+          // the shocks cross on the axis and heat it there: a chain of lenses, white in the middle
+          var knot = 0.0; var hush = 1.0;
           if (shocked > 0.01) {
-            let v = abs(y) / half;
-            let a = cells + U.uShock.z * 0.16 + 0.05 * lump * rough;
-            let sharp = max(0.016 + 0.02 * v, (dt * abs(rd.z) * 0.6 + detail * t * 1.5) * U.uShock.y);
-            let trail = 0.055 + 0.05 * v + sharp;
-            let cross1 = front(a + 0.5 * v, sharp, trail); let cross2 = front(a - 0.5 * v, sharp, trail);
-            let after = exp(-4.5 * fract(a)) * exp(-5.0 * v * v);
-            knot = shocked * (0.80 * (cross1 + cross2) + 3.0 * cross1 * cross2 + 0.9 * after);
-            let lateral = 1.0 - smoothstep(0.55 * wide, 0.98 * wide, ax);
-            hot += vec3f(0.42, 0.70, 1.0) * (gas / face * fade * knot * lateral * 2.1);
+            let v = abs(y) / heart;
+            let a = beat + (0.05 + 0.13 * smoothstep(3.0, 14.0, s)) * lump * rough;
+            let blurred = (dt * abs(rd.z) * 0.6 + detail * t * 1.5) * U.uShock.y;
+            let sharp = max(0.020 + 0.03 * v, blurred);
+            let trail = 0.050 + 0.06 * v + sharp;
+            let cross1 = front(a + 0.42 * v, sharp, trail); let cross2 = front(a - 0.42 * v, sharp, trail);
+            let lens = 1.25 * exp(-3.6 * fract(a)) * smoothstep(0.0, 0.10 + 0.012 * s + sharp, fract(a)) * exp(-3.0 * v * v);
+            let lateral = 1.0 - smoothstep(0.50 * wide, 0.96 * wide, ax);
+            knot = shocked * lateral * (0.55 * (cross1 + cross2) + 2.2 * cross1 * cross2 + 1.6 * lens);
+            // between them it has run cold
+            hush = 1.0 - 0.62 * shocked * smoothstep(0.25, 0.75, fract(a)) * (1.0 - smoothstep(0.90, 1.0, fract(a)));
           }
-          gas *= fade * eddy * (1.0 + 0.6 * knot);
-          let old = clamp(smoothstep(0.03, 0.60, q) + 0.4 * smoothstep(wide - 2.4 * ex - 0.2, wide + ex, ragged), 0.0, 1.0);
+          // With nothing to mix with it keeps the grain it left the slits with: three sheets, each of threads.
+          let sheet = mix(0.18 + 1.75 * exp(-sq((abs(fract(y / (ROW * (1.0 + 0.10 * s)) + 0.5) - 0.5)) / 0.20)), 1.0, max(air, smoothstep(2.0, 9.0, s) * 0.6));
+          let grain = mix(thread * thread * 0.75, mix(thread, 1.0, 0.22), air);
+          let core = shown * across * inside * fade * grain * sheet * hair;
+          let fresh = exp(-s / mix(3.4, 1.6, air));
+          hot += (mix(vec3f(0.06, 0.24, 1.0), vec3f(0.40, 0.66, 1.0), fresh) * hush * (0.75 + 1.2 * fresh) + vec3f(0.72, 0.84, 1.0) * knot * 2.6) * core * mix(1.0, rags, 0.35);
+          let rim = max(whole - 0.55 * inside, 0.0);
+          let gas = shown * across * rim * last * rags * mix(grain, 1.0, 0.12) * mix(hair, 1.0, 0.4) * mix(0.55, 1.3, air);
+          let old = clamp(smoothstep(0.02, 0.50, q) + 0.4 * smoothstep(wide - 2.4 * ex - 0.2, wide + ex, ragged), 0.0, 1.0);
           young += gas * (1.0 - old); aged += gas * old; burnt += gas * bodyFlow.y;
-          let warm = across * column * grow * level * 2.0;
+          let warm = across * whole * grow * level * 2.0;
           out.heat += warm; weight += warm; out.at += warm * t;
         }
       }
@@ -311,7 +337,7 @@ fn exhaustGas(ro: vec3f, rd: vec3f, solid: f32, pixel: vec2f, detail: f32, side:
         let thread = clamp(0.30 + 2.6 * (fine.b * 0.65 + fine.a * 0.55 - 0.32), 0.12, 2.4);
         let grain = mix(1.0, thread * (0.62 + 0.76 * m.r), smoothstep(0.02, 0.35, r));
         let dense = SLIT / max(half, SLIT);
-        let amount = pow(flow.x, 0.6) * gap * ends * edge * grain;
+        let amount = pow(min(flow.x, 1.6), 1.25) * gap * ends * edge * grain;
         // white in the throat, ice in the bell, blue beyond
         let bright = vec3f(1.0, 0.94, 0.86) * (throat * 20.0 * filled)
           + vec3f(0.48, 0.76, 1.0) * (bell * 4.2 * core)
@@ -327,6 +353,10 @@ fn exhaustGas(ro: vec3f, rd: vec3f, solid: f32, pixel: vec2f, detail: f32, side:
     }
   }
   out.at = select(range.x, out.at / weight, weight > 2e-5);
+  // Looked at from behind, a whole stream lies in every ray. It thickens in
+  // colour rather than burning out to a white slab.
+  hot *= mix(vec3f(1.0), vec3f(0.50, 0.76, 1.08), 0.85 * axial);
+  hot /= 1.0 + max(hot.r, max(hot.g, hot.b)) / mix(60.0, 3.6, axial);
 
   // ---- where the ray ends in the bay
   if (!onMetal && rd.z < 0.0) {
@@ -351,9 +381,9 @@ fn exhaustGas(ro: vec3f, rd: vec3f, solid: f32, pixel: vec2f, detail: f32, side:
       let near = cellFlow(rowFirst(row, side), p.x, 0.9).x;     // walls see the cells beside theirs
       let far = length(vec2f(max(0.0, abs(up) - SLIT), max(r, 0.0)));
       let depth = exp(-far / 0.10);
-      var glow = incandescence(U.uMetal.x * (0.42 + 0.62 * depth)) * (0.75 + 0.5 * noiseAt(p * vec3f(1.7, 1.7, 1.7), 0.0).r);
+      var glow = incandescence(U.uMetal.x * (0.46 + 0.72 * depth)) * (0.75 + 0.5 * noiseAt(p * vec3f(1.7, 1.7, 1.7), 0.0).r);
       // the light of the gas on its own walls
-      glow += (vec3f(0.14, 0.42, 1.0) * exp(-far / 0.13) * 1.1 + vec3f(0.025, 0.07, 0.17)) * min(near, 1.3);
+      glow += (vec3f(0.12, 0.34, 1.0) * exp(-far / 0.10) * 1.5 + vec3f(0.018, 0.05, 0.13)) * pow(min(near, 1.3), 1.3);
       // an igniter lights only what is round it
       let cellX = (p.x - GUIDE) / CELL;
       let arc = sq((fract(cellX) - 0.5) * CELL / 0.07);
@@ -364,30 +394,32 @@ fn exhaustGas(ro: vec3f, rd: vec3f, solid: f32, pixel: vec2f, detail: f32, side:
         let deep = 0.09 / max(-rd.z, 0.30);
         let back = p + rd * deep;
         let bu = clamp(back.y + dip(within) - row * ROW, -SLIT, SLIT);
-        let hole = vec2f(back.x / 0.030, bu / 0.027 + 0.5);
-        let d = length(fract(hole) - 0.5);
-        let inlet = 1.0 - smoothstep(0.20, 0.34, d);
+        // vanes across it, and the fire behind them, hottest along the middle
+        let vane = smoothstep(0.10, 0.22, abs(fract(back.x / 0.055) - 0.5));
+        let boil = noiseAt(vec3f(back.x * 1.9, row * 0.37 + U.uDrift.y * 2.0, U.uDrift.x), 0.0);
+        let inlet = vane * exp(-sq(bu / (0.55 * SLIT))) * (0.55 + 0.9 * boil.r);
         let fire = min(flow.x, 1.4);
-        let chamber = vec3f(1.0, 0.95, 0.88) * (sqrt(fire) * 4.6 * (0.30 + 1.2 * inlet))
+        let chamber = mix(vec3f(0.42, 0.52, 1.0), vec3f(1.0, 0.95, 0.90), smoothstep(0.15, 0.7, fire)) * (pow(fire, 1.2) * 11.0 * (0.10 + 1.25 * inlet))
           + vec3f(0.50, 0.62, 1.0) * flow.z * (0.5 * exp(-arc * 0.5) + 16.0 * exp(-arc * 5.0 - sq((up - 0.07 * (noiseAt(vec3f(p.x * 2.1, row * 0.37 + floor(flow.z * 9.0) * 0.17, floor(cellX) * 0.23), 0.0).r - 0.5)) / 0.006)));
-        glow = mix(glow, chamber + incandescence(U.uMetal.x * 1.05) * (0.5 + inlet), slot);
+        glow = mix(glow, chamber + incandescence(U.uMetal.x * 1.05) * (0.3 + 0.7 * inlet), slot);
       }
       hot += glow * inBay;
     }
   }
 
-  let cooled = mix(vec3f(0.16, 0.12, 0.90), vec3f(0.12, 0.27, 1.0), air);
-  var cool = mix(vec3f(0.08, 0.34, 1.0), vec3f(0.05, 0.36, 1.0), air) * young + cooled * aged;
+  // Blue where it burns, violet where it cools, and at the ragged end in air a breath of rose.
+  let cooled = mix(vec3f(0.23, 0.11, 0.95), vec3f(0.34, 0.15, 0.92), air);
+  var cool = vec3f(0.025, 0.16, 1.0) * young + cooled * aged;
   cool = mix(cool, vec3f(0.95, 0.55, 0.42) * (young + aged), clamp(burnt / max(young + aged, 1e-4), 0.0, 1.0) * 0.55);
   // Thick columns saturate instead of clipping, so the envelope keeps its hue.
   let peak = max(cool.r, max(cool.g, cool.b));
-  cool /= 1.0 + peak / ((1.5 + 0.9 * U.uFlow.w) * (1.0 + 1.2 * along));
-  hot /= 1.0 + max(hot.r, max(hot.g, hot.b)) / 16.0;
-  hot *= mix(vec3f(0.62, 0.86, 1.08), vec3f(1.0), smoothstep(0.6, 7.0, hot.b));
+  cool /= 1.0 + peak / ((2.2 + 1.6 * U.uFlow.w) * (1.0 + 0.8 * along));
+  hot /= 1.0 + max(hot.r, max(hot.g, hot.b)) / 22.0;
+  hot *= mix(vec3f(0.55, 0.82, 1.10), vec3f(1.0), smoothstep(0.6, 8.0, hot.b));
   out.light = (cool + hot) * U.uBend.w;
   // Glowing gas also veils what is behind it, so the plume keeps its colour
   // over bright cloud instead of adding up to white.
-  out.veil = min(0.72, 1.0 - exp(-(max(cool.r, max(cool.g, cool.b)) * 0.62 + min(1.0, max(hot.r, hot.b) * 0.10)) * U.uBend.z));
+  out.veil = min(0.55, 1.0 - exp(-(max(cool.r, max(cool.g, cool.b)) * 0.30 + min(1.2, max(hot.r, hot.b) * 0.10)) * U.uBend.z));
   return out;
 }
 `;

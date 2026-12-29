@@ -61,24 +61,25 @@ export function exhaustLook(thrust, boost, air, out) {
   const r = t ** .55;
   // an idling drive keeps a flame no longer than an arm
   const wake = smooth(0, .4, r);
-  // Vacuum: nothing confines the gas, so it fans out wide, thins and reaches far.
   // Atmosphere: ambient pressure pinches it into a blade with standing shocks.
-  out.length = mix(mix(7, 9 + 28 * r + b * 6, wake), mix(4.6, 6 + 14 * r + b * 7, wake), a);
-  out.bodyLength = out.length * mix(mix(.17, .40, wake), mix(.13, .24 + .10 * b, wake), a);
+  // Vacuum: only the drive's own field holds it, for a ship's length: a clean, drawn
+  // out needle with slow shocks, and nothing to tear at it.
+  out.length = mix(mix(5.5, 6 + 13 * r + b * 7, wake), mix(4.6, 6 + 14 * r + b * 8, wake), a);
+  out.bodyLength = out.length * mix(mix(.17, .27, wake), mix(.13, .22 + .08 * b, wake), a);
   out.jetLength = mix(.30 + 1.15 * r + .35 * b, .58 + 1.85 * r + .5 * b, a);   // the three jets, while they are hot
-  out.fan = mix(.20, .015, a);                  // the jets past their lips
-  out.spreadBody = mix(0.064 + 0.018 * b, 0.026 - 0.008 * r, a);
-  out.spreadSide = mix(0.056, 0.014, a);
-  out.soft = mix(.17, .075, a);                 // the edge, per metre
-  out.bodyGain = mix(.30, 2.0 + .4 * b, a);
+  out.fan = mix(.10, .015, a);                  // the jets past their lips
+  out.spreadBody = mix(0.012, 0.026 - 0.008 * r, a);
+  out.spreadSide = mix(0.004, 0.014, a);
+  out.soft = mix(.045, .060, a);                 // the edge, per metre
+  out.bodyGain = mix(1.9, 2.2 + .4 * b, a);
   out.turbulence = mix(.10, 0.30 + 0.45 * r, a);
-  out.lattice = a * mix(.6, 1, smooth(.1, .5, r));   // crossing shocks behind the slits
-  out.shock = a * smooth(.25, .72, r);          // and the long ones of the merged stream
-  out.cellLength = 1.15 + 1.45 * r;
+  out.lattice = mix(.45, 1, a) * mix(.6, 1, smooth(.1, .5, r));   // crossing shocks behind the slits
+  out.shock = mix(.75, 1, a) * smooth(.25, .72, r);          // and the long ones of the merged stream
+  out.cellLength = (1.15 + 1.45 * r) * mix(1.5, 1, a);
   out.speed = 60 + 44 * r;                      // m/s, at which changes travel aft
   out.drift = 12 + 30 * r;                      // m/s, of what the eye follows in the gas
   out.veil = mix(1.0, 0.95, a);
-  out.faceGain = mix(6.4 - 3.0 * r, .15, a);    // most at low thrust, where there is least light
+  out.faceGain = mix(2.0 - r, .15, a);    // most at low thrust, where there is least light
   out.light = 2.2 + 12 * r + 4 * b;
   return out;
 }

@@ -46,12 +46,13 @@ for (const air of [0, 0.5, 1]) {
 }
 for (const thrust of [0, 0.25, 0.6, 1]) {
   const vacuum = look(thrust, 0, 0), air = look(thrust, 0, 1);
-  assert.ok(vacuum.spreadBody > air.spreadBody && vacuum.spreadSide > air.spreadSide && vacuum.fan > air.fan, 'vacuum fans out wider');
-  assert.ok(vacuum.length > air.length, 'vacuum reaches further');
-  assert.equal(vacuum.shock + vacuum.lattice, 0, 'no standing shocks without ambient pressure');
+  assert.ok(vacuum.spreadBody < air.spreadBody && vacuum.spreadSide < air.spreadSide, 'held by its own field, it does not spread in vacuum');
+  assert.ok(vacuum.fan > air.fan, 'though each jet opens past its lips');
+  assert.ok(vacuum.length < 27, 'and is a ship long, not a pair of beams');
+  assert.ok(vacuum.shock <= air.shock && vacuum.lattice < air.lattice && vacuum.cellLength > air.cellLength, 'its shocks are fainter and further apart');
   assert.ok(air.turbulence > vacuum.turbulence, 'air roughens the flow');
 }
-assert.ok(look(1, 1, 1).shock > 0.9 && look(0.02, 0, 1).shock === 0, 'shocks need thrust as well as air');
+assert.ok(look(1, 1, 1).shock > 0.9 && look(0.02, 0, 1).shock === 0, 'shocks need thrust');
 
 // ---- the frustum always holds the plume it is asked to draw
 for (const air of [0, 1]) {
