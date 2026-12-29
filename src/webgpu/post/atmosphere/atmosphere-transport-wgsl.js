@@ -255,7 +255,7 @@ fn needles(direction: vec3f, star: vec3f, up: vec3f) -> f32 {
   let s = clamp(dot(star, up), -1.0, 1.0); let d = clamp(dot(direction, up), -1.0, 1.0); let level = sqrt(max(1.0 - s * s, 1e-4)); let mine = sqrt(max(1.0 - d * d, 1e-4));
   let above = 57.29578 * (asin(d) - asin(s)); let beside = 57.29578 * acos(clamp((dot(direction, star) - d * s) / (mine * level), -1.0, 1.0));
   let ring = smoothstep(21.2, 22.2, turn) * exp(-max(turn - 22.2, 0.0) / 2.6);
-  let out = 22.0 / (level * level); let spot = exp(-above * above / 2.9) * smoothstep(out - 0.9, out + 0.3, beside) * exp(-max(beside - out, 0.0) / 3.2) * smoothstep(0.60, 0.90, level);
+  let out = 22.0 / (level * level); let past = beside - out; let spot = exp(-above * above / (3.0 + 0.5 * clamp(past + 2.0, 0.0, 6.0))) * smoothstep(-2.4, 1.5, past) * exp(-max(past - 0.4, 0.0) / 3.4) * smoothstep(0.60, 0.90, level);
   let pillar = exp(-beside * beside * mine * mine / 1.1) * exp(-abs(above) / 5.5) * smoothstep(0.90, 0.985, level);
   return U.uNeedles * gAirOpen * (0.32 * ring + 1.9 * spot + 0.9 * pillar);
 }

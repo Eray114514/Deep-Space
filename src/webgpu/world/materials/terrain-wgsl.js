@@ -2554,8 +2554,10 @@ override fromOrbit: bool = false;
         // where the wet keeps, and between them grit and stones.
         let close = 1.0 - smoothstep(90.0, 260.0, viewDist);
         if (high > 0.004) {
-          let damp = mix(0.5, plotField(plot.zxy, 461.0, 7.7), close) + 0.30 * (patchNoise - 0.5) + 0.16 * (landWet - 0.5);
-          let cushions = high * smoothstep(0.45, 0.70, damp + 0.16 * (fineGrain - 0.5)) * 0.92;
+          // (what creeps outward cushion by cushion has no smooth outline: it breaks up into islands)
+          var creep = 0.0; if (close > 0.0) { creep = close * (0.42 * (plotField(plot.yzx, 1433.0, 4.4) - 0.5) + 0.34 * (plotField(plot, 3587.0, 6.1) - 0.5)); }
+          let damp = mix(0.5, 0.14 + 0.72 * plotField(plot.zxy, 461.0, 7.7), close) + creep + 0.30 * (patchNoise - 0.5) + 0.16 * (landWet - 0.5);
+          let cushions = high * smoothstep(0.42, 0.72, damp + 0.16 * (fineGrain - 0.5)) * 0.92;
           let mat = (high - cushions) * mix(0.42, smoothstep(0.32, 0.62, patchField * 0.6 + 0.4 * plotField(plot, 205.0, 1.9)), close);
           lw[NEAR_DRY] += mat - high * 0.32;
           lw[NEAR_MOSS] += cushions;

@@ -536,8 +536,9 @@ body.route-choice-active #dev-fps {
 /* The two calls. The key and the shape stay, the words come and go. */
 .wh-fall { position: absolute; bottom: 0; width: 600px; height: 190px; opacity: 0; transition: opacity .7s ease; }
 .wh-fall.is-on { opacity: var(--hc-fall, .45); }
-.wh-fall-l { left: 0; background: radial-gradient(100% 100% at 14% 100%, rgba(0, 9, 14, .84), rgba(0, 9, 14, .6) 34%, rgba(0, 9, 14, .2) 70%, transparent); }
-.wh-fall-r { right: 0; background: radial-gradient(100% 100% at 86% 100%, rgba(0, 9, 14, .84), rgba(0, 9, 14, .6) 34%, rgba(0, 9, 14, .2) 70%, transparent); }
+/* (nothing of it is left at the edge of its box, where it would be a line across the picture) */
+.wh-fall-l { left: 0; background: radial-gradient(86% 100% at 14% 100%, rgba(0, 9, 14, .84), rgba(0, 9, 14, .62) 28%, rgba(0, 9, 14, .33) 52%, rgba(0, 9, 14, .11) 76%, rgba(0, 9, 14, .03) 90%, transparent); }
+.wh-fall-r { right: 0; background: radial-gradient(86% 100% at 86% 100%, rgba(0, 9, 14, .84), rgba(0, 9, 14, .62) 28%, rgba(0, 9, 14, .33) 52%, rgba(0, 9, 14, .11) 76%, rgba(0, 9, 14, .03) 90%, transparent); }
 .wh-calls {
   position: absolute; bottom: calc(56px * var(--hc-scale)); height: 30px; display: flex; align-items: center;
   transform: scale(var(--hc-scale)); font: 500 17px/1 var(--font-latin); letter-spacing: .1em; white-space: nowrap;
