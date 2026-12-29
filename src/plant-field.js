@@ -120,6 +120,7 @@ const scanned = scanManifest('plants', () => {
 // The grown plants need only their own manifest. A late poppy uses the
 // normal per-frame publication path without rebuilding the field.
 const manifest = async options => {
+  if (asked() === '0') return null;
   const scans = scanned(options);
   const own = await grown(options);
   const plants = {};
@@ -190,7 +191,7 @@ function loadCards({ lib, base, file, picture, models }, options) {
       map.flipY = false; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4; map.name = 'cards of ground plants';
       return { models, corners: new Float32Array(corners), map };
     }).catch(error => {
-      if (error.final) lib.cards = null;
+      if (!options?.signal.aborted) lib.cards = null;
       lib.loaded.delete(file);
       return null;
     }));

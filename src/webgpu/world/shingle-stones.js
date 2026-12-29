@@ -30,9 +30,21 @@ const REBASE = 60, LOOK_AGAIN = 0.8;
 const FINE = [0.030, 0.0095], DOMES = [[22, 6, 3], [12, 4, 2], [7, 2, 1]];
 const CORNER = SHINGLE_TILE * Math.SQRT1_2 + 0.15;
 
-let stones = null, asked = null;
-const load = () => asked ??= download(SHINGLE_DIRECTORY + 'stones.bin', { show: view => view.altitude < ABOVE })
-  .then((bytes) => { stones = unpackStones(new Uint16Array(bytes)); }, (error) => console.warn('shingle:', error.message));
+let stones = null, missing = false;
+async function load(owner) {
+  if (stones || missing) return;
+  const { signal } = owner.downloads;
+  try {
+    const bytes = await download(SHINGLE_DIRECTORY + 'stones.bin', {
+      signal, show: view => view.planet === owner.planet && view.altitude < ABOVE,
+    });
+    if (!signal.aborted) stones = unpackStones(new Uint16Array(bytes));
+  } catch (error) {
+    if (signal.aborted) return;
+    missing = true;
+    console.warn('shingle:', error.message);
+  }
+}
 
 // What all worlds of a device share
 const kits = new WeakMap();
@@ -88,7 +100,8 @@ export class ShingleStones {
       mesh.name = 'shingle:' + tier; mesh.visible = mesh.frustumCulled = mesh.castShadow = false; mesh.receiveShadow = true;
       Object.assign(mesh.userData, { vegetationKind: 'stone', distant: this, treePick: tier, stageScale: [1, 1, 1, 1] }); planet.group.add(mesh); return mesh;
     });
-    load();
+    this.downloads = new AbortController();
+    load(this);
   }
 
   open() {
@@ -252,6 +265,7 @@ export class ShingleStones {
   }
 
   dispose() {
+    this.downloads.abort();
     for (const mesh of this.meshes) { mesh.removeFromParent(); mesh.geometry.dispose(); mesh.dispose(); }
     this.material.dispose(); this.placed?.destroy(); this.listed?.destroy(); this.placed = this.listed = this.device = null; this.tiles.clear(); this.shown.length = 0;
   }

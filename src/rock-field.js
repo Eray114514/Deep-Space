@@ -240,9 +240,26 @@ function loadRock(lib, id, options) {
 }
 
 // The stones of a river's bars, which the graphics card lays (webgpu/world/shingle-stones.js).
-let shingle = null, moss = null;
-const askMoss = () => { moss = {}; lazyModule(import.meta.resolve('./webgpu/world/moss-shoots.js'), { show: view => view.altitude < 60 }).then((module) => { moss = module; }, (error) => console.warn('moss:', error)); };
-const askShingle = () => { shingle = {}; lazyModule(import.meta.resolve('./webgpu/world/shingle-stones.js'), { show: view => view.altitude < 90 }).then((module) => { shingle = module; }, (error) => console.warn('shingle:', error)); };
+let shingle, moss;
+function askShingle(planet, signal) {
+  shingle = {};
+  lazyModule(import.meta.resolve('./webgpu/world/shingle-stones.js'), {
+    signal, show: view => view.planet === planet && view.altitude < 90,
+  }).then(module => { shingle = module; }, error => {
+    if (signal.aborted) shingle = null;
+    else console.warn('shingle:', error);
+  });
+}
+
+function askMoss(planet, signal) {
+  moss = {};
+  lazyModule(import.meta.resolve('./webgpu/world/moss-shoots.js'), {
+    signal, show: view => view.planet === planet && view.altitude < 60,
+  }).then(module => { moss = module; }, error => {
+    if (signal.aborted) moss = null;
+    else console.warn('moss:', error);
+  });
+}
 
 export class RockField {
   constructor({ reach = 1, streamBudgetMs = 1, growth = 1 } = {}) {
@@ -433,6 +450,8 @@ export class RockField {
 
   clear(next = null) {
     if (next !== this.visit?.planet) visit(this, null);
+    if (this.shingle && this.shingle.planet !== next) { this.shingle.dispose(); this.shingle = null; }
+    if (this.moss && this.moss.planet !== next) { this.moss.dispose(); this.moss = null; }
     this.setWetness(0);
     this.retire = null;
     this.token++;
@@ -704,7 +723,7 @@ export class RockField {
   layShingle(planet, camLocal, alt) {
     if (this.shingle && this.shingle.planet !== planet) { this.shingle.dispose(); this.shingle = null; }
     if (this.reach <= 0.65 || !planet?.landform || alt > 90) { this.shingle?.hide(); return; }
-    if (!shingle && webgpuPort('world-renderer')) askShingle();
+    if (!shingle && webgpuPort('world-renderer')) askShingle(planet, visit(this, planet, 3000).signal);
     if (!this.shingle && shingle?.ShingleStones?.suits(planet)) this.shingle = new shingle.ShingleStones(planet);
     this.shingle?.update(camLocal, alt);
   }
@@ -713,7 +732,7 @@ export class RockField {
   layMoss(planet, camLocal, alt) {
     if (this.moss && this.moss.planet !== planet) { this.moss.dispose(); this.moss = null; }
     if (!planet || alt > 60) { this.moss?.hide(); return; }
-    if (!moss && webgpuPort('world-renderer')) askMoss();
+    if (!moss && webgpuPort('world-renderer')) askMoss(planet, visit(this, planet, 3000).signal);
     if (!this.moss && moss?.MossShoots?.suits(planet)) this.moss = new moss.MossShoots(planet, this.growth);
     this.moss?.update(camLocal, alt, this.close);
   }
