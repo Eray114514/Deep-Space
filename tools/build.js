@@ -277,9 +277,15 @@ for (const name of openingModules) {
     openingModules.add(target.replaceAll('\\', '/'));
   }
 }
+// The port decoders are tiny. If first requested behind the mesh files
+// they can miss the worker deadline and force a second, full download.
+// These are optional hints, outside the loading card's required module set.
+const decoders = ['geometry-page-worker', 'station/mesh-worker', 'station/mesh-columns']
+  .map(name => `<link rel="modulepreload" href="./src/${name}.js?v=${BUILD_VERSION}">`)
+  .join('\n  ');
 indexHtml = indexHtml.replace(
   importMapMatch[0],
-  `<script type="importmap">\n${formattedImportMap}\n  </script>`,
+  `<script type="importmap">\n${formattedImportMap}\n  </script>\n  ${decoders}`,
 );
 const moduleSlot = 'const modules = [];';
 if (indexHtml.split(moduleSlot).length !== 2) throw new Error('Build failed: the loading card has no place for the list of modules.');
