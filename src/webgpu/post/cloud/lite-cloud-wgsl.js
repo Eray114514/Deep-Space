@@ -101,7 +101,8 @@ export function makeCloudMarchWGSL({ steps = 96, stage = 'combined', compute = f
   const { packed } = budget;
   const trace = stage === 'trace';
   const shade = stage === 'shade';
-  const remote = stage === 'far';
+  const deck = stage === 'deck';
+  const remote = deck || stage === 'far';
   const coordExpr = compute ? 'pix' : 'vec2i(in.pos.xy)';
   const posExpr = compute ? 'posXY' : 'in.pos.xy';
   const entryHead = compute
@@ -110,6 +111,7 @@ export function makeCloudMarchWGSL({ steps = 96, stage = 'combined', compute = f
 @group(0) @binding(31) var<storage, read> remoteList: array<u32>;
 @group(0) @binding(32) var<storage, read> remoteIndirect: array<u32>;
 @group(0) @binding(33) var<storage, read_write> remoteOutBuf: array<vec4f>;
+${deck ? '@group(0) @binding(34) var deckLight: texture_storage_2d<rgba32float, write>;' : ''}
 fn remotePixel(posXY: vec2f, vUv: vec2f, pix: vec2i) -> vec4f {` : trace ? /* wgsl */`
 @group(0) @binding(24) var rayNodes: texture_storage_2d_array<rgba32float, write>;
 @group(0) @binding(26) var<storage, read> activeList: array<u32>;
@@ -538,7 +540,7 @@ ${entryHead}
   ${compute ? '' : 'let vUv = in.vUv;'}
   let sub = vec2f(U.uSubpixel.x, -U.uSubpixel.y);
   let rayUv = vUv + sub * U.uMarchTexel;
-  ${!trace && !remote ? /* wgsl */`
+  ${!trace && !remote && !compute ? /* wgsl */`
   if ((U.uInspect == 4 || U.uInspect == 5) && U.uIsolated > 0.0) {
     let up = U.uStudyAxis;
     let x = normalize(safeZonal(up));
@@ -659,6 +661,20 @@ ${entryHead}
 
 ${thermalMarchWGSL(trace, budget.stride)}`;
   if (trace) return start + integrate + thermalStoreWGSL(packed, compute) + computeMain;
+  // Only from outside the shell can the distant deck contribute. Store its
+  // light in the unused last raster layer, its depth in the remote result
+  // slot that this same pixel will replace in the following dispatch.
+  if (deck) return start + /* wgsl */`
+    if (farShare(t0, r0) > 0.0 && remoteDeck(rd, t0) > 0.0) {
+      lookAloft(rd);
+      let view = farView(rd, t0, t1);
+      textureStore(deckLight, pix, vec4f(view.light, view.opacity));
+      return vec4f(view.range, 0.0, 0.0, 0.0);
+    }
+  }
+  return vec4f(0.0);
+}
+` + computeMain;
   if (remote) return start + thermalFarWGSL(packed, compute) + computeMain;
   return start + (shade ? thermalShadeWGSL(packed, compute) : integrate) + /* wgsl */`
   }

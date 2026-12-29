@@ -148,11 +148,16 @@ fn localShadow(q: vec3f, s: vec3f, t: f32, d: f32, scale: f32, width: f32, adjus
   if (outside > 0.0) {
     // At the last grid transition the eye already sees the analytic
     // silhouette. Follow it on the short segment facing the light too.
-    let a = q + s * 40.0;
-    let b = q + s * 162.0;
-    let first = vapourInColumn(a, encodeParcel(thermalShape(a, w, width)), width, w);
-    let outer = gBody;
-    let next = vapourInColumn(b, encodeParcel(thermalShape(b, w, max(width, 10.0))), max(width, 10.0), w);
+    var density = vec2f(0.0);
+    var outer = 0.0;
+    for (var k = 0; k < 2; k++) {
+      let at = q + s * select(40.0, 162.0, k == 1);
+      let fw = select(width, max(width, 10.0), k == 1);
+      density[k] = vapourInColumn(at, encodeParcel(thermalShape(at, w, fw)), fw, w);
+      if (k == 0) { outer = gBody; }
+    }
+    let first = density.x;
+    let next = density.y;
     gFacing.x = mix(gFacing.x, (outer - gBody) / 122.0, outside);
     let rest = lookup(q + s * 278.0, t + 278.0, scale);
     let tails = vec2f(solarTail(q + s * 278.0, t, tauFromGrid(rest.b)), tauFromGrid(rest.g));
@@ -1231,7 +1236,11 @@ export const thermalFarWGSL = (packed, compute = false) => {
     if (far > 0.0) {
       var deck = view;
       lookAloft(rd);
-      if (deckly > 0.0) { deck = farView(rd, t0, t1); }
+      if (deckly > 0.0) {
+        ${compute ? /* wgsl */`let layer = textureLoad(rayNodes, pix, ${packed ? 5 : 7}, 0);
+        let width = i32(round(1.0 / U.uMarchTexel.x));
+        deck = FarView(layer.rgb, layer.a, remoteOutBuf[pix.y * width + pix.x].x);` : 'deck = farView(rd, t0, t1);'}
+      }
       if (deckly < 1.0) { view = reliefView(rd, t0, clouds); }
       view = deckVeiled(remoteView(view, deck, deckly, t0), rd, deckly);
       glow += far * view.opacity * view.light;

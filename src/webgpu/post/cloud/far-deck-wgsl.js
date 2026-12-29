@@ -712,131 +712,129 @@ fn farView(rd: vec3f, t0: f32, t1: f32) -> FarView {
   let graze = sqrt(2.0 * U.uShellDepth / U.uShellBase);
   let steep = smoothstep(1.4 * graze, 2.3 * graze, slant);
   var view = FarView(vec3f(0.0), 0.0, t0);
-  let high = gAloftAt;
-  var p = ro + rd * high;
-  var q = U.uCloudMat * p;
-  var w = gAloft;
-  if (steep > 0.0) {
-    var t = shellHits(ro, rd, U.uShellBase + 1500.0).x;
-    // Successive frames jitter the ray inside its pixel, so half of one is enough.
-    let width = 0.55 * t * U.uPixelAngle / sqrt(max(slant, 0.1));
-    // The shield of a great storm floats miles above all other cloud. The ray meets it
-    // first, and by itself. Taken for one with what lies below, its near side would be
-    // looked for where it is not: a hole with a white line round it.
-    var over = FarView(vec3f(0.0), 0.0, high);
-    if (w.storm > 0.0) {
-      let deck = deckShield(q, w, width);
-      var air: DeckAir;
-      if (deck.cover > 0.0) {
-        let sheer = deckSheer(deck.tau);
-        over = FarView(deckLit(p, w, air, deck, width, DECK_SHIELD) / sheer,
-          sheer * (1.0 - pow(1.0 - deck.cover * (1.0 - exp(-DECK_LOSS * deck.tau / sqrt(slant))), inverseSqrt(slant))), high);
-      }
+  // The first iteration looks down through a shield and the cloud below.
+  // Along the limb keep the original 28 cells and stop behind opaque water.
+  // Both views light the same two kinds of cloud. One call site keeps the
+  // shader compiler from inlining the entire lighting model three times.
+  let cells = 28;
+  let span = (t1 - t0) / f32(cells);
+  let tropo = U.uShellDepth / 11000.0;
+  let star = U.uCloudMat * normalize(U.uSunDirection0);
+  var through = 1.0;
+  var mean = 0.0;
+  var light = vec3f(0.0);
+  var over = FarView(vec3f(0.0), 0.0, gAloftAt);
+  let end = select(0, cells, steep < 1.0);
+  for (var i = select(0, -1, steep > 0.0); i < end && through > 0.02; i++) {
+    let downward = i < 0;
+    var t = t0 + (f32(i) + 0.5) * span;
+    var p = ro + rd * t;
+    var width = max(t * U.uPixelAngle, 0.12 * span);
+    if (downward) {
+      t = shellHits(ro, rd, U.uShellBase + 1500.0).x;
+      p = ro + rd * gAloftAt;
+      width = 0.55 * t * U.uPixelAngle / sqrt(max(slant, 0.1));
     }
-    if (over.opacity < 0.985) {
-      // Looking down on the rest: one cloud top. Twice, for its height.
-      p = ro + rd * t;
-      q = U.uCloudMat * p;
-      w = deckWeather(q);
-      let lid = deckLid(q, w, 30000.0 * smoothstep(110.0, 420.0, width));
-      w.drift.w = mix(min(w.drift.w, 1.0), 1.0, smoothstep(0.0, 0.1, lid)) + lid;
-      let star = U.uCloudMat * normalize(U.uSunDirection0);
-      var turned = deckPlace(q, w, width);
+    var q = U.uCloudMat * p;
+    var w = gAloft;
+    if (!downward) { w = deckWeather(q); }
+    let height = length(p) - U.uShellBase;
+    let edge = max(0.5 * span * abs(dot(rd, normalize(p))), 350.0);
+    for (var part = select(DECK_REST, DECK_SHIELD, w.storm > 0.0); part >= DECK_REST; part--) {
       var air: DeckAir;
       var deck: Deck;
-      var rise = 0.0;
-      var small = 0.0;
+      var share = 0.0;
       var dark = 0.0;
-      var at = q;
-      // Roughly, then where its top is, then the cloud toward the star that keeps the sun from
-      // the sea there. (One loop: written out three times it takes the card's compiler so much
-      // the longer.)
-      for (var k = 0; k < 3; k++) {
-        deckTurn(at, &turned, select(width, max(width, 700.0), k == 2));
-        let form = deckForm(w, turned);
-        if (k == 0) {
-          t = shellHits(ro, rd, U.uShellBase + form.top).x;
-          p = ro + rd * t;
-          q = U.uCloudMat * p;
-          at = q;
-        } else if (k == 1) {
-          air = turned;
-          deck = form;
-          // The charts of the ground hold no cloud of a mile's width from this far. Beside each
-          // lies its shadow on the sea, away from the star.
-          rise = dot(q, star) / length(q);
-          small = smoothstep(200.0, 380.0, width) * smoothstep(0.04, 0.2, rise) * (1.0 - smoothstep(2500.0, 5000.0, width));
-          if (small <= 0.0 || deckSheer(form.tau) * deckHides(form, slant) >= 0.9) { break; }
-          at = q + (star - q * (rise / length(q))) * (mix(1300.0, 3600.0, air.afar) * U.uShellDepth / 11000.0 / max(rise, mix(0.2, 0.08, air.afar)));
+      var rise = 0.0;
+      if (part == DECK_SHIELD) {
+        deck = deckShield(q, w, width);
+        if (downward) {
+          if (deck.cover <= 0.0) { continue; }
         } else {
-          dark = (0.5 + 0.35 * air.afar) * small * form.cover * (1.0 - exp(-DECK_LOSS * form.tau / max(rise, 0.2)));
+          let within = max(0.0, min(height + edge, deck.top) - max(height - edge, deck.base)) / (2.0 * edge);
+          share = through * deck.cover * (1.0 - exp(-DECK_LOSS * deck.tau * within * span / (deck.top - deck.base)));
         }
+      } else if (downward) {
+        if (over.opacity >= 0.985) { break; }
+        // Looking down on the rest: one cloud top. Twice, for its height.
+        p = ro + rd * t;
+        q = U.uCloudMat * p;
+        w = deckWeather(q);
+        let lid = deckLid(q, w, 30000.0 * smoothstep(110.0, 420.0, width));
+        w.drift.w = mix(min(w.drift.w, 1.0), 1.0, smoothstep(0.0, 0.1, lid)) + lid;
+        var turned = deckPlace(q, w, width);
+        var small = 0.0;
+        var at = q;
+        // Roughly, then where its top is, then the cloud toward the star that keeps the sun from
+        // the sea there. (One loop: written out three times it takes the card's compiler so much
+        // the longer.)
+        for (var k = 0; k < 3; k++) {
+          deckTurn(at, &turned, select(width, max(width, 700.0), k == 2));
+          let form = deckForm(w, turned);
+          if (k == 0) {
+            t = shellHits(ro, rd, U.uShellBase + form.top).x;
+            p = ro + rd * t;
+            q = U.uCloudMat * p;
+            at = q;
+          } else if (k == 1) {
+            air = turned;
+            deck = form;
+            // The charts of the ground hold no cloud of a mile's width from this far. Beside each
+            // lies its shadow on the sea, away from the star.
+            rise = dot(q, star) / length(q);
+            small = smoothstep(200.0, 380.0, width) * smoothstep(0.04, 0.2, rise) * (1.0 - smoothstep(2500.0, 5000.0, width));
+            if (small <= 0.0 || deckSheer(form.tau) * deckHides(form, slant) >= 0.9) { break; }
+            at = q + (star - q * (rise / length(q))) * (mix(1300.0, 3600.0, air.afar) * U.uShellDepth / 11000.0 / max(rise, mix(0.2, 0.08, air.afar)));
+          } else {
+            dark = (0.5 + 0.35 * air.afar) * small * form.cover * (1.0 - exp(-DECK_LOSS * form.tau / max(rise, 0.2)));
+          }
+        }
+      } else {
+        let most = max(3200.0, max(select(0.0, 11000.0, w.bounds.y > 0.95), select(0.0, w.layers.w + 700.0, w.layers.z > RAISED_LEAST)));
+        if (height - edge > w.bounds.x + most * tropo) { break; }
+        air = deckAir(q, w, width);
+        deck = deckForm(w, air);
+        let inside = smoothstep(-edge, edge, deck.top - height) * smoothstep(-edge, edge, height - deck.base);
+        share = through * (1.0 - pow(1.0 - 0.98 * deck.cover * (1.0 - exp(-DECK_LOSS * deck.tau)), inside * clamp(span / 9000.0, 0.15, 6.0)));
       }
-      let sheer = deckSheer(deck.tau);
-      view = FarView(deckLit(p, w, air, deck, width, DECK_REST) / sheer, sheer * deckHides(deck, slant), t);
-      if (dark > 0.0) {
-        let whole = view.opacity + (1.0 - view.opacity) * dark;
-        view.light *= view.opacity / max(whole, 0.0001);
-        view.opacity = whole;
-      }
-      // (under a great shield the sea lies darker than those charts make it)
-      if (view.opacity < 0.95 && rise > 0.05) {
-        let above = deckStorm(q + (star - q * (rise / length(q))) * ((STORM_LEVEL - 900.0) * U.uShellDepth / 11000.0 / max(rise, 0.12)), w);
-        if (above.storm > 0.0) {
-          let dark = 0.34 * smoothstep(0.05, 0.2, rise) * (1.0 - exp(-DECK_LOSS * shieldFill(above, shieldEdge(above)).y));
+      if (!downward && share <= 0.004) { continue; }
+      let lit = deckLit(p, w, air, deck, width, part);
+      if (!downward) {
+        light += share * lit;
+        mean += share * t;
+        through -= share;
+      } else if (part == DECK_SHIELD) {
+        let sheer = deckSheer(deck.tau);
+        over = FarView(lit / sheer,
+          sheer * (1.0 - pow(1.0 - deck.cover * (1.0 - exp(-DECK_LOSS * deck.tau / sqrt(slant))), inverseSqrt(slant))), gAloftAt);
+      } else {
+        let sheer = deckSheer(deck.tau);
+        view = FarView(lit / sheer, sheer * deckHides(deck, slant), t);
+        if (dark > 0.0) {
           let whole = view.opacity + (1.0 - view.opacity) * dark;
           view.light *= view.opacity / max(whole, 0.0001);
           view.opacity = whole;
         }
+        // (under a great shield the sea lies darker than those charts make it)
+        if (view.opacity < 0.95 && rise > 0.05) {
+          let above = deckStorm(q + (star - q * (rise / length(q))) * ((STORM_LEVEL - 900.0) * U.uShellDepth / 11000.0 / max(rise, 0.12)), w);
+          if (above.storm > 0.0) {
+            let dark = 0.34 * smoothstep(0.05, 0.2, rise) * (1.0 - exp(-DECK_LOSS * shieldFill(above, shieldEdge(above)).y));
+            let whole = view.opacity + (1.0 - view.opacity) * dark;
+            view.light *= view.opacity / max(whole, 0.0001);
+            view.opacity = whole;
+          }
+        }
       }
     }
-    let through = (1.0 - over.opacity) * view.opacity;
-    let whole = max(over.opacity + through, 0.00001);
-    view = FarView((over.opacity * over.light + through * view.light) / whole, over.opacity + through,
-      (over.opacity * over.range + through * view.range) / whole);
+    if (downward) {
+      let rest = (1.0 - over.opacity) * view.opacity;
+      let whole = max(over.opacity + rest, 0.00001);
+      view = FarView((over.opacity * over.light + rest * view.light) / whole, over.opacity + rest,
+        (over.opacity * over.range + rest * view.range) / whole);
+    }
   }
   if (steep < 1.0) {
-    // Along the limb: the ray passes over and through many columns. Steps as wide as a
-    // storm would show a tower as a pile of plates. Most of them end in the clear air above
-    // all cloud, which the column tells.
-    let cells = 28;
-    let span = (t1 - t0) / f32(cells);
-    let tropo = U.uShellDepth / 11000.0;
-    var through = 1.0;
-    var mean = 0.0;
-    var light = vec3f(0.0);
-    for (var i = 0; i < cells && through > 0.02; i++) {
-      let t = t0 + (f32(i) + 0.5) * span;
-      let p = ro + rd * t;
-      let q = U.uCloudMat * p;
-      let height = length(p) - U.uShellBase;
-      let edge = max(0.5 * span * abs(dot(rd, normalize(p))), 350.0);
-      let width = max(t * U.uPixelAngle, 0.12 * span);
-      let w = deckWeather(q);
-      var air: DeckAir;
-      for (var part = select(DECK_REST, DECK_SHIELD, w.storm > 0.0); part >= DECK_REST; part--) {
-        var deck: Deck;
-        var share = 0.0;
-        if (part == DECK_SHIELD) {
-          // The shield is a thin lens with clear air below.
-          deck = deckShield(q, w, width);
-          let within = max(0.0, min(height + edge, deck.top) - max(height - edge, deck.base)) / (2.0 * edge);
-          share = through * deck.cover * (1.0 - exp(-DECK_LOSS * deck.tau * within * span / (deck.top - deck.base)));
-        } else {
-          let most = max(3200.0, max(select(0.0, 11000.0, w.bounds.y > 0.95), select(0.0, w.layers.w + 700.0, w.layers.z > RAISED_LEAST)));
-          if (height - edge > w.bounds.x + most * tropo) { break; }
-          air = deckAir(q, w, width);
-          deck = deckForm(w, air);
-          let inside = smoothstep(-edge, edge, deck.top - height) * smoothstep(-edge, edge, height - deck.base);
-          share = through * (1.0 - pow(1.0 - 0.98 * deck.cover * (1.0 - exp(-DECK_LOSS * deck.tau)), inside * clamp(span / 9000.0, 0.15, 6.0)));
-        }
-        if (share > 0.004) {
-          light += share * deckLit(p, w, air, deck, width, part);
-          mean += share * t;
-          through -= share;
-        }
-      }
-    }
     let opacity = 1.0 - through;
     let limb = FarView(light / max(opacity, 0.0001), opacity, mean / max(opacity, 0.0001));
     let share = steep * view.opacity;

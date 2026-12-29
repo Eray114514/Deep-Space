@@ -420,6 +420,7 @@ function bindList(indices) {
 }
 
 const traceInputs = bindList([1, 6, 12, 14, 15, 17, 19, 20, 22, 23]);
+const deckInputs = [...bindList([1, 2, 4, 12, 22]), [27, reliefTextures[27]], [29, reliefTextures[29]]];
 const remoteInputs = [...bindList([1, 2, 4, 6, 12, 17, 22]), ...Object.entries(reliefTextures).map(([b, spec]) => [Number(b), spec])];
 const shadeInputs = bindList([1, 2, 4, 6, 9, 10, 12, 15, 17, 18, 19, 20, 21, 22, 25]);
 const asArray = { dimension: '2d-array' };
@@ -461,6 +462,8 @@ export class CloudSparse {
     this.marchViews = uniformViews(packedMarchLayout);
     this.classifyGroups = [0, 1].map(() => new AirBindings(this.device, 'CloudClassify.bg'));
     this.traceGroup = new AirBindings(this.device, 'CloudTraceCompute.bg');
+    this.deckGroup = new AirBindings(this.device, 'CloudDeckCompute.bg');
+    this.deckView = { dimension: '2d', baseArrayLayer: layers + 1, arrayLayerCount: 1 };
     this.remoteGroup = new AirBindings(this.device, 'RemoteCloudsCompute.bg');
     this.shadeGroups = [0, 1].map(() => new AirBindings(this.device, 'CloudShadeCompute.bg'));
     this.rayView = { dimension: '2d-array', arrayLayerCount: layers + 1 };
@@ -476,6 +479,7 @@ export class CloudSparse {
     this.passes = {
       classify: kernel(this.device, 'CloudClassify', specialize(cloudClassifyWGSL, false)),
       trace: kernel(this.device, 'CloudTraceCompute', specialize(makeStage('trace'), false)),
+      deck: kernel(this.device, 'CloudDeckCompute', specialize(makeStage('deck'), false)),
       remote: kernel(this.device, 'RemoteCloudsCompute', specialize(makeStage('far'), false)),
       shade: kernel(this.device, 'CloudShadeCompute', specialize(makeStage('shade'), false)),
     };
@@ -528,6 +532,7 @@ export class CloudSparse {
         .replace('override USE_LOG_DEPTH: bool = false;', `const USE_LOG_DEPTH: bool = ${this.useLogDepth ? 'true' : 'false'};`)
         .replace('override TRACE_CLOUD_SHADOW: bool = false;', 'const TRACE_CLOUD_SHADOW: bool = false;');
       this.unionPasses = {
+        deck: kernel(this.device, 'CloudDeckComputeUnion', specialize(makeCloudMarchWGSL({ steps: this.steps, stage: 'deck', compute: true }))),
         remote: kernel(this.device, 'RemoteCloudsComputeUnion', specialize(makeCloudMarchWGSL({ steps: this.steps, stage: 'far', compute: true }))),
         shade: kernel(this.device, 'CloudShadeComputeUnion', specialize(makeCloudMarchWGSL({ steps: this.steps, stage: 'shade', compute: true }))),
       };
@@ -733,9 +738,25 @@ export class CloudSparse {
     pass.end();
 
     const lighting = u.uLocalOccluderCount?.value > 1 ? this._getUnionPasses() : this.passes;
+    // farShare is zero inside the shell. Allow for f32 rounding of the
+    // radius in the shader. Below this point no deck texel can be read.
+    if (u.uCameraLocal.value.length() >= u.uShellTop.value * 0.99999) {
+      const deck = this.deckGroup;
+      this._inputs(deck, deckInputs);
+      deck.set(7, this._samplerFor(u.uNoise.value));
+      deck.texture(24, rayNodes, this.rayView);
+      deck.buffer(31, this.remoteList);
+      deck.buffer(32, this.remoteIndirectBuf);
+      deck.buffer(33, this.remoteOutBuf);
+      deck.texture(34, rayNodes, this.deckView);
+      pass = encoder.beginComputePass({ label: 'Cloud deck' });
+      deck.bind(pass, lighting.deck.pipeline);
+      pass.dispatchWorkgroupsIndirect(this.remoteIndirectBuf, 0);
+      pass.end();
+    }
     const remote = this.remoteGroup;
     this._inputs(remote, remoteInputs);
-    remote.texture(24, rayNodes, this.rayView);
+    remote.texture(24, rayNodes, asArray);
     remote.buffer(31, this.remoteList);
     remote.buffer(32, this.remoteIndirectBuf);
     remote.buffer(33, this.remoteOutBuf);
@@ -781,6 +802,7 @@ export class CloudSparse {
       this.stateBuf[i]?.destroy(); this.stateBuf[i] = null;
     }
     this.traceGroup.clear();
+    this.deckGroup.clear();
     this.remoteGroup.clear();
     this.surface = null;
     this.activeList?.destroy(); this.activeList = null;
