@@ -50,9 +50,10 @@ fn snowLaid(spot: SandSpot, snow: SnowSpot) -> Snow {
   var slope = reach.xy / (4.0 * SAND_TILE) * 0.55 + sandTurned(pace.xy, vec2i(1, 1), 0u) * mix(0.050, 0.085, snow.calm) + sandTurned(lump.xy, vec2i(5, 2), 0u) * mix(mix(0.004, 0.009, hangs), 0.016, snow.calm);
   // ---- the tongues: fields of them, and between these swept places
   let much = wind * smoothstep(-0.22, 0.26, land.z * 0.8 + reach.z * 0.9); let bigK = sandShows(0.50, foot); let smallK = sandShows(0.14, foot); let at = spot.at + vec2f(-0.7, 0.7) * (0.10 * pace.z + 0.03 * lump.z);
-  var high = 0.0; var lost = 0.0;
+  // (from further off its nose is blunter, or each would be a white dot in the sun, and all of them rows of dots)
+  let blunt = mix(9.0, 1.1, smoothstep(0.012, 0.045, min(a, b) * SAND_TILE)); var high = 0.0; var lost = 0.0;
   if (much > 0.01) {
-    if (bigK > 0.0) { let t = snowTongues(snowCell(at, tile, SNOW_LONG, SNOW_WIDE), 111u, much); high = 0.085 * t.z; slope += (t.x * vec2f(SNOW_LONG) + t.y * vec2f(SNOW_WIDE)) * (0.085 / SAND_TILE * bigK); }
+    if (bigK > 0.0) { let t = snowTongues(snowCell(at, tile, SNOW_LONG, SNOW_WIDE), 111u, much); high = 0.085 * t.z; slope += (min(t.x, blunt) * vec2f(SNOW_LONG) + t.y * vec2f(SNOW_WIDE)) * (0.085 / SAND_TILE * bigK); }
     if (smallK > 0.0) { let t = snowTongues(snowCell(at, tile, SNOW_LONG2, SNOW_WIDE2), 112u, much * 0.9); high += 0.013 * t.z; slope += (t.x * vec2f(SNOW_LONG2) + t.y * vec2f(SNOW_WIDE2)) * (0.013 / SAND_TILE * smallK); }
     lost = much * (0.030 * (1.0 - bigK * bigK) + 0.012 * (1.0 - smallK * smallK));
   }
