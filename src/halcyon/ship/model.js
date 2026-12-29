@@ -19,7 +19,6 @@ import { geometryAsset, geometryPages } from '../../geometry-pages.js';
 import { registerRigidMesh } from '../../geometry-clusters.js';
 import { displayTexture } from './displays.js';
 import { binaryAsset } from '../../binary-asset.js';
-import { assetParts } from '../../asset-parts.js';
 import { getSharedPmremGenerator } from '../../shared-pmrem.js';
 import { makeCanopyGlass, bindGlass, reflectDisplay } from './cockpit/glass.js';
 import { makeScreenMaterial, bindScreen } from './cockpit/screen.js';
@@ -54,8 +53,7 @@ export function loadShipModel(url = SHIP_MODEL_URL) {
       return model;
     });
   }
-  if (assetParts[url]) return binaryAsset(url).then(data => loader.parseAsync(data, SHIP_ASSET_BASE));
-  return loader.loadAsync(url);
+  return binaryAsset(url).then(data => loader.parseAsync(data, SHIP_ASSET_BASE));
 }
 
 /**

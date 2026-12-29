@@ -1,3 +1,4 @@
+import { lazyModule } from './binary-asset.js';
 import { buildDirector } from './flight-album.js';
 import { registerPadSurface } from './pad-state.js';
 import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
@@ -1299,14 +1300,14 @@ export class PhotoMode {
   }
 
   async _startPreview() {
-    const preview = this._preview = {};
+    const preview = this._preview = { abort: new AbortController() };
     this._els.quality.setAttribute('aria-pressed', 'true');
     say(this._els.qualityState, () => t('photo.raising'));
     // Make the state visible before even a cached module can change GPU resources.
     await new Promise(requestAnimationFrame);
     if (this._preview !== preview) return;
     try {
-      const { PhotoPreview } = await import('./photo-preview.js');
+      const { PhotoPreview } = await lazyModule(import.meta.resolve('./photo-preview.js'), { signal: preview.abort.signal });
       if (this._preview !== preview) return;
       preview.controller = new PhotoPreview(this.host.preview());
       await preview.controller.prepare();
@@ -1319,6 +1320,7 @@ export class PhotoMode {
     const preview = this._preview;
     if (!preview) return;
     this._preview = null;
+    preview.abort?.abort();
     preview.cover?.remove();
     preview.controller?.close();
     this._els.quality.setAttribute('aria-pressed', 'false');

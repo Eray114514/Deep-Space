@@ -1,3 +1,4 @@
+import { textureLoader } from '../binary-asset.js';
 // Geometry within walking distance. The furrows remain below step height.
 // Work in a local frame and sample the rendered soil under each clump.
 import * as THREE from 'three';
@@ -38,7 +39,7 @@ const LEAF_GAIN = 1.74;
 let leafPicture = null;
 function fallenLeaves() {
   if (leafPicture || typeof document === 'undefined') return leafPicture;
-  leafPicture = new THREE.TextureLoader().load('/assets/surfaces/leaf/fallen.webp');
+  leafPicture = textureLoader(THREE.Texture, { show: view => view.altitude < 15 && !!view.planet?.flora }).load('/assets/surfaces/leaf/fallen.webp');
   leafPicture.colorSpace = THREE.SRGBColorSpace;
   leafPicture.flipY = false;
   leafPicture.anisotropy = 4;

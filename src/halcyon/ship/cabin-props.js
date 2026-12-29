@@ -1,3 +1,4 @@
+import { download } from '../../binary-asset.js';
 // Fine props placed inside HALCYON's cabin at runtime (assets/props/halcyon/).
 //
 // The cabin has no general lighting: its light is baked into the ship's own
@@ -213,7 +214,8 @@ export function addCabinProp(ship, object, { zone = 'cabin', position = [0, 0, 0
 export async function loadCabinProp(ship, name, options = {}) {
   let gltf;
   try {
-    gltf = await loader.loadAsync(`${CABIN_PROP_ROOT}${name}.glb`);
+    const bytes = await download(`${CABIN_PROP_ROOT}${name}.glb`, { show: false });
+    gltf = await loader.parseAsync(bytes, CABIN_PROP_ROOT);
   } catch (error) {
     console.warn(`[cabin-props] ${name} not loaded:`, error?.message || error);
     return null;

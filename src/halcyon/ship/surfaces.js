@@ -1,3 +1,4 @@
+import { textureLoader } from '../../binary-asset.js';
 // Surface library for the Blender-authored HALCYON VII (assets/halcyon/halcyon.glb).
 //
 // The model carries its design in geometry, not in a tiled texture: panel
@@ -155,7 +156,7 @@ const DETAIL = {
   habLeather: ['leather-pad', 0.4, 0.9], habLinen: ['linen-weave', 0.35, 0.8], habBlanket: ['wall-weave', 0.6, 1.0], habThrow: ['wall-weave', 0.5, 1.0],
 };
 const DETAIL_MEAN = 0.8;
-const detailLoader = new THREE.TextureLoader();
+const detailLoader = textureLoader(THREE.Texture, { show: false });
 const detailTextures = new Map();
 export function detailTexture(set, kind, size) {
   const key = `${set}|${kind}|${size}`;

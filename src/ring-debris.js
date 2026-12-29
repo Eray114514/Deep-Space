@@ -1,3 +1,4 @@
+import { textureLoader } from './binary-asset.js';
 import * as THREE from 'three';
 import { CloseChips, refineHull, shapeHull } from './ring-chip-hull.js';
 import { makeRng } from './rng.js';
@@ -17,19 +18,23 @@ const BELTS = [
 
 // The terrain library ships these CC0 scans as linear channel data.
 // Use neutral texels until the optional images are decoded.
-function scan(name, neutral) {
+function scan(name, neutral, owner) {
   const tile = new THREE.DataTexture(new Uint8Array([...neutral, 255]), 1, 1);
   tile.needsUpdate = true;
   const uniform = { value: tile };
   if (typeof document !== 'undefined') {
     const path = '/assets/surfaces/scan/rock_face_03_' + name + '.webp';
-    new THREE.TextureLoader().load(path, texture => {
+    const loader = textureLoader(THREE.Texture, { show: () => owner.mesh.visible });
+    const incoming = loader.load(path, texture => {
       if (!uniform.value) return texture.dispose();
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.anisotropy = 4;
+      tile.removeEventListener('dispose', cancel);
       uniform.value = texture;
       tile.dispose();
     });
+    const cancel = () => incoming.dispose();
+    tile.addEventListener('dispose', cancel);
   }
   return uniform;
 }
@@ -97,8 +102,8 @@ export class RingDebrisField {
     const distant = belt[2] >= 10000;
     if (!distant) {
       this.scans ??= {
-        rockColor: scan('color', [114, 114, 114]),
-        rockNormal: scan('nrm', [128, 128, 220]),
+        rockColor: scan('color', [114, 114, 114], this),
+        rockNormal: scan('nrm', [128, 128, 220], this),
       };
     }
     const uniforms = {
