@@ -4,8 +4,8 @@ import { VERSION } from './version.js';
 // The same queue serves the page and the pictures it sends to decoders.
 // A retry has no slot until its delay expires. No frame-loop polling.
 const LIMIT = 16, QUIET = 30000;
-const jobs = new Set(), queue = [];
-let active = 0, serial = 0, view = { altitude: Infinity }, lastMain = -Infinity;
+const jobs = new Set(), queue = [], sites = new Map();
+let active = 0, serial = 0, view = { altitude: Infinity };
 const visible = (job, scene = view) => typeof job.show === 'function' ? job.show(scene) : job.show;
 const rank = job => visible(job) ? 2 : job.priority === 'low' ? 0 : 1;
 
@@ -41,17 +41,24 @@ globalThis.addEventListener?.('offline', () => {
 });
 
 async function run(job) {
-  const { url, boot, cache, priority, request, format } = job;
+  const { url, boot, cache, priority, request, format, site } = job;
   const control = job.control = new AbortController();
   let timer;
   const wait = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => control.abort(new Error('Asset stopped arriving: ' + url)), QUIET);
+    const before = site.progress;
+    timer = setTimeout(() => {
+      // The browser may still be queuing this request behind other files
+      // on the same connection. Once started, each body has its own clock.
+      if (!job.got && before !== site.progress) return wait();
+      control.abort(new Error('Asset stopped arriving: ' + url));
+    }, QUIET);
   };
   job.got = 0;
   wait();
   try {
     const response = await request(url, { signal: control.signal, cache, priority });
+    site.progress++;
     if (!response.ok) {
       const status = response.status;
       response.body?.cancel().catch(() => {});
@@ -68,6 +75,7 @@ async function run(job) {
       const stream = response.body.pipeThrough(new TransformStream({
         transform(chunk, out) {
           if (chunk.byteLength) {
+            site.progress++;
             wait();
             job.got += chunk.byteLength;
             job.failures = 0;
@@ -80,7 +88,6 @@ async function run(job) {
     }
     const result = await body[format]();
     control.signal.throwIfAborted();
-    if (!job.external) lastMain = performance.now();
     finish(job, null, result);
   } catch (error) {
     boot?.got(-job.got);
@@ -90,8 +97,10 @@ async function run(job) {
       return;
     }
     job.failures++;
-    job.failedAt = performance.now();
-    job.http = !!error.status;
+    // Three failures mean a lost connection only if the site has sent
+    // nothing in between. An HTTP error is itself proof of a connection.
+    job.losses = error.status ? 0 : job.last === site.progress ? job.losses + 1 : 1;
+    job.last = site.progress;
     const delay = Math.min(15000, 1000 * 2 ** Math.min(4, job.failures - 1));
     job.timer = setTimeout(() => enqueue(job), delay * (1 + (job.id % 17) / 80));
   } finally {
@@ -106,8 +115,11 @@ export function download(url, { signal, priority = 'auto', cache = 'default', sh
   format = 'arrayBuffer', request = globalThis.fetch, size = 0, boot } = {}) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const external = globalThis.location?.href && new URL(url, location.href).origin !== location.origin;
-    const job = { url, id: ++serial, signal, priority, cache, request, show, format, size, boot, external,
+    const origin = new URL(url, globalThis.location?.href ?? 'http://localhost/').origin;
+    const external = globalThis.location && origin !== location.origin;
+    let site = sites.get(origin);
+    if (!site) sites.set(origin, site = { progress: 0 });
+    const job = { url, id: ++serial, signal, priority, cache, request, show, format, size, boot, external, site,
       resolve, reject, failures: 0, got: 0 };
     job.cancel = () => {
       if (job.control) return job.control.abort(signal.reason);
@@ -225,7 +237,7 @@ export class NetworkWatch {
       job.since ??= now;
       oldest = Math.min(oldest, job.since);
       waiting++;
-      if (job.failures >= 3 && !job.external && !job.http && job.failedAt > lastMain) failed = true;
+      if (job.losses >= 3 && !job.external && job.last === job.site.progress) failed = true;
       if (job.external && (job.failures || now - job.since >= 8000)) partial = true;
       if (!job.size || job.got > job.size) known = false;
       left += job.size - job.got;
