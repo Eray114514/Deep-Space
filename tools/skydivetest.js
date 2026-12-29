@@ -226,6 +226,8 @@ try {
   check(freefall0.active && freefall0.phase === 'freefall' && freefall0.agl > 60
       && freefall0.handsVisible && !freefall0.canopyVisible,
     `running off open hover ramp enters seamless freefall ${JSON.stringify(freefall0)}`);
+  // (the leap throws the hands forward: what is asked here is of the fall that follows)
+  await page.waitForFunction('NMS._internals.skydiveCtl.time > 1.5 || NMS.state !== "skydive"', null, { timeout: 30000 });
   // Verify freefall camera pitch/yaw decoupling: looking up or sideways does not drag hands with camera!
   const freefallLookCheck = await page.evaluate(() => {
     const THREE = NMS._THREE;
@@ -483,7 +485,8 @@ try {
 
   await page.waitForFunction('!NMS.shipLandingState().recallInFlight', null, { timeout: 60000 });
   await page.evaluate('NMS.faceShip()');
-  await page.waitForTimeout(350);
+  // (it can be boarded while its legs still give and come back)
+  await page.waitForFunction(() => { const legs = NMS.shipLandingState().gearOffsets.join(), still = window.legsWere === legs; window.legsWere = legs; return still; }, null, { timeout: 15000, polling: 400 });
   const flatRecall = await page.evaluate(() => ({
     landing: NMS.shipLandingState(),
     shipView: NMS.shipViewState(),
