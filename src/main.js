@@ -8275,6 +8275,7 @@ function ambience(dt = 1 / 60) {
     nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
     { keepProbeWarm, opened, roof: state === 'walk' ? woodCharts.uniforms.uWoodStand.value.w : 0 });
   skydiveCtl.lightingFrame = lightingFrame;
+  skydiveCtl.worldFill = hemi;
   // Moonlight and night sky of the ground underfoot, not of a world the
   // pass draws for its size in the view.
   atmospherePass.setLightingFrame?.(atmospherePass.activePlanet === nearest ? lightingFrame : null, {
