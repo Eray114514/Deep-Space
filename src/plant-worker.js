@@ -4,6 +4,7 @@ let produce;
 self.onmessage = ({ data }) => {
   if (data.terrain) {
     produce = createPlantProducer(data);
+    self.postMessage({ ready: true });
     return;
   }
   const cells = produce(data);

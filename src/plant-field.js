@@ -467,7 +467,9 @@ export class PlantField {
         if (worker === this.worker) this.stopWorker();
       };
       worker.onmessage = ({ data }) => {
-        if (worker === this.worker) this.finished = data;
+        if (worker !== this.worker) return;
+        if (data.ready) this.workerReady = true;
+        else this.finished = data;
       };
       worker.postMessage(plantSnapshot(this.planet, this.kinds));
     } catch {
@@ -478,6 +480,7 @@ export class PlantField {
   stopWorker() {
     this.worker?.terminate();
     this.worker = null;
+    this.workerReady = false;
     this.finished = null;
     this.pending.clear();
     this.centre = null; // rediscover outstanding jobs after a failure
@@ -507,7 +510,9 @@ export class PlantField {
   }
 
   dispatch(reserve) {
-    if (!this.worker || this.pending.size || this.queue.length <= reserve) return;
+    // Until the worker has its modules and the world snapshot, keep the
+    // cells available to the foreground instead of stranding a whole batch.
+    if (!this.workerReady || this.pending.size || this.queue.length <= reserve) return;
     const cells = this.queue.splice(reserve, 36);
     for (const cell of cells) this.pending.set(cell.key, cell);
     try { this.worker.postMessage(cells); }
