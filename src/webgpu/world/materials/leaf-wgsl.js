@@ -494,6 +494,10 @@ export function leafMaterial(source, code, textures) {
   });
   material.userData.wgslWorld = {
     code, layout: from.layout, uniforms,
+    // All variants of this sprig read the same plant, textures and wind.
+    // The eye updates reach once, outside the shadow cascade loop.
+    bindingScope: from.bindingScope,
+    cascadeInvariant: from.cascadeInvariant,
     attributes: [['position', 'vec3f'], ['normal', 'vec4f'], ['along', 'vec4f'], ['uv', 'vec2f'], ['hinge', 'vec4f'], ['kind', 'vec4u']],
     instanceVertex: 'vs',
     textures: [...textures,
