@@ -144,7 +144,7 @@ check(transitionStart.foregroundOnly,
   'airborne F transition keeps the already-warmed foreground render variant');
 check(cruiseDistance > 0.2 && Math.abs(duringStand.speed - transitionStart.speed) < 1e-6,
   `airborne hull cruises throughout stand-up (${cruiseDistance.toFixed(1)} m, ${duringStand.speed.toFixed(0)} m/s)`);
-await page.waitForFunction('NMS.shipViewState().seatT >= 0.999', null, { timeout: 30000 });
+await page.waitForFunction('NMS.shipViewState().seatT >= 1', null, { timeout: 30000 });
 await settle(500);
 const walkState = await page.evaluate(() => ({
   mode: window.NMS.shipViewState?.().viewMode,
@@ -192,7 +192,7 @@ await shot('04-interior-corridor');
 await page.evaluate(() => window.NMS.shipViewDebug?.teleportNearSeat?.());
 await settle(300);
 await page.keyboard.press('KeyF');
-await page.waitForFunction('!NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999', null, { timeout: 35000 });
+await page.waitForFunction('!NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 1', null, { timeout: 35000 });
 const backInSeat = await page.evaluate(() => ({
   mode: window.NMS.shipViewState?.().viewMode,
   shipwalk: window.NMS.shipViewState?.().shipwalk,
@@ -288,7 +288,7 @@ await shot('07-landed-cockpit');
 
 // --- leave pilot's chair manually (F) -> verify no-gun-in-ship -> open ramp (F) -> walk out
 await page.keyboard.press('KeyF');
-await page.waitForFunction('NMS.state === "shipwalk" && NMS.shipViewState().seatT >= 0.999', null, { timeout: 30000 });
+await page.waitForFunction('NMS.state === "shipwalk" && NMS.shipViewState().seatT >= 1', null, { timeout: 30000 });
 await page.keyboard.press('KeyG');
 await page.mouse.down({ button: 'left' });
 await settle(250);

@@ -82,7 +82,7 @@ try {
   await page.waitForTimeout(350);
   await page.screenshot({ path: path.join(output, '02-cockpit.png') });
   await page.keyboard.press('KeyF');
-  await page.waitForFunction('NMS.shipViewState().seatT >= 0.999 && NMS.state === "shipwalk"',
+  await page.waitForFunction('NMS.shipViewState().seatT >= 1 && NMS.state === "shipwalk"',
     null, { timeout: 30000 });
   await page.waitForTimeout(350);
   await page.screenshot({ path: path.join(output, '03-cabin.png') });

@@ -150,7 +150,7 @@ try {
   const walks = wanted.filter((n) => WALK[n]);
   if (walks.length) {
     await page.keyboard.press('KeyF');
-    await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999);
+    await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 1);
     for (const name of walks) {
       await page.evaluate(([x, z, yaw, pitch]) => {
         const v = NMS._internals.shipView; v.walkPos.set(x, 0, z); v.walkYaw = yaw; v.walkPitch = pitch;
@@ -173,10 +173,10 @@ try {
         console.log('✓', `${tag}-${at.toFixed(1)}s`);
       }
     };
-    if (await page.evaluate(() => NMS.shipViewState().shipwalk)) { await page.keyboard.press('KeyF'); await wait(() => !NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999); }
+    if (await page.evaluate(() => NMS.shipViewState().shipwalk)) { await page.keyboard.press('KeyF'); await wait(() => !NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 1); }
     await page.keyboard.press('KeyF');
     await frames('stand');
-    await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999);
+    await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 1);
     await settle(600);
     await page.screenshot({ path: `${out}/stand-end.png` });
     await page.keyboard.press('KeyF');
@@ -186,7 +186,7 @@ try {
   if (flag('ramp')) {
     if (!walks.length) {
       await page.keyboard.press('KeyF');
-      await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999);
+      await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 1);
     }
     await page.evaluate(([x, z, yaw, pitch]) => {
       const v = NMS._internals.shipView; v.walkPos.set(x, 0, z); v.walkYaw = yaw; v.walkPitch = pitch;

@@ -93,7 +93,7 @@ try {
   await shot(`10-landed-${dry.type}`);
   // step out of the parked ship onto the pad so 10b shows the exterior hull
   await page.keyboard.press('KeyF');
-  await page.waitForFunction('window.NMS.state === "shipwalk" && window.NMS.shipViewState().seatT >= 0.999', null, { timeout: 30000 });
+  await page.waitForFunction('window.NMS.state === "shipwalk" && window.NMS.shipViewState().seatT >= 1', null, { timeout: 30000 });
   await page.evaluate(() => { window.NMS.shipViewDebug?.teleportNearRamp?.(); });
   await page.evaluate('NMS.exitShip()');
   await page.waitForFunction('window.NMS.state === "walk"', null, { timeout: 30000 });

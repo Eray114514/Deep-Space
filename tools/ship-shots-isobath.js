@@ -884,7 +884,7 @@ export async function runIsobathShots(argv = []) {
         await page.waitForTimeout(250);
         await page.keyboard.press('KeyF');
         await page.waitForFunction(
-          () => NMS.state === 'landed' && NMS.shipViewState().seatT >= 0.999,
+          () => NMS.state === 'landed' && NMS.shipViewState().seatT >= 1,
           null,
           { timeout: 30000 },
         );

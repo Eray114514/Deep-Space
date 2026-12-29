@@ -48,7 +48,7 @@ try {
   await page.keyboard.press('KeyV');
   await wait(() => NMS.shipViewState().viewMode === 'cockpit' && NMS.shipViewState().viewBlend >= 0.999);
   await page.keyboard.press('KeyF');
-  await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999);
+  await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 1);
   await stance(-0.35, 2.20, -0.84, -0.18);
   await page.waitForTimeout(600);
 
