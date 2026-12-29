@@ -1730,10 +1730,8 @@ function updateDispatchMarker() {
 shipView.onHint = (text) => { if (!paused && !starMap?.isOpen) ui.setHint(text, true); };
 shipView.onStep = (info) => audio.cabinStep(info);
 const skydiveCtl = new SkydiveController(renderer.domElement, scene, {
-  onDeploy: () => {
-    audio.cue('chute-open');
-  },
   onLoad: () => audio.cue('chute-load'),
+  onBeat: (name, loud) => { if (name === 'open') audio.cue('chute-open'); else audio.jumpWind?.beat(name, loud); },
   onAadWarning: () => audio.cue('aad-warn'),
   onLand: ({ planet, posLocal, viewDir, carryHoriz, impact = 0.5, water }) => {
     audio.cue(water ? 'water-splash' : 'chute-land');
