@@ -108,9 +108,11 @@ try {
       && Math.abs(surface.renderedEyeClearance - surface.eyeClearance) < 0.35;
   }, null, { timeout: 150000, polling: 500 });
   const snowSurface = await page.evaluate('NMS.referenceState()');
-  check(snowSurface.eyeClearance > 1.55 && snowSurface.eyeClearance < 1.9
+  // (deep snow gives under the boots, and the eyes go down with them)
+  const sunk = await page.evaluate('NMS._internals.walkCtl.sunk || 0');
+  check(sunk < 0.4 && snowSurface.eyeClearance + sunk > 1.55 && snowSurface.eyeClearance + sunk < 1.9
       && Math.abs(snowSurface.renderedEyeClearance - snowSurface.eyeClearance) < 0.35,
-    `snowfield camera is above matching rendered terrain (${snowSurface.eyeClearance.toFixed(2)} m analytic / ${snowSurface.renderedEyeClearance.toFixed(2)} m rendered)`);
+    `snowfield camera is above matching rendered terrain (${snowSurface.eyeClearance.toFixed(2)} m analytic / ${snowSurface.renderedEyeClearance.toFixed(2)} m rendered, ${sunk.toFixed(2)} m into the snow)`);
   await page.screenshot({ path: join(proofDir, 'snowfield-no-flora.png') });
 
   // A rotating/orbiting planet changes universe-space coordinates by design,
