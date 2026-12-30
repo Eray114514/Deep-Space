@@ -22,8 +22,24 @@ function rise(field, dir, h, metres, see) {
   return low / 6;
 }
 
+// Low ground with walls to the left and the right and none ahead is no basin.
+function cloven(field, dir, h, see) {
+  for (const far of [9000, 18000, 34000, 56000]) {
+    let walls = 0, open = Infinity;
+    for (let i = 0; i < 12; i++) {
+      const a = field.height(about(dir, far, i * Math.PI / 12, field.R, _q), see) - h, b = field.height(about(dir, far, i * Math.PI / 12 + Math.PI, field.R, _q), see) - h;
+      walls = Math.max(walls, Math.min(a, b)); open = Math.min(open, Math.max(Math.abs(a), Math.abs(b)));
+    }
+    if (walls > 700 && open < 0.4 * walls) return true;
+  }
+  return false;
+}
+
 /** { kind, figure?, score } of the place, or null where it is like any other. */
 export function notable(field, dir, see = field.R / 90) {
+  const place = placeAt(field, dir, see); if (place?.kind === 'basin' && cloven(field, dir, field.height(dir, see), see)) place.kind = 'canyon'; return place;
+}
+function placeAt(field, dir, see) {
   const h = field.height(dir, see), live = !!field.landform;
   if (live && field.hasLiquid && h < field.seaLevel + 0.5) return null;
   if (live && field.type !== 'toxic') {
@@ -69,7 +85,7 @@ export function* survey(field, { keep = [], most = 5 } = {}) {
       // (the lattice is shaken, so that no kind falls between its rows)
       const shake = Math.sin((face * n + j) * 12.9898 + i * 78.233) * 43758.5453, u = shake - Math.floor(shake), v = shake * 7.13 - Math.floor(shake * 7.13);
       faceDirection(face, (i + u) / n * 2 - 1, (j + v) / n * 2 - 1, d);
-      const found = notable(field, d, see); if (found) offer(found.kind, found.score, found.figure, d);
+      const found = placeAt(field, d, see); if (found) offer(found.kind, found.score, found.figure, d);
       if (live && (i + 2 * j) % 5 === 0 && Math.abs(d.y) < 0.86 && field.height(d, 60) > 60 && field.landMoisture(d, 60) > 0) {
         const [fall] = fallsNear(field, d, 1); if (fall) offer('falls', fall.high, fall.high, { x: fall.dir[0], y: fall.dir[1], z: fall.dir[2] });
       }
@@ -84,8 +100,10 @@ export function* survey(field, { keep = [], most = 5 } = {}) {
       if (up > h) { h = up; p.dir = { ...at }; }
     }
     if (kind === 'peak') p.figure = field.hasLiquid ? field.height(p.dir, field.R / 60) : rise(field, p.dir, field.height(p.dir, field.R / 60), 9000, field.R / 60);
+    else if (cloven(field, p.dir, -h, field.R / 200)) p.kind = 'canyon';
     yield;
   }
+  const low = best.get('basin'); if (low) { best.set('canyon', low.filter((p) => p.kind === 'canyon')); best.set('basin', low.filter((p) => p.kind === 'basin')); }
   const chosen = [], taken = keep.map(([x, y, z]) => ({ x, y, z }));
   for (let round = 0; round < 3 && chosen.length < most; round++) for (const kind of KINDS) {
     if (chosen.length >= most) break;
